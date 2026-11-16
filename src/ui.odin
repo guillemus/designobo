@@ -1,0 +1,727 @@
+package designobo
+
+import "core:hash"
+import "core:math"
+import "core:strings"
+import "core:unicode/utf8"
+import r "render"
+import sdl "vendor:sdl3"
+
+// Immediate-mode UI drawn through the renderer's batch, so the chrome shares its text and its
+// GPU pass with the canvas. Everything here is in points; the batch takes device pixels.
+
+Rect :: struct {
+	x, y, w, h: f32,
+}
+
+Color :: r.Color
+
+contains :: proc(a: Rect, p: [2]f32) -> bool {
+	return p.x >= a.x && p.x < a.x + a.w && p.y >= a.y && p.y < a.y + a.h
+}
+
+inset :: proc(a: Rect, d: f32) -> Rect {
+	return {a.x + d, a.y + d, a.w - 2 * d, a.h - 2 * d}
+}
+
+rgb :: proc(hex: u32, a: u8 = 255) -> Color {
+	return {u8(hex >> 16), u8(hex >> 8), u8(hex), a}
+}
+
+// The web app's dark theme (internal/views/styles.css).
+BG :: Color{0x22, 0x25, 0x2a, 255} // surface: the main area and the canvas
+PANEL :: Color{0x19, 0x1a, 0x1d, 255} // canvas: sidebars
+RAISED :: Color{0x29, 0x2d, 0x33, 255} // popovers, toolbars
+LINE :: Color{0x36, 0x3a, 0x42, 255}
+LINE_SUBTLE :: Color{0x2b, 0x2e, 0x33, 255}
+LINE_STRONG :: Color{0x4a, 0x4f, 0x59, 255}
+TEXT :: Color{0xf4, 0xf5, 0xf7, 255}
+TEXT2 :: Color{0xb9, 0xbe, 0xc8, 255}
+MUTED :: Color{0x85, 0x8b, 0x96, 255}
+FAINT :: Color{0x5f, 0x65, 0x6f, 255}
+HOVER :: Color{0x29, 0x2d, 0x33, 255}
+FILL_STRONG :: Color{255, 255, 255, 26}
+ACCENT :: Color{0x0d, 0x99, 0xff, 255}
+ACCENT_SOFT :: Color{0x0d, 0x99, 0xff, 46}
+COMPONENT :: Color{0xc4, 0xa3, 0xff, 255}
+AGENT :: Color{0xd9, 0x77, 0x57, 255}
+DANGER :: Color{0xf3, 0x9a, 0x8b, 255}
+WHITE :: Color{255, 255, 255, 255}
+WARNING :: Color{0xff, 0xd2, 0x30, 255}
+
+// The type scale: page titles, everything else, and small print (counts, timestamps, hints).
+TITLE :: f32(28)
+BODY :: f32(14)
+SMALL :: f32(12)
+
+Weight :: enum {
+	Regular  = 400,
+	Medium   = 500,
+	Semibold = 600,
+	Heading  = 650,
+}
+
+UI :: struct {
+	hot, active:   u64,
+	hot_next:      u64,
+	focus:         u64, // the text field typed into
+	field:         [dynamic]u8, // its text while focused
+	field_all:     bool, // the whole text is selected: typing replaces it
+	field_done:    bool, // Enter or a click away committed it this frame
+	clip:          [dynamic]Rect,
+	busy:          bool, // something animates: draw again soon
+	wake_at:       f64,
+	t:             f64,
+	dt:            f64, // since the frame before
+	block:         [dynamic]Rect, // drawn on top this frame: what's under takes no hover
+	block_last:    [dynamic]Rect,
+	press_at:      [2]f32,
+	menu:          u64, // the open menu
+	menu_at:       [2]f32,
+	tip:           string, // the hovered control's tooltip, drawn last
+	tip_at:        Rect,
+	tip_id:        u64,
+	tip_since:     f64,
+	tip_above:     bool,
+	drags:         int,
+	no_drags:      int,
+	press_taken:   bool, // the canvas took this frame's press: chrome drawn after it doesn't
+	// What can be clicked, named, so a script can aim at it the way a person reads the screen.
+	targets:       [dynamic]Target,
+	targets_last:  [dynamic]Target,
+}
+
+Target :: struct {
+	id:    u64,
+	a:     Rect,
+	role:  string,
+	label: string,
+	layer: int, // blocks pushed before it: later ones cover it
+}
+
+ui: UI
+
+ui_begin :: proc() {
+	t := now()
+	ui.dt = clamp(t - ui.t, 0, 0.1)
+	ui.t = t
+	ui.hot = ui.hot_next
+	ui.hot_next = 0
+	ui.busy = false
+	ui.field_done = false
+	ui.press_taken = false
+	ui.block_last, ui.block = ui.block, ui.block_last
+	clear(&ui.block)
+	ui.targets_last, ui.targets = ui.targets, ui.targets_last
+	for t in ui.targets do delete(t.label)
+	clear(&ui.targets)
+	clear(&ui.clip)
+	if plat.pressed do ui.press_at = plat.mouse
+	plat.drag, plat.no_drag = {}, {}
+	ui.drags, ui.no_drags = 0, 0
+}
+
+// Marks an empty title bar area: dragging it moves the window.
+drag_area :: proc(a: Rect) {
+	if ui.drags < len(plat.drag) {
+		plat.drag[ui.drags] = a
+		ui.drags += 1
+	}
+}
+
+// A control lying in a drag area: it takes clicks.
+no_drag :: proc(a: Rect) {
+	if ui.no_drags < len(plat.no_drag) {
+		plat.no_drag[ui.no_drags] = a
+		ui.no_drags += 1
+	}
+}
+
+// The mouse is on a control drawn last frame, such as a button floating over the canvas.
+on_control :: proc() -> bool {
+	for t in ui.targets_last do if contains(t.a, plat.mouse) do return true
+	return false
+}
+
+ui_end :: proc() {
+	draw_tip()
+	if plat.released do ui.active = 0
+	if plat.pressed && ui.hot_next == 0 && ui.focus != 0 {
+		ui.field_done = true
+	}
+}
+
+id_of :: proc(s: string, n: int = 0) -> u64 {
+	h := hash.fnv64a(transmute([]u8)s)
+	return h ~ (u64(n) * 0x9E3779B97F4A7C15) | 1
+}
+
+// Marks r as covering what is drawn before it: hover goes to whatever is on top.
+block :: proc(a: Rect) {
+	append(&ui.block, a)
+}
+
+// The mouse is over a and nothing drawn after it last frame covers it: blocks pushed so far this
+// frame are beneath a, those from last frame past that count are above.
+over :: proc(a: Rect) -> bool {
+	if !contains(a, plat.mouse) do return false
+	if len(ui.clip) > 0 && !contains(ui.clip[len(ui.clip) - 1], plat.mouse) do return false
+	for b, i in ui.block_last {
+		if i >= len(ui.block) && contains(b, plat.mouse) do return false
+	}
+	return true
+}
+
+// Notes a clickable area, named for scripts (script.odin's snapshot and @targets) when it has a role.
+target :: proc(id: u64, a: Rect, role, label: string) {
+	c := a
+	if len(ui.clip) > 0 {
+		p := ui.clip[len(ui.clip) - 1]
+		x0, y0 := max(a.x, p.x), max(a.y, p.y)
+		x1, y1 := min(a.x + a.w, p.x + p.w), min(a.y + a.h, p.y + p.h)
+		c = {x0, y0, x1 - x0, y1 - y0}
+	}
+	if c.w < 1 || c.h < 1 do return
+	append(&ui.targets, Target{id, c, role, strings.clone(label), len(ui.block)})
+}
+
+// A button-like area: hot under the mouse, active while held, true on release over it.
+clicked :: proc(id: u64, a: Rect, role := "", label := "") -> bool {
+	target(id, a, role, label)
+	if over(a) {
+		ui.hot_next = id
+		if plat.pressed && !ui.press_taken do ui.active = id
+	}
+	return plat.released && ui.active == id && contains(a, plat.mouse)
+}
+
+pressed :: proc(id: u64, a: Rect, role := "", label := "") -> bool {
+	target(id, a, role, label)
+	if over(a) {
+		ui.hot_next = id
+		if plat.pressed && !ui.press_taken {
+			ui.active = id
+			return true
+		}
+	}
+	return false
+}
+
+is_hot :: proc(id: u64) -> bool {
+	return ui.hot == id
+}
+
+// The next unhandled key press matching key and exactly mods.
+key :: proc(k: sdl.Keycode, mods: Mods = {}) -> bool {
+	for &e in plat.events {
+		if e.kind == .Key && !e.used && e.key == k && e.mods == mods {
+			e.used = true
+			return true
+		}
+	}
+	return false
+}
+
+wake_in :: proc(s: f64) {
+	at := ui.t + s
+	if ui.wake_at == 0 || at < ui.wake_at do ui.wake_at = at
+}
+
+// --- Drawing, in points.
+
+dpr :: #force_inline proc() -> f32 {
+	return r.st.dpr
+}
+
+clip_dev :: proc() -> [4]f32 {
+	if len(ui.clip) == 0 do return r.NO_CLIP
+	c := ui.clip[len(ui.clip) - 1]
+	d := dpr()
+	return {c.x * d, c.y * d, c.w * d, c.h * d}
+}
+
+push_clip :: proc(a: Rect) {
+	c := a
+	if len(ui.clip) > 0 {
+		p := ui.clip[len(ui.clip) - 1]
+		x0, y0 := max(a.x, p.x), max(a.y, p.y)
+		x1, y1 := min(a.x + a.w, p.x + p.w), min(a.y + a.h, p.y + p.h)
+		c = {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
+	}
+	append(&ui.clip, c)
+}
+
+pop_clip :: proc() {
+	pop(&ui.clip)
+}
+
+rrect :: proc(a: Rect, radius: f32, color: Color) {
+	d := dpr()
+	r.batch_push(
+		&r.st.batch,
+		r.Instance {
+			rect = {a.x * d, a.y * d, a.w * d, a.h * d},
+			radii = radius * d,
+			clip = clip_dev(),
+			color0 = color,
+			params = {1, 0, 0, 1},
+			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.Solid), 0, 0},
+		},
+	)
+}
+
+rect :: proc(a: Rect, color: Color) {
+	rrect(a, 0, color)
+}
+
+stroke :: proc(a: Rect, radius, width: f32, color: Color) {
+	d := dpr()
+	r.batch_push(
+		&r.st.batch,
+		r.Instance {
+			rect = {a.x * d, a.y * d, a.w * d, a.h * d},
+			radii = radius * d,
+			clip = clip_dev(),
+			color1 = color,
+			params = {1, width * d, 0, 1},
+			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.None), 0, u8(r.Stroke_Align.Inside)},
+		},
+	)
+}
+
+shadow :: proc(a: Rect, radius: f32, offset: [2]f32, blur: f32, color: Color) {
+	d := dpr()
+	sigma := blur * 0.5 * d
+	box := [4]f32{a.x * d, a.y * d, a.w * d, a.h * d}
+	r.batch_push(
+		&r.st.batch,
+		r.Instance {
+			rect = {box.x + offset.x * d, box.y + offset.y * d, box.z, box.w},
+			radii = radius * d,
+			clip = clip_dev(),
+			uv = box,
+			color0 = color,
+			params = {3 * sigma + 1, 0, sigma, 1},
+			meta = {u8(r.Instance_Kind.Shadow), 0, 0, 0},
+		},
+	)
+}
+
+hline :: proc(x0, x1, y: f32, color: Color) {
+	rect({x0, y, x1 - x0, 1 / dpr()}, color)
+}
+
+vline :: proc(x, y0, y1: f32, color: Color) {
+	rect({x, y0, 1 / dpr(), y1 - y0}, color)
+}
+
+font :: proc(w: Weight) -> int {
+	return r.font_intern("Funnel Display", i32(w), false)
+}
+
+measure :: proc(s: string, size: f32, w: Weight = .Regular) -> f32 {
+	if s == "" do return 0
+	f := font(w)
+	width: f32
+	for g in r.shaped_glyphs(r.shape_plain(f, s)) do width += g.adv * size
+	return width
+}
+
+// Draws s with its baseline at y; returns the width.
+text :: proc(x, y: f32, s: string, size: f32, color: Color, w: Weight = .Regular) -> f32 {
+	if s == "" do return 0
+	f := font(w)
+	if !r.font_drawable(f) {
+		ui.busy = true
+		return measure(s, size, w)
+	}
+	d := dpr()
+	px := size * d
+	cur := r.Clip_Frame {
+		clip    = clip_dev(),
+		opacity = 1,
+	}
+	pen := math.round(x * d)
+	base := math.round(y * d)
+	for g in r.shaped_glyphs(r.shape_plain(f, s)) {
+		if .Hidden not_in g.flags && .Space not_in g.flags {
+			r.push_glyph(int(g.font), g.id, px, pen + g.ox * px, base - g.oy * px, color, &cur, 1)
+		}
+		pen += g.adv * px
+	}
+	return (pen - math.round(x * d)) / d
+}
+
+// Text centered on cy vertically.
+mid_text :: proc(x, cy: f32, s: string, size: f32, color: Color, w: Weight = .Regular) -> f32 {
+	return text(x, cy + size * 0.36, s, size, color, w)
+}
+
+// s cut with an ellipsis to fit in max_w.
+fit :: proc(s: string, size: f32, max_w: f32, w: Weight = .Regular) -> string {
+	if measure(s, size, w) <= max_w do return s
+	ell := measure("…", size, w)
+	n := len(s)
+	for n > 0 {
+		_, sz := utf8.decode_last_rune_in_string(s[:n])
+		n -= sz
+		if measure(s[:n], size, w) + ell <= max_w do break
+	}
+	return strings.concatenate({strings.trim_right_space(s[:n]), "…"}, frame_alloc())
+}
+
+// --- Icons, drawn from the web app's SVGs (icons.odin) through the renderer's svg cache.
+
+icon :: proc(ic: Icon, a: Rect, color: Color) {
+	if ic == .None do return
+	id := r.svg_intern(ICON_SVG[ic], color)
+	r.st.svgs[id].pinned = true
+	d := dpr()
+	cur := r.Clip_Frame {
+		clip    = clip_dev(),
+		opacity = 1,
+	}
+	r.draw_svg_id(id, {a.x * d, a.y * d, a.w * d, a.h * d}, &cur, 1)
+}
+
+// A 16pt icon centered in a.
+icon_in :: proc(ic: Icon, a: Rect, color: Color, size: f32 = 16) {
+	icon(ic, {a.x + (a.w - size) / 2, a.y + (a.h - size) / 2, size, size}, color)
+}
+
+// --- Widgets.
+
+// Shows tip under a after the mouse rests on control id a moment.
+tooltip :: proc(id: u64, a: Rect, tip: string, above := false) {
+	if !is_hot(id) || tip == "" do return
+	if ui.tip_id != id {
+		ui.tip_id = id
+		ui.tip_since = ui.t
+	}
+	ui.tip = tip
+	ui.tip_at = a
+	ui.tip_above = above
+}
+
+@(private = "file")
+draw_tip :: proc() {
+	if ui.tip == "" {
+		ui.tip_id = 0
+		return
+	}
+	defer ui.tip = ""
+	wait := 0.45 - (ui.t - ui.tip_since)
+	if wait > 0 {
+		wake_in(wait + 0.01)
+		return
+	}
+	w := measure(ui.tip, SMALL) + 16
+	a := ui.tip_at
+	x := clamp(a.x + a.w / 2 - w / 2, 6, plat.w - w - 6)
+	y := ui.tip_above ? a.y - 32 : a.y + a.h + 6
+	b := Rect{x, y, w, 26}
+	shadow(b, 6, {0, 4}, 12, rgb(0x000000, 90))
+	rrect(b, 6, Color{0x10, 0x12, 0x15, 255})
+	mid_text(b.x + 8, b.y + 13, ui.tip, SMALL, TEXT)
+}
+
+Button_Kind :: enum {
+	Secondary, // surface with a line
+	Primary, // accent
+	Inverse, // light on dark, like New project
+}
+
+// The web app's Medium button: 36pt tall, 14pt semibold, an optional icon before the label or a
+// trailing chevron.
+button :: proc(id: u64, a: Rect, label: string, kind := Button_Kind.Secondary, ic: Icon = .None, chevron := false) -> bool {
+	hit := clicked(id, a, "button", label)
+	hot := is_hot(id)
+	bg, fg: Color
+	switch kind {
+	case .Secondary:
+		bg, fg = hot ? HOVER : BG, TEXT
+	case .Primary:
+		bg, fg = hot ? rgb(0x35a9ff) : ACCENT, WHITE
+	case .Inverse:
+		bg, fg = hot ? WHITE : TEXT, PANEL
+	}
+	rrect(a, 6, bg)
+	if kind == .Secondary do stroke(a, 6, 1, LINE)
+	tw := measure(label, BODY, .Semibold)
+	iw: f32 = ic == .None ? 0 : 24
+	cw: f32 = chevron ? 24 : 0
+	x := a.x + (a.w - tw - iw - cw) / 2
+	icon_in(ic, {x, a.y, 16, a.h}, fg)
+	mid_text(x + iw, a.y + a.h / 2, label, BODY, fg, .Semibold)
+	if chevron do icon_in(.Chevron_Down, {x + iw + tw + 8, a.y, 16, a.h}, fg)
+	if hot do set_cursor(.Pointer)
+	return hit
+}
+
+Icon_Style :: enum {
+	Ghost, // muted until hovered or pressed
+	Secondary, // surface with a line, for controls floating over the canvas
+	Raised, // ghost on a raised layer (toolbars, popovers), where hover is a lighter fill
+}
+
+// A 32pt square button showing an icon; on draws it pressed.
+icon_button :: proc(id: u64, a: Rect, ic: Icon, tip := "", on := false, enabled := true, tip_above := false, style := Icon_Style.Ghost) -> bool {
+	name := tip
+	if k := strings.index(tip, "  "); k >= 0 do name = tip[:k]
+	hit := enabled && clicked(id, a, "button", name)
+	hot := enabled && is_hot(id)
+	fg := enabled ? MUTED : FAINT
+	switch style {
+	case .Secondary:
+		rrect(a, 6, on ? rgb(0x33373d) : hot ? HOVER : BG)
+		stroke(a, 6, 1, LINE)
+		fg = enabled ? TEXT : FAINT
+	case .Ghost:
+		if on || hot do rrect(a, 6, HOVER)
+	case .Raised:
+		if on || hot do rrect(a, 6, FILL_STRONG)
+	}
+	if on || hot do fg = TEXT
+	icon_in(ic, a, fg)
+	if hot do set_cursor(.Pointer)
+	tooltip(id, a, tip, tip_above)
+	return hit
+}
+
+// A rounded outline drawn in dashes (the renderer strokes solid only).
+dashed :: proc(a: Rect, color: Color, dash: f32 = 6, gap: f32 = 4) {
+	t := 1.5 / dpr() * 2
+	for x := a.x + 8; x < a.x + a.w - 8; x += dash + gap {
+		w := min(dash, a.x + a.w - 8 - x)
+		rect({x, a.y, w, t}, color)
+		rect({x, a.y + a.h - t, w, t}, color)
+	}
+	for y := a.y + 8; y < a.y + a.h - 8; y += dash + gap {
+		h := min(dash, a.y + a.h - 8 - y)
+		rect({a.x, y, t, h}, color)
+		rect({a.x + a.w - t, y, t, h}, color)
+	}
+}
+
+// A one-line text field: click to focus (selecting everything), Enter or a click elsewhere
+// commits, Escape cancels. Returns true with the text when committed.
+// Its text sits pad from the left edge, so a field swapped in for a label at a.x + pad doesn't move it.
+field :: proc(id: u64, a: Rect, value: string, size: f32 = BODY, align_right := false, placeholder := "", blur_commits := true, weight := Weight.Regular, pad: f32 = 8, frame := true, label := "") -> (string, bool) {
+	focused := ui.focus == id
+	if pressed(id, a, "field", label != "" ? label : placeholder != "" ? placeholder : value) && !focused {
+		field_focus(id, value)
+		focused = true
+	}
+	if is_hot(id) do set_cursor(.Text)
+	committed := false
+	if focused {
+		for &e in plat.events {
+			if e.used do continue
+			switch e.kind {
+			case .Text:
+				if ui.field_all do clear(&ui.field)
+				ui.field_all = false
+				append(&ui.field, e.text)
+				e.used = true
+			case .Key:
+				switch {
+				case e.key == sdl.K_BACKSPACE:
+					if ui.field_all do clear(&ui.field)
+					else if len(ui.field) > 0 {
+						_, sz := utf8.decode_last_rune(ui.field[:])
+						resize(&ui.field, len(ui.field) - sz)
+					}
+					ui.field_all = false
+					e.used = true
+				case e.key == sdl.K_A && e.mods == {.Cmd}:
+					ui.field_all = true
+					e.used = true
+				case e.key == sdl.K_RETURN || e.key == sdl.K_TAB:
+					committed = true
+					e.used = true
+				case e.key == sdl.K_ESCAPE:
+					ui.focus = 0
+					e.used = true
+					focused = false
+				case e.key == sdl.K_V && e.mods == {.Cmd}:
+					if ui.field_all do clear(&ui.field)
+					ui.field_all = false
+					append(&ui.field, clipboard_get(frame_alloc()))
+					e.used = true
+				case:
+					if e.mods == {} || e.mods == {.Shift} do e.used = true
+				}
+			}
+		}
+		if ui.field_done && !contains(a, plat.mouse) {
+			if blur_commits do committed = true
+			else do ui.focus = 0
+		}
+	}
+	shown := focused ? string(ui.field[:]) : value
+	if frame {
+		rrect(a, 6, focused ? PANEL : (is_hot(id) ? HOVER : Color{0, 0, 0, 0}))
+		stroke(a, 6, 1, focused ? ACCENT : (is_hot(id) ? LINE : Color{0, 0, 0, 0}))
+	}
+	push_clip(inset(a, 1))
+	tw := measure(shown, size, weight)
+	x := align_right ? a.x + a.w - pad - tw : a.x + pad
+	if focused && ui.field_all && shown != "" {
+		rrect({x - 1, a.y + a.h / 2 - size * 0.7, tw + 2, size * 1.4}, 2, ACCENT_SOFT)
+	}
+	if shown == "" && placeholder != "" do mid_text(x, a.y + a.h / 2, placeholder, size, MUTED)
+	mid_text(x, a.y + a.h / 2, shown, size, TEXT, weight)
+	if focused && !ui.field_all {
+		blink := math.mod(ui.t, 1.0) < 0.6
+		if blink do rect({x + tw + 1, a.y + a.h / 2 - size * 0.6, 1, size * 1.2}, TEXT)
+		wake_in(0.3)
+	}
+	pop_clip()
+	if committed {
+		ui.focus = 0
+		return strings.clone(string(ui.field[:]), frame_alloc()), true
+	}
+	return "", false
+}
+
+field_focus :: proc(id: u64, value: string) {
+	ui.focus = id
+	clear(&ui.field)
+	append(&ui.field, value)
+	ui.field_all = true
+}
+
+// A vertical scroll area: returns the offset to draw its content at. A trackpad moves the content
+// under the fingers; a mouse's notches, and moves made with scroll_to, glide to y.
+Scroll :: struct {
+	y, to, content: f32,
+	grab:           f32, // where on the thumb the scrollbar was taken
+	hover:          bool,
+	moved:          f64, // when, to show the scrollbar a while after
+}
+
+// A mouse wheel notch arrives as 10 points; it scrolls 4 times that.
+WHEEL_NOTCH :: 4
+
+scroll_begin :: proc(s: ^Scroll, a: Rect) -> f32 {
+	top := max(s.content - a.h, 0)
+	// The scrollbar takes its presses before the content under it sees them.
+	bid := u64(uintptr(s)) | 1
+	track, thumb := scroll_bar(s, a)
+	hit := Rect{track.x - 4, track.y, track.w + 7, track.h}
+	s.hover = top > 0 && over(hit)
+	if s.hover && plat.pressed && !ui.press_taken {
+		ui.active = bid
+		ui.press_taken = true
+		s.grab = contains(thumb, plat.mouse) ? plat.mouse.y - thumb.y : thumb.h / 2
+	}
+	if ui.active == bid && plat.down && top > 0 {
+		f := clamp((plat.mouse.y - s.grab - track.y) / max(track.h - thumb.h, 1), 0, 1)
+		s.y, s.to = f * top, f * top
+		s.moved = ui.t
+	}
+	if over(a) && plat.wheel.y != 0 && .Cmd not_in plat.wheel_mods {
+		if plat.wheel_step {
+			s.to -= plat.wheel.y * WHEEL_NOTCH
+		} else {
+			s.y -= plat.wheel.y
+			s.to -= plat.wheel.y
+		}
+		plat.wheel = {}
+		s.moved = ui.t
+	}
+	s.y = clamp(s.y, 0, top)
+	s.to = clamp(s.to, 0, top)
+	if s.y != s.to {
+		s.y += (s.to - s.y) * f32(1 - math.exp(-34 * ui.dt))
+		if abs(s.to - s.y) < 0.25 do s.y = s.to
+		ui.busy = true
+	}
+	push_clip(a)
+	d := dpr()
+	return a.y - math.round(s.y * d) / d
+}
+
+scroll_end :: proc(s: ^Scroll, a: Rect, content: f32) {
+	s.content = content
+	pop_clip()
+	if content <= a.h + 1 do return
+	held := ui.active == u64(uintptr(s)) | 1
+	since := ui.t - s.moved
+	if !(s.hover || held || over(a) || since < 0.8) do return
+	if !(s.hover || held || over(a)) do wake_in(0.8 - since + 0.01)
+	_, thumb := scroll_bar(s, a)
+	rrect(thumb, 3, rgb(0xffffff, s.hover || held ? 70 : 32))
+}
+
+@(private = "file")
+scroll_bar :: proc(s: ^Scroll, a: Rect) -> (track, thumb: Rect) {
+	track = {a.x + a.w - 9, a.y + 3, 6, a.h - 6}
+	if s.content <= a.h do return track, {}
+	th := max(track.h * a.h / s.content, 32)
+	thumb = {track.x, track.y + (track.h - th) * s.y / (s.content - a.h), 6, th}
+	return
+}
+
+// Glides the band from y0 to y1 (in content) into view.
+scroll_to :: proc(s: ^Scroll, view_h, y0, y1: f32) {
+	if y0 < s.to do s.to = y0
+	else if y1 > s.to + view_h do s.to = y1 - view_h
+}
+
+Menu_Item :: struct {
+	label:  string,
+	icon:   Icon,
+	danger: bool,
+	line:    bool, // a separator above
+	checked: bool, // a radio item that is on
+}
+
+// A menu of items at a point; returns the index clicked, -1 for none. Clicking elsewhere or
+// Escape closes it.
+menu :: proc(id: u64, items: []Menu_Item, w: f32 = 200) -> int {
+	if ui.menu != id do return -1
+	h: f32 = 10
+	for it in items do h += 32 + (it.line ? 9 : 0)
+	a := Rect{ui.menu_at.x, ui.menu_at.y, w, h}
+	a.x = min(a.x, plat.w - w - 8)
+	a.y = min(a.y, plat.h - h - 8)
+	shadow(a, 8, {0, 12}, 32, rgb(0x000000, 77))
+	rrect(a, 8, RAISED)
+	stroke(a, 8, 1, LINE)
+	block(a)
+	chosen := -1
+	y := a.y + 5
+	for it, i in items {
+		if it.line {
+			hline(a.x + 1, a.x + a.w - 1, y + 4, LINE)
+			y += 9
+		}
+		ir := Rect{a.x + 4, y, w - 8, 32}
+		iid := id_of("menu-item", i) ~ id
+		if clicked(iid, ir, "menuitem", it.label) do chosen = i
+		if is_hot(iid) {
+			rrect(ir, 6, FILL_STRONG)
+			set_cursor(.Pointer)
+		}
+		c := it.danger ? DANGER : TEXT
+		x := ir.x + 8
+		if it.icon != .None {
+			icon_in(it.icon, {x, ir.y, 16, ir.h}, it.danger ? DANGER : MUTED)
+			x += 26
+		}
+		mid_text(x, ir.y + 16, it.label, BODY, c)
+		if it.checked do icon_in(.Check, {ir.x + ir.w - 24, ir.y, 16, ir.h}, TEXT)
+		y += 32
+	}
+	if chosen >= 0 || key(sdl.K_ESCAPE) || (plat.pressed && !contains(a, plat.mouse)) {
+		ui.menu = 0
+		if plat.pressed && !contains(a, plat.mouse) do plat.pressed = false
+	}
+	return chosen
+}
+
+open_menu :: proc(id: u64, at: [2]f32) {
+	ui.menu = id
+	ui.menu_at = at
+}

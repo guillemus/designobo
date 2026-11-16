@@ -1,0 +1,39 @@
+package designobo
+
+import "core:c"
+
+// Built from vendor/sqlite by `mise run sqlite`, which the builds depend on.
+foreign import sqlite "../build/lib/libsqlite3.a"
+
+Sqlite :: struct {}
+Stmt :: struct {}
+
+SQLITE_OK :: 0
+SQLITE_ROW :: 100
+SQLITE_DONE :: 101
+SQLITE_NULL :: 5
+SQLITE_TRANSIENT := rawptr(~uintptr(0))
+
+@(default_calling_convention = "c")
+foreign sqlite {
+	sqlite3_open :: proc(filename: cstring, db: ^^Sqlite) -> c.int ---
+	sqlite3_close :: proc(db: ^Sqlite) -> c.int ---
+	sqlite3_errmsg :: proc(db: ^Sqlite) -> cstring ---
+	sqlite3_exec :: proc(db: ^Sqlite, sql: cstring, cb: rawptr, arg: rawptr, err: ^cstring) -> c.int ---
+	sqlite3_prepare_v2 :: proc(db: ^Sqlite, sql: [^]u8, n: c.int, stmt: ^^Stmt, tail: ^cstring) -> c.int ---
+	sqlite3_step :: proc(s: ^Stmt) -> c.int ---
+	sqlite3_finalize :: proc(s: ^Stmt) -> c.int ---
+	sqlite3_bind_text :: proc(s: ^Stmt, i: c.int, text: [^]u8, n: c.int, destructor: rawptr) -> c.int ---
+	sqlite3_bind_blob :: proc(s: ^Stmt, i: c.int, data: rawptr, n: c.int, destructor: rawptr) -> c.int ---
+	sqlite3_bind_int64 :: proc(s: ^Stmt, i: c.int, v: i64) -> c.int ---
+	sqlite3_bind_double :: proc(s: ^Stmt, i: c.int, v: f64) -> c.int ---
+	sqlite3_bind_null :: proc(s: ^Stmt, i: c.int) -> c.int ---
+	sqlite3_column_text :: proc(s: ^Stmt, i: c.int) -> [^]u8 ---
+	sqlite3_column_blob :: proc(s: ^Stmt, i: c.int) -> rawptr ---
+	sqlite3_column_bytes :: proc(s: ^Stmt, i: c.int) -> c.int ---
+	sqlite3_column_int64 :: proc(s: ^Stmt, i: c.int) -> i64 ---
+	sqlite3_column_double :: proc(s: ^Stmt, i: c.int) -> f64 ---
+	sqlite3_column_type :: proc(s: ^Stmt, i: c.int) -> c.int ---
+	sqlite3_last_insert_rowid :: proc(db: ^Sqlite) -> i64 ---
+	sqlite3_changes :: proc(db: ^Sqlite) -> c.int ---
+}

@@ -1,0 +1,349 @@
+{
+  "background": "#e5e7eb",
+  "frames": [
+    {
+      "id": "102-0",
+      "name": "mobile",
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "layout": "column",
+      "align": "stretch",
+      "fill": "#f3f4f6",
+      "children": [
+        {
+          "id": "102-1",
+          "name": "Status bar",
+          "h": 54,
+          "layout": "row",
+          "padding": [
+            0,
+            24
+          ],
+          "align": "center",
+          "justify": "space-between",
+          "textStyle": {
+            "fontFamily": "Inter",
+            "fontSize": 17,
+            "fontWeight": 600
+          },
+          "children": [
+            {
+              "id": "102-2",
+              "type": "text",
+              "name": "9:41",
+              "text": "9:41",
+              "fontWeight": 600,
+              "fontSize": 17
+            },
+            {
+              "id": "102-3",
+              "name": "Box",
+              "layout": "row",
+              "gap": 6,
+              "align": "center",
+              "children": [
+                {
+                  "id": "102-4",
+                  "type": "svg",
+                  "name": "svg",
+                  "w": 18,
+                  "h": 12,
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 18 12\" width=\"18\" height=\"12\"><rect x=\"0\" y=\"8\" width=\"3\" height=\"4\" rx=\"1\" fill=\"currentColor\"></rect><rect x=\"5\" y=\"5\" width=\"3\" height=\"7\" rx=\"1\" fill=\"currentColor\"></rect><rect x=\"10\" y=\"2\" width=\"3\" height=\"10\" rx=\"1\" fill=\"currentColor\"></rect></svg>"
+                },
+                {
+                  "id": "102-5",
+                  "name": "Box",
+                  "w": 25,
+                  "h": 12,
+                  "opacity": 0.4,
+                  "layout": "column",
+                  "padding": 1,
+                  "align": "stretch",
+                  "stroke": {
+                    "color": "#000000",
+                    "width": 1
+                  },
+                  "radius": 3
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "102-6",
+          "name": "header",
+          "layout": "column",
+          "gap": 4,
+          "padding": [
+            8,
+            20,
+            16,
+            20
+          ],
+          "align": "stretch",
+          "children": [
+            {
+              "id": "102-7",
+              "type": "text",
+              "name": "Tuesday, 10 November",
+              "color": "#6b7280",
+              "text": "TUESDAY, 10 NOVEMBER",
+              "own": [
+                "color",
+                "fontSize",
+                "letterSpacing",
+                "textTransform"
+              ],
+              "textTransform": "uppercase",
+              "source": "Tuesday, 10 November",
+              "fontSize": 13,
+              "letterSpacing": 1.04
+            },
+            {
+              "id": "102-8",
+              "type": "text",
+              "name": "Today",
+              "color": "#111827",
+              "text": "Today",
+              "own": [
+                "color",
+                "fontSize",
+                "fontWeight"
+              ],
+              "fontWeight": 700,
+              "fontSize": 32
+            }
+          ]
+        },
+        {
+          "id": "102-9",
+          "name": "Tasks",
+          "h": "fill",
+          "layout": "column",
+          "gap": 12,
+          "padding": [
+            0,
+            20
+          ],
+          "align": "stretch",
+          "children": [
+            {
+              "id": "102-10",
+              "name": "Task",
+              "layout": "row",
+              "gap": 12,
+              "padding": 16,
+              "align": "center",
+              "fill": "#ffffff",
+              "radius": 16,
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": 1,
+                  "blur": 3,
+                  "color": "#00000014"
+                }
+              ],
+              "children": [
+                {
+                  "id": "102-11",
+                  "name": "Box",
+                  "w": 24,
+                  "h": 24,
+                  "layout": "column",
+                  "padding": 2,
+                  "align": "stretch",
+                  "stroke": {
+                    "color": "#d1d5db",
+                    "width": 2
+                  },
+                  "radius": 12
+                },
+                {
+                  "id": "102-12",
+                  "name": "Box",
+                  "w": "fill",
+                  "layout": "column",
+                  "gap": 2,
+                  "align": "stretch",
+                  "children": [
+                    {
+                      "id": "102-13",
+                      "type": "text",
+                      "name": "Review onboarding flow",
+                      "color": "#111827",
+                      "text": "Review onboarding flow",
+                      "own": [
+                        "color",
+                        "fontSize",
+                        "fontWeight"
+                      ],
+                      "fontWeight": 500
+                    },
+                    {
+                      "id": "102-14",
+                      "type": "text",
+                      "name": "Due 2:00 PM · High",
+                      "color": "#6b7280",
+                      "spans": [
+                        {
+                          "text": "Due 2:00 PM · "
+                        },
+                        {
+                          "text": "High",
+                          "fontWeight": 700,
+                          "color": "#ef4444"
+                        }
+                      ],
+                      "own": [
+                        "color",
+                        "fontSize"
+                      ],
+                      "fontSize": 13
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "102-15",
+              "name": "Task",
+              "margin": [
+                0,
+                0,
+                8,
+                0
+              ],
+              "layout": "row",
+              "gap": 12,
+              "padding": 16,
+              "align": "center",
+              "fill": "#ffffff",
+              "radius": 16,
+              "children": [
+                {
+                  "id": "102-16",
+                  "name": "Box",
+                  "w": 24,
+                  "h": 24,
+                  "layout": "column",
+                  "align": "stretch",
+                  "fill": "#10b981",
+                  "radius": 12
+                },
+                {
+                  "id": "102-17",
+                  "type": "text",
+                  "name": "Send invoice to Acme",
+                  "color": "#9ca3af",
+                  "text": "Send invoice to Acme",
+                  "own": [
+                    "color",
+                    "fontSize",
+                    "decoration"
+                  ],
+                  "decoration": "line-through"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "102-18",
+          "name": "Tab bar",
+          "x": 0,
+          "right": 0,
+          "bottom": 0,
+          "h": 84,
+          "absolute": true,
+          "layout": "row",
+          "padding": [
+            11,
+            0,
+            0,
+            0
+          ],
+          "align": "stretch",
+          "justify": "space-around",
+          "fill": "#fffffff0",
+          "stroke": {
+            "color": "#e5e7eb",
+            "width": [
+              1,
+              0,
+              0,
+              0
+            ]
+          },
+          "children": [
+            {
+              "id": "102-19",
+              "name": "Box",
+              "layout": "column",
+              "gap": 4,
+              "align": "center",
+              "textStyle": {
+                "color": "#4f46e5",
+                "fontSize": 10,
+                "fontWeight": 500
+              },
+              "children": [
+                {
+                  "id": "102-20",
+                  "type": "svg",
+                  "name": "svg",
+                  "w": 24,
+                  "h": 24,
+                  "color": "#4f46e5",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"currentColor\" width=\"24\" height=\"24\"><path d=\"M3 12l9-9 9 9v9H3z\"></path></svg>"
+                },
+                {
+                  "id": "102-21",
+                  "type": "text",
+                  "name": "Today",
+                  "color": "#4f46e5",
+                  "text": "Today",
+                  "fontWeight": 500,
+                  "fontSize": 10
+                }
+              ]
+            },
+            {
+              "id": "102-22",
+              "name": "Box",
+              "layout": "column",
+              "gap": 4,
+              "align": "center",
+              "textStyle": {
+                "color": "#9ca3af",
+                "fontSize": 10
+              },
+              "children": [
+                {
+                  "id": "102-23",
+                  "type": "svg",
+                  "name": "svg",
+                  "w": 24,
+                  "h": 24,
+                  "color": "#9ca3af",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" width=\"24\" height=\"24\"><circle cx=\"12\" cy=\"12\" r=\"9\"></circle></svg>"
+                },
+                {
+                  "id": "102-24",
+                  "type": "text",
+                  "name": "Calendar",
+                  "color": "#9ca3af",
+                  "text": "Calendar",
+                  "fontSize": 10
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "nextId": 25
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+package designobo
+
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import r "render"
+import sdl "vendor:sdl3"
+
+// Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
+// web app, kept in one SQLite file.
+
+FONTS :: [4][]u8{#load("../assets/fonts/InterVariable.ttf"), #load("../assets/fonts/InterVariable-Italic.ttf"), #load("../assets/fonts/NotoColorEmoji-COLRv1.ttf"), #load("../assets/fonts/FunnelDisplay-Variable.ttf")}
+
+main :: proc() {
+	if len(os.args) > 1 && os.args[1] == "ctl" do os.exit(ctl_main())
+	if len(os.args) > 1 && os.args[1] != "seed" do os.exit(cli_main())
+	if len(os.args) > 1 && os.args[1] == "seed" {
+		if !db_open() do os.exit(1)
+		os.exit(seed() ? 0 : 1)
+	}
+	w, h: i32 = 1440, 900
+	if s := os.get_env("DESIGNOBO_SIZE", context.temp_allocator); s != "" {
+		if i := strings.index_byte(s, 'x'); i > 0 {
+			ww, _ := strconv.parse_int(s[:i])
+			hh, _ := strconv.parse_int(s[i + 1:])
+			w, h = i32(ww), i32(hh)
+		}
+	}
+	script_init()
+	hidden := (script_running() || control_wanted()) && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
+	platform_init(w, h, hidden)
+	if !db_open() do os.exit(1)
+	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && library_empty() do seed()
+
+	dev := sdl.CreateGPUDevice({.MSL}, false, nil)
+	if dev == nil do die("SDL_CreateGPUDevice")
+	if !sdl.ClaimWindowForGPUDevice(dev, plat.window) do die("SDL_ClaimWindowForGPUDevice")
+	_ = sdl.SetGPUSwapchainParameters(dev, plat.window, .SDR, .VSYNC)
+	r.host_init(dev, plat.window, sdl.GetGPUSwapchainTextureFormat(dev, plat.window), FONTS)
+	r.host.hidden = plat.hidden
+	r.host.image_source = proc(url: string) -> []u8 {return image_bytes(url)}
+	if !r.renderer_init(plat.w, plat.h, plat.density) {
+		fmt.eprintln("designobo: the renderer failed to start")
+		os.exit(1)
+	}
+	control_init()
+	prefs_load()
+
+	app.bare = strings.has_prefix(os.get_env("DESIGNOBO_DO", context.temp_allocator), "bare:")
+	if app.bare {
+		// Screenshots are the frame's size, however small.
+		_ = sdl.SetWindowMinimumSize(plat.window, 1, 1)
+		_ = sdl.SetWindowSize(plat.window, w, h)
+		_ = sdl.SyncWindow(plat.window)
+	} else if id, ok := strconv.parse_i64(pref_get("project", frame_alloc())); ok && id > 0 && os.get_env("DESIGNOBO_HOME", context.temp_allocator) == "" {
+		app.projects = list_projects(sort = dash.sort)
+		open_project(id)
+	} else {
+		open_dashboard()
+	}
+
+	settle := 0
+	for !plat.quit {
+		pending := len(r.host.image_requests) > 0 || len(r.host.font_requests) > 0 || len(r.host.file_requests) > 0
+		wait := !ui.busy && !script_running() && settle == 0 && !r.st.dirty && !pending && script.tail == 0
+		if settle > 0 do settle -= 1
+		timeout: f64 = -1
+		if ui.wake_at > 0 do timeout = max(ui.wake_at - now(), 0)
+		// The CLI, run by an agent, may write the library meanwhile: look twice a second.
+		if timeout < 0 || timeout > 0.5 do timeout = 0.5
+		polled := r.real_ms()
+		platform_poll(wait, timeout)
+		// While recording, time spent waiting for something to happen passes as it does.
+		if r.clock.virtual && wait do r.clock.ms += r.real_ms() - polled
+		if plat.input do settle = 2
+		changed := outside_changes()
+		if wait && !plat.input && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
+			free_all(context.temp_allocator)
+			continue
+		}
+		if ui.wake_at > 0 && now() >= ui.wake_at do ui.wake_at = 0
+		script_step()
+		if r.host_poll() do r.st.dirty = true
+
+		t0 := r.real_ms()
+		script_before_frame()
+		frame()
+		script_after_frame()
+		control_frame(r.real_ms() - t0)
+
+		if app.cam_dirty > 0 {
+			if now() - app.cam_dirty > 1 {
+				save_camera_now()
+				app.cam_dirty = 0
+			} else {
+				wake_in(1.05)
+			}
+		}
+		if script.record != nil {
+			// Recordings keep a short beat after anything happens and cut the idle time between,
+			// such as an agent thinking between two `designobo ctl` calls.
+			if script_running() || plat.input || changed || ui.busy do script.tail = RECORD_TAIL
+			else if script.tail > 0 do script.tail -= 1
+		} else {
+			script.tail = 0
+		}
+		free_all(context.temp_allocator)
+	}
+	record_stop()
+	save_camera_now()
+	end_text_edit()
+	db_close()
+	if script.failed do os.exit(1)
+}
+
+frame :: proc() {
+	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
+	ui_begin()
+	set_cursor(.Default)
+	global_keys()
+	nav_keys()
+	switch app.screen {
+	case .Dashboard:
+		r.render_begin(false)
+		dashboard()
+		dashboard_menus()
+	case .Editor:
+		if app.bare {
+			r.render_begin(true)
+			break
+		}
+		cam_glide_step()
+		if ui.menu == 0 && dlg.kind == .None && !pal.open do canvas_input()
+		r.render_begin(true)
+		comment_pins()
+		editor_chrome()
+		editor_menus()
+		if r.st.zooming do ui.busy = true
+	}
+	dialog()
+	palette()
+	draw_toast()
+	script_overlay()
+	ui_end()
+	platform_show()
+	if r.render_end() do ui.busy = true
+	if r.pending_loads() > 0 do ui.busy = true
+}
+
+global_keys :: proc() {
+	if ui.focus != 0 || r.st.te.active || dlg.kind != .None do return
+	if key(sdl.K_W, {.Cmd}) {
+		if app.screen == .Editor do open_dashboard()
+		else do plat.quit = true
+	}
+	if key(sdl.K_Q, {.Cmd}) do plat.quit = true
+	if app.screen == .Editor && key(sdl.K_ESCAPE, {.Cmd}) do open_dashboard()
+}
+
+draw_toast :: proc() {
+	if app.toast == "" do return
+	age := ui.t - app.toast_t
+	if age > 2.5 do return
+	wake_in(2.5 - age + 0.01)
+	w := measure(app.toast, BODY) + 32
+	a := Rect{(plat.w - w) / 2, plat.h - 120, w, 36}
+	shadow(a, 9, {0, 8}, 20, rgb(0x000000, 90))
+	rrect(a, 9, RAISED)
+	stroke(a, 9, 1, LINE)
+	mid_text(a.x + 16, a.y + 18, app.toast, BODY, TEXT)
+}

@@ -1,0 +1,515 @@
+{
+  "background": "#e5e7eb",
+  "frames": [
+    {
+      "id": "104-0",
+      "name": "stacking",
+      "x": 0,
+      "y": 0,
+      "w": 800,
+      "h": 900,
+      "layout": "column",
+      "align": "stretch",
+      "fill": "#ffffff",
+      "children": [
+        {
+          "id": "104-1",
+          "name": "Centered",
+          "layout": "column",
+          "padding": 16,
+          "align": "stretch",
+          "fill": "#e2e8f0",
+          "children": [
+            {
+              "id": "104-2",
+              "name": "Column",
+              "w": "fill",
+              "h": 40,
+              "maxW": 420,
+              "margin": [
+                0,
+                "auto"
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#6366f1"
+            },
+            {
+              "id": "104-3",
+              "name": "Pushed",
+              "w": 120,
+              "h": 24,
+              "margin": [
+                12,
+                0,
+                0,
+                "auto"
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#0ea5e9"
+            },
+            {
+              "id": "104-4",
+              "type": "text",
+              "name": "Caption",
+              "margin": [
+                12,
+                40,
+                0,
+                40
+              ],
+              "color": "#334155",
+              "text": "Block children: margin 0 auto centers, margin-left auto pushes right.",
+              "own": [
+                "color",
+                "fontSize"
+              ],
+              "fontSize": 14
+            }
+          ]
+        },
+        {
+          "id": "104-5",
+          "name": "Nav",
+          "margin": [
+            16,
+            24,
+            0,
+            24
+          ],
+          "layout": "row",
+          "gap": 8,
+          "padding": [
+            12,
+            16
+          ],
+          "align": "center",
+          "fill": "#0f172a",
+          "children": [
+            {
+              "id": "104-6",
+              "name": "Logo",
+              "w": 32,
+              "h": 32,
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#f59e0b",
+              "radius": 8
+            },
+            {
+              "id": "104-7",
+              "name": "Link",
+              "w": 60,
+              "h": 12,
+              "margin": [
+                0,
+                0,
+                0,
+                24
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#64748b"
+            },
+            {
+              "id": "104-8",
+              "name": "Button",
+              "w": 96,
+              "h": 32,
+              "margin": [
+                0,
+                0,
+                0,
+                "auto"
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#22c55e",
+              "radius": 8
+            }
+          ]
+        },
+        {
+          "id": "104-9",
+          "name": "Avatars",
+          "layout": "row",
+          "padding": [
+            16,
+            24
+          ],
+          "align": "stretch",
+          "children": [
+            {
+              "id": "104-10",
+              "name": "A1",
+              "w": 48,
+              "h": 48,
+              "z": 3,
+              "layout": "column",
+              "padding": 3,
+              "align": "stretch",
+              "fill": "#ef4444",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 3
+              },
+              "radius": 24
+            },
+            {
+              "id": "104-11",
+              "name": "A2",
+              "w": 48,
+              "h": 48,
+              "margin": [
+                0,
+                0,
+                0,
+                -16
+              ],
+              "z": 2,
+              "layout": "column",
+              "padding": 3,
+              "align": "stretch",
+              "fill": "#f97316",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 3
+              },
+              "radius": 24
+            },
+            {
+              "id": "104-12",
+              "name": "A3",
+              "w": 48,
+              "h": 48,
+              "margin": [
+                0,
+                0,
+                0,
+                -16
+              ],
+              "z": 1,
+              "layout": "column",
+              "padding": 3,
+              "align": "stretch",
+              "fill": "#eab308",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 3
+              },
+              "radius": 24
+            },
+            {
+              "id": "104-13",
+              "name": "A4",
+              "w": 48,
+              "h": 48,
+              "margin": [
+                0,
+                0,
+                0,
+                -16
+              ],
+              "layout": "column",
+              "padding": 3,
+              "align": "stretch",
+              "fill": "#84cc16",
+              "stroke": {
+                "color": "#ffffff",
+                "width": 3
+              },
+              "radius": 24
+            }
+          ]
+        },
+        {
+          "id": "104-14",
+          "name": "Center box",
+          "h": 120,
+          "margin": [
+            0,
+            24
+          ],
+          "layout": "row",
+          "align": "stretch",
+          "fill": "#fde68a",
+          "children": [
+            {
+              "id": "104-15",
+              "name": "Dot",
+              "w": 40,
+              "h": 40,
+              "margin": "auto",
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#b45309",
+              "radius": 20
+            }
+          ]
+        },
+        {
+          "id": "104-16",
+          "name": "Stage",
+          "h": 160,
+          "margin": [
+            16,
+            24
+          ],
+          "layout": "column",
+          "align": "stretch",
+          "fill": "#e0e7ff",
+          "children": [
+            {
+              "id": "104-18",
+              "name": "Front card",
+              "w": 160,
+              "h": 80,
+              "margin": [
+                40,
+                0,
+                0,
+                60
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#f472b6"
+            },
+            {
+              "id": "104-20",
+              "name": "Raised",
+              "w": 120,
+              "h": 40,
+              "margin": [
+                -30,
+                0,
+                0,
+                180
+              ],
+              "z": 1,
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#0891b2"
+            },
+            {
+              "id": "104-17",
+              "name": "Behind",
+              "x": 0,
+              "y": 0,
+              "w": 100,
+              "h": 100,
+              "absolute": true,
+              "margin": [
+                12,
+                0,
+                0,
+                12
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#4f46e5"
+            },
+            {
+              "id": "104-19",
+              "name": "Modal",
+              "x": 0,
+              "y": 0,
+              "right": 0,
+              "bottom": 0,
+              "w": 120,
+              "h": 60,
+              "absolute": true,
+              "margin": "auto",
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#10b981"
+            }
+          ]
+        },
+        {
+          "id": "104-21",
+          "name": "Layers",
+          "z": 0,
+          "layout": "row",
+          "padding": [
+            0,
+            24
+          ],
+          "align": "stretch",
+          "children": [
+            {
+              "id": "104-22",
+              "name": "Over",
+              "w": 120,
+              "h": 60,
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#facc15"
+            },
+            {
+              "id": "104-23",
+              "name": "Under",
+              "w": 120,
+              "h": 60,
+              "margin": [
+                0,
+                0,
+                0,
+                -40
+              ],
+              "z": -1,
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#a855f7"
+            }
+          ]
+        },
+        {
+          "id": "104-24",
+          "name": "Chips",
+          "w": 400,
+          "margin": [
+            16,
+            24,
+            0,
+            24
+          ],
+          "layout": "row",
+          "gap": 8,
+          "align": "stretch",
+          "wrap": true,
+          "fill": "#f1f5f9",
+          "children": [
+            {
+              "id": "104-25",
+              "name": "Box",
+              "w": 80,
+              "h": 28,
+              "margin": [
+                4,
+                6
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#cbd5e1",
+              "radius": 14
+            },
+            {
+              "id": "104-26",
+              "name": "Box",
+              "w": 80,
+              "h": 28,
+              "margin": [
+                4,
+                6
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#cbd5e1",
+              "radius": 14
+            },
+            {
+              "id": "104-27",
+              "name": "Box",
+              "w": 80,
+              "h": 28,
+              "margin": [
+                4,
+                6
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#cbd5e1",
+              "radius": 14
+            },
+            {
+              "id": "104-28",
+              "name": "Box",
+              "w": 80,
+              "h": 28,
+              "margin": [
+                4,
+                6
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#cbd5e1",
+              "radius": 14
+            },
+            {
+              "id": "104-29",
+              "name": "Box",
+              "w": 80,
+              "h": 28,
+              "margin": [
+                4,
+                6
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#cbd5e1",
+              "radius": 14
+            }
+          ]
+        },
+        {
+          "id": "104-30",
+          "name": "Fill row",
+          "h": 48,
+          "margin": [
+            16,
+            24
+          ],
+          "layout": "row",
+          "gap": 12,
+          "align": "stretch",
+          "children": [
+            {
+              "id": "104-31",
+              "name": "Wide",
+              "w": "fill",
+              "margin": [
+                0,
+                20,
+                0,
+                0
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#94a3b8"
+            },
+            {
+              "id": "104-32",
+              "name": "Inset",
+              "w": "fill",
+              "margin": [
+                8,
+                0
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#475569"
+            },
+            {
+              "id": "104-33",
+              "name": "Low",
+              "w": 60,
+              "h": 20,
+              "alignSelf": "center",
+              "margin": [
+                20,
+                0,
+                0,
+                0
+              ],
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#1e293b"
+            }
+          ]
+        }
+      ],
+      "nextId": 34
+    }
+  ]
+}

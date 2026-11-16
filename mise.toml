@@ -1,0 +1,123 @@
+[tools]
+odin = "dev-2026-11a"
+"cargo:naga-cli" = "30.0.1"
+
+[env]
+LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
+
+# The renderer's native libraries (HarfBuzz, FreeType, SheenBidi, libunibreak, resvg) and SQLite,
+# built once from pinned sources into build/lib.
+[tasks.libs]
+description = "Build the native libraries into build/lib"
+sources = ["lib/build.sh", "lib/svgr/src/*.rs", "lib/config/*.h"]
+outputs = ["build/lib/libharfbuzz.a", "build/lib/libfreetype.a", "build/lib/libsheenbidi.a", "build/lib/libunibreak.a", "build/lib/libsvgr.a"]
+run = "lib/build.sh"
+
+[tasks.sqlite]
+description = "Compile the vendored SQLite into build/lib/libsqlite3.a"
+sources = ["vendor/sqlite/sqlite3.c", "vendor/sqlite/sqlite3.h"]
+outputs = ["build/lib/libsqlite3.a"]
+run = [
+  "mkdir -p build/lib",
+  "clang -O2 -mmacosx-version-min=13.0 -c vendor/sqlite/sqlite3.c -o build/sqlite3.o -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE",
+  "rm -f build/lib/libsqlite3.a",
+  "ar rcs build/lib/libsqlite3.a build/sqlite3.o",
+  "rm build/sqlite3.o",
+]
+
+# The renderer's WGSL shader, translated to Metal for the SDL GPU API.
+[tasks.msl]
+description = "Translate src/render/gpu.wgsl into src/render/gpu.metal"
+sources = ["src/render/gpu.wgsl", "src/render/msl.sh"]
+outputs = ["src/render/gpu.metal"]
+dir = "src/render"
+run = "./msl.sh"
+
+[tasks.build]
+description = "Build the optimized app, which is also the agent CLI, into build/designobo"
+depends = ["libs", "sqlite", "msl"]
+run = "odin build src -out:build/designobo -o:speed \"$LINK\""
+
+[tasks.build-dev]
+description = "Build unoptimized into build/designobo-dev"
+depends = ["libs", "sqlite", "msl"]
+run = "odin build src -out:build/designobo-dev -o:none -debug \"$LINK\""
+
+# Development runs on build/dev.db, filled with the test designs the first time.
+[tasks.dev]
+description = "Build unoptimized (about half a second) and open the app on the development library"
+depends = ["build-dev"]
+env = { DESIGNOBO_DB = "build/dev.db", DESIGNOBO_SEED = "1" }
+run = "./build/designobo-dev"
+
+[tasks.seed]
+description = "Refill the development library with the test designs"
+depends = ["build"]
+run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm && DESIGNOBO_DB=build/dev.db ./build/designobo seed"
+
+# Regenerates src/icons.odin from the web app's icons and logo.
+[tasks.icons]
+description = "Generate src/icons.odin from the web app's icons"
+dir = ".."
+run = "go run ./designobo-desktop/tools/icons"
+
+[tasks.run]
+description = "Build and open the app on your real library"
+depends = ["build"]
+run = "./build/designobo"
+
+[tasks.check]
+description = "Type-check the app and check the shader is current"
+depends = ["libs", "sqlite"]
+run = ["odin check src -vet-unused -vet-using-stmt -strict-style", "cd src/render && ./msl.sh --check"]
+
+# The design engine's tests; UPDATE_GOLDEN=1 rewrites src/design/testdata.
+[tasks.test]
+description = "Run the design engine's tests"
+run = [
+  "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
+  "./build/design-test",
+]
+
+# Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
+[tasks.link]
+description = "Link ~/.local/bin/designobo to build/designobo"
+depends = ["build"]
+run = """
+mkdir -p ~/.local/bin
+ln -sf "$PWD/build/designobo" ~/.local/bin/designobo
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your PATH" ;; esac
+"""
+
+[tasks.fmt]
+description = "Format the Odin sources"
+run = "odinfmt -w src"
+
+# Drive a running app step by step: `build/designobo ctl STEP...` (see src/script.odin).
+# Hidden, on a copy of the seeded library; DESIGNOBO_SHOW=1 shows the window.
+[tasks.control]
+description = "Run the app hidden for `build/designobo ctl` to drive"
+depends = ["build"]
+run = """
+mkdir -p build/test
+cp build/dev.db build/test/control.db 2>/dev/null || DESIGNOBO_DB=build/test/control.db ./build/designobo seed
+rm -f build/test/control.db-wal build/test/control.db-shm
+DESIGNOBO_DB=build/test/control.db DESIGNOBO_CONTROL=1 DESIGNOBO_HOME=1 exec ./build/designobo
+"""
+
+# A recorded session to drive and watch afterwards: `mise run session -- start`, then `do STEP...`,
+# `cli ARGS...`, `stop` (see tools/session).
+[tasks.session]
+description = "Record a driven session of the app into build/sessions"
+run = "tools/session"
+
+# The end-to-end check: a scripted session on a fresh library, saved as shots and a video in
+# build/test, with what each step said.
+[tasks.e2e]
+description = "Run the scripted end-to-end session into build/test"
+depends = ["build"]
+run = "tests/e2e.sh"
+
+[tasks.clean]
+description = "Remove build/"
+run = "rm -rf build"

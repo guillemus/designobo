@@ -1,0 +1,421 @@
+#+feature dynamic-literals
+package design
+
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+
+// Node ids are "<frame file id>-<n>", so an id alone locates its frame.
+
+node_id :: proc(file_id: i64, n: int) -> string {
+	return concat(i64toa(file_id), "-", itoa(n))
+}
+
+root_id :: proc(file_id: i64) -> string {return node_id(file_id, 0)}
+
+parse_node_id :: proc(id: string) -> (file_id: i64, n: int, err: string) {
+	bad :: proc(id: string) -> (i64, int, string) {
+		return 0, 0, errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(id))
+	}
+	file, number, ok := cut(id, "-")
+	if !ok do return bad(id)
+	f, fok := parse_i64(file)
+	if !fok || f <= 0 do return bad(id)
+	v, vok := atoi(number)
+	if !vok || v < 0 || itoa(v) != number do return bad(id)
+	return f, v, ""
+}
+
+// file_id_of returns the id of the frame file a node id belongs to, derived and state ids included.
+file_id_of :: proc(node_id: string) -> (i64, string) {
+	layer, _ := split_state_id(node_id)
+	own, _, _ := cut(layer, "/")
+	file_id, _, err := parse_node_id(own)
+	if err != "" do return 0, errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(node_id))
+	return file_id, ""
+}
+
+// A layer of an expanded instance has a derived id: the instance's id, then the layer's id in its
+// component, such as 12-7/40-3. Derived ids are only in what is drawn, never stored.
+
+derived_id :: proc(instance_id, inner: string) -> string {return concat(instance_id, "/", inner)}
+
+split_derived_id :: proc(id: string) -> (instance_id, inner: string, ok: bool) {
+	instance_id, inner, ok = cut(id, "/")
+	return instance_id, inner, ok && inner != ""
+}
+
+// parse_layer_id checks a node id or a derived one, in a state or not.
+parse_layer_id :: proc(id: string) -> string {
+	layer, state, in_state := cut(id, "@")
+	if in_state && state != "default" && !valid_state_name(state) {
+		return errf("%s %s: a state follows @, such as 12-3@loading", ERR_INVALID_NODE_ID, quote(id))
+	}
+	for part in split(layer, "/") {
+		if _, _, err := parse_node_id(part); err != "" {
+			return errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(id))
+		}
+	}
+	return ""
+}
+
+is_root_id :: proc(node_id: string) -> bool {
+	_, n, err := parse_node_id(node_id)
+	return err == "" && n == 0
+}
+
+doc_file_id :: proc(d: Document) -> i64 {
+	file_id, _ := file_id_of(d.root.id)
+	return file_id
+}
+
+alloc_id :: proc(d: ^Document) -> string {
+	id := node_id(doc_file_id(d^), d.next_id)
+	d.next_id += 1
+	return id
+}
+
+is_derived_id :: proc(id: string) -> bool {return contains(id, "/")}
+
+// A layer as one of its frame's states shows it is its id, "@" and the state, such as
+// 12-4@view=list. The canvas draws each state as a card with these ids.
+
+state_id :: proc(id, state: string) -> string {
+	if state == "" || state == "default" do return id
+	return concat(id, "@", state)
+}
+
+// split_state_id splits a node id into the layer's id and the state it names, "" for the default.
+split_state_id :: proc(id: string) -> (layer, state: string) {
+	layer, state, _ = cut(trim_space(id), "@")
+	if state == "default" do state = ""
+	return
+}
+
+base_of :: proc(n: Node) -> ^Base {
+	switch v in n {
+	case ^Box:
+		return &v.base
+	case ^Rect:
+		return &v.base
+	case ^Text:
+		return &v.base
+	case ^Image:
+		return &v.base
+	case ^SVG:
+		return &v.base
+	case ^Instance:
+		return &v.base
+	}
+	panic("design: unknown node")
+}
+
+type_of :: proc(n: Node) -> string {
+	switch _ in n {
+	case ^Box:
+		return "box"
+	case ^Rect:
+		return "rect"
+	case ^Text:
+		return "text"
+	case ^Image:
+		return "image"
+	case ^SVG:
+		return "svg"
+	case ^Instance:
+		return "instance"
+	}
+	panic("design: unknown node")
+}
+
+children_of :: proc(n: Node) -> []Node {
+	#partial switch v in n {
+	case ^Box:
+		return v.children[:]
+	case ^Instance:
+		return v.children[:]
+	}
+	return nil
+}
+
+// walk visits n and its descendants depth first; returning false skips a node's children.
+walk :: proc(n: Node, data: rawptr, visit: proc(n: Node, depth: int, data: rawptr) -> bool, depth := 0) {
+	if !visit(n, depth, data) do return
+	for child in children_of(n) do walk(child, data, visit, depth + 1)
+}
+
+Visited :: struct {
+	node:  Node,
+	depth: int,
+}
+
+// all_nodes lists n and its descendants depth first, for walks that visit every node.
+all_nodes :: proc(n: Node) -> [dynamic]Visited {
+	out: [dynamic]Visited
+	rec :: proc(out: ^[dynamic]Visited, n: Node, depth: int) {
+		append(out, Visited{n, depth})
+		for child in children_of(n) do rec(out, child, depth + 1)
+	}
+	rec(&out, n, 0)
+	return out
+}
+
+Located :: struct {
+	node:   Node,
+	parent: ^Box,
+	index:  int,
+	// path holds the ancestors, root first.
+	path:   []^Box,
+	// holder is the instance whose slot box this is; such a box has no parent box.
+	holder: ^Instance,
+}
+
+located_is_root :: proc(l: ^Located) -> bool {return l.parent == nil && l.holder == nil}
+
+// Tree indexes a document for one operation.
+Tree :: struct {
+	doc:   ^Document,
+	nodes: map[string]^Located,
+}
+
+index_tree :: proc(doc: ^Document) -> ^Tree {
+	t := new(Tree)
+	t.doc = doc
+	t.nodes = make(map[string]^Located)
+	rec :: proc(t: ^Tree, n: Node, parent: ^Box, holder: ^Instance, index: int, path: []^Box) {
+		l := new(Located)
+		l^ = Located{n, parent, index, path, holder}
+		t.nodes[base_of(n).id] = l
+		#partial switch v in n {
+		case ^Box:
+			child_path := make([]^Box, len(path) + 1)
+			copy(child_path, path)
+			child_path[len(path)] = v
+			for child, i in v.children do rec(t, child, v, nil, i, child_path)
+		case ^Instance:
+			for child, i in v.children do rec(t, child, nil, v, i, path)
+		}
+	}
+	rec(t, doc.root, nil, nil, 0, nil)
+	return t
+}
+
+tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
+	file_id, err := file_id_of(id)
+	if err != "" do return nil, err
+	own := doc_file_id(t.doc^)
+	if file_id != own {
+		return nil, errf("%s: %s belongs to frame %d, not to frame %d", ERR_UNKNOWN_NODE, id, file_id, own)
+	}
+	found, ok := t.nodes[id]
+	if !ok {
+		return nil, errf("%s: %s is not in frame %d; call get_tree to see its current nodes", ERR_UNKNOWN_NODE, id, file_id)
+	}
+	return found, ""
+}
+
+tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
+	found, err := tree_find(t, id)
+	if err != "" do return nil, nil, err
+	box, ok := found.node.(^Box)
+	if !ok {
+		return nil, nil, errf("%s: %s is a %s and cannot have children; use a box", ERR_NOT_BOX, id, type_of(found.node))
+	}
+	return box, found, ""
+}
+
+is_ancestor :: proc(ancestor: ^Box, of: ^Located) -> bool {
+	return slice.contains(of.path, ancestor)
+}
+
+count_nodes :: proc(n: Node) -> int {
+	return len(all_nodes(n))
+}
+
+subtree_depth :: proc(n: Node) -> int {
+	deepest := 0
+	for v in all_nodes(n) do deepest = max(deepest, v.depth)
+	return deepest
+}
+
+clone_node :: proc(n: Node) -> Node {
+	switch v in n {
+	case ^Box:
+		c := new(Box)
+		c^ = v^
+		c.paint = clone_paint(v.paint)
+		c.base = clone_base(v.base)
+		c.grid.columns = clone_array(v.grid.columns)
+		c.grid.rows = clone_array(v.grid.rows)
+		c.children = make([dynamic]Node, len(v.children))
+		for child, i in v.children do c.children[i] = clone_node(child)
+		return c
+	case ^Rect:
+		c := new(Rect)
+		c^ = v^
+		c.base = clone_base(v.base)
+		c.paint = clone_paint(v.paint)
+		return c
+	case ^Text:
+		c := new(Text)
+		c^ = v^
+		c.base = clone_base(v.base)
+		c.spans = clone_array(v.spans)
+		return c
+	case ^Image:
+		c := new(Image)
+		c^ = v^
+		c.base = clone_base(v.base)
+		c.paint = clone_paint(v.paint)
+		return c
+	case ^SVG:
+		c := new(SVG)
+		c^ = v^
+		c.base = clone_base(v.base)
+		return c
+	case ^Instance:
+		c := new(Instance)
+		c^ = v^
+		c.base = clone_base(v.base)
+		c.props = clone_map(v.props)
+		c.overrides = clone_changes(v.overrides)
+		c.children = make([dynamic]Node, len(v.children))
+		for child, i in v.children do c.children[i] = clone_node(child)
+		return c
+	}
+	panic("design: unknown node")
+}
+
+// Go shared the base's slices and maps between clones and never wrote through them; Odin's
+// dynamic arrays append in place, so clones get their own.
+clone_base :: proc(b: Base) -> Base {
+	b := b
+	b.transforms = clone_array(b.transforms)
+	b.vars = clone_map(b.vars)
+	return b
+}
+
+clone_changes :: proc(changes: map[string]Change) -> map[string]Change {
+	if changes == nil do return nil
+	out := make(map[string]Change)
+	for id, change in changes {
+		change := change
+		change.css = clone_map(change.css)
+		change.props = clone_map(change.props)
+		change.children = clone_array(change.children)
+		out[id] = change
+	}
+	return out
+}
+
+clone_states :: proc(states: []State) -> [dynamic]State {
+	out: [dynamic]State
+	for s in states do append(&out, State{s.name, clone_changes(s.changes)})
+	return out
+}
+
+clone_paint :: proc(p: Paint) -> Paint {
+	p := p
+	p.shadows = clone_array(p.shadows)
+	if gradient, ok := p.fill.(Linear_Gradient); ok {
+		gradient.stops = clone_array(gradient.stops)
+		p.fill = gradient
+	}
+	return p
+}
+
+clone_document :: proc(doc: Document) -> Document {
+	root, _ := clone_node(doc.root).(^Box)
+	return Document {
+		root = root,
+		next_id = doc.next_id,
+		states = clone_states(doc.states[:]),
+		hug_w = doc.hug_w,
+		hug_h = doc.hug_h,
+		theme = doc.theme,
+		theme_key = doc.theme_key,
+		root_text = doc.root_text,
+	}
+}
+
+// renumber gives n and its descendants new ids from doc, recording old→new in ids.
+renumber :: proc(doc: ^Document, n: Node, ids: ^map[string]string) {
+	for v in all_nodes(n) {
+		b := base_of(v.node)
+		next := alloc_id(doc)
+		ids[b.id] = next
+		b.id = next
+	}
+}
+
+insert_at :: proc(children: ^[dynamic]Node, index: int, nodes: ..Node) {
+	index := min(max(index, 0), len(children))
+	inject_at(children, index, ..nodes)
+}
+
+// Warning is input that was not converted exactly, with what an agent needs to fix it.
+Warning :: struct {
+	// element describes where it happened: the tag with its id or name, or a node id.
+	element:    string,
+	property:   string,
+	value:      string,
+	problem:    string,
+	suggestion: string,
+	// more counts other elements with the same problem, reported once.
+	more:       int,
+}
+
+warning_string :: proc(w: Warning) -> string {
+	s := strings.builder_make()
+	strings.write_string(&s, w.element)
+	if w.property != "" {
+		fmt.sbprintf(&s, " %s", w.property)
+		if w.value != "" do fmt.sbprintf(&s, ": %s", w.value)
+	}
+	fmt.sbprintf(&s, " — %s", w.problem)
+	if w.suggestion != "" do fmt.sbprintf(&s, "; %s", w.suggestion)
+	if w.more == 1 {
+		strings.write_string(&s, " (also on 1 more element)")
+	} else if w.more > 1 {
+		fmt.sbprintf(&s, " (also on %d more elements)", w.more)
+	}
+	return strings.to_string(s)
+}
+
+Warnings :: struct {
+	list:    [dynamic]Warning,
+	index:   map[string]int,
+	dropped: int,
+}
+
+warnings_add :: proc(ws: ^Warnings, w: Warning) {
+	if ws.index == nil do ws.index = make(map[string]int)
+	key := concat(w.property, "\x00", w.value, "\x00", w.problem)
+	if i, ok := ws.index[key]; ok {
+		if ws.list[i].element != w.element do ws.list[i].more += 1
+		return
+	}
+	if len(ws.list) >= MAX_WARNINGS {
+		ws.dropped += 1
+		return
+	}
+	ws.index[key] = len(ws.list)
+	append(&ws.list, w)
+}
+
+warnings_result :: proc(ws: ^Warnings) -> [dynamic]Warning {
+	if ws.dropped == 0 do return ws.list
+	append(&ws.list, Warning{element = "html", problem = fmt.aprintf("%d more warnings were left out", ws.dropped)})
+	return ws.list
+}
+
+// Scope reports warnings about one element or node.
+Scope :: struct {
+	ws:      ^Warnings,
+	element: string,
+}
+
+warn :: proc(s: Scope, property, value, problem, suggestion: string) {
+	if is_discard(s) do return
+	warnings_add(s.ws, Warning{element = s.element, property = property, value = value, problem = problem, suggestion = suggestion})
+}

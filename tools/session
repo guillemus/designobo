@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# A recorded session of the app, driven by an agent or by hand, to see what happened afterwards:
+#
+#   tools/session start [name]   the app, hidden, on a fresh copy of the test designs, recording
+#   tools/session do STEP...     drive it (src/script.odin's steps: snapshot, click:@Comments, ...)
+#   tools/session cli ARGS...    designobo (the CLI) on the session's library, noted in the log and video
+#   tools/session shot           save what the app shows now and print the png's path
+#   tools/session stop           finish: prints the video, its contact sheet and the logs
+#
+# Everything lands in build/sessions/NAME: video.mp4, video-sheet.png, video.log (each step and
+# what it said, at its time in the video) and app.log. Idle time between commands is cut from
+# the video, and it records faster than it plays.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=build/sessions
+app=./build/designobo
+
+dir() {
+	[[ -f $root/current ]] || {
+		echo "no session: tools/session start" >&2
+		exit 1
+	}
+	cat $root/current
+}
+
+case "${1:-}" in
+start)
+	if [[ -f $root/current ]]; then "$0" stop >/dev/null 2>&1 || true; fi
+	if [[ ! -x $app || -n $(find src -newer $app -name '*.odin' | head -1) ]]; then mise run build >/dev/null; fi
+	d=$root/${2:-$(date +%Y%m%d-%H%M%S)}
+	rm -rf "$d"
+	mkdir -p "$d"
+	DESIGNOBO_DB=$d/library.db $app seed >/dev/null
+	DESIGNOBO_DB=$d/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1440x900} DESIGNOBO_CONTROL=1 DESIGNOBO_HOME=1 \
+		nohup $app >"$d/app.log" 2>&1 &
+	echo $! >"$d/pid"
+	echo "$d" >$root/current
+	$app ctl idle "record:$d/video.mp4" | grep -v "^done in"
+	;;
+do)
+	shift
+	$app ctl "$@"
+	;;
+cli)
+	shift
+	d=$(dir)
+	$app ctl "note:\$ designobo $*" >/dev/null
+	set +e
+	out=$(DESIGNOBO_DB=$d/library.db $app "$@" 2>&1)
+	code=$?
+	set -e
+	echo "$out"
+	while IFS= read -r line; do
+		[[ -n $line ]] && $app ctl "log:  $line" >/dev/null
+	done < <(echo "$out" | head -20)
+	exit $code
+	;;
+shot)
+	d=$(dir)
+	n=$(ls "$d" | grep -c '^shot-' || true)
+	p=$d/shot-$((n + 1)).png
+	$app ctl idle "shot:$p" >/dev/null
+	echo "$p"
+	;;
+stop)
+	d=$(dir)
+	$app ctl "caption:" stop quit | grep -v "^done in" || true
+	pid=$(cat "$d/pid")
+	for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+	rm -f $root/current "$d/pid"
+	errors=$(grep -c "error: " "$d/video.log" || true)
+	echo "video  $d/video.mp4"
+	echo "sheet  $d/video-sheet.png"
+	echo "log    $d/video.log ($errors errors)"
+	echo "app    $d/app.log"
+	;;
+*)
+	sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac

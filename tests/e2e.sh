@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# End to end: a hidden app on a fresh library seeded from the fixtures, driven through real input
+# (DESIGNOBO_DO steps), then reopened to check what it saved. Shots and a video land in build/test/e2e.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out=build/test/e2e
+rm -rf "$out"
+mkdir -p "$out"
+export DESIGNOBO_DB=$out/library.db DESIGNOBO_SIZE=1440x900
+app=./build/designobo
+DESIGNOBO_DB=$DESIGNOBO_DB $app seed >/dev/null
+
+fails=0
+expect() {
+	if grep -qF -- "$2" "$1"; then
+		echo "ok   $3"
+	else
+		echo "FAIL $3: no \"$2\" in $1"
+		fails=$((fails + 1))
+	fi
+}
+
+# Landing sits at world -720,-478 in "Fidelity loop"; at the fitted zoom its body is under
+# 1100,450 and its headline under 1075,278. The add-page button is at 297,77.
+DESIGNOBO_HOME=1 DESIGNOBO_DO="idle;shot:$out/dashboard.png;state;
+open:Fidelity loop;focus:off;fit;idle;shot:$out/editor.png;
+record:$out/session.mp4;
+click:1100,450;wait:200;state;
+dbl:1075,278;dbl:1075,278;dbl:1075,278;wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;state;
+tool:rect;drag:1000,600,1060,640;wait:200;state;
+key:esc;key:esc;key:esc;click:1100,450;wait:200;
+drag:1100,450,950,350,600;wait:200;state;
+key:cmd+z;wait:200;state;
+key:shift+cmd+z;wait:200;
+key:esc;key:c;click:1000,500;type:Make the headline bigger;key:enter;wait:200;key:v;state;shot:$out/comment.png;
+key:f;wait:200;state;key:f;
+pan:0,-200,500;zoom:-120,900,450;wait:300;
+stop;shot:$out/edited.png;
+click:297,77;wait:200;state;
+tool:frame;drag:500,300,800,500;wait:200;state;shot:$out/page.png;
+home;wait:200;key:cmd+n;wait:200;state" $app >"$out/run.log" 2>&1
+
+log=$out/run.log
+expect "$log" 'at dashboard, 10 projects' "dashboard lists the seeded projects"
+expect "$log" 'selection: f103' "clicking a frame selects it"
+expect "$log" 'f103 at -1271,-845 size 1440x2092' "dragging moves it"
+expect "$log" 'redo 1' "undo takes the move back"
+expect "$log" 'selection: 1594-21' "double clicks descend to the headline"
+expect "$log" 'selection: 103-90' "the rect tool draws a layer and selects it"
+expect "$log" 'page "Page 2" (2 pages), 0 frames' "a new page opens empty"
+expect "$log" 'page "Page 2" (2 pages), 1 frames' "the frame tool draws a frame"
+expect "$log" 'comments 1 open of 1' "the comment tool leaves a comment"
+expect "$log" 'focus true' "F switches to Focus"
+expect "$log" 'at project "Untitled project", page "Page 1" (1 pages), 1 frames' "cmd+N starts a project"
+expect "$log" 'recorded ' "the session was recorded"
+
+# Reopened: the app comes back to the last project, and the edits are in the file.
+DESIGNOBO_DO="idle;state;home;state;open:Fidelity loop;page:Main;idle;select:f103;state;layers;
+open:Astryx;frame:Button=variant=destructive;idle;state;shot:$out/state.png" $app >"$out/reopen.log" 2>&1
+log=$out/reopen.log
+expect "$log" 'at project "Untitled project"' "the app reopens the last project"
+expect "$log" 'comments 1 open of 1' "the comment was saved"
+expect "$log" 'shows state "variant=destructive"' "a frame shows one of its states"
+expect "$log" 'at dashboard, 11 projects' "the new project was saved"
+expect "$log" 'f103 at -1271,-845' "the move was saved"
+expect "$log" '"Hello from the desktop" (text)' "the text edit was saved"
+expect "$log" '"Rectangle"' "the new layer was saved"
+
+# An agent's turn through the CLI: read the comment, add a frame, draw it, resolve; the app
+# then shows both.
+cli=./build/designobo
+log=$out/cli.log
+{
+	$cli ls 3
+	$cli comments 3
+	$cli new-frame 6 "Agent card" -w 320 -h 120 -styles '{"padding":"24px","background":"#eef2ff"}'
+} >"$log" 2>&1
+fid=$(awk '/^frame [0-9]+ "Agent card"/ {print $2}' "$log")
+cid=$(awk '/^comment [0-9]+,/ {sub(",", "", $2); print $2; exit}' "$log")
+{
+	echo '<p style="font-size:24px;font-weight:600;color:#312e81">Made by an agent</p>' | $cli write "$fid"
+	$cli screenshot "$fid" -o "$out/agent.png"
+	$cli resolve "$cid" "Made the headline bigger"
+} >>"$log" 2>&1
+expect "$log" 'frame 103 "Landing"' "the CLI lists frames"
+expect "$log" 'Make the headline bigger' "the CLI reads the comment"
+expect "$log" 'wrote ' "the CLI writes HTML into a new frame"
+expect "$log" "$out/agent.png" "the CLI draws the frame"
+DESIGNOBO_DO="open:Fidelity loop;page:Main;idle;state;frame:Agent card;layers" $app >"$out/agent.log" 2>&1
+log=$out/agent.log
+expect "$log" '5 frames' "the app shows the agent's frame"
+expect "$log" '"Made by an agent" (text)' "with what the agent wrote"
+expect "$log" 'comments 0 open of 1' "and the comment resolved"
+
+frames=$(ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$out/session.mp4" 2>/dev/null || echo 0)
+if [ "${frames:-0}" -gt 60 ]; then echo "ok   the video has $frames frames"; else echo "FAIL the video has ${frames:-0} frames"; fails=$((fails + 1)); fi
+
+# A recorded session aimed by name, as an agent drives one (tools/session): the time between
+# commands is cut from the video, and a step aiming at nothing fails the command.
+s=tools/session
+log=$out/session-run.log
+{
+	$s start e2e
+	$s do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@layer:Landing" state
+	sleep 2
+	$s cli comments 3
+	$s do "click:@nothing like this" && echo "missing target passed" || echo "missing target failed the command"
+	$s do home idle "down:@project:Lumen" "glide:640,330" "up:@dropzone:Favorites" wait:300 "down:@project:Astryx" "glide:500,300" "glide:432,251" "up:432,251" wait:300 home idle state
+	$s do "down:@project:Astryx#1" "glide:820,640" "up:820,640" wait:300 home idle state
+	$s do key:cmd+k "type:astryx button" wait:100 key:enter idle state
+	echo "-- back"
+	$s do home idle back idle state
+	echo "-- forward"
+	$s do "key:cmd+]" idle state
+	$s do "rclick:@project:Northwind" idle "click:@menuitem:Delete project" idle "click:@button:Delete project" idle state
+	$s stop
+} >"$log" 2>&1
+expect "$log" 'project "Fidelity loop"' "a snapshot names what's on screen"
+expect "$log" 'selection: f103' "clicks aim at layers by name"
+expect "$log" 'missing target failed the command' "aiming at nothing fails"
+expect "$log" 'favorites: Astryx, Fidelity loop, Lumen design' "projects drag into Favorites, where they're dropped"
+expect "$log" 'favorites: Fidelity loop, Lumen design' "a favorite dragged out leaves"
+expect "$log" 'selection: f79' "⌘K jumps to a frame of another project by a few words of it"
+after() { sed -n "/^-- $1\$/,/^--/p" "$log"; }
+if after back | grep -q 'zoom 2.000' && after back | grep -q 'selection: f79'; then echo "ok   back returns to the frame, camera and selection left"; else echo "FAIL back"; fails=$((fails + 1)); fi
+expect "$log" 'toast "Project deleted"' "a dialog's buttons take clicks"
+if after forward | grep -q 'at dashboard'; then echo "ok   ⌘] goes forward again"; else echo "FAIL forward"; fails=$((fails + 1)); fi
+expect build/sessions/e2e/video.log '> click:@Star Fidelity' "the session log has each step"
+expect build/sessions/e2e/video.log '$ designobo comments 3' "and the agent's commands"
+secs=$(ffprobe -v error -show_entries format=duration -of csv=p=0 build/sessions/e2e/video.mp4 2>/dev/null || echo 99)
+if awk "BEGIN {exit !($secs < 16)}"; then echo "ok   the session video cuts idle time (${secs}s)"; else echo "FAIL the session video is ${secs}s"; fails=$((fails + 1)); fi
+
+echo "shots and video in $out"
+exit $fails

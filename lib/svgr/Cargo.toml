@@ -1,0 +1,17 @@
+[package]
+name = "svgr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+# No text, fonts or raster images: the server's svg sanitizer drops those elements.
+resvg = { version = "=0.50.0", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

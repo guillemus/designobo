@@ -1,0 +1,445 @@
+{
+  "background": "#e5e7eb",
+  "frames": [
+    {
+      "id": "110-0",
+      "name": "paint",
+      "x": 0,
+      "y": 0,
+      "w": 700,
+      "h": 300,
+      "layout": "column",
+      "align": "stretch",
+      "fill": "#ffffff",
+      "children": [
+        {
+          "id": "110-1",
+          "name": "Title",
+          "layout": "column",
+          "padding": [
+            24,
+            24,
+            0,
+            24
+          ],
+          "align": "stretch",
+          "textStyle": {
+            "color": "#475569",
+            "fontSize": 13
+          },
+          "children": [
+            {
+              "id": "110-2",
+              "type": "text",
+              "name": "Inset and outer shadows, per-side borde…",
+              "color": "#475569",
+              "text": "Inset and outer shadows, per-side border colours and text decorations (CSS paints the first shadow on top).",
+              "fontSize": 13
+            }
+          ]
+        },
+        {
+          "id": "110-3",
+          "name": "Shadows",
+          "layout": "row",
+          "gap": 24,
+          "padding": 24,
+          "wrap": true,
+          "children": [
+            {
+              "id": "110-4",
+              "name": "Box",
+              "h": 28,
+              "layout": "row",
+              "padding": [
+                0,
+                12
+              ],
+              "align": "center",
+              "fill": "#ffffff",
+              "radius": 8,
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": -1,
+                  "color": "#b5b5b5",
+                  "inset": true
+                },
+                {
+                  "x": 0,
+                  "y": 0,
+                  "spread": 1,
+                  "color": "#0000001a",
+                  "inset": true
+                },
+                {
+                  "x": 0,
+                  "y": 0.5,
+                  "spread": 1.5,
+                  "color": "#ffffff",
+                  "inset": true
+                }
+              ],
+              "textStyle": {
+                "color": "#303030",
+                "fontSize": 12,
+                "fontWeight": 550
+              },
+              "children": [
+                {
+                  "id": "110-5",
+                  "type": "text",
+                  "name": "Mark as fulfilled",
+                  "color": "#303030",
+                  "text": "Mark as fulfilled",
+                  "fontWeight": 550,
+                  "fontSize": 12
+                }
+              ]
+            },
+            {
+              "id": "110-6",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "align": "stretch",
+              "radius": 12,
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "spread": 3,
+                  "color": "#005bd3"
+                }
+              ]
+            },
+            {
+              "id": "110-7",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "align": "stretch",
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": 8,
+                  "spread": 8,
+                  "color": "#ef4444"
+                }
+              ]
+            },
+            {
+              "id": "110-8",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#eeeeee",
+              "radius": 8,
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": 2,
+                  "blur": 8,
+                  "color": "#00000080",
+                  "inset": true
+                }
+              ]
+            },
+            {
+              "id": "110-9",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "padding": 4,
+              "align": "stretch",
+              "fill": "#fde68a",
+              "stroke": {
+                "color": "#333333",
+                "width": 4
+              },
+              "radius": 12,
+              "shadows": [
+                {
+                  "x": 4,
+                  "y": 4,
+                  "spread": 2,
+                  "color": "#2563eb",
+                  "inset": true
+                }
+              ]
+            },
+            {
+              "id": "110-10",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "align": "stretch",
+              "radius": 24,
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": 4,
+                  "blur": 12,
+                  "color": "#00000066"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "110-11",
+          "name": "Borders",
+          "layout": "row",
+          "gap": 24,
+          "padding": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "align": "stretch",
+          "children": [
+            {
+              "id": "110-12",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "padding": 4,
+              "align": "stretch",
+              "stroke": {
+                "color": "#ef4444",
+                "colors": [
+                  "#ef4444",
+                  "#22c55e",
+                  "#3b82f6",
+                  "#eab308"
+                ],
+                "width": 4
+              }
+            },
+            {
+              "id": "110-13",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "padding": [
+                2,
+                6,
+                10,
+                2
+              ],
+              "align": "stretch",
+              "stroke": {
+                "color": "#ef4444",
+                "colors": [
+                  "#ef4444",
+                  "#22c55e",
+                  "#3b82f6",
+                  "#eab308"
+                ],
+                "width": [
+                  2,
+                  6,
+                  10,
+                  2
+                ]
+              },
+              "radius": 16
+            },
+            {
+              "id": "110-14",
+              "name": "Box",
+              "w": 160,
+              "h": 32,
+              "layout": "column",
+              "padding": 1,
+              "align": "stretch",
+              "fill": "#ffffff",
+              "stroke": {
+                "color": "#d1d1d1",
+                "colors": [
+                  "#d1d1d1",
+                  "#d1d1d1",
+                  "#616161",
+                  "#d1d1d1"
+                ],
+                "width": 1
+              },
+              "radius": 4
+            },
+            {
+              "id": "110-15",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "padding": 2,
+              "align": "stretch",
+              "fill": "#f5f5f5",
+              "stroke": {
+                "color": "#cccccc",
+                "colors": [
+                  "#cccccc",
+                  "#cccccc",
+                  "#111111",
+                  "#cccccc"
+                ],
+                "width": 2
+              },
+              "radius": 8
+            },
+            {
+              "id": "110-16",
+              "name": "Box",
+              "w": 80,
+              "h": 48,
+              "layout": "column",
+              "align": "stretch",
+              "fill": "#f5f5f5",
+              "stroke": {
+                "color": "#ef4444",
+                "width": 0
+              },
+              "radius": 8
+            }
+          ]
+        },
+        {
+          "id": "110-17",
+          "name": "Transparent ring",
+          "layout": "row",
+          "gap": 24,
+          "padding": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "align": "stretch",
+          "children": [
+            {
+              "id": "110-18",
+              "name": "Box",
+              "w": 120,
+              "h": 36,
+              "layout": "column",
+              "align": "stretch",
+              "radius": 8,
+              "shadows": [
+                {
+                  "x": 0,
+                  "y": 0,
+                  "spread": 2,
+                  "color": "#2563eb"
+                },
+                {
+                  "x": 0,
+                  "y": 6,
+                  "blur": 16,
+                  "color": "#0f172a59"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "110-19",
+          "name": "Decorations",
+          "layout": "row",
+          "gap": 20,
+          "padding": [
+            0,
+            24,
+            24,
+            24
+          ],
+          "align": "stretch",
+          "textStyle": {
+            "fontSize": 20
+          },
+          "children": [
+            {
+              "id": "110-20",
+              "type": "text",
+              "name": "Double",
+              "text": "Double",
+              "own": [
+                "decoration"
+              ],
+              "decoration": "underline double",
+              "fontSize": 20
+            },
+            {
+              "id": "110-21",
+              "type": "text",
+              "name": "Dotted",
+              "text": "Dotted",
+              "own": [
+                "decoration"
+              ],
+              "decoration": "underline dotted #2563eb",
+              "fontSize": 20
+            },
+            {
+              "id": "110-22",
+              "type": "text",
+              "name": "Dashed",
+              "text": "Dashed",
+              "own": [
+                "decoration"
+              ],
+              "decoration": "underline dashed 2px",
+              "fontSize": 20
+            },
+            {
+              "id": "110-23",
+              "type": "text",
+              "name": "Over",
+              "text": "Over",
+              "own": [
+                "decoration"
+              ],
+              "decoration": "overline",
+              "fontSize": 20
+            },
+            {
+              "id": "110-24",
+              "type": "text",
+              "name": "Both",
+              "text": "Both",
+              "own": [
+                "decoration"
+              ],
+              "decoration": "underline line-through",
+              "fontSize": 20
+            },
+            {
+              "id": "110-25",
+              "type": "text",
+              "name": "Read the terms",
+              "spans": [
+                {
+                  "text": "Read the "
+                },
+                {
+                  "text": "terms",
+                  "decoration": "underline wavy #ef4444"
+                }
+              ],
+              "fontSize": 20
+            }
+          ]
+        }
+      ],
+      "nextId": 26
+    }
+  ]
+}

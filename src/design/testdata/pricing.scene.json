@@ -1,0 +1,484 @@
+{
+  "background": "#e5e7eb",
+  "frames": [
+    {
+      "id": "103-0",
+      "name": "pricing",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "layout": "column",
+      "align": "stretch",
+      "fill": "#ffffff",
+      "children": [
+        {
+          "id": "103-1",
+          "name": "Pricing",
+          "layout": "column",
+          "gap": 40,
+          "padding": [
+            80,
+            48
+          ],
+          "align": "center",
+          "fill": "#fafaf9",
+          "textStyle": {
+            "color": "#1c1917",
+            "fontFamily": "Inter"
+          },
+          "children": [
+            {
+              "id": "103-2",
+              "name": "Box",
+              "layout": "column",
+              "gap": 12,
+              "align": "center",
+              "children": [
+                {
+                  "id": "103-3",
+                  "type": "text",
+                  "name": "Simple pricing",
+                  "color": "#1c1917",
+                  "text": "Simple pricing",
+                  "own": [
+                    "fontSize",
+                    "fontWeight",
+                    "letterSpacing"
+                  ],
+                  "fontWeight": 700,
+                  "fontSize": 40,
+                  "letterSpacing": -1.2
+                },
+                {
+                  "id": "103-4",
+                  "type": "text",
+                  "name": "Start free. Upgrade when your team need…",
+                  "color": "#78716c",
+                  "spans": [
+                    {
+                      "text": "Start free. Upgrade when your team needs "
+                    },
+                    {
+                      "text": "more seats",
+                      "decoration": "underline"
+                    },
+                    {
+                      "text": "."
+                    }
+                  ],
+                  "own": [
+                    "color",
+                    "fontSize"
+                  ],
+                  "fontSize": 18
+                }
+              ]
+            },
+            {
+              "id": "103-5",
+              "name": "Plans",
+              "w": "fill",
+              "maxW": 1040,
+              "layout": "row",
+              "gap": 24,
+              "align": "stretch",
+              "children": [
+                {
+                  "id": "103-6",
+                  "name": "Free plan",
+                  "w": "fill",
+                  "layout": "column",
+                  "gap": 20,
+                  "padding": 33,
+                  "align": "stretch",
+                  "fill": "#ffffff",
+                  "stroke": {
+                    "color": "#e7e5e4",
+                    "width": 1
+                  },
+                  "radius": 20,
+                  "children": [
+                    {
+                      "id": "103-7",
+                      "type": "text",
+                      "name": "Free",
+                      "color": "#a8a29e",
+                      "text": "FREE",
+                      "own": [
+                        "color",
+                        "fontSize",
+                        "fontWeight",
+                        "letterSpacing",
+                        "textTransform"
+                      ],
+                      "textTransform": "uppercase",
+                      "source": "Free",
+                      "fontWeight": 600,
+                      "fontSize": 14,
+                      "letterSpacing": 1
+                    },
+                    {
+                      "id": "103-8",
+                      "name": "Box",
+                      "layout": "row",
+                      "gap": 4,
+                      "align": "end",
+                      "children": [
+                        {
+                          "id": "103-9",
+                          "type": "text",
+                          "name": "$0",
+                          "color": "#1c1917",
+                          "text": "$0",
+                          "own": [
+                            "fontFamily",
+                            "fontSize",
+                            "fontWeight",
+                            "italic",
+                            "lineHeight"
+                          ],
+                          "fontWeight": 700,
+                          "fontSize": 48,
+                          "lineHeight": 1
+                        },
+                        {
+                          "id": "103-10",
+                          "name": "/ month",
+                          "layout": "column",
+                          "padding": [
+                            0,
+                            0,
+                            6,
+                            0
+                          ],
+                          "align": "stretch",
+                          "textStyle": {
+                            "color": "#78716c",
+                            "fontSize": 15
+                          },
+                          "children": [
+                            {
+                              "id": "103-11",
+                              "type": "text",
+                              "name": "/ month",
+                              "color": "#78716c",
+                              "text": "/ month",
+                              "fontSize": 15
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "103-12",
+                      "type": "rect",
+                      "name": "Divider",
+                      "w": "fill",
+                      "h": 1,
+                      "fill": "#e7e5e4"
+                    },
+                    {
+                      "id": "103-13",
+                      "name": "ul",
+                      "layout": "column",
+                      "gap": 12,
+                      "align": "stretch",
+                      "children": [
+                        {
+                          "id": "103-14",
+                          "name": "li",
+                          "layout": "row",
+                          "gap": 10,
+                          "align": "center",
+                          "children": [
+                            {
+                              "id": "103-15",
+                              "type": "svg",
+                              "name": "svg",
+                              "w": 18,
+                              "h": 18,
+                              "color": "#1c1917",
+                              "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#16a34a\" stroke-width=\"2.5\" width=\"18\" height=\"18\"><path d=\"M5 12l5 5L20 7\"></path></svg>"
+                            },
+                            {
+                              "id": "103-16",
+                              "type": "text",
+                              "name": "3 projects",
+                              "color": "#1c1917",
+                              "text": "3 projects"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "103-17",
+                          "name": "li",
+                          "layout": "row",
+                          "gap": 10,
+                          "align": "center",
+                          "children": [
+                            {
+                              "id": "103-18",
+                              "type": "svg",
+                              "name": "svg",
+                              "w": 18,
+                              "h": 18,
+                              "color": "#1c1917",
+                              "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#16a34a\" stroke-width=\"2.5\" width=\"18\" height=\"18\"><path d=\"M5 12l5 5L20 7\"></path></svg>"
+                            },
+                            {
+                              "id": "103-19",
+                              "type": "text",
+                              "name": "Export as",
+                              "color": "#1c1917",
+                              "text": "Export as"
+                            },
+                            {
+                              "id": "103-20",
+                              "type": "text",
+                              "name": ".png",
+                              "color": "#57534e",
+                              "text": ".png",
+                              "own": [
+                                "color",
+                                "fontFamily"
+                              ],
+                              "fontFamily": "Roboto Mono"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "103-21",
+                      "name": "Get started",
+                      "alignSelf": "start",
+                      "layout": "column",
+                      "padding": [
+                        12,
+                        20
+                      ],
+                      "align": "stretch",
+                      "stroke": {
+                        "color": "#d6d3d1",
+                        "width": 1.5,
+                        "align": "outside"
+                      },
+                      "radius": 12,
+                      "textStyle": {
+                        "fontSize": 15,
+                        "fontWeight": 600
+                      },
+                      "children": [
+                        {
+                          "id": "103-22",
+                          "type": "text",
+                          "name": "Get started",
+                          "color": "#1c1917",
+                          "text": "Get started",
+                          "fontWeight": 600,
+                          "fontSize": 15
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "103-23",
+                  "name": "Pro plan",
+                  "w": "fill",
+                  "layout": "column",
+                  "gap": 20,
+                  "padding": 32,
+                  "align": "stretch",
+                  "clip": true,
+                  "fill": {
+                    "type": "image",
+                    "src": "https://images.designobo.com/noise.png",
+                    "position": [
+                      0.5,
+                      0.5
+                    ]
+                  },
+                  "radius": 20,
+                  "shadows": [
+                    {
+                      "x": 0,
+                      "y": 20,
+                      "blur": 40,
+                      "spread": -12,
+                      "color": "#1c191773"
+                    }
+                  ],
+                  "textStyle": {
+                    "color": "#fafaf9"
+                  },
+                  "children": [
+                    {
+                      "id": "103-26",
+                      "type": "text",
+                      "name": "Pro",
+                      "color": "#fdba74",
+                      "text": "PRO",
+                      "own": [
+                        "color",
+                        "fontSize",
+                        "fontWeight",
+                        "letterSpacing",
+                        "textTransform"
+                      ],
+                      "textTransform": "uppercase",
+                      "source": "Pro",
+                      "fontWeight": 600,
+                      "fontSize": 14,
+                      "letterSpacing": 1
+                    },
+                    {
+                      "id": "103-27",
+                      "name": "Box",
+                      "layout": "row",
+                      "gap": 4,
+                      "align": "end",
+                      "children": [
+                        {
+                          "id": "103-28",
+                          "type": "text",
+                          "name": "$12",
+                          "color": "#fafaf9",
+                          "text": "$12",
+                          "own": [
+                            "fontFamily",
+                            "fontSize",
+                            "fontWeight",
+                            "italic",
+                            "lineHeight"
+                          ],
+                          "fontWeight": 700,
+                          "fontSize": 48,
+                          "lineHeight": 1
+                        },
+                        {
+                          "id": "103-29",
+                          "name": "/ seat / month",
+                          "opacity": 0.7,
+                          "layout": "column",
+                          "padding": [
+                            0,
+                            0,
+                            6,
+                            0
+                          ],
+                          "align": "stretch",
+                          "textStyle": {
+                            "fontSize": 15
+                          },
+                          "children": [
+                            {
+                              "id": "103-30",
+                              "type": "text",
+                              "name": "/ seat / month",
+                              "color": "#fafaf9",
+                              "text": "/ seat / month",
+                              "fontSize": 15
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "103-31",
+                      "type": "text",
+                      "name": "Unlimited projects, version history, co…",
+                      "color": "#d6d3d1",
+                      "text": "Unlimited projects, version history, comments for the whole team and priority rendering for large frames with thousands of layers.",
+                      "maxLines": 2,
+                      "own": [
+                        "color",
+                        "fontSize",
+                        "lineHeight"
+                      ],
+                      "fontSize": 15,
+                      "lineHeight": 1.6
+                    },
+                    {
+                      "id": "103-32",
+                      "name": "Box",
+                      "minW": 160,
+                      "layout": "row",
+                      "padding": [
+                        12,
+                        20
+                      ],
+                      "align": "stretch",
+                      "justify": "center",
+                      "fill": "#fafaf9",
+                      "radius": 12,
+                      "textStyle": {
+                        "color": "#1c1917",
+                        "fontSize": 15,
+                        "fontWeight": 600
+                      },
+                      "children": [
+                        {
+                          "id": "103-33",
+                          "type": "text",
+                          "name": "Upgrade to Pro",
+                          "color": "#1c1917",
+                          "text": "Upgrade to Pro",
+                          "fontWeight": 600,
+                          "fontSize": 15
+                        }
+                      ]
+                    },
+                    {
+                      "id": "103-24",
+                      "name": "Badge",
+                      "y": 20,
+                      "right": 20,
+                      "absolute": true,
+                      "layout": "column",
+                      "padding": [
+                        4,
+                        10
+                      ],
+                      "align": "stretch",
+                      "fill": {
+                        "type": "linear",
+                        "angle": 90,
+                        "stops": [
+                          {
+                            "color": "#f97316"
+                          },
+                          {
+                            "color": "#ec4899"
+                          }
+                        ]
+                      },
+                      "radius": 999,
+                      "textStyle": {
+                        "fontSize": 12,
+                        "fontWeight": 700
+                      },
+                      "children": [
+                        {
+                          "id": "103-25",
+                          "type": "text",
+                          "name": "Popular",
+                          "color": "#fafaf9",
+                          "text": "Popular",
+                          "fontWeight": 700,
+                          "fontSize": 12
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "nextId": 34
+    }
+  ]
+}
