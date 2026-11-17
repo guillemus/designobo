@@ -4,18 +4,24 @@ package design
 import "core:math"
 import "core:strings"
 
-// math_decls works out calc(), min(), max() and clamp() in a declaration, as themes write
+// append_math works out calc(), min(), max() and clamp() in a declaration, as themes write
 // calc(var(--radius) - 4px) and agents clamp(2rem, 5vw, 4rem). They take px, rem, viewport
 // units (the frame's size) and plain numbers. A percentage only works in the container
 // patterns of percent_limits; what can't be worked out is left for the property to reject.
-math_decls :: proc(d: Decl, vp: Dimensions) -> [dynamic]Decl {
-	if out, ok := percent_limits(d, vp); ok do return out
-	out: [dynamic]Decl
-	append(&out, math_decl(d, vp))
-	return out
+append_math :: proc(out: ^[dynamic]Decl, d: Decl, vp: Dimensions) {
+	if index_byte(d.value, '(') < 0 {
+		append(out, d)
+		return
+	}
+	if limits, ok := percent_limits(d, vp); ok {
+		append(out, ..limits[:])
+		return
+	}
+	append(out, math_decl(d, vp))
 }
 
 math_decl :: proc(d: Decl, vp: Dimensions) -> Decl {
+	if next_math(d.value) < 0 do return d
 	value := d.value
 	out := strings.builder_make()
 
@@ -43,27 +49,18 @@ MATH_FUNCTIONS :: [?]string{"calc(", "min(", "max(", "clamp("}
 
 // next_math is the index of the first math function in value, or -1.
 next_math :: proc(value: string) -> int {
-	low := lower(value)
-	first := -1
-
-	for name in MATH_FUNCTIONS {
-		from := 0
-		for {
-			i := index(low[from:], name)
-			if i < 0 do break
-			i += from
-
-			// Not the end of another name, such as minmax( or a vendor -webkit-calc(.
-			if i == 0 || !is_name_byte(low[i - 1]) {
-				if first < 0 || i < first do first = i
-				break
-			}
-
-			from = i + 1
+	for i in 0 ..< len(value) {
+		// Not the end of another name, such as minmax( or a vendor -webkit-calc(.
+		if i > 0 && is_name_byte(ascii_lower(value[i - 1])) do continue
+		for name in MATH_FUNCTIONS {
+			if len(value) - i >= len(name) && strings.equal_fold(value[i:][:len(name)], name) do return i
 		}
 	}
+	return -1
+}
 
-	return first
+ascii_lower :: proc(b: u8) -> u8 {
+	return b >= 'A' && b <= 'Z' ? b + 32 : b
 }
 
 is_name_byte :: proc(b: u8) -> bool {

@@ -1,6 +1,7 @@
 #+feature dynamic-literals
 package design
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 
@@ -73,8 +74,9 @@ validate :: proc(d: Document) -> string {
 	ctx := Ctx {
 		file_id = file_id,
 		next_id = d.next_id,
-		seen    = make(map[string]bool),
+		seen    = make(map[string]bool, allocator = runtime.heap_allocator()),
 	}
+	defer delete(ctx.seen)
 
 	walk(d.root, &ctx, proc(node: Node, depth: int, data: rawptr) -> bool {
 		c := (^Ctx)(data)

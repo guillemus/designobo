@@ -134,6 +134,10 @@ DESIGNOBO_DB=build/test/control.db DESIGNOBO_CONTROL=1 DESIGNOBO_HOME=1 exec ./b
 description = "Record a driven session of the app into build/sessions"
 run = "tools/session"
 
+[tasks.profile]
+description = "Profile a scripted run of the app into build/profile"
+run = "tools/profile"
+
 # The end-to-end check: a scripted session on a fresh library, saved as shots and a video in
 # build/test, with what each step said.
 [tasks.e2e]

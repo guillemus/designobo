@@ -140,6 +140,7 @@ load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	tree := index_tree(&doc)
 	loc, _ := tree_find(tree, doc.root.id)
 	p := new_parser(&doc, tree, new(Warnings), 0, 0)
+	defer parser_free(p)
 	p.lib, p.stored = lib, true
 	keep_ids(p, el)
 	ctx := tree_child_ctx(tree, doc.root, loc)

@@ -41,165 +41,165 @@ normalize_prop :: proc(key: string) -> string {
 }
 
 
-border_longhands :: proc(side: string) -> []string {
-	return strs(
-		concat("border-", side, "-width"),
-		concat("border-", side, "-style"),
-		concat("border-", side, "-color"),
-	)
-}
-
 // longhands_of lists what a property sets, so removing a shorthand removes all of it.
 longhands_of :: proc(prop: string) -> []string {
-	each :: proc(prefix, suffix: string, names: [4]string) -> []string {
-		out := make([]string, 4)
-		for name, i in names do out[i] = concat(prefix, name, suffix)
-		return out
-	}
-
-	switch prop {
-	case "padding":
-		return each("padding-", "", SIDES)
-	case "padding-inline":
-		return strs("padding-left", "padding-right")
-	case "padding-block":
-		return strs("padding-top", "padding-bottom")
-	case "padding-inline-start":
-		return strs("padding-left")
-	case "padding-inline-end":
-		return strs("padding-right")
-	case "padding-block-start":
-		return strs("padding-top")
-	case "padding-block-end":
-		return strs("padding-bottom")
-	case "margin":
-		return each("margin-", "", SIDES)
-	case "margin-inline":
-		return strs("margin-left", "margin-right")
-	case "margin-block":
-		return strs("margin-top", "margin-bottom")
-	case "margin-inline-start":
-		return strs("margin-left")
-	case "margin-inline-end":
-		return strs("margin-right")
-	case "margin-block-start":
-		return strs("margin-top")
-	case "margin-block-end":
-		return strs("margin-bottom")
-
-	case "border":
-		out: [dynamic]string
-		for side in SIDES do append(&out, ..border_longhands(side))
-		return out[:]
-	case "border-top", "border-right", "border-bottom", "border-left":
-		return border_longhands(trim_prefix(prop, "border-"))
-	case "border-width", "border-style", "border-color":
-		return each("border-", concat("-", trim_prefix(prop, "border-")), SIDES)
-	case "border-radius":
-		return each("border-", "-radius", CORNERS)
-	case "background":
-		return strs(
-			"background-color",
-			"background-image",
-			"background-size",
-			"background-position",
-			"background-repeat",
-		)
-	case "font":
-		return strs("font-style", "font-weight", "font-size", "line-height", "font-family")
-	case "flex":
-		return strs("flex-grow", "flex-shrink", "flex-basis")
-	case "flex-flow":
-		return strs("flex-direction", "flex-wrap")
-	case "gap":
-		return strs("row-gap", "column-gap")
-	case "inset":
-		return strs("top", "right", "bottom", "left")
-	case "overflow":
-		return strs("overflow-x", "overflow-y")
-	case "text-decoration":
-		return strs(
-			"text-decoration-line",
-			"text-decoration-style",
-			"text-decoration-color",
-			"text-decoration-thickness",
-		)
-	case "outline":
-		return strs("outline-width", "outline-style", "outline-color")
-	case "place-items":
-		return strs("align-items", "justify-items")
-	case "place-content":
-		return strs("align-content", "justify-content")
-	case "place-self":
-		return strs("align-self", "justify-self")
-	case "grid-column", "grid-row":
-		return strs(concat(prop, "-start"), concat(prop, "-end"))
-	case "grid-area":
-		return strs("grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end")
-	case "grid-gap":
-		return strs("row-gap", "column-gap")
-	case "grid-row-gap":
-		return strs("row-gap")
-	case "grid-column-gap":
-		return strs("column-gap")
-	case "-webkit-line-clamp":
-		return strs("line-clamp")
-	case "list-style":
-		return strs("list-style-type")
-	}
-
+	if longhands, ok := LONGHANDS[prop]; ok do return longhands
 	out := make([]string, 1)
 	out[0] = prop
 	return out
 }
 
+@(private = "file")
+LONGHANDS := map[string][]string {
+	"padding"               = {"padding-top", "padding-right", "padding-bottom", "padding-left"},
+	"padding-inline"        = {"padding-left", "padding-right"},
+	"padding-block"         = {"padding-top", "padding-bottom"},
+	"padding-inline-start"  = {"padding-left"},
+	"padding-inline-end"    = {"padding-right"},
+	"padding-block-start"   = {"padding-top"},
+	"padding-block-end"     = {"padding-bottom"},
+	"margin"                = {"margin-top", "margin-right", "margin-bottom", "margin-left"},
+	"margin-inline"         = {"margin-left", "margin-right"},
+	"margin-block"          = {"margin-top", "margin-bottom"},
+	"margin-inline-start"   = {"margin-left"},
+	"margin-inline-end"     = {"margin-right"},
+	"margin-block-start"    = {"margin-top"},
+	"margin-block-end"      = {"margin-bottom"},
+	"border"                = {
+		"border-top-width",
+		"border-top-style",
+		"border-top-color",
+		"border-right-width",
+		"border-right-style",
+		"border-right-color",
+		"border-bottom-width",
+		"border-bottom-style",
+		"border-bottom-color",
+		"border-left-width",
+		"border-left-style",
+		"border-left-color",
+	},
+	"border-top"            = {"border-top-width", "border-top-style", "border-top-color"},
+	"border-right"          = {"border-right-width", "border-right-style", "border-right-color"},
+	"border-bottom"         = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
+	"border-left"           = {"border-left-width", "border-left-style", "border-left-color"},
+	"border-width"          = {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
+	"border-style"          = {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
+	"border-color"          = {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"},
+	"border-radius"         = {
+		"border-top-left-radius",
+		"border-top-right-radius",
+		"border-bottom-right-radius",
+		"border-bottom-left-radius",
+	},
+	"background"            = {
+		"background-color",
+		"background-image",
+		"background-size",
+		"background-position",
+		"background-repeat",
+	},
+	"font"                  = {"font-style", "font-weight", "font-size", "line-height", "font-family"},
+	"flex"                  = {"flex-grow", "flex-shrink", "flex-basis"},
+	"flex-flow"             = {"flex-direction", "flex-wrap"},
+	"gap"                   = {"row-gap", "column-gap"},
+	"inset"                 = {"top", "right", "bottom", "left"},
+	"overflow"              = {"overflow-x", "overflow-y"},
+	"text-decoration"       = {
+		"text-decoration-line",
+		"text-decoration-style",
+		"text-decoration-color",
+		"text-decoration-thickness",
+	},
+	"outline"               = {"outline-width", "outline-style", "outline-color"},
+	"place-items"           = {"align-items", "justify-items"},
+	"place-content"         = {"align-content", "justify-content"},
+	"place-self"            = {"align-self", "justify-self"},
+	"grid-column"           = {"grid-column-start", "grid-column-end"},
+	"grid-row"              = {"grid-row-start", "grid-row-end"},
+	"grid-area"             = {"grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"},
+	"grid-gap"              = {"row-gap", "column-gap"},
+	"grid-row-gap"          = {"row-gap"},
+	"grid-column-gap"       = {"column-gap"},
+	"-webkit-line-clamp"    = {"line-clamp"},
+	"list-style"            = {"list-style-type"},
+}
+
 // expand turns shorthands into the longhands compute_style reads. Order is kept, so a later
 // longhand overrides an earlier shorthand as in CSS.
 expand :: proc(decls: []Decl, sc: Scope) -> [dynamic]Decl {
-	out: [dynamic]Decl
-	for d in decls do append(&out, ..expand_one(d, sc)[:])
+	out := make([dynamic]Decl, 0, len(decls) + 8)
+	expand_into(&out, decls, sc)
 	return out
 }
 
-@(private = "file")
-set_decls :: proc(props: []string, values: []string) -> [dynamic]Decl {
-	out: [dynamic]Decl
-	for prop, i in props do append(&out, Decl{prop, values[i]})
-	return out
+expand_into :: proc(out: ^[dynamic]Decl, decls: []Decl, sc: Scope) {
+	for d in decls do if expand_one(out, d, sc) do append(out, d)
 }
 
 @(private = "file")
-same_decls :: proc(props: []string, value: string) -> [dynamic]Decl {
-	out: [dynamic]Decl
-	for prop in props do append(&out, Decl{prop, value})
-	return out
+set_decls :: proc(out: ^[dynamic]Decl, props: []string, values: []string) {
+	for prop, i in props do append(out, Decl{prop, values[i]})
 }
 
 @(private = "file")
-pair :: proc(parts: [dynamic]string) -> [dynamic]string {
-	parts := parts
-	if len(parts) == 1 do append(&parts, parts[0])
-	return parts
+same_decls :: proc(out: ^[dynamic]Decl, props: []string, value: string) {
+	for prop in props do append(out, Decl{prop, value})
 }
 
-expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
-	invalid :: proc(d: Decl, sc: Scope, suggestion: string) -> [dynamic]Decl {
+// top_parts fills out with the parts of value split on spaces outside quotes and parentheses;
+// ok is false when there are more.
+@(private = "file")
+top_parts :: proc(value: string, out: []string) -> (n: int, ok: bool) {
+	rest := value
+	for part in next_top(&rest, ' ') {
+		if n == len(out) do return n, false
+		out[n] = part
+		n += 1
+	}
+	return n, true
+}
+
+// pair is one or two values, the one repeated.
+@(private = "file")
+pair :: proc(value: string) -> ([2]string, bool) {
+	parts: [2]string
+	n, ok := top_parts(value, parts[:])
+	if !ok || n == 0 do return {}, false
+	if n == 1 do parts[1] = parts[0]
+	return parts, true
+}
+
+// box_values is one to four values, spread over the sides like CSS.
+@(private = "file")
+box_values :: proc(value: string) -> ([4]string, bool) {
+	parts: [4]string
+	n, ok := top_parts(value, parts[:])
+	if !ok do return {}, false
+	return boxes(parts[:n])
+}
+
+// expand_one appends what d sets to out, or reports that d is kept as it is.
+expand_one :: proc(out: ^[dynamic]Decl, d: Decl, sc: Scope) -> (keep: bool) {
+	invalid :: proc(d: Decl, sc: Scope, suggestion: string) -> bool {
 		warn(sc, d.prop, d.value, "invalid value, ignored", suggestion)
-		return nil
+		return false
 	}
 
 	value := d.value
 
 	switch d.prop {
 	case "padding", "margin", "border-width", "border-style", "border-color", "inset":
-		values, ok := boxes(split_top(value, ' ')[:])
+		values, ok := box_values(value)
 		if !ok do return invalid(d, sc, "use 1 to 4 values")
-		return set_decls(longhands_of(d.prop), values[:])
+		set_decls(out, longhands_of(d.prop), values[:])
+		return false
 
 	case "padding-inline", "padding-block", "margin-inline", "margin-block":
-		parts := pair(split_top(value, ' '))
-		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 values")
-		return set_decls(longhands_of(d.prop), parts[:])
+		parts, ok := pair(value)
+		if !ok do return invalid(d, sc, "use 1 or 2 values")
+		set_decls(out, longhands_of(d.prop), parts[:])
+		return false
 
 	case "padding-inline-start",
 	     "padding-inline-end",
@@ -209,62 +209,66 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	     "margin-inline-end",
 	     "margin-block-start",
 	     "margin-block-end":
-		return same_decls(longhands_of(d.prop), value)
+		same_decls(out, longhands_of(d.prop), value)
+		return false
 
 	case "border", "border-top", "border-right", "border-bottom", "border-left":
 		width, style, color, ok := border_parts(value)
 		if !ok do return invalid(d, sc, "write it as width style colour, such as 1px solid #e5e7eb")
 
-		targets := SIDES[:]
-		if d.prop != "border" do targets = []string{trim_prefix(d.prop, "border-")}
-
-		out: [dynamic]Decl
-		for side in targets do append(&out, ..set_decls(border_longhands(side), []string{width, style, color})[:])
-		return out
+		parts := [3]string{width, style, color}
+		for prop, i in longhands_of(d.prop) do append(out, Decl{prop, parts[i % 3]})
+		return false
 
 	case "outline":
 		width, style, color, ok := border_parts(value)
 		if !ok do return invalid(d, sc, "write it as width style colour")
-		return set_decls(longhands_of(d.prop), []string{width, style, color})
+		set_decls(out, longhands_of(d.prop), []string{width, style, color})
+		return false
 
 	case "border-radius":
 		horizontal, _, elliptical := cut_top(value, '/')
 		if elliptical do warn(sc, d.prop, value, "elliptical corners are not supported; the horizontal radii are used", "")
-		values, ok := boxes(split_top(horizontal, ' ')[:])
+		values, ok := box_values(horizontal)
 		if !ok do return invalid(d, sc, "use 1 to 4 values")
-		return set_decls(longhands_of(d.prop), values[:])
+		set_decls(out, longhands_of(d.prop), values[:])
+		return false
 	case "background":
-		return expand_background(d, sc)
+		append(out, ..expand_background(d, sc)[:])
+		return false
 	case "font":
-		return expand_font(d, sc)
+		append(out, ..expand_font(d, sc)[:])
+		return false
 
 	case "flex":
 		grow, shrink, basis, ok := flex_parts(value)
 		if !ok do return invalid(d, sc, "use flex: 1 to fill the free space")
-		return set_decls(longhands_of(d.prop), []string{grow, shrink, basis})
+		set_decls(out, longhands_of(d.prop), []string{grow, shrink, basis})
+		return false
 
 	case "flex-flow":
-		out: [dynamic]Decl
-
-		for part in split_top(value, ' ') {
+		rest := value
+		for part in next_top(&rest, ' ') {
 			if contains(part, "wrap") {
-				append(&out, Decl{"flex-wrap", part})
+				append(out, Decl{"flex-wrap", part})
 				continue
 			}
-			append(&out, Decl{"flex-direction", part})
+			append(out, Decl{"flex-direction", part})
 		}
 
-		return out
+		return false
 
 	case "gap", "grid-gap":
-		parts := pair(split_top(value, ' '))
-		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 lengths")
-		return set_decls(longhands_of("gap"), parts[:])
+		parts, ok := pair(value)
+		if !ok do return invalid(d, sc, "use 1 or 2 lengths")
+		set_decls(out, longhands_of("gap"), parts[:])
+		return false
 
 	case "overflow":
-		parts := pair(split_top(value, ' '))
-		if len(parts) != 2 do return invalid(d, sc, "use hidden")
-		return set_decls(longhands_of(d.prop), parts[:])
+		parts, ok := pair(value)
+		if !ok do return invalid(d, sc, "use hidden")
+		set_decls(out, longhands_of(d.prop), parts[:])
+		return false
 
 	case "text-decoration":
 		// The shorthand resets the longhands it leaves out.
@@ -292,40 +296,46 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		}
 
 		if len(lines) == 0 do append(&lines, "none")
-		out: [dynamic]Decl
 
 		append(
-			&out,
+			out,
 			Decl{"text-decoration-line", join(lines[:], " ")},
 			Decl{"text-decoration-style", style},
 			Decl{"text-decoration-color", color},
 			Decl{"text-decoration-thickness", thickness},
 		)
 
-		return out
+		return false
 
 	case "place-items", "place-content", "place-self":
-		parts := pair(split_top(value, ' '))
-		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 values, such as center")
-		return set_decls(longhands_of(d.prop), parts[:])
+		parts, ok := pair(value)
+		if !ok do return invalid(d, sc, "use 1 or 2 values, such as center")
+		set_decls(out, longhands_of(d.prop), parts[:])
+		return false
 	case "grid-column", "grid-row":
-		return expand_grid_place(d.prop, value)
+		append(out, ..expand_grid_place(d.prop, value)[:])
+		return false
 	case "grid-area":
-		return expand_grid_area(d, sc)
+		append(out, ..expand_grid_area(d, sc)[:])
+		return false
 	case "grid-row-gap", "grid-column-gap", "-webkit-line-clamp":
-		return same_decls(longhands_of(d.prop), value)
+		same_decls(out, longhands_of(d.prop), value)
+		return false
 
 	case "list-style":
-		for part in split_top(value, ' ') {
-			if equal_fold(part, "none") do return same_decls(longhands_of(d.prop), "none")
+		rest := value
+		for part in next_top(&rest, ' ') {
+			if equal_fold(part, "none") {
+				same_decls(out, longhands_of(d.prop), "none")
+				return false
+			}
 		}
 
-		return same_decls(longhands_of(d.prop), value)
+		same_decls(out, longhands_of(d.prop), value)
+		return false
 	}
 
-	out: [dynamic]Decl
-	append(&out, d)
-	return out
+	return true
 }
 
 border_parts :: proc(value: string) -> (width, style, color: string, ok: bool) {

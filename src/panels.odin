@@ -1,5 +1,6 @@
 package designobo
 
+import "core:math"
 import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
@@ -35,6 +36,15 @@ Panels :: struct {
 	sidebar_w:       f32, // dragged by its edge, like the web app's split
 	pages_h:         f32,
 	resizing:        int, // 1 the sidebar's width, 2 the pages' height
+	page_drag:       i64,
+	page_dragging:   bool,
+	page_grab:       f32,
+	page_drop:       int,
+	page_lift:       f32,
+	page_ghost:      f32,
+	page_anim:       map[i64]f32,
+	page_anim_until: f64,
+	page_t:          f64,
 }
 
 panels: Panels
@@ -171,13 +181,38 @@ project_name :: proc(a: Rect) {
 }
 
 pages_list :: proc(a: Rect) {
-	top := scroll_begin(&panels.pages_scroll, a)
-	y := top
+	dt := f32(clamp(ui.t - panels.page_t, 0, 0.05))
+	panels.page_t = ui.t
 
+	if panels.page_drag != 0 && !plat.down && !plat.released do panels.page_drag, panels.page_dragging = 0, false
+	if panels.page_drag != 0 && !panels.page_dragging && plat.down {
+		if d := plat.mouse - ui.press_at; d.x * d.x + d.y * d.y > 16 {
+			panels.page_dragging = true
+			panels.page_lift = 0
+			ui.menu = 0
+		}
+	}
+
+	top := scroll_begin(&panels.pages_scroll, a)
+	n := len(app.pages)
+
+	if panels.page_dragging {
+		panels.page_lift = min(panels.page_lift + dt * 8, 1)
+		if panels.page_lift < 1 do ui.busy = true
+		panels.page_ghost = clamp(plat.mouse.y - panels.page_grab, a.y, a.y + a.h - 32)
+		panels.page_drop = clamp(int(math.round((panels.page_ghost - top) / 36)), 0, n - 1)
+	}
+
+	k := 0
 	for pg in app.pages {
+		dragged := panels.page_dragging && pg.id == panels.page_drag
+		if !dragged && panels.page_dragging && k == panels.page_drop do k += 1
+		slot := f32(dragged ? panels.page_drop : k)
+		if !dragged do k += 1
+
+		y := top + page_place(pg.id, slot * 36, dt)
 		row := Rect{8, y, a.w - 16, 32}
-		defer y += 36
-		if row.y + row.h < a.y || row.y > a.y + a.h do continue
+		if dragged || row.y + row.h < a.y || row.y > a.y + a.h do continue
 
 		pid := id_of("page", int(pg.id))
 		on := pg.id == app.page
@@ -197,7 +232,7 @@ pages_list :: proc(a: Rect) {
 			continue
 		}
 
-		hot := over(row)
+		hot := over(row) && !panels.page_dragging
 		mb := Rect{row.x + row.w - 28, row.y + 4, 24, 24}
 		mid := id_of("page-more", int(pg.id))
 		menu_open := ui.menu == id_of("page-menu") && panels.page_menu == pg.id
@@ -209,9 +244,17 @@ pages_list :: proc(a: Rect) {
 				panels.page_menu = pg.id
 				open_menu(id_of("page-menu"), {mb.x, mb.y + mb.h + 4})
 			}
-		} else if pressed(pid, row, "page", pg.name) {
-			if plat.clicks >= 2 do field_focus(pid, pg.name)
-			else if pg.id != app.page do open_page(pg.id)
+		} else {
+			hit := clicked(pid, row, "page", pg.name)
+			if ui.active == pid && plat.pressed {
+				if plat.clicks >= 2 {
+					field_focus(pid, pg.name)
+				} else {
+					panels.page_drag = pg.id
+					panels.page_grab = plat.mouse.y - row.y
+				}
+			}
+			if hit && !panels.page_dragging && ui.focus != pid && pg.id != app.page do open_page(pg.id)
 		}
 
 		if plat.rpressed && hot {
@@ -219,16 +262,7 @@ pages_list :: proc(a: Rect) {
 			open_menu(id_of("page-menu"), plat.mouse)
 		}
 
-		if on || hot do rrect(row, 6, HOVER)
-
-		mid_text(
-			row.x + 10,
-			row.y + 16,
-			fit(pg.name, BODY, row.w - 20 - 24, on ? .Medium : .Regular),
-			BODY,
-			on ? TEXT : TEXT2,
-			on ? .Medium : .Regular,
-		)
+		page_row(row, pg.name, on, hot)
 
 		if hot || menu_open {
 			if is_hot(mid) || menu_open do rrect(mb, 4, FILL_STRONG)
@@ -237,7 +271,66 @@ pages_list :: proc(a: Rect) {
 		}
 	}
 
-	scroll_end(&panels.pages_scroll, a, y - top + 4)
+	if panels.page_dragging do page_drag_end(a, top)
+
+	scroll_end(&panels.pages_scroll, a, f32(n) * 36 + 4)
+}
+
+@(private = "file")
+page_row :: proc(row: Rect, name: string, on, hot: bool) {
+	if on || hot do rrect(row, 6, HOVER)
+
+	mid_text(
+		row.x + 10,
+		row.y + 16,
+		fit(name, BODY, row.w - 20 - 24, on ? .Medium : .Regular),
+		BODY,
+		on ? TEXT : TEXT2,
+		on ? .Medium : .Regular,
+	)
+}
+
+@(private = "file")
+page_place :: proc(id: i64, to, dt: f32) -> f32 {
+	cur, ok := panels.page_anim[id]
+	if !ok || (!panels.page_dragging && ui.t >= panels.page_anim_until) {
+		panels.page_anim[id] = to
+		return to
+	}
+
+	cur += (to - cur) * (1 - math.exp(-dt * 16))
+	if abs(cur - to) < 0.5 do cur = to
+	else do ui.busy = true
+
+	panels.page_anim[id] = cur
+	return cur
+}
+
+@(private = "file")
+page_drag_end :: proc(a: Rect, top: f32) {
+	pg: Page
+	for q in app.pages do if q.id == panels.page_drag do pg = q
+
+	e := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
+	g := Rect{8, panels.page_ghost, a.w - 16, 32}
+	shadow(g, 6, {0, 4 + 6 * e}, 10 + 14 * e, rgb(0x000000, u8(50 + 70 * e)))
+	rrect(g, 6, RAISED)
+	page_row(g, pg.name, pg.id == app.page, false)
+	set_cursor(.Grabbing)
+
+	cancel := key(sdl.K_ESCAPE)
+	if !plat.released && !cancel do return
+
+	panels.page_anim[pg.id] = g.y - top
+	if !cancel {
+		move_page(app.project.id, pg.id, panels.page_drop)
+		project_touch(app.project.id)
+		reload_pages(app.project.id)
+	}
+
+	panels.page_anim_until = ui.t + 0.7
+	panels.page_drag, panels.page_dragging = 0, false
+	ui.busy = true
 }
 
 editor_menus :: proc() {

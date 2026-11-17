@@ -40,6 +40,7 @@ main :: proc() {
 	}
 
 	script_init()
+	trace_init()
 
 	hidden := (script_running() || control_wanted()) && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
 	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
@@ -108,12 +109,14 @@ main :: proc() {
 		}
 
 		if ui.wake_at > 0 && now() >= ui.wake_at do ui.wake_at = 0
+		t_step := r.real_ms()
 		script_step()
 		if r.host_poll() do r.st.dirty = true
 
 		t0 := r.real_ms()
 		script_before_frame()
 		frame()
+		trace_frame(t_step, t0 - t_step, r.real_ms() - t0)
 		script_after_frame()
 		control_frame(r.real_ms() - t0)
 

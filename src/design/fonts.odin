@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:slice"
 import "core:strings"
 import "core:sync"
+import "core:unicode/utf8"
 
 // The Google Fonts families the renderer can load, which font-family values are checked against.
 
@@ -194,9 +195,13 @@ edit_distance :: proc(a, b: string) -> int {
 }
 
 utf8_runes :: proc(s: string) -> []rune {
-	out: [dynamic]rune
-	for r in s do append(&out, r)
-	return out[:]
+	out := make([]rune, utf8.rune_count(s))
+	i := 0
+	for r in s {
+		out[i] = r
+		i += 1
+	}
+	return out
 }
 
 _ :: strings

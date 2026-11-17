@@ -157,13 +157,14 @@ draw_frame :: proc(
 	opacity: f32 = 1,
 	clip := NO_CLIP,
 	radii := [4]f32{},
+	clip_xf := MAT2_IDENTITY,
 ) {
 	clear(&st.clip_stack)
 	cur := Clip_Frame {
 		end     = max(u32),
 		clip    = clip,
 		radii   = radii,
-		clip_xf = MAT2_IDENTITY,
+		clip_xf = clip_xf,
 		outer   = NO_CLIP,
 		opacity = opacity,
 		stroke  = -1,
@@ -304,7 +305,7 @@ clip_to :: proc(next: ^Clip_Frame, cur: Clip_Frame, box: Rect, radii: [4]f32, m:
 	inv, _ := xform_inverse(mat2_xform(m))
 	clip_xf := xform_mat2(inv)
 
-	if clip_xf == cur.clip_xf {
+	if mat2_near(clip_xf, cur.clip_xf) {
 		next.clip, next.radii = intersect_clip(cur, box, radii)
 		return
 	}
@@ -314,6 +315,11 @@ clip_to :: proc(next: ^Clip_Frame, cur: Clip_Frame, box: Rect, radii: [4]f32, m:
 	}
 
 	next.clip, next.radii, next.clip_xf = rect_to_clip(box), radii, clip_xf
+}
+
+mat2_near :: #force_inline proc(a, b: Mat2) -> bool {
+	d := a - b
+	return abs(d[0]) < 1e-4 && abs(d[1]) < 1e-4 && abs(d[2]) < 1e-4 && abs(d[3]) < 1e-4
 }
 
 rect_to_clip :: #force_inline proc(r: Rect) -> [4]f32 {

@@ -83,7 +83,7 @@ store_images :: proc(items: []Image_In) -> [dynamic]Stored_Image {
 	return out
 }
 
-place_images :: proc(items: []Image_In, at: [2]f64) {
+place_images :: proc(items: []Image_In, at: [2]f64, at_pointer := true) {
 	if app.designs == nil || app.page == 0 do return
 
 	end_text_edit()
@@ -92,7 +92,7 @@ place_images :: proc(items: []Image_In, at: [2]f64) {
 
 	total := -IMAGE_GAP
 	for im in imgs do total += im.w + IMAGE_GAP
-	x := at.x - total / 2
+	x := at_pointer ? at.x : at.x - total / 2
 
 	picked := make([dynamic]string, frame_alloc())
 	tx_begin()
@@ -104,7 +104,7 @@ place_images :: proc(items: []Image_In, at: [2]f64) {
 			app.page,
 			im.name,
 			math.round(x),
-			math.round(at.y - im.h / 2),
+			math.round(at_pointer ? at.y : at.y - im.h / 2),
 			image_frame_styles(im.url, im.w, im.h),
 		)
 		x += im.w + IMAGE_GAP
@@ -222,11 +222,11 @@ canvas_center :: proc() -> [2]f64 {
 	return world_at({c.x + c.w / 2, c.y + c.h / 2})
 }
 
-paste_point :: proc() -> [2]f64 {
+paste_point :: proc() -> (at: [2]f64, at_pointer: bool) {
 	c := canvas_rect()
 	m := plat.mouse
-	if m.x >= c.x && m.x < c.x + c.w && m.y >= c.y && m.y < c.y + c.h do return world_at(m)
-	return canvas_center()
+	if m.x >= c.x && m.x < c.x + c.w && m.y >= c.y && m.y < c.y + c.h do return world_at(m), true
+	return canvas_center(), false
 }
 
 IMAGE_MIMES :: [?]cstring{"image/png", "image/tiff", "image/jpeg", "image/gif", "image/webp", "image/heic"}
@@ -466,7 +466,8 @@ paste_images :: proc(items: []Image_In) {
 		}
 	}
 
-	place_images(items, paste_point())
+	at, at_pointer := paste_point()
+	place_images(items, at, at_pointer)
 }
 
 paste_frames :: proc() {
@@ -483,7 +484,9 @@ paste_frames :: proc() {
 	}
 
 	dx, dy: f64
-	if originals {
+	if at, at_pointer := paste_point(); at_pointer {
+		dx, dy = math.round(at.x - x0), math.round(at.y - y0)
+	} else if originals {
 		clip.pastes += 1
 		dx = f64(clip.pastes) * (x1 - x0 + IMAGE_GAP)
 	} else {

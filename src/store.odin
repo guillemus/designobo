@@ -328,6 +328,18 @@ move_favorite :: proc(project: i64, to: int) {
 	db_commit()
 }
 
+move_page :: proc(project, page: i64, to: int) {
+	ids := make([dynamic]i64, context.temp_allocator)
+	s := db_prepare(`SELECT id FROM pages WHERE project = ? AND id != ? ORDER BY position, id`, project, page)
+	for sqlite3_step(s) == SQLITE_ROW do append(&ids, col_int(s, 0))
+	sqlite3_finalize(s)
+
+	inject_at(&ids, clamp(to, 0, len(ids)), page)
+	db_begin()
+	for id, i in ids do db_exec(`UPDATE pages SET position = ? WHERE id = ?`, i, id)
+	db_commit()
+}
+
 list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Page {
 	out := make([dynamic]Page, allocator)
 	s := db_prepare(

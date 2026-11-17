@@ -100,29 +100,23 @@ is_space :: proc(r: rune) -> bool {
 
 // fields is strings.Fields: split on Unicode white space.
 fields :: proc(s: string) -> [dynamic]string {
-	out: [dynamic]string
-	start := -1
-
-	for r, i in s {
-		if unicode.is_space(r) {
-			if start >= 0 {
-				append(&out, s[start:i])
-				start = -1
-			}
-		} else if start < 0 {
-			start = i
-		}
-	}
-
-	if start >= 0 do append(&out, s[start:])
-	return out
+	return fields_func(s, unicode.is_space)
 }
 
 // fields_func is strings.FieldsFunc.
 fields_func :: proc(s: string, sep: proc(r: rune) -> bool) -> [dynamic]string {
-	out: [dynamic]string
-	start := -1
+	n, inside := 0, false
+	for r in s {
+		if sep(r) {
+			inside = false
+		} else if !inside {
+			inside = true
+			n += 1
+		}
+	}
 
+	out := make([dynamic]string, 0, n)
+	start := -1
 	for r, i in s {
 		if sep(r) {
 			if start >= 0 {

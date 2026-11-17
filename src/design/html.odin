@@ -616,7 +616,8 @@ token :: proc(z: ^Tokenizer) -> Token {
 
 	case .Start_Tag, .Self_Closing, .End_Tag:
 		t.data = lower(replace_all(z.buf[z.data.start:z.data.end], "\x00", "�"))
-		if z.tt != .End_Tag {
+		if z.tt != .End_Tag && len(z.attr) > 0 {
+			t.attrs = make([dynamic]Html_Attr, 0, len(z.attr))
 			for a in z.attr {
 				key := lower(replace_all(z.buf[a[0].start:a[0].end], "\x00", "�"))
 				val := replace_all(z.buf[a[1].start:a[1].end], "\x00", "�")

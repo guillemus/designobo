@@ -1,6 +1,7 @@
 #+feature dynamic-literals
 package design
 
+import "base:runtime"
 import "core:slice"
 import "core:strings"
 import "core:unicode"
@@ -61,11 +62,24 @@ decls_of :: proc(p: ^Doc_Parser, el: ^Html_Node) -> []Decl {
 new_parser :: proc(doc: ^Document, t: ^Tree, ws: ^Warnings, removed: int, parent_depth: int) -> ^Doc_Parser {
 	p := new(Doc_Parser)
 	p.doc, p.ws = doc, ws
+	heap := runtime.heap_allocator()
+	p.existing = make(map[string]bool, len(t.nodes), heap)
+	p.reusable = make(map[string]bool, allocator = heap)
+	p.used = make(map[string]bool, allocator = heap)
+	p.styles = make(map[^Html_Node][dynamic]Decl, allocator = heap)
 	for id in t.nodes do p.existing[id] = true
 	p.viewport = Dimensions{doc.root.w.px, doc.root.h.px}
 	p.budget = MAX_NODES - (len(t.nodes) - removed)
 	p.depth = parent_depth
 	return p
+}
+
+// parser_free gives back the parser's lookups, which nothing keeps once it is done.
+parser_free :: proc(p: ^Doc_Parser) {
+	delete(p.existing)
+	delete(p.reusable)
+	delete(p.used)
+	delete(p.styles)
 }
 
 parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
@@ -100,11 +114,15 @@ parse_html :: proc(p: ^Doc_Parser, src: string, ctx: Parent_Ctx) -> ([dynamic]No
 }
 
 scope_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> Scope {
+	return Scope{ws = p.ws, node = el}
+}
+
+describe_node :: proc(el: ^Html_Node) -> string {
 	id, _ := html_attr(el, "id")
 	name, _ := html_attr(el, "data-name")
 	text: string
 	if id == "" && name == "" do text = text_content(el)
-	return Scope{ws = p.ws, element = describe_element(el.data, id, name, text)}
+	return describe_element(el.data, id, name, text)
 }
 
 text_content :: proc(n: ^Html_Node) -> string {
@@ -119,9 +137,16 @@ text_content :: proc(n: ^Html_Node) -> string {
 }
 
 child_nodes :: proc(n: ^Html_Node) -> []^Html_Node {
-	out: [dynamic]^Html_Node
-	for c := n.first_child; c != nil; c = c.next_sibling do append(&out, c)
-	return out[:]
+	count := 0
+	for c := n.first_child; c != nil; c = c.next_sibling do count += 1
+	if count == 0 do return nil
+	out := make([]^Html_Node, count)
+	i := 0
+	for c := n.first_child; c != nil; c = c.next_sibling {
+		out[i] = c
+		i += 1
+	}
+	return out
 }
 
 // parse_content converts the children of a container. In a flex container every element and
@@ -195,8 +220,8 @@ warn_inline_boxes :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, 
 	}
 }
 
-computed :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, sc: Scope) -> ^Style {
-	return compute_style(el.data, decls_of(p, el), ctx, sc)
+computed :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, sc: Scope, set: ^map[string]bool = nil) -> Style {
+	return compute_style(el.data, decls_of(p, el), ctx, sc, set)
 }
 
 SKIPPED_TAGS := map[string][2]string {
@@ -230,7 +255,8 @@ META_TAGS := map[string]bool {
 is_inline_content :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx) -> bool {
 	if el.data == "br" do return true
 	if el.data in SKIPPED_TAGS || META_TAGS[el.data] do return false
-	st := computed(p, el, ctx, discard_scope())
+	style := computed(p, el, ctx, discard_scope())
+	st := &style
 
 	// An absolutely positioned element leaves the text: CSS makes it a block.
 	if st.display != "inline" || style_has_box(st) || st.position == "absolute" do return false
@@ -246,7 +272,8 @@ is_inline_content :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx) -> bo
 }
 
 is_inline_box :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx) -> bool {
-	st := computed(p, el, ctx, discard_scope())
+	style := computed(p, el, ctx, discard_scope())
+	st := &style
 	return style_is_inline_level(st) && st.display != "none"
 }
 
@@ -354,7 +381,8 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 		// Without a positioned ancestor it is placed against its parent box, as the docs say.
 	}
 
-	st := compute_style(tag, decls, ctx, sc)
+	style := compute_style(tag, decls, ctx, sc)
+	st := &style
 	// A display: none element is a hidden layer laid out as without it, for a state to show.
 	hide := st.display == "none"
 
@@ -362,7 +390,7 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 		kept: [dynamic]Decl
 		for d in decls do if d.prop != "display" do append(&kept, d)
 		decls = kept[:]
-		st = compute_style(tag, decls, ctx, discard_scope())
+		st^ = compute_style(tag, decls, ctx, discard_scope())
 	}
 
 	if st.display == "contents" do return parse_content(p, child_nodes(el), ctx, depth, sc)[:]
@@ -571,9 +599,28 @@ name_for :: proc(el: ^Html_Node, fallback: string) -> string {
 }
 
 clean_name :: proc(name: string) -> string {
-	name := strings.join(fields(name)[:], " ")
-	if runes := utf8_runes(name); len(runes) > MAX_NAME_RUNES do name = runes_string(runes[:MAX_NAME_RUNES])
+	name := name
+	if !is_clean(name) do name = strings.join(fields(name)[:], " ")
+	if utf8.rune_count(name) > MAX_NAME_RUNES {
+		runes := utf8_runes(name)
+		name = runes_string(runes[:MAX_NAME_RUNES])
+	}
 	return name
+}
+
+// is_clean reports a name with no space at its ends and single spaces between its words.
+@(private = "file")
+is_clean :: proc(name: string) -> bool {
+	after_space := true
+	for r in name {
+		if !unicode.is_space(r) {
+			after_space = false
+			continue
+		}
+		if r != ' ' || after_space do return false
+		after_space = true
+	}
+	return !after_space || name == ""
 }
 
 SEMANTIC_TAGS := map[string]bool {
@@ -720,9 +767,10 @@ collect_runs :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, sc: S
 				warn(el, "class", "", "classes are not supported", "write every style inline in style=\"…\"")
 			}
 
-			st := computed(p, n, ctx, el)
+			set := make(map[string]bool, context.temp_allocator)
+			st := computed(p, n, ctx, el, &set)
 
-			for prop in sorted_keys(st.set) {
+			for prop in sorted_keys(set) {
 				if !TEXT_PROPS[prop] && prop != "display" {
 					warn(
 						el,
@@ -749,72 +797,147 @@ preserves_space :: proc(white_space: string) -> bool {
 // fill_text sets t's content from inline nodes, collapsing white space like CSS and turning
 // formatting that differs from t's own style into spans.
 fill_text :: proc(p: ^Doc_Parser, t: ^Text, nodes: []^Html_Node, ctx: Parent_Ctx, sc: Scope) {
+	bufs := &run_buffers
+	reused := !bufs.busy
 	runs: [dynamic]Run
+	if reused {
+		bufs.busy = true
+		if bufs.runs.allocator.procedure == nil do bufs.runs = make([dynamic]Run, 0, 16, runtime.heap_allocator())
+		clear(&bufs.runs)
+		runs = bufs.runs
+	}
+	defer if reused {
+		bufs.runs = runs
+		bufs.busy = false
+	}
+
 	collect_runs(p, nodes, ctx, sc, &runs)
 	set_runs(t, runs[:], sc)
 }
 
+@(private = "file", thread_local)
+run_buffers: struct {
+	runs: [dynamic]Run,
+	busy: bool,
+}
+
+@(private = "file", thread_local)
+span_buffers: struct {
+	spans:  [dynamic]Span,
+	ranges: [dynamic][2]int,
+	sizes:  [dynamic][3]f64,
+	text:   [dynamic]u8,
+	busy:   bool,
+}
+
 set_runs :: proc(t: ^Text, runs: []Run, sc: Scope) {
+	bufs := &span_buffers
+	reused := !bufs.busy
 	spans: [dynamic]Span
-	after_space := true
+	ranges: [dynamic][2]int
 	sizes: [dynamic][3]f64
+	text: [dynamic]u8
+	if reused {
+		bufs.busy = true
+		if bufs.text.allocator.procedure == nil {
+			heap := runtime.heap_allocator()
+			bufs.spans = make([dynamic]Span, 0, 16, heap)
+			bufs.ranges = make([dynamic][2]int, 0, 16, heap)
+			bufs.sizes = make([dynamic][3]f64, 0, 16, heap)
+			bufs.text = make([dynamic]u8, 0, 256, heap)
+		}
+		clear(&bufs.spans)
+		clear(&bufs.ranges)
+		clear(&bufs.sizes)
+		clear(&bufs.text)
+		spans, ranges, sizes, text = bufs.spans, bufs.ranges, bufs.sizes, bufs.text
+	}
+	defer if reused {
+		bufs.spans, bufs.ranges, bufs.sizes, bufs.text = spans, ranges, sizes, text
+		bufs.busy = false
+	}
+
+	after_space := true
 
 	for r in runs {
-		text := r.text
-		if !r.hard {
-			text = collapse_space(text, r.in_.white_space, &after_space)
-			// The node's own transform is kept as a property; a part that differs is baked in.
-			if r.in_.transform != t.transform do text = apply_transform(text, r.in_.transform)
-		} else {
-			if n := len(spans); n > 0 do spans[n - 1].text = strings.trim_right(spans[n - 1].text, " ")
+		if r.hard {
+			trim_last_span(&text, ranges[:])
 			after_space = true
 		}
 
-		if text == "" do continue
+		start := len(text)
+		if r.hard {
+			append(&text, r.text)
+		} else {
+			collapse_space(&text, r.text, r.in_.white_space, &after_space)
+			// The node's own transform is kept as a property; a part that differs is baked in.
+			if r.in_.transform != t.transform && len(text) > start {
+				context.allocator = context.temp_allocator
+				part := apply_transform(string(text[start:]), r.in_.transform)
+				resize(&text, start)
+				append(&text, part)
+			}
+		}
 
-		span := span_for(text, inherited_typography(r.in_), t.typography)
+		if len(text) == start do continue
+
+		span := span_for("", inherited_typography(r.in_), t.typography)
 		append(&sizes, sizing_of(inherited_typography(r.in_)))
 
 		if n := len(spans); n > 0 && same_format(spans[n - 1], span) {
-			spans[n - 1].text = concat(spans[n - 1].text, span.text)
+			ranges[n - 1][1] = len(text)
 			continue
 		}
 		append(&spans, span)
+		append(&ranges, [2]int{start, len(text)})
 	}
 
-	if n := len(spans); n > 0 && !preserves_space(last_white_space(runs)) {
-		spans[n - 1].text = strings.trim_right(spans[n - 1].text, " ")
-	}
+	if !preserves_space(last_white_space(runs)) do trim_last_span(&text, ranges[:])
 
-	kept: [dynamic]Span
-	for s in spans do if s.text != "" do append(&kept, s)
-	spans = kept
+	kept := 0
+	for s, i in spans {
+		if ranges[i][0] == ranges[i][1] do continue
+		spans[kept], ranges[kept] = s, ranges[i]
+		kept += 1
+	}
+	resize(&spans, kept)
+	resize(&ranges, kept)
 
 	fit_sizing(t, sizes[:], sc)
 
-	for s in spans {
-		if strings.index_proc(s.text, is_emoji) >= 0 {
-			warn(sc, "", "", "emoji are drawn as plain one-colour glyphs, if at all", "use an inline svg icon instead")
-			break
-		}
+	if strings.index_proc(string(text[:]), is_emoji) >= 0 {
+		warn(sc, "", "", "emoji are drawn as plain one-colour glyphs, if at all", "use an inline svg icon instead")
 	}
 
 	t.text, t.spans = "", nil
 	if len(spans) == 0 do return
 
+	all := strings.clone(string(text[:]))
+
 	// Formatting shared by all of the text belongs to the node, as Paper does.
 	shared := spans[0]
 	for s in spans[1:] {
 		if !same_format(shared, s) {
-			t.spans = spans
+			t.spans = make([dynamic]Span, len(spans), len(spans))
+			for &out, i in t.spans {
+				out = spans[i]
+				out.text = all[ranges[i][0]:ranges[i][1]]
+			}
 			return
 		}
 	}
 
 	apply_span_format(t, shared)
-	b := strings.builder_make()
-	for s in spans do strings.write_string(&b, s.text)
-	t.text = strings.to_string(b)
+	t.text = all
+}
+
+// trim_last_span drops the spaces that end the text, which belong to its last span.
+@(private = "file")
+trim_last_span :: proc(text: ^[dynamic]u8, ranges: [][2]int) {
+	n := len(ranges)
+	if n == 0 do return
+	for len(text) > ranges[n - 1][0] && text[len(text) - 1] == ' ' do pop(text)
+	ranges[n - 1][1] = len(text)
 }
 
 // is_emoji reports pictographs and the emoji presentation selector; the canvas has no colour
@@ -937,40 +1060,46 @@ same_format :: proc(a, b: Span) -> bool {
 	)
 }
 
-// collapse_space applies CSS white-space processing to one piece of a text. after_space tracks,
-// across pieces, whether the text so far ends a line or a collapsible space.
-collapse_space :: proc(text, white_space: string, after_space: ^bool) -> string {
+// collapse_space applies CSS white-space processing to one piece of a text, appending it to out.
+// after_space tracks, across pieces, whether the text so far ends a line or a collapsible space.
+collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space: ^bool) {
 	if preserves_space(white_space) {
-		text := replace_all(text, "\r\n", "\n")
+		rest := text
+		for {
+			i := strings.index(rest, "\r\n")
+			if i < 0 do break
+			append(out, rest[:i])
+			append(out, '\n')
+			rest = rest[i + 2:]
+		}
+		append(out, rest)
 		if text != "" do after_space^ = has_suffix(text, "\n")
-		return text
+		return
 	}
 
+	start := len(out)
 	keep_breaks := white_space == "pre-line"
-	s := strings.builder_make()
 
 	for r in text {
 		if keep_breaks && r == '\n' {
-			current := strings.trim_right(strings.to_string(s), " ")
-			s = strings.builder_make()
-			strings.write_string(&s, current)
-			strings.write_byte(&s, '\n')
+			for len(out) > start && out[len(out) - 1] == ' ' do pop(out)
+			append(out, '\n')
 			after_space^ = true
 			continue
 		}
 
 		if is_space(r) {
 			if !after_space^ {
-				strings.write_byte(&s, ' ')
+				append(out, ' ')
 				after_space^ = true
 			}
 			continue
 		}
 
-		strings.write_rune(&s, r)
+		bytes, n := utf8.encode_rune(r)
+		append(out, ..bytes[:n])
 		after_space^ = false
 	}
-	return strings.to_string(s)
 }
 
 apply_transform :: proc(text: string, transform: Text_Transform) -> string {
@@ -1115,9 +1244,7 @@ parse_rich_text :: proc(src: string, t: ^Text, in_: Inherited, sc: Scope) -> str
 	p.ws = sc.ws
 	nodes := flatten_blocks(fragment[:], sc)
 
-	runs: [dynamic]Run
-	collect_runs(p, nodes[:], ctx, sc, &runs)
-	set_runs(t, runs[:], sc)
+	fill_text(p, t, nodes[:], ctx, sc)
 
 	return ""
 }
@@ -1190,27 +1317,21 @@ is_component_tag :: proc(name: string, lib: ^Library) -> bool {
 // svg content pass through as they are.
 rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 	if !contains(src, "<") do return src
-	out := strings.builder_make()
+	out: strings.Builder
+	started := false
+	// kept is where the part of src not yet written to out starts.
+	kept := 0
 	svg := 0
 	i := 0
 
 	for i < len(src) {
 		lt := index_byte(src[i:], '<')
-		if lt < 0 {
-			strings.write_string(&out, src[i:])
-			break
-		}
-
-		strings.write_string(&out, src[i:i + lt])
+		if lt < 0 do break
 		i += lt
 
 		if has_prefix(src[i:], "<!--") {
 			end := index(src[i + 4:], "-->")
-			if end < 0 {
-				strings.write_string(&out, src[i:])
-				break
-			}
-			strings.write_string(&out, src[i:i + 4 + end + 3])
+			if end < 0 do break
 			i += 4 + end + 3
 			continue
 		}
@@ -1230,14 +1351,20 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 		}
 
 		if svg > 0 || !is_component_tag(name, lib) || tag_end < 0 {
-			strings.write_byte(&out, '<')
 			i += 1
 			continue
 		}
 
+		if !started {
+			out = strings.builder_make(0, len(src) + len(src) / 8)
+			started = true
+		}
+		strings.write_string(&out, src[kept:i])
+
 		if closing {
 			strings.write_string(&out, "</" + INSTANCE_TAG + ">")
 			i = tag_end + 1
+			kept = i
 			continue
 		}
 
@@ -1253,8 +1380,11 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 		strings.write_string(&out, ">")
 		if self_closing do strings.write_string(&out, "</" + INSTANCE_TAG + ">")
 		i = tag_end + 1
+		kept = i
 	}
 
+	if !started do return src
+	strings.write_string(&out, src[kept:])
 	return strings.to_string(out)
 }
 
@@ -1400,7 +1530,8 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 
 	inst.state = chosen
 
-	st := computed(p, el, ctx, sc)
+	style := computed(p, el, ctx, sc)
+	st := &style
 	apply_base(st, &inst.base, ctx, sc)
 	inst.sized_w, inst.sized_h = instance_sized(st, ctx)
 

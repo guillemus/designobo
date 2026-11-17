@@ -12,20 +12,30 @@ Decl :: struct {
 // parse_style_attr splits an inline style into declarations, respecting quotes and parentheses
 // (data: URLs contain semicolons) and dropping comments and !important.
 parse_style_attr :: proc(style: string) -> [dynamic]Decl {
-	decls: [dynamic]Decl
-	for part in split_top(strip_comments(style), ';') {
+	style := strip_comments(style)
+	n := 0
+	rest := style
+	for _ in next_top(&rest, ';') do n += 1
+	if n == 0 do return nil
+
+	decls := make([dynamic]Decl, 0, n)
+	rest = style
+	for part in next_top(&rest, ';') {
 		prop, value, ok := cut(part, ":")
 		if !ok do continue
 		prop = lower(trim_space(prop))
 		value = trim_space(value)
-		if before, is := cut_suffix(lower(value), "!important"); is {
-			value = trim_space(value[:len(before)])
+		if len(value) >= len(IMPORTANT) && strings.equal_fold(value[len(value) - len(IMPORTANT):], IMPORTANT) {
+			value = trim_space(value[:len(value) - len(IMPORTANT)])
 		}
 		if prop == "" do continue
 		append(&decls, Decl{prop, value})
 	}
 	return decls
 }
+
+@(private = "file")
+IMPORTANT :: "!important"
 
 strip_comments :: proc(s: string) -> string {
 	if !contains(s, "/*") do return s
@@ -51,35 +61,44 @@ strip_comments :: proc(s: string) -> string {
 
 // split_top splits s on sep outside quotes and parentheses; sep ' ' splits on any whitespace.
 split_top :: proc(s: string, sep: rune) -> [dynamic]string {
-	parts: [dynamic]string
-	current := strings.builder_make()
-	depth := 0
-	quote: rune
-	flush :: proc(parts: ^[dynamic]string, current: ^strings.Builder) {
-		part := trim_space(strings.clone(strings.to_string(current^)))
-		if part != "" do append(parts, part)
-		strings.builder_reset(current)
-	}
+	n := 0
+	rest := s
+	for _ in next_top(&rest, sep) do n += 1
+	if n == 0 do return nil
 
-	for r in s {
-		switch {
-		case quote != 0:
-			if r == quote do quote = 0
-		case r == '"' || r == '\'':
-			quote = r
-		case r == '(':
-			depth += 1
-		case r == ')':
-			depth = max(depth - 1, 0)
-		case depth == 0 && (r == sep || sep == ' ' && is_space(r)):
-			flush(&parts, &current)
-			continue
-		}
-		strings.write_rune(&current, r)
-	}
-
-	flush(&parts, &current)
+	parts := make([dynamic]string, 0, n)
+	rest = s
+	for part in next_top(&rest, sep) do append(&parts, part)
 	return parts
+}
+
+// next_top takes the next part of rest up to sep outside quotes and parentheses, trimmed and
+// not empty.
+next_top :: proc(rest: ^string, sep: rune) -> (string, bool) {
+	for len(rest^) > 0 {
+		s := rest^
+		end, next := len(s), len(s)
+		depth := 0
+		quote: rune
+		loop: for r, i in s {
+			switch {
+			case quote != 0:
+				if r == quote do quote = 0
+			case r == '"' || r == '\'':
+				quote = r
+			case r == '(':
+				depth += 1
+			case r == ')':
+				depth = max(depth - 1, 0)
+			case depth == 0 && (r == sep || sep == ' ' && is_space(r)):
+				end, next = i, i + utf8.rune_size(r)
+				break loop
+			}
+		}
+		rest^ = s[next:]
+		if part := trim_space(s[:end]); part != "" do return part, true
+	}
+	return "", false
 }
 
 // cut_top cuts s around the first sep outside quotes and parentheses.
@@ -131,11 +150,11 @@ in_range :: proc(v: f64) -> bool {
 // too_big reports a number in value beyond MAX_LENGTH, such as the 1e300 of "width: 1e300px".
 too_big :: proc(value: string) -> bool {
 	if contains(value, "url(") || contains(value, "data:") do return false
-	tokens := fields_func(
-		value,
-		proc(r: rune) -> bool {return r == ' ' || r == ',' || r == '/' || r == '(' || r == ')'},
-	)
-	for token in tokens {
+	rest := value
+	for len(rest) > 0 {
+		i := strings.index_any(rest, " ,/()")
+		token := i < 0 ? rest : rest[:i]
+		rest = i < 0 ? "" : rest[i + 1:]
 		end := len(token)
 		for end > 0 && (token[end - 1] >= 'a' && token[end - 1] <= 'z' || token[end - 1] == '%') do end -= 1
 		if v, ok := parse_float(token[:end]); ok && !in_range(v) do return true

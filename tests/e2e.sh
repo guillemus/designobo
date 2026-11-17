@@ -122,8 +122,8 @@ log=$out/session-run.log
 	sleep 2
 	$s cli comments 3
 	$s do "click:@nothing like this" && echo "missing target passed" || echo "missing target failed the command"
-	$s do home idle "down:@project:Lumen" "glide:640,330" "up:@dropzone:Favorites" wait:300 "down:@project:Astryx" "glide:500,300" "glide:432,251" "up:432,251" wait:300 home idle state
-	$s do "down:@project:Astryx#1" "glide:820,640" "up:820,640" wait:300 home idle state
+	$s do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle state
+	$s do "down:@project:Astryx" "glide:500,300" "glide:432,251" "up:432,251" wait:300 home idle state
 	$s do key:cmd+k "type:astryx button" wait:100 key:enter idle state
 	echo "-- back"
 	$s do home idle back idle state
@@ -135,8 +135,8 @@ log=$out/session-run.log
 expect "$log" 'project "Fidelity loop"' "a snapshot names what's on screen"
 expect "$log" 'selection: 103-0' "clicks aim at layers by name"
 expect "$log" 'missing target failed the command' "aiming at nothing fails"
-expect "$log" 'favorites: Astryx, Fidelity loop, Lumen design' "projects drag into Favorites, where they're dropped"
-expect "$log" 'favorites: Fidelity loop, Lumen design' "a favorite dragged out leaves"
+expect "$log" 'favorites: Fidelity loop, Lumen design, Astryx' "starring a project adds it to Favorites"
+expect "$log" 'favorites: Astryx, Fidelity loop, Lumen design' "a favorite dragged onto another takes its place"
 expect "$log" 'selection: 79-0' "⌘K jumps to a frame of another project by a few words of it"
 after() { sed -n "/^-- $1\$/,/^--/p" "$log"; }
 if after back | grep -q 'zoom 2.000' && after back | grep -q 'selection: 79-0'; then echo "ok   back returns to the frame, camera and selection left"; else

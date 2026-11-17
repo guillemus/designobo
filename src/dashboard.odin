@@ -6,8 +6,7 @@ import sdl "vendor:sdl3"
 
 // The projects page, laid out like the web app's: a sidebar with the logo and New project; the
 // title with search and sort; favorites (starred, dragged into order) above all projects; cards
-// that draw each project's largest first-page frame live. Any card drags into Favorites, and a
-// favorite dragged out of them leaves.
+// that draw each project's largest first-page frame live.
 
 SIDEBAR_W :: f32(248)
 CARD_MIN :: f32(220)
@@ -21,22 +20,29 @@ Dashboard :: struct {
 	favorites:     [dynamic]Project, // starred, in order
 	favorites_mem: Swap,
 	projects_mem:  Swap,
-	drag:          i64, // the project pressed, then dragged once it moves
-	drag_fav:      bool, // pressed among the favorites
-	drag_at:       [2]f32, // where the press was, from the card's top left
+	press:         i64,
+	drag:          i64,
 	dragging:      bool,
-	drop:          int, // where it would land among the favorites, -1 outside them
-	region:        Rect, // the favorites' drop area this frame
-	ghost:         Rect, // the dragged card as drawn
-	lift:          f32, // 0 to 1 as the card rises off the page
-	card:          [3]f32, // card width, height and thumbnail height
-	top:           f32, // the content's top this frame (scrolling moves it)
-	// Where cards are drawn, in content coordinates, so they glide to new places after a drag.
-	anim:          map[u64]Rect,
-	anim_until:    f64,
-	last_t:        f64,
-	dt:            f32,
+	settling:      bool,
+	order:         [dynamic]i64,
+	start_order:   [dynamic]i64,
+	grab:          [2]f32,
+	lift_t:        f64,
+	settle_t:      f64,
+	settle_from:   [2]f32,
+	settle_to:     [2]f32,
+	flip:          map[i64]Flip,
+	card:          [3]f32,
 }
+
+Flip :: struct {
+	off: [2]f32,
+	t0:  f64,
+}
+
+REORDER_THRESHOLD :: f32(6)
+REORDER_MS :: 0.2
+LIFT_MS :: 0.15
 
 dash: Dashboard
 
@@ -56,13 +62,8 @@ dashboard :: proc() {
 	card_h := thumb_h + 49
 
 	dash.card = {card_w, card_h, thumb_h}
-	dash.dt = f32(clamp(ui.t - dash.last_t, 0, 0.05))
-	dash.last_t = ui.t
-	drag_start()
-
 
 	top := scroll_begin(&dash.scroll, main_area)
-	dash.top = top
 	y := top + 48
 
 	text(x0, y + 27, "Projects", TITLE, TEXT, .Heading)
@@ -79,9 +80,7 @@ dashboard :: proc() {
 	search_button({sb.x - 8 - 240, sb.y, 240, 36})
 	y = header_bottom + 28
 
-	dash.drop = -1
-	dash.region = {}
-	if len(dash.favorites) > 0 || dash.dragging {
+	if len(dash.favorites) > 0 {
 		mid_text(x0, y + 12, "Favorites", BODY, TEXT, .Semibold)
 		y += 36
 		y = favorites_grid(x0, y, card_w, card_h, thumb_h, cols) + 40
@@ -94,7 +93,7 @@ dashboard :: proc() {
 	for p in app.projects {
 		cx := x0 + f32(k % cols) * (card_w + GAP)
 		cy := y + f32(k / cols) * (card_h + GAP)
-		project_card(p, place(tprintf("card%d", p.id), {cx, cy, card_w, card_h}), thumb_h, "card")
+		project_card(p, {cx, cy, card_w, card_h}, thumb_h, "card")
 		k += 1
 	}
 
@@ -102,7 +101,7 @@ dashboard :: proc() {
 	y += f32(rows) * (card_h + GAP)
 	scroll_end(&dash.scroll, main_area, y - top + 60)
 	drag_area({SIDEBAR_W, 0, plat.w - SIDEBAR_W, 40})
-	drag_end()
+	favorite_ghost()
 
 	dashboard_sidebar()
 	if dlg.kind == .None {
@@ -130,177 +129,192 @@ search_button :: proc(a: Rect) {
 	if hit do palette_open()
 }
 
-// The starred projects. While a card is dragged they're a drop area: the cards part where it
-// would land. Returns the bottom.
 favorites_grid :: proc(x0, y0, card_w, card_h, thumb_h: f32, cols: int) -> f32 {
 	slot :: proc(i, cols: int, x0, y0, w, h: f32) -> Rect {
 		return {x0 + f32(i % cols) * (w + GAP), y0 + f32(i / cols) * (h + GAP), w, h}
 	}
 
-	items := make([dynamic]Project, frame_alloc())
-	for p in dash.favorites do if !(dash.dragging && dash.drag_fav && p.id == dash.drag) do append(&items, p)
+	if dash.settling && ui.t - dash.settle_t >= REORDER_MS do dash.drag, dash.settling = 0, false
 
-	// Room for one more while dragging, so the area keeps its size wherever the card goes.
-	n := len(items) + (dash.dragging ? 1 : 0)
-	rows := max((n + cols - 1) / cols, 1)
-	w := f32(cols) * (card_w + GAP) - GAP
-	h := f32(rows) * (card_h + GAP) - GAP
-	dash.region = {x0 - 12, y0 - 12, w + 24, h + 24}
-	target(id_of("favorites"), dash.region, "dropzone", "Favorites")
+	if dash.drag == 0 {
+		clear(&dash.order)
+		for p in dash.favorites do append(&dash.order, p.id)
+	}
 
-	if dash.dragging && over(dash.region) {
-		best := f32(1e9)
-		for i in 0 ..= len(items) {
-			s := slot(i, cols, x0, y0, card_w, card_h)
-			dx, dy := s.x + s.w / 2 - plat.mouse.x, s.y + thumb_h / 2 - plat.mouse.y
-			if dd := dx * dx + dy * dy; dd < best {
-				best = dd
-				dash.drop = i
+	if dash.press != 0 && !plat.down do dash.press = 0
+
+	if dash.press != 0 && !dash.dragging {
+		if d := plat.mouse - ui.press_at; d.x * d.x + d.y * d.y >= REORDER_THRESHOLD * REORDER_THRESHOLD {
+			for id, i in dash.order do if id == dash.press {
+				o := slot(i, cols, x0, y0, card_w, card_h)
+				dash.drag, dash.dragging, dash.settling = dash.press, true, false
+				dash.grab = ui.press_at - {o.x, o.y}
+				dash.lift_t = ui.t
+				clear(&dash.start_order)
+				append(&dash.start_order, ..dash.order[:])
+				ui.menu = 0
 			}
-		}
-	}
-
-	if dash.dragging && len(items) == 0 && dash.drop < 0 {
-		// No favorites yet: one empty slot shows where they go.
-		s := slot(0, cols, x0, y0, card_w, card_h)
-		dashed({s.x, s.y, s.w, thumb_h}, LINE_STRONG)
-
-		msg := "Drop here"
-		mid_text(s.x + (s.w - measure(msg, BODY)) / 2, s.y + thumb_h / 2, msg, BODY, MUTED)
-	}
-
-	k := 0
-	for p in items {
-		if k == dash.drop do k += 1
-		key := tprintf("fav%d", p.id)
-		project_card(p, place(key, slot(k, cols, x0, y0, card_w, card_h)), thumb_h, "fav")
-		k += 1
-	}
-
-	if dash.drop >= 0 {
-		s := place("fav-drop", slot(dash.drop, cols, x0, y0, card_w, card_h))
-		rrect({s.x, s.y, s.w, thumb_h}, 8, ACCENT_SOFT)
-		stroke({s.x, s.y, s.w, thumb_h}, 8, 1.5, ACCENT)
-	}
-
-	return y0 + h
-}
-
-// The card's place: a, or on its way there for a moment after a drag changes the layout.
-place :: proc(key: string, a: Rect) -> Rect {
-	id := id_of(key)
-	t := Rect{a.x, a.y - dash.top, a.w, a.h}
-	cur, ok := dash.anim[id]
-	if !ok || (!dash.dragging && ui.t >= dash.anim_until) {
-		dash.anim[id] = t
-		return a
-	}
-
-	k := 1 - math.exp(-dash.dt * 14)
-	cur = {cur.x + (t.x - cur.x) * k, cur.y + (t.y - cur.y) * k, t.w, t.h}
-
-	if abs(cur.x - t.x) + abs(cur.y - t.y) < 0.5 do cur = t
-	else do ui.busy = true
-
-	dash.anim[id] = cur
-	return {cur.x, cur.y + dash.top, cur.w, cur.h}
-}
-
-// A pressed card becomes a drag once the pointer moves a little; near the top or bottom edge
-// the page scrolls under it.
-drag_start :: proc() {
-	if dash.drag == 0 do return
-
-	if !plat.down && !plat.released {
-		dash.drag, dash.dragging = 0, false
-		return
-	}
-
-	if !dash.dragging && plat.down {
-		d := plat.mouse - ui.press_at
-		if d.x * d.x + d.y * d.y > 16 {
-			dash.dragging = true
-			dash.lift = 0
-			ui.menu = 0
+			dash.press = 0
 		}
 	}
 
 	if dash.dragging {
-		dash.lift = min(dash.lift + dash.dt * 8, 1)
-		if dash.lift < 1 do ui.busy = true
+		from, to := -1, -1
+		for id, i in dash.order {
+			if id == dash.drag do from = i
+			else if contains(slot(i, cols, x0, y0, card_w, card_h), plat.mouse) do to = i
+		}
 
-		edge: f32 = 0
-		if plat.mouse.y < 90 do edge = -(90 - plat.mouse.y) * 0.4
-		if plat.mouse.y > plat.h - 60 do edge = (plat.mouse.y - (plat.h - 60)) * 0.4
+		if from >= 0 && to >= 0 {
+			next := make([dynamic]i64, frame_alloc())
+			append(&next, ..dash.order[:])
+			ordered_remove(&next, from)
+			inject_at(&next, to, dash.drag)
+			reorder_favorites(next[:], x0, y0, card_w, card_h, cols)
+		}
+	}
 
-		dash.scroll.y += edge
-		dash.scroll.to += edge
-		if plat.mouse.y < 90 || plat.mouse.y > plat.h - 60 do ui.busy = true
+	n := len(dash.order)
+	rows := max((n + cols - 1) / cols, 1)
+	h := f32(rows) * (card_h + GAP) - GAP
+
+	for id, i in dash.order {
+		s := slot(i, cols, x0, y0, card_w, card_h)
+		if id == dash.drag {
+			rrect(s, 8, FILL)
+			dashed(inset(s, -2), LINE_STRONG, 10, 2)
+			if dash.settling do dash.settle_to = {s.x, s.y}
+			continue
+		}
+
+		if f, ok := dash.flip[id]; ok {
+			k := (ui.t - f.t0) / REORDER_MS
+			if k >= 1 {
+				delete_key(&dash.flip, id)
+			} else {
+				e := 1 - ease_standard(f32(k))
+				s.x += f.off.x * e
+				s.y += f.off.y * e
+				ui.busy = true
+			}
+		}
+
+		for p in dash.favorites do if p.id == id do project_card(p, s, thumb_h, "fav")
+	}
+
+	if dash.dragging && plat.released do finish_favorite_drag(true, x0, y0, card_w, card_h, cols)
+	else if dash.dragging && key(sdl.K_ESCAPE) do finish_favorite_drag(false, x0, y0, card_w, card_h, cols)
+
+	return y0 + h
+}
+
+reorder_favorites :: proc(next: []i64, x0, y0, card_w, card_h: f32, cols: int) {
+	at :: proc(i, cols: int, x0, y0, w, h: f32) -> [2]f32 {
+		return {x0 + f32(i % cols) * (w + GAP), y0 + f32(i / cols) * (h + GAP)}
+	}
+
+	for id, i in dash.order {
+		if id == dash.drag do continue
+		visual := at(i, cols, x0, y0, card_w, card_h)
+		if f, ok := dash.flip[id]; ok && ui.t - f.t0 < REORDER_MS {
+			visual += f.off * (1 - ease_standard(f32((ui.t - f.t0) / REORDER_MS)))
+		}
+
+		for nid, j in next do if nid == id {
+			d := visual - at(j, cols, x0, y0, card_w, card_h)
+			if d != {} do dash.flip[id] = {d, ui.t}
+		}
+	}
+
+	clear(&dash.order)
+	append(&dash.order, ..next)
+	ui.busy = true
+}
+
+finish_favorite_drag :: proc(commit: bool, x0, y0, card_w, card_h: f32, cols: int) {
+	if !commit do reorder_favorites(dash.start_order[:], x0, y0, card_w, card_h, cols)
+
+	dash.settle_from = plat.mouse - dash.grab
+	dash.settle_t = ui.t
+	dash.dragging, dash.settling = false, true
+	ui.busy = true
+
+	changed := false
+	index := 0
+	for id, i in dash.order do if id == dash.drag do index = i
+	for id, i in dash.start_order do if id == dash.drag do changed = i != index
+	if commit && changed {
+		move_favorite(dash.drag, index)
+		dashboard_reload()
 	}
 }
 
-// Draws the dragged card over everything and drops it on release: into the favorites where it
-// would land, out of them when a favorite leaves their area, else back where it came from.
-drag_end :: proc() {
-	if !dash.dragging {
-		if plat.released do dash.drag = 0
-		return
-	}
+favorite_ghost :: proc() {
+	if dash.drag == 0 do return
 
 	p: Project
 	for q in app.projects do if q.id == dash.drag do p = q
 
+	pos: [2]f32
+	rot, sc: f32
+	if dash.dragging {
+		k := ease_standard(f32(min((ui.t - dash.lift_t) / LIFT_MS, 1)))
+		pos = plat.mouse - dash.grab
+		rot, sc = 3 * k, 1 + 0.04 * k
+		if k < 1 do ui.busy = true
+	} else {
+		e := ease_standard(f32(min((ui.t - dash.settle_t) / REORDER_MS, 1)))
+		pos = dash.settle_from + (dash.settle_to - dash.settle_from) * e
+		rot, sc = 3 * (1 - e), 1 + 0.04 * (1 - e)
+		ui.busy = true
+	}
+
 	cw, ch, th := dash.card[0], dash.card[1], dash.card[2]
-	e := 1 - (1 - dash.lift) * (1 - dash.lift)
-	s := 1 + 0.04 * e
-	g := Rect{plat.mouse.x - dash.drag_at.x * s, plat.mouse.y - dash.drag_at.y * s, cw * s, th * s}
-	dash.ghost = {g.x, g.y, cw, ch}
-	shadow(g, 8, {0, 8 + 10 * e}, 20 + 20 * e, rgb(0x000000, u8(60 + 70 * e)))
-	rrect(g, 8, PANEL)
-	draw_cover(p, g)
-	stroke(g, 8, 1, dash.drop >= 0 ? ACCENT : LINE_STRONG)
+	c := pos + {cw, ch} / 2
+	rad := rot * math.PI / 180
+	cs, sn := math.cos(rad), math.sin(rad)
+	m := r.Mat2{cs, sn, -sn, cs}
+	inv := r.Mat2{cs, -sn, sn, cs}
+	o := [2]f32{inv[0] * c.x + inv[2] * c.y, inv[1] * c.x + inv[3] * c.y} - c
 
-	hint := ""
-	if dash.drop >= 0 && !dash.drag_fav do hint = "Add to favorites"
-	if dash.drop < 0 && dash.drag_fav do hint = "Remove from favorites"
+	x, y := c.x - cw * sc / 2 + o.x, c.y - ch * sc / 2 + o.y
+	thumb := Rect{x, y, cw * sc, th * sc}
+	space := r.Space{m, inv, r.NO_CLIP}
 
-	if hint != "" {
-		tw := measure(hint, SMALL, .Semibold) + 20
-		b := Rect{g.x + (g.w - tw) / 2, g.y + g.h - 40, tw, 28}
-		rrect(b, 14, dash.drop >= 0 ? ACCENT : rgb(0x111214, 235))
-		mid_text(b.x + 10, b.y + 14, hint, SMALL, WHITE, .Semibold)
+	r.st.batch.space = space
+	shadow(thumb, 8 * sc, {0, 16 * sc}, 24 * sc, rgb(0x000000, 89))
+	rrect(thumb, 8 * sc, PANEL)
+	draw_cover(p, thumb, m, inv, 8 * sc)
+	r.st.batch.space = space
+	stroke(thumb, 8 * sc, 1 * sc, LINE)
+
+	if p.favorite {
+		star := Rect{thumb.x + 8 * sc, thumb.y + 8 * sc, 32 * sc, 32 * sc}
+		rrect(star, 6 * sc, HOVER)
+		icon_in(.Star_Filled, star, WARNING, 16 * sc)
 	}
 
-	set_cursor(.Grabbing)
+	ty := thumb.y + thumb.h + 20.5 * sc
+	name := p.name == "" ? "Untitled project" : p.name
+	mid_text(x, ty, fit(name, BODY * sc, thumb.w, .Semibold), BODY * sc, TEXT, .Semibold)
+	mid_text(x, ty + 19.5 * sc, tprintf("Design · edited %s", relative_date(p.updated_at)), SMALL * sc, MUTED)
+	r.st.batch.space = r.DEVICE_SPACE
+}
 
-	cancel := key(sdl.K_ESCAPE)
-	if !plat.released && !cancel do return
-
-	id := dash.drag
-	landed := Rect{dash.ghost.x, dash.ghost.y - dash.top, cw, ch}
-	fav := dash.drag_fav
-
-	switch {
-	case !cancel && dash.drop >= 0:
-		if !fav do set_favorite(id, true)
-		move_favorite(id, dash.drop)
-		fav = true
-		dash.anim[id_of(tprintf("fav%d", id))] = landed
-
-	case !cancel && fav:
-		set_favorite(id, false)
-		fav = false
-		dash.anim[id_of(tprintf("card%d", id))] = landed
-	case:
-		dash.anim[id_of(tprintf("%s%d", fav ? "fav" : "card", id))] = landed
+ease_standard :: proc(t: f32) -> f32 {
+	if t <= 0 do return 0
+	if t >= 1 do return 1
+	lo, hi := f32(0), f32(1)
+	s := t
+	for _ in 0 ..< 24 {
+		s = (lo + hi) / 2
+		u := 1 - s
+		x := 3 * u * u * s * 0.2 + s * s * s
+		if x < t do lo = s
+		else do hi = s
 	}
-
-	for &q in app.projects do if q.id == id do q.favorite = fav
-	dashboard_reload()
-
-	dash.anim_until = ui.t + 0.7
-	dash.drag, dash.dragging = 0, false
-	ui.busy = true
+	u := 1 - s
+	return 3 * u * s * s + s * s * s
 }
 
 dashboard_sidebar :: proc() {
@@ -351,19 +365,14 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 	cid := id_of(tprintf("%s%d", kind, p.id))
 	thumb := Rect{a.x, a.y, a.w, thumb_h}
 
-	if dash.dragging && dash.drag == p.id && (kind == "fav") == dash.drag_fav {
-		// Where the dragged card came from.
-		dashed(thumb, LINE)
-		return
-	}
-
 	hot := over(a) && !dash.dragging
-	if clicked(cid, thumb, "project", p.name == "" ? "Untitled project" : p.name) && !dash.dragging do open_project(p.id)
+	star := Rect{thumb.x + 8, thumb.y + 8, 32, 32}
+	mb := Rect{thumb.x + thumb.w - 40, thumb.y + 8, 32, 32}
+	if clicked(cid, a, "project", p.name == "" ? "Untitled project" : p.name) && !dash.dragging do open_project(p.id)
 
-	if pressed(cid, thumb) {
-		dash.drag = p.id
-		dash.drag_fav = kind == "fav"
-		dash.drag_at = plat.mouse - {a.x, a.y}
+	if kind == "fav" && ui.active == cid && plat.pressed && !contains(star, plat.mouse) && !contains(mb, plat.mouse) {
+		if dash.settling do dash.drag, dash.settling = 0, false
+		dash.press = p.id
 	}
 
 	if is_hot(cid) && !dash.dragging do set_cursor(.Pointer)
@@ -379,7 +388,6 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 
 	menu_open := ui.menu == id_of("project-menu") && dash.menu == p.id
 	if hot || p.favorite || menu_open {
-		star := Rect{thumb.x + 8, thumb.y + 8, 32, 32}
 		stid := id_of(tprintf("%s-star%d", kind, p.id))
 		if clicked(stid, star, "button", tprintf("%s %s", p.favorite ? "Unstar" : "Star", p.name)) {
 			set_favorite(p.id, !p.favorite)
@@ -395,7 +403,6 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 	}
 
 	if hot || menu_open {
-		mb := Rect{thumb.x + thumb.w - 40, thumb.y + 8, 32, 32}
 		mid := id_of(tprintf("%s-menu%d", kind, p.id))
 		if pressed(mid, mb, "button", tprintf("Options %s", p.name)) {
 			if menu_open && dash.menu == p.id {
@@ -453,7 +460,7 @@ delete_project :: proc(id: i64) {
 
 // The project's largest first-page frame, filling the card's width from its top like the web
 // app's thumbnails.
-draw_cover :: proc(p: Project, box: Rect) {
+draw_cover :: proc(p: Project, box: Rect, rot := r.MAT2_IDENTITY, inv := r.MAT2_IDENTITY, radius: f32 = 8) {
 	ai := r.frame_slot(tprintf("cover%d", p.id))
 	if ai < 0 {
 		icon_in(.Image, {box.x, box.y + box.h / 2 - 22, box.w, 16}, MUTED)
@@ -482,8 +489,13 @@ draw_cover :: proc(p: Project, box: Rect) {
 	}
 
 	view := r.Rect{box.x * d, box.y * d, box.w * d, box.h * d}
-	rad := 8 * d
-	r.draw_frame(fr, t, view, clip = {view.x, view.y, view.w, view.h}, radii = {rad, rad, rad, rad})
+	clip := [4]f32{view.x, view.y, view.w, view.h}
+	rad := radius * d
+	if rot != r.MAT2_IDENTITY {
+		t = r.xform_mul(r.mat2_xform(rot), t)
+		view = {0, 0, plat.w * d, plat.h * d}
+	}
+	r.draw_frame(fr, t, view, clip = clip, radii = {rad, rad, rad, rad}, clip_xf = inv)
 }
 
 ago :: proc(t: i64) -> string {

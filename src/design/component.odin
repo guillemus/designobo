@@ -55,8 +55,8 @@ lib_names :: proc(lib: ^Library) -> []string {
 }
 
 // component_key is what a tag and a frame name match on: letters and digits, lowercased.
-component_key :: proc(name: string) -> string {
-	s := strings.builder_make()
+component_key :: proc(name: string, allocator := context.allocator) -> string {
+	s := strings.builder_make(allocator)
 	for r in name {
 		if unicode.is_letter(r) || unicode.is_digit(r) do strings.write_rune(&s, unicode.to_lower(r))
 	}

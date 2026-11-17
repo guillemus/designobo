@@ -213,6 +213,7 @@ script_step :: proc() {
 	} else {
 		s := script.steps[script.at]
 		script.at += 1
+		trace_step(script.at, s)
 		log_step(s)
 		run(s)
 	}

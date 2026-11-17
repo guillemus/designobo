@@ -1,6 +1,7 @@
 #+feature dynamic-literals
 package design
 
+import "base:runtime"
 import "core:slice"
 import "core:strings"
 
@@ -166,7 +167,6 @@ Border_Side :: struct {
 
 // Style is one element's declarations resolved to px and enums, before they become a node.
 Style :: struct {
-	set:            map[string]bool,
 	display:        string,
 	direction:      Layout,
 	wrap:           bool,
@@ -357,10 +357,10 @@ is_discard :: proc(sc: Scope) -> bool {return sc.ws == &DISCARD_WARNINGS}
 
 // resolve_vars replaces var() with its fallback, as there are no variables to look up, and works
 // out calc(), min(), max() and clamp().
-resolve_vars :: proc(decls: []Decl, vp: Dimensions, sc: Scope) -> (out: [dynamic]Decl) {
+resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Scope) {
 	for d in decls {
 		if !contains(d.value, "var(") {
-			append(&out, ..math_decls(d, vp)[:])
+			append_math(out, d, vp)
 			continue
 		}
 
@@ -371,9 +371,8 @@ resolve_vars :: proc(decls: []Decl, vp: Dimensions, sc: Scope) -> (out: [dynamic
 			continue
 		}
 
-		append(&out, ..math_decls(Decl{d.prop, value}, vp)[:])
+		append_math(out, Decl{d.prop, value}, vp)
 	}
-	return
 }
 
 MAX_VAR_NESTING :: 16
@@ -427,27 +426,45 @@ substitute_vars_at :: proc(value: string, nesting: int) -> (string, string, bool
 }
 
 // compute_style resolves an element's declarations, after the user agent defaults of its tag.
-compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> ^Style {
-	resolved := resolve_vars(decls, ctx.viewport, sc)
-	with_ua: [dynamic]Decl
-	append(&with_ua, ..ua_decls(tag))
-	append(&with_ua, ..resolved[:])
-	expanded := expand(with_ua[:], sc)
+compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope, set: ^map[string]bool = nil) -> Style {
+	bufs := &style_buffers
+	reused := !bufs.busy
+	with_ua, all: [dynamic]Decl
+	if reused {
+		bufs.busy = true
+		if bufs.with_ua.allocator.procedure == nil {
+			bufs.with_ua = make([dynamic]Decl, 0, 64, runtime.heap_allocator())
+			bufs.all = make([dynamic]Decl, 0, 64, runtime.heap_allocator())
+		}
+		clear(&bufs.with_ua)
+		clear(&bufs.all)
+		with_ua, all = bufs.with_ua, bufs.all
+	}
+	defer if reused {
+		bufs.with_ua, bufs.all = with_ua, all
+		bufs.busy = false
+	}
 
-	all: [dynamic]Decl
-	for d in expanded {
+	append(&with_ua, ..ua_decls(tag))
+	resolve_vars(&with_ua, decls, ctx.viewport, sc)
+	expand_into(&all, with_ua[:], sc)
+
+	kept := 0
+	for d in all {
 		if too_big(d.value) {
 			warn(sc, d.prop, d.value, "number out of range, ignored", "lengths go up to 1,000,000px")
 			continue
 		}
-		append(&all, d)
+		all[kept] = d
+		kept += 1
 	}
+	resize(&all, kept)
 
-	st := new(Style)
-	st.set = make(map[string]bool)
-	st.display = default_display(tag)
+	st := Style {
+		display = default_display(tag),
+	}
 	c := Computer {
-		st  = st,
+		st  = &st,
 		ctx = ctx,
 		sc  = sc,
 	}
@@ -468,10 +485,10 @@ compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope) ->
 
 	for d in all {
 		if d.prop == "font-size" {
-			st.set[d.prop] = true
+			if set != nil do set[d.prop] = true
 			continue
 		}
-		if text_decl(&c, d) do st.set[d.prop] = true
+		if text_decl(&c, d) && set != nil do set[d.prop] = true
 	}
 
 	if d, ok := st.text.decoration.?; ok && d.lines == {} do st.text.decoration = Decoration{}
@@ -480,9 +497,15 @@ compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope) ->
 
 	for d in all {
 		if computer_is_text(&c, d.prop) do continue
-		if box_decl(&c, d) do st.set[d.prop] = true
+		if box_decl(&c, d) && set != nil do set[d.prop] = true
 	}
 	return st
+}
+
+@(private = "file", thread_local)
+style_buffers: struct {
+	with_ua, all: [dynamic]Decl,
+	busy:         bool,
 }
 
 Computer :: struct {
@@ -1296,7 +1319,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 	case "padding-top", "padding-right", "padding-bottom", "padding-left":
 		value, ok := computer_length(c, d, c.ctx.inner_w)
 		if !ok do return false, known
-		for side, i in SIDES do if d.prop == concat("padding-", side) do st.padding[i] = max(value, 0)
+		st.padding[index_of(SIDES[:], trim_prefix(d.prop, "padding-"))] = max(value, 0)
 		return true, known
 
 	case "margin-top", "margin-right", "margin-bottom", "margin-left":
@@ -1490,16 +1513,20 @@ border_prop :: proc(prop: string) -> (int, string, bool) {
 	if !ok do return 0, "", false
 
 	for side, i in SIDES {
-		if part, has := cut_prefix(rest, concat(side, "-"));
-		   has && (part == "width" || part == "style" || part == "color") {
-			return i, part, true
-		}
+		part, has := cut_prefix(rest, side)
+		if !has || len(part) == 0 || part[0] != '-' do continue
+		part = part[1:]
+		if part == "width" || part == "style" || part == "color" do return i, part, true
 	}
 	return 0, "", false
 }
 
 radius_prop :: proc(prop: string) -> (int, bool) {
-	for corner, i in CORNERS do if prop == concat("border-", corner, "-radius") do return i, true
+	rest, ok := cut_prefix(prop, "border-")
+	if !ok do return 0, false
+	rest, ok = cut_suffix(rest, "-radius")
+	if !ok do return 0, false
+	for corner, i in CORNERS do if rest == corner do return i, true
 	return 0, false
 }
 

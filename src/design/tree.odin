@@ -436,12 +436,16 @@ warnings_result :: proc(ws: ^Warnings) -> [dynamic]Warning {
 Scope :: struct {
 	ws:      ^Warnings,
 	element: string,
+	// node is described as the element when a warning needs it.
+	node:    ^Html_Node,
 }
 
 warn :: proc(s: Scope, property, value, problem, suggestion: string) {
 	if is_discard(s) do return
+	element := s.element
+	if element == "" && s.node != nil do element = describe_node(s.node)
 	warnings_add(
 		s.ws,
-		Warning{element = s.element, property = property, value = value, problem = problem, suggestion = suggestion},
+		Warning{element = element, property = property, value = value, problem = problem, suggestion = suggestion},
 	)
 }

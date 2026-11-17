@@ -36,6 +36,7 @@ Gesture :: struct {
 	offset:   [2]f64,
 	base:     [dynamic]string, // the selection before a shift-marquee
 	narrow:   string, // a click without a drag selects this
+	deselect: bool,
 	from_now: [4]f64, // a resized frame's rect
 }
 
@@ -99,6 +100,7 @@ gesture_reset :: proc() {
 		_ = r.snap_rect("", {}, {}, 0)
 	}
 	gesture.node, gesture.narrow = "", ""
+	gesture.deselect = false
 	gesture.kind = .None
 }
 
@@ -156,6 +158,7 @@ canvas_input :: proc() {
 			start_drag()
 		} else if plat.released {
 			if gesture.narrow != "" do select_only(gesture.narrow)
+			else if gesture.deselect do clear_selection()
 			gesture_reset()
 		}
 
@@ -402,6 +405,16 @@ canvas_press :: proc() {
 	zone, h, picked := r.pick(f64(m.x), f64(m.y), first_selected(), deep)
 	id := zone == .Handle ? picked : selectable(picked)
 	gesture.start = m
+
+	if zone != .Handle && .Shift not_in plat.mods && !((zone == .Node || zone == .Label) && is_selected(id)) && in_selection_box(m) {
+		if zone == .Body || zone == .None do gesture.deselect = true
+		else do gesture.narrow = strings.clone(id, gesture_alloc())
+		gesture.kind = .Press
+		gesture.node = strings.clone(first_selected(), gesture_alloc())
+		for s in app.selection do append(&gesture.ids, strings.clone(s, gesture_alloc()))
+		return
+	}
+
 	switch zone {
 	case .Handle:
 		gesture.kind = .Resize
@@ -430,6 +443,18 @@ canvas_press :: proc() {
 		for s in app.selection do append(&gesture.base, strings.clone(s, gesture_alloc()))
 		gesture.kind = .Marquee
 	}
+}
+
+in_selection_box :: proc(m: [2]f32) -> bool {
+	if len(app.selection) < 2 do return false
+	w := world_at(m)
+	x0, y0, x1, y1 := max(f64), max(f64), min(f64), min(f64)
+	for id in app.selection {
+		b := r.node_world_rect(id) or_continue
+		x0, y0 = min(x0, b[0]), min(y0, b[1])
+		x1, y1 = max(x1, b[0] + b[2]), max(y1, b[1] + b[3])
+	}
+	return w.x >= x0 && w.x <= x1 && w.y >= y0 && w.y <= y1
 }
 
 start_drag :: proc() {

@@ -39,6 +39,7 @@ TEXT2 :: Color{0xb9, 0xbe, 0xc8, 255}
 MUTED :: Color{0x85, 0x8b, 0x96, 255}
 FAINT :: Color{0x5f, 0x65, 0x6f, 255}
 HOVER :: Color{0x29, 0x2d, 0x33, 255}
+FILL :: Color{255, 255, 255, 15}
 FILL_STRONG :: Color{255, 255, 255, 26}
 ACCENT :: Color{0x0d, 0x99, 0xff, 255}
 ACCENT_SOFT :: Color{0x0d, 0x99, 0xff, 46}
@@ -686,7 +687,9 @@ field :: proc(
 			e.used = used
 		}
 
-		if ui.field_done && !contains(a, plat.mouse) {
+		if blur_commits && (plat.pressed || plat.rpressed) && !contains(a, plat.mouse) {
+			committed = true
+		} else if ui.field_done && !contains(a, plat.mouse) {
 			if blur_commits do committed = true
 			else do ui.focus = 0
 		}

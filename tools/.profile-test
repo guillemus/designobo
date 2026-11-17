@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+root=build/profile
+bin=$root/designobo-prof
+llvm=/opt/homebrew/opt/llvm@21/bin
+LINK=${LINK:-"-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"}
+
+usage() {
+	cat >&2 <<'EOF'
+tools/profile build                     optimized build with frame pointers and symbols
+tools/profile cpu STEP...               CPU profile (xctrace Time Profiler) of a scripted run
+tools/profile mem STEP...               where virtual memory was mapped (malloc_history) after a scripted run
+tools/profile live                      open the app on build/dev.db and CPU profile it until you quit it
+tools/profile live-mem                  open the app on build/dev.db; press Enter to rank memory maps
+tools/profile tree DIR FUNCTION [MS [DEPTH]]   call tree under FUNCTION, samples after MS
+tools/profile lines DIR [MS]            source lines with the most self time, samples after MS
+EOF
+	exit 2
+}
+
+build() {
+	if [[ -x $bin && -z $(find src -newer $bin -name '*.odin' | head -1) ]]; then return; fi
+	local ir=$PWD/$root/ir
+	mkdir -p "$ir"
+	odin build src -out:"$ir" -o:speed -debug -build-mode:llvm -use-single-module
+	"$llvm/opt" -passes='default<O2>' "$ir/designobo.ll" -o "$ir/designobo.bc"
+	"$llvm/llc" -O2 -frame-pointer=non-leaf -filetype=obj "$ir/designobo.bc" -o "$ir/designobo.o"
+	local link
+	link=$(odin build src -out:"$ir/ld" -o:none -print-linker-flags "$LINK" 2>/dev/null | grep '^clang ' |
+		sed -E 's/"[^"]*\.o"//g; s/ -o "[^"]*"//')
+	eval "$link \"$ir/designobo.o\" -o \"$PWD/$bin\""
+	dsymutil "$bin" 2>/dev/null
+	rm -rf "$ir"
+}
+
+prepare() {
+	[[ $# -gt 0 ]] || usage
+	build
+	dir=$root/$1-$(date +%Y%m%d-%H%M%S)
+	shift
+	mkdir -p "$dir"
+	sqlite3 "${PROFILE_DB:-build/dev.db}" ".backup $dir/library.db"
+	steps=$(
+		IFS=';'
+		echo "$*"
+	)
+	echo "$steps" >"$dir/steps"
+	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$PWD/$dir/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
+		DESIGNOBO_FONTS=offline DESIGNOBO_HOME=1
+}
+
+live_dir() {
+	build
+	if old=$(cat build/none.pid 2>/dev/null) && kill "$old" 2>/dev/null; then
+		while kill -0 "$old" 2>/dev/null; do sleep 0.1; done
+	fi
+	dir=$root/$1-$(date +%Y%m%d-%H%M%S)
+	mkdir -p "$dir"
+	export DESIGNOBO_DB=${PROFILE_DB:-build/dev.db}
+}
+
+case "${1:-}" in
+live)
+	live_dir live
+	echo "use the app, then quit it (⌘Q) to write the report"
+	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
+		--target-stdout "$dir/app.log" --env "DESIGNOBO_DB=$PWD/$DESIGNOBO_DB" \
+		--launch -- "$PWD/$bin" >/dev/null
+	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
+		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null
+	python3 -I tools/profile.py cpu "$dir/cpu.xml" >"$dir/cpu.txt"
+	echo "report $dir/cpu.txt"
+	echo "trace  $dir/cpu.trace"
+	;;
+live-mem)
+	live_dir live-mem
+	MallocStackLogging=1 "$bin" >"$dir/app.log" 2>&1 &
+	pid=$!
+	read -r -p "use the app, then press Enter here to take the snapshot "
+	footprint $pid >"$dir/footprint.txt" 2>&1 || true
+	malloc_history $pid -allBySize >"$dir/history.txt" 2>&1
+	kill $pid
+	python3 -I tools/profile.py mem "$dir/history.txt" >"$dir/mem.txt"
+	echo "report    $dir/mem.txt"
+	echo "footprint $dir/footprint.txt"
+	;;
+build)
+	build
+	echo "$bin"
+	;;
+cpu)
+	shift
+	prepare cpu "$@"
+	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
+		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$steps;quit" \
+		--env DESIGNOBO_SHOW=1 --env "DESIGNOBO_DB=$DESIGNOBO_DB" --env "DESIGNOBO_SIZE=$DESIGNOBO_SIZE" \
+		--env DESIGNOBO_FONTS=offline --env DESIGNOBO_HOME=1 \
+		--launch -- "$PWD/$bin" >/dev/null
+	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
+		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null
+	python3 -I tools/profile.py cpu "$dir/cpu.xml" >"$dir/cpu.txt"
+	echo "report $dir/cpu.txt"
+	echo "trace  $dir/cpu.trace"
+	echo "app    $dir/app.log"
+	;;
+mem)
+	shift
+	prepare mem "$@"
+	states=$({ grep -o 'state' <<<"$steps" || true; } | wc -l)
+	MallocStackLogging=1 DESIGNOBO_DO="$steps;state;wait:600000;quit" "$bin" >"$dir/app.log" 2>&1 &
+	pid=$!
+	until [[ $(grep -c 'last frame' "$dir/app.log" || true) -gt $states ]]; do
+		kill -0 $pid 2>/dev/null || {
+			echo "the app quit before the steps finished, see $dir/app.log" >&2
+			exit 1
+		}
+		sleep 0.5
+	done
+	footprint $pid >"$dir/footprint.txt" 2>&1 || true
+	malloc_history $pid -allBySize >"$dir/history.txt" 2>&1
+	kill $pid
+	python3 -I tools/profile.py mem "$dir/history.txt" >"$dir/mem.txt"
+	echo "report    $dir/mem.txt"
+	echo "footprint $dir/footprint.txt"
+	echo "app       $dir/app.log"
+	;;
+tree)
+	[[ $# -ge 3 ]] || usage
+	python3 -I tools/profile.py tree "$2/cpu.xml" "${@:3}"
+	;;
+lines)
+	[[ $# -ge 2 ]] || usage
+	python3 -I tools/profile.py lines "$2/cpu.xml" "$PWD/$bin.dSYM/Contents/Resources/DWARF/designobo-prof" "${@:3}"
+	;;
+*) usage ;;
+esac

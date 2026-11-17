@@ -209,6 +209,7 @@ insert_html :: proc(doc: Document, target: Target, src: string, lib: ^Library) -
 
 	ws := new(Warnings)
 	p := new_parser(&out, t, ws, 0, len(loc.path))
+	defer parser_free(p)
 	p.lib = lib
 	nodes, perr := parse_html(p, src, tree_child_ctx(t, parent, loc))
 	if perr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, perr
@@ -239,6 +240,7 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 
 	ws := new(Warnings)
 	p := new_parser(&out, t, ws, count_nodes(found.node), len(found.path) - 1)
+	defer parser_free(p)
 	p.lib = lib
 
 	for v in all_nodes(found.node) {
@@ -402,8 +404,9 @@ update_styles :: proc(
 		)
 
 		rebuilt := rebuild(found.node, merged[:], ctx, sc)
-		if text, ok := found.node.(^Text); ok && style_has_box(compute_style("p", merged[:], ctx, discard_scope())) {
-			rebuilt = box_around_text(&out, text, merged[:], ctx, sc)
+		if text, ok := found.node.(^Text); ok {
+			style := compute_style("p", merged[:], ctx, discard_scope())
+			if style_has_box(&style) do rebuilt = box_around_text(&out, text, merged[:], ctx, sc)
 		}
 
 		set: [dynamic]Decl
@@ -506,7 +509,8 @@ override_root :: proc(inst: ^Instance, updates: []Style_Update) {
 // makes of such an element: a box that keeps the text's id, name and placement, around the text
 // with a new id. set_text on the box changes its text.
 box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> ^Box {
-	st := compute_style("p", decls, ctx, sc)
+	style := compute_style("p", decls, ctx, sc)
+	st := &style
 	f := new(Box)
 	f.id, f.name, f.w, f.h, f.prop, f.hidden, f.to =
 		text.id, text.name, SIZE_HUG, SIZE_HUG, text.prop, text.hidden, text.to
@@ -531,7 +535,8 @@ box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_
 
 // rebuild makes a node of the same kind from CSS declarations, keeping its identity and content.
 rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
-	st := compute_style(tag_of(n), decls, ctx, sc)
+	style := compute_style(tag_of(n), decls, ctx, sc)
+	st := &style
 
 	if _, is_text := n.(^Text); st.ellipsis && !is_text do check_ellipsis(st, false, sc)
 
@@ -718,7 +723,8 @@ rebase :: proc(n: Node, from, to: Parent_Ctx) {
 	if from.layout == to.layout && from.border == to.border do return
 
 	b := base_of(n)
-	st := compute_style(tag_of(n), base_css(n, from)[:], to, discard_scope())
+	style := compute_style(tag_of(n), base_css(n, from)[:], to, discard_scope())
+	st := &style
 
 	base := Base {
 		id     = b.id,

@@ -19,6 +19,9 @@ Design :: struct {
 	err:      string,
 	// edited is set when doc changed since it was stored.
 	edited:   bool,
+	// key is the component_key of key_name, the name it was last worked out for.
+	key:      string,
+	key_name: string,
 }
 
 Read_State :: enum {
@@ -52,9 +55,16 @@ new_designs :: proc(project: i64) -> ^Designs {
 		},
 		named = proc(data: rawptr, key: string) -> []i64 {
 			p := (^Designs)(data)
-			out := make([dynamic]i64)
-			for f in p.frames do if f.read != .Broken && d.component_key(f.name) == key do append(&out, f.id)
-			return out[:]
+			n := 0
+			for f in p.frames do if f.read != .Broken && design_key(p, f) == key do n += 1
+			if n == 0 do return nil
+			out := make([]i64, n)
+			n = 0
+			for f in p.frames do if f.read != .Broken && design_key(p, f) == key {
+				out[n] = f.id
+				n += 1
+			}
+			return out
 		},
 		names = proc(data: rawptr) -> []string {
 			p := (^Designs)(data)
@@ -65,6 +75,14 @@ new_designs :: proc(project: i64) -> ^Designs {
 	}
 
 	return p
+}
+
+design_key :: proc(p: ^Designs, f: ^Design) -> string {
+	if f.key_name != f.name {
+		f.key = d.component_key(f.name, p.alloc)
+		f.key_name = f.name
+	}
+	return f.key
 }
 
 // load_designs reads the rows of every frame of project; their documents are read when needed.
