@@ -1,6 +1,7 @@
 package renderer
 
 import "core:mem"
+import "core:mem/virtual"
 import "core:strings"
 
 // Watching someone else work: when a live update replaces a frame (an agent's or another
@@ -12,12 +13,13 @@ FLASH_MS :: 200
 FLASH_MAX_NODES :: 200
 
 Flash :: struct {
-	id:    string, // owned
+	id:    string,
 	start: f64,
 }
 
 flash_armed: bool
 flashes: [dynamic]Flash
+flash_arena: virtual.Arena
 
 // Compares the drawn frame with the one replacing it by node id and content hash.
 flash_diff :: proc(old, next: ^Frame) {
@@ -59,7 +61,7 @@ flash_changed :: proc(before: map[string]u64, next: ^Frame) {
 
 	now := host_now()
 	for id in changed {
-		append(&flashes, Flash{strings.clone(id), now})
+		append(&flashes, Flash{strings.clone(id, virtual.arena_allocator(&flash_arena)), now})
 	}
 	st.dirty = true
 }
@@ -122,7 +124,6 @@ draw_flashes :: proc() {
 	for f in flashes {
 		t := (now - f.start) / FLASH_MS
 		if t >= 1 {
-			delete(f.id, st.alloc)
 			continue
 		}
 		flashes[kept] = f
@@ -150,5 +151,8 @@ draw_flashes :: proc() {
 	}
 	st.batch.space = DEVICE_SPACE
 	resize(&flashes, kept)
+	if kept == 0 {
+		virtual.arena_free_all(&flash_arena)
+	}
 	st.more_frames = true
 }

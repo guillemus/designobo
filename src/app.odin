@@ -27,30 +27,34 @@ App :: struct {
 	screen:          Screen,
 	projects:        [dynamic]Project,
 	project:         Project,
+	project_name:    Swap,
 	pages:           [dynamic]Page,
+	pages_mem:       Swap,
 	page:            i64,
 	// The open project's designs (or the dashboard covers'), in designs_arena, and the page's
 	// frames among them in paint order.
 	designs:         ^Designs,
 	designs_arena:   virtual.Arena,
 	frames:          [dynamic]^Design,
-	selection:       [dynamic]string, // renderer node ids, owned
+	selection:       [dynamic]string, // renderer node ids
+	selection_mem:   Swap,
 	tool:            Tool,
 	undo:            [dynamic]Change,
 	redo:            [dynamic]Change,
 	tx:              Change,
 	tx_depth:        int,
 	toast:           string,
+	toast_mem:       Swap,
 	toast_t:         f64,
 	cam_saved:       [3]f64,
 	cam_dirty:       f64, // when the camera last moved, 0 when saved
 	covers:          bool, // the scene holds the dashboard's cover frames
-	edit_arena:      virtual.Arena,
 	focus:           bool, // Focus mode: the canvas without the side panels
-	// The page's frames that have states, their names, and the state each frame shows (owned).
+	// The page's frames that have states, their names, and the state each frame shows.
 	states:          map[i64][dynamic]string,
 	states_arena:    virtual.Arena,
 	shown:           map[i64]string,
+	shown_arena:     virtual.Arena,
 	comments:        [dynamic]Comment,
 	comments_arena:  virtual.Arena,
 	comments_open:   bool,
@@ -110,11 +114,8 @@ frame_index :: proc(id: i64) -> int {
 	return -1
 }
 
-// The app's own strings (toasts, the selection) stay on the heap, whatever an edit allocates in.
 toast :: proc(s: string) {
-	context.allocator = runtime.default_allocator()
-	delete(app.toast)
-	app.toast = strings.clone(s)
+	app.toast = swap_clone(&app.toast_mem, s)
 	app.toast_t = now()
 }
 
@@ -191,9 +192,7 @@ open_dashboard :: proc() {
 	app.screen = .Dashboard
 	clear_selection()
 	clear_shown()
-	for p in app.projects do delete(p.name)
-	delete(app.projects)
-	app.projects = list_projects(sort = dash.sort)
+	app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	dashboard_reload()
 	clear_scene()
 	load_project_designs(0)
@@ -218,29 +217,25 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	defer nav.inside -= 1
 	for p in app.projects {
 		if p.id == id {
-			delete(app.project.name)
 			app.project = p
-			app.project.name = strings.clone(p.name)
+			app.project.name = swap_clone(&app.project_name, p.name)
 		}
 	}
 	if app.project.id != id {
 		s := db_prepare(`SELECT name, page FROM projects WHERE id = ?`, id)
 		if sqlite3_step(s) == SQLITE_ROW {
-			delete(app.project.name)
 			app.project = Project {
 				id   = id,
-				name = col_text(s, 0),
+				name = col_text(s, 0, swap(&app.project_name)),
 				page = col_int(s, 1),
 			}
 		}
 		sqlite3_finalize(s)
 	}
-	for p in app.pages do delete(p.name)
-	delete(app.pages)
-	app.pages = list_pages(id)
+	reload_pages(id)
 	if len(app.pages) == 0 {
 		create_page(id, "Page 1")
-		app.pages = list_pages(id)
+		reload_pages(id)
 	}
 	want := page != 0 ? page : app.project.page
 	target := app.pages[0].id
@@ -312,34 +307,33 @@ save_camera_now :: proc() {
 	app.cam_saved = cam
 }
 
+reload_pages :: proc(project: i64) {
+	app.pages = list_pages(project, swap(&app.pages_mem))
+}
+
 // --- Selection.
 
 clear_selection :: proc() {
-	context.allocator = runtime.default_allocator()
-	for s in app.selection do delete(s)
-	clear(&app.selection)
-	sync_selection()
+	select_only()
 }
 
+// ids may be the selected ones themselves.
 select_only :: proc(ids: ..string) {
-	context.allocator = runtime.default_allocator()
-	for s in app.selection do delete(s)
+	a := swap(&app.selection_mem)
 	clear(&app.selection)
-	for id in ids do append(&app.selection, strings.clone(id))
+	for id in ids do append(&app.selection, strings.clone(id, a))
 	sync_selection()
 }
 
 toggle_selected :: proc(id: string) {
-	context.allocator = runtime.default_allocator()
 	for s, i in app.selection {
 		if s == id {
-			delete(s)
 			ordered_remove(&app.selection, i)
 			sync_selection()
 			return
 		}
 	}
-	append(&app.selection, strings.clone(id))
+	append(&app.selection, strings.clone(id, swap_alloc(&app.selection_mem)))
 	sync_selection()
 }
 
@@ -354,12 +348,8 @@ sync_selection :: proc() {
 
 // Drops selected ids the scene no longer has.
 prune_selection :: proc() {
-	context.allocator = runtime.default_allocator()
 	for i := len(app.selection) - 1; i >= 0; i -= 1 {
-		if _, ok := r.st.node_ids[app.selection[i]]; !ok {
-			delete(app.selection[i])
-			ordered_remove(&app.selection, i)
-		}
+		if _, ok := r.st.node_ids[app.selection[i]]; !ok do ordered_remove(&app.selection, i)
 	}
 	sync_selection()
 }
@@ -370,8 +360,7 @@ prune_selection :: proc() {
 tx_begin :: proc() {
 	app.tx_depth += 1
 	if app.tx_depth > 1 do return
-	arena := new(virtual.Arena, runtime.default_allocator())
-	_ = virtual.arena_init_growing(arena)
+	arena, _ := virtual.arena_growing_bootstrap_new_by_offset(virtual.Arena, 0, 64 << 10)
 	a := virtual.arena_allocator(arena)
 	app.tx = Change {
 		page   = app.page,
@@ -482,8 +471,9 @@ after_change :: proc(files: map[i64]bool) {
 
 change_free :: proc(c: ^Change) {
 	if c.arena != nil {
-		virtual.arena_destroy(c.arena)
-		free(c.arena, runtime.default_allocator())
+		// The arena lives in its own first block: destroying it in place writes to freed memory.
+		arena := c.arena^
+		virtual.arena_destroy(&arena)
 	}
 	c^ = {}
 }
@@ -543,9 +533,7 @@ apply_snaps :: proc(snaps: []Snap) {
 }
 
 reload_states :: proc() {
-	virtual.arena_destroy(&app.states_arena)
-	_ = virtual.arena_init_growing(&app.states_arena)
-	app.states = page_state_names(app.page, virtual.arena_allocator(&app.states_arena))
+	app.states = page_state_names(app.page, renew(&app.states_arena))
 	gone := make([dynamic]i64, frame_alloc())
 	for fid, st in app.shown {
 		has := false
@@ -611,23 +599,18 @@ reload_page :: proc() {
 		app.project.id,
 	)
 	exists := sqlite3_step(s) == SQLITE_ROW
-	name := exists ? col_text(s, 0) : ""
+	if exists do app.project.name = col_text(s, 0, swap(&app.project_name))
 	page_exists := exists && col_int(s, 1) > 0
 	sqlite3_finalize(s)
 	if !exists {
-		delete(name)
 		open_dashboard()
 		return
 	}
-	delete(app.project.name)
-	app.project.name = name
 	if !page_exists {
 		open_project(app.project.id)
 		return
 	}
-	for p in app.pages do delete(p.name)
-	delete(app.pages)
-	app.pages = list_pages(app.project.id)
+	reload_pages(app.project.id)
 	clear_scene()
 	load_project_designs(app.project.id)
 	reload_states()

@@ -1,5 +1,6 @@
 package renderer
 
+import "base:runtime"
 import "core:math"
 import "core:strings"
 
@@ -204,8 +205,8 @@ layout_text :: proc(fr: ^Frame, n: ^Node, box_w: f32, wrap: bool) -> f32 {
 	}
 
 	// Ellipsis glyphs are shaped up front: shaping later could move the pool under the slices.
-	ell: [dynamic]Ellipsis
-	defer delete(ell)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ell := make([dynamic]Ellipsis, context.temp_allocator)
 	if n.max_lines > 0 {
 		ellipsis_shape(fr, n, &ell)
 	}

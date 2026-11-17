@@ -1,5 +1,6 @@
 package designobo
 
+import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
 import r "render"
@@ -24,8 +25,10 @@ Panels :: struct {
 	layers_scroll:   Scroll,
 	pages_scroll:    Scroll,
 	insp_scroll:     Scroll,
-	expanded:        map[string]bool, // owned keys
+	expanded:        map[string]bool,
+	expanded_arena:  virtual.Arena,
 	sel_seen:        string,
+	sel_seen_mem:    Swap,
 	page_menu:       i64,
 	renaming:        bool, // the project name in the sidebar is a field
 	controls_hidden: bool, // the frames' controls (states.odin), hidden by the viewer
@@ -83,9 +86,7 @@ left_panel :: proc() {
 	mid_text(18, y + 20, "Pages", BODY, TEXT, .Semibold)
 	if icon_button(id_of("add-page"), {W - 36, y + 6, 28, 28}, .Plus, "New page") {
 		id := create_page(app.project.id, tprintf("Page %d", len(app.pages) + 1))
-		for pg in app.pages do delete(pg.name)
-		delete(app.pages)
-		app.pages = list_pages(app.project.id)
+		reload_pages(app.project.id)
 		open_page(id)
 	}
 	y += 40
@@ -132,8 +133,7 @@ project_name :: proc(a: Rect) {
 			v := strings.trim_space(v)
 			if v != "" && v != app.project.name {
 				db_exec(`UPDATE projects SET name = ? WHERE id = ?`, v, app.project.id)
-				delete(app.project.name)
-				app.project.name = strings.clone(v)
+				app.project.name = swap_clone(&app.project_name, v)
 			}
 			panels.renaming = false
 		}
@@ -175,8 +175,7 @@ pages_list :: proc(a: Rect) {
 			   done && strings.trim_space(name) != "" {
 				db_exec(`UPDATE pages SET name = ? WHERE id = ?`, strings.trim_space(name), pg.id)
 				for &q in app.pages do if q.id == pg.id {
-					delete(q.name)
-					q.name = strings.clone(strings.trim_space(name))
+					q.name = strings.clone(strings.trim_space(name), swap_alloc(&app.pages_mem))
 				}
 			}
 			continue
@@ -243,9 +242,7 @@ editor_menus :: proc() {
 		}
 		db_exec(`DELETE FROM pages WHERE id = ?`, panels.page_menu)
 		project_touch(app.project.id)
-		for pg in app.pages do delete(pg.name)
-		delete(app.pages)
-		app.pages = list_pages(app.project.id)
+		reload_pages(app.project.id)
 		clear_history()
 		open_page(app.pages[0].id)
 	}
@@ -274,8 +271,7 @@ editor_menus :: proc() {
 layers_list :: proc(a: Rect) {
 	sel := strings.join(app.selection[:], "\n", frame_alloc())
 	if sel != panels.sel_seen {
-		delete(panels.sel_seen)
-		panels.sel_seen = strings.clone(sel)
+		panels.sel_seen = swap_clone(&panels.sel_seen_mem, sel)
 		for id in app.selection do expand_to(id)
 	}
 	rows := make([dynamic]Layer_Row, frame_alloc())
@@ -365,7 +361,7 @@ layer_icon :: proc(row: Layer_Row) -> (Icon, Color) {
 
 set_expanded :: proc(id: string, on: bool) {
 	if on {
-		if id not_in panels.expanded do panels.expanded[strings.clone(id)] = true
+		if id not_in panels.expanded do panels.expanded[strings.clone(id, virtual.arena_allocator(&panels.expanded_arena))] = true
 		else do panels.expanded[id] = true
 	} else if id in panels.expanded {
 		panels.expanded[id] = false

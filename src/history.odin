@@ -1,5 +1,6 @@
 package designobo
 
+import "base:runtime"
 import "core:strings"
 import r "render"
 import sdl "vendor:sdl3"
@@ -13,13 +14,14 @@ Place :: struct {
 	project: i64, // 0 for the dashboard
 	page:    i64,
 	cam:     [3]f64,
-	sel:     string, // selected node ids, one per line, owned
+	sel:     string, // selected node ids, one per line
 }
 
 Nav :: struct {
 	back, fwd: [dynamic]Place,
 	inside:    int, // nested opens, and going back or forward, record nothing
 	ready:     bool, // something has been shown
+	mem:       Swap,
 }
 
 nav: Nav
@@ -32,12 +34,18 @@ here :: proc() -> Place {
 		project = app.project.id,
 		page = app.page,
 		cam = {r.st.cam.x, r.st.cam.y, r.st.cam.zoom},
-		sel = strings.join(app.selection[:], "\n"),
+		sel = strings.join(app.selection[:], "\n", nav_alloc()),
 	}
 }
 
-place_free :: proc(p: Place) {
-	delete(p.sel)
+// Places drop out one by one, so once the arena is big the live ones move to a fresh one.
+nav_alloc :: proc() -> runtime.Allocator {
+	if nav.mem.arenas[nav.mem.cur].total_used > 64 << 10 {
+		a := swap(&nav.mem)
+		for &p in nav.back do p.sel = strings.clone(p.sel, a)
+		for &p in nav.fwd do p.sel = strings.clone(p.sel, a)
+	}
+	return swap_alloc(&nav.mem)
 }
 
 same_place :: proc(a, b: Place) -> bool {
@@ -48,16 +56,10 @@ same_place :: proc(a, b: Place) -> bool {
 nav_leave :: proc() {
 	if !nav.ready || nav.inside > 0 || app.bare do return
 	p := here()
-	if n := len(nav.back); n > 0 && same_place(nav.back[n - 1], p) {
-		place_free(p)
-	} else {
+	if n := len(nav.back); n == 0 || !same_place(nav.back[n - 1], p) {
 		append(&nav.back, p)
-		if len(nav.back) > NAV_MAX {
-			place_free(nav.back[0])
-			ordered_remove(&nav.back, 0)
-		}
+		if len(nav.back) > NAV_MAX do ordered_remove(&nav.back, 0)
 	}
-	for q in nav.fwd do place_free(q)
 	clear(&nav.fwd)
 }
 
@@ -67,7 +69,6 @@ nav_go :: proc(dir: int) {
 	if dir > 0 do from, to = &nav.fwd, &nav.back
 	for len(from) > 0 {
 		p := pop(from)
-		defer place_free(p)
 		if !place_exists(p) do continue
 		append(to, here())
 		nav.inside += 1

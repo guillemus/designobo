@@ -1,6 +1,8 @@
 package designobo
 
+import "base:runtime"
 import "core:math"
+import "core:mem/virtual"
 import "core:strings"
 import r "render"
 import sdl "vendor:sdl3"
@@ -35,6 +37,8 @@ Gesture :: struct {
 	narrow:   string, // a click without a drag selects this
 	from_now: [4]f64, // a resized frame's rect
 }
+
+gesture_arena: virtual.Arena
 
 gesture: Gesture
 DRAG_SLOP :: 3
@@ -83,15 +87,16 @@ handle_cursor :: proc(h: int) -> Cursor {
 }
 
 gesture_reset :: proc() {
-	for s in gesture.ids do delete(s)
-	for s in gesture.base do delete(s)
-	delete(gesture.node)
-	delete(gesture.narrow)
+	renew(&gesture_arena)
 	clear(&gesture.ids)
 	clear(&gesture.base)
 	clear(&gesture.origins)
 	gesture.node, gesture.narrow = "", ""
 	gesture.kind = .None
+}
+
+gesture_alloc :: proc() -> runtime.Allocator {
+	return virtual.arena_allocator(&gesture_arena)
 }
 
 first_selected :: proc() -> string {
@@ -311,7 +316,7 @@ canvas_press :: proc() {
 		gesture.kind = .Draw
 		gesture.start = m
 		_, _, id := r.pick(f64(m.x), f64(m.y), "", {})
-		gesture.node = strings.clone(id)
+		gesture.node = strings.clone(id, gesture_alloc())
 		return
 	}
 	if app.tool == .Text {
@@ -353,7 +358,7 @@ canvas_press :: proc() {
 	case .Handle:
 		gesture.kind = .Resize
 		gesture.handle = h
-		gesture.node = strings.clone(id)
+		gesture.node = strings.clone(id, gesture_alloc())
 		gesture.edges = handle_edges(h)
 		gesture.from, _ = r.node_world_rect(id)
 	case .Label, .Node:
@@ -364,13 +369,13 @@ canvas_press :: proc() {
 			select_only(id)
 		} else if len(app.selection) > 1 {
 			// A click without a drag on one of several selected narrows to it.
-			gesture.narrow = strings.clone(id)
+			gesture.narrow = strings.clone(id, gesture_alloc())
 		}
 		gesture.kind = .Press
-		for s in app.selection do append(&gesture.ids, strings.clone(s))
+		for s in app.selection do append(&gesture.ids, strings.clone(s, gesture_alloc()))
 	case .Body, .None:
 		if .Shift not_in plat.mods do clear_selection()
-		for s in app.selection do append(&gesture.base, strings.clone(s))
+		for s in app.selection do append(&gesture.base, strings.clone(s, gesture_alloc()))
 		gesture.kind = .Marquee
 	}
 }
@@ -392,11 +397,8 @@ start_drag :: proc() {
 	for id in gesture.ids do if !is_root(id) && frame_of_node(id) == fid do append(&keep, id)
 	if r.node_drag_begin(strings.join(keep[:], "\n", frame_alloc())) {
 		gesture.kind = .Nodes
-		ids := make([dynamic]string)
-		for k in keep do append(&ids, strings.clone(k))
-		for s in gesture.ids do delete(s)
-		delete(gesture.ids)
-		gesture.ids = ids
+		clear(&gesture.ids)
+		append(&gesture.ids, ..keep[:])
 	} else {
 		gesture_reset()
 	}

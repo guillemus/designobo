@@ -14,22 +14,21 @@ Dialog_Kind :: enum {
 Dialog :: struct {
 	kind:    Dialog_Kind,
 	project: i64,
-	name:    string, // owned
+	name:    string,
 }
 
 dlg: Dialog
+dlg_mem: Swap
 
 DIALOG_FIELD :: "dialog-field"
 
 open_dialog :: proc(kind: Dialog_Kind, project: i64, name: string) {
-	delete(dlg.name)
-	dlg = {kind, project, strings.clone(name)}
+	dlg = {kind, project, swap_clone(&dlg_mem, name)}
 	if kind == .Rename do field_focus(id_of(DIALOG_FIELD), name)
 }
 
 close_dialog :: proc() {
 	if ui.focus == id_of(DIALOG_FIELD) do ui.focus = 0
-	delete(dlg.name)
 	dlg = {}
 }
 
@@ -72,8 +71,7 @@ dialog :: proc() {
 		rrect(f, 6, PANEL)
 		stroke(f, 6, 1, ui.focus == fid ? ACCENT : LINE)
 		if name, done := field(fid, f, dlg.name, blur_commits = false, pad = 12, frame = false, label = "Name"); done {
-			delete(dlg.name)
-			dlg.name = strings.clone(name)
+			dlg.name = swap_clone(&dlg_mem, name)
 			ok = true
 		}
 		y += 40
@@ -101,8 +99,7 @@ dialog :: proc() {
 	} else if button(id_of("dialog-ok"), ab, action, .Primary) {
 		ok = true
 		if ui.focus == id_of(DIALOG_FIELD) {
-			delete(dlg.name)
-			dlg.name = strings.clone(string(ui.field[:]))
+			dlg.name = swap_clone(&dlg_mem, string(ui.field[:]))
 		}
 	}
 	if key(sdl.K_ESCAPE) || (plat.pressed && !contains(a, plat.mouse)) do cancel = true
@@ -120,8 +117,7 @@ dialog_confirm :: proc() {
 		if name != "" {
 			db_exec(`UPDATE projects SET name = ? WHERE id = ?`, name, id)
 			if app.screen == .Editor && app.project.id == id {
-				delete(app.project.name)
-				app.project.name = strings.clone(name)
+				app.project.name = swap_clone(&app.project_name, name)
 			}
 		}
 		close_dialog()

@@ -1,6 +1,5 @@
 package designobo
 
-import "core:mem/virtual"
 import "core:strings"
 import r "render"
 
@@ -10,21 +9,20 @@ import r "render"
 Draft :: struct {
 	active: bool,
 	frame:  i64,
-	node:   string, // owned
+	node:   string,
 	x, y:   f64, // from the frame's top left
 }
+
+draft_mem: Swap
 
 COMPOSER_ID :: "comment-composer"
 
 comments_reload :: proc() {
-	virtual.arena_destroy(&app.comments_arena)
-	_ = virtual.arena_init_growing(&app.comments_arena)
-	app.comments = list_comments(app.project.id, virtual.arena_allocator(&app.comments_arena))
+	app.comments = list_comments(app.project.id, renew(&app.comments_arena))
 }
 
 comment_cancel :: proc() {
 	if !app.draft.active do return
-	delete(app.draft.node)
 	app.draft = {}
 	if ui.focus == id_of(COMPOSER_ID) do ui.focus = 0
 }
@@ -42,7 +40,7 @@ comment_press :: proc(m: [2]f32) {
 	w := world_at(m)
 	f := app.frames[i]
 	node := strings.index_byte(id, '@') >= 0 || is_root(id) ? "" : id
-	app.draft = Draft{true, fid, strings.clone(node), w.x - f.x, w.y - f.y}
+	app.draft = Draft{true, fid, swap_clone(&draft_mem, node), w.x - f.x, w.y - f.y}
 	field_focus(id_of(COMPOSER_ID), "")
 }
 

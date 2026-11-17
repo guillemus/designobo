@@ -88,6 +88,7 @@ UI :: struct {
 	// What can be clicked, named, so a script can aim at it the way a person reads the screen.
 	targets:      [dynamic]Target,
 	targets_last: [dynamic]Target,
+	labels:       Swap,
 }
 
 Target :: struct {
@@ -112,8 +113,8 @@ ui_begin :: proc() {
 	ui.block_last, ui.block = ui.block, ui.block_last
 	clear(&ui.block)
 	ui.targets_last, ui.targets = ui.targets, ui.targets_last
-	for t in ui.targets do delete(t.label)
 	clear(&ui.targets)
+	swap(&ui.labels)
 	clear(&ui.clip)
 	if plat.pressed do ui.press_at = plat.mouse
 	plat.drag, plat.no_drag = {}, {}
@@ -181,7 +182,7 @@ target :: proc(id: u64, a: Rect, role, label: string) {
 		c = {x0, y0, x1 - x0, y1 - y0}
 	}
 	if c.w < 1 || c.h < 1 do return
-	append(&ui.targets, Target{id, c, role, strings.clone(label), len(ui.block)})
+	append(&ui.targets, Target{id, c, role, strings.clone(label, swap_alloc(&ui.labels)), len(ui.block)})
 }
 
 // A button-like area: hot under the mouse, active while held, true on release over it.

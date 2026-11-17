@@ -45,7 +45,7 @@ Palette :: struct {
 	shown:     [dynamic]int, // what matches, best first
 	sel:       int,
 	scroll:    Scroll,
-	last_q:    string, // owned
+	last_q:    string,
 	mouse:     [2]f32,
 }
 
@@ -57,7 +57,7 @@ PALETTE_MAX :: 60
 palette_open :: proc() {
 	if pal.open do return
 	ui.menu = 0
-	free_all(virtual.arena_allocator(&pal.arena))
+	renew(&pal.arena)
 	pal = {
 		open      = true,
 		opened_at = ui.t,
@@ -75,7 +75,6 @@ palette_open :: proc() {
 
 palette_close :: proc() {
 	if ui.focus == id_of(PALETTE_FIELD) do ui.focus = 0
-	delete(pal.last_q)
 	pal.last_q = ""
 	pal.open = false
 }
@@ -337,8 +336,7 @@ palette :: proc() {
 	if ui.focus != fid do field_focus(fid, pal.last_q)
 	typed := string(ui.field[:])
 	if typed != pal.last_q {
-		delete(pal.last_q)
-		pal.last_q = strings.clone(typed)
+		pal.last_q = strings.clone(typed, virtual.arena_allocator(&pal.arena))
 		palette_filter(typed)
 		n = len(pal.shown)
 	}

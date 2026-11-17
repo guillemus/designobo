@@ -1,5 +1,6 @@
 package renderer
 
+import "base:runtime"
 import "core:math"
 import "core:strings"
 
@@ -239,10 +240,10 @@ svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster
 svg_draw_rows :: proc(s: ^Svg, e: ^Svg_Raster, rows: i32) {
 	n := min(rows, e.h - e.rows)
 	t0 := host_now()
-	pixels := make([]u8, int(e.w * n * 4))
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	pixels := make([]u8, int(e.w * n * 4), context.temp_allocator)
 	svgr_render(s.doc, u32(e.w), u32(e.h), u32(e.rows), u32(n), raw_data(pixels))
 	gpu_texture_upload(e.texture, e.x, e.y + e.rows, e.w, n, TEX_RGBA8, raw_data(pixels), len(pixels))
-	delete(pixels)
 	e.rows += n
 	st.stats.raster_us += u32((host_now() - t0) * 1000)
 	st.stats.raster_px += u32(e.w * n)

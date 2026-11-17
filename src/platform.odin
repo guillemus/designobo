@@ -70,12 +70,12 @@ Platform :: struct {
 	space:       bool, // held
 	events:      [dynamic]Input_Event,
 	ime:         string,
+	ime_mem:     Swap,
 	cursors:     [Cursor]^sdl.Cursor,
 	cursor:      Cursor,
 	input:       bool,
 	hidden:      bool,
 	resized:     bool,
-	dropped:     [dynamic]string,
 	drag:        [4]Rect, // empty title bar areas: they move the window
 	no_drag:     [16]Rect, // controls inside them, which take clicks instead
 	frame_arena: virtual.Arena,
@@ -162,11 +162,7 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 	plat.pinch = 1
 	plat.input = false
 	plat.resized = false
-	clear(&plat.events)
-	clear(&plat.dropped)
-	virtual.arena_free_all(&plat.frame_arena)
-	plat.events = make([dynamic]Input_Event, frame_alloc())
-	plat.dropped = make([dynamic]string, frame_alloc())
+	plat.events = make([dynamic]Input_Event, renew(&plat.frame_arena))
 
 	e: sdl.Event
 	if wait {
@@ -205,11 +201,9 @@ platform_event :: proc(e: ^sdl.Event) {
 		if e.key.key == sdl.K_SPACE do plat.space = false
 	case .TEXT_INPUT:
 		append(&plat.events, Input_Event{kind = .Text, text = strings.clone(string(e.text.text), frame_alloc())})
-		delete(plat.ime)
 		plat.ime = ""
 	case .TEXT_EDITING:
-		delete(plat.ime)
-		plat.ime = strings.clone(string(e.edit.text))
+		plat.ime = swap_clone(&plat.ime_mem, string(e.edit.text))
 	case .MOUSE_MOTION:
 		plat.mouse = {e.motion.x, e.motion.y}
 	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
@@ -243,8 +237,6 @@ platform_event :: proc(e: ^sdl.Event) {
 		plat.mouse = {e.wheel.mouse_x, e.wheel.mouse_y}
 	case .PINCH_UPDATE:
 		plat.pinch *= e.pinch.scale
-	case .DROP_FILE:
-		append(&plat.dropped, strings.clone(string(e.drop.data), frame_alloc()))
 	case .WINDOW_FOCUS_LOST:
 		plat.down, plat.space, plat.mdown = false, false, false
 	}

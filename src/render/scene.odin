@@ -3,6 +3,7 @@ package renderer
 import design "../design"
 import "base:runtime"
 import "core:mem"
+import "core:mem/virtual"
 import "core:strings"
 
 Color :: [4]u8
@@ -352,8 +353,8 @@ Text_Line :: struct {
 	rtl:         bool, // the paragraph's base direction
 }
 
-// A frame owns all of its memory, so replacing or removing one frees exactly what it used.
 Frame :: struct {
+	arena:        ^virtual.Arena,
 	name:         Str,
 	x, y:         f64, // world position; f64 so far-away frames stay precise at 6400%
 	nodes:        [dynamic]Node, // nodes[0] is the frame's root box
@@ -377,8 +378,16 @@ Frame :: struct {
 	text_pending: bool,
 }
 
-frame_make :: proc(allocator: mem.Allocator) -> Frame {
+frame_arena :: proc() -> ^virtual.Arena {
+	arena, _ := virtual.arena_growing_bootstrap_new_by_offset(virtual.Arena, 0, FRAME_BLOCK)
+	return arena
+}
+
+frame_make :: proc() -> Frame {
+	arena := frame_arena()
+	allocator := virtual.arena_allocator(arena)
 	return Frame {
+		arena = arena,
 		nodes = make([dynamic]Node, 0, 64, allocator),
 		strings = make([dynamic]u8, 0, 1024, allocator),
 		gradients = make([dynamic]Gradient, 0, 4, allocator),
@@ -396,37 +405,20 @@ frame_make :: proc(allocator: mem.Allocator) -> Frame {
 	}
 }
 
+FRAME_BLOCK :: 256 << 10
+
 frame_destroy :: proc(fr: ^Frame) {
-	delete(fr.nodes)
-	delete(fr.strings)
-	delete(fr.gradients)
-	delete(fr.shadows)
-	delete(fr.transforms)
-	delete(fr.spans)
-	delete(fr.glyphs)
-	delete(fr.lines)
-	delete(fr.decos)
-	delete(fr.paint)
-	delete(fr.paint_pos)
-	delete(fr.tracks)
-	delete(fr.grid)
+	if fr.arena == nil {
+		return
+	}
+	// The arena lives in its own first block: destroying it in place writes to freed memory.
+	arena := fr.arena^
+	virtual.arena_destroy(&arena)
+	fr.arena = nil
 }
 
 frame_bytes :: proc(fr: ^Frame) -> int {
-	return(
-		cap(fr.nodes) * size_of(Node) +
-		cap(fr.strings) +
-		cap(fr.gradients) * size_of(Gradient) +
-		cap(fr.shadows) * size_of(Shadow) +
-		cap(fr.transforms) * size_of(Transform_Fn) +
-		cap(fr.spans) * size_of(Span) +
-		cap(fr.glyphs) * size_of(Glyph) +
-		cap(fr.lines) * size_of(Text_Line) +
-		cap(fr.decos) * size_of(Deco) +
-		(cap(fr.paint) + cap(fr.paint_pos)) * size_of(u32) +
-		cap(fr.tracks) * size_of(Track) +
-		cap(fr.grid) * size_of(f32) \
-	)
+	return int(fr.arena.total_used)
 }
 
 str_get :: #force_inline proc(fr: ^Frame, s: Str) -> string {
@@ -476,7 +468,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	// The frame and the fonts, images and features it interns outlive the caller's allocator.
 	context.allocator = runtime.default_allocator()
 
-	fr := frame_make(context.allocator)
+	fr := frame_make()
 	frame_from_document(doc, &fr)
 	fr.nodes[0].id = str_put(&fr, root.id)
 	fr.name = str_put(&fr, root.name)
@@ -495,6 +487,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 		append(&st.frames, fr)
 	}
 	index_frame(i)
+	compact_ids()
 	retry_failed_resources()
 	st.dirty = true
 	st.stats.parse_ms = f32(host_now() - t0)
@@ -524,8 +517,8 @@ move_frame :: proc(id: string, x, y: f64) -> bool {
 // Linear in the nodes of the removed frames and of those that slide down: leaving a page drops
 // hundreds at once, and re-indexing every node per frame took about a second.
 remove_frames :: proc(ids: string) -> int {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	gone := make(map[int]struct{}, 16, context.temp_allocator)
-	defer free_all(context.temp_allocator)
 	rest := ids
 	for id in strings.split_lines_iterator(&rest) {
 		if i := frame_slot(id); i >= 0 {
@@ -557,6 +550,7 @@ remove_frames :: proc(ids: string) -> int {
 		}
 		resize(&st.frames, kept)
 		st.stats.frames = u32(kept)
+		compact_ids()
 	}
 	st.sweep = true
 	st.dirty = true
@@ -573,14 +567,16 @@ reindex_frame :: proc(to, from: int) {
 	}
 }
 
-// Copies live strings, shadows and gradients into fresh arrays and drops the old ones.
+// Copies live strings, shadows and gradients into a fresh arena and drops the old one.
 compact_frame :: proc(fr: ^Frame) {
-	strs := make([dynamic]u8, 0, len(fr.strings) - fr.garbage + 64, context.allocator)
-	shadows := make([dynamic]Shadow, 0, len(fr.shadows), context.allocator)
-	transforms := make([dynamic]Transform_Fn, 0, len(fr.transforms), context.allocator)
-	gradients := make([dynamic]Gradient, 0, len(fr.gradients), context.allocator)
-	spans := make([dynamic]Span, 0, len(fr.spans), context.allocator)
-	tracks := make([dynamic]Track, 0, len(fr.tracks), context.allocator)
+	arena := frame_arena()
+	a := virtual.arena_allocator(arena)
+	strs := make([dynamic]u8, 0, len(fr.strings) - fr.garbage + 64, a)
+	shadows := make([dynamic]Shadow, 0, len(fr.shadows), a)
+	transforms := make([dynamic]Transform_Fn, 0, len(fr.transforms), a)
+	gradients := make([dynamic]Gradient, 0, len(fr.gradients), a)
+	spans := make([dynamic]Span, 0, len(fr.spans), a)
+	tracks := make([dynamic]Track, 0, len(fr.tracks), a)
 
 	move :: proc(dst: ^[dynamic]u8, fr: ^Frame, s: Str) -> Str {
 		off := len(dst)
@@ -616,15 +612,26 @@ compact_frame :: proc(fr: ^Frame) {
 		n.cols = move_tracks(&tracks, fr, n.cols)
 		n.rows = move_tracks(&tracks, fr, n.rows)
 	}
-	delete(fr.strings)
-	delete(fr.shadows)
-	delete(fr.transforms)
-	delete(fr.gradients)
-	delete(fr.spans)
-	fr.strings, fr.shadows, fr.gradients, fr.spans = strs, shadows, gradients, spans
-	delete(fr.tracks)
-	fr.transforms, fr.tracks = transforms, tracks
-	fr.garbage = 0
+	moved := fr^
+	moved.arena = arena
+	moved.strings, moved.shadows, moved.gradients, moved.spans = strs, shadows, gradients, spans
+	moved.transforms, moved.tracks = transforms, tracks
+	moved.nodes = copy_into(fr.nodes, a)
+	moved.glyphs = copy_into(fr.glyphs, a)
+	moved.lines = copy_into(fr.lines, a)
+	moved.decos = copy_into(fr.decos, a)
+	moved.paint = copy_into(fr.paint, a)
+	moved.paint_pos = copy_into(fr.paint_pos, a)
+	moved.grid = copy_into(fr.grid, a)
+	moved.garbage = 0
+	frame_destroy(fr)
+	fr^ = moved
+}
+
+copy_into :: proc(src: [dynamic]$T, a: mem.Allocator) -> [dynamic]T {
+	out := make([dynamic]T, len(src), max(len(src), 1), a)
+	copy(out[:], src[:])
+	return out
 }
 
 move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, r: Track_Range) -> Track_Range {
@@ -637,13 +644,18 @@ move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, r: Track_Range) -> Track
 }
 
 rebuild_node_ids :: proc() {
-	for key in st.node_ids {
-		delete(key)
-	}
 	clear(&st.node_ids)
+	virtual.arena_free_all(&st.ids_arena)
+	st.ids_dropped = 0
 	st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0
 	for _, ai in st.frames {
 		index_frame(ai)
+	}
+}
+
+compact_ids :: proc() {
+	if st.ids_dropped > 1 << 20 && st.ids_dropped > int(st.ids_arena.total_used) / 2 {
+		rebuild_node_ids()
 	}
 }
 
@@ -664,7 +676,7 @@ index_frame :: proc(ai: int) {
 		}
 		key, ref, inserted, _ := map_entry(&st.node_ids, id)
 		if inserted {
-			key^ = strings.clone(id)
+			key^ = strings.clone(id, virtual.arena_allocator(&st.ids_arena))
 			ref^ = {u32(ai), u32(ni)}
 		}
 	}
@@ -685,7 +697,7 @@ unindex_frame :: proc(ai: int) {
 		id := str_get(fr, n.id)
 		if r, ok := st.node_ids[id]; ok && r.frame == u32(ai) {
 			key, _ := delete_key(&st.node_ids, id)
-			delete(key)
+			st.ids_dropped += len(key)
 		}
 	}
 	st.stats.nodes -= min(st.stats.nodes, u32(len(fr.nodes)))

@@ -1,5 +1,6 @@
 package renderer
 
+import "base:runtime"
 import "core:c"
 import "core:slice"
 import "core:strings"
@@ -359,9 +360,9 @@ file_has :: proc(file: ^Font_File, cp: rune) -> bool {
 // that settled do not change, since a grapheme only settles once every face before its choice
 // is known.
 fonts_changed :: proc() {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	sh := &st.shaper
-	stale := make([dynamic]u64, 0, 16)
-	defer delete(stale)
+	stale := make([dynamic]u64, 0, 16, context.temp_allocator)
 	for key, s in sh.cache {
 		if s.pending {
 			append(&stale, key)

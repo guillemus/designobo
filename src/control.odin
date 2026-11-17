@@ -78,7 +78,8 @@ control_serve :: proc(sock: net.TCP_Socket) {
 			if buf[n - 1] == '\n' do break
 		}
 		sync.mutex_lock(&control.lock)
-		control.asked = strings.clone(strings.trim_space(string(buf[:n])))
+		// Not copied: this thread waits for the answer before reading into buf again.
+		control.asked = strings.trim_space(string(buf[:n]))
 		sync.mutex_unlock(&control.lock)
 		e: sdl.Event
 		e.type = .USER
@@ -115,7 +116,6 @@ control_frame :: proc(work_ms: f64) {
 	sync.mutex_unlock(&control.lock)
 	if asked == "" do return
 	script_load(asked)
-	delete(asked)
 	strings.builder_reset(&control.reply)
 	control.started = r.real_ms()
 	control.frames, control.work, control.slowest = 0, 0, 0

@@ -2,6 +2,7 @@ package renderer
 
 import "base:runtime"
 import "core:mem"
+import "core:mem/virtual"
 
 State :: struct {
 	alloc:             runtime.Allocator, // what the caches allocate from
@@ -10,7 +11,9 @@ State :: struct {
 	cam:               Camera,
 	background:        Color,
 	frames:            [dynamic]Frame,
-	node_ids:          map[string]Node_Ref, // keys are owned clones
+	node_ids:          map[string]Node_Ref,
+	ids_arena:         virtual.Arena,
+	ids_dropped:       int,
 	styles:            [dynamic]Font_Style,
 	style_ids:         map[string]int,
 	fonts:             [dynamic]Font,

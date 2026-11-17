@@ -4,6 +4,7 @@ import "core:c/libc"
 import "core:fmt"
 import "core:image"
 import "core:image/png"
+import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -42,26 +43,32 @@ import sdl "vendor:sdl3"
 
 Script :: struct {
 	steps:       [dynamic]string,
+	steps_arena: virtual.Arena,
 	at:          int,
 	pending:     [dynamic]string,
 	on:          bool,
 	wait_until:  f64,
 	idle_since:  f64,
 	shot:        string,
+	shot_mem:    Swap,
 	record:      ^libc.FILE,
 	record_w:    u32,
 	record_h:    u32,
 	record_n:    int,
 	record_path: string,
+	record_mem:  Swap,
 	tail:        int, // frames still to record after the last thing that happened
-	caption:     string, // owned; shown over recordings
+	caption:     string, // shown over recordings
+	caption_mem: Swap,
 	gen:         [dynamic]string, // steps the running step adds, to run next
 	refs:        [dynamic]Ref, // the last snapshot's, e1 first
+	refs_mem:    Swap,
 	settled:     bool, // the screen settled for the step about to aim at a target
 	idle_max:    f64,
 	failed:      bool,
 	log:         ^libc.FILE, // the recording's
-	ticker:      [3]string, // owned; the last steps, newest last
+	ticker:      [3]string, // the last steps, newest last
+	ticker_mem:  Swap,
 	no_ticker:   bool,
 }
 
@@ -77,11 +84,13 @@ RECORD_FPS :: 30
 RECORD_TAIL :: 15
 
 script_load :: proc(s: string) {
-	for st in script.steps do delete(st)
+	a := renew(&script.steps_arena)
 	clear(&script.steps)
+	clear(&script.pending)
+	clear(&script.gen)
 	for part in strings.split(s, ";", context.temp_allocator) {
 		p := strings.trim_space(part)
-		if p != "" do append(&script.steps, strings.clone(p))
+		if p != "" do append(&script.steps, strings.clone(p, a))
 	}
 	script.at = 0
 	script.on = true
@@ -184,9 +193,7 @@ script_step :: proc() {
 		script.idle_since = 0
 	}
 	if len(script.pending) > 0 {
-		s := pop_front(&script.pending)
-		run(s)
-		delete(s)
+		run(pop_front(&script.pending))
 	} else if script.at >= len(script.steps) {
 		if control.on do control_done()
 		else do plat.quit = true
@@ -203,7 +210,7 @@ script_step :: proc() {
 
 // Queues a step to run right after the current one, before anything already queued.
 later :: proc(format: string, args: ..any) {
-	append(&script.gen, fmt.aprintf(format, ..args))
+	append(&script.gen, fmt.aprintf(format, ..args, allocator = virtual.arena_allocator(&script.steps_arena)))
 }
 
 // Writes a line to the recording's log, stamped with its time in the video.
@@ -226,18 +233,16 @@ log_step :: proc(s: string) {
 		return
 	}
 	text := strings.has_prefix(s, "note:") ? s[5:] : s
-	delete(script.ticker[0])
-	copy(script.ticker[:], script.ticker[1:])
-	script.ticker[len(script.ticker) - 1] = strings.clone(text)
+	a := swap(&script.ticker_mem)
+	t := &script.ticker
+	t[0], t[1], t[2] = strings.clone(t[1], a), strings.clone(t[2], a), strings.clone(text, a)
 }
 
 // Stops the script: the steps after this one don't run.
 fail :: proc(format: string, args: ..any) {
 	say("error: %s", fmt.tprintf(format, ..args))
 	script.failed = true
-	for s in script.pending do delete(s)
 	clear(&script.pending)
-	for s in script.gen do delete(s)
 	clear(&script.gen)
 	script.at = len(script.steps)
 }
@@ -266,8 +271,7 @@ run :: proc(s: string) {
 	}
 	switch cmd {
 	case "shot":
-		delete(script.shot)
-		script.shot = strings.clone(arg)
+		script.shot = swap_clone(&script.shot_mem, arg)
 	case "record":
 		record_start(arg)
 	case "stop":
@@ -381,8 +385,7 @@ run :: proc(s: string) {
 	case "ticker":
 		script.no_ticker = arg == "off"
 	case "caption":
-		delete(script.caption)
-		script.caption = strings.clone(arg)
+		script.caption = swap_clone(&script.caption_mem, arg)
 	case "down", "up":
 		// down:P, glides, then up:P drag by hand, looking at the screen between the steps.
 		ps, _ := points(arg, 1) or_break
@@ -718,13 +721,10 @@ say_snapshot :: proc() {
 		)
 	}
 	ts := screen_targets()
-	for ref in script.refs {
-		delete(ref.role)
-		delete(ref.label)
-	}
 	clear(&script.refs)
+	a := swap(&script.refs_mem)
 	for t in ts {
-		append(&script.refs, Ref{t.id, strings.clone(t.role), strings.clone(t.label)})
+		append(&script.refs, Ref{t.id, strings.clone(t.role, a), strings.clone(t.label, a)})
 		c := center(t.a)
 		label := t.label
 		if len(label) > 60 do label = tprintf("%s…", strings.trim_space(label[:60]))
@@ -744,7 +744,6 @@ script_after_frame :: proc() {
 	if script.shot != "" {
 		save_png(script.shot, r.host.pixels, w, h)
 		say("shot %s (%dx%d)", script.shot, w, h)
-		delete(script.shot)
 		script.shot = ""
 	}
 	if script.record != nil {
@@ -757,7 +756,6 @@ script_after_frame :: proc() {
 			r.clock.ms += 1000.0 / RECORD_FPS
 		}
 	}
-	delete(r.host.pixels)
 	r.host.pixels = nil
 }
 
@@ -796,13 +794,9 @@ record_start :: proc(path: string) {
 		say("can't start ffmpeg")
 		return
 	}
-	delete(script.record_path)
-	script.record_path = strings.clone(path)
+	script.record_path = swap_clone(&script.record_mem, path)
 	script.log = libc.fopen(fmt.ctprintf("%s.log", strings.trim_suffix(path, ".mp4")), "w")
-	for &t in script.ticker {
-		delete(t)
-		t = ""
-	}
+	script.ticker = {}
 	r.clock_start()
 	say("recording %s", path)
 }

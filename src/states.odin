@@ -1,5 +1,6 @@
 package designobo
 
+import "core:mem/virtual"
 import "core:strings"
 import r "render"
 
@@ -63,21 +64,18 @@ show_state :: proc(fid: i64, name: string) {
 	i := frame_index(fid)
 	if i < 0 do return
 	forget_shown(fid)
-	if name != "" do app.shown[fid] = strings.clone(name)
+	if name != "" do app.shown[fid] = strings.clone(name, virtual.arena_allocator(&app.shown_arena))
 	draw_frame(app.frames[i])
 	prune_selection()
 }
 
 forget_shown :: proc(fid: i64) {
-	if old, ok := app.shown[fid]; ok {
-		delete(old)
-		delete_key(&app.shown, fid)
-	}
+	delete_key(&app.shown, fid)
 }
 
 clear_shown :: proc() {
-	for _, v in app.shown do delete(v)
 	clear(&app.shown)
+	renew(&app.shown_arena)
 }
 
 // A layer of a frame drawn in a state has its id suffixed @state: selecting it selects the frame.

@@ -1,8 +1,10 @@
 package renderer
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:mem/virtual"
 import "core:strings"
 import sdl "vendor:sdl3"
 
@@ -89,6 +91,7 @@ Host :: struct {
 	present:         bool,
 	hidden:          bool,
 	pixels:          []u8, // RGBA, straight from the last capture
+	pixels_arena:    virtual.Arena,
 	pixels_w:        u32,
 	pixels_h:        u32,
 	fence:           ^sdl.GPUFence,
@@ -96,6 +99,8 @@ Host :: struct {
 	font_requests:   [dynamic]Font_Request,
 	file_requests:   [dynamic]i32,
 	image_requests:  [dynamic]Image_Request,
+	requests_mem:    [2]virtual.Arena,
+	requests_at:     int,
 	// The app finds an image's bytes by its url (its library of images).
 	image_source:    proc(url: string) -> []u8,
 }
@@ -599,8 +604,7 @@ gpu_end_frame :: proc() {
 		_ = sdl.WaitForGPUFences(host.dev, true, &fence, 1)
 		sdl.ReleaseGPUFence(host.dev, fence)
 		px := ([^]u8)(sdl.MapGPUTransferBuffer(host.dev, download, false))
-		delete(host.pixels)
-		host.pixels = make([]u8, w * h * 4)
+		host.pixels = make([]u8, w * h * 4, renew(&host.pixels_arena))
 		copy(host.pixels, px[:w * h * 4])
 		sdl.UnmapGPUTransferBuffer(host.dev, download)
 		sdl.ReleaseGPUTransferBuffer(host.dev, download)
@@ -637,7 +641,7 @@ gpu_end_frame :: proc() {
 
 // Font and image requests are answered between frames, as the browser answered them later.
 host_font_load :: proc(style: i32, family: string, weight: i32, italic: b32) {
-	append(&host.font_requests, Font_Request{style, strings.clone(family), weight, bool(italic)})
+	append(&host.font_requests, Font_Request{style, strings.clone(family, requests_alloc()), weight, bool(italic)})
 }
 
 host_font_file :: proc(file: i32) {
@@ -645,19 +649,30 @@ host_font_file :: proc(file: i32) {
 }
 
 host_image_load :: proc(image: i32, url: string, max_px: i32) {
-	append(&host.image_requests, Image_Request{image, strings.clone(url), max_px})
+	append(&host.image_requests, Image_Request{image, strings.clone(url, requests_alloc()), max_px})
+}
+
+requests_alloc :: proc() -> mem.Allocator {
+	return virtual.arena_allocator(&host.requests_mem[host.requests_at])
+}
+
+renew :: proc(a: ^virtual.Arena) -> mem.Allocator {
+	virtual.arena_free_all(a)
+	return virtual.arena_allocator(a)
 }
 
 // Answers what the renderer asked for since the last call. Returns whether anything arrived.
 host_poll :: proc() -> bool {
+	// Answering a request can make more, which go to the other arena.
+	host.requests_at = 1 - host.requests_at
+	renew(&host.requests_mem[host.requests_at])
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	any := false
 	for len(host.font_requests) > 0 || len(host.file_requests) > 0 {
-		requests := host.font_requests
-		host.font_requests = {}
-		for r in requests {
+		for i := 0; i < len(host.font_requests); i += 1 {
+			r := host.font_requests[i]
 			any = true
-			words: [dynamic]u32
-			defer delete(words)
+			words := make([dynamic]u32, context.temp_allocator)
 			if strings.equal_fold(r.family, "Noto Color Emoji") {
 				append(&words, 0, 0, 1, FONT_EMOJI, 0)
 			} else if strings.equal_fold(r.family, "Funnel Display") {
@@ -668,12 +683,10 @@ host_poll :: proc() -> bool {
 				append(&words, 0, wght, 2, r.italic ? FONT_ITALIC : FONT_UPRIGHT, 0, FONT_EMOJI, 0)
 			}
 			on_font_style(int(r.style), words[:])
-			delete(r.family)
 		}
-		delete(requests)
-		files := host.file_requests
-		host.file_requests = {}
-		for f in files {
+		clear(&host.font_requests)
+		for i := 0; i < len(host.file_requests); i += 1 {
+			f := host.file_requests[i]
 			any = true
 			if f >= 0 && int(f) < len(host.fonts) && host.fonts[f] != nil {
 				on_font_file(int(f), raw_data(host.fonts[f]), len(host.fonts[f]))
@@ -681,29 +694,28 @@ host_poll :: proc() -> bool {
 				on_font_file(int(f), nil, 0)
 			}
 		}
-		delete(files)
+		clear(&host.file_requests)
 	}
-	if len(host.image_requests) > 0 {
-		requests := host.image_requests
-		host.image_requests = {}
-		for r in requests {
-			any = true
-			texture, w, h: u32
-			if host.image_source != nil {
-				if bytes := host.image_source(r.url); bytes != nil {
-					if px, pw, ph, ok := decode_image(bytes, int(r.max_px)); ok {
-						texture = host_image_texture(px, u32(pw), u32(ph))
-						w, h = u32(pw), u32(ph)
-						delete(px)
-					}
-					delete(bytes)
+	for i := 0; i < len(host.image_requests); i += 1 {
+		r := host.image_requests[i]
+		any = true
+		texture, w, h: u32
+		if host.image_source != nil {
+			bytes: []u8
+			{
+				context.allocator = context.temp_allocator
+				bytes = host.image_source(r.url)
+			}
+			if bytes != nil {
+				if px, pw, ph, ok := decode_image(bytes, int(r.max_px), context.temp_allocator); ok {
+					texture = host_image_texture(px, u32(pw), u32(ph))
+					w, h = u32(pw), u32(ph)
 				}
 			}
-			on_image_loaded(int(r.image), texture, i32(w), i32(h))
-			delete(r.url)
 		}
-		delete(requests)
+		on_image_loaded(int(r.image), texture, i32(w), i32(h))
 	}
+	clear(&host.image_requests)
 	if any {
 		layout_dirty_frames()
 	}

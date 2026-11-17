@@ -2,6 +2,7 @@ package renderer
 
 import "base:runtime"
 import "core:c"
+import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
 import "core:unicode"
@@ -75,6 +76,7 @@ Text_Edit :: struct {
 	lines:         [dynamic]Edit_Line,
 	display:       [dynamic]u8,
 	brks:          [dynamic]u8,
+	families:      virtual.Arena,
 }
 
 CARET_PX :: 1.0
@@ -739,7 +741,7 @@ changed :: proc() -> i32 {
 // capitalize), then one line per span with the fontFamily it writes (design_text.ts begin).
 text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32) -> b32 {
 	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	te_init()
 	te := &st.te
 	text_edit_stop()
@@ -788,7 +790,7 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 				span = sp,
 			}
 			if k + 1 < len(lines) {
-				f.family = strings.clone(lines[k + 1], st.alloc)
+				f.family = strings.clone(lines[k + 1], virtual.arena_allocator(&te.families))
 			}
 			append(&te.formats, f)
 			runes := utf8.rune_count(display[disp_at:int(sp.end)])
@@ -821,9 +823,7 @@ text_edit_stop :: proc() {
 		return
 	}
 	te.active = false
-	for f in te.formats {
-		delete(f.family, st.alloc)
-	}
+	virtual.arena_free_all(&te.families)
 	clear(&te.formats)
 	clear(&te.stops)
 	clear(&te.lines)
@@ -863,7 +863,7 @@ text_edit_selection :: proc "c" () -> i32 {
 // Inserts text at the caret, replacing the selection (typing, paste, Enter).
 text_edit_insert :: proc "c" (s: [^]u8, n: i32) -> i32 {
 	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	te := &st.te
 	if !te.active {
 		return 0
@@ -889,7 +889,7 @@ Te_Delete :: enum i32 {
 
 text_edit_delete :: proc "c" (op: Te_Delete) -> i32 {
 	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	te := &st.te
 	if !te.active {
 		return 0
@@ -927,7 +927,7 @@ text_edit_delete :: proc "c" (op: Te_Delete) -> i32 {
 
 text_edit_move :: proc "c" (op: Te_Move, extend: b32) -> i32 {
 	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	te := &st.te
 	if !te.active {
 		return 0
@@ -967,7 +967,7 @@ text_edit_select_all :: proc "c" () -> i32 {
 // at (sx, sy) CSS px. extend: Shift held.
 text_edit_pointer :: proc "c" (sx, sy: f32, clicks: i32, extend: b32) -> i32 {
 	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	te := &st.te
 	if !prepare_geometry() {
 		return 0

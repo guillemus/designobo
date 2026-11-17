@@ -1,6 +1,7 @@
 package designobo
 
 import "core:fmt"
+import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -18,9 +19,12 @@ FONTS :: [4][]u8 {
 }
 
 main :: proc() {
-	if len(os.args) > 1 && os.args[1] == "ctl" do os.exit(ctl_main())
-	if len(os.args) > 1 && os.args[1] != "seed" do os.exit(cli_main())
-	if len(os.args) > 1 && os.args[1] == "seed" {
+	if len(os.args) > 1 {
+		// A command exits right after, so nothing it makes needs freeing.
+		arena: virtual.Arena
+		context.allocator = virtual.arena_allocator(&arena)
+		if os.args[1] == "ctl" do os.exit(ctl_main())
+		if os.args[1] != "seed" do os.exit(cli_main())
 		if !db_open() do os.exit(1)
 		os.exit(seed() ? 0 : 1)
 	}
@@ -62,7 +66,7 @@ main :: proc() {
 		_ = sdl.SyncWindow(plat.window)
 	} else if id, ok := strconv.parse_i64(pref_get("project", frame_alloc()));
 	   ok && id > 0 && os.get_env("DESIGNOBO_HOME", context.temp_allocator) == "" {
-		app.projects = list_projects(sort = dash.sort)
+		app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 		open_project(id)
 	} else {
 		open_dashboard()

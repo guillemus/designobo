@@ -1,6 +1,5 @@
 package designobo
 
-import "base:runtime"
 import "core:math"
 import r "render"
 import sdl "vendor:sdl3"
@@ -16,33 +15,33 @@ GAP :: f32(20)
 SEARCH_ID :: "project-search"
 
 Dashboard :: struct {
-	scroll:     Scroll,
-	menu:       i64, // the project whose menu is open
-	sort:       Project_Sort,
-	favorites:  [dynamic]Project, // starred, in order; names owned
-	drag:       i64, // the project pressed, then dragged once it moves
-	drag_fav:   bool, // pressed among the favorites
-	drag_at:    [2]f32, // where the press was, from the card's top left
-	dragging:   bool,
-	drop:       int, // where it would land among the favorites, -1 outside them
-	region:     Rect, // the favorites' drop area this frame
-	ghost:      Rect, // the dragged card as drawn
-	lift:       f32, // 0 to 1 as the card rises off the page
-	card:       [3]f32, // card width, height and thumbnail height
-	top:        f32, // the content's top this frame (scrolling moves it)
+	scroll:        Scroll,
+	menu:          i64, // the project whose menu is open
+	sort:          Project_Sort,
+	favorites:     [dynamic]Project, // starred, in order
+	favorites_mem: Swap,
+	projects_mem:  Swap,
+	drag:          i64, // the project pressed, then dragged once it moves
+	drag_fav:      bool, // pressed among the favorites
+	drag_at:       [2]f32, // where the press was, from the card's top left
+	dragging:      bool,
+	drop:          int, // where it would land among the favorites, -1 outside them
+	region:        Rect, // the favorites' drop area this frame
+	ghost:         Rect, // the dragged card as drawn
+	lift:          f32, // 0 to 1 as the card rises off the page
+	card:          [3]f32, // card width, height and thumbnail height
+	top:           f32, // the content's top this frame (scrolling moves it)
 	// Where cards are drawn, in content coordinates, so they glide to new places after a drag.
-	anim:       map[u64]Rect,
-	anim_until: f64,
-	last_t:     f64,
-	dt:         f32,
+	anim:          map[u64]Rect,
+	anim_until:    f64,
+	last_t:        f64,
+	dt:            f32,
 }
 
 dash: Dashboard
 
 dashboard_reload :: proc() {
-	for p in dash.favorites do delete(p.name)
-	delete(dash.favorites)
-	dash.favorites = list_projects(favorites_only = true)
+	dash.favorites = list_projects(favorites_only = true, allocator = swap(&dash.favorites_mem))
 }
 
 dashboard :: proc() {
@@ -473,7 +472,7 @@ new_project :: proc() {
 		p := load_designs(id)
 		if f, err := new_design(p, page, "Frame 1", 0, 0); err == "" do _ = save_designs(p, {f})
 	}
-	app.projects = list_projects(sort = dash.sort, allocator = runtime.default_allocator())
+	app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	open_project(id)
 }
 
