@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:hash"
 import "core:slice"
+import "core:strings"
 import "db"
 import d "design"
 
@@ -42,6 +43,7 @@ Read_State :: enum {
 Designs :: struct {
 	project: i64,
 	frames:  [dynamic]^Design,
+	by_id:   map[i64]^Design,
 	lib:     d.Library,
 	// alloc holds the designs and the documents read from them.
 	alloc:   runtime.Allocator,
@@ -76,6 +78,7 @@ new_designs :: proc(project: i64) -> ^Designs {
 	p.project = project
 	p.alloc = context.allocator
 	p.frames = make([dynamic]^Design)
+	p.by_id = make(map[i64]^Design)
 
 	p.lib = d.Library {
 		data = p,
@@ -127,7 +130,7 @@ load_designs :: proc(project: i64) -> ^Designs {
 		f.id, f.page, f.name, f.x, f.y, f.position, f.rev =
 			row.id, row.page, row.name, row.x, row.y, row.position, row.rev
 		f.stored.next_id = row.next_id
-		append(&p.frames, f)
+		add_design(p, f)
 	}
 
 	return p
@@ -163,6 +166,39 @@ read_design :: proc(p: ^Designs, f: ^Design) -> bool {
 	return true
 }
 
+// peek_design is f's document read into allocator for one use and not kept, unless f was read
+// already; the components it places are read and kept.
+peek_design :: proc(p: ^Designs, f: ^Design, allocator: runtime.Allocator) -> (d.Document, bool) {
+	if f.read != .Unread {
+		ok := read_design(p, f)
+		return f.doc, ok
+	}
+
+	context.allocator = p.alloc
+	if f.uses == nil do f.uses = make([dynamic]i64)
+	loaded, stored := f.loaded, f.stored
+	f.read = .Reading
+	append(&p.reading, f)
+	doc: d.Document
+	err: string
+	{
+		context.allocator = allocator
+		load_stored(f)
+		doc, err = d.load_stored(f.stored, &p.lib)
+	}
+	pop(&p.reading)
+	if !loaded do f.loaded, f.stored = false, stored
+	if err != "" {
+		f.read, f.err = .Broken, strings.clone(err)
+		fmt.eprintfln("designobo: frame %d %q can't be read: %s", f.id, f.name, err)
+		return {}, false
+	}
+
+	f.read = .Unread
+	doc.root.name = f.name
+	return doc, true
+}
+
 #assert(size_of(d.Change_Row) == size_of(db.State_Change))
 
 load_stored :: proc(f: ^Design) {
@@ -175,8 +211,20 @@ load_stored :: proc(f: ^Design) {
 
 find_design :: proc(p: ^Designs, id: i64) -> ^Design {
 	if p == nil do return nil
-	for f in p.frames do if f.id == id do return f
-	return nil
+	return p.by_id[id]
+}
+
+add_design :: proc(p: ^Designs, f: ^Design) {
+	append(&p.frames, f)
+	p.by_id[f.id] = f
+}
+
+drop_design :: proc(p: ^Designs, id: i64) {
+	for f, i in p.frames do if f.id == id {
+		ordered_remove(&p.frames, i)
+		break
+	}
+	delete_key(&p.by_id, id)
 }
 
 // designs_of_frame loads the project of frame id.
@@ -227,7 +275,7 @@ new_design :: proc(
 			return nil, err
 		}
 
-		append(&p.frames, f)
+		add_design(p, f)
 		return f, ""
 	}
 
@@ -243,7 +291,7 @@ new_design :: proc(
 	}
 
 	f.read, f.edited = .Read, true
-	append(&p.frames, f)
+	add_design(p, f)
 	return f, ""
 }
 

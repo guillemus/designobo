@@ -41,8 +41,10 @@ CREATE TABLE IF NOT EXISTS frames (
     rev INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS frames_page
-    ON frames (page, position);
+-- Covers the frame list, so listing frames never reads past html into its overflow pages.
+DROP INDEX IF EXISTS frames_page;
+CREATE INDEX IF NOT EXISTS frames_list
+    ON frames (page, position, id, name, x, y, rev, next_id);
 
 -- A frame's other looks, named like hover or variant=destructive: what each changes on which
 -- layer is its state_changes.

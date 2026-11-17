@@ -194,12 +194,7 @@ remove_design :: proc(fid: i64) {
 
 	p := app.designs
 
-	for f, i in p.frames {
-		if f.id == fid {
-			ordered_remove(&p.frames, i)
-			break
-		}
-	}
+	drop_design(p, fid)
 
 	for f, i in app.frames {
 		if f.id == fid {

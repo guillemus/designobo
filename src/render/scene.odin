@@ -498,20 +498,15 @@ frame_id :: proc(fr: ^Frame) -> string {
 }
 
 find_frame :: proc(id: string) -> int {
-	for &fr, i in st.frames {
-		if frame_id(&fr) == id {
-			return i
-		}
-	}
-	return -1
+	return frame_slot(id)
 }
 
-// find_frame through the node index, for root ids.
+// The frame whose root id is id, through the node index, where roots always hold their ids.
 frame_slot :: proc(id: string) -> int {
 	if ref, ok := st.node_ids[id]; ok && ref.node == 0 {
 		return int(ref.frame)
 	}
-	return find_frame(id)
+	return -1
 }
 
 // Where the host puts a frame and what it calls it.
@@ -771,8 +766,8 @@ compact_ids :: proc() {
 }
 
 // Adds a frame's ids to the index and its counts to the stats. An id another frame
-// already holds keeps pointing there. Per frame, so loading n frames one by one stays
-// linear in their nodes.
+// already holds keeps pointing there, unless it is this frame's root id. Per frame, so
+// loading n frames one by one stays linear in their nodes.
 index_frame :: proc(ai: int) {
 	fr := &st.frames[ai]
 	if need := len(st.node_ids) + len(fr.nodes); need > cap(st.node_ids) {
@@ -794,6 +789,8 @@ index_frame :: proc(ai: int) {
 		if inserted {
 			key^ = strings.clone(id, virtual.arena_allocator(&st.ids_arena))
 			ref^ = {u32(ai), u32(ni)}
+		} else if ni == 0 {
+			ref^ = {u32(ai), 0}
 		}
 	}
 

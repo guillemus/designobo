@@ -176,14 +176,16 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 		files = make([dynamic]i64, frame_alloc()),
 	}
 	p.rec = &rec
-	read := read_design(p, f)
+	scratch: virtual.Arena
+	defer ar.destroy(&scratch)
+	src, read := peek_design(p, f, virtual.arena_allocator(&scratch))
 	if !read {
 		p.rec = nil
 		return
 	}
 
 	context.allocator = frame_alloc()
-	doc := d.expand_state(f.doc, state, &p.lib)
+	doc := d.expand_state(src, state, &p.lib)
 	p.rec = nil
 	if state != "" do doc = d.in_state(doc, state)
 	if ghost do doc = d.in_state(doc, "morph")
@@ -692,16 +694,14 @@ apply_snaps :: proc(snaps: []Snap) {
 		f := find_design(p, s.id)
 
 		if !s.exists {
-			if f != nil do for g, i in p.frames do if g == f do ordered_remove(&p.frames, i)
+			if f != nil do drop_design(p, s.id)
 
 			db.delete_frame(s.id)
 			continue
 		}
 
-		if f == nil {
-			f = new(Design)
-			append(&p.frames, f)
-		}
+		fresh := f == nil
+		if fresh do f = new(Design)
 
 		f^ = {
 			id       = s.id,
@@ -711,6 +711,7 @@ apply_snaps :: proc(snaps: []Snap) {
 			x        = s.x,
 			y        = s.y,
 		}
+		if fresh do add_design(p, f)
 
 		f.loaded = true
 		f.stored.html, f.stored.next_id = strings.clone(s.stored.html), s.stored.next_id
@@ -847,6 +848,7 @@ open_bare :: proc(id: i64, state: string) -> bool {
 	i := frame_index(id)
 	if i < 0 do return false
 	f := app.frames[i]
+	if !read_design(app.designs, f) do return false
 
 	// A screenshot is of the frame alone, not of the frames that overlap it on the page.
 	for g in app.frames do if g.id != id do r.remove_frames(frame_key(g.id))
