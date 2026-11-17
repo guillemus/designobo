@@ -59,6 +59,7 @@ main :: proc() {
 	prefs_load()
 
 	app.bare = strings.has_prefix(os.get_env("DESIGNOBO_DO", context.temp_allocator), "bare:")
+	if !app.bare do gc_images()
 	if app.bare {
 		// Screenshots are the frame's size, however small.
 		_ = sdl.SetWindowMinimumSize(plat.window, 1, 1)
@@ -151,6 +152,7 @@ frame :: proc() {
 		editor_menus()
 		if r.st.zooming do ui.busy = true
 	}
+	take_drops()
 	dialog()
 	palette()
 	draw_toast()

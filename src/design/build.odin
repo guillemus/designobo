@@ -347,7 +347,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 
 check_image_url :: proc(src, prop: string, sc: Scope) {
 	l := lower(src)
-	for prefix in ([]string{"https://", "http://", "data:image/", "/"}) do if has_prefix(l, prefix) do return
+	for prefix in ([]string{"https://", "http://", "data:image/", "image:", "/"}) do if has_prefix(l, prefix) do return
 	warn(sc, prop, src, "images need an absolute URL", "upload the image with upload_file and use its URL")
 }
 

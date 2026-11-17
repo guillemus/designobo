@@ -1,0 +1,383 @@
+package designobo
+
+import "base:intrinsics"
+import "core:crypto/hash"
+import "core:encoding/hex"
+import "core:math"
+import "core:mem/virtual"
+import "core:net"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import d "design"
+import r "render"
+import sdl "vendor:sdl3"
+
+IMAGE_MAX_SIDE :: 1600.0
+IMAGE_GAP :: 40.0
+
+store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
+	pw, ph := r.image_size(bytes) or_return
+	sum := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
+	sha := string(hex.encode(sum, context.temp_allocator))
+	db_exec(`INSERT OR IGNORE INTO images (sha, bytes) VALUES (?, ?)`, sha, Blob(bytes))
+	scale := min(1, IMAGE_MAX_SIDE / f64(max(pw, ph)))
+	return strings.concatenate({"image:", sha}, context.temp_allocator),
+		max(1, math.round(f64(pw) * scale)),
+		max(1, math.round(f64(ph) * scale)),
+		true
+}
+
+image_frame_styles :: proc(url: string, w, h: f64) -> d.Styles {
+	s := make(d.Styles)
+	s["width"] = d.px(w)
+	s["height"] = d.px(h)
+	s["background-image"] = strings.concatenate({`url("`, url, `")`})
+	s["background-size"] = "cover"
+	s["background-position"] = "center"
+	return s
+}
+
+image_name :: proc(path: string) -> string {
+	name := filepath.stem(filepath.base(path))
+	return name != "" ? name : "Image"
+}
+
+is_image_frame :: proc(f: ^Design) -> bool {
+	if f == nil || f.read != .Read || f.doc.root == nil || len(f.doc.root.children) > 0 do return false
+	fill, ok := f.doc.root.fill.(d.Image_Fill)
+	return ok && strings.has_prefix(fill.src, "image:")
+}
+
+gc_images :: proc() {
+	db_exec(
+		`DELETE FROM images WHERE sha NOT IN (SELECT sha FROM image_urls)
+		AND NOT EXISTS (SELECT 1 FROM frames WHERE instr(html, 'image:' || images.sha) > 0)
+		AND NOT EXISTS (SELECT 1 FROM state_changes WHERE instr(value, 'image:' || images.sha) > 0)`,
+	)
+}
+
+Image_In :: struct {
+	name:  string,
+	bytes: []u8,
+}
+
+Stored_Image :: struct {
+	name, url: string,
+	w, h:      f64,
+}
+
+store_images :: proc(items: []Image_In) -> [dynamic]Stored_Image {
+	out := make([dynamic]Stored_Image, frame_alloc())
+	for it in items {
+		url, w, h, ok := store_image(it.bytes)
+		if !ok {
+			toast(tprintf("%s isn't an image", it.name))
+			continue
+		}
+		append(&out, Stored_Image{strings.clone(it.name, design_alloc()), strings.clone(url, design_alloc()), w, h})
+	}
+	return out
+}
+
+place_images :: proc(items: []Image_In, at: [2]f64) {
+	if app.designs == nil || app.page == 0 do return
+	end_text_edit()
+	imgs := store_images(items)
+	if len(imgs) == 0 do return
+	total := -IMAGE_GAP
+	for im in imgs do total += im.w + IMAGE_GAP
+	x := at.x - total / 2
+	picked := make([dynamic]string, frame_alloc())
+	tx_begin()
+	for im in imgs {
+		context.allocator = design_alloc()
+		f, err := new_design(
+			app.designs,
+			app.page,
+			im.name,
+			math.round(x),
+			math.round(at.y - im.h / 2),
+			image_frame_styles(im.url, im.w, im.h),
+		)
+		x += im.w + IMAGE_GAP
+		if err != "" {
+			toast(err)
+			continue
+		}
+		tx_made(f.id)
+		append(&picked, frame_key(f.id))
+	}
+	tx_commit()
+	if len(picked) > 0 do select_only(..picked[:])
+}
+
+place_images_in_frame :: proc(f: ^Design, items: []Image_In) {
+	end_text_edit()
+	imgs := store_images(items)
+	if len(imgs) == 0 do return
+	fw, fh := d.frame_size(f.doc).w, d.frame_size(f.doc).h
+	picked := make([dynamic]string, frame_alloc())
+	tx_begin()
+	if editing(f.id) != nil {
+		context.allocator = design_alloc()
+		for im in imgs {
+			scale := min(1, fw / im.w, fh / im.h)
+			w, h := math.round(im.w * scale), math.round(im.h * scale)
+			html := strings.clone(
+				tprintf(
+					`<img data-name="%s" src="%s" style="position: absolute; left: %s; top: %s; width: %s; height: %s; object-fit: cover">`,
+					html_attr_escape(im.name),
+					im.url,
+					d.px(math.round((fw - w) / 2)),
+					d.px(math.round((fh - h) / 2)),
+					d.px(w),
+					d.px(h),
+				),
+			)
+			doc, res, err := d.insert_html(f.doc, d.Into{parent_id = f.doc.root.id}, html, &app.designs.lib)
+			if !edited(f, doc, err) do break
+			for id in res.ids do append(&picked, strings.clone(id, frame_alloc()))
+		}
+	}
+	tx_commit()
+	if len(picked) > 0 do select_only(..picked[:])
+}
+
+read_image_files :: proc(paths: []string) -> [dynamic]Image_In {
+	out := make([dynamic]Image_In, frame_alloc())
+	for p in paths {
+		bytes, err := os.read_entire_file(p, frame_alloc())
+		if err != nil {
+			toast(tprintf("Can't read %s", filepath.base(p)))
+			continue
+		}
+		append(&out, Image_In{image_name(p), bytes})
+	}
+	return out
+}
+
+take_drops :: proc() {
+	defer {
+		for s in plat.drops do delete(s)
+		clear(&plat.drops)
+	}
+	if len(plat.drops) == 0 || app.screen != .Editor || app.bare || dlg.kind != .None do return
+	place_images(read_image_files(plat.drops[:])[:], world_at(plat.drop_at))
+}
+
+canvas_center :: proc() -> [2]f64 {
+	c := canvas_rect()
+	return world_at({c.x + c.w / 2, c.y + c.h / 2})
+}
+
+paste_point :: proc() -> [2]f64 {
+	c := canvas_rect()
+	m := plat.mouse
+	if m.x >= c.x && m.x < c.x + c.w && m.y >= c.y && m.y < c.y + c.h do return world_at(m)
+	return canvas_center()
+}
+
+IMAGE_MIMES :: [?]cstring{"image/png", "image/tiff", "image/jpeg", "image/gif", "image/webp", "image/heic"}
+
+clipboard_image :: proc() -> []u8 {
+	for mime in IMAGE_MIMES {
+		if !sdl.HasClipboardData(mime) do continue
+		n: uint
+		p := sdl.GetClipboardData(mime, &n)
+		if p == nil do continue
+		out := make([]u8, int(n), frame_alloc())
+		copy(out, ([^]u8)(p)[:n])
+		sdl.free(p)
+		if len(out) > 0 do return out
+	}
+	return nil
+}
+
+@(objc_class = "NSObject")
+NS_Object :: struct {
+	using _: intrinsics.objc_object,
+}
+
+@(objc_class = "NSString")
+NS_String :: struct {
+	using _: NS_Object,
+}
+
+@(objc_class = "NSPasteboard")
+NS_Pasteboard :: struct {
+	using _: NS_Object,
+}
+
+@(objc_class = "NSAutoreleasePool")
+NS_Autorelease_Pool :: struct {
+	using _: NS_Object,
+}
+
+ns_string :: proc(s: string) -> ^NS_Object {
+	return intrinsics.objc_send(
+		^NS_Object,
+		NS_String,
+		"stringWithUTF8String:",
+		strings.clone_to_cstring(s, context.temp_allocator),
+	)
+}
+
+clipboard_files :: proc() -> [dynamic]string {
+	out := make([dynamic]string, frame_alloc())
+	pool := intrinsics.objc_send(^NS_Object, NS_Autorelease_Pool, "new")
+	defer intrinsics.objc_send(nil, pool, "drain")
+	pb := intrinsics.objc_send(^NS_Object, NS_Pasteboard, "generalPasteboard")
+	if pb == nil do return out
+	items := intrinsics.objc_send(^NS_Object, pb, "pasteboardItems")
+	if items == nil do return out
+	kind := ns_string("public.file-url")
+	n := intrinsics.objc_send(uint, items, "count")
+	for i in 0 ..< n {
+		item := intrinsics.objc_send(^NS_Object, items, "objectAtIndex:", i)
+		s := intrinsics.objc_send(^NS_Object, item, "stringForType:", kind)
+		if s == nil do continue
+		url := string(intrinsics.objc_send(cstring, s, "UTF8String"))
+		if !strings.has_prefix(url, "file://") do continue
+		path, ok := net.percent_decode(strings.trim_prefix(url, "file://"), frame_alloc())
+		path = strings.trim_suffix(path, "/")
+		if ok do append(&out, path)
+	}
+	return out
+}
+
+Clip_Frame :: struct {
+	id:     i64,
+	name:   string,
+	x, y:   f64,
+	w, h:   f64,
+	stored: d.Stored_Frame,
+}
+
+Clip :: struct {
+	arena:  virtual.Arena,
+	text:   string,
+	page:   i64,
+	frames: [dynamic]Clip_Frame,
+	pastes: int,
+}
+
+clip: Clip
+
+copy_selection :: proc() -> [dynamic]i64 {
+	ids := make([dynamic]i64, frame_alloc())
+	if app.designs == nil do return ids
+	end_text_edit()
+	for g in group_by_frame(app.selection[:]) {
+		whole := false
+		for id in g.nodes do if is_root(id) do whole = true
+		f := find_design(app.designs, g.frame)
+		if whole && f != nil && read_design(app.designs, f) do append(&ids, f.id)
+	}
+	if len(ids) == 0 do return ids
+	a := renew(&clip.arena)
+	clip.frames = make([dynamic]Clip_Frame, a)
+	clip.page, clip.pastes = app.page, 0
+	text := strings.builder_make(frame_alloc())
+	for id in ids {
+		f := find_design(app.designs, id)
+		html, err := d.get_html(f.doc, f.doc.root.id, &app.designs.lib)
+		if err == "" {
+			if strings.builder_len(text) > 0 do strings.write_string(&text, "\n\n")
+			strings.write_string(&text, html)
+		}
+		st := clone_stored(f.stored, a)
+		size := d.frame_size(f.doc)
+		append(&clip.frames, Clip_Frame{f.id, strings.clone(f.name, a), f.x, f.y, size.w, size.h, st})
+	}
+	clip.text = strings.clone(strings.to_string(text), a)
+	clipboard_set(clip.text)
+	return ids
+}
+
+cut_selection :: proc() {
+	ids := copy_selection()
+	if len(ids) == 0 do return
+	tx_begin()
+	for id in ids do remove_design(id)
+	clear_selection()
+	tx_commit()
+}
+
+paste :: proc() {
+	if app.designs == nil || app.page == 0 do return
+	if files := clipboard_files(); len(files) > 0 {
+		paste_images(read_image_files(files[:])[:])
+		return
+	}
+	if len(clip.frames) > 0 && clipboard_get(frame_alloc()) == clip.text {
+		paste_frames()
+		return
+	}
+	if bytes := clipboard_image(); bytes != nil {
+		paste_images({Image_In{"Image", bytes}})
+	}
+}
+
+paste_images :: proc(items: []Image_In) {
+	if len(items) == 0 do return
+	if len(app.selection) == 1 {
+		f := find_design(app.designs, frame_of_node(app.selection[0]))
+		if f != nil && read_design(app.designs, f) && !is_image_frame(f) {
+			place_images_in_frame(f, items)
+			return
+		}
+	}
+	place_images(items, paste_point())
+}
+
+paste_frames :: proc() {
+	x0, y0, x1, y1 := max(f64), max(f64), -max(f64), -max(f64)
+	for cf in clip.frames {
+		x0, y0 = min(x0, cf.x), min(y0, cf.y)
+		x1, y1 = max(x1, cf.x + cf.w), max(y1, cf.y + cf.h)
+	}
+	originals := false
+	for cf in clip.frames {
+		if f := find_design(app.designs, cf.id); f != nil && f.page == app.page do originals = true
+	}
+	dx, dy: f64
+	if originals {
+		clip.pastes += 1
+		dx = f64(clip.pastes) * (x1 - x0 + IMAGE_GAP)
+	} else {
+		c := canvas_rect()
+		a, b := world_at({c.x, c.y}), world_at({c.x + c.w, c.y + c.h})
+		if x1 < a.x || x0 > b.x || y1 < a.y || y0 > b.y {
+			m := canvas_center()
+			dx, dy = math.round(m.x - (x0 + x1) / 2), math.round(m.y - (y0 + y1) / 2)
+		}
+	}
+	end_text_edit()
+	picked := make([dynamic]string, frame_alloc())
+	tx_begin()
+	for cf in clip.frames {
+		context.allocator = design_alloc()
+		doc, err := d.load_stored(clone_stored(cf.stored), &app.designs.lib)
+		if err != "" {
+			toast(tprintf("Can't paste %s: %s", cf.name, err))
+			continue
+		}
+		f, nerr := new_design(app.designs, app.page, strings.clone(cf.name), cf.x + dx, cf.y + dy, doc = doc)
+		if nerr != "" {
+			toast(nerr)
+			continue
+		}
+		tx_made(f.id)
+		append(&picked, frame_key(f.id))
+	}
+	tx_commit()
+	if len(picked) > 0 do select_only(..picked[:])
+}
+
+html_attr_escape :: proc(s: string) -> string {
+	out, _ := strings.replace_all(s, "&", "&amp;", frame_alloc())
+	out, _ = strings.replace_all(out, `"`, "&quot;", frame_alloc())
+	out, _ = strings.replace_all(out, "<", "&lt;", frame_alloc())
+	return out
+}

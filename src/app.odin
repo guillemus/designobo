@@ -387,21 +387,25 @@ snap_of :: proc(c: ^Change, id: i64) -> Snap {
 	context.allocator = virtual.arena_allocator(c.arena)
 	f := find_design(app.designs, id)
 	if f == nil do return {id = id}
-	st := f.stored
-	st.html = strings.clone(st.html)
-	st.states = make([dynamic]string, len(st.states))
-	for name, i in f.stored.states do st.states[i] = strings.clone(name)
-	st.changes = make([dynamic]d.Change_Row, len(st.changes))
-	for row, i in f.stored.changes {
+	return {id, f.page, f.position, true, strings.clone(f.name), f.x, f.y, clone_stored(f.stored)}
+}
+
+clone_stored :: proc(src: d.Stored_Frame, allocator := context.allocator) -> d.Stored_Frame {
+	st := src
+	st.html = strings.clone(src.html, allocator)
+	st.states = make([dynamic]string, len(src.states), allocator)
+	for name, i in src.states do st.states[i] = strings.clone(name, allocator)
+	st.changes = make([dynamic]d.Change_Row, len(src.changes), allocator)
+	for row, i in src.changes {
 		st.changes[i] = {
-			strings.clone(row.owner),
-			strings.clone(row.layer),
-			strings.clone(row.kind),
-			strings.clone(row.key),
-			strings.clone(row.value),
+			strings.clone(row.owner, allocator),
+			strings.clone(row.layer, allocator),
+			strings.clone(row.kind, allocator),
+			strings.clone(row.key, allocator),
+			strings.clone(row.value, allocator),
 		}
 	}
-	return {id, f.page, f.position, true, strings.clone(f.name), f.x, f.y, st}
+	return st
 }
 
 tx_commit :: proc() {

@@ -27,6 +27,7 @@ import sdl "vendor:sdl3"
 //   click:P  dbl:P  rclick:P  hover:P  move:P  glide:P[,ms]  down:P  up:P
 //   drag:P,P[,ms]            press, move there over ms (default 300), release
 //   back  forward            the mouse's side buttons
+//   drop:x,y,path            drop a file on the window, as from Finder
 //   type:text  key:cmd+z|shift+1|enter|esc|backspace|delete|tab|left|...|a-z|0-9|=|-
 //   notch:n[,x,y[,1]]        a mouse wheel's n notches (down when negative); 1: with cmd, to zoom
 //   wheel:dx,dy[,x,y]  zoom:dy,x,y (cmd+wheel)  pinch:scale,x,y  pan:dx,dy,ms (a glide)
@@ -438,6 +439,14 @@ run :: proc(s: string) {
 			break
 		}
 		append(&plat.events, Input_Event{kind = .Text, text = strings.clone(arg, frame_alloc())})
+	case "drop":
+		parts := strings.split_n(arg, ",", 3, frame_alloc())
+		if len(parts) == 3 {
+			x, _ := strconv.parse_f32(parts[0])
+			y, _ := strconv.parse_f32(parts[1])
+			append(&plat.drops, strings.clone(parts[2]))
+			plat.drop_at, plat.mouse = {x, y}, {x, y}
+		}
 	case "key":
 		k, m := key_named(arg)
 		append(&plat.events, Input_Event{kind = .Key, key = k, mods = m})

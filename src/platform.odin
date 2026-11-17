@@ -82,6 +82,8 @@ Platform :: struct {
 	drag:        [4]Rect, // empty title bar areas: they move the window
 	no_drag:     [16]Rect, // controls inside them, which take clicks instead
 	frame_arena: virtual.Arena,
+	drops:       [dynamic]string,
+	drop_at:     [2]f32,
 }
 
 plat: Platform
@@ -241,6 +243,11 @@ platform_event :: proc(e: ^sdl.Event) {
 		plat.mouse = {e.wheel.mouse_x, e.wheel.mouse_y}
 	case .PINCH_UPDATE:
 		plat.pinch *= e.pinch.scale
+	case .DROP_POSITION:
+		plat.mouse = {e.drop.x, e.drop.y}
+	case .DROP_FILE:
+		if e.drop.data != nil do append(&plat.drops, strings.clone(string(e.drop.data)))
+		plat.drop_at = {e.drop.x, e.drop.y}
 	case .WINDOW_FOCUS_LOST:
 		plat.down, plat.space, plat.mdown = false, false, false
 	}

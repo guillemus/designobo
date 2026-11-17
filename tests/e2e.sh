@@ -95,6 +95,17 @@ expect "$log" '5 frames' "the app shows the agent's frame"
 expect "$log" '"Made by an agent" (text)' "with what the agent wrote"
 expect "$log" 'comments 0 open of 1' "and the comment resolved"
 
+cp tests/fixtures/images/49f3dfde67c85afddf600b9f09713f7953d6d3738592c111bf4840ba8728f3e1 "$out/Reference.jpg"
+log=$out/image.log
+DESIGNOBO_DO="open:Untitled project;fit;idle;drop:900,450,$PWD/$out/Reference.jpg;idle;layers;shot:$out/image.png" $app >"$log" 2>&1
+{
+	$cli add-image 6 "$PWD/$out/Reference.jpg" -w 400 -name "Agent reference"
+	$cli ls 3
+} >>"$log" 2>&1
+expect "$log" '"Reference" at ' "a dropped image lands on the canvas as its own frame"
+expect "$log" '"Agent reference" 400x267' "the CLI adds an image beside the designs"
+expect "$log" '/> image' "ls marks image frames"
+
 frames=$(ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$out/session.mp4" 2>/dev/null || echo 0)
 if [ "${frames:-0}" -gt 60 ]; then echo "ok   the video has $frames frames"; else
 	echo "FAIL the video has ${frames:-0} frames"

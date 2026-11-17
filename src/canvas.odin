@@ -498,6 +498,12 @@ canvas_keys :: proc() {
 			redo()
 		case k == sdl.K_D && m == {.Cmd}:
 			duplicate_selection()
+		case k == sdl.K_C && m == {.Cmd}:
+			copy_selection()
+		case k == sdl.K_X && m == {.Cmd}:
+			cut_selection()
+		case k == sdl.K_V && m == {.Cmd}:
+			paste()
 		case k == sdl.K_A && m == {.Cmd}:
 			ids := make([dynamic]string, frame_alloc())
 			for f in app.frames do append(&ids, frame_key(f.id))

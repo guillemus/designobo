@@ -56,6 +56,21 @@ K_CF_NUMBER_INT :: 9
 K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST :: 1
 K_CG_BITMAP_BYTE_ORDER_32_BIG :: 4 << 12
 
+image_size :: proc(bytes: []u8) -> (w, h: int, ok: bool) {
+	if len(bytes) == 0 do return
+	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
+	if data == nil do return
+	defer CFRelease(data)
+	src := CGImageSourceCreateWithData(data, nil)
+	if src == nil do return
+	defer CFRelease(src)
+	image := CGImageSourceCreateImageAtIndex(src, 0, nil)
+	if image == nil do return
+	defer CGImageRelease(image)
+	w, h = int(CGImageGetWidth(image)), int(CGImageGetHeight(image))
+	return w, h, w > 0 && h > 0
+}
+
 // Decodes bytes of any image format, its longest side at most max_px (0 = as is).
 decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
 	if len(bytes) == 0 {

@@ -1,6 +1,7 @@
 package designobo
 
 import "core:fmt"
+import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -32,6 +33,9 @@ other frames place it by name, <TaskRow done="true"/>. Ids come from ls and tree
   rename FRAME ID NAME                  rename a layer (the root renames the frame)
   delete FRAME ID[,ID...] [-state S]    delete layers
   delete-frame FRAME                    delete a frame
+  add-image PAGE FILE [-x X] [-y Y] [-w W] [-name NAME]
+                                        put an image on a page as its own frame (beside the
+                                        designs, as a reference), prints its id
   add-state FRAME NAME [-from S]        add a state (loading, hover, variant=danger), copied from S
   comments PROJECT [-all]               comments pinned for you (open ones unless -all)
   resolve COMMENT NOTE                  resolve a comment, saying what you did
@@ -119,6 +123,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "resolve",
 	     "new-frame",
 	     "delete-frame",
+	     "add-image",
 	     "screenshot",
 	     "tree",
 	     "html",
@@ -168,6 +173,8 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		return cli_delete_frame(id)
+	case "add-image":
+		return cli_add_image(a)
 	case "screenshot":
 		return cli_screenshot(a)
 	case "tree", "html", "write", "styles", "text", "rename", "delete", "add-state":
@@ -243,6 +250,7 @@ cli_ls :: proc(id: i64) -> string {
 				d.format_float(f.y),
 				d.component_tag(f.name),
 			)
+			if is_image_frame(f) do strings.write_string(&line, " image")
 			if states := d.state_names(f.doc); len(states) > 0 {
 				fmt.sbprintf(&line, " states: %s", strings.join(states, ", "))
 			}
@@ -293,6 +301,42 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 		return err
 	}
 	fmt.printf("frame %d %s, root %s\n", f.id, d.quote(f.name), f.doc.root.id)
+	return ""
+}
+
+cli_add_image :: proc(a: Cli_Args) -> string {
+	if err := cli_need(a, 2, "add-image PAGE FILE [-x X] [-y Y] [-w W] [-name NAME]"); err != "" do return err
+	page, err := cli_id(a, 0)
+	if err != "" do return err
+	path := cli_join(a.pos[1:])
+	bytes, rerr := os.read_entire_file(path, context.allocator)
+	if rerr != nil do return fmt.aprintf("can't read %s: %v", path, rerr)
+	url, w, h, ok := store_image(bytes)
+	if !ok do return fmt.aprintf("%s isn't an image", path)
+	url = strings.clone(url)
+	x, y, width: Maybe(f64)
+	if x, err = cli_num(a, "x"); err != "" do return err
+	if y, err = cli_num(a, "y"); err != "" do return err
+	if width, err = cli_num(a, "w"); err != "" do return err
+	if v, wok := width.?; wok && v > 0 {
+		h = max(1, math.round(h * v / w))
+		w = v
+	}
+	name := a.flags["name"]
+	if name == "" do name = image_name(path)
+	p, f, ferr := cli_new_design(page, name, x, y)
+	if ferr != "" do return ferr
+	doc, _, serr := d.update_styles(f.doc, {f.doc.root.id}, image_frame_styles(url, w, h), true)
+	if serr != "" {
+		delete_frame(f.id)
+		return serr
+	}
+	f.doc = doc
+	if err = save_designs(p, {f}); err != "" {
+		delete_frame(f.id)
+		return err
+	}
+	fmt.printf("frame %d %s %sx%s\n", f.id, d.quote(f.name), d.format_float(w), d.format_float(h))
 	return ""
 }
 
