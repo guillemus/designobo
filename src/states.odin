@@ -114,7 +114,7 @@ states_panel :: proc() {
 		rrect(b, 8, RAISED)
 		stroke(b, 8, 1, LINE)
 		block(b)
-		if icon_button(id_of("controls-show"), {b.x + 2, b.y + 2, 28, 28}, .Sliders, "Show controls", style = .Raised) do set_controls_hidden(false)
+		if icon_button(id_of("controls-show"), {b.x + 2, b.y + 2, 28, 28}, .Sliders, "Show controls", style = .Raised, press = true) do set_controls_hidden(false)
 		return
 	}
 
@@ -188,7 +188,7 @@ states_panel :: proc() {
 	if changed {
 		rb := Rect{p.x + W - 30 - reset_w, p.y + 4, reset_w, 24}
 		rid := id_of("controls-reset")
-		if clicked(rid, rb, "button", "Reset") do show_state(fid, "")
+		if pressed(rid, rb, "button", "Reset") do morph_state(fid, "")
 
 		if is_hot(rid) {
 			rrect(rb, 6, rgb(0xffffff, 12))
@@ -198,7 +198,7 @@ states_panel :: proc() {
 		mid_text(rb.x + 8, rb.y + 12, "Reset", SMALL, TEXT2)
 	}
 
-	if icon_button(id_of("controls-hide"), {p.x + W - 28, p.y + 4, 24, 24}, .Close, "Hide controls", style = .Raised) do set_controls_hidden(true)
+	if icon_button(id_of("controls-hide"), {p.x + W - 28, p.y + 4, 24, 24}, .Close, "Hide controls", style = .Raised, press = true) do set_controls_hidden(true)
 	hline(p.x + 1, p.x + W - 1, p.y + 32, LINE)
 
 	for a, i in axes {
@@ -210,7 +210,7 @@ states_panel :: proc() {
 		value := a.name == shown_axis ? shown_value : "default"
 		b := Rect{p.x + fx, ry, field_w, 24}
 		mid := id_of(tprintf("controls-select %s", a.name))
-		if clicked(mid, b, "select", humanize(a.name)) do open_menu(mid, {b.x, b.y + b.h + 4})
+		if pressed(mid, b, "select", humanize(a.name)) do toggle_menu(mid, {b.x, b.y + b.h + 4})
 		rrect(b, 6, is_hot(mid) ? rgb(0xffffff, 12) : rgb(0xffffff, 0))
 		stroke(b, 6, 1, LINE)
 		mid_text(b.x + 8, b.y + 12, fit(humanize(value), SMALL, b.w - 30), SMALL, TEXT)
@@ -228,7 +228,7 @@ states_panel :: proc() {
 			ch.value == "default" && (shown == "" || ch.axis != shown_axis)
 
 		bid := id_of(tprintf("state-chip %s=%s", ch.axis, ch.value))
-		if clicked(bid, b, "state", ch.value == "default" ? tprintf("%s default", ch.axis) : ch.value) && !on {
+		if pressed(bid, b, "state", ch.value == "default" ? tprintf("%s default", ch.axis) : ch.value) && !on {
 			pick_state(fid, ch.axis, ch.value)
 		}
 
@@ -244,8 +244,47 @@ states_panel :: proc() {
 
 @(private = "file")
 pick_state :: proc(fid: i64, axis, value: string) {
-	if value == "default" do show_state(fid, "")
-	else do show_state(fid, axis == "state" ? value : tprintf("%s=%s", axis, value))
+	if value == "default" do morph_state(fid, "")
+	else do morph_state(fid, axis == "state" ? value : tprintf("%s=%s", axis, value))
+}
+
+MORPH_MS :: 420
+
+morph_ghosts: map[i64]f64
+
+morph_state :: proc(fid: i64, name: string) {
+	i := frame_index(fid)
+	if i < 0 do return
+	if app.shown[fid] == name do return
+
+	key := frame_key(fid)
+	ghost := tprintf("%s@morph", key)
+	pose := r.morph_pose(key)
+	draw_frame(app.frames[i], ghost, ghost = true)
+	r.hide_frame(ghost, true)
+	show_state(fid, name)
+
+	if r.morph_start(ghost, key, MORPH_MS, pose) {
+		morph_ghosts[fid] = now() + MORPH_MS / 1000.0
+	} else {
+		drop_ghost(fid)
+	}
+}
+
+drop_ghost :: proc(fid: i64) {
+	ghost := tprintf("%s@morph", frame_key(fid))
+	r.remove_frames(ghost)
+	r.hide_frame(ghost, false)
+	delete_key(&morph_ghosts, fid)
+}
+
+drop_finished_ghosts :: proc() {
+	for fid, end in morph_ghosts {
+		if now() < end do continue
+		drop_ghost(fid)
+		return
+	}
+	for _, end in morph_ghosts do wake_in(max(end - now(), 0) + 0.01)
 }
 
 set_controls_hidden :: proc(hidden: bool) {

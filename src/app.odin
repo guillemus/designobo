@@ -146,7 +146,7 @@ page_frames :: proc() {
 }
 
 // draw_frame draws f on the canvas in the state it shows, its instances expanded.
-draw_frame :: proc(f: ^Design, key := "") {
+draw_frame :: proc(f: ^Design, key := "", ghost := false) {
 	key := key != "" ? key : frame_key(f.id)
 	p := app.designs
 	if !read_design(p, f) do return
@@ -155,6 +155,7 @@ draw_frame :: proc(f: ^Design, key := "") {
 	state := app.shown[f.id]
 	doc := d.expand_state(f.doc, state, &p.lib)
 	if state != "" do doc = d.in_state(doc, state)
+	if ghost do doc = d.in_state(doc, "morph")
 
 	r.put_frame(doc, r.Frame_Root{id = key, name = f.name, x = f.x, y = f.y})
 }
@@ -171,6 +172,7 @@ redraw :: proc(files: map[i64]bool) {
 clear_scene :: proc() {
 	r.text_edit_stop()
 	r.clear_frames()
+	clear(&morph_ghosts)
 }
 
 // --- Screens.

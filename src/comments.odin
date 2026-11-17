@@ -68,7 +68,7 @@ comment_pins :: proc() {
 		p := screen_of(f.x + cm.x, f.y + cm.y)
 		pin := Rect{p.x, p.y - 26, 26, 26}
 		pid := id_of("pin", int(cm.id))
-		if clicked(pid, pin, "pin", tprintf("comment %d", cm.id)) {
+		if pressed(pid, pin, "pin", tprintf("comment %d", cm.id)) {
 			app.comments_open = true
 			app.comments_tab = 0
 			app.comment_sel = cm.id
@@ -160,7 +160,7 @@ comments_panel :: proc() {
 
 	x := p.x + 12
 	mid_text(x, HEADER_H / 2, "Comments", BODY, TEXT, .Semibold)
-	if icon_button(id_of("comments-close"), {p.x + p.w - 44, SMALL, 32, 32}, .Close, "Close") do app.comments_open = false
+	if icon_button(id_of("comments-close"), {p.x + p.w - 44, SMALL, 32, 32}, .Close, "Close", press = true) do app.comments_open = false
 	hline(p.x, p.x + p.w, HEADER_H, LINE)
 
 	open, resolved := 0, 0
@@ -177,7 +177,7 @@ comments_panel :: proc() {
 		half := (seg.w - 6) / 2
 		b := Rect{seg.x + 3 + f32(i) * half, seg.y + 3, half, 26}
 		bid := id_of("comments-tab", i)
-		if clicked(bid, b, "tab", i == 0 ? "Open" : "Resolved") do app.comments_tab = i
+		if pressed(bid, b, "tab", i == 0 ? "Open" : "Resolved") do app.comments_tab = i
 		on := app.comments_tab == i
 		if on do rrect(b, 5, RAISED)
 		if is_hot(bid) do set_cursor(.Pointer)
@@ -216,7 +216,7 @@ comments_panel :: proc() {
 		cid := id_of("comment", int(cm.id))
 		hot := over(card)
 
-		if clicked(cid, card, "comment", cm.body) do go_to_comment(cm)
+		if pressed(cid, card, "comment", cm.body) do go_to_comment(cm)
 		if app.comment_sel == cm.id do rrect(card, 8, ACCENT_SOFT)
 		else if hot do rrect(card, 8, HOVER)
 

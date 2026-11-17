@@ -78,6 +78,7 @@ Platform :: struct {
 	input:       bool,
 	hidden:      bool,
 	resized:     bool,
+	window_size: [2]i32,
 	maximize:    bool,
 	drag:        [4]Rect, // empty title bar areas: they move the window
 	no_drag:     [16]Rect, // controls inside them, which take clicks instead
@@ -148,11 +149,18 @@ platform_show :: proc() {
 platform_sizes :: proc() {
 	w, h: i32
 	_ = sdl.GetWindowSize(plat.window, &w, &h)
-	if f32(w) != plat.w || f32(h) != plat.h do plat.resized = true
-	plat.w, plat.h = f32(w), f32(h)
-
 	d := sdl.GetWindowPixelDensity(plat.window)
 	if d <= 0 do d = 1
+
+	fw, fh := f32(w), f32(h)
+	if plat.window_size == {w, h} && r.host.swap_w > 0 {
+		sw, sh := f32(r.host.swap_w) / d, f32(r.host.swap_h) / d
+		if abs(sw - fw) >= 1 || abs(sh - fh) >= 1 do fw, fh = sw, sh
+	}
+	plat.window_size = {w, h}
+	if fw != plat.w || fh != plat.h do plat.resized = true
+	plat.w, plat.h = fw, fh
+
 	if d != plat.density do plat.resized = true
 	plat.density = d
 }
@@ -392,7 +400,10 @@ wheel_monitor :: proc() {
 				intrinsics.objc_send(f64, e, "scrollingDeltaY"),
 			}
 		} else {
-			plat.wheel_px += {-intrinsics.objc_send(f64, e, "deltaX"), intrinsics.objc_send(f64, e, "deltaY")} * 40
+			SHIFT :: uint(1) << 17
+			dx := intrinsics.objc_send(f64, e, "deltaX")
+			if intrinsics.objc_send(uint, e, "modifierFlags") & SHIFT == 0 do dx = -dx
+			plat.wheel_px += {dx, intrinsics.objc_send(f64, e, "deltaY")} * 40
 		}
 
 		return e

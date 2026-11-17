@@ -377,6 +377,17 @@ Frame :: struct {
 	grid:         [dynamic]f32, // layout output: grid track sizes
 	// Some text waits for a font: laid out again when one arrives (fonts_changed).
 	text_pending: bool,
+	raised:       bool,
+}
+
+raise_frames :: proc(ids: []string, on: bool) {
+	for &fr in st.frames do fr.raised = false
+	if on {
+		for id in ids {
+			if ref, ok := st.node_ids[id]; ok do st.frames[ref.frame].raised = true
+		}
+	}
+	st.dirty = true
 }
 
 frame_arena :: proc() -> ^virtual.Arena {

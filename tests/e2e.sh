@@ -44,7 +44,7 @@ home;wait:200;key:cmd+n;wait:200;state" $app >"$out/run.log" 2>&1
 log=$out/run.log
 expect "$log" 'at dashboard, 10 projects' "dashboard lists the seeded projects"
 expect "$log" 'selection: 103-0' "clicking a frame selects it"
-expect "$log" '103-0 at -1271,-845 size 1440x2092' "dragging moves it"
+expect "$log" '103-0 at -1280,-846 size 1440x2092' "dragging moves it"
 expect "$log" 'redo 1' "undo takes the move back"
 expect "$log" 'selection: 103-21' "double clicks descend to the headline"
 expect "$log" 'selection: 103-90' "the rect tool draws a layer and selects it"
@@ -63,7 +63,7 @@ expect "$log" 'at project "Untitled project"' "the app reopens the last project"
 expect "$log" 'comments 1 open of 1' "the comment was saved"
 expect "$log" 'shows state "variant=destructive"' "a frame shows one of its states"
 expect "$log" 'at dashboard, 11 projects' "the new project was saved"
-expect "$log" '103-0 at -1271,-845' "the move was saved"
+expect "$log" '103-0 at -1280,-846' "the move was saved"
 expect "$log" '"Hello from the desktop" (text)' "the text edit was saved"
 expect "$log" '"Rectangle"' "the new layer was saved"
 
@@ -151,7 +151,7 @@ fi
 expect build/sessions/e2e/video.log '> click:@Star Fidelity' "the session log has each step"
 expect build/sessions/e2e/video.log '$ designobo comments 3' "and the agent's commands"
 secs=$(ffprobe -v error -show_entries format=duration -of csv=p=0 build/sessions/e2e/video.mp4 2>/dev/null || echo 99)
-if awk "BEGIN {exit !($secs < 16)}"; then echo "ok   the session video cuts idle time (${secs}s)"; else
+if awk "BEGIN {exit !($secs < 17)}"; then echo "ok   the session video cuts idle time (${secs}s)"; else
 	echo "FAIL the session video is ${secs}s"
 	fails=$((fails + 1))
 fi

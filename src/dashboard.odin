@@ -75,7 +75,7 @@ dashboard :: proc() {
 	sw := measure(sort_label, BODY, .Semibold) + 28 + 24
 	sb := Rect{right - sw, header_bottom - 36, sw, 36}
 	sid := id_of("sort")
-	if button(sid, sb, sort_label, chevron = true) do open_menu(id_of("sort-menu"), {sb.x + sb.w - 176, sb.y + sb.h + 4})
+	if button(sid, sb, sort_label, chevron = true, press = true) do toggle_menu(id_of("sort-menu"), {sb.x + sb.w - 176, sb.y + sb.h + 4})
 	search_button({sb.x - 8 - 240, sb.y, 240, 36})
 	y = header_bottom + 28
 
@@ -114,7 +114,7 @@ dashboard :: proc() {
 // Opens the ⌘K palette (palette.odin), which finds projects, pages and frames alike.
 search_button :: proc(a: Rect) {
 	id := id_of(SEARCH_ID)
-	hit := clicked(id, a, "button", "Search")
+	hit := pressed(id, a, "button", "Search")
 	hot := is_hot(id)
 	rrect(a, 6, hot ? HOVER : PANEL)
 	stroke(a, 6, 1, hot ? LINE_STRONG : LINE)
@@ -397,9 +397,13 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 	if hot || menu_open {
 		mb := Rect{thumb.x + thumb.w - 40, thumb.y + 8, 32, 32}
 		mid := id_of(tprintf("%s-menu%d", kind, p.id))
-		if clicked(mid, mb, "button", tprintf("Options %s", p.name)) {
-			dash.menu = p.id
-			open_menu(id_of("project-menu"), {mb.x + mb.w - 176, mb.y + mb.h + 4})
+		if pressed(mid, mb, "button", tprintf("Options %s", p.name)) {
+			if menu_open && dash.menu == p.id {
+				ui.menu = 0
+			} else {
+				dash.menu = p.id
+				open_menu(id_of("project-menu"), {mb.x + mb.w - 176, mb.y + mb.h + 4})
+			}
 		}
 
 		rrect(mb, 6, is_hot(mid) || menu_open ? HOVER : Color{0x19, 0x1a, 0x1d, 217})

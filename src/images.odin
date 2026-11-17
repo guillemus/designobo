@@ -3,6 +3,7 @@ package designobo
 import "base:intrinsics"
 import "core:crypto/hash"
 import "core:encoding/hex"
+import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
 import "core:net"
@@ -325,6 +326,9 @@ copy_selection :: proc() -> [dynamic]i64 {
 	if app.designs == nil do return ids
 	end_text_edit()
 
+	ref := design_reference(app.selection[:])
+	if ref == "" do return ids
+
 	for g in group_by_frame(app.selection[:]) {
 		whole := false
 		for id in g.nodes do if is_root(id) do whole = true
@@ -332,30 +336,95 @@ copy_selection :: proc() -> [dynamic]i64 {
 		if whole && f != nil && read_design(app.designs, f) do append(&ids, f.id)
 	}
 
-	if len(ids) == 0 do return ids
-
 	a := renew(&clip.arena)
 	clip.frames = make([dynamic]Clip_Frame, a)
 	clip.page, clip.pastes = app.page, 0
 
-	text := strings.builder_make(frame_alloc())
-
 	for id in ids {
 		f := find_design(app.designs, id)
-		html, err := d.get_html(f.doc, f.doc.root.id, &app.designs.lib)
-		if err == "" {
-			if strings.builder_len(text) > 0 do strings.write_string(&text, "\n\n")
-			strings.write_string(&text, html)
-		}
-
 		st := clone_stored(f.stored, a)
 		size := d.frame_size(f.doc)
 		append(&clip.frames, Clip_Frame{f.id, strings.clone(f.name, a), f.x, f.y, size.w, size.h, st})
 	}
 
-	clip.text = strings.clone(strings.to_string(text), a)
+	clip.text = strings.clone(ref, a)
 	clipboard_set(clip.text)
 	return ids
+}
+
+design_reference :: proc(sel: []string) -> string {
+	ids := make([dynamic]string, frame_alloc())
+	for id in sel do if find_design(app.designs, frame_of_node(id)) != nil do append(&ids, id)
+	if len(ids) == 0 do return ""
+
+	b := strings.builder_make(frame_alloc())
+	fmt.sbprintf(&b, "designobo project: %d\n", app.project.id)
+	for p in app.pages do if p.id == app.page && p.name != "" do fmt.sbprintf(&b, "page: %s\n", p.name)
+
+	if len(ids) == 1 {
+		id := ids[0]
+		f := find_design(app.designs, frame_of_node(id))
+		fmt.sbprintf(&b, "frame: %s\nframe id: %d", f.name, f.id)
+		if !is_root(id) {
+			name, kind := layer_ref(f, id)
+			fmt.sbprintf(&b, "\nnode id: %s\nlayer: %s\ntype: %s", id, name, kind)
+		}
+		return strings.to_string(b)
+	}
+
+	strings.write_string(&b, "layers:")
+	for id in ids {
+		f := find_design(app.designs, frame_of_node(id))
+		if is_root(id) {
+			fmt.sbprintf(&b, "\n- %s (frame, id %d)", f.name, f.id)
+		} else {
+			name, kind := layer_ref(f, id)
+			fmt.sbprintf(&b, "\n- %s (%s, id %s, in frame %s)", name, kind, id, f.name)
+		}
+	}
+	return strings.to_string(b)
+}
+
+layer_ref :: proc(f: ^Design, id: string) -> (name, kind: string) {
+	name, kind = id, "layer"
+	if !read_design(app.designs, f) do return
+	n := node_of(f, id)
+	if n == nil do return
+	if nm := d.base_of(n).name; nm != "" do name = nm
+	kind = d.type_of(n)
+	return
+}
+
+copied_at: [2]f32
+copied_t: f64 = -1
+
+show_copied :: proc() {
+	if over(canvas_rect()) {
+		copied_at = plat.mouse
+	} else if len(app.selection) > 0 {
+		b, _ := r.node_world_rect(app.selection[len(app.selection) - 1])
+		copied_at = screen_of(b[0], b[1] + b[3])
+	} else {
+		return
+	}
+	copied_t = ui.t
+}
+
+draw_copied :: proc() {
+	if copied_t < 0 do return
+	age := ui.t - copied_t
+	if age > 0.7 do return
+	wake_in(0.016)
+	alpha := f32(clamp((0.7 - age) / 0.1, 0, 1))
+	label := "Copied"
+	w := measure(label, SMALL) + 38
+	a := Rect{copied_at.x + 12, copied_at.y + 12, w, 28}
+	fade :: proc(c: Color, k: f32) -> Color {return {c.r, c.g, c.b, u8(f32(c.a) * k)}}
+	shadow(a, 7, {0, 6}, 16, fade(rgb(0x000000, 90), alpha))
+	rrect(a, 7, fade(RAISED, alpha))
+	stroke(a, 7, 1, fade(LINE, alpha))
+	icon_in(.Check, {a.x + 8, a.y, 16, a.h}, fade(TEXT, alpha), 14)
+	mid_text(a.x + 28, a.y + a.h / 2, label, SMALL, fade(TEXT, alpha))
 }
 
 cut_selection :: proc() {

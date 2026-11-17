@@ -82,6 +82,8 @@ Host :: struct {
 	target_w:        u32,
 	target_h:        u32,
 	frame_w:         u32,
+	swap_w:          u32,
+	swap_h:          u32,
 	frame_h:         u32,
 	clear:           sdl.FColor,
 	cleared:         bool,
@@ -646,6 +648,7 @@ gpu_end_frame :: proc() {
 		swap: ^sdl.GPUTexture
 		sw, sh: u32
 		if sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh) && swap != nil {
+			host.swap_w, host.swap_h = sw, sh
 			bw, bh := min(sw, w), min(sh, h)
 			sdl.BlitGPUTexture(
 				cmd,

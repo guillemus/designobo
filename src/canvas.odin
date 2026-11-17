@@ -3,6 +3,7 @@ package designobo
 import "base:runtime"
 import "core:math"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 import r "render"
 import sdl "vendor:sdl3"
@@ -86,11 +87,17 @@ handle_cursor :: proc(h: int) -> Cursor {
 	return .Resize_EW
 }
 
+SNAP_PX :: 6
+
 gesture_reset :: proc() {
 	renew(&gesture_arena)
 	clear(&gesture.ids)
 	clear(&gesture.base)
 	clear(&gesture.origins)
+	if gesture.kind == .Frames {
+		r.raise_frames(nil, false)
+		_ = r.snap_rect("", {}, {}, 0)
+	}
 	gesture.node, gesture.narrow = "", ""
 	gesture.kind = .None
 }
@@ -155,18 +162,22 @@ canvas_input :: proc() {
 	case .Frames:
 		dx := f64(m.x - gesture.start.x) / r.st.cam.zoom
 		dy := f64(m.y - gesture.start.y) / r.st.cam.zoom
+		f := gesture.from
+		want := [4]f64{f[0] + dx, f[1] + dy, f[2], f[3]}
+		got := want
+		if .Cmd in plat.mods do _ = r.snap_rect(gesture.node, {}, {}, 0)
+		else do got = r.snap_rect(gesture.node, want, {.Move}, SNAP_PX)
+		gesture.offset = {math.round(got[0] - f[0]), math.round(got[1] - f[1])}
 
 		for id, i in gesture.ids {
 			o := gesture.origins[i]
-			r.move_frame(id, math.round(o.x + dx), math.round(o.y + dy))
+			r.move_frame(id, o.x + gesture.offset.x, o.y + gesture.offset.y)
 		}
 		set_cursor(.Move)
 
 		if plat.released {
-			fx := math.round(dx)
-			fy := math.round(dy)
 			for id, i in gesture.ids do r.move_frame(id, gesture.origins[i].x, gesture.origins[i].y)
-			move_frames_by(gesture.ids[:], fx, fy)
+			move_frames_by(gesture.ids[:], gesture.offset.x, gesture.offset.y)
 			gesture_reset()
 		}
 
@@ -411,6 +422,7 @@ canvas_press :: proc() {
 		}
 
 		gesture.kind = .Press
+		gesture.node = strings.clone(id, gesture_alloc())
 		for s in app.selection do append(&gesture.ids, strings.clone(s, gesture_alloc()))
 
 	case .Body, .None:
@@ -430,6 +442,12 @@ start_drag :: proc() {
 			i := frame_index(frame_of_node(id))
 			append(&gesture.origins, i >= 0 ? [2]f64{app.frames[i].x, app.frames[i].y} : {})
 		}
+		lead := frame_key(frame_of_node(gesture.node))
+		if !slice.contains(gesture.ids[:], lead) do lead = gesture.ids[0]
+		gesture.node = strings.clone(lead, gesture_alloc())
+		gesture.from, _ = r.node_world_rect(lead)
+		gesture.offset = {}
+		r.raise_frames(gesture.ids[:], true)
 		return
 	}
 
@@ -461,7 +479,7 @@ resize_to :: proc(m: [2]f32) {
 
 	if is_root(gesture.node) {
 		want := [4]f64{x0, y0, x1 - x0, y1 - y0}
-		s := r.snap_rect(gesture.node, want, e, 6 / r.st.cam.zoom)
+		s := r.snap_rect(gesture.node, want, e, SNAP_PX)
 		left, top := math.round(s[0]), math.round(s[1])
 		w := max(math.round(s[0] + s[2]) - left, 1)
 		h := max(math.round(s[1] + s[3]) - top, 1)
@@ -552,6 +570,7 @@ canvas_keys :: proc() {
 			duplicate_selection()
 		case k == sdl.K_C && m == {.Cmd}:
 			copy_selection()
+			if len(app.selection) > 0 do show_copied()
 		case k == sdl.K_X && m == {.Cmd}:
 			cut_selection()
 		case k == sdl.K_V && m == {.Cmd}:
@@ -629,6 +648,21 @@ zoom_center :: proc(f: f64) {
 	c := canvas_rect()
 	r.camera_zoom(f, f64(c.x + c.w / 2), f64(c.y + c.h / 2))
 	glide_from(before, ZOOM_GLIDE_S)
+	app.cam_dirty = now()
+}
+
+center_frame :: proc(fid: i64) {
+	b, ok := r.node_world_rect(frame_key(fid))
+	if !ok || b[2] <= 0 || b[3] <= 0 do return
+
+	c := canvas_rect()
+	z := r.st.cam.zoom
+	fit := clamp(min(f64(c.w - 128) / b[2], f64(c.h - 128) / b[3]), 0.02, 64)
+	if fit < z do z = fit
+
+	before := cam_now()
+	r.camera_set_view(b[0] + b[2] / 2 - f64(c.x + c.w / 2) / z, b[1] + b[3] / 2 - f64(c.y + c.h / 2) / z, z)
+	glide_from(before, FIT_GLIDE_S)
 	app.cam_dirty = now()
 }
 

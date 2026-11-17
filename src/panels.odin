@@ -75,7 +75,7 @@ left_panel :: proc() {
 	home := LOGO
 	no_drag(home)
 	hid := id_of("home")
-	if clicked(hid, home, "button", "All projects") do open_dashboard()
+	if pressed(hid, home, "button", "All projects") do open_dashboard()
 	if is_hot(hid) do set_cursor(.Pointer)
 	logo_mark(home)
 	tooltip(hid, home, "All projects  ⌘W")
@@ -157,11 +157,11 @@ project_name :: proc(a: Rect) {
 	group := over({nb.x, nb.y, nb.w + cb.w, nb.h}) || menu_open
 
 	if group do rrect({nb.x, nb.y, nb.w + cb.w, nb.h}, 6, HOVER)
-	if clicked(nid, nb, "button", "Rename project") do panels.renaming = true
+	if pressed(nid, nb, "button", "Rename project") do panels.renaming = true
 	if is_hot(nid) do set_cursor(.Pointer)
 	tooltip(nid, nb, "Rename project")
 	mid_text(nb.x + 8, nb.y + nb.h / 2, shown, BODY, TEXT, .Heading)
-	if clicked(cid, cb, "button", "Project options") do open_menu(id_of("project-menu-editor"), {nb.x, nb.y + nb.h + 4})
+	if pressed(cid, cb, "button", "Project options") do toggle_menu(id_of("project-menu-editor"), {nb.x, nb.y + nb.h + 4})
 
 	if group do vline(cb.x, cb.y, cb.y + cb.h, LINE)
 	if is_hot(cid) || menu_open do rrect({cb.x + 1, cb.y, cb.w - 1, cb.h}, 6, rgb(0x33373d))
@@ -202,10 +202,14 @@ pages_list :: proc(a: Rect) {
 		mid := id_of("page-more", int(pg.id))
 		menu_open := ui.menu == id_of("page-menu") && panels.page_menu == pg.id
 
-		if (hot || menu_open) && clicked(mid, mb, "button", tprintf("Options %s", pg.name)) {
-			panels.page_menu = pg.id
-			open_menu(id_of("page-menu"), {mb.x, mb.y + mb.h + 4})
-		} else if clicked(pid, row, "page", pg.name) {
+		if (hot || menu_open) && pressed(mid, mb, "button", tprintf("Options %s", pg.name)) {
+			if menu_open {
+				ui.menu = 0
+			} else {
+				panels.page_menu = pg.id
+				open_menu(id_of("page-menu"), {mb.x, mb.y + mb.h + 4})
+			}
+		} else if pressed(pid, row, "page", pg.name) {
 			if plat.clicks >= 2 do field_focus(pid, pg.name)
 			else if pg.id != app.page do open_page(pg.id)
 		}
@@ -344,16 +348,20 @@ layers_list :: proc(a: Rect) {
 		tri := Rect{ix - 18, y + (h - 16) / 2, 16, 16}
 
 		if row.kids &&
-		   clicked(
+		   pressed(
 			   id_of(row.id, 8),
 			   tri,
 			   "button",
 			   tprintf("%s %s", panels.expanded[row.id] ? "Collapse" : "Expand", row.name),
 		   ) {
 			set_expanded(row.id, !panels.expanded[row.id])
-		} else if clicked(rid, rr, "layer", row.name) {
-			if .Shift in plat.mods do toggle_selected(row.id)
-			else do select_only(row.id)
+		} else if pressed(rid, rr, "layer", row.name) {
+			if .Shift in plat.mods {
+				toggle_selected(row.id)
+			} else {
+				select_only(row.id)
+				center_frame(frame_of_node(row.id))
+			}
 			if r.st.te.active do end_text_edit()
 		}
 
@@ -431,7 +439,7 @@ canvas_controls :: proc() {
 		home := LOGO
 		no_drag(home)
 		hid := id_of("home")
-		if clicked(hid, home, "button", "All projects") do open_dashboard()
+		if pressed(hid, home, "button", "All projects") do open_dashboard()
 		if is_hot(hid) do set_cursor(.Pointer)
 		logo_mark(home)
 		tooltip(hid, home, "All projects  ⌘W")
@@ -446,6 +454,7 @@ canvas_controls :: proc() {
 		app.focus ? .Panel_Open : .Panel_Close,
 		app.focus ? "Show sidebar  F" : "Hide sidebar  F",
 		style = .Secondary,
+		press = true,
 	) {
 		set_focus(!app.focus)
 	}
@@ -456,7 +465,15 @@ canvas_controls :: proc() {
 	open := 0
 	for cm in app.comments do if cm.resolved_at == 0 do open += 1
 
-	if icon_button(id_of("comments-toggle"), cb, .Comment, "Comments", app.comments_open, style = .Secondary) {
+	if icon_button(
+		id_of("comments-toggle"),
+		cb,
+		.Comment,
+		"Comments",
+		app.comments_open,
+		style = .Secondary,
+		press = true,
+	) {
 		app.comments_open = !app.comments_open
 	}
 
@@ -485,7 +502,7 @@ canvas_controls :: proc() {
 		bid := id_of("focus-mode", i)
 		focus := i == 0
 
-		if clicked(bid, b, "button", mode) do set_focus(focus)
+		if pressed(bid, b, "button", mode) do set_focus(focus)
 
 		on := app.focus == focus
 		if on do rrect(b, 4, RAISED)
@@ -531,7 +548,17 @@ tool_bar :: proc(c: Rect) {
 	for t in tools {
 		on := app.tool == t.tool || (t.tool == .Move && (app.tool == .Frame || app.tool == .Rect || app.tool == .Text))
 
-		if icon_button(id_of("tool", int(t.tool)), {x, bar.y + 5, 32, 32}, t.icon, t.tip, on, true, true, .Raised) {
+		if icon_button(
+			id_of("tool", int(t.tool)),
+			{x, bar.y + 5, 32, 32},
+			t.icon,
+			t.tip,
+			on,
+			true,
+			true,
+			.Raised,
+			press = true,
+		) {
 			app.tool = t.tool
 			comment_cancel()
 		}
@@ -561,12 +588,12 @@ zoom_control :: proc(c: Rect) {
 	block(z)
 
 	x := z.x + 5
-	if icon_button(id_of("zoom-out"), {x, z.y + 5, 32, 32}, .Minus, "Zoom out  ⌘-", false, true, true, .Raised) do zoom_center(1 / ZOOM_STEP)
+	if icon_button(id_of("zoom-out"), {x, z.y + 5, 32, 32}, .Minus, "Zoom out  ⌘-", false, true, true, .Raised, press = true) do zoom_center(1 / ZOOM_STEP)
 	x += 34
 
 	pb := Rect{x, z.y + 5, 48, 32}
 	pid := id_of("zoom")
-	if clicked(pid, pb, "button", "Zoom") do open_menu(pid, {z.x + z.w - 180, z.y - 4 - 5 * 32 - 19})
+	if pressed(pid, pb, "button", "Zoom") do toggle_menu(pid, {z.x + z.w - 180, z.y - 4 - 5 * 32 - 19})
 	if is_hot(pid) {
 		rrect(pb, 6, FILL_STRONG)
 		set_cursor(.Pointer)
@@ -576,7 +603,7 @@ zoom_control :: proc(c: Rect) {
 	mid_text(pb.x + (pb.w - measure(pct, SMALL)) / 2, pb.y + 16, pct, SMALL, TEXT2)
 
 	x += 50
-	if icon_button(id_of("zoom-in"), {x, z.y + 5, 32, 32}, .Plus, "Zoom in  ⌘+", false, true, true, .Raised) do zoom_center(ZOOM_STEP)
+	if icon_button(id_of("zoom-in"), {x, z.y + 5, 32, 32}, .Plus, "Zoom in  ⌘+", false, true, true, .Raised, press = true) do zoom_center(ZOOM_STEP)
 
 	x += 32
 	vline(x + 4, z.y + 11, z.y + 31, LINE)
@@ -584,7 +611,7 @@ zoom_control :: proc(c: Rect) {
 
 	fb := Rect{x, z.y + 5, 32, 32}
 	fid := id_of("fit")
-	if clicked(fid, fb, "button", "Fit") do fit_view()
+	if pressed(fid, fb, "button", "Fit") do fit_view()
 	if is_hot(fid) {
 		rrect(fb, 6, FILL_STRONG)
 		set_cursor(.Pointer)
@@ -599,7 +626,7 @@ zoom_control :: proc(c: Rect) {
 
 	sb := Rect{x, z.y + 5, 32, 32}
 	sid := id_of("canvas-color")
-	if clicked(sid, sb, "button", "Canvas color") do open_menu(sid, {z.x + z.w - 224, z.y - 8 - 92})
+	if pressed(sid, sb, "button", "Canvas color") do toggle_menu(sid, {z.x + z.w - 224, z.y - 8 - 92})
 	if is_hot(sid) || ui.menu == sid {
 		rrect(sb, 6, FILL_STRONG)
 		set_cursor(.Pointer)
@@ -647,8 +674,10 @@ canvas_color_popover :: proc(id: u64) {
 		x += 36
 	}
 
-	if key(sdl.K_ESCAPE) || (plat.pressed && !contains(a, plat.mouse)) {
+	away := plat.pressed && !contains(a, plat.mouse) && !ui.menu_fresh
+	ui.menu_fresh = false
+	if key(sdl.K_ESCAPE) || away {
 		ui.menu = 0
-		if plat.pressed && !contains(a, plat.mouse) do plat.pressed = false
+		if away do plat.pressed = false
 	}
 }

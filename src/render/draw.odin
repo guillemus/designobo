@@ -57,42 +57,48 @@ draw_scene :: proc() {
 		}
 	}
 
-	for &fr, ai in st.frames {
-		if len(fr.nodes) == 0 || (solo >= 0 && ai != solo) || frame_hidden(&fr) {
-			continue
+	for pass in 0 ..< 2 {
+		for &fr, ai in st.frames {
+			if fr.raised != (pass == 1) || (solo >= 0 && ai != solo) do continue
+			draw_scene_frame(&fr, ai, view)
 		}
+	}
+}
 
-		t := frame_xform(&fr)
-		root := &fr.nodes[0]
+draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
+	if len(fr.nodes) == 0 || frame_hidden(fr) {
+		return
+	}
 
-		if .Hide_Labels not_in st.options {
-			draw_label(ai, t, view)
-		}
+	t := frame_xform(fr)
+	root := &fr.nodes[0]
 
-		rb := xform_rect(t, root.bounds)
-		if !rect_overlaps(rb, view) {
-			continue
-		}
+	if .Hide_Labels not_in st.options {
+		draw_label(ai, t, view)
+	}
 
-		// A far-away frame is a few pixels: one quad instead of its whole tree.
-		if rb.w < 3 && rb.h < 3 {
-			batch_push(
-				&st.batch,
-				Instance {
-					rect = {rb.x, rb.y, max(rb.w, 0.5), max(rb.h, 0.5)},
-					clip = NO_CLIP,
-					color0 = root.fill,
-					params = {1, 0, 0, 1},
-					meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-				},
-			)
-			continue
-		}
+	rb := xform_rect(t, root.bounds)
+	if !rect_overlaps(rb, view) {
+		return
+	}
 
-		draw_card(&fr, t, view)
-		if pad := outline_pad(&fr); pad > 0 {
-			draw_outline(outline_rect(t, root.box, pad), t.scale, view)
-		}
+	if rb.w < 3 && rb.h < 3 {
+		batch_push(
+			&st.batch,
+			Instance {
+				rect = {rb.x, rb.y, max(rb.w, 0.5), max(rb.h, 0.5)},
+				clip = NO_CLIP,
+				color0 = root.fill,
+				params = {1, 0, 0, 1},
+				meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+			},
+		)
+		return
+	}
+
+	draw_card(fr, t, view)
+	if pad := outline_pad(fr); pad > 0 {
+		draw_outline(outline_rect(t, root.box, pad), t.scale, view)
 	}
 }
 

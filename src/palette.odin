@@ -446,6 +446,6 @@ palette :: proc() {
 	mid_text(a.x + 18, foot.y + 18, "↑↓ to move   ↵ to open   esc to close", SMALL, MUTED)
 	if n > 0 do mid_text(a.x + a.w - 18 - measure(tprintf("%d", n), SMALL), foot.y + 18, tprintf("%d", n), SMALL, FAINT)
 
-	if plat.pressed && !contains(a, plat.mouse) do palette_close()
+	if plat.pressed && !contains(a, plat.mouse) && ui.t > pal.opened_at do palette_close()
 	else if go >= 0 do palette_go(pal.items[pal.shown[go]])
 }

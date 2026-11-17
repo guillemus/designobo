@@ -69,6 +69,7 @@ UI :: struct {
 	field_anchor: int,
 	field_scroll: f32,
 	field_drag:   bool,
+	menu_fresh:   bool,
 	caret_t:      f64,
 	field_done:   bool, // Enter or a click away committed it this frame
 	clip:         [dynamic]Rect,
@@ -464,8 +465,9 @@ button :: proc(
 	kind := Button_Kind.Secondary,
 	ic: Icon = .None,
 	chevron := false,
+	press := false,
 ) -> bool {
-	hit := clicked(id, a, "button", label)
+	hit := press ? pressed(id, a, "button", label) : clicked(id, a, "button", label)
 	hot := is_hot(id)
 	bg, fg: Color
 	switch kind {
@@ -509,11 +511,12 @@ icon_button :: proc(
 	enabled := true,
 	tip_above := false,
 	style := Icon_Style.Ghost,
+	press := false,
 ) -> bool {
 	name := tip
 	if k := strings.index(tip, "  "); k >= 0 do name = tip[:k]
 
-	hit := enabled && clicked(id, a, "button", name)
+	hit := enabled && (press ? pressed(id, a, "button", name) : clicked(id, a, "button", name))
 	hot := enabled && is_hot(id)
 	fg := enabled ? MUTED : FAINT
 
@@ -956,9 +959,11 @@ menu :: proc(id: u64, items: []Menu_Item, w: f32 = 200) -> int {
 		y += 32
 	}
 
-	if chosen >= 0 || key(sdl.K_ESCAPE) || (plat.pressed && !contains(a, plat.mouse)) {
+	away := plat.pressed && !contains(a, plat.mouse) && !ui.menu_fresh
+	ui.menu_fresh = false
+	if chosen >= 0 || key(sdl.K_ESCAPE) || away {
 		ui.menu = 0
-		if plat.pressed && !contains(a, plat.mouse) do plat.pressed = false
+		if away do plat.pressed = false
 	}
 
 	return chosen
@@ -967,4 +972,10 @@ menu :: proc(id: u64, items: []Menu_Item, w: f32 = 200) -> int {
 open_menu :: proc(id: u64, at: [2]f32) {
 	ui.menu = id
 	ui.menu_at = at
+	ui.menu_fresh = plat.pressed
+}
+
+toggle_menu :: proc(id: u64, at: [2]f32) {
+	if ui.menu == id do ui.menu = 0
+	else do open_menu(id, at)
 }

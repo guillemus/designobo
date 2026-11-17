@@ -102,7 +102,7 @@ main :: proc() {
 		changed := outside_changes()
 		if take_fonts() do changed = true
 
-		if wait && !plat.input && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
+		if wait && !plat.input && !plat.resized && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
 			free_all(context.temp_allocator)
 			continue
 		}
@@ -151,6 +151,7 @@ frame :: proc() {
 	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
 
 	ui_begin()
+	drop_finished_ghosts()
 	set_cursor(.Default)
 	global_keys()
 	nav_keys()
@@ -181,6 +182,7 @@ frame :: proc() {
 	dialog()
 	palette()
 	draw_toast()
+	draw_copied()
 	script_overlay()
 	ui_end()
 
