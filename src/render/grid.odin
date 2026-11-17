@@ -31,8 +31,9 @@ widths: [dynamic]f32
 // The column track k of a grid whose auto-repeat track repeats `reps` times; auto past the
 // explicit grid.
 grid_col_def :: proc(fr: ^Frame, n: ^Node, k, reps: int) -> Track {
+	gi := grid_of(fr, n)
 	at := k
-	for t in fr.tracks[n.cols.first:][:n.cols.count] {
+	for t in fr.tracks[gi.cols.first:][:gi.cols.count] {
 		span := t.repeat == .None ? 1 : reps
 		if at < span {
 			return t
@@ -44,15 +45,17 @@ grid_col_def :: proc(fr: ^Frame, n: ^Node, k, reps: int) -> Track {
 }
 
 grid_row_def :: proc(fr: ^Frame, n: ^Node, k: int) -> Track {
-	if k < int(n.rows.count) {
-		return fr.tracks[int(n.rows.first) + k]
+	gi := grid_of(fr, n)
+	if k < int(gi.rows.count) {
+		return fr.tracks[int(gi.rows.first) + k]
 	}
-	return n.auto_row
+	return gi.auto_row
 }
 
 grid_explicit_cols :: proc(fr: ^Frame, n: ^Node, reps: int) -> int {
+	gi := grid_of(fr, n)
 	count := 0
-	for t in fr.tracks[n.cols.first:][:n.cols.count] {
+	for t in fr.tracks[gi.cols.first:][:gi.cols.count] {
 		count += t.repeat == .None ? 1 : reps
 	}
 	return count
@@ -80,11 +83,12 @@ fixed_track :: proc(t: Track, avail: f32) -> f32 {
 // How many times the auto-repeat track repeats in a content box `avail` wide: as many as fit,
 // at least one, and one when the width is not known yet.
 grid_reps :: proc(fr: ^Frame, n: ^Node, avail: f32, definite: bool) -> int {
+	gi := grid_of(fr, n)
 	repeat := -1
 	others: f32
 	count := 0
 
-	for t, k in fr.tracks[n.cols.first:][:n.cols.count] {
+	for t, k in fr.tracks[gi.cols.first:][:gi.cols.count] {
 		if t.repeat != .None {
 			repeat = k
 			continue
@@ -100,7 +104,7 @@ grid_reps :: proc(fr: ^Frame, n: ^Node, avail: f32, definite: bool) -> int {
 		return 1
 	}
 
-	size := max(fixed_track(fr.tracks[int(n.cols.first) + repeat], avail), 1)
+	size := max(fixed_track(fr.tracks[int(gi.cols.first) + repeat], avail), 1)
 	free := avail - others - f32(count) * n.gap
 	if free < size {
 		return 1
@@ -139,15 +143,16 @@ line_range :: proc(p: [3]i16, explicit: int) -> (start, span: int, definite: boo
 // records the grid's size in tracks.
 grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 	n := &fr.nodes[i]
+	gi := grid_of(fr, n)
 	end := int(n.end)
 	explicit_cols := grid_explicit_cols(fr, n, reps)
-	explicit_rows := int(n.rows.count)
+	explicit_rows := int(gi.rows.count)
 
 	cols := max(explicit_cols, 1)
 	for c := i + 1; c < end; c = int(fr.nodes[c].end) {
 		child := &fr.nodes[c]
 		if in_flow(n, child) {
-			start, span, definite := line_range(child.grid_col, explicit_cols)
+			start, span, definite := line_range(grid_of(fr, child).grid_col, explicit_cols)
 			cols = max(cols, definite ? start + span : span)
 		}
 	}
@@ -167,7 +172,7 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 		return true
 	}
 
-	take :: proc(child: ^Node, cols: int, rows: ^int, r, c, rs, cs: int) {
+	take :: proc(g: ^Grid_Info, cols: int, rows: ^int, r, c, rs, cs: int) {
 		if r + rs > rows^ {
 			rows^ = r + rs
 			resize(&occupied, cols * rows^)
@@ -177,7 +182,7 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 				occupied[rr * cols + cc] = true
 			}
 		}
-		child.cell = {u16(c), u16(r), u16(cs), u16(rs)}
+		g.cell = {u16(c), u16(r), u16(cs), u16(rs)}
 	}
 
 	// Items with a definite row first (CSS steps 1 and 2), then the rest behind one cursor.
@@ -189,8 +194,8 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 				continue
 			}
 
-			col, cs, col_set := line_range(child.grid_col, explicit_cols)
-			row, rs, row_set := line_range(child.grid_row, explicit_rows)
+			col, cs, col_set := line_range(grid_of(fr, child).grid_col, explicit_cols)
+			row, rs, row_set := line_range(grid_of(fr, child).grid_row, explicit_rows)
 			cs = min(cs, cols)
 			col = min(col, cols - cs)
 			rs = min(rs, 1000)
@@ -233,22 +238,23 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 				continue
 			}
 
-			take(child, cols, &rows, row, col, rs, cs)
+			take(grid_of(fr, child), cols, &rows, row, col, rs, cs)
 		}
 	}
 
-	n.grid_cols, n.grid_rows = u16(cols), u16(max(rows, explicit_rows))
+	gi.grid_cols, gi.grid_rows = u16(cols), u16(max(rows, explicit_rows))
 }
 
 // Places the items for a content width, with auto-fit dropping the repetitions no item is in.
 // Returns the repetitions of the auto-repeat track.
 grid_arrange :: proc(fr: ^Frame, i: int, avail: f32, definite: bool) -> int {
 	n := &fr.nodes[i]
+	gi := grid_of(fr, n)
 	reps := grid_reps(fr, n, avail, definite)
 	grid_place_items(fr, i, reps)
 
 	at := -1
-	for t, k in fr.tracks[n.cols.first:][:n.cols.count] {
+	for t, k in fr.tracks[gi.cols.first:][:gi.cols.count] {
 		if t.repeat == .Fit {
 			at = k
 		}
@@ -262,7 +268,7 @@ grid_arrange :: proc(fr: ^Frame, i: int, avail: f32, definite: bool) -> int {
 	for c := i + 1; c < int(n.end); c = int(fr.nodes[c].end) {
 		child := &fr.nodes[c]
 		if in_flow(n, child) {
-			used = max(used, min(int(child.cell[0]) + int(child.cell[2]) - at, reps))
+			used = max(used, min(int(grid_of(fr, child).cell[0]) + int(grid_of(fr, child).cell[2]) - at, reps))
 		}
 	}
 
@@ -311,7 +317,7 @@ grid_size_tracks :: proc(
 ) {
 	n := &fr.nodes[i]
 	count := len(out)
-	gap := horizontal ? n.gap : n.row_gap
+	gap := horizontal ? n.gap : grid_of(fr, n).row_gap
 	resize(&sizing, count)
 
 	for &s, k in sizing {
@@ -364,7 +370,7 @@ grid_size_tracks :: proc(
 			continue
 		}
 
-		k, span := int(child.cell[horizontal ? 0 : 1]), int(child.cell[horizontal ? 2 : 3])
+		k, span := int(grid_of(fr, child).cell[horizontal ? 0 : 1]), int(grid_of(fr, child).cell[horizontal ? 2 : 3])
 		if span != 1 || k >= count {
 			widest = max(widest, span)
 			continue
@@ -398,8 +404,8 @@ grid_size_tracks :: proc(
 	for span in 2 ..= widest {
 		for c := i + 1; c < end; c = int(fr.nodes[c].end) {
 			child := &fr.nodes[c]
-			k0 := int(child.cell[horizontal ? 0 : 1])
-			if !in_flow(n, child) || int(child.cell[horizontal ? 2 : 3]) != span || k0 + span > count {
+			k0 := int(grid_of(fr, child).cell[horizontal ? 0 : 1])
+			if !in_flow(n, child) || int(grid_of(fr, child).cell[horizontal ? 2 : 3]) != span || k0 + span > count {
 				continue
 			}
 
@@ -550,7 +556,8 @@ grid_size_tracks :: proc(
 
 		for c := i + 1; c < end; c = int(fr.nodes[c].end) {
 			child := &fr.nodes[c]
-			k0, span := int(child.cell[horizontal ? 0 : 1]), int(child.cell[horizontal ? 2 : 3])
+			k0, span :=
+				int(grid_of(fr, child).cell[horizontal ? 0 : 1]), int(grid_of(fr, child).cell[horizontal ? 2 : 3])
 			if !in_flow(n, child) || k0 + span > count {
 				continue
 			}
@@ -621,7 +628,7 @@ grid_measure_w :: proc(fr: ^Frame, i: int) -> (max_content, min_content: f32) {
 
 	reps := grid_arrange(fr, i, avail, known)
 	n = &fr.nodes[i]
-	resize(&widths, int(n.grid_cols))
+	resize(&widths, int(grid_of(fr, n).grid_cols))
 	grid_size_tracks(fr, i, true, reps, 0, false, false, widths[:])
 	max_content = grid_total(widths[:], n.gap)
 	grid_size_tracks(fr, i, true, reps, 0, false, true, widths[:])
@@ -634,14 +641,15 @@ grid_measure_w :: proc(fr: ^Frame, i: int) -> (max_content, min_content: f32) {
 // resolves each item to the width of its cells.
 grid_resolve_w :: proc(fr: ^Frame, i: int, w: f32) {
 	n := &fr.nodes[i]
+	gi := grid_of(fr, n)
 	inner := max(w - n.padding[1] - n.padding[3], 0)
 	reps := grid_arrange(fr, i, inner, true)
 
 	n = &fr.nodes[i]
-	cols, rows := int(n.grid_cols), int(n.grid_rows)
-	n.grid_first = u32(len(fr.grid))
+	cols, rows := int(gi.grid_cols), int(gi.grid_rows)
+	gi.grid_first = u32(len(fr.grid))
 	resize(&fr.grid, len(fr.grid) + 2 * (cols + rows))
-	grid_size_tracks(fr, i, true, reps, inner, true, false, fr.grid[n.grid_first:][:cols])
+	grid_size_tracks(fr, i, true, reps, inner, true, false, fr.grid[gi.grid_first:][:cols])
 	grid_offsets(fr, i, true, inner)
 
 	end := int(n.end)
@@ -678,17 +686,19 @@ grid_resolve_w :: proc(fr: ^Frame, i: int, w: f32) {
 // The content height of a grid, padding excluded, from its items' heights.
 grid_content_h :: proc(fr: ^Frame, i: int) -> f32 {
 	n := &fr.nodes[i]
-	rows := int(n.grid_rows)
-	sizes := fr.grid[int(n.grid_first) + int(n.grid_cols):][:rows]
+	gi := grid_of(fr, n)
+	rows := int(gi.grid_rows)
+	sizes := fr.grid[int(gi.grid_first) + int(gi.grid_cols):][:rows]
 	grid_size_tracks(fr, i, false, 0, 0, false, false, sizes)
-	return grid_total(sizes, n.row_gap)
+	return grid_total(sizes, gi.row_gap)
 }
 
 // place of a grid's items, inside its content box at (px, py).
 grid_place :: proc(fr: ^Frame, i: int, px, py, inner_w, inner_h: f32) {
 	n := &fr.nodes[i]
-	rows := int(n.grid_rows)
-	sizes := fr.grid[int(n.grid_first) + int(n.grid_cols):][:rows]
+	gi := grid_of(fr, n)
+	rows := int(gi.grid_rows)
+	sizes := fr.grid[int(gi.grid_first) + int(gi.grid_cols):][:rows]
 	grid_size_tracks(fr, i, false, 0, inner_h, true, false, sizes)
 	grid_offsets(fr, i, false, inner_h)
 
@@ -724,11 +734,12 @@ grid_justify :: #force_inline proc(parent, child: ^Node) -> Align {
 @(private = "file")
 grid_offsets :: proc(fr: ^Frame, i: int, horizontal: bool, avail: f32) {
 	n := &fr.nodes[i]
-	cols, rows := int(n.grid_cols), int(n.grid_rows)
-	base := int(n.grid_first)
+	gi := grid_of(fr, n)
+	cols, rows := int(gi.grid_cols), int(gi.grid_rows)
+	base := int(gi.grid_first)
 	sizes := horizontal ? fr.grid[base:][:cols] : fr.grid[base + cols:][:rows]
 	offs := horizontal ? fr.grid[base + cols + rows:][:cols] : fr.grid[base + 2 * cols + rows:][:rows]
-	gap := horizontal ? n.gap : n.row_gap
+	gap := horizontal ? n.gap : gi.row_gap
 
 	at, spacing := main_start(
 		horizontal ? n.justify : n.align_content,
@@ -746,13 +757,14 @@ grid_offsets :: proc(fr: ^Frame, i: int, horizontal: bool, avail: f32) {
 // Where an item's cells start on an axis, from the content box, and how long they are.
 @(private = "file")
 grid_area :: proc(fr: ^Frame, n: ^Node, horizontal: bool, child: ^Node) -> (start, size: f32) {
-	cols, rows := int(n.grid_cols), int(n.grid_rows)
-	base := int(n.grid_first)
+	gi := grid_of(fr, n)
+	cols, rows := int(gi.grid_cols), int(gi.grid_rows)
+	base := int(gi.grid_first)
 	count := horizontal ? cols : rows
 	sizes := horizontal ? fr.grid[base:][:cols] : fr.grid[base + cols:][:rows]
 	offs := horizontal ? fr.grid[base + cols + rows:][:cols] : fr.grid[base + 2 * cols + rows:][:rows]
-	k := int(child.cell[horizontal ? 0 : 1])
-	last := min(k + int(child.cell[horizontal ? 2 : 3]), count) - 1
+	k := int(grid_of(fr, child).cell[horizontal ? 0 : 1])
+	last := min(k + int(grid_of(fr, child).cell[horizontal ? 2 : 3]), count) - 1
 
 	if k >= count || last < k {
 		return 0, 0

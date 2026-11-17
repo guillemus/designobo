@@ -188,8 +188,6 @@ Node :: struct {
 	id:                Str,
 	// Not drawn: the inspector shows them as the document has them (selection_info).
 	name:              Str,
-	family:            Str, // fontFamily as written, before generic families map to Noto
-	source:            Str, // the text before textTransform; empty when it is the text
 	end:               u32, // index one past the last descendant (nodes are stored in pre-order)
 	parent:            u32, // index of the parent node (the root's is 0), set by layout
 	kind:              Node_Kind,
@@ -209,7 +207,6 @@ Node :: struct {
 	fit:               Image_Fit,
 	align_self:        Align_Self,
 	anchors:           bit_set[Anchor;u8],
-	decoration:        Text_Deco,
 	frozen:            bool, // layout scratch: fill size pinned by a min/max constraint
 	lifted:            bool, // dragged: drawn under the pointer instead of in its place (drag.odin)
 	nowrap:            bool, // text stays on one line and overflows, without an ellipsis
@@ -225,7 +222,12 @@ Node :: struct {
 	align_content:     Justify, // a grid's rows in its free height, when align_content_set
 	// Without align-content (CSS normal), a grid stretches its auto rows over its free height.
 	align_content_set: bool,
+	margin_auto:       bit_set[0 ..< 4;u8],
+	origin_pct:        bit_set[0 ..< 2;u8],
+	direction:         Text_Dir,
 	max_lines:         u16,
+	text_ix:           u32, // 1 + its index in fr.texts, 0 for none (text_of)
+	grid_ix:           u32, // 1 + its index in fr.grids, 0 for none (grid_of)
 	x, y, w, h:        f32,
 	right, bottom:     f32,
 	min_w, max_w:      f32,
@@ -239,20 +241,11 @@ Node :: struct {
 	// CSS margin outside the box, top, right, bottom, left; an auto side is 0 here and takes free
 	// space on its axis.
 	margin:            [4]f32,
-	margin_auto:       bit_set[0 ..< 4;u8],
 	z:                 i32,
 	// CSS transform functions in fr.transforms, in the order they apply; paint only.
 	transform_first:   u32,
 	transform_count:   u32,
 	origin:            [2]f32, // transform-origin, px or a fraction of the box on an axis in origin_pct
-	origin_pct:        bit_set[0 ..< 2;u8],
-	// A grid's tracks and its gap between rows (gap is between columns); a grid item's CSS
-	// grid-column and grid-row as start line, end line and span, 0 for auto.
-	cols, rows:        Track_Range,
-	auto_row:          Track,
-	row_gap:           f32,
-	grid_col:          [3]i16,
-	grid_row:          [3]i16,
 	fill:              Color,
 	gradient:          u32,
 	stroke:            Color,
@@ -263,15 +256,6 @@ Node :: struct {
 	opacity:           f32,
 	shadow_first:      u32,
 	shadow_count:      u32,
-	text:              Str,
-	span_first:        u32, // rich text runs in fr.spans; none means one run in the node's style
-	span_count:        u32,
-	font:              u16,
-	font_size:         f32,
-	line_height:       f32, // multiple of font_size
-	letter_spacing:    f32,
-	direction:         Text_Dir,
-	features:          u16, // OpenType feature set (feature_intern), 0 for the font's defaults
 	image:             i32, // image node source or image fill, -1 = none
 	image_pos:         [2]f32, // CSS object-/background-position as fractions of the free space
 	svg:               i32, // -1 = none
@@ -282,21 +266,76 @@ Node :: struct {
 	content_w:         f32,
 	min_content:       f32, // min-content width: narrowest the content gets without overflowing
 	content_h:         f32,
-	glyph_first:       u32,
-	glyph_count:       u32,
-	line_first:        u32,
-	line_count:        u32,
-	deco_first:        u32,
-	deco_count:        u32,
 	// Where the node paints: frame units of its layout box to frame units on screen, its
 	// ancestors' transforms included. Hit testing and highlights follow it (paint_box).
 	xf:                Xform,
-	// A grid item's cell: column, row, column span, row span. A grid's track sizes in
-	// fr.grid, its columns then its rows.
-	cell:              [4]u16,
-	grid_first:        u32,
-	grid_cols:         u16,
-	grid_rows:         u16,
+}
+
+Text_Info :: struct {
+	text:           Str,
+	family:         Str, // fontFamily as written, before generic families map to Noto
+	source:         Str, // the text before textTransform; empty when it is the text
+	span_first:     u32, // rich text runs in fr.spans; none means one run in the node's style
+	span_count:     u32,
+	font_size:      f32,
+	line_height:    f32, // multiple of font_size
+	letter_spacing: f32,
+	decoration:     Text_Deco,
+	font:           u16,
+	features:       u16, // OpenType feature set (feature_intern), 0 for the font's defaults
+	// Layout output.
+	glyph_first:    u32,
+	glyph_count:    u32,
+	line_first:     u32,
+	line_count:     u32,
+	deco_first:     u32,
+	deco_count:     u32,
+}
+
+Grid_Info :: struct {
+	// A grid's tracks and its gap between rows (gap is between columns); a grid item's CSS
+	// grid-column and grid-row as start line, end line and span, 0 for auto.
+	cols, rows: Track_Range,
+	auto_row:   Track,
+	row_gap:    f32,
+	grid_col:   [3]i16,
+	grid_row:   [3]i16,
+	// Layout output. A grid item's cell: column, row, column span, row span. A grid's track
+	// sizes in fr.grid, its columns then its rows.
+	cell:       [4]u16,
+	grid_first: u32,
+	grid_cols:  u16,
+	grid_rows:  u16,
+}
+
+@(rodata)
+NO_TEXT := Text_Info{}
+
+@(rodata)
+NO_GRID := Grid_Info{}
+
+text_of :: #force_inline proc(fr: ^Frame, n: ^Node) -> ^Text_Info {
+	return n.text_ix == 0 ? &NO_TEXT : &fr.texts[n.text_ix - 1]
+}
+
+grid_of :: #force_inline proc(fr: ^Frame, n: ^Node) -> ^Grid_Info {
+	return n.grid_ix == 0 ? &NO_GRID : &fr.grids[n.grid_ix - 1]
+}
+
+text_add :: proc(fr: ^Frame, n: ^Node) -> ^Text_Info {
+	if n.text_ix == 0 {
+		append(&fr.texts, Text_Info{font_size = 16})
+		n.text_ix = u32(len(fr.texts))
+	}
+	return &fr.texts[n.text_ix - 1]
+}
+
+grid_add :: proc(fr: ^Frame, n: ^Node) -> ^Grid_Info {
+	if n.grid_ix == 0 {
+		append(&fr.grids, Grid_Info{})
+		n.grid_ix = u32(len(fr.grids))
+	}
+	return &fr.grids[n.grid_ix - 1]
 }
 
 MAX_STOPS :: 8
@@ -365,6 +404,8 @@ Frame :: struct {
 	shadows:      [dynamic]Shadow,
 	transforms:   [dynamic]Transform_Fn,
 	spans:        [dynamic]Span,
+	texts:        [dynamic]Text_Info,
+	grids:        [dynamic]Grid_Info,
 	glyphs:       [dynamic]Glyph, // layout output
 	lines:        [dynamic]Text_Line, // layout output
 	decos:        [dynamic]Deco, // layout output
@@ -414,6 +455,8 @@ frame_make :: proc(small := false) -> Frame {
 		shadows = make([dynamic]Shadow, 0, 8 * big, allocator),
 		transforms = make([dynamic]Transform_Fn, 0, 0, allocator),
 		spans = make([dynamic]Span, 0, 0, allocator),
+		texts = make([dynamic]Text_Info, 0, 0, allocator),
+		grids = make([dynamic]Grid_Info, 0, 0, allocator),
 		glyphs = make([dynamic]Glyph, 0, 256 * big, allocator),
 		lines = make([dynamic]Text_Line, 0, 32 * big, allocator),
 		decos = make([dynamic]Deco, 0, 0, allocator),
@@ -621,6 +664,8 @@ compact_frame :: proc(fr: ^Frame) {
 	gradients := make([dynamic]Gradient, 0, len(fr.gradients), a)
 	spans := make([dynamic]Span, 0, len(fr.spans), a)
 	tracks := make([dynamic]Track, 0, len(fr.tracks), a)
+	texts := make([dynamic]Text_Info, 0, len(fr.texts), a)
+	grids := make([dynamic]Grid_Info, 0, len(fr.grids), a)
 
 	move :: proc(dst: ^[dynamic]u8, fr: ^Frame, s: Str) -> Str {
 		off := len(dst)
@@ -631,10 +676,7 @@ compact_frame :: proc(fr: ^Frame) {
 	fr.name = move(&strs, fr, fr.name)
 	for &n in fr.nodes {
 		n.id = move(&strs, fr, n.id)
-		n.text = move(&strs, fr, n.text)
 		n.name = move(&strs, fr, n.name)
-		n.family = move(&strs, fr, n.family)
-		n.source = move(&strs, fr, n.source)
 
 		if n.shadow_count > 0 {
 			first := len(shadows)
@@ -653,20 +695,34 @@ compact_frame :: proc(fr: ^Frame) {
 			n.gradient = u32(len(gradients) - 1)
 		}
 
-		if n.span_count > 0 {
-			first := len(spans)
-			append(&spans, ..fr.spans[n.span_first:][:n.span_count])
-			n.span_first = u32(first)
+		if n.text_ix > 0 {
+			t := fr.texts[n.text_ix - 1]
+			t.text = move(&strs, fr, t.text)
+			t.family = move(&strs, fr, t.family)
+			t.source = move(&strs, fr, t.source)
+			if t.span_count > 0 {
+				first := len(spans)
+				append(&spans, ..fr.spans[t.span_first:][:t.span_count])
+				t.span_first = u32(first)
+			}
+			append(&texts, t)
+			n.text_ix = u32(len(texts))
 		}
 
-		n.cols = move_tracks(&tracks, fr, n.cols)
-		n.rows = move_tracks(&tracks, fr, n.rows)
+		if n.grid_ix > 0 {
+			g := fr.grids[n.grid_ix - 1]
+			g.cols = move_tracks(&tracks, fr, g.cols)
+			g.rows = move_tracks(&tracks, fr, g.rows)
+			append(&grids, g)
+			n.grid_ix = u32(len(grids))
+		}
 	}
 
 	moved := fr^
 	moved.arena = arena
 	moved.strings, moved.shadows, moved.gradients, moved.spans = strs, shadows, gradients, spans
 	moved.transforms, moved.tracks = transforms, tracks
+	moved.texts, moved.grids = texts, grids
 
 	moved.nodes = copy_into(fr.nodes, a)
 	moved.glyphs = copy_into(fr.glyphs, a)

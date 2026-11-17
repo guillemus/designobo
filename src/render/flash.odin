@@ -75,19 +75,28 @@ node_hash :: proc(fr: ^Frame, n: ^Node) -> u64 {
 	}
 
 	c := n^
-	c.id, c.name, c.family, c.source, c.text = {}, {}, {}, {}, {}
-	c.end, c.parent, c.gradient, c.shadow_first, c.span_first = 0, 0, 0, 0, 0
+	c.id, c.name = {}, {}
+	c.end, c.parent, c.gradient, c.shadow_first = 0, 0, 0, 0
+	c.text_ix, c.grid_ix = 0, 0
 	c.frozen, c.late_stroke = false, false
 	c.box, c.bounds, c.xf = {}, {}, {}
 	c.transform_first = 0
 	c.content_w, c.min_content, c.content_h = 0, 0, 0
-	c.glyph_first, c.glyph_count, c.line_first, c.line_count, c.deco_first, c.deco_count = 0, 0, 0, 0, 0, 0
-	c.cols.first, c.rows.first, c.cell, c.grid_first, c.grid_cols, c.grid_rows = 0, 0, {}, 0, 0, 0
-
 	mix(&h, mem.ptr_to_bytes(&c))
-	mix(&h, transmute([]byte)str_get(fr, n.text))
-	mix(&h, transmute([]byte)str_get(fr, n.family))
-	mix(&h, transmute([]byte)str_get(fr, n.source))
+
+	ti := text_of(fr, n)
+	tc := ti^
+	tc.text, tc.family, tc.source, tc.span_first = {}, {}, {}, 0
+	tc.glyph_first, tc.glyph_count, tc.line_first, tc.line_count, tc.deco_first, tc.deco_count = 0, 0, 0, 0, 0, 0
+	mix(&h, mem.ptr_to_bytes(&tc))
+	mix(&h, transmute([]byte)str_get(fr, ti.text))
+	mix(&h, transmute([]byte)str_get(fr, ti.family))
+	mix(&h, transmute([]byte)str_get(fr, ti.source))
+
+	gi := grid_of(fr, n)
+	gc := gi^
+	gc.cols.first, gc.rows.first, gc.cell, gc.grid_first, gc.grid_cols, gc.grid_rows = 0, 0, {}, 0, 0, 0
+	mix(&h, mem.ptr_to_bytes(&gc))
 
 	if n.fill_kind == .Gradient {
 		g := fr.gradients[n.gradient]
@@ -104,12 +113,12 @@ node_hash :: proc(fr: ^Frame, n: ^Node) -> u64 {
 		mix(&h, mem.ptr_to_bytes(&f))
 	}
 
-	for k in 0 ..< int(n.span_count) {
-		s := fr.spans[int(n.span_first) + k]
+	for k in 0 ..< int(ti.span_count) {
+		s := fr.spans[int(ti.span_first) + k]
 		mix(&h, mem.ptr_to_bytes(&s))
 	}
 
-	for r in ([2]Track_Range{n.cols, n.rows}) {
+	for r in ([2]Track_Range{gi.cols, gi.rows}) {
 		for t in fr.tracks[r.first:][:r.count] {
 			t := t
 			mix(&h, mem.ptr_to_bytes(&t))

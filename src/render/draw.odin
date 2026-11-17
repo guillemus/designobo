@@ -593,12 +593,13 @@ STROKE_THIN :: 4
 STROKE_SIDES :: 3
 
 draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, op: f32, cull: Rect) {
+	ti := text_of(fr, n)
 	sc := t.scale
-	em := n.font_size * sc
-	lines := fr.lines[n.line_first:][:n.line_count]
+	em := ti.font_size * sc
+	lines := fr.lines[ti.line_first:][:ti.line_count]
 
 	if em < GREEK_PX {
-		if !font_drawable(int(n.font)) {
+		if !font_drawable(int(ti.font)) {
 			return
 		}
 
@@ -608,7 +609,7 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 				continue
 			}
 
-			h := max(n.font_size * 0.55 * sc, 0.5)
+			h := max(ti.font_size * 0.55 * sc, 0.5)
 			batch_push(
 				&st.batch,
 				Instance {
@@ -625,8 +626,8 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 		return
 	}
 
-	spans := fr.spans[n.span_first:][:n.span_count]
-	node_ready := font_drawable(int(n.font))
+	spans := fr.spans[ti.span_first:][:ti.span_count]
+	node_ready := font_drawable(int(ti.font))
 	sy := t.scale_y
 
 	for line in lines {
@@ -649,7 +650,7 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 	if !node_ready {
 		return
 	}
-	for d in fr.decos[n.deco_first:][:n.deco_count] {
+	for d in fr.decos[ti.deco_first:][:ti.deco_count] {
 		h := max(d.h * sy, 1)
 		y := box.y + d.y * sy
 		if h < 3 {

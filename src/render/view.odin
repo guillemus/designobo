@@ -12,10 +12,14 @@ VIEW_SIZES :: [?]int {
 	size_of(Shadow),
 	size_of(Transform_Fn),
 	size_of(Track),
+	size_of(Text_Info),
+	size_of(Grid_Info),
 }
 
 VIEW_VERSION :: i64(
-	2 << 48 |
+	3 << 48 ~
+	VIEW_SIZES[6] << 40 ~
+	VIEW_SIZES[7] << 32 |
 	VIEW_SIZES[0] << 36 |
 	VIEW_SIZES[1] << 28 |
 	VIEW_SIZES[2] << 20 |
@@ -29,6 +33,7 @@ View_Header :: struct {
 	magic:                              u32,
 	nodes, strings, gradients, shadows: u32,
 	transforms, spans, tracks:          u32,
+	texts, grids:                       u32,
 	styles, features, images, svgs:     u32,
 }
 
@@ -90,6 +95,8 @@ frame_encode :: proc(ai: int, allocator := context.allocator) -> []u8 {
 
 	nodes := make([]Node, len(fr.nodes), ta)
 	copy(nodes, fr.nodes[:])
+	texts := make([]Text_Info, len(fr.texts), ta)
+	copy(texts, fr.texts[:])
 	spans := make([]Span, len(fr.spans), ta)
 	copy(spans, fr.spans[:])
 
@@ -99,10 +106,12 @@ frame_encode :: proc(ai: int, allocator := context.allocator) -> []u8 {
 	svgs := make([dynamic]i32, ta)
 
 	for &n in nodes {
-		n.font = n.kind == .Text ? u16(local(&fonts, i32(n.font))) : 0xffff
-		n.features = u16(local(&feats, i32(n.features)))
 		n.image = local(&images, n.image)
 		n.svg = local(&svgs, n.svg)
+	}
+	for &t in texts {
+		t.font = u16(local(&fonts, i32(t.font)))
+		t.features = u16(local(&feats, i32(t.features)))
 	}
 	for &s in spans {
 		s.font = u16(local(&fonts, i32(s.font)))
@@ -121,6 +130,8 @@ frame_encode :: proc(ai: int, allocator := context.allocator) -> []u8 {
 		transforms = u32(len(fr.transforms)),
 		spans      = u32(len(spans)),
 		tracks     = u32(len(fr.tracks)),
+		texts      = u32(len(texts)),
+		grids      = u32(len(fr.grids)),
 		styles     = u32(len(fonts)),
 		features   = u32(len(feats)),
 		images     = u32(len(images)),
@@ -136,6 +147,8 @@ frame_encode :: proc(ai: int, allocator := context.allocator) -> []u8 {
 	put_raw(&out, fr.transforms[:])
 	put_raw(&out, spans)
 	put_raw(&out, fr.tracks[:])
+	put_raw(&out, texts)
+	put_raw(&out, fr.grids[:])
 
 	for id in fonts {
 		s := &st.styles[id]
@@ -209,6 +222,8 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	take_into(&r, &fr.transforms, h.transforms)
 	take_into(&r, &fr.spans, h.spans)
 	take_into(&r, &fr.tracks, h.tracks)
+	take_into(&r, &fr.texts, h.texts)
+	take_into(&r, &fr.grids, h.grids)
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ta := context.temp_allocator
@@ -245,13 +260,16 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	ok := !r.bad && r.at == len(bytes)
 	if ok {
 		for &n in fr.nodes {
-			ok &&= (n.font == 0xffff || int(n.font) < len(fonts)) && int(n.features) < len(feats)
 			ok &&= int(n.image) < len(images) && int(n.svg) < len(svgs)
+			ok &&= int(n.text_ix) <= len(fr.texts) && int(n.grid_ix) <= len(fr.grids)
 			if !ok do break
-			n.font = n.font == 0xffff ? 0 : fonts[n.font]
-			n.features = feats[n.features]
 			if n.image >= 0 do n.image = images[n.image]
 			if n.svg >= 0 do n.svg = svgs[n.svg]
+		}
+		for &t in fr.texts {
+			ok &&= int(t.font) < len(fonts) && int(t.features) < len(feats)
+			if !ok do break
+			t.font, t.features = fonts[t.font], feats[t.features]
 		}
 		for &s in fr.spans {
 			ok &&= int(s.font) < len(fonts) && int(s.features) < len(feats)

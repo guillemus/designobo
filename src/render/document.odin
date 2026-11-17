@@ -6,7 +6,7 @@ import d "../design"
 // the frame's pre-order nodes and pools. Values round as the stored HTML does, to hundredths.
 
 frame_from_document :: proc(doc: d.Document, fr: ^Frame) {
-	node_from_design(fr, d.Node(doc.root), true)
+	node_from_design(fr, d.Node(doc.root), true, false)
 	root := &fr.nodes[0]
 	root.clip = true
 	if doc.hug_w do root.w_mode = .Hug
@@ -140,7 +140,7 @@ paint :: proc(fr: ^Frame, n: ^Node, p: d.Paint) {
 }
 
 @(private = "file")
-node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
+node_from_design :: proc(fr: ^Frame, node: d.Node, is_root, in_grid: bool) {
 	b := d.base_of(node)
 	index := len(fr.nodes)
 
@@ -149,7 +149,6 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 		Node {
 			kind = .Box,
 			opacity = 1,
-			font_size = 16,
 			max_w = max(f32),
 			max_h = max(f32),
 			image = -1,
@@ -215,21 +214,28 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 			if pct do n.origin_pct += {axis}
 		}
 	}
-	n.grid_col, n.grid_row = place(b.grid_column), place(b.grid_row)
+	col, row := place(b.grid_column), place(b.grid_row)
+	if in_grid || col != {} || row != {} {
+		g := grid_add(fr, n)
+		g.grid_col, g.grid_row = col, row
+	}
 
 	children: []d.Node
 	switch v in node {
 	case ^d.Box:
 		n.layout = Layout_Mode(v.layout)
 		n.gap = r2(v.gap)
-		n.row_gap = n.gap
 		n.padding = quad(v.padding)
 		n.align, n.justify, n.wrap = Align(v.align), Justify(v.justify), v.wrap
 		n.clip = v.clip
-		n.cols = tracks(fr, v.grid.columns[:])
-		n.rows = tracks(fr, v.grid.rows[:])
-		n.auto_row = track(v.grid.auto_rows)
-		if g, ok := v.grid.row_gap.?; ok do n.row_gap = r2(g)
+		if n.layout == .Grid {
+			g := grid_add(fr, n)
+			g.cols = tracks(fr, v.grid.columns[:])
+			g.rows = tracks(fr, v.grid.rows[:])
+			g.auto_row = track(v.grid.auto_rows)
+			g.row_gap = n.gap
+			if gap, ok := v.grid.row_gap.?; ok do g.row_gap = r2(gap)
+		}
 		n.justify_items = Align(v.grid.justify_items)
 		if a, ok := v.grid.align_content.?; ok do n.align_content, n.align_content_set = Justify(a), true
 
@@ -257,7 +263,8 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 		text_from_design(fr, n, v)
 	}
 
-	for child in children do node_from_design(fr, child, false)
+	grid := fr.nodes[index].layout == .Grid
+	for child in children do node_from_design(fr, child, false, grid)
 	fr.nodes[index].end = u32(len(fr.nodes))
 }
 
@@ -272,29 +279,30 @@ text_from_design :: proc(fr: ^Frame, n: ^Node, t: ^d.Text) {
 	ty := t.typography
 	family := ty.font_family != "" ? ty.font_family : "Inter"
 	weight := ty.font_weight != 0 ? i32(ty.font_weight) : 400
-	n.font = u16(font_intern(family, weight, ty.italic))
-	n.family = str_put(fr, family)
+	ti := text_add(fr, n)
+	ti.font = u16(font_intern(family, weight, ty.italic))
+	ti.family = str_put(fr, family)
 	n.fill, n.fill_kind = rgba(ty.color), .Solid
-	if size := r2(ty.font_size); size != 0 do n.font_size = size
-	n.line_height = f32(d.round4(ty.line_height))
-	n.letter_spacing = r2(ty.letter_spacing)
+	if size := r2(ty.font_size); size != 0 do ti.font_size = size
+	ti.line_height = f32(d.round4(ty.line_height))
+	ti.letter_spacing = r2(ty.letter_spacing)
 	n.text_align = Text_Align(ty.text_align)
-	n.decoration = deco(ty.decoration)
-	n.features = feature_intern(string(ty.font_features))
+	ti.decoration = deco(ty.decoration)
+	ti.features = feature_intern(string(ty.font_features))
 	n.max_lines = u16(clamp(t.max_lines, 0, 65535))
 	n.nowrap = t.no_wrap
 
 	if len(t.spans) == 0 {
 		shown := shown_text(t.text, t.transform)
-		n.text = str_put(fr, shown)
-		if shown != t.text do n.source = str_put(fr, t.text)
+		ti.text = str_put(fr, shown)
+		if shown != t.text do ti.source = str_put(fr, t.text)
 		return
 	}
 
 	// Span texts go into the pool back to back, so the node's text is their concatenation and
 	// the plain-text paths (measuring, breaking) work unchanged.
-	n.span_first = u32(len(fr.spans))
-	n.span_count = u32(len(t.spans))
+	ti.span_first = u32(len(fr.spans))
+	ti.span_count = u32(len(t.spans))
 	off := len(fr.strings)
 	transformed := false
 
@@ -315,23 +323,23 @@ text_from_design :: proc(fr: ^Frame, n: ^Node, t: ^d.Text) {
 				),
 			),
 			color    = n.fill,
-			features = n.features,
+			features = ti.features,
 		}
 
 		if c, ok := s.color.?; ok do sp.color = rgba(c)
 		// CSS decorations propagate to descendants and cannot be removed by them.
-		sp.decoration = n.decoration
+		sp.decoration = ti.decoration
 		if dec, ok := s.decoration.?; ok && dec.lines != {} do sp.decoration = deco(dec)
-		sp.decoration.lines += n.decoration.lines
+		sp.decoration.lines += ti.decoration.lines
 		if f, ok := s.font_features.?; ok do sp.features = feature_intern(string(f))
 
 		append(&fr.spans, sp)
 	}
 
-	n.text = {u32(off), u32(len(fr.strings) - off)}
+	ti.text = {u32(off), u32(len(fr.strings) - off)}
 	if transformed {
 		src := len(fr.strings)
 		for s in t.spans do str_put(fr, s.text)
-		n.source = {u32(src), u32(len(fr.strings) - src)}
+		ti.source = {u32(src), u32(len(fr.strings) - src)}
 	}
 }

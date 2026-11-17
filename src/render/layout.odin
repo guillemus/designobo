@@ -970,7 +970,8 @@ baseline_child :: proc(fr: ^Frame, i: int) -> int {
 item_ascent :: proc(fr: ^Frame, i: int) -> f32 {
 	n := &fr.nodes[i]
 	if n.kind == .Text {
-		return n.line_count > 0 ? fr.lines[n.line_first].baseline : pref_h(n)
+		ti := text_of(fr, n)
+		return ti.line_count > 0 ? fr.lines[ti.line_first].baseline : pref_h(n)
 	}
 
 	c := baseline_child(fr, i)
@@ -1022,7 +1023,8 @@ item_ascent :: proc(fr: ^Frame, i: int) -> f32 {
 placed_ascent :: proc(fr: ^Frame, i: int) -> f32 {
 	n := &fr.nodes[i]
 	if n.kind == .Text {
-		return n.line_count > 0 ? fr.lines[n.line_first].baseline : n.box.h
+		ti := text_of(fr, n)
+		return ti.line_count > 0 ? fr.lines[ti.line_first].baseline : n.box.h
 	}
 	c := baseline_child(fr, i)
 	if c < 0 {
@@ -1053,7 +1055,8 @@ compute_bounds :: proc(fr: ^Frame, i: int, parent: Xform) -> Rect {
 	}
 
 	if n.kind == .Text {
-		for line in fr.lines[n.line_first:][:n.line_count] {
+		ti := text_of(fr, n)
+		for line in fr.lines[ti.line_first:][:ti.line_count] {
 			b = rect_union(b, Rect{n.box.x + line.x, n.box.y + line.y, line.w, line.h})
 		}
 	}

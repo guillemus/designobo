@@ -277,6 +277,7 @@ commit :: proc() {
 	if !ok {
 		return
 	}
+	ti := text_of(fr, n)
 
 	clear(&te.display)
 	from := 0
@@ -285,42 +286,42 @@ commit :: proc() {
 		from = r.end
 	}
 
-	fr.garbage += int(n.text.len + n.source.len)
-	n.text = str_put(fr, string(te.display[:]))
-	n.source = {}
+	fr.garbage += int(ti.text.len + ti.source.len)
+	ti.text = str_put(fr, string(te.display[:]))
+	ti.source = {}
 
 	if te.tcase != .None && string(te.display[:]) != string(te.text[:]) {
-		n.source = str_put(fr, string(te.text[:]))
+		ti.source = str_put(fr, string(te.text[:]))
 	}
 
 	if len(te.runs) == 1 {
 		if te.spanned {
 			f := te.formats[te.runs[0].format]
-			n.font, n.fill, n.fill_kind, n.decoration = f.span.font, f.span.color, .Solid, f.span.decoration
-			n.features = f.span.features
+			ti.font, n.fill, n.fill_kind, ti.decoration = f.span.font, f.span.color, .Solid, f.span.decoration
+			ti.features = f.span.features
 			if f.family != "" {
-				fr.garbage += int(n.family.len)
-				n.family = str_put(fr, f.family)
+				fr.garbage += int(ti.family.len)
+				ti.family = str_put(fr, f.family)
 			}
 		}
 
-		fr.garbage += int(n.span_count) * size_of(Span)
-		n.span_count = 0
+		fr.garbage += int(ti.span_count) * size_of(Span)
+		ti.span_count = 0
 	} else {
-		if int(n.span_count) < len(te.runs) {
-			fr.garbage += int(n.span_count) * size_of(Span)
-			n.span_first = u32(len(fr.spans))
+		if int(ti.span_count) < len(te.runs) {
+			fr.garbage += int(ti.span_count) * size_of(Span)
+			ti.span_first = u32(len(fr.spans))
 			resize(&fr.spans, len(fr.spans) + len(te.runs))
 		}
 
-		n.span_count = u32(len(te.runs))
+		ti.span_count = u32(len(te.runs))
 
 		dstart := 0
 		for r, k in te.runs {
 			dend := to_display(r.end)
 			sp := te.formats[r.format].span
 			sp.start, sp.end = u32(dstart), u32(dend)
-			fr.spans[int(n.span_first) + k] = sp
+			fr.spans[int(ti.span_first) + k] = sp
 			dstart = dend
 		}
 	}
@@ -830,6 +831,7 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 		te.active = false
 		return false
 	}
+	ti := text_of(fr, n)
 
 	lines := strings.split(string(desc[:desc_len]), "\n", context.temp_allocator)
 	te.tcase = .None
@@ -844,19 +846,21 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 		}
 	}
 
-	display := str_get(fr, n.text)
-	source := n.source.len > 0 ? str_get(fr, n.source) : display
+	display := str_get(fr, ti.text)
+	source := ti.source.len > 0 ? str_get(fr, ti.source) : display
 
 	clear(&te.text)
 	append(&te.text, source)
 	clear(&te.runs)
 	clear(&te.formats)
-	te.spanned = n.span_count > 0
+	te.spanned = ti.span_count > 0
 
 	if !te.spanned {
 		append(
 			&te.formats,
-			Edit_Format{span = Span{font = n.font, decoration = n.decoration, color = n.fill, features = n.features}},
+			Edit_Format {
+				span = Span{font = ti.font, decoration = ti.decoration, color = n.fill, features = ti.features},
+			},
 		)
 		append(&te.runs, Edit_Run{len(source), 0})
 	} else {
@@ -864,7 +868,7 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 		src_at := 0
 		disp_at := 0
 
-		for sp, k in fr.spans[n.span_first:][:n.span_count] {
+		for sp, k in fr.spans[ti.span_first:][:ti.span_count] {
 			f := Edit_Format {
 				span = sp,
 			}
@@ -1148,7 +1152,7 @@ draw_text_edit :: proc() {
 					x = max(x, s.x1)
 				}
 
-				w := n.font_size * 0.3
+				w := text_of(fr, n).font_size * 0.3
 				fill_rect({box.x + x * sc, box.y + l.y * sc, w * sc, l.h * sc}, with_alpha(SELECT_COLOR, 0.3))
 			}
 		}
@@ -1159,7 +1163,7 @@ draw_text_edit :: proc() {
 		for l in te.lines {
 			for s in te.stops[l.first:][:l.count] {
 				if s.off >= a && s.off < b {
-					y := box.y + (l.baseline + n.font_size * 0.15) * sc
+					y := box.y + (l.baseline + text_of(fr, n).font_size * 0.15) * sc
 					fill_rect({box.x + s.x0 * sc, y, (s.x1 - s.x0) * sc, max(d, sc)}, n.fill)
 				}
 			}

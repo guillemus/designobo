@@ -97,7 +97,9 @@ match_layers :: proc(m: ^Morph, from, to: ^Frame) {
 		j, ok := index[layer_key(str_get(to, n.id))]
 		if ok {
 			o := &from.nodes[j]
-			same := o.kind == n.kind && (n.kind != .Text || str_get(from, o.text) == str_get(to, n.text))
+			same :=
+				o.kind == n.kind &&
+				(n.kind != .Text || str_get(from, text_of(from, o).text) == str_get(to, text_of(to, &n).text))
 			if same {
 				append(&m.match, i32(j))
 				m.kept[j] = true

@@ -64,18 +64,19 @@ next_para :: proc(text: string, pos: ^int) -> (from, to: int, ok: bool) {
 
 // Shapes text[from:to] of a node with the font of each span (or the node's font).
 shape_node_para :: proc(fr: ^Frame, n: ^Node, from, to: int) -> Shaped {
+	ti := text_of(fr, n)
 	if from == to {
 		return {}
 	}
 
-	text := str_get(fr, n.text)[from:to]
+	text := str_get(fr, ti.text)[from:to]
 	runs := &st.text.runs
 	clear(runs)
 
-	if n.span_count == 0 {
-		append(runs, Shape_Run{0, len(text), int(n.font), n.features})
+	if ti.span_count == 0 {
+		append(runs, Shape_Run{0, len(text), int(ti.font), ti.features})
 	} else {
-		for sp in fr.spans[n.span_first:][:n.span_count] {
+		for sp in fr.spans[ti.span_first:][:ti.span_count] {
 			a := max(int(sp.start), from) - from
 			b := min(int(sp.end), to) - from
 			if b <= a {
@@ -90,14 +91,14 @@ shape_node_para :: proc(fr: ^Frame, n: ^Node, from, to: int) -> Shaped {
 		}
 
 		if len(runs) == 0 {
-			append(runs, Shape_Run{0, len(text), int(n.font), n.features})
+			append(runs, Shape_Run{0, len(text), int(ti.font), ti.features})
 		}
 
 		runs[0].from = 0
 		runs[len(runs) - 1].to = len(text)
 	}
 
-	shaped := shape_paragraph(text, runs[:], n.letter_spacing != 0, n.direction)
+	shaped := shape_paragraph(text, runs[:], ti.letter_spacing != 0, n.direction)
 	fr.text_pending ||= shaped.pending
 	return shaped
 }
@@ -113,7 +114,8 @@ glyph_adv :: #force_inline proc(glyphs: []Shaped_Glyph, k: int, size, ls: f32) -
 
 // Widest hard line (only '\n' breaks), i.e. the max-content width.
 text_max_content :: proc(fr: ^Frame, n: ^Node) -> f32 {
-	text := str_get(fr, n.text)
+	ti := text_of(fr, n)
+	text := str_get(fr, ti.text)
 	widest: f32
 	pos := 0
 
@@ -122,7 +124,7 @@ text_max_content :: proc(fr: ^Frame, n: ^Node) -> f32 {
 		x, ink: f32
 
 		for g, k in glyphs {
-			x += glyph_adv(glyphs, k, n.font_size, n.letter_spacing)
+			x += glyph_adv(glyphs, k, ti.font_size, ti.letter_spacing)
 			if .Space not_in g.flags {
 				ink = x
 			}
@@ -137,11 +139,12 @@ text_max_content :: proc(fr: ^Frame, n: ^Node) -> f32 {
 // Widest piece that never breaks, i.e. the min-content width. Text that never wraps is as wide
 // as its max-content.
 text_min_content :: proc(fr: ^Frame, n: ^Node) -> f32 {
+	ti := text_of(fr, n)
 	if n.max_lines == 1 || n.nowrap {
 		return n.content_w
 	}
 
-	text := str_get(fr, n.text)
+	text := str_get(fr, ti.text)
 	widest: f32
 	pos := 0
 
@@ -155,7 +158,7 @@ text_min_content :: proc(fr: ^Frame, n: ^Node) -> f32 {
 				x, ink = 0, 0
 			}
 
-			x += glyph_adv(glyphs, k, n.font_size, n.letter_spacing)
+			x += glyph_adv(glyphs, k, ti.font_size, ti.letter_spacing)
 
 			if .Space not_in g.flags {
 				ink = x
@@ -182,9 +185,9 @@ line_extent :: proc(ascent, descent, gap, size, lh: f32) -> (above, below: f32) 
 // The line box of items: with line-height normal it fits the font of the text and of each span
 // on the line, as Chrome's inline boxes do. Fallback faces stand in for OS fonts whose metrics
 // differ (Noto Sans Symbols is twice Inter's height), so they do not count.
-line_box :: proc(n: ^Node, spans: []Span, items: []Line_Item, lh: f32) -> (above, below: f32) {
-	ascent, descent, gap := font_metrics(int(n.font))
-	above, below = line_extent(ascent, descent, gap, n.font_size, lh)
+line_box :: proc(ti: ^Text_Info, spans: []Span, items: []Line_Item, lh: f32) -> (above, below: f32) {
+	ascent, descent, gap := font_metrics(int(ti.font))
+	above, below = line_extent(ascent, descent, gap, ti.font_size, lh)
 
 	if lh > 0 || len(spans) == 0 {
 		return
@@ -199,7 +202,7 @@ line_box :: proc(n: ^Node, spans: []Span, items: []Line_Item, lh: f32) -> (above
 
 		last = font
 		ascent, descent, gap = font_metrics(font)
-		a, b := line_extent(ascent, descent, gap, n.font_size, 0)
+		a, b := line_extent(ascent, descent, gap, ti.font_size, 0)
 		above, below = max(above, a), max(below, b)
 	}
 
@@ -211,18 +214,19 @@ line_box :: proc(n: ^Node, spans: []Span, items: []Line_Item, lh: f32) -> (above
 // `-webkit-line-clamp: n`. Emits glyphs, lines and decorations into the frame and returns the
 // height.
 layout_text :: proc(fr: ^Frame, n: ^Node, box_w: f32, wrap: bool) -> f32 {
-	text := str_get(fr, n.text)
-	lh := n.line_height * n.font_size // 0: normal
+	ti := text_of(fr, n)
+	text := str_get(fr, ti.text)
+	lh := ti.line_height * ti.font_size // 0: normal
 	max_lines := n.max_lines > 0 ? int(n.max_lines) : max(int)
 	wrap := wrap && n.max_lines != 1 && !n.nowrap
 
-	n.glyph_first = u32(len(fr.glyphs))
-	n.line_first = u32(len(fr.lines))
-	n.deco_first = u32(len(fr.decos))
+	ti.glyph_first = u32(len(fr.glyphs))
+	ti.line_first = u32(len(fr.lines))
+	ti.deco_first = u32(len(fr.decos))
 
 	// Like an empty element in CSS, an empty text has no line box, unless it is being typed in.
 	if len(text) == 0 && !(st.te.active && str_get(fr, n.id) == string(st.te.id[:])) {
-		n.glyph_count, n.line_count, n.deco_count = 0, 0, 0
+		ti.glyph_count, ti.line_count, ti.deco_count = 0, 0, 0
 		return 0
 	}
 
@@ -246,11 +250,11 @@ layout_text :: proc(fr: ^Frame, n: ^Node, box_w: f32, wrap: bool) -> f32 {
 		}
 	}
 
-	n.glyph_count = u32(len(fr.glyphs)) - n.glyph_first
-	n.line_count = u32(len(fr.lines)) - n.line_first
-	n.deco_count = u32(len(fr.decos)) - n.deco_first
+	ti.glyph_count = u32(len(fr.glyphs)) - ti.glyph_first
+	ti.line_count = u32(len(fr.lines)) - ti.line_first
+	ti.deco_count = u32(len(fr.decos)) - ti.deco_first
 
-	if n.line_count == 0 {
+	if ti.line_count == 0 {
 		return 0
 	}
 
@@ -264,6 +268,7 @@ Ellipsis :: struct {
 }
 
 ellipsis_shape :: proc(fr: ^Frame, n: ^Node, out: ^[dynamic]Ellipsis) {
+	ti := text_of(fr, n)
 	add :: proc(fr: ^Frame, out: ^[dynamic]Ellipsis, font: int) {
 		for e in out {
 			if e.font == font {
@@ -276,8 +281,8 @@ ellipsis_shape :: proc(fr: ^Frame, n: ^Node, out: ^[dynamic]Ellipsis) {
 		append(out, Ellipsis{font, shaped})
 	}
 
-	add(fr, out, int(n.font))
-	for sp in fr.spans[n.span_first:][:n.span_count] {
+	add(fr, out, int(ti.font))
+	for sp in fr.spans[ti.span_first:][:ti.span_count] {
 		add(fr, out, int(sp.font))
 	}
 }
@@ -293,8 +298,9 @@ layout_para :: proc(
 	wrap, hard_end, more_text: bool,
 	ell: []Ellipsis,
 ) -> bool {
+	ti := text_of(fr, n)
 	glyphs := shaped_glyphs(shaped)
-	size, ls := n.font_size, n.letter_spacing
+	size, ls := ti.font_size, ti.letter_spacing
 	sc := &st.text
 	base := shaped.base_level
 
@@ -309,7 +315,7 @@ layout_para :: proc(
 
 	for i := 0; i < len(glyphs); i += 1 {
 		g := glyphs[i]
-		lines := len(fr.lines) - int(n.line_first)
+		lines := len(fr.lines) - int(ti.line_first)
 
 		if .Break_Before in g.flags && i > line_start {
 			brk = i
@@ -328,7 +334,7 @@ layout_para :: proc(
 		line_start, brk = brk, -1
 	}
 
-	lines := len(fr.lines) - int(n.line_first)
+	lines := len(fr.lines) - int(ti.line_first)
 	ink := line_ink(glyphs, line_start, len(glyphs))
 
 	if hard_end {
@@ -392,10 +398,11 @@ emit_line :: proc(
 	ellipsis: bool,
 	ell: []Ellipsis,
 ) {
-	size, ls := n.font_size, n.letter_spacing
+	ti := text_of(fr, n)
+	size, ls := ti.font_size, ti.letter_spacing
 	sc := &st.text
 	pre := sc.pre[:]
-	spans := fr.spans[n.span_first:][:n.span_count]
+	spans := fr.spans[ti.span_first:][:ti.span_count]
 	width := line_ink(glyphs, a, b)
 
 	// Logical items of the line.
@@ -426,7 +433,7 @@ emit_line :: proc(
 
 	ell_item: Line_Item
 	if ellipsis {
-		font := int(n.font)
+		font := int(ti.font)
 		if b > a && len(spans) > 0 {
 			font = int(spans[span_of(spans, &k, para_from + int(glyphs[b - 1].cluster))].font)
 		}
@@ -494,12 +501,12 @@ emit_line :: proc(
 	}
 
 	top: f32
-	if len(fr.lines) > int(n.line_first) {
+	if len(fr.lines) > int(ti.line_first) {
 		prev := fr.lines[len(fr.lines) - 1]
 		top = prev.y + prev.h
 	}
 
-	above, below := line_box(n, spans, sc.items[:], lh)
+	above, below := line_box(ti, spans, sc.items[:], lh)
 	baseline := top + above
 	line_h := above + below
 
@@ -631,7 +638,7 @@ Deco_Run :: struct {
 
 @(private = "file")
 deco_step :: proc(fr: ^Frame, n: ^Node, spans: []Span, run: ^Deco_Run, span: int, x0, x1, baseline, ink: f32) {
-	deco := n.decoration
+	deco := text_of(fr, n).decoration
 	color := n.fill
 
 	if len(spans) > 0 {
@@ -672,7 +679,7 @@ deco_close :: proc(fr: ^Frame, n: ^Node, run: ^Deco_Run, ink, baseline: f32) {
 		return
 	}
 
-	size := n.font_size
+	size := text_of(fr, n).font_size
 	d := run.deco
 
 	// Chrome rounds the font's thickness to whole px.
@@ -700,7 +707,7 @@ deco_close :: proc(fr: ^Frame, n: ^Node, run: ^Deco_Run, ink, baseline: f32) {
 	}
 
 	if .Overline in d.lines {
-		ascent, _, _ := font_metrics(int(n.font))
+		ascent, _, _ := font_metrics(int(text_of(fr, n).font))
 		line(fr, run.x0, baseline - ascent * size - band, x1 - run.x0, th, color, d.style)
 	}
 }

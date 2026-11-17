@@ -98,7 +98,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"gpu", "total we allocated", ours, 0})
 	append(out, Mem_Line{"gpu", "metal device total", gpu_allocated(), 0})
 
-	fields: [14]int
+	fields: [16]int
 	used, committed, reserved := 0, 0, 0
 	for &fr in st.frames {
 		fields[0] += cap(fr.nodes) * size_of(Node)
@@ -115,6 +115,9 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		fields[11] += len(fr.nodes) * size_of(Node)
 		fields[12] += len(fr.glyphs) * size_of(Glyph)
 		fields[13] += len(fr.nodes)
+		fields[14] += cap(fr.texts) * size_of(Text_Info)
+		fields[15] += len(fr.texts)
+		fields[10] += cap(fr.grids) * size_of(Grid_Info)
 		if fr.arena != nil {
 			used += int(fr.arena.total_used)
 			committed += arena_committed(fr.arena)
@@ -132,6 +135,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"frames", "other frames in full", 0, n - stubs - lazy})
 	append(out, Mem_Line{"frames", "nodes (cap)", fields[0], fields[13]})
 	append(out, Mem_Line{"frames", "nodes (len)", fields[11], fields[13]})
+	append(out, Mem_Line{"frames", "texts", fields[14], fields[15]})
 	append(out, Mem_Line{"frames", "strings", fields[1], n})
 	append(out, Mem_Line{"frames", "glyphs (cap)", fields[2], 0})
 	append(out, Mem_Line{"frames", "glyphs (len)", fields[12], fields[12] / size_of(Glyph)})
@@ -145,6 +149,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"frames", "grid", fields[10], 0})
 	live := 0
 	for v in fields[:11] do live += v
+	live += fields[14]
 	append(out, Mem_Line{"frames", "arrays live (cap)", live, n})
 	append(out, Mem_Line{"frames", "arena used", used, n})
 	append(out, Mem_Line{"frames", "arena committed", committed, n})
