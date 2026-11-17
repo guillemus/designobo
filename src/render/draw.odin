@@ -133,7 +133,16 @@ draw_outline :: proc(r: Rect, scale: f32, view: Rect) {
 // Draws the nodes in [first, last), a subtree or one node; last < 0 means to the end. They
 // paint in the frame's paint order (paint_order), where the subtree is as many positions long.
 // clip and radii confine the frame to a device rect, as the app's cards draw it.
-draw_frame :: proc(fr: ^Frame, t: Xform, view: Rect, first := 0, last := -1, opacity: f32 = 1, clip := NO_CLIP, radii := [4]f32{}) {
+draw_frame :: proc(
+	fr: ^Frame,
+	t: Xform,
+	view: Rect,
+	first := 0,
+	last := -1,
+	opacity: f32 = 1,
+	clip := NO_CLIP,
+	radii := [4]f32{},
+) {
 	clear(&st.clip_stack)
 	cur := Clip_Frame {
 		end     = max(u32),

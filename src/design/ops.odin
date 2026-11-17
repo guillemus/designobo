@@ -59,7 +59,10 @@ new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [
 		color = WHITE,
 	}
 	root.layout, root.align, root.clip = .Column, .Stretch, true
-	doc := Document{root = root, next_id = 1}
+	doc := Document {
+		root    = root,
+		next_id = 1,
+	}
 	if len(styles) == 0 do return doc, nil, ""
 
 	updated, result, err := update_styles(doc, {root.id}, styles, true)
@@ -140,10 +143,19 @@ tree_besides :: proc(t: ^Tree, id: string, offset: int) -> (^Box, ^Located, int,
 	sibling, err := tree_find(t, id)
 	if err != "" do return nil, nil, 0, err
 	if sibling.holder != nil {
-		return nil, nil, 0, errf("%s: %s holds what instance %s puts in a slot; write into it instead", ERR_INVALID_MOVE, id, sibling.holder.id)
+		return nil, nil, 0, errf(
+			"%s: %s holds what instance %s puts in a slot; write into it instead",
+			ERR_INVALID_MOVE,
+			id,
+			sibling.holder.id,
+		)
 	}
 	if sibling.parent == nil {
-		return nil, nil, 0, errf("%s: %s is the frame root, which has no siblings; target it as the parent", ERR_ROOT, id)
+		return nil, nil, 0, errf(
+			"%s: %s is the frame root, which has no siblings; target it as the parent",
+			ERR_ROOT,
+			id,
+		)
 	}
 	return sibling.parent, t.nodes[sibling.parent.id], sibling.index + offset, ""
 }
@@ -312,7 +324,16 @@ node_scope :: proc(ws: ^Warnings, n: Node) -> Scope {
 // update_styles applies CSS properties to nodes with the same mapping as HTML writes. An empty
 // value removes the property. On the frame root, width and height resize the frame. Unchecked,
 // it also works on expanded trees, which are only drawn.
-update_styles :: proc(doc: Document, node_ids: []string, styles: Styles, check: bool) -> (Document, Style_Result, string) {
+update_styles :: proc(
+	doc: Document,
+	node_ids: []string,
+	styles: Styles,
+	check: bool,
+) -> (
+	Document,
+	Style_Result,
+	string,
+) {
 	updates, err := style_updates(styles)
 	if err != "" do return {}, {}, err
 	if len(node_ids) == 0 do return {}, {}, concat(ERR_UNKNOWN_NODE, ": no node ids given")
@@ -332,7 +353,12 @@ update_styles :: proc(doc: Document, node_ids: []string, styles: Styles, check: 
 		}
 		sc := node_scope(ws, found.node)
 		ctx := tree_parent_ctx(t, found)
-		merged := merge_decls(expand(css_of(found.node, ctx)[:], discard_scope())[:], updates[:], base_of(found.node).hidden, sc)
+		merged := merge_decls(
+			expand(css_of(found.node, ctx)[:], discard_scope())[:],
+			updates[:],
+			base_of(found.node).hidden,
+			sc,
+		)
 		rebuilt := rebuild(found.node, merged[:], ctx, sc)
 		if text, ok := found.node.(^Text); ok && style_has_box(compute_style("p", merged[:], ctx, discard_scope())) {
 			rebuilt = box_around_text(&out, text, merged[:], ctx, sc)
@@ -429,7 +455,8 @@ override_root :: proc(inst: ^Instance, updates: []Style_Update) {
 box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> ^Box {
 	st := compute_style("p", decls, ctx, sc)
 	f := new(Box)
-	f.id, f.name, f.w, f.h, f.prop, f.hidden, f.to = text.id, text.name, SIZE_HUG, SIZE_HUG, text.prop, text.hidden, text.to
+	f.id, f.name, f.w, f.h, f.prop, f.hidden, f.to =
+		text.id, text.name, SIZE_HUG, SIZE_HUG, text.prop, text.hidden, text.to
 	apply_box(st, f, ctx, sc)
 
 	// The box holds the text styles a box can, so later ones on the box reach its text as they
@@ -454,13 +481,13 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 
 	b := base_of(n)
 	base := Base {
-		id      = b.id,
-		name    = b.name,
-		w       = SIZE_HUG,
-		h       = SIZE_HUG,
-		prop    = b.prop,
-		hidden  = b.hidden,
-		to      = b.to,
+		id     = b.id,
+		name   = b.name,
+		w      = SIZE_HUG,
+		h      = SIZE_HUG,
+		prop   = b.prop,
+		hidden = b.hidden,
+		to     = b.to,
 	}
 	switch v in n {
 	case ^Box:
@@ -503,7 +530,7 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 		inst := clone_node(v).(^Instance)
 		inst.base = base
 		apply_base(st, &inst.base, ctx, sc)
-			inst.sized_w, inst.sized_h = instance_sized(st, ctx)
+		inst.sized_w, inst.sized_h = instance_sized(st, ctx)
 		return inst
 	}
 	panic("design: unknown node")
@@ -568,7 +595,13 @@ rebuild_root :: proc(old, root: ^Box, sc: Scope, hug_w, hug_h, visible: bool) ->
 			continue
 		}
 		if side.dst.mode != .Fixed {
-			warn(sc, side.name, "", "frames have a fixed size, or fit-content to make instances hug", concat("set ", side.name, " in px, such as 1440px"))
+			warn(
+				sc,
+				side.name,
+				"",
+				"frames have a fixed size, or fit-content to make instances hug",
+				concat("set ", side.name, " in px, such as 1440px"),
+			)
 			side.dst^ = side.was^
 			continue
 		}
@@ -611,13 +644,13 @@ rebase :: proc(n: Node, from, to: Parent_Ctx) {
 	b := base_of(n)
 	st := compute_style(tag_of(n), base_css(n, from)[:], to, discard_scope())
 	base := Base {
-		id      = b.id,
-		name    = b.name,
-		w       = SIZE_HUG,
-		h       = SIZE_HUG,
-		prop    = b.prop,
-		hidden  = b.hidden,
-		to      = b.to,
+		id     = b.id,
+		name   = b.name,
+		w      = SIZE_HUG,
+		h      = SIZE_HUG,
+		prop   = b.prop,
+		hidden = b.hidden,
+		to     = b.to,
 	}
 	apply_base(st, &base, to, discard_scope())
 	b^ = base
@@ -660,7 +693,12 @@ inherit_change :: proc(t: ^Text, old_in, new_in: Inherited, force: Text_Props) {
 
 	old_size := typo.font_size
 	if follows(t, force, .Font_Size, typo.font_size == was.font_size) do typo.font_size = now.font_size
-	if follows(t, force, .Line_Height, round4(typo.line_height) == round4(line_height_multiple(old_in.line_height, old_size))) {
+	if follows(
+		t,
+		force,
+		.Line_Height,
+		round4(typo.line_height) == round4(line_height_multiple(old_in.line_height, old_size)),
+	) {
 		typo.line_height = line_height_multiple(new_in.line_height, typo.font_size)
 	}
 
@@ -682,7 +720,11 @@ clear_span_format :: proc(t: ^Text, updates: []Style_Update) {
 				span.italic = nil
 			case "font-family":
 				span.font_family = nil
-			case "text-decoration", "text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness":
+			case "text-decoration",
+			     "text-decoration-line",
+			     "text-decoration-style",
+			     "text-decoration-color",
+			     "text-decoration-thickness":
 				span.decoration = nil
 			case "font-variant-numeric", "font-feature-settings":
 				span.font_features = nil
@@ -883,10 +925,18 @@ duplicate_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Do
 
 check_fits :: proc(t: ^Tree, parent_loc: ^Located, n: Node) -> string {
 	if total := len(t.nodes) + count_nodes(n); total > MAX_NODES {
-		return err_limit("the frame would have %d nodes, over the limit of %d; split it into more frames", total, MAX_NODES)
+		return err_limit(
+			"the frame would have %d nodes, over the limit of %d; split it into more frames",
+			total,
+			MAX_NODES,
+		)
 	}
 	if depth := len(parent_loc.path) + 1 + subtree_depth(n); depth > MAX_DEPTH {
-		return err_limit("nodes would nest %d levels deep, over the limit of %d; flatten the structure", depth, MAX_DEPTH)
+		return err_limit(
+			"nodes would nest %d levels deep, over the limit of %d; flatten the structure",
+			depth,
+			MAX_DEPTH,
+		)
 	}
 	return ""
 }

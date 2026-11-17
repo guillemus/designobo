@@ -21,17 +21,17 @@ Layer_Row :: struct {
 }
 
 Panels :: struct {
-	layers_scroll: Scroll,
-	pages_scroll:  Scroll,
-	insp_scroll:   Scroll,
-	expanded:      map[string]bool, // owned keys
-	sel_seen:      string,
-	page_menu:     i64,
-	renaming:      bool, // the project name in the sidebar is a field
+	layers_scroll:   Scroll,
+	pages_scroll:    Scroll,
+	insp_scroll:     Scroll,
+	expanded:        map[string]bool, // owned keys
+	sel_seen:        string,
+	page_menu:       i64,
+	renaming:        bool, // the project name in the sidebar is a field
 	controls_hidden: bool, // the frames' controls (states.odin), hidden by the viewer
-	sidebar_w:     f32, // dragged by its edge, like the web app's split
-	pages_h:       f32,
-	resizing:      int, // 1 the sidebar's width, 2 the pages' height
+	sidebar_w:       f32, // dragged by its edge, like the web app's split
+	pages_h:         f32,
+	resizing:        int, // 1 the sidebar's width, 2 the pages' height
 }
 
 panels: Panels
@@ -171,7 +171,8 @@ pages_list :: proc(a: Rect) {
 		if ui.focus == pid {
 			rrect(row, 6, RAISED)
 			stroke(row, 6, 1, ACCENT)
-			if name, done := field(pid, row, pg.name, weight = on ? .Medium : .Regular, pad = 10, frame = false); done && strings.trim_space(name) != "" {
+			if name, done := field(pid, row, pg.name, weight = on ? .Medium : .Regular, pad = 10, frame = false);
+			   done && strings.trim_space(name) != "" {
 				db_exec(`UPDATE pages SET name = ? WHERE id = ?`, strings.trim_space(name), pg.id)
 				for &q in app.pages do if q.id == pg.id {
 					delete(q.name)
@@ -196,7 +197,14 @@ pages_list :: proc(a: Rect) {
 			open_menu(id_of("page-menu"), plat.mouse)
 		}
 		if on || hot do rrect(row, 6, HOVER)
-		mid_text(row.x + 10, row.y + 16, fit(pg.name, BODY, row.w - 20 - 24, on ? .Medium : .Regular), BODY, on ? TEXT : TEXT2, on ? .Medium : .Regular)
+		mid_text(
+			row.x + 10,
+			row.y + 16,
+			fit(pg.name, BODY, row.w - 20 - 24, on ? .Medium : .Regular),
+			BODY,
+			on ? TEXT : TEXT2,
+			on ? .Medium : .Regular,
+		)
 		if hot || menu_open {
 			if is_hot(mid) || menu_open do rrect(mb, 4, FILL_STRONG)
 			icon_in(.More, mb, is_hot(mid) ? TEXT : TEXT2)
@@ -207,7 +215,11 @@ pages_list :: proc(a: Rect) {
 }
 
 editor_menus :: proc() {
-	project := []Menu_Item{{label = "Rename project", icon = .Pencil}, {label = "Duplicate project", icon = .Copy}, {label = "Delete project", icon = .Trash, danger = true, line = true}}
+	project := []Menu_Item {
+		{label = "Rename project", icon = .Pencil},
+		{label = "Duplicate project", icon = .Copy},
+		{label = "Delete project", icon = .Trash, danger = true, line = true},
+	}
 	switch menu(id_of("project-menu-editor"), project, 240) {
 	case 0:
 		panels.renaming = true
@@ -217,7 +229,10 @@ editor_menus :: proc() {
 	case 2:
 		open_dialog(.Delete, app.project.id, app.project.name)
 	}
-	pages := []Menu_Item{{label = "Rename page", icon = .Pencil}, {label = "Delete page", icon = .Trash, danger = true, line = true}}
+	pages := []Menu_Item {
+		{label = "Rename page", icon = .Pencil},
+		{label = "Delete page", icon = .Trash, danger = true, line = true},
+	}
 	switch menu(id_of("page-menu"), pages) {
 	case 0:
 		for pg in app.pages do if pg.id == panels.page_menu do field_focus(id_of("page", int(pg.id)), pg.name)
@@ -234,7 +249,13 @@ editor_menus :: proc() {
 		clear_history()
 		open_page(app.pages[0].id)
 	}
-	zoom := []Menu_Item{{label = "Zoom to fit"}, {label = "Zoom to selection"}, {label = "50%", line = true}, {label = "100%"}, {label = "200%"}}
+	zoom := []Menu_Item {
+		{label = "Zoom to fit"},
+		{label = "Zoom to selection"},
+		{label = "50%", line = true},
+		{label = "100%"},
+		{label = "200%"},
+	}
 	switch menu(id_of("zoom"), zoom, 180) {
 	case 0:
 		fit_view()
@@ -260,7 +281,10 @@ layers_list :: proc(a: Rect) {
 	rows := make([dynamic]Layer_Row, frame_alloc())
 	#reverse for f in app.frames {
 		key := frame_key(f.id)
-		append(&rows, Layer_Row{key, f.name, "frame", 0, f.read == .Read && len(f.doc.root.children) > 0, f.id in app.states})
+		append(
+			&rows,
+			Layer_Row{key, f.name, "frame", 0, f.read == .Read && len(f.doc.root.children) > 0, f.id in app.states},
+		)
 		if !panels.expanded[key] do continue
 		n := r.layer_rows(key)
 		if n == 0 do continue
@@ -288,7 +312,13 @@ layers_list :: proc(a: Rect) {
 		rid := id_of(row.id, 7)
 		ix := rr.x + 22 + f32(row.depth) * 16
 		tri := Rect{ix - 18, y + (h - 16) / 2, 16, 16}
-		if row.kids && clicked(id_of(row.id, 8), tri, "button", tprintf("%s %s", panels.expanded[row.id] ? "Collapse" : "Expand", row.name)) {
+		if row.kids &&
+		   clicked(
+			   id_of(row.id, 8),
+			   tri,
+			   "button",
+			   tprintf("%s %s", panels.expanded[row.id] ? "Collapse" : "Expand", row.name),
+		   ) {
 			set_expanded(row.id, !panels.expanded[row.id])
 		} else if clicked(rid, rr, "layer", row.name) {
 			if .Shift in plat.mods do toggle_selected(row.id)
@@ -346,7 +376,7 @@ expand_to :: proc(id: string) {
 	ref, ok := r.st.node_ids[id]
 	if !ok do return
 	fr := &r.st.frames[ref.frame]
-	for a := int(fr.nodes[ref.node].parent); ; a = int(fr.nodes[a].parent) {
+	for a := int(fr.nodes[ref.node].parent);; a = int(fr.nodes[a].parent) {
 		set_expanded(r.str_get(fr, fr.nodes[a].id), true)
 		if a == 0 do break
 	}
@@ -370,7 +400,13 @@ canvas_controls :: proc() {
 		tb.x = home.x + home.w + 12
 	}
 	no_drag(tb)
-	if icon_button(id_of("sidebar-toggle"), tb, app.focus ? .Panel_Open : .Panel_Close, app.focus ? "Show sidebar  F" : "Hide sidebar  F", style = .Secondary) {
+	if icon_button(
+		id_of("sidebar-toggle"),
+		tb,
+		app.focus ? .Panel_Open : .Panel_Close,
+		app.focus ? "Show sidebar  F" : "Hide sidebar  F",
+		style = .Secondary,
+	) {
 		set_focus(!app.focus)
 	}
 
@@ -428,7 +464,11 @@ Tool_Button :: struct {
 // The web app's design toolbar: Select, Hand and Comment, then undo and redo. The drawing tools
 // (A, R, T) stay on their keys.
 tool_bar :: proc(c: Rect) {
-	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}, {.Comment, .Comment_Add, "Comment  C"}}
+	tools := [?]Tool_Button {
+		{.Move, .Move, "Select  V"},
+		{.Hand, .Hand, "Hand  H"},
+		{.Comment, .Comment_Add, "Comment  C"},
+	}
 	w := f32(2 + 8 + 5 * 32 + 4 * 4 + 5)
 	bar := Rect{c.x + (c.w - w) / 2, plat.h - 16 - 42, w, 42}
 	shadow(bar, 8, {0, 12}, 32, rgb(0x000000, 77))

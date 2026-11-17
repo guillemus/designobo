@@ -1,8 +1,8 @@
 #+test
 package design
 
-import "core:os"
 import "core:fmt"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -44,5 +44,10 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 	missing := make([dynamic]string)
 	for p in supported do if !used[p] do append(&missing, p)
 	slice.sort(missing[:])
-	testing.expectf(t, len(missing) == 0, "no fixture in tests/css uses %s: add one for each", strings.join(missing[:], ", "))
+	testing.expectf(
+		t,
+		len(missing) == 0,
+		"no fixture in tests/css uses %s: add one for each",
+		strings.join(missing[:], ", "),
+	)
 }

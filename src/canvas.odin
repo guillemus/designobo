@@ -160,7 +160,10 @@ canvas_input :: proc() {
 			gesture_reset()
 		}
 	case .Nodes:
-		gesture.offset = {math.round(f64(m.x - gesture.start.x) / r.st.cam.zoom), math.round(f64(m.y - gesture.start.y) / r.st.cam.zoom)}
+		gesture.offset = {
+			math.round(f64(m.x - gesture.start.x) / r.st.cam.zoom),
+			math.round(f64(m.y - gesture.start.y) / r.st.cam.zoom),
+		}
 		r.node_drag_update(f64(m.x), f64(m.y), gesture.offset.x, gesture.offset.y)
 		set_cursor(.Move)
 		if plat.released || key(sdl.K_ESCAPE) {
@@ -216,7 +219,15 @@ canvas_input :: proc() {
 			} else {
 				fid := frame_of_node(gesture.node)
 				if fid != 0 {
-					add_layer(fid, x0, y0, "div", "Rectangle", tprintf("width: %dpx; height: %dpx; background: #d9d9d9", i64(w), i64(h)), "")
+					add_layer(
+						fid,
+						x0,
+						y0,
+						"div",
+						"Rectangle",
+						tprintf("width: %dpx; height: %dpx; background: #d9d9d9", i64(w), i64(h)),
+						"",
+					)
 				} else {
 					create_frame(x0, y0, w, h, "Rectangle")
 				}
@@ -605,7 +616,13 @@ glide_from :: proc(before: [3]f64) {
 	to := cam_now()
 	if to == before do return
 	cam_set(before)
-	cam_glide = {on = true, from = before, to = to, set = cam_now(), t0 = now()}
+	cam_glide = {
+		on   = true,
+		from = before,
+		to   = to,
+		set  = cam_now(),
+		t0   = now(),
+	}
 	ui.busy = true
 }
 

@@ -216,4 +216,3 @@ image_urls :: proc(doc: Document) -> [dynamic]string {
 	}
 	return urls
 }
-

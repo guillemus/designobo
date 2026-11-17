@@ -126,7 +126,14 @@ control_done :: proc() {
 	script.on = false
 	control.running = false
 	nf := max(control.frames, 1)
-	fmt.sbprintfln(&control.reply, "done in %.0f ms: %d frames, %.2f ms of work a frame on average, slowest %.2f ms", r.real_ms() - control.started, control.frames, control.work / f64(nf), control.slowest)
+	fmt.sbprintfln(
+		&control.reply,
+		"done in %.0f ms: %d frames, %.2f ms of work a frame on average, slowest %.2f ms",
+		r.real_ms() - control.started,
+		control.frames,
+		control.work / f64(nf),
+		control.slowest,
+	)
 	sync.sema_post(&control.answered)
 	if control.quit do plat.quit = true
 }

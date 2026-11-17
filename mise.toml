@@ -1,6 +1,8 @@
 [tools]
 odin = "dev-2026-11a"
 "cargo:naga-cli" = "30.0.1"
+shfmt = "3.14.1"
+"npm:prettier" = "3.10.1"
 
 [env]
 LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
@@ -10,7 +12,13 @@ LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebre
 [tasks.libs]
 description = "Build the native libraries into build/lib"
 sources = ["lib/build.sh", "lib/svgr/src/*.rs", "lib/config/*.h"]
-outputs = ["build/lib/libharfbuzz.a", "build/lib/libfreetype.a", "build/lib/libsheenbidi.a", "build/lib/libunibreak.a", "build/lib/libsvgr.a"]
+outputs = [
+  "build/lib/libharfbuzz.a",
+  "build/lib/libfreetype.a",
+  "build/lib/libsheenbidi.a",
+  "build/lib/libunibreak.a",
+  "build/lib/libsvgr.a",
+]
 run = "lib/build.sh"
 
 [tasks.sqlite]
@@ -43,12 +51,12 @@ description = "Build unoptimized into build/designobo-dev"
 depends = ["libs", "sqlite", "msl"]
 run = "odin build src -out:build/designobo-dev -o:none -debug \"$LINK\""
 
-# Development runs on build/dev.db, filled with the test designs the first time.
+# Development runs on build/dev.db, filled with the test designs the first time. A second run
+# replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
 [tasks.dev]
 description = "Build unoptimized (about half a second) and open the app on the development library"
 depends = ["build-dev"]
-env = { DESIGNOBO_DB = "build/dev.db", DESIGNOBO_SEED = "1" }
-run = "./build/designobo-dev"
+run = "tools/dev.sh"
 
 [tasks.seed]
 description = "Refill the development library with the test designs"
@@ -63,7 +71,10 @@ run = "./build/designobo"
 [tasks.check]
 description = "Type-check the app and check the shader is current"
 depends = ["libs", "sqlite"]
-run = ["odin check src -vet-unused -vet-using-stmt -strict-style", "cd src/render && ./msl.sh --check"]
+run = [
+  "odin check src -vet-unused -vet-using-stmt -strict-style",
+  "cd src/render && ./msl.sh --check",
+]
 
 [tasks.test]
 description = "Run the design engine's tests"
@@ -94,9 +105,16 @@ ln -sf "$PWD/build/designobo" ~/.local/bin/designobo
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your PATH" ;; esac
 """
 
+# Odin follows odinfmt.json; the HTML fixtures and baseline.json are test data, left as they are.
 [tasks.fmt]
-description = "Format the Odin sources"
-run = "odinfmt -w src"
+description = "Format the Odin, Rust, shell and JavaScript sources"
+run = [
+  "odinfmt -w src >/dev/null",
+  "odinfmt -w tests >/dev/null",
+  "cd lib/svgr && cargo fmt",
+  "shfmt -w $(git ls-files '*.sh' tools/session)",
+  "prettier --log-level warn --no-semi --single-quote --print-width 120 --write $(git ls-files '*.mjs')",
+]
 
 # Drive a running app step by step: `build/designobo ctl STEP...` (see src/script.odin).
 # Hidden, on a copy of the seeded library; DESIGNOBO_SHOW=1 shows the window.

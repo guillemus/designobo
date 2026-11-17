@@ -232,9 +232,9 @@ Project :: struct {
 }
 
 Page :: struct {
-	id:      i64,
-	name:    string,
-	cam:     [3]f64, // x, y, zoom; zoom 0 when never opened
+	id:   i64,
+	name: string,
+	cam:  [3]f64, // x, y, zoom; zoom 0 when never opened
 }
 
 Project_Sort :: enum {
@@ -243,28 +243,51 @@ Project_Sort :: enum {
 }
 
 // Projects by sort; favorites_only gives the starred ones in their dragged order.
-list_projects :: proc(sort := Project_Sort.Edited, favorites_only := false, allocator := context.allocator) -> [dynamic]Project {
+list_projects :: proc(
+	sort := Project_Sort.Edited,
+	favorites_only := false,
+	allocator := context.allocator,
+) -> [dynamic]Project {
 	out := make([dynamic]Project, allocator)
-	order := favorites_only ? "v.position" : sort == .Name ? "p.name COLLATE NOCASE, p.id" : "p.updated_at DESC, p.id DESC"
-	sql := fmt.tprintf(`
+	order :=
+		favorites_only ? "v.position" : sort == .Name ? "p.name COLLATE NOCASE, p.id" : "p.updated_at DESC, p.id DESC"
+	sql := fmt.tprintf(
+		`
 		SELECT p.id, p.name, p.updated_at, p.page,
 			(SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id),
 			coalesce((SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id
 				ORDER BY g.position, f.position, f.id LIMIT 1), 0),
 			v.project IS NOT NULL
 		FROM projects p %s JOIN favorites v ON v.project = p.id
-		ORDER BY %s`, favorites_only ? "" : "LEFT", order)
+		ORDER BY %s`,
+		favorites_only ? "" : "LEFT",
+		order,
+	)
 	s := db_prepare(sql)
 	defer sqlite3_finalize(s)
 	for sqlite3_step(s) == SQLITE_ROW {
-		append(&out, Project{col_int(s, 0), col_text(s, 1, allocator), col_int(s, 2), col_int(s, 3), int(col_int(s, 4)), col_int(s, 5), col_int(s, 6) != 0})
+		append(
+			&out,
+			Project {
+				col_int(s, 0),
+				col_text(s, 1, allocator),
+				col_int(s, 2),
+				col_int(s, 3),
+				int(col_int(s, 4)),
+				col_int(s, 5),
+				col_int(s, 6) != 0,
+			},
+		)
 	}
 	return out
 }
 
 set_favorite :: proc(project: i64, on: bool) {
 	if on {
-		db_exec(`INSERT OR IGNORE INTO favorites (project, position) SELECT ?, coalesce(max(position) + 1, 0) FROM favorites`, project)
+		db_exec(
+			`INSERT OR IGNORE INTO favorites (project, position) SELECT ?, coalesce(max(position) + 1, 0) FROM favorites`,
+			project,
+		)
 	} else {
 		db_exec(`DELETE FROM favorites WHERE project = ?`, project)
 	}
@@ -284,7 +307,10 @@ move_favorite :: proc(project: i64, to: int) {
 
 list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Page {
 	out := make([dynamic]Page, allocator)
-	s := db_prepare(`SELECT id, name, coalesce(cam_x, 0), coalesce(cam_y, 0), coalesce(zoom, 0) FROM pages WHERE project = ? ORDER BY position, id`, project)
+	s := db_prepare(
+		`SELECT id, name, coalesce(cam_x, 0), coalesce(cam_y, 0), coalesce(zoom, 0) FROM pages WHERE project = ? ORDER BY position, id`,
+		project,
+	)
 	defer sqlite3_finalize(s)
 	for sqlite3_step(s) == SQLITE_ROW {
 		append(&out, Page{col_int(s, 0), col_text(s, 1, allocator), {col_f64(s, 2), col_f64(s, 3), col_f64(s, 4)}})
@@ -319,7 +345,10 @@ delete_frame :: proc(id: i64) {
 // The names of every frame's states on a page, by frame id.
 page_state_names :: proc(page: i64, allocator := context.allocator) -> map[i64][dynamic]string {
 	out := make(map[i64][dynamic]string, allocator)
-	s := db_prepare(`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame WHERE f.page = ? ORDER BY st.frame, st.position`, page)
+	s := db_prepare(
+		`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame WHERE f.page = ? ORDER BY st.frame, st.position`,
+		page,
+	)
 	defer sqlite3_finalize(s)
 	for sqlite3_step(s) == SQLITE_ROW {
 		id := col_int(s, 0)
@@ -344,25 +373,48 @@ Comment :: struct {
 
 list_comments :: proc(project: i64, allocator := context.allocator) -> [dynamic]Comment {
 	out := make([dynamic]Comment, allocator)
-	s := db_prepare(`
+	s := db_prepare(
+		`
 		SELECT c.id, c.frame, c.node, c.x, c.y, c.body, c.author, c.created_at,
 			coalesce(c.resolved_at, 0), c.resolution, coalesce(f.page, 0), coalesce(f.name, '')
 		FROM comments c LEFT JOIN frames f ON f.id = c.frame
-		WHERE c.project = ? ORDER BY c.created_at DESC, c.id DESC`, project)
+		WHERE c.project = ? ORDER BY c.created_at DESC, c.id DESC`,
+		project,
+	)
 	defer sqlite3_finalize(s)
 	for sqlite3_step(s) == SQLITE_ROW {
-		append(&out, Comment{
-			id = col_int(s, 0), frame = col_int(s, 1), node = col_text(s, 2, allocator),
-			x = col_f64(s, 3), y = col_f64(s, 4), body = col_text(s, 5, allocator),
-			author = col_text(s, 6, allocator), created_at = col_int(s, 7), resolved_at = col_int(s, 8),
-			resolution = col_text(s, 9, allocator), page = col_int(s, 10), frame_name = col_text(s, 11, allocator),
-		})
+		append(
+			&out,
+			Comment {
+				id = col_int(s, 0),
+				frame = col_int(s, 1),
+				node = col_text(s, 2, allocator),
+				x = col_f64(s, 3),
+				y = col_f64(s, 4),
+				body = col_text(s, 5, allocator),
+				author = col_text(s, 6, allocator),
+				created_at = col_int(s, 7),
+				resolved_at = col_int(s, 8),
+				resolution = col_text(s, 9, allocator),
+				page = col_int(s, 10),
+				frame_name = col_text(s, 11, allocator),
+			},
+		)
 	}
 	return out
 }
 
 add_comment :: proc(project, frame: i64, node: string, x, y: f64, body: string) -> i64 {
-	return db_insert(`INSERT INTO comments (project, frame, node, x, y, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, project, frame, node, x, y, body, now_unix())
+	return db_insert(
+		`INSERT INTO comments (project, frame, node, x, y, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		project,
+		frame,
+		node,
+		x,
+		y,
+		body,
+		now_unix(),
+	)
 }
 
 save_camera :: proc(page: i64, cam: [3]f64) {

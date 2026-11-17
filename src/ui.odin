@@ -61,33 +61,33 @@ Weight :: enum {
 }
 
 UI :: struct {
-	hot, active:   u64,
-	hot_next:      u64,
-	focus:         u64, // the text field typed into
-	field:         [dynamic]u8, // its text while focused
-	field_all:     bool, // the whole text is selected: typing replaces it
-	field_done:    bool, // Enter or a click away committed it this frame
-	clip:          [dynamic]Rect,
-	busy:          bool, // something animates: draw again soon
-	wake_at:       f64,
-	t:             f64,
-	dt:            f64, // since the frame before
-	block:         [dynamic]Rect, // drawn on top this frame: what's under takes no hover
-	block_last:    [dynamic]Rect,
-	press_at:      [2]f32,
-	menu:          u64, // the open menu
-	menu_at:       [2]f32,
-	tip:           string, // the hovered control's tooltip, drawn last
-	tip_at:        Rect,
-	tip_id:        u64,
-	tip_since:     f64,
-	tip_above:     bool,
-	drags:         int,
-	no_drags:      int,
-	press_taken:   bool, // the canvas took this frame's press: chrome drawn after it doesn't
+	hot, active:  u64,
+	hot_next:     u64,
+	focus:        u64, // the text field typed into
+	field:        [dynamic]u8, // its text while focused
+	field_all:    bool, // the whole text is selected: typing replaces it
+	field_done:   bool, // Enter or a click away committed it this frame
+	clip:         [dynamic]Rect,
+	busy:         bool, // something animates: draw again soon
+	wake_at:      f64,
+	t:            f64,
+	dt:           f64, // since the frame before
+	block:        [dynamic]Rect, // drawn on top this frame: what's under takes no hover
+	block_last:   [dynamic]Rect,
+	press_at:     [2]f32,
+	menu:         u64, // the open menu
+	menu_at:      [2]f32,
+	tip:          string, // the hovered control's tooltip, drawn last
+	tip_at:       Rect,
+	tip_id:       u64,
+	tip_since:    f64,
+	tip_above:    bool,
+	drags:        int,
+	no_drags:     int,
+	press_taken:  bool, // the canvas took this frame's press: chrome drawn after it doesn't
 	// What can be clicked, named, so a script can aim at it the way a person reads the screen.
-	targets:       [dynamic]Target,
-	targets_last:  [dynamic]Target,
+	targets:      [dynamic]Target,
+	targets_last: [dynamic]Target,
 }
 
 Target :: struct {
@@ -432,7 +432,14 @@ Button_Kind :: enum {
 
 // The web app's Medium button: 36pt tall, 14pt semibold, an optional icon before the label or a
 // trailing chevron.
-button :: proc(id: u64, a: Rect, label: string, kind := Button_Kind.Secondary, ic: Icon = .None, chevron := false) -> bool {
+button :: proc(
+	id: u64,
+	a: Rect,
+	label: string,
+	kind := Button_Kind.Secondary,
+	ic: Icon = .None,
+	chevron := false,
+) -> bool {
 	hit := clicked(id, a, "button", label)
 	hot := is_hot(id)
 	bg, fg: Color
@@ -464,7 +471,16 @@ Icon_Style :: enum {
 }
 
 // A 32pt square button showing an icon; on draws it pressed.
-icon_button :: proc(id: u64, a: Rect, ic: Icon, tip := "", on := false, enabled := true, tip_above := false, style := Icon_Style.Ghost) -> bool {
+icon_button :: proc(
+	id: u64,
+	a: Rect,
+	ic: Icon,
+	tip := "",
+	on := false,
+	enabled := true,
+	tip_above := false,
+	style := Icon_Style.Ghost,
+) -> bool {
 	name := tip
 	if k := strings.index(tip, "  "); k >= 0 do name = tip[:k]
 	hit := enabled && clicked(id, a, "button", name)
@@ -487,25 +503,42 @@ icon_button :: proc(id: u64, a: Rect, ic: Icon, tip := "", on := false, enabled 
 	return hit
 }
 
-// A rounded outline drawn in dashes (the renderer strokes solid only).
-dashed :: proc(a: Rect, color: Color, dash: f32 = 6, gap: f32 = 4) {
-	t := 1.5 / dpr() * 2
-	for x := a.x + 8; x < a.x + a.w - 8; x += dash + gap {
-		w := min(dash, a.x + a.w - 8 - x)
-		rect({x, a.y, w, t}, color)
-		rect({x, a.y + a.h - t, w, t}, color)
-	}
-	for y := a.y + 8; y < a.y + a.h - 8; y += dash + gap {
-		h := min(dash, a.y + a.h - 8 - y)
-		rect({a.x, y, t, h}, color)
-		rect({a.x + a.w - t, y, t, h}, color)
-	}
+// A rounded dashed outline; the shader dashes along the curve so the corners close up.
+dashed :: proc(a: Rect, color: Color, radius: f32 = 8, width: f32 = 1.5) {
+	d := dpr()
+	r.batch_push(
+		&r.st.batch,
+		r.Instance {
+			rect = {a.x * d, a.y * d, a.w * d, a.h * d},
+			radii = radius * d,
+			clip = clip_dev(),
+			color1 = color,
+			params = {1, width * d, 0, 1},
+			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.None), 0, u8(r.Stroke_Align.Inside)},
+			extra = {0, u16(r.Stroke_Style.Dashed) | r.STROKE_THIN},
+		},
+	)
 }
 
 // A one-line text field: click to focus (selecting everything), Enter or a click elsewhere
 // commits, Escape cancels. Returns true with the text when committed.
 // Its text sits pad from the left edge, so a field swapped in for a label at a.x + pad doesn't move it.
-field :: proc(id: u64, a: Rect, value: string, size: f32 = BODY, align_right := false, placeholder := "", blur_commits := true, weight := Weight.Regular, pad: f32 = 8, frame := true, label := "") -> (string, bool) {
+field :: proc(
+	id: u64,
+	a: Rect,
+	value: string,
+	size: f32 = BODY,
+	align_right := false,
+	placeholder := "",
+	blur_commits := true,
+	weight := Weight.Regular,
+	pad: f32 = 8,
+	frame := true,
+	label := "",
+) -> (
+	string,
+	bool,
+) {
 	focused := ui.focus == id
 	if pressed(id, a, "field", label != "" ? label : placeholder != "" ? placeholder : value) && !focused {
 		field_focus(id, value)
@@ -669,9 +702,9 @@ scroll_to :: proc(s: ^Scroll, view_h, y0, y1: f32) {
 }
 
 Menu_Item :: struct {
-	label:  string,
-	icon:   Icon,
-	danger: bool,
+	label:   string,
+	icon:    Icon,
+	danger:  bool,
 	line:    bool, // a separator above
 	checked: bool, // a radio item that is on
 }

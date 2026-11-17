@@ -128,7 +128,10 @@ in_range :: proc(v: f64) -> bool {
 // too_big reports a number in value beyond MAX_LENGTH, such as the 1e300 of "width: 1e300px".
 too_big :: proc(value: string) -> bool {
 	if contains(value, "url(") || contains(value, "data:") do return false
-	tokens := fields_func(value, proc(r: rune) -> bool {return r == ' ' || r == ',' || r == '/' || r == '(' || r == ')'})
+	tokens := fields_func(
+		value,
+		proc(r: rune) -> bool {return r == ' ' || r == ',' || r == '/' || r == '(' || r == ')'},
+	)
 	for token in tokens {
 		end := len(token)
 		for end > 0 && (token[end - 1] >= 'a' && token[end - 1] <= 'z' || token[end - 1] == '%') do end -= 1

@@ -109,8 +109,12 @@ load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	root := new(Box)
 	root.id, root.name, root.clip, root.align = id, clean_name(name), true, .Stretch
 	if root.name == "" do root.name = "Frame"
-	root.w, root.h = fixed(card_side(el, "data-width", DEFAULT_FRAME_W)), fixed(card_side(el, "data-height", DEFAULT_FRAME_H))
-	doc := Document{root = root, next_id = max(1, s.next_id)}
+	root.w, root.h =
+		fixed(card_side(el, "data-width", DEFAULT_FRAME_W)), fixed(card_side(el, "data-height", DEFAULT_FRAME_H))
+	doc := Document {
+		root    = root,
+		next_id = max(1, s.next_id),
+	}
 	styles := make(Styles)
 	for d in decls_of_attr(el) do styles[d.prop] = d.value
 	if len(styles) > 0 {

@@ -41,28 +41,28 @@ import sdl "vendor:sdl3"
 // and what it said goes to path.log beside the video, at its time in the video.
 
 Script :: struct {
-	steps:      [dynamic]string,
-	at:         int,
-	pending:    [dynamic]string,
-	on:         bool,
-	wait_until: f64,
-	idle_since: f64,
-	shot:       string,
-	record:     ^libc.FILE,
-	record_w:   u32,
-	record_h:   u32,
-	record_n:   int,
+	steps:       [dynamic]string,
+	at:          int,
+	pending:     [dynamic]string,
+	on:          bool,
+	wait_until:  f64,
+	idle_since:  f64,
+	shot:        string,
+	record:      ^libc.FILE,
+	record_w:    u32,
+	record_h:    u32,
+	record_n:    int,
 	record_path: string,
-	tail:       int, // frames still to record after the last thing that happened
-	caption:    string, // owned; shown over recordings
-	gen:        [dynamic]string, // steps the running step adds, to run next
-	refs:       [dynamic]Ref, // the last snapshot's, e1 first
-	settled:    bool, // the screen settled for the step about to aim at a target
-	idle_max:   f64,
-	failed:     bool,
-	log:        ^libc.FILE, // the recording's
-	ticker:     [3]string, // owned; the last steps, newest last
-	no_ticker:  bool,
+	tail:        int, // frames still to record after the last thing that happened
+	caption:     string, // owned; shown over recordings
+	gen:         [dynamic]string, // steps the running step adds, to run next
+	refs:        [dynamic]Ref, // the last snapshot's, e1 first
+	settled:     bool, // the screen settled for the step about to aim at a target
+	idle_max:    f64,
+	failed:      bool,
+	log:         ^libc.FILE, // the recording's
+	ticker:      [3]string, // owned; the last steps, newest last
+	no_ticker:   bool,
 }
 
 script: Script
@@ -163,10 +163,23 @@ script_step :: proc() {
 		script.wait_until = 0
 	}
 	if script.idle_since > 0 {
-		settled := r.pending_loads() == 0 && !r.st.more_frames && !ui.busy && len(r.host.image_requests) == 0 && len(r.host.font_requests) == 0
+		settled :=
+			r.pending_loads() == 0 &&
+			!r.st.more_frames &&
+			!ui.busy &&
+			len(r.host.image_requests) == 0 &&
+			len(r.host.font_requests) == 0
 		if !settled && now() - script.idle_since < script.idle_max do return
 		if !settled && script.idle_max >= 15 {
-			say("idle: gave up after %.0f s: %d loads pending, more frames %v, ui busy %v, %d images and %d fonts asked", script.idle_max, r.pending_loads(), r.st.more_frames, ui.busy, len(r.host.image_requests), len(r.host.font_requests))
+			say(
+				"idle: gave up after %.0f s: %d loads pending, more frames %v, ui busy %v, %d images and %d fonts asked",
+				script.idle_max,
+				r.pending_loads(),
+				r.st.more_frames,
+				ui.busy,
+				len(r.host.image_requests),
+				len(r.host.font_requests),
+			)
 		}
 		script.idle_since = 0
 	}
@@ -490,7 +503,14 @@ say_state :: proc() {
 	case .Editor:
 		pg := ""
 		for p in app.pages do if p.id == app.page do pg = p.name
-		say("at project %q, page %q (%d pages), %d frames, tool %v", app.project.name, pg, len(app.pages), len(app.frames), app.tool)
+		say(
+			"at project %q, page %q (%d pages), %d frames, tool %v",
+			app.project.name,
+			pg,
+			len(app.pages),
+			len(app.frames),
+			app.tool,
+		)
 		say("camera %.1f,%.1f zoom %.3f", r.st.cam.x, r.st.cam.y, r.st.cam.zoom)
 		say("selection: %s", strings.join(app.selection[:], ", ", frame_alloc()))
 		for id in app.selection {
@@ -504,11 +524,26 @@ say_state :: proc() {
 		say("undo %d, redo %d", len(app.undo), len(app.redo))
 		open := 0
 		for c in app.comments do if c.resolved_at == 0 do open += 1
-		say("focus %v, comments %d open of %d, panel %v, %d frames with states", app.focus, open, len(app.comments), app.comments_open, len(app.states))
+		say(
+			"focus %v, comments %d open of %d, panel %v, %d frames with states",
+			app.focus,
+			open,
+			len(app.comments),
+			app.comments_open,
+			len(app.states),
+		)
 		for fid, st in app.shown do say("  %s shows state %q", frame_key(fid), st)
 	}
 	say("history: %d back, %d forward", len(nav.back), len(nav.fwd))
-	say("window %.0fx%.0f points at %.1fx; pending loads %d; last frame %d instances, %d draws", plat.w, plat.h, plat.density, r.pending_loads(), r.st.stats.instances, r.st.stats.draw_calls)
+	say(
+		"window %.0fx%.0f points at %.1fx; pending loads %d; last frame %d instances, %d draws",
+		plat.w,
+		plat.h,
+		plat.density,
+		r.pending_loads(),
+		r.st.stats.instances,
+		r.st.stats.draw_calls,
+	)
 	if app.toast != "" && now() - app.toast_t < 3 do say("toast %q", app.toast)
 }
 
@@ -674,7 +709,13 @@ say_snapshot :: proc() {
 	case .Editor:
 		pg := ""
 		for p in app.pages do if p.id == app.page do pg = p.name
-		say("project %q, page %q, tool %v, selection: %s", app.project.name, pg, app.tool, strings.join(app.selection[:], ", ", frame_alloc()))
+		say(
+			"project %q, page %q, tool %v, selection: %s",
+			app.project.name,
+			pg,
+			app.tool,
+			strings.join(app.selection[:], ", ", frame_alloc()),
+		)
 	}
 	ts := screen_targets()
 	for ref in script.refs {

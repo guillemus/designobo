@@ -18,8 +18,14 @@ libs=(harfbuzz freetype sheenbidi unibreak svgr)
 out="$PWD/../build/lib"
 
 hash_cmd() { shasum -a 256 "$@"; }
-command -v cargo >/dev/null || { echo "cargo not found (install rustup: https://rustup.rs)" >&2; exit 1; }
-stamp="$( (cat build.sh config/* $(find svgr -type f -not -path 'svgr/target/*' | sort); cc --version | head -1) | hash_cmd | cut -d' ' -f1)"
+command -v cargo >/dev/null || {
+	echo "cargo not found (install rustup: https://rustup.rs)" >&2
+	exit 1
+}
+stamp="$( (
+	cat build.sh config/* $(find svgr -type f -not -path 'svgr/target/*' | sort)
+	cc --version | head -1
+) | hash_cmd | cut -d' ' -f1)"
 complete=1
 for l in "${libs[@]}"; do
 	[ -f "$out/lib$l.a" ] || complete=0
@@ -39,7 +45,10 @@ for entry in "${sources[@]}"; do
 		mv "$file.part" "$file"
 	fi
 	got="$(hash_cmd "$file" | cut -d' ' -f1)"
-	[ "$got" = "$sum" ] || { echo "$file: sha256 $got, want $sum" >&2; exit 1; }
+	[ "$got" = "$sum" ] || {
+		echo "$file: sha256 $got, want $sum" >&2
+		exit 1
+	}
 	tar -xf "$file" -C .cache/src
 done
 src="$PWD/.cache/src"

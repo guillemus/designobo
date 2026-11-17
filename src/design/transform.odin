@@ -37,7 +37,10 @@ transform_decl :: proc(c: ^Computer, d: Decl) -> bool {
 			bad(c, d, "use an angle around z, such as 45deg")
 			return false
 		}
-		st.rotate = Transform_Fn{kind = .Rotate, x = Length{value = deg}}
+		st.rotate = Transform_Fn {
+			kind = .Rotate,
+			x = Length{value = deg},
+		}
 	case "scale":
 		if v == "none" {
 			st.scale = nil
@@ -101,9 +104,13 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			fn, ok = scale_fn(values, arity)
 			switch name {
 			case "scalex":
-				fn.y = Length{value = 1}
+				fn.y = Length {
+					value = 1,
+				}
 			case "scaley":
-				fn.x, fn.y = Length{value = 1}, fn.x
+				fn.x, fn.y = Length {
+						value = 1,
+					}, fn.x
 			case "scale3d":
 				ok = ok && len(values) == 3
 			}
@@ -122,7 +129,11 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			continue
 		}
 		if !ok {
-			bad(c, d, "use translate() with lengths or percentages, scale() with positive numbers and rotate() or skew() with angles")
+			bad(
+				c,
+				d,
+				"use translate() with lengths or percentages, scale() with positive numbers and rotate() or skew() with angles",
+			)
 			return nil, false
 		}
 		append(&fns, fn)

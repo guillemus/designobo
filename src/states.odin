@@ -207,7 +207,9 @@ states_panel :: proc() {
 	}
 	for ch in chips {
 		b := Rect{p.x + fx + ch.r.x, p.y + ch.r.y, ch.r.w, ch.r.h}
-		on := ch.axis == shown_axis && ch.value == shown_value || ch.value == "default" && (shown == "" || ch.axis != shown_axis)
+		on :=
+			ch.axis == shown_axis && ch.value == shown_value ||
+			ch.value == "default" && (shown == "" || ch.axis != shown_axis)
 		bid := id_of(tprintf("state-chip %s=%s", ch.axis, ch.value))
 		if clicked(bid, b, "state", ch.value == "default" ? tprintf("%s default", ch.axis) : ch.value) && !on {
 			pick_state(fid, ch.axis, ch.value)

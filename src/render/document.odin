@@ -279,7 +279,13 @@ text_from_design :: proc(fr: ^Frame, n: ^Node, t: ^d.Text) {
 		sp := Span {
 			start    = at,
 			end      = at + u32(len(shown)),
-			font     = u16(font_intern(s.font_family.? or_else family, i32(s.font_weight.? or_else int(weight)), s.italic.? or_else ty.italic)),
+			font     = u16(
+				font_intern(
+					s.font_family.? or_else family,
+					i32(s.font_weight.? or_else int(weight)),
+					s.italic.? or_else ty.italic,
+				),
+			),
 			color    = n.fill,
 			features = n.features,
 		}

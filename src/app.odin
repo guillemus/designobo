@@ -24,43 +24,43 @@ Tool :: enum u8 {
 }
 
 App :: struct {
-	screen:     Screen,
-	projects:   [dynamic]Project,
-	project:    Project,
-	pages:      [dynamic]Page,
-	page:       i64,
+	screen:          Screen,
+	projects:        [dynamic]Project,
+	project:         Project,
+	pages:           [dynamic]Page,
+	page:            i64,
 	// The open project's designs (or the dashboard covers'), in designs_arena, and the page's
 	// frames among them in paint order.
-	designs:    ^Designs,
-	designs_arena: virtual.Arena,
-	frames:     [dynamic]^Design,
-	selection:  [dynamic]string, // renderer node ids, owned
-	tool:       Tool,
-	undo:       [dynamic]Change,
-	redo:       [dynamic]Change,
-	tx:         Change,
-	tx_depth:   int,
-	toast:      string,
-	toast_t:    f64,
-	cam_saved:  [3]f64,
-	cam_dirty:  f64, // when the camera last moved, 0 when saved
-	covers:     bool, // the scene holds the dashboard's cover frames
-	edit_arena: virtual.Arena,
-	focus:      bool, // Focus mode: the canvas without the side panels
+	designs:         ^Designs,
+	designs_arena:   virtual.Arena,
+	frames:          [dynamic]^Design,
+	selection:       [dynamic]string, // renderer node ids, owned
+	tool:            Tool,
+	undo:            [dynamic]Change,
+	redo:            [dynamic]Change,
+	tx:              Change,
+	tx_depth:        int,
+	toast:           string,
+	toast_t:         f64,
+	cam_saved:       [3]f64,
+	cam_dirty:       f64, // when the camera last moved, 0 when saved
+	covers:          bool, // the scene holds the dashboard's cover frames
+	edit_arena:      virtual.Arena,
+	focus:           bool, // Focus mode: the canvas without the side panels
 	// The page's frames that have states, their names, and the state each frame shows (owned).
-	states:         map[i64][dynamic]string,
-	states_arena:   virtual.Arena,
-	shown:          map[i64]string,
-	comments:       [dynamic]Comment,
-	comments_arena: virtual.Arena,
-	comments_open:  bool,
-	comments_tab:   int,
+	states:          map[i64][dynamic]string,
+	states_arena:    virtual.Arena,
+	shown:           map[i64]string,
+	comments:        [dynamic]Comment,
+	comments_arena:  virtual.Arena,
+	comments_open:   bool,
+	comments_tab:    int,
 	comments_scroll: Scroll,
-	comment_sel:    i64,
-	draft:          Draft,
-	db_version:     i64,
+	comment_sel:     i64,
+	draft:           Draft,
+	db_version:      i64,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
-	bare:           bool,
+	bare:            bool,
 }
 
 app: App
@@ -139,7 +139,10 @@ page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
 	if app.designs == nil do return
 	for f in app.designs.frames do if f.page == app.page do append(&app.frames, f)
-	slice.sort_by(app.frames[:], proc(a, b: ^Design) -> bool {return a.position < b.position || a.position == b.position && a.id < b.id})
+	slice.sort_by(
+		app.frames[:],
+		proc(a, b: ^Design) -> bool {return a.position < b.position || a.position == b.position && a.id < b.id},
+	)
 }
 
 // draw_frame draws f on the canvas in the state it shows, its instances expanded.
@@ -224,7 +227,11 @@ open_project :: proc(id: i64, page: i64 = 0) {
 		s := db_prepare(`SELECT name, page FROM projects WHERE id = ?`, id)
 		if sqlite3_step(s) == SQLITE_ROW {
 			delete(app.project.name)
-			app.project = Project{id = id, name = col_text(s, 0), page = col_int(s, 1)}
+			app.project = Project {
+				id   = id,
+				name = col_text(s, 0),
+				page = col_int(s, 1),
+			}
 		}
 		sqlite3_finalize(s)
 	}
@@ -397,7 +404,13 @@ snap_of :: proc(c: ^Change, id: i64) -> Snap {
 	for name, i in f.stored.states do st.states[i] = strings.clone(name)
 	st.changes = make([dynamic]d.Change_Row, len(st.changes))
 	for row, i in f.stored.changes {
-		st.changes[i] = {strings.clone(row.owner), strings.clone(row.layer), strings.clone(row.kind), strings.clone(row.key), strings.clone(row.value)}
+		st.changes[i] = {
+			strings.clone(row.owner),
+			strings.clone(row.layer),
+			strings.clone(row.kind),
+			strings.clone(row.key),
+			strings.clone(row.value),
+		}
 	}
 	return {id, f.page, f.position, true, strings.clone(f.name), f.x, f.y, st}
 }
@@ -511,7 +524,16 @@ apply_snaps :: proc(snaps: []Snap) {
 		f.stored.html, f.stored.next_id = strings.clone(s.stored.html), s.stored.next_id
 		for name in s.stored.states do append(&f.stored.states, strings.clone(name))
 		for row in s.stored.changes {
-			append(&f.stored.changes, d.Change_Row{strings.clone(row.owner), strings.clone(row.layer), strings.clone(row.kind), strings.clone(row.key), strings.clone(row.value)})
+			append(
+				&f.stored.changes,
+				d.Change_Row {
+					strings.clone(row.owner),
+					strings.clone(row.layer),
+					strings.clone(row.kind),
+					strings.clone(row.key),
+					strings.clone(row.value),
+				},
+			)
 		}
 		write_design(f)
 	}
@@ -583,7 +605,11 @@ outside_changes :: proc() -> bool {
 
 @(private = "file")
 reload_page :: proc() {
-	s := db_prepare(`SELECT name, (SELECT count(*) FROM pages WHERE id = ? AND project = projects.id) FROM projects WHERE id = ?`, app.page, app.project.id)
+	s := db_prepare(
+		`SELECT name, (SELECT count(*) FROM pages WHERE id = ? AND project = projects.id) FROM projects WHERE id = ?`,
+		app.page,
+		app.project.id,
+	)
 	exists := sqlite3_step(s) == SQLITE_ROW
 	name := exists ? col_text(s, 0) : ""
 	page_exists := exists && col_int(s, 1) > 0

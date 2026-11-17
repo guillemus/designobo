@@ -30,7 +30,16 @@ new_doc :: proc(t: ^testing.T) -> Document {
 	return doc
 }
 
-write_into :: proc(t: ^testing.T, doc: Document, parent_id, src: string, lib: ^Library = nil, loc := #caller_location) -> (Document, Write_Result) {
+write_into :: proc(
+	t: ^testing.T,
+	doc: Document,
+	parent_id, src: string,
+	lib: ^Library = nil,
+	loc := #caller_location,
+) -> (
+	Document,
+	Write_Result,
+) {
 	out, res, err := insert_html(doc, Into{parent_id = parent_id}, src, lib)
 	ok_or_fail(t, err, loc)
 	return out, res
@@ -170,7 +179,16 @@ new_lib :: proc() -> ^Test_Lib {
 State_Styles :: map[string]map[string]Styles
 
 // lib_frame adds a frame made of html to the library, its states styling layers by name.
-lib_frame :: proc(t: ^testing.T, l: ^Test_Lib, file: i64, name: string, root: Styles, src: string, states: State_Styles = nil, loc := #caller_location) -> Document {
+lib_frame :: proc(
+	t: ^testing.T,
+	l: ^Test_Lib,
+	file: i64,
+	name: string,
+	root: Styles,
+	src: string,
+	states: State_Styles = nil,
+	loc := #caller_location,
+) -> Document {
 	styles := S("width", "400px", "height", "300px")
 	for k, v in root do styles[k] = v
 	doc, _, err := new_document(file, name, styles)
@@ -180,10 +198,20 @@ lib_frame :: proc(t: ^testing.T, l: ^Test_Lib, file: i64, name: string, root: St
 	for state in sorted_keys(states) {
 		layers := states[state]
 		for layer in sorted_keys(layers) {
-			doc = edit_in_state(t, doc, state, &l.lib, Edit_Op{id = id_named(t, doc, layer, loc), styles = layers[layer]})
+			doc = edit_in_state(
+				t,
+				doc,
+				state,
+				&l.lib,
+				Edit_Op{id = id_named(t, doc, layer, loc), styles = layers[layer]},
+			)
 		}
 	}
-	l.frames[file] = Component{file = file, name = name, doc = doc}
+	l.frames[file] = Component {
+		file = file,
+		name = name,
+		doc  = doc,
+	}
 	return doc
 }
 

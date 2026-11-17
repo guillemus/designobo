@@ -106,7 +106,14 @@ composer :: proc() {
 	stroke(box, SMALL, 1, LINE)
 	block(box)
 	fid := id_of(COMPOSER_ID)
-	body, done := field(fid, {box.x + 8, box.y + 8, box.w - 56, 30}, "", BODY, placeholder = "Comment for the agent…", blur_commits = false)
+	body, done := field(
+		fid,
+		{box.x + 8, box.y + 8, box.w - 56, 30},
+		"",
+		BODY,
+		placeholder = "Comment for the agent…",
+		blur_commits = false,
+	)
 	text := done ? body : string(ui.field[:])
 	ready := strings.trim_space(text) != ""
 	send := Rect{box.x + box.w - 42, box.y + 7, 32, 32}
@@ -116,7 +123,14 @@ composer :: proc() {
 	icon_in(.Arrow_Up, send, ready ? WHITE : MUTED)
 	if ready && is_hot(sid) do set_cursor(.Pointer)
 	if (done || sent) && ready {
-		add_comment(app.project.id, app.draft.frame, app.draft.node, app.draft.x, app.draft.y, strings.trim_space(text))
+		add_comment(
+			app.project.id,
+			app.draft.frame,
+			app.draft.node,
+			app.draft.x,
+			app.draft.y,
+			strings.trim_space(text),
+		)
 		project_touch(app.project.id)
 		comment_cancel()
 		comments_reload()
@@ -157,7 +171,8 @@ comments_panel :: proc() {
 	list := Rect{p.x, HEADER_H + 56, p.w, plat.h - HEADER_H - 56}
 	want_resolved := app.comments_tab == 1
 	if (want_resolved ? resolved : open) == 0 {
-		msg := want_resolved ? "No resolved comments yet." : "No open comments. Press the comment button and click a frame to leave one for the agent."
+		msg :=
+			want_resolved ? "No resolved comments yet." : "No open comments. Press the comment button and click a frame to leave one for the agent."
 		y := list.y + 16
 		for line in strings.split_lines(fit_lines(msg, BODY, p.w - 32, 4), frame_alloc()) {
 			mid_text(x, y + 10, line, BODY, MUTED)
@@ -187,7 +202,14 @@ comments_panel :: proc() {
 		dot := Rect{card.x + 10, card.y + 12, 20, 20}
 		rrect(dot, SMALL, cm.author == "you" ? ACCENT : AGENT)
 		initial := is_open ? tprintf("%d", num) : strings.to_upper(who[:1], frame_alloc())
-		mid_text(dot.x + (dot.w - measure(initial, SMALL, .Semibold)) / 2, dot.y + 10, initial, SMALL, WHITE, .Semibold)
+		mid_text(
+			dot.x + (dot.w - measure(initial, SMALL, .Semibold)) / 2,
+			dot.y + 10,
+			initial,
+			SMALL,
+			WHITE,
+			.Semibold,
+		)
 		wx := mid_text(card.x + 38, card.y + 22, who, BODY, TEXT, .Semibold)
 		mid_text(card.x + 38 + wx + 8, card.y + 22, ago(cm.created_at), SMALL, MUTED, .Regular)
 		on_frame := cm.page == 0 ? "on a deleted frame" : tprintf("on %s", cm.frame_name)
@@ -198,7 +220,14 @@ comments_panel :: proc() {
 			ty += 21
 		}
 		if cm.resolution != "" {
-			mid_text(card.x + 38, ty + 2, fit(tprintf("Resolved: %s", cm.resolution), SMALL, card.w - 50, .Regular), SMALL, MUTED, .Regular)
+			mid_text(
+				card.x + 38,
+				ty + 2,
+				fit(tprintf("Resolved: %s", cm.resolution), SMALL, card.w - 50, .Regular),
+				SMALL,
+				MUTED,
+				.Regular,
+			)
 		}
 
 		if hot {

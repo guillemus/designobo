@@ -1,5 +1,7 @@
 package css
 
+import d "../../src/design"
+import r "../../src/render"
 import "core:encoding/json"
 import "core:fmt"
 import "core:image"
@@ -11,8 +13,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import d "../../src/design"
-import r "../../src/render"
 import sdl "vendor:sdl3"
 
 // The CSS test: every fixture (layout/, paint/, text/, elements/: HTML as an agent writes it into
@@ -32,7 +32,12 @@ ROOT :: HERE + "/../.."
 CHROME_DIR :: ROOT + "/build/css/chrome/"
 OUT_DIR :: ROOT + "/build/css/out/"
 BASELINE :: HERE + "/baseline.json"
-FONTS :: [4][]u8{#load("../../assets/fonts/InterVariable.ttf"), #load("../../assets/fonts/InterVariable-Italic.ttf"), #load("../../assets/fonts/NotoColorEmoji-COLRv1.ttf"), #load("../../assets/fonts/FunnelDisplay-Variable.ttf")}
+FONTS :: [4][]u8 {
+	#load("../../assets/fonts/InterVariable.ttf"),
+	#load("../../assets/fonts/InterVariable-Italic.ttf"),
+	#load("../../assets/fonts/NotoColorEmoji-COLRv1.ttf"),
+	#load("../../assets/fonts/FunnelDisplay-Variable.ttf"),
+}
 
 // Device px per CSS px: what a retina screen shows, where 1px edges matter.
 SCALE :: 2
@@ -98,7 +103,15 @@ main :: proc() {
 			detail = fmt.tprintf("%5.2f%% px off", 100 * f64(res.pixels) / f64(total))
 			if n := len(res.boxes); n > 0 do detail = fmt.tprintf("%s, %d box(es) off", detail, n)
 		}
-		fmt.printfln("[%2d/%d %4.1fs] %-4s %-34s %s", i + 1, len(fixtures), time.duration_seconds(time.since(start)), status, name, detail)
+		fmt.printfln(
+			"[%2d/%d %4.1fs] %-4s %-34s %s",
+			i + 1,
+			len(fixtures),
+			time.duration_seconds(time.since(start)),
+			status,
+			name,
+			detail,
+		)
 		if status == "FAIL" {
 			for p in problems do fmt.printfln("      %s", p)
 			for line in report do fmt.printfln("      . %s", line)
@@ -168,12 +181,12 @@ die :: proc(what: string) -> ! {
 // A fixture as the canvas gets it: a frame of the size, the HTML written into its root, and the
 // document the library keeps, loaded and expanded as the canvas draws it.
 Canvas_Frame :: struct {
-	doc:        d.Document,
-	root:       string,
+	doc:      d.Document,
+	root:     string,
 	// ids maps each layer name to its node id; the outermost when a name repeats (a text element
 	// with a background is a box around a text node of the same name).
-	ids:        map[string]string,
-	warnings:   [dynamic]string,
+	ids:      map[string]string,
+	warnings: [dynamic]string,
 }
 
 canvas_frame :: proc(html: string, w, h: int) -> (f: Canvas_Frame, err: string) {
@@ -207,7 +220,15 @@ Image :: struct {
 	w, h: int,
 }
 
-draw_fixture :: proc(name: string) -> (res: Known, report: [dynamic]string, images: [3]^Image, total: int, err: string) {
+draw_fixture :: proc(
+	name: string,
+) -> (
+	res: Known,
+	report: [dynamic]string,
+	images: [3]^Image,
+	total: int,
+	err: string,
+) {
 	src, rerr := os.read_entire_file(fmt.tprintf("%s/%s.html", HERE, name), context.allocator)
 	if rerr != nil do return res, report, images, 0, fmt.aprintf("can't read the fixture: %v", rerr)
 	html := string(src)
@@ -232,7 +253,13 @@ draw_fixture :: proc(name: string) -> (res: Known, report: [dynamic]string, imag
 	expected, perr := json.parse(data)
 	if perr != nil do return res, report, images, 0, "chrome boxes don't parse"
 	if canvas.w != chrome.w || canvas.h != chrome.h {
-		return res, report, images, 0, fmt.aprintf("the canvas is %dx%d px, chrome %dx%d", canvas.w, canvas.h, chrome.w, chrome.h)
+		return res, report, images, 0, fmt.aprintf(
+			"the canvas is %dx%d px, chrome %dx%d",
+			canvas.w,
+			canvas.h,
+			chrome.w,
+			chrome.h,
+		)
 	}
 
 	over, diff_image := diff(canvas, chrome)
@@ -321,7 +348,12 @@ shoot :: proc(w, h: int) -> (img: ^Image, settled: bool) {
 		r.host_poll()
 		r.render_begin(true)
 		more := r.render_end()
-		busy := more || r.pending_loads() > 0 || len(r.host.font_requests) > 0 || len(r.host.file_requests) > 0 || len(r.host.image_requests) > 0
+		busy :=
+			more ||
+			r.pending_loads() > 0 ||
+			len(r.host.font_requests) > 0 ||
+			len(r.host.file_requests) > 0 ||
+			len(r.host.image_requests) > 0
 		if frames >= 1 && !busy && !r.st.zooming {
 			settled = true
 			break

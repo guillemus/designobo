@@ -58,7 +58,12 @@ palette_open :: proc() {
 	if pal.open do return
 	ui.menu = 0
 	free_all(virtual.arena_allocator(&pal.arena))
-	pal = {open = true, opened_at = ui.t, arena = pal.arena, mouse = plat.mouse}
+	pal = {
+		open      = true,
+		opened_at = ui.t,
+		arena     = pal.arena,
+		mouse     = plat.mouse,
+	}
 	a := virtual.arena_allocator(&pal.arena)
 	pal.items = make([dynamic]Palette_Item, a)
 	pal.shown = make([dynamic]int, a)
@@ -96,7 +101,16 @@ palette_load :: proc(a := context.allocator) {
 	for sqlite3_step(s) == SQLITE_ROW {
 		name := col_text(s, 1, a)
 		if name == "" do name = "Untitled project"
-		append(&pal.items, Palette_Item{kind = .Project, label = name, detail = "Project", project = col_int(s, 0), edited = col_int(s, 2)})
+		append(
+			&pal.items,
+			Palette_Item {
+				kind = .Project,
+				label = name,
+				detail = "Project",
+				project = col_int(s, 0),
+				edited = col_int(s, 2),
+			},
+		)
 	}
 	sqlite3_finalize(s)
 	s = db_prepare(
@@ -107,7 +121,17 @@ palette_load :: proc(a := context.allocator) {
 	for sqlite3_step(s) == SQLITE_ROW {
 		// A project's only page is the project itself.
 		if col_int(s, 5) < 2 do continue
-		append(&pal.items, Palette_Item{kind = .Page, label = col_text(s, 1, a), detail = col_text(s, 3, a), page = col_int(s, 0), project = col_int(s, 2), edited = col_int(s, 4)})
+		append(
+			&pal.items,
+			Palette_Item {
+				kind = .Page,
+				label = col_text(s, 1, a),
+				detail = col_text(s, 3, a),
+				page = col_int(s, 0),
+				project = col_int(s, 2),
+				edited = col_int(s, 4),
+			},
+		)
 	}
 	sqlite3_finalize(s)
 	s = db_prepare(
@@ -119,7 +143,18 @@ palette_load :: proc(a := context.allocator) {
 	for sqlite3_step(s) == SQLITE_ROW {
 		project := col_text(s, 5, a)
 		detail := col_int(s, 7) > 1 ? strings.concatenate({project, " · ", col_text(s, 3, a)}, a) : project
-		append(&pal.items, Palette_Item{kind = .Frame, label = col_text(s, 1, a), detail = detail, frame = col_int(s, 0), page = col_int(s, 2), project = col_int(s, 4), edited = col_int(s, 6)})
+		append(
+			&pal.items,
+			Palette_Item {
+				kind = .Frame,
+				label = col_text(s, 1, a),
+				detail = detail,
+				frame = col_int(s, 0),
+				page = col_int(s, 2),
+				project = col_int(s, 4),
+				edited = col_int(s, 6),
+			},
+		)
 	}
 	sqlite3_finalize(s)
 }
@@ -289,7 +324,16 @@ palette :: proc() {
 	stroke(a, 12, 1, LINE)
 
 	icon_in(.Search, {a.x + 18, a.y, 16, 56}, MUTED)
-	field(fid, {a.x + 40, a.y + 10, a.w - 56, 36}, "", BODY + 2, placeholder = "Search projects, pages and frames", blur_commits = false, frame = false, label = "Palette")
+	field(
+		fid,
+		{a.x + 40, a.y + 10, a.w - 56, 36},
+		"",
+		BODY + 2,
+		placeholder = "Search projects, pages and frames",
+		blur_commits = false,
+		frame = false,
+		label = "Palette",
+	)
 	if ui.focus != fid do field_focus(fid, pal.last_q)
 	typed := string(ui.field[:])
 	if typed != pal.last_q {

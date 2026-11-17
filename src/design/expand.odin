@@ -117,7 +117,10 @@ settings_of :: proc(changes: map[string]Change) -> map[string]Change {
 	for id, change in changes {
 		if !change_sets_instance(change) do continue
 		if out == nil do out = make(map[string]Change)
-		out[id] = Change{state = change.state, props = change.props}
+		out[id] = Change {
+			state = change.state,
+			props = change.props,
+		}
 	}
 	return out
 }
@@ -131,12 +134,23 @@ with_stack :: proc(stack: []i64, file: i64) -> []i64 {
 
 // expander_component is an instance's component tree in its state, with its props and the
 // style its tag gives the root, its ids still the component's own.
-expander_component :: proc(e: ^Expander, c: Component, inst: ^Instance, stack: []i64, depth: int) -> (^Box, Root_Size) {
+expander_component :: proc(
+	e: ^Expander,
+	c: Component,
+	inst: ^Instance,
+	stack: []i64,
+	depth: int,
+) -> (
+	^Box,
+	Root_Size,
+) {
 	root, size := expander_frame(e, c.doc, inst.state, with_stack(stack, c.file), depth + 1)
 	root = apply_props(root, inst.props, signature_of(c.doc))
 	if len(inst.css) > 0 {
 		changes := make(map[string]Change)
-		changes[root.id] = Change{css = inst.css}
+		changes[root.id] = Change {
+			css = inst.css,
+		}
 		root = apply_changes(root, changes)
 	}
 	return root, size
@@ -149,7 +163,14 @@ expander_component :: proc(e: ^Expander, c: Component, inst: ^Instance, stack: [
 // Layers keep their inherited text styles resolved, so each part is moved from what it was
 // resolved against to where it is drawn, as CSS inheritance would: the component, written as a
 // frame of its own, to the instance's place; slot content, written in the host, to its slot box.
-expander_instance :: proc(e: ^Expander, inst: ^Instance, in_: Inherited, stack: []i64, depth: int, host: map[string]Change) -> ^Box {
+expander_instance :: proc(
+	e: ^Expander,
+	inst: ^Instance,
+	in_: Inherited,
+	stack: []i64,
+	depth: int,
+	host: map[string]Change,
+) -> ^Box {
 	in_stack := false
 	for f in stack do if f == inst.component do in_stack = true
 	c, ok := lookup(e.lib, inst.component)

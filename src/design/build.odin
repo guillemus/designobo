@@ -24,9 +24,23 @@ group_of :: proc(prop, value: string) -> Prop_Group {
 		v := lower(value)
 		if v == "flex" || v == "inline-flex" || v == "grid" || v == "inline-grid" do return .Layout
 		return .Base
-	case prop == "flex-direction" || prop == "flex-wrap" || prop == "row-gap" || prop == "column-gap" || prop == "align-items" || prop == "justify-content" || has_prefix(prop, "padding") || prop == "list-style-type" || prop == "justify-items" || prop == "align-content" || has_prefix(prop, "grid-template") || has_prefix(prop, "grid-auto"):
+	case prop == "flex-direction" ||
+	     prop == "flex-wrap" ||
+	     prop == "row-gap" ||
+	     prop == "column-gap" ||
+	     prop == "align-items" ||
+	     prop == "justify-content" ||
+	     has_prefix(prop, "padding") ||
+	     prop == "list-style-type" ||
+	     prop == "justify-items" ||
+	     prop == "align-content" ||
+	     has_prefix(prop, "grid-template") ||
+	     has_prefix(prop, "grid-auto"):
 		return .Layout
-	case has_prefix(prop, "background") || has_prefix(prop, "border") || has_prefix(prop, "outline") || prop == "box-shadow":
+	case has_prefix(prop, "background") ||
+	     has_prefix(prop, "border") ||
+	     has_prefix(prop, "outline") ||
+	     prop == "box-shadow":
 		return .Paint
 	case has_prefix(prop, "object-"):
 		return .Image
@@ -74,7 +88,12 @@ warn_inert :: proc(n: Node, decls: []Decl, sc: Scope, direct: bool) {
 style_is_flex :: proc(st: ^Style) -> bool {return st.display == "flex" || st.display == "inline-flex"}
 
 style_is_inline_level :: proc(st: ^Style) -> bool {
-	return st.display == "inline" || st.display == "inline-block" || st.display == "inline-flex" || st.display == "inline-grid"
+	return(
+		st.display == "inline" ||
+		st.display == "inline-block" ||
+		st.display == "inline-flex" ||
+		st.display == "inline-grid" \
+	)
 }
 
 border_visible :: proc(b: Border_Side) -> bool {return b.width > 0 && border_has_style(b)}
@@ -98,7 +117,13 @@ offset :: proc(v: Maybe(f64), border: f64) -> Maybe(f64) {
 apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 	b.absolute = st.position == "absolute"
 	if !b.absolute && (st.left != nil || st.top != nil || st.right != nil || st.bottom != nil) {
-		warn(sc, "top/left/right/bottom", "", "offsets only move absolutely positioned nodes", "add position: absolute, or use padding and gap")
+		warn(
+			sc,
+			"top/left/right/bottom",
+			"",
+			"offsets only move absolutely positioned nodes",
+			"add position: absolute, or use padding and gap",
+		)
 	}
 
 	b.margin, b.z, b.isolate = st.margin, st.z_index, st.isolate
@@ -137,7 +162,13 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 	if in_grid {
 		b.grid_column, b.grid_row, b.justify_self = st.grid_column, st.grid_row, st.justify_self
 	} else if st.grid_column != {} || st.grid_row != {} {
-		warn(sc, "grid-column/grid-row", "", "only children of a grid are placed in its cells", "put display: grid on the parent")
+		warn(
+			sc,
+			"grid-column/grid-row",
+			"",
+			"only children of a grid are placed in its cells",
+			"put display: grid on the parent",
+		)
 	}
 
 	main := &b.w
@@ -197,7 +228,13 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 				break
 			}
 			if b.w.mode != .Fixed || b.h.mode != .Fixed {
-				warn(sc, "aspect-ratio", format_number(ratio), "aspect-ratio needs a width the server can know", "set width or height in px, or width: 100% inside a parent of known width")
+				warn(
+					sc,
+					"aspect-ratio",
+					format_number(ratio),
+					"aspect-ratio needs a width the server can know",
+					"set width or height in px, or width: 100% inside a parent of known width",
+				)
 			}
 		}
 	}
@@ -228,7 +265,13 @@ apply_paint :: proc(st: ^Style, paint: ^Paint, size: Maybe(Dimensions), sc: Scop
 	if image := trim_space(st.bg_image); image != "" do fill = image_fill(st, image, size, sc)
 	if c, ok := st.bg_color.?; ok && c.a > 0 {
 		if fill != nil {
-			warn(sc, "background-color", color_css(c), "nodes have one fill; the colour under the image or gradient was dropped", "put the colour on a box behind it")
+			warn(
+				sc,
+				"background-color",
+				color_css(c),
+				"nodes have one fill; the colour under the image or gradient was dropped",
+				"put the colour on a box behind it",
+			)
 		} else {
 			fill = Solid{c}
 		}
@@ -249,14 +292,26 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 		case "100% 100%":
 			fit = .Fill
 		case:
-			warn(sc, "background-size", st.bg_size, "only cover, contain and 100% 100% are supported; cover was used", "")
+			warn(
+				sc,
+				"background-size",
+				st.bg_size,
+				"only cover, contain and 100% 100% are supported; cover was used",
+				"",
+			)
 		}
 		position: Position
 		if st.bg_position != "" {
 			if parsed, pok := parse_position(st.bg_position); pok {
 				position = parsed
 			} else {
-				warn(sc, "background-position", st.bg_position, "only keywords and percentages are supported; the top left corner was used", "")
+				warn(
+					sc,
+					"background-position",
+					st.bg_position,
+					"only keywords and percentages are supported; the top left corner was used",
+					"",
+				)
 			}
 		}
 		check_image_url(src, "background-image", sc)
@@ -274,7 +329,13 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 		for part in split_top(args, ',') {
 			for token in split_top(part, ' ') {
 				if c, cok := parse_color(token); cok {
-					warn(sc, "background-image", value, "only linear-gradient() is supported; its first colour was used", "use linear-gradient()")
+					warn(
+						sc,
+						"background-image",
+						value,
+						"only linear-gradient() is supported; its first colour was used",
+						"use linear-gradient()",
+					)
 					return Solid{c}
 				}
 			}
@@ -298,7 +359,13 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 	first := -1
 	for side, i in st.border {
 		if side.width > 0 && side.style == "" {
-			warn(sc, concat("border-", SIDES[i]), px(side.width), "a border without a style draws nothing in CSS", "add a style, such as 1px solid #e5e7eb")
+			warn(
+				sc,
+				concat("border-", SIDES[i]),
+				px(side.width),
+				"a border without a style draws nothing in CSS",
+				"add a style, such as 1px solid #e5e7eb",
+			)
 		}
 		colors[i] = get2(side.color, current)
 		if side.width <= 0 && border_has_style(side) do styled = true
@@ -355,7 +422,13 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 	case -w:
 		stroke.align = .Inside
 	case:
-		warn(sc, "outline-offset", px(st.outline_offset), "outline offsets other than 0, -width/2 and -width are not supported", "")
+		warn(
+			sc,
+			"outline-offset",
+			px(st.outline_offset),
+			"outline offsets other than 0, -width/2 and -width are not supported",
+			"",
+		)
 	}
 	return stroke
 }
@@ -427,7 +500,13 @@ apply_box :: proc(st: ^Style, f: ^Box, ctx: Parent_Ctx, sc: Scope) {
 	case .Row:
 		f.gap = column_gap
 		if f.wrap && has_row && has_column && row_gap != column_gap {
-			warn(sc, "gap", concat(px(row_gap), " ", px(column_gap)), "wrapped rows use one gap for both directions; the column gap was used", "")
+			warn(
+				sc,
+				"gap",
+				concat(px(row_gap), " ", px(column_gap)),
+				"wrapped rows use one gap for both directions; the column gap was used",
+				"",
+			)
 		}
 		if !has_column && has_row && f.wrap do f.gap = row_gap
 	case .None, .Column:
@@ -476,9 +555,21 @@ check_ellipsis :: proc(st: ^Style, text: bool, sc: Scope) {
 	FIX :: "write white-space: nowrap; overflow: hidden; text-overflow: ellipsis on the text element itself"
 	switch {
 	case !text:
-		warn(sc, "text-overflow", "ellipsis", "only truncates the text of the element it is on, not the children of a box", FIX)
+		warn(
+			sc,
+			"text-overflow",
+			"ellipsis",
+			"only truncates the text of the element it is on, not the children of a box",
+			FIX,
+		)
 	case st.line_clamp == 0 && (!st.nowrap || !st.clip):
-		warn(sc, "text-overflow", "ellipsis", "needs white-space: nowrap and overflow: hidden on the same element, so it truncates nothing", FIX)
+		warn(
+			sc,
+			"text-overflow",
+			"ellipsis",
+			"needs white-space: nowrap and overflow: hidden on the same element, so it truncates nothing",
+			FIX,
+		)
 	}
 }
 
@@ -506,14 +597,27 @@ leaf_percent :: proc(st: ^Style, b: ^Base, sc: Scope) {
 			side.dst^ = fixed(v)
 			continue
 		}
-		warn(sc, side.prop, concat(format_number(side.dst.percent), "%"), "percentages on images and svgs need a parent with a fixed size", "use px, or 100% to fill")
+		warn(
+			sc,
+			side.prop,
+			concat(format_number(side.dst.percent), "%"),
+			"percentages on images and svgs need a parent with a fixed size",
+			"use px, or 100% to fill",
+		)
 		side.dst^ = SIZE_HUG
 	}
 }
 
 // fix_leaf_size gives images, svgs and rects a size, which they need: the server cannot measure
 // their content.
-fix_leaf_size :: proc(b: ^Base, intrinsic: [2]Maybe(f64), aspect: Maybe(f64), width: Maybe(f64), sc: Scope, fallback: f64) {
+fix_leaf_size :: proc(
+	b: ^Base,
+	intrinsic: [2]Maybe(f64),
+	aspect: Maybe(f64),
+	width: Maybe(f64),
+	sc: Scope,
+	fallback: f64,
+) {
 	if b.w.mode == .Hug {
 		if w, ok := intrinsic[0].?; ok do b.w = fixed(w)
 	}
@@ -532,7 +636,13 @@ fix_leaf_size :: proc(b: ^Base, intrinsic: [2]Maybe(f64), aspect: Maybe(f64), wi
 	if w, known := width.?; has_ratio && known && b.w.mode == .Fill && b.h.mode == .Hug do b.h = fixed(round2(w / ratio))
 
 	if b.w.mode == .Hug || b.h.mode == .Hug {
-		warn(sc, "width/height", "", concat("the size could not be determined; ", format_number(fallback), "px was used"), "set width and height in px, or width: 100% with aspect-ratio inside a parent of known width")
+		warn(
+			sc,
+			"width/height",
+			"",
+			concat("the size could not be determined; ", format_number(fallback), "px was used"),
+			"set width and height in px, or width: 100% with aspect-ratio inside a parent of known width",
+		)
 		if b.w.mode == .Hug do b.w = fixed(fallback)
 		if b.h.mode == .Hug do b.h = fixed(fallback)
 	}

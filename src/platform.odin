@@ -48,36 +48,36 @@ Cursor :: enum u8 {
 }
 
 Platform :: struct {
-	window:    ^sdl.Window,
-	shown:     bool,
-	quit:      bool,
-	w, h:      f32, // window size in points
-	density:   f32, // pixels per point
-	mouse:     [2]f32,
-	down:      bool,
-	pressed:   bool,
-	released:  bool,
-	clicks:    int,
-	rpressed:  bool,
-	mdown:     bool, // middle button
-	mpressed:  bool,
-	nav:       int, // the mouse's back (-1) or forward (1) button
-	wheel:     [2]f32, // points
-	wheel_mods: Mods,
-	wheel_step: bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
-	pinch:     f32, // scale factor this frame, 1 for none
-	mods:      Mods,
-	space:     bool, // held
-	events:    [dynamic]Input_Event,
-	ime:       string,
-	cursors:   [Cursor]^sdl.Cursor,
-	cursor:    Cursor,
-	input:     bool,
-	hidden:    bool,
-	resized:   bool,
-	dropped:   [dynamic]string,
-	drag:      [4]Rect, // empty title bar areas: they move the window
-	no_drag:   [16]Rect, // controls inside them, which take clicks instead
+	window:      ^sdl.Window,
+	shown:       bool,
+	quit:        bool,
+	w, h:        f32, // window size in points
+	density:     f32, // pixels per point
+	mouse:       [2]f32,
+	down:        bool,
+	pressed:     bool,
+	released:    bool,
+	clicks:      int,
+	rpressed:    bool,
+	mdown:       bool, // middle button
+	mpressed:    bool,
+	nav:         int, // the mouse's back (-1) or forward (1) button
+	wheel:       [2]f32, // points
+	wheel_mods:  Mods,
+	wheel_step:  bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
+	pinch:       f32, // scale factor this frame, 1 for none
+	mods:        Mods,
+	space:       bool, // held
+	events:      [dynamic]Input_Event,
+	ime:         string,
+	cursors:     [Cursor]^sdl.Cursor,
+	cursor:      Cursor,
+	input:       bool,
+	hidden:      bool,
+	resized:     bool,
+	dropped:     [dynamic]string,
+	drag:        [4]Rect, // empty title bar areas: they move the window
+	no_drag:     [16]Rect, // controls inside them, which take clicks instead
 	frame_arena: virtual.Arena,
 }
 
@@ -92,16 +92,24 @@ die :: proc(what: string) -> ! {
 	os.exit(1)
 }
 
-platform_init :: proc(w, h: i32, hidden: bool) {
+platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 	_ = sdl.SetHint(sdl.HINT_MAC_SCROLL_MOMENTUM, "1")
 	_ = sdl.SetHint(sdl.HINT_MOUSE_FOCUS_CLICKTHROUGH, "1")
 	if !sdl.Init({.VIDEO}) do die("SDL_Init")
 	_ = virtual.arena_init_growing(&plat.frame_arena)
 
 	plat.hidden = hidden
+	w, h := w, h
+	// Created at the screen's usable size, so the first frame is already drawn for it.
+	screen: sdl.Rect
+	if maximize && sdl.GetDisplayUsableBounds(sdl.GetPrimaryDisplay(), &screen) do w, h = screen.w, screen.h
 	plat.window = sdl.CreateWindow("Designobo", w, h, {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN})
 	if plat.window == nil do die("SDL_CreateWindow")
 	_ = sdl.SetWindowMinimumSize(plat.window, 900, 560)
+	if maximize {
+		_ = sdl.MaximizeWindow(plat.window)
+		_ = sdl.SyncWindow(plat.window)
+	}
 	window_chrome()
 	_ = sdl.StartTextInput(plat.window)
 
@@ -189,7 +197,10 @@ platform_event :: proc(e: ^sdl.Event) {
 		plat.quit = true
 	case .KEY_DOWN:
 		if e.key.key == sdl.K_SPACE do plat.space = true
-		append(&plat.events, Input_Event{kind = .Key, key = e.key.key, mods = mods_of(e.key.mod), repeat = e.key.repeat})
+		append(
+			&plat.events,
+			Input_Event{kind = .Key, key = e.key.key, mods = mods_of(e.key.mod), repeat = e.key.repeat},
+		)
 	case .KEY_UP:
 		if e.key.key == sdl.K_SPACE do plat.space = false
 	case .TEXT_INPUT:
@@ -273,7 +284,9 @@ NS_Toolbar :: struct {
 
 @(private = "file")
 window_chrome :: proc() {
-	win := (^NS_Window)(sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	win := (^NS_Window)(
+		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 	if win == nil do return
 	FULL_SIZE_CONTENT_VIEW :: 1 << 15
 	mask := intrinsics.objc_send(uint, win, "styleMask")

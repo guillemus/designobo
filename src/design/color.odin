@@ -92,12 +92,16 @@ parse_hex :: proc(hex: string) -> (Color, bool) {
 	}
 	switch len(digits) {
 	case 3, 4:
-		c := Color{a = 255}
+		c := Color {
+			a = 255,
+		}
 		c.r, c.g, c.b = digits[0] * 17, digits[1] * 17, digits[2] * 17
 		if len(digits) == 4 do c.a = digits[3] * 17
 		return c, true
 	case 6, 8:
-		c := Color{a = 255}
+		c := Color {
+			a = 255,
+		}
 		c.r, c.g, c.b = digits[0] << 4 | digits[1], digits[2] << 4 | digits[3], digits[4] << 4 | digits[5]
 		if len(digits) == 8 do c.a = digits[6] << 4 | digits[7]
 		return c, true

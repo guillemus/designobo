@@ -70,7 +70,11 @@ new_parser :: proc(doc: ^Document, t: ^Tree, ws: ^Warnings, removed: int, parent
 
 parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 	if len(src) > MAX_HTML_BYTES {
-		return nil, err_limit("the HTML is %d KiB, over the limit of %d KiB per write; write it in smaller parts", len(src) >> 10, MAX_HTML_BYTES >> 10)
+		return nil, err_limit(
+			"the HTML is %d KiB, over the limit of %d KiB per write; write it in smaller parts",
+			len(src) >> 10,
+			MAX_HTML_BYTES >> 10,
+		)
 	}
 	if !utf8.valid_string(src) do return nil, "the HTML is not valid UTF-8"
 	return html_parse_fragment(src), ""
@@ -174,7 +178,13 @@ warn_inline_boxes :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, 
 		}
 	}
 	if boxes >= 2 || boxes == 1 && inline_text {
-		warn(sc, "display", "inline", "inline elements with a box or a size are placed on their own line here", "put display: flex on the parent to place them in a row")
+		warn(
+			sc,
+			"display",
+			"inline",
+			"inline elements with a box or a size are placed on their own line here",
+			"put display: flex on the parent to place them in a row",
+		)
 	}
 }
 
@@ -233,9 +243,27 @@ is_inline_box :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx) -> bool {
 // box. Other empty elements, and empty text elements with a size of their own (a dot, a
 // spacer), are boxes.
 TEXT_TAGS := map[string]bool {
-	"p" = true, "span" = true, "h1" = true, "h2" = true, "h3" = true, "h4" = true, "h5" = true, "h6" = true,
-	"label" = true, "a" = true, "b" = true, "strong" = true, "i" = true, "em" = true, "small" = true,
-	"u" = true, "s" = true, "code" = true, "mark" = true, "figcaption" = true, "blockquote" = true,
+	"p"          = true,
+	"span"       = true,
+	"h1"         = true,
+	"h2"         = true,
+	"h3"         = true,
+	"h4"         = true,
+	"h5"         = true,
+	"h6"         = true,
+	"label"      = true,
+	"a"          = true,
+	"b"          = true,
+	"strong"     = true,
+	"i"          = true,
+	"em"         = true,
+	"small"      = true,
+	"u"          = true,
+	"s"          = true,
+	"code"       = true,
+	"mark"       = true,
+	"figcaption" = true,
+	"blockquote" = true,
 }
 
 // is_empty_text is a text element with no elements inside; get_html writes a text without
@@ -322,7 +350,14 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 
 	ctx.inline = ctx.flow && style_is_inline_level(st)
 	_, slot := html_attr(el, "data-slot")
-	textual := !style_is_flex(st) && !style_is_grid(st) && !slot && tag != "img" && tag != "svg" && tag != "hr" && is_text_only(p, el, st, ctx)
+	textual :=
+		!style_is_flex(st) &&
+		!style_is_grid(st) &&
+		!slot &&
+		tag != "img" &&
+		tag != "svg" &&
+		tag != "hr" &&
+		is_text_only(p, el, st, ctx)
 	if st.ellipsis && !textual do check_ellipsis(st, false, sc)
 	node: Node
 	switch {
@@ -436,7 +471,13 @@ id_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
 			return id
 		}
 		if p.existing[id] || p.used[id] {
-			warn(scope_for(p, el), "id", id, "that node is already in the frame, so this element got a new id", "use move_nodes or duplicate_nodes to reuse a node")
+			warn(
+				scope_for(p, el),
+				"id",
+				id,
+				"that node is already in the frame, so this element got a new id",
+				"use move_nodes or duplicate_nodes to reuse a node",
+			)
 		}
 	}
 	return alloc_id(p.doc)
@@ -484,10 +525,32 @@ clean_name :: proc(name: string) -> string {
 }
 
 SEMANTIC_TAGS := map[string]bool {
-	"header" = true, "footer" = true, "nav" = true, "main" = true, "section" = true, "article" = true,
-	"aside" = true, "button" = true, "a" = true, "ul" = true, "ol" = true, "li" = true, "form" = true,
-	"label" = true, "figure" = true, "figcaption" = true, "blockquote" = true, "h1" = true, "h2" = true,
-	"h3" = true, "h4" = true, "h5" = true, "h6" = true, "dl" = true, "dt" = true, "dd" = true,
+	"header"     = true,
+	"footer"     = true,
+	"nav"        = true,
+	"main"       = true,
+	"section"    = true,
+	"article"    = true,
+	"aside"      = true,
+	"button"     = true,
+	"a"          = true,
+	"ul"         = true,
+	"ol"         = true,
+	"li"         = true,
+	"form"       = true,
+	"label"      = true,
+	"figure"     = true,
+	"figcaption" = true,
+	"blockquote" = true,
+	"h1"         = true,
+	"h2"         = true,
+	"h3"         = true,
+	"h4"         = true,
+	"h5"         = true,
+	"h6"         = true,
+	"dl"         = true,
+	"dt"         = true,
+	"dd"         = true,
 }
 
 box_name :: proc(tag: string) -> string {
@@ -600,7 +663,13 @@ collect_runs :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, sc: S
 			st := computed(p, n, ctx, el)
 			for prop in sorted_keys(st.set) {
 				if !TEXT_PROPS[prop] && prop != "display" {
-					warn(el, prop, "", "has no effect on inline text", "make it its own element inside a flex row to give it a box or a size")
+					warn(
+						el,
+						prop,
+						"",
+						"has no effect on inline text",
+						"make it its own element inside a flex row to give it a box or a size",
+					)
 				}
 			}
 			if st.display == "none" do continue
@@ -734,7 +803,13 @@ fit_sizing :: proc(t: ^Text, sizes: [][3]f64, sc: Scope) {
 	switch {
 	case !differs:
 	case mixed:
-		warn(sc, "font-size", "", "parts of a text can only differ in font-weight, font-style, font-family, color and text-decoration; the parts that differ in size, line height or letter spacing use the text's", "make the part its own text element inside a flex row")
+		warn(
+			sc,
+			"font-size",
+			"",
+			"parts of a text can only differ in font-weight, font-style, font-family, color and text-decoration; the parts that differ in size, line height or letter spacing use the text's",
+			"make the part its own text element inside a flex row",
+		)
 	case:
 		t.font_size, t.line_height, t.letter_spacing = sizes[0][0], sizes[0][1], sizes[0][2]
 		t.own += {.Font_Size, .Line_Height, .Letter_Spacing}
@@ -772,7 +847,14 @@ maybe_decoration_equal :: proc(a, b: Maybe(Decoration)) -> bool {
 }
 
 same_format :: proc(a, b: Span) -> bool {
-	return maybe_equal(a.font_family, b.font_family) && maybe_equal(a.font_weight, b.font_weight) && maybe_equal(a.italic, b.italic) && maybe_equal(a.color, b.color) && maybe_decoration_equal(a.decoration, b.decoration) && maybe_equal(a.font_features, b.font_features)
+	return(
+		maybe_equal(a.font_family, b.font_family) &&
+		maybe_equal(a.font_weight, b.font_weight) &&
+		maybe_equal(a.italic, b.italic) &&
+		maybe_equal(a.color, b.color) &&
+		maybe_decoration_equal(a.decoration, b.decoration) &&
+		maybe_equal(a.font_features, b.font_features) \
+	)
 }
 
 // collapse_space applies CSS white-space processing to one piece of a text. after_space tracks,
@@ -832,7 +914,13 @@ parse_image :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx,
 	src, _ := html_attr(el, "src")
 	src = trim_space(src)
 	if src == "" {
-		warn(sc, "src", "", "<img> needs a src, so it was skipped", "upload the image with upload_file and use its URL")
+		warn(
+			sc,
+			"src",
+			"",
+			"<img> needs a src, so it was skipped",
+			"upload the image with upload_file and use its URL",
+		)
 		return nil
 	}
 	img := new(Image)
@@ -937,7 +1025,13 @@ flatten_blocks :: proc(nodes: []^Html_Node, sc: Scope) -> [dynamic]^Html_Node {
 			append(&out, n)
 			continue
 		}
-		warn(sc, "", "", concat("<", n.data, "> is not inline formatting; its text was kept"), "use only b, strong, i, em, u, s, span and br in a text")
+		warn(
+			sc,
+			"",
+			"",
+			concat("<", n.data, "> is not inline formatting; its text was kept"),
+			"use only b, strong, i, em, u, s, span and br in a text",
+		)
 		if len(out) > 0 {
 			br := new(Html_Node)
 			br.type, br.data = .Element, "br"
@@ -949,7 +1043,11 @@ flatten_blocks :: proc(nodes: []^Html_Node, sc: Scope) -> [dynamic]^Html_Node {
 }
 
 quote_family :: proc(family: string) -> string {
-	if strings.index_proc(family, proc(r: rune) -> bool {return !unicode.is_letter(r) && !unicode.is_digit(r) && r != '-'}) >= 0 {
+	if strings.index_proc(
+		   family,
+		   proc(r: rune) -> bool {return !unicode.is_letter(r) && !unicode.is_digit(r) && r != '-'},
+	   ) >=
+	   0 {
 		return quote_css(family)
 	}
 	return family
@@ -1069,9 +1167,18 @@ tag_close :: proc(src: string, i: int) -> int {
 
 // INSTANCE_ATTRS are an instance element's attributes that are not props.
 INSTANCE_ATTRS := map[string]bool {
-	"id" = true, "data-name" = true, "style" = true, "state" = true, "of" = true, "slot" = true,
-	"class" = true, INSTANCE_TAG_ATTR = true, "hidden" = true, "data-prop" = true, "aria-label" = true,
-	"data-to" = true,
+	"id"              = true,
+	"data-name"       = true,
+	"style"           = true,
+	"state"           = true,
+	"of"              = true,
+	"slot"            = true,
+	"class"           = true,
+	INSTANCE_TAG_ATTR = true,
+	"hidden"          = true,
+	"data-prop"       = true,
+	"aria-label"      = true,
+	"data-to"         = true,
 }
 
 // parse_instance turns an instance element into an instance of its component.
@@ -1092,7 +1199,11 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 		// Nothing to read its props, states and slots against: they stay as written.
 		empty := new(Box)
 		empty.id = root_id(file)
-		c, dangling = Component{file = file, name = tag, doc = Document{root = empty}}, true
+		c, dangling = Component {
+				file = file,
+				name = tag,
+				doc = Document{root = empty},
+			}, true
 	}
 	if file_id := doc_file_id(p.doc^); !dangling && uses_file(p.lib, c.file, file_id, 0) {
 		p.err = errf("%s: <%s> can't go in %s, which it is or places itself", ERR_CYCLE, tag, root_id(file_id))
@@ -1114,7 +1225,12 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 		if a.namespace != "" || INSTANCE_ATTRS[a.key] || has_prefix(a.key, "data-") || has_prefix(a.key, "aria-") do continue
 		if sig_has_axis(sig, a.key) {
 			if _, clash := sig_param(sig, a.key); clash {
-				p.err = errf("%s: %s has a prop and a state axis named %s; rename one in its frame", ERR_UNKNOWN_PROP, component_tag(c.name), a.key)
+				p.err = errf(
+					"%s: %s has a prop and a state axis named %s; rename one in its frame",
+					ERR_UNKNOWN_PROP,
+					component_tag(c.name),
+					a.key,
+				)
 				return nil
 			}
 			append(&picks, concat(a.key, "=", trim_space(a.val)))
@@ -1135,7 +1251,13 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 			return nil
 		}
 		if word := lower(trim_space(value)); param.type == PARAM_TEXT && (word == "true" || word == "false") {
-			warn(sc, a.key, value, concat(param.name, " is a text, so the instance shows the word ", word), "pass the text to show; hide its layer with a state of the component")
+			warn(
+				sc,
+				a.key,
+				value,
+				concat(param.name, " is a text, so the instance shows the word ", word),
+				"pass the text to show; hide its layer with a state of the component",
+			)
 		}
 		inst.props[param.name] = value
 	}
@@ -1172,7 +1294,18 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 
 // slot_content puts an instance element's children in boxes by the slot they fill: the default
 // one, or the one named by their slot attribute.
-slot_content :: proc(p: ^Doc_Parser, el: ^Html_Node, inst: ^Instance, c: Component, sig: Signature, ctx: Parent_Ctx, depth: int) -> ([dynamic]Node, string) {
+slot_content :: proc(
+	p: ^Doc_Parser,
+	el: ^Html_Node,
+	inst: ^Instance,
+	c: Component,
+	sig: Signature,
+	ctx: Parent_Ctx,
+	depth: int,
+) -> (
+	[dynamic]Node,
+	string,
+) {
 	order: [dynamic]string
 	groups: map[string][dynamic]^Html_Node
 	for child in child_nodes(el) {
@@ -1212,7 +1345,13 @@ slot_content :: proc(p: ^Doc_Parser, el: ^Html_Node, inst: ^Instance, c: Compone
 		holder.text_style = slot.text_style
 		child_ctx := box_ctx(holder, ctx)
 		child_ctx.inherit = inherited_with(ctx.inherit, holder.text_style)
-		holder.children = parse_content(p, groups[name][:], child_ctx, depth + 1, Scope{ws = p.ws, element = concat("<", component_tag(c.name), ">")})
+		holder.children = parse_content(
+			p,
+			groups[name][:],
+			child_ctx,
+			depth + 1,
+			Scope{ws = p.ws, element = concat("<", component_tag(c.name), ">")},
+		)
 		if p.err != "" do return nil, p.err
 		holder.children = parser_flatten(p, holder, holder.children)
 		append(&holders, holder)
@@ -1227,24 +1366,53 @@ slot_name :: proc(name: string) -> string {
 
 unknown_state :: proc(name: string, sig: Signature, state: string) -> string {
 	if len(sig.states) == 0 {
-		return errf("%s: %s has no states; give it one with write_html state=%s on its frame", ERR_UNKNOWN_STATE, component_tag(name), quote(state))
+		return errf(
+			"%s: %s has no states; give it one with write_html state=%s on its frame",
+			ERR_UNKNOWN_STATE,
+			component_tag(name),
+			quote(state),
+		)
 	}
 	axes := signature_axes(sig)
 	if len(axes) == 1 && axes[0].name == IMPLICIT_AXIS {
-		return errf("%s %s: %s's states are %s", ERR_UNKNOWN_STATE, quote(state), component_tag(name), strings.join(axes[0].values[:], ", "))
+		return errf(
+			"%s %s: %s's states are %s",
+			ERR_UNKNOWN_STATE,
+			quote(state),
+			component_tag(name),
+			strings.join(axes[0].values[:], ", "),
+		)
 	}
 	parts: [dynamic]string
 	for axis in axes do append(&parts, concat(axis.name, ": ", strings.join(axis.values[:], "|")))
-	return errf("%s %s: %s's states are %s", ERR_UNKNOWN_STATE, quote(state), component_tag(name), strings.join(parts[:], "; "))
+	return errf(
+		"%s %s: %s's states are %s",
+		ERR_UNKNOWN_STATE,
+		quote(state),
+		component_tag(name),
+		strings.join(parts[:], "; "),
+	)
 }
 
 unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
 	if len(sig.params) == 0 {
-		return errf("%s %s: %s takes none; mark a layer of it with data-prop=%s", ERR_UNKNOWN_PROP, quote(key), component_tag(name), quote(key))
+		return errf(
+			"%s %s: %s takes none; mark a layer of it with data-prop=%s",
+			ERR_UNKNOWN_PROP,
+			quote(key),
+			component_tag(name),
+			quote(key),
+		)
 	}
 	names: [dynamic]string
 	for p in sig.params do append(&names, p.name)
-	return errf("%s %s: %s takes %s, and state", ERR_UNKNOWN_PROP, quote(key), signature_string(sig, name), strings.join(names[:], ", "))
+	return errf(
+		"%s %s: %s takes %s, and state",
+		ERR_UNKNOWN_PROP,
+		quote(key),
+		signature_string(sig, name),
+		strings.join(names[:], ", "),
+	)
 }
 
 unknown_slot :: proc(name: string, sig: Signature, slot: string) -> string {
@@ -1255,5 +1423,11 @@ unknown_slot :: proc(name: string, sig: Signature, slot: string) -> string {
 	for s in sig.slots do append(&named, s if s != "" else "the default slot (children without slot)")
 	what := "the default slot"
 	if slot != "" do what = concat("slot ", slot)
-	return errf("%s: %s has no %s; it has %s", ERR_UNKNOWN_SLOT, component_tag(name), what, strings.join(named[:], ", "))
+	return errf(
+		"%s: %s has no %s; it has %s",
+		ERR_UNKNOWN_SLOT,
+		component_tag(name),
+		what,
+		strings.join(named[:], ", "),
+	)
 }

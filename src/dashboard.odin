@@ -16,25 +16,25 @@ GAP :: f32(20)
 SEARCH_ID :: "project-search"
 
 Dashboard :: struct {
-	scroll:    Scroll,
-	menu:      i64, // the project whose menu is open
-	sort:      Project_Sort,
-	favorites: [dynamic]Project, // starred, in order; names owned
-	drag:      i64, // the project pressed, then dragged once it moves
-	drag_fav:  bool, // pressed among the favorites
-	drag_at:   [2]f32, // where the press was, from the card's top left
-	dragging:  bool,
-	drop:      int, // where it would land among the favorites, -1 outside them
-	region:    Rect, // the favorites' drop area this frame
-	ghost:     Rect, // the dragged card as drawn
-	lift:      f32, // 0 to 1 as the card rises off the page
-	card:      [3]f32, // card width, height and thumbnail height
-	top:       f32, // the content's top this frame (scrolling moves it)
+	scroll:     Scroll,
+	menu:       i64, // the project whose menu is open
+	sort:       Project_Sort,
+	favorites:  [dynamic]Project, // starred, in order; names owned
+	drag:       i64, // the project pressed, then dragged once it moves
+	drag_fav:   bool, // pressed among the favorites
+	drag_at:    [2]f32, // where the press was, from the card's top left
+	dragging:   bool,
+	drop:       int, // where it would land among the favorites, -1 outside them
+	region:     Rect, // the favorites' drop area this frame
+	ghost:      Rect, // the dragged card as drawn
+	lift:       f32, // 0 to 1 as the card rises off the page
+	card:       [3]f32, // card width, height and thumbnail height
+	top:        f32, // the content's top this frame (scrolling moves it)
 	// Where cards are drawn, in content coordinates, so they glide to new places after a drag.
-	anim:      map[u64]Rect,
+	anim:       map[u64]Rect,
 	anim_until: f64,
-	last_t:    f64,
-	dt:        f32,
+	last_t:     f64,
+	dt:         f32,
 }
 
 dash: Dashboard
@@ -372,7 +372,11 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 }
 
 dashboard_menus :: proc() {
-	items := []Menu_Item{{label = "Rename project"}, {label = "Duplicate project"}, {label = "Delete project", danger = true}}
+	items := []Menu_Item {
+		{label = "Rename project"},
+		{label = "Duplicate project"},
+		{label = "Delete project", danger = true},
+	}
 	switch menu(id_of("project-menu"), items, 176) {
 	case 0:
 		for p in app.projects do if p.id == dash.menu do open_dialog(.Rename, p.id, p.name)
@@ -382,7 +386,10 @@ dashboard_menus :: proc() {
 	case 2:
 		for p in app.projects do if p.id == dash.menu do open_dialog(.Delete, p.id, p.name)
 	}
-	sorts := []Menu_Item{{label = "Last edited", checked = dash.sort == .Edited}, {label = "Name", checked = dash.sort == .Name}}
+	sorts := []Menu_Item {
+		{label = "Last edited", checked = dash.sort == .Edited},
+		{label = "Name", checked = dash.sort == .Name},
+	}
 	if i := menu(id_of("sort-menu"), sorts, 176); i >= 0 {
 		dash.sort = Project_Sort(i)
 		pref_set("sort", i == 1 ? "name" : "")
@@ -474,10 +481,19 @@ duplicate_project :: proc(id: i64) {
 	context.allocator = frame_alloc()
 	db_begin()
 	t := now_unix()
-	np := db_insert(`INSERT INTO projects (name, created_at, updated_at) SELECT name || ' copy', ?, ? FROM projects WHERE id = ?`, t, t, id)
+	np := db_insert(
+		`INSERT INTO projects (name, created_at, updated_at) SELECT name || ' copy', ?, ? FROM projects WHERE id = ?`,
+		t,
+		t,
+		id,
+	)
 	pages := make(map[i64]i64)
 	for pg in list_pages(id) {
-		pages[pg.id] = db_insert(`INSERT INTO pages (project, name, position, cam_x, cam_y, zoom) SELECT ?, name, position, cam_x, cam_y, zoom FROM pages WHERE id = ?`, np, pg.id)
+		pages[pg.id] = db_insert(
+			`INSERT INTO pages (project, name, position, cam_x, cam_y, zoom) SELECT ?, name, position, cam_x, cam_y, zoom FROM pages WHERE id = ?`,
+			np,
+			pg.id,
+		)
 	}
 	if err := copy_designs(id, np, pages); err != "" {
 		db_exec(`ROLLBACK`)

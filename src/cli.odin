@@ -112,7 +112,22 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	a, err := cli_parse(raw, "all")
 	if err != "" do return err
 	switch cmd {
-	case "projects", "new-project", "ls", "comments", "resolve", "new-frame", "delete-frame", "screenshot", "tree", "html", "write", "styles", "text", "rename", "delete", "add-state":
+	case "projects",
+	     "new-project",
+	     "ls",
+	     "comments",
+	     "resolve",
+	     "new-frame",
+	     "delete-frame",
+	     "screenshot",
+	     "tree",
+	     "html",
+	     "write",
+	     "styles",
+	     "text",
+	     "rename",
+	     "delete",
+	     "add-state":
 	case:
 		return fmt.aprintf("unknown command %s (designobo help lists them)", d.quote(cmd))
 	}
@@ -138,7 +153,12 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 		if err = cli_need(a, 2, "resolve COMMENT NOTE"); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
-		db_exec(`UPDATE comments SET resolved_at = ?, resolution = ? WHERE id = ?`, now_unix(), cli_join(a.pos[1:]), id)
+		db_exec(
+			`UPDATE comments SET resolved_at = ?, resolution = ? WHERE id = ?`,
+			now_unix(),
+			cli_join(a.pos[1:]),
+			id,
+		)
 		if sqlite3_changes(db) == 0 do return fmt.aprintf("no comment %d", id)
 		return ""
 	case "new-frame":
@@ -172,10 +192,18 @@ cli_open :: proc() -> string {
 }
 
 cli_projects :: proc() -> string {
-	s := db_prepare(`SELECT p.id, p.name, p.updated_at, (SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id) FROM projects p ORDER BY p.updated_at DESC`)
+	s := db_prepare(
+		`SELECT p.id, p.name, p.updated_at, (SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id) FROM projects p ORDER BY p.updated_at DESC`,
+	)
 	defer sqlite3_finalize(s)
 	for sqlite3_step(s) == SQLITE_ROW {
-		fmt.printf("%d\t%s\t%d frames\tedited %s\n", col_int(s, 0), col_text(s, 1), col_int(s, 3), cli_ago(col_int(s, 2)))
+		fmt.printf(
+			"%d\t%s\t%d frames\tedited %s\n",
+			col_int(s, 0),
+			col_text(s, 1),
+			col_int(s, 3),
+			cli_ago(col_int(s, 2)),
+		)
 	}
 	return ""
 }
@@ -205,7 +233,16 @@ cli_ls :: proc(id: i64) -> string {
 		for f in p.frames {
 			if f.page != pg.id || !read_design(p, f) do continue
 			line := strings.builder_make()
-			fmt.sbprintf(&line, "  frame %d %s %s at %s,%s <%s/>", f.id, d.quote(f.name), frame_size_text(f.doc), d.format_float(f.x), d.format_float(f.y), d.component_tag(f.name))
+			fmt.sbprintf(
+				&line,
+				"  frame %d %s %s at %s,%s <%s/>",
+				f.id,
+				d.quote(f.name),
+				frame_size_text(f.doc),
+				d.format_float(f.x),
+				d.format_float(f.y),
+				d.component_tag(f.name),
+			)
 			if states := d.state_names(f.doc); len(states) > 0 {
 				fmt.sbprintf(&line, " states: %s", strings.join(states, ", "))
 			}
@@ -467,7 +504,13 @@ cli_comments :: proc(project: i64, all: bool) -> string {
 	n := 0
 	for sqlite3_step(s) == SQLITE_ROW {
 		n += 1
-		at := fmt.aprintf("frame %d %s at %.0f,%.0f", col_int(s, 1), d.quote(col_text(s, 2)), col_f64(s, 4), col_f64(s, 5))
+		at := fmt.aprintf(
+			"frame %d %s at %.0f,%.0f",
+			col_int(s, 1),
+			d.quote(col_text(s, 2)),
+			col_f64(s, 4),
+			col_f64(s, 5),
+		)
 		if node := col_text(s, 3); node != "" do at = fmt.aprintf("%s on %s", at, node)
 		body, _ := strings.replace_all(col_text(s, 6), "\n", "\n  ")
 		fmt.printf("comment %d, %s, by %s %s\n  %s\n", col_int(s, 0), at, col_text(s, 7), cli_ago(col_int(s, 8)), body)

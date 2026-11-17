@@ -96,7 +96,10 @@ expect "$log" '"Made by an agent" (text)' "with what the agent wrote"
 expect "$log" 'comments 0 open of 1' "and the comment resolved"
 
 frames=$(ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$out/session.mp4" 2>/dev/null || echo 0)
-if [ "${frames:-0}" -gt 60 ]; then echo "ok   the video has $frames frames"; else echo "FAIL the video has ${frames:-0} frames"; fails=$((fails + 1)); fi
+if [ "${frames:-0}" -gt 60 ]; then echo "ok   the video has $frames frames"; else
+	echo "FAIL the video has ${frames:-0} frames"
+	fails=$((fails + 1))
+fi
 
 # A recorded session aimed by name, as an agent drives one (tools/session): the time between
 # commands is cut from the video, and a step aiming at nothing fails the command.
@@ -125,13 +128,22 @@ expect "$log" 'favorites: Astryx, Fidelity loop, Lumen design' "projects drag in
 expect "$log" 'favorites: Fidelity loop, Lumen design' "a favorite dragged out leaves"
 expect "$log" 'selection: 79-0' "⌘K jumps to a frame of another project by a few words of it"
 after() { sed -n "/^-- $1\$/,/^--/p" "$log"; }
-if after back | grep -q 'zoom 2.000' && after back | grep -q 'selection: 79-0'; then echo "ok   back returns to the frame, camera and selection left"; else echo "FAIL back"; fails=$((fails + 1)); fi
+if after back | grep -q 'zoom 2.000' && after back | grep -q 'selection: 79-0'; then echo "ok   back returns to the frame, camera and selection left"; else
+	echo "FAIL back"
+	fails=$((fails + 1))
+fi
 expect "$log" 'toast "Project deleted"' "a dialog's buttons take clicks"
-if after forward | grep -q 'at dashboard'; then echo "ok   ⌘] goes forward again"; else echo "FAIL forward"; fails=$((fails + 1)); fi
+if after forward | grep -q 'at dashboard'; then echo "ok   ⌘] goes forward again"; else
+	echo "FAIL forward"
+	fails=$((fails + 1))
+fi
 expect build/sessions/e2e/video.log '> click:@Star Fidelity' "the session log has each step"
 expect build/sessions/e2e/video.log '$ designobo comments 3' "and the agent's commands"
 secs=$(ffprobe -v error -show_entries format=duration -of csv=p=0 build/sessions/e2e/video.mp4 2>/dev/null || echo 99)
-if awk "BEGIN {exit !($secs < 16)}"; then echo "ok   the session video cuts idle time (${secs}s)"; else echo "FAIL the session video is ${secs}s"; fails=$((fails + 1)); fi
+if awk "BEGIN {exit !($secs < 16)}"; then echo "ok   the session video cuts idle time (${secs}s)"; else
+	echo "FAIL the session video is ${secs}s"
+	fails=$((fails + 1))
+fi
 
 echo "shots and video in $out"
 exit $fails

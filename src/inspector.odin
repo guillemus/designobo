@@ -203,7 +203,8 @@ color_row :: proc(id, prop: string, fill: d.Fill, x, y, w: f32) -> f32 {
 		shown = "Image"
 	}
 	stroke(sw, 4, 1, LINE)
-	if s, done := field(cid, {x + 28, y, w - 28, 32}, shown, pad = 4, frame = false, label = prop); done && s != shown {
+	if s, done := field(cid, {x + 28, y, w - 28, 32}, shown, pad = 4, frame = false, label = prop);
+	   done && s != shown {
 		s := strings.trim_space(s)
 		if s == "" || strings.equal_fold(s, "none") {
 			set_css(id, prop, prop == "color" ? "#000000" : "")

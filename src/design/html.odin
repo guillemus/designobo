@@ -83,14 +83,14 @@ Span :: struct {
 
 @(private = "file")
 Tokenizer :: struct {
-	buf:                                    string,
-	err:                                    bool,
-	raw, data:                              Span,
-	tt:                                     Tok_Type,
-	pending:                                [2]Span,
-	attr:                                   [dynamic][2]Span,
-	attr_names:                             map[string]bool,
-	raw_tag:                                string,
+	buf:                                   string,
+	err:                                   bool,
+	raw, data:                             Span,
+	tt:                                    Tok_Type,
+	pending:                               [2]Span,
+	attr:                                  [dynamic][2]Span,
+	attr_names:                            map[string]bool,
+	raw_tag:                               string,
 	text_is_raw, convert_nul, allow_cdata: bool,
 }
 
@@ -329,7 +329,18 @@ read_cdata :: proc(z: ^Tokenizer) -> bool {
 }
 
 @(private = "file")
-RAW_TAGS := [?]string{"iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "textarea", "title", "xmp"}
+RAW_TAGS := [?]string {
+	"iframe",
+	"noembed",
+	"noframes",
+	"noscript",
+	"plaintext",
+	"script",
+	"style",
+	"textarea",
+	"title",
+	"xmp",
+}
 
 @(private = "file")
 read_start_tag :: proc(z: ^Tokenizer) -> Tok_Type {
@@ -737,7 +748,18 @@ in_list :: proc(s: string, list: ..string) -> bool {
 }
 
 @(private = "file")
-SCOPE_STOPS_HTML := [?]string{"applet", "caption", "html", "table", "td", "th", "marquee", "object", "template", "select"}
+SCOPE_STOPS_HTML := [?]string {
+	"applet",
+	"caption",
+	"html",
+	"table",
+	"td",
+	"th",
+	"marquee",
+	"object",
+	"template",
+	"select",
+}
 @(private = "file")
 SCOPE_STOPS_MATH := [?]string{"annotation-xml", "mi", "mn", "mo", "ms", "mtext"}
 @(private = "file")
@@ -898,13 +920,88 @@ reconstruct_active_formatting :: proc(p: ^Parser) {
 
 @(private = "file")
 SPECIAL := [?]string {
-	"address", "applet", "area", "article", "aside", "base", "basefont", "bgsound", "blockquote", "body", "br",
-	"button", "caption", "center", "col", "colgroup", "dd", "details", "dir", "div", "dl", "dt", "embed",
-	"fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5",
-	"h6", "head", "header", "hgroup", "hr", "html", "iframe", "img", "input", "keygen", "li", "link",
-	"listing", "main", "marquee", "menu", "meta", "nav", "noembed", "noframes", "noscript", "object", "ol",
-	"p", "param", "plaintext", "pre", "script", "section", "select", "source", "style", "summary", "table",
-	"tbody", "td", "template", "textarea", "tfoot", "th", "thead", "title", "tr", "track", "ul", "wbr", "xmp",
+	"address",
+	"applet",
+	"area",
+	"article",
+	"aside",
+	"base",
+	"basefont",
+	"bgsound",
+	"blockquote",
+	"body",
+	"br",
+	"button",
+	"caption",
+	"center",
+	"col",
+	"colgroup",
+	"dd",
+	"details",
+	"dir",
+	"div",
+	"dl",
+	"dt",
+	"embed",
+	"fieldset",
+	"figcaption",
+	"figure",
+	"footer",
+	"form",
+	"frame",
+	"frameset",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"head",
+	"header",
+	"hgroup",
+	"hr",
+	"html",
+	"iframe",
+	"img",
+	"input",
+	"keygen",
+	"li",
+	"link",
+	"listing",
+	"main",
+	"marquee",
+	"menu",
+	"meta",
+	"nav",
+	"noembed",
+	"noframes",
+	"noscript",
+	"object",
+	"ol",
+	"p",
+	"param",
+	"plaintext",
+	"pre",
+	"script",
+	"section",
+	"select",
+	"source",
+	"style",
+	"summary",
+	"table",
+	"tbody",
+	"td",
+	"template",
+	"textarea",
+	"tfoot",
+	"th",
+	"thead",
+	"title",
+	"tr",
+	"track",
+	"ul",
+	"wbr",
+	"xmp",
 }
 
 @(private = "file")
@@ -942,9 +1039,50 @@ mathml_text_integration_point :: proc(n: ^Html_Node) -> bool {
 
 @(private = "file")
 BREAKOUT := [?]string {
-	"b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "h1", "h2",
-	"h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre",
-	"ruby", "s", "small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var",
+	"b",
+	"big",
+	"blockquote",
+	"body",
+	"br",
+	"center",
+	"code",
+	"dd",
+	"div",
+	"dl",
+	"dt",
+	"em",
+	"embed",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"head",
+	"hr",
+	"i",
+	"img",
+	"li",
+	"listing",
+	"menu",
+	"meta",
+	"nobr",
+	"ol",
+	"p",
+	"pre",
+	"ruby",
+	"s",
+	"small",
+	"span",
+	"strong",
+	"strike",
+	"sub",
+	"sup",
+	"table",
+	"tt",
+	"u",
+	"ul",
+	"var",
 }
 
 @(private = "file")
@@ -1064,7 +1202,19 @@ adjust_attribute_names :: proc(attrs: []Html_Attr, math: bool) {
 adjust_foreign_attributes :: proc(attrs: []Html_Attr) {
 	for &a in attrs {
 		if a.key == "" || a.key[0] != 'x' do continue
-		if in_list(a.key, "xlink:actuate", "xlink:arcrole", "xlink:href", "xlink:role", "xlink:show", "xlink:title", "xlink:type", "xml:lang", "xml:space", "xmlns:xlink") {
+		if in_list(
+			a.key,
+			"xlink:actuate",
+			"xlink:arcrole",
+			"xlink:href",
+			"xlink:role",
+			"xlink:show",
+			"xlink:title",
+			"xlink:type",
+			"xml:lang",
+			"xml:space",
+			"xmlns:xlink",
+		) {
 			j := index_byte(a.key, ':')
 			a.namespace, a.key = a.key[:j], a.key[j + 1:]
 		}
@@ -1203,7 +1353,20 @@ in_body :: proc(p: ^Parser) -> bool {
 		add_text(p, d)
 	case .Start_Tag:
 		switch tag {
-		case "html", "body", "frameset", "caption", "col", "colgroup", "frame", "head", "tbody", "td", "tfoot", "th", "thead", "tr":
+		case "html",
+		     "body",
+		     "frameset",
+		     "caption",
+		     "col",
+		     "colgroup",
+		     "frame",
+		     "head",
+		     "tbody",
+		     "td",
+		     "tfoot",
+		     "th",
+		     "thead",
+		     "tr":
 			if !in_list(tag, "html", "body", "frameset", "head", "frame") && in_scope(p, .Table, "table") {
 				table_start_tag(p)
 			}
@@ -1216,7 +1379,31 @@ in_body :: proc(p: ^Parser) -> bool {
 		case "template":
 			add_element(p)
 			append(&p.afe, &scope_marker)
-		case "address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption", "figure", "footer", "header", "hgroup", "main", "menu", "nav", "ol", "p", "search", "section", "summary", "ul":
+		case "address",
+		     "article",
+		     "aside",
+		     "blockquote",
+		     "center",
+		     "details",
+		     "dialog",
+		     "dir",
+		     "div",
+		     "dl",
+		     "fieldset",
+		     "figcaption",
+		     "figure",
+		     "footer",
+		     "header",
+		     "hgroup",
+		     "main",
+		     "menu",
+		     "nav",
+		     "ol",
+		     "p",
+		     "search",
+		     "section",
+		     "summary",
+		     "ul":
 			pop_until(p, .Button, "p")
 			add_element(p)
 		case "h1", "h2", "h3", "h4", "h5", "h6":
@@ -1345,7 +1532,34 @@ in_body :: proc(p: ^Parser) -> bool {
 	case .End_Tag:
 		switch tag {
 		case "body", "html":
-		case "address", "article", "aside", "blockquote", "button", "center", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption", "figure", "footer", "header", "hgroup", "listing", "main", "menu", "nav", "ol", "pre", "search", "section", "select", "summary", "ul":
+		case "address",
+		     "article",
+		     "aside",
+		     "blockquote",
+		     "button",
+		     "center",
+		     "details",
+		     "dialog",
+		     "dir",
+		     "div",
+		     "dl",
+		     "fieldset",
+		     "figcaption",
+		     "figure",
+		     "footer",
+		     "header",
+		     "hgroup",
+		     "listing",
+		     "main",
+		     "menu",
+		     "nav",
+		     "ol",
+		     "pre",
+		     "search",
+		     "section",
+		     "select",
+		     "summary",
+		     "ul":
 			if !in_scope(p, .Default, tag) do return true
 			generate_implied_end_tags(p)
 			pop_until(p, .Default, tag)
@@ -1568,7 +1782,23 @@ html_parse_fragment :: proc(src: string) -> [dynamic]^Html_Node {
 
 // Rendering.
 
-HTML_VOID := [?]string{"area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr"}
+HTML_VOID := [?]string {
+	"area",
+	"base",
+	"br",
+	"col",
+	"embed",
+	"hr",
+	"img",
+	"input",
+	"keygen",
+	"link",
+	"meta",
+	"param",
+	"source",
+	"track",
+	"wbr",
+}
 
 html_is_void :: proc(tag: string) -> bool {
 	for v in HTML_VOID do if v == tag do return true
@@ -1673,7 +1903,8 @@ render1 :: proc(b: ^strings.Builder, n: ^Html_Node, stop: ^bool) -> string {
 		return ""
 	}
 	strings.write_byte(b, '>')
-	if c := n.first_child; c != nil && c.type == .Text && has_prefix(c.data, "\n") && in_list(n.data, "pre", "listing", "textarea") {
+	if c := n.first_child;
+	   c != nil && c.type == .Text && has_prefix(c.data, "\n") && in_list(n.data, "pre", "listing", "textarea") {
 		strings.write_byte(b, '\n')
 	}
 	literal := child_text_literal(n)

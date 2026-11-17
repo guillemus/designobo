@@ -275,7 +275,11 @@ validate_states :: proc(d: Document) -> string {
 	names: [dynamic]string
 	for state in d.states {
 		if !valid_state_name(state.name) {
-			return errf("%s: state %s needs a name like loading, error or variant=outline", ERR_INVALID, quote(state.name))
+			return errf(
+				"%s: state %s needs a name like loading, error or variant=outline",
+				ERR_INVALID,
+				quote(state.name),
+			)
 		}
 		if contains_string(names[:], state.name) do return errf("%s: two states are named %s", ERR_INVALID, quote(state.name))
 		append(&names, state.name)
@@ -326,11 +330,25 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 	}
 	switch {
 	case len(close) > 0:
-		return errf("%s <%s>: no frame has that name; did you mean %s? A component is a frame, placed by its name in PascalCase", ERR_UNKNOWN_COMPONENT, tag, strings.join(close[:], ", "))
+		return errf(
+			"%s <%s>: no frame has that name; did you mean %s? A component is a frame, placed by its name in PascalCase",
+			ERR_UNKNOWN_COMPONENT,
+			tag,
+			strings.join(close[:], ", "),
+		)
 	case len(all) > 0 && len(all) <= 30:
-		return errf("%s <%s>: no frame has that name. Components are the project's frames: %s", ERR_UNKNOWN_COMPONENT, tag, strings.join(all[:], ", "))
+		return errf(
+			"%s <%s>: no frame has that name. Components are the project's frames: %s",
+			ERR_UNKNOWN_COMPONENT,
+			tag,
+			strings.join(all[:], ", "),
+		)
 	}
-	return errf("%s <%s>: no frame has that name. Create the component as a frame first, then place it by its name in PascalCase", ERR_UNKNOWN_COMPONENT, tag)
+	return errf(
+		"%s <%s>: no frame has that name. Create the component as a frame first, then place it by its name in PascalCase",
+		ERR_UNKNOWN_COMPONENT,
+		tag,
+	)
 }
 
 // describe is an instance as get_tree shows it: Button(state: loading, label: "Saving…").
@@ -469,7 +487,17 @@ state_collisions :: proc(doc: Document, state: string) -> [dynamic]string {
 			mine := -1
 			for x, j in doc.states do if x.name == state {mine = j; break}
 			if mine > i do later = state
-			append(&lines, fmt.aprintf("%s and %s both set %s on %s; an instance with both shows %s's.", state, other.name, strings.join(props[:], ", "), id, later))
+			append(
+				&lines,
+				fmt.aprintf(
+					"%s and %s both set %s on %s; an instance with both shows %s's.",
+					state,
+					other.name,
+					strings.join(props[:], ", "),
+					id,
+					later,
+				),
+			)
 		}
 	}
 	return lines
@@ -489,7 +517,15 @@ slot_layer :: proc(c: Component, name: string) -> (^Box, string) {
 }
 
 change_empty :: proc(c: Change) -> bool {
-	return len(c.css) == 0 && c.text == nil && c.markup == nil && c.src == nil && c.hidden == nil && c.children == nil && !change_sets_instance(c)
+	return(
+		len(c.css) == 0 &&
+		c.text == nil &&
+		c.markup == nil &&
+		c.src == nil &&
+		c.hidden == nil &&
+		c.children == nil &&
+		!change_sets_instance(c) \
+	)
 }
 
 // change_sets_instance reports a change that sets a nested instance's state or props.

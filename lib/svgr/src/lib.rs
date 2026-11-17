@@ -26,7 +26,14 @@ pub unsafe extern "C" fn svgr_parse(data: *const u8, len: usize, color: u32) -> 
 /// Draws rows y0..y0+rows of the svg scaled to w*h into `out` (w*rows*4 bytes, overwritten), so
 /// a large raster can be spread over several frames.
 #[no_mangle]
-pub unsafe extern "C" fn svgr_render(doc: *const Doc, w: u32, h: u32, y0: u32, rows: u32, out: *mut u8) -> bool {
+pub unsafe extern "C" fn svgr_render(
+    doc: *const Doc,
+    w: u32,
+    h: u32,
+    y0: u32,
+    rows: u32,
+    out: *mut u8,
+) -> bool {
     let doc = &*doc;
     let buf = std::slice::from_raw_parts_mut(out, w as usize * rows as usize * 4);
     buf.fill(0);

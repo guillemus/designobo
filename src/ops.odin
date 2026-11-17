@@ -104,7 +104,13 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 			if n == nil do continue
 			b := d.base_of(n)
 			styles := make(d.Styles)
-			shift :: proc(styles: ^d.Styles, near: Maybe(f64), far: Maybe(f64), near_key, far_key: string, delta: f64) {
+			shift :: proc(
+				styles: ^d.Styles,
+				near: Maybe(f64),
+				far: Maybe(f64),
+				near_key, far_key: string,
+				delta: f64,
+			) {
 				if v, ok := far.?; ok && near == nil {
 					styles[far_key] = d.px(v - delta)
 				} else {
@@ -228,7 +234,14 @@ duplicate_selection :: proc() {
 		for id in g.nodes do if is_root(id) do whole = true
 		context.allocator = design_alloc()
 		if whole {
-			dup, err := new_design(app.designs, app.page, f.name, f.x + frame_width(frame_key(f.id)) + 40, f.y, doc = f.doc)
+			dup, err := new_design(
+				app.designs,
+				app.page,
+				f.name,
+				f.x + frame_width(frame_key(f.id)) + 40,
+				f.y,
+				doc = f.doc,
+			)
 			if err != "" {
 				toast(err)
 				continue
@@ -269,7 +282,14 @@ create_frame :: proc(x, y, w, h: f64, name := "Frame") -> i64 {
 	id: i64
 	{
 		context.allocator = design_alloc()
-		f, err := new_design(app.designs, app.page, name, math.round(x), math.round(y), {"width" = d.px(math.round(w)), "height" = d.px(math.round(h))})
+		f, err := new_design(
+			app.designs,
+			app.page,
+			name,
+			math.round(x),
+			math.round(y),
+			{"width" = d.px(math.round(w)), "height" = d.px(math.round(h))},
+		)
 		if err != "" do toast(err)
 		else do id = f.id
 	}
@@ -285,7 +305,18 @@ add_layer :: proc(fid: i64, x, y: f64, tag, name, style, content: string) -> str
 	id: string
 	if f := editing(fid); f != nil {
 		context.allocator = design_alloc()
-		html := strings.clone(tprintf(`<%s data-name="%s" style="position: absolute; left: %s; top: %s; %s">%s</%s>`, tag, name, d.px(math.round(x - f.x)), d.px(math.round(y - f.y)), style, content, tag))
+		html := strings.clone(
+			tprintf(
+				`<%s data-name="%s" style="position: absolute; left: %s; top: %s; %s">%s</%s>`,
+				tag,
+				name,
+				d.px(math.round(x - f.x)),
+				d.px(math.round(y - f.y)),
+				style,
+				content,
+				tag,
+			),
+		)
 		doc, res, err := d.insert_html(f.doc, d.Into{parent_id = f.doc.root.id}, html, &app.designs.lib)
 		if edited(f, doc, err) && len(res.ids) > 0 do id = strings.clone(res.ids[0], frame_alloc())
 	}

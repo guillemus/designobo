@@ -1,9 +1,9 @@
 package renderer
 
+import design "../design"
 import "base:runtime"
 import "core:mem"
 import "core:strings"
-import design "../design"
 
 Color :: [4]u8
 

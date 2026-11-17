@@ -197,7 +197,12 @@ tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
 	}
 	found, ok := t.nodes[id]
 	if !ok {
-		return nil, errf("%s: %s is not in frame %d; call get_tree to see its current nodes", ERR_UNKNOWN_NODE, id, file_id)
+		return nil, errf(
+			"%s: %s is not in frame %d; call get_tree to see its current nodes",
+			ERR_UNKNOWN_NODE,
+			id,
+			file_id,
+		)
 	}
 	return found, ""
 }
@@ -207,7 +212,12 @@ tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
 	if err != "" do return nil, nil, err
 	box, ok := found.node.(^Box)
 	if !ok {
-		return nil, nil, errf("%s: %s is a %s and cannot have children; use a box", ERR_NOT_BOX, id, type_of(found.node))
+		return nil, nil, errf(
+			"%s: %s is a %s and cannot have children; use a box",
+			ERR_NOT_BOX,
+			id,
+			type_of(found.node),
+		)
 	}
 	return box, found, ""
 }
@@ -401,5 +411,8 @@ Scope :: struct {
 
 warn :: proc(s: Scope, property, value, problem, suggestion: string) {
 	if is_discard(s) do return
-	warnings_add(s.ws, Warning{element = s.element, property = property, value = value, problem = problem, suggestion = suggestion})
+	warnings_add(
+		s.ws,
+		Warning{element = s.element, property = property, value = value, problem = problem, suggestion = suggestion},
+	)
 }

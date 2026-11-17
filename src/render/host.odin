@@ -120,7 +120,15 @@ host_init :: proc(dev: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextu
 	)
 	host.empty = sdl.CreateGPUTexture(
 		dev,
-		{type = .D2, format = .R8G8B8A8_UNORM, usage = {.SAMPLER}, width = 1, height = 1, layer_count_or_depth = 1, num_levels = 1},
+		{
+			type = .D2,
+			format = .R8G8B8A8_UNORM,
+			usage = {.SAMPLER},
+			width = 1,
+			height = 1,
+			layer_count_or_depth = 1,
+			num_levels = 1,
+		},
 	)
 	zero := [4]u8{}
 	stage_texture(host.empty, 0, 0, 1, 1, zero[:])
@@ -257,11 +265,19 @@ gpu_attrib :: proc(location: u32, format: Attrib_Format, offset: uintptr) {
 	case .Uint16x2:
 		f = .USHORT2
 	}
-	append(&host.attribs, sdl.GPUVertexAttribute{location = location, buffer_slot = 0, format = f, offset = u32(offset)})
+	append(
+		&host.attribs,
+		sdl.GPUVertexAttribute{location = location, buffer_slot = 0, format = f, offset = u32(offset)},
+	)
 }
 
 gpu_create_pipeline :: proc(msl: string, stride: i32, slots: i32) -> bool {
-	shader :: proc(msl: string, entry: cstring, stage: sdl.GPUShaderStage, samplers, uniforms, storage: u32) -> ^sdl.GPUShader {
+	shader :: proc(
+		msl: string,
+		entry: cstring,
+		stage: sdl.GPUShaderStage,
+		samplers, uniforms, storage: u32,
+	) -> ^sdl.GPUShader {
 		return sdl.CreateGPUShader(
 			host.dev,
 			{
@@ -290,7 +306,12 @@ gpu_create_pipeline :: proc(msl: string, stride: i32, slots: i32) -> bool {
 		pitch      = u32(stride),
 		input_rate = .INSTANCE,
 	}
-	make_pipeline :: proc(vs, fs: ^sdl.GPUShader, vb: ^sdl.GPUVertexBufferDescription, format: sdl.GPUTextureFormat, blend: bool) -> ^sdl.GPUGraphicsPipeline {
+	make_pipeline :: proc(
+		vs, fs: ^sdl.GPUShader,
+		vb: ^sdl.GPUVertexBufferDescription,
+		format: sdl.GPUTextureFormat,
+		blend: bool,
+	) -> ^sdl.GPUGraphicsPipeline {
 		ct := sdl.GPUColorTargetDescription {
 			format = format,
 		}
@@ -487,7 +508,10 @@ gpu_pass_end :: proc() {
 }
 
 gpu_texture_pass :: proc(texture: u32, instances: rawptr, size: int, count: i32) {
-	if texture == 0 || int(texture) >= len(host.textures) || host.textures[texture].tex == nil || host.atlas_pipeline == nil {
+	if texture == 0 ||
+	   int(texture) >= len(host.textures) ||
+	   host.textures[texture].tex == nil ||
+	   host.atlas_pipeline == nil {
 		return
 	}
 	t := host.textures[texture]
@@ -546,7 +570,11 @@ gpu_end_frame :: proc() {
 	if host.capture && host.target != nil {
 		download = sdl.CreateGPUTransferBuffer(host.dev, {usage = .DOWNLOAD, size = w * h * 4})
 		cp := sdl.BeginGPUCopyPass(cmd)
-		sdl.DownloadFromGPUTexture(cp, {texture = host.target, w = w, h = h, d = 1}, {transfer_buffer = download, pixels_per_row = w, rows_per_layer = h})
+		sdl.DownloadFromGPUTexture(
+			cp,
+			{texture = host.target, w = w, h = h, d = 1},
+			{transfer_buffer = download, pixels_per_row = w, rows_per_layer = h},
+		)
 		sdl.EndGPUCopyPass(cp)
 	}
 	if host.present && !host.hidden && host.target != nil {

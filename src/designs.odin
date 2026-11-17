@@ -42,20 +42,20 @@ new_designs :: proc(project: i64) -> ^Designs {
 	p.alloc = context.allocator
 	p.frames = make([dynamic]^Design)
 	p.lib = d.Library {
-		data      = p,
+		data = p,
 		component = proc(data: rawptr, file: i64) -> (d.Component, bool) {
 			p := (^Designs)(data)
 			f := find_design(p, file)
 			if f == nil || !read_design(p, f) do return {}, false
 			return d.Component{file = file, name = f.name, doc = f.doc}, true
 		},
-		named     = proc(data: rawptr, key: string) -> []i64 {
+		named = proc(data: rawptr, key: string) -> []i64 {
 			p := (^Designs)(data)
 			out := make([dynamic]i64)
 			for f in p.frames do if f.read != .Broken && d.component_key(f.name) == key do append(&out, f.id)
 			return out[:]
 		},
-		names     = proc(data: rawptr) -> []string {
+		names = proc(data: rawptr) -> []string {
 			p := (^Designs)(data)
 			out := make([dynamic]string)
 			for f in p.frames do if f.read != .Broken do append(&out, f.name)
@@ -69,19 +69,29 @@ new_designs :: proc(project: i64) -> ^Designs {
 load_designs :: proc(project: i64) -> ^Designs {
 	p := new_designs(project)
 	by_id := make(map[i64]^Design)
-	s := db_prepare(`SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.html, f.next_id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY g.position, f.position, f.id`, project)
+	s := db_prepare(
+		`SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.html, f.next_id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY g.position, f.position, f.id`,
+		project,
+	)
 	for sqlite3_step(s) == SQLITE_ROW {
 		f := new(Design)
-		f.id, f.page, f.name, f.x, f.y, f.position = col_int(s, 0), col_int(s, 1), col_text(s, 2), col_f64(s, 3), col_f64(s, 4), col_int(s, 5)
+		f.id, f.page, f.name, f.x, f.y, f.position =
+			col_int(s, 0), col_int(s, 1), col_text(s, 2), col_f64(s, 3), col_f64(s, 4), col_int(s, 5)
 		f.stored.html, f.stored.next_id = col_text(s, 6), int(col_int(s, 7))
 		append(&p.frames, f)
 		by_id[f.id] = f
 	}
 	sqlite3_finalize(s)
-	s = db_prepare(`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY st.frame, st.position`, project)
+	s = db_prepare(
+		`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY st.frame, st.position`,
+		project,
+	)
 	for sqlite3_step(s) == SQLITE_ROW do if f, ok := by_id[col_int(s, 0)]; ok do append(&f.stored.states, col_text(s, 1))
 	sqlite3_finalize(s)
-	s = db_prepare(`SELECT c.frame, c.state, c.layer, c.kind, c.key, c.value FROM state_changes c JOIN frames f ON f.id = c.frame JOIN pages g ON g.id = f.page WHERE g.project = ?`, project)
+	s = db_prepare(
+		`SELECT c.frame, c.state, c.layer, c.kind, c.key, c.value FROM state_changes c JOIN frames f ON f.id = c.frame JOIN pages g ON g.id = f.page WHERE g.project = ?`,
+		project,
+	)
 	for sqlite3_step(s) == SQLITE_ROW {
 		if f, ok := by_id[col_int(s, 0)]; ok do append(&f.stored.changes, d.Change_Row{col_text(s, 1), col_text(s, 2), col_text(s, 3), col_text(s, 4), col_text(s, 5)})
 	}
@@ -135,8 +145,26 @@ designs_of_frame :: proc(id: i64) -> (^Designs, ^Design, string) {
 
 // new_design adds a frame to page, its row now and its design (doc, or an empty frame of
 // styles) when saved.
-new_design :: proc(p: ^Designs, page: i64, name: string, x, y: f64, styles: d.Styles = nil, doc: Maybe(d.Document) = nil) -> (^Design, string) {
-	id := db_insert(`INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at) VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?)`, page, name, x, y, page, now_unix())
+new_design :: proc(
+	p: ^Designs,
+	page: i64,
+	name: string,
+	x, y: f64,
+	styles: d.Styles = nil,
+	doc: Maybe(d.Document) = nil,
+) -> (
+	^Design,
+	string,
+) {
+	id := db_insert(
+		`INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at) VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?)`,
+		page,
+		name,
+		x,
+		y,
+		page,
+		now_unix(),
+	)
 	f := new(Design)
 	f.id, f.page, f.name, f.x, f.y = id, page, name, x, y
 	s := db_prepare(`SELECT position FROM frames WHERE id = ?`, id)
@@ -177,10 +205,20 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 
 // write_design puts f's row and stored form in the library.
 write_design :: proc(f: ^Design) {
-	db_exec(`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	db_exec(
+		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET page = excluded.page, name = excluded.name, x = excluded.x, y = excluded.y,
 			position = excluded.position, html = excluded.html, next_id = excluded.next_id, updated_at = excluded.updated_at`,
-		f.id, f.page, f.name, f.x, f.y, f.position, f.stored.html, f.stored.next_id, now_unix())
+		f.id,
+		f.page,
+		f.name,
+		f.x,
+		f.y,
+		f.position,
+		f.stored.html,
+		f.stored.next_id,
+		now_unix(),
+	)
 	db_exec(`DELETE FROM states WHERE frame = ?`, f.id)
 	for name, i in f.stored.states do db_exec(`INSERT INTO states (frame, name, position) VALUES (?, ?, ?)`, f.id, name, i)
 	for r in f.stored.changes do db_exec(`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (?, ?, ?, ?, ?, ?)`, f.id, r.owner, r.layer, r.kind, r.key, r.value)

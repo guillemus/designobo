@@ -329,7 +329,11 @@ unsupported_for :: proc(prop: string) -> ([2]string, bool) {
 		if prefix == "grid" {
 			if GRID_PROPS[prop] do return {}, false
 			if prop == "grid-template-areas" {
-				return {"named grid areas are not supported", "use grid-template-columns and grid-template-rows, and place items with grid-column and grid-row"}, true
+				return {
+						"named grid areas are not supported",
+						"use grid-template-columns and grid-template-rows, and place items with grid-column and grid-row",
+					},
+					true
 			}
 			return {concat(prop, " is not supported"), "use grid-template-columns and grid-template-rows"}, true
 		}
@@ -475,7 +479,13 @@ Computer :: struct {
 
 bad :: proc(c: ^Computer, d: Decl, suggestion: string) {
 	if next_math(d.value) >= 0 {
-		warn(c.sc, d.prop, d.value, "calc(), min(), max() and clamp() take px, rem, vw, vh and numbers; percentages only as a width's min(1200px, 100%)", "use a px value or flex: 1")
+		warn(
+			c.sc,
+			d.prop,
+			d.value,
+			"calc(), min(), max() and clamp() take px, rem, vw, vh and numbers; percentages only as a width's min(1200px, 100%)",
+			"use a px value or flex: 1",
+		)
 		return
 	}
 	warn(c.sc, d.prop, d.value, "unsupported value, ignored", suggestion)
@@ -752,7 +762,37 @@ computer_line_height :: proc(c: ^Computer, v: string) -> (Line_Height, bool) {
 
 default_display :: proc(tag: string) -> string {
 	switch tag {
-	case "span", "a", "b", "strong", "i", "em", "u", "s", "del", "ins", "strike", "code", "small", "mark", "label", "abbr", "cite", "q", "sub", "sup", "time", "kbd", "samp", "var", "dfn", "tt", "font", "br", "data", "bdi", "bdo":
+	case "span",
+	     "a",
+	     "b",
+	     "strong",
+	     "i",
+	     "em",
+	     "u",
+	     "s",
+	     "del",
+	     "ins",
+	     "strike",
+	     "code",
+	     "small",
+	     "mark",
+	     "label",
+	     "abbr",
+	     "cite",
+	     "q",
+	     "sub",
+	     "sup",
+	     "time",
+	     "kbd",
+	     "samp",
+	     "var",
+	     "dfn",
+	     "tt",
+	     "font",
+	     "br",
+	     "data",
+	     "bdi",
+	     "bdo":
 		return "inline"
 	case "img", "svg", "button", "input", "textarea", "select":
 		return "inline-block"
@@ -874,18 +914,77 @@ box_decl :: proc(c: ^Computer, d: Decl) -> bool {
 // BOX_PROPS are the non-inherited properties box_prop applies besides the border and radius
 // longhands, so tests can list what the engine supports.
 BOX_PROPS :: []string {
-	"display", "flex-direction", "flex-wrap", "row-gap", "column-gap", "align-items", "align-self",
-	"justify-content", "grid-template-columns", "grid-template-rows", "grid-auto-rows",
-	"grid-auto-columns", "grid-auto-flow", "grid-column-start", "grid-column-end", "grid-row-start",
-	"grid-row-end", "justify-items", "justify-self", "align-content", "flex-grow", "flex-basis",
-	"width", "height", "min-width", "max-width", "min-height", "max-height", "aspect-ratio",
-	"position", "left", "right", "top", "bottom", "padding-top", "padding-right", "padding-bottom",
-	"padding-left", "margin-top", "margin-right", "margin-bottom", "margin-left", "transform",
-	"translate", "rotate", "scale", "transform-origin", "isolation", "z-index", "background-color",
-	"background-image", "background-size", "background-position", "background-repeat",
-	"background-clip", "-webkit-background-clip", "box-shadow", "opacity", "overflow-x",
-	"overflow-y", "object-fit", "object-position", "line-clamp", "text-overflow", "list-style-type",
-	"fill", "stroke", "outline-width", "outline-style", "outline-color", "outline-offset",
+	"display",
+	"flex-direction",
+	"flex-wrap",
+	"row-gap",
+	"column-gap",
+	"align-items",
+	"align-self",
+	"justify-content",
+	"grid-template-columns",
+	"grid-template-rows",
+	"grid-auto-rows",
+	"grid-auto-columns",
+	"grid-auto-flow",
+	"grid-column-start",
+	"grid-column-end",
+	"grid-row-start",
+	"grid-row-end",
+	"justify-items",
+	"justify-self",
+	"align-content",
+	"flex-grow",
+	"flex-basis",
+	"width",
+	"height",
+	"min-width",
+	"max-width",
+	"min-height",
+	"max-height",
+	"aspect-ratio",
+	"position",
+	"left",
+	"right",
+	"top",
+	"bottom",
+	"padding-top",
+	"padding-right",
+	"padding-bottom",
+	"padding-left",
+	"margin-top",
+	"margin-right",
+	"margin-bottom",
+	"margin-left",
+	"transform",
+	"translate",
+	"rotate",
+	"scale",
+	"transform-origin",
+	"isolation",
+	"z-index",
+	"background-color",
+	"background-image",
+	"background-size",
+	"background-position",
+	"background-repeat",
+	"background-clip",
+	"-webkit-background-clip",
+	"box-shadow",
+	"opacity",
+	"overflow-x",
+	"overflow-y",
+	"object-fit",
+	"object-position",
+	"line-clamp",
+	"text-overflow",
+	"list-style-type",
+	"fill",
+	"stroke",
+	"outline-width",
+	"outline-style",
+	"outline-color",
+	"outline-offset",
 }
 
 // box_prop applies one non-inherited property: used reports whether the value was used, known
@@ -895,7 +994,18 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 	switch d.prop {
 	case "display":
 		switch v {
-		case "flex", "inline-flex", "block", "inline", "inline-block", "none", "flow-root", "list-item", "-webkit-box", "contents", "grid", "inline-grid":
+		case "flex",
+		     "inline-flex",
+		     "block",
+		     "inline",
+		     "inline-block",
+		     "none",
+		     "flow-root",
+		     "list-item",
+		     "-webkit-box",
+		     "contents",
+		     "grid",
+		     "inline-grid":
 			st.display = v
 		case "table", "table-row", "table-cell", "table-row-group", "table-header-group", "inline-table":
 			st.display = "block"
@@ -911,7 +1021,13 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 			st.direction = .Column
 		case "row-reverse", "column-reverse":
 			st.direction = v == "column-reverse" ? .Column : .Row
-			warn(c.sc, d.prop, d.value, "reversed directions are not supported", "write the children in the order to show them")
+			warn(
+				c.sc,
+				d.prop,
+				d.value,
+				"reversed directions are not supported",
+				"write the children in the order to show them",
+			)
 		case:
 			bad(c, d, "use row or column")
 		}
@@ -975,13 +1091,25 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 	case "grid-auto-columns":
 		if v != "auto" {
-			warn(c.sc, d.prop, d.value, "grid-auto-columns is not supported; extra columns are auto", "list every column in grid-template-columns")
+			warn(
+				c.sc,
+				d.prop,
+				d.value,
+				"grid-auto-columns is not supported; extra columns are auto",
+				"list every column in grid-template-columns",
+			)
 			return false, known
 		}
 		return true, known
 	case "grid-auto-flow":
 		if v != "row" {
-			warn(c.sc, d.prop, d.value, "only grid-auto-flow: row is supported", "place items with grid-column and grid-row")
+			warn(
+				c.sc,
+				d.prop,
+				d.value,
+				"only grid-auto-flow: row is supported",
+				"place items with grid-column and grid-row",
+			)
 			return false, known
 		}
 		return true, known
@@ -1233,7 +1361,13 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.list_markers = v != "none"
 		return true, known
 	case "fill", "stroke":
-		warn(c.sc, d.prop, d.value, "SVG paint belongs on the svg's own elements", "use fill and stroke attributes inside the svg")
+		warn(
+			c.sc,
+			d.prop,
+			d.value,
+			"SVG paint belongs on the svg's own elements",
+			"use fill and stroke attributes inside the svg",
+		)
 		return true, known
 	case "outline-width", "outline-style", "outline-color":
 		border_decl(c, d, &st.outline, trim_prefix(d.prop, "outline-"))
@@ -1273,7 +1407,8 @@ border_prop :: proc(prop: string) -> (int, string, bool) {
 	rest, ok := cut_prefix(prop, "border-")
 	if !ok do return 0, "", false
 	for side, i in SIDES {
-		if part, has := cut_prefix(rest, concat(side, "-")); has && (part == "width" || part == "style" || part == "color") {
+		if part, has := cut_prefix(rest, concat(side, "-"));
+		   has && (part == "width" || part == "style" || part == "color") {
 			return i, part, true
 		}
 	}

@@ -83,7 +83,11 @@ validate :: proc(d: Document) -> string {
 	})
 	if ctx.problem != "" do return ctx.problem
 	if len(ctx.seen) > MAX_NODES {
-		return err_limit("the frame would have %d nodes, over the limit of %d; split it into more frames", len(ctx.seen), MAX_NODES)
+		return err_limit(
+			"the frame would have %d nodes, over the limit of %d; split it into more frames",
+			len(ctx.seen),
+			MAX_NODES,
+		)
 	}
 	return validate_states(d)
 }
@@ -102,20 +106,35 @@ validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: 
 	#partial switch v in node {
 	case ^Text:
 		if size := len(plain_text(v)); size > MAX_TEXT_BYTES {
-			return err_limit("text node %s would hold %d bytes of text, over the limit of %d", b.id, size, MAX_TEXT_BYTES)
+			return err_limit(
+				"text node %s would hold %d bytes of text, over the limit of %d",
+				b.id,
+				size,
+				MAX_TEXT_BYTES,
+			)
 		}
 		if len(v.spans) > MAX_SPANS {
 			return err_limit("text node %s would have %d spans, over the limit of %d", b.id, len(v.spans), MAX_SPANS)
 		}
 	case ^SVG:
 		if len(v.markup) > MAX_SVG_BYTES {
-			return err_limit("svg %s is %d KiB, over the limit of %d KiB; simplify its paths", b.id, len(v.markup) >> 10, MAX_SVG_BYTES >> 10)
+			return err_limit(
+				"svg %s is %d KiB, over the limit of %d KiB; simplify its paths",
+				b.id,
+				len(v.markup) >> 10,
+				MAX_SVG_BYTES >> 10,
+			)
 		}
 	case ^Instance:
 		if err := validate_instance(v, file_id); err != "" do return err
 	}
 	if b.prop != "" && !valid_name(b.prop) {
-		return errf("%s: node %s has prop %s; props are names like label or showIcon", ERR_INVALID, b.id, quote(b.prop))
+		return errf(
+			"%s: node %s has prop %s; props are names like label or showIcon",
+			ERR_INVALID,
+			b.id,
+			quote(b.prop),
+		)
 	}
 	return ""
 }

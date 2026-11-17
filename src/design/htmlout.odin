@@ -191,7 +191,10 @@ rich_text :: proc(t: ^Text) -> string {
 			strings.write_string(&s, escape_text(span.text))
 			continue
 		}
-		strings.write_string(&s, concat(`<span style="`, escape_attr(style_attr(decls[:])), `">`, escape_text(span.text), "</span>"))
+		strings.write_string(
+			&s,
+			concat(`<span style="`, escape_attr(style_attr(decls[:])), `">`, escape_text(span.text), "</span>"),
+		)
 	}
 	return strings.to_string(s)
 }
@@ -350,7 +353,14 @@ root_id_of :: proc(id: string) -> string {
 }
 
 needs_pre_wrap :: proc(text: string) -> bool {
-	return has_prefix(text, " ") || has_suffix(text, " ") || contains(text, "  ") || contains(text, "\t") || contains(text, " \n") || contains(text, "\n ")
+	return(
+		has_prefix(text, " ") ||
+		has_suffix(text, " ") ||
+		contains(text, "  ") ||
+		contains(text, "\t") ||
+		contains(text, " \n") ||
+		contains(text, "\n ") \
+	)
 }
 
 // base_css is placement and size.

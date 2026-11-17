@@ -7,10 +7,25 @@ import "core:strings"
 // what it draws the way a browser does; everything else is dropped here so markup never depends
 // on features that would render differently (or not at all) on the canvas.
 SVG_ELEMENTS := map[string]bool {
-	"svg" = true, "g" = true, "defs" = true, "path" = true, "rect" = true, "circle" = true, "ellipse" = true,
-	"line" = true, "polyline" = true, "polygon" = true, "linearGradient" = true, "radialGradient" = true,
-	"stop" = true, "clipPath" = true, "mask" = true, "use" = true, "symbol" = true, "marker" = true,
-	"pattern" = true,
+	"svg"            = true,
+	"g"              = true,
+	"defs"           = true,
+	"path"           = true,
+	"rect"           = true,
+	"circle"         = true,
+	"ellipse"        = true,
+	"line"           = true,
+	"polyline"       = true,
+	"polygon"        = true,
+	"linearGradient" = true,
+	"radialGradient" = true,
+	"stop"           = true,
+	"clipPath"       = true,
+	"mask"           = true,
+	"use"            = true,
+	"symbol"         = true,
+	"marker"         = true,
+	"pattern"        = true,
 }
 
 // Dropped without a warning: they draw nothing.
@@ -22,25 +37,78 @@ SVG_SILENT := map[string]bool {
 }
 
 SVG_ATTRS := map[string]bool {
-	"id" = true, "href" = true, "transform" = true, "viewBox" = true, "preserveAspectRatio" = true,
-	"d" = true, "x" = true, "y" = true, "width" = true, "height" = true, "rx" = true, "ry" = true, "cx" = true,
-	"cy" = true, "r" = true, "fx" = true, "fy" = true, "fr" = true, "x1" = true, "y1" = true, "x2" = true,
-	"y2" = true, "points" = true, "pathLength" = true, "offset" = true,
-	"gradientUnits" = true, "gradientTransform" = true, "spreadMethod" = true,
-	"clipPathUnits" = true, "maskUnits" = true, "maskContentUnits" = true,
-	"patternUnits" = true, "patternContentUnits" = true, "patternTransform" = true,
-	"markerWidth" = true, "markerHeight" = true, "refX" = true, "refY" = true, "orient" = true, "markerUnits" = true,
+	"id"                  = true,
+	"href"                = true,
+	"transform"           = true,
+	"viewBox"             = true,
+	"preserveAspectRatio" = true,
+	"d"                   = true,
+	"x"                   = true,
+	"y"                   = true,
+	"width"               = true,
+	"height"              = true,
+	"rx"                  = true,
+	"ry"                  = true,
+	"cx"                  = true,
+	"cy"                  = true,
+	"r"                   = true,
+	"fx"                  = true,
+	"fy"                  = true,
+	"fr"                  = true,
+	"x1"                  = true,
+	"y1"                  = true,
+	"x2"                  = true,
+	"y2"                  = true,
+	"points"              = true,
+	"pathLength"          = true,
+	"offset"              = true,
+	"gradientUnits"       = true,
+	"gradientTransform"   = true,
+	"spreadMethod"        = true,
+	"clipPathUnits"       = true,
+	"maskUnits"           = true,
+	"maskContentUnits"    = true,
+	"patternUnits"        = true,
+	"patternContentUnits" = true,
+	"patternTransform"    = true,
+	"markerWidth"         = true,
+	"markerHeight"        = true,
+	"refX"                = true,
+	"refY"                = true,
+	"orient"              = true,
+	"markerUnits"         = true,
 }
 
 // SVG presentation properties, as attributes or in a child's style="".
 SVG_PRESENTATION := map[string]bool {
-	"fill" = true, "fill-opacity" = true, "fill-rule" = true, "stroke" = true, "stroke-width" = true,
-	"stroke-linecap" = true, "stroke-linejoin" = true, "stroke-miterlimit" = true, "stroke-dasharray" = true,
-	"stroke-dashoffset" = true, "stroke-opacity" = true, "opacity" = true, "stop-color" = true,
-	"stop-opacity" = true, "color" = true, "display" = true, "visibility" = true, "clip-path" = true,
-	"clip-rule" = true, "mask" = true, "mask-type" = true, "marker-start" = true, "marker-mid" = true,
-	"marker-end" = true, "paint-order" = true, "shape-rendering" = true, "mix-blend-mode" = true,
-	"isolation" = true,
+	"fill"              = true,
+	"fill-opacity"      = true,
+	"fill-rule"         = true,
+	"stroke"            = true,
+	"stroke-width"      = true,
+	"stroke-linecap"    = true,
+	"stroke-linejoin"   = true,
+	"stroke-miterlimit" = true,
+	"stroke-dasharray"  = true,
+	"stroke-dashoffset" = true,
+	"stroke-opacity"    = true,
+	"opacity"           = true,
+	"stop-color"        = true,
+	"stop-opacity"      = true,
+	"color"             = true,
+	"display"           = true,
+	"visibility"        = true,
+	"clip-path"         = true,
+	"clip-rule"         = true,
+	"mask"              = true,
+	"mask-type"         = true,
+	"marker-start"      = true,
+	"marker-mid"        = true,
+	"marker-end"        = true,
+	"paint-order"       = true,
+	"shape-rendering"   = true,
+	"mix-blend-mode"    = true,
+	"isolation"         = true,
 }
 
 SVG_COLOR_PROPS := map[string]bool {
@@ -87,7 +155,9 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 	root.type, root.data, root.namespace = .Element, "svg", el.namespace
 	append(&root.attrs, Html_Attr{key = "xmlns", val = "http://www.w3.org/2000/svg"})
 	for a in el.attrs {
-		if a.namespace == "" && (a.key == "viewBox" || a.key == "preserveAspectRatio" || SVG_PRESENTATION[a.key]) && a.key != "color" {
+		if a.namespace == "" &&
+		   (a.key == "viewBox" || a.key == "preserveAspectRatio" || SVG_PRESENTATION[a.key]) &&
+		   a.key != "color" {
 			set_svg_attr(&root.attrs, a.key, a.val)
 		}
 	}
@@ -103,7 +173,11 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 	s := strings.builder_make()
 	if err := html_render(&s, root); err != "" do return "", concat("render svg: ", err)
 	if strings.builder_len(s) > MAX_SVG_BYTES {
-		return "", err_limit("an svg is %d KiB, over the limit of %d KiB; simplify its paths or use an img", strings.builder_len(s) >> 10, MAX_SVG_BYTES >> 10)
+		return "", err_limit(
+			"an svg is %d KiB, over the limit of %d KiB; simplify its paths or use an img",
+			strings.builder_len(s) >> 10,
+			MAX_SVG_BYTES >> 10,
+		)
 	}
 	return strings.to_string(s), ""
 }
@@ -141,9 +215,19 @@ copy_children :: proc(c: ^Svg_Copy, src, dst: ^Html_Node) {
 warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 	switch {
 	case tag == "style":
-		svg_warn(c, tag, "<style> is not supported inside an svg", "set fill, stroke and the other properties as attributes")
+		svg_warn(
+			c,
+			tag,
+			"<style> is not supported inside an svg",
+			"set fill, stroke and the other properties as attributes",
+		)
 	case tag == "text" || tag == "tspan" || tag == "textPath":
-		svg_warn(c, "text", "<text> is not supported inside an svg", "put the text next to the svg as an HTML text element")
+		svg_warn(
+			c,
+			"text",
+			"<text> is not supported inside an svg",
+			"put the text next to the svg as an HTML text element",
+		)
 	case tag == "image":
 		svg_warn(c, tag, "<image> is not supported inside an svg", "use an <img> next to the svg")
 	case tag == "foreignObject":
@@ -151,7 +235,12 @@ warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 	case tag == "filter" || has_prefix(tag, "fe"):
 		svg_warn(c, "filter", "svg filters are not supported", "draw the effect with shapes, gradients and opacity")
 	case:
-		svg_warn(c, tag, concat("<", tag, "> is not supported inside an svg"), "use paths, basic shapes, groups, gradients, patterns, clipPath, mask and use")
+		svg_warn(
+			c,
+			tag,
+			concat("<", tag, "> is not supported inside an svg"),
+			"use paths, basic shapes, groups, gradients, patterns, clipPath, mask and use",
+		)
 	}
 }
 

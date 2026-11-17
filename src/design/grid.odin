@@ -31,7 +31,13 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 	case "none":
 		return nil, true
 	case "subgrid", "masonry":
-		warn(c.sc, d.prop, d.value, concat(keyword(d), " is not supported"), "write the tracks, such as repeat(3, 1fr)")
+		warn(
+			c.sc,
+			d.prop,
+			d.value,
+			concat(keyword(d), " is not supported"),
+			"write the tracks, such as repeat(3, 1fr)",
+		)
 		return nil, false
 	}
 
@@ -75,12 +81,30 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			repeat_once := false
 			switch {
 			case !columns:
-				warn(c.sc, d.prop, d.value, concat("repeat(", count, ") only repeats columns; the rows were written once"), "write the rows, or use grid-auto-rows")
+				warn(
+					c.sc,
+					d.prop,
+					d.value,
+					concat("repeat(", count, ") only repeats columns; the rows were written once"),
+					"write the rows, or use grid-auto-rows",
+				)
 			case auto_repeat:
-				warn(c.sc, d.prop, d.value, concat("only one repeat(", count, ") is supported; the others were written once"), "")
+				warn(
+					c.sc,
+					d.prop,
+					d.value,
+					concat("only one repeat(", count, ") is supported; the others were written once"),
+					"",
+				)
 			case:
 				if len(repeated) > 1 {
-					warn(c.sc, d.prop, d.value, concat("repeat(", count, ") repeats one track here; the first was used"), concat("write repeat(", count, ", minmax(200px, 1fr))"))
+					warn(
+						c.sc,
+						d.prop,
+						d.value,
+						concat("repeat(", count, ") repeats one track here; the first was used"),
+						concat("write repeat(", count, ", minmax(200px, 1fr))"),
+					)
 					resize(&repeated, 1)
 				}
 				repeat_once = true
@@ -208,7 +232,13 @@ grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 	n, ok := atoi(words[0])
 	if len(words) != 1 || !ok || n == 0 || span && n < 1 || n > MAX_TRACKS || n < -MAX_TRACKS {
 		if !ok && len(words) == 1 {
-			warn(c.sc, d.prop, d.value, "named lines and areas are not supported", "use line numbers, such as 1 / 3, or span 2")
+			warn(
+				c.sc,
+				d.prop,
+				d.value,
+				"named lines and areas are not supported",
+				"use line numbers, such as 1 / 3, or span 2",
+			)
 			return false
 		}
 		bad(c, d, "use a line number such as 2 or -1, or span 2")
@@ -249,7 +279,13 @@ expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 				clear(&parts)
 				append(&parts, "auto", "auto", "auto", "auto")
 			} else {
-				warn(sc, d.prop, d.value, "named grid areas are not supported", "place items with grid-column and grid-row, such as grid-column: 1 / 3")
+				warn(
+					sc,
+					d.prop,
+					d.value,
+					"named grid areas are not supported",
+					"place items with grid-column and grid-row, such as grid-column: 1 / 3",
+				)
 				return nil
 			}
 		}
@@ -260,7 +296,13 @@ expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	}
 	for len(parts) < 4 do append(&parts, "auto")
 	out: [dynamic]Decl
-	append(&out, Decl{"grid-row-start", parts[0]}, Decl{"grid-column-start", parts[1]}, Decl{"grid-row-end", parts[2]}, Decl{"grid-column-end", parts[3]})
+	append(
+		&out,
+		Decl{"grid-row-start", parts[0]},
+		Decl{"grid-column-start", parts[1]},
+		Decl{"grid-row-end", parts[2]},
+		Decl{"grid-column-end", parts[3]},
+	)
 	return out
 }
 

@@ -20,8 +20,8 @@ CGRect :: struct {
 
 @(default_calling_convention = "c")
 foreign corefoundation {
-	kCFBooleanTrue:                 CFTypeRef
-	kCFTypeDictionaryKeyCallBacks:   [6]rawptr
+	kCFBooleanTrue: CFTypeRef
+	kCFTypeDictionaryKeyCallBacks: [6]rawptr
 	kCFTypeDictionaryValueCallBacks: [5]rawptr
 	CFDataCreate :: proc(alloc: rawptr, bytes: [^]u8, length: c.long) -> CFTypeRef ---
 	CFNumberCreate :: proc(alloc: rawptr, type: c.long, value: rawptr) -> CFTypeRef ---
@@ -45,8 +45,8 @@ foreign coregraphics {
 @(default_calling_convention = "c")
 foreign imageio {
 	kCGImageSourceCreateThumbnailFromImageAlways: CFTypeRef
-	kCGImageSourceThumbnailMaxPixelSize:          CFTypeRef
-	kCGImageSourceCreateThumbnailWithTransform:   CFTypeRef
+	kCGImageSourceThumbnailMaxPixelSize: CFTypeRef
+	kCGImageSourceCreateThumbnailWithTransform: CFTypeRef
 	CGImageSourceCreateWithData :: proc(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef ---
 	CGImageSourceCreateThumbnailAtIndex :: proc(src: CFTypeRef, index: c.size_t, options: CFTypeRef) -> CGImageRef ---
 	CGImageSourceCreateImageAtIndex :: proc(src: CFTypeRef, index: c.size_t, options: CFTypeRef) -> CGImageRef ---
@@ -77,9 +77,20 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 		px := c.int(max_px)
 		num := CFNumberCreate(nil, K_CF_NUMBER_INT, &px)
 		defer CFRelease(num)
-		keys := [3]CFTypeRef{kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceThumbnailMaxPixelSize, kCGImageSourceCreateThumbnailWithTransform}
+		keys := [3]CFTypeRef {
+			kCGImageSourceCreateThumbnailFromImageAlways,
+			kCGImageSourceThumbnailMaxPixelSize,
+			kCGImageSourceCreateThumbnailWithTransform,
+		}
 		values := [3]CFTypeRef{kCFBooleanTrue, num, kCFBooleanTrue}
-		opts := CFDictionaryCreate(nil, &keys[0], &values[0], 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks)
+		opts := CFDictionaryCreate(
+			nil,
+			&keys[0],
+			&values[0],
+			3,
+			&kCFTypeDictionaryKeyCallBacks,
+			&kCFTypeDictionaryValueCallBacks,
+		)
 		defer CFRelease(opts)
 		image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts)
 	} else {
@@ -96,7 +107,15 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 	pixels = make([]u8, w * h * 4, allocator)
 	cs := CGColorSpaceCreateWithName(kCGColorSpaceSRGB)
 	defer CGColorSpaceRelease(cs)
-	ctx := CGBitmapContextCreate(raw_data(pixels), c.size_t(w), c.size_t(h), 8, c.size_t(w * 4), cs, K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST | K_CG_BITMAP_BYTE_ORDER_32_BIG)
+	ctx := CGBitmapContextCreate(
+		raw_data(pixels),
+		c.size_t(w),
+		c.size_t(h),
+		8,
+		c.size_t(w * 4),
+		cs,
+		K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST | K_CG_BITMAP_BYTE_ORDER_32_BIG,
+	)
 	if ctx == nil {
 		delete(pixels, allocator)
 		return nil, 0, 0, false

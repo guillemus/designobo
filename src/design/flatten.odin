@@ -50,7 +50,19 @@ Wrap_Axis :: enum {
 // wrapper_axes reports whether w is a wrapper of its only child, and how on each axis.
 wrapper_axes :: proc(parent, w: ^Box) -> ([2]Wrap_Axis, bool) {
 	axes: [2]Wrap_Axis
-	if len(w.children) != 1 || w.fill != nil || w.stroke != nil || len(w.shadows) > 0 || w.radius != {} || w.padding != {} || w.clip || w.absolute || w.opacity != nil || w.margin != {} || w.z != nil || w.isolate || len(w.transforms) > 0 {
+	if len(w.children) != 1 ||
+	   w.fill != nil ||
+	   w.stroke != nil ||
+	   len(w.shadows) > 0 ||
+	   w.radius != {} ||
+	   w.padding != {} ||
+	   w.clip ||
+	   w.absolute ||
+	   w.opacity != nil ||
+	   w.margin != {} ||
+	   w.z != nil ||
+	   w.isolate ||
+	   len(w.transforms) > 0 {
 		return axes, false
 	}
 	child := base_of(w.children[0])
@@ -164,7 +176,11 @@ css_text_prop :: proc(prop: string) -> Text_Props {
 		return {.Letter_Spacing}
 	case "text-align":
 		return {.Text_Align}
-	case "text-decoration", "text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness":
+	case "text-decoration",
+	     "text-decoration-line",
+	     "text-decoration-style",
+	     "text-decoration-color",
+	     "text-decoration-thickness":
 		return {.Decoration}
 	case "text-transform":
 		return {.Transform}

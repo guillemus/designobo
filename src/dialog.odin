@@ -44,7 +44,12 @@ dialog :: proc() {
 	msg := ""
 	body: f32 = 16 + 28 + 40
 	if dlg.kind == .Delete {
-		msg = fit_lines(tprintf("Are you sure you want to delete “%s”? This action cannot be undone.", dlg.name), BODY, W - 48, 3)
+		msg = fit_lines(
+			tprintf("Are you sure you want to delete “%s”? This action cannot be undone.", dlg.name),
+			BODY,
+			W - 48,
+			3,
+		)
 		body = 8 + 24 * f32(strings.count(msg, "\n") + 1)
 	}
 	h := 24 + 24 + body + 24 + BTN_H + 24

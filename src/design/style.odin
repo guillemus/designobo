@@ -39,7 +39,11 @@ normalize_prop :: proc(key: string) -> string {
 
 
 border_longhands :: proc(side: string) -> []string {
-	return strs(concat("border-", side, "-width"), concat("border-", side, "-style"), concat("border-", side, "-color"))
+	return strs(
+		concat("border-", side, "-width"),
+		concat("border-", side, "-style"),
+		concat("border-", side, "-color"),
+	)
 }
 
 // longhands_of lists what a property sets, so removing a shorthand removes all of it.
@@ -89,7 +93,13 @@ longhands_of :: proc(prop: string) -> []string {
 	case "border-radius":
 		return each("border-", "-radius", CORNERS)
 	case "background":
-		return strs("background-color", "background-image", "background-size", "background-position", "background-repeat")
+		return strs(
+			"background-color",
+			"background-image",
+			"background-size",
+			"background-position",
+			"background-repeat",
+		)
 	case "font":
 		return strs("font-style", "font-weight", "font-size", "line-height", "font-family")
 	case "flex":
@@ -103,7 +113,12 @@ longhands_of :: proc(prop: string) -> []string {
 	case "overflow":
 		return strs("overflow-x", "overflow-y")
 	case "text-decoration":
-		return strs("text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness")
+		return strs(
+			"text-decoration-line",
+			"text-decoration-style",
+			"text-decoration-color",
+			"text-decoration-thickness",
+		)
 	case "outline":
 		return strs("outline-width", "outline-style", "outline-color")
 	case "place-items":
@@ -176,7 +191,14 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		parts := pair(split_top(value, ' '))
 		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 values")
 		return set_decls(longhands_of(d.prop), parts[:])
-	case "padding-inline-start", "padding-inline-end", "padding-block-start", "padding-block-end", "margin-inline-start", "margin-inline-end", "margin-block-start", "margin-block-end":
+	case "padding-inline-start",
+	     "padding-inline-end",
+	     "padding-block-start",
+	     "padding-block-end",
+	     "margin-inline-start",
+	     "margin-inline-end",
+	     "margin-block-start",
+	     "margin-block-end":
 		return same_decls(longhands_of(d.prop), value)
 	case "border", "border-top", "border-right", "border-bottom", "border-left":
 		width, style, color, ok := border_parts(value)
@@ -245,7 +267,13 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		}
 		if len(lines) == 0 do append(&lines, "none")
 		out: [dynamic]Decl
-		append(&out, Decl{"text-decoration-line", join(lines[:], " ")}, Decl{"text-decoration-style", style}, Decl{"text-decoration-color", color}, Decl{"text-decoration-thickness", thickness})
+		append(
+			&out,
+			Decl{"text-decoration-line", join(lines[:], " ")},
+			Decl{"text-decoration-style", style},
+			Decl{"text-decoration-color", color},
+			Decl{"text-decoration-thickness", thickness},
+		)
 		return out
 	case "place-items", "place-content", "place-self":
 		parts := pair(split_top(value, ' '))
@@ -362,7 +390,12 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			case low == "none":
 			case contains(low, "repeat") || low == "space" || low == "round":
 				if top do repeat_ = low
-			case low == "center" || low == "left" || low == "right" || low == "top" || low == "bottom" || is_length(low):
+			case low == "center" ||
+			     low == "left" ||
+			     low == "right" ||
+			     low == "top" ||
+			     low == "bottom" ||
+			     is_length(low):
 				append(&position_words, low)
 			case:
 				if _, ok := parse_color(low); ok || low == "currentcolor" || has_prefix(low, "var(") {
@@ -386,7 +419,14 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		if len(position_words) > 0 && top do position = join(position_words[:], " ")
 	}
 	out: [dynamic]Decl
-	append(&out, Decl{"background-color", color}, Decl{"background-image", image}, Decl{"background-size", size}, Decl{"background-position", position}, Decl{"background-repeat", repeat_})
+	append(
+		&out,
+		Decl{"background-color", color},
+		Decl{"background-image", image},
+		Decl{"background-size", size},
+		Decl{"background-position", position},
+		Decl{"background-repeat", repeat_},
+	)
 	return out
 }
 
@@ -410,7 +450,14 @@ expand_font :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 				return nil
 			}
 			out: [dynamic]Decl
-			append(&out, Decl{"font-style", style}, Decl{"font-weight", weight}, Decl{"font-size", size}, Decl{"line-height", line_height}, Decl{"font-family", family})
+			append(
+				&out,
+				Decl{"font-style", style},
+				Decl{"font-weight", weight},
+				Decl{"font-size", size},
+				Decl{"line-height", line_height},
+				Decl{"font-family", family},
+			)
 			return out
 		}
 	}
@@ -426,7 +473,23 @@ is_weight :: proc(s: string) -> bool {
 // generic_font maps CSS generic and system families to Google Fonts the renderer can load.
 generic_font :: proc(family: string) -> (string, bool) {
 	switch family {
-	case "sans-serif", "system-ui", "-apple-system", "blinkmacsystemfont", "ui-sans-serif", "segoe ui", "helvetica", "helvetica neue", "arial", "sf pro", "sf pro display", "sf pro text", "verdana", "tahoma", "trebuchet ms", "lucida grande", "fantasy":
+	case "sans-serif",
+	     "system-ui",
+	     "-apple-system",
+	     "blinkmacsystemfont",
+	     "ui-sans-serif",
+	     "segoe ui",
+	     "helvetica",
+	     "helvetica neue",
+	     "arial",
+	     "sf pro",
+	     "sf pro display",
+	     "sf pro text",
+	     "verdana",
+	     "tahoma",
+	     "trebuchet ms",
+	     "lucida grande",
+	     "fantasy":
 		return "Inter", true
 	case "serif", "ui-serif", "georgia", "times", "times new roman":
 		return "Noto Serif", true
@@ -495,7 +558,13 @@ check_font_face :: proc(t: Typography, sc: Scope) {
 	for w, i in available do weights[i] = itoa(w)
 	face := concat("weight ", itoa(t.font_weight))
 	if t.italic do face = concat("italic ", face)
-	warn(sc, "font-weight", itoa(t.font_weight), concat(font.family, " has no ", face), concat("available: ", join(weights, ", ")))
+	warn(
+		sc,
+		"font-weight",
+		itoa(t.font_weight),
+		concat(font.family, " has no ", face),
+		concat("available: ", join(weights, ", ")),
+	)
 }
 
 decls :: proc(d: ..Decl) -> []Decl {

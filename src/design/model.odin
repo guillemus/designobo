@@ -40,15 +40,15 @@ ERR_TEXT_CHANGED :: "the text changed since"
 
 // Document is one frame: its root box and the counter that numbers new node ids.
 Document :: struct {
-	root:      ^Box,
-	next_id:   int,
+	root:    ^Box,
+	next_id: int,
 	// States are the frame's other looks, such as loading, error or view=list, as changes to its
 	// default tree. The canvas draws each as a card beside the frame.
-	states:    [dynamic]State,
+	states:  [dynamic]State,
 	// hug_w and hug_h make instances fit their content on that axis (the root's width:
 	// fit-content) unless they set a size; the root keeps its px size for the canvas card.
-	hug_w:     bool,
-	hug_h:     bool,
+	hug_w:   bool,
+	hug_h:   bool,
 }
 
 Node :: union {
@@ -241,8 +241,12 @@ Size :: struct {
 }
 
 fixed :: proc(px: f64) -> Size {return Size{mode = .Fixed, px = px}}
-SIZE_HUG :: Size{mode = .Hug}
-SIZE_FILL :: Size{mode = .Fill}
+SIZE_HUG :: Size {
+	mode = .Hug,
+}
+SIZE_FILL :: Size {
+	mode = .Fill,
+}
 
 // Sides are top, right, bottom, left.
 Sides :: [4]f64

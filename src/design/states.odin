@@ -10,7 +10,9 @@ import "core:strings"
 // added in a state joins the default tree hidden. Screens and components have the same states:
 // the canvas draws each as a card of its own, and an instance picks one per axis.
 
-ERR_STATE_NAME :: ERR_UNKNOWN_STATE + ": a state is named like loading, empty or error, or axis=value such as variant=outline or size=24"
+ERR_STATE_NAME ::
+	ERR_UNKNOWN_STATE +
+	": a state is named like loading, empty or error, or axis=value such as variant=outline or size=24"
 
 state_names :: proc(doc: Document) -> []string {
 	names := make([]string, len(doc.states))
@@ -80,7 +82,12 @@ root_size_css :: proc(doc: Document) -> (w, h: string) {
 
 unknown_frame_state :: proc(doc: Document, name: string) -> string {
 	if len(doc.states) == 0 do return errf("%s %s: this frame has no states", ERR_UNKNOWN_STATE, quote(name))
-	return errf("%s %s: this frame's states are %s", ERR_UNKNOWN_STATE, quote(name), strings.join(state_names(doc), ", "))
+	return errf(
+		"%s %s: this frame's states are %s",
+		ERR_UNKNOWN_STATE,
+		quote(name),
+		strings.join(state_names(doc), ", "),
+	)
 }
 
 Edit_Proc :: proc(doc: Document, data: rawptr) -> (Document, string)
@@ -131,28 +138,34 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 		problem: string,
 	}
 	ctx := Ctx{bt, at, &changes, name, ""}
-	walk(base.root, &ctx, proc(n: Node, _: int, data: rawptr) -> bool {
-		c := (^Ctx)(data)
-		if c.problem != "" do return false
-		id := base_of(n).id
-		was := c.bt.nodes[id]
-		now, ok := c.at.nodes[id]
-		// Where a click goes is the same in every state.
-		if ok do base_of(n).to = base_of(now.node).to
-		if !ok {
-			if !base_of(n).hidden do c.changes[id] = Change{hidden = true}
-			return false
-		}
+	walk(
+		base.root,
+		&ctx,
+		proc(n: Node, _: int, data: rawptr) -> bool {
+			c := (^Ctx)(data)
+			if c.problem != "" do return false
+			id := base_of(n).id
+			was := c.bt.nodes[id]
+			now, ok := c.at.nodes[id]
+			// Where a click goes is the same in every state.
+			if ok do base_of(n).to = base_of(now.node).to
+			if !ok {
+				if !base_of(n).hidden do c.changes[id] = Change {
+					hidden = true,
+				}
+				return false
+			}
 
-		change, err := layer_change(c.bt, was, c.at, now, c.name)
-		if err != "" {
-			c.problem = err
-			return false
-		}
-		if !change_empty(change) do c.changes[id] = change
-		_, is_inst := n.(^Instance)
-		return !is_inst
-	})
+			change, err := layer_change(c.bt, was, c.at, now, c.name)
+			if err != "" {
+				c.problem = err
+				return false
+			}
+			if !change_empty(change) do c.changes[id] = change
+			_, is_inst := n.(^Instance)
+			return !is_inst
+		},
+	)
 	if ctx.problem != "" do return nil, ctx.problem
 
 	was_w, was_h := root_size_css(base^)

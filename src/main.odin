@@ -10,7 +10,12 @@ import sdl "vendor:sdl3"
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
 // web app, kept in one SQLite file.
 
-FONTS :: [4][]u8{#load("../assets/fonts/InterVariable.ttf"), #load("../assets/fonts/InterVariable-Italic.ttf"), #load("../assets/fonts/NotoColorEmoji-COLRv1.ttf"), #load("../assets/fonts/FunnelDisplay-Variable.ttf")}
+FONTS :: [4][]u8 {
+	#load("../assets/fonts/InterVariable.ttf"),
+	#load("../assets/fonts/InterVariable-Italic.ttf"),
+	#load("../assets/fonts/NotoColorEmoji-COLRv1.ttf"),
+	#load("../assets/fonts/FunnelDisplay-Variable.ttf"),
+}
 
 main :: proc() {
 	if len(os.args) > 1 && os.args[1] == "ctl" do os.exit(ctl_main())
@@ -20,7 +25,8 @@ main :: proc() {
 		os.exit(seed() ? 0 : 1)
 	}
 	w, h: i32 = 1440, 900
-	if s := os.get_env("DESIGNOBO_SIZE", context.temp_allocator); s != "" {
+	size := os.get_env("DESIGNOBO_SIZE", context.temp_allocator)
+	if s := size; s != "" {
 		if i := strings.index_byte(s, 'x'); i > 0 {
 			ww, _ := strconv.parse_int(s[:i])
 			hh, _ := strconv.parse_int(s[i + 1:])
@@ -29,7 +35,8 @@ main :: proc() {
 	}
 	script_init()
 	hidden := (script_running() || control_wanted()) && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
-	platform_init(w, h, hidden)
+	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
+	platform_init(w, h, hidden, maximize = size == "" && !script_running() && !control_wanted())
 	if !db_open() do os.exit(1)
 	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && library_empty() do seed()
 
@@ -53,7 +60,8 @@ main :: proc() {
 		_ = sdl.SetWindowMinimumSize(plat.window, 1, 1)
 		_ = sdl.SetWindowSize(plat.window, w, h)
 		_ = sdl.SyncWindow(plat.window)
-	} else if id, ok := strconv.parse_i64(pref_get("project", frame_alloc())); ok && id > 0 && os.get_env("DESIGNOBO_HOME", context.temp_allocator) == "" {
+	} else if id, ok := strconv.parse_i64(pref_get("project", frame_alloc()));
+	   ok && id > 0 && os.get_env("DESIGNOBO_HOME", context.temp_allocator) == "" {
 		app.projects = list_projects(sort = dash.sort)
 		open_project(id)
 	} else {
@@ -112,6 +120,7 @@ main :: proc() {
 	end_text_edit()
 	db_close()
 	if script.failed do os.exit(1)
+	if restarting do os.exit(RESTART_EXIT)
 }
 
 frame :: proc() {
@@ -148,7 +157,15 @@ frame :: proc() {
 	if r.pending_loads() > 0 do ui.busy = true
 }
 
+// The exit code asking tools/dev.sh to rebuild and reopen the app.
+RESTART_EXIT :: 75
+restarting: bool
+
 global_keys :: proc() {
+	if os.get_env("DESIGNOBO_DEV", context.temp_allocator) != "" && key(sdl.K_R, {.Cmd}) {
+		restarting = true
+		plat.quit = true
+	}
 	if ui.focus != 0 || r.st.te.active || dlg.kind != .None do return
 	if key(sdl.K_W, {.Cmd}) {
 		if app.screen == .Editor do open_dashboard()
