@@ -93,6 +93,7 @@ fallback_families :: proc(cp: rune, han: Han_Pref) -> []string {
 	if is_emoji(cp) {
 		return EMOJI_LIST[:]
 	}
+
 	for r in FALLBACK_RANGES {
 		if cp < r.lo {
 			break
@@ -104,6 +105,7 @@ fallback_families :: proc(cp: rune, han: Han_Pref) -> []string {
 			return r.families
 		}
 	}
+
 	return ANY_LIST[:]
 }
 

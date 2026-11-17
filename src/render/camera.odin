@@ -25,6 +25,7 @@ camera_pan_by :: proc(dx, dy: f64) {
 camera_zoom :: proc(factor, sx, sy: f64) {
 	wx := st.cam.x + sx / st.cam.zoom
 	wy := st.cam.y + sy / st.cam.zoom
+
 	zoom := math.clamp(st.cam.zoom * factor, MIN_ZOOM, MAX_ZOOM)
 	st.cam = {wx - sx / zoom, wy - sy / zoom, zoom}
 	st.dirty = true
@@ -35,8 +36,10 @@ camera_fit_all :: proc(margin: f64) {
 	if len(st.frames) == 0 {
 		return
 	}
+
 	x0, y0 := math.F64_MAX, math.F64_MAX
 	x1, y1 := -math.F64_MAX, -math.F64_MAX
+
 	for &fr in st.frames {
 		b := fr.nodes[0].box
 		// Leave room for the name label above each frame.
@@ -45,9 +48,11 @@ camera_fit_all :: proc(margin: f64) {
 		x1 = max(x1, fr.x + f64(b.x + b.w))
 		y1 = max(y1, fr.y + f64(b.y + b.h))
 	}
+
 	vw := max(f64(st.css_w) - 2 * margin, 1)
 	vh := max(f64(st.css_h) - 2 * margin, 1)
 	zoom := math.clamp(min(vw / (x1 - x0), vh / (y1 - y0)), MIN_ZOOM, MAX_ZOOM)
+
 	cx, cy := (x0 + x1) * 0.5, (y0 + y1) * 0.5
 	st.cam = {cx - f64(st.css_w) * 0.5 / zoom, cy - f64(st.css_h) * 0.5 / zoom, zoom}
 	st.dirty = true
@@ -86,12 +91,15 @@ xform_rect :: proc(t: Xform, r: Rect) -> Rect {
 	if xform_plain(t) {
 		return {t.ox + r.x * t.scale, t.oy + r.y * t.scale_y, r.w * t.scale, r.h * t.scale_y}
 	}
+
 	p := xform_point(t, r.x, r.y)
 	lo, hi := p, p
+
 	for c in ([3][2]f32{{r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}) {
 		q := xform_point(t, c.x, c.y)
 		lo, hi = {min(lo.x, q.x), min(lo.y, q.y)}, {max(hi.x, q.x), max(hi.y, q.y)}
 	}
+
 	return {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y}
 }
 
@@ -109,17 +117,21 @@ xform_mul :: #force_inline proc(a, b: Xform) -> Xform {
 
 xform_inverse :: proc(t: Xform) -> (inv: Xform, ok: bool) {
 	det := t.scale * t.scale_y - t.xy * t.yx
+
 	if abs(det) < 1e-12 {
 		return {}, false
 	}
+
 	inv = {
 		scale   = t.scale_y / det,
 		xy      = -t.xy / det,
 		yx      = -t.yx / det,
 		scale_y = t.scale / det,
 	}
+
 	inv.ox = -(inv.scale * t.ox + inv.xy * t.oy)
 	inv.oy = -(inv.yx * t.ox + inv.scale_y * t.oy)
+
 	return inv, true
 }
 
@@ -135,13 +147,16 @@ xform_split :: proc(t: Xform) -> (local: Xform, m: Mat2) {
 	if xform_plain(t) {
 		return t, MAT2_IDENTITY
 	}
+
 	s := math.sqrt(abs(t.scale * t.scale_y - t.xy * t.yx))
 	if s < 1e-6 {
 		return {}, MAT2_IDENTITY
 	}
+
 	m = {t.scale / s, t.yx / s, t.xy / s, t.scale_y / s}
 	inv, _ := xform_inverse(mat2_xform(m))
 	o := xform_point(inv, t.ox, t.oy)
+
 	return {ox = o.x, oy = o.y, scale = s, scale_y = s}, m
 }
 
@@ -163,6 +178,7 @@ node_contains :: proc(n: ^Node, px, py: f32) -> bool {
 	if xform_plain(n.xf) {
 		return rect_contains(paint_box(n), px, py)
 	}
+
 	inv := xform_inverse(n.xf) or_return
 	p := xform_point(inv, px, py)
 	return rect_contains(n.box, p.x, p.y)

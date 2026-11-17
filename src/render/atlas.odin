@@ -93,10 +93,12 @@ page_alloc :: proc(p: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
 			return x, y, true
 		}
 	}
+
 	sh := (h + 7) &~ 7
 	if p.shelf_y + sh > p.size {
 		return
 	}
+
 	append(&p.shelves, Shelf{y = p.shelf_y, h = sh, x = w + 1})
 	y = p.shelf_y
 	p.shelf_y += sh + 1
@@ -118,6 +120,7 @@ shelf_alloc :: proc(sp: ^Shelf_Pages, w, h: i32) -> (page: int, x, y: i32, ok: b
 			return i, x, y, true
 		}
 	}
+
 	if len(sp.pages) < sp.max_pages {
 		append(
 			&sp.pages,
@@ -133,15 +136,18 @@ shelf_alloc :: proc(sp: ^Shelf_Pages, w, h: i32) -> (page: int, x, y: i32, ok: b
 		x, y, ok = page_alloc(&sp.pages[page], w, h)
 		return
 	}
+
 	oldest := -1
 	for &p, i in sp.pages {
 		if p.last_frame < st.frame_index && (oldest < 0 || p.last_frame < sp.pages[oldest].last_frame) {
 			oldest = i
 		}
 	}
+
 	if oldest < 0 {
 		return
 	}
+
 	page_reset(&sp.pages[oldest])
 	x, y, ok = page_alloc(&sp.pages[oldest], w, h)
 	return oldest, x, y, ok
@@ -194,6 +200,7 @@ NO_CELL :: max(u16) // cached marker: the glyph has no outline (blanks), nothing
 atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: Glyph_Entry, ok: bool) {
 	size, q := glyph_bucket(em)
 	key := u64(font) << 48 | u64(glyph) << 32 | u64(q) << 2 | u64(bin)
+
 	if cached, found := a.entries[key]; found {
 		if cached.page == NO_CELL {
 			return {}, false
@@ -211,11 +218,13 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 			latest, has_latest = cached, true
 		}
 	}
+
 	if has_latest && st.zooming && size <= latest.size * ZOOM_REUSE && latest.size <= size * ZOOM_REUSE {
 		a.pages[latest.page].last_frame = st.frame_index
 		st.more_frames = true
 		return latest, true
 	}
+
 	if raster_budget_spent() {
 		if has_latest {
 			a.pages[latest.page].last_frame = st.frame_index
@@ -229,6 +238,7 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 	if f.state != .Ready {
 		return {}, false
 	}
+
 	outline, has_outline := glyph_outline(f, glyph)
 	if !has_outline {
 		a.entries[key] = Glyph_Entry {
@@ -271,6 +281,7 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 		oy   = i16(box.y0),
 		size = size,
 	}
+
 	a.entries[key] = e
 	a.latest[u64(font) << 32 | u64(glyph)] = key
 	return e, true

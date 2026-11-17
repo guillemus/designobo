@@ -65,7 +65,11 @@ UI :: struct {
 	hot_next:     u64,
 	focus:        u64, // the text field typed into
 	field:        [dynamic]u8, // its text while focused
-	field_all:    bool, // the whole text is selected: typing replaces it
+	field_caret:  int,
+	field_anchor: int,
+	field_scroll: f32,
+	field_drag:   bool,
+	caret_t:      f64,
 	field_done:   bool, // Enter or a click away committed it this frame
 	clip:         [dynamic]Rect,
 	busy:         bool, // something animates: draw again soon
@@ -105,17 +109,20 @@ ui_begin :: proc() {
 	t := now()
 	ui.dt = clamp(t - ui.t, 0, 0.1)
 	ui.t = t
+
 	ui.hot = ui.hot_next
 	ui.hot_next = 0
 	ui.busy = false
 	ui.field_done = false
 	ui.press_taken = false
+
 	ui.block_last, ui.block = ui.block, ui.block_last
 	clear(&ui.block)
 	ui.targets_last, ui.targets = ui.targets, ui.targets_last
 	clear(&ui.targets)
 	swap(&ui.labels)
 	clear(&ui.clip)
+
 	if plat.pressed do ui.press_at = plat.mouse
 	plat.drag, plat.no_drag = {}, {}
 	ui.drags, ui.no_drags = 0, 0
@@ -169,18 +176,21 @@ over :: proc(a: Rect) -> bool {
 	for b, i in ui.block_last {
 		if i >= len(ui.block) && contains(b, plat.mouse) do return false
 	}
+
 	return true
 }
 
 // Notes a clickable area, named for scripts (script.odin's snapshot and @targets) when it has a role.
 target :: proc(id: u64, a: Rect, role, label: string) {
 	c := a
+
 	if len(ui.clip) > 0 {
 		p := ui.clip[len(ui.clip) - 1]
 		x0, y0 := max(a.x, p.x), max(a.y, p.y)
 		x1, y1 := min(a.x + a.w, p.x + p.w), min(a.y + a.h, p.y + p.h)
 		c = {x0, y0, x1 - x0, y1 - y0}
 	}
+
 	if c.w < 1 || c.h < 1 do return
 	append(&ui.targets, Target{id, c, role, strings.clone(label, swap_alloc(&ui.labels)), len(ui.block)})
 }
@@ -192,6 +202,7 @@ clicked :: proc(id: u64, a: Rect, role := "", label := "") -> bool {
 		ui.hot_next = id
 		if plat.pressed && !ui.press_taken do ui.active = id
 	}
+
 	return plat.released && ui.active == id && contains(a, plat.mouse)
 }
 
@@ -248,6 +259,7 @@ push_clip :: proc(a: Rect) {
 		x1, y1 := min(a.x + a.w, p.x + p.w), min(a.y + a.h, p.y + p.h)
 		c = {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
 	}
+
 	append(&ui.clip, c)
 }
 
@@ -335,20 +347,24 @@ text :: proc(x, y: f32, s: string, size: f32, color: Color, w: Weight = .Regular
 		ui.busy = true
 		return measure(s, size, w)
 	}
+
 	d := dpr()
 	px := size * d
 	cur := r.Clip_Frame {
 		clip    = clip_dev(),
 		opacity = 1,
 	}
+
 	pen := math.round(x * d)
 	base := math.round(y * d)
+
 	for g in r.shaped_glyphs(r.shape_plain(f, s)) {
 		if .Hidden not_in g.flags && .Space not_in g.flags {
 			r.push_glyph(int(g.font), g.id, px, pen + g.ox * px, base - g.oy * px, color, &cur, 1)
 		}
 		pen += g.adv * px
 	}
+
 	return (pen - math.round(x * d)) / d
 }
 
@@ -360,13 +376,16 @@ mid_text :: proc(x, cy: f32, s: string, size: f32, color: Color, w: Weight = .Re
 // s cut with an ellipsis to fit in max_w.
 fit :: proc(s: string, size: f32, max_w: f32, w: Weight = .Regular) -> string {
 	if measure(s, size, w) <= max_w do return s
+
 	ell := measure("…", size, w)
 	n := len(s)
+
 	for n > 0 {
 		_, sz := utf8.decode_last_rune_in_string(s[:n])
 		n -= sz
 		if measure(s[:n], size, w) + ell <= max_w do break
 	}
+
 	return strings.concatenate({strings.trim_right_space(s[:n]), "…"}, frame_alloc())
 }
 
@@ -376,6 +395,7 @@ icon :: proc(ic: Icon, a: Rect, color: Color) {
 	if ic == .None do return
 	id := r.svg_intern(ICON_SVG[ic], color)
 	r.st.svgs[id].pinned = true
+
 	d := dpr()
 	cur := r.Clip_Frame {
 		clip    = clip_dev(),
@@ -398,6 +418,7 @@ tooltip :: proc(id: u64, a: Rect, tip: string, above := false) {
 		ui.tip_id = id
 		ui.tip_since = ui.t
 	}
+
 	ui.tip = tip
 	ui.tip_at = a
 	ui.tip_above = above
@@ -409,17 +430,20 @@ draw_tip :: proc() {
 		ui.tip_id = 0
 		return
 	}
+
 	defer ui.tip = ""
 	wait := 0.45 - (ui.t - ui.tip_since)
 	if wait > 0 {
 		wake_in(wait + 0.01)
 		return
 	}
+
 	w := measure(ui.tip, SMALL) + 16
 	a := ui.tip_at
 	x := clamp(a.x + a.w / 2 - w / 2, 6, plat.w - w - 6)
 	y := ui.tip_above ? a.y - 32 : a.y + a.h + 6
 	b := Rect{x, y, w, 26}
+
 	shadow(b, 6, {0, 4}, 12, rgb(0x000000, 90))
 	rrect(b, 6, Color{0x10, 0x12, 0x15, 255})
 	mid_text(b.x + 8, b.y + 13, ui.tip, SMALL, TEXT)
@@ -452,15 +476,19 @@ button :: proc(
 	case .Inverse:
 		bg, fg = hot ? WHITE : TEXT, PANEL
 	}
+
 	rrect(a, 6, bg)
 	if kind == .Secondary do stroke(a, 6, 1, LINE)
+
 	tw := measure(label, BODY, .Semibold)
 	iw: f32 = ic == .None ? 0 : 24
 	cw: f32 = chevron ? 24 : 0
 	x := a.x + (a.w - tw - iw - cw) / 2
+
 	icon_in(ic, {x, a.y, 16, a.h}, fg)
 	mid_text(x + iw, a.y + a.h / 2, label, BODY, fg, .Semibold)
 	if chevron do icon_in(.Chevron_Down, {x + iw + tw + 8, a.y, 16, a.h}, fg)
+
 	if hot do set_cursor(.Pointer)
 	return hit
 }
@@ -484,9 +512,11 @@ icon_button :: proc(
 ) -> bool {
 	name := tip
 	if k := strings.index(tip, "  "); k >= 0 do name = tip[:k]
+
 	hit := enabled && clicked(id, a, "button", name)
 	hot := enabled && is_hot(id)
 	fg := enabled ? MUTED : FAINT
+
 	switch style {
 	case .Secondary:
 		rrect(a, 6, on ? rgb(0x33373d) : hot ? HOVER : BG)
@@ -497,10 +527,12 @@ icon_button :: proc(
 	case .Raised:
 		if on || hot do rrect(a, 6, FILL_STRONG)
 	}
+
 	if on || hot do fg = TEXT
 	icon_in(ic, a, fg)
 	if hot do set_cursor(.Pointer)
 	tooltip(id, a, tip, tip_above)
+
 	return hit
 }
 
@@ -541,87 +573,246 @@ field :: proc(
 	bool,
 ) {
 	focused := ui.focus == id
-	if pressed(id, a, "field", label != "" ? label : placeholder != "" ? placeholder : value) && !focused {
-		field_focus(id, value)
-		focused = true
+	x0 := align_right ? a.x : a.x + pad
+
+	if pressed(id, a, "field", label != "" ? label : placeholder != "" ? placeholder : value) {
+		if !focused {
+			field_focus(id, value)
+			focused = true
+		} else {
+			at := field_hit(plat.mouse.x - (x0 - ui.field_scroll), size, weight)
+			if plat.clicks >= 3 {
+				ui.field_anchor, ui.field_caret = 0, len(ui.field)
+			} else if plat.clicks == 2 {
+				ui.field_anchor, ui.field_caret = field_word_left(at), field_word_right(at)
+			} else {
+				if .Shift not_in plat.mods do ui.field_anchor = at
+				ui.field_caret = at
+				ui.field_drag = true
+			}
+			ui.caret_t = ui.t
+		}
 	}
+
 	if is_hot(id) do set_cursor(.Text)
 	committed := false
+
 	if focused {
-		for &e in plat.events {
-			if e.used do continue
-			switch e.kind {
-			case .Text:
-				if ui.field_all do clear(&ui.field)
-				ui.field_all = false
-				append(&ui.field, e.text)
-				e.used = true
-			case .Key:
-				switch {
-				case e.key == sdl.K_BACKSPACE:
-					if ui.field_all do clear(&ui.field)
-					else if len(ui.field) > 0 {
-						_, sz := utf8.decode_last_rune(ui.field[:])
-						resize(&ui.field, len(ui.field) - sz)
-					}
-					ui.field_all = false
-					e.used = true
-				case e.key == sdl.K_A && e.mods == {.Cmd}:
-					ui.field_all = true
-					e.used = true
-				case e.key == sdl.K_RETURN || e.key == sdl.K_TAB:
-					committed = true
-					e.used = true
-				case e.key == sdl.K_ESCAPE:
-					ui.focus = 0
-					e.used = true
-					focused = false
-				case e.key == sdl.K_V && e.mods == {.Cmd}:
-					if ui.field_all do clear(&ui.field)
-					ui.field_all = false
-					append(&ui.field, clipboard_get(frame_alloc()))
-					e.used = true
-				case:
-					if e.mods == {} || e.mods == {.Shift} do e.used = true
-				}
+		if ui.field_drag {
+			if plat.down {
+				ui.field_caret = field_hit(plat.mouse.x - (x0 - ui.field_scroll), size, weight)
+				ui.caret_t = ui.t
+				set_cursor(.Text)
+			} else {
+				ui.field_drag = false
 			}
 		}
+
+		for &e in plat.events {
+			if e.used do continue
+
+			if e.kind == .Text {
+				field_replace(e.text)
+				e.used = true
+				continue
+			}
+
+			k, m := e.key, e.mods
+			shift := .Shift in m
+			mv := m - {.Shift}
+			used := true
+			switch {
+			case k == sdl.K_LEFT && (mv == {} || mv == {.Alt} || mv == {.Cmd}):
+				lo, hi := field_sel()
+				to :=
+					mv == {.Cmd} ? 0 : mv == {.Alt} ? field_word_left(ui.field_caret) : (!shift && lo != hi ? lo : field_prev(ui.field_caret))
+				field_move(to, shift)
+
+			case k == sdl.K_RIGHT && (mv == {} || mv == {.Alt} || mv == {.Cmd}):
+				lo, hi := field_sel()
+				to :=
+					mv == {.Cmd} ? len(ui.field) : mv == {.Alt} ? field_word_right(ui.field_caret) : (!shift && lo != hi ? hi : field_next(ui.field_caret))
+				field_move(to, shift)
+
+			case k == sdl.K_HOME:
+				field_move(0, shift)
+			case k == sdl.K_END:
+				field_move(len(ui.field), shift)
+
+			case k == sdl.K_BACKSPACE || k == sdl.K_DELETE:
+				lo, hi := field_sel()
+				if lo == hi {
+					c := ui.field_caret
+					switch {
+					case k == sdl.K_BACKSPACE && mv == {.Cmd}:
+						ui.field_anchor = 0
+					case k == sdl.K_BACKSPACE && mv == {.Alt}:
+						ui.field_anchor = field_word_left(c)
+					case k == sdl.K_BACKSPACE:
+						ui.field_anchor = field_prev(c)
+					case mv == {.Alt}:
+						ui.field_anchor = field_word_right(c)
+					case:
+						ui.field_anchor = field_next(c)
+					}
+				}
+				field_replace("")
+
+			case k == sdl.K_A && m == {.Cmd}:
+				ui.field_anchor, ui.field_caret = 0, len(ui.field)
+				ui.caret_t = ui.t
+
+			case (k == sdl.K_C || k == sdl.K_X) && m == {.Cmd}:
+				lo, hi := field_sel()
+				if lo < hi {
+					clipboard_set(string(ui.field[lo:hi]))
+					if k == sdl.K_X do field_replace("")
+				}
+
+			case k == sdl.K_V && m == {.Cmd}:
+				field_replace(clipboard_get(frame_alloc()))
+			case k == sdl.K_RETURN || k == sdl.K_TAB:
+				committed = true
+			case k == sdl.K_ESCAPE:
+				ui.focus = 0
+				focused = false
+			case:
+				used = m == {} || m == {.Shift}
+			}
+
+			e.used = used
+		}
+
 		if ui.field_done && !contains(a, plat.mouse) {
 			if blur_commits do committed = true
 			else do ui.focus = 0
 		}
 	}
+
 	shown := focused ? string(ui.field[:]) : value
+
 	if frame {
 		rrect(a, 6, focused ? PANEL : (is_hot(id) ? HOVER : Color{0, 0, 0, 0}))
 		stroke(a, 6, 1, focused ? ACCENT : (is_hot(id) ? LINE : Color{0, 0, 0, 0}))
 	}
+
 	push_clip(inset(a, 1))
 	tw := measure(shown, size, weight)
 	x := align_right ? a.x + a.w - pad - tw : a.x + pad
-	if focused && ui.field_all && shown != "" {
-		rrect({x - 1, a.y + a.h / 2 - size * 0.7, tw + 2, size * 1.4}, 2, ACCENT_SOFT)
-	}
-	if shown == "" && placeholder != "" do mid_text(x, a.y + a.h / 2, placeholder, size, MUTED)
-	mid_text(x, a.y + a.h / 2, shown, size, TEXT, weight)
-	if focused && !ui.field_all {
-		blink := math.mod(ui.t, 1.0) < 0.6
-		if blink do rect({x + tw + 1, a.y + a.h / 2 - size * 0.6, 1, size * 1.2}, TEXT)
+
+	if focused {
+		avail := a.w - 2 * pad
+		cx := measure(shown[:ui.field_caret], size, weight)
+
+		if tw <= avail || align_right {
+			ui.field_scroll = 0
+		} else {
+			ui.field_scroll = clamp(ui.field_scroll, cx - avail + 2, cx)
+			ui.field_scroll = clamp(ui.field_scroll, 0, tw - avail + 2)
+		}
+
+		x -= ui.field_scroll
+		lo, hi := field_sel()
+		if lo < hi {
+			sx := measure(shown[:lo], size, weight)
+			ex := measure(shown[:hi], size, weight)
+			rrect({x + sx - 1, a.y + a.h / 2 - size * 0.7, ex - sx + 2, size * 1.4}, 2, ACCENT_SOFT)
+		}
+
+		if lo == hi && math.mod(ui.t - ui.caret_t, 1.0) < 0.6 {
+			rect({x + cx, a.y + a.h / 2 - size * 0.6, 1, size * 1.2}, TEXT)
+		}
+
 		wake_in(0.3)
 	}
+
+	if shown == "" && placeholder != "" do mid_text(x, a.y + a.h / 2, placeholder, size, MUTED)
+	mid_text(x, a.y + a.h / 2, shown, size, TEXT, weight)
 	pop_clip()
+
 	if committed {
 		ui.focus = 0
 		return strings.clone(string(ui.field[:]), frame_alloc()), true
 	}
+
 	return "", false
+}
+
+field_sel :: proc() -> (lo, hi: int) {
+	ui.field_caret = clamp(ui.field_caret, 0, len(ui.field))
+	ui.field_anchor = clamp(ui.field_anchor, 0, len(ui.field))
+	return min(ui.field_caret, ui.field_anchor), max(ui.field_caret, ui.field_anchor)
+}
+
+field_move :: proc(to: int, extend: bool) {
+	ui.field_caret = clamp(to, 0, len(ui.field))
+	if !extend do ui.field_anchor = ui.field_caret
+	ui.caret_t = ui.t
+}
+
+field_replace :: proc(text: string) {
+	lo, hi := field_sel()
+	remove_range(&ui.field, lo, hi)
+	inject_at(&ui.field, lo, ..transmute([]u8)text)
+	ui.field_caret = lo + len(text)
+	ui.field_anchor = ui.field_caret
+	ui.caret_t = ui.t
+}
+
+field_prev :: proc(i: int) -> int {
+	if i <= 0 do return 0
+	_, n := utf8.decode_last_rune(ui.field[:i])
+	return i - max(n, 1)
+}
+
+field_next :: proc(i: int) -> int {
+	if i >= len(ui.field) do return len(ui.field)
+	_, n := utf8.decode_rune(ui.field[i:])
+	return i + max(n, 1)
+}
+
+field_is_word :: proc(b: u8) -> bool {
+	return b >= 0x80 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+field_word_left :: proc(i: int) -> int {
+	i := clamp(i, 0, len(ui.field))
+	for i > 0 && !field_is_word(ui.field[i - 1]) do i -= 1
+	for i > 0 && field_is_word(ui.field[i - 1]) do i -= 1
+	return i
+}
+
+field_word_right :: proc(i: int) -> int {
+	i := clamp(i, 0, len(ui.field))
+	for i < len(ui.field) && !field_is_word(ui.field[i]) do i += 1
+	for i < len(ui.field) && field_is_word(ui.field[i]) do i += 1
+	return i
+}
+
+field_hit :: proc(x: f32, size: f32, weight: Weight) -> int {
+	if x <= 0 do return 0
+	text := string(ui.field[:])
+	prev_w: f32 = 0
+	i := 0
+
+	for i < len(text) {
+		next := field_next(i)
+		w := measure(text[:next], size, weight)
+		if x < (prev_w + w) / 2 do return i
+		prev_w = w
+		i = next
+	}
+
+	return len(text)
 }
 
 field_focus :: proc(id: u64, value: string) {
 	ui.focus = id
 	clear(&ui.field)
 	append(&ui.field, value)
-	ui.field_all = true
+	ui.field_anchor, ui.field_caret = 0, len(ui.field)
+	ui.field_scroll, ui.field_drag = 0, false
+	ui.caret_t = ui.t
 }
 
 // A vertical scroll area: returns the offset to draw its content at. A trackpad moves the content
@@ -638,21 +829,25 @@ WHEEL_NOTCH :: 4
 
 scroll_begin :: proc(s: ^Scroll, a: Rect) -> f32 {
 	top := max(s.content - a.h, 0)
+
 	// The scrollbar takes its presses before the content under it sees them.
 	bid := u64(uintptr(s)) | 1
 	track, thumb := scroll_bar(s, a)
 	hit := Rect{track.x - 4, track.y, track.w + 7, track.h}
 	s.hover = top > 0 && over(hit)
+
 	if s.hover && plat.pressed && !ui.press_taken {
 		ui.active = bid
 		ui.press_taken = true
 		s.grab = contains(thumb, plat.mouse) ? plat.mouse.y - thumb.y : thumb.h / 2
 	}
+
 	if ui.active == bid && plat.down && top > 0 {
 		f := clamp((plat.mouse.y - s.grab - track.y) / max(track.h - thumb.h, 1), 0, 1)
 		s.y, s.to = f * top, f * top
 		s.moved = ui.t
 	}
+
 	if over(a) && plat.wheel.y != 0 && .Cmd not_in plat.wheel_mods {
 		if plat.wheel_step {
 			s.to -= plat.wheel.y * WHEEL_NOTCH
@@ -663,13 +858,16 @@ scroll_begin :: proc(s: ^Scroll, a: Rect) -> f32 {
 		plat.wheel = {}
 		s.moved = ui.t
 	}
+
 	s.y = clamp(s.y, 0, top)
 	s.to = clamp(s.to, 0, top)
+
 	if s.y != s.to {
 		s.y += (s.to - s.y) * f32(1 - math.exp(-34 * ui.dt))
 		if abs(s.to - s.y) < 0.25 do s.y = s.to
 		ui.busy = true
 	}
+
 	push_clip(a)
 	d := dpr()
 	return a.y - math.round(s.y * d) / d
@@ -679,10 +877,12 @@ scroll_end :: proc(s: ^Scroll, a: Rect, content: f32) {
 	s.content = content
 	pop_clip()
 	if content <= a.h + 1 do return
+
 	held := ui.active == u64(uintptr(s)) | 1
 	since := ui.t - s.moved
 	if !(s.hover || held || over(a) || since < 0.8) do return
 	if !(s.hover || held || over(a)) do wake_in(0.8 - since + 0.01)
+
 	_, thumb := scroll_bar(s, a)
 	rrect(thumb, 3, rgb(0xffffff, s.hover || held ? 70 : 32))
 }
@@ -714,15 +914,19 @@ Menu_Item :: struct {
 // Escape closes it.
 menu :: proc(id: u64, items: []Menu_Item, w: f32 = 200) -> int {
 	if ui.menu != id do return -1
+
 	h: f32 = 10
 	for it in items do h += 32 + (it.line ? 9 : 0)
+
 	a := Rect{ui.menu_at.x, ui.menu_at.y, w, h}
 	a.x = min(a.x, plat.w - w - 8)
 	a.y = min(a.y, plat.h - h - 8)
+
 	shadow(a, 8, {0, 12}, 32, rgb(0x000000, 77))
 	rrect(a, 8, RAISED)
 	stroke(a, 8, 1, LINE)
 	block(a)
+
 	chosen := -1
 	y := a.y + 5
 	for it, i in items {
@@ -730,27 +934,33 @@ menu :: proc(id: u64, items: []Menu_Item, w: f32 = 200) -> int {
 			hline(a.x + 1, a.x + a.w - 1, y + 4, LINE)
 			y += 9
 		}
+
 		ir := Rect{a.x + 4, y, w - 8, 32}
 		iid := id_of("menu-item", i) ~ id
+
 		if clicked(iid, ir, "menuitem", it.label) do chosen = i
 		if is_hot(iid) {
 			rrect(ir, 6, FILL_STRONG)
 			set_cursor(.Pointer)
 		}
+
 		c := it.danger ? DANGER : TEXT
 		x := ir.x + 8
 		if it.icon != .None {
 			icon_in(it.icon, {x, ir.y, 16, ir.h}, it.danger ? DANGER : MUTED)
 			x += 26
 		}
+
 		mid_text(x, ir.y + 16, it.label, BODY, c)
 		if it.checked do icon_in(.Check, {ir.x + ir.w - 24, ir.y, 16, ir.h}, TEXT)
 		y += 32
 	}
+
 	if chosen >= 0 || key(sdl.K_ESCAPE) || (plat.pressed && !contains(a, plat.mouse)) {
 		ui.menu = 0
 		if plat.pressed && !contains(a, plat.mouse) do plat.pressed = false
 	}
+
 	return chosen
 }
 

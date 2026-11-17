@@ -55,13 +55,16 @@ fixtures :: proc() -> []Fixture {return FIXTURES}
 build_fixture :: proc(t: ^testing.T, f: Fixture, loc := #caller_location) -> Document {
 	src, rerr := os.read_entire_file(concat(TESTDATA, f.name, ".html"), context.allocator)
 	if rerr != nil do testing.fail_now(t, fmt.tprint(rerr), loc)
+
 	doc, warnings, err := new_document(f.file_id, f.name, f.styles)
 	ok_or_fail(t, err, loc)
 	if len(warnings) > 0 do testing.fail_now(t, fmt.tprintf("frame styles warned: %v", warnings), loc)
+
 	result: Write_Result
 	doc, result, err = insert_html(doc, Into{parent_id = root_id(f.file_id)}, string(src), nil)
 	ok_or_fail(t, err, loc)
 	expect_warnings(t, result.warnings[:], f.warnings, loc)
+
 	return doc
 }
 
@@ -69,6 +72,7 @@ build_fixture :: proc(t: ^testing.T, f: Fixture, loc := #caller_location) -> Doc
 replace_ids :: proc(s: string, data: rawptr, rename: proc(id: string, data: rawptr) -> string) -> string {
 	b := strings.builder_make()
 	i := 0
+
 	for i < len(s) {
 		if s[i] == '"' {
 			j := i + 1
@@ -83,9 +87,11 @@ replace_ids :: proc(s: string, data: rawptr, rename: proc(id: string, data: rawp
 				}
 			}
 		}
+
 		strings.write_byte(&b, s[i])
 		i += 1
 	}
+
 	return strings.to_string(b)
 }
 
@@ -95,6 +101,7 @@ canonical :: proc(t: ^testing.T, doc: Document) -> string {
 		n:    int,
 		seen: map[string]string,
 	}
+
 	seen: Seen
 	out := replace_ids(must_store(t, doc), &seen, proc(id: string, data: rawptr) -> string {
 		s := (^Seen)(data)
@@ -103,11 +110,13 @@ canonical :: proc(t: ^testing.T, doc: Document) -> string {
 		s.seen[id] = fmt.aprintf(`"n%d"`, s.n)
 		return s.seen[id]
 	})
+
 	if i := strings.index(out, `,"nextId":`); i >= 0 {
 		j := i + len(`,"nextId":`)
 		for j < len(out) && out[j] >= '0' && out[j] <= '9' do j += 1
 		out = concat(out[:i], out[j:])
 	}
+
 	return out
 }
 
@@ -127,6 +136,7 @@ test_html_round_trip :: proc(t: ^testing.T) {
 		ok_or_fail(t, err)
 		again, result, ierr := insert_html(fresh, Into{parent_id = fresh.root.id}, strings.to_string(src), nil)
 		ok_or_fail(t, ierr)
+
 		testing.expectf(
 			t,
 			len(result.warnings) == 0,
@@ -134,6 +144,7 @@ test_html_round_trip :: proc(t: ^testing.T) {
 			f.name,
 			warning_lines(result.warnings[:]),
 		)
+
 		got, want := canonical(t, again), canonical(t, doc)
 		testing.expectf(t, got == want, "%s: round trip changed the design\n got: %s\nwant: %s", f.name, got, want)
 
@@ -149,6 +160,7 @@ test_html_round_trip :: proc(t: ^testing.T) {
 
 		// Writing a node's own HTML back in its place changes nothing, ids included.
 		a := must_store(t, doc)
+
 		for child in doc.root.children {
 			id := base_of(child).id
 			h := must_html(t, doc, id)
@@ -156,7 +168,9 @@ test_html_round_trip :: proc(t: ^testing.T) {
 			if rerr != "" {
 				testing.fail_now(t, fmt.tprintf("replace %s: %s", id, rerr))
 			}
+
 			testing.expectf(t, len(res.warnings) == 0, "replace %s warned:\n%s", id, warning_lines(res.warnings[:]))
+
 			testing.expectf(
 				t,
 				a == must_store(t, replaced),
@@ -177,6 +191,7 @@ test_inheritance :: proc(t: ^testing.T) {
 		name, html: string,
 		check:      proc(t: ^testing.T, typo: Typography) -> bool,
 	}
+
 	cases := []Case {
 		{
 			"colour and font flow through boxes",
@@ -228,9 +243,11 @@ test_inheritance :: proc(t: ^testing.T) {
 			},
 		},
 	}
+
 	for c in cases {
 		doc, result := write_into(t, new_doc(t), "5-0", c.html)
 		testing.expectf(t, len(result.warnings) == 0, "%s warned:\n%s", c.name, warning_lines(result.warnings[:]))
+
 		ty := text_named(t, doc, "T").typography
 		testing.expectf(t, c.check(t, ty), "%s: got %+v", c.name, ty)
 	}
@@ -244,6 +261,7 @@ test_inherit_from_existing_parent :: proc(t: ^testing.T) {
 		"5-0",
 		`<div data-name="Card" style="color: #ffffff; font-family: 'DM Sans'; background: #111; padding: 16px"></div>`,
 	)
+
 	card := id_named(t, doc, "Card")
 	doc, _ = write_into(
 		t,
@@ -251,13 +269,16 @@ test_inherit_from_existing_parent :: proc(t: ^testing.T) {
 		card,
 		`<p>Inside</p><p style="color: #ff0000">Own colour</p><svg width="16" height="16" viewBox="0 0 16 16"><path d="M0 0h16v16z" fill="currentColor"/></svg>`,
 	)
+
 	inside := text_named(t, doc, "Inside")
+
 	testing.expectf(
 		t,
 		inside.color == WHITE && inside.font_family == "DM Sans",
 		"text written into the card got %+v",
 		inside.typography,
 	)
+
 	testing.expectf(t, node_named(t, doc, "svg").(^SVG).color == WHITE, "svg currentColor is not the inherited white")
 
 	// Changing the card's colour changes what inherited it, not what declared its own.
@@ -280,6 +301,7 @@ test_rich_text :: proc(t: ^testing.T) {
 		or <code>later</code> <a style="text-decoration: underline">here</a>
 	</p>`,
 	)
+
 	testing.expectf(t, len(result.warnings) == 0, "warned:\n%s", warning_lines(result.warnings[:]))
 	text := text_named(t, doc, "T")
 	testing.expectf(
@@ -288,6 +310,7 @@ test_rich_text :: proc(t: ^testing.T) {
 		"text %q (white space collapsed like CSS)",
 		plain_text(text),
 	)
+
 	want := []Span {
 		{text = "Read the "},
 		{text = "docs", font_weight = 700},
@@ -298,6 +321,7 @@ test_rich_text :: proc(t: ^testing.T) {
 		{text = " "},
 		{text = "here", decoration = Decoration{lines = {.Underline}}},
 	}
+
 	if len(text.spans) != len(want) do testing.fail_now(t, fmt.tprintf("spans %+v", text.spans))
 	for w, i in want do testing.expectf(t, text.spans[i] == w, "span %d is %+v, want %+v", i, text.spans[i], w)
 
@@ -313,6 +337,7 @@ test_layout_mapping :: proc(t: ^testing.T) {
 		name, html: string,
 		check:      proc(f: ^Box) -> bool,
 	}
+
 	cases := []Case{{"a block is a stretching column", `<div data-name="F"><div></div></div>`, proc(f: ^Box) -> bool {
 				return f.layout == .Column && f.align == .Stretch && f.w.mode == .Hug
 			}}, {
@@ -395,6 +420,7 @@ test_layout_mapping :: proc(t: ^testing.T) {
 				return f.absolute && f.y == 1.0 && f.right == 9.0 && f.x == nil
 			},
 		}}
+
 	for c in cases {
 		doc, result := write_into(t, new_doc(t), "5-0", c.html)
 		testing.expectf(t, len(result.warnings) == 0, "%s warned:\n%s", c.name, warning_lines(result.warnings[:]))
@@ -419,6 +445,7 @@ test_sizes :: proc(t: ^testing.T) {
 	<img data-name="Cover" src="https://x.test/c.jpg" style="width: 100%; aspect-ratio: 16 / 9; object-fit: cover">
 	<svg data-name="Icon" viewBox="0 0 32 16" height="8"><path d="M0 0h1"/></svg>`,
 	)
+
 	testing.expectf(t, len(result.warnings) == 0, "warned:\n%s", warning_lines(result.warnings[:]))
 	sizes := map[string][2]Size {
 		"Grow"  = {SIZE_FILL, SIZE_HUG},
@@ -429,6 +456,7 @@ test_sizes :: proc(t: ^testing.T) {
 		"Cover" = {SIZE_FILL, fixed(450)},
 		"Icon"  = {fixed(16), fixed(8)},
 	}
+
 	for name, want in sizes {
 		b := base_of(node_named(t, doc, name))
 		testing.expectf(
@@ -462,10 +490,12 @@ test_colors :: proc(t: ^testing.T) {
 		"oklch(62.8% 0.2577 29.23 / 1)" = {255, 0, 0, 255},
 		"oklab(1 0 0)"                  = {255, 255, 255, 255},
 	}
+
 	for value, want in cases {
 		got, ok := parse_color(value)
 		testing.expectf(t, ok && got == want, "%s is %v (ok %v), want %v", value, got, ok, want)
 	}
+
 	for bad in ([]string{"redd", "#12", "rgb(1, 2)", "hsl(x 1% 1%)"}) {
 		_, ok := parse_color(bad)
 		testing.expectf(t, !ok, "%s parsed as a colour", bad)
@@ -480,8 +510,10 @@ test_font_shorthand :: proc(t: ^testing.T) {
 		"5-0",
 		`<p data-name="T" style="font: italic 600 18px/1.4 'Playfair Display', serif">T</p>`,
 	)
+
 	testing.expectf(t, len(result.warnings) == 0, "warned:\n%s", warning_lines(result.warnings[:]))
 	ty := text_named(t, doc, "T").typography
+
 	testing.expectf(
 		t,
 		ty.italic &&
@@ -500,6 +532,7 @@ test_warnings :: proc(t: ^testing.T) {
 		html: string,
 		want: []string,
 	}
+
 	cases := []Case {
 		{`<div class="card">x</div>`, {"classes are not supported"}},
 		{`<style>.a{}</style><div>x</div>`, {"<style> is not supported"}},
@@ -532,6 +565,7 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<div style="background: radial-gradient(red, blue)">x</div>`, {"only linear-gradient() is supported"}},
 		{`<div style="border: 1px double #ccc">x</div>`, {"only solid, dashed and dotted borders are supported"}},
 	}
+
 	for c in cases {
 		_, result := write_into(t, new_doc(t), "5-0", c.html)
 		expect_warnings(t, result.warnings[:], c.want)
@@ -549,6 +583,7 @@ test_no_nodes :: proc(t: ^testing.T) {
 test_new_document :: proc(t: ^testing.T) {
 	doc, _, err := new_document(9, "  Home   screen ", nil)
 	ok_or_fail(t, err)
+
 	testing.expectf(
 		t,
 		doc.root.id == "9-0" && doc.root.name == "Home screen" && frame_size(doc) == (Dimensions{1440, 900}),
@@ -561,6 +596,7 @@ test_new_document :: proc(t: ^testing.T) {
 	warnings: [dynamic]Warning
 	doc, warnings, err = new_document(9, "Phone", S("width", "390px", "height", "fit-content", "padding", "16px"))
 	ok_or_fail(t, err)
+
 	testing.expectf(
 		t,
 		frame_size(doc) == (Dimensions{390, 900}) && doc.root.padding == (Sides{16, 16, 16, 16}) && doc.hug_h,
@@ -579,6 +615,7 @@ test_new_document :: proc(t: ^testing.T) {
 test_node_ids :: proc(t: ^testing.T) {
 	id, err := file_id_of("42-7")
 	testing.expectf(t, err == "" && id == 42, "file_id_of(42-7) = %d, %q", id, err)
+
 	for bad in ([]string{"42", "x-1", "42-", "0-1", "42-01", "42--1"}) {
 		_, err = file_id_of(bad)
 		testing.expectf(
@@ -589,9 +626,11 @@ test_node_ids :: proc(t: ^testing.T) {
 			err,
 		)
 	}
+
 	f := fixtures()[1]
 	moved, merr := with_file_id(build_fixture(t, f), 555)
 	ok_or_fail(t, merr)
+
 	testing.expect(
 		t,
 		moved.root.id == "555-0" && canonical(t, moved) == canonical(t, build_fixture(t, f)),
@@ -609,6 +648,7 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 		`<div data-name="List" style="display: flex; flex-direction: column">
 		<p data-name="A">A</p><p data-name="B">B</p><div data-name="Box" style="padding: 4px"><p data-name="C">C</p></div></div>`,
 	)
+
 	ids := make(map[string]string)
 	for name in ([]string{"List", "A", "B", "Box", "C"}) do ids[name] = id_named(t, doc, name)
 	next := doc.next_id
@@ -629,6 +669,7 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 	ok_or_fail(t, err)
 	doc, _, err = delete_nodes(doc, {ids["Box"]})
 	ok_or_fail(t, err)
+
 	result: Write_Result
 	doc, result = write_into(t, doc, ids["List"], `<p>New</p>`)
 
@@ -637,6 +678,7 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 		_, lerr := locate(doc, id)
 		testing.expectf(t, lerr == "", "%s lost its id %s: %s", name, id, lerr)
 	}
+
 	testing.expectf(
 		t,
 		result.ids[0] == node_id(5, next),
@@ -644,6 +686,7 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 		result.ids[0],
 		node_id(5, next),
 	)
+
 	testing.expect(t, plain_text(text_named(t, doc, "Alpha")) == "Alpha")
 }
 
@@ -651,6 +694,7 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 test_insert_positions :: proc(t: ^testing.T) {
 	doc, _ := write_into(t, new_doc(t), "5-0", `<p>A</p><p>C</p>`)
 	a, c := base_of(doc.root.children[0]).id, base_of(doc.root.children[1]).id
+
 	Case :: struct {
 		target: Target,
 		want:   string,
@@ -662,6 +706,7 @@ test_insert_positions :: proc(t: ^testing.T) {
 		{Before_Node{c}, "A X C"},
 		{After_Node{a}, "A X C"},
 	}
+
 	for tt in cases {
 		out, _, err := insert_html(doc, tt.target, `<p>X</p>`, nil)
 		ok_or_fail(t, err)
@@ -670,6 +715,7 @@ test_insert_positions :: proc(t: ^testing.T) {
 		got := strings.join(names[:], " ")
 		testing.expectf(t, got == tt.want, "%v: got %s, want %s", tt.target, got, tt.want)
 	}
+
 	Err_Case :: struct {
 		target: Target,
 		want:   string,
@@ -681,6 +727,7 @@ test_insert_positions :: proc(t: ^testing.T) {
 		{Before_Node{"5-0"}, ERR_ROOT},
 		{Into{parent_id = "header"}, ERR_INVALID_NODE_ID},
 	}
+
 	for tt in errs {
 		_, _, err := insert_html(doc, tt.target, `<p>X</p>`, nil)
 		testing.expectf(t, has_err(err, tt.want), "%v: got %q, want %q", tt.target, err, tt.want)
@@ -706,8 +753,10 @@ test_replace_html :: proc(t: ^testing.T) {
 	)
 	ok_or_fail(t, err)
 	testing.expectf(t, len(result.ids) == 1 && result.ids[0] == card, "ids %v, want [%s]", result.ids, card)
+
 	got := text_named(t, out, "Title")
 	testing.expectf(t, got.id == title && plain_text(got) == "New", "title is %s %q", got.id, plain_text(got))
+
 	_, lerr := locate(out, id_named(t, doc, "Body"))
 	testing.expectf(t, has_err(lerr, ERR_UNKNOWN_NODE), "the replaced body still exists: %q", lerr)
 
@@ -757,6 +806,7 @@ test_update_styles :: proc(t: ^testing.T) {
 		true,
 	)
 	ok_or_fail(t, err)
+
 	f := box_named(t, out, "Row")
 	testing.expectf(
 		t,
@@ -772,6 +822,7 @@ test_update_styles :: proc(t: ^testing.T) {
 		f.layout,
 		f.gap,
 	)
+
 	testing.expectf(
 		t,
 		len(result.warnings) == 0 && result.resized == nil,
@@ -788,6 +839,7 @@ test_update_styles :: proc(t: ^testing.T) {
 		true,
 	)
 	ok_or_fail(t, err2)
+
 	s, _ := box_named(t, out2, "Row").stroke.?
 	testing.expectf(
 		t,
@@ -828,6 +880,7 @@ test_update_styles :: proc(t: ^testing.T) {
 	// A fill or padding makes the text a box around it, as write_html does, keeping its id.
 	out, _, err = update_styles(doc, {label}, S("backgroundColor", "red", "padding", "4px 8px"), true)
 	ok_or_fail(t, err)
+
 	wrapped, ok := node_named(t, out, "Label").(^Box)
 	if !ok || wrapped.id != label || wrapped.padding != (Sides{4, 8, 4, 8}) || len(wrapped.children) != 1 {
 		testing.fail_now(t, fmt.tprintf("got %v", node_named(t, out, "Label")))
@@ -858,9 +911,11 @@ test_set_text :: proc(t: ^testing.T) {
 		"5-0",
 		`<p data-name="T" style="font-weight: 500">Old</p><button data-name="Button" style="padding: 8px 12px; background: #000; color: #fff">Go</button><hr data-name="Line">`,
 	)
+
 	id := id_named(t, doc, "T")
 	out, warnings, err := set_text(doc, id, "Line one\nline <b>two</b>", true)
 	if err != "" || len(warnings) > 0 do testing.fail_now(t, fmt.tprintf("%s %v", err, warnings))
+
 	text := text_named(t, out, "T")
 	testing.expectf(
 		t,
@@ -876,6 +931,7 @@ test_set_text :: proc(t: ^testing.T) {
 	ok_or_fail(t, err)
 	inner := box_named(t, out, "Button").children[0].(^Text)
 	testing.expectf(t, plain_text(inner) == "Stop", "set_text on a button box: %q", plain_text(inner))
+
 	_, _, err = set_text(doc, id_named(t, doc, "Line"), "x", true)
 	testing.expectf(t, has_err(err, ERR_NOT_TEXT), "set_text on a rect: %q", err)
 }
@@ -889,12 +945,14 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 		"5-0",
 		`<span data-name="Label" style="text-transform: uppercase">Next up</span>`,
 	)
+
 	id := id_named(t, doc, "Label")
 	err: string
 	doc, _, err = set_text(doc, id, "Later <b>today</b>", true)
 	ok_or_fail(t, err)
 	doc = stored_again(t, doc)
 	out := must_html(t, doc, id)
+
 	testing.expectf(
 		t,
 		strings.contains(out, "text-transform: uppercase") &&
@@ -925,15 +983,19 @@ test_absolute_containing_block :: proc(t: ^testing.T) {
 		"5-0",
 		`<div data-name="Outer" style="position: relative; width: 240px; height: 160px; padding: 20px"><div data-name="Inner" style="width: 120px; height: 80px"><span data-name="Corner" style="position: absolute; right: 8px; bottom: 8px">x</span></div></div>`,
 	)
+
 	testing.expectf(t, len(result.warnings) == 0, "warnings %v", result.warnings)
+
 	outer := box_named(t, doc, "Outer")
 	corner := base_of(node_named(t, doc, "Corner"))
+
 	testing.expectf(
 		t,
 		len(outer.children) == 2 && base_of(outer.children[1]).name == "Corner" && corner.right == 8.0,
 		"corner is not placed against Outer: %v",
 		outer.children,
 	)
+
 	testing.expect(t, strings.contains(must_html(t, doc, outer.id), "position: relative"))
 
 	// Without a positioned ancestor, it is placed against its parent box.
@@ -943,6 +1005,7 @@ test_absolute_containing_block :: proc(t: ^testing.T) {
 		"5-0",
 		`<div data-name="Card" style="width: 200px; height: 100px"><span data-name="Badge" style="position: absolute; top: 8px; right: 8px">New</span></div>`,
 	)
+
 	card := box_named(t, doc, "Card")
 	testing.expectf(
 		t,
@@ -961,6 +1024,7 @@ test_rename_and_delete :: proc(t: ^testing.T) {
 		"5-0",
 		`<div data-name="Box" style="padding: 4px"><p data-name="In">In</p></div><p data-name="Out">Out</p>`,
 	)
+
 	box := id_named(t, doc, "Box")
 	out, err := rename(doc, box, "  Hero card ")
 	testing.expectf(t, err == "" && id_named(t, out, "Hero card") == box, "rename: %q", err)
@@ -970,6 +1034,7 @@ test_rename_and_delete :: proc(t: ^testing.T) {
 	removed: [dynamic]string
 	out, removed, err = delete_nodes(doc, {box, id_named(t, doc, "In")})
 	ok_or_fail(t, err)
+
 	testing.expectf(
 		t,
 		len(removed) == 2 && len(out.root.children) == 1,
@@ -977,6 +1042,7 @@ test_rename_and_delete :: proc(t: ^testing.T) {
 		removed,
 		len(out.root.children),
 	)
+
 	_, _, err = delete_nodes(doc, {"5-0"})
 	testing.expectf(t, has_err(err, ERR_ROOT), "delete root: %q", err)
 	_, _, err = delete_nodes(doc, {"5-77"})
@@ -1022,6 +1088,7 @@ test_duplicate_and_move :: proc(t: ^testing.T) {
 		"move into other: %v",
 		ids_of(moved.children[:]),
 	)
+
 	out, err = move(doc, other, Before_Node{card})
 	testing.expectf(t, err == "" && base_of(out.root.children[0]).id == other, "reorder: %q", err)
 
@@ -1030,10 +1097,12 @@ test_duplicate_and_move :: proc(t: ^testing.T) {
 		target: Target,
 		want:   string,
 	}
+
 	for tt in ([]Move_Case{{card, Into{parent_id = card}, ERR_INVALID_MOVE}, {"5-0", Into{parent_id = card}, ERR_ROOT}, {card, Into{parent_id = title}, ERR_NOT_BOX}, {card, After_Node{card}, ERR_INVALID_MOVE}}) {
 		_, merr := move(doc, tt.id, tt.target)
 		testing.expectf(t, has_err(merr, tt.want), "move %s to %v: %q, want %q", tt.id, tt.target, merr, tt.want)
 	}
+
 	nested, _ := write_into(t, doc, card, `<div data-name="Inner"></div>`)
 	_, err = move(nested, card, Into{parent_id = id_named(t, nested, "Inner")})
 	testing.expectf(t, has_err(err, ERR_INVALID_MOVE), "move into own descendant: %q", err)
@@ -1041,6 +1110,7 @@ test_duplicate_and_move :: proc(t: ^testing.T) {
 	src, dst2, moved2, merr := move_to(doc, dst, title, Into{parent_id = "8-0", index = 0})
 	ok_or_fail(t, merr)
 	_, lerr := locate(src, title)
+
 	testing.expectf(
 		t,
 		has_err(lerr, ERR_UNKNOWN_NODE) &&
@@ -1050,6 +1120,7 @@ test_duplicate_and_move :: proc(t: ^testing.T) {
 		lerr,
 		moved2,
 	)
+
 	_, _, _, merr = move_to(doc, doc, title, Into{parent_id = "5-0"})
 	testing.expectf(t, has_err(merr, ERR_INVALID_MOVE), "move_to within one frame: %q", merr)
 }
@@ -1059,12 +1130,14 @@ test_queries :: proc(t: ^testing.T) {
 	doc := build_fixture(t, fixtures()[1])
 	summary, err := tree_summary(doc, doc.root.id, 1, nil)
 	ok_or_fail(t, err)
+
 	want := `box 102-0 "mobile" 390×844
   box 102-1 "Status bar" ?×54 (2 children)
   box 102-6 "header" (2 children)
   box 102-9 "Tasks" (2 children)
   box 102-18 "Tab bar" ?×84 (2 children)
 `
+
 	got := summary_string(summary)
 	testing.expectf(t, got == want, "summary:\n%s\nwant:\n%s", got, want)
 
@@ -1084,6 +1157,7 @@ test_queries :: proc(t: ^testing.T) {
 		"fonts %+v",
 		faces,
 	)
+
 	urls := image_urls(build_fixture(t, fixtures()[2]))
 	testing.expectf(t, len(urls) == 1 && urls[0] == "https://images.designobo.com/noise.png", "images %v", urls)
 }
@@ -1094,11 +1168,13 @@ test_limits :: proc(t: ^testing.T) {
 	into := Into {
 		parent_id = "5-0",
 	}
+
 	deep := concat(strings.repeat("<div>", MAX_DEPTH + 1), "x", strings.repeat("</div>", MAX_DEPTH + 1))
 	_, _, err := insert_html(doc, into, deep, nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "deep: %q", err)
 	_, _, err = insert_html(doc, into, strings.repeat(`<div></div>`, MAX_NODES), nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "many nodes: %q", err)
+
 	_, _, err = insert_html(
 		doc,
 		into,
@@ -1106,8 +1182,10 @@ test_limits :: proc(t: ^testing.T) {
 		nil,
 	)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big svg: %q", err)
+
 	_, _, err = insert_html(doc, into, concat("<p>", strings.repeat("a", MAX_TEXT_BYTES + 1), "</p>"), nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big text: %q", err)
+
 	_, _, err = insert_html(doc, into, strings.repeat(" ", MAX_HTML_BYTES + 1), nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big html: %q", err)
 }
@@ -1120,6 +1198,7 @@ test_text_ellipsis :: proc(t: ^testing.T) {
 		"5-0",
 		`<p data-name="One" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">A long line</p><p data-name="Clamp" style="-webkit-line-clamp: 2">Two lines</p>`,
 	)
+
 	expect_warnings(t, result.warnings[:], nil)
 	one := text_named(t, doc, "One")
 	testing.expectf(
@@ -1129,6 +1208,7 @@ test_text_ellipsis :: proc(t: ^testing.T) {
 		one.max_lines,
 		one.no_wrap,
 	)
+
 	testing.expect(t, text_named(t, doc, "Clamp").max_lines == 2, "line clamp")
 	h := must_html(t, doc, "5-0")
 	testing.expectf(
@@ -1152,9 +1232,11 @@ test_text_ellipsis :: proc(t: ^testing.T) {
 test_text_name_follows_text :: proc(t: ^testing.T) {
 	doc, _ := write_into(t, new_doc(t), "5-0", `<p data-name="Old">Old</p><p data-name="Chosen">Old</p>`)
 	auto, chosen := id_named(t, doc, "Old"), id_named(t, doc, "Chosen")
+
 	out, _, err := set_text(doc, auto, "New words", true)
 	ok_or_fail(t, err)
 	testing.expect(t, text_named(t, out, "New words").id == auto, "name did not follow set_text")
+
 	out, _, err = set_text(out, chosen, "New words too", true)
 	ok_or_fail(t, err)
 	testing.expect(t, id_named(t, out, "Chosen") == chosen, "a chosen name changed")
@@ -1174,14 +1256,17 @@ test_empty_text_stays_text :: proc(t: ^testing.T) {
 		"5-0",
 		`<p data-name="T" style="font-size: 20px; font-weight: 600">Hi</p><p data-name="Nbsp">&nbsp;</p>`,
 	)
+
 	id := id_named(t, doc, "T")
 	_, is_text := node_named(t, doc, "Nbsp").(^Text)
 	testing.expect(t, is_text, "<p>&nbsp;</p> is not a text")
+
 	for content in ([]string{"", "   "}) {
 		out, _, err := set_text(doc, id, content, true)
 		ok_or_fail(t, err)
 		out, _, err = replace_html(out, id, must_html(t, out, id), nil)
 		ok_or_fail(t, err)
+
 		got, ok := node_named(t, out, "T").(^Text)
 		testing.expectf(
 			t,
@@ -1211,10 +1296,12 @@ test_inherited_only_follows_parent :: proc(t: ^testing.T) {
 		"5-0",
 		`<div data-name="Card" style="color: #333333"><p data-name="Inherits">a</p><p data-name="Explicit" style="color: #333333">b</p></div>`,
 	)
+
 	card := id_named(t, doc, "Card")
 	out, _, err := update_styles(doc, {card}, S("color", "#ff0000"), true)
 	ok_or_fail(t, err)
 	testing.expect(t, text_named(t, out, "Inherits").color == RED, "inheriting text is not red")
+
 	testing.expect(
 		t,
 		text_named(t, out, "Explicit").color != RED,
@@ -1257,9 +1344,11 @@ test_svg_markup_allowed_list :: proc(t: ^testing.T) {
 		<use xlink:href="#g" href2="y"/><text x="1">Hi</text><image href="a.png"/>
 	</svg>`,
 	)
+
 	want := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><defs><linearGradient id="g"><stop offset="0" stop-color="#ff000080"></stop></linearGradient></defs><path d="M0 0h24" fill="#00ff00" stroke="url(#g) #0000ff"></path><use href="#g"></use></svg>`
 	got := node_named(t, doc, "svg").(^SVG).markup
 	testing.expectf(t, got == want, "markup\n got %s\nwant %s", got, want)
+
 	expect_warnings(
 		t,
 		result.warnings[:],

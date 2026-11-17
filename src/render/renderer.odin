@@ -93,6 +93,7 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	if FT_Init_FreeType(&st.ft) != 0 {
 		return false
 	}
+
 	st.frames = make([dynamic]Frame, 0, 64, a)
 	st.node_ids = make(map[string]Node_Ref, 1024, a)
 	st.styles = make([dynamic]Font_Style, 0, 32, a)
@@ -112,6 +113,7 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	st.saving = make([dynamic]u8, 0, 256, a)
 	st.solo = make([dynamic]u8, 0, 64, a)
 	st.clip_stack = make([dynamic]Clip_Frame, 0, 256, a)
+
 	editor_init()
 	mem.dynamic_arena_init(&st.parse_arena, a, a, block_size = 1 << 20)
 
@@ -137,11 +139,14 @@ render_begin :: proc(scene: bool) {
 	st.frame_index += 1
 	st.glyph_budget_hit = false
 	st.more_frames = false
+
 	if st.cam.zoom != st.zoom_seen {
 		st.zoom_seen = st.cam.zoom
 		st.zoom_changed_at = st.frame_start
 	}
+
 	st.zooming = st.frame_start - st.zoom_changed_at < ZOOM_SETTLE_MS
+
 	st.raster_count = 0
 	st.stats.instances = 0
 	st.stats.draw_calls = 0
@@ -158,6 +163,7 @@ render_begin :: proc(scene: bool) {
 	if st.sweep {
 		sweep_resources()
 	}
+
 	shape_cache_trim()
 	layout_dirty_frames()
 
@@ -168,6 +174,7 @@ render_begin :: proc(scene: bool) {
 
 	batch_begin(&st.batch)
 	svg_cache_begin_frame()
+
 	if scene {
 		draw_scene()
 		if .Hide_Highlights not_in st.options {
@@ -193,6 +200,7 @@ render_end :: proc() -> bool {
 	st.stats.svg_pages = u32(len(st.svg_cache.pages))
 	st.stats.image_bytes = u32(st.image_bytes)
 	st.stats.cache_bytes = u32(cache_bytes())
+
 	// Image and font loads re-request frames from the host, so only pending rasters keep us going.
 	return st.more_frames
 }
@@ -205,6 +213,7 @@ retry_failed_resources :: proc() {
 			img.state = .Idle
 		}
 	}
+
 	fonts_retry_failed()
 }
 
@@ -215,10 +224,12 @@ frame_flush :: proc() {
 	atlas_upload(&st.atlas)
 	glyph_store_upload(&st.glyph_store)
 	color_atlas_render(&st.color_atlas)
+
 	st.stats.flush_us += u32((host_now() - t0) * 1000)
 	batch_flush(&st.batch, f32(i32(st.css_w * st.dpr + 0.5)), f32(i32(st.css_h * st.dpr + 0.5)))
 	st.stats.instances += u32(len(st.batch.instances))
 	st.stats.draw_calls += u32(len(st.batch.cmds))
+
 	batch_begin(&st.batch)
 }
 
@@ -226,21 +237,25 @@ frame_flush :: proc() {
 // last frame shows everything that is visible at its final quality.
 pending_loads :: proc() -> int {
 	n := 0
+
 	for &s in st.styles {
 		if s.state == .Loading || s.retrying {
 			n += 1
 		}
 	}
+
 	for &f in st.files {
 		if f.state == .Loading || f.retrying {
 			n += 1
 		}
 	}
+
 	for &img in st.images {
 		if (img.state == .Loading || img.upgrading) && !img.orphan {
 			n += 1
 		}
 	}
+
 	return n
 }
 
@@ -248,27 +263,33 @@ pending_loads :: proc() -> int {
 // their textures and registry slots, so replacing scenes over and over stays bounded.
 sweep_resources :: proc() {
 	st.sweep = false
+
 	for &img in st.images {
 		img.used = false
 	}
+
 	for &s in st.svgs {
 		s.used = false
 	}
+
 	for &fr in st.frames {
 		for &n in fr.nodes {
 			if n.image >= 0 {
 				st.images[n.image].used = true
 			}
+
 			if n.svg >= 0 {
 				st.svgs[n.svg].used = true
 			}
 		}
 	}
+
 	for &img, i in st.images {
 		if !img.used && img.url != "" && !img.orphan {
 			image_release(i)
 		}
 	}
+
 	for &s, i in st.svgs {
 		if !s.used && !s.pinned && s.key != "" {
 			svg_release(i)

@@ -17,12 +17,14 @@ parse_node_id :: proc(id: string) -> (file_id: i64, n: int, err: string) {
 	bad :: proc(id: string) -> (i64, int, string) {
 		return 0, 0, errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(id))
 	}
+
 	file, number, ok := cut(id, "-")
 	if !ok do return bad(id)
 	f, fok := parse_i64(file)
 	if !fok || f <= 0 do return bad(id)
 	v, vok := atoi(number)
 	if !vok || v < 0 || itoa(v) != number do return bad(id)
+
 	return f, v, ""
 }
 
@@ -46,11 +48,13 @@ parse_layer_id :: proc(id: string) -> string {
 	if in_state && state != "default" && !valid_state_name(state) {
 		return errf("%s %s: a state follows @, such as 12-3@loading", ERR_INVALID_NODE_ID, quote(id))
 	}
+
 	for part in split(layer, "/") {
 		if _, _, err := parse_node_id(part); err != "" {
 			return errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(id))
 		}
 	}
+
 	return ""
 }
 
@@ -170,10 +174,12 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 	t := new(Tree)
 	t.doc = doc
 	t.nodes = make(map[string]^Located)
+
 	rec :: proc(t: ^Tree, n: Node, parent: ^Box, holder: ^Instance, index: int, path: []^Box) {
 		l := new(Located)
 		l^ = Located{n, parent, index, path, holder}
 		t.nodes[base_of(n).id] = l
+
 		#partial switch v in n {
 		case ^Box:
 			child_path := make([]^Box, len(path) + 1)
@@ -184,6 +190,7 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 			for child, i in v.children do rec(t, child, nil, v, i, path)
 		}
 	}
+
 	rec(t, doc.root, nil, nil, 0, nil)
 	return t
 }
@@ -191,10 +198,12 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
 	file_id, err := file_id_of(id)
 	if err != "" do return nil, err
+
 	own := doc_file_id(t.doc^)
 	if file_id != own {
 		return nil, errf("%s: %s belongs to frame %d, not to frame %d", ERR_UNKNOWN_NODE, id, file_id, own)
 	}
+
 	found, ok := t.nodes[id]
 	if !ok {
 		return nil, errf(
@@ -204,12 +213,14 @@ tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
 			file_id,
 		)
 	}
+
 	return found, ""
 }
 
 tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
 	found, err := tree_find(t, id)
 	if err != "" do return nil, nil, err
+
 	box, ok := found.node.(^Box)
 	if !ok {
 		return nil, nil, errf(
@@ -219,6 +230,7 @@ tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
 			type_of(found.node),
 		)
 	}
+
 	return box, found, ""
 }
 
@@ -248,29 +260,34 @@ clone_node :: proc(n: Node) -> Node {
 		c.children = make([dynamic]Node, len(v.children))
 		for child, i in v.children do c.children[i] = clone_node(child)
 		return c
+
 	case ^Rect:
 		c := new(Rect)
 		c^ = v^
 		c.base = clone_base(v.base)
 		c.paint = clone_paint(v.paint)
 		return c
+
 	case ^Text:
 		c := new(Text)
 		c^ = v^
 		c.base = clone_base(v.base)
 		c.spans = clone_array(v.spans)
 		return c
+
 	case ^Image:
 		c := new(Image)
 		c^ = v^
 		c.base = clone_base(v.base)
 		c.paint = clone_paint(v.paint)
 		return c
+
 	case ^SVG:
 		c := new(SVG)
 		c^ = v^
 		c.base = clone_base(v.base)
 		return c
+
 	case ^Instance:
 		c := new(Instance)
 		c^ = v^
@@ -294,6 +311,7 @@ clone_base :: proc(b: Base) -> Base {
 
 clone_changes :: proc(changes: map[string]Change) -> map[string]Change {
 	if changes == nil do return nil
+
 	out := make(map[string]Change)
 	for id, change in changes {
 		change := change
@@ -302,6 +320,7 @@ clone_changes :: proc(changes: map[string]Change) -> map[string]Change {
 		change.children = clone_array(change.children)
 		out[id] = change
 	}
+
 	return out
 }
 
@@ -314,10 +333,12 @@ clone_states :: proc(states: []State) -> [dynamic]State {
 clone_paint :: proc(p: Paint) -> Paint {
 	p := p
 	p.shadows = clone_array(p.shadows)
+
 	if gradient, ok := p.fill.(Linear_Gradient); ok {
 		gradient.stops = clone_array(gradient.stops)
 		p.fill = gradient
 	}
+
 	return p
 }
 
@@ -362,17 +383,21 @@ Warning :: struct {
 warning_string :: proc(w: Warning) -> string {
 	s := strings.builder_make()
 	strings.write_string(&s, w.element)
+
 	if w.property != "" {
 		fmt.sbprintf(&s, " %s", w.property)
 		if w.value != "" do fmt.sbprintf(&s, ": %s", w.value)
 	}
+
 	fmt.sbprintf(&s, " — %s", w.problem)
 	if w.suggestion != "" do fmt.sbprintf(&s, "; %s", w.suggestion)
+
 	if w.more == 1 {
 		strings.write_string(&s, " (also on 1 more element)")
 	} else if w.more > 1 {
 		fmt.sbprintf(&s, " (also on %d more elements)", w.more)
 	}
+
 	return strings.to_string(s)
 }
 
@@ -384,15 +409,19 @@ Warnings :: struct {
 
 warnings_add :: proc(ws: ^Warnings, w: Warning) {
 	if ws.index == nil do ws.index = make(map[string]int)
+
 	key := concat(w.property, "\x00", w.value, "\x00", w.problem)
+
 	if i, ok := ws.index[key]; ok {
 		if ws.list[i].element != w.element do ws.list[i].more += 1
 		return
 	}
+
 	if len(ws.list) >= MAX_WARNINGS {
 		ws.dropped += 1
 		return
 	}
+
 	ws.index[key] = len(ws.list)
 	append(&ws.list, w)
 }

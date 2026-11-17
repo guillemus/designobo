@@ -56,13 +56,16 @@ warn_inert :: proc(n: Node, decls: []Decl, sc: Scope, direct: bool) {
 	for d in decls {
 		v := lower(trim_space(d.value))
 		if is_zero(v) || v == "none" || v == "normal" || v == "auto" || v == "initial" || v == "transparent" do continue
+
 		group := group_of(d.prop, d.value)
 		problem, suggestion: string
+
 		switch _ in n {
 		case ^Box:
 			if group == .Image do problem = "only applies to images"
 		case ^Rect:
 			if group == .Layout || (group == .Text && direct) || group == .Image do problem = "has no effect on a rect"
+
 		case ^Text:
 			if group == .Layout || group == .Paint || group == .Image {
 				problem = "text nodes have no box to paint or lay out"
@@ -70,17 +73,20 @@ warn_inert :: proc(n: Node, decls: []Decl, sc: Scope, direct: bool) {
 			}
 		case ^Image:
 			if group == .Layout || (group == .Text && direct) do problem = "has no effect on an image"
+
 		case ^SVG:
 			switch {
 			case group == .Paint || group == .Layout || group == .Image:
 				problem = "has no effect on an svg"
 				suggestion = "put it on a box around the svg, or draw it inside the svg"
+
 			case group == .Text && direct && d.prop != "color":
 				problem = "has no effect on an svg"
 			}
 		case ^Instance:
 		// Other properties override the component's root.
 		}
+
 		if problem != "" do warn(sc, d.prop, d.value, problem, suggestion)
 	}
 }
@@ -105,6 +111,7 @@ style_has_box :: proc(st: ^Style) -> bool {
 	if st.padding != {} || len(st.shadows) > 0 || st.bg_image != "" || border_visible(st.outline) do return true
 	if c, ok := st.bg_color.?; ok && c.a > 0 do return true
 	for side in st.border do if border_visible(side) do return true
+
 	return false
 }
 
@@ -175,6 +182,7 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 	if ctx.layout == .Column do main = &b.h
 	grow, growing := st.grow.?
 	b.grow = 0
+
 	if !b.absolute && ctx.layout != .None && !in_grid {
 		switch {
 		case growing && grow > 0:
@@ -184,26 +192,31 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 			main^ = st.basis.?
 		}
 	}
+
 	if growing && grow > 0 && (b.absolute || ctx.layout == .None || in_grid) {
 		warn(sc, "flex", format_number(grow), "only children of a flex parent can grow", "set a width or height")
 	}
 
 	b.align_self = st.align_self
 	align_set := b.align_self != nil
+
 	// A grid stretches its items on both axes; one sized to its content keeps that size.
 	if in_grid {
 		if spec, ok := st.width.?; ok && spec.fit_content && b.justify_self == nil do b.justify_self = Align.Start
 		if spec, ok := st.height.?; ok && spec.fit_content && !align_set do b.align_self = Align.Start
 		align_set = true
 	}
+
 	if !align_set && !b.absolute && ctx.align == .Stretch {
 		cross := st.width
 		if ctx.layout == .Row do cross = st.height
+
 		if spec, ok := cross.?; ok && spec.fit_content {
 			b.align_self = Align.Start
 			align_set = true
 		}
 	}
+
 	if !align_set && ctx.inline && !b.absolute && ctx.layout == .Column && b.w.mode != .Fixed {
 		switch ctx.inherit.typo.text_align {
 		case .Left:
@@ -221,12 +234,14 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 			b.h = fixed(round2(b.w.px / ratio))
 		case b.h.mode == .Fixed && b.w.mode != .Fixed:
 			b.w = fixed(round2(b.h.px * ratio))
+
 		case:
 			b.min_w, b.max_w = st.min_w, st.max_w
 			if w, known := known_width(b^, ctx).?; known && b.h.mode != .Fixed {
 				b.h = fixed(round2(w / ratio))
 				break
 			}
+
 			if b.w.mode != .Fixed || b.h.mode != .Fixed {
 				warn(
 					sc,
@@ -263,6 +278,7 @@ apply_paint :: proc(st: ^Style, paint: ^Paint, size: Maybe(Dimensions), sc: Scop
 	current := st.inherit.typo.color
 	fill: Fill
 	if image := trim_space(st.bg_image); image != "" do fill = image_fill(st, image, size, sc)
+
 	if c, ok := st.bg_color.?; ok && c.a > 0 {
 		if fill != nil {
 			warn(
@@ -276,6 +292,7 @@ apply_paint :: proc(st: ^Style, paint: ^Paint, size: Maybe(Dimensions), sc: Scop
 			fill = Solid{c}
 		}
 	}
+
 	paint.fill = fill
 	paint.stroke = style_stroke(st, current, sc)
 	paint.radius = style_corners(st, size, sc)
@@ -291,6 +308,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 			fit = .Contain
 		case "100% 100%":
 			fit = .Fill
+
 		case:
 			warn(
 				sc,
@@ -300,6 +318,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 				"",
 			)
 		}
+
 		position: Position
 		if st.bg_position != "" {
 			if parsed, pok := parse_position(st.bg_position); pok {
@@ -314,6 +333,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 				)
 			}
 		}
+
 		check_image_url(src, "background-image", sc)
 		return Image_Fill{src = src, fit = fit, position = position}
 	}
@@ -341,6 +361,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 			}
 		}
 	}
+
 	warn(sc, "background-image", value, "unsupported background, ignored", "use a colour, linear-gradient() or url()")
 	return nil
 }
@@ -357,6 +378,7 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 	styles: [dynamic]Stroke_Style
 	visible, styled := false, false
 	first := -1
+
 	for side, i in st.border {
 		if side.width > 0 && side.style == "" {
 			warn(
@@ -367,6 +389,7 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 				"add a style, such as 1px solid #e5e7eb",
 			)
 		}
+
 		colors[i] = get2(side.color, current)
 		if side.width <= 0 && border_has_style(side) do styled = true
 		if !border_visible(side) do continue
@@ -383,20 +406,24 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 				break
 			}
 		}
+
 		if border_visible(st.outline) {
 			warn(sc, "outline", "", "a node with a border cannot also have an outline; the outline was dropped", "")
 		}
+
 		stroke := Stroke {
 			color = colors[first],
 			width = widths,
 			style = styles[0],
 		}
+
 		for i in 0 ..< 4 {
 			if widths[i] > 0 && colors[i] != colors[first] {
 				stroke.side_colors = colors
 				break
 			}
 		}
+
 		return stroke
 	}
 
@@ -408,6 +435,7 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 	}
 
 	if !border_visible(st.outline) do return nil
+
 	w := st.outline.width
 	stroke := Stroke {
 		color = get2(st.outline.color, current),
@@ -415,12 +443,14 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 		align = .Outside,
 		style = stroke_style(st.outline.style, "outline-style", sc),
 	}
+
 	switch st.outline_offset {
 	case 0:
 	case -w / 2:
 		stroke.align = .Center
 	case -w:
 		stroke.align = .Inside
+
 	case:
 		warn(
 			sc,
@@ -430,6 +460,7 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 			"",
 		)
 	}
+
 	return stroke
 }
 
@@ -442,33 +473,41 @@ stroke_style :: proc(style, prop: string, sc: Scope) -> Stroke_Style {
 	case "dotted":
 		return .Dotted
 	}
+
 	warn(sc, prop, style, "only solid, dashed and dotted borders are supported; drawn solid", "")
 	return .Solid
 }
 
 style_corners :: proc(st: ^Style, size: Maybe(Dimensions), sc: Scope) -> Corners {
 	radius: Corners
+
 	for raw, i in st.radius {
 		if raw == "" do continue
+
 		if pct, ok := is_percent(raw); ok {
 			if box, known := size.?; known {
 				radius[i] = round2(pct / 100 * min(box.w, box.h))
 				continue
 			}
+
 			if pct >= 50 {
 				radius[i] = 9999
 				continue
 			}
+
 			warn(sc, "border-radius", raw, "percentages need a fixed width and height", "use px")
 			continue
 		}
+
 		v, ok := lengths_px(Lengths{font_size = st.inherit.typo.font_size}, raw)
 		if !ok {
 			warn(sc, "border-radius", raw, "unsupported value, ignored", "use px")
 			continue
 		}
+
 		radius[i] = max(v, 0)
 	}
+
 	return radius
 }
 
@@ -480,9 +519,11 @@ apply_box :: proc(st: ^Style, f: ^Box, ctx: Parent_Ctx, sc: Scope) {
 		f.layout = .Row
 		if st.direction == .Column do f.layout = .Column
 	}
+
 	f.align = get2(st.align, Align.Stretch)
 	f.justify = get2(st.justify, Justify.Start)
 	f.grid = {}
+
 	if style_is_grid(st) {
 		f.layout = .Grid
 		apply_grid(st, f)
@@ -495,8 +536,10 @@ apply_box :: proc(st: ^Style, f: ^Box, ctx: Parent_Ctx, sc: Scope) {
 
 	row_gap, has_row := st.row_gap.?
 	column_gap, has_column := st.column_gap.?
+
 	switch f.layout {
 	case .Grid:
+
 	case .Row:
 		f.gap = column_gap
 		if f.wrap && has_row && has_column && row_gap != column_gap {
@@ -508,7 +551,9 @@ apply_box :: proc(st: ^Style, f: ^Box, ctx: Parent_Ctx, sc: Scope) {
 				"",
 			)
 		}
+
 		if !has_column && has_row && f.wrap do f.gap = row_gap
+
 	case .None, .Column:
 		f.gap = row_gap
 	}
@@ -590,13 +635,16 @@ leaf_percent :: proc(st: ^Style, b: ^Base, sc: Scope) {
 		spec: Maybe(Size_Spec),
 		dst:  ^Size,
 	}{{"width", st.width, &b.w}, {"height", st.height, &b.h}}
+
 	for side in sides {
 		if side.dst.mode != .Percent do continue
 		spec, _ := side.spec.?
+
 		if v, ok := spec.px.?; ok {
 			side.dst^ = fixed(v)
 			continue
 		}
+
 		warn(
 			sc,
 			side.prop,
@@ -631,6 +679,7 @@ fix_leaf_size :: proc(
 		h, ok_h := intrinsic[1].?
 		if ok_w && ok_h && h > 0 do ratio, has_ratio = w / h, true
 	}
+
 	if has_ratio && b.w.mode == .Fixed && b.h.mode == .Hug do b.h = fixed(round2(b.w.px / ratio))
 	if has_ratio && b.h.mode == .Fixed && b.w.mode == .Hug do b.w = fixed(round2(b.h.px * ratio))
 	if w, known := width.?; has_ratio && known && b.w.mode == .Fill && b.h.mode == .Hug do b.h = fixed(round2(w / ratio))
@@ -651,6 +700,7 @@ fix_leaf_size :: proc(
 apply_rect :: proc(st: ^Style, r: ^Rect, ctx: Parent_Ctx, sc: Scope, hr: bool) {
 	apply_base(st, &r.base, ctx, sc)
 	if r.w.mode == .Hug do r.w = SIZE_FILL
+
 	if hr {
 		top := st.border[0]
 		has_bg := st.bg_color != nil
@@ -659,11 +709,13 @@ apply_rect :: proc(st: ^Style, r: ^Rect, ctx: Parent_Ctx, sc: Scope, hr: bool) {
 			r.h = fixed(top.width)
 			st.bg_color = get2(top.color, st.inherit.typo.color)
 			st.border = {}
+
 		case r.h.mode == .Hug && !has_bg && !style_has_box(st):
 			r.h = fixed(1)
 			st.bg_color = Color{229, 229, 229, 255}
 		}
 	}
+
 	if r.h.mode == .Hug do r.h = fixed(0)
 	apply_paint(st, &r.paint, fixed_size(r.base), sc)
 }
@@ -671,6 +723,7 @@ apply_rect :: proc(st: ^Style, r: ^Rect, ctx: Parent_Ctx, sc: Scope, hr: bool) {
 preview :: proc(text: string, limit: int) -> string {
 	text := strings.join(fields(text)[:], " ")
 	runes := utf8_runes(text)
+
 	if len(runes) <= limit do return text
 	return concat(runes_string(runes[:limit - 1]), "…")
 }

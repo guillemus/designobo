@@ -37,10 +37,12 @@ comment_press :: proc(m: [2]f32) {
 		toast("Click a frame to comment on it")
 		return
 	}
+
 	w := world_at(m)
 	f := app.frames[i]
 	node := strings.index_byte(id, '@') >= 0 || is_root(id) ? "" : id
 	app.draft = Draft{true, fid, swap_clone(&draft_mem, node), w.x - f.x, w.y - f.y}
+
 	field_focus(id_of(COMPOSER_ID), "")
 }
 
@@ -54,11 +56,14 @@ comment_pins :: proc() {
 	open := 0
 	for cm in app.comments do if cm.resolved_at == 0 do open += 1
 	n := open
+
 	for cm in app.comments {
 		if cm.resolved_at != 0 do continue
 		defer n -= 1
+
 		i := frame_index(cm.frame)
 		if cm.page != app.page || i < 0 do continue
+
 		f := app.frames[i]
 		p := screen_of(f.x + cm.x, f.y + cm.y)
 		pin := Rect{p.x, p.y - 26, 26, 26}
@@ -68,11 +73,13 @@ comment_pins :: proc() {
 			app.comments_tab = 0
 			app.comment_sel = cm.id
 		}
+
 		draw_pin(pin, cm.author == "you" ? ACCENT : AGENT, tprintf("%d", n), is_hot(pid) || app.comment_sel == cm.id)
 		if is_hot(pid) do set_cursor(.Pointer)
 		tooltip(pid, pin, fit(cm.body, SMALL, 360))
 		block(pin)
 	}
+
 	if app.draft.active do composer()
 }
 
@@ -93,16 +100,20 @@ composer :: proc() {
 		comment_cancel()
 		return
 	}
+
 	f := app.frames[i]
 	p := screen_of(f.x + app.draft.x, f.y + app.draft.y)
 	draw_pin({p.x, p.y - 26, 26, 26}, ACCENT, "+", true)
+
 	box := Rect{p.x + 34, p.y - 44, 320, 46}
 	box.x = min(box.x, plat.w - right_w() - box.w - 12)
 	box.y = clamp(box.y, 8, plat.h - 120)
+
 	shadow(box, SMALL, {0, 12}, 32, rgb(0x000000, 77))
 	rrect(box, SMALL, RAISED)
 	stroke(box, SMALL, 1, LINE)
 	block(box)
+
 	fid := id_of(COMPOSER_ID)
 	body, done := field(
 		fid,
@@ -112,14 +123,17 @@ composer :: proc() {
 		placeholder = "Comment for the agent…",
 		blur_commits = false,
 	)
+
 	text := done ? body : string(ui.field[:])
 	ready := strings.trim_space(text) != ""
 	send := Rect{box.x + box.w - 42, box.y + 7, 32, 32}
 	sid := id_of("comment-send")
 	sent := clicked(sid, send, "button", "Send") && ready
+
 	rrect(send, 16, ready ? ACCENT : FILL_STRONG)
 	icon_in(.Arrow_Up, send, ready ? WHITE : MUTED)
 	if ready && is_hot(sid) do set_cursor(.Pointer)
+
 	if (done || sent) && ready {
 		add_comment(
 			app.project.id,
@@ -134,6 +148,7 @@ composer :: proc() {
 		comments_reload()
 		return
 	}
+
 	if ui.focus != fid && !is_hot(sid) do comment_cancel()
 }
 
@@ -142,6 +157,7 @@ comments_panel :: proc() {
 	rect(p, PANEL)
 	vline(p.x, 0, plat.h, LINE)
 	block(p)
+
 	x := p.x + 12
 	mid_text(x, HEADER_H / 2, "Comments", BODY, TEXT, .Semibold)
 	if icon_button(id_of("comments-close"), {p.x + p.w - 44, SMALL, 32, 32}, .Close, "Close") do app.comments_open = false
@@ -152,9 +168,11 @@ comments_panel :: proc() {
 		if cm.resolved_at == 0 do open += 1
 		else do resolved += 1
 	}
+
 	seg := Rect{x, HEADER_H + 12, p.w - 24, 32}
 	rrect(seg, 7, BG)
 	stroke(seg, 7, 1, LINE)
+
 	for label, i in ([2]string{tprintf("Open  %d", open), tprintf("Resolved  %d", resolved)}) {
 		half := (seg.w - 6) / 2
 		b := Rect{seg.x + 3 + f32(i) * half, seg.y + 3, half, 26}
@@ -168,6 +186,7 @@ comments_panel :: proc() {
 
 	list := Rect{p.x, HEADER_H + 56, p.w, plat.h - HEADER_H - 56}
 	want_resolved := app.comments_tab == 1
+
 	if (want_resolved ? resolved : open) == 0 {
 		msg :=
 			want_resolved ? "No resolved comments yet." : "No open comments. Press the comment button and click a frame to leave one for the agent."
@@ -176,22 +195,27 @@ comments_panel :: proc() {
 			mid_text(x, y + 10, line, BODY, MUTED)
 			y += 21
 		}
+
 		return
 	}
+
 	top := scroll_begin(&app.comments_scroll, list)
 	y := top + 4
 	n := open
+
 	for cm in app.comments {
 		is_open := cm.resolved_at == 0
 		num := n
 		if is_open do n -= 1
 		if is_open == want_resolved do continue
+
 		body := fit_lines(cm.body, BODY, p.w - 48, 12)
 		lines := strings.count(body, "\n") + 1
 		h := f32(64 + lines * 21) + (cm.resolution != "" ? 22 : 0)
 		card := Rect{p.x + 8, y, p.w - 16, h}
 		cid := id_of("comment", int(cm.id))
 		hot := over(card)
+
 		if clicked(cid, card, "comment", cm.body) do go_to_comment(cm)
 		if app.comment_sel == cm.id do rrect(card, 8, ACCENT_SOFT)
 		else if hot do rrect(card, 8, HOVER)
@@ -208,6 +232,7 @@ comments_panel :: proc() {
 			WHITE,
 			.Semibold,
 		)
+
 		wx := mid_text(card.x + 38, card.y + 22, who, BODY, TEXT, .Semibold)
 		mid_text(card.x + 38 + wx + 8, card.y + 22, ago(cm.created_at), SMALL, MUTED, .Regular)
 		on_frame := cm.page == 0 ? "on a deleted frame" : tprintf("on %s", cm.frame_name)
@@ -217,6 +242,7 @@ comments_panel :: proc() {
 			mid_text(card.x + 38, ty, line, BODY, TEXT2, .Regular)
 			ty += 21
 		}
+
 		if cm.resolution != "" {
 			mid_text(
 				card.x + 38,
@@ -235,6 +261,7 @@ comments_panel :: proc() {
 				comments_reload()
 				break
 			}
+
 			bx -= 30
 			if is_open {
 				if icon_button(id_of("comment-resolve", int(cm.id)), {bx, card.y + 7, 28, 28}, .Check, "Resolve") {
@@ -248,8 +275,10 @@ comments_panel :: proc() {
 				break
 			}
 		}
+
 		y += h + 6
 	}
+
 	scroll_end(&app.comments_scroll, list, y - top + 8)
 }
 
@@ -260,6 +289,7 @@ go_to_comment :: proc(cm: Comment) {
 		toast("Its frame was deleted")
 		return
 	}
+
 	if cm.page != app.page do open_page(cm.page)
 	select_only(frame_key(cm.frame))
 	zoom_to_selection()

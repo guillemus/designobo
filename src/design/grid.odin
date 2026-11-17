@@ -44,6 +44,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 	out: [dynamic]Track
 	named, auto_repeat := false, false
 	tokens := split_top(d.value, ' ')
+
 	for i := 0; i < len(tokens); i += 1 {
 		token := tokens[i]
 		if has_prefix(token, "[") {
@@ -71,6 +72,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			if !ok do return nil, false
 			append(&repeated, track)
 		}
+
 		if len(repeated) == 0 {
 			bad(c, d, "write repeat(3, 1fr)")
 			return nil, false
@@ -88,6 +90,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 					concat("repeat(", count, ") only repeats columns; the rows were written once"),
 					"write the rows, or use grid-auto-rows",
 				)
+
 			case auto_repeat:
 				warn(
 					c.sc,
@@ -96,6 +99,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 					concat("only one repeat(", count, ") is supported; the others were written once"),
 					"",
 				)
+
 			case:
 				if len(repeated) > 1 {
 					warn(
@@ -107,14 +111,17 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 					)
 					resize(&repeated, 1)
 				}
+
 				repeat_once = true
 			}
+
 			if repeat_once {
 				track := repeated[0]
 				if !definite_track(track) {
 					bad(c, d, "the repeated track needs a size in px, such as minmax(200px, 1fr)")
 					return nil, false
 				}
+
 				track.repeat = count == "auto-fit" ? .Fit : .Fill
 				auto_repeat = true
 				append(&out, track)
@@ -129,10 +136,12 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			bad(c, d, "write repeat(3, 1fr)")
 			return nil, false
 		}
+
 		if len(out) + n * len(repeated) > MAX_TRACKS {
 			warn(c.sc, d.prop, d.value, fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS), "")
 			return nil, false
 		}
+
 		for _ in 0 ..< n do append(&out, ..repeated[:])
 	}
 
@@ -162,10 +171,12 @@ computer_track :: proc(c: ^Computer, d: Decl, token: string) -> (Track, bool) {
 			return {}, false
 		}
 		return Track{min = min_size, max = max_size}, true
+
 	case is_function && name == "fit-content":
 		warn(c.sc, d.prop, d.value, "fit-content() tracks are sized as auto", "use auto or a px size")
 		return {}, true
 	}
+
 	size, ok := track_size(c, token)
 	if !ok {
 		bad(c, d, "use px, %, fr, auto, minmax() or repeat()")
@@ -184,14 +195,17 @@ track_size :: proc(c: ^Computer, token: string) -> (Track_Size, bool) {
 	case "max-content":
 		return Track_Size{unit = .Max_Content}, true
 	}
+
 	if name, args, ok := css_function(v); ok && (name == "min" || name == "max") {
 		return track_limit(c, name, args)
 	}
+
 	if number, ok := cut_suffix(v, "fr"); ok {
 		fr, fok := parse_number(number)
 		return Track_Size{.Fr, round4(fr)}, fok && fr >= 0 && fr <= 1000
 	}
 	if pct, ok := is_percent(v); ok do return Track_Size{.Percent, round4(pct)}, pct >= 0
+
 	value, ok := lengths_px(c.font, v)
 	return Track_Size{.Px, value}, ok && value >= 0
 }
@@ -202,6 +216,7 @@ track_size :: proc(c: ^Computer, token: string) -> (Track_Size, bool) {
 track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
 	values: [dynamic]f64
 	percent := false
+
 	for part in split_top(args, ',') {
 		if _, ok := is_percent(trim_space(part)); ok {
 			percent = true
@@ -211,6 +226,7 @@ track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
 		if !ok do return {}, false
 		append(&values, v)
 	}
+
 	if len(values) == 0 || name == "max" && percent do return {}, false
 	value := name == "max" ? max_of(values[:]) : min_of(values[:])
 	return Track_Size{.Px, value}, value >= 0
@@ -220,15 +236,18 @@ track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
 grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 	v := keyword(d)
 	start := has_suffix(d.prop, "-start")
+
 	if v == "auto" {
 		if start do place.start = 0
 		else do place.end = 0
 		return true
 	}
+
 	words := fields(v)[:]
 	span := len(words) == 2 && words[0] == "span"
 	if span do words = words[1:]
 	if len(words) == 0 do return false
+
 	n, ok := atoi(words[0])
 	if len(words) != 1 || !ok || n == 0 || span && n < 1 || n > MAX_TRACKS || n < -MAX_TRACKS {
 		if !ok && len(words) == 1 {
@@ -244,6 +263,7 @@ grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 		bad(c, d, "use a line number such as 2 or -1, or span 2")
 		return false
 	}
+
 	switch {
 	case span:
 		place.span = n
@@ -252,6 +272,7 @@ grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 	case:
 		place.end = n
 	}
+
 	return true
 }
 
@@ -259,11 +280,13 @@ grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 expand_grid_place :: proc(prop, value: string) -> [dynamic]Decl {
 	start, end, found := cut(value, "/")
 	start = trim_space(start)
+
 	if !found {
 		end = "auto"
 		// A lone name stands for both lines; a number or a span only for the start.
 		if _, ok := atoi(start); !ok && !has_prefix(lower(start), "span") do end = start
 	}
+
 	out: [dynamic]Decl
 	append(&out, Decl{concat(prop, "-start"), start}, Decl{concat(prop, "-end"), trim_space(end)})
 	return out
@@ -273,6 +296,7 @@ expand_grid_place :: proc(prop, value: string) -> [dynamic]Decl {
 expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	parts: [dynamic]string
 	for part in split(d.value, "/") do append(&parts, trim_space(part))
+
 	if len(parts) == 1 {
 		if _, ok := atoi(parts[0]); !ok && !has_prefix(lower(parts[0]), "span") {
 			if equal_fold(parts[0], "auto") {
@@ -290,11 +314,14 @@ expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			}
 		}
 	}
+
 	if len(parts) > 4 {
 		warn(sc, d.prop, d.value, "invalid value, ignored", "write row-start / column-start / row-end / column-end")
 		return nil
 	}
+
 	for len(parts) < 4 do append(&parts, "auto")
+
 	out: [dynamic]Decl
 	append(
 		&out,
@@ -303,6 +330,7 @@ expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		Decl{"grid-row-end", parts[2]},
 		Decl{"grid-column-end", parts[3]},
 	)
+
 	return out
 }
 
@@ -324,6 +352,7 @@ cells_of :: proc(f: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 	switch t.repeat {
 	case .Fill:
 		size := 1.0
+
 		for s in ([]Track_Size{t.min, t.max}) {
 			#partial switch s.unit {
 			case .Px:
@@ -332,8 +361,10 @@ cells_of :: proc(f: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 				size = max(size, w * s.value / 100)
 			}
 		}
+
 		n = 1
 		if w >= size do n += int((w - size) / (size + f.gap))
+
 	case .Fit:
 		// Its empty repetitions collapse, which depends on the children.
 		return nil
@@ -352,6 +383,7 @@ cells_of :: proc(f: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 	case:
 		return nil
 	}
+
 	return Grid_Cells{max(col, 0), f.gap, n, f.grid.justify_items}
 }
 
@@ -361,10 +393,12 @@ cells_width :: proc(g: Grid_Cells, p: Grid_Place) -> f64 {
 		if l > 0 do return l - 1
 		return max(g.count + 1 + l, 0)
 	}
+
 	span := max(p.span, 1)
 	if p.start != 0 && p.end != 0 {
 		span = max(line(g, p.end) - line(g, p.start), line(g, p.start) - line(g, p.end), 1)
 	}
+
 	span = min(span, g.count)
 	return round2(f64(span) * g.col + f64(span - 1) * g.gap)
 }
@@ -378,6 +412,7 @@ apply_grid :: proc(st: ^Style, f: ^Box) {
 		justify_items = get2(st.justify_items, Align.Stretch),
 		align_content = st.align_content,
 	}
+
 	row_gap, column_gap := get2(st.row_gap, 0), get2(st.column_gap, 0)
 	f.gap = column_gap
 	if row_gap != column_gap do f.grid.row_gap = row_gap
@@ -389,6 +424,7 @@ grid_css :: proc(f: ^Box) -> [dynamic]Decl {
 	if len(f.grid.columns) > 0 do append(&decls, Decl{"grid-template-columns", tracks_css(f.grid.columns[:])})
 	if len(f.grid.rows) > 0 do append(&decls, Decl{"grid-template-rows", tracks_css(f.grid.rows[:])})
 	if f.grid.auto_rows != {} do append(&decls, Decl{"grid-auto-rows", track_css(f.grid.auto_rows)})
+
 	if row_gap, ok := f.grid.row_gap.?; ok {
 		append(&decls, Decl{"gap", concat(px(row_gap), " ", px(f.gap))})
 	} else if f.gap != 0 {
@@ -396,15 +432,18 @@ grid_css :: proc(f: ^Box) -> [dynamic]Decl {
 	}
 	if f.grid.justify_items != .Stretch do append(&decls, Decl{"justify-items", grid_align_css(f.grid.justify_items)})
 	if align, ok := f.grid.align_content.?; ok do append(&decls, Decl{"align-content", grid_justify_css(align)})
+
 	return decls
 }
 
 // tracks_css writes a track list, with runs of one track as repeat().
 tracks_css :: proc(tracks: []Track) -> string {
 	parts: [dynamic]string
+
 	for i := 0; i < len(tracks); {
 		n := 1
 		for i + n < len(tracks) && tracks[i + n] == tracks[i] do n += 1
+
 		if n > 1 {
 			append(&parts, fmt.aprintf("repeat(%d, %s)", n, track_css(tracks[i])))
 		} else {
@@ -412,12 +451,14 @@ tracks_css :: proc(tracks: []Track) -> string {
 		}
 		i += n
 	}
+
 	return join(parts[:], " ")
 }
 
 track_css :: proc(t: Track) -> string {
 	size := track_size_css(t.max)
 	if t.min != t.max do size = concat("minmax(", track_size_css(t.min), ", ", size, ")")
+
 	switch t.repeat {
 	case .Fill:
 		return concat("repeat(auto-fill, ", size, ")")
@@ -425,6 +466,7 @@ track_css :: proc(t: Track) -> string {
 		return concat("repeat(auto-fit, ", size, ")")
 	case .None:
 	}
+
 	return size
 }
 
@@ -435,6 +477,7 @@ track_size_css :: proc(s: Track_Size) -> string {
 	case .Percent, .Fr:
 		return concat(format_number(s.value), TRACK_UNIT_NAMES[s.unit])
 	}
+
 	return TRACK_UNIT_NAMES[s.unit]
 }
 
@@ -463,6 +506,7 @@ grid_place_css :: proc(p: Grid_Place) -> string {
 	start, end := "auto", "auto"
 	if p.start != 0 do start = itoa(p.start)
 	if p.end != 0 do end = itoa(p.end)
+
 	if p.span > 1 {
 		span := concat("span ", itoa(p.span))
 		switch {
@@ -474,9 +518,11 @@ grid_place_css :: proc(p: Grid_Place) -> string {
 			start = span
 		}
 	}
+
 	if end == "auto" {
 		if start == "auto" do return ""
 		return start
 	}
+
 	return concat(start, " / ", end)
 }

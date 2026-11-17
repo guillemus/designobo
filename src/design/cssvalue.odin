@@ -31,6 +31,7 @@ strip_comments :: proc(s: string) -> string {
 	if !contains(s, "/*") do return s
 	s := s
 	out := strings.builder_make()
+
 	for {
 		start := index(s, "/*")
 		if start < 0 {
@@ -59,6 +60,7 @@ split_top :: proc(s: string, sep: rune) -> [dynamic]string {
 		if part != "" do append(parts, part)
 		strings.builder_reset(current)
 	}
+
 	for r in s {
 		switch {
 		case quote != 0:
@@ -75,6 +77,7 @@ split_top :: proc(s: string, sep: rune) -> [dynamic]string {
 		}
 		strings.write_rune(&current, r)
 	}
+
 	flush(&parts, &current)
 	return parts
 }
@@ -166,6 +169,7 @@ lengths_raw_px :: proc(l: Lengths, value: string) -> (f64, bool) {
 		{"cm", 96 / 2.54},
 		{"mm", 96 / 25.4},
 	}
+
 	for unit in units {
 		number, ok := cut_suffix(value, unit.suffix)
 		if !ok do continue
@@ -173,12 +177,14 @@ lengths_raw_px :: proc(l: Lengths, value: string) -> (f64, bool) {
 		if !vok do return 0, false
 		return round2(v * unit.scale), true
 	}
+
 	if number, ok := cut_suffix(value, "%"); ok {
 		base, known := l.percent.?
 		v, vok := parse_number(number)
 		if !known || !vok do return 0, false
 		return round2(v / 100 * base), true
 	}
+
 	return parse_number(value)
 }
 
@@ -215,13 +221,16 @@ parse_position :: proc(value: string) -> (Position, bool) {
 		if first.axis == 1 do return {0.5, first.v}, true
 		return {first.v, 0.5}, true
 	}
+
 	second, ok2 := read(words[1])
 	if !ok2 || (first.axis >= 0 && first.axis == second.axis) do return {}, false
+
 	// Keywords may come in either order ("top left"); other values are x then y.
 	if first.axis == 1 || second.axis == 0 {
 		if _, is_pct := is_percent(words[0]); is_pct do return {}, false
 		return {second.v, first.v}, true
 	}
+
 	return {first.v, second.v}, true
 }
 
@@ -238,6 +247,7 @@ position_css :: proc(p: Position) -> string {
 		}
 		return concat(format_number(v * 100), "%")
 	}
+
 	if p == POSITION_CENTER do return "center"
 	return concat(word(p[0], "left", "right"), " ", word(p[1], "top", "bottom"))
 }
@@ -306,16 +316,19 @@ parse_gradient :: proc(value: string, box: Maybe(Dimensions), current: Color) ->
 				break
 			}
 		}
+
 		if color_at < 0 {
 			note = "colour hints between stops are not supported and were skipped"
 			continue
 		}
 		positions: [dynamic]string
+
 		for token, i in tokens do if i != color_at do append(&positions, token)
 		if len(positions) == 0 {
 			append(&gradient.stops, Stop{color = c})
 			continue
 		}
+
 		for position in positions {
 			pos, pok := stop_position(position, length)
 			if !pok {
@@ -328,6 +341,7 @@ parse_gradient :: proc(value: string, box: Maybe(Dimensions), current: Color) ->
 	}
 
 	if len(gradient.stops) == 0 do return {}, "", false
+
 	if len(gradient.stops) > MAX_GRADIENT_STOPS {
 		last := gradient.stops[len(gradient.stops) - 1]
 		resize(&gradient.stops, MAX_GRADIENT_STOPS - 1)
@@ -358,6 +372,7 @@ direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) 
 			return 0, false
 		}
 	}
+
 	switch {
 	case horizontal == "":
 		if vertical == "top" do return 0, true
@@ -366,11 +381,13 @@ direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) 
 		if horizontal == "right" do return 90, true
 		return 270, true
 	}
+
 	// Corner directions are perpendicular to the other diagonal, so they depend on the box.
 	corner := 45.0
 	if size, ok := box.?; ok && size.w > 0 && size.h > 0 {
 		corner = math.atan2(size.h, size.w) * 180 / math.PI
 	}
+
 	switch {
 	case vertical == "top" && horizontal == "right":
 		return round2(corner), true
@@ -379,6 +396,7 @@ direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) 
 	case vertical == "bottom" && horizontal == "left":
 		return round2(180 + corner), true
 	}
+
 	return round2(360 - corner), true
 }
 
@@ -387,12 +405,14 @@ parse_shadows :: proc(value: string, l: Lengths, current: Color) -> ([dynamic]Sh
 	if equal_fold(trim_space(value), "none") do return nil, "", true
 	shadows: [dynamic]Shadow
 	note: string
+
 	for part in split_top(value, ',') {
 		numbers: [dynamic]f64
 		shadow := Shadow {
 			color = Color{a = 255},
 		}
 		color_set, inset := false, false
+
 		for token in split_top(part, ' ') {
 			low := lower(token)
 			if low == "inset" {
@@ -413,7 +433,9 @@ parse_shadows :: proc(value: string, l: Lengths, current: Color) -> ([dynamic]Sh
 			}
 			return nil, "", false
 		}
+
 		if len(numbers) < 2 || len(numbers) > 4 do return nil, "", false
+
 		shadow.inset = inset
 		if !color_set do shadow.color = current
 		shadow.x, shadow.y = numbers[0], numbers[1]
@@ -421,10 +443,12 @@ parse_shadows :: proc(value: string, l: Lengths, current: Color) -> ([dynamic]Sh
 		if len(numbers) > 3 do shadow.spread = numbers[3]
 		append(&shadows, shadow)
 	}
+
 	if len(shadows) > MAX_SHADOWS {
 		resize(&shadows, MAX_SHADOWS)
 		note = "nodes keep at most 8 shadows"
 	}
+
 	return shadows, note, true
 }
 
@@ -439,11 +463,13 @@ css_url :: proc(value: string) -> (string, bool) {
 quote_css :: proc(s: string) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '\'')
+
 	for i in 0 ..< len(s) {
 		c := s[i]
 		if c == '\\' || c == '\'' do strings.write_byte(&b, '\\')
 		strings.write_byte(&b, c)
 	}
+
 	strings.write_byte(&b, '\'')
 	return strings.to_string(b)
 }

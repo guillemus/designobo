@@ -37,8 +37,10 @@ image_intern :: proc(url: string) -> int {
 		st.images[id].orphan = false
 		return id
 	}
+
 	owned := strings.clone(url)
 	id: int
+
 	if n := len(st.image_free); n > 0 {
 		id = st.image_free[n - 1]
 		pop(&st.image_free)
@@ -49,6 +51,7 @@ image_intern :: proc(url: string) -> int {
 		id = len(st.images)
 		append(&st.images, Image{url = owned})
 	}
+
 	st.image_ids[owned] = id
 	return id
 }
@@ -58,6 +61,7 @@ image_intern :: proc(url: string) -> int {
 image_request :: proc(id: int, bw, bh: f32, fit: Image_Fit) -> ^Image {
 	img := &st.images[id]
 	img.last_frame = st.frame_index
+
 	switch img.state {
 	case .Idle:
 		img.state = .Loading
@@ -69,6 +73,7 @@ image_request :: proc(id: int, bw, bh: f32, fit: Image_Fit) -> ^Image {
 		}
 	case .Loading, .Failed:
 	}
+
 	return img
 }
 
@@ -86,6 +91,7 @@ image_drawn_px :: proc(img: ^Image, bw, bh: f32, fit: Image_Fit) -> f32 {
 	if iw <= 0 || ih <= 0 {
 		return max(bw, bh)
 	}
+
 	switch fit {
 	case .Cover:
 		s := max(bw / iw, bh / ih)
@@ -95,6 +101,7 @@ image_drawn_px :: proc(img: ^Image, bw, bh: f32, fit: Image_Fit) -> f32 {
 		return max(iw, ih) * s
 	case .Fill:
 	}
+
 	return max(bw, bh)
 }
 
@@ -102,20 +109,24 @@ image_drawn_px :: proc(img: ^Image, bw, bh: f32, fit: Image_Fit) -> f32 {
 // (and the source has more pixels), smaller when it is drawn much smaller than it holds.
 image_retune :: proc(id: int, img: ^Image, bw, bh: f32, fit: Image_Fit) {
 	have := f32(max(img.w, img.h))
+
 	if img.need_frame != st.frame_index {
 		img.need_last = img.need_frame + 1 == st.frame_index ? img.need : 0
 		img.need = 0
 		img.need_frame = st.frame_index
 	}
+
 	img.need = max(img.need, image_drawn_px(img, bw, bh, fit))
 	need := max(img.need, img.need_last)
 	limit := image_limit(need)
 	capped := i32(have) + 1 >= img.limit
 	grow := capped && need > have * 1.1 && limit > img.limit
 	shrink := have >= IMAGE_MIN_PX * 4 && have >= need * 4 && limit < img.limit
+
 	if !grow && !shrink {
 		return
 	}
+
 	img.upgrading = true
 	img.limit = limit
 	host_image_load(i32(id), img.url, limit)
@@ -128,6 +139,7 @@ on_image_loaded :: proc(id: int, texture: u32, w, h: i32) {
 		}
 		return
 	}
+
 	img := &st.images[id]
 	if img.upgrading && img.state == .Ready {
 		img.upgrading = false
@@ -137,27 +149,33 @@ on_image_loaded :: proc(id: int, texture: u32, w, h: i32) {
 			img.texture, img.w, img.h = texture, w, h
 			st.image_bytes += image_bytes(img)
 		}
+
 		if img.orphan {
 			image_release(id)
 		}
+
 		st.dirty = true
 		return
 	}
+
 	if img.state != .Loading {
 		if texture != 0 {
 			gpu_delete_texture(texture)
 		}
 		return
 	}
+
 	if texture == 0 {
 		img.state = .Failed
 	} else {
 		img.texture, img.w, img.h, img.state = texture, w, h, .Ready
 		st.image_bytes += image_bytes(img)
 	}
+
 	if img.orphan {
 		image_release(id)
 	}
+
 	st.dirty = true
 }
 
@@ -171,6 +189,7 @@ image_unload :: proc(img: ^Image) {
 		gpu_delete_texture(img.texture)
 		st.image_bytes -= image_bytes(img)
 	}
+
 	img.texture, img.w, img.h = 0, 0, 0
 	img.state = .Idle
 	img.upgrading = false
@@ -182,6 +201,7 @@ image_release :: proc(id: int) {
 		img.orphan = true
 		return
 	}
+
 	image_unload(img)
 	delete_key(&st.image_ids, img.url)
 	delete(img.url)
@@ -195,6 +215,7 @@ image_release :: proc(id: int) {
 images_enforce_budget :: proc() {
 	for st.image_bytes > st.image_budget {
 		oldest := -1
+
 		for &img, i in st.images {
 			if img.state == .Ready &&
 			   img.last_frame + 2 <= st.frame_index &&
@@ -202,9 +223,11 @@ images_enforce_budget :: proc() {
 				oldest = i
 			}
 		}
+
 		if oldest < 0 {
 			return
 		}
+
 		image_unload(&st.images[oldest])
 		st.stats.images_evicted += 1
 	}
@@ -217,9 +240,11 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, bw, bh: f32, iw, ih: i32) -> [4]f32 
 	if fit == .Fill || bw <= 0 || bh <= 0 || iw <= 0 || ih <= 0 {
 		return {0, 0, 1, 1}
 	}
+
 	box_aspect := bw / bh
 	img_aspect := f32(iw) / f32(ih)
 	wider := img_aspect > box_aspect
+
 	switch fit {
 	case .Cover:
 		// f is the fraction of the image the box shows on the cropped axis.
@@ -228,9 +253,11 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, bw, bh: f32, iw, ih: i32) -> [4]f32 
 			u := (1 - f) * pos.x
 			return {u, 0, u + f, 1}
 		}
+
 		f := img_aspect / box_aspect
 		v := (1 - f) * pos.y
 		return {0, v, 1, v + f}
+
 	case .Contain:
 		// f is the fraction of the box the image covers on the letterboxed axis.
 		if wider {
@@ -238,10 +265,12 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, bw, bh: f32, iw, ih: i32) -> [4]f32 
 			top := (1 - f) * pos.y
 			return {0, -top / f, 1, (1 - top) / f}
 		}
+
 		f := img_aspect / box_aspect
 		left := (1 - f) * pos.x
 		return {-left / f, 0, (1 - left) / f, 1}
 	case .Fill:
 	}
+
 	return {0, 0, 1, 1}
 }

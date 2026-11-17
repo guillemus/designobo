@@ -52,9 +52,11 @@ flash_changed :: proc(before: map[string]u64, next: ^Frame) {
 			append(&changed, id)
 		}
 	}
+
 	if len(changed) == 0 {
 		return
 	}
+
 	if len(changed) > FLASH_MAX_NODES {
 		clear(&changed)
 		append(&changed, str_get(next, next.nodes[0].id))
@@ -76,6 +78,7 @@ node_hash :: proc(fr: ^Frame, n: ^Node) -> u64 {
 			h^ = (h^ ~ u64(c)) * 1099511628211
 		}
 	}
+
 	c := n^
 	c.id, c.name, c.family, c.source, c.text = {}, {}, {}, {}, {}
 	c.end, c.parent, c.gradient, c.shadow_first, c.span_first = 0, 0, 0, 0, 0
@@ -85,32 +88,39 @@ node_hash :: proc(fr: ^Frame, n: ^Node) -> u64 {
 	c.content_w, c.min_content, c.content_h = 0, 0, 0
 	c.glyph_first, c.glyph_count, c.line_first, c.line_count, c.deco_first, c.deco_count = 0, 0, 0, 0, 0, 0
 	c.cols.first, c.rows.first, c.cell, c.grid_first, c.grid_cols, c.grid_rows = 0, 0, {}, 0, 0, 0
+
 	mix(&h, mem.ptr_to_bytes(&c))
 	mix(&h, transmute([]byte)str_get(fr, n.text))
 	mix(&h, transmute([]byte)str_get(fr, n.family))
 	mix(&h, transmute([]byte)str_get(fr, n.source))
+
 	if n.fill_kind == .Gradient {
 		g := fr.gradients[n.gradient]
 		mix(&h, mem.ptr_to_bytes(&g))
 	}
+
 	for k in 0 ..< int(n.shadow_count) {
 		s := fr.shadows[int(n.shadow_first) + k]
 		mix(&h, mem.ptr_to_bytes(&s))
 	}
+
 	for k in 0 ..< int(n.transform_count) {
 		f := fr.transforms[int(n.transform_first) + k]
 		mix(&h, mem.ptr_to_bytes(&f))
 	}
+
 	for k in 0 ..< int(n.span_count) {
 		s := fr.spans[int(n.span_first) + k]
 		mix(&h, mem.ptr_to_bytes(&s))
 	}
+
 	for r in ([2]Track_Range{n.cols, n.rows}) {
 		for t in fr.tracks[r.first:][:r.count] {
 			t := t
 			mix(&h, mem.ptr_to_bytes(&t))
 		}
 	}
+
 	return h
 }
 
@@ -119,23 +129,29 @@ draw_flashes :: proc() {
 	if len(flashes) == 0 {
 		return
 	}
+
 	now := host_now()
 	d := st.dpr
 	kept := 0
+
 	for f in flashes {
 		t := (now - f.start) / FLASH_MS
 		if t >= 1 {
 			continue
 		}
+
 		flashes[kept] = f
 		kept += 1
+
 		ref, ok := st.node_ids[f.id]
 		if !ok {
 			continue
 		}
+
 		fr := &st.frames[ref.frame]
 		n := &fr.nodes[ref.node]
 		box, sc := node_overlay(fr, n)
+
 		fade := f32(1 - t * t)
 		batch_push(
 			&st.batch,
@@ -150,10 +166,13 @@ draw_flashes :: proc() {
 			},
 		)
 	}
+
 	st.batch.space = DEVICE_SPACE
 	resize(&flashes, kept)
+
 	if kept == 0 {
 		ar.reset(&flash_arena)
 	}
+
 	st.more_frames = true
 }

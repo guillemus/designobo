@@ -41,6 +41,7 @@ new_designs :: proc(project: i64) -> ^Designs {
 	p.project = project
 	p.alloc = context.allocator
 	p.frames = make([dynamic]^Design)
+
 	p.lib = d.Library {
 		data = p,
 		component = proc(data: rawptr, file: i64) -> (d.Component, bool) {
@@ -49,12 +50,14 @@ new_designs :: proc(project: i64) -> ^Designs {
 			if f == nil || !read_design(p, f) do return {}, false
 			return d.Component{file = file, name = f.name, doc = f.doc}, true
 		},
+
 		named = proc(data: rawptr, key: string) -> []i64 {
 			p := (^Designs)(data)
 			out := make([dynamic]i64)
 			for f in p.frames do if f.read != .Broken && d.component_key(f.name) == key do append(&out, f.id)
 			return out[:]
 		},
+
 		names = proc(data: rawptr) -> []string {
 			p := (^Designs)(data)
 			out := make([dynamic]string)
@@ -62,6 +65,7 @@ new_designs :: proc(project: i64) -> ^Designs {
 			return out[:]
 		},
 	}
+
 	return p
 }
 
@@ -69,6 +73,7 @@ new_designs :: proc(project: i64) -> ^Designs {
 load_designs :: proc(project: i64) -> ^Designs {
 	p := new_designs(project)
 	by_id := make(map[i64]^Design)
+
 	s := db_prepare(
 		`SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.html, f.next_id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY g.position, f.position, f.id`,
 		project,
@@ -82,12 +87,14 @@ load_designs :: proc(project: i64) -> ^Designs {
 		by_id[f.id] = f
 	}
 	sqlite3_finalize(s)
+
 	s = db_prepare(
 		`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY st.frame, st.position`,
 		project,
 	)
 	for sqlite3_step(s) == SQLITE_ROW do if f, ok := by_id[col_int(s, 0)]; ok do append(&f.stored.states, col_text(s, 1))
 	sqlite3_finalize(s)
+
 	s = db_prepare(
 		`SELECT c.frame, c.state, c.layer, c.kind, c.key, c.value FROM state_changes c JOIN frames f ON f.id = c.frame JOIN pages g ON g.id = f.page WHERE g.project = ?`,
 		project,
@@ -96,6 +103,7 @@ load_designs :: proc(project: i64) -> ^Designs {
 		if f, ok := by_id[col_int(s, 0)]; ok do append(&f.stored.changes, d.Change_Row{col_text(s, 1), col_text(s, 2), col_text(s, 3), col_text(s, 4), col_text(s, 5)})
 	}
 	sqlite3_finalize(s)
+
 	return p
 }
 
@@ -111,6 +119,7 @@ read_design :: proc(p: ^Designs, f: ^Design) -> bool {
 		return false
 	case .Unread:
 	}
+
 	f.read = .Reading
 	context.allocator = p.alloc
 	doc, err := d.load_stored(f.stored, &p.lib)
@@ -119,6 +128,7 @@ read_design :: proc(p: ^Designs, f: ^Design) -> bool {
 		fmt.eprintfln("designobo: frame %d %s can't be read: %s", f.id, d.quote(f.name), err)
 		return false
 	}
+
 	doc.root.name = f.name
 	f.doc, f.read = doc, .Read
 	return true
@@ -136,10 +146,12 @@ designs_of_frame :: proc(id: i64) -> (^Designs, ^Design, string) {
 	found := sqlite3_step(s) == SQLITE_ROW
 	pid := found ? col_int(s, 0) : 0
 	sqlite3_finalize(s)
+
 	if !found do return nil, nil, fmt.aprintf("no frame %d (ls PROJECT lists them)", id)
 	p := load_designs(pid)
 	f := find_design(p, id)
 	if f == nil || !read_design(p, f) do return nil, nil, fmt.aprintf("frame %d can't be read as a design: %s", id, f != nil ? f.err : "gone")
+
 	return p, f, ""
 }
 
@@ -165,21 +177,25 @@ new_design :: proc(
 		page,
 		now_unix(),
 	)
+
 	f := new(Design)
 	f.id, f.page, f.name, f.x, f.y = id, page, name, x, y
 	s := db_prepare(`SELECT position FROM frames WHERE id = ?`, id)
 	if sqlite3_step(s) == SQLITE_ROW do f.position = col_int(s, 0)
 	sqlite3_finalize(s)
+
 	err: string
 	if src, ok := doc.?; ok {
 		f.doc, err = d.with_file_id(src, id)
 	} else {
 		f.doc, _, err = d.new_document(id, name, styles)
 	}
+
 	if err != "" {
 		delete_frame(id)
 		return nil, err
 	}
+
 	f.read, f.edited = .Read, true
 	append(&p.frames, f)
 	return f, ""
@@ -189,16 +205,20 @@ new_design :: proc(
 save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> string {
 	for f in changed {
 		if !f.edited do continue
+
 		f.doc.root.name = f.name
 		stored, err := d.store_frame(f.doc, &p.lib)
 		if err != "" do return fmt.aprintf("frame %d %s: %s", f.id, d.quote(f.name), err)
 		f.stored = stored
 	}
+
 	for id in gone do delete_frame(id)
+
 	for f in changed {
 		write_design(f)
 		f.edited = false
 	}
+
 	project_touch(p.project)
 	return ""
 }
@@ -219,6 +239,7 @@ write_design :: proc(f: ^Design) {
 		f.stored.next_id,
 		now_unix(),
 	)
+
 	db_exec(`DELETE FROM states WHERE frame = ?`, f.id)
 	for name, i in f.stored.states do db_exec(`INSERT INTO states (frame, name, position) VALUES (?, ?, ?)`, f.id, name, i)
 	for r in f.stored.changes do db_exec(`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (?, ?, ?, ?, ?, ?)`, f.id, r.owner, r.layer, r.kind, r.key, r.value)
@@ -227,12 +248,14 @@ write_design :: proc(f: ^Design) {
 // places reports a document that places one of files, however deep.
 places :: proc(p: ^Designs, doc: d.Document, files: map[i64]bool, depth := 0) -> bool {
 	if depth > d.MAX_DEPTH || doc.root == nil do return false
+
 	for v in d.all_nodes(doc.root) {
 		inst, ok := v.node.(^d.Instance)
 		if !ok do continue
 		if files[inst.component] do return true
 		if c := find_design(p, inst.component); c != nil && read_design(p, c) && places(p, c.doc, files, depth + 1) do return true
 	}
+
 	return false
 }
 
@@ -242,21 +265,25 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 	src := load_designs(from)
 	dst := new_designs(to)
 	files := make(map[i64]i64)
+
 	for f in src.frames {
 		g, err := new_design(dst, pages[f.page], f.name, f.x, f.y)
 		if err != "" do return err
 		g.position = f.position
 		files[f.id] = g.id
 	}
+
 	for f, i in src.frames {
 		g := dst.frames[i]
 		if !read_design(src, f) {
 			g.stored, g.edited = f.stored, false
 			continue
 		}
+
 		doc, err := d.with_file_id(f.doc, g.id, files)
 		if err != "" do return err
 		g.doc = doc
 	}
+
 	return save_designs(dst, dst.frames[:])
 }

@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS image_urls (
 	url TEXT PRIMARY KEY,
 	sha TEXT NOT NULL REFERENCES images(sha)
 );
+CREATE TABLE IF NOT EXISTS fonts (
+	key   TEXT PRIMARY KEY,
+	bytes BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT);
 -- Comments pinned to frames for the agent: x, y from the frame's top left, node the layer under
 -- the pin. They outlive a deleted frame, for undo.
@@ -101,6 +105,7 @@ CREATE TABLE IF NOT EXISTS favorites (
 // $DESIGNOBO_DB, or the library in Application Support. ":memory:" keeps nothing.
 db_path :: proc() -> string {
 	if p := os.get_env("DESIGNOBO_DB", context.temp_allocator); p != "" do return p
+
 	home := os.get_env("HOME", context.temp_allocator)
 	return fmt.tprintf("%s/Library/Application Support/Designobo/library.db", home)
 }
@@ -110,11 +115,14 @@ db_open :: proc() -> bool {
 	if path != ":memory:" {
 		if dir, _ := os.split_path(path); dir != "" do _ = os.make_directory_all(dir)
 	}
+
 	if sqlite3_open(strings.clone_to_cstring(path, context.temp_allocator), &db) != SQLITE_OK {
 		fmt.eprintln("designobo: can't open", path, sqlite3_errmsg(db))
 		return false
 	}
+
 	db_exec(SCHEMA)
+	load_custom_fonts()
 	return true
 }
 
@@ -138,10 +146,12 @@ Blob :: distinct []u8
 
 db_prepare :: proc(sql: string, args: ..any) -> ^Stmt {
 	s: ^Stmt
+
 	if sqlite3_prepare_v2(db, raw_data(sql), c.int(len(sql)), &s, nil) != SQLITE_OK {
 		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(db))
 		return nil
 	}
+
 	for a, i in args {
 		k := c.int(i + 1)
 		switch v in a {
@@ -167,6 +177,7 @@ db_prepare :: proc(sql: string, args: ..any) -> ^Stmt {
 			fmt.panicf("db_prepare: can't bind %v", a.id)
 		}
 	}
+
 	return s
 }
 
@@ -177,13 +188,17 @@ db_exec :: proc(sql: string, args: ..any) {
 		if sqlite3_exec(db, strings.clone_to_cstring(sql, context.temp_allocator), nil, nil, &err) != SQLITE_OK {
 			fmt.eprintln("designobo: sql:", err)
 		}
+
 		return
 	}
+
 	s := db_prepare(sql, ..args)
 	if s == nil do return
+
 	if r := sqlite3_step(s); r != SQLITE_DONE && r != SQLITE_ROW {
 		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(db))
 	}
+
 	sqlite3_finalize(s)
 }
 
@@ -195,6 +210,7 @@ db_insert :: proc(sql: string, args: ..any) -> i64 {
 col_text :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> string {
 	p := sqlite3_column_text(s, c.int(i))
 	n := sqlite3_column_bytes(s, c.int(i))
+
 	if p == nil do return ""
 	return strings.clone(string(p[:n]), allocator)
 }
@@ -202,6 +218,7 @@ col_text :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> string {
 col_blob :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> []u8 {
 	p := ([^]u8)(sqlite3_column_blob(s, c.int(i)))
 	n := sqlite3_column_bytes(s, c.int(i))
+
 	if p == nil do return nil
 	out := make([]u8, n, allocator)
 	copy(out, p[:n])
@@ -249,8 +266,10 @@ list_projects :: proc(
 	allocator := context.allocator,
 ) -> [dynamic]Project {
 	out := make([dynamic]Project, allocator)
+
 	order :=
 		favorites_only ? "v.position" : sort == .Name ? "p.name COLLATE NOCASE, p.id" : "p.updated_at DESC, p.id DESC"
+
 	sql := fmt.tprintf(
 		`
 		SELECT p.id, p.name, p.updated_at, p.page,
@@ -263,8 +282,10 @@ list_projects :: proc(
 		favorites_only ? "" : "LEFT",
 		order,
 	)
+
 	s := db_prepare(sql)
 	defer sqlite3_finalize(s)
+
 	for sqlite3_step(s) == SQLITE_ROW {
 		append(
 			&out,
@@ -279,6 +300,7 @@ list_projects :: proc(
 			},
 		)
 	}
+
 	return out
 }
 
@@ -299,6 +321,7 @@ move_favorite :: proc(project: i64, to: int) {
 	s := db_prepare(`SELECT project FROM favorites WHERE project != ? ORDER BY position`, project)
 	for sqlite3_step(s) == SQLITE_ROW do append(&ids, col_int(s, 0))
 	sqlite3_finalize(s)
+
 	inject_at(&ids, clamp(to, 0, len(ids)), project)
 	db_begin()
 	for id, i in ids do db_exec(`UPDATE favorites SET position = ? WHERE project = ?`, i, id)
@@ -312,9 +335,11 @@ list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Pag
 		project,
 	)
 	defer sqlite3_finalize(s)
+
 	for sqlite3_step(s) == SQLITE_ROW {
 		append(&out, Page{col_int(s, 0), col_text(s, 1, allocator), {col_f64(s, 2), col_f64(s, 3), col_f64(s, 4)}})
 	}
+
 	return out
 }
 
@@ -345,16 +370,19 @@ delete_frame :: proc(id: i64) {
 // The names of every frame's states on a page, by frame id.
 page_state_names :: proc(page: i64, allocator := context.allocator) -> map[i64][dynamic]string {
 	out := make(map[i64][dynamic]string, allocator)
+
 	s := db_prepare(
 		`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame WHERE f.page = ? ORDER BY st.frame, st.position`,
 		page,
 	)
 	defer sqlite3_finalize(s)
+
 	for sqlite3_step(s) == SQLITE_ROW {
 		id := col_int(s, 0)
 		if id not_in out do out[id] = make([dynamic]string, allocator)
 		append(&out[id], col_text(s, 1, allocator))
 	}
+
 	return out
 }
 
@@ -373,6 +401,7 @@ Comment :: struct {
 
 list_comments :: proc(project: i64, allocator := context.allocator) -> [dynamic]Comment {
 	out := make([dynamic]Comment, allocator)
+
 	s := db_prepare(
 		`
 		SELECT c.id, c.frame, c.node, c.x, c.y, c.body, c.author, c.created_at,
@@ -382,6 +411,7 @@ list_comments :: proc(project: i64, allocator := context.allocator) -> [dynamic]
 		project,
 	)
 	defer sqlite3_finalize(s)
+
 	for sqlite3_step(s) == SQLITE_ROW {
 		append(
 			&out,
@@ -401,6 +431,7 @@ list_comments :: proc(project: i64, allocator := context.allocator) -> [dynamic]
 			},
 		)
 	}
+
 	return out
 }
 
@@ -427,9 +458,11 @@ image_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 		sha = url[6:]
 		s := db_prepare(`SELECT bytes FROM images WHERE sha = ?`, sha)
 		defer sqlite3_finalize(s)
+
 		if sqlite3_step(s) == SQLITE_ROW do return col_blob(s, 0, allocator)
 		return nil
 	}
+
 	s := db_prepare(`SELECT i.bytes FROM image_urls u JOIN images i ON i.sha = u.sha WHERE u.url = ?`, url)
 	defer sqlite3_finalize(s)
 	if sqlite3_step(s) == SQLITE_ROW do return col_blob(s, 0, allocator)

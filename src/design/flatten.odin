@@ -20,6 +20,7 @@ parser_flatten :: proc(p: ^Doc_Parser, parent: ^Box, nodes: [dynamic]Node) -> [d
 		f.children = parser_flatten(p, f, f.children)
 		nodes[i] = unwrap(p, parent, f)
 	}
+
 	return nodes
 }
 
@@ -27,6 +28,7 @@ parser_flatten :: proc(p: ^Doc_Parser, parent: ^Box, nodes: [dynamic]Node) -> [d
 // drawn.
 unwrap :: proc(p: ^Doc_Parser, parent, w: ^Box) -> Node {
 	n: Node = w
+
 	for {
 		f, ok := n.(^Box)
 		if !ok || !p.bare[f] do return n
@@ -50,6 +52,7 @@ Wrap_Axis :: enum {
 // wrapper_axes reports whether w is a wrapper of its only child, and how on each axis.
 wrapper_axes :: proc(parent, w: ^Box) -> ([2]Wrap_Axis, bool) {
 	axes: [2]Wrap_Axis
+
 	if len(w.children) != 1 ||
 	   w.fill != nil ||
 	   w.stroke != nil ||
@@ -65,6 +68,7 @@ wrapper_axes :: proc(parent, w: ^Box) -> ([2]Wrap_Axis, bool) {
 	   len(w.transforms) > 0 {
 		return axes, false
 	}
+
 	child := base_of(w.children[0])
 	if child.absolute || child.margin != {} || child.z != nil || parent.layout == .Grid do return axes, false
 
@@ -77,6 +81,7 @@ wrapper_axes :: proc(parent, w: ^Box) -> ([2]Wrap_Axis, bool) {
 		if !ok do return axes, false
 		axes[axis] = how
 	}
+
 	return axes, true
 }
 
@@ -85,11 +90,14 @@ wrapper_axes :: proc(parent, w: ^Box) -> ([2]Wrap_Axis, bool) {
 keeps_child :: proc(w: ^Box, axes: [2]Wrap_Axis) -> bool {
 	child := base_of(w.children[0])
 	if child.align_self != nil do return false
+
 	// An instance has no text styles of its own to take w's.
 	if _, ok := w.children[0].(^Instance); ok && own_props(w.text_style) != {} do return false
+
 	for axis in 0 ..< 2 {
 		if axes[axis] == .Child_Fills && size_on(child, axis) != size_on(&w.base, axis) do return false
 	}
+
 	return true
 }
 
@@ -105,12 +113,14 @@ fills_axis :: proc(w: ^Box, child: ^Base, axis: int) -> bool {
 // its start.
 hugs_axis :: proc(parent, w: ^Box, child: ^Base, axis: int) -> (Wrap_Axis, bool) {
 	size, inner := size_on(&w.base, axis), size_on(child, axis)
+
 	// A percentage is of the parent, which lifting changes.
 	if has_limits(&w.base, axis) || inner.mode == .Fill || inner.mode == .Percent || size.mode == .Percent do return {}, false
 	if size.mode == .Fixed do return .Wrapper_Hugs, inner.mode == .Fixed && inner.px == size.px
 
 	cross := axis == cross_axis(parent)
 	stretched := size.mode == .Fill || align_of(parent, &w.base) == .Stretch
+
 	switch {
 	case !cross && size.mode == .Fill:
 		// It grows along its parent, taking space its siblings would get.
@@ -118,6 +128,7 @@ hugs_axis :: proc(parent, w: ^Box, child: ^Base, axis: int) -> (Wrap_Axis, bool)
 	case cross && stretched:
 		return .Child_At_Start, at_start(w, child, axis)
 	}
+
 	return .Wrapper_Hugs, true
 }
 
@@ -125,6 +136,7 @@ hugs_axis :: proc(parent, w: ^Box, child: ^Base, axis: int) -> (Wrap_Axis, bool)
 at_start :: proc(w: ^Box, child: ^Base, axis: int) -> bool {
 	if axis != cross_axis(w) do return w.justify == .Start || w.justify == .Space_Between
 	a := align_of(w, child)
+
 	// A lone baseline-aligned item sits at the cross start.
 	mode := size_on(child, axis).mode
 	return a == .Start || a == .Baseline || a == .Stretch && mode != .Hug && mode != .Fill
@@ -143,17 +155,21 @@ lift :: proc(p: ^Doc_Parser, w: ^Box, axes: [2]Wrap_Axis) -> Node {
 	case ^Box:
 		declared = own_props(c.text_style)
 		c.text_style = merge_text_style(w.text_style, c.text_style)
+
 	case ^Text:
 		declared = c.own
 		// What w declared reached the text by inheritance; it now has to be the text's own to
 		// stay when its new parent's styles change.
 		c.own |= own_props(w.text_style)
+
 	case ^SVG:
 		if c.own_color do declared = {.Color}
 		c.own_color = c.own_color || w.text_style.color != nil
+
 	case ^Rect, ^Image, ^Instance:
 		declared = ~Text_Props{}
 	}
+
 	return child
 }
 

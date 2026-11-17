@@ -33,6 +33,7 @@ state_axes :: proc(names: []string) -> [dynamic]Axis {
 		append(&vals, "default", value)
 		append(&axes, Axis{axis, vals})
 	}
+
 	return axes
 }
 
@@ -40,6 +41,7 @@ state_axes :: proc(names: []string) -> [dynamic]Axis {
 humanize :: proc(name: string) -> string {
 	b := strings.builder_make(frame_alloc())
 	prev: u8
+
 	for i in 0 ..< len(name) {
 		ch := name[i]
 		if ch == '-' || ch == '_' {
@@ -52,6 +54,7 @@ humanize :: proc(name: string) -> string {
 		}
 		prev = ch
 	}
+
 	s := strings.trim_space(strings.to_string(b))
 	if s == "" do return s
 	first := s[0]
@@ -92,11 +95,13 @@ selectable :: proc(id: string) -> string {
 // viewer's choice, kept across frames and launches.
 states_panel :: proc() {
 	if len(app.selection) == 0 || app.comments_open || r.st.cam.zoom < 0.3 do return
+
 	fid := frame_of_node(app.selection[0])
 	names, has := app.states[fid]
 	if !has do return
 	wb, ok := r.node_world_rect(frame_key(fid))
 	if !ok do return
+
 	z := r.st.cam.zoom
 	fr := Rect{f32((wb[0] - r.st.cam.x) * z), f32((wb[1] - r.st.cam.y) * z), f32(wb[2] * z), f32(wb[3] * z)}
 	c := canvas_rect()
@@ -118,6 +123,7 @@ states_panel :: proc() {
 	shown_axis, shown_value := state_axis(shown)
 	W :: f32(256)
 	PAD :: f32(12)
+
 	// The label column fits the longest label, up to 40% of the width.
 	label_w: f32 = 0
 	for a in axes do label_w = max(label_w, measure(humanize(a.name), SMALL))
@@ -130,10 +136,12 @@ states_panel :: proc() {
 		axis, value: string,
 		r:           Rect,
 	}
+
 	chips := make([dynamic]Chip, frame_alloc())
 	rows := make([dynamic]f32, frame_alloc())
 	selects := make([dynamic]bool, frame_alloc())
 	y: f32 = 33 + 4
+
 	for a in axes {
 		append(&rows, y)
 		total := 0
@@ -155,15 +163,18 @@ states_panel :: proc() {
 		}
 		y += 24 + 4
 	}
+
 	h := y + 4
 	top := fr.y + fr.h + 32
 	below := c.y + c.h - 8 - top
 	above := fr.y - 12 - 64 - c.y
 	p := Rect{right - W, top, W, h}
+
 	if below < min(h, 448) {
 		if above >= min(h, 448) do p.y = fr.y - 12 - h
 		else do p.y = c.y + c.h - 8 - h
 	}
+
 	shadow(p, 8, {0, 12}, 32, rgb(0x000000, 77))
 	rrect(p, 8, RAISED)
 	stroke(p, 8, 1, LINE)
@@ -173,16 +184,20 @@ states_panel :: proc() {
 	changed := shown != ""
 	reset_w: f32 = changed ? measure("Reset", SMALL) + 16 : 0
 	mid_text(p.x + PAD, p.y + 16, fit(name, SMALL, W - PAD - 34 - reset_w, .Semibold), SMALL, TEXT, .Semibold)
+
 	if changed {
 		rb := Rect{p.x + W - 30 - reset_w, p.y + 4, reset_w, 24}
 		rid := id_of("controls-reset")
 		if clicked(rid, rb, "button", "Reset") do show_state(fid, "")
+
 		if is_hot(rid) {
 			rrect(rb, 6, rgb(0xffffff, 12))
 			set_cursor(.Pointer)
 		}
+
 		mid_text(rb.x + 8, rb.y + 12, "Reset", SMALL, TEXT2)
 	}
+
 	if icon_button(id_of("controls-hide"), {p.x + W - 28, p.y + 4, 24, 24}, .Close, "Hide controls", style = .Raised) do set_controls_hidden(true)
 	hline(p.x + 1, p.x + W - 1, p.y + 32, LINE)
 
@@ -190,6 +205,7 @@ states_panel :: proc() {
 		ry := p.y + rows[i] + 4
 		mid_text(p.x + PAD, ry + 12, fit(humanize(a.name), SMALL, label_w), SMALL, MUTED)
 		if !selects[i] do continue
+
 		// Too many values for chips: a select, picked from a menu.
 		value := a.name == shown_axis ? shown_value : "default"
 		b := Rect{p.x + fx, ry, field_w, 24}
@@ -199,23 +215,28 @@ states_panel :: proc() {
 		stroke(b, 6, 1, LINE)
 		mid_text(b.x + 8, b.y + 12, fit(humanize(value), SMALL, b.w - 30), SMALL, TEXT)
 		icon_in(.Chevron_Down, {b.x + b.w - 22, b.y, 14, b.h}, MUTED, 14)
+
 		items := make([dynamic]Menu_Item, frame_alloc())
 		for v in a.values do append(&items, Menu_Item{label = humanize(v), checked = v == value})
 		if k := menu(mid, items[:], max(field_w, 160)); k >= 0 do pick_state(fid, a.name, a.values[k])
 	}
+
 	for ch in chips {
 		b := Rect{p.x + fx + ch.r.x, p.y + ch.r.y, ch.r.w, ch.r.h}
 		on :=
 			ch.axis == shown_axis && ch.value == shown_value ||
 			ch.value == "default" && (shown == "" || ch.axis != shown_axis)
+
 		bid := id_of(tprintf("state-chip %s=%s", ch.axis, ch.value))
 		if clicked(bid, b, "state", ch.value == "default" ? tprintf("%s default", ch.axis) : ch.value) && !on {
 			pick_state(fid, ch.axis, ch.value)
 		}
+
 		hot := is_hot(bid)
 		if on || hot do rrect(b, 6, rgb(0xffffff, 12))
 		stroke(b, 6, 1, on ? LINE_STRONG : LINE)
 		if hot do set_cursor(.Pointer)
+
 		label := fit(humanize(ch.value), SMALL, b.w - 12)
 		mid_text(b.x + (b.w - measure(label, SMALL)) / 2, b.y + 12, label, SMALL, on || hot ? TEXT : TEXT2)
 	}

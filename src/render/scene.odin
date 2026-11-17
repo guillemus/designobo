@@ -387,6 +387,7 @@ frame_arena :: proc() -> ^virtual.Arena {
 frame_make :: proc() -> Frame {
 	arena := frame_arena()
 	allocator := virtual.arena_allocator(arena)
+
 	return Frame {
 		arena = arena,
 		nodes = make([dynamic]Node, 0, 64, allocator),
@@ -464,6 +465,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	flash_armed = false
 	defer mem.dynamic_arena_reset(&st.parse_arena)
 	st.sweep = true
+
 	// The frame and the fonts, images and features it interns outlive the caller's allocator.
 	context.allocator = runtime.default_allocator()
 
@@ -472,10 +474,12 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	fr.nodes[0].id = str_put(&fr, root.id)
 	fr.name = str_put(&fr, root.name)
 	fr.x, fr.y = root.x, root.y
+
 	i := find_frame(frame_id(&fr))
 	if i >= 0 && armed {
 		flash_diff(&st.frames[i], &fr)
 	}
+
 	if i >= 0 {
 		node_drag_forget(i)
 		unindex_frame(i)
@@ -485,6 +489,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 		i = len(st.frames)
 		append(&st.frames, fr)
 	}
+
 	index_frame(i)
 	compact_ids()
 	retry_failed_resources()
@@ -517,16 +522,20 @@ move_frame :: proc(id: string, x, y: f64) -> bool {
 // hundreds at once, and re-indexing every node per frame took about a second.
 remove_frames :: proc(ids: string) -> int {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
 	gone := make(map[int]struct{}, 16, context.temp_allocator)
 	rest := ids
+
 	for id in strings.split_lines_iterator(&rest) {
 		if i := frame_slot(id); i >= 0 {
 			gone[i] = {}
 		}
 	}
+
 	if len(gone) == 0 {
 		return 0
 	}
+
 	if len(gone) == len(st.frames) {
 		for &fr in st.frames {
 			frame_destroy(&fr)
@@ -541,16 +550,19 @@ remove_frames :: proc(ids: string) -> int {
 				frame_destroy(&st.frames[i])
 				continue
 			}
+
 			if kept != i {
 				st.frames[kept] = st.frames[i]
 				reindex_frame(kept, i)
 			}
 			kept += 1
 		}
+
 		resize(&st.frames, kept)
 		st.stats.frames = u32(kept)
 		compact_ids()
 	}
+
 	st.sweep = true
 	st.dirty = true
 	return len(gone)
@@ -582,6 +594,7 @@ compact_frame :: proc(fr: ^Frame) {
 		append(dst, str_get(fr, s))
 		return {u32(off), s.len}
 	}
+
 	fr.name = move(&strs, fr, fr.name)
 	for &n in fr.nodes {
 		n.id = move(&strs, fr, n.id)
@@ -589,32 +602,39 @@ compact_frame :: proc(fr: ^Frame) {
 		n.name = move(&strs, fr, n.name)
 		n.family = move(&strs, fr, n.family)
 		n.source = move(&strs, fr, n.source)
+
 		if n.shadow_count > 0 {
 			first := len(shadows)
 			append(&shadows, ..fr.shadows[n.shadow_first:][:n.shadow_count])
 			n.shadow_first = u32(first)
 		}
+
 		if n.transform_count > 0 {
 			first := len(transforms)
 			append(&transforms, ..fr.transforms[n.transform_first:][:n.transform_count])
 			n.transform_first = u32(first)
 		}
+
 		if n.fill_kind == .Gradient {
 			append(&gradients, fr.gradients[n.gradient])
 			n.gradient = u32(len(gradients) - 1)
 		}
+
 		if n.span_count > 0 {
 			first := len(spans)
 			append(&spans, ..fr.spans[n.span_first:][:n.span_count])
 			n.span_first = u32(first)
 		}
+
 		n.cols = move_tracks(&tracks, fr, n.cols)
 		n.rows = move_tracks(&tracks, fr, n.rows)
 	}
+
 	moved := fr^
 	moved.arena = arena
 	moved.strings, moved.shadows, moved.gradients, moved.spans = strs, shadows, gradients, spans
 	moved.transforms, moved.tracks = transforms, tracks
+
 	moved.nodes = copy_into(fr.nodes, a)
 	moved.glyphs = copy_into(fr.glyphs, a)
 	moved.lines = copy_into(fr.lines, a)
@@ -623,6 +643,7 @@ compact_frame :: proc(fr: ^Frame) {
 	moved.paint_pos = copy_into(fr.paint_pos, a)
 	moved.grid = copy_into(fr.grid, a)
 	moved.garbage = 0
+
 	frame_destroy(fr)
 	fr^ = moved
 }
@@ -637,6 +658,7 @@ move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, r: Track_Range) -> Track
 	if r.count == 0 {
 		return {}
 	}
+
 	first := len(dst)
 	append(dst, ..from.tracks[r.first:][:r.count])
 	return {u32(first), r.count}
@@ -647,6 +669,7 @@ rebuild_node_ids :: proc() {
 	ar.reset(&st.ids_arena)
 	st.ids_dropped = 0
 	st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0
+
 	for _, ai in st.frames {
 		index_frame(ai)
 	}
@@ -665,20 +688,24 @@ index_frame :: proc(ai: int) {
 	fr := &st.frames[ai]
 	reserve(&st.node_ids, len(st.node_ids) + len(fr.nodes))
 	texts := 0
+
 	for &n, ni in fr.nodes {
 		if n.kind == .Text {
 			texts += 1
 		}
+
 		id := str_get(fr, n.id)
 		if id == "" {
 			continue
 		}
+
 		key, ref, inserted, _ := map_entry(&st.node_ids, id)
 		if inserted {
 			key^ = strings.clone(id, virtual.arena_allocator(&st.ids_arena))
 			ref^ = {u32(ai), u32(ni)}
 		}
 	}
+
 	st.stats.frames = u32(len(st.frames))
 	st.stats.nodes += u32(len(fr.nodes))
 	st.stats.text_nodes += u32(texts)
@@ -689,16 +716,19 @@ index_frame :: proc(ai: int) {
 unindex_frame :: proc(ai: int) {
 	fr := &st.frames[ai]
 	texts := 0
+
 	for &n in fr.nodes {
 		if n.kind == .Text {
 			texts += 1
 		}
+
 		id := str_get(fr, n.id)
 		if r, ok := st.node_ids[id]; ok && r.frame == u32(ai) {
 			key, _ := delete_key(&st.node_ids, id)
 			st.ids_dropped += len(key)
 		}
 	}
+
 	st.stats.nodes -= min(st.stats.nodes, u32(len(fr.nodes)))
 	st.stats.text_nodes -= min(st.stats.text_nodes, u32(texts))
 	st.stats.scene_bytes -= min(st.stats.scene_bytes, u32(frame_bytes(fr)))
@@ -708,6 +738,7 @@ layout_dirty_frames :: proc() {
 	any_dirty := false
 	t0 := host_now()
 	bytes := 0
+
 	for &fr in st.frames {
 		if fr.dirty {
 			layout_frame(&fr)
@@ -717,6 +748,7 @@ layout_dirty_frames :: proc() {
 		}
 		bytes += frame_bytes(&fr)
 	}
+
 	if any_dirty {
 		st.stats.layout_ms = f32(host_now() - t0)
 		st.stats.scene_bytes = u32(bytes)

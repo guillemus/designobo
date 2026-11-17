@@ -48,6 +48,7 @@ morph_of :: proc(to: string) -> ^Morph {
 		if m.to != to {
 			continue
 		}
+
 		to_at, from_at := frame_slot(m.to), frame_slot(m.from)
 		done := host_now() - m.start >= m.duration
 		if done ||
@@ -89,6 +90,7 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 		draw_frame(to, t, view)
 		return
 	}
+
 	st.more_frames = true
 	from := &st.frames[frame_slot(m.from)]
 	e := ease_out(f32((host_now() - m.start) / m.duration))
@@ -114,6 +116,7 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 
 	resize(&morph_scratch, len(to.nodes))
 	copy(morph_scratch[:], to.nodes[:])
+
 	for &n, i in morph_scratch {
 		j := m.match[i]
 		if j < 0 {
@@ -126,8 +129,10 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 			}
 			continue
 		}
+
 		o := &from.nodes[j]
 		n.box = lerp_rect(o.box, n.box, e)
+
 		n.xf = {
 			math.lerp(o.xf.ox, n.xf.ox, e),
 			math.lerp(o.xf.oy, n.xf.oy, e),
@@ -136,14 +141,17 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 			math.lerp(o.xf.xy, n.xf.xy, e),
 			math.lerp(o.xf.yx, n.xf.yx, e),
 		}
+
 		n.bounds = rect_union(rect_union(o.bounds, n.bounds), paint_box(&n))
 		n.opacity = math.lerp(o.opacity, n.opacity, e)
+
 		n.radius = {
 			math.lerp(o.radius[0], n.radius[0], e),
 			math.lerp(o.radius[1], n.radius[1], e),
 			math.lerp(o.radius[2], n.radius[2], e),
 			math.lerp(o.radius[3], n.radius[3], e),
 		}
+
 		if o.fill_kind == .Solid && n.fill_kind == .Solid {
 			n.fill = lerp_color(o.fill, n.fill, e)
 		} else if o.fill_kind == .Solid && n.fill_kind == .None {
@@ -151,6 +159,7 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 		} else if o.fill_kind == .None && n.fill_kind == .Solid {
 			n.fill = with_alpha(n.fill, e)
 		}
+
 		if o.stroke_width > 0 || n.stroke_width > 0 {
 			n.stroke = lerp_color(
 				o.stroke_width > 0 ? o.stroke : with_alpha(n.stroke, 0),
@@ -166,6 +175,7 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 			}
 		}
 	}
+
 	saved := to.nodes
 	to.nodes = morph_scratch
 	draw_frame(to, t, view)

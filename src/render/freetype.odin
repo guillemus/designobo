@@ -116,6 +116,7 @@ foreign freetype {
 	FT_Init_FreeType :: proc(library: ^FT_Library) -> FT_Error ---
 	FT_New_Memory_Face :: proc(library: FT_Library, base: [^]byte, size: c.long, index: c.long, face: ^FT_Face) -> FT_Error ---
 	FT_Done_Face :: proc(face: FT_Face) -> FT_Error ---
+	FT_Done_FreeType :: proc(library: FT_Library) -> FT_Error ---
 	FT_Get_MM_Var :: proc(face: FT_Face, master: ^^FT_MM_Var) -> FT_Error ---
 	FT_Done_MM_Var :: proc(library: FT_Library, master: ^FT_MM_Var) -> FT_Error ---
 	FT_Set_Var_Design_Coordinates :: proc(face: FT_Face, num_coords: c.uint, coords: [^]c.long) -> FT_Error ---

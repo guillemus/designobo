@@ -18,20 +18,24 @@ math_decls :: proc(d: Decl, vp: Dimensions) -> [dynamic]Decl {
 math_decl :: proc(d: Decl, vp: Dimensions) -> Decl {
 	value := d.value
 	out := strings.builder_make()
+
 	for {
 		start := next_math(value)
 		if start < 0 {
 			strings.write_string(&out, value)
 			break
 		}
+
 		end := closing_paren(value, index_byte(value[start:], '(') + start)
 		if end < 0 do return d
 		v, ok := eval_math(value[start:end + 1], vp)
 		if !ok do return d
+
 		strings.write_string(&out, value[:start])
 		strings.write_string(&out, calc_css(v))
 		value = value[end + 1:]
 	}
+
 	return Decl{d.prop, strings.to_string(out)}
 }
 
@@ -41,20 +45,24 @@ MATH_FUNCTIONS :: [?]string{"calc(", "min(", "max(", "clamp("}
 next_math :: proc(value: string) -> int {
 	low := lower(value)
 	first := -1
+
 	for name in MATH_FUNCTIONS {
 		from := 0
 		for {
 			i := index(low[from:], name)
 			if i < 0 do break
 			i += from
+
 			// Not the end of another name, such as minmax( or a vendor -webkit-calc(.
 			if i == 0 || !is_name_byte(low[i - 1]) {
 				if first < 0 || i < first do first = i
 				break
 			}
+
 			from = i + 1
 		}
 	}
+
 	return first
 }
 
@@ -77,6 +85,7 @@ eval_math :: proc(expr: string, vp: Dimensions) -> (Calc_Value, bool) {
 // 100% with max-width: 1200px.
 percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 	axis: string
+
 	switch d.prop {
 	case "width", "max-width":
 		axis = "width"
@@ -85,6 +94,7 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 	case:
 		return nil, false
 	}
+
 	name, args, ok := css_function(trim_space(d.value))
 	if !ok || name != "min" && name != "max" && name != "clamp" do return nil, false
 	parts := split_top(args, ',')
@@ -97,21 +107,25 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 			percent, at = trim_space(part), i
 			continue
 		}
+
 		v, vok := eval_math(concat("calc(", part, ")"), vp)
 		if !vok || !v.px && v.n != 0 do return nil, false
 		append(&lens, v.n)
 	}
+
 	if at < 0 do return nil, false
 
 	limit :: proc(prefix, axis: string, v: f64) -> Decl {
 		return Decl{concat(prefix, axis), px(round2(v))}
 	}
+
 	out: [dynamic]Decl
 	if d.prop != axis {
 		if name != "min" || percent != "100%" do return nil, false
 		append(&out, limit("max-", axis, min_of(lens[:])))
 		return out, true
 	}
+
 	switch name {
 	case "min":
 		append(&out, Decl{axis, percent}, limit("max-", axis, min_of(lens[:])))
@@ -120,6 +134,7 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 		append(&out, Decl{axis, percent}, limit("min-", axis, max_of(lens[:])))
 		return out, true
 	}
+
 	if at != 1 do return nil, false
 	append(&out, Decl{axis, percent}, limit("min-", axis, lens[0]), limit("max-", axis, lens[1]))
 	return out, true
@@ -140,6 +155,7 @@ max_of :: proc(values: []f64) -> f64 {
 // closing_paren is the index of the parenthesis closing the one at open, or -1.
 closing_paren :: proc(s: string, open: int) -> int {
 	depth := 0
+
 	for i := open; i < len(s); i += 1 {
 		switch s[i] {
 		case '(':
@@ -149,6 +165,7 @@ closing_paren :: proc(s: string, open: int) -> int {
 			if depth == 0 do return i
 		}
 	}
+
 	return -1
 }
 
@@ -174,17 +191,21 @@ calc_space :: proc(p: ^Calc_Parser) {
 
 calc_sum :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 	v, ok := calc_product(p)
+
 	for ok {
 		calc_space(p)
 		if p.i >= len(p.s) || (p.s[p.i] != '+' && p.s[p.i] != '-') do return v, true
+
 		op := p.s[p.i]
 		p.i += 1
 		w: Calc_Value
 		if w, ok = calc_product(p); !ok do return v, false
 		if v, ok = units_match(v, w); !ok do return v, false
+
 		if op == '+' do v.n += w.n
 		else do v.n -= w.n
 	}
+
 	return v, false
 }
 
@@ -199,13 +220,16 @@ units_match :: proc(a, b: Calc_Value) -> (Calc_Value, bool) {
 
 calc_product :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 	v, ok := calc_factor(p)
+
 	for ok {
 		calc_space(p)
 		if p.i >= len(p.s) || (p.s[p.i] != '*' && p.s[p.i] != '/') do return v, true
+
 		op := p.s[p.i]
 		p.i += 1
 		w: Calc_Value
 		if w, ok = calc_factor(p); !ok do return v, false
+
 		switch {
 		case op == '*' && (!v.px || !w.px):
 			v = Calc_Value{v.n * w.n, v.px || w.px}
@@ -215,21 +239,26 @@ calc_product :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 			return v, false
 		}
 	}
+
 	return v, false
 }
 
 calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 	calc_space(p)
 	rest := p.s[p.i:]
+
 	for name in MATH_FUNCTIONS {
 		if !has_prefix(rest, name) do continue
 		p.i += len(name)
+
 		if name == "calc(" {
 			p.i -= 1
 			return calc_factor(p)
 		}
+
 		return calc_compare(p, name)
 	}
+
 	if has_prefix(rest, "(") {
 		p.i += 1
 		v, ok := calc_sum(p)
@@ -243,11 +272,14 @@ calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 	for end < len(rest) && (rest[end] == '.' || rest[end] >= '0' && rest[end] <= '9' || end == 0 && (rest[end] == '-' || rest[end] == '+')) do end += 1
 	n, ok := parse_float(rest[:end])
 	if !ok do return {}, false
+
 	unit_end := end
 	for unit_end < len(rest) && (rest[unit_end] >= 'a' && rest[unit_end] <= 'z' || rest[unit_end] == '%') do unit_end += 1
 	p.i += unit_end
+
 	scale: f64
 	known := true
+
 	switch rest[end:unit_end] {
 	case "px":
 		scale = 1
@@ -264,36 +296,45 @@ calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 	case:
 		known = false
 	}
+
 	switch {
 	case unit_end == end:
 		return Calc_Value{n = n}, true
 	case known:
 		return Calc_Value{n * scale, true}, true
 	}
+
 	return {}, false
 }
 
 // calc_compare reads the arguments of min(, max( or clamp( up to its closing parenthesis.
 calc_compare :: proc(p: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 	args: [dynamic]Calc_Value
+
 	for {
 		v, ok := calc_sum(p)
 		if !ok do return v, false
+
 		if len(args) > 0 {
 			if v, ok = units_match(v, args[0]); !ok do return v, false
 			args[0], _ = units_match(args[0], v)
 		}
+
 		append(&args, v)
 		calc_space(p)
 		if p.i >= len(p.s) do return v, false
+
 		if p.s[p.i] == ')' {
 			p.i += 1
 			break
 		}
+
 		if p.s[p.i] != ',' do return v, false
 		p.i += 1
 	}
+
 	out := args[0]
+
 	switch {
 	case name == "clamp(" && len(args) == 3:
 		out.n = max(args[0].n, min(args[1].n, args[2].n))
@@ -304,5 +345,6 @@ calc_compare :: proc(p: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 	case:
 		return out, false
 	}
+
 	return out, true
 }

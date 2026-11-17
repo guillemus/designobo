@@ -88,31 +88,39 @@ paint :: proc(fr: ^Frame, n: ^Node, p: d.Paint) {
 	switch f in p.fill {
 	case d.Solid:
 		n.fill, n.fill_kind = rgba(f.color), .Solid
+
 	case d.Linear_Gradient:
 		if len(f.stops) == 0 do break
+
 		g := Gradient {
 			angle = r2(f.angle),
 			count = u32(min(len(f.stops), MAX_STOPS)),
 		}
+
 		for i in 0 ..< int(g.count) {
 			s := f.stops[i]
 			pos, has := s.pos.?
 			if !has do pos = g.count == 1 ? 0 : f64(i) / f64(g.count - 1)
 			g.stops[i] = {f32(pos), rgba(s.color)}
 		}
+
 		append(&fr.gradients, g)
 		n.fill_kind, n.gradient = .Gradient, u32(len(fr.gradients) - 1)
+
 	case d.Image_Fill:
 		if f.src == "" do break
 		n.fill_kind, n.image = .Image, i32(image_intern(f.src))
 		n.fit, n.image_pos = Image_Fit(f.fit), {f32(f.position[0]), f32(f.position[1])}
 	}
+
 	if s, ok := p.stroke.?; ok {
 		n.stroke = rgba(s.color)
+
 		if colors, multi := s.side_colors.?; multi {
 			n.stroke_multi = true
 			for c, i in colors do n.stroke_colors[i] = rgba(c)
 		}
+
 		w := quad(s.width)
 		n.stroke_widths = w
 		n.stroke_width = max(w[0], w[1], w[2], w[3])
@@ -120,11 +128,14 @@ paint :: proc(fr: ^Frame, n: ^Node, p: d.Paint) {
 		n.stroke_align = n.stroke_sides ? .Inside : Stroke_Align(s.align)
 		n.stroke_style = Stroke_Style(s.style)
 	}
+
 	n.radius = quad(p.radius)
 	n.shadow_first = u32(len(fr.shadows))
+
 	for s in p.shadows {
 		append(&fr.shadows, Shadow{r2(s.x), r2(s.y), r2(s.blur), r2(s.spread), rgba(s.color), s.inset})
 	}
+
 	n.shadow_count = u32(len(p.shadows))
 }
 
@@ -132,6 +143,7 @@ paint :: proc(fr: ^Frame, n: ^Node, p: d.Paint) {
 node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 	b := d.base_of(node)
 	index := len(fr.nodes)
+
 	append(
 		&fr.nodes,
 		Node {
@@ -148,11 +160,13 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 			xf = XFORM_IDENTITY,
 		},
 	)
+
 	n := &fr.nodes[index]
 	n.id = str_put(fr, b.id)
 	n.name = str_put(fr, b.name)
 	n.w, n.w_mode, n.pct_w = size_of_design(b.w)
 	n.h, n.h_mode, n.pct_h = size_of_design(b.h)
+
 	if is_root {
 		n.anchors = {.Left, .Top}
 	} else if b.absolute {
@@ -162,6 +176,7 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 		if v, ok := b.right.?; ok do n.right, n.anchors = r2(v), n.anchors + {.Right}
 		if v, ok := b.bottom.?; ok do n.bottom, n.anchors = r2(v), n.anchors + {.Bottom}
 	}
+
 	if v, ok := b.min_w.?; ok do n.min_w, n.min_w_set = r2(v), true
 	if v, ok := b.max_w.?; ok do n.max_w = r2(v)
 	if v, ok := b.min_h.?; ok do n.min_h = r2(v)
@@ -170,23 +185,28 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 	if a, ok := b.align_self.?; ok do n.align_self = Align_Self(int(a) + 1)
 	if a, ok := b.justify_self.?; ok do n.justify_self = Align_Self(int(a) + 1)
 	if v, ok := b.opacity.?; ok do n.opacity = f32(v)
+
 	n.margin = quad(b.margin.px)
 	for auto, i in b.margin.auto do if auto do n.margin_auto += {i}
 	if z, ok := b.z.?; ok do n.z, n.z_set = i32(z), true
 	n.isolate = b.isolate
+
 	n.transform_first = u32(len(fr.transforms))
 	for t in b.transforms {
 		f := Transform_Fn {
 			kind = Transform_Kind(t.kind),
 		}
+
 		for l, axis in ([2]d.Length{t.x, t.y}) {
 			pct: bool
 			f.v[axis], pct = length(l)
 			if pct do f.pct += {axis}
 		}
+
 		append(&fr.transforms, f)
 	}
 	n.transform_count = u32(len(b.transforms))
+
 	if o, ok := b.origin.?; ok {
 		n.origin_pct = {}
 		for l, axis in o {
@@ -212,14 +232,18 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 		if g, ok := v.grid.row_gap.?; ok do n.row_gap = r2(g)
 		n.justify_items = Align(v.grid.justify_items)
 		if a, ok := v.grid.align_content.?; ok do n.align_content, n.align_content_set = Justify(a), true
+
 		paint(fr, n, v.paint)
 		children = v.children[:]
+
 	case ^d.Instance:
 		// Expansion replaces instances; one left over draws as an empty box.
 		children = v.children[:]
+
 	case ^d.Rect:
 		n.kind = .Rect
 		paint(fr, n, v.paint)
+
 	case ^d.Image:
 		n.kind = .Image
 		paint(fr, n, v.paint)
@@ -232,6 +256,7 @@ node_from_design :: proc(fr: ^Frame, node: d.Node, is_root: bool) {
 		n.kind = .Text
 		text_from_design(fr, n, v)
 	}
+
 	for child in children do node_from_design(fr, child, false)
 	fr.nodes[index].end = u32(len(fr.nodes))
 }
@@ -265,17 +290,20 @@ text_from_design :: proc(fr: ^Frame, n: ^Node, t: ^d.Text) {
 		if shown != t.text do n.source = str_put(fr, t.text)
 		return
 	}
+
 	// Span texts go into the pool back to back, so the node's text is their concatenation and
 	// the plain-text paths (measuring, breaking) work unchanged.
 	n.span_first = u32(len(fr.spans))
 	n.span_count = u32(len(t.spans))
 	off := len(fr.strings)
 	transformed := false
+
 	for s in t.spans {
 		at := u32(len(fr.strings) - off)
 		shown := shown_text(s.text, t.transform)
 		transformed ||= shown != s.text
 		str_put(fr, shown)
+
 		sp := Span {
 			start    = at,
 			end      = at + u32(len(shown)),
@@ -289,14 +317,17 @@ text_from_design :: proc(fr: ^Frame, n: ^Node, t: ^d.Text) {
 			color    = n.fill,
 			features = n.features,
 		}
+
 		if c, ok := s.color.?; ok do sp.color = rgba(c)
 		// CSS decorations propagate to descendants and cannot be removed by them.
 		sp.decoration = n.decoration
 		if dec, ok := s.decoration.?; ok && dec.lines != {} do sp.decoration = deco(dec)
 		sp.decoration.lines += n.decoration.lines
 		if f, ok := s.font_features.?; ok do sp.features = feature_intern(string(f))
+
 		append(&fr.spans, sp)
 	}
+
 	n.text = {u32(off), u32(len(fr.strings) - off)}
 	if transformed {
 		src := len(fr.strings)

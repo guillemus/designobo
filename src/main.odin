@@ -28,6 +28,7 @@ main :: proc() {
 		if !db_open() do os.exit(1)
 		os.exit(seed() ? 0 : 1)
 	}
+
 	w, h: i32 = 1440, 900
 	size := os.get_env("DESIGNOBO_SIZE", context.temp_allocator)
 	if s := size; s != "" {
@@ -37,10 +38,13 @@ main :: proc() {
 			w, h = i32(ww), i32(hh)
 		}
 	}
+
 	script_init()
+
 	hidden := (script_running() || control_wanted()) && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
 	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
 	platform_init(w, h, hidden, maximize = size == "" && !script_running() && !control_wanted())
+
 	if !db_open() do os.exit(1)
 	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && library_empty() do seed()
 
@@ -51,15 +55,19 @@ main :: proc() {
 	r.host_init(dev, plat.window, sdl.GetGPUSwapchainTextureFormat(dev, plat.window), FONTS)
 	r.host.hidden = plat.hidden
 	r.host.image_source = proc(url: string) -> []u8 {return image_bytes(url)}
+
+	fonts_init()
 	if !r.renderer_init(plat.w, plat.h, plat.density) {
 		fmt.eprintln("designobo: the renderer failed to start")
 		os.exit(1)
 	}
+
 	control_init()
 	prefs_load()
 
 	app.bare = strings.has_prefix(os.get_env("DESIGNOBO_DO", context.temp_allocator), "bare:")
 	if !app.bare do gc_images()
+
 	if app.bare {
 		// Screenshots are the frame's size, however small.
 		_ = sdl.SetWindowMinimumSize(plat.window, 1, 1)
@@ -78,20 +86,27 @@ main :: proc() {
 		pending := len(r.host.image_requests) > 0 || len(r.host.font_requests) > 0 || len(r.host.file_requests) > 0
 		wait := !ui.busy && !script_running() && settle == 0 && !r.st.dirty && !pending && script.tail == 0
 		if settle > 0 do settle -= 1
+
 		timeout: f64 = -1
 		if ui.wake_at > 0 do timeout = max(ui.wake_at - now(), 0)
 		// The CLI, run by an agent, may write the library meanwhile: look twice a second.
 		if timeout < 0 || timeout > 0.5 do timeout = 0.5
+
 		polled := r.real_ms()
 		platform_poll(wait, timeout)
 		// While recording, time spent waiting for something to happen passes as it does.
 		if r.clock.virtual && wait do r.clock.ms += r.real_ms() - polled
+
 		if plat.input do settle = 2
+
 		changed := outside_changes()
+		if fonts_poll() do changed = true
+
 		if wait && !plat.input && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
 			free_all(context.temp_allocator)
 			continue
 		}
+
 		if ui.wake_at > 0 && now() >= ui.wake_at do ui.wake_at = 0
 		script_step()
 		if r.host_poll() do r.st.dirty = true
@@ -110,6 +125,7 @@ main :: proc() {
 				wake_in(1.05)
 			}
 		}
+
 		if script.record != nil {
 			// Recordings keep a short beat after anything happens and cut the idle time between,
 			// such as an agent thinking between two `designobo ctl` calls.
@@ -118,46 +134,56 @@ main :: proc() {
 		} else {
 			script.tail = 0
 		}
+
 		free_all(context.temp_allocator)
 	}
+
 	record_stop()
 	save_camera_now()
 	end_text_edit()
 	db_close()
+
 	if script.failed do os.exit(1)
 	if restarting do os.exit(RESTART_EXIT)
 }
 
 frame :: proc() {
 	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
+
 	ui_begin()
 	set_cursor(.Default)
 	global_keys()
 	nav_keys()
+
 	switch app.screen {
 	case .Dashboard:
 		r.render_begin(false)
 		dashboard()
 		dashboard_menus()
+
 	case .Editor:
 		if app.bare {
 			r.render_begin(true)
 			break
 		}
+
 		cam_glide_step()
 		if ui.menu == 0 && dlg.kind == .None && !pal.open do canvas_input()
+
 		r.render_begin(true)
 		comment_pins()
 		editor_chrome()
 		editor_menus()
 		if r.st.zooming do ui.busy = true
 	}
+
 	take_drops()
 	dialog()
 	palette()
 	draw_toast()
 	script_overlay()
 	ui_end()
+
 	platform_show()
 	if r.render_end() do ui.busy = true
 	if r.pending_loads() > 0 do ui.busy = true
@@ -172,20 +198,26 @@ global_keys :: proc() {
 		restarting = true
 		plat.quit = true
 	}
+
 	if ui.focus != 0 || r.st.te.active || dlg.kind != .None do return
+
 	if key(sdl.K_W, {.Cmd}) {
 		if app.screen == .Editor do open_dashboard()
 		else do plat.quit = true
 	}
+
 	if key(sdl.K_Q, {.Cmd}) do plat.quit = true
 	if app.screen == .Editor && key(sdl.K_ESCAPE, {.Cmd}) do open_dashboard()
 }
 
 draw_toast :: proc() {
 	if app.toast == "" do return
+
 	age := ui.t - app.toast_t
 	if age > 2.5 do return
+
 	wake_in(2.5 - age + 0.01)
+
 	w := measure(app.toast, BODY) + 32
 	a := Rect{(plat.w - w) / 2, plat.h - 120, w, 36}
 	shadow(a, 9, {0, 8}, 20, rgb(0x000000, 90))

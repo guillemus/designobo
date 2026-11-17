@@ -79,11 +79,13 @@ generic_family :: proc(family: string) -> string {
 		{"monospace", "Noto Sans Mono"},
 		{"ui-monospace", "Noto Sans Mono"},
 	}
+
 	for g in generics {
 		if strings.equal_fold(family, g[0]) {
 			return g[1]
 		}
 	}
+
 	return family
 }
 
@@ -93,21 +95,25 @@ DEFAULT_FAMILY :: "Noto Sans"
 font_intern :: proc(family: string, weight: i32, italic: bool) -> int {
 	id := font_intern_lazy(family, weight, italic)
 	s := &st.styles[id]
+
 	if !s.primary {
 		s.primary = true
 		if s.state == .Ready && s.metrics >= 0 {
 			face_request(s.metrics)
 		}
 	}
+
 	if s.state == .Idle {
 		style_request(id)
 	}
+
 	return id
 }
 
 // Interns a style without asking for it (state Idle until style_request): fallback families.
 font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
 	family := generic_family(family)
+
 	buf: [256]u8
 	b := strings.builder_from_bytes(buf[:])
 	strings.write_string(&b, family)
@@ -118,6 +124,7 @@ font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
 	if id, ok := st.style_ids[key]; ok {
 		return id
 	}
+
 	id := len(st.styles)
 	append(&st.styles, Font_Style{family = strings.clone(family), weight = weight, italic = italic, metrics = -1})
 	st.style_ids[strings.clone(key)] = id
@@ -135,8 +142,10 @@ face_request :: proc(id: int) {
 	if f.state != .Idle {
 		return
 	}
+
 	f.state = .Loading
 	file := &st.files[f.file]
+
 	if file.state == .Idle {
 		file.state = .Loading
 		host_font_file(i32(f.file))
@@ -151,8 +160,11 @@ on_font_style :: proc(id: int, words: []u32) {
 	if id < 0 || id >= len(st.styles) {
 		return
 	}
+
 	s := &st.styles[id]
 	s.retrying = false
+	was_failed := s.state == .Failed
+
 	faces, ok := parse_style(words)
 	if !ok {
 		s.failed_at = host_now()
@@ -160,20 +172,39 @@ on_font_style :: proc(id: int, words: []u32) {
 		fonts_changed()
 		return
 	}
+
 	delete(s.faces)
 	s.faces = faces
 	s.metrics = -1
+
 	for f in faces {
 		if file_has(&st.files[st.fonts[f].file], ' ') {
 			s.metrics = int(f)
 			break
 		}
 	}
+
 	s.state = .Ready
 	if s.primary && s.metrics >= 0 {
 		face_request(s.metrics)
 	}
-	fonts_changed()
+
+	if was_failed {
+		font_invalidate()
+	} else {
+		fonts_changed()
+	}
+}
+
+font_family_arrived :: proc(family: string) {
+	for &s, i in st.styles {
+		if s.state == .Failed && !s.retrying && strings.equal_fold(s.family, family) {
+			s.retrying = true
+			host_font_load(i32(i), s.family, s.weight, b32(s.italic))
+		}
+	}
+
+	st.dirty = true
 }
 
 @(private = "file")
@@ -181,25 +212,30 @@ parse_style :: proc(words: []u32) -> (faces: []u16, ok: bool) {
 	if len(words) < 3 {
 		return nil, false
 	}
+
 	synth := words[0] & 1 != 0
 	wght := transmute(f32)words[1]
 	n := int(words[2])
 	out := make([dynamic]u16, 0, n)
 	at := 3
+
 	for _ in 0 ..< n {
 		if at + 2 > len(words) {
 			delete(out)
 			return nil, false
 		}
+
 		file_id, count := int(words[at]), int(words[at + 1])
 		at += 2
 		if file_id < 0 || file_id > 1 << 20 || at + 2 * count > len(words) {
 			delete(out)
 			return nil, false
 		}
+
 		if file_id >= len(st.files) {
 			resize(&st.files, file_id + 1)
 		}
+
 		file := &st.files[file_id]
 		if file.ranges == nil {
 			ranges := make([]Cp_Range, max(count, 1))
@@ -210,9 +246,11 @@ parse_style :: proc(words: []u32) -> (faces: []u16, ok: bool) {
 			slice.sort_by(ranges, proc(a, b: Cp_Range) -> bool {return a.lo < b.lo})
 			file.ranges = ranges
 		}
+
 		at += 2 * count
 		append(&out, u16(face_intern(file_id, wght, synth)))
 	}
+
 	return out[:], true
 }
 
@@ -224,11 +262,14 @@ face_intern :: proc(file: int, wght: f32, synth_italic: bool) -> int {
 			return i
 		}
 	}
+
 	append(&st.fonts, Font{file = file, wght = wght, synth_italic = synth_italic, ascent = 0.9, descent = 0.25})
 	id := len(st.fonts) - 1
+
 	if st.files[file].state == .Ready {
 		face_open(id)
 	}
+
 	return id
 }
 
@@ -238,6 +279,7 @@ on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
 	if id < 0 || id >= len(st.files) {
 		return false
 	}
+
 	file := &st.files[id]
 	retried := file.retrying
 	file.retrying = false
@@ -247,6 +289,7 @@ on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
 	if ok {
 		file.data = bytes
 		file.state = .Ready
+
 		for &f, i in st.fonts {
 			if f.file == id && f.state == .Loading {
 				ok = face_open(i) && ok
@@ -255,18 +298,21 @@ on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
 	} else {
 		file.state = .Failed
 		file.failed_at = host_now()
+
 		for &f in st.fonts {
 			if f.file == id && f.state == .Loading {
 				f.state = .Failed
 			}
 		}
 	}
+
 	// A file that failed before may now change text that settled on other faces meanwhile.
 	if retried && ok {
 		font_invalidate()
 	} else {
 		fonts_changed()
 	}
+
 	return ok
 }
 
@@ -275,10 +321,12 @@ face_open :: proc(id: int) -> bool {
 	f := &st.fonts[id]
 	data := st.files[f.file].data
 	face: FT_Face
+
 	if FT_New_Memory_Face(st.ft, raw_data(data), c.long(len(data)), 0, &face) != 0 || face.units_per_em == 0 {
 		f.state = .Failed
 		return false
 	}
+
 	blob := hb_blob_create(raw_data(data), c.uint(len(data)), HB_MEMORY_MODE_READONLY, nil, nil)
 	hb_face := hb_face_create(blob, 0)
 	hb := hb_font_create(hb_face)
@@ -290,6 +338,7 @@ face_open :: proc(id: int) -> bool {
 
 	f.face, f.hb = face, hb
 	f.inv_upem = 1 / f32(face.units_per_em)
+
 	// hhea, else OS/2 typo, else win metrics (FreeType's choice, the same as the browsers').
 	f.ascent, f.descent = f32(face.ascender) * f.inv_upem, f32(-face.descender) * f.inv_upem
 	f.line_gap = max(f32(i32(face.height) - i32(face.ascender) + i32(face.descender)) * f.inv_upem, 0)
@@ -309,14 +358,18 @@ face_set_weight :: proc(face: FT_Face, hb: Hb_Font, wght: f32) {
 	if face.face_flags & FT_FACE_FLAG_MULTIPLE_MASTERS == 0 {
 		return
 	}
+
 	mm: ^FT_MM_Var
 	if FT_Get_MM_Var(face, &mm) != 0 {
 		return
 	}
+
 	defer FT_Done_MM_Var(st.ft, mm)
+
 	coords: [16]c.long
 	n := min(int(mm.num_axis), len(coords))
 	found := false
+
 	for i in 0 ..< n {
 		axis := &mm.axis[i]
 		coords[i] = axis.def
@@ -325,9 +378,11 @@ face_set_weight :: proc(face: FT_Face, hb: Hb_Font, wght: f32) {
 			found = true
 		}
 	}
+
 	if !found {
 		return
 	}
+
 	_ = FT_Set_Var_Design_Coordinates(face, c.uint(n), raw_data(coords[:]))
 	v := Hb_Variation{hb_tag("wght"), wght}
 	hb_font_set_variations(hb, &v, 1)
@@ -338,6 +393,7 @@ font_has :: proc(f: ^Font, cp: rune) -> bool {
 	if !file_has(&st.files[f.file], cp) {
 		return false
 	}
+
 	g: u32
 	return bool(hb_font_get_nominal_glyph(f.hb, cp, &g))
 }
@@ -345,6 +401,7 @@ font_has :: proc(f: ^Font, cp: rune) -> bool {
 file_has :: proc(file: ^Font_File, cp: rune) -> bool {
 	r := file.ranges
 	lo, hi := 0, len(r)
+
 	for lo < hi {
 		mid := (lo + hi) / 2
 		if r[mid].hi < cp {
@@ -353,6 +410,7 @@ file_has :: proc(file: ^Font_File, cp: rune) -> bool {
 			hi = mid
 		}
 	}
+
 	return lo < len(r) && r[lo].lo <= cp
 }
 
@@ -361,21 +419,26 @@ file_has :: proc(file: ^Font_File, cp: rune) -> bool {
 // is known.
 fonts_changed :: proc() {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
 	sh := &st.shaper
 	stale := make([dynamic]u64, 0, 16, context.temp_allocator)
+
 	for key, s in sh.cache {
 		if s.pending {
 			append(&stale, key)
 		}
 	}
+
 	for key in stale {
 		delete_key(&sh.cache, key)
 	}
+
 	for &fr in st.frames {
 		if fr.text_pending {
 			fr.dirty = true
 		}
 	}
+
 	st.dirty = true
 }
 
@@ -392,20 +455,24 @@ FONT_RETRY_MS :: 3000
 // the default font meanwhile.
 fonts_retry_failed :: proc() {
 	now := host_now()
+
 	for &s, i in st.styles {
 		if s.state == .Failed && !s.retrying && now - s.failed_at > FONT_RETRY_MS {
 			s.retrying = true
 			host_font_load(i32(i), s.family, s.weight, b32(s.italic))
 		}
 	}
+
 	for &file, i in st.files {
 		if file.state == .Failed && !file.retrying && now - file.failed_at > FONT_RETRY_MS {
 			file.retrying = true
+
 			for &f in st.fonts {
 				if f.file == i && f.state == .Failed {
 					f.state = .Loading
 				}
 			}
+
 			host_font_file(i32(i))
 		}
 	}
@@ -428,6 +495,7 @@ font_primary :: proc(id: int) -> int {
 // default family stands in.
 font_drawable :: proc(id: int) -> bool {
 	s := &st.styles[font_primary(id)]
+
 	switch s.state {
 	case .Idle, .Loading:
 		return false
@@ -435,6 +503,7 @@ font_drawable :: proc(id: int) -> bool {
 		return true
 	case .Ready:
 	}
+
 	return s.metrics < 0 || st.fonts[s.metrics].state != .Loading
 }
 

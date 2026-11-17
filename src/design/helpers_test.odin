@@ -69,9 +69,11 @@ id_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_loca
 
 text_with :: proc(t: ^testing.T, doc: Document, content: string, loc := #caller_location) -> ^Text {
 	found: ^Text
+
 	for v in all_nodes(doc.root) {
 		if text, ok := v.node.(^Text); ok && strings.contains(text.text, content) do found = text
 	}
+
 	if found == nil do testing.fail_now(t, fmt.tprintf("no text %q", content), loc)
 	return found
 }
@@ -87,6 +89,7 @@ expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #c
 		testing.expectf(t, false, "got %d warnings, want %d:\n%s", len(got), len(want), warning_lines(got), loc = loc)
 		return
 	}
+
 	for w, i in want {
 		s := warning_string(got[i])
 		testing.expectf(t, strings.contains(s, w), "warning %d is %q, want it to contain %q", i, s, w, loc = loc)
@@ -129,16 +132,20 @@ Edit_Ops :: struct {
 run_ops :: proc(doc: Document, data: rawptr) -> (Document, string) {
 	e := (^Edit_Ops)(data)
 	doc := doc
+
 	for op in e.ops {
 		err: string
 		id := op.id == "" ? doc.root.id : op.id
+
 		if op.replace != "" {
 			doc, _, err = replace_html(doc, id, op.replace, e.lib)
 		} else {
 			doc, _, err = update_styles(doc, {id}, op.styles, true)
 		}
+
 		if err != "" do return doc, err
 	}
+
 	return doc, ""
 }
 
@@ -158,21 +165,25 @@ Test_Lib :: struct {
 new_lib :: proc() -> ^Test_Lib {
 	l := new(Test_Lib)
 	l.data = l
+
 	l.component = proc(data: rawptr, file: i64) -> (Component, bool) {
 		c, ok := (^Test_Lib)(data).frames[file]
 		return c, ok
 	}
+
 	l.named = proc(data: rawptr, key: string) -> []i64 {
 		files := make([dynamic]i64)
 		for file, c in (^Test_Lib)(data).frames do if component_key(c.name) == key do append(&files, file)
 		slice.sort(files[:])
 		return files[:]
 	}
+
 	l.names = proc(data: rawptr) -> []string {
 		names := make([dynamic]string)
 		for _, c in (^Test_Lib)(data).frames do append(&names, c.name)
 		return names[:]
 	}
+
 	return l
 }
 
@@ -191,10 +202,12 @@ lib_frame :: proc(
 ) -> Document {
 	styles := S("width", "400px", "height", "300px")
 	for k, v in root do styles[k] = v
+
 	doc, _, err := new_document(file, name, styles)
 	ok_or_fail(t, err, loc)
 	doc, _, err = insert_html(doc, Into{parent_id = doc.root.id}, src, &l.lib)
 	ok_or_fail(t, err, loc)
+
 	for state in sorted_keys(states) {
 		layers := states[state]
 		for layer in sorted_keys(layers) {
@@ -207,11 +220,13 @@ lib_frame :: proc(
 			)
 		}
 	}
+
 	l.frames[file] = Component {
 		file = file,
 		name = name,
 		doc  = doc,
 	}
+
 	return doc
 }
 
@@ -220,26 +235,33 @@ json_indent :: proc(s: string) -> string {
 	b := strings.builder_make()
 	depth := 0
 	in_string := false
+
 	newline :: proc(b: ^strings.Builder, depth: int) {
 		strings.write_byte(b, '\n')
 		for _ in 0 ..< depth do strings.write_string(b, "  ")
 	}
+
 	for i := 0; i < len(s); i += 1 {
 		c := s[i]
+
 		if in_string {
 			strings.write_byte(&b, c)
+
 			if c == '\\' {
 				i += 1
 				strings.write_byte(&b, s[i])
 			} else if c == '"' {
 				in_string = false
 			}
+
 			continue
 		}
+
 		switch c {
 		case '"':
 			in_string = true
 			strings.write_byte(&b, c)
+
 		case '{', '[':
 			strings.write_byte(&b, c)
 			if i + 1 < len(s) && (s[i + 1] == '}' || s[i + 1] == ']') {
@@ -249,10 +271,12 @@ json_indent :: proc(s: string) -> string {
 			}
 			depth += 1
 			newline(&b, depth)
+
 		case '}', ']':
 			depth -= 1
 			newline(&b, depth)
 			strings.write_byte(&b, c)
+
 		case ',':
 			strings.write_byte(&b, c)
 			newline(&b, depth)
@@ -262,5 +286,6 @@ json_indent :: proc(s: string) -> string {
 			strings.write_byte(&b, c)
 		}
 	}
+
 	return strings.to_string(b)
 }

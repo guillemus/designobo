@@ -75,6 +75,7 @@ validate :: proc(d: Document) -> string {
 		next_id = d.next_id,
 		seen    = make(map[string]bool),
 	}
+
 	walk(d.root, &ctx, proc(node: Node, depth: int, data: rawptr) -> bool {
 		c := (^Ctx)(data)
 		if c.problem != "" do return false
@@ -82,6 +83,7 @@ validate :: proc(d: Document) -> string {
 		return c.problem == ""
 	})
 	if ctx.problem != "" do return ctx.problem
+
 	if len(ctx.seen) > MAX_NODES {
 		return err_limit(
 			"the frame would have %d nodes, over the limit of %d; split it into more frames",
@@ -89,6 +91,7 @@ validate :: proc(d: Document) -> string {
 			MAX_NODES,
 		)
 	}
+
 	return validate_states(d)
 }
 
@@ -96,9 +99,11 @@ validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: 
 	b := base_of(node)
 	node_file, n, err := parse_node_id(b.id)
 	if err != "" do return errf("%s: %s", ERR_INVALID, err)
+
 	if node_file != file_id || n >= next_id {
 		return errf("%s: node id %s does not belong to frame %d with nextId %d", ERR_INVALID, b.id, file_id, next_id)
 	}
+
 	if seen[b.id] do return errf("%s: node id %s is used twice", ERR_INVALID, b.id)
 	seen[b.id] = true
 	if depth > MAX_DEPTH do return err_limit("nodes would nest %d levels deep, over the limit of %d; flatten the structure", depth, MAX_DEPTH)
@@ -116,6 +121,7 @@ validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: 
 		if len(v.spans) > MAX_SPANS {
 			return err_limit("text node %s would have %d spans, over the limit of %d", b.id, len(v.spans), MAX_SPANS)
 		}
+
 	case ^SVG:
 		if len(v.markup) > MAX_SVG_BYTES {
 			return err_limit(
@@ -125,9 +131,11 @@ validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: 
 				MAX_SVG_BYTES >> 10,
 			)
 		}
+
 	case ^Instance:
 		if err := validate_instance(v, file_id); err != "" do return err
 	}
+
 	if b.prop != "" && !valid_name(b.prop) {
 		return errf(
 			"%s: node %s has prop %s; props are names like label or showIcon",
@@ -136,6 +144,7 @@ validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: 
 			quote(b.prop),
 		)
 	}
+
 	return ""
 }
 

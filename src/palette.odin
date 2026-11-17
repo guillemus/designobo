@@ -64,9 +64,11 @@ palette_open :: proc() {
 		arena     = pal.arena,
 		mouse     = plat.mouse,
 	}
+
 	a := virtual.arena_allocator(&pal.arena)
 	pal.items = make([dynamic]Palette_Item, a)
 	pal.shown = make([dynamic]int, a)
+
 	end_text_edit()
 	palette_load(a)
 	field_focus(id_of(PALETTE_FIELD), "")
@@ -92,10 +94,12 @@ palette_load :: proc(a := context.allocator) {
 		{"Focus: hide the panels", "F", .Focus, true},
 		{"Comments", "", .Comments, true},
 	}
+
 	for x in acts {
 		if x.editor && app.screen != .Editor do continue
 		append(&pal.items, Palette_Item{kind = .Action, label = x.label, keys = x.keys, action = x.act})
 	}
+
 	s := db_prepare(`SELECT id, name, updated_at FROM projects ORDER BY updated_at DESC`)
 	for sqlite3_step(s) == SQLITE_ROW {
 		name := col_text(s, 1, a)
@@ -112,6 +116,7 @@ palette_load :: proc(a := context.allocator) {
 		)
 	}
 	sqlite3_finalize(s)
+
 	s = db_prepare(
 		`SELECT g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
 		(SELECT count(*) FROM pages h WHERE h.project = p.id)
@@ -133,6 +138,7 @@ palette_load :: proc(a := context.allocator) {
 		)
 	}
 	sqlite3_finalize(s)
+
 	s = db_prepare(
 		`SELECT f.id, f.name, g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
 		(SELECT count(*) FROM pages h WHERE h.project = p.id)
@@ -155,6 +161,7 @@ palette_load :: proc(a := context.allocator) {
 			},
 		)
 	}
+
 	sqlite3_finalize(s)
 }
 
@@ -165,6 +172,7 @@ palette_score :: proc(it: Palette_Item, q: string) -> int {
 	label := strings.to_lower(it.label, frame_alloc())
 	detail := strings.to_lower(it.detail, frame_alloc())
 	total := 0
+
 	for word in strings.fields(q, frame_alloc()) {
 		best := -1
 		if i := strings.index(label, word); i >= 0 {
@@ -177,9 +185,11 @@ palette_score :: proc(it: Palette_Item, q: string) -> int {
 		} else if n := subsequence(label, word); n >= 0 {
 			best = n
 		}
+
 		if best < 0 do return -1
 		total += best
 	}
+
 	return total
 }
 
@@ -188,6 +198,7 @@ palette_score :: proc(it: Palette_Item, q: string) -> int {
 subsequence :: proc(s, word: string) -> int {
 	score, at := 0, 0
 	prev := -2
+
 	for i in 0 ..< len(word) {
 		found := -1
 		for j in at ..< len(s) {
@@ -196,6 +207,7 @@ subsequence :: proc(s, word: string) -> int {
 				break
 			}
 		}
+
 		if found < 0 do return -1
 		score += 10
 		if found == prev + 1 do score += 15
@@ -203,6 +215,7 @@ subsequence :: proc(s, word: string) -> int {
 		prev = found
 		at = found + 1
 	}
+
 	return score
 }
 
@@ -212,6 +225,7 @@ palette_filter :: proc(q: string) {
 	pal.sel = 0
 	pal.scroll.y, pal.scroll.to = 0, 0
 	q := strings.to_lower(strings.trim_space(q), frame_alloc())
+
 	if q == "" {
 		// Nothing typed: what's at hand. This project's frames, the recent projects, the commands.
 		n := 0
@@ -220,24 +234,30 @@ palette_filter :: proc(q: string) {
 			n += 1
 			if n == 8 do break
 		}
+
 		n = 0
 		for it, i in pal.items do if it.kind == .Project && !(app.screen == .Editor && it.project == app.project.id) {
 			append(&pal.shown, i)
 			n += 1
 			if n == 6 do break
 		}
+
 		for it, i in pal.items do if it.kind == .Action do append(&pal.shown, i)
+
 		return
 	}
+
 	for &it, i in pal.items {
 		it.score = palette_score(it, q)
 		if it.score < 0 do continue
+
 		// Projects first among equals, then what's in the open project.
 		if it.kind == .Project do it.score += 50
 		if app.screen == .Editor && it.project == app.project.id do it.score += 30
 		append(&pal.shown, i)
 	}
 	// Insertion sort, stable for the library's own order (recent projects first).
+
 	for i in 1 ..< len(pal.shown) {
 		v := pal.shown[i]
 		j := i
@@ -247,12 +267,14 @@ palette_filter :: proc(q: string) {
 		}
 		pal.shown[j] = v
 	}
+
 	if len(pal.shown) > PALETTE_MAX do resize(&pal.shown, PALETTE_MAX)
 }
 
 @(private = "file")
 palette_go :: proc(it: Palette_Item) {
 	palette_close()
+
 	switch it.kind {
 	case .Action:
 		switch it.action {
@@ -268,14 +290,17 @@ palette_go :: proc(it: Palette_Item) {
 			app.comments_open = true
 		case .None:
 		}
+
 	case .Project:
 		if !(app.screen == .Editor && app.project.id == it.project) do open_project(it.project)
+
 	case .Page:
 		if app.screen == .Editor && app.project.id == it.project {
 			if app.page != it.page do open_page(it.page)
 		} else {
 			open_project(it.project, it.page)
 		}
+
 	case .Frame:
 		nav_leave()
 		if app.screen == .Editor && app.project.id == it.project {
@@ -294,15 +319,18 @@ palette :: proc() {
 		if ui.focus == 0 && dlg.kind == .None && key(sdl.K_K, {.Cmd}) do palette_open()
 		return
 	}
+
 	fid := id_of(PALETTE_FIELD)
 	// Keys before the field, which takes every plain key typed into it.
 	if key(sdl.K_ESCAPE) || key(sdl.K_K, {.Cmd}) {
 		palette_close()
 		return
 	}
+
 	n := len(pal.shown)
 	if key(sdl.K_DOWN) && n > 0 do pal.sel = (pal.sel + 1) % n
 	if key(sdl.K_UP) && n > 0 do pal.sel = (pal.sel + n - 1) % n
+
 	if key(sdl.K_RETURN) && n > 0 {
 		palette_go(pal.items[pal.shown[pal.sel]])
 		return
@@ -314,6 +342,7 @@ palette :: proc() {
 	e := f32(min((ui.t - pal.opened_at) / 0.12, 1))
 	if e < 1 do ui.busy = true
 	rect(full, rgb(0x000000, u8(110 * e)))
+
 	W := min(f32(640), plat.w - 48)
 	ROW :: f32(40)
 	list_h := min(f32(max(n, 1)) * ROW + 12, plat.h * 0.6)
@@ -323,6 +352,7 @@ palette :: proc() {
 	stroke(a, 12, 1, LINE)
 
 	icon_in(.Search, {a.x + 18, a.y, 16, 56}, MUTED)
+
 	field(
 		fid,
 		{a.x + 40, a.y + 10, a.w - 56, 36},
@@ -333,6 +363,7 @@ palette :: proc() {
 		frame = false,
 		label = "Palette",
 	)
+
 	if ui.focus != fid do field_focus(fid, pal.last_q)
 	typed := string(ui.field[:])
 	if typed != pal.last_q {
@@ -340,32 +371,41 @@ palette :: proc() {
 		palette_filter(typed)
 		n = len(pal.shown)
 	}
+
 	hline(a.x + 1, a.x + a.w - 1, a.y + 56, LINE)
 
 	list := Rect{a.x, a.y + 57, a.w, list_h - 1}
 	if n == 0 {
 		mid_text(a.x + 20, list.y + 26, "Nothing matches.", BODY, MUTED)
 	}
+
 	// Keep the selection in view when the keys move it.
 	top_y := f32(pal.sel) * ROW + 6
 	scroll_to(&pal.scroll, list.h, top_y - 6, top_y + ROW + 6)
+
 	moved := plat.mouse != pal.mouse
 	pal.mouse = plat.mouse
+
 	y0 := scroll_begin(&pal.scroll, list)
 	y := y0 + 6
 	go := -1
+
 	for idx, i in pal.shown {
 		it := pal.items[idx]
 		row := Rect{a.x + 6, y, a.w - 12, ROW}
 		y += ROW
+
 		if row.y + row.h < list.y || row.y > list.y + list.h do continue
+
 		rid := id_of("palette-row", i)
 		if clicked(rid, row, "result", it.label) do go = i
 		if is_hot(rid) && moved do pal.sel = i
 		on := i == pal.sel
 		if on do rrect(row, 8, ACCENT_SOFT)
+
 		ic := Icon.Frame
 		c := MUTED
+
 		switch it.kind {
 		case .Project:
 			ic = .Grid
@@ -375,8 +415,10 @@ palette :: proc() {
 		case .Action:
 			ic = .Chevron_Right
 		}
+
 		if on do c = TEXT
 		icon_in(ic, {row.x + 10, row.y, 16, row.h}, c)
+
 		right := row.x + row.w - 12
 		if it.keys != "" {
 			kw := measure(it.keys, SMALL) + 12
@@ -385,15 +427,18 @@ palette :: proc() {
 			mid_text(kb.x + 6, kb.y + 10, it.keys, SMALL, TEXT2)
 			right = kb.x - 8
 		}
+
 		lw := measure(it.label, BODY, .Medium)
 		dw := it.detail == "" ? 0 : min(measure(it.detail, SMALL), row.w * 0.45)
 		label := fit(it.label, BODY, right - (row.x + 38) - dw - 16, .Medium)
 		mid_text(row.x + 38, row.y + ROW / 2, label, BODY, on ? TEXT : TEXT2, .Medium)
+
 		if dw > 0 {
 			x := row.x + 38 + min(lw, right - (row.x + 38) - dw - 16) + 12
 			mid_text(x, row.y + ROW / 2, fit(it.detail, SMALL, right - x), SMALL, MUTED)
 		}
 	}
+
 	scroll_end(&pal.scroll, list, y - y0 + 6)
 
 	foot := Rect{a.x, a.y + a.h - 36, a.w, 36}

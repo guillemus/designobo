@@ -89,7 +89,9 @@ left_panel :: proc() {
 		reload_pages(app.project.id)
 		open_page(id)
 	}
+
 	y += 40
+
 	if panels.pages_h == 0 do panels.pages_h = 328
 	list_h := min(f32(len(app.pages)) * 36 - 4 + 8, panels.pages_h, plat.h - 200 - y)
 	pages_list({0, y, W, max(list_h, 32)})
@@ -98,10 +100,12 @@ left_panel :: proc() {
 	handle := Rect{0, y - 4, W, 9}
 	if pressed(id_of("pages-resize"), handle) do panels.resizing = 2
 	if over(handle) || panels.resizing == 2 do set_cursor(.Resize_NS)
+
 	if panels.resizing == 2 {
 		panels.pages_h = clamp(plat.mouse.y - HEADER_H - 41, 72, plat.h - 200 - HEADER_H - 41)
 		if plat.clicks >= 2 && plat.pressed do panels.pages_h = 328
 	}
+
 	y += 1
 	mid_text(18, y + 20, "Layers", BODY, TEXT, .Semibold)
 	y += 40
@@ -112,6 +116,7 @@ left_panel :: proc() {
 	if pressed(id_of("sidebar-resize"), edge) do panels.resizing = 1
 	if over(edge) || panels.resizing == 1 do set_cursor(.Resize_EW)
 	if panels.resizing == 1 do panels.sidebar_w = plat.mouse.x
+
 	if plat.released && panels.resizing != 0 {
 		pref_set("sidebar_w", tprintf("%d", int(sidebar_w())))
 		pref_set("pages_h", tprintf("%d", int(panels.pages_h)))
@@ -125,10 +130,12 @@ project_name :: proc(a: Rect) {
 	nid := id_of("project-name")
 	name := app.project.name == "" ? "Untitled project" : app.project.name
 	no_drag(a)
+
 	if panels.renaming {
 		if ui.focus != nid do field_focus(nid, app.project.name)
 		rrect(a, 6, RAISED)
 		stroke(a, 6, 1, ACCENT)
+
 		if v, done := field(nid, a, app.project.name, weight = .Heading, frame = false); done {
 			v := strings.trim_space(v)
 			if v != "" && v != app.project.name {
@@ -137,21 +144,25 @@ project_name :: proc(a: Rect) {
 			}
 			panels.renaming = false
 		}
+
 		if ui.focus != nid do panels.renaming = false
 		return
 	}
+
 	shown := fit(name, BODY, a.w - 16 - 27, .Heading)
 	nb := Rect{a.x, a.y, measure(shown, BODY, .Heading) + 16, a.h}
 	cb := Rect{nb.x + nb.w, a.y, 27, a.h}
 	cid := id_of("project-options")
 	menu_open := ui.menu == id_of("project-menu-editor")
 	group := over({nb.x, nb.y, nb.w + cb.w, nb.h}) || menu_open
+
 	if group do rrect({nb.x, nb.y, nb.w + cb.w, nb.h}, 6, HOVER)
 	if clicked(nid, nb, "button", "Rename project") do panels.renaming = true
 	if is_hot(nid) do set_cursor(.Pointer)
 	tooltip(nid, nb, "Rename project")
 	mid_text(nb.x + 8, nb.y + nb.h / 2, shown, BODY, TEXT, .Heading)
 	if clicked(cid, cb, "button", "Project options") do open_menu(id_of("project-menu-editor"), {nb.x, nb.y + nb.h + 4})
+
 	if group do vline(cb.x, cb.y, cb.y + cb.h, LINE)
 	if is_hot(cid) || menu_open do rrect({cb.x + 1, cb.y, cb.w - 1, cb.h}, 6, rgb(0x33373d))
 	icon_in(.Chevron_Down, cb, is_hot(cid) || menu_open ? TEXT : TEXT2, 14)
@@ -162,15 +173,19 @@ project_name :: proc(a: Rect) {
 pages_list :: proc(a: Rect) {
 	top := scroll_begin(&panels.pages_scroll, a)
 	y := top
+
 	for pg in app.pages {
 		row := Rect{8, y, a.w - 16, 32}
 		defer y += 36
 		if row.y + row.h < a.y || row.y > a.y + a.h do continue
+
 		pid := id_of("page", int(pg.id))
 		on := pg.id == app.page
+
 		if ui.focus == pid {
 			rrect(row, 6, RAISED)
 			stroke(row, 6, 1, ACCENT)
+
 			if name, done := field(pid, row, pg.name, weight = on ? .Medium : .Regular, pad = 10, frame = false);
 			   done && strings.trim_space(name) != "" {
 				db_exec(`UPDATE pages SET name = ? WHERE id = ?`, strings.trim_space(name), pg.id)
@@ -178,12 +193,15 @@ pages_list :: proc(a: Rect) {
 					q.name = strings.clone(strings.trim_space(name), swap_alloc(&app.pages_mem))
 				}
 			}
+
 			continue
 		}
+
 		hot := over(row)
 		mb := Rect{row.x + row.w - 28, row.y + 4, 24, 24}
 		mid := id_of("page-more", int(pg.id))
 		menu_open := ui.menu == id_of("page-menu") && panels.page_menu == pg.id
+
 		if (hot || menu_open) && clicked(mid, mb, "button", tprintf("Options %s", pg.name)) {
 			panels.page_menu = pg.id
 			open_menu(id_of("page-menu"), {mb.x, mb.y + mb.h + 4})
@@ -191,11 +209,14 @@ pages_list :: proc(a: Rect) {
 			if plat.clicks >= 2 do field_focus(pid, pg.name)
 			else if pg.id != app.page do open_page(pg.id)
 		}
+
 		if plat.rpressed && hot {
 			panels.page_menu = pg.id
 			open_menu(id_of("page-menu"), plat.mouse)
 		}
+
 		if on || hot do rrect(row, 6, HOVER)
+
 		mid_text(
 			row.x + 10,
 			row.y + 16,
@@ -204,12 +225,14 @@ pages_list :: proc(a: Rect) {
 			on ? TEXT : TEXT2,
 			on ? .Medium : .Regular,
 		)
+
 		if hot || menu_open {
 			if is_hot(mid) || menu_open do rrect(mb, 4, FILL_STRONG)
 			icon_in(.More, mb, is_hot(mid) ? TEXT : TEXT2)
 			if is_hot(mid) do set_cursor(.Pointer)
 		}
 	}
+
 	scroll_end(&panels.pages_scroll, a, y - top + 4)
 }
 
@@ -228,6 +251,7 @@ editor_menus :: proc() {
 	case 2:
 		open_dialog(.Delete, app.project.id, app.project.name)
 	}
+
 	pages := []Menu_Item {
 		{label = "Rename page", icon = .Pencil},
 		{label = "Delete page", icon = .Trash, danger = true, line = true},
@@ -240,12 +264,14 @@ editor_menus :: proc() {
 			toast("A project keeps at least one page")
 			return
 		}
+
 		db_exec(`DELETE FROM pages WHERE id = ?`, panels.page_menu)
 		project_touch(app.project.id)
 		reload_pages(app.project.id)
 		clear_history()
 		open_page(app.pages[0].id)
 	}
+
 	zoom := []Menu_Item {
 		{label = "Zoom to fit"},
 		{label = "Zoom to selection"},
@@ -274,6 +300,7 @@ layers_list :: proc(a: Rect) {
 		panels.sel_seen = swap_clone(&panels.sel_seen_mem, sel)
 		for id in app.selection do expand_to(id)
 	}
+
 	rows := make([dynamic]Layer_Row, frame_alloc())
 	#reverse for f in app.frames {
 		key := frame_key(f.id)
@@ -281,33 +308,41 @@ layers_list :: proc(a: Rect) {
 			&rows,
 			Layer_Row{key, f.name, "frame", 0, f.read == .Read && len(f.doc.root.children) > 0, f.id in app.states},
 		)
+
 		if !panels.expanded[key] do continue
 		n := r.layer_rows(key)
 		if n == 0 do continue
+
 		text := strings.clone(string(r.st.ed.out[:]), frame_alloc())
 		skip_below := -1
 		for line in strings.split_lines(text, frame_alloc()) {
 			parts := strings.split(line, "\t", frame_alloc())
 			if len(parts) < 5 do continue
+
 			depth, _ := strconv.parse_int(parts[3])
 			if skip_below >= 0 && depth > skip_below do continue
 			skip_below = -1
+
 			row := Layer_Row{parts[0], parts[1], parts[2], depth, parts[4] == "1", false}
 			append(&rows, row)
 			if row.kids && !panels.expanded[row.id] do skip_below = depth
 		}
 	}
+
 	top := scroll_begin(&panels.layers_scroll, a)
 	hovered := ""
 	y := top
+
 	for row in rows {
 		h: f32 = row.depth == 0 ? 32 : 28
 		defer y += h + 4
 		if y + h < a.y || y > a.y + a.h do continue
+
 		rr := Rect{a.x + 8, y, a.w - 16, h}
 		rid := id_of(row.id, 7)
 		ix := rr.x + 22 + f32(row.depth) * 16
 		tri := Rect{ix - 18, y + (h - 16) / 2, 16, 16}
+
 		if row.kids &&
 		   clicked(
 			   id_of(row.id, 8),
@@ -321,20 +356,24 @@ layers_list :: proc(a: Rect) {
 			else do select_only(row.id)
 			if r.st.te.active do end_text_edit()
 		}
+
 		on := is_selected(row.id)
 		if on do rrect(rr, 6, ACCENT_SOFT)
 		else if is_hot(rid) || is_hot(id_of(row.id, 8)) {
 			rrect(rr, 6, HOVER)
 			hovered = row.id
 		}
+
 		if row.kids {
 			icon_in(panels.expanded[row.id] ? .Chevron_Down : .Chevron_Right, tri, MUTED, 12)
 		}
+
 		ic, c := layer_icon(row)
 		icon_in(ic, {ix, y, 14, h}, c, 14)
 		tx := ix + 22
 		mid_text(tx, y + h / 2, fit(row.name, BODY, rr.x + rr.w - tx - 8), BODY, on ? TEXT : TEXT2)
 	}
+
 	scroll_end(&panels.layers_scroll, a, y - top + 8)
 	if hovered != "" do r.set_highlight_ids(0, hovered)
 }
@@ -342,6 +381,7 @@ layers_list :: proc(a: Rect) {
 // The web app's layer icons: a frame with states is a component.
 layer_icon :: proc(row: Layer_Row) -> (Icon, Color) {
 	if row.states do return .Component, COMPONENT
+
 	switch row.icon {
 	case "frame":
 		return .Frame, MUTED
@@ -356,6 +396,7 @@ layer_icon :: proc(row: Layer_Row) -> (Icon, Color) {
 	case "column":
 		return .Column, MUTED
 	}
+
 	return .Rect, MUTED
 }
 
@@ -371,6 +412,7 @@ set_expanded :: proc(id: string, on: bool) {
 expand_to :: proc(id: string) {
 	ref, ok := r.st.node_ids[id]
 	if !ok do return
+
 	fr := &r.st.frames[ref.frame]
 	for a := int(fr.nodes[ref.node].parent);; a = int(fr.nodes[a].parent) {
 		set_expanded(r.str_get(fr, fr.nodes[a].id), true)
@@ -393,8 +435,10 @@ canvas_controls :: proc() {
 		if is_hot(hid) do set_cursor(.Pointer)
 		logo_mark(home)
 		tooltip(hid, home, "All projects  ⌘W")
+
 		tb.x = home.x + home.w + 12
 	}
+
 	no_drag(tb)
 	if icon_button(
 		id_of("sidebar-toggle"),
@@ -408,32 +452,41 @@ canvas_controls :: proc() {
 
 	// Focus / Full and the comments, top right.
 	cb := Rect{c.x + c.w - 16 - 32, 12, 32, 32}
+
 	open := 0
 	for cm in app.comments do if cm.resolved_at == 0 do open += 1
+
 	if icon_button(id_of("comments-toggle"), cb, .Comment, "Comments", app.comments_open, style = .Secondary) {
 		app.comments_open = !app.comments_open
 	}
+
 	if open > 0 {
 		label := tprintf("%d", open)
 		w := max(measure(label, SMALL, .Semibold) + 8, 16)
 		badge := Rect{cb.x + cb.w + 6 - w, cb.y - 6, w, 16}
+
 		rrect(badge, 8, ACCENT)
 		mid_text(badge.x + (w - measure(label, SMALL, .Semibold)) / 2, badge.y + 8, label, SMALL, WHITE, .Semibold)
 	}
+
 	modes := [2]string{"Focus", "Full"}
 	bw := [2]f32{measure(modes[0], SMALL) + 16, measure(modes[1], SMALL) + 16}
+
 	seg := Rect{0, cb.y, bw[0] + bw[1] + 8, 32}
 	seg.x = cb.x - 12 - seg.w
 	rrect(seg, 6, PANEL)
 	stroke(seg, 6, 1, LINE)
 	block(seg)
 	bx := seg.x + 3
+
 	for mode, i in modes {
 		b := Rect{bx, seg.y + 3, bw[i], 26}
 		bx += bw[i] + 2
 		bid := id_of("focus-mode", i)
 		focus := i == 0
+
 		if clicked(bid, b, "button", mode) do set_focus(focus)
+
 		on := app.focus == focus
 		if on do rrect(b, 4, RAISED)
 		if is_hot(bid) do set_cursor(.Pointer)
@@ -465,21 +518,27 @@ tool_bar :: proc(c: Rect) {
 		{.Hand, .Hand, "Hand  H"},
 		{.Comment, .Comment_Add, "Comment  C"},
 	}
+
 	w := f32(2 + 8 + 5 * 32 + 4 * 4 + 5)
 	bar := Rect{c.x + (c.w - w) / 2, plat.h - 16 - 42, w, 42}
+
 	shadow(bar, 8, {0, 12}, 32, rgb(0x000000, 77))
 	rrect(bar, 8, RAISED)
 	stroke(bar, 8, 1, LINE)
 	block(bar)
+
 	x := bar.x + 5
 	for t in tools {
 		on := app.tool == t.tool || (t.tool == .Move && (app.tool == .Frame || app.tool == .Rect || app.tool == .Text))
+
 		if icon_button(id_of("tool", int(t.tool)), {x, bar.y + 5, 32, 32}, t.icon, t.tip, on, true, true, .Raised) {
 			app.tool = t.tool
 			comment_cancel()
 		}
+
 		x += 36
 	}
+
 	vline(x + 2, bar.y + 12, bar.y + 30, LINE)
 	x += 9
 	if icon_button(id_of("undo"), {x, bar.y + 5, 32, 32}, .Undo, "Undo  ⌘Z", false, len(app.undo) > 0, true, .Raised) do undo()
@@ -495,13 +554,16 @@ CANVAS_COLORS :: [4]struct {
 zoom_control :: proc(c: Rect) {
 	w := f32(2 + 8 + 32 + 48 + 32 + 9 + 32 + 9 + 32 + 4)
 	z := Rect{c.x + c.w - 16 - w, plat.h - 16 - 42, w, 42}
+
 	shadow(z, 8, {0, 12}, 32, rgb(0x000000, 77))
 	rrect(z, 8, RAISED)
 	stroke(z, 8, 1, LINE)
 	block(z)
+
 	x := z.x + 5
 	if icon_button(id_of("zoom-out"), {x, z.y + 5, 32, 32}, .Minus, "Zoom out  ⌘-", false, true, true, .Raised) do zoom_center(1 / ZOOM_STEP)
 	x += 34
+
 	pb := Rect{x, z.y + 5, 48, 32}
 	pid := id_of("zoom")
 	if clicked(pid, pb, "button", "Zoom") do open_menu(pid, {z.x + z.w - 180, z.y - 4 - 5 * 32 - 19})
@@ -509,13 +571,17 @@ zoom_control :: proc(c: Rect) {
 		rrect(pb, 6, FILL_STRONG)
 		set_cursor(.Pointer)
 	}
+
 	pct := tprintf("%d%%", int(r.st.cam.zoom * 100 + 0.5))
 	mid_text(pb.x + (pb.w - measure(pct, SMALL)) / 2, pb.y + 16, pct, SMALL, TEXT2)
+
 	x += 50
 	if icon_button(id_of("zoom-in"), {x, z.y + 5, 32, 32}, .Plus, "Zoom in  ⌘+", false, true, true, .Raised) do zoom_center(ZOOM_STEP)
+
 	x += 32
 	vline(x + 4, z.y + 11, z.y + 31, LINE)
 	x += 9
+
 	fb := Rect{x, z.y + 5, 32, 32}
 	fid := id_of("fit")
 	if clicked(fid, fb, "button", "Fit") do fit_view()
@@ -523,11 +589,14 @@ zoom_control :: proc(c: Rect) {
 		rrect(fb, 6, FILL_STRONG)
 		set_cursor(.Pointer)
 	}
+
 	mid_text(fb.x + (fb.w - measure("FIT", SMALL)) / 2, fb.y + 16, "FIT", SMALL, TEXT2)
 	tooltip(fid, fb, "Fit all frames  ⇧1", true)
+
 	x += 32
 	vline(x + 4, z.y + 11, z.y + 31, LINE)
 	x += 9
+
 	sb := Rect{x, z.y + 5, 32, 32}
 	sid := id_of("canvas-color")
 	if clicked(sid, sb, "button", "Canvas color") do open_menu(sid, {z.x + z.w - 224, z.y - 8 - 92})
@@ -535,21 +604,25 @@ zoom_control :: proc(c: Rect) {
 		rrect(sb, 6, FILL_STRONG)
 		set_cursor(.Pointer)
 	}
+
 	sw := Rect{sb.x + 8, sb.y + 8, 16, 16}
 	rrect(sw, 8, r.st.background)
 	stroke(sw, 8, 1, rgb(0xffffff, 64))
 	tooltip(sid, sb, "Canvas color", true)
+
 	canvas_color_popover(sid)
 }
 
 // The canvas color presets, a popover over the zoom control.
 canvas_color_popover :: proc(id: u64) {
 	if ui.menu != id do return
+
 	a := Rect{ui.menu_at.x, ui.menu_at.y, 224, 92}
 	shadow(a, 8, {0, 12}, 32, rgb(0x000000, 77))
 	rrect(a, 8, RAISED)
 	stroke(a, 8, 1, LINE)
 	block(a)
+
 	mid_text(a.x + 12, a.y + 21, "Canvas", SMALL, TEXT2)
 	x := a.x + 12
 	for col, i in CANVAS_COLORS {
@@ -557,19 +630,23 @@ canvas_color_popover :: proc(id: u64) {
 		bid := id_of("canvas-preset", i)
 		c := rgb(col.hex)
 		on := r.st.background == c
+
 		if clicked(bid, b, "button", col.label) {
 			r.st.background = c
 			pref_set("canvas_color", i == 0 ? "" : tprintf("%06x", col.hex))
 			r.st.dirty = true
 		}
+
 		if on do stroke(inset(b, -1), 8, 2, ACCENT)
 		else if is_hot(bid) do rrect(b, 7, FILL_STRONG)
+
 		rrect(inset(b, 2), 12, c)
 		stroke(inset(b, 2), 12, 1, rgb(0xffffff, 64))
 		if is_hot(bid) do set_cursor(.Pointer)
 		tooltip(bid, b, col.label)
 		x += 36
 	}
+
 	if key(sdl.K_ESCAPE) || (plat.pressed && !contains(a, plat.mouse)) {
 		ui.menu = 0
 		if plat.pressed && !contains(a, plat.mouse) do plat.pressed = false

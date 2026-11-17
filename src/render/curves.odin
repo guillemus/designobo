@@ -86,15 +86,18 @@ glyph_store_upload :: proc(s: ^Glyph_Store) {
 		if n == sent^ {
 			return
 		}
+
 		if n > cap^ {
 			// A bigger buffer starts empty: send everything.
 			cap^ = max(n + n / 2, 1 << 12)
 			sent^ = 0
 		}
+
 		from := uintptr(data) + uintptr(sent^ * elem)
 		gpu_storage_upload(which, sent^ * elem, rawptr(from), (n - sent^) * elem, cap^ * elem)
 		sent^ = n
 	}
+
 	upload(STORE_CURVES, raw_data(s.curves), size_of([4]f32), len(s.curves), &s.curves_sent, &s.curves_cap)
 	upload(STORE_BANDS, raw_data(s.bands), size_of(u32), len(s.bands), &s.bands_sent, &s.bands_cap)
 }
@@ -106,6 +109,7 @@ vector_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (vg: Vector_Glyp
 	if cached, found := s.glyphs[key]; found {
 		return cached, cached.base != NO_VECTOR, false
 	}
+
 	f := &st.fonts[font]
 	if f.state != .Ready {
 		return {}, false, false
@@ -113,6 +117,7 @@ vector_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (vg: Vector_Glyp
 	if raster_budget_spent() {
 		return {}, false, true
 	}
+
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
 	raster_noted()
@@ -127,12 +132,15 @@ vector_glyph_build :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> Vector_Gly
 	if cached, found := s.glyphs[key]; found {
 		return cached
 	}
+
 	vg := Vector_Glyph {
 		base = NO_VECTOR,
 	}
+
 	if outline, has := glyph_outline(&st.fonts[font], glyph); has {
 		vg = build_vector(s, outline, st.fonts[font].inv_upem)
 	}
+
 	s.glyphs[key] = vg
 	return vg
 }
@@ -159,9 +167,11 @@ OUTLINE_FUNCS := FT_Outline_Funcs {
 	move_to = proc "c" (to: ^FT_Vector, user: rawptr) -> c.int {
 		d := (^Decompose)(user)
 		context = d.ctx
+
 		if d.open {
 			close_contour(d)
 		}
+
 		p := [2]f32{f32(to.x), f32(to.y)} * d.scale
 		d.start, d.pen, d.open = p, p, true
 		return 0
@@ -204,13 +214,16 @@ build_vector :: proc(s: ^Glyph_Store, o: Outline, scale: f32) -> Vector_Glyph {
 		s     = s,
 		scale = scale,
 	}
+
 	if FT_Outline_Decompose(o.ol, &OUTLINE_FUNCS, &d) != 0 {
 		resize(&s.curves, curves_start)
 		return {base = NO_VECTOR}
 	}
+
 	if d.open {
 		close_contour(&d)
 	}
+
 	if len(curves) == 0 {
 		resize(&s.curves, curves_start)
 		return {base = NO_VECTOR}
@@ -218,10 +231,12 @@ build_vector :: proc(s: ^Glyph_Store, o: Outline, scale: f32) -> Vector_Glyph {
 
 	lo := [2]f32{max(f32), max(f32)}
 	hi := [2]f32{min(f32), min(f32)}
+
 	for c in curves {
 		lo = {min(lo.x, c.p1.x, c.p2.x, c.p3.x), min(lo.y, c.p1.y, c.p2.y, c.p3.y)}
 		hi = {max(hi.x, c.p1.x, c.p2.x, c.p3.x), max(hi.y, c.p1.y, c.p2.y, c.p3.y)}
 	}
+
 	if hi.x - lo.x < 1e-6 || hi.y - lo.y < 1e-6 {
 		resize(&s.curves, curves_start)
 		return {base = NO_VECTOR}
@@ -232,36 +247,46 @@ build_vector :: proc(s: ^Glyph_Store, o: Outline, scale: f32) -> Vector_Glyph {
 	base := u32(len(s.bands))
 	// The header's second word is unused; it keeps the bands' offsets the shader reads.
 	append(&s.bands, u32(nb), 0)
+
 	headers := len(s.bands)
 	resize(&s.bands, headers + 4 * nb)
+
 	for axis in 0 ..< 2 {
 		// axis 0: horizontal bands (split along y, rays along +x); 1: vertical bands.
 		across := 1 - axis
 		band := (hi[across] - lo[across]) / f32(nb)
+
 		for b in 0 ..< nb {
 			b0 := lo[across] + f32(b) * band - BAND_EPSILON
 			b1 := b0 + band + 2 * BAND_EPSILON
 			clear(&scratch.band)
+
 			for c in curves {
 				// A straight line parallel to the ray never crosses it.
 				if c.p1[across] == c.p2[across] && c.p2[across] == c.p3[across] {
 					continue
 				}
+
 				if max(c.p1[across], c.p2[across], c.p3[across]) < b0 ||
 				   min(c.p1[across], c.p2[across], c.p3[across]) > b1 {
 					continue
 				}
+
 				append(&scratch.band, Band_Entry{key = max(c.p1[axis], c.p2[axis], c.p3[axis]), at = c.at})
 			}
+
 			// Descending along the ray, so the shader stops at the first curve behind the pixel.
 			slice.sort_by(scratch.band[:], proc(a, b: Band_Entry) -> bool {return a.key > b.key})
+
 			s.bands[headers + 2 * (axis * nb + b)] = u32(len(s.bands))
 			s.bands[headers + 2 * (axis * nb + b) + 1] = u32(len(scratch.band))
+
 			for e in scratch.band {
 				append(&s.bands, e.at)
 			}
 		}
 	}
+
 	return {base = base, bbox = {lo.x, lo.y, hi.x, hi.y}}
 }
 
@@ -270,12 +295,14 @@ emit :: proc(s: ^Glyph_Store, p1, p2, p3: [2]f32) {
 	if p1 == p3 && p2 == p3 {
 		return
 	}
+
 	// A control point on an end point is a straight line. With the control point halfway its
 	// derivative never vanishes, which the shader's edge slope needs.
 	p2 := p2
 	if p2 == p1 || p2 == p3 {
 		p2 = (p1 + p3) * 0.5
 	}
+
 	at := u32(len(s.curves))
 	append(&s.curves, [4]f32{p1.x, p1.y, p2.x, p2.y})
 	append(&scratch.curves, Curve{at = at, p1 = p1, p2 = p2, p3 = p3})
@@ -288,23 +315,28 @@ cubic_to_quads :: proc(s: ^Glyph_Store, p0, p1, p2, p3: [2]f32) {
 	d := p3 - 3 * p2 + 3 * p1 - p0
 	err := math.sqrt(d.x * d.x + d.y * d.y) * (math.SQRT_THREE / 36)
 	n := clamp(int(math.ceil(math.cbrt(err / CUBIC_TOLERANCE))), 1, MAX_CUBIC_SPLIT)
+
 	at :: proc(p0, p1, p2, p3: [2]f32, t: f32) -> [2]f32 {
 		u := 1 - t
 		return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3
 	}
+
 	tangent :: proc(p0, p1, p2, p3: [2]f32, t: f32) -> [2]f32 {
 		u := 1 - t
 		return 3 * (u * u * (p1 - p0) + 2 * u * t * (p2 - p1) + t * t * (p3 - p2))
 	}
+
 	prev := p0
 	for i in 1 ..= n {
 		t0 := f32(i - 1) / f32(n)
 		t1 := f32(i) / f32(n)
 		end := i == n ? p3 : at(p0, p1, p2, p3, t1)
+
 		// Control point of the piece's quadratic: (3 (c1 + c2) − a − b) / 4 of its sub-cubic.
 		h := (t1 - t0) / 3
 		c1 := prev + tangent(p0, p1, p2, p3, t0) * h
 		c2 := end - tangent(p0, p1, p2, p3, t1) * h
+
 		emit(s, prev, (3 * (c1 + c2) - prev - end) / 4, end)
 		prev = end
 	}
@@ -316,6 +348,7 @@ delete_font_keys :: proc(m: ^map[u64]$V, shift: u64, font: int) {
 	for {
 		keys: [128]u64
 		k := 0
+
 		for key in m {
 			if int(key >> shift) == font {
 				keys[k] = key
@@ -325,9 +358,11 @@ delete_font_keys :: proc(m: ^map[u64]$V, shift: u64, font: int) {
 				}
 			}
 		}
+
 		for key in keys[:k] {
 			delete_key(m, key)
 		}
+
 		if k < len(keys) {
 			return
 		}

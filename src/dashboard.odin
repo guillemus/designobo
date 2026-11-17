@@ -47,12 +47,14 @@ dashboard_reload :: proc() {
 dashboard :: proc() {
 	main_area := Rect{SIDEBAR_W, 0, plat.w - SIDEBAR_W, plat.h}
 	rect(main_area, BG)
+
 	content_w := min(f32(1080), main_area.w - 48)
 	x0 := main_area.x + (main_area.w - content_w) / 2
 	cols := max(int((content_w + GAP) / (CARD_MIN + GAP)), 1)
 	card_w := (content_w - GAP * f32(cols - 1)) / f32(cols)
 	thumb_h := card_w * 10 / 16
 	card_h := thumb_h + 49
+
 	dash.card = {card_w, card_h, thumb_h}
 	dash.dt = f32(clamp(ui.t - dash.last_t, 0, 0.05))
 	dash.last_t = ui.t
@@ -62,9 +64,11 @@ dashboard :: proc() {
 	top := scroll_begin(&dash.scroll, main_area)
 	dash.top = top
 	y := top + 48
+
 	text(x0, y + 27, "Projects", TITLE, TEXT, .Heading)
 	n := len(app.projects)
 	mid_text(x0, y + 48.5, tprintf("%d project%s", n, n == 1 ? "" : "s"), BODY, MUTED)
+
 	header_bottom := y + 59
 	right := x0 + content_w
 	sort_label := dash.sort == .Name ? "Name" : "Last edited"
@@ -93,6 +97,7 @@ dashboard :: proc() {
 		project_card(p, place(tprintf("card%d", p.id), {cx, cy, card_w, card_h}), thumb_h, "card")
 		k += 1
 	}
+
 	rows := (k + cols - 1) / cols
 	y += f32(rows) * (card_h + GAP)
 	scroll_end(&dash.scroll, main_area, y - top + 60)
@@ -115,10 +120,12 @@ search_button :: proc(a: Rect) {
 	stroke(a, 6, 1, hot ? LINE_STRONG : LINE)
 	icon_in(.Search, {a.x + 12, a.y, 16, a.h}, MUTED)
 	mid_text(a.x + 36, a.y + a.h / 2, "Search", BODY, MUTED)
+
 	kw := measure("⌘K", SMALL) + 12
 	kb := Rect{a.x + a.w - kw - 8, a.y + (a.h - 20) / 2, kw, 20}
 	rrect(kb, 4, FILL_STRONG)
 	mid_text(kb.x + 6, kb.y + 10, "⌘K", SMALL, TEXT2)
+
 	if hot do set_cursor(.Pointer)
 	if hit do palette_open()
 }
@@ -129,8 +136,10 @@ favorites_grid :: proc(x0, y0, card_w, card_h, thumb_h: f32, cols: int) -> f32 {
 	slot :: proc(i, cols: int, x0, y0, w, h: f32) -> Rect {
 		return {x0 + f32(i % cols) * (w + GAP), y0 + f32(i / cols) * (h + GAP), w, h}
 	}
+
 	items := make([dynamic]Project, frame_alloc())
 	for p in dash.favorites do if !(dash.dragging && dash.drag_fav && p.id == dash.drag) do append(&items, p)
+
 	// Room for one more while dragging, so the area keeps its size wherever the card goes.
 	n := len(items) + (dash.dragging ? 1 : 0)
 	rows := max((n + cols - 1) / cols, 1)
@@ -150,13 +159,16 @@ favorites_grid :: proc(x0, y0, card_w, card_h, thumb_h: f32, cols: int) -> f32 {
 			}
 		}
 	}
+
 	if dash.dragging && len(items) == 0 && dash.drop < 0 {
 		// No favorites yet: one empty slot shows where they go.
 		s := slot(0, cols, x0, y0, card_w, card_h)
 		dashed({s.x, s.y, s.w, thumb_h}, LINE_STRONG)
+
 		msg := "Drop here"
 		mid_text(s.x + (s.w - measure(msg, BODY)) / 2, s.y + thumb_h / 2, msg, BODY, MUTED)
 	}
+
 	k := 0
 	for p in items {
 		if k == dash.drop do k += 1
@@ -164,11 +176,13 @@ favorites_grid :: proc(x0, y0, card_w, card_h, thumb_h: f32, cols: int) -> f32 {
 		project_card(p, place(key, slot(k, cols, x0, y0, card_w, card_h)), thumb_h, "fav")
 		k += 1
 	}
+
 	if dash.drop >= 0 {
 		s := place("fav-drop", slot(dash.drop, cols, x0, y0, card_w, card_h))
 		rrect({s.x, s.y, s.w, thumb_h}, 8, ACCENT_SOFT)
 		stroke({s.x, s.y, s.w, thumb_h}, 8, 1.5, ACCENT)
 	}
+
 	return y0 + h
 }
 
@@ -181,10 +195,13 @@ place :: proc(key: string, a: Rect) -> Rect {
 		dash.anim[id] = t
 		return a
 	}
+
 	k := 1 - math.exp(-dash.dt * 14)
 	cur = {cur.x + (t.x - cur.x) * k, cur.y + (t.y - cur.y) * k, t.w, t.h}
+
 	if abs(cur.x - t.x) + abs(cur.y - t.y) < 0.5 do cur = t
 	else do ui.busy = true
+
 	dash.anim[id] = cur
 	return {cur.x, cur.y + dash.top, cur.w, cur.h}
 }
@@ -193,10 +210,12 @@ place :: proc(key: string, a: Rect) -> Rect {
 // the page scrolls under it.
 drag_start :: proc() {
 	if dash.drag == 0 do return
+
 	if !plat.down && !plat.released {
 		dash.drag, dash.dragging = 0, false
 		return
 	}
+
 	if !dash.dragging && plat.down {
 		d := plat.mouse - ui.press_at
 		if d.x * d.x + d.y * d.y > 16 {
@@ -205,12 +224,15 @@ drag_start :: proc() {
 			ui.menu = 0
 		}
 	}
+
 	if dash.dragging {
 		dash.lift = min(dash.lift + dash.dt * 8, 1)
 		if dash.lift < 1 do ui.busy = true
+
 		edge: f32 = 0
 		if plat.mouse.y < 90 do edge = -(90 - plat.mouse.y) * 0.4
 		if plat.mouse.y > plat.h - 60 do edge = (plat.mouse.y - (plat.h - 60)) * 0.4
+
 		dash.scroll.y += edge
 		dash.scroll.to += edge
 		if plat.mouse.y < 90 || plat.mouse.y > plat.h - 60 do ui.busy = true
@@ -224,8 +246,10 @@ drag_end :: proc() {
 		if plat.released do dash.drag = 0
 		return
 	}
+
 	p: Project
 	for q in app.projects do if q.id == dash.drag do p = q
+
 	cw, ch, th := dash.card[0], dash.card[1], dash.card[2]
 	e := 1 - (1 - dash.lift) * (1 - dash.lift)
 	s := 1 + 0.04 * e
@@ -235,28 +259,34 @@ drag_end :: proc() {
 	rrect(g, 8, PANEL)
 	draw_cover(p, g)
 	stroke(g, 8, 1, dash.drop >= 0 ? ACCENT : LINE_STRONG)
+
 	hint := ""
 	if dash.drop >= 0 && !dash.drag_fav do hint = "Add to favorites"
 	if dash.drop < 0 && dash.drag_fav do hint = "Remove from favorites"
+
 	if hint != "" {
 		tw := measure(hint, SMALL, .Semibold) + 20
 		b := Rect{g.x + (g.w - tw) / 2, g.y + g.h - 40, tw, 28}
 		rrect(b, 14, dash.drop >= 0 ? ACCENT : rgb(0x111214, 235))
 		mid_text(b.x + 10, b.y + 14, hint, SMALL, WHITE, .Semibold)
 	}
+
 	set_cursor(.Grabbing)
 
 	cancel := key(sdl.K_ESCAPE)
 	if !plat.released && !cancel do return
+
 	id := dash.drag
 	landed := Rect{dash.ghost.x, dash.ghost.y - dash.top, cw, ch}
 	fav := dash.drag_fav
+
 	switch {
 	case !cancel && dash.drop >= 0:
 		if !fav do set_favorite(id, true)
 		move_favorite(id, dash.drop)
 		fav = true
 		dash.anim[id_of(tprintf("fav%d", id))] = landed
+
 	case !cancel && fav:
 		set_favorite(id, false)
 		fav = false
@@ -264,8 +294,10 @@ drag_end :: proc() {
 	case:
 		dash.anim[id_of(tprintf("%s%d", fav ? "fav" : "card", id))] = landed
 	}
+
 	for &q in app.projects do if q.id == id do q.favorite = fav
 	dashboard_reload()
+
 	dash.anim_until = ui.t + 0.7
 	dash.drag, dash.dragging = 0, false
 	ui.busy = true
@@ -303,8 +335,10 @@ new_project_card :: proc(a: Rect, thumb_h: f32) {
 	id := id_of("new-card")
 	thumb := Rect{a.x, a.y, a.w, thumb_h}
 	if clicked(id, a, "card", "New project") do new_project()
+
 	hot := is_hot(id)
 	if hot do set_cursor(.Pointer)
+
 	rrect(thumb, 8, PANEL)
 	dashed(thumb, hot ? LINE_STRONG : LINE)
 	icon_in(.Plus, thumb, hot ? TEXT : MUTED, 24)
@@ -316,19 +350,24 @@ new_project_card :: proc(a: Rect, thumb_h: f32) {
 project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 	cid := id_of(tprintf("%s%d", kind, p.id))
 	thumb := Rect{a.x, a.y, a.w, thumb_h}
+
 	if dash.dragging && dash.drag == p.id && (kind == "fav") == dash.drag_fav {
 		// Where the dragged card came from.
 		dashed(thumb, LINE)
 		return
 	}
+
 	hot := over(a) && !dash.dragging
 	if clicked(cid, thumb, "project", p.name == "" ? "Untitled project" : p.name) && !dash.dragging do open_project(p.id)
+
 	if pressed(cid, thumb) {
 		dash.drag = p.id
 		dash.drag_fav = kind == "fav"
 		dash.drag_at = plat.mouse - {a.x, a.y}
 	}
+
 	if is_hot(cid) && !dash.dragging do set_cursor(.Pointer)
+
 	rrect(thumb, 8, PANEL)
 	draw_cover(p, thumb)
 	stroke(thumb, 8, 1, hot ? LINE_STRONG : LINE)
@@ -347,12 +386,14 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 			for &q in app.projects do if q.id == p.id do q.favorite = !p.favorite
 			dashboard_reload()
 		}
+
 		rrect(star, 6, p.favorite || is_hot(stid) ? HOVER : Color{0x19, 0x1a, 0x1d, 217})
 		if p.favorite do icon_in(.Star_Filled, star, WARNING)
 		else do icon_in(.Star, star, is_hot(stid) ? TEXT : MUTED)
 		if is_hot(stid) do set_cursor(.Pointer)
 		tooltip(stid, star, p.favorite ? "Remove from favorites" : "Add to favorites")
 	}
+
 	if hot || menu_open {
 		mb := Rect{thumb.x + thumb.w - 40, thumb.y + 8, 32, 32}
 		mid := id_of(tprintf("%s-menu%d", kind, p.id))
@@ -360,10 +401,12 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 			dash.menu = p.id
 			open_menu(id_of("project-menu"), {mb.x + mb.w - 176, mb.y + mb.h + 4})
 		}
+
 		rrect(mb, 6, is_hot(mid) || menu_open ? HOVER : Color{0x19, 0x1a, 0x1d, 217})
 		icon_in(.More, mb, is_hot(mid) || menu_open ? TEXT : MUTED)
 		if is_hot(mid) do set_cursor(.Pointer)
 	}
+
 	if plat.rpressed && over(a) {
 		dash.menu = p.id
 		open_menu(id_of("project-menu"), plat.mouse)
@@ -376,19 +419,23 @@ dashboard_menus :: proc() {
 		{label = "Duplicate project"},
 		{label = "Delete project", danger = true},
 	}
+
 	switch menu(id_of("project-menu"), items, 176) {
 	case 0:
 		for p in app.projects do if p.id == dash.menu do open_dialog(.Rename, p.id, p.name)
+
 	case 1:
 		duplicate_project(dash.menu)
 		open_dashboard()
 	case 2:
 		for p in app.projects do if p.id == dash.menu do open_dialog(.Delete, p.id, p.name)
 	}
+
 	sorts := []Menu_Item {
 		{label = "Last edited", checked = dash.sort == .Edited},
 		{label = "Name", checked = dash.sort == .Name},
 	}
+
 	if i := menu(id_of("sort-menu"), sorts, 176); i >= 0 {
 		dash.sort = Project_Sort(i)
 		pref_set("sort", i == 1 ? "name" : "")
@@ -410,22 +457,26 @@ draw_cover :: proc(p: Project, box: Rect) {
 		mid_text(box.x + (box.w - measure(msg, SMALL)) / 2, box.y + box.h / 2 + 8, msg, SMALL, MUTED)
 		return
 	}
+
 	fr := &r.st.frames[ai]
 	if len(fr.nodes) == 0 do return
 	b := fr.nodes[0].box
 	if b.w <= 0 || b.h <= 0 do return
+
 	s := box.w / b.w
 	if b.h * s < box.h do s = min(box.h / b.h, box.w / b.w)
 	w := b.w * s
 	d := dpr()
 	ox := (box.x + (box.w - w) / 2) * d - b.x * s * d
 	oy := box.y * d - b.y * s * d
+
 	t := r.Xform {
 		ox      = ox,
 		oy      = oy,
 		scale   = s * d,
 		scale_y = s * d,
 	}
+
 	view := r.Rect{box.x * d, box.y * d, box.w * d, box.h * d}
 	rad := 8 * d
 	r.draw_frame(fr, t, view, clip = {view.x, view.y, view.w, view.h}, radii = {rad, rad, rad, rad})
@@ -451,7 +502,9 @@ relative_date :: proc(t: i64) -> string {
 	days := int(now_unix() / 86400 - t / 86400)
 	if days <= 0 do return "today"
 	if days == 1 do return "yesterday"
+
 	count, unit := days, "day"
+
 	switch {
 	case days >= 365:
 		count, unit = days / 365, "year"
@@ -460,6 +513,7 @@ relative_date :: proc(t: i64) -> string {
 	case days >= 7:
 		count, unit = days / 7, "week"
 	}
+
 	return tprintf("%d %s%s ago", count, unit, count == 1 ? "" : "s")
 }
 
@@ -472,6 +526,7 @@ new_project :: proc() {
 		p := load_designs(id)
 		if f, err := new_design(p, page, "Frame 1", 0, 0); err == "" do _ = save_designs(p, {f})
 	}
+
 	app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	open_project(id)
 }
@@ -486,6 +541,7 @@ duplicate_project :: proc(id: i64) {
 		t,
 		id,
 	)
+
 	pages := make(map[i64]i64)
 	for pg in list_pages(id) {
 		pages[pg.id] = db_insert(
@@ -494,10 +550,12 @@ duplicate_project :: proc(id: i64) {
 			pg.id,
 		)
 	}
+
 	if err := copy_designs(id, np, pages); err != "" {
 		db_exec(`ROLLBACK`)
 		toast(tprintf("Can't duplicate: %s", err))
 		return
 	}
+
 	db_commit()
 }

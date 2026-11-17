@@ -45,6 +45,7 @@ nav_alloc :: proc() -> runtime.Allocator {
 		for &p in nav.back do p.sel = strings.clone(p.sel, a)
 		for &p in nav.fwd do p.sel = strings.clone(p.sel, a)
 	}
+
 	return swap_alloc(&nav.mem)
 }
 
@@ -60,6 +61,7 @@ nav_leave :: proc() {
 		append(&nav.back, p)
 		if len(nav.back) > NAV_MAX do ordered_remove(&nav.back, 0)
 	}
+
 	clear(&nav.fwd)
 }
 
@@ -67,26 +69,32 @@ nav_leave :: proc() {
 nav_go :: proc(dir: int) {
 	from, to := &nav.back, &nav.fwd
 	if dir > 0 do from, to = &nav.fwd, &nav.back
+
 	for len(from) > 0 {
 		p := pop(from)
 		if !place_exists(p) do continue
+
 		append(to, here())
 		nav.inside += 1
 		defer nav.inside -= 1
+
 		if p.project == 0 {
 			open_dashboard()
 			return
 		}
+
 		if app.screen == .Editor && app.project.id == p.project {
 			if app.page != p.page do open_page(p.page)
 		} else {
 			open_project(p.project, p.page)
 		}
+
 		r.camera_set_view(p.cam.x, p.cam.y, p.cam.z)
 		ids := strings.split(p.sel, "\n", frame_alloc())
 		if p.sel == "" do ids = nil
 		select_only(..ids)
 		prune_selection()
+
 		return
 	}
 }
@@ -100,10 +108,12 @@ place_exists :: proc(p: Place) -> bool {
 
 nav_keys :: proc() {
 	if dlg.kind != .None || pal.open || app.bare do return
+
 	if plat.nav != 0 {
 		nav_go(plat.nav)
 		return
 	}
+
 	if ui.focus != 0 || r.st.te.active do return
 	if key(sdl.K_LEFTBRACKET, {.Cmd}) do nav_go(-1)
 	if key(sdl.K_RIGHTBRACKET, {.Cmd}) do nav_go(1)

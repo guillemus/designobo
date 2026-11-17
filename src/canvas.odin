@@ -119,15 +119,18 @@ canvas_input :: proc() {
 				r.camera_pan_by(plat.wheel_px.x, plat.wheel_px.y)
 				app.cam_dirty = now()
 			}
+
 			plat.wheel = {}
 			plat.wheel_px = {}
 		}
+
 		if plat.pinch > 0 && plat.pinch != 1 do wheel_zoom(-100 * math.ln(f64(plat.pinch)), m)
 	}
 
 	switch gesture.kind {
 	case .None:
 		if inside do canvas_press()
+
 	case .Pan:
 		r.st.cam.x = gesture.cam.x - f64(m.x - gesture.start.x) / r.st.cam.zoom
 		r.st.cam.y = gesture.cam.y - f64(m.y - gesture.start.y) / r.st.cam.zoom
@@ -135,10 +138,12 @@ canvas_input :: proc() {
 		app.cam_dirty = now()
 		set_cursor(.Grabbing)
 		pan_sample(m)
+
 		if !plat.down && !plat.mdown {
 			gesture_reset()
 			coast_start()
 		}
+
 	case .Press:
 		if dist(m, gesture.start) > DRAG_SLOP {
 			start_drag()
@@ -146,14 +151,17 @@ canvas_input :: proc() {
 			if gesture.narrow != "" do select_only(gesture.narrow)
 			gesture_reset()
 		}
+
 	case .Frames:
 		dx := f64(m.x - gesture.start.x) / r.st.cam.zoom
 		dy := f64(m.y - gesture.start.y) / r.st.cam.zoom
+
 		for id, i in gesture.ids {
 			o := gesture.origins[i]
 			r.move_frame(id, math.round(o.x + dx), math.round(o.y + dy))
 		}
 		set_cursor(.Move)
+
 		if plat.released {
 			fx := math.round(dx)
 			fy := math.round(dy)
@@ -161,18 +169,22 @@ canvas_input :: proc() {
 			move_frames_by(gesture.ids[:], fx, fy)
 			gesture_reset()
 		}
+
 	case .Nodes:
 		gesture.offset = {
 			math.round(f64(m.x - gesture.start.x) / r.st.cam.zoom),
 			math.round(f64(m.y - gesture.start.y) / r.st.cam.zoom),
 		}
+
 		r.node_drag_update(f64(m.x), f64(m.y), gesture.offset.x, gesture.offset.y)
 		set_cursor(.Move)
+
 		if plat.released || key(sdl.K_ESCAPE) {
 			keep := plat.released
 			drop, parent, index := r.node_drag_end(keep)
 			parent_id := strings.clone(parent, frame_alloc())
 			ids := gesture.ids[:]
+
 			switch drop {
 			case .Into:
 				move_nodes_into(ids, parent_id, index)
@@ -180,15 +192,19 @@ canvas_input :: proc() {
 				if gesture.offset != {} do move_nodes_by(ids, gesture.offset.x, gesture.offset.y)
 			case .None:
 			}
+
 			gesture_reset()
 		}
+
 	case .Resize:
 		resize_to(m)
 		set_cursor(handle_cursor(gesture.handle))
+
 		if plat.released {
 			resize_end()
 			gesture_reset()
 		}
+
 	case .Marquee:
 		r.marquee_set(gesture.start.x, gesture.start.y, m.x, m.y)
 		n := r.marquee_pick("")
@@ -198,24 +214,31 @@ canvas_input :: proc() {
 		if n > 0 {
 			for h in hits do if h != "" && !is_selected_in(ids[:], h) do append(&ids, strings.clone(h, frame_alloc()))
 		}
+
 		select_only(..ids[:])
+
 		if plat.released {
 			r.marquee_set(0, 0, 0, 0)
 			gesture_reset()
 		}
+
 	case .Draw:
 		a := world_at(gesture.start)
 		b := world_at(m)
 		x0, y0 := math.round(min(a.x, b.x)), math.round(min(a.y, b.y))
 		x1, y1 := math.round(max(a.x, b.x)), math.round(max(a.y, b.y))
+
 		r.marquee_set(gesture.start.x, gesture.start.y, m.x, m.y)
 		set_cursor(.Crosshair)
+
 		if plat.released {
 			r.marquee_set(0, 0, 0, 0)
 			w, h := x1 - x0, y1 - y0
+
 			if w < 4 && h < 4 {
 				w, h = app.tool == .Frame ? 400 : 100, app.tool == .Frame ? 300 : 100
 			}
+
 			if app.tool == .Frame {
 				create_frame(x0, y0, w, h)
 			} else {
@@ -234,9 +257,11 @@ canvas_input :: proc() {
 					create_frame(x0, y0, w, h, "Rectangle")
 				}
 			}
+
 			app.tool = .Move
 			gesture_reset()
 		}
+
 	case .Text_Select:
 		r.text_edit_pointer(m.x, m.y, 0, true)
 		if plat.released do gesture_reset()
@@ -267,6 +292,7 @@ hover_at :: proc(m: [2]f32) {
 		r.set_highlight_ids(0, "")
 		return
 	}
+
 	deep: r.Pick_Flags = .Cmd in plat.mods ? {.Deep} : {}
 	zone, h, id := r.pick(f64(m.x), f64(m.y), first_selected(), deep)
 	switch zone {
@@ -284,6 +310,7 @@ hover_at :: proc(m: [2]f32) {
 
 canvas_press :: proc() {
 	m := plat.mouse
+
 	if plat.mpressed || (plat.pressed && (plat.space || app.tool == .Hand)) {
 		gesture.kind = .Pan
 		gesture.start = m
@@ -295,7 +322,9 @@ canvas_press :: proc() {
 		return
 	}
 	if !plat.pressed do return
+
 	ui.focus = 0
+
 	// A click that selects a frame opens the inspector under the pointer in this same frame.
 	ui.press_taken = true
 
@@ -304,6 +333,7 @@ canvas_press :: proc() {
 		if r.text_edit_contains(f64(m.x), f64(m.y)) {
 			r.text_edit_pointer(m.x, m.y, i32(plat.clicks), .Shift in plat.mods)
 			gesture.kind = .Text_Select
+			ui.caret_t = ui.t
 			return
 		}
 		end_text_edit()
@@ -313,6 +343,7 @@ canvas_press :: proc() {
 		comment_press(m)
 		return
 	}
+
 	if app.tool == .Frame || app.tool == .Rect {
 		gesture.kind = .Draw
 		gesture.start = m
@@ -320,15 +351,18 @@ canvas_press :: proc() {
 		gesture.node = strings.clone(id, gesture_alloc())
 		return
 	}
+
 	if app.tool == .Text {
 		w := world_at(m)
 		_, _, id := r.pick(f64(m.x), f64(m.y), "", {})
 		fid := frame_of_node(id)
 		app.tool = .Move
+
 		if fid == 0 {
 			fid = create_frame(w.x, w.y, 200, 60, "Text")
 			w = {app.frames[frame_index(fid)].x + 16, app.frames[frame_index(fid)].y + 16}
 		}
+
 		nid := add_layer(fid, w.x, w.y, "p", "Text", "font-size: 16px; color: #000000", "Text")
 		begin_text_edit(nid, true)
 		return
@@ -339,12 +373,14 @@ canvas_press :: proc() {
 		id := selectable(picked)
 		target := first_selected()
 		if zone == .Node && id != "" do target = id
+
 		if is_text(target) {
 			select_only(target)
 			begin_text_edit(target, false)
 			r.text_edit_pointer(m.x, m.y, i32(plat.clicks - 1), false)
 			return
 		}
+
 		if zone == .Node && id != "" {
 			select_only(id)
 			return
@@ -362,6 +398,7 @@ canvas_press :: proc() {
 		gesture.node = strings.clone(id, gesture_alloc())
 		gesture.edges = handle_edges(h)
 		gesture.from, _ = r.node_world_rect(id)
+
 	case .Label, .Node:
 		if .Shift in plat.mods {
 			toggle_selected(id)
@@ -372,8 +409,10 @@ canvas_press :: proc() {
 			// A click without a drag on one of several selected narrows to it.
 			gesture.narrow = strings.clone(id, gesture_alloc())
 		}
+
 		gesture.kind = .Press
 		for s in app.selection do append(&gesture.ids, strings.clone(s, gesture_alloc()))
+
 	case .Body, .None:
 		if .Shift not_in plat.mods do clear_selection()
 		for s in app.selection do append(&gesture.base, strings.clone(s, gesture_alloc()))
@@ -384,6 +423,7 @@ canvas_press :: proc() {
 start_drag :: proc() {
 	frames := true
 	for id in gesture.ids do if !is_root(id) do frames = false
+
 	if frames {
 		gesture.kind = .Frames
 		for id in gesture.ids {
@@ -392,10 +432,12 @@ start_drag :: proc() {
 		}
 		return
 	}
+
 	// Layers drag within one frame; frames in a mixed selection stay.
 	keep := make([dynamic]string, frame_alloc())
 	fid := frame_of_node(gesture.ids[0])
 	for id in gesture.ids do if !is_root(id) && frame_of_node(id) == fid do append(&keep, id)
+
 	if r.node_drag_begin(strings.join(keep[:], "\n", frame_alloc())) {
 		gesture.kind = .Nodes
 		clear(&gesture.ids)
@@ -411,10 +453,12 @@ resize_to :: proc(m: [2]f32) {
 	f := gesture.from
 	x0, y0, x1, y1 := f[0], f[1], f[0] + f[2], f[1] + f[3]
 	e := gesture.edges
+
 	if .Left in e do x0 = min(x0 + dx, x1 - 1)
 	if .Right in e do x1 = max(x1 + dx, x0 + 1)
 	if .Top in e do y0 = min(y0 + dy, y1 - 1)
 	if .Bottom in e do y1 = max(y1 + dy, y0 + 1)
+
 	if is_root(gesture.node) {
 		want := [4]f64{x0, y0, x1 - x0, y1 - y0}
 		s := r.snap_rect(gesture.node, want, e, 6 / r.st.cam.zoom)
@@ -423,11 +467,13 @@ resize_to :: proc(m: [2]f32) {
 		h := max(math.round(s[1] + s[3]) - top, 1)
 		x := .Left in e ? math.round(s[0] + s[2]) - w : left
 		y := .Top in e ? math.round(s[1] + s[3]) - h : top
+
 		r.resize_frame(gesture.node, x, y, w, h)
 		gesture.offset = {w, h}
 		gesture.from_now = {x, y, w, h}
 		return
 	}
+
 	w := max(math.round(x1) - math.round(x0), 1)
 	h := max(math.round(y1) - math.round(y0), 1)
 	x := .Left in e ? math.round(x1) - w : math.round(x0)
@@ -442,6 +488,7 @@ resize_end :: proc() {
 		if b[2] > 0 do commit_frame_box(frame_of_node(gesture.node), b[0], b[1], b[2], b[3])
 		return
 	}
+
 	commit_node_box(gesture.node, gesture.edges)
 }
 
@@ -453,16 +500,19 @@ is_text :: proc(id: string) -> bool {
 begin_text_edit :: proc(id: string, select_all: bool) {
 	r.layout_dirty_frames()
 	if !r.text_edit_begin(raw_data(id), i32(len(id)), nil, 0) do return
+	ui.caret_t = ui.t
 	if select_all do r.text_edit_select_all()
 }
 
 // Keys for the canvas, unless a text field or the edited text takes them.
 canvas_keys :: proc() {
 	if ui.focus != 0 do return
+
 	if r.st.te.active {
 		text_edit_keys()
 		return
 	}
+
 	for &e in plat.events {
 		if e.used || e.kind != .Key do continue
 		e.used = true
@@ -470,6 +520,7 @@ canvas_keys :: proc() {
 		switch {
 		case (k == sdl.K_BACKSPACE || k == sdl.K_DELETE) && m == {}:
 			delete_selection()
+
 		case k == sdl.K_ESCAPE && m == {}:
 			if app.comments_open && app.tool != .Comment && len(app.selection) == 0 {
 				app.comments_open = false
@@ -482,6 +533,7 @@ canvas_keys :: proc() {
 			} else {
 				clear_selection()
 			}
+
 		case k == sdl.K_RETURN && m == {}:
 			if len(app.selection) == 1 {
 				id := app.selection[0]
@@ -504,6 +556,7 @@ canvas_keys :: proc() {
 			cut_selection()
 		case k == sdl.K_V && m == {.Cmd}:
 			paste()
+
 		case k == sdl.K_A && m == {.Cmd}:
 			ids := make([dynamic]string, frame_alloc())
 			for f in app.frames do append(&ids, frame_key(f.id))
@@ -532,11 +585,13 @@ canvas_keys :: proc() {
 			app.tool = .Text
 		case k == sdl.K_H && m == {}:
 			app.tool = .Hand
+
 		case k == sdl.K_TAB && (m == {} || m == {.Shift}):
 			if len(app.selection) == 1 {
 				next := r.node_nav(app.selection[0], m == {} ? .Next : .Prev)
 				if next != "" do select_only(strings.clone(next, frame_alloc()))
 			}
+
 		case (k == sdl.K_LEFT || k == sdl.K_RIGHT || k == sdl.K_UP || k == sdl.K_DOWN) && (m == {} || m == {.Shift}):
 			step: f64 = m == {.Shift} ? 10 : 1
 			dx := k == sdl.K_LEFT ? -step : k == sdl.K_RIGHT ? step : 0
@@ -550,8 +605,10 @@ canvas_keys :: proc() {
 
 nudge :: proc(dx, dy: f64) {
 	if len(app.selection) == 0 do return
+
 	frames := make([dynamic]string, frame_alloc())
 	nodes := make([dynamic]string, frame_alloc())
+
 	for id in app.selection {
 		if is_root(id) do append(&frames, id)
 		else {
@@ -559,6 +616,7 @@ nudge :: proc(dx, dy: f64) {
 			if r.st.frames[ref.frame].nodes[ref.node].absolute do append(&nodes, id)
 		}
 	}
+
 	tx_begin()
 	if len(frames) > 0 do move_frames_by(frames[:], dx, dy)
 	if len(nodes) > 0 do move_nodes_by(nodes[:], dx, dy)
@@ -579,17 +637,22 @@ zoom_to_selection :: proc(max_zoom: f64 = 64) {
 		fit_view()
 		return
 	}
+
 	x0, y0, x1, y1 := max(f64), max(f64), -max(f64), -max(f64)
+
 	for id in app.selection {
 		b, ok := r.node_world_rect(id)
 		if !ok do continue
 		x0, y0 = min(x0, b[0]), min(y0, b[1])
 		x1, y1 = max(x1, b[0] + b[2]), max(y1, b[1] + b[3])
 	}
+
 	if x1 <= x0 do return
+
 	c := canvas_rect()
 	z := clamp(min(f64(c.w - 128) / (x1 - x0), f64(c.h - 128) / (y1 - y0)), 0.02, max_zoom)
 	cx, cy := (x0 + x1) / 2, (y0 + y1) / 2
+
 	before := cam_now()
 	r.camera_set_view(cx - f64(c.x + c.w / 2) / z, cy - f64(c.y + c.h / 2) / z, z)
 	glide_from(before, FIT_GLIDE_S)
@@ -630,6 +693,7 @@ glide_from :: proc(before: [3]f64, dur: f64 = CAM_GLIDE_S) {
 	cam_smooth = {}
 	to := cam_now()
 	if to == before do return
+
 	cam_set(before)
 	cam_glide = {
 		on   = true,
@@ -639,26 +703,32 @@ glide_from :: proc(before: [3]f64, dur: f64 = CAM_GLIDE_S) {
 		t0   = now(),
 		dur  = dur,
 	}
+
 	ui.busy = true
 }
 
 // Runs before the canvas takes input. A camera moved by anything else (a drag, a trackpad) ends it.
 cam_glide_step :: proc() {
 	cam_smooth_step()
+
 	g := &cam_glide
 	if !g.on do return
+
 	if cam_now() != g.set || app.screen != .Editor {
 		g.on = false
 		return
 	}
+
 	t := clamp((now() - g.t0) / g.dur, 0, 1)
 	e := 1 - (1 - t) * (1 - t) * (1 - t)
 	a, b := g.from, g.to
 	z := math.exp(math.lerp(math.ln(a.z), math.ln(b.z), e))
+
 	// x is a - s/zoom for a zoom about any fixed screen point s, so moving it with 1/zoom keeps that
 	// point still all the way; a plain pan has no such point and moves evenly.
 	f := e
 	if abs(1 / b.z - 1 / a.z) > 1e-9 * (1 / a.z) do f = (1 / z - 1 / a.z) / (1 / b.z - 1 / a.z)
+
 	cam_set({a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, z})
 	g.set = cam_now()
 	if t >= 1 do g.on = false
@@ -698,6 +768,7 @@ wheel_zoom :: proc(delta: f64, at: [2]f32) {
 			set     = cam_now(),
 		}
 	}
+
 	s.zoom = clamp(s.zoom * math.exp(-delta * ZOOM_PER_PX), r.MIN_ZOOM, r.MAX_ZOOM)
 	s.at = at
 	ui.busy = true
@@ -706,13 +777,16 @@ wheel_zoom :: proc(delta: f64, at: [2]f32) {
 cam_smooth_step :: proc() {
 	s := &cam_smooth
 	if !s.zooming && !s.coasting do return
+
 	if cam_now() != s.set || app.screen != .Editor {
 		s^ = {}
 		return
 	}
+
 	t := now()
 	dt := max(t - s.t, 0)
 	s.t = t
+
 	if s.zooming {
 		z := r.st.cam.zoom
 		next := z * math.pow(s.zoom / z, 1 - math.exp(-dt / ZOOM_SMOOTH_S))
@@ -728,6 +802,7 @@ cam_smooth_step :: proc() {
 		s.v *= decay
 		if math.hypot(s.v.x, s.v.y) < COAST_STOP_SPEED do s.coasting = false
 	}
+
 	s.set = cam_now()
 	if s.zooming || s.coasting do ui.busy = true
 	app.cam_dirty = now()
@@ -746,16 +821,19 @@ pan: struct {
 pan_sample :: proc(p: [2]f32) {
 	t := now()
 	if pan.n > 0 && pan.samples[pan.n - 1].p == p do return
+
 	k := 0
 	for i in 0 ..< pan.n {
 		if t - pan.samples[i].t > COAST_WINDOW_S do continue
 		pan.samples[k] = pan.samples[i]
 		k += 1
 	}
+
 	if k == len(pan.samples) {
 		copy(pan.samples[:], pan.samples[1:])
 		k -= 1
 	}
+
 	pan.samples[k] = {p, t}
 	pan.n = k + 1
 }
@@ -771,6 +849,7 @@ coast_start :: proc() {
 	speed := math.hypot(v.x, v.y)
 	if speed < COAST_START_SPEED do return
 	v *= min(1, COAST_MAX_SPEED / speed)
+
 	cam_smooth = {
 		coasting = true,
 		v        = v,
@@ -784,10 +863,12 @@ text_edit_keys :: proc() {
 	for &e in plat.events {
 		if e.used do continue
 		e.used = true
+
 		if e.kind == .Text {
 			r.text_edit_insert(raw_data(e.text), i32(len(e.text)))
 			continue
 		}
+
 		k, m := e.key, e.mods
 		shift := b32(.Shift in m)
 		mv := m - {.Shift}
@@ -814,23 +895,31 @@ text_edit_keys :: proc() {
 			r.text_edit_move(mv == {.Cmd} ? .Text_End : .Down, shift)
 		case k == sdl.K_A && m == {.Cmd}:
 			r.text_edit_select_all()
+
 		case k == sdl.K_C && m == {.Cmd}:
 			n := r.text_edit_selection()
 			clipboard_set(string(r.st.ed.out[:n]))
+
 		case k == sdl.K_X && m == {.Cmd}:
 			n := r.text_edit_selection()
 			clipboard_set(string(r.st.ed.out[:n]))
 			r.text_edit_delete(.Back)
+
 		case k == sdl.K_V && m == {.Cmd}:
 			s := clipboard_get(frame_alloc())
 			r.text_edit_insert(raw_data(s), i32(len(s)))
+
 		case k == sdl.K_Z && m == {.Cmd}:
 			end_text_edit()
 			undo()
 		case:
 			e.used = false
 		}
+
+		if e.used do ui.caret_t = ui.t
 	}
-	r.text_edit_blink(math.mod(ui.t, 1.0) < 0.6)
+
+	if gesture.kind == .Text_Select do ui.caret_t = ui.t
+	r.text_edit_blink(math.mod(ui.t - ui.caret_t, 1.0) < 0.6)
 	wake_in(0.25)
 }

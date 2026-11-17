@@ -44,6 +44,7 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 	missing := make([dynamic]string)
 	for p in supported do if !used[p] do append(&missing, p)
 	slice.sort(missing[:])
+
 	testing.expectf(
 		t,
 		len(missing) == 0,

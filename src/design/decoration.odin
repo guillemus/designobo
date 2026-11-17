@@ -18,6 +18,7 @@ DECORATION_STYLE_NAMES := [Decoration_Style]string {
 
 decoration_css :: proc(d: Decoration) -> string {
 	if d.lines == {} do return "none"
+
 	parts: [dynamic]string
 	for line in Decoration_Line {
 		if line in d.lines do append(&parts, DECORATION_LINE_NAMES[line])
@@ -25,5 +26,6 @@ decoration_css :: proc(d: Decoration) -> string {
 	if d.style != .Solid do append(&parts, DECORATION_STYLE_NAMES[d.style])
 	if c, ok := d.color.?; ok do append(&parts, color_css(c))
 	if d.thickness > 0 do append(&parts, px(round2(d.thickness)))
+
 	return strings.join(parts[:], " ")
 }

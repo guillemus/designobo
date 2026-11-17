@@ -14,6 +14,7 @@ reset :: proc(a: ^virtual.Arena) -> runtime.Allocator {
 	} else {
 		virtual.arena_free_all(a)
 	}
+
 	return virtual.arena_allocator(a)
 }
 
@@ -21,6 +22,7 @@ reset :: proc(a: ^virtual.Arena) -> runtime.Allocator {
 destroy :: proc(a: ^virtual.Arena) {
 	// Destroying it in place would write to the block it lives in after freeing it.
 	held := a^
+
 	when ODIN_DEBUG {
 		retire(held)
 	} else {

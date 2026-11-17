@@ -55,14 +55,17 @@ svg_intern :: proc(markup: string, color: Color) -> int {
 	tail := [5]u8{0, color.r, color.g, color.b, color.a}
 	copy(buf[:], tail[:])
 	key := strings.concatenate({markup, string(buf[:5])}, mem_scratch())
+
 	if id, ok := st.svg_ids[key]; ok {
 		return id
 	}
+
 	owned := strings.clone(key)
 	rec := Svg {
 		key   = owned,
 		color = color,
 	}
+
 	id: int
 	if n := len(st.svg_free); n > 0 {
 		id = st.svg_free[n - 1]
@@ -72,6 +75,7 @@ svg_intern :: proc(markup: string, color: Color) -> int {
 		id = len(st.svgs)
 		append(&st.svgs, rec)
 	}
+
 	st.svg_ids[owned] = id
 	return id
 }
@@ -83,9 +87,11 @@ svg_markup :: proc(s: ^Svg) -> string {
 svg_release :: proc(id: int) {
 	s := &st.svgs[id]
 	svg_forget_rasters(u64(id))
+
 	if s.doc != nil {
 		svgr_free(s.doc)
 	}
+
 	delete_key(&st.svg_ids, s.key)
 	delete(s.key)
 	s^ = {}
@@ -95,9 +101,11 @@ svg_release :: proc(id: int) {
 @(private = "file")
 svg_forget_rasters :: proc(id: u64) {
 	c := &st.svg_cache
+
 	for {
 		keys: [64]u64
 		k := 0
+
 		for key in c.entries {
 			if key >> 40 == id {
 				keys[k] = key
@@ -107,6 +115,7 @@ svg_forget_rasters :: proc(id: u64) {
 				}
 			}
 		}
+
 		for key in keys[:k] {
 			e := c.entries[key]
 			if e.page < 0 {
@@ -115,6 +124,7 @@ svg_forget_rasters :: proc(id: u64) {
 			}
 			delete_key(&c.entries, key)
 		}
+
 		if k < len(keys) {
 			return
 		}
@@ -128,6 +138,7 @@ svg_raster_size :: proc(bw, bh: f32) -> (pw, ph: i32, exact: bool) {
 	if big <= SVG_EXACT_MAX {
 		return max(i32(math.round(bw)), 1), max(i32(math.round(bh)), 1), true
 	}
+
 	steps := math.ceil(math.log2(big / SVG_EXACT_MAX) * 8)
 	target := min(SVG_EXACT_MAX * math.pow(2, steps / 8), SVG_RASTER_CAP)
 	k := target / big
@@ -146,14 +157,17 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 
 	if cached, found := &c.entries[key]; found && svg_raster_valid(cached) {
 		svg_touch(cached)
+
 		if cached.rows == cached.h {
 			return cached^, true
 		}
+
 		if !has_latest {
 			svg_draw_rows(s, cached, cached.h)
 			s.latest = key
 			return cached^, true
 		}
+
 		return svg_draw_bands(s, key, cached, latest)
 	}
 
@@ -162,6 +176,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 		st.more_frames = true
 		return latest^, true
 	}
+
 	if raster_budget_spent() {
 		if has_latest {
 			svg_touch(latest)
@@ -179,13 +194,16 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 			h          = ph,
 			last_frame = st.frame_index,
 		}
+
 		c.big_bytes += int(pw * ph * 4)
 		raster_noted()
+
 		// Eviction may have taken the old raster.
 		latest, has_latest = &c.entries[s.latest]
 		if has_latest && s.latest != 0 && svg_raster_valid(latest) {
 			return svg_draw_bands(s, key, &c.entries[key], latest)
 		}
+
 		cached := &c.entries[key]
 		svg_draw_rows(s, cached, ph)
 		s.latest = key
@@ -196,8 +214,10 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 	if !allocated {
 		return {}, false
 	}
+
 	p := &c.pages[page]
 	p.last_frame = st.frame_index
+
 	e = Svg_Raster {
 		texture    = p.texture,
 		page       = i32(page),
@@ -208,6 +228,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 		h          = ph,
 		last_frame = st.frame_index,
 	}
+
 	raster_noted()
 	svg_draw_rows(s, &e, ph)
 	c.entries[key] = e
@@ -220,16 +241,19 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 @(private = "file")
 svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster, bool) {
 	band := max(SVG_BAND_PX / e.w, 1)
+
 	for e.rows < e.h {
 		svg_draw_rows(s, e, band)
 		if host_now() - st.frame_start > SVG_BAND_FRAME_MS {
 			break
 		}
 	}
+
 	if e.rows == e.h {
 		s.latest = key
 		return e^, true
 	}
+
 	svg_touch(latest)
 	st.more_frames = true
 	return latest^, true
@@ -240,13 +264,16 @@ svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster
 svg_draw_rows :: proc(s: ^Svg, e: ^Svg_Raster, rows: i32) {
 	n := min(rows, e.h - e.rows)
 	t0 := host_now()
+
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	pixels := make([]u8, int(e.w * n * 4), context.temp_allocator)
 	svgr_render(s.doc, u32(e.w), u32(e.h), u32(e.rows), u32(n), raw_data(pixels))
 	gpu_texture_upload(e.texture, e.x, e.y + e.rows, e.w, n, TEX_RGBA8, raw_data(pixels), len(pixels))
+
 	e.rows += n
 	st.stats.raster_us += u32((host_now() - t0) * 1000)
 	st.stats.raster_px += u32(e.w * n)
+
 	if e.rows == e.h {
 		st.stats.svgs_rastered += 1
 	}
@@ -269,18 +296,22 @@ svg_touch :: #force_inline proc(e: ^Svg_Raster) {
 @(private = "file")
 svg_evict_big :: proc(need: int) {
 	c := &st.svg_cache
+
 	for c.big_bytes + need > SVG_BIG_BUDGET {
 		oldest: u64
 		found := false
 		oldest_frame := st.frame_index
+
 		for key, e in c.entries {
 			if e.page < 0 && e.last_frame < oldest_frame {
 				oldest, oldest_frame, found = key, e.last_frame, true
 			}
 		}
+
 		if !found {
 			return
 		}
+
 		e := c.entries[oldest]
 		gpu_delete_texture(e.texture)
 		c.big_bytes -= int(e.w * e.h * 4)
@@ -297,9 +328,11 @@ svg_cache_begin_frame :: proc() {
 				gpu_delete_texture(e.texture)
 			}
 		}
+
 		clear(&c.entries)
 		c.big_bytes = 0
 		shelf_pages_reset(&c.shelf)
+
 		for &s in st.svgs {
 			s.latest = 0
 		}
@@ -315,27 +348,35 @@ draw_svg :: proc(n: ^Node, box: Rect, cur: ^Clip_Frame, op: f32) {
 
 draw_svg_id :: proc(id: int, box: Rect, cur: ^Clip_Frame, op: f32) {
 	s := &st.svgs[id]
+
 	if s.doc == nil && !s.failed {
 		markup := svg_markup(s)
 		s.doc = svgr_parse(raw_data(markup), len(markup), color_u32(s.color))
 		s.failed = s.doc == nil
 	}
+
 	if s.doc == nil {
 		return
 	}
+
 	pw, ph, exact := svg_raster_size(box.w, box.h)
 	e, ok := svg_raster(id, pw, ph)
+
 	if !ok {
 		return
 	}
+
 	r := box
 	if exact && e.w == pw && e.h == ph {
 		// Same size as the screen: snap to device pixels so the raster is not resampled.
 		r = {math.round(box.x), math.round(box.y), f32(pw), f32(ph)}
 	}
+
 	tex_w := e.page < 0 ? f32(e.w) : f32(SVG_PAGE_SIZE)
 	tex_h := e.page < 0 ? f32(e.h) : f32(SVG_PAGE_SIZE)
+
 	slot := batch_slot(&st.batch, e.texture)
+
 	batch_push(
 		&st.batch,
 		Instance {

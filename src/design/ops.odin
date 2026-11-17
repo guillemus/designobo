@@ -53,12 +53,14 @@ new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [
 
 	name := clean_name(name)
 	if name == "" do name = "Frame"
+
 	root := new(Box)
 	root.id, root.name, root.w, root.h = root_id(file_id), name, fixed(DEFAULT_FRAME_W), fixed(DEFAULT_FRAME_H)
 	root.fill = Solid {
 		color = WHITE,
 	}
 	root.layout, root.align, root.clip = .Column, .Stretch, true
+
 	doc := Document {
 		root    = root,
 		next_id = 1,
@@ -74,26 +76,33 @@ new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [
 // id keeps its number with the new file id. Instances of components moved too follow them.
 with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil) -> (Document, string) {
 	if file_id <= 0 do return {}, errf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
+
 	out := clone_document(doc)
 	ids := make(map[string]string)
+
 	for v in all_nodes(out.root) {
 		b := base_of(v.node)
 		if inst, ok := v.node.(^Instance); ok do inst.component = components[inst.component] or_else inst.component
 		_, number, err := parse_node_id(b.id)
 		if err != "" do return {}, err
+
 		ids[b.id] = node_id(file_id, number)
 		b.id = ids[b.id]
 	}
+
 	// States name the layers they change by id.
 	for &st in out.states {
 		changes := make(map[string]Change)
+
 		for layer, c in st.changes {
 			c := c
 			for &child in c.children do child = ids[child] or_else child
 			changes[ids[layer] or_else layer] = c
 		}
+
 		st.changes = changes
 	}
+
 	return out, ""
 }
 
@@ -127,14 +136,18 @@ tree_resolve :: proc(t: ^Tree, target: Target) -> (^Box, ^Located, int, string) 
 	case Into:
 		parent, loc, err := tree_box(t, v.parent_id)
 		if err != "" do return nil, nil, 0, err
+
 		index := len(parent.children)
 		if i, ok := v.index.?; ok do index = min(max(i, 0), len(parent.children))
 		return parent, loc, index, ""
+
 	case Before_Node:
 		return tree_besides(t, v.id, 0)
+
 	case After_Node:
 		return tree_besides(t, v.id, 1)
 	}
+
 	panic("design: unknown target")
 }
 
@@ -142,6 +155,7 @@ tree_resolve :: proc(t: ^Tree, target: Target) -> (^Box, ^Located, int, string) 
 tree_besides :: proc(t: ^Tree, id: string, offset: int) -> (^Box, ^Located, int, string) {
 	sibling, err := tree_find(t, id)
 	if err != "" do return nil, nil, 0, err
+
 	if sibling.holder != nil {
 		return nil, nil, 0, errf(
 			"%s: %s holds what instance %s puts in a slot; write into it instead",
@@ -150,6 +164,7 @@ tree_besides :: proc(t: ^Tree, id: string, offset: int) -> (^Box, ^Located, int,
 			sibling.holder.id,
 		)
 	}
+
 	if sibling.parent == nil {
 		return nil, nil, 0, errf(
 			"%s: %s is the frame root, which has no siblings; target it as the parent",
@@ -157,6 +172,7 @@ tree_besides :: proc(t: ^Tree, id: string, offset: int) -> (^Box, ^Located, int,
 			id,
 		)
 	}
+
 	return sibling.parent, t.nodes[sibling.parent.id], sibling.index + offset, ""
 }
 
@@ -201,6 +217,7 @@ insert_html :: proc(doc: Document, target: Target, src: string, lib: ^Library) -
 	insert_at(&parent.children, index, ..nodes[:])
 	result, cerr := checked(out)
 	if cerr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, cerr
+
 	return result, Write_Result{ids = ids_of(nodes[:]), warnings = warnings_result(ws)}, ""
 }
 
@@ -211,9 +228,11 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	t := index_tree(&out)
 	found, err := tree_find(t, node_id)
 	if err != "" do return {}, {}, err
+
 	if found.holder != nil {
 		return {}, {}, errf("%s: %s holds what instance %s puts in a slot; replace its children, or the instance", ERR_INVALID_MOVE, node_id, found.holder.id)
 	}
+
 	if found.parent == nil {
 		return {}, {}, concat(ERR_ROOT, ": the frame root cannot be replaced; write its children with insert, or change it with update_styles")
 	}
@@ -221,23 +240,30 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	ws := new(Warnings)
 	p := new_parser(&out, t, ws, count_nodes(found.node), len(found.path) - 1)
 	p.lib = lib
+
 	for v in all_nodes(found.node) {
 		n := v.node
 		b := base_of(n)
+
 		if inst, ok := n.(^Instance); ok {
 			p.old_instances[inst.id] = inst
 			for h in inst.children do if box, is_box := h.(^Box); is_box do p.holders[holder_key(inst.id, box.slot.? or_else "")] = box.id
 		}
+
 		p.reusable[b.id] = true
 		p.names[b.id] = b.name
+
 		list := p.by_name[b.name]
 		append(&list, n)
 		p.by_name[b.name] = list
+
 		if text, ok := n.(^Text); ok && has_derived_name(text) do p.derived[text.id] = true
 	}
+
 	nodes, perr := parse_html(p, src, tree_parent_ctx(t, found))
 	if perr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, perr
 	nodes = parser_flatten(p, found.parent, nodes)
+
 	if len(nodes) == 1 && !p.used[node_id] {
 		base_of(nodes[0]).id = node_id
 	}
@@ -245,6 +271,7 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	parent := found.parent
 	ordered_remove(&parent.children, found.index)
 	insert_at(&parent.children, found.index, ..nodes[:])
+
 	result, cerr := checked(out)
 	if cerr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, cerr
 	return result, Write_Result{ids = ids_of(nodes[:]), warnings = warnings_result(ws)}, ""
@@ -258,6 +285,7 @@ Style_Update :: struct {
 
 style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 	updates := make([dynamic]Style_Update, 0, len(styles))
+
 	for key, raw in styles {
 		prop := normalize_prop(key)
 		if prop == "" do return nil, "style names cannot be empty"
@@ -274,24 +302,29 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 			longhands := longhands_of(prop)
 			return len(longhands) > 1 || longhands[0] != prop
 		}
+
 		if ra, rb := a.value == "", b.value == ""; ra != rb do return ra
 		if na, nb := len(removed_by(a.prop)), len(removed_by(b.prop)); na != nb do return na > nb
 		if sa, sb := is_shorthand(a.prop), is_shorthand(b.prop); sa != sb do return sa
 		return a.prop < b.prop
 	})
+
 	return updates, ""
 }
 
 // removed_by lists the longhands a property sets, through nested shorthands.
 removed_by :: proc(prop: string) -> [dynamic]string {
 	out: [dynamic]string
+
 	for longhand in longhands_of(prop) {
 		if longhand == prop {
 			append(&out, prop)
 			continue
 		}
+
 		for l in removed_by(longhand) do append(&out, l)
 	}
+
 	return out
 }
 
@@ -301,18 +334,23 @@ merge_decls :: proc(current: []Decl, updates: []Style_Update, hidden: bool, sc: 
 	// direction. On a hidden node display only shows it again, as it was.
 	direction := hidden
 	for u in updates do if u.prop == "flex-direction" || u.prop == "flex-flow" do direction = true
+
 	merged := make([dynamic]Decl, len(current))
 	copy(merged[:], current)
+
 	for u in updates {
 		removed := removed_by(u.prop)
 		if u.prop == "display" && !direction do append(&removed, "flex-direction")
+
 		kept := make([dynamic]Decl, 0, len(merged))
 		for d in merged do if !contains_string(removed[:], d.prop) do append(&kept, d)
 		merged = kept
+
 		if u.value != "" {
 			for d in expand({Decl{u.prop, u.value}}, sc) do append(&merged, d)
 		}
 	}
+
 	return merged
 }
 
@@ -343,6 +381,7 @@ update_styles :: proc(
 	out := clone_document(doc)
 	ws := new(Warnings)
 	result: Style_Result
+
 	for id in node_ids {
 		t := index_tree(&out)
 		found, ferr := tree_find(t, id)
@@ -351,14 +390,17 @@ update_styles :: proc(
 		if found.holder != nil {
 			return {}, {}, errf("%s: %s holds what instance %s puts in a slot and takes no styles; style the component's slot", ERR_INVALID_MOVE, id, found.holder.id)
 		}
+
 		sc := node_scope(ws, found.node)
 		ctx := tree_parent_ctx(t, found)
+
 		merged := merge_decls(
 			expand(css_of(found.node, ctx)[:], discard_scope())[:],
 			updates[:],
 			base_of(found.node).hidden,
 			sc,
 		)
+
 		rebuilt := rebuild(found.node, merged[:], ctx, sc)
 		if text, ok := found.node.(^Text); ok && style_has_box(compute_style("p", merged[:], ctx, discard_scope())) {
 			rebuilt = box_around_text(&out, text, merged[:], ctx, sc)
@@ -367,6 +409,7 @@ update_styles :: proc(
 		set: [dynamic]Decl
 		for u in updates do if u.value != "" do append(&set, Decl{u.prop, u.value})
 		warn_inert(rebuilt, set[:], sc, true)
+
 		if v, ok := show.?; ok {
 			if found.parent == nil {
 				if !v do warn(sc, "display", "none", "the frame itself cannot be hidden", "")
@@ -374,10 +417,12 @@ update_styles :: proc(
 				base_of(rebuilt).hidden = !v
 			}
 		}
+
 		if inst, ok := rebuilt.(^Instance); ok do override_root(inst, updates[:])
 
 		if found.parent == nil {
 			out.hug_w, out.hug_h = root_hug(updates[:], out.hug_w, out.hug_h)
+
 			visible := compute_style("div", merged[:], ctx, discard_scope()).visible
 			root, resized := rebuild_root(found.node.(^Box), rebuilt.(^Box), sc, out.hug_w, out.hug_h, visible)
 			out.root = root
@@ -394,6 +439,7 @@ update_styles :: proc(
 			} else if inner, is_text := r.children[0].(^Text); is_text {
 				clear_span_format(inner, updates[:])
 			}
+
 		case ^Text:
 			clear_span_format(r, updates[:])
 		}
@@ -405,6 +451,7 @@ update_styles :: proc(
 		out, cerr = checked(out)
 		if cerr != "" do return {}, {}, cerr
 	}
+
 	result.warnings = warnings_result(ws)
 	return out, result, ""
 }
@@ -415,6 +462,7 @@ update_styles :: proc(
 display_updates :: proc(updates: []Style_Update, explicit: bool) -> ([dynamic]Style_Update, Maybe(bool)) {
 	show: Maybe(bool)
 	out: [dynamic]Style_Update
+
 	for u in updates {
 		if u.prop == "display" {
 			value := lower(trim_space(u.value))
@@ -426,6 +474,7 @@ display_updates :: proc(updates: []Style_Update, explicit: bool) -> ([dynamic]St
 				show = true
 			}
 		}
+
 		append(&out, u)
 	}
 	return out, show
@@ -435,17 +484,21 @@ display_updates :: proc(updates: []Style_Update, explicit: bool) -> ([dynamic]St
 // component's root, as its tag's style does; an empty value drops the override.
 override_root :: proc(inst: ^Instance, updates: []Style_Update) {
 	css := clone_map(inst.css)
+
 	for u in updates {
 		if group_of(u.prop, u.value) == .Base do continue
+
 		if u.value == "" {
 			for longhand in removed_by(u.prop) do delete_key(&css, longhand)
 			delete_key(&css, u.prop)
 			continue
 		}
+
 		add := make(map[string]string)
 		add[u.prop] = u.value
 		css = merge_change(Change{css = css}, Change{css = add}).css
 	}
+
 	inst.css = css if len(css) > 0 else nil
 }
 
@@ -463,13 +516,16 @@ box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_
 	// would on the element; the text keeps only its own, such as white-space.
 	own: [dynamic]Decl
 	for d in decls do if group_of(d.prop, d.value) == .Text && css_text_prop(d.prop) == {} do append(&own, d)
+
 	child_ctx := box_ctx(f, ctx)
 	child_ctx.inherit = st.inherit
+
 	inner := new(Text)
 	inner^ = text^
 	inner.id, inner.prop, inner.hidden, inner.to = alloc_id(doc), "", false, ""
 	f.children = make([dynamic]Node)
 	append(&f.children, rebuild(inner, own[:], child_ctx, sc))
+
 	return f
 }
 
@@ -489,36 +545,43 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 		hidden = b.hidden,
 		to     = b.to,
 	}
+
 	switch v in n {
 	case ^Box:
 		f := new(Box)
 		f.base, f.children, f.slot = base, v.children, v.slot
 		apply_box(st, f, ctx, sc)
 		return f
+
 	case ^Rect:
 		r := new(Rect)
 		r.base = base
 		apply_rect(st, r, ctx, sc, false)
 		return r
+
 	case ^Text:
 		t := new(Text)
 		t.base, t.text, t.spans = base, v.text, clone_array(v.spans)
 		apply_text(st, t, ctx, sc)
 		return t
+
 	case ^Image:
 		img := new(Image)
 		img.base, img.src = base, v.src
 		apply_image(st, img, ctx, size_of(v.base), sc)
+
 		if img.fill != nil {
 			warn(sc, "background", "", "images have no background", "put the background on a box around the image")
 			img.fill = nil
 		}
 		return img
+
 	case ^SVG:
 		s := new(SVG)
 		s.base, s.color, s.own_color = base, st.inherit.typo.color, st.text.color != nil
 		apply_base(st, &s.base, ctx, sc)
 		leaf_percent(st, &s.base, sc)
+
 		if s.w.mode == .Fill || s.h.mode == .Fill {
 			warn(sc, "width/height", "100%", "an svg needs a size in px", "set width and height in px")
 			s.w, s.h = SIZE_HUG, SIZE_HUG
@@ -526,6 +589,7 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 		fix_leaf_size(&s.base, size_of(v.base), st.aspect, nil, sc, 24)
 		s.markup = resize_svg(v.markup, s.w.px, s.h.px)
 		return s
+
 	case ^Instance:
 		inst := clone_node(v).(^Instance)
 		inst.base = base
@@ -533,6 +597,7 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 		inst.sized_w, inst.sized_h = instance_sized(st, ctx)
 		return inst
 	}
+
 	panic("design: unknown node")
 }
 
@@ -551,6 +616,7 @@ resize_svg :: proc(markup: string, w, h: f64) -> string {
 	root := nodes[0]
 	set_attr(&root.attrs, "width", format_number(w))
 	set_attr(&root.attrs, "height", format_number(h))
+
 	s := strings.builder_make()
 	if rerr := html_render(&s, root); rerr != "" do return markup
 	return strings.to_string(s)
@@ -560,8 +626,10 @@ resize_svg :: proc(markup: string, w, h: f64) -> string {
 // or height fit-content makes them, a size in px stops it.
 root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 	w, h := w, h
+
 	for u in updates {
 		fit := has_suffix(u.value, "fit-content") || u.value == "max-content" || u.value == "min-content"
+
 		switch {
 		case u.value == "":
 		case u.prop == "width":
@@ -570,6 +638,7 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 			h = fit
 		}
 	}
+
 	return w, h
 }
 
@@ -578,6 +647,7 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 // an instance unless it is written overflow: visible.
 rebuild_root :: proc(old, root: ^Box, sc: Scope, hug_w, hug_h, visible: bool) -> (^Box, bool) {
 	root.clip = !visible
+
 	if root.absolute || root.x != nil || root.y != nil {
 		warn(sc, "position", "", "a frame's position is its place on the canvas", "move frames on the canvas")
 		root.absolute = false
@@ -589,11 +659,13 @@ rebuild_root :: proc(old, root: ^Box, sc: Scope, hug_w, hug_h, visible: bool) ->
 		dst, was: ^Size,
 		hug:      bool,
 	}
+
 	for side in ([]Side{{"width", &root.w, &old.w, hug_w}, {"height", &root.h, &old.h, hug_h}}) {
 		if side.dst.mode != .Fixed && side.hug {
 			side.dst^ = side.was^
 			continue
 		}
+
 		if side.dst.mode != .Fixed {
 			warn(
 				sc,
@@ -605,13 +677,16 @@ rebuild_root :: proc(old, root: ^Box, sc: Scope, hug_w, hug_h, visible: bool) ->
 			side.dst^ = side.was^
 			continue
 		}
+
 		if side.dst.px < 1 || side.dst.px > MAX_FRAME_SIDE {
 			warn(sc, side.name, px(side.dst.px), fmt.aprintf("frames are 1 to %dpx", MAX_FRAME_SIDE), "")
 			side.dst^ = side.was^
 			continue
 		}
+
 		side.dst.px = round2(side.dst.px)
 	}
+
 	return root, root.w != old.w || root.h != old.h
 }
 
@@ -632,6 +707,7 @@ restyle_children :: proc(old, updated: ^Box, t: ^Tree, loc: ^Located, updates: [
 			clear_span_format(text, updates)
 		}
 	}
+
 	if old_ctx.layout != new_ctx.layout || old_ctx.border != new_ctx.border {
 		for child in updated.children do rebase(child, old_ctx, new_ctx)
 	}
@@ -643,6 +719,7 @@ rebase :: proc(n: Node, from, to: Parent_Ctx) {
 
 	b := base_of(n)
 	st := compute_style(tag_of(n), base_css(n, from)[:], to, discard_scope())
+
 	base := Base {
 		id     = b.id,
 		name   = b.name,
@@ -652,6 +729,7 @@ rebase :: proc(n: Node, from, to: Parent_Ctx) {
 		hidden = b.hidden,
 		to     = b.to,
 	}
+
 	apply_base(st, &base, to, discard_scope())
 	b^ = base
 }
@@ -675,6 +753,7 @@ propagate_text :: proc(nodes: []Node, old_in, new_in: Inherited) {
 
 inherit_change :: proc(t: ^Text, old_in, new_in: Inherited, force: Text_Props) {
 	typo, was, now := &t.typography, old_in.typo, new_in.typo
+
 	// A property follows the inherited value when the text did not write it itself and still
 	// holds the old inherited one, or is forced to. Texts stored before own existed count as
 	// inheriting.
@@ -693,6 +772,7 @@ inherit_change :: proc(t: ^Text, old_in, new_in: Inherited, force: Text_Props) {
 
 	old_size := typo.font_size
 	if follows(t, force, .Font_Size, typo.font_size == was.font_size) do typo.font_size = now.font_size
+
 	if follows(
 		t,
 		force,
@@ -731,6 +811,7 @@ clear_span_format :: proc(t: ^Text, updates: []Style_Update) {
 			}
 		}
 	}
+
 	normalize_spans(t)
 }
 
@@ -738,11 +819,13 @@ clear_span_format :: proc(t: ^Text, updates: []Style_Update) {
 // them into the node.
 normalize_spans :: proc(t: ^Text) {
 	spans: [dynamic]Span
+
 	for span in t.spans {
 		if n := len(spans); n > 0 && same_format(spans[n - 1], span) {
 			spans[n - 1].text = concat(spans[n - 1].text, span.text)
 			continue
 		}
+
 		append(&spans, span)
 	}
 
@@ -751,6 +834,7 @@ normalize_spans :: proc(t: ^Text) {
 		t.text, t.spans = spans[0].text, nil
 		return
 	}
+
 	t.spans = spans
 }
 
@@ -771,6 +855,7 @@ set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Docum
 			found = t.nodes[base_of(box.children[0]).id]
 		}
 	}
+
 	text, ok := found.node.(^Text)
 	if !ok do return {}, nil, errf("%s: %s is a %s; set_text only changes text nodes", ERR_NOT_TEXT, node_id, type_of(found.node))
 
@@ -783,6 +868,7 @@ set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Docum
 		value = text.line_height,
 	}
 	in_.transform = text.transform
+
 	if perr := parse_rich_text(content, text, in_, node_scope(ws, text)); perr != "" do return {}, nil, perr
 	if derived do text.name = text_name(plain_text(text))
 	if holder_derived && derived do holder.name = text.name
@@ -792,6 +878,7 @@ set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Docum
 		out, cerr = checked(out)
 		if cerr != "" do return {}, nil, cerr
 	}
+
 	return out, warnings_result(ws), ""
 }
 
@@ -816,6 +903,7 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 	}
 
 	derived := has_derived_name(text)
+
 	switch {
 	case !has_spans:
 		text.text, text.spans = content, nil
@@ -826,6 +914,7 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 		copy(text.spans[:], spans)
 		normalize_spans(text)
 	}
+
 	if derived do text.name = text_name(plain_text(text))
 	return checked(out)
 }
@@ -845,6 +934,7 @@ rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
 	t := index_tree(&out)
 	found, err := tree_find(t, node_id)
 	if err != "" do return {}, err
+
 	base_of(found.node).name = name
 	return out, ""
 }
@@ -854,12 +944,14 @@ delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]s
 	out := clone_document(doc)
 	removed := make(map[string]bool)
 	removed_ids: [dynamic]string
+
 	for id in node_ids {
 		if removed[id] do continue
 
 		t := index_tree(&out)
 		found, err := tree_find(t, id)
 		if err != "" do return {}, nil, err
+
 		if found.holder != nil {
 			return {}, nil, errf("%s: %s holds what instance %s puts in a slot; delete its children", ERR_INVALID_MOVE, id, found.holder.id)
 		}
@@ -869,8 +961,10 @@ delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]s
 			removed[base_of(v.node).id] = true
 			append(&removed_ids, base_of(v.node).id)
 		}
+
 		ordered_remove(&found.parent.children, found.index)
 	}
+
 	return out, removed_ids, ""
 }
 
@@ -886,11 +980,13 @@ duplicate :: proc(doc: Document, node_id: string, target: Maybe(Target)) -> (Doc
 		if !located_is_root(found) && found.parent == nil {
 			return {}, {}, errf("%s: %s holds what an instance puts in a slot", ERR_INVALID_MOVE, node_id)
 		}
+
 		if found.parent == nil {
 			return {}, {}, concat(ERR_ROOT, ": to copy a whole frame duplicate its file; to copy its content give a parent")
 		}
 		dest = After_Node{node_id}
 	}
+
 	return duplicate_to(doc, doc, node_id, dest)
 }
 
@@ -905,6 +1001,7 @@ duplicate_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Do
 	copied := clone_node(found.node)
 
 	if doc_file_id(src) == doc_file_id(dst) do dst = src
+
 	out := clone_document(dst)
 	t := index_tree(&out)
 	parent, loc, index, rerr := tree_resolve(t, target)
@@ -931,6 +1028,7 @@ check_fits :: proc(t: ^Tree, parent_loc: ^Located, n: Node) -> string {
 			MAX_NODES,
 		)
 	}
+
 	if depth := len(parent_loc.path) + 1 + subtree_depth(n); depth > MAX_DEPTH {
 		return err_limit(
 			"nodes would nest %d levels deep, over the limit of %d; flatten the structure",
@@ -938,6 +1036,7 @@ check_fits :: proc(t: ^Tree, parent_loc: ^Located, n: Node) -> string {
 			MAX_DEPTH,
 		)
 	}
+
 	return ""
 }
 
@@ -969,8 +1068,10 @@ move :: proc(doc: Document, node_id: string, target: Target) -> (Document, strin
 	index: int
 	parent, loc, index, rerr = tree_resolve(t, target)
 	if rerr != "" do return {}, rerr
+
 	rebase(found.node, from, tree_child_ctx(t, parent, loc))
 	insert_at(&parent.children, index, found.node)
+
 	return out, ""
 }
 

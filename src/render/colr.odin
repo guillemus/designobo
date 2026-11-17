@@ -66,6 +66,7 @@ affine_inverse :: proc(a: Affine) -> (Affine, bool) {
 	if abs(det) < 1e-12 {
 		return {}, false
 	}
+
 	inv := 1 / det
 	r := Affine {
 		xx = a.yy * inv,
@@ -75,6 +76,7 @@ affine_inverse :: proc(a: Affine) -> (Affine, bool) {
 	}
 	r.dx = -(r.xx * a.dx + r.xy * a.dy)
 	r.dy = -(r.yx * a.dx + r.yy * a.dy)
+
 	return r, true
 }
 
@@ -156,9 +158,11 @@ font_has_colr :: proc(f: ^Font) -> bool {
 	tag := c.ulong(hb_tag("COLR"))
 	head: [4]byte
 	n := c.ulong(4)
+
 	if FT_Load_Sfnt_Table(f.face, tag, 0, raw_data(head[:]), &n) != 0 || head[1] < 1 {
 		return false
 	}
+
 	// FreeType returns clip boxes at the face's size: one pixel per font unit (in 26.6).
 	_ = FT_Set_Pixel_Sizes(f.face, c.uint(f.face.units_per_em), c.uint(f.face.units_per_em))
 	return true
@@ -171,6 +175,7 @@ color_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (cg: Vector_Glyph
 	if cached, found := s.colors[key]; found {
 		return cached, cached.base != NO_VECTOR, false
 	}
+
 	f := &st.fonts[font]
 	if f.state != .Ready {
 		return {}, false, false
@@ -178,6 +183,7 @@ color_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (cg: Vector_Glyph
 	if raster_budget_spent() {
 		return {}, false, true
 	}
+
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
 	raster_noted()
@@ -193,6 +199,7 @@ build_color :: proc(s: ^Glyph_Store, font: int, f: ^Font, glyph: u32) -> Vector_
 	if !FT_Get_Color_Glyph_Paint(f.face, c.uint(glyph), FT_COLOR_NO_ROOT_TRANSFORM, &root) {
 		return {base = NO_VECTOR}
 	}
+
 	data: FT_Palette_Data
 	colors: [^]FT_Color
 	if FT_Palette_Data_Get(f.face, &data) != 0 || FT_Palette_Select(f.face, 0, &colors) != 0 || colors == nil {
@@ -203,6 +210,7 @@ build_color :: proc(s: ^Glyph_Store, font: int, f: ^Font, glyph: u32) -> Vector_
 		scratch_words = make([dynamic]u32, 0, 4096, st.alloc)
 		scratch_tiles = make([dynamic][4]i32, 0, 256, st.alloc)
 	}
+
 	clear(&scratch_words)
 	b := Builder {
 		s       = s,
@@ -213,6 +221,7 @@ build_color :: proc(s: ^Glyph_Store, font: int, f: ^Font, glyph: u32) -> Vector_
 		palette = colors[:data.num_palette_entries],
 		words   = &scratch_words,
 	}
+
 	corners: [4]FT_Vector
 	if FT_Get_Color_Glyph_ClipBox(f.face, c.uint(glyph), &corners) {
 		for v in corners {
@@ -227,6 +236,7 @@ build_color :: proc(s: ^Glyph_Store, font: int, f: ^Font, glyph: u32) -> Vector_
 	if !box_empty(b.clip) {
 		box = box_intersect(box, b.clip)
 	}
+
 	if b.failed || box_empty(box) || len(scratch_words) > COLR_MAX_WORDS {
 		return {base = NO_VECTOR}
 	}
@@ -239,6 +249,7 @@ build_color :: proc(s: ^Glyph_Store, font: int, f: ^Font, glyph: u32) -> Vector_
 			scratch_words[at + 1] += base
 		}
 	}
+
 	build_grid(box, base)
 	append(&s.bands, ..scratch_words[:])
 	return {base = base, bbox = box, fg = b.fg}
@@ -264,6 +275,7 @@ build_grid :: proc(box: [4]f32, base: u32) {
 	w := &scratch_words
 	end := len(w)
 	size := [2]f32{box[2] - box[0], box[3] - box[1]} / COLR_GRID
+
 	tiles_of :: proc(b, box: [4]f32, size: [2]f32) -> [4]i32 {
 		m: f32 = COLR_GRID_MARGIN
 		if box_empty(b) {
@@ -276,6 +288,7 @@ build_grid :: proc(box: [4]f32, base: u32) {
 			i32(clamp((b[3] + m - box[1]) / size.y, -1, COLR_GRID - 1)),
 		}
 	}
+
 	clip :: proc(a, b: [4]i32) -> [4]i32 {
 		return {max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])}
 	}
@@ -292,10 +305,12 @@ build_grid :: proc(box: [4]f32, base: u32) {
 		switch w[at] & 15 {
 		case COLR_OP_LAYER:
 			t = clip(parent, tiles_of(word_box(w[:], at + 2), box, size))
+
 		case COLR_OP_PUSH:
 			t = clip(parent, tiles_of(word_box(w[:], at + 2), box, size))
 			groups[min(depth, 15)] = t
 			depth += 1
+
 		case COLR_OP_COMPOSITE:
 			t = parent
 			depth -= 2
@@ -303,6 +318,7 @@ build_grid :: proc(box: [4]f32, base: u32) {
 			t = parent
 			depth -= 1
 		}
+
 		append(&scratch_tiles, t)
 		ops += 1
 	}
@@ -313,12 +329,14 @@ build_grid :: proc(box: [4]f32, base: u32) {
 	}
 	cells := len(w)
 	resize(w, cells + 2 * COLR_GRID * COLR_GRID)
+
 	for ty in 0 ..< i32(COLR_GRID) {
 		for tx in 0 ..< i32(COLR_GRID) {
 			cell := cells + 2 * int(ty * COLR_GRID + tx)
 			w[cell] = base + u32(len(w))
 			count: u32
 			i := 0
+
 			for at := 2; at < end; at += op_size(w[at]) {
 				t := scratch_tiles[i]
 				i += 1
@@ -327,6 +345,7 @@ build_grid :: proc(box: [4]f32, base: u32) {
 					count += 1
 				}
 			}
+
 			w[cell + 1] = count
 		}
 	}
@@ -344,6 +363,7 @@ emit :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> [4]f32 {
 	if b.failed || !FT_Get_Paint(b.f.face, op, &p) {
 		return EMPTY_BOX
 	}
+
 	b.depth += 1
 	defer b.depth -= 1
 	if b.depth > 64 {
@@ -359,7 +379,9 @@ emit :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> [4]f32 {
 		for FT_Get_Paint_Layers(b.f.face, &it, &layer) {
 			box = box_union(box, emit(b, layer, m))
 		}
+
 		return box
+
 	case FT_COLR_PAINTFORMAT_SOLID,
 	     FT_COLR_PAINTFORMAT_LINEAR_GRADIENT,
 	     FT_COLR_PAINTFORMAT_RADIAL_GRADIENT,
@@ -369,28 +391,33 @@ emit :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> [4]f32 {
 			return EMPTY_BOX
 		}
 		return emit_layer(b, {base = NO_VECTOR}, m, &p, m)
+
 	case FT_COLR_PAINTFORMAT_GLYPH:
 		vg := vector_glyph_build(b.s, b.font, u32(p.glyph.id))
 		if vg.base == NO_VECTOR {
 			return EMPTY_BOX
 		}
+
 		// Transforms down to a fill make one layer; anything else is a group masked by the glyph.
 		fill, t, is_fill := follow_transforms(b, p.glyph.paint, m)
 		if is_fill {
 			return emit_layer(b, vg, m, &fill, t)
 		}
+
 		push := begin_group(b)
 		box := box_intersect(emit(b, p.glyph.paint, m), glyph_box(b, vg, m))
 		put(b, COLR_OP_CLIP)
 		put_glyph(b, vg, m, box)
 		end_group(b, push, box, 1)
 		return box
+
 	case FT_COLR_PAINTFORMAT_COLR_GLYPH:
 		child: FT_Opaque_Paint
 		if !FT_Get_Color_Glyph_Paint(b.f.face, p.colr_glyph, FT_COLOR_NO_ROOT_TRANSFORM, &child) {
 			return EMPTY_BOX
 		}
 		return emit(b, child, m)
+
 	case FT_COLR_PAINTFORMAT_TRANSFORM,
 	     FT_COLR_PAINTFORMAT_TRANSLATE,
 	     FT_COLR_PAINTFORMAT_SCALE,
@@ -398,12 +425,14 @@ emit :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> [4]f32 {
 	     FT_COLR_PAINTFORMAT_SKEW:
 		child, t := paint_transform(&p)
 		return emit(b, child, affine_mul(m, t))
+
 	case FT_COLR_PAINTFORMAT_COMPOSITE:
 		mode := u32(p.composite.mode)
 		if mode == 3 { 	// source over needs no group
 			box := emit(b, p.composite.backdrop, m)
 			return box_union(box, emit(b, p.composite.source, m))
 		}
+
 		outer := begin_group(b)
 		box := emit(b, p.composite.backdrop, m)
 		inner := begin_group(b)
@@ -413,6 +442,7 @@ emit :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> [4]f32 {
 		end_group(b, outer, box, 1)
 		return box
 	}
+
 	return EMPTY_BOX
 }
 
@@ -422,6 +452,7 @@ paint_transform :: proc(p: ^FT_COLR_Paint) -> (child: FT_Opaque_Paint, t: Affine
 	around :: proc(t: Affine, cx, cy: f32) -> Affine {
 		return affine_mul(Affine{1, 0, 0, 1, cx, cy}, affine_mul(t, Affine{1, 0, 0, 1, -cx, -cy}))
 	}
+
 	switch p.format {
 	case FT_COLR_PAINTFORMAT_TRANSFORM:
 		a := p.transform.affine
@@ -431,16 +462,19 @@ paint_transform :: proc(p: ^FT_COLR_Paint) -> (child: FT_Opaque_Paint, t: Affine
 	case FT_COLR_PAINTFORMAT_SCALE:
 		s := p.scale
 		return s.paint, around({fixed(s.sx), 0, 0, fixed(s.sy), 0, 0}, fixed(s.center_x), fixed(s.center_y))
+
 	case FT_COLR_PAINTFORMAT_ROTATE:
 		r := p.rotate
 		a := fixed(r.angle) * math.PI
 		co, si := math.cos(a), math.sin(a)
 		return r.paint, around({co, si, -si, co, 0, 0}, fixed(r.center_x), fixed(r.center_y))
+
 	case FT_COLR_PAINTFORMAT_SKEW:
 		k := p.skew
 		tx, ty := math.tan(fixed(k.ax) * math.PI), math.tan(fixed(k.ay) * math.PI)
 		return k.paint, around({1, ty, -tx, 1, 0, 0}, fixed(k.center_x), fixed(k.center_y))
 	}
+
 	return {}, AFFINE_IDENTITY
 }
 
@@ -449,16 +483,19 @@ paint_transform :: proc(p: ^FT_COLR_Paint) -> (child: FT_Opaque_Paint, t: Affine
 follow_transforms :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> (fill: FT_COLR_Paint, t: Affine, ok: bool) {
 	t = m
 	cur := op
+
 	for _ in 0 ..< 32 {
 		if !FT_Get_Paint(b.f.face, cur, &fill) {
 			return
 		}
+
 		switch fill.format {
 		case FT_COLR_PAINTFORMAT_SOLID,
 		     FT_COLR_PAINTFORMAT_LINEAR_GRADIENT,
 		     FT_COLR_PAINTFORMAT_RADIAL_GRADIENT,
 		     FT_COLR_PAINTFORMAT_SWEEP_GRADIENT:
 			return fill, t, true
+
 		case FT_COLR_PAINTFORMAT_TRANSFORM,
 		     FT_COLR_PAINTFORMAT_TRANSLATE,
 		     FT_COLR_PAINTFORMAT_SCALE,
@@ -471,6 +508,7 @@ follow_transforms :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> (fill:
 			return
 		}
 	}
+
 	return
 }
 
@@ -484,10 +522,12 @@ glyph_to_em :: #force_inline proc(b: ^Builder, m: Affine) -> Affine {
 glyph_box :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine) -> [4]f32 {
 	fwd := glyph_to_em(b, m)
 	box := EMPTY_BOX
+
 	for corner in ([4][2]f32{{vg.bbox[0], vg.bbox[1]}, {vg.bbox[2], vg.bbox[1]}, {vg.bbox[0], vg.bbox[3]}, {vg.bbox[2], vg.bbox[3]}}) {
 		p := affine_apply(fwd, corner)
 		box = box_union(box, {p.x, p.y, p.x, p.y})
 	}
+
 	return box
 }
 
@@ -496,6 +536,7 @@ glyph_box :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine) -> [4]f32 {
 put_glyph :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, box: [4]f32) {
 	put(b, vg.base)
 	put_box(b, box)
+
 	if vg.base == NO_VECTOR {
 		put_affine(b, AFFINE_IDENTITY)
 		for _ in 0 ..< 6 {
@@ -503,16 +544,19 @@ put_glyph :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, box: [4]f32) {
 		}
 		return
 	}
+
 	fwd := glyph_to_em(b, m)
 	g, ok := affine_inverse(fwd)
 	if !ok {
 		b.failed = true
 	}
+
 	put_affine(b, g)
 	putf(b, vg.bbox[0])
 	putf(b, vg.bbox[1])
 	putf(b, vg.bbox[2] - vg.bbox[0])
 	putf(b, vg.bbox[3] - vg.bbox[1])
+
 	// Device px per glyph em along the glyph's axes, per device px per em.
 	putf(b, math.sqrt(fwd.xx * fwd.xx + fwd.yx * fwd.yx))
 	putf(b, math.sqrt(fwd.xy * fwd.xy + fwd.yy * fwd.yy))
@@ -524,10 +568,12 @@ begin_group :: proc(b: ^Builder) -> int {
 	if b.stack > 8 {
 		b.failed = true
 	}
+
 	at := len(b.words)
 	put(b, COLR_OP_PUSH)
 	put(b, 0)
 	put_box(b, EMPTY_BOX)
+
 	return at
 }
 
@@ -540,6 +586,7 @@ end_group :: proc(b: ^Builder, at: int, box: [4]f32, pops: int) {
 		return
 	}
 	b.words[at + 1] = u32(len(b.words))
+
 	for v, i in box {
 		b.words[at + 2 + i] = transmute(u32)v
 	}
@@ -551,6 +598,7 @@ palette_color :: proc(b: ^Builder, ci: FT_Color_Index) -> (rgba: u32, foreground
 	if ci.palette_index == 0xFFFF || int(ci.palette_index) >= len(b.palette) {
 		return u32(alpha * 255 + 0.5) << 24, ci.palette_index == 0xFFFF
 	}
+
 	col := b.palette[ci.palette_index]
 	a := u32(f32(col.a) * alpha + 0.5)
 	return u32(col.r) | u32(col.g) << 8 | u32(col.b) << 16 | a << 24, false
@@ -559,12 +607,15 @@ palette_color :: proc(b: ^Builder, ci: FT_Color_Index) -> (rgba: u32, foreground
 @(private = "file")
 emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Paint, t: Affine) -> [4]f32 {
 	box := vg.base == NO_VECTOR ? b.clip : glyph_box(b, vg, m)
+
 	if !box_empty(b.clip) {
 		box = box_intersect(box, b.clip)
 	}
+
 	if box_empty(box) {
 		return EMPTY_BOX
 	}
+
 	if fill.format == FT_COLR_PAINTFORMAT_SOLID {
 		rgba, fg := palette_color(b, fill.solid)
 		b.fg = b.fg || fg
@@ -588,6 +639,7 @@ emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Pain
 		p0 := [2]f32{fixed(g.p0.x), fixed(g.p0.y)}
 		p1 := [2]f32{fixed(g.p1.x), fixed(g.p1.y)}
 		p2 := [2]f32{fixed(g.p2.x), fixed(g.p2.y)}
+
 		// The gradient runs from p0 towards p1 projected onto the normal of p0→p2.
 		d := p1 - p0
 		r := p2 - p0
@@ -595,15 +647,18 @@ emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Pain
 			n := [2]f32{-r.y, r.x}
 			d = n * (d.x * n.x + d.y * n.y) / rr
 		}
+
 		dd := d.x * d.x + d.y * d.y
 		if dd < 1e-9 {
 			return EMPTY_BOX
 		}
 		geo = {p0.x, p0.y, d.x / dd, d.y / dd, 0, 0}
+
 	case FT_COLR_PAINTFORMAT_RADIAL_GRADIENT:
 		g := fill.radial
 		line, kind = g.line, COLR_RADIAL
 		geo = {fixed(g.c0.x), fixed(g.c0.y), fixed(g.r0), fixed(g.c1.x), fixed(g.c1.y), fixed(g.r1)}
+
 	case:
 		g := fill.sweep
 		line, kind = g.line, COLR_SWEEP
@@ -618,9 +673,11 @@ emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Pain
 	n := 0
 	stop: FT_Color_Stop
 	it := line.stops
+
 	for n < COLR_MAX_STOPS && FT_Get_Colorline_Stops(b.f.face, &stop, &it) {
 		rgba, _ := palette_color(b, stop.color)
 		s := Stop{fixed(stop.stop_offset), rgba}
+
 		// Stops are meant to be sorted; keep equal offsets in order (hard edges).
 		i := n
 		for i > 0 && stops[i - 1].offset > s.offset {
@@ -630,9 +687,11 @@ emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Pain
 		stops[i] = s
 		n += 1
 	}
+
 	if n == 0 {
 		return EMPTY_BOX
 	}
+
 	inv, ok := affine_inverse(t)
 	if !ok {
 		return EMPTY_BOX
@@ -644,10 +703,12 @@ emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Pain
 	for v in geo {
 		putf(b, v)
 	}
+
 	for s in stops[:n] {
 		putf(b, s.offset)
 		put(b, s.rgba)
 	}
+
 	return box
 }
 
@@ -721,14 +782,17 @@ color_cell :: proc(
 ) {
 	size, q := glyph_bucket(em)
 	key := u64(font) << 48 | u64(glyph) << 24 | u64(q)
+
 	if cg.fg {
 		// Foreground layers bake the text color in.
 		key ~= u64(fg.r) << 40 ~ u64(fg.g) << 32 ~ u64(fg.b) << 24 ~ 1 << 63
 	}
+
 	if cached, found := a.entries[key]; found && a.pages[cached.page].gen == cached.gen {
 		a.pages[cached.page].last_frame = st.frame_index
 		return cached, true
 	}
+
 	if latest_key, found := a.latest[u64(font) << 32 | u64(glyph)]; found && st.zooming {
 		if cached, found2 := a.entries[latest_key];
 		   found2 &&
@@ -740,6 +804,7 @@ color_cell :: proc(
 			return cached, true
 		}
 	}
+
 	if a.rendered >= COLOR_CELLS_PER_FRAME {
 		st.more_frames = true
 		return {}, false
@@ -753,10 +818,12 @@ color_cell :: proc(
 	if !allocated {
 		return {}, false
 	}
+
 	p := &a.pages[page]
 	p.last_frame = st.frame_index
 	cell_fg := fg
 	cell_fg.a = 255
+
 	append(
 		&a.jobs,
 		Color_Job {
@@ -772,6 +839,7 @@ color_cell :: proc(
 			},
 		},
 	)
+
 	a.rendered += 1
 	e = {
 		page = u16(page),
@@ -784,6 +852,7 @@ color_cell :: proc(
 		oy   = i16(y0),
 		size = size,
 	}
+
 	a.entries[key] = e
 	a.latest[u64(font) << 32 | u64(glyph)] = key
 	return e, true
@@ -798,9 +867,11 @@ color_atlas_render :: proc(a: ^Color_Atlas) {
 				append(&a.pass, job.inst)
 			}
 		}
+
 		if len(a.pass) > 0 {
 			gpu_texture_pass(p.texture, raw_data(a.pass), len(a.pass) * size_of(Instance), i32(len(a.pass)))
 		}
 	}
+
 	clear(&a.jobs)
 }

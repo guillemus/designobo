@@ -88,9 +88,11 @@ batch_slot :: proc(b: ^Batch, tex: u32) -> u8 {
 			return u8(i)
 		}
 	}
+
 	if b.cur.used == TEX_SLOTS {
 		batch_close(b)
 	}
+
 	b.cur.textures[b.cur.used] = tex
 	b.cur.used += 1
 	return u8(b.cur.used - 1)
@@ -108,6 +110,7 @@ batch_close :: proc(b: ^Batch) {
 	if b.cur.count > 0 {
 		append(&b.cmds, b.cur)
 	}
+
 	b.cur = {
 		first = n,
 	}
@@ -118,6 +121,7 @@ batch_flush :: proc(b: ^Batch, w, h: f32) {
 	if len(b.instances) == 0 {
 		return
 	}
+
 	gpu_pass_begin(w, h, st.ramps.texture, raw_data(b.instances), len(b.instances) * size_of(Instance))
 	for &cmd in b.cmds {
 		gpu_draw(i32(cmd.first), i32(cmd.count), &cmd.textures[0], i32(cmd.used))

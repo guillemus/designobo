@@ -55,16 +55,19 @@ features_list :: proc(ff: Font_Features) -> [dynamic]Font_Feature {
 features_of :: proc(list: []Font_Feature) -> Font_Features {
 	list := slice.clone(list)
 	slice.stable_sort_by(list, proc(a, b: Font_Feature) -> bool {return a.tag < b.tag})
+
 	compact: [dynamic]Font_Feature
 	for f in list {
 		if len(compact) > 0 && compact[len(compact) - 1].tag == f.tag do continue
 		append(&compact, f)
 	}
+
 	parts: [dynamic]string
 	for f in compact {
 		if f.value == 1 do append(&parts, f.tag)
 		else do append(&parts, concat(f.tag, "=", itoa(f.value)))
 	}
+
 	return Font_Features(strings.join(parts[:], " "))
 }
 
@@ -96,6 +99,7 @@ features_with_numeric :: proc(ff: Font_Features, value: string) -> (Font_Feature
 			append(&set, Font_Feature{tag, 1})
 		}
 	}
+
 	_, settings := features_split(ff)
 	// Settings win over the variant, as in CSS.
 	append(&settings, ..set[:])
@@ -114,6 +118,7 @@ features_with_settings :: proc(ff: Font_Features, value: string) -> (Font_Featur
 		if len(words) == 0 || len(words) > 2 do return "", false
 		tag := trim(words[0], `"'`)
 		if !valid_tag(tag) do return "", false
+
 		f := Font_Feature{tag, 1}
 		if len(words) == 2 {
 			switch words[1] {
@@ -126,9 +131,12 @@ features_with_settings :: proc(ff: Font_Features, value: string) -> (Font_Featur
 				f.value = n
 			}
 		}
+
 		append(&set, f)
 	}
+
 	if len(set) > MAX_FONT_FEATURES do return "", false
+
 	// The last of a tag wins; settings win over the variant.
 	slice.reverse(set[:])
 	append(&set, ..numeric[:])
@@ -146,25 +154,30 @@ features_css :: proc(ff, parent: Font_Features) -> [dynamic]Decl {
 	numeric, settings := features_split(ff)
 	parent_numeric, parent_settings := features_split(parent)
 	decls: [dynamic]Decl
+
 	if !features_equal(numeric[:], parent_numeric[:]) {
 		words: [dynamic]string
 		for f in numeric {
 			// Go ranges over a map here; every tag has one keyword, so order follows numeric.
 			for kv in NUMERIC_KEYWORDS do if kv[1] == f.tag do append(&words, kv[0])
 		}
+
 		v := strings.join(words[:], " ")
 		if v == "" do v = "normal"
 		append(&decls, Decl{"font-variant-numeric", v})
 	}
+
 	if !features_equal(settings[:], parent_settings[:]) {
 		parts: [dynamic]string
 		for f in settings {
 			if f.value == 1 do append(&parts, quote(f.tag))
 			else do append(&parts, concat(quote(f.tag), " ", itoa(f.value)))
 		}
+
 		v := strings.join(parts[:], ", ")
 		if v == "" do v = "normal"
 		append(&decls, Decl{"font-feature-settings", v})
 	}
+
 	return decls
 }

@@ -48,6 +48,7 @@ draw_scene :: proc() {
 	atlas_begin_frame(&st.atlas)
 	glyph_store_begin_frame(&st.glyph_store)
 	color_atlas_begin_frame(&st.color_atlas)
+
 	view := Rect{0, 0, st.css_w * st.dpr, st.css_h * st.dpr}
 	solo := -1
 	if len(st.solo) > 0 {
@@ -55,19 +56,24 @@ draw_scene :: proc() {
 			solo = int(ref.frame)
 		}
 	}
+
 	for &fr, ai in st.frames {
 		if len(fr.nodes) == 0 || (solo >= 0 && ai != solo) || frame_hidden(&fr) {
 			continue
 		}
+
 		t := frame_xform(&fr)
 		root := &fr.nodes[0]
+
 		if .Hide_Labels not_in st.options {
 			draw_label(ai, t, view)
 		}
+
 		rb := xform_rect(t, root.bounds)
 		if !rect_overlaps(rb, view) {
 			continue
 		}
+
 		// A far-away frame is a few pixels: one quad instead of its whole tree.
 		if rb.w < 3 && rb.h < 3 {
 			batch_push(
@@ -82,6 +88,7 @@ draw_scene :: proc() {
 			)
 			continue
 		}
+
 		draw_card(&fr, t, view)
 		if pad := outline_pad(&fr); pad > 0 {
 			draw_outline(outline_rect(t, root.box, pad), t.scale, view)
@@ -100,6 +107,7 @@ outline_pad :: proc(fr: ^Frame) -> f32 {
 	if len(fr.nodes) == 0 || .Hide_Labels in st.options {
 		return 0
 	}
+
 	root := &fr.nodes[0]
 	unfilled := root.fill_kind == .None || (root.fill_kind == .Solid && root.fill.a == 0)
 	return unfilled ? OUTLINE_PAD : 0
@@ -115,6 +123,7 @@ draw_outline :: proc(r: Rect, scale: f32, view: Rect) {
 	if !rect_overlaps(r, view) {
 		return
 	}
+
 	radius := OUTLINE_RADIUS * scale
 	batch_push(
 		&st.batch,
@@ -153,8 +162,10 @@ draw_frame :: proc(
 		opacity = opacity,
 		stroke  = -1,
 	}
+
 	defer st.batch.space = DEVICE_SPACE
 	cull := view
+
 	// Boxes painting after their negative z children (box_late), the innermost last.
 	Late_Box :: struct {
 		node, at, depth: int,
@@ -163,12 +174,15 @@ draw_frame :: proc(
 		cull:            Rect,
 		part:            Box_Part,
 	}
+
 	late := make([dynamic]Late_Box, 0, 4, context.temp_allocator)
+
 	paint_late :: proc(fr: ^Frame, t: Xform, l: ^Late_Box) {
 		n := &fr.nodes[l.node]
 		tn, _ := node_space(t, n, l.cur)
 		draw_node(fr, n, tn, xform_rect(tn, n.box), &l.cur, l.op, l.cull, l.part)
 	}
+
 	p := paint_index(fr, first)
 	stop := last < 0 ? len(fr.nodes) : p + last - first
 	for p < stop {
@@ -178,36 +192,46 @@ draw_frame :: proc(
 				pop(&late)
 				continue
 			}
+
 			if len(st.clip_stack) == 0 || u32(p) < cur.end {
 				break
 			}
+
 			cur = end_subtree(fr, t, cur)
 			cull = rect_intersect(view, clip_device_rect(cur))
 		}
+
 		i := paint_node(fr, p)
 		n := &fr.nodes[i]
 		span := int(n.end) - i
+
 		if n.lifted && i != first {
 			p += span
 			continue
 		}
+
 		st.stats.nodes_visited += 1
 		b := xform_rect(t, n.bounds)
 		op := cur.opacity * n.opacity
+
 		if !rect_overlaps(b, cull) || (b.w < 0.25 && b.h < 0.25) || op <= 0.002 {
 			p += span
 			continue
 		}
+
 		tn, m := node_space(t, n, cur)
 		box := xform_rect(tn, n.box)
+
 		node_cull := cull
 		if m != MAT2_IDENTITY {
 			inv, _ := xform_inverse(mat2_xform(m))
 			node_cull = xform_rect(inv, cull)
 		}
+
 		has_children := int(n.end) > i + 1
 		late_stroke := has_children && n.kind == .Box && n.late_stroke
 		part: Box_Part = late_stroke ? .Fill : .All
+
 		if n.box_late {
 			append(&late, Late_Box{i, box_late_at(fr, i, p), len(st.clip_stack), cur, op, node_cull, part})
 		} else {
@@ -220,23 +244,29 @@ draw_frame :: proc(
 			next.end = u32(p + span)
 			next.opacity = op
 			next.stroke = late_stroke ? i32(i) : -1
+
 			if n.clip {
 				clip_to(&next, cur, box, n.radius * tn.scale, m)
 				cull = rect_intersect(view, clip_device_rect(next))
 			}
+
 			cur = next
 		}
+
 		p += 1
 	}
+
 	for {
 		if len(late) > 0 && len(st.clip_stack) <= late[len(late) - 1].depth + 1 {
 			paint_late(fr, t, &late[len(late) - 1])
 			pop(&late)
 			continue
 		}
+
 		if len(st.clip_stack) == 0 {
 			break
 		}
+
 		cur = end_subtree(fr, t, cur)
 	}
 }
@@ -249,6 +279,7 @@ end_subtree :: proc(fr: ^Frame, t: Xform, done: Clip_Frame) -> Clip_Frame {
 		tn, _ := node_space(t, n, parent)
 		push_box(fr, n, xform_rect(tn, n.box), n.radius * tn.scale, &parent, done.opacity, tn.scale, .Stroke)
 	}
+
 	return parent
 }
 
@@ -266,13 +297,16 @@ node_space :: proc(t: Xform, n: ^Node, cur: Clip_Frame) -> (Xform, Mat2) {
 clip_to :: proc(next: ^Clip_Frame, cur: Clip_Frame, box: Rect, radii: [4]f32, m: Mat2) {
 	inv, _ := xform_inverse(mat2_xform(m))
 	clip_xf := xform_mat2(inv)
+
 	if clip_xf == cur.clip_xf {
 		next.clip, next.radii = intersect_clip(cur, box, radii)
 		return
 	}
+
 	if cur.clip[2] < 1e8 {
 		next.outer = rect_to_clip(clip_device_rect(cur))
 	}
+
 	next.clip, next.radii, next.clip_xf = rect_to_clip(box), radii, clip_xf
 }
 
@@ -287,6 +321,7 @@ clip_device_rect :: proc(c: Clip_Frame) -> Rect {
 		to_device, _ := xform_inverse(mat2_xform(c.clip_xf))
 		r = xform_rect(to_device, r)
 	}
+
 	return rect_intersect(r, clip_rect(c.outer))
 }
 
@@ -299,14 +334,17 @@ intersect_clip :: proc(parent: Clip_Frame, box: Rect, radii: [4]f32) -> (clip: [
 	corners := [4][2]f32{{r.x, r.y}, {r.x + r.w, r.y}, {r.x + r.w, r.y + r.h}, {r.x, r.y + r.h}}
 	own := [4][2]f32{{box.x, box.y}, {box.x + box.w, box.y}, {box.x + box.w, box.y + box.h}, {box.x, box.y + box.h}}
 	par := [4][2]f32{{p.x, p.y}, {p.x + p.w, p.y}, {p.x + p.w, p.y + p.h}, {p.x, p.y + p.h}}
+
 	for k in 0 ..< 4 {
 		if abs(corners[k].x - own[k].x) < 0.5 && abs(corners[k].y - own[k].y) < 0.5 {
 			out_radii[k] = max(out_radii[k], radii[k])
 		}
+
 		if abs(corners[k].x - par[k].x) < 0.5 && abs(corners[k].y - par[k].y) < 0.5 {
 			out_radii[k] = max(out_radii[k], parent.radii[k])
 		}
 	}
+
 	return
 }
 
@@ -319,12 +357,14 @@ draw_node :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 		if s.inset {
 			continue
 		}
+
 		spread := s.spread * sc
 		sigma := s.blur * 0.5 * sc
 		r := Rect{box.x + s.x * sc - spread, box.y + s.y * sc - spread, box.w + 2 * spread, box.h + 2 * spread}
 		if r.w <= 0 || r.h <= 0 {
 			continue
 		}
+
 		batch_push(
 			&st.batch,
 			Instance {
@@ -345,17 +385,22 @@ draw_node :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 		if n.fill_kind != .None || n.stroke_width > 0 {
 			push_box(fr, n, box, radii, cur, op, sc, part)
 		}
+
 		draw_inset_shadows(fr, n, box, radii, cur, op, sc, part)
+
 	case .Image:
 		// Under the picture, which is the image's content.
 		draw_inset_shadows(fr, n, box, radii, cur, op, sc, part)
 		push_box(fr, n, box, radii, cur, op, sc, part)
+
 	case .Svg:
 		if n.fill_kind != .None || n.stroke_width > 0 {
 			push_box(fr, n, box, radii, cur, op, sc, part)
 		}
+
 		draw_inset_shadows(fr, n, box, radii, cur, op, sc, part)
 		draw_svg(n, box, cur, op)
+
 	case .Text:
 		draw_text(fr, n, t, box, cur, op, cull)
 	}
@@ -375,17 +420,21 @@ draw_inset_shadows :: proc(
 	if part == .Stroke || n.shadow_count == 0 {
 		return
 	}
+
 	pad, pad_r := padding_box(n, box, radii, sc)
 	if pad.w <= 0 || pad.h <= 0 {
 		return
 	}
+
 	#reverse for s in fr.shadows[n.shadow_first:][:n.shadow_count] {
 		if !s.inset {
 			continue
 		}
+
 		spread := s.spread * sc
 		sigma := s.blur * 0.5 * sc
 		hole := Rect{pad.x + s.x * sc + spread, pad.y + s.y * sc + spread, pad.w - 2 * spread, pad.h - 2 * spread}
+
 		batch_push(
 			&st.batch,
 			Instance {
@@ -420,6 +469,7 @@ padding_box :: proc(n: ^Node, box: Rect, radii: [4]f32, sc: f32) -> (Rect, [4]f3
 push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Frame, op: f32, sc: f32, part: Box_Part) {
 	sw := part == .Fill ? 0 : n.stroke_width * sc
 	outside: f32
+
 	switch n.stroke_align {
 	case .Inside:
 	case .Center:
@@ -427,6 +477,7 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 	case .Outside:
 		outside = sw
 	}
+
 	inst := Instance {
 		rect       = {box.x, box.y, box.w, box.h},
 		radii      = radii,
@@ -437,9 +488,11 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 		params     = {outside + 1, sw, 0, op},
 		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(n.stroke_align)},
 	}
+
 	if n.stroke_style != .Solid {
 		inst.extra[1] = u16(n.stroke_style) | (n.stroke_width < 3 ? STROKE_THIN : 0)
 	}
+
 	if part == .Stroke {
 		// Fill already drawn before the children.
 	} else if n.kind == .Image || n.fill_kind == .Image {
@@ -453,6 +506,7 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 				ready = true
 			}
 		}
+
 		if !ready {
 			inst.meta[1] = u8(Instance_Fill.Solid)
 			inst.color0 = PLACEHOLDER_COLOR
@@ -469,6 +523,7 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 			inst.uv = gradient_line(g.angle, box.w, box.h)
 		}
 	}
+
 	if n.stroke_sides && sw > 0 {
 		// Per-side widths travel in the uv slot; when the fill needs it too, the border is a
 		// second quad.
@@ -478,8 +533,10 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 			batch_push(&st.batch, fill)
 			inst.meta[1] = u8(Instance_Fill.None)
 		}
+
 		inst.uv = n.stroke_widths * sc
 		inst.meta[3] = STROKE_SIDES
+
 		if n.stroke_multi {
 			// One quad per colour, each drawing only its sides of the ring.
 			if inst.meta[1] != u8(Instance_Fill.None) {
@@ -489,11 +546,13 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 				batch_push(&st.batch, fill)
 				inst.meta[1] = u8(Instance_Fill.None)
 			}
+
 			done: bit_set[0 ..< 4;u8]
 			for k in 0 ..< 4 {
 				if k in done || n.stroke_widths[k] <= 0 {
 					continue
 				}
+
 				mask: u16
 				for j in k ..< 4 {
 					if n.stroke_widths[j] > 0 && n.stroke_colors[j] == n.stroke_colors[k] {
@@ -501,17 +560,21 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 						done += {j}
 					}
 				}
+
 				side := inst
 				side.color1 = n.stroke_colors[k]
 				side.extra[1] |= mask << 8
 				batch_push(&st.batch, side)
 			}
+
 			return
 		}
 	}
+
 	if inst.meta[1] == u8(Instance_Fill.None) && sw <= 0 {
 		return
 	}
+
 	batch_push(&st.batch, inst)
 }
 
@@ -530,11 +593,13 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 		if !font_drawable(int(n.font)) {
 			return
 		}
+
 		bar_color := with_alpha(n.fill, 0.45)
 		for line in lines {
 			if line.w <= 0 {
 				continue
 			}
+
 			h := max(n.font_size * 0.55 * sc, 0.5)
 			batch_push(
 				&st.batch,
@@ -548,22 +613,26 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 				},
 			)
 		}
+
 		return
 	}
 
 	spans := fr.spans[n.span_first:][:n.span_count]
 	node_ready := font_drawable(int(n.font))
 	sy := t.scale_y
+
 	for line in lines {
 		baseline := box.y + line.baseline * sy
 		if baseline + em * 0.6 < cull.y || baseline - em * 1.3 > cull.y + cull.h {
 			continue
 		}
+
 		for g in fr.glyphs[line.glyph_first:][:line.glyph_count] {
 			pen_x := box.x + g.x * sc
 			if pen_x > cull.x + cull.w || pen_x + em * 1.5 < cull.x {
 				continue
 			}
+
 			color := len(spans) == 0 ? n.fill : spans[g.span].color
 			push_glyph(int(g.font), g.id, em, pen_x, box.y + g.y * sy, color, cur, op)
 		}
@@ -579,6 +648,7 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 			y = math.round(y)
 		}
 		x, w := box.x + d.x * sc, d.w * sc
+
 		bar :: proc(r: [4]f32, round: f32, color: Color, cur: ^Clip_Frame, op: f32) {
 			batch_push(
 				&st.batch,
@@ -593,6 +663,7 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 				},
 			)
 		}
+
 		switch d.style {
 		case .Solid, .Double:
 			bar({x, y, w, h}, 0, d.color, cur, op)
@@ -601,11 +672,13 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 			for at: f32 = 0; at < w; at += dash + h {
 				bar({x + at, y, min(dash, w - at), h}, 0, d.color, cur, op)
 			}
+
 		case .Wavy:
 			// A chain of overlapping dots along the wave strokes it h thick.
 			amp, length := WAVE_AMPLITUDE * h, WAVE_LENGTH * h
 			step := max(h * 0.3, 0.5, w / 4000)
 			mid := y + h * 0.5 + amp
+
 			for at: f32 = 0; at <= w; at += step {
 				cy := mid + amp * math.sin(at / length * math.TAU)
 				bar({x + at - h * 0.5, cy - h * 0.5, h, h}, h * 0.5, d.color, cur, op)
@@ -620,21 +693,25 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 	if font >= len(st.fonts) {
 		return
 	}
+
 	rotated := batch_rotated(&st.batch)
 	if st.fonts[font].colr {
 		cg, ok, pending := color_glyph(&st.glyph_store, font, glyph)
 		if pending {
 			return
 		}
+
 		if ok {
 			st.stats.glyphs_drawn += 1
 			x, y := math.round(pen_x), math.round(baseline)
+
 			if em < COLOR_CELL_MAX_EM && !rotated {
 				if e, has := color_cell(&st.color_atlas, font, glyph, cg, em, color); has {
 					ratio := em / e.size
 					page := &st.color_atlas.pages[e.page]
 					slot := batch_slot(&st.batch, page.texture)
 					inv: f32 = 1.0 / COLOR_PAGE_SIZE
+
 					batch_push(
 						&st.batch,
 						Instance {
@@ -650,6 +727,7 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 					return
 				}
 			}
+
 			b := cg.bbox
 			batch_push(
 				&st.batch,
@@ -667,15 +745,18 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 			return
 		}
 	}
+
 	if em >= VECTOR_MIN_EM || rotated {
 		vg, ok, pending := vector_glyph(&st.glyph_store, font, glyph)
 		if ok {
 			st.stats.glyphs_drawn += 1
 			st.stats.glyphs_vector += 1
 			b := vg.bbox
+
 			// Whole-pixel baselines like the bitmaps below SUBPIXEL_MAX, so crossing the threshold
 			// moves nothing; x stays exact (the bitmaps' quarter-pixel bins are within 1/8 px).
 			y := em <= SUBPIXEL_MAX && !rotated ? math.round(baseline) : baseline
+
 			batch_push(
 				&st.batch,
 				Instance {
@@ -691,12 +772,15 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 			)
 			return
 		}
+
 		if !pending {
 			return
 		}
 	}
+
 	bin: u32
 	x, y := pen_x, baseline
+
 	if em <= SUBPIXEL_MAX {
 		// Nearest of the subpixel positions, like Chrome; the last one rounds up to the next pixel.
 		fx := math.floor(pen_x)
@@ -704,19 +788,23 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 		if b == SUBPIXEL_BINS {
 			fx, b = fx + 1, 0
 		}
+
 		bin = b
 		x = fx
 		y = math.round(baseline)
 	}
+
 	e, ok := atlas_glyph(&st.atlas, font, glyph, em, bin)
 	if !ok {
 		return
 	}
+
 	ratio := em / e.size
 	page := &st.atlas.pages[e.page]
 	slot := batch_slot(&st.batch, page.texture)
 	inv: f32 = 1.0 / ATLAS_SIZE
 	st.stats.glyphs_drawn += 1
+
 	batch_push(
 		&st.batch,
 		Instance {
@@ -741,33 +829,40 @@ draw_label :: proc(ai: int, t: Xform, view: Rect) {
 		color = c
 		gap = 16 // clear of the presence ring and halo
 	}
+
 	if !font_drawable(st.ui_font) {
 		return
 	}
+
 	rb := outline_rect(t, fr.nodes[0].box, outline_pad(fr))
 	px := LABEL_PX * st.dpr
 	baseline := rb.y - gap * st.dpr
 	if baseline < view.y || baseline - px > view.y + view.h || rb.x > view.x + view.w || rb.x + rb.w < view.x {
 		return
 	}
+
 	if _, shown := label_band(ai); !shown {
 		return
 	}
+
 	cur := Clip_Frame {
 		clip    = {rb.x, view.y, rb.w, view.h},
 		opacity = 1,
 	}
+
 	shaped := shape_plain(st.ui_font, frame_label(fr))
 	glyphs := shaped_glyphs(shaped)
 	levels := &st.text.levels
 	order := &st.text.order
 	resize(levels, len(glyphs))
 	resize(order, len(glyphs))
+
 	width: f32
 	for g, i in glyphs {
 		levels[i] = g.level
 		width += g.adv * px
 	}
+
 	visual_order(levels[:], order[:])
 	ellipsis := shaped_glyphs(shape_plain(st.ui_font, "…"))
 	room := rb.x + rb.w
@@ -776,6 +871,7 @@ draw_label :: proc(ai: int, t: Xform, view: Rect) {
 			room -= g.adv * px
 		}
 	}
+
 	x := rb.x
 	for oi in order {
 		g := glyphs[oi]
@@ -786,9 +882,11 @@ draw_label :: proc(ai: int, t: Xform, view: Rect) {
 			}
 			break
 		}
+
 		if .Hidden not_in g.flags && .Space not_in g.flags {
 			push_glyph(int(g.font), g.id, px, x + g.ox * px, baseline - g.oy * px, color, &cur, 1)
 		}
+
 		x += g.adv * px
 	}
 }
@@ -805,6 +903,7 @@ set_highlight_ids :: proc(kind: int, ids: string) {
 	case:
 		list = &st.presence
 	}
+
 	clear(list)
 	append(list, ids)
 	st.dirty = true
@@ -818,11 +917,13 @@ presence_color :: proc(id: string) -> (Color, bool) {
 		if pid != id {
 			continue
 		}
+
 		if c, ok := parse_color(color); ok {
 			return c, true
 		}
 		return PRESENCE_COLOR, true
 	}
+
 	return {}, false
 }
 
@@ -834,10 +935,13 @@ draw_highlights :: proc() {
 			if !ok {
 				continue
 			}
+
 			fr := &st.frames[ref.frame]
 			box, _ := node_overlay(fr, &fr.nodes[ref.node], lift_offset(fr, int(ref.node)))
+
 			defer st.batch.space = DEVICE_SPACE
 			w := width * st.dpr
+
 			batch_push(
 				&st.batch,
 				Instance {
@@ -850,6 +954,7 @@ draw_highlights :: proc() {
 			)
 		}
 	}
+
 	// An agent working on a frame: a ring a few px outside it with a soft halo, distinct
 	// from the hover/selection outlines that sit on the edge.
 	presence :: proc() {
@@ -860,19 +965,23 @@ draw_highlights :: proc() {
 			if !ok {
 				continue
 			}
+
 			color, valid := parse_color(color_s)
 			if !valid {
 				color = PRESENCE_COLOR
 			}
+
 			fr := &st.frames[ref.frame]
 			n := &fr.nodes[ref.node]
 			t := frame_xform(fr)
 			d := st.dpr
 			ring := rect_expand(xform_rect(t, paint_box(n)), 4 * d)
 			r := n.radius * t.scale + 4 * d
+
 			for k in 0 ..< 2 {
 				w := k == 0 ? 6 * d : 2 * d
 				c := k == 0 ? with_alpha(color, 0.22) : color
+
 				batch_push(
 					&st.batch,
 					Instance {
@@ -892,15 +1001,19 @@ draw_highlights :: proc() {
 			}
 		}
 	}
+
 	draw_flashes()
 	draw_saving()
 	presence()
 	draw_node_drag()
+
 	if !st.ed.measure || len(st.selection) == 0 {
 		outline(string(st.hover[:]), 1, HOVER_COLOR)
 	}
+
 	// Thin, square and just outside the node, so it never reads as the node's own border.
 	outline(string(st.selection[:]), 1, SELECT_COLOR)
+
 	draw_text_edit()
 	draw_editor()
 }

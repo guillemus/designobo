@@ -19,11 +19,13 @@ errf :: proc(format: string, args: ..any) -> string {
 // parse_float is strconv.ParseFloat: decimal only, no underscores, no surrounding space.
 parse_float :: proc(s: string) -> (f64, bool) {
 	if s == "" do return 0, false
+
 	for i in 0 ..< len(s) {
 		c := s[i]
 		if c == '_' do return 0, false
 		if c == 'x' || c == 'X' do return 0, false
 	}
+
 	n: int
 	v, ok := strconv.parse_f64(s, &n)
 	if n != len(s) do return 0, false
@@ -43,9 +45,11 @@ atoi :: proc(s: string) -> (int, bool) {
 	t := s
 	if len(t) > 0 && (t[0] == '+' || t[0] == '-') do t = t[1:]
 	if t == "" do return 0, false
+
 	for i in 0 ..< len(t) {
 		if t[i] < '0' || t[i] > '9' do return 0, false
 	}
+
 	v, ok := strconv.parse_i64_of_base(s, 10)
 	return int(v), ok
 }
@@ -54,9 +58,11 @@ parse_i64 :: proc(s: string) -> (i64, bool) {
 	t := s
 	if len(t) > 0 && (t[0] == '+' || t[0] == '-') do t = t[1:]
 	if t == "" do return 0, false
+
 	for i in 0 ..< len(t) {
 		if t[i] < '0' || t[i] > '9' do return 0, false
 	}
+
 	return strconv.parse_i64_of_base(s, 10)
 }
 
@@ -96,6 +102,7 @@ is_space :: proc(r: rune) -> bool {
 fields :: proc(s: string) -> [dynamic]string {
 	out: [dynamic]string
 	start := -1
+
 	for r, i in s {
 		if unicode.is_space(r) {
 			if start >= 0 {
@@ -106,6 +113,7 @@ fields :: proc(s: string) -> [dynamic]string {
 			start = i
 		}
 	}
+
 	if start >= 0 do append(&out, s[start:])
 	return out
 }
@@ -114,6 +122,7 @@ fields :: proc(s: string) -> [dynamic]string {
 fields_func :: proc(s: string, sep: proc(r: rune) -> bool) -> [dynamic]string {
 	out: [dynamic]string
 	start := -1
+
 	for r, i in s {
 		if sep(r) {
 			if start >= 0 {
@@ -124,6 +133,7 @@ fields_func :: proc(s: string, sep: proc(r: rune) -> bool) -> [dynamic]string {
 			start = i
 		}
 	}
+
 	if start >= 0 do append(&out, s[start:])
 	return out
 }
@@ -227,6 +237,7 @@ sorted_keys :: proc(m: map[string]$T) -> []string {
 		keys[i] = k
 		i += 1
 	}
+
 	slice.sort(keys)
 	return keys
 }
@@ -249,6 +260,7 @@ clone_array :: proc(a: [dynamic]$T) -> [dynamic]T {
 quote :: proc(s: string) -> string {
 	b := strings.builder_make()
 	strings.write_byte(&b, '"')
+
 	for r in s {
 		switch r {
 		case '"':
@@ -282,6 +294,7 @@ quote :: proc(s: string) -> string {
 			}
 		}
 	}
+
 	strings.write_byte(&b, '"')
 	return strings.to_string(b)
 }

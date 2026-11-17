@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 out=build/test/e2e
 rm -rf "$out"
 mkdir -p "$out"
-export DESIGNOBO_DB=$out/library.db DESIGNOBO_SIZE=1440x900
+export DESIGNOBO_DB=$out/library.db DESIGNOBO_SIZE=1440x900 DESIGNOBO_FONTS=offline
 app=${DESIGNOBO_BIN:-./build/designobo}
 DESIGNOBO_DB=$DESIGNOBO_DB $app seed >/dev/null
 

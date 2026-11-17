@@ -154,6 +154,7 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 	root := new(Html_Node)
 	root.type, root.data, root.namespace = .Element, "svg", el.namespace
 	append(&root.attrs, Html_Attr{key = "xmlns", val = "http://www.w3.org/2000/svg"})
+
 	for a in el.attrs {
 		if a.namespace == "" &&
 		   (a.key == "viewBox" || a.key == "preserveAspectRatio" || SVG_PRESENTATION[a.key]) &&
@@ -161,6 +162,7 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 			set_svg_attr(&root.attrs, a.key, a.val)
 		}
 	}
+
 	for d in decls do if SVG_PAINT_PROPS[d.prop] do set_svg_attr(&root.attrs, d.prop, d.value)
 	set_attr(&root.attrs, "width", format_number(w))
 	set_attr(&root.attrs, "height", format_number(h))
@@ -172,6 +174,7 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 
 	s := strings.builder_make()
 	if err := html_render(&s, root); err != "" do return "", concat("render svg: ", err)
+
 	if strings.builder_len(s) > MAX_SVG_BYTES {
 		return "", err_limit(
 			"an svg is %d KiB, over the limit of %d KiB; simplify its paths or use an img",
@@ -179,6 +182,7 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 			MAX_SVG_BYTES >> 10,
 		)
 	}
+
 	return strings.to_string(s), ""
 }
 
@@ -192,20 +196,25 @@ copy_children :: proc(c: ^Svg_Copy, src, dst: ^Html_Node) {
 			warn_svg_element(c, child.data)
 			continue
 		}
+
 		clone := new(Html_Node)
 		clone.type, clone.data, clone.namespace = child.type, child.data, child.namespace
+
 		for a in child.attrs {
 			a := a
 			key := a.key
+
 			if a.namespace == "xlink" && key == "href" do a.namespace = ""
 			if a.namespace != "" || !SVG_ATTRS[key] && !SVG_PRESENTATION[key] do continue
 			if key == "href" && !has_prefix(trim_space(a.val), "#") do continue
 			set_svg_attr(&clone.attrs, key, a.val)
 		}
+
 		// Like CSS, style="" wins over the presentation attributes.
 		if style, ok := html_attr(child, "style"); ok {
 			for d in parse_style_attr(style) do if SVG_PRESENTATION[d.prop] do set_svg_attr(&clone.attrs, d.prop, d.value)
 		}
+
 		html_append_child(dst, clone)
 		copy_children(c, child, clone)
 	}
@@ -221,6 +230,7 @@ warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 			"<style> is not supported inside an svg",
 			"set fill, stroke and the other properties as attributes",
 		)
+
 	case tag == "text" || tag == "tspan" || tag == "textPath":
 		svg_warn(
 			c,
@@ -228,12 +238,14 @@ warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 			"<text> is not supported inside an svg",
 			"put the text next to the svg as an HTML text element",
 		)
+
 	case tag == "image":
 		svg_warn(c, tag, "<image> is not supported inside an svg", "use an <img> next to the svg")
 	case tag == "foreignObject":
 		svg_warn(c, tag, "<foreignObject> is not supported inside an svg", "draw it with svg shapes")
 	case tag == "filter" || has_prefix(tag, "fe"):
 		svg_warn(c, "filter", "svg filters are not supported", "draw the effect with shapes, gradients and opacity")
+
 	case:
 		svg_warn(
 			c,
@@ -251,6 +263,7 @@ set_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 			return
 		}
 	}
+
 	append(attrs, Html_Attr{key = key, val = value})
 }
 
@@ -259,11 +272,13 @@ set_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 set_svg_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 	value := trim_space(value)
 	if contains(lower(value), "var(") do return
+
 	if SVG_COLOR_PROPS[key] {
 		v, ok := svg_paint(value, key == "fill" || key == "stroke")
 		if !ok do return
 		value = v
 	}
+
 	if SVG_REF_PROPS[key] && value != "none" && !local_url(value) do return
 	set_attr(attrs, key, value)
 }
@@ -276,16 +291,20 @@ svg_paint :: proc(value: string, url: bool) -> (string, bool) {
 		return "none", true
 	case l == "currentcolor":
 		return "currentColor", true
+
 	case url && has_prefix(l, "url("):
 		end := index_byte(value, ')')
 		if end < 0 || !local_url(value[:end + 1]) do return "", false
+
 		ref := value[:end + 1]
 		rest := trim_space(value[end + 1:])
+
 		if rest == "" do return ref, true
 		fallback, ok := svg_paint(rest, false)
 		if !ok do return ref, true
 		return concat(ref, " ", fallback), true
 	}
+
 	c, ok := parse_color(value)
 	if !ok do return "", false
 	return color_hex(c), true

@@ -25,22 +25,27 @@ state_names :: proc(doc: Document) -> []string {
 state_document :: proc(doc: Document, name: string) -> (Document, string) {
 	s, ok := state_named(doc, name)
 	if !ok do return {}, unknown_frame_state(doc, name)
+
 	out := clone_document(doc)
 	out.states = nil
+
 	own := make(map[string]Change)
 	for id, change in s.changes do if !contains(id, "/") do own[id] = change
 	size: Root_Size
 	own, size = take_root_size(own, doc.root.id)
 	settle_own(out.root, own)
 	out.root = apply_changes(out.root, own)
+
 	if v, has := size.w.?; has {
 		out.hug_w = v.mode == .Hug
 		if v.mode == .Fixed do out.root.w = v
 	}
+
 	if v, has := size.h.?; has {
 		out.hug_h = v.mode == .Hug
 		if v.mode == .Fixed do out.root.h = v
 	}
+
 	return out, ""
 }
 
@@ -58,6 +63,7 @@ take_root_size :: proc(changes: map[string]Change, root_id: string) -> (map[stri
 		w = state_size(change.css["width"]),
 		h = state_size(change.css["height"]),
 	}
+
 	out := clone_map(changes)
 	change.css = clone_map(change.css)
 	delete_key(&change.css, "width")
@@ -101,6 +107,7 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 	base := clone_document(doc)
 	index := -1
 	for s, i in base.states do if s.name == name {index = i; break}
+
 	if index < 0 {
 		append(&base.states, State{name = name})
 		index = len(base.states) - 1
@@ -113,6 +120,7 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 
 	changes, cerr := state_changes(&base, after, name)
 	if cerr != "" do return {}, cerr
+
 	// Layers of instances keep what the state said of them, under what this edit says.
 	for id, change in base.states[index].changes {
 		if contains(id, "/") do changes[id] = merge_change(change, changes[id])
@@ -120,6 +128,7 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 	if len(changes) == 0 do changes = nil
 	base.states[index].changes = changes
 	base.next_id = max(base.next_id, after.next_id)
+
 	return checked(base)
 }
 
@@ -131,6 +140,7 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 
 	bt, at := index_tree(base), index_tree(&after)
 	changes := make(map[string]Change)
+
 	Ctx :: struct {
 		bt, at:  ^Tree,
 		changes: ^map[string]Change,
@@ -138,15 +148,18 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 		problem: string,
 	}
 	ctx := Ctx{bt, at, &changes, name, ""}
+
 	walk(
 		base.root,
 		&ctx,
 		proc(n: Node, _: int, data: rawptr) -> bool {
 			c := (^Ctx)(data)
 			if c.problem != "" do return false
+
 			id := base_of(n).id
 			was := c.bt.nodes[id]
 			now, ok := c.at.nodes[id]
+
 			// Where a click goes is the same in every state.
 			if ok do base_of(n).to = base_of(now.node).to
 			if !ok {
@@ -162,10 +175,12 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 				return false
 			}
 			if !change_empty(change) do c.changes[id] = change
+
 			_, is_inst := n.(^Instance)
 			return !is_inst
 		},
 	)
+
 	if ctx.problem != "" do return nil, ctx.problem
 
 	was_w, was_h := root_size_css(base^)
@@ -184,11 +199,13 @@ add_state_layers :: proc(base: ^Document, after: Document) -> string {
 	bt := index_tree(base)
 	added: [dynamic]^Located
 	at := index_tree(&after)
+
 	Ctx :: struct {
 		bt, at: ^Tree,
 		added:  ^[dynamic]^Located,
 	}
 	ctx := Ctx{bt, at, &added}
+
 	walk(after.root, &ctx, proc(n: Node, _: int, data: rawptr) -> bool {
 		c := (^Ctx)(data)
 		if base_of(n).id in c.bt.nodes do return true
@@ -198,14 +215,17 @@ add_state_layers :: proc(base: ^Document, after: Document) -> string {
 
 	for loc in added {
 		if loc.parent == nil do return concat(ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default")
+
 		bt = index_tree(base)
 		parent, ok := bt.nodes[loc.parent.id]
 		box, is_box := node_box(parent, ok)
 		if !is_box do return errf("%s: %s goes in a layer the default doesn't have", ERR_STATE_EDIT, base_of(loc.node).id)
+
 		index := 0
 		for sibling in loc.parent.children[:loc.index] {
 			for c, i in box.children do if base_of(c).id == base_of(sibling).id {index = i + 1; break}
 		}
+
 		node := clone_node(loc.node)
 		base_of(node).hidden = true
 		insert_at(&box.children, index, node)
@@ -228,23 +248,28 @@ layer_change :: proc(bt: ^Tree, was: ^Located, at: ^Tree, now: ^Located, state: 
 	if type_of(was.node) != type_of(now.node) {
 		return {}, errf("%s: %s would become a %s in state %s; make it one in the default first", ERR_STATE_EDIT, id, type_of(now.node), state)
 	}
+
 	change: Change
 	if a, ok := was.node.(^Box); ok {
 		b := now.node.(^Box)
 		if ids := child_ids(b); !slice.equal(child_ids(a)[:], ids[:]) do change.children = ids
 	}
+
 	if a, ok := was.node.(^Instance); ok {
 		b := now.node.(^Instance)
 		if a.component != b.component {
 			return {}, errf("%s: a state can't make instance %s another component; place both in the default and hide one in each", ERR_STATE_EDIT, id)
 		}
+
 		if picks := picks_diff(a.state, b.state); picks != "" do change.state = picks
+
 		for key, value in b.props {
 			if old, has := a.props[key]; !has || old != value {
 				if change.props == nil do change.props = make(map[string]string)
 				change.props[key] = value
 			}
 		}
+
 		for key in sorted_keys(a.props) {
 			if key not_in b.props {
 				return {}, errf("%s: instance %s sets %s in the default; a state can't unset it, so give it a value", ERR_STATE_EDIT, id, key)
@@ -282,6 +307,7 @@ picks_diff :: proc(from, to: string) -> string {
 	picks: [dynamic]string
 	was, now := fields(from), fields(to)
 	for pick in now do if !contains_string(was[:], pick) do append(&picks, pick)
+
 	for pick in was {
 		axis, _ := state_axis(pick)
 		kept := false
@@ -291,6 +317,7 @@ picks_diff :: proc(from, to: string) -> string {
 		}
 		if !kept do append(&picks, axis_pick(axis, "default"))
 	}
+
 	return strings.join(picks[:], " ")
 }
 
@@ -298,6 +325,7 @@ picks_diff :: proc(from, to: string) -> string {
 settle_own :: proc(root: ^Box, changes: map[string]Change) {
 	settings := settings_of(changes)
 	if len(settings) == 0 do return
+
 	for v in all_nodes(root) {
 		if inst, ok := v.node.(^Instance); ok {
 			if change, has := settings[inst.id]; has {
@@ -315,11 +343,13 @@ css_diff :: proc(a, b: []Decl) -> map[string]string {
 	for d in a do before[d.prop] = d.value
 	after := make(map[string]string)
 	for d in b do after[d.prop] = d.value
+
 	diff := make(map[string]string)
 	for prop, value in after {
 		if old, has := before[prop]; !has || old != value do diff[prop] = value
 	}
 	for prop in before do if prop not_in after do diff[prop] = ""
+
 	return diff
 }
 
@@ -328,14 +358,17 @@ css_diff :: proc(a, b: []Decl) -> map[string]string {
 add_state :: proc(doc: Document, name, from: string) -> (Document, string) {
 	if !valid_state_name(name) do return {}, ERR_STATE_NAME
 	if _, ok := state_named(doc, name); ok do return {}, errf("%s: the frame already has state %s", ERR_INVALID, name)
+
 	state := State {
 		name = name,
 	}
+
 	if from != "" && from != "default" {
 		source, ok := state_named(doc, from)
 		if !ok do return {}, unknown_frame_state(doc, from)
 		state.changes = clone_changes(source.changes)
 	}
+
 	out := clone_document(doc)
 	append(&out.states, state)
 	return checked(out)
@@ -355,28 +388,33 @@ child_ids :: proc(box: ^Box) -> [dynamic]string {
 move_children :: proc(root: ^Box, changes: map[string]Change) {
 	lists := make(map[string][dynamic]string)
 	listed := make(map[string]bool)
+
 	for id, change in changes {
 		if change.children != nil {
 			lists[id] = change.children
 			for child in change.children do listed[child] = true
 		}
 	}
+
 	if len(lists) == 0 do return
 
 	nodes := make(map[string]Node)
 	boxes := make(map[string]^Box)
 	box_order: [dynamic]^Box
+
 	walk(root, &nodes, proc(n: Node, _: int, data: rawptr) -> bool {
 		(^map[string]Node)(data)[base_of(n).id] = n
 		_, instance := n.(^Instance)
 		return !instance
 	})
+
 	for _, n in nodes {
 		if box, ok := n.(^Box); ok {
 			boxes[box.id] = box
 			append(&box_order, box)
 		}
 	}
+
 	inside :: proc(n: Node, id: string) -> bool {
 		for v in all_nodes(n) do if base_of(v.node).id == id do return true
 		return false
@@ -385,18 +423,23 @@ move_children :: proc(root: ^Box, changes: map[string]Change) {
 	for id in sorted_keys(lists) {
 		box, ok := boxes[id]
 		if !ok do continue
+
 		next: [dynamic]Node
 		for child in lists[id] {
 			if n, has := nodes[child]; has && !inside(n, id) do append(&next, n)
 		}
+
 		moved := make(map[string]bool)
 		for n in next do moved[base_of(n).id] = true
+
 		kept: [dynamic]Node
 		for child in box.children do if !listed[base_of(child).id] do append(&kept, child)
+
 		for child in kept {
 			at := 0
 			before := -1
 			for c, i in box.children do if c == child {before = i; break}
+
 			outer: for k := before - 1; k >= 0; k -= 1 {
 				for c, i in next {
 					if c == box.children[k] {
@@ -405,8 +448,10 @@ move_children :: proc(root: ^Box, changes: map[string]Change) {
 					}
 				}
 			}
+
 			insert_at(&next, at, child)
 		}
+
 		for other in box_order {
 			if other == box do continue
 			if other.id in lists do continue
@@ -414,6 +459,7 @@ move_children :: proc(root: ^Box, changes: map[string]Change) {
 			for c in other.children do if !moved[base_of(c).id] do append(&rest, c)
 			other.children = rest
 		}
+
 		box.children = next
 	}
 }
@@ -422,10 +468,13 @@ move_children :: proc(root: ^Box, changes: map[string]Change) {
 // state, as the state's card has them on the canvas.
 in_state :: proc(doc: Document, state: string) -> Document {
 	if state == "" do return doc
+
 	out := clone_document(doc)
+
 	for v in all_nodes(out.root) {
 		b := base_of(v.node)
 		b.id = state_id(b.id, state)
 	}
+
 	return out
 }

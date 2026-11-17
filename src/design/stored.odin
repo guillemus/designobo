@@ -24,14 +24,17 @@ store_frame :: proc(doc: Document, lib: ^Library) -> (Stored_Frame, string) {
 	if err := validate(doc); err != "" do return {}, err
 	html, err := write_html(doc, doc.root.id, lib, true)
 	if err != "" do return {}, err
+
 	out := Stored_Frame {
 		html    = html,
 		next_id = doc.next_id,
 	}
+
 	for st in doc.states {
 		append(&out.states, st.name)
 		for layer in sorted_keys(st.changes) do change_rows(&out.changes, st.name, layer, st.changes[layer])
 	}
+
 	return out, ""
 }
 
@@ -39,6 +42,7 @@ change_rows :: proc(rows: ^[dynamic]Change_Row, owner, layer: string, c: Change)
 	row :: proc(rows: ^[dynamic]Change_Row, owner, layer, kind, key, value: string) {
 		append(rows, Change_Row{owner, layer, kind, key, value})
 	}
+
 	for k in sorted_keys(c.css) do row(rows, owner, layer, "css", k, c.css[k])
 	if v, ok := c.text.?; ok do row(rows, owner, layer, "text", "", v)
 	if v, ok := c.markup.?; ok do row(rows, owner, layer, "markup", "", v)
@@ -56,6 +60,7 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 	for r in rows {
 		if r.owner != owner do continue
 		c := out[r.layer]
+
 		switch r.kind {
 		case "css":
 			c.css[r.key] = r.value
@@ -71,19 +76,24 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 			c.state = r.value
 		case "prop":
 			c.props[r.key] = r.value
+
 		case "child":
 			i, ok := atoi(r.key)
 			if !ok || i < 0 || i >= MAX_NODES do return nil, errf("%s: child %s of %s", ERR_INVALID, quote(r.key), quote(r.layer))
 			for len(c.children) <= i do append(&c.children, "")
 			c.children[i] = r.value
+
 		case:
 			return nil, errf("%s: unknown change %s on %s", ERR_INVALID, quote(r.kind), quote(r.layer))
 		}
+
 		out[r.layer] = c
 	}
+
 	for layer, c in out {
 		for id in c.children do if id == "" do return nil, errf("%s: the children of %s skip an index", ERR_INVALID, quote(layer))
 	}
+
 	return out, ""
 }
 
@@ -91,6 +101,7 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	fragment, err := parse_fragment(rewrite_component_tags(s.html, lib))
 	if err != "" do return {}, errf("%s: %s", ERR_INVALID, err)
+
 	el: ^Html_Node
 	for n in fragment {
 		if n.type == .Element {
@@ -106,15 +117,18 @@ load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	_, n, ierr := parse_node_id(id)
 	if ierr != "" || n != 0 do return {}, errf("%s: the root id %s must be <file id>-0", ERR_INVALID, quote(id))
 	name, _ := html_attr(el, "data-name")
+
 	root := new(Box)
 	root.id, root.name, root.clip, root.align = id, clean_name(name), true, .Stretch
 	if root.name == "" do root.name = "Frame"
 	root.w, root.h =
 		fixed(card_side(el, "data-width", DEFAULT_FRAME_W)), fixed(card_side(el, "data-height", DEFAULT_FRAME_H))
+
 	doc := Document {
 		root    = root,
 		next_id = max(1, s.next_id),
 	}
+
 	styles := make(Styles)
 	for d in decls_of_attr(el) do styles[d.prop] = d.value
 	if len(styles) > 0 {
@@ -140,6 +154,7 @@ load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 		if cerr != "" do return {}, cerr
 		append(&doc.states, State{name = name, changes = changes})
 	}
+
 	if err := validate(doc); err != "" do return {}, err
 	return doc, ""
 }

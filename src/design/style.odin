@@ -21,6 +21,7 @@ normalize_prop :: proc(key: string) -> string {
 	has_upper := false
 	for r in key do if unicode.is_upper(r) do has_upper = true
 	if !has_upper do return lower(key)
+
 	s := strings.builder_make()
 	for r, i in key {
 		if unicode.is_upper(r) {
@@ -30,10 +31,12 @@ normalize_prop :: proc(key: string) -> string {
 		}
 		strings.write_rune(&s, r)
 	}
+
 	name := strings.to_string(s)
 	for vendor in ([]string{"webkit-", "moz-", "ms-"}) {
 		if has_prefix(name, vendor) do return concat("-", name)
 	}
+
 	return name
 }
 
@@ -53,6 +56,7 @@ longhands_of :: proc(prop: string) -> []string {
 		for name, i in names do out[i] = concat(prefix, name, suffix)
 		return out
 	}
+
 	switch prop {
 	case "padding":
 		return each("padding-", "", SIDES)
@@ -82,6 +86,7 @@ longhands_of :: proc(prop: string) -> []string {
 		return strs("margin-top")
 	case "margin-block-end":
 		return strs("margin-bottom")
+
 	case "border":
 		out: [dynamic]string
 		for side in SIDES do append(&out, ..border_longhands(side))
@@ -142,6 +147,7 @@ longhands_of :: proc(prop: string) -> []string {
 	case "list-style":
 		return strs("list-style-type")
 	}
+
 	out := make([]string, 1)
 	out[0] = prop
 	return out
@@ -181,16 +187,20 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		warn(sc, d.prop, d.value, "invalid value, ignored", suggestion)
 		return nil
 	}
+
 	value := d.value
+
 	switch d.prop {
 	case "padding", "margin", "border-width", "border-style", "border-color", "inset":
 		values, ok := boxes(split_top(value, ' ')[:])
 		if !ok do return invalid(d, sc, "use 1 to 4 values")
 		return set_decls(longhands_of(d.prop), values[:])
+
 	case "padding-inline", "padding-block", "margin-inline", "margin-block":
 		parts := pair(split_top(value, ' '))
 		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 values")
 		return set_decls(longhands_of(d.prop), parts[:])
+
 	case "padding-inline-start",
 	     "padding-inline-end",
 	     "padding-block-start",
@@ -200,18 +210,23 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	     "margin-block-start",
 	     "margin-block-end":
 		return same_decls(longhands_of(d.prop), value)
+
 	case "border", "border-top", "border-right", "border-bottom", "border-left":
 		width, style, color, ok := border_parts(value)
 		if !ok do return invalid(d, sc, "write it as width style colour, such as 1px solid #e5e7eb")
+
 		targets := SIDES[:]
 		if d.prop != "border" do targets = []string{trim_prefix(d.prop, "border-")}
+
 		out: [dynamic]Decl
 		for side in targets do append(&out, ..set_decls(border_longhands(side), []string{width, style, color})[:])
 		return out
+
 	case "outline":
 		width, style, color, ok := border_parts(value)
 		if !ok do return invalid(d, sc, "write it as width style colour")
 		return set_decls(longhands_of(d.prop), []string{width, style, color})
+
 	case "border-radius":
 		horizontal, _, elliptical := cut_top(value, '/')
 		if elliptical do warn(sc, d.prop, value, "elliptical corners are not supported; the horizontal radii are used", "")
@@ -222,12 +237,15 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		return expand_background(d, sc)
 	case "font":
 		return expand_font(d, sc)
+
 	case "flex":
 		grow, shrink, basis, ok := flex_parts(value)
 		if !ok do return invalid(d, sc, "use flex: 1 to fill the free space")
 		return set_decls(longhands_of(d.prop), []string{grow, shrink, basis})
+
 	case "flex-flow":
 		out: [dynamic]Decl
+
 		for part in split_top(value, ' ') {
 			if contains(part, "wrap") {
 				append(&out, Decl{"flex-wrap", part})
@@ -235,25 +253,32 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			}
 			append(&out, Decl{"flex-direction", part})
 		}
+
 		return out
+
 	case "gap", "grid-gap":
 		parts := pair(split_top(value, ' '))
 		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 lengths")
 		return set_decls(longhands_of("gap"), parts[:])
+
 	case "overflow":
 		parts := pair(split_top(value, ' '))
 		if len(parts) != 2 do return invalid(d, sc, "use hidden")
 		return set_decls(longhands_of(d.prop), parts[:])
+
 	case "text-decoration":
 		// The shorthand resets the longhands it leaves out.
 		lines: [dynamic]string
+
 		style, color, thickness := "solid", "currentcolor", "auto"
+
 		for part in split_top(value, ' ') {
 			p := lower(part)
 			is_line := p == "none"
 			for name in DECORATION_LINE_NAMES do if name == p do is_line = true
 			is_style := false
 			for name in DECORATION_STYLE_NAMES do if name == p do is_style = true
+
 			switch {
 			case is_line:
 				append(&lines, p)
@@ -265,8 +290,10 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 				color = part
 			}
 		}
+
 		if len(lines) == 0 do append(&lines, "none")
 		out: [dynamic]Decl
+
 		append(
 			&out,
 			Decl{"text-decoration-line", join(lines[:], " ")},
@@ -274,7 +301,9 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			Decl{"text-decoration-color", color},
 			Decl{"text-decoration-thickness", thickness},
 		)
+
 		return out
+
 	case "place-items", "place-content", "place-self":
 		parts := pair(split_top(value, ' '))
 		if len(parts) != 2 do return invalid(d, sc, "use 1 or 2 values, such as center")
@@ -285,12 +314,16 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		return expand_grid_area(d, sc)
 	case "grid-row-gap", "grid-column-gap", "-webkit-line-clamp":
 		return same_decls(longhands_of(d.prop), value)
+
 	case "list-style":
+
 		for part in split_top(value, ' ') {
 			if equal_fold(part, "none") do return same_decls(longhands_of(d.prop), "none")
 		}
+
 		return same_decls(longhands_of(d.prop), value)
 	}
+
 	out: [dynamic]Decl
 	append(&out, d)
 	return out
@@ -298,6 +331,7 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 
 border_parts :: proc(value: string) -> (width, style, color: string, ok: bool) {
 	width, style, color = "medium", "none", "currentcolor"
+
 	for part in split_top(value, ' ') {
 		low := lower(part)
 		switch {
@@ -311,6 +345,7 @@ border_parts :: proc(value: string) -> (width, style, color: string, ok: bool) {
 			width = low
 		case is_length(low):
 			width = low
+
 		case:
 			// A var() is taken as the colour, its usual place.
 			if _, is_color := parse_color(low); !is_color && low != "currentcolor" && !has_prefix(low, "var(") {
@@ -319,6 +354,7 @@ border_parts :: proc(value: string) -> (width, style, color: string, ok: bool) {
 			color = part
 		}
 	}
+
 	return width, style, color, true
 }
 
@@ -350,8 +386,10 @@ flex_parts :: proc(value: string) -> (grow, shrink, basis: string, ok: bool) {
 	case len(parts) == 1 && parts[0] == "initial":
 		return "0", "1", "auto", true
 	}
+
 	grow, shrink, basis = "1", "1", "0%"
 	numbers := 0
+
 	for part in parts {
 		if _, is_number := parse_number(part); is_number {
 			switch numbers {
@@ -367,6 +405,7 @@ flex_parts :: proc(value: string) -> (grow, shrink, basis: string, ok: bool) {
 		}
 		basis = part
 	}
+
 	if len(parts) == 0 || len(parts) > 3 do return "", "", "", false
 	return grow, shrink, basis, true
 }
@@ -380,16 +419,20 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	for layer, i in layers {
 		top, last := i == 0, i == len(layers) - 1
 		if !top && !last do continue
+
 		before, after, has_size := cut_top(layer, '/')
 		position_words: [dynamic]string
+
 		for part in split_top(before, ' ') {
 			low := lower(part)
 			switch {
 			case has_prefix(low, "url(") || contains(low, "gradient("):
 				if top do image = part
 			case low == "none":
+
 			case contains(low, "repeat") || low == "space" || low == "round":
 				if top do repeat_ = low
+
 			case low == "center" ||
 			     low == "left" ||
 			     low == "right" ||
@@ -397,6 +440,7 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			     low == "bottom" ||
 			     is_length(low):
 				append(&position_words, low)
+
 			case:
 				if _, ok := parse_color(low); ok || low == "currentcolor" || has_prefix(low, "var(") {
 					if last do color = part
@@ -405,6 +449,7 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 				warn(sc, d.prop, d.value, fmt.aprintf("%s is not supported in background", quote(part)), "")
 			}
 		}
+
 		if has_size && top {
 			rest: [dynamic]string
 			for word in split_top(after, ' ') {
@@ -416,8 +461,10 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			}
 			size = join(rest[:], " ")
 		}
+
 		if len(position_words) > 0 && top do position = join(position_words[:], " ")
 	}
+
 	out: [dynamic]Decl
 	append(
 		&out,
@@ -442,13 +489,16 @@ expand_font :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		case low == "bold" || low == "bolder" || low == "lighter" || is_weight(low):
 			weight = low
 		case:
+
 			size, line_height, has_line_height := cut(part, "/")
 			if !has_line_height do line_height = "normal"
 			family := join(parts[i + 1:], " ")
+
 			if family == "" {
 				warn(sc, d.prop, d.value, "font needs a size and a family", "such as 600 16px/1.5 Inter")
 				return nil
 			}
+
 			out: [dynamic]Decl
 			append(
 				&out,
@@ -461,6 +511,7 @@ expand_font :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 			return out
 		}
 	}
+
 	warn(sc, d.prop, d.value, "font needs a size and a family", "such as 600 16px/1.5 Inter")
 	return nil
 }
@@ -521,29 +572,36 @@ GENERIC_KEYWORDS := map[string]bool {
 pick_family :: proc(value: string, sc: Scope) -> (string, bool) {
 	fallback: string
 	missing: [dynamic]string
+
 	for part in split_top(value, ',') {
 		family := trim(trim_space(part), `"'`)
 		if family == "" || has_prefix(family, "var(") do continue
+
 		if font, ok := lookup_font(family); ok {
 			if len(missing) > 0 do warn(sc, "font-family", value, concat(join(missing[:], ", "), " is not a Google Font"), concat("using ", font.family))
 			return font.family, true
 		}
+
 		if generic, ok := generic_font(lower(family)); ok {
 			if !GENERIC_KEYWORDS[lower(family)] && fallback == "" && len(missing) == 0 do append(&missing, family)
 			if fallback == "" && generic != "" do fallback = generic
 			continue
 		}
+
 		append(&missing, family)
 	}
+
 	if fallback == "" {
 		fallback = "Inter"
 		if len(missing) == 0 do return "", false
 	}
+
 	if len(missing) > 0 {
 		suggestion := concat("using ", fallback, "; pick a family from Google Fonts")
 		if nearest := nearest_fonts(missing[0], 3); len(nearest) > 0 do suggestion = concat(suggestion, ", such as ", join(nearest[:], ", "))
 		warn(sc, "font-family", value, concat(join(missing[:], ", "), " is not a Google Font"), suggestion)
 	}
+
 	return fallback, true
 }
 
@@ -551,13 +609,16 @@ pick_family :: proc(value: string, sc: Scope) -> (string, bool) {
 check_font_face :: proc(t: Typography, sc: Scope) {
 	font, ok := lookup_font(t.font_family)
 	if !ok do return
+
 	available := t.italic ? font.italics : font.weights
 	if len(font.wght) == 2 && t.font_weight >= int(font.wght[0]) && t.font_weight <= int(font.wght[1]) do return
 	for w in available do if w == t.font_weight do return
+
 	weights := make([]string, len(available))
 	for w, i in available do weights[i] = itoa(w)
 	face := concat("weight ", itoa(t.font_weight))
 	if t.italic do face = concat("italic ", face)
+
 	warn(
 		sc,
 		"font-weight",

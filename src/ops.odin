@@ -21,12 +21,14 @@ group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 	outer: for id in ids {
 		fid := frame_of_node(id)
 		if fid == 0 do continue
+
 		for &g in out {
 			if g.frame == fid {
 				append(&g.nodes, id)
 				continue outer
 			}
 		}
+
 		g := Frame_Nodes {
 			frame = fid,
 			nodes = make([dynamic]string, frame_alloc()),
@@ -34,6 +36,7 @@ group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 		append(&g.nodes, id)
 		append(&out, g)
 	}
+
 	return out
 }
 
@@ -45,6 +48,7 @@ editing :: proc(fid: i64) -> ^Design {
 		toast(tprintf("Can't edit %s: %s", f.name, f.err))
 		return nil
 	}
+
 	tx_touch(fid)
 	return f
 }
@@ -81,6 +85,7 @@ set_styles :: proc(id: string, styles: d.Styles) {
 
 move_frames_by :: proc(ids: []string, dx, dy: f64) {
 	if dx == 0 && dy == 0 do return
+
 	tx_begin()
 	for id in ids {
 		f := find_design(app.designs, frame_of_node(id))
@@ -89,6 +94,7 @@ move_frames_by :: proc(ids: []string, dx, dy: f64) {
 		f.x = math.round(f.x + dx)
 		f.y = math.round(f.y + dy)
 	}
+
 	tx_commit()
 }
 
@@ -96,14 +102,18 @@ move_frames_by :: proc(ids: []string, dx, dy: f64) {
 move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 	tx_begin()
 	context.allocator = design_alloc()
+
 	for g in group_by_frame(ids) {
 		f := editing(g.frame)
 		if f == nil do continue
+
 		for id in g.nodes {
 			n := node_of(f, id)
 			if n == nil do continue
+
 			b := d.base_of(n)
 			styles := make(d.Styles)
+
 			shift :: proc(
 				styles: ^d.Styles,
 				near: Maybe(f64),
@@ -117,12 +127,15 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 					styles[near_key] = d.px((near.? or_else 0) + delta)
 				}
 			}
+
 			shift(&styles, b.x, b.right, "left", "right", dx)
 			shift(&styles, b.y, b.bottom, "top", "bottom", dy)
+
 			doc, _, err := d.update_styles(f.doc, {id}, styles, false)
 			if !edited(f, doc, err) do break
 		}
 	}
+
 	tx_commit()
 }
 
@@ -130,12 +143,14 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 move_nodes_into :: proc(ids: []string, parent: string, index: int) {
 	tx_begin()
 	context.allocator = design_alloc()
+
 	if f := editing(frame_of_node(parent)); f != nil {
 		for id, k in ids {
 			doc, err := d.move(f.doc, id, d.Into{parent_id = parent, index = index + k})
 			if !edited(f, doc, err) do break
 		}
 	}
+
 	tx_commit()
 }
 
@@ -144,16 +159,20 @@ commit_node_box :: proc(id: string, edges: r.Snap_Edges) {
 	ref, ok := r.st.node_ids[id]
 	if !ok do return
 	n := r.st.frames[ref.frame].nodes[ref.node]
+
 	context.allocator = design_alloc()
 	styles := make(d.Styles)
+
 	if .Left in edges || .Right in edges {
 		styles["width"] = d.px(f64(n.w))
 		if n.absolute do styles["left"], styles["right"] = d.px(f64(n.x)), ""
 	}
+
 	if .Top in edges || .Bottom in edges {
 		styles["height"] = d.px(f64(n.h))
 		if n.absolute do styles["top"], styles["bottom"] = d.px(f64(n.y)), ""
 	}
+
 	set_styles(id, styles)
 }
 
@@ -172,13 +191,16 @@ commit_frame_box :: proc(fid: i64, x, y, w, h: f64) {
 // remove_design takes frame fid off the page; the open change deletes it.
 remove_design :: proc(fid: i64) {
 	tx_touch(fid)
+
 	p := app.designs
+
 	for f, i in p.frames {
 		if f.id == fid {
 			ordered_remove(&p.frames, i)
 			break
 		}
 	}
+
 	for f, i in app.frames {
 		if f.id == fid {
 			ordered_remove(&app.frames, i)
@@ -189,20 +211,26 @@ remove_design :: proc(fid: i64) {
 
 delete_selection :: proc() {
 	if len(app.selection) == 0 do return
+
 	tx_begin()
+
 	for &g in group_by_frame(app.selection[:]) {
 		whole := false
 		for id in g.nodes do if is_root(id) do whole = true
+
 		if whole {
 			remove_design(g.frame)
 			continue
 		}
+
 		f := editing(g.frame)
 		if f == nil do continue
+
 		context.allocator = design_alloc()
 		doc, _, err := d.delete_nodes(f.doc, g.nodes[:])
 		edited(f, doc, err)
 	}
+
 	clear_selection()
 	tx_commit()
 }
@@ -224,14 +252,18 @@ rename_node :: proc(node, name: string) {
 // Duplicates the selection beside itself: frames to the right, layers just after themselves.
 duplicate_selection :: proc() {
 	if len(app.selection) == 0 do return
+
 	end_text_edit()
 	tx_begin()
 	picked := make([dynamic]string, frame_alloc())
+
 	for g in group_by_frame(app.selection[:]) {
 		f := editing(g.frame)
 		if f == nil do continue
+
 		whole := false
 		for id in g.nodes do if is_root(id) do whole = true
+
 		context.allocator = design_alloc()
 		if whole {
 			dup, err := new_design(
@@ -246,27 +278,33 @@ duplicate_selection :: proc() {
 				toast(err)
 				continue
 			}
+
 			tx_made(dup.id)
 			append(&picked, frame_key(dup.id))
 			continue
 		}
+
 		for id in g.nodes {
 			doc, copied, err := d.duplicate(f.doc, id, nil)
 			if !edited(f, doc, err) do break
+
 			// A copy placed by coordinates lands beside the original, not on it.
 			if n := node_of(f, copied.id); n != nil && d.base_of(n).absolute {
 				b := d.base_of(n)
 				styles := make(d.Styles)
 				if v, ok := b.x.?; ok do styles["left"] = d.px(v + 10)
 				if v, ok := b.y.?; ok do styles["top"] = d.px(v + 10)
+
 				if len(styles) > 0 {
 					moved, _, merr := d.update_styles(f.doc, {copied.id}, styles, false)
 					edited(f, moved, merr)
 				}
 			}
+
 			append(&picked, strings.clone(copied.id, frame_alloc()))
 		}
 	}
+
 	tx_commit()
 	select_only(..picked[:])
 }
@@ -293,9 +331,11 @@ create_frame :: proc(x, y, w, h: f64, name := "Frame") -> i64 {
 		if err != "" do toast(err)
 		else do id = f.id
 	}
+
 	if id != 0 do tx_made(id)
 	tx_commit()
 	if id != 0 do select_only(frame_key(id))
+
 	return id
 }
 
@@ -303,6 +343,7 @@ create_frame :: proc(x, y, w, h: f64, name := "Frame") -> i64 {
 add_layer :: proc(fid: i64, x, y: f64, tag, name, style, content: string) -> string {
 	tx_begin()
 	id: string
+
 	if f := editing(fid); f != nil {
 		context.allocator = design_alloc()
 		html := strings.clone(
@@ -317,11 +358,14 @@ add_layer :: proc(fid: i64, x, y: f64, tag, name, style, content: string) -> str
 				tag,
 			),
 		)
+
 		doc, res, err := d.insert_html(f.doc, d.Into{parent_id = f.doc.root.id}, html, &app.designs.lib)
 		if edited(f, doc, err) && len(res.ids) > 0 do id = strings.clone(res.ids[0], frame_alloc())
 	}
+
 	tx_commit()
 	if id != "" do select_only(id)
+
 	return id
 }
 
@@ -329,18 +373,24 @@ add_layer :: proc(fid: i64, x, y: f64, tag, name, style, content: string) -> str
 commit_text_edit :: proc() {
 	te := &r.st.te
 	if !te.active do return
+
 	id := string(te.id[:])
 	n := r.text_edit_state()
+
 	// ed.out is the renderer's scratch buffer; the document keeps the text, so it gets a copy.
 	state := strings.clone(string(r.st.ed.out[:n]), design_alloc())
 	head, _, content := strings.partition(state, "\n")
 	if len(head) == len(state) do return
+
 	f := find_design(app.designs, frame_of_node(id))
 	if f == nil || !read_design(app.designs, f) do return
+
 	t, is_text := node_of(f, id).(^d.Text)
 	if !is_text do return
+
 	was := d.plain_text(t)
 	if was == content do return
+
 	// Runs are "end\tformat" with formats indexing the spans as they were.
 	spans := make([dynamic]d.Span, frame_alloc())
 	if len(t.spans) > 0 {
@@ -357,11 +407,13 @@ commit_text_edit :: proc() {
 			from = end
 		}
 	}
+
 	tx_begin()
 	if editing(f.id) != nil {
 		context.allocator = design_alloc()
 		doc, err := d.edit_text(f.doc, id, was, content, spans[:], len(t.spans) > 0)
 		edited(f, doc, err)
 	}
+
 	tx_commit()
 }

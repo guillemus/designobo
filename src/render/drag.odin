@@ -56,9 +56,11 @@ node_drag_begin :: proc(ids: string) -> bool {
 	clear(&d.moved)
 	clear(&d.origins)
 	clear(&d.target)
+
 	layout_dirty_frames()
 	ai := -1
 	list := ids
+
 	for id in strings.split_lines_iterator(&list) {
 		ref, ok := st.node_ids[id]
 		if !ok || ref.node == 0 || (ai >= 0 && int(ref.frame) != ai) {
@@ -67,12 +69,15 @@ node_drag_begin :: proc(ids: string) -> bool {
 		ai = int(ref.frame)
 		append(&d.moved, int(ref.node))
 	}
+
 	if ai < 0 {
 		return false
 	}
+
 	fr := &st.frames[ai]
 	slice.sort(d.moved[:])
 	kept := 0
+
 	for i in d.moved {
 		if kept > 0 && i < int(fr.nodes[d.moved[kept - 1]].end) {
 			continue
@@ -88,23 +93,28 @@ node_drag_begin :: proc(ids: string) -> bool {
 		d.free = d.free && n.absolute
 		append(&d.origins, [2]f32{n.box.x, n.box.y})
 	}
+
 	clear(&d.root)
 	append(&d.root, frame_id(fr))
 	clear(&d.orig)
 	append(&d.orig, ..fr.nodes[:])
+
 	first := &fr.nodes[d.moved[0]]
 	append(&d.target, str_get(fr, fr.nodes[first.parent].id))
+
 	d.index = 0
 	for c := int(first.parent) + 1; c < d.moved[0]; c = int(fr.nodes[c].end) {
 		if !slice.contains(d.moved[:], c) {
 			d.index += 1
 		}
 	}
+
 	if !d.free {
 		for i in d.moved {
 			fr.nodes[i].lifted = true
 		}
 	}
+
 	d.active = true
 	st.dirty = true
 	return true
@@ -120,14 +130,17 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	if !d.active {
 		return
 	}
+
 	d.dx, d.dy = dx, dy
 	ai := frame_slot(string(d.root[:]))
 	if ai < 0 {
 		d.active = false
 		return
 	}
+
 	fr := &st.frames[ai]
 	st.dirty = true
+
 	if d.free {
 		copy(fr.nodes[:], d.orig[:])
 		for i in d.moved {
@@ -148,19 +161,24 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	chain: [MAX_DEPTH]int
 	depth := containers_at(fr, px, py, chain[:])
 	deepest := depth > 0 ? chain[depth - 1] : -1
+
 	t := -1
 	if ref, ok := st.node_ids[string(d.target[:])]; ok && int(ref.frame) == ai && container(fr, int(ref.node)) {
 		t = int(ref.node)
 	}
+
 	margin := f32(LEAVE_PX / st.cam.zoom)
 	near := t >= 0 && rect_contains(rect_expand(paint_box(&fr.nodes[t]), margin), px, py)
+
 	if !near || (deepest > t && deepest < int(fr.nodes[t].end)) {
 		t = deepest
 	}
+
 	if t < 0 {
 		drop_at(ai, "", 0)
 		return
 	}
+
 	// Near a box's leading or trailing edge the layers go beside it, so rows that are boxes
 	// themselves (a sidebar item) can be reordered instead of only nested into.
 	if p := int(fr.nodes[t].parent); t > 0 && !fr.nodes[t].absolute && container(fr, p) {
@@ -169,7 +187,9 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 		if fr.nodes[p].layout == .Row || fr.nodes[p].layout == .Grid {
 			lo, size, at = b.x, b.w, px
 		}
+
 		zone := min(size * EDGE_SHARE, f32(EDGE_PX / st.cam.zoom))
+
 		if at < lo + zone || at > lo + size - zone {
 			t = p
 		}
@@ -183,10 +203,12 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 		if child.lifted {
 			continue
 		}
+
 		pos += 1
 		if child.absolute {
 			continue
 		}
+
 		b := child.box
 		ahead: bool
 		switch {
@@ -197,10 +219,12 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 		case:
 			ahead = b.y + b.h * 0.5 < py
 		}
+
 		if ahead {
 			index = pos
 		}
 	}
+
 	drop_at(ai, str_get(fr, c.id), index)
 }
 
@@ -211,6 +235,7 @@ drop_at :: proc(ai: int, target: string, index: int) {
 	if d.applied && string(d.target[:]) == target && d.index == index {
 		return
 	}
+
 	clear(&d.target)
 	append(&d.target, target)
 	d.index = index
@@ -221,6 +246,7 @@ drop_at :: proc(ai: int, target: string, index: int) {
 	for i in d.moved {
 		fr.nodes[i].lifted = true
 	}
+
 	at := -1
 	if target != "" {
 		for &n, i in fr.nodes {
@@ -230,11 +256,13 @@ drop_at :: proc(ai: int, target: string, index: int) {
 			}
 		}
 	}
+
 	if at >= 0 {
 		clear(&d.scratch)
 		emit_tree(fr, &d.scratch, 0, at, index)
 		copy(fr.nodes[:], d.scratch[:])
 	}
+
 	reindex_nodes(ai)
 	fr.dirty = true
 	st.dirty = true
@@ -247,24 +275,29 @@ emit_tree :: proc(fr: ^Frame, out: ^[dynamic]Node, i, target, index: int) {
 	append(out, fr.nodes[i])
 	placed := i != target
 	pos := 0
+
 	for c := i + 1; c < int(fr.nodes[i].end); c = int(fr.nodes[c].end) {
 		if fr.nodes[c].lifted {
 			continue
 		}
+
 		if !placed && pos == index {
 			for m in st.ed.drag.moved {
 				emit_tree(fr, out, m, -1, 0)
 			}
 			placed = true
 		}
+
 		emit_tree(fr, out, c, target, index)
 		pos += 1
 	}
+
 	if !placed {
 		for m in st.ed.drag.moved {
 			emit_tree(fr, out, m, -1, 0)
 		}
 	}
+
 	out[at].end = u32(len(out))
 }
 
@@ -285,9 +318,11 @@ container :: proc(fr: ^Frame, i: int) -> bool {
 	if n.kind != .Box || n.layout == .None || n.lifted {
 		return false
 	}
+
 	if strings.contains_rune(str_get(fr, n.id), '/') {
 		return false
 	}
+
 	return int(n.end) == i + 1 || !strings.contains_rune(str_get(fr, fr.nodes[i + 1].id), '/')
 }
 
@@ -296,18 +331,21 @@ container :: proc(fr: ^Frame, i: int) -> bool {
 containers_at :: proc(fr: ^Frame, px, py: f32, out: []int) -> int {
 	count := 0
 	i := 0
+
 	for i < len(fr.nodes) && count < len(out) {
 		n := &fr.nodes[i]
 		if n.lifted || !rect_contains(n.bounds, px, py) || n.opacity <= 0.002 {
 			i = int(n.end)
 			continue
 		}
+
 		if node_contains(n, px, py) && container(fr, i) {
 			out[count] = i
 			count += 1
 		}
 		i += 1
 	}
+
 	return count
 }
 
@@ -317,9 +355,11 @@ offset_node :: proc(n: ^Node, dx, dy: f32) {
 	if .Left in n.anchors || .Right not_in n.anchors {
 		n.x += dx
 	}
+
 	if .Right in n.anchors {
 		n.right -= dx
 	}
+
 	if .Top in n.anchors || .Bottom not_in n.anchors {
 		n.y += dy
 	}
@@ -335,16 +375,19 @@ node_drag_end :: proc(keep: bool) -> (drop: Drop, parent: string, index: int) {
 	if !d.active {
 		return
 	}
+
 	d.active = false
 	st.dirty = true
 	ai := frame_slot(string(d.root[:]))
 	if ai < 0 {
 		return
 	}
+
 	fr := &st.frames[ai]
 	for &n in fr.nodes {
 		n.lifted = false
 	}
+
 	changed := false
 	for n, i in fr.nodes {
 		if n.id != d.orig[i].id {
@@ -352,12 +395,14 @@ node_drag_end :: proc(keep: bool) -> (drop: Drop, parent: string, index: int) {
 			break
 		}
 	}
+
 	switch {
 	case d.free && keep:
 		return .Offset, "", 0
 	case !d.free && keep && changed && len(d.target) > 0:
 		return .Into, string(d.target[:]), d.index
 	}
+
 	copy(fr.nodes[:], d.orig[:])
 	reindex_nodes(ai)
 	fr.dirty = true
@@ -380,10 +425,12 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 	if !ok || ref.node == 0 {
 		return false
 	}
+
 	layout_dirty_frames()
 	fr := &st.frames[ref.frame]
 	n := &fr.nodes[ref.node]
 	parent := fr.nodes[n.parent].box
+
 	if .Left in edges || .Right in edges {
 		n.w, n.w_mode, n.pct_w = f32(max(w, 1)), .Fixed, 0
 		if n.absolute {
@@ -391,6 +438,7 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 			n.anchors += {.Left}
 		}
 	}
+
 	if .Top in edges || .Bottom in edges {
 		n.h, n.h_mode, n.pct_h = f32(max(h, 1)), .Fixed, 0
 		if n.absolute {
@@ -398,6 +446,7 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 			n.anchors += {.Top}
 		}
 	}
+
 	fr.dirty = true
 	st.dirty = true
 	return true
@@ -408,18 +457,22 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 lift_offset :: proc(fr: ^Frame, i: int) -> [2]f32 {
 	d := &st.ed.drag
 	n := &fr.nodes[i]
+
 	if !n.lifted || !d.active {
 		return {}
 	}
+
 	k := 0
 	for j in 0 ..< i {
 		if fr.nodes[j].lifted {
 			k += 1
 		}
 	}
+
 	if k >= len(d.origins) {
 		return {}
 	}
+
 	o := d.origins[k]
 	return {o.x + f32(d.dx) - n.box.x, o.y + f32(d.dy) - n.box.y}
 }
@@ -432,13 +485,16 @@ draw_node_drag :: proc() {
 	if !d.active || d.free {
 		return
 	}
+
 	ai := frame_slot(string(d.root[:]))
 	if ai < 0 {
 		return
 	}
+
 	fr := &st.frames[ai]
 	px := st.dpr
 	t := frame_xform(fr)
+
 	if ref, ok := st.node_ids[string(d.target[:])]; ok && int(ref.frame) == ai {
 		n := &fr.nodes[ref.node]
 		box := xform_rect(t, paint_box(n))
@@ -450,16 +506,19 @@ draw_node_drag :: proc() {
 				if !slot.lifted {
 					continue
 				}
+
 				inner := Rect {
 					n.box.x + n.padding[3],
 					n.box.y + n.padding[0],
 					n.box.w - n.padding[1] - n.padding[3],
 					n.box.h - n.padding[0] - n.padding[2],
 				}
+
 				line := Rect{inner.x, slot.box.y + slot.box.h * 0.5, inner.w, 0}
 				if n.layout == .Row || n.layout == .Grid {
 					line = {slot.box.x + slot.box.w * 0.5, inner.y, 0, inner.h}
 				}
+
 				r := xform_rect(t, line)
 				fill_rect(
 					{r.x - (r.w == 0 ? px : 0), r.y - (r.h == 0 ? px : 0), max(r.w, 2 * px), max(r.h, 2 * px)},
@@ -469,6 +528,7 @@ draw_node_drag :: proc() {
 			}
 		}
 	}
+
 	view := Rect{0, 0, st.css_w * st.dpr, st.css_h * st.dpr}
 	for i := 0; i < len(fr.nodes); {
 		n := &fr.nodes[i]
@@ -476,6 +536,7 @@ draw_node_drag :: proc() {
 			i += 1
 			continue
 		}
+
 		o := lift_offset(fr, i)
 		lift := t
 		lift.ox += o.x * t.scale
@@ -490,9 +551,11 @@ draw_tag :: proc(text: string, x, y: f32, color: Color) {
 	if !font_drawable(st.ui_font) {
 		return
 	}
+
 	text := text
 	buf: [TAG_CHARS * 4 + 3]u8
 	chars := 0
+
 	for _, at in text {
 		if chars == TAG_CHARS {
 			n := copy(buf[:], text[:at])
@@ -502,16 +565,19 @@ draw_tag :: proc(text: string, x, y: f32, color: Color) {
 		}
 		chars += 1
 	}
+
 	px := LABEL_PX * st.dpr
 	cur := Clip_Frame {
 		clip    = NO_CLIP,
 		opacity = 1,
 	}
+
 	pen := x
 	for g in shaped_glyphs(shape_plain(st.ui_font, text)) {
 		if .Hidden not_in g.flags && .Space not_in g.flags {
 			push_glyph(int(g.font), g.id, px, pen + g.ox * px, math.round(y) - g.oy * px, color, &cur, 1)
 		}
+
 		pen += g.adv * px
 	}
 }
@@ -522,17 +588,21 @@ draw_saving :: proc() {
 	if len(st.saving) == 0 {
 		return
 	}
+
 	phase := f32(math.sin(host_now() / SAVING_PERIOD_MS * 2 * math.PI))
 	veil := with_alpha(st.background, 0.32 + 0.14 * phase)
+
 	ids := string(st.saving[:])
 	for id in strings.split_lines_iterator(&ids) {
 		ref, ok := st.node_ids[id]
 		if !ok {
 			continue
 		}
+
 		fr := &st.frames[ref.frame]
 		n := &fr.nodes[ref.node]
 		box, sc := node_overlay(fr, n)
+
 		defer st.batch.space = DEVICE_SPACE
 		batch_push(
 			&st.batch,
@@ -546,5 +616,6 @@ draw_saving :: proc() {
 			},
 		)
 	}
+
 	st.more_frames = true
 }

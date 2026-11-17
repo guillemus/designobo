@@ -26,20 +26,24 @@ seed :: proc() -> bool {
 		fmt.eprintfln("designobo: no fixtures in %s", dir)
 		return false
 	}
+
 	db_begin()
 	images, _ := os.read_all_directory_by_path(fmt.tprintf("%s/images", dir), context.allocator)
 	for f in images {
 		bytes, rerr := os.read_entire_file(f.fullpath, context.allocator)
 		if rerr == nil do db_exec(`INSERT OR IGNORE INTO images (sha, bytes) VALUES (?, ?)`, f.name, Blob(bytes))
 	}
+
 	db_exec(string(sql))
 	db_commit()
+
 	fmt.printfln(
 		"designobo: seeded %d projects with %d images from %s",
 		strings.count(string(sql), "INSERT INTO projects"),
 		len(images),
 		dir,
 	)
+
 	return true
 }
 

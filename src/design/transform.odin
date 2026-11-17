@@ -13,25 +13,30 @@ transform_decl :: proc(c: ^Computer, d: Decl) -> bool {
 			st.transform = nil
 			return true
 		}
+
 		fns, ok := transform_fns(c, d)
 		if !ok do return false
 		st.transform = fns
+
 	case "translate":
 		if v == "none" {
 			st.translate = nil
 			return true
 		}
+
 		fn, ok := translate_fn(c, split_top(v, ' ')[:], 3)
 		if !ok {
 			bad(c, d, "use one or two lengths, such as 0 -2px or -50% -50%")
 			return false
 		}
 		st.translate = fn
+
 	case "rotate":
 		if v == "none" {
 			st.rotate = nil
 			return true
 		}
+
 		deg, ok := degrees(trim_prefix(v, "z "))
 		if !ok {
 			bad(c, d, "use an angle around z, such as 45deg")
@@ -41,17 +46,20 @@ transform_decl :: proc(c: ^Computer, d: Decl) -> bool {
 			kind = .Rotate,
 			x = Length{value = deg},
 		}
+
 	case "scale":
 		if v == "none" {
 			st.scale = nil
 			return true
 		}
+
 		fn, ok := scale_fn(split_top(v, ' ')[:], 3)
 		if !ok {
 			bad(c, d, "use one or two positive numbers, such as 0.98")
 			return false
 		}
 		st.scale = fn
+
 	case "transform-origin":
 		origin, ok := transform_origin(c, v)
 		if !ok {
@@ -93,6 +101,7 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			case "translate3d":
 				ok = ok && len(values) == 3
 			}
+
 		case "scale", "scalex", "scaley", "scale3d":
 			arity := 2
 			switch name {
@@ -114,6 +123,7 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			case "scale3d":
 				ok = ok && len(values) == 3
 			}
+
 		case "rotate", "rotatez":
 			fn.kind, ok = .Rotate, len(values) == 1
 			if ok do fn.x.value, ok = degrees(values[0])
@@ -121,6 +131,7 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			fn, ok = skew_fn(values, name)
 		case "translatez", "scalez":
 			continue
+
 		case:
 			if identity_fn(values) do continue
 			problem := concat(name, "() is not supported")
@@ -128,6 +139,7 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			warn(c.sc, d.prop, part, problem, "use translate(), rotate(), scale() and skew()")
 			continue
 		}
+
 		if !ok {
 			bad(
 				c,
@@ -136,6 +148,7 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 			)
 			return nil, false
 		}
+
 		append(&fns, fn)
 	}
 	return fns, true
@@ -155,15 +168,18 @@ identity_fn :: proc(args: []string) -> bool {
 // translate_fn reads up to arity lengths, x then y; a third (z) has no 2D effect.
 translate_fn :: proc(c: ^Computer, values: []string, arity: int) -> (Transform_Fn, bool) {
 	if len(values) == 0 || len(values) > arity do return {}, false
+
 	fn := Transform_Fn {
 		kind = .Translate,
 	}
+
 	for value, i in values[:min(len(values), 2)] {
 		l, ok := translate_length(c, value)
 		if !ok do return {}, false
 		if i == 0 do fn.x = l
 		else do fn.y = l
 	}
+
 	return fn, true
 }
 
@@ -178,12 +194,14 @@ translate_length :: proc(c: ^Computer, value: string) -> (Length, bool) {
 scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
 	if len(values) == 0 || len(values) > arity do return {}, false
 	factors: [2]f64
+
 	for value, i in values[:min(len(values), 2)] {
 		v, ok := parse_number(value)
 		if pct, is_pct := is_percent(value); is_pct do v, ok = pct / 100, true
 		if !ok || v < 0 || v > 1000 do return {}, false
 		factors[i] = round4(v)
 	}
+
 	if len(values) == 1 do factors[1] = factors[0]
 	return Transform_Fn{.Scale, Length{value = factors[0]}, Length{value = factors[1]}}, true
 }
@@ -199,11 +217,13 @@ degrees :: proc(value: string) -> (f64, bool) {
 skew_fn :: proc(values: []string, name: string) -> (Transform_Fn, bool) {
 	if len(values) == 0 || len(values) > 2 || (name != "skew" && len(values) != 1) do return {}, false
 	degs: [2]f64
+
 	for value, i in values {
 		v, ok := degrees(value)
 		if !ok || abs(math.remainder(v, 180)) > 89 do return {}, false
 		degs[i] = v
 	}
+
 	if name == "skewy" do degs[0], degs[1] = 0, degs[0]
 	return Transform_Fn{.Skew, Length{value = degs[0]}, Length{value = degs[1]}}, true
 }
@@ -216,6 +236,7 @@ transform_origin :: proc(c: ^Computer, v: string) -> (Origin, bool) {
 
 	center := Length{50, true}
 	origin := Origin{center, center}
+
 	read :: proc(c: ^Computer, word: string) -> (l: Length, axis: int, ok: bool) {
 		switch word {
 		case "left":
@@ -229,16 +250,19 @@ transform_origin :: proc(c: ^Computer, v: string) -> (Origin, bool) {
 		case "center":
 			return Length{50, true}, -1, true
 		}
+
 		l, ok = translate_length(c, word)
 		return l, -1, ok
 	}
 
 	first, first_axis, ok := read(c, words[0])
 	if !ok do return {}, false
+
 	if len(words) == 1 {
 		origin[max(first_axis, 0)] = first
 		return origin, true
 	}
+
 	second, second_axis, ok2 := read(c, words[1])
 	if !ok2 || (first_axis >= 0 && first_axis == second_axis) do return {}, false
 	if first_axis == 1 || second_axis == 0 do return Origin{second, first}, true
@@ -252,6 +276,7 @@ style_transforms :: proc(st: ^Style) -> [dynamic]Transform_Fn {
 	for prop in ([]Maybe(Transform_Fn){st.translate, st.rotate, st.scale}) {
 		if fn, ok := prop.?; ok do append(&fns, fn)
 	}
+
 	append(&fns, ..st.transform[:])
 	return fns
 }
@@ -269,11 +294,14 @@ transform_css :: proc(fns: []Transform_Fn) -> string {
 			case:
 				parts[i] = concat("translate(", length_css(fn.x), ", ", length_css(fn.y), ")")
 			}
+
 		case .Scale:
 			parts[i] = concat("scale(", factor_css(fn.x.value), ")")
 			if fn.x != fn.y do parts[i] = concat("scale(", factor_css(fn.x.value), ", ", factor_css(fn.y.value), ")")
+
 		case .Rotate:
 			parts[i] = concat("rotate(", factor_css(fn.x.value), "deg)")
+
 		case .Skew:
 			switch {
 			case fn.y.value == 0:

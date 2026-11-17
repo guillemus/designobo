@@ -20,9 +20,11 @@ expand_with :: proc(doc: Document, state: string, props: map[string]string, lib:
 	e := Expander {
 		lib = lib,
 	}
+
 	// Each state is a card of its own, at the size the state gives the frame.
 	root, size := expander_frame(&e, doc, state, {doc_file_id(doc)}, 0)
 	root = apply_props(root, props, signature_of(doc))
+
 	// A frame that fits its content keeps doing so in every state that doesn't size it, so the
 	// renderer lays it out instead of drawing the stored size.
 	if v, ok := size.w.?; ok {
@@ -30,11 +32,13 @@ expand_with :: proc(doc: Document, state: string, props: map[string]string, lib:
 	} else if doc.hug_w {
 		root.w = SIZE_HUG
 	}
+
 	if v, ok := size.h.?; ok {
 		root.h = v
 	} else if doc.hug_h {
 		root.h = SIZE_HUG
 	}
+
 	drop_hidden(root)
 	return Document{root = root, next_id = doc.next_id}
 }
@@ -42,10 +46,12 @@ expand_with :: proc(doc: Document, state: string, props: map[string]string, lib:
 // needs_expansion reports a document that draws differently in state from how it is stored.
 needs_expansion :: proc(doc: Document, state: string) -> bool {
 	if state != "" do return true
+
 	for v in all_nodes(doc.root) {
 		_, instance := v.node.(^Instance)
 		if instance || base_of(v.node).hidden do return true
 	}
+
 	return false
 }
 
@@ -77,6 +83,7 @@ expander_frame :: proc(e: ^Expander, doc: Document, state: string, stack: []i64,
 	for s in picked {
 		for id, change in settings_of(s.changes) do settings[id] = merge_change(settings[id], change)
 	}
+
 	instances_in(e, root, inherited_with(root_inherited(), root.text_style), stack, depth, settings)
 
 	size: Root_Size
@@ -86,6 +93,7 @@ expander_frame :: proc(e: ^Expander, doc: Document, state: string, stack: []i64,
 		if h, ok := sized.h.?; ok do size.h = h
 		root = apply_changes(root, changes)
 	}
+
 	return root, size
 }
 
@@ -114,14 +122,17 @@ settle :: proc(inst: ^Instance, settings: map[string]Change) {
 // settings_of are the changes that set instances' state or props.
 settings_of :: proc(changes: map[string]Change) -> map[string]Change {
 	out: map[string]Change
+
 	for id, change in changes {
 		if !change_sets_instance(change) do continue
 		if out == nil do out = make(map[string]Change)
+
 		out[id] = Change {
 			state = change.state,
 			props = change.props,
 		}
 	}
+
 	return out
 }
 
@@ -146,6 +157,7 @@ expander_component :: proc(
 ) {
 	root, size := expander_frame(e, c.doc, inst.state, with_stack(stack, c.file), depth + 1)
 	root = apply_props(root, inst.props, signature_of(c.doc))
+
 	if len(inst.css) > 0 {
 		changes := make(map[string]Change)
 		changes[root.id] = Change {
@@ -153,6 +165,7 @@ expander_component :: proc(
 		}
 		root = apply_changes(root, changes)
 	}
+
 	return root, size
 }
 
@@ -173,6 +186,7 @@ expander_instance :: proc(
 ) -> ^Box {
 	in_stack := false
 	for f in stack do if f == inst.component do in_stack = true
+
 	c, ok := lookup(e.lib, inst.component)
 	switch {
 	case !ok:
@@ -193,14 +207,17 @@ expander_instance :: proc(
 	for child in inst.children {
 		holder, is_box := child.(^Box)
 		if !is_box do continue
+
 		name := holder.slot.? or_else ""
 		target, found := slots[name]
 		if contains(name, "/") do target, found = nested_slot(root, inst.id, name)
 		if !found || len(holder.children) == 0 do continue
+
 		content := new(Box)
 		content.children = holder.children
 		written := inherited_with(in_, holder.text_style)
 		instances_in(e, content, written, stack, depth, host)
+
 		if at, has := inherited_at(root, target, in_).?; has do propagate_text(content.children[:], written, at)
 		target.children = content.children
 	}
@@ -213,6 +230,7 @@ expander_instance :: proc(
 			root.w = SIZE_HUG
 		}
 	}
+
 	if !inst.sized_h {
 		if v, has := size.h.?; has {
 			root.h = v
@@ -220,6 +238,7 @@ expander_instance :: proc(
 			root.h = SIZE_HUG
 		}
 	}
+
 	return root
 }
 
@@ -228,14 +247,17 @@ expander_instance :: proc(
 nested_slot :: proc(root: ^Box, instance_id, name: string) -> (^Box, bool) {
 	i := strings.last_index(name, "/")
 	prefix, slot := concat(derived_id(instance_id, name[:i]), "/"), name[i + 1:]
+
 	for v in all_nodes(root) {
 		box, ok := v.node.(^Box)
 		if !ok do continue
+
 		own, under := cut_prefix(box.id, prefix)
 		if under && !contains(own, "/") {
 			if s, has := box.slot.?; has && s == slot do return box, true
 		}
 	}
+
 	return nil, false
 }
 
@@ -245,12 +267,15 @@ inherited_at :: proc(root, target: ^Box, in_: Inherited) -> Maybe(Inherited) {
 	rec :: proc(b, target: ^Box, in_: Inherited, found: ^Maybe(Inherited)) {
 		in_ := inherited_with(in_, b.text_style)
 		if b == target do found^ = in_
+
 		for child in b.children {
 			if box, ok := child.(^Box); ok && found^ == nil do rec(box, target, in_, found)
 		}
 	}
+
 	found: Maybe(Inherited)
 	rec(root, target, in_, &found)
+
 	return found
 }
 
@@ -265,6 +290,7 @@ place :: proc(root: ^Box, inst: ^Instance) {
 	// A component's root is a frame root, a stacking context, also where it is placed.
 	b.isolate = b.isolate || under_content(root)
 	b.grid_column, b.grid_row, b.justify_self = inst.grid_column, inst.grid_row, inst.justify_self
+
 	if len(inst.transforms) > 0 do b.transforms, b.origin = inst.transforms, inst.origin
 	if inst.to != "" do b.to = inst.to
 	if inst.opacity != nil do b.opacity = inst.opacity
@@ -276,6 +302,7 @@ place :: proc(root: ^Box, inst: ^Instance) {
 placeholder :: proc(inst: ^Instance, reason: string) -> ^Box {
 	box := new(Box)
 	box.base = inst.base
+
 	box.fill = Solid {
 		color = Color{254, 242, 242, 255},
 	}
@@ -283,18 +310,22 @@ placeholder :: proc(inst: ^Instance, reason: string) -> ^Box {
 		color = Color{239, 68, 68, 255},
 		width = Sides{1, 1, 1, 1},
 	}
+
 	box.layout, box.align, box.justify, box.padding = .Column, .Center, .Center, Sides{8, 12, 8, 12}
 	box.name = concat(inst.name, " (", reason, ")")
 	if !inst.sized_w do box.w = fixed(160)
 	if !inst.sized_h do box.h = fixed(40)
+
 	typo := DEFAULT_TYPOGRAPHY
 	typo.font_size, typo.color = 12, Color{185, 28, 28, 255}
 	t := new(Text)
 	t.id, t.name, t.w, t.h = concat(inst.id, "/missing"), reason, SIZE_HUG, SIZE_HUG
 	t.typography = typo
 	t.text = concat(inst.name, ": ", reason)
+
 	box.children = make([dynamic]Node)
 	append(&box.children, t)
+
 	return box
 }
 
@@ -303,22 +334,29 @@ placeholder :: proc(inst: ^Instance, reason: string) -> ^Box {
 // data-prop has expanded into a box by now, which may look like a text.
 apply_props :: proc(root: ^Box, props: map[string]string, sig: Signature) -> ^Box {
 	if len(props) == 0 do return root
+
 	for v in all_nodes(root) {
 		n := v.node
 		b := base_of(n)
 		value, ok := props[b.prop]
 		if b.prop == "" || !ok || contains(b.id, "/") do continue
+
 		param, _ := sig_param(sig, b.prop)
+
 		if text, is_text := text_of_layer(n); is_text && param.type != PARAM_BOOLEAN {
 			derived := has_derived_name(text)
 			text.text, text.spans = value, nil
+
 			// A text hidden by default is optional: setting it shows it.
 			b.hidden = false
 			if derived do text.name = text_name(text.text)
+
 			continue
 		}
+
 		b.hidden = value == "false"
 	}
+
 	return root
 }
 
@@ -326,13 +364,16 @@ apply_props :: proc(root: ^Box, props: map[string]string, sig: Signature) -> ^Bo
 // gone are skipped.
 apply_changes :: proc(root: ^Box, changes: map[string]Change) -> ^Box {
 	if len(changes) == 0 do return root
+
 	move_children(root, changes)
 
 	doc := Document {
 		root    = root,
 		next_id = 1 << 30,
 	}
+
 	order: [dynamic]string
+
 	for v in all_nodes(root) {
 		id := base_of(v.node).id
 		if id in changes do append(&order, id)
@@ -343,16 +384,20 @@ apply_changes :: proc(root: ^Box, changes: map[string]Change) -> ^Box {
 		if hidden, ok := change.hidden.?; ok {
 			if found, has := index_tree(&doc).nodes[id]; has do base_of(found.node).hidden = hidden
 		}
+
 		if t, ok := change.text.?; ok {
 			if next, _, err := set_text(doc, id, t, false); err == "" do doc = next
 		}
+
 		if found, has := index_tree(&doc).nodes[id]; has do set_content(found.node, change)
+
 		if len(change.css) > 0 {
 			styles := make(Styles)
 			for prop, value in change.css do styles[prop] = value
 			if next, _, err := update_styles(doc, {id}, styles, false); err == "" do doc = next
 		}
 	}
+
 	return doc.root
 }
 
@@ -361,6 +406,7 @@ set_content :: proc(n: Node, change: Change) {
 	if svg, ok := n.(^SVG); ok {
 		if markup, has := change.markup.?; has do svg.markup = resize_svg(markup, svg.w.px, svg.h.px)
 	}
+
 	if img, ok := n.(^Image); ok {
 		if src, has := change.src.?; has do img.src = src
 	}
@@ -369,11 +415,13 @@ set_content :: proc(n: Node, change: Change) {
 // slot_boxes are a component's own slot boxes by name.
 slot_boxes :: proc(root: ^Box) -> map[string]^Box {
 	slots := make(map[string]^Box)
+
 	for v in all_nodes(root) {
 		box, ok := v.node.(^Box)
 		if !ok || contains(box.id, "/") do continue
 		if name, has := box.slot.?; has && name not_in slots do slots[name] = box
 	}
+
 	return slots
 }
 
@@ -382,12 +430,14 @@ prefix_ids :: proc(root: ^Box, instance_id: string) {
 		b := base_of(v.node)
 		b.id = derived_id(instance_id, b.id)
 	}
+
 	root.id = instance_id
 }
 
 drop_hidden :: proc(n: Node) {
 	box, ok := n.(^Box)
 	if !ok do return
+
 	kept := make([dynamic]Node, 0, len(box.children))
 	for child in box.children do if !base_of(child).hidden do append(&kept, child)
 	box.children = kept
@@ -422,26 +472,33 @@ merge_change :: proc(old, add: Change) -> Change {
 	if add.markup != nil do old.markup = add.markup
 	if add.src != nil do old.src = add.src
 	if add.hidden != nil do old.hidden = add.hidden
+
 	if picks, ok := add.state.?; ok {
 		before := old.state.? or_else ""
 		old.state = merge_picks(before, picks)
 	}
+
 	if add.children != nil do old.children = clone_array(add.children)
+
 	if len(add.props) > 0 {
 		props := make(map[string]string)
 		for k, v in old.props do props[k] = v
 		for k, v in add.props do props[k] = v
 		old.props = props
 	}
+
 	if len(add.css) > 0 {
 		css := make(map[string]string)
 		for k, v in old.css do css[k] = v
+
 		for prop, value in add.css {
 			prop := normalize_prop(prop)
 			for longhand in removed_by(prop) do if longhand != prop do delete_key(&css, longhand)
 			css[prop] = value
 		}
+
 		old.css = css
 	}
+
 	return old
 }

@@ -39,6 +39,7 @@ grid_col_def :: proc(fr: ^Frame, n: ^Node, k, reps: int) -> Track {
 		}
 		at -= span
 	}
+
 	return {}
 }
 
@@ -69,6 +70,7 @@ fixed_track :: proc(t: Track, avail: f32) -> f32 {
 		}
 		return 0, false
 	}
+
 	if v, ok := px(t.max, avail); ok {
 		return max(v, px(t.min, avail) or_else 0)
 	}
@@ -81,6 +83,7 @@ grid_reps :: proc(fr: ^Frame, n: ^Node, avail: f32, definite: bool) -> int {
 	repeat := -1
 	others: f32
 	count := 0
+
 	for t, k in fr.tracks[n.cols.first:][:n.cols.count] {
 		if t.repeat != .None {
 			repeat = k
@@ -89,17 +92,20 @@ grid_reps :: proc(fr: ^Frame, n: ^Node, avail: f32, definite: bool) -> int {
 		others += fixed_track(t, avail)
 		count += 1
 	}
+
 	if repeat < 0 {
 		return 0
 	}
 	if !definite {
 		return 1
 	}
+
 	size := max(fixed_track(fr.tracks[int(n.cols.first) + repeat], avail), 1)
 	free := avail - others - f32(count) * n.gap
 	if free < size {
 		return 1
 	}
+
 	return min(1 + int((free - size) / (size + n.gap)), 1000)
 }
 
@@ -110,7 +116,9 @@ line_range :: proc(p: [3]i16, explicit: int) -> (start, span: int, definite: boo
 	line :: proc(l, explicit: int) -> int {
 		return l > 0 ? l - 1 : max(explicit + 1 + l, 0)
 	}
+
 	s, e, sp := int(p[0]), int(p[1]), max(int(p[2]), 1)
+
 	switch {
 	case s != 0 && e != 0:
 		a, b := line(s, explicit), line(e, explicit)
@@ -118,6 +126,7 @@ line_range :: proc(p: [3]i16, explicit: int) -> (start, span: int, definite: boo
 			a, b = b, a
 		}
 		return a, max(b - a, 1), true
+
 	case s != 0:
 		return line(s, explicit), sp, true
 	case e != 0:
@@ -142,6 +151,7 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 			cols = max(cols, definite ? start + span : span)
 		}
 	}
+
 	cols = min(cols, 1000)
 	rows := 0
 	clear(&occupied)
@@ -156,6 +166,7 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 		}
 		return true
 	}
+
 	take :: proc(child: ^Node, cols: int, rows: ^int, r, c, rs, cs: int) {
 		if r + rs > rows^ {
 			rows^ = r + rs
@@ -177,11 +188,13 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 			if !in_flow(n, child) {
 				continue
 			}
+
 			col, cs, col_set := line_range(child.grid_col, explicit_cols)
 			row, rs, row_set := line_range(child.grid_row, explicit_rows)
 			cs = min(cs, cols)
 			col = min(col, cols - cs)
 			rs = min(rs, 1000)
+
 			switch {
 			case pass == 0 && row_set && col_set:
 			case pass == 1 && row_set && !col_set:
@@ -189,32 +202,41 @@ grid_place_items :: proc(fr: ^Frame, i: int, reps: int) {
 				for col + cs < cols && !fits(cols, rows, row, col, rs, cs) {
 					col += 1
 				}
+
 			case pass == 2 && !row_set && col_set:
 				if col < cursor_c {
 					cursor_r += 1
 				}
+
 				cursor_c = col
 				for !fits(cols, rows, cursor_r, col, rs, cs) {
 					cursor_r += 1
 				}
+
 				row = cursor_r
+
 			case pass == 2 && !row_set:
 				for {
 					for cursor_c + cs <= cols && !fits(cols, rows, cursor_r, cursor_c, rs, cs) {
 						cursor_c += 1
 					}
+
 					if cursor_c + cs <= cols {
 						break
 					}
+
 					cursor_r, cursor_c = cursor_r + 1, 0
 				}
 				row, col = cursor_r, cursor_c
+
 			case:
 				continue
 			}
+
 			take(child, cols, &rows, row, col, rs, cs)
 		}
 	}
+
 	n.grid_cols, n.grid_rows = u16(cols), u16(max(rows, explicit_rows))
 }
 
@@ -224,15 +246,18 @@ grid_arrange :: proc(fr: ^Frame, i: int, avail: f32, definite: bool) -> int {
 	n := &fr.nodes[i]
 	reps := grid_reps(fr, n, avail, definite)
 	grid_place_items(fr, i, reps)
+
 	at := -1
 	for t, k in fr.tracks[n.cols.first:][:n.cols.count] {
 		if t.repeat == .Fit {
 			at = k
 		}
 	}
+
 	if at < 0 || reps <= 1 {
 		return reps
 	}
+
 	used := 0
 	for c := i + 1; c < int(n.end); c = int(fr.nodes[c].end) {
 		child := &fr.nodes[c]
@@ -240,10 +265,12 @@ grid_arrange :: proc(fr: ^Frame, i: int, avail: f32, definite: bool) -> int {
 			used = max(used, min(int(child.cell[0]) + int(child.cell[2]) - at, reps))
 		}
 	}
+
 	if used < reps {
 		reps = max(used, 1)
 		grid_place_items(fr, i, reps)
 	}
+
 	return reps
 }
 
@@ -255,6 +282,7 @@ contributions :: proc(n: ^Node, horizontal: bool) -> (min_c, max_c, minimum: f32
 		h := pref_h(n) + margin_y(n)
 		return h, h, h
 	}
+
 	m := margin_x(n)
 	minimum = n.min_content
 	switch {
@@ -265,6 +293,7 @@ contributions :: proc(n: ^Node, horizontal: bool) -> (min_c, max_c, minimum: f32
 	case n.clip || (n.kind == .Text && n.max_lines > 0):
 		minimum = 0
 	}
+
 	return min_contribution(n) + m, pref_w(n) + m, clamp_w(n, minimum) + m
 }
 
@@ -284,27 +313,34 @@ grid_size_tracks :: proc(
 	count := len(out)
 	gap := horizontal ? n.gap : n.row_gap
 	resize(&sizing, count)
+
 	for &s, k in sizing {
 		t := horizontal ? grid_col_def(fr, n, k, reps) : grid_row_def(fr, n, k)
 		lo, hi := t.min, t.max
+
 		// A lone fr is minmax(auto, fr); a percentage of an unknown size is auto.
 		if lo.unit == .Fr {
 			lo = {}
 		}
+
 		if lo.unit == .Percent {
 			lo = definite ? {.Px, lo.v * avail} : {}
 		}
+
 		if hi.unit == .Percent {
 			hi = definite ? {.Px, hi.v * avail} : {}
 		}
+
 		s = {
 			lo    = lo,
 			hi    = hi,
 			limit = -1,
 		}
+
 		if lo.unit == .Px {
 			s.base = lo.v
 		}
+
 		if hi.unit == .Px {
 			s.limit = max(hi.v, s.base)
 		}
@@ -313,6 +349,7 @@ grid_size_tracks :: proc(
 	intrinsic :: #force_inline proc(u: Track_Unit) -> bool {
 		return u == .Auto || u == .Min_Content || u == .Max_Content
 	}
+
 	// The item's size its auto minimums take: its minimum contribution with a known size,
 	// else its content under the constraint.
 	auto_min :: #force_inline proc(min_c, max_c, minimum: f32, definite, min_content: bool) -> f32 {
@@ -326,15 +363,18 @@ grid_size_tracks :: proc(
 		if !in_flow(n, child) {
 			continue
 		}
+
 		k, span := int(child.cell[horizontal ? 0 : 1]), int(child.cell[horizontal ? 2 : 3])
 		if span != 1 || k >= count {
 			widest = max(widest, span)
 			continue
 		}
+
 		min_c, max_c, minimum := contributions(child, horizontal)
 		if min_content {
 			max_c = min_c
 		}
+
 		s := &sizing[k]
 		#partial switch s.lo.unit {
 		case .Auto:
@@ -344,6 +384,7 @@ grid_size_tracks :: proc(
 		case .Max_Content:
 			s.base = max(s.base, max_c)
 		}
+
 		#partial switch s.hi.unit {
 		case .Auto, .Max_Content:
 			s.limit = max(s.limit, max_c)
@@ -361,14 +402,17 @@ grid_size_tracks :: proc(
 			if !in_flow(n, child) || int(child.cell[horizontal ? 2 : 3]) != span || k0 + span > count {
 				continue
 			}
+
 			min_c, max_c, minimum := contributions(child, horizontal)
 			if min_content {
 				max_c = min_c
 			}
+
 			want := auto_min(min_c, max_c, minimum, definite, min_content)
 			gaps := f32(span - 1) * gap
 			bases, limits, flex: f32
 			lo_open, hi_open := 0, 0
+
 			for &s in sizing[k0:][:span] {
 				bases += s.base
 				limits += s.limit < 0 ? s.base : s.limit
@@ -378,6 +422,7 @@ grid_size_tracks :: proc(
 				lo_open += intrinsic(s.lo.unit) ? 1 : 0
 				hi_open += intrinsic(s.hi.unit) ? 1 : 0
 			}
+
 			if flex > 0 {
 				if extra := want - bases - gaps; extra > 0 {
 					for &s in sizing[k0:][:span] {
@@ -388,6 +433,7 @@ grid_size_tracks :: proc(
 				}
 				continue
 			}
+
 			if extra := want - bases - gaps; extra > 0 && lo_open > 0 {
 				for &s in sizing[k0:][:span] {
 					if intrinsic(s.lo.unit) {
@@ -395,6 +441,7 @@ grid_size_tracks :: proc(
 					}
 				}
 			}
+
 			if extra := max_c - limits - gaps; extra > 0 && hi_open > 0 {
 				for &s in sizing[k0:][:span] {
 					if intrinsic(s.hi.unit) {
@@ -410,6 +457,7 @@ grid_size_tracks :: proc(
 		s.limit = max(s.limit, s.base)
 		flexible ||= s.hi.unit == .Fr
 	}
+
 	gaps := f32(max(count - 1, 0)) * gap
 	used :: proc(gaps: f32) -> f32 {
 		total := gaps
@@ -431,9 +479,11 @@ grid_size_tracks :: proc(
 					open += 1
 				}
 			}
+
 			if free <= 0.001 || open == 0 {
 				break
 			}
+
 			share := free / f32(open)
 			for &s in sizing {
 				if s.hi.unit != .Fr && s.limit > s.base {
@@ -443,6 +493,7 @@ grid_size_tracks :: proc(
 				}
 			}
 		}
+
 	case !min_content:
 		for &s in sizing {
 			if s.hi.unit != .Fr {
@@ -456,6 +507,7 @@ grid_size_tracks :: proc(
 		for &s in sizing {
 			s.frozen = s.hi.unit != .Fr
 		}
+
 		fr_size: f32
 		for _ in 0 ..= count {
 			space := avail - gaps
@@ -467,17 +519,21 @@ grid_size_tracks :: proc(
 					factors += s.hi.v
 				}
 			}
+
 			fr_size = space / max(factors, 1)
 			changed := false
+
 			for &s in sizing {
 				if !s.frozen && fr_size * s.hi.v < s.base {
 					s.frozen, changed = true, true
 				}
 			}
+
 			if !changed {
 				break
 			}
 		}
+
 		for &s in sizing {
 			if !s.frozen {
 				s.base = max(s.base, fr_size * s.hi.v)
@@ -491,13 +547,16 @@ grid_size_tracks :: proc(
 				fr_size = max(fr_size, s.hi.v > 1 ? s.base / s.hi.v : s.base)
 			}
 		}
+
 		for c := i + 1; c < end; c = int(fr.nodes[c].end) {
 			child := &fr.nodes[c]
 			k0, span := int(child.cell[horizontal ? 0 : 1]), int(child.cell[horizontal ? 2 : 3])
 			if !in_flow(n, child) || k0 + span > count {
 				continue
 			}
+
 			_, max_c, _ := contributions(child, horizontal)
+
 			space := max_c - f32(span - 1) * gap
 			factors: f32
 			for s in sizing[k0:][:span] {
@@ -507,10 +566,12 @@ grid_size_tracks :: proc(
 					space -= s.base
 				}
 			}
+
 			if factors > 0 {
 				fr_size = max(fr_size, space / max(factors, 1))
 			}
 		}
+
 		for &s in sizing {
 			if s.hi.unit == .Fr {
 				s.base = max(s.base, fr_size * s.hi.v)
@@ -528,6 +589,7 @@ grid_size_tracks :: proc(
 				autos += 1
 			}
 		}
+
 		if free > 0 && autos > 0 {
 			for &s in sizing {
 				if s.hi.unit == .Auto {
@@ -556,6 +618,7 @@ grid_measure_w :: proc(fr: ^Frame, i: int) -> (max_content, min_content: f32) {
 	pad_x := n.padding[1] + n.padding[3]
 	known := n.w_mode == .Fixed || n.max_w < max(f32)
 	avail := max((n.w_mode == .Fixed ? n.w : n.max_w) - pad_x, 0)
+
 	reps := grid_arrange(fr, i, avail, known)
 	n = &fr.nodes[i]
 	resize(&widths, int(n.grid_cols))
@@ -563,6 +626,7 @@ grid_measure_w :: proc(fr: ^Frame, i: int) -> (max_content, min_content: f32) {
 	max_content = grid_total(widths[:], n.gap)
 	grid_size_tracks(fr, i, true, reps, 0, false, true, widths[:])
 	min_content = grid_total(widths[:], n.gap)
+
 	return
 }
 
@@ -572,6 +636,7 @@ grid_resolve_w :: proc(fr: ^Frame, i: int, w: f32) {
 	n := &fr.nodes[i]
 	inner := max(w - n.padding[1] - n.padding[3], 0)
 	reps := grid_arrange(fr, i, inner, true)
+
 	n = &fr.nodes[i]
 	cols, rows := int(n.grid_cols), int(n.grid_rows)
 	n.grid_first = u32(len(fr.grid))
@@ -587,10 +652,12 @@ grid_resolve_w :: proc(fr: ^Frame, i: int, w: f32) {
 			n = &fr.nodes[i]
 			continue
 		}
+
 		_, area := grid_area(fr, n, true, child)
 		if child.pct_w > 0 {
 			child.w, child.w_mode = child.pct_w * area, .Fixed
 		}
+
 		cw: f32
 		switch {
 		case child.w_mode == .Fill:
@@ -602,6 +669,7 @@ grid_resolve_w :: proc(fr: ^Frame, i: int, w: f32) {
 		case:
 			cw = min(child.content_w, max(child.min_content, area - margin_x(child)))
 		}
+
 		resolve_w(fr, c, cw)
 		n = &fr.nodes[i]
 	}
@@ -630,15 +698,19 @@ grid_place :: proc(fr: ^Frame, i: int, px, py, inner_w, inner_h: f32) {
 		if !in_flow(n, child) {
 			continue
 		}
+
 		ax, aw := grid_area(fr, n, true, child)
 		ay, ah := grid_area(fr, n, false, child)
+
 		if child.pct_h > 0 {
 			child.h, child.h_mode = child.pct_h * ah, .Fixed
 		}
+
 		a := self_align(n, child)
 		ch := cross_h(child, a, ah)
 		cx := px + ax + align_in(child, true, grid_justify(n, child), aw, child.box.w)
 		cy := py + ay + align_in(child, false, a, ah, ch)
+
 		place(fr, c, cx, cy, ch)
 		n = &fr.nodes[i]
 	}
@@ -657,12 +729,14 @@ grid_offsets :: proc(fr: ^Frame, i: int, horizontal: bool, avail: f32) {
 	sizes := horizontal ? fr.grid[base:][:cols] : fr.grid[base + cols:][:rows]
 	offs := horizontal ? fr.grid[base + cols + rows:][:cols] : fr.grid[base + 2 * cols + rows:][:rows]
 	gap := horizontal ? n.gap : n.row_gap
+
 	at, spacing := main_start(
 		horizontal ? n.justify : n.align_content,
 		avail - grid_total(sizes, gap),
 		len(sizes),
 		gap,
 	)
+
 	for v, k in sizes {
 		offs[k] = at
 		at += v + spacing
@@ -679,8 +753,10 @@ grid_area :: proc(fr: ^Frame, n: ^Node, horizontal: bool, child: ^Node) -> (star
 	offs := horizontal ? fr.grid[base + cols + rows:][:cols] : fr.grid[base + 2 * cols + rows:][:rows]
 	k := int(child.cell[horizontal ? 0 : 1])
 	last := min(k + int(child.cell[horizontal ? 2 : 3]), count) - 1
+
 	if k >= count || last < k {
 		return 0, 0
 	}
+
 	return offs[k], offs[last] + sizes[last] - offs[k]
 }

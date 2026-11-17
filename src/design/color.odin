@@ -39,24 +39,28 @@ parse_color :: proc(value: string) -> (Color, bool) {
 			v[i] = n / 255
 		}
 		r, g, b = v[0], v[1], v[2]
+
 	case "hsl", "hsla":
 		h, ok_h := hue(channels[0])
 		s, ok_s := color_number(channels[1], 100)
 		l, ok_l := color_number(channels[2], 100)
 		if !ok_h || !ok_s || !ok_l do return {}, false
 		r, g, b = hsl_to_rgb(h, s / 100, l / 100)
+
 	case "hwb":
 		h, ok_h := hue(channels[0])
 		w, ok_w := color_number(channels[1], 100)
 		bl, ok_b := color_number(channels[2], 100)
 		if !ok_h || !ok_w || !ok_b do return {}, false
 		r, g, b = hwb_to_rgb(h, w / 100, bl / 100)
+
 	case "oklab":
 		l, ok_l := color_number(channels[0], 1)
 		a, ok_a := color_number(channels[1], 0.4)
 		bb, ok_b := color_number(channels[2], 0.4)
 		if !ok_l || !ok_a || !ok_b do return {}, false
 		r, g, b = oklab_to_rgb(l, a, bb)
+
 	case "oklch":
 		l, ok_l := color_number(channels[0], 1)
 		c, ok_c := color_number(channels[1], 0.4)
@@ -67,6 +71,7 @@ parse_color :: proc(value: string) -> (Color, bool) {
 	case:
 		return {}, false
 	}
+
 	return Color{channel(r), channel(g), channel(b), channel(alpha)}, true
 }
 
@@ -90,6 +95,7 @@ parse_hex :: proc(hex: string) -> (Color, bool) {
 			return {}, false
 		}
 	}
+
 	switch len(digits) {
 	case 3, 4:
 		c := Color {
@@ -98,6 +104,7 @@ parse_hex :: proc(hex: string) -> (Color, bool) {
 		c.r, c.g, c.b = digits[0] * 17, digits[1] * 17, digits[2] * 17
 		if len(digits) == 4 do c.a = digits[3] * 17
 		return c, true
+
 	case 6, 8:
 		c := Color {
 			a = 255,
@@ -113,6 +120,7 @@ parse_hex :: proc(hex: string) -> (Color, bool) {
 color_args :: proc(args: string) -> ([dynamic]string, f64, bool) {
 	parts: [dynamic]string
 	alpha := "1"
+
 	if contains(args, ",") {
 		for part in split(args, ",") do append(&parts, trim_space(part))
 		if len(parts) == 4 {
@@ -124,6 +132,7 @@ color_args :: proc(args: string) -> ([dynamic]string, f64, bool) {
 		parts = fields(main)
 		if has_alpha do alpha = trim_space(a)
 	}
+
 	a, ok := color_number(alpha, 1)
 	if !ok do return nil, 0, false
 	return parts, a, true
@@ -132,11 +141,13 @@ color_args :: proc(args: string) -> ([dynamic]string, f64, bool) {
 // color_number reads a number or a percentage of full; "none" is 0.
 color_number :: proc(s: string, full: f64) -> (f64, bool) {
 	if s == "none" do return 0, true
+
 	if pct, ok := cut_suffix(s, "%"); ok {
 		v, vok := parse_number(pct)
 		if !vok do return 0, false
 		return v / 100 * full, true
 	}
+
 	return parse_number(s)
 }
 
@@ -152,6 +163,7 @@ hue :: proc(s: string) -> (f64, bool) {
 		if !is_number do return 0, false
 		v = number
 	}
+
 	return go_mod(go_mod(v, 360) + 360, 360), true
 }
 
@@ -162,6 +174,7 @@ angle :: proc(s: string) -> (f64, bool) {
 		scale:  f64,
 	}
 	units := [?]Unit{{"deg", 1}, {"grad", 0.9}, {"rad", 180 / math.PI}, {"turn", 360}}
+
 	for unit in units {
 		if number, ok := cut_suffix(s, unit.suffix); ok {
 			v, vok := parse_number(number)
@@ -169,6 +182,7 @@ angle :: proc(s: string) -> (f64, bool) {
 			return v * unit.scale, true
 		}
 	}
+
 	if s == "0" do return 0, true
 	return 0, false
 }

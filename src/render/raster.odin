@@ -35,15 +35,18 @@ glyph_outline :: proc(f: ^Font, glyph: u32) -> (o: Outline, ok: bool) {
 	   0 {
 		return {}, false
 	}
+
 	slot := f.face.glyph
 	if slot.format != hb_tag("outl") || slot.outline.n_points == 0 || slot.outline.n_contours == 0 {
 		return {}, false
 	}
+
 	o.ol = &slot.outline
 	if f.synth_italic {
 		m := FT_Matrix{1 << 16, c.long(SYNTHETIC_SKEW * (1 << 16)), 0, 1 << 16}
 		FT_Outline_Transform(o.ol, &m)
 	}
+
 	return o, true
 }
 
@@ -51,10 +54,12 @@ glyph_outline :: proc(f: ^Font, glyph: u32) -> (o: Outline, ok: bool) {
 outline_box :: proc(o: Outline, scale, shift_x: f32) -> Cell_Box {
 	lo := [2]f32{max(f32), max(f32)}
 	hi := [2]f32{min(f32), min(f32)}
+
 	for p in o.ol.points[:o.ol.n_points] {
 		lo = {min(lo.x, f32(p.x)), min(lo.y, f32(p.y))}
 		hi = {max(hi.x, f32(p.x)), max(hi.y, f32(p.y))}
 	}
+
 	return {
 		x0 = i32(math.floor(lo.x * scale + shift_x)) - 1,
 		x1 = i32(math.ceil(hi.x * scale + shift_x)) + 2,
@@ -71,15 +76,19 @@ raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, 
 	resize(&scratch.points, n)
 	resize(&scratch.tags, n)
 	resize(&scratch.contours, int(src.n_contours))
+
 	// 26.6 px with the cell's bottom-left at the origin: FreeType's bitmaps are y up from there.
 	sx, sy := (shift_x - f32(x0)) * 64, f32(y0 + h) * 64
 	s := scale * 64
+
 	for i in 0 ..< n {
 		v := src.points[i]
 		scratch.points[i] = {c.long(math.round(f32(v.x) * s + sx)), c.long(math.round(f32(v.y) * s + sy))}
 	}
+
 	copy(scratch.tags[:], src.tags[:n])
 	copy(scratch.contours[:], src.contours[:src.n_contours])
+
 	outline := FT_Outline {
 		n_contours = src.n_contours,
 		n_points   = src.n_points,
@@ -95,6 +104,7 @@ raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, 
 			b = 0
 		}
 	}
+
 	target := FT_Bitmap {
 		rows       = c.uint(h),
 		width      = c.uint(w),
@@ -103,11 +113,13 @@ raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, 
 		num_grays  = 256,
 		pixel_mode = FT_PIXEL_MODE_GRAY,
 	}
+
 	params := FT_Raster_Params {
 		target = &target,
 		source = &outline,
 		flags  = FT_RASTER_FLAG_AA,
 	}
+
 	_ = FT_Outline_Render(st.ft, &outline, &params)
 	p.dirty_y0 = min(p.dirty_y0, y)
 	p.dirty_y1 = max(p.dirty_y1, y + h)

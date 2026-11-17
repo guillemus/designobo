@@ -67,6 +67,7 @@ image_size :: proc(bytes: []u8) -> (w, h: int, ok: bool) {
 	image := CGImageSourceCreateImageAtIndex(src, 0, nil)
 	if image == nil do return
 	defer CGImageRelease(image)
+
 	w, h = int(CGImageGetWidth(image)), int(CGImageGetHeight(image))
 	return w, h, w > 0 && h > 0
 }
@@ -76,6 +77,7 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 	if len(bytes) == 0 {
 		return
 	}
+
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
 	if data == nil {
 		return
@@ -119,9 +121,11 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 	if w <= 0 || h <= 0 {
 		return
 	}
+
 	pixels = make([]u8, w * h * 4, allocator)
 	cs := CGColorSpaceCreateWithName(kCGColorSpaceSRGB)
 	defer CGColorSpaceRelease(cs)
+
 	ctx := CGBitmapContextCreate(
 		raw_data(pixels),
 		c.size_t(w),
@@ -131,10 +135,12 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 		cs,
 		K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST | K_CG_BITMAP_BYTE_ORDER_32_BIG,
 	)
+
 	if ctx == nil {
 		delete(pixels, allocator)
 		return nil, 0, 0, false
 	}
+
 	CGContextDrawImage(ctx, {0, 0, c.double(w), c.double(h)}, image)
 	CGContextRelease(ctx)
 	return pixels, w, h, true

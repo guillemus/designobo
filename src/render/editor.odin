@@ -70,10 +70,12 @@ editor_init :: proc() {
 link_parents :: proc(fr: ^Frame) {
 	stack := &st.ed.stack
 	clear(stack)
+
 	for &n, i in fr.nodes {
 		for len(stack) > 0 && u32(i) >= fr.nodes[stack[len(stack) - 1]].end {
 			pop(stack)
 		}
+
 		n.parent = len(stack) > 0 ? stack[len(stack) - 1] : 0
 		if n.end > u32(i) + 1 {
 			append(stack, u32(i))
@@ -119,30 +121,38 @@ leaf_at :: proc(fr: ^Frame, px, py: f32) -> int {
 	if len(fr.nodes) == 0 || !rect_contains(fr.nodes[0].bounds, px, py) {
 		return -1
 	}
+
 	hit := -1
 	// Boxes under the point that paint after their negative z children (box_late) and where.
 	late := make([dynamic][2]int, 0, 4, context.temp_allocator)
+
 	for p := 0; p < len(fr.nodes); {
 		for len(late) > 0 && p >= late[len(late) - 1][1] {
 			hit = pop(&late)[0]
 		}
+
 		i := paint_node(fr, p)
 		n := &fr.nodes[i]
 		inside := node_contains(n, px, py)
+
 		if !rect_contains(n.bounds, px, py) || (n.clip && !inside) || n.opacity <= 0.002 {
 			p += int(n.end) - i
 			continue
 		}
+
 		if inside && n.box_late {
 			append(&late, [2]int{i, box_late_at(fr, i, p)})
 		} else if inside {
 			hit = i
 		}
+
 		p += 1
 	}
+
 	for len(late) > 0 {
 		hit = pop(&late)[0]
 	}
+
 	return hit
 }
 
@@ -171,6 +181,7 @@ handle_shown :: proc(s: Span4, h: int) -> bool {
 	if h % 2 == 0 {
 		return true
 	}
+
 	z := st.cam.zoom
 	return (s.x1 - s.x0) * z >= 4 * HANDLE_PX && (s.y1 - s.y0) * z >= 4 * HANDLE_PX
 }
@@ -188,15 +199,18 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 		pts := handle_points(s)
 		id := str_get(fr, fr.nodes[ref.node].id)
 		r := HANDLE_PX * 0.5 + HANDLE_SLOP
+
 		for h := 0; h < 8; h += 2 {
 			if abs(sx - pts[h].x) <= r && abs(sy - pts[h].y) <= r {
 				return .Handle, h, id
 			}
 		}
+
 		x0, y0, x1, y1 := pts[0].x, pts[0].y, pts[4].x, pts[4].y
 		if handle_shown(s, 1) {
 			between_y := sy > y0 && sy < y1
 			between_x := sx > x0 && sx < x1
+
 			switch {
 			case between_x && abs(sy - y0) <= HANDLE_SLOP:
 				return .Handle, 1, id
@@ -217,19 +231,23 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 		if len(fr.nodes) == 0 || frame_hidden(&fr) {
 			continue
 		}
+
 		if .Descend not_in flags {
 			if band, shown := label_band(ai);
 			   shown && wx >= band.x0 && wx <= band.x1 && wy >= band.y0 && wy < band.y1 {
 				return .Label, -1, frame_id(&fr)
 			}
 		}
+
 		leaf := leaf_at(&fr, f32(wx - fr.x), f32(wy - fr.y))
 		if leaf < 0 {
 			continue
 		}
+
 		inside :: proc(fr: ^Frame, outer, n: int) -> bool {
 			return outer < n && u32(n) < fr.nodes[outer].end
 		}
+
 		toward :: proc(fr: ^Frame, top, leaf: int) -> int {
 			at := leaf
 			for at > top && int(fr.nodes[at].parent) != top {
@@ -237,16 +255,21 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 			}
 			return at
 		}
+
 		mine := has_from && int(from_ref.frame) == ai
+
 		if .Descend in flags {
 			if !mine || !inside(&fr, int(from_ref.node), leaf) {
 				return .None, -1, ""
 			}
+
 			return .Node, -1, str_get(&fr, fr.nodes[toward(&fr, int(from_ref.node), leaf)].id)
 		}
+
 		if .Deep in flags {
 			return .Node, -1, str_get(&fr, fr.nodes[leaf].id)
 		}
+
 		// The first click takes the whole frame, so it can be moved or copied; a double click goes in.
 		if !mine || from_ref.node == 0 {
 			return .Node, -1, frame_id(&fr)
@@ -254,6 +277,7 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 		if leaf == 0 {
 			return fr.nodes[0].end > 1 ? .Body : .Node, -1, frame_id(&fr)
 		}
+
 		top := 0
 		if mine && from_ref.node != 0 {
 			for a := int(fr.nodes[from_ref.node].parent); a > 0; a = int(fr.nodes[a].parent) {
@@ -263,8 +287,10 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 				}
 			}
 		}
+
 		return .Node, -1, str_get(&fr, fr.nodes[toward(&fr, top, leaf)].id)
 	}
+
 	return .None, -1, ""
 }
 
@@ -276,25 +302,31 @@ label_band :: proc(ai: int) -> (band: Span4, shown: bool) {
 	if len(fr.nodes) == 0 || .Hide_Labels in st.options {
 		return {}, false
 	}
+
 	s := node_span(fr, 0)
 	pad := f64(outline_pad(fr))
 	s = {s.x0 - pad, s.y0 - pad, s.x1 + pad, s.y1 + pad}
+
 	z := st.cam.zoom
 	w := (s.x1 - s.x0) * z
 	if w < LABEL_MIN_PX {
 		return {}, false
 	}
+
 	text := f64(ui_text_width(frame_label(fr), LABEL_PX))
 	band = {s.x0, s.y0 - LABEL_ZONE_PX / z, s.x0 + min(text, w) / z, s.y0}
+
 	for &other, oi in st.frames {
 		if oi == ai || len(other.nodes) == 0 || frame_hidden(&other) {
 			continue
 		}
+
 		o := node_span(&other, 0)
 		if o.x0 < band.x1 && band.x0 < o.x1 && o.y0 < band.y1 && band.y0 < o.y1 {
 			return band, false
 		}
 	}
+
 	return band, true
 }
 
@@ -311,14 +343,17 @@ node_children :: proc(id: string) -> int {
 	if !ok {
 		return 0
 	}
+
 	layout_dirty_frames()
 	fr := &st.frames[ref.frame]
 	p := int(ref.node)
 	count := 0
+
 	for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
 		out_line(str_get(fr, fr.nodes[c].id))
 		count += 1
 	}
+
 	return count
 }
 
@@ -326,6 +361,7 @@ out_line :: proc(parts: ..string) {
 	if len(st.ed.out) > 0 {
 		append(&st.ed.out, '\n')
 	}
+
 	for part, i in parts {
 		if i > 0 {
 			append(&st.ed.out, '\t')
@@ -366,6 +402,7 @@ layer_rows :: proc(root: string) -> int {
 	if !ok || ref.node != 0 {
 		return 0
 	}
+
 	fr := &st.frames[ref.frame]
 	return layer_rows_of(fr, 0, 1)
 }
@@ -373,6 +410,7 @@ layer_rows :: proc(root: string) -> int {
 layer_rows_of :: proc(fr: ^Frame, p, depth: int) -> int {
 	count := 0
 	kids := children_of(fr, p)
+
 	#reverse for c in kids {
 		n := &fr.nodes[c]
 		buf: [16]u8
@@ -387,6 +425,7 @@ layer_rows_of :: proc(fr: ^Frame, p, depth: int) -> int {
 		)
 		count += 1 + layer_rows_of(fr, c, depth + 1)
 	}
+
 	return count
 }
 
@@ -404,11 +443,13 @@ painted_children :: proc(fr: ^Frame, p: int) -> []int {
 	kids := make([dynamic]int, 0, 8, context.temp_allocator)
 	at := paint_index(fr, p)
 	end := at + int(fr.nodes[p].end) - p
+
 	for q := at + 1; q < end; {
 		c := paint_node(fr, q)
 		append(&kids, c)
 		q += int(fr.nodes[c].end) - c
 	}
+
 	return kids[:]
 }
 
@@ -427,14 +468,17 @@ layers_under :: proc(fr: ^Frame, i, depth: int, px, py: f32) -> int {
 		out_line(str_get(fr, n.id), name, layer_icon(fr, i), depth_text(buf[:], depth))
 		count = 1
 	}
+
 	inner := depth + (inside ? 1 : 0)
 	kids := painted_children(fr, i)
+
 	#reverse for c in kids {
 		if count >= MAX_STACK_LAYERS {
 			break
 		}
 		count += layers_under(fr, c, inner, px, py)
 	}
+
 	return count
 }
 
@@ -445,24 +489,30 @@ node_nav :: proc(id: string, op: Nav) -> string {
 	if !ok {
 		return ""
 	}
+
 	layout_dirty_frames()
 	fr := &st.frames[ref.frame]
 	i := int(ref.node)
+
 	switch op {
 	case .Parent:
 		return i == 0 ? "" : str_get(fr, fr.nodes[fr.nodes[i].parent].id)
 	case .First_Child:
 		return int(fr.nodes[i].end) > i + 1 ? str_get(fr, fr.nodes[i + 1].id) : ""
+
 	case .Next, .Prev:
 		step := op == .Next ? 1 : -1
+
 		if i == 0 {
 			n := len(st.frames)
 			next := &st.frames[(int(ref.frame) + step + n) % n]
 			return frame_id(next)
 		}
+
 		p := int(fr.nodes[i].parent)
 		first, last, prev := p + 1, p + 1, -1
 		after := -1
+
 		for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
 			if c == i {
 				after = -2
@@ -474,14 +524,17 @@ node_nav :: proc(id: string, op: Nav) -> string {
 			}
 			last = c
 		}
+
 		target := i
 		if op == .Next {
 			target = after >= 0 ? after : first
 		} else {
 			target = prev >= 0 ? prev : last
 		}
+
 		return str_get(fr, fr.nodes[target].id)
 	}
+
 	return ""
 }
 
@@ -497,21 +550,25 @@ marquee_pick :: proc(scope: string) -> int {
 	clear(&st.ed.out)
 	m := st.ed.marquee
 	z := st.cam.zoom
+
 	area := Span4 {
 		st.cam.x + f64(m.x) / z,
 		st.cam.y + f64(m.y) / z,
 		st.cam.x + f64(m.x + m.w) / z,
 		st.cam.y + f64(m.y + m.h) / z,
 	}
+
 	touches :: proc(a, b: Span4) -> bool {
 		return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1
 	}
+
 	add :: proc(id: string) {
 		if len(st.ed.out) > 0 {
 			append(&st.ed.out, '\n')
 		}
 		append(&st.ed.out, id)
 	}
+
 	count := 0
 	if scope == "" {
 		for &fr in st.frames {
@@ -520,20 +577,25 @@ marquee_pick :: proc(scope: string) -> int {
 				count += 1
 			}
 		}
+
 		return count
 	}
+
 	ref, ok := st.node_ids[scope]
 	if !ok {
 		return 0
 	}
+
 	fr := &st.frames[ref.frame]
 	p := int(ref.node)
+
 	for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
 		if fr.nodes[c].opacity > 0.002 && touches(node_span(fr, c), area) {
 			add(str_get(fr, fr.nodes[c].id))
 			count += 1
 		}
 	}
+
 	return count
 }
 
@@ -544,9 +606,11 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 	clear(&st.ed.guides)
 	st.dirty = true
 	out := r
+
 	if edges == {} {
 		return out
 	}
+
 	tol := threshold / st.cam.zoom
 	move := .Move in edges
 
@@ -556,6 +620,7 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 		if axis == 1 {
 			lo, hi = .Top, .Bottom
 		}
+
 		sources: [3]f64
 		n := 0
 		if move || lo in edges {
@@ -570,15 +635,19 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 			sources[n] = pos + size
 			n += 1
 		}
+
 		best := tol
 		delta := 0.0
 		found := false
+
 		for &fr in st.frames {
 			if len(fr.nodes) == 0 || snap_skips(&fr, id) || frame_hidden(&fr) {
 				continue
 			}
+
 			s := node_span(&fr, 0)
 			lines := axis == 0 ? [3]f64{s.x0, (s.x0 + s.x1) * 0.5, s.x1} : [3]f64{s.y0, (s.y0 + s.y1) * 0.5, s.y1}
+
 			for src in sources[:n] {
 				for t in lines {
 					if d := t - src; abs(d) <= best {
@@ -587,9 +656,11 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 				}
 			}
 		}
+
 		if !found {
 			continue
 		}
+
 		switch {
 		case move:
 			out[axis] = pos + delta
@@ -607,9 +678,11 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 		if len(fr.nodes) == 0 || snap_skips(&fr, id) || frame_hidden(&fr) {
 			continue
 		}
+
 		s := node_span(&fr, 0)
 		mine := [2][3]f64{{res.x0, (res.x0 + res.x1) * 0.5, res.x1}, {res.y0, (res.y0 + res.y1) * 0.5, res.y1}}
 		theirs := [2][3]f64{{s.x0, (s.x0 + s.x1) * 0.5, s.x1}, {s.y0, (s.y0 + s.y1) * 0.5, s.y1}}
+
 		for axis in 0 ..< 2 {
 			for k in 0 ..< 3 {
 				if k == 1 && !move {
@@ -619,6 +692,7 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 					if abs(t - mine[axis][k]) > 0.01 {
 						continue
 					}
+
 					if axis == 0 {
 						append(&st.ed.guides, [4]f64{t, min(res.y0, s.y0), t, max(res.y1, s.y1)})
 					} else {
@@ -628,6 +702,7 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 			}
 		}
 	}
+
 	return out
 }
 
@@ -637,12 +712,14 @@ snap_skips :: proc(fr: ^Frame, id: string) -> bool {
 	if aid == id {
 		return true
 	}
+
 	sel := string(st.selection[:])
 	for s in strings.split_lines_iterator(&sel) {
 		if s == aid {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -652,11 +729,13 @@ resize_frame :: proc(id: string, x, y, w, h: f64) -> bool {
 	if i < 0 {
 		return false
 	}
+
 	fr := &st.frames[i]
 	root := &fr.nodes[0]
 	fr.x, fr.y = x, y
 	root.w, root.h = f32(max(w, 1)), f32(max(h, 1))
 	root.w_mode, root.h_mode = .Fixed, .Fixed
+
 	fr.dirty = true
 	st.dirty = true
 	return true
@@ -670,6 +749,7 @@ format_px :: proc(buf: []u8, v: f64) -> string {
 	if tenth == 10 {
 		whole, tenth = whole + 1, 0
 	}
+
 	digits: [24]u8
 	n := 0
 	for {
@@ -680,16 +760,19 @@ format_px :: proc(buf: []u8, v: f64) -> string {
 			break
 		}
 	}
+
 	k := 0
 	for j := n - 1; j >= 0 && k < len(buf); j -= 1 {
 		buf[k] = digits[j]
 		k += 1
 	}
+
 	if tenth != 0 && k + 2 <= len(buf) {
 		buf[k] = '.'
 		buf[k + 1] = u8('0' + tenth)
 		k += 2
 	}
+
 	return string(buf[:k])
 }
 
@@ -757,18 +840,22 @@ draw_pill :: proc(text: string, cx, cy: f32, bg: Color) {
 	if !font_drawable(st.ui_font) {
 		return
 	}
+
 	d := st.dpr
 	px := LABEL_PX * d
 	tw := ui_text_width(text, px)
 	h := 16 * d
 	r := Rect{math.round(cx - tw * 0.5 - 4 * d), math.round(cy - h * 0.5), math.round(tw + 8 * d), h}
 	fill_rect(r, bg, 2 * d)
+
 	cur := Clip_Frame {
 		clip    = NO_CLIP,
 		opacity = 1,
 	}
+
 	x := r.x + 4 * d
 	baseline := math.round(cy + px * 0.36)
+
 	for g in shaped_glyphs(shape_plain(st.ui_font, text)) {
 		if .Hidden not_in g.flags && .Space not_in g.flags {
 			push_glyph(int(g.font), g.id, px, x + g.ox * px, baseline - g.oy * px, BADGE_TEXT, &cur, 1)
@@ -783,16 +870,19 @@ draw_editor :: proc() {
 	count := 0
 	box: Span4
 	first := ""
+
 	for id in strings.split_lines_iterator(&sel) {
 		s, ok := id_span(id)
 		if !ok {
 			continue
 		}
+
 		if count == 0 {
 			box, first = s, id
 		} else {
 			box = span_union(box, s)
 		}
+
 		count += 1
 	}
 
@@ -810,10 +900,12 @@ draw_editor :: proc() {
 			dashed(pr.x, pr.y, pr.x, pr.y + pr.h, c)
 			dashed(pr.x + pr.w, pr.y, pr.x + pr.w, pr.y + pr.h, c)
 		}
+
 		buf: [48]u8
 		n := len(format_px(buf[:], box.x1 - box.x0))
 		n += copy(buf[n:], " × ")
 		n += len(format_px(buf[n:], box.y1 - box.y0))
+
 		if !st.te.active {
 			draw_pill(string(buf[:n]), r.x + r.w * 0.5, r.y + r.h + 14 * d, SELECT_COLOR)
 		}
@@ -822,12 +914,14 @@ draw_editor :: proc() {
 			s := node_span(&st.frames[ref.frame], int(ref.node))
 			pts := handle_points(s)
 			side := HANDLE_PX * d
+
 			for p, h in pts {
 				if h % 2 == 1 {
 					continue
 				}
 				x := math.round(f32(p.x) * d - side * 0.5)
 				y := math.round(f32(p.y) * d - side * 0.5)
+
 				batch_push(
 					&st.batch,
 					Instance {
@@ -867,27 +961,33 @@ draw_editor :: proc() {
 draw_measure :: proc(a: Span4, first: string) {
 	target := ""
 	hovered := string(st.hover[:])
+
 	if hovered != "" && !strings.contains_rune(hovered, '\n') {
 		target = hovered
 		sel := string(st.selection[:])
+
 		for id in strings.split_lines_iterator(&sel) {
 			if id == hovered {
 				target = ""
 			}
 		}
 	}
+
 	if target == "" {
 		target = node_nav(first, .Parent)
 	}
+
 	b, ok := id_span(target)
 	if target == "" || !ok {
 		return
 	}
+
 	stroke_rect(dev_rect(b), st.dpr, MEASURE_COLOR)
 
 	ox0, ox1 := max(a.x0, b.x0), min(a.x1, b.x1)
 	oy0, oy1 := max(a.y0, b.y0), min(a.y1, b.y1)
 	x_overlap, y_overlap := ox0 < ox1, oy0 < oy1
+
 	// Lines run through the middle of the shared span, else through the selection's middle.
 	my := y_overlap ? (oy0 + oy1) * 0.5 : (a.y0 + a.y1) * 0.5
 	mx := x_overlap ? (ox0 + ox1) * 0.5 : (a.x0 + a.x1) * 0.5
@@ -900,6 +1000,7 @@ draw_measure :: proc(a: Span4, first: string) {
 		gap_x(a.x0, b.x0, my, b)
 		gap_x(a.x1, b.x1, my, b)
 	}
+
 	if b.y1 <= a.y0 {
 		gap_y(b.y1, a.y0, mx, b)
 	} else if b.y0 >= a.y1 {
@@ -914,15 +1015,19 @@ gap_x :: proc(x0, x1, y: f64, b: Span4) {
 	if abs(x1 - x0) < 0.05 {
 		return
 	}
+
 	sy := dev_y(y)
 	hline(dev_x(x0), dev_x(x1), sy, MEASURE_COLOR)
+
 	// The target does not reach the line: a dashed extension of its edge does.
 	edge := abs(x0 - b.x1) < 0.01 || abs(x0 - b.x0) < 0.01 ? x0 : x1
+
 	if y < b.y0 {
 		dashed(dev_x(edge), sy, dev_x(edge), dev_y(b.y0), MEASURE_COLOR)
 	} else if y > b.y1 {
 		dashed(dev_x(edge), dev_y(b.y1), dev_x(edge), sy, MEASURE_COLOR)
 	}
+
 	buf: [16]u8
 	draw_pill(format_px(buf[:], x1 - x0), (dev_x(x0) + dev_x(x1)) * 0.5, sy, MEASURE_COLOR)
 }
@@ -931,14 +1036,17 @@ gap_y :: proc(y0, y1, x: f64, b: Span4) {
 	if abs(y1 - y0) < 0.05 {
 		return
 	}
+
 	sx := dev_x(x)
 	vline(sx, dev_y(y0), dev_y(y1), MEASURE_COLOR)
+
 	edge := abs(y0 - b.y1) < 0.01 || abs(y0 - b.y0) < 0.01 ? y0 : y1
 	if x < b.x0 {
 		dashed(sx, dev_y(edge), dev_x(b.x0), dev_y(edge), MEASURE_COLOR)
 	} else if x > b.x1 {
 		dashed(dev_x(b.x1), dev_y(edge), sx, dev_y(edge), MEASURE_COLOR)
 	}
+
 	buf: [16]u8
 	draw_pill(format_px(buf[:], y1 - y0), sx, (dev_y(y0) + dev_y(y1)) * 0.5, MEASURE_COLOR)
 }

@@ -105,11 +105,14 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 
 	plat.hidden = hidden
 	w, h := w, h
+
 	// Created at the screen's usable size, so the first frame is already drawn for it.
 	screen: sdl.Rect
 	if maximize && sdl.GetDisplayUsableBounds(sdl.GetPrimaryDisplay(), &screen) do w, h = screen.w, screen.h
+
 	plat.window = sdl.CreateWindow("Designobo", w, h, {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN})
 	if plat.window == nil do die("SDL_CreateWindow")
+
 	_ = sdl.SetWindowMinimumSize(plat.window, 900, 560)
 	plat.maximize = maximize
 	window_chrome()
@@ -129,6 +132,7 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 		.Resize_NESW = sdl.CreateSystemCursor(.NESW_RESIZE),
 		.Crosshair   = sdl.CreateSystemCursor(.CROSSHAIR),
 	}
+
 	plat.pinch = 1
 	platform_sizes()
 }
@@ -146,6 +150,7 @@ platform_sizes :: proc() {
 	_ = sdl.GetWindowSize(plat.window, &w, &h)
 	if f32(w) != plat.w || f32(h) != plat.h do plat.resized = true
 	plat.w, plat.h = f32(w), f32(h)
+
 	d := sdl.GetWindowPixelDensity(plat.window)
 	if d <= 0 do d = 1
 	if d != plat.density do plat.resized = true
@@ -177,6 +182,7 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 			platform_event(&e)
 		}
 	}
+
 	for sdl.PollEvent(&e) do platform_event(&e)
 	plat.mods = mods_of(sdl.GetModState())
 	platform_sizes()
@@ -193,17 +199,21 @@ mods_of :: proc(m: sdl.Keymod) -> Mods {
 
 platform_event :: proc(e: ^sdl.Event) {
 	plat.input = true
+
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		plat.quit = true
+
 	case .KEY_DOWN:
 		if e.key.key == sdl.K_SPACE do plat.space = true
 		append(
 			&plat.events,
 			Input_Event{kind = .Key, key = e.key.key, mods = mods_of(e.key.mod), repeat = e.key.repeat},
 		)
+
 	case .KEY_UP:
 		if e.key.key == sdl.K_SPACE do plat.space = false
+
 	case .TEXT_INPUT:
 		append(&plat.events, Input_Event{kind = .Text, text = strings.clone(string(e.text.text), frame_alloc())})
 		plat.ime = ""
@@ -211,6 +221,7 @@ platform_event :: proc(e: ^sdl.Event) {
 		plat.ime = swap_clone(&plat.ime_mem, string(e.edit.text))
 	case .MOUSE_MOTION:
 		plat.mouse = {e.motion.x, e.motion.y}
+
 	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
 		plat.mouse = {e.button.x, e.button.y}
 		switch e.button.button {
@@ -222,6 +233,7 @@ platform_event :: proc(e: ^sdl.Event) {
 			} else {
 				plat.released = true
 			}
+
 		case 2:
 			plat.mdown = e.button.down
 			if e.button.down do plat.mpressed = true
@@ -232,15 +244,18 @@ platform_event :: proc(e: ^sdl.Event) {
 		case 5:
 			if e.button.down do plat.nav = 1
 		}
+
 	case .MOUSE_WHEEL:
 		// SDL reports trackpad scrolls in tenths of a point; points move content under the fingers.
 		plat.wheel += {e.wheel.x, e.wheel.y} * 10
 		if !plat.wheel_raw do plat.wheel_px += {f64(e.wheel.x), f64(e.wheel.y)} * 10
 		plat.wheel_mods = mods_of(sdl.GetModState())
+
 		// Notches come as whole lines; trackpads send fractions.
 		w := e.wheel.y != 0 ? e.wheel.y : e.wheel.x
 		if w != 0 && w == f32(i64(w)) do plat.wheel_step = true
 		plat.mouse = {e.wheel.mouse_x, e.wheel.mouse_y}
+
 	case .PINCH_UPDATE:
 		plat.pinch *= e.pinch.scale
 	case .DROP_POSITION:
@@ -266,6 +281,7 @@ clipboard_set :: proc(s: string) {
 clipboard_get :: proc(allocator := context.allocator) -> string {
 	p := sdl.GetClipboardText()
 	if p == nil do return ""
+
 	s := strings.clone(string(cstring(p)), allocator)
 	sdl.free(rawptr(p))
 	return s
@@ -295,6 +311,7 @@ fill_screen :: proc() {
 		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
 	)
 	if win == nil do return
+
 	screen := intrinsics.objc_send(rawptr, win, "screen")
 	if screen == nil do return
 	frame := intrinsics.objc_send(NS_Rect, (^NS_Window)(screen), "visibleFrame")
@@ -308,11 +325,13 @@ window_chrome :: proc() {
 		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
 	)
 	if win == nil do return
+
 	FULL_SIZE_CONTENT_VIEW :: 1 << 15
 	mask := intrinsics.objc_send(uint, win, "styleMask")
 	intrinsics.objc_send(nil, win, "setStyleMask:", mask | FULL_SIZE_CONTENT_VIEW)
 	intrinsics.objc_send(nil, win, "setTitlebarAppearsTransparent:", bool(true))
 	intrinsics.objc_send(nil, win, "setTitleVisibility:", int(1))
+
 	toolbar := intrinsics.objc_send(^NS_Toolbar, intrinsics.objc_send(^NS_Toolbar, NS_Toolbar, "alloc"), "init")
 	intrinsics.objc_send(nil, win, "setToolbar:", toolbar)
 	intrinsics.objc_send(nil, win, "setToolbarStyle:", int(3)) // unified
@@ -321,12 +340,15 @@ window_chrome :: proc() {
 	hit :: proc "c" (w: ^sdl.Window, p: ^sdl.Point, data: rawptr) -> sdl.HitTestResult {
 		context = runtime.default_context()
 		pt := [2]f32{f32(p.x), f32(p.y)}
+
 		for r in plat.no_drag {
 			if r.w > 0 && contains(r, pt) do return .NORMAL
 		}
+
 		for r in plat.drag {
 			if r.w > 0 && contains(r, pt) do return .DRAGGABLE
 		}
+
 		return .NORMAL
 	}
 	_ = sdl.SetWindowHitTest(plat.window, hit, nil)
@@ -362,6 +384,7 @@ wheel_block: Block_Literal
 wheel_monitor :: proc() {
 	SCROLL_WHEEL_MASK :: u64(1) << 22
 	BLOCK_IS_GLOBAL :: 1 << 28
+
 	on_wheel :: proc "c" (b: rawptr, e: ^NS_Event) -> ^NS_Event {
 		if intrinsics.objc_send(bool, e, "hasPreciseScrollingDeltas") {
 			plat.wheel_px += {
@@ -371,14 +394,17 @@ wheel_monitor :: proc() {
 		} else {
 			plat.wheel_px += {-intrinsics.objc_send(f64, e, "deltaX"), intrinsics.objc_send(f64, e, "deltaY")} * 40
 		}
+
 		return e
 	}
+
 	wheel_block = {
 		isa        = &_NSConcreteGlobalBlock,
 		flags      = BLOCK_IS_GLOBAL,
 		invoke     = rawptr(on_wheel),
 		descriptor = &wheel_block_descriptor,
 	}
+
 	m := intrinsics.objc_send(
 		rawptr,
 		NS_Event,

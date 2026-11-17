@@ -35,36 +35,67 @@ load_fonts :: proc() {
 read_fonts :: proc() {
 	context.allocator = runtime.heap_allocator()
 	font_indexes = make(map[string]int)
+
 	ints :: proc(s: string) -> []int {
 		parts := split(s, ",")
 		out := make([dynamic]int)
 		for p in parts do if n, ok := atoi(p); ok do append(&out, n)
 		return out[:]
 	}
+
 	rest := GOOGLE_FONTS
 	for line in strings.split_lines_iterator(&rest) {
 		if line == "" || line[0] == '#' do continue
 		cols := split(line, "	")
 		if len(cols) < 5 do continue
+
 		font := Font {
 			family   = cols[0],
 			category = cols[1],
 			weights  = ints(cols[2]),
 			italics  = ints(cols[3]),
 		}
+
 		wght := ints(cols[4])
 		font.wght = make([]f64, len(wght))
 		for w, i in wght do font.wght[i] = f64(w)
+
 		font_indexes[lower(font.family)] = len(google_fonts)
 		append(&google_fonts, font)
 	}
 }
 
+@(private = "file")
+custom_fonts: map[string]Font
+
 lookup_font :: proc(family: string) -> (Font, bool) {
+	if font, ok := custom_fonts[lower(family)]; ok do return font, true
+	return lookup_google_font(family)
+}
+
+lookup_google_font :: proc(family: string) -> (Font, bool) {
 	load_fonts()
 	index, ok := font_indexes[lower(family)]
 	if !ok do return {}, false
 	return google_fonts[index], true
+}
+
+register_font :: proc(font: Font) {
+	context.allocator = runtime.heap_allocator()
+	f := font
+	f.family = strings.clone(font.family)
+	f.category = strings.clone(font.category)
+	f.weights = slice.clone(font.weights)
+	f.italics = slice.clone(font.italics)
+	f.wght = slice.clone(font.wght)
+	custom_fonts[lower(f.family)] = f
+}
+
+custom_font_families :: proc(allocator := context.allocator) -> [dynamic]string {
+	out := make([dynamic]string, allocator)
+	for _, f in custom_fonts do append(&out, f.family)
+	slice.sort(out[:])
+	return out
 }
 
 match_fonts :: proc(indexes: []int, query: string) -> [dynamic]int {
@@ -74,7 +105,9 @@ match_fonts :: proc(indexes: []int, query: string) -> [dynamic]int {
 		append(&out, ..indexes)
 		return out
 	}
+
 	starts, words, contains_: [dynamic]int
+
 	for index in indexes {
 		family := lower(google_fonts[index].family)
 		switch {
@@ -86,6 +119,7 @@ match_fonts :: proc(indexes: []int, query: string) -> [dynamic]int {
 			append(&contains_, index)
 		}
 	}
+
 	append(&out, ..starts[:])
 	append(&out, ..words[:])
 	append(&out, ..contains_[:])
@@ -101,6 +135,7 @@ nearest_fonts :: proc(name: string, n: int) -> [dynamic]string {
 	load_fonts()
 	query := lower(join(fields(name)[:], " "))
 	if query == "" || n <= 0 do return nil
+
 	all := make([]int, len(google_fonts))
 	for i in 0 ..< len(all) do all[i] = i
 	matched := match_fonts(all, query)
@@ -110,10 +145,12 @@ nearest_fonts :: proc(name: string, n: int) -> [dynamic]string {
 	}
 	close: [dynamic]Scored
 	limit := max(2, len(query) / 3)
+
 	for font, index in google_fonts {
 		if len(query) > MAX_FONT_QUERY do break
 		if d := edit_distance(query, lower(font.family)); d <= limit do append(&close, Scored{index, d})
 	}
+
 	slice.stable_sort_by(close[:], proc(a, b: Scored) -> bool {return a.distance < b.distance})
 
 	names: [dynamic]string
@@ -121,23 +158,28 @@ nearest_fonts :: proc(name: string, n: int) -> [dynamic]string {
 		family := google_fonts[index].family
 		if len(names) < n && !slice.contains(names[:], family) do append(names, family)
 	}
+
 	for c in close do if c.distance <= 1 do add(&names, n, c.index)
 	for index in matched do add(&names, n, index)
 	for c in close do add(&names, n, c.index)
+
 	// "Geist Sans" is no family, but "Geist" is.
 	if first, _, found := cut(query, " "); found && len(first) >= 4 {
 		for index in match_fonts(all, first) {
 			if has_prefix(lower(google_fonts[index].family), first) do add(&names, n, index)
 		}
 	}
+
 	return names
 }
 
 edit_distance :: proc(a, b: string) -> int {
 	ar := utf8_runes(a)
 	br := utf8_runes(b)
+
 	prev := make([]int, len(br) + 1)
 	for j in 0 ..< len(prev) do prev[j] = j
+
 	for i in 1 ..= len(ar) {
 		cur := make([]int, len(br) + 1)
 		cur[0] = i
@@ -147,6 +189,7 @@ edit_distance :: proc(a, b: string) -> int {
 		}
 		prev = cur
 	}
+
 	return prev[len(br)]
 }
 
