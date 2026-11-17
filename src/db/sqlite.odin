@@ -7,6 +7,7 @@ foreign import sqlite "../../build/lib/libsqlite3.a"
 
 Sqlite :: struct {}
 Stmt :: struct {}
+Blob_Handle :: struct {}
 
 SQLITE_OK :: 0
 SQLITE_ROW :: 100
@@ -38,4 +39,8 @@ foreign sqlite {
 	sqlite3_changes :: proc(db: ^Sqlite) -> c.int ---
 	sqlite3_reset :: proc(s: ^Stmt) -> c.int ---
 	sqlite3_busy_timeout :: proc(db: ^Sqlite, ms: c.int) -> c.int ---
+	sqlite3_blob_open :: proc(db: ^Sqlite, schema, table, column: cstring, row: i64, flags: c.int, blob: ^^Blob_Handle) -> c.int ---
+	sqlite3_blob_bytes :: proc(blob: ^Blob_Handle) -> c.int ---
+	sqlite3_blob_read :: proc(blob: ^Blob_Handle, data: rawptr, n: c.int, offset: c.int) -> c.int ---
+	sqlite3_blob_close :: proc(blob: ^Blob_Handle) -> c.int ---
 }

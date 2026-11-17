@@ -246,7 +246,7 @@ log_step :: proc(s: string) {
 	if i := strings.index_byte(s, ':'); i >= 0 do cmd = s[:i]
 
 	switch cmd {
-	case "wait", "idle", "caption", "ticker", "record", "stop", "log", "snapshot", "state", "layers", "shot":
+	case "wait", "idle", "caption", "ticker", "record", "stop", "log", "snapshot", "state", "memory", "layers", "shot":
 		return
 	}
 
@@ -542,6 +542,8 @@ run :: proc(s: string) {
 		settle()
 	case "state":
 		say_state()
+	case "memory":
+		say_memory()
 	case "layers":
 		for f in app.frames {
 			say("%s %q at %.0f,%.0f", frame_key(f.id), f.name, f.x, f.y)
@@ -560,6 +562,23 @@ run :: proc(s: string) {
 	case:
 		say("unknown step %q", s)
 	}
+}
+
+say_memory :: proc() {
+	lines := make([dynamic]r.Mem_Line, frame_alloc())
+	r.memory_report(&lines)
+	arena :: proc(lines: ^[dynamic]r.Mem_Line, name: string, a: ^virtual.Arena) {
+		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
+	}
+	arena(&lines, "designs arena", &app.designs_arena)
+	arena(&lines, "views arena", &app.views_arena)
+	arena(&lines, "states arena", &app.states_arena)
+	arena(&lines, "shown arena", &app.shown_arena)
+	arena(&lines, "comments arena", &app.comments_arena)
+	append(&lines, r.Mem_Line{"process", "footprint", int(memory_footprint()), 0})
+
+	say("memory %-9s %-24s %10s %9s", "area", "what", "MB", "count")
+	for l in lines do say("memory %-9s %-24s %10.1f %9d", l.area, l.name, f64(l.bytes) / (1 << 20), l.count)
 }
 
 say_state :: proc() {

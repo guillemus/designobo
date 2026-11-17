@@ -198,6 +198,7 @@ new_design :: proc(
 	x, y: f64,
 	styles: d.Styles = nil,
 	doc: Maybe(d.Document) = nil,
+	stored: Maybe(d.Stored_Frame) = nil,
 ) -> (
 	^Design,
 	string,
@@ -209,6 +210,25 @@ new_design :: proc(
 	f.loaded = true
 
 	err: string
+	if src, ok := stored.?; ok {
+		f.stored, err = d.stored_with_file_id(src, id)
+		if err == "" {
+			if from, has := doc.?; has {
+				f.doc, err = d.with_file_id(from, id)
+				f.doc.root.name = name
+				f.read = .Read
+			}
+		}
+
+		if err != "" {
+			db.delete_frame(id)
+			return nil, err
+		}
+
+		append(&p.frames, f)
+		return f, ""
+	}
+
 	if src, ok := doc.?; ok {
 		f.doc, err = d.with_file_id(src, id)
 	} else {

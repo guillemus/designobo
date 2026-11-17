@@ -378,6 +378,12 @@ Frame :: struct {
 	// Some text waits for a font: laid out again when one arrives (fonts_changed).
 	text_pending: bool,
 	raised:       bool,
+	uid:          u64,
+	gen:          u32,
+	stub:         bool,
+	stub_kids:    bool,
+	lazy:         bool,
+	strip:        bool,
 }
 
 raise_frames :: proc(ids: []string, on: bool) {
@@ -390,25 +396,26 @@ raise_frames :: proc(ids: []string, on: bool) {
 	scene_changed()
 }
 
-frame_arena :: proc() -> ^virtual.Arena {
-	arena, _ := virtual.arena_growing_bootstrap_new_by_offset(virtual.Arena, 0, FRAME_BLOCK)
+frame_arena :: proc(block: uint = FRAME_BLOCK) -> ^virtual.Arena {
+	arena, _ := virtual.arena_growing_bootstrap_new_by_offset(virtual.Arena, 0, block)
 	return arena
 }
 
-frame_make :: proc() -> Frame {
-	arena := frame_arena()
+frame_make :: proc(small := false) -> Frame {
+	arena := frame_arena(small ? SMALL_FRAME_BLOCK : FRAME_BLOCK)
 	allocator := virtual.arena_allocator(arena)
+	big := small ? 0 : 1
 
 	return Frame {
 		arena = arena,
-		nodes = make([dynamic]Node, 0, 64, allocator),
-		strings = make([dynamic]u8, 0, 1024, allocator),
-		gradients = make([dynamic]Gradient, 0, 4, allocator),
-		shadows = make([dynamic]Shadow, 0, 8, allocator),
+		nodes = make([dynamic]Node, 0, small ? 1 : 64, allocator),
+		strings = make([dynamic]u8, 0, small ? 64 : 1024, allocator),
+		gradients = make([dynamic]Gradient, 0, 4 * big, allocator),
+		shadows = make([dynamic]Shadow, 0, 8 * big, allocator),
 		transforms = make([dynamic]Transform_Fn, 0, 0, allocator),
 		spans = make([dynamic]Span, 0, 0, allocator),
-		glyphs = make([dynamic]Glyph, 0, 256, allocator),
-		lines = make([dynamic]Text_Line, 0, 32, allocator),
+		glyphs = make([dynamic]Glyph, 0, 256 * big, allocator),
+		lines = make([dynamic]Text_Line, 0, 32 * big, allocator),
 		decos = make([dynamic]Deco, 0, 0, allocator),
 		paint = make([dynamic]u32, 0, 0, allocator),
 		paint_pos = make([dynamic]u32, 0, 0, allocator),
@@ -419,6 +426,7 @@ frame_make :: proc() -> Frame {
 }
 
 FRAME_BLOCK :: 256 << 10
+SMALL_FRAME_BLOCK :: 4 << 10
 
 frame_destroy :: proc(fr: ^Frame) {
 	if fr.arena == nil {
@@ -494,7 +502,13 @@ install_frame :: proc(fr: Frame) -> int {
 	flash_armed = false
 	st.sweep = true
 
+	if fr.uid == 0 {
+		st.next_uid += 1
+		fr.uid = st.next_uid
+	}
+
 	i := find_frame(frame_id(&fr))
+	if i >= 0 && st.frames[i].stub && !fr.stub do preview_carry(st.frames[i].uid, fr.uid)
 	if i >= 0 && armed {
 		flash_changed(node_hashes(&st.frames[i]), &fr)
 	}
@@ -759,10 +773,13 @@ layout_dirty_frames :: proc() {
 	bytes := 0
 
 	for &fr in st.frames {
-		if fr.dirty {
+		if fr.dirty && fr.stub {
+			fr.dirty = false
+		} else if fr.dirty {
 			layout_frame(&fr)
 			link_parents(&fr)
 			fr.dirty = false
+			fr.gen += 1
 			any_dirty = true
 		}
 		bytes += frame_bytes(&fr)

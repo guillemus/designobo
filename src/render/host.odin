@@ -52,66 +52,69 @@ FONT_EMOJI :: 2
 FONT_FUNNEL :: 3
 
 Host :: struct {
-	dev:             ^sdl.GPUDevice,
-	window:          ^sdl.Window,
-	format:          sdl.GPUTextureFormat,
-	pipeline:        ^sdl.GPUGraphicsPipeline,
-	atlas_pipeline:  ^sdl.GPUGraphicsPipeline, // into RGBA atlas pages, replacing what it covers
-	attribs:         [dynamic]sdl.GPUVertexAttribute,
-	stride:          u32,
-	sampler:         ^sdl.GPUSampler,
-	textures:        [dynamic]Host_Texture, // by handle; 0 is none
-	free_handles:    [dynamic]u32,
-	doomed:          [dynamic]^sdl.GPUTexture, // released once the frame is submitted
-	doomed_buffers:  [dynamic]^sdl.GPUBuffer,
-	empty:           ^sdl.GPUTexture,
-	storage:         [2]^sdl.GPUBuffer,
-	storage_cap:     [2]int,
-	empty_storage:   ^sdl.GPUBuffer,
-	instances:       ^sdl.GPUBuffer,
-	instances_cap:   int,
-	atlas_instances: ^sdl.GPUBuffer,
-	atlas_cap:       int,
-	scene:           ^sdl.GPUBuffer,
-	scene_cap:       int,
-	staging:         [dynamic]u8,
-	uploads:         [dynamic]Upload,
-	transfer:        ^sdl.GPUTransferBuffer,
-	transfer_cap:    int,
-	cmd:             ^sdl.GPUCommandBuffer,
-	pass:            ^sdl.GPURenderPass,
-	target:          ^sdl.GPUTexture,
-	target_w:        u32,
-	target_h:        u32,
-	frame_w:         u32,
-	swap_w:          u32,
-	swap_h:          u32,
-	frame_h:         u32,
-	clear:           sdl.FColor,
-	cleared:         bool,
-	ramp:            u32,
+	dev:               ^sdl.GPUDevice,
+	window:            ^sdl.Window,
+	format:            sdl.GPUTextureFormat,
+	pipeline:          ^sdl.GPUGraphicsPipeline,
+	atlas_pipeline:    ^sdl.GPUGraphicsPipeline, // into RGBA atlas pages, replacing what it covers
+	preview_pipeline:  ^sdl.GPUGraphicsPipeline,
+	attribs:           [dynamic]sdl.GPUVertexAttribute,
+	stride:            u32,
+	sampler:           ^sdl.GPUSampler,
+	textures:          [dynamic]Host_Texture, // by handle; 0 is none
+	free_handles:      [dynamic]u32,
+	doomed:            [dynamic]^sdl.GPUTexture, // released once the frame is submitted
+	doomed_buffers:    [dynamic]^sdl.GPUBuffer,
+	empty:             ^sdl.GPUTexture,
+	storage:           [2]^sdl.GPUBuffer,
+	storage_cap:       [2]int,
+	empty_storage:     ^sdl.GPUBuffer,
+	instances:         ^sdl.GPUBuffer,
+	instances_cap:     int,
+	atlas_instances:   ^sdl.GPUBuffer,
+	atlas_cap:         int,
+	preview_instances: ^sdl.GPUBuffer,
+	preview_cap:       int,
+	scene:             ^sdl.GPUBuffer,
+	scene_cap:         int,
+	staging:           [dynamic]u8,
+	uploads:           [dynamic]Upload,
+	transfer:          ^sdl.GPUTransferBuffer,
+	transfer_cap:      int,
+	cmd:               ^sdl.GPUCommandBuffer,
+	pass:              ^sdl.GPURenderPass,
+	target:            ^sdl.GPUTexture,
+	target_w:          u32,
+	target_h:          u32,
+	frame_w:           u32,
+	swap_w:            u32,
+	swap_h:            u32,
+	frame_h:           u32,
+	clear:             sdl.FColor,
+	cleared:           bool,
+	ramp:              u32,
 	// What the next frame does besides drawing: read its pixels back (into pixels), and show it
 	// in the window (off for exports and hidden runs).
-	capture:         bool,
-	present:         bool,
-	hidden:          bool,
-	pixels:          []u8, // RGBA, straight from the last capture
-	pixels_arena:    virtual.Arena,
-	pixels_w:        u32,
-	pixels_h:        u32,
-	fence:           ^sdl.GPUFence,
-	fonts:           [4][]u8,
-	files:           [dynamic][]u8,
-	file_keys:       map[string]i32,
-	font_source:     proc(family: string, weight: i32, italic: bool) -> (key: string, synth_italic: bool, ok: bool),
-	font_bytes:      proc(key: string) -> []u8,
-	font_requests:   [dynamic]Font_Request,
-	file_requests:   [dynamic]i32,
-	image_requests:  [dynamic]Image_Request,
-	requests_mem:    [2]virtual.Arena,
-	requests_at:     int,
+	capture:           bool,
+	present:           bool,
+	hidden:            bool,
+	pixels:            []u8, // RGBA, straight from the last capture
+	pixels_arena:      virtual.Arena,
+	pixels_w:          u32,
+	pixels_h:          u32,
+	fence:             ^sdl.GPUFence,
+	fonts:             [4][]u8,
+	files:             [dynamic][]u8,
+	file_keys:         map[string]i32,
+	font_source:       proc(family: string, weight: i32, italic: bool) -> (key: string, synth_italic: bool, ok: bool),
+	font_bytes:        proc(key: string) -> []u8,
+	font_requests:     [dynamic]Font_Request,
+	file_requests:     [dynamic]i32,
+	image_requests:    [dynamic]Image_Request,
+	requests_mem:      [2]virtual.Arena,
+	requests_at:       int,
 	// The app finds an image's bytes by its url (its library of images).
-	image_source:    proc(url: string) -> []u8,
+	image_source:      proc(url: string) -> []u8,
 }
 
 host: Host
@@ -379,10 +382,11 @@ gpu_create_pipeline :: proc(msl: string, stride: i32, slots: i32) -> bool {
 
 	host.pipeline = make_pipeline(vs, fs, &vb, host.format, true)
 	host.atlas_pipeline = make_pipeline(vs, fs, &vb, .R8G8B8A8_UNORM, false)
+	host.preview_pipeline = make_pipeline(vs, fs, &vb, .R8G8B8A8_UNORM, true)
 
 	clear(&host.attribs)
 
-	if host.pipeline == nil || host.atlas_pipeline == nil {
+	if host.pipeline == nil || host.atlas_pipeline == nil || host.preview_pipeline == nil {
 		fmt.eprintln("renderer: pipeline:", sdl.GetError())
 		return false
 	}
@@ -551,6 +555,32 @@ gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, cam :
 	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
 	bind_common(host.pass, min(w, f32(host.target_w)), min(h, f32(host.target_h)), cam)
 	host.ramp = ramp
+}
+
+gpu_preview_upload :: proc(instances: rawptr, size: int) {
+	grow_buffer(&host.preview_instances, &host.preview_cap, size, {.VERTEX})
+	stage_buffer(host.preview_instances, 0, ([^]u8)(instances)[:size], true)
+	flush_uploads()
+}
+
+gpu_preview_begin :: proc(texture: u32, clear: bool) {
+	if texture == 0 || int(texture) >= len(host.textures) || host.textures[texture].tex == nil {
+		return
+	}
+
+	t := host.textures[texture]
+	ct := sdl.GPUColorTargetInfo {
+		texture  = t.tex,
+		load_op  = clear ? .CLEAR : .LOAD,
+		store_op = .STORE,
+	}
+
+	host.pass = sdl.BeginGPURenderPass(ensure_cmd(), &ct, 1, nil)
+	sdl.BindGPUGraphicsPipeline(host.pass, host.preview_pipeline)
+	vb := sdl.GPUBufferBinding{host.preview_instances, 0}
+	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
+	bind_common(host.pass, f32(t.w), f32(t.h))
+	host.ramp = st.ramps.texture
 }
 
 gpu_scene_upload :: proc(instances: rawptr, size: int) {

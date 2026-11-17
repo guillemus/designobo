@@ -66,12 +66,18 @@ App :: struct {
 	draft:           Draft,
 	db_version:      i64,
 	views_out:       [dynamic]db.View,
+	views_of:        [dynamic]View_Of,
 	views_arena:     virtual.Arena,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:            bool,
 }
 
 app: App
+
+View_Of :: struct {
+	key: string,
+	uid: u64,
+}
 
 // A frame as it was before and after a change, absent when it did not exist: its row and
 // stored design, in its change's arena.
@@ -148,9 +154,11 @@ page_frames :: proc() {
 	)
 }
 
-// draw_frame draws f on the canvas in the state it shows, its instances expanded.
-draw_frame :: proc(f: ^Design, key := "", ghost := false) {
-	key := key != "" ? key : frame_key(f.id)
+// draw_frame draws f on the canvas in the state it shows, its instances expanded. A frame not
+// drawn yet, unless detail, starts as a stub sized from its view and is drawn when seen.
+draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
+	own := key == ""
+	key := own ? frame_key(f.id) : key
 	p := app.designs
 	state := app.shown[f.id]
 	plain := state == "" && !ghost
@@ -161,6 +169,7 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false) {
 		y    = f.y,
 	}
 
+	if plain && own && !detail && !app.bare && !drawn_in_full(key) && draw_stub(p, f, root) do return
 	if plain && draw_view(p, f, root) do return
 
 	rec := Deps {
@@ -184,12 +193,12 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false) {
 	f.drawn = make([]i64, len(deps), design_alloc())
 	for dep, k in deps do f.drawn[k] = dep[0]
 
-	if !plain || app.bare do return
-	for dep in deps {
-		if g := find_design(p, dep[0]); g != nil && g.edited do return
-	}
+	if !plain || app.bare || deps_edited(p, deps) do return
 	va := virtual.arena_allocator(&app.views_arena)
-	if app.views_out == nil do app.views_out = make([dynamic]db.View, va)
+	if app.views_out == nil {
+		app.views_out = make([dynamic]db.View, va)
+		app.views_of = make([dynamic]View_Of, va)
+	}
 	view := db.View {
 		frame   = f.id,
 		version = r.VIEW_VERSION,
@@ -199,6 +208,7 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false) {
 		bytes   = r.frame_encode(i, va),
 	}
 	append(&app.views_out, view)
+	append(&app.views_of, View_Of{strings.clone(key, va), r.st.frames[i].uid})
 }
 
 draw_view :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
@@ -213,10 +223,85 @@ draw_view :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
 	return true
 }
 
+draw_stub :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
+	v, ok := db.get_view_head(f.id, r.VIEW_HEAD, frame_alloc())
+	if !ok || v.version != r.VIEW_VERSION || v.fonts != fonts.hash do return false
+	if v.names != 0 && v.names != names_hash(p) do return false
+	if !deps_current(p, v.deps) || deps_edited(p, v.deps) || !r.stub_from_view(v.bytes, root) do return false
+
+	f.drawn = make([]i64, len(v.deps), design_alloc())
+	for dep, k in v.deps do f.drawn[k] = dep[0]
+	return true
+}
+
+drawn_in_full :: proc(key: string) -> bool {
+	i := r.frame_slot(key)
+	return i >= 0 && !r.frame_is_stub(i)
+}
+
+deps_edited :: proc(p: ^Designs, deps: [][2]i64) -> bool {
+	for dep in deps {
+		if g := find_design(p, dep[0]); g != nil && g.edited do return true
+	}
+	return false
+}
+
+LOAD_MS :: 8
+
+// load_frames draws in full the stubs the renderer showed and wants, the ones nearest the middle
+// of the screen first for a few ms each loop, and the selected ones, which then stay in full.
+load_frames :: proc() {
+	if app.designs == nil do return
+
+	t0 := r.real_ms()
+	for key in r.take_wanted(frame_alloc()) {
+		if r.real_ms() - t0 > LOAD_MS do break
+		if r.frame_is_stub(r.frame_slot(key)) do draw_in_full(key, true)
+	}
+
+	for id in app.selection {
+		ref, ok := r.st.node_ids[id]
+		if !ok do continue
+		i := int(ref.frame)
+		if !r.frame_is_stub(i) {
+			r.frame_set_lazy(i, false)
+			continue
+		}
+		draw_in_full(strings.clone(r.frame_id(&r.st.frames[i]), frame_alloc()), false)
+	}
+}
+
+// draw_in_full replaces the stub key with its frame drawn in full; lazy ones go back to a stub
+// once the renderer has their picture.
+draw_in_full :: proc(key: string, lazy: bool) {
+	f := find_design(app.designs, key_frame(key))
+	if f == nil || f.page != app.page do return
+
+	draw_frame(f, detail = true)
+	i := r.frame_slot(key)
+	if r.frame_is_stub(i) {
+		r.remove_frames(key)
+		return
+	}
+	r.frame_set_lazy(i, lazy)
+}
+
+key_frame :: proc(key: string) -> i64 {
+	n, _ := strconv.parse_i64(strings.truncate_to_byte(key, '-'))
+	return n
+}
+
+// views_flush writes the views drawn since the last flush, with the box each root was laid out at.
 views_flush :: proc() {
 	if len(app.views_out) == 0 || app.tx_depth > 0 do return
+	for &v, k in app.views_out {
+		of := app.views_of[k]
+		i := r.frame_slot(of.key)
+		if i >= 0 && r.st.frames[i].uid == of.uid && !r.st.frames[i].dirty do r.view_set_root(v.bytes, i)
+	}
 	db.put_views(app.views_out[:])
 	app.views_out = nil
+	app.views_of = nil
 	ar.reset(&app.views_arena)
 }
 

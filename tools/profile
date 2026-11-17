@@ -129,7 +129,7 @@ mem)
 	shift
 	prepare mem "$@"
 	states=$({ grep -o 'state' <<<"$steps" || true; } | wc -l)
-	MallocStackLogging=1 DESIGNOBO_DO="$steps;state;wait:600000;quit" "$bin" >"$dir/app.log" 2>&1 &
+	MallocStackLogging=1 DESIGNOBO_DO="$steps;memory;state;wait:600000;quit" "$bin" >"$dir/app.log" 2>&1 &
 	pid=$!
 	until [[ $(grep -c 'last frame' "$dir/app.log" || true) -gt $states ]]; do
 		kill -0 $pid 2>/dev/null || {
@@ -141,7 +141,11 @@ mem)
 	footprint $pid >"$dir/footprint.txt" 2>&1 || true
 	malloc_history $pid -allBySize >"$dir/history.txt" 2>&1
 	kill $pid
-	python3 -I tools/profile.py mem "$dir/history.txt" >"$dir/mem.txt"
+	{
+		{ grep '^memory ' "$dir/app.log" || true; } | sed 's/^memory //'
+		echo
+		python3 -I tools/profile.py mem "$dir/history.txt"
+	} >"$dir/mem.txt"
 	echo "report    $dir/mem.txt"
 	echo "footprint $dir/footprint.txt"
 	echo "app       $dir/app.log"

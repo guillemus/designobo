@@ -39,3 +39,6 @@ the frame's HTML, name, next id or states may have changed; moving a frame keeps
 `frame_views` holds each frame's renderer scene as last drawn (`render/view.odin`) with the revs
 of every frame it was drawn from. The app uses a view only while all of them still match, and
 otherwise draws from the HTML and replaces it, so nothing has to keep views in sync.
+
+A view's root node holds the box it was laid out at, so the app places a frame from the first
+bytes of its view (`get_view_head`) and loads the rest only when the frame is seen.

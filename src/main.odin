@@ -122,6 +122,7 @@ main :: proc() {
 		perf_frame(r.real_ms() - t0)
 		script_after_frame()
 		control_frame(r.real_ms() - t0)
+		load_frames()
 		views_flush()
 
 		if app.cam_dirty > 0 {

@@ -46,6 +46,8 @@ open :: proc(busy_ms := 0) -> bool {
 close :: proc() {
 	if view_stmt != nil do sqlite3_finalize(view_stmt)
 	view_stmt = nil
+	if head_stmt != nil do sqlite3_finalize(head_stmt)
+	head_stmt = nil
 	if conn != nil do sqlite3_close(conn)
 	conn = nil
 }

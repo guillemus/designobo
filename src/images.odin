@@ -300,6 +300,7 @@ clipboard_files :: proc() -> [dynamic]string {
 
 Clip_Frame :: struct {
 	id:     i64,
+	rev:    i64,
 	name:   string,
 	x, y:   f64,
 	w, h:   f64,
@@ -339,7 +340,7 @@ copy_selection :: proc() -> [dynamic]i64 {
 		f := find_design(app.designs, id)
 		st := clone_stored(f.stored, a)
 		size := d.frame_size(f.doc)
-		append(&clip.frames, Clip_Frame{f.id, strings.clone(f.name, a), f.x, f.y, size.w, size.h, st})
+		append(&clip.frames, Clip_Frame{f.id, f.rev, strings.clone(f.name, a), f.x, f.y, size.w, size.h, st})
 	}
 
 	clip.text = strings.clone(ref, a)
@@ -500,13 +501,18 @@ paste_frames :: proc() {
 
 	for cf in clip.frames {
 		context.allocator = design_alloc()
-		doc, err := d.load_stored(clone_stored(cf.stored), &app.designs.lib)
-		if err != "" {
-			toast(tprintf("Can't paste %s: %s", cf.name, err))
-			continue
-		}
+		doc: Maybe(d.Document)
+		if o := find_design(app.designs, cf.id); o != nil && o.rev == cf.rev && o.read == .Read && !o.edited do doc = o.doc
 
-		f, nerr := new_design(app.designs, app.page, strings.clone(cf.name), cf.x + dx, cf.y + dy, doc = doc)
+		f, nerr := new_design(
+			app.designs,
+			app.page,
+			strings.clone(cf.name),
+			cf.x + dx,
+			cf.y + dy,
+			doc = doc,
+			stored = cf.stored,
+		)
 		if nerr != "" {
 			toast(nerr)
 			continue

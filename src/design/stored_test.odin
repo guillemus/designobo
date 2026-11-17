@@ -95,3 +95,36 @@ test_with_file_id_moves_states :: proc(t: ^testing.T) {
 	testing.expectf(t, has, "the state still changes %v", sorted_keys(moved.states[0].changes))
 	ok_or_fail(t, validate(moved))
 }
+
+@(test)
+test_stored_with_file_id_matches_with_file_id :: proc(t: ^testing.T) {
+	l := new_lib()
+	doc := lib_frame(
+		t,
+		l,
+		60,
+		"Card",
+		nil,
+		`<p data-name="Title">id="60-1" <b>Hi</b></p><div data-name="Box" title='a id="60-2"'></div>`,
+		State_Styles{"hover" = {"Title" = S("color", "#ff0000")}},
+	)
+
+	s, err := store_frame(doc, &l.lib)
+	ok_or_fail(t, err)
+	moved, merr := stored_with_file_id(s, 61)
+	ok_or_fail(t, merr)
+
+	read, rerr := load_stored(moved, &l.lib)
+	ok_or_fail(t, rerr)
+	got, gerr := store_frame(read, &l.lib)
+	ok_or_fail(t, gerr)
+
+	want_doc, werr := with_file_id(doc, 61)
+	ok_or_fail(t, werr)
+	want, serr := store_frame(want_doc, &l.lib)
+	ok_or_fail(t, serr)
+
+	testing.expectf(t, got.html == want.html, "the moved stored form reads differently:\n%s\nwant:\n%s", got.html, want.html)
+	testing.expectf(t, len(got.changes) == len(want.changes), "states differ: %v want %v", got.changes, want.changes)
+	for c, i in want.changes do testing.expectf(t, got.changes[i] == c, "state row %d is %v, want %v", i, got.changes[i], c)
+}

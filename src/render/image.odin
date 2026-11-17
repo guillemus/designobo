@@ -133,6 +133,7 @@ image_retune :: proc(id: int, img: ^Image, bw, bh: f32, fit: Image_Fit) {
 }
 
 on_image_loaded :: proc(id: int, texture: u32, w, h: i32) {
+	st.loads += 1
 	if id < 0 || id >= len(st.images) {
 		if texture != 0 {
 			gpu_delete_texture(texture)

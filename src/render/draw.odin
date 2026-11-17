@@ -91,7 +91,7 @@ draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
 		return
 	}
 
-	draw_card(fr, t, view)
+	if !preview_draw(fr, rb) do draw_card(fr, t, view)
 	if pad := outline_pad(fr); pad > 0 {
 		draw_outline(outline_rect(t, root.box, pad), t.scale, view)
 	}
@@ -515,6 +515,7 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 		}
 
 		if !ready {
+			st.unready += 1
 			inst.meta[1] = u8(Instance_Fill.Solid)
 			inst.color0 = PLACEHOLDER_COLOR
 		}
@@ -705,6 +706,7 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 	if st.fonts[font].colr {
 		cg, ok, pending := color_glyph(&st.glyph_store, font, glyph)
 		if pending {
+			st.unready += 1
 			return
 		}
 

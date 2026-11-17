@@ -266,6 +266,12 @@ duplicate_selection :: proc() {
 
 		context.allocator = design_alloc()
 		if whole {
+			stored: Maybe(d.Stored_Frame)
+			if !f.edited {
+				load_stored(f)
+				stored = f.stored
+			}
+
 			dup, err := new_design(
 				app.designs,
 				app.page,
@@ -273,6 +279,7 @@ duplicate_selection :: proc() {
 				f.x + frame_width(frame_key(f.id)) + 40,
 				f.y,
 				doc = f.doc,
+				stored = stored,
 			)
 			if err != "" {
 				toast(err)

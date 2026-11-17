@@ -395,7 +395,7 @@ editor_menus :: proc() {
 frame_has_children :: proc(f: ^Design) -> bool {
 	if f.read == .Read do return len(f.doc.root.children) > 0
 	i := r.frame_slot(frame_key(f.id))
-	return i >= 0 && len(r.st.frames[i].nodes) > 1
+	return r.frame_has_kids(i)
 }
 
 layers_list :: proc(a: Rect) {

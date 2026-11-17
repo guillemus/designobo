@@ -419,6 +419,7 @@ file_has :: proc(file: ^Font_File, cp: rune) -> bool {
 // is known.
 fonts_changed :: proc() {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	st.loads += 1
 
 	sh := &st.shaper
 	stale := make([dynamic]u64, 0, 16, context.temp_allocator)

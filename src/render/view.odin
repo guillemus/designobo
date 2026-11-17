@@ -15,7 +15,7 @@ VIEW_SIZES :: [?]int {
 }
 
 VIEW_VERSION :: i64(
-	1 << 48 |
+	2 << 48 |
 	VIEW_SIZES[0] << 36 |
 	VIEW_SIZES[1] << 28 |
 	VIEW_SIZES[2] << 20 |
@@ -30,6 +30,30 @@ View_Header :: struct {
 	nodes, strings, gradients, shadows: u32,
 	transforms, spans, tracks:          u32,
 	styles, features, images, svgs:     u32,
+}
+
+VIEW_HEAD :: size_of(View_Header) + size_of(Node)
+
+stub_from_view :: proc(head: []u8, root: Frame_Root) -> bool {
+	if len(head) < VIEW_HEAD do return false
+	h: View_Header
+	n: Node
+	mem.copy(&h, raw_data(head), size_of(h))
+	if h.magic != VIEW_MAGIC || h.nodes == 0 do return false
+	mem.copy(&n, &head[size_of(h)], size_of(n))
+	return put_stub(n, h.nodes > 1, root)
+}
+
+view_set_root :: proc(bytes: []u8, ai: int) {
+	if len(bytes) < VIEW_HEAD || ai < 0 || ai >= len(st.frames) do return
+	h: View_Header
+	n: Node
+	mem.copy(&h, raw_data(bytes), size_of(h))
+	if h.magic != VIEW_MAGIC || h.nodes == 0 do return
+	mem.copy(&n, &bytes[size_of(h)], size_of(n))
+	root := &st.frames[ai].nodes[0]
+	n.box, n.bounds = root.box, root.bounds
+	mem.copy(&bytes[size_of(h)], &n, size_of(n))
 }
 
 @(private = "file")

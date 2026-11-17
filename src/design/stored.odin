@@ -101,6 +101,66 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 	return out, ""
 }
 
+stored_with_file_id :: proc(s: Stored_Frame, file_id: i64) -> (Stored_Frame, string) {
+	if file_id <= 0 do return {}, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
+	file := fmt.aprintf("%d", file_id)
+
+	moved :: proc(id, file: string) -> (string, bool) {
+		_, n, err := parse_node_id(id)
+		if err != "" do return id, false
+		return strings.concatenate({file, "-", fmt.aprintf("%d", n)}), true
+	}
+
+	b := strings.builder_make_len_cap(0, len(s.html) + len(s.html) / 16)
+	html := s.html
+	in_tag, quote := false, u8(0)
+	i, done := 0, 0
+
+	for i < len(html) {
+		c := html[i]
+		switch {
+		case quote != 0:
+			if c == quote do quote = 0
+		case !in_tag:
+			if c == '<' do in_tag = true
+		case c == '>':
+			in_tag = false
+		case c == '"' || c == '\'':
+			quote = c
+		case c == ' ' && strings.has_prefix(html[i:], ` id="`):
+			start := i + len(` id="`)
+			end := strings.index_byte(html[start:], '"')
+			if end < 0 do break
+			if id, ok := moved(html[start:start + end], file); ok {
+				strings.write_string(&b, html[done:start])
+				strings.write_string(&b, id)
+				done = start + end
+			}
+			i = start + end + 1
+			continue
+		}
+		i += 1
+	}
+	strings.write_string(&b, html[done:])
+
+	out := Stored_Frame {
+		html    = strings.to_string(b),
+		next_id = s.next_id,
+		states  = make([dynamic]string, len(s.states)),
+		changes = make([dynamic]Change_Row, len(s.changes)),
+	}
+	for name, k in s.states do out.states[k] = strings.clone(name)
+
+	for row, k in s.changes {
+		layer, _ := moved(row.layer, file)
+		value := row.value
+		if row.kind == "child" do value, _ = moved(row.value, file)
+		out.changes[k] = {strings.clone(row.owner), strings.clone(layer), strings.clone(row.kind), strings.clone(row.key), strings.clone(value)}
+	}
+
+	return out, ""
+}
+
 // load_stored is a stored frame read back, its component tags resolved by lib.
 load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	fragment, err := parse_fragment(rewrite_component_tags(s.html, lib))

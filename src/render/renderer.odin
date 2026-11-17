@@ -37,6 +37,10 @@ State :: struct {
 	color_atlas:       Color_Atlas,
 	svg_cache:         Svg_Cache,
 	ramps:             Ramps,
+	preview:           Previews,
+	next_uid:          u64,
+	loads:             u64,
+	unready:           int,
 	hover:             [dynamic]u8, // '\n' separated ids, owned copies
 	selection:         [dynamic]u8,
 	presence:          [dynamic]u8, // '\n' separated "id" or "id\tcolor" lines
@@ -157,6 +161,7 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	glyph_store_init(&st.glyph_store, a)
 	color_atlas_init(&st.color_atlas, a)
 	svg_cache_init(&st.svg_cache)
+	previews_init(&st.preview)
 	ramps_init(&st.ramps, a)
 	shaper_init(&st.shaper)
 	text_scratch_init(&st.text)
@@ -226,6 +231,7 @@ render_begin :: proc(scene: bool) {
 	atlas_begin_frame(&st.atlas)
 	glyph_store_begin_frame(&st.glyph_store)
 	color_atlas_begin_frame(&st.color_atlas)
+	previews_begin_frame(&st.preview)
 	st.cache.pending = false
 
 	if scene {
@@ -374,6 +380,7 @@ scene_touch :: proc() {
 	touch(&st.atlas.shelf, textures)
 	touch(&st.color_atlas.shelf, textures)
 	touch(&st.svg_cache.shelf, textures)
+	touch(&st.preview.shelf, textures)
 
 	for &img in st.images {
 		if img.texture != 0 && slice.contains(textures, img.texture) {
@@ -443,6 +450,7 @@ frame_flush :: proc() {
 	atlas_upload(&st.atlas)
 	glyph_store_upload(&st.glyph_store)
 	color_atlas_render(&st.color_atlas)
+	previews_flush()
 
 	st.stats.flush_us += u32((host_now() - t0) * 1000)
 	st.flushes += 1

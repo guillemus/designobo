@@ -23,6 +23,9 @@ tools/profile tree build/profile/cpu-... designobo::frame 5000   # call tree und
 tools/profile lines build/profile/cpu-... 5000                   # hottest source lines
 ```
 
+- `mem.txt` starts with the `memory` step's table, which any script can also run: GPU memory by
+  what we allocated (buffers, render target, atlases, images) next to Metal's own total for the
+  process, frame data by array next to what the frame arenas hold, and the renderer's big buffers.
 - `cpu` and `mem` run the `DESIGNOBO_DO`/`ctl` steps from `src/script.odin` on a copy of
   `build/dev.db` (`PROFILE_DB` to change it) in a 1728x1080 window, then quit. `live` and
   `live-mem` open `build/dev.db` itself and close a dev app already open.
