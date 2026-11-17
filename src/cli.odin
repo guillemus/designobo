@@ -5,6 +5,7 @@ import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "db"
 import d "design"
 
 // The agent CLI: `designobo ls 3` and friends read and edit the library the open app keeps, and
@@ -149,7 +150,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	}
 
 	if err = cli_open(); err != "" do return err
-	defer db_close()
+	defer db.close()
 
 	switch cmd {
 	case "projects":
@@ -176,14 +177,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 
-		db_exec(
-			`UPDATE comments SET resolved_at = ?, resolution = ? WHERE id = ?`,
-			now_unix(),
-			cli_join(a.pos[1:]),
-			id,
-		)
-
-		if sqlite3_changes(db) == 0 do return fmt.aprintf("no comment %d", id)
+		if !db.resolve_comment(id, cli_join(a.pos[1:])) do return fmt.aprintf("no comment %d", id)
 		return ""
 
 	case "new-frame":
@@ -226,56 +220,40 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 }
 
 cli_open :: proc() -> string {
-	path := db_path()
+	path := db.path()
 	if path != ":memory:" && !os.exists(path) {
 		return fmt.aprintf("no library at %s: open the Designobo app once to create it, or set DESIGNOBO_DB", path)
 	}
-	if !db_open() do return "can't open the library"
-	db_exec(`PRAGMA busy_timeout = 5000`)
+	if !db.open(busy_ms = 5000) do return "can't open the library"
+	load_custom_fonts()
 	return ""
 }
 
 cli_projects :: proc() -> string {
-	s := db_prepare(
-		`SELECT p.id, p.name, p.updated_at, (SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id) FROM projects p ORDER BY p.updated_at DESC`,
-	)
-	defer sqlite3_finalize(s)
-
-	for sqlite3_step(s) == SQLITE_ROW {
-		fmt.printf(
-			"%d\t%s\t%d frames\tedited %s\n",
-			col_int(s, 0),
-			col_text(s, 1),
-			col_int(s, 3),
-			cli_ago(col_int(s, 2)),
-		)
+	for p in db.list_projects() {
+		fmt.printf("%d\t%s\t%d frames\tedited %s\n", p.id, p.name, p.frames, cli_ago(p.updated_at))
 	}
 
 	return ""
 }
 
 cli_new_project :: proc(name: string) -> string {
-	project, page := create_project(name)
+	project, page := db.create_project(name)
 	fmt.printf("project %d, page %d (new-frame %d NAME adds a frame)\n", project, page, page)
 	return ""
 }
 
 cli_ls :: proc(id: i64) -> string {
-	s := db_prepare(`SELECT name FROM projects WHERE id = ?`, id)
-	found := sqlite3_step(s) == SQLITE_ROW
-	name := found ? col_text(s, 0) : ""
-	sqlite3_finalize(s)
+	project, found := db.get_project(id)
 	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
+	name := project.name
 
 	p := load_designs(id)
 
-	open: map[i64]i64
-	s = db_prepare(`SELECT frame, count(*) FROM comments WHERE project = ? AND resolved_at IS NULL GROUP BY frame`, id)
-	for sqlite3_step(s) == SQLITE_ROW do open[col_int(s, 0)] = col_int(s, 1)
-	sqlite3_finalize(s)
+	open := db.open_comment_counts(id)
 
 	fmt.printf("project %d %q\n", id, name)
-	for pg in list_pages(id) {
+	for pg in db.list_pages(id) {
 		fmt.printf("page %d %q\n", pg.id, pg.name)
 		for f in p.frames {
 			if f.page != pg.id || !read_design(p, f) do continue
@@ -340,7 +318,7 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 	if len(styles) > 0 {
 		doc, res, serr := d.update_styles(f.doc, {f.doc.root.id}, styles, true)
 		if serr != "" {
-			delete_frame(f.id)
+			db.delete_frame(f.id)
 			return serr
 		}
 		f.doc = doc
@@ -348,7 +326,7 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 	}
 
 	if err = save_designs(p, {f}); err != "" {
-		delete_frame(f.id)
+		db.delete_frame(f.id)
 		return err
 	}
 
@@ -388,14 +366,14 @@ cli_add_image :: proc(a: Cli_Args) -> string {
 
 	doc, _, serr := d.update_styles(f.doc, {f.doc.root.id}, image_frame_styles(url, w, h), true)
 	if serr != "" {
-		delete_frame(f.id)
+		db.delete_frame(f.id)
 		return serr
 	}
 
 	f.doc = doc
 
 	if err = save_designs(p, {f}); err != "" {
-		delete_frame(f.id)
+		db.delete_frame(f.id)
 		return err
 	}
 
@@ -412,10 +390,7 @@ parse_styles :: proc(s: string) -> d.Styles {
 
 // cli_new_design adds an empty frame to a page, right of what's there.
 cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, ^Design, string) {
-	s := db_prepare(`SELECT project FROM pages WHERE id = ?`, page)
-	found := sqlite3_step(s) == SQLITE_ROW
-	pid := found ? col_int(s, 0) : 0
-	sqlite3_finalize(s)
+	pid, found := db.page_project(page)
 	if !found do return nil, nil, fmt.aprintf("no page %d (ls PROJECT lists them)", page)
 
 	p := load_designs(pid)
@@ -436,10 +411,7 @@ cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, 
 }
 
 cli_delete_frame :: proc(id: i64) -> string {
-	s := db_prepare(`SELECT g.project FROM frames f JOIN pages g ON g.id = f.page WHERE f.id = ?`, id)
-	found := sqlite3_step(s) == SQLITE_ROW
-	pid := found ? col_int(s, 0) : 0
-	sqlite3_finalize(s)
+	pid, _, found := db.frame_place(id)
 	if !found do return fmt.aprintf("no frame %d", id)
 
 	// Frames that placed it draw without it now.
@@ -638,25 +610,22 @@ cli_warn :: proc(ws: []d.Warning) {
 }
 
 cli_comments :: proc(project: i64, all: bool) -> string {
-	q := `SELECT c.id, c.frame, coalesce(f.name, '(deleted frame)'), c.node, c.x, c.y, c.body, c.author, c.created_at, c.resolved_at, c.resolution
-		FROM comments c LEFT JOIN frames f ON f.id = c.frame WHERE c.project = ?`
-	if !all do q = fmt.aprintf("%s AND c.resolved_at IS NULL", q)
-	s := db_prepare(fmt.aprintf("%s ORDER BY c.created_at", q), project)
-	defer sqlite3_finalize(s)
-
+	comments := db.list_comments(project)
 	n := 0
 
-	for sqlite3_step(s) == SQLITE_ROW {
+	#reverse for c in comments {
+		if !all && c.resolved_at != 0 do continue
 		n += 1
 
-		at := fmt.aprintf("frame %d %q at %.0f,%.0f", col_int(s, 1), col_text(s, 2), col_f64(s, 4), col_f64(s, 5))
+		frame_name := c.page != 0 ? c.frame_name : "(deleted frame)"
+		at := fmt.aprintf("frame %d %q at %.0f,%.0f", c.frame, frame_name, c.x, c.y)
 
-		if node := col_text(s, 3); node != "" do at = fmt.aprintf("%s on %s", at, node)
-		body, _ := strings.replace_all(col_text(s, 6), "\n", "\n  ")
-		fmt.printf("comment %d, %s, by %s %s\n  %s\n", col_int(s, 0), at, col_text(s, 7), cli_ago(col_int(s, 8)), body)
+		if c.node != "" do at = fmt.aprintf("%s on %s", at, c.node)
+		body, _ := strings.replace_all(c.body, "\n", "\n  ")
+		fmt.printf("comment %d, %s, by %s %s\n  %s\n", c.id, at, c.author, cli_ago(c.created_at), body)
 
-		if sqlite3_column_type(s, 9) != SQLITE_NULL {
-			fmt.printf("  resolved %s: %s\n", cli_ago(col_int(s, 9)), col_text(s, 10))
+		if c.resolved_at != 0 {
+			fmt.printf("  resolved %s: %s\n", cli_ago(c.resolved_at), c.resolution)
 		}
 	}
 
@@ -665,7 +634,7 @@ cli_comments :: proc(project: i64, all: bool) -> string {
 }
 
 cli_ago :: proc(t: i64) -> string {
-	secs := now_unix() - t
+	secs := db.now_unix() - t
 	switch {
 	case secs < 60:
 		return "just now"
@@ -712,7 +681,7 @@ cli_screenshot :: proc(a: Cli_Args) -> string {
 	env, _ := os.environ(context.allocator)
 	env_list := make([dynamic]string)
 	for kv in env do if !strings.has_prefix(kv, "DESIGNOBO_DB=") && !strings.has_prefix(kv, "DESIGNOBO_SIZE=") && !strings.has_prefix(kv, "DESIGNOBO_DO=") do append(&env_list, kv)
-	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db_path()))
+	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
 	append(&env_list, fmt.aprintf("DESIGNOBO_SIZE=%dx%d", int(max(w * scale, 1)), int(max(h * scale, 1))))
 	append(&env_list, fmt.aprintf("DESIGNOBO_DO=bare:%s;idle;shot:%s;quit", ref, out))
 

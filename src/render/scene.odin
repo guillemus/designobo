@@ -470,12 +470,9 @@ Frame_Root :: struct {
 }
 
 // put_frame draws doc, already expanded, as the frame with root's id, replacing the one there.
-put_frame :: proc(doc: design.Document, root: Frame_Root) {
+put_frame :: proc(doc: design.Document, root: Frame_Root) -> int {
 	t0 := host_now()
-	armed := flash_armed
-	flash_armed = false
 	defer mem.dynamic_arena_reset(&st.parse_arena)
-	st.sweep = true
 
 	// The frame and the fonts, images and features it interns outlive the caller's allocator.
 	context.allocator = runtime.default_allocator()
@@ -485,6 +482,17 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	fr.nodes[0].id = str_put(&fr, root.id)
 	fr.name = str_put(&fr, root.name)
 	fr.x, fr.y = root.x, root.y
+
+	i := install_frame(fr)
+	st.stats.parse_ms = f32(host_now() - t0)
+	return i
+}
+
+install_frame :: proc(fr: Frame) -> int {
+	fr := fr
+	armed := flash_armed
+	flash_armed = false
+	st.sweep = true
 
 	i := find_frame(frame_id(&fr))
 	if i >= 0 && armed {
@@ -505,7 +513,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	compact_ids()
 	retry_failed_resources()
 	scene_changed()
-	st.stats.parse_ms = f32(host_now() - t0)
+	return i
 }
 
 // clear_frames removes every frame, as when leaving a project.

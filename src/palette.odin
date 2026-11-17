@@ -4,6 +4,7 @@ import ar "arena"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
+import "db"
 import sdl "vendor:sdl3"
 
 // ⌘K, from anywhere: one box to jump to any project, page or frame of the library by typing a
@@ -102,69 +103,50 @@ palette_load :: proc(a := context.allocator) {
 		append(&pal.items, Palette_Item{kind = .Action, label = x.label, keys = x.keys, action = x.act})
 	}
 
-	s := db_prepare(`SELECT id, name, updated_at FROM projects ORDER BY updated_at DESC`)
-	for sqlite3_step(s) == SQLITE_ROW {
-		name := col_text(s, 1, a)
-		if name == "" do name = "Untitled project"
+	for p in db.list_projects(allocator = a) {
 		append(
 			&pal.items,
 			Palette_Item {
 				kind = .Project,
-				label = name,
+				label = p.name != "" ? p.name : "Untitled project",
 				detail = "Project",
-				project = col_int(s, 0),
-				edited = col_int(s, 2),
+				project = p.id,
+				edited = p.updated_at,
 			},
 		)
 	}
-	sqlite3_finalize(s)
 
-	s = db_prepare(
-		`SELECT g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
-		(SELECT count(*) FROM pages h WHERE h.project = p.id)
-		FROM pages g JOIN projects p ON p.id = g.project ORDER BY p.updated_at DESC, g.position, g.id`,
-	)
-	for sqlite3_step(s) == SQLITE_ROW {
+	for pg in db.find_pages(a) {
 		// A project's only page is the project itself.
-		if col_int(s, 5) < 2 do continue
+		if pg.pages < 2 do continue
 		append(
 			&pal.items,
 			Palette_Item {
 				kind = .Page,
-				label = col_text(s, 1, a),
-				detail = col_text(s, 3, a),
-				page = col_int(s, 0),
-				project = col_int(s, 2),
-				edited = col_int(s, 4),
+				label = pg.name,
+				detail = pg.project_name,
+				page = pg.page,
+				project = pg.project,
+				edited = pg.edited,
 			},
 		)
 	}
-	sqlite3_finalize(s)
 
-	s = db_prepare(
-		`SELECT f.id, f.name, g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
-		(SELECT count(*) FROM pages h WHERE h.project = p.id)
-		FROM frames f JOIN pages g ON g.id = f.page JOIN projects p ON p.id = g.project
-		ORDER BY p.updated_at DESC, g.position, f.position, f.id`,
-	)
-	for sqlite3_step(s) == SQLITE_ROW {
-		project := col_text(s, 5, a)
-		detail := col_int(s, 7) > 1 ? strings.concatenate({project, " · ", col_text(s, 3, a)}, a) : project
+	for f in db.find_frames(a) {
+		detail := f.pages > 1 ? strings.concatenate({f.project_name, " · ", f.page_name}, a) : f.project_name
 		append(
 			&pal.items,
 			Palette_Item {
 				kind = .Frame,
-				label = col_text(s, 1, a),
+				label = f.name,
 				detail = detail,
-				frame = col_int(s, 0),
-				page = col_int(s, 2),
-				project = col_int(s, 4),
-				edited = col_int(s, 6),
+				frame = f.frame,
+				page = f.page,
+				project = f.project,
+				edited = f.edited,
 			},
 		)
 	}
-
-	sqlite3_finalize(s)
 }
 
 // How well q matches: every word of it in the label, or else in where it is, the label's

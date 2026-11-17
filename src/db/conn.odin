@@ -1,0 +1,205 @@
+package db
+
+import "core:c"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:time"
+
+// The library: one SQLite file holding every project, page, frame and image, so a copy of the
+// file is a copy of everything. A frame is its design, the HTML of its default look with its
+// layer ids, plus rows for its states (src/design/stored.odin).
+
+@(private)
+conn: ^Sqlite
+
+SCHEMA :: #load("schema.sql", string)
+
+Blob :: distinct []u8
+
+// $DESIGNOBO_DB, or the library in Application Support. ":memory:" keeps nothing.
+path :: proc() -> string {
+	if p := os.get_env("DESIGNOBO_DB", context.temp_allocator); p != "" do return p
+
+	home := os.get_env("HOME", context.temp_allocator)
+	return fmt.tprintf("%s/Library/Application Support/Designobo/library.db", home)
+}
+
+open :: proc(busy_ms := 0) -> bool {
+	p := path()
+	if p != ":memory:" {
+		if dir, _ := os.split_path(p); dir != "" do _ = os.make_directory_all(dir)
+	}
+
+	if sqlite3_open(strings.clone_to_cstring(p, context.temp_allocator), &conn) != SQLITE_OK {
+		fmt.eprintln("designobo: can't open", p, sqlite3_errmsg(conn))
+		return false
+	}
+
+	if busy_ms > 0 do sqlite3_busy_timeout(conn, c.int(busy_ms))
+	exec(`PRAGMA journal_mode = WAL`)
+	exec(`PRAGMA foreign_keys = ON`)
+	exec(SCHEMA)
+	return true
+}
+
+close :: proc() {
+	if view_stmt != nil do sqlite3_finalize(view_stmt)
+	view_stmt = nil
+	if conn != nil do sqlite3_close(conn)
+	conn = nil
+}
+
+// Changes when another connection commits to the library.
+data_version :: proc() -> i64 {
+	s := prepare(`PRAGMA data_version`)
+	defer sqlite3_finalize(s)
+	return sqlite3_step(s) == SQLITE_ROW ? col_int(s, 0) : 0
+}
+
+begin :: proc() {exec(`BEGIN`)}
+commit :: proc() {exec(`COMMIT`)}
+rollback :: proc() {exec(`ROLLBACK`)}
+
+now_unix :: proc() -> i64 {
+	return time.time_to_unix(time.now())
+}
+
+@(private)
+next_rev :: proc() -> i64 {
+	query :: `
+		UPDATE counters
+		SET value = value + 1
+		WHERE name = 'rev'
+		RETURNING value`
+
+	s := prepare(query)
+	defer sqlite3_finalize(s)
+	return sqlite3_step(s) == SQLITE_ROW ? col_int(s, 0) : 0
+}
+
+@(private)
+prepare :: proc(sql: string, args: ..any) -> ^Stmt {
+	s: ^Stmt
+
+	if sqlite3_prepare_v2(conn, raw_data(sql), c.int(len(sql)), &s, nil) != SQLITE_OK {
+		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(conn))
+		return nil
+	}
+
+	bind(s, ..args)
+	return s
+}
+
+@(private)
+bind :: proc(s: ^Stmt, args: ..any) {
+	for a, i in args {
+		k := c.int(i + 1)
+		switch v in a {
+		case string:
+			// An empty string's data is nil, which SQLite takes for NULL.
+			text := raw_data(v) if len(v) > 0 else raw_data(string(" "))
+			sqlite3_bind_text(s, k, text, c.int(len(v)), SQLITE_TRANSIENT)
+		case Blob:
+			data := raw_data(v) if len(v) > 0 else raw_data(string(" "))
+			sqlite3_bind_blob(s, k, data, c.int(len(v)), SQLITE_TRANSIENT)
+		case int:
+			sqlite3_bind_int64(s, k, i64(v))
+		case i64:
+			sqlite3_bind_int64(s, k, v)
+		case f64:
+			sqlite3_bind_double(s, k, v)
+		case f32:
+			sqlite3_bind_double(s, k, f64(v))
+		case bool:
+			sqlite3_bind_int64(s, k, v ? 1 : 0)
+		case nil:
+			sqlite3_bind_null(s, k)
+		case:
+			fmt.panicf("db: can't bind %v", a.id)
+		}
+	}
+}
+
+// Runs one statement (or, without args, a script of them).
+@(private)
+exec :: proc(sql: string, args: ..any) {
+	if len(args) == 0 && strings.count(sql, ";") > 1 {
+		err: cstring
+		if sqlite3_exec(conn, strings.clone_to_cstring(sql, context.temp_allocator), nil, nil, &err) != SQLITE_OK {
+			fmt.eprintln("designobo: sql:", err)
+		}
+
+		return
+	}
+
+	s := prepare(sql, ..args)
+	if s == nil do return
+
+	if r := sqlite3_step(s); r != SQLITE_DONE && r != SQLITE_ROW {
+		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(conn))
+	}
+
+	sqlite3_finalize(s)
+}
+
+@(private)
+insert :: proc(sql: string, args: ..any) -> i64 {
+	exec(sql, ..args)
+	return sqlite3_last_insert_rowid(conn)
+}
+
+@(private)
+changes :: proc() -> int {
+	return int(sqlite3_changes(conn))
+}
+
+@(private)
+one_int :: proc(sql: string, args: ..any) -> (i64, bool) {
+	s := prepare(sql, ..args)
+	defer sqlite3_finalize(s)
+	if sqlite3_step(s) != SQLITE_ROW do return 0, false
+	return col_int(s, 0), true
+}
+
+@(private)
+col_text :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> string {
+	p := sqlite3_column_text(s, c.int(i))
+	n := sqlite3_column_bytes(s, c.int(i))
+
+	if p == nil do return ""
+	return strings.clone(string(p[:n]), allocator)
+}
+
+@(private)
+col_blob :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> []u8 {
+	b := col_bytes(s, i)
+	if b == nil do return nil
+	out := make([]u8, len(b), allocator)
+	copy(out, b)
+	return out
+}
+
+@(private)
+col_bytes :: proc(s: ^Stmt, i: int) -> []u8 {
+	p := ([^]u8)(sqlite3_column_blob(s, c.int(i)))
+	n := sqlite3_column_bytes(s, c.int(i))
+
+	if p == nil do return nil
+	return p[:n]
+}
+
+@(private)
+col_int :: proc(s: ^Stmt, i: int) -> i64 {
+	return sqlite3_column_int64(s, c.int(i))
+}
+
+@(private)
+col_f64 :: proc(s: ^Stmt, i: int) -> f64 {
+	return sqlite3_column_double(s, c.int(i))
+}
+
+@(private)
+col_null :: proc(s: ^Stmt, i: int) -> bool {
+	return sqlite3_column_type(s, c.int(i)) == SQLITE_NULL
+}

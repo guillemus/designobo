@@ -2,6 +2,9 @@ package designobo
 
 import "base:runtime"
 import "core:fmt"
+import "core:hash"
+import "core:slice"
+import "db"
 import d "design"
 
 // A project's frames as designs: each frame's row and stored HTML, read into a document when
@@ -13,7 +16,9 @@ Design :: struct {
 	name:     string,
 	x, y:     f64,
 	position: i64,
+	rev:      i64,
 	stored:   d.Stored_Frame,
+	loaded:   bool,
 	doc:      d.Document,
 	read:     Read_State,
 	err:      string,
@@ -22,6 +27,9 @@ Design :: struct {
 	// key is the component_key of key_name, the name it was last worked out for.
 	key:      string,
 	key_name: string,
+	uses:     [dynamic]i64,
+	named:    bool,
+	drawn:    []i64,
 }
 
 Read_State :: enum {
@@ -37,6 +45,28 @@ Designs :: struct {
 	lib:     d.Library,
 	// alloc holds the designs and the documents read from them.
 	alloc:   runtime.Allocator,
+	reading: [dynamic]^Design,
+	rec:     ^Deps,
+}
+
+Deps :: struct {
+	files: [dynamic]i64,
+	named: bool,
+}
+
+deps_add :: proc(files: ^[dynamic]i64, file: i64) {
+	if !slice.contains(files[:], file) do append(files, file)
+}
+
+record_use :: proc(p: ^Designs, file: i64) {
+	if p.rec != nil do deps_add(&p.rec.files, file)
+	if n := len(p.reading); n > 0 do deps_add(&p.reading[n - 1].uses, file)
+}
+
+record_named :: proc(p: ^Designs, key: string) {
+	if p.rec != nil do p.rec.named = true
+	if n := len(p.reading); n > 0 do p.reading[n - 1].named = true
+	for f in p.frames do if design_key(p, f) == key do record_use(p, f.id)
 }
 
 new_designs :: proc(project: i64) -> ^Designs {
@@ -49,12 +79,14 @@ new_designs :: proc(project: i64) -> ^Designs {
 		data = p,
 		component = proc(data: rawptr, file: i64) -> (d.Component, bool) {
 			p := (^Designs)(data)
+			record_use(p, file)
 			f := find_design(p, file)
 			if f == nil || !read_design(p, f) do return {}, false
 			return d.Component{file = file, name = f.name, doc = f.doc}, true
 		},
 		named = proc(data: rawptr, key: string) -> []i64 {
 			p := (^Designs)(data)
+			record_named(p, key)
 			n := 0
 			for f in p.frames do if f.read != .Broken && design_key(p, f) == key do n += 1
 			if n == 0 do return nil
@@ -88,37 +120,13 @@ design_key :: proc(p: ^Designs, f: ^Design) -> string {
 // load_designs reads the rows of every frame of project; their documents are read when needed.
 load_designs :: proc(project: i64) -> ^Designs {
 	p := new_designs(project)
-	by_id := make(map[i64]^Design)
-
-	s := db_prepare(
-		`SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.html, f.next_id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY g.position, f.position, f.id`,
-		project,
-	)
-	for sqlite3_step(s) == SQLITE_ROW {
+	for row in db.project_frames(project) {
 		f := new(Design)
-		f.id, f.page, f.name, f.x, f.y, f.position =
-			col_int(s, 0), col_int(s, 1), col_text(s, 2), col_f64(s, 3), col_f64(s, 4), col_int(s, 5)
-		f.stored.html, f.stored.next_id = col_text(s, 6), int(col_int(s, 7))
+		f.id, f.page, f.name, f.x, f.y, f.position, f.rev =
+			row.id, row.page, row.name, row.x, row.y, row.position, row.rev
+		f.stored.next_id = row.next_id
 		append(&p.frames, f)
-		by_id[f.id] = f
 	}
-	sqlite3_finalize(s)
-
-	s = db_prepare(
-		`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame JOIN pages g ON g.id = f.page WHERE g.project = ? ORDER BY st.frame, st.position`,
-		project,
-	)
-	for sqlite3_step(s) == SQLITE_ROW do if f, ok := by_id[col_int(s, 0)]; ok do append(&f.stored.states, col_text(s, 1))
-	sqlite3_finalize(s)
-
-	s = db_prepare(
-		`SELECT c.frame, c.state, c.layer, c.kind, c.key, c.value FROM state_changes c JOIN frames f ON f.id = c.frame JOIN pages g ON g.id = f.page WHERE g.project = ?`,
-		project,
-	)
-	for sqlite3_step(s) == SQLITE_ROW {
-		if f, ok := by_id[col_int(s, 0)]; ok do append(&f.stored.changes, d.Change_Row{col_text(s, 1), col_text(s, 2), col_text(s, 3), col_text(s, 4), col_text(s, 5)})
-	}
-	sqlite3_finalize(s)
 
 	return p
 }
@@ -136,9 +144,12 @@ read_design :: proc(p: ^Designs, f: ^Design) -> bool {
 	case .Unread:
 	}
 
-	f.read = .Reading
 	context.allocator = p.alloc
+	load_stored(f)
+	f.read = .Reading
+	append(&p.reading, f)
 	doc, err := d.load_stored(f.stored, &p.lib)
+	pop(&p.reading)
 	if err != "" {
 		f.read, f.err = .Broken, err
 		fmt.eprintfln("designobo: frame %d %q can't be read: %s", f.id, f.name, err)
@@ -150,6 +161,16 @@ read_design :: proc(p: ^Designs, f: ^Design) -> bool {
 	return true
 }
 
+#assert(size_of(d.Change_Row) == size_of(db.State_Change))
+
+load_stored :: proc(f: ^Design) {
+	if f.loaded do return
+	f.loaded = true
+	f.stored.html, _ = db.frame_html(f.id)
+	f.stored.states = db.frame_states(f.id)
+	f.stored.changes = transmute([dynamic]d.Change_Row)db.frame_state_changes(f.id)
+}
+
 find_design :: proc(p: ^Designs, id: i64) -> ^Design {
 	if p == nil do return nil
 	for f in p.frames do if f.id == id do return f
@@ -158,10 +179,7 @@ find_design :: proc(p: ^Designs, id: i64) -> ^Design {
 
 // designs_of_frame loads the project of frame id.
 designs_of_frame :: proc(id: i64) -> (^Designs, ^Design, string) {
-	s := db_prepare(`SELECT g.project FROM frames f JOIN pages g ON g.id = f.page WHERE f.id = ?`, id)
-	found := sqlite3_step(s) == SQLITE_ROW
-	pid := found ? col_int(s, 0) : 0
-	sqlite3_finalize(s)
+	pid, _, found := db.frame_place(id)
 
 	if !found do return nil, nil, fmt.aprintf("no frame %d (ls PROJECT lists them)", id)
 	p := load_designs(pid)
@@ -184,21 +202,11 @@ new_design :: proc(
 	^Design,
 	string,
 ) {
-	id := db_insert(
-		`INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at) VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?)`,
-		page,
-		name,
-		x,
-		y,
-		page,
-		now_unix(),
-	)
-
+	row := db.insert_frame(page, name, x, y)
+	id := row.id
 	f := new(Design)
-	f.id, f.page, f.name, f.x, f.y = id, page, name, x, y
-	s := db_prepare(`SELECT position FROM frames WHERE id = ?`, id)
-	if sqlite3_step(s) == SQLITE_ROW do f.position = col_int(s, 0)
-	sqlite3_finalize(s)
+	f.id, f.page, f.name, f.x, f.y, f.position, f.rev = id, page, name, x, y, row.position, row.rev
+	f.loaded = true
 
 	err: string
 	if src, ok := doc.?; ok {
@@ -208,7 +216,7 @@ new_design :: proc(
 	}
 
 	if err != "" {
-		delete_frame(id)
+		db.delete_frame(id)
 		return nil, err
 	}
 
@@ -228,51 +236,69 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 		f.stored = stored
 	}
 
-	for id in gone do delete_frame(id)
+	for id in gone do db.delete_frame(id)
 
 	for f in changed {
-		write_design(f)
+		write_design(f, f.edited)
 		f.edited = false
 	}
 
-	project_touch(p.project)
+	db.project_touch(p.project)
 	return ""
 }
 
 // write_design puts f's row and stored form in the library.
-write_design :: proc(f: ^Design) {
-	db_exec(
-		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET page = excluded.page, name = excluded.name, x = excluded.x, y = excluded.y,
-			position = excluded.position, html = excluded.html, next_id = excluded.next_id, updated_at = excluded.updated_at`,
-		f.id,
-		f.page,
-		f.name,
-		f.x,
-		f.y,
-		f.position,
-		f.stored.html,
-		f.stored.next_id,
-		now_unix(),
-	)
-
-	db_exec(`DELETE FROM states WHERE frame = ?`, f.id)
-	for name, i in f.stored.states do db_exec(`INSERT INTO states (frame, name, position) VALUES (?, ?, ?)`, f.id, name, i)
-	for r in f.stored.changes do db_exec(`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (?, ?, ?, ?, ?, ?)`, f.id, r.owner, r.layer, r.kind, r.key, r.value)
+write_design :: proc(f: ^Design, changed: bool) {
+	load_stored(f)
+	row := db.Frame{f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.stored.next_id}
+	rows := transmute([]db.State_Change)f.stored.changes[:]
+	f.rev = db.write_frame(row, f.stored.html, f.stored.states[:], rows, changed)
 }
 
-// places reports a document that places one of files, however deep.
-places :: proc(p: ^Designs, doc: d.Document, files: map[i64]bool, depth := 0) -> bool {
-	if depth > d.MAX_DEPTH || doc.root == nil do return false
+names_hash :: proc(p: ^Designs) -> i64 {
+	sum: u64
+	for f in p.frames {
+		id := transmute([8]u8)f.id
+		sum += hash.fnv64a(id[:]) ~ hash.fnv64a(transmute([]u8)design_key(p, f))
+	}
+	return i64(sum | 1)
+}
 
-	for v in d.all_nodes(doc.root) {
-		inst, ok := v.node.(^d.Instance)
-		if !ok do continue
-		if files[inst.component] do return true
-		if c := find_design(p, inst.component); c != nil && read_design(p, c) && places(p, c.doc, files, depth + 1) do return true
+view_deps :: proc(
+	p: ^Designs,
+	f: ^Design,
+	rec: ^Deps,
+	allocator := context.allocator,
+) -> (
+	deps: [][2]i64,
+	named: bool,
+) {
+	files := make([dynamic]i64, context.temp_allocator)
+	append(&files, f.id)
+	for id in rec.files do deps_add(&files, id)
+	named = rec.named
+
+	for i := 0; i < len(files); i += 1 {
+		g := find_design(p, files[i])
+		if g == nil do continue
+		named ||= g.named
+		for id in g.uses do deps_add(&files, id)
 	}
 
-	return false
+	deps = make([][2]i64, len(files), allocator)
+	for id, i in files {
+		g := find_design(p, id)
+		deps[i] = {id, g != nil ? g.rev : -1}
+	}
+	return
+}
+
+deps_current :: proc(p: ^Designs, deps: [][2]i64) -> bool {
+	for dep in deps {
+		g := find_design(p, dep[0])
+		if (g != nil ? g.rev : -1) != dep[1] do return false
+	}
+	return true
 }
 
 // copy_designs copies project from's frames to the pages of project to, by page id; the copies
@@ -292,6 +318,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 	for f, i in src.frames {
 		g := dst.frames[i]
 		if !read_design(src, f) {
+			load_stored(f)
 			g.stored, g.edited = f.stored, false
 			continue
 		}

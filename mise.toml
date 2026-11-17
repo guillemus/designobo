@@ -68,6 +68,11 @@ description = "Build and open the app on your real library"
 depends = ["build"]
 run = "./build/designobo"
 
+[tasks.run-dev]
+description = "Build optimized and open the app on the development library"
+depends = ["build"]
+run = "DESIGNOBO_DB=build/dev.db DESIGNOBO_SEED=1 ./build/designobo"
+
 [tasks.check]
 description = "Type-check the app and check the shader is current"
 depends = ["libs", "sqlite"]

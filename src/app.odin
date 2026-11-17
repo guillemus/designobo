@@ -7,6 +7,7 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "db"
 import d "design"
 import r "render"
 
@@ -26,10 +27,10 @@ Tool :: enum u8 {
 
 App :: struct {
 	screen:          Screen,
-	projects:        [dynamic]Project,
-	project:         Project,
+	projects:        [dynamic]db.Project,
+	project:         db.Project,
 	project_name:    Swap,
-	pages:           [dynamic]Page,
+	pages:           [dynamic]db.Page,
 	pages_mem:       Swap,
 	page:            i64,
 	// The open project's designs (or the dashboard covers'), in designs_arena, and the page's
@@ -56,7 +57,7 @@ App :: struct {
 	states_arena:    virtual.Arena,
 	shown:           map[i64]string,
 	shown_arena:     virtual.Arena,
-	comments:        [dynamic]Comment,
+	comments:        [dynamic]db.Comment,
 	comments_arena:  virtual.Arena,
 	comments_open:   bool,
 	comments_tab:    int,
@@ -64,6 +65,8 @@ App :: struct {
 	comment_sel:     i64,
 	draft:           Draft,
 	db_version:      i64,
+	views_out:       [dynamic]db.View,
+	views_arena:     virtual.Arena,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:            bool,
 }
@@ -149,23 +152,81 @@ page_frames :: proc() {
 draw_frame :: proc(f: ^Design, key := "", ghost := false) {
 	key := key != "" ? key : frame_key(f.id)
 	p := app.designs
-	if !read_design(p, f) do return
+	state := app.shown[f.id]
+	plain := state == "" && !ghost
+	root := r.Frame_Root {
+		id   = key,
+		name = f.name,
+		x    = f.x,
+		y    = f.y,
+	}
+
+	if plain && draw_view(p, f, root) do return
+
+	rec := Deps {
+		files = make([dynamic]i64, frame_alloc()),
+	}
+	p.rec = &rec
+	read := read_design(p, f)
+	if !read {
+		p.rec = nil
+		return
+	}
 
 	context.allocator = frame_alloc()
-	state := app.shown[f.id]
 	doc := d.expand_state(f.doc, state, &p.lib)
+	p.rec = nil
 	if state != "" do doc = d.in_state(doc, state)
 	if ghost do doc = d.in_state(doc, "morph")
 
-	r.put_frame(doc, r.Frame_Root{id = key, name = f.name, x = f.x, y = f.y})
+	i := r.put_frame(doc, root)
+	deps, named := view_deps(p, f, &rec, frame_alloc())
+	f.drawn = make([]i64, len(deps), design_alloc())
+	for dep, k in deps do f.drawn[k] = dep[0]
+
+	if !plain || app.bare do return
+	for dep in deps {
+		if g := find_design(p, dep[0]); g != nil && g.edited do return
+	}
+	va := virtual.arena_allocator(&app.views_arena)
+	if app.views_out == nil do app.views_out = make([dynamic]db.View, va)
+	view := db.View {
+		frame   = f.id,
+		version = r.VIEW_VERSION,
+		fonts   = fonts.hash,
+		names   = named ? names_hash(p) : 0,
+		deps    = slice.clone(deps, va),
+		bytes   = r.frame_encode(i, va),
+	}
+	append(&app.views_out, view)
+}
+
+draw_view :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
+	v, ok := db.get_view(f.id, frame_alloc())
+	defer db.view_done()
+	if !ok || v.version != r.VIEW_VERSION || v.fonts != fonts.hash do return false
+	if v.names != 0 && v.names != names_hash(p) do return false
+	if !deps_current(p, v.deps) || !r.frame_decode(v.bytes, root) do return false
+
+	f.drawn = make([]i64, len(v.deps), design_alloc())
+	for dep, k in v.deps do f.drawn[k] = dep[0]
+	return true
+}
+
+views_flush :: proc() {
+	if len(app.views_out) == 0 || app.tx_depth > 0 do return
+	db.put_views(app.views_out[:])
+	app.views_out = nil
+	ar.reset(&app.views_arena)
 }
 
 // redraw draws again the page's frames of files and those placing them, however deep.
 redraw :: proc(files: map[i64]bool) {
 	context.allocator = frame_alloc()
 	for f in app.frames {
-		if !files[f.id] && (f.read != .Read || !places(app.designs, f.doc, files)) do continue
-		draw_frame(f)
+		uses := files[f.id]
+		for id in f.drawn do uses ||= files[id]
+		if uses do draw_frame(f)
 	}
 }
 
@@ -179,14 +240,18 @@ clear_scene :: proc() {
 
 // What the app remembers between runs besides the open project.
 prefs_load :: proc() {
-	dash.sort = pref_get("sort", frame_alloc()) == "name" ? .Name : .Edited
-	if v, ok := strconv.parse_f64(pref_get("sidebar_w", frame_alloc())); ok do panels.sidebar_w = f32(v)
-	if v, ok := strconv.parse_f64(pref_get("pages_h", frame_alloc())); ok do panels.pages_h = f32(v)
-	panels.controls_hidden = pref_get("controls_hidden", frame_alloc()) != ""
+	dash.sort = db.pref_get("sort", frame_alloc()) == "name" ? .Name : .Edited
+	if v, ok := strconv.parse_f64(db.pref_get("sidebar_w", frame_alloc())); ok do panels.sidebar_w = f32(v)
+	if v, ok := strconv.parse_f64(db.pref_get("pages_h", frame_alloc())); ok do panels.pages_h = f32(v)
+	panels.controls_hidden = db.pref_get("controls_hidden", frame_alloc()) != ""
 	perf_load()
 
 	r.st.background = BG
-	if v, ok := strconv.parse_u64(pref_get("canvas_color", frame_alloc()), 16); ok do r.st.background = rgb(u32(v))
+	if v, ok := strconv.parse_u64(db.pref_get("canvas_color", frame_alloc()), 16); ok do r.st.background = rgb(u32(v))
+}
+
+pref_set :: proc(key, value: string) {
+	if !app.bare do db.pref_set(key, value)
 }
 
 open_dashboard :: proc() {
@@ -198,7 +263,7 @@ open_dashboard :: proc() {
 	clear_selection()
 	clear_shown()
 
-	app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
+	app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	dashboard_reload()
 	clear_scene()
 	load_project_designs(0)
@@ -234,20 +299,12 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	if app.project.id != id {
-		s := db_prepare(`SELECT name, page FROM projects WHERE id = ?`, id)
-		if sqlite3_step(s) == SQLITE_ROW {
-			app.project = Project {
-				id   = id,
-				name = col_text(s, 0, swap(&app.project_name)),
-				page = col_int(s, 1),
-			}
-		}
-		sqlite3_finalize(s)
+		if p, ok := db.get_project(id, swap(&app.project_name)); ok do app.project = p
 	}
 
 	reload_pages(id)
 	if len(app.pages) == 0 {
-		create_page(id, "Page 1")
+		db.create_page(id, "Page 1")
 		reload_pages(id)
 	}
 
@@ -258,7 +315,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	app.screen = .Editor
 	app.covers = false
 	ui.focus = 0
-	app.focus = pref_get("focus", frame_alloc()) != ""
+	app.focus = db.pref_get("focus", frame_alloc()) != ""
 	app.comment_sel = 0
 
 	clear_history()
@@ -276,7 +333,7 @@ open_page :: proc(page: i64) {
 	clear_selection()
 
 	app.page = page
-	if !app.bare do db_exec(`UPDATE projects SET page = ? WHERE id = ?`, page, app.project.id)
+	if !app.bare do db.set_project_page(app.project.id, page)
 	clear_scene()
 	clear_shown()
 	reload_states()
@@ -327,13 +384,13 @@ save_camera_now :: proc() {
 	if app.screen != .Editor || app.page == 0 || app.bare do return
 	cam := [3]f64{r.st.cam.x, r.st.cam.y, r.st.cam.zoom}
 	if cam == app.cam_saved do return
-	save_camera(app.page, cam)
+	db.save_camera(app.page, cam)
 	for &p in app.pages do if p.id == app.page do p.cam = cam
 	app.cam_saved = cam
 }
 
 reload_pages :: proc(project: i64) {
-	app.pages = list_pages(project, swap(&app.pages_mem))
+	app.pages = db.list_pages(project, swap(&app.pages_mem))
 }
 
 // --- Selection.
@@ -417,6 +474,7 @@ snap_of :: proc(c: ^Change, id: i64) -> Snap {
 	context.allocator = virtual.arena_allocator(c.arena)
 	f := find_design(app.designs, id)
 	if f == nil do return {id = id}
+	load_stored(f)
 	return {id, f.page, f.position, true, strings.clone(f.name), f.x, f.y, clone_stored(f.stored)}
 }
 
@@ -478,13 +536,13 @@ tx_commit :: proc() {
 		return
 	}
 
-	db_begin()
+	db.begin()
 	err: string
 	{
 		context.allocator = design_alloc()
 		err = save_designs(p, changed[:], gone[:])
 	}
-	db_commit()
+	db.commit()
 
 	if err != "" {
 		toast(tprintf("Can't save: %s", err))
@@ -537,7 +595,7 @@ apply_snaps :: proc(snaps: []Snap) {
 	p := app.designs
 	files := make(map[i64]bool, allocator = frame_alloc())
 
-	db_begin()
+	db.begin()
 
 	for s in snaps {
 		files[s.id] = true
@@ -546,7 +604,7 @@ apply_snaps :: proc(snaps: []Snap) {
 		if !s.exists {
 			if f != nil do for g, i in p.frames do if g == f do ordered_remove(&p.frames, i)
 
-			delete_frame(s.id)
+			db.delete_frame(s.id)
 			continue
 		}
 
@@ -564,6 +622,7 @@ apply_snaps :: proc(snaps: []Snap) {
 			y        = s.y,
 		}
 
+		f.loaded = true
 		f.stored.html, f.stored.next_id = strings.clone(s.stored.html), s.stored.next_id
 		for name in s.stored.states do append(&f.stored.states, strings.clone(name))
 
@@ -580,16 +639,16 @@ apply_snaps :: proc(snaps: []Snap) {
 			)
 		}
 
-		write_design(f)
+		write_design(f, true)
 	}
 
-	project_touch(app.project.id)
-	db_commit()
+	db.project_touch(app.project.id)
+	db.commit()
 	after_change(files)
 }
 
 reload_states :: proc() {
-	app.states = page_state_names(app.page, ar.reset(&app.states_arena))
+	app.states = db.page_state_names(app.page, ar.reset(&app.states_arena))
 	gone := make([dynamic]i64, frame_alloc())
 
 	for fid, st in app.shown {
@@ -636,7 +695,7 @@ end_text_edit :: proc() {
 
 // Draws what the library holds now if another process wrote it, unless an edit is under way.
 outside_changes :: proc() -> bool {
-	v := db_data_version()
+	v := db.data_version()
 	if app.db_version == 0 do app.db_version = v
 	if v == app.db_version || app.bare do return false
 	if ui.focus != 0 || r.st.te.active || app.tx_depth > 0 || plat.down || dlg.kind != .None do return false
@@ -657,16 +716,10 @@ outside_changes :: proc() -> bool {
 }
 
 reload_page :: proc() {
-	s := db_prepare(
-		`SELECT name, (SELECT count(*) FROM pages WHERE id = ? AND project = projects.id) FROM projects WHERE id = ?`,
-		app.page,
-		app.project.id,
-	)
-
-	exists := sqlite3_step(s) == SQLITE_ROW
-	if exists do app.project.name = col_text(s, 0, swap(&app.project_name))
-	page_exists := exists && col_int(s, 1) > 0
-	sqlite3_finalize(s)
+	p, exists := db.get_project(app.project.id, swap(&app.project_name))
+	if exists do app.project.name = p.name
+	in_project, _ := db.page_project(app.page)
+	page_exists := exists && in_project == app.project.id
 
 	if !exists {
 		open_dashboard()
@@ -692,11 +745,7 @@ reload_page :: proc() {
 
 // Shows frame id alone, filling the window, in state ("" for its default).
 open_bare :: proc(id: i64, state: string) -> bool {
-	s := db_prepare(`SELECT g.project, f.page FROM frames f JOIN pages g ON g.id = f.page WHERE f.id = ?`, id)
-
-	ok := sqlite3_step(s) == SQLITE_ROW
-	project, page := ok ? col_int(s, 0) : 0, ok ? col_int(s, 1) : 0
-	sqlite3_finalize(s)
+	project, page, ok := db.frame_place(id)
 	if !ok do return false
 
 	app.bare = true

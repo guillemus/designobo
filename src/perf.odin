@@ -1,9 +1,9 @@
 package designobo
 
 import "core:fmt"
-import "core:os"
 import "core:sys/darwin"
 import "core:sys/posix"
+import "db"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -18,39 +18,36 @@ Perf_Sample :: struct {
 }
 
 Perf :: struct {
-	dev:        bool,
-	on:         bool,
-	samples:    [PERF_HISTORY]Perf_Sample,
-	head:       int,
-	count:      int,
-	shown_at:   f64,
-	fps:        [32]u8,
-	cpu:        [64]u8,
-	ram:        [64]u8,
-	scene:      [96]u8,
-	fps_len:    int,
-	cpu_len:    int,
-	ram_len:    int,
-	scene_len:  int,
-	stats:      r.Stats,
+	on:        bool,
+	samples:   [PERF_HISTORY]Perf_Sample,
+	head:      int,
+	count:     int,
+	shown_at:  f64,
+	fps:       [32]u8,
+	cpu:       [64]u8,
+	ram:       [64]u8,
+	scene:     [96]u8,
+	fps_len:   int,
+	cpu_len:   int,
+	ram_len:   int,
+	scene_len: int,
+	stats:     r.Stats,
 }
 
 perf: Perf
 
 perf_load :: proc() {
-	perf.dev = os.get_env("DESIGNOBO_DEV", context.temp_allocator) != ""
-	perf.on = perf.dev && pref_get("perf", frame_alloc()) != ""
+	perf.on = db.pref_get("perf", frame_alloc()) != ""
 }
 
 perf_keys :: proc() {
-	if !perf.dev || !key(sdl.K_F, {.Ctrl}) do return
+	if !key(sdl.K_F, {.Ctrl}) do return
 	perf.on = !perf.on
 	perf.shown_at = 0
 	pref_set("perf", perf.on ? "1" : "")
 }
 
 perf_frame :: proc(ms: f64) {
-	if !perf.dev do return
 	wait := f32(r.st.stats.wait_us) / 1000
 	perf.samples[perf.head] = {r.real_ms(), max(f32(ms) - wait, 0), wait}
 	perf.stats = r.st.stats

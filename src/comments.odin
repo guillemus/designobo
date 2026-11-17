@@ -2,6 +2,7 @@ package designobo
 
 import ar "arena"
 import "core:strings"
+import "db"
 import r "render"
 
 // Comments are how you talk to the agent about a design: the comment tool pins one to a point of
@@ -19,7 +20,7 @@ draft_mem: Swap
 COMPOSER_ID :: "comment-composer"
 
 comments_reload :: proc() {
-	app.comments = list_comments(app.project.id, ar.reset(&app.comments_arena))
+	app.comments = db.list_comments(app.project.id, ar.reset(&app.comments_arena))
 }
 
 comment_cancel :: proc() {
@@ -136,7 +137,7 @@ composer :: proc() {
 	if ready && is_hot(sid) do set_cursor(.Pointer)
 
 	if (done || sent) && ready {
-		add_comment(
+		db.add_comment(
 			app.project.id,
 			app.draft.frame,
 			app.draft.node,
@@ -144,7 +145,7 @@ composer :: proc() {
 			app.draft.y,
 			strings.trim_space(text),
 		)
-		project_touch(app.project.id)
+		db.project_touch(app.project.id)
 		comment_cancel()
 		comments_reload()
 		return
@@ -258,7 +259,7 @@ comments_panel :: proc() {
 		if hot {
 			bx := card.x + card.w - 34
 			if icon_button(id_of("comment-delete", int(cm.id)), {bx, card.y + 7, 28, 28}, .Trash, "Delete") {
-				db_exec(`DELETE FROM comments WHERE id = ?`, cm.id)
+				db.delete_comment(cm.id)
 				comments_reload()
 				break
 			}
@@ -266,12 +267,12 @@ comments_panel :: proc() {
 			bx -= 30
 			if is_open {
 				if icon_button(id_of("comment-resolve", int(cm.id)), {bx, card.y + 7, 28, 28}, .Check, "Resolve") {
-					db_exec(`UPDATE comments SET resolved_at = ? WHERE id = ?`, now_unix(), cm.id)
+					db.resolve_comment(cm.id)
 					comments_reload()
 					break
 				}
 			} else if icon_button(id_of("comment-reopen", int(cm.id)), {bx, card.y + 7, 28, 28}, .Rotate, "Reopen") {
-				db_exec(`UPDATE comments SET resolved_at = NULL, resolution = '' WHERE id = ?`, cm.id)
+				db.reopen_comment(cm.id)
 				comments_reload()
 				break
 			}
@@ -284,7 +285,7 @@ comments_panel :: proc() {
 }
 
 // Shows a comment's frame: its page, the frame selected and in view.
-go_to_comment :: proc(cm: Comment) {
+go_to_comment :: proc(cm: db.Comment) {
 	app.comment_sel = cm.id
 	if cm.page == 0 {
 		toast("Its frame was deleted")

@@ -1,6 +1,7 @@
 package designobo
 
 import "core:math"
+import "db"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -16,8 +17,8 @@ SEARCH_ID :: "project-search"
 Dashboard :: struct {
 	scroll:        Scroll,
 	menu:          i64, // the project whose menu is open
-	sort:          Project_Sort,
-	favorites:     [dynamic]Project, // starred, in order
+	sort:          db.Project_Sort,
+	favorites:     [dynamic]db.Project, // starred, in order
 	favorites_mem: Swap,
 	projects_mem:  Swap,
 	press:         i64,
@@ -47,7 +48,7 @@ LIFT_MS :: 0.15
 dash: Dashboard
 
 dashboard_reload :: proc() {
-	dash.favorites = list_projects(favorites_only = true, allocator = swap(&dash.favorites_mem))
+	dash.favorites = db.list_projects(favorites_only = true, allocator = swap(&dash.favorites_mem))
 }
 
 dashboard :: proc() {
@@ -244,7 +245,7 @@ finish_favorite_drag :: proc(commit: bool, x0, y0, card_w, card_h: f32, cols: in
 	for id, i in dash.order do if id == dash.drag do index = i
 	for id, i in dash.start_order do if id == dash.drag do changed = i != index
 	if commit && changed {
-		move_favorite(dash.drag, index)
+		db.move_favorite(dash.drag, index)
 		dashboard_reload()
 	}
 }
@@ -252,7 +253,7 @@ finish_favorite_drag :: proc(commit: bool, x0, y0, card_w, card_h: f32, cols: in
 favorite_ghost :: proc() {
 	if dash.drag == 0 do return
 
-	p: Project
+	p: db.Project
 	for q in app.projects do if q.id == dash.drag do p = q
 
 	pos: [2]f32
@@ -361,7 +362,7 @@ new_project_card :: proc(a: Rect, thumb_h: f32) {
 }
 
 // One project's card; kind keeps the ids of its copy among favorites apart.
-project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
+project_card :: proc(p: db.Project, a: Rect, thumb_h: f32, kind: string) {
 	cid := id_of(tprintf("%s%d", kind, p.id))
 	thumb := Rect{a.x, a.y, a.w, thumb_h}
 
@@ -390,7 +391,7 @@ project_card :: proc(p: Project, a: Rect, thumb_h: f32, kind: string) {
 	if hot || p.favorite || menu_open {
 		stid := id_of(tprintf("%s-star%d", kind, p.id))
 		if clicked(stid, star, "button", tprintf("%s %s", p.favorite ? "Unstar" : "Star", p.name)) {
-			set_favorite(p.id, !p.favorite)
+			db.set_favorite(p.id, !p.favorite)
 			for &q in app.projects do if q.id == p.id do q.favorite = !p.favorite
 			dashboard_reload()
 		}
@@ -448,19 +449,15 @@ dashboard_menus :: proc() {
 	}
 
 	if i := menu(id_of("sort-menu"), sorts, 176); i >= 0 {
-		dash.sort = Project_Sort(i)
+		dash.sort = db.Project_Sort(i)
 		pref_set("sort", i == 1 ? "name" : "")
 		open_dashboard()
 	}
 }
 
-delete_project :: proc(id: i64) {
-	db_exec(`DELETE FROM projects WHERE id = ?`, id)
-}
-
 // The project's largest first-page frame, filling the card's width from its top like the web
 // app's thumbnails.
-draw_cover :: proc(p: Project, box: Rect, rot := r.MAT2_IDENTITY, inv := r.MAT2_IDENTITY, radius: f32 = 8) {
+draw_cover :: proc(p: db.Project, box: Rect, rot := r.MAT2_IDENTITY, inv := r.MAT2_IDENTITY, radius: f32 = 8) {
 	ai := r.frame_slot(tprintf("cover%d", p.id))
 	if ai < 0 {
 		icon_in(.Image, {box.x, box.y + box.h / 2 - 22, box.w, 16}, MUTED)
@@ -499,7 +496,7 @@ draw_cover :: proc(p: Project, box: Rect, rot := r.MAT2_IDENTITY, inv := r.MAT2_
 }
 
 ago :: proc(t: i64) -> string {
-	d := now_unix() - t
+	d := db.now_unix() - t
 	switch {
 	case d < 60:
 		return "just now"
@@ -515,7 +512,7 @@ ago :: proc(t: i64) -> string {
 
 // "today", "yesterday", "3 weeks ago": calendar days, as the web app's cards count them.
 relative_date :: proc(t: i64) -> string {
-	days := int(now_unix() / 86400 - t / 86400)
+	days := int(db.now_unix() / 86400 - t / 86400)
 	if days <= 0 do return "today"
 	if days == 1 do return "yesterday"
 
@@ -538,40 +535,25 @@ new_project :: proc() {
 	{
 		context.allocator = frame_alloc()
 		page: i64
-		id, page = create_project("Untitled project")
+		id, page = db.create_project("Untitled project")
 		p := load_designs(id)
 		if f, err := new_design(p, page, "Frame 1", 0, 0); err == "" do _ = save_designs(p, {f})
 	}
 
-	app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
+	app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	open_project(id)
 }
 
 duplicate_project :: proc(id: i64) {
 	context.allocator = frame_alloc()
-	db_begin()
-	t := now_unix()
-	np := db_insert(
-		`INSERT INTO projects (name, created_at, updated_at) SELECT name || ' copy', ?, ? FROM projects WHERE id = ?`,
-		t,
-		t,
-		id,
-	)
-
-	pages := make(map[i64]i64)
-	for pg in list_pages(id) {
-		pages[pg.id] = db_insert(
-			`INSERT INTO pages (project, name, position, cam_x, cam_y, zoom) SELECT ?, name, position, cam_x, cam_y, zoom FROM pages WHERE id = ?`,
-			np,
-			pg.id,
-		)
-	}
+	db.begin()
+	np, pages := db.copy_project(id)
 
 	if err := copy_designs(id, np, pages); err != "" {
-		db_exec(`ROLLBACK`)
+		db.rollback()
 		toast(tprintf("Can't duplicate: %s", err))
 		return
 	}
 
-	db_commit()
+	db.commit()
 }

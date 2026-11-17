@@ -3,7 +3,7 @@
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'Port: Logs workspace', CAST(strftime('%s', 'now') AS INTEGER) - 3600, CAST(strftime('%s', 'now') AS INTEGER) - 3600, 1);
 INSERT INTO pages (id, project, name, position) VALUES (1, 1, 'Workspace', 0);
 INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Interactive states', 1);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 1, 'workspace', -720, -540, 0, '<div id="1-0" data-name="workspace" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 1, 1, 'workspace', -720, -540, 0, '<div id="1-0" data-name="workspace" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="1-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="1-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="1-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -841,7 +841,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 567, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (2, 1, 'workspace · panel settings', 820, -540, 1, '<div id="2-0" data-name="workspace · panel settings" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; position: relative; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 2, 1, 'workspace · panel settings', 820, -540, 1, '<div id="2-0" data-name="workspace · panel settings" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; position: relative; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="2-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="2-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="2-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -1771,7 +1771,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 630, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (3, 1, 'workspace-logs-expanded', 2360, -540, 2, '<div id="3-0" data-name="workspace-logs-expanded" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 3, 1, 'workspace-logs-expanded', 2360, -540, 2, '<div id="3-0" data-name="workspace-logs-expanded" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="3-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="3-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="3-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -2350,7 +2350,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 666, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (4, 1, 'workspace-table-inspector', 3936, -576, 3, '<div id="4-0" data-name="workspace-table-inspector" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 4, 1, 'workspace-table-inspector', 3936, -576, 3, '<div id="4-0" data-name="workspace-table-inspector" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="4-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="4-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="4-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -3448,7 +3448,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 1077, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (5, 1, 'workspace-agent-expanded', 5440, -540, 4, '<div id="5-0" data-name="workspace-agent-expanded" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 5, 1, 'workspace-agent-expanded', 5440, -540, 4, '<div id="5-0" data-name="workspace-agent-expanded" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="5-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="5-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="5-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -4094,7 +4094,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 648, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (6, 2, 'workspace · logs stream tab', -720, -540, 0, '<div id="6-0" data-name="workspace · logs stream tab" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 6, 2, 'workspace · logs stream tab', -720, -540, 0, '<div id="6-0" data-name="workspace · logs stream tab" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="6-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="6-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="6-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -4727,7 +4727,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 653, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (7, 2, 'workspace · agent panel added', 820, -540, 1, '<div id="7-0" data-name="workspace · agent panel added" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 7, 2, 'workspace · agent panel added', 820, -540, 1, '<div id="7-0" data-name="workspace · agent panel added" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="7-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="7-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="7-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -5581,7 +5581,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 591, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (8, 2, 'workspace · chart hover cursor', 2360, -540, 2, '<div id="8-0" data-name="workspace · chart hover cursor" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; position: relative; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 8, 2, 'workspace · chart hover cursor', 2360, -540, 2, '<div id="8-0" data-name="workspace · chart hover cursor" style="display: flex; width: 1440px; height: 1024px; background-color: #0a0a0b; position: relative; color: #ececef; font-family: Geist; font-size: 12.5px; line-height: 1.45">
   <div id="8-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 244px; height: 1024px; background-color: #0d0d0f; border-right: 1px solid #232327">
     <div id="8-2" data-name="Top" style="display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 8px">
       <div id="8-3" data-name="Org" style="display: flex; gap: 8px; padding: 6px 8px; align-items: center; border-radius: 8px">
@@ -6428,7 +6428,7 @@ INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (2, 'Design
 INSERT INTO pages (id, project, name, position) VALUES (3, 2, 'Material 3', 0);
 INSERT INTO pages (id, project, name, position) VALUES (4, 2, 'IBM Carbon', 1);
 INSERT INTO pages (id, project, name, position) VALUES (5, 2, 'Astryx (Meta)', 2);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (9, 3, 'M3 Overview', 0, 0, 0, '<div id="9-0" data-name="M3 Overview" style="display: flex; flex-direction: column; width: 1440px; height: 1244px; gap: 40px; padding: 64px 64px 48px; background-color: var(--background, #fef7ff); color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 9, 3, 'M3 Overview', 0, 0, 0, '<div id="9-0" data-name="M3 Overview" style="display: flex; flex-direction: column; width: 1440px; height: 1244px; gap: 40px; padding: 64px 64px 48px; background-color: var(--background, #fef7ff); color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="9-1" data-name="Header" style="display: flex; flex-direction: column; gap: 12px; padding: 40px; border-radius: 28px; background-color: var(--popover, #f3edf7)">
     <p id="9-2" data-name="Title" style="font-size: 57px; font-weight: 400; line-height: 1.1228; letter-spacing: -0.25px; color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">Material Design 3 Expressive</p>
     <p id="9-3" data-name="Owner" style="font-size: 16px; font-weight: 500; line-height: 1.5; color: var(--muted-foreground, #49454f)">by Google</p>
@@ -6640,7 +6640,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 158, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (10, 3, 'M3 Card', 0, 1764, 1, '<div id="10-0" data-name="M3 Card" data-height="168" style="display: flex; flex-direction: column; width: 360px; height: fit-content; isolation: isolate; gap: 8px; padding: 16px; position: relative; color: #1d1b20; border-radius: var(--radius, 12px); background-color: var(--surface-container-highest, #e6e0e9); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 10, 3, 'M3 Card', 0, 1764, 1, '<div id="10-0" data-name="M3 Card" data-height="168" style="display: flex; flex-direction: column; width: 360px; height: fit-content; isolation: isolate; gap: 8px; padding: 16px; position: relative; color: #1d1b20; border-radius: var(--radius, 12px); background-color: var(--surface-container-highest, #e6e0e9); font-family: var(--font-sans, ''Roboto Flex'')">
   <p id="10-1" data-name="Title" data-prop="title" style="font-size: 22px; font-weight: 400; line-height: 1.2727; color: var(--on-surface, #1d1b20)">Weekly summary</p>
   <p id="10-2" data-name="Description" data-prop="description" style="font-size: 14px; font-weight: 400; line-height: 1.4286; letter-spacing: 0.25px; color: var(--on-surface-variant, #49454f)">Revenue is up 12% on last month across all regions.</p>
   <div id="10-3" data-name="Content slot" data-slot="content" style="display: flex; flex-direction: column; min-height: 72px; padding: 8px 0 0"></div>
@@ -6657,7 +6657,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (10, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (10, 'variant=outlined', '10-0', 'css', 'border-color', 'var(--outline-variant, var(--outline-variant, #cac4d0))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (10, 'hover', '10-0', 'css', 'box-shadow', 'var(--shadow-sm, var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.302), 0 1px 3px 1px rgba(0, 0, 0, 0.149)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (10, 'hover', '10-5', 'css', 'opacity', '0.08');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (11, 3, 'M3 Tabs', 440, 1764, 2, '<div id="11-0" data-name="M3 Tabs" style="display: flex; width: 480px; height: 48px; border-bottom: 1px solid #cac4d0; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--surface, #fef7ff); border-bottom-color: var(--outline-variant, #cac4d0); color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 11, 3, 'M3 Tabs', 440, 1764, 2, '<div id="11-0" data-name="M3 Tabs" style="display: flex; width: 480px; height: 48px; border-bottom: 1px solid #cac4d0; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--surface, #fef7ff); border-bottom-color: var(--outline-variant, #cac4d0); color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="11-25" data-name="Tab 1" data-to="default" style="display: flex; flex-direction: column; flex: 1; align-items: center">
     <div id="11-26" data-name="Content" style="display: flex; flex-direction: column; height: 48px; padding: 14px 0 0; justify-content: space-between">
       <p id="11-27" data-name="Label" data-prop="label1" style="white-space: nowrap; color: var(--primary, #6750a4)">Overview</p>
@@ -6720,7 +6720,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (11, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (11, 'selected=tab4', '11-28', 'css', 'opacity', '0');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (11, 'selected=tab4', '11-39', 'css', 'color', 'var(--primary, var(--primary, #6750a4))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (11, 'selected=tab4', '11-40', 'css', 'opacity', '');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (12, 3, 'M3 Alert', 1000, 1764, 3, '<div id="12-0" data-name="M3 Alert" data-height="80" style="display: flex; width: 420px; height: fit-content; gap: 12px; padding: 16px; align-items: flex-start; border-radius: var(--radius, 12px); background-color: var(--primary-container, #eaddff); color: var(--on-primary-container, #4f378a); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 12, 3, 'M3 Alert', 1000, 1764, 3, '<div id="12-0" data-name="M3 Alert" data-height="80" style="display: flex; width: 420px; height: fit-content; gap: 12px; padding: 16px; align-items: flex-start; border-radius: var(--radius, 12px); background-color: var(--primary-container, #eaddff); color: var(--on-primary-container, #4f378a); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="12-1" data-name="Status icon" style="display: flex; width: 24px; height: 24px; position: relative">
     <svg id="12-9" data-name="Info icon" style="position: absolute; left: 0; top: 0; width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
     <svg id="12-10" data-name="Success icon" hidden style="position: absolute; left: 0; top: 0; width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg>
@@ -6754,7 +6754,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (12, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (12, 'status=error', '12-3', 'text', '', 'Upload failed');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (12, 'status=error', '12-4', 'text', '', 'The file is larger than 25 MB. Try a smaller export.');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (12, 'status=error', '12-9', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (13, 3, 'M3 Table Row', 1500, 1764, 4, '<div id="13-0" data-name="M3 Table Row" style="display: flex; width: 600px; height: 52px; isolation: isolate; padding: 0 16px; align-items: center; border-bottom: 1px solid #cac4d0; position: relative; color: #1d1b20; background-color: var(--surface, #fef7ff); border-bottom-color: var(--outline-variant, #cac4d0); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 13, 3, 'M3 Table Row', 1500, 1764, 4, '<div id="13-0" data-name="M3 Table Row" style="display: flex; width: 600px; height: 52px; isolation: isolate; padding: 0 16px; align-items: center; border-bottom: 1px solid #cac4d0; position: relative; color: #1d1b20; background-color: var(--surface, #fef7ff); border-bottom-color: var(--outline-variant, #cac4d0); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="13-1" data-name="Cell 1" data-slot="c1" style="display: flex; flex: 1; min-width: 0">
     <p id="13-5" data-name="Text" data-prop="col1" style="font-size: 14px; font-weight: 400; line-height: 1.4286; letter-spacing: 0.25px; color: var(--on-surface, #1d1b20)">Ada Lovelace</p>
   </div>
@@ -6796,7 +6796,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (13, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (13, 'selected', '13-6', 'css', 'color', 'var(--on-secondary-container, var(--on-secondary-container, #4a4458))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (13, 'selected', '13-7', 'css', 'color', 'var(--on-secondary-container, var(--on-secondary-container, #4a4458))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (13, 'selected', '13-8', 'css', 'color', 'var(--on-secondary-container, var(--on-secondary-container, #4a4458))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (14, 3, 'M3 Nav Item', 2180, 1764, 5, '<div id="14-0" data-name="M3 Nav Item" style="display: flex; width: 240px; height: 56px; isolation: isolate; gap: 12px; padding: 0 24px 0 16px; align-items: center; border-radius: 28px; position: relative; letter-spacing: 0.1px; color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 14, 3, 'M3 Nav Item', 2180, 1764, 5, '<div id="14-0" data-name="M3 Nav Item" style="display: flex; width: 240px; height: 56px; isolation: isolate; gap: 12px; padding: 0 24px 0 16px; align-items: center; border-radius: 28px; position: relative; letter-spacing: 0.1px; color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="14-1" data-name="Icon" data-slot="icon" style="display: flex; width: 24px; height: 24px">
     <svg id="14-3" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
   </div>
@@ -6814,7 +6814,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (14, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (14, 'hover', '14-4', 'css', 'opacity', '0.08');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (14, 'focus', '14-4', 'css', 'opacity', '0.1');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (14, 'focus', '14-6', 'css', 'opacity', '');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (15, 3, 'M3 Toast', 2500, 1764, 6, '<div id="15-0" data-name="M3 Toast" data-height="48" style="display: flex; width: 360px; height: fit-content; gap: 4px; padding: 0 8px 0 16px; align-items: center; border-radius: 4px; color: #1d1b20; background-color: var(--inverse-surface, #322f35); box-shadow: var(--shadow-lg, 0 4px 8px 3px rgba(0, 0, 0, 0.149), 0 1px 3px 0 rgba(0, 0, 0, 0.302)); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 15, 3, 'M3 Toast', 2500, 1764, 6, '<div id="15-0" data-name="M3 Toast" data-height="48" style="display: flex; width: 360px; height: fit-content; gap: 4px; padding: 0 8px 0 16px; align-items: center; border-radius: 4px; color: #1d1b20; background-color: var(--inverse-surface, #322f35); box-shadow: var(--shadow-lg, 0 4px 8px 3px rgba(0, 0, 0, 0.149), 0 1px 3px 0 rgba(0, 0, 0, 0.302)); font-family: var(--font-sans, ''Roboto Flex'')">
   <p id="15-1" data-name="Message" data-prop="message" style="flex: 1; min-width: 0; font-size: 14px; font-weight: 400; line-height: 1.4286; letter-spacing: 0.25px; color: var(--inverse-on-surface, #f5eff7)">Message archived</p>
   <div id="15-2" data-name="Action" data-prop="action" style="display: flex; flex-direction: column; padding: 10px 12px; font-size: 14px; font-weight: 500; line-height: 1.4286; letter-spacing: 0.1px; color: var(--inverse-primary, #d0bcff)">
     <p id="15-3" data-name="Action" style="font-size: 14px; font-weight: 500; line-height: 1.4286; letter-spacing: 0.1px; color: var(--inverse-primary, #d0bcff)">Undo</p>
@@ -6824,7 +6824,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (16, 3, 'M3 Progress', 2940, 1764, 7, '<div id="16-0" data-name="M3 Progress" style="display: flex; flex-direction: column; width: 320px; height: 32px; gap: 8px; color: #1d1b20; font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 16, 3, 'M3 Progress', 2940, 1764, 7, '<div id="16-0" data-name="M3 Progress" style="display: flex; flex-direction: column; width: 320px; height: 32px; gap: 8px; color: #1d1b20; font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="16-8" data-name="Circle" hidden style="display: flex; flex-direction: column; width: 48px; height: 48px; position: relative">
     <svg id="16-9" data-name="Track" style="position: absolute; left: 0; top: 0; width: 48px; height: 48px; color: var(--secondary-container, #e8def8)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" width="48" height="48"><circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="4" stroke-dasharray="66 125.66" stroke-dashoffset="-80" stroke-linecap="round"></circle></svg>
     <svg id="16-10" data-name="Indicator" style="position: absolute; left: 0; top: 0; width: 48px; height: 48px; color: var(--primary, #6750a4)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" width="48" height="48"><circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="4" stroke-dasharray="72 125.66" stroke-linecap="round" transform="rotate(-90 24 24)"></circle></svg>
@@ -6846,7 +6846,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (16, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (16, 'variant=circular', '16-4', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (16, 'variant=circular', '16-8', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (16, 'variant=circular', '16-9', 'markup', '', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" width="48" height="48"><circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="4" stroke-dasharray="38 125.66" stroke-dashoffset="-80" stroke-linecap="round" transform="rotate(-90 24 24)"></circle></svg>');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (17, 3, 'M3 Tooltip', 3340, 1764, 8, '<div id="17-0" data-name="M3 Tooltip" data-width="96" data-height="24" style="display: flex; width: fit-content; height: fit-content; padding: 4px 8px; align-items: center; border-radius: 4px; background-color: var(--inverse-surface, #322f35); color: var(--inverse-on-surface, #f5eff7); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 17, 3, 'M3 Tooltip', 3340, 1764, 8, '<div id="17-0" data-name="M3 Tooltip" data-width="96" data-height="24" style="display: flex; width: fit-content; height: fit-content; padding: 4px 8px; align-items: center; border-radius: 4px; background-color: var(--inverse-surface, #322f35); color: var(--inverse-on-surface, #f5eff7); font-family: var(--font-sans, ''Roboto Flex'')">
   <p id="17-2" data-name="Subhead" hidden style="font-size: 14px; font-weight: 500; line-height: 1.4286; letter-spacing: 0.1px; color: var(--on-surface-variant, #49454f)">Share with your team</p>
   <p id="17-1" data-name="Content" data-prop="content" style="font-size: 12px; font-weight: 400; line-height: 1.3333; letter-spacing: 0.4px; white-space: nowrap; color: var(--inverse-on-surface, #f5eff7)">Share design</p>
   <div id="17-3" data-name="Actions" hidden style="display: flex; margin: 0 0 0 -12px; gap: 8px; padding: 8px 0 0; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; color: var(--primary, #6750a4)">
@@ -6874,7 +6874,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (17, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (17, 'variant=rich', '17-1', 'text', '', 'Anyone with the link can view this design. Editors can leave comments and suggest changes.');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (17, 'variant=rich', '17-2', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (17, 'variant=rich', '17-3', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (18, 3, 'M3 Button', 0, 1540, 9, '<div id="18-0" data-name="M3 Button" data-width="106" style="display: flex; width: fit-content; height: 40px; isolation: isolate; gap: 8px; padding: 0 16px; align-items: center; justify-content: center; border-radius: 9999px; position: relative; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--primary, #6750a4); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 18, 3, 'M3 Button', 0, 1540, 9, '<div id="18-0" data-name="M3 Button" data-width="106" style="display: flex; width: fit-content; height: 40px; isolation: isolate; gap: 8px; padding: 0 16px; align-items: center; justify-content: center; border-radius: 9999px; position: relative; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--primary, #6750a4); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="18-6" data-name="Icon" data-prop="icon" data-slot="icon" hidden style="display: flex; width: 20px; height: 20px">
     <svg id="18-7" data-name="svg" style="width: 20px; height: 20px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
   </div>
@@ -6937,7 +6937,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (18, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (18, 'disabled', '18-4', 'css', 'opacity', '0.12');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (18, 'disabled', '18-6', 'css', 'opacity', '0.38');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (18, 'disabled', '18-8', 'css', 'opacity', '0.38');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (19, 3, 'M3 Icon Button', 440, 1540, 10, '<div id="19-0" data-name="M3 Icon Button" style="display: flex; width: 40px; height: 40px; isolation: isolate; align-items: center; justify-content: center; border-radius: 9999px; position: relative; font-family: ''Roboto Flex''; color: var(--on-surface-variant, #49454f)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 19, 3, 'M3 Icon Button', 440, 1540, 10, '<div id="19-0" data-name="M3 Icon Button" style="display: flex; width: 40px; height: 40px; isolation: isolate; align-items: center; justify-content: center; border-radius: 9999px; position: relative; font-family: ''Roboto Flex''; color: var(--on-surface-variant, #49454f)">
   <div id="19-1" data-name="Icon" data-slot="icon" style="display: flex; width: 24px; height: 24px">
     <svg id="19-2" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
   </div>
@@ -6970,7 +6970,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (19, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (19, 'disabled', '19-1', 'css', 'opacity', '0.38');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (19, 'disabled', '19-3', 'css', 'background-color', 'var(--on-surface, var(--on-surface, #1d1b20))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (19, 'disabled', '19-3', 'css', 'opacity', '0.12');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (20, 3, 'M3 Badge', 1000, 1540, 11, '<div id="20-0" data-name="M3 Badge" data-width="16" style="display: flex; width: fit-content; height: 16px; min-width: 16px; padding: 0 4px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; background-color: var(--error, #b3261e); color: var(--on-error, #ffffff); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 20, 3, 'M3 Badge', 1000, 1540, 11, '<div id="20-0" data-name="M3 Badge" data-width="16" style="display: flex; width: fit-content; height: 16px; min-width: 16px; padding: 0 4px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; background-color: var(--error, #b3261e); color: var(--on-error, #ffffff); font-family: var(--font-sans, ''Roboto Flex'')">
   <p id="20-1" data-name="Label" data-prop="label">3</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -6980,7 +6980,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (20, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (20, 'size=small', '20-0', 'css', 'padding', '');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (20, 'size=small', '20-0', 'css', 'width', '6px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (20, 'size=small', '20-1', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (21, 3, 'M3 Avatar', 1500, 1540, 12, '<div id="21-0" data-name="M3 Avatar" style="display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--primary-container, #eaddff); color: var(--on-primary-container, #4f378a); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 21, 3, 'M3 Avatar', 1500, 1540, 12, '<div id="21-0" data-name="M3 Avatar" style="display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--primary-container, #eaddff); color: var(--on-primary-container, #4f378a); font-family: var(--font-sans, ''Roboto Flex'')">
   <p id="21-1" data-name="Initials" data-prop="initials">AL</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -6994,7 +6994,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (21, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (21, 'size=lg', '21-0', 'css', 'height', '56px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (21, 'size=lg', '21-0', 'css', 'line-height', '28px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (21, 'size=lg', '21-0', 'css', 'width', '56px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (22, 3, 'M3 Checkbox', 2180, 1540, 13, '<div id="22-0" data-name="M3 Checkbox" data-width="152" style="display: flex; width: fit-content; height: 40px; isolation: isolate; gap: 4px; padding: 0 8px 0 0; align-items: center; font-size: 16px; line-height: 24px; letter-spacing: 0.5px; color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 22, 3, 'M3 Checkbox', 2180, 1540, 13, '<div id="22-0" data-name="M3 Checkbox" data-width="152" style="display: flex; width: fit-content; height: 40px; isolation: isolate; gap: 4px; padding: 0 8px 0 0; align-items: center; font-size: 16px; line-height: 24px; letter-spacing: 0.5px; color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="22-4" data-name="Target" style="display: flex; width: 40px; height: 40px; isolation: isolate; align-items: center; justify-content: center; position: relative">
     <div id="22-7" data-name="Box" style="display: flex; width: 18px; height: 18px; isolation: isolate; align-items: center; justify-content: center; border: 2px solid #6750a4; border-radius: 2px; position: relative; border-color: var(--primary, #6750a4); color: var(--primary-foreground, #ffffff)">
       <svg id="22-8" data-name="Check" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M20 6 9 17l-5-5"></path></svg>
@@ -7036,7 +7036,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (22, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (22, 'disabled', '22-7', 'css', 'border', '2px solid #1d1b20');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (22, 'disabled', '22-7', 'css', 'border-color', 'var(--on-surface, var(--on-surface, #1d1b20))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (22, 'disabled', '22-7', 'css', 'color', 'var(--surface, var(--surface, #fef7ff))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (23, 3, 'M3 Radio', 2500, 1540, 14, '<div id="23-0" data-name="M3 Radio" data-width="120" style="display: flex; width: fit-content; height: 40px; isolation: isolate; gap: 4px; padding: 0 8px 0 0; align-items: center; font-size: 16px; line-height: 24px; letter-spacing: 0.5px; color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 23, 3, 'M3 Radio', 2500, 1540, 14, '<div id="23-0" data-name="M3 Radio" data-width="120" style="display: flex; width: fit-content; height: 40px; isolation: isolate; gap: 4px; padding: 0 8px 0 0; align-items: center; font-size: 16px; line-height: 24px; letter-spacing: 0.5px; color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="23-4" data-name="Target" style="display: flex; width: 40px; height: 40px; isolation: isolate; align-items: center; justify-content: center; position: relative">
     <div id="23-7" data-name="Ring" style="display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; border: 2px solid #6750a4; border-radius: 9999px; border-color: var(--primary, #6750a4)">
       <div id="23-8" data-name="Dot" style="display: flex; flex-direction: column; width: 10px; height: 10px; border-radius: 9999px; background-color: var(--primary, #6750a4)"></div>
@@ -7065,7 +7065,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (23, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (23, 'disabled', '23-7', 'css', 'border', '2px solid #1d1b20');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (23, 'disabled', '23-7', 'css', 'border-color', 'var(--on-surface, var(--on-surface, #1d1b20))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (23, 'disabled', '23-8', 'css', 'background-color', 'var(--on-surface, var(--on-surface, #1d1b20))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (24, 3, 'M3 Switch', 2940, 1540, 15, '<div id="24-0" data-name="M3 Switch" data-width="176" style="display: flex; width: fit-content; height: 48px; gap: 12px; padding: 0 8px; align-items: center; font-size: 16px; line-height: 24px; color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 24, 3, 'M3 Switch', 2940, 1540, 15, '<div id="24-0" data-name="M3 Switch" data-width="176" style="display: flex; width: fit-content; height: 48px; gap: 12px; padding: 0 8px; align-items: center; font-size: 16px; line-height: 24px; color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="24-4" data-name="Track" style="display: flex; flex-direction: column; width: 52px; height: 32px; border: 2px solid #6750a4; border-radius: 9999px; position: relative; border-color: var(--primary, #6750a4); background-color: var(--primary, #6750a4)">
     <div id="24-5" data-name="State layer" style="display: flex; flex-direction: column; position: absolute; left: 14px; top: -6px; width: 40px; height: 40px; opacity: 0; border-radius: 9999px; background-color: var(--primary, #6750a4)"></div>
     <div id="24-7" data-name="Handle" style="display: flex; position: absolute; left: 22px; top: 2px; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--primary-foreground, #ffffff); color: var(--on-primary-container, #4f378a)">
@@ -7098,7 +7098,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (24, 'p
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (24, 'pressed', '24-7', 'css', 'transform', 'scale(1.1667)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (24, 'disabled', '24-3', 'css', 'opacity', '0.38');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (24, 'disabled', '24-4', 'css', 'opacity', '0.38');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (25, 3, 'M3 Text Input', 3340, 1540, 16, '<div id="25-0" data-name="M3 Text Input" style="display: flex; flex-direction: column; width: 280px; height: 88px; gap: 4px; padding: 8px 0 0; color: #1d1b20; background-color: var(--background, #fef7ff); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 25, 3, 'M3 Text Input', 3340, 1540, 16, '<div id="25-0" data-name="M3 Text Input" style="display: flex; flex-direction: column; width: 280px; height: 88px; gap: 4px; padding: 8px 0 0; color: #1d1b20; background-color: var(--background, #fef7ff); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="25-1" data-name="Field" style="display: flex; height: 56px; padding: 0 16px; align-items: center; position: relative">
     <p id="25-3" data-name="Value" data-prop="value" style="font-size: 16px; line-height: 1.5; color: var(--foreground, #1d1b20)">ada@example.com</p>
     <div id="25-2" data-name="Outline" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 1px solid #79747e; border-radius: 4px; border-color: var(--input, #79747e)"></div>
@@ -7143,7 +7143,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (25, 'e
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (25, 'error', '25-7', 'text', '', 'Enter a valid email address');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (25, 'error', '25-9', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (25, 'disabled', '25-0', 'css', 'opacity', '0.38');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (26, 3, 'M3 Select', 3700, 1540, 17, '<div id="26-0" data-name="M3 Select" data-height="64" style="display: flex; flex-direction: column; width: 280px; height: fit-content; padding: 8px 0 0; position: relative; color: #1d1b20; background-color: var(--clear); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 26, 3, 'M3 Select', 3700, 1540, 17, '<div id="26-0" data-name="M3 Select" data-height="64" style="display: flex; flex-direction: column; width: 280px; height: fit-content; padding: 8px 0 0; position: relative; color: #1d1b20; background-color: var(--clear); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="26-1" data-name="Field" style="display: flex; height: 56px; padding: 0 12px 0 16px; align-items: center; position: relative">
     <p id="26-3" data-name="Value" data-prop="value" style="flex: 1; font-size: 16px; line-height: 1.5; color: var(--foreground, #1d1b20)">United States</p>
     <svg id="26-4" data-name="Chevron" style="width: 24px; height: 24px; color: var(--muted-foreground, #49454f)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M7 10l5 5 5-5z"></path></svg>
@@ -7194,7 +7194,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (26, 'o
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (26, 'open', '26-8', 'css', 'height', '2px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (26, 'open', '26-9', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (26, 'disabled', '26-0', 'css', 'opacity', '0.38');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (27, 3, 'M3 Showcase', 1520, 0, 18, '<div id="27-0" data-name="M3 Showcase" style="display: flex; width: 1440px; height: 900px; position: relative; background-color: var(--background, #fef7ff); color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 27, 3, 'M3 Showcase', 1520, 0, 18, '<div id="27-0" data-name="M3 Showcase" style="display: flex; width: 1440px; height: 900px; position: relative; background-color: var(--background, #fef7ff); color: var(--foreground, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="27-1" data-name="Navigation drawer" style="display: flex; flex-direction: column; width: 280px; gap: 4px; padding: 24px 16px; background-color: var(--sidebar, #f3edf7)">
     <div id="27-2" data-name="Brand" style="display: flex; gap: 12px; padding: 8px 12px 24px; align-items: center">
       <div id="27-3" data-name="Logo" style="display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 12px; background-color: var(--primary, #6750a4)">
@@ -7307,7 +7307,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <M3Toast id="27-94" of="15-0" action="Undo" message="Thermostat set to 21 °C" style="position: absolute; right: 32px; bottom: 32px"/>
 </div>
 ', 113, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (28, 3, 'M3 Chip', 0, 2040, 19, '<div id="28-0" data-name="M3 Chip" data-width="120" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; padding: 0 16px; align-items: center; border: 1px solid #cac4d0; border-radius: 8px; position: relative; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; border-color: var(--outline-variant, #cac4d0); color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 28, 3, 'M3 Chip', 0, 2040, 19, '<div id="28-0" data-name="M3 Chip" data-width="120" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; padding: 0 16px; align-items: center; border: 1px solid #cac4d0; border-radius: 8px; position: relative; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; border-color: var(--outline-variant, #cac4d0); color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="28-10" data-name="Check" hidden style="display: flex; width: 18px; height: 18px">
     <svg id="28-11" data-name="svg" style="width: 18px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M20 6 9 17l-5-5"></path></svg>
   </div>
@@ -7336,7 +7336,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (28, 'h
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (28, 'focus', '28-0', 'css', 'box-shadow', '0 0 0 5px var(--ring), 0 0 0 2px var(--surface)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (28, 'focus', '28-1', 'css', 'opacity', '0.1');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (28, 'disabled', '28-0', 'css', 'opacity', '0.38');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (29, 3, 'M3 FAB', 440, 2040, 20, '<div id="29-0" data-name="M3 FAB" data-width="56" style="display: flex; width: fit-content; height: 56px; min-width: 56px; isolation: isolate; gap: 12px; padding: 0 16px; align-items: center; justify-content: center; border-radius: 16px; position: relative; font-size: 16px; font-weight: 500; line-height: 24px; letter-spacing: 0.15px; background-color: var(--primary-container, #eaddff); box-shadow: var(--shadow-lg, 0 4px 8px 3px rgba(0, 0, 0, 0.149), 0 1px 3px 0 rgba(0, 0, 0, 0.302)); color: var(--on-primary-container, #4f378a); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 29, 3, 'M3 FAB', 440, 2040, 20, '<div id="29-0" data-name="M3 FAB" data-width="56" style="display: flex; width: fit-content; height: 56px; min-width: 56px; isolation: isolate; gap: 12px; padding: 0 16px; align-items: center; justify-content: center; border-radius: 16px; position: relative; font-size: 16px; font-weight: 500; line-height: 24px; letter-spacing: 0.15px; background-color: var(--primary-container, #eaddff); box-shadow: var(--shadow-lg, 0 4px 8px 3px rgba(0, 0, 0, 0.149), 0 1px 3px 0 rgba(0, 0, 0, 0.302)); color: var(--on-primary-container, #4f378a); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="29-2" data-name="Icon" data-slot="icon" style="display: flex; width: 24px; height: 24px">
     <svg id="29-3" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
   </div>
@@ -7377,7 +7377,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (29, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (29, 'hover', '29-0', 'css', 'box-shadow', 'var(--shadow-xl, var(--shadow-xl, 0 6px 10px 4px rgba(0, 0, 0, 0.149), 0 2px 3px 0 rgba(0, 0, 0, 0.302)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (29, 'hover', '29-1', 'css', 'opacity', '0.08');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (29, 'pressed', '29-1', 'css', 'opacity', '0.1');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (30, 3, 'M3 Segmented Button', 1000, 2040, 21, '<div id="30-0" data-name="M3 Segmented Button" style="display: flex; width: 360px; height: 40px; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 30, 3, 'M3 Segmented Button', 1000, 2040, 21, '<div id="30-0" data-name="M3 Segmented Button" style="display: flex; width: 360px; height: 40px; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="30-1" data-name="Segment 1" data-to="default" style="display: flex; flex: 1; height: 40px; gap: 8px; padding: 0 12px; align-items: center; justify-content: center; border: 1px solid #79747e; border-radius: 20px 0 0 20px; border-color: var(--outline, #79747e); background-color: var(--secondary-container, #e8def8); color: var(--on-secondary-container, #4a4458)">
     <svg id="30-2" data-name="Check" style="width: 18px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M20 6 9 17l-5-5"></path></svg>
     <p id="30-3" data-name="Label" data-prop="label1">Day</p>
@@ -7420,7 +7420,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (30, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (30, 'selected=seg4', '30-8', 'css', 'color', 'var(--on-secondary-container, var(--on-secondary-container, #4a4458))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (30, 'selected=seg4', '30-8', 'child', '0', '30-2');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (30, 'selected=seg4', '30-8', 'child', '1', '30-9');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (31, 3, 'M3 Slider', 1500, 2040, 22, '<div id="31-0" data-name="M3 Slider" style="display: flex; width: 320px; height: 44px; align-items: center; position: relative; color: #1d1b20; font-family: ''Roboto Flex''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 31, 3, 'M3 Slider', 1500, 2040, 22, '<div id="31-0" data-name="M3 Slider" style="display: flex; width: 320px; height: 44px; align-items: center; position: relative; color: #1d1b20; font-family: ''Roboto Flex''">
   <div id="31-1" data-name="Active track" style="display: flex; flex-direction: column; width: 60%; height: 16px; border-radius: 8px 2px 2px 8px; background-color: var(--primary, #6750a4)"></div>
   <div id="31-2" data-name="Handle" style="display: flex; flex-direction: column; width: 4px; height: 44px; margin: 0 6px; border-radius: 2px; background-color: var(--primary, #6750a4)"></div>
   <div id="31-3" data-name="Inactive track" style="display: flex; flex: 1; height: 16px; padding: 0 6px 0 0; align-items: center; justify-content: flex-end; border-radius: 2px 8px 8px 2px; background-color: var(--secondary-container, #e8def8)">
@@ -7447,7 +7447,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (31, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (31, 'disabled', '31-3', 'css', 'opacity', '0.12');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (31, 'disabled', '31-4', 'css', 'background-color', 'var(--on-surface, var(--on-surface, #1d1b20))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (31, 'disabled', '31-4', 'css', 'opacity', '0.38');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (32, 3, 'M3 List Item', 2180, 2040, 23, '<div id="32-0" data-name="M3 List Item" style="display: flex; width: 360px; height: 72px; isolation: isolate; gap: 16px; padding: 8px 24px 8px 16px; align-items: center; position: relative; color: #1d1b20; background-color: var(--surface, #fef7ff); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 32, 3, 'M3 List Item', 2180, 2040, 23, '<div id="32-0" data-name="M3 List Item" style="display: flex; width: 360px; height: 72px; isolation: isolate; gap: 16px; padding: 8px 24px 8px 16px; align-items: center; position: relative; color: #1d1b20; background-color: var(--surface, #fef7ff); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="32-2" data-name="Leading" data-slot="leading" style="display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 16px; font-weight: 500; background-color: var(--primary-container, #eaddff); color: var(--on-primary-container, #4f378a)">
     <p id="32-3" data-name="Initial" data-prop="initial">A</p>
   </div>
@@ -7467,7 +7467,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (32, 'l
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (32, 'lines=one', '32-6', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (32, 'hover', '32-1', 'css', 'opacity', '0.08');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (32, 'selected', '32-0', 'css', 'background-color', 'var(--secondary-container, var(--secondary-container, #e8def8))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (33, 3, 'M3 Menu', 2940, 2040, 24, '<div id="33-0" data-name="M3 Menu" data-height="256" style="display: flex; flex-direction: column; width: 224px; height: fit-content; padding: 8px 0; border-radius: 4px; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--surface-container, #f3edf7); box-shadow: var(--shadow-md, 0 1px 2px 0 rgba(0, 0, 0, 0.302), 0 2px 6px 2px rgba(0, 0, 0, 0.149)); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 33, 3, 'M3 Menu', 2940, 2040, 24, '<div id="33-0" data-name="M3 Menu" data-height="256" style="display: flex; flex-direction: column; width: 224px; height: fit-content; padding: 8px 0; border-radius: 4px; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; background-color: var(--surface-container, #f3edf7); box-shadow: var(--shadow-md, 0 1px 2px 0 rgba(0, 0, 0, 0.302), 0 2px 6px 2px rgba(0, 0, 0, 0.149)); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="33-1" data-name="Item" style="display: flex; height: 48px; gap: 12px; padding: 0 12px; align-items: center; color: var(--on-surface-variant, #49454f)">
     <svg id="33-2" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
     <p id="33-3" data-name="Rename" style="flex: 1; color: var(--on-surface, #1d1b20)">Rename</p>
@@ -7489,7 +7489,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 16, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (34, 3, 'M3 Dialog', 3340, 2040, 25, '<div id="34-0" data-name="M3 Dialog" data-height="240" style="display: flex; flex-direction: column; width: 312px; height: fit-content; gap: 16px; padding: 24px; border-radius: 28px; background-color: var(--surface-container-high, #ece6f0); box-shadow: var(--shadow-lg, 0 4px 8px 3px rgba(0, 0, 0, 0.149), 0 1px 3px 0 rgba(0, 0, 0, 0.302)); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 34, 3, 'M3 Dialog', 3340, 2040, 25, '<div id="34-0" data-name="M3 Dialog" data-height="240" style="display: flex; flex-direction: column; width: 312px; height: fit-content; gap: 16px; padding: 24px; border-radius: 28px; background-color: var(--surface-container-high, #ece6f0); box-shadow: var(--shadow-lg, 0 4px 8px 3px rgba(0, 0, 0, 0.149), 0 1px 3px 0 rgba(0, 0, 0, 0.302)); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="34-1" data-name="Icon" style="display: flex; justify-content: center; color: var(--secondary-foreground, #4a4458)">
     <svg id="34-2" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
   </div>
@@ -7505,7 +7505,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 10, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (35, 3, 'M3 Navigation Bar', 3760, 2040, 26, '<div id="35-0" data-name="M3 Navigation Bar" style="display: flex; width: 390px; height: 80px; padding: 12px 0 16px; font-size: 12px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; background-color: var(--surface-container, #f3edf7); color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 35, 3, 'M3 Navigation Bar', 3760, 2040, 26, '<div id="35-0" data-name="M3 Navigation Bar" style="display: flex; width: 390px; height: 80px; padding: 12px 0 16px; font-size: 12px; font-weight: 500; line-height: 16px; letter-spacing: 0.5px; background-color: var(--surface-container, #f3edf7); color: var(--on-surface-variant, #49454f); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="35-1" data-name="Item 1" data-to="default" style="display: flex; flex-direction: column; flex: 1; gap: 4px; align-items: center">
     <div id="35-2" data-name="Indicator" style="display: flex; width: 56px; height: 32px; align-items: center; justify-content: center; border-radius: 16px; background-color: var(--secondary-container, #e8def8); color: var(--on-secondary-container, #4a4458)">
       <svg id="35-3" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><path d="M3 10.5 12 3l9 7.5"></path><path d="M5 9.5V21h14V9.5"></path></svg>
@@ -7562,7 +7562,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (35, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (35, 'selected=item4', '35-2', 'css', 'color', 'var(--on-surface-variant, var(--on-surface-variant, #49454f))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (35, 'selected=item4', '35-4', 'css', 'color', 'var(--on-surface-variant, var(--on-surface-variant, #49454f))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (35, 'selected=item4', '35-4', 'css', 'font-weight', '500');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (36, 3, 'M3 Components', 3040, 0, 27, '<div id="36-0" data-name="M3 Components" style="display: flex; flex-direction: column; width: 1440px; height: 4810px; isolation: isolate; gap: 32px; padding: 64px; background-color: var(--surface-container-low, #f7f2fa); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 36, 3, 'M3 Components', 3040, 0, 27, '<div id="36-0" data-name="M3 Components" style="display: flex; flex-direction: column; width: 1440px; height: 4810px; isolation: isolate; gap: 32px; padding: 64px; background-color: var(--surface-container-low, #f7f2fa); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="36-1" data-name="Header" style="display: flex; flex-direction: column; gap: 8px">
     <p id="36-2" data-name="Material 3 Expressive" style="font-size: 14px; font-weight: 500; line-height: 1.4286; letter-spacing: 0.1px; color: var(--primary, #6750a4)">Material 3 Expressive</p>
     <p id="36-3" data-name="Components" style="font-size: 45px; font-weight: 400; line-height: 1.1556; color: var(--on-surface, #1d1b20)">Components</p>
@@ -7876,7 +7876,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 268, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (37, 3, 'M3 Mobile Inbox', 4560, 0, 28, '<div id="37-0" data-name="M3 Mobile Inbox" style="display: flex; flex-direction: column; width: 390px; height: 844px; position: relative; background-color: var(--surface, #fef7ff); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 37, 3, 'M3 Mobile Inbox', 4560, 0, 28, '<div id="37-0" data-name="M3 Mobile Inbox" style="display: flex; flex-direction: column; width: 390px; height: 844px; position: relative; background-color: var(--surface, #fef7ff); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="37-1" data-name="Status bar" style="display: flex; height: 40px; padding: 0 24px; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 500; color: var(--on-surface, #1d1b20)">
     <p id="37-2" data-name="9:30">9:30</p>
     <div id="37-3" data-name="Box" style="display: flex; gap: 6px; align-items: center">
@@ -7912,7 +7912,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <M3NavigationBar id="37-26" of="35-0" label1="Mail" label2="Chat" label3="Alerts" label4="Profile" style="position: absolute; left: 0; bottom: 0; width: 390px"/>
 </div>
 ', 27, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (38, 3, 'M3 Settings', 5000, 0, 29, '<div id="38-0" data-name="M3 Settings" style="display: flex; width: 1440px; height: 900px; position: relative; background-color: var(--surface, #fef7ff); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 38, 3, 'M3 Settings', 5000, 0, 29, '<div id="38-0" data-name="M3 Settings" style="display: flex; width: 1440px; height: 900px; position: relative; background-color: var(--surface, #fef7ff); color: var(--on-surface, #1d1b20); font-family: var(--font-sans, ''Roboto Flex'')">
   <div id="38-1" data-name="Drawer" style="display: flex; flex-direction: column; width: 304px; height: 900px; padding: 12px; border-radius: 0 16px 16px 0; background-color: var(--surface-container-low, #f7f2fa)">
     <div id="38-2" data-name="Title" style="display: flex; flex-direction: column; padding: 18px 16px; font-size: 14px; font-weight: 500; color: var(--on-surface-variant, #49454f)">
       <p id="38-3" data-name="Settings">Settings</p>
@@ -7999,7 +7999,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (38, 'dialog', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (38, 'dialog', '38-63', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (38, 'dialog', '38-64', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (39, 4, 'Carbon Overview', 0, 0, 0, '<div id="39-0" data-name="Carbon Overview" style="display: flex; flex-direction: column; width: 1440px; height: 1760px; gap: 48px; padding: 64px 80px; background-color: var(--background, #ffffff); color: var(--foreground, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 39, 4, 'Carbon Overview', 0, 0, 0, '<div id="39-0" data-name="Carbon Overview" style="display: flex; flex-direction: column; width: 1440px; height: 1760px; gap: 48px; padding: 64px 80px; background-color: var(--background, #ffffff); color: var(--foreground, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="39-1" data-name="Header" style="display: flex; flex-direction: column; gap: 12px; padding: 0 0 32px; border-bottom: 1px solid #e0e0e0; border-bottom-color: var(--border, #e0e0e0)">
     <p id="39-2" data-name="Owner" style="font-size: 14px; font-weight: 400; line-height: 1.2857; letter-spacing: 0.16px; color: var(--muted-foreground, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">by IBM</p>
     <p id="39-3" data-name="System name" style="font-size: 42px; font-weight: 300; line-height: 1.1905; color: var(--foreground, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">IBM Carbon Design System</p>
@@ -8196,7 +8196,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 146, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (40, 4, 'Carbon Card', 0, 2276, 1, '<div id="40-0" data-name="Carbon Card" data-height="200" style="display: flex; flex-direction: column; width: 320px; height: fit-content; min-height: 64px; gap: 8px; padding: 16px; border: 1px solid rgba(0, 0, 0, 0); position: relative; border-color: var(--clear, rgba(0, 0, 0, 0)); background-color: var(--layer-01, #f4f4f4); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 40, 4, 'Carbon Card', 0, 2276, 1, '<div id="40-0" data-name="Carbon Card" data-height="200" style="display: flex; flex-direction: column; width: 320px; height: fit-content; min-height: 64px; gap: 8px; padding: 16px; border: 1px solid rgba(0, 0, 0, 0); position: relative; border-color: var(--clear, rgba(0, 0, 0, 0)); background-color: var(--layer-01, #f4f4f4); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="40-1" data-name="Revenue overview" data-prop="title" style="display: flex; flex-direction: column; padding: 0 24px 0 0; font-size: 20px; font-weight: 400; line-height: 28px; color: var(--text-primary, #161616)">
     <p id="40-5" data-name="Revenue overview" style="font-size: 20px; font-weight: 400; line-height: 1.4; color: var(--text-primary, #161616)">Revenue overview</p>
   </div>
@@ -8215,7 +8215,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (40, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (40, 'selected', '40-6', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (40, 'variant=clickable', '40-3', 'css', 'padding', '8px 0 32px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (40, 'variant=clickable', '40-7', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (41, 4, 'Carbon Tabs', 400, 2276, 2, '<div id="41-0" data-name="Carbon Tabs" data-width="480" style="display: flex; width: fit-content; height: 40px; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; color: var(--foreground, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 41, 4, 'Carbon Tabs', 400, 2276, 2, '<div id="41-0" data-name="Carbon Tabs" data-width="480" style="display: flex; width: fit-content; height: 40px; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; color: var(--foreground, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="41-1" data-name="Tab 1" data-to="default" style="display: flex; width: 120px; height: 40px; padding: 0 16px; align-items: center; border-bottom: 2px solid #0f62fe; font-weight: 600; border-bottom-color: var(--border-interactive, #0f62fe); color: var(--text-primary, #161616)">
     <p id="41-2" data-name="Label" data-prop="tab1" style="white-space: nowrap">Overview</p>
   </div>
@@ -8261,7 +8261,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (41, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (41, 'selected=tab4', '41-13', 'css', 'border-bottom-color', 'var(--border-interactive, var(--border-interactive, #0f62fe))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (41, 'selected=tab4', '41-13', 'css', 'color', 'var(--text-primary, var(--text-primary, #161616))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (41, 'selected=tab4', '41-13', 'css', 'font-weight', '600');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (42, 4, 'Carbon Alert', 960, 2276, 3, '<div id="42-0" data-name="Carbon Alert" data-height="72" style="display: flex; width: 480px; height: fit-content; min-height: 48px; align-items: flex-start; border-left: 3px solid #0043ce; position: relative; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--notification-info, #edf5ff); border-left-color: var(--support-info, #0043ce); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 42, 4, 'Carbon Alert', 960, 2276, 3, '<div id="42-0" data-name="Carbon Alert" data-height="72" style="display: flex; width: 480px; height: fit-content; min-height: 48px; align-items: flex-start; border-left: 3px solid #0043ce; position: relative; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--notification-info, #edf5ff); border-left-color: var(--support-info, #0043ce); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="42-12" data-name="Icon" style="display: flex; padding: 15px 16px 0 13px; color: var(--support-info, #0043ce)">
     <svg id="42-13" data-name="Info" style="width: 20px; height: 20px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8.5" fill="currentColor"></circle><rect x="9.2" y="8.6" width="1.6" height="5.4" fill="#ffffff"></rect><circle cx="10" cy="6.4" r="1.05" fill="#ffffff"></circle></svg>
     <svg id="42-19" data-name="Success" hidden style="width: 20px; height: 20px; color: #24a148" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8.5" fill="currentColor"></circle><path d="M6.2 10.2l2.6 2.6 5-5" fill="none" stroke="#ffffff" stroke-width="1.6"></path></svg>
@@ -8326,7 +8326,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (42, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (42, 'status=error', '42-13', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (42, 'status=error', '42-21', 'css', 'color', '');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (42, 'status=error', '42-21', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (43, 4, 'Carbon Table Row', 1520, 2276, 4, '<div id="43-0" data-name="Carbon Table Row" style="display: flex; width: 600px; height: 48px; align-items: center; border-bottom: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-01, #f4f4f4); border-bottom-color: var(--border-subtle-01, #c6c6c6); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 43, 4, 'Carbon Table Row', 1520, 2276, 4, '<div id="43-0" data-name="Carbon Table Row" style="display: flex; width: 600px; height: 48px; align-items: center; border-bottom: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-01, #f4f4f4); border-bottom-color: var(--border-subtle-01, #c6c6c6); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="43-1" data-name="Cell 1" data-slot="c1" style="display: flex; width: 190px; min-width: 0; padding: 0 16px; align-items: center">
     <p id="43-9" data-name="api-gateway-prod" data-prop="col1">api-gateway-prod</p>
   </div>
@@ -8359,7 +8359,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (43, 'h
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (43, 'selected', '43-0', 'css', 'background-color', 'var(--layer-selected-01, var(--layer-selected-01, #e0e0e0))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (43, 'selected', '43-0', 'css', 'color', 'var(--text-primary, var(--text-primary, #161616))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (43, 'size=sm', '43-0', 'css', 'height', '32px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (44, 4, 'Carbon Nav Item', 2200, 2276, 5, '<div id="44-0" data-name="Carbon Nav Item" style="display: flex; width: 240px; height: 32px; gap: 12px; padding: 0 16px 0 12px; align-items: center; border-left: 4px solid rgba(0, 0, 0, 0); position: relative; font-size: 14px; font-weight: 600; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); border-left-color: var(--clear, rgba(0, 0, 0, 0)); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 44, 4, 'Carbon Nav Item', 2200, 2276, 5, '<div id="44-0" data-name="Carbon Nav Item" style="display: flex; width: 240px; height: 32px; gap: 12px; padding: 0 16px 0 12px; align-items: center; border-left: 4px solid rgba(0, 0, 0, 0); position: relative; font-size: 14px; font-weight: 600; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); border-left-color: var(--clear, rgba(0, 0, 0, 0)); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="44-1" data-name="Icon" data-prop="icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; min-width: 16px">
     <svg id="44-4" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16"><rect x="2" y="2" width="5" height="5"></rect><rect x="9" y="2" width="5" height="3"></rect><rect x="9" y="7" width="5" height="7"></rect><rect x="2" y="9" width="5" height="5"></rect></svg>
   </div>
@@ -8377,7 +8377,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (44, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (44, 'hover', '44-0', 'css', 'background-color', 'var(--layer-hover-01, var(--layer-hover-01, #e8e8e8))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (44, 'hover', '44-0', 'css', 'color', 'var(--text-primary, var(--text-primary, #161616))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (44, 'focus', '44-5', 'css', 'opacity', '');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (45, 4, 'Carbon Toast', 2520, 2276, 6, '<div id="45-0" data-name="Carbon Toast" data-height="76" style="display: flex; width: 288px; height: fit-content; align-items: flex-start; border-left: 3px solid #4589ff; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--background-inverse, #393939); border-left-color: var(--support-info-inverse, #4589ff); box-shadow: var(--shadow-sm, 0 2px 6px 0 rgba(0, 0, 0, 0.2)); color: var(--text-inverse, #ffffff); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 45, 4, 'Carbon Toast', 2520, 2276, 6, '<div id="45-0" data-name="Carbon Toast" data-height="76" style="display: flex; width: 288px; height: fit-content; align-items: flex-start; border-left: 3px solid #4589ff; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--background-inverse, #393939); border-left-color: var(--support-info-inverse, #4589ff); box-shadow: var(--shadow-sm, 0 2px 6px 0 rgba(0, 0, 0, 0.2)); color: var(--text-inverse, #ffffff); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="45-3" data-name="Icon" style="display: flex; padding: 15px 16px 0 13px; color: var(--support-info-inverse, #4589ff)">
     <svg id="45-4" data-name="Info" style="width: 20px; height: 20px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8.5" fill="currentColor"></circle><rect x="9.2" y="8.6" width="1.6" height="5.4" fill="#161616"></rect><circle cx="10" cy="6.4" r="1.05" fill="#161616"></circle></svg>
     <svg id="45-12" data-name="Success" hidden style="width: 20px; height: 20px; color: #42be65" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8.5" fill="currentColor"></circle><path d="M6.2 10.2l2.6 2.6 5-5" fill="none" stroke="#161616" stroke-width="1.6"></path></svg>
@@ -8417,7 +8417,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (45, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (45, 'status=error', '45-14', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (45, 'status=error', '45-3', 'css', 'color', 'var(--support-error-inverse, var(--support-error-inverse, #fa4d56))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (45, 'status=error', '45-4', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (46, 4, 'Carbon Progress', 2888, 2276, 7, '<div id="46-0" data-name="Carbon Progress" data-height="28" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 8px; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 46, 4, 'Carbon Progress', 2888, 2276, 7, '<div id="46-0" data-name="Carbon Progress" data-height="28" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 8px; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="46-4" data-name="Header" style="display: flex; height: 18px; align-items: center; justify-content: space-between">
     <p id="46-5" data-name="Label" data-prop="label">Uploading assets</p>
     <svg id="46-9" data-name="Success" hidden style="width: 16px; height: 16px; color: var(--support-success, #24a148)" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="7" fill="currentColor"></circle><path d="M4.8 8.2l2.1 2.1 4.2-4.2" fill="none" stroke="#ffffff" stroke-width="1.4"></path></svg>
@@ -8445,7 +8445,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (46, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (46, 'status=error', '46-8', 'text', '', 'Upload failed. Check your connection and retry.');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (46, 'size=sm', '46-6', 'css', 'height', '4px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (46, 'size=sm', '46-7', 'css', 'height', '4px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (47, 4, 'Carbon Tooltip', 3288, 2276, 8, '<div id="47-0" data-name="Carbon Tooltip" data-width="200" data-height="40" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; align-items: center; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 47, 4, 'Carbon Tooltip', 3288, 2276, 8, '<div id="47-0" data-name="Carbon Tooltip" data-width="200" data-height="40" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; align-items: center; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="47-1" data-name="Tooltip body" style="display: flex; max-width: 288px; padding: 4px 16px; align-items: center; background-color: var(--background-inverse, #393939); box-shadow: var(--shadow-sm, 0 2px 6px 0 rgba(0, 0, 0, 0.2))">
     <p id="47-2" data-name="Expand all rows" data-prop="content" style="font-size: 14px; line-height: 1.2857; letter-spacing: 0.16px; color: var(--text-inverse, #ffffff)">Expand all rows</p>
   </div>
@@ -8458,7 +8458,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (47, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (47, 'variant=rich', '47-1', 'css', 'width', '288px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (47, 'variant=rich', '47-2', 'css', 'line-height', '1.4286');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (47, 'variant=rich', '47-2', 'text', '', 'Instances are billed per hour. Stopped instances keep their storage and IP address.');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (48, 4, 'Carbon Switch', 2888, 2056, 9, '<div id="48-0" data-name="Carbon Switch" data-width="140" data-height="48" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; isolation: isolate; overflow: visible; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 48, 4, 'Carbon Switch', 2888, 2056, 9, '<div id="48-0" data-name="Carbon Switch" data-width="140" data-height="48" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; isolation: isolate; overflow: visible; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="48-1" data-name="Label" data-prop="label" style="display: flex; flex-direction: column; padding: 0 0 16px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--text-secondary, #525252)">
     <p id="48-8" data-name="Label">Label</p>
   </div>
@@ -8491,7 +8491,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (48, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (48, 'size=sm', '48-4', 'css', 'width', '32px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (48, 'size=sm', '48-5', 'css', 'height', '10px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (48, 'size=sm', '48-5', 'css', 'width', '10px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (49, 4, 'Carbon Text Input', 3288, 2056, 10, '<div id="49-0" data-name="Carbon Text Input" data-height="84" style="display: flex; flex-direction: column; width: 280px; height: fit-content; color: #161616; letter-spacing: 0.16px; font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 49, 4, 'Carbon Text Input', 3288, 2056, 10, '<div id="49-0" data-name="Carbon Text Input" data-height="84" style="display: flex; flex-direction: column; width: 280px; height: fit-content; color: #161616; letter-spacing: 0.16px; font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="49-8" data-name="Label" data-prop="label" style="display: flex; flex-direction: column; padding: 0 0 8px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--text-secondary, #525252)">
     <p id="49-9" data-name="Full name">Full name</p>
   </div>
@@ -8539,7 +8539,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (49, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (49, 'disabled', '49-8', 'css', 'color', 'var(--text-disabled, var(--text-disabled, #c6c6c6))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (49, 'size=sm', '49-10', 'css', 'height', '32px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (49, 'size=lg', '49-10', 'css', 'height', '48px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (50, 4, 'Carbon Select', 3648, 2056, 11, '<div id="50-0" data-name="Carbon Select" data-height="64" style="display: flex; flex-direction: column; width: 280px; height: fit-content; color: #161616; letter-spacing: 0.16px; font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 50, 4, 'Carbon Select', 3648, 2056, 11, '<div id="50-0" data-name="Carbon Select" data-height="64" style="display: flex; flex-direction: column; width: 280px; height: fit-content; color: #161616; letter-spacing: 0.16px; font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="50-6" data-name="Label" data-prop="label" style="display: flex; flex-direction: column; padding: 0 0 8px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; color: var(--text-secondary, #525252)">
     <p id="50-7" data-name="Role">Role</p>
   </div>
@@ -8601,7 +8601,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (50, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (50, 'disabled', '50-9', 'css', 'color', 'var(--text-disabled, var(--text-disabled, #c6c6c6))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (50, 'size=sm', '50-8', 'css', 'height', '32px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (50, 'size=lg', '50-8', 'css', 'height', '48px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (51, 4, 'Carbon Button', 0, 2056, 12, '<div id="51-0" data-name="Carbon Button" data-width="200" style="display: flex; width: fit-content; height: 48px; min-width: 128px; isolation: isolate; padding: 0 0 0 16px; align-items: center; position: relative; font-size: 14px; font-weight: 400; line-height: 18px; letter-spacing: 0.16px; background-color: var(--primary, #0f62fe); color: var(--text-on-color, #ffffff); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 51, 4, 'Carbon Button', 0, 2056, 12, '<div id="51-0" data-name="Carbon Button" data-width="200" style="display: flex; width: fit-content; height: 48px; min-width: 128px; isolation: isolate; padding: 0 0 0 16px; align-items: center; position: relative; font-size: 14px; font-weight: 400; line-height: 18px; letter-spacing: 0.16px; background-color: var(--primary, #0f62fe); color: var(--text-on-color, #ffffff); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <p id="51-8" data-name="Label" data-prop="label" style="margin: 0 48px 0 0; white-space: nowrap">Button</p>
   <div id="51-17" data-name="Disabled layer" style="display: flex; flex-direction: column; position: absolute; left: -1px; top: -1px; right: -1px; bottom: -1px; opacity: 0; z-index: -1; background-color: var(--button-disabled, #c6c6c6)"></div>
   <div id="51-6" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; background-color: var(--button-primary-hover, #0050e6)"></div>
@@ -8676,7 +8676,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (51, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (51, 'size=lg', '51-0', 'css', 'padding', '14px 0 0 16px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (51, 'size=lg', '51-15', 'css', 'align-items', 'flex-start');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (51, 'size=lg', '51-15', 'css', 'padding', '14px 64px 0 16px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (52, 4, 'Carbon Icon Button', 400, 2056, 13, '<div id="52-0" data-name="Carbon Icon Button" style="display: flex; width: 48px; height: 48px; isolation: isolate; align-items: center; justify-content: center; position: relative; font-family: ''IBM Plex Sans''; background-color: var(--clear); color: var(--icon-primary, #161616)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 52, 4, 'Carbon Icon Button', 400, 2056, 13, '<div id="52-0" data-name="Carbon Icon Button" style="display: flex; width: 48px; height: 48px; isolation: isolate; align-items: center; justify-content: center; position: relative; font-family: ''IBM Plex Sans''; background-color: var(--clear); color: var(--icon-primary, #161616)">
   <div id="52-7" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px">
     <svg id="52-8" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
   </div>
@@ -8724,7 +8724,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (52, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (52, 'size=sm', '52-0', 'css', 'width', '32px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (52, 'size=md', '52-0', 'css', 'height', '40px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (52, 'size=md', '52-0', 'css', 'width', '40px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (53, 4, 'Carbon Badge', 960, 2056, 14, '<div id="53-0" data-name="Carbon Badge" data-width="120" style="display: flex; width: fit-content; height: 24px; gap: 4px; padding: 0 8px; align-items: center; border-radius: 9999px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; background-color: var(--tag-gray-bg, #e0e0e0); color: var(--tag-gray-fg, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 53, 4, 'Carbon Badge', 960, 2056, 14, '<div id="53-0" data-name="Carbon Badge" data-width="120" style="display: flex; width: fit-content; height: 24px; gap: 4px; padding: 0 8px; align-items: center; border-radius: 9999px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; background-color: var(--tag-gray-bg, #e0e0e0); color: var(--tag-gray-fg, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <p id="53-3" data-name="Label" data-prop="label" style="white-space: nowrap">Draft</p>
   <div id="53-4" data-name="Close" data-prop="close" hidden style="display: flex; width: 16px; height: 16px; margin: 0 -4px 0 0; align-items: center; justify-content: center">
     <svg id="53-5" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M12 4.7L11.3 4 8 7.3 4.7 4 4 4.7 7.3 8 4 11.3l.7.7L8 8.7l3.3 3.3.7-.7L8.7 8z"></path></svg>
@@ -8748,7 +8748,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (53, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (53, 'variant=purple', '53-0', 'css', 'background-color', 'var(--tag-purple-bg, var(--tag-purple-bg, #e8daff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (53, 'variant=purple', '53-0', 'css', 'color', 'var(--tag-purple-fg, var(--tag-purple-fg, #6929c4))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (53, 'size=sm', '53-0', 'css', 'height', '18px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (54, 4, 'Carbon Avatar', 1520, 2056, 15, '<div id="54-0" data-name="Carbon Avatar" data-width="48" style="display: flex; width: fit-content; height: 32px; align-items: center; color: #161616; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 54, 4, 'Carbon Avatar', 1520, 2056, 15, '<div id="54-0" data-name="Carbon Avatar" data-width="48" style="display: flex; width: fit-content; height: 32px; align-items: center; color: #161616; font-family: ''IBM Plex Sans''">
   <div id="54-1" data-name="Avatar" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 16px; font-size: 14px; font-weight: 600; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-accent-01, #e0e0e0); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
     <p id="54-2" data-name="JD" data-prop="initials">JD</p>
   </div>
@@ -8766,7 +8766,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (54, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (54, 'size=lg', '54-1', 'css', 'height', '48px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (54, 'size=lg', '54-1', 'css', 'line-height', '22px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (54, 'size=lg', '54-1', 'css', 'width', '48px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (55, 4, 'Carbon Checkbox', 2200, 2056, 16, '<div id="55-0" data-name="Carbon Checkbox" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 7px; align-items: center; overflow: visible; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 55, 4, 'Carbon Checkbox', 2200, 2056, 16, '<div id="55-0" data-name="Carbon Checkbox" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 7px; align-items: center; overflow: visible; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="55-1" data-name="Box" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; border: 1px solid #161616; border-radius: 2px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); border-color: var(--icon-primary, #161616); background-color: var(--icon-primary, #161616); color: var(--background, #ffffff)">
     <svg id="55-2" data-name="Check" style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" width="12" height="12"><path d="M3.5 8.2l3 3 6-6.4"></path></svg>
     <div id="55-4" data-name="Dash" hidden style="display: flex; flex-direction: column; width: 8px; height: 2px; background-color: var(--background, #ffffff)"></div>
@@ -8790,7 +8790,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (55, 'c
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (55, 'checked=off', '55-2', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (55, 'checked=indeterminate', '55-2', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (55, 'checked=indeterminate', '55-4', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (56, 4, 'Carbon Radio', 2520, 2056, 17, '<div id="56-0" data-name="Carbon Radio" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; overflow: visible; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 56, 4, 'Carbon Radio', 2520, 2056, 17, '<div id="56-0" data-name="Carbon Radio" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; overflow: visible; color: #161616; font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="56-1" data-name="Radio" style="display: flex; width: 18px; height: 18px; align-items: center; justify-content: center; border: 1px solid #161616; border-radius: 9999px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); border-color: var(--icon-primary, #161616)">
     <div id="56-2" data-name="Dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; border-radius: 9999px; background-color: var(--icon-primary, #161616)"></div>
   </div>
@@ -8810,7 +8810,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (56, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (56, 'disabled', '56-2', 'css', 'background-color', 'var(--icon-disabled, var(--icon-disabled, #c6c6c6))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (56, 'disabled', '56-3', 'css', 'color', 'var(--text-disabled, var(--text-disabled, #c6c6c6))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (56, 'checked=off', '56-2', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (57, 4, 'Carbon Showcase', 1520, 0, 18, '<div id="57-0" data-name="Carbon Showcase" style="display: flex; flex-direction: column; width: 1440px; height: 900px; color: #f4f4f4; background-color: var(--background, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 57, 4, 'Carbon Showcase', 1520, 0, 18, '<div id="57-0" data-name="Carbon Showcase" style="display: flex; flex-direction: column; width: 1440px; height: 900px; color: #f4f4f4; background-color: var(--background, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="57-1" data-name="Header" style="display: flex; height: 48px; align-items: center; border-bottom: 1px solid #393939; background-color: var(--background, #161616); border-bottom-color: var(--border, #393939)">
     <div id="57-2" data-name="Menu" style="display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; color: var(--foreground, #f4f4f4)">
       <svg id="57-3" data-name="svg" style="width: 20px; height: 20px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" width="20" height="20"><path d="M3 6h18M3 12h18M3 18h18"></path></svg>
@@ -8953,7 +8953,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 102, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (58, 4, 'Carbon Components', 3040, 0, 19, '<div id="58-0" data-name="Carbon Components" style="display: flex; flex-direction: column; width: 1440px; height: 4980px; gap: 64px; padding: 64px; background-color: var(--background, #ffffff); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 58, 4, 'Carbon Components', 3040, 0, 19, '<div id="58-0" data-name="Carbon Components" style="display: flex; flex-direction: column; width: 1440px; height: 4980px; gap: 64px; padding: 64px; background-color: var(--background, #ffffff); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="58-1" data-name="Header" style="display: flex; flex-direction: column; gap: 8px">
     <p id="58-2" data-name="IBM Carbon" style="font-size: 14px; font-weight: 600; line-height: 1.2857; color: var(--link-primary, #0f62fe)">IBM Carbon</p>
     <p id="58-3" data-name="Components" style="font-size: 42px; font-weight: 300; line-height: 1.1905">Components</p>
@@ -9230,7 +9230,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 233, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (59, 4, 'Carbon Search', 0, 2560, 20, '<div id="59-0" data-name="Carbon Search" style="display: flex; width: 320px; height: 40px; padding: 0 0 0 40px; align-items: center; border-bottom: 1px solid #8d8d8d; position: relative; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--field-01, #f4f4f4); border-bottom-color: var(--border-strong-01, #8d8d8d); color: var(--icon-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 59, 4, 'Carbon Search', 0, 2560, 20, '<div id="59-0" data-name="Carbon Search" style="display: flex; width: 320px; height: 40px; padding: 0 0 0 40px; align-items: center; border-bottom: 1px solid #8d8d8d; position: relative; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--field-01, #f4f4f4); border-bottom-color: var(--border-strong-01, #8d8d8d); color: var(--icon-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <p id="59-2" data-name="Value" data-prop="value" style="flex: 1; white-space: nowrap; color: var(--text-placeholder, #a8a8a8)">Search resources</p>
   <svg id="59-1" data-name="Magnifier" style="position: absolute; left: 12px; top: 12px; width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M15 14.3l-3.8-3.8a5.5 5.5 0 1 0-.7.7l3.8 3.8zM2 6.5a4.5 4.5 0 1 1 4.5 4.5A4.5 4.5 0 0 1 2 6.5z"></path></svg>
   <div id="59-3" data-name="Focus" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: -1px; opacity: 0; border: 2px solid #0f62fe; border-color: var(--focus, #0f62fe)"></div>
@@ -9262,7 +9262,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (59, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (59, 'size=lg', '59-0', 'css', 'padding', '0 0 0 48px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (59, 'size=lg', '59-1', 'css', 'left', '16px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (59, 'size=lg', '59-1', 'css', 'top', '16px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (60, 4, 'Carbon Breadcrumb', 400, 2560, 21, '<div id="60-0" data-name="Carbon Breadcrumb" data-width="360" style="display: flex; width: fit-content; height: 18px; gap: 8px; align-items: center; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 60, 4, 'Carbon Breadcrumb', 400, 2560, 21, '<div id="60-0" data-name="Carbon Breadcrumb" data-width="360" style="display: flex; width: fit-content; height: 18px; gap: 8px; align-items: center; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <p id="60-1" data-name="Item 1" data-prop="item1" style="color: var(--link-primary, #0f62fe)">Home</p>
   <p id="60-2" data-name="Slash" style="color: var(--text-primary, #161616)">/</p>
   <p id="60-3" data-name="Item 2" data-prop="item2" style="color: var(--link-primary, #0f62fe)">Resources</p>
@@ -9273,7 +9273,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (60, 'hover', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (60, 'hover', '60-3', 'css', 'color', 'var(--link-primary-hover, var(--link-primary-hover, #0043ce))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (60, 'hover', '60-3', 'css', 'text-decoration', 'underline');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (61, 4, 'Carbon Pagination', 840, 2560, 22, '<div id="61-0" data-name="Carbon Pagination" style="display: flex; width: 800px; height: 41px; align-items: center; border-top: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-01, #f4f4f4); border-top-color: var(--border-subtle-01, #c6c6c6); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 61, 4, 'Carbon Pagination', 840, 2560, 22, '<div id="61-0" data-name="Carbon Pagination" style="display: flex; width: 800px; height: 41px; align-items: center; border-top: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-01, #f4f4f4); border-top-color: var(--border-subtle-01, #c6c6c6); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="61-1" data-name="Page size" style="display: flex; height: 40px; gap: 16px; padding: 0 16px; align-items: center; border-right: 1px solid #c6c6c6; border-right-color: var(--border-subtle-01, #c6c6c6)">
     <p id="61-2" data-name="Items per page:" style="color: var(--text-secondary, #525252)">Items per page:</p>
     <div id="61-3" data-name="Box" style="display: flex; gap: 8px; align-items: center">
@@ -9299,7 +9299,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 17, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (62, 4, 'Carbon Content Switcher', 1720, 2560, 23, '<div id="62-0" data-name="Carbon Content Switcher" style="display: flex; width: 360px; height: 40px; color: #161616; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 62, 4, 'Carbon Content Switcher', 1720, 2560, 23, '<div id="62-0" data-name="Carbon Content Switcher" style="display: flex; width: 360px; height: 40px; color: #161616; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="62-1" data-name="Segment 1" data-to="default" style="display: flex; flex: 1; height: 40px; padding: 0 16px; align-items: center; border: 1px solid #161616; border-radius: 4px 0 0 4px; border-color: var(--text-primary, #161616); background-color: var(--text-primary, #161616); color: var(--text-inverse, #ffffff)">
     <p id="62-2" data-name="Overview" data-prop="label1" style="white-space: nowrap">Overview</p>
   </div>
@@ -9324,7 +9324,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (62, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (62, 'selected=seg3', '62-1', 'css', 'color', 'var(--text-secondary, var(--text-secondary, #525252))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (62, 'selected=seg3', '62-5', 'css', 'background-color', 'var(--text-primary, var(--text-primary, #161616))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (62, 'selected=seg3', '62-5', 'css', 'color', 'var(--text-inverse, var(--text-inverse, #ffffff))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (63, 4, 'Carbon Accordion Item', 2160, 2560, 24, '<div id="63-0" data-name="Carbon Accordion Item" data-height="41" style="display: flex; flex-direction: column; width: 480px; height: fit-content; border-top: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); border-top-color: var(--border-subtle-01, #c6c6c6); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 63, 4, 'Carbon Accordion Item', 2160, 2560, 24, '<div id="63-0" data-name="Carbon Accordion Item" data-height="41" style="display: flex; flex-direction: column; width: 480px; height: fit-content; border-top: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--clear); border-top-color: var(--border-subtle-01, #c6c6c6); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="63-1" data-name="Heading" style="display: flex; height: 40px; gap: 8px; padding: 0 16px; align-items: center; position: relative; color: var(--text-primary, #161616)">
     <p id="63-2" data-name="Title" data-prop="title" style="flex: 1">Billing and invoices</p>
     <svg id="63-3" data-name="Chevron" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" width="16" height="16"><path d="M8 11L3 6l.7-.7L8 9.6l4.3-4.3.7.7z"></path></svg>
@@ -9344,7 +9344,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (63, 'f
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (63, 'disabled', '63-1', 'css', 'color', 'var(--text-disabled, var(--text-disabled, #c6c6c6))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (63, 'open=true', '63-3', 'css', 'transform', 'rotate(180deg)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (63, 'open=true', '63-5', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (64, 4, 'Carbon Overflow Menu', 2720, 2560, 25, '<div id="64-0" data-name="Carbon Overflow Menu" data-height="201" style="display: flex; flex-direction: column; width: 208px; height: fit-content; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-01, #f4f4f4); box-shadow: var(--shadow-md, 0 2px 6px 0 rgba(0, 0, 0, 0.302)); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 64, 4, 'Carbon Overflow Menu', 2720, 2560, 25, '<div id="64-0" data-name="Carbon Overflow Menu" data-height="201" style="display: flex; flex-direction: column; width: 208px; height: fit-content; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--layer-01, #f4f4f4); box-shadow: var(--shadow-md, 0 2px 6px 0 rgba(0, 0, 0, 0.302)); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="64-1" data-name="Item" style="display: flex; height: 40px; padding: 0 16px; align-items: center">
     <p id="64-2" data-name="Edit">Edit</p>
   </div>
@@ -9362,7 +9362,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 11, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (65, 4, 'Carbon Modal', 2960, 2560, 26, '<div id="65-0" data-name="Carbon Modal" data-height="260" style="display: flex; flex-direction: column; width: 512px; height: fit-content; position: relative; background-color: var(--layer-01, #f4f4f4); box-shadow: var(--shadow-lg, 0 4px 12px 0 rgba(0, 0, 0, 0.302)); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 65, 4, 'Carbon Modal', 2960, 2560, 26, '<div id="65-0" data-name="Carbon Modal" data-height="260" style="display: flex; flex-direction: column; width: 512px; height: fit-content; position: relative; background-color: var(--layer-01, #f4f4f4); box-shadow: var(--shadow-lg, 0 4px 12px 0 rgba(0, 0, 0, 0.302)); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="65-1" data-name="Header" style="display: flex; flex-direction: column; gap: 4px; padding: 16px 64px 0 16px">
     <p id="65-2" data-name="Label" data-prop="label" style="font-size: 12px; line-height: 1.3333; letter-spacing: 0.32px; color: var(--text-secondary, #525252)">api-gateway-prod</p>
     <p id="65-3" data-name="Title" data-prop="title" style="font-size: 20px; line-height: 1.4">Delete resource?</p>
@@ -9379,7 +9379,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 11, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (66, 4, 'Carbon Loading', 3560, 2560, 27, '<div id="66-0" data-name="Carbon Loading" style="display: flex; width: 88px; height: 88px; align-items: center; justify-content: center; font-family: ''IBM Plex Sans''; background-color: var(--clear); color: var(--interactive, #0f62fe)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 66, 4, 'Carbon Loading', 3560, 2560, 27, '<div id="66-0" data-name="Carbon Loading" style="display: flex; width: 88px; height: 88px; align-items: center; justify-content: center; font-family: ''IBM Plex Sans''; background-color: var(--clear); color: var(--interactive, #0f62fe)">
   <svg id="66-1" data-name="Spinner" style="width: 88px; height: 88px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 88" fill="none" stroke="currentColor" stroke-width="10" width="88" height="88"><path d="M44 5a39 39 0 1 1-36.6 25.6"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -9388,7 +9388,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (66, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (66, 'size=sm', '66-0', 'css', 'width', '16px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (66, 'size=sm', '66-1', 'css', 'height', '16px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (66, 'size=sm', '66-1', 'css', 'width', '16px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (67, 4, 'Carbon Header', 0, 2880, 28, '<div id="67-0" data-name="Carbon Header" style="display: flex; width: 1440px; height: 48px; align-items: center; border-bottom: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--background, #ffffff); border-bottom-color: var(--border-subtle-01, #c6c6c6); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 67, 4, 'Carbon Header', 0, 2880, 28, '<div id="67-0" data-name="Carbon Header" style="display: flex; width: 1440px; height: 48px; align-items: center; border-bottom: 1px solid #c6c6c6; font-size: 14px; line-height: 18px; letter-spacing: 0.16px; background-color: var(--background, #ffffff); border-bottom-color: var(--border-subtle-01, #c6c6c6); color: var(--text-secondary, #525252); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <div id="67-1" data-name="Menu" style="display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; color: var(--icon-primary, #161616)">
     <svg id="67-2" data-name="svg" style="width: 20px; height: 20px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" width="20" height="20"><path d="M2 4h16v1.3H2zM2 9.4h16v1.3H2zM2 14.7h16V16H2z"></path></svg>
   </div>
@@ -9426,7 +9426,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 24, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (68, 4, 'Carbon Resource Details', 4560, 0, 29, '<div id="68-0" data-name="Carbon Resource Details" style="display: flex; flex-direction: column; width: 1440px; height: 900px; position: relative; letter-spacing: 0.16px; background-color: var(--background, #ffffff); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 68, 4, 'Carbon Resource Details', 4560, 0, 29, '<div id="68-0" data-name="Carbon Resource Details" style="display: flex; flex-direction: column; width: 1440px; height: 900px; position: relative; letter-spacing: 0.16px; background-color: var(--background, #ffffff); color: var(--text-primary, #161616); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <CarbonHeader id="68-1" of="67-0" style="width: 1440px"/>
   <div id="68-2" data-name="Body" style="display: flex; flex: 1">
     <div id="68-3" data-name="Side nav" style="display: flex; flex-direction: column; width: 256px; padding: 16px 0; border-right: 1px solid #c6c6c6; background-color: var(--layer-01, #f4f4f4); border-right-color: var(--border-subtle-01, #c6c6c6)">
@@ -9491,7 +9491,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (68, 'modal', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (68, 'modal', '68-46', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (68, 'modal', '68-47', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (69, 4, 'Carbon Create Server', 6080, 0, 30, '<div id="69-0" data-name="Carbon Create Server" style="display: flex; flex-direction: column; width: 1440px; height: 1040px; letter-spacing: 0.16px; background-color: var(--background, #161616); color: var(--text-primary, #f4f4f4); font-family: var(--font-sans, ''IBM Plex Sans'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 69, 4, 'Carbon Create Server', 6080, 0, 30, '<div id="69-0" data-name="Carbon Create Server" style="display: flex; flex-direction: column; width: 1440px; height: 1040px; letter-spacing: 0.16px; background-color: var(--background, #161616); color: var(--text-primary, #f4f4f4); font-family: var(--font-sans, ''IBM Plex Sans'')">
   <CarbonHeader id="69-1" of="67-0" style="width: 1440px"/>
   <div id="69-2" data-name="Body" style="display: flex; flex: 1; gap: 32px; padding: 32px 64px">
     <div id="69-3" data-name="Form" style="display: flex; flex-direction: column; width: 800px; gap: 32px">
@@ -9571,7 +9571,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (69, 'i
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (69, 'invalid', '69-18', 'prop', 'value', 'Web Prod 03');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (69, 'invalid', '69-50', 'state', '', 'disabled');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (69, 'invalid', '69-52', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (70, 5, 'Astryx Overview', -1391, -126, 0, '<div id="70-0" data-name="Astryx Overview" style="display: flex; flex-direction: column; width: 1440px; height: 1300px; gap: 24px; padding: 48px; background-color: var(--muted, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 70, 5, 'Astryx Overview', -1391, -126, 0, '<div id="70-0" data-name="Astryx Overview" style="display: flex; flex-direction: column; width: 1440px; height: 1300px; gap: 24px; padding: 48px; background-color: var(--muted, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="70-1" data-name="Header" style="display: flex; flex-direction: column; gap: 12px">
     <p id="70-2" data-name="Astryx" style="font-size: 42px; font-weight: 600; line-height: 1.2381; color: var(--foreground, #000000)">Astryx</p>
     <div id="70-3" data-name="Byline" style="display: flex; gap: 8px; align-items: center">
@@ -9778,7 +9778,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 153, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (71, 5, 'Astryx Card', -1391, 4790, 1, '<div id="71-0" data-name="Astryx Card" style="display: flex; flex-direction: column; width: 360px; height: 176px; gap: 12px; padding: 12px; border: 1px solid rgba(0, 0, 0, 0); border-radius: 12px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); font-family: Figtree; border-color: var(--clear, rgba(0, 0, 0, 0)); background-color: var(--card, #ffffff)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 71, 5, 'Astryx Card', -1391, 4790, 1, '<div id="71-0" data-name="Astryx Card" style="display: flex; flex-direction: column; width: 360px; height: 176px; gap: 12px; padding: 12px; border: 1px solid rgba(0, 0, 0, 0); border-radius: 12px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); font-family: Figtree; border-color: var(--clear, rgba(0, 0, 0, 0)); background-color: var(--card, #ffffff)">
   <div id="71-1" data-name="Header" style="display: flex; flex-direction: column; gap: 4px">
     <p id="71-2" data-name="Title" data-prop="title" style="font-size: 17px; font-weight: 600; line-height: 1.4118; color: var(--foreground, #000000)">Team members</p>
     <p id="71-3" data-name="Description" data-prop="description" style="font-size: 14px; font-weight: 400; line-height: 1.4286; color: var(--text-secondary, #474747)">Invite collaborators and manage what each person can access in this workspace.</p>
@@ -9794,7 +9794,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (71, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (71, 'variant=elevated', '71-0', 'css', 'box-shadow', 'var(--shadow-med, var(--shadow-med, 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (71, 'variant=muted', '71-0', 'css', 'background-color', 'var(--muted, var(--muted, #f1f1f1))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (71, 'variant=muted', '71-4', 'css', 'background-color', 'var(--card, var(--card, #ffffff))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (72, 5, 'Astryx Tabs', -951, 4790, 2, '<div id="72-0" data-name="Astryx Tabs" style="display: flex; width: 480px; height: 37px; isolation: isolate; gap: 2px; border-bottom: 1px solid rgba(0, 0, 0, 0.078); background-color: var(--clear); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 72, 5, 'Astryx Tabs', -951, 4790, 2, '<div id="72-0" data-name="Astryx Tabs" style="display: flex; width: 480px; height: 37px; isolation: isolate; gap: 2px; border-bottom: 1px solid rgba(0, 0, 0, 0.078); background-color: var(--clear); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); font-family: var(--font-sans, Figtree)">
   <div id="72-10" data-name="Tab 1" data-to="default" style="display: flex; height: 36px; isolation: isolate; padding: 0 12px; align-items: center; position: relative">
     <p id="72-12" data-name="Label 1" data-prop="label1" style="font-size: 14px; font-weight: 600; line-height: 1.4286; white-space: nowrap; color: var(--foreground, #000000)">Overview</p>
     <div id="72-11" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 2px; right: 0; bottom: 2px; opacity: 0; z-index: -1; border-radius: var(--radius, 10px); background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
@@ -9840,7 +9840,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (72, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (72, 'selected=tab4', '72-24', 'css', 'color', 'var(--foreground, var(--foreground, #000000))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (72, 'selected=tab4', '72-24', 'css', 'font-weight', '600');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (72, 'selected=tab4', '72-25', 'css', 'opacity', '');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (73, 5, 'Astryx Alert', -391, 4790, 3, '<div id="73-0" data-name="Astryx Alert" data-height="64" style="display: flex; width: 420px; height: fit-content; gap: 8px; padding: 12px 16px; align-items: flex-start; border-radius: 12px; background-color: var(--info-muted, #b9d7ff); color: var(--on-info-muted, #003978); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 73, 5, 'Astryx Alert', -391, 4790, 3, '<div id="73-0" data-name="Astryx Alert" data-height="64" style="display: flex; width: 420px; height: fit-content; gap: 8px; padding: 12px 16px; align-items: flex-start; border-radius: 12px; background-color: var(--info-muted, #b9d7ff); color: var(--on-info-muted, #003978); font-family: var(--font-sans, Figtree)">
   <div id="73-1" data-name="Icon" style="display: flex; height: 20px; align-items: center">
     <svg id="73-8" data-name="svg" hidden style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></svg>
     <svg id="73-7" data-name="svg" hidden style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg>
@@ -9874,7 +9874,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (73, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (73, 'status=error', '73-2', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (73, 'status=error', '73-8', 'css', 'color', '');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (73, 'status=error', '73-8', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (74, 5, 'Astryx Table Row', 109, 4790, 4, '<div id="74-0" data-name="Astryx Table Row" style="display: flex; width: 600px; height: 37px; gap: 24px; padding: 0 12px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; line-height: 20px; background-color: var(--clear); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 74, 5, 'Astryx Table Row', 109, 4790, 4, '<div id="74-0" data-name="Astryx Table Row" style="display: flex; width: 600px; height: 37px; gap: 24px; padding: 0 12px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; line-height: 20px; background-color: var(--clear); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="74-1" data-name="Col 1" data-slot="c1" style="display: flex; flex: 1; min-width: 0; align-items: center">
     <p id="74-17" data-name="Text" data-prop="col1" style="flex: 1; min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Mara Okafor</p>
   </div>
@@ -9906,7 +9906,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (74, 'h
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (74, 'header', '74-7', 'css', 'font-weight', '500');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (74, 'hover', '74-0', 'css', 'background-color', 'var(--overlay-hover, var(--overlay-hover, rgba(0, 0, 0, 0.051)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (74, 'selected', '74-0', 'css', 'background-color', 'var(--secondary, var(--secondary, rgba(0, 0, 0, 0.059)))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (75, 5, 'Astryx Nav Item', 789, 4790, 5, '<div id="75-0" data-name="Astryx Nav Item" style="display: flex; width: 240px; height: 32px; isolation: isolate; gap: 8px; padding: 0 8px; align-items: center; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; font-family: Figtree; border-radius: var(--radius, 10px); background-color: var(--clear); color: var(--foreground, #000000)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 75, 5, 'Astryx Nav Item', 789, 4790, 5, '<div id="75-0" data-name="Astryx Nav Item" style="display: flex; width: 240px; height: 32px; isolation: isolate; gap: 8px; padding: 0 8px; align-items: center; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; font-family: Figtree; border-radius: var(--radius, 10px); background-color: var(--clear); color: var(--foreground, #000000)">
   <div id="75-1" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: var(--icon-secondary, #6a6a6a)">
     <svg id="75-3" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
   </div>
@@ -9927,7 +9927,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (75, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (75, 'selected=true', '75-0', 'css', 'background-color', 'var(--secondary, var(--secondary, rgba(0, 0, 0, 0.059)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (75, 'selected=true', '75-1', 'css', 'color', 'var(--foreground, var(--foreground, #000000))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (75, 'selected=true', '75-2', 'css', 'font-weight', '500');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (76, 5, 'Astryx Toast', 1109, 4790, 6, '<div id="76-0" data-name="Astryx Toast" data-height="52" style="display: flex; width: 400px; height: fit-content; gap: 12px; padding: 16px; align-items: flex-start; border-radius: 12px; background-color: var(--inverted, #0a1317); box-shadow: var(--shadow-med, 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102)); color: var(--on-inverted, #ffffff); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 76, 5, 'Astryx Toast', 1109, 4790, 6, '<div id="76-0" data-name="Astryx Toast" data-height="52" style="display: flex; width: 400px; height: fit-content; gap: 12px; padding: 16px; align-items: flex-start; border-radius: 12px; background-color: var(--inverted, #0a1317); box-shadow: var(--shadow-med, 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102)); color: var(--on-inverted, #ffffff); font-family: var(--font-sans, Figtree)">
   <p id="76-1" data-name="Message" data-prop="message" style="flex: 1; min-width: 0; font-size: 14px; font-weight: 400; line-height: 1.4286">Changes saved to the workspace.</p>
   <p id="76-2" data-name="Action" data-prop="action" style="font-size: 14px; font-weight: 500; line-height: 1.4286; text-decoration: underline; color: var(--on-inverted, #ffffff)">Undo</p>
   <div id="76-3" data-name="Dismiss" style="display: flex; width: 20px; height: 20px; opacity: 0.8; align-items: center; justify-content: center">
@@ -9939,7 +9939,7 @@ INSERT INTO states (frame, name, position) VALUES (76, 'variant=error', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (76, 'variant=error', '76-0', 'css', 'background-color', 'var(--error-inverted, var(--error-inverted, #aa071e))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (76, 'variant=error', '76-0', 'css', 'color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (76, 'variant=error', '76-2', 'css', 'color', '#ffffff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (77, 5, 'Astryx Progress', 1629, 4790, 7, '<div id="77-0" data-name="Astryx Progress" data-height="40" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; justify-content: center; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 77, 5, 'Astryx Progress', 1629, 4790, 7, '<div id="77-0" data-name="Astryx Progress" data-height="40" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; justify-content: center; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
   <div id="77-1" data-name="Header" style="display: flex; align-items: center; justify-content: space-between">
     <p id="77-2" data-name="Label" data-prop="label" style="font-size: 14px; font-weight: 500; line-height: 1.4286; color: var(--foreground, #000000)">Uploading assets</p>
     <p id="77-3" data-name="Percent" style="font-size: 14px; font-weight: 400; line-height: 1.4286; color: var(--text-secondary, #474747)">60%</p>
@@ -9953,13 +9953,13 @@ INSERT INTO states (frame, name, position) VALUES (77, 'variant=success', 0);
 INSERT INTO states (frame, name, position) VALUES (77, 'variant=error', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (77, 'variant=success', '77-5', 'css', 'background-color', 'var(--success, var(--success, #198100))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (77, 'variant=error', '77-5', 'css', 'background-color', 'var(--error, var(--error, #c9303a))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (78, 5, 'Astryx Tooltip', 2029, 4790, 8, '<div id="78-0" data-name="Astryx Tooltip" data-width="200" data-height="40" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; align-items: center; justify-content: center; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 78, 5, 'Astryx Tooltip', 2029, 4790, 8, '<div id="78-0" data-name="Astryx Tooltip" data-width="200" data-height="40" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; align-items: center; justify-content: center; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
   <div id="78-1" data-name="Bubble" style="display: flex; max-width: 300px; padding: 4px 8px; align-items: center; border-radius: 12px; background-color: var(--inverted, #0a1317)">
     <p id="78-2" data-name="Content" data-prop="content" style="font-size: 14px; font-weight: 400; line-height: 1.4286; color: var(--surface, #ffffff)">Copy invite link</p>
   </div>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (79, 5, 'Astryx Button', -1391, 4570, 9, '<div id="79-0" data-name="Astryx Button" data-width="140" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; padding: 0 12px; align-items: center; justify-content: center; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; font-size: 14px; font-weight: 500; line-height: 20px; border-radius: var(--radius, 10px); background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 79, 5, 'Astryx Button', -1391, 4570, 9, '<div id="79-0" data-name="Astryx Button" data-width="140" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; padding: 0 12px; align-items: center; justify-content: center; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; font-size: 14px; font-weight: 500; line-height: 20px; border-radius: var(--radius, 10px); background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
   <div id="79-4" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: var(--radius, 10px); background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
   <div id="79-5" data-name="Pressed layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: var(--radius, 10px); background-color: var(--overlay-pressed, rgba(0, 0, 0, 0.102))"></div>
   <div id="79-1" data-name="Icon" data-prop="icon" data-slot="icon" hidden style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center">
@@ -9993,7 +9993,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (79, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (79, 'size=lg', '79-1', 'css', 'width', '20px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (79, 'size=lg', '79-3', 'css', 'height', '20px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (79, 'size=lg', '79-3', 'css', 'width', '20px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (80, 5, 'Astryx Icon Button', -951, 4570, 10, '<div id="80-0" data-name="Astryx Icon Button" style="display: flex; width: 32px; height: 32px; isolation: isolate; align-items: center; justify-content: center; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; font-family: Figtree; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 80, 5, 'Astryx Icon Button', -951, 4570, 10, '<div id="80-0" data-name="Astryx Icon Button" style="display: flex; width: 32px; height: 32px; isolation: isolate; align-items: center; justify-content: center; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; font-family: Figtree; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000)">
   <div id="80-3" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: var(--radius, 10px); background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
   <div id="80-4" data-name="Pressed layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: var(--radius, 10px); background-color: var(--overlay-pressed, rgba(0, 0, 0, 0.102))"></div>
   <div id="80-1" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center">
@@ -10027,7 +10027,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (80, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (80, 'size=lg', '80-1', 'css', 'width', '20px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (80, 'size=lg', '80-2', 'css', 'height', '20px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (80, 'size=lg', '80-2', 'css', 'width', '20px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (81, 5, 'Astryx Badge', -391, 4570, 11, '<div id="81-0" data-name="Astryx Badge" data-width="72" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 8px; align-items: center; border-radius: 9999px; font-size: 12px; font-weight: 500; line-height: 20px; background-color: var(--background-gray, #e2e2e2); color: var(--text-gray, #1b1b1b); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 81, 5, 'Astryx Badge', -391, 4570, 11, '<div id="81-0" data-name="Astryx Badge" data-width="72" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 8px; align-items: center; border-radius: 9999px; font-size: 12px; font-weight: 500; line-height: 20px; background-color: var(--background-gray, #e2e2e2); color: var(--text-gray, #1b1b1b); font-family: var(--font-sans, Figtree)">
   <p id="81-1" data-name="Label" data-prop="label">Neutral</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -10067,7 +10067,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (81, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (81, 'variant=orange', '81-0', 'css', 'color', 'var(--fg-orange, var(--fg-orange, #622700))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (81, 'variant=teal', '81-0', 'css', 'background-color', 'var(--bg-teal, var(--bg-teal, #a9e2d6))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (81, 'variant=teal', '81-0', 'css', 'color', 'var(--fg-teal, var(--fg-teal, #00463d))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (82, 5, 'Astryx Avatar', 109, 4570, 12, '<div id="82-0" data-name="Astryx Avatar" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 9999px; position: relative; font-size: 12px; font-weight: 500; line-height: 16px; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 82, 5, 'Astryx Avatar', 109, 4570, 12, '<div id="82-0" data-name="Astryx Avatar" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; border-radius: 9999px; position: relative; font-size: 12px; font-weight: 500; line-height: 16px; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="82-1" data-name="Initials" data-prop="initials">JD</p>
   <div id="82-2" data-name="Status dot" hidden style="display: flex; flex-direction: column; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border: 2px solid #ffffff; border-radius: 9999px; border-color: var(--background, #ffffff); background-color: var(--success, #198100)"></div>
 </div>
@@ -10084,7 +10084,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (82, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (82, 'status=online', '82-2', 'css', 'bottom', '0');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (82, 'status=online', '82-2', 'css', 'right', '0');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (82, 'status=online', '82-2', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (83, 5, 'Astryx Checkbox', 789, 4570, 13, '<div id="83-0" data-name="Astryx Checkbox" data-width="160" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; align-items: center; overflow: visible; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 83, 5, 'Astryx Checkbox', 789, 4570, 13, '<div id="83-0" data-name="Astryx Checkbox" data-width="160" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; align-items: center; overflow: visible; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="83-1" data-name="Box" style="display: flex; width: 24px; height: 24px; isolation: isolate; align-items: center; justify-content: center; border: 1px solid #1b1b1b; border-radius: 6px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; border-color: var(--primary, #1b1b1b); background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff)">
     <div id="83-4" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: 4px; background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
     <svg id="83-2" data-name="Check" style="position: absolute; left: 4px; top: 4px; width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M20 6 9 17l-5-5"></path></svg>
@@ -10108,7 +10108,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (83, 'c
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (83, 'checked=off', '83-2', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (83, 'checked=indeterminate', '83-2', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (83, 'checked=indeterminate', '83-5', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (84, 5, 'Astryx Radio', 1109, 4570, 14, '<div id="84-0" data-name="Astryx Radio" data-width="160" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; align-items: center; overflow: visible; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 84, 5, 'Astryx Radio', 1109, 4570, 14, '<div id="84-0" data-name="Astryx Radio" data-width="160" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; align-items: center; overflow: visible; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="84-1" data-name="Circle" style="display: flex; width: 24px; height: 24px; isolation: isolate; align-items: center; justify-content: center; border: 1px solid #1b1b1b; border-radius: 9999px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; border-color: var(--primary, #1b1b1b); background-color: var(--primary, #1b1b1b)">
     <div id="84-2" data-name="Dot" style="display: flex; flex-direction: column; width: 10px; height: 10px; border-radius: 9999px; background-color: var(--primary-foreground, #ffffff)"></div>
     <div id="84-5" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: 9999px; background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
@@ -10128,7 +10128,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (84, 'c
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (84, 'checked=off', '84-1', 'css', 'border', '1px solid #d4d4d4');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (84, 'checked=off', '84-1', 'css', 'border-color', 'var(--border-emphasized, var(--border-emphasized, #d4d4d4))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (84, 'checked=off', '84-2', 'css', 'opacity', '0');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (85, 5, 'Astryx Switch', 1629, 4570, 15, '<div id="85-0" data-name="Astryx Switch" data-width="160" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; align-items: center; overflow: visible; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 85, 5, 'Astryx Switch', 1629, 4570, 15, '<div id="85-0" data-name="Astryx Switch" data-width="160" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 8px; align-items: center; overflow: visible; font-size: 14px; font-weight: 400; line-height: 20px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="85-1" data-name="Track" style="display: flex; flex-direction: column; width: 40px; height: 24px; isolation: isolate; border-radius: 9999px; box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); position: relative; background-color: var(--primary, #1b1b1b)">
     <div id="85-4" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: 9999px; background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
     <div id="85-2" data-name="Thumb" style="display: flex; flex-direction: column; position: absolute; left: 18px; top: 2px; width: 20px; height: 20px; border-radius: 9999px; background-color: var(--surface, #ffffff)"></div>
@@ -10149,7 +10149,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (85, 'c
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (85, 'checked=off', '85-2', 'css', 'left', '4px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (85, 'checked=off', '85-2', 'css', 'top', '4px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (85, 'checked=off', '85-2', 'css', 'width', '16px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (86, 5, 'Astryx Text Input', 2029, 4570, 16, '<div id="86-0" data-name="Astryx Text Input" data-height="84" style="display: flex; flex-direction: column; width: 280px; height: fit-content; gap: 4px; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 86, 5, 'Astryx Text Input', 2029, 4570, 16, '<div id="86-0" data-name="Astryx Text Input" data-height="84" style="display: flex; flex-direction: column; width: 280px; height: fit-content; gap: 4px; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
   <div id="86-5" data-name="Label group" style="display: flex; flex-direction: column">
     <p id="86-6" data-name="Label" data-prop="label" style="font-size: 14px; font-weight: 500; line-height: 1.4286; color: var(--text-secondary, #474747)">Email address</p>
     <p id="86-7" data-name="Help" data-prop="help" style="font-size: 12px; line-height: 1.6667; color: var(--text-secondary, #474747)">We only use this to sign you in.</p>
@@ -10194,7 +10194,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (86, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (86, 'status=success', '86-16', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (86, 'status=success', '86-8', 'css', 'border', '1px solid #2f7d33');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (86, 'status=success', '86-8', 'css', 'border-color', 'var(--text-success, var(--text-success, #2f7d33))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (87, 5, 'Astryx Select', 2529, 4570, 17, '<div id="87-0" data-name="Astryx Select" data-height="56" style="display: flex; flex-direction: column; width: 280px; height: fit-content; gap: 4px; position: relative; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 87, 5, 'Astryx Select', 2529, 4570, 17, '<div id="87-0" data-name="Astryx Select" data-height="56" style="display: flex; flex-direction: column; width: 280px; height: fit-content; gap: 4px; position: relative; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
   <p id="87-5" data-name="Label" data-prop="label" style="font-size: 14px; font-weight: 500; line-height: 1.4286; color: var(--text-secondary, #474747)">Region</p>
   <div id="87-6" data-name="Field" style="display: flex; height: 32px; z-index: 1; gap: 8px; padding: 4px 8px; align-items: center; border: 1px solid #d4d4d4; position: relative; border-color: var(--border-emphasized, #d4d4d4); border-radius: var(--radius, 10px); background-color: var(--surface, #ffffff)">
     <p id="87-7" data-name="Value" data-prop="value" style="flex: 1; min-width: 0; font-size: 14px; line-height: 1.4286; white-space: nowrap; color: var(--foreground, #000000)">United States</p>
@@ -10245,7 +10245,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (87, 'd
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (87, 'status=error', '87-23', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (87, 'status=error', '87-6', 'css', 'border', '1px solid #c0262c');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (87, 'status=error', '87-6', 'css', 'border-color', 'var(--text-error, var(--text-error, #c0262c))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (88, 5, 'Astryx Showcase', 129, -126, 18, '<div id="88-0" data-name="Astryx Showcase" style="display: flex; width: 1440px; height: 900px; background-color: var(--background, #ffffff); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 88, 5, 'Astryx Showcase', 129, -126, 18, '<div id="88-0" data-name="Astryx Showcase" style="display: flex; width: 1440px; height: 900px; background-color: var(--background, #ffffff); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="88-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 232px; gap: 2px; padding: 12px 8px; border-right: 1px solid rgba(0, 0, 0, 0.078); background-color: var(--sidebar, #f1f1f1); border-right-color: var(--sidebar-border, rgba(0, 0, 0, 0.078))">
     <div id="88-2" data-name="Workspace switcher" style="display: flex; gap: 8px; padding: 6px 8px 10px; align-items: center">
       <div id="88-3" data-name="Workspace mark" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 6px; font-size: 12px; font-weight: 600; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff)">
@@ -10562,7 +10562,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 324, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (89, 5, 'Astryx Segmented Control', -1391, 5102, 19, '<div id="89-0" data-name="Astryx Segmented Control" data-width="220" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 2px; padding: 4px; align-items: center; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 89, 5, 'Astryx Segmented Control', -1391, 5102, 19, '<div id="89-0" data-name="Astryx Segmented Control" data-width="220" style="display: flex; width: fit-content; height: 32px; isolation: isolate; gap: 2px; padding: 4px; align-items: center; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); font-family: var(--font-sans, Figtree)">
   <div id="89-1" data-name="Segment 1" data-to="default" style="display: flex; height: 24px; isolation: isolate; padding: 0 12px; align-items: center; border-radius: 6px; position: relative; background-color: var(--surface, #ffffff)">
     <p id="89-3" data-name="Label 1" data-prop="label1" style="font-size: 14px; font-weight: 600; line-height: 1.4286; white-space: nowrap; color: var(--foreground, #000000)">Grid</p>
     <div id="89-2" data-name="Hover layer" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; z-index: -1; border-radius: 6px; background-color: var(--overlay-hover, rgba(0, 0, 0, 0.051))"></div>
@@ -10593,7 +10593,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (89, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (89, 'selected=seg3', '89-7', 'css', 'background-color', 'var(--surface, var(--surface, #ffffff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (89, 'selected=seg3', '89-9', 'css', 'color', 'var(--foreground, var(--foreground, #000000))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (89, 'selected=seg3', '89-9', 'css', 'font-weight', '600');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (90, 5, 'Astryx Token', -951, 5102, 20, '<div id="90-0" data-name="Astryx Token" data-width="120" style="display: flex; width: fit-content; height: 24px; isolation: isolate; gap: 4px; padding: 0 4px 0 8px; align-items: center; border-radius: 6px; position: relative; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 90, 5, 'Astryx Token', -951, 5102, 20, '<div id="90-0" data-name="Astryx Token" data-width="120" style="display: flex; width: fit-content; height: 24px; isolation: isolate; gap: 4px; padding: 0 4px 0 8px; align-items: center; border-radius: 6px; position: relative; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="90-2" data-name="Label" data-prop="label" style="font-size: 12px; font-weight: 500; line-height: 1.6667; white-space: nowrap">Design</p>
   <div id="90-3" data-name="Remove" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 9999px">
     <svg id="90-5" data-name="svg" style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
@@ -10623,7 +10623,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (90, 'v
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (90, 'variant=red', '90-0', 'css', 'color', 'var(--fg-red, var(--fg-red, #76000c))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (90, 'variant=purple', '90-0', 'css', 'background-color', 'var(--bg-purple, var(--bg-purple, #f7d5ff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (90, 'variant=purple', '90-0', 'css', 'color', 'var(--fg-purple, var(--fg-purple, #5c0e6c))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (91, 5, 'Astryx Slider', -391, 5102, 21, '<div id="91-0" data-name="Astryx Slider" style="display: flex; flex-direction: column; width: 280px; height: 44px; gap: 4px; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 91, 5, 'Astryx Slider', -391, 5102, 21, '<div id="91-0" data-name="Astryx Slider" style="display: flex; flex-direction: column; width: 280px; height: 44px; gap: 4px; background-color: var(--clear); font-family: var(--font-sans, Figtree)">
   <div id="91-1" data-name="Header" style="display: flex; align-items: center; justify-content: space-between">
     <p id="91-2" data-name="Label" data-prop="label" style="font-size: 14px; font-weight: 500; line-height: 1.4286; color: var(--text-secondary, #474747)">Volume</p>
     <p id="91-3" data-name="Value" data-prop="value" style="font-size: 14px; line-height: 1.4286; color: var(--text-secondary, #474747)">60</p>
@@ -10643,7 +10643,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (91, 'f
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (91, 'disabled', '91-2', 'css', 'color', 'var(--text-disabled, var(--text-disabled, #919191))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (91, 'disabled', '91-3', 'css', 'color', 'var(--text-disabled, var(--text-disabled, #919191))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (91, 'disabled', '91-4', 'css', 'opacity', '0.5');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (92, 5, 'Astryx Menu Item', 109, 5102, 22, '<div id="92-0" data-name="Astryx Menu Item" style="display: flex; width: 232px; height: 36px; isolation: isolate; gap: 8px; padding: 0 8px; align-items: center; border-radius: 8px; position: relative; background-color: var(--clear); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 92, 5, 'Astryx Menu Item', 109, 5102, 22, '<div id="92-0" data-name="Astryx Menu Item" style="display: flex; width: 232px; height: 36px; isolation: isolate; gap: 8px; padding: 0 8px; align-items: center; border-radius: 8px; position: relative; background-color: var(--clear); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="92-2" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; color: var(--icon-secondary, #6a6a6a)">
     <svg id="92-3" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M12 20h9"></path><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"></path></svg>
   </div>
@@ -10669,7 +10669,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (92, 'c
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (92, 'checked=true', '92-0', 'child', '3', '92-6');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (92, 'checked=true', '92-5', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (92, 'checked=true', '92-6', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (93, 5, 'Astryx Menu', 789, 5102, 23, '<div id="93-0" data-name="Astryx Menu" data-height="232" style="display: flex; flex-direction: column; width: 240px; height: fit-content; gap: 2px; padding: 4px; border-radius: 12px; font-family: Figtree; background-color: var(--popover, #ffffff); box-shadow: var(--shadow-med, 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102))">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 93, 5, 'Astryx Menu', 789, 5102, 23, '<div id="93-0" data-name="Astryx Menu" data-height="232" style="display: flex; flex-direction: column; width: 240px; height: fit-content; gap: 2px; padding: 4px; border-radius: 12px; font-family: Figtree; background-color: var(--popover, #ffffff); box-shadow: var(--shadow-med, 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102))">
   <AstryxMenuItem id="93-1" of="92-0" label="Edit project" shortcut="⌘E" style="width: 100%"/>
   <AstryxMenuItem id="93-2" of="92-0" state="hover" label="Duplicate" shortcut="⌘D" style="width: 100%">
     <svg id="93-4" data-name="svg" slot="icon" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>
@@ -10686,7 +10686,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </AstryxMenuItem>
 </div>
 ', 15, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (94, 5, 'Astryx Dialog', 1109, 5102, 24, '<div id="94-0" data-name="Astryx Dialog" data-height="200" style="display: flex; flex-direction: column; width: 440px; height: fit-content; gap: 16px; padding: 20px; border-radius: 12px; background-color: var(--surface, #ffffff); box-shadow: var(--shadow-high, 0 4px 6px 0 rgba(0, 0, 0, 0.102), 0 12px 24px 0 rgba(0, 0, 0, 0.149)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 94, 5, 'Astryx Dialog', 1109, 5102, 24, '<div id="94-0" data-name="Astryx Dialog" data-height="200" style="display: flex; flex-direction: column; width: 440px; height: fit-content; gap: 16px; padding: 20px; border-radius: 12px; background-color: var(--surface, #ffffff); box-shadow: var(--shadow-high, 0 4px 6px 0 rgba(0, 0, 0, 0.102), 0 12px 24px 0 rgba(0, 0, 0, 0.149)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="94-1" data-name="Header" style="display: flex; gap: 12px; align-items: flex-start">
     <div id="94-2" data-name="Titles" style="display: flex; flex-direction: column; flex: 1; min-width: 0">
       <p id="94-3" data-name="Title" data-prop="title" style="font-size: 20px; font-weight: 600; line-height: 1.4">Delete project?</p>
@@ -10703,7 +10703,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 12, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (95, 5, 'Astryx Pagination', 1629, 5102, 25, '<div id="95-0" data-name="Astryx Pagination" data-width="320" style="display: flex; width: fit-content; height: 32px; gap: 4px; align-items: center; background-color: var(--clear); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 95, 5, 'Astryx Pagination', 1629, 5102, 25, '<div id="95-0" data-name="Astryx Pagination" data-width="320" style="display: flex; width: fit-content; height: 32px; gap: 4px; align-items: center; background-color: var(--clear); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <AstryxIconButton id="95-1" of="80-0" state="disabled" variant="ghost">
     <svg id="95-3" data-name="svg" slot="icon" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m15 18-6-6 6-6"></path></svg>
   </AstryxIconButton>
@@ -10740,7 +10740,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (95, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (95, 'selected=p3', '95-4', 'css', 'color', 'var(--text-secondary, var(--text-secondary, #474747))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (95, 'selected=p3', '95-8', 'css', 'background-color', 'var(--secondary, var(--secondary, rgba(0, 0, 0, 0.059)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (95, 'selected=p3', '95-8', 'css', 'color', 'var(--foreground, var(--foreground, #000000))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (96, 5, 'Astryx Breadcrumbs', 2029, 5102, 26, '<div id="96-0" data-name="Astryx Breadcrumbs" data-width="420" style="display: flex; width: fit-content; height: 20px; align-items: center; font-size: 14px; line-height: 20px; background-color: var(--clear); color: var(--text-secondary, #474747); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 96, 5, 'Astryx Breadcrumbs', 2029, 5102, 26, '<div id="96-0" data-name="Astryx Breadcrumbs" data-width="420" style="display: flex; width: fit-content; height: 20px; align-items: center; font-size: 14px; line-height: 20px; background-color: var(--clear); color: var(--text-secondary, #474747); font-family: var(--font-sans, Figtree)">
   <p id="96-1" data-name="Crumb 1" data-prop="crumb1" style="white-space: nowrap">Growth Labs</p>
   <div id="96-2" data-name="Separator" style="display: flex; flex-direction: column; padding: 0 6px; color: var(--text-secondary, #474747)">
     <p id="96-6" data-name="Separator" style="color: var(--text-secondary, #474747)">/</p>
@@ -10752,11 +10752,11 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="96-5" data-name="Current" data-prop="current" style="font-weight: 500; white-space: nowrap; color: var(--foreground, #000000)">Comment-first feed sort</p>
 </div>
 ', 8, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (97, 5, 'Astryx Kbd', 2529, 5102, 27, '<div id="97-0" data-name="Astryx Kbd" data-width="20" style="display: flex; width: fit-content; height: 20px; min-width: 20px; padding: 0 4px; align-items: center; justify-content: center; border-bottom: 2px solid #d4d4d4; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 18px; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); border-bottom-color: var(--border-emphasized, #d4d4d4); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 97, 5, 'Astryx Kbd', 2529, 5102, 27, '<div id="97-0" data-name="Astryx Kbd" data-width="20" style="display: flex; width: fit-content; height: 20px; min-width: 20px; padding: 0 4px; align-items: center; justify-content: center; border-bottom: 2px solid #d4d4d4; border-radius: 6px; font-size: 12px; font-weight: 500; line-height: 18px; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); border-bottom-color: var(--border-emphasized, #d4d4d4); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="97-1" data-name="Key" data-prop="key">K</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (98, 5, 'Astryx Spinner', 2889, 5102, 28, '<div id="98-0" data-name="Astryx Spinner" style="display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; font-family: Figtree; background-color: var(--clear); color: var(--foreground, #000000)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 98, 5, 'Astryx Spinner', 2889, 5102, 28, '<div id="98-0" data-name="Astryx Spinner" style="display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; font-family: Figtree; background-color: var(--clear); color: var(--foreground, #000000)">
   <div id="98-1" data-name="Ring" style="display: flex; flex-direction: column; width: 14px; height: 14px; position: relative">
     <div id="98-2" data-name="Track" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0.15; border: 3px solid #000000; border-radius: 9999px; border-color: var(--foreground, #000000)"></div>
     <svg id="98-3" data-name="Arc" style="position: absolute; left: 0; top: 0; width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" width="14" height="14"><path d="M7 1.5a5.5 5.5 0 0 1 5.5 5.5"></path></svg>
@@ -10770,7 +10770,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (98, 's
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (98, 'size=lg', '98-1', 'css', 'width', '24px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (98, 'size=lg', '98-3', 'css', 'height', '24px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (98, 'size=lg', '98-3', 'css', 'width', '24px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (99, 5, 'Astryx Empty State', 2989, 5102, 29, '<div id="99-0" data-name="Astryx Empty State" style="display: flex; flex-direction: column; width: 400px; height: 240px; gap: 16px; padding: 32px 24px; align-items: center; background-color: var(--clear); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 99, 5, 'Astryx Empty State', 2989, 5102, 29, '<div id="99-0" data-name="Astryx Empty State" style="display: flex; flex-direction: column; width: 400px; height: 240px; gap: 16px; padding: 32px 24px; align-items: center; background-color: var(--clear); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="99-1" data-name="Icon" style="display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--icon-secondary, #6a6a6a)">
     <svg id="99-2" data-name="svg" style="width: 24px; height: 24px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="24" height="24"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
   </div>
@@ -10781,7 +10781,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <AstryxButton id="99-6" of="79-0" variant="secondary" label="Clear filters"/>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (100, 5, 'Astryx Components', 1649, -126, 30, '<div id="100-0" data-name="Astryx Components" style="display: flex; flex-direction: column; width: 1600px; height: 4400px; gap: 48px; padding: 64px; background-color: var(--body, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 100, 5, 'Astryx Components', 1649, -126, 30, '<div id="100-0" data-name="Astryx Components" style="display: flex; flex-direction: column; width: 1600px; height: 4400px; gap: 48px; padding: 64px; background-color: var(--body, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="100-1" data-name="Header" style="display: flex; flex-direction: column; gap: 8px">
     <p id="100-2" data-name="Astryx · Meta" style="font-size: 14px; font-weight: 500; color: var(--text-secondary, #474747)">Astryx · Meta</p>
     <p id="100-3" data-name="Components" style="font-size: 32px; font-weight: 600; line-height: 1.25">Components</p>
@@ -11234,7 +11234,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 342, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (101, 5, 'Astryx Experiment Detail', 3329, -126, 31, '<div id="101-0" data-name="Astryx Experiment Detail" style="display: flex; flex-direction: column; width: 1440px; height: 900px; position: relative; background-color: var(--body, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 101, 5, 'Astryx Experiment Detail', 3329, -126, 31, '<div id="101-0" data-name="Astryx Experiment Detail" style="display: flex; flex-direction: column; width: 1440px; height: 900px; position: relative; background-color: var(--body, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="101-1" data-name="Top bar" style="display: flex; height: 56px; gap: 12px; padding: 0 20px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); background-color: var(--surface, #ffffff); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078))">
     <div id="101-2" data-name="Mark" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 6px; font-size: 12px; font-weight: 600; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff)">
       <p id="101-3" data-name="G">G</p>
@@ -11338,7 +11338,7 @@ INSERT INTO states (frame, name, position) VALUES (101, 'menu', 0);
 INSERT INTO states (frame, name, position) VALUES (101, 'delete', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (101, 'menu', '101-74', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (101, 'delete', '101-75', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (102, 5, 'Astryx Settings Dark', 4849, -126, 32, '<div id="102-0" data-name="Astryx Settings Dark" style="display: flex; width: 1440px; height: 900px; position: relative; background-color: var(--body, #1b1b1b); color: var(--foreground, #ffffff); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 102, 5, 'Astryx Settings Dark', 4849, -126, 32, '<div id="102-0" data-name="Astryx Settings Dark" style="display: flex; width: 1440px; height: 900px; position: relative; background-color: var(--body, #1b1b1b); color: var(--foreground, #ffffff); font-family: var(--font-sans, Figtree)">
   <div id="102-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; gap: 2px; padding: 16px 8px; border-right: 1px solid rgba(255, 255, 255, 0.102); background-color: var(--sidebar, #1b1b1b); border-right-color: var(--sidebar-border, rgba(255, 255, 255, 0.102))">
     <div id="102-2" data-name="Box" style="display: flex; gap: 8px; padding: 4px 8px 16px; align-items: center">
       <AstryxIconButton id="102-3" of="80-0" variant="ghost" size="sm">
@@ -11453,7 +11453,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (102, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (102, 'saved', '102-80', 'hidden', '', 'false');
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (3, 'Fidelity loop', CAST(strftime('%s', 'now') AS INTEGER) - 10800, CAST(strftime('%s', 'now') AS INTEGER) - 10800, 6);
 INSERT INTO pages (id, project, name, position) VALUES (6, 3, 'Main', 0);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (103, 6, 'Landing', -720, -478, 0, '<div id="103-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 2092px; background-color: #faf7f2">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 103, 6, 'Landing', -720, -478, 0, '<div id="103-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 2092px; background-color: #faf7f2">
   <div id="103-1" data-name="Nav" style="display: flex; padding: 22px 80px; align-items: center; justify-content: space-between; background-color: #faf7f2; border-bottom: 1px solid #ece6dc">
     <div id="103-2" data-name="Logo" style="display: flex; gap: 10px; align-items: center">
       <svg id="103-3" data-name="svg" style="width: 30px; height: 30px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" width="30" height="30"><rect width="30" height="30" rx="9" fill="#1f3d2b"></rect><path d="M8 19c2.5-7 11.5-7 14 0" stroke="#f4c95d" stroke-width="2.6" fill="none" stroke-linecap="round"></path><circle cx="15" cy="11" r="2.4" fill="#f4c95d"></circle></svg>
@@ -11580,7 +11580,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 90, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (104, 6, 'Inbox mobile', -1280, -594, 1, '<div id="104-0" data-name="Inbox mobile" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #ffffff; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 104, 6, 'Inbox mobile', -1280, -594, 1, '<div id="104-0" data-name="Inbox mobile" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #ffffff; position: relative">
   <div id="104-1" data-name="Status bar" style="display: flex; height: 50px; padding: 0 28px 0 34px; align-items: center; justify-content: space-between; color: #0f172a; font-family: Inter; font-size: 16px; font-weight: 600">
     <p id="104-2" data-name="9:41">9:41</p>
     <div id="104-3" data-name="Indicators" style="display: flex; gap: 6px; align-items: center">
@@ -11703,7 +11703,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 89, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (105, 6, 'Docs example', -2925, -722, 2, '<div id="105-0" data-name="Docs example" style="display: flex; flex-direction: column; width: 1200px; height: 640px; background-color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 105, 6, 'Docs example', -2925, -722, 2, '<div id="105-0" data-name="Docs example" style="display: flex; flex-direction: column; width: 1200px; height: 640px; background-color: #ffffff">
   <div id="105-1" data-name="Features" style="display: flex; flex-direction: column; gap: 32px; padding: 96px 120px; background-color: #fbfaf7">
     <p id="105-2" data-name="Everything in one place" style="color: #1c1917; font-family: Fraunces; font-size: 44px; font-weight: 600; letter-spacing: -0.88px">Everything in one place</p>
     <div id="105-3" data-name="Cards" style="display: flex; gap: 24px">
@@ -11726,7 +11726,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 20, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (106, 6, 'Fixes lab', -2925, 200, 3, '<div id="106-0" data-name="Fixes lab" style="display: flex; flex-direction: column; width: 960px; height: 1000px; background-color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 106, 6, 'Fixes lab', -2925, 200, 3, '<div id="106-0" data-name="Fixes lab" style="display: flex; flex-direction: column; width: 960px; height: 1000px; background-color: #ffffff">
   <div id="106-149" data-name="Positions" style="display: flex; flex-direction: column; gap: 12px; padding: 24px; color: #44403c; font-family: Inter; font-size: 13px">
     <div id="106-150" data-name="Bg row" style="display: flex; gap: 12px">
       <div id="106-151" data-name="Default" style="display: flex; flex-direction: column; width: 160px; height: 200px; background-image: url(''https://pub-bff2be63892a4ccbb659589bbb2df52d.r2.dev/images/643b1ab2c997baa4dead373d30a1b71b''); background-size: cover"></div>
@@ -11806,7 +11806,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 201, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (4, 'QA2 Acme SaaS', CAST(strftime('%s', 'now') AS INTEGER) - 14400, CAST(strftime('%s', 'now') AS INTEGER) - 14400, 7);
 INSERT INTO pages (id, project, name, position) VALUES (7, 4, 'Main', 0);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (107, 7, 'Landing', -720, -478, 0, '<div id="107-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 1700px; background-color: #faf9f7; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 107, 7, 'Landing', -720, -478, 0, '<div id="107-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 1700px; background-color: #faf9f7; position: relative">
   <div id="107-1" data-name="nav" style="display: flex; padding: 24px 120px; align-items: center; justify-content: space-between; font-family: Inter">
     <div id="107-2" data-name="Box" style="display: flex; gap: 10px; align-items: center">
       <div id="107-3" data-name="Box" style="display: flex; flex-direction: column; width: 28px; height: 28px; background-color: #4f46e5; border-radius: 8px"></div>
@@ -11896,7 +11896,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 65, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (108, 7, 'Pricing', 1081, 817, 1, '<div id="108-0" data-name="Pricing" style="display: flex; flex-direction: column; width: 1440px; height: 900px; gap: 40px; padding: 80px 120px; align-items: center; background-color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 108, 7, 'Pricing', 1081, 817, 1, '<div id="108-0" data-name="Pricing" style="display: flex; flex-direction: column; width: 1440px; height: 900px; gap: 40px; padding: 80px 120px; align-items: center; background-color: #ffffff">
   <div id="108-1" data-name="Header" style="display: flex; flex-direction: column; gap: 12px; align-items: center; font-family: Inter">
     <p id="108-2" data-name="Simple, honest pricing" style="color: #111827; font-family: Fraunces; font-size: 52px; font-weight: 600; letter-spacing: -1.04px">Simple, honest pricing</p>
     <p id="108-3" data-name="Start free. Upgrade when your team grow…" style="color: #6b7280; font-size: 18px">Start free. Upgrade when your team grows.</p>
@@ -11929,7 +11929,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 23, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (109, 7, 'Mobile app', 2360, -478, 2, '<div id="109-0" data-name="Mobile app" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #f3f4f6">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 109, 7, 'Mobile app', 2360, -478, 2, '<div id="109-0" data-name="Mobile app" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #f3f4f6">
   <div id="109-1" data-name="Top bar" style="display: flex; padding: 56px 20px 12px; align-items: center; justify-content: space-between; font-family: Inter">
     <p id="109-2" data-name="Inbox" style="color: #111827; font-size: 28px; font-weight: 700">Inbox</p>
     <div id="109-3" data-name="Box" style="display: flex; flex-direction: column; width: 36px; height: 36px; border-radius: 18px"></div>
@@ -11978,7 +11978,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 41, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (110, 7, 'Fonts probe', 1934, 618, 3, '<div id="110-0" data-name="Fonts probe" style="display: flex; flex-direction: column; width: 600px; height: 300px; padding: 20px; background-color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 110, 7, 'Fonts probe', 1934, 618, 3, '<div id="110-0" data-name="Fonts probe" style="display: flex; flex-direction: column; width: 600px; height: 300px; padding: 20px; background-color: #ffffff">
   <div id="110-1" data-name="Box" style="display: flex; flex-direction: column; gap: 10px; color: #111111; font-family: Inter; font-size: 28px">
     <p id="110-2" data-name="Łódź Žluťoučký kůň">Łódź Žluťoučký kůň</p>
     <p id="110-3" data-name="Привет, мир — Русский">Привет, мир — Русский</p>
@@ -11991,7 +11991,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 8, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (5, 'Northwind showcase', CAST(strftime('%s', 'now') AS INTEGER) - 18000, CAST(strftime('%s', 'now') AS INTEGER) - 18000, 8);
 INSERT INTO pages (id, project, name, position) VALUES (8, 5, 'Main', 0);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (111, 8, 'Landing', -720, -478, 0, '<div id="111-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 1931px; background-color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 111, 8, 'Landing', -720, -478, 0, '<div id="111-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 1931px; background-color: #ffffff">
   <div id="111-1" data-name="Nav" style="display: flex; padding: 22px 80px; align-items: center; justify-content: space-between; border-bottom: 1px solid #eceef3">
     <div id="111-2" data-name="Brand" style="display: flex; gap: 10px; align-items: center">
       <svg id="111-3" data-name="svg" style="width: 28px; height: 28px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" fill="none" width="28" height="28"><rect width="28" height="28" rx="8" fill="#1d3bff"></rect><path d="M7 17c3-6 11-6 14 0" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"></path><circle cx="14" cy="11" r="2.4" fill="#ffffff"></circle></svg>
@@ -12136,7 +12136,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 104, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (112, 8, 'Inbox mobile', 820, -478, 1, '<div id="112-0" data-name="Inbox mobile" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #f6f7fb; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 112, 8, 'Inbox mobile', 820, -478, 1, '<div id="112-0" data-name="Inbox mobile" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #f6f7fb; position: relative">
   <div id="112-1" data-name="Status bar" style="display: flex; height: 50px; padding: 0 28px 0 32px; align-items: center; justify-content: space-between; color: #0b1021; font-family: Inter; font-size: 16px; font-weight: 600">
     <p id="112-2" data-name="9:41">9:41</p>
     <div id="112-3" data-name="Box" style="display: flex; gap: 6px; align-items: center">
@@ -12230,7 +12230,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 67, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (6, 'Lumen design', CAST(strftime('%s', 'now') AS INTEGER) - 21600, CAST(strftime('%s', 'now') AS INTEGER) - 21600, 9);
 INSERT INTO pages (id, project, name, position) VALUES (9, 6, 'Main', 0);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (113, 9, 'Landing — Desktop', 0, 0, 0, '<div id="113-0" data-name="Landing — Desktop" style="display: flex; flex-direction: column; width: 1440px; height: 1976px; align-items: flex-start; background-color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 113, 9, 'Landing — Desktop', 0, 0, 0, '<div id="113-0" data-name="Landing — Desktop" style="display: flex; flex-direction: column; width: 1440px; height: 1976px; align-items: flex-start; background-color: #ffffff">
   <div id="113-1" data-name="frame" style="display: flex; width: 100%; height: 72px; padding: 0 64px; align-items: center; justify-content: space-between">
     <div id="113-2" data-name="frame" style="display: flex; gap: 10px; align-items: center">
       <hr id="113-3" data-name="rect" style="width: 28px; height: 28px; margin: 0; border: 0; background-image: linear-gradient(135deg, #6366f1, #ec4899); border-radius: 8px">
@@ -12348,7 +12348,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 89, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (114, 9, 'Trips — iPhone 15', 1540, 0, 1, '<div id="114-0" data-name="Trips — iPhone 15" style="display: flex; flex-direction: column; width: 390px; height: 844px; align-items: flex-start; background-color: #f1f5f9; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 114, 9, 'Trips — iPhone 15', 1540, 0, 1, '<div id="114-0" data-name="Trips — iPhone 15" style="display: flex; flex-direction: column; width: 390px; height: 844px; align-items: flex-start; background-color: #f1f5f9; position: relative">
   <div id="114-1" data-name="frame" style="display: flex; width: 100%; height: 48px; padding: 0 28px; align-items: center; justify-content: space-between">
     <p id="114-2" data-name="9:41" style="color: #0f172a; font-weight: 600">9:41</p>
     <div id="114-3" data-name="frame" style="display: flex; gap: 6px; align-items: center">
@@ -12416,7 +12416,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 49, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (115, 9, 'Settings — Team', 2030, 0, 2, '<div id="115-0" data-name="Settings — Team" style="display: flex; width: 1280px; height: 1102px; background-color: #f8fafc">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 115, 9, 'Settings — Team', 2030, 0, 2, '<div id="115-0" data-name="Settings — Team" style="display: flex; width: 1280px; height: 1102px; background-color: #f8fafc">
   <div id="115-1" data-name="frame" style="display: flex; flex-direction: column; width: 248px; gap: 2px; padding: 20px 11px 20px 12px; align-items: flex-start; background-color: #ffffff; border-right: 1px solid #e2e8f0">
     <div id="115-2" data-name="frame" style="display: flex; width: 100%; gap: 10px; padding: 0 10px 18px; align-items: center">
       <hr id="115-3" data-name="rect" style="width: 28px; height: 28px; margin: 0; border: 0; background-image: linear-gradient(135deg, #6366f1, #ec4899); border-radius: 8px">
@@ -12674,7 +12674,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 179, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (116, 9, 'Inspector edge cases', 218, 3001, 3, '<div id="116-0" data-name="Inspector edge cases" style="display: flex; flex-direction: column; width: 800px; height: 600px; gap: 16px; padding: 24px; background-color: #f7f5f2">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 116, 9, 'Inspector edge cases', 218, 3001, 3, '<div id="116-0" data-name="Inspector edge cases" style="display: flex; flex-direction: column; width: 800px; height: 600px; gap: 16px; padding: 24px; background-color: #f7f5f2">
   <div id="116-1" data-name="Bordered" style="display: flex; width: 420px; height: 160px; gap: 8px; padding: 12px 20px 12px 30px; align-items: center; justify-content: space-between; background-image: linear-gradient(90deg, #ffffff, #eeeeff); border: 3px solid #1e293b; border-radius: 12px 4px 12px 4px; box-shadow: 5px 2px 4px 0 rgba(0, 0, 0, 0.2), 0 8px 24px 0 rgba(0, 0, 0, 0.102); position: relative; overflow: hidden">
     <p id="116-2" data-name="Caps" style="color: #334155; font-family: Fraunces; font-size: 13px; font-weight: 700; line-height: 1.4; letter-spacing: 0.5px; text-transform: uppercase">Hey you</p>
     <p id="116-3" data-name="Rich" style="color: rgba(15, 23, 42, 0.8); font-size: 15px; text-align: center">Plain <span style="font-weight: 700">bold</span> and <span style="font-style: italic">italic</span></p>
@@ -12683,7 +12683,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="116-5" data-name="Renamed" style="font-family: ''Noto Serif''; font-size: 18px; text-transform: capitalize">a <span style="font-weight: 700">rich capital</span> line</p>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (117, 9, 'Pricing — Desktop', -1617, 2795, 4, '<div id="117-0" data-name="Pricing — Desktop" style="display: flex; flex-direction: column; width: 1440px; height: 900px; gap: 48px; padding: 96px 120px; align-items: center; background-color: #f8fafc">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 117, 9, 'Pricing — Desktop', -1617, 2795, 4, '<div id="117-0" data-name="Pricing — Desktop" style="display: flex; flex-direction: column; width: 1440px; height: 900px; gap: 48px; padding: 96px 120px; align-items: center; background-color: #f8fafc">
   <p id="117-1" data-name="Simple pricing" style="color: #0f172a; font-family: ''Instrument Serif''; font-size: 56px; font-weight: 700">Simple pricing</p>
   <div id="117-2" data-name="frame" style="display: flex; width: 100%; gap: 24px; align-items: flex-start">
     <div id="117-3" data-name="frame" style="display: flex; flex-direction: column; flex: 1; gap: 12px; padding: 31px; align-items: flex-start; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px">
@@ -12707,7 +12707,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (7, 'Astryx', CAST(strftime('%s', 'now') AS INTEGER) - 25200, CAST(strftime('%s', 'now') AS INTEGER) - 25200, 10);
 INSERT INTO pages (id, project, name, position) VALUES (10, 7, 'Components', 0);
 INSERT INTO pages (id, project, name, position) VALUES (11, 7, 'Gallery', 1);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (118, 10, 'Button', 0, 0, 0, '<div id="118-0" data-name="Button" data-width="96" style="display: flex; width: fit-content; height: 32px; gap: 8px; padding: 0 12px; align-items: center; justify-content: center; font-size: 14px; font-weight: 500; border-radius: var(--radius, 10px); background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 118, 10, 'Button', 0, 0, 0, '<div id="118-0" data-name="Button" data-width="96" style="display: flex; width: fit-content; height: 32px; gap: 8px; padding: 0 12px; align-items: center; justify-content: center; font-size: 14px; font-weight: 500; border-radius: var(--radius, 10px); background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
   <svg id="118-1" data-name="icon" data-prop="icon" hidden style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
   <p id="118-2" data-name="label" data-prop="label" style="line-height: 1.4286; white-space: nowrap">Button</p>
 </div>
@@ -12731,7 +12731,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (118, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (118, 'disabled', '118-0', 'css', 'background-color', 'var(--secondary, var(--secondary, rgba(0, 0, 0, 0.059)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (118, 'disabled', '118-0', 'css', 'color', 'var(--muted-foreground, var(--muted-foreground, #474747))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (118, 'disabled', '118-0', 'css', 'opacity', '0.6');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (119, 10, 'Icon Button', 176, 0, 1, '<div id="119-0" data-name="Icon Button" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; font-family: Figtree; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 119, 10, 'Icon Button', 176, 0, 1, '<div id="119-0" data-name="Icon Button" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; font-family: Figtree; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000)">
   <div id="119-1" data-name="icon" data-slot style="display: flex; width: 16px; height: 16px">
     <svg id="119-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="16" height="16"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg>
   </div>
@@ -12742,7 +12742,7 @@ INSERT INTO states (frame, name, position) VALUES (119, 'variant=primary', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (119, 'variant=ghost', '119-0', 'css', 'background-color', '');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (119, 'variant=primary', '119-0', 'css', 'background-color', 'var(--primary, var(--primary, #1b1b1b))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (119, 'variant=primary', '119-0', 'css', 'color', 'var(--primary-foreground, var(--primary-foreground, #ffffff))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (120, 10, 'Badge', 288, 0, 2, '<div id="120-0" data-name="Badge" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 8px; align-items: center; background-color: #e2e2e2; border-radius: 9999px; font-size: 12px; font-weight: 500; color: var(--primary, #1b1b1b); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 120, 10, 'Badge', 288, 0, 2, '<div id="120-0" data-name="Badge" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 8px; align-items: center; background-color: #e2e2e2; border-radius: 9999px; font-size: 12px; font-weight: 500; color: var(--primary, #1b1b1b); font-family: var(--font-sans, Figtree)">
   <p id="120-1" data-name="label" data-prop="label" style="line-height: 1.3333; white-space: nowrap">Badge</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -12770,7 +12770,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (120, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (120, 'variant=orange', '120-0', 'css', 'color', '#622700');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (120, 'variant=purple', '120-0', 'css', 'background-color', '#f7d5ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (120, 'variant=purple', '120-0', 'css', 'color', '#5c0e6c');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (121, 10, 'Token', 428, 0, 3, '<div id="121-0" data-name="Token" data-width="80" style="display: flex; width: fit-content; height: 24px; gap: 4px; padding: 0 8px; align-items: center; border-radius: 6px; font-size: 12px; font-weight: 500; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 121, 10, 'Token', 428, 0, 3, '<div id="121-0" data-name="Token" data-width="80" style="display: flex; width: fit-content; height: 24px; gap: 4px; padding: 0 8px; align-items: center; border-radius: 6px; font-size: 12px; font-weight: 500; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="121-1" data-name="label" data-prop="label" style="line-height: 1.3333; white-space: nowrap">Token</p>
   <svg id="121-2" data-name="remove" data-prop="removable" hidden style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" width="12" height="12"><path d="M18 6 6 18M6 6l12 12"></path></svg>
 </div>
@@ -12787,7 +12787,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (121, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (121, 'color=blue', '121-0', 'css', 'color', '#003978');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (121, 'color=purple', '121-0', 'css', 'background-color', '#f7d5ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (121, 'color=purple', '121-0', 'css', 'color', 'var(--chart-5, var(--chart-5, #5c0e6c))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (122, 10, 'Avatar', 588, 0, 4, '<div id="122-0" data-name="Avatar" style="display: flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 14px; background-color: var(--muted, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 122, 10, 'Avatar', 588, 0, 4, '<div id="122-0" data-name="Avatar" style="display: flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 9999px; font-size: 14px; background-color: var(--muted, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="122-1" data-name="initials" data-prop="initials" style="white-space: nowrap">AL</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -12799,11 +12799,11 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (122, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (122, 'size=lg', '122-0', 'css', 'font-size', '18px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (122, 'size=lg', '122-0', 'css', 'height', '48px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (122, 'size=lg', '122-0', 'css', 'width', '48px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (123, 10, 'Kbd', 704, 0, 5, '<div id="123-0" data-name="Kbd" data-width="24" style="display: flex; width: fit-content; height: 20px; padding: 0 6px; align-items: center; justify-content: center; border-radius: 6px; font-size: 12px; font-weight: 500; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 123, 10, 'Kbd', 704, 0, 5, '<div id="123-0" data-name="Kbd" data-width="24" style="display: flex; width: fit-content; height: 20px; padding: 0 6px; align-items: center; justify-content: center; border-radius: 6px; font-size: 12px; font-weight: 500; background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="123-1" data-name="key" data-prop="key" style="line-height: 1.3333; white-space: nowrap">K</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (124, 10, 'Status Dot', 808, 0, 6, '<div id="124-0" data-name="Status Dot" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 124, 10, 'Status Dot', 808, 0, 6, '<div id="124-0" data-name="Status Dot" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="124-1" data-name="dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; border-radius: 9999px; background-color: var(--chart-2, #198100)"></div>
   <p id="124-2" data-name="label" data-prop="label" style="line-height: 1.4286; white-space: nowrap">Online</p>
 </div>
@@ -12814,7 +12814,7 @@ INSERT INTO states (frame, name, position) VALUES (124, 'variant=neutral', 2);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (124, 'variant=warning', '124-1', 'css', 'background-color', '#836700');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (124, 'variant=error', '124-1', 'css', 'background-color', 'var(--destructive, var(--destructive, #c9303a))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (124, 'variant=neutral', '124-1', 'css', 'background-color', '#6a6a6a');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (125, 10, 'Text Input', 0, 332, 7, '<div id="125-0" data-name="Text Input" data-height="80" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; padding: 0 1px 1px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 125, 10, 'Text Input', 0, 332, 7, '<div id="125-0" data-name="Text Input" data-height="80" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; padding: 0 1px 1px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="125-1" data-name="label" data-prop="label" style="font-weight: 500; line-height: 1.4286; color: var(--muted-foreground, #474747)">Name</p>
   <p id="125-2" data-name="description" data-prop="description" style="font-size: 12px; line-height: 1.3333; color: var(--muted-foreground, #474747)">Your full name</p>
   <div id="125-3" data-name="field" style="display: flex; height: 32px; gap: 8px; padding: 0 8px; align-items: center; box-shadow: 0 0 0 1px #d4d4d4; border-radius: var(--radius, 10px); background-color: var(--background, #ffffff)">
@@ -12832,7 +12832,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (125, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (125, 'disabled', '125-3', 'css', 'background-color', 'var(--muted, var(--muted, #f1f1f1))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (125, 'disabled', '125-3', 'css', 'box-shadow', '0 0 0 1px var(--border)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (125, 'disabled', '125-4', 'css', 'color', '#919191');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (126, 10, 'Selector', 400, 332, 8, '<div id="126-0" data-name="Selector" data-height="56" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 126, 10, 'Selector', 400, 332, 8, '<div id="126-0" data-name="Selector" data-height="56" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="126-1" data-name="label" data-prop="label" style="font-weight: 500; line-height: 1.4286; color: var(--muted-foreground, #474747)">Fruit</p>
   <div id="126-2" data-name="field" style="display: flex; height: 32px; gap: 8px; padding: 0 8px 0 12px; align-items: center; border: 1px solid #d4d4d4; border-color: var(--input, #d4d4d4); border-radius: var(--radius, 10px); background-color: var(--background, #ffffff)">
     <p id="126-3" data-name="value" data-prop="value" style="flex: 1; line-height: 1.4286; white-space: nowrap">Apple</p>
@@ -12840,14 +12840,14 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (127, 10, 'Text Area', 800, 332, 9, '<div id="127-0" data-name="Text Area" data-height="96" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 127, 10, 'Text Area', 800, 332, 9, '<div id="127-0" data-name="Text Area" data-height="96" style="display: flex; flex-direction: column; width: 320px; height: fit-content; gap: 4px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="127-1" data-name="label" data-prop="label" style="font-weight: 500; line-height: 1.4286; color: var(--muted-foreground, #474747)">Notes</p>
   <div id="127-2" data-name="field" style="display: flex; height: 70px; padding: 6px 8px; border: 1px solid #d4d4d4; border-color: var(--input, #d4d4d4); border-radius: var(--radius, 10px); background-color: var(--background, #ffffff)">
     <p id="127-3" data-name="value" data-prop="value" style="flex: 1; line-height: 1.4286">Some notes</p>
   </div>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (128, 10, 'Checkbox', 0, 564, 10, '<div id="128-0" data-name="Checkbox" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 128, 10, 'Checkbox', 0, 564, 10, '<div id="128-0" data-name="Checkbox" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="128-1" data-name="box" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 6px; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff)">
     <svg id="128-2" data-name="check" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M20 6 9 17l-5-5"></path></svg>
   </div>
@@ -12858,7 +12858,7 @@ INSERT INTO states (frame, name, position) VALUES (128, 'unchecked', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (128, 'unchecked', '128-1', 'css', 'background-color', 'var(--background, var(--background, #ffffff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (128, 'unchecked', '128-1', 'css', 'box-shadow', '0 0 0 1px var(--input)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (128, 'unchecked', '128-2', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (129, 10, 'Radio', 400, 564, 11, '<div id="129-0" data-name="Radio" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 129, 10, 'Radio', 400, 564, 11, '<div id="129-0" data-name="Radio" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="129-1" data-name="circle" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--primary, #1b1b1b)">
     <div id="129-2" data-name="dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; border-radius: 9999px; background-color: var(--primary-foreground, #ffffff)"></div>
   </div>
@@ -12869,7 +12869,7 @@ INSERT INTO states (frame, name, position) VALUES (129, 'unchecked', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (129, 'unchecked', '129-1', 'css', 'background-color', 'var(--background, var(--background, #ffffff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (129, 'unchecked', '129-1', 'css', 'box-shadow', '0 0 0 1px var(--input)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (129, 'unchecked', '129-2', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (130, 10, 'Switch', 800, 564, 12, '<div id="130-0" data-name="Switch" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 130, 10, 'Switch', 800, 564, 12, '<div id="130-0" data-name="Switch" data-width="160" style="display: flex; width: fit-content; height: 24px; gap: 8px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="130-1" data-name="track" style="display: flex; width: 40px; height: 24px; padding: 2px; align-items: center; justify-content: flex-end; border-radius: 9999px; background-color: var(--primary, #1b1b1b)">
     <div id="130-2" data-name="thumb" style="display: flex; flex-direction: column; width: 20px; height: 20px; border-radius: 9999px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.2); background-color: var(--background, #ffffff)"></div>
   </div>
@@ -12879,7 +12879,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (130, 'off', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (130, 'off', '130-1', 'css', 'background-color', '#e2e2e2');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (130, 'off', '130-1', 'css', 'justify-content', '');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (131, 10, 'Slider', 1200, 564, 13, '<div id="131-0" data-name="Slider" style="display: flex; flex-direction: column; width: 300px; height: 48px; gap: 8px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 131, 10, 'Slider', 1200, 564, 13, '<div id="131-0" data-name="Slider" style="display: flex; flex-direction: column; width: 300px; height: 48px; gap: 8px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="131-1" data-name="label" data-prop="label" style="font-weight: 500; line-height: 1.4286; color: var(--muted-foreground, #474747)">Volume</p>
   <div id="131-2" data-name="rail" style="display: flex; height: 20px; align-items: center; position: relative">
     <div id="131-3" data-name="track" style="display: flex; flex-direction: column; position: absolute; left: 0; top: 8px; right: 0; height: 4px; border-radius: 9999px; background-color: var(--input, #d4d4d4)"></div>
@@ -12888,7 +12888,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (132, 10, 'Progress Bar', 1580, 564, 14, '<div id="132-0" data-name="Progress Bar" style="display: flex; flex-direction: column; width: 320px; height: 32px; gap: 6px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 132, 10, 'Progress Bar', 1580, 564, 14, '<div id="132-0" data-name="Progress Bar" style="display: flex; flex-direction: column; width: 320px; height: 32px; gap: 6px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="132-1" data-name="header" style="display: flex; justify-content: space-between; line-height: 20px">
     <p id="132-2" data-name="label" data-prop="label" style="font-weight: 500">Uploading files</p>
     <p id="132-3" data-name="value" data-prop="value" style="color: var(--muted-foreground, #474747)">60%</p>
@@ -12898,7 +12898,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (133, 10, 'Segmented Control', 0, 908, 15, '<div id="133-0" data-name="Segmented Control" data-width="200" style="display: flex; width: fit-content; height: 32px; gap: 2px; padding: 4px; align-items: center; font-size: 14px; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 133, 10, 'Segmented Control', 0, 908, 15, '<div id="133-0" data-name="Segmented Control" data-width="200" style="display: flex; width: fit-content; height: 32px; gap: 2px; padding: 4px; align-items: center; font-size: 14px; border-radius: var(--radius, 10px); background-color: var(--secondary, rgba(0, 0, 0, 0.059)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="133-1" data-name="item 1" style="display: flex; flex: 1; height: 24px; padding: 0 12px; align-items: center; justify-content: center; border-radius: 6px; color: var(--muted-foreground, #474747)">
     <p id="133-7" data-name="Day" data-prop="item1" style="white-space: nowrap">Day</p>
   </div>
@@ -12910,7 +12910,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 10, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (134, 10, 'Tabs', 1280, 908, 16, '<div id="134-0" data-name="Tabs" style="display: flex; width: 480px; height: 44px; gap: 4px; align-items: flex-end; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--muted-foreground, #474747); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 134, 10, 'Tabs', 1280, 908, 16, '<div id="134-0" data-name="Tabs" style="display: flex; width: 480px; height: 44px; gap: 4px; align-items: flex-end; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--muted-foreground, #474747); font-family: var(--font-sans, Figtree)">
   <div id="134-1" data-name="tab 1" style="display: flex; padding: 10px 12px 8px; border-bottom: 2px solid #1b1b1b; font-weight: 600; border-bottom-color: var(--primary, #1b1b1b); color: var(--foreground, #000000)">
     <p id="134-2" data-name="Overview" data-prop="tab1">Overview</p>
   </div>
@@ -12922,7 +12922,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (135, 10, 'Breadcrumbs', 1840, 908, 17, '<div id="135-0" data-name="Breadcrumbs" data-width="220" style="display: flex; width: fit-content; height: 20px; gap: 6px; align-items: center; font-size: 14px; color: var(--muted-foreground, #474747); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 135, 10, 'Breadcrumbs', 1840, 908, 17, '<div id="135-0" data-name="Breadcrumbs" data-width="220" style="display: flex; width: fit-content; height: 20px; gap: 6px; align-items: center; font-size: 14px; color: var(--muted-foreground, #474747); font-family: var(--font-sans, Figtree)">
   <p id="135-1" data-name="Home" data-prop="item1" style="white-space: nowrap">Home</p>
   <p id="135-2" data-name="/" style="color: #919191">/</p>
   <p id="135-3" data-name="Projects" data-prop="item2" style="white-space: nowrap">Projects</p>
@@ -12930,7 +12930,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="135-5" data-name="Astryx" data-prop="current" style="font-weight: 600; white-space: nowrap; color: var(--foreground, #000000)">Astryx</p>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (136, 10, 'Pagination', 2140, 908, 18, '<div id="136-0" data-name="Pagination" data-width="340" style="display: flex; width: fit-content; height: 32px; gap: 4px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 136, 10, 'Pagination', 2140, 908, 18, '<div id="136-0" data-name="Pagination" data-width="340" style="display: flex; width: fit-content; height: 32px; gap: 4px; align-items: center; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="136-1" data-name="prev" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center">
     <svg id="136-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="m15 18-6-6 6-6"></path></svg>
   </div>
@@ -12960,7 +12960,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 19, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (137, 10, 'Banner', 0, 1616, 19, '<div id="137-0" data-name="Banner" data-height="64" style="display: flex; width: 560px; height: fit-content; gap: 8px; padding: 12px 16px; align-items: flex-start; background-color: #b9d7ff; border-radius: 12px; color: #003978; font-size: 14px; font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 137, 10, 'Banner', 0, 1616, 19, '<div id="137-0" data-name="Banner" data-height="64" style="display: flex; width: 560px; height: fit-content; gap: 8px; padding: 12px 16px; align-items: flex-start; background-color: #b9d7ff; border-radius: 12px; color: #003978; font-size: 14px; font-family: var(--font-sans, Figtree)">
   <svg id="137-1" data-name="icon" style="width: 18px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="10" fill="currentColor"></circle><path d="M12 11v6M12 7.5v.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"></path></svg>
   <div id="137-2" data-name="content" style="display: flex; flex-direction: column; flex: 1; gap: 2px">
     <p id="137-3" data-name="title" data-prop="title" style="font-weight: 600; line-height: 1.4286">System maintenance scheduled</p>
@@ -12978,7 +12978,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (137, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (137, 'status=warning', '137-0', 'css', 'color', '#4b3900');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (137, 'status=error', '137-0', 'css', 'background-color', '#ffc4be');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (137, 'status=error', '137-0', 'css', 'color', '#76000c');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (138, 10, 'Toast', 640, 1616, 20, '<div id="138-0" data-name="Toast" style="display: flex; width: 320px; height: 48px; gap: 12px; padding: 0 8px 0 16px; align-items: center; border-radius: 12px; box-shadow: 0 4px 6px 0 rgba(0, 0, 0, 0.102), 0 12px 24px 0 rgba(0, 0, 0, 0.149); font-size: 14px; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 138, 10, 'Toast', 640, 1616, 20, '<div id="138-0" data-name="Toast" style="display: flex; width: 320px; height: 48px; gap: 12px; padding: 0 8px 0 16px; align-items: center; border-radius: 12px; box-shadow: 0 4px 6px 0 rgba(0, 0, 0, 0.102), 0 12px 24px 0 rgba(0, 0, 0, 0.149); font-size: 14px; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
   <p id="138-1" data-name="body" data-prop="body" style="flex: 1; line-height: 1.4286">Changes saved</p>
   <div id="138-2" data-name="action" style="display: flex; padding: 6px 10px; border-radius: var(--radius, 10px)">
     <p id="138-6" data-name="Undo" data-prop="action" style="font-weight: 500; line-height: 1.4286; white-space: nowrap">Undo</p>
@@ -12988,14 +12988,14 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (139, 10, 'Card', 0, 1952, 21, '<div id="139-0" data-name="Card" data-height="120" style="display: flex; flex-direction: column; width: 360px; height: fit-content; gap: 8px; padding: 16px; border: 1px solid rgba(0, 0, 0, 0.078); border-radius: 12px; font-size: 14px; border-color: var(--border, rgba(0, 0, 0, 0.078)); background-color: var(--card, #ffffff); color: var(--card-foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 139, 10, 'Card', 0, 1952, 21, '<div id="139-0" data-name="Card" data-height="120" style="display: flex; flex-direction: column; width: 360px; height: fit-content; gap: 8px; padding: 16px; border: 1px solid rgba(0, 0, 0, 0.078); border-radius: 12px; font-size: 14px; border-color: var(--border, rgba(0, 0, 0, 0.078)); background-color: var(--card, #ffffff); color: var(--card-foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="139-1" data-name="title" data-prop="title" style="font-size: 17px; font-weight: 700; line-height: 1.4118">Card title</p>
   <div id="139-2" data-name="content" data-slot style="display: flex; flex-direction: column; gap: 8px">
     <p id="139-3" data-name="Card content goes here. This is a stand…" style="line-height: 1.4286; color: var(--muted-foreground, #474747)">Card content goes here. This is a standard card with a heading and body text.</p>
   </div>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (140, 10, 'List Item', 640, 1952, 22, '<div id="140-0" data-name="List Item" style="display: flex; width: 480px; height: 56px; gap: 12px; padding: 8px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 140, 10, 'List Item', 640, 1952, 22, '<div id="140-0" data-name="List Item" style="display: flex; width: 480px; height: 56px; gap: 12px; padding: 8px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <Avatar id="140-1" of="122-0" initials="AL"/>
   <div id="140-2" data-name="text" style="display: flex; flex-direction: column; flex: 1">
     <p id="140-3" data-name="label" data-prop="label" style="font-weight: 500; line-height: 1.4286">Ada Lovelace</p>
@@ -13006,7 +13006,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (141, 10, 'Empty State', 1320, 1616, 23, '<div id="141-0" data-name="Empty State" data-height="200" style="display: flex; flex-direction: column; width: 400px; height: fit-content; gap: 8px; padding: 32px; align-items: center; justify-content: center; font-size: 14px; text-align: center; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 141, 10, 'Empty State', 1320, 1616, 23, '<div id="141-0" data-name="Empty State" data-height="200" style="display: flex; flex-direction: column; width: 400px; height: fit-content; gap: 8px; padding: 32px; align-items: center; justify-content: center; font-size: 14px; text-align: center; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="141-1" data-name="icon" style="display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; border-radius: 9999px; background-color: var(--muted, #f1f1f1); color: var(--muted-foreground, #474747)">
     <svg id="141-2" data-name="svg" style="width: 22px; height: 22px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="22" height="22"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
   </div>
@@ -13017,7 +13017,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (142, 10, 'Table Row', 1320, 1952, 24, '<div id="142-0" data-name="Table Row" style="display: flex; width: 600px; height: 40px; gap: 16px; padding: 0 12px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 142, 10, 'Table Row', 1320, 1952, 24, '<div id="142-0" data-name="Table Row" style="display: flex; width: 600px; height: 40px; gap: 16px; padding: 0 12px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="142-7" data-name="col 1" data-prop="col1" style="flex: 1; line-height: 1.4286">Alice Chen</p>
   <p id="142-8" data-name="col 2" data-prop="col2" style="flex: 1; line-height: 1.4286">Engineer</p>
   <p id="142-9" data-name="col 3" data-prop="col3" style="flex: 1; line-height: 1.4286">Active</p>
@@ -13026,7 +13026,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (142, 'header', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (142, 'header', '142-0', 'css', 'color', 'var(--muted-foreground, var(--muted-foreground, #474747))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (142, 'header', '142-0', 'css', 'font-weight', '500');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (143, 10, 'Side Nav Item', 1280, 1088, 25, '<div id="143-0" data-name="Side Nav Item" style="display: flex; width: 244px; height: 32px; gap: 8px; padding: 0 8px; align-items: center; font-size: 14px; border-radius: var(--radius, 10px); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 143, 10, 'Side Nav Item', 1280, 1088, 25, '<div id="143-0" data-name="Side Nav Item" style="display: flex; width: 244px; height: 32px; gap: 8px; padding: 0 8px; align-items: center; font-size: 14px; border-radius: var(--radius, 10px); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="143-1" data-name="icon" data-slot style="display: flex; width: 16px; height: 16px; color: var(--muted-foreground, #474747)">
     <svg id="143-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" width="16" height="16"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16M15 4v16"></path></svg>
   </div>
@@ -13038,7 +13038,7 @@ INSERT INTO states (frame, name, position) VALUES (143, 'selected', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (143, 'selected', '143-0', 'css', 'background-color', 'var(--secondary, var(--secondary, rgba(0, 0, 0, 0.059)))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (143, 'selected', '143-0', 'css', 'font-weight', '600');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (143, 'selected', '143-1', 'css', 'color', 'var(--foreground, var(--foreground, #000000))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (144, 10, 'Top Nav', 0, 1264, 26, '<div id="144-0" data-name="Top Nav" style="display: flex; width: 1200px; height: 56px; gap: 24px; padding: 0 16px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; background-color: var(--background, #ffffff); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 144, 10, 'Top Nav', 0, 1264, 26, '<div id="144-0" data-name="Top Nav" style="display: flex; width: 1200px; height: 56px; gap: 24px; padding: 0 16px; align-items: center; border-bottom: 1px solid rgba(0, 0, 0, 0.078); font-size: 14px; background-color: var(--background, #ffffff); border-bottom-color: var(--border, rgba(0, 0, 0, 0.078)); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="144-1" data-name="heading" style="display: flex; gap: 8px; align-items: center">
     <div id="144-2" data-name="logo" style="display: flex; flex-direction: column; width: 24px; height: 24px; border-radius: 6px; background-color: var(--primary, #1b1b1b)"></div>
     <p id="144-3" data-name="Acme Console" data-prop="heading" style="font-size: 15px; font-weight: 700; white-space: nowrap">Acme Console</p>
@@ -13059,7 +13059,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 13, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (145, 10, 'Dialog', 0, 2208, 27, '<div id="145-0" data-name="Dialog" data-height="200" style="display: flex; flex-direction: column; width: 440px; height: fit-content; gap: 8px; padding: 16px; border-radius: 12px; box-shadow: 0 4px 6px 0 rgba(0, 0, 0, 0.102), 0 12px 24px 0 rgba(0, 0, 0, 0.149); font-size: 14px; background-color: var(--popover, #ffffff); color: var(--popover-foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 145, 10, 'Dialog', 0, 2208, 27, '<div id="145-0" data-name="Dialog" data-height="200" style="display: flex; flex-direction: column; width: 440px; height: fit-content; gap: 8px; padding: 16px; border-radius: 12px; box-shadow: 0 4px 6px 0 rgba(0, 0, 0, 0.102), 0 12px 24px 0 rgba(0, 0, 0, 0.149); font-size: 14px; background-color: var(--popover, #ffffff); color: var(--popover-foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="145-1" data-name="title" data-prop="title" style="font-size: 20px; font-weight: 600; line-height: 1.4">Delete item?</p>
   <p id="145-2" data-name="description" data-prop="description" style="line-height: 1.4286; color: var(--muted-foreground, #474747)">This action cannot be undone. The item and all its data will be permanently removed.</p>
   <div id="145-3" data-name="body" data-slot style="display: flex; flex-direction: column; gap: 12px"></div>
@@ -13069,7 +13069,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (146, 10, 'Menu', 640, 2208, 28, '<div id="146-0" data-name="Menu" data-height="180" style="display: flex; flex-direction: column; width: 220px; height: fit-content; padding: 4px; border: 1px solid rgba(0, 0, 0, 0.078); border-radius: 12px; box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102); font-size: 14px; border-color: var(--border, rgba(0, 0, 0, 0.078)); background-color: var(--popover, #ffffff); color: var(--popover-foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 146, 10, 'Menu', 640, 2208, 28, '<div id="146-0" data-name="Menu" data-height="180" style="display: flex; flex-direction: column; width: 220px; height: fit-content; padding: 4px; border: 1px solid rgba(0, 0, 0, 0.078); border-radius: 12px; box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 12px 0 rgba(0, 0, 0, 0.102); font-size: 14px; border-color: var(--border, rgba(0, 0, 0, 0.078)); background-color: var(--popover, #ffffff); color: var(--popover-foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="146-1" data-name="item" style="display: flex; height: 32px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 8px; background-color: var(--secondary, rgba(0, 0, 0, 0.059))">
     <svg id="146-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"></path></svg>
     <p id="146-3" data-name="Edit project">Edit project</p>
@@ -13089,11 +13089,11 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 14, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (147, 10, 'Tooltip', 968, 0, 29, '<div id="147-0" data-name="Tooltip" data-width="160" style="display: flex; width: fit-content; height: 28px; padding: 4px 8px; align-items: center; border-radius: 6px; font-size: 12px; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 147, 10, 'Tooltip', 968, 0, 29, '<div id="147-0" data-name="Tooltip" data-width="160" style="display: flex; width: fit-content; height: 28px; padding: 4px 8px; align-items: center; border-radius: 6px; font-size: 12px; background-color: var(--primary, #1b1b1b); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Figtree)">
   <p id="147-1" data-name="content" data-prop="content" style="line-height: 1.5; white-space: nowrap">Helpful tooltip text</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (148, 10, 'Chat Message', 0, 2544, 30, '<div id="148-0" data-name="Chat Message" data-height="44" style="display: flex; width: 560px; height: fit-content; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 148, 10, 'Chat Message', 0, 2544, 30, '<div id="148-0" data-name="Chat Message" data-height="44" style="display: flex; width: 560px; height: fit-content; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <Avatar id="148-1" data-name="avatar" of="122-0" size="sm" initials="A"/>
   <div id="148-2" data-name="bubble" style="display: flex; max-width: 440px; padding: 12px 16px; border-radius: 22px; background-color: var(--secondary, rgba(0, 0, 0, 0.059))">
     <p id="148-3" data-name="Revenue is up 12% and churn is flat qua…" data-prop="message" style="line-height: 1.4286">Revenue is up 12% and churn is flat quarter over quarter.</p>
@@ -13103,7 +13103,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (148, 'sender=user', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (148, 'sender=user', '148-0', 'css', 'justify-content', 'flex-end');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (148, 'sender=user', '148-1', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (149, 10, 'Chat Composer', 640, 2544, 31, '<div id="149-0" data-name="Chat Composer" style="display: flex; flex-direction: column; width: 600px; height: 96px; padding: 12px 12px 12px 16px; justify-content: space-between; border: 1px solid rgba(0, 0, 0, 0.078); border-radius: 28px; box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 8px 0 rgba(0, 0, 0, 0.102); font-size: 14px; border-color: var(--border, rgba(0, 0, 0, 0.078)); background-color: var(--card, #ffffff); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 149, 10, 'Chat Composer', 640, 2544, 31, '<div id="149-0" data-name="Chat Composer" style="display: flex; flex-direction: column; width: 600px; height: 96px; padding: 12px 12px 12px 16px; justify-content: space-between; border: 1px solid rgba(0, 0, 0, 0.078); border-radius: 28px; box-shadow: 0 2px 4px 0 rgba(0, 0, 0, 0.051), 0 4px 8px 0 rgba(0, 0, 0, 0.102); font-size: 14px; border-color: var(--border, rgba(0, 0, 0, 0.078)); background-color: var(--card, #ffffff); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <p id="149-1" data-name="placeholder" data-prop="placeholder" style="line-height: 1.4286; color: var(--muted-foreground, #474747)">Ask anything</p>
   <div id="149-2" data-name="footer" style="display: flex; gap: 4px; align-items: center">
     <IconButton id="149-3" of="119-0" variant="ghost">
@@ -13119,7 +13119,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 12, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (150, 10, 'Stepper', 0, 1088, 32, '<div id="150-0" data-name="Stepper" style="display: flex; width: 720px; height: 40px; gap: 4px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 150, 10, 'Stepper', 0, 1088, 32, '<div id="150-0" data-name="Stepper" style="display: flex; width: 720px; height: 40px; gap: 4px; font-size: 14px; color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="150-1" data-name="step 1" style="display: flex; flex-direction: column; flex: 1; gap: 8px">
     <div id="150-2" data-name="Box" style="display: flex; flex-direction: column; height: 4px; border-radius: 9999px; background-color: var(--primary, #1b1b1b)"></div>
     <div id="150-3" data-name="Box" style="display: flex; gap: 8px; align-items: center">
@@ -13145,7 +13145,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 17, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (151, 10, 'Code Block', 1320, 2208, 33, '<div id="151-0" data-name="Code Block" data-height="120" style="display: flex; flex-direction: column; width: 480px; height: fit-content; gap: 2px; padding: 12px 16px; border-radius: 12px; font-size: 13px; background-color: var(--muted, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-mono, ''JetBrains Mono'')">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 151, 10, 'Code Block', 1320, 2208, 33, '<div id="151-0" data-name="Code Block" data-height="120" style="display: flex; flex-direction: column; width: 480px; height: fit-content; gap: 2px; padding: 12px 16px; border-radius: 12px; font-size: 13px; background-color: var(--muted, #f1f1f1); color: var(--foreground, #000000); font-family: var(--font-mono, ''JetBrains Mono'')">
   <p id="151-1" data-name="import {Button} from ''@astryxdesign/cor…" style="line-height: 1.5385"><span style="color: #a626a4">import</span> {Button} <span style="color: #a626a4">from</span> <span style="color: #2f7d33">&#39;@astryxdesign/core/Button&#39;</span>;</p>
   <p id="151-2" data-name="Text" style="line-height: 1.5385"></p>
   <p id="151-3" data-name="export function App() {" style="line-height: 1.5385"><span style="color: #a626a4">export function</span> <span style="color: #0067ce">App</span>() {</p>
@@ -13155,7 +13155,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="151-5" data-name="}" style="line-height: 1.5385">}</p>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (152, 10, 'Skeleton', 2000, 1952, 34, '<div id="152-0" data-name="Skeleton" style="display: flex; width: 320px; height: 56px; gap: 12px; align-items: center; font-family: Figtree">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 152, 10, 'Skeleton', 2000, 1952, 34, '<div id="152-0" data-name="Skeleton" style="display: flex; width: 320px; height: 56px; gap: 12px; align-items: center; font-family: Figtree">
   <div id="152-1" data-name="circle" style="display: flex; flex-direction: column; width: 40px; height: 40px; border-radius: 9999px; background-color: var(--muted, #f1f1f1)"></div>
   <div id="152-2" data-name="lines" style="display: flex; flex-direction: column; flex: 1; gap: 8px">
     <div id="152-3" data-name="Box" style="display: flex; flex-direction: column; width: 180px; height: 14px; border-radius: 6px; background-color: var(--muted, #f1f1f1)"></div>
@@ -13163,7 +13163,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (153, 11, 'Component Gallery', 19, 27, 0, '<div id="153-0" data-name="Component Gallery" style="display: flex; flex-direction: column; width: 1440px; height: 2340px; gap: 40px; padding: 56px 80px; background-color: var(--background, #ffffff); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 153, 11, 'Component Gallery', 19, 27, 0, '<div id="153-0" data-name="Component Gallery" style="display: flex; flex-direction: column; width: 1440px; height: 2340px; gap: 40px; padding: 56px 80px; background-color: var(--background, #ffffff); color: var(--foreground, #000000); font-family: var(--font-sans, Figtree)">
   <div id="153-1" data-name="Intro" style="display: flex; flex-direction: column; gap: 8px">
     <p id="153-2" data-name="Astryx · Neutral theme" style="font-size: 12px; font-weight: 600; letter-spacing: 0.96px; text-transform: uppercase; color: var(--muted-foreground, #474747)">Astryx · Neutral theme</p>
     <p id="153-3" data-name="Components" style="font-size: 42px; font-weight: 400; line-height: 1.2381">Components</p>
@@ -13348,7 +13348,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (8, 'Notes v2 — components', CAST(strftime('%s', 'now') AS INTEGER) - 28800, CAST(strftime('%s', 'now') AS INTEGER) - 28800, 12);
 INSERT INTO pages (id, project, name, position) VALUES (12, 8, 'Components', 0);
 INSERT INTO pages (id, project, name, position) VALUES (13, 8, 'Screens', 1);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (154, 12, 'Tag', 0, 0, 0, '<div id="154-0" data-name="Tag" style="display: flex; width: 80px; height: 20px; padding: 0 7px; align-items: center; background-color: rgba(139, 124, 246, 0.129); border-radius: 10px; color: #9d91f4; font-family: Inter; font-size: 11.5px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 154, 12, 'Tag', 0, 0, 0, '<div id="154-0" data-name="Tag" style="display: flex; width: 80px; height: 20px; padding: 0 7px; align-items: center; background-color: rgba(139, 124, 246, 0.129); border-radius: 10px; color: #9d91f4; font-family: Inter; font-size: 11.5px; font-weight: 500">
   <p id="154-1" data-name="designobo" data-prop="label" style="white-space: nowrap">designobo</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -13361,7 +13361,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (154, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (154, 'green', '154-0', 'css', 'color', '#3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (154, 'orange', '154-0', 'css', 'background-color', 'rgba(245, 158, 11, 0.129)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (154, 'orange', '154-0', 'css', 'color', '#f5a524');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (155, 12, 'Task row', 0, 80, 1, '<div id="155-0" data-name="Task row" style="display: flex; width: 260px; height: 32px; gap: 9px; padding: 4px 12px 4px 8px; align-items: center; background-color: #131419; border-radius: 9px; color: #e8e9ed; font-family: Inter; font-size: 14px; font-weight: 500; line-height: 1.5">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 155, 12, 'Task row', 0, 80, 1, '<div id="155-0" data-name="Task row" style="display: flex; width: 260px; height: 32px; gap: 9px; padding: 4px 12px 4px 8px; align-items: center; background-color: #131419; border-radius: 9px; color: #e8e9ed; font-family: Inter; font-size: 14px; font-weight: 500; line-height: 1.5">
   <div id="155-1" data-name="Checkbox" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; border: 1.5px solid #5a5d67; border-radius: 5px">
     <svg id="155-4" data-name="Check" hidden style="width: 11px; height: 11px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0c0d10" stroke-width="3.5" stroke-linecap="round" width="11" height="11"><path d="M5 12l5 5 9-10"></path></svg>
   </div>
@@ -13376,7 +13376,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (155, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (155, 'done', '155-2', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (155, 'done', '155-2', 'css', 'text-decoration', 'line-through');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (155, 'done', '155-4', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (156, 12, 'Nav item', 0, 150, 2, '<div id="156-0" data-name="Nav item" style="display: flex; width: 236px; height: 28px; gap: 7px; padding: 0 8px; align-items: center; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 156, 12, 'Nav item', 0, 150, 2, '<div id="156-0" data-name="Nav item" style="display: flex; width: 236px; height: 28px; gap: 7px; padding: 0 8px; align-items: center; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px">
   <svg id="156-1" data-name="Doc icon" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linejoin="round" width="14" height="14"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"></path><path d="M14 2v5h5M8 13h8M8 17h8M8 9h2"></path></svg>
   <svg id="156-4" data-name="Board icon" hidden style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" width="14" height="14"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M8 7v7M12 7v4M16 7v9"></path></svg>
   <svg id="156-5" data-name="Sun icon" hidden style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b7cf6" stroke-width="1.75" stroke-linecap="round" width="15" height="15"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"></path></svg>
@@ -13397,12 +13397,12 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (156, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (156, 'active', '156-0', 'css', 'background-color', '#20222a');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (156, 'active', '156-0', 'css', 'color', '#e8e9ed');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (156, 'active', '156-0', 'css', 'font-weight', '500');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (157, 12, 'Sidebar section', 0, 220, 3, '<div id="157-0" data-name="Sidebar section" style="display: flex; width: 236px; height: 36px; padding: 16px 8px 6px; align-items: center; justify-content: space-between; color: #5d6069; font-family: Inter; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 157, 12, 'Sidebar section', 0, 220, 3, '<div id="157-0" data-name="Sidebar section" style="display: flex; width: 236px; height: 36px; padding: 16px 8px 6px; align-items: center; justify-content: space-between; color: #5d6069; font-family: Inter; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
   <p id="157-1" data-name="Boards" data-prop="label">Boards</p>
   <svg id="157-2" data-name="Add" data-prop="add" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#5d6069" stroke-width="1.75" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (158, 12, 'Sidebar', 400, 0, 4, '<div id="158-0" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 848px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 158, 12, 'Sidebar', 400, 0, 4, '<div id="158-0" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 848px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; font-family: Inter">
   <NavItem id="158-1" data-name="Today" of="156-0" state="today" count="8" label="Today"/>
   <SidebarSection id="158-2" of="157-0" add="false" label="Favorites"/>
   <NavItem id="158-3" of="156-0" state="board" label="Backlog"/>
@@ -13423,7 +13423,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 </div>
 ', 18, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO states (frame, name, position) VALUES (158, 'backlog', 0);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (159, 12, 'Top bar', 800, 0, 5, '<div id="159-0" data-name="Top bar" style="display: flex; width: 1440px; height: 52px; align-items: center; background-color: #0c0d10; border-bottom: 1px solid #26282f; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 159, 12, 'Top bar', 800, 0, 5, '<div id="159-0" data-name="Top bar" style="display: flex; width: 1440px; height: 52px; align-items: center; background-color: #0c0d10; border-bottom: 1px solid #26282f; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="159-1" data-name="Brand" style="display: flex; width: 251px; height: 52px; gap: 9px; padding: 0 14px; align-items: center; border-right: 1px solid #26282f; font-size: 13.5px; font-weight: 600">
     <div id="159-2" data-name="Logo" style="display: flex; width: 26px; height: 26px; align-items: center; justify-content: center; background-image: linear-gradient(135deg, #8b7cf6, #4f4596); border-radius: 7px">
       <svg id="159-3" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0c0d10" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13"></path></svg>
@@ -13447,7 +13447,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 15, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (160, 12, 'Task card', 0, 300, 6, '<div id="160-0" data-name="Task card" style="display: flex; flex-direction: column; width: 264px; height: 66px; gap: 8px; padding: 9px 10px 10px; background-color: #1a1b21; border-radius: 9px; color: #e8e9ed; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 160, 12, 'Task card', 0, 300, 6, '<div id="160-0" data-name="Task card" style="display: flex; flex-direction: column; width: 264px; height: 66px; gap: 8px; padding: 9px 10px 10px; background-color: #1a1b21; border-radius: 9px; color: #e8e9ed; font-family: Inter">
   <div id="160-1" data-name="Head" style="display: flex; gap: 9px; align-items: center">
     <div id="160-2" data-name="Checkbox" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; border: 1.5px solid #5a5d67; border-radius: 5px"></div>
     <p id="160-3" data-name="proper review workflow" data-prop="title" style="flex: 1; font-size: 14px; font-weight: 500; line-height: 1.35">proper review workflow</p>
@@ -13461,7 +13461,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (160, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (160, 'done', '160-2', 'css', 'border', '1.5px solid #3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (160, 'done', '160-3', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (160, 'done', '160-3', 'css', 'text-decoration', 'line-through');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (161, 13, 'Today', 0, 0, 0, '<div id="161-0" data-name="Today" style="display: flex; flex-direction: column; width: 1440px; height: 900px; background-color: #0c0d10; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 161, 13, 'Today', 0, 0, 0, '<div id="161-0" data-name="Today" style="display: flex; flex-direction: column; width: 1440px; height: 900px; background-color: #0c0d10; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <TopBar id="161-1" of="159-0" style="width: 100%"/>
   <div id="161-2" data-name="Body" style="display: flex; flex: 1">
     <Sidebar id="161-3" of="158-0"/>
@@ -13507,7 +13507,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (161, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (161, 'empty', '161-23', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (161, 'empty', '161-7', 'text', '', 'Nothing planned yet');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (161, 'empty', '161-8', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (162, 13, 'Board', 1540, 0, 1, '<div id="162-0" data-name="Board" style="display: flex; flex-direction: column; width: 1440px; height: 900px; background-color: #0c0d10; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 162, 13, 'Board', 1540, 0, 1, '<div id="162-0" data-name="Board" style="display: flex; flex-direction: column; width: 1440px; height: 900px; background-color: #0c0d10; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <TopBar id="162-1" of="159-0" style="width: 100%"/>
   <div id="162-2" data-name="Body" style="display: flex; flex: 1">
     <Sidebar id="162-3" of="158-0" state="backlog"/>
@@ -13567,7 +13567,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 47, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (9, 'Port: Notes v2', CAST(strftime('%s', 'now') AS INTEGER) - 32400, CAST(strftime('%s', 'now') AS INTEGER) - 32400, 14);
 INSERT INTO pages (id, project, name, position) VALUES (14, 9, 'System v2', 0);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (163, 14, 'v2-today', -13681, -2180, 0, '<div id="163-0" data-name="v2-today" style="display: flex; flex-direction: column; width: 1440px; height: 1247px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 163, 14, 'v2-today', -13681, -2180, 0, '<div id="163-0" data-name="v2-today" style="display: flex; flex-direction: column; width: 1440px; height: 1247px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
   <TopBar id="163-1" of="180-0" style="width: 100%"/>
   <div id="163-18" data-name="Body" style="display: flex; flex: 1">
     <div id="163-19" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 2024px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; overflow: hidden; color: #8b8e99; font-family: Inter; font-size: 13px">
@@ -13761,7 +13761,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (163, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (163, 'peek', '163-311', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (163, 'search', '163-312', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (163, 'search', '163-313', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (164, 14, 'v2-board', -12079, -2180, 1, '<div id="164-0" data-name="v2-board" style="display: flex; flex-direction: column; width: 1440px; height: 1260px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 164, 14, 'v2-board', -12079, -2180, 1, '<div id="164-0" data-name="v2-board" style="display: flex; flex-direction: column; width: 1440px; height: 1260px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
   <TopBar id="164-1" of="180-0" style="width: 100%"/>
   <div id="164-18" data-name="Body" style="display: flex; flex: 1">
     <div id="164-19" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 1208px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; overflow: hidden; color: #8b8e99; font-family: Inter; font-size: 13px">
@@ -14308,7 +14308,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (164, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (164, 'loading', '164-994', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (164, 'search', '164-1019', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (164, 'search', '164-1020', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (165, 14, 'v2-task', -10501, -2234, 2, '<div id="165-0" data-name="v2-task" style="display: flex; flex-direction: column; width: 1440px; height: 1262px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 165, 14, 'v2-task', -10501, -2234, 2, '<div id="165-0" data-name="v2-task" style="display: flex; flex-direction: column; width: 1440px; height: 1262px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
   <TopBar id="165-1" of="180-0" style="width: 100%"/>
   <div id="165-18" data-name="Body" style="display: flex; flex: 1">
     <Sidebar id="165-19" of="184-0" style="height: 1210px"/>
@@ -14404,7 +14404,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (165, 'search', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (165, 'search', '165-431', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (165, 'search', '165-432', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (166, 14, 'v2-note', -8819, -2180, 3, '<div id="166-0" data-name="v2-note" style="display: flex; flex-direction: column; width: 1440px; height: 1384px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 166, 14, 'v2-note', -8819, -2180, 3, '<div id="166-0" data-name="v2-note" style="display: flex; flex-direction: column; width: 1440px; height: 1384px; background-color: #0c0d10; position: relative; color: #e8e9ed; font-family: Inter; font-size: 13px; line-height: 1.45">
   <TopBar id="166-1" of="180-0" style="width: 100%"/>
   <div id="166-18" data-name="Body" style="display: flex; flex: 1">
     <div id="166-19" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 1332px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; overflow: hidden; color: #8b8e99; font-family: Inter; font-size: 13px">
@@ -14639,7 +14639,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (166, 'search', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (166, 'search', '166-580', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (166, 'search', '166-581', 'hidden', '', 'false');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (167, 14, 'Tag', -13665, 914, 4, '<div id="167-0" data-name="Tag" data-width="90" style="display: flex; flex-direction: column; width: fit-content; height: 20px; padding: 2px 7px 0; background-color: rgba(139, 124, 246, 0.129); border-radius: 5px; color: #9d91f4; font-family: Inter; font-size: 11.5px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 167, 14, 'Tag', -13665, 914, 4, '<div id="167-0" data-name="Tag" data-width="90" style="display: flex; flex-direction: column; width: fit-content; height: 20px; padding: 2px 7px 0; background-color: rgba(139, 124, 246, 0.129); border-radius: 5px; color: #9d91f4; font-family: Inter; font-size: 11.5px; font-weight: 500">
   <p id="167-1" data-name="Label" data-prop="label">designobo</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -14658,12 +14658,12 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (167, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (167, 'color=red', '167-0', 'css', 'color', '#ee7c86');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (167, 'color=gray', '167-0', 'css', 'background-color', 'rgba(139, 142, 153, 0.129)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (167, 'color=gray', '167-0', 'css', 'color', '#9da0a9');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (168, 14, 'Today pill', -12865, 914, 5, '<div id="168-0" data-name="Today pill" data-width="70" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 7px; align-items: center; background-color: rgba(139, 124, 246, 0.129); border-radius: 5px; color: #8b7cf6; font-family: Inter; font-size: 11.5px; font-weight: 600">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 168, 14, 'Today pill', -12865, 914, 5, '<div id="168-0" data-name="Today pill" data-width="70" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 7px; align-items: center; background-color: rgba(139, 124, 246, 0.129); border-radius: 5px; color: #8b7cf6; font-family: Inter; font-size: 11.5px; font-weight: 600">
   <svg id="168-1" data-name="Sun" style="width: 11px; height: 11px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b7cf6" stroke-width="2" stroke-linecap="round" width="11" height="11"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"></path></svg>
   <p id="168-2" data-name="Label" data-prop="label">Today</p>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (169, 14, 'Meta', -12119, 914, 6, '<div id="169-0" data-name="Meta" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 4px; align-items: center; color: #8b8e99; font-family: Inter; font-size: 11.5px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 169, 14, 'Meta', -12119, 914, 6, '<div id="169-0" data-name="Meta" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 4px; align-items: center; color: #8b8e99; font-family: Inter; font-size: 11.5px">
   <svg id="169-1" data-name="Subtasks icon" data-prop="subtasks" style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linecap="round" width="12" height="12"><path d="M11 6h10M11 12h10M11 18h10M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11"></path></svg>
   <svg id="169-2" data-name="Attach icon" data-prop="attach" hidden style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linecap="round" width="12" height="12"><path d="m21 11-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"></path></svg>
   <svg id="169-3" data-name="Link icon" data-prop="link" hidden style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linecap="round" width="12" height="12"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"></path></svg>
@@ -14671,7 +14671,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="169-5" data-name="Value" data-prop="value">0/3</p>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (170, 14, 'Checkbox', -11359, 914, 7, '<div id="170-0" data-name="Checkbox" style="display: flex; flex-direction: column; width: 16px; height: 16px; border: 1.5px solid #5a5d67; border-radius: 5px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 170, 14, 'Checkbox', -11359, 914, 7, '<div id="170-0" data-name="Checkbox" style="display: flex; flex-direction: column; width: 16px; height: 16px; border: 1.5px solid #5a5d67; border-radius: 5px">
   <svg id="170-1" data-name="Check" hidden style="width: 11px; height: 11px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0c0d10" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" width="11" height="11"><path d="M5 12l5 5 9-10"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -14685,13 +14685,13 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (170, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (170, 'size=sm', '170-0', 'css', 'border-radius', '4px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (170, 'size=sm', '170-0', 'css', 'height', '14px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (170, 'size=sm', '170-0', 'css', 'width', '14px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (171, 14, 'Card image', -13665, 1080, 8, '<div id="171-0" data-name="Card image" style="display: flex; flex-direction: column; width: 228px; height: 74px; gap: 7px; padding: 12px 10px; background-image: linear-gradient(135deg, #2a3346, #1d2230); border-radius: 7px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 171, 14, 'Card image', -13665, 1080, 8, '<div id="171-0" data-name="Card image" style="display: flex; flex-direction: column; width: 228px; height: 74px; gap: 7px; padding: 12px 10px; background-image: linear-gradient(135deg, #2a3346, #1d2230); border-radius: 7px">
   <div id="171-1" data-name="Line" style="display: flex; flex-direction: column; width: 132px; height: 5px; background-color: rgba(255, 255, 255, 0.141); border-radius: 3px"></div>
   <div id="171-2" data-name="Line" style="display: flex; flex-direction: column; width: 100px; height: 5px; background-color: rgba(255, 255, 255, 0.141); border-radius: 3px"></div>
   <div id="171-3" data-name="Line" style="display: flex; flex-direction: column; width: 152px; height: 5px; background-color: rgba(255, 255, 255, 0.141); border-radius: 3px"></div>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (172, 14, 'Task card', -12865, 1080, 9, '<div id="172-0" data-name="Task card" data-height="82" style="display: flex; flex-direction: column; width: 248px; height: fit-content; gap: 8px; padding: 9px 10px 10px; background-color: #1a1b21; border-radius: 9px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 172, 14, 'Task card', -12865, 1080, 9, '<div id="172-0" data-name="Task card" data-height="82" style="display: flex; flex-direction: column; width: 248px; height: fit-content; gap: 8px; padding: 9px 10px 10px; background-color: #1a1b21; border-radius: 9px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="172-1" data-name="Title row" data-to="peek" style="display: flex; gap: 9px; align-items: center">
     <Checkbox id="172-2" data-name="check" of="170-0"/>
     <p id="172-3" data-name="Title" data-prop="title" style="flex: 1; font-size: 14px; font-weight: 500; line-height: 1.35">proper review workflow</p>
@@ -14711,7 +14711,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (172, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (172, 'done', '172-3', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (172, 'selected', '172-0', 'css', 'background-color', '#1f1d2b');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (172, 'selected', '172-0', 'css', 'border', '1px solid #8b7cf6');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (173, 14, 'Board column', -12119, 1080, 10, '<div id="173-0" data-name="Board column" data-height="300" style="display: flex; flex-direction: column; width: 264px; height: fit-content; min-width: 264px; gap: 8px; padding: 2px 8px 8px; background-color: #131419; border-radius: 12px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 173, 14, 'Board column', -12119, 1080, 10, '<div id="173-0" data-name="Board column" data-height="300" style="display: flex; flex-direction: column; width: 264px; height: fit-content; min-width: 264px; gap: 8px; padding: 2px 8px 8px; background-color: #131419; border-radius: 12px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="173-1" data-name="Column head" style="display: flex; height: 36px; gap: 8px; padding: 0 6px; align-items: center">
     <svg id="173-2" data-name="Grip" style="width: 8px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 12" fill="#5d6069" width="8" height="12"><circle cx="2" cy="2" r="1"></circle><circle cx="2" cy="6" r="1"></circle><circle cx="2" cy="10" r="1"></circle><circle cx="6" cy="2" r="1"></circle><circle cx="6" cy="6" r="1"></circle><circle cx="6" cy="10" r="1"></circle></svg>
     <div id="173-3" data-name="Dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; background-color: #8b7cf6; border-radius: 3px"></div>
@@ -14742,7 +14742,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (173, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (173, 'color=green', '173-3', 'css', 'background-color', '#3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (173, 'color=sky', '173-3', 'css', 'background-color', '#38bdf8');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (173, 'color=gray', '173-3', 'css', 'background-color', '#8b8e99');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (174, 14, 'List row', -11359, 1080, 11, '<div id="174-0" data-name="List row" style="display: flex; width: 940px; height: 38px; gap: 10px; padding: 0 8px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 174, 14, 'List row', -11359, 1080, 11, '<div id="174-0" data-name="List row" style="display: flex; width: 940px; height: 38px; gap: 10px; padding: 0 8px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <Checkbox id="174-1" data-name="check" of="170-0" size="sm"/>
   <p id="174-2" data-name="Title" data-prop="title" data-to="peek" style="flex: 1; font-weight: 500">proper review workflow</p>
   <div id="174-3" data-name="Tags" data-slot style="display: flex; gap: 6px; align-items: center">
@@ -14758,7 +14758,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (174, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (174, 'done', '174-1', 'state', '', 'done');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (174, 'done', '174-2', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (174, 'done', '174-2', 'css', 'text-decoration', 'line-through');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (175, 14, 'List pill', -10339, 914, 12, '<div id="175-0" data-name="List pill" data-width="90" style="display: flex; width: fit-content; height: 20px; gap: 5px; padding: 0 7px; align-items: center; background-color: #131419; border-radius: 5px; color: #8b8e99; font-family: Inter; font-size: 11.5px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 175, 14, 'List pill', -10339, 914, 12, '<div id="175-0" data-name="List pill" data-width="90" style="display: flex; width: fit-content; height: 20px; gap: 5px; padding: 0 7px; align-items: center; background-color: #131419; border-radius: 5px; color: #8b8e99; font-family: Inter; font-size: 11.5px">
   <div id="175-1" data-name="Dot" style="display: flex; flex-direction: column; width: 6px; height: 6px; background-color: #8b7cf6; border-radius: 3px"></div>
   <p id="175-2" data-name="Label" data-prop="label">Designobo</p>
 </div>
@@ -14771,7 +14771,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (175, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (175, 'color=green', '175-1', 'css', 'background-color', '#3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (175, 'color=sky', '175-1', 'css', 'background-color', '#38bdf8');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (175, 'color=gray', '175-1', 'css', 'background-color', '#8b8e99');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (176, 14, 'Status', -8819, 914, 13, '<div id="176-0" data-name="Status" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 6px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 176, 14, 'Status', -8819, 914, 13, '<div id="176-0" data-name="Status" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 6px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px; font-weight: 500">
   <div id="176-1" data-name="Dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; background-color: rgba(139, 124, 246, 0.451); border: 1.5px solid #8b7cf6; border-radius: 4px"></div>
   <p id="176-2" data-name="Label" data-prop="label">Today</p>
 </div>
@@ -14784,7 +14784,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (176, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (176, 'status=done', '176-1', 'css', 'background-color', '#3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (176, 'status=done', '176-1', 'css', 'border', '1.5px solid #3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (176, 'status=done', '176-2', 'text', '', 'Done');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (177, 14, 'List group', -8819, 1080, 14, '<div id="177-0" data-name="List group" data-height="120" style="display: flex; flex-direction: column; width: 940px; height: fit-content; padding: 0 0 14px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 177, 14, 'List group', -8819, 1080, 14, '<div id="177-0" data-name="List group" data-height="120" style="display: flex; flex-direction: column; width: 940px; height: fit-content; padding: 0 0 14px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="177-1" data-name="Group head" style="display: flex; height: 30px; gap: 8px; padding: 0 8px; align-items: center; font-weight: 600">
     <div id="177-2" data-name="Dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; background-color: #8b7cf6; border-radius: 3px"></div>
     <p id="177-3" data-name="Name" data-prop="name">Designobo</p>
@@ -14804,7 +14804,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (177, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (177, 'color=green', '177-2', 'css', 'background-color', '#3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (177, 'color=sky', '177-2', 'css', 'background-color', '#38bdf8');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (177, 'color=gray', '177-2', 'css', 'background-color', '#8b8e99');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (178, 14, 'Table head', -7551, 1080, 15, '<div id="178-0" data-name="Table head" style="display: flex; width: 1148px; height: 32px; align-items: center; border-bottom: 1px solid #26282f; color: #8b8e99; font-family: Inter; font-size: 12.5px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 178, 14, 'Table head', -7551, 1080, 15, '<div id="178-0" data-name="Table head" style="display: flex; width: 1148px; height: 32px; align-items: center; border-bottom: 1px solid #26282f; color: #8b8e99; font-family: Inter; font-size: 12.5px; font-weight: 500">
   <div id="178-1" data-name="Name" style="display: flex; flex-direction: column; width: 456px; padding: 0 0 0 10px">
     <p id="178-2" data-name="Name">Name</p>
   </div>
@@ -14814,7 +14814,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="178-6" data-name="Updated" style="width: 82px">Updated</p>
 </div>
 ', 7, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (179, 14, 'Table row', -10339, 1080, 16, '<div id="179-0" data-name="Table row" style="display: flex; width: 1148px; height: 38px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 179, 14, 'Table row', -10339, 1080, 16, '<div id="179-0" data-name="Table row" style="display: flex; width: 1148px; height: 38px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="179-1" data-name="Name cell" style="display: flex; width: 456px; gap: 10px; padding: 0 0 0 10px; align-items: center">
     <Checkbox id="179-2" data-name="check" of="170-0" size="sm"/>
     <p id="179-3" data-name="Title" data-prop="title" data-to="peek" style="font-weight: 500">proper review workflow</p>
@@ -14836,7 +14836,7 @@ INSERT INTO states (frame, name, position) VALUES (179, 'done', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (179, 'done', '179-0', 'css', 'opacity', '0.55');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (179, 'done', '179-2', 'state', '', 'done');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (179, 'done', '179-3', 'css', 'color', '#8b8e99');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (180, 14, 'Top bar', -10339, 1516, 17, '<div id="180-0" data-name="Top bar" style="display: flex; width: 1440px; height: 52px; align-items: center; background-color: #0c0d10; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 180, 14, 'Top bar', -10339, 1516, 17, '<div id="180-0" data-name="Top bar" style="display: flex; width: 1440px; height: 52px; align-items: center; background-color: #0c0d10; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="180-1" data-name="Brand" style="display: flex; width: 251px; height: 52px; gap: 9px; padding: 0 14px; align-items: center; border-right: 1px solid #26282f; font-size: 13.5px; font-weight: 600">
     <div id="180-2" data-name="Logo" style="display: flex; width: 26px; height: 26px; align-items: center; justify-content: center; background-image: linear-gradient(135deg, #8b7cf6, #4f4596); border-radius: 7px">
       <svg id="180-3" data-name="Logo mark" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#0c0d10" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13"></path></svg>
@@ -14863,7 +14863,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 17, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (181, 14, 'Sidebar row', -13665, 1516, 18, '<div id="181-0" data-name="Sidebar row" style="display: flex; width: 236px; height: 28px; gap: 7px; padding: 0 8px; align-items: center; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 181, 14, 'Sidebar row', -13665, 1516, 18, '<div id="181-0" data-name="Sidebar row" style="display: flex; width: 236px; height: 28px; gap: 7px; padding: 0 8px; align-items: center; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px">
   <svg id="181-1" data-name="Chevron open" data-prop="open" hidden style="width: 14px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#5d6069" stroke-width="2" stroke-linecap="round" width="14" height="12"><path d="m6 9 6 6 6-6"></path></svg>
   <svg id="181-2" data-name="Chevron closed" data-prop="closed" hidden style="width: 14px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#5d6069" stroke-width="2" stroke-linecap="round" width="14" height="12"><path d="m9 6 6 6-6 6"></path></svg>
   <div id="181-3" data-name="Spacer" data-prop="leaf" hidden style="display: flex; flex-direction: column; width: 14px; height: 12px"></div>
@@ -14880,12 +14880,12 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (181, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (181, 'active', '181-0', 'css', 'color', '#e8e9ed');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (181, 'depth=child', '181-0', 'css', 'padding', '0 8px 0 24px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (181, 'depth=grandchild', '181-0', 'css', 'padding', '0 8px 0 56px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (182, 14, 'Sidebar section', -12119, 1516, 19, '<div id="182-0" data-name="Sidebar section" data-height="40" style="display: flex; width: 236px; height: fit-content; padding: 16px 8px 6px; align-items: center; justify-content: space-between; color: #5d6069; font-family: Inter; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 182, 14, 'Sidebar section', -12119, 1516, 19, '<div id="182-0" data-name="Sidebar section" data-height="40" style="display: flex; width: 236px; height: fit-content; padding: 16px 8px 6px; align-items: center; justify-content: space-between; color: #5d6069; font-family: Inter; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
   <p id="182-1" data-name="Label" data-prop="label">Boards</p>
   <svg id="182-2" data-name="Add" data-prop="add" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#5d6069" stroke-width="1.75" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (183, 14, 'Nav today', -12865, 1516, 20, '<div id="183-0" data-name="Nav today" style="display: flex; width: 236px; height: 30px; gap: 9px; padding: 0 8px; align-items: center; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 183, 14, 'Nav today', -12865, 1516, 20, '<div id="183-0" data-name="Nav today" style="display: flex; width: 236px; height: 30px; gap: 9px; padding: 0 8px; align-items: center; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px; font-weight: 500">
   <svg id="183-1" data-name="Sun" style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b7cf6" stroke-width="1.75" stroke-linecap="round" width="15" height="15"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"></path></svg>
   <p id="183-2" data-name="Label" style="flex: 1">Today</p>
   <p id="183-3" data-name="Count" data-prop="count" style="font-size: 11.5px">8</p>
@@ -14894,7 +14894,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (183, 'active', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (183, 'active', '183-0', 'css', 'background-color', '#20222a');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (183, 'active', '183-0', 'css', 'color', '#e8e9ed');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (184, 14, 'Sidebar', -11359, 1516, 21, '<div id="184-0" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 760px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; color: #8b8e99; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 184, 14, 'Sidebar', -11359, 1516, 21, '<div id="184-0" data-name="Sidebar" style="display: flex; flex-direction: column; width: 252px; height: 760px; gap: 1px; padding: 10px 8px 14px; background-color: #0c0d10; border-right: 1px solid #26282f; color: #8b8e99; font-family: Inter; font-size: 13px">
   <NavToday id="184-1" data-name="today" of="183-0" data-to="v2-today"/>
   <SidebarSection id="184-2" of="182-0" add="false" label="Favorites"/>
   <SidebarRow id="184-3" data-name="fav-backlog" of="181-0" board="true" label="Backlog" note="false" data-to="v2-board"/>
@@ -14919,7 +14919,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 22, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (185, 14, 'Chip', -7551, 914, 22, '<div id="185-0" data-name="Chip" data-width="143" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 10px; align-items: center; background-color: #131419; border-radius: 8px; color: #8b8e99; font-family: Inter; font-size: 13px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 185, 14, 'Chip', -7551, 914, 22, '<div id="185-0" data-name="Chip" data-width="143" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 10px; align-items: center; background-color: #131419; border-radius: 8px; color: #8b8e99; font-family: Inter; font-size: 13px; font-weight: 500">
   <svg id="185-1" data-name="Lists icon" data-prop="lists" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" width="14" height="14"><path d="M6 3h12v18l-6-4-6 4z"></path></svg>
   <svg id="185-2" data-name="Filter icon" data-prop="filter" hidden style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linecap="round" width="14" height="14"><path d="M4 6h16M7 12h10M10 18h4"></path></svg>
   <p id="185-3" data-name="Label" data-prop="label">All notes</p>
@@ -14928,7 +14928,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO states (frame, name, position) VALUES (185, 'variant=ghost', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (185, 'variant=ghost', '185-0', 'css', 'background-color', '');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (186, 14, 'View switch', -6323, 914, 23, '<div id="186-0" data-name="View switch" data-width="94" style="display: flex; width: fit-content; height: 30px; padding: 2px; background-color: #131419; border-radius: 9px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 186, 14, 'View switch', -6323, 914, 23, '<div id="186-0" data-name="View switch" data-width="94" style="display: flex; width: fit-content; height: 30px; padding: 2px; background-color: #131419; border-radius: 9px">
   <div id="186-1" data-name="Board seg" data-to="default" style="display: flex; width: 30px; height: 26px; align-items: center; justify-content: center; background-color: #20222a; border-radius: 7px; color: #e8e9ed">
     <svg id="186-2" data-name="Board icon" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" width="14" height="14"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M8 7v7M12 7v4M16 7v9"></path></svg>
   </div>
@@ -14950,7 +14950,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (186, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (186, 'view=table', '186-1', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (186, 'view=table', '186-5', 'css', 'background-color', '#20222a');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (186, 'view=table', '186-5', 'css', 'color', '#e8e9ed');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (187, 14, 'Board head', -6323, 1080, 24, '<div id="187-0" data-name="Board head" style="display: flex; width: 1148px; height: 62px; gap: 10px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 187, 14, 'Board head', -6323, 1080, 24, '<div id="187-0" data-name="Board head" style="display: flex; width: 1148px; height: 62px; gap: 10px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <svg id="187-1" data-name="Board icon" style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" width="15" height="15"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M8 7v7M12 7v4M16 7v9"></path></svg>
   <p id="187-2" data-name="Title" data-prop="title" style="font-size: 15px; font-weight: 600">Backlog</p>
   <p id="187-3" data-name="Count" data-prop="count" style="color: #8b8e99">25</p>
@@ -14967,7 +14967,7 @@ INSERT INTO states (frame, name, position) VALUES (187, 'view=list', 0);
 INSERT INTO states (frame, name, position) VALUES (187, 'view=table', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (187, 'view=list', '187-10', 'state', '', 'view=list');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (187, 'view=table', '187-10', 'state', '', 'view=table');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (188, 14, 'Subtask', -12865, 2412, 25, '<div id="188-0" data-name="Subtask" data-height="31" style="display: flex; width: 412px; height: fit-content; gap: 10px; padding: 5px 4px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 14px; line-height: 1.5">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 188, 14, 'Subtask', -12865, 2412, 25, '<div id="188-0" data-name="Subtask" data-height="31" style="display: flex; width: 412px; height: fit-content; gap: 10px; padding: 5px 4px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 14px; line-height: 1.5">
   <Checkbox id="188-1" data-name="check" of="170-0"/>
   <p id="188-2" data-name="Title" data-prop="title" style="flex: 1">sharing the project vs sharing access to the team?</p>
   <p id="188-3" data-name="Date" data-prop="date" hidden style="color: #8b8e99; font-size: 11.5px">Fri</p>
@@ -14977,7 +14977,7 @@ INSERT INTO states (frame, name, position) VALUES (188, 'done', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (188, 'done', '188-1', 'state', '', 'done');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (188, 'done', '188-2', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (188, 'done', '188-2', 'css', 'text-decoration', 'line-through');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (189, 14, 'Prop row', -12865, 2750, 26, '<div id="189-0" data-name="Prop row" style="display: flex; width: 412px; height: 32px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 189, 14, 'Prop row', -12865, 2750, 26, '<div id="189-0" data-name="Prop row" style="display: flex; width: 412px; height: 32px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="189-1" data-name="Label" style="display: flex; width: 108px; gap: 8px; align-items: center; color: #8b8e99">
     <div id="189-2" data-name="Icon" data-slot="icon" style="display: flex; width: 14px; height: 14px; color: #8b8e99">
       <svg id="189-3" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" width="14" height="14"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="1"></circle></svg>
@@ -14987,12 +14987,12 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <div id="189-5" data-name="Value" data-slot style="display: flex; flex: 1; gap: 6px; align-items: center"></div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (190, 14, 'Section head', -12119, 2750, 27, '<div id="190-0" data-name="Section head" data-height="47" style="display: flex; width: 412px; height: fit-content; padding: 24px 0 6px; justify-content: space-between; color: #5d6069; font-family: Inter; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 190, 14, 'Section head', -12119, 2750, 27, '<div id="190-0" data-name="Section head" data-height="47" style="display: flex; width: 412px; height: fit-content; padding: 24px 0 6px; justify-content: space-between; color: #5d6069; font-family: Inter; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
   <p id="190-1" data-name="Label" data-prop="label">Subtasks</p>
   <p id="190-2" data-name="Count" data-prop="count" hidden>2 of 3</p>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (191, 14, 'Log entry', -11359, 2750, 28, '<div id="191-0" data-name="Log entry" data-height="48" style="display: flex; width: 412px; height: fit-content; gap: 14px; color: #e8e9ed; font-family: Inter; font-size: 13.5px; line-height: 1.55">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 191, 14, 'Log entry', -11359, 2750, 28, '<div id="191-0" data-name="Log entry" data-height="48" style="display: flex; width: 412px; height: fit-content; gap: 14px; color: #e8e9ed; font-family: Inter; font-size: 13.5px; line-height: 1.55">
   <div id="191-5" data-name="Rail" style="display: flex; height: 19px; align-items: center">
     <div id="191-1" data-name="Dot" style="display: flex; flex-direction: column; width: 8px; height: 8px; background-color: #26282f; border-radius: 4px"></div>
   </div>
@@ -15004,11 +15004,11 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO states (frame, name, position) VALUES (191, 'latest', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (191, 'latest', '191-1', 'css', 'background-color', '#8b7cf6');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (192, 14, 'Log input', -10339, 2750, 29, '<div id="192-0" data-name="Log input" data-height="37" style="display: flex; flex-direction: column; width: 412px; height: fit-content; padding: 8px 10px; background-color: #131419; border-radius: 8px; color: #8b8e99; font-family: Inter; font-size: 13.5px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 192, 14, 'Log input', -10339, 2750, 29, '<div id="192-0" data-name="Log input" data-height="37" style="display: flex; flex-direction: column; width: 412px; height: fit-content; padding: 8px 10px; background-color: #131419; border-radius: 8px; color: #8b8e99; font-family: Inter; font-size: 13.5px">
   <p id="192-1" data-name="Placeholder" data-prop="placeholder">Where are you with it? Enter adds it to the log</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (193, 14, 'Peek panel', -13665, 2750, 30, '<div id="193-0" data-name="Peek panel" style="display: flex; flex-direction: column; width: 460px; height: 900px; background-color: #0e0f12; border-left: 1px solid #1d1f25; box-shadow: 0 24px 60px 0 rgba(0, 0, 0, 0.6); color: #e8e9ed; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 193, 14, 'Peek panel', -13665, 2750, 30, '<div id="193-0" data-name="Peek panel" style="display: flex; flex-direction: column; width: 460px; height: 900px; background-color: #0e0f12; border-left: 1px solid #1d1f25; box-shadow: 0 24px 60px 0 rgba(0, 0, 0, 0.6); color: #e8e9ed; font-family: Inter">
   <div id="193-1" data-name="Peek top" style="display: flex; gap: 4px; padding: 10px 12px 10px 20px; align-items: center; border-bottom: 1px solid #1d1f25">
     <div id="193-2" data-name="Crumbs" style="display: flex; flex: 1; gap: 6px; align-items: center; color: #8b8e99; font-size: 12.5px">
       <svg id="193-3" data-name="svg" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" width="13" height="13"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M8 7v7M12 7v4M16 7v9"></path></svg>
@@ -15062,7 +15062,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 42, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (194, 14, 'Menu option', -11359, 3786, 31, '<div id="194-0" data-name="Menu option" style="display: flex; width: 204px; height: 31px; gap: 9px; padding: 0 8px; align-items: center; border-radius: 7px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 194, 14, 'Menu option', -11359, 3786, 31, '<div id="194-0" data-name="Menu option" style="display: flex; width: 204px; height: 31px; gap: 9px; padding: 0 8px; align-items: center; border-radius: 7px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="194-1" data-name="Lead" data-slot="lead" style="display: flex; width: 14px; height: 14px; align-items: center; justify-content: center">
     <div id="194-2" data-name="Swatch" style="display: flex; flex-direction: column; width: 7px; height: 7px; background-color: #8b7cf6; border-radius: 2px"></div>
   </div>
@@ -15072,7 +15072,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO states (frame, name, position) VALUES (194, 'hover', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (194, 'hover', '194-0', 'css', 'background-color', '#23252d');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (195, 14, 'Filter menu', -12119, 3786, 32, '<div id="195-0" data-name="Filter menu" data-height="360" style="display: flex; flex-direction: column; width: 218px; height: fit-content; padding: 6px; background-color: #1a1b21; border: 1px solid #26282f; border-radius: 10px; box-shadow: 0 16px 40px 0 rgba(0, 0, 0, 0.502); color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 195, 14, 'Filter menu', -12119, 3786, 32, '<div id="195-0" data-name="Filter menu" data-height="360" style="display: flex; flex-direction: column; width: 218px; height: fit-content; padding: 6px; background-color: #1a1b21; border: 1px solid #26282f; border-radius: 10px; box-shadow: 0 16px 40px 0 rgba(0, 0, 0, 0.502); color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="195-1" data-name="Heading" style="display: flex; flex-direction: column; padding: 6px 8px 4px; color: #8b8e99; font-size: 11.5px">
     <p id="195-2" data-name="Tags">Tags</p>
   </div>
@@ -15104,7 +15104,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </MenuOption>
 </div>
 ', 29, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (196, 14, 'Today task', -13665, 2412, 33, '<div id="196-0" data-name="Today task" data-height="40" style="display: flex; flex-direction: column; width: 720px; height: fit-content; padding: 4px 0 6px; color: #e8e9ed; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 196, 14, 'Today task', -13665, 2412, 33, '<div id="196-0" data-name="Today task" data-height="40" style="display: flex; flex-direction: column; width: 720px; height: fit-content; padding: 4px 0 6px; color: #e8e9ed; font-family: Inter">
   <div id="196-1" data-name="Head" style="display: flex; gap: 8px; align-items: center">
     <div id="196-2" data-name="Task chip" data-to="peek" style="display: flex; gap: 9px; padding: 4px 12px 4px 8px; align-items: center; background-color: #131419; border-radius: 9px; font-size: 14px; font-weight: 500; line-height: 1.5">
       <Checkbox id="196-3" data-name="check" of="170-0"/>
@@ -15123,26 +15123,26 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (196, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (196, 'done', '196-3', 'state', '', 'done');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (196, 'done', '196-4', 'css', 'color', '#8b8e99');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (196, 'done', '196-4', 'css', 'text-decoration', 'line-through');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (197, 14, 'Note line', -12119, 2412, 34, '<div id="197-0" data-name="Note line" data-height="28" style="display: flex; flex-wrap: wrap; width: 680px; height: fit-content; gap: 6px; padding: 3px 6px; align-items: center; color: rgba(232, 233, 237, 0.8); font-family: Inter; font-size: 14px; line-height: 1.6">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 197, 14, 'Note line', -12119, 2412, 34, '<div id="197-0" data-name="Note line" data-height="28" style="display: flex; flex-wrap: wrap; width: 680px; height: fit-content; gap: 6px; padding: 3px 6px; align-items: center; color: rgba(232, 233, 237, 0.8); font-family: Inter; font-size: 14px; line-height: 1.6">
   <p id="197-1" data-name="Text" data-prop="text">review first, marketing waits on it. see</p>
   <div id="197-2" data-name="Inline" data-slot style="display: flex; gap: 6px; align-items: center"></div>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (198, 14, 'Mention', -5095, 914, 35, '<div id="198-0" data-name="Mention" data-width="160" style="display: flex; width: fit-content; height: 22px; gap: 5px; padding: 0 8px 0 5px; align-items: center; background-color: #131419; border-radius: 6px; color: #e8e9ed; font-family: Inter; font-size: 13px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 198, 14, 'Mention', -5095, 914, 35, '<div id="198-0" data-name="Mention" data-width="160" style="display: flex; width: fit-content; height: 22px; gap: 5px; padding: 0 8px 0 5px; align-items: center; background-color: #131419; border-radius: 6px; color: #e8e9ed; font-family: Inter; font-size: 13px; font-weight: 500">
   <Checkbox id="198-1" data-name="check" of="170-0" style="width: 12px; height: 12px; border-radius: 4px"/>
   <p id="198-2" data-name="Label" data-prop="label">proper review workflow</p>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (199, 14, 'Log line', -11359, 2412, 36, '<div id="199-0" data-name="Log line" data-height="41" style="display: flex; width: 720px; height: fit-content; gap: 8px; padding: 9px 6px; color: rgba(232, 233, 237, 0.851); font-family: Inter; font-size: 14px; line-height: 1.65">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 199, 14, 'Log line', -11359, 2412, 36, '<div id="199-0" data-name="Log line" data-height="41" style="display: flex; width: 720px; height: fit-content; gap: 8px; padding: 9px 6px; color: rgba(232, 233, 237, 0.851); font-family: Inter; font-size: 14px; line-height: 1.65">
   <p id="199-1" data-name="Time" data-prop="time" style="color: #8b8e99; font-family: ''JetBrains Mono''">10:20</p>
   <p id="199-2" data-name="Text" data-prop="text" style="flex: 1">wrote the <span style="color: #c9c1ff; text-decoration: underline">Feature list</span> for the notes app. everything is a note, with fields.</p>
 </div>
 ', 3, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (200, 14, 'Composer', -10339, 2412, 37, '<div id="200-0" data-name="Composer" data-height="46" style="display: flex; flex-direction: column; width: 720px; height: fit-content; padding: 17px 8px 7px; color: #5d6069; font-family: Inter; font-size: 14px; line-height: 1.6">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 200, 14, 'Composer', -10339, 2412, 37, '<div id="200-0" data-name="Composer" data-height="46" style="display: flex; flex-direction: column; width: 720px; height: fit-content; padding: 17px 8px 7px; color: #5d6069; font-family: Inter; font-size: 14px; line-height: 1.6">
   <p id="200-1" data-name="Placeholder" data-prop="placeholder">Write anything. [ ] makes a task, [[ brings in a task or note</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (201, 14, 'Day group', -8819, 2412, 38, '<div id="201-0" data-name="Day group" data-height="36" style="display: flex; flex-direction: column; width: 720px; height: fit-content; color: #e8e9ed; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 201, 14, 'Day group', -8819, 2412, 38, '<div id="201-0" data-name="Day group" data-height="36" style="display: flex; flex-direction: column; width: 720px; height: fit-content; color: #e8e9ed; font-family: Inter">
   <div id="201-1" data-name="Day head" style="display: flex; height: 36px; gap: 10px; padding: 0 6px; align-items: center; font-size: 14px">
     <svg id="201-2" data-name="Chevron" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="2" stroke-linecap="round" width="14" height="14"><path d="m6 9 6 6 6-6"></path></svg>
     <p id="201-3" data-name="Day" data-prop="day" style="font-weight: 600">Thu, Nov 5</p>
@@ -15154,7 +15154,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (201, 'closed', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (201, 'closed', '201-2', 'markup', '', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="2" stroke-linecap="round" width="14" height="14"><path d="m9 6 6 6-6 6"></path></svg>');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (201, 'closed', '201-5', 'hidden', '', 'true');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (202, 14, 'Video embed', -7551, 2412, 39, '<div id="202-0" data-name="Video embed" style="display: flex; flex-direction: column; width: 360px; height: 202px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 202, 14, 'Video embed', -7551, 2412, 39, '<div id="202-0" data-name="Video embed" style="display: flex; flex-direction: column; width: 360px; height: 202px">
   <div id="202-1" data-name="Video" style="display: flex; flex-direction: column; width: 360px; height: 202px; background-image: linear-gradient(160deg, #3b3466 0%, #1f1d2e 35%, #1a1b21 60%); border-radius: 10px; position: relative; overflow: hidden">
     <div id="202-2" data-name="Video UI" style="display: flex; position: absolute; left: 18px; top: 18px; width: 324px; height: 144px; gap: 8px; padding: 10px; background-color: rgba(12, 13, 16, 0.651); border: 1px solid rgba(255, 255, 255, 0.078); border-radius: 8px">
       <div id="202-3" data-name="Box" style="display: flex; flex-direction: column; width: 50px; height: 122px; background-color: rgba(255, 255, 255, 0.078); border-radius: 4px"></div>
@@ -15175,7 +15175,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 14, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (203, 14, 'Search result', -12865, 3786, 40, '<div id="203-0" data-name="Search result" data-height="48" style="display: flex; width: 666px; height: fit-content; gap: 10px; padding: 6px 10px; align-items: center; border-radius: 8px; color: #e8e9ed; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 203, 14, 'Search result', -12865, 3786, 40, '<div id="203-0" data-name="Search result" data-height="48" style="display: flex; width: 666px; height: fit-content; gap: 10px; padding: 6px 10px; align-items: center; border-radius: 8px; color: #e8e9ed; font-family: Inter">
   <div id="203-1" data-name="Lead" data-slot="lead" style="display: flex; width: 14px; height: 14px; align-items: center; justify-content: center">
     <Checkbox id="203-2" of="170-0" style="width: 13px; height: 13px; border-radius: 4px"/>
   </div>
@@ -15195,7 +15195,7 @@ INSERT INTO states (frame, name, position) VALUES (203, 'color=sky', 2);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (203, 'active', '203-0', 'css', 'background-color', '#20222a');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (203, 'color=green', '203-7', 'css', 'background-color', '#3ecf8e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (203, 'color=sky', '203-7', 'css', 'background-color', '#38bdf8');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (204, 14, 'Search palette', -13665, 3786, 41, '<div id="204-0" data-name="Search palette" data-height="330" style="display: flex; flex-direction: column; width: 680px; height: fit-content; background-color: #1a1b21; border: 1px solid #26282f; border-radius: 12px; box-shadow: 0 24px 60px 0 rgba(0, 0, 0, 0.6); color: #e8e9ed; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 204, 14, 'Search palette', -13665, 3786, 41, '<div id="204-0" data-name="Search palette" data-height="330" style="display: flex; flex-direction: column; width: 680px; height: fit-content; background-color: #1a1b21; border: 1px solid #26282f; border-radius: 12px; box-shadow: 0 24px 60px 0 rgba(0, 0, 0, 0.6); color: #e8e9ed; font-family: Inter">
   <div id="204-1" data-name="Input row" style="display: flex; height: 46px; gap: 10px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #26282f">
     <svg id="204-2" data-name="svg" style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linecap="round" width="15" height="15"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
     <p id="204-3" data-name="Query" data-prop="query" style="flex: 1; font-size: 15px; font-weight: 500">review</p>
@@ -15248,7 +15248,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 37, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (205, 14, 'Page header', -8819, 1516, 42, '<div id="205-0" data-name="Page header" style="display: flex; width: 1188px; height: 58px; gap: 10px; padding: 14px 28px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 205, 14, 'Page header', -8819, 1516, 42, '<div id="205-0" data-name="Page header" style="display: flex; width: 1188px; height: 58px; gap: 10px; padding: 14px 28px; align-items: center; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="205-1" data-name="Crumbs" style="display: flex; flex: 1; gap: 6px; align-items: center; color: #8b8e99; font-size: 12.5px">
     <div id="205-14" data-name="Path" data-slot style="display: flex; gap: 6px; align-items: center">
       <svg id="205-15" data-name="svg" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" width="13" height="13"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M8 7v7M12 7v4M16 7v9"></path></svg>
@@ -15272,7 +15272,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 21, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (206, 14, 'Link row', -12865, 4282, 43, '<div id="206-0" data-name="Link row" data-height="54" style="display: flex; width: 280px; height: fit-content; gap: 9px; padding: 7px 8px; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 206, 14, 'Link row', -12865, 4282, 43, '<div id="206-0" data-name="Link row" data-height="54" style="display: flex; width: 280px; height: fit-content; gap: 9px; padding: 7px 8px; border-radius: 7px; color: #8b8e99; font-family: Inter; font-size: 13px">
   <div id="206-1" data-name="Icon" data-slot="icon" style="display: flex; width: 14px; height: 18px; align-items: center">
     <svg id="206-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linejoin="round" width="14" height="14"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"></path><path d="M14 2v5h5M8 13h8M8 17h8"></path></svg>
   </div>
@@ -15282,7 +15282,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (207, 14, 'File row', -12119, 4282, 44, '<div id="207-0" data-name="File row" style="display: flex; width: 280px; height: 44px; gap: 10px; padding: 7px 8px; align-items: center; border-radius: 7px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 207, 14, 'File row', -12119, 4282, 44, '<div id="207-0" data-name="File row" style="display: flex; width: 280px; height: 44px; gap: 10px; padding: 7px 8px; align-items: center; border-radius: 7px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="207-1" data-name="Icon" data-slot="icon" style="display: flex; width: 30px; height: 30px; align-items: center; justify-content: center; background-color: #131419; border-radius: 7px">
     <svg id="207-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" width="14" height="14"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-5-5L5 21"></path></svg>
   </div>
@@ -15292,7 +15292,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (208, 14, 'Rail section', -13665, 4282, 45, '<div id="208-0" data-name="Rail section" data-height="120" style="display: flex; flex-direction: column; width: 280px; height: fit-content; gap: 2px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 208, 14, 'Rail section', -13665, 4282, 45, '<div id="208-0" data-name="Rail section" data-height="120" style="display: flex; flex-direction: column; width: 280px; height: fit-content; gap: 2px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="208-1" data-name="Section title" style="display: flex; padding: 0 8px 6px; justify-content: space-between; color: #5d6069; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase">
     <p id="208-2" data-name="Label" data-prop="label">Linked from</p>
     <p id="208-3" data-name="Count" data-prop="count">2</p>
@@ -15304,7 +15304,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 8, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (209, 14, 'Note card', -11359, 4282, 46, '<div id="209-0" data-name="Note card" style="display: flex; width: 352px; height: 58px; gap: 10px; padding: 10px 12px; align-items: center; background-color: #1a1b21; border-radius: 9px; color: #e8e9ed; font-family: Inter; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 209, 14, 'Note card', -11359, 4282, 46, '<div id="209-0" data-name="Note card" style="display: flex; width: 352px; height: 58px; gap: 10px; padding: 10px 12px; align-items: center; background-color: #1a1b21; border-radius: 9px; color: #e8e9ed; font-family: Inter; font-size: 13px">
   <div id="209-1" data-name="Icon" data-slot="icon" style="display: flex; width: 15px; height: 15px">
     <svg id="209-2" data-name="svg" style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8e99" stroke-width="1.75" stroke-linejoin="round" width="15" height="15"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"></path><path d="M14 2v5h5M8 13h8M8 17h8"></path></svg>
   </div>
@@ -15327,7 +15327,7 @@ INSERT INTO pages (id, project, name, position) VALUES (23, 10, 'Landing', 8);
 INSERT INTO pages (id, project, name, position) VALUES (24, 10, 'Canvas', 9);
 INSERT INTO pages (id, project, name, position) VALUES (25, 10, 'Projects', 10);
 INSERT INTO pages (id, project, name, position) VALUES (26, 10, 'v6 Mono', 11);
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (210, 15, 'Studio Button', -6720, 7684, 0, '<div id="210-0" data-name="Studio Button" data-width="80" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 10px; align-items: center; justify-content: center; background-color: #ffffff; border: 1px solid #e6e6e6; border-radius: 6px; color: #1e1e1e; font-family: Inter; font-size: 11px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 210, 15, 'Studio Button', -6720, 7684, 0, '<div id="210-0" data-name="Studio Button" data-width="80" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 10px; align-items: center; justify-content: center; background-color: #ffffff; border: 1px solid #e6e6e6; border-radius: 6px; color: #1e1e1e; font-family: Inter; font-size: 11px; font-weight: 500">
   <svg id="210-1" data-name="Plus" data-prop="icon" hidden style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="12" height="12"><path d="M12 5v14M5 12h14"></path></svg>
   <p id="210-2" data-name="Label" data-prop="label" style="white-space: nowrap">Share</p>
 </div>
@@ -15343,7 +15343,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (210, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (210, 'variant=dark', '210-0', 'css', 'background-color', '#1e1e1e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (210, 'variant=dark', '210-0', 'css', 'border', '1px solid #1e1e1e');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (210, 'variant=dark', '210-0', 'css', 'color', '#ffffff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (211, 15, 'Studio Icon button', -6520, 7684, 1, '<div id="211-0" data-name="Studio Icon button" style="display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 6px; color: #1e1e1e">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 211, 15, 'Studio Icon button', -6520, 7684, 1, '<div id="211-0" data-name="Studio Icon button" style="display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 6px; color: #1e1e1e">
   <div id="211-1" data-name="Icon" data-slot style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center">
     <svg id="211-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M4 4l7 17 2.5-7.5L21 11z"></path></svg>
   </div>
@@ -15354,7 +15354,7 @@ INSERT INTO states (frame, name, position) VALUES (211, 'hover', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (211, 'active', '211-0', 'css', 'background-color', '#0d99ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (211, 'active', '211-0', 'css', 'color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (211, 'hover', '211-0', 'css', 'background-color', '#f0f0f0');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (212, 15, 'Studio Input', -6420, 7684, 2, '<div id="212-0" data-name="Studio Input" style="display: flex; width: 240px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; background-color: #f5f5f5; border: 1px solid #f5f5f5; border-radius: 6px; color: #8c8c8c; font-family: Inter; font-size: 11px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 212, 15, 'Studio Input', -6420, 7684, 2, '<div id="212-0" data-name="Studio Input" style="display: flex; width: 240px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; background-color: #f5f5f5; border: 1px solid #f5f5f5; border-radius: 6px; color: #8c8c8c; font-family: Inter; font-size: 11px">
   <svg id="212-1" data-name="Search" style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8c8c8c" stroke-width="2" stroke-linecap="round" width="12" height="12"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
   <p id="212-2" data-name="Placeholder" data-prop="placeholder" style="flex: 1; white-space: nowrap">Search projects</p>
   <div id="212-3" data-name="Shortcut" data-prop="shortcut" style="display: flex; flex-direction: column; padding: 1px 5px; background-color: #ffffff; border: 1px solid #e6e6e6; border-radius: 4px; color: #8c8c8c; font-size: 10px">
@@ -15366,28 +15366,28 @@ INSERT INTO states (frame, name, position) VALUES (212, 'focus', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (212, 'focus', '212-0', 'css', 'background-color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (212, 'focus', '212-0', 'css', 'border', '1px solid #0d99ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (212, 'focus', '212-0', 'css', 'color', '#1e1e1e');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (213, 15, 'Studio Avatar', -6140, 7684, 3, '<div id="213-0" data-name="Studio Avatar" style="display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; background-color: #0d99ff; border: 1.5px solid #ffffff; border-radius: 10px; color: #ffffff; font-family: Inter; font-size: 9px; font-weight: 600">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 213, 15, 'Studio Avatar', -6140, 7684, 3, '<div id="213-0" data-name="Studio Avatar" style="display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; background-color: #0d99ff; border: 1.5px solid #ffffff; border-radius: 10px; color: #ffffff; font-family: Inter; font-size: 9px; font-weight: 600">
   <p id="213-1" data-name="Initials" data-prop="initials">MC</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (214, 15, 'Vapor Wallpaper', -6480, 9700, 4, '<div id="214-0" data-name="Vapor Wallpaper" style="display: flex; flex-direction: column; width: 360px; height: 256px; background-color: #e9eef8; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 214, 15, 'Vapor Wallpaper', -6480, 9700, 4, '<div id="214-0" data-name="Vapor Wallpaper" style="display: flex; flex-direction: column; width: 360px; height: 256px; background-color: #e9eef8; position: relative">
   <svg id="214-1" data-name="Gradient" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 256" preserveAspectRatio="none" width="1440" height="1024"><defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#dce7fb"></stop><stop offset="0.55" stop-color="#eee9f7"></stop><stop offset="1" stop-color="#fbe6ef"></stop></linearGradient><radialGradient id="p1" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#7db4ff" stop-opacity="0.85"></stop><stop offset="1" stop-color="#7db4ff" stop-opacity="0"></stop></radialGradient><radialGradient id="p2" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ff9ec9" stop-opacity="0.8"></stop><stop offset="1" stop-color="#ff9ec9" stop-opacity="0"></stop></radialGradient><radialGradient id="p3" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#b9a6ff" stop-opacity="0.7"></stop><stop offset="1" stop-color="#b9a6ff" stop-opacity="0"></stop></radialGradient><radialGradient id="p4" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#9fe3ff" stop-opacity="0.6"></stop><stop offset="1" stop-color="#9fe3ff" stop-opacity="0"></stop></radialGradient></defs><rect width="360" height="256" fill="url(#b)"></rect><ellipse cx="40" cy="40" rx="190" ry="150" fill="url(#p1)"></ellipse><ellipse cx="330" cy="230" rx="200" ry="150" fill="url(#p2)"></ellipse><ellipse cx="250" cy="30" rx="140" ry="110" fill="url(#p3)"></ellipse><ellipse cx="90" cy="240" rx="150" ry="110" fill="url(#p4)"></ellipse></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (215, 15, 'Studio Agent chip', -6080, 7684, 5, '<div id="215-0" data-name="Studio Agent chip" data-width="150" style="display: flex; width: fit-content; height: 22px; gap: 6px; padding: 0 8px 0 4px; align-items: center; background-color: #9747ff; border-radius: 11px; box-shadow: 0 2px 6px 0 rgba(151, 71, 255, 0.349); color: #ffffff; font-family: Inter; font-size: 11px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 215, 15, 'Studio Agent chip', -6080, 7684, 5, '<div id="215-0" data-name="Studio Agent chip" data-width="150" style="display: flex; width: fit-content; height: 22px; gap: 6px; padding: 0 8px 0 4px; align-items: center; background-color: #9747ff; border-radius: 11px; box-shadow: 0 2px 6px 0 rgba(151, 71, 255, 0.349); color: #ffffff; font-family: Inter; font-size: 11px; font-weight: 500">
   <div id="215-1" data-name="Mark" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; background-color: #ffffff; border-radius: 8px">
     <svg id="215-2" data-name="svg" style="width: 10px; height: 10px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#d97757" width="10" height="10"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.970 2.970 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.030.456.898.243.832.091.255h.158V9.010l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.020.225.79.522.474.638-.079.485-1.215.62-1.640-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.810 2.509 2.330.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.620h-.128v.17l.444.649 2.345 3.521.122 1.080-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.530.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.180 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.440-1.882.93-1.086-.006-.158h-.055L4.132 18.560l-1.130.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"></path></svg>
   </div>
   <p id="215-3" data-name="Label" data-prop="label" style="white-space: nowrap">Claude is editing…</p>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (216, 15, 'Vapor Traffic lights', -6480, 9980, 6, '<div id="216-0" data-name="Vapor Traffic lights" style="display: flex; width: 52px; height: 12px; gap: 8px; align-items: center">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 216, 15, 'Vapor Traffic lights', -6480, 9980, 6, '<div id="216-0" data-name="Vapor Traffic lights" style="display: flex; width: 52px; height: 12px; gap: 8px; align-items: center">
   <div id="216-1" data-name="Close" style="display: flex; flex-direction: column; width: 12px; height: 12px; background-color: #ff5f57; border: 0.5px solid #e0443e; border-radius: 999px"></div>
   <div id="216-2" data-name="Minimize" style="display: flex; flex-direction: column; width: 12px; height: 12px; background-color: #febc2e; border: 0.5px solid #dea123; border-radius: 999px"></div>
   <div id="216-3" data-name="Zoom" style="display: flex; flex-direction: column; width: 12px; height: 12px; background-color: #28c840; border: 0.5px solid #1aab29; border-radius: 999px"></div>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (217, 15, 'Vapor Button', -6480, 10020, 7, '<div id="217-0" data-name="Vapor Button" data-width="96" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 12px; align-items: center; justify-content: center; background-color: #0a84ff; border-radius: 7px; box-shadow: 0 1px 2px 0 rgba(10, 132, 255, 0.349), 0 0 0 0.5px rgba(0, 80, 200, 0.4); color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 217, 15, 'Vapor Button', -6480, 10020, 7, '<div id="217-0" data-name="Vapor Button" data-width="96" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 12px; align-items: center; justify-content: center; background-color: #0a84ff; border-radius: 7px; box-shadow: 0 1px 2px 0 rgba(10, 132, 255, 0.349), 0 0 0 0.5px rgba(0, 80, 200, 0.4); color: #ffffff">
   <svg id="217-1" data-name="Icon" data-prop="icon" hidden style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
   <p id="217-2" data-name="New Project" data-prop="label" style="font-family: Inter; font-size: 13px; font-weight: 500; letter-spacing: -0.13px; white-space: nowrap">New Project</p>
 </div>
@@ -15405,13 +15405,13 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (217, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (217, 'size=sm', '217-0', 'css', 'height', '24px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (217, 'size=sm', '217-0', 'css', 'padding', '0 10px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (217, 'size=sm', '217-2', 'css', 'font-size', '12px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (218, 15, 'Vapor Search', -6480, 10080, 8, '<div id="218-0" data-name="Vapor Search" style="display: flex; width: 220px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; background-color: rgba(118, 118, 128, 0.102); border-radius: 7px; color: #8e8e93">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 218, 15, 'Vapor Search', -6480, 10080, 8, '<div id="218-0" data-name="Vapor Search" style="display: flex; width: 220px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; background-color: rgba(118, 118, 128, 0.102); border-radius: 7px; color: #8e8e93">
   <svg id="218-1" data-name="svg" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" width="13" height="13"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
   <p id="218-2" data-name="Search" data-prop="placeholder" style="flex: 1; color: #8e8e93; font-family: Inter; font-size: 13px; letter-spacing: -0.13px">Search</p>
   <p id="218-3" data-name="Shortcut" data-prop="shortcut" style="color: #aeaeb2; font-family: Inter; font-size: 11px; font-weight: 500; letter-spacing: 0">⌘K</p>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (219, 15, 'Vapor Sidebar item', -6480, 10140, 9, '<div id="219-0" data-name="Vapor Sidebar item" style="display: flex; width: 216px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1d1d1f">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 219, 15, 'Vapor Sidebar item', -6480, 10140, 9, '<div id="219-0" data-name="Vapor Sidebar item" style="display: flex; width: 216px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1d1d1f">
   <div id="219-1" data-name="Icon" data-slot style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: #0a84ff">
     <svg id="219-2" data-name="svg" style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
   </div>
@@ -15428,7 +15428,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (219, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (219, 'active', '219-1', 'css', 'color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (219, 'active', '219-3', 'css', 'font-weight', '500');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (219, 'active', '219-4', 'css', 'color', 'rgba(255, 255, 255, 0.749)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (220, 15, 'Vapor Layer row', -6480, 10200, 10, '<div id="220-0" data-name="Vapor Layer row" style="display: flex; width: 216px; height: 26px; gap: 6px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1d1d1f">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 220, 15, 'Vapor Layer row', -6480, 10200, 10, '<div id="220-0" data-name="Vapor Layer row" style="display: flex; width: 216px; height: 26px; gap: 6px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1d1d1f">
   <svg id="220-1" data-name="Chevron" style="width: 10px; height: 10px; color: #8e8e93" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="10" height="10"><path d="m9 6 6 6-6 6"></path></svg>
   <svg id="220-2" data-name="Frame icon" style="width: 13px; height: 13px; color: #6e6e73" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="13" height="13"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg>
   <p id="220-3" data-name="checkout-desktop" data-prop="label" style="flex: 1; font-family: Inter; font-size: 12px; letter-spacing: -0.12px; white-space: nowrap">checkout-desktop</p>
@@ -15444,7 +15444,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (220, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (220, 'selected', '220-2', 'css', 'color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (220, 'hover', '220-0', 'css', 'background-color', 'rgba(0, 0, 0, 0.051)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (220, 'depth=nested', '220-0', 'css', 'padding', '0 8px 0 26px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (221, 15, 'Vapor Avatar', -6480, 10260, 11, '<div id="221-0" data-name="Vapor Avatar" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; background-image: linear-gradient(135deg, #64d2ff, #0a84ff); border: 1.5px solid #ffffff; border-radius: 999px; color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 221, 15, 'Vapor Avatar', -6480, 10260, 11, '<div id="221-0" data-name="Vapor Avatar" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; background-image: linear-gradient(135deg, #64d2ff, #0a84ff); border: 1.5px solid #ffffff; border-radius: 999px; color: #ffffff">
   <p id="221-1" data-name="MC" data-prop="initials" style="font-family: Inter; font-size: 9px; font-weight: 600; letter-spacing: 0">MC</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -15456,7 +15456,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (221, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (221, 'color=orange', '221-0', 'css', 'background-image', 'linear-gradient(135deg, #ffc56b, #ff9f0a)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (221, 'color=purple', '221-0', 'css', 'background-image', 'linear-gradient(135deg, #da8fff, #9f4be0)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (221, 'color=green', '221-0', 'css', 'background-image', 'linear-gradient(135deg, #7be495, #30b158)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (222, 15, 'Vapor Badge', -6420, 10260, 12, '<div id="222-0" data-name="Vapor Badge" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 5px; padding: 0 7px; align-items: center; background-color: rgba(10, 132, 255, 0.122); border-radius: 999px; color: #0a6fd8">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 222, 15, 'Vapor Badge', -6420, 10260, 12, '<div id="222-0" data-name="Vapor Badge" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 5px; padding: 0 7px; align-items: center; background-color: rgba(10, 132, 255, 0.122); border-radius: 999px; color: #0a6fd8">
   <div id="222-1" data-name="Dot" data-prop="dot" style="display: flex; flex-direction: column; width: 6px; height: 6px; background-color: #0a6fd8; border-radius: 999px"></div>
   <p id="222-2" data-name="Live" data-prop="label" style="font-family: Inter; font-size: 11px; font-weight: 500; letter-spacing: -0.06px; white-space: nowrap">Live</p>
 </div>
@@ -15473,7 +15473,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (222, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (222, 'tone=gray', '222-0', 'css', 'color', '#6e6e73');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (222, 'tone=pink', '222-0', 'css', 'background-color', 'rgba(255, 55, 95, 0.122)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (222, 'tone=pink', '222-0', 'css', 'color', '#e0244f');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (223, 15, 'Studio Layer row', -6720, 7764, 13, '<div id="223-0" data-name="Studio Layer row" style="display: flex; width: 240px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1e1e1e; font-family: Inter; font-size: 11px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 223, 15, 'Studio Layer row', -6720, 7764, 13, '<div id="223-0" data-name="Studio Layer row" style="display: flex; width: 240px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1e1e1e; font-family: Inter; font-size: 11px">
   <div id="223-1" data-name="Indent" data-prop="indent" hidden style="display: flex; flex-direction: column; width: 14px; height: 1px"></div>
   <svg id="223-2" data-name="Chevron" data-prop="chevron" style="width: 10px; height: 10px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8c8c8c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="10" height="10"><path d="M6 9l6 6 6-6"></path></svg>
   <svg id="223-3" data-name="Frame icon" style="width: 12px; height: 12px; color: #757575" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="12" height="12"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg>
@@ -15491,7 +15491,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (223, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (223, 'hover', '223-0', 'css', 'background-color', '#f5f5f5');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (223, 'variant=component', '223-3', 'css', 'color', '#9747ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (223, 'variant=component', '223-4', 'css', 'color', '#9747ff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (224, 15, 'Studio Nav item', -6440, 7764, 14, '<div id="224-0" data-name="Studio Nav item" style="display: flex; width: 216px; height: 30px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1e1e1e; font-family: Inter; font-size: 12px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 224, 15, 'Studio Nav item', -6440, 7764, 14, '<div id="224-0" data-name="Studio Nav item" style="display: flex; width: 216px; height: 30px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 6px; color: #1e1e1e; font-family: Inter; font-size: 12px; font-weight: 500">
   <div id="224-1" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: #5c5c5c">
     <svg id="224-2" data-name="svg" style="width: 15px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg>
   </div>
@@ -15503,7 +15503,7 @@ INSERT INTO states (frame, name, position) VALUES (224, 'active', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (224, 'active', '224-0', 'css', 'background-color', '#e5f4ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (224, 'active', '224-0', 'css', 'color', '#0c8ce9');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (224, 'active', '224-1', 'css', 'color', '#0d99ff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (225, 15, 'Studio Pin', -6180, 7764, 15, '<div id="225-0" data-name="Studio Pin" style="display: flex; width: 28px; height: 28px; padding: 3px; align-items: center; justify-content: center; background-color: #ffffff; border-radius: 14px 14px 14px 2px; box-shadow: 0 2px 6px 0 rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.059)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 225, 15, 'Studio Pin', -6180, 7764, 15, '<div id="225-0" data-name="Studio Pin" style="display: flex; width: 28px; height: 28px; padding: 3px; align-items: center; justify-content: center; background-color: #ffffff; border-radius: 14px 14px 14px 2px; box-shadow: 0 2px 6px 0 rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.059)">
   <div id="225-1" data-name="Face" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; background-color: #f24822; border-radius: 11px; color: #ffffff; font-family: Inter; font-size: 9px; font-weight: 600">
     <p id="225-2" data-name="Initials" data-prop="initials">SR</p>
   </div>
@@ -15513,7 +15513,7 @@ INSERT INTO states (frame, name, position) VALUES (225, 'variant=agent', 0);
 INSERT INTO states (frame, name, position) VALUES (225, 'selected', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (225, 'variant=agent', '225-1', 'css', 'background-color', '#9747ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (225, 'selected', '225-0', 'css', 'background-color', '#0d99ff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (226, 15, 'Studio Tab', -6120, 7764, 16, '<div id="226-0" data-name="Studio Tab" data-width="60" style="display: flex; width: fit-content; height: 24px; gap: 4px; padding: 0 8px; align-items: center; justify-content: center; border-radius: 5px; color: #757575; font-family: Inter; font-size: 11px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 226, 15, 'Studio Tab', -6120, 7764, 16, '<div id="226-0" data-name="Studio Tab" data-width="60" style="display: flex; width: fit-content; height: 24px; gap: 4px; padding: 0 8px; align-items: center; justify-content: center; border-radius: 5px; color: #757575; font-family: Inter; font-size: 11px; font-weight: 500">
   <p id="226-1" data-name="Label" data-prop="label" style="white-space: nowrap">Open</p>
   <p id="226-2" data-name="Count" data-prop="count" hidden style="color: #8c8c8c; font-size: 10px">4</p>
 </div>
@@ -15522,7 +15522,7 @@ INSERT INTO states (frame, name, position) VALUES (226, 'active', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (226, 'active', '226-0', 'css', 'background-color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (226, 'active', '226-0', 'css', 'box-shadow', '0 1px 2px 0 rgba(0, 0, 0, 0.078), 0 0 0 1px rgba(0, 0, 0, 0.059)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (226, 'active', '226-0', 'css', 'color', '#1e1e1e');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (227, 15, 'Studio Badge', -6040, 7764, 17, '<div id="227-0" data-name="Studio Badge" data-width="60" style="display: flex; width: fit-content; height: 18px; gap: 4px; padding: 0 6px; align-items: center; background-color: #f0f0f0; border-radius: 4px; color: #5c5c5c; font-family: Inter; font-size: 10px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 227, 15, 'Studio Badge', -6040, 7764, 17, '<div id="227-0" data-name="Studio Badge" data-width="60" style="display: flex; width: fit-content; height: 18px; gap: 4px; padding: 0 6px; align-items: center; background-color: #f0f0f0; border-radius: 4px; color: #5c5c5c; font-family: Inter; font-size: 10px; font-weight: 500">
   <div id="227-1" data-name="Dot" data-prop="dot" hidden style="display: flex; flex-direction: column; width: 6px; height: 6px; background-color: #5c5c5c; border-radius: 3px"></div>
   <p id="227-2" data-name="Label" data-prop="label" style="white-space: nowrap">Prototype</p>
 </div>
@@ -15536,7 +15536,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (227, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (227, 'variant=purple', '227-0', 'css', 'color', '#8638e5');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (227, 'variant=green', '227-0', 'css', 'background-color', '#e3f7ea');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (227, 'variant=green', '227-0', 'css', 'color', '#0f8a3e');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (228, 15, 'v5 Mono Button', -6640, 11584, 18, '<div id="228-0" data-name="v5 Mono Button" data-width="120" style="display: flex; width: fit-content; height: 32px; gap: 6px; padding: 0 12px; align-items: center; justify-content: center; background-color: #171717; border: 1px solid #171717; border-radius: 6px; color: #ffffff; font-family: Geist; font-size: 13px; font-weight: 500; letter-spacing: -0.07px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 228, 15, 'v5 Mono Button', -6640, 11584, 18, '<div id="228-0" data-name="v5 Mono Button" data-width="120" style="display: flex; width: fit-content; height: 32px; gap: 6px; padding: 0 12px; align-items: center; justify-content: center; background-color: #171717; border: 1px solid #171717; border-radius: 6px; color: #ffffff; font-family: Geist; font-size: 13px; font-weight: 500; letter-spacing: -0.07px">
   <div id="228-1" data-name="Icon" data-prop="icon" data-slot="icon" hidden style="display: flex; width: 14px; height: 14px">
     <svg id="228-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
   </div>
@@ -15565,7 +15565,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (228, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (228, 'size=lg', '228-0', 'css', 'gap', '8px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (228, 'size=lg', '228-0', 'css', 'height', '40px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (228, 'size=lg', '228-0', 'css', 'padding', '0 16px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (229, 15, 'v5 Mono Badge', -6640, 11644, 19, '<div id="229-0" data-name="v5 Mono Badge" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 6px; padding: 0 8px; align-items: center; background-color: #f5f5f5; border: 1px solid #eaeaea; border-radius: 999px; color: #4d4d4d; font-family: Geist; font-size: 11px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 229, 15, 'v5 Mono Badge', -6640, 11644, 19, '<div id="229-0" data-name="v5 Mono Badge" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 6px; padding: 0 8px; align-items: center; background-color: #f5f5f5; border: 1px solid #eaeaea; border-radius: 999px; color: #4d4d4d; font-family: Geist; font-size: 11px; font-weight: 500">
   <div id="229-1" data-name="Dot" data-prop="dot" hidden style="display: flex; flex-direction: column; width: 6px; height: 6px; background-color: #8f8f8f; border-radius: 999px"></div>
   <p id="229-2" data-name="Draft" data-prop="label" style="white-space: nowrap">Draft</p>
 </div>
@@ -15585,7 +15585,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (229, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (229, 'variant=solid', '229-0', 'css', 'background-color', '#171717');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (229, 'variant=solid', '229-0', 'css', 'border', '1px solid #171717');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (229, 'variant=solid', '229-0', 'css', 'color', '#ffffff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (230, 15, 'v5 Mono Avatar', -6640, 11684, 20, '<div id="230-0" data-name="v5 Mono Avatar" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #eaeaea; border: 1.5px solid #ffffff; border-radius: 999px; color: #171717; font-family: Geist; font-size: 10px; font-weight: 600">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 230, 15, 'v5 Mono Avatar', -6640, 11684, 20, '<div id="230-0" data-name="v5 Mono Avatar" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #eaeaea; border: 1.5px solid #ffffff; border-radius: 999px; color: #171717; font-family: Geist; font-size: 10px; font-weight: 600">
   <p id="230-1" data-name="GM" data-prop="initials" style="font-size: 9px; letter-spacing: 0.09px">GM</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -15595,11 +15595,11 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (230, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (230, 'variant=dark', '230-0', 'css', 'color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (230, 'variant=accent', '230-0', 'css', 'background-color', '#4f46e5');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (230, 'variant=accent', '230-0', 'css', 'color', '#ffffff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (231, 15, 'v5 Blueprint Grid', -5280, 13184, 21, '<div id="231-0" data-name="v5 Blueprint Grid" style="display: flex; flex-direction: column; width: 320px; height: 200px; background-color: #f2f0eb; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 231, 15, 'v5 Blueprint Grid', -5280, 13184, 21, '<div id="231-0" data-name="v5 Blueprint Grid" style="display: flex; flex-direction: column; width: 320px; height: 200px; background-color: #f2f0eb; position: relative">
   <svg id="231-1" data-name="Grid" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1024" width="1440" height="1024"><path d="M0 0V1024M80 0V1024M160 0V1024M240 0V1024M320 0V1024M400 0V1024M480 0V1024M560 0V1024M640 0V1024M720 0V1024M800 0V1024M880 0V1024M960 0V1024M1040 0V1024M1120 0V1024M1200 0V1024M1280 0V1024M1360 0V1024M1440 0V1024M0 0H1440M0 80H1440M0 160H1440M0 240H1440M0 320H1440M0 400H1440M0 480H1440M0 560H1440M0 640H1440M0 720H1440M0 800H1440M0 880H1440M0 960H1440" stroke="#e3dfd5" stroke-width="1" fill="none"></path><path d="M0 0H1440M0 16H1440M0 32H1440M0 48H1440M0 64H1440M0 80H1440M0 96H1440M0 112H1440M0 128H1440M0 144H1440M0 160H1440M0 176H1440M0 192H1440M0 208H1440M0 224H1440M0 240H1440M0 256H1440M0 272H1440M0 288H1440M0 304H1440M0 320H1440M0 336H1440M0 352H1440M0 368H1440M0 384H1440M0 400H1440M0 416H1440M0 432H1440M0 448H1440M0 464H1440M0 480H1440M0 496H1440M0 512H1440M0 528H1440M0 544H1440M0 560H1440M0 576H1440M0 592H1440M0 608H1440M0 624H1440M0 640H1440M0 656H1440M0 672H1440M0 688H1440M0 704H1440M0 720H1440M0 736H1440M0 752H1440M0 768H1440M0 784H1440M0 800H1440M0 816H1440M0 832H1440M0 848H1440M0 864H1440M0 880H1440M0 896H1440M0 912H1440M0 928H1440M0 944H1440M0 960H1440M0 976H1440M0 992H1440M0 1008H1440M0 1024H1440" stroke="#c4bfb3" stroke-width="1.5" stroke-dasharray="1.5 14.5" fill="none"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (232, 15, 'v5 Blueprint Ruler', -5280, 13424, 22, '<div id="232-0" data-name="v5 Blueprint Ruler" style="display: flex; flex-direction: column; width: 320px; height: 20px; background-color: #faf9f6; border-bottom: 1px solid #d6d1c6; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 232, 15, 'v5 Blueprint Ruler', -5280, 13424, 22, '<div id="232-0" data-name="v5 Blueprint Ruler" style="display: flex; flex-direction: column; width: 320px; height: 20px; background-color: #faf9f6; border-bottom: 1px solid #d6d1c6; position: relative">
   <div id="232-2" data-name="Labels" style="display: flex; width: 1440px; height: 20px; gap: 56px; padding: 2px 0 0 4px; color: #8a857b; font-family: ''IBM Plex Mono''; font-size: 9px; line-height: 10px">
     <p id="232-3" data-name="0" style="width: 24px">0</p>
     <p id="232-4" data-name="80" style="width: 24px">80</p>
@@ -15623,7 +15623,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <svg id="232-1" data-name="Ticks" style="position: absolute; left: 0; top: 0; width: 1440px; height: 20px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 20" width="1440" height="20"><path d="M0 0V20M8 16V20M16 16V20M24 16V20M32 16V20M40 12V20M48 16V20M56 16V20M64 16V20M72 16V20M80 0V20M88 16V20M96 16V20M104 16V20M112 16V20M120 12V20M128 16V20M136 16V20M144 16V20M152 16V20M160 0V20M168 16V20M176 16V20M184 16V20M192 16V20M200 12V20M208 16V20M216 16V20M224 16V20M232 16V20M240 0V20M248 16V20M256 16V20M264 16V20M272 16V20M280 12V20M288 16V20M296 16V20M304 16V20M312 16V20M320 0V20M328 16V20M336 16V20M344 16V20M352 16V20M360 12V20M368 16V20M376 16V20M384 16V20M392 16V20M400 0V20M408 16V20M416 16V20M424 16V20M432 16V20M440 12V20M448 16V20M456 16V20M464 16V20M472 16V20M480 0V20M488 16V20M496 16V20M504 16V20M512 16V20M520 12V20M528 16V20M536 16V20M544 16V20M552 16V20M560 0V20M568 16V20M576 16V20M584 16V20M592 16V20M600 12V20M608 16V20M616 16V20M624 16V20M632 16V20M640 0V20M648 16V20M656 16V20M664 16V20M672 16V20M680 12V20M688 16V20M696 16V20M704 16V20M712 16V20M720 0V20M728 16V20M736 16V20M744 16V20M752 16V20M760 12V20M768 16V20M776 16V20M784 16V20M792 16V20M800 0V20M808 16V20M816 16V20M824 16V20M832 16V20M840 12V20M848 16V20M856 16V20M864 16V20M872 16V20M880 0V20M888 16V20M896 16V20M904 16V20M912 16V20M920 12V20M928 16V20M936 16V20M944 16V20M952 16V20M960 0V20M968 16V20M976 16V20M984 16V20M992 16V20M1000 12V20M1008 16V20M1016 16V20M1024 16V20M1032 16V20M1040 0V20M1048 16V20M1056 16V20M1064 16V20M1072 16V20M1080 12V20M1088 16V20M1096 16V20M1104 16V20M1112 16V20M1120 0V20M1128 16V20M1136 16V20M1144 16V20M1152 16V20M1160 12V20M1168 16V20M1176 16V20M1184 16V20M1192 16V20M1200 0V20M1208 16V20M1216 16V20M1224 16V20M1232 16V20M1240 12V20M1248 16V20M1256 16V20M1264 16V20M1272 16V20M1280 0V20M1288 16V20M1296 16V20M1304 16V20M1312 16V20M1320 12V20M1328 16V20M1336 16V20M1344 16V20M1352 16V20M1360 0V20M1368 16V20M1376 16V20M1384 16V20M1392 16V20M1400 12V20M1408 16V20M1416 16V20M1424 16V20M1432 16V20M1440 0V20" stroke="#b5afa3" stroke-width="1" fill="none"></path></svg>
 </div>
 ', 21, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (233, 15, 'v5 Mono Nav item', -6640, 11744, 23, '<div id="233-0" data-name="v5 Mono Nav item" style="display: flex; width: 224px; height: 32px; gap: 10px; padding: 0 8px; align-items: center; border-radius: 6px; color: #4d4d4d; font-family: Geist; font-size: 13px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 233, 15, 'v5 Mono Nav item', -6640, 11744, 23, '<div id="233-0" data-name="v5 Mono Nav item" style="display: flex; width: 224px; height: 32px; gap: 10px; padding: 0 8px; align-items: center; border-radius: 6px; color: #4d4d4d; font-family: Geist; font-size: 13px; font-weight: 500">
   <div id="233-1" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; color: #8f8f8f">
     <svg id="233-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
   </div>
@@ -15638,7 +15638,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (233, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (233, 'active', '233-1', 'css', 'color', '#171717');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (233, 'hover', '233-0', 'css', 'background-color', '#fafafa');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (233, 'hover', '233-0', 'css', 'color', '#171717');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (234, 15, 'v5 Blueprint Ruler V', -5320, 13184, 24, '<div id="234-0" data-name="v5 Blueprint Ruler V" style="display: flex; flex-direction: column; width: 20px; height: 200px; background-color: #faf9f6; border-right: 1px solid #d6d1c6; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 234, 15, 'v5 Blueprint Ruler V', -5320, 13184, 24, '<div id="234-0" data-name="v5 Blueprint Ruler V" style="display: flex; flex-direction: column; width: 20px; height: 200px; background-color: #faf9f6; border-right: 1px solid #d6d1c6; position: relative">
   <div id="234-2" data-name="Labels" style="display: flex; flex-direction: column; width: 20px; height: 1024px; gap: 71px; padding: 3px 0 0 1px; color: #8a857b; font-family: ''IBM Plex Mono''; font-size: 8px; line-height: 9px">
     <p id="234-3" data-name="0">0</p>
     <p id="234-4" data-name="80">80</p>
@@ -15657,7 +15657,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <svg id="234-1" data-name="Ticks" style="position: absolute; left: 0; top: 0; width: 20px; height: 1024px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 1024" width="20" height="1024"><path d="M0 0H20M16 8H20M16 16H20M16 24H20M16 32H20M12 40H20M16 48H20M16 56H20M16 64H20M16 72H20M0 80H20M16 88H20M16 96H20M16 104H20M16 112H20M12 120H20M16 128H20M16 136H20M16 144H20M16 152H20M0 160H20M16 168H20M16 176H20M16 184H20M16 192H20M12 200H20M16 208H20M16 216H20M16 224H20M16 232H20M0 240H20M16 248H20M16 256H20M16 264H20M16 272H20M12 280H20M16 288H20M16 296H20M16 304H20M16 312H20M0 320H20M16 328H20M16 336H20M16 344H20M16 352H20M12 360H20M16 368H20M16 376H20M16 384H20M16 392H20M0 400H20M16 408H20M16 416H20M16 424H20M16 432H20M12 440H20M16 448H20M16 456H20M16 464H20M16 472H20M0 480H20M16 488H20M16 496H20M16 504H20M16 512H20M12 520H20M16 528H20M16 536H20M16 544H20M16 552H20M0 560H20M16 568H20M16 576H20M16 584H20M16 592H20M12 600H20M16 608H20M16 616H20M16 624H20M16 632H20M0 640H20M16 648H20M16 656H20M16 664H20M16 672H20M12 680H20M16 688H20M16 696H20M16 704H20M16 712H20M0 720H20M16 728H20M16 736H20M16 744H20M16 752H20M12 760H20M16 768H20M16 776H20M16 784H20M16 792H20M0 800H20M16 808H20M16 816H20M16 824H20M16 832H20M12 840H20M16 848H20M16 856H20M16 864H20M16 872H20M0 880H20M16 888H20M16 896H20M16 904H20M16 912H20M12 920H20M16 928H20M16 936H20M16 944H20M16 952H20M0 960H20M16 968H20M16 976H20M16 984H20M16 992H20M12 1000H20M16 1008H20M16 1016H20M16 1024H20" stroke="#b5afa3" stroke-width="1" fill="none"></path></svg>
 </div>
 ', 16, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (235, 15, 'v5 Mono Input', -6640, 11804, 25, '<div id="235-0" data-name="v5 Mono Input" style="display: flex; width: 280px; height: 32px; gap: 8px; padding: 0 6px 0 10px; align-items: center; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.031); color: #8f8f8f; font-family: Geist; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 235, 15, 'v5 Mono Input', -6640, 11804, 25, '<div id="235-0" data-name="v5 Mono Input" style="display: flex; width: 280px; height: 32px; gap: 8px; padding: 0 6px 0 10px; align-items: center; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.031); color: #8f8f8f; font-family: Geist; font-size: 13px">
   <svg id="235-1" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8f8f8f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
   <p id="235-2" data-name="Search projects…" data-prop="placeholder" style="flex: 1; white-space: nowrap">Search projects…</p>
   <div id="235-3" data-name="Kbd" data-prop="kbd" style="display: flex; height: 20px; gap: 2px; padding: 0 5px; align-items: center; background-color: #fafafa; border: 1px solid #eaeaea; border-radius: 4px; color: #8f8f8f; font-family: ''Geist Mono''; font-size: 11px">
@@ -15670,7 +15670,7 @@ INSERT INTO states (frame, name, position) VALUES (235, 'focus', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (235, 'focus', '235-0', 'css', 'border', '1px solid #171717');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (235, 'focus', '235-0', 'css', 'box-shadow', '0 0 0 3px rgba(23, 23, 23, 0.078)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (235, 'focus', '235-0', 'css', 'color', '#171717');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (236, 15, 'v5 Mono Layer row', -6640, 11864, 26, '<div id="236-0" data-name="v5 Mono Layer row" style="display: flex; width: 240px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 6px; color: #4d4d4d; font-family: Geist; font-size: 13px; font-weight: 400">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 236, 15, 'v5 Mono Layer row', -6640, 11864, 26, '<div id="236-0" data-name="v5 Mono Layer row" style="display: flex; width: 240px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 6px; color: #4d4d4d; font-family: Geist; font-size: 13px; font-weight: 400">
   <div id="236-1" data-name="Icon" data-slot="icon" style="display: flex; width: 14px; height: 14px; color: #8f8f8f">
     <svg id="236-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M3 9h18"></path></svg>
   </div>
@@ -15690,7 +15690,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (236, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (236, 'selected', '236-1', 'css', 'color', '#171717');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (236, 'hover', '236-0', 'css', 'background-color', '#fafafa');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (236, 'hover', '236-0', 'css', 'color', '#171717');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (237, 15, 'Studio Thumb Landing', -6720, 7844, 27, '<div id="237-0" data-name="Studio Thumb Landing" style="display: flex; flex-direction: column; width: 300px; height: 188px; background-color: #f7f3ec; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 237, 15, 'Studio Thumb Landing', -6720, 7844, 27, '<div id="237-0" data-name="Studio Thumb Landing" style="display: flex; flex-direction: column; width: 300px; height: 188px; background-color: #f7f3ec; font-family: Inter">
   <div id="237-1" data-name="Nav" style="display: flex; padding: 10px 14px; align-items: center; justify-content: space-between">
     <p id="237-2" data-name="Tidewater" style="color: #1f2a24; font-family: Fraunces; font-size: 8px; font-weight: 600">Tidewater</p>
     <div id="237-3" data-name="Box" style="display: flex; gap: 8px; align-items: center">
@@ -15722,7 +15722,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 23, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (238, 15, 'v5 Mono Avatar stack', -6640, 11924, 28, '<div id="238-0" data-name="v5 Mono Avatar stack" style="display: flex; width: 78px; height: 24px; align-items: center; position: relative; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 238, 15, 'v5 Mono Avatar stack', -6640, 11924, 28, '<div id="238-0" data-name="v5 Mono Avatar stack" style="display: flex; width: 78px; height: 24px; align-items: center; position: relative; font-family: Geist">
   <V5MonoAvatar id="238-1" data-name="a1" of="230-0" initials="SR" style="position: absolute; left: 0; top: 0; background: #E3E3E3"/>
   <V5MonoAvatar id="238-2" data-name="a2" of="230-0" initials="LP" style="position: absolute; left: 18px; top: 0; background: #D6D6D6"/>
   <V5MonoAvatar id="238-3" data-name="a3" of="230-0" initials="MC" style="position: absolute; left: 36px; top: 0; background: #C9C9C9"/>
@@ -15731,7 +15731,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (239, 15, 'Studio Thumb Dashboard', -6400, 7844, 29, '<div id="239-0" data-name="Studio Thumb Dashboard" style="display: flex; width: 300px; height: 188px; background-color: #ffffff; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 239, 15, 'Studio Thumb Dashboard', -6400, 7844, 29, '<div id="239-0" data-name="Studio Thumb Dashboard" style="display: flex; width: 300px; height: 188px; background-color: #ffffff; font-family: Inter">
   <div id="239-1" data-name="Side" style="display: flex; flex-direction: column; width: 52px; gap: 5px; padding: 10px 7px; background-color: #f7f8fa; border-right: 1px solid #eceef2">
     <div id="239-2" data-name="Box" style="display: flex; flex-direction: column; width: 22px; height: 6px; background-color: #5b5bd6; border-radius: 2px"></div>
     <div id="239-3" data-name="Box" style="display: flex; flex-direction: column; height: 6px"></div>
@@ -15769,7 +15769,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 28, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (240, 15, 'Studio Thumb Checkout', -6080, 7844, 30, '<div id="240-0" data-name="Studio Thumb Checkout" style="display: flex; flex-direction: column; width: 300px; height: 188px; background-color: #ffffff; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 240, 15, 'Studio Thumb Checkout', -6080, 7844, 30, '<div id="240-0" data-name="Studio Thumb Checkout" style="display: flex; flex-direction: column; width: 300px; height: 188px; background-color: #ffffff; font-family: Inter">
   <div id="240-1" data-name="Top" style="display: flex; padding: 9px 14px; align-items: center; justify-content: space-between; border-bottom: 1px solid #eef0f3">
     <p id="240-2" data-name="northwind" style="color: #0b0d12; font-size: 8px; font-weight: 700; letter-spacing: -0.16px">northwind</p>
     <div id="240-3" data-name="Box" style="display: flex; gap: 4px; align-items: center">
@@ -15822,7 +15822,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 37, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (241, 15, 'Studio Thumb Mobile', -5760, 7844, 31, '<div id="241-0" data-name="Studio Thumb Mobile" style="display: flex; flex-direction: column; width: 96px; height: 188px; background-color: #0e1b2c; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 241, 15, 'Studio Thumb Mobile', -5760, 7844, 31, '<div id="241-0" data-name="Studio Thumb Mobile" style="display: flex; flex-direction: column; width: 96px; height: 188px; background-color: #0e1b2c; font-family: Inter">
   <div id="241-1" data-name="Status" style="display: flex; padding: 6px 8px 4px; justify-content: space-between">
     <p id="241-2" data-name="9:41" style="color: #ffffff; font-size: 4px; font-weight: 600">9:41</p>
     <div id="241-3" data-name="Box" style="display: flex; flex-direction: column; width: 12px; height: 3px; background-color: #ffffff; border-radius: 2px"></div>
@@ -15857,7 +15857,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 25, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (242, 15, 'Vapor Thumb Dashboard', -5680, 9700, 32, '<div id="242-0" data-name="Vapor Thumb Dashboard" style="display: flex; width: 288px; height: 180px; background-color: #f7f8fa; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 242, 15, 'Vapor Thumb Dashboard', -5680, 9700, 32, '<div id="242-0" data-name="Vapor Thumb Dashboard" style="display: flex; width: 288px; height: 180px; background-color: #f7f8fa; font-family: Inter">
   <div id="242-1" data-name="Side" style="display: flex; flex-direction: column; width: 52px; gap: 6px; padding: 10px 8px; background-color: #14161c">
     <div id="242-2" data-name="Box" style="display: flex; flex-direction: column; width: 14px; height: 14px; background-image: linear-gradient(135deg, #7c5cff, #3da9fc); border-radius: 4px"></div>
     <div id="242-3" data-name="Box" style="display: flex; flex-direction: column; height: 4px"></div>
@@ -15891,7 +15891,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 24, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (243, 15, 'Vapor Thumb Landing', -5370, 9700, 33, '<div id="243-0" data-name="Vapor Thumb Landing" style="display: flex; flex-direction: column; width: 288px; height: 180px; background-color: #f4efe6; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 243, 15, 'Vapor Thumb Landing', -5370, 9700, 33, '<div id="243-0" data-name="Vapor Thumb Landing" style="display: flex; flex-direction: column; width: 288px; height: 180px; background-color: #f4efe6; font-family: Inter">
   <div id="243-1" data-name="Nav" style="display: flex; padding: 9px 14px; align-items: center; justify-content: space-between">
     <p id="243-2" data-name="Brewline" style="color: #2b1d14; font-family: Fraunces; font-size: 9px; font-weight: 700">Brewline</p>
     <div id="243-3" data-name="Box" style="display: flex; gap: 6px; align-items: center">
@@ -15918,7 +15918,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 18, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (244, 15, 'Vapor Thumb Pricing', -5680, 9900, 34, '<div id="244-0" data-name="Vapor Thumb Pricing" style="display: flex; flex-direction: column; width: 288px; height: 180px; gap: 10px; padding: 16px 18px; align-items: center; background-color: #0e1116; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 244, 15, 'Vapor Thumb Pricing', -5680, 9900, 34, '<div id="244-0" data-name="Vapor Thumb Pricing" style="display: flex; flex-direction: column; width: 288px; height: 180px; gap: 10px; padding: 16px 18px; align-items: center; background-color: #0e1116; font-family: Inter">
   <p id="244-1" data-name="Simple pricing for growing teams" style="color: #ffffff; font-size: 11px; font-weight: 700; letter-spacing: -0.22px">Simple pricing for growing teams</p>
   <div id="244-2" data-name="Plans" style="display: flex; width: 100%; flex: 1; gap: 6px">
     <div id="244-3" data-name="Box" style="display: flex; flex-direction: column; flex: 1; gap: 4px; padding: 8px; background-color: #171b22; border: 0.5px solid #2a303b; border-radius: 6px">
@@ -15947,7 +15947,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 23, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (245, 15, 'Vapor Thumb Checkout', -5370, 9900, 35, '<div id="245-0" data-name="Vapor Thumb Checkout" style="display: flex; width: 288px; height: 180px; background-color: #ffffff; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 245, 15, 'Vapor Thumb Checkout', -5370, 9900, 35, '<div id="245-0" data-name="Vapor Thumb Checkout" style="display: flex; width: 288px; height: 180px; background-color: #ffffff; font-family: Inter">
   <div id="245-1" data-name="Form" style="display: flex; flex-direction: column; flex: 1; gap: 6px; padding: 12px">
     <p id="245-2" data-name="Checkout" style="color: #111111; font-size: 10px; font-weight: 700; letter-spacing: -0.2px">Checkout</p>
     <div id="245-3" data-name="Box" style="display: flex; flex-direction: column; width: 50px; height: 3px; background-color: #d4d4d8; border-radius: 2px"></div>
@@ -15984,7 +15984,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 27, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (246, 15, 'Vapor Thumb Mobile', -5680, 10100, 36, '<div id="246-0" data-name="Vapor Thumb Mobile" style="display: flex; flex-direction: column; width: 96px; height: 190px; gap: 7px; padding: 10px 8px; background-color: #fff6ee; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 246, 15, 'Vapor Thumb Mobile', -5680, 10100, 36, '<div id="246-0" data-name="Vapor Thumb Mobile" style="display: flex; flex-direction: column; width: 96px; height: 190px; gap: 7px; padding: 10px 8px; background-color: #fff6ee; font-family: Inter">
   <div id="246-1" data-name="Box" style="display: flex; align-items: center; justify-content: space-between">
     <p id="246-2" data-name="Today" style="color: #3b1f0e; font-size: 8px; font-weight: 700">Today</p>
     <div id="246-3" data-name="Box" style="display: flex; flex-direction: column; width: 12px; height: 12px; background-color: #fdba74; border-radius: 999px"></div>
@@ -16003,7 +16003,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <div id="246-13" data-name="Tab bar" style="display: flex; flex-direction: column; height: 14px; background-color: #3b1f0e; border-radius: 999px"></div>
 </div>
 ', 14, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (247, 15, 'v5 Blueprint Button', -6640, 13184, 37, '<div id="247-0" data-name="v5 Blueprint Button" data-width="120" style="display: flex; width: fit-content; height: 32px; gap: 6px; padding: 0 12px; align-items: center; justify-content: center; background-color: #ff5b00; border: 1px solid #e04f00; border-radius: 3px; box-shadow: 0 1px 0 0 rgba(34, 34, 34, 0.251); color: #1a1a1a; font-family: ''IBM Plex Sans''; font-size: 13px; font-weight: 500">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 247, 15, 'v5 Blueprint Button', -6640, 13184, 37, '<div id="247-0" data-name="v5 Blueprint Button" data-width="120" style="display: flex; width: fit-content; height: 32px; gap: 6px; padding: 0 12px; align-items: center; justify-content: center; background-color: #ff5b00; border: 1px solid #e04f00; border-radius: 3px; box-shadow: 0 1px 0 0 rgba(34, 34, 34, 0.251); color: #1a1a1a; font-family: ''IBM Plex Sans''; font-size: 13px; font-weight: 500">
   <div id="247-1" data-name="Icon" data-prop="icon" data-slot="icon" hidden style="display: flex; width: 14px; height: 14px">
     <svg id="247-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
   </div>
@@ -16030,7 +16030,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (247, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (247, 'size=sm', '247-0', 'css', 'gap', '5px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (247, 'size=sm', '247-0', 'css', 'height', '26px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (247, 'size=sm', '247-0', 'css', 'padding', '0 8px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (248, 15, 'v5 Mono Thumb landing', -6200, 11584, 38, '<div id="248-0" data-name="v5 Mono Thumb landing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 14px; padding: 12px 16px 0; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 248, 15, 'v5 Mono Thumb landing', -6200, 11584, 38, '<div id="248-0" data-name="v5 Mono Thumb landing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 14px; padding: 12px 16px 0; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
   <div id="248-1" data-name="Nav" style="display: flex; height: 14px; gap: 10px; align-items: center">
     <div id="248-2" data-name="Box" style="display: flex; flex-direction: column; width: 10px; height: 10px; background-color: #171717; border-radius: 3px"></div>
     <p id="248-3" data-name="Fieldnote" style="font-size: 7px; font-weight: 600">Fieldnote</p>
@@ -16068,7 +16068,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 29, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (249, 15, 'v5 Mono Thumb dashboard', -6200, 11824, 39, '<div id="249-0" data-name="v5 Mono Thumb dashboard" style="display: flex; width: 320px; height: 200px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 249, 15, 'v5 Mono Thumb dashboard', -6200, 11824, 39, '<div id="249-0" data-name="v5 Mono Thumb dashboard" style="display: flex; width: 320px; height: 200px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
   <div id="249-1" data-name="Side" style="display: flex; flex-direction: column; width: 64px; gap: 6px; padding: 10px 8px; background-color: #fafafa; border-right: 1px solid #efefef">
     <div id="249-2" data-name="Box" style="display: flex; gap: 4px; align-items: center">
       <div id="249-3" data-name="Box" style="display: flex; flex-direction: column; width: 8px; height: 8px; background-color: #171717; border-radius: 2px"></div>
@@ -16105,7 +16105,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 26, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (250, 15, 'v5 Mono Thumb pricing', -6200, 12064, 40, '<div id="250-0" data-name="v5 Mono Thumb pricing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 12px; padding: 18px 16px 0; align-items: center; background-color: #fafafa; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 250, 15, 'v5 Mono Thumb pricing', -6200, 12064, 40, '<div id="250-0" data-name="v5 Mono Thumb pricing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 12px; padding: 18px 16px 0; align-items: center; background-color: #fafafa; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
   <p id="250-1" data-name="Simple, usage-based pricing" style="font-size: 12px; font-weight: 600; letter-spacing: -0.36px">Simple, usage-based pricing</p>
   <div id="250-2" data-name="Box" style="display: flex; height: 11px; gap: 1px; padding: 1px; background-color: #ededed; border-radius: 3px">
     <div id="250-3" data-name="Box" style="display: flex; flex-direction: column; width: 26px; background-color: #ffffff; border-radius: 2px; box-shadow: 0 1px 1px 0 rgba(0, 0, 0, 0.059)"></div>
@@ -16139,7 +16139,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 27, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (251, 15, 'v5 Mono Thumb mobile', -6200, 12304, 41, '<div id="251-0" data-name="v5 Mono Thumb mobile" style="display: flex; width: 320px; height: 200px; gap: 12px; padding: 20px 16px 0; align-items: flex-start; justify-content: center; background-color: #f5f5f5; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 251, 15, 'v5 Mono Thumb mobile', -6200, 12304, 41, '<div id="251-0" data-name="v5 Mono Thumb mobile" style="display: flex; width: 320px; height: 200px; gap: 12px; padding: 20px 16px 0; align-items: flex-start; justify-content: center; background-color: #f5f5f5; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
   <div id="251-1" data-name="Phone A" style="display: flex; flex-direction: column; width: 84px; height: 176px; gap: 6px; padding: 8px 7px; background-color: #ffffff; border: 1px solid #e5e5e5; border-radius: 12px; box-shadow: 0 8px 20px 0 rgba(0, 0, 0, 0.071)">
     <div id="251-2" data-name="Box" style="display: flex; align-items: center; justify-content: space-between">
       <p id="251-3" data-name="9:41" style="font-size: 5px; font-weight: 600">9:41</p>
@@ -16201,7 +16201,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 46, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (252, 15, 'v5 Mono Thumb checkout', -5840, 11584, 42, '<div id="252-0" data-name="v5 Mono Thumb checkout" style="display: flex; width: 320px; height: 200px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 252, 15, 'v5 Mono Thumb checkout', -5840, 11584, 42, '<div id="252-0" data-name="v5 Mono Thumb checkout" style="display: flex; width: 320px; height: 200px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 6px; box-shadow: 0 4px 14px 0 rgba(0, 0, 0, 0.051); color: #171717; font-family: Geist">
   <div id="252-1" data-name="Form" style="display: flex; flex-direction: column; flex: 1; gap: 6px; padding: 12px 14px">
     <div id="252-2" data-name="Box" style="display: flex; gap: 4px; align-items: center">
       <div id="252-3" data-name="Box" style="display: flex; flex-direction: column; width: 8px; height: 8px; background-color: #171717; border-radius: 2px"></div>
@@ -16253,7 +16253,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 37, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (253, 15, 'v5 Blueprint Tag', -6640, 13244, 43, '<div id="253-0" data-name="v5 Blueprint Tag" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 5px; padding: 0 6px; align-items: center; background-color: #eae7e0; border: 1px solid #d6d1c6; border-radius: 2px; color: #4a4843; font-family: ''IBM Plex Mono''; font-size: 10px; font-weight: 500; letter-spacing: 0.6px; text-transform: uppercase">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 253, 15, 'v5 Blueprint Tag', -6640, 13244, 43, '<div id="253-0" data-name="v5 Blueprint Tag" data-width="80" style="display: flex; width: fit-content; height: 20px; gap: 5px; padding: 0 6px; align-items: center; background-color: #eae7e0; border: 1px solid #d6d1c6; border-radius: 2px; color: #4a4843; font-family: ''IBM Plex Mono''; font-size: 10px; font-weight: 500; letter-spacing: 0.6px; text-transform: uppercase">
   <div id="253-1" data-name="Dot" data-prop="dot" hidden style="display: flex; flex-direction: column; width: 6px; height: 6px; background-color: #4a4843; border-radius: 3px"></div>
   <p id="253-2" data-name="Label" data-prop="label" style="line-height: normal; white-space: nowrap">Draft</p>
 </div>
@@ -16274,13 +16274,13 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (253, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (253, 'variant=dark', '253-0', 'css', 'background-color', '#222222');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (253, 'variant=dark', '253-0', 'css', 'border', '1px solid #222222');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (253, 'variant=dark', '253-0', 'css', 'color', '#f2f0eb');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (254, 15, 'Studio Avatar stack', -5940, 7764, 44, '<div id="254-0" data-name="Studio Avatar stack" style="display: flex; flex-direction: column; width: 50px; height: 20px; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 254, 15, 'Studio Avatar stack', -5940, 7764, 44, '<div id="254-0" data-name="Studio Avatar stack" style="display: flex; flex-direction: column; width: 50px; height: 20px; position: relative">
   <StudioAvatar id="254-1" data-name="a1" of="213-0" initials="MC" style="position: absolute; left: 0; top: 0; background: #0D99FF"/>
   <StudioAvatar id="254-2" data-name="a2" of="213-0" initials="LP" style="position: absolute; left: 15px; top: 0; background: #14AE5C"/>
   <StudioAvatar id="254-3" data-name="a3" of="213-0" initials="SR" style="position: absolute; left: 30px; top: 0; background: #F24822"/>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (255, 15, 'v5 Blueprint Avatar', -6640, 13284, 45, '<div id="255-0" data-name="v5 Blueprint Avatar" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #3a3936; border: 1.5px solid #faf9f6; border-radius: 12px; color: #faf9f6; font-family: ''IBM Plex Sans''; font-size: 9.5px; font-weight: 600; letter-spacing: 0.19px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 255, 15, 'v5 Blueprint Avatar', -6640, 13284, 45, '<div id="255-0" data-name="v5 Blueprint Avatar" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #3a3936; border: 1.5px solid #faf9f6; border-radius: 12px; color: #faf9f6; font-family: ''IBM Plex Sans''; font-size: 9.5px; font-weight: 600; letter-spacing: 0.19px">
   <p id="255-1" data-name="Initials" data-prop="initials">MC</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -16297,7 +16297,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (255, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (255, 'tone=orange', '255-0', 'css', 'background-color', '#ff5b00');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (255, 'tone=orange', '255-0', 'css', 'color', '#1a1a1a');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (255, 'tone=rose', '255-0', 'css', 'background-color', '#b4594a');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (256, 15, 'Studio Project card', -6720, 8064, 46, '<div id="256-0" data-name="Studio Project card" style="display: flex; flex-direction: column; width: 332px; height: 256px; background-color: #ffffff; border: 1px solid #e6e6e6; border-radius: 12px; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 256, 15, 'Studio Project card', -6720, 8064, 46, '<div id="256-0" data-name="Studio Project card" style="display: flex; flex-direction: column; width: 332px; height: 256px; background-color: #ffffff; border: 1px solid #e6e6e6; border-radius: 12px; font-family: Inter">
   <div id="256-1" data-name="Cover" style="display: flex; height: 196px; padding: 0 16px; align-items: flex-end; justify-content: center; background-color: #f5f5f5; border-bottom: 1px solid #ebebeb; position: relative">
     <div id="256-2" data-name="Thumb" data-slot="thumb" style="display: flex; width: 300px; height: 180px; align-items: flex-start; justify-content: center; border-radius: 6px 6px 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.059), 0 4px 12px 0 rgba(0, 0, 0, 0.059); overflow: hidden">
       <StudioThumbLanding id="256-3" of="237-0"/>
@@ -16317,7 +16317,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (256, 'hover', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (256, 'hover', '256-0', 'css', 'border', '1px solid #0d99ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (256, 'hover', '256-0', 'css', 'box-shadow', '0 0 0 1px #0d99ff, 0 8px 24px 0 rgba(13, 153, 255, 0.122)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (257, 15, 'Vapor Comment', -6080, 9700, 47, '<div id="257-0" data-name="Vapor Comment" data-height="132" style="display: flex; width: 300px; height: fit-content; gap: 10px; padding: 12px; background-color: #ffffff; border: 1px solid rgba(0, 0, 0, 0.059); border-radius: 10px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.039); font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 257, 15, 'Vapor Comment', -6080, 9700, 47, '<div id="257-0" data-name="Vapor Comment" data-height="132" style="display: flex; width: 300px; height: fit-content; gap: 10px; padding: 12px; background-color: #ffffff; border: 1px solid rgba(0, 0, 0, 0.059); border-radius: 10px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.039); font-family: Inter; letter-spacing: -0.16px">
   <div id="257-1" data-name="Avatar" data-slot="avatar" style="display: flex; width: 24px; height: 24px">
     <VaporAvatar id="257-2" data-name="avatar" of="221-0" color="pink" initials="SR" style="width: 24px; height: 24px"/>
   </div>
@@ -16348,7 +16348,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (257, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (257, 'selected', '257-0', 'css', 'box-shadow', '0 0 0 3px rgba(10, 132, 255, 0.122)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (257, 'resolved', '257-0', 'css', 'background-color', 'rgba(255, 255, 255, 0.6)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (257, 'resolved', '257-10', 'css', 'color', '#8e8e93');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (258, 15, 'Vapor Project card', -6080, 9900, 48, '<div id="258-0" data-name="Vapor Project card" data-height="262" style="display: flex; flex-direction: column; width: 344px; height: fit-content; gap: 10px; padding: 8px 8px 12px; background-color: #ffffff; border: 1px solid rgba(0, 0, 0, 0.059); border-radius: 14px; box-shadow: 0 1px 2px 0 rgba(20, 30, 60, 0.051), 0 8px 24px 0 rgba(20, 30, 60, 0.059); position: relative; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 258, 15, 'Vapor Project card', -6080, 9900, 48, '<div id="258-0" data-name="Vapor Project card" data-height="262" style="display: flex; flex-direction: column; width: 344px; height: fit-content; gap: 10px; padding: 8px 8px 12px; background-color: #ffffff; border: 1px solid rgba(0, 0, 0, 0.059); border-radius: 14px; box-shadow: 0 1px 2px 0 rgba(20, 30, 60, 0.051), 0 8px 24px 0 rgba(20, 30, 60, 0.059); position: relative; font-family: Inter; letter-spacing: -0.16px">
   <div id="258-1" data-name="Thumb" data-slot="thumb" style="display: flex; width: 328px; height: 212px; align-items: center; justify-content: center; background-image: linear-gradient(160deg, #eef3fb, #f6f0f7); border: 0.5px solid rgba(0, 0, 0, 0.059); border-radius: 8px; overflow: hidden">
     <VaporThumbLanding id="258-2" of="243-0" style="width: 288px; height: 180px; border-radius: 6px; box-shadow: 0 0 0 0.5px rgba(0,0,0,0.10), 0 6px 18px rgba(30,40,80,0.14)"/>
   </div>
@@ -16376,7 +16376,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (258, 'selected', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (258, 'selected', '258-0', 'css', 'border', '1px solid rgba(10, 132, 255, 0.6)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (258, 'selected', '258-0', 'css', 'box-shadow', '0 0 0 4px rgba(10, 132, 255, 0.141), 0 12px 32px 0 rgba(20, 30, 60, 0.102)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (259, 15, 'Vapor Toolbar', -6080, 10190, 49, '<div id="259-0" data-name="Vapor Toolbar" data-width="300" style="display: flex; width: fit-content; height: 44px; gap: 2px; padding: 6px; align-items: center; background-color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.902); border-radius: 12px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.122), 0 8px 28px 0 rgba(30, 40, 80, 0.161), 0 2px 6px 0 rgba(30, 40, 80, 0.078); color: #3a3a3c">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 259, 15, 'Vapor Toolbar', -6080, 10190, 49, '<div id="259-0" data-name="Vapor Toolbar" data-width="300" style="display: flex; width: fit-content; height: 44px; gap: 2px; padding: 6px; align-items: center; background-color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.902); border-radius: 12px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.122), 0 8px 28px 0 rgba(30, 40, 80, 0.161), 0 2px 6px 0 rgba(30, 40, 80, 0.078); color: #3a3a3c">
   <div id="259-1" data-name="Move" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; background-color: #0a84ff; border-radius: 8px; box-shadow: 0 1px 2px 0 rgba(10, 132, 255, 0.4); color: #ffffff">
     <svg id="259-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" width="16" height="16"><path d="M5 3l14 7-6 1.6L10 18z"></path></svg>
   </div>
@@ -16403,7 +16403,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (259, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (259, 'tool=comment', '259-7', 'css', 'background-color', '#0a84ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (259, 'tool=comment', '259-7', 'css', 'box-shadow', '0 1px 2px 0 rgba(10, 132, 255, 0.4)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (259, 'tool=comment', '259-7', 'css', 'color', '#ffffff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (260, 15, 'v5 Blueprint Avatar stack', -6580, 13284, 50, '<div id="260-0" data-name="v5 Blueprint Avatar stack" style="display: flex; flex-direction: column; width: 84px; height: 24px; position: relative">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 260, 15, 'v5 Blueprint Avatar stack', -6580, 13284, 50, '<div id="260-0" data-name="v5 Blueprint Avatar stack" style="display: flex; flex-direction: column; width: 84px; height: 24px; position: relative">
   <V5BlueprintAvatar id="260-1" data-name="a1" of="255-0" initials="MC" style="position: absolute; left: 0; top: 0"/>
   <V5BlueprintAvatar id="260-2" data-name="a2" of="255-0" tone="sand" initials="LP" style="position: absolute; left: 18px; top: 0"/>
   <V5BlueprintAvatar id="260-3" data-name="a3" of="255-0" tone="olive" initials="JR" style="position: absolute; left: 36px; top: 0"/>
@@ -16412,13 +16412,13 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 6, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (261, 15, 'Vapor Pin', -6080, 10260, 51, '<div id="261-0" data-name="Vapor Pin" style="display: flex; width: 26px; height: 26px; align-items: center; justify-content: center; background-color: #0a84ff; border: 2px solid #ffffff; border-radius: 13px 13px 13px 3px; box-shadow: 0 4px 10px 0 rgba(10, 60, 140, 0.302); color: #ffffff">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 261, 15, 'Vapor Pin', -6080, 10260, 51, '<div id="261-0" data-name="Vapor Pin" style="display: flex; width: 26px; height: 26px; align-items: center; justify-content: center; background-color: #0a84ff; border: 2px solid #ffffff; border-radius: 13px 13px 13px 3px; box-shadow: 0 4px 10px 0 rgba(10, 60, 140, 0.302); color: #ffffff">
   <p id="261-1" data-name="3" data-prop="n" style="font-family: Inter; font-size: 11px; font-weight: 600">3</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO states (frame, name, position) VALUES (261, 'muted', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (261, 'muted', '261-0', 'css', 'background-color', '#8e8e93');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (262, 15, 'Vapor Agent cursor', -6030, 10260, 52, '<div id="262-0" data-name="Vapor Agent cursor" data-width="200" data-height="44" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; gap: 2px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 262, 15, 'Vapor Agent cursor', -6030, 10260, 52, '<div id="262-0" data-name="Vapor Agent cursor" data-width="200" data-height="44" style="display: flex; flex-direction: column; width: fit-content; height: fit-content; gap: 2px">
   <svg id="262-1" data-name="Arrow" style="width: 16px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 18" fill="none" width="16" height="18"><path d="M1.5 1.5 14 8.2l-5.6 1.4-2.6 5.6L1.5 1.5Z" fill="#ff9f0a" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"></path></svg>
   <div id="262-6" data-name="Offset" style="display: flex; padding: 0 0 0 12px">
     <div id="262-2" data-name="Label" style="display: flex; gap: 6px; padding: 4px 9px 4px 4px; align-items: center; background-color: #ff9f0a; border: 1px solid rgba(255, 255, 255, 0.702); border-radius: 999px; box-shadow: 0 4px 12px 0 rgba(255, 140, 0, 0.349); color: #ffffff">
@@ -16432,7 +16432,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 11, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (263, 15, 'v5 Blueprint Nav item', -6640, 13334, 53, '<div id="263-0" data-name="v5 Blueprint Nav item" style="display: flex; width: 216px; height: 32px; gap: 10px; padding: 0 8px 0 10px; align-items: center; border: 1px solid rgba(0, 0, 0, 0); border-radius: 3px; color: #4a4843; font-family: ''IBM Plex Sans''; font-size: 13px; font-weight: 400">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 263, 15, 'v5 Blueprint Nav item', -6640, 13334, 53, '<div id="263-0" data-name="v5 Blueprint Nav item" style="display: flex; width: 216px; height: 32px; gap: 10px; padding: 0 8px 0 10px; align-items: center; border: 1px solid rgba(0, 0, 0, 0); border-radius: 3px; color: #4a4843; font-family: ''IBM Plex Sans''; font-size: 13px; font-weight: 400">
   <div id="263-1" data-name="Icon" data-slot="icon" style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: #8a857b">
     <svg id="263-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>
   </div>
@@ -16450,7 +16450,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (263, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (263, 'active', '263-1', 'css', 'color', '#ff5b00');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (263, 'hover', '263-0', 'css', 'background-color', '#e9e6df');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (263, 'hover', '263-0', 'css', 'color', '#222222');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (264, 15, 'v5 Blueprint Input', -6640, 13384, 54, '<div id="264-0" data-name="v5 Blueprint Input" style="display: flex; width: 280px; height: 32px; gap: 8px; padding: 0 6px 0 10px; align-items: center; background-color: #ffffff; border: 1px solid #d6d1c6; border-radius: 3px; color: #8a857b; font-family: ''IBM Plex Sans''; font-size: 13px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 264, 15, 'v5 Blueprint Input', -6640, 13384, 54, '<div id="264-0" data-name="v5 Blueprint Input" style="display: flex; width: 280px; height: 32px; gap: 8px; padding: 0 6px 0 10px; align-items: center; background-color: #ffffff; border: 1px solid #d6d1c6; border-radius: 3px; color: #8a857b; font-family: ''IBM Plex Sans''; font-size: 13px">
   <svg id="264-1" data-name="Search" data-prop="icon" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8a857b" stroke-width="2" stroke-linecap="round" width="14" height="14"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
   <p id="264-2" data-name="Value" data-prop="placeholder" style="flex: 1; white-space: nowrap">Search projects, screens, people…</p>
   <div id="264-3" data-name="Kbd" data-prop="kbd" style="display: flex; flex-direction: column; padding: 1px 5px; background-color: #f7f5f0; border: 1px solid #d6d1c6; border-radius: 2px; color: #6e6a62; font-family: ''IBM Plex Mono''; font-size: 10px; line-height: 14px">
@@ -16462,7 +16462,7 @@ INSERT INTO states (frame, name, position) VALUES (264, 'focus', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (264, 'focus', '264-0', 'css', 'border', '1px solid #2547f5');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (264, 'focus', '264-0', 'css', 'box-shadow', '0 0 0 3px rgba(37, 71, 245, 0.149)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (264, 'focus', '264-0', 'css', 'color', '#222222');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (265, 15, 'Studio Comment', -6360, 8064, 55, '<div id="265-0" data-name="Studio Comment" data-height="120" style="display: flex; width: 288px; height: fit-content; gap: 8px; padding: 12px 16px; background-color: #ffffff; color: #1e1e1e; font-family: Inter; font-size: 11px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 265, 15, 'Studio Comment', -6360, 8064, 55, '<div id="265-0" data-name="Studio Comment" data-height="120" style="display: flex; width: 288px; height: fit-content; gap: 8px; padding: 12px 16px; background-color: #ffffff; color: #1e1e1e; font-family: Inter; font-size: 11px">
   <StudioAvatar id="265-1" data-name="Avatar" of="213-0" initials="SR" data-prop="avatar" style="width: 24px; height: 24px; background: #F24822; border-radius: 12px; font-size: 10px"/>
   <div id="265-2" data-name="Agent mark" data-prop="agent" hidden style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #f3ebff; border-radius: 12px">
     <div id="265-3" data-name="Claude mark" style="display: flex; flex-direction: column; width: 13px; height: 13px; overflow: hidden">
@@ -16491,14 +16491,14 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (265, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (265, 'resolved', '265-1', 'css', 'opacity', '0.5');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (265, 'resolved', '265-10', 'css', 'color', '#8c8c8c');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (265, 'resolved', '265-10', 'css', 'text-decoration', 'none');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (266, 15, 'v5 Blueprint Label', -6640, 13434, 56, '<div id="266-0" data-name="v5 Blueprint Label" style="display: flex; width: 216px; height: 20px; gap: 8px; align-items: center; color: #6e6a62; font-family: ''IBM Plex Mono''; font-size: 10px; font-weight: 500; letter-spacing: 0.8px; text-transform: uppercase">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 266, 15, 'v5 Blueprint Label', -6640, 13434, 56, '<div id="266-0" data-name="v5 Blueprint Label" style="display: flex; width: 216px; height: 20px; gap: 8px; align-items: center; color: #6e6a62; font-family: ''IBM Plex Mono''; font-size: 10px; font-weight: 500; letter-spacing: 0.8px; text-transform: uppercase">
   <p id="266-1" data-name="Index" data-prop="index" style="color: #ff5b00">01</p>
   <p id="266-2" data-name="Text" data-prop="text" style="color: #222222; white-space: nowrap">Pages</p>
   <div id="266-3" data-name="Rule" style="display: flex; flex-direction: column; flex: 1; height: 1px; background-color: #d6d1c6"></div>
   <p id="266-4" data-name="Meta" data-prop="meta" style="color: #8a857b; white-space: nowrap">03</p>
 </div>
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (267, 15, 'v5 Blueprint Layer row', -6640, 13474, 57, '<div id="267-0" data-name="v5 Blueprint Layer row" style="display: flex; width: 232px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; border-radius: 2px; color: #3a3936; font-family: ''IBM Plex Sans''; font-size: 12.5px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 267, 15, 'v5 Blueprint Layer row', -6640, 13474, 57, '<div id="267-0" data-name="v5 Blueprint Layer row" style="display: flex; width: 232px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; border-radius: 2px; color: #3a3936; font-family: ''IBM Plex Sans''; font-size: 12.5px">
   <svg id="267-1" data-name="Chevron" data-prop="chevron" style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8a857b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><path d="m6 9 6 6 6-6"></path></svg>
   <div id="267-2" data-name="Icon" data-slot="icon" style="display: flex; width: 14px; height: 14px; color: #8a857b">
     <svg id="267-3" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" width="14" height="14"><rect x="3" y="4" width="18" height="16" rx="1"></rect><path d="M3 9h18"></path></svg>
@@ -16520,7 +16520,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (267, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (267, 'selected', '267-6', 'css', 'color', '#c9d2ff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (267, 'hover', '267-0', 'css', 'background-color', '#e9e6df');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (267, 'depth=nested', '267-0', 'css', 'padding', '0 8px 0 26px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (268, 15, 'v5 Blueprint Comment', -6320, 13184, 58, '<div id="268-0" data-name="v5 Blueprint Comment" data-height="132" style="display: flex; width: 320px; height: fit-content; gap: 10px; padding: 14px 16px; background-color: #faf9f6; border-bottom: 1px solid #e2ded5; color: #222222; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 268, 15, 'v5 Blueprint Comment', -6320, 13184, 58, '<div id="268-0" data-name="v5 Blueprint Comment" data-height="132" style="display: flex; width: 320px; height: fit-content; gap: 10px; padding: 14px 16px; background-color: #faf9f6; border-bottom: 1px solid #e2ded5; color: #222222; font-family: ''IBM Plex Sans''">
   <div id="268-1" data-name="Pin" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; background-color: #ff5b00; border-radius: 11px 11px 11px 2px; color: #1a1a1a; font-family: ''IBM Plex Mono''; font-size: 10px; font-weight: 600">
     <p id="268-11" data-name="Pin no" data-prop="pin">4</p>
   </div>
@@ -16556,7 +16556,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (268, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (268, 'variant=reply', '268-1', 'css', 'font-size', '8.5px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (268, 'variant=reply', '268-1', 'css', 'height', '18px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (268, 'variant=reply', '268-1', 'css', 'width', '18px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (269, 15, 'Studio Toolbar', -6360, 8204, 59, '<div id="269-0" data-name="Studio Toolbar" style="display: flex; width: 244px; height: 44px; gap: 2px; padding: 0 8px; align-items: center; background-color: #ffffff; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.059), 0 4px 16px 0 rgba(0, 0, 0, 0.102), 0 1px 3px 0 rgba(0, 0, 0, 0.059)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 269, 15, 'Studio Toolbar', -6360, 8204, 59, '<div id="269-0" data-name="Studio Toolbar" style="display: flex; width: 244px; height: 44px; gap: 2px; padding: 0 8px; align-items: center; background-color: #ffffff; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.059), 0 4px 16px 0 rgba(0, 0, 0, 0.102), 0 1px 3px 0 rgba(0, 0, 0, 0.059)">
   <StudioIconButton id="269-1" data-name="move" of="211-0" state="active" style="width: 32px; height: 32px; border-radius: 8px"/>
   <StudioIconButton id="269-2" data-name="hand" of="211-0" style="width: 32px; height: 32px; border-radius: 8px">
     <svg id="269-4" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"></path><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path></svg>
@@ -16580,7 +16580,7 @@ INSERT INTO states (frame, name, position) VALUES (269, 'mode=comment', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (269, 'mode=comment', '269-1', 'state', '', 'default');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (269, 'mode=comment', '269-11', 'css', 'background', '#0D99FF');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (269, 'mode=comment', '269-11', 'css', 'color', '#FFFFFF');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (270, 15, 'v5 Mono Project card', -5840, 11824, 60, '<div id="270-0" data-name="v5 Mono Project card" style="display: flex; flex-direction: column; width: 362px; height: 276px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 8px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.031); position: relative; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 270, 15, 'v5 Mono Project card', -5840, 11824, 60, '<div id="270-0" data-name="v5 Mono Project card" style="display: flex; flex-direction: column; width: 362px; height: 276px; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 8px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.031); position: relative; color: #171717; font-family: Geist">
   <div id="270-1" data-name="Thumb" data-slot="thumb" style="display: flex; height: 200px; padding: 16px 20px 0; background-color: #fafafa; border-bottom: 1px solid #eaeaea; overflow: hidden">
     <V5MonoThumbLanding id="270-2" of="248-0" style="flex: 1; height: 184px; border: 1px solid #EAEAEA; border-bottom: 0; border-radius: 6px 6px 0 0; box-shadow: 0 4px 14px rgba(0,0,0,0.05)"/>
   </div>
@@ -16600,7 +16600,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (270, 'hover', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (270, 'hover', '270-0', 'css', 'border', '1px solid #d4d4d4');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (270, 'hover', '270-0', 'css', 'box-shadow', '0 8px 24px 0 rgba(0, 0, 0, 0.059), 0 1px 2px 0 rgba(0, 0, 0, 0.039)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (271, 15, 'v5 Mono Comment', -5840, 12144, 61, '<div id="271-0" data-name="v5 Mono Comment" data-height="120" style="display: flex; width: 320px; height: fit-content; gap: 10px; padding: 12px 16px; background-color: #ffffff; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 271, 15, 'v5 Mono Comment', -5840, 12144, 61, '<div id="271-0" data-name="v5 Mono Comment" data-height="120" style="display: flex; width: 320px; height: fit-content; gap: 10px; padding: 12px 16px; background-color: #ffffff; color: #171717; font-family: Geist">
   <V5MonoAvatar id="271-1" data-name="avatar" of="230-0" initials="SR"/>
   <div id="271-2" data-name="Body" style="display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 4px">
     <div id="271-3" data-name="Head" style="display: flex; gap: 6px; align-items: center">
@@ -16630,7 +16630,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (271, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (271, 'resolved', '271-0', 'css', 'opacity', '0.75');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (271, 'resolved', '271-11', 'css', 'color', '#8f8f8f');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (271, 'resolved', '271-11', 'css', 'text-decoration', 'line-through');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (272, 15, 'Vapor Segmented', -6480, 10300, 62, '<div id="272-0" data-name="Vapor Segmented" data-width="200" style="display: flex; width: fit-content; height: 28px; gap: 2px; padding: 2px; align-items: center; background-color: rgba(118, 118, 128, 0.122); border-radius: 8px; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 272, 15, 'Vapor Segmented', -6480, 10300, 62, '<div id="272-0" data-name="Vapor Segmented" data-width="200" style="display: flex; width: fit-content; height: 28px; gap: 2px; padding: 2px; align-items: center; background-color: rgba(118, 118, 128, 0.122); border-radius: 8px; font-family: Inter; letter-spacing: -0.16px">
   <div id="272-1" data-name="One" style="display: flex; height: 24px; padding: 0 12px; align-items: center; background-color: #ffffff; border-radius: 6px; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.102), 0 0 0 0.5px rgba(0, 0, 0, 0.059)">
     <p id="272-2" data-name="All" data-prop="one" style="color: #1d1d1f; font-size: 12px; font-weight: 500; white-space: nowrap">All</p>
   </div>
@@ -16649,7 +16649,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (272, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (272, 'pick=two', '272-3', 'css', 'background-color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (272, 'pick=two', '272-3', 'css', 'box-shadow', '0 1px 2px 0 rgba(0, 0, 0, 0.102), 0 0 0 0.5px rgba(0, 0, 0, 0.059)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (272, 'pick=two', '272-4', 'css', 'color', '#1d1d1f');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (273, 15, 'v5 Mono Toolbar', -5840, 12304, 63, '<div id="273-0" data-name="v5 Mono Toolbar" data-width="260" style="display: flex; width: fit-content; height: 40px; gap: 2px; padding: 4px; align-items: center; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 8px; box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.059), 0 1px 2px 0 rgba(0, 0, 0, 0.039); color: #4d4d4d; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 273, 15, 'v5 Mono Toolbar', -5840, 12304, 63, '<div id="273-0" data-name="v5 Mono Toolbar" data-width="260" style="display: flex; width: fit-content; height: 40px; gap: 2px; padding: 4px; align-items: center; background-color: #ffffff; border: 1px solid #eaeaea; border-radius: 8px; box-shadow: 0 4px 12px 0 rgba(0, 0, 0, 0.059), 0 1px 2px 0 rgba(0, 0, 0, 0.039); color: #4d4d4d; font-family: Geist">
   <div id="273-1" data-name="Move" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; background-color: #171717; border-radius: 6px; color: #ffffff">
     <svg id="273-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M4.04 4.04 10.5 20l2.36-6.64L19.5 11 4.04 4.04Z"></path></svg>
   </div>
@@ -16677,7 +16677,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (273, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (273, 'tool=comment', '273-1', 'css', 'color', '#4d4d4d');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (273, 'tool=comment', '273-9', 'css', 'background-color', '#171717');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (273, 'tool=comment', '273-9', 'css', 'color', '#ffffff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (274, 15, 'v5 Blueprint Toolbar', -6640, 13524, 64, '<div id="274-0" data-name="v5 Blueprint Toolbar" data-width="360" style="display: flex; width: fit-content; height: 44px; gap: 2px; padding: 6px; align-items: center; background-color: #222222; border-radius: 6px; box-shadow: 0 12px 28px 0 rgba(34, 34, 34, 0.22), 0 2px 4px 0 rgba(34, 34, 34, 0.18); color: #c9c5bc">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 274, 15, 'v5 Blueprint Toolbar', -6640, 13524, 64, '<div id="274-0" data-name="v5 Blueprint Toolbar" data-width="360" style="display: flex; width: fit-content; height: 44px; gap: 2px; padding: 6px; align-items: center; background-color: #222222; border-radius: 6px; box-shadow: 0 12px 28px 0 rgba(34, 34, 34, 0.22), 0 2px 4px 0 rgba(34, 34, 34, 0.18); color: #c9c5bc">
   <div id="274-1" data-name="Move" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; background-color: #ff5b00; border-radius: 4px; color: #1a1a1a">
     <svg id="274-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" width="16" height="16"><path d="M4 3l7 17 2.5-7.5L21 10z"></path></svg>
   </div>
@@ -16713,7 +16713,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (274, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (274, 'tool=comment', '274-1', 'css', 'color', '#c9c5bc');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (274, 'tool=comment', '274-9', 'css', 'background-color', '#ff5b00');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (274, 'tool=comment', '274-9', 'css', 'color', '#1a1a1a');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (275, 15, 'v5 Studio · Projects', -4840, 7684, 65, '<div id="275-0" data-name="v5 Studio · Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #1e1e1e; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 275, 15, 'v5 Studio · Projects', -4840, 7684, 65, '<div id="275-0" data-name="v5 Studio · Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #1e1e1e; font-family: Inter">
   <div id="275-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 240px; gap: 4px; padding: 8px; background-color: #ffffff; border-right: 1px solid #e6e6e6">
     <div id="275-2" data-name="Team switcher" style="display: flex; height: 40px; gap: 8px; padding: 0 8px; align-items: center; border-radius: 8px">
       <div id="275-3" data-name="Box" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #1e1e1e; border-radius: 6px; color: #ffffff">
@@ -17090,7 +17090,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 277, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (276, 15, 'v5 Blueprint Mini landing', -5920, 13184, 66, '<div id="276-0" data-name="v5 Blueprint Mini landing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 14px; padding: 10px 14px; background-color: #f4eee3; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 276, 15, 'v5 Blueprint Mini landing', -5920, 13184, 66, '<div id="276-0" data-name="v5 Blueprint Mini landing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 14px; padding: 10px 14px; background-color: #f4eee3; font-family: ''IBM Plex Sans''">
   <div id="276-1" data-name="Nav" style="display: flex; gap: 10px; align-items: center; color: #5a4e3c; font-size: 6px">
     <p id="276-2" data-name="fieldnote" style="color: #2b2117; font-family: Fraunces; font-size: 9px; font-weight: 600">fieldnote</p>
     <div id="276-3" data-name="Box" style="display: flex; flex-direction: column; flex: 1"></div>
@@ -17125,7 +17125,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 24, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (277, 15, 'v5 Blueprint Mini dashboard', -5920, 13424, 67, '<div id="277-0" data-name="v5 Blueprint Mini dashboard" style="display: flex; width: 320px; height: 200px; background-color: #ffffff; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 277, 15, 'v5 Blueprint Mini dashboard', -5920, 13424, 67, '<div id="277-0" data-name="v5 Blueprint Mini dashboard" style="display: flex; width: 320px; height: 200px; background-color: #ffffff; font-family: Inter">
   <div id="277-1" data-name="Side" style="display: flex; flex-direction: column; width: 56px; gap: 6px; padding: 10px 8px; background-color: #0f1a2e">
     <div id="277-2" data-name="Box" style="display: flex; flex-direction: column; width: 14px; height: 14px; background-color: #3dd68c; border-radius: 4px"></div>
     <div id="277-3" data-name="Box" style="display: flex; flex-direction: column; width: 32px; height: 3px; background-color: #3a4a66; border-radius: 2px"></div>
@@ -17162,7 +17162,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 26, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (278, 15, 'v5 Blueprint Mini mobile', -5920, 13664, 68, '<div id="278-0" data-name="v5 Blueprint Mini mobile" style="display: flex; width: 320px; height: 200px; gap: 14px; padding: 18px 0 0; justify-content: center; background-color: #1f2b26; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 278, 15, 'v5 Blueprint Mini mobile', -5920, 13664, 68, '<div id="278-0" data-name="v5 Blueprint Mini mobile" style="display: flex; width: 320px; height: 200px; gap: 14px; padding: 18px 0 0; justify-content: center; background-color: #1f2b26; font-family: Inter">
   <div id="278-1" data-name="Phone 1" style="display: flex; flex-direction: column; width: 96px; height: 200px; gap: 7px; padding: 10px 8px; background-color: #f3f1ec; border: 3px solid #0e1512; border-radius: 14px 14px 0 0">
     <div id="278-2" data-name="Box" style="display: flex; justify-content: space-between; color: #0e1512; font-size: 5px; font-weight: 600">
       <p id="278-3" data-name="9:41">9:41</p>
@@ -17212,7 +17212,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 35, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (279, 15, 'v5 Blueprint Mini pricing', -5920, 13904, 69, '<div id="279-0" data-name="v5 Blueprint Mini pricing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 10px; padding: 14px 14px 0; align-items: center; background-color: #eef0ff; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 279, 15, 'v5 Blueprint Mini pricing', -5920, 13904, 69, '<div id="279-0" data-name="v5 Blueprint Mini pricing" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 10px; padding: 14px 14px 0; align-items: center; background-color: #eef0ff; font-family: Inter">
   <p id="279-1" data-name="PRICING" style="color: #5b5bd6; font-size: 5.5px; font-weight: 600; letter-spacing: 0.55px">PRICING</p>
   <p id="279-2" data-name="Plans that scale with your pallets" style="color: #16163f; font-size: 14px; font-weight: 700; letter-spacing: -0.28px">Plans that scale with your pallets</p>
   <div id="279-3" data-name="Plans" style="display: flex; width: 100%; flex: 1; gap: 6px">
@@ -17249,7 +17249,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 28, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (280, 15, 'v5 Mono App sidebar', -5440, 11584, 70, '<div id="280-0" data-name="v5 Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 1024px; background-color: #fafafa; border-right: 1px solid #eaeaea; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 280, 15, 'v5 Mono App sidebar', -5440, 11584, 70, '<div id="280-0" data-name="v5 Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 1024px; background-color: #fafafa; border-right: 1px solid #eaeaea; color: #171717; font-family: Geist">
   <div id="280-1" data-name="Team switcher" style="display: flex; height: 56px; gap: 10px; padding: 0 16px; align-items: center; border-bottom: 1px solid #eaeaea">
     <div id="280-2" data-name="Box" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #171717; border-radius: 6px; color: #ffffff">
       <div id="280-3" data-name="Logo" style="display: flex; flex-direction: column; width: 16px; height: 9px; overflow: hidden">
@@ -17321,7 +17321,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 53, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (281, 15, 'v5 Mono · Projects', -4760, 11584, 71, '<div id="281-0" data-name="v5 Mono · Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 281, 15, 'v5 Mono · Projects', -4760, 11584, 71, '<div id="281-0" data-name="v5 Mono · Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
   <V5MonoAppSidebar id="281-1" of="280-0" style="height: 1024px"/>
   <div id="281-2" data-name="Main" style="display: flex; flex-direction: column; flex: 1; min-width: 0">
     <V5MonoTopbar id="281-3" of="282-0" style="width: 100%"/>
@@ -17581,7 +17581,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 182, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (282, 15, 'v5 Mono Topbar', -6640, 12684, 72, '<div id="282-0" data-name="v5 Mono Topbar" style="display: flex; width: 1200px; height: 56px; gap: 12px; padding: 0 24px 0 32px; align-items: center; background-color: #ffffff; border-bottom: 1px solid #eaeaea; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 282, 15, 'v5 Mono Topbar', -6640, 12684, 72, '<div id="282-0" data-name="v5 Mono Topbar" style="display: flex; width: 1200px; height: 56px; gap: 12px; padding: 0 24px 0 32px; align-items: center; background-color: #ffffff; border-bottom: 1px solid #eaeaea; color: #171717; font-family: Geist">
   <p id="282-1" data-name="Halcyon Labs" data-prop="parent" style="color: #8f8f8f; font-size: 13px">Halcyon Labs</p>
   <svg id="282-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#d4d4d4" stroke-width="2" stroke-linecap="round" width="14" height="14"><path d="M16 3 8 21"></path></svg>
   <p id="282-3" data-name="Projects" data-prop="title" style="font-size: 13px; font-weight: 500">Projects</p>
@@ -17595,7 +17595,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 10, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (283, 15, 'v5 Blueprint Screen thumb', -6320, 13364, 73, '<div id="283-0" data-name="v5 Blueprint Screen thumb" style="display: flex; flex-direction: column; width: 320px; height: 222px; gap: 6px; position: relative; color: #6e6a62; font-family: ''IBM Plex Mono''; font-size: 10.5px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 283, 15, 'v5 Blueprint Screen thumb', -6320, 13364, 73, '<div id="283-0" data-name="v5 Blueprint Screen thumb" style="display: flex; flex-direction: column; width: 320px; height: 222px; gap: 6px; position: relative; color: #6e6a62; font-family: ''IBM Plex Mono''; font-size: 10.5px">
   <div id="283-1" data-name="Head" style="display: flex; height: 16px; gap: 6px; align-items: center">
     <p id="283-2" data-name="Name" data-prop="name" style="color: #3a3936; white-space: nowrap">landing.html</p>
     <div id="283-3" data-name="Box" style="display: flex; flex-direction: column; flex: 1"></div>
@@ -17650,7 +17650,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (283, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (283, 'agent', '283-18', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (283, 'agent', '283-5', 'css', 'border', '1.5px solid #ff5b00');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (283, 'agent', '283-5', 'css', 'box-shadow', '0 0 0 4px rgba(255, 91, 0, 0.141), 0 8px 20px 0 rgba(34, 34, 34, 0.078)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (284, 15, 'v5 Blueprint Project card', -6320, 13644, 74, '<div id="284-0" data-name="v5 Blueprint Project card" data-height="318" style="display: flex; flex-direction: column; width: 360px; height: fit-content; background-color: #faf9f6; border: 1px solid #d6d1c6; border-radius: 3px; box-shadow: 0 1px 0 0 rgba(34, 34, 34, 0.039); color: #222222; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 284, 15, 'v5 Blueprint Project card', -6320, 13644, 74, '<div id="284-0" data-name="v5 Blueprint Project card" data-height="318" style="display: flex; flex-direction: column; width: 360px; height: fit-content; background-color: #faf9f6; border: 1px solid #d6d1c6; border-radius: 3px; box-shadow: 0 1px 0 0 rgba(34, 34, 34, 0.039); color: #222222; font-family: ''IBM Plex Sans''">
   <div id="284-1" data-name="Thumb" style="display: flex; height: 232px; padding: 20px 22px 0; background-color: #ece9e2; border-bottom: 1px solid #d6d1c6; position: relative; overflow: hidden">
     <V5BlueprintGrid id="284-2" of="231-0" style="position: absolute; left: 0; top: 0; width: 360px; height: 232px; background: rgba(0,0,0,0)"/>
     <p id="284-3" data-name="Code" data-prop="code" style="position: absolute; left: 8px; top: 5px; color: #8a857b; font-family: ''IBM Plex Mono''; font-size: 9.5px; letter-spacing: 0.57px">P—014</p>
@@ -17688,7 +17688,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (284, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (284, 'agent', '284-15', 'css', 'top', '3px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (284, 'agent', '284-15', 'hidden', '', 'false');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (284, 'agent', '284-4', 'css', 'color', 'rgba(0, 0, 0, 0)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (285, 15, 'v5 Mono · Canvas', -3240, 11584, 75, '<div id="285-0" data-name="v5 Mono · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 285, 15, 'v5 Mono · Canvas', -3240, 11584, 75, '<div id="285-0" data-name="v5 Mono · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
   <div id="285-1" data-name="Editor bar" style="display: flex; height: 48px; gap: 12px; padding: 0 12px 0 14px; align-items: center; background-color: #ffffff; border-bottom: 1px solid #eaeaea">
     <div id="285-2" data-name="Box" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #171717; border-radius: 6px; color: #ffffff">
       <div id="285-3" data-name="Logo" style="display: flex; flex-direction: column; width: 16px; height: 9px; overflow: hidden">
@@ -17949,7 +17949,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 190, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (286, 15, 'v5 Blueprint Sidebar', -5120, 13484, 76, '<div id="286-0" data-name="v5 Blueprint Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 20px; padding: 12px; background-color: #ebe8e1; border-right: 1px solid #d6d1c6; color: #222222; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 286, 15, 'v5 Blueprint Sidebar', -5120, 13484, 76, '<div id="286-0" data-name="v5 Blueprint Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 20px; padding: 12px; background-color: #ebe8e1; border-right: 1px solid #d6d1c6; color: #222222; font-family: ''IBM Plex Sans''">
   <div id="286-1" data-name="Team switcher" style="display: flex; gap: 10px; padding: 6px; align-items: center; background-color: #faf9f6; border: 1px solid #d6d1c6; border-radius: 3px">
     <div id="286-2" data-name="Mark" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; background-color: #222222; border-radius: 3px; color: #ff5b00">
       <div id="286-3" data-name="Logo" style="display: flex; flex-direction: column; width: 20px; height: 11px; overflow: hidden">
@@ -18056,7 +18056,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 82, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (287, 15, 'v5 Studio · Canvas', -3320, 7684, 77, '<div id="287-0" data-name="v5 Studio · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #f5f5f5; position: relative; color: #1e1e1e; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 287, 15, 'v5 Studio · Canvas', -3320, 7684, 77, '<div id="287-0" data-name="v5 Studio · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #f5f5f5; position: relative; color: #1e1e1e; font-family: Inter">
   <div id="287-1" data-name="Section" style="display: flex; flex-direction: column; position: absolute; left: 296px; top: 400px; width: 840px; height: 290px; background-color: rgba(255, 255, 255, 0.549); border: 1px solid #e0e0e0; border-radius: 4px"></div>
   <div id="287-2" data-name="Section label" style="display: flex; flex-direction: column; position: absolute; left: 304px; top: 408px; padding: 2px 6px; background-color: #e6e6e6; border-radius: 4px; color: #5c5c5c; font-size: 11px; font-weight: 500">
     <p id="287-3" data-name="Booking flow">Booking flow</p>
@@ -18587,7 +18587,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 394, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (288, 15, 'v5 Blueprint · Projects', -4760, 13184, 78, '<div id="288-0" data-name="v5 Blueprint · Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #f2f0eb; position: relative; color: #222222; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 288, 15, 'v5 Blueprint · Projects', -4760, 13184, 78, '<div id="288-0" data-name="v5 Blueprint · Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #f2f0eb; position: relative; color: #222222; font-family: ''IBM Plex Sans''">
   <V5BlueprintSidebar id="288-1" data-name="Sidebar" of="286-0" style="height: 1024px"/>
   <div id="288-2" data-name="Main" style="display: flex; flex-direction: column; flex: 1; min-width: 0">
     <div id="288-3" data-name="Top bar" style="display: flex; height: 52px; gap: 12px; padding: 0 24px 0 40px; align-items: center; background-color: #f2f0eb; border-bottom: 1px solid #d6d1c6">
@@ -18856,7 +18856,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 205, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (289, 15, 'v5 Mono · Canvas · Comments', -1720, 11584, 79, '<div id="289-0" data-name="v5 Mono · Canvas · Comments" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 289, 15, 'v5 Mono · Canvas · Comments', -1720, 11584, 79, '<div id="289-0" data-name="v5 Mono · Canvas · Comments" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
   <div id="289-1" data-name="Editor" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #ffffff; overflow: hidden; color: #171717; font-family: Geist">
     <div id="289-58" data-name="Editor bar" style="display: flex; height: 48px; gap: 12px; padding: 0 12px 0 14px; align-items: center; background-color: #ffffff; border-bottom: 1px solid #eaeaea">
       <div id="289-59" data-name="Box" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #171717; border-radius: 6px; color: #ffffff">
@@ -19516,7 +19516,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 470, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (290, 15, 'v5 Blueprint Mini kanban', -5920, 14144, 80, '<div id="290-0" data-name="v5 Blueprint Mini kanban" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 8px; padding: 10px 12px 0; background-color: #f7f6fb; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 290, 15, 'v5 Blueprint Mini kanban', -5920, 14144, 80, '<div id="290-0" data-name="v5 Blueprint Mini kanban" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 8px; padding: 10px 12px 0; background-color: #f7f6fb; font-family: Inter">
   <div id="290-1" data-name="Box" style="display: flex; gap: 6px; align-items: center; color: #1e1b3a; font-size: 8px; font-weight: 700">
     <div id="290-2" data-name="Box" style="display: flex; flex-direction: column; width: 10px; height: 10px; background-color: #6d5ef5; border-radius: 5px"></div>
     <p id="290-3" data-name="Pipeline">Pipeline</p>
@@ -19570,7 +19570,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 38, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (291, 15, 'v5 Blueprint Mini recipes', -5920, 14384, 81, '<div id="291-0" data-name="v5 Blueprint Mini recipes" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 8px; padding: 12px 14px 0; background-color: #1c1712; font-family: ''DM Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 291, 15, 'v5 Blueprint Mini recipes', -5920, 14384, 81, '<div id="291-0" data-name="v5 Blueprint Mini recipes" style="display: flex; flex-direction: column; width: 320px; height: 200px; gap: 8px; padding: 12px 14px 0; background-color: #1c1712; font-family: ''DM Sans''">
   <div id="291-1" data-name="Box" style="display: flex; gap: 6px; align-items: center; color: #a89a88; font-size: 6px">
     <p id="291-2" data-name="kiln" style="color: #f3e9dc; font-family: Fraunces; font-size: 11px; font-weight: 600; font-style: italic">kiln</p>
     <div id="291-3" data-name="Box" style="display: flex; flex-direction: column; flex: 1"></div>
@@ -19599,7 +19599,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 22, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (292, 15, 'v5 Studio · Canvas · Comments', -1800, 7684, 82, '<div id="292-0" data-name="v5 Studio · Canvas · Comments" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #f5f5f5; position: relative; color: #1e1e1e; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 292, 15, 'v5 Studio · Canvas · Comments', -1800, 7684, 82, '<div id="292-0" data-name="v5 Studio · Canvas · Comments" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #f5f5f5; position: relative; color: #1e1e1e; font-family: Inter">
   <div id="292-1" data-name="Section" style="display: flex; flex-direction: column; position: absolute; left: 296px; top: 400px; width: 840px; height: 290px; background-color: rgba(255, 255, 255, 0.549); border: 1px solid #e0e0e0; border-radius: 4px"></div>
   <div id="292-2" data-name="Section label" style="display: flex; flex-direction: column; position: absolute; left: 304px; top: 408px; padding: 2px 6px; background-color: #e6e6e6; border-radius: 4px; color: #5c5c5c; font-size: 11px; font-weight: 500">
     <p id="292-3" data-name="Booking flow">Booking flow</p>
@@ -20140,7 +20140,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 487, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (293, 15, 'v5 Blueprint Phone welcome', -5560, 13184, 83, '<div id="293-0" data-name="v5 Blueprint Phone welcome" style="display: flex; flex-direction: column; width: 168px; height: 346px; gap: 10px; padding: 14px 14px 16px; background-color: #1f2b26; color: #f3f1ec; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 293, 15, 'v5 Blueprint Phone welcome', -5560, 13184, 83, '<div id="293-0" data-name="v5 Blueprint Phone welcome" style="display: flex; flex-direction: column; width: 168px; height: 346px; gap: 10px; padding: 14px 14px 16px; background-color: #1f2b26; color: #f3f1ec; font-family: Inter">
   <div id="293-1" data-name="Box" style="display: flex; justify-content: space-between; font-size: 7px; font-weight: 600">
     <p id="293-2" data-name="9:41">9:41</p>
     <p id="293-3" data-name="5G">5G</p>
@@ -20161,7 +20161,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <p id="293-15" data-name="I already have one · Log in" style="color: #a8b5ae; font-size: 7.5px; text-align: center">I already have one · Log in</p>
 </div>
 ', 16, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (294, 15, 'v5 Mono · Agent connect', -200, 11584, 84, '<div id="294-0" data-name="v5 Mono · Agent connect" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 294, 15, 'v5 Mono · Agent connect', -200, 11584, 84, '<div id="294-0" data-name="v5 Mono · Agent connect" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
   <div id="294-1" data-name="v5 Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 1024px; background-color: #fafafa; border-right: 1px solid #eaeaea; overflow: hidden; color: #171717; font-family: Geist">
     <div id="294-136" data-name="Team switcher" style="display: flex; height: 56px; gap: 10px; padding: 0 16px; align-items: center; border-bottom: 1px solid #eaeaea">
       <div id="294-137" data-name="Box" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #171717; border-radius: 6px; color: #ffffff">
@@ -20447,7 +20447,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 198, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (295, 15, 'v5 Blueprint Phone home', -5560, 13564, 85, '<div id="295-0" data-name="v5 Blueprint Phone home" style="display: flex; flex-direction: column; width: 168px; height: 346px; gap: 10px; padding: 14px 12px 0; background-color: #f3f1ec; color: #0e1512; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 295, 15, 'v5 Blueprint Phone home', -5560, 13564, 85, '<div id="295-0" data-name="v5 Blueprint Phone home" style="display: flex; flex-direction: column; width: 168px; height: 346px; gap: 10px; padding: 14px 12px 0; background-color: #f3f1ec; color: #0e1512; font-family: Inter">
   <div id="295-1" data-name="Box" style="display: flex; justify-content: space-between; font-size: 7px; font-weight: 600">
     <p id="295-2" data-name="9:41">9:41</p>
     <p id="295-3" data-name="5G">5G</p>
@@ -20497,7 +20497,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 36, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (296, 15, 'v5 Blueprint Phone verify', -5560, 13944, 86, '<div id="296-0" data-name="v5 Blueprint Phone verify" style="display: flex; flex-direction: column; width: 168px; height: 346px; gap: 10px; padding: 14px 14px 16px; background-color: #d8f07a; color: #0e1512; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 296, 15, 'v5 Blueprint Phone verify', -5560, 13944, 86, '<div id="296-0" data-name="v5 Blueprint Phone verify" style="display: flex; flex-direction: column; width: 168px; height: 346px; gap: 10px; padding: 14px 14px 16px; background-color: #d8f07a; color: #0e1512; font-family: Inter">
   <div id="296-1" data-name="Box" style="display: flex; justify-content: space-between; font-size: 7px; font-weight: 600">
     <p id="296-2" data-name="9:41">9:41</p>
     <p id="296-3" data-name="5G">5G</p>
@@ -20519,7 +20519,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 16, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (297, 15, 'v5 Blueprint · Canvas', -3240, 13184, 87, '<div id="297-0" data-name="v5 Blueprint · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #f2f0eb; color: #222222; font-family: ''IBM Plex Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 297, 15, 'v5 Blueprint · Canvas', -3240, 13184, 87, '<div id="297-0" data-name="v5 Blueprint · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #f2f0eb; color: #222222; font-family: ''IBM Plex Sans''">
   <div id="297-1" data-name="Top bar" style="display: flex; height: 48px; gap: 12px; padding: 0 12px; align-items: center; background-color: #faf9f6; border-bottom: 1px solid #d6d1c6">
     <div id="297-2" data-name="Home" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; background-color: #222222; border-radius: 3px; color: #ff5b00">
       <div id="297-3" data-name="Logo" style="display: flex; flex-direction: column; width: 20px; height: 11px; overflow: hidden">
@@ -20671,7 +20671,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 116, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (298, 15, 'v5 Vapor · Agent connect', -40, 9700, 88, '<div id="298-0" data-name="v5 Vapor · Agent connect" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 298, 15, 'v5 Vapor · Agent connect', -40, 9700, 88, '<div id="298-0" data-name="v5 Vapor · Agent connect" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
   <VaporWallpaper id="298-1" data-name="Wallpaper" of="214-0" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px"/>
   <div id="298-2" data-name="Window" style="display: flex; position: absolute; left: 24px; top: 24px; width: 1392px; height: 976px; border: 0.5px solid rgba(0, 0, 0, 0.22); border-radius: 14px; box-shadow: 0 40px 90px 0 rgba(40, 50, 110, 0.278), 0 12px 30px 0 rgba(40, 50, 110, 0.141); overflow: hidden">
     <div id="298-3" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; gap: 14px; padding: 18px 12px 12px; background-color: rgba(255, 255, 255, 0.62); border-right: 0.5px solid rgba(0, 0, 0, 0.102)">
@@ -20809,7 +20809,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 93, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (299, 15, 'Vapor Step', -5040, 9700, 89, '<div id="299-0" data-name="Vapor Step" data-height="48" style="display: flex; width: 216px; height: fit-content; gap: 10px; padding: 8px; align-items: flex-start; border-radius: 8px; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 299, 15, 'Vapor Step', -5040, 9700, 89, '<div id="299-0" data-name="Vapor Step" data-height="48" style="display: flex; width: 216px; height: fit-content; gap: 10px; padding: 8px; align-items: flex-start; border-radius: 8px; font-family: Inter; letter-spacing: -0.16px">
   <div id="299-1" data-name="Marker" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; background-color: rgba(255, 255, 255, 0.6); border: 1.5px solid #c7c7cc; border-radius: 999px; color: #8e8e93">
     <p id="299-2" data-name="2" data-prop="n" style="font-size: 11px; font-weight: 600">2</p>
     <svg id="299-3" data-name="Check" data-prop="check" hidden style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><path d="M20 6 9 17l-5-5"></path></svg>
@@ -20833,7 +20833,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (299, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (299, 'done', '299-1', 'css', 'border', '1.5px solid #30d158');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (299, 'done', '299-1', 'css', 'color', '#ffffff');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (299, 'done', '299-5', 'css', 'color', '#1d1d1f');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (300, 15, 'v5 Studio · Connect agent', -280, 7684, 90, '<div id="300-0" data-name="v5 Studio · Connect agent" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; background-color: #f5f5f5; color: #1e1e1e; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 300, 15, 'v5 Studio · Connect agent', -280, 7684, 90, '<div id="300-0" data-name="v5 Studio · Connect agent" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; background-color: #f5f5f5; color: #1e1e1e; font-family: Inter">
   <div id="300-1" data-name="Topbar" style="display: flex; width: 100%; height: 52px; gap: 10px; padding: 0 20px; align-items: center; background-color: #ffffff; border-bottom: 1px solid #e6e6e6; font-size: 12px">
     <div id="300-2" data-name="Logo" style="display: flex; flex-direction: column; width: 22px; height: 12px; overflow: hidden; color: #1e1e1e">
       <svg id="300-147" data-name="Mark" style="width: 34px; height: 19px" xmlns="http://www.w3.org/2000/svg" viewBox="85 275 855 475" width="34" height="19"><path fill="currentColor" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -21038,7 +21038,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 150, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (301, 15, 'v5 Mono · Billing', 1320, 11584, 91, '<div id="301-0" data-name="v5 Mono · Billing" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 301, 15, 'v5 Mono · Billing', 1320, 11584, 91, '<div id="301-0" data-name="v5 Mono · Billing" style="display: flex; width: 1440px; height: 1024px; background-color: #ffffff; color: #171717; font-family: Geist">
   <div id="301-1" data-name="v5 Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 1024px; background-color: #fafafa; border-right: 1px solid #eaeaea; overflow: hidden; color: #171717; font-family: Geist">
     <div id="301-88" data-name="Team switcher" style="display: flex; height: 56px; gap: 10px; padding: 0 16px; align-items: center; border-bottom: 1px solid #eaeaea">
       <div id="301-89" data-name="Box" style="display: flex; width: 24px; height: 24px; align-items: center; justify-content: center; background-color: #171717; border-radius: 6px; color: #ffffff">
@@ -21249,7 +21249,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 150, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (302, 15, 'v5 Vapor · Projects', -4600, 9700, 92, '<div id="302-0" data-name="v5 Vapor · Projects" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 302, 15, 'v5 Vapor · Projects', -4600, 9700, 92, '<div id="302-0" data-name="v5 Vapor · Projects" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
   <VaporWallpaper id="302-1" data-name="Wallpaper" of="214-0" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px"/>
   <div id="302-2" data-name="Window" style="display: flex; position: absolute; left: 24px; top: 24px; width: 1392px; height: 976px; border: 0.5px solid rgba(0, 0, 0, 0.22); border-radius: 14px; box-shadow: 0 40px 90px 0 rgba(40, 50, 110, 0.278), 0 12px 30px 0 rgba(40, 50, 110, 0.141); overflow: hidden">
     <div id="302-3" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; gap: 14px; padding: 18px 12px 12px; background-color: rgba(255, 255, 255, 0.62); border-right: 0.5px solid rgba(0, 0, 0, 0.102)">
@@ -21441,7 +21441,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 159, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (303, 15, 'v5 Vapor · Canvas', -3080, 9700, 93, '<div id="303-0" data-name="v5 Vapor · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 303, 15, 'v5 Vapor · Canvas', -3080, 9700, 93, '<div id="303-0" data-name="v5 Vapor · Canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
   <VaporWallpaper id="303-1" data-name="Wallpaper" of="214-0" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px"/>
   <div id="303-2" data-name="Window" style="display: flex; position: absolute; left: 24px; top: 24px; width: 1392px; height: 976px; border: 0.5px solid rgba(0, 0, 0, 0.22); border-radius: 14px; box-shadow: 0 40px 90px 0 rgba(40, 50, 110, 0.278), 0 12px 30px 0 rgba(40, 50, 110, 0.141); overflow: hidden">
     <div id="303-3" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; gap: 12px; padding: 18px 12px 12px; background-color: rgba(255, 255, 255, 0.62); border-right: 0.5px solid rgba(0, 0, 0, 0.102)">
@@ -21750,7 +21750,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 228, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (304, 15, 'v5 Vapor · Canvas · Comments', -1560, 9700, 94, '<div id="304-0" data-name="v5 Vapor · Canvas · Comments" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 304, 15, 'v5 Vapor · Canvas · Comments', -1560, 9700, 94, '<div id="304-0" data-name="v5 Vapor · Canvas · Comments" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #e9eef8; position: relative; color: #1d1d1f; font-family: Inter; letter-spacing: -0.16px">
   <VaporWallpaper id="304-1" data-name="Wallpaper" of="214-0" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px"/>
   <div id="304-2" data-name="Window" style="display: flex; position: absolute; left: 24px; top: 24px; width: 1392px; height: 976px; border: 0.5px solid rgba(0, 0, 0, 0.22); border-radius: 14px; box-shadow: 0 40px 90px 0 rgba(40, 50, 110, 0.278), 0 12px 30px 0 rgba(40, 50, 110, 0.141); overflow: hidden">
     <div id="304-3" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; gap: 12px; padding: 18px 12px 12px; background-color: rgba(255, 255, 255, 0.62); border-right: 0.5px solid rgba(0, 0, 0, 0.102)">
@@ -21999,18 +21999,18 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 290, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (305, 15, 'Logo', -6685, 7468, 95, '<div id="305-0" data-name="Logo" style="display: flex; flex-direction: column; width: 34px; height: 19px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 305, 15, 'Logo', -6685, 7468, 95, '<div id="305-0" data-name="Logo" style="display: flex; flex-direction: column; width: 34px; height: 19px">
   <svg id="305-1" data-name="Mark" style="width: 34px; height: 19px" xmlns="http://www.w3.org/2000/svg" viewBox="85 275 855 475" width="34" height="19"><path fill="currentColor" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (306, 15, 'Agent icons', -6606, 7471, 96, '<div id="306-0" data-name="Agent icons" style="display: flex; width: 61px; height: 13px; gap: 3px; align-items: center">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 306, 15, 'Agent icons', -6606, 7471, 96, '<div id="306-0" data-name="Agent icons" style="display: flex; width: 61px; height: 13px; gap: 3px; align-items: center">
   <svg id="306-1" data-name="Claude" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#d97757" width="13" height="13"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.970 2.970 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.030.456.898.243.832.091.255h.158V9.010l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.020.225.79.522.474.638-.079.485-1.215.62-1.640-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.810 2.509 2.330.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.620h-.128v.17l.444.649 2.345 3.521.122 1.080-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.530.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.180 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.440-1.882.93-1.086-.006-.158h-.055L4.132 18.560l-1.130.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"></path></svg>
   <svg id="306-2" data-name="OpenAI" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="13" height="13"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"></path></svg>
   <svg id="306-3" data-name="Cursor" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 466.73 533.32" width="13" height="13"><path fill="#72716d" d="M233.37,266.66l231.16,133.46c-1.42,2.46-3.48,4.56-6.03,6.03l-216.06,124.74c-5.61,3.24-12.53,3.24-18.14,0L8.24,406.15c-2.55-1.47-4.61-3.57-6.03-6.03l231.16-133.46h0Z"></path><path fill="#55544f" d="M233.37,0v266.66L2.21,400.12c-1.42-2.46-2.21-5.3-2.21-8.24v-250.44c0-5.89,3.14-11.32,8.24-14.27L224.29,2.43c2.81-1.62,5.94-2.430,9.07-2.430h.01Z"></path><path fill="#43413c" d="M464.52,133.2c-1.42-2.46-3.48-4.56-6.03-6.03L242.43,2.43c-2.8-1.62-5.93-2.43-9.06-2.43v266.66l231.16,133.46c1.42-2.46,2.21-5.3,2.21-8.24v-250.44c0-2.95-.78-5.77-2.21-8.24h-.01Z"></path><path fill="#d6d5d2" d="M448.35,142.54c1.31,2.26,1.49,5.16,0,7.74l-209.83,363.42c-1.41,2.46-5.16,1.45-5.160-1.38v-239.48c0-1.91-.51-3.75-1.44-5.36l216.42-124.95h.01Z"></path><path fill="#ffffff" d="M448.35,142.54l-216.42,124.95c-.92-1.6-2.26-2.96-3.92-3.92L20.62,143.83c-2.46-1.41-1.45-5.16,1.38-5.16h419.650c2.98,0,5.4,1.61,6.7,3.87Z"></path></svg>
   <svg id="306-4" data-name="OpenCode" style="width: 13px; height: 13px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300" fill="none" width="13" height="13"><path d="M180 240H60V120H180V240Z" fill="#4b4646"></path><path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" fill="#f1ecec"></path></svg>
 </div>
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (307, 15, 'View mode · frame bar', -8493, 6944, 97, '<div id="307-0" data-name="View mode · frame bar" style="display: flex; width: 1440px; height: 900px; background-color: #1f2228; color: #e8ebf0; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 307, 15, 'View mode · frame bar', -8493, 6944, 97, '<div id="307-0" data-name="View mode · frame bar" style="display: flex; width: 1440px; height: 900px; background-color: #1f2228; color: #e8ebf0; font-family: Inter">
   <div id="307-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 300px; height: 900px; background-color: #24272e; border-right: 1px solid #353943; color: #c9ced8; font-size: 15px">
     <div id="307-2" data-name="Project" style="display: flex; height: 64px; gap: 12px; padding: 0 20px; align-items: center; border-bottom: 1px solid #353943">
       <p id="307-3" data-name="DO" style="color: #ffffff; font-size: 18px; font-weight: 800">DO</p>
@@ -22227,7 +22227,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (307, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (307, 'selected=alert', '307-39', 'css', 'border', '2px solid rgba(0, 0, 0, 0)');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (307, 'selected=alert', '307-56', 'hidden', '', 'true');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (307, 'selected=alert', '307-78', 'css', 'border', '2px solid #2d8cff');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (308, 16, 'Review canvas', -937, -524, 0, '<div id="308-0" data-name="Review canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #101215; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 308, 16, 'Review canvas', -937, -524, 0, '<div id="308-0" data-name="Review canvas" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; background-color: #101215; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="308-1" data-name="Top bar" style="display: flex; height: 48px; gap: 12px; padding: 0 12px 0 16px; align-items: center; border-bottom: 1px solid #2b2e33">
     <p id="308-2" data-name="Projects / Brewline coffee subscription" style="flex: 1; color: #b9bec8; font-size: 13px">Projects / <span style="font-weight: 600; color: #f4f5f7">Brewline coffee subscription</span></p>
     <div id="308-3" data-name="Box" style="display: flex; gap: 4px">
@@ -22387,7 +22387,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 119, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (309, 17, 'Page not found', -720, -540, 0, '<div id="309-0" data-name="Page not found" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; justify-content: center; background-color: #191a1d; color: #f4f5f7; font-family: ''Funnel Display''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 309, 17, 'Page not found', -720, -540, 0, '<div id="309-0" data-name="Page not found" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; justify-content: center; background-color: #191a1d; color: #f4f5f7; font-family: ''Funnel Display''">
   <div id="309-1" data-name="Not found" style="display: flex; flex-direction: column; gap: 12px; align-items: center; text-align: center">
     <svg id="309-2" data-name="Scattered dots" style="width: 280px; height: 150px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 150" width="280" height="150"><g fill="#a9aeb8"><circle cx="40" cy="15" r="12"></circle><circle cx="23" cy="45" r="12"></circle><circle cx="72" cy="78" r="10"></circle><circle cx="133" cy="22" r="12"></circle><circle cx="152" cy="54" r="18"></circle><circle cx="174" cy="38" r="13"></circle><circle cx="252" cy="70" r="13"></circle><circle cx="143" cy="114" r="19"></circle><circle cx="189" cy="104" r="6"></circle><circle cx="31" cy="47" r="12"></circle></g><g fill="#f4f5f7"><circle cx="39" cy="12" r="12"></circle><circle cx="21" cy="42" r="12"></circle><circle cx="29" cy="44" r="12"></circle><circle cx="70" cy="75" r="10"></circle><circle cx="131" cy="19" r="12"></circle><circle cx="150" cy="50" r="18"></circle><circle cx="172" cy="35" r="13"></circle><circle cx="250" cy="67" r="13"></circle><circle cx="141" cy="110" r="19"></circle><circle cx="188" cy="102" r="6"></circle></g></svg>
     <div id="309-3" data-name="Box" style="display: flex; flex-direction: column; height: 50px"></div>
@@ -22401,7 +22401,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 10, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (310, 18, 'Consent', -720, -540, 0, '<div id="310-0" data-name="Consent" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; justify-content: center; background-color: #191a1d; position: relative; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 310, 18, 'Consent', -720, -540, 0, '<div id="310-0" data-name="Consent" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; justify-content: center; background-color: #191a1d; position: relative; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <svg id="310-1" data-name="Radial glow" style="position: absolute; left: 0; top: 0; width: 1440px; height: 1024px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1024" width="1440" height="1024"><defs><radialGradient id="r" cx="720" cy="460" r="700" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#22252a"></stop><stop offset="0.7" stop-color="#191a1d"></stop></radialGradient></defs><rect width="1440" height="1024" fill="url(#r)"></rect></svg>
   <div id="310-2" data-name="Login wall" style="display: flex; position: absolute; left: 0; top: -60px; width: 1440px; opacity: 0.35; gap: 22px; justify-content: center">
     <div id="310-3" data-name="Column" style="display: flex; flex-direction: column; gap: 22px; padding: 40px 0 0">
@@ -22557,7 +22557,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 123, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (311, 19, 'Themes', -1242, -1052, 0, '<div id="311-0" data-name="Themes" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 311, 19, 'Themes', -1242, -1052, 0, '<div id="311-0" data-name="Themes" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="311-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 2px; padding: 0 12px 12px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="311-2" data-name="Brand" style="display: flex; height: 56px; gap: 17px; align-items: center">
       <svg id="311-3" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -22844,7 +22844,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 220, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (312, 19, 'Theme picker · A list', 623, -1310, 1, '<div id="312-0" data-name="Theme picker · A list" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 312, 19, 'Theme picker · A list', 623, -1310, 1, '<div id="312-0" data-name="Theme picker · A list" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="312-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="312-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="312-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -23102,7 +23102,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 185, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (313, 19, 'Theme picker · D specimen', 4318, -1052, 2, '<div id="313-0" data-name="Theme picker · D specimen" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 313, 19, 'Theme picker · D specimen', 4318, -1052, 2, '<div id="313-0" data-name="Theme picker · D specimen" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="313-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; border-right: 1px solid #2e2f34; position: relative">
     <p id="313-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="313-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -23350,7 +23350,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 301, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (314, 19, 'Theme picker · 03 Command palette', 1861, 113, 3, '<div id="314-0" data-name="Theme picker · 03 Command palette" style="display: flex; width: 1440px; height: 900px; background-color: #202124; position: relative; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 314, 19, 'Theme picker · 03 Command palette', 1861, 113, 3, '<div id="314-0" data-name="Theme picker · 03 Command palette" style="display: flex; width: 1440px; height: 900px; background-color: #202124; position: relative; color: #e8e8ea; font-family: Inter">
   <div id="314-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="314-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="314-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -23588,7 +23588,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 292, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (315, 19, 'Theme picker · 04 Inline accordion', 5360, 656, 4, '<div id="315-0" data-name="Theme picker · 04 Inline accordion" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 315, 19, 'Theme picker · 04 Inline accordion', 5360, 656, 4, '<div id="315-0" data-name="Theme picker · 04 Inline accordion" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="315-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="315-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="315-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -23839,7 +23839,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 303, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (316, 19, 'Theme picker · 06 Mood filters', 8400, 656, 5, '<div id="316-0" data-name="Theme picker · 06 Mood filters" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 316, 19, 'Theme picker · 06 Mood filters', 8400, 656, 5, '<div id="316-0" data-name="Theme picker · 06 Mood filters" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="316-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="316-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="316-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -24029,7 +24029,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 246, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (317, 19, 'Theme picker · 08 Dot clusters', 2320, 1692, 6, '<div id="317-0" data-name="Theme picker · 08 Dot clusters" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 317, 19, 'Theme picker · 08 Dot clusters', 2320, 1692, 6, '<div id="317-0" data-name="Theme picker · 08 Dot clusters" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="317-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="317-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="317-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -24238,7 +24238,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 258, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (318, 19, 'Theme picker · 09 Light dark split', 3628, 499, 7, '<div id="318-0" data-name="Theme picker · 09 Light dark split" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 318, 19, 'Theme picker · 09 Light dark split', 3628, 499, 7, '<div id="318-0" data-name="Theme picker · 09 Light dark split" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="318-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="318-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="318-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -24578,7 +24578,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 346, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (319, 19, 'Theme picker · 12 By font category', 5848, -1163, 8, '<div id="319-0" data-name="Theme picker · 12 By font category" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 319, 19, 'Theme picker · 12 By font category', 5848, -1163, 8, '<div id="319-0" data-name="Theme picker · 12 By font category" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="319-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="319-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="319-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -24858,7 +24858,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 301, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (320, 19, 'Theme picker · 15 Table view', 2687, -1101, 9, '<div id="320-0" data-name="Theme picker · 15 Table view" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 320, 19, 'Theme picker · 15 Table view', 2687, -1101, 9, '<div id="320-0" data-name="Theme picker · 15 Table view" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="320-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="320-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="320-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -25198,7 +25198,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 345, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (321, 19, 'Theme picker · 17 Favorites recents', 6880, 895, 10, '<div id="321-0" data-name="Theme picker · 17 Favorites recents" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 321, 19, 'Theme picker · 17 Favorites recents', 6880, 895, 10, '<div id="321-0" data-name="Theme picker · 17 Favorites recents" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="321-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="321-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="321-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -25494,7 +25494,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 314, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (322, 19, 'Theme picker · 22 Gallery modal', 4719, 2208, 11, '<div id="322-0" data-name="Theme picker · 22 Gallery modal" style="display: flex; width: 1440px; height: 900px; background-color: #202124; position: relative; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 322, 19, 'Theme picker · 22 Gallery modal', 4719, 2208, 11, '<div id="322-0" data-name="Theme picker · 22 Gallery modal" style="display: flex; width: 1440px; height: 900px; background-color: #202124; position: relative; color: #e8e8ea; font-family: Inter">
   <div id="322-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="322-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="322-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -25853,7 +25853,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 533, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (323, 19, 'Theme picker · 24 Preview header', 6178, 2011, 12, '<div id="323-0" data-name="Theme picker · 24 Preview header" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 323, 19, 'Theme picker · 24 Preview header', 6178, 2011, 12, '<div id="323-0" data-name="Theme picker · 24 Preview header" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="323-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="323-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="323-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -26088,7 +26088,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 258, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (324, 19, 'Theme picker · 27 Token chips', 2878, 2978, 13, '<div id="324-0" data-name="Theme picker · 27 Token chips" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 324, 19, 'Theme picker · 27 Token chips', 2878, 2978, 13, '<div id="324-0" data-name="Theme picker · 27 Token chips" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="324-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="324-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="324-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -26468,7 +26468,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 358, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (325, 19, 'Theme picker · 30 Split view compare', 5940, 3332, 14, '<div id="325-0" data-name="Theme picker · 30 Split view compare" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 325, 19, 'Theme picker · 30 Split view compare', 5940, 3332, 14, '<div id="325-0" data-name="Theme picker · 30 Split view compare" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="325-1" data-name="Canvas" style="display: flex; flex: 1; position: relative; overflow: hidden">
     <div id="325-185" data-name="Current half" style="display: flex; flex: 1; position: relative; overflow: hidden">
       <div id="325-186" data-name="Label current" style="display: flex; position: absolute; left: 24px; top: 20px; gap: 8px; padding: 6px 12px; align-items: center; background-color: #2b2c30; border: 1px solid #3a3b40; border-radius: 999px; color: #c9c9ce; font-size: 12px">
@@ -26802,7 +26802,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 413, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (326, 19, 'Theme picker · 01 Mini dashboards', 3120, -2063, 15, '<div id="326-0" data-name="Theme picker · 01 Mini dashboards" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 326, 19, 'Theme picker · 01 Mini dashboards', 3120, -2063, 15, '<div id="326-0" data-name="Theme picker · 01 Mini dashboards" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="326-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="326-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="326-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -27166,7 +27166,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 379, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (327, 19, 'Theme picker · 28 Swatch trigger', 7711, 2461, 16, '<div id="327-0" data-name="Theme picker · 28 Swatch trigger" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 327, 19, 'Theme picker · 28 Swatch trigger', 7711, 2461, 16, '<div id="327-0" data-name="Theme picker · 28 Swatch trigger" style="display: flex; width: 1440px; height: 900px; background-color: #202124; color: #e8e8ea; font-family: Inter">
   <div id="327-1" data-name="Canvas" style="display: flex; flex-direction: column; flex: 1; gap: 10px; padding: 72px 64px; position: relative">
     <p id="327-5" data-name="Frame label" style="color: #8b8b92; font-size: 12px">v2-board list</p>
     <div id="327-6" data-name="Frame preview" style="display: flex; width: 780px; height: 560px; background-color: #ffffff; border: 2px solid #3d8bff; overflow: hidden; color: #000000; font-family: Figtree">
@@ -27305,7 +27305,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 221, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (328, 20, 'MCP', -720, -540, 0, '<div id="328-0" data-name="MCP" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 328, 20, 'MCP', -720, -540, 0, '<div id="328-0" data-name="MCP" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="328-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 2px; padding: 0 12px 12px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="328-2" data-name="Brand" style="display: flex; height: 56px; gap: 17px; align-items: center">
       <svg id="328-3" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -27438,7 +27438,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 91, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (329, 21, 'Billing', -720, -540, 0, '<div id="329-0" data-name="Billing" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 329, 21, 'Billing', -720, -540, 0, '<div id="329-0" data-name="Billing" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="329-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 2px; padding: 0 12px 12px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="329-2" data-name="Brand" style="display: flex; height: 56px; gap: 17px; align-items: center">
       <svg id="329-3" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -27541,7 +27541,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 69, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (330, 22, 'Settings', -720, -540, 0, '<div id="330-0" data-name="Settings" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 330, 22, 'Settings', -720, -540, 0, '<div id="330-0" data-name="Settings" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="330-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 2px; padding: 0 12px 12px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="330-2" data-name="Brand" style="display: flex; height: 56px; gap: 17px; align-items: center">
       <svg id="330-3" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -27744,7 +27744,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 143, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (331, 23, 'Landing', -720, -540, 0, '<div id="331-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; background-color: #000000; position: relative; color: #f4f5f7; font-family: ''Funnel Display''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 331, 23, 'Landing', -720, -540, 0, '<div id="331-0" data-name="Landing" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; background-color: #000000; position: relative; color: #f4f5f7; font-family: ''Funnel Display''">
   <div id="331-2" data-name="Nav" style="display: flex; width: 1440px; height: 80px; padding: 0 120px; align-items: center; justify-content: space-between; font-size: 13px">
     <div id="331-3" data-name="Brand" style="display: flex; width: 200px; gap: 10px; align-items: center">
       <svg id="331-12" data-name="Logo" style="width: 36px; height: 36px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="36" height="36"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -27839,7 +27839,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 65, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (332, 23, 'Pricing', 820, -540, 1, '<div id="332-0" data-name="Pricing" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; background-color: #000000; color: #f4f5f7; font-family: ''Funnel Display''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 332, 23, 'Pricing', 820, -540, 1, '<div id="332-0" data-name="Pricing" style="display: flex; flex-direction: column; width: 1440px; height: 1024px; align-items: center; background-color: #000000; color: #f4f5f7; font-family: ''Funnel Display''">
   <div id="332-2" data-name="Nav" style="display: flex; width: 1440px; height: 80px; padding: 0 120px; align-items: center; justify-content: space-between; font-size: 13px">
     <div id="332-3" data-name="Brand" style="display: flex; width: 200px; gap: 10px; align-items: center">
       <svg id="332-12" data-name="Logo" style="width: 36px; height: 36px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="36" height="36"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -27907,7 +27907,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 105, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (333, 24, 'Canvas', -720, -540, 0, '<div id="333-0" data-name="Canvas" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 333, 24, 'Canvas', -720, -540, 0, '<div id="333-0" data-name="Canvas" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="333-1" data-name="Panel" style="display: flex; flex-direction: column; width: 320px; height: 1024px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="333-2" data-name="Project header" style="display: flex; height: 56px; gap: 17px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #2b2e33">
       <svg id="333-22" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -28084,7 +28084,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 124, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (334, 24, 'Canvas comments', 820, -540, 1, '<div id="334-0" data-name="Canvas comments" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 334, 24, 'Canvas comments', 820, -540, 1, '<div id="334-0" data-name="Canvas comments" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''; font-size: 14px">
   <div id="334-1" data-name="Panel" style="display: flex; flex-direction: column; width: 320px; height: 1024px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="334-2" data-name="Project header" style="display: flex; height: 56px; gap: 17px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #2b2e33">
       <svg id="334-22" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -28312,7 +28312,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 161, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (335, 25, 'Projects', -720, -478, 0, '<div id="335-0" data-name="Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; position: relative; color: #f4f5f7; font-family: ''Funnel Display''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 335, 25, 'Projects', -720, -478, 0, '<div id="335-0" data-name="Projects" style="display: flex; width: 1440px; height: 1024px; background-color: #22252a; position: relative; color: #f4f5f7; font-family: ''Funnel Display''">
   <div id="335-1" data-name="Sidebar" style="display: flex; flex-direction: column; width: 248px; height: 1024px; gap: 2px; padding: 0 12px 12px; background-color: #191a1d; border-right: 1px solid #2b2e33">
     <div id="335-2" data-name="Brand" style="display: flex; height: 56px; gap: 17px; align-items: center">
       <svg id="335-3" data-name="Logo" style="width: 32px; height: 32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="32" height="32"><path fill="#ffffff" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
@@ -28465,7 +28465,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 120, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (336, 25, 'Projects mobile', 820, -478, 1, '<div id="336-0" data-name="Projects mobile" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 336, 25, 'Projects mobile', 820, -478, 1, '<div id="336-0" data-name="Projects mobile" style="display: flex; flex-direction: column; width: 390px; height: 844px; background-color: #22252a; color: #f4f5f7; font-family: ''Funnel Display''">
   <div id="336-1" data-name="Top bar" style="display: flex; height: 56px; gap: 8px; padding: 0 12px; align-items: center; background-color: #191a1d; border-bottom: 1px solid #2b2e33">
     <div id="336-2" data-name="Menu" style="display: flex; width: 32px; height: 32px; align-items: center; justify-content: center; color: #858b96">
       <svg id="336-3" data-name="svg" style="width: 18px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
@@ -28565,27 +28565,27 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 70, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (337, 26, 'Mono Logo', -1540, 0, 0, '<div id="337-0" data-name="Mono Logo" style="display: flex; flex-direction: column; width: 26px; height: 15px; font-family: Geist; color: var(--foreground, #171717)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 337, 26, 'Mono Logo', -1540, 0, 0, '<div id="337-0" data-name="Mono Logo" style="display: flex; flex-direction: column; width: 26px; height: 15px; font-family: Geist; color: var(--foreground, #171717)">
   <svg id="337-1" data-name="Mark" style="width: 26px; height: 15px" xmlns="http://www.w3.org/2000/svg" viewBox="85 275 855 475" width="26" height="15"><path fill="currentColor" fill-rule="evenodd" d="M 679 280.663 C 634.522 285.022, 599.664 294.882, 566 312.627 C 528.663 332.307, 501.024 357.245, 477.485 392.493 C 456.195 424.374, 443.978 456.226, 429.923 516.500 C 420.324 557.662, 408.318 582.906, 389.437 601.626 C 372.316 618.600, 351.130 629.207, 323.500 634.635 C 312.352 636.825, 234 637.912, 234 635.876 C 234 634.093, 256.386 552.161, 270.169 503.500 C 274.063 489.750, 277.306 477.845, 277.375 477.043 C 277.532 475.217, 273.388 475.399, 255.500 478.005 C 231.825 481.454, 220.015 484.933, 203.239 493.403 C 178.039 506.125, 158.857 526.206, 145.938 553.391 C 139.585 566.761, 135.409 579.175, 122.002 624.548 C 115.834 645.422, 105.965 678.592, 100.070 698.260 C 94.176 717.928, 89.574 734.240, 89.843 734.510 C 90.815 735.482, 298.706 734.989, 314.517 733.977 C 353.143 731.505, 386.004 722.993, 417.500 707.301 C 442.927 694.634, 459.839 682.906, 478.097 665.281 C 497.974 646.093, 511.298 627.595, 524.036 601.500 C 535.279 578.468, 541.511 560.267, 555.083 510.824 C 568.695 461.235, 583.945 433.198, 609.208 411.320 C 636.858 387.375, 678.988 375.700, 717 381.449 C 740.982 385.076, 761.064 395.039, 778.339 411.882 C 801.153 434.124, 813 464.479, 813 500.689 C 813 543.433, 797.283 580.121, 766.632 608.925 C 750.707 623.891, 729.094 634.674, 705 639.675 C 693.193 642.126, 664.802 642.140, 653.308 639.701 C 613.201 631.190, 583.256 607.283, 570.468 573.560 C 569.073 569.882, 567.952 568.090, 567.616 569 C 567.311 569.825, 565.519 574.775, 563.633 580 C 551.092 614.745, 530.881 648.523, 507.562 673.710 L 500.970 680.830 508.561 686.985 C 557.946 727.024, 613.746 744.801, 683.500 742.716 C 816.595 738.738, 916.479 650.824, 933.131 523 C 935.164 507.391, 934.684 475.939, 932.160 459.438 C 918.345 369.113, 858.105 306.515, 764.876 285.605 C 746.963 281.588, 729.326 280, 704.500 280.170 C 692.400 280.252, 680.925 280.474, 679 280.663 M 215.750 285.750 C 142.635 285.942, 117 286.306, 117 287.150 C 117 287.777, 119.066 292.388, 121.591 297.395 C 136.145 326.261, 158.591 348.466, 188.731 363.815 C 219.033 379.247, 244.374 383.945, 294 383.329 C 318.159 383.029, 342.145 384.439, 354 386.856 C 383.049 392.779, 403.593 407.096, 417.757 431.291 C 420.265 435.576, 422.618 438.726, 422.985 438.291 C 423.352 437.856, 425.376 433.225, 427.482 428 C 433.889 412.106, 442.773 395.220, 452.473 380.500 C 463.215 364.198, 468.602 357.320, 481.690 343.202 C 486.940 337.537, 491.071 332.752, 490.868 332.567 C 490.666 332.383, 486.450 329.627, 481.500 326.445 C 454.163 308.867, 419.370 295.188, 386.362 289.041 C 372.504 286.460, 350.289 284.972, 330 285.266 C 321.475 285.389, 270.063 285.607, 215.750 285.750"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (338, 26, 'Mono Claude', -1164, 0, 1, '<div id="338-0" data-name="Mono Claude" style="display: flex; flex-direction: column; width: 14px; height: 14px; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 338, 26, 'Mono Claude', -1164, 0, 1, '<div id="338-0" data-name="Mono Claude" style="display: flex; flex-direction: column; width: 14px; height: 14px; color: #171717; font-family: Geist">
   <svg id="338-1" data-name="Claude" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#d97757" width="14" height="14"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.490-.644-1.032-.17-.619a2.970 2.970 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.030.456.898.243.832.091.255h.158V9.010l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.700-.79 1.360.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.020.225.79.522.474.638-.079.485-1.215.62-1.640-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.810 2.509 2.330.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.620h-.128v.17l.444.649 2.345 3.521.122 1.080-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.530.286-1.900.17-.632-.012-.042-.14.018-1.434 1.967-2.180 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.440-1.882.93-1.086-.006-.158h-.055L4.132 18.560l-1.130.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (339, 26, 'Mono OpenAI', -722, 0, 2, '<div id="339-0" data-name="Mono OpenAI" style="display: flex; flex-direction: column; width: 14px; height: 14px; font-family: Geist; color: var(--foreground, #171717)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 339, 26, 'Mono OpenAI', -722, 0, 2, '<div id="339-0" data-name="Mono OpenAI" style="display: flex; flex-direction: column; width: 14px; height: 14px; font-family: Geist; color: var(--foreground, #171717)">
   <svg id="339-1" data-name="OpenAI" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (340, 26, 'Mono Cursor', -402, 0, 3, '<div id="340-0" data-name="Mono Cursor" style="display: flex; flex-direction: column; width: 14px; height: 14px; color: #171717; font-family: Geist">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 340, 26, 'Mono Cursor', -402, 0, 3, '<div id="340-0" data-name="Mono Cursor" style="display: flex; flex-direction: column; width: 14px; height: 14px; color: #171717; font-family: Geist">
   <svg id="340-1" data-name="Cursor" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 466.73 533.32" width="14" height="14"><path fill="#72716d" d="M233.37,266.66l231.16,133.46c-1.42,2.46-3.48,4.56-6.03,6.03l-216.06,124.74c-5.61,3.24-12.53,3.24-18.14,0L8.24,406.15c-2.55-1.47-4.61-3.57-6.03-6.03l231.16-133.46h0Z"></path><path fill="#55544f" d="M233.37,0v266.66L2.21,400.12c-1.42-2.46-2.21-5.3-2.21-8.24v-250.44c0-5.89,3.14-11.32,8.24-14.27L224.29,2.43c2.81-1.62,5.94-2.43,9.07-2.43h.01Z"></path><path fill="#43413c" d="M464.52,133.2c-1.42-2.46-3.48-4.56-6.03-6.03L242.43,2.43c-2.8-1.62-5.93-2.43-9.06-2.43v266.66l231.16,133.46c1.42-2.46,2.21-5.3,2.21-8.24v-250.44c0-2.95-.78-5.77-2.21-8.24h-.01Z"></path><path fill="#d6d5d2" d="M448.35,142.54c1.31,2.26,1.49,5.16,0,7.74l-209.83,363.42c-1.41,2.46-5.16,1.45-5.16-1.38v-239.48c0-1.91-.51-3.75-1.44-5.36l216.42-124.95h.01Z"></path><path fill="#ffffff" d="M448.35,142.54l-216.42,124.95c-.92-1.6-2.26-2.96-3.92-3.92L20.62,143.83c-2.46-1.41-1.450-5.16,1.38-5.16h419.65c2.98,0,5.4,1.61,6.7,3.87Z"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (341, 26, 'Mono OpenCode', 78, 0, 4, '<div id="341-0" data-name="Mono OpenCode" style="display: flex; flex-direction: column; width: 14px; height: 14px; font-family: Geist; color: var(--foreground, #171717)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 341, 26, 'Mono OpenCode', 78, 0, 4, '<div id="341-0" data-name="Mono OpenCode" style="display: flex; flex-direction: column; width: 14px; height: 14px; font-family: Geist; color: var(--foreground, #171717)">
   <svg id="341-1" data-name="OpenCode" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300" fill="none" width="14" height="14"><path d="M180 240H60V120H180V240Z" fill="currentColor" opacity="0.4"></path><path d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" fill="currentColor"></path></svg>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (342, 26, 'Mono Button', 558, 0, 5, '<div id="342-0" data-name="Mono Button" data-width="96" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 10px; align-items: center; justify-content: center; border: 1px solid #0a6cff; font-size: 12px; font-weight: 500; border-color: var(--primary, #0a6cff); border-radius: var(--radius-md, 6px); background-color: var(--primary, #0a6cff); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 342, 26, 'Mono Button', 558, 0, 5, '<div id="342-0" data-name="Mono Button" data-width="96" style="display: flex; width: fit-content; height: 28px; gap: 6px; padding: 0 10px; align-items: center; justify-content: center; border: 1px solid #0a6cff; font-size: 12px; font-weight: 500; border-color: var(--primary, #0a6cff); border-radius: var(--radius-md, 6px); background-color: var(--primary, #0a6cff); color: var(--primary-foreground, #ffffff); font-family: var(--font-sans, Geist)">
   <div id="342-1" data-name="Icon" data-prop="icon" data-slot="icon" hidden style="display: flex; width: 14px; height: 14px; align-items: center; justify-content: center">
     <svg id="342-2" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
   </div>
@@ -28611,7 +28611,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (342, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (342, 'size=lg', '342-0', 'css', 'font-size', '13px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (342, 'size=lg', '342-0', 'css', 'height', '32px');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (342, 'size=lg', '342-0', 'css', 'padding', '0 14px');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (343, 26, 'Mono Icon button', 778, 0, 6, '<div id="343-0" data-name="Mono Icon button" style="display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; font-family: Geist; border-radius: var(--radius-md, 6px); color: var(--foreground, #171717)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 343, 26, 'Mono Icon button', 778, 0, 6, '<div id="343-0" data-name="Mono Icon button" style="display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; font-family: Geist; border-radius: var(--radius-md, 6px); color: var(--foreground, #171717)">
   <div id="343-1" data-name="Icon" data-slot style="display: flex; width: 16px; height: 16px; align-items: center; justify-content: center">
     <svg id="343-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M4 4l7 17 2.5-7.5L21 11z"></path></svg>
   </div>
@@ -28624,7 +28624,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (343, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (343, 'active', '343-0', 'css', 'background-color', 'var(--foreground, var(--foreground, #171717))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (343, 'active', '343-0', 'css', 'color', 'var(--background, var(--background, #ffffff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (343, 'disabled', '343-0', 'css', 'opacity', '0.35');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (344, 26, 'Mono Layer row', 2114, 0, 7, '<div id="344-0" data-name="Mono Layer row" style="display: flex; width: 224px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; font-size: 12px; border-radius: var(--radius-md, 6px); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 344, 26, 'Mono Layer row', 2114, 0, 7, '<div id="344-0" data-name="Mono Layer row" style="display: flex; width: 224px; height: 28px; gap: 6px; padding: 0 8px; align-items: center; font-size: 12px; border-radius: var(--radius-md, 6px); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="344-1" data-name="Chevron" data-prop="chevron" hidden style="display: flex; width: 12px; height: 12px; color: var(--muted-foreground, #737373)">
     <svg id="344-2" data-name="svg" style="width: 12px; height: 12px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12"><path d="m9 6 6 6-6 6"></path></svg>
   </div>
@@ -28644,7 +28644,7 @@ INSERT INTO states (frame, name, position) VALUES (344, 'hover', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (344, 'selected', '344-0', 'css', 'background-color', 'var(--secondary, var(--secondary, #f2f2f2))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (344, 'selected', '344-0', 'css', 'font-weight', '500');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (344, 'hover', '344-0', 'css', 'background-color', 'var(--muted, var(--muted, #ededed))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (345, 26, 'Mono Field', 1606, 0, 8, '<div id="345-0" data-name="Mono Field" style="display: flex; width: 108px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; font-size: 12px; border-radius: var(--radius-md, 6px); background-color: var(--secondary, #f2f2f2); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 345, 26, 'Mono Field', 1606, 0, 8, '<div id="345-0" data-name="Mono Field" style="display: flex; width: 108px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; font-size: 12px; border-radius: var(--radius-md, 6px); background-color: var(--secondary, #f2f2f2); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <p id="345-1" data-name="Prefix" data-prop="prefix" style="width: 10px; font-size: 11px; color: var(--muted-foreground, #737373)">X</p>
   <p id="345-2" data-name="Value" data-prop="value" style="flex: 1; font-size: 12px; white-space: nowrap; font-family: var(--font-sans, Geist)">1280</p>
   <div id="345-3" data-name="Suffix" data-prop="chevron" hidden style="display: flex; width: 12px; height: 12px; color: var(--muted-foreground, #737373)">
@@ -28655,14 +28655,14 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (345, 'focus', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (345, 'focus', '345-0', 'css', 'background-color', 'var(--background, var(--background, #ffffff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (345, 'focus', '345-0', 'css', 'box-shadow', '0 0 0 1px var(--ring)');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (346, 26, 'Mono Section head', 1794, 0, 9, '<div id="346-0" data-name="Mono Section head" style="display: flex; width: 240px; height: 28px; gap: 8px; padding: 0 4px 0 8px; align-items: center; font-size: 11px; font-weight: 600; color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 346, 26, 'Mono Section head', 1794, 0, 9, '<div id="346-0" data-name="Mono Section head" style="display: flex; width: 240px; height: 28px; gap: 8px; padding: 0 4px 0 8px; align-items: center; font-size: 11px; font-weight: 600; color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <p id="346-1" data-name="Label" data-prop="label" style="flex: 1">Position</p>
   <div id="346-2" data-name="Action" data-prop="action" data-slot style="display: flex; width: 20px; height: 20px; align-items: center; justify-content: center; color: var(--muted-foreground, #737373)">
     <svg id="346-3" data-name="svg" style="width: 14px; height: 14px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" width="14" height="14"><path d="M12 5v14M5 12h14"></path></svg>
   </div>
 </div>
 ', 4, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (347, 26, 'Mono Avatar', 1258, 0, 10, '<div id="347-0" data-name="Mono Avatar" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; border: 1.5px solid #ffffff; border-radius: 999px; font-size: 9px; font-weight: 600; border-color: var(--background, #ffffff); background-color: var(--foreground, #171717); color: var(--background, #ffffff); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 347, 26, 'Mono Avatar', 1258, 0, 10, '<div id="347-0" data-name="Mono Avatar" style="display: flex; width: 22px; height: 22px; align-items: center; justify-content: center; border: 1.5px solid #ffffff; border-radius: 999px; font-size: 9px; font-weight: 600; border-color: var(--background, #ffffff); background-color: var(--foreground, #171717); color: var(--background, #ffffff); font-family: var(--font-sans, Geist)">
   <p id="347-1" data-name="Initials" data-prop="initials">IR</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
@@ -28671,7 +28671,7 @@ INSERT INTO states (frame, name, position) VALUES (347, 'tone=light', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (347, 'tone=grey', '347-0', 'css', 'background-color', 'var(--muted-foreground, var(--muted-foreground, #737373))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (347, 'tone=light', '347-0', 'css', 'background-color', 'var(--secondary, var(--secondary, #f2f2f2))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (347, 'tone=light', '347-0', 'css', 'color', 'var(--foreground, var(--foreground, #171717))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (348, 26, 'Mono Badge', 1360, 0, 11, '<div id="348-0" data-name="Mono Badge" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 6px; align-items: center; font-size: 11px; font-weight: 500; border-radius: var(--radius-sm, 4px); background-color: var(--secondary, #f2f2f2); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 348, 26, 'Mono Badge', 1360, 0, 11, '<div id="348-0" data-name="Mono Badge" data-width="60" style="display: flex; width: fit-content; height: 20px; gap: 4px; padding: 0 6px; align-items: center; font-size: 11px; font-weight: 500; border-radius: var(--radius-sm, 4px); background-color: var(--secondary, #f2f2f2); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="348-1" data-name="Dot" data-prop="dot" hidden style="display: flex; flex-direction: column; width: 6px; height: 6px; background-color: #171717; border-radius: 999px"></div>
   <p id="348-2" data-name="Label" data-prop="label" style="white-space: nowrap">Design</p>
 </div>
@@ -28684,7 +28684,7 @@ INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (348, '
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (348, 'variant=outline', '348-0', 'css', 'border', '1px solid #e5e5e5');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (348, 'variant=outline', '348-0', 'css', 'border-color', 'var(--border, var(--border, #e5e5e5))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (348, 'variant=outline', '348-0', 'css', 'color', 'var(--muted-foreground, var(--muted-foreground, #737373))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (349, 26, 'Mono Toolbar', 2722, 0, 12, '<div id="349-0" data-name="Mono Toolbar" data-width="200" style="display: flex; width: fit-content; height: 40px; gap: 2px; padding: 5px; align-items: center; border: 1px solid #e5e5e5; font-family: Geist; border-color: var(--border, #e5e5e5); border-radius: var(--radius-xl, 12px); background-color: var(--background, #ffffff); box-shadow: var(--shadow, 0 1px 2px 0 rgba(0, 0, 0, 0.051), 0 4px 16px -2px rgba(0, 0, 0, 0.078)); color: var(--foreground, #171717)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 349, 26, 'Mono Toolbar', 2722, 0, 12, '<div id="349-0" data-name="Mono Toolbar" data-width="200" style="display: flex; width: fit-content; height: 40px; gap: 2px; padding: 5px; align-items: center; border: 1px solid #e5e5e5; font-family: Geist; border-color: var(--border, #e5e5e5); border-radius: var(--radius-xl, 12px); background-color: var(--background, #ffffff); box-shadow: var(--shadow, 0 1px 2px 0 rgba(0, 0, 0, 0.051), 0 4px 16px -2px rgba(0, 0, 0, 0.078)); color: var(--foreground, #171717)">
   <MonoIconButton id="349-1" data-name="select" of="343-0" state="active"/>
   <MonoIconButton id="349-2" data-name="hand" of="343-0">
     <svg id="349-4" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8"></path><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"></path></svg>
@@ -28701,7 +28701,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </MonoIconButton>
 </div>
 ', 15, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (350, 26, 'Mono Zoom', 3002, 0, 13, '<div id="350-0" data-name="Mono Zoom" data-width="200" style="display: flex; width: fit-content; height: 40px; gap: 2px; padding: 5px; align-items: center; border: 1px solid #e5e5e5; font-size: 12px; border-color: var(--border, #e5e5e5); border-radius: var(--radius-xl, 12px); background-color: var(--background, #ffffff); box-shadow: var(--shadow, 0 1px 2px 0 rgba(0, 0, 0, 0.051), 0 4px 16px -2px rgba(0, 0, 0, 0.078)); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 350, 26, 'Mono Zoom', 3002, 0, 13, '<div id="350-0" data-name="Mono Zoom" data-width="200" style="display: flex; width: fit-content; height: 40px; gap: 2px; padding: 5px; align-items: center; border: 1px solid #e5e5e5; font-size: 12px; border-color: var(--border, #e5e5e5); border-radius: var(--radius-xl, 12px); background-color: var(--background, #ffffff); box-shadow: var(--shadow, 0 1px 2px 0 rgba(0, 0, 0, 0.051), 0 4px 16px -2px rgba(0, 0, 0, 0.078)); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <MonoIconButton id="350-1" data-name="zoom out" of="343-0">
     <svg id="350-3" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" width="16" height="16"><path d="M5 12h14"></path></svg>
   </MonoIconButton>
@@ -28718,7 +28718,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 13, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (351, 26, 'Mono Agent cursor', 3282, 0, 14, '<div id="351-0" data-name="Mono Agent cursor" style="display: flex; flex-direction: column; width: 220px; height: 46px; gap: 2px; color: #171717; font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 351, 26, 'Mono Agent cursor', 3282, 0, 14, '<div id="351-0" data-name="Mono Agent cursor" style="display: flex; flex-direction: column; width: 220px; height: 46px; gap: 2px; color: #171717; font-family: var(--font-sans, Geist)">
   <div id="351-1" data-name="Arrow" style="display: flex; width: 18px; height: 18px; color: var(--primary, #0a6cff)">
     <svg id="351-2" data-name="svg" style="width: 18px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18"><path d="M4 3l7.5 18 2.6-7.4L21.5 11z" fill="currentColor" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"></path></svg>
   </div>
@@ -28731,7 +28731,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 8, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (352, 26, 'Mono Human cursor', 3582, 0, 15, '<div id="352-0" data-name="Mono Human cursor" style="display: flex; flex-direction: column; width: 100px; height: 46px; gap: 2px; color: #171717; font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 352, 26, 'Mono Human cursor', 3582, 0, 15, '<div id="352-0" data-name="Mono Human cursor" style="display: flex; flex-direction: column; width: 100px; height: 46px; gap: 2px; color: #171717; font-family: var(--font-sans, Geist)">
   <div id="352-1" data-name="Arrow" style="display: flex; width: 18px; height: 18px; color: var(--foreground, #171717)">
     <svg id="352-2" data-name="svg" style="width: 18px; height: 18px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18"><path d="M4 3l7.5 18 2.6-7.4L21.5 11z" fill="currentColor" stroke="#ffffff" stroke-width="1.5" stroke-linejoin="round"></path></svg>
   </div>
@@ -28740,7 +28740,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 5, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (353, 26, 'Orchard Home', -402, 182, 16, '<div id="353-0" data-name="Orchard Home" style="display: flex; flex-direction: column; width: 400px; height: 250px; background-color: #ffffff; color: #14301f; font-family: ''DM Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 353, 26, 'Orchard Home', -402, 182, 16, '<div id="353-0" data-name="Orchard Home" style="display: flex; flex-direction: column; width: 400px; height: 250px; background-color: #ffffff; color: #14301f; font-family: ''DM Sans''">
   <div id="353-1" data-name="nav" style="display: flex; height: 30px; gap: 14px; padding: 0 18px; align-items: center; color: #4a5d50; font-size: 7px">
     <p id="353-2" data-name="orchard" style="flex: 1; color: #14301f; font-family: Fraunces; font-size: 11px; font-weight: 600">orchard</p>
     <p id="353-3" data-name="Shop">Shop</p>
@@ -28767,7 +28767,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 18, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (354, 26, 'Orchard Basket', 78, 182, 17, '<div id="354-0" data-name="Orchard Basket" style="display: flex; width: 400px; height: 250px; gap: 14px; padding: 18px; background-color: #f6f7f4; color: #14301f; font-family: ''DM Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 354, 26, 'Orchard Basket', 78, 182, 17, '<div id="354-0" data-name="Orchard Basket" style="display: flex; width: 400px; height: 250px; gap: 14px; padding: 18px; background-color: #f6f7f4; color: #14301f; font-family: ''DM Sans''">
   <div id="354-1" data-name="Items" style="display: flex; flex-direction: column; flex: 1; gap: 7px">
     <p id="354-2" data-name="Your basket" style="font-family: Fraunces; font-size: 15px; font-weight: 500">Your basket</p>
     <div id="354-3" data-name="Box" style="display: flex; gap: 8px; padding: 6px; align-items: center; background-color: #ffffff; border-radius: 8px">
@@ -28824,7 +28824,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 39, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (355, 26, 'Orchard Tracking', 558, 182, 18, '<div id="355-0" data-name="Orchard Tracking" style="display: flex; flex-direction: column; width: 140px; height: 290px; background-color: #14301f; border-radius: 18px; color: #ffffff; font-family: ''DM Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 355, 26, 'Orchard Tracking', 558, 182, 18, '<div id="355-0" data-name="Orchard Tracking" style="display: flex; flex-direction: column; width: 140px; height: 290px; background-color: #14301f; border-radius: 18px; color: #ffffff; font-family: ''DM Sans''">
   <svg id="355-1" data-name="Map" style="width: 140px; height: 150px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 150" width="140" height="150"><rect width="140" height="150" fill="#e7ece4"></rect><path d="M0 40 L140 28 M0 96 L140 110 M30 0 L44 150 M96 0 L88 150 M0 132 L60 120 L140 140" stroke="#ffffff" stroke-width="7" fill="none"></path><rect x="52" y="48" width="28" height="36" rx="3" fill="#cfdccb"></rect><rect x="104" y="60" width="26" height="30" rx="3" fill="#cfdccb"></rect><path d="M40 138 L44 100 L90 106 L94 54" stroke="#e2572b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="0"></path><circle cx="94" cy="54" r="6" fill="#14301f"></circle><circle cx="94" cy="54" r="2.5" fill="#ffffff"></circle><circle cx="44" cy="100" r="5" fill="#e2572b" stroke="#ffffff" stroke-width="2"></circle></svg>
   <div id="355-2" data-name="Sheet" style="display: flex; flex-direction: column; flex: 1; gap: 6px; padding: 12px">
     <p id="355-3" data-name="Arriving in" style="color: #a9c2b1; font-size: 6.5px">Arriving in</p>
@@ -28838,7 +28838,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 11, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (356, 26, 'Orchard Box', 778, 182, 19, '<div id="356-0" data-name="Orchard Box" style="display: flex; flex-direction: column; width: 400px; height: 250px; gap: 10px; padding: 18px; background-color: #ffffff; color: #14301f; font-family: ''DM Sans''">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 356, 26, 'Orchard Box', 778, 182, 19, '<div id="356-0" data-name="Orchard Box" style="display: flex; flex-direction: column; width: 400px; height: 250px; gap: 10px; padding: 18px; background-color: #ffffff; color: #14301f; font-family: ''DM Sans''">
   <div id="356-1" data-name="Box" style="display: flex; align-items: flex-end">
     <p id="356-2" data-name="This week''s box" style="flex: 1; font-family: Fraunces; font-size: 15px; font-weight: 500">This week&#39;s box</p>
     <p id="356-3" data-name="Week 46, 9 farms" style="color: #6b7c70; font-size: 7px">Week 46, 9 farms</p>
@@ -28862,7 +28862,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 17, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (357, 26, 'v6 Canvas', -1540, 1378, 20, '<div id="357-0" data-name="v6 Canvas" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--muted, #ededed); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 357, 26, 'v6 Canvas', -1540, 1378, 20, '<div id="357-0" data-name="v6 Canvas" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--muted, #ededed); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="357-1" data-name="Left panel" style="display: flex; flex-direction: column; width: 240px; border-right: 1px solid #e5e5e5; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5)">
     <div id="357-2" data-name="Project" style="display: flex; height: 52px; gap: 10px; padding: 0 8px 0 14px; align-items: center; border-bottom: 1px solid #e5e5e5; border-bottom-color: var(--border, #e5e5e5)">
       <MonoLogo id="357-3" of="337-0" style="width: 26px; height: 15px"/>
@@ -29056,7 +29056,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 147, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (358, 26, 'v6 Canvas dark', -1540, 2414, 21, '<div id="358-0" data-name="v6 Canvas dark" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--muted, #1e1e1e); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 358, 26, 'v6 Canvas dark', -1540, 2414, 21, '<div id="358-0" data-name="v6 Canvas dark" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--muted, #1e1e1e); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
   <div id="358-1" data-name="Left panel" style="display: flex; flex-direction: column; width: 240px; border-right: 1px solid #3d3d3d; background-color: var(--background, #2c2c2c); border-right-color: var(--border, #3d3d3d)">
     <div id="358-2" data-name="Project" style="display: flex; height: 52px; gap: 10px; padding: 0 8px 0 14px; align-items: center; border-bottom: 1px solid #3d3d3d; border-bottom-color: var(--border, #3d3d3d)">
       <MonoLogo id="358-3" of="337-0" style="width: 26px; height: 15px"/>
@@ -29250,7 +29250,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 147, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (359, 26, 'Mono Comment', -1540, 182, 22, '<div id="359-0" data-name="Mono Comment" data-height="120" style="display: flex; flex-direction: column; width: 296px; height: fit-content; gap: 6px; padding: 12px; font-size: 12px; border-radius: var(--radius-lg, 8px); background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 359, 26, 'Mono Comment', -1540, 182, 22, '<div id="359-0" data-name="Mono Comment" data-height="120" style="display: flex; flex-direction: column; width: 296px; height: fit-content; gap: 6px; padding: 12px; font-size: 12px; border-radius: var(--radius-lg, 8px); background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="359-1" data-name="Head" style="display: flex; gap: 8px; align-items: center">
     <MonoAvatar id="359-2" data-name="avatar" of="347-0" initials="IR"/>
     <p id="359-3" data-name="Name" data-prop="name" style="font-weight: 600">Ines Ruiz</p>
@@ -29274,14 +29274,14 @@ INSERT INTO states (frame, name, position) VALUES (359, 'selected', 0);
 INSERT INTO states (frame, name, position) VALUES (359, 'resolved', 1);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (359, 'selected', '359-0', 'css', 'background-color', 'var(--secondary, var(--secondary, #f2f2f2))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (359, 'resolved', '359-0', 'css', 'opacity', '0.55');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (360, 26, 'Mono Pin', 1500, 0, 23, '<div id="360-0" data-name="Mono Pin" style="display: flex; width: 26px; height: 26px; align-items: center; justify-content: center; border: 2px solid #ffffff; border-radius: 999px 999px 999px 4px; font-size: 10px; font-weight: 600; border-color: var(--background, #ffffff); background-color: var(--foreground, #171717); box-shadow: var(--shadow, 0 1px 2px 0 rgba(0, 0, 0, 0.051), 0 4px 16px -2px rgba(0, 0, 0, 0.078)); color: var(--background, #ffffff); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 360, 26, 'Mono Pin', 1500, 0, 23, '<div id="360-0" data-name="Mono Pin" style="display: flex; width: 26px; height: 26px; align-items: center; justify-content: center; border: 2px solid #ffffff; border-radius: 999px 999px 999px 4px; font-size: 10px; font-weight: 600; border-color: var(--background, #ffffff); background-color: var(--foreground, #171717); box-shadow: var(--shadow, 0 1px 2px 0 rgba(0, 0, 0, 0.051), 0 4px 16px -2px rgba(0, 0, 0, 0.078)); color: var(--background, #ffffff); font-family: var(--font-sans, Geist)">
   <p id="360-1" data-name="Initials" data-prop="initials">IR</p>
 </div>
 ', 2, CAST(strftime('%s', 'now') AS INTEGER));
 INSERT INTO states (frame, name, position) VALUES (360, 'variant=agent', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (360, 'variant=agent', '360-0', 'css', 'background-color', 'var(--primary, var(--primary, #0a6cff))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (360, 'variant=agent', '360-0', 'css', 'color', 'var(--primary-foreground, var(--primary-foreground, #ffffff))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (361, 26, 'v6 Canvas focus', -20, 1378, 24, '<div id="361-0" data-name="v6 Canvas focus" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--muted, #ededed); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 361, 26, 'v6 Canvas focus', -20, 1378, 24, '<div id="361-0" data-name="v6 Canvas focus" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--muted, #ededed); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <p id="361-1" data-name="Home label" style="position: absolute; left: 140px; top: 132px; font-size: 11px; color: var(--muted-foreground, #737373)">Home</p>
   <OrchardHome id="361-2" of="353-0" style="position: absolute; left: 140px; top: 150px; box-shadow: var(--shadow-sm, var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.059)))"/>
   <p id="361-3" data-name="Basket label" style="position: absolute; left: 580px; top: 132px; font-size: 11px; color: var(--muted-foreground, #737373)">Basket</p>
@@ -29442,7 +29442,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <MonoZoom id="361-73" of="350-0" style="position: absolute; right: 352px; bottom: 20px"/>
 </div>
 ', 117, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (362, 26, 'Mono Nav item', 2418, 0, 25, '<div id="362-0" data-name="Mono Nav item" style="display: flex; width: 224px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; font-size: 12px; font-weight: 500; border-radius: var(--radius-md, 6px); color: var(--muted-foreground, #737373); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 362, 26, 'Mono Nav item', 2418, 0, 25, '<div id="362-0" data-name="Mono Nav item" style="display: flex; width: 224px; height: 28px; gap: 8px; padding: 0 8px; align-items: center; font-size: 12px; font-weight: 500; border-radius: var(--radius-md, 6px); color: var(--muted-foreground, #737373); font-family: var(--font-sans, Geist)">
   <div id="362-1" data-name="Icon" data-slot style="display: flex; width: 16px; height: 16px">
     <svg id="362-2" data-name="svg" style="width: 16px; height: 16px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect></svg>
   </div>
@@ -29453,7 +29453,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
 INSERT INTO states (frame, name, position) VALUES (362, 'active', 0);
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (362, 'active', '362-0', 'css', 'background-color', 'var(--secondary, var(--secondary, #f2f2f2))');
 INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (362, 'active', '362-0', 'css', 'color', 'var(--foreground, var(--foreground, #171717))');
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (363, 26, 'Mono App sidebar', -722, 182, 26, '<div id="363-0" data-name="Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 900px; border-right: 1px solid #e5e5e5; font-size: 12px; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 363, 26, 'Mono App sidebar', -722, 182, 26, '<div id="363-0" data-name="Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 900px; border-right: 1px solid #e5e5e5; font-size: 12px; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="363-1" data-name="Team" style="display: flex; height: 52px; gap: 10px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #e5e5e5; border-bottom-color: var(--border, #e5e5e5)">
     <MonoLogo id="363-2" of="337-0"/>
     <div id="363-3" data-name="Box" style="display: flex; flex-direction: column; flex: 1; gap: 1px">
@@ -29510,7 +29510,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 44, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (364, 26, 'Mono Project card', -1164, 182, 27, '<div id="364-0" data-name="Mono Project card" style="display: flex; flex-direction: column; width: 362px; height: 276px; gap: 10px; font-size: 12px; color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 364, 26, 'Mono Project card', -1164, 182, 27, '<div id="364-0" data-name="Mono Project card" style="display: flex; flex-direction: column; width: 362px; height: 276px; gap: 10px; font-size: 12px; color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="364-1" data-name="Thumb" style="display: flex; width: 362px; height: 226px; border: 1px solid #e5e5e5; position: relative; overflow: hidden; border-color: var(--border, #e5e5e5); border-radius: var(--radius-lg, 8px); background-color: var(--muted, #ededed)">
     <div id="364-2" data-name="Peek" data-slot="thumb" style="display: flex; position: absolute; left: 28px; top: 28px">
       <OrchardHome id="364-3" of="353-0" style="box-shadow: var(--shadow-sm, var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.059)))"/>
@@ -29533,7 +29533,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 14, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (365, 26, 'v6 Projects', 1500, 1378, 28, '<div id="365-0" data-name="v6 Projects" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 365, 26, 'v6 Projects', 1500, 1378, 28, '<div id="365-0" data-name="v6 Projects" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="365-1" data-name="Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 900px; min-width: 240px; border-right: 1px solid #e5e5e5; overflow: hidden; font-size: 12px; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
     <div id="365-69" data-name="Team" style="display: flex; height: 52px; gap: 10px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #e5e5e5; border-bottom-color: var(--border, #e5e5e5)">
       <div id="365-70" data-name="Mono Logo" style="display: flex; flex-direction: column; width: 26px; height: 15px; overflow: hidden; font-family: Geist; color: var(--foreground, #171717)">
@@ -29734,7 +29734,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 140, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (366, 26, 'v6 Projects dark', 1500, 2414, 29, '<div id="366-0" data-name="v6 Projects dark" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #2c2c2c); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 366, 26, 'v6 Projects dark', 1500, 2414, 29, '<div id="366-0" data-name="v6 Projects dark" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #2c2c2c); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
   <div id="366-1" data-name="Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 900px; min-width: 240px; border-right: 1px solid #e5e5e5; overflow: hidden; font-size: 12px; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
     <div id="366-69" data-name="Team" style="display: flex; height: 52px; gap: 10px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #e5e5e5; border-bottom-color: var(--border, #e5e5e5)">
       <div id="366-70" data-name="Mono Logo" style="display: flex; flex-direction: column; width: 26px; height: 15px; overflow: hidden; font-family: Geist; color: var(--foreground, #171717)">
@@ -29935,7 +29935,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 140, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (367, 26, 'v6 Canvas focus dark', -20, 2414, 30, '<div id="367-0" data-name="v6 Canvas focus dark" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--muted, #1e1e1e); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 367, 26, 'v6 Canvas focus dark', -20, 2414, 30, '<div id="367-0" data-name="v6 Canvas focus dark" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--muted, #1e1e1e); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
   <p id="367-1" data-name="Home label" style="position: absolute; left: 140px; top: 132px; font-size: 11px; color: var(--muted-foreground, #a3a3a3)">Home</p>
   <OrchardHome id="367-2" of="353-0" style="position: absolute; left: 140px; top: 150px; box-shadow: var(--shadow-sm, var(--shadow-sm, 0 1px 2px 0 rgba(0, 0, 0, 0.302)))"/>
   <p id="367-3" data-name="Basket label" style="position: absolute; left: 580px; top: 132px; font-size: 11px; color: var(--muted-foreground, #a3a3a3)">Basket</p>
@@ -30096,7 +30096,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <MonoZoom id="367-73" of="350-0" style="position: absolute; right: 352px; bottom: 20px"/>
 </div>
 ', 117, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (368, 26, 'v6 Empty project', 3020, 1378, 31, '<div id="368-0" data-name="v6 Empty project" style="display: flex; width: 1440px; height: 900px; align-items: center; justify-content: center; position: relative; font-size: 12px; background-color: var(--muted, #ededed); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 368, 26, 'v6 Empty project', 3020, 1378, 31, '<div id="368-0" data-name="v6 Empty project" style="display: flex; width: 1440px; height: 900px; align-items: center; justify-content: center; position: relative; font-size: 12px; background-color: var(--muted, #ededed); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="368-1" data-name="Start" style="display: flex; flex-direction: column; width: 640px; gap: 20px">
     <div id="368-2" data-name="Box" style="display: flex; flex-direction: column; gap: 6px">
       <p id="368-3" data-name="Referral page is empty" style="font-size: 18px; font-weight: 600; letter-spacing: -0.18px">Referral page is empty</p>
@@ -30173,7 +30173,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <MonoZoom id="368-55" of="350-0" zoom="100%" style="position: absolute; right: 16px; bottom: 20px"/>
 </div>
 ', 56, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (369, 26, 'v6 Connect agent', 4540, 1378, 32, '<div id="369-0" data-name="v6 Connect agent" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 369, 26, 'v6 Connect agent', 4540, 1378, 32, '<div id="369-0" data-name="v6 Connect agent" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <V6Projects id="369-1" of="365-0" style="position: absolute; left: 0; top: 0"/>
   <svg id="369-2" data-name="Scrim" style="position: absolute; left: 0; top: 0; width: 1440px; height: 900px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" width="1440" height="900"><rect width="1440" height="900" fill="#000000" fill-opacity="0.45"></rect></svg>
   <div id="369-3" data-name="Modal" style="display: flex; flex-direction: column; position: absolute; left: 340px; top: 220px; width: 760px; border: 1px solid #e5e5e5; overflow: hidden; border-color: var(--border, #e5e5e5); border-radius: var(--radius-xl, 12px); background-color: var(--background, #ffffff); box-shadow: var(--shadow-lg, 0 2px 4px 0 rgba(0, 0, 0, 0.039), 0 16px 40px -8px rgba(0, 0, 0, 0.161))">
@@ -30253,7 +30253,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 56, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (370, 26, 'v6 Billing', 6060, 1378, 33, '<div id="370-0" data-name="v6 Billing" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 370, 26, 'v6 Billing', 6060, 1378, 33, '<div id="370-0" data-name="v6 Billing" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #ffffff); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
   <div id="370-1" data-name="Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 900px; min-width: 240px; border-right: 1px solid #e5e5e5; overflow: hidden; font-size: 12px; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
     <div id="370-109" data-name="Team" style="display: flex; height: 52px; gap: 10px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #e5e5e5; border-bottom-color: var(--border, #e5e5e5)">
       <div id="370-110" data-name="Mono Logo" style="display: flex; flex-direction: column; width: 26px; height: 15px; overflow: hidden; font-family: Geist; color: var(--foreground, #171717)">
@@ -30508,7 +30508,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 180, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (371, 26, 'v6 Empty project dark', 3020, 2414, 34, '<div id="371-0" data-name="v6 Empty project dark" style="display: flex; width: 1440px; height: 900px; align-items: center; justify-content: center; position: relative; font-size: 12px; background-color: var(--muted, #1e1e1e); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 371, 26, 'v6 Empty project dark', 3020, 2414, 34, '<div id="371-0" data-name="v6 Empty project dark" style="display: flex; width: 1440px; height: 900px; align-items: center; justify-content: center; position: relative; font-size: 12px; background-color: var(--muted, #1e1e1e); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
   <div id="371-1" data-name="Start" style="display: flex; flex-direction: column; width: 640px; gap: 20px">
     <div id="371-2" data-name="Box" style="display: flex; flex-direction: column; gap: 6px">
       <p id="371-3" data-name="Referral page is empty" style="font-size: 18px; font-weight: 600; letter-spacing: -0.18px">Referral page is empty</p>
@@ -30585,7 +30585,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   <MonoZoom id="371-55" of="350-0" zoom="100%" style="position: absolute; right: 16px; bottom: 20px"/>
 </div>
 ', 56, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (372, 26, 'v6 Connect agent dark', 4540, 2414, 35, '<div id="372-0" data-name="v6 Connect agent dark" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--background, #2c2c2c); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 372, 26, 'v6 Connect agent dark', 4540, 2414, 35, '<div id="372-0" data-name="v6 Connect agent dark" style="display: flex; width: 1440px; height: 900px; position: relative; font-size: 12px; background-color: var(--background, #2c2c2c); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
   <V6Projects id="372-1" of="365-0" style="position: absolute; left: 0; top: 0"/>
   <svg id="372-2" data-name="Scrim" style="position: absolute; left: 0; top: 0; width: 1440px; height: 900px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" width="1440" height="900"><rect width="1440" height="900" fill="#000000" fill-opacity="0.45"></rect></svg>
   <div id="372-3" data-name="Modal" style="display: flex; flex-direction: column; position: absolute; left: 340px; top: 220px; width: 760px; border: 1px solid #3d3d3d; overflow: hidden; border-color: var(--border, #3d3d3d); border-radius: var(--radius-xl, 12px); background-color: var(--background, #2c2c2c); box-shadow: var(--shadow-lg, 0 2px 4px 0 rgba(0, 0, 0, 0.302), 0 16px 40px -8px rgba(0, 0, 0, 0.502))">
@@ -30665,7 +30665,7 @@ INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) V
   </div>
 </div>
 ', 56, CAST(strftime('%s', 'now') AS INTEGER));
-INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at) VALUES (373, 26, 'v6 Billing dark', 6060, 2414, 36, '<div id="373-0" data-name="v6 Billing dark" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #2c2c2c); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
+INSERT INTO frames (rev, id, page, name, x, y, position, html, next_id, updated_at) VALUES (1, 373, 26, 'v6 Billing dark', 6060, 2414, 36, '<div id="373-0" data-name="v6 Billing dark" style="display: flex; width: 1440px; height: 900px; font-size: 12px; background-color: var(--background, #2c2c2c); color: var(--foreground, #ededed); font-family: var(--font-sans, Geist)">
   <div id="373-1" data-name="Mono App sidebar" style="display: flex; flex-direction: column; width: 240px; height: 900px; min-width: 240px; border-right: 1px solid #e5e5e5; overflow: hidden; font-size: 12px; background-color: var(--background, #ffffff); border-right-color: var(--border, #e5e5e5); color: var(--foreground, #171717); font-family: var(--font-sans, Geist)">
     <div id="373-109" data-name="Team" style="display: flex; height: 52px; gap: 10px; padding: 0 12px 0 14px; align-items: center; border-bottom: 1px solid #e5e5e5; border-bottom-color: var(--border, #e5e5e5)">
       <div id="373-110" data-name="Mono Logo" style="display: flex; flex-direction: column; width: 26px; height: 15px; overflow: hidden; font-family: Geist; color: var(--foreground, #171717)">

@@ -4,6 +4,7 @@ import "core:math"
 import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
+import "db"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -95,7 +96,7 @@ left_panel :: proc() {
 	y := HEADER_H + 1
 	mid_text(18, y + 20, "Pages", BODY, TEXT, .Semibold)
 	if icon_button(id_of("add-page"), {W - 36, y + 6, 28, 28}, .Plus, "New page") {
-		id := create_page(app.project.id, tprintf("Page %d", len(app.pages) + 1))
+		id := db.create_page(app.project.id, tprintf("Page %d", len(app.pages) + 1))
 		reload_pages(app.project.id)
 		open_page(id)
 	}
@@ -149,7 +150,7 @@ project_name :: proc(a: Rect) {
 		if v, done := field(nid, a, app.project.name, weight = .Heading, frame = false); done {
 			v := strings.trim_space(v)
 			if v != "" && v != app.project.name {
-				db_exec(`UPDATE projects SET name = ? WHERE id = ?`, v, app.project.id)
+				db.rename_project(app.project.id, v)
 				app.project.name = swap_clone(&app.project_name, v)
 			}
 			panels.renaming = false
@@ -223,7 +224,7 @@ pages_list :: proc(a: Rect) {
 
 			if name, done := field(pid, row, pg.name, weight = on ? .Medium : .Regular, pad = 10, frame = false);
 			   done && strings.trim_space(name) != "" {
-				db_exec(`UPDATE pages SET name = ? WHERE id = ?`, strings.trim_space(name), pg.id)
+				db.rename_page(pg.id, strings.trim_space(name))
 				for &q in app.pages do if q.id == pg.id {
 					q.name = strings.clone(strings.trim_space(name), swap_alloc(&app.pages_mem))
 				}
@@ -308,7 +309,7 @@ page_place :: proc(id: i64, to, dt: f32) -> f32 {
 
 @(private = "file")
 page_drag_end :: proc(a: Rect, top: f32) {
-	pg: Page
+	pg: db.Page
 	for q in app.pages do if q.id == panels.page_drag do pg = q
 
 	e := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
@@ -323,8 +324,8 @@ page_drag_end :: proc(a: Rect, top: f32) {
 
 	panels.page_anim[pg.id] = g.y - top
 	if !cancel {
-		move_page(app.project.id, pg.id, panels.page_drop)
-		project_touch(app.project.id)
+		db.move_page(app.project.id, pg.id, panels.page_drop)
+		db.project_touch(app.project.id)
 		reload_pages(app.project.id)
 	}
 
@@ -362,8 +363,8 @@ editor_menus :: proc() {
 			return
 		}
 
-		db_exec(`DELETE FROM pages WHERE id = ?`, panels.page_menu)
-		project_touch(app.project.id)
+		db.delete_page(panels.page_menu)
+		db.project_touch(app.project.id)
 		reload_pages(app.project.id)
 		clear_history()
 		open_page(app.pages[0].id)
@@ -391,6 +392,12 @@ editor_menus :: proc() {
 }
 
 // Rows of every frame on the page, the ones holding the selection unfolded to it.
+frame_has_children :: proc(f: ^Design) -> bool {
+	if f.read == .Read do return len(f.doc.root.children) > 0
+	i := r.frame_slot(frame_key(f.id))
+	return i >= 0 && len(r.st.frames[i].nodes) > 1
+}
+
 layers_list :: proc(a: Rect) {
 	sel := strings.join(app.selection[:], "\n", frame_alloc())
 	if sel != panels.sel_seen {
@@ -401,10 +408,7 @@ layers_list :: proc(a: Rect) {
 	rows := make([dynamic]Layer_Row, frame_alloc())
 	#reverse for f in app.frames {
 		key := frame_key(f.id)
-		append(
-			&rows,
-			Layer_Row{key, f.name, "frame", 0, f.read == .Read && len(f.doc.root.children) > 0, f.id in app.states},
-		)
+		append(&rows, Layer_Row{key, f.name, "frame", 0, frame_has_children(f), f.id in app.states})
 
 		if !panels.expanded[key] do continue
 		n := r.layer_rows(key)

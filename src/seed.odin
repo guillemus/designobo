@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
+import "db"
 
 // Fills the library with the test designs in tests/fixtures: library.sql, ten projects exported
 // from the web app's dev database as the library stores them, and the images they show, in
@@ -27,15 +28,15 @@ seed :: proc() -> bool {
 		return false
 	}
 
-	db_begin()
+	db.begin()
 	images, _ := os.read_all_directory_by_path(fmt.tprintf("%s/images", dir), context.allocator)
 	for f in images {
 		bytes, rerr := os.read_entire_file(f.fullpath, context.allocator)
-		if rerr == nil do db_exec(`INSERT OR IGNORE INTO images (sha, bytes) VALUES (?, ?)`, f.name, Blob(bytes))
+		if rerr == nil do db.put_image(f.name, bytes)
 	}
 
-	db_exec(string(sql))
-	db_commit()
+	db.seed(string(sql))
+	db.commit()
 
 	fmt.printfln(
 		"designobo: seeded %d projects with %d images from %s",
@@ -45,10 +46,4 @@ seed :: proc() -> bool {
 	)
 
 	return true
-}
-
-library_empty :: proc() -> bool {
-	s := db_prepare(`SELECT count(*) FROM projects`)
-	defer sqlite3_finalize(s)
-	return sqlite3_step(s) == SQLITE_ROW && col_int(s, 0) == 0
 }

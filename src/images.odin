@@ -11,6 +11,7 @@ import "core:net"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
+import "db"
 import d "design"
 import r "render"
 import sdl "vendor:sdl3"
@@ -23,7 +24,7 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 	sum := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(sum, context.temp_allocator))
 
-	db_exec(`INSERT OR IGNORE INTO images (sha, bytes) VALUES (?, ?)`, sha, Blob(bytes))
+	db.put_image(sha, bytes)
 	scale := min(1, IMAGE_MAX_SIDE / f64(max(pw, ph)))
 
 	return strings.concatenate({"image:", sha}, context.temp_allocator),
@@ -53,13 +54,6 @@ is_image_frame :: proc(f: ^Design) -> bool {
 	return ok && strings.has_prefix(fill.src, "image:")
 }
 
-gc_images :: proc() {
-	db_exec(
-		`DELETE FROM images WHERE sha NOT IN (SELECT sha FROM image_urls)
-		AND NOT EXISTS (SELECT 1 FROM frames WHERE instr(html, 'image:' || images.sha) > 0)
-		AND NOT EXISTS (SELECT 1 FROM state_changes WHERE instr(value, 'image:' || images.sha) > 0)`,
-	)
-}
 
 Image_In :: struct {
 	name:  string,

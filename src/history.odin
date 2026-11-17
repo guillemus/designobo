@@ -2,6 +2,7 @@ package designobo
 
 import "base:runtime"
 import "core:strings"
+import "db"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -101,9 +102,8 @@ nav_go :: proc(dir: int) {
 
 place_exists :: proc(p: Place) -> bool {
 	if p.project == 0 do return true
-	s := db_prepare(`SELECT count(*) FROM pages WHERE id = ? AND project = ?`, p.page, p.project)
-	defer sqlite3_finalize(s)
-	return sqlite3_step(s) == SQLITE_ROW && col_int(s, 0) > 0
+	project, ok := db.page_project(p.page)
+	return ok && project == p.project
 }
 
 nav_keys :: proc() {

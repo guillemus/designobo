@@ -1,6 +1,7 @@
 package designobo
 
 import "core:strings"
+import "db"
 import sdl "vendor:sdl3"
 
 // The web app's modal dialogs for renaming and deleting a project, drawn over everything.
@@ -131,7 +132,7 @@ dialog_confirm :: proc() {
 	case .Rename:
 		name := strings.trim_space(dlg.name)
 		if name != "" {
-			db_exec(`UPDATE projects SET name = ? WHERE id = ?`, name, id)
+			db.rename_project(id, name)
 			if app.screen == .Editor && app.project.id == id {
 				app.project.name = swap_clone(&app.project_name, name)
 			}
@@ -142,7 +143,7 @@ dialog_confirm :: proc() {
 
 	case .Delete:
 		close_dialog()
-		delete_project(id)
+		db.delete_project(id)
 		toast("Project deleted")
 		open_dashboard()
 	}

@@ -1,9 +1,9 @@
-package designobo
+package db
 
 import "core:c"
 
 // Built from vendor/sqlite by `mise run sqlite`, which the builds depend on.
-foreign import sqlite "../build/lib/libsqlite3.a"
+foreign import sqlite "../../build/lib/libsqlite3.a"
 
 Sqlite :: struct {}
 Stmt :: struct {}
@@ -36,4 +36,6 @@ foreign sqlite {
 	sqlite3_column_type :: proc(s: ^Stmt, i: c.int) -> c.int ---
 	sqlite3_last_insert_rowid :: proc(db: ^Sqlite) -> i64 ---
 	sqlite3_changes :: proc(db: ^Sqlite) -> c.int ---
+	sqlite3_reset :: proc(s: ^Stmt) -> c.int ---
+	sqlite3_busy_timeout :: proc(db: ^Sqlite, ms: c.int) -> c.int ---
 }

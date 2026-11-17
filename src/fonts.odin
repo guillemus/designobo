@@ -2,6 +2,7 @@ package designobo
 
 import "base:runtime"
 import "core:fmt"
+import "core:hash"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
@@ -9,6 +10,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync/chan"
 import "core:thread"
+import "db"
 import d "design"
 import r "render"
 import sdl "vendor:sdl3"
@@ -39,6 +41,7 @@ Font_Store :: struct {
 	failed:  map[string]f64,
 	custom:  map[string][dynamic]Custom_Face,
 	offline: bool,
+	hash:    i64,
 }
 
 fonts: Font_Store
@@ -48,10 +51,7 @@ fonts_init :: proc() {
 	r.host.font_source = font_source
 
 	r.host.font_bytes = proc(key: string) -> []u8 {
-		s := db_prepare(`SELECT bytes FROM fonts WHERE key = ?`, key)
-		defer sqlite3_finalize(s)
-		if sqlite3_step(s) == SQLITE_ROW do return col_blob(s, 0, runtime.heap_allocator())
-		return nil
+		return db.font_bytes(key, runtime.heap_allocator())
 	}
 }
 
@@ -68,11 +68,14 @@ load_custom_fonts :: proc() {
 	}
 	clear(&fonts.custom)
 
-	s := db_prepare(`SELECT key FROM fonts WHERE key LIKE 'custom/%' ORDER BY key`)
-	defer sqlite3_finalize(s)
+	keys := db.custom_font_keys()
+	defer delete(keys)
 
-	for sqlite3_step(s) == SQLITE_ROW {
-		key := col_text(s, 0)
+	sum: u64
+	for key in keys do sum += hash.fnv64a(transmute([]u8)key)
+	fonts.hash = i64(sum)
+
+	for key in keys {
 		parts := strings.split(key, "/", context.temp_allocator)
 
 		if len(parts) != 4 {
@@ -106,9 +109,7 @@ load_custom_fonts :: proc() {
 
 custom_wght :: proc(faces: []Custom_Face) -> []f64 {
 	for f in faces {
-		s := db_prepare(`SELECT bytes FROM fonts WHERE key = ?`, f.key)
-		bytes := sqlite3_step(s) == SQLITE_ROW ? col_blob(s, 0, context.temp_allocator) : nil
-		sqlite3_finalize(s)
+		bytes := db.font_bytes(f.key, context.temp_allocator)
 
 		if info, ok := r.font_file_info(bytes, context.temp_allocator); ok && info.variable {
 			return slice.clone([]f64{f64(info.wght[0]), f64(info.wght[1])}, context.temp_allocator)
@@ -124,7 +125,7 @@ install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 	if strings.contains(info.family, "/") do return "", "has a family name with a slash"
 
 	key := font_key("custom", info.family, info.weight, info.italic)
-	db_exec(`INSERT OR REPLACE INTO fonts (key, bytes) VALUES (?, ?)`, key, Blob(bytes))
+	db.put_font(key, bytes)
 	load_custom_fonts()
 
 	return strings.clone(info.family), ""
@@ -186,9 +187,7 @@ font_source :: proc(family: string, weight: i32, italic: bool) -> (key: string, 
 }
 
 font_cached :: proc(key: string) -> bool {
-	s := db_prepare(`SELECT 1 FROM fonts WHERE key = ?`, key)
-	defer sqlite3_finalize(s)
-	return sqlite3_step(s) == SQLITE_ROW
+	return db.font_exists(key)
 }
 
 font_fetch :: proc(key, family, url: string) {
@@ -269,11 +268,11 @@ take_fonts :: proc() -> bool {
 
 	context.allocator = runtime.heap_allocator()
 
-	db_begin()
+	db.begin()
 	for x in done {
-		if x.ok do db_exec(`INSERT OR REPLACE INTO fonts (key, bytes) VALUES (?, ?)`, x.key, Blob(x.bytes))
+		if x.ok do db.put_font(x.key, x.bytes)
 	}
-	db_commit()
+	db.commit()
 
 	for x in done {
 		if key, _ := delete_key(&fonts.queued, x.key); key != "" do delete(key)

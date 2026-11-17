@@ -27,7 +27,7 @@ right_panel :: proc() {
 
 	id := app.selection[0]
 	f := find_design(app.designs, frame_of_node(id))
-	if f == nil || f.read != .Read do return
+	if f == nil || !read_design(app.designs, f) do return
 
 	// Layers drawn from a component or in a state aren't the frame's own: nothing to edit.
 	node := node_of(f, id)

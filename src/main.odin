@@ -5,6 +5,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "db"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -25,7 +26,7 @@ main :: proc() {
 		context.allocator = virtual.arena_allocator(&arena)
 		if os.args[1] == "ctl" do os.exit(ctl_main())
 		if os.args[1] != "seed" do os.exit(cli_main())
-		if !db_open() do os.exit(1)
+		if !db.open() do os.exit(1)
 		os.exit(seed() ? 0 : 1)
 	}
 
@@ -46,8 +47,9 @@ main :: proc() {
 	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
 	platform_init(w, h, hidden, maximize = size == "" && !script_running() && !control_wanted())
 
-	if !db_open() do os.exit(1)
-	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && library_empty() do seed()
+	if !db.open() do os.exit(1)
+	load_custom_fonts()
+	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && db.project_count() == 0 do seed()
 
 	dev := sdl.CreateGPUDevice({.MSL}, false, nil)
 	if dev == nil do die("SDL_CreateGPUDevice")
@@ -55,7 +57,7 @@ main :: proc() {
 	_ = sdl.SetGPUSwapchainParameters(dev, plat.window, .SDR, .VSYNC)
 	r.host_init(dev, plat.window, sdl.GetGPUSwapchainTextureFormat(dev, plat.window), FONTS)
 	r.host.hidden = plat.hidden
-	r.host.image_source = proc(url: string) -> []u8 {return image_bytes(url)}
+	r.host.image_source = proc(url: string) -> []u8 {return db.image_bytes(url)}
 
 	fonts_init()
 	if !r.renderer_init(plat.w, plat.h, plat.density) {
@@ -67,16 +69,16 @@ main :: proc() {
 	prefs_load()
 
 	app.bare = strings.has_prefix(os.get_env("DESIGNOBO_DO", context.temp_allocator), "bare:")
-	if !app.bare do gc_images()
+	if !app.bare do db.gc_images()
 
 	if app.bare {
 		// Screenshots are the frame's size, however small.
 		_ = sdl.SetWindowMinimumSize(plat.window, 1, 1)
 		_ = sdl.SetWindowSize(plat.window, w, h)
 		_ = sdl.SyncWindow(plat.window)
-	} else if id, ok := strconv.parse_i64(pref_get("project", frame_alloc()));
+	} else if id, ok := strconv.parse_i64(db.pref_get("project", frame_alloc()));
 	   ok && id > 0 && os.get_env("DESIGNOBO_HOME", context.temp_allocator) == "" {
-		app.projects = list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
+		app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 		open_project(id)
 	} else {
 		open_dashboard()
@@ -120,6 +122,7 @@ main :: proc() {
 		perf_frame(r.real_ms() - t0)
 		script_after_frame()
 		control_frame(r.real_ms() - t0)
+		views_flush()
 
 		if app.cam_dirty > 0 {
 			if now() - app.cam_dirty > 1 {
@@ -145,7 +148,7 @@ main :: proc() {
 	record_stop()
 	save_camera_now()
 	end_text_edit()
-	db_close()
+	db.close()
 
 	if script.failed do os.exit(1)
 	if restarting do os.exit(RESTART_EXIT)
