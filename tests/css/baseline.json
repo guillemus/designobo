@@ -1,0 +1,369 @@
+{
+	"elements/form-like": {
+		"pixels": 2232
+	},
+	"elements/image": {
+		"pixels": 0
+	},
+	"elements/links-buttons": {
+		"pixels": 8140,
+		"boxes": {
+			"bare": 0.8,
+			"ghost": 1,
+			"primary": 0.8
+		}
+	},
+	"elements/text-box": {
+		"pixels": 4286
+	},
+	"layout/align-items": {
+		"pixels": 3096,
+		"boxes": {
+			"big": 3.2,
+			"small": 3.2
+		}
+	},
+	"layout/align-self": {
+		"pixels": 0
+	},
+	"layout/aspect-ratio": {
+		"pixels": 0
+	},
+	"layout/block-stack": {
+		"pixels": 0
+	},
+	"layout/display-block-inline": {
+		"pixels": 0
+	},
+	"layout/display-none": {
+		"pixels": 0
+	},
+	"layout/fit-content": {
+		"pixels": 365
+	},
+	"layout/flex-basis": {
+		"pixels": 15680,
+		"boxes": {
+			"grow": 90,
+			"pct": 90
+		},
+		"warnings": [
+			"<div data-name=\"pct\"> flex-basis: 25% — unsupported value, ignored; use px"
+		]
+	},
+	"layout/flex-direction": {
+		"pixels": 60032,
+		"boxes": {
+			"cr1": 22,
+			"cr2": 22,
+			"r1": 304,
+			"r2": 192
+		},
+		"warnings": [
+			"<div data-name=\"row-reverse\"> flex-direction: row-reverse — reversed directions are not supported; write the children in the order to show them",
+			"<div data-name=\"column-reverse\"> flex-direction: column-reverse — reversed directions are not supported; write the children in the order to show them"
+		]
+	},
+	"layout/flex-grow": {
+		"pixels": 160
+	},
+	"layout/flex-row": {
+		"pixels": 0
+	},
+	"layout/flex-shrink": {
+		"pixels": 3200,
+		"boxes": {
+			"a": 20,
+			"b": 20
+		}
+	},
+	"layout/flex-wrap": {
+		"pixels": 11520,
+		"boxes": {
+			"w4": 8,
+			"w5": 8,
+			"wrap": 8
+		},
+		"warnings": [
+			"<div data-name=\"wrap\"> gap: 16px 8px — wrapped rows use one gap for both directions; the column gap was used"
+		]
+	},
+	"layout/flex-wrap-column": {
+		"pixels": 26640,
+		"boxes": {
+			"w3": 151,
+			"w4": 151
+		},
+		"warnings": [
+			"<div data-name=\"wrap\"> flex-wrap: wrap — only rows wrap; use flex-direction: row with flex-wrap: wrap"
+		]
+	},
+	"layout/grid-align": {
+		"pixels": 120
+	},
+	"layout/grid-auto-fill": {
+		"pixels": 0
+	},
+	"layout/grid-auto-flow": {
+		"pixels": 57600,
+		"boxes": {
+			"a1": 240,
+			"a2": 240,
+			"a3": 240,
+			"flow": 6
+		},
+		"warnings": [
+			"<div data-name=\"flow\"> grid-auto-flow: column — only grid-auto-flow: row is supported; place items with grid-column and grid-row",
+			"<div data-name=\"flow\"> grid-auto-columns: 60px — grid-auto-columns is not supported; extra columns are auto; list every column in grid-template-columns"
+		]
+	},
+	"layout/grid-columns": {
+		"pixels": 420
+	},
+	"layout/grid-content": {
+		"pixels": 0
+	},
+	"layout/grid-placement": {
+		"pixels": 312
+	},
+	"layout/grid-rows": {
+		"pixels": 240
+	},
+	"layout/isolation": {
+		"pixels": 0
+	},
+	"layout/justify-content": {
+		"pixels": 0
+	},
+	"layout/margin": {
+		"pixels": 0
+	},
+	"layout/margin-auto": {
+		"pixels": 0
+	},
+	"layout/nested-card": {
+		"pixels": 3232
+	},
+	"layout/overflow": {
+		"pixels": 0
+	},
+	"layout/padding": {
+		"pixels": 0
+	},
+	"layout/percent-sizes": {
+		"pixels": 0
+	},
+	"layout/position-absolute": {
+		"pixels": 0
+	},
+	"layout/position-centered": {
+		"pixels": 0
+	},
+	"layout/sizes-min-max": {
+		"pixels": 0
+	},
+	"layout/transform": {
+		"pixels": 0
+	},
+	"layout/transform-properties": {
+		"pixels": 0
+	},
+	"layout/z-index": {
+		"pixels": 0
+	},
+	"layout/z-index-negative": {
+		"pixels": 0
+	},
+	"paint/background-clip-text": {
+		"pixels": 62283,
+		"warnings": [
+			"<h2 data-name=\"title\"> background-clip: text — text fills are not supported; use a solid color",
+			"<h2 data-name=\"title\"> -webkit-background-clip: text — text fills are not supported; use a solid color"
+		]
+	},
+	"paint/background-color": {
+		"pixels": 0
+	},
+	"paint/background-image": {
+		"pixels": 56886,
+		"warnings": [
+			"<div data-name=\"contain\"> background-color: #e2e8f0 — nodes have one fill; the colour under the image or gradient was dropped; put the colour on a box behind it (also on 1 more element)"
+		]
+	},
+	"paint/background-repeat": {
+		"pixels": 134660,
+		"warnings": [
+			"<div data-name=\"repeat\"> background-size: 80px 50px — only cover, contain and 100% 100% are supported; cover was used"
+		]
+	},
+	"paint/border": {
+		"pixels": 0
+	},
+	"paint/border-radius": {
+		"pixels": 3456
+	},
+	"paint/border-sides": {
+		"pixels": 97
+	},
+	"paint/border-styles": {
+		"pixels": 2244,
+		"warnings": [
+			"<div data-name=\"side-styles\"> border-style — borders have one style; the first side's style was used"
+		]
+	},
+	"paint/border-zero": {
+		"pixels": 0
+	},
+	"paint/box-shadow": {
+		"pixels": 962
+	},
+	"paint/box-shadow-inset": {
+		"pixels": 0
+	},
+	"paint/box-shadow-multiple": {
+		"pixels": 327
+	},
+	"paint/image-radius": {
+		"pixels": 796
+	},
+	"paint/linear-gradient": {
+		"pixels": 1280
+	},
+	"paint/object-fit": {
+		"pixels": 23400,
+		"warnings": [
+			"<img data-name=\"fill\"> background — images have no background; put the background on a box around the image (also on 3 more elements)"
+		]
+	},
+	"paint/opacity": {
+		"pixels": 0
+	},
+	"paint/outline": {
+		"pixels": 7992,
+		"warnings": [
+			"<div data-name=\"offset\"> outline-offset: 4px — outline offsets other than 0, -width/2 and -width are not supported",
+			"<div data-name=\"longhands\"> outline-offset: -6px — outline offsets other than 0, -width/2 and -width are not supported"
+		]
+	},
+	"paint/radius-clip": {
+		"pixels": 0
+	},
+	"paint/svg": {
+		"pixels": 202
+	},
+	"text/color": {
+		"pixels": 7701
+	},
+	"text/ellipsis": {
+		"pixels": 17369,
+		"boxes": {
+			"column": 16,
+			"icon2": 16,
+			"row": 16,
+			"row2": 16,
+			"title2": 16
+		},
+		"warnings": [
+			"<span data-name=\"title\"> overflow-x — has no effect on inline text; make it its own element inside a flex row to give it a box or a size",
+			"<span data-name=\"title\"> overflow-y — has no effect on inline text; make it its own element inside a flex row to give it a box or a size",
+			"<span data-name=\"title\"> text-overflow — has no effect on inline text; make it its own element inside a flex row to give it a box or a size"
+		]
+	},
+	"text/empty-text": {
+		"pixels": 0
+	},
+	"text/font-family": {
+		"pixels": 27856,
+		"boxes": {
+			"display": 3,
+			"grotesk": 2,
+			"lora": 2,
+			"mono": 2
+		}
+	},
+	"text/font-features": {
+		"pixels": 18679,
+		"boxes": {
+			"noliga": 2
+		}
+	},
+	"text/font-size": {
+		"pixels": 20577
+	},
+	"text/font-style": {
+		"pixels": 10925,
+		"boxes": {
+			"serif-italic": 2
+		}
+	},
+	"text/font-weight": {
+		"pixels": 15371
+	},
+	"text/headings": {
+		"pixels": 17455
+	},
+	"text/inline-spans": {
+		"pixels": 20395,
+		"boxes": {
+			"br": 2,
+			"fonts": 2
+		}
+	},
+	"text/letter-spacing": {
+		"pixels": 13134
+	},
+	"text/line-clamp": {
+		"pixels": 5918
+	},
+	"text/line-height": {
+		"pixels": 20156
+	},
+	"text/lists": {
+		"pixels": 5596,
+		"warnings": [
+			"<ul data-name=\"ul\"> list-style — list markers are not drawn; add list-style: none and draw markers as text or svg (also on 1 more element)"
+		]
+	},
+	"text/numeric": {
+		"pixels": 4636,
+		"boxes": {
+			"prop1": 1.7,
+			"prop2": 1.2
+		}
+	},
+	"text/text-align": {
+		"pixels": 14003,
+		"warnings": [
+			"<p data-name=\"justify\"> text-align: justify — justified text is not supported; it is left aligned"
+		]
+	},
+	"text/text-decoration": {
+		"pixels": 30046
+	},
+	"text/text-decoration-color": {
+		"pixels": 16212
+	},
+	"text/text-decoration-style": {
+		"pixels": 28496
+	},
+	"text/text-transform": {
+		"pixels": 7190
+	},
+	"text/white-space-nowrap": {
+		"pixels": 26246,
+		"boxes": {
+			"box": 20,
+			"box2": 20
+		}
+	},
+	"text/white-space-pre": {
+		"pixels": 11313,
+		"boxes": {
+			"pre": 3,
+			"pre-wrap": 3
+		}
+	},
+	"text/wrapping": {
+		"pixels": 13620
+	}
+}

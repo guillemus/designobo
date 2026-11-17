@@ -69,40 +69,23 @@ i64toa :: proc(v: i64) -> string {
 }
 
 // format_float is strconv.FormatFloat(v, 'f', -1, 64).
-format_float :: proc(v: f64) -> string {
+format_float :: proc(v: f64, allocator := context.allocator) -> string {
 	buf: [400]u8
 	s := strconv.write_float(buf[:], v, 'f', -1, 64)
 	if len(s) > 0 && s[0] == '+' do s = s[1:]
-	return strings.clone(s)
-}
-
-// json_float is how encoding/json writes a float64.
-json_float :: proc(v: f64) -> string {
-	a := abs(v)
-	if a != 0 && (a < 1e-6 || a >= 1e21) {
-		buf: [64]u8
-		s := strconv.write_float(buf[:], v, 'e', -1, 64)
-		if len(s) > 0 && s[0] == '+' do s = s[1:]
-		// e-07 is written e-7.
-		out := strings.clone(s)
-		if n := len(out); n >= 4 && out[n - 4] == 'e' && out[n - 3] == '-' && out[n - 2] == '0' {
-			out = strings.concatenate({out[:n - 2], out[n - 1:]})
-		}
-		return out
-	}
-	return format_float(v)
+	return strings.clone(s, allocator)
 }
 
 round2 :: proc(v: f64) -> f64 {return math.round(v * 100) / 100}
 round4 :: proc(v: f64) -> f64 {return math.round(v * 10000) / 10000}
 
-format_number :: proc(v: f64) -> string {
-	return format_float(round2(v))
+format_number :: proc(v: f64, allocator := context.allocator) -> string {
+	return format_float(round2(v), allocator)
 }
 
-px :: proc(v: f64) -> string {
+px :: proc(v: f64, allocator := context.allocator) -> string {
 	if v == 0 do return "0"
-	return strings.concatenate({format_number(v), "px"})
+	return strings.concatenate({format_number(v, context.temp_allocator), "px"}, allocator)
 }
 
 is_space :: proc(r: rune) -> bool {
@@ -155,10 +138,6 @@ lower :: proc(s: string) -> string {
 		if c >= 0x80 || (c >= 'A' && c <= 'Z') do return strings.to_lower(s)
 	}
 	return s
-}
-
-upper :: proc(s: string) -> string {
-	return strings.to_upper(s)
 }
 
 equal_fold :: proc(a, b: string) -> bool {

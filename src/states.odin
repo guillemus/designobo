@@ -62,22 +62,10 @@ humanize :: proc(name: string) -> string {
 show_state :: proc(fid: i64, name: string) {
 	i := frame_index(fid)
 	if i < 0 do return
-	f := app.frames[i]
-	if name == "" {
-		put_row(f)
-		return
-	}
-	for st in list_states(fid, frame_alloc()) {
-		if st.name != name do continue
-		if err := r.put_frame(st.doc, r.Frame_Root{id = frame_key(fid), name = f.name, x = f.x, y = f.y}); err != "" {
-			toast(tprintf("Can't draw state %s: %s", name, err))
-			return
-		}
-		forget_shown(fid)
-		app.shown[fid] = strings.clone(name)
-		prune_selection()
-		return
-	}
+	forget_shown(fid)
+	if name != "" do app.shown[fid] = strings.clone(name)
+	draw_frame(app.frames[i])
+	prune_selection()
 }
 
 forget_shown :: proc(fid: i64) {

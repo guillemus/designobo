@@ -7,7 +7,7 @@ ATLAS_SIZE :: 2048
 MAX_PAGES :: 8 // 8 R8 pages = 32 MiB of GPU memory at most
 MAX_ENTRIES :: 100_000
 
-// Glyphs are rasterised in wasm (FreeType) at the on-screen size, quantised into buckets:
+// Glyphs are rasterised by FreeType at the on-screen size, quantised into buckets:
 // half-pixel steps up to 48px, then 2^(1/12) steps up to RASTER_CAP. Above the cap a bitmap is
 // magnified and sharpened in the shader.
 BUCKET_LINEAR_MAX :: 48
@@ -35,7 +35,7 @@ Shelf_Page :: struct {
 	shelves:    [dynamic]Shelf,
 	shelf_y:    i32,
 	last_frame: u64,
-	// Glyph pages keep their pixels in wasm memory (rasterised straight into them) and upload the
+	// Glyph pages keep their pixels in memory (rasterised straight into them) and upload the
 	// rows that changed once per frame.
 	data:       []u8,
 	dirty_y0:   i32,
@@ -168,12 +168,6 @@ atlas_init :: proc(a: ^Atlas, allocator: mem.Allocator) {
 	a.latest = make(map[u64]u64, 1024, allocator)
 }
 
-atlas_drop :: proc(a: ^Atlas) {
-	shelf_pages_drop(&a.shelf)
-	clear(&a.entries)
-	clear(&a.latest)
-}
-
 glyph_bucket :: proc(em: f32) -> (size: f32, q: u32) {
 	if em <= BUCKET_LINEAR_MAX {
 		size = max(math.round(em * 2) / 2, 1)
@@ -301,13 +295,6 @@ atlas_upload :: proc(a: ^Atlas) {
 		)
 		p.dirty_y0, p.dirty_y1 = max(i32), 0
 	}
-}
-
-// Drops every raster of a font, e.g. when more of its glyphs arrived; they are drawn again on
-// demand. The cells they held come back when their page is recycled.
-atlas_forget_font :: proc(a: ^Atlas, font: int) {
-	delete_font_keys(&a.entries, 48, font)
-	delete_font_keys(&a.latest, 32, font)
 }
 
 // Rasterising shares one time budget per frame (glyphs and svgs), counted from the first

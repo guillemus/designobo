@@ -1,9 +1,8 @@
 #+feature dynamic-literals
 package design
 
-// The model of a frame document: the tree of nodes the canvas draws, its JSON (the renderer's
-// scene format for one frame, read by src/render/parse.odin), the HTML subset agents write and
-// read, and every edit the CLI makes.
+// The model of a frame document: the tree of nodes the canvas draws, the HTML subset agents
+// write and read (and the library stores), and every edit the CLI and the canvas make.
 //
 // Invariants: a Document's root is a box with a fixed size whose id is "<file id>-0"; every node
 // id is "<file id>-<n>" with n below next_id and unique, and numbers are never reused. Text nodes
@@ -11,7 +10,6 @@ package design
 // declare in text_style, so text written into them later inherits like CSS. Operations never
 // mutate their input documents and either fail whole or return a document within the limits.
 
-MAX_DOCUMENT_BYTES :: 2 << 20
 MAX_NODES :: 5000
 MAX_DEPTH :: 40
 MAX_HTML_BYTES :: 512 << 10
@@ -51,26 +49,6 @@ Document :: struct {
 	// fit-content) unless they set a size; the root keeps its px size for the canvas card.
 	hug_w:     bool,
 	hug_h:     bool,
-	// theme is what var() resolves against while the document is worked on; it is attached on
-	// load and never stored. theme_key is the theme key its values were resolved against.
-	theme:     Theme,
-	theme_key: string,
-	// root_text is what the frame's root passes down to text that sets no font or colour.
-	root_text: Root_Text,
-}
-
-// Root_Text is a frame's default font and text colour: its theme's var(--font-sans) and
-// var(--foreground). Zero fields are Inter and black, as without a theme.
-// Theme is the CSS variables a frame's var() references resolve against: its theme's, in its
-// mode. key tells them apart, to know whether a stored frame was resolved against them.
-Theme :: struct {
-	vars: map[string]string,
-	key:  string,
-}
-
-Root_Text :: struct {
-	font_family: string,
-	color:       Maybe(Color),
 }
 
 Node :: union {
@@ -103,13 +81,10 @@ Base :: struct {
 	opacity:      Maybe(f64),
 	// prop names the layer as a parameter of its frame used as a component (data-prop).
 	prop:         string,
-	control:      Prop_Control,
 	// Hidden layers are left out wherever the frame is drawn; states and props show them.
 	hidden:       bool,
 	// to is where a click on the layer goes when the frame plays (data-to).
 	to:           string,
-	// vars are the longhands written with var(), by property.
-	vars:         map[string]string,
 	margin:       Margin,
 	z:            Maybe(int),
 	isolate:      bool,
@@ -222,15 +197,16 @@ SVG :: struct {
 }
 
 // Instance draws another frame of the project, its component, in a state, with its props and
-// what goes in its slots.
+// what goes in its slots. What it shows of the component is only what those set.
 Instance :: struct {
 	using base: Base,
 	component:  i64,
 	state:      string,
 	props:      map[string]string,
+	// css is what the tag's style sets on the component's root beyond its place and size.
+	css:        map[string]string,
 	sized_w:    bool,
 	sized_h:    bool,
-	overrides:  map[string]Change,
 	children:   [dynamic]Node,
 }
 
@@ -239,7 +215,7 @@ State :: struct {
 	changes: map[string]Change,
 }
 
-// Change is what a state or an instance changes on one layer.
+// Change is what a state changes on one of its frame's layers.
 Change :: struct {
 	css:      map[string]string,
 	text:     Maybe(string),
@@ -535,11 +511,6 @@ Dimensions :: struct {
 	w, h: f64,
 }
 
-// Prop_Control is what data-prop-type says of a prop: "text", "boolean", or empty to follow the
-// layer (a text's content, else whether it shows).
-Prop_Control :: struct {
-	type: string,
-}
-
+// A prop sets a text layer's content, or shows or hides any other layer.
 PARAM_TEXT :: "text"
 PARAM_BOOLEAN :: "boolean"

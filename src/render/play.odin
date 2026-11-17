@@ -1,7 +1,6 @@
 package renderer
 
 import "core:math"
-import "core:strings"
 
 // A frame shows one of its cards at a time: its own, or one of its states', all drawn at the same
 // place. The canvas hides the others (set_hidden), which then neither draw nor take clicks. Every
@@ -29,31 +28,8 @@ morphs: [dynamic]Morph
 morph_scratch: [dynamic]Node
 hidden: map[string]bool
 
-// Ids name the same layer on every card of a frame without the state.
-layer_key :: proc(id: string) -> string {
-	if at := strings.index_byte(id, '@'); at >= 0 {
-		return id[:at]
-	}
-	return id
-}
-
 frame_hidden :: proc(fr: ^Frame) -> bool {
 	return len(hidden) > 0 && len(fr.nodes) > 0 && frame_id(fr) in hidden
-}
-
-// set_hidden hides the cards with the root ids in `ids`, one per line, and shows the rest.
-set_hidden :: proc(ids: string) {
-	for key in hidden {
-		delete(key)
-	}
-	clear(&hidden)
-	ids := ids
-	for id in strings.split_lines_iterator(&ids) {
-		if id != "" && id not_in hidden {
-			hidden[strings.clone(id)] = true
-		}
-	}
-	st.dirty = true
 }
 
 morph_destroy :: proc(m: ^Morph) {
@@ -63,76 +39,6 @@ morph_destroy :: proc(m: ^Morph) {
 	delete(m.kept)
 	delete(m.to_holds)
 	delete(m.from_holds)
-}
-
-// morph_start animates card `to` from card `from` over duration ms, replacing any move of
-// either card.
-morph_start :: proc(from, to: string, duration: f64) -> bool {
-	from_at, to_at := frame_slot(from), frame_slot(to)
-	if from_at < 0 || to_at < 0 || from == to {
-		return false
-	}
-	for i := len(morphs) - 1; i >= 0; i -= 1 {
-		m := &morphs[i]
-		if m.to == to || m.to == from || m.from == to {
-			morph_destroy(m)
-			ordered_remove(&morphs, i)
-		}
-	}
-	if duration <= 0 {
-		st.dirty = true
-		return true
-	}
-	layout_dirty_frames()
-	m := Morph {
-		from     = strings.clone(from),
-		to       = strings.clone(to),
-		start    = host_now(),
-		duration = duration,
-	}
-	match_layers(&m, &st.frames[from_at], &st.frames[to_at])
-	append(&morphs, m)
-	st.dirty = true
-	return true
-}
-
-// match_layers pairs the layers of the old and new cards by id. Text whose words changed
-// cross-fades rather than moving.
-match_layers :: proc(m: ^Morph, from, to: ^Frame) {
-	index := make(map[string]int, len(from.nodes), context.temp_allocator)
-	for &n, i in from.nodes {
-		index[layer_key(str_get(from, n.id))] = i
-	}
-	resize(&m.kept, len(from.nodes))
-	for &k in m.kept {
-		k = false
-	}
-	for &n in to.nodes {
-		j, ok := index[layer_key(str_get(to, n.id))]
-		if ok {
-			o := &from.nodes[j]
-			same := o.kind == n.kind && (n.kind != .Text || str_get(from, o.text) == str_get(to, n.text))
-			if same {
-				append(&m.match, i32(j))
-				m.kept[j] = true
-				continue
-			}
-		}
-		append(&m.match, -1)
-	}
-	holding(&m.to_holds, to, m.match[:], nil)
-	holding(&m.from_holds, from, nil, m.kept[:])
-}
-
-// holding marks the layers that are matched or hold a matched layer.
-holding :: proc(out: ^[dynamic]bool, fr: ^Frame, match: []i32, kept: []bool) {
-	resize(out, len(fr.nodes))
-	for i := len(fr.nodes) - 1; i >= 0; i -= 1 {
-		out[i] = match != nil ? match[i] >= 0 : kept[i]
-		for c := i + 1; c < int(fr.nodes[i].end); c = int(fr.nodes[c].end) {
-			out[i] = out[i] || out[c]
-		}
-	}
 }
 
 // morph_of is the move card `to` is in, or nil; a finished or stale one is dropped.

@@ -77,14 +77,6 @@ features_split :: proc(ff: Font_Features) -> (numeric, settings: [dynamic]Font_F
 	return
 }
 
-// features_valid reports features as features_of writes them, so the renderer can read them.
-features_valid :: proc(ff: Font_Features) -> bool {
-	list := features_list(ff)
-	if len(list) > MAX_FONT_FEATURES || features_of(list[:]) != ff do return false
-	for f in list do if !valid_tag(f.tag) || f.value < 0 do return false
-	return true
-}
-
 valid_tag :: proc(tag: string) -> bool {
 	if len(tag) != 4 do return false
 	for r in tag {

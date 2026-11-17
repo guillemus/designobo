@@ -1,9 +1,12 @@
 package designobo
 
+import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
+import d "design"
 import r "render"
 
 Screen :: enum u8 {
@@ -26,7 +29,11 @@ App :: struct {
 	project:    Project,
 	pages:      [dynamic]Page,
 	page:       i64,
-	frames:     [dynamic]Frame_Row, // the page's, in paint order
+	// The open project's designs (or the dashboard covers'), in designs_arena, and the page's
+	// frames among them in paint order.
+	designs:    ^Designs,
+	designs_arena: virtual.Arena,
+	frames:     [dynamic]^Design,
 	selection:  [dynamic]string, // renderer node ids, owned
 	tool:       Tool,
 	undo:       [dynamic]Change,
@@ -39,7 +46,6 @@ App :: struct {
 	cam_dirty:  f64, // when the camera last moved, 0 when saved
 	covers:     bool, // the scene holds the dashboard's cover frames
 	edit_arena: virtual.Arena,
-	clipboard:  [dynamic]Frame_Row, // copied frames or layers (as frames' docs)
 	focus:      bool, // Focus mode: the canvas without the side panels
 	// The page's frames that have states, their names, and the state each frame shows (owned).
 	states:         map[i64][dynamic]string,
@@ -59,11 +65,14 @@ App :: struct {
 
 app: App
 
-// A frame as it was before and after a change; absent when it did not exist.
+// A frame as it was before and after a change, absent when it did not exist: its row and
+// stored design, in its change's arena.
 Snap :: struct {
-	id:     i64,
-	exists: bool,
-	row:    Frame_Row,
+	id, page, position: i64,
+	exists:             bool,
+	name:               string,
+	x, y:               f64,
+	stored:             d.Stored_Frame,
 }
 
 Change :: struct {
@@ -71,23 +80,23 @@ Change :: struct {
 	before: [dynamic]Snap,
 	after:  [dynamic]Snap,
 	sel:    [dynamic]string,
+	arena:  ^virtual.Arena,
 }
 
 tprintf :: proc(format: string, args: ..any) -> string {
 	return fmt.aprintf(format, ..args, allocator = frame_alloc())
 }
 
+// frame_key is the renderer id of frame id's root, its document's root id.
 frame_key :: proc(id: i64) -> string {
-	return tprintf("f%d", id)
+	return tprintf("%d-0", id)
 }
 
 // The frame id a renderer node id belongs to, 0 if none.
 frame_of_node :: proc(node: string) -> i64 {
 	ref, ok := r.st.node_ids[node]
 	if !ok do return 0
-	fid := r.frame_id(&r.st.frames[ref.frame])
-	if len(fid) < 2 || fid[0] != 'f' do return 0
-	n, _ := strconv.parse_i64(fid[1:])
+	n, _ := strconv.parse_i64(strings.truncate_to_byte(r.frame_id(&r.st.frames[ref.frame]), '-'))
 	return n
 }
 
@@ -101,7 +110,9 @@ frame_index :: proc(id: i64) -> int {
 	return -1
 }
 
+// The app's own strings (toasts, the selection) stay on the heap, whatever an edit allocates in.
 toast :: proc(s: string) {
+	context.allocator = runtime.default_allocator()
 	delete(app.toast)
 	app.toast = strings.clone(s)
 	app.toast_t = now()
@@ -109,16 +120,52 @@ toast :: proc(s: string) {
 
 // --- The renderer's scene.
 
-put_row :: proc(f: Frame_Row) {
-	forget_shown(f.id)
-	if err := r.put_frame(f.doc, r.Frame_Root{id = frame_key(f.id), name = f.name, x = f.x, y = f.y}); err != "" {
-		fmt.eprintfln("designobo: frame %d: %s", f.id, err)
+design_alloc :: proc() -> runtime.Allocator {
+	return virtual.arena_allocator(&app.designs_arena)
+}
+
+// load_project_designs reads the open project's frames afresh, dropping what was read before.
+load_project_designs :: proc(project: i64) {
+	app.frames = {}
+	virtual.arena_destroy(&app.designs_arena)
+	_ = virtual.arena_init_growing(&app.designs_arena)
+	context.allocator = design_alloc()
+	app.designs = project != 0 ? load_designs(project) : nil
+	page_frames()
+}
+
+// page_frames lists the page's frames in paint order.
+page_frames :: proc() {
+	app.frames = make([dynamic]^Design, design_alloc())
+	if app.designs == nil do return
+	for f in app.designs.frames do if f.page == app.page do append(&app.frames, f)
+	slice.sort_by(app.frames[:], proc(a, b: ^Design) -> bool {return a.position < b.position || a.position == b.position && a.id < b.id})
+}
+
+// draw_frame draws f on the canvas in the state it shows, its instances expanded.
+draw_frame :: proc(f: ^Design, key := "") {
+	key := key != "" ? key : frame_key(f.id)
+	p := app.designs
+	if !read_design(p, f) do return
+	context.allocator = frame_alloc()
+	state := app.shown[f.id]
+	doc := d.expand_state(f.doc, state, &p.lib)
+	if state != "" do doc = d.in_state(doc, state)
+	r.put_frame(doc, r.Frame_Root{id = key, name = f.name, x = f.x, y = f.y})
+}
+
+// redraw draws again the page's frames of files and those placing them, however deep.
+redraw :: proc(files: map[i64]bool) {
+	context.allocator = frame_alloc()
+	for f in app.frames {
+		if !files[f.id] && (f.read != .Read || !places(app.designs, f.doc, files)) do continue
+		draw_frame(f)
 	}
 }
 
 clear_scene :: proc() {
 	r.text_edit_stop()
-	_ = r.load_scene(`{"frames":[]}`)
+	r.clear_frames()
 }
 
 // --- Screens.
@@ -145,26 +192,21 @@ open_dashboard :: proc() {
 	delete(app.projects)
 	app.projects = list_projects(sort = dash.sort)
 	dashboard_reload()
-	clear_frames()
 	clear_scene()
+	load_project_designs(0)
 	// Each project's card draws its first frame, live.
 	for p in app.projects {
 		if p.cover == 0 do continue
-		f, ok := get_frame(p.cover, frame_alloc())
-		if !ok do continue
-		_ = r.put_frame(f.doc, r.Frame_Root{id = tprintf("cover%d", p.id), name = f.name})
+		{
+			context.allocator = design_alloc()
+			app.designs = load_designs(p.id)
+		}
+		if f := find_design(app.designs, p.cover); f != nil do draw_frame(f, tprintf("cover%d", p.id))
 	}
+	app.designs = nil
 	app.covers = true
 	pref_set("project", "")
 	nav.ready = true
-}
-
-clear_frames :: proc() {
-	for f in app.frames {
-		delete(f.name)
-		delete(f.doc)
-	}
-	clear(&app.frames)
 }
 
 open_project :: proc(id: i64, page: i64 = 0) {
@@ -202,6 +244,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	app.focus = pref_get("focus", frame_alloc()) != ""
 	app.comment_sel = 0
 	clear_history()
+	load_project_designs(id)
 	pref_set("project", tprintf("%d", id))
 	comments_reload()
 	open_page(target)
@@ -215,14 +258,11 @@ open_page :: proc(page: i64) {
 	clear_selection()
 	app.page = page
 	if !app.bare do db_exec(`UPDATE projects SET page = ? WHERE id = ?`, page, app.project.id)
-	clear_frames()
 	clear_scene()
 	clear_shown()
-	virtual.arena_destroy(&app.states_arena)
-	_ = virtual.arena_init_growing(&app.states_arena)
-	app.states = page_state_names(page, virtual.arena_allocator(&app.states_arena))
-	app.frames = list_frames(page)
-	for f in app.frames do put_row(f)
+	reload_states()
+	page_frames()
+	for f in app.frames do draw_frame(f)
 	cam: [3]f64
 	for p in app.pages do if p.id == page do cam = p.cam
 	if cam.z > 0 {
@@ -268,12 +308,14 @@ save_camera_now :: proc() {
 // --- Selection.
 
 clear_selection :: proc() {
+	context.allocator = runtime.default_allocator()
 	for s in app.selection do delete(s)
 	clear(&app.selection)
 	sync_selection()
 }
 
 select_only :: proc(ids: ..string) {
+	context.allocator = runtime.default_allocator()
 	for s in app.selection do delete(s)
 	clear(&app.selection)
 	for id in ids do append(&app.selection, strings.clone(id))
@@ -281,6 +323,7 @@ select_only :: proc(ids: ..string) {
 }
 
 toggle_selected :: proc(id: string) {
+	context.allocator = runtime.default_allocator()
 	for s, i in app.selection {
 		if s == id {
 			delete(s)
@@ -304,6 +347,7 @@ sync_selection :: proc() {
 
 // Drops selected ids the scene no longer has.
 prune_selection :: proc() {
+	context.allocator = runtime.default_allocator()
 	for i := len(app.selection) - 1; i >= 0; i -= 1 {
 		if _, ok := r.st.node_ids[app.selection[i]]; !ok {
 			delete(app.selection[i])
@@ -319,86 +363,116 @@ prune_selection :: proc() {
 tx_begin :: proc() {
 	app.tx_depth += 1
 	if app.tx_depth > 1 do return
+	arena := new(virtual.Arena, runtime.default_allocator())
+	_ = virtual.arena_init_growing(arena)
+	a := virtual.arena_allocator(arena)
 	app.tx = Change {
-		page = app.page,
+		page   = app.page,
+		arena  = arena,
+		before = make([dynamic]Snap, a),
+		after  = make([dynamic]Snap, a),
+		sel    = make([dynamic]string, a),
 	}
-	for s in app.selection do append(&app.tx.sel, strings.clone(s))
+	for s in app.selection do append(&app.tx.sel, strings.clone(s, a))
 }
 
 // Remembers frame id as it is before the change touches it.
 tx_touch :: proc(id: i64) {
 	for s in app.tx.before do if s.id == id do return
-	i := frame_index(id)
-	snap := Snap {
-		id = id,
+	append(&app.tx.before, snap_of(&app.tx, id))
+}
+
+// Remembers that the open change made frame id.
+tx_made :: proc(id: i64) {
+	append(&app.tx.before, Snap{id = id})
+}
+
+snap_of :: proc(c: ^Change, id: i64) -> Snap {
+	context.allocator = virtual.arena_allocator(c.arena)
+	f := find_design(app.designs, id)
+	if f == nil do return {id = id}
+	st := f.stored
+	st.html = strings.clone(st.html)
+	st.states = make([dynamic]string, len(st.states))
+	for name, i in f.stored.states do st.states[i] = strings.clone(name)
+	st.changes = make([dynamic]d.Change_Row, len(st.changes))
+	for row, i in f.stored.changes {
+		st.changes[i] = {strings.clone(row.owner), strings.clone(row.layer), strings.clone(row.kind), strings.clone(row.key), strings.clone(row.value)}
 	}
-	if i >= 0 {
-		f := app.frames[i]
-		snap.exists = true
-		snap.row = {f.id, strings.clone(f.name), f.x, f.y, strings.clone(f.doc)}
-	}
-	append(&app.tx.before, snap)
+	return {id, f.page, f.position, true, strings.clone(f.name), f.x, f.y, st}
 }
 
 tx_commit :: proc() {
 	if app.tx_depth == 0 do return
 	app.tx_depth -= 1
 	if app.tx_depth > 0 do return
+	// Edits run with the designs' allocator; the history and app state must not.
+	context.allocator = runtime.default_allocator()
+	p := app.designs
+	changed := make([dynamic]^Design, frame_alloc())
+	gone := make([dynamic]i64, frame_alloc())
+	files := make(map[i64]bool, allocator = frame_alloc())
 	// Frames an edit touched but left as they were (a failed or no-op edit) are no change.
 	for k := len(app.tx.before) - 1; k >= 0; k -= 1 {
 		s := app.tx.before[k]
-		i := frame_index(s.id)
-		if i < 0 || !s.exists do continue
-		f := app.frames[i]
-		if f.doc == s.row.doc && f.name == s.row.name && f.x == s.row.x && f.y == s.row.y {
-			snap_free(s)
+		f := find_design(p, s.id)
+		switch {
+		case f == nil && s.exists:
+			append(&gone, s.id)
+		case f != nil && (f.edited || !s.exists || f.name != s.name || f.x != s.x || f.y != s.y):
+			append(&changed, f)
+		case:
 			ordered_remove(&app.tx.before, k)
+			continue
 		}
+		files[s.id] = true
 	}
 	if len(app.tx.before) == 0 {
 		change_free(&app.tx)
 		return
 	}
 	db_begin()
-	for s in app.tx.before {
-		i := frame_index(s.id)
-		snap := Snap {
-			id = s.id,
-		}
-		if i >= 0 {
-			f := app.frames[i]
-			snap.exists = true
-			snap.row = {f.id, strings.clone(f.name), f.x, f.y, strings.clone(f.doc)}
-			if s.exists do save_frame(f)
-			else do restore_frame(app.page, f)
-			put_row(f)
-		} else {
-			delete_frame(s.id)
-			r.remove_frames(frame_key(s.id))
-		}
-		append(&app.tx.after, snap)
+	err: string
+	{
+		context.allocator = design_alloc()
+		err = save_designs(p, changed[:], gone[:])
 	}
-	project_touch(app.project.id)
 	db_commit()
+	if err != "" {
+		toast(tprintf("Can't save: %s", err))
+		apply_snaps(app.tx.before[:])
+		change_free(&app.tx)
+		return
+	}
+	for s in app.tx.before do append(&app.tx.after, snap_of(&app.tx, s.id))
 	append(&app.undo, app.tx)
 	for &c in app.redo do change_free(&c)
 	clear(&app.redo)
 	app.tx = {}
+	after_change(files)
+}
+
+// after_change draws what a saved change touched, and reads the project afresh once edits have
+// left much behind in the arena.
+after_change :: proc(files: map[i64]bool) {
+	for id in files do if find_design(app.designs, id) == nil do r.remove_frames(frame_key(id))
+	reload_states()
+	if app.designs_arena.total_used > 256 << 20 {
+		load_project_designs(app.project.id)
+		for f in app.frames do draw_frame(f)
+	} else {
+		page_frames()
+		redraw(files)
+	}
 	prune_selection()
 }
 
 change_free :: proc(c: ^Change) {
-	for s in c.before do snap_free(s)
-	for s in c.after do snap_free(s)
-	for s in c.sel do delete(s)
-	delete(c.before)
-	delete(c.after)
-	delete(c.sel)
-}
-
-snap_free :: proc(s: Snap) {
-	delete(s.row.name)
-	delete(s.row.doc)
+	if c.arena != nil {
+		virtual.arena_destroy(c.arena)
+		free(c.arena, runtime.default_allocator())
+	}
+	c^ = {}
 }
 
 clear_history :: proc() {
@@ -410,31 +484,53 @@ clear_history :: proc() {
 
 // Puts the frames of snaps back as they were.
 apply_snaps :: proc(snaps: []Snap) {
+	context.allocator = design_alloc()
+	p := app.designs
+	files := make(map[i64]bool, allocator = frame_alloc())
 	db_begin()
 	for s in snaps {
-		i := frame_index(s.id)
-		if s.exists {
-			row := Frame_Row{s.id, strings.clone(s.row.name), s.row.x, s.row.y, strings.clone(s.row.doc)}
-			if i >= 0 {
-				delete(app.frames[i].name)
-				delete(app.frames[i].doc)
-				app.frames[i] = row
-				save_frame(row)
-			} else {
-				append(&app.frames, row)
-				restore_frame(app.page, row)
-			}
-			put_row(row)
-		} else if i >= 0 {
-			delete(app.frames[i].name)
-			delete(app.frames[i].doc)
-			ordered_remove(&app.frames, i)
+		files[s.id] = true
+		f := find_design(p, s.id)
+		if !s.exists {
+			if f != nil do for g, i in p.frames do if g == f do ordered_remove(&p.frames, i)
 			delete_frame(s.id)
-			r.remove_frames(frame_key(s.id))
+			continue
 		}
+		if f == nil {
+			f = new(Design)
+			append(&p.frames, f)
+		}
+		f^ = {
+			id       = s.id,
+			page     = s.page,
+			position = s.position,
+			name     = strings.clone(s.name),
+			x        = s.x,
+			y        = s.y,
+		}
+		f.stored.html, f.stored.next_id = strings.clone(s.stored.html), s.stored.next_id
+		for name in s.stored.states do append(&f.stored.states, strings.clone(name))
+		for row in s.stored.changes {
+			append(&f.stored.changes, d.Change_Row{strings.clone(row.owner), strings.clone(row.layer), strings.clone(row.kind), strings.clone(row.key), strings.clone(row.value)})
+		}
+		write_design(f)
 	}
 	project_touch(app.project.id)
 	db_commit()
+	after_change(files)
+}
+
+reload_states :: proc() {
+	virtual.arena_destroy(&app.states_arena)
+	_ = virtual.arena_init_growing(&app.states_arena)
+	app.states = page_state_names(app.page, virtual.arena_allocator(&app.states_arena))
+	gone := make([dynamic]i64, frame_alloc())
+	for fid, st in app.shown {
+		has := false
+		for name in app.states[fid] do has ||= name == st
+		if !has do append(&gone, fid)
+	}
+	for fid in gone do forget_shown(fid)
 }
 
 undo :: proc() {
@@ -456,67 +552,6 @@ redo :: proc() {
 	apply_snaps(c.after[:])
 	prune_selection()
 	append(&app.undo, c)
-}
-
-// --- Editing a frame's document.
-
-edit_alloc :: proc() -> virtual.Arena {
-	a: virtual.Arena
-	_ = virtual.arena_init_growing(&a)
-	return a
-}
-
-// Parses frame id's document, runs fn on it and stores what it left, inside the open change.
-// fn returns false to leave the frame as it was.
-edit_doc :: proc(id: i64, fn: proc(root: ^Json_Object, data: rawptr) -> bool, data: rawptr = nil) -> bool {
-	i := frame_index(id)
-	if i < 0 do return false
-	tx_touch(id)
-	arena := edit_alloc()
-	defer virtual.arena_destroy(&arena)
-	context.allocator = virtual.arena_allocator(&arena)
-	v, ok := json_parse(app.frames[i].doc)
-	root, _ := v.(^Json_Object)
-	if !ok || root == nil do return false
-	if !fn(root, data) do return false
-	out := json_string_of(root)
-	context.allocator = r.st.alloc
-	delete(app.frames[i].doc)
-	app.frames[i].doc = strings.clone(out)
-	return true
-}
-
-// The JSON node a renderer id names: the root for the frame's key.
-doc_node :: proc(root: ^Json_Object, node: string) -> (n, parent: ^Json_Object, index: int) {
-	if is_root(node) do return root, nil, -1
-	return json_find(root, node)
-}
-
-// A fresh layer id in the frame: the root's nextId, as the server numbers them.
-next_node_id :: proc(root: ^Json_Object, fid: i64) -> string {
-	n, ok := json_num(root, "nextId")
-	if !ok {
-		n = 1
-		count_ids(root, &n)
-	}
-	json_set(root, "nextId", json_number(n + 1))
-	return fmt.aprintf("%d-%d", fid, i64(n))
-}
-
-@(private = "file")
-count_ids :: proc(o: ^Json_Object, n: ^f64) {
-	n^ += 1
-	if kids := json_children(o); kids != nil {
-		for k in kids.items do if c, ok := k.(^Json_Object); ok do count_ids(c, n)
-	}
-}
-
-// Gives every layer of a copied subtree a new id.
-renumber :: proc(o: ^Json_Object, root: ^Json_Object, fid: i64) {
-	json_set(o, "id", next_node_id(root, fid))
-	if kids := json_children(o); kids != nil {
-		for k in kids.items do if c, ok := k.(^Json_Object); ok do renumber(c, root, fid)
-	}
 }
 
 end_text_edit :: proc() {
@@ -567,17 +602,10 @@ reload_page :: proc() {
 	for p in app.pages do delete(p.name)
 	delete(app.pages)
 	app.pages = list_pages(app.project.id)
-	shown := make(map[i64]string, allocator = frame_alloc())
-	for fid, st in app.shown do shown[fid] = strings.clone(st, frame_alloc())
-	clear_shown()
-	clear_frames()
 	clear_scene()
-	virtual.arena_destroy(&app.states_arena)
-	_ = virtual.arena_init_growing(&app.states_arena)
-	app.states = page_state_names(app.page, virtual.arena_allocator(&app.states_arena))
-	app.frames = list_frames(app.page)
-	for f in app.frames do put_row(f)
-	for fid, st in shown do show_state(fid, st)
+	load_project_designs(app.project.id)
+	reload_states()
+	for f in app.frames do draw_frame(f)
 	// Undo would put back frames as they were before the outside write.
 	clear_history()
 	prune_selection()
@@ -599,15 +627,12 @@ open_bare :: proc(id: i64, state: string) -> bool {
 	i := frame_index(id)
 	if i < 0 do return false
 	f := app.frames[i]
-	doc := f.doc
-	if state != "" do for st in list_states(id, frame_alloc()) do if st.name == state do doc = st.doc
-	w, h: f64 = 1440, 900
-	if v, ok := json_parse(doc, frame_alloc()); ok {
-		if o, is := v.(^Json_Object); is {
-			if n, ok := json_num(o, "w"); ok do w = n
-			if n, ok := json_num(o, "h"); ok do h = n
-		}
-	}
+	// A screenshot is of the frame alone, not of the frames that overlap it on the page.
+	for g in app.frames do if g.id != id do r.remove_frames(frame_key(g.id))
+	// A frame that fits its content keeps the size it last had (data-width) only unexpanded.
+	size, last := d.frame_size(d.expand_state(f.doc, state, &app.designs.lib)), d.frame_size(f.doc)
+	w := size.w > 0 ? size.w : last.w > 0 ? last.w : 1440
+	h := size.h > 0 ? size.h : last.h > 0 ? last.h : 900
 	r.camera_set_view(f.x, f.y, min(f64(plat.w) / w, f64(plat.h) / h))
 	clear_selection()
 	return true

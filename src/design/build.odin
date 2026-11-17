@@ -96,7 +96,6 @@ offset :: proc(v: Maybe(f64), border: f64) -> Maybe(f64) {
 }
 
 apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
-	b.vars = st.vars
 	b.absolute = st.position == "absolute"
 	if !b.absolute && (st.left != nil || st.top != nil || st.right != nil || st.bottom != nil) {
 		warn(sc, "top/left/right/bottom", "", "offsets only move absolutely positioned nodes", "add position: absolute, or use padding and gap")
@@ -112,9 +111,6 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 	// The translate, rotate and scale properties join the transform list, which get_html writes
 	// back.
 	b.transforms, b.origin = style_transforms(st), st.origin
-	delete_key(&b.vars, "translate")
-	delete_key(&b.vars, "rotate")
-	delete_key(&b.vars, "scale")
 	if len(b.transforms) == 0 do b.origin = nil
 	if ctx.layout == .None && !b.absolute && len(b.transforms) > 0 {
 		warn(sc, "transform", "", "transforms have no effect on the frame itself", "move or resize the frame")

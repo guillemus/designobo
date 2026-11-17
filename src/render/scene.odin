@@ -1,7 +1,9 @@
 package renderer
 
+import "base:runtime"
 import "core:mem"
 import "core:strings"
+import design "../design"
 
 Color :: [4]u8
 
@@ -11,6 +13,14 @@ Node_Kind :: enum u8 {
 	Text,
 	Image,
 	Svg,
+}
+
+NODE_KIND_NAMES := [Node_Kind]string {
+	.Box   = "box",
+	.Rect  = "rect",
+	.Text  = "text",
+	.Image = "image",
+	.Svg   = "svg",
 }
 
 Size_Mode :: enum u8 {
@@ -450,67 +460,27 @@ frame_slot :: proc(id: string) -> int {
 	return find_frame(id)
 }
 
-load_scene :: proc(json: string) -> string {
-	t0 := host_now()
-	defer mem.dynamic_arena_reset(&st.parse_arena)
-	// Parsing interns images and svgs even when it fails; the next frame releases strays.
-	st.sweep = true
-
-	parsed := make([dynamic]Frame, 0, 16, context.allocator)
-	background := st.background
-	if err := parse_scene(json, &parsed, &background); err != "" {
-		for &fr in parsed {
-			frame_destroy(&fr)
-		}
-		delete(parsed)
-		return err
-	}
-
-	node_drag_forget(-1)
-	for &fr in st.frames {
-		frame_destroy(&fr)
-	}
-	delete(st.frames)
-	st.frames = parsed
-	st.background = background
-	ramps_reset(&st.ramps)
-	rebuild_node_ids()
-	retry_failed_resources()
-	st.dirty = true
-	st.stats.parse_ms = f32(host_now() - t0)
-	return ""
-}
-
-upsert_frame :: proc(json: string) -> string {
-	return put_frame(json, nil)
-}
-
-// What the host says about a frame's root instead of the document's own fields.
+// Where the host puts a frame and what it calls it.
 Frame_Root :: struct {
 	id, name: string,
 	x, y:     f64,
 }
 
-put_frame :: proc(json: string, root: Maybe(Frame_Root)) -> string {
+// put_frame draws doc, already expanded, as the frame with root's id, replacing the one there.
+put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	t0 := host_now()
 	armed := flash_armed
 	flash_armed = false
 	defer mem.dynamic_arena_reset(&st.parse_arena)
 	st.sweep = true
+	// The frame and the fonts, images and features it interns outlive the caller's allocator.
+	context.allocator = runtime.default_allocator()
 
 	fr := frame_make(context.allocator)
-	if err := parse_frame_json(json, &fr); err != "" {
-		frame_destroy(&fr)
-		return err
-	}
-	if root, ok := root.?; ok {
-		n := &fr.nodes[0]
-		n.id = str_put(&fr, root.id)
-		n.x, n.y = 0, 0
-		n.anchors += {.Left, .Top}
-		fr.name = str_put(&fr, root.name)
-		fr.x, fr.y = root.x, root.y
-	}
+	frame_from_document(doc, &fr)
+	fr.nodes[0].id = str_put(&fr, root.id)
+	fr.name = str_put(&fr, root.name)
+	fr.x, fr.y = root.x, root.y
 	i := find_frame(frame_id(&fr))
 	if i >= 0 && armed {
 		flash_diff(&st.frames[i], &fr)
@@ -528,7 +498,16 @@ put_frame :: proc(json: string, root: Maybe(Frame_Root)) -> string {
 	retry_failed_resources()
 	st.dirty = true
 	st.stats.parse_ms = f32(host_now() - t0)
-	return ""
+}
+
+// clear_frames removes every frame, as when leaving a project.
+clear_frames :: proc() {
+	node_drag_forget(-1)
+	for &fr in st.frames do frame_destroy(&fr)
+	clear(&st.frames)
+	ramps_reset(&st.ramps)
+	rebuild_node_ids()
+	st.dirty = true
 }
 
 move_frame :: proc(id: string, x, y: f64) -> bool {
@@ -592,144 +571,6 @@ reindex_frame :: proc(to, from: int) {
 			r.frame = u32(to)
 		}
 	}
-}
-
-// Moves a parsed subtree's strings and side arrays into the frame's pools. Its ends stay
-// relative to its first node.
-home_subtree :: proc(fr: ^Frame, tmp: ^Frame) -> []Node {
-	nodes := tmp.nodes[:]
-	for &n in nodes {
-		n.id = str_put(fr, str_get(tmp, n.id))
-		n.text = str_put(fr, str_get(tmp, n.text))
-		n.name = str_put(fr, str_get(tmp, n.name))
-		n.family = str_put(fr, str_get(tmp, n.family))
-		n.source = str_put(fr, str_get(tmp, n.source))
-		if n.shadow_count > 0 {
-			first := len(fr.shadows)
-			append(&fr.shadows, ..tmp.shadows[n.shadow_first:][:n.shadow_count])
-			n.shadow_first = u32(first)
-		}
-		if n.transform_count > 0 {
-			first := len(fr.transforms)
-			append(&fr.transforms, ..tmp.transforms[n.transform_first:][:n.transform_count])
-			n.transform_first = u32(first)
-		}
-		if n.fill_kind == .Gradient {
-			append(&fr.gradients, tmp.gradients[n.gradient])
-			n.gradient = u32(len(fr.gradients) - 1)
-		}
-		if n.span_count > 0 {
-			first := len(fr.spans)
-			append(&fr.spans, ..tmp.spans[n.span_first:][:n.span_count])
-			n.span_first = u32(first)
-		}
-		n.cols = move_tracks(&fr.tracks, tmp, n.cols)
-		n.rows = move_tracks(&fr.tracks, tmp, n.rows)
-	}
-	return nodes
-}
-
-// Splices the new subtree over the old one inside the same frame. The old subtree's strings
-// stay in the pool as garbage until compaction, which bounds memory under repeated edits.
-replace_node :: proc(json: string) -> string {
-	t0 := host_now()
-	defer mem.dynamic_arena_reset(&st.parse_arena)
-	st.sweep = true
-
-	tmp := frame_make(mem.dynamic_arena_allocator(&st.parse_arena))
-	if err := parse_node_json(json, &tmp); err != "" {
-		return err
-	}
-	id := str_get(&tmp, tmp.nodes[0].id)
-	ref, found := st.node_ids[id]
-	if !found {
-		return "node_replace: unknown node id"
-	}
-	fr := &st.frames[ref.frame]
-	at := int(ref.node)
-	if at == 0 {
-		return "node_replace: use frame_upsert to replace a frame root"
-	}
-
-	node_drag_forget(int(ref.frame))
-	old_end := int(fr.nodes[at].end)
-	old_count := old_end - at
-	for i in at ..< old_end {
-		n := &fr.nodes[i]
-		fr.garbage += node_string_bytes(n)
-		if n.kind == .Text {
-			st.stats.text_nodes -= 1
-		}
-		if r, ok := st.node_ids[str_get(fr, n.id)]; ok && r == {ref.frame, u32(i)} {
-			key, _ := delete_key(&st.node_ids, str_get(fr, n.id))
-			delete(key)
-		}
-	}
-
-	new_nodes := home_subtree(fr, &tmp)
-
-	delta := len(new_nodes) - old_count
-	for i in 0 ..< at {
-		if int(fr.nodes[i].end) >= old_end {
-			fr.nodes[i].end = u32(int(fr.nodes[i].end) + delta)
-		}
-	}
-	for &n in new_nodes {
-		n.end = u32(int(n.end) + at)
-	}
-	tail := len(fr.nodes) - old_end
-	if delta > 0 {
-		resize(&fr.nodes, len(fr.nodes) + delta)
-	}
-	if tail > 0 && delta != 0 {
-		copy(fr.nodes[old_end + delta:][:tail], fr.nodes[old_end:][:tail])
-		for i in old_end + delta ..< old_end + delta + tail {
-			fr.nodes[i].end = u32(int(fr.nodes[i].end) + delta)
-		}
-	}
-	if delta < 0 {
-		resize(&fr.nodes, len(fr.nodes) + delta)
-	}
-	copy(fr.nodes[at:][:len(new_nodes)], new_nodes)
-
-	if fr.garbage > 64 * 1024 && fr.garbage > len(fr.strings) / 2 {
-		compact_frame(fr)
-	}
-
-	// Only this frame's index entries move: drop the old subtree's ids (above), shift the
-	// nodes after it, then add the new subtree.
-	for i in at + len(new_nodes) ..< len(fr.nodes) {
-		if r, ok := &st.node_ids[str_get(fr, fr.nodes[i].id)]; ok && r^ == {ref.frame, u32(i - delta)} {
-			r.node = u32(i)
-		}
-	}
-	for i in at ..< at + len(new_nodes) {
-		n := &fr.nodes[i]
-		if n.kind == .Text {
-			st.stats.text_nodes += 1
-		}
-		id := str_get(fr, n.id)
-		if id != "" && id not_in st.node_ids {
-			st.node_ids[strings.clone(id)] = {ref.frame, u32(i)}
-		}
-	}
-	st.stats.nodes = u32(int(st.stats.nodes) + delta)
-	retry_failed_resources()
-	fr.dirty = true
-	st.dirty = true
-	st.stats.parse_ms = f32(host_now() - t0)
-	return ""
-}
-
-// Pool bytes a node leaves behind when it is replaced (strings and side arrays).
-node_string_bytes :: proc(n: ^Node) -> int {
-	return(
-		int(n.id.len + n.text.len + n.name.len + n.family.len + n.source.len) +
-		int(n.span_count) * size_of(Span) +
-		int(n.shadow_count) * size_of(Shadow) +
-		int(n.transform_count) * size_of(Transform_Fn) +
-		int(n.cols.count + n.rows.count) * size_of(Track) \
-	)
 }
 
 // Copies live strings, shadows and gradients into fresh arrays and drops the old ones.

@@ -1,5 +1,6 @@
 package designobo
 
+import "base:runtime"
 import "core:math"
 import r "render"
 import sdl "vendor:sdl3"
@@ -391,7 +392,6 @@ dashboard_menus :: proc() {
 
 delete_project :: proc(id: i64) {
 	db_exec(`DELETE FROM projects WHERE id = ?`, id)
-	drop_orphans()
 }
 
 // The project's largest first-page frame, filling the card's width from its top like the web
@@ -458,22 +458,31 @@ relative_date :: proc(t: i64) -> string {
 }
 
 new_project :: proc() {
-	id, page := create_project("Untitled project")
-	insert_frame(page, "Frame 1", 0, 0, `{"id":"0-0","name":"Frame 1","w":1440,"h":900,"fill":"#ffffff","clip":true,"nextId":1}`)
-	app.projects = list_projects(sort = dash.sort)
+	id: i64
+	{
+		context.allocator = frame_alloc()
+		page: i64
+		id, page = create_project("Untitled project")
+		p := load_designs(id)
+		if f, err := new_design(p, page, "Frame 1", 0, 0); err == "" do _ = save_designs(p, {f})
+	}
+	app.projects = list_projects(sort = dash.sort, allocator = runtime.default_allocator())
 	open_project(id)
 }
 
 duplicate_project :: proc(id: i64) {
+	context.allocator = frame_alloc()
 	db_begin()
 	t := now_unix()
 	np := db_insert(`INSERT INTO projects (name, created_at, updated_at) SELECT name || ' copy', ?, ? FROM projects WHERE id = ?`, t, t, id)
-	for pg in list_pages(id, frame_alloc()) {
-		npg := db_insert(`INSERT INTO pages (project, name, position, cam_x, cam_y, zoom) SELECT ?, name, position, cam_x, cam_y, zoom FROM pages WHERE id = ?`, np, pg.id)
-		for f in list_frames(pg.id, frame_alloc()) {
-			nf := db_insert(`INSERT INTO frames (page, name, x, y, position, doc, source, updated_at) SELECT ?, name, x, y, position, doc, source, ? FROM frames WHERE id = ?`, npg, t, f.id)
-			db_exec(`INSERT INTO frame_states (frame, name, position, doc) SELECT ?, name, position, doc FROM frame_states WHERE frame = ?`, nf, f.id)
-		}
+	pages := make(map[i64]i64)
+	for pg in list_pages(id) {
+		pages[pg.id] = db_insert(`INSERT INTO pages (project, name, position, cam_x, cam_y, zoom) SELECT ?, name, position, cam_x, cam_y, zoom FROM pages WHERE id = ?`, np, pg.id)
+	}
+	if err := copy_designs(id, np, pages); err != "" {
+		db_exec(`ROLLBACK`)
+		toast(tprintf("Can't duplicate: %s", err))
+		return
 	}
 	db_commit()
 }

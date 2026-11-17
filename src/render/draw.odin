@@ -48,10 +48,6 @@ draw_scene :: proc() {
 	atlas_begin_frame(&st.atlas)
 	glyph_store_begin_frame(&st.glyph_store)
 	color_atlas_begin_frame(&st.color_atlas)
-	if ex.active {
-		draw_export()
-		return
-	}
 	view := Rect{0, 0, st.css_w * st.dpr, st.css_h * st.dpr}
 	solo := -1
 	if len(st.solo) > 0 {
@@ -395,20 +391,6 @@ draw_inset_shadows :: proc(
 			},
 		)
 	}
-}
-
-// A shadow shape's corner radii: the box's grown by spread, sharper for small radii as CSS
-// specifies, so a square box keeps square shadow corners (spread_radii in gpu.wgsl).
-spread_radii :: proc(r: [4]f32, spread: f32) -> (out: [4]f32) {
-	for k in 0 ..< 4 {
-		if spread <= 0 {
-			out[k] = max(r[k] + spread, 0)
-			continue
-		}
-		ratio := min(r[k] / spread, 1) - 1
-		out[k] = r[k] + spread * (1 + ratio * ratio * ratio)
-	}
-	return
 }
 
 // The box inside its inside stroke (CSS's padding box), with corner radii shrunk by the stroke.
@@ -921,22 +903,4 @@ node_overlay :: proc(fr: ^Frame, n: ^Node, lift: [2]f32 = {}) -> (box: Rect, sca
 	tn, m := xform_split(t)
 	st.batch.space = {m, MAT2_IDENTITY, NO_CLIP}
 	return xform_rect(tn, n.box), tn.scale
-}
-
-node_screen_rect :: proc(id: string) -> (Rect, bool) {
-	ref, ok := st.node_ids[id]
-	if !ok {
-		return {}, false
-	}
-	layout_dirty_frames()
-	fr := &st.frames[ref.frame]
-	b := paint_box(&fr.nodes[ref.node])
-	z := st.cam.zoom
-	return {
-			f32((fr.x + f64(b.x) - st.cam.x) * z),
-			f32((fr.y + f64(b.y) - st.cam.y) * z),
-			f32(f64(b.w) * z),
-			f32(f64(b.h) * z),
-		},
-		true
 }

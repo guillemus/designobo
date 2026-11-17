@@ -412,27 +412,6 @@ painted_children :: proc(fr: ^Frame, p: int) -> []int {
 	return kids[:]
 }
 
-// Every layer under (sx, sy) CSS px on the topmost frame there, its root included, for the
-// Select layer menu: listed like layer_rows, with each layer's depth among the listed ones.
-// Lines "id\tname\ticon\tdepth" at st.ed.out. Returns how many.
-layers_at :: proc(sx, sy: f64) -> int {
-	layout_dirty_frames()
-	clear(&st.ed.out)
-	wx := st.cam.x + sx / st.cam.zoom
-	wy := st.cam.y + sy / st.cam.zoom
-	#reverse for &fr in st.frames {
-		if frame_hidden(&fr) {
-			continue
-		}
-		px, py := f32(wx - fr.x), f32(wy - fr.y)
-		if leaf_at(&fr, px, py) < 0 {
-			continue
-		}
-		return layers_under(&fr, 0, 0, px, py)
-	}
-	return 0
-}
-
 MAX_STACK_LAYERS :: 200
 
 layers_under :: proc(fr: ^Frame, i, depth: int, px, py: f32) -> int {

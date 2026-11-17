@@ -19,10 +19,6 @@ Flash :: struct {
 flash_armed: bool
 flashes: [dynamic]Flash
 
-flash_next :: proc "c" () {
-	flash_armed = true
-}
-
 // Compares the drawn frame with the one replacing it by node id and content hash.
 flash_diff :: proc(old, next: ^Frame) {
 	flash_changed(node_hashes(old), next)

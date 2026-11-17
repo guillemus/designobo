@@ -6,7 +6,7 @@ import "core:mem"
 import "core:strings"
 import sdl "vendor:sdl3"
 
-// The native host: what the browser glue did for the wasm build, on SDL3's GPU API (Metal), with
+// The native host: GPU, fonts and images for the renderer, on SDL3's GPU API (Metal), with
 // fonts embedded in the binary and images decoded by ImageIO. A frame records into one command
 // buffer and draws into an offscreen target that is then copied to the window, so a hidden window
 // or a capture sees the very pixels a person would.

@@ -16,7 +16,7 @@ Font :: struct {
 	wght:     []f64,
 }
 
-GOOGLE_FONTS_JSON :: #load("google_fonts.json", string)
+GOOGLE_FONTS :: #load("google_fonts.tsv", string)
 
 @(private = "file")
 fonts_once: sync.Once
@@ -34,38 +34,27 @@ load_fonts :: proc() {
 @(private = "file")
 read_fonts :: proc() {
 	context.allocator = runtime.heap_allocator()
-	v, err := json_parse(GOOGLE_FONTS_JSON)
-	if err != "" do panic("design: read google_fonts.json")
-	list, _ := v.(^Json_Array)
 	font_indexes = make(map[string]int)
-	ints :: proc(v: Json) -> []int {
-		a, _ := v.(^Json_Array)
-		if a == nil do return nil
-		out := make([]int, len(a.items))
-		for item, i in a.items {
-			n, _ := item.(Json_Number)
-			out[i] = int(n.value)
-		}
-		return out
+	ints :: proc(s: string) -> []int {
+		parts := split(s, ",")
+		out := make([dynamic]int)
+		for p in parts do if n, ok := atoi(p); ok do append(&out, n)
+		return out[:]
 	}
-	for item in list.items {
-		o, _ := item.(^Json_Object)
+	rest := GOOGLE_FONTS
+	for line in strings.split_lines_iterator(&rest) {
+		if line == "" || line[0] == '#' do continue
+		cols := split(line, "	")
+		if len(cols) < 5 do continue
 		font := Font {
-			family   = wire_str(o, "family"),
-			category = wire_str(o, "category"),
+			family   = cols[0],
+			category = cols[1],
+			weights  = ints(cols[2]),
+			italics  = ints(cols[3]),
 		}
-		if w, ok := json_get(o, "weights"); ok do font.weights = ints(w)
-		if w, ok := json_get(o, "italics"); ok do font.italics = ints(w)
-		if w, ok := json_get(o, "wght"); ok {
-			a, _ := w.(^Json_Array)
-			if a != nil {
-				font.wght = make([]f64, len(a.items))
-				for x, i in a.items {
-					n, _ := x.(Json_Number)
-					font.wght[i] = n.value
-				}
-			}
-		}
+		wght := ints(cols[4])
+		font.wght = make([]f64, len(wght))
+		for w, i in wght do font.wght[i] = f64(w)
 		font_indexes[lower(font.family)] = len(google_fonts)
 		append(&google_fonts, font)
 	}

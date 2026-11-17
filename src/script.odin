@@ -103,13 +103,6 @@ nums :: proc(s: string) -> [dynamic]f32 {
 	return out
 }
 
-@(private = "file")
-point :: proc(s: string) -> [2]f32 {
-	n := nums(s)
-	if len(n) < 2 do return {}
-	return {n[0], n[1]}
-}
-
 key_named :: proc(s: string) -> (sdl.Keycode, Mods) {
 	m: Mods
 	name := s
@@ -512,7 +505,7 @@ say_state :: proc() {
 		open := 0
 		for c in app.comments do if c.resolved_at == 0 do open += 1
 		say("focus %v, comments %d open of %d, panel %v, %d frames with states", app.focus, open, len(app.comments), app.comments_open, len(app.states))
-		for fid, st in app.shown do say("  f%d shows state %q", fid, st)
+		for fid, st in app.shown do say("  %s shows state %q", frame_key(fid), st)
 	}
 	say("history: %d back, %d forward", len(nav.back), len(nav.fwd))
 	say("window %.0fx%.0f points at %.1fx; pending loads %d; last frame %d instances, %d draws", plat.w, plat.h, plat.density, r.pending_loads(), r.st.stats.instances, r.st.stats.draw_calls)

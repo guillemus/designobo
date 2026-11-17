@@ -129,33 +129,6 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	return true
 }
 
-// The host lost its GPU device and got a new one: every handle is gone. Rebuild the pipeline
-// and forget all textures; atlases refill and images reload as frames need them.
-gpu_reset :: proc() -> bool {
-	if !gpu_init() {
-		return false
-	}
-	atlas_drop(&st.atlas)
-	glyph_store_drop(&st.glyph_store)
-	color_atlas_drop(&st.color_atlas)
-	svg_cache_drop(&st.svg_cache)
-	ramps_restore(&st.ramps)
-	for &img in st.images {
-		if img.state == .Ready {
-			img.texture, img.w, img.h, img.state, img.upgrading = 0, 0, 0, .Idle, false
-		}
-	}
-	st.image_bytes = 0
-	st.dirty = true
-	return true
-}
-
-// The app draws its own chrome between render_begin and render_end, on top of the scene.
-render_frame :: proc() -> bool {
-	render_begin(true)
-	return render_end()
-}
-
 render_begin :: proc(scene: bool) {
 	st.frame_start = host_now()
 	st.frame_index += 1

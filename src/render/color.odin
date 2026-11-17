@@ -109,12 +109,6 @@ ramps_init :: proc(r: ^Ramps, allocator: mem.Allocator) {
 	r.rows = make(map[u64]u16, 64, allocator)
 }
 
-// After a lost GPU device: a new texture, every row re-baked on demand.
-ramps_restore :: proc(r: ^Ramps) {
-	r.texture = gpu_create_texture(RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
-	ramps_reset(r)
-}
-
 ramps_reset :: proc(r: ^Ramps) {
 	clear(&r.rows)
 	r.next = 0

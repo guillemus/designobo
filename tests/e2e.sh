@@ -43,10 +43,10 @@ home;wait:200;key:cmd+n;wait:200;state" $app >"$out/run.log" 2>&1
 
 log=$out/run.log
 expect "$log" 'at dashboard, 10 projects' "dashboard lists the seeded projects"
-expect "$log" 'selection: f103' "clicking a frame selects it"
-expect "$log" 'f103 at -1271,-845 size 1440x2092' "dragging moves it"
+expect "$log" 'selection: 103-0' "clicking a frame selects it"
+expect "$log" '103-0 at -1271,-845 size 1440x2092' "dragging moves it"
 expect "$log" 'redo 1' "undo takes the move back"
-expect "$log" 'selection: 1594-21' "double clicks descend to the headline"
+expect "$log" 'selection: 103-21' "double clicks descend to the headline"
 expect "$log" 'selection: 103-90' "the rect tool draws a layer and selects it"
 expect "$log" 'page "Page 2" (2 pages), 0 frames' "a new page opens empty"
 expect "$log" 'page "Page 2" (2 pages), 1 frames' "the frame tool draws a frame"
@@ -56,14 +56,14 @@ expect "$log" 'at project "Untitled project", page "Page 1" (1 pages), 1 frames'
 expect "$log" 'recorded ' "the session was recorded"
 
 # Reopened: the app comes back to the last project, and the edits are in the file.
-DESIGNOBO_DO="idle;state;home;state;open:Fidelity loop;page:Main;idle;select:f103;state;layers;
+DESIGNOBO_DO="idle;state;home;state;open:Fidelity loop;page:Main;idle;select:103-0;state;layers;
 open:Astryx;frame:Button=variant=destructive;idle;state;shot:$out/state.png" $app >"$out/reopen.log" 2>&1
 log=$out/reopen.log
 expect "$log" 'at project "Untitled project"' "the app reopens the last project"
 expect "$log" 'comments 1 open of 1' "the comment was saved"
 expect "$log" 'shows state "variant=destructive"' "a frame shows one of its states"
 expect "$log" 'at dashboard, 11 projects' "the new project was saved"
-expect "$log" 'f103 at -1271,-845' "the move was saved"
+expect "$log" '103-0 at -1271,-845' "the move was saved"
 expect "$log" '"Hello from the desktop" (text)' "the text edit was saved"
 expect "$log" '"Rectangle"' "the new layer was saved"
 
@@ -73,8 +73,9 @@ cli=./build/designobo
 log=$out/cli.log
 {
 	$cli ls 3
+	$cli html 103 -node 103-21
 	$cli comments 3
-	$cli new-frame 6 "Agent card" -w 320 -h 120 -styles '{"padding":"24px","background":"#eef2ff"}'
+	$cli new-frame 6 "Agent card" -w 320 -h 120 -styles 'padding: 24px; background: #eef2ff'
 } >"$log" 2>&1
 fid=$(awk '/^frame [0-9]+ "Agent card"/ {print $2}' "$log")
 cid=$(awk '/^comment [0-9]+,/ {sub(",", "", $2); print $2; exit}' "$log")
@@ -84,6 +85,7 @@ cid=$(awk '/^comment [0-9]+,/ {sub(",", "", $2); print $2; exit}' "$log")
 	$cli resolve "$cid" "Made the headline bigger"
 } >>"$log" 2>&1
 expect "$log" 'frame 103 "Landing"' "the CLI lists frames"
+expect "$log" '>Hello from the desktop</p>' "the edited text is stored as typed"
 expect "$log" 'Make the headline bigger' "the CLI reads the comment"
 expect "$log" 'wrote ' "the CLI writes HTML into a new frame"
 expect "$log" "$out/agent.png" "the CLI draws the frame"
@@ -117,13 +119,13 @@ log=$out/session-run.log
 	$s stop
 } >"$log" 2>&1
 expect "$log" 'project "Fidelity loop"' "a snapshot names what's on screen"
-expect "$log" 'selection: f103' "clicks aim at layers by name"
+expect "$log" 'selection: 103-0' "clicks aim at layers by name"
 expect "$log" 'missing target failed the command' "aiming at nothing fails"
 expect "$log" 'favorites: Astryx, Fidelity loop, Lumen design' "projects drag into Favorites, where they're dropped"
 expect "$log" 'favorites: Fidelity loop, Lumen design' "a favorite dragged out leaves"
-expect "$log" 'selection: f79' "⌘K jumps to a frame of another project by a few words of it"
+expect "$log" 'selection: 79-0' "⌘K jumps to a frame of another project by a few words of it"
 after() { sed -n "/^-- $1\$/,/^--/p" "$log"; }
-if after back | grep -q 'zoom 2.000' && after back | grep -q 'selection: f79'; then echo "ok   back returns to the frame, camera and selection left"; else echo "FAIL back"; fails=$((fails + 1)); fi
+if after back | grep -q 'zoom 2.000' && after back | grep -q 'selection: 79-0'; then echo "ok   back returns to the frame, camera and selection left"; else echo "FAIL back"; fails=$((fails + 1)); fi
 expect "$log" 'toast "Project deleted"' "a dialog's buttons take clicks"
 if after forward | grep -q 'at dashboard'; then echo "ok   ⌘] goes forward again"; else echo "FAIL forward"; fails=$((fails + 1)); fi
 expect build/sessions/e2e/video.log '> click:@Star Fidelity' "the session log has each step"

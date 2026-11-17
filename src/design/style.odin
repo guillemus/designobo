@@ -5,9 +5,8 @@ import "core:fmt"
 import "core:strings"
 import "core:unicode"
 
-// Styles is a CSS property map as agents send it: camelCase or kebab-case keys; string or number
-// values (numbers are px where CSS needs a length, like React); null or "" removes the property.
-Styles :: map[string]Json
+// Styles is a CSS property map: camelCase or kebab-case keys; "" removes the property.
+Styles :: map[string]string
 
 // strs is a heap copy of its arguments, for returning a list.
 strs :: proc(s: ..string) -> []string {
@@ -38,42 +37,6 @@ normalize_prop :: proc(key: string) -> string {
 	return name
 }
 
-UNITLESS_PROPS := map[string]bool {
-	"opacity"            = true,
-	"font-weight"        = true,
-	"line-height"        = true,
-	"flex"               = true,
-	"flex-grow"          = true,
-	"flex-shrink"        = true,
-	"z-index"            = true,
-	"order"              = true,
-	"aspect-ratio"       = true,
-	"-webkit-line-clamp" = true,
-	"line-clamp"         = true,
-}
-
-style_value :: proc(prop: string, value: Json) -> (string, string) {
-	switch v in value {
-	case nil, Json_Null:
-		return "", ""
-	case string:
-		return trim_space(v), ""
-	case Json_Number:
-		return number_value(prop, v.value), ""
-	case bool:
-		return "", errf("style %s must be a string or a number, not bool", prop)
-	case ^Json_Array:
-		return "", errf("style %s must be a string or a number, not []interface {}", prop)
-	case ^Json_Object:
-		return "", errf("style %s must be a string or a number, not map[string]interface {}", prop)
-	}
-	return "", ""
-}
-
-number_value :: proc(prop: string, v: f64) -> string {
-	if UNITLESS_PROPS[prop] do return format_float(v)
-	return px(v)
-}
 
 border_longhands :: proc(side: string) -> []string {
 	return strs(concat("border-", side, "-width"), concat("border-", side, "-style"), concat("border-", side, "-color"))

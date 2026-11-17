@@ -20,13 +20,14 @@ other frames place it by name, <TaskRow done="true"/>. Ids come from ls and tree
   ls PROJECT                            pages, frames, states and open comments
   tree FRAME [-node ID] [-depth N]      the layer tree with node ids (depth 3 by default)
   html FRAME [-node ID]                 a frame or layer as HTML
-  new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS_JSON]
+  new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS]
                                         add an empty frame (1440x900 by default), prints its id
   write FRAME [-into ID [-index N] | -before ID | -after ID | -replace ID] [-state S] [HTML|-]
                                         add HTML into the frame (its end by default); - or no
                                         HTML reads it from stdin
-  styles FRAME ID[,ID...] CSS_JSON [-state S]
-                                        set styles, e.g. '{"padding":"24px","background":"#fff"}'
+  styles FRAME ID[,ID...] CSS [-state S]
+                                        set styles, e.g. 'padding: 24px; background: #fff';
+                                        an empty value ('padding:') removes one
   text FRAME ID TEXT [-state S]         set a text layer's content
   rename FRAME ID NAME                  rename a layer (the root renames the frame)
   delete FRAME ID[,ID...] [-state S]    delete layers
@@ -153,7 +154,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 		if err = cli_need(a, 1, fmt.aprintf("%s FRAME ...", cmd)); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
-		p, f, perr := project_of_frame(id)
+		p, f, perr := designs_of_frame(id)
 		if perr != "" do return perr
 		return cli_frame_cmd(cmd, p, f, a)
 	}
@@ -191,7 +192,7 @@ cli_ls :: proc(id: i64) -> string {
 	name := found ? col_text(s, 0) : ""
 	sqlite3_finalize(s)
 	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
-	p := load_project(id)
+	p := load_designs(id)
 
 	open: map[i64]i64
 	s = db_prepare(`SELECT frame, count(*) FROM comments WHERE project = ? AND resolved_at IS NULL GROUP BY frame`, id)
@@ -202,7 +203,7 @@ cli_ls :: proc(id: i64) -> string {
 	for pg in list_pages(id) {
 		fmt.printf("page %d %s\n", pg.id, d.quote(pg.name))
 		for f in p.frames {
-			if f.page != pg.id do continue
+			if f.page != pg.id || !read_design(p, f) do continue
 			line := strings.builder_make()
 			fmt.sbprintf(&line, "  frame %d %s %s at %s,%s <%s/>", f.id, d.quote(f.name), frame_size_text(f.doc), d.format_float(f.x), d.format_float(f.y), d.component_tag(f.name))
 			if states := d.state_names(f.doc); len(states) > 0 {
@@ -225,24 +226,21 @@ frame_size_text :: proc(doc: d.Document) -> string {
 }
 
 cli_new_frame :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS_JSON]"); err != "" do return err
+	if err := cli_need(a, 2, "new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS]"); err != "" do return err
 	page, err := cli_id(a, 0)
 	if err != "" do return err
 	name := strings.trim_space(cli_join(a.pos[1:]))
 	x, y: Maybe(f64)
 	if x, err = cli_num(a, "x"); err != "" do return err
 	if y, err = cli_num(a, "y"); err != "" do return err
-	styles: d.Styles
-	if s := a.flags["styles"]; s != "" {
-		if styles, err = parse_styles(s); err != "" do return fmt.aprintf("-styles: %s", err)
-	}
+	styles := parse_styles(a.flags["styles"])
 	for k in ([]string{"w", "h"}) {
 		v, ok := a.flags[k]
 		if !ok do continue
 		if !strings.has_suffix(v, "px") do v = fmt.aprintf("%spx", v)
 		styles[k == "w" ? "width" : "height"] = v
 	}
-	p, f, ferr := new_frame(page, name, x, y)
+	p, f, ferr := cli_new_design(page, name, x, y)
 	if ferr != "" do return ferr
 	if len(styles) > 0 {
 		doc, res, serr := d.update_styles(f.doc, {f.doc.root.id}, styles, true)
@@ -253,7 +251,7 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 		f.doc = doc
 		cli_warn(res.warnings[:])
 	}
-	if err = project_save(p, f); err != "" {
+	if err = save_designs(p, {f}); err != "" {
 		delete_frame(f.id)
 		return err
 	}
@@ -261,15 +259,31 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 	return ""
 }
 
-// parse_styles reads a JSON object of CSS properties.
-parse_styles :: proc(s: string) -> (d.Styles, string) {
-	v, err := d.json_parse(s)
-	if err != "" do return nil, err
-	o, ok := v.(^d.Json_Object)
-	if !ok do return nil, "not a JSON object"
+// parse_styles reads CSS declarations, as a style attribute has them.
+parse_styles :: proc(s: string) -> d.Styles {
 	styles := make(d.Styles)
-	for k, i in o.keys do styles[k] = o.vals[i]
-	return styles, ""
+	for decl in d.parse_style_attr(s) do styles[decl.prop] = decl.value
+	return styles
+}
+
+// cli_new_design adds an empty frame to a page, right of what's there.
+cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, ^Design, string) {
+	s := db_prepare(`SELECT project FROM pages WHERE id = ?`, page)
+	found := sqlite3_step(s) == SQLITE_ROW
+	pid := found ? col_int(s, 0) : 0
+	sqlite3_finalize(s)
+	if !found do return nil, nil, fmt.aprintf("no page %d (ls PROJECT lists them)", page)
+	p := load_designs(pid)
+	right, top: Maybe(f64)
+	for f in p.frames {
+		if f.page != page || !read_design(p, f) do continue
+		right = max(right.? or_else f.x, f.x + d.frame_size(f.doc).w + 80)
+		top = min(top.? or_else f.y, f.y)
+	}
+	if v, ok := x.?; ok do right = v
+	if v, ok := y.?; ok do top = v
+	f, err := new_design(p, page, name, right.? or_else 0, top.? or_else 0)
+	return p, f, err
 }
 
 cli_delete_frame :: proc(id: i64) -> string {
@@ -278,29 +292,22 @@ cli_delete_frame :: proc(id: i64) -> string {
 	pid := found ? col_int(s, 0) : 0
 	sqlite3_finalize(s)
 	if !found do return fmt.aprintf("no frame %d", id)
-	delete_frame(id)
-	db_exec(`DELETE FROM frame_states WHERE frame = ?`, id)
-	project_touch(pid)
 	// Frames that placed it draw without it now.
-	p := load_project(pid)
-	for f in p.frames {
-		if d.needs_expansion(f.doc, "") do return project_save(p, f)
-	}
-	return ""
+	return save_designs(load_designs(pid), nil, {id})
 }
 
 Frame_Edit :: struct {
 	cmd:  string,
 	a:    Cli_Args,
-	p:    ^Cli_Project,
-	f:    ^Cli_Frame,
+	p:    ^Designs,
+	f:    ^Design,
 	src:  string,
 	ids:  []string,
 	node: string,
 	name: string,
 }
 
-cli_frame_cmd :: proc(cmd: string, p: ^Cli_Project, f: ^Cli_Frame, a: Cli_Args) -> string {
+cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> string {
 	state := a.flags["state"]
 	e := Frame_Edit {
 		cmd = cmd,
@@ -342,8 +349,8 @@ cli_frame_cmd :: proc(cmd: string, p: ^Cli_Project, f: ^Cli_Frame, a: Cli_Args) 
 		fmt.println("wrote", strings.join(e.ids, " "))
 		return ""
 	case "styles":
-		if err := cli_need(a, 3, "styles FRAME ID[,ID...] CSS_JSON"); err != "" do return err
-		if _, err := parse_styles(cli_join(a.pos[2:])); err != "" do return fmt.aprintf("styles are a JSON object of CSS properties: %s", err)
+		if err := cli_need(a, 3, "styles FRAME ID[,ID...] CSS"); err != "" do return err
+		if len(parse_styles(cli_join(a.pos[2:]))) == 0 do return "styles are CSS declarations, such as 'padding: 24px; background: #fff'"
 		e.ids = root_ids(f, strings.split(a.pos[1], ","))
 		return cli_edit(&e, state)
 	case "text":
@@ -361,8 +368,8 @@ cli_frame_cmd :: proc(cmd: string, p: ^Cli_Project, f: ^Cli_Frame, a: Cli_Args) 
 		if err := cli_need(a, 2, "add-state FRAME NAME [-from S]"); err != "" do return err
 		doc, err := d.add_state(f.doc, cli_join(a.pos[1:]), a.flags["from"])
 		if err != "" do return err
-		f.doc = doc
-		return project_save(p, f)
+		f.doc, f.edited = doc, true
+		return save_designs(p, {f})
 	}
 	return ""
 }
@@ -377,8 +384,8 @@ cli_edit :: proc(e: ^Frame_Edit, state: string) -> string {
 		doc, err = apply_edit(e.f.doc, e)
 	}
 	if err != "" do return err
-	e.f.doc = doc
-	return project_save(e.p, e.f)
+	e.f.doc, e.f.edited = doc, true
+	return save_designs(e.p, {e.f})
 }
 
 apply_edit :: proc(doc: d.Document, data: rawptr) -> (d.Document, string) {
@@ -398,7 +405,7 @@ apply_edit :: proc(doc: d.Document, data: rawptr) -> (d.Document, string) {
 		cli_warn(res.warnings[:])
 		return out, err
 	case "styles":
-		styles, _ := parse_styles(cli_join(a.pos[2:]))
+		styles := parse_styles(cli_join(a.pos[2:]))
 		out, res, err := d.update_styles(doc, e.ids, styles, true)
 		cli_warn(res.warnings[:])
 		return out, err
@@ -416,7 +423,7 @@ apply_edit :: proc(doc: d.Document, data: rawptr) -> (d.Document, string) {
 }
 
 // root_ids lets "frame" stand for the frame's root layer.
-root_ids :: proc(f: ^Cli_Frame, ids: []string) -> []string {
+root_ids :: proc(f: ^Design, ids: []string) -> []string {
 	out := make([]string, len(ids))
 	for id, i in ids {
 		id := strings.trim_space(id)
@@ -491,7 +498,7 @@ cli_screenshot :: proc(a: Cli_Args) -> string {
 	if err := cli_need(a, 1, "screenshot FRAME [-state S] [-o FILE]"); err != "" do return err
 	id, err := cli_id(a, 0)
 	if err != "" do return err
-	_, f, ferr := project_of_frame(id)
+	_, f, ferr := designs_of_frame(id)
 	if ferr != "" do return ferr
 	out := a.flags["o"]
 	if out == "" {
@@ -515,7 +522,7 @@ cli_screenshot :: proc(a: Cli_Args) -> string {
 
 	env, _ := os.environ(context.allocator)
 	env_list := make([dynamic]string)
-	append(&env_list, ..env)
+	for kv in env do if !strings.has_prefix(kv, "DESIGNOBO_DB=") && !strings.has_prefix(kv, "DESIGNOBO_SIZE=") && !strings.has_prefix(kv, "DESIGNOBO_DO=") do append(&env_list, kv)
 	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db_path()))
 	append(&env_list, fmt.aprintf("DESIGNOBO_SIZE=%dx%d", int(max(w * scale, 1)), int(max(h * scale, 1))))
 	append(&env_list, fmt.aprintf("DESIGNOBO_DO=bare:%s;idle;shot:%s;quit", ref, out))

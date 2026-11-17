@@ -6,8 +6,9 @@ import "core:os"
 import "core:strings"
 import "core:time"
 
-// The library: one SQLite file holding every project, page, frame document and image, so a
-// copy of the file is a copy of everything. Frames store the document the renderer draws.
+// The library: one SQLite file holding every project, page, frame and image, so a copy of the
+// file is a copy of everything. A frame is its design, the HTML of its default look with its
+// layer ids, plus rows for its states (src/design/stored.odin).
 
 db: ^Sqlite
 
@@ -31,6 +32,8 @@ CREATE TABLE IF NOT EXISTS pages (
 	zoom     REAL
 );
 CREATE INDEX IF NOT EXISTS pages_project ON pages(project, position);
+-- html is the frame's design, its layer ids "<frame id>-<n>"; new layers are numbered from
+-- next_id, so ids are never reused.
 CREATE TABLE IF NOT EXISTS frames (
 	id         INTEGER PRIMARY KEY,
 	page       INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
@@ -38,13 +41,31 @@ CREATE TABLE IF NOT EXISTS frames (
 	x          REAL NOT NULL,
 	y          REAL NOT NULL,
 	position   INTEGER NOT NULL,
-	doc        TEXT NOT NULL,
-	updated_at INTEGER NOT NULL,
-	-- The design document doc was drawn from, when they differ (frames placing components, or
-	-- with hidden layers): the CLI edits it. Editing doc here flattens the frame.
-	source     TEXT
+	html       TEXT NOT NULL,
+	next_id    INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS frames_page ON frames(page, position);
+-- A frame's other looks, named like hover or variant=destructive: what each changes on which
+-- layer is its state_changes.
+CREATE TABLE IF NOT EXISTS states (
+	frame    INTEGER NOT NULL REFERENCES frames(id) ON DELETE CASCADE,
+	name     TEXT NOT NULL,
+	position INTEGER NOT NULL,
+	PRIMARY KEY (frame, name)
+);
+-- One thing a state changes on a layer: kind is css (key the property), text, markup, src,
+-- hidden, state, prop (key the prop) or child (key its index).
+CREATE TABLE IF NOT EXISTS state_changes (
+	frame INTEGER NOT NULL,
+	state TEXT NOT NULL,
+	layer TEXT NOT NULL,
+	kind  TEXT NOT NULL,
+	key   TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (frame, state, layer, kind, key),
+	FOREIGN KEY (frame, state) REFERENCES states(frame, name) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS images (
 	sha   TEXT PRIMARY KEY,
 	bytes BLOB NOT NULL
@@ -54,17 +75,8 @@ CREATE TABLE IF NOT EXISTS image_urls (
 	sha TEXT NOT NULL REFERENCES images(sha)
 );
 CREATE TABLE IF NOT EXISTS prefs (key TEXT PRIMARY KEY, value TEXT);
--- A frame's other looks, as the canvas draws them: states named like the web app's (hover,
--- variant=destructive). No foreign key, so undoing a frame's delete brings its states back.
-CREATE TABLE IF NOT EXISTS frame_states (
-	frame    INTEGER NOT NULL,
-	name     TEXT NOT NULL,
-	position INTEGER NOT NULL,
-	doc      TEXT NOT NULL,
-	PRIMARY KEY (frame, name)
-);
 -- Comments pinned to frames for the agent: x, y from the frame's top left, node the layer under
--- the pin. Like states they outlive a deleted frame, for undo.
+-- the pin. They outlive a deleted frame, for undo.
 CREATE TABLE IF NOT EXISTS comments (
 	id          INTEGER PRIMARY KEY,
 	project     INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -103,10 +115,6 @@ db_open :: proc() -> bool {
 		return false
 	}
 	db_exec(SCHEMA)
-	s := db_prepare(`SELECT count(*) FROM pragma_table_info('frames') WHERE name = 'source'`)
-	has := sqlite3_step(s) == SQLITE_ROW && col_int(s, 0) > 0
-	sqlite3_finalize(s)
-	if !has do db_exec(`ALTER TABLE frames ADD COLUMN source TEXT`)
 	return true
 }
 
@@ -138,7 +146,9 @@ db_prepare :: proc(sql: string, args: ..any) -> ^Stmt {
 		k := c.int(i + 1)
 		switch v in a {
 		case string:
-			sqlite3_bind_text(s, k, raw_data(v), c.int(len(v)), SQLITE_TRANSIENT)
+			// An empty string's data is nil, which SQLite takes for NULL.
+			text := raw_data(v) if len(v) > 0 else raw_data(string(" "))
+			sqlite3_bind_text(s, k, text, c.int(len(v)), SQLITE_TRANSIENT)
 		case Blob:
 			sqlite3_bind_blob(s, k, raw_data(v), c.int(len(v)), SQLITE_TRANSIENT)
 		case int:
@@ -217,7 +227,7 @@ Project :: struct {
 	updated_at: i64,
 	page:       i64,
 	frames:     int,
-	cover:      i64, // the largest frame of the first page, 0 for none
+	cover:      i64, // the first frame of the first page, 0 for none
 	favorite:   bool,
 }
 
@@ -225,13 +235,6 @@ Page :: struct {
 	id:      i64,
 	name:    string,
 	cam:     [3]f64, // x, y, zoom; zoom 0 when never opened
-}
-
-Frame_Row :: struct {
-	id:   i64,
-	name: string,
-	x, y: f64,
-	doc:  string,
 }
 
 Project_Sort :: enum {
@@ -247,7 +250,7 @@ list_projects :: proc(sort := Project_Sort.Edited, favorites_only := false, allo
 		SELECT p.id, p.name, p.updated_at, p.page,
 			(SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id),
 			coalesce((SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id
-				ORDER BY g.position, coalesce(json_extract(f.doc, '$.w'), 0) * coalesce(json_extract(f.doc, '$.h'), 0) DESC LIMIT 1), 0),
+				ORDER BY g.position, f.position, f.id LIMIT 1), 0),
 			v.project IS NOT NULL
 		FROM projects p %s JOIN favorites v ON v.project = p.id
 		ORDER BY %s`, favorites_only ? "" : "LEFT", order)
@@ -289,23 +292,6 @@ list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Pag
 	return out
 }
 
-list_frames :: proc(page: i64, allocator := context.allocator) -> [dynamic]Frame_Row {
-	out := make([dynamic]Frame_Row, allocator)
-	s := db_prepare(`SELECT id, name, x, y, doc FROM frames WHERE page = ? ORDER BY position, id`, page)
-	defer sqlite3_finalize(s)
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(&out, Frame_Row{col_int(s, 0), col_text(s, 1, allocator), col_f64(s, 2), col_f64(s, 3), col_text(s, 4, allocator)})
-	}
-	return out
-}
-
-get_frame :: proc(id: i64, allocator := context.allocator) -> (f: Frame_Row, ok: bool) {
-	s := db_prepare(`SELECT id, name, x, y, doc FROM frames WHERE id = ?`, id)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return
-	return Frame_Row{col_int(s, 0), col_text(s, 1, allocator), col_f64(s, 2), col_f64(s, 3), col_text(s, 4, allocator)}, true
-}
-
 project_touch :: proc(project: i64) {
 	db_exec(`UPDATE projects SET updated_at = ? WHERE id = ?`, now_unix(), project)
 }
@@ -326,44 +312,14 @@ create_page :: proc(project: i64, name: string) -> i64 {
 	return db_insert(`INSERT INTO pages (project, name, position) VALUES (?, ?, ?)`, project, name, pos)
 }
 
-insert_frame :: proc(page: i64, name: string, x, y: f64, doc: string) -> i64 {
-	s := db_prepare(`SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?`, page)
-	pos: i64
-	if sqlite3_step(s) == SQLITE_ROW do pos = col_int(s, 0)
-	sqlite3_finalize(s)
-	return db_insert(`INSERT INTO frames (page, name, x, y, position, doc, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, page, name, x, y, pos, doc, now_unix())
-}
-
-// Puts a frame back exactly as it was (undo of a delete keeps its id).
-restore_frame :: proc(page: i64, f: Frame_Row) {
-	db_exec(`INSERT OR REPLACE INTO frames (id, page, name, x, y, position, doc, updated_at) VALUES (?, ?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), ?, ?)`, f.id, page, f.name, f.x, f.y, page, f.doc, now_unix())
-}
-
-save_frame :: proc(f: Frame_Row) {
-	db_exec(`UPDATE frames SET name = ?, x = ?, y = ?, source = CASE WHEN doc = ? THEN source END, doc = ?, updated_at = ? WHERE id = ?`, f.name, f.x, f.y, f.doc, f.doc, now_unix(), f.id)
-}
-
 delete_frame :: proc(id: i64) {
 	db_exec(`DELETE FROM frames WHERE id = ?`, id)
-}
-
-Frame_State :: struct {
-	name: string,
-	doc:  string,
-}
-
-list_states :: proc(frame: i64, allocator := context.allocator) -> [dynamic]Frame_State {
-	out := make([dynamic]Frame_State, allocator)
-	s := db_prepare(`SELECT name, doc FROM frame_states WHERE frame = ? ORDER BY position`, frame)
-	defer sqlite3_finalize(s)
-	for sqlite3_step(s) == SQLITE_ROW do append(&out, Frame_State{col_text(s, 0, allocator), col_text(s, 1, allocator)})
-	return out
 }
 
 // The names of every frame's states on a page, by frame id.
 page_state_names :: proc(page: i64, allocator := context.allocator) -> map[i64][dynamic]string {
 	out := make(map[i64][dynamic]string, allocator)
-	s := db_prepare(`SELECT st.frame, st.name FROM frame_states st JOIN frames f ON f.id = st.frame WHERE f.page = ? ORDER BY st.frame, st.position`, page)
+	s := db_prepare(`SELECT st.frame, st.name FROM states st JOIN frames f ON f.id = st.frame WHERE f.page = ? ORDER BY st.frame, st.position`, page)
 	defer sqlite3_finalize(s)
 	for sqlite3_step(s) == SQLITE_ROW {
 		id := col_int(s, 0)
@@ -407,11 +363,6 @@ list_comments :: proc(project: i64, allocator := context.allocator) -> [dynamic]
 
 add_comment :: proc(project, frame: i64, node: string, x, y: f64, body: string) -> i64 {
 	return db_insert(`INSERT INTO comments (project, frame, node, x, y, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, project, frame, node, x, y, body, now_unix())
-}
-
-// States of frames that no longer exist anywhere, after a project is deleted (comments cascade with it).
-drop_orphans :: proc() {
-	db_exec(`DELETE FROM frame_states WHERE frame NOT IN (SELECT id FROM frames)`)
 }
 
 save_camera :: proc(page: i64, cam: [3]f64) {

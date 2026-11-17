@@ -2,7 +2,6 @@ package renderer
 
 import "base:runtime"
 import "core:c"
-import "core:math"
 import "core:strconv"
 import "core:strings"
 import "core:unicode"
@@ -252,11 +251,6 @@ is_decimal_digit :: proc(r: rune) -> bool {
 		return '0' <= r && r <= '9'
 	}
 	return unicode.is_decimal(r)
-}
-
-@(private = "file")
-run_start :: proc(k: int) -> int {
-	return k == 0 ? 0 : st.te.runs[k - 1].end
 }
 
 // Writes the edited text into the node, as design.EditText would store it.
@@ -821,24 +815,6 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 	return true
 }
 
-// The edited node's frame was put again from a newer document: the node takes the edited text
-// back. False when the node is gone.
-text_edit_refresh :: proc "c" () -> b32 {
-	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
-	if _, _, ok := te_node(); !ok {
-		return false
-	}
-	commit()
-	return true
-}
-
-// Ends editing; the node keeps what was typed.
-text_edit_end :: proc "c" () {
-	context = runtime.default_context()
-	text_edit_stop()
-}
-
 text_edit_stop :: proc() {
 	te := &st.te
 	if !te.active {
@@ -1034,77 +1010,9 @@ text_edit_pointer :: proc "c" (sx, sy: f32, clicks: i32, extend: b32) -> i32 {
 	return moved()
 }
 
-// IME composition: the composing text replaces the previous composition (or the selection when
-// it starts) and is drawn underlined until text_edit_compose_end.
-text_edit_compose :: proc "c" (s: [^]u8, n: i32) -> i32 {
-	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
-	te := &st.te
-	if !te.active {
-		return 0
-	}
-	text := string(s[:n])
-	from, to := sel_range()
-	if te.compose_from >= 0 {
-		from, to = te.compose_from, te.compose_to
-	}
-	format := format_at(from, to)
-	replace(from, to, text, format)
-	te.compose_from, te.compose_to = from, from + len(text)
-	if len(text) == 0 {
-		end_compose()
-	}
-	return changed()
-}
-
-text_edit_compose_end :: proc "c" (s: [^]u8, n: i32) -> i32 {
-	context = runtime.default_context()
-	defer free_all(context.temp_allocator)
-	te := &st.te
-	if !te.active {
-		return 0
-	}
-	text := string(s[:n])
-	if te.compose_from < 0 {
-		if text == "" {
-			return 0
-		}
-		from, to := sel_range()
-		replace(from, to, text, format_at(from, to))
-		return changed()
-	}
-	from, to := te.compose_from, te.compose_to
-	end_compose()
-	replace(from, to, text, format_at(from, to))
-	return changed()
-}
-
 text_edit_blink :: proc "c" (on: b32) {
 	st.te.caret_on = bool(on)
 	st.dirty = true
-}
-
-// The caret in CSS px relative to the canvas: out = {x, y, height, composing}. False when not
-// editing.
-text_edit_caret :: proc "c" (out: ^[4]f32) -> b32 {
-	context = runtime.default_context()
-	te := &st.te
-	if !prepare_geometry() {
-		return false
-	}
-	fr, n, _ := te_node()
-	l := te.lines[line_of(te.caret)]
-	x := caret_x(l, to_display(te.caret))
-	z := st.cam.zoom
-	top := xform_point(n.xf, n.box.x + x, n.box.y + l.y)
-	bottom := xform_point(n.xf, n.box.x + x, n.box.y + l.y + l.h)
-	out^ = {
-		f32((fr.x + f64(top.x) - st.cam.x) * z),
-		f32((fr.y + f64(top.y) - st.cam.y) * z),
-		f32(f64(math.sqrt((bottom.x - top.x) * (bottom.x - top.x) + (bottom.y - top.y) * (bottom.y - top.y))) * z),
-		te.compose_from >= 0 ? 1 : 0,
-	}
-	return true
 }
 
 // Selection, composition underline and caret over the edited node.

@@ -30,7 +30,7 @@ state_document :: proc(doc: Document, name: string) -> (Document, string) {
 	size: Root_Size
 	own, size = take_root_size(own, doc.root.id)
 	settle_own(out.root, own)
-	out.root = apply_changes(out.root, own, doc.theme, doc.root_text)
+	out.root = apply_changes(out.root, own)
 	if v, has := size.w.?; has {
 		out.hug_w = v.mode == .Hug
 		if v.mode == .Fixed do out.root.w = v
@@ -150,17 +150,8 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 			return false
 		}
 		if !change_empty(change) do c.changes[id] = change
-		if inst, is_inst := n.(^Instance); is_inst {
-			// An override made in the state is the state's change of that layer.
-			edited := now.node.(^Instance)
-			for inner, override in edited.overrides {
-				if old, has := inst.overrides[inner]; !has || !same_change(old, override) {
-					c.changes[derived_id(id, inner)] = override
-				}
-			}
-			return false
-		}
-		return true
+		_, is_inst := n.(^Instance)
+		return !is_inst
 	})
 	if ctx.problem != "" do return nil, ctx.problem
 
@@ -319,16 +310,6 @@ css_diff :: proc(a, b: []Decl) -> map[string]string {
 	return diff
 }
 
-// delete_state removes a state; instances that picked it show the default.
-delete_state :: proc(doc: Document, name: string) -> (Document, string) {
-	index := -1
-	for s, i in doc.states do if s.name == name {index = i; break}
-	if index < 0 do return {}, unknown_frame_state(doc, name)
-	out := clone_document(doc)
-	ordered_remove(&out.states, index)
-	return checked(out)
-}
-
 // add_state adds state name, a copy of state from ("" for the default, which changes nothing),
 // for edits to make its own.
 add_state :: proc(doc: Document, name, from: string) -> (Document, string) {
@@ -424,39 +405,6 @@ move_children :: proc(root: ^Box, changes: map[string]Change) {
 	}
 }
 
-same_change :: proc(a, b: Change) -> bool {
-	return same_string_map(a.css, b.css) && a.text == b.text && a.markup == b.markup && a.src == b.src && a.hidden == b.hidden && a.state == b.state && same_string_map(a.props, b.props) && slice.equal(a.children[:], b.children[:]) && (a.children == nil) == (b.children == nil)
-}
-
-same_string_map :: proc(a, b: map[string]string) -> bool {
-	if len(a) != len(b) do return false
-	for k, v in a {
-		w, ok := b[k]
-		if !ok || w != v do return false
-	}
-	return true
-}
-
-// free_state_name is a name for a copy of state name the frame doesn't have yet: view=table-2,
-// hover-3.
-free_state_name :: proc(doc: Document, name: string) -> string {
-	axis, value := state_axis(name)
-	for n := 2;; n += 1 {
-		suffix := concat("-", itoa(n))
-		candidate := axis_pick(axis, concat(value[:min(len(value), 40 - len(suffix))], suffix))
-		if _, taken := state_named(doc, candidate); !taken do return candidate
-	}
-}
-
-// state_size_of is the size of the frame's root in a state, 0 on an axis it fits to its content.
-state_size_of :: proc(doc: Document, name: string) -> (w, h: f64, ok: bool) {
-	state, err := state_document(doc, name)
-	if err != "" do return 0, 0, false
-	if !state.hug_w do w = state.root.w.px
-	if !state.hug_h do h = state.root.h.px
-	return w, h, true
-}
-
 // in_state is an expanded document of a frame in a state with every id ending in @ and the
 // state, as the state's card has them on the canvas.
 in_state :: proc(doc: Document, state: string) -> Document {
@@ -465,18 +413,6 @@ in_state :: proc(doc: Document, state: string) -> Document {
 	for v in all_nodes(out.root) {
 		b := base_of(v.node)
 		b.id = state_id(b.id, state)
-	}
-	return out
-}
-
-// links are where a click on each layer of an expanded document goes when it plays, by id.
-links :: proc(doc: Document) -> map[string]string {
-	out: map[string]string
-	for v in all_nodes(doc.root) {
-		if to := base_of(v.node).to; to != "" {
-			if out == nil do out = make(map[string]string)
-			out[base_of(v.node).id] = to
-		}
 	}
 	return out
 }

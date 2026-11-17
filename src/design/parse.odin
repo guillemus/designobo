@@ -1,7 +1,6 @@
 #+feature dynamic-literals
 package design
 
-import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:unicode"
@@ -40,7 +39,15 @@ Doc_Parser :: struct {
 	// overrides and settings that point at it survive a rewrite that drops ids.
 	by_name:       map[string][dynamic]Node,
 	written:       map[string]int,
+	// holders are the ids the boxes holding instances' slot content keep, by holder_key.
+	holders:       map[string]string,
+	// stored reads a frame as the library keeps it: absolute boxes stay where they are written,
+	// and what its instances say is kept even when their components no longer take it (a prop,
+	// state or slot gone, or the component itself), as it was valid when written.
+	stored:        bool,
 }
+
+holder_key :: proc(instance, slot: string) -> string {return concat(instance, " ", slot)}
 
 // decls_of is the parsed style attribute of el; callers must not modify it.
 decls_of :: proc(p: ^Doc_Parser, el: ^Html_Node) -> []Decl {
@@ -147,7 +154,7 @@ parse_content :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, dept
 	flush(p, &out, &pending, ctx, depth)
 
 	// Absolutely positioned boxes go after their in-flow siblings, in the order CSS paints them.
-	slice.stable_sort_by(out[:], proc(a, b: Node) -> bool {return !base_of(a).absolute && base_of(b).absolute})
+	if !p.stored do slice.stable_sort_by(out[:], proc(a, b: Node) -> bool {return !base_of(a).absolute && base_of(b).absolute})
 	return out
 }
 
@@ -397,7 +404,6 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 		prop := trim_space(prop)
 		if valid_name(prop) {
 			b.prop = prop
-			b.control = parse_control(el, scope_for(p, el))
 		} else {
 			warn(scope_for(p, el), "data-prop", prop, "a prop is a name like label or showIcon, so it was dropped", "")
 		}
@@ -1038,42 +1044,6 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 	return strings.to_string(out)
 }
 
-// Slot_Part is HTML written into an instance that goes to one slot; slot "" is the default one.
-Slot_Part :: struct {
-	slot: string,
-	html: string,
-}
-
-// slot_parts splits HTML written into an instance by the slot attribute of its top-level
-// elements, as children inside the instance's tag are, in the order each slot first appears.
-slot_parts :: proc(src: string, lib: ^Library) -> ([dynamic]Slot_Part, string) {
-	src := src
-	if len(src) <= MAX_HTML_BYTES do src = rewrite_component_tags(src, lib)
-	fragment, err := parse_fragment(src)
-	if err != "" do return nil, err
-
-	parts: [dynamic]Slot_Part
-	index: map[string]int
-	for n in fragment {
-		if n.type == .Text && trim_space(n.data) == "" do continue
-		name := ""
-		if n.type == .Element {
-			name, _ = html_attr(n, "slot")
-			name = trim_space(name)
-		}
-		b := strings.builder_make()
-		if rerr := html_render(&b, n); rerr != "" do return nil, concat("parse HTML: ", rerr)
-		i, ok := index[name]
-		if !ok {
-			i = len(parts)
-			index[name] = i
-			append(&parts, Slot_Part{slot = name})
-		}
-		parts[i].html = concat(parts[i].html, strings.to_string(b))
-	}
-	return parts, ""
-}
-
 is_tag_char :: proc(c: byte) -> bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == ':'
 }
@@ -1099,7 +1069,7 @@ tag_close :: proc(src: string, i: int) -> int {
 
 // INSTANCE_ATTRS are an instance element's attributes that are not props.
 INSTANCE_ATTRS := map[string]bool {
-	"id" = true, "data-name" = true, "style" = true, "state" = true, "of" = true, "slot" = true, "set" = true,
+	"id" = true, "data-name" = true, "style" = true, "state" = true, "of" = true, "slot" = true,
 	"class" = true, INSTANCE_TAG_ATTR = true, "hidden" = true, "data-prop" = true, "aria-label" = true,
 	"data-to" = true,
 }
@@ -1112,15 +1082,23 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 	sc.element = concat("<", tag, ">")
 
 	c, err := resolve_component(p.lib, tag, of)
+	dangling := false
 	if err != "" {
-		p.err = err
-		return nil
+		file, ok := parse_i64(trim_suffix(trim_space(of), "-0"))
+		if !p.stored || !ok {
+			p.err = err
+			return nil
+		}
+		// Nothing to read its props, states and slots against: they stay as written.
+		empty := new(Box)
+		empty.id = root_id(file)
+		c, dangling = Component{file = file, name = tag, doc = Document{root = empty}}, true
 	}
-	if file_id := doc_file_id(p.doc^); uses_file(p.lib, c.file, file_id, 0) {
+	if file_id := doc_file_id(p.doc^); !dangling && uses_file(p.lib, c.file, file_id, 0) {
 		p.err = errf("%s: <%s> can't go in %s, which it is or places itself", ERR_CYCLE, tag, root_id(file_id))
 		return nil
 	}
-	if nesting_depth(p.lib, c.file, 1) > MAX_INSTANCE_DEPTH {
+	if !dangling && nesting_depth(p.lib, c.file, 1) > MAX_INSTANCE_DEPTH {
 		p.err = errf("%s: <%s> places instances more than %d deep", ERR_INSTANCE_DEPTH, tag, MAX_INSTANCE_DEPTH)
 		return nil
 	}
@@ -1143,6 +1121,10 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 			continue
 		}
 		param, ok := sig_param(sig, a.key)
+		if !ok && p.stored {
+			inst.props[a.key] = a.val
+			continue
+		}
 		if !ok {
 			p.err = unknown_param(c.name, sig, a.key)
 			return nil
@@ -1159,6 +1141,9 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 	}
 
 	chosen, serr := choose_states(c, sig, "", picks[:])
+	if serr != "" && p.stored {
+		chosen, serr = strings.join(picks[:], " "), ""
+	}
 	if serr != "" {
 		p.err = serr
 		return nil
@@ -1167,29 +1152,14 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 
 	st := computed(p, el, ctx, sc)
 	apply_base(st, &inst.base, ctx, sc)
-	inst.vars = placement_vars(inst.vars)
 	inst.sized_w, inst.sized_h = instance_sized(st, ctx)
-	root_css: map[string]string
 	for d in decls_of(p, el) {
 		if group_of(d.prop, d.value) != .Base {
 			add: map[string]string
 			add[d.prop] = d.value
-			root_css = merge_change(Change{css = root_css}, Change{css = add}).css
+			inst.css = merge_change(Change{css = inst.css}, Change{css = add}).css
 		}
 	}
-
-	if raw, ok := html_attr(el, "set"); ok {
-		settings, perr := parse_settings(raw, c, p.lib)
-		if perr != "" {
-			p.err = fmt.aprintf("<%s>: %s", tag, perr)
-			return nil
-		}
-		inst.overrides = settings
-	}
-	if old, ok := p.old_instances[inst.id]; ok && old.component == inst.component {
-		inst.overrides = with_settings(old.overrides, inst.overrides)
-	}
-	inst.overrides = with_root_css(inst.overrides, root_id(c.file), root_css)
 
 	holders, herr := slot_content(p, el, inst, c, sig, ctx, depth)
 	if herr != "" {
@@ -1221,10 +1191,18 @@ slot_content :: proc(p: ^Doc_Parser, el: ^Html_Node, inst: ^Instance, c: Compone
 
 	holders: [dynamic]Node
 	for name in order {
-		key, slot, err := slot_layer(c, name, p.lib)
+		key := name
+		slot, err := slot_layer(c, name)
+		if err != "" && p.stored do slot, err = new(Box), ""
 		if err != "" do return nil, err
 		holder := new(Box)
-		holder.id = id_for(p, nil)
+		if id, ok := p.holders[holder_key(inst.id, key)]; ok && !p.used[id] && p.budget > 0 {
+			p.used[id] = true
+			p.budget -= 1
+			holder.id = id
+		} else {
+			holder.id = id_for(p, nil)
+		}
 		holder.name = slot_name(name)
 		holder.w, holder.h = SIZE_HUG, SIZE_HUG
 		holder.slot = key
@@ -1240,40 +1218,6 @@ slot_content :: proc(p: ^Doc_Parser, el: ^Html_Node, inst: ^Instance, c: Compone
 		append(&holders, holder)
 	}
 	return holders, ""
-}
-
-// The style of an instance's tag beyond its place and size overrides its component's root, as
-// inst.overrides[the root's id]; get_html writes it back on the tag.
-
-// instance_root_css is what an instance's tag style overrides on its component's root.
-instance_root_css :: proc(inst: ^Instance) -> map[string]string {
-	return inst.overrides[root_id(inst.component)].css
-}
-
-// placement_vars are an instance's own var() references: the others are its root override's.
-placement_vars :: proc(vars: map[string]string) -> map[string]string {
-	out: map[string]string
-	for prop, value in vars {
-		if group_of(prop, value) != .Base do continue
-		out[prop] = value
-	}
-	return out
-}
-
-// with_root_css replaces the root's CSS override, keeping the rest of overrides.
-with_root_css :: proc(overrides: map[string]Change, root_id: string, css: map[string]string) -> map[string]Change {
-	change, ok := overrides[root_id]
-	if !ok && len(css) == 0 do return overrides
-	out := clone_changes(overrides)
-	change.css = css
-	if len(css) == 0 do change.css = nil
-	if change_empty(change) {
-		delete_key(&out, root_id)
-	} else {
-		out[root_id] = change
-	}
-	if len(out) == 0 do return nil
-	return out
 }
 
 slot_name :: proc(name: string) -> string {

@@ -142,12 +142,6 @@ lift :: proc(p: ^Doc_Parser, w: ^Box, axes: [2]Wrap_Axis) -> Node {
 	case ^Rect, ^Image, ^Instance:
 		declared = ~Text_Props{}
 	}
-	for prop, value in w.vars {
-		bit := css_text_prop(prop)
-		if _, has := b.vars[prop]; has || bit == {} || declared & bit != {} do continue
-		if b.vars == nil do b.vars = make(map[string]string)
-		b.vars[prop] = value
-	}
 	return child
 }
 

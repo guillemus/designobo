@@ -49,12 +49,6 @@ Copied :: struct {
 // new_document creates a frame for a file that already exists; every node id carries the file
 // id. Styles are CSS as in update_styles; width and height default to 1440×900.
 new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [dynamic]Warning, string) {
-	return new_themed_document(file_id, name, styles, {})
-}
-
-// new_themed_document is new_document for a frame that starts with a theme, so the var() in
-// styles resolve against it.
-new_themed_document :: proc(file_id: i64, name: string, styles: Styles, t: Theme) -> (Document, [dynamic]Warning, string) {
 	if file_id <= 0 do return {}, nil, errf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
 	name := clean_name(name)
@@ -65,7 +59,7 @@ new_themed_document :: proc(file_id: i64, name: string, styles: Styles, t: Theme
 		color = WHITE,
 	}
 	root.layout, root.align, root.clip = .Column, .Stretch, true
-	doc := themed(Document{root = root, next_id = 1}, t)
+	doc := Document{root = root, next_id = 1}
 	if len(styles) == 0 do return doc, nil, ""
 
 	updated, result, err := update_styles(doc, {root.id}, styles, true)
@@ -74,15 +68,28 @@ new_themed_document :: proc(file_id: i64, name: string, styles: Styles, t: Theme
 }
 
 // with_file_id moves a document to another frame file, as when the file is duplicated: every
-// id keeps its number with the new file id.
-with_file_id :: proc(doc: Document, file_id: i64) -> (Document, string) {
+// id keeps its number with the new file id. Instances of components moved too follow them.
+with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil) -> (Document, string) {
 	if file_id <= 0 do return {}, errf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 	out := clone_document(doc)
+	ids := make(map[string]string)
 	for v in all_nodes(out.root) {
 		b := base_of(v.node)
+		if inst, ok := v.node.(^Instance); ok do inst.component = components[inst.component] or_else inst.component
 		_, number, err := parse_node_id(b.id)
 		if err != "" do return {}, err
-		b.id = node_id(file_id, number)
+		ids[b.id] = node_id(file_id, number)
+		b.id = ids[b.id]
+	}
+	// States name the layers they change by id.
+	for &st in out.states {
+		changes := make(map[string]Change)
+		for layer, c in st.changes {
+			c := c
+			for &child in c.children do child = ids[child] or_else child
+			changes[ids[layer] or_else layer] = c
+		}
+		st.changes = changes
 	}
 	return out, ""
 }
@@ -92,7 +99,7 @@ frame_size :: proc(doc: Document) -> Dimensions {
 }
 
 root_parent_ctx :: proc(doc: ^Document) -> Parent_Ctx {
-	return Parent_Ctx{inherit = root_inherited(doc.root_text), layout = .None, viewport = frame_size(doc^), theme = doc.theme.vars}
+	return Parent_Ctx{inherit = root_inherited(), layout = .None, viewport = frame_size(doc^)}
 }
 
 // tree_child_ctx is what the children of f, found at loc, resolve against.
@@ -155,7 +162,7 @@ target_node_id :: proc(target: Target) -> string {
 
 // checked returns the document when it is within every limit.
 checked :: proc(doc: Document) -> (Document, string) {
-	if _, err := encode(doc); err != "" do return {}, err
+	if err := validate(doc); err != "" do return {}, err
 	return doc, ""
 }
 
@@ -205,7 +212,10 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	for v in all_nodes(found.node) {
 		n := v.node
 		b := base_of(n)
-		if inst, ok := n.(^Instance); ok do p.old_instances[inst.id] = inst
+		if inst, ok := n.(^Instance); ok {
+			p.old_instances[inst.id] = inst
+			for h in inst.children do if box, is_box := h.(^Box); is_box do p.holders[holder_key(inst.id, box.slot.? or_else "")] = box.id
+		}
 		p.reusable[b.id] = true
 		p.names[b.id] = b.name
 		list := p.by_name[b.name]
@@ -218,11 +228,6 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	nodes = parser_flatten(p, found.parent, nodes)
 	if len(nodes) == 1 && !p.used[node_id] {
 		base_of(nodes[0]).id = node_id
-		old, was_instance := p.old_instances[node_id]
-		inst, ok := nodes[0].(^Instance)
-		if ok && was_instance && old.component == inst.component && only_settings(inst.overrides) {
-			inst.overrides = with_settings(old.overrides, inst.overrides)
-		}
 	}
 
 	parent := found.parent
@@ -244,8 +249,7 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 	for key, raw in styles {
 		prop := normalize_prop(key)
 		if prop == "" do return nil, "style names cannot be empty"
-		value, err := style_value(prop, raw)
-		if err != "" do return nil, err
+		value := trim_space(raw)
 		append(&updates, Style_Update{prop, value})
 	}
 
@@ -370,7 +374,6 @@ update_styles :: proc(doc: Document, node_ids: []string, styles: Styles, check: 
 	}
 
 	// Without updates this is resized itself.
-	if result.resized != nil && len(updates) > 0 do out = resized(out)
 	if check {
 		cerr: string
 		out, cerr = checked(out)
@@ -405,7 +408,7 @@ display_updates :: proc(updates: []Style_Update, explicit: bool) -> ([dynamic]St
 // override_root keeps the updates to an instance beyond its place and size as overrides of its
 // component's root, as its tag's style does; an empty value drops the override.
 override_root :: proc(inst: ^Instance, updates: []Style_Update) {
-	css := clone_map(instance_root_css(inst))
+	css := clone_map(inst.css)
 	for u in updates {
 		if group_of(u.prop, u.value) == .Base do continue
 		if u.value == "" {
@@ -417,7 +420,7 @@ override_root :: proc(inst: ^Instance, updates: []Style_Update) {
 		add[u.prop] = u.value
 		css = merge_change(Change{css = css}, Change{css = add}).css
 	}
-	inst.overrides = with_root_css(inst.overrides, root_id(inst.component), css)
+	inst.css = css if len(css) > 0 else nil
 }
 
 // box_around_text is what a text styled with a fill, border or padding becomes, as write_html
@@ -426,7 +429,7 @@ override_root :: proc(inst: ^Instance, updates: []Style_Update) {
 box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> ^Box {
 	st := compute_style("p", decls, ctx, sc)
 	f := new(Box)
-	f.id, f.name, f.w, f.h, f.prop, f.control, f.hidden, f.to = text.id, text.name, SIZE_HUG, SIZE_HUG, text.prop, text.control, text.hidden, text.to
+	f.id, f.name, f.w, f.h, f.prop, f.hidden, f.to = text.id, text.name, SIZE_HUG, SIZE_HUG, text.prop, text.hidden, text.to
 	apply_box(st, f, ctx, sc)
 
 	// The box holds the text styles a box can, so later ones on the box reach its text as they
@@ -437,7 +440,7 @@ box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_
 	child_ctx.inherit = st.inherit
 	inner := new(Text)
 	inner^ = text^
-	inner.id, inner.prop, inner.control, inner.hidden, inner.to = alloc_id(doc), "", {}, false, ""
+	inner.id, inner.prop, inner.hidden, inner.to = alloc_id(doc), "", false, ""
 	f.children = make([dynamic]Node)
 	append(&f.children, rebuild(inner, own[:], child_ctx, sc))
 	return f
@@ -456,7 +459,6 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 		w       = SIZE_HUG,
 		h       = SIZE_HUG,
 		prop    = b.prop,
-		control = b.control,
 		hidden  = b.hidden,
 		to      = b.to,
 	}
@@ -501,8 +503,7 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 		inst := clone_node(v).(^Instance)
 		inst.base = base
 		apply_base(st, &inst.base, ctx, sc)
-		inst.vars = placement_vars(inst.vars)
-		inst.sized_w, inst.sized_h = instance_sized(st, ctx)
+			inst.sized_w, inst.sized_h = instance_sized(st, ctx)
 		return inst
 	}
 	panic("design: unknown node")
@@ -615,12 +616,10 @@ rebase :: proc(n: Node, from, to: Parent_Ctx) {
 		w       = SIZE_HUG,
 		h       = SIZE_HUG,
 		prop    = b.prop,
-		control = b.control,
 		hidden  = b.hidden,
 		to      = b.to,
 	}
 	apply_base(st, &base, to, discard_scope())
-	base.vars = b.vars
 	b^ = base
 }
 
@@ -879,8 +878,6 @@ duplicate_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Do
 
 	result, cerr := checked(out)
 	if cerr != "" do return {}, {}, cerr
-	// The copied layers were resolved in the other frame's theme.
-	if src.theme.key != dst.theme.key do result = retheme(result)
 	return result, Copied{id = base_of(copied).id, ids = ids}, ""
 }
 

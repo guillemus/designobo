@@ -3,7 +3,7 @@ package renderer
 import "core:math"
 import "core:strings"
 
-// SVG nodes are parsed once by resvg (svgr.odin) and rasterised in wasm at the size they cover on
+// SVG nodes are parsed once by resvg (svgr.odin) and rasterised at the size they cover on
 // screen. Small rasters share RGBA atlas pages so a screen full of icons stays one draw
 // call; large ones get their own texture under a byte budget. Both are evictable.
 SVG_PAGE_SIZE :: 1024
@@ -47,16 +47,6 @@ svg_cache_init :: proc(c: ^Svg_Cache) {
 	a := context.allocator
 	shelf_pages_init(&c.shelf, SVG_MAX_PAGES, SVG_PAGE_SIZE, TEX_RGBA8, false, a)
 	c.entries = make(map[u64]Svg_Raster, 256, a)
-}
-
-// Forgets all rasters without deleting textures (after a lost GPU device).
-svg_cache_drop :: proc(c: ^Svg_Cache) {
-	shelf_pages_drop(&c.shelf)
-	clear(&c.entries)
-	c.big_bytes = 0
-	for &s in st.svgs {
-		s.latest = 0
-	}
 }
 
 svg_intern :: proc(markup: string, color: Color) -> int {

@@ -13,14 +13,8 @@ Inherited :: struct {
 	white_space: string,
 }
 
-root_inherited :: proc(rt: Root_Text) -> Inherited {
-	in_ := Inherited {
-		typo        = DEFAULT_TYPOGRAPHY,
-		white_space = "normal",
-	}
-	if rt.font_family != "" do in_.typo.font_family = rt.font_family
-	if c, ok := rt.color.?; ok do in_.typo.color = c
-	return in_
+root_inherited :: proc() -> Inherited {
+	return Inherited{typo = DEFAULT_TYPOGRAPHY, white_space = "normal"}
 }
 
 inherited_with :: proc(in_: Inherited, ts: Text_Style) -> Inherited {
@@ -63,8 +57,6 @@ Parent_Ctx :: struct {
 	// border is the parent's stroke widths, which absolute offsets start inside of in CSS.
 	border:     Sides,
 	viewport:   Dimensions,
-	// theme is what var() resolves against: the frame's theme variables.
-	theme:      map[string]string,
 	// flow marks a block container (not flex), where inline content runs together into text.
 	flow:       bool,
 	// grid is what the children of a grid know of their cells' widths.
@@ -92,7 +84,6 @@ box_ctx :: proc(f: ^Box, parent: Parent_Ctx) -> Parent_Ctx {
 		layout   = f.layout,
 		align    = f.align,
 		viewport = parent.viewport,
-		theme    = parent.theme,
 	}
 	if w, ok := known_width(f.base, parent).?; ok {
 		ctx.inner_w = max(w - f.padding[1] - f.padding[3], 0)
@@ -235,8 +226,6 @@ Style :: struct {
 	fit:            Maybe(Fit),
 	object_pos:     Maybe(Position),
 	list_markers:   bool,
-	// vars are the longhands written with var(), unresolved.
-	vars:           map[string]string,
 }
 
 // ua_decls are the browser defaults the format keeps: heading sizes, bold, italic, underline.
@@ -357,115 +346,23 @@ discard_scope :: proc() -> Scope {return Scope{ws = &DISCARD_WARNINGS}}
 
 is_discard :: proc(sc: Scope) -> bool {return sc.ws == &DISCARD_WARNINGS}
 
-// resolve_vars replaces var() with the theme's value, else its fallback, and works out calc(),
-// min(), max() and clamp(). A declaration with var() is expanded first, so each longhand keeps
-// its own reference: they are the node's vars, resolved again when the theme changes. Longhands
-// in viewport units are vars too, resolved again when the frame is resized.
-resolve_vars :: proc(decls: []Decl, theme: map[string]string, vp: Dimensions, sc: Scope) -> (out: [dynamic]Decl, bound: [dynamic]Decl) {
-	for d, i in decls {
+// resolve_vars replaces var() with its fallback, as there are no variables to look up, and works
+// out calc(), min(), max() and clamp().
+resolve_vars :: proc(decls: []Decl, vp: Dimensions, sc: Scope) -> (out: [dynamic]Decl) {
+	for d in decls {
 		if !contains(d.value, "var(") {
-			if !replaced_by_vars(d, decls[i + 1:]) do warn_theme_color(d, theme, sc)
 			append(&out, ..math_decls(d, vp)[:])
-			if has_viewport_unit(d.value) {
-				for l in expand_one(d, discard_scope()) {
-					if has_viewport_unit(l.value) do append(&bound, l)
-				}
-			}
 			continue
 		}
-
-		raw := expand_one(d, discard_scope())
-		value, missing, ok := substitute_vars(d.value, theme)
+		value, missing, ok := substitute_vars(d.value)
 		if !ok {
-			for l in raw do if contains(l.value, "var(") do append(&bound, l)
-			switch {
-			case missing == "":
-				warn(sc, d.prop, d.value, "invalid var()", "write var(--name) or var(--name, fallback)")
-			case len(theme) == 0:
-				warn(sc, d.prop, d.value, concat("the frame has no theme, so ", missing, " has no value"), concat("apply a theme to the frame with apply_theme, or give a fallback: var(", missing, ", value)"))
-			case:
-				warn(sc, d.prop, d.value, concat(missing, " is not a variable of the frame's theme"), "use the theme's variables (get_theme), such as var(--primary)")
-			}
+			if missing == "" do warn(sc, d.prop, d.value, "invalid var()", "write var(--name, fallback)")
+			else do warn(sc, d.prop, d.value, concat(missing, " has no value: there are no CSS variables"), concat("give a fallback, var(", missing, ", value), or write the value"))
 			continue
 		}
-
-		resolved := expand_one(math_decl(Decl{d.prop, value}, vp), sc)
-		if !same_props(raw[:], resolved[:]) {
-			warn(sc, d.prop, d.value, concat("var() in this shorthand stands for several values, so it was resolved once to ", value, " and stays as it is when the theme changes"), concat("write var() in a longhand, such as ", d.prop, "-color"))
-			append(&out, ..resolved[:])
-			continue
-		}
-		for l, j in raw {
-			if contains(l.value, "var(") do append(&bound, l)
-			append(&out, resolved[j])
-		}
+		append(&out, ..math_decls(Decl{d.prop, value}, vp)[:])
 	}
 	return
-}
-
-// warn_theme_color points a literal colour that is one of the theme's to its variable, so it
-// follows the theme.
-warn_theme_color :: proc(d: Decl, theme: map[string]string, sc: Scope) {
-	if len(theme) == 0 || is_discard(sc) || !COLOR_PROPS[d.prop] do return
-	for part in split_top(d.value, ' ') {
-		c, ok := parse_color(part)
-		if !ok || equal_fold(part, "transparent") do continue
-		names: [dynamic]string
-		for name in sorted_keys(theme) {
-			value, _, vok := substitute_vars(theme[name], theme)
-			if themed, is_color := parse_color(value); vok && is_color && themed == c {
-				append(&names, concat("var(", name, ")"))
-			}
-		}
-		if len(names) > 0 {
-			warn(sc, d.prop, d.value, concat(part, " is a colour of the frame's theme"), concat("write ", join(names[:min(len(names), 3)], " or "), " so it follows the theme"))
-		}
-		return
-	}
-}
-
-// replaced_by_vars reports a literal whose colours later declarations set with var(): a node's
-// stored declarations write the colour a var() resolved to before the var() itself.
-replaced_by_vars :: proc(d: Decl, later: []Decl) -> bool {
-	if !COLOR_PROPS[d.prop] do return false
-	bound := make(map[string]bool)
-	for l in later {
-		if contains(l.value, "var(") {
-			for longhand in expand_one(l, discard_scope()) do bound[longhand.prop] = true
-		}
-	}
-	colors := 0
-	for longhand in expand_one(d, discard_scope()) {
-		if !has_suffix(longhand.prop, "color") do continue
-		colors += 1
-		if !bound[longhand.prop] do return false
-	}
-	return colors > 0
-}
-
-COLOR_PROPS := map[string]bool {
-	"color"                 = true,
-	"background"            = true,
-	"background-color"      = true,
-	"border"                = true,
-	"border-color"          = true,
-	"border-top"            = true,
-	"border-right"          = true,
-	"border-bottom"         = true,
-	"border-left"           = true,
-	"border-top-color"      = true,
-	"border-right-color"    = true,
-	"border-bottom-color"   = true,
-	"border-left-color"     = true,
-	"outline"               = true,
-	"outline-color"         = true,
-	"text-decoration-color" = true,
-}
-
-same_props :: proc(a, b: []Decl) -> bool {
-	if len(a) != len(b) do return false
-	for x, i in a do if x.prop != b[i].prop do return false
-	return true
 }
 
 MAX_VAR_NESTING :: 16
@@ -474,13 +371,12 @@ MAX_FONT_SIZE :: 2000
 MAX_LINE_HEIGHT_MULTIPLE :: 500
 MIN_ASPECT_RATIO :: 1e-3
 
-// substitute_vars replaces every var() with the theme's value or its fallback. missing is the
-// first variable with neither.
-substitute_vars :: proc(value: string, theme: map[string]string) -> (out: string, missing: string, ok: bool) {
-	return substitute_vars_at(value, theme, 0)
+// substitute_vars replaces every var() with its fallback. missing is the first variable without one.
+substitute_vars :: proc(value: string) -> (out: string, missing: string, ok: bool) {
+	return substitute_vars_at(value, 0)
 }
 
-substitute_vars_at :: proc(value: string, theme: map[string]string, nesting: int) -> (string, string, bool) {
+substitute_vars_at :: proc(value: string, nesting: int) -> (string, string, bool) {
 	if nesting > MAX_VAR_NESTING do return "", "", false
 	value := value
 	out := strings.builder_make()
@@ -506,12 +402,8 @@ substitute_vars_at :: proc(value: string, theme: map[string]string, nesting: int
 		name, fallback, has_fallback := cut(value[start + 4:end], ",")
 		name, fallback = trim_space(name), trim_space(fallback)
 		if !has_prefix(name, "--") do return "", "", false
-		sub, found := theme[name]
-		if !found {
-			if !has_fallback || fallback == "" do return "", name, false
-			sub = fallback
-		}
-		resolved, missing, ok := substitute_vars_at(sub, theme, nesting + 1)
+		if !has_fallback || fallback == "" do return "", name, false
+		resolved, missing, ok := substitute_vars_at(fallback, nesting + 1)
 		if !ok do return "", missing, false
 		strings.write_string(&out, value[:start])
 		strings.write_string(&out, resolved)
@@ -521,7 +413,7 @@ substitute_vars_at :: proc(value: string, theme: map[string]string, nesting: int
 
 // compute_style resolves an element's declarations, after the user agent defaults of its tag.
 compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> ^Style {
-	resolved, bound := resolve_vars(decls, ctx.theme, ctx.viewport, sc)
+	resolved := resolve_vars(decls, ctx.viewport, sc)
 	with_ua: [dynamic]Decl
 	append(&with_ua, ..ua_decls(tag))
 	append(&with_ua, ..resolved[:])
@@ -537,10 +429,6 @@ compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope) ->
 	st := new(Style)
 	st.set = make(map[string]bool)
 	st.display = default_display(tag)
-	for d in bound {
-		if st.vars == nil do st.vars = make(map[string]string)
-		st.vars[d.prop] = d.value
-	}
 	c := Computer {
 		st  = st,
 		ctx = ctx,

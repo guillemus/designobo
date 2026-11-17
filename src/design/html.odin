@@ -1596,12 +1596,6 @@ html_escape :: proc(b: ^strings.Builder, s: string) {
 	}
 }
 
-html_escape_string :: proc(s: string) -> string {
-	b := strings.builder_make()
-	html_escape(&b, s)
-	return strings.to_string(b)
-}
-
 @(private = "file")
 escape_comment :: proc(b: ^strings.Builder, s: string) {
 	for j in 0 ..< len(s) {

@@ -81,11 +81,6 @@ glyph_store_begin_frame :: proc(s: ^Glyph_Store) {
 	}
 }
 
-// A new GPU device has no buffers: everything goes up again on the next upload.
-glyph_store_drop :: proc(s: ^Glyph_Store) {
-	s.curves_sent, s.bands_sent, s.curves_cap, s.bands_cap = 0, 0, 0, 0
-}
-
 glyph_store_upload :: proc(s: ^Glyph_Store) {
 	upload :: proc(which: i32, data: rawptr, elem, n: int, sent, cap: ^int) {
 		if n == sent^ {
@@ -102,11 +97,6 @@ glyph_store_upload :: proc(s: ^Glyph_Store) {
 	}
 	upload(STORE_CURVES, raw_data(s.curves), size_of([4]f32), len(s.curves), &s.curves_sent, &s.curves_cap)
 	upload(STORE_BANDS, raw_data(s.bands), size_of(u32), len(s.bands), &s.bands_sent, &s.bands_cap)
-}
-
-glyph_store_forget_font :: proc(s: ^Glyph_Store, font: int) {
-	delete_font_keys(&s.glyphs, 48, font)
-	delete_font_keys(&s.colors, 48, font)
 }
 
 // Returns the glyph's curves, building them on first use. `ok` is false for blank glyphs;

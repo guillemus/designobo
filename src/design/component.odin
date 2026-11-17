@@ -106,11 +106,6 @@ sig_has_state :: proc(s: Signature, name: string) -> bool {
 	return contains_string(s.states[:], name)
 }
 
-// signature_empty reports a frame with nothing to set: it is still a component, used as it is.
-signature_empty :: proc(s: Signature) -> bool {
-	return len(s.states) == 0 && len(s.params) == 0 && len(s.slots) == 0
-}
-
 // signature_string is the signature as agents read it: Button(variant: default|outline, state:
 // default|loading, label, icon?, slot).
 signature_string :: proc(s: Signature, name: string) -> string {
@@ -170,12 +165,9 @@ param_of :: proc(n: Node) -> Param {
 	p := Param {
 		name  = b.prop,
 		layer = b.id,
-		type  = b.control.type,
 	}
 	text, is_text := text_of_layer(n)
-	if p.type == "" || !is_text {
-		p.type = PARAM_TEXT if is_text else PARAM_BOOLEAN
-	}
+	p.type = PARAM_TEXT if is_text else PARAM_BOOLEAN
 	if p.type == PARAM_BOOLEAN {
 		p.default = "true" if !b.hidden else "false"
 	} else {
@@ -265,19 +257,6 @@ validate_instance :: proc(inst: ^Instance, file_id: i64) -> string {
 	for name in inst.props {
 		if !valid_name(name) do return errf("%s: instance %s has prop %s", ERR_INVALID, inst.id, quote(name))
 	}
-	for id, change in inst.overrides {
-		if parse_layer_id(id) != "" do return errf("%s: instance %s overrides %s", ERR_INVALID, inst.id, quote(id))
-		state := change.state.? or_else ""
-		for pick in fields(state) {
-			axis, value := state_axis(pick)
-			if !valid_state_name(pick) && (value != "default" || !valid_name(axis)) {
-				return errf("%s: instance %s sets %s's state to %s", ERR_INVALID, inst.id, id, quote(state))
-			}
-		}
-		for name in change.props {
-			if !valid_name(name) do return errf("%s: instance %s sets %s's prop %s", ERR_INVALID, inst.id, id, quote(name))
-		}
-	}
 
 	slots: [dynamic]string
 	for child in inst.children {
@@ -364,10 +343,6 @@ describe :: proc(inst: ^Instance, lib: ^Library) -> string {
 		append(&parts, concat(axis, ": ", value))
 	}
 	for key in sorted_keys(inst.props) do append(&parts, concat(key, ": ", quote(preview(inst.props[key], 30))))
-	if set := settings_attr(inst, lib); set != "" do append(&parts, concat("set: ", set))
-	overridden := 0
-	for _, change in inst.overrides do if !change_empty(layer_part(change)) do overridden += 1
-	if overridden > 0 do append(&parts, fmt.aprintf("%d overridden", overridden))
 	return concat(name, "(", strings.join(parts[:], ", "), ")")
 }
 
@@ -473,12 +448,6 @@ choose_states :: proc(c: Component, sig: Signature, state: string, picks: []stri
 	return strings.join(ordered[:], " "), ""
 }
 
-// state_pick is how an instance's tag picks a state: state="hover" or variant="destructive".
-state_pick :: proc(name: string) -> string {
-	axis, value := state_axis(name)
-	return concat(axis, "=", quote(value))
-}
-
 // state_collisions warns about states on other axes than state that change the same CSS
 // property of the same layer: an instance picking both shows the later one's.
 state_collisions :: proc(doc: Document, state: string) -> [dynamic]string {
@@ -506,252 +475,17 @@ state_collisions :: proc(doc: Document, state: string) -> [dynamic]string {
 	return lines
 }
 
-// Settings. An instance's set attribute sets the state and props of instances nested in its
-// component: set="sidebar/billing.state=active; sidebar/billing.label=Plans". A path goes through
-// nested instances by layer name or id, one component deeper at each /; after the . comes state
-// or a prop of the last one. Settings are kept in the instance's overrides by id path, so
-// renaming a layer doesn't lose them.
-
-// own_instances are a frame's own instances, those in instances' slot content included.
-own_instances :: proc(doc: Document) -> [dynamic]^Instance {
-	out: [dynamic]^Instance
-	for v in all_nodes(doc.root) do if inst, ok := v.node.(^Instance); ok do append(&out, inst)
-	return out
-}
-
-// nested_instance finds the instance of c's frame that a path segment names, by id or name.
-nested_instance :: proc(c: Component, segment: string, lib: ^Library) -> (^Instance, string) {
-	insts := own_instances(c.doc)
-	for inst in insts do if inst.id == segment do return inst, ""
-	named: [dynamic]^Instance
-	for inst in insts do if equal_fold(inst.name, segment) do append(&named, inst)
-	switch len(named) {
-	case 1:
-		return named[0], ""
-	case 0:
-		if len(insts) == 0 {
-			return nil, errf("%s: %s places no instances, so it has no %s to set", ERR_UNKNOWN_PROP, component_tag(c.name), quote(segment))
-		}
-		names := make([]string, len(insts))
-		for inst, i in insts do names[i] = path_segment(c, inst)
-		return nil, errf("%s: %s has no instance %s; its instances are %s", ERR_UNKNOWN_PROP, component_tag(c.name), quote(segment), strings.join(names, ", "))
-	}
-	ids := make([]string, len(named))
-	for inst, i in named do ids[i] = inst.id
-	return nil, errf("%s: %s has %d instances named %s; name them apart or use an id: %s", ERR_UNKNOWN_PROP, component_tag(c.name), len(named), quote(segment), strings.join(ids, ", "))
-}
-
-// path_segment is how a set path names a nested instance: its name when that is unique and
-// readable, its id otherwise.
-path_segment :: proc(c: Component, inst: ^Instance) -> string {
-	name := inst.name
-	if name == "" || trim_space(name) != name || strings.contains_any(name, "/.;=\"'") || parse_layer_id(name) == "" {
-		return inst.id
-	}
-	for other in own_instances(c.doc) {
-		if other != inst && equal_fold(other.name, name) do return inst.id
-	}
-	return name
-}
-
-// parse_settings reads a set attribute against component c.
-parse_settings :: proc(raw: string, c: Component, lib: ^Library) -> (map[string]Change, string) {
-	entries, err := split_settings(raw)
-	if err != "" do return nil, err
-
-	settings: map[string]Change
-	for entry in entries {
-		left, value, ok := cut(entry, "=")
-		left = trim_space(left)
-		dot := strings.last_index(left, ".")
-		if !ok || dot <= 0 || dot == len(left) - 1 {
-			return nil, errf("%s: set=%s: each setting is path.state=value or path.prop=value, such as sidebar/billing.state=active", ERR_UNKNOWN_PROP, quote(entry))
-		}
-		path, key := left[:dot], trim_space(left[dot + 1:])
-		value = unquote_setting(trim_space(value))
-
-		id, nested, perr := resolve_path(c, path, lib)
-		if perr != "" do return nil, perr
-		change, serr := setting(nested, key, value)
-		if serr != "" do return nil, serr
-		settings[id] = merge_change(settings[id], change)
-	}
-	if len(settings) == 0 do return nil, ""
-	return settings, ""
-}
-
-// resolve_path follows a path of nested instances from c, by name or id, to their id path and
-// the last one's component.
-resolve_path :: proc(c: Component, path: string, lib: ^Library) -> (string, Component, string) {
-	c := c
-	ids: [dynamic]string
-	for segment in split(path, "/") {
-		found, err := nested_instance(c, trim_space(segment), lib)
-		if err != "" do return "", {}, err
-		append(&ids, found.id)
-		next, ok := lookup(lib, found.component)
-		if !ok do return "", {}, errf("%s: %s's component is gone", ERR_UNKNOWN_COMPONENT, strings.join(ids[:], "/"))
-		c = next
-	}
-	return strings.join(ids[:], "/"), c, ""
-}
-
-// slot_layer resolves a slot an instance of c fills, its own or one of a nested instance's
-// (sidebar/footer, sidebar/ for its default slot), to the name the instance keeps it by, with
-// ids, and the slot's box.
-slot_layer :: proc(c: Component, name: string, lib: ^Library) -> (string, ^Box, string) {
-	c := c
-	key, slot := "", name
-	if i := strings.last_index(name, "/"); i >= 0 {
-		id, nested, err := resolve_path(c, name[:i], lib)
-		if err != "" do return "", nil, err
-		c, key, slot = nested, concat(id, "/"), trim_space(name[i + 1:])
-	}
+// slot_layer finds a slot an instance of c fills, and its box.
+slot_layer :: proc(c: Component, name: string) -> (^Box, string) {
 	sig := signature_of(c.doc)
-	layer, ok := sig.slot_layers[slot]
-	if !ok do return "", nil, unknown_slot(c.name, sig, slot)
+	layer, ok := sig.slot_layers[name]
+	if !ok do return nil, unknown_slot(c.name, sig, name)
 	box := new(Box)
+	c := c
 	if found, err := tree_find(index_tree(&c.doc), layer); err == "" {
 		if b, is_box := found.node.(^Box); is_box do box = b
 	}
-	return concat(key, slot), box, ""
-}
-
-// slot_attr is how a tag names a slot the instance keeps by name: nested instances by name.
-slot_attr :: proc(inst: ^Instance, slot: string, lib: ^Library) -> string {
-	i := strings.last_index(slot, "/")
-	c, ok := lookup(lib, inst.component)
-	if i < 0 || !ok do return slot
-	if path, found := setting_path(c, slot[:i], lib); found do return concat(path, slot[i:])
-	return slot
-}
-
-// setting is one key=value of a set attribute on an instance of c.
-setting :: proc(c: Component, key, value: string) -> (Change, string) {
-	sig := signature_of(c.doc)
-	if key == IMPLICIT_AXIS || sig_has_axis(sig, key) {
-		if _, clash := sig_param(sig, key); clash && key != IMPLICIT_AXIS {
-			return {}, errf("%s: %s has a prop and a state axis named %s; rename one in its frame", ERR_UNKNOWN_PROP, component_tag(c.name), key)
-		}
-		pick := axis_pick(key, value if value != "" else "default")
-		if _, err := choose_states(c, sig, "", {pick}); err != "" do return {}, err
-		return Change{state = pick}, ""
-	}
-
-	param, ok := sig_param(sig, key)
-	if !ok do return {}, unknown_param(c.name, sig, key)
-	checked_value, vok := param_value(param, value)
-	if !vok {
-		return {}, errf("%s: %s=%s of %s %s", ERR_UNKNOWN_PROP, param.name, quote(value), component_tag(c.name), param_expects(param))
-	}
-	props := make(map[string]string)
-	props[param.name] = checked_value
-	return Change{props = props}, ""
-}
-
-// split_settings splits a set attribute at the semicolons outside quotes.
-split_settings :: proc(raw: string) -> ([dynamic]string, string) {
-	entries: [dynamic]string
-	q: rune
-	start := 0
-	for r, i in raw {
-		switch {
-		case q != 0:
-			if r == q do q = 0
-		case r == '\'' || r == '"':
-			q = r
-		case r == ';':
-			append(&entries, raw[start:i])
-			start = i + 1
-		}
-	}
-	if q != 0 do return nil, errf("%s: set=%s has an unclosed quote", ERR_UNKNOWN_PROP, quote(raw))
-	append(&entries, raw[start:])
-	kept: [dynamic]string
-	for e in entries do if trim_space(e) != "" do append(&kept, e)
-	return kept, ""
-}
-
-unquote_setting :: proc(value: string) -> string {
-	if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[len(value) - 1] == value[0] {
-		return value[1:len(value) - 1]
-	}
-	return value
-}
-
-quote_setting :: proc(value: string) -> string {
-	if !strings.contains_any(value, ";'\"") && trim_space(value) == value do return value
-	if contains(value, "'") do return concat(`"`, value, `"`)
-	return concat("'", value, "'")
-}
-
-// settings_attr writes an instance's settings as its set attribute, nested instances by name
-// where it is unique. Settings whose path no longer leads to an instance are left out.
-settings_attr :: proc(inst: ^Instance, lib: ^Library) -> string {
-	c, ok := lookup(lib, inst.component)
-	if !ok do return ""
-	Entry :: struct {
-		path, text: string,
-	}
-	entries: [dynamic]Entry
-	for id, change in inst.overrides {
-		if !change_sets_instance(change) do continue
-		path, found := setting_path(c, id, lib)
-		if !found do continue
-		state := change.state.? or_else ""
-		for pick in fields(state) {
-			axis, value := state_axis(pick)
-			append(&entries, Entry{path, concat(path, ".", axis, "=", quote_setting(value))})
-		}
-		for key in sorted_keys(change.props) {
-			append(&entries, Entry{path, concat(path, ".", key, "=", quote_setting(change.props[key]))})
-		}
-	}
-	slice.stable_sort_by(entries[:], proc(a, b: Entry) -> bool {return a.path < b.path})
-	texts := make([]string, len(entries))
-	for e, i in entries do texts[i] = e.text
-	return strings.join(texts, "; ")
-}
-
-// setting_path turns an id path into names, or fails when it no longer leads to an instance.
-setting_path :: proc(c: Component, id: string, lib: ^Library) -> (string, bool) {
-	c := c
-	segments: [dynamic]string
-	for part in split(id, "/") {
-		found: ^Instance
-		for inst in own_instances(c.doc) do if inst.id == part do found = inst
-		if found == nil do return "", false
-		append(&segments, path_segment(c, found))
-		next, ok := lookup(lib, found.component)
-		if !ok do return "", false
-		c = next
-	}
-	return strings.join(segments[:], "/"), true
-}
-
-// with_settings is an instance's old overrides with their settings replaced by new ones, as
-// written in its tag's set attribute; layer overrides are kept.
-with_settings :: proc(old, settings: map[string]Change) -> map[string]Change {
-	out := make(map[string]Change)
-	for id, change in old {
-		if layer := layer_part(change); !change_empty(layer) do out[id] = layer
-	}
-	for id, change in settings do out[id] = merge_change(out[id], change)
-	if len(out) == 0 do return nil
-	return clone_changes(out)
-}
-
-// layer_part is what a change does to the layer itself, without setting a nested instance.
-layer_part :: proc(c: Change) -> Change {
-	c := c
-	c.state, c.props = nil, nil
-	return c
-}
-
-// only_settings reports overrides that only set nested instances, as parsed from a tag.
-only_settings :: proc(overrides: map[string]Change) -> bool {
-	for _, change in overrides do if !change_empty(layer_part(change)) do return false
-	return true
+	return box, ""
 }
 
 change_empty :: proc(c: Change) -> bool {

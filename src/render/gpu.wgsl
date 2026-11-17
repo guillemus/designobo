@@ -16,16 +16,11 @@
 @group(0) @binding(15) var t12: texture_2d<f32>;
 @group(0) @binding(16) var t13: texture_2d<f32>;
 @group(0) @binding(17) var t14: texture_2d<f32>;
-// Glyph curves and bands (curves.odin). The WebGL2 shader (renderer/glsl.sh) has no storage
-// buffers: it drops the lines marked webgpu and reads data textures 4096 texels wide instead.
-@group(0) @binding(18) var<storage, read> curves: array<vec4f>; // webgpu
-@group(0) @binding(19) var<storage, read> bands: array<u32>; // webgpu
-fn curve(i: u32) -> vec4f { return curves[i]; } // webgpu
-fn band(i: u32) -> u32 { return bands[i]; } // webgpu
-//webgl @group(0) @binding(18) var curves: texture_2d<f32>;
-//webgl @group(0) @binding(19) var bands: texture_2d<u32>;
-//webgl fn curve(i: u32) -> vec4f { return textureLoad(curves, vec2u(i % 4096u, i / 4096u), 0); }
-//webgl fn band(i: u32) -> u32 { return textureLoad(bands, vec2u(i % 4096u, i / 4096u), 0).x; }
+// Glyph curves and bands (curves.odin).
+@group(0) @binding(18) var<storage, read> curves: array<vec4f>;
+@group(0) @binding(19) var<storage, read> bands: array<u32>;
+fn curve(i: u32) -> vec4f { return curves[i]; }
+fn band(i: u32) -> u32 { return bands[i]; }
 
 const RAMP_ROWS = 1024.0;
 

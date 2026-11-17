@@ -27,7 +27,7 @@ init_fixtures :: proc "contextless" () {
 	context = runtime.default_context()
 	list := []Fixture {
 		{"landing", 101, S("width", "1440px", "height", "1000px", "backgroundColor", "#0b1020"), nil},
-		{"mobile", 102, S("width", 390, "height", 844, "background", "#f3f4f6", "position", "relative"), strs("SF Pro Text is not a Google Font", "classes are not supported")},
+		{"mobile", 102, S("width", "390px", "height", "844px", "background", "#f3f4f6", "position", "relative"), strs("SF Pro Text is not a Google Font", "classes are not supported")},
 		{"pricing", 103, S("width", "1440px", "height", "900px"), strs("nodes have one fill; the colour under the image or gradient was dropped")},
 		{"stacking", 104, S("width", "800px", "height", "900px"), nil},
 		{"numbers", 105, S("width", "1200px", "height", "900px"), nil},
@@ -53,33 +53,6 @@ build_fixture :: proc(t: ^testing.T, f: Fixture, loc := #caller_location) -> Doc
 	ok_or_fail(t, err, loc)
 	expect_warnings(t, result.warnings[:], f.warnings, loc)
 	return doc
-}
-
-// The golden scenes are full renderer scenes, so they can be loaded in the renderer by hand.
-@(test)
-test_golden_scenes :: proc(t: ^testing.T) {
-	update := os.get_env("UPDATE_GOLDEN", context.allocator) != ""
-	for f in fixtures() {
-		doc := build_fixture(t, f)
-		w := jw_make()
-		jw_open(&w)
-		jw_key(&w, "background")
-		jw_str(&w, color_hex(Color{229, 231, 235, 255}))
-		jw_key(&w, "frames")
-		jw_open_array(&w)
-		write_document(&w, doc, Placement_XY{0, 0})
-		jw_close_array(&w)
-		jw_close(&w)
-		got := concat(json_indent(jw_string_of(&w)), "\n")
-		path := concat(TESTDATA, f.name, ".scene.json")
-		if update do _ = os.write_entire_file(path, transmute([]u8)got)
-		want, err := os.read_entire_file(path, context.allocator)
-		if err != nil {
-			testing.expectf(t, false, "%s: %v (run with UPDATE_GOLDEN=1)", path, err)
-			continue
-		}
-		testing.expectf(t, got == string(want), "%s changed; review the diff and run with UPDATE_GOLDEN=1", path)
-	}
 }
 
 // replace_ids replaces each quoted "N-M" id in s with what rename returns for it.
@@ -113,7 +86,7 @@ canonical :: proc(t: ^testing.T, doc: Document) -> string {
 		seen: map[string]string,
 	}
 	seen: Seen
-	out := replace_ids(must_encode(t, doc), &seen, proc(id: string, data: rawptr) -> string {
+	out := replace_ids(must_store(t, doc), &seen, proc(id: string, data: rawptr) -> string {
 		s := (^Seen)(data)
 		if renamed, ok := s.seen[id]; ok do return renamed
 		s.n += 1
@@ -152,7 +125,7 @@ test_html_round_trip :: proc(t: ^testing.T) {
 		testing.expectf(t, blank_ids(first) == blank_ids(second), "%s: HTML is not stable:\n%s\n---\n%s", f.name, first, second)
 
 		// Writing a node's own HTML back in its place changes nothing, ids included.
-		a := must_encode(t, doc)
+		a := must_store(t, doc)
 		for child in doc.root.children {
 			id := base_of(child).id
 			h := must_html(t, doc, id)
@@ -161,7 +134,7 @@ test_html_round_trip :: proc(t: ^testing.T) {
 				testing.fail_now(t, fmt.tprintf("replace %s: %s", id, rerr))
 			}
 			testing.expectf(t, len(res.warnings) == 0, "replace %s warned:\n%s", id, warning_lines(res.warnings[:]))
-			testing.expectf(t, a == must_encode(t, replaced), "%s: replacing %s with its own HTML changed the document\n%s", f.name, id, h)
+			testing.expectf(t, a == must_store(t, replaced), "%s: replacing %s with its own HTML changed the document\n%s", f.name, id, h)
 		}
 	}
 }
@@ -386,7 +359,7 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<div style="transform: matrix(1, 0, 0, 1, 4, 0)">x</div>`, {"matrix() is not supported"}},
 		{`<div style="foo-bar: 1">x</div>`, {"foo-bar: 1 — property is not supported"}},
 		{`<div style="width: calc(100% - 10px)">x</div>`, {"calc(), min(), max() and clamp() take px, rem, vw, vh and numbers"}},
-		{`<div style="color: var(--fg)">x</div>`, {"the frame has no theme"}},
+		{`<div style="color: var(--fg)">x</div>`, {"there are no CSS variables"}},
 		{`<p style="font-family: 'Comic Sans MS', cursive">x</p>`, {"Comic Sans MS is not a Google Font"}},
 		{`<p style="font-family: Inter; font-weight: 950">x</p>`, {"Inter has no weight 950"}},
 		{`<p>Price <span style="font-size: 24px">$5</span></p>`, {"parts of a text can only differ"}},
@@ -421,7 +394,7 @@ test_new_document :: proc(t: ^testing.T) {
 	testing.expectf(t, doc.root.id == "9-0" && doc.root.name == "Home screen" && frame_size(doc) == (Dimensions{1440, 900}), "got %s %q %v", doc.root.id, doc.root.name, frame_size(doc))
 
 	warnings: [dynamic]Warning
-	doc, warnings, err = new_document(9, "Phone", S("width", "390px", "height", "fit-content", "padding", 16))
+	doc, warnings, err = new_document(9, "Phone", S("width", "390px", "height", "fit-content", "padding", "16px"))
 	ok_or_fail(t, err)
 	testing.expectf(t, frame_size(doc) == (Dimensions{390, 900}) && doc.root.padding == (Sides{16, 16, 16, 16}) && doc.hug_h, "got %v padding %v hugs height %v", frame_size(doc), doc.root.padding, doc.hug_h)
 	expect_warnings(t, warnings[:], nil)
@@ -454,7 +427,7 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 	next := doc.next_id
 
 	err: string
-	doc, _, err = update_styles(doc, {ids["List"], ids["Box"]}, S("display", "flex", "flexDirection", "row", "gap", 8), true)
+	doc, _, err = update_styles(doc, {ids["List"], ids["Box"]}, S("display", "flex", "flexDirection", "row", "gap", "8px"), true)
 	ok_or_fail(t, err)
 	doc, _, err = set_text(doc, ids["A"], "Alpha", true)
 	ok_or_fail(t, err)
@@ -553,7 +526,7 @@ test_update_styles :: proc(t: ^testing.T) {
 	</div>`)
 	row, label, grow := id_named(t, doc, "Row"), id_named(t, doc, "Label"), id_named(t, doc, "Grow")
 
-	out, result, err := update_styles(doc, {row}, S("paddingLeft", 40, "padding", "4px", "backgroundColor", nil, "border-radius", "", "flexDirection", "column"), true)
+	out, result, err := update_styles(doc, {row}, S("paddingLeft", "40px", "padding", "4px", "backgroundColor", "", "border-radius", "", "flexDirection", "column"), true)
 	ok_or_fail(t, err)
 	f := box_named(t, out, "Row")
 	testing.expectf(t, f.padding == (Sides{4, 4, 4, 40}) && f.fill == nil && f.radius == (Corners{}) && f.layout == .Column && f.gap == 8, "got padding %v fill %v radius %v layout %v gap %v", f.padding, f.fill, f.radius, f.layout, f.gap)
@@ -570,12 +543,12 @@ test_update_styles :: proc(t: ^testing.T) {
 	testing.expectf(t, b.w == SIZE_HUG && b.h == SIZE_FILL, "%s is %v×%v after the row became a column", grow, b.w, b.h)
 
 	// Text styles on a text apply to all of it, spans included.
-	out, _, err = update_styles(doc, {label}, S("color", "blue", "fontSize", 20), true)
+	out, _, err = update_styles(doc, {label}, S("color", "blue", "fontSize", "20px"), true)
 	ok_or_fail(t, err)
 	text := text_named(t, out, "Label")
 	testing.expectf(t, text.color == (Color{0, 0, 255, 255}) && text.font_size == 20 && text.spans[1].color == nil, "got %+v spans %+v", text.typography, text.spans)
 
-	_, result, err = update_styles(doc, {label}, S("gap", 4), true)
+	_, result, err = update_styles(doc, {label}, S("gap", "4px"), true)
 	ok_or_fail(t, err)
 	expect_warnings(t, result.warnings[:], {"gap: 4px — text nodes have no box"})
 
@@ -589,15 +562,13 @@ test_update_styles :: proc(t: ^testing.T) {
 	inner, iok := wrapped.children[0].(^Text)
 	testing.expectf(t, iok && plain_text(inner) == "Hello world", "inside: %v", wrapped.children[0])
 
-	out, result, err = update_styles(doc, {"5-0"}, S("width", "1024px", "height", 768), true)
+	out, result, err = update_styles(doc, {"5-0"}, S("width", "1024px", "height", "768px"), true)
 	ok_or_fail(t, err)
 	size, sok := result.resized.?
 	testing.expectf(t, sok && size == (Dimensions{1024, 768}) && frame_size(out) == size, "resized %v, size %v", result.resized, frame_size(out))
 
 	_, _, err = update_styles(doc, {"5-404"}, S("color", "red"), true)
 	testing.expectf(t, has_err(err, ERR_UNKNOWN_NODE), "unknown node: %q", err)
-	_, _, err = update_styles(doc, {row}, S("padding", []int{1}), true)
-	testing.expect(t, err != "", "a list value was accepted")
 }
 
 @(test)
@@ -627,10 +598,7 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 	err: string
 	doc, _, err = set_text(doc, id, "Later <b>today</b>", true)
 	ok_or_fail(t, err)
-	encoded := must_encode(t, doc)
-	testing.expectf(t, strings.contains(encoded, `"text":"LATER "`) && strings.contains(encoded, `"source":"Later "`), "scene does not draw the transformed text: %s", encoded)
-
-	doc = must_decode(t, encoded)
+	doc = stored_again(t, doc)
 	out := must_html(t, doc, id)
 	testing.expectf(t, strings.contains(out, "text-transform: uppercase") && strings.contains(out, `>Later <span style="font-weight: 700">today</span>`), "get_html lost the transform: %s", out)
 
@@ -747,31 +715,6 @@ test_queries :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_decode :: proc(t: ^testing.T) {
-	data := must_encode(t, build_fixture(t, fixtures()[2]))
-	testing.expect(t, must_encode(t, must_decode(t, data)) == data, "decode then encode changed the document")
-
-	replace1 :: proc(s, old, new: string) -> string {
-		out, _ := strings.replace(s, old, new, 1)
-		return out
-	}
-	i := strings.index(data, `"nextId":`)
-	j := i + len(`"nextId":`)
-	for data[j] >= '0' && data[j] <= '9' do j += 1
-	broken := map[string]string {
-		"an unknown field"         = replace1(data, `"name":"pricing"`, `"name":"pricing","blur":3`),
-		"a field of another kind"  = replace1(data, `"type":"text"`, `"type":"text","src":"x"`),
-		"an id from another frame" = replace1(data, `"103-1"`, `"104-1"`),
-		"an id past nextId"        = concat(data[:i], `"nextId":3`, data[j:]),
-		"a repeated id"            = replace1(data, `"103-2"`, `"103-1"`),
-	}
-	for name, input in broken {
-		_, err := decode(input)
-		testing.expectf(t, has_err(err, ERR_INVALID), "%s: %q", name, err)
-	}
-}
-
-@(test)
 test_limits :: proc(t: ^testing.T) {
 	doc := new_doc(t)
 	into := Into{parent_id = "5-0"}
@@ -786,14 +729,6 @@ test_limits :: proc(t: ^testing.T) {
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big text: %q", err)
 	_, _, err = insert_html(doc, into, strings.repeat(" ", MAX_HTML_BYTES + 1), nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big html: %q", err)
-
-	// Writes that each fit can still fill the file.
-	chunk := strings.repeat(concat("<p>", strings.repeat("word ", MAX_TEXT_BYTES / 6), "</p>"), 30)
-	for _ in 0 ..< MAX_DOCUMENT_BYTES / len(chunk) + 1 {
-		doc, _, err = insert_html(doc, into, chunk, nil)
-		if err != "" do break
-	}
-	testing.expectf(t, has_err(err, ERR_LIMIT) && strings.contains(err, "KiB"), "full document: %q", err)
 }
 
 @(test)
@@ -850,7 +785,7 @@ test_numbers_out_of_range :: proc(t: ^testing.T) {
 	for style in ([]string{"width: 1e308px", "width: 1e300px", "font-size: 1e12px", "font-size: 5000px", "aspect-ratio: 1e-300", "line-height: 1e9", "color: rgb(nan, 0, 0)", "width: 1e5rem"}) {
 		doc, result := write_into(t, new_doc(t), "5-0", concat(`<div style="`, style, `">x</div>`))
 		testing.expectf(t, len(result.warnings) > 0, "%s: no warning", style)
-		_, err := encode(doc)
+		err := validate(doc)
 		testing.expectf(t, err == "", "%s: %s", style, err)
 	}
 }
@@ -865,7 +800,7 @@ test_inherited_only_follows_parent :: proc(t: ^testing.T) {
 	testing.expect(t, text_named(t, out, "Explicit").color != RED, "a colour written on the text changed with its parent")
 
 	// The explicitness survives storage and get_html.
-	h := must_html(t, must_decode(t, must_encode(t, out)), card)
+	h := must_html(t, stored_again(t, out), card)
 	testing.expectf(t, strings.contains(h, `data-name="Explicit" style="color: #333333"`), "get_html dropped the explicit colour:\n%s", h)
 }
 

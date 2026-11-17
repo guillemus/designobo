@@ -175,12 +175,3 @@ node_world_rect :: proc(id: string) -> (r: [4]f64, ok: bool) {
 	b := paint_box(&fr.nodes[ref.node])
 	return {fr.x + f64(b.x), fr.y + f64(b.y), f64(b.w), f64(b.h)}, true
 }
-
-// Screenshot focus: the node's top-left lands exactly on (padding, padding) CSS px.
-camera_focus :: proc(id: string, padding, zoom: f64) -> bool {
-	r := node_world_rect(id) or_return
-	z := math.clamp(zoom, MIN_ZOOM, MAX_ZOOM)
-	st.cam = {r[0] - padding / z, r[1] - padding / z, z}
-	st.dirty = true
-	return true
-}

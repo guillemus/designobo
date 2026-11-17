@@ -9,35 +9,11 @@ import "core:testing"
 
 // What the tests share: building documents, finding layers by name, and a library of frames.
 
-// S builds Styles from key, value pairs: strings, numbers, nil, or a []int list.
-S :: proc(pairs: ..any) -> Styles {
-	return styles_of(pairs)
-}
-
-styles_of :: proc(pairs: []any) -> Styles {
+// S builds Styles from key, value pairs.
+S :: proc(pairs: ..string) -> Styles {
 	out := make(Styles)
-	for i := 0; i + 1 < len(pairs); i += 2 {
-		out[strings.clone(pairs[i].(string))] = to_json(pairs[i + 1])
-	}
+	for i := 0; i + 1 < len(pairs); i += 2 do out[pairs[i]] = pairs[i + 1]
 	return out
-}
-
-to_json :: proc(v: any) -> Json {
-	switch x in v {
-	case string:
-		return x
-	case int:
-		return Json_Number{fmt.aprintf("%d", x), f64(x)}
-	case f64:
-		return Json_Number{format_float(x), x}
-	case []int:
-		arr := new(Json_Array)
-		for n in x do append(&arr.items, to_json(n))
-		return arr
-	case nil:
-		return Json_Null{}
-	}
-	return Json_Null{}
 }
 
 has_err :: proc(err, sentinel: string) -> bool {
@@ -108,22 +84,25 @@ expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #c
 	}
 }
 
+// must_store is a document as the library keeps it; stored_again is it read back.
+must_store :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> string {
+	s, err := store_frame(doc, lib)
+	ok_or_fail(t, err, loc)
+	return fmt.tprintf("%s\nnext %d, states %v %v", s.html, s.next_id, s.states, s.changes)
+}
+
+stored_again :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> Document {
+	s, err := store_frame(doc, lib)
+	ok_or_fail(t, err, loc)
+	back, lerr := load_stored(s, lib)
+	ok_or_fail(t, lerr, loc)
+	return back
+}
+
 must_html :: proc(t: ^testing.T, doc: Document, id: string, lib: ^Library = nil, loc := #caller_location) -> string {
 	h, err := get_html(doc, id, lib)
 	ok_or_fail(t, err, loc)
 	return h
-}
-
-must_encode :: proc(t: ^testing.T, doc: Document, loc := #caller_location) -> string {
-	s, err := encode(doc)
-	ok_or_fail(t, err, loc)
-	return s
-}
-
-must_decode :: proc(t: ^testing.T, s: string, loc := #caller_location) -> Document {
-	doc, err := decode(s)
-	ok_or_fail(t, err, loc)
-	return doc
 }
 
 // An edit made in a state: styles on layers, then replacements, in order.

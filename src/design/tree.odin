@@ -40,11 +40,6 @@ file_id_of :: proc(node_id: string) -> (i64, string) {
 
 derived_id :: proc(instance_id, inner: string) -> string {return concat(instance_id, "/", inner)}
 
-split_derived_id :: proc(id: string) -> (instance_id, inner: string, ok: bool) {
-	instance_id, inner, ok = cut(id, "/")
-	return instance_id, inner, ok && inner != ""
-}
-
 // parse_layer_id checks a node id or a derived one, in a state or not.
 parse_layer_id :: proc(id: string) -> string {
 	layer, state, in_state := cut(id, "@")
@@ -59,11 +54,6 @@ parse_layer_id :: proc(id: string) -> string {
 	return ""
 }
 
-is_root_id :: proc(node_id: string) -> bool {
-	_, n, err := parse_node_id(node_id)
-	return err == "" && n == 0
-}
-
 doc_file_id :: proc(d: Document) -> i64 {
 	file_id, _ := file_id_of(d.root.id)
 	return file_id
@@ -74,8 +64,6 @@ alloc_id :: proc(d: ^Document) -> string {
 	d.next_id += 1
 	return id
 }
-
-is_derived_id :: proc(id: string) -> bool {return contains(id, "/")}
 
 // A layer as one of its frame's states shows it is its id, "@" and the state, such as
 // 12-4@view=list. The canvas draws each state as a card with these ids.
@@ -278,7 +266,7 @@ clone_node :: proc(n: Node) -> Node {
 		c^ = v^
 		c.base = clone_base(v.base)
 		c.props = clone_map(v.props)
-		c.overrides = clone_changes(v.overrides)
+		c.css = clone_map(v.css)
 		c.children = make([dynamic]Node, len(v.children))
 		for child, i in v.children do c.children[i] = clone_node(child)
 		return c
@@ -291,7 +279,6 @@ clone_node :: proc(n: Node) -> Node {
 clone_base :: proc(b: Base) -> Base {
 	b := b
 	b.transforms = clone_array(b.transforms)
-	b.vars = clone_map(b.vars)
 	return b
 }
 
@@ -332,9 +319,6 @@ clone_document :: proc(doc: Document) -> Document {
 		states = clone_states(doc.states[:]),
 		hug_w = doc.hug_w,
 		hug_h = doc.hug_h,
-		theme = doc.theme,
-		theme_key = doc.theme_key,
-		root_text = doc.root_text,
 	}
 }
 

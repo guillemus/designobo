@@ -48,15 +48,12 @@ tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) 
 	expanded := doc
 	if len(insts) > 0 || state != "" {
 		e := Expander {
-			lib   = lib,
-			theme = doc.theme,
+			lib = lib,
 		}
-		root, _ := expander_frame(&e, doc, state, {doc_file_id(doc)}, 0, nil)
+		root, _ := expander_frame(&e, doc, state, {doc_file_id(doc)}, 0)
 		expanded = Document {
-			root      = root,
-			next_id   = doc.next_id,
-			theme     = doc.theme,
-			root_text = doc.root_text,
+			root    = root,
+			next_id = doc.next_id,
 		}
 	}
 	t := index_tree(&expanded)
@@ -91,9 +88,7 @@ summarize :: proc(n: Node, depth: int, data: rawptr, annotate: proc(s: ^Summary,
 		type = type_of(n),
 	}
 	if b.prop != "" {
-		mark := concat("prop ", b.prop)
-		if b.control.type != "" do mark = concat(mark, " (", b.control.type, ")")
-		append(&s.marks, mark)
+		append(&s.marks, concat("prop ", b.prop))
 	}
 	if box, ok := n.(^Box); ok {
 		if name, has := box.slot.?; has do append(&s.marks, trim_space(concat("slot ", name)))
@@ -222,30 +217,3 @@ image_urls :: proc(doc: Document) -> [dynamic]string {
 	return urls
 }
 
-// Styled is a node with the inline CSS get_html writes for it, which update_styles reads back
-// the same way, so an editor can show and change a node in the same terms.
-Styled :: struct {
-	node:          Node,
-	css:           map[string]string,
-	// parent_layout is .None for the frame root.
-	parent_layout: Layout,
-	// ancestors run from the frame root to the parent.
-	ancestors:     [dynamic]string,
-}
-
-styled_node :: proc(doc: Document, node_id: string) -> (Styled, string) {
-	doc := doc
-	t := index_tree(&doc)
-	found, err := tree_find(t, node_id)
-	if err != "" do return {}, err
-	ctx := tree_parent_ctx(t, found)
-	css := make(map[string]string)
-	for d in css_of(found.node, ctx) do css[d.prop] = d.value
-	styled := Styled {
-		node          = found.node,
-		css           = css,
-		parent_layout = ctx.layout,
-	}
-	for ancestor in found.path do append(&styled.ancestors, ancestor.id)
-	return styled, ""
-}

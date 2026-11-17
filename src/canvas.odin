@@ -216,7 +216,7 @@ canvas_input :: proc() {
 			} else {
 				fid := frame_of_node(gesture.node)
 				if fid != 0 {
-					add_layer(fid, x0, y0, tprintf(`{{"name":"Rectangle","absolute":true,"w":%d,"h":%d,"fill":"#d9d9d9"}}`, i64(w), i64(h)))
+					add_layer(fid, x0, y0, "div", "Rectangle", tprintf("width: %dpx; height: %dpx; background: #d9d9d9", i64(w), i64(h)), "")
 				} else {
 					create_frame(x0, y0, w, h, "Rectangle")
 				}
@@ -312,7 +312,7 @@ canvas_press :: proc() {
 			fid = create_frame(w.x, w.y, 200, 60, "Text")
 			w = {app.frames[frame_index(fid)].x + 16, app.frames[frame_index(fid)].y + 16}
 		}
-		nid := add_layer(fid, w.x, w.y, `{"type":"text","name":"Text","text":"Text","absolute":true,"fontSize":16,"color":"#000000"}`)
+		nid := add_layer(fid, w.x, w.y, "p", "Text", "font-size: 16px; color: #000000", "Text")
 		begin_text_edit(nid, true)
 		return
 	}

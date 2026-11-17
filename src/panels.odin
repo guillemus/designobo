@@ -27,7 +27,6 @@ Panels :: struct {
 	expanded:      map[string]bool, // owned keys
 	sel_seen:      string,
 	page_menu:     i64,
-	insp:          Inspector,
 	renaming:      bool, // the project name in the sidebar is a field
 	controls_hidden: bool, // the frames' controls (states.odin), hidden by the viewer
 	sidebar_w:     f32, // dragged by its edge, like the web app's split
@@ -261,7 +260,7 @@ layers_list :: proc(a: Rect) {
 	rows := make([dynamic]Layer_Row, frame_alloc())
 	#reverse for f in app.frames {
 		key := frame_key(f.id)
-		append(&rows, Layer_Row{key, f.name, "frame", 0, strings.contains(f.doc, `"children":[{`), f.id in app.states})
+		append(&rows, Layer_Row{key, f.name, "frame", 0, f.read == .Read && len(f.doc.root.children) > 0, f.id in app.states})
 		if !panels.expanded[key] do continue
 		n := r.layer_rows(key)
 		if n == 0 do continue

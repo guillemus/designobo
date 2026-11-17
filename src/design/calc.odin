@@ -137,21 +137,6 @@ max_of :: proc(values: []f64) -> f64 {
 	return out
 }
 
-// has_viewport_unit reports a length in vw, vh, vmin or vmax, which change with the frame's size.
-has_viewport_unit :: proc(value: string) -> bool {
-	tokens := fields_func(lower(value), proc(r: rune) -> bool {
-		return r == ' ' || r == ',' || r == '/' || r == '(' || r == ')' || r == '*' || r == '+'
-	})
-	for token in tokens {
-		for unit in ([]string{"vw", "vh", "vmin", "vmax"}) {
-			if number, ok := cut_suffix(token, unit); ok {
-				if _, is_number := parse_number(number); is_number do return true
-			}
-		}
-	}
-	return false
-}
-
 // closing_paren is the index of the parenthesis closing the one at open, or -1.
 closing_paren :: proc(s: string, open: int) -> int {
 	depth := 0

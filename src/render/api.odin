@@ -36,12 +36,3 @@ Stats :: struct {
 	max_glyph_px:    u32,
 	glyphs_vector:   u32, // glyphs drawn from their curves in the last frame
 }
-
-result_code :: proc(err: string) -> i32 {
-	if err == "" {
-		st.error_len = 0
-		return 0
-	}
-	st.error_len = copy(io_buffer_data[:], err)
-	return -1
-}

@@ -11,8 +11,7 @@ cd "$(dirname "$0")"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-sed -e '/^\/\/webgl /d' gpu.wgsl > "$tmp/gpu.wgsl"
-naga --metal-version 2.1 "$tmp/gpu.wgsl" "$tmp/gpu.metal"
+naga --metal-version 2.1 gpu.wgsl "$tmp/gpu.metal"
 perl -i -ne '
 	if (/\[\[user\(fake0\)\]\]/) {
 		if (/texture2d/) { s/\[\[user\(fake0\)\]\]/"[[texture(" . $t++ . ")]]"/e }

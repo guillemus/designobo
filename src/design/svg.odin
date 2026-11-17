@@ -10,6 +10,7 @@ SVG_ELEMENTS := map[string]bool {
 	"svg" = true, "g" = true, "defs" = true, "path" = true, "rect" = true, "circle" = true, "ellipse" = true,
 	"line" = true, "polyline" = true, "polygon" = true, "linearGradient" = true, "radialGradient" = true,
 	"stop" = true, "clipPath" = true, "mask" = true, "use" = true, "symbol" = true, "marker" = true,
+	"pattern" = true,
 }
 
 // Dropped without a warning: they draw nothing.
@@ -27,6 +28,7 @@ SVG_ATTRS := map[string]bool {
 	"y2" = true, "points" = true, "pathLength" = true, "offset" = true,
 	"gradientUnits" = true, "gradientTransform" = true, "spreadMethod" = true,
 	"clipPathUnits" = true, "maskUnits" = true, "maskContentUnits" = true,
+	"patternUnits" = true, "patternContentUnits" = true, "patternTransform" = true,
 	"markerWidth" = true, "markerHeight" = true, "refX" = true, "refY" = true, "orient" = true, "markerUnits" = true,
 }
 
@@ -149,7 +151,7 @@ warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 	case tag == "filter" || has_prefix(tag, "fe"):
 		svg_warn(c, "filter", "svg filters are not supported", "draw the effect with shapes, gradients and opacity")
 	case:
-		svg_warn(c, tag, concat("<", tag, "> is not supported inside an svg"), "use paths, basic shapes, groups, gradients, clipPath, mask and use")
+		svg_warn(c, tag, concat("<", tag, "> is not supported inside an svg"), "use paths, basic shapes, groups, gradients, patterns, clipPath, mask and use")
 	}
 }
 
@@ -205,34 +207,4 @@ local_url :: proc(value: string) -> bool {
 	if !ok do return false
 	inner = strings.trim(cut_suffix(trim_space(inner), ")") or_else trim_space(inner), ` "'`)
 	return has_prefix(inner, "#")
-}
-
-// A layer marked with data-prop is a text parameter of its frame when it is a text and a show/hide
-// one otherwise. data-prop-type="boolean" makes a text show or hide instead:
-//
-//	<span data-prop="note" data-prop-type="boolean">Paid on delivery</span>
-PROP_TYPES := [?]string{PARAM_TEXT, PARAM_BOOLEAN}
-
-parse_control :: proc(el: ^Html_Node, sc: Scope) -> Prop_Control {
-	c: Prop_Control
-	if t, ok := html_attr(el, "data-prop-type"); ok {
-		t := lower(trim_space(t))
-		if t == PARAM_TEXT || t == PARAM_BOOLEAN {
-			c.type = t
-		} else {
-			warn(sc, "data-prop-type", t, "a prop's type is text or boolean, so it was dropped", "")
-		}
-	}
-	return c
-}
-
-control_validate :: proc(c: Prop_Control) -> string {
-	if c.type != "" && c.type != PARAM_TEXT && c.type != PARAM_BOOLEAN do return errf("prop type %s", quote(c.type))
-	return ""
-}
-
-// control_attrs are a layer's data-prop-* attributes, as parse_control reads them.
-control_attrs :: proc(c: Prop_Control) -> string {
-	if c.type == "" do return ""
-	return concat(` data-prop-type="`, c.type, `"`)
 }

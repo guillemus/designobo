@@ -55,12 +55,6 @@ description = "Refill the development library with the test designs"
 depends = ["build"]
 run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm && DESIGNOBO_DB=build/dev.db ./build/designobo seed"
 
-# Regenerates src/icons.odin from the web app's icons and logo.
-[tasks.icons]
-description = "Generate src/icons.odin from the web app's icons"
-dir = ".."
-run = "go run ./designobo-desktop/tools/icons"
-
 [tasks.run]
 description = "Build and open the app on your real library"
 depends = ["build"]
@@ -71,12 +65,23 @@ description = "Type-check the app and check the shader is current"
 depends = ["libs", "sqlite"]
 run = ["odin check src -vet-unused -vet-using-stmt -strict-style", "cd src/render && ./msl.sh --check"]
 
-# The design engine's tests; UPDATE_GOLDEN=1 rewrites src/design/testdata.
 [tasks.test]
 description = "Run the design engine's tests"
 run = [
   "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/design-test",
+]
+
+# The CSS test: every fixture in tests/css drawn by the app's renderer and by Chrome, compared
+# against tests/css/baseline.json. Chrome only redraws fixtures that changed. Pass a prefix
+# (paint/), -update to record the current results, -keep for every fixture's images.
+[tasks.css]
+description = "Compare the renderer with Chrome on the CSS fixtures"
+depends = ["libs", "sqlite"]
+run = [
+  "odin build tests/css -out:build/css-test \"$LINK\"",
+  "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
+  "./build/css-test {{arg(name='args', var=true, default='')}}",
 ]
 
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.

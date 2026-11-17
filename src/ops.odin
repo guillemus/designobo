@@ -1,13 +1,14 @@
+#+feature dynamic-literals
 package designobo
 
-import "core:fmt"
 import "core:math"
-import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
+import d "design"
 import r "render"
 
-// The edits the canvas and panels make, each as one undoable change.
+// The edits the canvas and panels make, each as one undoable change of the frames' designs,
+// through the same operations the CLI uses.
 
 // Nodes of the selection grouped by the frame they are in.
 Frame_Nodes :: struct {
@@ -36,86 +37,99 @@ group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 	return out
 }
 
-move_frames_by :: proc(ids: []string, dx, dy: f64) {
-	if dx == 0 && dy == 0 do return
+// editing is frame fid's design, read and remembered by the open change, or nil.
+editing :: proc(fid: i64) -> ^Design {
+	f := find_design(app.designs, fid)
+	if f == nil do return nil
+	if !read_design(app.designs, f) {
+		toast(tprintf("Can't edit %s: %s", f.name, f.err))
+		return nil
+	}
+	tx_touch(fid)
+	return f
+}
+
+// edited takes what an operation made of f's document, or says why it couldn't.
+edited :: proc(f: ^Design, doc: d.Document, err: string) -> bool {
+	if err != "" {
+		toast(err)
+		return false
+	}
+	f.doc, f.edited = doc, true
+	return true
+}
+
+// The node of f's document a renderer id names; layers drawn from components or in a state
+// aren't the frame's own and are nil.
+node_of :: proc(f: ^Design, id: string) -> d.Node {
+	loc, err := d.locate(f.doc, id)
+	return err == "" ? loc.node : nil
+}
+
+set_styles :: proc(id: string, styles: d.Styles) {
 	tx_begin()
-	for id in ids {
-		fid := frame_of_node(id)
-		i := frame_index(fid)
-		if i < 0 do continue
-		tx_touch(fid)
-		app.frames[i].x = f64(i64(app.frames[i].x + dx))
-		app.frames[i].y = f64(i64(app.frames[i].y + dy))
+	if f := editing(frame_of_node(id)); f != nil {
+		context.allocator = design_alloc()
+		// The document may keep the values, which callers make in per-frame memory.
+		owned := make(d.Styles)
+		for k, v in styles do owned[strings.clone(k)] = strings.clone(v)
+		doc, _, err := d.update_styles(f.doc, {id}, owned, false)
+		edited(f, doc, err)
 	}
 	tx_commit()
 }
 
-Offset :: struct {
-	nodes:  []string,
-	dx, dy: f64,
+move_frames_by :: proc(ids: []string, dx, dy: f64) {
+	if dx == 0 && dy == 0 do return
+	tx_begin()
+	for id in ids {
+		f := find_design(app.designs, frame_of_node(id))
+		if f == nil do continue
+		tx_touch(f.id)
+		f.x = math.round(f.x + dx)
+		f.y = math.round(f.y + dy)
+	}
+	tx_commit()
 }
 
 // Absolutely positioned layers moved by an offset, as they were dragged.
 move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 	tx_begin()
+	context.allocator = design_alloc()
 	for g in group_by_frame(ids) {
-		o := Offset{g.nodes[:], dx, dy}
-		edit_doc(g.frame, proc(root: ^Json_Object, data: rawptr) -> bool {
-			o := (^Offset)(data)
-			for id in o.nodes {
-				n, _, _ := doc_node(root, id)
-				if n == nil || n == root do continue
-				shift :: proc(n: ^Json_Object, key, far: string, d: f64) {
-					if v, ok := json_num(n, key); ok {
-						json_set(n, key, json_number(v + d))
-					} else if v, ok := json_num(n, far); ok {
-						json_set(n, far, json_number(v - d))
-					} else {
-						json_set(n, key, json_number(d))
-					}
+		f := editing(g.frame)
+		if f == nil do continue
+		for id in g.nodes {
+			n := node_of(f, id)
+			if n == nil do continue
+			b := d.base_of(n)
+			styles := make(d.Styles)
+			shift :: proc(styles: ^d.Styles, near: Maybe(f64), far: Maybe(f64), near_key, far_key: string, delta: f64) {
+				if v, ok := far.?; ok && near == nil {
+					styles[far_key] = d.px(v - delta)
+				} else {
+					styles[near_key] = d.px((near.? or_else 0) + delta)
 				}
-				shift(n, "x", "right", o.dx)
-				shift(n, "y", "bottom", o.dy)
 			}
-			return true
-		}, &o)
+			shift(&styles, b.x, b.right, "left", "right", dx)
+			shift(&styles, b.y, b.bottom, "top", "bottom", dy)
+			doc, _, err := d.update_styles(f.doc, {id}, styles, false)
+			if !edited(f, doc, err) do break
+		}
 	}
 	tx_commit()
 }
 
-Into :: struct {
-	nodes:  []string,
-	parent: string,
-	index:  int,
-}
-
 // Layers moved among a box's children at index, counted without them, as dropped.
 move_nodes_into :: proc(ids: []string, parent: string, index: int) {
-	fid := frame_of_node(parent)
-	if fid == 0 do return
 	tx_begin()
-	o := Into{ids, parent, index}
-	edit_doc(fid, proc(root: ^Json_Object, data: rawptr) -> bool {
-		o := (^Into)(data)
-		target, _, _ := doc_node(root, o.parent)
-		if target == nil do return false
-		moved := make([dynamic]Json, frame_alloc())
-		for id in o.nodes {
-			n, p, i := doc_node(root, id)
-			if n == nil || p == nil do continue
-			kids := json_children(p)
-			ordered_remove(&kids.items, i)
-			append(&moved, n)
+	context.allocator = design_alloc()
+	if f := editing(frame_of_node(parent)); f != nil {
+		for id, k in ids {
+			doc, err := d.move(f.doc, id, d.Into{parent_id = parent, index = index + k})
+			if !edited(f, doc, err) do break
 		}
-		kids := json_children(target)
-		if kids == nil {
-			kids = new(Json_Array)
-			json_set(target, "children", kids)
-		}
-		at := clamp(o.index, 0, len(kids.items))
-		for m, k in moved do inject_at(&kids.items, at + k, m)
-		return true
-	}, &o)
+	}
 	tx_commit()
 }
 
@@ -123,57 +137,48 @@ move_nodes_into :: proc(ids: []string, parent: string, index: int) {
 commit_node_box :: proc(id: string, edges: r.Snap_Edges) {
 	ref, ok := r.st.node_ids[id]
 	if !ok do return
-	fr := &r.st.frames[ref.frame]
-	n := fr.nodes[ref.node]
-	Box :: struct {
-		id:     string,
-		n:      r.Node,
-		edges:  r.Snap_Edges,
+	n := r.st.frames[ref.frame].nodes[ref.node]
+	context.allocator = design_alloc()
+	styles := make(d.Styles)
+	if .Left in edges || .Right in edges {
+		styles["width"] = d.px(f64(n.w))
+		if n.absolute do styles["left"], styles["right"] = d.px(f64(n.x)), ""
 	}
-	b := Box{id, n, edges}
-	tx_begin()
-	edit_doc(frame_of_node(id), proc(root: ^Json_Object, data: rawptr) -> bool {
-		b := (^Box)(data)
-		o, _, _ := doc_node(root, b.id)
-		if o == nil do return false
-		if .Left in b.edges || .Right in b.edges {
-			json_set(o, "w", json_number(f64(b.n.w)))
-			if b.n.absolute {
-				json_set(o, "x", json_number(f64(b.n.x)))
-				json_remove(o, "right")
-			}
-		}
-		if .Top in b.edges || .Bottom in b.edges {
-			json_set(o, "h", json_number(f64(b.n.h)))
-			if b.n.absolute {
-				json_set(o, "y", json_number(f64(b.n.y)))
-				json_remove(o, "bottom")
-			}
-		}
-		return true
-	}, &b)
-	tx_commit()
-}
-
-Frame_Box :: struct {
-	w, h: f64,
+	if .Top in edges || .Bottom in edges {
+		styles["height"] = d.px(f64(n.h))
+		if n.absolute do styles["top"], styles["bottom"] = d.px(f64(n.y)), ""
+	}
+	set_styles(id, styles)
 }
 
 // A frame resized: its place on the canvas and its root's size.
 commit_frame_box :: proc(fid: i64, x, y, w, h: f64) {
-	i := frame_index(fid)
-	if i < 0 do return
 	tx_begin()
-	tx_touch(fid)
-	app.frames[i].x, app.frames[i].y = x, y
-	b := Frame_Box{w, h}
-	edit_doc(fid, proc(root: ^Json_Object, data: rawptr) -> bool {
-		b := (^Frame_Box)(data)
-		json_set(root, "w", json_number(b.w))
-		json_set(root, "h", json_number(b.h))
-		return true
-	}, &b)
+	if f := editing(fid); f != nil {
+		f.x, f.y = x, y
+		context.allocator = design_alloc()
+		doc, _, err := d.update_styles(f.doc, {f.doc.root.id}, {"width" = d.px(w), "height" = d.px(h)}, false)
+		edited(f, doc, err)
+	}
 	tx_commit()
+}
+
+// remove_design takes frame fid off the page; the open change deletes it.
+remove_design :: proc(fid: i64) {
+	tx_touch(fid)
+	p := app.designs
+	for f, i in p.frames {
+		if f.id == fid {
+			ordered_remove(&p.frames, i)
+			break
+		}
+	}
+	for f, i in app.frames {
+		if f.id == fid {
+			ordered_remove(&app.frames, i)
+			break
+		}
+	}
 }
 
 delete_selection :: proc() {
@@ -183,62 +188,31 @@ delete_selection :: proc() {
 		whole := false
 		for id in g.nodes do if is_root(id) do whole = true
 		if whole {
-			tx_touch(g.frame)
-			i := frame_index(g.frame)
-			delete(app.frames[i].name)
-			delete(app.frames[i].doc)
-			ordered_remove(&app.frames, i)
+			remove_design(g.frame)
 			continue
 		}
-		edit_doc(g.frame, proc(root: ^Json_Object, data: rawptr) -> bool {
-			nodes := (^[dynamic]string)(data)
-			for id in nodes {
-				_, p, i := doc_node(root, id)
-				if p == nil do continue
-				ordered_remove(&json_children(p).items, i)
-			}
-			return true
-		}, &g.nodes)
+		f := editing(g.frame)
+		if f == nil do continue
+		context.allocator = design_alloc()
+		doc, _, err := d.delete_nodes(f.doc, g.nodes[:])
+		edited(f, doc, err)
 	}
 	clear_selection()
 	tx_commit()
 }
 
-Set_Prop :: struct {
-	node:  string,
-	key:   string,
-	value: Json, // nil removes it
-}
-
-set_prop :: proc(node, key: string, value: Json) {
-	fid := frame_of_node(node)
-	if fid == 0 do return
-	tx_begin()
-	p := Set_Prop{node, key, value}
-	edit_doc(fid, proc(root: ^Json_Object, data: rawptr) -> bool {
-		p := (^Set_Prop)(data)
-		o, _, _ := doc_node(root, p.node)
-		if o == nil do return false
-		if p.value == nil do json_remove(o, p.key)
-		else do json_set(o, p.key, json_clone(p.value))
-		return true
-	}, &p)
-	tx_commit()
-}
-
 rename_node :: proc(node, name: string) {
-	if is_root(node) {
-		fid := frame_of_node(node)
-		i := frame_index(fid)
-		if i < 0 do return
-		tx_begin()
-		tx_touch(fid)
-		delete(app.frames[i].name)
-		app.frames[i].name = strings.clone(name)
-		tx_commit()
-		return
+	tx_begin()
+	if f := editing(frame_of_node(node)); f != nil {
+		context.allocator = design_alloc()
+		if is_root(node) {
+			f.name, f.edited = strings.clone(name), true
+		} else {
+			doc, err := d.rename(f.doc, node, strings.clone(name))
+			edited(f, doc, err)
+		}
 	}
-	set_prop(node, "name", strings.clone(name, frame_alloc()))
+	tx_commit()
 }
 
 // Duplicates the selection beside itself: frames to the right, layers just after themselves.
@@ -248,40 +222,37 @@ duplicate_selection :: proc() {
 	tx_begin()
 	picked := make([dynamic]string, frame_alloc())
 	for g in group_by_frame(app.selection[:]) {
+		f := editing(g.frame)
+		if f == nil do continue
 		whole := false
 		for id in g.nodes do if is_root(id) do whole = true
+		context.allocator = design_alloc()
 		if whole {
-			i := frame_index(g.frame)
-			f := app.frames[i]
-			w := frame_width(frame_key(f.id))
-			id := insert_frame(app.page, f.name, f.x + w + 40, f.y, "{}")
-			tx_touch(id)
-			append(&app.frames, Frame_Row{id, strings.clone(f.name), f.x + w + 40, f.y, renumber_doc(f.doc, id)})
-			append(&picked, frame_key(id))
+			dup, err := new_design(app.designs, app.page, f.name, f.x + frame_width(frame_key(f.id)) + 40, f.y, doc = f.doc)
+			if err != "" {
+				toast(err)
+				continue
+			}
+			tx_made(dup.id)
+			append(&picked, frame_key(dup.id))
 			continue
 		}
-		Dup :: struct {
-			fid:   i64,
-			nodes: []string,
-			out:   ^[dynamic]string,
-		}
-		d := Dup{g.frame, g.nodes[:], &picked}
-		edit_doc(g.frame, proc(root: ^Json_Object, data: rawptr) -> bool {
-			d := (^Dup)(data)
-			for id in d.nodes {
-				n, p, i := doc_node(root, id)
-				if p == nil do continue
-				c := json_clone(n).(^Json_Object)
-				renumber(c, root, d.fid)
-				if abs, _ := json_get(c, "absolute"); abs == Json(true) {
-					if x, ok := json_num(c, "x"); ok do json_set(c, "x", json_number(x + 10))
-					if y, ok := json_num(c, "y"); ok do json_set(c, "y", json_number(y + 10))
+		for id in g.nodes {
+			doc, copied, err := d.duplicate(f.doc, id, nil)
+			if !edited(f, doc, err) do break
+			// A copy placed by coordinates lands beside the original, not on it.
+			if n := node_of(f, copied.id); n != nil && d.base_of(n).absolute {
+				b := d.base_of(n)
+				styles := make(d.Styles)
+				if v, ok := b.x.?; ok do styles["left"] = d.px(v + 10)
+				if v, ok := b.y.?; ok do styles["top"] = d.px(v + 10)
+				if len(styles) > 0 {
+					moved, _, merr := d.update_styles(f.doc, {copied.id}, styles, false)
+					edited(f, moved, merr)
 				}
-				inject_at(&json_children(p).items, i + 1, c)
-				append(d.out, strings.clone(json_str(c, "id"), frame_alloc()))
 			}
-			return true
-		}, &d)
+			append(&picked, strings.clone(copied.id, frame_alloc()))
+		}
 	}
 	tx_commit()
 	select_only(..picked[:])
@@ -295,55 +266,32 @@ frame_width :: proc(key: string) -> f64 {
 // A new empty frame at a world rect.
 create_frame :: proc(x, y, w, h: f64, name := "Frame") -> i64 {
 	tx_begin()
-	id := insert_frame(app.page, name, x, y, "{}")
-	doc := fmt.aprintf(`{{"id":"%d-0","name":"%s","w":%d,"h":%d,"fill":"#ffffff","clip":true,"nextId":1}}`, id, name, i64(w), i64(h))
-	tx_touch(id)
-	append(&app.frames, Frame_Row{id, strings.clone(name), f64(i64(x)), f64(i64(y)), doc})
+	id: i64
+	{
+		context.allocator = design_alloc()
+		f, err := new_design(app.designs, app.page, name, math.round(x), math.round(y), {"width" = d.px(math.round(w)), "height" = d.px(math.round(h))})
+		if err != "" do toast(err)
+		else do id = f.id
+	}
+	if id != 0 do tx_made(id)
 	tx_commit()
-	select_only(frame_key(id))
+	if id != 0 do select_only(frame_key(id))
 	return id
 }
 
-New_Layer :: struct {
-	fid:  i64,
-	json: string,
-	x, y: f64,
-	id:   string,
-}
-
-// Adds a layer (JSON without id or place), absolutely positioned at world (x, y), to the frame
-// there; returns its id.
-add_layer :: proc(fid: i64, x, y: f64, json: string) -> string {
-	i := frame_index(fid)
-	if i < 0 do return ""
-	f := app.frames[i]
-	l := New_Layer {
-		fid  = fid,
-		json = json,
-		x    = math.round(x - f.x),
-		y    = math.round(y - f.y),
-	}
+// Adds a layer, absolutely positioned at world (x, y), to frame fid; returns its id.
+add_layer :: proc(fid: i64, x, y: f64, tag, name, style, content: string) -> string {
 	tx_begin()
-	edit_doc(fid, proc(root: ^Json_Object, data: rawptr) -> bool {
-		l := (^New_Layer)(data)
-		v, ok := json_parse(l.json)
-		if !ok do return false
-		o := v.(^Json_Object)
-		json_set(o, "id", next_node_id(root, l.fid))
-		json_set(o, "x", json_number(l.x))
-		json_set(o, "y", json_number(l.y))
-		kids := json_children(root)
-		if kids == nil {
-			kids = new(Json_Array)
-			json_set(root, "children", kids)
-		}
-		append(&kids.items, o)
-		l.id = strings.clone(json_str(o, "id"), frame_alloc())
-		return true
-	}, &l)
+	id: string
+	if f := editing(fid); f != nil {
+		context.allocator = design_alloc()
+		html := strings.clone(tprintf(`<%s data-name="%s" style="position: absolute; left: %s; top: %s; %s">%s</%s>`, tag, name, d.px(math.round(x - f.x)), d.px(math.round(y - f.y)), style, content, tag))
+		doc, res, err := d.insert_html(f.doc, d.Into{parent_id = f.doc.root.id}, html, &app.designs.lib)
+		if edited(f, doc, err) && len(res.ids) > 0 do id = strings.clone(res.ids[0], frame_alloc())
+	}
 	tx_commit()
-	select_only(l.id)
-	return l.id
+	if id != "" do select_only(id)
+	return id
 }
 
 // What text editing leaves: the node's text, and its spans when it has runs in several formats.
@@ -352,73 +300,37 @@ commit_text_edit :: proc() {
 	if !te.active do return
 	id := string(te.id[:])
 	n := r.text_edit_state()
-	state := string(r.st.ed.out[:n])
-	nl := strings.index_byte(state, '\n')
-	if nl < 0 do return
-	Text_Change :: struct {
-		id:   string,
-		head: string,
-		text: string,
-	}
-	c := Text_Change{id, strings.clone(state[:nl], frame_alloc()), strings.clone(state[nl + 1:], frame_alloc())}
-	fid := frame_of_node(id)
-	if fid == 0 do return
-	tx_begin()
-	edit_doc(fid, proc(root: ^Json_Object, data: rawptr) -> bool {
-		c := (^Text_Change)(data)
-		o, _, _ := doc_node(root, c.id)
-		if o == nil do return false
-		spans_v, has_spans := json_get(o, "spans")
-		spans, _ := spans_v.(^Json_Array)
-		plain := !has_spans || spans == nil || len(spans.items) == 0
-		old := plain ? json_str(o, "text") : spans_text(o)
-		if old == c.text do return false
-		// A layer named after its text, as new and imported ones are, keeps following it.
-		if name := json_str(o, "name"); name == old || name == "Text" || name == "" {
-			cut := min(len(c.text), 80)
-			for cut < len(c.text) && cut > 0 && c.text[cut] & 0xC0 == 0x80 do cut -= 1
-			json_set(o, "name", strings.clone(c.text[:cut]))
-		}
-		if plain {
-			json_set(o, "text", c.text)
-			json_remove(o, "source")
-			return true
-		}
-		// Runs are "end\tformat" with formats indexing the spans as they were.
-		out := new(Json_Array)
+	// ed.out is the renderer's scratch buffer; the document keeps the text, so it gets a copy.
+	state := strings.clone(string(r.st.ed.out[:n]), design_alloc())
+	head, _, content := strings.partition(state, "\n")
+	if len(head) == len(state) do return
+	f := find_design(app.designs, frame_of_node(id))
+	if f == nil || !read_design(app.designs, f) do return
+	t, is_text := node_of(f, id).(^d.Text)
+	if !is_text do return
+	was := d.plain_text(t)
+	if was == content do return
+	// Runs are "end\tformat" with formats indexing the spans as they were.
+	spans := make([dynamic]d.Span, frame_alloc())
+	if len(t.spans) > 0 {
 		from := 0
-		for part in strings.split(c.head, ",", frame_alloc()) {
-			tab := strings.index_byte(part, '\t')
-			if tab < 0 do continue
-			end, _ := strconv.parse_int(part[:tab])
-			format, _ := strconv.parse_int(part[tab + 1:])
-			end = clamp(end, from, len(c.text))
+		for part in strings.split(head, ",", frame_alloc()) {
+			end_s, _, format_s := strings.partition(part, "\t")
+			end, _ := strconv.parse_int(end_s)
+			format, _ := strconv.parse_int(format_s)
+			end = clamp(end, from, len(content))
 			if end == from do continue
-			format = clamp(format, 0, len(spans.items) - 1)
-			sp := json_clone(spans.items[format]).(^Json_Object)
-			json_set(sp, "text", strings.clone(c.text[from:end]))
-			append(&out.items, sp)
+			sp := t.spans[clamp(format, 0, len(t.spans) - 1)]
+			sp.text = content[from:end]
+			append(&spans, sp)
 			from = end
 		}
-		json_set(o, "spans", out)
-		return true
-	}, &c)
-	tx_commit()
-}
-
-// A copy of a frame's document whose layers all have ids of the new frame.
-renumber_doc :: proc(doc: string, fid: i64) -> string {
-	arena := edit_alloc()
-	defer virtual.arena_destroy(&arena)
-	out: string
-	{
-		context.allocator = virtual.arena_allocator(&arena)
-		v, ok := json_parse(doc)
-		root, _ := v.(^Json_Object)
-		if !ok || root == nil do return strings.clone(doc, r.st.alloc)
-		json_set(root, "nextId", json_number(1))
-		renumber(root, root, fid)
-		out = json_string_of(root)
 	}
-	return strings.clone(out)
+	tx_begin()
+	if editing(f.id) != nil {
+		context.allocator = design_alloc()
+		doc, err := d.edit_text(f.doc, id, was, content, spans[:], len(t.spans) > 0)
+		edited(f, doc, err)
+	}
+	tx_commit()
 }

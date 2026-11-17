@@ -8,23 +8,31 @@ import "core:strings"
 // id and layer names as data-name. Parsing it back in place yields the same nodes. Instances
 // are written by their component's tag, <Button label="Save"/>, which needs lib.
 get_html :: proc(doc: Document, node_id: string, lib: ^Library) -> (string, string) {
+	return write_html(doc, node_id, lib, false)
+}
+
+// write_html is get_html; pinned writes instances by their component's id as well as its tag,
+// as a stored frame keeps them, so renaming frames leaves it readable.
+write_html :: proc(doc: Document, node_id: string, lib: ^Library, pinned: bool) -> (string, string) {
 	doc := doc
 	t := index_tree(&doc)
 	found, err := tree_find(t, node_id)
 	if err != "" do return "", err
 	w := Html_Writer {
-		s   = strings.builder_make(),
-		lib = lib,
-		doc = doc,
+		s      = strings.builder_make(),
+		lib    = lib,
+		doc    = doc,
+		pinned = pinned,
 	}
 	writer_node(&w, found.node, tree_parent_ctx(t, found), 0, "")
 	return strings.to_string(w.s), ""
 }
 
 Html_Writer :: struct {
-	s:   strings.Builder,
-	lib: ^Library,
-	doc: Document,
+	s:      strings.Builder,
+	lib:    ^Library,
+	doc:    Document,
+	pinned: bool,
 }
 
 // tag_of is the element a node kind is written as; parsing that element gives the same kind.
@@ -60,7 +68,12 @@ writer_node :: proc(w: ^Html_Writer, n: Node, ctx: Parent_Ctx, indent: int, extr
 
 	attrs := concat(` id="`, escape_attr(b.id), `" data-name="`, escape_attr(b.name), `"`, extra, mark_attrs(n))
 	decls := css_of(n, ctx)
-	if box, is_box := n.(^Box); is_box && box == w.doc.root do decls = hug_decls(decls[:], w.doc)
+	if box, is_box := n.(^Box); is_box && box == w.doc.root {
+		decls = hug_decls(decls[:], w.doc)
+		// The size the canvas card keeps while instances hug.
+		if w.doc.hug_w do attrs = concat(attrs, ` data-width="`, format_number(box.w.px), `"`)
+		if w.doc.hug_h do attrs = concat(attrs, ` data-height="`, format_number(box.h.px), `"`)
+	}
 	if style := style_attr(decls[:]); style != "" do attrs = concat(attrs, ` style="`, escape_attr(style), `"`)
 
 	switch v in n {
@@ -101,7 +114,7 @@ hug_decls :: proc(decls: []Decl, doc: Document) -> [dynamic]Decl {
 mark_attrs :: proc(n: Node) -> string {
 	b := base_of(n)
 	s := strings.builder_make()
-	if b.prop != "" do strings.write_string(&s, concat(` data-prop="`, escape_attr(b.prop), `"`, control_attrs(b.control)))
+	if b.prop != "" do strings.write_string(&s, concat(` data-prop="`, escape_attr(b.prop), `"`))
 	if box, ok := n.(^Box); ok {
 		if name, has := box.slot.?; has && name == "" {
 			strings.write_string(&s, " data-slot")
@@ -115,14 +128,13 @@ mark_attrs :: proc(n: Node) -> string {
 }
 
 // writer_instance writes an instance compactly: its component's tag, state, props and slot
-// content. Overrides of layers are kept by its id when the HTML is written back; those that
-// set nested instances are its set attribute.
+// content.
 writer_instance :: proc(w: ^Html_Writer, inst: ^Instance, ctx: Parent_Ctx, indent: int, extra: string) {
 	s := &w.s
 	tag, of, named := "Component", root_id(inst.component), false
 	if c, ok := lookup(w.lib, inst.component); ok {
 		tag, named = component_tag(c.name), inst.name == c.name
-		if len(lib_named(w.lib, component_key(c.name))) == 1 do of = ""
+		if len(lib_named(w.lib, component_key(c.name))) == 1 && !w.pinned do of = ""
 	}
 
 	attrs := strings.builder_make()
@@ -135,7 +147,6 @@ writer_instance :: proc(w: ^Html_Writer, inst: ^Instance, ctx: Parent_Ctx, inden
 		strings.write_string(&attrs, concat(" ", axis, `="`, escape_attr(value), `"`))
 	}
 	for key in sorted_keys(inst.props) do strings.write_string(&attrs, concat(" ", key, `="`, escape_attr(inst.props[key]), `"`))
-	if set := settings_attr(inst, w.lib); set != "" do strings.write_string(&attrs, concat(` set="`, escape_attr(set), `"`))
 	strings.write_string(&attrs, mark_attrs(inst))
 	if style := style_attr(css_of(inst, ctx)[:]); style != "" do strings.write_string(&attrs, concat(` style="`, escape_attr(style), `"`))
 
@@ -150,7 +161,7 @@ writer_instance :: proc(w: ^Html_Writer, inst: ^Instance, ctx: Parent_Ctx, inden
 		if !ok do continue
 		name := holder.slot.? or_else ""
 		slot := ""
-		if name != "" do slot = concat(` slot="`, escape_attr(slot_attr(inst, name, w.lib)), `"`)
+		if name != "" do slot = concat(` slot="`, escape_attr(name), `"`)
 		holder_ctx := box_ctx(holder, ctx)
 		for c in holder.children do append(&content, Content{c, holder_ctx, slot})
 	}
@@ -327,37 +338,9 @@ css_of :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
 	case ^Instance:
 		if v.sized_w && v.w.mode == .Hug do add(&decls, "width", "fit-content")
 		if v.sized_h && v.h.mode == .Hug do add(&decls, "height", "fit-content")
-		css := instance_root_css(v)
-		for prop in sorted_keys(css) do if css[prop] != "" do add(&decls, prop, css[prop])
+		for prop in sorted_keys(v.css) do if v.css[prop] != "" do add(&decls, prop, v.css[prop])
 	}
-	return with_vars(decls, base_of(n).vars)
-}
-
-// with_vars writes a node's var() references in place of the values they resolved to.
-with_vars :: proc(decls: [dynamic]Decl, vars: map[string]string) -> [dynamic]Decl {
-	if len(vars) == 0 do return decls
-	kept: [dynamic]Decl
-	for d in decls {
-		longhands := expand({d}, discard_scope())
-		all_bound := len(longhands) > 0
-		for l in longhands do if l.prop not_in vars do all_bound = false
-		if !all_bound do append(&kept, d)
-	}
-
-	done := make(map[string]bool)
-	for short in ([]string{"padding", "margin", "border-color", "border-width", "border-style", "border-radius", "inset", "gap"}) {
-		longhands := longhands_of(short)
-		value, ok := vars[longhands[0]]
-		for l in longhands {
-			lv, has := vars[l]
-			ok = ok && has && lv == value
-		}
-		if !ok do continue
-		append(&kept, Decl{short, value})
-		for l in longhands do done[l] = true
-	}
-	for prop in sorted_keys(vars) do if !done[prop] do append(&kept, Decl{prop, vars[prop]})
-	return kept
+	return decls
 }
 
 root_id_of :: proc(id: string) -> string {
@@ -610,14 +593,6 @@ typography_css :: proc(t: Typography, own: Text_Props, in_: Inherited) -> [dynam
 	if len(features) == 0 && .Font_Features in own do features = features_css(t.font_features, "")
 	for d in features do append(&decls, d)
 	return decls
-}
-
-// spans_html is rich text runs as the inline HTML set_text takes.
-spans_html :: proc(spans: [dynamic]Span) -> string {
-	t := Text {
-		spans = spans,
-	}
-	return rich_text(&t)
 }
 
 // under_content reports a descendant with negative z-index, which CSS paints under the box
