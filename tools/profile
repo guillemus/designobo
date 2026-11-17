@@ -2,7 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-root=build/profile
+root=${PROFILE_ROOT:-$HOME/Library/Caches/designobo/profile}
+mkdir -p "$root"
+[[ -e build/profile ]] || ln -s "$root" build/profile
 bin=$root/designobo-prof
 llvm=/opt/homebrew/opt/llvm@21/bin
 LINK=${LINK:-"-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"}
@@ -23,7 +25,7 @@ EOF
 
 build() {
 	if [[ -x $bin && -z $(find src -newer $bin -name '*.odin' | head -1) ]]; then return; fi
-	local ir=$PWD/$root/ir
+	local ir=$root/ir
 	mkdir -p "$ir"
 	odin build src -out:"$ir" -o:speed -debug -build-mode:llvm -use-single-module
 	"$llvm/opt" -passes='default<O2>' "$ir/designobo.ll" -o "$ir/designobo.bc"
@@ -31,7 +33,7 @@ build() {
 	local link
 	link=$(odin build src -out:"$ir/ld" -o:none -print-linker-flags "$LINK" 2>/dev/null | grep '^clang ' |
 		sed -E 's/"[^"]*\.o"//g; s/ -o "[^"]*"//')
-	eval "$link \"$ir/designobo.o\" -o \"$PWD/$bin\""
+	eval "$link \"$ir/designobo.o\" -o \"$bin\""
 	dsymutil "$bin" 2>/dev/null
 	rm -rf "$ir"
 }
@@ -48,7 +50,7 @@ prepare() {
 		echo "$*"
 	)
 	echo "$steps" >"$dir/steps"
-	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$PWD/$dir/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
+	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$dir/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
 		DESIGNOBO_FONTS=offline DESIGNOBO_HOME=1
 }
 
@@ -66,9 +68,9 @@ case "${1:-}" in
 live)
 	live_dir live
 	echo "use the app, then quit it (⌘Q) to write the report"
+	"$bin" >"$dir/app.log" 2>&1 &
 	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
-		--target-stdout "$dir/app.log" --env "DESIGNOBO_DB=$PWD/$DESIGNOBO_DB" \
-		--launch -- "$PWD/$bin" >/dev/null
+		--attach $! >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
 		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null
 	python3 -I tools/profile.py cpu "$dir/cpu.xml" >"$dir/cpu.txt"
@@ -95,12 +97,12 @@ run)
 	shift
 	prepare run "$@"
 	mkdir -p "$dir/shots"
-	planned=$(python3 -I tools/profile.py plan "$steps" "$PWD/$dir/shots")
+	planned=$(python3 -I tools/profile.py plan "$steps" "$dir/shots")
 	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
-		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$planned;quit" --env "DESIGNOBO_TRACE=$PWD/$dir/trace.tsv" \
+		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$planned;quit" --env "DESIGNOBO_TRACE=$dir/trace.tsv" \
 		--env DESIGNOBO_SHOW=1 --env "DESIGNOBO_DB=$DESIGNOBO_DB" --env "DESIGNOBO_SIZE=$DESIGNOBO_SIZE" \
 		--env DESIGNOBO_FONTS=offline --env DESIGNOBO_HOME=1 \
-		--launch -- "$PWD/$bin" >/dev/null
+		--launch -- "$bin" >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --toc --output "$dir/toc.xml" >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
 		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null
@@ -115,7 +117,7 @@ cpu)
 		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$steps;quit" \
 		--env DESIGNOBO_SHOW=1 --env "DESIGNOBO_DB=$DESIGNOBO_DB" --env "DESIGNOBO_SIZE=$DESIGNOBO_SIZE" \
 		--env DESIGNOBO_FONTS=offline --env DESIGNOBO_HOME=1 \
-		--launch -- "$PWD/$bin" >/dev/null
+		--launch -- "$bin" >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
 		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null
 	python3 -I tools/profile.py cpu "$dir/cpu.xml" >"$dir/cpu.txt"
@@ -150,7 +152,7 @@ tree)
 	;;
 lines)
 	[[ $# -ge 2 ]] || usage
-	python3 -I tools/profile.py lines "$2/cpu.xml" "$PWD/$bin.dSYM/Contents/Resources/DWARF/designobo-prof" "${@:3}"
+	python3 -I tools/profile.py lines "$2/cpu.xml" "$bin.dSYM/Contents/Resources/DWARF/designobo-prof" "${@:3}"
 	;;
 *) usage ;;
 esac

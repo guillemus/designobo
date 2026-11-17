@@ -1,7 +1,10 @@
 # Profiling
 
 `tools/profile` (or `mise run profile -- ...`) profiles the app. Results land in
-`build/profile/<kind>-<time>/`.
+`~/Library/Caches/designobo/profile/<kind>-<time>/` (`PROFILE_ROOT` to change it), linked from
+`build/profile`. They live outside `~/Documents` because a binary that xctrace launches is its own
+responsible process for macOS privacy: touching `~/Documents` would ask for folder access on every
+rebuild. For the same reason `live` starts the app from the shell and attaches xctrace to it.
 
 Start with `run`: it runs the steps once under the Time Profiler and writes `report.md`, the
 source of truth for that run. Repeated steps (60 `wheel:`) are grouped. For each group it gives the
@@ -32,6 +35,5 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
   function. `build/profile/designobo-prof` is built from Odin's LLVM IR with
   `llc -frame-pointer=non-leaf` (Homebrew `llvm@21`), and rebuilt when `src` changes.
 
-Gotchas: the first launch of a fresh build can stall about a minute (macOS checking the new
-binary), seen as an idle gap in the timeline. xctrace's Allocations template hangs at launch on this
+Gotchas: xctrace's Allocations template hangs at launch on this
 app; use `mem`. Short scenarios with one action make the whole trace about it.
