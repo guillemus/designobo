@@ -2,6 +2,7 @@
 package design
 
 import "core:math"
+import "core:strings"
 
 // transform_decl reads transform, translate, rotate, scale and transform-origin.
 transform_decl :: proc(c: ^Computer, d: Decl) -> bool {
@@ -37,7 +38,7 @@ transform_decl :: proc(c: ^Computer, d: Decl) -> bool {
 			return true
 		}
 
-		deg, ok := degrees(trim_prefix(v, "z "))
+		deg, ok := degrees(strings.trim_prefix(v, "z "))
 		if !ok {
 			bad(c, d, "use an angle around z, such as 45deg")
 			return false
@@ -134,8 +135,8 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 
 		case:
 			if identity_fn(values) do continue
-			problem := concat(name, "() is not supported")
-			if has_prefix(name, "rotate") || name == "perspective" do problem = "3D transforms are not supported"
+			problem := strings.concatenate({name, "() is not supported"})
+			if strings.has_prefix(name, "rotate") || name == "perspective" do problem = "3D transforms are not supported"
 			warn(c.sc, d.prop, part, problem, "use translate(), rotate(), scale() and skew()")
 			continue
 		}
@@ -159,8 +160,8 @@ transform_fns :: proc(c: ^Computer, d: Decl) -> ([dynamic]Transform_Fn, bool) {
 identity_fn :: proc(args: []string) -> bool {
 	for arg in args {
 		number := arg
-		for unit in ([]string{"deg", "grad", "rad", "turn"}) do number = trim_suffix(number, unit)
-		if v, ok := parse_number(number); !ok || v != 0 do return false
+		for unit in ([]string{"deg", "grad", "rad", "turn"}) do number = strings.trim_suffix(number, unit)
+		if v, ok := css_number(number); !ok || v != 0 do return false
 	}
 	return len(args) > 0
 }
@@ -196,7 +197,7 @@ scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
 	factors: [2]f64
 
 	for value, i in values[:min(len(values), 2)] {
-		v, ok := parse_number(value)
+		v, ok := css_number(value)
 		if pct, is_pct := is_percent(value); is_pct do v, ok = pct / 100, true
 		if !ok || v < 0 || v > 1000 do return {}, false
 		factors[i] = round4(v)
@@ -208,7 +209,7 @@ scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
 
 // degrees reads a transform angle.
 degrees :: proc(value: string) -> (f64, bool) {
-	v, ok := angle(lower(trim_space(value)))
+	v, ok := angle(lower(strings.trim_space(value)))
 	return round4(v), ok && in_range(v)
 }
 
@@ -230,7 +231,7 @@ skew_fn :: proc(values: []string, name: string) -> (Transform_Fn, bool) {
 
 // transform_origin reads one to three values (z is ignored), keywords in either order.
 transform_origin :: proc(c: ^Computer, v: string) -> (Origin, bool) {
-	words := fields(v)[:]
+	words := strings.fields(v)[:]
 	if len(words) == 0 || len(words) > 3 do return {}, false
 	words = words[:min(len(words), 2)]
 
@@ -288,39 +289,41 @@ transform_css :: proc(fns: []Transform_Fn) -> string {
 		case .Translate:
 			switch {
 			case fn.y.value == 0:
-				parts[i] = concat("translateX(", length_css(fn.x), ")")
+				parts[i] = strings.concatenate({"translateX(", length_css(fn.x), ")"})
 			case fn.x.value == 0:
-				parts[i] = concat("translateY(", length_css(fn.y), ")")
+				parts[i] = strings.concatenate({"translateY(", length_css(fn.y), ")"})
 			case:
-				parts[i] = concat("translate(", length_css(fn.x), ", ", length_css(fn.y), ")")
+				parts[i] = strings.concatenate({"translate(", length_css(fn.x), ", ", length_css(fn.y), ")"})
 			}
 
 		case .Scale:
-			parts[i] = concat("scale(", factor_css(fn.x.value), ")")
-			if fn.x != fn.y do parts[i] = concat("scale(", factor_css(fn.x.value), ", ", factor_css(fn.y.value), ")")
+			parts[i] = strings.concatenate({"scale(", factor_css(fn.x.value), ")"})
+			if fn.x != fn.y do parts[i] = strings.concatenate({"scale(", factor_css(fn.x.value), ", ", factor_css(fn.y.value), ")"})
 
 		case .Rotate:
-			parts[i] = concat("rotate(", factor_css(fn.x.value), "deg)")
+			parts[i] = strings.concatenate({"rotate(", factor_css(fn.x.value), "deg)"})
 
 		case .Skew:
 			switch {
 			case fn.y.value == 0:
-				parts[i] = concat("skewX(", factor_css(fn.x.value), "deg)")
+				parts[i] = strings.concatenate({"skewX(", factor_css(fn.x.value), "deg)"})
 			case fn.x.value == 0:
-				parts[i] = concat("skewY(", factor_css(fn.y.value), "deg)")
+				parts[i] = strings.concatenate({"skewY(", factor_css(fn.y.value), "deg)"})
 			case:
-				parts[i] = concat("skew(", factor_css(fn.x.value), "deg, ", factor_css(fn.y.value), "deg)")
+				parts[i] = strings.concatenate(
+					{"skew(", factor_css(fn.x.value), "deg, ", factor_css(fn.y.value), "deg)"},
+				)
 			}
 		}
 	}
-	return join(parts, " ")
+	return strings.join(parts, " ")
 }
 
-origin_css :: proc(o: Origin) -> string {return concat(length_css(o[0]), " ", length_css(o[1]))}
+origin_css :: proc(o: Origin) -> string {return strings.concatenate({length_css(o[0]), " ", length_css(o[1])})}
 
 length_css :: proc(l: Length) -> string {
-	if l.percent do return concat(format_number(l.value), "%")
-	return px(l.value)
+	if l.percent do return strings.concatenate({css_format_number(l.value), "%"})
+	return css_px(l.value)
 }
 
-factor_css :: proc(v: f64) -> string {return format_float(round4(v))}
+factor_css :: proc(v: f64) -> string {return css_format_float(round4(v))}

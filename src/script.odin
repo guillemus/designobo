@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "core:c/libc"
 import "core:fmt"
 import "core:image"
@@ -85,7 +86,7 @@ RECORD_FPS :: 30
 RECORD_TAIL :: 15
 
 script_load :: proc(s: string) {
-	a := renew(&script.steps_arena)
+	a := ar.reset(&script.steps_arena)
 	clear(&script.steps)
 	clear(&script.pending)
 	clear(&script.gen)

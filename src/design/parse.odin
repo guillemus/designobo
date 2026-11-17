@@ -2,7 +2,9 @@
 package design
 
 import "base:runtime"
+import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -48,7 +50,7 @@ Doc_Parser :: struct {
 	stored:        bool,
 }
 
-holder_key :: proc(instance, slot: string) -> string {return concat(instance, " ", slot)}
+holder_key :: proc(instance, slot: string) -> string {return strings.concatenate({instance, " ", slot})}
 
 // decls_of is the parsed style attribute of el; callers must not modify it.
 decls_of :: proc(p: ^Doc_Parser, el: ^Html_Node) -> []Decl {
@@ -108,7 +110,9 @@ parse_html :: proc(p: ^Doc_Parser, src: string, ctx: Parent_Ctx) -> ([dynamic]No
 	nodes := parse_content(p, fragment[:], ctx, 1, Scope{ws = p.ws, element = "html"})
 	if p.err != "" do return nil, p.err
 	if len(nodes) == 0 {
-		return nil, concat(ERR_NO_NODES, `: write at least one element, such as <div style="...">…</div>`)
+		return nil, strings.concatenate(
+			{ERR_NO_NODES, `: write at least one element, such as <div style="...">…</div>`},
+		)
 	}
 	return nodes, ""
 }
@@ -172,7 +176,7 @@ parse_content :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, dept
 				continue
 			}
 
-			if trim_space(n.data) == "" do continue
+			if strings.trim_space(n.data) == "" do continue
 			if text := anonymous_text(p, {n}, ctx, depth); text != nil do append(&out, text)
 
 		case .Element:
@@ -200,10 +204,10 @@ warn_inline_boxes :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, 
 	for n in nodes {
 		switch {
 		case n.type == .Text:
-			inline_text = inline_text || trim_space(n.data) != ""
+			inline_text = inline_text || strings.trim_space(n.data) != ""
 		case n.type != .Element:
 		case is_inline_content(p, n, ctx):
-			inline_text = inline_text || trim_space(text_content(n)) != ""
+			inline_text = inline_text || strings.trim_space(text_content(n)) != ""
 		case is_inline_box(p, n, ctx):
 			boxes += 1
 		}
@@ -337,7 +341,7 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 	tag := el.data
 
 	if META_TAGS[tag] {
-		warn(sc, "", "", concat("<", tag, "> was ignored"), "write only the visible elements")
+		warn(sc, "", "", strings.concatenate({"<", tag, "> was ignored"}), "write only the visible elements")
 		return nil
 	}
 
@@ -439,7 +443,7 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 
 		if slot {
 			name, _ := html_attr(el, "data-slot")
-			f.slot = trim_space(name)
+			f.slot = strings.trim_space(name)
 		}
 
 		p.bare[f] = name_for(el, "") == "" && only_text_decls(decls) && f.prop == "" && !f.hidden && !slot
@@ -505,7 +509,7 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 
 	if el == nil do return b
 	if prop, ok := html_attr(el, "data-prop"); ok {
-		prop := trim_space(prop)
+		prop := strings.trim_space(prop)
 		if valid_name(prop) {
 			b.prop = prop
 		} else {
@@ -516,7 +520,7 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 	_, b.hidden = html_attr(el, "hidden")
 
 	if to, ok := html_attr(el, "data-to"); ok {
-		b.to = trim_space(to)
+		b.to = strings.trim_space(to)
 		if len(b.to) > 100 {
 			b.to = ""
 			warn(scope_for(p, el), "data-to", to, "names a state such as view=table or a frame, so it was dropped", "")
@@ -588,10 +592,10 @@ written_names :: proc(fragment: []^Html_Node) -> map[string]int {
 
 name_for :: proc(el: ^Html_Node, fallback: string) -> string {
 	for key in ([]string{"data-name", "aria-label", "alt"}) {
-		if name, ok := html_attr(el, key); ok && trim_space(name) != "" do return clean_name(name)
+		if name, ok := html_attr(el, key); ok && strings.trim_space(name) != "" do return clean_name(name)
 	}
 
-	if id, ok := html_attr(el, "id"); ok && trim_space(id) != "" {
+	if id, ok := html_attr(el, "id"); ok && strings.trim_space(id) != "" {
 		if _, _, err := parse_node_id(id); err != "" do return clean_name(id)
 	}
 
@@ -600,10 +604,10 @@ name_for :: proc(el: ^Html_Node, fallback: string) -> string {
 
 clean_name :: proc(name: string) -> string {
 	name := name
-	if !is_clean(name) do name = strings.join(fields(name)[:], " ")
+	if !is_clean(name) do name = strings.join(strings.fields(name)[:], " ")
 	if utf8.rune_count(name) > MAX_NAME_RUNES {
 		runes := utf8_runes(name)
-		name = runes_string(runes[:MAX_NAME_RUNES])
+		name = utf8.runes_to_string(runes[:MAX_NAME_RUNES])
 	}
 	return name
 }
@@ -710,7 +714,7 @@ text_element :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx
 }
 
 anonymous_text :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, depth: int) -> Node {
-	if trim_space(text_of(nodes)) == "" && !has_preserved_space(nodes, ctx.inherit) do return nil
+	if strings.trim_space(text_of(nodes)) == "" && !has_preserved_space(nodes, ctx.inherit) do return nil
 
 	if p.depth + depth > MAX_DEPTH {
 		too_deep(p)
@@ -1027,36 +1031,20 @@ span_for :: proc(text: string, typo, base: Typography) -> Span {
 	if typo.font_weight != base.font_weight do span.font_weight = typo.font_weight
 	if typo.italic != base.italic do span.italic = typo.italic
 	if typo.color != base.color do span.color = typo.color
-	if !decoration_equal(typo.decoration, base.decoration) do span.decoration = typo.decoration
+	if typo.decoration != base.decoration do span.decoration = typo.decoration
 	if typo.font_features != base.font_features do span.font_features = typo.font_features
 
 	return span
 }
 
-decoration_equal :: proc(a, b: Decoration) -> bool {
-	return a.lines == b.lines && a.style == b.style && maybe_equal(a.color, b.color) && a.thickness == b.thickness
-}
-
-maybe_equal :: proc(a, b: Maybe($T)) -> bool {
-	x, x_ok := a.?
-	y, y_ok := b.?
-	return x_ok == y_ok && (!x_ok || x == y)
-}
-
-maybe_decoration_equal :: proc(a, b: Maybe(Decoration)) -> bool {
-	x, x_ok := a.?
-	y, y_ok := b.?
-	return x_ok == y_ok && (!x_ok || decoration_equal(x, y))
-}
-
 same_format :: proc(a, b: Span) -> bool {
 	return(
-		maybe_equal(a.font_family, b.font_family) &&
-		maybe_equal(a.font_weight, b.font_weight) &&
-		maybe_equal(a.italic, b.italic) &&
-		maybe_equal(a.color, b.color) &&
-		maybe_decoration_equal(a.decoration, b.decoration) &&
-		maybe_equal(a.font_features, b.font_features) \
+		a.font_family == b.font_family &&
+		a.font_weight == b.font_weight &&
+		a.italic == b.italic &&
+		a.color == b.color &&
+		a.decoration == b.decoration &&
+		a.font_features == b.font_features \
 	)
 }
 
@@ -1073,7 +1061,7 @@ collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space
 			rest = rest[i + 2:]
 		}
 		append(out, rest)
-		if text != "" do after_space^ = has_suffix(text, "\n")
+		if text != "" do after_space^ = strings.has_suffix(text, "\n")
 		return
 	}
 
@@ -1088,7 +1076,7 @@ collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space
 			continue
 		}
 
-		if is_space(r) {
+		if css_is_space(r) {
 			if !after_space^ {
 				append(out, ' ')
 				after_space^ = true
@@ -1120,7 +1108,7 @@ apply_transform :: proc(text: string, transform: Text_Transform) -> string {
 			}
 		}
 
-		return runes_string(out)
+		return utf8.runes_to_string(out)
 	case .None:
 	}
 
@@ -1129,7 +1117,7 @@ apply_transform :: proc(text: string, transform: Text_Transform) -> string {
 
 parse_image :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx, sc: Scope) -> Node {
 	src, _ := html_attr(el, "src")
-	src = trim_space(src)
+	src = strings.trim_space(src)
 	if src == "" {
 		warn(
 			sc,
@@ -1160,10 +1148,10 @@ attr_length :: proc(el: ^Html_Node, name: string) -> Maybe(f64) {
 	value, ok := html_attr(el, name)
 	if !ok do return nil
 
-	trimmed := trim_space(value)
-	trimmed = cut_suffix(trimmed, "px") or_else trimmed
+	trimmed := strings.trim_space(value)
+	trimmed = strings.trim_suffix(trimmed, "px")
 
-	v, vok := parse_number(trimmed)
+	v, vok := css_number(trimmed)
 	if !vok || v <= 0 || !in_range(v) do return nil
 
 	return round2(v)
@@ -1217,11 +1205,11 @@ view_box :: proc(el: ^Html_Node) -> (Dimensions, bool) {
 	value, ok := html_attr(el, "viewBox")
 	if !ok do return {}, false
 
-	parts := fields_func(value, proc(r: rune) -> bool {return r == ',' || is_space(r)})
+	parts := strings.fields_proc(value, proc(r: rune) -> bool {return r == ',' || css_is_space(r)})
 	if len(parts) != 4 do return {}, false
 
-	w, ok_w := parse_number(parts[2])
-	h, ok_h := parse_number(parts[3])
+	w, ok_w := css_number(parts[2])
+	h, ok_h := css_number(parts[3])
 	if !ok_w || !ok_h || w <= 0 || h <= 0 || !in_range(w) || !in_range(h) do return {}, false
 
 	return Dimensions{w, h}, true
@@ -1262,7 +1250,7 @@ flatten_blocks :: proc(nodes: []^Html_Node, sc: Scope) -> [dynamic]^Html_Node {
 			sc,
 			"",
 			"",
-			concat("<", n.data, "> is not inline formatting; its text was kept"),
+			strings.concatenate({"<", n.data, "> is not inline formatting; its text was kept"}),
 			"use only b, strong, i, em, u, s, span and br in a text",
 		)
 
@@ -1292,7 +1280,7 @@ quote_family :: proc(family: string) -> string {
 // position_of is the position an element's declarations give it.
 position_of :: proc(decls: []Decl) -> string {
 	position := ""
-	for d in decls do if d.prop == "position" do position = lower(trim_space(d.value))
+	for d in decls do if d.prop == "position" do position = lower(strings.trim_space(d.value))
 	if position == "fixed" do return "absolute"
 	return position
 }
@@ -1309,14 +1297,14 @@ INSTANCE_TAG_ATTR :: "data-designobo-tag"
 is_component_tag :: proc(name: string, lib: ^Library) -> bool {
 	if name == "" || !unicode.is_letter(rune(name[0])) do return false
 	if unicode.is_upper(rune(name[0])) do return true
-	if lib == nil || html_is_atom(lower(name)) || contains(name, "-") do return false
+	if lib == nil || html_is_atom(lower(name)) || strings.contains(name, "-") do return false
 	return len(lib_named(lib, component_key(name))) > 0
 }
 
 // rewrite_component_tags marks component tags in src for the HTML parser; quotes, comments and
 // svg content pass through as they are.
 rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
-	if !contains(src, "<") do return src
+	if !strings.contains(src, "<") do return src
 	out: strings.Builder
 	started := false
 	// kept is where the part of src not yet written to out starts.
@@ -1325,18 +1313,18 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 	i := 0
 
 	for i < len(src) {
-		lt := index_byte(src[i:], '<')
+		lt := strings.index_byte(src[i:], '<')
 		if lt < 0 do break
 		i += lt
 
-		if has_prefix(src[i:], "<!--") {
-			end := index(src[i + 4:], "-->")
+		if strings.has_prefix(src[i:], "<!--") {
+			end := strings.index(src[i + 4:], "-->")
 			if end < 0 do break
 			i += 4 + end + 3
 			continue
 		}
 
-		closing := has_prefix(src[i:], "</")
+		closing := strings.has_prefix(src[i:], "</")
 		start := i + 1
 		if closing do start += 1
 
@@ -1345,7 +1333,7 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 		name := src[start:name_end]
 		tag_end := tag_close(src, name_end)
 
-		if equal_fold(name, "svg") {
+		if strings.equal_fold(name, "svg") {
 			if closing do svg = max(svg - 1, 0)
 			else do svg += 1
 		}
@@ -1370,7 +1358,7 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 
 		attrs := src[name_end:tag_end]
 		trimmed := strings.trim_right(attrs, " \t\n\r")
-		self_closing := has_suffix(trimmed, "/")
+		self_closing := strings.has_suffix(trimmed, "/")
 		if self_closing do attrs = trimmed[:len(trimmed) - 1]
 
 		strings.write_string(&out, "<" + INSTANCE_TAG + " " + INSTANCE_TAG_ATTR + `="`)
@@ -1434,12 +1422,12 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 	tag, _ := html_attr(el, INSTANCE_TAG_ATTR)
 	of, _ := html_attr(el, "of")
 	sc := scope_for(p, el)
-	sc.element = concat("<", tag, ">")
+	sc.element = strings.concatenate({"<", tag, ">"})
 
 	c, err := resolve_component(p.lib, tag, of)
 	dangling := false
 	if err != "" {
-		file, ok := parse_i64(trim_suffix(trim_space(of), "-0"))
+		file, ok := strconv.parse_i64_of_base(strings.trim_suffix(strings.trim_space(of), "-0"), 10)
 		if !p.stored || !ok {
 			p.err = err
 			return nil
@@ -1456,12 +1444,12 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 	}
 
 	if file_id := doc_file_id(p.doc^); !dangling && uses_file(p.lib, c.file, file_id, 0) {
-		p.err = errf("%s: <%s> can't go in %s, which it is or places itself", ERR_CYCLE, tag, root_id(file_id))
+		p.err = fmt.aprintf("%s: <%s> can't go in %s, which it is or places itself", ERR_CYCLE, tag, root_id(file_id))
 		return nil
 	}
 
 	if !dangling && nesting_depth(p.lib, c.file, 1) > MAX_INSTANCE_DEPTH {
-		p.err = errf("%s: <%s> places instances more than %d deep", ERR_INSTANCE_DEPTH, tag, MAX_INSTANCE_DEPTH)
+		p.err = fmt.aprintf("%s: <%s> places instances more than %d deep", ERR_INSTANCE_DEPTH, tag, MAX_INSTANCE_DEPTH)
 		return nil
 	}
 
@@ -1470,14 +1458,14 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 	inst.base = parser_base(p, el, c.name)
 	inst.component = c.file
 	state, _ := html_attr(el, "state")
-	picks := fields(state)
+	picks := slice.clone_to_dynamic(strings.fields(state, context.temp_allocator))
 
 	for a in el.attrs {
-		if a.namespace != "" || INSTANCE_ATTRS[a.key] || has_prefix(a.key, "data-") || has_prefix(a.key, "aria-") do continue
+		if a.namespace != "" || INSTANCE_ATTRS[a.key] || strings.has_prefix(a.key, "data-") || strings.has_prefix(a.key, "aria-") do continue
 
 		if sig_has_axis(sig, a.key) {
 			if _, clash := sig_param(sig, a.key); clash {
-				p.err = errf(
+				p.err = fmt.aprintf(
 					"%s: %s has a prop and a state axis named %s; rename one in its frame",
 					ERR_UNKNOWN_PROP,
 					component_tag(c.name),
@@ -1485,7 +1473,7 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 				)
 				return nil
 			}
-			append(&picks, concat(a.key, "=", trim_space(a.val)))
+			append(&picks, strings.concatenate({a.key, "=", strings.trim_space(a.val)}))
 			continue
 		}
 
@@ -1502,16 +1490,16 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 
 		value, vok := param_value(param, a.val)
 		if !vok {
-			p.err = errf("%s: %s=%s of <%s> %s", ERR_UNKNOWN_PROP, param.name, quote(a.val), tag, param_expects(param))
+			p.err = fmt.aprintf("%s: %s=%q of <%s> %s", ERR_UNKNOWN_PROP, param.name, a.val, tag, param_expects(param))
 			return nil
 		}
 
-		if word := lower(trim_space(value)); param.type == PARAM_TEXT && (word == "true" || word == "false") {
+		if word := lower(strings.trim_space(value)); param.type == PARAM_TEXT && (word == "true" || word == "false") {
 			warn(
 				sc,
 				a.key,
 				value,
-				concat(param.name, " is a text, so the instance shows the word ", word),
+				strings.concatenate({param.name, " is a text, so the instance shows the word ", word}),
 				"pass the text to show; hide its layer with a state of the component",
 			)
 		}
@@ -1570,13 +1558,13 @@ slot_content :: proc(
 	groups: map[string][dynamic]^Html_Node
 
 	for child in child_nodes(el) {
-		if child.type == .Text && trim_space(child.data) == "" do continue
+		if child.type == .Text && strings.trim_space(child.data) == "" do continue
 		if child.type != .Text && child.type != .Element do continue
 
 		name := ""
 		if child.type == .Element {
 			name, _ = html_attr(child, "slot")
-			name = trim_space(name)
+			name = strings.trim_space(name)
 		}
 
 		if name not_in groups do append(&order, name)
@@ -1617,7 +1605,7 @@ slot_content :: proc(
 			groups[name][:],
 			child_ctx,
 			depth + 1,
-			Scope{ws = p.ws, element = concat("<", component_tag(c.name), ">")},
+			Scope{ws = p.ws, element = strings.concatenate({"<", component_tag(c.name), ">"})},
 		)
 
 		if p.err != "" do return nil, p.err
@@ -1630,37 +1618,37 @@ slot_content :: proc(
 
 slot_name :: proc(name: string) -> string {
 	if name == "" do return "slot"
-	return concat("slot ", name)
+	return strings.concatenate({"slot ", name})
 }
 
 unknown_state :: proc(name: string, sig: Signature, state: string) -> string {
 	if len(sig.states) == 0 {
-		return errf(
-			"%s: %s has no states; give it one with write_html state=%s on its frame",
+		return fmt.aprintf(
+			"%s: %s has no states; give it one with write_html state=%q on its frame",
 			ERR_UNKNOWN_STATE,
 			component_tag(name),
-			quote(state),
+			state,
 		)
 	}
 
 	axes := signature_axes(sig)
 	if len(axes) == 1 && axes[0].name == IMPLICIT_AXIS {
-		return errf(
-			"%s %s: %s's states are %s",
+		return fmt.aprintf(
+			"%s %q: %s's states are %s",
 			ERR_UNKNOWN_STATE,
-			quote(state),
+			state,
 			component_tag(name),
 			strings.join(axes[0].values[:], ", "),
 		)
 	}
 
 	parts: [dynamic]string
-	for axis in axes do append(&parts, concat(axis.name, ": ", strings.join(axis.values[:], "|")))
+	for axis in axes do append(&parts, strings.concatenate({axis.name, ": ", strings.join(axis.values[:], "|")}))
 
-	return errf(
-		"%s %s: %s's states are %s",
+	return fmt.aprintf(
+		"%s %q: %s's states are %s",
 		ERR_UNKNOWN_STATE,
-		quote(state),
+		state,
 		component_tag(name),
 		strings.join(parts[:], "; "),
 	)
@@ -1668,22 +1656,22 @@ unknown_state :: proc(name: string, sig: Signature, state: string) -> string {
 
 unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
 	if len(sig.params) == 0 {
-		return errf(
-			"%s %s: %s takes none; mark a layer of it with data-prop=%s",
+		return fmt.aprintf(
+			"%s %q: %s takes none; mark a layer of it with data-prop=%q",
 			ERR_UNKNOWN_PROP,
-			quote(key),
+			key,
 			component_tag(name),
-			quote(key),
+			key,
 		)
 	}
 
 	names: [dynamic]string
 	for p in sig.params do append(&names, p.name)
 
-	return errf(
-		"%s %s: %s takes %s, and state",
+	return fmt.aprintf(
+		"%s %q: %s takes %s, and state",
 		ERR_UNKNOWN_PROP,
-		quote(key),
+		key,
 		signature_string(sig, name),
 		strings.join(names[:], ", "),
 	)
@@ -1691,15 +1679,19 @@ unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
 
 unknown_slot :: proc(name: string, sig: Signature, slot: string) -> string {
 	if len(sig.slots) == 0 {
-		return errf("%s: %s takes no children; mark a box of it with data-slot", ERR_UNKNOWN_SLOT, component_tag(name))
+		return fmt.aprintf(
+			"%s: %s takes no children; mark a box of it with data-slot",
+			ERR_UNKNOWN_SLOT,
+			component_tag(name),
+		)
 	}
 
 	named: [dynamic]string
 	for s in sig.slots do append(&named, s if s != "" else "the default slot (children without slot)")
 	what := "the default slot"
-	if slot != "" do what = concat("slot ", slot)
+	if slot != "" do what = strings.concatenate({"slot ", slot})
 
-	return errf(
+	return fmt.aprintf(
 		"%s: %s has no %s; it has %s",
 		ERR_UNKNOWN_SLOT,
 		component_tag(name),

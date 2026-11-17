@@ -22,11 +22,6 @@ flash_armed: bool
 flashes: [dynamic]Flash
 flash_arena: virtual.Arena
 
-// Compares the drawn frame with the one replacing it by node id and content hash.
-flash_diff :: proc(old, next: ^Frame) {
-	flash_changed(node_hashes(old), next)
-}
-
 // The content hash of each node by id, in the temp allocator, for flash_changed once the
 // frame has changed.
 node_hashes :: proc(fr: ^Frame) -> map[string]u64 {

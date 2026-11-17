@@ -17,7 +17,7 @@ strs :: proc(s: ..string) -> []string {
 
 // normalize_prop turns camelCase (React style) names into CSS names.
 normalize_prop :: proc(key: string) -> string {
-	key := trim_space(key)
+	key := strings.trim_space(key)
 	has_upper := false
 	for r in key do if unicode.is_upper(r) do has_upper = true
 	if !has_upper do return lower(key)
@@ -34,7 +34,7 @@ normalize_prop :: proc(key: string) -> string {
 
 	name := strings.to_string(s)
 	for vendor in ([]string{"webkit-", "moz-", "ms-"}) {
-		if has_prefix(name, vendor) do return concat("-", name)
+		if strings.has_prefix(name, vendor) do return strings.concatenate({"-", name})
 	}
 
 	return name
@@ -51,21 +51,21 @@ longhands_of :: proc(prop: string) -> []string {
 
 @(private = "file")
 LONGHANDS := map[string][]string {
-	"padding"               = {"padding-top", "padding-right", "padding-bottom", "padding-left"},
-	"padding-inline"        = {"padding-left", "padding-right"},
-	"padding-block"         = {"padding-top", "padding-bottom"},
-	"padding-inline-start"  = {"padding-left"},
-	"padding-inline-end"    = {"padding-right"},
-	"padding-block-start"   = {"padding-top"},
-	"padding-block-end"     = {"padding-bottom"},
-	"margin"                = {"margin-top", "margin-right", "margin-bottom", "margin-left"},
-	"margin-inline"         = {"margin-left", "margin-right"},
-	"margin-block"          = {"margin-top", "margin-bottom"},
-	"margin-inline-start"   = {"margin-left"},
-	"margin-inline-end"     = {"margin-right"},
-	"margin-block-start"    = {"margin-top"},
-	"margin-block-end"      = {"margin-bottom"},
-	"border"                = {
+	"padding"              = {"padding-top", "padding-right", "padding-bottom", "padding-left"},
+	"padding-inline"       = {"padding-left", "padding-right"},
+	"padding-block"        = {"padding-top", "padding-bottom"},
+	"padding-inline-start" = {"padding-left"},
+	"padding-inline-end"   = {"padding-right"},
+	"padding-block-start"  = {"padding-top"},
+	"padding-block-end"    = {"padding-bottom"},
+	"margin"               = {"margin-top", "margin-right", "margin-bottom", "margin-left"},
+	"margin-inline"        = {"margin-left", "margin-right"},
+	"margin-block"         = {"margin-top", "margin-bottom"},
+	"margin-inline-start"  = {"margin-left"},
+	"margin-inline-end"    = {"margin-right"},
+	"margin-block-start"   = {"margin-top"},
+	"margin-block-end"     = {"margin-bottom"},
+	"border"               = {
 		"border-top-width",
 		"border-top-style",
 		"border-top-color",
@@ -79,50 +79,50 @@ LONGHANDS := map[string][]string {
 		"border-left-style",
 		"border-left-color",
 	},
-	"border-top"            = {"border-top-width", "border-top-style", "border-top-color"},
-	"border-right"          = {"border-right-width", "border-right-style", "border-right-color"},
-	"border-bottom"         = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
-	"border-left"           = {"border-left-width", "border-left-style", "border-left-color"},
-	"border-width"          = {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
-	"border-style"          = {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
-	"border-color"          = {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"},
-	"border-radius"         = {
+	"border-top"           = {"border-top-width", "border-top-style", "border-top-color"},
+	"border-right"         = {"border-right-width", "border-right-style", "border-right-color"},
+	"border-bottom"        = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
+	"border-left"          = {"border-left-width", "border-left-style", "border-left-color"},
+	"border-width"         = {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
+	"border-style"         = {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
+	"border-color"         = {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"},
+	"border-radius"        = {
 		"border-top-left-radius",
 		"border-top-right-radius",
 		"border-bottom-right-radius",
 		"border-bottom-left-radius",
 	},
-	"background"            = {
+	"background"           = {
 		"background-color",
 		"background-image",
 		"background-size",
 		"background-position",
 		"background-repeat",
 	},
-	"font"                  = {"font-style", "font-weight", "font-size", "line-height", "font-family"},
-	"flex"                  = {"flex-grow", "flex-shrink", "flex-basis"},
-	"flex-flow"             = {"flex-direction", "flex-wrap"},
-	"gap"                   = {"row-gap", "column-gap"},
-	"inset"                 = {"top", "right", "bottom", "left"},
-	"overflow"              = {"overflow-x", "overflow-y"},
-	"text-decoration"       = {
+	"font"                 = {"font-style", "font-weight", "font-size", "line-height", "font-family"},
+	"flex"                 = {"flex-grow", "flex-shrink", "flex-basis"},
+	"flex-flow"            = {"flex-direction", "flex-wrap"},
+	"gap"                  = {"row-gap", "column-gap"},
+	"inset"                = {"top", "right", "bottom", "left"},
+	"overflow"             = {"overflow-x", "overflow-y"},
+	"text-decoration"      = {
 		"text-decoration-line",
 		"text-decoration-style",
 		"text-decoration-color",
 		"text-decoration-thickness",
 	},
-	"outline"               = {"outline-width", "outline-style", "outline-color"},
-	"place-items"           = {"align-items", "justify-items"},
-	"place-content"         = {"align-content", "justify-content"},
-	"place-self"            = {"align-self", "justify-self"},
-	"grid-column"           = {"grid-column-start", "grid-column-end"},
-	"grid-row"              = {"grid-row-start", "grid-row-end"},
-	"grid-area"             = {"grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"},
-	"grid-gap"              = {"row-gap", "column-gap"},
-	"grid-row-gap"          = {"row-gap"},
-	"grid-column-gap"       = {"column-gap"},
-	"-webkit-line-clamp"    = {"line-clamp"},
-	"list-style"            = {"list-style-type"},
+	"outline"              = {"outline-width", "outline-style", "outline-color"},
+	"place-items"          = {"align-items", "justify-items"},
+	"place-content"        = {"align-content", "justify-content"},
+	"place-self"           = {"align-self", "justify-self"},
+	"grid-column"          = {"grid-column-start", "grid-column-end"},
+	"grid-row"             = {"grid-row-start", "grid-row-end"},
+	"grid-area"            = {"grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"},
+	"grid-gap"             = {"row-gap", "column-gap"},
+	"grid-row-gap"         = {"row-gap"},
+	"grid-column-gap"      = {"column-gap"},
+	"-webkit-line-clamp"   = {"line-clamp"},
+	"list-style"           = {"list-style-type"},
 }
 
 // expand turns shorthands into the longhands compute_style reads. Order is kept, so a later
@@ -249,7 +249,7 @@ expand_one :: proc(out: ^[dynamic]Decl, d: Decl, sc: Scope) -> (keep: bool) {
 	case "flex-flow":
 		rest := value
 		for part in next_top(&rest, ' ') {
-			if contains(part, "wrap") {
+			if strings.contains(part, "wrap") {
 				append(out, Decl{"flex-wrap", part})
 				continue
 			}
@@ -299,7 +299,7 @@ expand_one :: proc(out: ^[dynamic]Decl, d: Decl, sc: Scope) -> (keep: bool) {
 
 		append(
 			out,
-			Decl{"text-decoration-line", join(lines[:], " ")},
+			Decl{"text-decoration-line", strings.join(lines[:], " ")},
 			Decl{"text-decoration-style", style},
 			Decl{"text-decoration-color", color},
 			Decl{"text-decoration-thickness", thickness},
@@ -325,7 +325,7 @@ expand_one :: proc(out: ^[dynamic]Decl, d: Decl, sc: Scope) -> (keep: bool) {
 	case "list-style":
 		rest := value
 		for part in next_top(&rest, ' ') {
-			if equal_fold(part, "none") {
+			if strings.equal_fold(part, "none") {
 				same_decls(out, longhands_of(d.prop), "none")
 				return false
 			}
@@ -357,7 +357,8 @@ border_parts :: proc(value: string) -> (width, style, color: string, ok: bool) {
 
 		case:
 			// A var() is taken as the colour, its usual place.
-			if _, is_color := parse_color(low); !is_color && low != "currentcolor" && !has_prefix(low, "var(") {
+			if _, is_color := parse_color(low);
+			   !is_color && low != "currentcolor" && !strings.has_prefix(low, "var(") {
 				return "", "", "", false
 			}
 			color = part
@@ -400,7 +401,7 @@ flex_parts :: proc(value: string) -> (grow, shrink, basis: string, ok: bool) {
 	numbers := 0
 
 	for part in parts {
-		if _, is_number := parse_number(part); is_number {
+		if _, is_number := css_number(part); is_number {
 			switch numbers {
 			case 0:
 				grow = part
@@ -435,11 +436,11 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		for part in split_top(before, ' ') {
 			low := lower(part)
 			switch {
-			case has_prefix(low, "url(") || contains(low, "gradient("):
+			case strings.has_prefix(low, "url(") || strings.contains(low, "gradient("):
 				if top do image = part
 			case low == "none":
 
-			case contains(low, "repeat") || low == "space" || low == "round":
+			case strings.contains(low, "repeat") || low == "space" || low == "round":
 				if top do repeat_ = low
 
 			case low == "center" ||
@@ -451,27 +452,27 @@ expand_background :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 				append(&position_words, low)
 
 			case:
-				if _, ok := parse_color(low); ok || low == "currentcolor" || has_prefix(low, "var(") {
+				if _, ok := parse_color(low); ok || low == "currentcolor" || strings.has_prefix(low, "var(") {
 					if last do color = part
 					continue
 				}
-				warn(sc, d.prop, d.value, fmt.aprintf("%s is not supported in background", quote(part)), "")
+				warn(sc, d.prop, d.value, fmt.aprintf("%q is not supported in background", part), "")
 			}
 		}
 
 		if has_size && top {
 			rest: [dynamic]string
 			for word in split_top(after, ' ') {
-				if contains(lower(word), "repeat") {
+				if strings.contains(lower(word), "repeat") {
 					repeat_ = lower(word)
 					continue
 				}
 				append(&rest, word)
 			}
-			size = join(rest[:], " ")
+			size = strings.join(rest[:], " ")
 		}
 
-		if len(position_words) > 0 && top do position = join(position_words[:], " ")
+		if len(position_words) > 0 && top do position = strings.join(position_words[:], " ")
 	}
 
 	out: [dynamic]Decl
@@ -494,13 +495,16 @@ expand_font :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		switch {
 		case low == "italic" || low == "oblique":
 			style = low
-		case low == "normal" || low == "small-caps" || has_suffix(low, "condensed") || has_suffix(low, "expanded"):
+		case low == "normal" ||
+		     low == "small-caps" ||
+		     strings.has_suffix(low, "condensed") ||
+		     strings.has_suffix(low, "expanded"):
 		case low == "bold" || low == "bolder" || low == "lighter" || is_weight(low):
 			weight = low
 		case:
 			size, line_height, has_line_height := cut(part, "/")
 			if !has_line_height do line_height = "normal"
-			family := join(parts[i + 1:], " ")
+			family := strings.join(parts[i + 1:], " ")
 
 			if family == "" {
 				warn(sc, d.prop, d.value, "font needs a size and a family", "such as 600 16px/1.5 Inter")
@@ -525,7 +529,7 @@ expand_font :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 }
 
 is_weight :: proc(s: string) -> bool {
-	v, ok := atoi(s)
+	v, ok := css_int(s)
 	return ok && v >= 1 && v <= 1000
 }
 
@@ -582,11 +586,11 @@ pick_family :: proc(value: string, sc: Scope) -> (string, bool) {
 	missing: [dynamic]string
 
 	for part in split_top(value, ',') {
-		family := trim(trim_space(part), `"'`)
-		if family == "" || has_prefix(family, "var(") do continue
+		family := strings.trim(strings.trim_space(part), `"'`)
+		if family == "" || strings.has_prefix(family, "var(") do continue
 
 		if font, ok := lookup_font(family); ok {
-			if len(missing) > 0 do warn(sc, "font-family", value, concat(join(missing[:], ", "), " is not a Google Font"), concat("using ", font.family))
+			if len(missing) > 0 do warn(sc, "font-family", value, strings.concatenate({strings.join(missing[:], ", "), " is not a Google Font"}), strings.concatenate({"using ", font.family}))
 			return font.family, true
 		}
 
@@ -605,9 +609,15 @@ pick_family :: proc(value: string, sc: Scope) -> (string, bool) {
 	}
 
 	if len(missing) > 0 {
-		suggestion := concat("using ", fallback, "; pick a family from Google Fonts")
-		if nearest := nearest_fonts(missing[0], 3); len(nearest) > 0 do suggestion = concat(suggestion, ", such as ", join(nearest[:], ", "))
-		warn(sc, "font-family", value, concat(join(missing[:], ", "), " is not a Google Font"), suggestion)
+		suggestion := strings.concatenate({"using ", fallback, "; pick a family from Google Fonts"})
+		if nearest := nearest_fonts(missing[0], 3); len(nearest) > 0 do suggestion = strings.concatenate({suggestion, ", such as ", strings.join(nearest[:], ", ")})
+		warn(
+			sc,
+			"font-family",
+			value,
+			strings.concatenate({strings.join(missing[:], ", "), " is not a Google Font"}),
+			suggestion,
+		)
 	}
 
 	return fallback, true
@@ -623,16 +633,16 @@ check_font_face :: proc(t: Typography, sc: Scope) {
 	for w in available do if w == t.font_weight do return
 
 	weights := make([]string, len(available))
-	for w, i in available do weights[i] = itoa(w)
-	face := concat("weight ", itoa(t.font_weight))
-	if t.italic do face = concat("italic ", face)
+	for w, i in available do weights[i] = fmt.aprintf("%d", w)
+	face := strings.concatenate({"weight ", fmt.aprintf("%d", t.font_weight)})
+	if t.italic do face = strings.concatenate({"italic ", face})
 
 	warn(
 		sc,
 		"font-weight",
-		itoa(t.font_weight),
-		concat(font.family, " has no ", face),
-		concat("available: ", join(weights, ", ")),
+		fmt.aprintf("%d", t.font_weight),
+		strings.concatenate({font.family, " has no ", face}),
+		strings.concatenate({"available: ", strings.join(weights, ", ")}),
 	)
 }
 

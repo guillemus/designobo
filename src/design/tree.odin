@@ -3,27 +3,28 @@ package design
 
 import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 
 // Node ids are "<frame file id>-<n>", so an id alone locates its frame.
 
 node_id :: proc(file_id: i64, n: int) -> string {
-	return concat(i64toa(file_id), "-", itoa(n))
+	return strings.concatenate({fmt.aprintf("%d", file_id), "-", fmt.aprintf("%d", n)})
 }
 
 root_id :: proc(file_id: i64) -> string {return node_id(file_id, 0)}
 
 parse_node_id :: proc(id: string) -> (file_id: i64, n: int, err: string) {
 	bad :: proc(id: string) -> (i64, int, string) {
-		return 0, 0, errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(id))
+		return 0, 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, id)
 	}
 
 	file, number, ok := cut(id, "-")
 	if !ok do return bad(id)
-	f, fok := parse_i64(file)
-	if !fok || f <= 0 do return bad(id)
-	v, vok := atoi(number)
-	if !vok || v < 0 || itoa(v) != number do return bad(id)
+	f, fok := strconv.parse_i64_of_base(file, 10)
+	if !fok || f <= 0 || fmt.aprintf("%d", f) != file do return bad(id)
+	v, vok := strconv.parse_int(number, 10)
+	if !vok || v < 0 || fmt.aprintf("%d", v) != number do return bad(id)
 
 	return f, v, ""
 }
@@ -33,25 +34,25 @@ file_id_of :: proc(node_id: string) -> (i64, string) {
 	layer, _ := split_state_id(node_id)
 	own, _, _ := cut(layer, "/")
 	file_id, _, err := parse_node_id(own)
-	if err != "" do return 0, errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(node_id))
+	if err != "" do return 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, node_id)
 	return file_id, ""
 }
 
 // A layer of an expanded instance has a derived id: the instance's id, then the layer's id in its
 // component, such as 12-7/40-3. Derived ids are only in what is drawn, never stored.
 
-derived_id :: proc(instance_id, inner: string) -> string {return concat(instance_id, "/", inner)}
+derived_id :: proc(instance_id, inner: string) -> string {return strings.concatenate({instance_id, "/", inner})}
 
 // parse_layer_id checks a node id or a derived one, in a state or not.
 parse_layer_id :: proc(id: string) -> string {
 	layer, state, in_state := cut(id, "@")
 	if in_state && state != "default" && !valid_state_name(state) {
-		return errf("%s %s: a state follows @, such as 12-3@loading", ERR_INVALID_NODE_ID, quote(id))
+		return fmt.aprintf("%s %q: a state follows @, such as 12-3@loading", ERR_INVALID_NODE_ID, id)
 	}
 
-	for part in split(layer, "/") {
+	for part in strings.split(layer, "/") {
 		if _, _, err := parse_node_id(part); err != "" {
-			return errf("%s %s: node ids look like 12-3", ERR_INVALID_NODE_ID, quote(id))
+			return fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, id)
 		}
 	}
 
@@ -74,12 +75,12 @@ alloc_id :: proc(d: ^Document) -> string {
 
 state_id :: proc(id, state: string) -> string {
 	if state == "" || state == "default" do return id
-	return concat(id, "@", state)
+	return strings.concatenate({id, "@", state})
 }
 
 // split_state_id splits a node id into the layer's id and the state it names, "" for the default.
 split_state_id :: proc(id: string) -> (layer, state: string) {
-	layer, state, _ = cut(trim_space(id), "@")
+	layer, state, _ = cut(strings.trim_space(id), "@")
 	if state == "default" do state = ""
 	return
 }
@@ -201,12 +202,12 @@ tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
 
 	own := doc_file_id(t.doc^)
 	if file_id != own {
-		return nil, errf("%s: %s belongs to frame %d, not to frame %d", ERR_UNKNOWN_NODE, id, file_id, own)
+		return nil, fmt.aprintf("%s: %s belongs to frame %d, not to frame %d", ERR_UNKNOWN_NODE, id, file_id, own)
 	}
 
 	found, ok := t.nodes[id]
 	if !ok {
-		return nil, errf(
+		return nil, fmt.aprintf(
 			"%s: %s is not in frame %d; call get_tree to see its current nodes",
 			ERR_UNKNOWN_NODE,
 			id,
@@ -223,7 +224,7 @@ tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
 
 	box, ok := found.node.(^Box)
 	if !ok {
-		return nil, nil, errf(
+		return nil, nil, fmt.aprintf(
 			"%s: %s is a %s and cannot have children; use a box",
 			ERR_NOT_BOX,
 			id,
@@ -234,17 +235,15 @@ tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
 	return box, found, ""
 }
 
-is_ancestor :: proc(ancestor: ^Box, of: ^Located) -> bool {
-	return slice.contains(of.path, ancestor)
-}
-
 count_nodes :: proc(n: Node) -> int {
-	return len(all_nodes(n))
+	total := 1
+	for child in children_of(n) do total += count_nodes(child)
+	return total
 }
 
 subtree_depth :: proc(n: Node) -> int {
 	deepest := 0
-	for v in all_nodes(n) do deepest = max(deepest, v.depth)
+	for child in children_of(n) do deepest = max(deepest, subtree_depth(child) + 1)
 	return deepest
 }
 
@@ -255,8 +254,8 @@ clone_node :: proc(n: Node) -> Node {
 		c^ = v^
 		c.paint = clone_paint(v.paint)
 		c.base = clone_base(v.base)
-		c.grid.columns = clone_array(v.grid.columns)
-		c.grid.rows = clone_array(v.grid.rows)
+		c.grid.columns = slice.clone_to_dynamic(v.grid.columns[:])
+		c.grid.rows = slice.clone_to_dynamic(v.grid.rows[:])
 		c.children = make([dynamic]Node, len(v.children))
 		for child, i in v.children do c.children[i] = clone_node(child)
 		return c
@@ -272,7 +271,7 @@ clone_node :: proc(n: Node) -> Node {
 		c := new(Text)
 		c^ = v^
 		c.base = clone_base(v.base)
-		c.spans = clone_array(v.spans)
+		c.spans = slice.clone_to_dynamic(v.spans[:])
 		return c
 
 	case ^Image:
@@ -305,7 +304,7 @@ clone_node :: proc(n: Node) -> Node {
 // dynamic arrays append in place, so clones get their own.
 clone_base :: proc(b: Base) -> Base {
 	b := b
-	b.transforms = clone_array(b.transforms)
+	b.transforms = slice.clone_to_dynamic(b.transforms[:])
 	return b
 }
 
@@ -317,7 +316,7 @@ clone_changes :: proc(changes: map[string]Change) -> map[string]Change {
 		change := change
 		change.css = clone_map(change.css)
 		change.props = clone_map(change.props)
-		change.children = clone_array(change.children)
+		change.children = slice.clone_to_dynamic(change.children[:])
 		out[id] = change
 	}
 
@@ -332,10 +331,10 @@ clone_states :: proc(states: []State) -> [dynamic]State {
 
 clone_paint :: proc(p: Paint) -> Paint {
 	p := p
-	p.shadows = clone_array(p.shadows)
+	p.shadows = slice.clone_to_dynamic(p.shadows[:])
 
 	if gradient, ok := p.fill.(Linear_Gradient); ok {
-		gradient.stops = clone_array(gradient.stops)
+		gradient.stops = slice.clone_to_dynamic(gradient.stops[:])
 		p.fill = gradient
 	}
 
@@ -410,7 +409,7 @@ Warnings :: struct {
 warnings_add :: proc(ws: ^Warnings, w: Warning) {
 	if ws.index == nil do ws.index = make(map[string]int)
 
-	key := concat(w.property, "\x00", w.value, "\x00", w.problem)
+	key := strings.concatenate({w.property, "\x00", w.value, "\x00", w.problem})
 
 	if i, ok := ws.index[key]; ok {
 		if ws.list[i].element != w.element do ws.list[i].more += 1

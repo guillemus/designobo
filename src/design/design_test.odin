@@ -53,7 +53,7 @@ init_fixtures :: proc "contextless" () {
 fixtures :: proc() -> []Fixture {return FIXTURES}
 
 build_fixture :: proc(t: ^testing.T, f: Fixture, loc := #caller_location) -> Document {
-	src, rerr := os.read_entire_file(concat(TESTDATA, f.name, ".html"), context.allocator)
+	src, rerr := os.read_entire_file(strings.concatenate({TESTDATA, f.name, ".html"}), context.allocator)
 	if rerr != nil do testing.fail_now(t, fmt.tprint(rerr), loc)
 
 	doc, warnings, err := new_document(f.file_id, f.name, f.styles)
@@ -114,7 +114,7 @@ canonical :: proc(t: ^testing.T, doc: Document) -> string {
 	if i := strings.index(out, `,"nextId":`); i >= 0 {
 		j := i + len(`,"nextId":`)
 		for j < len(out) && out[j] >= '0' && out[j] <= '9' do j += 1
-		out = concat(out[:i], out[j:])
+		out = strings.concatenate({out[:i], out[j:]})
 	}
 
 	return out
@@ -748,7 +748,9 @@ test_replace_html :: proc(t: ^testing.T) {
 	out, result, err := replace_html(
 		doc,
 		card,
-		concat(`<section data-name="Card 2" style="padding: 24px"><p id="`, title, `">New</p><p>Extra</p></section>`),
+		strings.concatenate(
+			{`<section data-name="Card 2" style="padding: 24px"><p id="`, title, `">New</p><p>Extra</p></section>`},
+		),
 		nil,
 	)
 	ok_or_fail(t, err)
@@ -769,7 +771,12 @@ test_replace_html :: proc(t: ^testing.T) {
 	testing.expectf(t, has_err(err, ERR_ROOT), "replacing the root: %q", err)
 
 	// An id that is still in use elsewhere is not taken over.
-	_, result, err = insert_html(doc, Into{parent_id = "5-0"}, concat(`<p id="`, title, `">Copy</p>`), nil)
+	_, result, err = insert_html(
+		doc,
+		Into{parent_id = "5-0"},
+		strings.concatenate({`<p id="`, title, `">Copy</p>`}),
+		nil,
+	)
 	ok_or_fail(t, err)
 	testing.expectf(t, result.ids[0] != title, "insert reused the live id %s", title)
 	expect_warnings(t, result.warnings[:], {"that node is already in the frame"})
@@ -1169,7 +1176,7 @@ test_limits :: proc(t: ^testing.T) {
 		parent_id = "5-0",
 	}
 
-	deep := concat(strings.repeat("<div>", MAX_DEPTH + 1), "x", strings.repeat("</div>", MAX_DEPTH + 1))
+	deep := strings.concatenate({strings.repeat("<div>", MAX_DEPTH + 1), "x", strings.repeat("</div>", MAX_DEPTH + 1)})
 	_, _, err := insert_html(doc, into, deep, nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "deep: %q", err)
 	_, _, err = insert_html(doc, into, strings.repeat(`<div></div>`, MAX_NODES), nil)
@@ -1178,12 +1185,19 @@ test_limits :: proc(t: ^testing.T) {
 	_, _, err = insert_html(
 		doc,
 		into,
-		concat(`<svg width="10" height="10"><path d="`, strings.repeat("M0 0L1 1", MAX_SVG_BYTES / 8), `"/></svg>`),
+		strings.concatenate(
+			{`<svg width="10" height="10"><path d="`, strings.repeat("M0 0L1 1", MAX_SVG_BYTES / 8), `"/></svg>`},
+		),
 		nil,
 	)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big svg: %q", err)
 
-	_, _, err = insert_html(doc, into, concat("<p>", strings.repeat("a", MAX_TEXT_BYTES + 1), "</p>"), nil)
+	_, _, err = insert_html(
+		doc,
+		into,
+		strings.concatenate({"<p>", strings.repeat("a", MAX_TEXT_BYTES + 1), "</p>"}),
+		nil,
+	)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "big text: %q", err)
 
 	_, _, err = insert_html(doc, into, strings.repeat(" ", MAX_HTML_BYTES + 1), nil)
@@ -1281,7 +1295,7 @@ test_empty_text_stays_text :: proc(t: ^testing.T) {
 @(test)
 test_numbers_out_of_range :: proc(t: ^testing.T) {
 	for style in ([]string{"width: 1e308px", "width: 1e300px", "font-size: 1e12px", "font-size: 5000px", "aspect-ratio: 1e-300", "line-height: 1e9", "color: rgb(nan, 0, 0)", "width: 1e5rem"}) {
-		doc, result := write_into(t, new_doc(t), "5-0", concat(`<div style="`, style, `">x</div>`))
+		doc, result := write_into(t, new_doc(t), "5-0", strings.concatenate({`<div style="`, style, `">x</div>`}))
 		testing.expectf(t, len(result.warnings) > 0, "%s: no warning", style)
 		err := validate(doc)
 		testing.expectf(t, err == "", "%s: %s", style, err)

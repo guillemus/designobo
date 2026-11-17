@@ -1,6 +1,7 @@
 #+feature dynamic-literals
 package design
 
+import "core:fmt"
 import "core:slice"
 import "core:strings"
 
@@ -41,11 +42,11 @@ feature_numeric :: proc(f: Font_Feature) -> bool {
 
 features_list :: proc(ff: Font_Features) -> [dynamic]Font_Feature {
 	out: [dynamic]Font_Feature
-	for part in fields(string(ff)) {
+	for part in strings.fields(string(ff)) {
 		tag, value, has_value := cut(part, "=")
 		f := Font_Feature{tag, 1}
 		if has_value {
-			f.value, _ = atoi(value)
+			f.value, _ = css_int(value)
 		}
 		append(&out, f)
 	}
@@ -65,7 +66,7 @@ features_of :: proc(list: []Font_Feature) -> Font_Features {
 	parts: [dynamic]string
 	for f in compact {
 		if f.value == 1 do append(&parts, f.tag)
-		else do append(&parts, concat(f.tag, "=", itoa(f.value)))
+		else do append(&parts, strings.concatenate({f.tag, "=", fmt.aprintf("%d", f.value)}))
 	}
 
 	return Font_Features(strings.join(parts[:], " "))
@@ -93,7 +94,7 @@ valid_tag :: proc(tag: string) -> bool {
 features_with_numeric :: proc(ff: Font_Features, value: string) -> (Font_Features, bool) {
 	set: [dynamic]Font_Feature
 	if value != "normal" {
-		for word in fields(value) {
+		for word in strings.fields(value) {
 			tag, ok := numeric_tag(word)
 			if !ok do return "", false
 			append(&set, Font_Feature{tag, 1})
@@ -110,13 +111,13 @@ features_with_numeric :: proc(ff: Font_Features, value: string) -> (Font_Feature
 // "ss01" on, "cv11" 2 or "liga" 0.
 features_with_settings :: proc(ff: Font_Features, value: string) -> (Font_Features, bool) {
 	numeric, _ := features_split(ff)
-	if equal_fold(value, "normal") do return features_of(numeric[:]), true
+	if strings.equal_fold(value, "normal") do return features_of(numeric[:]), true
 
 	set: [dynamic]Font_Feature
 	for part in split_top(value, ',') {
-		words := fields(part)
+		words := strings.fields(part)
 		if len(words) == 0 || len(words) > 2 do return "", false
-		tag := trim(words[0], `"'`)
+		tag := strings.trim(words[0], `"'`)
 		if !valid_tag(tag) do return "", false
 
 		f := Font_Feature{tag, 1}
@@ -126,7 +127,7 @@ features_with_settings :: proc(ff: Font_Features, value: string) -> (Font_Featur
 			case "off":
 				f.value = 0
 			case:
-				n, ok := atoi(words[1])
+				n, ok := css_int(words[1])
 				if !ok || n < 0 || n > 99 do return "", false
 				f.value = n
 			}
@@ -143,19 +144,13 @@ features_with_settings :: proc(ff: Font_Features, value: string) -> (Font_Featur
 	return features_of(set[:]), true
 }
 
-features_equal :: proc(a, b: []Font_Feature) -> bool {
-	if len(a) != len(b) do return false
-	for f, i in a do if f != b[i] do return false
-	return true
-}
-
 // features_css writes ff as the declarations that turn parent into it.
 features_css :: proc(ff, parent: Font_Features) -> [dynamic]Decl {
 	numeric, settings := features_split(ff)
 	parent_numeric, parent_settings := features_split(parent)
 	decls: [dynamic]Decl
 
-	if !features_equal(numeric[:], parent_numeric[:]) {
+	if !slice.equal(numeric[:], parent_numeric[:]) {
 		words: [dynamic]string
 		for f in numeric {
 			// Go ranges over a map here; every tag has one keyword, so order follows numeric.
@@ -167,11 +162,11 @@ features_css :: proc(ff, parent: Font_Features) -> [dynamic]Decl {
 		append(&decls, Decl{"font-variant-numeric", v})
 	}
 
-	if !features_equal(settings[:], parent_settings[:]) {
+	if !slice.equal(settings[:], parent_settings[:]) {
 		parts: [dynamic]string
 		for f in settings {
-			if f.value == 1 do append(&parts, quote(f.tag))
-			else do append(&parts, concat(quote(f.tag), " ", itoa(f.value)))
+			if f.value == 1 do append(&parts, fmt.aprintf("%q", f.tag))
+			else do append(&parts, fmt.aprintf("%q %d", f.tag, f.value))
 		}
 
 		v := strings.join(parts[:], ", ")

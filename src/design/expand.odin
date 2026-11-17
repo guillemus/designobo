@@ -1,15 +1,9 @@
 #+feature dynamic-literals
 package design
 
+import "core:fmt"
+import "core:slice"
 import "core:strings"
-
-// expand_doc is a frame as it is drawn: in its default state, each instance replaced by its
-// component's layers, and hidden layers left out. An instance's root keeps the instance's id and
-// its other layers get derived ids. Expanded documents are only drawn: they are never stored
-// and break the invariants encode checks.
-expand_doc :: proc(doc: Document, lib: ^Library) -> Document {
-	return expand_state(doc, "", lib)
-}
 
 expand_state :: proc(doc: Document, state: string, lib: ^Library) -> Document {
 	if !needs_expansion(doc, state) do return doc
@@ -74,9 +68,9 @@ Root_Size :: struct {
 expander_frame :: proc(e: ^Expander, doc: Document, state: string, stack: []i64, depth: int) -> (^Box, Root_Size) {
 	root := clone_node(doc.root).(^Box)
 	e.nodes += count_nodes(root)
-	picks := fields(state)
+	picks := strings.fields(state)
 	picked: [dynamic]State
-	for s in doc.states do if contains_string(picks[:], s.name) do append(&picked, s)
+	for s in doc.states do if slice.contains(picks[:], s.name) do append(&picked, s)
 
 	// What the states set on the frame's instances applies before those expand.
 	settings := make(map[string]Change)
@@ -210,7 +204,7 @@ expander_instance :: proc(
 
 		name := holder.slot.? or_else ""
 		target, found := slots[name]
-		if contains(name, "/") do target, found = nested_slot(root, inst.id, name)
+		if strings.contains(name, "/") do target, found = nested_slot(root, inst.id, name)
 		if !found || len(holder.children) == 0 do continue
 
 		content := new(Box)
@@ -246,14 +240,14 @@ expander_instance :: proc(
 // name with the nested instance's id path (41-2/footer): a box of that instance's own layers.
 nested_slot :: proc(root: ^Box, instance_id, name: string) -> (^Box, bool) {
 	i := strings.last_index(name, "/")
-	prefix, slot := concat(derived_id(instance_id, name[:i]), "/"), name[i + 1:]
+	prefix, slot := strings.concatenate({derived_id(instance_id, name[:i]), "/"}), name[i + 1:]
 
 	for v in all_nodes(root) {
 		box, ok := v.node.(^Box)
 		if !ok do continue
 
 		own, under := cut_prefix(box.id, prefix)
-		if under && !contains(own, "/") {
+		if under && !strings.contains(own, "/") {
 			if s, has := box.slot.?; has && s == slot do return box, true
 		}
 	}
@@ -312,16 +306,16 @@ placeholder :: proc(inst: ^Instance, reason: string) -> ^Box {
 	}
 
 	box.layout, box.align, box.justify, box.padding = .Column, .Center, .Center, Sides{8, 12, 8, 12}
-	box.name = concat(inst.name, " (", reason, ")")
+	box.name = strings.concatenate({inst.name, " (", reason, ")"})
 	if !inst.sized_w do box.w = fixed(160)
 	if !inst.sized_h do box.h = fixed(40)
 
 	typo := DEFAULT_TYPOGRAPHY
 	typo.font_size, typo.color = 12, Color{185, 28, 28, 255}
 	t := new(Text)
-	t.id, t.name, t.w, t.h = concat(inst.id, "/missing"), reason, SIZE_HUG, SIZE_HUG
+	t.id, t.name, t.w, t.h = strings.concatenate({inst.id, "/missing"}), reason, SIZE_HUG, SIZE_HUG
 	t.typography = typo
-	t.text = concat(inst.name, ": ", reason)
+	t.text = strings.concatenate({inst.name, ": ", reason})
 
 	box.children = make([dynamic]Node)
 	append(&box.children, t)
@@ -339,7 +333,7 @@ apply_props :: proc(root: ^Box, props: map[string]string, sig: Signature) -> ^Bo
 		n := v.node
 		b := base_of(n)
 		value, ok := props[b.prop]
-		if b.prop == "" || !ok || contains(b.id, "/") do continue
+		if b.prop == "" || !ok || strings.contains(b.id, "/") do continue
 
 		param, _ := sig_param(sig, b.prop)
 
@@ -418,7 +412,7 @@ slot_boxes :: proc(root: ^Box) -> map[string]^Box {
 
 	for v in all_nodes(root) {
 		box, ok := v.node.(^Box)
-		if !ok || contains(box.id, "/") do continue
+		if !ok || strings.contains(box.id, "/") do continue
 		if name, has := box.slot.?; has && name not_in slots do slots[name] = box
 	}
 
@@ -454,7 +448,7 @@ tree_instance :: proc(t: ^Tree, id: string) -> (^Instance, ^Located, string) {
 	found, err := tree_find(t, id)
 	if err != "" do return nil, nil, err
 	inst, ok := found.node.(^Instance)
-	if !ok do return nil, nil, errf("%s: %s is a %s", ERR_NOT_INSTANCE, id, type_of(found.node))
+	if !ok do return nil, nil, fmt.aprintf("%s: %s is a %s", ERR_NOT_INSTANCE, id, type_of(found.node))
 	return inst, found, ""
 }
 
@@ -478,7 +472,7 @@ merge_change :: proc(old, add: Change) -> Change {
 		old.state = merge_picks(before, picks)
 	}
 
-	if add.children != nil do old.children = clone_array(add.children)
+	if add.children != nil do old.children = slice.clone_to_dynamic(add.children[:])
 
 	if len(add.props) > 0 {
 		props := make(map[string]string)

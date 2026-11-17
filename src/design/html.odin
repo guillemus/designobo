@@ -1,6 +1,7 @@
 #+feature dynamic-literals
 package design
 
+import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
@@ -223,9 +224,9 @@ abrupt_comment_data_end :: proc(z: ^Tokenizer) -> int {
 	raw := z.buf[z.raw.start:z.raw.end]
 	if len(raw) >= 4 {
 		raw = raw[4:]
-		if has_suffix(raw, "--!") do return z.raw.end - 3
-		if has_suffix(raw, "--") do return z.raw.end - 2
-		if has_suffix(raw, "-") do return z.raw.end - 1
+		if strings.has_suffix(raw, "--!") do return z.raw.end - 3
+		if strings.has_suffix(raw, "--") do return z.raw.end - 2
+		if strings.has_suffix(raw, "-") do return z.raw.end - 1
 	}
 
 	return z.raw.end
@@ -610,17 +611,17 @@ token :: proc(z: ^Tokenizer) -> Token {
 	#partial switch z.tt {
 	case .Text, .Comment, .Doctype:
 		s := convert_newlines(z.buf[z.data.start:z.data.end])
-		if (z.convert_nul || z.tt == .Comment) && index_byte(s, 0) >= 0 do s = replace_all(s, "\x00", "�")
+		if (z.convert_nul || z.tt == .Comment) && strings.index_byte(s, 0) >= 0 do s = replace_nul(s)
 		if !z.text_is_raw do s = html_unescape(s, false)
 		t.data = s
 
 	case .Start_Tag, .Self_Closing, .End_Tag:
-		t.data = lower(replace_all(z.buf[z.data.start:z.data.end], "\x00", "�"))
+		t.data = lower(replace_nul(z.buf[z.data.start:z.data.end]))
 		if z.tt != .End_Tag && len(z.attr) > 0 {
 			t.attrs = make([dynamic]Html_Attr, 0, len(z.attr))
 			for a in z.attr {
-				key := lower(replace_all(z.buf[a[0].start:a[0].end], "\x00", "�"))
-				val := replace_all(z.buf[a[1].start:a[1].end], "\x00", "�")
+				key := lower(replace_nul(z.buf[a[0].start:a[0].end]))
+				val := replace_nul(z.buf[a[1].start:a[1].end])
 				append(&t.attrs, Html_Attr{key = key, val = html_unescape(convert_newlines(val), true)})
 			}
 		}
@@ -630,7 +631,7 @@ token :: proc(z: ^Tokenizer) -> Token {
 
 @(private = "file")
 convert_newlines :: proc(s: string) -> string {
-	if index_byte(s, '\r') < 0 do return s
+	if strings.index_byte(s, '\r') < 0 do return s
 
 	b := strings.builder_make()
 	for i := 0; i < len(s); i += 1 {
@@ -727,7 +728,7 @@ unescape_entity :: proc(s: string, attribute: bool) -> (rune, rune, int) {
 }
 
 html_unescape :: proc(s: string, attribute: bool) -> string {
-	first := index_byte(s, '&')
+	first := strings.index_byte(s, '&')
 	if first < 0 do return s
 	b := strings.builder_make()
 	strings.write_string(&b, s[:first])
@@ -798,9 +799,9 @@ stack_remove :: proc(s: ^[dynamic]^Html_Node, n: ^Html_Node) {
 }
 
 @(private = "file")
-in_list :: proc(s: string, list: ..string) -> bool {
-	for x in list do if s == x do return true
-	return false
+replace_nul :: proc(s: string) -> string {
+	out, _ := strings.replace_all(s, "\x00", "\uFFFD")
+	return out
 }
 
 @(private = "file")
@@ -878,7 +879,7 @@ generate_implied_end_tags :: proc(p: ^Parser, exceptions: ..string) {
 	loop: for ; i >= 0; i -= 1 {
 		n := p.oe[i]
 		if n.type != .Element do break
-		if in_list(n.data, "dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc") {
+		if slice.contains([]string{"dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"}, n.data) {
 			for e in exceptions do if n.data == e do break loop
 			continue
 		}
@@ -898,7 +899,7 @@ add_text :: proc(p: ^Parser, text: string) {
 	if text == "" do return
 	t := top(p)
 	if last := t.last_child; last != nil && last.type == .Text {
-		last.data = concat(last.data, text)
+		last.data = strings.concatenate({last.data, text})
 		return
 	}
 
@@ -922,13 +923,6 @@ attr_less :: proc(a, b: Html_Attr) -> bool {
 }
 
 @(private = "file")
-attrs_equal :: proc(a, b: []Html_Attr) -> bool {
-	if len(a) != len(b) do return false
-	for x, i in a do if x != b[i] do return false
-	return true
-}
-
-@(private = "file")
 add_formatting_element :: proc(p: ^Parser) {
 	tag := p.tok.data
 	add_element(p)
@@ -940,7 +934,7 @@ add_formatting_element :: proc(p: ^Parser) {
 	#reverse for n in p.afe {
 		if n.type == .Marker do break
 		if n.type != .Element || n.namespace != "" || n.data != tag do continue
-		if !attrs_equal(n.attrs[:], t.attrs[:]) do continue
+		if !slice.equal(n.attrs[:], t.attrs[:]) do continue
 		identical += 1
 		if identical >= 3 do stack_remove(&p.afe, n)
 	}
@@ -1073,9 +1067,9 @@ is_special :: proc(n: ^Html_Node) -> bool {
 	case "", "html":
 		for s in SPECIAL do if s == n.data do return true
 	case "math":
-		return in_list(n.data, "mi", "mo", "mn", "ms", "mtext", "annotation-xml")
+		return slice.contains([]string{"mi", "mo", "mn", "ms", "mtext", "annotation-xml"}, n.data)
 	case "svg":
-		return in_list(n.data, "foreignObject", "desc", "title")
+		return slice.contains([]string{"foreignObject", "desc", "title"}, n.data)
 	}
 	return false
 }
@@ -1086,18 +1080,18 @@ html_integration_point :: proc(n: ^Html_Node) -> bool {
 	case "math":
 		if n.data == "annotation-xml" {
 			for a in n.attrs {
-				if a.key == "encoding" && (equal_fold(a.val, "text/html") || equal_fold(a.val, "application/xhtml+xml")) do return true
+				if a.key == "encoding" && (strings.equal_fold(a.val, "text/html") || strings.equal_fold(a.val, "application/xhtml+xml")) do return true
 			}
 		}
 	case "svg":
-		return in_list(n.data, "desc", "foreignObject", "title")
+		return slice.contains([]string{"desc", "foreignObject", "title"}, n.data)
 	}
 	return false
 }
 
 @(private = "file")
 mathml_text_integration_point :: proc(n: ^Html_Node) -> bool {
-	return n.namespace == "math" && in_list(n.data, "mi", "mo", "mn", "ms", "mtext")
+	return n.namespace == "math" && slice.contains([]string{"mi", "mo", "mn", "ms", "mtext"}, n.data)
 }
 
 @(private = "file")
@@ -1265,20 +1259,22 @@ adjust_attribute_names :: proc(attrs: []Html_Attr, math: bool) {
 adjust_foreign_attributes :: proc(attrs: []Html_Attr) {
 	for &a in attrs {
 		if a.key == "" || a.key[0] != 'x' do continue
-		if in_list(
+		if slice.contains(
+			[]string {
+				"xlink:actuate",
+				"xlink:arcrole",
+				"xlink:href",
+				"xlink:role",
+				"xlink:show",
+				"xlink:title",
+				"xlink:type",
+				"xml:lang",
+				"xml:space",
+				"xmlns:xlink",
+			},
 			a.key,
-			"xlink:actuate",
-			"xlink:arcrole",
-			"xlink:href",
-			"xlink:role",
-			"xlink:show",
-			"xlink:title",
-			"xlink:type",
-			"xml:lang",
-			"xml:space",
-			"xmlns:xlink",
 		) {
-			j := index_byte(a.key, ':')
+			j := strings.index_byte(a.key, ':')
 			a.namespace, a.key = a.key[:j], a.key[j + 1:]
 		}
 	}
@@ -1306,7 +1302,7 @@ in_foreign_content :: proc(p: ^Parser) -> bool {
 parse_foreign_content :: proc(p: ^Parser) -> bool {
 	#partial switch p.tok.type {
 	case .Text:
-		add_text(p, replace_all(p.tok.data, "\x00", "�"))
+		add_text(p, replace_nul(p.tok.data))
 	case .Comment:
 		n := new(Html_Node)
 		n.type, n.data = .Comment, p.tok.data
@@ -1317,7 +1313,7 @@ parse_foreign_content :: proc(p: ^Parser) -> bool {
 		for x in BREAKOUT do if x == p.tok.data do b = true
 
 		if p.tok.data == "font" {
-			for a in p.tok.attrs do if in_list(a.key, "color", "face", "size") {
+			for a in p.tok.attrs do if slice.contains([]string{"color", "face", "size"}, a.key) {
 				b = true
 				break
 			}
@@ -1354,13 +1350,13 @@ parse_foreign_content :: proc(p: ^Parser) -> bool {
 		}
 
 	case .End_Tag:
-		if equal_fold(top(p).data, p.tok.data) {
+		if strings.equal_fold(top(p).data, p.tok.data) {
 			pop(p)
 			return true
 		}
 
 		#reverse for n, i in p.oe {
-			if equal_fold(n.data, p.tok.data) {
+			if strings.equal_fold(n.data, p.tok.data) {
 				resize(&p.oe, i)
 				return true
 			}
@@ -1385,8 +1381,8 @@ text_mode :: proc(p: ^Parser) -> bool {
 	case .Text:
 		d := p.tok.data
 		if n := top(p); n.data == "textarea" && n.first_child == nil {
-			d = cut_prefix(d, "\r") or_else d
-			d = cut_prefix(d, "\n") or_else d
+			d = strings.trim_prefix(d, "\r")
+			d = strings.trim_prefix(d, "\n")
 		}
 		if d != "" do add_text(p, d)
 		return true
@@ -1419,11 +1415,11 @@ in_body :: proc(p: ^Parser) -> bool {
 		d := p.tok.data
 		if n := top(p); (n.data == "pre" || n.data == "listing") && n.namespace == "" && n.first_child == nil {
 			// Ignore a newline at the start of a <pre> block.
-			d = cut_prefix(d, "\r") or_else d
-			d = cut_prefix(d, "\n") or_else d
+			d = strings.trim_prefix(d, "\r")
+			d = strings.trim_prefix(d, "\n")
 		}
 
-		d = replace_all(d, "\x00", "")
+		d, _ = strings.remove_all(d, "\x00")
 		if d == "" do return true
 		reconstruct_active_formatting(p)
 		add_text(p, d)
@@ -1444,7 +1440,8 @@ in_body :: proc(p: ^Parser) -> bool {
 		     "th",
 		     "thead",
 		     "tr":
-			if !in_list(tag, "html", "body", "frameset", "head", "frame") && in_scope(p, .Table, "table") {
+			if !slice.contains([]string{"html", "body", "frameset", "head", "frame"}, tag) &&
+			   in_scope(p, .Table, "table") {
 				table_start_tag(p)
 			}
 
@@ -1487,7 +1484,7 @@ in_body :: proc(p: ^Parser) -> bool {
 			add_element(p)
 		case "h1", "h2", "h3", "h4", "h5", "h6":
 			pop_until(p, .Button, "p")
-			if n := top(p); in_list(n.data, "h1", "h2", "h3", "h4", "h5", "h6") && n.namespace == "" do pop(p)
+			if n := top(p); slice.contains([]string{"h1", "h2", "h3", "h4", "h5", "h6"}, n.data) && n.namespace == "" do pop(p)
 			add_element(p)
 
 		case "pre", "listing", "plaintext":
@@ -1503,7 +1500,7 @@ in_body :: proc(p: ^Parser) -> bool {
 			#reverse for n, i in p.oe {
 				if tag == "li" ? n.data == "li" : (n.data == "dd" || n.data == "dt") {
 					resize(&p.oe, i)
-				} else if in_list(n.data, "address", "div", "p") || !is_special(n) {
+				} else if slice.contains([]string{"address", "div", "p"}, n.data) || !is_special(n) {
 					continue
 				}
 				break
@@ -1712,7 +1709,7 @@ table_start_tag :: proc(p: ^Parser) {
 		add_child(p, n)
 	}
 	clear_to :: proc(p: ^Parser, tags: ..string) {
-		for len(p.oe) > 1 && !in_list(top(p).data, ..tags) do pop(p)
+		for len(p.oe) > 1 && !slice.contains(tags, top(p).data) do pop(p)
 	}
 	switch tag {
 	case "caption", "colgroup", "col", "tbody", "tfoot", "thead":
@@ -1964,7 +1961,7 @@ escape_comment :: proc(b: ^strings.Builder, s: string) {
 @(private = "file")
 child_text_literal :: proc(n: ^Html_Node) -> bool {
 	if n.namespace != "" do return false
-	if !in_list(n.data, "iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "xmp") do return false
+	if !slice.contains([]string{"iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "xmp"}, n.data) do return false
 
 	for a := n.parent; a != nil; a = a.parent {
 		if a.namespace != "" {
@@ -2022,7 +2019,7 @@ render1 :: proc(b: ^strings.Builder, n: ^Html_Node, stop: ^bool) -> string {
 	}
 
 	if html_is_void(n.data) {
-		if n.first_child != nil do return errf("html: void element <%s> has child nodes", n.data)
+		if n.first_child != nil do return fmt.aprintf("html: void element <%s> has child nodes", n.data)
 		strings.write_string(b, "/>")
 		return ""
 	}
@@ -2030,7 +2027,10 @@ render1 :: proc(b: ^strings.Builder, n: ^Html_Node, stop: ^bool) -> string {
 	strings.write_byte(b, '>')
 
 	if c := n.first_child;
-	   c != nil && c.type == .Text && has_prefix(c.data, "\n") && in_list(n.data, "pre", "listing", "textarea") {
+	   c != nil &&
+	   c.type == .Text &&
+	   strings.has_prefix(c.data, "\n") &&
+	   slice.contains([]string{"pre", "listing", "textarea"}, n.data) {
 		strings.write_byte(b, '\n')
 	}
 

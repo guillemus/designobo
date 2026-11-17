@@ -31,10 +31,10 @@ tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) 
 
 	// Instances are described with the state and props the state gives them, as it draws them.
 	settings := make(map[string]Change)
-	picks := fields(state)
+	picks := strings.fields(state)
 
 	for s in doc.states {
-		if contains_string(picks[:], s.name) {
+		if slice.contains(picks[:], s.name) {
 			for id, change in settings_of(s.changes) do settings[id] = merge_change(settings[id], change)
 		}
 	}
@@ -95,15 +95,15 @@ summarize :: proc(n: Node, depth: int, data: rawptr, annotate: proc(s: ^Summary,
 		type = type_of(n),
 	}
 	if b.prop != "" {
-		append(&s.marks, concat("prop ", b.prop))
+		append(&s.marks, strings.concatenate({"prop ", b.prop}))
 	}
 
 	if box, ok := n.(^Box); ok {
-		if name, has := box.slot.?; has do append(&s.marks, trim_space(concat("slot ", name)))
+		if name, has := box.slot.?; has do append(&s.marks, strings.trim_space(strings.concatenate({"slot ", name})))
 	}
 
 	if b.hidden do append(&s.marks, "hidden")
-	if b.to != "" do append(&s.marks, concat("to ", b.to))
+	if b.to != "" do append(&s.marks, strings.concatenate({"to ", b.to}))
 	if annotate != nil do annotate(&s, data)
 	if b.w.mode == .Fixed do s.w = b.w.px
 	if b.h.mode == .Fixed do s.h = b.h.px
@@ -120,11 +120,11 @@ summarize :: proc(n: Node, depth: int, data: rawptr, annotate: proc(s: ^Summary,
 // summary_string is the summary as indented lines, one node each.
 summary_string :: proc(s: Summary) -> string {
 	rec :: proc(out: ^strings.Builder, s: Summary, indent: int) {
-		fmt.sbprintf(out, "%s%s %s %s", repeat("  ", indent), s.type, s.id, quote(s.name))
-		if s.w != nil || s.h != nil do strings.write_string(out, concat(" ", summary_size(s.w), "×", summary_size(s.h)))
-		if s.text != "" && s.text != s.name do strings.write_string(out, concat(" ", quote(s.text)))
-		if s.instance != "" do strings.write_string(out, concat(" → ", s.instance))
-		if len(s.marks) > 0 do strings.write_string(out, concat(" [", strings.join(s.marks[:], ", "), "]"))
+		fmt.sbprintf(out, "%s%s %s %q", strings.repeat("  ", indent), s.type, s.id, s.name)
+		if s.w != nil || s.h != nil do strings.write_string(out, strings.concatenate({" ", summary_size(s.w), "×", summary_size(s.h)}))
+		if s.text != "" && s.text != s.name do fmt.sbprintf(out, " %q", s.text)
+		if s.instance != "" do strings.write_string(out, strings.concatenate({" → ", s.instance}))
+		if len(s.marks) > 0 do strings.write_string(out, strings.concatenate({" [", strings.join(s.marks[:], ", "), "]"}))
 
 		if s.child_count == 1 && len(s.children) == 0 {
 			strings.write_string(out, " (1 child)")
@@ -141,7 +141,7 @@ summary_string :: proc(s: Summary) -> string {
 }
 
 summary_size :: proc(v: Maybe(f64)) -> string {
-	if x, ok := v.?; ok do return format_number(x)
+	if x, ok := v.?; ok do return css_format_number(x)
 	return "?"
 }
 
@@ -221,7 +221,7 @@ image_urls :: proc(doc: Document) -> [dynamic]string {
 	urls: [dynamic]string
 
 	add :: proc(urls: ^[dynamic]string, url: string) {
-		if url != "" && !contains_string(urls[:], url) do append(urls, url)
+		if url != "" && !slice.contains(urls[:], url) do append(urls, url)
 	}
 
 	for v in all_nodes(doc.root) {

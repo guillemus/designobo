@@ -49,7 +49,7 @@ Copied :: struct {
 // new_document creates a frame for a file that already exists; every node id carries the file
 // id. Styles are CSS as in update_styles; width and height default to 1440×900.
 new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [dynamic]Warning, string) {
-	if file_id <= 0 do return {}, nil, errf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
+	if file_id <= 0 do return {}, nil, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
 	name := clean_name(name)
 	if name == "" do name = "Frame"
@@ -75,7 +75,7 @@ new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [
 // with_file_id moves a document to another frame file, as when the file is duplicated: every
 // id keeps its number with the new file id. Instances of components moved too follow them.
 with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil) -> (Document, string) {
-	if file_id <= 0 do return {}, errf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
+	if file_id <= 0 do return {}, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
 	out := clone_document(doc)
 	ids := make(map[string]string)
@@ -157,7 +157,7 @@ tree_besides :: proc(t: ^Tree, id: string, offset: int) -> (^Box, ^Located, int,
 	if err != "" do return nil, nil, 0, err
 
 	if sibling.holder != nil {
-		return nil, nil, 0, errf(
+		return nil, nil, 0, fmt.aprintf(
 			"%s: %s holds what instance %s puts in a slot; write into it instead",
 			ERR_INVALID_MOVE,
 			id,
@@ -166,7 +166,7 @@ tree_besides :: proc(t: ^Tree, id: string, offset: int) -> (^Box, ^Located, int,
 	}
 
 	if sibling.parent == nil {
-		return nil, nil, 0, errf(
+		return nil, nil, 0, fmt.aprintf(
 			"%s: %s is the frame root, which has no siblings; target it as the parent",
 			ERR_ROOT,
 			id,
@@ -231,11 +231,11 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	if err != "" do return {}, {}, err
 
 	if found.holder != nil {
-		return {}, {}, errf("%s: %s holds what instance %s puts in a slot; replace its children, or the instance", ERR_INVALID_MOVE, node_id, found.holder.id)
+		return {}, {}, fmt.aprintf("%s: %s holds what instance %s puts in a slot; replace its children, or the instance", ERR_INVALID_MOVE, node_id, found.holder.id)
 	}
 
 	if found.parent == nil {
-		return {}, {}, concat(ERR_ROOT, ": the frame root cannot be replaced; write its children with insert, or change it with update_styles")
+		return {}, {}, strings.concatenate({ERR_ROOT, ": the frame root cannot be replaced; write its children with insert, or change it with update_styles"})
 	}
 
 	ws := new(Warnings)
@@ -291,7 +291,7 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 	for key, raw in styles {
 		prop := normalize_prop(key)
 		if prop == "" do return nil, "style names cannot be empty"
-		value := trim_space(raw)
+		value := strings.trim_space(raw)
 		append(&updates, Style_Update{prop, value})
 	}
 
@@ -345,7 +345,7 @@ merge_decls :: proc(current: []Decl, updates: []Style_Update, hidden: bool, sc: 
 		if u.prop == "display" && !direction do append(&removed, "flex-direction")
 
 		kept := make([dynamic]Decl, 0, len(merged))
-		for d in merged do if !contains_string(removed[:], d.prop) do append(&kept, d)
+		for d in merged do if !slice.contains(removed[:], d.prop) do append(&kept, d)
 		merged = kept
 
 		if u.value != "" {
@@ -358,7 +358,7 @@ merge_decls :: proc(current: []Decl, updates: []Style_Update, hidden: bool, sc: 
 
 node_scope :: proc(ws: ^Warnings, n: Node) -> Scope {
 	b := base_of(n)
-	return Scope{ws = ws, element = fmt.aprintf("%s %s %s", type_of(n), b.id, quote(b.name))}
+	return Scope{ws = ws, element = fmt.aprintf("%s %s %q", type_of(n), b.id, b.name)}
 }
 
 // update_styles applies CSS properties to nodes with the same mapping as HTML writes. An empty
@@ -376,7 +376,7 @@ update_styles :: proc(
 ) {
 	updates, err := style_updates(styles)
 	if err != "" do return {}, {}, err
-	if len(node_ids) == 0 do return {}, {}, concat(ERR_UNKNOWN_NODE, ": no node ids given")
+	if len(node_ids) == 0 do return {}, {}, strings.concatenate({ERR_UNKNOWN_NODE, ": no node ids given"})
 
 	show: Maybe(bool)
 	updates, show = display_updates(updates[:], check)
@@ -390,7 +390,7 @@ update_styles :: proc(
 		if ferr != "" do return {}, {}, ferr
 
 		if found.holder != nil {
-			return {}, {}, errf("%s: %s holds what instance %s puts in a slot and takes no styles; style the component's slot", ERR_INVALID_MOVE, id, found.holder.id)
+			return {}, {}, fmt.aprintf("%s: %s holds what instance %s puts in a slot and takes no styles; style the component's slot", ERR_INVALID_MOVE, id, found.holder.id)
 		}
 
 		sc := node_scope(ws, found.node)
@@ -468,7 +468,7 @@ display_updates :: proc(updates: []Style_Update, explicit: bool) -> ([dynamic]St
 
 	for u in updates {
 		if u.prop == "display" {
-			value := lower(trim_space(u.value))
+			value := lower(strings.trim_space(u.value))
 			switch {
 			case value == "none":
 				show = false
@@ -566,7 +566,7 @@ rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
 
 	case ^Text:
 		t := new(Text)
-		t.base, t.text, t.spans = base, v.text, clone_array(v.spans)
+		t.base, t.text, t.spans = base, v.text, slice.clone_to_dynamic(v.spans[:])
 		apply_text(st, t, ctx, sc)
 		return t
 
@@ -619,8 +619,8 @@ resize_svg :: proc(markup: string, w, h: f64) -> string {
 	if err != "" || len(nodes) != 1 || nodes[0].data != "svg" do return markup
 
 	root := nodes[0]
-	set_attr(&root.attrs, "width", format_number(w))
-	set_attr(&root.attrs, "height", format_number(h))
+	set_attr(&root.attrs, "width", css_format_number(w))
+	set_attr(&root.attrs, "height", css_format_number(h))
 
 	s := strings.builder_make()
 	if rerr := html_render(&s, root); rerr != "" do return markup
@@ -633,7 +633,7 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 	w, h := w, h
 
 	for u in updates {
-		fit := has_suffix(u.value, "fit-content") || u.value == "max-content" || u.value == "min-content"
+		fit := strings.has_suffix(u.value, "fit-content") || u.value == "max-content" || u.value == "min-content"
 
 		switch {
 		case u.value == "":
@@ -677,14 +677,14 @@ rebuild_root :: proc(old, root: ^Box, sc: Scope, hug_w, hug_h, visible: bool) ->
 				side.name,
 				"",
 				"frames have a fixed size, or fit-content to make instances hug",
-				concat("set ", side.name, " in px, such as 1440px"),
+				strings.concatenate({"set ", side.name, " in px, such as 1440px"}),
 			)
 			side.dst^ = side.was^
 			continue
 		}
 
 		if side.dst.px < 1 || side.dst.px > MAX_FRAME_SIDE {
-			warn(sc, side.name, px(side.dst.px), fmt.aprintf("frames are 1 to %dpx", MAX_FRAME_SIDE), "")
+			warn(sc, side.name, css_px(side.dst.px), fmt.aprintf("frames are 1 to %dpx", MAX_FRAME_SIDE), "")
 			side.dst^ = side.was^
 			continue
 		}
@@ -773,7 +773,7 @@ inherit_change :: proc(t: ^Text, old_in, new_in: Inherited, force: Text_Props) {
 	if follows(t, force, .Italic, typo.italic == was.italic) do typo.italic = now.italic
 	if follows(t, force, .Letter_Spacing, typo.letter_spacing == was.letter_spacing) do typo.letter_spacing = now.letter_spacing
 	if follows(t, force, .Text_Align, typo.text_align == was.text_align) do typo.text_align = now.text_align
-	if follows(t, force, .Decoration, decoration_equal(typo.decoration, was.decoration)) do typo.decoration = now.decoration
+	if follows(t, force, .Decoration, typo.decoration == was.decoration) do typo.decoration = now.decoration
 	if follows(t, force, .Font_Features, typo.font_features == was.font_features) do typo.font_features = now.font_features
 
 	old_size := typo.font_size
@@ -828,7 +828,7 @@ normalize_spans :: proc(t: ^Text) {
 
 	for span in t.spans {
 		if n := len(spans); n > 0 && same_format(spans[n - 1], span) {
-			spans[n - 1].text = concat(spans[n - 1].text, span.text)
+			spans[n - 1].text = strings.concatenate({spans[n - 1].text, span.text})
 			continue
 		}
 
@@ -863,7 +863,7 @@ set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Docum
 	}
 
 	text, ok := found.node.(^Text)
-	if !ok do return {}, nil, errf("%s: %s is a %s; set_text only changes text nodes", ERR_NOT_TEXT, node_id, type_of(found.node))
+	if !ok do return {}, nil, fmt.aprintf("%s: %s is a %s; set_text only changes text nodes", ERR_NOT_TEXT, node_id, type_of(found.node))
 
 	ws := new(Warnings)
 	derived := has_derived_name(text)
@@ -899,9 +899,9 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 	if err != "" do return {}, err
 
 	text, ok := found.node.(^Text)
-	if !ok do return {}, errf("%s: %s is a %s", ERR_NOT_TEXT, node_id, type_of(found.node))
+	if !ok do return {}, fmt.aprintf("%s: %s is a %s", ERR_NOT_TEXT, node_id, type_of(found.node))
 	// A save retried after its answer was lost finds its own text.
-	if current := plain_text(text); current != was && current != content do return {}, errf("%s: %s", ERR_TEXT_CHANGED, node_id)
+	if current := plain_text(text); current != was && current != content do return {}, fmt.aprintf("%s: %s", ERR_TEXT_CHANGED, node_id)
 	// Text emptied on the canvas goes, like in Figma, in the same save and undo step.
 	if content == "" {
 		next, _, derr := delete_nodes(doc, {node_id})
@@ -959,9 +959,9 @@ delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]s
 		if err != "" do return {}, nil, err
 
 		if found.holder != nil {
-			return {}, nil, errf("%s: %s holds what instance %s puts in a slot; delete its children", ERR_INVALID_MOVE, id, found.holder.id)
+			return {}, nil, fmt.aprintf("%s: %s holds what instance %s puts in a slot; delete its children", ERR_INVALID_MOVE, id, found.holder.id)
 		}
-		if found.parent == nil do return {}, nil, concat(ERR_ROOT, ": the frame root cannot be deleted; delete the frame itself")
+		if found.parent == nil do return {}, nil, strings.concatenate({ERR_ROOT, ": the frame root cannot be deleted; delete the frame itself"})
 
 		for v in all_nodes(found.node) {
 			removed[base_of(v.node).id] = true
@@ -984,11 +984,11 @@ duplicate :: proc(doc: Document, node_id: string, target: Maybe(Target)) -> (Doc
 	dest, ok := target.?
 	if !ok {
 		if !located_is_root(found) && found.parent == nil {
-			return {}, {}, errf("%s: %s holds what an instance puts in a slot", ERR_INVALID_MOVE, node_id)
+			return {}, {}, fmt.aprintf("%s: %s holds what an instance puts in a slot", ERR_INVALID_MOVE, node_id)
 		}
 
 		if found.parent == nil {
-			return {}, {}, concat(ERR_ROOT, ": to copy a whole frame duplicate its file; to copy its content give a parent")
+			return {}, {}, strings.concatenate({ERR_ROOT, ": to copy a whole frame duplicate its file; to copy its content give a parent"})
 		}
 		dest = After_Node{node_id}
 	}
@@ -1053,15 +1053,15 @@ move :: proc(doc: Document, node_id: string, target: Target) -> (Document, strin
 	found, err := tree_find(t, node_id)
 	if err != "" do return {}, err
 	if found.parent == nil {
-		return {}, errf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
+		return {}, fmt.aprintf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
 	}
 
 	target_id := target_node_id(target)
-	if target_id == node_id do return {}, errf("%s: %s cannot be moved relative to itself", ERR_INVALID_MOVE, node_id)
+	if target_id == node_id do return {}, fmt.aprintf("%s: %s cannot be moved relative to itself", ERR_INVALID_MOVE, node_id)
 	parent, loc, _, rerr := tree_resolve(t, target)
 	if rerr != "" do return {}, rerr
-	if box, ok := found.node.(^Box); ok && (parent == box || is_ancestor(box, loc)) {
-		return {}, errf("%s: %s cannot be moved into its own descendant %s", ERR_INVALID_MOVE, node_id, target_id)
+	if box, ok := found.node.(^Box); ok && (parent == box || slice.contains(loc.path, box)) {
+		return {}, fmt.aprintf("%s: %s cannot be moved into its own descendant %s", ERR_INVALID_MOVE, node_id, target_id)
 	}
 	if depth := len(loc.path) + 1 + subtree_depth(found.node); depth > MAX_DEPTH {
 		return {}, err_limit("nodes would nest %d levels deep, over the limit of %d", depth, MAX_DEPTH)
@@ -1086,14 +1086,14 @@ move :: proc(doc: Document, node_id: string, target: Target) -> (Document, strin
 move_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Document, Document, Copied, string) {
 	src := src
 	if doc_file_id(src) == doc_file_id(dst) {
-		return {}, {}, {}, errf("%s: both nodes are in frame %d; use a move within it", ERR_INVALID_MOVE, doc_file_id(src))
+		return {}, {}, {}, fmt.aprintf("%s: both nodes are in frame %d; use a move within it", ERR_INVALID_MOVE, doc_file_id(src))
 	}
 
 	t := index_tree(&src)
 	found, err := tree_find(t, node_id)
 	if err != "" do return {}, {}, {}, err
 	if found.parent == nil {
-		return {}, {}, {}, errf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
+		return {}, {}, {}, fmt.aprintf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
 	}
 
 	new_dst, copied, derr := duplicate_to(src, dst, node_id, target)

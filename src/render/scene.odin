@@ -488,7 +488,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 
 	i := find_frame(frame_id(&fr))
 	if i >= 0 && armed {
-		flash_diff(&st.frames[i], &fr)
+		flash_changed(node_hashes(&st.frames[i]), &fr)
 	}
 
 	if i >= 0 {

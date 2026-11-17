@@ -2,6 +2,7 @@
 package design
 
 import "core:fmt"
+import "core:strings"
 
 // CSS grid: a box with .Grid layout sizes its columns and rows from grid.columns and grid.rows
 // and places its children in their cells, as browsers do (render/grid.odin). The CSS is kept as
@@ -35,7 +36,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			c.sc,
 			d.prop,
 			d.value,
-			concat(keyword(d), " is not supported"),
+			strings.concatenate({keyword(d), " is not supported"}),
 			"write the tracks, such as repeat(3, 1fr)",
 		)
 		return nil, false
@@ -47,9 +48,9 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 
 	for i := 0; i < len(tokens); i += 1 {
 		token := tokens[i]
-		if has_prefix(token, "[") {
+		if strings.has_prefix(token, "[") {
 			named = true
-			for !has_suffix(tokens[i], "]") && i + 1 < len(tokens) do i += 1
+			for !strings.has_suffix(tokens[i], "]") && i + 1 < len(tokens) do i += 1
 			continue
 		}
 
@@ -64,7 +65,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 		count, inner, _ := cut_top(args, ',')
 		repeated: [dynamic]Track
 		for part in split_top(inner, ' ') {
-			if has_prefix(part, "[") || has_suffix(part, "]") {
+			if strings.has_prefix(part, "[") || strings.has_suffix(part, "]") {
 				named = true
 				continue
 			}
@@ -78,7 +79,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			return nil, false
 		}
 
-		count = lower(trim_space(count))
+		count = lower(strings.trim_space(count))
 		if count == "auto-fill" || count == "auto-fit" {
 			repeat_once := false
 			switch {
@@ -87,7 +88,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 					c.sc,
 					d.prop,
 					d.value,
-					concat("repeat(", count, ") only repeats columns; the rows were written once"),
+					strings.concatenate({"repeat(", count, ") only repeats columns; the rows were written once"}),
 					"write the rows, or use grid-auto-rows",
 				)
 
@@ -96,7 +97,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 					c.sc,
 					d.prop,
 					d.value,
-					concat("only one repeat(", count, ") is supported; the others were written once"),
+					strings.concatenate({"only one repeat(", count, ") is supported; the others were written once"}),
 					"",
 				)
 
@@ -106,8 +107,8 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 						c.sc,
 						d.prop,
 						d.value,
-						concat("repeat(", count, ") repeats one track here; the first was used"),
-						concat("write repeat(", count, ", minmax(200px, 1fr))"),
+						strings.concatenate({"repeat(", count, ") repeats one track here; the first was used"}),
+						strings.concatenate({"write repeat(", count, ", minmax(200px, 1fr))"}),
 					)
 					resize(&repeated, 1)
 				}
@@ -131,7 +132,7 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			continue
 		}
 
-		n, ok := atoi(count)
+		n, ok := css_int(count)
 		if !ok || n < 1 {
 			bad(c, d, "write repeat(3, 1fr)")
 			return nil, false
@@ -186,7 +187,7 @@ computer_track :: proc(c: ^Computer, d: Decl, token: string) -> (Track, bool) {
 }
 
 track_size :: proc(c: ^Computer, token: string) -> (Track_Size, bool) {
-	v := lower(trim_space(token))
+	v := lower(strings.trim_space(token))
 	switch v {
 	case "auto":
 		return Track_Size{unit = .Auto}, true
@@ -201,7 +202,7 @@ track_size :: proc(c: ^Computer, token: string) -> (Track_Size, bool) {
 	}
 
 	if number, ok := cut_suffix(v, "fr"); ok {
-		fr, fok := parse_number(number)
+		fr, fok := css_number(number)
 		return Track_Size{.Fr, round4(fr)}, fok && fr >= 0 && fr <= 1000
 	}
 	if pct, ok := is_percent(v); ok do return Track_Size{.Percent, round4(pct)}, pct >= 0
@@ -218,7 +219,7 @@ track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
 	percent := false
 
 	for part in split_top(args, ',') {
-		if _, ok := is_percent(trim_space(part)); ok {
+		if _, ok := is_percent(strings.trim_space(part)); ok {
 			percent = true
 			continue
 		}
@@ -235,7 +236,7 @@ track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
 // grid_line reads grid-column-start and its kin into place: a line number, or span N.
 grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 	v := keyword(d)
-	start := has_suffix(d.prop, "-start")
+	start := strings.has_suffix(d.prop, "-start")
 
 	if v == "auto" {
 		if start do place.start = 0
@@ -243,12 +244,12 @@ grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 		return true
 	}
 
-	words := fields(v)[:]
+	words := strings.fields(v)[:]
 	span := len(words) == 2 && words[0] == "span"
 	if span do words = words[1:]
 	if len(words) == 0 do return false
 
-	n, ok := atoi(words[0])
+	n, ok := css_int(words[0])
 	if len(words) != 1 || !ok || n == 0 || span && n < 1 || n > MAX_TRACKS || n < -MAX_TRACKS {
 		if !ok && len(words) == 1 {
 			warn(
@@ -279,27 +280,31 @@ grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
 // expand_grid_place splits grid-column or grid-row, "start / end", into its longhands.
 expand_grid_place :: proc(prop, value: string) -> [dynamic]Decl {
 	start, end, found := cut(value, "/")
-	start = trim_space(start)
+	start = strings.trim_space(start)
 
 	if !found {
 		end = "auto"
 		// A lone name stands for both lines; a number or a span only for the start.
-		if _, ok := atoi(start); !ok && !has_prefix(lower(start), "span") do end = start
+		if _, ok := css_int(start); !ok && !strings.has_prefix(lower(start), "span") do end = start
 	}
 
 	out: [dynamic]Decl
-	append(&out, Decl{concat(prop, "-start"), start}, Decl{concat(prop, "-end"), trim_space(end)})
+	append(
+		&out,
+		Decl{strings.concatenate({prop, "-start"}), start},
+		Decl{strings.concatenate({prop, "-end"}), strings.trim_space(end)},
+	)
 	return out
 }
 
 // expand_grid_area splits grid-area, "row-start / column-start / row-end / column-end".
 expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	parts: [dynamic]string
-	for part in split(d.value, "/") do append(&parts, trim_space(part))
+	for part in strings.split(d.value, "/") do append(&parts, strings.trim_space(part))
 
 	if len(parts) == 1 {
-		if _, ok := atoi(parts[0]); !ok && !has_prefix(lower(parts[0]), "span") {
-			if equal_fold(parts[0], "auto") {
+		if _, ok := css_int(parts[0]); !ok && !strings.has_prefix(lower(parts[0]), "span") {
+			if strings.equal_fold(parts[0], "auto") {
 				clear(&parts)
 				append(&parts, "auto", "auto", "auto", "auto")
 			} else {
@@ -426,9 +431,9 @@ grid_css :: proc(f: ^Box) -> [dynamic]Decl {
 	if f.grid.auto_rows != {} do append(&decls, Decl{"grid-auto-rows", track_css(f.grid.auto_rows)})
 
 	if row_gap, ok := f.grid.row_gap.?; ok {
-		append(&decls, Decl{"gap", concat(px(row_gap), " ", px(f.gap))})
+		append(&decls, Decl{"gap", strings.concatenate({css_px(row_gap), " ", css_px(f.gap)})})
 	} else if f.gap != 0 {
-		append(&decls, Decl{"gap", px(f.gap)})
+		append(&decls, Decl{"gap", css_px(f.gap)})
 	}
 	if f.grid.justify_items != .Stretch do append(&decls, Decl{"justify-items", grid_align_css(f.grid.justify_items)})
 	if align, ok := f.grid.align_content.?; ok do append(&decls, Decl{"align-content", grid_justify_css(align)})
@@ -452,18 +457,18 @@ tracks_css :: proc(tracks: []Track) -> string {
 		i += n
 	}
 
-	return join(parts[:], " ")
+	return strings.join(parts[:], " ")
 }
 
 track_css :: proc(t: Track) -> string {
 	size := track_size_css(t.max)
-	if t.min != t.max do size = concat("minmax(", track_size_css(t.min), ", ", size, ")")
+	if t.min != t.max do size = strings.concatenate({"minmax(", track_size_css(t.min), ", ", size, ")"})
 
 	switch t.repeat {
 	case .Fill:
-		return concat("repeat(auto-fill, ", size, ")")
+		return strings.concatenate({"repeat(auto-fill, ", size, ")"})
 	case .Fit:
-		return concat("repeat(auto-fit, ", size, ")")
+		return strings.concatenate({"repeat(auto-fit, ", size, ")"})
 	case .None:
 	}
 
@@ -473,9 +478,9 @@ track_css :: proc(t: Track) -> string {
 track_size_css :: proc(s: Track_Size) -> string {
 	#partial switch s.unit {
 	case .Px:
-		return px(s.value)
+		return css_px(s.value)
 	case .Percent, .Fr:
-		return concat(format_number(s.value), TRACK_UNIT_NAMES[s.unit])
+		return strings.concatenate({css_format_number(s.value), TRACK_UNIT_NAMES[s.unit]})
 	}
 
 	return TRACK_UNIT_NAMES[s.unit]
@@ -504,11 +509,11 @@ grid_justify_css :: proc(j: Justify) -> string {
 // grid_place_css writes grid-column or grid-row; empty for auto.
 grid_place_css :: proc(p: Grid_Place) -> string {
 	start, end := "auto", "auto"
-	if p.start != 0 do start = itoa(p.start)
-	if p.end != 0 do end = itoa(p.end)
+	if p.start != 0 do start = fmt.aprintf("%d", p.start)
+	if p.end != 0 do end = fmt.aprintf("%d", p.end)
 
 	if p.span > 1 {
-		span := concat("span ", itoa(p.span))
+		span := strings.concatenate({"span ", fmt.aprintf("%d", p.span)})
 		switch {
 		case p.start == 0 && p.end == 0:
 			return span
@@ -524,5 +529,5 @@ grid_place_css :: proc(p: Grid_Place) -> string {
 		return start
 	}
 
-	return concat(start, " / ", end)
+	return strings.concatenate({start, " / ", end})
 }

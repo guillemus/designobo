@@ -16,12 +16,12 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 	supported := make(map[string]bool)
 	for p in BOX_PROPS do supported[p] = true
 	for p in TEXT_PROPS do supported[p] = true
-	for side in SIDES do for part in ([]string{"width", "style", "color"}) do supported[concat("border-", side, "-", part)] = true
-	for corner in CORNERS do supported[concat("border-", corner, "-radius")] = true
+	for side in SIDES do for part in ([]string{"width", "style", "color"}) do supported[strings.concatenate({"border-", side, "-", part})] = true
+	for corner in CORNERS do supported[strings.concatenate({"border-", corner, "-radius"})] = true
 
 	used := make(map[string]bool)
 	for group in ([]string{"layout", "paint", "text", "elements"}) {
-		files, err := os.read_all_directory_by_path(concat(CSS_FIXTURES, "/", group), context.allocator)
+		files, err := os.read_all_directory_by_path(strings.concatenate({CSS_FIXTURES, "/", group}), context.allocator)
 		if err != nil do testing.fail_now(t, fmt.tprintf("reading tests/css/%s: %v", group, err))
 		for f in files {
 			if !strings.has_suffix(f.name, ".html") do continue

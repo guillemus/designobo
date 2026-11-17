@@ -17,7 +17,7 @@ solid_color :: proc(f: Fill) -> (Color, bool) {
 }
 
 expand_lib :: proc(doc: Document, l: ^Test_Lib) -> Document {
-	return expand_doc(doc, &l.lib)
+	return expand_state(doc, "", &l.lib)
 }
 
 must_state :: proc(t: ^testing.T, doc: Document, state: string, loc := #caller_location) -> Document {

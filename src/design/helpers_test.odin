@@ -80,7 +80,7 @@ text_with :: proc(t: ^testing.T, doc: Document, content: string, loc := #caller_
 
 warning_lines :: proc(ws: []Warning) -> string {
 	lines := make([dynamic]string)
-	for w in ws do append(&lines, concat("  ", warning_string(w)))
+	for w in ws do append(&lines, strings.concatenate({"  ", warning_string(w)}))
 	return strings.join(lines[:], "\n")
 }
 
@@ -112,7 +112,7 @@ stored_again :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #
 }
 
 must_html :: proc(t: ^testing.T, doc: Document, id: string, lib: ^Library = nil, loc := #caller_location) -> string {
-	h, err := get_html(doc, id, lib)
+	h, err := write_html(doc, id, lib, false)
 	ok_or_fail(t, err, loc)
 	return h
 }
@@ -228,64 +228,4 @@ lib_frame :: proc(
 	}
 
 	return doc
-}
-
-// json_indent is Go's json.Indent with a two space indent.
-json_indent :: proc(s: string) -> string {
-	b := strings.builder_make()
-	depth := 0
-	in_string := false
-
-	newline :: proc(b: ^strings.Builder, depth: int) {
-		strings.write_byte(b, '\n')
-		for _ in 0 ..< depth do strings.write_string(b, "  ")
-	}
-
-	for i := 0; i < len(s); i += 1 {
-		c := s[i]
-
-		if in_string {
-			strings.write_byte(&b, c)
-
-			if c == '\\' {
-				i += 1
-				strings.write_byte(&b, s[i])
-			} else if c == '"' {
-				in_string = false
-			}
-
-			continue
-		}
-
-		switch c {
-		case '"':
-			in_string = true
-			strings.write_byte(&b, c)
-
-		case '{', '[':
-			strings.write_byte(&b, c)
-			if i + 1 < len(s) && (s[i + 1] == '}' || s[i + 1] == ']') {
-				strings.write_byte(&b, s[i + 1])
-				i += 1
-				continue
-			}
-			depth += 1
-			newline(&b, depth)
-
-		case '}', ']':
-			depth -= 1
-			newline(&b, depth)
-			strings.write_byte(&b, c)
-
-		case ',':
-			strings.write_byte(&b, c)
-			newline(&b, depth)
-		case ':':
-			strings.write_string(&b, ": ")
-		case:
-			strings.write_byte(&b, c)
-		}
-	}
-
-	return strings.to_string(b)
 }

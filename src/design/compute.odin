@@ -2,6 +2,7 @@
 package design
 
 import "base:runtime"
+import "core:fmt"
 import "core:slice"
 import "core:strings"
 
@@ -328,7 +329,7 @@ unsupported_for :: proc(prop: string) -> ([2]string, bool) {
 	if v, ok := UNSUPPORTED_PROPS[prop]; ok do return v, true
 
 	for prefix in ([]string{"grid", "mask", "text-underline"}) {
-		if !has_prefix(prop, prefix) do continue
+		if !strings.has_prefix(prop, prefix) do continue
 
 		if prefix == "grid" {
 			if GRID_PROPS[prop] do return {}, false
@@ -339,11 +340,15 @@ unsupported_for :: proc(prop: string) -> ([2]string, bool) {
 					},
 					true
 			}
-			return {concat(prop, " is not supported"), "use grid-template-columns and grid-template-rows"}, true
+			return {
+					strings.concatenate({prop, " is not supported"}),
+					"use grid-template-columns and grid-template-rows",
+				},
+				true
 		}
 
 		if v, ok := UNSUPPORTED_PROPS[prefix]; ok do return v, true
-		return {concat(prop, " is not supported"), ""}, true
+		return {strings.concatenate({prop, " is not supported"}), ""}, true
 	}
 	return {}, false
 }
@@ -359,7 +364,7 @@ is_discard :: proc(sc: Scope) -> bool {return sc.ws == &DISCARD_WARNINGS}
 // out calc(), min(), max() and clamp().
 resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Scope) {
 	for d in decls {
-		if !contains(d.value, "var(") {
+		if !strings.contains(d.value, "var(") {
 			append_math(out, d, vp)
 			continue
 		}
@@ -367,7 +372,7 @@ resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Sco
 		value, missing, ok := substitute_vars(d.value)
 		if !ok {
 			if missing == "" do warn(sc, d.prop, d.value, "invalid var()", "write var(--name, fallback)")
-			else do warn(sc, d.prop, d.value, concat(missing, " has no value: there are no CSS variables"), concat("give a fallback, var(", missing, ", value), or write the value"))
+			else do warn(sc, d.prop, d.value, strings.concatenate({missing, " has no value: there are no CSS variables"}), strings.concatenate({"give a fallback, var(", missing, ", value), or write the value"}))
 			continue
 		}
 
@@ -382,18 +387,14 @@ MAX_LINE_HEIGHT_MULTIPLE :: 500
 MIN_ASPECT_RATIO :: 1e-3
 
 // substitute_vars replaces every var() with its fallback. missing is the first variable without one.
-substitute_vars :: proc(value: string) -> (out: string, missing: string, ok: bool) {
-	return substitute_vars_at(value, 0)
-}
-
-substitute_vars_at :: proc(value: string, nesting: int) -> (string, string, bool) {
+substitute_vars :: proc(value: string, nesting := 0) -> (string, string, bool) {
 	if nesting > MAX_VAR_NESTING do return "", "", false
 
 	value := value
 	out := strings.builder_make()
 
 	for {
-		start := index(value, "var(")
+		start := strings.index(value, "var(")
 		if start < 0 {
 			strings.write_string(&out, value)
 			return strings.to_string(out), "", true
@@ -413,10 +414,10 @@ substitute_vars_at :: proc(value: string, nesting: int) -> (string, string, bool
 		if end < 0 do return "", "", false
 
 		name, fallback, has_fallback := cut(value[start + 4:end], ",")
-		name, fallback = trim_space(name), trim_space(fallback)
-		if !has_prefix(name, "--") do return "", "", false
+		name, fallback = strings.trim_space(name), strings.trim_space(fallback)
+		if !strings.has_prefix(name, "--") do return "", "", false
 		if !has_fallback || fallback == "" do return "", name, false
-		resolved, missing, ok := substitute_vars_at(fallback, nesting + 1)
+		resolved, missing, ok := substitute_vars(fallback, nesting + 1)
 		if !ok do return "", missing, false
 
 		strings.write_string(&out, value[:start])
@@ -496,7 +497,7 @@ compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope, se
 	if ws, ok := st.white_space.?; ok do st.inherit.white_space = ws
 
 	for d in all {
-		if computer_is_text(&c, d.prop) do continue
+		if TEXT_PROPS[d.prop] do continue
 		if box_decl(&c, d) && set != nil do set[d.prop] = true
 	}
 	return st
@@ -530,7 +531,7 @@ bad :: proc(c: ^Computer, d: Decl, suggestion: string) {
 	warn(c.sc, d.prop, d.value, "unsupported value, ignored", suggestion)
 }
 
-keyword :: proc(d: Decl) -> string {return lower(trim_space(d.value))}
+keyword :: proc(d: Decl) -> string {return lower(strings.trim_space(d.value))}
 
 is_global :: proc(v: string) -> bool {
 	return v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer"
@@ -571,7 +572,13 @@ computer_font_size :: proc(c: ^Computer, d: Decl, parent: f64) -> (f64, bool) {
 	}
 
 	if size > MAX_FONT_SIZE {
-		warn(c.sc, d.prop, d.value, concat("font sizes go up to ", px(MAX_FONT_SIZE), ", ignored"), "")
+		warn(
+			c.sc,
+			d.prop,
+			d.value,
+			strings.concatenate({"font sizes go up to ", css_px(MAX_FONT_SIZE), ", ignored"}),
+			"",
+		)
 		return 0, false
 	}
 	return size, true
@@ -604,7 +611,7 @@ computer_decoration :: proc(c: ^Computer, d: Decl, v: string) {
 	switch d.prop {
 	case "text-decoration-line":
 		deco.lines = {}
-		for part in fields(v) {
+		for part in strings.fields(v) {
 			found := false
 			for line in Decoration_Line {
 				if DECORATION_LINE_NAMES[line] == part {
@@ -655,8 +662,6 @@ computer_decoration :: proc(c: ^Computer, d: Decl, v: string) {
 	c.st.text.decoration = deco
 }
 
-computer_is_text :: proc(c: ^Computer, prop: string) -> bool {return TEXT_PROPS[prop]}
-
 // text_decl applies an inherited text property; it reports whether prop is one.
 text_decl :: proc(c: ^Computer, d: Decl) -> bool {
 	if !TEXT_PROPS[d.prop] do return false
@@ -688,7 +693,7 @@ text_decl :: proc(c: ^Computer, d: Decl) -> bool {
 
 	case "font-style":
 		switch {
-		case v == "italic" || has_prefix(v, "oblique"):
+		case v == "italic" || strings.has_prefix(v, "oblique"):
 			text.italic = true
 		case v == "normal":
 			text.italic = false
@@ -755,7 +760,7 @@ text_decl :: proc(c: ^Computer, d: Decl) -> bool {
 		if d.prop == "font-variant-numeric" {
 			features, ok = features_with_numeric(features, v)
 		} else {
-			features, ok = features_with_settings(features, trim_space(d.value))
+			features, ok = features_with_settings(features, strings.trim_space(d.value))
 		}
 		if !ok {
 			bad(c, d, "use tabular-nums, slashed-zero or OpenType features such as \"tnum\", \"cv11\" 2")
@@ -802,14 +807,14 @@ font_weight :: proc(v: string, parent: int) -> (int, bool) {
 		return 700, true
 	}
 
-	weight, ok := atoi(v)
+	weight, ok := css_int(v)
 	if !ok || weight < 1 || weight > 1000 do return 0, false
 	return weight, true
 }
 
 computer_line_height :: proc(c: ^Computer, v: string) -> (Line_Height, bool) {
 	if v == "normal" do return {}, true
-	if number, ok := parse_number(v); ok {
+	if number, ok := css_number(v); ok {
 		return Line_Height{value = round4(number)}, number > 0 && number <= MAX_LINE_HEIGHT_MULTIPLE
 	}
 
@@ -1224,7 +1229,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 
 	case "flex-grow":
-		grow, ok := parse_number(v)
+		grow, ok := css_number(v)
 		if !ok || grow < 0 {
 			bad(c, d, "use 1 to fill the free space")
 			return false, known
@@ -1248,9 +1253,9 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 
 	case "width", "height", "min-width", "max-width", "min-height", "max-height":
 		base := c.ctx.inner_w
-		if has_suffix(d.prop, "height") do base = c.ctx.inner_h
-		if has_prefix(d.prop, "min-") || has_prefix(d.prop, "max-") {
-			if v == "100%" && has_prefix(d.prop, "max-") do return true, known
+		if strings.has_suffix(d.prop, "height") do base = c.ctx.inner_h
+		if strings.has_prefix(d.prop, "min-") || strings.has_prefix(d.prop, "max-") {
+			if v == "100%" && strings.has_prefix(d.prop, "max-") do return true, known
 			value := opt_length(c, d, base)
 			switch d.prop {
 			case "min-width":
@@ -1272,9 +1277,9 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 
 	case "aspect-ratio":
 		w, h, has_slash := cut(v, "/")
-		ratio, ok := parse_number(w)
+		ratio, ok := css_number(w)
 		if has_slash {
-			denominator, ok_h := parse_number(h)
+			denominator, ok_h := css_number(h)
 			ok = ok && ok_h && denominator > 0
 			ratio /= denominator
 		}
@@ -1319,11 +1324,12 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 	case "padding-top", "padding-right", "padding-bottom", "padding-left":
 		value, ok := computer_length(c, d, c.ctx.inner_w)
 		if !ok do return false, known
-		st.padding[index_of(SIDES[:], trim_prefix(d.prop, "padding-"))] = max(value, 0)
+		side, _ := slice.linear_search(SIDES[:], strings.trim_prefix(d.prop, "padding-"))
+		st.padding[side] = max(value, 0)
 		return true, known
 
 	case "margin-top", "margin-right", "margin-bottom", "margin-left":
-		side := index_of(SIDES[:], trim_prefix(d.prop, "margin-"))
+		side, _ := slice.linear_search(SIDES[:], strings.trim_prefix(d.prop, "margin-"))
 		if v == "auto" {
 			st.margin.px[side], st.margin.auto[side] = 0, true
 			return true, known
@@ -1351,7 +1357,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 			st.z_index = nil
 			return true, known
 		}
-		z, ok := parse_i64(v)
+		z, ok := css_int(v)
 		if !ok {
 			bad(c, d, "use a whole number, such as 1")
 			return false, known
@@ -1391,7 +1397,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 
 	case "opacity":
-		opacity, ok := parse_number(v)
+		opacity, ok := css_number(v)
 		if pct, is_pct := is_percent(v); is_pct do opacity, ok = pct / 100, true
 		if !ok {
 			bad(c, d, "use 0 to 1")
@@ -1435,7 +1441,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 
 	case "line-clamp":
-		lines, ok := atoi(v)
+		lines, ok := css_int(v)
 		if v == "none" {
 			st.line_clamp = 0
 			return true, known
@@ -1473,7 +1479,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 
 	case "outline-width", "outline-style", "outline-color":
-		border_decl(c, d, &st.outline, trim_prefix(d.prop, "outline-"))
+		border_decl(c, d, &st.outline, strings.trim_prefix(d.prop, "outline-"))
 		return true, known
 
 	case "outline-offset":
@@ -1486,9 +1492,9 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 }
 
 is_zero :: proc(v: string) -> bool {
-	for part in fields(v) {
-		number := trim_right(part, "pxremvwh%")
-		if f, ok := parse_number(number); !ok || f != 0 do return false
+	for part in strings.fields(v) {
+		number := strings.trim_right(part, "pxremvwh%")
+		if f, ok := css_number(number); !ok || f != 0 do return false
 	}
 	return true
 }
@@ -1576,18 +1582,18 @@ describe_element :: proc(tag, id, name, text: string) -> string {
 
 	if id != "" {
 		strings.write_string(&s, " id=")
-		strings.write_string(&s, quote(id))
+		fmt.sbprintf(&s, "%q", id)
 	}
 
 	if name != "" {
 		strings.write_string(&s, " data-name=")
-		strings.write_string(&s, quote(name))
+		fmt.sbprintf(&s, "%q", name)
 	}
 
 	strings.write_string(&s, ">")
 	if text != "" {
 		strings.write_string(&s, " ")
-		strings.write_string(&s, quote(preview(text, 24)))
+		fmt.sbprintf(&s, "%q", preview(text, 24))
 	}
 
 	return strings.to_string(s)

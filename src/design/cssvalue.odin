@@ -23,10 +23,10 @@ parse_style_attr :: proc(style: string) -> [dynamic]Decl {
 	for part in next_top(&rest, ';') {
 		prop, value, ok := cut(part, ":")
 		if !ok do continue
-		prop = lower(trim_space(prop))
-		value = trim_space(value)
+		prop = lower(strings.trim_space(prop))
+		value = strings.trim_space(value)
 		if len(value) >= len(IMPORTANT) && strings.equal_fold(value[len(value) - len(IMPORTANT):], IMPORTANT) {
-			value = trim_space(value[:len(value) - len(IMPORTANT)])
+			value = strings.trim_space(value[:len(value) - len(IMPORTANT)])
 		}
 		if prop == "" do continue
 		append(&decls, Decl{prop, value})
@@ -38,17 +38,17 @@ parse_style_attr :: proc(style: string) -> [dynamic]Decl {
 IMPORTANT :: "!important"
 
 strip_comments :: proc(s: string) -> string {
-	if !contains(s, "/*") do return s
+	if !strings.contains(s, "/*") do return s
 	s := s
 	out := strings.builder_make()
 
 	for {
-		start := index(s, "/*")
+		start := strings.index(s, "/*")
 		if start < 0 {
 			strings.write_string(&out, s)
 			return strings.to_string(out)
 		}
-		end := index(s[start + 2:], "*/")
+		end := strings.index(s[start + 2:], "*/")
 		if end < 0 {
 			strings.write_string(&out, s[:start])
 			return strings.to_string(out)
@@ -90,13 +90,13 @@ next_top :: proc(rest: ^string, sep: rune) -> (string, bool) {
 				depth += 1
 			case r == ')':
 				depth = max(depth - 1, 0)
-			case depth == 0 && (r == sep || sep == ' ' && is_space(r)):
+			case depth == 0 && (r == sep || sep == ' ' && css_is_space(r)):
 				end, next = i, i + utf8.rune_size(r)
 				break loop
 			}
 		}
 		rest^ = s[next:]
-		if part := trim_space(s[:end]); part != "" do return part, true
+		if part := strings.trim_space(s[:end]); part != "" do return part, true
 	}
 	return "", false
 }
@@ -124,10 +124,10 @@ cut_top :: proc(s: string, sep: rune) -> (before, after: string, found: bool) {
 
 // css_function splits "name(args)" when the whole value is one function call.
 css_function :: proc(value: string) -> (name, args: string, ok: bool) {
-	open := index_byte(value, '(')
-	if open <= 0 || !has_suffix(value, ")") do return "", "", false
+	open := strings.index_byte(value, '(')
+	if open <= 0 || !strings.has_suffix(value, ")") do return "", "", false
 	if len(split_top(value, ' ')) != 1 do return "", "", false
-	return lower(trim_space(value[:open])), trim_space(value[open + 1:len(value) - 1]), true
+	return lower(strings.trim_space(value[:open])), strings.trim_space(value[open + 1:len(value) - 1]), true
 }
 
 // Lengths resolves CSS lengths to px for one element.
@@ -149,7 +149,7 @@ in_range :: proc(v: f64) -> bool {
 
 // too_big reports a number in value beyond MAX_LENGTH, such as the 1e300 of "width: 1e300px".
 too_big :: proc(value: string) -> bool {
-	if contains(value, "url(") || contains(value, "data:") do return false
+	if strings.contains(value, "url(") || strings.contains(value, "data:") do return false
 	rest := value
 	for len(rest) > 0 {
 		i := strings.index_any(rest, " ,/()")
@@ -157,7 +157,7 @@ too_big :: proc(value: string) -> bool {
 		rest = i < 0 ? "" : rest[i + 1:]
 		end := len(token)
 		for end > 0 && (token[end - 1] >= 'a' && token[end - 1] <= 'z' || token[end - 1] == '%') do end -= 1
-		if v, ok := parse_float(token[:end]); ok && !in_range(v) do return true
+		if v, ok := css_number(token[:end]); ok && !in_range(v) do return true
 	}
 	return false
 }
@@ -169,7 +169,7 @@ lengths_px :: proc(l: Lengths, value: string) -> (f64, bool) {
 }
 
 lengths_raw_px :: proc(l: Lengths, value: string) -> (f64, bool) {
-	value := lower(trim_space(value))
+	value := lower(strings.trim_space(value))
 	Unit :: struct {
 		suffix: string,
 		scale:  f64,
@@ -192,24 +192,24 @@ lengths_raw_px :: proc(l: Lengths, value: string) -> (f64, bool) {
 	for unit in units {
 		number, ok := cut_suffix(value, unit.suffix)
 		if !ok do continue
-		v, vok := parse_number(number)
+		v, vok := css_number(number)
 		if !vok do return 0, false
 		return round2(v * unit.scale), true
 	}
 
 	if number, ok := cut_suffix(value, "%"); ok {
 		base, known := l.percent.?
-		v, vok := parse_number(number)
+		v, vok := css_number(number)
 		if !known || !vok do return 0, false
 		return round2(v / 100 * base), true
 	}
 
-	return parse_number(value)
+	return css_number(value)
 }
 
 // parse_position reads a CSS background-position or object-position in keywords and percentages.
 parse_position :: proc(value: string) -> (Position, bool) {
-	words := fields(lower(value))
+	words := strings.fields(lower(value))
 	if len(words) == 0 || len(words) > 2 do return {}, false
 
 	Axis_Value :: struct {
@@ -230,7 +230,7 @@ parse_position :: proc(value: string) -> (Position, bool) {
 			return {0.5, -1}, true
 		}
 		if pct, ok := is_percent(word); ok do return {pct / 100, -1}, true
-		if v, ok := parse_number(word); ok && v == 0 do return {0, -1}, true
+		if v, ok := css_number(word); ok && v == 0 do return {0, -1}, true
 		return {}, false
 	}
 
@@ -264,17 +264,17 @@ position_css :: proc(p: Position) -> string {
 		case 1:
 			return high
 		}
-		return concat(format_number(v * 100), "%")
+		return strings.concatenate({css_format_number(v * 100), "%"})
 	}
 
 	if p == POSITION_CENTER do return "center"
-	return concat(word(p[0], "left", "right"), " ", word(p[1], "top", "bottom"))
+	return strings.concatenate({word(p[0], "left", "right"), " ", word(p[1], "top", "bottom")})
 }
 
 is_percent :: proc(value: string) -> (f64, bool) {
-	number, ok := cut_suffix(trim_space(value), "%")
+	number, ok := cut_suffix(strings.trim_space(value), "%")
 	if !ok do return 0, false
-	return parse_number(number)
+	return css_number(number)
 }
 
 // boxes expands 1–4 CSS box values to top, right, bottom, left.
@@ -305,7 +305,7 @@ parse_gradient :: proc(value: string, box: Maybe(Dimensions), current: Color) ->
 	}
 	first := lower(parts[0])
 	if direction, is := cut_prefix(first, "to "); is {
-		a, aok := direction_angle(fields(direction)[:], box)
+		a, aok := direction_angle(strings.fields(direction)[:], box)
 		if !aok do return {}, "", false
 		gradient.angle = a
 		parts = parts[1:]
@@ -326,7 +326,7 @@ parse_gradient :: proc(value: string, box: Maybe(Dimensions), current: Color) ->
 		color_at := -1
 		c: Color
 		for token, i in tokens {
-			if token == "currentcolor" || equal_fold(token, "currentColor") {
+			if token == "currentcolor" || strings.equal_fold(token, "currentColor") {
 				c, color_at = current, i
 				break
 			}
@@ -421,7 +421,7 @@ direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) 
 
 // parse_shadows reads a box-shadow list.
 parse_shadows :: proc(value: string, l: Lengths, current: Color) -> ([dynamic]Shadow, string, bool) {
-	if equal_fold(trim_space(value), "none") do return nil, "", true
+	if strings.equal_fold(strings.trim_space(value), "none") do return nil, "", true
 	shadows: [dynamic]Shadow
 	note: string
 
@@ -475,7 +475,7 @@ parse_shadows :: proc(value: string, l: Lengths, current: Color) -> ([dynamic]Sh
 css_url :: proc(value: string) -> (string, bool) {
 	name, args, ok := css_function(value)
 	if !ok || name != "url" do return "", false
-	return trim(args, `"' `), true
+	return strings.trim(args, `"' `), true
 }
 
 // quote_css quotes a CSS string with single quotes, which need no escaping in a style attribute.

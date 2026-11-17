@@ -2,6 +2,7 @@
 package design
 
 import "core:strings"
+import "core:unicode/utf8"
 
 // Building nodes from computed styles.
 
@@ -16,7 +17,7 @@ Prop_Group :: enum {
 
 group_of :: proc(prop, value: string) -> Prop_Group {
 	switch {
-	case prop == "gap" || prop == "flex-flow" || has_prefix(prop, "place-") && prop != "place-self":
+	case prop == "gap" || prop == "flex-flow" || strings.has_prefix(prop, "place-") && prop != "place-self":
 		return .Layout
 	case TEXT_PROPS[prop] || prop == "line-clamp" || prop == "text-overflow":
 		return .Text
@@ -30,21 +31,21 @@ group_of :: proc(prop, value: string) -> Prop_Group {
 	     prop == "column-gap" ||
 	     prop == "align-items" ||
 	     prop == "justify-content" ||
-	     has_prefix(prop, "padding") ||
+	     strings.has_prefix(prop, "padding") ||
 	     prop == "list-style-type" ||
 	     prop == "justify-items" ||
 	     prop == "align-content" ||
-	     has_prefix(prop, "grid-template") ||
-	     has_prefix(prop, "grid-auto"):
+	     strings.has_prefix(prop, "grid-template") ||
+	     strings.has_prefix(prop, "grid-auto"):
 		return .Layout
-	case has_prefix(prop, "background") ||
-	     has_prefix(prop, "border") ||
-	     has_prefix(prop, "outline") ||
+	case strings.has_prefix(prop, "background") ||
+	     strings.has_prefix(prop, "border") ||
+	     strings.has_prefix(prop, "outline") ||
 	     prop == "box-shadow":
 		return .Paint
-	case has_prefix(prop, "object-"):
+	case strings.has_prefix(prop, "object-"):
 		return .Image
-	case has_prefix(prop, "overflow"):
+	case strings.has_prefix(prop, "overflow"):
 		return .Clip
 	}
 	return .Base
@@ -54,7 +55,7 @@ group_of :: proc(prop, value: string) -> Prop_Group {
 // that are not text are only reported when an agent targets the node directly.
 warn_inert :: proc(n: Node, decls: []Decl, sc: Scope, direct: bool) {
 	for d in decls {
-		v := lower(trim_space(d.value))
+		v := lower(strings.trim_space(d.value))
 		if is_zero(v) || v == "none" || v == "normal" || v == "auto" || v == "initial" || v == "transparent" do continue
 
 		group := group_of(d.prop, d.value)
@@ -194,7 +195,7 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 	}
 
 	if growing && grow > 0 && (b.absolute || ctx.layout == .None || in_grid) {
-		warn(sc, "flex", format_number(grow), "only children of a flex parent can grow", "set a width or height")
+		warn(sc, "flex", css_format_number(grow), "only children of a flex parent can grow", "set a width or height")
 	}
 
 	b.align_self = st.align_self
@@ -246,7 +247,7 @@ apply_base :: proc(st: ^Style, b: ^Base, ctx: Parent_Ctx, sc: Scope) {
 				warn(
 					sc,
 					"aspect-ratio",
-					format_number(ratio),
+					css_format_number(ratio),
 					"aspect-ratio needs a width the server can know",
 					"set width or height in px, or width: 100% inside a parent of known width",
 				)
@@ -277,7 +278,7 @@ fixed_size :: proc(b: Base) -> Maybe(Dimensions) {
 apply_paint :: proc(st: ^Style, paint: ^Paint, size: Maybe(Dimensions), sc: Scope) {
 	current := st.inherit.typo.color
 	fill: Fill
-	if image := trim_space(st.bg_image); image != "" do fill = image_fill(st, image, size, sc)
+	if image := strings.trim_space(st.bg_image); image != "" do fill = image_fill(st, image, size, sc)
 
 	if c, ok := st.bg_color.?; ok && c.a > 0 {
 		if fill != nil {
@@ -345,7 +346,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 	}
 
 	name, args, is_function := css_function(value)
-	if is_function && contains(name, "gradient") {
+	if is_function && strings.contains(name, "gradient") {
 		for part in split_top(args, ',') {
 			for token in split_top(part, ' ') {
 				if c, cok := parse_color(token); cok {
@@ -368,7 +369,7 @@ image_fill :: proc(st: ^Style, value: string, size: Maybe(Dimensions), sc: Scope
 
 check_image_url :: proc(src, prop: string, sc: Scope) {
 	l := lower(src)
-	for prefix in ([]string{"https://", "http://", "data:image/", "image:", "/"}) do if has_prefix(l, prefix) do return
+	for prefix in ([]string{"https://", "http://", "data:image/", "image:", "/"}) do if strings.has_prefix(l, prefix) do return
 	warn(sc, prop, src, "images need an absolute URL", "upload the image with upload_file and use its URL")
 }
 
@@ -383,8 +384,8 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 		if side.width > 0 && side.style == "" {
 			warn(
 				sc,
-				concat("border-", SIDES[i]),
-				px(side.width),
+				strings.concatenate({"border-", SIDES[i]}),
+				css_px(side.width),
 				"a border without a style draws nothing in CSS",
 				"add a style, such as 1px solid #e5e7eb",
 			)
@@ -455,7 +456,7 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 		warn(
 			sc,
 			"outline-offset",
-			px(st.outline_offset),
+			css_px(st.outline_offset),
 			"outline offsets other than 0, -width/2 and -width are not supported",
 			"",
 		)
@@ -546,7 +547,7 @@ apply_box :: proc(st: ^Style, f: ^Box, ctx: Parent_Ctx, sc: Scope) {
 			warn(
 				sc,
 				"gap",
-				concat(px(row_gap), " ", px(column_gap)),
+				strings.concatenate({css_px(row_gap), " ", css_px(column_gap)}),
 				"wrapped rows use one gap for both directions; the column gap was used",
 				"",
 			)
@@ -648,7 +649,7 @@ leaf_percent :: proc(st: ^Style, b: ^Base, sc: Scope) {
 		warn(
 			sc,
 			side.prop,
-			concat(format_number(side.dst.percent), "%"),
+			strings.concatenate({css_format_number(side.dst.percent), "%"}),
 			"percentages on images and svgs need a parent with a fixed size",
 			"use px, or 100% to fill",
 		)
@@ -689,7 +690,7 @@ fix_leaf_size :: proc(
 			sc,
 			"width/height",
 			"",
-			concat("the size could not be determined; ", format_number(fallback), "px was used"),
+			strings.concatenate({"the size could not be determined; ", css_format_number(fallback), "px was used"}),
 			"set width and height in px, or width: 100% with aspect-ratio inside a parent of known width",
 		)
 		if b.w.mode == .Hug do b.w = fixed(fallback)
@@ -721,9 +722,9 @@ apply_rect :: proc(st: ^Style, r: ^Rect, ctx: Parent_Ctx, sc: Scope, hr: bool) {
 }
 
 preview :: proc(text: string, limit: int) -> string {
-	text := strings.join(fields(text)[:], " ")
+	text := strings.join(strings.fields(text)[:], " ")
 	runes := utf8_runes(text)
 
 	if len(runes) <= limit do return text
-	return concat(runes_string(runes[:limit - 1]), "…")
+	return strings.concatenate({utf8.runes_to_string(runes[:limit - 1]), "…"})
 }

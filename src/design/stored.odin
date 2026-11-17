@@ -1,5 +1,9 @@
 package design
 
+import "core:fmt"
+import "core:strconv"
+import "core:strings"
+
 // The stored form of a frame: the HTML get_html writes for its root, pinned, which carries the
 // default tree with its ids, its instances' props and what goes in their slots; and rows for
 // its states, which HTML has no form for.
@@ -50,7 +54,7 @@ change_rows :: proc(rows: ^[dynamic]Change_Row, owner, layer: string, c: Change)
 	if v, ok := c.hidden.?; ok do row(rows, owner, layer, "hidden", "", v ? "true" : "false")
 	if v, ok := c.state.?; ok do row(rows, owner, layer, "state", "", v)
 	for k in sorted_keys(c.props) do row(rows, owner, layer, "prop", k, c.props[k])
-	for id, i in c.children do row(rows, owner, layer, "child", itoa(i), id)
+	for id, i in c.children do row(rows, owner, layer, "child", fmt.aprintf("%d", i), id)
 }
 
 // changes_of gathers the rows of owner back into changes by layer. Children come in the order
@@ -78,20 +82,20 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 			c.props[r.key] = r.value
 
 		case "child":
-			i, ok := atoi(r.key)
-			if !ok || i < 0 || i >= MAX_NODES do return nil, errf("%s: child %s of %s", ERR_INVALID, quote(r.key), quote(r.layer))
+			i, ok := strconv.parse_int(r.key, 10)
+			if !ok || i < 0 || i >= MAX_NODES do return nil, fmt.aprintf("%s: child %q of %q", ERR_INVALID, r.key, r.layer)
 			for len(c.children) <= i do append(&c.children, "")
 			c.children[i] = r.value
 
 		case:
-			return nil, errf("%s: unknown change %s on %s", ERR_INVALID, quote(r.kind), quote(r.layer))
+			return nil, fmt.aprintf("%s: unknown change %q on %q", ERR_INVALID, r.kind, r.layer)
 		}
 
 		out[r.layer] = c
 	}
 
 	for layer, c in out {
-		for id in c.children do if id == "" do return nil, errf("%s: the children of %s skip an index", ERR_INVALID, quote(layer))
+		for id in c.children do if id == "" do return nil, fmt.aprintf("%s: the children of %q skip an index", ERR_INVALID, layer)
 	}
 
 	return out, ""
@@ -100,22 +104,22 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 // load_stored is a stored frame read back, its component tags resolved by lib.
 load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	fragment, err := parse_fragment(rewrite_component_tags(s.html, lib))
-	if err != "" do return {}, errf("%s: %s", ERR_INVALID, err)
+	if err != "" do return {}, fmt.aprintf("%s: %s", ERR_INVALID, err)
 
 	el: ^Html_Node
 	for n in fragment {
 		if n.type == .Element {
-			if el != nil do return {}, errf("%s: a frame is one root element", ERR_INVALID)
+			if el != nil do return {}, fmt.aprintf("%s: a frame is one root element", ERR_INVALID)
 			el = n
-		} else if n.type == .Text && trim_space(n.data) != "" {
-			return {}, errf("%s: text outside the frame's root", ERR_INVALID)
+		} else if n.type == .Text && strings.trim_space(n.data) != "" {
+			return {}, fmt.aprintf("%s: text outside the frame's root", ERR_INVALID)
 		}
 	}
-	if el == nil do return {}, errf("%s: a frame is one root element", ERR_INVALID)
+	if el == nil do return {}, fmt.aprintf("%s: a frame is one root element", ERR_INVALID)
 
 	id, _ := html_attr(el, "id")
 	_, n, ierr := parse_node_id(id)
-	if ierr != "" || n != 0 do return {}, errf("%s: the root id %s must be <file id>-0", ERR_INVALID, quote(id))
+	if ierr != "" || n != 0 do return {}, fmt.aprintf("%s: the root id %q must be <file id>-0", ERR_INVALID, id)
 	name, _ := html_attr(el, "data-name")
 
 	root := new(Box)
@@ -162,7 +166,7 @@ load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 
 card_side :: proc(el: ^Html_Node, attr: string, fallback: f64) -> f64 {
 	raw, _ := html_attr(el, attr)
-	if v, ok := parse_float(raw); ok && v >= 1 && v <= MAX_FRAME_SIDE do return v
+	if v, ok := css_number(raw); ok && v >= 1 && v <= MAX_FRAME_SIDE do return v
 	return fallback
 }
 

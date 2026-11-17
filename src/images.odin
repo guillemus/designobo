@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "base:intrinsics"
 import "core:crypto/hash"
 import "core:encoding/hex"
@@ -33,8 +34,8 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 
 image_frame_styles :: proc(url: string, w, h: f64) -> d.Styles {
 	s := make(d.Styles)
-	s["width"] = d.px(w)
-	s["height"] = d.px(h)
+	s["width"] = d.css_px(w)
+	s["height"] = d.css_px(h)
 	s["background-image"] = strings.concatenate({`url("`, url, `")`})
 	s["background-size"] = "cover"
 	s["background-position"] = "center"
@@ -141,12 +142,12 @@ place_images_in_frame :: proc(f: ^Design, items: []Image_In) {
 			html := strings.clone(
 				tprintf(
 					`<img data-name="%s" src="%s" style="position: absolute; left: %s; top: %s; width: %s; height: %s; object-fit: cover">`,
-					html_attr_escape(im.name),
+					d.escape_attr(im.name),
 					im.url,
-					d.px(math.round((fw - w) / 2)),
-					d.px(math.round((fh - h) / 2)),
-					d.px(w),
-					d.px(h),
+					d.css_px(math.round((fw - w) / 2)),
+					d.css_px(math.round((fh - h) / 2)),
+					d.css_px(w),
+					d.css_px(h),
 				),
 			)
 
@@ -336,7 +337,7 @@ copy_selection :: proc() -> [dynamic]i64 {
 		if whole && f != nil && read_design(app.designs, f) do append(&ids, f.id)
 	}
 
-	a := renew(&clip.arena)
+	a := ar.reset(&clip.arena)
 	clip.frames = make([dynamic]Clip_Frame, a)
 	clip.page, clip.pastes = app.page, 0
 
@@ -523,11 +524,4 @@ paste_frames :: proc() {
 
 	tx_commit()
 	if len(picked) > 0 do select_only(..picked[:])
-}
-
-html_attr_escape :: proc(s: string) -> string {
-	out, _ := strings.replace_all(s, "&", "&amp;", frame_alloc())
-	out, _ = strings.replace_all(out, `"`, "&quot;", frame_alloc())
-	out, _ = strings.replace_all(out, "<", "&lt;", frame_alloc())
-	return out
 }

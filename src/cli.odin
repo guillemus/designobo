@@ -105,7 +105,7 @@ cli_need :: proc(a: Cli_Args, n: int, what: string) -> string {
 
 cli_id :: proc(a: Cli_Args, i: int) -> (i64, string) {
 	v, ok := strconv.parse_i64_of_base(a.pos[i], 10)
-	if !ok do return 0, fmt.aprintf("%s is not an id", d.quote(a.pos[i]))
+	if !ok do return 0, fmt.aprintf("%q is not an id", a.pos[i])
 	return v, ""
 }
 
@@ -113,7 +113,7 @@ cli_num :: proc(a: Cli_Args, name: string) -> (Maybe(f64), string) {
 	s, ok := a.flags[name]
 	if !ok do return nil, ""
 	v, vok := strconv.parse_f64(strings.trim_suffix(s, "px"))
-	if !vok do return nil, fmt.aprintf("-%s %s is not a number", name, d.quote(s))
+	if !vok do return nil, fmt.aprintf("-%s %q is not a number", name, s)
 	return v, ""
 }
 
@@ -145,7 +145,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "delete",
 	     "add-state":
 	case:
-		return fmt.aprintf("unknown command %s (designobo help lists them)", d.quote(cmd))
+		return fmt.aprintf("unknown command %q (designobo help lists them)", cmd)
 	}
 
 	if err = cli_open(); err != "" do return err
@@ -274,21 +274,21 @@ cli_ls :: proc(id: i64) -> string {
 	for sqlite3_step(s) == SQLITE_ROW do open[col_int(s, 0)] = col_int(s, 1)
 	sqlite3_finalize(s)
 
-	fmt.printf("project %d %s\n", id, d.quote(name))
+	fmt.printf("project %d %q\n", id, name)
 	for pg in list_pages(id) {
-		fmt.printf("page %d %s\n", pg.id, d.quote(pg.name))
+		fmt.printf("page %d %q\n", pg.id, pg.name)
 		for f in p.frames {
 			if f.page != pg.id || !read_design(p, f) do continue
 
 			line := strings.builder_make()
 			fmt.sbprintf(
 				&line,
-				"  frame %d %s %s at %s,%s <%s/>",
+				"  frame %d %q %s at %s,%s <%s/>",
 				f.id,
-				d.quote(f.name),
+				f.name,
 				frame_size_text(f.doc),
-				d.format_float(f.x),
-				d.format_float(f.y),
+				d.css_format_float(f.x),
+				d.css_format_float(f.y),
 				d.component_tag(f.name),
 			)
 
@@ -309,8 +309,8 @@ frame_size_text :: proc(doc: d.Document) -> string {
 	s, err := d.tree_summary(doc, doc.root.id, 0, nil)
 	if err != "" do return ""
 	w, h := "fit", "fit"
-	if v, ok := s.w.?; ok do w = d.format_float(v)
-	if v, ok := s.h.?; ok do h = d.format_float(v)
+	if v, ok := s.w.?; ok do w = d.css_format_float(v)
+	if v, ok := s.h.?; ok do h = d.css_format_float(v)
 	return fmt.aprintf("%sx%s", w, h)
 }
 
@@ -352,7 +352,7 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 		return err
 	}
 
-	fmt.printf("frame %d %s, root %s\n", f.id, d.quote(f.name), f.doc.root.id)
+	fmt.printf("frame %d %q, root %s\n", f.id, f.name, f.doc.root.id)
 	return ""
 }
 
@@ -399,7 +399,7 @@ cli_add_image :: proc(a: Cli_Args) -> string {
 		return err
 	}
 
-	fmt.printf("frame %d %s %sx%s\n", f.id, d.quote(f.name), d.format_float(w), d.format_float(h))
+	fmt.printf("frame %d %q %sx%s\n", f.id, f.name, d.css_format_float(w), d.css_format_float(h))
 	return ""
 }
 
@@ -476,7 +476,7 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 		depth := 3
 		if s := a.flags["depth"]; s != "" {
 			n, ok := strconv.parse_int(s, 10)
-			if !ok do return fmt.aprintf("-depth %s is not a number", d.quote(s))
+			if !ok do return fmt.aprintf("-depth %q is not a number", s)
 			depth = n
 		}
 
@@ -490,7 +490,7 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 		node := a.flags["node"]
 		if node == "" do node = f.doc.root.id
 
-		out, err := d.get_html(f.doc, node, &p.lib)
+		out, err := d.write_html(f.doc, node, &p.lib, false)
 		if err != "" do return err
 
 		fmt.println(out)
@@ -649,13 +649,7 @@ cli_comments :: proc(project: i64, all: bool) -> string {
 	for sqlite3_step(s) == SQLITE_ROW {
 		n += 1
 
-		at := fmt.aprintf(
-			"frame %d %s at %.0f,%.0f",
-			col_int(s, 1),
-			d.quote(col_text(s, 2)),
-			col_f64(s, 4),
-			col_f64(s, 5),
-		)
+		at := fmt.aprintf("frame %d %q at %.0f,%.0f", col_int(s, 1), col_text(s, 2), col_f64(s, 4), col_f64(s, 5))
 
 		if node := col_text(s, 3); node != "" do at = fmt.aprintf("%s on %s", at, node)
 		body, _ := strings.replace_all(col_text(s, 6), "\n", "\n  ")

@@ -3,6 +3,7 @@ package design
 
 import "core:fmt"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:unicode"
 
@@ -99,28 +100,24 @@ Signature :: struct {
 }
 
 sig_param :: proc(s: Signature, name: string) -> (Param, bool) {
-	for p in s.params do if equal_fold(p.name, name) do return p, true
+	for p in s.params do if strings.equal_fold(p.name, name) do return p, true
 	return {}, false
-}
-
-sig_has_state :: proc(s: Signature, name: string) -> bool {
-	return contains_string(s.states[:], name)
 }
 
 // signature_string is the signature as agents read it: Button(variant: default|outline, state:
 // default|loading, label, icon?, slot).
 signature_string :: proc(s: Signature, name: string) -> string {
 	parts: [dynamic]string
-	for axis in signature_axes(s) do append(&parts, concat(axis.name, ": ", strings.join(axis.values[:], "|")))
+	for axis in signature_axes(s) do append(&parts, strings.concatenate({axis.name, ": ", strings.join(axis.values[:], "|")}))
 	for p in s.params {
-		append(&parts, concat(p.name, "?") if p.type == PARAM_BOOLEAN else p.name)
+		append(&parts, strings.concatenate({p.name, "?"}) if p.type == PARAM_BOOLEAN else p.name)
 	}
 
 	for slot in s.slots {
-		append(&parts, "slot" if slot == "" else concat("slot ", slot))
+		append(&parts, "slot" if slot == "" else strings.concatenate({"slot ", slot}))
 	}
 
-	return concat(component_tag(name), "(", strings.join(parts[:], ", "), ")")
+	return strings.concatenate({component_tag(name), "(", strings.join(parts[:], ", "), ")"})
 }
 
 // signature_of reads a component's signature from its states and the marks on its own layers;
@@ -141,7 +138,7 @@ signature_of :: proc(doc: Document) -> Signature {
 		}
 
 		if box, ok := n.(^Box); ok {
-			if name, has := box.slot.?; has && !contains_string(sig.slots[:], name) {
+			if name, has := box.slot.?; has && !slice.contains(sig.slots[:], name) {
 				append(&sig.slots, name)
 				sig.slot_layers[name] = box.id
 			}
@@ -199,7 +196,7 @@ param_expects :: proc(p: Param) -> string {
 param_value :: proc(p: Param, raw: string) -> (string, bool) {
 	if p.type != PARAM_BOOLEAN do return raw, true
 
-	switch lower(trim_space(raw)) {
+	switch lower(strings.trim_space(raw)) {
 	case "", "true":
 		return "true", true
 	case "false":
@@ -272,26 +269,31 @@ valid_name :: proc(name: string) -> bool {
 }
 
 validate_instance :: proc(inst: ^Instance, file_id: i64) -> string {
-	if inst.component <= 0 do return errf("%s: instance %s has no component", ERR_INVALID, inst.id)
-	if inst.component == file_id do return errf("%s: instance %s places its own frame", ERR_CYCLE, inst.id)
+	if inst.component <= 0 do return fmt.aprintf("%s: instance %s has no component", ERR_INVALID, inst.id)
+	if inst.component == file_id do return fmt.aprintf("%s: instance %s places its own frame", ERR_CYCLE, inst.id)
 
-	for pick in fields(inst.state) {
-		if !valid_state_name(pick) do return errf("%s: instance %s has state %s", ERR_INVALID, inst.id, quote(inst.state))
+	for pick in strings.fields(inst.state) {
+		if !valid_state_name(pick) do return fmt.aprintf("%s: instance %s has state %q", ERR_INVALID, inst.id, inst.state)
 	}
 
 	for name in inst.props {
-		if !valid_name(name) do return errf("%s: instance %s has prop %s", ERR_INVALID, inst.id, quote(name))
+		if !valid_name(name) do return fmt.aprintf("%s: instance %s has prop %q", ERR_INVALID, inst.id, name)
 	}
 
 	slots: [dynamic]string
 	for child in inst.children {
 		box, ok := child.(^Box)
 		if !ok || box.slot == nil {
-			return errf("%s: instance %s holds %s, which is not a slot box", ERR_INVALID, inst.id, base_of(child).id)
+			return fmt.aprintf(
+				"%s: instance %s holds %s, which is not a slot box",
+				ERR_INVALID,
+				inst.id,
+				base_of(child).id,
+			)
 		}
 
 		name := box.slot.?
-		if contains_string(slots[:], name) do return errf("%s: instance %s fills slot %s twice", ERR_INVALID, inst.id, quote(name))
+		if slice.contains(slots[:], name) do return fmt.aprintf("%s: instance %s fills slot %q twice", ERR_INVALID, inst.id, name)
 		append(&slots, name)
 	}
 
@@ -303,18 +305,18 @@ validate_states :: proc(d: Document) -> string {
 
 	for state in d.states {
 		if !valid_state_name(state.name) {
-			return errf(
-				"%s: state %s needs a name like loading, error or variant=outline",
+			return fmt.aprintf(
+				"%s: state %q needs a name like loading, error or variant=outline",
 				ERR_INVALID,
-				quote(state.name),
+				state.name,
 			)
 		}
 
-		if contains_string(names[:], state.name) do return errf("%s: two states are named %s", ERR_INVALID, quote(state.name))
+		if slice.contains(names[:], state.name) do return fmt.aprintf("%s: two states are named %q", ERR_INVALID, state.name)
 		append(&names, state.name)
 
 		for id in state.changes {
-			if parse_layer_id(id) != "" do return errf("%s: state %s changes %s", ERR_INVALID, state.name, quote(id))
+			if parse_layer_id(id) != "" do return fmt.aprintf("%s: state %s changes %q", ERR_INVALID, state.name, id)
 		}
 	}
 
@@ -325,14 +327,14 @@ validate_states :: proc(d: Document) -> string {
 // file id.
 resolve_component :: proc(lib: ^Library, tag, of: string) -> (Component, string) {
 	if lib == nil {
-		return {}, errf("%s <%s>: components only work in a design project", ERR_UNKNOWN_COMPONENT, tag)
+		return {}, fmt.aprintf("%s <%s>: components only work in a design project", ERR_UNKNOWN_COMPONENT, tag)
 	}
 
-	if of := trim_space(of); of != "" {
-		file, ok := parse_i64(trim_suffix(of, "-0"))
-		if !ok do return {}, errf("%s: of=%s is a frame's root id such as 12-0", ERR_UNKNOWN_COMPONENT, quote(of))
+	if of := strings.trim_space(of); of != "" {
+		file, ok := strconv.parse_i64_of_base(strings.trim_suffix(of, "-0"), 10)
+		if !ok do return {}, fmt.aprintf("%s: of=%q is a frame's root id such as 12-0", ERR_UNKNOWN_COMPONENT, of)
 		c, found := lookup(lib, file)
-		if !found do return {}, errf("%s: of=%s is not a frame of this project; ls lists them", ERR_UNKNOWN_COMPONENT, quote(of))
+		if !found do return {}, fmt.aprintf("%s: of=%q is not a frame of this project; ls lists them", ERR_UNKNOWN_COMPONENT, of)
 		return c, ""
 	}
 
@@ -348,7 +350,7 @@ resolve_component :: proc(lib: ^Library, tag, of: string) -> (Component, string)
 
 	options := make([]string, len(files))
 	for file, i in files do options[i] = fmt.aprintf(`of="%s"`, root_id(file))
-	return {}, errf("%s: %d frames are named like <%s>; add %s", ERR_UNKNOWN_COMPONENT, len(files), tag, strings.join(options, " or "))
+	return {}, fmt.aprintf("%s: %d frames are named like <%s>; add %s", ERR_UNKNOWN_COMPONENT, len(files), tag, strings.join(options, " or "))
 }
 
 unknown_component :: proc(lib: ^Library, tag: string) -> string {
@@ -359,12 +361,12 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 		candidate := component_tag(name)
 		append(&all, candidate)
 		other := component_key(name)
-		if contains(other, key) || contains(key, other) || edit_distance(key, other) <= 2 do append(&close, candidate)
+		if strings.contains(other, key) || strings.contains(key, other) || edit_distance(key, other) <= 2 do append(&close, candidate)
 	}
 
 	switch {
 	case len(close) > 0:
-		return errf(
+		return fmt.aprintf(
 			"%s <%s>: no frame has that name; did you mean %s? A component is a frame, placed by its name in PascalCase",
 			ERR_UNKNOWN_COMPONENT,
 			tag,
@@ -372,7 +374,7 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 		)
 
 	case len(all) > 0 && len(all) <= 30:
-		return errf(
+		return fmt.aprintf(
 			"%s <%s>: no frame has that name. Components are the project's frames: %s",
 			ERR_UNKNOWN_COMPONENT,
 			tag,
@@ -380,7 +382,7 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 		)
 	}
 
-	return errf(
+	return fmt.aprintf(
 		"%s <%s>: no frame has that name. Create the component as a frame first, then place it by its name in PascalCase",
 		ERR_UNKNOWN_COMPONENT,
 		tag,
@@ -389,18 +391,18 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 
 // describe is an instance as get_tree shows it: Button(state: loading, label: "Saving…").
 describe :: proc(inst: ^Instance, lib: ^Library) -> string {
-	name := concat("missing component ", root_id(inst.component))
+	name := strings.concatenate({"missing component ", root_id(inst.component)})
 	if c, ok := lookup(lib, inst.component); ok do name = component_tag(c.name)
 
 	parts: [dynamic]string
 
-	for pick in fields(inst.state) {
+	for pick in strings.fields(inst.state) {
 		axis, value := state_axis(pick)
-		append(&parts, concat(axis, ": ", value))
+		append(&parts, strings.concatenate({axis, ": ", value}))
 	}
-	for key in sorted_keys(inst.props) do append(&parts, concat(key, ": ", quote(preview(inst.props[key], 30))))
+	for key in sorted_keys(inst.props) do append(&parts, fmt.aprintf("%s: %q", key, preview(inst.props[key], 30)))
 
-	return concat(name, "(", strings.join(parts[:], ", "), ")")
+	return strings.concatenate({name, "(", strings.join(parts[:], ", "), ")"})
 }
 
 // Axes. A state named axis=value (variant=destructive, size=sm) is one value of an axis; a plain
@@ -418,7 +420,7 @@ state_axis :: proc(name: string) -> (axis, value: string) {
 
 axis_pick :: proc(axis, value: string) -> string {
 	if axis == IMPLICIT_AXIS do return value
-	return concat(axis, "=", value)
+	return strings.concatenate({axis, "=", value})
 }
 
 // valid_state_name is a state name: a name, or axis=value with a name and a value, which may
@@ -468,9 +470,9 @@ sig_has_axis :: proc(s: Signature, name: string) -> bool {
 
 // merge_picks is picks a with the axes b picks replaced, default picks included.
 merge_picks :: proc(a, b: string) -> string {
-	out := fields(a)
+	out := slice.clone_to_dynamic(strings.fields(a, context.temp_allocator))
 
-	for pick in fields(b) {
+	for pick in strings.fields(b) {
 		axis, _ := state_axis(pick)
 		kept: [dynamic]string
 		for p in out {
@@ -488,7 +490,7 @@ merge_picks :: proc(a, b: string) -> string {
 // apply_picks is an instance's state with the axes picks sets replaced; default picks clear theirs.
 apply_picks :: proc(state, picks: string) -> string {
 	kept: [dynamic]string
-	for p in fields(merge_picks(state, picks)) {
+	for p in strings.fields(merge_picks(state, picks)) {
 		_, value := state_axis(p)
 		if value != "default" do append(&kept, p)
 	}
@@ -504,12 +506,12 @@ choose_states :: proc(c: Component, sig: Signature, state: string, picks: []stri
 			if axis != IMPLICIT_AXIS && !sig_has_axis(sig, axis) do return "", unknown_state(c.name, sig, pick)
 			continue
 		}
-		if !sig_has_state(sig, pick) do return "", unknown_state(c.name, sig, pick)
+		if !slice.contains(sig.states[:], pick) do return "", unknown_state(c.name, sig, pick)
 	}
 
-	chosen := fields(apply_picks(state, strings.join(picks, " ")))
+	chosen := strings.fields(apply_picks(state, strings.join(picks, " ")))
 	ordered: [dynamic]string
-	for name in sig.states do if contains_string(chosen[:], name) do append(&ordered, name)
+	for name in sig.states do if slice.contains(chosen[:], name) do append(&ordered, name)
 	return strings.join(ordered[:], " "), ""
 }
 

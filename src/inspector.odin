@@ -59,21 +59,21 @@ right_panel :: proc() {
 	section(p, &y, "Position and size")
 	if v, ok := num_field("X", id_of("insp-x"), {x, y, col, 32}, px, "X"); ok {
 		if root do move_frames_by({id}, v - b[0], 0)
-		else if n.absolute do set_css(id, "left", d.px(v, frame_alloc()))
+		else if n.absolute do set_css(id, "left", d.css_px(v, frame_alloc()))
 	}
 	if v, ok := num_field("Y", id_of("insp-y"), {x + col + 8, y, col, 32}, py, "Y"); ok {
 		if root do move_frames_by({id}, 0, v - b[1])
-		else if n.absolute do set_css(id, "top", d.px(v, frame_alloc()))
+		else if n.absolute do set_css(id, "top", d.css_px(v, frame_alloc()))
 	}
 	y += 40
 
 	if v, ok := num_field("W", id_of("insp-w"), {x, y, col, 32}, b[2], "Width"); ok && v >= 1 {
 		if root do commit_frame_box(f.id, b[0], b[1], v, b[3])
-		else do set_css(id, "width", d.px(v, frame_alloc()))
+		else do set_css(id, "width", d.css_px(v, frame_alloc()))
 	}
 	if v, ok := num_field("H", id_of("insp-h"), {x + col + 8, y, col, 32}, b[3], "Height"); ok && v >= 1 {
 		if root do commit_frame_box(f.id, b[0], b[1], b[2], v)
-		else do set_css(id, "height", d.px(v, frame_alloc()))
+		else do set_css(id, "height", d.css_px(v, frame_alloc()))
 	}
 	y += 32
 	section_end(p, &y)
@@ -81,7 +81,7 @@ right_panel :: proc() {
 	switch v in node {
 	case ^d.Text:
 		section(p, &y, "Typography")
-		if s, ok := num_field("S", id_of("insp-size"), {x, y, col, 32}, v.font_size, "Font size"); ok && s > 0 do set_css(id, "font-size", d.px(s, frame_alloc()))
+		if s, ok := num_field("S", id_of("insp-size"), {x, y, col, 32}, v.font_size, "Font size"); ok && s > 0 do set_css(id, "font-size", d.css_px(s, frame_alloc()))
 		if w, ok := num_field("W", id_of("insp-weight"), {x + col + 8, y, col, 32}, f64(v.font_weight), "Font weight"); ok do set_css(id, "font-weight", tprintf("%d", int(clamp(w, 100, 900))))
 		y += 40
 
@@ -98,8 +98,8 @@ right_panel :: proc() {
 	case ^d.Box:
 		if v.layout != .None {
 			section(p, &y, tprintf("Layout · %v", v.layout))
-			if g, ok := num_field("G", id_of("insp-gap"), {x, y, col, 32}, v.gap, "Gap"); ok do set_css(id, "gap", d.px(max(g, 0), frame_alloc()))
-			if pad, ok := num_field("P", id_of("insp-pad"), {x + col + 8, y, col, 32}, v.padding[0], "Padding"); ok do set_css(id, "padding", d.px(max(pad, 0), frame_alloc()))
+			if g, ok := num_field("G", id_of("insp-gap"), {x, y, col, 32}, v.gap, "Gap"); ok do set_css(id, "gap", d.css_px(max(g, 0), frame_alloc()))
+			if pad, ok := num_field("P", id_of("insp-pad"), {x + col + 8, y, col, 32}, v.padding[0], "Padding"); ok do set_css(id, "padding", d.css_px(max(pad, 0), frame_alloc()))
 			y += 32
 			section_end(p, &y)
 		}
@@ -117,7 +117,7 @@ right_panel :: proc() {
 	section(p, &y, "Appearance")
 	if v, ok := num_field("%", id_of("insp-opacity"), {x, y, col, 32}, opacity * 100, "Opacity"); ok {
 		v := clamp(v, 0, 100) / 100
-		set_css(id, "opacity", v >= 1 ? "" : d.format_number(v))
+		set_css(id, "opacity", v >= 1 ? "" : d.css_format_number(v))
 	}
 	y += 32
 	section_end(p, &y)
@@ -129,7 +129,7 @@ paint_rows :: proc(p: Rect, y: ^f32, id: string, paint: d.Paint, x, fw, col: f32
 	section_end(p, y)
 
 	section(p, y, "Corner radius")
-	if v, ok := num_field("R", id_of("insp-radius"), {x, y^, col, 32}, paint.radius[0], "Radius"); ok do set_css(id, "border-radius", d.px(max(v, 0), frame_alloc()))
+	if v, ok := num_field("R", id_of("insp-radius"), {x, y^, col, 32}, paint.radius[0], "Radius"); ok do set_css(id, "border-radius", d.css_px(max(v, 0), frame_alloc()))
 	y^ += 32
 	section_end(p, y)
 }

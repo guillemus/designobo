@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "core:strings"
 import r "render"
 
@@ -18,7 +19,7 @@ draft_mem: Swap
 COMPOSER_ID :: "comment-composer"
 
 comments_reload :: proc() {
-	app.comments = list_comments(app.project.id, renew(&app.comments_arena))
+	app.comments = list_comments(app.project.id, ar.reset(&app.comments_arena))
 }
 
 comment_cancel :: proc() {

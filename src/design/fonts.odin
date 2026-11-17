@@ -3,6 +3,7 @@ package design
 
 import "base:runtime"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:unicode/utf8"
@@ -38,16 +39,16 @@ read_fonts :: proc() {
 	font_indexes = make(map[string]int)
 
 	ints :: proc(s: string) -> []int {
-		parts := split(s, ",")
+		parts := strings.split(s, ",")
 		out := make([dynamic]int)
-		for p in parts do if n, ok := atoi(p); ok do append(&out, n)
+		for p in parts do if n, ok := strconv.parse_int(p, 10); ok do append(&out, n)
 		return out[:]
 	}
 
 	rest := GOOGLE_FONTS
 	for line in strings.split_lines_iterator(&rest) {
 		if line == "" || line[0] == '#' do continue
-		cols := split(line, "	")
+		cols := strings.split(line, "	")
 		if len(cols) < 5 do continue
 
 		font := Font {
@@ -100,7 +101,7 @@ custom_font_families :: proc(allocator := context.allocator) -> [dynamic]string 
 }
 
 match_fonts :: proc(indexes: []int, query: string) -> [dynamic]int {
-	query := lower(join(fields(query)[:], " "))
+	query := lower(strings.join(strings.fields(query)[:], " "))
 	out: [dynamic]int
 	if query == "" {
 		append(&out, ..indexes)
@@ -112,11 +113,11 @@ match_fonts :: proc(indexes: []int, query: string) -> [dynamic]int {
 	for index in indexes {
 		family := lower(google_fonts[index].family)
 		switch {
-		case has_prefix(family, query):
+		case strings.has_prefix(family, query):
 			append(&starts, index)
-		case contains(family, concat(" ", query)):
+		case strings.contains(family, strings.concatenate({" ", query})):
 			append(&words, index)
-		case contains(family, query):
+		case strings.contains(family, query):
 			append(&contains_, index)
 		}
 	}
@@ -134,7 +135,7 @@ MAX_FONT_QUERY :: 64
 // starts or contains first, then the closest by edit distance, popular families first on ties.
 nearest_fonts :: proc(name: string, n: int) -> [dynamic]string {
 	load_fonts()
-	query := lower(join(fields(name)[:], " "))
+	query := lower(strings.join(strings.fields(name)[:], " "))
 	if query == "" || n <= 0 do return nil
 
 	all := make([]int, len(google_fonts))
@@ -167,7 +168,7 @@ nearest_fonts :: proc(name: string, n: int) -> [dynamic]string {
 	// "Geist Sans" is no family, but "Geist" is.
 	if first, _, found := cut(query, " "); found && len(first) >= 4 {
 		for index in match_fonts(all, first) {
-			if has_prefix(lower(google_fonts[index].family), first) do add(&names, n, index)
+			if strings.has_prefix(lower(google_fonts[index].family), first) do add(&names, n, index)
 		}
 	}
 

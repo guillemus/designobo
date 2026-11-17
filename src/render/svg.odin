@@ -2,6 +2,7 @@ package renderer
 
 import "base:runtime"
 import "core:math"
+import "core:mem"
 import "core:strings"
 
 // SVG nodes are parsed once by resvg (svgr.odin) and rasterised at the size they cover on
@@ -54,7 +55,7 @@ svg_intern :: proc(markup: string, color: Color) -> int {
 	buf: [8]u8
 	tail := [5]u8{0, color.r, color.g, color.b, color.a}
 	copy(buf[:], tail[:])
-	key := strings.concatenate({markup, string(buf[:5])}, mem_scratch())
+	key := strings.concatenate({markup, string(buf[:5])}, mem.dynamic_arena_allocator(&st.parse_arena))
 
 	if id, ok := st.svg_ids[key]; ok {
 		return id

@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
@@ -180,7 +181,7 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 	plat.pinch = 1
 	plat.input = false
 	plat.resized = false
-	plat.events = make([dynamic]Input_Event, renew(&plat.frame_arena))
+	plat.events = make([dynamic]Input_Event, ar.reset(&plat.frame_arena))
 
 	e: sdl.Event
 	if wait {

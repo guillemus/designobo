@@ -1,6 +1,7 @@
 #+feature dynamic-literals
 package design
 
+import "core:fmt"
 import "core:slice"
 import "core:strings"
 
@@ -30,7 +31,7 @@ state_document :: proc(doc: Document, name: string) -> (Document, string) {
 	out.states = nil
 
 	own := make(map[string]Change)
-	for id, change in s.changes do if !contains(id, "/") do own[id] = change
+	for id, change in s.changes do if !strings.contains(id, "/") do own[id] = change
 	size: Root_Size
 	own, size = take_root_size(own, doc.root.id)
 	settle_own(out.root, own)
@@ -74,24 +75,24 @@ take_root_size :: proc(changes: map[string]Change, root_id: string) -> (map[stri
 
 state_size :: proc(value: string) -> Maybe(Size) {
 	if value == "fit-content" do return SIZE_HUG
-	if v, ok := parse_number(trim_suffix(value, "px")); ok && v > 0 do return fixed(v)
+	if v, ok := css_number(strings.trim_suffix(value, "px")); ok && v > 0 do return fixed(v)
 	return nil
 }
 
 // root_size_css is a frame's root size as a state keeps it.
 root_size_css :: proc(doc: Document) -> (w, h: string) {
-	w, h = px(doc.root.w.px), px(doc.root.h.px)
+	w, h = css_px(doc.root.w.px), css_px(doc.root.h.px)
 	if doc.hug_w do w = "fit-content"
 	if doc.hug_h do h = "fit-content"
 	return
 }
 
 unknown_frame_state :: proc(doc: Document, name: string) -> string {
-	if len(doc.states) == 0 do return errf("%s %s: this frame has no states", ERR_UNKNOWN_STATE, quote(name))
-	return errf(
-		"%s %s: this frame's states are %s",
+	if len(doc.states) == 0 do return fmt.aprintf("%s %q: this frame has no states", ERR_UNKNOWN_STATE, name)
+	return fmt.aprintf(
+		"%s %q: this frame's states are %s",
 		ERR_UNKNOWN_STATE,
-		quote(name),
+		name,
 		strings.join(state_names(doc), ", "),
 	)
 }
@@ -123,7 +124,7 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 
 	// Layers of instances keep what the state said of them, under what this edit says.
 	for id, change in base.states[index].changes {
-		if contains(id, "/") do changes[id] = merge_change(change, changes[id])
+		if strings.contains(id, "/") do changes[id] = merge_change(change, changes[id])
 	}
 	if len(changes) == 0 do changes = nil
 	base.states[index].changes = changes
@@ -214,12 +215,12 @@ add_state_layers :: proc(base: ^Document, after: Document) -> string {
 	})
 
 	for loc in added {
-		if loc.parent == nil do return concat(ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default")
+		if loc.parent == nil do return strings.concatenate({ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default"})
 
 		bt = index_tree(base)
 		parent, ok := bt.nodes[loc.parent.id]
 		box, is_box := node_box(parent, ok)
-		if !is_box do return errf("%s: %s goes in a layer the default doesn't have", ERR_STATE_EDIT, base_of(loc.node).id)
+		if !is_box do return fmt.aprintf("%s: %s goes in a layer the default doesn't have", ERR_STATE_EDIT, base_of(loc.node).id)
 
 		index := 0
 		for sibling in loc.parent.children[:loc.index] {
@@ -243,10 +244,10 @@ node_box :: proc(loc: ^Located, ok: bool) -> (^Box, bool) {
 layer_change :: proc(bt: ^Tree, was: ^Located, at: ^Tree, now: ^Located, state: string) -> (Change, string) {
 	id := base_of(was.node).id
 	if (was.holder == nil) != (now.holder == nil) || was.holder != nil && was.holder.id != now.holder.id {
-		return {}, concat(ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default")
+		return {}, strings.concatenate({ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default"})
 	}
 	if type_of(was.node) != type_of(now.node) {
-		return {}, errf("%s: %s would become a %s in state %s; make it one in the default first", ERR_STATE_EDIT, id, type_of(now.node), state)
+		return {}, fmt.aprintf("%s: %s would become a %s in state %s; make it one in the default first", ERR_STATE_EDIT, id, type_of(now.node), state)
 	}
 
 	change: Change
@@ -258,7 +259,7 @@ layer_change :: proc(bt: ^Tree, was: ^Located, at: ^Tree, now: ^Located, state: 
 	if a, ok := was.node.(^Instance); ok {
 		b := now.node.(^Instance)
 		if a.component != b.component {
-			return {}, errf("%s: a state can't make instance %s another component; place both in the default and hide one in each", ERR_STATE_EDIT, id)
+			return {}, fmt.aprintf("%s: a state can't make instance %s another component; place both in the default and hide one in each", ERR_STATE_EDIT, id)
 		}
 
 		if picks := picks_diff(a.state, b.state); picks != "" do change.state = picks
@@ -272,7 +273,7 @@ layer_change :: proc(bt: ^Tree, was: ^Located, at: ^Tree, now: ^Located, state: 
 
 		for key in sorted_keys(a.props) {
 			if key not_in b.props {
-				return {}, errf("%s: instance %s sets %s in the default; a state can't unset it, so give it a value", ERR_STATE_EDIT, id, key)
+				return {}, fmt.aprintf("%s: instance %s sets %s in the default; a state can't unset it, so give it a value", ERR_STATE_EDIT, id, key)
 			}
 		}
 	}
@@ -305,8 +306,8 @@ layer_change :: proc(bt: ^Tree, was: ^Located, at: ^Tree, now: ^Located, state: 
 // the axes to doesn't pick.
 picks_diff :: proc(from, to: string) -> string {
 	picks: [dynamic]string
-	was, now := fields(from), fields(to)
-	for pick in now do if !contains_string(was[:], pick) do append(&picks, pick)
+	was, now := strings.fields(from), strings.fields(to)
+	for pick in now do if !slice.contains(was[:], pick) do append(&picks, pick)
 
 	for pick in was {
 		axis, _ := state_axis(pick)
@@ -357,7 +358,7 @@ css_diff :: proc(a, b: []Decl) -> map[string]string {
 // for edits to make its own.
 add_state :: proc(doc: Document, name, from: string) -> (Document, string) {
 	if !valid_state_name(name) do return {}, ERR_STATE_NAME
-	if _, ok := state_named(doc, name); ok do return {}, errf("%s: the frame already has state %s", ERR_INVALID, name)
+	if _, ok := state_named(doc, name); ok do return {}, fmt.aprintf("%s: the frame already has state %s", ERR_INVALID, name)
 
 	state := State {
 		name = name,

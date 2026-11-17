@@ -9,7 +9,7 @@ import "core:strings"
 // units (the frame's size) and plain numbers. A percentage only works in the container
 // patterns of percent_limits; what can't be worked out is left for the property to reject.
 append_math :: proc(out: ^[dynamic]Decl, d: Decl, vp: Dimensions) {
-	if index_byte(d.value, '(') < 0 {
+	if strings.index_byte(d.value, '(') < 0 {
 		append(out, d)
 		return
 	}
@@ -32,7 +32,7 @@ math_decl :: proc(d: Decl, vp: Dimensions) -> Decl {
 			break
 		}
 
-		end := closing_paren(value, index_byte(value[start:], '(') + start)
+		end := closing_paren(value, strings.index_byte(value[start:], '(') + start)
 		if end < 0 do return d
 		v, ok := eval_math(value[start:end + 1], vp)
 		if !ok do return d
@@ -92,7 +92,7 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 		return nil, false
 	}
 
-	name, args, ok := css_function(trim_space(d.value))
+	name, args, ok := css_function(strings.trim_space(d.value))
 	if !ok || name != "min" && name != "max" && name != "clamp" do return nil, false
 	parts := split_top(args, ',')
 	if name == "clamp" && len(parts) != 3 || len(parts) < 2 do return nil, false
@@ -101,11 +101,11 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 	lens: [dynamic]f64
 	for part, i in parts {
 		if _, is_pct := is_percent(part); is_pct && at < 0 {
-			percent, at = trim_space(part), i
+			percent, at = strings.trim_space(part), i
 			continue
 		}
 
-		v, vok := eval_math(concat("calc(", part, ")"), vp)
+		v, vok := eval_math(strings.concatenate({"calc(", part, ")"}), vp)
 		if !vok || !v.px && v.n != 0 do return nil, false
 		append(&lens, v.n)
 	}
@@ -113,7 +113,7 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 	if at < 0 do return nil, false
 
 	limit :: proc(prefix, axis: string, v: f64) -> Decl {
-		return Decl{concat(prefix, axis), px(round2(v))}
+		return Decl{strings.concatenate({prefix, axis}), css_px(round2(v))}
 	}
 
 	out: [dynamic]Decl
@@ -172,8 +172,8 @@ Calc_Value :: struct {
 }
 
 calc_css :: proc(v: Calc_Value) -> string {
-	if v.px do return px(round2(v.n))
-	return format_number(round4(v.n))
+	if v.px do return css_px(round2(v.n))
+	return css_format_number(round4(v.n))
 }
 
 Calc_Parser :: struct {
@@ -183,7 +183,7 @@ Calc_Parser :: struct {
 }
 
 calc_space :: proc(p: ^Calc_Parser) {
-	for p.i < len(p.s) && is_space(rune(p.s[p.i])) do p.i += 1
+	for p.i < len(p.s) && css_is_space(rune(p.s[p.i])) do p.i += 1
 }
 
 calc_sum :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
@@ -245,7 +245,7 @@ calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 	rest := p.s[p.i:]
 
 	for name in MATH_FUNCTIONS {
-		if !has_prefix(rest, name) do continue
+		if !strings.has_prefix(rest, name) do continue
 		p.i += len(name)
 
 		if name == "calc(" {
@@ -256,7 +256,7 @@ calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 		return calc_compare(p, name)
 	}
 
-	if has_prefix(rest, "(") {
+	if strings.has_prefix(rest, "(") {
 		p.i += 1
 		v, ok := calc_sum(p)
 		calc_space(p)
@@ -267,7 +267,7 @@ calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 
 	end := 0
 	for end < len(rest) && (rest[end] == '.' || rest[end] >= '0' && rest[end] <= '9' || end == 0 && (rest[end] == '-' || rest[end] == '+')) do end += 1
-	n, ok := parse_float(rest[:end])
+	n, ok := css_number(rest[:end])
 	if !ok do return {}, false
 
 	unit_end := end

@@ -3,6 +3,7 @@ package design
 
 import "core:fmt"
 import "core:math"
+import "core:strings"
 
 color_hex :: proc(c: Color) -> string {
 	if c.a == 255 do return fmt.aprintf("#%02x%02x%02x", c.r, c.g, c.b)
@@ -12,14 +13,14 @@ color_hex :: proc(c: Color) -> string {
 // color_css is how the HTML format writes the colour: hex when opaque, rgba() otherwise.
 color_css :: proc(c: Color) -> string {
 	if c.a == 255 do return color_hex(c)
-	alpha := format_float(math.round(f64(c.a) / 255 * 1000) / 1000)
+	alpha := css_format_float(math.round(f64(c.a) / 255 * 1000) / 1000)
 	return fmt.aprintf("rgba(%d, %d, %d, %s)", c.r, c.g, c.b, alpha)
 }
 
 // parse_color reads every common CSS colour form: hex, named colours, rgb(), hsl(), hwb(),
 // oklab() and oklch(), in legacy comma and modern space syntax.
 parse_color :: proc(value: string) -> (Color, bool) {
-	value := lower(trim_space(value))
+	value := lower(strings.trim_space(value))
 	if value == "" do return {}, false
 	if hex, ok := cut_prefix(value, "#"); ok do return parse_hex(hex)
 	if named, ok := named_color(value); ok do return named, true
@@ -121,16 +122,16 @@ color_args :: proc(args: string) -> ([dynamic]string, f64, bool) {
 	parts: [dynamic]string
 	alpha := "1"
 
-	if contains(args, ",") {
-		for part in split(args, ",") do append(&parts, trim_space(part))
+	if strings.contains(args, ",") {
+		for part in strings.split(args, ",") do append(&parts, strings.trim_space(part))
 		if len(parts) == 4 {
 			alpha = parts[3]
 			resize(&parts, 3)
 		}
 	} else {
 		main, a, has_alpha := cut(args, "/")
-		parts = fields(main)
-		if has_alpha do alpha = trim_space(a)
+		append(&parts, ..strings.fields(main, context.temp_allocator))
+		if has_alpha do alpha = strings.trim_space(a)
 	}
 
 	a, ok := color_number(alpha, 1)
@@ -143,12 +144,12 @@ color_number :: proc(s: string, full: f64) -> (f64, bool) {
 	if s == "none" do return 0, true
 
 	if pct, ok := cut_suffix(s, "%"); ok {
-		v, vok := parse_number(pct)
+		v, vok := css_number(pct)
 		if !vok do return 0, false
 		return v / 100 * full, true
 	}
 
-	return parse_number(s)
+	return css_number(s)
 }
 
 go_mod :: proc(x, y: f64) -> f64 {
@@ -159,12 +160,12 @@ hue :: proc(s: string) -> (f64, bool) {
 	if s == "none" do return 0, true
 	v, ok := angle(s)
 	if !ok {
-		number, is_number := parse_number(s)
+		number, is_number := css_number(s)
 		if !is_number do return 0, false
 		v = number
 	}
 
-	return go_mod(go_mod(v, 360) + 360, 360), true
+	return math.mod(math.mod(v, 360) + 360, 360), true
 }
 
 // angle reads a CSS angle in degrees.
@@ -177,7 +178,7 @@ angle :: proc(s: string) -> (f64, bool) {
 
 	for unit in units {
 		if number, ok := cut_suffix(s, unit.suffix); ok {
-			v, vok := parse_number(number)
+			v, vok := css_number(number)
 			if !vok || math.is_inf(v * unit.scale) do return 0, false
 			return v * unit.scale, true
 		}
@@ -189,7 +190,7 @@ angle :: proc(s: string) -> (f64, bool) {
 
 hsl_to_rgb :: proc(h, s, l: f64) -> (f64, f64, f64) {
 	f :: proc(n, h, s, l: f64) -> f64 {
-		k := go_mod(n + h / 30, 12)
+		k := math.mod(n + h / 30, 12)
 		a := s * min(l, 1 - l)
 		return l - a * max(-1, min(k - 3, 9 - k, 1))
 	}

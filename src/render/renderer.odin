@@ -79,10 +79,6 @@ Node_Ref :: struct {
 	node:  u32,
 }
 
-mem_scratch :: #force_inline proc() -> mem.Allocator {
-	return mem.dynamic_arena_allocator(&st.parse_arena)
-}
-
 renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	st.css_w, st.css_h, st.dpr = css_w, css_h, dpr
 	st.cam = {0, 0, 1}

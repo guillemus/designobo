@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "core:mem/virtual"
 import "core:strings"
 import r "render"
@@ -78,7 +79,7 @@ forget_shown :: proc(fid: i64) {
 
 clear_shown :: proc() {
 	clear(&app.shown)
-	renew(&app.shown_arena)
+	ar.reset(&app.shown_arena)
 }
 
 // A layer of a frame drawn in a state has its id suffixed @state: selecting it selects the frame.

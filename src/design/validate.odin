@@ -60,10 +60,10 @@ TRACK_UNIT_NAMES := [Track_Unit]string {
 
 // validate checks the invariants every stored document keeps.
 validate :: proc(d: Document) -> string {
-	if d.root == nil do return errf("%s: document has no root", ERR_INVALID)
+	if d.root == nil do return fmt.aprintf("%s: document has no root", ERR_INVALID)
 	file_id, n, err := parse_node_id(d.root.id)
-	if err != "" || n != 0 do return errf("%s: the root id %s must be <file id>-0", ERR_INVALID, quote(d.root.id))
-	if d.root.w.mode != .Fixed || d.root.h.mode != .Fixed do return errf("%s: the frame needs a fixed width and height", ERR_INVALID)
+	if err != "" || n != 0 do return fmt.aprintf("%s: the root id %q must be <file id>-0", ERR_INVALID, d.root.id)
+	if d.root.w.mode != .Fixed || d.root.h.mode != .Fixed do return fmt.aprintf("%s: the frame needs a fixed width and height", ERR_INVALID)
 
 	Ctx :: struct {
 		file_id: i64,
@@ -100,13 +100,19 @@ validate :: proc(d: Document) -> string {
 validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: ^map[string]bool) -> string {
 	b := base_of(node)
 	node_file, n, err := parse_node_id(b.id)
-	if err != "" do return errf("%s: %s", ERR_INVALID, err)
+	if err != "" do return fmt.aprintf("%s: %s", ERR_INVALID, err)
 
 	if node_file != file_id || n >= next_id {
-		return errf("%s: node id %s does not belong to frame %d with nextId %d", ERR_INVALID, b.id, file_id, next_id)
+		return fmt.aprintf(
+			"%s: node id %s does not belong to frame %d with nextId %d",
+			ERR_INVALID,
+			b.id,
+			file_id,
+			next_id,
+		)
 	}
 
-	if seen[b.id] do return errf("%s: node id %s is used twice", ERR_INVALID, b.id)
+	if seen[b.id] do return fmt.aprintf("%s: node id %s is used twice", ERR_INVALID, b.id)
 	seen[b.id] = true
 	if depth > MAX_DEPTH do return err_limit("nodes would nest %d levels deep, over the limit of %d; flatten the structure", depth, MAX_DEPTH)
 
@@ -139,11 +145,11 @@ validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: 
 	}
 
 	if b.prop != "" && !valid_name(b.prop) {
-		return errf(
-			"%s: node %s has prop %s; props are names like label or showIcon",
+		return fmt.aprintf(
+			"%s: node %s has prop %q; props are names like label or showIcon",
 			ERR_INVALID,
 			b.id,
-			quote(b.prop),
+			b.prop,
 		)
 	}
 
@@ -158,5 +164,5 @@ plain_text :: proc(t: ^Text) -> string {
 }
 
 err_limit :: proc(format: string, args: ..any) -> string {
-	return concat(ERR_LIMIT, ": ", fmt.aprintf(format, ..args))
+	return strings.concatenate({ERR_LIMIT, ": ", fmt.aprintf(format, ..args)})
 }

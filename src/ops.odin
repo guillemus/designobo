@@ -122,9 +122,9 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 				delta: f64,
 			) {
 				if v, ok := far.?; ok && near == nil {
-					styles[far_key] = d.px(v - delta)
+					styles[far_key] = d.css_px(v - delta)
 				} else {
-					styles[near_key] = d.px((near.? or_else 0) + delta)
+					styles[near_key] = d.css_px((near.? or_else 0) + delta)
 				}
 			}
 
@@ -164,13 +164,13 @@ commit_node_box :: proc(id: string, edges: r.Snap_Edges) {
 	styles := make(d.Styles)
 
 	if .Left in edges || .Right in edges {
-		styles["width"] = d.px(f64(n.w))
-		if n.absolute do styles["left"], styles["right"] = d.px(f64(n.x)), ""
+		styles["width"] = d.css_px(f64(n.w))
+		if n.absolute do styles["left"], styles["right"] = d.css_px(f64(n.x)), ""
 	}
 
 	if .Top in edges || .Bottom in edges {
-		styles["height"] = d.px(f64(n.h))
-		if n.absolute do styles["top"], styles["bottom"] = d.px(f64(n.y)), ""
+		styles["height"] = d.css_px(f64(n.h))
+		if n.absolute do styles["top"], styles["bottom"] = d.css_px(f64(n.y)), ""
 	}
 
 	set_styles(id, styles)
@@ -182,7 +182,7 @@ commit_frame_box :: proc(fid: i64, x, y, w, h: f64) {
 	if f := editing(fid); f != nil {
 		f.x, f.y = x, y
 		context.allocator = design_alloc()
-		doc, _, err := d.update_styles(f.doc, {f.doc.root.id}, {"width" = d.px(w), "height" = d.px(h)}, false)
+		doc, _, err := d.update_styles(f.doc, {f.doc.root.id}, {"width" = d.css_px(w), "height" = d.css_px(h)}, false)
 		edited(f, doc, err)
 	}
 	tx_commit()
@@ -292,8 +292,8 @@ duplicate_selection :: proc() {
 			if n := node_of(f, copied.id); n != nil && d.base_of(n).absolute {
 				b := d.base_of(n)
 				styles := make(d.Styles)
-				if v, ok := b.x.?; ok do styles["left"] = d.px(v + 10)
-				if v, ok := b.y.?; ok do styles["top"] = d.px(v + 10)
+				if v, ok := b.x.?; ok do styles["left"] = d.css_px(v + 10)
+				if v, ok := b.y.?; ok do styles["top"] = d.css_px(v + 10)
 
 				if len(styles) > 0 {
 					moved, _, merr := d.update_styles(f.doc, {copied.id}, styles, false)
@@ -326,7 +326,7 @@ create_frame :: proc(x, y, w, h: f64, name := "Frame") -> i64 {
 			name,
 			math.round(x),
 			math.round(y),
-			{"width" = d.px(math.round(w)), "height" = d.px(math.round(h))},
+			{"width" = d.css_px(math.round(w)), "height" = d.css_px(math.round(h))},
 		)
 		if err != "" do toast(err)
 		else do id = f.id
@@ -351,8 +351,8 @@ add_layer :: proc(fid: i64, x, y: f64, tag, name, style, content: string) -> str
 				`<%s data-name="%s" style="position: absolute; left: %s; top: %s; %s">%s</%s>`,
 				tag,
 				name,
-				d.px(math.round(x - f.x)),
-				d.px(math.round(y - f.y)),
+				d.css_px(math.round(x - f.x)),
+				d.css_px(math.round(y - f.y)),
 				style,
 				content,
 				tag,

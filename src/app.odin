@@ -129,7 +129,7 @@ design_alloc :: proc() -> runtime.Allocator {
 // load_project_designs reads the open project's frames afresh, dropping what was read before.
 load_project_designs :: proc(project: i64) {
 	app.frames = {}
-	context.allocator = renew(&app.designs_arena)
+	context.allocator = ar.reset(&app.designs_arena)
 	app.designs = project != 0 ? load_designs(project) : nil
 	page_frames()
 }
@@ -588,7 +588,7 @@ apply_snaps :: proc(snaps: []Snap) {
 }
 
 reload_states :: proc() {
-	app.states = page_state_names(app.page, renew(&app.states_arena))
+	app.states = page_state_names(app.page, ar.reset(&app.states_arena))
 	gone := make([dynamic]i64, frame_alloc())
 
 	for fid, st in app.shown {

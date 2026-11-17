@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "base:runtime"
 import "core:math"
 import "core:mem/virtual"
@@ -91,7 +92,7 @@ handle_cursor :: proc(h: int) -> Cursor {
 SNAP_PX :: 6
 
 gesture_reset :: proc() {
-	renew(&gesture_arena)
+	ar.reset(&gesture_arena)
 	clear(&gesture.ids)
 	clear(&gesture.base)
 	clear(&gesture.origins)
@@ -406,7 +407,10 @@ canvas_press :: proc() {
 	id := zone == .Handle ? picked : selectable(picked)
 	gesture.start = m
 
-	if zone != .Handle && .Shift not_in plat.mods && !((zone == .Node || zone == .Label) && is_selected(id)) && in_selection_box(m) {
+	if zone != .Handle &&
+	   .Shift not_in plat.mods &&
+	   !((zone == .Node || zone == .Label) && is_selected(id)) &&
+	   in_selection_box(m) {
 		if zone == .Body || zone == .None do gesture.deselect = true
 		else do gesture.narrow = strings.clone(id, gesture_alloc())
 		gesture.kind = .Press

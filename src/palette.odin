@@ -1,6 +1,8 @@
 package designobo
 
+import ar "arena"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 import sdl "vendor:sdl3"
 
@@ -57,7 +59,7 @@ PALETTE_MAX :: 60
 palette_open :: proc() {
 	if pal.open do return
 	ui.menu = 0
-	renew(&pal.arena)
+	ar.reset(&pal.arena)
 	pal = {
 		open      = true,
 		opened_at = ui.t,
@@ -256,17 +258,8 @@ palette_filter :: proc(q: string) {
 		if app.screen == .Editor && it.project == app.project.id do it.score += 30
 		append(&pal.shown, i)
 	}
-	// Insertion sort, stable for the library's own order (recent projects first).
-
-	for i in 1 ..< len(pal.shown) {
-		v := pal.shown[i]
-		j := i
-		for j > 0 && pal.items[pal.shown[j - 1]].score < pal.items[v].score {
-			pal.shown[j] = pal.shown[j - 1]
-			j -= 1
-		}
-		pal.shown[j] = v
-	}
+	// Stable, so the library's own order (recent projects first) breaks ties.
+	slice.stable_sort_by(pal.shown[:], proc(a, b: int) -> bool {return pal.items[a].score > pal.items[b].score})
 
 	if len(pal.shown) > PALETTE_MAX do resize(&pal.shown, PALETTE_MAX)
 }

@@ -164,8 +164,8 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 	}
 
 	for d in decls do if SVG_PAINT_PROPS[d.prop] do set_svg_attr(&root.attrs, d.prop, d.value)
-	set_attr(&root.attrs, "width", format_number(w))
-	set_attr(&root.attrs, "height", format_number(h))
+	set_attr(&root.attrs, "width", css_format_number(w))
+	set_attr(&root.attrs, "height", css_format_number(h))
 
 	c := Svg_Copy {
 		sc = sc,
@@ -173,7 +173,7 @@ svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (stri
 	copy_children(&c, el, root)
 
 	s := strings.builder_make()
-	if err := html_render(&s, root); err != "" do return "", concat("render svg: ", err)
+	if err := html_render(&s, root); err != "" do return "", strings.concatenate({"render svg: ", err})
 
 	if strings.builder_len(s) > MAX_SVG_BYTES {
 		return "", err_limit(
@@ -206,7 +206,7 @@ copy_children :: proc(c: ^Svg_Copy, src, dst: ^Html_Node) {
 
 			if a.namespace == "xlink" && key == "href" do a.namespace = ""
 			if a.namespace != "" || !SVG_ATTRS[key] && !SVG_PRESENTATION[key] do continue
-			if key == "href" && !has_prefix(trim_space(a.val), "#") do continue
+			if key == "href" && !strings.has_prefix(strings.trim_space(a.val), "#") do continue
 			set_svg_attr(&clone.attrs, key, a.val)
 		}
 
@@ -243,14 +243,14 @@ warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 		svg_warn(c, tag, "<image> is not supported inside an svg", "use an <img> next to the svg")
 	case tag == "foreignObject":
 		svg_warn(c, tag, "<foreignObject> is not supported inside an svg", "draw it with svg shapes")
-	case tag == "filter" || has_prefix(tag, "fe"):
+	case tag == "filter" || strings.has_prefix(tag, "fe"):
 		svg_warn(c, "filter", "svg filters are not supported", "draw the effect with shapes, gradients and opacity")
 
 	case:
 		svg_warn(
 			c,
 			tag,
-			concat("<", tag, "> is not supported inside an svg"),
+			strings.concatenate({"<", tag, "> is not supported inside an svg"}),
 			"use paths, basic shapes, groups, gradients, patterns, clipPath, mask and use",
 		)
 	}
@@ -270,8 +270,8 @@ set_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 // set_svg_attr sets a normalised attribute, or leaves it out when its value is not one the
 // renderer reads the way a browser does.
 set_svg_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
-	value := trim_space(value)
-	if contains(lower(value), "var(") do return
+	value := strings.trim_space(value)
+	if strings.contains(lower(value), "var(") do return
 
 	if SVG_COLOR_PROPS[key] {
 		v, ok := svg_paint(value, key == "fill" || key == "stroke")
@@ -292,17 +292,17 @@ svg_paint :: proc(value: string, url: bool) -> (string, bool) {
 	case l == "currentcolor":
 		return "currentColor", true
 
-	case url && has_prefix(l, "url("):
-		end := index_byte(value, ')')
+	case url && strings.has_prefix(l, "url("):
+		end := strings.index_byte(value, ')')
 		if end < 0 || !local_url(value[:end + 1]) do return "", false
 
 		ref := value[:end + 1]
-		rest := trim_space(value[end + 1:])
+		rest := strings.trim_space(value[end + 1:])
 
 		if rest == "" do return ref, true
 		fallback, ok := svg_paint(rest, false)
 		if !ok do return ref, true
-		return concat(ref, " ", fallback), true
+		return strings.concatenate({ref, " ", fallback}), true
 	}
 
 	c, ok := parse_color(value)
@@ -313,6 +313,6 @@ svg_paint :: proc(value: string, url: bool) -> (string, bool) {
 local_url :: proc(value: string) -> bool {
 	inner, ok := cut_prefix(value, "url(")
 	if !ok do return false
-	inner = strings.trim(cut_suffix(trim_space(inner), ")") or_else trim_space(inner), ` "'`)
-	return has_prefix(inner, "#")
+	inner = strings.trim(strings.trim_suffix(strings.trim_space(inner), ")"), ` "'`)
+	return strings.has_prefix(inner, "#")
 }

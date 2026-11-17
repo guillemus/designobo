@@ -141,7 +141,7 @@ read_design :: proc(p: ^Designs, f: ^Design) -> bool {
 	doc, err := d.load_stored(f.stored, &p.lib)
 	if err != "" {
 		f.read, f.err = .Broken, err
-		fmt.eprintfln("designobo: frame %d %s can't be read: %s", f.id, d.quote(f.name), err)
+		fmt.eprintfln("designobo: frame %d %q can't be read: %s", f.id, f.name, err)
 		return false
 	}
 
@@ -224,7 +224,7 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 
 		f.doc.root.name = f.name
 		stored, err := d.store_frame(f.doc, &p.lib)
-		if err != "" do return fmt.aprintf("frame %d %s: %s", f.id, d.quote(f.name), err)
+		if err != "" do return fmt.aprintf("frame %d %q: %s", f.id, f.name, err)
 		f.stored = stored
 	}
 

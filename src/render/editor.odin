@@ -389,10 +389,6 @@ layer_name :: proc(fr: ^Frame, n: ^Node) -> string {
 	return name != "" ? name : NODE_KIND_NAMES[n.kind]
 }
 
-depth_text :: proc(buf: []u8, depth: int) -> string {
-	return format_px(buf, f64(depth))
-}
-
 // A frame's layers for the layers panel, the way Figma lists them: depth first, the topmost
 // layer first. Lines "id\tname\ticon\tdepth\tchildren\tvisible" at st.ed.out, children and visible
 // 0 or 1. Returns how many.
@@ -419,7 +415,7 @@ layer_rows_of :: proc(fr: ^Frame, p, depth: int) -> int {
 			str_get(fr, n.id),
 			layer_name(fr, n),
 			layer_icon(fr, c),
-			depth_text(buf[:], depth),
+			format_px(buf[:], f64(depth)),
 			has,
 			n.opacity > 0.002 ? "1" : "0",
 		)
@@ -465,7 +461,7 @@ layers_under :: proc(fr: ^Frame, i, depth: int, px, py: f32) -> int {
 	if inside {
 		buf: [16]u8
 		name := i == 0 ? frame_label(fr) : layer_name(fr, n)
-		out_line(str_get(fr, n.id), name, layer_icon(fr, i), depth_text(buf[:], depth))
+		out_line(str_get(fr, n.id), name, layer_icon(fr, i), format_px(buf[:], f64(depth)))
 		count = 1
 	}
 
