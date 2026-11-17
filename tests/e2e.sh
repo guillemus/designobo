@@ -8,7 +8,7 @@ out=build/test/e2e
 rm -rf "$out"
 mkdir -p "$out"
 export DESIGNOBO_DB=$out/library.db DESIGNOBO_SIZE=1440x900
-app=./build/designobo
+app=${DESIGNOBO_BIN:-./build/designobo}
 DESIGNOBO_DB=$DESIGNOBO_DB $app seed >/dev/null
 
 fails=0
@@ -69,7 +69,7 @@ expect "$log" '"Rectangle"' "the new layer was saved"
 
 # An agent's turn through the CLI: read the comment, add a frame, draw it, resolve; the app
 # then shows both.
-cli=./build/designobo
+cli=$app
 log=$out/cli.log
 {
 	$cli ls 3

@@ -141,6 +141,24 @@ description = "Run the scripted end-to-end session into build/test"
 depends = ["build"]
 run = "tests/e2e.sh"
 
+# The end-to-end session on a debug build with AddressSanitizer, which also makes reset arenas
+# unreadable. Apple's clang has an older sanitizer runtime than Odin's LLVM emits for, so
+# Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
+[tasks.build-asan]
+description = "Build debug with AddressSanitizer into build/designobo-asan"
+depends = ["libs", "sqlite", "msl"]
+run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src -out:build/designobo-asan -o:none -debug -sanitize:address \"$LINK\""
+
+[tasks.e2e-asan]
+description = "Run the end-to-end session on the sanitizer build; fails on any report"
+depends = ["build-asan"]
+env = { DESIGNOBO_BIN = "./build/designobo-asan", ASAN_OPTIONS = "log_path=build/asan/report", ASAN_SYMBOLIZER_PATH = "/opt/homebrew/opt/llvm@21/bin/llvm-symbolizer" }
+run = [
+  "rm -rf build/asan && mkdir -p build/asan",
+  "tests/e2e.sh",
+  "if ls build/asan/report* >/dev/null 2>&1; then cat build/asan/report*; exit 1; fi",
+]
+
 [tasks.clean]
 description = "Remove build/"
 run = "rm -rf build"

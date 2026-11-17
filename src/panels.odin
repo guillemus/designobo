@@ -500,7 +500,7 @@ zoom_control :: proc(c: Rect) {
 	stroke(z, 8, 1, LINE)
 	block(z)
 	x := z.x + 5
-	if icon_button(id_of("zoom-out"), {x, z.y + 5, 32, 32}, .Minus, "Zoom out  ⌘-", false, true, true, .Raised) do zoom_center(1 / 1.25)
+	if icon_button(id_of("zoom-out"), {x, z.y + 5, 32, 32}, .Minus, "Zoom out  ⌘-", false, true, true, .Raised) do zoom_center(1 / ZOOM_STEP)
 	x += 34
 	pb := Rect{x, z.y + 5, 48, 32}
 	pid := id_of("zoom")
@@ -512,7 +512,7 @@ zoom_control :: proc(c: Rect) {
 	pct := tprintf("%d%%", int(r.st.cam.zoom * 100 + 0.5))
 	mid_text(pb.x + (pb.w - measure(pct, SMALL)) / 2, pb.y + 16, pct, SMALL, TEXT2)
 	x += 50
-	if icon_button(id_of("zoom-in"), {x, z.y + 5, 32, 32}, .Plus, "Zoom in  ⌘+", false, true, true, .Raised) do zoom_center(1.25)
+	if icon_button(id_of("zoom-in"), {x, z.y + 5, 32, 32}, .Plus, "Zoom in  ⌘+", false, true, true, .Raised) do zoom_center(ZOOM_STEP)
 	x += 32
 	vline(x + 4, z.y + 11, z.y + 31, LINE)
 	x += 9

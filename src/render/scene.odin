@@ -1,5 +1,6 @@
 package renderer
 
+import ar "../arena"
 import design "../design"
 import "base:runtime"
 import "core:mem"
@@ -411,9 +412,7 @@ frame_destroy :: proc(fr: ^Frame) {
 	if fr.arena == nil {
 		return
 	}
-	// The arena lives in its own first block: destroying it in place writes to freed memory.
-	arena := fr.arena^
-	virtual.arena_destroy(&arena)
+	ar.destroy(fr.arena)
 	fr.arena = nil
 }
 
@@ -645,7 +644,7 @@ move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, r: Track_Range) -> Track
 
 rebuild_node_ids :: proc() {
 	clear(&st.node_ids)
-	virtual.arena_free_all(&st.ids_arena)
+	ar.reset(&st.ids_arena)
 	st.ids_dropped = 0
 	st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0
 	for _, ai in st.frames {

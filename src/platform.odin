@@ -63,6 +63,8 @@ Platform :: struct {
 	mpressed:    bool,
 	nav:         int, // the mouse's back (-1) or forward (1) button
 	wheel:       [2]f32, // points
+	wheel_px:    [2]f64,
+	wheel_raw:   bool,
 	wheel_mods:  Mods,
 	wheel_step:  bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
 	pinch:       f32, // scale factor this frame, 1 for none
@@ -76,6 +78,7 @@ Platform :: struct {
 	input:       bool,
 	hidden:      bool,
 	resized:     bool,
+	maximize:    bool,
 	drag:        [4]Rect, // empty title bar areas: they move the window
 	no_drag:     [16]Rect, // controls inside them, which take clicks instead
 	frame_arena: virtual.Arena,
@@ -106,11 +109,9 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 	plat.window = sdl.CreateWindow("Designobo", w, h, {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN})
 	if plat.window == nil do die("SDL_CreateWindow")
 	_ = sdl.SetWindowMinimumSize(plat.window, 900, 560)
-	if maximize {
-		_ = sdl.MaximizeWindow(plat.window)
-		_ = sdl.SyncWindow(plat.window)
-	}
+	plat.maximize = maximize
 	window_chrome()
+	wheel_monitor()
 	_ = sdl.StartTextInput(plat.window)
 
 	plat.cursors = {
@@ -134,6 +135,7 @@ platform_show :: proc() {
 	if plat.shown || plat.hidden do return
 	plat.shown = true
 	_ = sdl.ShowWindow(plat.window)
+	if plat.maximize do fill_screen()
 	_ = sdl.RaiseWindow(plat.window)
 }
 
@@ -158,6 +160,7 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 	plat.pressed, plat.released, plat.rpressed, plat.mpressed = false, false, false, false
 	plat.nav = 0
 	plat.wheel = {}
+	plat.wheel_px = {}
 	plat.wheel_step = false
 	plat.pinch = 1
 	plat.input = false
@@ -230,6 +233,7 @@ platform_event :: proc(e: ^sdl.Event) {
 	case .MOUSE_WHEEL:
 		// SDL reports trackpad scrolls in tenths of a point; points move content under the fingers.
 		plat.wheel += {e.wheel.x, e.wheel.y} * 10
+		if !plat.wheel_raw do plat.wheel_px += {f64(e.wheel.x), f64(e.wheel.y)} * 10
 		plat.wheel_mods = mods_of(sdl.GetModState())
 		// Notches come as whole lines; trackpads send fractions.
 		w := e.wheel.y != 0 ? e.wheel.y : e.wheel.x
@@ -274,6 +278,23 @@ NS_Toolbar :: struct {
 	using _: intrinsics.objc_object,
 }
 
+NS_Rect :: struct {
+	x, y, w, h: f64,
+}
+
+@(private = "file")
+fill_screen :: proc() {
+	win := (^NS_Window)(
+		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
+	if win == nil do return
+	screen := intrinsics.objc_send(rawptr, win, "screen")
+	if screen == nil do return
+	frame := intrinsics.objc_send(NS_Rect, (^NS_Window)(screen), "visibleFrame")
+	intrinsics.objc_send(nil, win, "setFrame:display:", frame, bool(true))
+	_ = sdl.SyncWindow(plat.window)
+}
+
 @(private = "file")
 window_chrome :: proc() {
 	win := (^NS_Window)(
@@ -302,4 +323,61 @@ window_chrome :: proc() {
 		return .NORMAL
 	}
 	_ = sdl.SetWindowHitTest(plat.window, hit, nil)
+}
+
+@(objc_class = "NSEvent")
+NS_Event :: struct {
+	using _: intrinsics.objc_object,
+}
+
+Block_Descriptor :: struct {
+	reserved, size: uint,
+}
+
+Block_Literal :: struct {
+	isa:        rawptr,
+	flags:      i32,
+	reserved:   i32,
+	invoke:     rawptr,
+	descriptor: ^Block_Descriptor,
+}
+
+foreign import libSystem "system:System"
+@(default_calling_convention = "c")
+foreign libSystem {
+	_NSConcreteGlobalBlock: intrinsics.objc_class
+}
+
+wheel_block_descriptor := Block_Descriptor{0, size_of(Block_Literal)}
+wheel_block: Block_Literal
+
+@(private = "file")
+wheel_monitor :: proc() {
+	SCROLL_WHEEL_MASK :: u64(1) << 22
+	BLOCK_IS_GLOBAL :: 1 << 28
+	on_wheel :: proc "c" (b: rawptr, e: ^NS_Event) -> ^NS_Event {
+		if intrinsics.objc_send(bool, e, "hasPreciseScrollingDeltas") {
+			plat.wheel_px += {
+				-intrinsics.objc_send(f64, e, "scrollingDeltaX"),
+				intrinsics.objc_send(f64, e, "scrollingDeltaY"),
+			}
+		} else {
+			plat.wheel_px += {-intrinsics.objc_send(f64, e, "deltaX"), intrinsics.objc_send(f64, e, "deltaY")} * 40
+		}
+		return e
+	}
+	wheel_block = {
+		isa        = &_NSConcreteGlobalBlock,
+		flags      = BLOCK_IS_GLOBAL,
+		invoke     = rawptr(on_wheel),
+		descriptor = &wheel_block_descriptor,
+	}
+	m := intrinsics.objc_send(
+		rawptr,
+		NS_Event,
+		"addLocalMonitorForEventsMatchingMask:handler:",
+		SCROLL_WHEEL_MASK,
+		&wheel_block,
+	)
+	plat.wheel_raw = m != nil
 }

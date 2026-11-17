@@ -110,26 +110,19 @@ canvas_input :: proc() {
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
 	if inside || gesture.kind != .None {
-		if plat.wheel != {} {
-			zoom := .Cmd in plat.wheel_mods || .Ctrl in plat.wheel_mods
-			// A mouse's notches would jump: they add to where the camera glides instead.
-			before := cam_now()
-			if plat.wheel_step do cam_set(cam_target())
-			if zoom {
-				dy := clamp(f64(plat.wheel.y), -40, 40)
-				r.camera_zoom(math.exp(dy * (plat.wheel_step ? 0.02 : 0.01)), f64(m.x), f64(m.y))
+		if plat.wheel != {} || plat.wheel_px != {} {
+			if .Cmd in plat.wheel_mods || .Ctrl in plat.wheel_mods {
+				wheel_zoom(-plat.wheel_px.y, m)
 			} else {
-				k: f64 = plat.wheel_step ? WHEEL_NOTCH : 1
-				r.camera_pan_by(f64(plat.wheel.x) * k, f64(plat.wheel.y) * k)
+				cam_smooth = {}
+				cam_glide.on = false
+				r.camera_pan_by(plat.wheel_px.x, plat.wheel_px.y)
+				app.cam_dirty = now()
 			}
-			if plat.wheel_step do glide_from(before)
-			app.cam_dirty = now()
 			plat.wheel = {}
+			plat.wheel_px = {}
 		}
-		if plat.pinch != 1 {
-			r.camera_zoom(f64(plat.pinch), f64(m.x), f64(m.y))
-			app.cam_dirty = now()
-		}
+		if plat.pinch > 0 && plat.pinch != 1 do wheel_zoom(-100 * math.ln(f64(plat.pinch)), m)
 	}
 
 	switch gesture.kind {
@@ -141,7 +134,11 @@ canvas_input :: proc() {
 		r.st.dirty = true
 		app.cam_dirty = now()
 		set_cursor(.Grabbing)
-		if !plat.down && !plat.mdown do gesture_reset()
+		pan_sample(m)
+		if !plat.down && !plat.mdown {
+			gesture_reset()
+			coast_start()
+		}
 	case .Press:
 		if dist(m, gesture.start) > DRAG_SLOP {
 			start_drag()
@@ -291,6 +288,10 @@ canvas_press :: proc() {
 		gesture.kind = .Pan
 		gesture.start = m
 		gesture.cam = r.st.cam
+		cam_smooth = {}
+		cam_glide.on = false
+		pan.n = 0
+		pan_sample(m)
 		return
 	}
 	if !plat.pressed do return
@@ -503,12 +504,14 @@ canvas_keys :: proc() {
 			select_only(..ids[:])
 		case (k == sdl.K_1 && m == {.Shift}) || (k == sdl.K_0 && m == {.Cmd}):
 			fit_view()
+		case k == sdl.K_0 && m == {.Shift}:
+			zoom_center(1 / r.st.cam.zoom)
 		case k == sdl.K_2 && m == {.Shift}:
 			zoom_to_selection()
 		case (k == sdl.K_EQUALS || k == sdl.K_PLUS) && (m == {.Cmd} || m == {.Cmd, .Shift}):
-			zoom_center(2)
+			zoom_center(ZOOM_STEP)
 		case k == sdl.K_MINUS && m == {.Cmd}:
-			zoom_center(0.5)
+			zoom_center(1 / ZOOM_STEP)
 		case k == sdl.K_V && m == {}:
 			app.tool = .Move
 		case (k == sdl.K_F && m == {}) || (k == sdl.K_BACKSLASH && m == {.Cmd}):
@@ -561,7 +564,7 @@ zoom_center :: proc(f: f64) {
 	cam_set(cam_target())
 	c := canvas_rect()
 	r.camera_zoom(f, f64(c.x + c.w / 2), f64(c.y + c.h / 2))
-	glide_from(before)
+	glide_from(before, ZOOM_GLIDE_S)
 	app.cam_dirty = now()
 }
 
@@ -583,7 +586,7 @@ zoom_to_selection :: proc(max_zoom: f64 = 64) {
 	cx, cy := (x0 + x1) / 2, (y0 + y1) / 2
 	before := cam_now()
 	r.camera_set_view(cx - f64(c.x + c.w / 2) / z, cy - f64(c.y + c.h / 2) / z, z)
-	glide_from(before)
+	glide_from(before, FIT_GLIDE_S)
 	app.cam_dirty = now()
 }
 
@@ -593,12 +596,15 @@ zoom_to_selection :: proc(max_zoom: f64 = 64) {
 Cam_Glide :: struct {
 	on:            bool,
 	from, to, set: [3]f64, // set: the camera as the glide last left it
-	t0:            f64,
+	t0, dur:       f64,
 }
 
 cam_glide: Cam_Glide
 
 CAM_GLIDE_S :: 0.14
+ZOOM_GLIDE_S :: 0.2
+FIT_GLIDE_S :: 0.3
+ZOOM_STEP :: 1.25
 
 cam_now :: proc() -> [3]f64 {
 	return {r.st.cam.x, r.st.cam.y, r.st.cam.zoom}
@@ -614,7 +620,8 @@ cam_target :: proc() -> [3]f64 {
 }
 
 // Puts the camera back where it was before a move, and glides to where the move left it.
-glide_from :: proc(before: [3]f64) {
+glide_from :: proc(before: [3]f64, dur: f64 = CAM_GLIDE_S) {
+	cam_smooth = {}
 	to := cam_now()
 	if to == before do return
 	cam_set(before)
@@ -624,19 +631,21 @@ glide_from :: proc(before: [3]f64) {
 		to   = to,
 		set  = cam_now(),
 		t0   = now(),
+		dur  = dur,
 	}
 	ui.busy = true
 }
 
 // Runs before the canvas takes input. A camera moved by anything else (a drag, a trackpad) ends it.
 cam_glide_step :: proc() {
+	cam_smooth_step()
 	g := &cam_glide
 	if !g.on do return
 	if cam_now() != g.set || app.screen != .Editor {
 		g.on = false
 		return
 	}
-	t := clamp((now() - g.t0) / CAM_GLIDE_S, 0, 1)
+	t := clamp((now() - g.t0) / g.dur, 0, 1)
 	e := 1 - (1 - t) * (1 - t) * (1 - t)
 	a, b := g.from, g.to
 	z := math.exp(math.lerp(math.ln(a.z), math.ln(b.z), e))
@@ -649,6 +658,120 @@ cam_glide_step :: proc() {
 	if t >= 1 do g.on = false
 	else do ui.busy = true
 	app.cam_dirty = now()
+}
+
+Cam_Smooth :: struct {
+	zooming, coasting: bool,
+	zoom:              f64,
+	at:                [2]f32,
+	v:                 [2]f64,
+	t:                 f64,
+	set:               [3]f64,
+}
+
+cam_smooth: Cam_Smooth
+
+ZOOM_PER_PX :: 0.002
+ZOOM_SMOOTH_S :: 0.04
+ZOOM_SETTLE :: 0.001
+COAST_WINDOW_S :: 0.08
+COAST_STALE_S :: 0.05
+COAST_FRICTION_S :: 0.2
+COAST_MAX_SPEED :: 4000
+COAST_START_SPEED :: 100
+COAST_STOP_SPEED :: 20
+
+wheel_zoom :: proc(delta: f64, at: [2]f32) {
+	s := &cam_smooth
+	cam_glide.on = false
+	if !s.zooming {
+		s^ = {
+			zooming = true,
+			zoom    = r.st.cam.zoom,
+			t       = now(),
+			set     = cam_now(),
+		}
+	}
+	s.zoom = clamp(s.zoom * math.exp(-delta * ZOOM_PER_PX), r.MIN_ZOOM, r.MAX_ZOOM)
+	s.at = at
+	ui.busy = true
+}
+
+cam_smooth_step :: proc() {
+	s := &cam_smooth
+	if !s.zooming && !s.coasting do return
+	if cam_now() != s.set || app.screen != .Editor {
+		s^ = {}
+		return
+	}
+	t := now()
+	dt := max(t - s.t, 0)
+	s.t = t
+	if s.zooming {
+		z := r.st.cam.zoom
+		next := z * math.pow(s.zoom / z, 1 - math.exp(-dt / ZOOM_SMOOTH_S))
+		if abs(math.ln(s.zoom / next)) < ZOOM_SETTLE {
+			next = s.zoom
+			s.zooming = false
+		}
+		r.camera_zoom(next / z, f64(s.at.x), f64(s.at.y))
+	} else {
+		decay := math.exp(-dt / COAST_FRICTION_S)
+		d := s.v * COAST_FRICTION_S * (1 - decay)
+		r.camera_pan_by(d.x, d.y)
+		s.v *= decay
+		if math.hypot(s.v.x, s.v.y) < COAST_STOP_SPEED do s.coasting = false
+	}
+	s.set = cam_now()
+	if s.zooming || s.coasting do ui.busy = true
+	app.cam_dirty = now()
+}
+
+Pan_Sample :: struct {
+	p: [2]f32,
+	t: f64,
+}
+
+pan: struct {
+	samples: [32]Pan_Sample,
+	n:       int,
+}
+
+pan_sample :: proc(p: [2]f32) {
+	t := now()
+	if pan.n > 0 && pan.samples[pan.n - 1].p == p do return
+	k := 0
+	for i in 0 ..< pan.n {
+		if t - pan.samples[i].t > COAST_WINDOW_S do continue
+		pan.samples[k] = pan.samples[i]
+		k += 1
+	}
+	if k == len(pan.samples) {
+		copy(pan.samples[:], pan.samples[1:])
+		k -= 1
+	}
+	pan.samples[k] = {p, t}
+	pan.n = k + 1
+}
+
+coast_start :: proc() {
+	n := pan.n
+	pan.n = 0
+	if n < 2 do return
+	first, last := pan.samples[0], pan.samples[n - 1]
+	t := now()
+	if t - last.t > COAST_STALE_S || last.t == first.t do return
+	v := [2]f64{f64(last.p.x - first.p.x), f64(last.p.y - first.p.y)} / (last.t - first.t)
+	speed := math.hypot(v.x, v.y)
+	if speed < COAST_START_SPEED do return
+	v *= min(1, COAST_MAX_SPEED / speed)
+	cam_smooth = {
+		coasting = true,
+		v        = v,
+		t        = t,
+		set      = cam_now(),
+	}
+	ui.busy = true
 }
 
 text_edit_keys :: proc() {

@@ -1,5 +1,6 @@
 package designobo
 
+import ar "arena"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
@@ -128,9 +129,7 @@ design_alloc :: proc() -> runtime.Allocator {
 // load_project_designs reads the open project's frames afresh, dropping what was read before.
 load_project_designs :: proc(project: i64) {
 	app.frames = {}
-	virtual.arena_destroy(&app.designs_arena)
-	_ = virtual.arena_init_growing(&app.designs_arena)
-	context.allocator = design_alloc()
+	context.allocator = renew(&app.designs_arena)
 	app.designs = project != 0 ? load_designs(project) : nil
 	page_frames()
 }
@@ -276,6 +275,7 @@ open_page :: proc(page: i64) {
 		fit_view(glide = false)
 	}
 	cam_glide.on = false
+	cam_smooth = {}
 	app.cam_saved = {r.st.cam.x, r.st.cam.y, r.st.cam.zoom}
 	nav.ready = true
 }
@@ -290,7 +290,7 @@ fit_view :: proc(glide := true) {
 	r.st.cam.y -= f64(c.y) / r.st.cam.zoom
 	r.st.css_w, r.st.css_h = plat.w, plat.h
 	r.st.dirty = true
-	if glide do glide_from(before)
+	if glide do glide_from(before, FIT_GLIDE_S)
 }
 
 canvas_size :: proc() -> (f32, f32) {
@@ -470,11 +470,7 @@ after_change :: proc(files: map[i64]bool) {
 }
 
 change_free :: proc(c: ^Change) {
-	if c.arena != nil {
-		// The arena lives in its own first block: destroying it in place writes to freed memory.
-		arena := c.arena^
-		virtual.arena_destroy(&arena)
-	}
+	if c.arena != nil do ar.destroy(c.arena)
 	c^ = {}
 }
 

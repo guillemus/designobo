@@ -445,17 +445,20 @@ run :: proc(s: string) {
 	case "wheel":
 		n := nums(arg)
 		plat.wheel = {n[0], len(n) > 1 ? n[1] : 0}
+		plat.wheel_px = {f64(plat.wheel.x), f64(plat.wheel.y)}
 		plat.wheel_mods = {}
 		if len(n) >= 4 do plat.mouse = {n[2], n[3]}
 	case "notch":
 		n := nums(arg)
 		plat.wheel = {0, n[0] * 10}
+		plat.wheel_px = {0, f64(n[0]) * 40}
 		plat.wheel_step = true
 		plat.wheel_mods = len(n) > 3 && n[3] != 0 ? {.Cmd} : {}
 		if len(n) >= 3 do plat.mouse = {n[1], n[2]}
 	case "zoom":
 		n := nums(arg)
 		plat.wheel = {0, n[0]}
+		plat.wheel_px = {0, f64(n[0])}
 		plat.wheel_mods = {.Cmd}
 		if len(n) >= 3 do plat.mouse = {n[1], n[2]}
 	case "pinch":

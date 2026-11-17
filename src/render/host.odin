@@ -1,5 +1,6 @@
 package renderer
 
+import ar "../arena"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
@@ -604,7 +605,7 @@ gpu_end_frame :: proc() {
 		_ = sdl.WaitForGPUFences(host.dev, true, &fence, 1)
 		sdl.ReleaseGPUFence(host.dev, fence)
 		px := ([^]u8)(sdl.MapGPUTransferBuffer(host.dev, download, false))
-		host.pixels = make([]u8, w * h * 4, renew(&host.pixels_arena))
+		host.pixels = make([]u8, w * h * 4, ar.reset(&host.pixels_arena))
 		copy(host.pixels, px[:w * h * 4])
 		sdl.UnmapGPUTransferBuffer(host.dev, download)
 		sdl.ReleaseGPUTransferBuffer(host.dev, download)
@@ -656,16 +657,11 @@ requests_alloc :: proc() -> mem.Allocator {
 	return virtual.arena_allocator(&host.requests_mem[host.requests_at])
 }
 
-renew :: proc(a: ^virtual.Arena) -> mem.Allocator {
-	virtual.arena_free_all(a)
-	return virtual.arena_allocator(a)
-}
-
 // Answers what the renderer asked for since the last call. Returns whether anything arrived.
 host_poll :: proc() -> bool {
 	// Answering a request can make more, which go to the other arena.
 	host.requests_at = 1 - host.requests_at
-	renew(&host.requests_mem[host.requests_at])
+	ar.reset(&host.requests_mem[host.requests_at])
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	any := false
 	for len(host.font_requests) > 0 || len(host.file_requests) > 0 {

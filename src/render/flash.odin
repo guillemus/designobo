@@ -1,5 +1,6 @@
 package renderer
 
+import ar "../arena"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
@@ -152,7 +153,7 @@ draw_flashes :: proc() {
 	st.batch.space = DEVICE_SPACE
 	resize(&flashes, kept)
 	if kept == 0 {
-		virtual.arena_free_all(&flash_arena)
+		ar.reset(&flash_arena)
 	}
 	st.more_frames = true
 }

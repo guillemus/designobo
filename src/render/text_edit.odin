@@ -1,5 +1,6 @@
 package renderer
 
+import ar "../arena"
 import "base:runtime"
 import "core:c"
 import "core:mem/virtual"
@@ -823,7 +824,7 @@ text_edit_stop :: proc() {
 		return
 	}
 	te.active = false
-	virtual.arena_free_all(&te.families)
+	ar.reset(&te.families)
 	clear(&te.formats)
 	clear(&te.stops)
 	clear(&te.lines)
