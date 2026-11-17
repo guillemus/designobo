@@ -316,7 +316,6 @@ expand_one :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		return same_decls(longhands_of(d.prop), value)
 
 	case "list-style":
-
 		for part in split_top(value, ' ') {
 			if equal_fold(part, "none") do return same_decls(longhands_of(d.prop), "none")
 		}
@@ -489,7 +488,6 @@ expand_font :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 		case low == "bold" || low == "bolder" || low == "lighter" || is_weight(low):
 			weight = low
 		case:
-
 			size, line_height, has_line_height := cut(part, "/")
 			if !has_line_height do line_height = "normal"
 			family := join(parts[i + 1:], " ")

@@ -541,7 +541,6 @@ run :: proc(s: string) {
 	case "state":
 		say_state()
 	case "layers":
-
 		for f in app.frames {
 			say("%s %q at %.0f,%.0f", frame_key(f.id), f.name, f.x, f.y)
 			if n := r.layer_rows(frame_key(f.id)); n > 0 {
@@ -572,7 +571,6 @@ say_state :: proc() {
 		say("favorites: %s", strings.join(favs[:], ", ", frame_alloc()))
 
 	case .Editor:
-
 		pg := ""
 		for p in app.pages do if p.id == app.page do pg = p.name
 

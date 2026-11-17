@@ -50,14 +50,12 @@ new_designs :: proc(project: i64) -> ^Designs {
 			if f == nil || !read_design(p, f) do return {}, false
 			return d.Component{file = file, name = f.name, doc = f.doc}, true
 		},
-
 		named = proc(data: rawptr, key: string) -> []i64 {
 			p := (^Designs)(data)
 			out := make([dynamic]i64)
 			for f in p.frames do if f.read != .Broken && d.component_key(f.name) == key do append(&out, f.id)
 			return out[:]
 		},
-
 		names = proc(data: rawptr) -> []string {
 			p := (^Designs)(data)
 			out := make([dynamic]string)

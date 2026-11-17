@@ -100,7 +100,7 @@ main :: proc() {
 		if plat.input do settle = 2
 
 		changed := outside_changes()
-		if fonts_poll() do changed = true
+		if take_fonts() do changed = true
 
 		if wait && !plat.input && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
 			free_all(context.temp_allocator)

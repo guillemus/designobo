@@ -710,7 +710,6 @@ collect_runs :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, sc: S
 			append(runs, Run{text = n.data, in_ = ctx.inherit})
 
 		case .Element:
-
 			if n.data == "br" {
 				append(runs, Run{text = "\n", in_ = ctx.inherit, hard = true})
 				continue

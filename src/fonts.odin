@@ -7,7 +7,7 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "core:sync"
+import "core:sync/chan"
 import "core:thread"
 import d "design"
 import r "render"
@@ -32,10 +32,8 @@ Custom_Face :: struct {
 }
 
 Font_Store :: struct {
-	mutex:   sync.Mutex,
-	sema:    sync.Sema,
-	jobs:    [dynamic]Font_Job,
-	done:    [dynamic]Font_Done,
+	jobs:    chan.Chan(Font_Job),
+	done:    chan.Chan(Font_Done),
 	worker:  ^thread.Thread,
 	queued:  map[string]bool,
 	failed:  map[string]f64,
@@ -200,14 +198,19 @@ font_fetch :: proc(key, family, url: string) {
 	context.allocator = runtime.heap_allocator()
 
 	if fonts.worker == nil {
+		fonts.jobs, _ = chan.create(chan.Chan(Font_Job), 257, context.allocator)
+		fonts.done, _ = chan.create(chan.Chan(Font_Done), 256, context.allocator)
 		fonts.worker = thread.create_and_start(font_worker)
 	}
 
+	job := Font_Job{strings.clone(key), strings.clone(family), strings.clone(url)}
+	if !chan.try_send(fonts.jobs, job) {
+		delete(job.key)
+		delete(job.family)
+		delete(job.url)
+		return
+	}
 	fonts.queued[strings.clone(key)] = true
-	sync.mutex_lock(&fonts.mutex)
-	append(&fonts.jobs, Font_Job{strings.clone(key), strings.clone(family), strings.clone(url)})
-	sync.mutex_unlock(&fonts.mutex)
-	sync.sema_post(&fonts.sema)
 }
 
 fonts_pending :: proc() -> bool {
@@ -216,24 +219,10 @@ fonts_pending :: proc() -> bool {
 
 font_worker :: proc() {
 	context.allocator = runtime.heap_allocator()
-	for {
-		sync.sema_wait(&fonts.sema)
-		sync.mutex_lock(&fonts.mutex)
-
-		if len(fonts.jobs) == 0 {
-			sync.mutex_unlock(&fonts.mutex)
-			continue
-		}
-
-		job := pop_front(&fonts.jobs)
-		sync.mutex_unlock(&fonts.mutex)
-
+	for job in chan.recv(fonts.jobs) {
 		bytes, ok := fetch_google_face(job.url)
 		delete(job.url)
-
-		sync.mutex_lock(&fonts.mutex)
-		append(&fonts.done, Font_Done{job.key, job.family, bytes, ok})
-		sync.mutex_unlock(&fonts.mutex)
+		chan.send(fonts.done, Font_Done{job.key, job.family, bytes, ok})
 
 		wake := sdl.Event {
 			type = .USER,
@@ -272,13 +261,10 @@ is_sfnt :: proc(b: []u8) -> bool {
 	return tag == "\x00\x01\x00\x00" || tag == "OTTO" || tag == "true"
 }
 
-fonts_poll :: proc() -> bool {
-	sync.mutex_lock(&fonts.mutex)
-	done := fonts.done
-	fonts.done = make([dynamic]Font_Done, runtime.heap_allocator())
-	sync.mutex_unlock(&fonts.mutex)
-
-	defer delete(done)
+take_fonts :: proc() -> bool {
+	if fonts.worker == nil do return false
+	done := make([dynamic]Font_Done, context.temp_allocator)
+	for x in chan.try_recv(fonts.done) do append(&done, x)
 	if len(done) == 0 do return false
 
 	context.allocator = runtime.heap_allocator()
