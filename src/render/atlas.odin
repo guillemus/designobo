@@ -115,14 +115,15 @@ page_reset :: proc(p: ^Shelf_Page) {
 
 // Finds room for a w*h cell, growing to max_pages and then evicting the least recently used
 // page that the current frame has not touched.
-shelf_alloc :: proc(sp: ^Shelf_Pages, w, h: i32) -> (page: int, x, y: i32, ok: bool) {
-	for &p, i in sp.pages {
-		if x, y, ok = page_alloc(&p, w, h); ok {
+shelf_alloc :: proc(sp: ^Shelf_Pages, w, h: i32, lo := 0, hi := -1) -> (page: int, x, y: i32, ok: bool) {
+	hi := hi < 0 ? sp.max_pages : hi
+	for i in lo ..< min(hi, len(sp.pages)) {
+		if x, y, ok = page_alloc(&sp.pages[i], w, h); ok {
 			return i, x, y, true
 		}
 	}
 
-	if len(sp.pages) < sp.max_pages {
+	for len(sp.pages) < hi {
 		append(
 			&sp.pages,
 			Shelf_Page {
@@ -134,12 +135,15 @@ shelf_alloc :: proc(sp: ^Shelf_Pages, w, h: i32) -> (page: int, x, y: i32, ok: b
 			},
 		)
 		page = len(sp.pages) - 1
-		x, y, ok = page_alloc(&sp.pages[page], w, h)
-		return
+		if page >= lo {
+			x, y, ok = page_alloc(&sp.pages[page], w, h)
+			return
+		}
 	}
 
 	oldest := -1
-	for &p, i in sp.pages {
+	for i in lo ..< hi {
+		p := &sp.pages[i]
 		if p.last_frame < st.frame_index && (oldest < 0 || p.last_frame < sp.pages[oldest].last_frame) {
 			oldest = i
 		}

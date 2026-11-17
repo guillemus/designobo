@@ -23,7 +23,25 @@ Layer_Row :: struct {
 	states:         bool,
 }
 
+Row_Ref :: struct {
+	frame: int,
+	slot:  int,
+	node:  int,
+	depth: int,
+	y:     f32,
+}
+
+Rows_Key :: struct {
+	gen, expanded: u64,
+	frames:        int,
+	data:          rawptr,
+}
+
 Panels :: struct {
+	rows:            [dynamic]Row_Ref,
+	rows_h:          f32,
+	rows_key:        Rows_Key,
+	expanded_ver:    u64,
 	layers_scroll:   Scroll,
 	pages_scroll:    Scroll,
 	insp_scroll:     Scroll,
@@ -392,95 +410,144 @@ editor_menus :: proc() {
 }
 
 // Rows of every frame on the page, the ones holding the selection unfolded to it.
-frame_has_children :: proc(f: ^Design) -> bool {
+frame_has_children :: proc(f: ^Design, key: string) -> bool {
 	if f.read == .Read do return len(f.doc.root.children) > 0
-	i := r.frame_slot(frame_key(f.id))
+	i := r.frame_slot(key)
 	return r.frame_has_kids(i)
+}
+
+frame_key_buf :: proc(buf: []u8, id: i64) -> string {
+	n := len(strconv.write_int(buf, id, 10))
+	buf[n], buf[n + 1] = '-', '0'
+	return string(buf[:n + 2])
 }
 
 layers_list :: proc(a: Rect) {
 	sel := strings.join(app.selection[:], "\n", frame_alloc())
 	if sel != panels.sel_seen {
-		panels.sel_seen = swap_clone(&panels.sel_seen_mem, sel)
-		for id in app.selection do expand_to(id)
+		found := true
+		for id in app.selection do found = expand_to(id) && found
+		if found do panels.sel_seen = swap_clone(&panels.sel_seen_mem, sel)
 	}
 
-	rows := make([dynamic]Layer_Row, frame_alloc())
-	#reverse for f in app.frames {
-		key := frame_key(f.id)
-		append(&rows, Layer_Row{key, f.name, "frame", 0, frame_has_children(f), f.id in app.states})
-
-		if !panels.expanded[key] do continue
-		n := r.layer_rows(key)
-		if n == 0 do continue
-
-		text := strings.clone(string(r.st.ed.out[:]), frame_alloc())
-		skip_below := -1
-		for line in strings.split_lines(text, frame_alloc()) {
-			parts := strings.split(line, "\t", frame_alloc())
-			if len(parts) < 5 do continue
-
-			depth, _ := strconv.parse_int(parts[3])
-			if skip_below >= 0 && depth > skip_below do continue
-			skip_below = -1
-
-			row := Layer_Row{parts[0], parts[1], parts[2], depth, parts[4] == "1", false}
-			append(&rows, row)
-			if row.kids && !panels.expanded[row.id] do skip_below = depth
-		}
+	key := Rows_Key{r.st.scene_gen, panels.expanded_ver, len(app.frames), raw_data(app.frames)}
+	if key != panels.rows_key {
+		panels.rows_key = key
+		build_layer_rows()
 	}
 
 	top := scroll_begin(&panels.layers_scroll, a)
 	hovered := ""
-	y := top
+	bottom := a.y + a.h
 
-	for row in rows {
-		h: f32 = row.depth == 0 ? 32 : 28
-		defer y += h + 4
-		if y + h < a.y || y > a.y + a.h do continue
-
-		rr := Rect{a.x + 8, y, a.w - 16, h}
-		rid := id_of(row.id, 7)
-		ix := rr.x + 22 + f32(row.depth) * 16
-		tri := Rect{ix - 18, y + (h - 16) / 2, 16, 16}
-
-		if row.kids &&
-		   pressed(
-			   id_of(row.id, 8),
-			   tri,
-			   "button",
-			   tprintf("%s %s", panels.expanded[row.id] ? "Collapse" : "Expand", row.name),
-		   ) {
-			set_expanded(row.id, !panels.expanded[row.id])
-		} else if pressed(rid, rr, "layer", row.name) {
-			if .Shift in plat.mods {
-				toggle_selected(row.id)
-			} else {
-				select_only(row.id)
-				center_frame(frame_of_node(row.id))
-			}
-			if r.st.te.active do end_text_edit()
-		}
-
-		on := is_selected(row.id)
-		if on do rrect(rr, 6, ACCENT_SOFT)
-		else if is_hot(rid) || is_hot(id_of(row.id, 8)) {
-			rrect(rr, 6, HOVER)
-			hovered = row.id
-		}
-
-		if row.kids {
-			icon_in(panels.expanded[row.id] ? .Chevron_Down : .Chevron_Right, tri, MUTED, 12)
-		}
-
-		ic, c := layer_icon(row)
-		icon_in(ic, {ix, y, 14, h}, c, 14)
-		tx := ix + 22
-		mid_text(tx, y + h / 2, fit(row.name, BODY, rr.x + rr.w - tx - 8), BODY, on ? TEXT : TEXT2)
+	lo, hi := 0, len(panels.rows)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if top + panels.rows[mid].y + 32 < a.y do lo = mid + 1
+		else do hi = mid
 	}
 
-	scroll_end(&panels.layers_scroll, a, y - top + 8)
+	for ref in panels.rows[lo:] {
+		y := top + ref.y
+		if y > bottom do break
+		row, ok := layer_row_of(ref)
+		if !ok {
+			panels.rows_key = {}
+			break
+		}
+		layer_row(a, y, row, &hovered)
+	}
+
+	scroll_end(&panels.layers_scroll, a, panels.rows_h + 8)
 	if hovered != "" do r.set_highlight_ids(0, hovered)
+}
+
+build_layer_rows :: proc() {
+	clear(&panels.rows)
+	y: f32 = 0
+	buf: [32]u8
+
+	walk :: proc(fi, slot, p, depth: int, y: ^f32) {
+		fr := &r.st.frames[slot]
+		#reverse for c in r.children_of(fr, p) {
+			append(&panels.rows, Row_Ref{fi, slot, c, depth, y^})
+			y^ += 32
+			if fr.nodes[c].end > u32(c) + 1 && panels.expanded[r.str_get(fr, fr.nodes[c].id)] {
+				walk(fi, slot, c, depth + 1, y)
+			}
+		}
+	}
+
+	#reverse for f, fi in app.frames {
+		append(&panels.rows, Row_Ref{fi, -1, -1, 0, y})
+		y += 36
+		key := frame_key_buf(buf[:], f.id)
+		if !panels.expanded[key] do continue
+		ref, ok := r.st.node_ids[key]
+		if !ok || ref.node != 0 do continue
+		walk(fi, int(ref.frame), 0, 1, &y)
+	}
+
+	panels.rows_h = y
+}
+
+layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
+	if ref.frame >= len(app.frames) do return {}, false
+	f := app.frames[ref.frame]
+	if ref.node < 0 {
+		buf: [32]u8
+		id := strings.clone(frame_key_buf(buf[:], f.id), frame_alloc())
+		return {id, f.name, "frame", 0, frame_has_children(f, id), f.id in app.states}, true
+	}
+
+	if ref.slot >= len(r.st.frames) do return {}, false
+	fr := &r.st.frames[ref.slot]
+	if ref.node >= len(fr.nodes) do return {}, false
+	n := &fr.nodes[ref.node]
+	kids := n.end > u32(ref.node) + 1
+	return {r.str_get(fr, n.id), r.layer_name(fr, n), r.layer_icon(fr, ref.node), ref.depth, kids, false}, true
+}
+
+layer_row :: proc(a: Rect, y: f32, row: Layer_Row, hovered: ^string) {
+	h: f32 = row.depth == 0 ? 32 : 28
+	rr := Rect{a.x + 8, y, a.w - 16, h}
+	rid := id_of(row.id, 7)
+	ix := rr.x + 22 + f32(row.depth) * 16
+	tri := Rect{ix - 18, y + (h - 16) / 2, 16, 16}
+
+	if row.kids &&
+	   pressed(
+		   id_of(row.id, 8),
+		   tri,
+		   "button",
+		   tprintf("%s %s", panels.expanded[row.id] ? "Collapse" : "Expand", row.name),
+	   ) {
+		set_expanded(row.id, !panels.expanded[row.id])
+	} else if pressed(rid, rr, "layer", row.name) {
+		if .Shift in plat.mods {
+			toggle_selected(row.id)
+		} else {
+			select_only(row.id)
+			center_frame(frame_of_node(row.id))
+		}
+		if r.st.te.active do end_text_edit()
+	}
+
+	on := is_selected(row.id)
+	if on do rrect(rr, 6, ACCENT_SOFT)
+	else if is_hot(rid) || is_hot(id_of(row.id, 8)) {
+		rrect(rr, 6, HOVER)
+		hovered^ = strings.clone(row.id, frame_alloc())
+	}
+
+	if row.kids {
+		icon_in(panels.expanded[row.id] ? .Chevron_Down : .Chevron_Right, tri, MUTED, 12)
+	}
+
+	ic, c := layer_icon(row)
+	icon_in(ic, {ix, y, 14, h}, c, 14)
+	tx := ix + 22
+	mid_text(tx, y + h / 2, fit(row.name, BODY, rr.x + rr.w - tx - 8), BODY, on ? TEXT : TEXT2)
 }
 
 // The web app's layer icons: a frame with states is a component.
@@ -506,6 +573,7 @@ layer_icon :: proc(row: Layer_Row) -> (Icon, Color) {
 }
 
 set_expanded :: proc(id: string, on: bool) {
+	panels.expanded_ver += 1
 	if on {
 		if id not_in panels.expanded do panels.expanded[strings.clone(id, virtual.arena_allocator(&panels.expanded_arena))] = true
 		else do panels.expanded[id] = true
@@ -514,15 +582,17 @@ set_expanded :: proc(id: string, on: bool) {
 	}
 }
 
-expand_to :: proc(id: string) {
+expand_to :: proc(id: string) -> bool {
 	ref, ok := r.st.node_ids[id]
-	if !ok do return
+	if !ok do return false
 
 	fr := &r.st.frames[ref.frame]
 	for a := int(fr.nodes[ref.node].parent);; a = int(fr.nodes[a].parent) {
 		set_expanded(r.str_get(fr, fr.nodes[a].id), true)
 		if a == 0 do break
 	}
+
+	return true
 }
 
 // --- Over the canvas.

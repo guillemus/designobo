@@ -154,6 +154,7 @@ on_control :: proc() -> bool {
 
 ui_end :: proc() {
 	draw_tip()
+	if ui.hot_next != 0 && plat.cursor_want == .Default do set_cursor(.Pointer)
 	if plat.released do ui.active = 0
 	if plat.pressed && ui.hot_next == 0 && ui.focus != 0 {
 		ui.field_done = true

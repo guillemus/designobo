@@ -507,7 +507,7 @@ install_frame :: proc(fr: Frame) -> int {
 		fr.uid = st.next_uid
 	}
 
-	i := find_frame(frame_id(&fr))
+	i := frame_slot(frame_id(&fr))
 	if i >= 0 && st.frames[i].stub && !fr.stub do preview_carry(st.frames[i].uid, fr.uid)
 	if i >= 0 && armed {
 		flash_changed(node_hashes(&st.frames[i]), &fr)
@@ -719,7 +719,9 @@ compact_ids :: proc() {
 // linear in their nodes.
 index_frame :: proc(ai: int) {
 	fr := &st.frames[ai]
-	reserve(&st.node_ids, len(st.node_ids) + len(fr.nodes))
+	if need := len(st.node_ids) + len(fr.nodes); need > cap(st.node_ids) {
+		reserve(&st.node_ids, max(need, 2 * cap(st.node_ids)))
+	}
 	texts := 0
 
 	for &n, ni in fr.nodes {

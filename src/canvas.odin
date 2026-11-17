@@ -599,7 +599,7 @@ canvas_keys :: proc() {
 			duplicate_selection()
 		case k == sdl.K_C && m == {.Cmd}:
 			copy_selection()
-			if len(app.selection) > 0 do show_copied()
+			show_copied()
 		case k == sdl.K_X && m == {.Cmd}:
 			cut_selection()
 		case k == sdl.K_V && m == {.Cmd}:

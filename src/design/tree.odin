@@ -196,6 +196,18 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 	return t
 }
 
+find_node :: proc(n: Node, id: string) -> Node {
+	if n == nil do return nil
+	if base_of(n).id == id do return n
+	#partial switch v in n {
+	case ^Box:
+		for c in v.children do if found := find_node(c, id); found != nil do return found
+	case ^Instance:
+		for c in v.children do if found := find_node(c, id); found != nil do return found
+	}
+	return nil
+}
+
 tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
 	file_id, err := file_id_of(id)
 	if err != "" do return nil, err

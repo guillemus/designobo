@@ -44,6 +44,13 @@ stub_from_view :: proc(head: []u8, root: Frame_Root) -> bool {
 	return put_stub(n, h.nodes > 1, root)
 }
 
+view_has_root :: proc(bytes: []u8) -> bool {
+	if len(bytes) < VIEW_HEAD do return false
+	n: Node
+	mem.copy(&n, &bytes[size_of(View_Header)], size_of(n))
+	return n.bounds.w > 0 && n.bounds.h > 0
+}
+
 view_set_root :: proc(bytes: []u8, ai: int) {
 	if len(bytes) < VIEW_HEAD || ai < 0 || ai >= len(st.frames) do return
 	h: View_Header

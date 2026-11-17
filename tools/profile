@@ -5,7 +5,9 @@ cd "$(dirname "$0")/.."
 root=${PROFILE_ROOT:-$HOME/Library/Caches/designobo/profile}
 mkdir -p "$root"
 [[ -e build/profile ]] || ln -s "$root" build/profile
+opt=${PROFILE_OPT:-speed}
 bin=$root/designobo-prof
+[[ $opt == speed ]] || bin=$root/designobo-prof-$opt
 llvm=/opt/homebrew/opt/llvm@21/bin
 LINK=${LINK:-"-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"}
 
@@ -27,9 +29,11 @@ build() {
 	if [[ -x $bin && -z $(find src -newer $bin -name '*.odin' | head -1) ]]; then return; fi
 	local ir=$root/ir
 	mkdir -p "$ir"
-	odin build src -out:"$ir" -o:speed -debug -build-mode:llvm -use-single-module
-	"$llvm/opt" -passes='default<O2>' "$ir/designobo.ll" -o "$ir/designobo.bc"
-	"$llvm/llc" -O2 -frame-pointer=non-leaf -filetype=obj "$ir/designobo.bc" -o "$ir/designobo.o"
+	odin build src -out:"$ir" -o:"$opt" -debug -build-mode:llvm -use-single-module
+	local level=2
+	[[ $opt == none ]] && level=0
+	"$llvm/opt" -passes="default<O$level>" "$ir/designobo.ll" -o "$ir/designobo.bc"
+	"$llvm/llc" -O$level -frame-pointer=non-leaf -filetype=obj "$ir/designobo.bc" -o "$ir/designobo.o"
 	local link
 	link=$(odin build src -out:"$ir/ld" -o:none -print-linker-flags "$LINK" 2>/dev/null | grep '^clang ' |
 		sed -E 's/"[^"]*\.o"//g; s/ -o "[^"]*"//')
@@ -156,7 +160,7 @@ tree)
 	;;
 lines)
 	[[ $# -ge 2 ]] || usage
-	python3 -I tools/profile.py lines "$2/cpu.xml" "$bin.dSYM/Contents/Resources/DWARF/designobo-prof" "${@:3}"
+	python3 -I tools/profile.py lines "$2/cpu.xml" "$bin.dSYM/Contents/Resources/DWARF/$(basename "$bin")" "${@:3}"
 	;;
 *) usage ;;
 esac

@@ -66,8 +66,8 @@ edited :: proc(f: ^Design, doc: d.Document, err: string) -> bool {
 // The node of f's document a renderer id names; layers drawn from components or in a state
 // aren't the frame's own and are nil.
 node_of :: proc(f: ^Design, id: string) -> d.Node {
-	loc, err := d.locate(f.doc, id)
-	return err == "" ? loc.node : nil
+	if f.doc.root == nil do return nil
+	return d.find_node(f.doc.root, id)
 }
 
 set_styles :: proc(id: string, styles: d.Styles) {

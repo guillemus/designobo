@@ -76,6 +76,7 @@ Platform :: struct {
 	ime_mem:     Swap,
 	cursors:     [Cursor]^sdl.Cursor,
 	cursor:      Cursor,
+	cursor_want: Cursor,
 	input:       bool,
 	hidden:      bool,
 	resized:     bool,
@@ -278,6 +279,11 @@ platform_event :: proc(e: ^sdl.Event) {
 }
 
 set_cursor :: proc(c: Cursor) {
+	plat.cursor_want = c
+}
+
+apply_cursor :: proc() {
+	c := plat.cursor_want
 	if c == plat.cursor do return
 	plat.cursor = c
 	_ = sdl.SetCursor(plat.cursors[c])

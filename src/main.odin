@@ -194,6 +194,7 @@ frame :: proc() {
 	script_overlay()
 	perf_overlay()
 	ui_end()
+	apply_cursor()
 
 	platform_show()
 	if r.render_end() do ui.busy = true

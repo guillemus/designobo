@@ -233,8 +233,8 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 		}
 
 		if .Descend not_in flags {
-			if band, shown := label_band(ai);
-			   shown && wx >= band.x0 && wx <= band.x1 && wy >= band.y0 && wy < band.y1 {
+			if band, ok := label_box(ai);
+			   ok && wx >= band.x0 && wx <= band.x1 && wy >= band.y0 && wy < band.y1 && label_clear(ai, band) {
 				return .Label, -1, frame_id(&fr)
 			}
 		}
@@ -298,6 +298,12 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 // name and at most the frame. Hidden like Figma's when the frame is too narrow on screen or
 // another frame reaches into that band, which the label would cover.
 label_band :: proc(ai: int) -> (band: Span4, shown: bool) {
+	ok: bool
+	band, ok = label_box(ai)
+	return band, ok && label_clear(ai, band)
+}
+
+label_box :: proc(ai: int) -> (band: Span4, ok: bool) {
 	fr := &st.frames[ai]
 	if len(fr.nodes) == 0 || .Hide_Labels in st.options {
 		return {}, false
@@ -314,20 +320,29 @@ label_band :: proc(ai: int) -> (band: Span4, shown: bool) {
 	}
 
 	text := f64(ui_text_width(frame_label(fr), LABEL_PX))
-	band = {s.x0, s.y0 - LABEL_ZONE_PX / z, s.x0 + min(text, w) / z, s.y0}
+	return {s.x0, s.y0 - LABEL_ZONE_PX / z, s.x0 + min(text, w) / z, s.y0}, true
+}
 
-	for &other, oi in st.frames {
-		if oi == ai || len(other.nodes) == 0 || frame_hidden(&other) {
-			continue
-		}
-
-		o := node_span(&other, 0)
+label_clear :: proc(ai: int, band: Span4) -> bool {
+	for o, oi in frame_spans() {
+		if oi == ai do continue
 		if o.x0 < band.x1 && band.x0 < o.x1 && o.y0 < band.y1 && band.y0 < o.y1 {
-			return band, false
+			return false
 		}
 	}
+	return true
+}
 
-	return band, true
+frame_spans :: proc() -> []Span4 {
+	if st.label_spans_at != st.frame_index || len(st.label_spans) != len(st.frames) {
+		resize(&st.label_spans, len(st.frames))
+		for &fr, i in st.frames {
+			none := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
+			st.label_spans[i] = len(fr.nodes) == 0 || frame_hidden(&fr) ? none : node_span(&fr, 0)
+		}
+		st.label_spans_at = st.frame_index
+	}
+	return st.label_spans[:]
 }
 
 frame_label :: proc(fr: ^Frame) -> string {

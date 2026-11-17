@@ -47,6 +47,8 @@ Designs :: struct {
 	alloc:   runtime.Allocator,
 	reading: [dynamic]^Design,
 	rec:     ^Deps,
+	names:   i64,
+	hold:    bool,
 }
 
 Deps :: struct {
@@ -275,12 +277,19 @@ write_design :: proc(f: ^Design, changed: bool) {
 	f.rev = db.write_frame(row, f.stored.html, f.stored.states[:], rows, changed)
 }
 
+hold_names :: proc(p: ^Designs, on: bool) {
+	if p == nil do return
+	p.hold, p.names = on, 0
+}
+
 names_hash :: proc(p: ^Designs) -> i64 {
+	if p.hold && p.names != 0 do return p.names
 	sum: u64
 	for f in p.frames {
 		id := transmute([8]u8)f.id
 		sum += hash.fnv64a(id[:]) ~ hash.fnv64a(transmute([]u8)design_key(p, f))
 	}
+	if p.hold do p.names = i64(sum | 1)
 	return i64(sum | 1)
 }
 

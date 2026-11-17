@@ -10,6 +10,8 @@ PREVIEW_MAX_PAGES :: 6
 PREVIEW_BUDGET_MS :: 6
 PREVIEW_BATCH_MAX :: 32 << 10
 PREVIEW_BUCKETS :: [?]f32{32, 45, 64, 90, 128, 181, 256, 362, 512}
+PREVIEW_BASE :: f32(64)
+PREVIEW_BASE_PAGES :: 3
 
 Preview :: struct {
 	page:       i32,
@@ -37,6 +39,7 @@ Want :: struct {
 Previews :: struct {
 	using shelf: Shelf_Pages,
 	entries:     map[u64]Preview,
+	base:        map[u64]Preview,
 	batch:       Batch,
 	draws:       [dynamic]Preview_Draw,
 	cleared:     [dynamic]u32,
@@ -49,6 +52,7 @@ previews_init :: proc(p: ^Previews) {
 	a := context.allocator
 	shelf_pages_init(&p.shelf, PREVIEW_MAX_PAGES, PREVIEW_PAGE_SIZE, TEX_RGBA8, false, a)
 	p.entries = make(map[u64]Preview, 256, a)
+	p.base = make(map[u64]Preview, 256, a)
 	batch_init(&p.batch, a)
 	p.draws = make([dynamic]Preview_Draw, 0, 64, a)
 	p.cleared = make([dynamic]u32, 0, PREVIEW_MAX_PAGES, a)
@@ -69,6 +73,9 @@ previews_begin_frame :: proc(p: ^Previews) {
 	stale := make([dynamic]u64, 0, len(p.entries), context.temp_allocator)
 	for uid in p.entries do if uid not_in live do append(&stale, uid)
 	for uid in stale do delete_key(&p.entries, uid)
+	clear(&stale)
+	for uid in p.base do if uid not_in live do append(&stale, uid)
+	for uid in stale do delete_key(&p.base, uid)
 }
 
 preview_room :: proc(p: ^Previews) -> bool {
@@ -86,13 +93,24 @@ preview_carry :: proc(from, to: u64) {
 		e.carried = true
 		p.entries[to] = e
 	}
+	if e, ok := p.base[from]; ok {
+		e.carried = true
+		p.base[to] = e
+	}
 }
 
 @(private = "file")
 preview_entry :: proc(fr: ^Frame) -> (e: Preview, usable: bool) {
 	p := &st.preview
+	if e, usable = entry_usable(fr, p.entries); usable do return
+	return entry_usable(fr, p.base)
+}
+
+@(private = "file")
+entry_usable :: proc(fr: ^Frame, m: map[u64]Preview) -> (e: Preview, usable: bool) {
+	p := &st.preview
 	has: bool
-	e, has = p.entries[fr.uid]
+	e, has = m[fr.uid]
 	if !has || (e.frame_gen != fr.gen && !e.carried) do return e, false
 	return e, int(e.page) < len(p.pages) && p.pages[e.page].gen == e.page_gen
 }
@@ -286,7 +304,14 @@ preview_render :: proc(fr: ^Frame, bucket: f32) -> (e: Preview, ok: bool) {
 
 	page: int
 	x, y: i32
-	page, x, y = shelf_alloc(&p.shelf, pw + 2, ph + 2) or_return
+	base := bucket <= PREVIEW_BASE
+	page, x, y = shelf_alloc(
+		&p.shelf,
+		pw + 2,
+		ph + 2,
+		base ? 0 : PREVIEW_BASE_PAGES,
+		base ? PREVIEW_BASE_PAGES : -1,
+	) or_return
 	p.pages[page].last_frame = st.frame_index
 	for len(p.cleared) < len(p.pages) do append(&p.cleared, 0)
 
@@ -335,6 +360,12 @@ preview_render :: proc(fr: ^Frame, bucket: f32) -> (e: Preview, ok: bool) {
 		retry      = budget,
 	}
 	p.entries[fr.uid] = e
+	if base {
+		p.base[fr.uid] = e
+	} else if _, has := entry_usable(fr, p.base); !has && !e.incomplete && preview_room(p) {
+		preview_render(fr, PREVIEW_BASE)
+		p.entries[fr.uid] = e
+	}
 	return e, true
 }
 

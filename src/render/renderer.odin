@@ -56,6 +56,9 @@ State :: struct {
 	dirty:             bool,
 	sweep:             bool, // the scene changed: release images and svgs nothing references
 	frame_index:       u64,
+	label_spans:       [dynamic]Span4,
+	label_spans_at:    u64,
+	swept_at:          f64,
 	frame_start:       f64,
 	glyph_budget_hit:  bool,
 	more_frames:       bool, // something was drawn below final quality: ask for another frame
@@ -207,7 +210,8 @@ render_begin :: proc(scene: bool) {
 	st.stats.wait_us = 0
 	st.stats.max_glyph_px = 0
 
-	if st.sweep {
+	if st.sweep && (st.frame_start - st.swept_at > 500 || st.frame_start < st.swept_at) {
+		st.swept_at = st.frame_start
 		sweep_resources()
 	}
 

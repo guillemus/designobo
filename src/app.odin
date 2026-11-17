@@ -216,7 +216,7 @@ draw_view :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
 	defer db.view_done()
 	if !ok || v.version != r.VIEW_VERSION || v.fonts != fonts.hash do return false
 	if v.names != 0 && v.names != names_hash(p) do return false
-	if !deps_current(p, v.deps) || !r.frame_decode(v.bytes, root) do return false
+	if !r.view_has_root(v.bytes) || !deps_current(p, v.deps) || !r.frame_decode(v.bytes, root) do return false
 
 	f.drawn = make([]i64, len(v.deps), design_alloc())
 	for dep, k in v.deps do f.drawn[k] = dep[0]
@@ -253,6 +253,8 @@ LOAD_MS :: 8
 load_frames :: proc() {
 	if app.designs == nil do return
 
+	hold_names(app.designs, true)
+	defer hold_names(app.designs, false)
 	t0 := r.real_ms()
 	for key in r.take_wanted(frame_alloc()) {
 		if r.real_ms() - t0 > LOAD_MS do break
@@ -294,6 +296,7 @@ key_frame :: proc(key: string) -> i64 {
 // views_flush writes the views drawn since the last flush, with the box each root was laid out at.
 views_flush :: proc() {
 	if len(app.views_out) == 0 || app.tx_depth > 0 do return
+	r.layout_dirty_frames()
 	for &v, k in app.views_out {
 		of := app.views_of[k]
 		i := r.frame_slot(of.key)
@@ -424,7 +427,9 @@ open_page :: proc(page: i64) {
 	reload_states()
 	page_frames()
 
+	hold_names(app.designs, true)
 	for f in app.frames do draw_frame(f)
+	hold_names(app.designs, false)
 
 	cam: [3]f64
 	for p in app.pages do if p.id == page do cam = p.cam

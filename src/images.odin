@@ -322,6 +322,11 @@ copy_selection :: proc() -> [dynamic]i64 {
 	if app.designs == nil do return ids
 	end_text_edit()
 
+	if len(app.selection) == 0 {
+		copy_page_reference()
+		return ids
+	}
+
 	ref := design_reference(app.selection[:])
 	if ref == "" do return ids
 
@@ -346,6 +351,14 @@ copy_selection :: proc() -> [dynamic]i64 {
 	clip.text = strings.clone(ref, a)
 	clipboard_set(clip.text)
 	return ids
+}
+
+copy_page_reference :: proc() {
+	if app.page == 0 do return
+	b := strings.builder_make(frame_alloc())
+	fmt.sbprintf(&b, "designobo project: %d", app.project.id)
+	for p in app.pages do if p.id == app.page && p.name != "" do fmt.sbprintf(&b, "\npage: %s", p.name)
+	clipboard_set(strings.to_string(b))
 }
 
 design_reference :: proc(sel: []string) -> string {
