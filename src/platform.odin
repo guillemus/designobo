@@ -403,7 +403,7 @@ wheel_monitor :: proc() {
 	on_wheel :: proc "c" (b: rawptr, e: ^NS_Event) -> ^NS_Event {
 		if intrinsics.objc_send(bool, e, "hasPreciseScrollingDeltas") {
 			plat.wheel_px += {
-				-intrinsics.objc_send(f64, e, "scrollingDeltaX"),
+				intrinsics.objc_send(f64, e, "scrollingDeltaX"),
 				intrinsics.objc_send(f64, e, "scrollingDeltaY"),
 			}
 		} else {
