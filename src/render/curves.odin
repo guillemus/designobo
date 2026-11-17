@@ -78,6 +78,7 @@ glyph_store_begin_frame :: proc(s: ^Glyph_Store) {
 		clear(&s.glyphs)
 		clear(&s.colors)
 		s.curves_sent, s.bands_sent = 0, 0
+		resources_changed()
 	}
 }
 

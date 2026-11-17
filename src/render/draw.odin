@@ -44,12 +44,7 @@ rect_intersect :: proc(a, b: Rect) -> Rect {
 	return {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
 }
 
-draw_scene :: proc() {
-	atlas_begin_frame(&st.atlas)
-	glyph_store_begin_frame(&st.glyph_store)
-	color_atlas_begin_frame(&st.color_atlas)
-
-	view := Rect{0, 0, st.css_w * st.dpr, st.css_h * st.dpr}
+draw_scene :: proc(view: Rect) {
 	solo := -1
 	if len(st.solo) > 0 {
 		if ref, ok := st.node_ids[string(st.solo[:])]; ok {
@@ -918,7 +913,11 @@ set_highlight_ids :: proc(kind: int, ids: string) {
 
 	clear(list)
 	append(list, ids)
-	st.dirty = true
+	if list == &st.presence {
+		scene_changed()
+	} else {
+		st.dirty = true
+	}
 }
 
 // Presence lines are "id" or "id\tcolor".

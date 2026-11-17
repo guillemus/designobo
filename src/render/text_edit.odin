@@ -330,7 +330,7 @@ commit :: proc() {
 	}
 
 	fr.dirty = true
-	st.dirty = true
+	scene_changed()
 }
 
 @(private = "file")
@@ -802,7 +802,7 @@ TE_VIEW :: 2
 @(private = "file")
 moved :: proc() -> i32 {
 	st.te.caret_on = true
-	st.dirty = true
+	scene_changed()
 	return TE_VIEW
 }
 
@@ -897,7 +897,7 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 
 	// Lays the node out again so its caret geometry is captured.
 	fr.dirty = true
-	st.dirty = true
+	scene_changed()
 	return true
 }
 
@@ -911,7 +911,7 @@ text_edit_stop :: proc() {
 	clear(&te.formats)
 	clear(&te.stops)
 	clear(&te.lines)
-	st.dirty = true
+	scene_changed()
 }
 
 // Writes the source text and its runs at editor_out(): a header line "end\tformat,..." and the
@@ -1113,7 +1113,7 @@ text_edit_pointer :: proc "c" (sx, sy: f32, clicks: i32, extend: b32) -> i32 {
 
 text_edit_blink :: proc "c" (on: b32) {
 	st.te.caret_on = bool(on)
-	st.dirty = true
+	scene_changed()
 }
 
 // Selection, composition underline and caret over the edited node.

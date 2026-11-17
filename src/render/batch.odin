@@ -123,6 +123,10 @@ batch_flush :: proc(b: ^Batch, w, h: f32) {
 	}
 
 	gpu_pass_begin(w, h, st.ramps.texture, raw_data(b.instances), len(b.instances) * size_of(Instance))
+	batch_draw(b)
+}
+
+batch_draw :: proc(b: ^Batch) {
 	for &cmd in b.cmds {
 		gpu_draw(i32(cmd.first), i32(cmd.count), &cmd.textures[0], i32(cmd.used))
 	}

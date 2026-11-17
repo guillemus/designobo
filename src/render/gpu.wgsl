@@ -1,4 +1,8 @@
-@group(0) @binding(0) var<uniform> viewport: vec4f;
+struct View {
+	size: vec4f,
+	cam: vec4f,
+}
+@group(0) @binding(0) var<uniform> viewport: View;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var ramp: texture_2d<f32>;
 @group(0) @binding(3) var t0: texture_2d<f32>;
@@ -73,7 +77,11 @@ fn vs(@builtin(vertex_index) vertex: u32, i: Instance) -> Varyings {
 	}
 	let pos = mix(lo, hi, corner);
 	let device = mat2x2f(i.xf.xy, i.xf.zw) * pos;
-	let ndc = device / viewport.xy * 2.0 - 1.0;
+	var screen = device;
+	if (any(viewport.cam.xyz != vec3f(1.0, 0.0, 0.0))) {
+		screen = device * viewport.cam.x + viewport.cam.yz;
+	}
+	let ndc = screen / viewport.size.xy * 2.0 - 1.0;
 	let clip_pos = mat2x2f(i.clip_xf.xy, i.clip_xf.zw) * device;
 	return Varyings(vec4f(ndc.x, -ndc.y, 0.0, 1.0), vec4f(pos, clip_pos), i.rect, i.radii, i.clip,
 		i.clip_radii, i.uv, i.color0, i.color1, i.params, i.kinds, i.extra, device, i.outer);

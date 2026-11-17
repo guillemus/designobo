@@ -183,6 +183,7 @@ prefs_load :: proc() {
 	if v, ok := strconv.parse_f64(pref_get("sidebar_w", frame_alloc())); ok do panels.sidebar_w = f32(v)
 	if v, ok := strconv.parse_f64(pref_get("pages_h", frame_alloc())); ok do panels.pages_h = f32(v)
 	panels.controls_hidden = pref_get("controls_hidden", frame_alloc()) != ""
+	perf_load()
 
 	r.st.background = BG
 	if v, ok := strconv.parse_u64(pref_get("canvas_color", frame_alloc()), 16); ok do r.st.background = rgb(u32(v))
@@ -651,7 +652,7 @@ outside_changes :: proc() -> bool {
 		reload_page()
 	}
 
-	r.st.dirty = true
+	r.scene_changed()
 	return true
 }
 

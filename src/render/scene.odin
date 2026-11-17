@@ -387,7 +387,7 @@ raise_frames :: proc(ids: []string, on: bool) {
 			if ref, ok := st.node_ids[id]; ok do st.frames[ref.frame].raised = true
 		}
 	}
-	st.dirty = true
+	scene_changed()
 }
 
 frame_arena :: proc() -> ^virtual.Arena {
@@ -504,7 +504,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) {
 	index_frame(i)
 	compact_ids()
 	retry_failed_resources()
-	st.dirty = true
+	scene_changed()
 	st.stats.parse_ms = f32(host_now() - t0)
 }
 
@@ -515,7 +515,7 @@ clear_frames :: proc() {
 	clear(&st.frames)
 	ramps_reset(&st.ramps)
 	rebuild_node_ids()
-	st.dirty = true
+	scene_changed()
 }
 
 move_frame :: proc(id: string, x, y: f64) -> bool {
@@ -524,7 +524,7 @@ move_frame :: proc(id: string, x, y: f64) -> bool {
 		return false
 	}
 	st.frames[i].x, st.frames[i].y = x, y
-	st.dirty = true
+	scene_changed()
 	return true
 }
 
@@ -575,7 +575,7 @@ remove_frames :: proc(ids: string) -> int {
 	}
 
 	st.sweep = true
-	st.dirty = true
+	scene_changed()
 	return len(gone)
 }
 
@@ -761,6 +761,7 @@ layout_dirty_frames :: proc() {
 	}
 
 	if any_dirty {
+		st.scene_gen += 1
 		st.stats.layout_ms = f32(host_now() - t0)
 		st.stats.scene_bytes = u32(bytes)
 	}
@@ -770,5 +771,5 @@ mark_all_dirty :: proc() {
 	for &fr in st.frames {
 		fr.dirty = true
 	}
-	st.dirty = true
+	scene_changed()
 }

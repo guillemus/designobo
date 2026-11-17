@@ -35,4 +35,5 @@ Stats :: struct {
 	budget_hit:      u32,
 	max_glyph_px:    u32,
 	glyphs_vector:   u32, // glyphs drawn from their curves in the last frame
+	wait_us:         u32,
 }

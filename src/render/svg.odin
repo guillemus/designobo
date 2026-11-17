@@ -257,6 +257,7 @@ svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster
 
 	svg_touch(latest)
 	st.more_frames = true
+	st.partial = true
 	return latest^, true
 }
 

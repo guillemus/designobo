@@ -1,8 +1,10 @@
 package renderer
 
 import "base:runtime"
+import "core:math"
 import "core:mem"
 import "core:mem/virtual"
+import "core:slice"
 
 State :: struct {
 	alloc:             runtime.Allocator, // what the caches allocate from
@@ -60,7 +62,38 @@ State :: struct {
 	raster_start:      f64, // when the first of them started
 	error_len:         int,
 	stats:             Stats,
+	scene_gen:         u64,
+	resource_gen:      u64,
+	partial:           bool,
+	scene_live:        bool,
+	moving:            bool,
+	cam_seen:          Camera,
+	cam_prev:          Camera,
+	cam_moved_at:      f64,
+	flushes:           u64,
+	cache:             Scene_Cache,
 }
+
+Scene_Cache :: struct {
+	batch:             Batch,
+	textures:          [dynamic]u32,
+	solo:              [dynamic]u8,
+	cam:               Camera,
+	css_w, css_h, dpr: f32,
+	options:           Options,
+	view:              Rect,
+	scene_gen:         u64,
+	resource_gen:      u64,
+	xf:                [4]f32,
+	valid:             bool,
+	final:             bool,
+	partial:           bool,
+	uploaded:          bool,
+	pending:           bool,
+}
+
+SCENE_MARGIN :: 0.25
+SCENE_ZOOM_REUSE :: 1.25
 
 Option :: enum u32 {
 	Hide_Labels     = 0,
@@ -117,6 +150,9 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 		return false
 	}
 	batch_init(&st.batch, a)
+	batch_init(&st.cache.batch, a)
+	st.cache.textures = make([dynamic]u32, 0, 64, a)
+	st.cache.solo = make([dynamic]u8, 0, 64, a)
 	atlas_init(&st.atlas, a)
 	glyph_store_init(&st.glyph_store, a)
 	color_atlas_init(&st.color_atlas, a)
@@ -126,8 +162,17 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	text_scratch_init(&st.text)
 
 	st.ui_font = font_intern("Funnel Display", 500, false)
-	st.dirty = true
+	scene_changed()
 	return true
+}
+
+scene_changed :: proc "contextless" () {
+	st.dirty = true
+	st.scene_gen += 1
+}
+
+resources_changed :: proc "contextless" () {
+	st.resource_gen += 1
 }
 
 render_begin :: proc(scene: bool) {
@@ -154,6 +199,7 @@ render_begin :: proc(scene: bool) {
 	st.stats.raster_px = 0
 	st.stats.raster_us = 0
 	st.stats.flush_us = 0
+	st.stats.wait_us = 0
 	st.stats.max_glyph_px = 0
 
 	if st.sweep {
@@ -163,6 +209,13 @@ render_begin :: proc(scene: bool) {
 	shape_cache_trim()
 	layout_dirty_frames()
 
+	if st.cam != st.cam_seen {
+		st.cam_seen = st.cam
+		st.cam_moved_at = st.frame_start
+	}
+
+	st.moving = st.frame_start - st.cam_moved_at < ZOOM_SETTLE_MS
+
 	w := i32(st.css_w * st.dpr + 0.5)
 	h := i32(st.css_h * st.dpr + 0.5)
 	bg := st.background
@@ -170,17 +223,187 @@ render_begin :: proc(scene: bool) {
 
 	batch_begin(&st.batch)
 	svg_cache_begin_frame()
+	atlas_begin_frame(&st.atlas)
+	glyph_store_begin_frame(&st.glyph_store)
+	color_atlas_begin_frame(&st.color_atlas)
+	st.cache.pending = false
 
 	if scene {
-		draw_scene()
+		if !scene_reuse() {
+			scene_build()
+		}
+		st.cache.pending = true
+
 		if .Hide_Highlights not_in st.options {
 			draw_highlights()
 		}
-	} else {
-		atlas_begin_frame(&st.atlas)
-		glyph_store_begin_frame(&st.glyph_store)
-		color_atlas_begin_frame(&st.color_atlas)
 	}
+
+	st.cam_prev = st.cam
+}
+
+scene_margin :: proc() -> f32 {
+	if !st.moving || st.cache.partial || st.cam_prev.zoom <= 0 {
+		return 0
+	}
+
+	r := st.cam.zoom / st.cam_prev.zoom
+	r = max(r, 1 / r)
+	if r * r > SCENE_ZOOM_REUSE {
+		return 0
+	}
+
+	d := st.cam.zoom * f64(st.dpr)
+	dx := abs(st.cam.x - st.cam_prev.x) * d
+	dy := abs(st.cam.y - st.cam_prev.y) * d
+	if dx * 4 > f64(st.css_w * st.dpr * SCENE_MARGIN) || dy * 4 > f64(st.css_h * st.dpr * SCENE_MARGIN) {
+		return 0
+	}
+
+	return SCENE_MARGIN
+}
+
+scene_build :: proc() {
+	c := &st.cache
+	w, h := st.css_w * st.dpr, st.css_h * st.dpr
+	m := scene_margin()
+	view := Rect{-w * m, -h * m, w * (1 + 2 * m), h * (1 + 2 * m)}
+
+	more := st.more_frames
+	st.more_frames = false
+	st.partial = false
+	st.scene_live = false
+	flushes := st.flushes
+
+	st.batch, c.batch = c.batch, st.batch
+	batch_begin(&st.batch)
+	draw_scene(view)
+	batch_close(&st.batch)
+	st.batch, c.batch = c.batch, st.batch
+
+	c.cam = st.cam
+	c.css_w, c.css_h, c.dpr = st.css_w, st.css_h, st.dpr
+	c.options = st.options
+	clear(&c.solo)
+	append(&c.solo, ..st.solo[:])
+	c.view = view
+	c.scene_gen = st.scene_gen
+	c.resource_gen = st.resource_gen
+	c.xf = {1, 0, 0, 0}
+	c.partial = st.partial
+	c.final = !st.more_frames
+	c.valid = st.flushes == flushes && !st.scene_live && !st.partial
+	c.uploaded = false
+
+	clear(&c.textures)
+	for &cmd in c.batch.cmds {
+		for t in cmd.textures[:cmd.used] {
+			if !slice.contains(c.textures[:], t) {
+				append(&c.textures, t)
+			}
+		}
+	}
+
+	st.more_frames ||= more
+}
+
+scene_reuse :: proc() -> bool {
+	c := &st.cache
+	if !c.valid || c.scene_gen != st.scene_gen || c.resource_gen != st.resource_gen {
+		return false
+	}
+
+	if c.css_w != st.css_w || c.css_h != st.css_h || c.dpr != st.dpr || c.options != st.options {
+		return false
+	}
+
+	if string(c.solo[:]) != string(st.solo[:]) {
+		return false
+	}
+
+	xf := [4]f32{1, 0, 0, 0}
+	if st.cam != c.cam {
+		if !st.moving {
+			return false
+		}
+
+		s := st.cam.zoom / c.cam.zoom
+		if s > SCENE_ZOOM_REUSE || s < 1 / SCENE_ZOOM_REUSE {
+			return false
+		}
+
+		d := f64(st.dpr)
+		ox := (c.cam.x - st.cam.x) * st.cam.zoom * d
+		oy := (c.cam.y - st.cam.y) * st.cam.zoom * d
+		if s == 1 {
+			ox, oy = math.round(ox), math.round(oy)
+		}
+
+		w, h := f64(st.css_w * st.dpr), f64(st.css_h * st.dpr)
+		v := c.view
+		if -ox / s < f64(v.x) || -oy / s < f64(v.y) || (w - ox) / s > f64(v.x + v.w) || (h - oy) / s > f64(v.y + v.h) {
+			return false
+		}
+
+		xf = {f32(s), f32(ox), f32(oy), 0}
+	} else if !c.final && !st.moving {
+		return false
+	}
+
+	c.xf = xf
+	if !c.final || xf != {1, 0, 0, 0} {
+		st.more_frames = true
+	}
+
+	scene_touch()
+	return true
+}
+
+scene_touch :: proc() {
+	c := &st.cache
+	textures := c.textures[:]
+
+	touch :: proc(sp: ^Shelf_Pages, textures: []u32) {
+		for &p in sp.pages {
+			if slice.contains(textures, p.texture) {
+				p.last_frame = st.frame_index
+			}
+		}
+	}
+
+	touch(&st.atlas.shelf, textures)
+	touch(&st.color_atlas.shelf, textures)
+	touch(&st.svg_cache.shelf, textures)
+
+	for &img in st.images {
+		if img.texture != 0 && slice.contains(textures, img.texture) {
+			img.last_frame = st.frame_index
+		}
+	}
+
+	for _, &e in st.svg_cache.entries {
+		if e.page < 0 && slice.contains(textures, e.texture) {
+			e.last_frame = st.frame_index
+		}
+	}
+}
+
+scene_draw :: proc(w, h: f32) {
+	c := &st.cache
+	b := &c.batch
+	if len(b.instances) == 0 {
+		return
+	}
+
+	if !c.uploaded {
+		gpu_scene_upload(raw_data(b.instances), len(b.instances) * size_of(Instance))
+		c.uploaded = true
+	}
+
+	gpu_pass_begin(w, h, st.ramps.texture, nil, 0, c.xf)
+	batch_draw(b)
+	st.stats.instances += u32(len(b.instances))
+	st.stats.draw_calls += u32(len(b.cmds))
 }
 
 render_end :: proc() -> bool {
@@ -222,7 +445,14 @@ frame_flush :: proc() {
 	color_atlas_render(&st.color_atlas)
 
 	st.stats.flush_us += u32((host_now() - t0) * 1000)
-	batch_flush(&st.batch, f32(i32(st.css_w * st.dpr + 0.5)), f32(i32(st.css_h * st.dpr + 0.5)))
+	st.flushes += 1
+	w, h := f32(i32(st.css_w * st.dpr + 0.5)), f32(i32(st.css_h * st.dpr + 0.5))
+	if st.cache.pending {
+		st.cache.pending = false
+		scene_draw(w, h)
+	}
+
+	batch_flush(&st.batch, w, h)
 	st.stats.instances += u32(len(st.batch.instances))
 	st.stats.draw_calls += u32(len(st.batch.cmds))
 

@@ -57,7 +57,7 @@ morph_start :: proc(from, to: string, duration: f64, pose: []Node = nil) -> bool
 		}
 	}
 	if duration <= 0 {
-		st.dirty = true
+		scene_changed()
 		return true
 	}
 	context.allocator = runtime.default_allocator()
@@ -78,7 +78,7 @@ morph_start :: proc(from, to: string, duration: f64, pose: []Node = nil) -> bool
 	}
 	match_layers(&m, &st.frames[from_at], &st.frames[to_at])
 	append(&morphs, m)
-	st.dirty = true
+	scene_changed()
 	return true
 }
 
@@ -128,7 +128,7 @@ hide_frame :: proc(id: string, on: bool) {
 	} else if k, _ := delete_key(&hidden, id); k != "" {
 		delete(k)
 	}
-	st.dirty = true
+	scene_changed()
 }
 
 morph_destroy :: proc(m: ^Morph) {
@@ -191,6 +191,7 @@ draw_card :: proc(to: ^Frame, t: Xform, view: Rect) {
 	}
 
 	st.more_frames = true
+	st.scene_live = true
 	from := &st.frames[frame_slot(m.from)]
 	e := ease_out(f32((host_now() - m.start) / m.duration))
 

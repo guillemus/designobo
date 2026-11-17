@@ -116,7 +116,7 @@ node_drag_begin :: proc(ids: string) -> bool {
 	}
 
 	d.active = true
-	st.dirty = true
+	scene_changed()
 	return true
 }
 
@@ -139,7 +139,7 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	}
 
 	fr := &st.frames[ai]
-	st.dirty = true
+	scene_changed()
 
 	if d.free {
 		copy(fr.nodes[:], d.orig[:])
@@ -265,7 +265,7 @@ drop_at :: proc(ai: int, target: string, index: int) {
 
 	reindex_nodes(ai)
 	fr.dirty = true
-	st.dirty = true
+	scene_changed()
 }
 
 // Appends node i's subtree in pre-order without the lifted layers, which go among target's
@@ -377,7 +377,7 @@ node_drag_end :: proc(keep: bool) -> (drop: Drop, parent: string, index: int) {
 	}
 
 	d.active = false
-	st.dirty = true
+	scene_changed()
 	ai := frame_slot(string(d.root[:]))
 	if ai < 0 {
 		return
@@ -448,7 +448,7 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 	}
 
 	fr.dirty = true
-	st.dirty = true
+	scene_changed()
 	return true
 }
 

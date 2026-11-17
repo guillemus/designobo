@@ -204,7 +204,7 @@ font_family_arrived :: proc(family: string) {
 		}
 	}
 
-	st.dirty = true
+	scene_changed()
 }
 
 @(private = "file")
@@ -439,7 +439,7 @@ fonts_changed :: proc() {
 		}
 	}
 
-	st.dirty = true
+	scene_changed()
 }
 
 // Everything shaped, measured or rasterised is stale.

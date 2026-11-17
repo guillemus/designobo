@@ -72,6 +72,8 @@ Host :: struct {
 	instances_cap:   int,
 	atlas_instances: ^sdl.GPUBuffer,
 	atlas_cap:       int,
+	scene:           ^sdl.GPUBuffer,
+	scene_cap:       int,
 	staging:         [dynamic]u8,
 	uploads:         [dynamic]Upload,
 	transfer:        ^sdl.GPUTransferBuffer,
@@ -185,7 +187,9 @@ clock_stop :: proc() {
 ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
 	if host.cmd == nil {
 		if host.fence != nil {
+			t0 := host_now()
 			_ = sdl.WaitForGPUFences(host.dev, true, &host.fence, 1)
+			st.stats.wait_us += u32((host_now() - t0) * 1000)
 			sdl.ReleaseGPUFence(host.dev, host.fence)
 			host.fence = nil
 		}
@@ -462,6 +466,7 @@ gpu_delete_texture :: proc(texture: u32) {
 	append(&host.doomed, host.textures[texture].tex)
 	host.textures[texture] = {}
 	append(&host.free_handles, texture)
+	resources_changed()
 }
 
 @(private = "file")
@@ -500,9 +505,9 @@ gpu_begin_frame :: proc(w, h: i32, r, g, b, a: f32) {
 }
 
 @(private = "file")
-bind_common :: proc(pass: ^sdl.GPURenderPass, w, h: f32) {
+bind_common :: proc(pass: ^sdl.GPURenderPass, w, h: f32, cam := [4]f32{1, 0, 0, 0}) {
 	cmd := host.cmd
-	viewport := [4]f32{w, h, 0, 0}
+	viewport := [8]f32{w, h, 0, 0, cam[0], cam[1], cam[2], cam[3]}
 	sdl.PushGPUVertexUniformData(cmd, 0, &viewport, size_of(viewport))
 	sizes := [4]u32{}
 	sdl.PushGPUFragmentUniformData(cmd, 0, &sizes, size_of(sizes))
@@ -516,14 +521,21 @@ bind_common :: proc(pass: ^sdl.GPURenderPass, w, h: f32) {
 	sdl.BindGPUFragmentStorageBuffers(pass, 0, &storage[0], 2)
 }
 
-gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int) {
+gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, cam := [4]f32{1, 0, 0, 0}) {
 	if host.pipeline == nil || host.target == nil {
 		return
 	}
 
-	grow_buffer(&host.instances, &host.instances_cap, size, {.VERTEX})
-	stage_buffer(host.instances, 0, ([^]u8)(instances)[:size], true)
+	buf := host.scene
+	if instances != nil {
+		grow_buffer(&host.instances, &host.instances_cap, size, {.VERTEX})
+		stage_buffer(host.instances, 0, ([^]u8)(instances)[:size], true)
+		buf = host.instances
+	}
 	flush_uploads()
+	if buf == nil {
+		return
+	}
 
 	ct := sdl.GPUColorTargetInfo {
 		texture     = host.target,
@@ -535,10 +547,19 @@ gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int) {
 	host.cleared = true
 	host.pass = sdl.BeginGPURenderPass(host.cmd, &ct, 1, nil)
 	sdl.BindGPUGraphicsPipeline(host.pass, host.pipeline)
-	vb := sdl.GPUBufferBinding{host.instances, 0}
+	vb := sdl.GPUBufferBinding{buf, 0}
 	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
-	bind_common(host.pass, min(w, f32(host.target_w)), min(h, f32(host.target_h)))
+	bind_common(host.pass, min(w, f32(host.target_w)), min(h, f32(host.target_h)), cam)
 	host.ramp = ramp
+}
+
+gpu_scene_upload :: proc(instances: rawptr, size: int) {
+	if size == 0 {
+		return
+	}
+
+	grow_buffer(&host.scene, &host.scene_cap, size, {.VERTEX})
+	stage_buffer(host.scene, 0, ([^]u8)(instances)[:size], true)
 }
 
 gpu_draw :: proc(first, count: i32, textures: [^]u32, n: i32) {
@@ -647,7 +668,10 @@ gpu_end_frame :: proc() {
 	if host.present && !host.hidden && host.target != nil {
 		swap: ^sdl.GPUTexture
 		sw, sh: u32
-		if sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh) && swap != nil {
+		t0 := host_now()
+		acquired := sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh)
+		st.stats.wait_us += u32((host_now() - t0) * 1000)
+		if acquired && swap != nil {
 			host.swap_w, host.swap_h = sw, sh
 			bw, bh := min(sw, w), min(sh, h)
 			sdl.BlitGPUTexture(

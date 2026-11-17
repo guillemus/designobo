@@ -110,6 +110,7 @@ page_reset :: proc(p: ^Shelf_Page) {
 	clear(&p.shelves)
 	p.shelf_y = 0
 	p.gen += 1
+	resources_changed()
 }
 
 // Finds room for a w*h cell, growing to max_pages and then evicting the least recently used
@@ -317,6 +318,7 @@ raster_budget_spent :: proc() -> bool {
 	}
 	st.glyph_budget_hit = true
 	st.more_frames = true
+	st.partial = true
 	return true
 }
 

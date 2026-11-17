@@ -536,7 +536,7 @@ node_nav :: proc(id: string, op: Nav) -> string {
 
 marquee_set :: proc(x0, y0, x1, y1: f32) {
 	st.ed.marquee = {min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)}
-	st.dirty = true
+	scene_changed()
 }
 
 // What the marquee touches: frames, or the children of `scope` when given. Writes the ids to
@@ -600,7 +600,7 @@ marquee_pick :: proc(scope: string) -> int {
 snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [4]f64 {
 	layout_dirty_frames()
 	clear(&st.ed.guides)
-	st.dirty = true
+	scene_changed()
 	out := r
 
 	if edges == {} {
@@ -733,7 +733,7 @@ resize_frame :: proc(id: string, x, y, w, h: f64) -> bool {
 	root.w_mode, root.h_mode = .Fixed, .Fixed
 
 	fr.dirty = true
-	st.dirty = true
+	scene_changed()
 	return true
 }
 

@@ -125,6 +125,7 @@ ramps_init :: proc(r: ^Ramps, allocator: mem.Allocator) {
 ramps_reset :: proc(r: ^Ramps) {
 	clear(&r.rows)
 	r.next = 0
+	resources_changed()
 }
 
 ramp_row :: proc(r: ^Ramps, g: ^Gradient) -> u16 {

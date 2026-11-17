@@ -154,7 +154,7 @@ on_image_loaded :: proc(id: int, texture: u32, w, h: i32) {
 			image_release(id)
 		}
 
-		st.dirty = true
+		scene_changed()
 		return
 	}
 
@@ -176,7 +176,7 @@ on_image_loaded :: proc(id: int, texture: u32, w, h: i32) {
 		image_release(id)
 	}
 
-	st.dirty = true
+	scene_changed()
 }
 
 // Texture bytes including the mip chain.

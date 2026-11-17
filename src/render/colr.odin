@@ -807,6 +807,7 @@ color_cell :: proc(
 
 	if a.rendered >= COLOR_CELLS_PER_FRAME {
 		st.more_frames = true
+		st.partial = true
 		return {}, false
 	}
 

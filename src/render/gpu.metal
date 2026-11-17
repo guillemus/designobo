@@ -10,6 +10,10 @@ struct _mslBufferSizes {
     uint size19;
 };
 
+struct View {
+    metal::float4 size;
+    metal::float4 cam;
+};
 typedef metal::float4 type_4[1];
 typedef uint type_6[1];
 struct Instance {
@@ -1462,12 +1466,13 @@ struct vsOutput {
 vertex vsOutput vs(
   vsInput varyings [[stage_in]]
 , uint vertex_ [[vertex_id]]
-, constant metal::float4& viewport [[buffer(0)]]
+, constant View& viewport [[buffer(0)]]
 ) {
     const Instance i = { varyings.rect, varyings.radii_3, varyings.clip, varyings.clip_radii, varyings.uv_1, varyings.color0_, varyings.color1_, varyings.params, varyings.kinds, varyings.extra, {}, varyings.xf, varyings.clip_xf, varyings.outer_1 };
     metal::float2 lo = {};
     metal::float2 hi = {};
     bool local = {};
+    metal::float2 screen = {};
     metal::float2 corner_3 = metal::float2(static_cast<float>(vertex_ & 1u), static_cast<float>(vertex_ >> 1u));
     float pad = i.params.x;
     lo = i.rect.xy - metal::float2(pad);
@@ -1490,8 +1495,16 @@ vertex vsOutput vs(
     metal::float2 _e53 = hi;
     metal::float2 pos_1 = metal::mix(_e52, _e53, corner_3);
     metal::float2 device_ = metal::float2x2(i.xf.xy, i.xf.zw) * pos_1;
-    metal::float4 _e62 = viewport;
-    metal::float2 ndc = ((device_ / _e62.xy) * 2.0) - metal::float2(1.0);
+    screen = device_;
+    metal::float4 _e64 = viewport.cam;
+    if (metal::any(_e64.xyz != metal::float3(1.0, 0.0, 0.0))) {
+        float _e75 = viewport.cam.x;
+        metal::float4 _e79 = viewport.cam;
+        screen = (device_ * _e75) + _e79.yz;
+    }
+    metal::float2 _e82 = screen;
+    metal::float4 _e85 = viewport.size;
+    metal::float2 ndc = ((_e82 / _e85.xy) * 2.0) - metal::float2(1.0);
     metal::float2 clip_pos = metal::float2x2(i.clip_xf.xy, i.clip_xf.zw) * device_;
     const auto _tmp = Varyings {metal::float4(ndc.x, -(ndc.y), 0.0, 1.0), metal::float4(pos_1, clip_pos), i.rect, i.radii, i.clip, i.clip_radii, i.uv, i.color0_, i.color1_, i.params, i.kinds, i.extra, device_, i.outer};
     return vsOutput { _tmp.position, _tmp.pos, _tmp.rect, _tmp.radii, _tmp.clip, _tmp.clip_radii, _tmp.uv, _tmp.color0_, _tmp.color1_, _tmp.params, _tmp.kinds, _tmp.extra, _tmp.device_, _tmp.outer };

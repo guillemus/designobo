@@ -111,12 +111,13 @@ main :: proc() {
 		if ui.wake_at > 0 && now() >= ui.wake_at do ui.wake_at = 0
 		t_step := r.real_ms()
 		script_step()
-		if r.host_poll() do r.st.dirty = true
+		if r.host_poll() do r.scene_changed()
 
 		t0 := r.real_ms()
 		script_before_frame()
 		frame()
 		trace_frame(t_step, t0 - t_step, r.real_ms() - t0)
+		perf_frame(r.real_ms() - t0)
 		script_after_frame()
 		control_frame(r.real_ms() - t0)
 
@@ -187,6 +188,7 @@ frame :: proc() {
 	draw_toast()
 	draw_copied()
 	script_overlay()
+	perf_overlay()
 	ui_end()
 
 	platform_show()
@@ -206,6 +208,7 @@ global_keys :: proc() {
 
 	if ui.focus != 0 || r.st.te.active || dlg.kind != .None do return
 
+	perf_keys()
 	if key(sdl.K_W, {.Cmd}) {
 		if app.screen == .Editor do open_dashboard()
 		else do plat.quit = true
