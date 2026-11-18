@@ -26,13 +26,3 @@ image_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 	if sqlite3_step(s) == SQLITE_ROW do return col_blob(s, 0, allocator)
 	return nil
 }
-
-gc_images :: proc() {
-	query :: `
-		DELETE FROM images
-		WHERE sha NOT IN (SELECT sha FROM image_urls)
-			AND NOT EXISTS (SELECT 1 FROM frames WHERE instr(html, 'image:' || images.sha) > 0)
-			AND NOT EXISTS (SELECT 1 FROM state_changes WHERE instr(value, 'image:' || images.sha) > 0)`
-
-	exec(query)
-}

@@ -71,7 +71,6 @@ main :: proc() {
 
 	app.bare = strings.has_prefix(os.get_env("DESIGNOBO_DO", context.temp_allocator), "bare:")
 	if !app.bare {
-		db.gc_images()
 		db.reclaim()
 		notify_listen()
 	}
