@@ -17,7 +17,8 @@ stop() {
 }
 trap stop INT TERM
 
-export DESIGNOBO_DB=build/dev.db DESIGNOBO_SEED=1 DESIGNOBO_DEV=1
+export DESIGNOBO_DB=build/dev.db DESIGNOBO_DEV=1
+[ -f "$DESIGNOBO_DB" ] || "$bin" seed >/dev/null || exit 1
 while :; do
 	"$bin" &
 	app=$!

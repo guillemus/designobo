@@ -50,7 +50,6 @@ main :: proc() {
 
 	if !db.open(busy_ms = 2000) do os.exit(1)
 	load_custom_fonts()
-	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && db.project_count() == 0 do seed()
 
 	dev := sdl.CreateGPUDevice({.MSL}, false, nil)
 	if dev == nil do die("SDL_CreateGPUDevice")
@@ -81,7 +80,7 @@ main :: proc() {
 		_ = sdl.SetWindowSize(plat.window, w, h)
 		_ = sdl.SyncWindow(plat.window)
 	} else if id, ok := strconv.parse_i64(db.pref_get("project", frame_alloc()));
-	   ok && id > 0 && os.get_env("DESIGNOBO_HOME", context.temp_allocator) == "" {
+	   ok && id > 0 && !control_wanted() {
 		app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 		open_project(id)
 	} else {

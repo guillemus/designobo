@@ -10,13 +10,10 @@ import "db"
 // from the web app's dev database as the library stores them, and the images they show, in
 // images/ named by their SHA-256.
 
-fixtures_dir :: proc() -> string {
-	if d := os.get_env("DESIGNOBO_FIXTURES", context.temp_allocator); d != "" do return d
-	return "tests/fixtures"
-}
+FIXTURES :: "tests/fixtures"
 
 seed :: proc() -> bool {
-	dir := fixtures_dir()
+	dir := FIXTURES
 	arena: virtual.Arena
 	_ = virtual.arena_init_growing(&arena)
 	defer virtual.arena_destroy(&arena)

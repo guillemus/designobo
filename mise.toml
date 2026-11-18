@@ -4,8 +4,21 @@ odin = "dev-2026-11a"
 shfmt = "3.14.1"
 "npm:prettier" = "3.10.1"
 
+# Every variable the app reads. Only DESIGNOBO_DB has a value for the whole checkout; the rest are
+# set per run by the tasks below and the scripts in tools/ and tests/:
+#
+#   DESIGNOBO_DB       the library; without it, build/dev.db for a binary in a checkout's build/,
+#                      else ~/Library/Application Support/Designobo/library.db
+#   DESIGNOBO_DO       script steps to run (src/script.odin); "bare:" renders one frame for screenshot
+#   DESIGNOBO_CONTROL  1 or a port: `designobo ctl` drives the app, which starts on the dashboard
+#   DESIGNOBO_SHOW     show the window of a scripted or controlled run, hidden otherwise
+#   DESIGNOBO_SIZE     fixed window size, WxH
+#   DESIGNOBO_FONTS    "offline": no Google Fonts downloads
+#   DESIGNOBO_DEV      ⌘R rebuilds and reopens, and ctrl+cmd+r records a trace
+#   DESIGNOBO_TRACE    file for the per-step and per-frame trace (tools/PROFILING.md)
 [env]
 LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
+DESIGNOBO_DB = "{{config_root}}/build/dev.db"
 
 # The renderer's native libraries (HarfBuzz, FreeType, SheenBidi, libunibreak, resvg) and SQLite,
 # built once from pinned sources into build/lib.
@@ -61,17 +74,19 @@ run = "tools/dev.sh"
 [tasks.seed]
 description = "Refill the development library with the test designs"
 depends = ["build"]
-run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm && DESIGNOBO_DB=build/dev.db ./build/designobo seed"
+run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm && ./build/designobo seed"
 
 [tasks.run]
 description = "Build and open the app on your real library"
 depends = ["build"]
+env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/library.db" }
 run = "./build/designobo"
 
 [tasks.run-dev]
 description = "Build optimized and open the app on the development library"
 depends = ["build"]
-run = "DEV_BIN=./build/designobo DEV_BUILD=build tools/dev.sh"
+env = { DEV_BIN = "./build/designobo", DEV_BUILD = "build" }
+run = "tools/dev.sh"
 
 [tasks.check]
 description = "Type-check the app and check the shader is current"
@@ -126,11 +141,12 @@ run = [
 [tasks.control]
 description = "Run the app hidden for `build/designobo ctl` to drive"
 depends = ["build"]
+env = { DESIGNOBO_DB = "{{config_root}}/build/test/control.db", DESIGNOBO_CONTROL = "1" }
 run = """
 mkdir -p build/test
-cp build/dev.db build/test/control.db 2>/dev/null || DESIGNOBO_DB=build/test/control.db ./build/designobo seed
-rm -f build/test/control.db-wal build/test/control.db-shm
-DESIGNOBO_DB=build/test/control.db DESIGNOBO_CONTROL=1 DESIGNOBO_HOME=1 exec ./build/designobo
+cp build/dev.db "$DESIGNOBO_DB" 2>/dev/null || ./build/designobo seed
+rm -f "$DESIGNOBO_DB-wal" "$DESIGNOBO_DB-shm"
+exec ./build/designobo
 """
 
 # A recorded session to drive and watch afterwards: `mise run session -- start`, then `do STEP...`,

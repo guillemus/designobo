@@ -29,7 +29,7 @@ expect() {
 # Landing sits at world -720,-478 in "Fidelity loop"; at the fitted zoom its body is under
 # 1100,450 and its headline under 1075,278. The add-page button is at 297,77.
 editor() {
-	DESIGNOBO_HOME=1 DESIGNOBO_DO="idle;shot:$out/dashboard.png;state;
+	DESIGNOBO_DO="idle;shot:$out/dashboard.png;state;
 	open:Fidelity loop;focus:off;fit;idle;shot:$out/editor.png;
 	click:1100,450;wait:200;state;
 	dbl:1075,278;dbl:1075,278;dbl:1075,278;wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;state;

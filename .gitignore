@@ -1,3 +1,4 @@
 build/
 lib/.cache/
 lib/svgr/target/
+__pycache__/

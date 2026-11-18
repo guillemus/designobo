@@ -49,13 +49,14 @@ prepare() {
 	shift
 	mkdir -p "$dir"
 	sqlite3 "${PROFILE_DB:-build/dev.db}" ".backup $dir/library.db"
+	sqlite3 "$dir/library.db" "DELETE FROM prefs WHERE key = 'project'"
 	steps=$(
 		IFS=';'
 		echo "$*"
 	)
 	echo "$steps" >"$dir/steps"
 	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$dir/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
-		DESIGNOBO_FONTS=offline DESIGNOBO_HOME=1
+		DESIGNOBO_FONTS=offline
 }
 
 live_dir() {
@@ -105,7 +106,7 @@ run)
 	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
 		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$planned;quit" --env "DESIGNOBO_TRACE=$dir/trace.tsv" \
 		--env DESIGNOBO_SHOW=1 --env "DESIGNOBO_DB=$DESIGNOBO_DB" --env "DESIGNOBO_SIZE=$DESIGNOBO_SIZE" \
-		--env DESIGNOBO_FONTS=offline --env DESIGNOBO_HOME=1 \
+		--env DESIGNOBO_FONTS=offline \
 		--launch -- "$bin" >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --toc --output "$dir/toc.xml" >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
@@ -120,7 +121,7 @@ cpu)
 	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
 		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$steps;quit" \
 		--env DESIGNOBO_SHOW=1 --env "DESIGNOBO_DB=$DESIGNOBO_DB" --env "DESIGNOBO_SIZE=$DESIGNOBO_SIZE" \
-		--env DESIGNOBO_FONTS=offline --env DESIGNOBO_HOME=1 \
+		--env DESIGNOBO_FONTS=offline \
 		--launch -- "$bin" >/dev/null
 	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
 		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null

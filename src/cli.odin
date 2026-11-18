@@ -46,7 +46,8 @@ nothing is written until it is.
   resolve COMMENT NOTE                  resolve a comment, saying what you did
   screenshot FRAME [-state S] [-o FILE] render a frame to PNG (prints the path)
 
-The library is $DESIGNOBO_DB, else ~/Library/Application Support/Designobo/library.db.
+The library is $DESIGNOBO_DB; else build/dev.db when run from a checkout's build/; else
+~/Library/Application Support/Designobo/library.db.
 `
 
 cli_main :: proc() -> int {
@@ -252,7 +253,7 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 cli_open :: proc() -> string {
 	path := db.path()
 	if path != ":memory:" && !os.exists(path) {
-		return fmt.aprintf("no library at %s: open the Designobo app once to create it, or set DESIGNOBO_DB", path)
+		return fmt.aprintf("no library at %s: open the Designobo app once to create it (mise run seed for build/dev.db), or set DESIGNOBO_DB", path)
 	}
 	if !db.open(busy_ms = 5000) do return "can't open the library"
 	load_custom_fonts()

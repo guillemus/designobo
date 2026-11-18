@@ -31,7 +31,7 @@ start)
 	rm -rf "$d"
 	mkdir -p "$d"
 	DESIGNOBO_DB=$d/library.db $app seed >/dev/null
-	DESIGNOBO_DB=$d/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1440x900} DESIGNOBO_CONTROL=${DESIGNOBO_CONTROL:-1} DESIGNOBO_HOME=1 \
+	DESIGNOBO_DB=$d/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1440x900} DESIGNOBO_CONTROL=${DESIGNOBO_CONTROL:-1} \
 		nohup $app >"$d/app.log" 2>&1 &
 	echo $! >"$d/pid"
 	echo "$d" >$root/current
