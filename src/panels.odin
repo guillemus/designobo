@@ -84,6 +84,7 @@ right_w :: proc() -> f32 {
 }
 
 editor_chrome :: proc() {
+	empty_canvas()
 	if app.comments_open do comments_panel()
 	else if right_w() > 0 do right_panel()
 	if !app.focus do left_panel()
@@ -193,7 +194,7 @@ project_name :: proc(a: Rect) {
 	if pressed(cid, cb, "button", "Project options") do toggle_menu(id_of("project-menu-editor"), {nb.x, nb.y + nb.h + 4})
 
 	if group do vline(cb.x, cb.y, cb.y + cb.h, LINE)
-	if is_hot(cid) || menu_open do rrect({cb.x + 1, cb.y, cb.w - 1, cb.h}, 6, rgb(0x33373d))
+	if is_hot(cid) || menu_open do rrect({cb.x + 1, cb.y, cb.w - 1, cb.h}, 6, SURFACE_PRESSED)
 	icon_in(.Chevron_Down, cb, is_hot(cid) || menu_open ? TEXT : TEXT2, 14)
 	if is_hot(cid) do set_cursor(.Pointer)
 	tooltip(cid, cb, "Project options")
@@ -332,7 +333,7 @@ page_drag_end :: proc(a: Rect, top: f32) {
 
 	e := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
 	g := Rect{8, panels.page_ghost, a.w - 16, 32}
-	shadow(g, 6, {0, 4 + 6 * e}, 10 + 14 * e, rgb(0x000000, u8(50 + 70 * e)))
+	shadow(g, 6, {0, 4 + 6 * e}, 10 + 14 * e, shade(BLACK, u8(50 + 70 * e)))
 	rrect(g, 6, RAISED)
 	page_row(g, pg.name, pg.id == app.page, false)
 	set_cursor(.Grabbing)
@@ -706,7 +707,7 @@ tool_bar :: proc(c: Rect) {
 	w := f32(2 + 8 + 5 * 32 + 4 * 4 + 5)
 	bar := Rect{c.x + (c.w - w) / 2, plat.h - 16 - 42, w, 42}
 
-	shadow(bar, 8, {0, 12}, 32, rgb(0x000000, 77))
+	shadow(bar, 8, {0, 12}, 32, shade(BLACK, 77))
 	rrect(bar, 8, RAISED)
 	stroke(bar, 8, 1, LINE)
 	block(bar)
@@ -749,7 +750,7 @@ zoom_control :: proc(c: Rect) {
 	w := f32(2 + 8 + 32 + 48 + 32 + 9 + 32 + 9 + 32 + 4)
 	z := Rect{c.x + c.w - 16 - w, plat.h - 16 - 42, w, 42}
 
-	shadow(z, 8, {0, 12}, 32, rgb(0x000000, 77))
+	shadow(z, 8, {0, 12}, 32, shade(BLACK, 77))
 	rrect(z, 8, RAISED)
 	stroke(z, 8, 1, LINE)
 	block(z)
@@ -801,7 +802,7 @@ zoom_control :: proc(c: Rect) {
 
 	sw := Rect{sb.x + 8, sb.y + 8, 16, 16}
 	rrect(sw, 8, r.st.background)
-	stroke(sw, 8, 1, rgb(0xffffff, 64))
+	stroke(sw, 8, 1, shade(WHITE, 64))
 	tooltip(sid, sb, "Canvas color", true)
 
 	canvas_color_popover(sid)
@@ -812,7 +813,7 @@ canvas_color_popover :: proc(id: u64) {
 	if ui.menu != id do return
 
 	a := Rect{ui.menu_at.x, ui.menu_at.y, 224, 92}
-	shadow(a, 8, {0, 12}, 32, rgb(0x000000, 77))
+	shadow(a, 8, {0, 12}, 32, shade(BLACK, 77))
 	rrect(a, 8, RAISED)
 	stroke(a, 8, 1, LINE)
 	block(a)
@@ -835,7 +836,7 @@ canvas_color_popover :: proc(id: u64) {
 		else if is_hot(bid) do rrect(b, 7, FILL_STRONG)
 
 		rrect(inset(b, 2), 12, c)
-		stroke(inset(b, 2), 12, 1, rgb(0xffffff, 64))
+		stroke(inset(b, 2), 12, 1, shade(WHITE, 64))
 		if is_hot(bid) do set_cursor(.Pointer)
 		tooltip(bid, b, col.label)
 		x += 36

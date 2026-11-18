@@ -57,7 +57,7 @@ editor() {
 	expect "$log" 'page "Page 2" (2 pages), 1 frames' "the frame tool draws a frame"
 	expect "$log" 'comments 1 open of 1' "the comment tool leaves a comment"
 	expect "$log" 'focus true' "F switches to Focus"
-	expect "$log" 'at project "Untitled project", page "Page 1" (1 pages), 1 frames' "cmd+N starts a project"
+	expect "$log" 'at project "Untitled project", page "Page 1" (1 pages), 0 frames' "cmd+N starts an empty project"
 
 	# Reopened: the app comes back to the last project, and the edits are in the file.
 	DESIGNOBO_DO="idle;state;home;state;open:Fidelity loop;page:Main;idle;select:103-0;state;layers;

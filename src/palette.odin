@@ -25,6 +25,7 @@ Palette_Action :: enum {
 	Focus,
 	Comments,
 	Fit,
+	Onboarding,
 }
 
 Palette_Item :: struct {
@@ -96,6 +97,7 @@ palette_load :: proc(a := context.allocator) {
 		{"Fit all frames", "⇧1", .Fit, true},
 		{"Focus: hide the panels", "F", .Focus, true},
 		{"Comments", "", .Comments, true},
+		{"Welcome and setup", "", .Onboarding, false},
 	}
 
 	for x in acts {
@@ -263,6 +265,8 @@ palette_go :: proc(it: Palette_Item) {
 			set_focus(!app.focus)
 		case .Comments:
 			app.comments_open = true
+		case .Onboarding:
+			open_onboarding()
 		case .None:
 		}
 
@@ -291,7 +295,7 @@ palette_go :: proc(it: Palette_Item) {
 
 palette :: proc() {
 	if !pal.open {
-		if ui.focus == 0 && dlg.kind == .None && key(sdl.K_K, {.Cmd}) do palette_open()
+		if ui.focus == 0 && dlg.kind == .None && app.screen != .Welcome && key(sdl.K_K, {.Cmd}) do palette_open()
 		return
 	}
 
@@ -316,13 +320,13 @@ palette :: proc() {
 	block(full)
 	e := f32(min((ui.t - pal.opened_at) / 0.12, 1))
 	if e < 1 do ui.busy = true
-	rect(full, rgb(0x000000, u8(110 * e)))
+	rect(full, shade(BLACK, u8(110 * e)))
 
 	W := min(f32(640), plat.w - 48)
 	ROW :: f32(40)
 	list_h := min(f32(max(n, 1)) * ROW + 12, plat.h * 0.6)
 	a := Rect{(plat.w - W) / 2, plat.h * 0.14 - (1 - e) * 8, W, 56 + list_h + 36}
-	shadow(a, 12, {0, 24}, 64, rgb(0x000000, 130))
+	shadow(a, 12, {0, 24}, 64, shade(BLACK, 130))
 	rrect(a, 12, RAISED)
 	stroke(a, 12, 1, LINE)
 

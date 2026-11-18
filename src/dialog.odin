@@ -37,7 +37,7 @@ dialog :: proc() {
 	if dlg.kind == .None do return
 
 	full := Rect{0, 0, plat.w, plat.h}
-	rect(full, rgb(0x000000, 140))
+	rect(full, shade(BLACK, 140))
 	// Covers what's beneath before its own controls, which are then above it.
 	block(full)
 
@@ -59,7 +59,7 @@ dialog :: proc() {
 	h := 24 + 24 + body + 24 + BTN_H + 24
 	a := Rect{(plat.w - W) / 2, (plat.h - h) / 2, W, h}
 
-	shadow(a, 8, {0, 12}, 40, rgb(0x000000, 90))
+	shadow(a, 8, {0, 12}, 40, shade(BLACK, 90))
 	rrect(a, 8, RAISED)
 	stroke(a, 8, 1, LINE)
 
@@ -106,7 +106,7 @@ dialog :: proc() {
 	if dlg.kind == .Delete {
 		aid := id_of("dialog-ok")
 		if clicked(aid, ab, "button", action) do ok = true
-		rrect(ab, 6, is_hot(aid) ? rgb(0xf0313a) : rgb(0xe7000b))
+		rrect(ab, 6, is_hot(aid) ? DANGER_FILL_HOVER : DANGER_FILL)
 		mid_text(ab.x + 16, ab.y + BTN_H / 2, action, BODY, WHITE, .Semibold)
 		if is_hot(aid) do set_cursor(.Pointer)
 		if key(sdl.K_RETURN) do ok = true

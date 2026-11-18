@@ -33,6 +33,7 @@ seed :: proc() -> bool {
 	}
 
 	db.seed(string(sql))
+	db.pref_set("onboarded", "1")
 	db.commit()
 
 	fmt.printfln(

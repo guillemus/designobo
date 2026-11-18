@@ -599,6 +599,9 @@ say_state :: proc() {
 		for p in dash.favorites do append(&favs, p.name)
 		say("favorites: %s", strings.join(favs[:], ", ", frame_alloc()))
 
+	case .Welcome:
+		say("at welcome, step %v", onboard.step)
+
 	case .Editor:
 		pg := ""
 		for p in app.pages do if p.id == app.page do pg = p.name
@@ -836,6 +839,8 @@ say_snapshot :: proc() {
 	switch app.screen {
 	case .Dashboard:
 		say("dashboard, %d projects", len(app.projects))
+	case .Welcome:
+		say("welcome, step %v", onboard.step)
 	case .Editor:
 		pg := ""
 		for p in app.pages do if p.id == app.page do pg = p.name
@@ -996,8 +1001,8 @@ script_overlay :: proc() {
 	if script.caption != "" {
 		w := measure(script.caption, BODY, .Medium) + 40
 		a := Rect{(plat.w - w) / 2, 24, w, 44}
-		shadow(a, 22, {0, 8}, 24, rgb(0x000000, 120))
-		rrect(a, 22, rgb(0x111214, 235))
+		shadow(a, 22, {0, 8}, 24, shade(BLACK, 120))
+		rrect(a, 22, shade(HUD, 235))
 		stroke(a, 22, 1, LINE)
 		mid_text(a.x + 20, a.y + 22, script.caption, BODY, TEXT, .Medium)
 	}
@@ -1010,7 +1015,7 @@ script_overlay :: proc() {
 			t = fit(t, SMALL, plat.w / 2)
 			w := measure(t, SMALL) + 16
 			a := Rect{16, y - 24, w, 24}
-			rrect(a, 6, rgb(0x000000, i == len(script.ticker) - 1 ? 200 : 120))
+			rrect(a, 6, shade(BLACK, i == len(script.ticker) - 1 ? 200 : 120))
 			mid_text(a.x + 8, a.y + 12, t, SMALL, i == len(script.ticker) - 1 ? WARNING : TEXT2)
 			y -= 28
 		}
@@ -1019,6 +1024,6 @@ script_overlay :: proc() {
 	d: f32 = plat.down ? 30 : 22
 	p := plat.mouse
 	dot := Rect{p.x - d / 2, p.y - d / 2, d, d}
-	rrect(dot, d / 2, rgb(0xffffff, plat.down ? 150 : 110))
-	stroke(dot, d / 2, 2, rgb(0x000000, 140))
+	rrect(dot, d / 2, shade(WHITE, plat.down ? 150 : 110))
+	stroke(dot, d / 2, 2, shade(BLACK, 140))
 }

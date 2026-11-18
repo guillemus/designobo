@@ -87,7 +87,7 @@ comment_pins :: proc() {
 
 // A speech-bubble pin whose bottom-left corner touches the point.
 draw_pin :: proc(a: Rect, c: Color, label: string, hot: bool) {
-	shadow(a, BODY, {0, 3}, 8, rgb(0x000000, 90))
+	shadow(a, BODY, {0, 3}, 8, shade(BLACK, 90))
 	rrect(inset(a, -2), BODY, WHITE)
 	rect({a.x - 2, a.y + a.h / 2, a.w / 2, a.h / 2 + 2}, WHITE)
 	rrect(a, BODY, c)
@@ -111,7 +111,7 @@ composer :: proc() {
 	box.x = min(box.x, plat.w - right_w() - box.w - 12)
 	box.y = clamp(box.y, 8, plat.h - 120)
 
-	shadow(box, SMALL, {0, 12}, 32, rgb(0x000000, 77))
+	shadow(box, SMALL, {0, 12}, 32, shade(BLACK, 77))
 	rrect(box, SMALL, RAISED)
 	stroke(box, SMALL, 1, LINE)
 	block(box)

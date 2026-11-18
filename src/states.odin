@@ -111,7 +111,7 @@ states_panel :: proc() {
 
 	if panels.controls_hidden {
 		b := Rect{right - 32, min(fr.y + fr.h + 32, c.y + c.h - 48), 32, 32}
-		shadow(b, 8, {0, 8}, 20, rgb(0x000000, 70))
+		shadow(b, 8, {0, 8}, 20, shade(BLACK, 70))
 		rrect(b, 8, RAISED)
 		stroke(b, 8, 1, LINE)
 		block(b)
@@ -176,7 +176,7 @@ states_panel :: proc() {
 		else do p.y = c.y + c.h - 8 - h
 	}
 
-	shadow(p, 8, {0, 12}, 32, rgb(0x000000, 77))
+	shadow(p, 8, {0, 12}, 32, shade(BLACK, 77))
 	rrect(p, 8, RAISED)
 	stroke(p, 8, 1, LINE)
 	block(p)
@@ -192,7 +192,7 @@ states_panel :: proc() {
 		if pressed(rid, rb, "button", "Reset") do morph_state(fid, "")
 
 		if is_hot(rid) {
-			rrect(rb, 6, rgb(0xffffff, 12))
+			rrect(rb, 6, shade(WHITE, 12))
 			set_cursor(.Pointer)
 		}
 
@@ -212,7 +212,7 @@ states_panel :: proc() {
 		b := Rect{p.x + fx, ry, field_w, 24}
 		mid := id_of(tprintf("controls-select %s", a.name))
 		if pressed(mid, b, "select", humanize(a.name)) do toggle_menu(mid, {b.x, b.y + b.h + 4})
-		rrect(b, 6, is_hot(mid) ? rgb(0xffffff, 12) : rgb(0xffffff, 0))
+		rrect(b, 6, is_hot(mid) ? shade(WHITE, 12) : shade(WHITE, 0))
 		stroke(b, 6, 1, LINE)
 		mid_text(b.x + 8, b.y + 12, fit(humanize(value), SMALL, b.w - 30), SMALL, TEXT)
 		icon_in(.Chevron_Down, {b.x + b.w - 22, b.y, 14, b.h}, MUTED, 14)
@@ -234,7 +234,7 @@ states_panel :: proc() {
 		}
 
 		hot := is_hot(bid)
-		if on || hot do rrect(b, 6, rgb(0xffffff, 12))
+		if on || hot do rrect(b, 6, shade(WHITE, 12))
 		stroke(b, 6, 1, on ? LINE_STRONG : LINE)
 		if hot do set_cursor(.Pointer)
 

@@ -1,6 +1,7 @@
 package motion
 
 import r "../render"
+import "../theme"
 import "core:math"
 
 Color :: r.Color
@@ -102,14 +103,12 @@ pop_clip :: proc() {
 	}
 }
 
-@(private = "file")
 dev :: proc(x, y: f32) -> [2]f32 {
 	c := view.cam
 	k := view.scale * view.dpr
 	return {view.x * view.dpr + (x * c.z + c.x) * k, view.y * view.dpr + (y * c.z + c.y) * k}
 }
 
-@(private = "file")
 unit :: proc() -> f32 {
 	return view.cam.z * view.scale * view.dpr
 }
@@ -312,17 +311,24 @@ gradient :: proc(a: Rect, radius, angle: f32, from, to: Color, alpha: f32 = 1) {
 }
 
 font :: proc(family: Family, weight: Weight) -> int {
-	return r.font_intern(family == .Display ? "Funnel Display" : "Inter", i32(weight), false)
+	return r.font_intern(family == .Display ? theme.FONT : "Inter", i32(weight), false)
 }
 
-measure :: proc(s: string, size: f32, family := Family.Sans, weight := Weight.Regular) -> f32 {
+measure :: proc(s: string, size: f32, family := Family.Display, weight := Weight.Regular) -> f32 {
 	if s == "" do return 0
 	w: f32
 	for g in r.shaped_glyphs(r.shape_plain(font(family, weight), s)) do w += g.adv * size
 	return w
 }
 
-text :: proc(x, y: f32, s: string, size: f32, color: Color, family := Family.Sans, weight := Weight.Regular) -> f32 {
+text :: proc(
+	x, y: f32,
+	s: string,
+	size: f32,
+	color: Color,
+	family := Family.Display,
+	weight := Weight.Regular,
+) -> f32 {
 	if s == "" do return 0
 	f := font(family, weight)
 	color := fade(color, view.alpha)
@@ -349,6 +355,6 @@ text :: proc(x, y: f32, s: string, size: f32, color: Color, family := Family.San
 	return (pen - p.x) / k
 }
 
-text_mid :: proc(cx, y: f32, s: string, size: f32, color: Color, family := Family.Sans, weight := Weight.Regular) {
+text_mid :: proc(cx, y: f32, s: string, size: f32, color: Color, family := Family.Display, weight := Weight.Regular) {
 	text(cx - measure(s, size, family, weight) / 2, y, s, size, color, family, weight)
 }

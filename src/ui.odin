@@ -5,6 +5,7 @@ import "core:math"
 import "core:strings"
 import "core:unicode/utf8"
 import r "render"
+import "theme"
 import sdl "vendor:sdl3"
 
 // Immediate-mode UI drawn through the renderer's batch, so the chrome shares its text and its
@@ -28,37 +29,49 @@ rgb :: proc(hex: u32, a: u8 = 255) -> Color {
 	return {u8(hex >> 16), u8(hex >> 8), u8(hex), a}
 }
 
-// The web app's dark theme (internal/views/styles.css).
-BG :: Color{0x22, 0x25, 0x2a, 255} // surface: the main area and the canvas
-PANEL :: Color{0x19, 0x1a, 0x1d, 255} // canvas: sidebars
-RAISED :: Color{0x29, 0x2d, 0x33, 255} // popovers, toolbars
-LINE :: Color{0x36, 0x3a, 0x42, 255}
-LINE_STRONG :: Color{0x4a, 0x4f, 0x59, 255}
-TEXT :: Color{0xf4, 0xf5, 0xf7, 255}
-TEXT2 :: Color{0xb9, 0xbe, 0xc8, 255}
-MUTED :: Color{0x85, 0x8b, 0x96, 255}
-FAINT :: Color{0x5f, 0x65, 0x6f, 255}
-HOVER :: Color{0x29, 0x2d, 0x33, 255}
-FILL :: Color{255, 255, 255, 15}
-FILL_STRONG :: Color{255, 255, 255, 26}
-ACCENT :: Color{0x0d, 0x99, 0xff, 255}
-ACCENT_SOFT :: Color{0x0d, 0x99, 0xff, 46}
-COMPONENT :: Color{0xc4, 0xa3, 0xff, 255}
-AGENT :: Color{0xd9, 0x77, 0x57, 255}
-DANGER :: Color{0xf3, 0x9a, 0x8b, 255}
-WHITE :: Color{255, 255, 255, 255}
-WARNING :: Color{0xff, 0xd2, 0x30, 255}
+shade :: proc(c: Color, a: u8) -> Color {
+	return {c.r, c.g, c.b, a}
+}
 
-// The type scale: page titles, everything else, and small print (counts, timestamps, hints).
-TITLE :: f32(28)
-BODY :: f32(14)
-SMALL :: f32(12)
+BG :: theme.SURFACE
+PANEL :: theme.CANVAS
+BACKDROP :: theme.BACKDROP
+RAISED :: theme.SURFACE_RAISED
+SURFACE_PRESSED :: theme.SURFACE_PRESSED
+HUD :: theme.HUD
+CHECKER :: theme.CHECKER
+LINE :: theme.LINE
+LINE_STRONG :: theme.LINE_STRONG
+TEXT :: theme.INK
+TEXT2 :: theme.INK_SECONDARY
+MUTED :: theme.MUTED
+FAINT :: theme.FAINT
+HOVER :: theme.SURFACE_RAISED
+FILL :: theme.FILL
+FILL_STRONG :: theme.FILL_STRONG
+ACCENT :: theme.ACCENT
+ACCENT_HOVER :: theme.ACCENT_HOVER
+ACCENT_SOFT :: theme.ACCENT_SOFT
+COMPONENT :: theme.COMPONENT
+AGENT :: theme.AGENT_CLAUDE
+DANGER :: theme.DANGER
+DANGER_FILL :: theme.DANGER_FILL
+DANGER_FILL_HOVER :: theme.DANGER_FILL_HOVER
+SUCCESS :: theme.SUCCESS
+WARNING :: theme.WARNING
+PRESENCE_RED :: theme.PRESENCE_RED
+WHITE :: theme.WHITE
+BLACK :: theme.BLACK
+
+TITLE :: theme.TEXT_HEADING
+BODY :: theme.TEXT_UI
+SMALL :: theme.TEXT_LABEL
 
 Weight :: enum {
-	Regular  = 400,
-	Medium   = 500,
-	Semibold = 600,
-	Heading  = 650,
+	Regular  = theme.WEIGHT_REGULAR,
+	Medium   = theme.WEIGHT_MEDIUM,
+	Semibold = theme.WEIGHT_SEMIBOLD,
+	Heading  = theme.WEIGHT_HEADING,
 }
 
 UI :: struct {
@@ -331,7 +344,7 @@ vline :: proc(x, y0, y1: f32, color: Color) {
 }
 
 font :: proc(w: Weight) -> int {
-	return r.font_intern("Funnel Display", i32(w), false)
+	return r.font_intern(theme.FONT, i32(w), false)
 }
 
 measure :: proc(s: string, size: f32, w: Weight = .Regular) -> f32 {
@@ -447,8 +460,8 @@ draw_tip :: proc() {
 	y := ui.tip_above ? a.y - 32 : a.y + a.h + 6
 	b := Rect{x, y, w, 26}
 
-	shadow(b, 6, {0, 4}, 12, rgb(0x000000, 90))
-	rrect(b, 6, Color{0x10, 0x12, 0x15, 255})
+	shadow(b, 6, {0, 4}, 12, shade(BLACK, 90))
+	rrect(b, 6, BACKDROP)
 	mid_text(b.x + 8, b.y + 13, ui.tip, SMALL, TEXT)
 }
 
@@ -476,7 +489,7 @@ button :: proc(
 	case .Secondary:
 		bg, fg = hot ? HOVER : BG, TEXT
 	case .Primary:
-		bg, fg = hot ? rgb(0x35a9ff) : ACCENT, WHITE
+		bg, fg = hot ? ACCENT_HOVER : ACCENT, WHITE
 	case .Inverse:
 		bg, fg = hot ? WHITE : TEXT, PANEL
 	}
@@ -524,7 +537,7 @@ icon_button :: proc(
 
 	switch style {
 	case .Secondary:
-		rrect(a, 6, on ? rgb(0x33373d) : hot ? HOVER : BG)
+		rrect(a, 6, on ? SURFACE_PRESSED : hot ? HOVER : BG)
 		stroke(a, 6, 1, LINE)
 		fg = enabled ? TEXT : FAINT
 	case .Ghost:
@@ -891,7 +904,7 @@ scroll_end :: proc(s: ^Scroll, a: Rect, content: f32) {
 	if !(s.hover || held || over(a)) do wake_in(0.8 - since + 0.01)
 
 	_, thumb := scroll_bar(s, a)
-	rrect(thumb, 3, rgb(0xffffff, s.hover || held ? 70 : 32))
+	rrect(thumb, 3, shade(WHITE, s.hover || held ? 70 : 32))
 }
 
 @(private = "file")
@@ -929,7 +942,7 @@ menu :: proc(id: u64, items: []Menu_Item, w: f32 = 200) -> int {
 	a.x = min(a.x, plat.w - w - 8)
 	a.y = min(a.y, plat.h - h - 8)
 
-	shadow(a, 8, {0, 12}, 32, rgb(0x000000, 77))
+	shadow(a, 8, {0, 12}, 32, shade(BLACK, 77))
 	rrect(a, 8, RAISED)
 	stroke(a, 8, 1, LINE)
 	block(a)
