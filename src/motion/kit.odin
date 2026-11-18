@@ -69,33 +69,13 @@ mark_tile :: proc(cx, cy, size: f32) {
 }
 
 TAGLINE :: "Describe a screen. Then make it yours."
-BUTTON_W :: f32(160)
-BUTTON_H :: f32(44)
-BUTTON_R :: f32(8)
+TEXT_UI :: theme.TEXT_UI
+TEXT_HEADING :: theme.TEXT_HEADING
 
 welcome_title :: proc(t, at, cx, y: f32) {
 	dy, a := rise(t, at + 0.12, 16, 0.7, 0.1)
 	push_alpha(a)
-	text_mid(cx, y + 40 + dy, TAGLINE, 18, MUTED)
-	pop_alpha()
-	button(t, at + 0.24, cx, y + 78)
-}
-
-button_at: f32
-button_box: Rect
-
-button :: proc(t, at, cx, y: f32) {
-	b := Rect{cx - BUTTON_W / 2, y, BUTTON_W, BUTTON_H}
-	button_at = at
-	button_box = b
-	k := spring(t, at, 0.6, 0.25)
-	if k <= 0 do return
-	push_alpha(k * 1.4)
-	push_camera(cx, y + BUTTON_H / 2, lerp(0.9, 1, k))
-	shadow(b, BUTTON_R, {0, 8}, 24, fade(BLACK, 0.3))
-	rrect(b, BUTTON_R, INK)
-	text_mid(cx, b.y + 28, "Get started", 15, PANEL, weight = .Semibold)
-	pop_camera()
+	text_mid(cx, y + 14 + dy, TAGLINE, TEXT_UI, MUTED)
 	pop_alpha()
 }
 

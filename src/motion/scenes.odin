@@ -10,7 +10,7 @@ Scene :: struct {
 }
 
 scenes := [?]Scene {
-	{name = "welcome-c", group = "Welcome", title = "C · The mark assembles", w = 960, h = 600, duration = 8.1, draw = welcome_c},
+	{name = "welcome-c", group = "Welcome", title = "C · The mark assembles", w = 960, h = 600, duration = 9, draw = welcome_c},
 }
 
 find_scene :: proc(name: string) -> int {

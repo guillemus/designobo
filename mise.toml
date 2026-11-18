@@ -82,6 +82,11 @@ depends = ["build"]
 env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/library.db" }
 run = "./build/designobo"
 
+[tasks.onboarding]
+description = "Build and open the app as a brand-new user, on an empty home folder and library"
+depends = ["build"]
+run = "tools/onboarding.sh"
+
 [tasks.run-dev]
 description = "Build optimized and open the app on the development library"
 depends = ["build"]

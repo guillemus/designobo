@@ -7,6 +7,7 @@ import "core:sys/posix"
 
 SKILL_TEMPLATE :: #load("../assets/skill/SKILL.md", string)
 SKILL_OWNED :: "Installed by Designobo"
+SETUP_SKILLS_DIR :: ".agents/skills"
 
 Setup_Item :: struct {
 	ok:          bool,
@@ -48,7 +49,7 @@ setup_paths :: proc() -> (p: Setup_Paths) {
 	p.home = os.get_env("HOME", context.allocator)
 	p.bin_dir = fmt.aprintf("%s/.local/bin", p.home)
 	p.link = fmt.aprintf("%s/designobo", p.bin_dir)
-	p.skill_dir = fmt.aprintf("%s/.agents/skills/designobo", p.home)
+	p.skill_dir = fmt.aprintf("%s/%s/designobo", p.home, SETUP_SKILLS_DIR)
 	p.skill_file = fmt.aprintf("%s/SKILL.md", p.skill_dir)
 	return
 }

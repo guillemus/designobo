@@ -92,6 +92,12 @@ SPIRAL_ARM_TURNS :: 3
 WORD :: "Designobo"
 
 @(private = "file")
+LOCK_MARK :: f32(44)
+
+@(private = "file")
+LOCK_GAP :: f32(12)
+
+@(private = "file")
 HERO_HALF := [12][2]f32 {
 	{56, 19},
 	{27, 15},
@@ -209,12 +215,11 @@ welcome_c :: proc(t: f32) {
 	kick = min(kick, 0.32)
 	flash = clamp01(flash)
 
-	word_size: f32 = 58
-	ww := measure(WORD, word_size, weight = .Semibold)
+	ww := measure(WORD, TEXT_HEADING, weight = .Semibold)
 	l := ease(t, lock_at, lock_duration, EASE_IN_OUT)
-	size := lerp(96, 84, l)
-	total := 84 + 22 + ww
-	cx := lerp(HOME.x, 480 - total / 2 + 42, l)
+	size := lerp(96, LOCK_MARK, l)
+	total := LOCK_MARK + LOCK_GAP + ww
+	cx := lerp(HOME.x, 480 - total / 2 + LOCK_MARK / 2, l)
 
 	ring := progress(t, ring_at, 0.9)
 	if ring > 0 && ring < 1 {
@@ -253,13 +258,13 @@ welcome_c :: proc(t: f32) {
 
 	reveal := ease(t, lock_at + 0.18, 0.75, EASE_OUT)
 	if reveal > 0 {
-		x0 := cx + 42 + 22
+		x0 := cx + LOCK_MARK / 2 + LOCK_GAP
 		push_clip({x0 - 4, 0, (ww + 12) * reveal, 600})
-		text(x0 - 24 * (1 - reveal), HOME.y + 20, WORD, word_size, INK, weight = .Semibold)
+		text(x0 - 12 * (1 - reveal), HOME.y + 10, WORD, TEXT_HEADING, INK, weight = .Semibold)
 		pop_clip()
 	}
 
-	welcome_title(t, tag_at, 480, 334)
+	welcome_title(t, tag_at, 480, HOME.y + 38)
 }
 
 @(private = "file")

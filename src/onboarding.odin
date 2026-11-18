@@ -11,11 +11,9 @@ WELCOME_W :: f32(960)
 WELCOME_H :: f32(600)
 WELCOME_FADE_S :: f32(0.6)
 SETUP_W :: f32(560)
-SETUP_ROW_H :: f32(54)
-SETUP_AGENT_H :: f32(42)
+SETUP_AGENT_H :: f32(46)
 SETUP_AGENT_ROWS :: (len(SETUP_AGENTS) + 1) / 2
-SETUP_SHARED_NAME :: "Agents that read ~/.agents/skills"
-SETUP_SHARED_HINT :: "Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot and more"
+SETUP_SHARED_NAME :: "Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot and more"
 EMPTY_W :: f32(460)
 EMPTY_COPIED_S :: 1.6
 
@@ -71,7 +69,7 @@ onboarding_finish :: proc() {
 
 welcome_screen :: proc() {
 	full := Rect{0, 0, plat.w, plat.h}
-	scale := min(plat.w / WELCOME_W, plat.h / WELCOME_H)
+	scale := min(1, plat.w / WELCOME_W, plat.h / WELCOME_H)
 	ox := (plat.w / scale - WELCOME_W) / 2
 	oy := (plat.h / scale - WELCOME_H) / 2
 
@@ -82,7 +80,7 @@ welcome_screen :: proc() {
 
 	switch onboard.step {
 	case .Animation:
-		welcome_animation(scale, ox, oy)
+		welcome_animation()
 	case .Setup:
 		m.backdrop(WELCOME_W, WELCOME_H, 1.2)
 		setup_panel()
@@ -100,7 +98,7 @@ welcome_screen :: proc() {
 	ui.busy = true
 }
 
-welcome_animation :: proc(scale, ox, oy: f32) {
+welcome_animation :: proc() {
 	t := onboard.t
 	end := m.scenes[0].duration
 	m.waiting = false
@@ -115,18 +113,8 @@ welcome_animation :: proc(scale, ox, oy: f32) {
 	}
 	if onboard.fade > 0 do return
 
-	advance := key(sdl.K_RETURN) || key(sdl.K_SPACE) || key(sdl.K_ESCAPE)
-	if t < m.button_at + 0.2 {
-		if advance || plat.pressed do onboard.t = end
-		return
-	}
-
-	b := m.button_box
-	box := Rect{(b.x + ox) * scale, (b.y + oy) * scale, b.w * scale, b.h * scale}
-	id := id_of("welcome-start")
-	hit := clicked(id, box, "button", "Get started")
-	if is_hot(id) do rrect(box, m.BUTTON_R * scale, shade(BLACK, 24))
-	if hit || advance do onboard.fade = 0.001
+	skip := key(sdl.K_RETURN) || key(sdl.K_SPACE) || key(sdl.K_ESCAPE) || plat.pressed
+	if t >= end || skip do onboard.fade = 0.001
 }
 
 setup_install :: proc() {
@@ -157,10 +145,8 @@ setup_panel :: proc() {
 	failed := setup_failed()
 	w := min(SETUP_W, plat.w - 48)
 	x := (plat.w - w) / 2
-	note := setup_note(rep^, done)
-	lines := wrap_lines(note, SMALL, w)
-	card_h := SETUP_ROW_H * 2 + 24 + SETUP_AGENT_H * f32(1 + SETUP_AGENT_ROWS) + 8
-	height := 44 + 12 + 34 + 24 + 16 + card_h + 14 + f32(len(lines)) * 18 + 14 + 36
+	card_h := SETUP_AGENT_H * f32(1 + SETUP_AGENT_ROWS) + 16
+	height := 44 + 12 + 34 + 24 + 16 + card_h + 16 + 36
 	y := max((plat.h - height) / 2, 16)
 
 	m.set_view(0, 0, 1, dpr(), plat.w, plat.h)
@@ -170,21 +156,14 @@ setup_panel :: proc() {
 	title := "Set up Designobo"
 	text((plat.w - measure(title, TITLE, .Heading)) / 2, y + 26, title, TITLE, TEXT, .Heading)
 	y += 34
-	sub := "Let your coding agent design here, through the command line."
+	sub := rep.skill.ok ? "Designobo skill installed" : "Installs the Designobo skill for your agents"
 	mid_text((plat.w - measure(sub, BODY)) / 2, y + 12, sub, BODY, MUTED)
 	y += 24 + 16
 
 	card := Rect{x, y, w, card_h}
 	rrect(card, 10, PANEL)
 	stroke(card, 10, 1, LINE)
-	setup_row({x, y, w, SETUP_ROW_H}, "1", "Command line", "Adds designobo to ~/.local/bin", rep.link)
-	hline(x + 1, x + w - 1, y + SETUP_ROW_H, LINE)
-	y += SETUP_ROW_H
-	setup_row({x, y, w, SETUP_ROW_H}, "2", "Agent skill", "Teaches your agent the designobo commands", rep.skill)
-	y += SETUP_ROW_H
-
-	mid_text(x + 18, y + 10, "Install for", SMALL, MUTED, .Medium)
-	y += 24
+	y += 8
 	setup_shared({x + 8, y, w - 16, SETUP_AGENT_H})
 	y += SETUP_AGENT_H
 	cell := (w - 16) / 2
@@ -192,13 +171,7 @@ setup_panel :: proc() {
 		column, row := f32(i % 2), f32(i / 2)
 		setup_agent({x + 8 + column * cell, y + row * SETUP_AGENT_H, cell, SETUP_AGENT_H}, i)
 	}
-	y += SETUP_AGENT_H * SETUP_AGENT_ROWS + 8 + 14
-
-	for line in lines {
-		mid_text(x, y + 8, line, SMALL, TEXT2)
-		y += 18
-	}
-	y += 14
+	y += SETUP_AGENT_H * SETUP_AGENT_ROWS + 8 + 16
 
 	finish_label := back_to_work() ? "Done" : "Start designing"
 	primary := done ? finish_label : failed ? "Try again" : installed ? "Update" : "Install"
@@ -208,15 +181,29 @@ setup_panel :: proc() {
 	pb := Rect{x + w - pw, y, pw, 36}
 	go := button(id_of("setup-primary"), pb, primary, .Inverse) || key(sdl.K_RETURN)
 	skip := key(sdl.K_ESCAPE)
+	left := pb.x
 	if secondary != "" {
 		sw := measure(secondary, BODY, .Semibold) + 28
-		skip = button(id_of("setup-skip"), {pb.x - sw - 8, y, sw, 36}, secondary) || skip
+		left -= sw + 8
+		skip = button(id_of("setup-skip"), {left, y, sw, 36}, secondary) || skip
+	}
+
+	note, note_color := setup_note(rep^, installed)
+	lines := wrap_lines(note, SMALL, left - x - 16)
+	line_y := y + 18 - f32(len(lines) - 1) * 9
+	for line in lines {
+		mid_text(x, line_y, line, SMALL, note_color)
+		line_y += 18
 	}
 
 	if onboard.fade > 0 && onboard.fade < 0.75 do return
 	if go {
-		if done do onboarding_finish()
-		else do setup_install()
+		finish := done
+		if !done {
+			setup_install()
+			finish = onboard.report.link.ok && onboard.report.skill.ok && !setup_failed()
+		}
+		if finish do onboarding_finish()
 	} else if skip {
 		onboarding_finish()
 	}
@@ -239,10 +226,8 @@ setup_shared :: proc(a: Rect) {
 	cy := a.y + a.h / 2
 	setup_checkbox(a.x + 10, cy, true, true)
 	tx := a.x + 36
-	mid_text(tx, cy - 8, SETUP_SHARED_NAME, BODY, TEXT)
-	mid_text(tx, cy + 9, fit(SETUP_SHARED_HINT, SMALL, a.w - 46 - 92), SMALL, MUTED)
-	tag := "Always included"
-	mid_text(a.x + a.w - 10 - measure(tag, SMALL), cy, tag, SMALL, MUTED)
+	mid_text(tx, cy - 8, fit(SETUP_SHARED_NAME, BODY, a.x + a.w - 10 - tx), BODY, TEXT)
+	mid_text(tx, cy + 9, tprintf("~/%s", SETUP_SKILLS_DIR), SMALL, MUTED)
 }
 
 setup_agent :: proc(a: Rect, i: int) {
@@ -258,45 +243,21 @@ setup_agent :: proc(a: Rect, i: int) {
 	cy := a.y + a.h / 2
 	setup_checkbox(a.x + 10, cy, onboard.picked[i], false)
 	tx := a.x + 36
-	max_w := a.x + a.w - 10 - tx
 	name_w := mid_text(tx, cy - 8, agent.name, BODY, TEXT)
 	if state.found do mid_text(tx + name_w + 8, cy - 8, "Detected", SMALL, MUTED)
 	detail := state.err != "" ? state.err : tprintf("~/%s", agent.skills)
-	mid_text(tx, cy + 9, fit(detail, SMALL, max_w), SMALL, state.err != "" ? DANGER : MUTED)
+	mid_text(tx, cy + 9, fit(detail, SMALL, a.x + a.w - 10 - tx), SMALL, state.err != "" ? DANGER : MUTED)
 }
 
 back_to_work :: proc() -> bool {
 	return onboard.back != 0 || len(app.projects) > 0
 }
 
-setup_note :: proc(rep: Setup_Report, done: bool) -> string {
-	if !rep.ran || !done do return ""
-	chat := "Start a new agent chat so it picks up the skill."
-	if rep.on_path do return chat
-	return tprintf("%s Add ~/.local/bin to your PATH to run designobo in a terminal. Agents don't need it.", chat)
-}
-
-setup_row :: proc(a: Rect, number, title, idle: string, item: Setup_Item) {
-	cy := a.y + a.h / 2
-	dot := Rect{a.x + 18, cy - 13, 26, 26}
-	tx := dot.x + dot.w + 14
-	max_w := a.x + a.w - 18 - tx
-
-	switch {
-	case item.ok:
-		rrect(dot, 13, SUCCESS)
-		icon_in(.Check, dot, PANEL, 15)
-	case item.err != "":
-		stroke(dot, 13, 1.5, DANGER)
-		mid_text(dot.x + (dot.w - measure("!", BODY, .Semibold)) / 2, cy, "!", BODY, DANGER, .Semibold)
-	case:
-		stroke(dot, 13, 1, LINE_STRONG)
-		mid_text(dot.x + (dot.w - measure(number, SMALL)) / 2, cy, number, SMALL, MUTED)
-	}
-
-	detail := item.err != "" ? item.err : item.detail != "" ? item.detail : idle
-	mid_text(tx, cy - 10, title, BODY, TEXT, .Semibold)
-	mid_text(tx, cy + 10, fit(detail, SMALL, max_w), SMALL, item.err != "" ? DANGER : MUTED)
+setup_note :: proc(rep: Setup_Report, installed: bool) -> (string, Color) {
+	if rep.link.err != "" do return rep.link.err, DANGER
+	if rep.skill.err != "" do return rep.skill.err, DANGER
+	if !installed do return "Also adds the designobo command to your terminal.", MUTED
+	return "", MUTED
 }
 
 wrap_lines :: proc(s: string, size, max_w: f32) -> []string {
@@ -387,13 +348,14 @@ empty_canvas :: proc() {
 	if copied do wake_in(EMPTY_COPIED_S - age + 0.01)
 	label := copied ? "Copied" : "Copy prompt"
 	bw := max(measure("Copy prompt", BODY, .Semibold) + 52, 132)
-	if button(id_of("empty-copy"), {x, y, bw, 36}, label, .Inverse, copied ? .Check : .Clipboard) {
+	bx := x + inner - bw
+	if button(id_of("empty-copy"), {bx, y, bw, 36}, label, .Inverse, copied ? .Check : .Clipboard) {
 		clipboard_set(prompt)
 		onboard.copied_t = ui.t
 	}
 
 	if !setup_skill_installed() {
 		sw := measure("Set up agents", BODY, .Semibold) + 28
-		if button(id_of("empty-setup"), {x + bw + 8, y, sw, 36}, "Set up agents") do open_onboarding(.Setup)
+		if button(id_of("empty-setup"), {bx - 8 - sw, y, sw, 36}, "Set up agents") do open_onboarding(.Setup)
 	}
 }
