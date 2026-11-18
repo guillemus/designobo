@@ -8,8 +8,8 @@ uppercase keywords, one clause per line, explicit columns, read into a typed str
 `schema.sql` is the current schema, only `CREATE TABLE`/`CREATE INDEX`. New libraries are made
 from it.
 
-- No triggers, `DEFAULT` or `ON DELETE CASCADE`. Set every column on write; delete children
-  explicitly, before the parent.
+- No triggers or `ON DELETE CASCADE`. Delete children explicitly, before the parent; a new child
+  table means updating its parent's `delete_*` proc.
 - Keep foreign keys, `UNIQUE`, `NOT NULL`, primary keys.
 - Transactions only when atomicity is needed.
 
@@ -18,7 +18,9 @@ from it.
 To change the schema, edit `schema.sql` and append a step to `migrations` in `migrate.odin`.
 Never edit a shipped step. `user_version` counts steps run. Each step is one transaction, with
 foreign keys off and checked before commit. Newer libraries are refused. `mise run test` checks
-that `testdata/schema_v0.sql` plus all steps equals `schema.sql`.
+that `testdata/schema_v0.sql` plus all steps equals `schema.sql`. A new `NOT NULL` column needs a
+`DEFAULT` (in the step and in `schema.sql`); other changes SQLite can't `ALTER` rebuild the table
+like step 1.
 
 ## Revisions and views
 
