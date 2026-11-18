@@ -380,7 +380,7 @@ apply_changes :: proc(root: ^Box, changes: map[string]Change) -> ^Box {
 		}
 
 		if t, ok := change.text.?; ok {
-			if next, _, err := set_text(doc, id, t, false); err == "" do doc = next
+			if next, _, err := tree_set_text(doc, id, t); err == "" do doc = next
 		}
 
 		if found, has := index_tree(&doc).nodes[id]; has do set_content(found.node, change)
@@ -388,7 +388,7 @@ apply_changes :: proc(root: ^Box, changes: map[string]Change) -> ^Box {
 		if len(change.css) > 0 {
 			styles := make(Styles)
 			for prop, value in change.css do styles[prop] = value
-			if next, _, err := update_styles(doc, {id}, styles, false); err == "" do doc = next
+			if next, _, err := tree_update_styles(doc, {id}, styles); err == "" do doc = next
 		}
 	}
 

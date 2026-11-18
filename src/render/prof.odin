@@ -132,11 +132,13 @@ Video_Slot :: struct {
 	buf:   ^sdl.GPUTransferBuffer,
 	fence: ^sdl.GPUFence,
 	at:    u64,
+	seq:   u64,
 	mouse: [3]f32,
 }
 
 Video :: struct {
 	on:       bool,
+	seq:      u64,
 	tex:      ^sdl.GPUTexture,
 	w, h:     u32,
 	scale:    f32,
@@ -162,6 +164,7 @@ video_start :: proc(max_w: u32, sink: proc(px: []u8, at: u64, mouse: [3]f32)) ->
 	video.w, video.h, video.scale = w, h, s
 	video.bgra = host.format == .B8G8R8A8_UNORM
 	video.sink = sink
+	video.seq = 0
 	video.dirty = false
 	video.last = 0
 	video.tex = sdl.CreateGPUTexture(
@@ -220,15 +223,20 @@ video_blit :: proc(cmd: ^sdl.GPUCommandBuffer) {
 }
 
 @(private = "file")
+video_oldest :: proc() -> ^Video_Slot {
+	next: ^Video_Slot
+	for &s in video.slots do if s.fence != nil && (next == nil || s.seq < next.seq) do next = &s
+	return next
+}
+
+@(private = "file")
 video_drain :: proc(wait: bool) -> bool {
-	pending := false
-	for &s in video.slots {
-		if s.fence == nil do continue
-		if wait {
+	for {
+		s := video_oldest()
+		if s == nil do return false
+		if !sdl.QueryGPUFence(host.dev, s.fence) {
+			if !wait do return true
 			_ = sdl.WaitForGPUFences(host.dev, true, &s.fence, 1)
-		} else if !sdl.QueryGPUFence(host.dev, s.fence) {
-			pending = true
-			continue
 		}
 		sdl.ReleaseGPUFence(host.dev, s.fence)
 		s.fence = nil
@@ -238,7 +246,41 @@ video_drain :: proc(wait: bool) -> bool {
 			sdl.UnmapGPUTransferBuffer(host.dev, s.buf)
 		}
 	}
-	return pending
+}
+
+@(private = "file")
+video_download :: proc(s: ^Video_Slot) {
+	cmd := sdl.AcquireGPUCommandBuffer(host.dev)
+	cp := sdl.BeginGPUCopyPass(cmd)
+	sdl.DownloadFromGPUTexture(
+		cp,
+		{texture = video.tex, w = video.w, h = video.h, d = 1},
+		{transfer_buffer = s.buf, pixels_per_row = video.w, rows_per_layer = video.h},
+	)
+	sdl.EndGPUCopyPass(cp)
+	s.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
+	s.at = video.drawn_at
+	s.mouse = video.drawn
+	s.seq = video.seq
+	video.seq += 1
+	video.dirty = false
+}
+
+// Takes the frame just drawn into the video, waiting for the oldest download
+// when all are in flight. False when no frame was drawn since the last one.
+video_frame :: proc() -> bool {
+	if !video.on || !video.dirty do return false
+	zone("video capture")
+	_ = video_drain(false)
+	for {
+		for &s in video.slots do if s.fence == nil {
+			video_download(&s)
+			return true
+		}
+		o := video_oldest()
+		_ = sdl.WaitForGPUFences(host.dev, true, &o.fence, 1)
+		_ = video_drain(false)
+	}
 }
 
 video_tick :: proc(idle: bool) -> f64 {
@@ -248,21 +290,9 @@ video_tick :: proc(idle: bool) -> f64 {
 
 	now := u64(sdl.GetTicksNS())
 	if video.dirty && now - video.last >= VIDEO_PERIOD_NS {
-		for &s in video.slots {
-			if s.fence != nil do continue
-			cmd := sdl.AcquireGPUCommandBuffer(host.dev)
-			cp := sdl.BeginGPUCopyPass(cmd)
-			sdl.DownloadFromGPUTexture(
-				cp,
-				{texture = video.tex, w = video.w, h = video.h, d = 1},
-				{transfer_buffer = s.buf, pixels_per_row = video.w, rows_per_layer = video.h},
-			)
-			sdl.EndGPUCopyPass(cp)
-			s.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
-			s.at = video.drawn_at
-			s.mouse = video.drawn
+		for &s in video.slots do if s.fence == nil {
+			video_download(&s)
 			video.last = now
-			video.dirty = false
 			pending = true
 			break
 		}

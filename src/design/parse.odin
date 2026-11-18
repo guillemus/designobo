@@ -31,9 +31,9 @@ Doc_Parser :: struct {
 	err:           string,
 	// styles caches the declarations of each element's style attribute.
 	styles:        map[^Html_Node][dynamic]Decl,
-	// holder is the element whose content is being read: a text alone in it takes its
-	// data-text-id.
-	holder:        ^Html_Node,
+	// holder is the id of the node whose content is being read: a text alone in it is its
+	// inner node "text".
+	holder:        string,
 	// lib resolves component tags; without it they are unknown.
 	lib:           ^Library,
 	// old_instances are the instances being replaced, whose overrides an element that names one
@@ -44,15 +44,11 @@ Doc_Parser :: struct {
 	// overrides and settings that point at it survive a rewrite that drops ids.
 	by_name:       map[string][dynamic]Node,
 	written:       map[string]int,
-	// holders are the ids the boxes holding instances' slot content keep, by holder_key.
-	holders:       map[string]string,
 	// stored reads a frame as the library keeps it: absolute boxes stay where they are written,
 	// and what its instances say is kept even when their components no longer take it (a prop,
 	// state or slot gone, or the component itself), as it was valid when written.
 	stored:        bool,
 }
-
-holder_key :: proc(instance, slot: string) -> string {return strings.concatenate({instance, " ", slot})}
 
 // decls_of is the parsed style attribute of el; callers must not modify it.
 decls_of :: proc(p: ^Doc_Parser, el: ^Html_Node) -> []Decl {
@@ -460,7 +456,7 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 
 		child_ctx := parser_child_ctx(f, st, ctx)
 		holder := p.holder
-		p.holder = el
+		p.holder = f.id
 		f.children = parse_content(p, child_nodes(el), child_ctx, depth + 1, sc)
 		p.holder = holder
 
@@ -473,11 +469,6 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 
 	warn_inert(node, decls, sc, false)
 	return slice.clone([]Node{node})
-}
-
-only_text_decls :: proc(decls: []Decl) -> bool {
-	for d in expand(decls, discard_scope()) do if !TEXT_PROPS[d.prop] do return false
-	return true
 }
 
 parser_child_ctx :: proc(f: ^Box, st: ^Style, ctx: Parent_Ctx) -> Parent_Ctx {
@@ -536,22 +527,16 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 	return b
 }
 
-// inner_id is the id of a node an element holds without being it, kept in its attribute attr.
-inner_id :: proc(p: ^Doc_Parser, el: ^Html_Node, attr: string, k := 0) -> string {
-	if el != nil {
-		if ids, ok := html_attr(el, attr); ok {
-			fields := strings.fields(ids, context.temp_allocator)
-			if k < len(fields) {
-				id := strings.clone(fields[k])
-				if p.reusable[id] && !p.used[id] && p.budget > 0 {
-					p.budget -= 1
-					p.used[id] = true
-					return id
-				}
-			}
-		}
+// inner_id is the id of a node that a node holds without an element of its own: the holder's
+// id, a dot and what it is, such as 12-3.text.
+inner_id :: proc(p: ^Doc_Parser, holder, part: string) -> string {
+	if holder == "" do return id_for(p, nil)
+	if p.budget <= 0 {
+		p.err = err_limit("the frame would have more than %d nodes; split the design into more frames", MAX_NODES)
+		return ""
 	}
-	return id_for(p, nil)
+	p.budget -= 1
+	return strings.concatenate({holder, ".", part})
 }
 
 id_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
@@ -692,9 +677,9 @@ text_name :: proc(text: string) -> string {
 }
 
 @(private = "file")
-new_text :: proc(p: ^Doc_Parser, in_: Inherited, holder: ^Html_Node) -> ^Text {
+new_text :: proc(p: ^Doc_Parser, in_: Inherited, holder: string) -> ^Text {
 	t := new(Text)
-	t.id = inner_id(p, holder, "data-text-id")
+	t.id = inner_id(p, holder, "text")
 	t.w, t.h = SIZE_HUG, SIZE_HUG
 	t.typography = inherited_typography(in_)
 	t.transform = in_.transform
@@ -726,7 +711,7 @@ text_element :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx
 		return nil
 	}
 
-	t := new_text(p, st.inherit, el)
+	t := new_text(p, st.inherit, f.id)
 	t.max_lines = style_max_lines(st)
 	t.no_wrap = st.nowrap && t.max_lines == 0
 	if st.ellipsis do check_ellipsis(st, true, sc)
@@ -1648,13 +1633,9 @@ slot_content :: proc(
 		if err != "" do return nil, err
 
 		holder := new(Box)
-		if id, ok := p.holders[holder_key(inst.id, key)]; ok && !p.used[id] && p.budget > 0 {
-			p.used[id] = true
-			p.budget -= 1
-			holder.id = id
-		} else {
-			holder.id = inner_id(p, el, "data-slot-ids", len(holders))
-		}
+		part := "slot"
+		if name != "" do part = strings.concatenate({"slot-", name}) if valid_name(name) else fmt.aprintf("slot%d", len(holders))
+		holder.id = inner_id(p, inst.id, part)
 
 		holder.name = slot_name(name)
 		holder.w, holder.h = SIZE_HUG, SIZE_HUG
@@ -1669,7 +1650,7 @@ slot_content :: proc(
 		child_ctx.positioned = true
 
 		outer := p.holder
-		p.holder = el
+		p.holder = holder.id
 		defer p.holder = outer
 		holder.children = parse_content(
 			p,

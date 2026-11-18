@@ -4,11 +4,11 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 
-// A frame is kept as the HTML written for it, with ids added: an id on each element that is a
-// layer, data-text-id on an element for the text alone in it, data-slot-ids on an instance for
-// the boxes its slot content goes in, and of on an instance for its component. Edits change the
-// source only where they apply and read the frame again from it, so the document is always what
-// its source says.
+// A frame is kept as the HTML written for it, with an id added on each element that is a layer
+// and of on each instance for its component. A node with no element of its own, a text alone in
+// an element or the box an instance's slot content goes in, takes its id from the element's.
+// Edits change the source only where they apply and read the frame again from it, so the
+// document is always what its source says.
 
 // load_source reads a frame's source, with the warnings reading it gave.
 load_source :: proc(
@@ -60,7 +60,7 @@ load_source :: proc(
 	if white do styles["background-color"] = "#ffffff"
 	for d in own do styles[d.prop] = d.value
 	if len(styles) > 0 {
-		styled, res, serr := update_styles(doc, {root.id}, styles, false)
+		styled, res, serr := tree_update_styles(doc, {root.id}, styles)
 		if serr != "" do return {}, nil, serr
 		doc = styled
 		append(&out, ..res.warnings[:])
@@ -72,7 +72,7 @@ load_source :: proc(
 	ws := new(Warnings)
 	p := new_parser(&doc, tree, ws, 0, 0)
 	defer parser_free(p)
-	p.lib, p.stored, p.holder = lib, true, el
+	p.lib, p.stored, p.holder = lib, true, root.id
 	keep_ids(p, el)
 	ctx := tree_child_ctx(tree, doc.root, loc)
 	ctx.positioned = true
@@ -314,129 +314,49 @@ insert_among :: proc(source: string, parent: ^Box, index: int, html: string) -> 
 	return splice(source, p.close_start, p.close_start, html)
 }
 
-// with_ids is html as written with the ids its parse gave the nodes.
-with_ids :: proc(html: string, nodes: []Node, named: map[string]string = nil) -> string {
-	Set :: struct {
-		name, value: string,
-		keep, drop:  bool,
-	}
-	Edit :: struct {
-		src:  Src,
-		sets: [dynamic]Set,
-	}
-	edits: map[int]Edit
-
-	add :: proc(edits: ^map[int]Edit, src: Src, set: Set) {
-		e := edits[src.start] or_else Edit{src = src}
-		append(&e.sets, set)
-		edits[src.start] = e
-	}
-
-	visit :: proc(edits: ^map[int]Edit, n: Node, named: map[string]string) {
-		b := base_of(n)
-		if b.at != {} {
-			add(edits, b.at, {"id", b.id, false, false})
-			if name, ok := named[b.id]; ok do add(edits, b.at, {"data-name", name, name != "", name == ""})
-
-			#partial switch v in n {
-			case ^Box:
-				for c in v.children {
-					if t, ok := c.(^Text); ok && t.at == {} {
-						add(edits, b.at, {"data-text-id", t.id, false, false})
-						break
-					}
-				}
-			case ^Instance:
-				add(edits, b.at, {"of", root_id(v.component), true, false})
-				if len(v.children) > 0 {
-					ids: [dynamic]string
-					for h in v.children {
-						append(&ids, base_of(h).id)
-						if box, ok := h.(^Box); ok {
-							for c in box.children {
-								if t, is_text := c.(^Text); is_text && t.at == {} do add(edits, b.at, {"data-text-id", t.id, false, false})
-							}
-						}
-					}
-					add(edits, b.at, {"data-slot-ids", strings.join(ids[:], " "), false, false})
-				}
-			}
-		}
-
+// with_ids is html with each element of nodes, which were parsed from it, carrying its node's
+// id, or what ids renames it to, and an instance's of naming its component. named sets the
+// data-name of kept nodes, "" dropping it.
+with_ids :: proc(html: string, nodes: []Node, ids: map[string]string = nil, named: map[string]string = nil) -> string {
+	collect :: proc(els: ^[dynamic]Node, n: Node) {
+		if base_of(n).at != {} do append(els, n)
 		#partial switch v in n {
 		case ^Box:
-			for c in v.children do visit(edits, c, named)
+			for c in v.children do collect(els, c)
 		case ^Instance:
-			for c in v.children do visit(edits, c, named)
+			for c in v.children do collect(els, c)
 		}
 	}
-
-	for n in nodes do visit(&edits, n, named)
-
-	starts: [dynamic]int
-	for at in edits do append(&starts, at)
-	slice.sort(starts[:])
+	els: [dynamic]Node
+	for n in nodes do collect(&els, n)
+	slice.sort_by(els[:], proc(a, b: Node) -> bool {return base_of(a).at.start > base_of(b).at.start})
 
 	out := html
-	#reverse for at in starts {
-		e := edits[at]
-		tag := out[e.src.start:e.src.open_end]
-		for s in e.sets {
-			if s.drop {
-				tag = tag_remove(tag, s.name)
-				continue
+	for n in els {
+		b := base_of(n)
+		tag := out[b.at.start:b.at.open_end]
+		if old, has := tag_value(tag, "id"); has {
+			if _, _, err := parse_node_id(old); err != "" {
+				_, has_name := tag_attr(tag, "data-name")
+				_, labelled := tag_attr(tag, "aria-label")
+				if !has_name && !labelled do tag = tag_set(tag, "data-name", old)
 			}
-			if s.keep {
-				if _, has := tag_attr(tag, s.name); has do continue
-			}
-			if s.name == "id" {
-				if old, has := tag_value(tag, "id"); has {
-					if _, _, err := parse_node_id(old); err != "" {
-						_, named := tag_attr(tag, "data-name")
-						_, labelled := tag_attr(tag, "aria-label")
-						if !named && !labelled do tag = tag_set(tag, "data-name", old)
-					}
-				}
-			}
-			tag = tag_set(tag, s.name, escape_attr(s.value))
 		}
-		out = splice(out, e.src.start, e.src.open_end, tag)
+		tag = tag_set(tag, "id", escape_attr(ids[b.id] or_else b.id))
+		if name, ok := named[b.id]; ok {
+			tag = tag_remove(tag, "data-name") if name == "" else tag_set(tag, "data-name", escape_attr(name))
+		}
+		if inst, ok := n.(^Instance); ok {
+			if _, has := tag_attr(tag, "of"); !has do tag = tag_set(tag, "of", root_id(inst.component))
+		}
+		out = splice(out, b.at.start, b.at.open_end, tag)
 	}
 	return out
 }
 
-// renumber_source gives the ids in html new ones from doc, recording old→new in ids.
-renumber_source :: proc(doc: ^Document, html: string, ids: ^map[string]string) -> string {
-	return map_id_attrs(html, Id_Map{doc = doc, ids = ids})
-}
-
-Id_Map :: struct {
-	// file, set, moves every id to that frame; otherwise doc numbers each id anew.
-	file:       i64,
-	doc:        ^Document,
-	ids:        ^map[string]string,
-	components: map[i64]i64,
-}
-
-// map_id_attrs rewrites the ids of html's id, data-text-id and data-slot-ids attributes, and the
-// components its of attributes name.
-map_id_attrs :: proc(html: string, m: Id_Map) -> string {
-	ATTRS :: [?]string{` id="`, ` data-text-id="`, ` data-slot-ids="`, ` of="`}
-
-	mapped :: proc(m: Id_Map, id: string) -> string {
-		file, n, err := parse_node_id(id)
-		if err != "" do return id
-		if m.file != 0 do return node_id(m.file, n)
-		if m.doc == nil do return id
-		_ = file
-		if m.ids != nil {
-			if done, ok := m.ids[id]; ok do return done
-		}
-		next := alloc_id(m.doc)
-		if m.ids != nil do m.ids[strings.clone(id)] = next
-		return next
-	}
-
+// move_ids is html with its id and of attributes in frame file_id, of following components.
+move_ids :: proc(html: string, file_id: i64, components: map[i64]i64 = nil) -> string {
+	ATTRS :: [?]string{` id="`, ` of="`}
 	b := strings.builder_make_len_cap(0, len(html) + len(html) / 16)
 	in_tag, quote := false, u8(0)
 	i, done := 0, 0
@@ -459,17 +379,13 @@ map_id_attrs :: proc(html: string, m: Id_Map) -> string {
 				end := strings.index_byte(html[start:], '"')
 				if end < 0 do break
 				value := html[start:start + end]
-				strings.write_string(&b, html[done:start])
-				if attr == ` of="` {
-					file, _, err := parse_node_id(value)
-					if to, ok := m.components[file]; ok && err == "" do value = root_id(to)
-					strings.write_string(&b, value)
-				} else {
-					for part, k in strings.fields(value) {
-						if k > 0 do strings.write_byte(&b, ' ')
-						strings.write_string(&b, mapped(m, part))
-					}
+				if attr == ` id="` {
+					value = id_in_file(value, file_id)
+				} else if file, _, err := parse_node_id(value); err == "" {
+					if to, ok := components[file]; ok do value = root_id(to)
 				}
+				strings.write_string(&b, html[done:start])
+				strings.write_string(&b, value)
 				done = start + end
 				i = start + end + 1
 				continue scan
@@ -483,7 +399,8 @@ map_id_attrs :: proc(html: string, m: Id_Map) -> string {
 
 // Source edits. Each takes a document read from its source and returns it read again.
 
-source_insert :: proc(doc: Document, target: Target, src: string, lib: ^Library) -> (Document, Write_Result, string) {
+// insert_html parses HTML into new nodes placed at target, with components of lib written by tag.
+insert_html :: proc(doc: Document, target: Target, src: string, lib: ^Library) -> (Document, Write_Result, string) {
 	out := clone_document(doc)
 	if lib != nil do out.lib = lib
 	t := index_tree(&out)
@@ -494,26 +411,16 @@ source_insert :: proc(doc: Document, target: Target, src: string, lib: ^Library)
 	ws := new(Warnings)
 	p := new_parser(&out, t, ws, 0, len(loc.path))
 	defer parser_free(p)
-	p.lib = out.lib
+	p.lib, p.holder = out.lib, parent.id
 	nodes, perr := parse_html(p, src, tree_child_ctx(t, parent, loc))
 	if perr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, perr
 
 	html := with_ids(src, nodes[:])
 	source := insert_among(out.source, parent, index, html)
-	source = text_holder_id(source, parent.at, nodes[:])
 
 	next, fresh, rerr := reload(out, source, out.next_id)
 	if rerr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, rerr
 	return next, Write_Result{ids = ids_of(nodes[:]), warnings = merge_warnings(warnings_result(ws), fresh)}, ""
-}
-
-// text_holder_id keeps the id of a text written alone into an element on that element.
-text_holder_id :: proc(source: string, holder: Src, nodes: []Node) -> string {
-	if len(nodes) != 1 do return source
-	t, ok := nodes[0].(^Text)
-	if !ok || t.at != {} do return source
-	tag := source[holder.start:holder.open_end]
-	return splice(source, holder.start, holder.open_end, tag_set(tag, "data-text-id", t.id))
 }
 
 merge_warnings :: proc(a, b: [dynamic]Warning) -> [dynamic]Warning {
@@ -525,39 +432,12 @@ merge_warnings :: proc(a, b: [dynamic]Warning) -> [dynamic]Warning {
 	return out
 }
 
-source_replace :: proc(
-	doc: Document,
-	found: ^Located,
-	t: ^Tree,
-	out: ^Document,
-	p: ^Doc_Parser,
-	nodes: [dynamic]Node,
-	src: string,
-) -> (
-	Document,
-	Write_Result,
-	string,
-) {
-	html := with_ids(src, nodes[:], p.named)
-	el := base_of(found.node).at
-	source: string
-	if el == {} {
-		holder, herr := element_of(t, found)
-		if herr != "" do return {}, {}, herr
-		hs := base_of(holder.node).at
-		source = splice(out.source, hs.open_end, hs.close_start, html)
-		source = text_holder_id(source, hs, nodes[:])
-	} else {
-		source = splice(out.source, el.start, el.end, html)
-	}
-
-	next, fresh, rerr := reload(out^, source, out.next_id)
-	ws := warnings_result(p.ws)
-	if rerr != "" do return {}, Write_Result{warnings = ws}, rerr
-	return next, Write_Result{ids = ids_of(nodes[:]), warnings = merge_warnings(ws, fresh)}, ""
-}
-
-source_styles :: proc(doc: Document, node_ids: []string, updates: []Style_Update) -> (Document, Style_Result, string) {
+// update_styles sets CSS properties on nodes' elements; an empty value removes the property. On
+// the frame root, width and height resize the frame.
+update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Document, Style_Result, string) {
+	updates, uerr := style_updates(styles)
+	if uerr != "" do return {}, {}, uerr
+	if len(node_ids) == 0 do return {}, {}, strings.concatenate({ERR_UNKNOWN_NODE, ": no node ids given"})
 	doc := doc
 	t := index_tree(&doc)
 
@@ -667,7 +547,10 @@ source_content :: proc(doc: Document, node_id, html: string, pre_wrap: bool) -> 
 	return reload(doc, source, doc.next_id)
 }
 
-source_rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
+// rename sets a node's layer name.
+rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
+	name := clean_name(name)
+	if name == "" do return {}, fmt.aprintf("the name of %s cannot be empty", node_id)
 	doc := doc
 	t := index_tree(&doc)
 	found, err := tree_find(t, node_id)
@@ -726,7 +609,8 @@ cut_ranges :: proc(doc: ^Document, node_ids: []string) -> ([dynamic][2]int, [dyn
 	return ranges, removed, ""
 }
 
-source_delete :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]string, string) {
+// delete_nodes removes nodes with their descendants and returns every removed id.
+delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]string, string) {
 	doc := doc
 	ranges, removed, err := cut_ranges(&doc, node_ids)
 	if err != "" do return {}, nil, err
@@ -738,8 +622,9 @@ source_delete :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]
 	return out, removed, ""
 }
 
-// source_copy is the HTML of a node's element in src with new ids of dst, placed at target.
-source_copy :: proc(src, dst: Document, node_id: string, target: Target) -> (Document, Copied, string) {
+// duplicate_to copies a node of src into dst at target, with ids of dst. src and dst may be the
+// same frame; dst is returned.
+duplicate_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Document, Copied, string) {
 	src, dst := src, dst
 	st := index_tree(&src)
 	found, err := tree_find(st, node_id)
@@ -761,7 +646,16 @@ source_copy :: proc(src, dst: Document, node_id: string, target: Target) -> (Doc
 
 	s := base_of(el.node).at
 	ids := make(map[string]string)
-	html := renumber_source(&out, src.source[s.start:s.end], &ids)
+	for v in all_nodes(el.node) {
+		id := base_of(v.node).id
+		if base_of(v.node).at != {} {
+			ids[id] = alloc_id(&out)
+		} else if owner, part, inner := cut(id, "."); inner {
+			ids[id] = strings.concatenate({ids[owner] or_else owner, ".", part})
+		}
+	}
+	renamed := with_ids(src.source, {el.node}, ids)
+	html := renamed[s.start:s.end + len(renamed) - len(src.source)]
 	source := insert_among(out.source, parent, index, html)
 
 	next, rerr2 := reloaded(dst, source, out.next_id)
@@ -769,7 +663,8 @@ source_copy :: proc(src, dst: Document, node_id: string, target: Target) -> (Doc
 	return next, Copied{id = ids[base_of(el.node).id], ids = ids}, ""
 }
 
-source_move :: proc(doc: Document, node_id: string, target: Target) -> (Document, string) {
+// move places a node at target in the same frame; ids do not change.
+move :: proc(doc: Document, node_id: string, target: Target) -> (Document, string) {
 	doc := doc
 	t := index_tree(&doc)
 	found, err := tree_find(t, node_id)
@@ -803,14 +698,6 @@ source_move :: proc(doc: Document, node_id: string, target: Target) -> (Document
 	return reloaded(doc, insert_among(cut.source, into, index, html), doc.next_id)
 }
 
-source_with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64) -> (Document, string) {
-	source := map_id_attrs(doc.source, Id_Map{file = file_id, components = components})
-	moved := doc
-	moved.problems = nil
-	out, _, err := reload(moved, source, doc.next_id)
-	return out, err
-}
-
 // new_source is the source of an empty frame.
 new_source :: proc(file_id: i64, name: string) -> string {
 	return fmt.aprintf(
@@ -820,56 +707,4 @@ new_source :: proc(file_id: i64, name: string) -> string {
 		DEFAULT_FRAME_W,
 		DEFAULT_FRAME_H,
 	)
-}
-
-// sync_source writes the layers doc has that its source lacks, such as the ones an edit in a
-// state adds to the default, into the source, and reads it again.
-sync_source :: proc(doc: Document, added: map[string]bool) -> (Document, string) {
-	if len(added) == 0 do return doc, ""
-	doc := doc
-	t := index_tree(&doc)
-
-	Insert :: struct {
-		at:   int,
-		html: string,
-	}
-	inserts: [dynamic]Insert
-
-	for id in added {
-		loc, ok := t.nodes[id]
-		if !ok || loc.parent == nil || added[loc.parent.id] || loc.parent.at == {} do continue
-		w := Html_Writer {
-			s   = strings.builder_make(),
-			lib = doc.lib,
-			doc = doc,
-		}
-		writer_node(&w, loc.node, tree_parent_ctx(t, loc), 0, "")
-		html := strings.trim_right(strings.to_string(w.s), "\n")
-
-		prev: Src
-		for k := loc.index - 1; k >= 0; k -= 1 {
-			if s := base_of(loc.parent.children[k]).at; s != {} && !added[base_of(loc.parent.children[k]).id] {
-				prev = s
-				break
-			}
-		}
-		if prev != {} {
-			append(
-				&inserts,
-				Insert {
-					prev.end,
-					strings.concatenate({doc.source[space_before(doc.source, prev.start):prev.start], html}),
-				},
-			)
-		} else {
-			append(&inserts, Insert{loc.parent.at.open_end, strings.concatenate({"\n", html})})
-		}
-	}
-
-	slice.sort_by(inserts[:], proc(a, b: Insert) -> bool {return a.at > b.at})
-	source := doc.source
-	for ins in inserts do source = splice(source, ins.at, ins.at, ins.html)
-	out, _, err := reload(doc, source, doc.next_id)
-	if err != "" do return {}, err
-	return out, ""
 }

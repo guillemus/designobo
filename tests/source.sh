@@ -22,7 +22,7 @@ has() { if grep -qF -- "$2" <<<"$1"; then echo "ok   $3"; else
 	printf 'FAIL %s: no "%s" in\n%s\n' "$3" "$2" "$1"
 	fails=$((fails + 1))
 fi; }
-noids() { sed 's/ id="[0-9]*-[0-9]*"//g; s/ data-text-id="[0-9]*-[0-9]*"//g'; }
+noids() { sed 's/ id="[0-9]*-[0-9]*"//g'; }
 
 fid=$($cli new-frame 6 "Source card" -w 360 -h 160 | awk '{print $2}')
 

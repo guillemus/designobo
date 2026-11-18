@@ -171,12 +171,12 @@ ctl_main :: proc() -> int {
 			break
 		}
 
-		if try == 300 {
+		if try == 3000 {
 			fmt.eprintfln("designobo: nothing listens on port %d: %v", control_port(), err)
 			return 1
 		}
 
-		time.sleep(100 * time.Millisecond)
+		time.sleep(10 * time.Millisecond)
 	}
 
 	defer net.close(sock)

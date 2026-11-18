@@ -49,7 +49,7 @@ must_style :: proc(
 	Document,
 	Style_Result,
 ) {
-	out, res, err := update_styles(doc, ids, styles, true)
+	out, res, err := update_styles(doc, ids, styles)
 	ok_or_fail(t, err, loc)
 	return out, res
 }
@@ -661,4 +661,33 @@ test_hug_component :: proc(t: ^testing.T) {
 		decoded.hug_w,
 		h,
 	)
+}
+
+@(test)
+test_state_adds_layers_to_the_default_hidden :: proc(t: ^testing.T) {
+	doc, res := insert_into(t, new_doc(t), `<div data-name="List"><p>One</p></div><p data-name="Go">Go</p>`)
+	Ids :: struct {
+		list, go: string,
+	}
+	ids := Ids{res.ids[0], res.ids[1]}
+
+	out, err := edit_state(doc, "open", &ids, proc(doc: Document, data: rawptr) -> (Document, string) {
+		ids := (^Ids)(data)
+		next, _, err := insert_html(doc, Into{parent_id = ids.list}, `<p data-name="Two">Two</p>`, nil)
+		if err != "" do return {}, err
+		next, _, err = replace_html(next, ids.go, `<p data-name="Go" data-to="open">Go</p>`, nil)
+		return next, err
+	})
+	ok_or_fail(t, err)
+
+	for doc in ([]Document{out, stored_again(t, out)}) {
+		two := node_named(t, doc, "Two")
+		testing.expectf(t, base_of(two).hidden, "the default hides the layer the state added")
+		testing.expectf(t, base_of(node_named(t, doc, "Go")).to == "open", "the click goes to open in the default too")
+		testing.expectf(t, strings.contains(doc.source, "Two"), "the default's HTML has the layer:\n%s", doc.source)
+
+		open := must_state(t, doc, "open")
+		testing.expectf(t, !base_of(node_named(t, open, "Two")).hidden, "the state shows the layer it added")
+		testing.expectf(t, len(box_named(t, open, "List").children) == 2, "the layer joins the list")
+	}
 }

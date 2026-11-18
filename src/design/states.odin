@@ -30,6 +30,7 @@ state_document :: proc(doc: Document, name: string) -> (Document, string) {
 	out := clone_document(doc)
 	out.states = nil
 	out.source = ""
+	out.problems = nil
 
 	own := make(map[string]Change)
 	for id, change in s.changes do if !strings.contains(id, "/") do own[id] = change
@@ -101,7 +102,8 @@ unknown_frame_state :: proc(doc: Document, name: string) -> string {
 Edit_Proc :: proc(doc: Document, data: rawptr) -> (Document, string)
 
 // edit_state runs edit on the frame in state name, which it creates when missing, and keeps
-// what differs from the default as the state. An empty name edits the default.
+// what differs from the default as the state. An empty name edits the default. The edit runs on
+// the state's HTML as the frame draws it.
 edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -> (Document, string) {
 	if name == "" || name == "default" do return edit(doc, data)
 	if !valid_state_name(name) do return {}, ERR_STATE_NAME
@@ -115,22 +117,20 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 		index = len(base.states) - 1
 	}
 
-	before, err := state_document(base, name)
+	drawn, err := state_document(base, name)
 	if err != "" do return {}, err
+	html, werr := write_html(drawn, drawn.root.id, base.lib, true)
+	if werr != "" do return {}, werr
+	before, _, lerr := load_source(html, drawn.next_id, nil, base.lib)
+	if lerr != "" do return {}, lerr
 	after, eerr := edit(before, data)
 	if eerr != "" do return {}, eerr
 
-	had := make(map[string]bool)
-	for v in all_nodes(base.root) do had[base_of(v.node).id] = true
+	base.next_id = max(base.next_id, after.next_id)
+	base, err = carry_to_default(base, after)
+	if err != "" do return {}, err
 	changes, cerr := state_changes(&base, after, name)
 	if cerr != "" do return {}, cerr
-	added := make(map[string]bool)
-	for v in all_nodes(base.root) {
-		if id := base_of(v.node).id; !had[id] {
-			added[id] = true
-			base_of(v.node).at = {}
-		}
-	}
 
 	// Layers of instances keep what the state said of them, under what this edit says.
 	for id, change in base.states[index].changes {
@@ -138,22 +138,12 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 	}
 	if len(changes) == 0 do changes = nil
 	base.states[index].changes = changes
-	base.next_id = max(base.next_id, after.next_id)
-
-	if base.source != "" {
-		synced, serr := sync_source(base, added)
-		if serr != "" do return {}, serr
-		base = synced
-	}
 	return checked(base)
 }
 
 // state_changes is what after, the frame edited in a state, changes on base, the default tree.
-// Layers only after has join base, hidden.
 state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[string]Change, string) {
 	after := after
-	if err := add_state_layers(base, after); err != "" do return nil, err
-
 	bt, at := index_tree(base), index_tree(&after)
 	changes := make(map[string]Change)
 
@@ -175,9 +165,6 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 			id := base_of(n).id
 			was := c.bt.nodes[id]
 			now, ok := c.at.nodes[id]
-
-			// Where a click goes is the same in every state.
-			if ok do base_of(n).to = base_of(now.node).to
 			if !ok {
 				if !base_of(n).hidden do c.changes[id] = Change {
 					hidden = true,
@@ -208,20 +195,40 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 	return changes, ""
 }
 
-// add_state_layers puts the layers an edit in a state added into the default tree, hidden,
-// after the sibling they follow.
-add_state_layers :: proc(base: ^Document, after: Document) -> string {
-	after := after
-	bt := index_tree(base)
-	added: [dynamic]^Located
+// carry_to_default writes into the default's source what an edit in a state changes in every
+// state: where a click goes, and the layers it added, which join the default hidden after the
+// sibling they follow.
+carry_to_default :: proc(base, after: Document) -> (Document, string) {
+	base, after := base, after
 	at := index_tree(&after)
 
-	Ctx :: struct {
-		bt, at: ^Tree,
-		added:  ^[dynamic]^Located,
+	source := base.source
+	tos: [dynamic]Src
+	for v in all_nodes(base.root) {
+		b := base_of(v.node)
+		now, ok := at.nodes[b.id]
+		if ok && b.at != {} && base_of(now.node).to != b.to do append(&tos, b.at)
 	}
-	ctx := Ctx{bt, at, &added}
+	#reverse for s in tos {
+		tag := source[s.start:s.open_end]
+		id, _ := tag_value(tag, "id")
+		to := base_of(at.nodes[id].node).to
+		tag = tag_remove(tag, "data-to") if to == "" else tag_set(tag, "data-to", escape_attr(to))
+		source = splice(source, s.start, s.open_end, tag)
+	}
+	if source != base.source {
+		next, _, err := reload(base, source, base.next_id)
+		if err != "" do return {}, err
+		base = next
+	}
 
+	added: [dynamic]^Located
+	Ctx :: struct {
+		bt:    ^Tree,
+		at:    ^Tree,
+		added: ^[dynamic]^Located,
+	}
+	ctx := Ctx{index_tree(&base), at, &added}
 	walk(after.root, &ctx, proc(n: Node, _: int, data: rawptr) -> bool {
 		c := (^Ctx)(data)
 		if base_of(n).id in c.bt.nodes do return true
@@ -230,23 +237,29 @@ add_state_layers :: proc(base: ^Document, after: Document) -> string {
 	})
 
 	for loc in added {
-		if loc.parent == nil do return strings.concatenate({ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default"})
+		id := base_of(loc.node).id
+		s := base_of(loc.node).at
+		if loc.parent == nil || loc.holder != nil {
+			return {}, strings.concatenate({ERR_STATE_EDIT, ": slot content changes the same in every state; edit it in the default"})
+		}
 
-		bt = index_tree(base)
+		bt := index_tree(&base)
 		parent, ok := bt.nodes[loc.parent.id]
 		box, is_box := node_box(parent, ok)
-		if !is_box do return fmt.aprintf("%s: %s goes in a layer the default doesn't have", ERR_STATE_EDIT, base_of(loc.node).id)
+		if !is_box || box.at == {} || s == {} do return {}, fmt.aprintf("%s: %s goes in a layer the default doesn't have", ERR_STATE_EDIT, id)
 
 		index := 0
 		for sibling in loc.parent.children[:loc.index] {
 			for c, i in box.children do if base_of(c).id == base_of(sibling).id {index = i + 1; break}
 		}
 
-		node := clone_node(loc.node)
-		base_of(node).hidden = true
-		insert_at(&box.children, index, node)
+		tag := after.source[s.start:s.open_end]
+		html := strings.concatenate({tag_set(tag, "hidden", "", true), after.source[s.open_end:s.end]})
+		next, _, err := reload(base, insert_among(base.source, box, index, html), base.next_id)
+		if err != "" do return {}, err
+		base = next
 	}
-	return ""
+	return base, ""
 }
 
 node_box :: proc(loc: ^Located, ok: bool) -> (^Box, bool) {

@@ -175,6 +175,10 @@ rec_done :: proc() {
 
 @(private = "file")
 rec_start :: proc() {
+	if r.video.on {
+		toast("Can't record a perf trace while a script records")
+		return
+	}
 	s := new(Session, runtime.heap_allocator())
 	_ = virtual.arena_init_growing(&s.arena)
 	context.allocator = virtual.arena_allocator(&s.arena)

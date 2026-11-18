@@ -19,7 +19,12 @@ parse_node_id :: proc(id: string) -> (file_id: i64, n: int, err: string) {
 		return 0, 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, id)
 	}
 
-	file, number, ok := cut(id, "-")
+	head, part, inner := cut(id, ".")
+	if inner {
+		if part == "" do return bad(id)
+		for c in part do if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') do return bad(id)
+	}
+	file, number, ok := cut(head, "-")
 	if !ok do return bad(id)
 	f, fok := strconv.parse_i64_of_base(file, 10)
 	if !fok || f <= 0 || fmt.aprintf("%d", f) != file do return bad(id)
@@ -27,6 +32,13 @@ parse_node_id :: proc(id: string) -> (file_id: i64, n: int, err: string) {
 	if !vok || v < 0 || fmt.aprintf("%d", v) != number do return bad(id)
 
 	return f, v, ""
+}
+
+// id_in_file is a node id with another frame file's id, its number and inner part kept.
+id_in_file :: proc(id: string, file_id: i64) -> string {
+	if _, _, err := parse_node_id(id); err != "" do return id
+	_, rest, _ := cut(id, "-")
+	return fmt.aprintf("%d-%s", file_id, rest)
 }
 
 // file_id_of returns the id of the frame file a node id belongs to, derived and state ids included.
@@ -359,16 +371,6 @@ clone_document :: proc(doc: Document) -> Document {
 	out.root = root
 	out.states = clone_states(doc.states[:])
 	return out
-}
-
-// renumber gives n and its descendants new ids from doc, recording old→new in ids.
-renumber :: proc(doc: ^Document, n: Node, ids: ^map[string]string) {
-	for v in all_nodes(n) {
-		b := base_of(v.node)
-		next := alloc_id(doc)
-		ids[b.id] = next
-		b.id = next
-	}
 }
 
 insert_at :: proc(children: ^[dynamic]Node, index: int, nodes: ..Node) {

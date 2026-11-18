@@ -77,7 +77,7 @@ set_styles :: proc(id: string, styles: d.Styles) {
 		// The document may keep the values, which callers make in per-frame memory.
 		owned := make(d.Styles)
 		for k, v in styles do owned[strings.clone(k)] = strings.clone(v)
-		doc, _, err := d.update_styles(f.doc, {id}, owned, false)
+		doc, _, err := d.update_styles(f.doc, {id}, owned)
 		edited(f, doc, err)
 	}
 	tx_commit()
@@ -131,7 +131,7 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 			shift(&styles, b.x, b.right, "left", "right", dx)
 			shift(&styles, b.y, b.bottom, "top", "bottom", dy)
 
-			doc, _, err := d.update_styles(f.doc, {id}, styles, false)
+			doc, _, err := d.update_styles(f.doc, {id}, styles)
 			if !edited(f, doc, err) do break
 		}
 	}
@@ -182,7 +182,7 @@ commit_frame_box :: proc(fid: i64, x, y, w, h: f64) {
 	if f := editing(fid); f != nil {
 		f.x, f.y = x, y
 		context.allocator = design_alloc()
-		doc, _, err := d.update_styles(f.doc, {f.doc.root.id}, {"width" = d.css_px(w), "height" = d.css_px(h)}, false)
+		doc, _, err := d.update_styles(f.doc, {f.doc.root.id}, {"width" = d.css_px(w), "height" = d.css_px(h)})
 		edited(f, doc, err)
 	}
 	tx_commit()
@@ -298,7 +298,7 @@ duplicate_selection :: proc() {
 				if v, ok := b.y.?; ok do styles["top"] = d.css_px(v + 10)
 
 				if len(styles) > 0 {
-					moved, _, merr := d.update_styles(f.doc, {copied.id}, styles, false)
+					moved, _, merr := d.update_styles(f.doc, {copied.id}, styles)
 					edited(f, moved, merr)
 				}
 			}

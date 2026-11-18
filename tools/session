@@ -9,10 +9,10 @@
 #
 # Everything lands in build/sessions/NAME: video.mp4, video-sheet.png, video.log (each step and
 # what it said, at its time in the video) and app.log. Idle time between commands is cut from
-# the video, and it records faster than it plays.
+# the video, and it records faster than it plays. SESSION_VIDEO=0 drives it without recording.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root=build/sessions
+root=${SESSION_ROOT:-build/sessions}
 app=./build/designobo
 
 dir() {
@@ -31,11 +31,11 @@ start)
 	rm -rf "$d"
 	mkdir -p "$d"
 	DESIGNOBO_DB=$d/library.db $app seed >/dev/null
-	DESIGNOBO_DB=$d/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1440x900} DESIGNOBO_CONTROL=1 DESIGNOBO_HOME=1 \
+	DESIGNOBO_DB=$d/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1440x900} DESIGNOBO_CONTROL=${DESIGNOBO_CONTROL:-1} DESIGNOBO_HOME=1 \
 		nohup $app >"$d/app.log" 2>&1 &
 	echo $! >"$d/pid"
 	echo "$d" >$root/current
-	$app ctl idle "record:$d/video.mp4" | grep -v "^done in"
+	if [[ ${SESSION_VIDEO:-1} == 0 ]]; then $app ctl idle >/dev/null; else $app ctl idle "record:$d/video.mp4" | grep -v "^done in"; fi
 	;;
 do)
 	shift
@@ -66,15 +66,17 @@ stop)
 	d=$(dir)
 	$app ctl "caption:" stop quit | grep -v "^done in" || true
 	pid=$(cat "$d/pid")
-	for _ in $(seq 50); do
+	for _ in $(seq 500); do
 		kill -0 "$pid" 2>/dev/null || break
-		sleep 0.1
+		sleep 0.01
 	done
 	rm -f $root/current "$d/pid"
-	errors=$(grep -c "error: " "$d/video.log" || true)
-	echo "video  $d/video.mp4"
-	echo "sheet  $d/video-sheet.png"
-	echo "log    $d/video.log ($errors errors)"
+	if [[ -f $d/video.mp4 ]]; then
+		errors=$(grep -c "error: " "$d/video.log" || true)
+		echo "video  $d/video.mp4"
+		echo "sheet  $d/video-sheet.png"
+		echo "log    $d/video.log ($errors errors)"
+	fi
 	echo "app    $d/app.log"
 	;;
 *)

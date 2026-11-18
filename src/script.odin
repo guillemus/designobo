@@ -57,6 +57,7 @@ Script :: struct {
 	record_w:    u32,
 	record_h:    u32,
 	record_n:    int,
+	record_real: f64, // real ms when the last frame was taken
 	record_path: string,
 	record_mem:  Swap,
 	tail:        int, // frames still to record after the last thing that happened
@@ -176,7 +177,11 @@ script_step :: proc() {
 	if !script.on do return
 
 	if script.wait_until > 0 {
-		if now() < script.wait_until do return
+		if now() < script.wait_until {
+			// A wait passes a frame at a time on the app's clock instead of sleeping.
+			if !r.clock.virtual do r.clock.offset += 1000.0 / RECORD_FPS
+			return
+		}
 		script.wait_until = 0
 	}
 
@@ -856,12 +861,28 @@ say_snapshot :: proc() {
 	}
 }
 
-// Before a frame: ask the host for its pixels when a shot or the recording wants them.
+// Before a frame: ask the host for its pixels when a shot wants them.
 script_before_frame :: proc() {
-	if script.shot != "" || script.record != nil do r.host.capture = true
+	if script.shot != "" do r.host.capture = true
 }
 
 script_after_frame :: proc() {
+	if script.record != nil {
+		if r.host.frame_w != script.record_w || r.host.frame_h != script.record_h {
+			say("recording stopped: the window changed size")
+			record_stop()
+		} else if r.video_frame() {
+			script.record_n += 1
+			r.clock.ms += 1000.0 / RECORD_FPS
+			// Loads run in real time: while a step waits for them, frames keep the video's pace.
+			if script.idle_since > 0 {
+				left := script.record_real + 1000.0 / RECORD_FPS - r.real_ms()
+				if left > 0 do sdl.Delay(u32(left))
+			}
+			script.record_real = r.real_ms()
+		}
+	}
+
 	if r.host.pixels == nil do return
 
 	w, h := r.host.pixels_w, r.host.pixels_h
@@ -872,18 +893,12 @@ script_after_frame :: proc() {
 		script.shot = ""
 	}
 
-	if script.record != nil {
-		if w != script.record_w || h != script.record_h {
-			say("recording stopped: the window changed size")
-			record_stop()
-		} else {
-			libc.fwrite(raw_data(r.host.pixels), 1, uint(len(r.host.pixels)), script.record)
-			script.record_n += 1
-			r.clock.ms += 1000.0 / RECORD_FPS
-		}
-	}
-
 	r.host.pixels = nil
+}
+
+@(private = "file")
+record_sink :: proc(px: []u8, at: u64, mouse: [3]f32) {
+	if script.record != nil do libc.fwrite(raw_data(px), 1, uint(len(px)), script.record)
 }
 
 save_png :: proc(path: string, px: []u8, w, h: u32) {
@@ -905,13 +920,17 @@ save_png :: proc(path: string, px: []u8, w, h: u32) {
 
 record_start :: proc(path: string) {
 	if script.record != nil do record_stop()
+	if r.video.on {
+		say("can't record: the perf recorder is on")
+		return
+	}
 	if dir, _ := os.split_path(path); dir != "" do _ = os.make_directory_all(dir)
 
-	w := u32(plat.w * plat.density + 0.5)
-	h := u32(plat.h * plat.density + 0.5)
+	w, h, bgra := r.video_start(max(u32), record_sink)
 
 	cmd := fmt.ctprintf(
-		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -framerate %d -i - -vf 'scale=trunc(iw/4)*2:trunc(ih/4)*2' -c:v h264_videotoolbox -b:v 6M -pix_fmt yuv420p '%s'",
+		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v libx264 -preset ultrafast -pix_fmt yuv420p '%s'",
+		bgra ? "bgra" : "rgba",
 		w,
 		h,
 		RECORD_FPS,
@@ -921,10 +940,11 @@ record_start :: proc(path: string) {
 	// A failed ffmpeg must stop the recording, not kill the app on the next write.
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	script.record = (^libc.FILE)(posix.popen(cmd, "w"))
-	script.record_w, script.record_h = w, h
+	script.record_w, script.record_h = r.host.frame_w, r.host.frame_h
 	script.record_n = 0
 
 	if script.record == nil {
+		r.video_stop()
 		say("can't start ffmpeg")
 		return
 	}
@@ -941,6 +961,7 @@ record_start :: proc(path: string) {
 record_stop :: proc() {
 	if script.record == nil do return
 
+	r.video_stop()
 	posix.pclose((^posix.FILE)(script.record))
 	script.record = nil
 	r.clock_stop()

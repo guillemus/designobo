@@ -140,7 +140,7 @@ run_ops :: proc(doc: Document, data: rawptr) -> (Document, string) {
 		if op.replace != "" {
 			doc, _, err = replace_html(doc, id, op.replace, e.lib)
 		} else {
-			doc, _, err = update_styles(doc, {id}, op.styles, true)
+			doc, _, err = update_styles(doc, {id}, op.styles)
 		}
 
 		if err != "" do return doc, err

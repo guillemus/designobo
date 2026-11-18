@@ -58,7 +58,7 @@ new_document :: proc(file_id: i64, name: string, styles: Styles, lib: ^Library =
 	if lerr != "" do return {}, nil, lerr
 	if len(styles) == 0 do return doc, nil, ""
 
-	updated, result, err := update_styles(doc, {doc.root.id}, styles, true)
+	updated, result, err := update_styles(doc, {doc.root.id}, styles)
 	if err != "" do return {}, nil, err
 	return updated, result.warnings, ""
 }
@@ -68,39 +68,22 @@ new_document :: proc(file_id: i64, name: string, styles: Styles, lib: ^Library =
 with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil) -> (Document, string) {
 	if file_id <= 0 do return {}, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
-	out := clone_document(doc)
-	ids := make(map[string]string)
-
-	for v in all_nodes(out.root) {
-		b := base_of(v.node)
-		if inst, ok := v.node.(^Instance); ok do inst.component = components[inst.component] or_else inst.component
-		_, number, err := parse_node_id(b.id)
-		if err != "" do return {}, err
-
-		ids[b.id] = node_id(file_id, number)
-		b.id = ids[b.id]
-	}
-
 	// States name the layers they change by id.
-	for &st in out.states {
+	moved := doc
+	moved.problems = nil
+	moved.states = clone_states(doc.states[:])
+	for &st in moved.states {
 		changes := make(map[string]Change)
-
 		for layer, c in st.changes {
 			c := c
-			for &child in c.children do child = ids[child] or_else child
-			changes[ids[layer] or_else layer] = c
+			for &child in c.children do child = id_in_file(child, file_id)
+			changes[id_in_file(layer, file_id)] = c
 		}
-
 		st.changes = changes
 	}
 
-	if doc.source != "" {
-		moved := out
-		moved.problems = nil
-		next, _, err := reload(moved, map_id_attrs(doc.source, Id_Map{file = file_id, components = components}), doc.next_id)
-		return next, err
-	}
-	return out, ""
+	out, _, err := reload(moved, move_ids(doc.source, file_id, components), doc.next_id)
+	return out, err
 }
 
 frame_size :: proc(doc: Document) -> Dimensions {
@@ -191,11 +174,6 @@ checked :: proc(doc: Document) -> (Document, string) {
 	return doc, ""
 }
 
-// drop_src forgets where nodes are in the HTML they were parsed from, for a document without
-// a source.
-drop_src :: proc(n: Node) {
-	for v in all_nodes(n) do base_of(v.node).at = {}
-}
 
 ids_of :: proc(nodes: []Node) -> []string {
 	ids := make([]string, len(nodes))
@@ -203,28 +181,6 @@ ids_of :: proc(nodes: []Node) -> []string {
 	return ids
 }
 
-// insert_html parses HTML into new nodes placed at target, with components of lib written by tag.
-insert_html :: proc(doc: Document, target: Target, src: string, lib: ^Library) -> (Document, Write_Result, string) {
-	if doc.source != "" do return source_insert(doc, target, src, lib)
-	out := clone_document(doc)
-	t := index_tree(&out)
-	parent, loc, index, err := tree_resolve(t, target)
-	if err != "" do return {}, {}, err
-
-	ws := new(Warnings)
-	p := new_parser(&out, t, ws, 0, len(loc.path))
-	defer parser_free(p)
-	p.lib = lib
-	nodes, perr := parse_html(p, src, tree_child_ctx(t, parent, loc))
-	if perr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, perr
-	for n in nodes do drop_src(n)
-
-	insert_at(&parent.children, index, ..nodes[:])
-	result, cerr := checked(out)
-	if cerr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, cerr
-
-	return result, Write_Result{ids = ids_of(nodes[:]), warnings = warnings_result(ws)}, ""
-}
 
 // replace_html puts the nodes parsed from HTML where node_id is. Elements whose id is in the
 // replaced subtree keep it, and a single new root keeps the replaced node's id.
@@ -246,7 +202,8 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	p := new_parser(&out, t, ws, count_nodes(found.node), len(found.path) - 1)
 	defer parser_free(p)
 	if lib != nil do out.lib = lib
-	p.lib = lib if doc.source == "" else out.lib
+	p.lib = out.lib
+	p.holder = found.parent.id
 
 	for v in all_nodes(found.node) {
 		n := v.node
@@ -254,7 +211,6 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 
 		if inst, ok := n.(^Instance); ok {
 			p.old_instances[inst.id] = inst
-			for h in inst.children do if box, is_box := h.(^Box); is_box do p.holders[holder_key(inst.id, box.slot.? or_else "")] = box.id
 		}
 
 		p.reusable[b.id] = true
@@ -276,16 +232,22 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	if len(nodes) == 1 && !p.used[node_id] {
 		base_of(nodes[0]).id = node_id
 	}
-	if doc.source != "" do return source_replace(doc, found, t, &out, p, nodes, src)
-	for n in nodes do drop_src(n)
 
-	parent := found.parent
-	ordered_remove(&parent.children, found.index)
-	insert_at(&parent.children, found.index, ..nodes[:])
+	html := with_ids(src, nodes[:], named = p.named)
+	el := base_of(found.node).at
+	source: string
+	if el == {} {
+		holder, herr := element_of(t, found)
+		if herr != "" do return {}, {}, herr
+		hs := base_of(holder.node).at
+		source = splice(out.source, hs.open_end, hs.close_start, html)
+	} else {
+		source = splice(out.source, el.start, el.end, html)
+	}
 
-	result, cerr := checked(out)
-	if cerr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, cerr
-	return result, Write_Result{ids = ids_of(nodes[:]), warnings = warnings_result(ws)}, ""
+	next, fresh, rerr := reload(out, source, out.next_id)
+	if rerr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, rerr
+	return next, Write_Result{ids = ids_of(nodes[:]), warnings = merge_warnings(warnings_result(ws), fresh)}, ""
 }
 
 Style_Update :: struct {
@@ -370,26 +332,13 @@ node_scope :: proc(ws: ^Warnings, n: Node) -> Scope {
 	return Scope{ws = ws, element = fmt.aprintf("%s %s %q", type_of(n), b.id, b.name)}
 }
 
-// update_styles applies CSS properties to nodes with the same mapping as HTML writes. An empty
-// value removes the property. On the frame root, width and height resize the frame. Unchecked,
-// it also works on expanded trees, which are only drawn.
-update_styles :: proc(
-	doc: Document,
-	node_ids: []string,
-	styles: Styles,
-	check: bool,
-) -> (
-	Document,
-	Style_Result,
-	string,
-) {
+// tree_update_styles is update_styles on a tree that is only drawn, such as a frame in a state, with
+// the same mapping as HTML writes.
+tree_update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Document, Style_Result, string) {
 	updates, err := style_updates(styles)
 	if err != "" do return {}, {}, err
-	if len(node_ids) == 0 do return {}, {}, strings.concatenate({ERR_UNKNOWN_NODE, ": no node ids given"})
-
-	if doc.source != "" do return source_styles(doc, node_ids, updates[:])
 	show: Maybe(bool)
-	updates, show = display_updates(updates[:], check)
+	updates, show = display_updates(updates[:], false)
 	out := clone_document(doc)
 	ws := new(Warnings)
 	result: Style_Result
@@ -456,13 +405,6 @@ update_styles :: proc(
 		case ^Text:
 			clear_span_format(r, updates[:])
 		}
-	}
-
-	// Without updates this is resized itself.
-	if check {
-		cerr: string
-		out, cerr = checked(out)
-		if cerr != "" do return {}, {}, cerr
 	}
 
 	result.warnings = warnings_result(ws)
@@ -856,16 +798,18 @@ normalize_spans :: proc(t: ^Text) {
 
 // set_text replaces a text node's content with plain text or inline-formatted HTML (b, strong,
 // i, em, u, s, span with color, font-weight, font-style, font-family, text-decoration, br).
-// White space is kept as written. Unchecked, it also works on expanded trees.
-set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Document, [dynamic]Warning, string) {
-	if doc.source != "" {
-		ws := new(Warnings)
-		probe := new(Text)
-		if perr := parse_rich_text(content, probe, root_inherited(), Scope{ws = ws, element = node_id}); perr != "" do return {}, nil, perr
-		out, fresh, err := source_content(doc, node_id, content, needs_pre_wrap(plain_text(probe)) || strings.contains(plain_text(probe), "\n"))
-		if err != "" do return {}, nil, err
-		return out, merge_warnings(warnings_result(ws), fresh), ""
-	}
+// White space is kept as written.
+set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic]Warning, string) {
+	ws := new(Warnings)
+	probe := new(Text)
+	if perr := parse_rich_text(content, probe, root_inherited(), Scope{ws = ws, element = node_id}); perr != "" do return {}, nil, perr
+	out, fresh, err := source_content(doc, node_id, content, needs_pre_wrap(plain_text(probe)) || strings.contains(plain_text(probe), "\n"))
+	if err != "" do return {}, nil, err
+	return out, merge_warnings(warnings_result(ws), fresh), ""
+}
+
+// tree_set_text is set_text on a tree that is only drawn, such as a frame in a state.
+tree_set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic]Warning, string) {
 	out := clone_document(doc)
 	t := index_tree(&out)
 	found, err := tree_find(t, node_id)
@@ -896,13 +840,6 @@ set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Docum
 	if perr := parse_rich_text(content, text, in_, node_scope(ws, text)); perr != "" do return {}, nil, perr
 	if derived do text.name = text_name(plain_text(text))
 	if holder_derived && derived do holder.name = text.name
-
-	if check {
-		cerr: string
-		out, cerr = checked(out)
-		if cerr != "" do return {}, nil, cerr
-	}
-
 	return out, warnings_result(ws), ""
 }
 
@@ -911,8 +848,8 @@ set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Docum
 // runs of the same formatting merge, and one left folds into the node. Without spans (has_spans
 // false) the text keeps the node's formatting. White space is kept.
 edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, has_spans: bool) -> (Document, string) {
-	out := clone_document(doc)
-	t := index_tree(&out)
+	doc := doc
+	t := index_tree(&doc)
 	found, err := tree_find(t, node_id)
 	if err != "" do return {}, err
 
@@ -926,38 +863,20 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 		return next, derr
 	}
 
-	if doc.source != "" {
-		edited := new(Text)
-		edited^ = text^
-		switch {
-		case !has_spans:
-			edited.text, edited.spans = content, nil
-		case:
-			edited.spans = make([dynamic]Span, len(spans))
-			copy(edited.spans[:], spans)
-			normalize_spans(edited)
-		}
-		next, fresh, serr := source_content(doc, node_id, rich_text(edited), needs_pre_wrap(plain_text(edited)))
-		if serr != "" do return {}, serr
-		if len(fresh) > 0 do return {}, rejected(fresh[:])
-		return next, ""
-	}
-
-	derived := has_derived_name(text)
-
+	edited := new(Text)
+	edited^ = text^
 	switch {
 	case !has_spans:
-		text.text, text.spans = content, nil
-	case len(spans) == 0:
-		text.text, text.spans = "", nil
+		edited.text, edited.spans = content, nil
 	case:
-		text.spans = make([dynamic]Span, len(spans))
-		copy(text.spans[:], spans)
-		normalize_spans(text)
+		edited.spans = make([dynamic]Span, len(spans))
+		copy(edited.spans[:], spans)
+		normalize_spans(edited)
 	}
-
-	if derived do text.name = text_name(plain_text(text))
-	return checked(out)
+	next, fresh, serr := source_content(doc, node_id, rich_text(edited), needs_pre_wrap(plain_text(edited)))
+	if serr != "" do return {}, serr
+	if len(fresh) > 0 do return {}, rejected(fresh[:])
+	return next, ""
 }
 
 // has_derived_name reports a text still named after its own text, which no one chose by hand:
@@ -966,50 +885,6 @@ has_derived_name :: proc(t: ^Text) -> bool {
 	return t.name == text_name(plain_text(t))
 }
 
-// rename sets a node's layer name.
-rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
-	name := clean_name(name)
-	if name == "" do return {}, fmt.aprintf("the name of %s cannot be empty", node_id)
-	if doc.source != "" do return source_rename(doc, node_id, name)
-
-	out := clone_document(doc)
-	t := index_tree(&out)
-	found, err := tree_find(t, node_id)
-	if err != "" do return {}, err
-
-	base_of(found.node).name = name
-	return out, ""
-}
-
-// delete_nodes removes nodes with their descendants and returns every removed id.
-delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]string, string) {
-	if doc.source != "" do return source_delete(doc, node_ids)
-	out := clone_document(doc)
-	removed := make(map[string]bool)
-	removed_ids: [dynamic]string
-
-	for id in node_ids {
-		if removed[id] do continue
-
-		t := index_tree(&out)
-		found, err := tree_find(t, id)
-		if err != "" do return {}, nil, err
-
-		if found.holder != nil {
-			return {}, nil, fmt.aprintf("%s: %s holds what instance %s puts in a slot; delete its children", ERR_INVALID_MOVE, id, found.holder.id)
-		}
-		if found.parent == nil do return {}, nil, strings.concatenate({ERR_ROOT, ": the frame root cannot be deleted; delete the frame itself"})
-
-		for v in all_nodes(found.node) {
-			removed[base_of(v.node).id] = true
-			append(&removed_ids, base_of(v.node).id)
-		}
-
-		ordered_remove(&found.parent.children, found.index)
-	}
-
-	return out, removed_ids, ""
-}
 
 // duplicate copies a node with new ids to target, or right after the node without one.
 duplicate :: proc(doc: Document, node_id: string, target: Maybe(Target)) -> (Document, Copied, string) {
@@ -1033,36 +908,6 @@ duplicate :: proc(doc: Document, node_id: string, target: Maybe(Target)) -> (Doc
 	return duplicate_to(doc, doc, node_id, dest)
 }
 
-// duplicate_to copies a node of src into dst at target, with ids of dst. src and dst may be the
-// same frame; dst is returned.
-duplicate_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Document, Copied, string) {
-	if src.source != "" && dst.source != "" do return source_copy(src, dst, node_id, target)
-	src, dst := src, dst
-	src_tree := index_tree(&src)
-	found, err := tree_find(src_tree, node_id)
-	if err != "" do return {}, {}, err
-	from := tree_parent_ctx(src_tree, found)
-	copied := clone_node(found.node)
-
-	if doc_file_id(src) == doc_file_id(dst) do dst = src
-
-	out := clone_document(dst)
-	t := index_tree(&out)
-	parent, loc, index, rerr := tree_resolve(t, target)
-	if rerr != "" do return {}, {}, rerr
-
-	if ferr := check_fits(t, loc, copied); ferr != "" do return {}, {}, ferr
-
-	ids := make(map[string]string)
-	renumber(&out, copied, &ids)
-	if box, ok := copied.(^Box); ok && found.holder != nil do box.slot = nil
-	rebase(copied, from, tree_child_ctx(t, parent, loc))
-	insert_at(&parent.children, index, copied)
-
-	result, cerr := checked(out)
-	if cerr != "" do return {}, {}, cerr
-	return result, Copied{id = base_of(copied).id, ids = ids}, ""
-}
 
 check_fits :: proc(t: ^Tree, parent_loc: ^Located, n: Node) -> string {
 	if total := len(t.nodes) + count_nodes(n); total > MAX_NODES {
@@ -1084,41 +929,6 @@ check_fits :: proc(t: ^Tree, parent_loc: ^Located, n: Node) -> string {
 	return ""
 }
 
-// move places a node at target in the same frame; ids do not change.
-move :: proc(doc: Document, node_id: string, target: Target) -> (Document, string) {
-	if doc.source != "" do return source_move(doc, node_id, target)
-	out := clone_document(doc)
-	t := index_tree(&out)
-	found, err := tree_find(t, node_id)
-	if err != "" do return {}, err
-	if found.parent == nil {
-		return {}, fmt.aprintf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
-	}
-
-	target_id := target_node_id(target)
-	if target_id == node_id do return {}, fmt.aprintf("%s: %s cannot be moved relative to itself", ERR_INVALID_MOVE, node_id)
-	parent, loc, _, rerr := tree_resolve(t, target)
-	if rerr != "" do return {}, rerr
-	if box, ok := found.node.(^Box); ok && (parent == box || slice.contains(loc.path, box)) {
-		return {}, fmt.aprintf("%s: %s cannot be moved into its own descendant %s", ERR_INVALID_MOVE, node_id, target_id)
-	}
-	if depth := len(loc.path) + 1 + subtree_depth(found.node); depth > MAX_DEPTH {
-		return {}, err_limit("nodes would nest %d levels deep, over the limit of %d", depth, MAX_DEPTH)
-	}
-
-	from := tree_parent_ctx(t, found)
-	ordered_remove(&found.parent.children, found.index)
-
-	t = index_tree(&out)
-	index: int
-	parent, loc, index, rerr = tree_resolve(t, target)
-	if rerr != "" do return {}, rerr
-
-	rebase(found.node, from, tree_child_ctx(t, parent, loc))
-	insert_at(&parent.children, index, found.node)
-
-	return out, ""
-}
 
 // move_to moves a node from src to target in another frame, where it gets new ids. It returns
 // both changed documents.

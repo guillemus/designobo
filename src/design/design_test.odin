@@ -120,10 +120,6 @@ canonical :: proc(t: ^testing.T, doc: Document) -> string {
 	return out
 }
 
-blank_ids :: proc(s: string) -> string {
-	return replace_ids(s, nil, proc(_: string, _: rawptr) -> string {return `""`})
-}
-
 @(test)
 test_html_round_trip :: proc(t: ^testing.T) {
 	for f in fixtures() {
@@ -257,7 +253,7 @@ test_inherit_from_existing_parent :: proc(t: ^testing.T) {
 	testing.expectf(t, node_named(t, doc, "svg").(^SVG).color == WHITE, "svg currentColor is not the inherited white")
 
 	// Changing the card's colour changes what inherited it, not what declared its own.
-	out, _, err := update_styles(doc, {card}, S("color", "#00ff00"), true)
+	out, _, err := update_styles(doc, {card}, S("color", "#00ff00"))
 	ok_or_fail(t, err)
 	green := Color{0, 255, 0, 255}
 	testing.expect(t, text_named(t, out, "Inside").color == green, "inherited text is not green after the update")
@@ -634,10 +630,9 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 		doc,
 		{ids["List"], ids["Box"]},
 		S("display", "flex", "flexDirection", "row", "gap", "8px"),
-		true,
 	)
 	ok_or_fail(t, err)
-	doc, _, err = set_text(doc, ids["A"], "Alpha", true)
+	doc, _, err = set_text(doc, ids["A"], "Alpha")
 	ok_or_fail(t, err)
 	doc, err = move(doc, ids["C"], Into{parent_id = ids["List"], index = 0})
 	ok_or_fail(t, err)
@@ -786,7 +781,6 @@ test_update_styles :: proc(t: ^testing.T) {
 			"flexDirection",
 			"column",
 		),
-		true,
 	)
 	ok_or_fail(t, err)
 
@@ -819,7 +813,6 @@ test_update_styles :: proc(t: ^testing.T) {
 		doc,
 		{row},
 		S("border-bottom", "2px solid #0f6cbd", "border-color", "#d1d1d1", "border", "1px solid #000"),
-		true,
 	)
 	ok_or_fail(t, err2)
 
@@ -845,7 +838,7 @@ test_update_styles :: proc(t: ^testing.T) {
 	)
 
 	// Text styles on a text apply to all of it, spans included.
-	out, _, err = update_styles(doc, {label}, S("color", "blue", "fontSize", "20px"), true)
+	out, _, err = update_styles(doc, {label}, S("color", "blue", "fontSize", "20px"))
 	ok_or_fail(t, err)
 	text := text_named(t, out, "Label")
 	testing.expectf(
@@ -856,12 +849,12 @@ test_update_styles :: proc(t: ^testing.T) {
 		text.spans,
 	)
 
-	_, result, err = update_styles(doc, {label}, S("gap", "4px"), true)
+	_, result, err = update_styles(doc, {label}, S("gap", "4px"))
 	ok_or_fail(t, err)
 	expect_warnings(t, result.warnings[:], {"gap: 4px — text nodes have no box"})
 
 	// A fill or padding makes the text a box around it, as write_html does, keeping its id.
-	out, _, err = update_styles(doc, {label}, S("backgroundColor", "red", "padding", "4px 8px"), true)
+	out, _, err = update_styles(doc, {label}, S("backgroundColor", "red", "padding", "4px 8px"))
 	ok_or_fail(t, err)
 
 	wrapped, ok := node_named(t, out, "Label").(^Box)
@@ -871,7 +864,7 @@ test_update_styles :: proc(t: ^testing.T) {
 	inner, iok := wrapped.children[0].(^Text)
 	testing.expectf(t, iok && plain_text(inner) == "Hello world", "inside: %v", wrapped.children[0])
 
-	out, result, err = update_styles(doc, {"5-0"}, S("width", "1024px", "height", "768px"), true)
+	out, result, err = update_styles(doc, {"5-0"}, S("width", "1024px", "height", "768px"))
 	ok_or_fail(t, err)
 	size, sok := result.resized.?
 	testing.expectf(
@@ -882,7 +875,7 @@ test_update_styles :: proc(t: ^testing.T) {
 		frame_size(out),
 	)
 
-	_, _, err = update_styles(doc, {"5-404"}, S("color", "red"), true)
+	_, _, err = update_styles(doc, {"5-404"}, S("color", "red"))
 	testing.expectf(t, has_err(err, ERR_UNKNOWN_NODE), "unknown node: %q", err)
 }
 
@@ -896,7 +889,7 @@ test_set_text :: proc(t: ^testing.T) {
 	)
 
 	id := id_named(t, doc, "T")
-	out, warnings, err := set_text(doc, id, "Line one\nline <b>two</b>", true)
+	out, warnings, err := set_text(doc, id, "Line one\nline <b>two</b>")
 	if err != "" || len(warnings) > 0 do testing.fail_now(t, fmt.tprintf("%s %v", err, warnings))
 
 	text := text_named(t, out, "T")
@@ -910,12 +903,12 @@ test_set_text :: proc(t: ^testing.T) {
 
 	// A box around one text is that text's layer.
 	button := box_named(t, doc, "Button")
-	out, _, err = set_text(doc, button.id, "Stop", true)
+	out, _, err = set_text(doc, button.id, "Stop")
 	ok_or_fail(t, err)
 	inner := box_named(t, out, "Button").children[0].(^Text)
 	testing.expectf(t, plain_text(inner) == "Stop", "set_text on a button box: %q", plain_text(inner))
 
-	_, _, err = set_text(doc, id_named(t, doc, "Line"), "x", true)
+	_, _, err = set_text(doc, id_named(t, doc, "Line"), "x")
 	testing.expectf(t, has_err(err, ERR_NOT_TEXT), "set_text on a rect: %q", err)
 }
 
@@ -931,7 +924,7 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 
 	id := id_named(t, doc, "Label")
 	err: string
-	doc, _, err = set_text(doc, id, "Later <b>today</b>", true)
+	doc, _, err = set_text(doc, id, "Later <b>today</b>")
 	ok_or_fail(t, err)
 	doc = stored_again(t, doc)
 	out := must_html(t, doc, id)
@@ -944,7 +937,7 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 		out,
 	)
 
-	doc, _, err = update_styles(doc, {id}, S("text-transform", "none"), true)
+	doc, _, err = update_styles(doc, {id}, S("text-transform", "none"))
 	ok_or_fail(t, err)
 	text := text_named(t, doc, "Label")
 	testing.expectf(
@@ -1211,11 +1204,11 @@ test_text_name_follows_text :: proc(t: ^testing.T) {
 	doc, _ := write_into(t, new_doc(t), "5-0", `<p data-name="Old">Old</p><p data-name="Chosen">Old</p>`)
 	auto, chosen := id_named(t, doc, "Old"), id_named(t, doc, "Chosen")
 
-	out, _, err := set_text(doc, auto, "New words", true)
+	out, _, err := set_text(doc, auto, "New words")
 	ok_or_fail(t, err)
 	testing.expect(t, text_named(t, out, "New words").id == auto, "name did not follow set_text")
 
-	out, _, err = set_text(out, chosen, "New words too", true)
+	out, _, err = set_text(out, chosen, "New words too")
 	ok_or_fail(t, err)
 	testing.expect(t, id_named(t, out, "Chosen") == chosen, "a chosen name changed")
 
@@ -1240,7 +1233,7 @@ test_empty_text_stays_text :: proc(t: ^testing.T) {
 	testing.expect(t, is_text, "<p>&nbsp;</p> is not a text")
 
 	for content in ([]string{"", "   "}) {
-		out, _, err := set_text(doc, id, content, true)
+		out, _, err := set_text(doc, id, content)
 		ok_or_fail(t, err)
 		out, _, err = replace_html(out, id, must_html(t, out, id), nil)
 		ok_or_fail(t, err)
@@ -1276,7 +1269,7 @@ test_inherited_only_follows_parent :: proc(t: ^testing.T) {
 	)
 
 	card := id_named(t, doc, "Card")
-	out, _, err := update_styles(doc, {card}, S("color", "#ff0000"), true)
+	out, _, err := update_styles(doc, {card}, S("color", "#ff0000"))
 	ok_or_fail(t, err)
 	testing.expect(t, text_named(t, out, "Inherits").color == RED, "inheriting text is not red")
 

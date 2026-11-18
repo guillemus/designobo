@@ -44,7 +44,7 @@ run = "./msl.sh"
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
 depends = ["libs", "sqlite", "msl"]
-run = "odin build src -out:build/designobo -o:speed \"$LINK\""
+run = "odin build src -out:build/designobo -o:speed -use-separate-modules \"$LINK\""
 
 [tasks.build-dev]
 description = "Build unoptimized into build/designobo-dev"
@@ -143,7 +143,7 @@ run = "tools/session"
 description = "Profile a scripted run of the app into build/profile"
 run = "tools/profile"
 
-# The end-to-end check: a scripted session on a fresh library, saved as shots and a video in
+# The end-to-end check: a scripted session on a fresh library, saved as shots in
 # build/test, with what each step said.
 [tasks.e2e]
 description = "Run the scripted end-to-end session into build/test"

@@ -346,7 +346,7 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 	if ferr != "" do return ferr
 
 	if len(styles) > 0 {
-		doc, res, serr := d.update_styles(f.doc, {f.doc.root.id}, styles, true)
+		doc, res, serr := d.update_styles(f.doc, {f.doc.root.id}, styles)
 		if serr == "" do serr = d.rejected(res.warnings[:])
 		if serr != "" {
 			db.delete_frame(f.id)
@@ -394,7 +394,7 @@ cli_add_image :: proc(a: Cli_Args) -> string {
 	p, f, ferr := cli_new_design(page, name, x, y)
 	if ferr != "" do return ferr
 
-	doc, _, serr := d.update_styles(f.doc, {f.doc.root.id}, image_frame_styles(url, w, h), true)
+	doc, _, serr := d.update_styles(f.doc, {f.doc.root.id}, image_frame_styles(url, w, h))
 	if serr != "" {
 		db.delete_frame(f.id)
 		return serr
@@ -584,11 +584,11 @@ apply_edit :: proc(doc: d.Document, data: rawptr) -> (d.Document, string) {
 		return out, err
 	case "styles":
 		styles := parse_styles(cli_join(a.pos[2:]))
-		out, res, err := d.update_styles(doc, e.ids, styles, true)
+		out, res, err := d.update_styles(doc, e.ids, styles)
 		if err == "" do err = d.rejected(res.warnings[:])
 		return out, err
 	case "text":
-		out, ws, err := d.set_text(doc, a.pos[1], cli_join(a.pos[2:]), true)
+		out, ws, err := d.set_text(doc, a.pos[1], cli_join(a.pos[2:]))
 		if err == "" do err = d.rejected(ws[:])
 		return out, err
 	case "rename":

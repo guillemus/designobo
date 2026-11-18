@@ -113,16 +113,8 @@ changes_of :: proc(rows: []Change_Row, owner: string) -> (map[string]Change, str
 
 stored_with_file_id :: proc(s: Stored_Frame, file_id: i64) -> (Stored_Frame, string) {
 	if file_id <= 0 do return {}, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
-	file := fmt.aprintf("%d", file_id)
-
-	moved :: proc(id, file: string) -> (string, bool) {
-		_, n, err := parse_node_id(id)
-		if err != "" do return id, false
-		return strings.concatenate({file, "-", fmt.aprintf("%d", n)}), true
-	}
-
 	out := Stored_Frame {
-		html    = map_id_attrs(s.html, Id_Map{file = file_id}),
+		html    = move_ids(s.html, file_id),
 		next_id = s.next_id,
 		states  = make([dynamic]string, len(s.states)),
 		changes = make([dynamic]Change_Row, len(s.changes)),
@@ -130,10 +122,9 @@ stored_with_file_id :: proc(s: Stored_Frame, file_id: i64) -> (Stored_Frame, str
 	for name, k in s.states do out.states[k] = strings.clone(name)
 
 	for row, k in s.changes {
-		layer, _ := moved(row.layer, file)
 		value := row.value
-		if row.kind == "child" do value, _ = moved(row.value, file)
-		out.changes[k] = {strings.clone(row.owner), strings.clone(layer), strings.clone(row.kind), strings.clone(row.key), strings.clone(value)}
+		if row.kind == "child" do value = id_in_file(row.value, file_id)
+		out.changes[k] = {strings.clone(row.owner), id_in_file(row.layer, file_id), strings.clone(row.kind), strings.clone(row.key), strings.clone(value)}
 	}
 
 	return out, ""
@@ -162,22 +153,14 @@ decls_of_attr :: proc(el: ^Html_Node) -> [dynamic]Decl {
 	return parse_style_attr(style)
 }
 
-// keep_ids lets every element in el keep the ids it is written with.
+// keep_ids lets every element in el keep the id it is written with.
 keep_ids :: proc(p: ^Doc_Parser, el: ^Html_Node) {
-	keep :: proc(p: ^Doc_Parser, el: ^Html_Node, attr: string) {
-		value, ok := html_attr(el, attr)
-		if !ok do return
-		for id in strings.fields(value) {
+	for c := el.first_child; c != nil; c = c.next_sibling {
+		if c.type != .Element do continue
+		if id, ok := html_attr(c, "id"); ok {
 			p.reusable[id] = true
 			if _, n, err := parse_node_id(id); err == "" do p.doc.next_id = max(p.doc.next_id, n + 1)
 		}
-	}
-
-	keep(p, el, "data-text-id")
-	keep(p, el, "data-slot-ids")
-	for c := el.first_child; c != nil; c = c.next_sibling {
-		if c.type != .Element do continue
-		keep(p, c, "id")
 		keep_ids(p, c)
 	}
 }
