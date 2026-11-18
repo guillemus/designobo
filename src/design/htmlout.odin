@@ -12,6 +12,13 @@ write_html :: proc(doc: Document, node_id: string, lib: ^Library, pinned: bool) 
 	found, err := tree_find(t, node_id)
 	if err != "" do return "", err
 
+	if doc.source != "" {
+		if el, eerr := element_of(t, found); eerr == "" {
+			s := base_of(el.node).at
+			return doc.source[s.start:s.end], ""
+		}
+	}
+
 	w := Html_Writer {
 		s      = strings.builder_make(),
 		lib    = lib,

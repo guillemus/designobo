@@ -29,6 +29,7 @@ state_document :: proc(doc: Document, name: string) -> (Document, string) {
 
 	out := clone_document(doc)
 	out.states = nil
+	out.source = ""
 
 	own := make(map[string]Change)
 	for id, change in s.changes do if !strings.contains(id, "/") do own[id] = change
@@ -119,8 +120,17 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 	after, eerr := edit(before, data)
 	if eerr != "" do return {}, eerr
 
+	had := make(map[string]bool)
+	for v in all_nodes(base.root) do had[base_of(v.node).id] = true
 	changes, cerr := state_changes(&base, after, name)
 	if cerr != "" do return {}, cerr
+	added := make(map[string]bool)
+	for v in all_nodes(base.root) {
+		if id := base_of(v.node).id; !had[id] {
+			added[id] = true
+			base_of(v.node).at = {}
+		}
+	}
 
 	// Layers of instances keep what the state said of them, under what this edit says.
 	for id, change in base.states[index].changes {
@@ -130,6 +140,11 @@ edit_state :: proc(doc: Document, name: string, data: rawptr, edit: Edit_Proc) -
 	base.states[index].changes = changes
 	base.next_id = max(base.next_id, after.next_id)
 
+	if base.source != "" {
+		synced, serr := sync_source(base, added)
+		if serr != "" do return {}, serr
+		base = synced
+	}
 	return checked(base)
 }
 
@@ -471,6 +486,7 @@ in_state :: proc(doc: Document, state: string) -> Document {
 	if state == "" do return doc
 
 	out := clone_document(doc)
+	out.source = ""
 
 	for v in all_nodes(out.root) {
 		b := base_of(v.node)

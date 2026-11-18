@@ -65,6 +65,8 @@ App :: struct {
 	comment_sel:     i64,
 	draft:           Draft,
 	db_version:      i64,
+	outside:         Outside_Diff,
+	outside_version: i64,
 	views_out:       [dynamic]db.View,
 	views_of:        [dynamic]View_Of,
 	views_arena:     virtual.Arena,
@@ -83,6 +85,7 @@ View_Of :: struct {
 // stored design, in its change's arena.
 Snap :: struct {
 	id, page, position: i64,
+	rev:                i64,
 	exists:             bool,
 	name:               string,
 	x, y:               f64,
@@ -537,6 +540,8 @@ tx_begin :: proc() {
 	app.tx_depth += 1
 	if app.tx_depth > 1 do return
 
+	outside_refresh()
+
 	arena, _ := virtual.arena_growing_bootstrap_new_by_offset(virtual.Arena, 0, 64 << 10)
 	a := virtual.arena_allocator(arena)
 
@@ -567,7 +572,7 @@ snap_of :: proc(c: ^Change, id: i64) -> Snap {
 	f := find_design(app.designs, id)
 	if f == nil do return {id = id}
 	load_stored(f)
-	return {id, f.page, f.position, true, strings.clone(f.name), f.x, f.y, clone_stored(f.stored)}
+	return {id, f.page, f.position, f.rev, true, strings.clone(f.name), f.x, f.y, clone_stored(f.stored)}
 }
 
 clone_stored :: proc(src: d.Stored_Frame, allocator := context.allocator) -> d.Stored_Frame {
@@ -629,6 +634,20 @@ tx_commit :: proc() {
 	}
 
 	db.begin()
+
+	for s in app.tx.before {
+		if !s.exists do continue
+		rev, ok := db.frame_rev(s.id)
+		if ok && rev == s.rev do continue
+
+		db.rollback()
+		toast(tprintf("%s changed meanwhile, so your edit was undone", s.name))
+		for b in app.tx.before do outside_note(b.id, true)
+		change_free(&app.tx)
+		app.db_version = -1
+		return
+	}
+
 	err: string
 	{
 		context.allocator = design_alloc()
@@ -792,6 +811,7 @@ outside_changes :: proc() -> bool {
 	if ui.focus != 0 || r.st.te.active || app.tx_depth > 0 || plat.down || dlg.kind != .None do return false
 
 	app.db_version = v
+	defer outside_clear()
 
 	switch app.screen {
 	case .Dashboard:
@@ -823,15 +843,192 @@ reload_page :: proc() {
 	}
 
 	reload_pages(app.project.id)
-	clear_scene()
+	rows := db.project_frames(app.project.id, frame_alloc())
+	diff := outside_diff(rows[:])
+
+	for id in app.outside.files do diff.files[id] = true
+	for id in app.outside.content do diff.content[id] = true
+	diff.names ||= app.outside.names
+	diff.order ||= app.outside.order
+
+	drawn := make(map[i64][]i64, allocator = frame_alloc())
+	for f in app.frames do drawn[f.id] = slice.clone(f.drawn, frame_alloc())
+
 	load_project_designs(app.project.id)
 	reload_states()
-	for f in app.frames do draw_frame(f)
 
-	// Undo would put back frames as they were before the outside write.
-	clear_history()
+	keep := make(map[i64]bool, allocator = frame_alloc())
+	for f in app.frames do keep[f.id] = true
+	for id in diff.files do if !keep[id] do r.remove_frames(frame_key(id))
+
+	if diff.order {
+		clear_scene()
+		hold_names(app.designs, true)
+		for f in app.frames do draw_frame(f)
+		hold_names(app.designs, false)
+	} else if diff.names {
+		hold_names(app.designs, true)
+		for f in app.frames {
+			_, had := drawn[f.id]
+			r.flash_armed = had && (diff.files[f.id] || content_of(diff, drawn[f.id]))
+			draw_frame(f)
+		}
+		hold_names(app.designs, false)
+		r.flash_armed = false
+	} else {
+		for f in app.frames {
+			old, had := drawn[f.id]
+			if had && !diff.files[f.id] && !content_of(diff, old) {
+				f.drawn = slice.clone(old, design_alloc())
+				continue
+			}
+
+			r.flash_armed = had
+			draw_frame(f)
+			r.flash_armed = false
+		}
+	}
+
+	prune_history(diff.files)
 	prune_selection()
 	comments_reload()
+}
+
+Outside_Diff :: struct {
+	files:   map[i64]bool,
+	content: map[i64]bool,
+	names:   bool,
+	order:   bool,
+}
+
+content_of :: proc(diff: Outside_Diff, ids: []i64) -> bool {
+	for id in ids do if diff.content[id] do return true
+	return false
+}
+
+outside_diff :: proc(rows: []db.Frame) -> (diff: Outside_Diff) {
+	diff.files = make(map[i64]bool, allocator = frame_alloc())
+	diff.content = make(map[i64]bool, allocator = frame_alloc())
+	seen := make(map[i64]bool, allocator = frame_alloc())
+
+	for row in rows {
+		seen[row.id] = true
+		f := find_design(app.designs, row.id)
+
+		if f == nil {
+			diff.files[row.id], diff.content[row.id], diff.names = true, true, true
+			continue
+		}
+
+		if f.rev != row.rev {
+			diff.files[row.id], diff.content[row.id] = true, true
+			if f.name != row.name do diff.names = true
+		}
+
+		if f.page != row.page || f.x != row.x || f.y != row.y do diff.files[row.id] = true
+		if f.position != row.position || f.page != row.page do diff.order = true
+	}
+
+	if app.designs != nil {
+		for f in app.designs.frames {
+			if seen[f.id] do continue
+			diff.files[f.id], diff.content[f.id], diff.names = true, true, true
+		}
+	}
+
+	return
+}
+
+outside_note :: proc(id: i64, content: bool) {
+	context.allocator = runtime.default_allocator()
+	app.outside.files[id] = true
+	if content do app.outside.content[id] = true
+}
+
+outside_clear :: proc() {
+	clear(&app.outside.files)
+	clear(&app.outside.content)
+	app.outside.names, app.outside.order = false, false
+}
+
+outside_refresh :: proc() {
+	if app.bare || app.screen != .Editor || app.designs == nil do return
+	v := db.data_version()
+	if v == app.db_version || v == app.outside_version do return
+	app.outside_version = v
+
+	rows := db.project_frames(app.project.id, frame_alloc())
+	diff := outside_diff(rows[:])
+	if len(diff.files) == 0 do return
+
+	p := app.designs
+	context.allocator = design_alloc()
+	app.outside.names ||= diff.names
+	app.outside.order ||= diff.order
+
+	for row in rows {
+		if !diff.files[row.id] do continue
+		content := diff.content[row.id]
+		outside_note(row.id, content)
+
+		f := find_design(p, row.id)
+		if f == nil {
+			f = new(Design)
+			f.id = row.id
+			add_design(p, f)
+		}
+
+		f.page, f.x, f.y, f.position = row.page, row.x, row.y, row.position
+		if !content do continue
+
+		f.name, f.rev = strings.clone(row.name), row.rev
+		f.stored = {
+			next_id = row.next_id,
+		}
+		f.loaded, f.read, f.doc, f.err, f.edited = false, .Unread, {}, "", false
+	}
+
+	seen := make(map[i64]bool, allocator = frame_alloc())
+	for row in rows do seen[row.id] = true
+	for i := len(p.frames) - 1; i >= 0; i -= 1 {
+		id := p.frames[i].id
+		if seen[id] do continue
+		outside_note(id, true)
+		drop_design(p, id)
+	}
+
+	stale := make(map[i64]bool, allocator = frame_alloc())
+	for id in diff.content do stale[id] = true
+	for more := true; more; {
+		more = false
+		for f in p.frames {
+			if stale[f.id] do continue
+			for id in f.uses do if stale[id] {
+				stale[f.id], more = true, true
+				if f.read == .Read do f.read, f.doc = .Unread, {}
+				break
+			}
+		}
+	}
+
+	page_frames()
+	prune_history(diff.files)
+}
+
+prune_history :: proc(files: map[i64]bool) {
+	touches :: proc(c: Change, files: map[i64]bool) -> bool {
+		for s in c.before do if files[s.id] do return true
+		for s in c.after do if files[s.id] do return true
+		return false
+	}
+
+	for list in ([]^[dynamic]Change{&app.undo, &app.redo}) {
+		for i := len(list) - 1; i >= 0; i -= 1 {
+			if !touches(list[i], files) do continue
+			change_free(&list[i])
+			ordered_remove(list, i)
+		}
+	}
 }
 
 // Shows frame id alone, filling the window, in state ("" for its default).

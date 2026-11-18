@@ -156,5 +156,24 @@ if awk "BEGIN {exit !($secs < 17)}"; then echo "ok   the session video cuts idle
 	fails=$((fails + 1))
 fi
 
+log=$out/live.log
+{
+	$s start live
+	$s do "open:Notes v2 — components" page:Components fit idle select:157-0 key:right state
+	$s cli text 160 160-3 "Live from an agent"
+	$s do wait:150 "frame:Task card" layers state
+	for a in A B C; do
+		(for i in 1 2 3 4 5 6 7 8; do DESIGNOBO_DB=build/sessions/live/library.db $app write 160 "<i>$a$i</i>" >/dev/null || echo "write $a$i failed"; done) &
+	done
+	wait
+	echo "parallel writes: $(DESIGNOBO_DB=build/sessions/live/library.db $app html 160 | grep -o '<i id=' | wc -l | tr -d ' ')"
+	$s do key:cmd+z wait:100 state
+	$s stop
+} >"$log" 2>&1
+expect "$log" '"Live from an agent" (text)' "the open app draws an agent's write right away"
+expect "$log" 'undo 1, redo 0' "and keeps the undo of frames the agent left alone"
+expect "$log" 'parallel writes: 24' "agents writing one frame at once lose nothing"
+expect "$log" 'undo 0, redo 1' "undo still works after the agent's writes"
+
 echo "shots and video in $out"
 exit $fails

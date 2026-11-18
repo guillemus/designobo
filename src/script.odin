@@ -582,6 +582,7 @@ say_memory :: proc() {
 }
 
 say_state :: proc() {
+	say("cursor %v", plat.cursor)
 	switch app.screen {
 	case .Dashboard:
 		say("at dashboard, %d projects", len(app.projects))

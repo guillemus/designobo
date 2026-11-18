@@ -27,6 +27,7 @@ Html_Node :: struct {
 	data, namespace:                                             string,
 	attrs:                                                       [dynamic]Html_Attr,
 	parent, first_child, last_child, prev_sibling, next_sibling: ^Html_Node,
+	src:                                                         Src,
 }
 
 html_append_child :: proc(n, c: ^Html_Node) {
@@ -91,6 +92,7 @@ Tokenizer :: struct {
 	pending:                               [2]Span,
 	attr:                                  [dynamic][2]Span,
 	attr_names:                            map[string]bool,
+	dup_attr:                              string,
 	raw_tag:                               string,
 	text_is_raw, convert_nul, allow_cdata: bool,
 }
@@ -383,6 +385,7 @@ read_start_tag :: proc(z: ^Tokenizer) -> Tok_Type {
 read_tag :: proc(z: ^Tokenizer, save_attr: bool) {
 	clear(&z.attr)
 	clear(&z.attr_names)
+	z.dup_attr = ""
 	read_tag_name(z)
 	skip_white_space(z)
 	if z.err do return
@@ -394,9 +397,13 @@ read_tag :: proc(z: ^Tokenizer, save_attr: bool) {
 		read_tag_attr_key(z)
 		read_tag_attr_val(z)
 		key := lower(z.buf[z.pending[0].start:z.pending[0].end])
-		if save_attr && z.pending[0].start != z.pending[0].end && !z.attr_names[key] {
-			append(&z.attr, z.pending)
-			z.attr_names[key] = true
+		if save_attr && z.pending[0].start != z.pending[0].end {
+			if z.attr_names[key] {
+				if z.dup_attr == "" do z.dup_attr = key
+			} else {
+				append(&z.attr, z.pending)
+				z.attr_names[key] = true
+			}
 		}
 		skip_white_space(z)
 		if z.err do break
@@ -1862,7 +1869,7 @@ parse_current :: proc(p: ^Parser) {
 }
 
 // html_parse_fragment parses src as the content of a <body>, returning its top-level nodes.
-html_parse_fragment :: proc(src: string) -> [dynamic]^Html_Node {
+html_parse_fragment :: proc(src: string) -> (nodes: [dynamic]^Html_Node, problem: string) {
 	p := Parser {
 		z = {buf = src},
 		doc = new(Html_Node),
@@ -1873,24 +1880,145 @@ html_parse_fragment :: proc(src: string) -> [dynamic]^Html_Node {
 	html_append_child(p.doc, root)
 	append(&p.oe, root)
 
+	c: Html_Check
+	c.src = src
 	for {
 		top_node := top(&p)
 		p.z.allow_cdata = top_node != nil && top_node.namespace != ""
 		next(&p.z)
 		p.tok = token(&p.z)
+		check_token(&c, p.tok, p.z.raw.start, p.z.raw.end, p.z.dup_attr)
 		parse_current(&p)
 		if p.tok.type == .Error do break
 	}
 
-	out: [dynamic]^Html_Node
 	for c := root.first_child; c != nil; {
 		following := c.next_sibling
 		html_remove_child(root, c)
-		append(&out, c)
+		append(&nodes, c)
 		c = following
 	}
 
-	return out
+	problem = check_end(&c, nodes[:])
+	return
+}
+
+@(private = "file")
+Html_Check :: struct {
+	src:     string,
+	open:    [dynamic]int,
+	written: [dynamic]Written_Element,
+	problem: string,
+}
+
+@(private = "file")
+Written_Element :: struct {
+	tag, parent: string,
+	depth:       int,
+	src:         Src,
+}
+
+@(private = "file")
+check_token :: proc(c: ^Html_Check, tok: Token, at, end: int, dup_attr: string) {
+	if c.problem != "" do return
+
+	in_foreign := false
+	for o in c.open do if c.written[o].tag == "svg" || c.written[o].tag == "math" do in_foreign = true
+
+	#partial switch tok.type {
+	case .Start_Tag, .Self_Closing:
+		if dup_attr != "" {
+			c.problem = fmt.aprintf("%s: <%s> sets %s twice; keep one", html_where(c.src, at), tok.data, dup_attr)
+			return
+		}
+		parent := "the frame"
+		if len(c.open) > 0 do parent = fmt.aprintf("<%s>", c.written[c.open[len(c.open) - 1]].tag)
+		append(&c.written, Written_Element{tok.data, parent, len(c.open), {at, end, end, end}})
+
+		if html_is_void(tok.data) do return
+		if tok.type == .Self_Closing && !in_foreign && tok.data != "svg" && tok.data != "math" {
+			c.problem = fmt.aprintf("%s: <%s/> does not close itself in HTML; write <%s></%s>", html_where(c.src, at), tok.data, tok.data, tok.data)
+			return
+		}
+		if tok.type == .Self_Closing do return
+		append(&c.open, len(c.written) - 1)
+
+	case .End_Tag:
+		if html_is_void(tok.data) {
+			c.problem = fmt.aprintf("%s: </%s> closes nothing: <%s> has no end tag", html_where(c.src, at), tok.data, tok.data)
+			return
+		}
+		if len(c.open) == 0 {
+			c.problem = fmt.aprintf("%s: </%s> closes nothing: no <%s> is open", html_where(c.src, at), tok.data, tok.data)
+			return
+		}
+		last := &c.written[c.open[len(c.open) - 1]]
+		if strings.equal_fold(last.tag, tok.data) {
+			last.src.close_start, last.src.end = at, end
+			resize(&c.open, len(c.open) - 1)
+			return
+		}
+		for o in c.open {
+			if strings.equal_fold(c.written[o].tag, tok.data) {
+				c.problem = fmt.aprintf("%s: </%s> comes while <%s> (%s) is still open; close the <%s> first", html_where(c.src, at), tok.data, last.tag, html_where(c.src, last.src.start), last.tag)
+				return
+			}
+		}
+		c.problem = fmt.aprintf("%s: </%s> closes nothing: no <%s> is open", html_where(c.src, at), tok.data, tok.data)
+	}
+}
+
+@(private = "file")
+check_end :: proc(c: ^Html_Check, nodes: []^Html_Node) -> string {
+	if c.problem != "" do return c.problem
+	if len(c.open) > 0 {
+		o := c.written[c.open[len(c.open) - 1]]
+		return fmt.aprintf("%s: <%s> is never closed; add </%s>", html_where(c.src, o.src.start), o.tag, o.tag)
+	}
+
+	Built :: struct {
+		node:  ^Html_Node,
+		depth: int,
+	}
+	built: [dynamic]Built
+	walk :: proc(built: ^[dynamic]Built, n: ^Html_Node, depth: int) {
+		if n.type != .Element do return
+		append(built, Built{n, depth})
+		for k := n.first_child; k != nil; k = k.next_sibling do walk(built, k, depth + 1)
+	}
+	for n in nodes do walk(&built, n, 0)
+
+	for w, i in c.written {
+		if i < len(built) && strings.equal_fold(built[i].node.data, w.tag) && built[i].depth == w.depth {
+			built[i].node.src = w.src
+			continue
+		}
+		return fmt.aprintf(
+			"%s: <%s> can't go in %s here: an HTML parser would move or close elements around it, so the result would not be what is written. Restructure it, such as a <div> in place of a <p> or <a> that holds blocks",
+			html_where(c.src, w.src.start),
+			w.tag,
+			w.parent,
+		)
+	}
+	if len(built) > len(c.written) {
+		return fmt.aprintf("the HTML parser added <%s>, which is not written; write the full structure", built[len(c.written)].node.data)
+	}
+	return ""
+}
+
+
+html_where :: proc(src: string, at: int) -> string {
+	line, col := 1, 1
+	for r, i in src {
+		if i >= at do break
+		if r == '\n' {
+			line += 1
+			col = 1
+		} else {
+			col += 1
+		}
+	}
+	return fmt.aprintf("line %d, col %d", line, col)
 }
 
 // Rendering.

@@ -74,9 +74,10 @@ Platform :: struct {
 	events:      [dynamic]Input_Event,
 	ime:         string,
 	ime_mem:     Swap,
-	cursors:     [Cursor]^sdl.Cursor,
+	cursors:     [Cursor]^NS_Cursor,
 	cursor:      Cursor,
 	cursor_want: Cursor,
+	moved:       bool,
 	input:       bool,
 	hidden:      bool,
 	resized:     bool,
@@ -123,17 +124,17 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 	_ = sdl.StartTextInput(plat.window)
 
 	plat.cursors = {
-		.Default     = sdl.CreateSystemCursor(.DEFAULT),
-		.Text        = sdl.CreateSystemCursor(.TEXT),
-		.Pointer     = sdl.CreateSystemCursor(.POINTER),
-		.Grab        = sdl.CreateSystemCursor(.POINTER),
-		.Grabbing    = sdl.CreateSystemCursor(.MOVE),
-		.Move        = sdl.CreateSystemCursor(.MOVE),
-		.Resize_EW   = sdl.CreateSystemCursor(.EW_RESIZE),
-		.Resize_NS   = sdl.CreateSystemCursor(.NS_RESIZE),
-		.Resize_NWSE = sdl.CreateSystemCursor(.NWSE_RESIZE),
-		.Resize_NESW = sdl.CreateSystemCursor(.NESW_RESIZE),
-		.Crosshair   = sdl.CreateSystemCursor(.CROSSHAIR),
+		.Default     = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "arrowCursor"),
+		.Text        = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "IBeamCursor"),
+		.Pointer     = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "pointingHandCursor"),
+		.Grab        = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "openHandCursor"),
+		.Grabbing    = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "closedHandCursor"),
+		.Move        = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "arrowCursor"),
+		.Resize_EW   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "resizeLeftRightCursor"),
+		.Resize_NS   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "resizeUpDownCursor"),
+		.Resize_NWSE = ns_diagonal(true),
+		.Resize_NESW = ns_diagonal(false),
+		.Crosshair   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor"),
 	}
 
 	plat.pinch = 1
@@ -182,6 +183,7 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 	plat.pinch = 1
 	plat.input = false
 	plat.resized = false
+	plat.moved = false
 	plat.events = make([dynamic]Input_Event, ar.reset(&plat.frame_arena))
 
 	e: sdl.Event
@@ -231,6 +233,7 @@ platform_event :: proc(e: ^sdl.Event) {
 		plat.ime = swap_clone(&plat.ime_mem, string(e.edit.text))
 	case .MOUSE_MOTION:
 		plat.mouse = {e.motion.x, e.motion.y}
+		plat.moved = true
 
 	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
 		plat.mouse = {e.button.x, e.button.y}
@@ -282,11 +285,34 @@ set_cursor :: proc(c: Cursor) {
 	plat.cursor_want = c
 }
 
+// SDL's cursor goes through AppKit cursor rects, which this window doesn't honor, so the cursor is
+// set on AppKit directly, and again whenever the mouse moves in case AppKit put back the arrow.
 apply_cursor :: proc() {
 	c := plat.cursor_want
-	if c == plat.cursor do return
+	if c == plat.cursor && !plat.moved do return
 	plat.cursor = c
-	_ = sdl.SetCursor(plat.cursors[c])
+	if plat.cursors[c] != nil do intrinsics.objc_send(nil, plat.cursors[c], "set")
+}
+
+@(objc_class = "NSCursor")
+NS_Cursor :: struct {
+	using _: intrinsics.objc_object,
+}
+
+// The diagonal resize cursors are private to AppKit; the crosshair stands in if they go away.
+ns_diagonal :: proc(nwse: bool) -> ^NS_Cursor {
+	if nwse {
+		sel := intrinsics.objc_find_selector("_windowResizeNorthWestSouthEastCursor")
+		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", sel) {
+			return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "_windowResizeNorthWestSouthEastCursor")
+		}
+	} else {
+		sel := intrinsics.objc_find_selector("_windowResizeNorthEastSouthWestCursor")
+		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", sel) {
+			return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "_windowResizeNorthEastSouthWestCursor")
+		}
+	}
+	return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor")
 }
 
 clipboard_set :: proc(s: string) {

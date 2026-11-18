@@ -548,7 +548,8 @@ install_frame :: proc(fr: Frame) -> int {
 	i := frame_slot(frame_id(&fr))
 	if i >= 0 && st.frames[i].stub && !fr.stub do preview_carry(st.frames[i].uid, fr.uid)
 	if i >= 0 && armed {
-		flash_changed(node_hashes(&st.frames[i]), &fr)
+		before := st.frames[i].stub ? make(map[string]u64, context.temp_allocator) : node_hashes(&st.frames[i])
+		flash_changed(before, &fr)
 	}
 
 	if i >= 0 {

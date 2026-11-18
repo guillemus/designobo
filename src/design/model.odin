@@ -49,6 +49,17 @@ Document :: struct {
 	// fit-content) unless they set a size; the root keeps its px size for the canvas card.
 	hug_w:   bool,
 	hug_h:   bool,
+	// source is the frame's HTML as written, with ids added; each node's at points into it. A
+	// document without one, such as a frame in a state, is only drawn.
+	source:  string,
+	lib:     ^Library,
+	// problems are the warnings the source reads with, which an edit does not add to.
+	problems: [dynamic]string,
+}
+
+// Src is where an element is in its frame's source: its start tag, content and end tag.
+Src :: struct {
+	start, open_end, close_start, end: int,
 }
 
 Node :: union {
@@ -63,6 +74,8 @@ Node :: union {
 // Base holds what every node kind has: identity, size and placement in its parent.
 Base :: struct {
 	id:           string,
+	// at is where the node's element is in its frame's source; zero without one.
+	at:           Src,
 	name:         string,
 	w, h:         Size,
 	absolute:     bool,

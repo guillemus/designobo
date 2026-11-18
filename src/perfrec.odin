@@ -163,7 +163,10 @@ rec_done :: proc() {
 	thread.join(s.finisher)
 	thread.destroy(s.finisher)
 	fmt.printfln("designobo: perf trace in %s", s.dir)
-	toast(tprintf("Perf trace saved to %s", s.dir))
+	clipboard_set(
+		tprintf("Here's a performance recording of the designobo desktop app, start with its report.md: %s", s.dir),
+	)
+	toast(tprintf("Perf recording saved to %s, copied to clipboard", s.dir))
 	virtual.arena_destroy(&s.arena)
 	free(s, runtime.heap_allocator())
 	rec.s = nil

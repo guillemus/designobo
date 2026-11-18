@@ -48,7 +48,7 @@ main :: proc() {
 	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
 	platform_init(w, h, hidden, maximize = size == "" && !script_running() && !control_wanted())
 
-	if !db.open() do os.exit(1)
+	if !db.open(busy_ms = 2000) do os.exit(1)
 	load_custom_fonts()
 	if os.get_env("DESIGNOBO_SEED", context.temp_allocator) != "" && db.project_count() == 0 do seed()
 
@@ -70,7 +70,11 @@ main :: proc() {
 	prefs_load()
 
 	app.bare = strings.has_prefix(os.get_env("DESIGNOBO_DO", context.temp_allocator), "bare:")
-	if !app.bare do db.gc_images()
+	if !app.bare {
+		db.gc_images()
+		db.reclaim()
+		notify_listen()
+	}
 
 	if app.bare {
 		// Screenshots are the frame's size, however small.

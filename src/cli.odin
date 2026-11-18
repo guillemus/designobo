@@ -16,6 +16,8 @@ CLI_USAGE :: `designobo: design on an infinite canvas; with a command, read and 
 
 Frames are HTML designs with inline CSS (flex layout, px sizes). Each frame is also a component:
 other frames place it by name, <TaskRow done="true"/>. Ids come from ls and tree.
+A write with malformed HTML or CSS the canvas can't draw as written is rejected with what to fix;
+nothing is written until it is.
 
   projects                              list projects
   new-project NAME                      create a project with one page
@@ -153,6 +155,33 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	defer db.close()
 
 	switch cmd {
+	case "new-project",
+	     "resolve",
+	     "new-frame",
+	     "delete-frame",
+	     "add-image",
+	     "write",
+	     "styles",
+	     "text",
+	     "rename",
+	     "delete",
+	     "add-state":
+		db.begin()
+		err = cli_command(cmd, a)
+		if err != "" {
+			db.rollback()
+			return err
+		}
+		db.commit()
+		notify_post()
+		return ""
+	}
+
+	return cli_command(cmd, a)
+}
+
+cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
+	switch cmd {
 	case "projects":
 		return cli_projects()
 
@@ -203,6 +232,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 			fmt.printf("%s: font-family: '%s'\n", path, family)
 		}
 
+		notify_post()
 		return ""
 
 	case "screenshot":
@@ -317,12 +347,12 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 
 	if len(styles) > 0 {
 		doc, res, serr := d.update_styles(f.doc, {f.doc.root.id}, styles, true)
+		if serr == "" do serr = d.rejected(res.warnings[:])
 		if serr != "" {
 			db.delete_frame(f.id)
 			return serr
 		}
 		f.doc = doc
-		cli_warn(res.warnings[:])
 	}
 
 	if err = save_designs(p, {f}); err != "" {
@@ -550,16 +580,16 @@ apply_edit :: proc(doc: d.Document, data: rawptr) -> (d.Document, string) {
 		}
 
 		e.ids = res.ids
-		cli_warn(res.warnings[:])
+		if err == "" do err = d.rejected(res.warnings[:])
 		return out, err
 	case "styles":
 		styles := parse_styles(cli_join(a.pos[2:]))
 		out, res, err := d.update_styles(doc, e.ids, styles, true)
-		cli_warn(res.warnings[:])
+		if err == "" do err = d.rejected(res.warnings[:])
 		return out, err
 	case "text":
 		out, ws, err := d.set_text(doc, a.pos[1], cli_join(a.pos[2:]), true)
-		cli_warn(ws[:])
+		if err == "" do err = d.rejected(ws[:])
 		return out, err
 	case "rename":
 		return d.rename(doc, e.node, e.name)
@@ -595,18 +625,6 @@ write_target :: proc(doc: d.Document, a: Cli_Args) -> d.Target {
 	}
 
 	return into
-}
-
-cli_warn :: proc(ws: []d.Warning) {
-	for w in ws {
-		line := strings.builder_make()
-		strings.write_string(&line, w.element)
-		if w.property != "" do fmt.sbprintf(&line, " %s", w.property)
-		fmt.sbprintf(&line, ": %s", w.problem)
-		if w.suggestion != "" do fmt.sbprintf(&line, " (%s)", w.suggestion)
-		if w.more > 0 do fmt.sbprintf(&line, ", and %d more", w.more)
-		fmt.eprintln("warning:", strings.to_string(line))
-	}
 }
 
 cli_comments :: proc(project: i64, all: bool) -> string {

@@ -48,26 +48,17 @@ Copied :: struct {
 
 // new_document creates a frame for a file that already exists; every node id carries the file
 // id. Styles are CSS as in update_styles; width and height default to 1440×900.
-new_document :: proc(file_id: i64, name: string, styles: Styles) -> (Document, [dynamic]Warning, string) {
+new_document :: proc(file_id: i64, name: string, styles: Styles, lib: ^Library = nil) -> (Document, [dynamic]Warning, string) {
 	if file_id <= 0 do return {}, nil, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
 	name := clean_name(name)
 	if name == "" do name = "Frame"
 
-	root := new(Box)
-	root.id, root.name, root.w, root.h = root_id(file_id), name, fixed(DEFAULT_FRAME_W), fixed(DEFAULT_FRAME_H)
-	root.fill = Solid {
-		color = WHITE,
-	}
-	root.layout, root.align, root.clip = .Column, .Stretch, true
-
-	doc := Document {
-		root    = root,
-		next_id = 1,
-	}
+	doc, _, lerr := load_source(new_source(file_id, name), 1, nil, lib)
+	if lerr != "" do return {}, nil, lerr
 	if len(styles) == 0 do return doc, nil, ""
 
-	updated, result, err := update_styles(doc, {root.id}, styles, true)
+	updated, result, err := update_styles(doc, {doc.root.id}, styles, true)
 	if err != "" do return {}, nil, err
 	return updated, result.warnings, ""
 }
@@ -103,6 +94,12 @@ with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil)
 		st.changes = changes
 	}
 
+	if doc.source != "" {
+		moved := out
+		moved.problems = nil
+		next, _, err := reload(moved, map_id_attrs(doc.source, Id_Map{file = file_id, components = components}), doc.next_id)
+		return next, err
+	}
 	return out, ""
 }
 
@@ -194,6 +191,12 @@ checked :: proc(doc: Document) -> (Document, string) {
 	return doc, ""
 }
 
+// drop_src forgets where nodes are in the HTML they were parsed from, for a document without
+// a source.
+drop_src :: proc(n: Node) {
+	for v in all_nodes(n) do base_of(v.node).at = {}
+}
+
 ids_of :: proc(nodes: []Node) -> []string {
 	ids := make([]string, len(nodes))
 	for n, i in nodes do ids[i] = base_of(n).id
@@ -202,6 +205,7 @@ ids_of :: proc(nodes: []Node) -> []string {
 
 // insert_html parses HTML into new nodes placed at target, with components of lib written by tag.
 insert_html :: proc(doc: Document, target: Target, src: string, lib: ^Library) -> (Document, Write_Result, string) {
+	if doc.source != "" do return source_insert(doc, target, src, lib)
 	out := clone_document(doc)
 	t := index_tree(&out)
 	parent, loc, index, err := tree_resolve(t, target)
@@ -213,7 +217,7 @@ insert_html :: proc(doc: Document, target: Target, src: string, lib: ^Library) -
 	p.lib = lib
 	nodes, perr := parse_html(p, src, tree_child_ctx(t, parent, loc))
 	if perr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, perr
-	nodes = parser_flatten(p, parent, nodes)
+	for n in nodes do drop_src(n)
 
 	insert_at(&parent.children, index, ..nodes[:])
 	result, cerr := checked(out)
@@ -241,7 +245,8 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 	ws := new(Warnings)
 	p := new_parser(&out, t, ws, count_nodes(found.node), len(found.path) - 1)
 	defer parser_free(p)
-	p.lib = lib
+	if lib != nil do out.lib = lib
+	p.lib = lib if doc.source == "" else out.lib
 
 	for v in all_nodes(found.node) {
 		n := v.node
@@ -260,15 +265,19 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 		p.by_name[b.name] = list
 
 		if text, ok := n.(^Text); ok && has_derived_name(text) do p.derived[text.id] = true
+		if box, ok := n.(^Box); ok && len(box.children) == 1 {
+			if text, is_text := box.children[0].(^Text); is_text && has_derived_name(text) && box.name == text.name do p.derived[box.id] = true
+		}
 	}
 
 	nodes, perr := parse_html(p, src, tree_parent_ctx(t, found))
 	if perr != "" do return {}, Write_Result{warnings = warnings_result(ws)}, perr
-	nodes = parser_flatten(p, found.parent, nodes)
 
 	if len(nodes) == 1 && !p.used[node_id] {
 		base_of(nodes[0]).id = node_id
 	}
+	if doc.source != "" do return source_replace(doc, found, t, &out, p, nodes, src)
+	for n in nodes do drop_src(n)
 
 	parent := found.parent
 	ordered_remove(&parent.children, found.index)
@@ -378,6 +387,7 @@ update_styles :: proc(
 	if err != "" do return {}, {}, err
 	if len(node_ids) == 0 do return {}, {}, strings.concatenate({ERR_UNKNOWN_NODE, ": no node ids given"})
 
+	if doc.source != "" do return source_styles(doc, node_ids, updates[:])
 	show: Maybe(bool)
 	updates, show = display_updates(updates[:], check)
 	out := clone_document(doc)
@@ -848,6 +858,14 @@ normalize_spans :: proc(t: ^Text) {
 // i, em, u, s, span with color, font-weight, font-style, font-family, text-decoration, br).
 // White space is kept as written. Unchecked, it also works on expanded trees.
 set_text :: proc(doc: Document, node_id, content: string, check: bool) -> (Document, [dynamic]Warning, string) {
+	if doc.source != "" {
+		ws := new(Warnings)
+		probe := new(Text)
+		if perr := parse_rich_text(content, probe, root_inherited(), Scope{ws = ws, element = node_id}); perr != "" do return {}, nil, perr
+		out, fresh, err := source_content(doc, node_id, content, needs_pre_wrap(plain_text(probe)) || strings.contains(plain_text(probe), "\n"))
+		if err != "" do return {}, nil, err
+		return out, merge_warnings(warnings_result(ws), fresh), ""
+	}
 	out := clone_document(doc)
 	t := index_tree(&out)
 	found, err := tree_find(t, node_id)
@@ -908,6 +926,23 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 		return next, derr
 	}
 
+	if doc.source != "" {
+		edited := new(Text)
+		edited^ = text^
+		switch {
+		case !has_spans:
+			edited.text, edited.spans = content, nil
+		case:
+			edited.spans = make([dynamic]Span, len(spans))
+			copy(edited.spans[:], spans)
+			normalize_spans(edited)
+		}
+		next, fresh, serr := source_content(doc, node_id, rich_text(edited), needs_pre_wrap(plain_text(edited)))
+		if serr != "" do return {}, serr
+		if len(fresh) > 0 do return {}, rejected(fresh[:])
+		return next, ""
+	}
+
 	derived := has_derived_name(text)
 
 	switch {
@@ -935,6 +970,7 @@ has_derived_name :: proc(t: ^Text) -> bool {
 rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
 	name := clean_name(name)
 	if name == "" do return {}, fmt.aprintf("the name of %s cannot be empty", node_id)
+	if doc.source != "" do return source_rename(doc, node_id, name)
 
 	out := clone_document(doc)
 	t := index_tree(&out)
@@ -947,6 +983,7 @@ rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
 
 // delete_nodes removes nodes with their descendants and returns every removed id.
 delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]string, string) {
+	if doc.source != "" do return source_delete(doc, node_ids)
 	out := clone_document(doc)
 	removed := make(map[string]bool)
 	removed_ids: [dynamic]string
@@ -999,6 +1036,7 @@ duplicate :: proc(doc: Document, node_id: string, target: Maybe(Target)) -> (Doc
 // duplicate_to copies a node of src into dst at target, with ids of dst. src and dst may be the
 // same frame; dst is returned.
 duplicate_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Document, Copied, string) {
+	if src.source != "" && dst.source != "" do return source_copy(src, dst, node_id, target)
 	src, dst := src, dst
 	src_tree := index_tree(&src)
 	found, err := tree_find(src_tree, node_id)
@@ -1048,6 +1086,7 @@ check_fits :: proc(t: ^Tree, parent_loc: ^Located, n: Node) -> string {
 
 // move places a node at target in the same frame; ids do not change.
 move :: proc(doc: Document, node_id: string, target: Target) -> (Document, string) {
+	if doc.source != "" do return source_move(doc, node_id, target)
 	out := clone_document(doc)
 	t := index_tree(&out)
 	found, err := tree_find(t, node_id)
@@ -1101,4 +1140,36 @@ move_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Documen
 	new_src, _, rerr := delete_nodes(src, {node_id})
 	if rerr != "" do return {}, {}, {}, rerr
 	return new_src, new_dst, copied, ""
+}
+// css_text_prop is the text style property a CSS longhand sets, if any.
+css_text_prop :: proc(prop: string) -> Text_Props {
+	switch prop {
+	case "color":
+		return {.Color}
+	case "font-family":
+		return {.Font_Family}
+	case "font-size":
+		return {.Font_Size}
+	case "font-weight":
+		return {.Font_Weight}
+	case "font-style":
+		return {.Italic}
+	case "line-height":
+		return {.Line_Height}
+	case "letter-spacing":
+		return {.Letter_Spacing}
+	case "text-align":
+		return {.Text_Align}
+	case "text-decoration",
+	     "text-decoration-line",
+	     "text-decoration-style",
+	     "text-decoration-color",
+	     "text-decoration-thickness":
+		return {.Decoration}
+	case "text-transform":
+		return {.Transform}
+	case "font-variant-numeric", "font-feature-settings":
+		return {.Font_Features}
+	}
+	return {}
 }

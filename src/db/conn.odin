@@ -37,10 +37,34 @@ open :: proc(busy_ms := 0) -> bool {
 	}
 
 	if busy_ms > 0 do sqlite3_busy_timeout(conn, c.int(busy_ms))
+	incremental()
 	exec(`PRAGMA journal_mode = WAL`)
+	exec(`PRAGMA synchronous = NORMAL`)
+	exec(`PRAGMA checkpoint_fullfsync = ON`)
+	exec(`PRAGMA temp_store = MEMORY`)
+	exec(`PRAGMA journal_size_limit = 134217728`)
 	exec(`PRAGMA foreign_keys = ON`)
 	exec(SCHEMA)
 	return true
+}
+
+@(private)
+incremental :: proc() {
+	if mode, _ := one_int(`PRAGMA auto_vacuum`); mode == 2 do return
+
+	exec(`PRAGMA auto_vacuum = INCREMENTAL`)
+	tables, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
+	if tables > 0 do exec(`VACUUM`)
+}
+
+reclaim :: proc() {
+	free, _ := one_int(`PRAGMA freelist_count`)
+	pages, _ := one_int(`PRAGMA page_count`)
+	if free == 0 || free * 4 < pages do return
+
+	s := prepare(`PRAGMA incremental_vacuum(1000)`)
+	defer sqlite3_finalize(s)
+	for sqlite3_step(s) == SQLITE_ROW {}
 }
 
 close :: proc() {
@@ -59,9 +83,17 @@ data_version :: proc() -> i64 {
 	return sqlite3_step(s) == SQLITE_ROW ? col_int(s, 0) : 0
 }
 
-begin :: proc() {exec(`BEGIN`)}
-commit :: proc() {exec(`COMMIT`)}
-rollback :: proc() {exec(`ROLLBACK`)}
+begin :: proc() {
+	exec(`BEGIN IMMEDIATE`)
+}
+
+commit :: proc() {
+	exec(`COMMIT`)
+}
+
+rollback :: proc() {
+	exec(`ROLLBACK`)
+}
 
 now_unix :: proc() -> i64 {
 	return time.time_to_unix(time.now())

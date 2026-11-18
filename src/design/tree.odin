@@ -355,13 +355,10 @@ clone_paint :: proc(p: Paint) -> Paint {
 
 clone_document :: proc(doc: Document) -> Document {
 	root, _ := clone_node(doc.root).(^Box)
-	return Document {
-		root = root,
-		next_id = doc.next_id,
-		states = clone_states(doc.states[:]),
-		hug_w = doc.hug_w,
-		hug_h = doc.hug_h,
-	}
+	out := doc
+	out.root = root
+	out.states = clone_states(doc.states[:])
+	return out
 }
 
 // renumber gives n and its descendants new ids from doc, recording old→new in ids.
@@ -409,6 +406,18 @@ warning_string :: proc(w: Warning) -> string {
 		fmt.sbprintf(&s, " (also on %d more elements)", w.more)
 	}
 
+	return strings.to_string(s)
+}
+
+rejected :: proc(ws: []Warning) -> string {
+	if len(ws) == 0 do return ""
+	s := strings.builder_make()
+	if len(ws) == 1 {
+		strings.write_string(&s, "rejected, nothing was written: 1 problem. Fix it and write again:")
+	} else {
+		fmt.sbprintf(&s, "rejected, nothing was written: %d problems. Fix them and write again:", len(ws))
+	}
+	for w in ws do fmt.sbprintf(&s, "\n  %s", warning_string(w))
 	return strings.to_string(s)
 }
 

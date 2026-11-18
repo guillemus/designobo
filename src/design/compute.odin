@@ -67,16 +67,7 @@ Parent_Ctx :: struct {
 	// places it by the parent's text-align instead of stretching it.
 	inline:     bool,
 	// positioned marks a parent that is the containing block of its absolute children.
-	// Otherwise anchor is the nearest positioned ancestor in the HTML being written, if any.
 	positioned: bool,
-	anchor:     ^Anchor,
-}
-
-// Anchor collects the absolute descendants whose containing block is a positioned box further up
-// than their parent: they become its children, as they are placed against it.
-Anchor :: struct {
-	ctx:   Parent_Ctx,
-	nodes: [dynamic]Node,
 }
 
 // box_ctx is what the children of f resolve against, given f's own parent context.
@@ -360,8 +351,8 @@ discard_scope :: proc() -> Scope {return Scope{ws = &DISCARD_WARNINGS}}
 
 is_discard :: proc(sc: Scope) -> bool {return sc.ws == &DISCARD_WARNINGS}
 
-// resolve_vars replaces var() with its fallback, as there are no variables to look up, and works
-// out calc(), min(), max() and clamp().
+// resolve_vars works out calc(), min(), max() and clamp(). CSS variables are not supported, so
+// var() warns; frames stored with one draw its fallback.
 resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Scope) {
 	for d in decls {
 		if !strings.contains(d.value, "var(") {
@@ -369,14 +360,9 @@ resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Sco
 			continue
 		}
 
-		value, missing, ok := substitute_vars(d.value)
-		if !ok {
-			if missing == "" do warn(sc, d.prop, d.value, "invalid var()", "write var(--name, fallback)")
-			else do warn(sc, d.prop, d.value, strings.concatenate({missing, " has no value: there are no CSS variables"}), strings.concatenate({"give a fallback, var(", missing, ", value), or write the value"}))
-			continue
-		}
-
-		append_math(out, Decl{d.prop, value}, vp)
+		warn(sc, d.prop, d.value, "CSS variables aren't supported yet", "write the value itself, such as #111111 or 16px")
+		value, _, ok := substitute_vars(d.value)
+		if ok do append_math(out, Decl{d.prop, value}, vp)
 	}
 }
 

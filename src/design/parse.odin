@@ -20,6 +20,8 @@ Doc_Parser :: struct {
 	// derived are the reusable texts whose name was made from their old text, so they are named
 	// again after their new one.
 	derived:       map[string]bool,
+	// named are the data-name each kept node's element must have, "" for none.
+	named:         map[string]string,
 	used:          map[string]bool,
 	existing:      map[string]bool,
 	viewport:      Dimensions,
@@ -29,9 +31,9 @@ Doc_Parser :: struct {
 	err:           string,
 	// styles caches the declarations of each element's style attribute.
 	styles:        map[^Html_Node][dynamic]Decl,
-	// bare are the boxes written with no name and no style but text styles: wrappers that
-	// flatten may drop.
-	bare:          map[^Box]bool,
+	// holder is the element whose content is being read: a text alone in it takes its
+	// data-text-id.
+	holder:        ^Html_Node,
 	// lib resolves component tags; without it they are unknown.
 	lib:           ^Library,
 	// old_instances are the instances being replaced, whose overrides an element that names one
@@ -93,20 +95,18 @@ parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 		)
 	}
 	if !utf8.valid_string(src) do return nil, "the HTML is not valid UTF-8"
-	return html_parse_fragment(src), ""
+	return html_parse_fragment(src)
 }
 
 // parse converts a fragment into the children of a box whose context is ctx.
 parse_html :: proc(p: ^Doc_Parser, src: string, ctx: Parent_Ctx) -> ([dynamic]Node, string) {
-	src := src
-	if len(src) <= MAX_HTML_BYTES do src = rewrite_component_tags(src, p.lib)
-	fragment, err := parse_fragment(src)
+	fragment, err := parse_source(src, p.lib)
 	if err != "" do return nil, err
 	if len(p.by_name) > 0 do p.written = written_names(fragment[:])
 
 	// Whatever is written into is taken as positioned: its CSS is not known here.
 	ctx := ctx
-	ctx.positioned, ctx.anchor = true, nil
+	ctx.positioned = true
 	nodes := parse_content(p, fragment[:], ctx, 1, Scope{ws = p.ws, element = "html"})
 	if p.err != "" do return nil, p.err
 	if len(nodes) == 0 {
@@ -191,8 +191,20 @@ parse_content :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, dept
 
 	flush(p, &out, &pending, ctx, depth)
 
-	// Absolutely positioned boxes go after their in-flow siblings, in the order CSS paints them.
-	if !p.stored do slice.stable_sort_by(out[:], proc(a, b: Node) -> bool {return !base_of(a).absolute && base_of(b).absolute})
+	if len(out) > 1 {
+		for n in out {
+			text, ok := n.(^Text)
+			if !ok || text.at != {} do continue
+			warn(
+				sc,
+				"",
+				"",
+				strings.concatenate({"the text \"", preview(plain_text(text), 30), "\" sits beside elements, so it has no layer of its own"}),
+				"put it in its own element, such as a <span> or a <p>",
+			)
+			break
+		}
+	}
 	return out
 }
 
@@ -373,16 +385,13 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 	}
 
 	if position_of(decls) == "absolute" && !ctx.positioned {
-		if a := ctx.anchor; a != nil {
-			// CSS places it against the positioned ancestor, so it becomes that box's child;
-			// text styles still inherit from where it was written.
-			at := a.ctx
-			at.inherit = ctx.inherit
-			for n in parse_element(p, el, at, depth) do append(&a.nodes, n)
-			return nil
-		}
-
-		// Without a positioned ancestor it is placed against its parent box, as the docs say.
+		warn(
+			sc,
+			"position",
+			"absolute",
+			"its parent has no position, so a browser would place it against another box",
+			"give its parent position: relative, or move it",
+		)
 	}
 
 	style := compute_style(tag, decls, ctx, sc)
@@ -397,7 +406,10 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 		st^ = compute_style(tag, decls, ctx, discard_scope())
 	}
 
-	if st.display == "contents" do return parse_content(p, child_nodes(el), ctx, depth, sc)[:]
+	if st.display == "contents" {
+		warn(sc, "display", "contents", "display: contents is not supported", "drop the element and keep its children")
+		return nil
+	}
 
 	if p.depth + depth > MAX_DEPTH {
 		too_deep(p)
@@ -446,18 +458,11 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 			f.slot = strings.trim_space(name)
 		}
 
-		p.bare[f] = name_for(el, "") == "" && only_text_decls(decls) && f.prop == "" && !f.hidden && !slot
 		child_ctx := parser_child_ctx(f, st, ctx)
-		hoisted: ^Anchor
-
-		if child_ctx.positioned {
-			hoisted = new(Anchor)
-			hoisted.ctx = child_ctx
-			child_ctx.anchor = hoisted
-		}
-
+		holder := p.holder
+		p.holder = el
 		f.children = parse_content(p, child_nodes(el), child_ctx, depth + 1, sc)
-		if hoisted != nil do for n in hoisted.nodes do append(&f.children, n)
+		p.holder = holder
 
 		node = f
 	}
@@ -480,7 +485,6 @@ parser_child_ctx :: proc(f: ^Box, st: ^Style, ctx: Parent_Ctx) -> Parent_Ctx {
 	child.inherit = st.inherit
 	child.flow = !style_is_flex(st) && !style_is_grid(st)
 	child.positioned = st.position == "relative" || st.position == "absolute"
-	if !child.positioned do child.anchor = ctx.anchor
 	return child
 }
 
@@ -493,9 +497,10 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 	if old, ok := p.names[id]; ok && p.reusable[id] {
 		switch {
 		case p.derived[id] && (name == "" || name == old):
-			// get_html writes the old name back; it was never chosen, so it follows the text.
 			name = ""
+			p.named[id] = ""
 		case name == "":
+			if old != fallback_name do p.named[id] = old
 			fallback_name = old
 		}
 	}
@@ -508,6 +513,7 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 	}
 
 	if el == nil do return b
+	b.at = el.src
 	if prop, ok := html_attr(el, "data-prop"); ok {
 		prop := strings.trim_space(prop)
 		if valid_name(prop) {
@@ -528,6 +534,24 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 	}
 
 	return b
+}
+
+// inner_id is the id of a node an element holds without being it, kept in its attribute attr.
+inner_id :: proc(p: ^Doc_Parser, el: ^Html_Node, attr: string, k := 0) -> string {
+	if el != nil {
+		if ids, ok := html_attr(el, attr); ok {
+			fields := strings.fields(ids, context.temp_allocator)
+			if k < len(fields) {
+				id := strings.clone(fields[k])
+				if p.reusable[id] && !p.used[id] && p.budget > 0 {
+					p.budget -= 1
+					p.used[id] = true
+					return id
+				}
+			}
+		}
+	}
+	return id_for(p, nil)
 }
 
 id_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
@@ -668,9 +692,9 @@ text_name :: proc(text: string) -> string {
 }
 
 @(private = "file")
-new_text :: proc(p: ^Doc_Parser, in_: Inherited) -> ^Text {
+new_text :: proc(p: ^Doc_Parser, in_: Inherited, holder: ^Html_Node) -> ^Text {
 	t := new(Text)
-	t.id = id_for(p, nil)
+	t.id = inner_id(p, holder, "data-text-id")
 	t.w, t.h = SIZE_HUG, SIZE_HUG
 	t.typography = inherited_typography(in_)
 	t.transform = in_.transform
@@ -702,7 +726,7 @@ text_element :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx
 		return nil
 	}
 
-	t := new_text(p, st.inherit)
+	t := new_text(p, st.inherit, el)
 	t.max_lines = style_max_lines(st)
 	t.no_wrap = st.nowrap && t.max_lines == 0
 	if st.ellipsis do check_ellipsis(st, true, sc)
@@ -721,7 +745,7 @@ anonymous_text :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, dep
 		return nil
 	}
 
-	t := new_text(p, ctx.inherit)
+	t := new_text(p, ctx.inherit, p.holder)
 	fill_text(p, t, nodes, ctx, Scope{ws = p.ws, element = "text"})
 	if plain_text(t) == "" do return nil
 	t.name = text_name(plain_text(t))
@@ -1303,7 +1327,7 @@ is_component_tag :: proc(name: string, lib: ^Library) -> bool {
 
 // rewrite_component_tags marks component tags in src for the HTML parser; quotes, comments and
 // svg content pass through as they are.
-rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
+rewrite_component_tags :: proc(src: string, lib: ^Library, shifts: ^[dynamic]Tag_Shift = nil) -> string {
 	if !strings.contains(src, "<") do return src
 	out: strings.Builder
 	started := false
@@ -1349,8 +1373,10 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 		}
 		strings.write_string(&out, src[kept:i])
 
+		from := strings.builder_len(out)
 		if closing {
 			strings.write_string(&out, "</" + INSTANCE_TAG + ">")
+			if shifts != nil do append(shifts, Tag_Shift{from, strings.builder_len(out), i, tag_end + 1})
 			i = tag_end + 1
 			kept = i
 			continue
@@ -1367,6 +1393,7 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 		strings.write_string(&out, attrs)
 		strings.write_string(&out, ">")
 		if self_closing do strings.write_string(&out, "</" + INSTANCE_TAG + ">")
+		if shifts != nil do append(shifts, Tag_Shift{from, strings.builder_len(out), i, tag_end + 1})
 		i = tag_end + 1
 		kept = i
 	}
@@ -1374,6 +1401,46 @@ rewrite_component_tags :: proc(src: string, lib: ^Library) -> string {
 	if !started do return src
 	strings.write_string(&out, src[kept:])
 	return strings.to_string(out)
+}
+
+// Tag_Shift is a component tag rewritten for the parser: where it is in the rewritten text and
+// where it was written.
+Tag_Shift :: struct {
+	from, to, start, end: int,
+}
+
+// parse_source parses HTML as written, component tags included, with each element's place in src.
+parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string) {
+	if len(src) > MAX_HTML_BYTES do return parse_fragment(src)
+	shifts: [dynamic]Tag_Shift
+	rewritten := rewrite_component_tags(src, lib, &shifts)
+	nodes, err := parse_fragment(rewritten)
+	if err != "" || len(shifts) == 0 do return nodes, err
+
+	at :: proc(shifts: []Tag_Shift, o: int) -> int {
+		k := -1
+		for s, i in shifts {
+			if s.from > o do break
+			k = i
+		}
+		if k < 0 do return o
+		s := shifts[k]
+		switch {
+		case o >= s.to:
+			return o - s.to + s.end
+		case o == s.from:
+			return s.start
+		}
+		return s.end
+	}
+	remap :: proc(n: ^Html_Node, shifts: []Tag_Shift) {
+		if n.type == .Element {
+			n.src = {at(shifts, n.src.start), at(shifts, n.src.open_end), at(shifts, n.src.close_start), at(shifts, n.src.end)}
+		}
+		for c := n.first_child; c != nil; c = c.next_sibling do remap(c, shifts)
+	}
+	for n in nodes do remap(n, shifts[:])
+	return nodes, ""
 }
 
 is_tag_char :: proc(c: byte) -> bool {
@@ -1586,7 +1653,7 @@ slot_content :: proc(
 			p.budget -= 1
 			holder.id = id
 		} else {
-			holder.id = id_for(p, nil)
+			holder.id = inner_id(p, el, "data-slot-ids", len(holders))
 		}
 
 		holder.name = slot_name(name)
@@ -1599,7 +1666,11 @@ slot_content :: proc(
 
 		child_ctx := box_ctx(holder, ctx)
 		child_ctx.inherit = inherited_with(ctx.inherit, holder.text_style)
+		child_ctx.positioned = true
 
+		outer := p.holder
+		p.holder = el
+		defer p.holder = outer
 		holder.children = parse_content(
 			p,
 			groups[name][:],
@@ -1609,7 +1680,6 @@ slot_content :: proc(
 		)
 
 		if p.err != "" do return nil, p.err
-		holder.children = parser_flatten(p, holder, holder.children)
 		append(&holders, holder)
 	}
 

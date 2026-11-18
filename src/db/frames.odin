@@ -165,6 +165,15 @@ write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Chan
 	return rev
 }
 
+frame_rev :: proc(id: i64) -> (i64, bool) {
+	query :: `
+		SELECT rev
+		FROM frames
+		WHERE id = ?`
+
+	return one_int(query, id)
+}
+
 delete_frame :: proc(id: i64) {
 	delete_view :: `
 		DELETE FROM frame_views

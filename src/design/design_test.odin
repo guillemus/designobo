@@ -61,7 +61,7 @@ build_fixture :: proc(t: ^testing.T, f: Fixture, loc := #caller_location) -> Doc
 	if len(warnings) > 0 do testing.fail_now(t, fmt.tprintf("frame styles warned: %v", warnings), loc)
 
 	result: Write_Result
-	doc, result, err = insert_html(doc, Into{parent_id = root_id(f.file_id)}, string(src), nil)
+	doc, result, err = insert_html(doc, Into{parent_id = root_id(f.file_id)}, strings.trim_space(string(src)), nil)
 	ok_or_fail(t, err, loc)
 	expect_warnings(t, result.warnings[:], f.warnings, loc)
 
@@ -129,56 +129,31 @@ test_html_round_trip :: proc(t: ^testing.T) {
 	for f in fixtures() {
 		doc := build_fixture(t, f)
 
-		// What an agent reads, written into a fresh frame, is the same design.
-		src := strings.builder_make()
-		for child in doc.root.children do strings.write_string(&src, must_html(t, doc, base_of(child).id))
+		// What an agent reads, written into a fresh frame, is the same design, byte for byte.
+		root := doc.root.at
+		inner := strings.trim_space(doc.source[root.open_end:root.close_start])
 		fresh, _, err := new_document(f.file_id + 100, f.name, f.styles)
 		ok_or_fail(t, err)
-		again, result, ierr := insert_html(fresh, Into{parent_id = fresh.root.id}, strings.to_string(src), nil)
+		again, result, ierr := insert_html(fresh, Into{parent_id = fresh.root.id}, inner, nil)
 		ok_or_fail(t, ierr)
-
-		testing.expectf(
-			t,
-			len(result.warnings) == 0,
-			"%s: the HTML we write is outside the subset:\n%s",
-			f.name,
-			warning_lines(result.warnings[:]),
-		)
+		expect_warnings(t, result.warnings[:], f.warnings)
 
 		got, want := canonical(t, again), canonical(t, doc)
 		testing.expectf(t, got == want, "%s: round trip changed the design\n got: %s\nwant: %s", f.name, got, want)
 
-		first, second := must_html(t, doc, doc.root.id), must_html(t, again, again.root.id)
-		testing.expectf(
-			t,
-			blank_ids(first) == blank_ids(second),
-			"%s: HTML is not stable:\n%s\n---\n%s",
-			f.name,
-			first,
-			second,
-		)
-
 		// Writing a node's own HTML back in its place changes nothing, ids included.
 		a := must_store(t, doc)
-
 		for child in doc.root.children {
 			id := base_of(child).id
 			h := must_html(t, doc, id)
-			replaced, res, rerr := replace_html(doc, id, h, nil)
-			if rerr != "" {
-				testing.fail_now(t, fmt.tprintf("replace %s: %s", id, rerr))
+			replaced, _, rerr := replace_html(doc, id, h, nil)
+			if rerr != "" do testing.fail_now(t, fmt.tprintf("replace %s: %s", id, rerr))
+			b := must_store(t, replaced)
+			if a != b {
+				k := 0
+				for k < min(len(a), len(b)) && a[k] == b[k] do k += 1
+				testing.expectf(t, false, "%s: replacing %s with its own HTML changed the document at %d:\n%s\n---\n%s", f.name, id, k, a[max(k - 80, 0):min(k + 120, len(a))], b[max(k - 80, 0):min(k + 120, len(b))])
 			}
-
-			testing.expectf(t, len(res.warnings) == 0, "replace %s warned:\n%s", id, warning_lines(res.warnings[:]))
-
-			testing.expectf(
-				t,
-				a == must_store(t, replaced),
-				"%s: replacing %s with its own HTML changed the document\n%s",
-				f.name,
-				id,
-				h,
-			)
 		}
 	}
 }
@@ -547,11 +522,12 @@ test_warnings :: proc(t: ^testing.T) {
 			`<div style="width: calc(100% - 10px)">x</div>`,
 			{"calc(), min(), max() and clamp() take px, rem, vw, vh and numbers"},
 		},
-		{`<div style="color: var(--fg)">x</div>`, {"there are no CSS variables"}},
+		{`<div style="color: var(--fg)">x</div>`, {"CSS variables aren't supported yet"}},
+		{`<div style="color: var(--fg, #111)">x</div>`, {"CSS variables aren't supported yet"}},
 		{`<p style="font-family: 'Comic Sans MS', cursive">x</p>`, {"Comic Sans MS is not a Google Font"}},
 		{`<p style="font-family: Inter; font-weight: 950">x</p>`, {"Inter has no weight 950"}},
 		{`<p>Price <span style="font-size: 24px">$5</span></p>`, {"parts of a text can only differ"}},
-		{`<p>Status: <span style="background: #fee; padding: 2px 6px">late</span></p>`, {"placed on their own line"}},
+		{`<p>Status: <span style="background: #fee; padding: 2px 6px">late</span></p>`, {"placed on their own line", "sits beside elements"}},
 		{`<img alt="x"><div>x</div>`, {"<img> needs a src"}},
 		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute URL"}},
 		{`<input placeholder="Email"><div>x</div>`, {"form controls are not supported"}},
@@ -874,7 +850,7 @@ test_update_styles :: proc(t: ^testing.T) {
 	text := text_named(t, out, "Label")
 	testing.expectf(
 		t,
-		text.color == (Color{0, 0, 255, 255}) && text.font_size == 20 && text.spans[1].color == nil,
+		text.color == (Color{0, 0, 255, 255}) && text.font_size == 20 && text.spans[1].color != nil,
 		"got %+v spans %+v",
 		text.typography,
 		text.spans,
@@ -963,7 +939,7 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 	testing.expectf(
 		t,
 		strings.contains(out, "text-transform: uppercase") &&
-		strings.contains(out, `>Later <span style="font-weight: 700">today</span>`),
+		strings.contains(out, `>Later <b>today</b>`),
 		"get_html lost the transform: %s",
 		out,
 	)
@@ -980,47 +956,35 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 	)
 }
 
-// An absolute element is placed against its nearest positioned ancestor, like CSS, and get_html
-// marks the boxes absolute children are placed against.
+// An absolute element must sit in a positioned parent, so it is placed where a browser would.
 @(test)
 test_absolute_containing_block :: proc(t: ^testing.T) {
-	doc, result := write_into(
+	_, result := write_into(
 		t,
 		new_doc(t),
 		"5-0",
 		`<div data-name="Outer" style="position: relative; width: 240px; height: 160px; padding: 20px"><div data-name="Inner" style="width: 120px; height: 80px"><span data-name="Corner" style="position: absolute; right: 8px; bottom: 8px">x</span></div></div>`,
 	)
+	expect_warnings(t, result.warnings[:], {"its parent has no position"})
 
-	testing.expectf(t, len(result.warnings) == 0, "warnings %v", result.warnings)
-
-	outer := box_named(t, doc, "Outer")
-	corner := base_of(node_named(t, doc, "Corner"))
-
-	testing.expectf(
-		t,
-		len(outer.children) == 2 && base_of(outer.children[1]).name == "Corner" && corner.right == 8.0,
-		"corner is not placed against Outer: %v",
-		outer.children,
-	)
-
-	testing.expect(t, strings.contains(must_html(t, doc, outer.id), "position: relative"))
-
-	// Without a positioned ancestor, it is placed against its parent box.
+	doc: Document
 	doc, result = write_into(
 		t,
 		new_doc(t),
 		"5-0",
-		`<div data-name="Card" style="width: 200px; height: 100px"><span data-name="Badge" style="position: absolute; top: 8px; right: 8px">New</span></div>`,
+		`<div data-name="Card" style="position: relative; width: 200px; height: 100px"><span data-name="Badge" style="position: absolute; top: 8px; right: 8px">New</span></div>`,
 	)
 
 	card := box_named(t, doc, "Card")
+	badge := base_of(node_named(t, doc, "Badge"))
 	testing.expectf(
 		t,
-		len(result.warnings) == 0 && len(card.children) == 1 && base_of(card.children[0]).name == "Badge",
+		len(result.warnings) == 0 && len(card.children) == 1 && badge.absolute && badge.right == 8.0,
 		"warnings %v children %v",
 		result.warnings,
 		card.children,
 	)
+	testing.expect(t, strings.contains(must_html(t, doc, card.id), "position: relative"))
 }
 
 @(test)
@@ -1368,4 +1332,27 @@ test_svg_markup_allowed_list :: proc(t: ^testing.T) {
 		result.warnings[:],
 		{"<style> is not supported", "<text> is not supported", "<image> is not supported"},
 	)
+}
+
+@(test)
+test_malformed_html_is_rejected :: proc(t: ^testing.T) {
+	cases := [][2]string {
+		{"<div><span>x</div>", "line 1, col 13: </div> comes while <span> (line 1, col 6) is still open"},
+		{"<div>\n  <p>x", "line 2, col 3: <p> is never closed"},
+		{"<p>a<div>b</div></p>", "line 1, col 5: <div> can't go in <p>"},
+		{"<div/>", "<div/> does not close itself"},
+		{"</div>", "</div> closes nothing"},
+		{"<br></br>", "</br> closes nothing"},
+		{`<div id="a" id="b"></div>`, "sets id twice"},
+		{"<a><a>x</a></a>", "<a> can't go in <a>"},
+	}
+	for c in cases {
+		_, err := parse_fragment(c[0])
+		testing.expectf(t, strings.contains(err, c[1]), "%q: got %q, want %q", c[0], err, c[1])
+	}
+
+	for ok in ([]string{`<div><img src="x"><br/><svg><path d="M0 0"/></svg></div>`, "<!-- note --><p>a <b>b</b></p>"}) {
+		_, err := parse_fragment(ok)
+		testing.expectf(t, err == "", "%q: %s", ok, err)
+	}
 }
