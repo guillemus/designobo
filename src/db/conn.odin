@@ -13,8 +13,6 @@ import "core:time"
 @(private)
 conn: ^Sqlite
 
-SCHEMA :: #load("schema.sql", string)
-
 Blob :: distinct []u8
 
 // $DESIGNOBO_DB; else build/dev.db for a binary run from a checkout's build/; else the library in
@@ -34,7 +32,11 @@ path :: proc() -> string {
 }
 
 open :: proc(busy_ms := 0) -> bool {
-	p := path()
+	return open_at(path(), busy_ms)
+}
+
+@(private)
+open_at :: proc(p: string, busy_ms := 0) -> bool {
 	if p != ":memory:" {
 		if dir, _ := os.split_path(p); dir != "" do _ = os.make_directory_all(dir)
 	}
@@ -52,7 +54,11 @@ open :: proc(busy_ms := 0) -> bool {
 	exec(`PRAGMA temp_store = MEMORY`)
 	exec(`PRAGMA journal_size_limit = 134217728`)
 	exec(`PRAGMA foreign_keys = ON`)
-	exec(SCHEMA)
+	if !migrate(p, busy_ms) {
+		close()
+		return false
+	}
+
 	return true
 }
 
@@ -165,24 +171,27 @@ bind :: proc(s: ^Stmt, args: ..any) {
 
 // Runs one statement (or, without args, a script of them).
 @(private)
-exec :: proc(sql: string, args: ..any) {
+exec :: proc(sql: string, args: ..any) -> bool {
 	if len(args) == 0 && strings.count(sql, ";") > 1 {
 		err: cstring
 		if sqlite3_exec(conn, strings.clone_to_cstring(sql, context.temp_allocator), nil, nil, &err) != SQLITE_OK {
 			fmt.eprintln("designobo: sql:", err)
+			return false
 		}
 
-		return
+		return true
 	}
 
 	s := prepare(sql, ..args)
-	if s == nil do return
+	if s == nil do return false
+	defer sqlite3_finalize(s)
 
 	if r := sqlite3_step(s); r != SQLITE_DONE && r != SQLITE_ROW {
 		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(conn))
+		return false
 	}
 
-	sqlite3_finalize(s)
+	return true
 }
 
 @(private)

@@ -81,8 +81,8 @@ project_count :: proc() -> int {
 
 create_project :: proc(name: string) -> (project, page: i64) {
 	insert_project :: `
-		INSERT INTO projects (name, created_at, updated_at)
-		VALUES (?, ?, ?)`
+		INSERT INTO projects (name, created_at, updated_at, page)
+		VALUES (?, ?, ?, 0)`
 	insert_page :: `
 		INSERT INTO pages (project, name, position)
 		VALUES (?, 'Page 1', 0)`
@@ -100,8 +100,8 @@ create_project :: proc(name: string) -> (project, page: i64) {
 
 copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 	insert_project :: `
-		INSERT INTO projects (name, created_at, updated_at)
-		SELECT name || ' copy', ?, ?
+		INSERT INTO projects (name, created_at, updated_at, page)
+		SELECT name || ' copy', ?, ?, 0
 		FROM projects
 		WHERE id = ?`
 	insert_page :: `
@@ -118,15 +118,41 @@ copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 }
 
 delete_project :: proc(id: i64) {
+	delete_changes :: `
+		DELETE FROM state_changes
+		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
+	delete_states :: `
+		DELETE FROM states
+		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
 	delete_views :: `
 		DELETE FROM frame_views
 		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
+	delete_frames :: `
+		DELETE FROM frames
+		WHERE page IN (SELECT id FROM pages WHERE project = ?)`
+	delete_pages :: `
+		DELETE FROM pages
+		WHERE project = ?`
+	delete_comments :: `
+		DELETE FROM comments
+		WHERE project = ?`
+	delete_favorite :: `
+		DELETE FROM favorites
+		WHERE project = ?`
 	delete_project :: `
 		DELETE FROM projects
 		WHERE id = ?`
 
+	begin()
+	exec(delete_changes, id)
+	exec(delete_states, id)
 	exec(delete_views, id)
+	exec(delete_frames, id)
+	exec(delete_pages, id)
+	exec(delete_comments, id)
+	exec(delete_favorite, id)
 	exec(delete_project, id)
+	commit()
 }
 
 rename_project :: proc(id: i64, name: string) {

@@ -56,15 +56,29 @@ rename_page :: proc(page: i64, name: string) {
 }
 
 delete_page :: proc(page: i64) {
+	delete_changes :: `
+		DELETE FROM state_changes
+		WHERE frame IN (SELECT id FROM frames WHERE page = ?)`
+	delete_states :: `
+		DELETE FROM states
+		WHERE frame IN (SELECT id FROM frames WHERE page = ?)`
 	delete_views :: `
 		DELETE FROM frame_views
 		WHERE frame IN (SELECT id FROM frames WHERE page = ?)`
+	delete_frames :: `
+		DELETE FROM frames
+		WHERE page = ?`
 	delete_page :: `
 		DELETE FROM pages
 		WHERE id = ?`
 
+	begin()
+	exec(delete_changes, page)
+	exec(delete_states, page)
 	exec(delete_views, page)
+	exec(delete_frames, page)
 	exec(delete_page, page)
+	commit()
 }
 
 move_page :: proc(project, page: i64, to: int) {

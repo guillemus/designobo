@@ -66,8 +66,8 @@ open_comment_counts :: proc(project: i64, allocator := context.allocator) -> map
 
 add_comment :: proc(project, frame: i64, node: string, x, y: f64, body: string) -> i64 {
 	query :: `
-		INSERT INTO comments (project, frame, node, x, y, body, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`
+		INSERT INTO comments (project, frame, node, x, y, body, author, created_at, resolution)
+		VALUES (?, ?, ?, ?, ?, ?, 'you', ?, '')`
 
 	return insert(query, project, frame, node, x, y, body, now_unix())
 }

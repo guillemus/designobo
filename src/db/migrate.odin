@@ -1,0 +1,183 @@
+package db
+
+import "core:c"
+import "core:fmt"
+
+@(private)
+SCHEMA :: #load("schema.sql", string)
+
+@(private, rodata)
+migrations := [?]string{
+	NO_CASCADES,
+}
+
+@(private)
+NO_CASCADES :: `
+	CREATE TABLE projects_new (
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		page INTEGER NOT NULL
+	);
+	INSERT INTO projects_new (id, name, created_at, updated_at, page)
+	SELECT id, name, created_at, updated_at, page
+	FROM projects;
+	DROP TABLE projects;
+	ALTER TABLE projects_new RENAME TO projects;
+
+	CREATE TABLE pages_new (
+		id INTEGER PRIMARY KEY,
+		project INTEGER NOT NULL REFERENCES projects(id),
+		name TEXT NOT NULL,
+		position INTEGER NOT NULL,
+		cam_x REAL,
+		cam_y REAL,
+		zoom REAL
+	);
+	INSERT INTO pages_new (id, project, name, position, cam_x, cam_y, zoom)
+	SELECT id, project, name, position, cam_x, cam_y, zoom
+	FROM pages;
+	DROP TABLE pages;
+	ALTER TABLE pages_new RENAME TO pages;
+	CREATE INDEX pages_project ON pages (project, position);
+
+	CREATE TABLE frames_new (
+		id INTEGER PRIMARY KEY,
+		page INTEGER NOT NULL REFERENCES pages(id),
+		name TEXT NOT NULL,
+		x REAL NOT NULL,
+		y REAL NOT NULL,
+		position INTEGER NOT NULL,
+		html TEXT NOT NULL,
+		next_id INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		rev INTEGER NOT NULL
+	);
+	INSERT INTO frames_new (id, page, name, x, y, position, html, next_id, updated_at, rev)
+	SELECT id, page, name, x, y, position, html, next_id, updated_at, rev
+	FROM frames;
+	DROP TABLE frames;
+	ALTER TABLE frames_new RENAME TO frames;
+	CREATE INDEX frames_list ON frames (page, position, id, name, x, y, rev, next_id);
+
+	CREATE TABLE states_new (
+		frame INTEGER NOT NULL REFERENCES frames(id),
+		name TEXT NOT NULL,
+		position INTEGER NOT NULL,
+		PRIMARY KEY (frame, name)
+	);
+	INSERT INTO states_new (frame, name, position)
+	SELECT frame, name, position
+	FROM states;
+	DROP TABLE states;
+	ALTER TABLE states_new RENAME TO states;
+
+	CREATE TABLE state_changes_new (
+		frame INTEGER NOT NULL,
+		state TEXT NOT NULL,
+		layer TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		key TEXT NOT NULL,
+		value TEXT NOT NULL,
+		PRIMARY KEY (frame, state, layer, kind, key),
+		FOREIGN KEY (frame, state) REFERENCES states(frame, name)
+	);
+	INSERT INTO state_changes_new (frame, state, layer, kind, key, value)
+	SELECT frame, state, layer, kind, key, value
+	FROM state_changes;
+	DROP TABLE state_changes;
+	ALTER TABLE state_changes_new RENAME TO state_changes;
+
+	CREATE TABLE comments_new (
+		id INTEGER PRIMARY KEY,
+		project INTEGER NOT NULL REFERENCES projects(id),
+		frame INTEGER NOT NULL,
+		node TEXT NOT NULL,
+		x REAL NOT NULL,
+		y REAL NOT NULL,
+		body TEXT NOT NULL,
+		author TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		resolved_at INTEGER,
+		resolution TEXT NOT NULL
+	);
+	INSERT INTO comments_new (id, project, frame, node, x, y, body, author, created_at, resolved_at, resolution)
+	SELECT id, project, frame, node, x, y, body, author, created_at, resolved_at, resolution
+	FROM comments;
+	DROP TABLE comments;
+	ALTER TABLE comments_new RENAME TO comments;
+	CREATE INDEX comments_project ON comments (project, created_at);
+
+	CREATE TABLE favorites_new (
+		project INTEGER PRIMARY KEY REFERENCES projects(id),
+		position INTEGER NOT NULL
+	);
+	INSERT INTO favorites_new (project, position)
+	SELECT project, position
+	FROM favorites;
+	DROP TABLE favorites;
+	ALTER TABLE favorites_new RENAME TO favorites;`
+
+@(private)
+steps: []string = migrations[:]
+
+@(private)
+version :: proc() -> int {
+	v, _ := one_int(`PRAGMA user_version`)
+	return int(v)
+}
+
+@(private)
+migrate :: proc(p: string, busy_ms: int) -> bool {
+	if version() == len(steps) && !empty() do return true
+
+	sqlite3_busy_timeout(conn, 10_000)
+	defer sqlite3_busy_timeout(conn, c.int(busy_ms))
+	exec(`PRAGMA foreign_keys = OFF`)
+	defer exec(`PRAGMA foreign_keys = ON`)
+
+	for {
+		if !exec(`BEGIN IMMEDIATE`) do return false
+
+		v := version()
+		if v > len(steps) {
+			rollback()
+			fmt.eprintfln("designobo: %s is at version %d, this build reads up to %d; update designobo", p, v, len(steps))
+			return false
+		}
+
+		if empty() {
+			if !exec(SCHEMA) || !exec(fmt.tprintf("PRAGMA user_version = %d", len(steps))) || !exec(`COMMIT`) {
+				if sqlite3_get_autocommit(conn) == 0 do rollback()
+				fmt.eprintfln("designobo: %s: can't create the library", p)
+				return false
+			}
+			return true
+		}
+
+		if v == len(steps) {
+			rollback()
+			return true
+		}
+
+		if !exec(steps[v]) || !keys_hold() || !exec(fmt.tprintf("PRAGMA user_version = %d", v + 1)) || !exec(`COMMIT`) {
+			if sqlite3_get_autocommit(conn) == 0 do rollback()
+			fmt.eprintfln("designobo: %s: migration %d failed, the library is left at version %d", p, v + 1, v)
+			return false
+		}
+	}
+}
+
+@(private)
+empty :: proc() -> bool {
+	n, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
+	return n == 0
+}
+
+@(private)
+keys_hold :: proc() -> bool {
+	n, _ := one_int(`SELECT count(*) FROM pragma_foreign_key_check`)
+	if n > 0 do fmt.eprintfln("designobo: %d rows point at rows that don't exist", n)
+	return n == 0
+}

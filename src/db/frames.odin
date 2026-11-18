@@ -143,6 +143,9 @@ write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Chan
 		SET page = excluded.page, name = excluded.name, x = excluded.x, y = excluded.y,
 			position = excluded.position, html = excluded.html, next_id = excluded.next_id,
 			updated_at = excluded.updated_at, rev = excluded.rev`
+	delete_changes :: `
+		DELETE FROM state_changes
+		WHERE frame = ?`
 	delete_states :: `
 		DELETE FROM states
 		WHERE frame = ?`
@@ -159,6 +162,7 @@ write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Chan
 	exec(upsert, f.id, f.page, f.name, f.x, f.y, f.position, html, f.next_id, now_unix(), rev)
 	if !changed && kept do return rev
 
+	exec(delete_changes, f.id)
 	exec(delete_states, f.id)
 	for name, i in states do exec(insert_state, f.id, name, i)
 	for r in rows do exec(insert_change, f.id, r.owner, r.layer, r.kind, r.key, r.value)
@@ -175,6 +179,12 @@ frame_rev :: proc(id: i64) -> (i64, bool) {
 }
 
 delete_frame :: proc(id: i64) {
+	delete_changes :: `
+		DELETE FROM state_changes
+		WHERE frame = ?`
+	delete_states :: `
+		DELETE FROM states
+		WHERE frame = ?`
 	delete_view :: `
 		DELETE FROM frame_views
 		WHERE frame = ?`
@@ -182,6 +192,8 @@ delete_frame :: proc(id: i64) {
 		DELETE FROM frames
 		WHERE id = ?`
 
+	exec(delete_changes, id)
+	exec(delete_states, id)
 	exec(delete_view, id)
 	exec(delete_frame, id)
 }

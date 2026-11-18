@@ -97,10 +97,13 @@ run = [
 ]
 
 [tasks.test]
-description = "Run the design engine's tests"
+description = "Run the design engine's and the library's tests"
+depends = ["sqlite"]
 run = [
   "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/design-test",
+  "odin build src/db -build-mode:test -out:build/db-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false",
+  "./build/db-test",
 ]
 
 # The CSS test: every fixture in tests/css drawn by the app's renderer and by Chrome, compared
