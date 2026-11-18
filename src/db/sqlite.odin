@@ -13,11 +13,14 @@ SQLITE_OK :: 0
 SQLITE_ROW :: 100
 SQLITE_DONE :: 101
 SQLITE_NULL :: 5
+SQLITE_OPEN_READONLY :: 0x1
 SQLITE_TRANSIENT := rawptr(~uintptr(0))
 
 @(default_calling_convention = "c")
 foreign sqlite {
 	sqlite3_open :: proc(filename: cstring, db: ^^Sqlite) -> c.int ---
+	sqlite3_open_v2 :: proc(filename: cstring, db: ^^Sqlite, flags: c.int, vfs: cstring) -> c.int ---
+	sqlite3_threadsafe :: proc() -> c.int ---
 	sqlite3_close :: proc(db: ^Sqlite) -> c.int ---
 	sqlite3_errmsg :: proc(db: ^Sqlite) -> cstring ---
 	sqlite3_exec :: proc(db: ^Sqlite, sql: cstring, cb: rawptr, arg: rawptr, err: ^cstring) -> c.int ---

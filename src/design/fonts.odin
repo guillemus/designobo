@@ -68,10 +68,12 @@ read_fonts :: proc() {
 }
 
 @(private = "file")
-custom_fonts: map[string]Font
+custom_fonts: ^map[string]Font
 
 lookup_font :: proc(family: string) -> (Font, bool) {
-	if font, ok := custom_fonts[lower(family)]; ok do return font, true
+	if fonts := sync.atomic_load_explicit(&custom_fonts, .Acquire); fonts != nil {
+		if font, ok := fonts[lower(family)]; ok do return font, true
+	}
 	return lookup_google_font(family)
 }
 
@@ -90,12 +92,21 @@ register_font :: proc(font: Font) {
 	f.weights = slice.clone(font.weights)
 	f.italics = slice.clone(font.italics)
 	f.wght = slice.clone(font.wght)
-	custom_fonts[lower(f.family)] = f
+
+	next := new(map[string]Font)
+	next^ = make(map[string]Font)
+	if old := sync.atomic_load_explicit(&custom_fonts, .Acquire); old != nil {
+		for k, v in old do next[k] = v
+	}
+	next[lower(f.family)] = f
+	sync.atomic_store_explicit(&custom_fonts, next, .Release)
 }
 
 custom_font_families :: proc(allocator := context.allocator) -> [dynamic]string {
 	out := make([dynamic]string, allocator)
-	for _, f in custom_fonts do append(&out, f.family)
+	if fonts := sync.atomic_load_explicit(&custom_fonts, .Acquire); fonts != nil {
+		for _, f in fonts do append(&out, f.family)
+	}
 	slice.sort(out[:])
 	return out
 }

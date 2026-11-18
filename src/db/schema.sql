@@ -111,12 +111,3 @@ CREATE TABLE favorites (
     project INTEGER PRIMARY KEY REFERENCES projects(id),
     position INTEGER NOT NULL
 );
-
-CREATE TABLE frame_views (
-    frame INTEGER PRIMARY KEY REFERENCES frames(id),
-    version INTEGER NOT NULL,
-    fonts INTEGER NOT NULL,
-    names INTEGER NOT NULL,
-    deps BLOB NOT NULL,
-    bytes BLOB NOT NULL
-);

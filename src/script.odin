@@ -344,6 +344,7 @@ run :: proc(s: string) {
 			}
 		}
 		if !found do say("no project %q", arg)
+		if found do settle(60)
 
 	case "page":
 		found := false
@@ -353,6 +354,7 @@ run :: proc(s: string) {
 			break
 		}
 		if !found do say("no page %q", arg)
+		if found do settle(60)
 	case "select":
 		select_only(..strings.split(arg, ",", frame_alloc()))
 
@@ -576,7 +578,7 @@ say_memory :: proc() {
 		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
 	}
 	arena(&lines, "designs arena", &app.designs_arena)
-	arena(&lines, "views arena", &app.views_arena)
+	if app.views_arena != nil do arena(&lines, "views arena", app.views_arena)
 	arena(&lines, "states arena", &app.states_arena)
 	arena(&lines, "shown arena", &app.shown_arena)
 	arena(&lines, "comments arena", &app.comments_arena)

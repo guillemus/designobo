@@ -62,9 +62,6 @@ delete_page :: proc(page: i64) {
 	delete_states :: `
 		DELETE FROM states
 		WHERE frame IN (SELECT id FROM frames WHERE page = ?)`
-	delete_views :: `
-		DELETE FROM frame_views
-		WHERE frame IN (SELECT id FROM frames WHERE page = ?)`
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page = ?`
@@ -75,7 +72,6 @@ delete_page :: proc(page: i64) {
 	begin()
 	exec(delete_changes, page)
 	exec(delete_states, page)
-	exec(delete_views, page)
 	exec(delete_frames, page)
 	exec(delete_page, page)
 	commit()

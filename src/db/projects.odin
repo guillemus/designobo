@@ -124,9 +124,6 @@ delete_project :: proc(id: i64) {
 	delete_states :: `
 		DELETE FROM states
 		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
-	delete_views :: `
-		DELETE FROM frame_views
-		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page IN (SELECT id FROM pages WHERE project = ?)`
@@ -146,7 +143,6 @@ delete_project :: proc(id: i64) {
 	begin()
 	exec(delete_changes, id)
 	exec(delete_states, id)
-	exec(delete_views, id)
 	exec(delete_frames, id)
 	exec(delete_pages, id)
 	exec(delete_comments, id)

@@ -142,6 +142,36 @@ load_stored :: proc(s: Stored_Frame, lib: ^Library) -> (Document, string) {
 	return doc, err
 }
 
+frame_card :: proc(head: string) -> (w, h: f64, background: string) {
+	w, h = DEFAULT_FRAME_W, DEFAULT_FRAME_H
+	start := strings.index_byte(head, '<')
+	if start < 0 do return
+	end := tag_close(head, start + 1)
+	if end < 0 do return
+	tag := head[start:end + 1]
+
+	side :: proc(raw: string, fallback: f64) -> f64 {
+		v, ok := css_number(strings.trim_suffix(strings.trim_space(raw), "px"))
+		return ok && v >= 1 && v <= MAX_FRAME_SIDE ? v : fallback
+	}
+
+	if raw, ok := tag_value(tag, "data-width"); ok do w = side(raw, w)
+	if raw, ok := tag_value(tag, "data-height"); ok do h = side(raw, h)
+
+	style, _ := tag_value(tag, "style")
+	for decl in parse_style_attr(style) {
+		switch decl.prop {
+		case "width":
+			w = side(decl.value, w)
+		case "height":
+			h = side(decl.value, h)
+		case "background", "background-color":
+			background = decl.value
+		}
+	}
+	return
+}
+
 card_side :: proc(el: ^Html_Node, attr: string, fallback: f64) -> f64 {
 	raw, _ := html_attr(el, attr)
 	if v, ok := css_number(raw); ok && v >= 1 && v <= MAX_FRAME_SIDE do return v

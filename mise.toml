@@ -36,11 +36,11 @@ run = "lib/build.sh"
 
 [tasks.sqlite]
 description = "Compile the vendored SQLite into build/lib/libsqlite3.a"
-sources = ["vendor/sqlite/sqlite3.c", "vendor/sqlite/sqlite3.h"]
+sources = ["vendor/sqlite/sqlite3.c", "vendor/sqlite/sqlite3.h", "mise.toml"]
 outputs = ["build/lib/libsqlite3.a"]
 run = [
   "mkdir -p build/lib",
-  "clang -O2 -mmacosx-version-min=13.0 -c vendor/sqlite/sqlite3.c -o build/sqlite3.o -DSQLITE_THREADSAFE=0 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE",
+  "clang -O2 -mmacosx-version-min=13.0 -c vendor/sqlite/sqlite3.c -o build/sqlite3.o -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE",
   "rm -f build/lib/libsqlite3.a",
   "ar rcs build/lib/libsqlite3.a build/sqlite3.o",
   "rm build/sqlite3.o",
@@ -74,7 +74,7 @@ run = "tools/dev.sh"
 [tasks.seed]
 description = "Refill the development library with the test designs"
 depends = ["build"]
-run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm && ./build/designobo seed"
+run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm build/dev.db.views build/dev.db.views-wal build/dev.db.views-shm && ./build/designobo seed"
 
 [tasks.run]
 description = "Build and open the app on your real library"

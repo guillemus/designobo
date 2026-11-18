@@ -282,7 +282,7 @@ memory_lines :: proc(lines: ^[dynamic]r.Mem_Line, allocator: runtime.Allocator) 
 		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
 	}
 	arena(lines, "designs arena", &app.designs_arena)
-	arena(lines, "views arena", &app.views_arena)
+	if app.views_arena != nil do arena(lines, "views arena", app.views_arena)
 	arena(lines, "states arena", &app.states_arena)
 	arena(lines, "shown arena", &app.shown_arena)
 	arena(lines, "comments arena", &app.comments_arena)

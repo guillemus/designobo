@@ -1,5 +1,7 @@
 package db
 
+import "core:c"
+
 Frame :: struct {
 	id, page:      i64,
 	name:          string,
@@ -96,6 +98,45 @@ frame_html :: proc(id: i64, allocator := context.allocator) -> (string, bool) {
 	return col_text(s, 0, allocator), true
 }
 
+Frame_Stored :: struct {
+	html:    string,
+	next_id: int,
+	rev:     i64,
+	name:    string,
+}
+
+frame_stored :: proc(id: i64, allocator := context.allocator) -> (Frame_Stored, bool) {
+	query :: `
+		SELECT html, next_id, rev, name
+		FROM frames
+		WHERE id = ?`
+
+	s := prepare(query, id)
+	defer sqlite3_finalize(s)
+	if sqlite3_step(s) != SQLITE_ROW do return {}, false
+	return Frame_Stored {
+			html = col_text(s, 0, allocator),
+			next_id = int(col_int(s, 1)),
+			rev = col_int(s, 2),
+			name = col_text(s, 3, allocator),
+		},
+		true
+}
+
+frame_head :: proc(id: i64, n: int, allocator := context.allocator) -> string {
+	b: ^Blob_Handle
+	if sqlite3_blob_open(conn, "main", "frames", "html", id, 0, &b) != SQLITE_OK {
+		sqlite3_blob_close(b)
+		return ""
+	}
+	defer sqlite3_blob_close(b)
+
+	size := min(n, int(sqlite3_blob_bytes(b)))
+	out := make([]u8, size, allocator)
+	if sqlite3_blob_read(b, raw_data(out), c.int(size), 0) != SQLITE_OK do return ""
+	return string(out)
+}
+
 frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
 	query :: `
 		SELECT g.project, f.page
@@ -185,16 +226,12 @@ delete_frame :: proc(id: i64) {
 	delete_states :: `
 		DELETE FROM states
 		WHERE frame = ?`
-	delete_view :: `
-		DELETE FROM frame_views
-		WHERE frame = ?`
 	delete_frame :: `
 		DELETE FROM frames
 		WHERE id = ?`
 
 	exec(delete_changes, id)
 	exec(delete_states, id)
-	exec(delete_view, id)
 	exec(delete_frame, id)
 }
 

@@ -145,14 +145,13 @@ fill :: proc() {
 	exec(`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev) VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1)`)
 	exec(`INSERT INTO states (frame, name, position) VALUES (3, 'hover', 0)`)
 	exec(`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (3, 'hover', '3-1', 'css', 'color', 'red')`)
-	exec(`INSERT INTO frame_views (frame, version, fonts, names, deps, bytes) VALUES (3, 1, 0, 0, x'00', x'00')`)
 	exec(`INSERT INTO comments (project, frame, node, x, y, body, author, created_at, resolution) VALUES (1, 3, '', 0, 0, 'hi', 'you', 0, '')`)
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 }
 
 @(private = "file")
 left :: proc() -> i64 {
-	n, _ := one_int(`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes) + (SELECT count(*) FROM frame_views)`)
+	n, _ := one_int(`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes)`)
 	return n
 }
 

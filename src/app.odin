@@ -69,7 +69,8 @@ App :: struct {
 	outside_version: i64,
 	views_out:       [dynamic]db.View,
 	views_of:        [dynamic]View_Of,
-	views_arena:     virtual.Arena,
+	views_arena:     ^virtual.Arena,
+	views_bytes:     int,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:            bool,
 }
@@ -141,6 +142,7 @@ design_alloc :: proc() -> runtime.Allocator {
 // load_project_designs reads the open project's frames afresh, dropping what was read before.
 load_project_designs :: proc(project: i64) {
 	app.frames = {}
+	loader_reset()
 	context.allocator = ar.reset(&app.designs_arena)
 	app.designs = project != 0 ? load_designs(project) : nil
 	page_frames()
@@ -165,12 +167,7 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 	p := app.designs
 	state := app.shown[f.id]
 	plain := state == "" && !ghost
-	root := r.Frame_Root {
-		id   = key,
-		name = f.name,
-		x    = f.x,
-		y    = f.y,
-	}
+	root := frame_root(f, key)
 
 	if plain && own && !detail && !app.bare && !drawn_in_full(key) && draw_stub(p, f, root) do return
 	if plain && draw_view(p, f, root) do return
@@ -195,11 +192,20 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 
 	i := r.put_frame(doc, root)
 	deps, named := view_deps(p, f, &rec, frame_alloc())
+	frame_drawn(p, f, key, i, deps, named, plain)
+}
+
+frame_root :: proc(f: ^Design, key: string) -> r.Frame_Root {
+	return {id = key, name = f.name, x = f.x, y = f.y}
+}
+
+frame_drawn :: proc(p: ^Designs, f: ^Design, key: string, i: int, deps: [][2]i64, named, plain: bool) {
 	f.drawn = make([]i64, len(deps), design_alloc())
 	for dep, k in deps do f.drawn[k] = dep[0]
 
 	if !plain || app.bare || deps_edited(p, deps) do return
-	va := virtual.arena_allocator(&app.views_arena)
+	if app.views_arena == nil do app.views_arena = new(virtual.Arena, runtime.heap_allocator())
+	va := virtual.arena_allocator(app.views_arena)
 	if app.views_out == nil {
 		app.views_out = make([dynamic]db.View, va)
 		app.views_of = make([dynamic]View_Of, va)
@@ -213,6 +219,7 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 		bytes   = r.frame_encode(i, va),
 	}
 	append(&app.views_out, view)
+	app.views_bytes += len(view.bytes)
 	append(&app.views_of, View_Of{strings.clone(key, va), r.st.frames[i].uid})
 }
 
@@ -253,18 +260,62 @@ deps_edited :: proc(p: ^Designs, deps: [][2]i64) -> bool {
 
 LOAD_MS :: 8
 
-// load_frames draws in full the stubs the renderer showed and wants, the ones nearest the middle
-// of the screen first for a few ms each loop, and the selected ones, which then stay in full.
+FRAME_HEAD :: 4096
+
+place_frame :: proc(f: ^Design) {
+	key := frame_key(f.id)
+	root := frame_root(f, key)
+	if !app.bare && draw_stub(app.designs, f, root) do return
+	if loader_can_parse(f) && place_card(f, root) do return
+	draw_frame(f)
+}
+
+place_card :: proc(f: ^Design, root: r.Frame_Root) -> bool {
+	context.allocator = frame_alloc()
+	head := db.frame_head(f.id, FRAME_HEAD)
+	if head == "" do return false
+
+	w, h, background := d.frame_card(head)
+	fill := r.Color{255, 255, 255, 255}
+	if c, ok := r.parse_color(background); ok && background != "" do fill = c
+	return r.put_card(f32(w), f32(h), fill, root)
+}
+
+// load_frames fills in the stubs the renderer showed and wants, the ones nearest the middle of the
+// screen first: from kept views for a few ms each loop, else read by the parse threads and put in
+// as they finish. The selected ones are drawn here and stay in full.
 load_frames :: proc() {
 	if app.designs == nil do return
 
 	hold_names(app.designs, true)
 	defer hold_names(app.designs, false)
 	t0 := r.real_ms()
+	p := app.designs
+	loader_install(p, t0)
+
+	parse := make([dynamic]i64, frame_alloc())
 	for key in r.take_wanted(frame_alloc()) {
-		if r.real_ms() - t0 > LOAD_MS do break
-		if r.frame_is_stub(r.frame_slot(key)) do draw_in_full(key, true)
+		i := r.frame_slot(key)
+		if !r.frame_is_stub(i) do continue
+		f := find_design(p, key_frame(key))
+		if f == nil || f.page != app.page do continue
+
+		if !loader_can_parse(f) {
+			if r.real_ms() - t0 <= LOAD_MS do draw_in_full(key, true)
+			continue
+		}
+
+		if f.id not_in load.no_view {
+			if r.real_ms() - t0 > LOAD_MS do continue
+			if draw_view(p, f, frame_root(f, key)) {
+				r.frame_set_lazy(r.frame_slot(key), true)
+				continue
+			}
+			load.no_view[f.id] = true
+		}
+		append(&parse, f.id)
 	}
+	loader_request(p, parse[:])
 
 	for id in app.selection {
 		ref, ok := r.st.node_ids[id]
@@ -307,10 +358,19 @@ views_flush :: proc() {
 		i := r.frame_slot(of.key)
 		if i >= 0 && r.st.frames[i].uid == of.uid && !r.st.frames[i].dirty do r.view_set_root(v.bytes, i)
 	}
-	db.put_views(app.views_out[:])
+
+	batch := View_Batch{app.views_arena, app.views_out[:], app.views_bytes}
 	app.views_out = nil
 	app.views_of = nil
-	ar.reset(&app.views_arena)
+	app.views_arena = nil
+	app.views_bytes = 0
+
+	if loader_ready() {
+		views_send(batch)
+	} else {
+		db.put_views(batch.views)
+		batch_free(batch)
+	}
 }
 
 // redraw draws again the page's frames of files and those placing them, however deep.
@@ -433,7 +493,7 @@ open_page :: proc(page: i64) {
 	page_frames()
 
 	hold_names(app.designs, true)
-	for f in app.frames do draw_frame(f)
+	for f in app.frames do place_frame(f)
 	hold_names(app.designs, false)
 
 	cam: [3]f64
@@ -864,7 +924,7 @@ reload_page :: proc() {
 	if diff.order {
 		clear_scene()
 		hold_names(app.designs, true)
-		for f in app.frames do draw_frame(f)
+		for f in app.frames do place_frame(f)
 		hold_names(app.designs, false)
 	} else if diff.names {
 		hold_names(app.designs, true)

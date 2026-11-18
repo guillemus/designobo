@@ -9,6 +9,7 @@ SCHEMA :: #load("schema.sql", string)
 @(private, rodata)
 migrations := [?]string{
 	NO_CASCADES,
+	VIEWS_APART,
 }
 
 @(private)
@@ -118,6 +119,9 @@ NO_CASCADES :: `
 	FROM favorites;
 	DROP TABLE favorites;
 	ALTER TABLE favorites_new RENAME TO favorites;`
+
+@(private)
+VIEWS_APART :: `DROP TABLE frame_views`
 
 @(private)
 steps: []string = migrations[:]

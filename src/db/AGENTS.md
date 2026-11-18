@@ -29,4 +29,7 @@ old rev. `write_frame` bumps it when HTML, name, next id or states may have chan
 
 `frame_views` caches each frame's drawn scene with the revs it was drawn from; it's used only
 while they all match, else redrawn. Its root node holds the frame's box, so `get_view_head`
-places a frame without loading the rest.
+places a frame without loading the rest. It lives in its own file, `<library>.views`, so a
+background thread can write it without taking the library's write lock or changing its
+`data_version`, which is how the app notices writes from the CLI. Rows of deleted frames go the
+first time a thread writes views.

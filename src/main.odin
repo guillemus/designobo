@@ -93,7 +93,8 @@ main :: proc() {
 			len(r.host.image_requests) > 0 ||
 			r.decode_pending() > 0 ||
 			len(r.host.font_requests) > 0 ||
-			len(r.host.file_requests) > 0
+			len(r.host.file_requests) > 0 ||
+			loader_pending()
 		wait := !ui.busy && !script_running() && settle == 0 && !r.st.dirty && !pending && script.tail == 0
 		if settle > 0 do settle -= 1
 
@@ -178,6 +179,8 @@ main :: proc() {
 	record_stop()
 	save_camera_now()
 	end_text_edit()
+	views_flush()
+	loader_stop()
 	db.close()
 
 	if script.failed do os.exit(1)

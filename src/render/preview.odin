@@ -280,6 +280,15 @@ put_stub :: proc(n: Node, kids: bool, root: Frame_Root) -> bool {
 	return true
 }
 
+put_card :: proc(w, h: f32, fill: Color, root: Frame_Root) -> bool {
+	n: Node
+	n.box = {0, 0, w, h}
+	n.bounds = n.box
+	n.fill = fill
+	n.fill_kind = .Solid
+	return put_stub(n, true, root)
+}
+
 @(private = "file")
 previews_strip :: proc() {
 	for i in 0 ..< len(st.frames) {

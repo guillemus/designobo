@@ -31,6 +31,7 @@ Design :: struct {
 	uses:     [dynamic]i64,
 	named:    bool,
 	drawn:    []i64,
+	sync:     bool,
 }
 
 Read_State :: enum {

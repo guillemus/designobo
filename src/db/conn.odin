@@ -1,5 +1,6 @@
 package db
 
+import "base:runtime"
 import "core:c"
 import "core:fmt"
 import "core:os"
@@ -10,8 +11,11 @@ import "core:time"
 // file is a copy of everything. A frame is its design, the HTML of its default look with its
 // layer ids, plus rows for its states (src/design/stored.odin).
 
-@(private)
+@(private, thread_local)
 conn: ^Sqlite
+
+@(private)
+library: string
 
 Blob :: distinct []u8
 
@@ -46,6 +50,7 @@ open_at :: proc(p: string, busy_ms := 0) -> bool {
 		return false
 	}
 
+	library = strings.clone(p, runtime.heap_allocator())
 	if busy_ms > 0 do sqlite3_busy_timeout(conn, c.int(busy_ms))
 	incremental()
 	exec(`PRAGMA journal_mode = WAL`)
@@ -71,6 +76,31 @@ incremental :: proc() {
 	if tables > 0 do exec(`VACUUM`)
 }
 
+can_share :: proc() -> bool {
+	return sqlite3_threadsafe() != 0 && library != "" && library != ":memory:"
+}
+
+open_reader :: proc() -> bool {
+	file := strings.clone_to_cstring(library, context.temp_allocator)
+	if sqlite3_open_v2(file, &conn, SQLITE_OPEN_READONLY, nil) != SQLITE_OK {
+		fmt.eprintln("designobo: can't read", library, sqlite3_errmsg(conn))
+		sqlite3_close(conn)
+		conn = nil
+		return false
+	}
+
+	sqlite3_busy_timeout(conn, 2000)
+	return true
+}
+
+read_begin :: proc() {
+	exec(`BEGIN`)
+}
+
+read_end :: proc() {
+	exec(`COMMIT`)
+}
+
 reclaim :: proc() {
 	free, _ := one_int(`PRAGMA freelist_count`)
 	pages, _ := one_int(`PRAGMA page_count`)
@@ -82,10 +112,7 @@ reclaim :: proc() {
 }
 
 close :: proc() {
-	if view_stmt != nil do sqlite3_finalize(view_stmt)
-	view_stmt = nil
-	if head_stmt != nil do sqlite3_finalize(head_stmt)
-	head_stmt = nil
+	views_close()
 	if conn != nil do sqlite3_close(conn)
 	conn = nil
 }
@@ -128,10 +155,15 @@ next_rev :: proc() -> i64 {
 
 @(private)
 prepare :: proc(sql: string, args: ..any) -> ^Stmt {
+	return prepare_on(conn, sql, ..args)
+}
+
+@(private)
+prepare_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> ^Stmt {
 	s: ^Stmt
 
-	if sqlite3_prepare_v2(conn, raw_data(sql), c.int(len(sql)), &s, nil) != SQLITE_OK {
-		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(conn))
+	if sqlite3_prepare_v2(on, raw_data(sql), c.int(len(sql)), &s, nil) != SQLITE_OK {
+		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(on))
 		return nil
 	}
 
@@ -172,9 +204,14 @@ bind :: proc(s: ^Stmt, args: ..any) {
 // Runs one statement (or, without args, a script of them).
 @(private)
 exec :: proc(sql: string, args: ..any) -> bool {
+	return exec_on(conn, sql, ..args)
+}
+
+@(private)
+exec_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> bool {
 	if len(args) == 0 && strings.count(sql, ";") > 1 {
 		err: cstring
-		if sqlite3_exec(conn, strings.clone_to_cstring(sql, context.temp_allocator), nil, nil, &err) != SQLITE_OK {
+		if sqlite3_exec(on, strings.clone_to_cstring(sql, context.temp_allocator), nil, nil, &err) != SQLITE_OK {
 			fmt.eprintln("designobo: sql:", err)
 			return false
 		}
@@ -182,12 +219,12 @@ exec :: proc(sql: string, args: ..any) -> bool {
 		return true
 	}
 
-	s := prepare(sql, ..args)
+	s := prepare_on(on, sql, ..args)
 	if s == nil do return false
 	defer sqlite3_finalize(s)
 
 	if r := sqlite3_step(s); r != SQLITE_DONE && r != SQLITE_ROW {
-		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(conn))
+		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(on))
 		return false
 	}
 

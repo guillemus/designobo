@@ -50,6 +50,9 @@ prepare() {
 	mkdir -p "$dir"
 	sqlite3 "${PROFILE_DB:-build/dev.db}" ".backup $dir/library.db"
 	sqlite3 "$dir/library.db" "DELETE FROM prefs WHERE key = 'project'"
+	if [[ -f ${PROFILE_DB:-build/dev.db}.views ]]; then
+		sqlite3 "${PROFILE_DB:-build/dev.db}.views" ".backup $dir/library.db.views"
+	fi
 	steps=$(
 		IFS=';'
 		echo "$*"
