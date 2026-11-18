@@ -118,6 +118,11 @@ run = [
   "./build/css-test {{arg(name='args', var=true, default='')}}",
 ]
 
+[tasks.motion]
+description = "Open the animation viewer, or render a scene's frames"
+depends = ["libs", "msl"]
+run = "tools/motion/run.sh"
+
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
 [tasks.link]
 description = "Link ~/.local/bin/designobo to build/designobo"

@@ -146,9 +146,16 @@ face_request :: proc(id: int) {
 	f.state = .Loading
 	file := &st.files[f.file]
 
-	if file.state == .Idle {
+	switch file.state {
+	case .Idle:
 		file.state = .Loading
 		host_font_file(i32(f.file))
+	case .Ready:
+		face_open(id)
+		fonts_changed()
+	case .Failed:
+		f.state = .Failed
+	case .Loading:
 	}
 }
 
