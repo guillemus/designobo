@@ -761,9 +761,10 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 			let half_texel = 0.5 / slot_size(v.kinds.z);
 			let inside = clamp(uv, max(lo, vec2f(0.0)) + half_texel, min(hi, vec2f(1.0)) - half_texel);
 			fill = sample_slot(v.kinds.z, inside, uv_dx, uv_dy);
-			if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
-				fill = vec4f(0.0);
-			}
+			let px = vec2f(length(vec2f(uv_dx.x, uv_dy.x)), length(vec2f(uv_dx.y, uv_dy.y)));
+			let in_lo = select(vec2f(1.0), clamp(uv / px + 0.5, vec2f(0.0), vec2f(1.0)), lo < vec2f(0.0));
+			let in_hi = select(vec2f(1.0), clamp((1.0 - uv) / px + 0.5, vec2f(0.0), vec2f(1.0)), hi > vec2f(1.0));
+			fill *= in_lo.x * in_lo.y * in_hi.x * in_hi.y;
 		}
 		color = fill * coverage(d);
 		let stroke_width = v.params.y;

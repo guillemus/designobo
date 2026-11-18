@@ -45,6 +45,7 @@ rect_intersect :: proc(a, b: Rect) -> Rect {
 }
 
 draw_scene :: proc(view: Rect) {
+	zone("draw scene")
 	solo := -1
 	if len(st.solo) > 0 {
 		if ref, ok := st.node_ids[string(st.solo[:])]; ok {
@@ -510,6 +511,9 @@ push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Fram
 				inst.meta[2] = batch_slot(&st.batch, img.texture)
 				inst.meta[1] = u8(Instance_Fill.Image)
 				inst.uv = fit_uv(n.fit, n.image_pos, n.box.w, n.box.h, img.w, img.h)
+				if !batch_rotated(&st.batch) {
+					snap_image(&inst, img.w, img.h)
+				}
 				ready = true
 			}
 		}

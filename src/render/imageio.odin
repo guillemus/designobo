@@ -27,6 +27,8 @@ foreign corefoundation {
 	CFNumberCreate :: proc(alloc: rawptr, type: c.long, value: rawptr) -> CFTypeRef ---
 	CFDictionaryCreate :: proc(alloc: rawptr, keys: [^]CFTypeRef, values: [^]CFTypeRef, n: c.long, key_cb: rawptr, value_cb: rawptr) -> CFTypeRef ---
 	CFRelease :: proc(ref: CFTypeRef) ---
+	CFDictionaryGetValue :: proc(dict: CFTypeRef, key: CFTypeRef) -> CFTypeRef ---
+	CFNumberGetValue :: proc(num: CFTypeRef, type: c.long, value: rawptr) -> b8 ---
 }
 
 @(default_calling_convention = "c")
@@ -47,16 +49,22 @@ foreign imageio {
 	kCGImageSourceCreateThumbnailFromImageAlways: CFTypeRef
 	kCGImageSourceThumbnailMaxPixelSize: CFTypeRef
 	kCGImageSourceCreateThumbnailWithTransform: CFTypeRef
+	kCGImagePropertyPixelWidth: CFTypeRef
+	kCGImagePropertyPixelHeight: CFTypeRef
+	kCGImagePropertyOrientation: CFTypeRef
+	kCGImagePropertyDPIWidth: CFTypeRef
+	CGImageSourceCopyPropertiesAtIndex :: proc(src: CFTypeRef, index: c.size_t, options: CFTypeRef) -> CFTypeRef ---
 	CGImageSourceCreateWithData :: proc(data: CFTypeRef, options: CFTypeRef) -> CFTypeRef ---
 	CGImageSourceCreateThumbnailAtIndex :: proc(src: CFTypeRef, index: c.size_t, options: CFTypeRef) -> CGImageRef ---
 	CGImageSourceCreateImageAtIndex :: proc(src: CFTypeRef, index: c.size_t, options: CFTypeRef) -> CGImageRef ---
 }
 
 K_CF_NUMBER_INT :: 9
+K_CF_NUMBER_DOUBLE :: 13
 K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST :: 1
 K_CG_BITMAP_BYTE_ORDER_32_BIG :: 4 << 12
 
-image_size :: proc(bytes: []u8) -> (w, h: int, ok: bool) {
+image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
 	if len(bytes) == 0 do return
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
 	if data == nil do return
@@ -64,16 +72,29 @@ image_size :: proc(bytes: []u8) -> (w, h: int, ok: bool) {
 	src := CGImageSourceCreateWithData(data, nil)
 	if src == nil do return
 	defer CFRelease(src)
-	image := CGImageSourceCreateImageAtIndex(src, 0, nil)
-	if image == nil do return
-	defer CGImageRelease(image)
+	props := CGImageSourceCopyPropertiesAtIndex(src, 0, nil)
+	if props == nil do return
+	defer CFRelease(props)
 
-	w, h = int(CGImageGetWidth(image)), int(CGImageGetHeight(image))
-	return w, h, w > 0 && h > 0
+	number :: proc(props, key: CFTypeRef) -> f64 {
+		v: f64
+		if n := CFDictionaryGetValue(props, key); n != nil && CFNumberGetValue(n, K_CF_NUMBER_DOUBLE, &v) do return v
+		return 0
+	}
+
+	w, h = int(number(props, kCGImagePropertyPixelWidth)), int(number(props, kCGImagePropertyPixelHeight))
+	if w <= 0 || h <= 0 do return 0, 0, 0, false
+	if o := int(number(props, kCGImagePropertyOrientation)); o >= 5 && o <= 8 do w, h = h, w
+
+	density = 1
+	ratio := number(props, kCGImagePropertyDPIWidth) / 72
+	for k in 2 ..= 3 do if abs(ratio - f64(k)) < 0.02 do density = k
+	return w, h, density, true
 }
 
 // Decodes bytes of any image format, its longest side at most max_px (0 = as is).
 decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
+	zone("decode image")
 	if len(bytes) == 0 {
 		return
 	}

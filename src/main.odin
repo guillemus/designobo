@@ -42,6 +42,7 @@ main :: proc() {
 
 	script_init()
 	trace_init()
+	rec_init()
 
 	hidden := (script_running() || control_wanted()) && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
 	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
@@ -86,7 +87,11 @@ main :: proc() {
 
 	settle := 0
 	for !plat.quit {
-		pending := len(r.host.image_requests) > 0 || len(r.host.font_requests) > 0 || len(r.host.file_requests) > 0
+		pending :=
+			len(r.host.image_requests) > 0 ||
+			r.decode_pending() > 0 ||
+			len(r.host.font_requests) > 0 ||
+			len(r.host.file_requests) > 0
 		wait := !ui.busy && !script_running() && settle == 0 && !r.st.dirty && !pending && script.tail == 0
 		if settle > 0 do settle -= 1
 
@@ -94,36 +99,57 @@ main :: proc() {
 		if ui.wake_at > 0 do timeout = max(ui.wake_at - now(), 0)
 		// The CLI, run by an agent, may write the library meanwhile: look twice a second.
 		if timeout < 0 || timeout > 0.5 do timeout = 0.5
+		if t := rec_timeout(); t >= 0 do timeout = min(timeout, t)
 
 		polled := r.real_ms()
-		platform_poll(wait, timeout)
+		{
+			r.zone("wait for events")
+			platform_poll(wait, timeout)
+		}
 		// While recording, time spent waiting for something to happen passes as it does.
 		if r.clock.virtual && wait do r.clock.ms += r.real_ms() - polled
 
 		if plat.input do settle = 2
 
-		changed := outside_changes()
-		if take_fonts() do changed = true
+		changed: bool
+		{
+			r.zone("outside changes")
+			changed = outside_changes()
+			if take_fonts() do changed = true
+		}
 
 		if wait && !plat.input && !plat.resized && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
+			rec_idle()
 			free_all(context.temp_allocator)
 			continue
 		}
 
 		if ui.wake_at > 0 && now() >= ui.wake_at do ui.wake_at = 0
 		t_step := r.real_ms()
-		script_step()
-		if r.host_poll() do r.scene_changed()
+		{
+			r.zone("step")
+			script_step()
+			if r.host_poll() do r.scene_changed()
+		}
 
 		t0 := r.real_ms()
+		rec_inputs(t_step)
 		script_before_frame()
 		frame()
 		trace_frame(t_step, t0 - t_step, r.real_ms() - t0)
 		perf_frame(r.real_ms() - t0)
+		rec_frame(t_step, t0 - t_step, r.real_ms() - t0)
 		script_after_frame()
 		control_frame(r.real_ms() - t0)
-		load_frames()
-		views_flush()
+		{
+			r.zone("load frames")
+			load_frames()
+		}
+		{
+			r.zone("views flush")
+			views_flush()
+		}
+		_ = rec_timeout()
 
 		if app.cam_dirty > 0 {
 			if now() - app.cam_dirty > 1 {
@@ -146,6 +172,7 @@ main :: proc() {
 		free_all(context.temp_allocator)
 	}
 
+	rec_quit()
 	record_stop()
 	save_camera_now()
 	end_text_edit()
@@ -156,6 +183,7 @@ main :: proc() {
 }
 
 frame :: proc() {
+	r.zone("frame")
 	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
 
 	ui_begin()
@@ -167,6 +195,7 @@ frame :: proc() {
 	switch app.screen {
 	case .Dashboard:
 		r.render_begin(false)
+		r.zone("dashboard")
 		dashboard()
 		dashboard_menus()
 
@@ -177,9 +206,13 @@ frame :: proc() {
 		}
 
 		cam_glide_step()
-		if ui.menu == 0 && dlg.kind == .None && !pal.open do canvas_input()
+		if ui.menu == 0 && dlg.kind == .None && !pal.open {
+			r.zone("canvas input")
+			canvas_input()
+		}
 
 		r.render_begin(true)
+		r.zone("editor ui")
 		comment_pins()
 		editor_chrome()
 		editor_menus()
@@ -193,6 +226,7 @@ frame :: proc() {
 	draw_copied()
 	script_overlay()
 	perf_overlay()
+	rec_overlay()
 	ui_end()
 	apply_cursor()
 
@@ -210,6 +244,7 @@ global_keys :: proc() {
 		restarting = true
 		plat.quit = true
 	}
+	rec_update()
 
 	if ui.focus != 0 || r.st.te.active || dlg.kind != .None do return
 

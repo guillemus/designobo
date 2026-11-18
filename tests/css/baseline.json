@@ -223,6 +223,9 @@
 	"paint/box-shadow-multiple": {
 		"pixels": 327
 	},
+	"paint/image-pixels": {
+		"pixels": 0
+	},
 	"paint/image-radius": {
 		"pixels": 796
 	},

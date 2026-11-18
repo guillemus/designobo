@@ -158,6 +158,7 @@ preview_draw :: proc(fr: ^Frame, rb: Rect) -> bool {
 	p := &st.preview
 	long := max(rb.w, rb.h)
 	if p.off || long > PREVIEW_MAX_PX do return false
+	if len(fr.nodes) == 1 do return false
 	if len(morphs) > 0 && morph_of(frame_id(fr)) != nil do return false
 
 	b := fr.nodes[0].bounds

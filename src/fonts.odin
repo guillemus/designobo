@@ -218,6 +218,7 @@ fonts_pending :: proc() -> bool {
 
 font_worker :: proc() {
 	context.allocator = runtime.heap_allocator()
+	r.thread_label("fonts")
 	for job in chan.recv(fonts.jobs) {
 		bytes, ok := fetch_google_face(job.url)
 		delete(job.url)

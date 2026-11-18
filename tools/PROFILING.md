@@ -38,5 +38,28 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
   function. `build/profile/designobo-prof` is built from Odin's LLVM IR with
   `llc -frame-pointer=non-leaf` (Homebrew `llvm@21`), and rebuilt when `src` changes.
 
+## Recording what happens by hand
+
+In `mise run dev` and `mise run run-dev` (anything with `DESIGNOBO_DEV` set), ⌃⌘R starts a perf
+trace and a red "Recording perf" pill shows top right; ⌃⌘R again saves it into
+`/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the newest). Start with its
+`report.md`: frame times, the slowest frames with the zones inside each and a still of each, zones by
+total time, CPU per thread, memory, GPU, the inputs, and the functions `sample` caught on top of the
+stack. Beside it:
+
+- `video.mp4`: the window at 1x, 30 fps on the trace's clock, the mouse drawn as a dot (red while
+  pressed); `sheet.png` is 12 frames of it.
+- `frames.tsv` (a line per frame, with the renderer's counters), `inputs.tsv`, `resources.tsv`
+  (footprint, CPU, Metal and GPU utilization every 50 ms), `threads.tsv` (CPU per thread),
+  `memory.txt` (the `memory` table at the start and the end).
+- `trace.json`: the zones per thread with counters and inputs, for https://ui.perfetto.dev.
+- `sample.txt`: `/usr/bin/sample` of the whole process every 1 ms. The optimized build stops its
+  stacks at the first Odin function; the dev build has whole stacks.
+
+Zones are `r.zone("name")` at the top of a scope; add one wherever a frame needs splitting. Off,
+a zone costs a thread-local store. While recording the main thread spends about 0.3 ms per
+captured frame on the video (shown as `video capture` and `video copy`); encoding and sampling run
+on their own threads and in ffmpeg and `sample`.
+
 Gotchas: xctrace's Allocations template hangs at launch on this
 app; use `mem`. Short scenarios with one action make the whole trace about it.

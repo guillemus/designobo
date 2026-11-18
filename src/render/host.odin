@@ -3,7 +3,6 @@ package renderer
 import ar "../arena"
 import "base:runtime"
 import "core:fmt"
-import "core:math"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
@@ -28,7 +27,7 @@ Upload :: struct {
 	size:       u32,
 	dst:        u32, // byte offset in buf
 	cycle:      bool,
-	mips:       bool, // generate the mip chain once uploaded
+	level:      u32,
 }
 
 Font_Request :: struct {
@@ -40,6 +39,7 @@ Font_Request :: struct {
 
 Image_Request :: struct {
 	image:  i32,
+	ticket: u32,
 	url:    string,
 	max_px: i32,
 }
@@ -132,6 +132,7 @@ host_init :: proc(dev: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextu
 			min_filter = .LINEAR,
 			mag_filter = .LINEAR,
 			mipmap_mode = .LINEAR,
+			max_lod = 1000,
 			address_mode_u = .CLAMP_TO_EDGE,
 			address_mode_v = .CLAMP_TO_EDGE,
 			address_mode_w = .CLAMP_TO_EDGE,
@@ -190,6 +191,7 @@ clock_stop :: proc() {
 ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
 	if host.cmd == nil {
 		if host.fence != nil {
+			zone("gpu fence wait")
 			t0 := host_now()
 			_ = sdl.WaitForGPUFences(host.dev, true, &host.fence, 1)
 			st.stats.wait_us += u32((host_now() - t0) * 1000)
@@ -213,9 +215,9 @@ stage :: proc(data: []u8) -> u32 {
 }
 
 @(private = "file")
-stage_texture :: proc(tex: ^sdl.GPUTexture, x, y, w, h: u32, data: []u8, mips := false) {
+stage_texture :: proc(tex: ^sdl.GPUTexture, x, y, w, h: u32, data: []u8, level: u32 = 0) {
 	at := stage(data)
-	append(&host.uploads, Upload{tex = tex, x = x, y = y, w = w, h = h, at = at, size = u32(len(data)), mips = mips})
+	append(&host.uploads, Upload{tex = tex, x = x, y = y, w = w, h = h, at = at, size = u32(len(data)), level = level})
 }
 
 @(private = "file")
@@ -253,7 +255,7 @@ flush_uploads :: proc() {
 			sdl.UploadToGPUTexture(
 				cp,
 				{transfer_buffer = host.transfer, offset = u.at, pixels_per_row = u.w, rows_per_layer = u.h},
-				{texture = u.tex, x = u.x, y = u.y, w = u.w, h = u.h, d = 1},
+				{texture = u.tex, mip_level = u.level, x = u.x, y = u.y, w = u.w, h = u.h, d = 1},
 				false,
 			)
 		} else {
@@ -262,12 +264,6 @@ flush_uploads :: proc() {
 	}
 
 	sdl.EndGPUCopyPass(cp)
-
-	for u in host.uploads {
-		if u.mips {
-			sdl.GenerateMipmapsForGPUTexture(cmd, u.tex)
-		}
-	}
 
 	clear(&host.uploads)
 	clear(&host.staging)
@@ -428,20 +424,17 @@ gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
 	return new_handle({tex, u32(w), u32(h), format})
 }
 
-// An image texture with its mip chain, from premultiplied RGBA pixels.
-host_image_texture :: proc(pixels: []u8, w, h: u32) -> u32 {
-	levels := u32(math.floor(math.log2(f32(max(w, h))))) + 1
-
+host_image_texture :: proc(d: Decoded) -> u32 {
 	tex := sdl.CreateGPUTexture(
 		host.dev,
 		{
 			type = .D2,
 			format = .R8G8B8A8_UNORM,
-			usage = {.SAMPLER, .COLOR_TARGET},
-			width = w,
-			height = h,
+			usage = {.SAMPLER},
+			width = u32(d.w),
+			height = u32(d.h),
 			layer_count_or_depth = 1,
-			num_levels = levels,
+			num_levels = u32(d.levels),
 		},
 	)
 
@@ -449,8 +442,14 @@ host_image_texture :: proc(pixels: []u8, w, h: u32) -> u32 {
 		return 0
 	}
 
-	stage_texture(tex, 0, 0, w, h, pixels, levels > 1)
-	return new_handle({tex, w, h, TEX_RGBA8})
+	at := 0
+	for i in 0 ..< u32(d.levels) {
+		lw, lh := max(u32(d.w) >> i, 1), max(u32(d.h) >> i, 1)
+		n := int(lw * lh * 4)
+		stage_texture(tex, 0, 0, lw, lh, d.pixels[at:][:n], i)
+		at += n
+	}
+	return new_handle({tex, u32(d.w), u32(d.h), TEX_RGBA8})
 }
 
 gpu_texture_upload :: proc(texture: u32, x, y, w, h: i32, format: i32, data: rawptr, size: int) {
@@ -668,6 +667,7 @@ gpu_storage_upload :: proc(which: i32, offset: int, data: rawptr, size: int, cap
 }
 
 gpu_end_frame :: proc() {
+	zone("gpu end frame")
 	cmd := ensure_cmd()
 	flush_uploads()
 	if !host.cleared && host.target != nil {
@@ -699,7 +699,11 @@ gpu_end_frame :: proc() {
 		swap: ^sdl.GPUTexture
 		sw, sh: u32
 		t0 := host_now()
-		acquired := sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh)
+		acquired: bool
+		{
+			zone("swapchain wait")
+			acquired = sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh)
+		}
 		st.stats.wait_us += u32((host_now() - t0) * 1000)
 		if acquired && swap != nil {
 			host.swap_w, host.swap_h = sw, sh
@@ -716,6 +720,7 @@ gpu_end_frame :: proc() {
 		}
 	}
 
+	video_blit(cmd)
 	host.cmd = nil
 	if download != nil {
 		fence := sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
@@ -772,8 +777,8 @@ host_font_file :: proc(file: i32) {
 	append(&host.file_requests, file)
 }
 
-host_image_load :: proc(image: i32, url: string, max_px: i32) {
-	append(&host.image_requests, Image_Request{image, strings.clone(url, requests_alloc()), max_px})
+host_image_load :: proc(image: i32, ticket: u32, url: string, max_px: i32) {
+	append(&host.image_requests, Image_Request{image, ticket, strings.clone(url, requests_alloc()), max_px})
 }
 
 host_font_id :: proc(key: string) -> i32 {
@@ -845,23 +850,32 @@ host_poll :: proc() -> bool {
 		r := host.image_requests[i]
 		any = true
 
-		texture, w, h: u32
-
+		bytes: []u8
 		if host.image_source != nil {
-			bytes: []u8
-			{
-				context.allocator = context.temp_allocator
-				bytes = host.image_source(r.url)
-			}
-			if bytes != nil {
-				if px, pw, ph, ok := decode_image(bytes, int(r.max_px), context.temp_allocator); ok {
-					texture = host_image_texture(px, u32(pw), u32(ph))
-					w, h = u32(pw), u32(ph)
-				}
-			}
+			context.allocator = context.temp_allocator
+			bytes = host.image_source(r.url)
 		}
 
-		on_image_loaded(int(r.image), texture, i32(w), i32(h))
+		if bytes == nil {
+			on_image_loaded(int(r.image), r.ticket, 0, 0, 0)
+			continue
+		}
+
+		owned := make([]u8, len(bytes), runtime.heap_allocator())
+		copy(owned, bytes)
+		decode_submit(r.image, r.ticket, owned, r.max_px)
+	}
+
+	done := make([dynamic]Decoded, context.temp_allocator)
+	decode_take(&done)
+	for d in done {
+		any = true
+		texture: u32
+		if d.pixels != nil {
+			texture = host_image_texture(d)
+			delete(d.pixels, runtime.heap_allocator())
+		}
+		on_image_loaded(int(d.image), d.ticket, texture, d.w, d.h)
 	}
 
 	clear(&host.image_requests)

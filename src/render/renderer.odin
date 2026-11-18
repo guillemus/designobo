@@ -24,6 +24,7 @@ State :: struct {
 	images:            [dynamic]Image,
 	image_ids:         map[string]int,
 	image_free:        [dynamic]int,
+	image_ticket:      u32,
 	image_bytes:       int,
 	image_budget:      int,
 	svgs:              [dynamic]Svg,
@@ -215,8 +216,14 @@ render_begin :: proc(scene: bool) {
 		sweep_resources()
 	}
 
-	shape_cache_trim()
-	layout_dirty_frames()
+	{
+		zone("shape cache trim")
+		shape_cache_trim()
+	}
+	{
+		zone("layout")
+		layout_dirty_frames()
+	}
 
 	if st.cam != st.cam_seen {
 		st.cam_seen = st.cam
@@ -418,8 +425,13 @@ scene_draw :: proc(w, h: f32) {
 }
 
 render_end :: proc() -> bool {
+	zone("render end")
 	frame_flush()
-	images_enforce_budget()
+	{
+		zone("images")
+		images_retune()
+		images_enforce_budget()
+	}
 	gpu_end_frame()
 
 	st.dirty = false
@@ -450,6 +462,7 @@ retry_failed_resources :: proc() {
 // Uploads the rasters of the frame and draws everything batched so far, in order; later
 // instances go into a fresh batch drawn on top.
 frame_flush :: proc() {
+	zone("flush")
 	t0 := host_now()
 	atlas_upload(&st.atlas)
 	glyph_store_upload(&st.glyph_store)

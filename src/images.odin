@@ -20,17 +20,17 @@ IMAGE_MAX_SIDE :: 1600.0
 IMAGE_GAP :: 40.0
 
 store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
-	pw, ph := r.image_size(bytes) or_return
+	pw, ph, density := r.image_size(bytes) or_return
 	sum := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(sum, context.temp_allocator))
 
 	db.put_image(sha, bytes)
-	scale := min(1, IMAGE_MAX_SIDE / f64(max(pw, ph)))
+	url = strings.concatenate({"image:", sha}, context.temp_allocator)
+	w, h = f64(pw) / f64(density), f64(ph) / f64(density)
+	if max(w, h) <= IMAGE_MAX_SIDE do return url, w, h, true
 
-	return strings.concatenate({"image:", sha}, context.temp_allocator),
-		max(1, math.round(f64(pw) * scale)),
-		max(1, math.round(f64(ph) * scale)),
-		true
+	scale := IMAGE_MAX_SIDE / max(w, h)
+	return url, max(1, math.round(w * scale)), max(1, math.round(h * scale)), true
 }
 
 image_frame_styles :: proc(url: string, w, h: f64) -> d.Styles {

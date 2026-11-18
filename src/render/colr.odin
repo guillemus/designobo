@@ -184,6 +184,7 @@ color_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (cg: Vector_Glyph
 		return {}, false, true
 	}
 
+	zone("color glyph raster")
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
 	raster_noted()

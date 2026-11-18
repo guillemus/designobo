@@ -237,6 +237,7 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 		return latest, has_latest
 	}
 
+	zone("glyph raster")
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
 	f := &st.fonts[font]

@@ -1,5 +1,6 @@
 package renderer
 
+import "core:math"
 import "core:strings"
 
 Image_State :: enum u8 {
@@ -10,10 +11,8 @@ Image_State :: enum u8 {
 }
 
 IMAGE_BUDGET_DEFAULT :: 256 << 20
-// The host decodes an image no bigger than it is drawn: a power of two covering its longest
-// on-screen side. Zooming in asks for a bigger decode, zooming far out for a smaller one.
 IMAGE_MIN_PX :: 128
-IMAGE_MAX_PX :: 4096
+IMAGE_MAX_PX :: 8192
 
 Image :: struct {
 	url:        string,
@@ -30,6 +29,7 @@ Image :: struct {
 	need:       f32,
 	need_last:  f32,
 	need_frame: u64,
+	ticket:     u32,
 }
 
 image_intern :: proc(url: string) -> int {
@@ -66,11 +66,14 @@ image_request :: proc(id: int, bw, bh: f32, fit: Image_Fit) -> ^Image {
 	case .Idle:
 		img.state = .Loading
 		img.limit = image_limit(max(bw, bh))
-		host_image_load(i32(id), img.url, img.limit)
+		image_load(id, img)
 	case .Ready:
-		if !img.upgrading {
-			image_retune(id, img, bw, bh, fit)
+		if img.need_frame != st.frame_index {
+			img.need_last = img.need
+			img.need = 0
+			img.need_frame = st.frame_index
 		}
+		img.need = max(img.need, image_drawn_px(img, bw, bh, fit))
 	case .Loading, .Failed:
 	}
 
@@ -79,7 +82,7 @@ image_request :: proc(id: int, bw, bh: f32, fit: Image_Fit) -> ^Image {
 
 image_limit :: proc(px: f32) -> i32 {
 	p := i32(IMAGE_MIN_PX)
-	for p < IMAGE_MAX_PX && f32(p) < px {
+	for p < IMAGE_MAX_PX && f32(p) < px * 2 {
 		p *= 2
 	}
 	return p
@@ -105,23 +108,21 @@ image_drawn_px :: proc(img: ^Image, bw, bh: f32, fit: Image_Fit) -> f32 {
 	return max(bw, bh)
 }
 
-// Reloads a ready image at a better size: bigger when it is drawn larger than it was decoded
-// (and the source has more pixels), smaller when it is drawn much smaller than it holds.
-image_retune :: proc(id: int, img: ^Image, bw, bh: f32, fit: Image_Fit) {
-	have := f32(max(img.w, img.h))
-
-	if img.need_frame != st.frame_index {
-		img.need_last = img.need_frame + 1 == st.frame_index ? img.need : 0
-		img.need = 0
-		img.need_frame = st.frame_index
+images_retune :: proc() {
+	for &img, id in st.images {
+		if img.state == .Ready && !img.upgrading && img.need_frame == st.frame_index {
+			image_retune(id, &img)
+		}
 	}
+}
 
-	img.need = max(img.need, image_drawn_px(img, bw, bh, fit))
+image_retune :: proc(id: int, img: ^Image) {
+	have := f32(max(img.w, img.h))
 	need := max(img.need, img.need_last)
 	limit := image_limit(need)
 	capped := i32(have) + 1 >= img.limit
-	grow := capped && need > have * 1.1 && limit > img.limit
-	shrink := have >= IMAGE_MIN_PX * 4 && have >= need * 4 && limit < img.limit
+	grow := capped && limit > img.limit
+	shrink := have >= IMAGE_MIN_PX * 4 && have >= need * 8 && limit < img.limit
 
 	if !grow && !shrink {
 		return
@@ -129,12 +130,18 @@ image_retune :: proc(id: int, img: ^Image, bw, bh: f32, fit: Image_Fit) {
 
 	img.upgrading = true
 	img.limit = limit
-	host_image_load(i32(id), img.url, limit)
+	image_load(id, img)
 }
 
-on_image_loaded :: proc(id: int, texture: u32, w, h: i32) {
+image_load :: proc(id: int, img: ^Image) {
+	st.image_ticket += 1
+	img.ticket = st.image_ticket
+	host_image_load(i32(id), img.ticket, img.url, img.limit)
+}
+
+on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 	st.loads += 1
-	if id < 0 || id >= len(st.images) {
+	if id < 0 || id >= len(st.images) || st.images[id].ticket != ticket {
 		if texture != 0 {
 			gpu_delete_texture(texture)
 		}
@@ -275,3 +282,22 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, bw, bh: f32, iw, ih: i32) -> [4]f32 
 
 	return {0, 0, 1, 1}
 }
+
+snap_image :: proc(inst: ^Instance, iw, ih: i32) {
+	size := [2]f32{f32(iw), f32(ih)}
+
+	for k in 0 ..< 2 {
+		texels := (inst.uv[k + 2] - inst.uv[k]) * size[k]
+		if abs(texels - inst.rect[k + 2]) > SNAP_DRIFT {
+			continue
+		}
+
+		inst.rect[k] = math.ceil(inst.rect[k] - 0.5)
+		off := inst.rect[k] - inst.uv[k] * size[k]
+		d := (off - math.round(off)) / size[k]
+		inst.uv[k] += d
+		inst.uv[k + 2] += d
+	}
+}
+
+SNAP_DRIFT :: 0.25
