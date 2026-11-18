@@ -72,6 +72,7 @@ main :: proc() {
 	if !app.bare {
 		db.reclaim()
 		notify_listen()
+		if !control_wanted() && !script_running() do setup_refresh()
 	}
 
 	if app.bare {
@@ -79,6 +80,8 @@ main :: proc() {
 		_ = sdl.SetWindowMinimumSize(plat.window, 1, 1)
 		_ = sdl.SetWindowSize(plat.window, w, h)
 		_ = sdl.SyncWindow(plat.window)
+	} else if onboarding_due() {
+		open_onboarding()
 	} else if id, ok := strconv.parse_i64(db.pref_get("project", frame_alloc()));
 	   ok && id > 0 && !control_wanted() {
 		app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
@@ -219,6 +222,11 @@ frame :: proc() {
 		editor_chrome()
 		editor_menus()
 		if r.st.zooming do ui.busy = true
+
+	case .Welcome:
+		r.render_begin(false)
+		r.zone("welcome")
+		welcome_screen()
 	}
 
 	take_drops()
@@ -253,6 +261,7 @@ global_keys :: proc() {
 	perf_keys()
 	if key(sdl.K_W, {.Cmd}) {
 		if app.screen == .Editor do open_dashboard()
+		else if app.screen == .Welcome && onboarding_seen() do onboarding_finish()
 		else do plat.quit = true
 	}
 
@@ -270,7 +279,7 @@ draw_toast :: proc() {
 
 	w := measure(app.toast, BODY) + 32
 	a := Rect{(plat.w - w) / 2, plat.h - 120, w, 36}
-	shadow(a, 9, {0, 8}, 20, rgb(0x000000, 90))
+	shadow(a, 9, {0, 8}, 20, shade(BLACK, 90))
 	rrect(a, 9, RAISED)
 	stroke(a, 9, 1, LINE)
 	mid_text(a.x + 16, a.y + 18, app.toast, BODY, TEXT)

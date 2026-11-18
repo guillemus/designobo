@@ -375,10 +375,10 @@ rec_overlay :: proc() {
 	label := rec.state == .On ? "Recording perf" : "Saving perf trace…"
 	w := measure(label, SMALL, .Medium) + 34
 	a := Rect{plat.w - w - 12, 10, w, 24}
-	shadow(a, 12, {0, 4}, 12, rgb(0x000000, 80))
-	rrect(a, 12, rgb(0x111214, 235))
+	shadow(a, 12, {0, 4}, 12, shade(BLACK, 80))
+	rrect(a, 12, shade(HUD, 235))
 	stroke(a, 12, 1, LINE)
-	dot := rec.state == .On ? rgb(0xef4444) : WARNING
+	dot := rec.state == .On ? PRESENCE_RED : WARNING
 	rrect({a.x + 11, a.y + 8, 8, 8}, 4, dot)
 	mid_text(a.x + 25, a.y + 12, label, SMALL, TEXT, .Medium)
 }

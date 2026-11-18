@@ -107,7 +107,7 @@ place_exists :: proc(p: Place) -> bool {
 }
 
 nav_keys :: proc() {
-	if dlg.kind != .None || pal.open || app.bare do return
+	if dlg.kind != .None || pal.open || app.bare || app.screen == .Welcome do return
 
 	if plat.nav != 0 {
 		nav_go(plat.nav)

@@ -14,6 +14,7 @@ import r "render"
 Screen :: enum u8 {
 	Dashboard,
 	Editor,
+	Welcome,
 }
 
 Tool :: enum u8 {
@@ -820,6 +821,7 @@ outside_changes :: proc() -> bool {
 		dash.scroll = scroll
 	case .Editor:
 		reload_page()
+	case .Welcome:
 	}
 
 	r.scene_changed()
@@ -853,6 +855,7 @@ reload_page :: proc() {
 
 	drawn := make(map[i64][]i64, allocator = frame_alloc())
 	for f in app.frames do drawn[f.id] = slice.clone(f.drawn, frame_alloc())
+	was_empty := len(app.frames) == 0
 
 	load_project_designs(app.project.id)
 	reload_states()
@@ -892,6 +895,7 @@ reload_page :: proc() {
 	prune_history(diff.files)
 	prune_selection()
 	comments_reload()
+	if was_empty && len(app.frames) > 0 do fit_view()
 }
 
 Outside_Diff :: struct {

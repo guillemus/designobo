@@ -177,7 +177,7 @@ take_drops :: proc() {
 		clear(&plat.drops)
 	}
 
-	if len(plat.drops) == 0 || app.bare || dlg.kind != .None do return
+	if len(plat.drops) == 0 || app.bare || dlg.kind != .None || app.screen == .Welcome do return
 
 	images := make([dynamic]string, frame_alloc())
 	installed := make([dynamic]string, frame_alloc())
@@ -429,7 +429,7 @@ draw_copied :: proc() {
 	w := measure(label, SMALL) + 38
 	a := Rect{copied_at.x + 12, copied_at.y + 12, w, 28}
 	fade :: proc(c: Color, k: f32) -> Color {return {c.r, c.g, c.b, u8(f32(c.a) * k)}}
-	shadow(a, 7, {0, 6}, 16, fade(rgb(0x000000, 90), alpha))
+	shadow(a, 7, {0, 6}, 16, fade(shade(BLACK, 90), alpha))
 	rrect(a, 7, fade(RAISED, alpha))
 	stroke(a, 7, 1, fade(LINE, alpha))
 	icon_in(.Check, {a.x + 8, a.y, 16, a.h}, fade(TEXT, alpha), 14)

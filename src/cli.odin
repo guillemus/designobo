@@ -19,6 +19,9 @@ other frames place it by name, <TaskRow done="true"/>. Ids come from ls and tree
 A write with malformed HTML or CSS the canvas can't draw as written is rejected with what to fix;
 nothing is written until it is.
 
+  setup [-agents A,B]                   link designobo into ~/.local/bin and install the agent skill in
+                                        ~/.agents/skills; -agents also links it for claude-code, windsurf,
+                                        antigravity, amp, goose or kiro
   projects                              list projects
   new-project NAME                      create a project with one page
   ls PROJECT                            pages, frames, states and open comments
@@ -56,6 +59,7 @@ cli_main :: proc() -> int {
 		fmt.print(CLI_USAGE)
 		return 0
 	}
+	if cmd == "setup" do return cli_setup(os.args[2:])
 
 	if err := cli_run(cmd, os.args[2:]); err != "" {
 		fmt.eprintln("designobo:", err)

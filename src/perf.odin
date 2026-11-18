@@ -142,8 +142,8 @@ perf_overlay :: proc() {
 	area := app.screen == .Editor ? canvas_rect() : Rect{0, 0, plat.w, plat.h}
 	a := Rect{area.x + area.w - W - 12, area.y + 64, W, 132}
 
-	shadow(a, 8, {0, 6}, 18, rgb(0x000000, 90))
-	rrect(a, 8, rgb(0x111214, 235))
+	shadow(a, 8, {0, 6}, 18, shade(BLACK, 90))
+	rrect(a, 8, shade(HUD, 235))
 	stroke(a, 8, 1, LINE)
 
 	x := a.x + 12
@@ -154,15 +154,15 @@ perf_overlay :: proc() {
 	text(a.x + a.w - 12 - measure(cpu, SMALL), a.y + 28, cpu, SMALL, TEXT2)
 
 	g := Rect{x, a.y + 40, W - 24, G}
-	rrect(g, 4, rgb(0xffffff, 8))
+	rrect(g, 4, shade(WHITE, 8))
 	scale := g.h / 33.4
-	for ms in ([2]f32{8.33, 16.7}) do hline(g.x, g.x + g.w, g.y + g.h - ms * scale, rgb(0xffffff, 28))
+	for ms in ([2]f32{8.33, 16.7}) do hline(g.x, g.x + g.w, g.y + g.h - ms * scale, shade(WHITE, 28))
 
 	bar := g.w / PERF_HISTORY
 	for i in 0 ..< perf.count {
 		s := perf_at(i)
 		h := min(max(s.cpu * scale, 1), g.h)
-		color := s.cpu <= 8.33 ? rgb(0x4ade80) : s.cpu <= 16.7 ? WARNING : DANGER
+		color := s.cpu <= 8.33 ? SUCCESS : s.cpu <= 16.7 ? WARNING : DANGER
 		bx := g.x + g.w - f32(perf.count - i) * bar
 		rect({bx, g.y + g.h - h, max(bar - 0.5, 0.5), h}, color)
 	}

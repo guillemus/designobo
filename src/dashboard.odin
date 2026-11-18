@@ -283,7 +283,7 @@ favorite_ghost :: proc() {
 	space := r.Space{m, inv, r.NO_CLIP}
 
 	r.st.batch.space = space
-	shadow(thumb, 8 * sc, {0, 16 * sc}, 24 * sc, rgb(0x000000, 89))
+	shadow(thumb, 8 * sc, {0, 16 * sc}, 24 * sc, shade(BLACK, 89))
 	rrect(thumb, 8 * sc, PANEL)
 	draw_cover(p, thumb, m, inv, 8 * sc)
 	r.st.batch.space = space
@@ -396,7 +396,7 @@ project_card :: proc(p: db.Project, a: Rect, thumb_h: f32, kind: string) {
 			dashboard_reload()
 		}
 
-		rrect(star, 6, p.favorite || is_hot(stid) ? HOVER : Color{0x19, 0x1a, 0x1d, 217})
+		rrect(star, 6, p.favorite || is_hot(stid) ? HOVER : shade(PANEL, 217))
 		if p.favorite do icon_in(.Star_Filled, star, WARNING)
 		else do icon_in(.Star, star, is_hot(stid) ? TEXT : MUTED)
 		if is_hot(stid) do set_cursor(.Pointer)
@@ -414,7 +414,7 @@ project_card :: proc(p: db.Project, a: Rect, thumb_h: f32, kind: string) {
 			}
 		}
 
-		rrect(mb, 6, is_hot(mid) || menu_open ? HOVER : Color{0x19, 0x1a, 0x1d, 217})
+		rrect(mb, 6, is_hot(mid) || menu_open ? HOVER : shade(PANEL, 217))
 		icon_in(.More, mb, is_hot(mid) || menu_open ? TEXT : MUTED)
 		if is_hot(mid) do set_cursor(.Pointer)
 	}
@@ -531,15 +531,7 @@ relative_date :: proc(t: i64) -> string {
 }
 
 new_project :: proc() {
-	id: i64
-	{
-		context.allocator = frame_alloc()
-		page: i64
-		id, page = db.create_project("Untitled project")
-		p := load_designs(id)
-		if f, err := new_design(p, page, "Frame 1", 0, 0); err == "" do _ = save_designs(p, {f})
-	}
-
+	id, _ := db.create_project("Untitled project")
 	app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	open_project(id)
 }

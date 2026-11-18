@@ -244,5 +244,5 @@ color_row :: proc(id, prop: string, fill: d.Fill, x, y, w: f32) -> f32 {
 
 checker :: proc(a: Rect) {
 	rrect(a, 4, PANEL)
-	for i in 0 ..< 4 do for j in 0 ..< 4 do if (i + j) % 2 == 0 do rect({a.x + f32(i) * 5, a.y + f32(j) * 5, 5, 5}, rgb(0xe5e7eb))
+	for i in 0 ..< 4 do for j in 0 ..< 4 do if (i + j) % 2 == 0 do rect({a.x + f32(i) * 5, a.y + f32(j) * 5, 5, 5}, CHECKER)
 }
