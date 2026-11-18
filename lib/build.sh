@@ -4,7 +4,8 @@
 # script runs), libunibreak (UAX #14 line and UAX #29 grapheme breaks) and resvg (svgr/, svg
 # nodes). Sources are pinned release tarballs, downloaded once into lib/.cache and checked
 # against their SHA-256; resvg needs the Rust toolchain svgr/rust-toolchain.toml pins. Returns at
-# once while its inputs are unchanged.
+# once while its inputs are unchanged. Finished libraries are kept by input hash in
+# /tmp/designobo/libs (LIBS_CACHE to change it), so every checkout shares them.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -26,11 +27,33 @@ stamp="$( (
 	cat build.sh config/* $(find svgr -type f -not -path 'svgr/target/*' | sort)
 	cc --version | head -1
 ) | hash_cmd | cut -d' ' -f1)"
+shared="${LIBS_CACHE:-/tmp/designobo/libs}/$stamp"
+
+publish() {
+	[ "$cached" = 1 ] && return
+	mkdir -p "$shared"
+	for l in "${libs[@]}"; do
+		cp "$out/lib$l.a" "$shared/lib$l.a.$$"
+		mv -f "$shared/lib$l.a.$$" "$shared/lib$l.a"
+	done
+}
+
 complete=1
+cached=1
 for l in "${libs[@]}"; do
 	[ -f "$out/lib$l.a" ] || complete=0
+	[ -f "$shared/lib$l.a" ] || cached=0
 done
 if [ "$complete" = 1 ] && [ "$(cat "$out/stamp" 2>/dev/null)" = "$stamp" ]; then
+	publish
+	exit 0
+fi
+if [ "$cached" = 1 ]; then
+	mkdir -p "$out"
+	for l in "${libs[@]}"; do
+		cp "$shared/lib$l.a" "$out/"
+	done
+	echo "$stamp" >"$out/stamp"
 	exit 0
 fi
 
@@ -109,4 +132,5 @@ archive unibreak "$obj"/ub_*.o
 cp "$svgr_target/release/libsvgr.a" "$out/libsvgr.a"
 
 echo "$stamp" >"$out/stamp"
+publish
 ls -l "$out"/*.a
