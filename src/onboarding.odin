@@ -8,8 +8,6 @@ import "theme"
 import "ui"
 import sdl "vendor:sdl3"
 
-WELCOME_W :: f32(960)
-WELCOME_H :: f32(600)
 WELCOME_FADE_S :: f32(0.6)
 SETUP_W :: f32(560)
 SETUP_AGENT_H :: f32(46)
@@ -70,20 +68,15 @@ onboarding_finish :: proc() {
 
 welcome_screen :: proc() {
 	full := Rect{0, 0, plat.w, plat.h}
-	scale := min(1, plat.w / WELCOME_W, plat.h / WELCOME_H)
-	ox := (plat.w / scale - WELCOME_W) / 2
-	oy := (plat.h / scale - WELCOME_H) / 2
-
 	ui.paint_rect(full, theme.SURFACE)
 	ui.box({float = {to = .Window}, width = ui.fixed(plat.w), height = ui.fixed(40), drag_window = true})
-	m.set_view(0, 0, scale, ui.dpr(), plat.w / scale, plat.h / scale)
-	m.push_offset(ox, oy)
+	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
 
 	switch onboard.step {
 	case .Animation:
 		welcome_animation()
 	case .Setup:
-		m.backdrop(WELCOME_W, WELCOME_H, 1.2)
+		m.backdrop(plat.w, plat.h, 1.2)
 		setup_panel()
 	}
 

@@ -13,8 +13,9 @@ if [ -n "$old" ]; then
 	esac
 fi
 
-rm -rf "$root"
-mkdir -p "$root"
+db=$PWD/tmp/onboarding.db
+rm -rf "$root" "$db" "$db"-wal "$db"-shm "$db".views*
+mkdir -p "$root" "$PWD/tmp"
 
 stop() {
 	[ -n "$app" ] && kill "$app" 2>/dev/null
@@ -22,7 +23,7 @@ stop() {
 }
 trap stop INT TERM
 
-HOME=$root DESIGNOBO_DB=$root/library.db ./build/designobo &
+HOME=$root DESIGNOBO_DB=$db ./build/designobo &
 app=$!
 echo "$app" >"$pidfile"
 wait "$app"

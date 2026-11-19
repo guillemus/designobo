@@ -6,9 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out=build/test/e2e
-rm -rf "$out"
-mkdir -p "$out"
-export DESIGNOBO_DB=$out/library.db DESIGNOBO_SIZE=1440x900 DESIGNOBO_FONTS=offline
+rm -rf "$out" tmp/e2e.db* tmp/e2e-*.db*
+mkdir -p "$out" tmp
+export DESIGNOBO_DB=tmp/e2e.db DESIGNOBO_SIZE=1440x900 DESIGNOBO_FONTS=offline
 app=${DESIGNOBO_BIN:-./build/designobo}
 DESIGNOBO_DB=$DESIGNOBO_DB $app seed >/dev/null
 
@@ -115,7 +115,7 @@ editor() {
 # A session aimed by name, as an agent drives one (tools/session): a step aiming at nothing fails
 # the command.
 session() {
-	export DESIGNOBO_CONTROL=$((port + 1)) SESSION_ROOT=$out/session
+	export DESIGNOBO_CONTROL=$((port + 1)) SESSION_ROOT=$out/session SESSION_DB=tmp/e2e-session.db
 	log=$out/session-run.log
 	{
 		$s start e2e
@@ -152,7 +152,7 @@ session() {
 }
 
 live() {
-	export DESIGNOBO_CONTROL=$((port + 2)) SESSION_ROOT=$out/live
+	export DESIGNOBO_CONTROL=$((port + 2)) SESSION_ROOT=$out/live SESSION_DB=tmp/e2e-live.db
 	log=$out/live.log
 	{
 		$s start live
@@ -160,10 +160,10 @@ live() {
 		$s cli text 160 160-3 "Live from an agent"
 		$s do wait:150 "frame:Task card" layers state
 		for a in A B C; do
-			(for i in 1 2 3 4 5 6 7 8; do DESIGNOBO_DB=$SESSION_ROOT/live/library.db $app write 160 "<i>$a$i</i>" >/dev/null || echo "write $a$i failed"; done) &
+			(for i in 1 2 3 4 5 6 7 8; do DESIGNOBO_DB=$SESSION_DB $app write 160 "<i>$a$i</i>" >/dev/null || echo "write $a$i failed"; done) &
 		done
 		wait
-		echo "parallel writes: $(DESIGNOBO_DB=$SESSION_ROOT/live/library.db $app html 160 | grep -o '<i id=' | wc -l | tr -d ' ')"
+		echo "parallel writes: $(DESIGNOBO_DB=$SESSION_DB $app html 160 | grep -o '<i id=' | wc -l | tr -d ' ')"
 		$s do key:cmd+z wait:100 state
 		$s stop
 	} >"$log" 2>&1
@@ -175,7 +175,7 @@ live() {
 }
 
 pages() {
-	export DESIGNOBO_CONTROL=$((port + 3)) SESSION_ROOT=$out/pages
+	export DESIGNOBO_CONTROL=$((port + 3)) SESSION_ROOT=$out/pages SESSION_DB=tmp/e2e-pages.db
 	log=$out/pages.log
 	{
 		$s start pages

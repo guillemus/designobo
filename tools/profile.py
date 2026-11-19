@@ -1218,7 +1218,7 @@ def smooth_rows(db_views, db, page):
 
 def smooth_fixture(root, binary, argv):
     ap = argparse.ArgumentParser(prog='tools/profile smooth-fixture')
-    ap.add_argument('src', nargs='?', default='build/dev.db')
+    ap.add_argument('src', nargs='?', default='tmp/dev.db')
     ap.add_argument('--fixture', choices=sorted(SMOOTH_FIXTURES), default='stress')
     cfg = ap.parse_args(argv)
     cfg.root, cfg.bin = root, binary

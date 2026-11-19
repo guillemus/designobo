@@ -742,6 +742,11 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 			a *= 1.0 - coverage(sd_round_box(pos - (v.uv.xy + box_half), box_half, v.radii));
 		}
 		color = premul(v.color0) * a;
+		// Faint wide glows band on 8 bit targets; kinds.z asks for triangular dither.
+		if (v.kinds.z == 1u && color.a > 0.0) {
+			let n = fract(sin(dot(pos, vec2f(12.9898, 78.233))) * 43758.5453) + fract(sin(dot(pos, vec2f(39.3468, 11.1353))) * 24634.6345) - 1.0;
+			color = vec4f(max(color.rgb + vec3f(n / 255.0) * min(color.a * 255.0, 1.0), vec3f(0.0)), color.a);
+		}
 	} else {
 		let d = sd_round_box(p, half_size, v.radii);
 		let fill_kind = v.kinds.y;

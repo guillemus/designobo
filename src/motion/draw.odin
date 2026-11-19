@@ -260,7 +260,7 @@ shadow :: proc(a: Rect, radius: f32, offset: [2]f32, blur: f32, color: Color) {
 			uv = box,
 			color0 = color,
 			params = {3 * sigma + 1, 0, sigma, 1},
-			meta = {u8(r.Instance_Kind.Shadow), 0, 0, 0},
+			meta = {u8(r.Instance_Kind.Shadow), 0, 1, 0},
 		},
 	)
 }
@@ -280,7 +280,7 @@ glow :: proc(cx, cy, w, h, blur: f32, color: Color) {
 			uv = {-1e6, -1e6, 0, 0},
 			color0 = color,
 			params = {3 * sigma + 1, 0, sigma, 1},
-			meta = {u8(r.Instance_Kind.Shadow), 0, 0, 0},
+			meta = {u8(r.Instance_Kind.Shadow), 0, 1, 0},
 		},
 	)
 }

@@ -47,8 +47,8 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
   what we allocated (buffers, render target, atlases, images) next to Metal's own total for the
   process, frame data by array next to what the frame arenas hold, and the renderer's big buffers.
 - `cpu` and `mem` run the `DESIGNOBO_DO`/`ctl` steps from `src/script.odin` on a copy of
-  `build/dev.db` (`PROFILE_DB` to change it) in a 1728x1080 window, then quit. `live` and
-  `live-mem` open `build/dev.db` itself and close a dev app already open.
+  `tmp/dev.db` (`PROFILE_DB` to change it) in a 1728x1080 window, then quit. `live` and
+  `live-mem` open `tmp/dev.db` itself and close a dev app already open.
 - `cpu`: xctrace Time Profiler. `cpu.txt` has CPU per thread, self and inclusive time per function
   and a timeline in 500 ms buckets (find where loading ends there). `cpu.trace` opens in Instruments.
 - `mem`: runs with `MallocStackLogging=1`, then `malloc_history` lists every memory map with its

@@ -16,14 +16,14 @@ tools/profile build                     optimized build with frame pointers and 
 tools/profile run STEP...               per-step report: frame times, CPU, footprint and a screenshot per group of steps
 tools/profile cpu STEP...               CPU profile (xctrace Time Profiler) of a scripted run
 tools/profile mem STEP...               where virtual memory was mapped (malloc_history) after a scripted run
-tools/profile live                      open the app on build/dev.db and CPU profile it until you quit it
-tools/profile live-mem                  open the app on build/dev.db; press Enter to rank memory maps
+tools/profile live                      open the app on tmp/dev.db and CPU profile it until you quit it
+tools/profile live-mem                  open the app on tmp/dev.db; press Enter to rank memory maps
 tools/profile tree DIR FUNCTION [MS [DEPTH]]   call tree under FUNCTION, samples after MS
 tools/profile lines DIR [MS]            source lines with the most self time, samples after MS
 tools/profile trace STEP...             CPU profile with the per-frame trace, for spikes
 tools/profile spikes DIR [MS [FUNC]]    CPU of frames whose work is over MS (8), by function, or the tree under FUNC
 tools/profile smooth [OPTIONS]          the smoothness gate, see tools/PROFILING.md (--help for options)
-tools/profile smooth-fixture [DB]       build the gate's fixture databases from DB (build/dev.db)
+tools/profile smooth-fixture [DB]       build the gate's fixture databases from DB (tmp/dev.db)
 
 STEP xN repeats the step before it N times in all: wheel:3,2,900,500 x60
 EOF
@@ -131,8 +131,8 @@ prepare() {
 		[[ -z $(git status --porcelain -- src 2>/dev/null) ]] || echo 'with uncommitted changes in src'
 		echo "build $(basename "$(dirname "$bin")")"
 	} >"$dir/source"
-	clone_db "${PROFILE_DB:-build/dev.db}" "$dir/library.db"
-	clone_db "${PROFILE_DB:-build/dev.db}.views" "$dir/library.db.views"
+	clone_db "${PROFILE_DB:-tmp/dev.db}" "$dir/library.db"
+	clone_db "${PROFILE_DB:-tmp/dev.db}.views" "$dir/library.db.views"
 	sqlite3 "$dir/library.db" "DELETE FROM prefs WHERE key = 'project'"
 	echo "$steps" >"$dir/steps"
 	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$dir/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
@@ -172,7 +172,7 @@ live_dir() {
 	fi
 	new_dir "$1"
 	cp -cR "$(dirname "$bin")" "$dir/bin"
-	export DESIGNOBO_DB=${PROFILE_DB:-build/dev.db}
+	export DESIGNOBO_DB=${PROFILE_DB:-tmp/dev.db}
 }
 
 case "${1:-}" in

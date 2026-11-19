@@ -27,7 +27,7 @@ LOGO_BG :: theme.LOGO_BG
 
 backdrop :: proc(w, h: f32, aura: f32 = 1) {
 	rrect({0, 0, w, h}, 0, BG)
-	glow(w * 0.5, h * 0.46, w * 0.7, h * 0.5, 260, fade(WHITE, 0.035 * aura))
+	glow(w * 0.5, h * 0.47, w * 1.1, h * 1.1, min(w, h) * 0.7, fade(WHITE, 0.03 * aura))
 }
 
 dots :: proc(x0, y0, x1, y1, gap: f32, color: Color, radius: f32 = 1) {

@@ -19,7 +19,7 @@ library: string
 
 Blob :: distinct []u8
 
-// $DESIGNOBO_DB; else build/dev.db for a binary run from a checkout's build/; else the library in
+// $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else the library in
 // Application Support. ":memory:" keeps nothing.
 path :: proc() -> string {
 	if p := os.get_env("DESIGNOBO_DB", context.temp_allocator); p != "" do return p
@@ -28,7 +28,7 @@ path :: proc() -> string {
 		exe, _ := os.get_absolute_path(os.args[0], context.temp_allocator)
 		dir, _ := os.split_path(exe)
 		_, name := os.split_path(dir)
-		if name == "build" && os.exists(fmt.tprintf("%s/../mise.toml", dir)) do return fmt.tprintf("%s/dev.db", dir)
+		if name == "build" && os.exists(fmt.tprintf("%s/../mise.toml", dir)) do return fmt.tprintf("%s/../tmp/dev.db", dir)
 	}
 
 	home := os.get_env("HOME", context.temp_allocator)

@@ -31,11 +31,9 @@ FONTS :: [4][]u8 {
 
 USAGE :: `usage:
   motion                                        open the viewer
-  motion render NAME [-every S] [-at S] [-scale N]
+  motion render NAME [-every S] [-at S] [-from S] [-to S] [-scale N]
                                                 write frames and a contact sheet to build/animations/NAME;
-                                                NAME is a scene, a group (all its variants) or "all"
-  motion notes NAME [-scale N]                  list open notes and write each one's frame, with its
-                                                drawing, to build/animations/NAME-notes`
+                                                NAME is a scene, a group (all its variants) or "all"`
 
 SIDEBAR :: 260
 KNOBS :: 280
@@ -52,54 +50,22 @@ TEXT :: 0xe8e6e1
 MUTED :: 0x8d9099
 FAINT :: 0x5d616b
 ACCENT :: 0x2f7cf6
-NOTE :: 0xf2b84b
-DONE :: 0x45c27a
-INK :: 0xff3b5c
-INK_EDGE :: 0xffffff
-INK_WIDTH :: 3.5
-INK_EDGE_WIDTH :: 6.5
-INK_MIN_SIZE :: 3
-INK_TOLERANCE :: 0.8
-INK_HIT :: 7
-INK_HOT_WIDTH :: 9
-INK_NOTE :: "Drawing"
-
-Stroke :: [][2]f32
-
-Note :: struct {
-	id:    int,
-	t:     f32,
-	text:  string,
-	done:  bool,
-	reply: string,
-	ink:   []Stroke,
-}
 
 Doc :: struct {
-	tunes:      m.Tunes,
-	tune_seen:  time.Time,
-	notes:      [dynamic]Note,
-	head:       string,
-	notes_seen: time.Time,
+	tunes:     m.Tunes,
+	tune_seen: time.Time,
 }
 
 Change :: struct {
 	scene:         int,
 	name:          string,
 	before, after: f32,
-	note:          int,
-	ink_before:    []Stroke,
-	ink_after:     []Stroke,
-	created:       bool,
-	t:             f32,
 }
 
 Drag :: enum {
 	None,
 	Scrub,
-	Note,
 	Knob,
-	Ink,
 }
 
 Viewer :: struct {
@@ -123,23 +89,8 @@ Viewer :: struct {
 	drag_value: f32,
 	drag_index: int,
 	drag_moved: bool,
-	writing:    bool,
-	editing:    int,
-	ignore:     bool,
-	draft:      [dynamic]u8,
-	selected:   int,
 	knob:       int,
 	scroll:     f32,
-	notes_top:  f32,
-	note_ids:   int,
-	live:       [dynamic][2]f32,
-	frame_box:  m.Rect,
-	frame_zoom: f32,
-	stroke:     int,
-	hot_stroke: int,
-	ink_resume: bool,
-	copied:     int,
-	copied_at:  f64,
 	undo:       [dynamic]Change,
 	redo:       [dynamic]Change,
 	docs:       [len(m.scenes)]Doc,
@@ -155,7 +106,6 @@ v: Viewer
 main :: proc() {
 	args := os.args[1:]
 	if len(args) > 0 && args[0] == "render" do os.exit(render_main(args[1:]))
-	if len(args) > 0 && args[0] == "notes" do os.exit(notes_main(args[1:]))
 	if len(args) > 0 {
 		fmt.eprintln(USAGE)
 		os.exit(2)
@@ -229,7 +179,7 @@ view_main :: proc() {
 	_ = sdl.SetWindowMinimumSize(v.window, 1100, 640)
 	for c in sdl.SystemCursor do v.cursors[c] = sdl.CreateSystemCursor(c)
 	v.speed, v.looping, v.playing, v.knobs_open = 1, true, true, true
-	v.selected, v.knob, v.editing, v.stroke, v.hot_stroke = -1, -1, -1, -1, -1
+	v.knob = -1
 	for _, i in m.scenes do load(i)
 	state_load()
 
@@ -250,13 +200,12 @@ view_main :: proc() {
 
 load :: proc(i: int) {
 	v.docs[i].tune_seen = tune_read(i)
-	v.docs[i].notes_seen = notes_read(i)
 }
 
 open_scene :: proc(i: int, keep_time := false) {
 	if i == v.scene && keep_time do return
 	v.scene = i
-	v.selected, v.knob, v.scroll = -1, -1, 0
+	v.knob, v.scroll = -1, 0
 	if !keep_time {
 		v.t = 0
 		v.playing = true
@@ -264,7 +213,7 @@ open_scene :: proc(i: int, keep_time := false) {
 }
 
 events :: proc() {
-	v.clicked, v.released, v.ignore, v.wheel = false, false, false, 0
+	v.clicked, v.released, v.wheel = false, false, 0
 	e: sdl.Event
 	for sdl.PollEvent(&e) {
 		#partial switch e.type {
@@ -272,7 +221,6 @@ events :: proc() {
 			v.quit = true
 		case .MOUSE_MOTION:
 			v.mouse = {e.motion.x, e.motion.y}
-			if v.drag == .Ink do ink_point()
 		case .MOUSE_BUTTON_DOWN:
 			if e.button.button == 1 {
 				v.mouse = {e.button.x, e.button.y}
@@ -282,8 +230,6 @@ events :: proc() {
 			if e.button.button == 1 do v.held, v.released = false, true
 		case .MOUSE_WHEEL:
 			v.wheel += e.wheel.y
-		case .TEXT_INPUT:
-			if v.writing && !v.ignore do append(&v.draft, string(e.text.text))
 		case .KEY_DOWN:
 			key(e.key.key, e.key.mod)
 		}
@@ -299,41 +245,8 @@ take_click :: proc(a: m.Rect) -> bool {
 }
 
 key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
-	if v.drag == .Ink do return
 	cmd := mod & sdl.KMOD_GUI != {}
 	shift := mod & sdl.KMOD_SHIFT != {}
-	alt := mod & sdl.KMOD_ALT != {}
-
-	if v.writing {
-		switch k {
-		case sdl.K_RETURN, sdl.K_KP_ENTER:
-			note_commit()
-			writing(false)
-		case sdl.K_ESCAPE:
-			writing(false)
-		case sdl.K_BACKSPACE:
-			if cmd {
-				clear(&v.draft)
-			} else if alt {
-				s := strings.trim_right_space(string(v.draft[:]))
-				cut := strings.last_index_byte(s, ' ')
-				resize(&v.draft, max(cut + 1, 0))
-			} else {
-				_, n := utf8.decode_last_rune(v.draft[:])
-				resize(&v.draft, max(len(v.draft) - n, 0))
-			}
-		case sdl.K_V:
-			if cmd {
-				clip := sdl.GetClipboardText()
-				if clip != nil {
-					s, _ := strings.replace_all(string(cstring(clip)), "\n", " ", context.temp_allocator)
-					append(&v.draft, s)
-					sdl.free(clip)
-				}
-			}
-		}
-		return
-	}
 
 	if cmd {
 		switch k {
@@ -377,29 +290,6 @@ key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
 		}
 	}
 
-	if v.selected >= 0 && v.selected < len(doc().notes) {
-		switch k {
-		case sdl.K_RETURN, sdl.K_E:
-			edit(v.selected)
-			return
-		case sdl.K_D:
-			n := &doc().notes[v.selected]
-			n.done = !n.done
-			notes_write(v.scene)
-			return
-		case sdl.K_BACKSPACE, sdl.K_DELETE:
-			ink := doc().notes[v.selected].ink
-			if v.stroke >= 0 && v.stroke < len(ink) do ink_remove(v.selected, v.stroke)
-			else if len(ink) > 0 do ink_clear(v.selected)
-			else do note_delete(v.selected)
-			return
-		case sdl.K_ESCAPE:
-			if v.stroke >= 0 do v.stroke = -1
-			else do v.selected = -1
-			return
-		}
-	}
-
 	frame_step: f32 = shift ? 0.5 : 1.0 / 60
 	switch k {
 	case sdl.K_SPACE:
@@ -418,8 +308,6 @@ key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
 		open_scene((v.scene + len(m.scenes) - 1) % len(m.scenes), v.compare)
 	case sdl.K_DOWN:
 		open_scene((v.scene + 1) % len(m.scenes), v.compare)
-	case sdl.K_LEFTBRACKET, sdl.K_RIGHTBRACKET:
-		jump_note(k == sdl.K_LEFTBRACKET ? -1 : 1)
 	case sdl.K_1:
 		v.speed = 1
 	case sdl.K_2:
@@ -428,9 +316,6 @@ key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
 		v.speed = 0.25
 	case sdl.K_L:
 		v.looping = !v.looping
-	case sdl.K_N:
-		v.editing = -1
-		writing(true)
 	case sdl.K_C:
 		v.compare = !v.compare
 	case sdl.K_K:
@@ -442,45 +327,6 @@ key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
 		if v.help do v.help = false
 		else if v.compare do v.compare = false
 	}
-}
-
-jump_note :: proc(dir: int) {
-	notes := doc().notes[:]
-	best := -1
-	for n, i in notes {
-		if n.done do continue
-		ahead := dir > 0 ? n.t > v.t + 1e-3 : n.t < v.t - 1e-3
-		if !ahead do continue
-		if best < 0 || (dir > 0 ? n.t < notes[best].t : n.t > notes[best].t) do best = i
-	}
-	if best >= 0 do pick_note(best)
-}
-
-pick_note :: proc(i: int) {
-	v.selected = i
-	v.stroke = -1
-	v.t = doc().notes[i].t
-	v.playing = false
-}
-
-writing :: proc(on: bool) {
-	v.writing = on
-	clear(&v.draft)
-	if on {
-		v.playing = false
-		v.t = min(v.t, total())
-		v.ignore = true
-		_ = sdl.StartTextInput(v.window)
-	} else {
-		v.editing = -1
-		_ = sdl.StopTextInput(v.window)
-	}
-}
-
-edit :: proc(i: int) {
-	writing(true)
-	v.editing = i
-	append(&v.draft, doc().notes[i].text)
 }
 
 step :: proc(dt: f32) {
@@ -504,12 +350,6 @@ watch :: proc() {
 		d := &v.docs[i]
 		if mt, err := os.modification_time_by_path(scene_file(i, "tune.txt")); err == nil && mt != d.tune_seen {
 			d.tune_seen = tune_read(i)
-		}
-		if (v.drag == .Note || v.drag == .Ink) && i == v.scene do continue
-		if mt, err := os.modification_time_by_path(scene_file(i, "notes.md")); err == nil && mt != d.notes_seen {
-			d.notes_seen = notes_read(i)
-			if i == v.scene do v.stroke = -1
-			if i == v.scene && v.selected >= len(d.notes) do v.selected = -1
 		}
 	}
 }
@@ -588,408 +428,23 @@ knob_commit :: proc(i: int, name: string, before, after: f32) {
 	tune_store(i, name, after)
 }
 
-change_apply :: proc(c: Change, back: bool) -> bool {
-	if c.note == 0 {
-		tune_store(c.scene, c.name, back ? c.before : c.after)
-		open_scene(c.scene, true)
-		return true
-	}
-	for &n, j in v.docs[c.scene].notes {
-		if n.id != c.note do continue
-		open_scene(c.scene, true)
-		if back && c.created && n.text == INK_NOTE {
-			note_delete(j)
-			return true
-		}
-		n.ink = back ? c.ink_before : c.ink_after
-		v.selected = j
-		notes_write(c.scene)
-		pick_note(v.selected)
-		return true
-	}
-	if back || !c.created do return false
+change_apply :: proc(c: Change, back: bool) {
+	tune_store(c.scene, c.name, back ? c.before : c.after)
 	open_scene(c.scene, true)
-	append(&doc().notes, Note{id = c.note, t = c.t, text = strings.clone(INK_NOTE), ink = c.ink_after})
-	v.selected = len(doc().notes) - 1
-	notes_write(c.scene)
-	pick_note(v.selected)
-	return true
 }
 
 undo :: proc() {
-	for len(v.undo) > 0 {
-		c := pop(&v.undo)
-		if !change_apply(c, true) do continue
-		append(&v.redo, c)
-		return
-	}
+	if len(v.undo) == 0 do return
+	c := pop(&v.undo)
+	change_apply(c, true)
+	append(&v.redo, c)
 }
 
 redo :: proc() {
-	for len(v.redo) > 0 {
-		c := pop(&v.redo)
-		if !change_apply(c, false) do continue
-		append(&v.undo, c)
-		return
-	}
-}
-
-note_id :: proc() -> int {
-	v.note_ids += 1
-	return v.note_ids
-}
-
-picked_note :: proc() -> ^Note {
-	d := doc()
-	if v.selected < 0 || v.selected >= len(d.notes) do return nil
-	return &d.notes[v.selected]
-}
-
-ink_note :: proc() -> ^Note {
-	n := picked_note()
-	if n == nil do return nil
-	end := duration(v.scene)
-	return abs(min(v.t, end) - min(n.t, end)) < 0.006 ? n : nil
-}
-
-ink_set :: proc(i: int, ink: []Stroke, created := false) {
-	n := &doc().notes[i]
-	append(&v.undo, Change{scene = v.scene, note = n.id, ink_before = n.ink, ink_after = ink, created = created, t = n.t})
-	clear(&v.redo)
-	n.ink = ink
-	v.stroke = -1
-	notes_write(v.scene)
-}
-
-ink_clear :: proc(i: int) {
-	ink_set(i, nil)
-}
-
-ink_remove :: proc(i, stroke: int) {
-	old := doc().notes[i].ink
-	ink := make([]Stroke, len(old) - 1)
-	copy(ink, old[:stroke])
-	copy(ink[stroke:], old[stroke + 1:])
-	ink_set(i, ink)
-}
-
-ink_mouse :: proc() -> [2]f32 {
-	s := scene()
-	p := (v.mouse - [2]f32{v.frame_box.x, v.frame_box.y}) / v.frame_zoom
-	return {clamp(p.x, 0, s.w), clamp(p.y, 0, s.h)}
-}
-
-ink_hit :: proc(ink: []Stroke, p: [2]f32) -> int {
-	reach := INK_HIT / v.frame_zoom
-	best, found := reach * reach, -1
-	for stroke, i in ink {
-		for j in 0 ..< max(len(stroke) - 1, 1) {
-			if len(stroke) == 0 do break
-			a, b := stroke[j], stroke[min(j + 1, len(stroke) - 1)]
-			d, e := b - a, p - a
-			span := d.x * d.x + d.y * d.y
-			k := span > 0 ? clamp((e.x * d.x + e.y * d.y) / span, 0, 1) : 0
-			gap := e - d * k
-			dist := gap.x * gap.x + gap.y * gap.y
-			if dist <= best do best, found = dist, i
-		}
-	}
-	return found
-}
-
-ink_point :: proc() {
-	p := ink_mouse()
-	if len(v.live) > 0 {
-		d := p - v.live[len(v.live) - 1]
-		if d.x * d.x + d.y * d.y < 0.25 do return
-	}
-	append(&v.live, p)
-}
-
-ink_simplify :: proc(points: [][2]f32, keep: []bool) {
-	if len(points) < 3 do return
-	a, b := points[0], points[len(points) - 1]
-	d := b - a
-	length := math.sqrt(d.x * d.x + d.y * d.y)
-	worst: f32 = -1
-	at := 0
-	for p, i in points[1:len(points) - 1] {
-		e := p - a
-		far := length > 0 ? abs(e.x * d.y - e.y * d.x) / length : math.sqrt(e.x * e.x + e.y * e.y)
-		if far > worst do worst, at = far, i + 1
-	}
-	if worst <= INK_TOLERANCE do return
-	keep[at] = true
-	ink_simplify(points[:at + 1], keep[:at + 1])
-	ink_simplify(points[at:], keep[at:])
-}
-
-ink_commit :: proc() {
-	defer clear(&v.live)
-	if len(v.live) == 0 do return
-	note := picked_note()
-	lo, hi := v.live[0], v.live[0]
-	for p in v.live {
-		lo, hi = {min(lo.x, p.x), min(lo.y, p.y)}, {max(hi.x, p.x), max(hi.y, p.y)}
-	}
-	if max(hi.x - lo.x, hi.y - lo.y) < INK_MIN_SIZE {
-		v.stroke = note != nil ? ink_hit(note.ink, v.live[0]) : -1
-		if v.stroke >= 0 do v.knob = -1
-		else if v.ink_resume do v.playing = true
-		return
-	}
-
-	keep := make([]bool, len(v.live), context.temp_allocator)
-	keep[0], keep[len(keep) - 1] = true, true
-	ink_simplify(v.live[:], keep)
-	points := make([dynamic][2]f32)
-	for p, i in v.live {
-		if !keep[i] do continue
-		q := [2]f32{math.round(p.x), math.round(p.y)}
-		if len(points) == 0 || points[len(points) - 1] != q do append(&points, q)
-	}
-	created := note == nil
-	if created {
-		append(&doc().notes, Note{id = note_id(), t = v.t, text = strings.clone(INK_NOTE)})
-		v.selected = len(doc().notes) - 1
-		note = picked_note()
-	}
-	old := note.ink
-	ink := make([]Stroke, len(old) + 1)
-	copy(ink, old)
-	ink[len(old)] = points[:]
-	ink_set(v.selected, ink, created)
-}
-
-ink_parse :: proc(body: string) -> Stroke {
-	points := make([dynamic][2]f32)
-	for field in strings.fields(body, context.temp_allocator) {
-		comma := strings.index_byte(field, ',')
-		if comma < 0 do continue
-		x, ok_x := strconv.parse_f32(field[:comma])
-		y, ok_y := strconv.parse_f32(field[comma + 1:])
-		if ok_x && ok_y do append(&points, [2]f32{x, y})
-	}
-	return points[:]
-}
-
-ink_draw :: proc(i: int, ink: []Stroke, live: [][2]f32, x, y, scale, dpr: f32, hot := -1, picked := -1) {
-	s := &m.scenes[i]
-	m.set_view(x, y, scale, dpr, s.w, s.h)
-	for stroke, j in ink {
-		if j == picked do m.pen_line(stroke, INK_HOT_WIDTH, m.rgb(ACCENT))
-		else if j == hot do m.pen_line(stroke, INK_HOT_WIDTH, m.rgb(INK_EDGE))
-		else do m.pen_line(stroke, INK_EDGE_WIDTH, m.rgb(INK_EDGE))
-	}
-	m.pen_line(live, INK_EDGE_WIDTH, m.rgb(INK_EDGE))
-	for stroke in ink do m.pen_line(stroke, INK_WIDTH, m.rgb(INK))
-	m.pen_line(live, INK_WIDTH, m.rgb(INK))
-}
-
-ink_stage :: proc(box: m.Rect, scale: f32) {
-	v.frame_box, v.frame_zoom = box, scale
-	if v.help || v.writing do return
-	if inside(box) && (v.drag == .None || v.drag == .Ink) {
-		v.pointer = .CROSSHAIR
-		if n := ink_note(); n != nil && v.drag == .None {
-			v.hot_stroke = ink_hit(n.ink, ink_mouse())
-			if v.hot_stroke >= 0 do v.pointer = .POINTER
-		}
-	}
-	if !take_click(box) do return
-	v.ink_resume = v.playing
-	v.playing = false
-	if ink_note() == nil {
-		end := duration(v.scene)
-		t := min(v.t, end)
-		v.selected, v.stroke = -1, -1
-		for n, j in doc().notes {
-			if abs(min(n.t, end) - t) < 0.006 {
-				pick_note(j)
-				break
-			}
-		}
-		if v.selected < 0 do v.t = math.round(t * 100) / 100
-	}
-	v.drag = .Ink
-	clear(&v.live)
-	ink_point()
-}
-
-ink_hint :: proc(box: m.Rect) {
-	if v.writing do return
-	label := "Drag on the frame to draw"
-	if n := ink_note(); n != nil && len(n.ink) > 0 {
-		label = "Drag to draw more · click a stroke to pick it · ⌘Z undoes"
-		if v.stroke >= 0 && v.stroke < len(n.ink) do label = "⌫ deletes this stroke · Esc deselects it"
-	}
-	m.text_mid(box.x + box.w / 2, box.y + box.h + 22, label, 13, m.rgb(MUTED))
-}
-
-notes_header :: proc(i: int) -> string {
-	return fmt.tprintf(
-		"# Notes on %s %s\n\nEach line is a moment in the animation and what to change there. [x] marks a\nnote as done; an indented line under a note is the reply to it. A line starting\nwith ✎ is a stroke drawn on that frame, as x,y points in scene pixels.\n\n",
-		m.scenes[i].group,
-		m.scenes[i].title,
-	)
-}
-
-notes_read :: proc(i: int) -> time.Time {
-	d := &v.docs[i]
-	for n in d.notes {
-		delete(n.text)
-		delete(n.reply)
-	}
-	clear(&d.notes)
-	delete(d.head)
-	d.head = ""
-	path := scene_file(i, "notes.md")
-	data, err := os.read_entire_file(path, context.temp_allocator)
-	if err == nil {
-		rest := string(data)
-		head_end := -1
-		offset := 0
-		for line in strings.split_lines_iterator(&rest) {
-			start := offset
-			offset += len(line) + 1
-			l := strings.trim_space(line)
-			if strings.has_prefix(line, "- ") {
-				if head_end < 0 do head_end = start
-				body := l[2:]
-				done := false
-				if strings.has_prefix(body, "[ ] ") {
-					body = body[4:]
-				} else if strings.has_prefix(body, "[x] ") || strings.has_prefix(body, "[X] ") {
-					body, done = body[4:], true
-				}
-				colon := strings.index(body, "s:")
-				if colon < 0 do continue
-				t, ok := strconv.parse_f32(strings.trim_space(body[:colon]))
-				if !ok do continue
-				append(&d.notes, Note{id = note_id(), t = t, text = strings.clone(strings.trim_space(body[colon + 2:])), done = done})
-			} else if head_end >= 0 && len(d.notes) > 0 && strings.has_prefix(l, "✎") && (line[0] == ' ' || line[0] == '\t') {
-				n := &d.notes[len(d.notes) - 1]
-				ink := make([]Stroke, len(n.ink) + 1)
-				copy(ink, n.ink)
-				ink[len(n.ink)] = ink_parse(strings.trim_prefix(l, "✎"))
-				n.ink = ink
-			} else if head_end >= 0 && l != "" && len(d.notes) > 0 && (line[0] == ' ' || line[0] == '\t') {
-				reply := strings.trim_space(strings.trim_prefix(strings.trim_prefix(l, "↳"), ">"))
-				n := &d.notes[len(d.notes) - 1]
-				old := n.reply
-				n.reply = old == "" ? strings.clone(reply) : strings.concatenate({old, " ", reply})
-				delete(old)
-			}
-		}
-		d.head = strings.clone(head_end < 0 ? string(data) : string(data)[:head_end])
-	}
-	mt, _ := os.modification_time_by_path(path)
-	return mt
-}
-
-notes_write :: proc(i: int) {
-	d := &v.docs[i]
-	keep: rawptr
-	if i == v.scene && v.selected >= 0 && v.selected < len(d.notes) do keep = raw_data(d.notes[v.selected].text)
-	slice.stable_sort_by(d.notes[:], proc(a, b: Note) -> bool {return a.t < b.t})
-	if keep != nil {
-		for n, j in d.notes do if raw_data(n.text) == keep do v.selected = j
-	}
-	b := strings.builder_make(context.temp_allocator)
-	head := d.head == "" ? notes_header(i) : d.head
-	strings.write_string(&b, head)
-	if !strings.has_suffix(head, "\n") do strings.write_byte(&b, '\n')
-	for n in d.notes {
-		fmt.sbprintf(&b, "- [%s] %.2fs: %s\n", n.done ? "x" : " ", n.t, n.text)
-		if n.reply != "" do fmt.sbprintf(&b, "  ↳ %s\n", n.reply)
-		for stroke in n.ink {
-			strings.write_string(&b, "  ✎")
-			for p in stroke do fmt.sbprintf(&b, " %.0f,%.0f", p.x, p.y)
-			strings.write_byte(&b, '\n')
-		}
-	}
-	_ = os.make_directory_all(fmt.tprintf("%s/%s", ANIMATIONS, m.scenes[i].name))
-	_ = os.write_entire_file(scene_file(i, "notes.md"), strings.to_string(b))
-	d.notes_seen, _ = os.modification_time_by_path(scene_file(i, "notes.md"))
-}
-
-open_notes :: proc() -> int {
-	count := 0
-	for d in v.docs do for n in d.notes do if !n.done do count += 1
-	return count
-}
-
-feedback_text :: proc() -> string {
-	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(
-		&b,
-		`Apply my animation feedback from the motion viewer.
-
-For each scene below, run ` + "`mise run motion notes <scene>`" + ` and open every PNG it prints. Each one is the frame the note is about, with anything I drew on it in red. The drawing often says more than the text.
-
-Then, for each note:
-1. Change the scene code. Timing changes go in tune.txt.
-2. Check the result with ` + "`mise run motion render <scene> -at <seconds>`" + ` and look at the frame.
-3. In notes.md, mark the note [x] and add an indented "↳" line saying what changed. Leave the ✎ lines as they are.
-
-When you finish, tell me what changed and remind me to press ⌘R in the viewer.
-`,
-	)
-	for sc, i in m.scenes {
-		open := 0
-		for n in v.docs[i].notes do if !n.done do open += 1
-		if open == 0 do continue
-		code, _ := strings.replace_all(sc.name, "-", "_", context.temp_allocator)
-		fmt.sbprintf(&b, "\n## %s (%s %s)\n", sc.name, sc.group, sc.title)
-		fmt.sbprintf(&b, "Code: src/motion/%s.odin\n", code)
-		fmt.sbprintf(&b, "Tuning: animations/%s/tune.txt\n", sc.name)
-		fmt.sbprintf(&b, "Notes: animations/%s/notes.md\n\n", sc.name)
-		for n in v.docs[i].notes {
-			if n.done do continue
-			fmt.sbprintf(&b, "- %.2fs: %s", n.t, n.text)
-			if len(n.ink) > 0 do strings.write_string(&b, " (has a drawing)")
-			strings.write_byte(&b, '\n')
-		}
-	}
-	return strings.to_string(b)
-}
-
-feedback_copy :: proc() {
-	text := strings.clone_to_cstring(feedback_text(), context.temp_allocator)
-	if !sdl.SetClipboardText(text) do return
-	v.copied = open_notes()
-	v.copied_at = f64(sdl.GetTicks()) / 1000
-}
-
-note_commit :: proc() {
-	body, _ := strings.replace_all(strings.trim_space(string(v.draft[:])), "\n", " ", context.temp_allocator)
-	d := doc()
-	if v.editing >= 0 && v.editing < len(d.notes) {
-		if body == "" {
-			note_delete(v.editing)
-			return
-		}
-		n := &d.notes[v.editing]
-		delete(n.text)
-		n.text = strings.clone(body)
-		v.selected = v.editing
-	v.stroke = -1
-	} else {
-		if body == "" do return
-		append(&d.notes, Note{id = note_id(), t = min(v.t, total()), text = strings.clone(body)})
-		v.selected = len(d.notes) - 1
-		v.stroke = -1
-	}
-	notes_write(v.scene)
-}
-
-note_delete :: proc(i: int) {
-	d := doc()
-	delete(d.notes[i].text)
-	delete(d.notes[i].reply)
-	ordered_remove(&d.notes, i)
-	v.selected = -1
-	notes_write(v.scene)
+	if len(v.redo) == 0 do return
+	c := pop(&v.redo)
+	change_apply(c, false)
+	append(&v.undo, c)
 }
 
 state_load :: proc() {
@@ -1038,21 +493,6 @@ fit :: proc(s: string, size: f32, max_w: f32, weight := m.Weight.Regular) -> str
 	return "…"
 }
 
-wrap :: proc(s: string, size: f32, max_w: f32) -> []string {
-	lines := make([dynamic]string, context.temp_allocator)
-	start, last_space := 0, -1
-	for i := 0; i <= len(s); i += 1 {
-		if i < len(s) && s[i] != ' ' do continue
-		if m.measure(s[start:i], size) > max_w && last_space > start {
-			append(&lines, s[start:last_space])
-			start = last_space + 1
-		}
-		last_space = i
-	}
-	if start < len(s) do append(&lines, s[start:])
-	return lines[:]
-}
-
 chip :: proc(x, y: f32, label: string, tint: u32) -> (width: f32, hit: bool) {
 	w := m.measure(label, 12, .Sans, .Medium) + 18
 	b := m.Rect{x, y, w, 24}
@@ -1075,25 +515,14 @@ frame :: proc() {
 	r.host_poll()
 	r.render_begin(false)
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	if v.writing && v.clicked {
-		if inside(note_field_box()) {
-			v.clicked = false
-		} else {
-			if strings.trim_space(string(v.draft[:])) != "" do note_commit()
-			writing(false)
-		}
-	}
 	timeline()
 	knobs()
 	sidebar()
 	stage()
-	note_field()
 	if v.help do help()
 	r.render_end()
 
 	if v.released {
-		if v.drag == .Note && v.drag_moved do notes_write(v.scene)
-		if v.drag == .Ink do ink_commit()
 		if v.drag == .Knob {
 			d := doc()
 			if v.drag_index < len(d.tunes.order) {
@@ -1128,16 +557,13 @@ stage_area :: proc() -> m.Rect {
 }
 
 stage :: proc() {
-	v.hot_stroke = -1
 	area := stage_area()
 	if !v.compare {
 		s := scene()
-		scale := min((area.w - 64) / s.w, (area.h - 64) / s.h)
+		scale := min((area.w - 40) / s.w, (area.h - 40) / s.h)
 		x := area.x + (area.w - s.w * scale) / 2
 		y := area.y + (area.h - s.h * scale) / 2
-		ink_stage({x, y, s.w * scale, s.h * scale}, scale)
 		draw_tile(v.scene, x, y, scale, duration(v.scene))
-		ink_hint({x, y, s.w * scale, s.h * scale})
 		return
 	}
 
@@ -1159,12 +585,6 @@ stage :: proc() {
 		m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 		hover := inside(box)
 		m.text(x, y - 10, s.title, 13, m.rgb(i == v.scene ? TEXT : MUTED), .Sans, .Medium)
-		open := 0
-		for note in v.docs[i].notes do if !note.done do open += 1
-		if open > 0 {
-			label := fmt.tprintf("%d open", open)
-			m.text(x + box.w - m.measure(label, 12), y - 10, label, 12, m.rgb(NOTE))
-		}
 		draw_tile(i, x, y, scale, duration(i))
 		m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 		if i == v.scene do m.stroke({x - 3, y - 3, box.w + 6, box.h + 6}, 12, 2, m.rgb(ACCENT))
@@ -1183,13 +603,6 @@ draw_tile :: proc(i: int, x, y, scale, end: f32) {
 	m.shadow({x, y, s.w * scale, s.h * scale}, 0, {0, 10}, 40, m.rgb(0x000000, 0.5))
 	use(i)
 	m.draw_scene(s, min(v.t, end), x, y, scale, v.dpr)
-	if i == v.scene {
-		ink: []Stroke
-		live: [][2]f32
-		if n := ink_note(); n != nil do ink = n.ink
-		if v.drag == .Ink do live = v.live[:]
-		if len(ink) > 0 || len(live) > 0 do ink_draw(i, ink, live, x, y, scale, v.dpr, v.hot_stroke, v.stroke)
-	}
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 }
 
@@ -1218,134 +631,13 @@ sidebar :: proc() {
 		} else if hover {
 			m.rrect(row, 7, m.rgb(HOVER))
 		}
-		m.text(22, y + 21, fit(sc.title, 14, SIDEBAR - 90, .Medium), 14, m.rgb(TEXT), .Sans, .Medium)
-		open := 0
-		for n in v.docs[i].notes do if !n.done do open += 1
-		if open > 0 {
-			label := fmt.tprintf("%d", open)
-			lw := m.measure(label, 11, .Sans, .Semibold)
-			m.rrect({SIDEBAR - 22 - lw - 10, y + 8, lw + 10, 16}, 8, m.rgb(NOTE, 0.2))
-			m.text(SIDEBAR - 22 - lw - 5, y + 20, label, 11, m.rgb(NOTE), .Sans, .Semibold)
-		}
+		m.text(22, y + 21, fit(sc.title, 14, SIDEBAR - 44, .Medium), 14, m.rgb(TEXT), .Sans, .Medium)
 		if hover do v.pointer = .POINTER
 		if take_click(row) do open_scene(i, true)
 		y += 34
 	}
 
-	y += 18
-	m.rrect({0, y, SIDEBAR, 1}, 0, m.rgb(LINE))
-	y += 26
-	d := doc()
-	m.text(20, y, "Notes", 12, m.rgb(MUTED), .Sans, .Semibold)
-	add_x := SIDEBAR - 14 - m.measure("+ Add", 12, .Sans, .Medium) - 18
-	_, hit := chip(add_x, y - 16, "+ Add", NOTE)
-	if hit {
-		v.editing = -1
-		writing(true)
-	}
-	if open_notes() > 0 {
-		recent := f64(sdl.GetTicks()) / 1000 - v.copied_at < 2 && v.copied > 0
-		label := recent ? fmt.tprintf("Copied %d", v.copied) : "Copy for Claude"
-		_, copy_hit := chip(add_x - 6 - m.measure(label, 12, .Sans, .Medium) - 18, y - 16, label, recent ? DONE : ACCENT)
-		if copy_hit do feedback_copy()
-	}
-	y += 14
-	v.notes_top = y
-	bottom := v.h - 40
-
-	m.push_clip({0, y, SIDEBAR, bottom - y})
-	if len(d.notes) == 0 {
-		m.text(22, y + 22, "Press N, or + Add, to leave a", 13, m.rgb(FAINT))
-		m.text(22, y + 40, "note at the current moment.", 13, m.rgb(FAINT))
-	}
-	order := make([dynamic]int, context.temp_allocator)
-	for n, i in d.notes do if !n.done do append(&order, i)
-	done_from := len(order)
-	for n, i in d.notes do if n.done do append(&order, i)
-	for i, pos in order {
-		if pos == done_from {
-			y += 12
-			m.text(20, y + 14, fmt.tprintf("Done (%d)", len(order) - done_from), 12, m.rgb(FAINT), .Sans, .Semibold)
-			y += 22
-		}
-		y = note_row(i, y)
-		if y > bottom do break
-	}
-	m.pop_clip()
-
 	m.text(20, v.h - 16, "? keys", 12, m.rgb(FAINT))
-}
-
-note_row :: proc(i: int, top: f32) -> f32 {
-	n := doc().notes[i]
-	picked := i == v.selected
-	tint: u32 = n.done ? DONE : NOTE
-	ink := m.rgb(n.done ? MUTED : TEXT)
-	text_x: f32 = 76
-	text_w := f32(SIDEBAR) - text_x - 18
-
-	lines := picked ? wrap(n.text, 13, text_w) : nil
-	reply := picked && n.reply != "" ? wrap(n.reply, 12, text_w - 14) : nil
-	has_ink := len(n.ink) > 0
-	ink_h: f32 = has_ink ? 28 : 0
-	h: f32 = picked ? 14 + f32(len(lines)) * 18 + f32(len(reply)) * 17 + (len(reply) > 0 ? 6 : 0) + ink_h + 34 : ROW
-	row := m.Rect{10, top, SIDEBAR - 20, h}
-	hover := inside(row) && inside({0, v.notes_top, SIDEBAR, v.h - 40 - v.notes_top})
-	if picked do m.rrect(row, 8, m.rgb(PICKED))
-	else if hover do m.rrect(row, 8, m.rgb(HOVER))
-
-	stamp := fmt.tprintf("%.2fs", n.t)
-	m.text(22, top + 20, stamp, 12, m.rgb(tint), .Sans, .Medium)
-	if n.done do m.text(22 + m.measure(stamp, 12, .Sans, .Medium) + 4, top + 20, "✓", 11, m.rgb(DONE), .Sans, .Semibold)
-	if has_ink do m.circle(text_x - 7, top + 15.5, 2.5, m.rgb(INK))
-
-	if !picked {
-		m.text(text_x, top + 20, fit(n.text, 13, text_w), 13, ink)
-		if hover do v.pointer = .POINTER
-		if hover && take_click(row) do pick_note(i)
-		return top + ROW
-	}
-
-	y := top + 20
-	for l in lines {
-		m.text(text_x, y, l, 13, ink)
-		y += 18
-	}
-	if len(reply) > 0 {
-		y += 4
-		m.text(text_x, y, "↳", 12, m.rgb(DONE))
-		for l in reply {
-			m.text(text_x + 14, y, l, 12, m.rgb(MUTED))
-			y += 17
-		}
-		y += 2
-	}
-	if has_ink {
-		one := v.stroke >= 0 && v.stroke < len(n.ink)
-		_, ink_chip := chip(text_x, y - 6, one ? "Delete stroke" : "Clear drawing", INK)
-		if ink_chip {
-			if one do ink_remove(i, v.stroke)
-			else do ink_clear(i)
-		}
-		y += 28
-	}
-	x: f32 = text_x
-	w, hit := chip(x, y - 6, "Edit", ACCENT)
-	if hit do edit(i)
-	x += w + 6
-	w, hit = chip(x, y - 6, n.done ? "Reopen" : "Done", DONE)
-	if hit {
-		doc().notes[i].done = !n.done
-		notes_write(v.scene)
-	}
-	x += w + 6
-	_, hit = chip(x, y - 6, "Delete", 0xf39a8b)
-	if hit {
-		note_delete(i)
-		return top + h
-	}
-	if inside(row) do v.clicked = false
-	return top + h + 4
 }
 
 knobs :: proc() {
@@ -1452,43 +744,7 @@ timeline :: proc() {
 		}
 	}
 	m.rrect({track.x, track.y, track.w * k, track.h}, 2, m.rgb(ACCENT))
-
-	notes := doc().notes[:]
-	hovered := -1
-	for n, i in notes {
-		cx := track.x + track.w * clamp(n.t / end, 0, 1)
-		if abs(v.mouse.x - cx) < 7 && abs(v.mouse.y - (track.y - 12)) < 9 && v.drag == .None do hovered = i
-	}
-	for n, i in notes {
-		cx := track.x + track.w * clamp(n.t / end, 0, 1)
-		cy := track.y - 12
-		big := i == v.selected || i == hovered || (v.drag == .Note && v.drag_index == i)
-		radius: f32 = big ? 5.5 : 4
-		if n.done {
-			m.stroke({cx - radius, cy - radius, radius * 2, radius * 2}, radius, 1.5, m.rgb(DONE, 0.8))
-		} else {
-			m.circle(cx, cy, radius, m.rgb(NOTE))
-		}
-		if i == v.selected do m.stroke({cx - 8, cy - 8, 16, 16}, 8, 1.5, m.rgb(n.done ? DONE : NOTE, 0.6))
-	}
 	m.circle(track.x + track.w * k, track.y + 2, 7, m.rgb(0xffffff))
-
-	if hovered >= 0 && !v.writing {
-		n := notes[hovered]
-		cx := track.x + track.w * clamp(n.t / end, 0, 1)
-		label := fit(n.text, 13, 320)
-		w := m.measure(label, 13) + 24
-		bx := clamp(cx - w / 2, x0 + 8, v.w - 8 - w)
-		tip := m.Rect{bx, track.y - 52, w, 30}
-		m.shadow(tip, 8, {0, 6}, 18, m.rgb(0x000000, 0.5))
-		m.rrect(tip, 8, m.rgb(0x2a2c31))
-		m.text(tip.x + 12, tip.y + 20, label, 13, m.rgb(TEXT))
-		v.pointer = .POINTER
-		if v.clicked {
-			v.clicked = false
-			v.drag, v.drag_index, v.drag_from, v.drag_value, v.drag_moved = .Note, hovered, v.mouse, n.t, false
-		}
-	}
 
 	hit := m.Rect{track.x - 8, track.y - 6, track.w + 16, 24}
 	if take_click(hit) do v.drag = .Scrub
@@ -1496,48 +752,6 @@ timeline :: proc() {
 		v.t = clamp((v.mouse.x - track.x) / track.w, 0, 1) * end
 		v.playing = false
 	}
-	if v.drag == .Note && v.drag_index < len(notes) {
-		if abs(v.mouse.x - v.drag_from.x) > 3 do v.drag_moved = true
-		if v.drag_moved && v.held {
-			n := &notes[v.drag_index]
-			n.t = math.round(clamp((v.mouse.x - track.x) / track.w, 0, 1) * end * 100) / 100
-			v.t = n.t
-			v.playing = false
-			v.selected = v.drag_index
-			v.pointer = .EW_RESIZE
-		}
-		if v.released && !v.drag_moved do pick_note(v.drag_index)
-	}
-}
-
-note_field_box :: proc() -> m.Rect {
-	area := stage_area()
-	return {area.x + 20, v.h - BAR - 62, area.w - 40, 46}
-}
-
-note_field :: proc() {
-	if !v.writing do return
-	end := total()
-	t := min(v.t, end)
-	field := note_field_box()
-	m.shadow(field, 10, {0, 8}, 24, m.rgb(0x000000, 0.5))
-	m.rrect(field, 10, m.rgb(0x222429))
-	m.stroke(field, 10, 1, m.rgb(ACCENT))
-	at := v.editing >= 0 ? doc().notes[v.editing].t : t
-	label := fmt.tprintf("%s at %.2fs", v.editing >= 0 ? "Edit note" : "Note", at)
-	lw := m.text(field.x + 14, field.y + 28, label, 13, m.rgb(NOTE), .Sans, .Medium)
-	tx := field.x + 14 + lw + 12
-	hint := "Enter or click away saves · Esc cancels"
-	hw := m.measure(hint, 12)
-	room := field.x + field.w - 28 - hw - tx
-	draft := string(v.draft[:])
-	for len(draft) > 0 && m.measure(draft, 14) > room {
-		_, n := utf8.decode_rune_in_string(draft)
-		draft = draft[n:]
-	}
-	dw := m.text(tx, field.y + 28, draft, 14, m.rgb(TEXT))
-	m.rrect({tx + dw + 1, field.y + 13, 2, 20}, 1, m.rgb(ACCENT))
-	m.text(field.x + field.w - 14 - hw, field.y + 28, hint, 12, m.rgb(MUTED))
 }
 
 help :: proc() {
@@ -1549,17 +763,11 @@ help :: proc() {
 		{"C", "compare all variants side by side"},
 		{"1 2 3", "speed 1× ½× ¼×"},
 		{"L", "loop"},
-		{"N", "note at this moment"},
-		{"[ ]", "previous / next open note"},
-		{"Return, E", "edit the picked note"},
-		{"D", "mark the picked note done"},
-		{"Drag frame", "draw here, making a note if there is none"},
-		{"Click stroke", "pick it, then ⌫ deletes just that stroke"},
-		{"⌫", "delete stroke, drawing or note; reset knob"},
+		{"⌫", "reset the picked knob"},
 		{"K", "show / hide tuning"},
-		{"⌘Z  ⇧⌘Z", "undo / redo tuning and drawing"},
+		{"⌘Z  ⇧⌘Z", "undo / redo tuning"},
 		{"⌘R", "rebuild and reopen"},
-		{"Esc", "deselect, leave compare"},
+		{"Esc", "leave compare"},
 	}
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 	m.rrect({0, 0, v.w, v.h}, 0, m.rgb(0x000000, 0.45))
@@ -1598,47 +806,6 @@ pick_scenes :: proc(name: string) -> []int {
 	return picked[:]
 }
 
-notes_main :: proc(args: []string) -> int {
-	if len(args) != 1 && !(len(args) == 3 && args[1] == "-scale") {
-		fmt.eprintln(USAGE)
-		return 2
-	}
-	scale: f32 = 1
-	if len(args) == 3 {
-		value, ok := strconv.parse_f32(args[2])
-		if !ok {
-			fmt.eprintln(USAGE)
-			return 2
-		}
-		scale = clamp(value, 0.25, 4)
-	}
-	picked := pick_scenes(args[0])
-	if len(picked) == 0 do return 2
-
-	gpu_init(64, 64, true, scale)
-	for idx in picked {
-		load(idx)
-		s := &m.scenes[idx]
-		dir := strings.clone(fmt.tprintf("%s/%s-notes", OUT, s.name))
-		_ = os.remove_all(dir)
-		if err := os.make_directory_all(dir); err != nil {
-			fmt.eprintfln("motion: can't make %s: %v", dir, err)
-			return 1
-		}
-		for n, j in v.docs[idx].notes {
-			if n.done do continue
-			shot := shoot(idx, min(n.t, duration(idx)), scale, n.ink)
-			path := fmt.tprintf("%s/%02d-%05.2fs.png", dir, j + 1, n.t)
-			save_png(path, shot)
-			delete(shot.px)
-			fmt.printfln("%s %.2fs (%d strokes): %s", s.name, n.t, len(n.ink), n.text)
-			fmt.printfln("  %s", path)
-		}
-		delete(dir)
-	}
-	return 0
-}
-
 render_main :: proc(args: []string) -> int {
 	if len(args) == 0 {
 		fmt.eprintln(USAGE)
@@ -1646,7 +813,7 @@ render_main :: proc(args: []string) -> int {
 	}
 	picked := pick_scenes(args[0])
 	if len(picked) == 0 do return 2
-	every, at, scale: f32 = 0.25, -1, 1
+	every, at, from, to, scale: f32 = 0.25, -1, 0, -1, 1
 	for i := 1; i < len(args); i += 1 {
 		if i + 1 >= len(args) {
 			fmt.eprintln(USAGE)
@@ -1662,6 +829,10 @@ render_main :: proc(args: []string) -> int {
 			every = max(value, 0.02)
 		case "-at":
 			at = value
+		case "-from":
+			from = max(value, 0)
+		case "-to":
+			to = value
 		case "-scale":
 			scale = clamp(value, 0.25, 4)
 		case:
@@ -1688,7 +859,8 @@ render_main :: proc(args: []string) -> int {
 		if at >= 0 {
 			append(&times, min(at, end))
 		} else {
-			for t: f32 = 0; t < end + 1e-3; t += every do append(&times, min(t, end))
+			last := to >= 0 ? min(to, end) : end
+			for t := from; t < last + 1e-3; t += every do append(&times, min(t, last))
 		}
 
 		shots := make([dynamic]Shot)
@@ -1714,15 +886,14 @@ render_main :: proc(args: []string) -> int {
 	return 0
 }
 
-shoot :: proc(idx: int, t, scale: f32, ink: []Stroke = nil) -> Shot {
+shoot :: proc(idx: int, t, scale: f32) -> Shot {
 	s := &m.scenes[idx]
 	r.st.css_w, r.st.css_h, r.st.dpr = s.w, s.h + LABEL, scale
 	r.st.background = {17, 18, 20, 255}
-	draw :: proc(idx: int, t, scale: f32, ink: []Stroke) {
+	draw :: proc(idx: int, t, scale: f32) {
 		s := &m.scenes[idx]
 		use(idx)
 		m.draw_scene(s, t, 0, 0, 1, scale)
-		ink_draw(idx, ink, nil, 0, 0, 1, scale)
 		m.set_view(0, 0, 1, scale, s.w, s.h + LABEL)
 		m.rrect({0, s.h, s.w, LABEL}, 0, m.rgb(WINDOW_BG))
 		m.text(12, s.h + 19, fmt.tprintf("%s  %.2fs", s.name, t), 13, m.rgb(TEXT), .Sans, .Medium)
@@ -1731,7 +902,7 @@ shoot :: proc(idx: int, t, scale: f32, ink: []Stroke = nil) -> Shot {
 		r.host_poll()
 		m.waiting = false
 		r.render_begin(false)
-		draw(idx, t, scale, ink)
+		draw(idx, t, scale)
 		more := r.render_end()
 		busy :=
 			more ||
@@ -1744,7 +915,7 @@ shoot :: proc(idx: int, t, scale: f32, ink: []Stroke = nil) -> Shot {
 	}
 	r.host.capture = true
 	r.render_begin(false)
-	draw(idx, t, scale, ink)
+	draw(idx, t, scale)
 	r.render_end()
 	r.host.capture = false
 	shot := Shot{slice.clone(r.host.pixels), int(r.host.pixels_w), int(r.host.pixels_h)}

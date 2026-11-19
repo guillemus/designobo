@@ -7,7 +7,7 @@ shfmt = "3.14.1"
 # Every variable the app reads. Only DESIGNOBO_DB has a value for the whole checkout; the rest are
 # set per run by the tasks below and the scripts in tools/ and tests/:
 #
-#   DESIGNOBO_DB       the library; without it, build/dev.db for a binary in a checkout's build/,
+#   DESIGNOBO_DB       the library; without it, tmp/dev.db for a binary in a checkout's build/,
 #                      else ~/Library/Application Support/Designobo/library.db
 #   DESIGNOBO_DO       script steps to run (src/script.odin); "bare:" renders one frame for screenshot
 #   DESIGNOBO_CONTROL  1 or a port: `designobo ctl` drives the app, which starts on the dashboard
@@ -18,7 +18,7 @@ shfmt = "3.14.1"
 #   DESIGNOBO_TRACE    file for the per-step and per-frame trace (tools/PROFILING.md)
 [env]
 LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
-DESIGNOBO_DB = "{{config_root}}/build/dev.db"
+DESIGNOBO_DB = "{{config_root}}/tmp/dev.db"
 
 # The renderer's native libraries (HarfBuzz, FreeType, SheenBidi, libunibreak, resvg) and SQLite,
 # built once from pinned sources into build/lib.
@@ -64,7 +64,7 @@ description = "Build unoptimized into build/designobo-dev"
 depends = ["libs", "sqlite", "msl"]
 run = "odin build src -out:build/designobo-dev -o:none -debug \"$LINK\""
 
-# Development runs on build/dev.db, filled with the test designs the first time. A second run
+# Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
 [tasks.dev]
 description = "Build unoptimized (about half a second) and open the app on the development library"
@@ -74,7 +74,7 @@ run = "tools/dev.sh"
 [tasks.seed]
 description = "Refill the development library with the test designs"
 depends = ["build"]
-run = "rm -f build/dev.db build/dev.db-wal build/dev.db-shm build/dev.db.views build/dev.db.views-wal build/dev.db.views-shm && ./build/designobo seed"
+run = "rm -f tmp/dev.db tmp/dev.db-wal tmp/dev.db-shm tmp/dev.db.views tmp/dev.db.views-wal tmp/dev.db.views-shm && ./build/designobo seed"
 
 [tasks.run]
 description = "Build and open the app on your real library"
@@ -161,11 +161,11 @@ run = [
 [tasks.control]
 description = "Run the app hidden for `build/designobo ctl` to drive"
 depends = ["build"]
-env = { DESIGNOBO_DB = "{{config_root}}/build/test/control.db", DESIGNOBO_CONTROL = "1" }
+env = { DESIGNOBO_DB = "{{config_root}}/tmp/control.db", DESIGNOBO_CONTROL = "1" }
 run = """
-mkdir -p build/test
-cp build/dev.db "$DESIGNOBO_DB" 2>/dev/null || ./build/designobo seed
-rm -f "$DESIGNOBO_DB-wal" "$DESIGNOBO_DB-shm"
+mkdir -p tmp
+rm -f "$DESIGNOBO_DB" "$DESIGNOBO_DB-wal" "$DESIGNOBO_DB-shm" "$DESIGNOBO_DB".views*
+cp -c tmp/dev.db "$DESIGNOBO_DB" 2>/dev/null || ./build/designobo seed
 exec ./build/designobo
 """
 

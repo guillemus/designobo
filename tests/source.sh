@@ -5,9 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out=build/test/source
-rm -rf "$out"
-mkdir -p "$out"
-export DESIGNOBO_DB=$out/library.db DESIGNOBO_FONTS=offline
+rm -rf "$out" tmp/test-source.db*
+mkdir -p "$out" tmp
+export DESIGNOBO_DB=tmp/test-source.db DESIGNOBO_FONTS=offline
 cli=${DESIGNOBO_BIN:-./build/designobo}
 $cli seed >/dev/null
 
