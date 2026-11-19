@@ -3,7 +3,6 @@ package renderer
 import "base:runtime"
 import "core:math"
 import "core:mem"
-import "core:mem/virtual"
 import "core:slice"
 
 State :: struct {
@@ -13,9 +12,7 @@ State :: struct {
 	cam:               Camera,
 	background:        Color,
 	frames:            [dynamic]Frame,
-	node_ids:          map[string]Node_Ref,
-	ids_arena:         virtual.Arena,
-	ids_dropped:       int,
+	node_ids:          Id_Index,
 	styles:            [dynamic]Font_Style,
 	style_ids:         map[string]int,
 	fonts:             [dynamic]Font,
@@ -60,18 +57,20 @@ State :: struct {
 	label_spans:       [dynamic]Span4,
 	label_spans_at:    u64,
 	swept_at:          f64,
+	sweep_at:          int,
 	frame_start:       f64,
 	glyph_budget_hit:  bool,
 	more_frames:       bool, // something was drawn below final quality: ask for another frame
 	zooming:           bool, // the zoom changed within ZOOM_SETTLE_MS
 	zoom_seen:         f64,
 	zoom_changed_at:   f64,
-	raster_count:      int, // glyphs and svgs rasterised this frame
-	raster_start:      f64, // when the first of them started
 	error_len:         int,
 	stats:             Stats,
 	scene_gen:         u64,
 	resource_gen:      u64,
+	content_gen:       u64,
+	base_gen:          u64,
+	lives:             Lives,
 	partial:           bool,
 	scene_live:        bool,
 	moving:            bool,
@@ -98,6 +97,7 @@ Scene_Cache :: struct {
 	partial:           bool,
 	uploaded:          bool,
 	pending:           bool,
+	refs:              [dynamic]Live_Ref,
 }
 
 SCENE_MARGIN :: 0.25
@@ -132,7 +132,7 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	}
 
 	st.frames = make([dynamic]Frame, 0, 64, a)
-	st.node_ids = make(map[string]Node_Ref, 1024, a)
+	st.node_ids = ids_make(a)
 	st.styles = make([dynamic]Font_Style, 0, 32, a)
 	st.style_ids = make(map[string]int, 32, a)
 	st.fonts = make([dynamic]Font, 0, 64, a)
@@ -161,11 +161,14 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 	batch_init(&st.cache.batch, a)
 	st.cache.textures = make([dynamic]u32, 0, 64, a)
 	st.cache.solo = make([dynamic]u8, 0, 64, a)
+	st.cache.refs = make([dynamic]Live_Ref, 0, 64, a)
 	atlas_init(&st.atlas, a)
 	glyph_store_init(&st.glyph_store, a)
 	color_atlas_init(&st.color_atlas, a)
 	svg_cache_init(&st.svg_cache)
 	previews_init(&st.preview)
+	lives_init()
+	st.sweep_at = -1
 	ramps_init(&st.ramps, a)
 	shaper_init(&st.shaper)
 	text_scratch_init(&st.text)
@@ -178,6 +181,12 @@ renderer_init :: proc(css_w, css_h, dpr: f32) -> bool {
 scene_changed :: proc "contextless" () {
 	st.dirty = true
 	st.scene_gen += 1
+	st.content_gen += 1
+}
+
+scene_moved :: proc "contextless" () {
+	st.dirty = true
+	st.scene_gen += 1
 }
 
 resources_changed :: proc "contextless" () {
@@ -185,6 +194,7 @@ resources_changed :: proc "contextless" () {
 }
 
 render_begin :: proc(scene: bool) {
+	zone("render begin")
 	st.frame_start = host_now()
 	st.frame_index += 1
 	st.glyph_budget_hit = false
@@ -197,7 +207,6 @@ render_begin :: proc(scene: bool) {
 
 	st.zooming = st.frame_start - st.zoom_changed_at < ZOOM_SETTLE_MS
 
-	st.raster_count = 0
 	st.stats.instances = 0
 	st.stats.draw_calls = 0
 	st.stats.glyphs_rastered = 0
@@ -211,10 +220,11 @@ render_begin :: proc(scene: bool) {
 	st.stats.wait_us = 0
 	st.stats.max_glyph_px = 0
 
-	if st.sweep && (st.frame_start - st.swept_at > 500 || st.frame_start < st.swept_at) {
+	if st.sweep && st.sweep_at < 0 && (st.frame_start - st.swept_at > 500 || st.frame_start < st.swept_at) {
 		st.swept_at = st.frame_start
-		sweep_resources()
+		sweep_start()
 	}
+	if st.sweep_at >= 0 do sweep_step()
 
 	{
 		zone("shape cache trim")
@@ -281,6 +291,7 @@ scene_margin :: proc() -> f32 {
 }
 
 scene_build :: proc() {
+	zone("scene build")
 	c := &st.cache
 	w, h := st.css_w * st.dpr, st.css_h * st.dpr
 	m := scene_margin()
@@ -294,7 +305,14 @@ scene_build :: proc() {
 
 	st.batch, c.batch = c.batch, st.batch
 	batch_begin(&st.batch)
+	clear(&c.refs)
+	if probe.on {
+		clear(&probe.notes)
+		probe.builds += 1
+	}
+	previews_build_begin()
 	draw_scene(view)
+	previews_build_end()
 	batch_close(&st.batch)
 	st.batch, c.batch = c.batch, st.batch
 
@@ -377,9 +395,16 @@ scene_reuse :: proc() -> bool {
 }
 
 scene_touch :: proc() {
-	c := &st.cache
-	textures := c.textures[:]
+	touch_textures(st.cache.textures[:])
+	texs := make([dynamic]u32, 0, 32, context.temp_allocator)
+	for ref in st.cache.refs {
+		if ref.entry < 0 || int(ref.entry) >= len(st.lives.entries) do continue
+		for t in st.lives.entries[ref.entry].texs do append(&texs, t[0])
+	}
+	if len(texs) > 0 do touch_textures(texs[:])
+}
 
+touch_textures :: proc(textures: []u32) {
 	touch :: proc(sp: ^Shelf_Pages, textures: []u32) {
 		for &p in sp.pages {
 			if slice.contains(textures, p.texture) {
@@ -391,7 +416,6 @@ scene_touch :: proc() {
 	touch(&st.atlas.shelf, textures)
 	touch(&st.color_atlas.shelf, textures)
 	touch(&st.svg_cache.shelf, textures)
-	touch(&st.preview.shelf, textures)
 
 	for &img in st.images {
 		if img.texture != 0 && slice.contains(textures, img.texture) {
@@ -407,9 +431,10 @@ scene_touch :: proc() {
 }
 
 scene_draw :: proc(w, h: f32) {
+	zone("scene draw")
 	c := &st.cache
 	b := &c.batch
-	if len(b.instances) == 0 {
+	if len(b.instances) == 0 && len(c.refs) == 0 {
 		return
 	}
 
@@ -419,13 +444,39 @@ scene_draw :: proc(w, h: f32) {
 	}
 
 	gpu_pass_begin(w, h, st.ramps.texture, nil, 0, c.xf)
-	batch_draw(b)
+	r := 0
+	for &cmd, i in b.cmds {
+		skip := false
+		for r < len(c.refs) && int(c.refs[r].cmd) <= i {
+			ref := &c.refs[r]
+			if ref.entry >= 0 {
+				e := &st.lives.entries[ref.entry]
+				gpu_draw_buffer(e.buffer, ref.cam, e.cmds[:])
+				st.stats.instances += u32(e.count)
+				st.stats.draw_calls += u32(len(e.cmds))
+				if ref.fallback && int(ref.cmd) == i do skip = true
+			}
+			r += 1
+		}
+		if skip do continue
+		gpu_draw(i32(cmd.first), i32(cmd.count), &cmd.textures[0], i32(cmd.used))
+	}
+	for ; r < len(c.refs); r += 1 {
+		ref := &c.refs[r]
+		if ref.entry < 0 do continue
+		e := &st.lives.entries[ref.entry]
+		gpu_draw_buffer(e.buffer, ref.cam, e.cmds[:])
+		st.stats.instances += u32(e.count)
+		st.stats.draw_calls += u32(len(e.cmds))
+	}
+	gpu_pass_end()
 	st.stats.instances += u32(len(b.instances))
 	st.stats.draw_calls += u32(len(b.cmds))
 }
 
 render_end :: proc() -> bool {
 	zone("render end")
+	if st.cache.pending do lives_update()
 	frame_flush()
 	{
 		zone("images")
@@ -464,10 +515,18 @@ retry_failed_resources :: proc() {
 frame_flush :: proc() {
 	zone("flush")
 	t0 := host_now()
+	sched_unit_begin(.Upload)
 	atlas_upload(&st.atlas)
 	glyph_store_upload(&st.glyph_store)
 	color_atlas_render(&st.color_atlas)
-	previews_flush()
+	sched_unit_end()
+	if n := len(st.preview.batch.instances); n > 0 {
+		sched_unit_begin(.Pics)
+		previews_flush()
+		sched_unit_end(n >> 6)
+	} else {
+		previews_flush()
+	}
 
 	st.stats.flush_us += u32((host_now() - t0) * 1000)
 	st.flushes += 1
@@ -512,28 +571,43 @@ pending_loads :: proc() -> int {
 
 // Mark and sweep over every node: images and svgs no frame references any more give back
 // their textures and registry slots, so replacing scenes over and over stays bounded.
-sweep_resources :: proc() {
+SWEEP_FRAME_MS :: 1.0
+
+sweep_start :: proc() {
 	st.sweep = false
+	st.sweep_at = 0
+	for &img in st.images do img.used = false
+	for &s in st.svgs do s.used = false
+}
 
-	for &img in st.images {
-		img.used = false
+sweep_restart :: proc() {
+	if st.sweep_at < 0 do return
+	st.sweep_at = -1
+	st.sweep = true
+}
+
+sweep_mark :: proc(fr: ^Frame) {
+	if st.sweep_at < 0 do return
+	for &n in fr.nodes {
+		if n.image >= 0 do st.images[n.image].used = true
+		if n.svg >= 0 do st.svgs[n.svg].used = true
 	}
+}
 
-	for &s in st.svgs {
-		s.used = false
-	}
-
-	for &fr in st.frames {
-		for &n in fr.nodes {
-			if n.image >= 0 {
-				st.images[n.image].used = true
-			}
-
-			if n.svg >= 0 {
-				st.svgs[n.svg].used = true
-			}
+@(private = "file")
+sweep_step :: proc() {
+	for st.sweep_at < len(st.frames) {
+		fr := &st.frames[st.sweep_at]
+		if sched.spent_by[.Sweep] > SWEEP_FRAME_MS || !sched_room(.Sweep, len(fr.nodes)) {
+			st.more_frames = true
+			return
 		}
+		sched_unit_begin(.Sweep)
+		sweep_mark(fr)
+		sched_unit_end(len(fr.nodes))
+		st.sweep_at += 1
 	}
+	st.sweep_at = -1
 
 	for &img, i in st.images {
 		if !img.used && img.url != "" && !img.orphan {

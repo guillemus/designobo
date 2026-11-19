@@ -62,7 +62,7 @@ node_drag_begin :: proc(ids: string) -> bool {
 	list := ids
 
 	for id in strings.split_lines_iterator(&list) {
-		ref, ok := st.node_ids[id]
+		ref, ok := node_ref(id)
 		if !ok || ref.node == 0 || (ai >= 0 && int(ref.frame) != ai) {
 			return false
 		}
@@ -116,7 +116,8 @@ node_drag_begin :: proc(ids: string) -> bool {
 	}
 
 	d.active = true
-	scene_changed()
+	fr.edits += 1
+	scene_moved()
 	return true
 }
 
@@ -139,7 +140,8 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	}
 
 	fr := &st.frames[ai]
-	scene_changed()
+	fr.edits += 1
+	scene_moved()
 
 	if d.free {
 		copy(fr.nodes[:], d.orig[:])
@@ -163,7 +165,7 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	deepest := depth > 0 ? chain[depth - 1] : -1
 
 	t := -1
-	if ref, ok := st.node_ids[string(d.target[:])]; ok && int(ref.frame) == ai && container(fr, int(ref.node)) {
+	if ref, ok := node_ref(string(d.target[:])); ok && int(ref.frame) == ai && container(fr, int(ref.node)) {
 		t = int(ref.node)
 	}
 
@@ -305,7 +307,7 @@ emit_tree :: proc(fr: ^Frame, out: ^[dynamic]Node, i, target, index: int) {
 reindex_nodes :: proc(ai: int) {
 	fr := &st.frames[ai]
 	for &n, i in fr.nodes {
-		if r, ok := &st.node_ids[str_get(fr, n.id)]; ok && r.frame == u32(ai) {
+		if r, ok := node_ref_ptr(str_get(fr, n.id)); ok && r.frame == u32(ai) {
 			r.node = u32(i)
 		}
 	}
@@ -421,7 +423,7 @@ node_drag_forget :: proc(ai: int) {
 // Resizes a layer live while its handles are dragged: a fixed width or height for the axes the
 // edges move, to the world rect (x, y, w, h), with the left or top of an absolutely positioned one.
 resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
-	ref, ok := st.node_ids[id]
+	ref, ok := node_ref(id)
 	if !ok || ref.node == 0 {
 		return false
 	}
@@ -495,7 +497,7 @@ draw_node_drag :: proc() {
 	px := st.dpr
 	t := frame_xform(fr)
 
-	if ref, ok := st.node_ids[string(d.target[:])]; ok && int(ref.frame) == ai {
+	if ref, ok := node_ref(string(d.target[:])); ok && int(ref.frame) == ai {
 		n := &fr.nodes[ref.node]
 		box := xform_rect(t, paint_box(n))
 		stroke_rect(box, px, SELECT_COLOR, n.radius * t.scale)
@@ -594,7 +596,7 @@ draw_saving :: proc() {
 
 	ids := string(st.saving[:])
 	for id in strings.split_lines_iterator(&ids) {
-		ref, ok := st.node_ids[id]
+		ref, ok := node_ref(id)
 		if !ok {
 			continue
 		}

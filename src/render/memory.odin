@@ -61,10 +61,28 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"gpu", "atlas pass instances", host.atlas_cap, 1})
 	append(out, Mem_Line{"gpu", "curve storage", host.storage_cap[0] + host.storage_cap[1], 2})
 	append(out, Mem_Line{"gpu", "upload transfer", host.transfer_cap, 1})
+	append(out, Mem_Line{"gpu", "direct upload transfer", host.direct != nil ? host.direct_cap : 0, host.direct != nil ? 1 : 0})
+	live_bytes, live_entries := live_memory()
+	append(out, Mem_Line{"gpu", "live screen instances", live_bytes, live_entries})
 	pages(out, &seen, "glyph atlas", &st.atlas.shelf)
 	pages(out, &seen, "color glyph atlas", &st.color_atlas.shelf)
 	pages(out, &seen, "svg atlas", &st.svg_cache.shelf)
-	pages(out, &seen, "frame previews", &st.preview.shelf)
+	for tier in Tier {
+		n := 0
+		for pg in st.preview.tiers[tier].pages {
+			n += tex_bytes(pg.texture)
+			seen[pg.texture] = true
+		}
+		append(
+			out,
+			Mem_Line {
+				"gpu",
+				tier == .Base ? "frame previews base" : "frame previews detail",
+				n,
+				len(st.preview.tiers[tier].pages),
+			},
+		)
+	}
 	append(out, Mem_Line{"gpu", "preview instances", host.preview_cap, 1})
 
 	big, bigs := 0, 0
@@ -187,5 +205,13 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		out,
 		Mem_Line{"renderer", "shaped glyph pool", cap(st.shaper.pool) * size_of(Shaped_Glyph), len(st.shaper.cache)},
 	)
-	append(out, Mem_Line{"renderer", "node ids arena", int(st.ids_arena.total_used), len(st.node_ids)})
+	append(
+		out,
+		Mem_Line {
+			"renderer",
+			"node ids",
+			ids_cap(&st.node_ids) * (size_of(string) + size_of(Node_Ref) + 8),
+			ids_len(&st.node_ids),
+		},
+	)
 }

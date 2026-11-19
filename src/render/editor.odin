@@ -92,7 +92,7 @@ node_span :: proc(fr: ^Frame, i: int) -> Span4 {
 }
 
 id_span :: proc(id: string) -> (Span4, bool) {
-	ref, ok := st.node_ids[id]
+	ref, ok := node_ref(id)
 	if !ok {
 		return {}, false
 	}
@@ -162,7 +162,7 @@ selected_one :: proc() -> (Node_Ref, bool) {
 	if sel == "" || strings.contains_rune(sel, '\n') || .Readonly in st.options {
 		return {}, false
 	}
-	ref, ok := st.node_ids[sel]
+	ref, ok := node_ref(sel)
 	return ref, ok
 }
 
@@ -226,7 +226,7 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 
 	wx := st.cam.x + sx / st.cam.zoom
 	wy := st.cam.y + sy / st.cam.zoom
-	from_ref, has_from := st.node_ids[from]
+	from_ref, has_from := node_ref(from)
 	#reverse for &fr, ai in st.frames {
 		if len(fr.nodes) == 0 || frame_hidden(&fr) {
 			continue
@@ -354,7 +354,7 @@ frame_label :: proc(fr: ^Frame) -> string {
 // st.ed.out. Returns how many.
 node_children :: proc(id: string) -> int {
 	clear(&st.ed.out)
-	ref, ok := st.node_ids[id]
+	ref, ok := node_ref(id)
 	if !ok {
 		return 0
 	}
@@ -409,7 +409,7 @@ layer_name :: proc(fr: ^Frame, n: ^Node) -> string {
 // 0 or 1. Returns how many.
 layer_rows :: proc(root: string) -> int {
 	clear(&st.ed.out)
-	ref, ok := st.node_ids[root]
+	ref, ok := node_ref(root)
 	if !ok || ref.node != 0 {
 		return 0
 	}
@@ -496,7 +496,7 @@ layers_under :: proc(fr: ^Frame, i, depth: int, px, py: f32) -> int {
 // The node a selection key moves to: the parent, the first child, or the next or previous
 // sibling (frames cycle through the page's frames).
 node_nav :: proc(id: string, op: Nav) -> string {
-	ref, ok := st.node_ids[id]
+	ref, ok := node_ref(id)
 	if !ok {
 		return ""
 	}
@@ -551,7 +551,7 @@ node_nav :: proc(id: string, op: Nav) -> string {
 
 marquee_set :: proc(x0, y0, x1, y1: f32) {
 	st.ed.marquee = {min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)}
-	scene_changed()
+	scene_moved()
 }
 
 // What the marquee touches: frames, or the children of `scope` when given. Writes the ids to
@@ -592,7 +592,7 @@ marquee_pick :: proc(scope: string) -> int {
 		return count
 	}
 
-	ref, ok := st.node_ids[scope]
+	ref, ok := node_ref(scope)
 	if !ok {
 		return 0
 	}
@@ -615,7 +615,7 @@ marquee_pick :: proc(scope: string) -> int {
 snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [4]f64 {
 	layout_dirty_frames()
 	clear(&st.ed.guides)
-	scene_changed()
+	scene_moved()
 	out := r
 
 	if edges == {} {
@@ -748,7 +748,7 @@ resize_frame :: proc(id: string, x, y, w, h: f64) -> bool {
 	root.w_mode, root.h_mode = .Fixed, .Fixed
 
 	fr.dirty = true
-	scene_changed()
+	scene_moved()
 	return true
 }
 

@@ -484,7 +484,7 @@ build_layer_rows :: proc() {
 		y += 36
 		key := frame_key_buf(buf[:], f.id)
 		if !panels.expanded[key] do continue
-		ref, ok := r.st.node_ids[key]
+		ref, ok := r.node_ref(key)
 		if !ok || ref.node != 0 do continue
 		walk(fi, int(ref.frame), 0, 1, &y)
 	}
@@ -584,7 +584,7 @@ set_expanded :: proc(id: string, on: bool) {
 }
 
 expand_to :: proc(id: string) -> bool {
-	ref, ok := r.st.node_ids[id]
+	ref, ok := r.node_ref(id)
 	if !ok do return false
 
 	fr := &r.st.frames[ref.frame]

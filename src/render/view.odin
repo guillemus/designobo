@@ -28,7 +28,7 @@ VIEW_VERSION :: i64(
 	VIEW_SIZES[5],
 )
 
-@(private = "file")
+@(private)
 View_Header :: struct {
 	magic:                              u32,
 	nodes, strings, gradients, shadows: u32,
@@ -288,6 +288,7 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	fr.name = str_put(&fr, root.name)
 	fr.garbage = int(old.len)
 	fr.x, fr.y = root.x, root.y
+	fr.version = root.version
 
 	install_frame(fr)
 	st.stats.parse_ms = f32(host_now() - t0)

@@ -13,6 +13,17 @@ View :: struct {
 	names:   i64,
 	deps:    [][2]i64,
 	bytes:   []u8,
+	card:    []u8,
+}
+
+Card_Row :: struct {
+	frame:   i64,
+	version: i64,
+	fonts:   i64,
+	names:   i64,
+	deps:    [][2]i64,
+	rev:     i64,
+	card:    []u8,
 }
 
 @(private, thread_local)
@@ -54,10 +65,22 @@ views_open :: proc() -> bool {
 			bytes BLOB NOT NULL
 		)`
 
+	cards :: `
+		CREATE TABLE IF NOT EXISTS frame_cards (
+			frame INTEGER PRIMARY KEY,
+			version INTEGER NOT NULL,
+			fonts INTEGER NOT NULL,
+			names INTEGER NOT NULL,
+			deps BLOB NOT NULL,
+			rev INTEGER NOT NULL,
+			card BLOB NOT NULL
+		)`
+
 	sqlite3_busy_timeout(views_conn, 2000)
 	exec_on(views_conn, `PRAGMA journal_mode = WAL`)
 	exec_on(views_conn, `PRAGMA synchronous = NORMAL`)
 	exec_on(views_conn, create)
+	exec_on(views_conn, cards)
 	return true
 }
 
@@ -79,6 +102,8 @@ views_link :: proc() -> bool {
 
 	prune :: `
 		DELETE FROM frame_views
+		WHERE frame NOT IN (SELECT id FROM lib.frames);
+		DELETE FROM frame_cards
 		WHERE frame NOT IN (SELECT id FROM lib.frames)`
 
 	if !exec_on(views_conn, `ATTACH DATABASE ? AS lib`, library) do return false
@@ -161,23 +186,77 @@ view_done :: proc() {
 	if view_stmt != nil do sqlite3_reset(view_stmt)
 }
 
-put_views :: proc(views: []View) {
+put_views :: proc(views: []View, cards: []Card_Row) {
 	query :: `
 		INSERT OR REPLACE INTO frame_views (frame, version, fonts, names, deps, bytes)
 		SELECT ?, ?, ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM lib.frames WHERE id = ?)`
+	card_query :: `
+		INSERT OR REPLACE INTO frame_cards (frame, version, fonts, names, deps, rev, card)
+		SELECT ?, ?, ?, ?, ?, ?, ?
+		WHERE EXISTS (SELECT 1 FROM lib.frames WHERE id = ?)`
 
-	if len(views) == 0 || !views_link() do return
+	if len(views) == 0 && len(cards) == 0 || !views_link() do return
 	s := prepare_on(views_conn, query)
 	if s == nil do return
 	defer sqlite3_finalize(s)
+	cs := prepare_on(views_conn, card_query)
+	if cs == nil do return
+	defer sqlite3_finalize(cs)
 
 	exec_on(views_conn, `BEGIN`)
 	for v in views {
 		sqlite3_reset(s)
 		bind(s, v.frame, v.version, v.fonts, v.names, Blob(slice.to_bytes(v.deps)), Blob(v.bytes), v.frame)
 		sqlite3_step(s)
+		if v.card == nil do continue
+		sqlite3_reset(cs)
+		bind(cs, v.frame, v.version, v.fonts, v.names, Blob(slice.to_bytes(v.deps)), 0, Blob(v.card), v.frame)
+		sqlite3_step(cs)
+	}
+	for c in cards {
+		sqlite3_reset(cs)
+		bind(cs, c.frame, c.version, c.fonts, c.names, Blob(slice.to_bytes(c.deps)), c.rev, Blob(c.card), c.frame)
+		sqlite3_step(cs)
 	}
 	sqlite3_reset(s)
+	sqlite3_reset(cs)
 	exec_on(views_conn, `COMMIT`)
+}
+
+get_cards :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Card_Row {
+	query :: `
+		SELECT frame, version, fonts, names, deps, rev, card
+		FROM frame_cards
+		WHERE frame IN (SELECT value FROM json_each(?))`
+
+	out := make([dynamic]Card_Row, 0, len(frames), allocator)
+	if len(frames) == 0 || !views_open() do return out
+	ids := strings.builder_make(0, len(frames) * 8, context.temp_allocator)
+	strings.write_byte(&ids, '[')
+	for id, k in frames {
+		if k > 0 do strings.write_byte(&ids, ',')
+		strings.write_i64(&ids, id)
+	}
+	strings.write_byte(&ids, ']')
+
+	s := prepare_on(views_conn, query)
+	if s == nil do return out
+	defer sqlite3_finalize(s)
+	bind(s, strings.to_string(ids))
+	for sqlite3_step(s) == SQLITE_ROW {
+		append(
+			&out,
+			Card_Row {
+				frame = col_int(s, 0),
+				version = col_int(s, 1),
+				fonts = col_int(s, 2),
+				names = col_int(s, 3),
+				deps = deps_of(col_bytes(s, 4), allocator),
+				rev = col_int(s, 5),
+				card = col_blob(s, 6, allocator),
+			},
+		)
+	}
+	return out
 }

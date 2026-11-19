@@ -48,7 +48,10 @@ camera_fit_all :: proc(margin: f64) {
 		x1 = max(x1, fr.x + f64(b.x + b.w))
 		y1 = max(y1, fr.y + f64(b.y + b.h))
 	}
+	camera_fit_box(x0, y0, x1, y1, margin)
+}
 
+camera_fit_box :: proc(x0, y0, x1, y1, margin: f64) {
 	vw := max(f64(st.css_w) - 2 * margin, 1)
 	vh := max(f64(st.css_h) - 2 * margin, 1)
 	zoom := math.clamp(min(vw / (x1 - x0), vh / (y1 - y0)), MIN_ZOOM, MAX_ZOOM)
@@ -185,7 +188,7 @@ node_contains :: proc(n: ^Node, px, py: f32) -> bool {
 }
 
 node_world_rect :: proc(id: string) -> (r: [4]f64, ok: bool) {
-	ref := st.node_ids[id] or_return
+	ref := node_ref(id) or_return
 	layout_dirty_frames()
 	fr := &st.frames[ref.frame]
 	b := paint_box(&fr.nodes[ref.node])

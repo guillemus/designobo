@@ -13,25 +13,31 @@ import d "design"
 // A frame's file id, which its layer ids carry, is its row id.
 
 Design :: struct {
-	id, page: i64,
-	name:     string,
-	x, y:     f64,
-	position: i64,
-	rev:      i64,
-	stored:   d.Stored_Frame,
-	loaded:   bool,
-	doc:      d.Document,
-	read:     Read_State,
-	err:      string,
+	id, page:  i64,
+	name:      string,
+	name_for:  string,
+	name_sum:  u64,
+	name_ok:   bool,
+	x, y:      f64,
+	position:  i64,
+	rev:       i64,
+	stored:    d.Stored_Frame,
+	loaded:    bool,
+	doc:       d.Document,
+	read:      Read_State,
+	err:       string,
 	// edited is set when doc changed since it was stored.
-	edited:   bool,
+	edited:    bool,
 	// key is the component_key of key_name, the name it was last worked out for.
-	key:      string,
-	key_name: string,
-	uses:     [dynamic]i64,
-	named:    bool,
-	drawn:    []i64,
-	sync:     bool,
+	key:       string,
+	key_name:  string,
+	uses:      [dynamic]i64,
+	named:     bool,
+	drawn:     []i64,
+	sync:      bool,
+	card:      Card,
+	card_src:  Card_Src,
+	card_wait: bool,
 }
 
 Read_State :: enum {
@@ -50,8 +56,9 @@ Designs :: struct {
 	alloc:   runtime.Allocator,
 	reading: [dynamic]^Design,
 	rec:     ^Deps,
-	names:   i64,
-	hold:    bool,
+	names:    i64,
+	hold:     bool,
+	far_done: bool,
 }
 
 Deps :: struct {
@@ -335,8 +342,13 @@ names_hash :: proc(p: ^Designs) -> i64 {
 	if p.hold && p.names != 0 do return p.names
 	sum: u64
 	for f in p.frames {
-		id := transmute([8]u8)f.id
-		sum += hash.fnv64a(id[:]) ~ hash.fnv64a(transmute([]u8)design_key(p, f))
+		if !f.name_ok || raw_data(f.name) != raw_data(f.name_for) || len(f.name) != len(f.name_for) {
+			id := transmute([8]u8)f.id
+			f.name_sum = hash.fnv64a(id[:]) ~ hash.fnv64a(transmute([]u8)design_key(p, f))
+			f.name_for = f.name
+			f.name_ok = true
+		}
+		sum += f.name_sum
 	}
 	if p.hold do p.names = i64(sum | 1)
 	return i64(sum | 1)

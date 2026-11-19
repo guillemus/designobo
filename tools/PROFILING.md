@@ -38,6 +38,63 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
   function. `build/profile/designobo-prof` is built from Odin's LLVM IR with
   `llc -frame-pointer=non-leaf` (Homebrew `llvm@21`), and rebuilt when `src` changes.
 
+## The smoothness gate
+
+`tools/profile smooth` runs scripted scenarios on private copies of a fixture library and prints
+PASS or FAIL per criterion. Reports land in `$PROFILE_ROOT/smooth-<time>/` (`summary.md`,
+`summary.json`, and a `trace.tsv` per run). Fixtures live in `db/` beside `PROFILE_ROOT`
+(`SMOOTH_STATE` to change it); `tools/profile smooth-fixture path/to/dev.db` creates them.
+
+```sh
+tools/profile smooth                                    # quick: medium page, warm, one repeat
+tools/profile smooth --pages big --cache cold --scenarios pan,zoom --repeat 2
+tools/profile smooth --full --out DIR                   # every page and cache, 3 repeats, quality
+tools/profile smooth --write-reference DIR              # settled screenshots to compare against
+tools/profile smooth --pages small --reference DIR      # also compare screenshots with DIR
+tools/profile smooth --hz 60                            # as on a 60 Hz display (DESIGNOBO_HZ)
+```
+
+- Scenarios: `open` (always runs), `idle`, `pan`, `zoom`, `revisit`, `session`, each on the small,
+  medium and big stress pages with a `warm` or `cold` view cache, and `first`: the project opened
+  cold, with no cards, straight onto the stress page. `session` replays a user's session: every page,
+  then "v2 styles" and "Themes" of the Designobo app at 3%, 18%, 31% and 100%, back to the page at
+  the same zooms, select all, then escape.
+- Criteria: `work_ms` p99 under 8 ms, no frame over 8 ms in `pan`, `zoom` and `revisit` (at
+  60 Hz the budget is the period less 0.67 ms), `flat_regressed` 0, at most 3 frames drawn in 3 s once
+  settled, the full canvas within 2 frames of opening, a first frame within 2 refresh periods, and
+  centre-first loading (Spearman at least 0.8, at most 10% of first pictures with more than 8
+  unpictured screens clearly closer to the centre).
+- Idle check, in every scenario: each `idle:N` step settles before N seconds, and whenever the app
+  would sleep every visible screen is final, a sharp picture or live (no soft, flat or regressed
+  screen; screens too small for a picture are drawn as dots and count as final). In `session`,
+  select all takes no frame over 50 ms.
+- `--fixture realistic` (on `smooth` and `smooth-fixture`) uses `realistic/real.db` beside `db/`
+  instead: the "Realistic bench" project with varied screens, images and fonts on pages of about
+  120, 720 and 5000 screens. Its generator lives in `realistic/`; run `tools/profile smooth-fixture
+  --fixture realistic` once to build its `warm.views`, and keep its references in
+  `realistic/reference`. Reports land in `smooth-realistic-<time>/`.
+- Quality: a pixel differs when it is more than 16 away per channel from the reference and from the
+  reference's 4 neighbours. A shot fails over 0.5% differing pixels. Diff images are saved next to
+  the shots.
+
+`DESIGNOBO_TRACE` lines, tab separated, times in wall-clock ms:
+
+- `tick`: one per drawn loop iteration: `t work_ms wait_ms total_ms step_ms frame_ms load_ms
+  trace_ms visible sharp soft flat_never flat_regressed dots pictured screens more_frames quiet
+  zooming moving scene_builds instances footprint`. `work_ms` is the iteration without vsync, GPU
+  fence waits and the trace's own time. `quiet` says the loop would have slept without a script.
+- `first`: a screen's first picture this page visit: `t visit id dist rank closer waiting kind`.
+  `rank` counts unpictured visible screens nearer the centre, `closer` those nearer than 80% of
+  `dist`, and `waiting` all of them.
+- `lost`: a screen that had a picture is drawn flat again: `t visit id dist`.
+- `visit`: a page was opened: `t visit page screens`.
+- `shotrect`: where each visible screen was in a screenshot.
+- `meta`: `refresh_hz width height density`.
+- `unit`: one deferrable unit of work of the tick line above: `kind ms weight`.
+- `zone`: the main thread's zones of 0.3 ms or more of the tick line above, written when it has over
+  7.5 ms of work: `name ms`. `tools/profile trace STEP...` records them with CPU
+  samples and `spikes.txt` ranks the functions in those frames.
+
 ## Recording what happens by hand
 
 In `mise run dev` and `mise run run-dev` (anything with `DESIGNOBO_DEV` set), ⌃⌘R starts a perf

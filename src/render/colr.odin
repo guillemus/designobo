@@ -180,14 +180,15 @@ color_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (cg: Vector_Glyph
 	if f.state != .Ready {
 		return {}, false, false
 	}
-	if raster_budget_spent() {
+	if raster_budget_spent(.Glyph) {
 		return {}, false, true
 	}
 
 	zone("color glyph raster")
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
-	raster_noted()
+	sched_unit_begin(.Glyph)
+	defer sched_unit_end()
 
 	cg = build_color(s, font, f, glyph)
 	s.colors[key] = cg
@@ -716,13 +717,12 @@ emit_layer :: proc(b: ^Builder, vg: Vector_Glyph, m: Affine, fill: ^FT_COLR_Pain
 // Small color glyphs are drawn once into RGBA atlas cells by the same shader (an offscreen pass
 // per page, `gpu_texture_pass`) and then drawn as textured quads: a flag's coat of arms is ~1,000
 // tiny layers, which per pixel and per frame would cost milliseconds of GPU. Cells are keyed by
-// (font, glyph, size bucket) like the glyph atlas; from COLOR_CELL_MAX_EM up, and while a frame's
-// cell quota is used up, the program runs on screen directly (the same pixels). Color glyphs sit
+// (font, glyph, size bucket) like the glyph atlas; from COLOR_CELL_MAX_EM up, and while a frame has no
+// room left for deferrable work, the program runs on screen directly (the same pixels). Color glyphs sit
 // on whole device pixels on both paths, so the switch moves nothing.
 COLOR_CELL_MAX_EM :: 128
 COLOR_PAGE_SIZE :: 1024
 COLOR_MAX_PAGES :: 8 // 32 MiB of GPU memory at most
-COLOR_CELLS_PER_FRAME :: 48
 COLOR_MAX_ENTRIES :: 20_000
 
 Color_Atlas :: struct {
@@ -731,7 +731,6 @@ Color_Atlas :: struct {
 	latest:      map[u64]u64, // (font, glyph) -> key of the newest cell, reused while zooming
 	jobs:        [dynamic]Color_Job,
 	pass:        [dynamic]Instance,
-	rendered:    int, // cells queued this frame
 }
 
 Color_Job :: struct {
@@ -755,7 +754,6 @@ color_atlas_drop :: proc(a: ^Color_Atlas) {
 }
 
 color_atlas_begin_frame :: proc(a: ^Color_Atlas) {
-	a.rendered = 0
 	if len(a.entries) > COLOR_MAX_ENTRIES {
 		clear(&a.entries)
 		clear(&a.latest)
@@ -806,11 +804,11 @@ color_cell :: proc(
 		}
 	}
 
-	if a.rendered >= COLOR_CELLS_PER_FRAME {
-		st.more_frames = true
-		st.partial = true
+	if raster_budget_spent(.Color) {
 		return {}, false
 	}
+	sched_unit_begin(.Color)
+	defer sched_unit_end()
 
 	b := cg.bbox
 	x0, x1 := i32(math.floor(b[0] * size)) - 1, i32(math.ceil(b[2] * size)) + 1
@@ -842,7 +840,6 @@ color_cell :: proc(
 		},
 	)
 
-	a.rendered += 1
 	e = {
 		page = u16(page),
 		gen  = p.gen,

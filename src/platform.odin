@@ -69,6 +69,7 @@ Platform :: struct {
 	wheel_mods:  Mods,
 	wheel_step:  bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
 	pinch:       f32, // scale factor this frame, 1 for none
+	display:     bool,
 	mods:        Mods,
 	space:       bool, // held
 	events:      [dynamic]Input_Event,
@@ -278,6 +279,8 @@ platform_event :: proc(e: ^sdl.Event) {
 		plat.drop_at = {e.drop.x, e.drop.y}
 	case .WINDOW_FOCUS_LOST:
 		plat.down, plat.space, plat.mdown = false, false, false
+	case .WINDOW_DISPLAY_CHANGED, .DISPLAY_CURRENT_MODE_CHANGED, .DISPLAY_ADDED, .DISPLAY_REMOVED:
+		plat.display = true
 	}
 }
 

@@ -14,13 +14,9 @@ BUCKET_LINEAR_MAX :: 48
 RASTER_CAP :: 1024
 SUBPIXEL_MAX :: 48 // horizontal subpixel variants only where they are visible
 SUBPIXEL_BINS :: 4
-GLYPH_BUDGET_MS :: 6.0
 // While the zoom is moving, a cached raster within this scale of the wanted size is drawn
 // scaled instead of rasterising a new one; the exact size follows once the zoom settles.
 ZOOM_REUSE :: 1.5
-// A frame always rasterises this many glyphs and svgs, however slow it already was, so a slow
-// frame cannot starve text of ever appearing.
-RASTER_MIN_PER_FRAME :: 32
 
 Shelf :: struct {
 	y, h, x: i32,
@@ -110,6 +106,7 @@ page_reset :: proc(p: ^Shelf_Page) {
 	clear(&p.shelves)
 	p.shelf_y = 0
 	p.gen += 1
+	gpu_texture_bump(p.texture)
 	resources_changed()
 }
 
@@ -230,7 +227,7 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 		return latest, true
 	}
 
-	if raster_budget_spent() {
+	if raster_budget_spent(.Glyph) {
 		if has_latest {
 			a.pages[latest.page].last_frame = st.frame_index
 		}
@@ -240,6 +237,8 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 	zone("glyph raster")
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
+	sched_unit_begin(.Glyph)
+	defer sched_unit_end()
 	f := &st.fonts[font]
 	if f.state != .Ready {
 		return {}, false
@@ -274,7 +273,6 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 	st.stats.glyphs_rastered += 1
 	st.stats.raster_px += u32(w * h)
 	st.stats.max_glyph_px = max(st.stats.max_glyph_px, u32(size))
-	raster_noted()
 
 	e = Glyph_Entry {
 		page = u16(page),
@@ -314,24 +312,14 @@ atlas_upload :: proc(a: ^Atlas) {
 	}
 }
 
-// Rasterising shares one time budget per frame (glyphs and svgs), counted from the first
-// raster, with a floor of RASTER_MIN_PER_FRAME so a frame that was slow before it got here
-// still makes progress. Over budget, callers draw what they already have and a frame is asked.
-raster_budget_spent :: proc() -> bool {
-	if st.raster_count < RASTER_MIN_PER_FRAME || host_now() - st.raster_start <= GLYPH_BUDGET_MS {
-		return false
-	}
+// Rasters are deferrable: without room in the frame, callers draw what they already have and a
+// frame is asked.
+raster_budget_spent :: proc(kind: Unit_Kind) -> bool {
+	if sched_room(kind) do return false
 	st.glyph_budget_hit = true
 	st.more_frames = true
 	st.partial = true
 	return true
-}
-
-raster_noted :: proc() {
-	if st.raster_count == 0 {
-		st.raster_start = host_now()
-	}
-	st.raster_count += 1
 }
 
 cache_bytes :: proc() -> int {

@@ -48,7 +48,7 @@ right_panel :: proc() {
 	y := HEADER_H + 1
 
 	b, _ := r.node_world_rect(id)
-	ref := r.st.node_ids[id]
+	ref, _ := r.node_ref(id)
 	fr := &r.st.frames[ref.frame]
 	n := &fr.nodes[ref.node]
 	parent := fr.nodes[n.parent].box

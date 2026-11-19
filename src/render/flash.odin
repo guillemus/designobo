@@ -61,7 +61,7 @@ flash_changed :: proc(before: map[string]u64, next: ^Frame) {
 	for id in changed {
 		append(&flashes, Flash{strings.clone(id, virtual.arena_allocator(&flash_arena)), now})
 	}
-	scene_changed()
+	scene_moved()
 }
 
 // A hash of what a node draws by itself: not its children, ids, pool offsets or layout output,
@@ -147,7 +147,7 @@ draw_flashes :: proc() {
 		flashes[kept] = f
 		kept += 1
 
-		ref, ok := st.node_ids[f.id]
+		ref, ok := node_ref(f.id)
 		if !ok {
 			continue
 		}

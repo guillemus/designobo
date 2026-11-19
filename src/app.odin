@@ -50,6 +50,9 @@ App :: struct {
 	toast_mem:       Swap,
 	toast_t:         f64,
 	cam_saved:       [3]f64,
+	fit_pending:     bool,
+	outside_at:      f64,
+	fit_from:        [3]f64,
 	cam_dirty:       f64, // when the camera last moved, 0 when saved
 	covers:          bool, // the scene holds the dashboard's cover frames
 	focus:           bool, // Focus mode: the canvas without the side panels
@@ -72,6 +75,7 @@ App :: struct {
 	views_of:        [dynamic]View_Of,
 	views_arena:     ^virtual.Arena,
 	views_bytes:     int,
+	cards_out:       [dynamic]db.Card_Row,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:            bool,
 }
@@ -113,14 +117,14 @@ frame_key :: proc(id: i64) -> string {
 
 // The frame id a renderer node id belongs to, 0 if none.
 frame_of_node :: proc(node: string) -> i64 {
-	ref, ok := r.st.node_ids[node]
+	ref, ok := r.node_ref(node)
 	if !ok do return 0
 	n, _ := strconv.parse_i64(strings.truncate_to_byte(r.frame_id(&r.st.frames[ref.frame]), '-'))
 	return n
 }
 
 is_root :: proc(node: string) -> bool {
-	ref, ok := r.st.node_ids[node]
+	ref, ok := r.node_ref(node)
 	return ok && ref.node == 0
 }
 
@@ -146,6 +150,7 @@ load_project_designs :: proc(project: i64) {
 	loader_reset()
 	context.allocator = ar.reset(&app.designs_arena)
 	app.designs = project != 0 ? load_designs(project) : nil
+	cards_load(app.designs)
 	page_frames()
 }
 
@@ -170,7 +175,7 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 	plain := state == "" && !ghost
 	root := frame_root(f, key)
 
-	if plain && own && !detail && !app.bare && !drawn_in_full(key) && draw_stub(p, f, root) do return
+	if plain && own && !detail && !app.bare && !drawn_in_full(key) && card_place(p, f, root) do return
 	if plain && draw_view(p, f, root) do return
 
 	rec := Deps {
@@ -191,9 +196,28 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 	if state != "" do doc = d.in_state(doc, state)
 	if ghost do doc = d.in_state(doc, "morph")
 
-	i := r.put_frame(doc, root)
 	deps, named := view_deps(p, f, &rec, frame_alloc())
+	if plain && !deps_edited(p, deps) do root.version = view_version(deps, fonts.hash, named ? names_hash(p) : 0)
+	i := r.put_frame(doc, root)
 	frame_drawn(p, f, key, i, deps, named, plain)
+}
+
+view_version :: proc(deps: [][2]i64, fonts, names: i64) -> u64 {
+	h := u64(14695981039346656037)
+	mix :: proc(h: ^u64, v: i64) {
+		x := u64(v)
+		for _ in 0 ..< 8 {
+			h^ = (h^ ~ (x & 0xff)) * 1099511628211
+			x >>= 8
+		}
+	}
+	for dep in deps {
+		mix(&h, dep[0])
+		mix(&h, dep[1])
+	}
+	mix(&h, fonts)
+	mix(&h, names)
+	return (h &~ r.VERSION_FRESH) | 1
 }
 
 frame_root :: proc(f: ^Design, key: string) -> r.Frame_Root {
@@ -204,13 +228,12 @@ frame_drawn :: proc(p: ^Designs, f: ^Design, key: string, i: int, deps: [][2]i64
 	f.drawn = make([]i64, len(deps), design_alloc())
 	for dep, k in deps do f.drawn[k] = dep[0]
 
-	if !plain || app.bare || deps_edited(p, deps) do return
-	if app.views_arena == nil do app.views_arena = new(virtual.Arena, runtime.heap_allocator())
-	va := virtual.arena_allocator(app.views_arena)
-	if app.views_out == nil {
-		app.views_out = make([dynamic]db.View, va)
-		app.views_of = make([dynamic]View_Of, va)
+	if !plain || app.bare || deps_edited(p, deps) {
+		card_forget(f)
+		return
 	}
+	card_drawn(f, deps, fonts.hash, named ? names_hash(p) : 0)
+	va := views_mem()
 	view := db.View {
 		frame   = f.id,
 		version = r.VIEW_VERSION,
@@ -229,21 +252,14 @@ draw_view :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
 	defer db.view_done()
 	if !ok || v.version != r.VIEW_VERSION || v.fonts != fonts.hash do return false
 	if v.names != 0 && v.names != names_hash(p) do return false
-	if !r.view_has_root(v.bytes) || !deps_current(p, v.deps) || !r.frame_decode(v.bytes, root) do return false
+	if !r.view_has_root(v.bytes) || !deps_current(p, v.deps) do return false
+	root := root
+	root.version = view_version(v.deps, v.fonts, v.names)
+	if !r.frame_decode(v.bytes, root) do return false
 
 	f.drawn = make([]i64, len(v.deps), design_alloc())
 	for dep, k in v.deps do f.drawn[k] = dep[0]
-	return true
-}
-
-draw_stub :: proc(p: ^Designs, f: ^Design, root: r.Frame_Root) -> bool {
-	v, ok := db.get_view_head(f.id, r.VIEW_HEAD, frame_alloc())
-	if !ok || v.version != r.VIEW_VERSION || v.fonts != fonts.hash do return false
-	if v.names != 0 && v.names != names_hash(p) do return false
-	if !deps_current(p, v.deps) || deps_edited(p, v.deps) || !r.stub_from_view(v.bytes, root) do return false
-
-	f.drawn = make([]i64, len(v.deps), design_alloc())
-	for dep, k in v.deps do f.drawn[k] = dep[0]
+	if !deps_edited(p, v.deps) do card_drawn(f, v.deps, v.fonts, v.names)
 	return true
 }
 
@@ -259,75 +275,93 @@ deps_edited :: proc(p: ^Designs, deps: [][2]i64) -> bool {
 	return false
 }
 
-LOAD_MS :: 8
-
-FRAME_HEAD :: 4096
-
 place_frame :: proc(f: ^Design) {
-	key := frame_key(f.id)
-	root := frame_root(f, key)
-	if !app.bare && draw_stub(app.designs, f, root) do return
-	if loader_can_parse(f) && place_card(f, root) do return
+	if !app.bare && app.shown[f.id] == "" {
+		if card_place(app.designs, f, frame_root(f, frame_key(f.id))) do return
+		if loader_can_parse(f) do return
+	}
 	draw_frame(f)
 }
 
-place_card :: proc(f: ^Design, root: r.Frame_Root) -> bool {
-	context.allocator = frame_alloc()
-	head := db.frame_head(f.id, FRAME_HEAD)
-	if head == "" do return false
+SELECTED_FULL_PX :: 160
 
-	w, h, background := d.frame_card(head)
-	fill := r.Color{255, 255, 255, 255}
-	if c, ok := r.parse_color(background); ok && background != "" do fill = c
-	return r.put_card(f32(w), f32(h), fill, root)
-}
-
-// load_frames fills in the stubs the renderer showed and wants, the ones nearest the middle of the
-// screen first: from kept views for a few ms each loop, else read by the parse threads and put in
-// as they finish. The selected ones are drawn here and stay in full.
+// load_frames fills in the stubs the renderer showed and wants, nearest the middle of the screen
+// first: the parse threads read kept views or parse frames, and finished ones are put in while the
+// frame has room. Frames the threads can't read are drawn here. Selected ones in view and big
+// enough to work in load first and stay in full.
 load_frames :: proc() {
 	if app.designs == nil do return
 
 	hold_names(app.designs, true)
 	defer hold_names(app.designs, false)
-	t0 := r.real_ms()
 	p := app.designs
-	loader_install(p, t0)
 
 	parse := make([dynamic]i64, frame_alloc())
-	for key in r.take_wanted(frame_alloc()) {
-		i := r.frame_slot(key)
-		if !r.frame_is_stub(i) do continue
-		f := find_design(p, key_frame(key))
-		if f == nil || f.page != app.page do continue
-
-		if !loader_can_parse(f) {
-			if r.real_ms() - t0 <= LOAD_MS do draw_in_full(key, true)
-			continue
-		}
-
-		if f.id not_in load.no_view {
-			if r.real_ms() - t0 > LOAD_MS do continue
-			if draw_view(p, f, frame_root(f, key)) {
-				r.frame_set_lazy(r.frame_slot(key), true)
-				continue
-			}
-			load.no_view[f.id] = true
-		}
-		append(&parse, f.id)
-	}
-	loader_request(p, parse[:])
-
+	fresh: bool
 	for id in app.selection {
-		ref, ok := r.st.node_ids[id]
+		ref, ok := r.node_ref(id)
 		if !ok do continue
 		i := int(ref.frame)
 		if !r.frame_is_stub(i) {
 			r.frame_set_lazy(i, false)
 			continue
 		}
-		draw_in_full(strings.clone(r.frame_id(&r.st.frames[i]), frame_alloc()), false)
+		if !frame_in_reach(i) do continue
+		f := find_design(p, key_frame(r.frame_id(&r.st.frames[i])))
+		if f == nil || f.page != app.page do continue
+		if loader_can_parse(f) {
+			append(&parse, f.id)
+			fresh = true
+		} else if r.sched_room(.Full, 64) {
+			r.sched_unit_begin(.Full)
+			draw_in_full(strings.clone(r.frame_id(&r.st.frames[i]), frame_alloc()), false)
+			r.sched_unit_end(64)
+		}
 	}
+	{
+		r.zone("wanted")
+		wanted, built := r.take_wanted(frame_alloc())
+		fresh ||= built
+		for key in wanted {
+			if len(parse) >= LOAD_REQUEST_MAX do break
+			i := r.frame_slot(key)
+			if !r.frame_is_stub(i) do continue
+			f := find_design(p, key_frame(key))
+			if f == nil || f.page != app.page do continue
+
+			if loader_can_parse(f) {
+				append(&parse, f.id)
+			} else if r.sched_room(.Full, 64) {
+				r.sched_unit_begin(.Full)
+				draw_in_full(key, true)
+				r.sched_unit_end(64)
+			}
+		}
+	}
+	if fresh {
+		r.zone("loader request")
+		loader_request(p, parse[:])
+	}
+	{
+		r.zone("cards install")
+		cards_install(p)
+	}
+	fit_settle()
+	{
+		r.zone("loader install")
+		loader_install(p)
+	}
+}
+
+frame_in_reach :: proc(i: int) -> bool {
+	fr := &r.st.frames[i]
+	b := fr.nodes[0].bounds
+	z := r.st.cam.zoom
+	w, h := f64(b.w) * z, f64(b.h) * z
+	if max(w, h) < SELECTED_FULL_PX do return false
+	x, y := (fr.x + f64(b.x) - r.st.cam.x) * z, (fr.y + f64(b.y) - r.st.cam.y) * z
+	c := canvas_rect()
+	return x < f64(c.x + c.w) && y < f64(c.y + c.h) && x + w > f64(c.x) && y + h > f64(c.y)
 }
 
 // draw_in_full replaces the stub key with its frame drawn in full; lazy ones go back to a stub
@@ -352,24 +386,40 @@ key_frame :: proc(key: string) -> i64 {
 
 // views_flush writes the views drawn since the last flush, with the box each root was laid out at.
 views_flush :: proc() {
-	if len(app.views_out) == 0 || app.tx_depth > 0 do return
-	r.layout_dirty_frames()
+	if len(app.views_out) == 0 && len(app.cards_out) == 0 || app.tx_depth > 0 do return
+	if len(app.views_out) > 0 do r.layout_dirty_frames()
+	va := virtual.arena_allocator(app.views_arena)
 	for &v, k in app.views_out {
 		of := app.views_of[k]
 		i := r.frame_slot(of.key)
-		if i >= 0 && r.st.frames[i].uid == of.uid && !r.st.frames[i].dirty do r.view_set_root(v.bytes, i)
+		if i < 0 || r.st.frames[i].uid != of.uid || r.st.frames[i].dirty do continue
+		r.view_set_root(v.bytes, i)
+		geo, version, ok := r.card_of_frame(i)
+		if !ok || version != view_version(v.deps, v.fonts, v.names) do continue
+		v.card = r.card_bytes(geo, va)
+		if f := find_design(app.designs, v.frame); f != nil && f.card_src.ok {
+			f.card = {
+				geo   = geo,
+				view  = true,
+				fonts = v.fonts,
+				names = v.names,
+				deps  = f.card_src.deps,
+				ok    = true,
+			}
+		}
 	}
 
-	batch := View_Batch{app.views_arena, app.views_out[:], app.views_bytes}
+	batch := View_Batch{app.views_arena, app.views_out[:], app.cards_out[:], app.views_bytes}
 	app.views_out = nil
 	app.views_of = nil
+	app.cards_out = nil
 	app.views_arena = nil
 	app.views_bytes = 0
 
 	if loader_ready() {
 		views_send(batch)
 	} else {
-		db.put_views(batch.views)
+		db.put_views(batch.views, batch.cards)
 		batch_free(batch)
 	}
 }
@@ -480,21 +530,42 @@ open_project :: proc(id: i64, page: i64 = 0) {
 }
 
 open_page :: proc(page: i64) {
+	r.zone("open page")
 	nav_leave()
 	save_camera_now()
 	end_text_edit()
 	comment_cancel()
 	clear_selection()
 
+	{
+		r.zone("cards snapshot")
+		cards_snapshot()
+	}
 	app.page = page
 	if !app.bare do db.set_project_page(app.project.id, page)
-	clear_scene()
-	clear_shown()
-	reload_states()
-	page_frames()
+	{
+		r.zone("clear scene")
+		clear_scene()
+		clear_shown()
+	}
+	{
+		r.zone("page frames")
+		reload_states()
+		page_frames()
+	}
 
+	seen := false
+	for p in app.pages do if p.id == page do seen = p.cam.z > 0
 	hold_names(app.designs, true)
-	for f in app.frames do place_frame(f)
+	ready: bool
+	{
+		r.zone("cards wait")
+		ready = cards_wait(app.designs, seen ? CARDS_REVISIT_MS : CARDS_WAIT_MS)
+	}
+	{
+		r.zone("place frames")
+		for f in app.frames do place_frame(f)
+	}
 	hold_names(app.designs, false)
 
 	cam: [3]f64
@@ -505,14 +576,57 @@ open_page :: proc(page: i64) {
 	} else if len(app.frames) == 0 {
 		c := canvas_rect()
 		r.camera_set_view(-f64(c.x + c.w / 2), -f64(c.y + c.h / 2), 1)
-	} else {
+	} else if ready {
 		fit_view(glide = false)
+	} else {
+		fit_guess()
 	}
 
 	cam_glide.on = false
 	cam_smooth = {}
 	app.cam_saved = {r.st.cam.x, r.st.cam.y, r.st.cam.zoom}
+	app.fit_pending = !ready && cam.z <= 0 && len(app.frames) > 0
+	app.fit_from = cam_now()
 	nav.ready = true
+	if app.designs != nil && !app.designs.far_done {
+		r.zone("cards request")
+		cards_request(app.designs)
+	}
+	trace_visit(page)
+}
+
+FIT_GUESS_W :: 1440
+FIT_GUESS_H :: 1024
+
+fit_guess :: proc() {
+	size := [2]f64{FIT_GUESS_W, FIT_GUESS_H}
+	for f in app.frames {
+		if !f.card.ok do continue
+		size = {f64(f.card.geo.box.w), f64(f.card.geo.box.h)}
+		break
+	}
+	x0, y0 := max(f64), max(f64)
+	x1, y1 := -max(f64), -max(f64)
+	for f in app.frames {
+		w, h := size.x, size.y
+		if f.card.ok do w, h = f64(f.card.geo.box.w), f64(f.card.geo.box.h)
+		x0, y0 = min(x0, f.x), min(y0, f.y - 24)
+		x1, y1 = max(x1, f.x + w), max(y1, f.y + h)
+	}
+	r.st.css_w, r.st.css_h = canvas_size()
+	r.camera_fit_box(x0, y0, x1, y1, 64)
+	c := canvas_rect()
+	r.st.cam.x -= f64(c.x) / r.st.cam.zoom
+	r.st.cam.y -= f64(c.y) / r.st.cam.zoom
+	r.st.css_w, r.st.css_h = plat.w, plat.h
+	r.st.dirty = true
+}
+
+fit_settle :: proc() {
+	if !app.fit_pending do return
+	for f in app.frames do if f.card_wait do return
+	app.fit_pending = false
+	if cam_now() == app.fit_from do fit_view()
 }
 
 fit_view :: proc(glide := true) {
@@ -588,7 +702,7 @@ sync_selection :: proc() {
 // Drops selected ids the scene no longer has.
 prune_selection :: proc() {
 	for i := len(app.selection) - 1; i >= 0; i -= 1 {
-		if _, ok := r.st.node_ids[app.selection[i]]; !ok do ordered_remove(&app.selection, i)
+		if _, ok := r.node_ref(app.selection[i]); !ok do ordered_remove(&app.selection, i)
 	}
 
 	sync_selection()
@@ -865,7 +979,12 @@ end_text_edit :: proc() {
 // --- Writes from outside: the CLI, run by an agent, on the same library.
 
 // Draws what the library holds now if another process wrote it, unless an edit is under way.
+OUTSIDE_POLL_MS :: 50
+
 outside_changes :: proc() -> bool {
+	now := r.real_ms()
+	if now - app.outside_at < OUTSIDE_POLL_MS && now >= app.outside_at do return false
+	app.outside_at = now
 	v := db.data_version()
 	if app.db_version == 0 do app.db_version = v
 	if v == app.db_version || app.bare do return false

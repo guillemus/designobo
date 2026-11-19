@@ -15,19 +15,19 @@ SVG_EXACT_MAX :: 128 // up to here rasters match the on-screen size to the devic
 SVG_RASTER_CAP :: 2048 // above this the raster is magnified
 SVG_BIG_BUDGET :: 64 << 20
 // A new dedicated raster that replaces an older size is drawn in bands of about this many pixels,
-// as many as fit until the frame is SVG_BAND_FRAME_MS old; the old raster stays up meanwhile.
+// as many as the frame has room for; the old raster stays up meanwhile.
 // One full-screen svg with gradients takes tens of ms, which made zooming stutter.
-SVG_BAND_PX :: 128 << 10
-SVG_BAND_FRAME_MS :: 8.0
+SVG_BAND_PX :: 32 << 10
 
 Svg :: struct {
-	key:    string, // owned: markup + '\x00' + color, also the intern key
-	color:  Color, // currentColor
-	doc:    Svgr_Doc, // parsed on first draw; nil before and when the markup failed
-	failed: bool,
-	used:   bool, // sweep mark
-	latest: u64, // newest raster, drawn scaled while over the raster budget
-	pinned: bool, // the app's chrome draws it: no frame holds it, the sweep keeps it
+	key:     string, // owned: markup + '\x00' + color, also the intern key
+	color:   Color, // currentColor
+	doc:     Svgr_Doc, // parsed on first draw; nil before and when the markup failed
+	failed:  bool,
+	used:    bool, // sweep mark
+	latest:  u64, // newest raster, drawn scaled while over the raster budget
+	pinned:  bool, // the app's chrome draws it: no frame holds it, the sweep keeps it
+	band_ms: f32,
 }
 
 Svg_Raster :: struct {
@@ -37,6 +37,7 @@ Svg_Raster :: struct {
 	x, y, w, h: i32,
 	rows:       i32, // rows drawn so far; the raster is complete at h
 	last_frame: u64,
+	band_ms:    f32,
 }
 
 Svg_Cache :: struct {
@@ -58,6 +59,7 @@ svg_intern :: proc(markup: string, color: Color) -> int {
 	key := strings.concatenate({markup, string(buf[:5])}, mem.dynamic_arena_allocator(&st.parse_arena))
 
 	if id, ok := st.svg_ids[key]; ok {
+		st.svgs[id].used = true
 		return id
 	}
 
@@ -65,6 +67,7 @@ svg_intern :: proc(markup: string, color: Color) -> int {
 	rec := Svg {
 		key   = owned,
 		color = color,
+		used  = true,
 	}
 
 	id: int
@@ -163,13 +166,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 			return cached^, true
 		}
 
-		if !has_latest {
-			svg_draw_rows(s, cached, cached.h)
-			s.latest = key
-			return cached^, true
-		}
-
-		return svg_draw_bands(s, key, cached, latest)
+		return svg_draw_bands(s, key, cached, has_latest ? latest : nil)
 	}
 
 	if has_latest && st.zooming && f32(pw) <= f32(latest.w) * ZOOM_REUSE && f32(latest.w) <= f32(pw) * ZOOM_REUSE {
@@ -178,7 +175,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 		return latest^, true
 	}
 
-	if raster_budget_spent() {
+	if raster_budget_spent(.Svg) {
 		if has_latest {
 			svg_touch(latest)
 			return latest^, true
@@ -197,7 +194,6 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 		}
 
 		c.big_bytes += int(pw * ph * 4)
-		raster_noted()
 
 		// Eviction may have taken the old raster.
 		latest, has_latest = &c.entries[s.latest]
@@ -205,10 +201,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 			return svg_draw_bands(s, key, &c.entries[key], latest)
 		}
 
-		cached := &c.entries[key]
-		svg_draw_rows(s, cached, ph)
-		s.latest = key
-		return cached^, true
+		return svg_draw_bands(s, key, &c.entries[key], nil)
 	}
 
 	page, x, y, allocated := shelf_alloc(&c.shelf, pw, ph)
@@ -230,24 +223,23 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 		last_frame = st.frame_index,
 	}
 
-	raster_noted()
 	svg_draw_rows(s, &e, ph)
 	c.entries[key] = e
 	s.latest = key
 	return e, true
 }
 
-// Draws bands of an unfinished raster until the frame's band time is spent (at least one, so it
-// always progresses) and returns it once complete, `latest` until then.
+// Draws bands of an unfinished raster while the frame has room and returns it once complete,
+// `latest` until then, or nothing when there is no older raster.
 @(private = "file")
 svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster, bool) {
 	band := max(SVG_BAND_PX / e.w, 1)
 
 	for e.rows < e.h {
+		est := e.band_ms > 0 ? e.band_ms : s.band_ms
+		room := est > 0 ? sched_room_ms(.Svg, f64(est) * 1.25) : sched_room(.Svg, int(band * e.w) / 4096)
+		if !room do break
 		svg_draw_rows(s, e, band)
-		if host_now() - st.frame_start > SVG_BAND_FRAME_MS {
-			break
-		}
 	}
 
 	if e.rows == e.h {
@@ -255,9 +247,10 @@ svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster
 		return e^, true
 	}
 
-	svg_touch(latest)
 	st.more_frames = true
 	st.partial = true
+	if latest == nil do return {}, false
+	svg_touch(latest)
 	return latest^, true
 }
 
@@ -266,6 +259,8 @@ svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster
 svg_draw_rows :: proc(s: ^Svg, e: ^Svg_Raster, rows: i32) {
 	n := min(rows, e.h - e.rows)
 	t0 := host_now()
+	sched_unit_begin(.Svg)
+	defer sched_unit_end(int(n * e.w) / 4096)
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	pixels := make([]u8, int(e.w * n * 4), context.temp_allocator)
@@ -276,6 +271,8 @@ svg_draw_rows :: proc(s: ^Svg, e: ^Svg_Raster, rows: i32) {
 	gpu_texture_upload(e.texture, e.x, e.y + e.rows, e.w, n, TEX_RGBA8, raw_data(pixels), len(pixels))
 
 	e.rows += n
+	e.band_ms = f32(host_now() - t0)
+	s.band_ms = max(s.band_ms * 0.8, e.band_ms)
 	st.stats.raster_us += u32((host_now() - t0) * 1000)
 	st.stats.raster_px += u32(e.w * n)
 

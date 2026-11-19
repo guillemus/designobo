@@ -78,6 +78,7 @@ glyph_store_begin_frame :: proc(s: ^Glyph_Store) {
 		clear(&s.glyphs)
 		clear(&s.colors)
 		s.curves_sent, s.bands_sent = 0, 0
+		st.base_gen += 1
 		resources_changed()
 	}
 }
@@ -115,14 +116,15 @@ vector_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (vg: Vector_Glyp
 	if f.state != .Ready {
 		return {}, false, false
 	}
-	if raster_budget_spent() {
+	if raster_budget_spent(.Glyph) {
 		return {}, false, true
 	}
 
 	zone("glyph curves")
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
-	raster_noted()
+	sched_unit_begin(.Glyph)
+	defer sched_unit_end()
 
 	vg = vector_glyph_build(s, font, glyph)
 	return vg, vg.base != NO_VECTOR, false

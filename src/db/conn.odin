@@ -93,6 +93,10 @@ open_reader :: proc() -> bool {
 	return true
 }
 
+reader_ready :: proc() -> bool {
+	return conn != nil || open_reader()
+}
+
 read_begin :: proc() {
 	exec(`BEGIN`)
 }

@@ -1,6 +1,5 @@
 package renderer
 
-import ar "../arena"
 import design "../design"
 import "base:runtime"
 import "core:mem"
@@ -421,20 +420,24 @@ Frame :: struct {
 	raised:       bool,
 	uid:          u64,
 	gen:          u32,
+	edits:        u32,
+	version:      u64,
+	pic:          i32,
 	stub:         bool,
 	stub_kids:    bool,
 	lazy:         bool,
 	strip:        bool,
+	heap:         bool,
 }
 
 raise_frames :: proc(ids: []string, on: bool) {
 	for &fr in st.frames do fr.raised = false
 	if on {
 		for id in ids {
-			if ref, ok := st.node_ids[id]; ok do st.frames[ref.frame].raised = true
+			if ref, ok := node_ref(id); ok do st.frames[ref.frame].raised = true
 		}
 	}
-	scene_changed()
+	scene_moved()
 }
 
 frame_arena :: proc(block: uint = FRAME_BLOCK) -> ^virtual.Arena {
@@ -472,14 +475,22 @@ FRAME_BLOCK :: 256 << 10
 SMALL_FRAME_BLOCK :: 4 << 10
 
 frame_destroy :: proc(fr: ^Frame) {
+	if fr.heap {
+		delete(fr.nodes)
+		delete(fr.strings)
+		fr.nodes, fr.strings = nil, nil
+		fr.heap = false
+		return
+	}
 	if fr.arena == nil {
 		return
 	}
-	ar.destroy(fr.arena)
+	bury(fr.arena)
 	fr.arena = nil
 }
 
 frame_bytes :: proc(fr: ^Frame) -> int {
+	if fr.arena == nil do return cap(fr.nodes) * size_of(Node) + cap(fr.strings)
 	return int(fr.arena.total_used)
 }
 
@@ -503,7 +514,7 @@ find_frame :: proc(id: string) -> int {
 
 // The frame whose root id is id, through the node index, where roots always hold their ids.
 frame_slot :: proc(id: string) -> int {
-	if ref, ok := st.node_ids[id]; ok && ref.node == 0 {
+	if ref, ok := node_ref(id); ok && ref.node == 0 {
 		return int(ref.frame)
 	}
 	return -1
@@ -513,6 +524,7 @@ frame_slot :: proc(id: string) -> int {
 Frame_Root :: struct {
 	id, name: string,
 	x, y:     f64,
+	version:  u64,
 }
 
 // put_frame draws doc, already expanded, as the frame with root's id, replacing the one there.
@@ -528,6 +540,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) -> int {
 	fr.nodes[0].id = str_put(&fr, root.id)
 	fr.name = str_put(&fr, root.name)
 	fr.x, fr.y = root.x, root.y
+	fr.version = root.version
 
 	i := install_frame(fr)
 	st.stats.parse_ms = f32(host_now() - t0)
@@ -544,9 +557,10 @@ install_frame :: proc(fr: Frame) -> int {
 		st.next_uid += 1
 		fr.uid = st.next_uid
 	}
+	if fr.version == 0 do fr.version = fresh_version()
+	fr.pic = screen_attach(frame_id(&fr))
 
 	i := frame_slot(frame_id(&fr))
-	if i >= 0 && st.frames[i].stub && !fr.stub do preview_carry(st.frames[i].uid, fr.uid)
 	if i >= 0 && armed {
 		before := st.frames[i].stub ? make(map[string]u64, context.temp_allocator) : node_hashes(&st.frames[i])
 		flash_changed(before, &fr)
@@ -563,20 +577,41 @@ install_frame :: proc(fr: Frame) -> int {
 	}
 
 	index_frame(i)
-	compact_ids()
-	retry_failed_resources()
-	scene_changed()
+	sweep_mark(&st.frames[i])
+	if !fr.stub do retry_failed_resources()
+	scene_moved()
 	return i
+}
+
+swap_frame :: proc(i: int, fr: Frame) {
+	node_drag_forget(i)
+	unindex_frame(i)
+	frame_destroy(&st.frames[i])
+	st.frames[i] = fr
+	index_frame(i)
+	sweep_mark(&st.frames[i])
+	st.sweep = true
 }
 
 // clear_frames removes every frame, as when leaving a project.
 clear_frames :: proc() {
 	node_drag_forget(-1)
-	for &fr in st.frames do frame_destroy(&fr)
+	doomed := make([dynamic]^virtual.Arena, 0, len(st.frames), context.temp_allocator)
+	for &fr in st.frames {
+		screen_detach(fr.pic)
+		if !fr.heap && fr.arena != nil {
+			append(&doomed, fr.arena)
+			fr.arena = nil
+		} else {
+			frame_destroy(&fr)
+		}
+	}
+	bury_all(doomed[:])
 	clear(&st.frames)
+	sweep_restart()
 	ramps_reset(&st.ramps)
 	rebuild_node_ids()
-	scene_changed()
+	scene_moved()
 }
 
 move_frame :: proc(id: string, x, y: f64) -> bool {
@@ -585,7 +620,7 @@ move_frame :: proc(id: string, x, y: f64) -> bool {
 		return false
 	}
 	st.frames[i].x, st.frames[i].y = x, y
-	scene_changed()
+	scene_moved()
 	return true
 }
 
@@ -610,6 +645,7 @@ remove_frames :: proc(ids: string) -> int {
 
 	if len(gone) == len(st.frames) {
 		for &fr in st.frames {
+			screen_detach(fr.pic)
 			frame_destroy(&fr)
 		}
 		clear(&st.frames)
@@ -619,6 +655,7 @@ remove_frames :: proc(ids: string) -> int {
 		for i in 0 ..< len(st.frames) {
 			if i in gone {
 				unindex_frame(i)
+				screen_detach(st.frames[i].pic)
 				frame_destroy(&st.frames[i])
 				continue
 			}
@@ -632,11 +669,11 @@ remove_frames :: proc(ids: string) -> int {
 
 		resize(&st.frames, kept)
 		st.stats.frames = u32(kept)
-		compact_ids()
 	}
 
+	sweep_restart()
 	st.sweep = true
-	scene_changed()
+	scene_moved()
 	return len(gone)
 }
 
@@ -644,7 +681,7 @@ remove_frames :: proc(ids: string) -> int {
 reindex_frame :: proc(to, from: int) {
 	fr := &st.frames[to]
 	for &n in fr.nodes {
-		if r, ok := &st.node_ids[str_get(fr, n.id)]; ok && r.frame == u32(from) {
+		if r, ok := node_ref_ptr(str_get(fr, n.id)); ok && r.frame == u32(from) {
 			r.frame = u32(to)
 		}
 	}
@@ -750,19 +787,13 @@ move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, r: Track_Range) -> Track
 }
 
 rebuild_node_ids :: proc() {
-	clear(&st.node_ids)
-	ar.reset(&st.ids_arena)
-	st.ids_dropped = 0
+	old := st.node_ids
+	st.node_ids = ids_make(st.alloc)
+	for m in old.shards do bury_ids(m)
 	st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0
 
 	for _, ai in st.frames {
 		index_frame(ai)
-	}
-}
-
-compact_ids :: proc() {
-	if st.ids_dropped > 1 << 20 && st.ids_dropped > int(st.ids_arena.total_used) / 2 {
-		rebuild_node_ids()
 	}
 }
 
@@ -771,9 +802,6 @@ compact_ids :: proc() {
 // loading n frames one by one stays linear in their nodes.
 index_frame :: proc(ai: int) {
 	fr := &st.frames[ai]
-	if need := len(st.node_ids) + len(fr.nodes); need > cap(st.node_ids) {
-		reserve(&st.node_ids, max(need, 2 * cap(st.node_ids)))
-	}
 	texts := 0
 
 	for &n, ni in fr.nodes {
@@ -786,9 +814,9 @@ index_frame :: proc(ai: int) {
 			continue
 		}
 
-		key, ref, inserted, _ := map_entry(&st.node_ids, id)
+		key, ref, inserted := ids_entry(&st.node_ids, id)
 		if inserted {
-			key^ = strings.clone(id, virtual.arena_allocator(&st.ids_arena))
+			key^ = strings.clone(id, runtime.heap_allocator())
 			ref^ = {u32(ai), u32(ni)}
 		} else if ni == 0 {
 			ref^ = {u32(ai), 0}
@@ -812,9 +840,9 @@ unindex_frame :: proc(ai: int) {
 		}
 
 		id := str_get(fr, n.id)
-		if r, ok := st.node_ids[id]; ok && r.frame == u32(ai) {
-			key, _ := delete_key(&st.node_ids, id)
-			st.ids_dropped += len(key)
+		if r, ok := node_ref(id); ok && r.frame == u32(ai) {
+			key := ids_delete(&st.node_ids, id)
+			delete(key, runtime.heap_allocator())
 		}
 	}
 
@@ -835,6 +863,7 @@ layout_dirty_frames :: proc() {
 			layout_frame(&fr)
 			link_parents(&fr)
 			fr.dirty = false
+			if fr.gen > 0 do fr.version = fresh_version()
 			fr.gen += 1
 			any_dirty = true
 		}
@@ -846,6 +875,19 @@ layout_dirty_frames :: proc() {
 		st.stats.layout_ms = f32(host_now() - t0)
 		st.stats.scene_bytes = u32(bytes)
 	}
+}
+
+layout_one :: proc(i: int) {
+	if i < 0 || i >= len(st.frames) do return
+	fr := &st.frames[i]
+	if !fr.dirty do return
+	fr.dirty = false
+	if fr.stub do return
+	layout_frame(fr)
+	link_parents(fr)
+	if fr.gen > 0 do fr.version = fresh_version()
+	fr.gen += 1
+	st.scene_gen += 1
 }
 
 mark_all_dirty :: proc() {

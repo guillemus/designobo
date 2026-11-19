@@ -26,7 +26,7 @@ DECODE_THREADS :: 3
 Decode_Job :: struct {
 	image:  i32,
 	ticket: u32,
-	bytes:  []u8,
+	url:    string,
 	max_px: i32,
 }
 
@@ -50,7 +50,7 @@ Decoder :: struct {
 @(private = "file")
 decoder: Decoder
 
-decode_submit :: proc(image: i32, ticket: u32, bytes: []u8, max_px: i32) {
+decode_submit :: proc(image: i32, ticket: u32, url: string, max_px: i32) {
 	if !decoder.started {
 		decoder.started = true
 		decoder.jobs.allocator = runtime.heap_allocator()
@@ -61,7 +61,7 @@ decode_submit :: proc(image: i32, ticket: u32, bytes: []u8, max_px: i32) {
 	}
 
 	sync.mutex_lock(&decoder.mutex)
-	append(&decoder.jobs, Decode_Job{image, ticket, bytes, max_px})
+	append(&decoder.jobs, Decode_Job{image, ticket, url, max_px})
 	sync.mutex_unlock(&decoder.mutex)
 	sync.cond_signal(&decoder.cond)
 }
@@ -72,11 +72,22 @@ decode_pending :: proc() -> int {
 	return len(decoder.jobs) + decoder.working + len(decoder.done)
 }
 
-decode_take :: proc(out: ^[dynamic]Decoded) {
+decode_take_one :: proc() -> (Decoded, bool) {
 	sync.mutex_lock(&decoder.mutex)
 	defer sync.mutex_unlock(&decoder.mutex)
-	append(out, ..decoder.done[:])
-	clear(&decoder.done)
+	if len(decoder.done) == 0 do return {}, false
+	return pop_front(&decoder.done), true
+}
+
+decode_next_weight :: proc() -> int {
+	sync.mutex_lock(&decoder.mutex)
+	defer sync.mutex_unlock(&decoder.mutex)
+	if len(decoder.done) == 0 do return 1
+	return decoded_weight(decoder.done[0])
+}
+
+decoded_weight :: proc(d: Decoded) -> int {
+	return len(d.pixels) >> 16 + 1
 }
 
 @(private = "file")
@@ -97,12 +108,18 @@ decode_worker :: proc() {
 			image  = job.image,
 			ticket = job.ticket,
 		}
-		if px, w, h, ok := decode_image(job.bytes, int(job.max_px)); ok {
-			zone("mips")
-			out.pixels, out.levels = build_mips(px, w, h)
-			out.w, out.h = i32(w), i32(h)
+		bytes: []u8
+		if host.image_source != nil do bytes = host.image_source(job.url)
+		delete(job.url)
+		if bytes != nil {
+			if px, w, h, ok := decode_image(bytes, int(job.max_px)); ok {
+				zone("mips")
+				out.pixels, out.levels = build_mips(px, w, h)
+				out.w, out.h = i32(w), i32(h)
+			}
+			delete(bytes)
 		}
-		delete(job.bytes)
+		free_all(context.temp_allocator)
 
 		sync.mutex_lock(&decoder.mutex)
 		append(&decoder.done, out)

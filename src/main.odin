@@ -57,7 +57,10 @@ main :: proc() {
 	_ = sdl.SetGPUSwapchainParameters(dev, plat.window, .SDR, .VSYNC)
 	r.host_init(dev, plat.window, sdl.GetGPUSwapchainTextureFormat(dev, plat.window), FONTS)
 	r.host.hidden = plat.hidden
-	r.host.image_source = proc(url: string) -> []u8 {return db.image_bytes(url)}
+	r.host.image_source = proc(url: string) -> []u8 {
+		if !db.reader_ready() do return nil
+		return db.image_bytes(url)
+	}
 
 	fonts_init()
 	if !r.renderer_init(plat.w, plat.h, plat.density) {
@@ -82,14 +85,14 @@ main :: proc() {
 		_ = sdl.SyncWindow(plat.window)
 	} else if onboarding_due() {
 		open_onboarding()
-	} else if id, ok := strconv.parse_i64(db.pref_get("project", frame_alloc()));
-	   ok && id > 0 && !control_wanted() {
+	} else if id, ok := strconv.parse_i64(db.pref_get("project", frame_alloc())); ok && id > 0 && !control_wanted() {
 		app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 		open_project(id)
 	} else {
 		open_dashboard()
 	}
 
+	refresh_rate()
 	settle := 0
 	for !plat.quit {
 		pending :=
@@ -98,7 +101,8 @@ main :: proc() {
 			len(r.host.font_requests) > 0 ||
 			len(r.host.file_requests) > 0 ||
 			loader_pending()
-		wait := !ui.busy && !script_running() && settle == 0 && !r.st.dirty && !pending && script.tail == 0
+		can_sleep := !ui.busy && settle == 0 && !r.st.dirty && !pending && script.tail == 0
+		wait := can_sleep && !script_running()
 		if settle > 0 do settle -= 1
 
 		timeout: f64 = -1
@@ -124,29 +128,38 @@ main :: proc() {
 			if take_fonts() do changed = true
 		}
 
-		if wait && !plat.input && !plat.resized && !changed && (ui.wake_at == 0 || now() < ui.wake_at) {
+		quiet := can_sleep && !plat.input && !plat.resized && !changed && (ui.wake_at == 0 || now() < ui.wake_at)
+		if quiet && !script_running() {
 			rec_idle()
 			free_all(context.temp_allocator)
 			continue
 		}
 
 		if ui.wake_at > 0 && now() >= ui.wake_at do ui.wake_at = 0
+		if plat.display {
+			plat.display = false
+			refresh_rate()
+		}
+		if !app.bare do r.sched_begin(r.st.moving || r.st.zooming || cam_glide.on || plat.down || plat.wheel != {} || plat.pinch != 1, wait ? -1 : polled)
 		t_step := r.real_ms()
 		{
 			r.zone("step")
 			script_step()
-			if r.host_poll() do r.scene_changed()
+			if r.host_poll() do r.scene_moved()
 		}
 
 		t0 := r.real_ms()
 		rec_inputs(t_step)
 		script_before_frame()
 		frame()
-		trace_frame(t_step, t0 - t_step, r.real_ms() - t0)
+		t1 := r.real_ms()
+		trace_probe()
+		trace_frame(t_step, t0 - t_step, t1 - t0)
 		perf_frame(r.real_ms() - t0)
 		rec_frame(t_step, t0 - t_step, r.real_ms() - t0)
 		script_after_frame()
 		control_frame(r.real_ms() - t0)
+		t_load := r.real_ms()
 		{
 			r.zone("load frames")
 			load_frames()
@@ -155,6 +168,7 @@ main :: proc() {
 			r.zone("views flush")
 			views_flush()
 		}
+		t_loaded := r.real_ms()
 		_ = rec_timeout()
 
 		if app.cam_dirty > 0 {
@@ -175,7 +189,9 @@ main :: proc() {
 			script.tail = 0
 		}
 
+		if r.sched_end() do settle = max(settle, 1)
 		free_all(context.temp_allocator)
+		trace_tick(polled, t0 - t_step, t1 - t0, t_loaded - t_load, quiet)
 	}
 
 	rec_quit()
@@ -188,6 +204,13 @@ main :: proc() {
 
 	if script.failed do os.exit(1)
 	if restarting do os.exit(RESTART_EXIT)
+}
+
+refresh_rate :: proc() {
+	hz: f32
+	if mode := sdl.GetCurrentDisplayMode(sdl.GetDisplayForWindow(plat.window)); mode != nil do hz = mode.refresh_rate
+	if v, ok := strconv.parse_f32(os.get_env("DESIGNOBO_HZ", context.temp_allocator)); ok && v > 0 do hz = v
+	r.sched_set_rate(f64(hz))
 }
 
 frame :: proc() {
@@ -221,8 +244,14 @@ frame :: proc() {
 
 		r.render_begin(true)
 		r.zone("editor ui")
-		comment_pins()
-		editor_chrome()
+		{
+			r.zone("comment pins")
+			comment_pins()
+		}
+		{
+			r.zone("editor chrome")
+			editor_chrome()
+		}
 		editor_menus()
 		if r.st.zooming do ui.busy = true
 
@@ -240,10 +269,16 @@ frame :: proc() {
 	script_overlay()
 	perf_overlay()
 	rec_overlay()
-	ui_end()
+	{
+		r.zone("ui end")
+		ui_end()
+	}
 	apply_cursor()
 
-	platform_show()
+	{
+		r.zone("platform show")
+		platform_show()
+	}
 	if r.render_end() do ui.busy = true
 	if r.pending_loads() > 0 do ui.busy = true
 }

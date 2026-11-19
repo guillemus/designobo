@@ -540,7 +540,7 @@ resize_end :: proc() {
 }
 
 is_text :: proc(id: string) -> bool {
-	ref, ok := r.st.node_ids[id]
+	ref, ok := r.node_ref(id)
 	return ok && r.st.frames[ref.frame].nodes[ref.node].kind == .Text
 }
 
@@ -574,7 +574,7 @@ canvas_keys :: proc() {
 			} else if app.tool != .Move {
 				app.tool = .Move
 			} else if len(app.selection) == 1 && !is_root(app.selection[0]) {
-				ref := r.st.node_ids[app.selection[0]]
+				ref, _ := r.node_ref(app.selection[0])
 				fr := &r.st.frames[ref.frame]
 				select_only(strings.clone(r.str_get(fr, fr.nodes[fr.nodes[ref.node].parent].id), frame_alloc()))
 			} else {
@@ -660,7 +660,7 @@ nudge :: proc(dx, dy: f64) {
 	for id in app.selection {
 		if is_root(id) do append(&frames, id)
 		else {
-			ref := r.st.node_ids[id]
+			ref, _ := r.node_ref(id)
 			if r.st.frames[ref.frame].nodes[ref.node].absolute do append(&nodes, id)
 		}
 	}

@@ -21,12 +21,18 @@ tools/profile live                      open the app on build/dev.db and CPU pro
 tools/profile live-mem                  open the app on build/dev.db; press Enter to rank memory maps
 tools/profile tree DIR FUNCTION [MS [DEPTH]]   call tree under FUNCTION, samples after MS
 tools/profile lines DIR [MS]            source lines with the most self time, samples after MS
+tools/profile trace STEP...             CPU profile with the per-frame trace, for spikes
+tools/profile spikes DIR [MS [FUNC]]    CPU of frames whose work is over MS (8), by function, or the tree under FUNC
+tools/profile smooth [OPTIONS]          the smoothness gate, see tools/PROFILING.md (--help for options)
+tools/profile smooth-fixture [DB]       build the gate's fixture databases from DB (build/dev.db)
 EOF
 	exit 2
 }
 
 build() {
-	if [[ -x $bin && -z $(find src -newer $bin -name '*.odin' | head -1) ]]; then return; fi
+	local stamp
+	stamp=$(find src -type f | LC_ALL=C sort | xargs shasum | shasum)
+	if [[ -x $bin && $(cat "$bin.src" 2>/dev/null) == "$stamp" ]]; then return; fi
 	local ir=$root/ir
 	mkdir -p "$ir"
 	odin build src -out:"$ir" -o:"$opt" -debug -build-mode:llvm -use-single-module
@@ -40,6 +46,7 @@ build() {
 	eval "$link \"$ir/designobo.o\" -o \"$bin\""
 	dsymutil "$bin" 2>/dev/null
 	rm -rf "$ir"
+	echo "$stamp" >"$bin.src"
 }
 
 prepare() {
@@ -133,6 +140,24 @@ cpu)
 	echo "trace  $dir/cpu.trace"
 	echo "app    $dir/app.log"
 	;;
+trace)
+	shift
+	prepare trace "$@"
+	xcrun xctrace record --no-prompt --quiet --template 'Time Profiler' --output "$dir/cpu.trace" \
+		--target-stdout "$dir/app.log" --env "DESIGNOBO_DO=$steps;quit" --env "DESIGNOBO_TRACE=$dir/trace.tsv" \
+		--env DESIGNOBO_SHOW=1 --env "DESIGNOBO_DB=$DESIGNOBO_DB" --env "DESIGNOBO_SIZE=$DESIGNOBO_SIZE" \
+		--env DESIGNOBO_FONTS=offline \
+		--launch -- "$bin" >/dev/null
+	xcrun xctrace export --input "$dir/cpu.trace" --toc --output "$dir/toc.xml" >/dev/null
+	xcrun xctrace export --input "$dir/cpu.trace" --output "$dir/cpu.xml" \
+		--xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >/dev/null
+	python3 -I tools/profile.py spikes "$dir" >"$dir/spikes.txt"
+	echo "spikes $dir/spikes.txt"
+	;;
+spikes)
+	[[ $# -ge 2 ]] || usage
+	python3 -I tools/profile.py spikes "${@:2}"
+	;;
 mem)
 	shift
 	prepare mem "$@"
@@ -165,6 +190,12 @@ tree)
 lines)
 	[[ $# -ge 2 ]] || usage
 	python3 -I tools/profile.py lines "$2/cpu.xml" "$bin.dSYM/Contents/Resources/DWARF/$(basename "$bin")" "${@:3}"
+	;;
+smooth | smooth-fixture)
+	cmd=$1
+	shift
+	build
+	python3 -I tools/profile.py "$cmd" "$root" "$bin" "$@"
 	;;
 *) usage ;;
 esac

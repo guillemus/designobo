@@ -156,7 +156,7 @@ move_nodes_into :: proc(ids: []string, parent: string, index: int) {
 
 // Saves the size (and place, if absolute) the renderer's copy of a layer has after a resize.
 commit_node_box :: proc(id: string, edges: r.Snap_Edges) {
-	ref, ok := r.st.node_ids[id]
+	ref, ok := r.node_ref(id)
 	if !ok do return
 	n := r.st.frames[ref.frame].nodes[ref.node]
 

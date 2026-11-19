@@ -35,6 +35,7 @@ Image :: struct {
 image_intern :: proc(url: string) -> int {
 	if id, ok := st.image_ids[url]; ok {
 		st.images[id].orphan = false
+		st.images[id].used = true
 		return id
 	}
 
@@ -45,11 +46,12 @@ image_intern :: proc(url: string) -> int {
 		id = st.image_free[n - 1]
 		pop(&st.image_free)
 		st.images[id] = Image {
-			url = owned,
+			url  = owned,
+			used = true,
 		}
 	} else {
 		id = len(st.images)
-		append(&st.images, Image{url = owned})
+		append(&st.images, Image{url = owned, used = true})
 	}
 
 	st.image_ids[owned] = id
@@ -162,7 +164,7 @@ on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 			image_release(id)
 		}
 
-		scene_changed()
+		scene_moved()
 		return
 	}
 
@@ -184,7 +186,7 @@ on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 		image_release(id)
 	}
 
-	scene_changed()
+	scene_moved()
 }
 
 // Texture bytes including the mip chain.

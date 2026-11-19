@@ -33,7 +33,12 @@ import sdl "vendor:sdl3"
 //   notch:n[,x,y[,1]]        a mouse wheel's n notches (down when negative); 1: with cmd, to zoom
 //   wheel:dx,dy[,x,y]  zoom:dy,x,y (cmd+wheel)  pinch:scale,x,y  pan:dx,dy,ms (a glide)
 //   expect:@T  expect:!@T    fail unless T is on screen (or isn't)
-//   wait[:ms]  idle (until images and fonts are in and nothing moves)
+//   wait[:ms]  idle[:max_s] (until images and fonts are in and nothing moves)
+//   hold:ms                  wait real time, frames keep running, the app's clock untouched
+//   visit:name               page:name without waiting for it to settle
+//   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
+//   camfit:u,v,k             the same at k times the zoom that fits the page
+//   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom
 //   state  layers  quit
 //
 // A point P is x,y or @T, a target from the snapshot: @e12 (its ref), @Comments (a label, exact,
@@ -51,6 +56,7 @@ Script :: struct {
 	on:          bool,
 	wait_until:  f64,
 	idle_since:  f64,
+	hold_until:  f64,
 	shot:        string,
 	shot_mem:    Swap,
 	record:      ^libc.FILE,
@@ -104,6 +110,11 @@ script_load :: proc(s: string) {
 
 script_init :: proc() {
 	s := os.get_env("DESIGNOBO_DO", context.temp_allocator)
+	if strings.has_prefix(s, "@") {
+		bytes, err := os.read_entire_file(s[1:], context.temp_allocator)
+		if err != nil do die("DESIGNOBO_DO file")
+		s = string(bytes)
+	}
 	if s != "" do script_load(s)
 }
 
@@ -183,6 +194,11 @@ script_step :: proc() {
 			return
 		}
 		script.wait_until = 0
+	}
+
+	if script.hold_until > 0 {
+		if r.real_ms() < script.hold_until do return
+		script.hold_until = 0
 	}
 
 	if script.idle_since > 0 {
@@ -346,7 +362,7 @@ run :: proc(s: string) {
 		if !found do say("no project %q", arg)
 		if found do settle(60)
 
-	case "page":
+	case "page", "visit":
 		found := false
 		for p in app.pages do if strings.contains(strings.to_lower(p.name, frame_alloc()), strings.to_lower(arg, frame_alloc())) {
 			open_page(p.id)
@@ -354,7 +370,25 @@ run :: proc(s: string) {
 			break
 		}
 		if !found do say("no page %q", arg)
-		if found do settle(60)
+		if found && cmd == "page" do settle(60)
+	case "cam", "camfit":
+		n := nums(arg)
+		if len(n) == 3 do camera_on_page(n[0], n[1], n[2], cmd == "camfit")
+	case "camon":
+		n := nums(arg)
+		if len(n) != 2 || len(app.frames) == 0 do break
+		f := app.frames[clamp(int(n[0]), 0, len(app.frames) - 1)]
+		b, ok := r.node_world_rect(frame_key(f.id))
+		if !ok do break
+		c := canvas_rect()
+		zoom := f64(n[1])
+		r.camera_set_view(
+			b[0] + b[2] / 2 - f64(c.x + c.w / 2) / zoom,
+			b[1] + b[3] / 2 - f64(c.y + c.h / 2) / zoom,
+			zoom,
+		)
+		cam_glide.on = false
+		cam_smooth = {}
 	case "select":
 		select_only(..strings.split(arg, ",", frame_alloc()))
 
@@ -546,7 +580,15 @@ run :: proc(s: string) {
 			script.wait_until = now() + ms / 1000
 		}
 	case "idle":
-		settle()
+		if arg == "" {
+			settle()
+		} else {
+			max_s, _ := strconv.parse_f64(arg)
+			settle(max_s)
+		}
+	case "hold":
+		ms, _ := strconv.parse_f64(arg)
+		script.hold_until = r.real_ms() + ms
 	case "state":
 		say_state()
 	case "memory":
@@ -569,6 +611,27 @@ run :: proc(s: string) {
 	case:
 		say("unknown step %q", s)
 	}
+}
+
+@(private = "file")
+camera_on_page :: proc(u, v, z: f32, of_fit: bool) {
+	if len(r.st.frames) == 0 do return
+	fit_view(glide = false)
+	zoom := of_fit ? r.st.cam.zoom * f64(z) : f64(z)
+
+	x0, y0 := max(f64), max(f64)
+	x1, y1 := min(f64), min(f64)
+	for &fr in r.st.frames {
+		b := fr.nodes[0].box
+		x0, y0 = min(x0, fr.x + f64(b.x)), min(y0, fr.y + f64(b.y))
+		x1, y1 = max(x1, fr.x + f64(b.x + b.w)), max(y1, fr.y + f64(b.y + b.h))
+	}
+
+	c := canvas_rect()
+	wx, wy := x0 + (x1 - x0) * f64(u), y0 + (y1 - y0) * f64(v)
+	r.camera_set_view(wx - f64(c.x + c.w / 2) / zoom, wy - f64(c.y + c.h / 2) / zoom, zoom)
+	cam_glide.on = false
+	cam_smooth = {}
 }
 
 say_memory :: proc() {

@@ -48,11 +48,12 @@ draw_scene :: proc(view: Rect) {
 	zone("draw scene")
 	solo := -1
 	if len(st.solo) > 0 {
-		if ref, ok := st.node_ids[string(st.solo[:])]; ok {
+		if ref, ok := node_ref(string(st.solo[:])); ok {
 			solo = int(ref.frame)
 		}
 	}
 
+	if solo < 0 do previews_centre_first(view)
 	for pass in 0 ..< 2 {
 		for &fr, ai in st.frames {
 			if fr.raised != (pass == 1) || (solo >= 0 && ai != solo) do continue
@@ -89,10 +90,23 @@ draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
 				meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 			},
 		)
+		if probe.on do probe_note(fr, ai, rb, .Dot)
 		return
 	}
 
-	if !preview_draw(fr, rb) do draw_card(fr, t, view)
+	live := !preview_draw(fr, rb)
+	if live && len(fr.nodes) > 1 && !st.preview.off && (len(morphs) == 0 || morph_of(frame_id(fr)) == nil) {
+		batch_close(&st.batch)
+		probe.kind = .Live
+		fallback := preview_fallback(fr, rb)
+		batch_close(&st.batch)
+		live_ref(fr, ai, rb, fallback)
+		if c := st.cache.refs[len(st.cache.refs) - 1]; c.entry >= 0 do probe.kind = .Live
+		if probe.on do probe_note(fr, ai, rb, probe.kind)
+	} else {
+		if live do draw_card(fr, t, view)
+		if probe.on do probe_note(fr, ai, rb, live ? .Live : probe.kind)
+	}
 	if pad := outline_pad(fr); pad > 0 {
 		draw_outline(outline_rect(t, root.box, pad), t.scale, view)
 	}
@@ -921,7 +935,7 @@ set_highlight_ids :: proc(kind: int, ids: string) {
 	clear(list)
 	append(list, ids)
 	if list == &st.presence {
-		scene_changed()
+		scene_moved()
 	} else {
 		st.dirty = true
 	}
@@ -949,7 +963,7 @@ draw_highlights :: proc() {
 	outline :: proc(ids: string, width: f32, color: Color) {
 		ids := ids
 		for id in strings.split_lines_iterator(&ids) {
-			ref, ok := st.node_ids[id]
+			ref, ok := node_ref(id)
 			if !ok {
 				continue
 			}
@@ -979,7 +993,7 @@ draw_highlights :: proc() {
 		lines := string(st.presence[:])
 		for line in strings.split_lines_iterator(&lines) {
 			id, _, color_s := strings.partition(line, "\t")
-			ref, ok := st.node_ids[id]
+			ref, ok := node_ref(id)
 			if !ok {
 				continue
 			}
