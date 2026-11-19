@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "base:runtime"
 import "core:math"
 import "core:slice"
@@ -952,7 +953,7 @@ shelf_release :: proc(pg: ^Pic_Page, i: int) {
 }
 
 previews_flush :: proc() {
-	zone("previews flush")
+	prof.zone("previews flush")
 	p := &st.preview
 	if len(p.draws) == 0 do return
 

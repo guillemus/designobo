@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "core:math"
 import "core:slice"
 
@@ -273,7 +274,7 @@ live_emit :: proc(fr: ^Frame, keep: bool) -> i32 {
 }
 
 lives_update :: proc() {
-	zone("lives")
+	prof.zone("lives")
 	c := &st.cache
 	l := &st.lives
 	if len(c.refs) == 0 do return

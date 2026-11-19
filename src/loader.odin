@@ -8,6 +8,7 @@ import "core:sync"
 import "core:thread"
 import "db"
 import d "design"
+import "prof"
 import r "render"
 
 LOAD_THREADS_MAX :: 8
@@ -178,20 +179,20 @@ loader_request :: proc(p: ^Designs, ids: []i64) {
 	hash: i64
 	if len(ids) > 0 {
 		{
-			r.zone("names hash")
+			prof.zone("names hash")
 			hash = names_hash(p)
 		}
 		sync.lock(&load.mu)
 		fresh := load.index != nil && load.index.hash == hash
 		sync.unlock(&load.mu)
 		if !fresh {
-			r.zone("index build")
+			prof.zone("index build")
 			index = index_build(p, hash)
 		}
 	}
 
 	{
-		r.zone("loader lock")
+		prof.zone("loader lock")
 		sync.lock(&load.mu)
 	}
 	defer sync.unlock(&load.mu)
@@ -381,7 +382,7 @@ parsed_free :: proc(p: ^Parsed) {
 
 @(private = "file")
 parse_worker :: proc() {
-	r.thread_label("parse")
+	prof.thread_label("parse")
 	reader := db.open_reader()
 	defer db.close()
 
@@ -569,7 +570,7 @@ lib_names :: proc(data: rawptr) -> []string {
 
 @(private = "file")
 views_worker :: proc() {
-	r.thread_label("views")
+	prof.thread_label("views")
 	defer db.close()
 
 	for {

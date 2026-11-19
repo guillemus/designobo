@@ -8,19 +8,11 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "prof"
 import r "render"
-import sdl "vendor:sdl3"
 
 @(private = "file")
 trace_file: ^libc.FILE
-
-foreign import libproc "system:System"
-
-@(private = "file")
-foreign libproc {
-	proc_pid_rusage :: proc(pid: i32, flavor: i32, buffer: rawptr) -> i32 ---
-	getpid :: proc() -> i32 ---
-}
 
 @(private = "file")
 TRACE_MAX_ID :: 1 << 22
@@ -79,7 +71,7 @@ trace_init :: proc() {
 	trace_file = libc.fopen(strings.clone_to_cstring(path, context.temp_allocator), "w")
 	if trace_file == nil do return
 	r.probe_start()
-	r.prof_start()
+	prof.start()
 	trace.units = make([dynamic]Trace_Unit, 0, 4096, runtime.heap_allocator())
 	r.sched.trace = proc(kind: r.Unit_Kind, ms: f64, weight: int) {
 		append(&trace.units, Trace_Unit{kind, f32(ms), i32(weight)})
@@ -89,7 +81,7 @@ trace_init :: proc() {
 trace_step :: proc(index: int, step: string) {
 	if trace_file == nil do return
 	t0 := r.real_ms()
-	trace_write(fmt.tprintf("step\t%.3f\t%d\t%d\t%s\n", wall_ms(), index, footprint(), step))
+	trace_write(fmt.tprintf("step\t%.3f\t%d\t%d\t%s\n", wall_ms(), index, prof.footprint(), step))
 	trace.spent += r.real_ms() - t0
 }
 
@@ -107,7 +99,7 @@ trace_frame :: proc(start: f64, step_ms, frame_ms: f64) {
 			s.nodes_visited,
 			s.draw_calls,
 			s.image_bytes,
-			footprint(),
+			prof.footprint(),
 		),
 	)
 	trace.spent += r.real_ms() - t0
@@ -311,7 +303,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 			r.st.moving ? 1 : 0,
 			builds,
 			r.st.stats.instances,
-			footprint(),
+			prof.footprint(),
 			r.sched.last_spent,
 			r.sched.last_busy ? 1 : 0,
 		),
@@ -320,8 +312,8 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 		max_s, max_m, drawn, over := r.live_mag_stats()
 		trace_write(fmt.tprintf("mag\t%.3f\t%.5f\t%.4f\t%.4f\t%d\t%d\n", wall_ms(), r.st.cam.zoom, max_s, max_m, drawn, over))
 	}
-	main_tid := r.thread_id()
-	for z in r.prof_take(context.temp_allocator) {
+	main_tid := prof.thread_id()
+	for z in prof.take(context.temp_allocator) {
 		if z.tid != main_tid || work <= TRACE_ZONE_WORK do continue
 		b := strings.builder_make(0, 256, context.temp_allocator)
 		for e in z.events {
@@ -347,11 +339,4 @@ trace_write :: proc(line: string) {
 @(private = "file")
 wall_ms :: proc() -> f64 {
 	return f64(time.to_unix_nanoseconds(time.now())) / 1e6
-}
-
-@(private = "file")
-footprint :: proc() -> u64 {
-	info: [64]u64
-	if proc_pid_rusage(getpid(), 2, &info) != 0 do return 0
-	return info[9]
 }

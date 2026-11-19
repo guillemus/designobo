@@ -8,7 +8,7 @@ import "core:sys/posix"
 import "core:thread"
 import "core:time"
 import "db"
-import r "render"
+import "prof"
 import sdl "vendor:sdl3"
 
 NOTIFY_PORT :: 47432
@@ -42,7 +42,7 @@ notify_listen :: proc() {
 @(private = "file")
 notify_serve :: proc(sock: net.TCP_Socket) {
 	context.allocator = runtime.heap_allocator()
-	r.thread_label("notify")
+	prof.thread_label("notify")
 	buf: [4096]u8
 
 	for {

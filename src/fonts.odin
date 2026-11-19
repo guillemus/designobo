@@ -12,6 +12,7 @@ import "core:sync/chan"
 import "core:thread"
 import "db"
 import d "design"
+import "prof"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -218,7 +219,7 @@ fonts_pending :: proc() -> bool {
 
 font_worker :: proc() {
 	context.allocator = runtime.heap_allocator()
-	r.thread_label("fonts")
+	prof.thread_label("fonts")
 	for job in chan.recv(fonts.jobs) {
 		bytes, ok := fetch_google_face(job.url)
 		delete(job.url)

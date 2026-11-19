@@ -1,9 +1,11 @@
 package designobo
 
+import "base:runtime"
 import "core:fmt"
-import "core:sys/darwin"
-import "core:sys/posix"
+import "core:mem/virtual"
+import "core:strings"
 import "db"
+import "prof"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -59,10 +61,22 @@ perf_at :: proc(i: int) -> Perf_Sample {
 	return perf.samples[(perf.head - perf.count + i + PERF_HISTORY) % PERF_HISTORY]
 }
 
-memory_footprint :: proc() -> u64 {
-	info: darwin.rusage_info_v0
-	if darwin.proc_pid_rusage(posix.getpid(), .V0, &info) != 0 do return 0
-	return info.ri_phys_footprint
+memory_lines :: proc(lines: ^[dynamic]r.Mem_Line, allocator: runtime.Allocator) {
+	lines^ = make([dynamic]r.Mem_Line, allocator)
+	r.memory_report(lines)
+	arena :: proc(lines: ^[dynamic]r.Mem_Line, name: string, a: ^virtual.Arena) {
+		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
+	}
+	arena(lines, "designs arena", &app.designs_arena)
+	if app.views_arena != nil do arena(lines, "views arena", app.views_arena)
+	arena(lines, "states arena", &app.states_arena)
+	arena(lines, "shown arena", &app.shown_arena)
+	arena(lines, "comments arena", &app.comments_arena)
+	append(lines, r.Mem_Line{"process", "footprint", int(prof.footprint()), 0})
+	for &l in lines {
+		l.area = strings.clone(l.area, allocator)
+		l.name = strings.clone(l.name, allocator)
+	}
 }
 
 mb :: proc(bytes: u64) -> f64 {
@@ -109,7 +123,7 @@ perf_refresh :: proc() {
 		fmt.bprintf(
 			perf.ram[:],
 			"RAM %.0f MB · designs %.0f MB",
-			mb(memory_footprint()),
+			mb(prof.footprint()),
 			mb(u64(app.designs_arena.total_used)),
 		),
 	)

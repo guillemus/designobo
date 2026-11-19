@@ -1,130 +1,7 @@
 package renderer
 
-import "base:intrinsics"
-import "base:runtime"
-import "core:strings"
-import "core:sync"
+import "../prof"
 import sdl "vendor:sdl3"
-
-Zone_Event :: struct {
-	name:  string,
-	start: u64,
-	dur:   u64,
-}
-
-Zone_Track :: struct {
-	mu:     sync.Mutex,
-	tid:    u64,
-	name:   string,
-	events: [dynamic]Zone_Event,
-}
-
-Zones :: struct {
-	tid:    u64,
-	name:   string,
-	events: []Zone_Event,
-}
-
-Profiler :: struct {
-	on:     bool,
-	mu:     sync.Mutex,
-	tracks: [dynamic]^Zone_Track,
-}
-
-prof: Profiler
-
-@(thread_local, private = "file")
-my_track: ^Zone_Track
-
-@(thread_local, private = "file")
-my_name: string
-
-foreign import pthread "system:System"
-
-@(private = "file")
-foreign pthread {
-	pthread_setname_np :: proc(name: cstring) -> i32 ---
-}
-
-thread_label :: proc(name: string) {
-	my_name = name
-	pthread_setname_np(strings.clone_to_cstring(name, runtime.heap_allocator()))
-}
-
-prof_on :: #force_inline proc "contextless" () -> bool {
-	return intrinsics.atomic_load_explicit(&prof.on, .Relaxed)
-}
-
-@(thread_local, private = "file")
-zstack: [64]u64
-
-@(thread_local, private = "file")
-zdepth: int
-
-@(deferred_in = zone_end)
-zone :: proc(name: string) {
-	if zdepth < len(zstack) do zstack[zdepth] = prof_on() ? u64(sdl.GetTicksNS()) : 0
-	zdepth += 1
-}
-
-zone_end :: proc(name: string) {
-	zdepth -= 1
-	if zdepth < 0 || zdepth >= len(zstack) do return
-	if t0 := zstack[zdepth]; t0 != 0 do zone_add(name, t0, u64(sdl.GetTicksNS()))
-}
-
-zone_add :: proc(name: string, t0, t1: u64) {
-	if !prof_on() do return
-	t := my_track
-	if t == nil {
-		heap := runtime.heap_allocator()
-		t = new(Zone_Track, heap)
-		t.tid = thread_id()
-		t.name = my_name
-		t.events = make([dynamic]Zone_Event, 0, 4096, heap)
-		sync.mutex_lock(&prof.mu)
-		append(&prof.tracks, t)
-		sync.mutex_unlock(&prof.mu)
-		my_track = t
-	}
-	sync.mutex_lock(&t.mu)
-	append(&t.events, Zone_Event{name, t0, t1 - t0})
-	sync.mutex_unlock(&t.mu)
-}
-
-thread_id :: proc() -> u64 {
-	return u64(sync.current_thread_id())
-}
-
-prof_start :: proc() {
-	sync.mutex_lock(&prof.mu)
-	if prof.tracks.allocator.procedure == nil do prof.tracks.allocator = runtime.heap_allocator()
-	for t in prof.tracks {
-		sync.mutex_lock(&t.mu)
-		clear(&t.events)
-		sync.mutex_unlock(&t.mu)
-	}
-	sync.mutex_unlock(&prof.mu)
-	intrinsics.atomic_store(&prof.on, true)
-}
-
-prof_stop :: proc() {
-	intrinsics.atomic_store(&prof.on, false)
-}
-
-prof_take :: proc(allocator := context.allocator) -> []Zones {
-	sync.mutex_lock(&prof.mu)
-	defer sync.mutex_unlock(&prof.mu)
-	out := make([]Zones, len(prof.tracks), allocator)
-	for t, i in prof.tracks {
-		sync.mutex_lock(&t.mu)
-		out[i] = {t.tid, t.name, make([]Zone_Event, len(t.events), allocator)}
-		copy(out[i].events, t.events[:])
-		clear(&t.events)
-		sync.mutex_unlock(&t.mu)
-	}
-	return out
-}
 
 VIDEO_PERIOD_NS :: 1_000_000_000 / 30
 
@@ -270,7 +147,7 @@ video_download :: proc(s: ^Video_Slot) {
 // when all are in flight. False when no frame was drawn since the last one.
 video_frame :: proc() -> bool {
 	if !video.on || !video.dirty do return false
-	zone("video capture")
+	prof.zone("video capture")
 	_ = video_drain(false)
 	for {
 		for &s in video.slots do if s.fence == nil {
@@ -285,7 +162,7 @@ video_frame :: proc() -> bool {
 
 video_tick :: proc(idle: bool) -> f64 {
 	if !video.on do return -1
-	zone("video capture")
+	prof.zone("video capture")
 	pending := video_drain(idle)
 
 	now := u64(sdl.GetTicksNS())

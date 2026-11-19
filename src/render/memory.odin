@@ -1,20 +1,7 @@
 package renderer
 
-import "base:intrinsics"
+import "../prof"
 import "core:mem/virtual"
-
-foreign import metal "system:Metal.framework"
-
-@(objc_class = "NSObject")
-@(private = "file")
-Mtl_Device :: struct {
-	using _: intrinsics.objc_object,
-}
-
-@(private = "file")
-foreign metal {
-	MTLCreateSystemDefaultDevice :: proc() -> ^Mtl_Device ---
-}
 
 Mem_Line :: struct {
 	area:  string,
@@ -27,13 +14,6 @@ arena_committed :: proc(a: ^virtual.Arena) -> int {
 	n := 0
 	for b := a.curr_block; b != nil; b = b.prev do n += int(b.committed)
 	return n
-}
-
-gpu_allocated :: proc() -> int {
-	dev := MTLCreateSystemDefaultDevice()
-	if dev == nil do return 0
-	defer intrinsics.objc_send(nil, dev, "release")
-	return int(intrinsics.objc_send(uint, dev, "currentAllocatedSize"))
 }
 
 memory_report :: proc(out: ^[dynamic]Mem_Line) {
@@ -114,7 +94,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	ours := 0
 	for l in out[gpu:] do ours += l.bytes
 	append(out, Mem_Line{"gpu", "total we allocated", ours, 0})
-	append(out, Mem_Line{"gpu", "metal device total", gpu_allocated(), 0})
+	append(out, Mem_Line{"gpu", "metal device total", prof.gpu_allocated(), 0})
 
 	fields: [16]int
 	used, committed, reserved := 0, 0, 0

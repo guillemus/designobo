@@ -635,17 +635,8 @@ camera_on_page :: proc(u, v, z: f32, of_fit: bool) {
 }
 
 say_memory :: proc() {
-	lines := make([dynamic]r.Mem_Line, frame_alloc())
-	r.memory_report(&lines)
-	arena :: proc(lines: ^[dynamic]r.Mem_Line, name: string, a: ^virtual.Arena) {
-		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
-	}
-	arena(&lines, "designs arena", &app.designs_arena)
-	if app.views_arena != nil do arena(&lines, "views arena", app.views_arena)
-	arena(&lines, "states arena", &app.states_arena)
-	arena(&lines, "shown arena", &app.shown_arena)
-	arena(&lines, "comments arena", &app.comments_arena)
-	append(&lines, r.Mem_Line{"process", "footprint", int(memory_footprint()), 0})
+	lines: [dynamic]r.Mem_Line
+	memory_lines(&lines, frame_alloc())
 
 	say("memory %-9s %-24s %10s %9s", "area", "what", "MB", "count")
 	for l in lines do say("memory %-9s %-24s %10.1f %9d", l.area, l.name, f64(l.bytes) / (1 << 20), l.count)

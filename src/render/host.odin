@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import ar "../arena"
 import "base:runtime"
 import "core:fmt"
@@ -203,7 +204,7 @@ clock_stop :: proc() {
 ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
 	if host.cmd == nil {
 		if host.fence != nil {
-			zone("gpu fence wait")
+			prof.zone("gpu fence wait")
 			t0 := host_now()
 			_ = sdl.WaitForGPUFences(host.dev, true, &host.fence, 1)
 			st.stats.wait_us += u32((host_now() - t0) * 1000)
@@ -245,7 +246,7 @@ stage_buffer :: proc(buf: ^sdl.GPUBuffer, dst: u32, data: []u8, cycle: bool) {
 // Sends what was staged in one copy pass, before the pass that needs it.
 @(private = "file")
 flush_uploads :: proc() {
-	zone("uploads")
+	prof.zone("uploads")
 	if len(host.uploads) == 0 {
 		return
 	}
@@ -644,7 +645,7 @@ gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, cam :
 	if buf == nil {
 		return
 	}
-	zone("pass begin")
+	prof.zone("pass begin")
 
 	ct := sdl.GPUColorTargetInfo {
 		texture     = host.target,
@@ -722,7 +723,7 @@ gpu_draw :: proc(first, count: i32, textures: [^]u32, n: i32) {
 }
 
 gpu_pass_end :: proc() {
-	zone("pass end")
+	prof.zone("pass end")
 	if host.pass != nil {
 		sdl.EndGPURenderPass(host.pass)
 		host.pass = nil
@@ -782,7 +783,7 @@ gpu_storage_upload :: proc(which: i32, offset: int, data: rawptr, size: int, cap
 }
 
 gpu_end_frame :: proc() {
-	zone("gpu end frame")
+	prof.zone("gpu end frame")
 	cmd := ensure_cmd()
 	flush_uploads()
 	if !host.cleared && host.target != nil {
@@ -816,14 +817,14 @@ gpu_end_frame :: proc() {
 		t0 := host_now()
 		acquired: bool
 		{
-			zone("swapchain wait")
+			prof.zone("swapchain wait")
 			acquired = sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh)
 		}
 		st.stats.wait_us += u32((host_now() - t0) * 1000)
 		probe.wait_us += u64((host_now() - t0) * 1000)
 		sched_waited(host_now() - t0)
 		if acquired && swap != nil {
-			zone("blit")
+			prof.zone("blit")
 			host.swap_w, host.swap_h = sw, sh
 			bw, bh := min(sw, w), min(sh, h)
 			sdl.BlitGPUTexture(
@@ -839,7 +840,7 @@ gpu_end_frame :: proc() {
 	}
 
 	{
-		zone("video blit")
+		prof.zone("video blit")
 		video_blit(cmd)
 	}
 	host.cmd = nil
@@ -875,11 +876,11 @@ gpu_end_frame :: proc() {
 		// With no swapchain to wait on, a frame waits for the one before.
 		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
 	} else {
-		zone("submit")
+		prof.zone("submit")
 		_ = sdl.SubmitGPUCommandBuffer(cmd)
 	}
 
-	zone("release")
+	prof.zone("release")
 	for t in host.doomed {
 		sdl.ReleaseGPUTexture(host.dev, t)
 	}

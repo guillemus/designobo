@@ -6,6 +6,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "db"
+import "prof"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -46,6 +47,7 @@ main :: proc() {
 		}
 	}
 
+	prof.thread_label("main")
 	script_init()
 	trace_init()
 	rec_init()
@@ -119,7 +121,7 @@ main :: proc() {
 
 		polled := r.real_ms()
 		{
-			r.zone("wait for events")
+			prof.zone("wait for events")
 			platform_poll(wait, timeout)
 		}
 		// While recording, time spent waiting for something to happen passes as it does.
@@ -129,7 +131,7 @@ main :: proc() {
 
 		changed: bool
 		{
-			r.zone("outside changes")
+			prof.zone("outside changes")
 			changed = outside_changes()
 			if take_fonts() do changed = true
 		}
@@ -149,7 +151,7 @@ main :: proc() {
 		if !app.bare do r.sched_begin(r.st.moving || r.st.zooming || cam_glide.on || plat.down || plat.wheel != {} || plat.pinch != 1, wait ? -1 : polled)
 		t_step := r.real_ms()
 		{
-			r.zone("step")
+			prof.zone("step")
 			script_step()
 			if r.host_poll() do r.scene_moved()
 		}
@@ -167,11 +169,11 @@ main :: proc() {
 		control_frame(r.real_ms() - t0)
 		t_load := r.real_ms()
 		{
-			r.zone("load frames")
+			prof.zone("load frames")
 			load_frames()
 		}
 		{
-			r.zone("views flush")
+			prof.zone("views flush")
 			views_flush()
 		}
 		t_loaded := r.real_ms()
@@ -220,7 +222,7 @@ refresh_rate :: proc() {
 }
 
 frame :: proc() {
-	r.zone("frame")
+	prof.zone("frame")
 	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
 
 	ui_begin()
@@ -233,7 +235,7 @@ frame :: proc() {
 	switch app.screen {
 	case .Dashboard:
 		r.render_begin(false)
-		r.zone("dashboard")
+		prof.zone("dashboard")
 		dashboard()
 		dashboard_menus()
 
@@ -245,18 +247,18 @@ frame :: proc() {
 
 		cam_glide_step()
 		if ui.menu == 0 && dlg.kind == .None && !pal.open {
-			r.zone("canvas input")
+			prof.zone("canvas input")
 			canvas_input()
 		}
 
 		r.render_begin(true)
-		r.zone("editor ui")
+		prof.zone("editor ui")
 		{
-			r.zone("comment pins")
+			prof.zone("comment pins")
 			comment_pins()
 		}
 		{
-			r.zone("editor chrome")
+			prof.zone("editor chrome")
 			editor_chrome()
 		}
 		editor_menus()
@@ -264,7 +266,7 @@ frame :: proc() {
 
 	case .Welcome:
 		r.render_begin(false)
-		r.zone("welcome")
+		prof.zone("welcome")
 		welcome_screen()
 	}
 
@@ -277,13 +279,13 @@ frame :: proc() {
 	perf_overlay()
 	rec_overlay()
 	{
-		r.zone("ui end")
+		prof.zone("ui end")
 		ui_end()
 	}
 	apply_cursor()
 
 	{
-		r.zone("platform show")
+		prof.zone("platform show")
 		platform_show()
 	}
 	if r.render_end() do ui.busy = true

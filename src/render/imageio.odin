@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "core:c"
 
 // Image decoding through macOS's ImageIO: every format the system reads, scaled down while it
@@ -94,7 +95,7 @@ image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
 
 // Decodes bytes of any image format, its longest side at most max_px (0 = as is).
 decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
-	zone("decode image")
+	prof.zone("decode image")
 	if len(bytes) == 0 {
 		return
 	}

@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "base:runtime"
 import "core:c"
 import "core:math"
@@ -120,7 +121,7 @@ vector_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (vg: Vector_Glyp
 		return {}, false, true
 	}
 
-	zone("glyph curves")
+	prof.zone("glyph curves")
 	t0 := host_now()
 	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
 	sched_unit_begin(.Glyph)

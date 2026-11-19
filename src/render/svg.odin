@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "base:runtime"
 import "core:math"
 import "core:mem"
@@ -271,7 +272,7 @@ svg_draw_rows :: proc(s: ^Svg, e: ^Svg_Raster, rows: i32) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	pixels := make([]u8, int(e.w * n * 4), context.temp_allocator)
 	{
-		zone("svg raster")
+		prof.zone("svg raster")
 		svgr_render(s.doc, u32(e.w), u32(e.h), u32(e.rows), u32(n), raw_data(pixels))
 	}
 	gpu_texture_upload(e.texture, e.x, e.y + e.rows, e.w, n, TEX_RGBA8, raw_data(pixels), len(pixels))

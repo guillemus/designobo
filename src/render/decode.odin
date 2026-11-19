@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "base:runtime"
 import "core:c"
 import "core:sync"
@@ -93,7 +94,7 @@ decoded_weight :: proc(d: Decoded) -> int {
 @(private = "file")
 decode_worker :: proc() {
 	context.allocator = runtime.heap_allocator()
-	thread_label("decode")
+	prof.thread_label("decode")
 
 	for {
 		sync.mutex_lock(&decoder.mutex)
@@ -113,7 +114,7 @@ decode_worker :: proc() {
 		delete(job.url)
 		if bytes != nil {
 			if px, w, h, ok := decode_image(bytes, int(job.max_px)); ok {
-				zone("mips")
+				prof.zone("mips")
 				out.pixels, out.levels = build_mips(px, w, h)
 				out.w, out.h = i32(w), i32(h)
 			}

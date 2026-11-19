@@ -2,7 +2,6 @@ package designobo
 
 import "base:intrinsics"
 import "base:runtime"
-import "core:c"
 import "core:c/libc"
 import "core:fmt"
 import "core:mem/virtual"
@@ -13,6 +12,7 @@ import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
+import "prof"
 import r "render"
 import sdl "vendor:sdl3"
 
@@ -20,7 +20,6 @@ REC_ROOT :: "/tmp/designobo/perf-traces"
 REC_FPS :: 30
 REC_MAX_W :: 1920
 REC_SAMPLE_MS :: 50
-REC_THREADS :: 48
 REC_SLOW :: 12
 REC_STILLS :: 6
 
@@ -63,11 +62,6 @@ Rec_Input :: struct {
 	text: string,
 }
 
-Rec_Thread :: struct {
-	id:     u64,
-	cpu_ns: u64,
-}
-
 Rec_Sample :: struct {
 	t:         f64,
 	footprint: u64,
@@ -75,7 +69,7 @@ Rec_Sample :: struct {
 	metal:     u64,
 	gpu:       [3]i32,
 	gpu_mem:   u64,
-	threads:   [REC_THREADS]Rec_Thread,
+	threads:   [prof.MAX_THREADS]prof.Thread_Cpu,
 	n_threads: int,
 }
 
@@ -129,7 +123,6 @@ Recorder :: struct {
 rec: Recorder
 
 rec_init :: proc() {
-	r.thread_label("main")
 	rec.enabled = os.get_env("DESIGNOBO_DEV", context.temp_allocator) != ""
 }
 
@@ -201,7 +194,7 @@ rec_start :: proc() {
 
 	s.t0_ns = u64(sdl.GetTicksNS())
 	s.t0 = f64(s.t0_ns) / 1e6
-	s.main_tid = r.thread_id()
+	s.main_tid = prof.thread_id()
 	s.density = plat.density
 	s.size = {plat.w, plat.h}
 	s.screen = app.screen
@@ -213,7 +206,7 @@ rec_start :: proc() {
 	rec.s = s
 	rec.state = .On
 
-	r.prof_start()
+	prof.start()
 
 	w, h, bgra := r.video_start(REC_MAX_W, rec_sink)
 	s.vw, s.vh, s.bgra, s.vscale = w, h, bgra, r.video.scale
@@ -221,11 +214,12 @@ rec_start :: proc() {
 	s.back, s.mid, s.front = 0, 1, 2
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	cmd := fmt.ctprintf(
-		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v h264_videotoolbox -b:v 10M -g %d -pix_fmt yuv420p '%s/video.mp4'",
+		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v %s -b:v 10M -g %d -pix_fmt yuv420p '%s/video.mp4'",
 		bgra ? "bgra" : "rgba",
 		w,
 		h,
 		REC_FPS,
+		prof.VIDEO_ENCODER,
 		REC_FPS * 2,
 		s.dir,
 	)
@@ -240,20 +234,7 @@ rec_start :: proc() {
 	s.sampler.data = s
 	thread.start(s.sampler)
 
-	p, err := os.process_start(
-		{
-			command = {
-				"/usr/bin/sample",
-				fmt.tprint(posix.getpid()),
-				"3600",
-				"1",
-				"-mayDie",
-				"-file",
-				fmt.tprintf("%s/sample.txt", s.dir),
-			},
-		},
-	)
-	s.cpu, s.cpu_ok = p, err == nil
+	s.cpu, s.cpu_ok = prof.cpu_sampler_start(fmt.tprintf("%s/sample.txt", s.dir))
 
 	fmt.printfln("designobo: recording a perf trace into %s", s.dir)
 }
@@ -263,7 +244,7 @@ rec_stop :: proc() {
 	s := rec.s
 	context.allocator = virtual.arena_allocator(&s.arena)
 	s.t1 = r.real_ms() - s.t0
-	r.prof_stop()
+	prof.stop()
 	r.video_stop()
 	if s.cpu_ok do posix.kill(posix.pid_t(s.cpu.pid), .SIGINT)
 	memory_lines(&s.mem_end, context.allocator)
@@ -273,24 +254,6 @@ rec_stop :: proc() {
 	s.finisher = thread.create(rec_finish)
 	s.finisher.data = s
 	thread.start(s.finisher)
-}
-
-memory_lines :: proc(lines: ^[dynamic]r.Mem_Line, allocator: runtime.Allocator) {
-	lines^ = make([dynamic]r.Mem_Line, allocator)
-	r.memory_report(lines)
-	arena :: proc(lines: ^[dynamic]r.Mem_Line, name: string, a: ^virtual.Arena) {
-		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
-	}
-	arena(lines, "designs arena", &app.designs_arena)
-	if app.views_arena != nil do arena(lines, "views arena", app.views_arena)
-	arena(lines, "states arena", &app.states_arena)
-	arena(lines, "shown arena", &app.shown_arena)
-	arena(lines, "comments arena", &app.comments_arena)
-	append(lines, r.Mem_Line{"process", "footprint", int(memory_footprint()), 0})
-	for &l in lines {
-		l.area = strings.clone(l.area, allocator)
-		l.name = strings.clone(l.name, allocator)
-	}
 }
 
 rec_frame :: proc(t_step, step_ms, frame_ms: f64) {
@@ -387,7 +350,7 @@ rec_overlay :: proc() {
 rec_sink :: proc(px: []u8, at: u64, mouse: [3]f32) {
 	s := rec.s
 	if s == nil do return
-	r.zone("video copy")
+	prof.zone("video copy")
 	copy(s.vbuf[s.back], px)
 	s.vmouse[s.back] = mouse
 	sync.mutex_lock(&s.vmu)
@@ -400,7 +363,7 @@ rec_sink :: proc(px: []u8, at: u64, mouse: [3]f32) {
 @(private = "file")
 rec_video :: proc(t: ^thread.Thread) {
 	s := (^Session)(t.data)
-	r.thread_label("perf video")
+	prof.thread_label("perf video")
 	n: u64 = 0
 	backlog := 0
 	have := false
@@ -478,132 +441,18 @@ draw_cursor :: proc(s: ^Session, px: []u8, mouse: [3]f32) {
 	}
 }
 
-foreign import iokit "system:IOKit.framework"
-foreign import corefoundation "system:CoreFoundation.framework"
-foreign import mach "system:System"
-
-@(private = "file")
-foreign iokit {
-	IOServiceMatching :: proc(name: cstring) -> rawptr ---
-	IOServiceGetMatchingService :: proc(port: u32, matching: rawptr) -> u32 ---
-	IORegistryEntryCreateCFProperty :: proc(entry: u32, key: rawptr, allocator: rawptr, options: u32) -> rawptr ---
-}
-
-@(private = "file")
-foreign corefoundation {
-	CFStringCreateWithCString :: proc(alloc: rawptr, s: cstring, encoding: u32) -> rawptr ---
-	CFDictionaryGetValue :: proc(d: rawptr, key: rawptr) -> rawptr ---
-	CFRelease :: proc(o: rawptr) ---
-	CFNumberGetValue :: proc(num: rawptr, type: c.long, value: rawptr) -> b8 ---
-}
-
-@(private = "file")
-foreign mach {
-	mach_task_self_: u32
-	task_threads :: proc(task: u32, list: ^[^]u32, count: ^u32) -> i32 ---
-	thread_info :: proc(th: u32, flavor: u32, info: rawptr, count: ^u32) -> i32 ---
-	mach_port_deallocate :: proc(task: u32, name: u32) -> i32 ---
-	vm_deallocate :: proc(task: u32, addr: uintptr, size: uintptr) -> i32 ---
-}
-
-@(private = "file")
-Thread_Identifier_Info :: struct {
-	thread_id:      u64,
-	thread_handle:  u64,
-	dispatch_qaddr: u64,
-}
-
-@(private = "file")
-Thread_Extended_Info :: struct {
-	user_time:   u64,
-	system_time: u64,
-	cpu_usage:   i32,
-	policy:      i32,
-	run_state:   i32,
-	flags:       i32,
-	sleep_time:  i32,
-	curpri:      i32,
-	priority:    i32,
-	maxpriority: i32,
-	name:        [64]u8,
-}
-
-@(private = "file")
-Gpu_Stats :: struct {
-	service: u32,
-	perf:    rawptr,
-	keys:    [4]rawptr,
-}
-
-@(private = "file")
-gpu_stats_open :: proc() -> Gpu_Stats {
-	g: Gpu_Stats
-	UTF8 :: 0x08000100
-	g.service = IOServiceGetMatchingService(0, IOServiceMatching("IOAccelerator"))
-	g.perf = CFStringCreateWithCString(nil, "PerformanceStatistics", UTF8)
-	g.keys = {
-		CFStringCreateWithCString(nil, "Device Utilization %", UTF8),
-		CFStringCreateWithCString(nil, "Renderer Utilization %", UTF8),
-		CFStringCreateWithCString(nil, "Tiler Utilization %", UTF8),
-		CFStringCreateWithCString(nil, "In use system memory", UTF8),
-	}
-	return g
-}
-
-@(private = "file")
-gpu_stats_read :: proc(g: ^Gpu_Stats, smp: ^Rec_Sample) {
-	if g.service == 0 do return
-	d := IORegistryEntryCreateCFProperty(g.service, g.perf, nil, 0)
-	if d == nil do return
-	defer CFRelease(d)
-	SINT64 :: 4
-	for k, i in g.keys {
-		v: i64
-		n := CFDictionaryGetValue(d, k)
-		if n == nil || !CFNumberGetValue(n, SINT64, &v) do continue
-		if i < 3 do smp.gpu[i] = i32(v)
-		else do smp.gpu_mem = u64(v)
-	}
-}
-
-@(private = "file")
-threads_read :: proc(s: ^Session, smp: ^Rec_Sample) {
-	list: [^]u32
-	count: u32
-	task := mach_task_self_
-	if task_threads(task, &list, &count) != 0 do return
-	for i in 0 ..< int(count) {
-		th := list[i]
-		defer mach_port_deallocate(task, th)
-		if smp.n_threads >= REC_THREADS do continue
-		id: Thread_Identifier_Info
-		n := u32(size_of(id) / 4)
-		if thread_info(th, 4, &id, &n) != 0 do continue
-		ext: Thread_Extended_Info
-		n = u32(size_of(ext) / 4)
-		if thread_info(th, 5, &ext, &n) != 0 do continue
-		smp.threads[smp.n_threads] = {id.thread_id, ext.user_time + ext.system_time}
-		smp.n_threads += 1
-		if id.thread_id not_in s.names {
-			name := string(cstring(raw_data(ext.name[:])))
-			s.names[id.thread_id] = strings.clone(name)
-		}
-	}
-	vm_deallocate(task, uintptr(list), uintptr(count) * size_of(u32))
-}
-
 @(private = "file")
 rec_sampler :: proc(t: ^thread.Thread) {
 	s := (^Session)(t.data)
-	r.thread_label("perf sampler")
+	prof.thread_label("perf sampler")
 	context.allocator = virtual.arena_allocator(&s.arena)
 	s.names = make(map[u64]string)
-	g := gpu_stats_open()
+	g := prof.gpu_stats_open()
 
 	for intrinsics.atomic_load(&s.sampling) {
 		smp: Rec_Sample
 		smp.t = r.real_ms() - s.t0
-		smp.footprint = memory_footprint()
+		smp.footprint = prof.footprint()
 		ru: posix.rusage
 		if posix.getrusage(.SELF, &ru) == .OK {
 			smp.cpu_us =
@@ -612,9 +461,10 @@ rec_sampler :: proc(t: ^thread.Thread) {
 				i64(ru.ru_stime.tv_sec) * 1_000_000 +
 				i64(ru.ru_stime.tv_usec)
 		}
-		smp.metal = u64(r.gpu_allocated())
-		gpu_stats_read(&g, &smp)
-		threads_read(s, &smp)
+		smp.metal = u64(prof.gpu_allocated())
+		gpu := prof.gpu_stats_read(&g)
+		smp.gpu, smp.gpu_mem = gpu.util, gpu.mem
+		smp.n_threads = prof.threads(smp.threads[:], &s.names)
 		append(&s.samples, smp)
 		time.sleep(REC_SAMPLE_MS * time.Millisecond)
 	}
@@ -623,7 +473,7 @@ rec_sampler :: proc(t: ^thread.Thread) {
 @(private = "file")
 rec_finish :: proc(t: ^thread.Thread) {
 	s := (^Session)(t.data)
-	r.thread_label("perf save")
+	prof.thread_label("perf save")
 	context.allocator = virtual.arena_allocator(&s.arena)
 	context.temp_allocator = context.allocator
 
@@ -633,7 +483,7 @@ rec_finish :: proc(t: ^thread.Thread) {
 	thread.destroy(s.sampler)
 	if s.ffmpeg != nil do posix.pclose((^posix.FILE)(s.ffmpeg))
 
-	zones := r.prof_take()
+	zones := prof.take()
 	video := fmt.tprintf("%s/video.mp4", s.dir)
 	has_video := os.exists(video)
 
@@ -911,7 +761,7 @@ json_str :: proc(b: ^strings.Builder, s: string) {
 }
 
 @(private = "file")
-write_trace :: proc(s: ^Session, zones: []r.Zones) {
+write_trace :: proc(s: ^Session, zones: []prof.Zones) {
 	b := strings.builder_make()
 	strings.write_string(&b, "{\"displayTimeUnit\":\"ms\",\"traceEvents\":[\n")
 	first := true
@@ -1032,7 +882,7 @@ pct :: proc(v: []f32, p: f64) -> f32 {
 }
 
 @(private = "file")
-write_report :: proc(s: ^Session, zones: []r.Zones, slow: []int, stills: []string, has_video: bool) {
+write_report :: proc(s: ^Session, zones: []prof.Zones, slow: []int, stills: []string, has_video: bool) {
 	b := strings.builder_make()
 	dur := s.t1 / 1000
 
@@ -1136,7 +986,7 @@ write_report :: proc(s: ^Session, zones: []r.Zones, slow: []int, stills: []strin
 	)
 	fmt.sbprintfln(&b, "%d frames over 16.7 ms of work, %d over 33.3 ms.\n", over16, over33)
 
-	main_events: []r.Zone_Event
+	main_events: []prof.Zone_Event
 	for z in zones do if z.tid == s.main_tid do main_events = z.events
 
 	fmt.sbprintln(&b, "### Slowest frames\n")
@@ -1150,11 +1000,11 @@ write_report :: proc(s: ^Session, zones: []r.Zones, slow: []int, stills: []strin
 		st := f.stats
 		start := s.t0_ns + u64(f.t * 1e6)
 		end := start + u64(f64(f.step_ms + f.ms) * 1e6)
-		inside: [dynamic]r.Zone_Event
+		inside: [dynamic]prof.Zone_Event
 		for e in main_events {
 			if e.start + 50_000 >= start && e.start + e.dur <= end + 50_000 && e.name != "frame" do append(&inside, e)
 		}
-		slice.sort_by(inside[:], proc(a, b: r.Zone_Event) -> bool {return a.dur > b.dur})
+		slice.sort_by(inside[:], proc(a, b: prof.Zone_Event) -> bool {return a.dur > b.dur})
 		zb := strings.builder_make()
 		for e, k in inside[:min(len(inside), 5)] {
 			if k > 0 do strings.write_string(&zb, ", ")

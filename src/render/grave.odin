@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import ar "../arena"
 import "base:runtime"
 import "core:mem/virtual"
@@ -75,7 +76,7 @@ grave_start :: proc() {
 
 @(private = "file")
 grave_worker :: proc() {
-	thread_label("free")
+	prof.thread_label("free")
 	batch := make([dynamic]^virtual.Arena, runtime.heap_allocator())
 	maps := make([dynamic]map[string]Node_Ref, runtime.heap_allocator())
 	calls := make([dynamic]Grave_Call, runtime.heap_allocator())

@@ -9,6 +9,7 @@ import "core:strconv"
 import "core:strings"
 import "db"
 import d "design"
+import "prof"
 import r "render"
 
 Screen :: enum u8 {
@@ -319,7 +320,7 @@ load_frames :: proc() {
 		}
 	}
 	{
-		r.zone("wanted")
+		prof.zone("wanted")
 		wanted, built := r.take_wanted(frame_alloc())
 		fresh ||= built
 		for key in wanted {
@@ -339,16 +340,16 @@ load_frames :: proc() {
 		}
 	}
 	if fresh {
-		r.zone("loader request")
+		prof.zone("loader request")
 		loader_request(p, parse[:])
 	}
 	{
-		r.zone("cards install")
+		prof.zone("cards install")
 		cards_install(p)
 	}
 	fit_settle()
 	{
-		r.zone("loader install")
+		prof.zone("loader install")
 		loader_install(p)
 	}
 }
@@ -530,7 +531,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 }
 
 open_page :: proc(page: i64) {
-	r.zone("open page")
+	prof.zone("open page")
 	nav_leave()
 	save_camera_now()
 	end_text_edit()
@@ -538,18 +539,18 @@ open_page :: proc(page: i64) {
 	clear_selection()
 
 	{
-		r.zone("cards snapshot")
+		prof.zone("cards snapshot")
 		cards_snapshot()
 	}
 	app.page = page
 	if !app.bare do db.set_project_page(app.project.id, page)
 	{
-		r.zone("clear scene")
+		prof.zone("clear scene")
 		clear_scene()
 		clear_shown()
 	}
 	{
-		r.zone("page frames")
+		prof.zone("page frames")
 		reload_states()
 		page_frames()
 	}
@@ -559,11 +560,11 @@ open_page :: proc(page: i64) {
 	hold_names(app.designs, true)
 	ready: bool
 	{
-		r.zone("cards wait")
+		prof.zone("cards wait")
 		ready = cards_wait(app.designs, seen ? CARDS_REVISIT_MS : CARDS_WAIT_MS)
 	}
 	{
-		r.zone("place frames")
+		prof.zone("place frames")
 		for f in app.frames do place_frame(f)
 	}
 	hold_names(app.designs, false)
@@ -589,7 +590,7 @@ open_page :: proc(page: i64) {
 	app.fit_from = cam_now()
 	nav.ready = true
 	if app.designs != nil && !app.designs.far_done {
-		r.zone("cards request")
+		prof.zone("cards request")
 		cards_request(app.designs)
 	}
 	trace_visit(page)

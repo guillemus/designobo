@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "core:math"
 import "core:strings"
 
@@ -45,7 +46,7 @@ rect_intersect :: proc(a, b: Rect) -> Rect {
 }
 
 draw_scene :: proc(view: Rect) {
-	zone("draw scene")
+	prof.zone("draw scene")
 	solo := -1
 	if len(st.solo) > 0 {
 		if ref, ok := node_ref(string(st.solo[:])); ok {

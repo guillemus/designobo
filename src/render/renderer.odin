@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "base:runtime"
 import "core:math"
 import "core:mem"
@@ -199,7 +200,7 @@ resources_changed :: proc "contextless" () {
 }
 
 render_begin :: proc(scene: bool) {
-	zone("render begin")
+	prof.zone("render begin")
 	st.frame_start = host_now()
 	st.frame_index += 1
 	st.glyph_budget_hit = false
@@ -238,11 +239,11 @@ render_begin :: proc(scene: bool) {
 	if st.sweep_at >= 0 do sweep_step()
 
 	{
-		zone("shape cache trim")
+		prof.zone("shape cache trim")
 		shape_cache_trim()
 	}
 	{
-		zone("layout")
+		prof.zone("layout")
 		layout_dirty_frames()
 	}
 
@@ -302,7 +303,7 @@ scene_margin :: proc() -> f32 {
 }
 
 scene_build :: proc() {
-	zone("scene build")
+	prof.zone("scene build")
 	c := &st.cache
 	w, h := st.css_w * st.dpr, st.css_h * st.dpr
 	m := scene_margin()
@@ -442,7 +443,7 @@ touch_textures :: proc(textures: []u32) {
 }
 
 scene_draw :: proc(w, h: f32) {
-	zone("scene draw")
+	prof.zone("scene draw")
 	c := &st.cache
 	b := &c.batch
 	if len(b.instances) == 0 && len(c.refs) == 0 {
@@ -486,11 +487,11 @@ scene_draw :: proc(w, h: f32) {
 }
 
 render_end :: proc() -> bool {
-	zone("render end")
+	prof.zone("render end")
 	if st.cache.pending do lives_update()
 	frame_flush()
 	{
-		zone("images")
+		prof.zone("images")
 		images_retune()
 		images_enforce_budget()
 	}
@@ -524,7 +525,7 @@ retry_failed_resources :: proc() {
 // Uploads the rasters of the frame and draws everything batched so far, in order; later
 // instances go into a fresh batch drawn on top.
 frame_flush :: proc() {
-	zone("flush")
+	prof.zone("flush")
 	t0 := host_now()
 	sched_unit_begin(.Upload)
 	atlas_upload(&st.atlas)
