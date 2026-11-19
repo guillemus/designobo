@@ -4,6 +4,7 @@ import design "../design"
 import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"
+import "core:slice"
 import "core:strings"
 
 Color :: [4]u8
@@ -611,6 +612,27 @@ clear_frames :: proc() {
 	sweep_restart()
 	ramps_reset(&st.ramps)
 	rebuild_node_ids()
+	scene_moved()
+}
+
+// Puts the frames with these root ids in this paint order, in the slots they hold; others stay.
+order_frames :: proc(ids: []string) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
+	from := make([dynamic]int, 0, len(ids), context.temp_allocator)
+	for id in ids do if i := frame_slot(id); i >= 0 do append(&from, i)
+	if slice.is_sorted(from[:]) do return
+
+	to := slice.clone(from[:], context.temp_allocator)
+	slice.sort(to)
+	old := make([]Frame, len(from), context.temp_allocator)
+	for i, k in from do old[k] = st.frames[i]
+	for k in 0 ..< len(from) {
+		st.frames[to[k]] = old[k]
+		reindex_frame(to[k], from[k])
+	}
+
+	clear(&st.label_spans)
 	scene_moved()
 }
 

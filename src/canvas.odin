@@ -182,7 +182,10 @@ canvas_input :: proc() {
 
 		if plat.released {
 			for id, i in gesture.ids do r.move_frame(id, gesture.origins[i].x, gesture.origins[i].y)
+			tx_begin()
 			move_frames_by(gesture.ids[:], gesture.offset.x, gesture.offset.y)
+			bring_to_front(gesture.ids[:])
+			tx_commit()
 			gesture_reset()
 		}
 

@@ -98,6 +98,29 @@ move_frames_by :: proc(ids: []string, dx, dy: f64) {
 	tx_commit()
 }
 
+// Puts the frames of these root ids above the rest of their page, keeping their order.
+bring_to_front :: proc(ids: []string) {
+	picked := make(map[i64]bool, allocator = frame_alloc())
+	for id in ids do if is_root(id) do picked[frame_of_node(id)] = true
+
+	top := i64(-1)
+	on_top := true
+	for f, i in app.frames {
+		top = max(top, f.position)
+		if !picked[f.id] && i >= len(app.frames) - len(picked) do on_top = false
+	}
+	if len(picked) == 0 || on_top do return
+
+	tx_begin()
+	for f in app.frames {
+		if !picked[f.id] do continue
+		tx_touch(f.id)
+		top += 1
+		f.position = top
+	}
+	tx_commit()
+}
+
 // Absolutely positioned layers moved by an offset, as they were dragged.
 move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 	tx_begin()

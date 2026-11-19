@@ -167,6 +167,13 @@ page_frames :: proc() {
 	)
 }
 
+// order_scene paints the renderer's frames in the page's order.
+order_scene :: proc() {
+	keys := make([dynamic]string, 0, len(app.frames), frame_alloc())
+	for f in app.frames do append(&keys, frame_key(f.id))
+	r.order_frames(keys[:])
+}
+
 // draw_frame draws f on the canvas in the state it shows, its instances expanded. A frame not
 // drawn yet, unless detail, starts as a stub sized from its view and is drawn when seen.
 draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
@@ -794,7 +801,7 @@ tx_commit :: proc() {
 		case f == nil && s.exists:
 			append(&gone, s.id)
 
-		case f != nil && (f.edited || !s.exists || f.name != s.name || f.x != s.x || f.y != s.y):
+		case f != nil && (f.edited || !s.exists || f.name != s.name || f.x != s.x || f.y != s.y || f.position != s.position):
 			append(&changed, f)
 
 		case:
@@ -861,6 +868,7 @@ after_change :: proc(files: map[i64]bool) {
 		page_frames()
 		redraw(files)
 	}
+	order_scene()
 
 	prune_selection()
 }
