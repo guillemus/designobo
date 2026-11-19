@@ -1,12 +1,23 @@
 # Profiling
 
+The quick way, about 10 s once built (a build after a change in `src` adds about 17 s):
+
+```sh
+tools/profile run idle "open:Port: Logs workspace" "page:medium frames stress test" fit idle x4 \
+  wheel:3,2,900,500 x60 idle x2 zoom:3,860,560 x25 idle x2
+```
+
+Then read `report.md`. Pass each step as its own argument: `STEP xN` repeats a step N times in
+all, and a single argument holding several steps (`$steps` in zsh does not split) is refused.
+
 `tools/profile` (or `mise run profile -- ...`) profiles the app. Results land in
 `~/Library/Caches/designobo/profile/<kind>-<time>/` (`PROFILE_ROOT` to change it), linked from
 `build/profile`. They live outside `~/Documents` because a binary that xctrace launches is its own
 responsible process for macOS privacy: touching `~/Documents` would ask for folder access on every
 rebuild. For the same reason `live` starts the app from the shell and attaches xctrace to it.
 Runs delete their copy of the database when they end, and each new run keeps only the newest 30
-runs (`PROFILE_KEEP` to change it).
+runs (`PROFILE_KEEP` to change it). Runs take turns: one waits while another builds or records, so
+parallel agents don't skew each other's numbers.
 
 The library database is about 3 GB, so copies fill the disk fast. When you need one outside
 `tools/profile`, for example in a scratchpad, make it with `cp -c` (an APFS clone that shares
@@ -17,7 +28,9 @@ Start with `run`: it runs the steps once under the Time Profiler and writes `rep
 source of truth for that run. Repeated steps (60 `wheel:`) are grouped. For each group it gives the
 wall time, the frame times (p50, p95, max, split into the script step and the draw), the instances
 and nodes drawn, the footprint before and after, the main thread's CPU by function, and a
-screenshot in `shots/`. The app writes `trace.tsv` (a line per step and per frame, wall-clock ms)
+screenshot in `shots/`. Its first lines say which checkout, commit and build it profiled. The app
+saves shots as uncompressed `.tif` (`shot:path.tif`, a few ms) and they become PNGs while the CPU
+samples export. The app writes `trace.tsv` (a line per step and per frame, wall-clock ms)
 when `DESIGNOBO_TRACE` is set, and the report lines it up with the CPU samples.
 
 ```sh
@@ -42,8 +55,11 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
   stack. Odin arenas grow by mapping blocks, so `mem.txt` ranks the lines that grew an arena: a
   proxy for who allocates, not exact bytes. `footprint.txt` is the footprint by region.
 - `build`: Odin's optimized build omits frame pointers, so stacks would stop at the first Odin
-  function. `build/profile/designobo-prof` is built from Odin's LLVM IR with
-  `llc -frame-pointer=non-leaf` (Homebrew `llvm@21`), and rebuilt when `src` changes.
+  function. The binary is built from Odin's `-o:speed` LLVM IR, split with `llvm-split` and
+  compiled by parallel `llc -frame-pointer=non-leaf` (Homebrew `llvm@21`). Builds live in
+  `bin/<opt>-<hash of src>/` and are shared by every checkout with the same sources (the newest 8
+  are kept, `PROFILE_KEEP_BUILDS`). Each run keeps a clone of its binary and dSYM in `bin/`, which
+  `lines` reads.
 
 ## The smoothness gate
 

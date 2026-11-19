@@ -18,7 +18,7 @@ import sdl "vendor:sdl3"
 // input arrives as real input would (a click is a press one frame and a release the next).
 //
 //   snapshot                 list what's on screen to aim at: e1 button "Comments" 1392,28
-//   shot:path.png            save the next frame
+//   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record:path.mp4  stop    record a video, and a contact sheet beside it (see record_start)
 //   caption:text             show text over the recording (caption: clears it)
 //   note:text  log:text      put a line in the recording's log; a note shows on the video too
@@ -949,7 +949,11 @@ script_after_frame :: proc() {
 	w, h := r.host.pixels_w, r.host.pixels_h
 
 	if script.shot != "" {
-		save_png(script.shot, r.host.pixels, w, h)
+		if strings.has_suffix(script.shot, ".tif") {
+			save_tiff(script.shot, r.host.pixels, w, h)
+		} else {
+			save_png(script.shot, r.host.pixels, w, h)
+		}
 		say("shot %s (%dx%d)", script.shot, w, h)
 		script.shot = ""
 	}
@@ -976,7 +980,53 @@ save_png :: proc(path: string, px: []u8, w, h: u32) {
 	copy(img.pixels[:], px)
 
 	for i := 3; i < len(px); i += 4 do img.pixels[i] = 255
-	if err := png.save_to_file(path, &img); err != nil do say("can't save %s: %v", path, err)
+	if err := png.save_to_file(path, &img, level = .Fastest); err != nil do say("can't save %s: %v", path, err)
+}
+
+save_tiff :: proc(path: string, px: []u8, w, h: u32) {
+	if dir, _ := os.split_path(path); dir != "" do _ = os.make_directory_all(dir)
+
+	Entry :: struct #packed {
+		tag, kind:    u16le,
+		count, value: u32le,
+	}
+	Header :: struct #packed {
+		order:   [2]u8,
+		magic:   u16le,
+		ifd:     u32le,
+		count:   u16le,
+		entries: [10]Entry,
+		next:    u32le,
+		bits:    [4]u16le,
+	}
+
+	data := u32le(size_of(Header))
+	head := Header {
+		order   = {'I', 'I'},
+		magic   = 42,
+		ifd     = 8,
+		count   = 10,
+		entries = {
+			{256, 4, 1, u32le(w)},
+			{257, 4, 1, u32le(h)},
+			{258, 3, 4, u32le(offset_of(Header, bits))},
+			{259, 3, 1, 1},
+			{262, 3, 1, 2},
+			{273, 4, 1, data},
+			{277, 3, 1, 4},
+			{278, 4, 1, u32le(h)},
+			{279, 4, 1, u32le(len(px))},
+			{338, 3, 1, 2},
+		},
+		bits    = {8, 8, 8, 8},
+	}
+
+	buf := make([]u8, size_of(Header) + len(px), frame_alloc())
+	copy(buf, (cast([^]u8)&head)[:size_of(Header)])
+	copy(buf[size_of(Header):], px)
+
+	for i := size_of(Header) + 3; i < len(buf); i += 4 do buf[i] = 255
+	if err := os.write_entire_file(path, buf); err != nil do say("can't save %s: %v", path, err)
 }
 
 record_start :: proc(path: string) {

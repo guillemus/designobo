@@ -242,13 +242,35 @@ def command(step):
     return step.split(':', 1)[0]
 
 
+STEP_COMMANDS = ('wheel', 'notch', 'zoom', 'pinch', 'pan', 'idle', 'wait', 'hold', 'open', 'page', 'visit', 'cam',
+                 'camfit', 'camon', 'shot', 'click', 'dbl', 'rclick', 'hover', 'move', 'glide', 'drag', 'down', 'up',
+                 'press', 'type', 'key', 'drop', 'select', 'tool', 'focus', 'frame', 'size', 'log', 'note', 'expect')
+
+
+def expand(args):
+    out = []
+    for a in args:
+        if re.fullmatch(r'x\d+', a):
+            if not out:
+                sys.exit(f'{a} repeats the step before it, and there is none')
+            out += [out[-1]] * (int(a[1:]) - 1)
+            continue
+        joined = re.findall(rf'(?:^|\s)(?:{"|".join(STEP_COMMANDS)}):', a)
+        if len(joined) > 1:
+            sys.exit(f'one argument holds {len(joined)} steps: {a[:80]}…\n'
+                     'pass each step as its own argument (zsh does not split $var: use an array or ${=var}), '
+                     'or repeat one step with xN, as in wheel:3,2,900,500 x60')
+        out.append(a)
+    print(';'.join(out))
+
+
 def plan(steps, shots):
     out, group = [], 0
     for i, step in enumerate(steps):
         out.append(step)
         if i + 1 == len(steps) or command(steps[i + 1]) != command(step):
             group += 1
-            out.append(f'shot:{shots}/{group:02d}-{command(step)}.png')
+            out.append(f'shot:{shots}/{group:02d}-{command(step)}.tif')
     print(';'.join(out))
 
 
@@ -291,7 +313,7 @@ def report(d):
     shots = {}
     for p in phases:
         if p['cmd'] == 'shot':
-            shots[id(p)] = p['steps'][0][3].split(':', 1)[1]
+            shots[id(p)] = re.sub(r'\.tif$', '.png', p['steps'][0][3].split(':', 1)[1])
 
     base = start_ms(f'{d}/toc.xml')
     k = 0
@@ -313,6 +335,8 @@ def report(d):
     mb = 1 << 20
     feet = [fr[-1] for fr in frames]
     print(f'# Profile of {d}\n')
+    if os.path.exists(f'{d}/source'):
+        print(open(f'{d}/source').read().rstrip().replace('\n', '\\\n') + '\n')
     print(f'{len(steps)} steps, {(end - steps[0][0]) / 1000:.1f} s, {len(frames)} frames')
     if feet:
         print(f'footprint: start {steps[0][2] / mb:.0f} MB, end {feet[-1] / mb:.0f} MB, peak {max(feet) / mb:.0f} MB')
@@ -1271,6 +1295,8 @@ if __name__ == '__main__':
         mem(args[0])
     elif cmd == 'spikes':
         spikes(args[0], float(args[1]) if len(args) > 1 else 8.0, args[2] if len(args) > 2 else None)
+    elif cmd == 'steps':
+        expand(args)
     elif cmd == 'plan':
         plan(args[0].split(';'), args[1])
     elif cmd == 'report':
