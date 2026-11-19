@@ -2,6 +2,12 @@
 
 This is a port in odin from the web version at `../designobo.com`.
 
+There are two designobos (dictated messages may misspell the name):
+
+- **Dev designobo**: this checkout, on `tmp/dev.db`.
+- **Main designobo**: the installed app. To use it from here, run
+  `env -u DESIGNOBO_DB designobo ...`, or it edits `tmp/dev.db`.
+
 To find what's slow or what uses memory, see `tools/PROFILING.md`.
 
 The development library (`tmp/dev.db`) is about 3 GB. Don't leave copies of it behind: clone it with
