@@ -3,3 +3,4 @@ lib/.cache/
 lib/svgr/target/
 __pycache__/
 animations/
+tmp/
