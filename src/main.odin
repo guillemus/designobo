@@ -20,7 +20,13 @@ FONTS :: [4][]u8 {
 }
 
 main :: proc() {
-	if len(os.args) > 1 {
+	if len(os.args) > 2 && os.args[1] == "app" {
+		path, err := os.get_absolute_path(os.args[2], context.allocator)
+		if err != nil || os.set_env("DESIGNOBO_DB", path) != nil {
+			fmt.eprintln("designobo: can't use the library at", os.args[2])
+			os.exit(1)
+		}
+	} else if len(os.args) > 1 && os.args[1] != "app" {
 		// A command exits right after, so nothing it makes needs freeing.
 		arena: virtual.Arena
 		context.allocator = virtual.arena_allocator(&arena)

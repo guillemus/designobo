@@ -50,7 +50,8 @@ nothing is written until it is.
   screenshot FRAME [-state S] [-o FILE] render a frame to PNG (prints the path)
 
 The library is $DESIGNOBO_DB; else build/dev.db when run from a checkout's build/; else
-~/Library/Application Support/Designobo/library.db.
+~/Library/Application Support/Designobo/library.db. designobo app PATH opens the app on the
+library at PATH.
 `
 
 cli_main :: proc() -> int {
