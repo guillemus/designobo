@@ -8,6 +8,7 @@ import "core:strings"
 import "db"
 import "prof"
 import r "render"
+import "ui"
 import sdl "vendor:sdl3"
 
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
@@ -225,10 +226,10 @@ frame :: proc() {
 	prof.zone("frame")
 	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
 
-	ui_begin()
+	ui.begin()
 	drop_finished_ghosts()
 	set_cursor(.Default)
-	sel_keys()
+	if ui.sel_keys() do show_copied()
 	global_keys()
 	nav_keys()
 
@@ -246,7 +247,7 @@ frame :: proc() {
 		}
 
 		cam_glide_step()
-		if ui.menu == 0 && dlg.kind == .None && !pal.open {
+		if !ui.menu_open() && dlg.kind == .None && !pal.open {
 			prof.zone("canvas input")
 			canvas_input()
 		}
@@ -280,7 +281,7 @@ frame :: proc() {
 	rec_overlay()
 	{
 		prof.zone("ui end")
-		ui_end()
+		ui.end()
 	}
 	apply_cursor()
 
@@ -297,7 +298,7 @@ RESTART_EXIT :: 75
 restarting: bool
 
 global_keys :: proc() {
-	if os.get_env("DESIGNOBO_DEV", context.temp_allocator) != "" && key(sdl.K_R, {.Cmd}) {
+	if os.get_env("DESIGNOBO_DEV", context.temp_allocator) != "" && ui.key(sdl.K_R, {.Cmd}) {
 		restarting = true
 		plat.quit = true
 	}
@@ -306,14 +307,14 @@ global_keys :: proc() {
 	if ui.focus != 0 || r.st.te.active || dlg.kind != .None do return
 
 	perf_keys()
-	if key(sdl.K_W, {.Cmd}) {
+	if ui.key(sdl.K_W, {.Cmd}) {
 		if app.screen == .Editor do open_dashboard()
 		else if app.screen == .Welcome && onboarding_seen() do onboarding_finish()
 		else do plat.quit = true
 	}
 
-	if key(sdl.K_Q, {.Cmd}) do plat.quit = true
-	if app.screen == .Editor && key(sdl.K_ESCAPE, {.Cmd}) do open_dashboard()
+	if ui.key(sdl.K_Q, {.Cmd}) do plat.quit = true
+	if app.screen == .Editor && ui.key(sdl.K_ESCAPE, {.Cmd}) do open_dashboard()
 }
 
 draw_toast :: proc() {
@@ -323,11 +324,15 @@ draw_toast :: proc() {
 	if age > 2.5 do return
 
 	wake_in(2.5 - age + 0.01)
-
-	w := measure(app.toast, BODY) + 32
-	a := Rect{(plat.w - w) / 2, plat.h - 120, w, 36}
-	shadow(a, 9, {0, 8}, 20, shade(BLACK, 90))
-	rrect(a, 9, RAISED)
-	stroke(a, 9, 1, LINE)
-	mid_text(a.x + 16, a.y + 18, app.toast, BODY, TEXT)
+	if ui.open(
+		{
+			float = {to = .Window, on = .Bottom, self = .Top, offset = {0, -120}, z = 350},
+			height = ui.fixed(36),
+			padding = {x = 16},
+			justify = .Center,
+			surface = .Toast,
+		},
+	) {
+		ui.text(app.toast, {static = true})
+	}
 }

@@ -11,6 +11,8 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import r "render"
+import "theme"
+import "ui"
 import sdl "vendor:sdl3"
 
 // Driving the app without a person, for checking it end to end: $DESIGNOBO_DO holds steps,
@@ -718,8 +720,8 @@ say_state :: proc() {
 // over them, the page's frames, and the layers of the frames holding the selection.
 screen_targets :: proc() -> [dynamic]Target {
 	out := make([dynamic]Target, frame_alloc())
-	for t in ui.targets {
-		if t.role != "" && !covered(t.a, t.layer) do append(&out, t)
+	for t in ui.targets() {
+		if ui.reachable(t) do append(&out, t)
 	}
 
 	if app.screen != .Editor || app.bare do return out
@@ -727,7 +729,7 @@ screen_targets :: proc() -> [dynamic]Target {
 
 	for f in app.frames {
 		key := frame_key(f.id)
-		if a, ok := on_canvas(view, key); ok do append(&out, Target{id_of(key), a, "frame", f.name, 0})
+		if a, ok := on_canvas(view, key); ok do append(&out, Target{ui.id(key), a, "frame", f.name, 0})
 	}
 
 	seen := make(map[i64]bool, allocator = frame_alloc())
@@ -743,7 +745,7 @@ screen_targets :: proc() -> [dynamic]Target {
 			parts := strings.split(line, "\t", frame_alloc())
 			if len(parts) < 3 || parts[0] == key do continue
 			label := parts[1] != "" ? parts[1] : parts[2]
-			if a, ok := on_canvas(view, parts[0]); ok do append(&out, Target{id_of(parts[0]), a, "node", label, 0})
+			if a, ok := on_canvas(view, parts[0]); ok do append(&out, Target{ui.id(parts[0]), a, "node", label, 0})
 		}
 	}
 
@@ -751,10 +753,8 @@ screen_targets :: proc() -> [dynamic]Target {
 }
 
 @(private = "file")
-covered :: proc(a: Rect, layer: int) -> bool {
-	c := center(a)
-	for b, i in ui.block do if i >= layer && contains(b, c) do return true
-	return false
+covered :: proc(a: Rect) -> bool {
+	return ui.covered(center(a))
 }
 
 @(private = "file")
@@ -775,7 +775,7 @@ on_canvas :: proc(view: Rect, id: string) -> (Rect, bool) {
 
 	a := Rect{x0, y0, x1 - x0, y1 - y0}
 
-	if a.w < 2 || a.h < 2 || covered(a, 0) do return {}, false
+	if a.w < 2 || a.h < 2 || covered(a) do return {}, false
 	return a, true
 }
 
@@ -1103,31 +1103,53 @@ script_overlay :: proc() {
 	if script.record == nil do return
 
 	if script.caption != "" {
-		w := measure(script.caption, BODY, .Medium) + 40
-		a := Rect{(plat.w - w) / 2, 24, w, 44}
-		shadow(a, 22, {0, 8}, 24, shade(BLACK, 120))
-		rrect(a, 22, shade(HUD, 235))
-		stroke(a, 22, 1, LINE)
-		mid_text(a.x + 20, a.y + 22, script.caption, BODY, TEXT, .Medium)
+		if ui.open(
+			{
+				float = {to = .Window, on = .Top, self = .Top, offset = {0, 24}, z = 400},
+				height = ui.fixed(44),
+				padding = {x = 20},
+				justify = .Center,
+				radius = 22,
+				fill = ui.shade(theme.HUD, 235),
+				line = theme.LINE,
+				shadow = {{0, 8}, 24, ui.shade(theme.BLACK, 120)},
+				passive = true,
+			},
+		) {
+			ui.label(script.caption, {weight = .Medium})
+		}
 	}
 
 	if !script.no_ticker {
-		y := plat.h - 16
-		for i := len(script.ticker) - 1; i >= 0; i -= 1 {
-			t := script.ticker[i]
-			if t == "" do continue
-			t = fit(t, SMALL, plat.w / 2)
-			w := measure(t, SMALL) + 16
-			a := Rect{16, y - 24, w, 24}
-			rrect(a, 6, shade(BLACK, i == len(script.ticker) - 1 ? 200 : 120))
-			mid_text(a.x + 8, a.y + 12, t, SMALL, i == len(script.ticker) - 1 ? WARNING : TEXT2)
-			y -= 28
+		if ui.open(
+			{
+				float = {to = .Window, on = .Bottom_Left, self = .Bottom_Left, offset = {16, -16}, z = 400},
+				gap = 4,
+				passive = true,
+			},
+		) {
+			for t, i in script.ticker {
+				if t == "" do continue
+				last := i == len(script.ticker) - 1
+				if ui.open(
+					{
+						height = ui.fixed(24),
+						padding = {x = 8},
+						justify = .Center,
+						radius = 6,
+						fill = ui.shade(theme.BLACK, last ? 200 : 120),
+						passive = true,
+					},
+				) {
+					ui.label(t, {variant = .Label, tone = last ? .Warning : .Secondary, width = ui.fit(0, plat.w / 2)})
+				}
+			}
 		}
 	}
 
 	d: f32 = plat.down ? 30 : 22
 	p := plat.mouse
 	dot := Rect{p.x - d / 2, p.y - d / 2, d, d}
-	rrect(dot, d / 2, shade(WHITE, plat.down ? 150 : 110))
-	stroke(dot, d / 2, 2, shade(BLACK, 140))
+	ui.paint_rect(dot, ui.shade(theme.WHITE, plat.down ? 150 : 110), d / 2)
+	ui.paint_stroke(dot, ui.shade(theme.BLACK, 140), d / 2, 2)
 }

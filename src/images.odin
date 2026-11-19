@@ -14,6 +14,8 @@ import "core:strings"
 import "db"
 import d "design"
 import r "render"
+import "theme"
+import "ui"
 import sdl "vendor:sdl3"
 
 IMAGE_MAX_SIDE :: 1600.0
@@ -408,7 +410,7 @@ copied_at: [2]f32
 copied_t: f64 = -1
 
 show_copied :: proc() {
-	if over(canvas_rect()) {
+	if contains(canvas_rect(), plat.mouse) && !ui.over_ui() {
 		copied_at = plat.mouse
 	} else if len(app.selection) > 0 {
 		b, _ := r.node_world_rect(app.selection[len(app.selection) - 1])
@@ -424,16 +426,25 @@ draw_copied :: proc() {
 	age := ui.t - copied_t
 	if age > 0.7 do return
 	wake_in(0.016)
-	alpha := f32(clamp((0.7 - age) / 0.1, 0, 1))
-	label := "Copied"
-	w := measure(label, SMALL) + 38
-	a := Rect{copied_at.x + 12, copied_at.y + 12, w, 28}
-	fade :: proc(c: Color, k: f32) -> Color {return {c.r, c.g, c.b, u8(f32(c.a) * k)}}
-	shadow(a, 7, {0, 6}, 16, fade(shade(BLACK, 90), alpha))
-	rrect(a, 7, fade(RAISED, alpha))
-	stroke(a, 7, 1, fade(LINE, alpha))
-	icon_in(.Check, {a.x + 8, a.y, 16, a.h}, fade(TEXT, alpha), 14)
-	mid_text(a.x + 28, a.y + a.h / 2, label, SMALL, fade(TEXT, alpha))
+	k := f32(clamp((0.7 - age) / 0.1, 0, 1))
+	if ui.open(
+		{
+			dir = .Row,
+			float = {to = .Rect, rect = {copied_at.x + 12, copied_at.y + 12, 0, 0}, z = 350},
+			height = ui.fixed(28),
+			padding = {left = 8, right = 10},
+			gap = 6,
+			align = .Center,
+			radius = 7,
+			fill = ui.fade(theme.SURFACE_RAISED, k),
+			line = ui.fade(theme.LINE, k),
+			shadow = {{0, 6}, 16, ui.fade(ui.shade(theme.BLACK, 90), k)},
+			passive = true,
+		},
+	) {
+		ui.icon(.Check, ui.fade(theme.INK, k), 14)
+		ui.label("Copied", {variant = .Label, color = ui.fade(theme.INK, k)})
+	}
 }
 
 cut_selection :: proc() {

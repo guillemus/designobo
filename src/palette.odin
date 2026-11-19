@@ -5,6 +5,8 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import "db"
+import "theme"
+import "ui"
 import sdl "vendor:sdl3"
 
 // ⌘K, from anywhere: one box to jump to any project, page or frame of the library by typing a
@@ -48,7 +50,6 @@ Palette :: struct {
 	items:     [dynamic]Palette_Item, // everything there is, in the arena
 	shown:     [dynamic]int, // what matches, best first
 	sel:       int,
-	scroll:    Scroll,
 	last_q:    string,
 	mouse:     [2]f32,
 }
@@ -57,10 +58,11 @@ pal: Palette
 
 PALETTE_FIELD :: "palette-field"
 PALETTE_MAX :: 60
+PALETTE_LIST :: "palette-list"
 
 palette_open :: proc() {
 	if pal.open do return
-	ui.menu = 0
+	ui.close_menu()
 	ar.reset(&pal.arena)
 	pal = {
 		open      = true,
@@ -75,12 +77,12 @@ palette_open :: proc() {
 
 	end_text_edit()
 	palette_load(a)
-	field_focus(id_of(PALETTE_FIELD), "")
+	ui.focus_field(PALETTE_FIELD, "")
 	palette_filter("")
 }
 
 palette_close :: proc() {
-	if ui.focus == id_of(PALETTE_FIELD) do ui.focus = 0
+	if ui.focused(PALETTE_FIELD) do ui.blur()
 	pal.last_q = ""
 	pal.open = false
 }
@@ -209,7 +211,7 @@ subsequence :: proc(s, word: string) -> int {
 palette_filter :: proc(q: string) {
 	clear(&pal.shown)
 	pal.sel = 0
-	pal.scroll.y, pal.scroll.to = 0, 0
+	ui.scroll_reset(ui.id(PALETTE_LIST))
 	q := strings.to_lower(strings.trim_space(q), frame_alloc())
 
 	if q == "" {
@@ -295,136 +297,172 @@ palette_go :: proc(it: Palette_Item) {
 
 palette :: proc() {
 	if !pal.open {
-		if ui.focus == 0 && dlg.kind == .None && app.screen != .Welcome && key(sdl.K_K, {.Cmd}) do palette_open()
+		if ui.focus == 0 && dlg.kind == .None && app.screen != .Welcome && ui.key(sdl.K_K, {.Cmd}) do palette_open()
 		return
 	}
 
-	fid := id_of(PALETTE_FIELD)
 	// Keys before the field, which takes every plain key typed into it.
-	if key(sdl.K_ESCAPE) || key(sdl.K_K, {.Cmd}) {
+	if ui.key(sdl.K_ESCAPE) || ui.key(sdl.K_K, {.Cmd}) {
 		palette_close()
 		return
 	}
 
 	n := len(pal.shown)
-	if key(sdl.K_DOWN) && n > 0 do pal.sel = (pal.sel + 1) % n
-	if key(sdl.K_UP) && n > 0 do pal.sel = (pal.sel + n - 1) % n
+	if ui.key(sdl.K_DOWN) && n > 0 do pal.sel = (pal.sel + 1) % n
+	if ui.key(sdl.K_UP) && n > 0 do pal.sel = (pal.sel + n - 1) % n
 
-	if key(sdl.K_RETURN) && n > 0 {
+	if ui.key(sdl.K_RETURN) && n > 0 {
 		palette_go(pal.items[pal.shown[pal.sel]])
 		return
 	}
 
-	full := Rect{0, 0, plat.w, plat.h}
-	// Pushed first: it covers what's under the palette, not the palette itself.
-	block(full)
+	if plat.pressed && !ui.is_hovered(ui.id("palette")) && ui.t > pal.opened_at {
+		palette_close()
+		return
+	}
+
 	e := f32(min((ui.t - pal.opened_at) / 0.12, 1))
 	if e < 1 do ui.busy = true
-	rect(full, shade(BLACK, u8(110 * e)))
+	ui.box(
+		{
+			float = {to = .Window, z = 300},
+			width = ui.fixed(plat.w),
+			height = ui.fixed(plat.h),
+			fill = ui.shade(theme.BLACK, u8(110 * e)),
+			block = true,
+		},
+	)
 
 	W := min(f32(640), plat.w - 48)
 	ROW :: f32(40)
 	list_h := min(f32(max(n, 1)) * ROW + 12, plat.h * 0.6)
-	a := Rect{(plat.w - W) / 2, plat.h * 0.14 - (1 - e) * 8, W, 56 + list_h + 36}
-	shadow(a, 12, {0, 24}, 64, shade(BLACK, 130))
-	rrect(a, 12, RAISED)
-	stroke(a, 12, 1, LINE)
-
-	icon_in(.Search, {a.x + 18, a.y, 16, 56}, MUTED)
-
-	field(
-		fid,
-		{a.x + 40, a.y + 10, a.w - 56, 36},
-		"",
-		BODY + 2,
-		placeholder = "Search projects, pages and frames",
-		blur_commits = false,
-		frame = false,
-		label = "Palette",
-	)
-
-	if ui.focus != fid do field_focus(fid, pal.last_q)
-	typed := string(ui.field[:])
-	if typed != pal.last_q {
-		pal.last_q = strings.clone(typed, virtual.arena_allocator(&pal.arena))
-		palette_filter(typed)
-		n = len(pal.shown)
-	}
-
-	hline(a.x + 1, a.x + a.w - 1, a.y + 56, LINE)
-
-	list := Rect{a.x, a.y + 57, a.w, list_h - 1}
-	if n == 0 {
-		mid_text(a.x + 20, list.y + 26, "Nothing matches.", BODY, MUTED)
-	}
-
-	// Keep the selection in view when the keys move it.
-	top_y := f32(pal.sel) * ROW + 6
-	scroll_to(&pal.scroll, list.h, top_y - 6, top_y + ROW + 6)
-
-	moved := plat.mouse != pal.mouse
-	pal.mouse = plat.mouse
-
-	y0 := scroll_begin(&pal.scroll, list)
-	y := y0 + 6
 	go := -1
 
-	for idx, i in pal.shown {
-		it := pal.items[idx]
-		row := Rect{a.x + 6, y, a.w - 12, ROW}
-		y += ROW
-
-		if row.y + row.h < list.y || row.y > list.y + list.h do continue
-
-		rid := id_of("palette-row", i)
-		if clicked(rid, row, "result", it.label) do go = i
-		if is_hot(rid) && moved do pal.sel = i
-		on := i == pal.sel
-		if on do rrect(row, 8, ACCENT_SOFT)
-
-		ic := Icon.Frame
-		c := MUTED
-
-		switch it.kind {
-		case .Project:
-			ic = .Grid
-		case .Page:
-			ic = .Folder
-		case .Frame:
-		case .Action:
-			ic = .Chevron_Right
+	if ui.open(
+		{
+			name = "palette",
+			float = {to = .Window, on = .Top, self = .Top, offset = {0, plat.h * 0.14 - (1 - e) * 8}, z = 301},
+			width = ui.fixed(W),
+			fill = theme.SURFACE_RAISED,
+			line = theme.LINE,
+			radius = 12,
+			shadow = {{0, 24}, 64, ui.shade(theme.BLACK, 130)},
+		},
+	) {
+		if ui.open(
+			{
+				dir = .Row,
+				width = ui.grow(),
+				height = ui.fixed(56),
+				padding = {left = 18, right = 16},
+				gap = 6,
+				align = .Center,
+				line = theme.LINE,
+				edges = {.Bottom},
+			},
+		) {
+			ui.icon(.Search)
+			ui.field(
+				"",
+				{
+					name = PALETTE_FIELD,
+					style = .Bare,
+					variant = .Emphasis,
+					placeholder = "Search projects, pages and frames",
+					keep_on_blur = true,
+					label = "Palette",
+					height = ui.fixed(36),
+				},
+			)
 		}
 
-		if on do c = TEXT
-		icon_in(ic, {row.x + 10, row.y, 16, row.h}, c)
-
-		right := row.x + row.w - 12
-		if it.keys != "" {
-			kw := measure(it.keys, SMALL) + 12
-			kb := Rect{right - kw, row.y + 10, kw, 20}
-			rrect(kb, 4, FILL_STRONG)
-			mid_text(kb.x + 6, kb.y + 10, it.keys, SMALL, TEXT2)
-			right = kb.x - 8
+		if !ui.focused(PALETTE_FIELD) do ui.focus_field(PALETTE_FIELD, pal.last_q)
+		typed := ui.field_text()
+		if typed != pal.last_q {
+			pal.last_q = strings.clone(typed, virtual.arena_allocator(&pal.arena))
+			palette_filter(typed)
+			n = len(pal.shown)
 		}
 
-		lw := measure(it.label, BODY, .Medium)
-		dw := it.detail == "" ? 0 : min(measure(it.detail, SMALL), row.w * 0.45)
-		label := fit(it.label, BODY, right - (row.x + 38) - dw - 16, .Medium)
-		mid_text(row.x + 38, row.y + ROW / 2, label, BODY, on ? TEXT : TEXT2, .Medium)
+		// Keep the selection in view when the keys move it.
+		top_y := f32(pal.sel) * ROW + 6
+		ui.scroll_to(ui.id(PALETTE_LIST), top_y - 6, top_y + ROW + 6)
 
-		if dw > 0 {
-			x := row.x + 38 + min(lw, right - (row.x + 38) - dw - 16) + 12
-			mid_text(x, row.y + ROW / 2, fit(it.detail, SMALL, right - x), SMALL, MUTED)
+		moved := plat.mouse != pal.mouse
+		pal.mouse = plat.mouse
+
+		if ui.open(
+			{
+				name = PALETTE_LIST,
+				width = ui.grow(),
+				height = ui.fixed(list_h - 1),
+				scroll = true,
+				padding = ui.all(6),
+			},
+		) {
+			if n == 0 {
+				if ui.open({height = ui.fixed(40), padding = {left = 14}, justify = .Center}) {
+					ui.text("Nothing matches.", {tone = .Muted})
+				}
+			}
+			for idx, i in pal.shown {
+				it := pal.items[idx]
+				if ui.open(
+					{
+						dir = .Row,
+						width = ui.grow(),
+						height = ui.fixed(ROW),
+						padding = {left = 10, right = 12},
+						gap = 12,
+						align = .Center,
+						radius = 8,
+						key = i,
+						role = "result",
+						label = it.label,
+					},
+				) {
+					if ui.clicked() do go = i
+					if ui.hovered() && moved do pal.sel = i
+					on := i == pal.sel
+					if on do ui.fill(theme.ACCENT_SOFT)
+
+					ic := ui.Icon.Frame
+					switch it.kind {
+					case .Project:
+						ic = .Grid
+					case .Page:
+						ic = .Folder
+					case .Frame:
+					case .Action:
+						ic = .Chevron_Right
+					}
+					ui.icon(ic, on ? theme.INK : theme.MUTED)
+					ui.label(it.label, {weight = .Medium, tone = on ? .Ink : .Secondary})
+					if it.detail != "" do ui.label(it.detail, {variant = .Label, tone = .Muted, width = ui.fit(0, W * 0.45)})
+					ui.spacer()
+					if it.keys != "" do ui.kbd(it.keys)
+				}
+			}
+		}
+
+		if ui.open(
+			{
+				dir = .Row,
+				width = ui.grow(),
+				height = ui.fixed(36),
+				padding = {x = 18},
+				align = .Center,
+				line = theme.LINE,
+				edges = {.Top},
+			},
+		) {
+			ui.label(
+				"↑↓ to move   ↵ to open   esc to close",
+				{variant = .Label, tone = .Muted, width = ui.grow()},
+			)
+			if n > 0 do ui.label(tprintf("%d", n), {variant = .Label, tone = .Faint})
 		}
 	}
 
-	scroll_end(&pal.scroll, list, y - y0 + 6)
-
-	foot := Rect{a.x, a.y + a.h - 36, a.w, 36}
-	hline(a.x + 1, a.x + a.w - 1, foot.y, LINE)
-	mid_text(a.x + 18, foot.y + 18, "↑↓ to move   ↵ to open   esc to close", SMALL, MUTED)
-	if n > 0 do mid_text(a.x + a.w - 18 - measure(tprintf("%d", n), SMALL), foot.y + 18, tprintf("%d", n), SMALL, FAINT)
-
-	if plat.pressed && !contains(a, plat.mouse) && ui.t > pal.opened_at do palette_close()
-	else if go >= 0 do palette_go(pal.items[pal.shown[go]])
+	if go >= 0 do palette_go(pal.items[pal.shown[go]])
 }

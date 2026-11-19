@@ -11,6 +11,8 @@ import "db"
 import d "design"
 import "prof"
 import r "render"
+import "theme"
+import "ui"
 
 Screen :: enum u8 {
 	Dashboard,
@@ -66,7 +68,6 @@ App :: struct {
 	comments_arena:  virtual.Arena,
 	comments_open:   bool,
 	comments_tab:    int,
-	comments_scroll: Scroll,
 	comment_sel:     i64,
 	draft:           Draft,
 	db_version:      i64,
@@ -451,8 +452,8 @@ prefs_load :: proc() {
 	panels.controls_hidden = db.pref_get("controls_hidden", frame_alloc()) != ""
 	perf_load()
 
-	r.st.background = BG
-	if v, ok := strconv.parse_u64(db.pref_get("canvas_color", frame_alloc()), 16); ok do r.st.background = rgb(u32(v))
+	r.st.background = theme.SURFACE
+	if v, ok := strconv.parse_u64(db.pref_get("canvas_color", frame_alloc()), 16); ok do r.st.background = ui.rgb(u32(v))
 }
 
 pref_set :: proc(key, value: string) {
@@ -996,9 +997,7 @@ outside_changes :: proc() -> bool {
 
 	switch app.screen {
 	case .Dashboard:
-		scroll := dash.scroll
 		open_dashboard()
-		dash.scroll = scroll
 	case .Editor:
 		reload_page()
 	case .Welcome:

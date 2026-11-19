@@ -1,13 +1,13 @@
-package designobo
+package platform
 
-import ar "arena"
+import ar "../arena"
+import r "../render"
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
-import r "render"
 import sdl "vendor:sdl3"
 
 // The window and the real keyboard, mouse and trackpad, through SDL3. Input is gathered once a
@@ -76,6 +76,7 @@ Platform :: struct {
 	ime:         string,
 	ime_mem:     Swap,
 	cursors:     [Cursor]^NS_Cursor,
+	sdl_cursors: [Cursor]^sdl.Cursor,
 	cursor:      Cursor,
 	cursor_want: Cursor,
 	moved:       bool,
@@ -138,6 +139,20 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 		.Resize_NESW = ns_diagonal(false),
 		.Crosshair   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor"),
 	}
+	sys := [Cursor]sdl.SystemCursor {
+		.Default     = .DEFAULT,
+		.Text        = .TEXT,
+		.Pointer     = .POINTER,
+		.Grab        = .DEFAULT,
+		.Grabbing    = .DEFAULT,
+		.Move        = .DEFAULT,
+		.Resize_EW   = .EW_RESIZE,
+		.Resize_NS   = .NS_RESIZE,
+		.Resize_NWSE = .NWSE_RESIZE,
+		.Resize_NESW = .NESW_RESIZE,
+		.Crosshair   = .CROSSHAIR,
+	}
+	for c in Cursor do plat.sdl_cursors[c] = sdl.CreateSystemCursor(sys[c])
 
 	plat.pinch = 1
 	platform_sizes()
@@ -297,6 +312,7 @@ set_cursor :: proc(c: Cursor) {
 apply_cursor :: proc() {
 	c := plat.cursor_want
 	if c == plat.cursor && !plat.moved do return
+	if c != plat.cursor && plat.sdl_cursors[c] != nil do _ = sdl.SetCursor(plat.sdl_cursors[c])
 	plat.cursor = c
 	if plat.cursors[c] != nil do intrinsics.objc_send(nil, plat.cursors[c], "set")
 }
@@ -464,4 +480,12 @@ wheel_monitor :: proc() {
 		&wheel_block,
 	)
 	plat.wheel_raw = m != nil
+}
+
+Rect :: struct {
+	x, y, w, h: f32,
+}
+
+contains :: proc(a: Rect, p: [2]f32) -> bool {
+	return p.x >= a.x && p.x < a.x + a.w && p.y >= a.y && p.y < a.y + a.h
 }

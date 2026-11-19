@@ -4,6 +4,8 @@ import ar "arena"
 import "core:mem/virtual"
 import "core:strings"
 import r "render"
+import "theme"
+import "ui"
 
 // A frame's states, as the web app's controls panel shows them: names like variant=destructive
 // are values of an axis, plain names (hover, loading) values of the axis "state", each axis with
@@ -111,11 +113,18 @@ states_panel :: proc() {
 
 	if panels.controls_hidden {
 		b := Rect{right - 32, min(fr.y + fr.h + 32, c.y + c.h - 48), 32, 32}
-		shadow(b, 8, {0, 8}, 20, shade(BLACK, 70))
-		rrect(b, 8, RAISED)
-		stroke(b, 8, 1, LINE)
-		block(b)
-		if icon_button(id_of("controls-show"), {b.x + 2, b.y + 2, 28, 28}, .Sliders, "Show controls", style = .Raised, press = true) do set_controls_hidden(false)
+		if ui.open(
+			{
+				float = {to = .Rect, rect = b},
+				width = ui.fixed(32),
+				height = ui.fixed(32),
+				padding = ui.all(2),
+				surface = .Popover,
+				shadow = theme.SHADOW_LIFT,
+			},
+		) {
+			if ui.icon_button(.Sliders, "Show controls", style = .Raised, press = true, size = 28) do set_controls_hidden(false)
+		}
 		return
 	}
 
@@ -127,119 +136,133 @@ states_panel :: proc() {
 
 	// The label column fits the longest label, up to 40% of the width.
 	label_w: f32 = 0
-	for a in axes do label_w = max(label_w, measure(humanize(a.name), SMALL))
+	for a in axes do label_w = max(label_w, ui.measure(humanize(a.name), {variant = .Label}))
 	label_w = min(label_w, (W - 2 * PAD) * 0.4)
-	fx := PAD + label_w + 8
-	field_w := W - PAD - fx
 
-	// Lay the rows out first to know the height: chips wrap, long axes are a select.
-	Chip :: struct {
-		axis, value: string,
-		r:           Rect,
-	}
-
-	chips := make([dynamic]Chip, frame_alloc())
-	rows := make([dynamic]f32, frame_alloc())
-	selects := make([dynamic]bool, frame_alloc())
-	y: f32 = 33 + 4
-
-	for a in axes {
-		append(&rows, y)
-		total := 0
-		for v in a.values do total += len(v) + 3
-		chipped := len(a.values) <= 8 && total <= 90
-		append(&selects, !chipped)
-		y += 4
-		if chipped {
-			x: f32 = 0
-			for v in a.values {
-				w := min(measure(humanize(v), SMALL) + 13, field_w)
-				if x > 0 && x + w > field_w {
-					x = 0
-					y += 28
-				}
-				append(&chips, Chip{a.name, v, {x, y, w, 24}})
-				x += w + 4
-			}
-		}
-		y += 24 + 4
-	}
-
-	h := y + 4
+	last, seen := ui.rect_of(ui.id("states-panel"))
+	h := seen ? last.h : 160
 	top := fr.y + fr.h + 32
 	below := c.y + c.h - 8 - top
 	above := fr.y - 12 - 64 - c.y
-	p := Rect{right - W, top, W, h}
-
+	y := top
 	if below < min(h, 448) {
-		if above >= min(h, 448) do p.y = fr.y - 12 - h
-		else do p.y = c.y + c.h - 8 - h
+		if above >= min(h, 448) do y = fr.y - 12 - h
+		else do y = c.y + c.h - 8 - h
 	}
 
-	shadow(p, 8, {0, 12}, 32, shade(BLACK, 77))
-	rrect(p, 8, RAISED)
-	stroke(p, 8, 1, LINE)
-	block(p)
-
-	name := app.frames[frame_index(fid)].name
-	changed := shown != ""
-	reset_w: f32 = changed ? measure("Reset", SMALL) + 16 : 0
-	mid_text(p.x + PAD, p.y + 16, fit(name, SMALL, W - PAD - 34 - reset_w, .Semibold), SMALL, TEXT, .Semibold)
-
-	if changed {
-		rb := Rect{p.x + W - 30 - reset_w, p.y + 4, reset_w, 24}
-		rid := id_of("controls-reset")
-		if pressed(rid, rb, "button", "Reset") do morph_state(fid, "")
-
-		if is_hot(rid) {
-			rrect(rb, 6, shade(WHITE, 12))
-			set_cursor(.Pointer)
+	if ui.open(
+		{
+			name = "states-panel",
+			float = {to = .Rect, rect = {right - W, y, W, 0}},
+			width = ui.fixed(W),
+			surface = .Popover,
+		},
+	) {
+		name := app.frames[frame_index(fid)].name
+		changed := shown != ""
+		if ui.open(
+			{
+				dir = .Row,
+				width = ui.grow(),
+				height = ui.fixed(32),
+				padding = {left = PAD, right = 4},
+				gap = 4,
+				align = .Center,
+				line = theme.LINE,
+				edges = {.Bottom},
+			},
+		) {
+			ui.label(name, {variant = .Label, weight = .Semibold, width = ui.grow()})
+			if changed {
+				if ui.open(
+					{
+						height = ui.fixed(24),
+						padding = {x = 8},
+						radius = 6,
+						justify = .Center,
+						role = "button",
+						label = "Reset",
+					},
+				) {
+					if ui.pressed() do morph_state(fid, "")
+					if ui.is_hot() do ui.fill(ui.shade(theme.WHITE, 12))
+					ui.label("Reset", {variant = .Label, tone = .Secondary})
+				}
+			}
+			if ui.icon_button(.Close, "Hide controls", style = .Raised, press = true, size = 24) do set_controls_hidden(true)
 		}
 
-		mid_text(rb.x + 8, rb.y + 12, "Reset", SMALL, TEXT2)
-	}
+		if ui.open({width = ui.grow(), padding = {x = PAD, y = 4}}) {
+			for a in axes {
+				total := 0
+				for v in a.values do total += len(v) + 3
+				chipped := len(a.values) <= 8 && total <= 90
 
-	if icon_button(id_of("controls-hide"), {p.x + W - 28, p.y + 4, 24, 24}, .Close, "Hide controls", style = .Raised, press = true) do set_controls_hidden(true)
-	hline(p.x + 1, p.x + W - 1, p.y + 32, LINE)
-
-	for a, i in axes {
-		ry := p.y + rows[i] + 4
-		mid_text(p.x + PAD, ry + 12, fit(humanize(a.name), SMALL, label_w), SMALL, MUTED)
-		if !selects[i] do continue
-
-		// Too many values for chips: a select, picked from a menu.
-		value := a.name == shown_axis ? shown_value : "default"
-		b := Rect{p.x + fx, ry, field_w, 24}
-		mid := id_of(tprintf("controls-select %s", a.name))
-		if pressed(mid, b, "select", humanize(a.name)) do toggle_menu(mid, {b.x, b.y + b.h + 4})
-		rrect(b, 6, is_hot(mid) ? shade(WHITE, 12) : shade(WHITE, 0))
-		stroke(b, 6, 1, LINE)
-		mid_text(b.x + 8, b.y + 12, fit(humanize(value), SMALL, b.w - 30), SMALL, TEXT)
-		icon_in(.Chevron_Down, {b.x + b.w - 22, b.y, 14, b.h}, MUTED, 14)
-
-		items := make([dynamic]Menu_Item, frame_alloc())
-		for v in a.values do append(&items, Menu_Item{label = humanize(v), checked = v == value})
-		if k := menu(mid, items[:], max(field_w, 160)); k >= 0 do pick_state(fid, a.name, a.values[k])
-	}
-
-	for ch in chips {
-		b := Rect{p.x + fx + ch.r.x, p.y + ch.r.y, ch.r.w, ch.r.h}
-		on :=
-			ch.axis == shown_axis && ch.value == shown_value ||
-			ch.value == "default" && (shown == "" || ch.axis != shown_axis)
-
-		bid := id_of(tprintf("state-chip %s=%s", ch.axis, ch.value))
-		if pressed(bid, b, "state", ch.value == "default" ? tprintf("%s default", ch.axis) : ch.value) && !on {
-			pick_state(fid, ch.axis, ch.value)
+				if ui.open({dir = .Row, width = ui.grow(), padding = {y = 4}, gap = 8, align = .Start}) {
+					if ui.open({width = ui.fixed(label_w), height = ui.fixed(24), justify = .Center}) {
+						ui.label(humanize(a.name), {variant = .Label, tone = .Muted, width = ui.grow()})
+					}
+					if chipped {
+						if ui.open({dir = .Row, wrap = true, width = ui.grow(), gap = 4, line_gap = 4}) {
+							for v in a.values do state_chip(fid, a.name, v, shown, shown_axis, shown_value)
+						}
+					} else {
+						state_select(fid, a, a.name == shown_axis ? shown_value : "default")
+					}
+				}
+			}
 		}
+	}
+}
 
-		hot := is_hot(bid)
-		if on || hot do rrect(b, 6, shade(WHITE, 12))
-		stroke(b, 6, 1, on ? LINE_STRONG : LINE)
-		if hot do set_cursor(.Pointer)
+@(private = "file")
+state_chip :: proc(fid: i64, axis, value, shown, shown_axis, shown_value: string) {
+	on := axis == shown_axis && value == shown_value || value == "default" && (shown == "" || axis != shown_axis)
+	if ui.open(
+		{
+			height = ui.fixed(24),
+			padding = {x = 6.5},
+			radius = 6,
+			justify = .Center,
+			align = .Center,
+			line = on ? theme.LINE_STRONG : theme.LINE,
+			role = "state",
+			label = value == "default" ? tprintf("%s default", axis) : value,
+		},
+	) {
+		if ui.pressed() && !on do pick_state(fid, axis, value)
+		hot := ui.is_hot()
+		if on || hot do ui.fill(ui.shade(theme.WHITE, 12))
+		ui.label(humanize(value), {variant = .Label, tone = on || hot ? .Ink : .Secondary})
+	}
+}
 
-		label := fit(humanize(ch.value), SMALL, b.w - 12)
-		mid_text(b.x + (b.w - measure(label, SMALL)) / 2, b.y + 12, label, SMALL, on || hot ? TEXT : TEXT2)
+@(private = "file")
+state_select :: proc(fid: i64, a: Axis, value: string) {
+	menu := tprintf("controls-select %s", a.name)
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.grow(),
+			height = ui.fixed(24),
+			padding = {left = 8, right = 8},
+			gap = 4,
+			align = .Center,
+			radius = 6,
+			line = theme.LINE,
+			role = "select",
+			label = humanize(a.name),
+		},
+	) {
+		if ui.pressed() do ui.toggle_menu(menu)
+		if ui.is_hot() do ui.fill(ui.shade(theme.WHITE, 12))
+		ui.label(humanize(value), {variant = .Label, width = ui.grow()})
+		ui.icon(.Chevron_Down, theme.MUTED, 14)
+	}
+	if ui.menu(menu, 160) {
+		for v in a.values {
+			if ui.item(humanize(v), checked = v == value) do pick_state(fid, a.name, v)
+		}
 	}
 }
 

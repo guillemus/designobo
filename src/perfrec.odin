@@ -14,6 +14,8 @@ import "core:thread"
 import "core:time"
 import "prof"
 import r "render"
+import "theme"
+import "ui"
 import sdl "vendor:sdl3"
 
 REC_ROOT :: "/tmp/designobo/perf-traces"
@@ -129,7 +131,7 @@ rec_init :: proc() {
 rec_update :: proc() {
 	if !rec.enabled do return
 	if rec.state == .Saving && rec.s != nil && intrinsics.atomic_load(&rec.s.finished) do rec_done()
-	if key(sdl.K_R, {.Ctrl, .Cmd}) {
+	if ui.key(sdl.K_R, {.Ctrl, .Cmd}) {
 		switch rec.state {
 		case .Off:
 			rec_start()
@@ -336,14 +338,31 @@ rec_overlay :: proc() {
 	r.video.mouse = {plat.mouse.x, plat.mouse.y, plat.down ? 1 : 0}
 
 	label := rec.state == .On ? "Recording perf" : "Saving perf trace…"
-	w := measure(label, SMALL, .Medium) + 34
-	a := Rect{plat.w - w - 12, 10, w, 24}
-	shadow(a, 12, {0, 4}, 12, shade(BLACK, 80))
-	rrect(a, 12, shade(HUD, 235))
-	stroke(a, 12, 1, LINE)
-	dot := rec.state == .On ? PRESENCE_RED : WARNING
-	rrect({a.x + 11, a.y + 8, 8, 8}, 4, dot)
-	mid_text(a.x + 25, a.y + 12, label, SMALL, TEXT, .Medium)
+	if ui.open(
+		{
+			dir = .Row,
+			float = {to = .Window, on = .Top_Right, self = .Top_Right, offset = {-12, 10}, z = 400},
+			height = ui.fixed(24),
+			padding = {left = 11, right = 12},
+			gap = 6,
+			align = .Center,
+			radius = 12,
+			fill = ui.shade(theme.HUD, 235),
+			line = theme.LINE,
+			shadow = {{0, 4}, 12, ui.shade(theme.BLACK, 80)},
+			passive = true,
+		},
+	) {
+		ui.box(
+			{
+				width = ui.fixed(8),
+				height = ui.fixed(8),
+				radius = 4,
+				fill = rec.state == .On ? theme.PRESENCE_RED : theme.WARNING,
+			},
+		)
+		ui.label(label, {variant = .Label, weight = .Medium})
+	}
 }
 
 @(private = "file")

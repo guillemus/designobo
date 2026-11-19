@@ -61,3 +61,34 @@ WARNING :: Color{0xff, 0xd2, 0x30, 255}
 
 LOGO_BG :: BLACK
 LOGO_INK :: WHITE
+
+Type :: struct {
+	size, line: f32,
+}
+
+TYPE_BODY :: Type{14, 21}
+TYPE_META :: Type{11, 16}
+TYPE_LABEL :: Type{12, 18}
+TYPE_COMPACT :: Type{13, 20}
+TYPE_EMPHASIS :: Type{16, 24}
+TYPE_TITLE :: Type{22, 28}
+TYPE_HEADING :: Type{28, 34}
+TYPE_DISPLAY :: Type{60, 60}
+
+RADIUS_SM :: f32(4)
+RADIUS_MD :: f32(6)
+RADIUS_LG :: f32(8)
+RADIUS_XL :: f32(12)
+
+Shadow :: struct {
+	offset: [2]f32,
+	blur:   f32,
+	color:  Color,
+}
+
+SHADOW_POPOVER :: Shadow{{0, 12}, 32, {0, 0, 0, 77}}
+SHADOW_DIALOG :: Shadow{{0, 12}, 40, {0, 0, 0, 90}}
+SHADOW_CARD :: Shadow{{0, 12}, 32, {0, 0, 0, 70}}
+SHADOW_TOAST :: Shadow{{0, 8}, 20, {0, 0, 0, 90}}
+SHADOW_TIP :: Shadow{{0, 4}, 12, {0, 0, 0, 90}}
+SHADOW_LIFT :: Shadow{{0, 8}, 20, {0, 0, 0, 70}}

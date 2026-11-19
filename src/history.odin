@@ -4,6 +4,7 @@ import "base:runtime"
 import "core:strings"
 import "db"
 import r "render"
+import "ui"
 import sdl "vendor:sdl3"
 
 // Back and forward between places, like a browser: the mouse's side buttons, or ⌘[ and ⌘].
@@ -115,6 +116,6 @@ nav_keys :: proc() {
 	}
 
 	if ui.focus != 0 || r.st.te.active do return
-	if key(sdl.K_LEFTBRACKET, {.Cmd}) do nav_go(-1)
-	if key(sdl.K_RIGHTBRACKET, {.Cmd}) do nav_go(1)
+	if ui.key(sdl.K_LEFTBRACKET, {.Cmd}) do nav_go(-1)
+	if ui.key(sdl.K_RIGHTBRACKET, {.Cmd}) do nav_go(1)
 }

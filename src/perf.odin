@@ -7,6 +7,8 @@ import "core:strings"
 import "db"
 import "prof"
 import r "render"
+import "theme"
+import "ui"
 import sdl "vendor:sdl3"
 
 PERF_HISTORY :: 120
@@ -43,7 +45,7 @@ perf_load :: proc() {
 }
 
 perf_keys :: proc() {
-	if !key(sdl.K_F, {.Ctrl}) do return
+	if !ui.key(sdl.K_F, {.Ctrl}) do return
 	perf.on = !perf.on
 	perf.shown_at = 0
 	pref_set("perf", perf.on ? "1" : "")
@@ -152,35 +154,41 @@ perf_overlay :: proc() {
 	wake_in(PERF_REFRESH)
 
 	W :: 248
-	G :: 44
 	area := app.screen == .Editor ? canvas_rect() : Rect{0, 0, plat.w, plat.h}
-	a := Rect{area.x + area.w - W - 12, area.y + 64, W, 132}
-
-	shadow(a, 8, {0, 6}, 18, shade(BLACK, 90))
-	rrect(a, 8, shade(HUD, 235))
-	stroke(a, 8, 1, LINE)
-
-	x := a.x + 12
-	fps := string(perf.fps[:perf.fps_len])
-	w := text(x, a.y + 30, fps, 22, TEXT, .Semibold)
-	if fps != "idle" do text(x + w + 5, a.y + 30, "fps", SMALL, MUTED)
-	cpu := string(perf.cpu[:perf.cpu_len])
-	text(a.x + a.w - 12 - measure(cpu, SMALL), a.y + 28, cpu, SMALL, TEXT2)
-
-	g := Rect{x, a.y + 40, W - 24, G}
-	rrect(g, 4, shade(WHITE, 8))
-	scale := g.h / 33.4
-	for ms in ([2]f32{8.33, 16.7}) do hline(g.x, g.x + g.w, g.y + g.h - ms * scale, shade(WHITE, 28))
-
-	bar := g.w / PERF_HISTORY
-	for i in 0 ..< perf.count {
-		s := perf_at(i)
-		h := min(max(s.cpu * scale, 1), g.h)
-		color := s.cpu <= 8.33 ? SUCCESS : s.cpu <= 16.7 ? WARNING : DANGER
-		bx := g.x + g.w - f32(perf.count - i) * bar
-		rect({bx, g.y + g.h - h, max(bar - 0.5, 0.5), h}, color)
+	if ui.open(
+		{
+			float = {to = .Rect, rect = area, on = .Top_Right, self = .Top_Right, offset = {-12, 64}, z = 400},
+			width = ui.fixed(W),
+			padding = {x = 12, top = 10, bottom = 10},
+			gap = 4,
+			radius = 8,
+			fill = ui.shade(theme.HUD, 235),
+			line = theme.LINE,
+			shadow = {{0, 6}, 18, ui.shade(theme.BLACK, 90)},
+			passive = true,
+		},
+	) {
+		if ui.open({dir = .Row, width = ui.grow(), gap = 5, align = .End}) {
+			fps := string(perf.fps[:perf.fps_len])
+			ui.label(fps, {variant = .Title, weight = .Semibold, size = 22})
+			if fps != "idle" do ui.label("fps", {variant = .Label, tone = .Muted})
+			ui.spacer()
+			ui.label(string(perf.cpu[:perf.cpu_len]), {variant = .Label, tone = .Secondary})
+		}
+		ui.paint({width = ui.grow(), height = ui.fixed(44)}, 0, proc(g: Rect, _: ^int) {
+			ui.paint_rect(g, ui.shade(theme.WHITE, 8), 4)
+			scale := g.h / 33.4
+			for ms in ([2]f32{8.33, 16.7}) do ui.paint_hline(g.x, g.x + g.w, g.y + g.h - ms * scale, ui.shade(theme.WHITE, 28))
+			bar := g.w / PERF_HISTORY
+			for i in 0 ..< perf.count {
+				s := perf_at(i)
+				h := min(max(s.cpu * scale, 1), g.h)
+				color := s.cpu <= 8.33 ? theme.SUCCESS : s.cpu <= 16.7 ? theme.WARNING : theme.DANGER
+				bx := g.x + g.w - f32(perf.count - i) * bar
+				ui.paint_rect({bx, g.y + g.h - h, max(bar - 0.5, 0.5), h}, color)
+			}
+		})
+		ui.label(string(perf.ram[:perf.ram_len]), {variant = .Label, tone = .Secondary})
+		ui.label(string(perf.scene[:perf.scene_len]), {variant = .Label, tone = .Muted})
 	}
-
-	text(x, a.y + 102, string(perf.ram[:perf.ram_len]), SMALL, TEXT2)
-	text(x, a.y + 120, string(perf.scene[:perf.scene_len]), SMALL, MUTED)
 }

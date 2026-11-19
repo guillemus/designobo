@@ -7,6 +7,7 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import r "render"
+import "ui"
 import sdl "vendor:sdl3"
 
 // The infinite canvas: the gestures of Figma on the renderer's editing geometry. Screen points
@@ -116,7 +117,7 @@ first_selected :: proc() -> string {
 canvas_input :: proc() {
 	c := canvas_rect()
 	m := plat.mouse
-	inside := over(c) && !on_control()
+	inside := contains(c, m) && !ui.over_ui()
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
 	if inside || gesture.kind != .None {
@@ -194,7 +195,7 @@ canvas_input :: proc() {
 		r.node_drag_update(f64(m.x), f64(m.y), gesture.offset.x, gesture.offset.y)
 		set_cursor(.Move)
 
-		if plat.released || key(sdl.K_ESCAPE) {
+		if plat.released || ui.key(sdl.K_ESCAPE) {
 			keep := plat.released
 			drop, parent, index := r.node_drag_end(keep)
 			parent_id := strings.clone(parent, frame_alloc())
@@ -341,7 +342,7 @@ canvas_press :: proc() {
 	ui.focus = 0
 
 	// A click that selects a frame opens the inspector under the pointer in this same frame.
-	ui.press_taken = true
+	ui.take_press()
 
 	// Clicks in the edited text move its caret; elsewhere they end editing.
 	if r.st.te.active {

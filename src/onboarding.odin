@@ -2,9 +2,10 @@ package designobo
 
 import ar "arena"
 import "core:mem/virtual"
-import "core:strings"
 import "db"
 import m "motion"
+import "theme"
+import "ui"
 import sdl "vendor:sdl3"
 
 WELCOME_W :: f32(960)
@@ -73,9 +74,9 @@ welcome_screen :: proc() {
 	ox := (plat.w / scale - WELCOME_W) / 2
 	oy := (plat.h / scale - WELCOME_H) / 2
 
-	rect(full, BG)
-	drag_area({0, 0, plat.w, 40})
-	m.set_view(0, 0, scale, dpr(), plat.w / scale, plat.h / scale)
+	ui.paint_rect(full, theme.SURFACE)
+	ui.box({float = {to = .Window}, width = ui.fixed(plat.w), height = ui.fixed(40), drag_window = true})
+	m.set_view(0, 0, scale, ui.dpr(), plat.w / scale, plat.h / scale)
 	m.push_offset(ox, oy)
 
 	switch onboard.step {
@@ -94,7 +95,7 @@ welcome_screen :: proc() {
 		return
 	}
 	cover := 1 - abs(2 * onboard.fade - 1)
-	rect(full, shade(BG, u8(cover * 255)))
+	ui.paint_rect(full, ui.shade(theme.SURFACE, u8(cover * 255)))
 	ui.busy = true
 }
 
@@ -113,7 +114,7 @@ welcome_animation :: proc() {
 	}
 	if onboard.fade > 0 do return
 
-	skip := key(sdl.K_RETURN) || key(sdl.K_SPACE) || key(sdl.K_ESCAPE) || plat.pressed
+	skip := ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) || ui.key(sdl.K_ESCAPE) || plat.pressed
 	if t >= end || skip do onboard.fade = 0.001
 }
 
@@ -144,56 +145,43 @@ setup_panel :: proc() {
 	done := installed && !setup_changed()
 	failed := setup_failed()
 	w := min(SETUP_W, plat.w - 48)
-	x := (plat.w - w) / 2
 	card_h := SETUP_AGENT_H * f32(1 + SETUP_AGENT_ROWS) + 16
 	height := 44 + 12 + 34 + 24 + 16 + card_h + 16 + 36
 	y := max((plat.h - height) / 2, 16)
 
-	m.set_view(0, 0, 1, dpr(), plat.w, plat.h)
+	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
 	m.mark(plat.w / 2, y + 22, 44)
-	y += 44 + 12
-
-	title := "Set up Designobo"
-	text((plat.w - measure(title, TITLE, .Heading)) / 2, y + 26, title, TITLE, TEXT, .Heading)
-	y += 34
-	sub := rep.skill.ok ? "Designobo skill installed" : "Installs the Designobo skill for your agents"
-	mid_text((plat.w - measure(sub, BODY)) / 2, y + 12, sub, BODY, MUTED)
-	y += 24 + 16
-
-	card := Rect{x, y, w, card_h}
-	rrect(card, 10, PANEL)
-	stroke(card, 10, 1, LINE)
-	y += 8
-	setup_shared({x + 8, y, w - 16, SETUP_AGENT_H})
-	y += SETUP_AGENT_H
-	cell := (w - 16) / 2
-	for _, i in SETUP_AGENTS {
-		column, row := f32(i % 2), f32(i / 2)
-		setup_agent({x + 8 + column * cell, y + row * SETUP_AGENT_H, cell, SETUP_AGENT_H}, i)
-	}
-	y += SETUP_AGENT_H * SETUP_AGENT_ROWS + 8 + 16
 
 	finish_label := back_to_work() ? "Done" : "Start designing"
 	primary := done ? finish_label : failed ? "Try again" : installed ? "Update" : "Install"
 	secondary := done ? "" : failed ? "Continue anyway" : "Skip for now"
+	go := ui.key(sdl.K_RETURN)
+	skip := ui.key(sdl.K_ESCAPE)
 
-	pw := measure(primary, BODY, .Semibold) + 36
-	pb := Rect{x + w - pw, y, pw, 36}
-	go := button(id_of("setup-primary"), pb, primary, .Inverse) || key(sdl.K_RETURN)
-	skip := key(sdl.K_ESCAPE)
-	left := pb.x
-	if secondary != "" {
-		sw := measure(secondary, BODY, .Semibold) + 28
-		left -= sw + 8
-		skip = button(id_of("setup-skip"), {left, y, sw, 36}, secondary) || skip
-	}
-
-	note, note_color := setup_note(rep^, installed)
-	lines := wrap_lines(note, SMALL, left - x - 16)
-	line_y := y + 18 - f32(len(lines) - 1) * 9
-	for line in lines {
-		mid_text(x, line_y, line, SMALL, note_color)
-		line_y += 18
+	if ui.open({float = {to = .Rect, rect = {(plat.w - w) / 2, y + 56, w, 0}}, width = ui.fixed(w), align = .Center}) {
+		ui.text("Set up Designobo", {variant = .Heading, weight = .Heading})
+		if ui.open({height = ui.fixed(24), justify = .Center}) {
+			ui.text(
+				rep.skill.ok ? "Designobo skill installed" : "Installs the Designobo skill for your agents",
+				{tone = .Muted},
+			)
+		}
+		ui.gap(16)
+		if ui.open({width = ui.grow(), padding = ui.all(8), radius = 10, fill = theme.CANVAS, line = theme.LINE}) {
+			setup_shared()
+			if ui.open({dir = .Row, wrap = true, width = ui.grow()}) {
+				for _, i in SETUP_AGENTS do setup_agent(i)
+			}
+		}
+		ui.gap(16)
+		if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center}) {
+			note, note_color := setup_note(rep^, installed)
+			if ui.open({width = ui.grow(), padding = {right = 8}}) {
+				if note != "" do ui.text(note, {variant = .Label, color = note_color, width = ui.grow()})
+			}
+			if secondary != "" do skip = ui.button(secondary) || skip
+			go = ui.button(primary, .Inverse, pad = 18) || go
+		}
 	}
 
 	if onboard.fade > 0 && onboard.fade < 0.75 do return
@@ -209,44 +197,54 @@ setup_panel :: proc() {
 	}
 }
 
-setup_checkbox :: proc(x, cy: f32, on, locked: bool) {
-	box := Rect{x, cy - 8, 16, 16}
-	if locked {
-		rrect(box, 4, FILL_STRONG)
-		icon_in(.Check, box, TEXT2, 12)
-	} else if on {
-		rrect(box, 4, ACCENT)
-		icon_in(.Check, box, WHITE, 12)
-	} else {
-		stroke(box, 4, 1, LINE_STRONG)
+setup_shared :: proc() {
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.grow(),
+			height = ui.fixed(SETUP_AGENT_H),
+			padding = {left = 10, right = 10},
+			gap = 10,
+			align = .Center,
+		},
+	) {
+		ui.check(true, locked = true)
+		if ui.open({width = ui.grow()}) {
+			ui.label(SETUP_SHARED_NAME, {width = ui.grow()})
+			ui.label(tprintf("~/%s", SETUP_SKILLS_DIR), {variant = .Label, tone = .Muted, width = ui.grow()})
+		}
 	}
 }
 
-setup_shared :: proc(a: Rect) {
-	cy := a.y + a.h / 2
-	setup_checkbox(a.x + 10, cy, true, true)
-	tx := a.x + 36
-	mid_text(tx, cy - 8, fit(SETUP_SHARED_NAME, BODY, a.x + a.w - 10 - tx), BODY, TEXT)
-	mid_text(tx, cy + 9, tprintf("~/%s", SETUP_SKILLS_DIR), SMALL, MUTED)
-}
-
-setup_agent :: proc(a: Rect, i: int) {
+setup_agent :: proc(i: int) {
 	agent := SETUP_AGENTS[i]
 	state := onboard.report.agents[i]
-	id := id_of("setup-agent", i)
-	if clicked(id, a, "checkbox", agent.name) do onboard.picked[i] = !onboard.picked[i]
-	if is_hot(id) {
-		rrect(a, 6, FILL)
-		set_cursor(.Pointer)
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.percent(0.5),
+			height = ui.fixed(SETUP_AGENT_H),
+			padding = {left = 10, right = 10},
+			gap = 10,
+			align = .Center,
+			radius = 6,
+			key = i,
+			role = "checkbox",
+			label = agent.name,
+		},
+	) {
+		if ui.clicked() do onboard.picked[i] = !onboard.picked[i]
+		if ui.is_hot() do ui.fill(theme.FILL)
+		ui.check(onboard.picked[i])
+		if ui.open({width = ui.grow()}) {
+			if ui.open({dir = .Row, gap = 8, align = .Center}) {
+				ui.label(agent.name)
+				if state.found do ui.label("Detected", {variant = .Label, tone = .Muted})
+			}
+			detail := state.err != "" ? state.err : tprintf("~/%s", agent.skills)
+			ui.label(detail, {variant = .Label, tone = state.err != "" ? .Danger : .Muted, width = ui.grow()})
+		}
 	}
-
-	cy := a.y + a.h / 2
-	setup_checkbox(a.x + 10, cy, onboard.picked[i], false)
-	tx := a.x + 36
-	name_w := mid_text(tx, cy - 8, agent.name, BODY, TEXT)
-	if state.found do mid_text(tx + name_w + 8, cy - 8, "Detected", SMALL, MUTED)
-	detail := state.err != "" ? state.err : tprintf("~/%s", agent.skills)
-	mid_text(tx, cy + 9, fit(detail, SMALL, a.x + a.w - 10 - tx), SMALL, state.err != "" ? DANGER : MUTED)
 }
 
 back_to_work :: proc() -> bool {
@@ -254,33 +252,10 @@ back_to_work :: proc() -> bool {
 }
 
 setup_note :: proc(rep: Setup_Report, installed: bool) -> (string, Color) {
-	if rep.link.err != "" do return rep.link.err, DANGER
-	if rep.skill.err != "" do return rep.skill.err, DANGER
-	if !installed do return "Also adds the designobo command to your terminal.", MUTED
-	return "", MUTED
-}
-
-wrap_lines :: proc(s: string, size, max_w: f32) -> []string {
-	lines := make([dynamic]string, frame_alloc())
-	rest := strings.trim_space(s)
-	for rest != "" {
-		cut := len(rest)
-		if measure(rest, size) > max_w {
-			cut = 0
-			for i in 0 ..< len(rest) {
-				if rest[i] != ' ' do continue
-				if measure(rest[:i], size) > max_w do break
-				cut = i
-			}
-			if cut == 0 {
-				cut = strings.index_byte(rest, ' ')
-				if cut < 0 do cut = len(rest)
-			}
-		}
-		append(&lines, rest[:cut])
-		rest = strings.trim_left_space(rest[cut:])
-	}
-	return lines[:]
+	if rep.link.err != "" do return rep.link.err, theme.DANGER
+	if rep.skill.err != "" do return rep.skill.err, theme.DANGER
+	if !installed do return "Also adds the designobo command to your terminal.", theme.MUTED
+	return "", theme.MUTED
 }
 
 agent_prompt :: proc() -> string {
@@ -304,61 +279,51 @@ empty_canvas :: proc() {
 	if len(app.frames) > 0 || app.tool != .Move do return
 	c := canvas_rect()
 	w := min(EMPTY_W, c.w - 32)
-	if w < 300 do return
+	if w < 300 || c.h < 380 do return
 
-	pad := f32(24)
-	inner := w - pad * 2
 	prompt := agent_prompt()
-	sub := "Copy this into Claude Code, Codex or any agent that can run commands, then say what you want."
-	sub_lines := wrap_lines(sub, BODY, inner)
-	prompt_lines := wrap_lines(prompt, SMALL, inner - 24)
-	box_h := f32(len(prompt_lines)) * 18 + 22
-	h := pad * 2 + 26 + 8 + f32(len(sub_lines)) * 20 + 14 + box_h + 16 + 36
-	if h > c.h - 32 do return
+	if ui.open(
+		{
+			float = {to = .Parent, on = .Center, self = .Center},
+			width = ui.fixed(w),
+			padding = ui.all(24),
+			surface = .Card,
+			shadow = {{0, 12}, 32, ui.shade(theme.BLACK, 70)},
+		},
+	) {
+		if ui.open({height = ui.fixed(26), justify = .Center}) {
+			ui.text("Start with your agent", {variant = .Title, weight = .Heading, size = 20})
+		}
+		ui.gap(8)
+		ui.text(
+			"Copy this into Claude Code, Codex or any agent that can run commands, then say what you want.",
+			{tone = .Muted, width = ui.grow()},
+		)
+		ui.gap(14)
+		if ui.open(
+			{width = ui.grow(), padding = {x = 12, y = 11}, radius = 8, fill = theme.SURFACE, line = theme.LINE},
+		) {
+			ui.text(prompt, {variant = .Label, tone = .Secondary, width = ui.grow()})
+		}
+		ui.gap(16)
 
-	a := Rect{c.x + (c.w - w) / 2, c.y + (c.h - h) / 2, w, h}
-	block(a)
-	shadow(a, 12, {0, 12}, 32, shade(BLACK, 70))
-	rrect(a, 12, PANEL)
-	stroke(a, 12, 1, LINE)
-
-	x := a.x + pad
-	y := a.y + pad
-	mid_text(x, y + 13, "Start with your agent", 20, TEXT, .Heading)
-	y += 26 + 8
-	for line in sub_lines {
-		mid_text(x, y + 10, line, BODY, MUTED)
-		y += 20
-	}
-	y += 14
-
-	box := Rect{x, y, inner, box_h}
-	rrect(box, 8, BG)
-	stroke(box, 8, 1, LINE)
-	selectable_text(
-		id_of("empty-prompt"),
-		{x + 12, y + 11, inner - 24, box_h - 22},
-		prompt,
-		prompt_lines,
-		18,
-		SMALL,
-		TEXT2,
-	)
-	y += box_h + 16
-
-	age := ui.t - onboard.copied_t
-	copied := onboard.copied_t > 0 && age < EMPTY_COPIED_S
-	if copied do wake_in(EMPTY_COPIED_S - age + 0.01)
-	label := copied ? "Copied" : "Copy prompt"
-	bw := max(measure("Copy prompt", BODY, .Semibold) + 52, 132)
-	bx := x + inner - bw
-	if button(id_of("empty-copy"), {bx, y, bw, 36}, label, .Inverse, copied ? .Check : .Clipboard) {
-		clipboard_set(prompt)
-		onboard.copied_t = ui.t
-	}
-
-	if !setup_skill_installed() {
-		sw := measure("Set up agents", BODY, .Semibold) + 28
-		if button(id_of("empty-setup"), {bx - 8 - sw, y, sw, 36}, "Set up agents") do open_onboarding(.Setup)
+		age := ui.t - onboard.copied_t
+		copied := onboard.copied_t > 0 && age < EMPTY_COPIED_S
+		if copied do wake_in(EMPTY_COPIED_S - age + 0.01)
+		if ui.open({dir = .Row, width = ui.grow(), gap = 8, justify = .End}) {
+			if !setup_skill_installed() {
+				if ui.button("Set up agents") do open_onboarding(.Setup)
+			}
+			bw := max(ui.measure("Copy prompt", {weight = .Semibold}) + 52, 132)
+			if ui.button(
+				copied ? "Copied" : "Copy prompt",
+				.Inverse,
+				copied ? .Check : .Clipboard,
+				width = ui.fixed(bw),
+			) {
+				clipboard_set(prompt)
+				onboard.copied_t = ui.t
+			}
+		}
 	}
 }

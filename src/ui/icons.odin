@@ -1,6 +1,6 @@
-package designobo
+package ui
 
-import "theme"
+import "../theme"
 
 // The web app's icons (internal/views/ui/icons.templ) and logo mark as SVG markup.
 
