@@ -226,6 +226,7 @@ frame :: proc() {
 	ui_begin()
 	drop_finished_ghosts()
 	set_cursor(.Default)
+	sel_keys()
 	global_keys()
 	nav_keys()
 

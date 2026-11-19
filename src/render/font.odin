@@ -126,8 +126,11 @@ font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
 	}
 
 	id := len(st.styles)
-	append(&st.styles, Font_Style{family = strings.clone(family), weight = weight, italic = italic, metrics = -1})
-	st.style_ids[strings.clone(key)] = id
+	append(
+		&st.styles,
+		Font_Style{family = strings.clone(family, st.alloc), weight = weight, italic = italic, metrics = -1},
+	)
+	st.style_ids[strings.clone(key, st.alloc)] = id
 	return id
 }
 

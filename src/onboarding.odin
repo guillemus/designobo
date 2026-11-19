@@ -284,19 +284,18 @@ wrap_lines :: proc(s: string, size, max_w: f32) -> []string {
 }
 
 agent_prompt :: proc() -> string {
-	context.allocator = frame_alloc()
 	place := tprintf("project %d, page %d", app.project.id, app.page)
-	exe := setup_exe()
-	if setup_bundled(exe) && setup_skill_installed() {
+	cmd := setup_command()
+	if setup_bundled(setup_exe()) && setup_skill_installed() {
 		return tprintf(
-			"Use the designobo skill to design in Designobo %s. If you don't have that skill, run \"%s help\" first. Design this: ",
+			"Use the designobo skill to design in Designobo %s. If you don't have that skill, run `%s help` first. Design this: ",
 			place,
-			exe,
+			cmd,
 		)
 	}
 	return tprintf(
-		"Run \"%s help\" to learn the Designobo command line, and use that command for everything. Then design in Designobo %s. Design this: ",
-		exe,
+		"Run `%s help` to learn the Designobo command line, and use that command for everything. Then design in Designobo %s. Design this: ",
+		cmd,
 		place,
 	)
 }
@@ -307,7 +306,6 @@ empty_canvas :: proc() {
 	w := min(EMPTY_W, c.w - 32)
 	if w < 300 do return
 
-	context.allocator = frame_alloc()
 	pad := f32(24)
 	inner := w - pad * 2
 	prompt := agent_prompt()
@@ -319,6 +317,7 @@ empty_canvas :: proc() {
 	if h > c.h - 32 do return
 
 	a := Rect{c.x + (c.w - w) / 2, c.y + (c.h - h) / 2, w, h}
+	block(a)
 	shadow(a, 12, {0, 12}, 32, shade(BLACK, 70))
 	rrect(a, 12, PANEL)
 	stroke(a, 12, 1, LINE)
@@ -336,11 +335,15 @@ empty_canvas :: proc() {
 	box := Rect{x, y, inner, box_h}
 	rrect(box, 8, BG)
 	stroke(box, 8, 1, LINE)
-	ly := y + 11
-	for line in prompt_lines {
-		mid_text(x + 12, ly + 9, fit(line, SMALL, inner - 24), SMALL, TEXT2)
-		ly += 18
-	}
+	selectable_text(
+		id_of("empty-prompt"),
+		{x + 12, y + 11, inner - 24, box_h - 22},
+		prompt,
+		prompt_lines,
+		18,
+		SMALL,
+		TEXT2,
+	)
 	y += box_h + 16
 
 	age := ui.t - onboard.copied_t

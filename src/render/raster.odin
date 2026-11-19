@@ -73,6 +73,9 @@ outline_box :: proc(o: Outline, scale, shift_x: f32) -> Cell_Box {
 raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, x, y, w, h: i32) {
 	src := o.ol
 	n := int(src.n_points)
+	if scratch.points.allocator.procedure == nil {
+		scratch.points.allocator, scratch.tags.allocator, scratch.contours.allocator = st.alloc, st.alloc, st.alloc
+	}
 	resize(&scratch.points, n)
 	resize(&scratch.tags, n)
 	resize(&scratch.contours, int(src.n_contours))

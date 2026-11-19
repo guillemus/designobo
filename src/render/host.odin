@@ -911,7 +911,7 @@ host_font_id :: proc(key: string) -> i32 {
 	if len(bytes) == 0 do return -1
 	id := i32(len(host.files))
 	append(&host.files, bytes)
-	host.file_keys[strings.clone(key)] = id
+	host.file_keys[strings.clone(key, runtime.heap_allocator())] = id
 	return id
 }
 

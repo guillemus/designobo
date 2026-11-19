@@ -39,7 +39,7 @@ image_intern :: proc(url: string) -> int {
 		return id
 	}
 
-	owned := strings.clone(url)
+	owned := strings.clone(url, st.alloc)
 	id: int
 
 	if n := len(st.image_free); n > 0 {
@@ -214,7 +214,7 @@ image_release :: proc(id: int) {
 
 	image_unload(img)
 	delete_key(&st.image_ids, img.url)
-	delete(img.url)
+	delete(img.url, st.alloc)
 	img^ = {}
 	append(&st.image_free, id)
 }

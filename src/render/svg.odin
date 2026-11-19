@@ -65,7 +65,7 @@ svg_intern :: proc(markup: string, color: Color) -> int {
 		return id
 	}
 
-	owned := strings.clone(key)
+	owned := strings.clone(key, st.alloc)
 	rec := Svg {
 		key   = owned,
 		color = color,
@@ -99,7 +99,7 @@ svg_release :: proc(id: int) {
 	}
 
 	delete_key(&st.svg_ids, s.key)
-	delete(s.key)
+	delete(s.key, st.alloc)
 	s^ = {}
 	append(&st.svg_free, id)
 }

@@ -72,6 +72,18 @@ setup_exe :: proc() -> string {
 	return cached
 }
 
+setup_cmd: string
+
+setup_command :: proc() -> string {
+	if setup_cmd == "" {
+		context.allocator = context.temp_allocator
+		p := setup_paths()
+		exe := setup_exe()
+		setup_cmd = setup_real(p.link) == exe && setup_on_path(p) ? "designobo" : exe
+	}
+	return setup_cmd
+}
+
 setup_bundled :: proc(exe: string) -> bool {
 	return strings.contains(exe, ".app/Contents/MacOS/")
 }
@@ -264,6 +276,7 @@ setup_run :: proc(picked: []bool, remove_others: bool) -> (report: Setup_Report)
 		report.agents[i].err = err
 	}
 	report.on_path = setup_on_path(p)
+	setup_cmd = ""
 	return
 }
 
