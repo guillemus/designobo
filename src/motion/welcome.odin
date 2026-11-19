@@ -1,6 +1,7 @@
 package motion
 
 import "core:math"
+import "core:math/linalg"
 
 @(private = "file")
 SPOTS := [?][2]f32 {
@@ -77,7 +78,7 @@ TINTS := [?]Color{AMBER, SKY, CORAL, GREEN, ROSE, BLUE, RED, MINT}
 HERO_TINTS := [12]Color{BLUE, GREEN, CORAL, INK, AMBER, BLUE, BLUE, ROSE, INK, AGENT, SKY, INK}
 
 @(private = "file")
-HOME :: [2]f32{480, 280}
+HOME :: [2]f32{480, 300}
 
 @(private = "file")
 SPIRAL_SQUASH :: 1.4
@@ -131,6 +132,9 @@ SMALL_HALF := [12][2]f32 {
 
 @(private = "file")
 DESIGN :: [2]f32{960, 600}
+TAP_AT :: f32(1.8)
+WELCOME_LENGTH :: f32(8.1)
+ORB_REACH :: f32(72)
 
 @(private = "file")
 FLIGHT :: Bezier{0.3, 0.06, 0.8, 0.8}
@@ -147,6 +151,8 @@ Page :: struct {
 	size, home: [2]f32,
 	reach:      f32,
 	spots:      [len(SPOTS)][2]f32,
+	round:      bool,
+	zoom:       f32,
 }
 
 @(private = "file")
@@ -163,8 +169,22 @@ welcome_c :: proc(t: f32) {welcome(t, .Goo)}
 welcome_d :: proc(t: f32) {welcome(t, .Tuck)}
 welcome_e :: proc(t: f32) {welcome(t, .Light)}
 welcome_f :: proc(t: f32) {welcome(t, .Bead)}
+welcome_g :: proc(t: f32) {
+	at := tune("tap.at", TAP_AT)
+	welcome(t - at, .Bead, true, t, smooth((t - at + 0.8) / 0.3))
+}
 
-welcome :: proc(t: f32, style: Absorb) {
+welcome_tap :: proc(since, clock, hover: f32) {
+	welcome(since, .Bead, true, clock, hover)
+}
+
+welcome_orb_hit :: proc(x, y: f32) -> bool {
+	if pg.zoom <= 0 do return false
+	d := [2]f32{x, y} / pg.zoom - pg.home
+	return d.x * d.x + d.y * d.y <= ORB_REACH * ORB_REACH
+}
+
+welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f32 = 0) {
 	b: Beats
 	pieces_in := beat(&b, "pieces.in", 0.15)
 	pieces_stagger := tune("pieces.stagger", 0.014)
@@ -183,25 +203,38 @@ welcome :: proc(t: f32, style: Absorb) {
 	ring_at := b.t
 	lock_at := beat(&b, "lockup.after", 0.55)
 	lock_duration := tune("lockup.duration", 0.8)
-	tag_at := beat(&b, "tagline.after", 0.5)
+	wave := tune("tap.wave", 1.1)
 
 	push_camera(0, 0, page_layout(tune("page.zoom", 1.2)))
 	defer pop_camera()
+	pg.round = style == .Bead
 	home := pg.home
 	mid := pg.size.x / 2
-
-	grown := spring(t, mark_at, 0.7, mark_bounce)
-	backdrop(pg.size.x, pg.size.y, 0.4 + 0.8 * clamp01(grown))
 
 	waves := spiral_waves()
 	starts, arrivals: [len(SPOTS)]f32
 	eaten, mass: f32
+	first := max(f32)
 	for _, i in SPOTS {
 		starts[i] = fly_at + waves[i] * fly_spread
 		arrivals[i] = starts[i] + lerp(fly_duration, fly_last, waves[i])
+		first = min(first, arrivals[i])
 		mass += piece_mass(i)
 		eaten += piece_mass(i) * spring(t, arrivals[i], 0.42, 0.4)
 	}
+
+	grown := spring(t, mark_at, 0.7, mark_bounce)
+	if tapped {
+		grown = spring(t, first - 0.02, 0.4, mark_bounce)
+		grow_from = tune("tap.grow.from", 0.14)
+	}
+	backdrop(pg.size.x, pg.size.y, 0.4 + 0.8 * clamp01(grown) + (tapped ? 0.6 * pulse(t, 0, 1.2) : 0))
+
+	reach: f32
+	for spot in pg.spots do reach = max(reach, linalg.length(spot - home))
+	reach *= 1.05
+	if tapped do seed(t, clock, hover, wave, reach)
+
 	full := lerp(grow_from, grow_peak, eaten / mass)
 	mark_scale := max(grown, 0) * lerp(full, 1, spring(t, ring_at, 0.6, 0.25))
 	mark_half := 48 * mark_scale
@@ -209,7 +242,9 @@ welcome :: proc(t: f32, style: Absorb) {
 
 	flights: [len(SPOTS)]Flight
 	for _, i in SPOTS {
-		appear := spring(t, pieces_in + f32(i) * pieces_stagger, 0.6, 0.2)
+		appear_at := pieces_in + f32(i) * pieces_stagger
+		if tapped do appear_at = wave * (1 - math.sqrt(1 - linalg.length(pg.spots[i] - home) / reach))
+		appear := spring(t, appear_at, 0.6, 0.2)
 		if appear <= 0 do continue
 		k := ease(t, starts[i], arrivals[i] - starts[i], FLIGHT)
 		if k >= 1 do continue
@@ -244,15 +279,15 @@ welcome :: proc(t: f32, style: Absorb) {
 
 	stretch, shift: [2]f32
 	if style == .Bead {
-		wobble := tune("bead.wobble", 0.24)
+		wobble := tune("bead.wobble", 0.3)
 		for arrive, i in arrivals {
-			e := t - arrive + 0.06
-			if e < 0 || e > 0.8 do continue
-			w := math.exp(-6 * e) * math.sin(18 * e) * wobble * math.sqrt(piece_bite(i))
+			e := t - arrive
+			if e < 0 || e > 0.6 do continue
+			w := -math.exp(-8 * e) * math.sin(28 * e) * wobble * lerp(0.45, 1, math.sqrt(piece_bite(i)))
 			dir, _ := flight_dir(i, t, 1, turns)
 			d := norm(dir)
 			stretch += [2]f32{d.x * d.x - 0.5 * d.y * d.y, d.y * d.y - 0.5 * d.x * d.x} * w
-			shift += d * w * 0.5
+			shift += d * w * 0.4
 		}
 		stretch = {clamp(stretch.x, -0.12, 0.2), clamp(stretch.y, -0.12, 0.2)}
 	}
@@ -267,7 +302,7 @@ welcome :: proc(t: f32, style: Absorb) {
 	if ring > 0 && ring < 1 {
 		e := bezier(EASE_OUT, ring)
 		r := lerp(50, 210, e)
-		stroke({cx - r, home.y - r, r * 2, r * 2}, r * 2 * MARK_ROUND, 1.5, fade(WHITE, 0.3 * (1 - ring)))
+		stroke({cx - r, home.y - r, r * 2, r * 2}, corner(r, e), 1.5, fade(WHITE, 0.3 * (1 - ring)))
 		glow(cx, home.y, 160, 160, 120, fade(WHITE, 0.14 * pulse(t, ring_at, 0.5)))
 	}
 
@@ -317,8 +352,53 @@ welcome :: proc(t: f32, style: Absorb) {
 		text(x0 - 12 * (1 - reveal), home.y + 10, WORD, TEXT_HEADING, INK, weight = .Semibold)
 		pop_clip()
 	}
+}
 
-	welcome_title(t, tag_at, mid, home.y + 38)
+@(private = "file")
+seed :: proc(t, clock, hover, wave, reach: f32) {
+	PERIOD :: 3.0
+	R :: 10
+	p := pg.home
+
+	if t < 0.3 {
+		idle := (1 - smooth(t / 0.15)) * (1 + 0.4 * hover)
+		for k in 0 ..< 2 {
+			ph := clock / PERIOD + f32(k) * 0.5
+			u := ph - math.floor(ph)
+			d := lerp(R * 2, R * 24, bezier(EASE_OUT, u))
+			glow(p.x, p.y, d, d, d * 0.4, fade(BLUE, 0.26 * (1 - u) * (1 - u) * smooth(u / 0.1) * idle))
+		}
+	}
+
+	if t >= 0 && t < wave {
+		u := t / wave
+		r := reach * (1 - (1 - u) * (1 - u))
+		stroke({p.x - r, p.y - r, r * 2, r * 2}, r, 1.5, fade(BLUE, 0.4 * (1 - u)))
+		g := lerp(40, 260, bezier(EASE_OUT, u))
+		glow(p.x, p.y, g, g, g * 0.6, fade(BLUE, 0.22 * pulse(t, 0, 0.7)))
+	}
+
+	if t >= 0.2 do return
+	breathe := 0.5 + 0.5 * math.sin(clock * math.TAU / PERIOD)
+	press := t < 0 ? 1 + 0.05 * breathe : 1 + 0.5 * pulse(t, 0, 0.12) - smooth(t / 0.2)
+	if press > 0 do orb(p, R * press * lerp(1, 1.4, bezier(EASE_OUT, hover)), clock, clamp01(breathe + 0.6 * hover))
+}
+
+@(private = "file")
+orb :: proc(p: [2]f32, r, t, breathe: f32) {
+	light := mix(BLUE, WHITE, 0.55)
+	glow(p.x, p.y, r * 7, r * 7, r * 3.2, fade(BLUE, lerp(0.3, 0.45, breathe)))
+	glow(p.x, p.y, r * 3, r * 3, r * 1.2, fade(light, lerp(0.2, 0.32, breathe)))
+	circle(p.x, p.y, r, mix(BLUE, BLACK, 0.18))
+	push_clip({p.x - r, p.y - r, r * 2, r * 2}, r)
+	a := t * 0.8
+	h := p + [2]f32{-0.3 + 0.08 * math.cos(a), -0.36 + 0.08 * math.sin(a)} * r
+	glow(p.x + r * 0.1, p.y + r * 0.15, r * 2.4, r * 2.4, r * 0.9, fade(BLUE, 0.9))
+	glow(h.x, h.y, r * 1.5, r * 1.5, r * 0.9, fade(light, 0.85))
+	glow(p.x + r * 0.45, p.y + r * 0.55, r * 1.2, r * 1.2, r * 0.7, fade(mix(BLUE, WHITE, 0.3), 0.35))
+	glow(h.x, h.y, r * 0.6, r * 0.6, r * 0.35, fade(WHITE, 0.75))
+	pop_clip()
+	stroke({p.x - r, p.y - r, r * 2, r * 2}, r, 0.75, fade(light, 0.35))
 }
 
 @(private = "file")
@@ -330,6 +410,7 @@ page_layout :: proc(zoom_max: f32) -> f32 {
 	pg.home = center + (HOME - DESIGN / 2)
 	pg.reach = SPIRAL_REACH * (stretch.x + stretch.y) / 2
 	for s, i in SPOTS do pg.spots[i] = center + (s - DESIGN / 2) * stretch
+	pg.zoom = zoom
 	return zoom
 }
 
@@ -346,20 +427,31 @@ flight_dir :: proc(i: int, t, k, turns: f32) -> (dir: [2]f32, from: f32) {
 	p := pg.spots[i] + bob
 	d := [2]f32{p.x - pg.home.x, (p.y - pg.home.y) * SPIRAL_SQUASH}
 	angle := math.atan2(d.y, d.x) + turns * math.TAU * math.pow(k, 1.55)
-	return {math.cos(angle), math.sin(angle) / SPIRAL_SQUASH}, math.sqrt(d.x * d.x + d.y * d.y)
+	squash := pg.round ? lerp(SPIRAL_SQUASH, 1, smooth(k)) : SPIRAL_SQUASH
+	return {math.cos(angle), math.sin(angle) / squash}, math.sqrt(d.x * d.x + d.y * d.y)
 }
 
 @(private = "file")
 flight_at :: proc(i: int, t, k, rim, turns: f32) -> [2]f32 {
 	dir, from := flight_dir(i, t, k, turns)
-	end := rim / max(abs(dir.x), abs(dir.y))
+	end := rim_at(dir, rim)
 	return pg.home + dir * (end + (from - end) * math.pow(1 - k, 0.85))
 }
 
 @(private = "file")
 contact :: proc(i: int, t, rim, turns: f32) -> (at, inward: [2]f32) {
 	dir, _ := flight_dir(i, t, 1, turns)
-	return pg.home + dir * (rim / max(abs(dir.x), abs(dir.y))), -norm(dir)
+	return pg.home + dir * rim_at(dir, rim), -norm(dir)
+}
+
+@(private = "file")
+rim_at :: proc(dir: [2]f32, rim: f32) -> f32 {
+	return pg.round ? rim : rim / max(abs(dir.x), abs(dir.y))
+}
+
+@(private = "file")
+corner :: proc(r, k: f32) -> f32 {
+	return pg.round ? lerp(r * 2 * MARK_ROUND, r, k) : r * 2 * MARK_ROUND
 }
 
 @(private = "file")
@@ -403,7 +495,7 @@ impacts :: proc(t: f32, arrivals: []f32, c, half: [2]f32, turns, ring_time, ligh
 		u := e / ring_time
 		s := 38 * bezier(EASE_OUT, u)
 		b := Rect{box.x - s, box.y - s, box.w + 2 * s, box.h + 2 * s}
-		stroke(b, (min(half.x, half.y) + s) * 2 * MARK_ROUND, 1.2, fade(piece_tint(i), 0.4 * (1 - u) * piece_glow(i)))
+		stroke(b, corner(min(half.x, half.y) + s, bezier(EASE_OUT, u)), 1.2, fade(piece_tint(i), 0.4 * (1 - u) * piece_glow(i)))
 	}
 }
 

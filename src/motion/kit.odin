@@ -68,16 +68,7 @@ mark_tile :: proc(cx, cy, size: f32) {
 	stroke(b, radius, 1, fade(WHITE, 0.14))
 }
 
-TAGLINE :: "Describe a screen. Then make it yours."
-TEXT_UI :: theme.TEXT_UI
 TEXT_HEADING :: theme.TEXT_HEADING
-
-welcome_title :: proc(t, at, cx, y: f32) {
-	dy, a := rise(t, at + 0.12, 16, 0.7, 0.1)
-	push_alpha(a)
-	text_mid(cx, y + 14 + dy, TAGLINE, TEXT_UI, MUTED)
-	pop_alpha()
-}
 
 cursor :: proc(x, y: f32, label: string, color: Color, alpha: f32 = 1) {
 	if alpha <= 0 do return

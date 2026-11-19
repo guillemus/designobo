@@ -24,6 +24,8 @@ Onboard_Step :: enum u8 {
 Onboarding :: struct {
 	step:     Onboard_Step,
 	t:        f32,
+	tap:      f32,
+	hover:    f32,
 	fade:     f32,
 	back:     i64,
 	report:   Setup_Report,
@@ -47,6 +49,8 @@ open_onboarding :: proc(step := Onboard_Step.Animation) {
 	open_dashboard()
 	onboard.step = step
 	onboard.t = 0
+	onboard.tap = -1
+	onboard.hover = 0
 	onboard.fade = 0
 	onboard.back = back
 	context.allocator = ar.reset(&onboard.arena)
@@ -93,22 +97,30 @@ welcome_screen :: proc() {
 }
 
 welcome_animation :: proc() {
-	t := onboard.t
-	end := m.scenes[0].duration
+	clock := onboard.t
+	tapped := onboard.tap >= 0
+	since := tapped ? clock - onboard.tap : -1
 	m.waiting = false
-	m.welcome_c(t)
-	if m.waiting {
-		ui.busy = true
-		return
-	}
-	if onboard.t < end {
-		onboard.t = min(onboard.t + f32(ui.dt), end)
-		ui.busy = true
-	}
+	m.welcome_tap(since, clock, onboard.hover)
+	ui.busy = true
+	if m.waiting do return
+	onboard.t += f32(ui.dt)
 	if onboard.fade > 0 do return
 
-	skip := ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) || ui.key(sdl.K_ESCAPE) || plat.pressed
-	if t >= end || skip do onboard.fade = 0.001
+	if !tapped {
+		over := m.welcome_orb_hit(plat.mouse.x, plat.mouse.y)
+		onboard.hover += ((over ? 1 : 0) - onboard.hover) * min(f32(ui.dt) * 10, 1)
+		if over do set_cursor(.Pointer)
+		if plat.pressed || ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) {
+			onboard.tap = clock
+		} else if ui.key(sdl.K_ESCAPE) {
+			onboard.fade = 0.001
+		}
+		return
+	}
+
+	skip := ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) || ui.key(sdl.K_ESCAPE) || (plat.pressed && since > 0.4)
+	if since >= m.WELCOME_LENGTH || skip do onboard.fade = 0.001
 }
 
 setup_install :: proc() {

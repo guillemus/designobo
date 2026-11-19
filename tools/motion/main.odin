@@ -12,7 +12,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import "core:unicode/utf8"
 import sdl "vendor:sdl3"
 
 HERE :: #directory
@@ -35,9 +34,9 @@ USAGE :: `usage:
                                                 write frames and a contact sheet to build/animations/NAME;
                                                 NAME is a scene, a group (all its variants) or "all"`
 
-SIDEBAR :: 260
+TOP :: 56
 KNOBS :: 280
-BAR :: 84
+BAR :: 52
 HOLD :: 0.8
 ROW :: 30
 
@@ -78,7 +77,6 @@ Viewer :: struct {
 	speed:      f32,
 	compare:    bool,
 	knobs_open: bool,
-	help:       bool,
 	mouse:      [2]f32,
 	clicked:    bool,
 	released:   bool,
@@ -177,6 +175,7 @@ view_main :: proc() {
 	_ = sdl.SetHint(sdl.HINT_MOUSE_FOCUS_CLICKTHROUGH, "1")
 	v.window = gpu_init(1480, 900, false)
 	_ = sdl.SetWindowMinimumSize(v.window, 1100, 640)
+	_ = sdl.MaximizeWindow(v.window)
 	for c in sdl.SystemCursor do v.cursors[c] = sdl.CreateSystemCursor(c)
 	v.speed, v.looping, v.playing, v.knobs_open = 1, true, true, true
 	v.knob = -1
@@ -321,11 +320,8 @@ key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
 	case sdl.K_K:
 		v.knobs_open = !v.knobs_open
 		if !v.knobs_open do v.knob = -1
-	case sdl.K_SLASH:
-		v.help = !v.help
 	case sdl.K_ESCAPE:
-		if v.help do v.help = false
-		else if v.compare do v.compare = false
+		v.compare = false
 	}
 }
 
@@ -481,28 +477,6 @@ inside :: proc(a: m.Rect) -> bool {
 	return v.mouse.x >= a.x && v.mouse.x < a.x + a.w && v.mouse.y >= a.y && v.mouse.y < a.y + a.h
 }
 
-fit :: proc(s: string, size: f32, max_w: f32, weight := m.Weight.Regular) -> string {
-	if m.measure(s, size, .Sans, weight) <= max_w do return s
-	cut := s
-	for len(cut) > 0 {
-		_, n := utf8.decode_last_rune_in_string(cut)
-		cut = cut[:len(cut) - n]
-		out := fmt.tprintf("%s…", strings.trim_right_space(cut))
-		if m.measure(out, size, .Sans, weight) <= max_w do return out
-	}
-	return "…"
-}
-
-chip :: proc(x, y: f32, label: string, tint: u32) -> (width: f32, hit: bool) {
-	w := m.measure(label, 12, .Sans, .Medium) + 18
-	b := m.Rect{x, y, w, 24}
-	hover := inside(b)
-	m.rrect(b, 7, m.rgb(tint, hover ? 0.28 : 0.16))
-	m.text(x + 9, y + 16.5, label, 12, m.rgb(tint), .Sans, .Medium)
-	if hover do v.pointer = .POINTER
-	return w, take_click(b)
-}
-
 frame :: proc() {
 	ww, hh: i32
 	_ = sdl.GetWindowSize(v.window, &ww, &hh)
@@ -517,9 +491,8 @@ frame :: proc() {
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 	timeline()
 	knobs()
-	sidebar()
+	tabs()
 	stage()
-	if v.help do help()
 	r.render_end()
 
 	if v.released {
@@ -553,14 +526,14 @@ shown :: proc() -> []int {
 
 stage_area :: proc() -> m.Rect {
 	right := v.knobs_open ? f32(KNOBS) : 0
-	return {SIDEBAR, 0, v.w - SIDEBAR - right, v.h - BAR}
+	return {0, TOP, v.w - right, v.h - BAR - TOP}
 }
 
 stage :: proc() {
 	area := stage_area()
 	if !v.compare {
 		s := scene()
-		scale := min((area.w - 40) / s.w, (area.h - 40) / s.h)
+		scale := min((area.w - 48) / s.w, (area.h - 32) / s.h)
 		x := area.x + (area.w - s.w * scale) / 2
 		y := area.y + (area.h - s.h * scale) / 2
 		draw_tile(v.scene, x, y, scale, duration(v.scene))
@@ -606,38 +579,27 @@ draw_tile :: proc(i: int, x, y, scale, end: f32) {
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 }
 
-sidebar :: proc() {
+tabs :: proc() {
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	m.rrect({0, 0, SIDEBAR, v.h}, 0, m.rgb(SIDE))
-	m.rrect({SIDEBAR - 1, 0, 1, v.h}, 0, m.rgb(LINE))
-
-	y: f32 = 22
-	last := ""
+	x: f32 = 20
+	if tab(&x, "All", v.compare) do v.compare = true
 	for sc, i in m.scenes {
-		if sc.group != last {
-			last = sc.group
-			m.text(20, y + 12, sc.group, 12, m.rgb(MUTED), .Sans, .Semibold)
-			cw := m.measure(v.compare ? "Single" : "Compare all", 12, .Sans, .Medium) + 18
-			if sc.group == scene().group {
-				_, hit := chip(SIDEBAR - 14 - cw, y - 3, v.compare ? "Single" : "Compare all", ACCENT)
-				if hit do v.compare = !v.compare
-			}
-			y += 26
+		if tab(&x, sc.title, !v.compare && i == v.scene) {
+			v.compare = false
+			open_scene(i, true)
 		}
-		row := m.Rect{10, y, SIDEBAR - 20, 32}
-		hover := inside(row)
-		if i == v.scene {
-			m.rrect(row, 7, m.rgb(PICKED))
-		} else if hover {
-			m.rrect(row, 7, m.rgb(HOVER))
-		}
-		m.text(22, y + 21, fit(sc.title, 14, SIDEBAR - 44, .Medium), 14, m.rgb(TEXT), .Sans, .Medium)
-		if hover do v.pointer = .POINTER
-		if take_click(row) do open_scene(i, true)
-		y += 34
 	}
+}
 
-	m.text(20, v.h - 16, "? keys", 12, m.rgb(FAINT))
+tab :: proc(x: ^f32, label: string, picked: bool) -> bool {
+	b := m.Rect{x^, 13, m.measure(label, 13, .Sans, .Medium) + 24, 30}
+	x^ += b.w + 4
+	hover := inside(b)
+	if picked do m.rrect(b, 8, m.rgb(PICKED))
+	else if hover do m.rrect(b, 8, m.rgb(HOVER))
+	m.text(b.x + 12, b.y + 20, label, 13, m.rgb(picked || hover ? TEXT : MUTED), .Sans, .Medium)
+	if hover do v.pointer = .POINTER
+	return take_click(b)
 }
 
 knobs :: proc() {
@@ -647,13 +609,9 @@ knobs :: proc() {
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
 	m.rrect({x0, 0, KNOBS, bottom}, 0, m.rgb(SIDE))
 	m.rrect({x0, 0, 1, bottom}, 0, m.rgb(LINE))
-	m.text(x0 + 20, 34, "Tuning", 12, m.rgb(MUTED), .Sans, .Semibold)
-	m.text(x0 + 20 + m.measure("Tuning", 12, .Sans, .Semibold) + 8, 34, fit(scene().title, 12, KNOBS - 110), 12, m.rgb(FAINT))
-	hint := "K hides"
-	m.text(v.w - 18 - m.measure(hint, 12), 34, hint, 12, m.rgb(FAINT))
 
 	d := doc()
-	list := m.Rect{x0, 50, KNOBS, bottom - 50 - 62}
+	list := m.Rect{x0, 14, KNOBS, bottom - 28}
 	if inside(list) && v.wheel != 0 do v.scroll -= v.wheel * 24
 	max_scroll := max(f32(len(d.tunes.order)) * ROW - list.h, 0)
 	if v.knob >= 0 {
@@ -711,30 +669,21 @@ knobs :: proc() {
 		}
 	}
 
-	y := bottom - 52
-	m.rrect({x0, y, KNOBS, 1}, 0, m.rgb(LINE))
-	lines := [2]string{"Drag a value, or click it and use ← →", "⇧ steps ×10 · ⌫ resets · ⌘Z undoes"}
-	if v.knob < 0 do lines[1] = "↺ resets · ⌘Z undoes · saved to tune.txt"
-	m.text(x0 + 20, y + 22, lines[0], 12, m.rgb(FAINT))
-	m.text(x0 + 20, y + 40, lines[1], 12, m.rgb(FAINT))
 }
 
 timeline :: proc() {
-	x0, y0 := f32(SIDEBAR), v.h - BAR
+	y0 := v.h - BAR
 	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	m.rrect({x0, y0, v.w - x0, BAR}, 0, m.rgb(SIDE))
-	m.rrect({x0, y0, v.w - x0, 1}, 0, m.rgb(LINE))
+	m.rrect({0, y0, v.w, BAR}, 0, m.rgb(SIDE))
+	m.rrect({0, y0, v.w, 1}, 0, m.rgb(LINE))
 
 	end := total()
 	t := min(v.t, end)
-	title := v.compare ? fmt.tprintf("%s · all variants", scene().group) : scene().title
-	tw := m.text(x0 + 20, y0 + 28, title, 13, m.rgb(TEXT), .Sans, .Semibold)
-	m.text(x0 + 32 + tw, y0 + 28, fmt.tprintf("%.2f / %.2fs", t, end), 13, m.rgb(MUTED), .Sans, .Medium)
-	speed := v.speed == 1 ? "1×" : v.speed == 0.5 ? "½×" : v.speed == 0.25 ? "¼×" : fmt.tprintf("%.2f×", v.speed)
-	info := fmt.tprintf("%s   %s   loop %s", v.playing ? "playing" : "paused", speed, v.looping ? "on" : "off")
-	m.text(v.w - 20 - m.measure(info, 12), y0 + 28, info, 12, m.rgb(MUTED))
+	clock := fmt.tprintf("%.2f / %.2f", t, end)
+	cw := m.measure(clock, 12, .Sans, .Medium)
+	m.text(v.w - 20 - cw, y0 + BAR / 2 + 4, clock, 12, m.rgb(MUTED), .Sans, .Medium)
 
-	track := m.Rect{x0 + 20, y0 + 56, v.w - x0 - 40, 4}
+	track := m.Rect{20, y0 + BAR / 2 - 2, v.w - 56 - cw, 4}
 	k := end > 0 ? t / end : 0
 	m.rrect(track, 2, m.rgb(LINE))
 	if v.compare {
@@ -746,46 +695,11 @@ timeline :: proc() {
 	m.rrect({track.x, track.y, track.w * k, track.h}, 2, m.rgb(ACCENT))
 	m.circle(track.x + track.w * k, track.y + 2, 7, m.rgb(0xffffff))
 
-	hit := m.Rect{track.x - 8, track.y - 6, track.w + 16, 24}
+	hit := m.Rect{track.x - 8, track.y - 10, track.w + 16, 24}
 	if take_click(hit) do v.drag = .Scrub
 	if v.drag == .Scrub && v.held {
 		v.t = clamp((v.mouse.x - track.x) / track.w, 0, 1) * end
 		v.playing = false
-	}
-}
-
-help :: proc() {
-	KEYS :: [?][2]string {
-		{"Space", "play / pause"},
-		{"R", "restart"},
-		{"← →", "step a frame, ⇧ half a second"},
-		{"↑ ↓", "previous / next variant"},
-		{"C", "compare all variants side by side"},
-		{"1 2 3", "speed 1× ½× ¼×"},
-		{"L", "loop"},
-		{"⌫", "reset the picked knob"},
-		{"K", "show / hide tuning"},
-		{"⌘Z  ⇧⌘Z", "undo / redo tuning"},
-		{"⌘R", "rebuild and reopen"},
-		{"Esc", "leave compare"},
-	}
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	m.rrect({0, 0, v.w, v.h}, 0, m.rgb(0x000000, 0.45))
-	h := f32(len(KEYS)) * 24 + 64
-	b := m.Rect{v.w / 2 - 230, v.h / 2 - h / 2, 460, h}
-	m.shadow(b, 14, {0, 16}, 50, m.rgb(0x000000, 0.6))
-	m.rrect(b, 14, m.rgb(0x1f2125))
-	m.stroke(b, 14, 1, m.rgb(LINE))
-	m.text(b.x + 24, b.y + 36, "Keys", 14, m.rgb(TEXT), .Sans, .Semibold)
-	y := b.y + 64
-	for k in KEYS {
-		m.text(b.x + 24, y, k[0], 13, m.rgb(TEXT), .Sans, .Medium)
-		m.text(b.x + 130, y, k[1], 13, m.rgb(MUTED))
-		y += 24
-	}
-	if v.clicked {
-		v.clicked = false
-		v.help = false
 	}
 }
 

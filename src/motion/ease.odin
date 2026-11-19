@@ -87,11 +87,6 @@ beat :: proc(b: ^Beats, name: string, gap: f32) -> f32 {
 	return b.t
 }
 
-rise :: proc(t, start: f32, distance: f32 = 14, duration: f32 = 0.55, bounce: f32 = 0.12) -> (dy, alpha: f32) {
-	k := spring(t, start, duration, bounce)
-	return (1 - k) * distance, clamp01(k * 1.5)
-}
-
 smooth :: proc(x: f32) -> f32 {
 	x := clamp01(x)
 	return x * x * (3 - 2 * x)
