@@ -90,6 +90,10 @@ tools/profile smooth --hz 60                            # as on a 60 Hz display 
 - `visit`: a page was opened: `t visit page screens`.
 - `shotrect`: where each visible screen was in a screenshot.
 - `meta`: `refresh_hz width height density`.
+- `mag`: one per tick in the editor: `t zoom max_s max_m live over`. `max_s` is the largest scale a
+  visible live screen is drawn at against the zoom it was recorded at, `max_m` that times the most
+  its recording had to stretch a raster it was short of (glyph cells, svgs), `live` the visible live
+  screens and `over` those with `m` over 1.1 or a raster left out.
 - `unit`: one deferrable unit of work of the tick line above: `kind ms weight`.
 - `zone`: the main thread's zones of 0.3 ms or more of the tick line above, written when it has over
   7.5 ms of work: `name ms`. `tools/profile trace STEP...` records them with CPU

@@ -794,10 +794,7 @@ color_cell :: proc(
 
 	if latest_key, found := a.latest[u64(font) << 32 | u64(glyph)]; found && st.zooming {
 		if cached, found2 := a.entries[latest_key];
-		   found2 &&
-		   a.pages[cached.page].gen == cached.gen &&
-		   size <= cached.size * ZOOM_REUSE &&
-		   cached.size <= size * ZOOM_REUSE {
+		   found2 && a.pages[cached.page].gen == cached.gen && zoom_reuse(size, cached.size) {
 			a.pages[cached.page].last_frame = st.frame_index
 			st.more_frames = true
 			return cached, true

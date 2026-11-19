@@ -76,6 +76,7 @@ Sched :: struct {
 	nest_short: bool,
 	starved:    bool,
 	extra:      f64,
+	reserve:    f64,
 	rates:      [Unit_Kind]Unit_Rate,
 	stack:      [8]Open_Unit,
 	depth:      int,
@@ -103,7 +104,7 @@ sched_begin :: proc(busy: bool, start := -1.0) {
 	sched.start = start >= 0 ? start : real_ms()
 	sched.waited, sched.spent, sched.raster = 0, 0, 0
 	sched.busy, sched.ran, sched.refused, sched.forced = busy, false, false, false
-	sched.starved, sched.nest_short, sched.extra = sched.nest_short, false, 0
+	sched.starved, sched.nest_short, sched.extra, sched.reserve = sched.nest_short, false, 0, 0
 	sched.spent_by = {}
 	fixed: f64
 	for v in sched.history do fixed = max(fixed, v)
@@ -134,7 +135,7 @@ sched_left :: proc() -> f64 {
 	open := sched.depth > 0 ? now - sched.stack[0].t0 : 0
 	now_fixed := now - sched.start - sched.waited - sched.spent - open
 	fixed := max(sched.fixed, now_fixed + SCHED_TAIL_MS)
-	return sched.period - sched.margin - fixed - sched.spent - open - sched.up_ratio * sched.raster - sched_stage_ms(len(host.staging)) - sched_pics_ms(len(st.preview.batch.instances))
+	return sched.period - sched.margin - fixed - sched.spent - open - sched.reserve - sched.up_ratio * sched.raster - sched_stage_ms(len(host.staging)) - sched_pics_ms(len(st.preview.batch.instances))
 }
 
 sched_pics_ms :: proc(n: int) -> f64 {
@@ -194,7 +195,7 @@ sched_unit_end :: proc(weight := 1) {
 			sched.raster = 0
 		}
 	}
-	sched_note(u.kind, ms, weight)
+	sched_note(u.kind, u.kind == .Live ? own : ms, weight)
 }
 
 sched_note :: proc(kind: Unit_Kind, ms: f64, weight := 1) {

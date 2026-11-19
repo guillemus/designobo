@@ -71,9 +71,9 @@ Xform :: struct {
 
 XFORM_IDENTITY :: Xform{0, 0, 1, 1, 0, 0}
 
-frame_xform :: proc(fr: ^Frame) -> Xform {
-	s := st.cam.zoom * f64(st.dpr)
-	return {ox = f32((fr.x - st.cam.x) * s), oy = f32((fr.y - st.cam.y) * s), scale = f32(s), scale_y = f32(s)}
+frame_xform :: proc(fr: ^Frame, cam := st.cam) -> Xform {
+	s := cam.zoom * f64(st.dpr)
+	return {ox = f32((fr.x - cam.x) * s), oy = f32((fr.y - cam.y) * s), scale = f32(s), scale_y = f32(s)}
 }
 
 xform_translate :: #force_inline proc(x, y: f32) -> Xform {

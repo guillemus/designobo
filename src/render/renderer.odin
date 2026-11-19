@@ -64,6 +64,7 @@ State :: struct {
 	zooming:           bool, // the zoom changed within ZOOM_SETTLE_MS
 	zoom_seen:         f64,
 	zoom_changed_at:   f64,
+	zoom_rate:         f64,
 	error_len:         int,
 	stats:             Stats,
 	scene_gen:         u64,
@@ -79,6 +80,9 @@ State :: struct {
 	cam_moved_at:      f64,
 	flushes:           u64,
 	cache:             Scene_Cache,
+	cell_mag:          f32,
+	cell_gap:          bool,
+	recording:         bool,
 }
 
 Scene_Cache :: struct {
@@ -114,6 +118,7 @@ st: State
 
 // A zoom unchanged for this long is settled and text is rasterised at its exact size.
 ZOOM_SETTLE_MS :: 80
+ZOOM_FIRST_STEP_MS :: 16
 
 Node_Ref :: struct {
 	frame: u32,
@@ -201,11 +206,17 @@ render_begin :: proc(scene: bool) {
 	st.more_frames = false
 
 	if st.cam.zoom != st.zoom_seen {
+		if st.zoom_seen > 0 {
+			dt := st.zooming ? max(st.frame_start - st.zoom_changed_at, 1) : ZOOM_FIRST_STEP_MS
+			rate := math.ln(st.cam.zoom / st.zoom_seen) / dt
+			st.zoom_rate = st.zooming ? (st.zoom_rate + rate) / 2 : rate
+		}
 		st.zoom_seen = st.cam.zoom
 		st.zoom_changed_at = st.frame_start
 	}
 
 	st.zooming = st.frame_start - st.zoom_changed_at < ZOOM_SETTLE_MS
+	if !st.zooming do st.zoom_rate = 0
 
 	st.stats.instances = 0
 	st.stats.draw_calls = 0

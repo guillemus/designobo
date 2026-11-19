@@ -14,6 +14,8 @@ SVG_ATLAS_MAX :: 256 // rasters with a side above this get a dedicated texture
 SVG_EXACT_MAX :: 128 // up to here rasters match the on-screen size to the device pixel
 SVG_RASTER_CAP :: 2048 // above this the raster is magnified
 SVG_BIG_BUDGET :: 64 << 20
+SVG_BIG_KEEP :: 16 << 20
+SVG_BIG_IDLE :: 60
 // A new dedicated raster that replaces an older size is drawn in bands of about this many pixels,
 // as many as the frame has room for; the old raster stays up meanwhile.
 // One full-screen svg with gradients takes tens of ms, which made zooming stutter.
@@ -169,7 +171,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 		return svg_draw_bands(s, key, cached, has_latest ? latest : nil)
 	}
 
-	if has_latest && st.zooming && f32(pw) <= f32(latest.w) * ZOOM_REUSE && f32(latest.w) <= f32(pw) * ZOOM_REUSE {
+	if has_latest && zoom_reuse(f32(pw), f32(latest.w)) {
 		svg_touch(latest)
 		st.more_frames = true
 		return latest^, true
@@ -180,6 +182,7 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 			svg_touch(latest)
 			return latest^, true
 		}
+		st.cell_gap = true
 		return {}, false
 	}
 
@@ -249,7 +252,10 @@ svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster
 
 	st.more_frames = true
 	st.partial = true
-	if latest == nil do return {}, false
+	if latest == nil {
+		st.cell_gap = true
+		return {}, false
+	}
 	svg_touch(latest)
 	return latest^, true
 }
@@ -339,6 +345,16 @@ svg_cache_begin_frame :: proc() {
 			s.latest = 0
 		}
 	}
+
+	if st.zooming || c.big_bytes <= SVG_BIG_KEEP || st.frame_index % 30 != 0 do return
+	idle := make([dynamic]u64, 0, 64, context.temp_allocator)
+	for key, e in c.entries do if e.page < 0 && e.last_frame + SVG_BIG_IDLE < st.frame_index do append(&idle, key)
+	for key in idle {
+		e := c.entries[key]
+		gpu_delete_texture(e.texture)
+		c.big_bytes -= int(e.w * e.h * 4)
+		delete_key(&c.entries, key)
+	}
 }
 
 draw_svg :: proc(n: ^Node, box: Rect, cur: ^Clip_Frame, op: f32) {
@@ -369,6 +385,7 @@ draw_svg_id :: proc(id: int, box: Rect, cur: ^Clip_Frame, op: f32) {
 	}
 
 	r := box
+	if st.recording && e.w > 0 do st.cell_mag = max(st.cell_mag, f32(pw) / f32(e.w))
 	if exact && e.w == pw && e.h == ph {
 		// Same size as the screen: snap to device pixels so the raster is not resampled.
 		r = {math.round(box.x), math.round(box.y), f32(pw), f32(ph)}

@@ -186,6 +186,15 @@ glyph_bucket :: proc(em: f32) -> (size: f32, q: u32) {
 	return size, u32(size * 16 + 0.5)
 }
 
+note_cell :: proc(em, size: f32) {
+	want, _ := glyph_bucket(em)
+	st.cell_mag = max(st.cell_mag, want / size)
+}
+
+zoom_reuse :: proc(want, have: f32) -> bool {
+	return st.zooming && want <= have * (st.recording ? LIVE_MAGNIFY : ZOOM_REUSE) && have <= want * ZOOM_REUSE
+}
+
 atlas_begin_frame :: proc(a: ^Atlas) {
 	if len(a.entries) > MAX_ENTRIES {
 		clear(&a.entries)
@@ -221,7 +230,7 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 		}
 	}
 
-	if has_latest && st.zooming && size <= latest.size * ZOOM_REUSE && latest.size <= size * ZOOM_REUSE {
+	if has_latest && zoom_reuse(size, latest.size) {
 		a.pages[latest.page].last_frame = st.frame_index
 		st.more_frames = true
 		return latest, true
@@ -231,6 +240,7 @@ atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: 
 		if has_latest {
 			a.pages[latest.page].last_frame = st.frame_index
 		}
+		st.cell_gap ||= !has_latest
 		return latest, has_latest
 	}
 

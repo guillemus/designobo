@@ -736,6 +736,7 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 			if em < COLOR_CELL_MAX_EM && !rotated {
 				if e, has := color_cell(&st.color_atlas, font, glyph, cg, em, color); has {
 					ratio := em / e.size
+					if st.recording do note_cell(em, e.size)
 					page := &st.color_atlas.pages[e.page]
 					slot := batch_slot(&st.batch, page.texture)
 					inv: f32 = 1.0 / COLOR_PAGE_SIZE
@@ -828,6 +829,7 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 	}
 
 	ratio := em / e.size
+	if st.recording do note_cell(em, e.size)
 	page := &st.atlas.pages[e.page]
 	slot := batch_slot(&st.batch, page.texture)
 	inv: f32 = 1.0 / ATLAS_SIZE

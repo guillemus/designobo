@@ -8,6 +8,11 @@ LIVE_LEFT_BUDGET :: 16 << 20
 LIVE_MARGIN :: 0.5
 LIVE_EDGE :: 0.2
 LIVE_ZOOM_DRIFT :: 2.0
+LIVE_MAGNIFY :: 1.1
+LIVE_AHEAD :: 1.5
+LIVE_AHEAD_MAX :: 4.0
+LIVE_AHEAD_MS :: 60.0
+LIVE_RESERVE :: 0.4
 
 Live_Entry :: struct {
 	screen:     i32,
@@ -29,6 +34,8 @@ Live_Entry :: struct {
 	cmds:       [dynamic]Draw_Cmd,
 	texs:       [dynamic][2]u32,
 	used:       u64,
+	mag:        f32,
+	gap:        bool,
 }
 
 Live_Ref :: struct {
@@ -44,6 +51,7 @@ Live_Want :: struct {
 	ref:   i32,
 	class: u8,
 	d:     f32,
+	est:   f64,
 }
 
 Lives :: struct {
@@ -58,7 +66,9 @@ Lives :: struct {
 Live_State :: enum u8 {
 	Exact,
 	Inexact,
+	Retry,
 	Stale,
+	Magnified,
 	Invalid,
 	Edited,
 	Missing,
@@ -130,6 +140,7 @@ live_state :: proc(fr: ^Frame, rb: Rect) -> (state: Live_State, cam: [4]f32) {
 
 	w, h := st.css_w * st.dpr, st.css_h * st.dpr
 	vis := rect_intersect(rb, {0, 0, w, h})
+	edge := false
 	if vis.w > 0 && vis.h > 0 {
 		fs := f32(s)
 		inner := Rect{(vis.x - f32(ox)) / fs, (vis.y - f32(oy)) / fs, vis.w / fs, vis.h / fs}
@@ -139,20 +150,26 @@ live_state :: proc(fr: ^Frame, rb: Rect) -> (state: Live_State, cam: [4]f32) {
 		}
 		ex, ey := w * LIVE_EDGE / fs, h * LIVE_EDGE / fs
 		r0 := Rect{(rb.x - f32(ox)) / fs, (rb.y - f32(oy)) / fs, rb.w / fs, rb.h / fs}
-		if c.x > r0.x + 1 && inner.x - ex < c.x || c.y > r0.y + 1 && inner.y - ey < c.y || c.x + c.w < r0.x + r0.w - 1 && inner.x + inner.w + ex > c.x + c.w || c.y + c.h < r0.y + r0.h - 1 && inner.y + inner.h + ey > c.y + c.h {
-			return .Stale, cam
-		}
+		edge = c.x > r0.x + 1 && inner.x - ex < c.x || c.y > r0.y + 1 && inner.y - ey < c.y || c.x + c.w < r0.x + r0.w - 1 && inner.x + inner.w + ex > c.x + c.w || c.y + c.h < r0.y + r0.h - 1 && inner.y + inner.h + ey > c.y + c.h
 	}
 
+	if e.gap || s * f64(e.mag) > LIVE_MAGNIFY do return .Magnified, cam
+	if edge do return .Stale, cam
 	if e.content != st.content_gen do return .Stale, cam
-	if e.incomplete && (e.retry || e.loads != st.loads) do return .Stale, cam
-	if s > LIVE_ZOOM_DRIFT || s < 1 / LIVE_ZOOM_DRIFT do return .Stale, cam
+	if e.incomplete && e.loads != st.loads do return .Stale, cam
+	if s * live_ahead() < 1 / LIVE_ZOOM_DRIFT do return .Stale, cam
+	if e.incomplete && e.retry do return .Retry, cam
 	if s != 1 || abs(ox - math.round(ox)) > 1e-3 || abs(oy - math.round(oy)) > 1e-3 do return .Inexact, cam
 	return .Exact, cam
 }
 
 live_drawable :: proc(state: Live_State) -> bool {
-	return state <= .Stale
+	return state <= .Magnified
+}
+
+live_ahead :: proc() -> f64 {
+	if !st.zooming || st.zoom_rate <= 0 do return 1
+	return clamp(LIVE_AHEAD * math.exp(st.zoom_rate * LIVE_AHEAD_MS), LIVE_AHEAD, LIVE_AHEAD_MAX)
 }
 
 live_ref :: proc(fr: ^Frame, ai: int, rb: Rect, fallback: bool) {
@@ -167,7 +184,7 @@ live_ref :: proc(fr: ^Frame, ai: int, rb: Rect, fallback: bool) {
 }
 
 @(private = "file")
-live_emit :: proc(fr: ^Frame) -> i32 {
+live_emit :: proc(fr: ^Frame, keep: bool) -> i32 {
 	l := &st.lives
 	s := &st.preview.screens[fr.pic]
 	id := s.entry
@@ -191,10 +208,17 @@ live_emit :: proc(fr: ^Frame) -> i32 {
 	mark := sched_mark()
 	defer st.preview.screens[fr.pic].live_ms = sched_own_ms(mark)
 
-	t := frame_xform(fr)
+	prev := &l.entries[id - 1]
+	cam := st.cam
+	cam.zoom = min(cam.zoom * (prev.cam.zoom > 0 ? live_ahead() : min(live_ahead(), LIVE_AHEAD)), MAX_ZOOM)
+	if keep && st.zooming do cam = prev.cam
+	k := f32(cam.zoom / st.cam.zoom)
+	z := cam.zoom * f64(st.dpr)
+	t := frame_xform(fr, cam)
 	rb := xform_rect(t, fr.nodes[0].bounds)
-	w, h := st.css_w * st.dpr, st.css_h * st.dpr
-	view := Rect{-w * LIVE_MARGIN, -h * LIVE_MARGIN, w * (1 + 2 * LIVE_MARGIN), h * (1 + 2 * LIVE_MARGIN)}
+	w, h := st.css_w * st.dpr * k, st.css_h * st.dpr * k
+	ox, oy := f32((st.cam.x - cam.x) * z), f32((st.cam.y - cam.y) * z)
+	view := Rect{ox - w * LIVE_MARGIN, oy - h * LIVE_MARGIN, w * (1 + 2 * LIVE_MARGIN), h * (1 + 2 * LIVE_MARGIN)}
 	cover := rect_intersect({rb.x - 2, rb.y - 2, rb.w + 4, rb.h + 4}, view)
 
 	saved := st.batch
@@ -202,7 +226,10 @@ live_emit :: proc(fr: ^Frame) -> i32 {
 	batch_begin(&st.batch)
 	more, unready, partial := st.more_frames, st.unready, st.partial
 	st.more_frames, st.partial = false, false
+	st.cell_mag, st.cell_gap = 0, false
+	st.recording = true
 	draw_frame(fr, t, cover)
+	st.recording = false
 	batch_close(&st.batch)
 	retry := st.more_frames || st.partial
 	incomplete := retry || st.unready != unready || fr.text_pending
@@ -229,7 +256,7 @@ live_emit :: proc(fr: ^Frame) -> i32 {
 
 	e.version, e.gen, e.edits = fr.version, fr.gen, fr.edits
 	e.x, e.y = fr.x, fr.y
-	e.cam = st.cam
+	e.cam = cam
 	e.dpr = st.dpr
 	e.cover = cover
 	e.content = st.content_gen
@@ -238,6 +265,8 @@ live_emit :: proc(fr: ^Frame) -> i32 {
 	e.incomplete = incomplete
 	e.retry = retry
 	e.count = len(b.instances)
+	e.mag = max(st.cell_mag, 1)
+	e.gap = st.cell_gap
 	s.seen = true
 	e.used = st.frame_index
 	return id - 1
@@ -275,12 +304,17 @@ lives_update :: proc() {
 		case .Inexact:
 			waiting = true
 			if !settled do continue
+			class = 4
+		case .Retry:
+			waiting = true
+			if st.zooming do continue
 			class = 3
 		case .Stale:
 			waiting = true
-			e := live_entry_of(fr)
-			if st.zooming && e.content == st.content_gen && !(e.incomplete && !e.retry) do continue
-			class = 2
+			class = 3
+		case .Magnified:
+			waiting = true
+			class = cam[0] > LIVE_MAGNIFY ? 1 : 2
 		case .Invalid, .Missing:
 			waiting = true
 			class = ref.fallback ? 1 : 0
@@ -289,22 +323,28 @@ lives_update :: proc() {
 			class = 0
 		}
 		dx, dy := rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy
-		append(&l.wants, Live_Want{i32(ri), class, dx * dx + dy * dy})
+		est := max(sched_estimate(.Live, len(fr.nodes)), screen_cost(fr, true), screen_cost(fr, false))
+		append(&l.wants, Live_Want{i32(ri), class, dx * dx + dy * dy, est})
 	}
 
 	slice.sort_by(l.wants[:], proc(a, b: Live_Want) -> bool {return a.class < b.class || a.class == b.class && a.d < b.d})
+	reserve: f64
+	for want in l.wants do if want.class == 1 do reserve += want.est
 	left := false
 	for want in l.wants {
+		if want.class == 1 do reserve -= want.est
 		ref := &c.refs[want.ref]
 		fr := &st.frames[ref.slot]
 		prev := live_entry_of(fr)
 		bytes := prev != nil ? prev.count * size_of(Instance) : len(fr.nodes) * 4 * size_of(Instance)
-		est := max(sched_estimate(.Live, len(fr.nodes)), screen_cost(fr, true), screen_cost(fr, false)) + (host.direct_map == nil && host.direct_used > 0 || bytes > host.direct_cap - host.direct_used ? sched_stage_ms(len(host.staging) + bytes) - sched_stage_ms(len(host.staging)) : 0)
+		est := want.est + (host.direct_map == nil && host.direct_used > 0 || bytes > host.direct_cap - host.direct_used ? sched_stage_ms(len(host.staging) + bytes) - sched_stage_ms(len(host.staging)) : 0)
 		if want.class > 0 && !sched_room_ms(.Live, est) {
 			left = true
 			break
 		}
-		ref.entry = live_emit(fr)
+		sched.reserve = clamp(reserve, 0, sched_budget() * LIVE_RESERVE)
+		ref.entry = live_emit(fr, want.class == 2)
+		sched.reserve = 0
 		e := &l.entries[ref.entry]
 		ref.cam, _, _, _ = live_transform(e, fr)
 	}
@@ -352,4 +392,20 @@ lives_trim :: proc() {
 live_memory :: proc() -> (bytes, entries: int) {
 	for &e in st.lives.entries do if e.screen >= 0 do entries += 1
 	return st.lives.bytes, entries
+}
+
+live_mag_stats :: proc() -> (max_s, max_m: f32, drawn, over: int) {
+	w, h := st.css_w * st.dpr, st.css_h * st.dpr
+	for ref in st.cache.refs {
+		if ref.entry < 0 || int(ref.slot) >= len(st.frames) do continue
+		fr := &st.frames[ref.slot]
+		if fr.uid != ref.uid || len(fr.nodes) == 0 do continue
+		if !rect_overlaps(xform_rect(frame_xform(fr), fr.nodes[0].bounds), {0, 0, w, h}) do continue
+		e := &st.lives.entries[ref.entry]
+		m := ref.cam[0] * e.mag
+		max_s, max_m = max(max_s, ref.cam[0]), max(max_m, m)
+		drawn += 1
+		if e.gap || m > LIVE_MAGNIFY do over += 1
+	}
+	return
 }
