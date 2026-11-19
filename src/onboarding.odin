@@ -9,6 +9,9 @@ import "ui"
 import sdl "vendor:sdl3"
 
 WELCOME_FADE_S :: f32(0.6)
+SETUP_HOLD_S :: f32(0.5)
+SETUP_RISE_S :: f32(1.3)
+SETUP_TITLE :: "Set up "
 SETUP_W :: f32(560)
 SETUP_AGENT_H :: f32(46)
 SETUP_AGENT_ROWS :: (len(SETUP_AGENTS) + 1) / 2
@@ -27,6 +30,7 @@ Onboarding :: struct {
 	tap:      f32,
 	hover:    f32,
 	fade:     f32,
+	rise:     f32,
 	back:     i64,
 	report:   Setup_Report,
 	picked:   [len(SETUP_AGENTS)]bool,
@@ -52,6 +56,7 @@ open_onboarding :: proc(step := Onboard_Step.Animation) {
 	onboard.tap = -1
 	onboard.hover = 0
 	onboard.fade = 0
+	onboard.rise = 0
 	onboard.back = back
 	context.allocator = ar.reset(&onboard.arena)
 	onboard.report = setup_check()
@@ -82,6 +87,11 @@ welcome_screen :: proc() {
 	case .Setup:
 		m.backdrop(plat.w, plat.h, 1.2)
 		setup_panel()
+		if onboard.rise > 0 {
+			onboard.rise += f32(ui.dt)
+			if onboard.rise >= SETUP_HOLD_S + SETUP_RISE_S do onboard.rise = 0
+			ui.busy = true
+		}
 	}
 
 	if onboard.fade <= 0 do return
@@ -109,7 +119,8 @@ welcome_animation :: proc() {
 
 	if !tapped {
 		over := m.welcome_orb_hit(plat.mouse.x, plat.mouse.y)
-		onboard.hover += ((over ? 1 : 0) - onboard.hover) * min(f32(ui.dt) * 10, 1)
+		step := f32(ui.dt) / m.HOVER_S
+		onboard.hover = over ? min(onboard.hover + step, 1) : max(onboard.hover - step * 1.4, 0)
 		if over do set_cursor(.Pointer)
 		if plat.pressed || ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) {
 			onboard.tap = clock
@@ -120,7 +131,12 @@ welcome_animation :: proc() {
 	}
 
 	skip := ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) || ui.key(sdl.K_ESCAPE) || (plat.pressed && since > 0.4)
-	if since >= m.WELCOME_LENGTH || skip do onboard.fade = 0.001
+	if since >= m.WELCOME_LENGTH - SETUP_HOLD_S {
+		onboard.step = .Setup
+		onboard.rise = 0.001
+	} else if skip {
+		onboard.fade = 0.001
+	}
 }
 
 setup_install :: proc() {
@@ -154,8 +170,11 @@ setup_panel :: proc() {
 	height := 44 + 12 + 34 + 24 + 16 + card_h + 16 + 36
 	y := max((plat.h - height) / 2, 16)
 
+	rise := onboard.rise > 0 ? m.progress(onboard.rise, SETUP_HOLD_S, SETUP_RISE_S) : 1
+	shown: [3]f32
+	for &k, i in shown do k = m.ease(rise, 0.46 + 0.07 * f32(i), 0.4)
 	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
-	m.mark(plat.w / 2, y + 22, 44)
+	if onboard.rise <= 0 do m.mark(plat.w / 2, y + 22, 44)
 
 	finish_label := back_to_work() ? "Done" : "Start designing"
 	primary := done ? finish_label : failed ? "Try again" : installed ? "Update" : "Install"
@@ -164,22 +183,31 @@ setup_panel :: proc() {
 	skip := ui.key(sdl.K_ESCAPE)
 
 	if ui.open({float = {to = .Rect, rect = {(plat.w - w) / 2, y + 56, w, 0}}, width = ui.fixed(w), align = .Center}) {
-		ui.text("Set up Designobo", {variant = .Heading, weight = .Heading})
-		if ui.open({height = ui.fixed(24), justify = .Center}) {
+		ui.text(SETUP_TITLE + "Designobo", {variant = .Heading, weight = .Heading})
+		if ui.open({height = ui.fixed(24), justify = .Center, offset = {0, setup_lift(shown[0])}}) {
 			ui.text(
 				rep.skill.ok ? "Designobo skill installed" : "Installs the Designobo skill for your agents",
 				{tone = .Muted},
 			)
 		}
 		ui.gap(16)
-		if ui.open({width = ui.grow(), padding = ui.all(8), radius = 10, fill = theme.CANVAS, line = theme.LINE}) {
+		if ui.open(
+			{
+				width = ui.grow(),
+				padding = ui.all(8),
+				radius = 10,
+				fill = theme.CANVAS,
+				line = theme.LINE,
+				offset = {0, setup_lift(shown[1])},
+			},
+		) {
 			setup_shared()
 			if ui.open({dir = .Row, wrap = true, width = ui.grow()}) {
 				for _, i in SETUP_AGENTS do setup_agent(i)
 			}
 		}
 		ui.gap(16)
-		if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center}) {
+		if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center, offset = {0, setup_lift(shown[2])}}) {
 			note, note_color := setup_note(rep^, installed)
 			if ui.open({width = ui.grow(), padding = {right = 8}}) {
 				if note != "" do ui.text(note, {variant = .Label, color = note_color, width = ui.grow()})
@@ -189,6 +217,10 @@ setup_panel :: proc() {
 		}
 	}
 
+	if onboard.rise > 0 {
+		setup_rise(rise, shown, {(plat.w - w) / 2 - 8, y + 56, w + 16, 0}, card_h)
+		return
+	}
 	if onboard.fade > 0 && onboard.fade < 0.75 do return
 	if go {
 		finish := done
@@ -200,6 +232,63 @@ setup_panel :: proc() {
 	} else if skip {
 		onboarding_finish()
 	}
+}
+
+setup_lift :: proc(shown: f32) -> f32 {
+	return 14 * (1 - shown)
+}
+
+setup_rise :: proc(k: f32, shown: [3]f32, area: Rect, card_h: f32) {
+	heading := theme.TYPE_HEADING
+	bands := [4]Rect {
+		{area.x, area.y, area.w, heading.line},
+		{area.x, area.y + heading.line + setup_lift(shown[0]), area.w, 24},
+		{area.x, area.y + heading.line + 40 + setup_lift(shown[1]), area.w, card_h},
+		{area.x, area.y + heading.line + 56 + card_h + setup_lift(shown[2]), area.w, 36},
+	}
+	for band, i in bands {
+		m.push_clip(m.Rect(band))
+		m.push_alpha(i == 0 ? 1 : 1 - shown[i - 1])
+		m.backdrop(plat.w, plat.h, 1.2)
+		m.pop_alpha()
+		m.pop_clip()
+	}
+
+	from := m.welcome_lockup()
+	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
+	style := ui.Text {
+		variant = .Heading,
+		weight  = .Heading,
+	}
+	title_x := plat.w / 2 - ui.measure(SETUP_TITLE + "Designobo", style) / 2
+	word_to := [2]f32{title_x + ui.measure(SETUP_TITLE, style), area.y + heading.line / 2 + heading.size * 0.36}
+	mark_to := [2]f32{plat.w / 2, area.y - 34}
+
+	glide :: proc(from, to: [2]f32, u: f32) -> [2]f32 {
+		return {
+			m.lerp(from.x, to.x, m.bezier({0.55, 0, 0.2, 1}, u)),
+			m.lerp(from.y, to.y, m.bezier({0.35, 0, 0.15, 1}, u)),
+		}
+	}
+
+	u := m.progress(k, 0, 0.72)
+	size := m.lerp(from.word_size, heading.size, m.bezier(m.EASE_IN_OUT, u))
+	word := glide(from.word, word_to, m.progress(k, 0.04, 0.72))
+	lead := m.ease(k, 0.36, 0.4)
+	m.push_alpha(lead)
+	m.text(
+		word.x - m.measure(SETUP_TITLE, size, weight = m.HEADING_WEIGHT) - 10 * (1 - lead),
+		word.y,
+		SETUP_TITLE,
+		size,
+		theme.INK,
+		weight = m.HEADING_WEIGHT,
+	)
+	m.pop_alpha()
+	m.text(word.x, word.y, "Designobo", size, theme.INK, weight = m.HEADING_WEIGHT)
+
+	p := glide(from.mark, mark_to, u)
+	m.mark(p.x, p.y, m.lerp(from.mark_size, 44, m.bezier(m.EASE_IN_OUT, u)))
 }
 
 setup_shared :: proc() {
@@ -238,7 +327,7 @@ setup_agent :: proc(i: int) {
 			label = agent.name,
 		},
 	) {
-		if ui.clicked() do onboard.picked[i] = !onboard.picked[i]
+		if ui.clicked() && onboard.rise <= 0 do onboard.picked[i] = !onboard.picked[i]
 		if ui.is_hot() do ui.fill(theme.FILL)
 		ui.check(onboard.picked[i])
 		if ui.open({width = ui.grow()}) {

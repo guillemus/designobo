@@ -69,6 +69,7 @@ mark_tile :: proc(cx, cy, size: f32) {
 }
 
 TEXT_HEADING :: theme.TEXT_HEADING
+HEADING_WEIGHT :: Weight(theme.WEIGHT_HEADING)
 
 cursor :: proc(x, y: f32, label: string, color: Color, alpha: f32 = 1) {
 	if alpha <= 0 do return

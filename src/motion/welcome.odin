@@ -133,6 +133,7 @@ SMALL_HALF := [12][2]f32 {
 @(private = "file")
 DESIGN :: [2]f32{960, 600}
 TAP_AT :: f32(1.8)
+HOVER_S :: f32(0.55)
 WELCOME_LENGTH :: f32(8.1)
 ORB_REACH :: f32(72)
 
@@ -171,7 +172,7 @@ welcome_e :: proc(t: f32) {welcome(t, .Light)}
 welcome_f :: proc(t: f32) {welcome(t, .Bead)}
 welcome_g :: proc(t: f32) {
 	at := tune("tap.at", TAP_AT)
-	welcome(t - at, .Bead, true, t, smooth((t - at + 0.8) / 0.3))
+	welcome(t - at, .Bead, true, t, clamp01((t - at + 0.8) / HOVER_S))
 }
 
 welcome_tap :: proc(since, clock, hover: f32) {
@@ -182,6 +183,25 @@ welcome_orb_hit :: proc(x, y: f32) -> bool {
 	if pg.zoom <= 0 do return false
 	d := [2]f32{x, y} / pg.zoom - pg.home
 	return d.x * d.x + d.y * d.y <= ORB_REACH * ORB_REACH
+}
+
+Lockup :: struct {
+	mark:      [2]f32,
+	mark_size: f32,
+	word:      [2]f32,
+	word_size: f32,
+}
+
+welcome_lockup :: proc() -> Lockup {
+	zoom := page_layout(tune("page.zoom", 1.2))
+	ww := measure(WORD, TEXT_HEADING, weight = HEADING_WEIGHT)
+	cx := pg.size.x / 2 - (LOCK_MARK + LOCK_GAP + ww) / 2 + LOCK_MARK / 2
+	return {
+		mark = [2]f32{cx, pg.home.y} * zoom,
+		mark_size = LOCK_MARK * zoom,
+		word = [2]f32{cx + LOCK_MARK / 2 + LOCK_GAP, pg.home.y + 10} * zoom,
+		word_size = TEXT_HEADING * zoom,
+	}
 }
 
 welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f32 = 0) {
@@ -292,7 +312,7 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 		stretch = {clamp(stretch.x, -0.12, 0.2), clamp(stretch.y, -0.12, 0.2)}
 	}
 
-	ww := measure(WORD, TEXT_HEADING, weight = .Semibold)
+	ww := measure(WORD, TEXT_HEADING, weight = HEADING_WEIGHT)
 	l := ease(t, lock_at, lock_duration, EASE_IN_OUT)
 	size := lerp(96, LOCK_MARK, l)
 	total := LOCK_MARK + LOCK_GAP + ww
@@ -341,7 +361,11 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 		push_camera(c.x, c.y, mark_scale + kick)
 		logo(c.x, c.y, size * MARK_LOGO)
 		pop_camera()
-		rrect({c.x - half.x, c.y - half.y, half.x * 2, half.y * 2}, min(half.x, half.y) * 2 * MARK_ROUND, fade(WHITE, 0.08 * flash))
+		rrect(
+			{c.x - half.x, c.y - half.y, half.x * 2, half.y * 2},
+			min(half.x, half.y) * 2 * MARK_ROUND,
+			fade(WHITE, 0.08 * flash),
+		)
 		pop_alpha()
 	}
 
@@ -349,7 +373,7 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 	if reveal > 0 {
 		x0 := cx + LOCK_MARK / 2 + LOCK_GAP
 		push_clip({x0 - 4, 0, (ww + 12) * reveal, pg.size.y})
-		text(x0 - 12 * (1 - reveal), home.y + 10, WORD, TEXT_HEADING, INK, weight = .Semibold)
+		text(x0 - 12 * (1 - reveal), home.y + 10, WORD, TEXT_HEADING, INK, weight = HEADING_WEIGHT)
 		pop_clip()
 	}
 }
@@ -359,6 +383,7 @@ seed :: proc(t, clock, hover, wave, reach: f32) {
 	PERIOD :: 3.0
 	R :: 10
 	p := pg.home
+	hover := smooth(hover)
 
 	if t < 0.3 {
 		idle := (1 - smooth(t / 0.15)) * (1 + 0.4 * hover)
@@ -381,7 +406,7 @@ seed :: proc(t, clock, hover, wave, reach: f32) {
 	if t >= 0.2 do return
 	breathe := 0.5 + 0.5 * math.sin(clock * math.TAU / PERIOD)
 	press := t < 0 ? 1 + 0.05 * breathe : 1 + 0.5 * pulse(t, 0, 0.12) - smooth(t / 0.2)
-	if press > 0 do orb(p, R * press * lerp(1, 1.4, bezier(EASE_OUT, hover)), clock, clamp01(breathe + 0.6 * hover))
+	if press > 0 do orb(p, R * press * lerp(1, 1.4, hover), clock, clamp01(breathe + 0.6 * hover))
 }
 
 @(private = "file")
@@ -495,7 +520,12 @@ impacts :: proc(t: f32, arrivals: []f32, c, half: [2]f32, turns, ring_time, ligh
 		u := e / ring_time
 		s := 38 * bezier(EASE_OUT, u)
 		b := Rect{box.x - s, box.y - s, box.w + 2 * s, box.h + 2 * s}
-		stroke(b, corner(min(half.x, half.y) + s, bezier(EASE_OUT, u)), 1.2, fade(piece_tint(i), 0.4 * (1 - u) * piece_glow(i)))
+		stroke(
+			b,
+			corner(min(half.x, half.y) + s, bezier(EASE_OUT, u)),
+			1.2,
+			fade(piece_tint(i), 0.4 * (1 - u) * piece_glow(i)),
+		)
 	}
 }
 
