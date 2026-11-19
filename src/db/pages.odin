@@ -69,12 +69,10 @@ delete_page :: proc(page: i64) {
 		DELETE FROM pages
 		WHERE id = ?`
 
-	begin()
 	exec(delete_changes, page)
 	exec(delete_states, page)
 	exec(delete_frames, page)
 	exec(delete_page, page)
-	commit()
 }
 
 move_page :: proc(project, page: i64, to: int) {
@@ -94,9 +92,7 @@ move_page :: proc(project, page: i64, to: int) {
 	sqlite3_finalize(s)
 
 	inject_at(&ids, clamp(to, 0, len(ids)), page)
-	begin()
 	for id, i in ids do exec(set_position, i, id)
-	commit()
 }
 
 save_camera :: proc(page: i64, cam: [3]f64) {

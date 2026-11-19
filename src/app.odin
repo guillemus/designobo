@@ -984,8 +984,8 @@ OUTSIDE_POLL_MS :: 50
 
 outside_changes :: proc() -> bool {
 	now := r.real_ms()
-	if now - app.outside_at < OUTSIDE_POLL_MS && now >= app.outside_at do return false
-	app.outside_at = now
+	if !plat.notified && now - app.outside_at < OUTSIDE_POLL_MS && now >= app.outside_at do return false
+	app.outside_at, plat.notified = now, false
 	v := db.data_version()
 	if app.db_version == 0 do app.db_version = v
 	if v == app.db_version || app.bare do return false

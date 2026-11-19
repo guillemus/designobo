@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End to end: a hidden app on a fresh library seeded from the fixtures, driven through real input
 # (DESIGNOBO_DO steps), then reopened to check what it saved. Shots land in build/test/e2e. The
-# three parts run at once, each on its own library and control port (E2E_PORT and the two after).
+# four parts run at once, each on its own library and control port (E2E_PORT and the three after).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -174,16 +174,47 @@ live() {
 	return $fails
 }
 
+pages() {
+	export DESIGNOBO_CONTROL=$((port + 3)) SESSION_ROOT=$out/pages
+	log=$out/pages.log
+	{
+		$s start pages
+		$s do "open:Notes v2 — components" page:Screens fit idle state
+		$s cli pages new 8 Flows -at 1
+		$s cli pages rename 12 Parts
+		$s do wait:100 state snapshot
+		$s cli pages move 12 3
+		$s do wait:100 snapshot
+		$s cli move-frame 161 12
+		$s cli move-frame 156 13 -x 0 -y 1200
+		$s do wait:100 state layers
+		$s do click:1136,454 wait:100 down:1136,454 glide:1000,400
+		$s cli pages delete 13 -force
+		$s do glide:900,350 wait:100 up:900,350
+		$s do wait:100 state
+		$s cli html 162 || true
+		$s stop
+	} >"$log" 2>&1
+	expect "$log" 'page "Screens" (3 pages)' "the open app lists a page the CLI adds"
+	expect "$log" 'page "Parts" 160,149' "and its name, renamed"
+	expect "$log" 'page "Parts" 160,185' "and its place, moved"
+	expect "$log" 'page "Screens" (3 pages), 2 frames' "a frame moved away leaves the page and one moved in joins it"
+	expect "$log" '156-0 "Nav item" at 0,1200' "where the CLI put it"
+	expect "$log" 'page "Parts" (2 pages), 7 frames' "deleting the page on screen opens another"
+	expect "$log" 'no frame 162' "and a drag under way doesn't bring its frame back"
+	return $fails
+}
+
 total=0
 pids=()
-for part in editor session live; do
+for part in editor session live pages; do
 	$part >"$out/$part.out" 2>&1 &
 	pids+=($!)
 done
-for i in 0 1 2; do
+for i in 0 1 2 3; do
 	wait "${pids[$i]}" || total=$((total + $?))
 done
-cat "$out/editor.out" "$out/session.out" "$out/live.out"
+cat "$out/editor.out" "$out/session.out" "$out/live.out" "$out/pages.out"
 
 echo "shots in $out"
 exit $total

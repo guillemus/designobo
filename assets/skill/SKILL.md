@@ -52,6 +52,21 @@ designobo write FRAME -replace ID <<'HTML'
 HTML
 ```
 
+## Organise pages
+
+A project's frames sit on pages. Give each flow or area its own page:
+
+```sh
+designobo pages PROJECT
+designobo pages new PROJECT "Onboarding" -at 2
+designobo pages rename PAGE "Sign up"
+designobo pages move PAGE 1
+designobo move-frame FRAME PAGE -x 0 -y 0
+designobo pages delete PAGE
+```
+
+`pages new` prints the new page's id. Places count from 1. `move-frame` moves a frame to another page of the same project, and frames that place it as a component still find it. `pages delete` deletes an empty page at once. A page with frames is only deleted with `-force`, and its frames are deleted too, so first move the frames you want to keep. A project's last page can't be deleted.
+
 ## Writing HTML
 
 - Use inline CSS, flex layout and px sizes.

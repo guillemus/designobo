@@ -80,6 +80,7 @@ Platform :: struct {
 	cursor_want: Cursor,
 	moved:       bool,
 	input:       bool,
+	notified:    bool,
 	hidden:      bool,
 	resized:     bool,
 	window_size: [2]i32,
@@ -216,6 +217,9 @@ platform_event :: proc(e: ^sdl.Event) {
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		plat.quit = true
+
+	case .USER:
+		plat.notified = true
 
 	case .KEY_DOWN:
 		if e.key.key == sdl.K_SPACE do plat.space = true

@@ -343,8 +343,10 @@ page_drag_end :: proc(a: Rect, top: f32) {
 
 	panels.page_anim[pg.id] = g.y - top
 	if !cancel {
+		db.begin()
 		db.move_page(app.project.id, pg.id, panels.page_drop)
 		db.project_touch(app.project.id)
+		db.commit()
 		reload_pages(app.project.id)
 	}
 
@@ -382,8 +384,10 @@ editor_menus :: proc() {
 			return
 		}
 
+		db.begin()
 		db.delete_page(panels.page_menu)
 		db.project_touch(app.project.id)
+		db.commit()
 		reload_pages(app.project.id)
 		clear_history()
 		open_page(app.pages[0].id)

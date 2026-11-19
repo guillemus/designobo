@@ -25,6 +25,12 @@ nothing is written until it is.
   projects                              list projects
   new-project NAME                      create a project with one page
   ls PROJECT                            pages, frames, states and open comments
+  pages PROJECT                         pages in order, with how many frames each holds
+  pages new PROJECT NAME [-at N]        add a page, last unless -at puts it Nth; prints its id
+  pages rename PAGE NAME                rename a page
+  pages move PAGE N                     put a page Nth in its project (1 is first)
+  pages delete PAGE [-force]            delete a page; one with frames needs -force, and its
+                                        frames go with it. A project keeps at least one page
   tree FRAME [-node ID] [-depth N]      the layer tree with node ids (depth 3 by default)
   html FRAME [-node ID]                 a frame or layer as HTML
   new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS]
@@ -39,6 +45,8 @@ nothing is written until it is.
   rename FRAME ID NAME                  rename a layer (the root renames the frame)
   delete FRAME ID[,ID...] [-state S]    delete layers
   delete-frame FRAME                    delete a frame
+  move-frame FRAME PAGE [-x X] [-y Y]   move a frame to another page of its project (right of
+                                        what's there unless -x, -y)
   add-font FILE...                      install font files (TTF, OTF) for every project; prints
                                         each family, then usable in font-family
   add-image PAGE FILE [-x X] [-y Y] [-w W] [-name NAME]
@@ -131,13 +139,31 @@ cli_join :: proc(parts: []string) -> string {
 }
 
 cli_run :: proc(cmd: string, raw: []string) -> string {
-	a, err := cli_parse(raw, "all")
+	cmd, raw := cmd, raw
+	if cmd == "pages" && len(raw) > 0 {
+		switch raw[0] {
+		case "new", "rename", "move", "delete":
+			cmd, raw = strings.concatenate({"pages ", raw[0]}), raw[1:]
+		case:
+			if _, ok := strconv.parse_i64_of_base(raw[0], 10); !ok && !strings.has_prefix(raw[0], "-") {
+				return fmt.aprintf("unknown pages command %q: pages PROJECT lists them, then pages new, rename, move or delete", raw[0])
+			}
+		}
+	}
+
+	a, err := cli_parse(raw, "all", "force")
 	if err != "" do return err
 
 	switch cmd {
 	case "projects",
 	     "new-project",
 	     "ls",
+	     "pages",
+	     "pages new",
+	     "pages rename",
+	     "pages move",
+	     "pages delete",
+	     "move-frame",
 	     "comments",
 	     "resolve",
 	     "new-frame",
@@ -162,6 +188,11 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 
 	switch cmd {
 	case "new-project",
+	     "pages new",
+	     "pages rename",
+	     "pages move",
+	     "pages delete",
+	     "move-frame",
 	     "resolve",
 	     "new-frame",
 	     "delete-frame",
@@ -200,6 +231,35 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		return cli_ls(id)
+
+	case "pages":
+		if err = cli_need(a, 1, "pages PROJECT"); err != "" do return err
+		id, ierr := cli_id(a, 0)
+		if ierr != "" do return ierr
+		return cli_pages(id)
+
+	case "pages new":
+		return cli_new_page(a)
+
+	case "pages rename":
+		if err = cli_need(a, 2, "pages rename PAGE NAME"); err != "" do return err
+		page, pid, perr := cli_page(a, 0)
+		if perr != "" do return perr
+
+		name := strings.trim_space(cli_join(a.pos[1:]))
+		if name == "" do return "a page needs a name"
+		db.rename_page(page.id, name)
+		db.project_touch(pid)
+		return ""
+
+	case "pages move":
+		return cli_move_page(a)
+
+	case "pages delete":
+		return cli_delete_page(a)
+
+	case "move-frame":
+		return cli_move_frame(a)
 
 	case "comments":
 		if err = cli_need(a, 1, "comments PROJECT [-all]"); err != "" do return err
@@ -276,6 +336,116 @@ cli_projects :: proc() -> string {
 cli_new_project :: proc(name: string) -> string {
 	project, page := db.create_project(name)
 	fmt.printf("project %d, page %d (new-frame %d NAME adds a frame)\n", project, page, page)
+	return ""
+}
+
+cli_pages :: proc(project: i64) -> string {
+	if _, found := db.get_project(project); !found do return fmt.aprintf("no project %d (projects lists them)", project)
+
+	p := load_designs(project)
+	for pg in db.list_pages(project) {
+		n := 0
+		for f in p.frames do if f.page == pg.id do n += 1
+		fmt.printf("page %d %q %d frames\n", pg.id, pg.name, n)
+	}
+	return ""
+}
+
+cli_page :: proc(a: Cli_Args, i: int) -> (page: db.Page, project: i64, err: string) {
+	id: i64
+	if id, err = cli_id(a, i); err != "" do return
+
+	found: bool
+	if project, found = db.page_project(id); !found {
+		err = fmt.aprintf("no page %d (pages PROJECT lists them)", id)
+		return
+	}
+
+	for pg in db.list_pages(project) do if pg.id == id do page = pg
+	return
+}
+
+cli_place :: proc(s: string, what: string) -> (int, string) {
+	n, ok := strconv.parse_int(s, 10)
+	if !ok || n < 1 do return 0, fmt.aprintf("%s%q is not a place among the pages: 1 is first", what, s)
+	return n - 1, ""
+}
+
+cli_new_page :: proc(a: Cli_Args) -> string {
+	if err := cli_need(a, 2, "pages new PROJECT NAME [-at N]"); err != "" do return err
+
+	project, err := cli_id(a, 0)
+	if err != "" do return err
+	if _, found := db.get_project(project); !found do return fmt.aprintf("no project %d (projects lists them)", project)
+
+	name := strings.trim_space(cli_join(a.pos[1:]))
+	if name == "" do return "a page needs a name"
+
+	at := -1
+	if s, ok := a.flags["at"]; ok {
+		if at, err = cli_place(s, "-at "); err != "" do return err
+	}
+
+	page := db.create_page(project, name)
+	if at >= 0 do db.move_page(project, page, at)
+	db.project_touch(project)
+
+	fmt.printf("page %d %q (new-frame %d NAME adds a frame)\n", page, name, page)
+	return ""
+}
+
+cli_move_page :: proc(a: Cli_Args) -> string {
+	if err := cli_need(a, 2, "pages move PAGE N"); err != "" do return err
+
+	page, project, err := cli_page(a, 0)
+	if err != "" do return err
+
+	to: int
+	if to, err = cli_place(a.pos[1], ""); err != "" do return err
+
+	db.move_page(project, page.id, to)
+	db.project_touch(project)
+	return cli_pages(project)
+}
+
+cli_delete_page :: proc(a: Cli_Args) -> string {
+	if err := cli_need(a, 1, "pages delete PAGE [-force]"); err != "" do return err
+
+	page, project, err := cli_page(a, 0)
+	if err != "" do return err
+
+	if len(db.list_pages(project)) <= 1 {
+		return fmt.aprintf(
+			"page %d is the only page of project %d, and a project keeps at least one (pages new PROJECT NAME adds another)",
+			page.id,
+			project,
+		)
+	}
+
+	gone := strings.builder_make()
+	n := 0
+	for f in load_designs(project).frames {
+		if f.page != page.id do continue
+		fmt.sbprintf(&gone, "%s%d %q", n > 0 ? ", " : "", f.id, f.name)
+		n += 1
+	}
+
+	if n > 0 && a.flags["force"] == "" {
+		return fmt.aprintf(
+			"page %d %q has %d frames: %s. pages delete %d -force deletes them with it, and frames on other pages that place them draw without them; move-frame FRAME PAGE keeps one",
+			page.id,
+			page.name,
+			n,
+			strings.to_string(gone),
+			page.id,
+		)
+	}
+
+	db.delete_page(page.id)
+	db.project_touch(project)
+
+	if n == 0 do fmt.printf("deleted page %d %q, which had no frames\n", page.id, page.name)
+	else do fmt.printf("deleted page %d %q and its %d frames: %s\n", page.id, page.name, n, strings.to_string(gone))
 	return ""
 }
 
@@ -427,23 +597,26 @@ parse_styles :: proc(s: string) -> d.Styles {
 // cli_new_design adds an empty frame to a page, right of what's there.
 cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, ^Design, string) {
 	pid, found := db.page_project(page)
-	if !found do return nil, nil, fmt.aprintf("no page %d (ls PROJECT lists them)", page)
+	if !found do return nil, nil, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
 
 	p := load_designs(pid)
+	at := page_spot(p, page, 0, x, y)
+	f, err := new_design(p, page, name, at.x, at.y)
+	return p, f, err
+}
 
+page_spot :: proc(p: ^Designs, page, skip: i64, x, y: Maybe(f64)) -> [2]f64 {
 	right, top: Maybe(f64)
 
 	for f in p.frames {
-		if f.page != page || !read_design(p, f) do continue
+		if f.page != page || f.id == skip || !read_design(p, f) do continue
 		right = max(right.? or_else f.x, f.x + d.frame_size(f.doc).w + 80)
 		top = min(top.? or_else f.y, f.y)
 	}
 
 	if v, ok := x.?; ok do right = v
 	if v, ok := y.?; ok do top = v
-
-	f, err := new_design(p, page, name, right.? or_else 0, top.? or_else 0)
-	return p, f, err
+	return {right.? or_else 0, top.? or_else 0}
 }
 
 cli_delete_frame :: proc(id: i64) -> string {
@@ -452,6 +625,61 @@ cli_delete_frame :: proc(id: i64) -> string {
 
 	// Frames that placed it draw without it now.
 	return save_designs(load_designs(pid), nil, {id})
+}
+
+cli_move_frame :: proc(a: Cli_Args) -> string {
+	if err := cli_need(a, 2, "move-frame FRAME PAGE [-x X] [-y Y]"); err != "" do return err
+
+	id, err := cli_id(a, 0)
+	if err != "" do return err
+
+	page, project: i64
+	pg: db.Page
+	if pg, project, err = cli_page(a, 1); err != "" do return err
+	page = pg.id
+
+	x, y: Maybe(f64)
+	if x, err = cli_num(a, "x"); err != "" do return err
+	if y, err = cli_num(a, "y"); err != "" do return err
+
+	p, f, ferr := designs_of_frame(id)
+	if ferr != "" do return ferr
+
+	if p.project != project {
+		return fmt.aprintf(
+			"page %d is in project %d and frame %d in project %d: move-frame moves a frame between pages of its project",
+			page,
+			project,
+			id,
+			p.project,
+		)
+	}
+
+	_, xok := x.?
+	_, yok := y.?
+	if f.page == page && !xok && !yok do return fmt.aprintf("frame %d is on page %d already (-x, -y move it on the page)", id, page)
+
+	if f.page == page {
+		x, y = x.? or_else f.x, y.? or_else f.y
+	} else {
+		f.position = 0
+		for g in p.frames do if g.page == page do f.position = max(f.position, g.position + 1)
+	}
+
+	at := page_spot(p, page, f.id, x, y)
+	f.page, f.x, f.y = page, at.x, at.y
+	if err = save_designs(p, {f}); err != "" do return err
+
+	fmt.printf(
+		"frame %d %q on page %d %q at %s,%s\n",
+		f.id,
+		f.name,
+		page,
+		pg.name,
+		d.css_format_float(f.x),
+		d.css_format_float(f.y),
+	)
+	return ""
 }
 
 Frame_Edit :: struct {
