@@ -1177,6 +1177,8 @@ def smooth(root, binary, argv):
         print(f"{'PASS' if ok else 'FAIL'}: {d}/summary.md")
         return 0 if ok else 1
     finally:
+        for sub, _, _ in os.walk(d):
+            smooth_clean(sub)
         os.remove(lock)
 
 

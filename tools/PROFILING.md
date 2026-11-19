@@ -5,6 +5,13 @@
 `build/profile`. They live outside `~/Documents` because a binary that xctrace launches is its own
 responsible process for macOS privacy: touching `~/Documents` would ask for folder access on every
 rebuild. For the same reason `live` starts the app from the shell and attaches xctrace to it.
+Runs delete their copy of the database when they end, and each new run keeps only the newest 30
+runs (`PROFILE_KEEP` to change it).
+
+The library database is about 3 GB, so copies fill the disk fast. When you need one outside
+`tools/profile`, for example in a scratchpad, make it with `cp -c` (an APFS clone that shares
+blocks with the original) and delete it, with its `.views`, `-wal` and `-shm` files, as soon as
+you are done. Point `SMOOTH_STATE` at a shared folder instead of building fixtures per session.
 
 Start with `run`: it runs the steps once under the Time Profiler and writes `report.md`, the
 source of truth for that run. Repeated steps (60 `wheel:`) are grouped. For each group it gives the

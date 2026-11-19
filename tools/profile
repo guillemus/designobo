@@ -49,12 +49,21 @@ build() {
 	echo "$stamp" >"$bin.src"
 }
 
+prune() {
+	local keep=${PROFILE_KEEP:-30}
+	find "$root" -mindepth 1 -maxdepth 1 -type d -name '*-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]' |
+		awk '{print substr($0, length($0) - 14) "\t" $0}' | sort -r | tail -n +$((keep + 1)) | cut -f2- |
+		while IFS= read -r old; do rm -rf -- "$old"; done
+}
+
 prepare() {
 	[[ $# -gt 0 ]] || usage
 	build
+	prune
 	dir=$root/$1-$(date +%Y%m%d-%H%M%S)
 	shift
 	mkdir -p "$dir"
+	trap 'rm -f "$dir"/library.db*' EXIT
 	sqlite3 "${PROFILE_DB:-build/dev.db}" ".backup $dir/library.db"
 	sqlite3 "$dir/library.db" "DELETE FROM prefs WHERE key = 'project'"
 	if [[ -f ${PROFILE_DB:-build/dev.db}.views ]]; then
@@ -71,6 +80,7 @@ prepare() {
 
 live_dir() {
 	build
+	prune
 	if old=$(cat build/dev.pid 2>/dev/null) && kill "$old" 2>/dev/null; then
 		while kill -0 "$old" 2>/dev/null; do sleep 0.1; done
 	fi
@@ -195,6 +205,7 @@ smooth | smooth-fixture)
 	cmd=$1
 	shift
 	build
+	prune
 	python3 -I tools/profile.py "$cmd" "$root" "$bin" "$@"
 	;;
 *) usage ;;
