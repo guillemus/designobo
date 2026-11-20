@@ -6,8 +6,8 @@ import "core:os"
 import "core:strings"
 import "db"
 
-// Fills the library with the test designs in tests/fixtures: library.sql, ten projects exported
-// from the web app's dev database as the library stores them, and the images they show, in
+// Fills the database with the test designs in tests/fixtures: seed.sql, ten projects exported
+// from the web app's dev database as the database stores them, and the images they show, in
 // images/ named by their SHA-256.
 
 FIXTURES :: "tests/fixtures"
@@ -19,7 +19,7 @@ seed :: proc() -> bool {
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 
-	sql, err := os.read_entire_file(fmt.tprintf("%s/library.sql", dir), context.allocator)
+	sql, err := os.read_entire_file(fmt.tprintf("%s/seed.sql", dir), context.allocator)
 	if err != nil {
 		fmt.eprintfln("designobo: no fixtures in %s", dir)
 		return false

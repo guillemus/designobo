@@ -3,12 +3,12 @@
 #
 #   tools/session start [name]   the app, hidden, on a fresh copy of the test designs, recording
 #   tools/session do STEP...     drive it (src/script.odin's steps: snapshot, click:@Comments, ...)
-#   tools/session cli ARGS...    designobo (the CLI) on the session's library, noted in the log and video
+#   tools/session cli ARGS...    designobo (the CLI) on the session's database, noted in the log and video
 #   tools/session shot           save what the app shows now and print the png's path
 #   tools/session stop           finish: prints the video, its contact sheet and the logs
 #
 # Everything lands in build/sessions/NAME: video.mp4, video-sheet.png, video.log (each step and
-# what it said, at its time in the video) and app.log; its library is tmp/session-NAME.db
+# what it said, at its time in the video) and app.log; its database is tmp/session-NAME.db
 # (SESSION_DB to change it). Idle time between commands is cut from the video, and it records
 # faster than it plays. SESSION_VIDEO=0 drives it without recording.
 set -euo pipefail

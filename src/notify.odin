@@ -14,12 +14,12 @@ import sdl "vendor:sdl3"
 NOTIFY_PORT :: 47432
 
 Notify :: struct {
-	library: string,
+	db_file: string,
 }
 
 notify: Notify
 
-notify_library :: proc(allocator := context.allocator) -> string {
+notify_db_file :: proc(allocator := context.allocator) -> string {
 	p := db.path()
 	if real := posix.realpath(strings.clone_to_cstring(p, context.temp_allocator)); real != nil {
 		defer posix.free(real)
@@ -35,7 +35,7 @@ notify_listen :: proc() {
 	if err != nil do return
 
 	posix.fcntl(posix.FD(sock), .SETFD, i32(posix.FD_CLOEXEC))
-	notify.library = notify_library(runtime.heap_allocator())
+	notify.db_file = notify_db_file(runtime.heap_allocator())
 	thread.create_and_start_with_poly_data(sock, notify_serve, self_cleanup = true)
 }
 
@@ -64,7 +64,7 @@ notify_serve :: proc(sock: net.TCP_Socket) {
 		}
 		net.close(c)
 
-		if strings.trim_space(string(buf[:n])) != notify.library do continue
+		if strings.trim_space(string(buf[:n])) != notify.db_file do continue
 
 		wake := sdl.Event {
 			type = .USER,
@@ -78,6 +78,6 @@ notify_post :: proc() {
 	if err != nil do return
 	defer net.close(c)
 
-	msg := strings.concatenate({notify_library(context.temp_allocator), "\n"}, context.temp_allocator)
+	msg := strings.concatenate({notify_db_file(context.temp_allocator), "\n"}, context.temp_allocator)
 	_, _ = net.send_tcp(c, transmute([]u8)msg)
 }

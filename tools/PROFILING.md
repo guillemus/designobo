@@ -19,7 +19,7 @@ Runs delete their copy of the database when they end, and each new run keeps onl
 runs (`PROFILE_KEEP` to change it). Runs take turns: one waits while another builds or records, so
 parallel agents don't skew each other's numbers.
 
-The library database is about 3 GB, so copies fill the disk fast. When you need one outside
+The dev database is about 3 GB, so copies fill the disk fast. When you need one outside
 `tools/profile`, for example in a scratchpad, make it with `cp -c` (an APFS clone that shares
 blocks with the original) and delete it, with its `.views`, `-wal` and `-shm` files, as soon as
 you are done. Point `SMOOTH_STATE` at a shared folder instead of building fixtures per session.
@@ -63,7 +63,7 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
 
 ## The smoothness gate
 
-`tools/profile smooth` runs scripted scenarios on private copies of a fixture library and prints
+`tools/profile smooth` runs scripted scenarios on private copies of a fixture database and prints
 PASS or FAIL per criterion. Reports land in `$PROFILE_ROOT/smooth-<time>/` (`summary.md`,
 `summary.json`, and a `trace.tsv` per run). Fixtures live in `db/` beside `PROFILE_ROOT`
 (`SMOOTH_STATE` to change it); `tools/profile smooth-fixture path/to/dev.db` creates them.

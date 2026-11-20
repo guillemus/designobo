@@ -96,7 +96,7 @@ expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #c
 	}
 }
 
-// must_store is a document as the library keeps it; stored_again is it read back.
+// must_store is a document as the database keeps it; stored_again is it read back.
 must_store :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> string {
 	s, err := store_frame(doc, lib)
 	ok_or_fail(t, err, loc)

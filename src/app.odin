@@ -987,9 +987,9 @@ end_text_edit :: proc() {
 	r.text_edit_stop()
 }
 
-// --- Writes from outside: the CLI, run by an agent, on the same library.
+// --- Writes from outside: the CLI, run by an agent, on the same database.
 
-// Draws what the library holds now if another process wrote it, unless an edit is under way.
+// Draws what the database holds now if another process wrote it, unless an edit is under way.
 OUTSIDE_POLL_MS :: 50
 
 outside_changes :: proc() -> bool {

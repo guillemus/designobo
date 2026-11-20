@@ -5,7 +5,7 @@ uppercase keywords, one clause per line, explicit columns, read into a typed str
 
 ## Schema
 
-`schema.sql` is the current schema, only `CREATE TABLE`/`CREATE INDEX`. New libraries are made
+`schema.sql` is the current schema, only `CREATE TABLE`/`CREATE INDEX`. New databases are made
 from it.
 
 - No triggers or `ON DELETE CASCADE`. Delete children explicitly, before the parent; a new child
@@ -17,19 +17,19 @@ from it.
 
 To change the schema, edit `schema.sql` and append a step to `migrations` in `migrate.odin`.
 Never edit a shipped step. `user_version` counts steps run. Each step is one transaction, with
-foreign keys off and checked before commit. Newer libraries are refused. `mise run test` checks
+foreign keys off and checked before commit. Newer databases are refused. `mise run test` checks
 that `testdata/schema_v0.sql` plus all steps equals `schema.sql`. A new `NOT NULL` column needs a
 `DEFAULT` (in the step and in `schema.sql`); other changes SQLite can't `ALTER` rebuild the table
 like step 1.
 
 ## Revisions and views
 
-`frames.rev` comes from the library-wide `counters` row `rev`, so a reused frame id never gets an
+`frames.rev` comes from the database-wide `counters` row `rev`, so a reused frame id never gets an
 old rev. `write_frame` bumps it when HTML, name, next id or states may have changed.
 
 `frame_views` caches each frame's drawn scene with the revs it was drawn from; it's used only
 while they all match, else redrawn. Its root node holds the frame's box, so `get_view_head`
-places a frame without loading the rest. It lives in its own file, `<library>.views`, so a
-background thread can write it without taking the library's write lock or changing its
+places a frame without loading the rest. It lives in its own file, `<database>.views`, so a
+background thread can write it without taking the database's write lock or changing its
 `data_version`, which is how the app notices writes from the CLI. Rows of deleted frames go the
 first time a thread writes views.

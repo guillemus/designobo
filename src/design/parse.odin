@@ -44,7 +44,7 @@ Doc_Parser :: struct {
 	// overrides and settings that point at it survive a rewrite that drops ids.
 	by_name:       map[string][dynamic]Node,
 	written:       map[string]int,
-	// stored reads a frame as the library keeps it: absolute boxes stay where they are written,
+	// stored reads a frame as the database keeps it: absolute boxes stay where they are written,
 	// and what its instances say is kept even when their components no longer take it (a prop,
 	// state or slot gone, or the component itself), as it was valid when written.
 	stored:        bool,

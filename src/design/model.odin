@@ -2,7 +2,7 @@
 package design
 
 // The model of a frame document: the tree of nodes the canvas draws, the HTML subset agents
-// write and read (and the library stores), and every edit the CLI and the canvas make.
+// write and read (and the database stores), and every edit the CLI and the canvas make.
 //
 // Invariants: a Document's root is a box with a fixed size whose id is "<file id>-0"; every node
 // id is "<file id>-<n>" with n below next_id and unique, and numbers are never reused. Text nodes

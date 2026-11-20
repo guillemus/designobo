@@ -123,7 +123,7 @@ prepare() {
 	build
 	prune
 	new_dir "$kind"
-	trap 'rm -f "$dir"/library.db*; rm -rf "$root/lock"' EXIT
+	trap 'rm -f "$dir"/profile.db*; rm -rf "$root/lock"' EXIT
 	cp -cR "$(dirname "$bin")" "$dir/bin"
 	{
 		echo "checkout $PWD"
@@ -131,11 +131,11 @@ prepare() {
 		[[ -z $(git status --porcelain -- src 2>/dev/null) ]] || echo 'with uncommitted changes in src'
 		echo "build $(basename "$(dirname "$bin")")"
 	} >"$dir/source"
-	clone_db "${PROFILE_DB:-tmp/dev.db}" "$dir/library.db"
-	clone_db "${PROFILE_DB:-tmp/dev.db}.views" "$dir/library.db.views"
-	sqlite3 "$dir/library.db" "DELETE FROM prefs WHERE key = 'project'"
+	clone_db "${PROFILE_DB:-tmp/dev.db}" "$dir/profile.db"
+	clone_db "${PROFILE_DB:-tmp/dev.db}.views" "$dir/profile.db.views"
+	sqlite3 "$dir/profile.db" "DELETE FROM prefs WHERE key = 'project'"
 	echo "$steps" >"$dir/steps"
-	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$dir/library.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
+	export DESIGNOBO_SHOW=1 DESIGNOBO_DB=$dir/profile.db DESIGNOBO_SIZE=${DESIGNOBO_SIZE:-1728x1080} \
 		DESIGNOBO_FONTS=offline
 }
 

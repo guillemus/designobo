@@ -2,8 +2,8 @@
 set -eu
 
 support="$HOME/Library/Application Support"
-library="$support/Designobo"
-parked="$support/Designobo.real"
+data="$support/Designobo"
+parked="$support/Designobo.parked"
 
 osascript -e 'quit app "Designobo"' 2>/dev/null || true
 while pgrep -fq "Designobo.app/Contents/MacOS/designobo"; do sleep 0.2; done
@@ -11,13 +11,13 @@ while pgrep -fq "Designobo.app/Contents/MacOS/designobo"; do sleep 0.2; done
 rm -rf /Applications/Designobo.app "$HOME/Applications/Designobo.app"
 [ ! -L "$HOME/.local/bin/designobo" ] || rm "$HOME/.local/bin/designobo"
 
-if [ -e "$library" ]; then
+if [ -e "$data" ]; then
 	if [ -e "$parked" ]; then
-		mv "$library" "$HOME/.Trash/Designobo library $(date +%Y-%m-%d\ %H.%M.%S)"
-		echo "moved the last fresh install's library to the Trash"
+		mv "$data" "$HOME/.Trash/Designobo database $(date +%Y-%m-%d\ %H.%M.%S)"
+		echo "moved the last fresh install's database to the Trash"
 	else
-		mv "$library" "$parked"
-		echo "parked your library at $parked"
+		mv "$data" "$parked"
+		echo "parked the main database at $parked"
 	fi
 fi
 

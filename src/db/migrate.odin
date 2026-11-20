@@ -156,7 +156,7 @@ migrate :: proc(p: string, busy_ms: int) -> bool {
 		if empty() {
 			if !exec(SCHEMA) || !exec(fmt.tprintf("PRAGMA user_version = %d", len(steps))) || !exec(`COMMIT`) {
 				if sqlite3_get_autocommit(conn) == 0 do rollback()
-				fmt.eprintfln("designobo: %s: can't create the library", p)
+				fmt.eprintfln("designobo: %s: can't create the database", p)
 				return false
 			}
 			return true
@@ -172,7 +172,7 @@ migrate :: proc(p: string, busy_ms: int) -> bool {
 		   !exec(fmt.tprintf("PRAGMA user_version = %d", v + 1)) ||
 		   !exec(`COMMIT`) {
 			if sqlite3_get_autocommit(conn) == 0 do rollback()
-			fmt.eprintfln("designobo: %s: migration %d failed, the library is left at version %d", p, v + 1, v)
+			fmt.eprintfln("designobo: %s: migration %d failed, the database is left at version %d", p, v + 1, v)
 			return false
 		}
 	}

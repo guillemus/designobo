@@ -7,7 +7,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 
-// The library: one SQLite file holding every project, page, frame and image, so a copy of the
+// The database: one SQLite file holding every project, page, frame and image, so a copy of the
 // file is a copy of everything. A frame is its design, the HTML of its default look with its
 // layer ids, plus rows for its states (src/design/stored.odin).
 
@@ -15,11 +15,11 @@ import "core:time"
 conn: ^Sqlite
 
 @(private)
-library: string
+db_file: string
 
 Blob :: distinct []u8
 
-// $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else the library in
+// $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else main.db in
 // Application Support. ":memory:" keeps nothing.
 path :: proc() -> string {
 	if p := os.get_env("DESIGNOBO_DB", context.temp_allocator); p != "" do return p
@@ -32,7 +32,7 @@ path :: proc() -> string {
 	}
 
 	home := os.get_env("HOME", context.temp_allocator)
-	return fmt.tprintf("%s/Library/Application Support/Designobo/library.db", home)
+	return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
 }
 
 open :: proc(busy_ms := 0) -> bool {
@@ -50,7 +50,7 @@ open_at :: proc(p: string, busy_ms := 0) -> bool {
 		return false
 	}
 
-	library = strings.clone(p, runtime.heap_allocator())
+	db_file = strings.clone(p, runtime.heap_allocator())
 	if busy_ms > 0 do sqlite3_busy_timeout(conn, c.int(busy_ms))
 	incremental()
 	exec(`PRAGMA journal_mode = WAL`)
@@ -77,13 +77,13 @@ incremental :: proc() {
 }
 
 can_share :: proc() -> bool {
-	return sqlite3_threadsafe() != 0 && library != "" && library != ":memory:"
+	return sqlite3_threadsafe() != 0 && db_file != "" && db_file != ":memory:"
 }
 
 open_reader :: proc() -> bool {
-	file := strings.clone_to_cstring(library, context.temp_allocator)
+	file := strings.clone_to_cstring(db_file, context.temp_allocator)
 	if sqlite3_open_v2(file, &conn, SQLITE_OPEN_READONLY, nil) != SQLITE_OK {
-		fmt.eprintln("designobo: can't read", library, sqlite3_errmsg(conn))
+		fmt.eprintln("designobo: can't read", db_file, sqlite3_errmsg(conn))
 		sqlite3_close(conn)
 		conn = nil
 		return false
@@ -121,7 +121,7 @@ close :: proc() {
 	conn = nil
 }
 
-// Changes when another connection commits to the library.
+// Changes when another connection commits to the database.
 data_version :: proc() -> i64 {
 	s := prepare(`PRAGMA data_version`)
 	defer sqlite3_finalize(s)

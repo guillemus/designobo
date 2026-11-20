@@ -45,9 +45,9 @@ head_stmt: ^Stmt
 views_open :: proc() -> bool {
 	if views_tried do return views_conn != nil
 	views_tried = true
-	if library == "" || library == ":memory:" do return false
+	if db_file == "" || db_file == ":memory:" do return false
 
-	file := fmt.tprintf("%s.views", library)
+	file := fmt.tprintf("%s.views", db_file)
 	if sqlite3_open(strings.clone_to_cstring(file, context.temp_allocator), &views_conn) != SQLITE_OK {
 		fmt.eprintln("designobo: can't open", file, sqlite3_errmsg(views_conn))
 		sqlite3_close(views_conn)
@@ -106,7 +106,7 @@ views_link :: proc() -> bool {
 		DELETE FROM frame_cards
 		WHERE frame NOT IN (SELECT id FROM lib.frames)`
 
-	if !exec_on(views_conn, `ATTACH DATABASE ? AS lib`, library) do return false
+	if !exec_on(views_conn, `ATTACH DATABASE ? AS lib`, db_file) do return false
 	views_linked = true
 	exec_on(views_conn, prune)
 	return true

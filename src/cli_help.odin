@@ -7,7 +7,7 @@ Cli_Cmd :: struct {
 	name, args, brief, help: string,
 }
 
-CLI_INTRO :: `designobo: an HTML design canvas. A command reads or edits the library the app has open, and
+CLI_INTRO :: `designobo: an HTML design canvas. A command reads or edits the database the app has open, and
 the open app updates live. With no command it opens the app.
 
 Frames are HTML designs (inline CSS, flex layout, px sizes). Ids come from projects, ls and tree.
@@ -16,8 +16,8 @@ Frames are HTML designs (inline CSS, flex layout, px sizes). Ids come from proje
 
 CLI_OUTRO :: `
 designobo help COMMAND (or COMMAND --help) shows its options and an example.
-The library is $DESIGNOBO_DB, else tmp/dev.db from a checkout's build/, else
-~/Library/Application Support/Designobo/library.db. designobo app PATH opens the app on PATH.
+The database is $DESIGNOBO_DB, else tmp/dev.db from a checkout's build/, else
+~/Library/Application Support/Designobo/main.db. designobo app PATH opens the app on PATH.
 `
 
 @(rodata)

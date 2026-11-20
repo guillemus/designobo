@@ -7,8 +7,8 @@ shfmt = "3.14.1"
 # Every variable the app reads. Only DESIGNOBO_DB has a value for the whole checkout; the rest are
 # set per run by the tasks below and the scripts in tools/ and tests/:
 #
-#   DESIGNOBO_DB       the library; without it, tmp/dev.db for a binary in a checkout's build/,
-#                      else ~/Library/Application Support/Designobo/library.db
+#   DESIGNOBO_DB       the database; without it, tmp/dev.db for a binary in a checkout's build/,
+#                      else ~/Library/Application Support/Designobo/main.db
 #   DESIGNOBO_DO       script steps to run (src/script.odin); "bare:" renders one frame for screenshot
 #   DESIGNOBO_CONTROL  1 or a port: `designobo ctl` drives the app, which starts on the dashboard
 #   DESIGNOBO_SHOW     show the window of a scripted or controlled run, hidden otherwise
@@ -67,28 +67,28 @@ run = "odin build src -out:build/designobo-dev -o:none -debug \"$LINK\""
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
 [tasks.dev]
-description = "Build unoptimized (about half a second) and open the app on the development library"
+description = "Build unoptimized (about half a second) and open the app on the dev database"
 depends = ["build-dev"]
 run = "tools/dev.sh"
 
 [tasks.seed]
-description = "Refill the development library with the test designs"
+description = "Refill the dev database with the test designs"
 depends = ["build"]
 run = "rm -f tmp/dev.db tmp/dev.db-wal tmp/dev.db-shm tmp/dev.db.views tmp/dev.db.views-wal tmp/dev.db.views-shm && ./build/designobo seed"
 
 [tasks.run]
-description = "Build and open the app on your real library"
+description = "Build and open the app on the main database"
 depends = ["build"]
-env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/library.db" }
+env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/main.db" }
 run = "./build/designobo"
 
 [tasks.onboarding]
-description = "Build and open the app as a brand-new user, on an empty home folder and library"
+description = "Build and open the app as a brand-new user, on an empty home folder and database"
 depends = ["build"]
 run = "tools/onboarding.sh"
 
 [tasks.run-dev]
-description = "Build optimized and open the app on the development library"
+description = "Build optimized and open the app on the dev database"
 depends = ["build"]
 env = { DEV_BIN = "./build/designobo", DEV_BUILD = "build" }
 run = "tools/dev.sh"
@@ -102,7 +102,7 @@ run = [
 ]
 
 [tasks.test]
-description = "Run the design engine's, the library's and the UI layout's tests"
+description = "Run the design engine's, the database's and the UI layout's tests"
 depends = ["sqlite"]
 run = [
   "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
@@ -140,15 +140,15 @@ description = "Install Designobo.app into /Applications and designobo into ~/.lo
 depends = ["bundle"]
 run = "tools/install.sh"
 
-# Try the published installer as a new user. Your library waits in
-# ~/Library/Application Support/Designobo.real until restore-library puts it back.
+# Try the published installer as a new user. The main database waits in
+# ~/Library/Application Support/Designobo.parked until restore-main-db puts it back.
 [tasks.fresh-install]
-description = "Uninstall Designobo, park your library, remove its agent skills, then install it from designobo.com/install.sh"
+description = "Uninstall Designobo, park the main database, remove its agent skills, then install it from designobo.com/install.sh"
 run = "tools/fresh-install.sh"
 
-[tasks.restore-library]
-description = "Put back the library fresh-install parked, moving the fresh one to the Trash"
-run = "tools/restore-library.sh"
+[tasks.restore-main-db]
+description = "Put back the main database fresh-install parked, moving the fresh one to the Trash"
+run = "tools/restore-main-db.sh"
 
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
 [tasks.link]
@@ -172,7 +172,7 @@ run = [
 ]
 
 # Drive a running app step by step: `build/designobo ctl STEP...` (see src/script.odin).
-# Hidden, on a copy of the seeded library; DESIGNOBO_SHOW=1 shows the window.
+# Hidden, on a copy of the dev database; DESIGNOBO_SHOW=1 shows the window.
 [tasks.control]
 description = "Run the app hidden for `build/designobo ctl` to drive"
 depends = ["build"]
@@ -194,7 +194,7 @@ run = "tools/session"
 description = "Profile a scripted run of the app into build/profile"
 run = "tools/profile"
 
-# The end-to-end check: a scripted session on a fresh library, saved as shots in
+# The end-to-end check: a scripted session on a fresh database, saved as shots in
 # build/test, with what each step said.
 [tasks.e2e]
 description = "Run the scripted end-to-end session into build/test"

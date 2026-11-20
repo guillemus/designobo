@@ -5,7 +5,7 @@ description: Design UI screens on the user's Designobo canvas with the designobo
 
 # Designobo
 
-Designobo is a desktop design app. Each frame on its canvas is an HTML design. The `designobo` command edits the library the app has open, and the app updates live.
+Designobo is a desktop design app. Each frame on its canvas is an HTML design. The `designobo` command edits the database the app has open, and the app updates live.
 
 Run `designobo help` first: it lists every command. `designobo help COMMAND` shows one's options and an example. If `designobo` is not found, run `{{designobo}}` instead.
 

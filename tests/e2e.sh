@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# End to end: a hidden app on a fresh library seeded from the fixtures, driven through real input
+# End to end: a hidden app on a fresh database seeded from the fixtures, driven through real input
 # (DESIGNOBO_DO steps), then reopened to check what it saved. Shots land in build/test/e2e. The
-# four parts run at once, each on its own library and control port (E2E_PORT and the three after).
+# four parts run at once, each on its own database and control port (E2E_PORT and the three after).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

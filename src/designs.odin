@@ -325,7 +325,7 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 	return ""
 }
 
-// write_design puts f's row and stored form in the library.
+// write_design puts f's row and stored form in the database.
 write_design :: proc(f: ^Design, changed: bool) {
 	load_stored(f)
 	row := db.Frame{f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.stored.next_id}

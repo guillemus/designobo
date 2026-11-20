@@ -9,7 +9,7 @@ import "theme"
 import "ui"
 import sdl "vendor:sdl3"
 
-// ⌘K, from anywhere: one box to jump to any project, page or frame of the library by typing a
+// ⌘K, from anywhere: one box to jump to any project, page or frame of the database by typing a
 // few letters of it, and to run the main commands. Frames open on their page, selected and zoomed
 // to.
 
@@ -244,7 +244,7 @@ palette_filter :: proc(q: string) {
 		if app.screen == .Editor && it.project == app.project.id do it.score += 30
 		append(&pal.shown, i)
 	}
-	// Stable, so the library's own order (recent projects first) breaks ties.
+	// Stable, so the database's own order (recent projects first) breaks ties.
 	slice.stable_sort_by(pal.shown[:], proc(a, b: int) -> bool {return pal.items[a].score > pal.items[b].score})
 
 	if len(pal.shown) > PALETTE_MAX do resize(&pal.shown, PALETTE_MAX)

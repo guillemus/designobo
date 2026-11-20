@@ -525,7 +525,7 @@ def smooth_clone(src, dst):
 
 def smooth_clean(d):
     for name in os.listdir(d):
-        if name.startswith('library.db'):
+        if name.startswith('profile.db'):
             os.remove(os.path.join(d, name))
 
 
@@ -539,7 +539,7 @@ def smooth_app(cfg, d, steps, views, timeout):
     hz = getattr(cfg, 'hz', None)
     os.makedirs(d, exist_ok=True)
     smooth_disk(d)
-    db = f'{d}/library.db'
+    db = f'{d}/profile.db'
     smooth_clone(cfg.source, db)
     if views:
         smooth_clone(views, f'{db}.views')
@@ -1263,7 +1263,7 @@ def smooth_fixture(root, binary, argv):
                         steps += [f'camfit:{u},{v},1', 'idle:45']
         steps.append('quit')
         code = smooth_app(cfg, d, steps, current, 1800)
-        out = f'{d}/library.db.views'
+        out = f'{d}/profile.db.views'
         subprocess.run(['sqlite3', out, 'PRAGMA wal_checkpoint(TRUNCATE);'], check=True, stdout=subprocess.DEVNULL)
         smooth_clone(out, f'{cfg.db}/warm.next')
         for suffix in ('-wal', '-shm'):

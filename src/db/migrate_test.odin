@@ -48,7 +48,7 @@ describe :: proc() -> string {
 }
 
 @(test)
-test_steps_bring_the_oldest_library_to_the_schema :: proc(t: ^testing.T) {
+test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
 	testing.expect(t, open_at(":memory:"))
 	want := describe()
 	close()
@@ -91,7 +91,7 @@ with_steps :: proc(added: []string) -> []string {
 }
 
 @(test)
-test_new_library_is_the_schema_at_the_latest_version :: proc(t: ^testing.T) {
+test_new_database_is_the_schema_at_the_latest_version :: proc(t: ^testing.T) {
 	shipped := with_steps({`ALTER TABLE projects ADD COLUMN later TEXT`})
 	defer steps = shipped
 
@@ -104,7 +104,7 @@ test_new_library_is_the_schema_at_the_latest_version :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_old_library_runs_the_steps_it_missed :: proc(t: ^testing.T) {
+test_old_database_runs_the_steps_it_missed :: proc(t: ^testing.T) {
 	testing.expect(t, open_at(":memory:"))
 	defer close()
 
@@ -121,7 +121,7 @@ test_old_library_runs_the_steps_it_missed :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_newer_library_is_refused :: proc(t: ^testing.T) {
+test_newer_database_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, open_at(":memory:"))
 	defer close()
 

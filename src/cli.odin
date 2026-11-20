@@ -8,7 +8,7 @@ import "core:strings"
 import "db"
 import d "design"
 
-// The agent CLI: `designobo ls 3` and friends read and edit the library the open app keeps, and
+// The agent CLI: `designobo ls 3` and friends read and edit the database the open app keeps, and
 // exit before any window opens. The app notices the writes and reloads.
 
 cli_main :: proc() -> int {
@@ -264,11 +264,11 @@ cli_open :: proc() -> string {
 	path := db.path()
 	if path != ":memory:" && !os.exists(path) {
 		return fmt.aprintf(
-			"no library at %s: open the Designobo app once to create it (mise run seed for tmp/dev.db), or set DESIGNOBO_DB",
+			"no database at %s: open the Designobo app once to create it (mise run seed for tmp/dev.db), or set DESIGNOBO_DB",
 			path,
 		)
 	}
-	if !db.open(busy_ms = 5000) do return "can't open the library"
+	if !db.open(busy_ms = 5000) do return "can't open the database"
 	load_custom_fonts()
 	return ""
 }

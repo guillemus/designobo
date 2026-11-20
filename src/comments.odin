@@ -8,7 +8,7 @@ import "theme"
 import "ui"
 
 // Comments are how you talk to the agent about a design: the comment tool pins one to a point of
-// a frame, the panel lists them, and an agent reads and resolves them from the same library.
+// a frame, the panel lists them, and an agent reads and resolves them from the same database.
 
 Draft :: struct {
 	active: bool,

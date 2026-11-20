@@ -11,5 +11,5 @@ There are two designobos:
 - **Main designobo**: the installed app. To use it from here, run
   `env -u DESIGNOBO_DB designobo ...`, or it edits `tmp/dev.db`.
 
-- `tmp/` holds the app's libraries and the user's own files; leave what you didn't make alone. `tmp/dev.db` is about 3 GB: copy it with `cp -c`, and delete the copy (and its `-wal`, `-shm` and `.views` files) before you finish.
+- `tmp/` holds the app's databases and the user's own files; leave what you didn't make alone. `tmp/dev.db` is about 3 GB: copy it with `cp -c`, and delete the copy (and its `-wal`, `-shm` and `.views` files) before you finish.
 

@@ -25,7 +25,7 @@ main :: proc() {
 	if len(os.args) > 2 && os.args[1] == "app" {
 		path, err := os.get_absolute_path(os.args[2], context.allocator)
 		if err != nil || os.set_env("DESIGNOBO_DB", path) != nil {
-			fmt.eprintln("designobo: can't use the library at", os.args[2])
+			fmt.eprintln("designobo: can't use the database at", os.args[2])
 			os.exit(1)
 		}
 	} else if len(os.args) > 1 && os.args[1] != "app" {
@@ -116,7 +116,7 @@ main :: proc() {
 
 		timeout: f64 = -1
 		if ui.wake_at > 0 do timeout = max(ui.wake_at - now(), 0)
-		// The CLI, run by an agent, may write the library meanwhile: look twice a second.
+		// The CLI, run by an agent, may write the database meanwhile: look twice a second.
 		if timeout < 0 || timeout > 0.5 do timeout = 0.5
 		if t := rec_timeout(); t >= 0 do timeout = min(timeout, t)
 
