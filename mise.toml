@@ -130,9 +130,14 @@ description = "Open the animation viewer, or render a scene's frames"
 depends = ["libs", "msl"]
 run = "tools/motion/run.sh"
 
+[tasks.bundle]
+description = "Package the optimized app into build/Designobo.app, with SDL3 inside"
+depends = ["build"]
+run = "tools/bundle.sh"
+
 [tasks.install]
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"
-depends = ["build"]
+depends = ["bundle"]
 run = "tools/install.sh"
 
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
