@@ -1890,6 +1890,9 @@ html_parse_fragment :: proc(src: string) -> (nodes: [dynamic]^Html_Node, problem
 		check_token(&c, p.tok, p.z.raw.start, p.z.raw.end, p.z.dup_attr)
 		parse_current(&p)
 		if p.tok.type == .Error do break
+		if len(p.oe) > 4 * MAX_DEPTH {
+			return nil, err_limit("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
+		}
 	}
 
 	for c := root.first_child; c != nil; {

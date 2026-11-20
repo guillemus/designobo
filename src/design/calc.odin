@@ -177,10 +177,13 @@ calc_css :: proc(v: Calc_Value) -> string {
 }
 
 Calc_Parser :: struct {
-	s:  string,
-	i:  int,
-	vp: Dimensions,
+	s:     string,
+	i:     int,
+	vp:    Dimensions,
+	depth: int,
 }
+
+CALC_MAX_DEPTH :: 32
 
 calc_space :: proc(p: ^Calc_Parser) {
 	for p.i < len(p.s) && css_is_space(rune(p.s[p.i])) do p.i += 1
@@ -241,6 +244,9 @@ calc_product :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
 }
 
 calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
+	if p.depth >= CALC_MAX_DEPTH do return {}, false
+	p.depth += 1
+	defer p.depth -= 1
 	calc_space(p)
 	rest := p.s[p.i:]
 

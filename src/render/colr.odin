@@ -39,6 +39,7 @@ COLR_SWEEP :: 4
 COLR_MAX_DEPTH :: 6 // nested groups; the shader's layer stack holds 8
 COLR_MAX_STOPS :: 64
 COLR_MAX_WORDS :: 1 << 18 // a malformed or absurd glyph is not drawn in color
+COLR_MAX_PAINTS :: 1 << 14
 COLR_GRID :: 16 // gpu.odin's color_glyph has the same
 // Ops reach this far past their box through antialiasing when the grid is used (the shader
 // loops over every op below 16 px per em).
@@ -93,6 +94,7 @@ Builder :: struct {
 	upem:    f32,
 	clip:    [4]f32, // em
 	depth:   int, // paint graph recursion
+	paints:  int,
 	stack:   int, // layers pushed by open groups
 	failed:  bool,
 	fg:      bool, // a layer is the text color
@@ -369,7 +371,8 @@ emit :: proc(b: ^Builder, op: FT_Opaque_Paint, m: Affine) -> [4]f32 {
 
 	b.depth += 1
 	defer b.depth -= 1
-	if b.depth > 64 {
+	b.paints += 1
+	if b.depth > 64 || b.paints > COLR_MAX_PAINTS || len(b.words^) > COLR_MAX_WORDS {
 		b.failed = true
 		return EMPTY_BOX
 	}

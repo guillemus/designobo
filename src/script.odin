@@ -1040,12 +1040,12 @@ record_start :: proc(path: string) {
 	w, h, bgra := r.video_start(max(u32), record_sink)
 
 	cmd := fmt.ctprintf(
-		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v libx264 -preset ultrafast -pix_fmt yuv420p '%s'",
+		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v libx264 -preset ultrafast -pix_fmt yuv420p %s",
 		bgra ? "bgra" : "rgba",
 		w,
 		h,
 		RECORD_FPS,
-		path,
+		sh_quote(path),
 	)
 
 	// A failed ffmpeg must stop the recording, not kill the app on the next write.
@@ -1089,13 +1089,18 @@ record_stop :: proc() {
 	sheet := tprintf("%s-sheet.png", base)
 
 	cmd := fmt.ctprintf(
-		"ffmpeg -loglevel error -y -i '%s' -vf \"select=not(mod(n\\,%d)),scale=480:-2,tile=4x3\" -frames:v 1 -fps_mode vfr '%s'",
-		script.record_path,
+		"ffmpeg -loglevel error -y -i %s -vf \"select=not(mod(n\\,%d)),scale=480:-2,tile=4x3\" -frames:v 1 -fps_mode vfr %s",
+		sh_quote(script.record_path),
 		max(script.record_n / 12, 1),
-		sheet,
+		sh_quote(sheet),
 	)
 
 	if libc.system(cmd) == 0 do say("sheet %s", sheet)
+}
+
+sh_quote :: proc(s: string) -> string {
+	escaped, _ := strings.replace_all(s, "'", `'\''`, context.temp_allocator)
+	return strings.concatenate({"'", escaped, "'"}, context.temp_allocator)
 }
 
 // Recordings show where the pointer is (a touch-style dot, bigger while pressed) and a caption.

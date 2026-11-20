@@ -84,6 +84,11 @@ control_serve :: proc(sock: net.TCP_Socket) {
 			if buf[n - 1] == '\n' do break
 		}
 
+		if asked := string(buf[:n]); strings.contains_rune(asked, '\r') || strings.contains(asked, " HTTP/") {
+			net.close(c)
+			continue
+		}
+
 		sync.mutex_lock(&control.lock)
 		// Not copied: this thread waits for the answer before reading into buf again.
 		control.asked = strings.trim_space(string(buf[:n]))

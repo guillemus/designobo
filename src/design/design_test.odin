@@ -1147,6 +1147,11 @@ test_limits :: proc(t: ^testing.T) {
 	deep := strings.concatenate({strings.repeat("<div>", MAX_DEPTH + 1), "x", strings.repeat("</div>", MAX_DEPTH + 1)})
 	_, _, err := insert_html(doc, into, deep, nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "deep: %q", err)
+	very_deep := strings.concatenate({strings.repeat("<b>", 100_000), "x"})
+	_, _, err = insert_html(doc, into, very_deep, nil)
+	testing.expectf(t, has_err(err, ERR_LIMIT), "very deep: %q", err)
+	_, ok := eval_math(strings.concatenate({strings.repeat("(", 100_000), "1", strings.repeat(")", 100_000)}), {})
+	testing.expect(t, !ok, "very deep calc")
 	_, _, err = insert_html(doc, into, strings.repeat(`<div></div>`, MAX_NODES), nil)
 	testing.expectf(t, has_err(err, ERR_LIMIT), "many nodes: %q", err)
 
