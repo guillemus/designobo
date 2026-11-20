@@ -349,7 +349,8 @@ clip_device_rect :: proc(c: Clip_Frame) -> Rect {
 }
 
 // Nested rounded clips are approximated by one rounded rect: the intersection of both rects,
-// keeping the radius of whichever rect owns each corner.
+// keeping the radius of whichever rect owns each corner. A corner set inside the parent's rounded
+// one, as a child inside a border is, keeps that curve shrunk by the inset, as CSS's inner radius.
 intersect_clip :: proc(parent: Clip_Frame, box: Rect, radii: [4]f32) -> (clip: [4]f32, out_radii: [4]f32) {
 	p := clip_rect(parent.clip)
 	r := rect_intersect(p, box)
@@ -363,9 +364,8 @@ intersect_clip :: proc(parent: Clip_Frame, box: Rect, radii: [4]f32) -> (clip: [
 			out_radii[k] = max(out_radii[k], radii[k])
 		}
 
-		if abs(corners[k].x - par[k].x) < 0.5 && abs(corners[k].y - par[k].y) < 0.5 {
-			out_radii[k] = max(out_radii[k], parent.radii[k])
-		}
+		inset := max(abs(corners[k].x - par[k].x), abs(corners[k].y - par[k].y))
+		out_radii[k] = max(out_radii[k], parent.radii[k] - inset)
 	}
 
 	return
