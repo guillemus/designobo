@@ -15,6 +15,7 @@ Run `designobo help` first: it lists every command. `designobo help COMMAND` sho
 2. Add a frame with `new-frame`, or find the one to change with `tree`.
 3. Write HTML into it with `write`, or change it with `styles`, `text` and `write -replace`.
 4. Check it with `screenshot` and look at the PNG. Fix what's wrong.
+5. End with a Markdown link to the frames you changed, which opens them in the app: `[Open in Designobo](https://designobo.com/app/open?project=PROJECT&frames=ID,ID)`.
 
 ## Compose from what exists
 

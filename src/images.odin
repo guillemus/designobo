@@ -185,6 +185,10 @@ take_drops :: proc() {
 	installed := make([dynamic]string, frame_alloc())
 
 	for p in plat.drops {
+		if strings.has_prefix(p, "designobo://") {
+			open_link(p)
+			continue
+		}
 		if !is_font_path(p) {
 			append(&images, p)
 			continue

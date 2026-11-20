@@ -527,6 +527,7 @@ add_node :: proc(e: ^Element, loc: runtime.Source_Code_Location, kind: Node_Kind
 	idx := i32(len(frame.nodes))
 	parent: i32 = len(frame.stack) > 0 ? frame.stack[len(frame.stack) - 1] : -1
 	nid := make_id(e, loc)
+	e.label = strings.clone(e.label, platform.frame_alloc())
 	append(&frame.nodes, Node{e = e^, kind = kind, id = nid, parent = parent, first = -1, last = -1, next = -1})
 	if parent >= 0 {
 		p := &frame.nodes[parent]

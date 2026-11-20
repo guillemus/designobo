@@ -1223,6 +1223,44 @@ prune_history :: proc(files: map[i64]bool) {
 	}
 }
 
+open_link :: proc(url: string) {
+	rest := strings.trim_prefix(url, "designobo://")
+	path, _, query := strings.partition(rest, "?")
+	project, ok := strconv.parse_i64(strings.trim_prefix(strings.trim_suffix(path, "/"), "projects/"))
+	if !ok || !strings.has_prefix(path, "projects/") {
+		toast("Can't open that link")
+		return
+	}
+	if _, found := db.get_project(project, frame_alloc()); !found {
+		toast("That project isn't here")
+		return
+	}
+
+	page: i64
+	keys := make([dynamic]string, frame_alloc())
+	for param in strings.split(query, "&", frame_alloc()) {
+		key, _, value := strings.partition(param, "=")
+		if key != "frames" do continue
+		for s in strings.split(value, ",", frame_alloc()) {
+			id := strconv.parse_i64(s) or_continue
+			p, g := db.frame_place(id) or_continue
+			if p != project || (page != 0 && g != page) do continue
+			page = g
+			append(&keys, strings.clone(frame_key(id), frame_alloc()))
+		}
+	}
+
+	if !(app.screen == .Editor && app.project.id == project) {
+		open_project(project, page)
+	} else if page != 0 && app.page != page {
+		open_page(page)
+	}
+	if len(keys) == 0 do return
+	nav_leave()
+	select_only(..keys[:])
+	zoom_to_selection(max_zoom = 2)
+}
+
 // Shows frame id alone, filling the window, in state ("" for its default).
 open_bare :: proc(id: i64, state: string) -> bool {
 	project, page, ok := db.frame_place(id)

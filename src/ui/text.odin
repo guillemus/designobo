@@ -413,6 +413,7 @@ label :: proc(s: string, t := Text{}, loc := #caller_location) {
 
 @(private)
 text_node :: proc(s: string, t: Text, wrap: bool, loc: runtime.Source_Code_Location) {
+	s := strings.clone(s, platform.frame_alloc())
 	e := Element {
 		width = t.width,
 		key   = t.key,
