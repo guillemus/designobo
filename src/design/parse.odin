@@ -924,10 +924,6 @@ set_runs :: proc(t: ^Text, runs: []Run, sc: Scope) {
 
 	fit_sizing(t, sizes[:], sc)
 
-	if strings.index_proc(string(text[:]), is_emoji) >= 0 {
-		warn(sc, "", "", "emoji are drawn as plain one-colour glyphs, if at all", "use an inline svg icon instead")
-	}
-
 	t.text, t.spans = "", nil
 	if len(spans) == 0 do return
 
@@ -957,12 +953,6 @@ trim_last_span :: proc(text: ^[dynamic]u8, ranges: [][2]int) {
 	if n == 0 do return
 	for len(text) > ranges[n - 1][0] && text[len(text) - 1] == ' ' do pop(text)
 	ranges[n - 1][1] = len(text)
-}
-
-// is_emoji reports pictographs and the emoji presentation selector; the canvas has no colour
-// emoji font.
-is_emoji :: proc(r: rune) -> bool {
-	return (r >= 0x1F000 && r <= 0x1FAFF) || r == 0xFE0F
 }
 
 last_white_space :: proc(runs: []Run) -> string {
