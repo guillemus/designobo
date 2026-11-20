@@ -1,5 +1,6 @@
 package ui
 
+import r "../render"
 import "../theme"
 import "core:math"
 import "core:strings"
@@ -346,5 +347,11 @@ swatch_paint :: proc(a: Rect, c: ^Color) {
 checker :: proc(a: Rect, cell: f32 = 5) {
 	paint_rect(a, theme.CANVAS, theme.RADIUS_SM)
 	nx, ny := int(a.w / cell + 0.5), int(a.h / cell + 0.5)
-	for i in 0 ..< nx do for j in 0 ..< ny do if (i + j) % 2 == 0 do paint_rect({a.x + f32(i) * cell, a.y + f32(j) * cell, cell, cell}, theme.CHECKER)
+	d := dpr()
+	c := intersect(a, paint_clip)
+	clip := [4]f32{c.x * d, c.y * d, c.w * d, c.h * d}
+	for i in 0 ..< nx do for j in 0 ..< ny do if (i + j) % 2 == 0 {
+		cr := Rect{a.x + f32(i) * cell, a.y + f32(j) * cell, cell, cell}
+		r.batch_push(&r.st.batch, r.Instance{rect = {cr.x * d, cr.y * d, cr.w * d, cr.h * d}, clip = clip, clip_radii = theme.RADIUS_SM * d, color0 = theme.CHECKER, params = {1, 0, 0, 1}, meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.Solid), 0, 0}})
+	}
 }

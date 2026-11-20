@@ -80,6 +80,19 @@ cli_join :: proc(parts: []string) -> string {
 	return strings.join(parts, " ")
 }
 
+read_stdin :: proc() -> (string, os.Error) {
+	out: [dynamic]u8
+	buf: [64 * 1024]u8
+	for {
+		n, err := os.read(os.stdin, buf[:])
+		append(&out, ..buf[:n])
+		if err == .EOF || err == .Broken_Pipe do break
+		if err != nil do return "", err
+		if n == 0 do break
+	}
+	return string(out[:]), nil
+}
+
 cli_run :: proc(cmd: string, raw: []string) -> string {
 	cmd, raw := cmd, raw
 	if cmd == "pages" && len(raw) > 0 {
@@ -684,9 +697,9 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 		e.src = cli_join(a.pos[1:])
 
 		if e.src == "" || e.src == "-" {
-			data, rerr := os.read_entire_file(os.stdin, context.allocator)
+			src, rerr := read_stdin()
 			if rerr != nil do return fmt.aprint(rerr)
-			e.src = string(data)
+			e.src = src
 		}
 
 		if strings.trim_space(e.src) == "" do return "no HTML to write"

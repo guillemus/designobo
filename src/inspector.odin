@@ -53,7 +53,10 @@ inspector :: proc() {
 
 	// Layers drawn from a component or in a state aren't the frame's own: nothing to edit.
 	node := node_of(f, id)
-	if node == nil do return
+	if node == nil {
+		drawn_layer(id)
+		return
+	}
 
 	root := is_root(id)
 	kind := root ? "Frame" : d.type_of(node)
@@ -149,6 +152,22 @@ paint_rows :: proc(id: string, paint: d.Paint) {
 			if v, ok := num_field("R", "insp-radius", paint.radius[0], "Radius"); ok do set_css(id, "border-radius", d.css_px(max(v, 0), frame_alloc()))
 			ui.spacer()
 		}
+	}
+}
+
+@(private = "file")
+drawn_layer :: proc(id: string) {
+	ref, ok := r.node_ref(id)
+	if !ok do return
+	fr := &r.st.frames[ref.frame]
+	ic, c := layer_icon(Layer_Row{icon = r.layer_icon(fr, int(ref.node))})
+	if header() {
+		ui.icon(ic, c)
+		ui.gap(8)
+		ui.label(r.layer_name(fr, &fr.nodes[ref.node]), {weight = .Semibold, width = ui.grow()})
+	}
+	if ui.open({width = ui.grow(), padding = {x = 16, y = 16}}) {
+		ui.text("This layer comes from a component or a state. Edit it there.", {tone = .Muted})
 	}
 }
 
