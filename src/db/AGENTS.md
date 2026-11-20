@@ -17,7 +17,7 @@ from it.
 
 To change the schema, edit `schema.sql` and append a step to `migrations` in `migrate.odin`.
 Never edit a shipped step. `user_version` counts steps run. Each step is one transaction, with
-foreign keys off and checked before commit. Newer databases are refused. `mise run test` checks
+foreign keys off and checked before commit. Newer databases are refused. `mise test` checks
 that `testdata/schema_v0.sql` plus all steps equals `schema.sql`. A new `NOT NULL` column needs a
 `DEFAULT` (in the step and in `schema.sql`); other changes SQLite can't `ALTER` rebuild the table
 like step 1.

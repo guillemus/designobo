@@ -237,7 +237,7 @@ exec_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> bool {
 
 @(private)
 insert :: proc(sql: string, args: ..any) -> i64 {
-	exec(sql, ..args)
+	if !exec(sql, ..args) do return 0
 	return sqlite3_last_insert_rowid(conn)
 }
 

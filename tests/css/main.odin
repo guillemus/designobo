@@ -25,7 +25,7 @@ import sdl "vendor:sdl3"
 // it gets worse than its baseline, or is new; -update records the current results. Images
 // (canvas | chrome | diff) of the failures, of every fixture with -keep, go to build/css/out.
 //
-//	mise run css [-- prefix...] [-update] [-keep]
+//	mise test:css [prefix...] [-update] [-keep]
 
 HERE :: #directory
 ROOT :: HERE + "/../.."

@@ -145,7 +145,7 @@ perf_refresh :: proc() {
 }
 
 perf_overlay :: proc() {
-	if !perf.on do return
+	if !perf.on || app.bare do return
 
 	if ui.t - perf.shown_at >= PERF_REFRESH || perf.shown_at == 0 {
 		perf_refresh()

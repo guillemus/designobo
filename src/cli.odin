@@ -264,7 +264,7 @@ cli_open :: proc() -> string {
 	path := db.path()
 	if path != ":memory:" && !os.exists(path) {
 		return fmt.aprintf(
-			"no database at %s: open the Designobo app once to create it (mise run seed for tmp/dev.db), or set DESIGNOBO_DB",
+			"no database at %s: open the Designobo app once to create it (mise db:seed for tmp/dev.db), or set DESIGNOBO_DB",
 			path,
 		)
 	}

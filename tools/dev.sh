@@ -1,10 +1,10 @@
 #!/bin/sh
-# `mise run dev`: opens the dev app, closing one already open, and rebuilds and reopens it
+# `mise dev`: opens the dev app, closing one already open, and rebuilds and reopens it
 # whenever the app quits with ⌘R (exit code 75, RESTART_EXIT in src/main.odin).
 cd "$(dirname "$0")/.."
 pidfile=build/dev.pid
 bin=${DEV_BIN:-./build/designobo-dev}
-task=${DEV_BUILD:-build-dev}
+task=${DEV_BUILD:-build:dev}
 
 old=$(cat "$pidfile" 2>/dev/null)
 if [ -n "$old" ] && kill "$old" 2>/dev/null; then

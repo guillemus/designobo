@@ -10,7 +10,7 @@ import "core:testing"
 CSS_FIXTURES :: #directory + "/../../tests/css"
 
 // Every CSS property write_html takes must appear in some fixture of tests/css, which the
-// renderer's CSS test draws through the app and in Chrome and compares (mise run css).
+// renderer's CSS test draws through the app and in Chrome and compares (mise test:css).
 @(test)
 test_fixtures_cover_css :: proc(t: ^testing.T) {
 	supported := make(map[string]bool)

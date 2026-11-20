@@ -8,7 +8,7 @@ Project :: struct {
 	updated_at: i64,
 	page:       i64,
 	frames:     int,
-	cover:      i64, // the first frame of the first page, 0 for none
+	cover:      i64, // the chosen frame, else the first of the first page, 0 for none
 	favorite:   bool,
 }
 
@@ -27,7 +27,8 @@ list_projects :: proc(
 		SELECT p.id, p.name, p.updated_at, p.page,
 			(SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id),
 			coalesce((SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id
-				ORDER BY g.position, f.position, f.id LIMIT 1), 0),
+				AND f.id = p.cover_frame), (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page
+				WHERE g.project = p.id ORDER BY g.position, f.position, f.id LIMIT 1), 0),
 			v.project IS NOT NULL
 		FROM projects p
 		%s JOIN favorites v ON v.project = p.id
@@ -115,6 +116,15 @@ copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 	pages = make(map[i64]i64)
 	for pg in list_pages(id, context.temp_allocator) do pages[pg.id] = insert(insert_page, project, pg.id)
 	return
+}
+
+set_cover :: proc(project, frame: i64) {
+	query :: `
+		UPDATE projects
+		SET cover_frame = ?
+		WHERE id = ?`
+
+	exec(query, frame, project)
 }
 
 delete_project :: proc(id: i64) {

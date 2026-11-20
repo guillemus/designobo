@@ -22,7 +22,7 @@ DESIGNOBO_DB = "{{config_root}}/tmp/dev.db"
 
 # The renderer's native libraries (HarfBuzz, FreeType, SheenBidi, libunibreak, resvg) and SQLite,
 # built once from pinned sources into build/lib.
-[tasks.libs]
+[tasks."build:libs"]
 description = "Build the native libraries into build/lib"
 sources = ["lib/build.sh", "lib/svgr/src/*.rs", "lib/config/*.h"]
 outputs = [
@@ -34,7 +34,7 @@ outputs = [
 ]
 run = "lib/build.sh"
 
-[tasks.sqlite]
+[tasks."build:sqlite"]
 description = "Compile the vendored SQLite into build/lib/libsqlite3.a"
 sources = ["vendor/sqlite/sqlite3.c", "vendor/sqlite/sqlite3.h", "mise.toml"]
 outputs = ["build/lib/libsqlite3.a"]
@@ -47,7 +47,7 @@ run = [
 ]
 
 # The renderer's WGSL shader, translated to Metal for the SDL GPU API.
-[tasks.msl]
+[tasks."build:shader"]
 description = "Translate src/render/gpu.wgsl into src/render/gpu.metal"
 sources = ["src/render/gpu.wgsl", "src/render/msl.sh"]
 outputs = ["src/render/gpu.metal"]
@@ -56,38 +56,38 @@ run = "./msl.sh"
 
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
-depends = ["libs", "sqlite", "msl"]
+depends = ["build:libs", "build:sqlite", "build:shader"]
 run = "odin build src -out:build/designobo -o:speed -use-separate-modules \"$LINK\""
 
-[tasks.build-dev]
+[tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
-depends = ["libs", "sqlite", "msl"]
+depends = ["build:libs", "build:sqlite", "build:shader"]
 run = "odin build src -out:build/designobo-dev -o:none -debug \"$LINK\""
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
 [tasks.dev]
 description = "Build unoptimized (about half a second) and open the app on the dev database"
-depends = ["build-dev"]
+depends = ["build:dev"]
 run = "tools/dev.sh"
 
-[tasks.seed]
+[tasks."db:seed"]
 description = "Refill the dev database with the test designs"
 depends = ["build"]
 run = "rm -f tmp/dev.db tmp/dev.db-wal tmp/dev.db-shm tmp/dev.db.views tmp/dev.db.views-wal tmp/dev.db.views-shm && ./build/designobo seed"
 
-[tasks.run]
+[tasks."open:main"]
 description = "Build and open the app on the main database"
 depends = ["build"]
 env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/main.db" }
 run = "./build/designobo"
 
-[tasks.onboarding]
+[tasks."open:onboarding"]
 description = "Build and open the app as a brand-new user, on an empty home folder and database"
 depends = ["build"]
 run = "tools/onboarding.sh"
 
-[tasks.run-dev]
+[tasks."dev:fast"]
 description = "Build optimized and open the app on the dev database"
 depends = ["build"]
 env = { DEV_BIN = "./build/designobo", DEV_BUILD = "build" }
@@ -95,7 +95,7 @@ run = "tools/dev.sh"
 
 [tasks.check]
 description = "Type-check the app and check the shader is current"
-depends = ["libs", "sqlite"]
+depends = ["build:libs", "build:sqlite"]
 run = [
   "odin check src -vet-unused -vet-using-stmt -strict-style",
   "cd src/render && ./msl.sh --check",
@@ -103,7 +103,7 @@ run = [
 
 [tasks.test]
 description = "Run the design engine's, the database's and the UI layout's tests"
-depends = ["sqlite"]
+depends = ["build:sqlite"]
 run = [
   "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/design-test",
@@ -116,9 +116,9 @@ run = [
 # The CSS test: every fixture in tests/css drawn by the app's renderer and by Chrome, compared
 # against tests/css/baseline.json. Chrome only redraws fixtures that changed. Pass a prefix
 # (paint/), -update to record the current results, -keep for every fixture's images.
-[tasks.css]
+[tasks."test:css"]
 description = "Compare the renderer with Chrome on the CSS fixtures"
-depends = ["libs", "sqlite"]
+depends = ["build:libs", "build:sqlite"]
 run = [
   "odin build tests/css -out:build/css-test \"$LINK\"",
   "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
@@ -127,31 +127,31 @@ run = [
 
 [tasks.motion]
 description = "Open the animation viewer, or render a scene's frames"
-depends = ["libs", "msl"]
+depends = ["build:libs", "build:shader"]
 run = "tools/motion/run.sh"
 
-[tasks.bundle]
+[tasks."build:app"]
 description = "Package the optimized app into build/Designobo.app, with SDL3 inside"
 depends = ["build"]
 run = "tools/bundle.sh"
 
-[tasks.install]
+[tasks."app:install"]
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"
-depends = ["bundle"]
+depends = ["build:app"]
 run = "tools/install.sh"
 
 # Try the published installer as a new user. The main database waits in
-# ~/Library/Application Support/Designobo.parked until restore-main-db puts it back.
-[tasks.fresh-install]
+# ~/Library/Application Support/Designobo.parked until app:unfresh puts it back.
+[tasks."app:fresh"]
 description = "Uninstall Designobo, park the main database, remove its agent skills, then install it from designobo.com/install.sh"
 run = "tools/fresh-install.sh"
 
-[tasks.restore-main-db]
-description = "Put back the main database fresh-install parked, moving the fresh one to the Trash"
+[tasks."app:unfresh"]
+description = "Put back the main database app:fresh parked, moving the fresh one to the Trash"
 run = "tools/restore-main-db.sh"
 
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
-[tasks.link]
+[tasks."app:link"]
 description = "Link ~/.local/bin/designobo to build/designobo"
 depends = ["build"]
 run = """
@@ -161,7 +161,7 @@ case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your P
 """
 
 # Odin follows odinfmt.json; the HTML fixtures and baseline.json are test data, left as they are.
-[tasks.fmt]
+[tasks.format]
 description = "Format the Odin, Rust, shell and JavaScript sources"
 run = [
   "odinfmt -w src >/dev/null",
@@ -173,7 +173,7 @@ run = [
 
 # Drive a running app step by step: `build/designobo ctl STEP...` (see src/script.odin).
 # Hidden, on a copy of the dev database; DESIGNOBO_SHOW=1 shows the window.
-[tasks.control]
+[tasks."drive:ctl"]
 description = "Run the app hidden for `build/designobo ctl` to drive"
 depends = ["build"]
 env = { DESIGNOBO_DB = "{{config_root}}/tmp/control.db", DESIGNOBO_CONTROL = "1" }
@@ -184,9 +184,9 @@ cp -c tmp/dev.db "$DESIGNOBO_DB" 2>/dev/null || ./build/designobo seed
 exec ./build/designobo
 """
 
-# A recorded session to drive and watch afterwards: `mise run session -- start`, then `do STEP...`,
+# A recorded session to drive and watch afterwards: `mise drive:session start`, then `do STEP...`,
 # `cli ARGS...`, `stop` (see tools/session).
-[tasks.session]
+[tasks."drive:session"]
 description = "Record a driven session of the app into build/sessions"
 run = "tools/session"
 
@@ -196,7 +196,7 @@ run = "tools/profile"
 
 # The end-to-end check: a scripted session on a fresh database, saved as shots in
 # build/test, with what each step said.
-[tasks.e2e]
+[tasks."test:e2e"]
 description = "Run the scripted end-to-end session into build/test"
 depends = ["build"]
 run = "tests/e2e.sh"
@@ -204,14 +204,14 @@ run = "tests/e2e.sh"
 # The end-to-end session on a debug build with AddressSanitizer, which also makes reset arenas
 # unreadable. Apple's clang has an older sanitizer runtime than Odin's LLVM emits for, so
 # Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
-[tasks.build-asan]
+[tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
-depends = ["libs", "sqlite", "msl"]
+depends = ["build:libs", "build:sqlite", "build:shader"]
 run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src -out:build/designobo-asan -o:none -debug -sanitize:address \"$LINK\""
 
-[tasks.e2e-asan]
+[tasks."test:e2e-asan"]
 description = "Run the end-to-end session on the sanitizer build; fails on any report"
-depends = ["build-asan"]
+depends = ["build:asan"]
 env = { DESIGNOBO_BIN = "./build/designobo-asan", ASAN_OPTIONS = "log_path=build/asan/report", ASAN_SYMBOLIZER_PATH = "/opt/homebrew/opt/llvm@21/bin/llvm-symbolizer" }
 run = [
   "rm -rf build/asan && mkdir -p build/asan",

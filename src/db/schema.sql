@@ -10,7 +10,8 @@ CREATE TABLE projects (
     name TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    page INTEGER NOT NULL
+    page INTEGER NOT NULL,
+    cover_frame INTEGER
 );
 
 CREATE TABLE pages (

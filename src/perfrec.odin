@@ -1210,7 +1210,7 @@ write_report :: proc(s: ^Session, zones: []prof.Zones, slow: []int, stills: []st
 		if !ODIN_DEBUG {
 			fmt.sbprintln(
 				&b,
-				"\nThe optimized build has no frame pointers, so the call tree in sample.txt stops at the first Odin function; the dev build (`mise run dev`) has whole stacks.",
+				"\nThe optimized build has no frame pointers, so the call tree in sample.txt stops at the first Odin function; the dev build (`mise dev`) has whole stacks.",
 			)
 		}
 	}

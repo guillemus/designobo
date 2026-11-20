@@ -7,7 +7,7 @@ import "core:fmt"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{NO_CASCADES, VIEWS_APART}
+migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS}
 
 @(private)
 NO_CASCADES :: `
@@ -119,6 +119,9 @@ NO_CASCADES :: `
 
 @(private)
 VIEWS_APART :: `DROP TABLE frame_views`
+
+@(private)
+COVERS :: `ALTER TABLE projects ADD COLUMN cover_frame INTEGER`
 
 @(private)
 steps: []string = migrations[:]

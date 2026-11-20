@@ -448,6 +448,10 @@ page_drag_end :: proc(top: f32) {
 }
 
 editor_menus :: proc() {
+	if ui.menu("canvas-menu", 176) {
+		if ui.item("Make preview", .Image) do make_preview()
+	}
+
 	if ui.menu("project-menu-editor", 240) {
 		if ui.item("Rename project", .Pencil) do panels.renaming = true
 		if ui.item("Duplicate project", .Copy) {
@@ -962,4 +966,19 @@ canvas_color_popover :: proc() {
 			}
 		}
 	}
+}
+
+menu_frame: i64
+
+canvas_menu :: proc(p: [2]f32) {
+	menu_frame = 0
+	if ui.over_ui() do return
+	zone, _, id := r.pick(f64(p.x), f64(p.y), "", {})
+	if zone == .Node || zone == .Label do menu_frame = frame_of_node(id)
+	if menu_frame != 0 do ui.open_menu_at("canvas-menu", p)
+}
+
+make_preview :: proc() {
+	db.set_cover(app.project.id, menu_frame)
+	toast("This is now the project's preview")
 }

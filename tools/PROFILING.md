@@ -10,7 +10,7 @@ tools/profile run idle "open:Port: Logs workspace" "page:medium frames stress te
 Then read `report.md`. Pass each step as its own argument: `STEP xN` repeats a step N times in
 all, and a single argument holding several steps (`$steps` in zsh does not split) is refused.
 
-`tools/profile` (or `mise run profile -- ...`) profiles the app. Results land in
+`tools/profile` (or `mise profile ...`) profiles the app. Results land in
 `~/Library/Caches/designobo/profile/<kind>-<time>/` (`PROFILE_ROOT` to change it), linked from
 `build/profile`. They live outside `~/Documents` because a binary that xctrace launches is its own
 responsible process for macOS privacy: touching `~/Documents` would ask for folder access on every
@@ -124,7 +124,7 @@ tools/profile smooth --hz 60                            # as on a 60 Hz display 
 
 ## Recording what happens by hand
 
-In `mise run dev` and `mise run run-dev` (anything with `DESIGNOBO_DEV` set), ⌃⌘R starts a perf
+In `mise dev` and `mise dev:fast` (anything with `DESIGNOBO_DEV` set), ⌃⌘R starts a perf
 trace and a red "Recording perf" pill shows top right; ⌃⌘R again saves it into
 `/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the newest). Start with its
 `report.md`: frame times, the slowest frames with the zones inside each and a still of each, zones by

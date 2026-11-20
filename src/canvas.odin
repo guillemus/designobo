@@ -140,6 +140,7 @@ canvas_input :: proc() {
 
 	switch gesture.kind {
 	case .None:
+		if plat.rpressed && contains(c, m) && app.tool == .Move do canvas_menu(m)
 		if inside do canvas_press()
 
 	case .Pan:
