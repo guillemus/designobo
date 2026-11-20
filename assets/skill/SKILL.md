@@ -16,6 +16,10 @@ Run `designobo help` first: it lists every command. `designobo help COMMAND` sho
 3. Write HTML into it with `write`, or change it with `styles`, `text` and `write -replace`.
 4. Check it with `screenshot` and look at the PNG. Fix what's wrong.
 
+## Compose from what exists
+
+Every frame is a component, placed by name: `<NavRow label="Work"/>`. Build new UI from the project's existing frames rather than rewriting their HTML. When a piece repeats, make it a frame of its own first.
+
 ## Comments
 
 The user pins comments on designs. Read them with `comments PROJECT`, make each change, then `resolve COMMENT 'What you changed'`.
