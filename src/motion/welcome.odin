@@ -381,6 +381,7 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 @(private = "file")
 seed :: proc(t, clock, hover, wave, reach: f32) {
 	PERIOD :: 3.0
+	PULSE_AT :: 0.5
 	R :: 10
 	p := pg.home
 	hover := smooth(hover)
@@ -388,7 +389,8 @@ seed :: proc(t, clock, hover, wave, reach: f32) {
 	if t < 0.3 {
 		idle := (1 - smooth(t / 0.15)) * (1 + 0.4 * hover)
 		for k in 0 ..< 2 {
-			ph := clock / PERIOD + f32(k) * 0.5
+			ph := (clock - PULSE_AT) / PERIOD - f32(k) * 0.5
+			if ph < 0 do continue
 			u := ph - math.floor(ph)
 			d := lerp(R * 2, R * 24, bezier(EASE_OUT, u))
 			glow(p.x, p.y, d, d, d * 0.4, fade(BLUE, 0.26 * (1 - u) * (1 - u) * smooth(u / 0.1) * idle))
