@@ -140,6 +140,16 @@ description = "Install Designobo.app into /Applications and designobo into ~/.lo
 depends = ["bundle"]
 run = "tools/install.sh"
 
+# Try the published installer as a new user. Your library waits in
+# ~/Library/Application Support/Designobo.real until restore-library puts it back.
+[tasks.fresh-install]
+description = "Uninstall Designobo, park your library, remove its agent skills, then install it from designobo.com/install.sh"
+run = "tools/fresh-install.sh"
+
+[tasks.restore-library]
+description = "Put back the library fresh-install parked, moving the fresh one to the Trash"
+run = "tools/restore-library.sh"
+
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
 [tasks.link]
 description = "Link ~/.local/bin/designobo to build/designobo"
