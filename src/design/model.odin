@@ -40,19 +40,19 @@ ERR_TEXT_CHANGED :: "the text changed since"
 
 // Document is one frame: its root box and the counter that numbers new node ids.
 Document :: struct {
-	root:    ^Box,
-	next_id: int,
+	root:     ^Box,
+	next_id:  int,
 	// States are the frame's other looks, such as loading, error or view=list, as changes to its
 	// default tree. The canvas draws each as a card beside the frame.
-	states:  [dynamic]State,
+	states:   [dynamic]State,
 	// hug_w and hug_h make instances fit their content on that axis (the root's width:
 	// fit-content) unless they set a size; the root keeps its px size for the canvas card.
-	hug_w:   bool,
-	hug_h:   bool,
+	hug_w:    bool,
+	hug_h:    bool,
 	// source is the frame's HTML as written, with ids added; each node's at points into it. A
 	// document without one, such as a frame in a state, is only drawn.
-	source:  string,
-	lib:     ^Library,
+	source:   string,
+	lib:      ^Library,
 	// problems are the warnings the source reads with, which an edit does not add to.
 	problems: [dynamic]string,
 }

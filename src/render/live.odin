@@ -146,12 +146,19 @@ live_state :: proc(fr: ^Frame, rb: Rect) -> (state: Live_State, cam: [4]f32) {
 		fs := f32(s)
 		inner := Rect{(vis.x - f32(ox)) / fs, (vis.y - f32(oy)) / fs, vis.w / fs, vis.h / fs}
 		c := e.cover
-		if inner.x < c.x - 1 || inner.y < c.y - 1 || inner.x + inner.w > c.x + c.w + 1 || inner.y + inner.h > c.y + c.h + 1 {
+		if inner.x < c.x - 1 ||
+		   inner.y < c.y - 1 ||
+		   inner.x + inner.w > c.x + c.w + 1 ||
+		   inner.y + inner.h > c.y + c.h + 1 {
 			return .Invalid, cam
 		}
 		ex, ey := w * LIVE_EDGE / fs, h * LIVE_EDGE / fs
 		r0 := Rect{(rb.x - f32(ox)) / fs, (rb.y - f32(oy)) / fs, rb.w / fs, rb.h / fs}
-		edge = c.x > r0.x + 1 && inner.x - ex < c.x || c.y > r0.y + 1 && inner.y - ey < c.y || c.x + c.w < r0.x + r0.w - 1 && inner.x + inner.w + ex > c.x + c.w || c.y + c.h < r0.y + r0.h - 1 && inner.y + inner.h + ey > c.y + c.h
+		edge =
+			c.x > r0.x + 1 && inner.x - ex < c.x ||
+			c.y > r0.y + 1 && inner.y - ey < c.y ||
+			c.x + c.w < r0.x + r0.w - 1 && inner.x + inner.w + ex > c.x + c.w ||
+			c.y + c.h < r0.y + r0.h - 1 && inner.y + inner.h + ey > c.y + c.h
 	}
 
 	if e.gap || s * f64(e.mag) > LIVE_MAGNIFY do return .Magnified, cam
@@ -181,7 +188,17 @@ live_ref :: proc(fr: ^Frame, ai: int, rb: Rect, fallback: bool) {
 		entry = st.preview.screens[fr.pic].entry - 1
 		st.lives.entries[entry].used = st.frame_index
 	}
-	append(&c.refs, Live_Ref{cmd = i32(len(st.batch.cmds) - (fallback ? 1 : 0)), fallback = fallback, slot = i32(ai), uid = fr.uid, entry = entry, cam = cam})
+	append(
+		&c.refs,
+		Live_Ref {
+			cmd = i32(len(st.batch.cmds) - (fallback ? 1 : 0)),
+			fallback = fallback,
+			slot = i32(ai),
+			uid = fr.uid,
+			entry = entry,
+			cam = cam,
+		},
+	)
 }
 
 @(private = "file")
@@ -328,7 +345,10 @@ lives_update :: proc() {
 		append(&l.wants, Live_Want{i32(ri), class, dx * dx + dy * dy, est})
 	}
 
-	slice.sort_by(l.wants[:], proc(a, b: Live_Want) -> bool {return a.class < b.class || a.class == b.class && a.d < b.d})
+	slice.sort_by(
+		l.wants[:],
+		proc(a, b: Live_Want) -> bool {return a.class < b.class || a.class == b.class && a.d < b.d},
+	)
 	reserve: f64
 	for want in l.wants do if want.class == 1 do reserve += want.est
 	left := false
@@ -338,7 +358,9 @@ lives_update :: proc() {
 		fr := &st.frames[ref.slot]
 		prev := live_entry_of(fr)
 		bytes := prev != nil ? prev.count * size_of(Instance) : len(fr.nodes) * 4 * size_of(Instance)
-		est := want.est + (host.direct_map == nil && host.direct_used > 0 || bytes > host.direct_cap - host.direct_used ? sched_stage_ms(len(host.staging) + bytes) - sched_stage_ms(len(host.staging)) : 0)
+		est :=
+			want.est +
+			(host.direct_map == nil && host.direct_used > 0 || bytes > host.direct_cap - host.direct_used ? sched_stage_ms(len(host.staging) + bytes) - sched_stage_ms(len(host.staging)) : 0)
 		if want.class > 0 && !sched_room_ms(.Live, est) {
 			left = true
 			break

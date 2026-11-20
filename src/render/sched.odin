@@ -135,7 +135,17 @@ sched_left :: proc() -> f64 {
 	open := sched.depth > 0 ? now - sched.stack[0].t0 : 0
 	now_fixed := now - sched.start - sched.waited - sched.spent - open
 	fixed := max(sched.fixed, now_fixed + SCHED_TAIL_MS)
-	return sched.period - sched.margin - fixed - sched.spent - open - sched.reserve - sched.up_ratio * sched.raster - sched_stage_ms(len(host.staging)) - sched_pics_ms(len(st.preview.batch.instances))
+	return(
+		sched.period -
+		sched.margin -
+		fixed -
+		sched.spent -
+		open -
+		sched.reserve -
+		sched.up_ratio * sched.raster -
+		sched_stage_ms(len(host.staging)) -
+		sched_pics_ms(len(st.preview.batch.instances)) \
+	)
 }
 
 sched_pics_ms :: proc(n: int) -> f64 {

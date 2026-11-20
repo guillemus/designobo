@@ -124,7 +124,13 @@ test_stored_with_file_id_matches_with_file_id :: proc(t: ^testing.T) {
 	want, serr := store_frame(want_doc, &l.lib)
 	ok_or_fail(t, serr)
 
-	testing.expectf(t, got.html == want.html, "the moved stored form reads differently:\n%s\nwant:\n%s", got.html, want.html)
+	testing.expectf(
+		t,
+		got.html == want.html,
+		"the moved stored form reads differently:\n%s\nwant:\n%s",
+		got.html,
+		want.html,
+	)
 	testing.expectf(t, len(got.changes) == len(want.changes), "states differ: %v want %v", got.changes, want.changes)
 	for c, i in want.changes do testing.expectf(t, got.changes[i] == c, "state row %d is %v, want %v", i, got.changes[i], c)
 }

@@ -7,10 +7,7 @@ import "core:fmt"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{
-	NO_CASCADES,
-	VIEWS_APART,
-}
+migrations := [?]string{NO_CASCADES, VIEWS_APART}
 
 @(private)
 NO_CASCADES :: `
@@ -147,7 +144,12 @@ migrate :: proc(p: string, busy_ms: int) -> bool {
 		v := version()
 		if v > len(steps) {
 			rollback()
-			fmt.eprintfln("designobo: %s is at version %d, this build reads up to %d; update designobo", p, v, len(steps))
+			fmt.eprintfln(
+				"designobo: %s is at version %d, this build reads up to %d; update designobo",
+				p,
+				v,
+				len(steps),
+			)
 			return false
 		}
 
@@ -165,7 +167,10 @@ migrate :: proc(p: string, busy_ms: int) -> bool {
 			return true
 		}
 
-		if !exec(steps[v]) || !keys_hold() || !exec(fmt.tprintf("PRAGMA user_version = %d", v + 1)) || !exec(`COMMIT`) {
+		if !exec(steps[v]) ||
+		   !keys_hold() ||
+		   !exec(fmt.tprintf("PRAGMA user_version = %d", v + 1)) ||
+		   !exec(`COMMIT`) {
 			if sqlite3_get_autocommit(conn) == 0 do rollback()
 			fmt.eprintfln("designobo: %s: migration %d failed, the library is left at version %d", p, v + 1, v)
 			return false

@@ -148,7 +148,16 @@ test_html_round_trip :: proc(t: ^testing.T) {
 			if a != b {
 				k := 0
 				for k < min(len(a), len(b)) && a[k] == b[k] do k += 1
-				testing.expectf(t, false, "%s: replacing %s with its own HTML changed the document at %d:\n%s\n---\n%s", f.name, id, k, a[max(k - 80, 0):min(k + 120, len(a))], b[max(k - 80, 0):min(k + 120, len(b))])
+				testing.expectf(
+					t,
+					false,
+					"%s: replacing %s with its own HTML changed the document at %d:\n%s\n---\n%s",
+					f.name,
+					id,
+					k,
+					a[max(k - 80, 0):min(k + 120, len(a))],
+					b[max(k - 80, 0):min(k + 120, len(b))],
+				)
 			}
 		}
 	}
@@ -523,7 +532,10 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<p style="font-family: 'Comic Sans MS', cursive">x</p>`, {"Comic Sans MS is not a Google Font"}},
 		{`<p style="font-family: Inter; font-weight: 950">x</p>`, {"Inter has no weight 950"}},
 		{`<p>Price <span style="font-size: 24px">$5</span></p>`, {"parts of a text can only differ"}},
-		{`<p>Status: <span style="background: #fee; padding: 2px 6px">late</span></p>`, {"placed on their own line", "sits beside elements"}},
+		{
+			`<p>Status: <span style="background: #fee; padding: 2px 6px">late</span></p>`,
+			{"placed on their own line", "sits beside elements"},
+		},
 		{`<img alt="x"><div>x</div>`, {"<img> needs a src"}},
 		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute URL"}},
 		{`<input placeholder="Email"><div>x</div>`, {"form controls are not supported"}},
@@ -931,8 +943,7 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 
 	testing.expectf(
 		t,
-		strings.contains(out, "text-transform: uppercase") &&
-		strings.contains(out, `>Later <b>today</b>`),
+		strings.contains(out, "text-transform: uppercase") && strings.contains(out, `>Later <b>today</b>`),
 		"get_html lost the transform: %s",
 		out,
 	)

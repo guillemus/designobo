@@ -155,34 +155,30 @@ state_changes :: proc(base: ^Document, after: Document, name: string) -> (map[st
 	}
 	ctx := Ctx{bt, at, &changes, name, ""}
 
-	walk(
-		base.root,
-		&ctx,
-		proc(n: Node, _: int, data: rawptr) -> bool {
-			c := (^Ctx)(data)
-			if c.problem != "" do return false
+	walk(base.root, &ctx, proc(n: Node, _: int, data: rawptr) -> bool {
+		c := (^Ctx)(data)
+		if c.problem != "" do return false
 
-			id := base_of(n).id
-			was := c.bt.nodes[id]
-			now, ok := c.at.nodes[id]
-			if !ok {
-				if !base_of(n).hidden do c.changes[id] = Change {
-					hidden = true,
-				}
-				return false
+		id := base_of(n).id
+		was := c.bt.nodes[id]
+		now, ok := c.at.nodes[id]
+		if !ok {
+			if !base_of(n).hidden do c.changes[id] = Change {
+				hidden = true,
 			}
+			return false
+		}
 
-			change, err := layer_change(c.bt, was, c.at, now, c.name)
-			if err != "" {
-				c.problem = err
-				return false
-			}
-			if !change_empty(change) do c.changes[id] = change
+		change, err := layer_change(c.bt, was, c.at, now, c.name)
+		if err != "" {
+			c.problem = err
+			return false
+		}
+		if !change_empty(change) do c.changes[id] = change
 
-			_, is_inst := n.(^Instance)
-			return !is_inst
-		},
-	)
+		_, is_inst := n.(^Instance)
+		return !is_inst
+	})
 
 	if ctx.problem != "" do return nil, ctx.problem
 

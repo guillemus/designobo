@@ -672,12 +672,12 @@ test_state_adds_layers_to_the_default_hidden :: proc(t: ^testing.T) {
 	ids := Ids{res.ids[0], res.ids[1]}
 
 	out, err := edit_state(doc, "open", &ids, proc(doc: Document, data: rawptr) -> (Document, string) {
-		ids := (^Ids)(data)
-		next, _, err := insert_html(doc, Into{parent_id = ids.list}, `<p data-name="Two">Two</p>`, nil)
-		if err != "" do return {}, err
-		next, _, err = replace_html(next, ids.go, `<p data-name="Go" data-to="open">Go</p>`, nil)
-		return next, err
-	})
+			ids := (^Ids)(data)
+			next, _, err := insert_html(doc, Into{parent_id = ids.list}, `<p data-name="Two">Two</p>`, nil)
+			if err != "" do return {}, err
+			next, _, err = replace_html(next, ids.go, `<p data-name="Go" data-to="open">Go</p>`, nil)
+			return next, err
+		})
 	ok_or_fail(t, err)
 
 	for doc in ([]Document{out, stored_again(t, out)}) {

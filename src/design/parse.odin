@@ -195,7 +195,13 @@ parse_content :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, dept
 				sc,
 				"",
 				"",
-				strings.concatenate({"the text \"", preview(plain_text(text), 30), "\" sits beside elements, so it has no layer of its own"}),
+				strings.concatenate(
+					{
+						"the text \"",
+						preview(plain_text(text), 30),
+						"\" sits beside elements, so it has no layer of its own",
+					},
+				),
 				"put it in its own element, such as a <span> or a <p>",
 			)
 			break
@@ -1420,7 +1426,12 @@ parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string
 	}
 	remap :: proc(n: ^Html_Node, shifts: []Tag_Shift) {
 		if n.type == .Element {
-			n.src = {at(shifts, n.src.start), at(shifts, n.src.open_end), at(shifts, n.src.close_start), at(shifts, n.src.end)}
+			n.src = {
+				at(shifts, n.src.start),
+				at(shifts, n.src.open_end),
+				at(shifts, n.src.close_start),
+				at(shifts, n.src.end),
+			}
 		}
 		for c := n.first_child; c != nil; c = c.next_sibling do remap(c, shifts)
 	}

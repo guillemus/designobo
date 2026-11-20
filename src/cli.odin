@@ -11,66 +11,13 @@ import d "design"
 // The agent CLI: `designobo ls 3` and friends read and edit the library the open app keeps, and
 // exit before any window opens. The app notices the writes and reloads.
 
-CLI_USAGE :: `designobo: design on an infinite canvas; with a command, read and edit the library
-(the open app updates live). Without one it opens the app.
-
-Frames are HTML designs with inline CSS (flex layout, px sizes). Each frame is also a component:
-other frames place it by name, <TaskRow done="true"/>. Ids come from ls and tree.
-A write with malformed HTML or CSS the canvas can't draw as written is rejected with what to fix;
-nothing is written until it is.
-
-  setup [-agents A,B]                   link designobo into ~/.local/bin and install the agent skill in
-                                        ~/.agents/skills; -agents also links it for claude-code, windsurf,
-                                        antigravity, amp, goose or kiro
-  projects                              list projects
-  new-project NAME                      create a project with one page
-  ls PROJECT                            pages, frames, states and open comments
-  pages PROJECT                         pages in order, with how many frames each holds
-  pages new PROJECT NAME [-at N]        add a page, last unless -at puts it Nth; prints its id
-  pages rename PAGE NAME                rename a page
-  pages move PAGE N                     put a page Nth in its project (1 is first)
-  pages delete PAGE [-force]            delete a page; one with frames needs -force, and its
-                                        frames go with it. A project keeps at least one page
-  tree FRAME [-node ID] [-depth N]      the layer tree with node ids (depth 3 by default)
-  html FRAME [-node ID]                 a frame or layer as HTML
-  new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS]
-                                        add an empty frame (1440x900 by default), prints its id
-  write FRAME [-into ID [-index N] | -before ID | -after ID | -replace ID] [-state S] [HTML|-]
-                                        add HTML into the frame (its end by default); - or no
-                                        HTML reads it from stdin
-  styles FRAME ID[,ID...] CSS [-state S]
-                                        set styles, e.g. 'padding: 24px; background: #fff';
-                                        an empty value ('padding:') removes one
-  text FRAME ID TEXT [-state S]         set a text layer's content
-  rename FRAME ID NAME                  rename a layer (the root renames the frame)
-  delete FRAME ID[,ID...] [-state S]    delete layers
-  delete-frame FRAME                    delete a frame
-  move-frame FRAME PAGE [-x X] [-y Y]   move a frame to another page of its project (right of
-                                        what's there unless -x, -y)
-  add-font FILE...                      install font files (TTF, OTF) for every project; prints
-                                        each family, then usable in font-family
-  add-image PAGE FILE [-x X] [-y Y] [-w W] [-name NAME]
-                                        put an image on a page as its own frame (beside the
-                                        designs, as a reference), prints its id
-  add-state FRAME NAME [-from S]        add a state (loading, hover, variant=danger), copied from S
-  comments PROJECT [-all]               comments pinned for you (open ones unless -all)
-  resolve COMMENT NOTE                  resolve a comment, saying what you did
-  screenshot FRAME [-state S] [-o FILE] render a frame to PNG (prints the path)
-
-The library is $DESIGNOBO_DB; else tmp/dev.db when run from a checkout's build/; else
-~/Library/Application Support/Designobo/library.db. designobo app PATH opens the app on the
-library at PATH.
-`
-
 cli_main :: proc() -> int {
-	cmd := os.args[1]
-	if cmd == "help" || cmd == "-h" || cmd == "--help" {
-		fmt.print(CLI_USAGE)
-		return 0
-	}
-	if cmd == "setup" do return cli_setup(os.args[2:])
+	cmd, rest := os.args[1], os.args[2:]
+	if cmd == "help" || cmd == "-h" || cmd == "--help" do return cli_help(strings.join(rest, " "))
+	if topic, ok := cli_help_topic(cmd, rest); ok do return cli_help(topic)
+	if cmd == "setup" do return cli_setup(rest)
 
-	if err := cli_run(cmd, os.args[2:]); err != "" {
+	if err := cli_run(cmd, rest); err != "" {
 		fmt.eprintln("designobo:", err)
 		return 1
 	}
@@ -115,11 +62,6 @@ cli_parse :: proc(raw: []string, bools: ..string) -> (a: Cli_Args, err: string) 
 	return a, ""
 }
 
-cli_need :: proc(a: Cli_Args, n: int, what: string) -> string {
-	if len(a.pos) < n do return fmt.aprintf("usage: %s", what)
-	return ""
-}
-
 cli_id :: proc(a: Cli_Args, i: int) -> (i64, string) {
 	v, ok := strconv.parse_i64_of_base(a.pos[i], 10)
 	if !ok do return 0, fmt.aprintf("%q is not an id", a.pos[i])
@@ -146,7 +88,10 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 			cmd, raw = strings.concatenate({"pages ", raw[0]}), raw[1:]
 		case:
 			if _, ok := strconv.parse_i64_of_base(raw[0], 10); !ok && !strings.has_prefix(raw[0], "-") {
-				return fmt.aprintf("unknown pages command %q: pages PROJECT lists them, then pages new, rename, move or delete", raw[0])
+				return fmt.aprintf(
+					"unknown pages command %q: pages PROJECT lists them, then pages new, rename, move or delete",
+					raw[0],
+				)
 			}
 		}
 	}
@@ -223,17 +168,17 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return cli_projects()
 
 	case "new-project":
-		if err = cli_need(a, 1, "new-project NAME"); err != "" do return err
+		if err = cli_need(a, 1, "new-project"); err != "" do return err
 		return cli_new_project(cli_join(a.pos[:]))
 
 	case "ls":
-		if err = cli_need(a, 1, "ls PROJECT"); err != "" do return err
+		if err = cli_need(a, 1, "ls"); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		return cli_ls(id)
 
 	case "pages":
-		if err = cli_need(a, 1, "pages PROJECT"); err != "" do return err
+		if err = cli_need(a, 1, "pages"); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		return cli_pages(id)
@@ -242,7 +187,7 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return cli_new_page(a)
 
 	case "pages rename":
-		if err = cli_need(a, 2, "pages rename PAGE NAME"); err != "" do return err
+		if err = cli_need(a, 2, "pages rename"); err != "" do return err
 		page, pid, perr := cli_page(a, 0)
 		if perr != "" do return perr
 
@@ -262,13 +207,13 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return cli_move_frame(a)
 
 	case "comments":
-		if err = cli_need(a, 1, "comments PROJECT [-all]"); err != "" do return err
+		if err = cli_need(a, 1, "comments"); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		return cli_comments(id, a.flags["all"] != "")
 
 	case "resolve":
-		if err = cli_need(a, 2, "resolve COMMENT NOTE"); err != "" do return err
+		if err = cli_need(a, 2, "resolve"); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 
@@ -279,7 +224,7 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return cli_new_frame(a)
 
 	case "delete-frame":
-		if err = cli_need(a, 1, "delete-frame FRAME"); err != "" do return err
+		if err = cli_need(a, 1, "delete-frame"); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		return cli_delete_frame(id)
@@ -288,7 +233,7 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return cli_add_image(a)
 
 	case "add-font":
-		if err = cli_need(a, 1, "add-font FILE..."); err != "" do return err
+		if err = cli_need(a, 1, "add-font"); err != "" do return err
 
 		for path in a.pos {
 			bytes, rerr := os.read_entire_file(path, context.allocator)
@@ -305,7 +250,7 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return cli_screenshot(a)
 
 	case "tree", "html", "write", "styles", "text", "rename", "delete", "add-state":
-		if err = cli_need(a, 1, fmt.aprintf("%s FRAME ...", cmd)); err != "" do return err
+		if err = cli_need(a, 1, cmd); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
 		p, f, perr := designs_of_frame(id)
@@ -318,7 +263,10 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 cli_open :: proc() -> string {
 	path := db.path()
 	if path != ":memory:" && !os.exists(path) {
-		return fmt.aprintf("no library at %s: open the Designobo app once to create it (mise run seed for tmp/dev.db), or set DESIGNOBO_DB", path)
+		return fmt.aprintf(
+			"no library at %s: open the Designobo app once to create it (mise run seed for tmp/dev.db), or set DESIGNOBO_DB",
+			path,
+		)
 	}
 	if !db.open(busy_ms = 5000) do return "can't open the library"
 	load_custom_fonts()
@@ -372,7 +320,7 @@ cli_place :: proc(s: string, what: string) -> (int, string) {
 }
 
 cli_new_page :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "pages new PROJECT NAME [-at N]"); err != "" do return err
+	if err := cli_need(a, 2, "pages new"); err != "" do return err
 
 	project, err := cli_id(a, 0)
 	if err != "" do return err
@@ -395,7 +343,7 @@ cli_new_page :: proc(a: Cli_Args) -> string {
 }
 
 cli_move_page :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "pages move PAGE N"); err != "" do return err
+	if err := cli_need(a, 2, "pages move"); err != "" do return err
 
 	page, project, err := cli_page(a, 0)
 	if err != "" do return err
@@ -409,7 +357,7 @@ cli_move_page :: proc(a: Cli_Args) -> string {
 }
 
 cli_delete_page :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "pages delete PAGE [-force]"); err != "" do return err
+	if err := cli_need(a, 1, "pages delete"); err != "" do return err
 
 	page, project, err := cli_page(a, 0)
 	if err != "" do return err
@@ -499,7 +447,7 @@ frame_size_text :: proc(doc: d.Document) -> string {
 }
 
 cli_new_frame :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "new-frame PAGE NAME [-w W] [-h H] [-x X] [-y Y] [-styles CSS]"); err != "" do return err
+	if err := cli_need(a, 2, "new-frame"); err != "" do return err
 
 	page, err := cli_id(a, 0)
 	if err != "" do return err
@@ -541,7 +489,7 @@ cli_new_frame :: proc(a: Cli_Args) -> string {
 }
 
 cli_add_image :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "add-image PAGE FILE [-x X] [-y Y] [-w W] [-name NAME]"); err != "" do return err
+	if err := cli_need(a, 2, "add-image"); err != "" do return err
 
 	page, err := cli_id(a, 0)
 	if err != "" do return err
@@ -628,7 +576,7 @@ cli_delete_frame :: proc(id: i64) -> string {
 }
 
 cli_move_frame :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "move-frame FRAME PAGE [-x X] [-y Y]"); err != "" do return err
+	if err := cli_need(a, 2, "move-frame"); err != "" do return err
 
 	id, err := cli_id(a, 0)
 	if err != "" do return err
@@ -748,28 +696,28 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 		return ""
 
 	case "styles":
-		if err := cli_need(a, 3, "styles FRAME ID[,ID...] CSS"); err != "" do return err
+		if err := cli_need(a, 3, "styles"); err != "" do return err
 		if len(parse_styles(cli_join(a.pos[2:]))) == 0 do return "styles are CSS declarations, such as 'padding: 24px; background: #fff'"
 
 		e.ids = root_ids(f, strings.split(a.pos[1], ","))
 		return cli_edit(&e, state)
 
 	case "text":
-		if err := cli_need(a, 3, "text FRAME ID TEXT"); err != "" do return err
+		if err := cli_need(a, 3, "text"); err != "" do return err
 		return cli_edit(&e, state)
 
 	case "rename":
-		if err := cli_need(a, 3, "rename FRAME ID NAME"); err != "" do return err
+		if err := cli_need(a, 3, "rename"); err != "" do return err
 		e.node, e.name = root_ids(f, a.pos[1:2])[0], cli_join(a.pos[2:])
 		if e.node == f.doc.root.id do f.name = strings.trim_space(e.name)
 		return cli_edit(&e, state)
 
 	case "delete":
-		if err := cli_need(a, 2, "delete FRAME ID[,ID...]"); err != "" do return err
+		if err := cli_need(a, 2, "delete"); err != "" do return err
 		return cli_edit(&e, state)
 
 	case "add-state":
-		if err := cli_need(a, 2, "add-state FRAME NAME [-from S]"); err != "" do return err
+		if err := cli_need(a, 2, "add-state"); err != "" do return err
 
 		doc, err := d.add_state(f.doc, cli_join(a.pos[1:]), a.flags["from"])
 		if err != "" do return err
@@ -901,7 +849,7 @@ cli_ago :: proc(t: i64) -> string {
 // cli_screenshot runs this binary again as the app, hidden, to draw the frame alone as the
 // canvas does.
 cli_screenshot :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "screenshot FRAME [-state S] [-o FILE]"); err != "" do return err
+	if err := cli_need(a, 1, "screenshot"); err != "" do return err
 
 	id, err := cli_id(a, 0)
 	if err != "" do return err

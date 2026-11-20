@@ -124,7 +124,13 @@ stored_with_file_id :: proc(s: Stored_Frame, file_id: i64) -> (Stored_Frame, str
 	for row, k in s.changes {
 		value := row.value
 		if row.kind == "child" do value = id_in_file(row.value, file_id)
-		out.changes[k] = {strings.clone(row.owner), id_in_file(row.layer, file_id), strings.clone(row.kind), strings.clone(row.key), strings.clone(value)}
+		out.changes[k] = {
+			strings.clone(row.owner),
+			id_in_file(row.layer, file_id),
+			strings.clone(row.kind),
+			strings.clone(row.key),
+			strings.clone(value),
+		}
 	}
 
 	return out, ""

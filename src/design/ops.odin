@@ -48,7 +48,16 @@ Copied :: struct {
 
 // new_document creates a frame for a file that already exists; every node id carries the file
 // id. Styles are CSS as in update_styles; width and height default to 1440×900.
-new_document :: proc(file_id: i64, name: string, styles: Styles, lib: ^Library = nil) -> (Document, [dynamic]Warning, string) {
+new_document :: proc(
+	file_id: i64,
+	name: string,
+	styles: Styles,
+	lib: ^Library = nil,
+) -> (
+	Document,
+	[dynamic]Warning,
+	string,
+) {
 	if file_id <= 0 do return {}, nil, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
 	name := clean_name(name)
@@ -803,7 +812,12 @@ set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic
 	ws := new(Warnings)
 	probe := new(Text)
 	if perr := parse_rich_text(content, probe, root_inherited(), Scope{ws = ws, element = node_id}); perr != "" do return {}, nil, perr
-	out, fresh, err := source_content(doc, node_id, content, needs_pre_wrap(plain_text(probe)) || strings.contains(plain_text(probe), "\n"))
+	out, fresh, err := source_content(
+		doc,
+		node_id,
+		content,
+		needs_pre_wrap(plain_text(probe)) || strings.contains(plain_text(probe), "\n"),
+	)
 	if err != "" do return {}, nil, err
 	return out, merge_warnings(warnings_result(ws), fresh), ""
 }

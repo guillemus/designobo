@@ -792,7 +792,10 @@ shelf_evict :: proc(tier: Tier, page, y: i32) {
 pic_evictable :: proc(s: ^Screen_Pics, tier: Tier) -> bool {
 	if !s.live do return true
 	if tier == .Base do return false
-	return s.pics[.Base].page >= 0 && (s.pics[.Detail].used < st.preview.prev_build || !pic_fits(s.pics[.Detail], s.need))
+	return(
+		s.pics[.Base].page >= 0 &&
+		(s.pics[.Detail].used < st.preview.prev_build || !pic_fits(s.pics[.Detail], s.need)) \
+	)
 }
 
 @(private = "file")

@@ -48,14 +48,14 @@ Read_State :: enum {
 }
 
 Designs :: struct {
-	project: i64,
-	frames:  [dynamic]^Design,
-	by_id:   map[i64]^Design,
-	lib:     d.Library,
+	project:  i64,
+	frames:   [dynamic]^Design,
+	by_id:    map[i64]^Design,
+	lib:      d.Library,
 	// alloc holds the designs and the documents read from them.
-	alloc:   runtime.Allocator,
-	reading: [dynamic]^Design,
-	rec:     ^Deps,
+	alloc:    runtime.Allocator,
+	reading:  [dynamic]^Design,
+	rec:      ^Deps,
 	names:    i64,
 	hold:     bool,
 	far_done: bool,

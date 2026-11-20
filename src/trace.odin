@@ -310,7 +310,9 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 	)
 	if app.screen == .Editor {
 		max_s, max_m, drawn, over := r.live_mag_stats()
-		trace_write(fmt.tprintf("mag\t%.3f\t%.5f\t%.4f\t%.4f\t%d\t%d\n", wall_ms(), r.st.cam.zoom, max_s, max_m, drawn, over))
+		trace_write(
+			fmt.tprintf("mag\t%.3f\t%.5f\t%.4f\t%.4f\t%d\t%d\n", wall_ms(), r.st.cam.zoom, max_s, max_m, drawn, over),
+		)
 	}
 	main_tid := prof.thread_id()
 	for z in prof.take(context.temp_allocator) {

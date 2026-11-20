@@ -1,7 +1,7 @@
 package renderer
 
-import "../prof"
 import ar "../arena"
+import "../prof"
 import "base:runtime"
 import "core:mem/virtual"
 import "core:sync"

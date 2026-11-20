@@ -1937,7 +1937,13 @@ check_token :: proc(c: ^Html_Check, tok: Token, at, end: int, dup_attr: string) 
 
 		if html_is_void(tok.data) do return
 		if tok.type == .Self_Closing && !in_foreign && tok.data != "svg" && tok.data != "math" {
-			c.problem = fmt.aprintf("%s: <%s/> does not close itself in HTML; write <%s></%s>", html_where(c.src, at), tok.data, tok.data, tok.data)
+			c.problem = fmt.aprintf(
+				"%s: <%s/> does not close itself in HTML; write <%s></%s>",
+				html_where(c.src, at),
+				tok.data,
+				tok.data,
+				tok.data,
+			)
 			return
 		}
 		if tok.type == .Self_Closing do return
@@ -1945,11 +1951,21 @@ check_token :: proc(c: ^Html_Check, tok: Token, at, end: int, dup_attr: string) 
 
 	case .End_Tag:
 		if html_is_void(tok.data) {
-			c.problem = fmt.aprintf("%s: </%s> closes nothing: <%s> has no end tag", html_where(c.src, at), tok.data, tok.data)
+			c.problem = fmt.aprintf(
+				"%s: </%s> closes nothing: <%s> has no end tag",
+				html_where(c.src, at),
+				tok.data,
+				tok.data,
+			)
 			return
 		}
 		if len(c.open) == 0 {
-			c.problem = fmt.aprintf("%s: </%s> closes nothing: no <%s> is open", html_where(c.src, at), tok.data, tok.data)
+			c.problem = fmt.aprintf(
+				"%s: </%s> closes nothing: no <%s> is open",
+				html_where(c.src, at),
+				tok.data,
+				tok.data,
+			)
 			return
 		}
 		last := &c.written[c.open[len(c.open) - 1]]
@@ -1960,7 +1976,14 @@ check_token :: proc(c: ^Html_Check, tok: Token, at, end: int, dup_attr: string) 
 		}
 		for o in c.open {
 			if strings.equal_fold(c.written[o].tag, tok.data) {
-				c.problem = fmt.aprintf("%s: </%s> comes while <%s> (%s) is still open; close the <%s> first", html_where(c.src, at), tok.data, last.tag, html_where(c.src, last.src.start), last.tag)
+				c.problem = fmt.aprintf(
+					"%s: </%s> comes while <%s> (%s) is still open; close the <%s> first",
+					html_where(c.src, at),
+					tok.data,
+					last.tag,
+					html_where(c.src, last.src.start),
+					last.tag,
+				)
 				return
 			}
 		}
@@ -2001,7 +2024,10 @@ check_end :: proc(c: ^Html_Check, nodes: []^Html_Node) -> string {
 		)
 	}
 	if len(built) > len(c.written) {
-		return fmt.aprintf("the HTML parser added <%s>, which is not written; write the full structure", built[len(c.written)].node.data)
+		return fmt.aprintf(
+			"the HTML parser added <%s>, which is not written; write the full structure",
+			built[len(c.written)].node.data,
+		)
 	}
 	return ""
 }

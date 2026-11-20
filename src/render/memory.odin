@@ -41,7 +41,15 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"gpu", "atlas pass instances", host.atlas_cap, 1})
 	append(out, Mem_Line{"gpu", "curve storage", host.storage_cap[0] + host.storage_cap[1], 2})
 	append(out, Mem_Line{"gpu", "upload transfer", host.transfer_cap, 1})
-	append(out, Mem_Line{"gpu", "direct upload transfer", host.direct != nil ? host.direct_cap : 0, host.direct != nil ? 1 : 0})
+	append(
+		out,
+		Mem_Line {
+			"gpu",
+			"direct upload transfer",
+			host.direct != nil ? host.direct_cap : 0,
+			host.direct != nil ? 1 : 0,
+		},
+	)
 	live_bytes, live_entries := live_memory()
 	append(out, Mem_Line{"gpu", "live screen instances", live_bytes, live_entries})
 	pages(out, &seen, "glyph atlas", &st.atlas.shelf)

@@ -360,7 +360,13 @@ resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Sco
 			continue
 		}
 
-		warn(sc, d.prop, d.value, "CSS variables aren't supported yet", "write the value itself, such as #111111 or 16px")
+		warn(
+			sc,
+			d.prop,
+			d.value,
+			"CSS variables aren't supported yet",
+			"write the value itself, such as #111111 or 16px",
+		)
 		value, _, ok := substitute_vars(d.value)
 		if ok do append_math(out, Decl{d.prop, value}, vp)
 	}

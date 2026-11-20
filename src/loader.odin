@@ -365,19 +365,19 @@ index_release :: proc(index: ^Frame_Index) {
 	index.refs -= 1
 	if index.refs > 0 do return
 	r.bury_call(proc(data: rawptr) {
-		index := (^Frame_Index)(data)
-		ar.destroy(&index.arena)
-		free(index, runtime.heap_allocator())
-	}, index)
+			index := (^Frame_Index)(data)
+			ar.destroy(&index.arena)
+			free(index, runtime.heap_allocator())
+		}, index)
 }
 
 @(private = "file")
 parsed_free :: proc(p: ^Parsed) {
 	r.bury_call(proc(data: rawptr) {
-		p := (^Parsed)(data)
-		ar.destroy(&p.arena)
-		free(p, runtime.heap_allocator())
-	}, p)
+			p := (^Parsed)(data)
+			ar.destroy(&p.arena)
+			free(p, runtime.heap_allocator())
+		}, p)
 }
 
 @(private = "file")

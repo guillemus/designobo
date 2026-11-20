@@ -801,7 +801,8 @@ tx_commit :: proc() {
 		case f == nil && s.exists:
 			append(&gone, s.id)
 
-		case f != nil && (f.edited || !s.exists || f.name != s.name || f.x != s.x || f.y != s.y || f.position != s.position):
+		case f != nil &&
+		     (f.edited || !s.exists || f.name != s.name || f.x != s.x || f.y != s.y || f.position != s.position):
 			append(&changed, f)
 
 		case:
