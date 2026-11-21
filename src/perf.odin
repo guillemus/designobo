@@ -71,8 +71,6 @@ memory_lines :: proc(lines: ^[dynamic]r.Mem_Line, allocator: runtime.Allocator) 
 	}
 	arena(lines, "designs arena", &app.designs_arena)
 	if app.views_arena != nil do arena(lines, "views arena", app.views_arena)
-	arena(lines, "states arena", &app.states_arena)
-	arena(lines, "shown arena", &app.shown_arena)
 	append(lines, r.Mem_Line{"process", "footprint", int(prof.footprint()), 0})
 	for &l in lines {
 		l.area = strings.clone(l.area, allocator)

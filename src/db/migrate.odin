@@ -7,7 +7,7 @@ import "core:fmt"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS, NO_COMMENTS}
+migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS, NO_COMMENTS, NO_STATES}
 
 @(private)
 NO_CASCADES :: `
@@ -148,6 +148,12 @@ BOARDS :: `
 
 @(private)
 NO_COMMENTS :: `DROP TABLE comments`
+
+@(private)
+NO_STATES :: `
+	DROP TABLE state_changes;
+	DROP TABLE states;
+`
 
 @(private)
 steps: []string = migrations[:]

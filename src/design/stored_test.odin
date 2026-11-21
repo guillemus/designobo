@@ -19,7 +19,6 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 		"Button",
 		nil,
 		`<div data-slot="icon" style="display: flex"></div><span data-prop="label">Go</span>`,
-		State_Styles{"variant=primary" = {"Button" = S("background", "#ff0000")}},
 	)
 
 	page := lib_frame(
@@ -28,7 +27,7 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 		70,
 		"Page",
 		nil,
-		`<Button variant="primary" label="Save"><svg slot="icon" width="10" height="10"></svg></Button>`,
+		`<Button label="Save"><svg slot="icon" width="10" height="10"></svg></Button>`,
 	)
 
 	s, err := store_frame(page, &l.lib)
@@ -60,7 +59,7 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 		name = "Primary action",
 		doc  = bare,
 	}
-	read(t, s, l, "its component losing its prop, state and slot")
+	read(t, s, l, "its component losing its prop and slot")
 
 	delete_key(&l.frames, 60)
 	doc := read(t, s, l, "deleting its component")
@@ -75,27 +74,6 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 	)
 }
 
-// A frame moved to another file keeps its states on its own layers.
-@(test)
-test_with_file_id_moves_states :: proc(t: ^testing.T) {
-	l := new_lib()
-	doc := lib_frame(
-		t,
-		l,
-		60,
-		"Card",
-		nil,
-		`<p data-name="Title">Hi</p>`,
-		State_Styles{"hover" = {"Title" = S("color", "#ff0000")}},
-	)
-
-	moved, err := with_file_id(doc, 61)
-	ok_or_fail(t, err)
-	_, has := moved.states[0].changes["61-1"]
-	testing.expectf(t, has, "the state still changes %v", sorted_keys(moved.states[0].changes))
-	ok_or_fail(t, validate(moved))
-}
-
 @(test)
 test_stored_with_file_id_matches_with_file_id :: proc(t: ^testing.T) {
 	l := new_lib()
@@ -106,7 +84,6 @@ test_stored_with_file_id_matches_with_file_id :: proc(t: ^testing.T) {
 		"Card",
 		nil,
 		`<p data-name="Title">id="60-1" <b>Hi</b></p><div data-name="Box" title='a id="60-2"'></div>`,
-		State_Styles{"hover" = {"Title" = S("color", "#ff0000")}},
 	)
 
 	s, err := store_frame(doc, &l.lib)
@@ -131,6 +108,4 @@ test_stored_with_file_id_matches_with_file_id :: proc(t: ^testing.T) {
 		got.html,
 		want.html,
 	)
-	testing.expectf(t, len(got.changes) == len(want.changes), "states differ: %v want %v", got.changes, want.changes)
-	for c, i in want.changes do testing.expectf(t, got.changes[i] == c, "state row %d is %v, want %v", i, got.changes[i], c)
 }

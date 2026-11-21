@@ -427,7 +427,7 @@ style_stroke :: proc(st: ^Style, current: Color, sc: Scope) -> Maybe(Stroke) {
 		return stroke
 	}
 
-	// A styled border with no width yet keeps its colour and style for a state to give it one.
+	// A styled border with no width yet keeps its colour and style for a later style to give it one.
 	if styled && !border_visible(st.outline) {
 		for side, i in st.border {
 			if border_has_style(side) do return Stroke{color = colors[i], style = stroke_style(side.style, "border-style", sc)}

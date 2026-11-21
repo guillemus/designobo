@@ -60,10 +60,9 @@ editor() {
 
 	# Reopened: the app comes back to the last project, and the edits are in the file.
 	DESIGNOBO_DO="idle;state;home;state;open:Fidelity loop;page:Main;idle;select:103-0;state;layers;
-	open:Astryx;frame:Button=variant=destructive;idle;state;shot:$out/state.png" $app >"$out/reopen.log" 2>&1
+	open:Astryx;frame:Button;idle;state;shot:$out/state.png" $app >"$out/reopen.log" 2>&1
 	log=$out/reopen.log
 	expect "$log" 'at project "Untitled project"' "the app reopens the last project"
-	expect "$log" 'shows state "variant=destructive"' "a frame shows one of its states"
 	expect "$log" 'at dashboard, 11 projects' "the new project was saved"
 	expect "$log" '103-0 at -1280,-846' "the move was saved"
 	expect "$log" '"Hello from the desktop" (text)' "the text edit was saved"
@@ -86,7 +85,7 @@ editor() {
 	expect "$log" '>Hello from the desktop</p>' "the edited text is stored as typed"
 	expect "$log" 'wrote ' "the CLI writes HTML into a new frame"
 	expect "$log" "$out/agent.png" "the CLI draws the frame"
-	DESIGNOBO_DO="open:Fidelity loop;page:Main;idle;state;frame:Agent card;layers" $app >"$out/agent.log" 2>&1
+	DESIGNOBO_DO="open:Fidelity loop;page:Main;idle;state;frame:Agent card;key:shift+2;idle;layers" $app >"$out/agent.log" 2>&1
 	log=$out/agent.log
 	expect "$log" '5 frames' "the app shows the agent's frame"
 	expect "$log" '"Made by an agent" (text)' "with what the agent wrote"

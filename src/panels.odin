@@ -21,7 +21,6 @@ Layer_Row :: struct {
 	id, name, icon: string,
 	depth:          int,
 	kids:           bool,
-	states:         bool,
 }
 
 Row_Ref :: struct {
@@ -49,7 +48,6 @@ Panels :: struct {
 	sel_seen_mem:    Swap,
 	page_menu:       i64,
 	renaming:        bool, // the project name in the sidebar is a field
-	controls_hidden: bool, // the frames' controls (states.odin), hidden by the viewer
 	sidebar_w:       f32, // dragged by its edge, like the web app's split
 	pages_h:         f32,
 	resizing:        int, // 1 the sidebar's width, 2 the pages' height
@@ -589,7 +587,7 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 	if ref.node < 0 {
 		buf: [32]u8
 		id := strings.clone(frame_key_buf(buf[:], f.id), frame_alloc())
-		return {id, f.name, "frame", 0, frame_has_children(f, id), f.id in app.states}, true
+		return {id, f.name, "frame", 0, frame_has_children(f, id)}, true
 	}
 
 	if ref.slot >= len(r.st.frames) do return {}, false
@@ -597,7 +595,7 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 	if ref.node >= len(fr.nodes) do return {}, false
 	n := &fr.nodes[ref.node]
 	kids := n.end > u32(ref.node) + 1
-	return {r.str_get(fr, n.id), r.layer_name(fr, n), r.layer_icon(fr, ref.node), ref.depth, kids, false}, true
+	return {r.str_get(fr, n.id), r.layer_name(fr, n), r.layer_icon(fr, ref.node), ref.depth, kids}, true
 }
 
 layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
@@ -661,10 +659,8 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 	}
 }
 
-// The web app's layer icons: a frame with states is a component.
+// The web app's layer icons.
 layer_icon :: proc(row: Layer_Row) -> (ui.Icon, Color) {
-	if row.states do return .Component, theme.COMPONENT
-
 	switch row.icon {
 	case "frame":
 		return .Frame, theme.MUTED
@@ -771,7 +767,6 @@ canvas_controls :: proc() {
 
 	tool_bar()
 	zoom_control()
-	states_panel()
 }
 
 set_focus :: proc(on: bool) {

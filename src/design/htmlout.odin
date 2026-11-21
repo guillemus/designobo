@@ -139,8 +139,7 @@ mark_attrs :: proc(n: Node) -> string {
 	return strings.to_string(s)
 }
 
-// writer_instance writes an instance compactly: its component's tag, state, props and slot
-// content.
+// writer_instance writes an instance compactly: its component's tag, props and slot content.
 writer_instance :: proc(w: ^Html_Writer, inst: ^Instance, ctx: Parent_Ctx, indent: int, extra: string) {
 	s := &w.s
 	tag, of, named := "Component", root_id(inst.component), false
@@ -155,10 +154,6 @@ writer_instance :: proc(w: ^Html_Writer, inst: ^Instance, ctx: Parent_Ctx, inden
 	strings.write_string(&attrs, extra)
 	if of != "" do strings.write_string(&attrs, strings.concatenate({` of="`, of, `"`}))
 
-	for pick in strings.fields(inst.state) {
-		axis, value := state_axis(pick)
-		strings.write_string(&attrs, strings.concatenate({" ", axis, `="`, escape_attr(value), `"`}))
-	}
 	for key in sorted_keys(inst.props) do strings.write_string(&attrs, strings.concatenate({" ", key, `="`, escape_attr(inst.props[key]), `"`}))
 
 	strings.write_string(&attrs, mark_attrs(inst))
@@ -326,8 +321,7 @@ css_of :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
 			}
 		}
 
-		layer, _ := split_state_id(v.id)
-		root := layer == root_id_of(layer)
+		root := v.id == root_id_of(v.id)
 
 		switch {
 		case v.clip && !root:

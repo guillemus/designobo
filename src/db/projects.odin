@@ -128,12 +128,6 @@ set_cover :: proc(project, frame: i64) {
 }
 
 delete_project :: proc(id: i64) {
-	delete_changes :: `
-		DELETE FROM state_changes
-		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
-	delete_states :: `
-		DELETE FROM states
-		WHERE frame IN (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = ?)`
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page IN (SELECT id FROM pages WHERE project = ?)`
@@ -151,8 +145,6 @@ delete_project :: proc(id: i64) {
 		WHERE id = ?`
 
 	begin()
-	exec(delete_changes, id)
-	exec(delete_states, id)
 	exec(delete_frames, id)
 	exec(delete_arrows, id)
 	exec(delete_pages, id)

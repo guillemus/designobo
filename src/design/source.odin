@@ -11,16 +11,7 @@ import "core:strings"
 // document is always what its source says.
 
 // load_source reads a frame's source, with the warnings reading it gave.
-load_source :: proc(
-	source: string,
-	next_id: int,
-	states: [dynamic]State,
-	lib: ^Library,
-) -> (
-	Document,
-	[dynamic]Warning,
-	string,
-) {
+load_source :: proc(source: string, next_id: int, lib: ^Library) -> (Document, [dynamic]Warning, string) {
 	fragment, err := parse_source(source, lib)
 	if err != "" do return {}, nil, fmt.aprintf("%s: %s", ERR_INVALID, err)
 
@@ -60,10 +51,9 @@ load_source :: proc(
 	if white do styles["background-color"] = "#ffffff"
 	for d in own do styles[d.prop] = d.value
 	if len(styles) > 0 {
-		styled, res, serr := tree_update_styles(doc, {root.id}, styles)
+		ws, serr := style_root(&doc, styles)
 		if serr != "" do return {}, nil, serr
-		doc = styled
-		append(&out, ..res.warnings[:])
+		append(&out, ..ws[:])
 	}
 	doc.root.at = el.src
 
@@ -81,7 +71,6 @@ load_source :: proc(
 	append(&doc.root.children, ..nodes[:])
 	append(&out, ..warnings_result(ws)[:])
 
-	doc.states = states
 	if err := validate(doc); err != "" do return {}, nil, err
 
 	doc.source = source
@@ -89,10 +78,50 @@ load_source :: proc(
 	return doc, out, ""
 }
 
-// reload reads source as doc's frame, with doc's states. Warnings are the ones doc
-// did not have.
+// style_root gives a frame's root the styles its element writes, by the rules a frame keeps.
+style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string) {
+	updates, err := style_updates(styles)
+	if err != "" do return nil, err
+
+	old := doc.root
+	ws := new(Warnings)
+	sc := node_scope(ws, old)
+	ctx := root_parent_ctx(doc)
+
+	kept: [dynamic]Style_Update
+	for u in updates {
+		if u.prop == "display" && lower(strings.trim_space(u.value)) == "none" {
+			warn(sc, "display", "none", "the frame itself cannot be hidden", "")
+			continue
+		}
+		append(&kept, u)
+	}
+
+	merged := merge_decls(expand(css_of(old, ctx)[:], discard_scope())[:], kept[:], false, sc)
+	style := compute_style("div", merged[:], ctx, sc)
+	if style.ellipsis do check_ellipsis(&style, false, sc)
+
+	root := new(Box)
+	root.base = Base {
+		id   = old.id,
+		name = old.name,
+		w    = SIZE_HUG,
+		h    = SIZE_HUG,
+	}
+	apply_box(&style, root, ctx, sc)
+
+	set: [dynamic]Decl
+	for u in kept do if u.value != "" do append(&set, Decl{u.prop, u.value})
+	warn_inert(root, set[:], sc, true)
+
+	doc.hug_w, doc.hug_h = root_hug(kept[:], doc.hug_w, doc.hug_h)
+	doc.root, _ = rebuild_root(old, root, sc, doc.hug_w, doc.hug_h, style.visible)
+	return warnings_result(ws), ""
+}
+
+// reload reads source as doc's frame. Warnings are the ones doc did not have.
 reload :: proc(doc: Document, source: string, next_id: int) -> (Document, [dynamic]Warning, string) {
-	out, ws, err := load_source(source, next_id, clone_states(doc.states[:]), doc.lib)
+	out, ws, err := load_source(source, next_id, doc.lib)
 	if err != "" do return {}, nil, err
 	out.root.name = doc.root.name
 

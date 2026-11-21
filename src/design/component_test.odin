@@ -7,7 +7,7 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 
-// Components: frames placed as instances by name, with props, slots and states.
+// Components: frames placed as instances by name, with props and slots.
 
 GREEN :: Color{0, 255, 0, 255}
 
@@ -17,13 +17,7 @@ solid_color :: proc(f: Fill) -> (Color, bool) {
 }
 
 expand_lib :: proc(doc: Document, l: ^Test_Lib) -> Document {
-	return expand_state(doc, "", &l.lib)
-}
-
-must_state :: proc(t: ^testing.T, doc: Document, state: string, loc := #caller_location) -> Document {
-	out, err := state_document(doc, state)
-	ok_or_fail(t, err, loc)
-	return out
+	return expand_frame(doc, &l.lib)
 }
 
 insert_into :: proc(
@@ -67,140 +61,6 @@ test_instance_prop_shows_instance :: proc(t: ^testing.T) {
 	for v in all_nodes(expanded.root) {
 		if text, ok := v.node.(^Text); ok && text.text == "true" do testing.fail_now(t, "a show/hide prop on an instance became its text")
 	}
-}
-
-@(test)
-test_state_sizes_instances :: proc(t: ^testing.T) {
-	l := new_lib()
-	button := lib_frame(
-		t,
-		l,
-		50,
-		"Button",
-		S("width", "fit-content", "height", "32px", "padding", "0 12px"),
-		`<span data-prop="label">Go</span>`,
-	)
-
-	button = edit_in_state(t, button, "size=sm", &l.lib, Edit_Op{styles = S("height", "24px")})
-	l.frames[50] = Component {
-		file = 50,
-		name = "Button",
-		doc  = button,
-	}
-
-	screen := lib_frame(
-		t,
-		l,
-		51,
-		"Screen",
-		nil,
-		`<Button data-name="sm" size="sm"/><Button data-name="tall" size="sm" style="height: 40px"/><Button data-name="md"/>`,
-	)
-
-	expanded := expand_lib(screen, l)
-	Want :: struct {
-		name: string,
-		h:    f64,
-	}
-	for w in ([]Want{{"sm", 24}, {"tall", 40}, {"md", 32}}) {
-		h := base_of(node_named(t, expanded, w.name)).h
-		testing.expectf(t, h == fixed(w.h), "%s's height = %v, want %v", w.name, h, w.h)
-	}
-
-	testing.expect(t, base_of(node_named(t, expanded, "sm")).w.mode == .Hug, "sm should keep hugging")
-	testing.expect(
-		t,
-		expand_state(button, "size=sm", &l.lib).root.h == fixed(24),
-		"the state's card should be 24px tall",
-	)
-	testing.expect(
-		t,
-		must_state(t, button, "size=sm").root.h == fixed(24),
-		"the frame edited in its state should be 24px tall",
-	)
-}
-
-@(test)
-test_state_sets_nested_instance :: proc(t: ^testing.T) {
-	l := new_lib()
-	lib_frame(
-		t,
-		l,
-		60,
-		"Button",
-		S("background", "#ffffff"),
-		`<span data-prop="label">Go</span>`,
-		State_Styles{"variant=primary" = {"Button" = S("background", "#ff0000")}},
-	)
-
-	card := lib_frame(t, l, 61, "Plan card", nil, `<p>Pro</p><Button data-name="cta" label="Choose plan"/>`)
-	cta := id_named(t, card, "cta")
-
-	card = edit_in_state(
-		t,
-		card,
-		"featured",
-		&l.lib,
-		Edit_Op{id = cta, replace = `<Button data-name="cta" variant="primary" label="Choose plan"/>`},
-	)
-	l.frames[61] = Component {
-		file = 61,
-		name = "Plan card",
-		doc  = card,
-	}
-
-	summary, err := tree_summary(card, state_id(cta, "featured"), 0, &l.lib)
-	ok_or_fail(t, err)
-
-	testing.expectf(
-		t,
-		strings.contains(summary.instance, "variant: primary"),
-		"get_tree describes the featured state's button as %s",
-		summary.instance,
-	)
-
-	screen := lib_frame(
-		t,
-		l,
-		62,
-		"Screen",
-		nil,
-		`<PlanCard data-name="featured" state="featured"/>` + `<PlanCard data-name="plain"/>`,
-	)
-	expanded := expand_lib(screen, l)
-
-	fill :: proc(t: ^testing.T, doc: Document, name: string) -> Color {
-		for v in all_nodes(node_named(t, doc, name)) {
-			if b, ok := v.node.(^Box); ok && b.name == "cta" {
-				c, _ := solid_color(b.fill)
-				return c
-			}
-		}
-		return {}
-	}
-
-	testing.expectf(
-		t,
-		fill(t, expanded, "featured") == RED,
-		"the featured card's button is %v, want primary red",
-		fill(t, expanded, "featured"),
-	)
-
-	testing.expectf(
-		t,
-		fill(t, expanded, "plain") == WHITE,
-		"the default card's button is %v, want white",
-		fill(t, expanded, "plain"),
-	)
-
-	in_state := must_state(t, card, "featured")
-	h := must_html(t, in_state, in_state.root.id, &l.lib)
-	testing.expectf(
-		t,
-		strings.contains(h, `variant="primary"`),
-		"get_html in the state doesn't show the button's variant:\n%s",
-		h,
-	)
 }
 
 @(test)
@@ -324,41 +184,6 @@ test_slot_content_inherits_from_the_slot :: proc(t: ^testing.T) {
 	)
 }
 
-// A state that swaps an icon or a picture keeps the layer and changes what it draws.
-@(test)
-test_state_swaps_icon_and_image :: proc(t: ^testing.T) {
-	doc, res := insert_into(
-		t,
-		new_doc(t),
-		`<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>` +
-		`<img src="https://example.com/a.png" style="width: 32px; height: 32px">`,
-	)
-
-	doc = edit_in_state(
-		t,
-		doc,
-		"status=success",
-		nil,
-		Edit_Op {
-			id = res.ids[0],
-			replace = `<svg width="16" height="16" viewBox="0 0 16 16"><path d="M2 8l4 4 8-8"/></svg>`,
-		},
-		Edit_Op{id = res.ids[1], replace = `<img src="https://example.com/b.png" style="width: 32px; height: 32px">`},
-	)
-
-	in_state := must_state(t, doc, "status=success")
-	h := must_html(t, in_state, in_state.root.id)
-	testing.expectf(
-		t,
-		strings.contains(h, "M2 8l4 4 8-8") && !strings.contains(h, "circle"),
-		"the state kept the default icon:\n%s",
-		h,
-	)
-	testing.expectf(t, strings.contains(h, "b.png"), "the state kept the default picture:\n%s", h)
-	h = must_html(t, doc, doc.root.id)
-	testing.expectf(t, strings.contains(h, "circle") && strings.contains(h, "a.png"), "the default changed:\n%s", h)
-}
-
 // flex: 2 beside flex: 1 keeps its weight through storage and back to HTML.
 @(test)
 test_flex_grow_weights :: proc(t: ^testing.T) {
@@ -401,25 +226,25 @@ test_text_prop_true_warns :: proc(t: ^testing.T) {
 	testing.expectf(t, warned, "no warning for label=\"true\":\n%s", warning_lines(res.warnings[:]))
 }
 
-// A border with a style and colour but no width yet keeps them, so a state can give it a width,
-// as CSS does.
+// A border with a style and colour but no width yet keeps them, so a later style can give it a
+// width, as CSS does.
 @(test)
-test_state_widens_zero_border :: proc(t: ^testing.T) {
+test_border_width_widens_zero_border :: proc(t: ^testing.T) {
 	doc := new_doc(t)
 	doc, _ = must_style(t, doc, {doc.root.id}, S("border", "0 solid #ef4444"))
-	doc = edit_in_state(t, doc, "active", nil, Edit_Op{styles = S("border-width", "2px")})
+	doc, _ = must_style(t, doc, {doc.root.id}, S("border-width", "2px"))
 
-	stroke, ok := must_state(t, doc, "active").root.stroke.?
+	stroke, ok := doc.root.stroke.?
 	testing.expectf(
 		t,
 		ok && stroke.width == (Sides{2, 2, 2, 2}) && stroke.color == (Color{0xef, 0x44, 0x44, 255}),
-		"the state's border is %v, want 2px solid #ef4444",
+		"the border is %v, want 2px solid #ef4444",
 		stroke,
 	)
 }
 
-// display: none writes a hidden layer, as CSS lays it out without it, and a state shows it as it
-// was with any other display; update_styles hides with display: none too.
+// display: none writes a hidden layer, as CSS lays it out without it, and another display shows
+// it as it was; update_styles hides with display: none too.
 @(test)
 test_display_none_hides :: proc(t: ^testing.T) {
 	doc, res := insert_into(
@@ -442,38 +267,19 @@ test_display_none_hides :: proc(t: ^testing.T) {
 	}
 
 	label := id_named(t, doc, "Label")
-	doc = edit_in_state(
-		t,
-		doc,
-		"open",
-		nil,
-		Edit_Op{id = menu.id, styles = S("display", "flex")},
-		Edit_Op{id = label, styles = S("display", "none")},
-	)
-
-	open := must_state(t, doc, "open")
+	shown, _ := must_style(t, doc, {menu.id}, S("display", "flex"))
+	shown, _ = must_style(t, shown, {label}, S("display", "none"))
 	testing.expect(
 		t,
-		!base_of(node_named(t, open, "Menu")).hidden && base_of(node_named(t, open, "Label")).hidden,
-		"the open state should show the menu and hide the label",
+		!base_of(node_named(t, shown, "Menu")).hidden && base_of(node_named(t, shown, "Label")).hidden,
+		"display: flex should show the menu and display: none hide the label",
 	)
 
-	layout := box_named(t, open, "Menu").layout
+	layout := box_named(t, shown, "Menu").layout
 	testing.expectf(t, layout == .Column, "showing the menu made it layout %v, want the column it was", layout)
 
-	testing.expect(
-		t,
-		base_of(node_named(t, doc, "Menu")).hidden && !base_of(node_named(t, doc, "Label")).hidden,
-		"the default changed",
-	)
-
-	h := must_html(t, open, menu.id)
-	testing.expectf(
-		t,
-		strings.contains(h, "display: flex") && !strings.contains(h, "hidden"),
-		"the open state's menu reads\n%s",
-		h,
-	)
+	h := must_html(t, shown, menu.id)
+	testing.expectf(t, strings.contains(h, "display: flex") && !strings.contains(h, "hidden"), "the menu reads\n%s", h)
 }
 
 // A component's root clips its instances as overflow: hidden would, unless written overflow:
@@ -501,22 +307,6 @@ test_component_root_overflow_visible :: proc(t: ^testing.T) {
 	expanded := expand_lib(screen, l)
 	testing.expect(t, !box_named(t, expanded, "a").clip, "the field's instance clips its ring")
 	testing.expect(t, box_named(t, expanded, "b").clip, "a component without overflow: visible stopped clipping")
-}
-
-// A fit-content frame grows with what a state shows: its state cards and a frame with hidden
-// layers reach the renderer as hug, not as the size stored when it was last measured.
-@(test)
-test_fit_content_state_grows :: proc(t: ^testing.T) {
-	doc, _, err := new_document(9, "Select", S("width", "240px", "height", "fit-content", "padding", "8px"))
-	ok_or_fail(t, err)
-
-	doc, _ = insert_into(t, doc, `<p>Choose</p><div data-name="Menu" style="display: none; height: 160px"></div>`)
-	doc = edit_in_state(t, doc, "open", nil, Edit_Op{id = id_named(t, doc, "Menu"), styles = S("display", "flex")})
-
-	for state in ([]string{"", "open"}) {
-		h := expand_state(doc, state, nil).root.h
-		testing.expectf(t, h.mode == .Hug, "state %q reaches the renderer with height %v", state, h)
-	}
 }
 
 // A text with padding is a box around a text; colour and size set on that box reach its text,
@@ -551,86 +341,6 @@ test_text_box_takes_text_styles :: proc(t: ^testing.T) {
 	}
 }
 
-// Design systems size things by number (size=24), so an axis value may be one.
-@(test)
-test_numeric_state_value :: proc(t: ^testing.T) {
-	l := new_lib()
-	lib_frame(
-		t,
-		l,
-		70,
-		"Avatar",
-		S("width", "32px", "height", "32px"),
-		`<span data-prop="initials">AB</span>`,
-		State_Styles{"size=24" = {"Avatar" = S("width", "24px", "height", "24px")}},
-	)
-
-	screen := lib_frame(t, l, 71, "Screen", nil, `<Avatar data-name="small" size="24"/>`)
-	h := base_of(node_named(t, expand_lib(screen, l), "small")).h
-	testing.expectf(t, h == fixed(24), "the size=24 avatar is %v tall, want 24px", h)
-
-	err := parse_layer_id(state_id(id_named(t, screen, "small"), "size=24"))
-	testing.expect(t, err == "", err)
-}
-
-@(test)
-test_state_axes :: proc(t: ^testing.T) {
-	l := new_lib()
-	lib_frame(
-		t,
-		l,
-		10,
-		"Button",
-		nil,
-		`<div data-name="body" data-prop="label" style="padding: 8px; background: #ffffff">Go</div>`,
-		State_Styles {
-			"variant=destructive" = {"body" = S("background", "#ff0000")},
-			"size=sm" = {"body" = S("padding", "2px")},
-			"hover" = {"body" = S("background", "#00ff00")},
-		},
-	)
-
-	want :: "Button(state: default|hover, size: default|sm, variant: default|destructive, label)"
-	got := signature_string(signature_of(l.frames[10].doc), "Button")
-	testing.expectf(t, got == want, "signature = %s, want %s", got, want)
-
-	screen := lib_frame(t, l, 12, "Screen", nil, `<Button data-name="b" size="sm" variant="destructive"/>`)
-	inst, _ := instance_of(screen, id_named(t, screen, "b"))
-
-	testing.expectf(
-		t,
-		inst != nil && inst.state == "size=sm variant=destructive",
-		"instance state = %q, want the picks in the component's order",
-		inst.state,
-	)
-
-	body := children_of(node_named(t, expand_lib(screen, l), "b"))[0].(^Box)
-	fill, _ := solid_color(body.fill)
-	testing.expectf(
-		t,
-		fill == RED && body.padding == (Sides{2, 2, 2, 2}),
-		"body = fill %v padding %v, want destructive's red and sm's 2px",
-		body.fill,
-		body.padding,
-	)
-
-	h := must_html(t, screen, screen.root.id, &l.lib)
-	testing.expectf(
-		t,
-		strings.contains(h, `size="sm" variant="destructive"`),
-		"get_html doesn't write the axes back:\n%s",
-		h,
-	)
-
-	lines := state_collisions(l.frames[10].doc, "hover")
-	testing.expectf(
-		t,
-		len(lines) == 1 && strings.contains(lines[0], "background"),
-		"collisions = %q, want hover and variant=destructive on background",
-		lines,
-	)
-}
-
 @(test)
 test_hug_component :: proc(t: ^testing.T) {
 	l := new_lib()
@@ -661,35 +371,6 @@ test_hug_component :: proc(t: ^testing.T) {
 		decoded.hug_w,
 		h,
 	)
-}
-
-@(test)
-test_state_adds_layers_to_the_default_hidden :: proc(t: ^testing.T) {
-	doc, res := insert_into(t, new_doc(t), `<div data-name="List"><p>One</p></div><p data-name="Go">Go</p>`)
-	Ids :: struct {
-		list, go: string,
-	}
-	ids := Ids{res.ids[0], res.ids[1]}
-
-	out, err := edit_state(doc, "open", &ids, proc(doc: Document, data: rawptr) -> (Document, string) {
-			ids := (^Ids)(data)
-			next, _, err := insert_html(doc, Into{parent_id = ids.list}, `<p data-name="Two">Two</p>`, nil)
-			if err != "" do return {}, err
-			next, _, err = replace_html(next, ids.go, `<p data-name="Go" data-to="open">Go</p>`, nil)
-			return next, err
-		})
-	ok_or_fail(t, err)
-
-	for doc in ([]Document{out, stored_again(t, out)}) {
-		two := node_named(t, doc, "Two")
-		testing.expectf(t, base_of(two).hidden, "the default hides the layer the state added")
-		testing.expectf(t, base_of(node_named(t, doc, "Go")).to == "open", "the click goes to open in the default too")
-		testing.expectf(t, strings.contains(doc.source, "Two"), "the default's HTML has the layer:\n%s", doc.source)
-
-		open := must_state(t, doc, "open")
-		testing.expectf(t, !base_of(node_named(t, open, "Two")).hidden, "the state shows the layer it added")
-		testing.expectf(t, len(box_named(t, open, "List").children) == 2, "the layer joins the list")
-	}
 }
 
 @(test)

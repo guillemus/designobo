@@ -72,7 +72,7 @@ board_measure :: proc(b: ^Board) -> string {
 	}
 	if !fits do return ""
 
-	for f in b.changed do write_design(f, f.edited)
+	for f in b.changed do write_design(f)
 	db.commit()
 	defer db.begin()
 
@@ -1395,7 +1395,6 @@ cli_arrows :: proc(a: Cli_Args) -> string {
 
 View :: struct {
 	src:   ^Design,
-	state: string,
 	crop:  Maybe(Box),
 	scale: f64,
 	name:  string,
@@ -1423,10 +1422,9 @@ make_view :: proc(b: ^Board, v: View) -> (^Design, string) {
 	if serr != "" do return nil, serr
 
 	inner := fmt.aprintf(
-		`<%s of="%d-0"%s style="position: absolute; left: %spx; top: %spx%s"/>`,
+		`<%s of="%d-0" style="position: absolute; left: %spx; top: %spx%s"/>`,
 		d.component_tag(v.src.name),
 		v.src.id,
-		v.state != "" ? fmt.aprintf(` state="%s"`, v.state) : "",
 		d.css_format_float(-crop[0] * scale),
 		d.css_format_float(-crop[1] * scale),
 		scale != 1 ? fmt.aprintf("; transform: scale(%s); transform-origin: 0 0", d.css_format_float(scale)) : "",
@@ -1451,20 +1449,12 @@ unique_name :: proc(b: ^Board, name: string) -> string {
 	return out
 }
 
-view_source :: proc(b: ^Board, s: string) -> (src: ^Design, state: string, err: string) {
-	head, _, tail := strings.partition(s, "@")
-	id, ok := strconv.parse_i64(head)
-	if !ok do return nil, "", fmt.aprintf("%q is not a frame id (FRAME or FRAME@STATE)", s)
-	src = find_design(b.p, id)
-	if src == nil || !is_design(src) || !read_design(b.p, src) do return nil, "", fmt.aprintf("frame %d isn't a design in this project", id)
-	state = tail
-	if state == "default" do state = ""
-	if state != "" && !slice.contains(d.state_names(src.doc), state) {
-		names := d.state_names(src.doc)
-		if len(names) == 0 do return nil, "", fmt.aprintf("frame %d has no states (add-state adds one)", id)
-		return nil, "", fmt.aprintf("frame %d has no state %q; it has %s", id, state, strings.join(names, ", "))
-	}
-	return
+view_source :: proc(b: ^Board, s: string) -> (^Design, string) {
+	id, ok := strconv.parse_i64(s)
+	if !ok do return nil, fmt.aprintf("%q is not a frame id", s)
+	src := find_design(b.p, id)
+	if src == nil || !is_design(src) || !read_design(b.p, src) do return nil, fmt.aprintf("frame %d isn't a design in this project", id)
+	return src, ""
 }
 
 cli_crop :: proc(a: Cli_Args) -> (crop: Maybe(Box), scale: f64, err: string) {
@@ -1508,11 +1498,11 @@ cli_new_view :: proc(a: Cli_Args) -> string {
 	views := make([dynamic]View)
 	for s in strings.split(a.pos[1], ",") {
 		if s == "" do continue
-		src, state, verr := view_source(&b, s)
+		src, verr := view_source(&b, s)
 		if verr != "" do return verr
-		append(&views, View{src = src, state = state})
+		append(&views, View{src = src})
 	}
-	if len(views) == 0 do return "name what to show: FRAME or FRAME@STATE, several split by commas"
+	if len(views) == 0 do return "name what to show: frame ids split by commas"
 
 	names: []string
 	if v := a.flags["name"]; v != "" {
@@ -1530,7 +1520,7 @@ cli_new_view :: proc(a: Cli_Args) -> string {
 		if names != nil {
 			v.name = strings.trim_space(names[i])
 		} else {
-			v.name = v.state == "" ? v.src.name : fmt.aprintf("%s · %s", v.src.name, v.state)
+			v.name = v.src.name
 		}
 		f, ferr := make_view(&b, v)
 		if ferr != "" do return ferr

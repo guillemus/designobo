@@ -333,11 +333,9 @@ run :: proc(s: string) {
 		}
 
 	case "bare":
-		// bare:ID[=state] draws frame ID alone, filling the window, for `designobo screenshot`.
-		ref, state := arg, ""
-		if k := strings.index_byte(arg, '='); k >= 0 do ref, state = arg[:k], arg[k + 1:]
-		id, _ := strconv.parse_i64(ref)
-		if !open_bare(id, state) do say("no frame %q", ref)
+		// bare:ID draws frame ID alone, filling the window, for `designobo screenshot`.
+		id, _ := strconv.parse_i64(arg)
+		if !open_bare(id) do say("no frame %q", arg)
 	case "board":
 		id, _ := strconv.parse_i64(arg)
 		if !open_board(id) do say("no page %q", arg)
@@ -421,14 +419,12 @@ run :: proc(s: string) {
 		set_focus(arg != "off")
 
 	case "frame":
-		// Selects the page's first frame whose name contains arg; frame:Name=state also shows a state.
-		name, state := arg, ""
-		if k := strings.index_byte(arg, '='); k >= 0 do name, state = arg[:k], arg[k + 1:]
+		// Selects the page's first frame whose name contains arg.
+		name := arg
 		found := false
 
 		for f in app.frames do if strings.contains(strings.to_lower(f.name, frame_alloc()), strings.to_lower(name, frame_alloc())) {
 			select_only(frame_key(f.id))
-			if k := strings.index_byte(arg, '='); k >= 0 do show_state(f.id, state)
 			found = true
 			break
 		}
@@ -690,9 +686,7 @@ say_state :: proc() {
 		}
 
 		say("undo %d, redo %d", len(app.undo), len(app.redo))
-		say("focus %v, %d frames with states", app.focus, len(app.states))
-
-		for fid, st in app.shown do say("  %s shows state %q", frame_key(fid), st)
+		say("focus %v", app.focus)
 	}
 
 	say("history: %d back, %d forward", len(nav.back), len(nav.fwd))

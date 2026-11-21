@@ -1,45 +1,27 @@
 package design
 
 import "core:fmt"
-import "core:slice"
 import "core:strings"
 
-expand_state :: proc(doc: Document, state: string, lib: ^Library) -> Document {
-	if !needs_expansion(doc, state) do return doc
-	return expand_with(doc, state, nil, lib)
-}
+expand_frame :: proc(doc: Document, lib: ^Library) -> Document {
+	if !needs_expansion(doc) do return doc
 
-expand_with :: proc(doc: Document, state: string, props: map[string]string, lib: ^Library) -> Document {
 	e := Expander {
 		lib = lib,
 	}
 
-	// Each state is a card of its own, at the size the state gives the frame.
-	root, size := expander_frame(&e, doc, state, {doc_file_id(doc)}, 0)
-	root = apply_props(root, props, signature_of(doc))
-
-	// A frame that fits its content keeps doing so in every state that doesn't size it, so the
-	// renderer lays it out instead of drawing the stored size.
-	if v, ok := size.w.?; ok {
-		root.w = v
-	} else if doc.hug_w {
-		root.w = SIZE_HUG
-	}
-
-	if v, ok := size.h.?; ok {
-		root.h = v
-	} else if doc.hug_h {
-		root.h = SIZE_HUG
-	}
+	// A frame that fits its content keeps doing so, so the renderer lays it out instead of
+	// drawing the stored size.
+	root := expander_frame(&e, doc, {doc_file_id(doc)}, 0)
+	if doc.hug_w do root.w = SIZE_HUG
+	if doc.hug_h do root.h = SIZE_HUG
 
 	drop_hidden(root)
 	return Document{root = root, next_id = doc.next_id}
 }
 
-// needs_expansion reports a document that draws differently in state from how it is stored.
-needs_expansion :: proc(doc: Document, state: string) -> bool {
-	if state != "" do return true
-
+// needs_expansion reports a document that draws differently from how it is stored.
+needs_expansion :: proc(doc: Document) -> bool {
 	for v in all_nodes(doc.root) {
 		_, instance := v.node.(^Instance)
 		if instance || base_of(v.node).hidden do return true
@@ -56,77 +38,25 @@ Expander :: struct {
 // Past this many expanded layers, further instances draw as placeholders.
 MAX_EXPANDED_NODES :: 4 * MAX_NODES
 
-// Root_Size is a size a state gives a component's root, on each axis it sets.
-Root_Size :: struct {
-	w, h: Maybe(Size),
-}
-
-// expander_frame is a frame's tree in a state, its instances expanded. Ids are the frame's own,
-// derived inside instances; hidden layers are still in it, so states can show them. It also
-// returns the size the state gives the root, for instances.
-expander_frame :: proc(e: ^Expander, doc: Document, state: string, stack: []i64, depth: int) -> (^Box, Root_Size) {
+// expander_frame is a frame's tree with its instances expanded. Ids are the frame's own,
+// derived inside instances; hidden layers are still in it, so props can show them.
+expander_frame :: proc(e: ^Expander, doc: Document, stack: []i64, depth: int) -> ^Box {
 	root := clone_node(doc.root).(^Box)
 	e.nodes += count_nodes(root)
-	picks := strings.fields(state)
-	picked: [dynamic]State
-	for s in doc.states do if slice.contains(picks[:], s.name) do append(&picked, s)
-
-	// What the states set on the frame's instances applies before those expand.
-	settings := make(map[string]Change)
-	for s in picked {
-		for id, change in settings_of(s.changes) do settings[id] = merge_change(settings[id], change)
-	}
-
-	instances_in(e, root, inherited_with(root_inherited(), root.text_style), stack, depth, settings)
-
-	size: Root_Size
-	for s in picked {
-		changes, sized := take_root_size(s.changes, doc.root.id)
-		if w, ok := sized.w.?; ok do size.w = w
-		if h, ok := sized.h.?; ok do size.h = h
-		root = apply_changes(root, changes)
-	}
-
-	return root, size
+	instances_in(e, root, inherited_with(root_inherited(), root.text_style), stack, depth)
+	return root
 }
 
 // instances_in expands the instances in box, whose children inherit in.
-instances_in :: proc(e: ^Expander, box: ^Box, in_: Inherited, stack: []i64, depth: int, settings: map[string]Change) {
+instances_in :: proc(e: ^Expander, box: ^Box, in_: Inherited, stack: []i64, depth: int) {
 	for child, i in box.children {
 		#partial switch c in child {
 		case ^Instance:
-			settle(c, settings)
-			box.children[i] = expander_instance(e, c, in_, stack, depth, settings)
+			box.children[i] = expander_instance(e, c, in_, stack, depth)
 		case ^Box:
-			instances_in(e, c, inherited_with(in_, c.text_style), stack, depth, settings)
+			instances_in(e, c, inherited_with(in_, c.text_style), stack, depth)
 		}
 	}
-}
-
-// settle gives an instance, a clone, the state and props a state of its frame sets on it.
-settle :: proc(inst: ^Instance, settings: map[string]Change) {
-	change, ok := settings[inst.id]
-	if !ok do return
-	if picks, has := change.state.?; has do inst.state = apply_picks(inst.state, picks)
-	if len(change.props) > 0 && inst.props == nil do inst.props = make(map[string]string)
-	for k, v in change.props do inst.props[k] = v
-}
-
-// settings_of are the changes that set instances' state or props.
-settings_of :: proc(changes: map[string]Change) -> map[string]Change {
-	out: map[string]Change
-
-	for id, change in changes {
-		if !change_sets_instance(change) do continue
-		if out == nil do out = make(map[string]Change)
-
-		out[id] = Change {
-			state = change.state,
-			props = change.props,
-		}
-	}
-
-	return out
 }
 
 with_stack :: proc(stack: []i64, file: i64) -> []i64 {
@@ -136,47 +66,25 @@ with_stack :: proc(stack: []i64, file: i64) -> []i64 {
 	return out
 }
 
-// expander_component is an instance's component tree in its state, with its props and the
-// style its tag gives the root, its ids still the component's own.
-expander_component :: proc(
-	e: ^Expander,
-	c: Component,
-	inst: ^Instance,
-	stack: []i64,
-	depth: int,
-) -> (
-	^Box,
-	Root_Size,
-) {
-	root, size := expander_frame(e, c.doc, inst.state, with_stack(stack, c.file), depth + 1)
-	root = apply_props(root, inst.props, signature_of(c.doc))
-
-	if len(inst.css) > 0 {
-		changes := make(map[string]Change)
-		changes[root.id] = Change {
-			css = inst.css,
-		}
-		root = apply_changes(root, changes)
+// expander_component is an instance's component tree with its props and the style its tag
+// gives the root, its ids still the component's own.
+expander_component :: proc(e: ^Expander, c: Component, inst: ^Instance, stack: []i64, depth: int) -> ^Box {
+	doc := c.doc
+	if len(inst.css) > 0 && doc.source != "" {
+		if styled, _, err := update_styles(doc, {doc.root.id}, inst.css); err == "" do doc = styled
 	}
 
-	return root, size
+	root := expander_frame(e, doc, with_stack(stack, c.file), depth + 1)
+	return apply_props(root, inst.props, signature_of(c.doc))
 }
 
-// expander_instance is an instance's component in its state, with its props and slot
-// content, placed where the instance is, which passes down in_. host are the settings of the
-// frame the instance is in, which reach its slot content.
+// expander_instance is an instance's component with its props and slot content, placed where
+// the instance is, which passes down in_.
 //
 // Layers keep their inherited text styles resolved, so each part is moved from what it was
 // resolved against to where it is drawn, as CSS inheritance would: the component, written as a
 // frame of its own, to the instance's place; slot content, written in the host, to its slot box.
-expander_instance :: proc(
-	e: ^Expander,
-	inst: ^Instance,
-	in_: Inherited,
-	stack: []i64,
-	depth: int,
-	host: map[string]Change,
-) -> ^Box {
+expander_instance :: proc(e: ^Expander, inst: ^Instance, in_: Inherited, stack: []i64, depth: int) -> ^Box {
 	in_stack := false
 	for f in stack do if f == inst.component do in_stack = true
 
@@ -192,7 +100,7 @@ expander_instance :: proc(
 		return placeholder(inst, "too many layers")
 	}
 
-	root, size := expander_component(e, c, inst, stack, depth)
+	root := expander_component(e, c, inst, stack, depth)
 	propagate_text({root}, root_inherited(), in_)
 	slots := slot_boxes(root)
 	prefix_ids(root, inst.id)
@@ -209,28 +117,15 @@ expander_instance :: proc(
 		content := new(Box)
 		content.children = holder.children
 		written := inherited_with(in_, holder.text_style)
-		instances_in(e, content, written, stack, depth, host)
+		instances_in(e, content, written, stack, depth)
 
 		if at, has := inherited_at(root, target, in_).?; has do propagate_text(content.children[:], written, at)
 		target.children = content.children
 	}
 
 	place(root, inst)
-	if !inst.sized_w {
-		if v, has := size.w.?; has {
-			root.w = v
-		} else if c.doc.hug_w {
-			root.w = SIZE_HUG
-		}
-	}
-
-	if !inst.sized_h {
-		if v, has := size.h.?; has {
-			root.h = v
-		} else if c.doc.hug_h {
-			root.h = SIZE_HUG
-		}
-	}
+	if !inst.sized_w && c.doc.hug_w do root.w = SIZE_HUG
+	if !inst.sized_h && c.doc.hug_h do root.h = SIZE_HUG
 
 	return root
 }
@@ -353,58 +248,6 @@ apply_props :: proc(root: ^Box, props: map[string]string, sig: Signature) -> ^Bo
 	return root
 }
 
-// apply_changes applies a state's changes to a tree, in tree order. Changes to layers that are
-// gone are skipped.
-apply_changes :: proc(root: ^Box, changes: map[string]Change) -> ^Box {
-	if len(changes) == 0 do return root
-
-	move_children(root, changes)
-
-	doc := Document {
-		root    = root,
-		next_id = 1 << 30,
-	}
-
-	order: [dynamic]string
-
-	for v in all_nodes(root) {
-		id := base_of(v.node).id
-		if id in changes do append(&order, id)
-	}
-
-	for id in order {
-		change := changes[id]
-		if hidden, ok := change.hidden.?; ok {
-			if found, has := index_tree(&doc).nodes[id]; has do base_of(found.node).hidden = hidden
-		}
-
-		if t, ok := change.text.?; ok {
-			if next, _, err := tree_set_text(doc, id, t); err == "" do doc = next
-		}
-
-		if found, has := index_tree(&doc).nodes[id]; has do set_content(found.node, change)
-
-		if len(change.css) > 0 {
-			styles := make(Styles)
-			for prop, value in change.css do styles[prop] = value
-			if next, _, err := tree_update_styles(doc, {id}, styles); err == "" do doc = next
-		}
-	}
-
-	return doc.root
-}
-
-// set_content gives an svg or an image what a change draws in it instead.
-set_content :: proc(n: Node, change: Change) {
-	if svg, ok := n.(^SVG); ok {
-		if markup, has := change.markup.?; has do svg.markup = resize_svg(markup, svg.w.px, svg.h.px)
-	}
-
-	if img, ok := n.(^Image); ok {
-		if src, has := change.src.?; has do img.src = src
-	}
-}
-
 // slot_boxes are a component's own slot boxes by name.
 slot_boxes :: proc(root: ^Box) -> map[string]^Box {
 	slots := make(map[string]^Box)
@@ -437,12 +280,6 @@ drop_hidden :: proc(n: Node) {
 	for child in box.children do drop_hidden(child)
 }
 
-state_named :: proc(doc: Document, name: string) -> (State, bool) {
-	if name == "" do return {}, false
-	for s in doc.states do if s.name == name do return s, true
-	return {}, false
-}
-
 tree_instance :: proc(t: ^Tree, id: string) -> (^Instance, ^Located, string) {
 	found, err := tree_find(t, id)
 	if err != "" do return nil, nil, err
@@ -458,40 +295,15 @@ instance_of :: proc(doc: Document, id: string) -> (^Instance, bool) {
 	return inst, err == ""
 }
 
-// merge_change adds a change to an earlier one: a shorthand replaces the longhands set before.
-merge_change :: proc(old, add: Change) -> Change {
-	old := old
-	if add.text != nil do old.text = add.text
-	if add.markup != nil do old.markup = add.markup
-	if add.src != nil do old.src = add.src
-	if add.hidden != nil do old.hidden = add.hidden
+merge_css :: proc(old, add: map[string]string) -> map[string]string {
+	css := make(map[string]string)
+	for k, v in old do css[k] = v
 
-	if picks, ok := add.state.?; ok {
-		before := old.state.? or_else ""
-		old.state = merge_picks(before, picks)
+	for prop, value in add {
+		prop := normalize_prop(prop)
+		for longhand in removed_by(prop) do if longhand != prop do delete_key(&css, longhand)
+		css[prop] = value
 	}
 
-	if add.children != nil do old.children = slice.clone_to_dynamic(add.children[:])
-
-	if len(add.props) > 0 {
-		props := make(map[string]string)
-		for k, v in old.props do props[k] = v
-		for k, v in add.props do props[k] = v
-		old.props = props
-	}
-
-	if len(add.css) > 0 {
-		css := make(map[string]string)
-		for k, v in old.css do css[k] = v
-
-		for prop, value in add.css {
-			prop := normalize_prop(prop)
-			for longhand in removed_by(prop) do if longhand != prop do delete_key(&css, longhand)
-			css[prop] = value
-		}
-
-		old.css = css
-	}
-
-	return old
+	return css
 }

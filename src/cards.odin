@@ -180,7 +180,7 @@ cards_wait :: proc(p: ^Designs, ms: f64) -> bool {
 	sync.lock(&load.mu)
 	for f in app.frames {
 		if !f.card_wait {
-			if f.edited || f.sync || app.shown[f.id] != "" do continue
+			if f.edited || f.sync do continue
 			if _, ok := card_version(p, f); ok do continue
 		}
 		card_push(f)

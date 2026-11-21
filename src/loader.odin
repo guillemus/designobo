@@ -136,7 +136,7 @@ loader_stop :: proc() {
 
 loader_can_parse :: proc(f: ^Design) -> bool {
 	if app.bare || f.sync || f.loaded || f.edited || f.read != .Unread do return false
-	return app.shown[f.id] == "" && loader_ready()
+	return loader_ready()
 }
 
 loader_reset :: proc() {
@@ -266,7 +266,6 @@ install_parsed :: proc(p: ^Designs, res: ^Parsed) {
 	current :=
 		res.ok &&
 		res.fonts == fonts.hash &&
-		app.shown[f.id] == "" &&
 		deps_current(p, res.deps[:]) &&
 		!deps_edited(p, res.deps[:]) &&
 		(!res.named || res.names == names_hash(p))
@@ -278,7 +277,7 @@ install_parsed :: proc(p: ^Designs, res: ^Parsed) {
 	root := frame_root(f, key)
 	root.version = view_version(res.deps[:], res.fonts, res.named ? res.names : 0)
 	i := r.put_frame(res.doc, root)
-	frame_drawn(p, f, key, i, res.deps[:], res.named, true)
+	frame_drawn(p, f, key, i, res.deps[:], res.named)
 	r.frame_set_lazy(i, true)
 	r.layout_one(i)
 	sync.lock(&load.mu)
@@ -288,7 +287,7 @@ install_parsed :: proc(p: ^Designs, res: ^Parsed) {
 
 @(private = "file")
 install_view :: proc(p: ^Designs, f: ^Design, key: string, res: ^Parsed) -> bool {
-	if res.fonts != fonts.hash || app.shown[f.id] != "" do return false
+	if res.fonts != fonts.hash do return false
 	if res.vnames != 0 && res.vnames != names_hash(p) do return false
 	if !r.view_has_root(res.view) || !deps_current(p, res.vdeps) do return false
 	root := frame_root(f, key)
@@ -473,7 +472,7 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 	if !ok do return out
 
 	ctx.docs[job.id] = src
-	out.doc = d.expand_state(src, "", &ctx.lib)
+	out.doc = d.expand_frame(src, &ctx.lib)
 	out.doc.lib = nil
 	out.ok = true
 	return out
@@ -501,13 +500,7 @@ parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (d.Document, bool) {
 	}
 
 	dep_add(ctx, id, row.rev)
-	stored := d.Stored_Frame {
-		html    = row.html,
-		next_id = row.next_id,
-		states  = db.frame_states(id),
-		changes = transmute([dynamic]d.Change_Row)db.frame_state_changes(id),
-	}
-	doc, err := d.load_stored(stored, &ctx.lib)
+	doc, err := d.load_stored({html = row.html, next_id = row.next_id}, &ctx.lib)
 	if err != "" do return {}, false
 	doc.root.name = row.name
 	return doc, true

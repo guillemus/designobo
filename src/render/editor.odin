@@ -228,7 +228,7 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 	wy := st.cam.y + sy / st.cam.zoom
 	from_ref, has_from := node_ref(from)
 	#reverse for &fr, ai in st.frames {
-		if len(fr.nodes) == 0 || frame_hidden(&fr) {
+		if len(fr.nodes) == 0 {
 			continue
 		}
 
@@ -338,7 +338,7 @@ frame_spans :: proc() -> []Span4 {
 		resize(&st.label_spans, len(st.frames))
 		for &fr, i in st.frames {
 			none := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
-			st.label_spans[i] = len(fr.nodes) == 0 || frame_hidden(&fr) || frame_plain(&fr) ? none : node_span(&fr, 0)
+			st.label_spans[i] = len(fr.nodes) == 0 || frame_plain(&fr) ? none : node_span(&fr, 0)
 		}
 		st.label_spans_at = st.frame_index
 	}
@@ -583,7 +583,7 @@ marquee_pick :: proc(scope: string) -> int {
 	count := 0
 	if scope == "" {
 		for &fr in st.frames {
-			if len(fr.nodes) > 0 && !frame_hidden(&fr) && touches(node_span(&fr, 0), area) {
+			if len(fr.nodes) > 0 && touches(node_span(&fr, 0), area) {
 				add(frame_id(&fr))
 				count += 1
 			}
@@ -652,7 +652,7 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 		found := false
 
 		for &fr in st.frames {
-			if len(fr.nodes) == 0 || snap_skips(&fr, id) || frame_hidden(&fr) {
+			if len(fr.nodes) == 0 || snap_skips(&fr, id) {
 				continue
 			}
 
@@ -686,7 +686,7 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 	// Guides wherever an edge or center of the result lines up with another frame's.
 	res := Span4{out[0], out[1], out[0] + out[2], out[1] + out[3]}
 	for &fr in st.frames {
-		if len(fr.nodes) == 0 || snap_skips(&fr, id) || frame_hidden(&fr) {
+		if len(fr.nodes) == 0 || snap_skips(&fr, id) {
 			continue
 		}
 

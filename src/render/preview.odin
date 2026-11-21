@@ -416,7 +416,7 @@ preview_draw :: proc(fr: ^Frame, rb: Rect) -> bool {
 	s.need = preview_bucket(long)
 	b := fr.nodes[0].bounds
 	if b.w <= 0 || b.h <= 0 do return false
-	if p.off || (len(morphs) > 0 && morph_of(frame_id(fr)) != nil) {
+	if p.off {
 		s.shown = true
 		return false
 	}
@@ -496,12 +496,12 @@ stub_draw :: proc(fr: ^Frame, rb: Rect) {
 
 previews_centre_first :: proc(view: Rect) {
 	p := &st.preview
-	if p.denied == 0 || p.off || len(morphs) > 0 do return
+	if p.denied == 0 || p.off do return
 	p.denied = 0
 	cx, cy := view.x + view.w / 2, view.y + view.h / 2
 	wants := make([dynamic]Pic_Want, 0, 64, context.temp_allocator)
 	for &fr, i in st.frames {
-		if fr.stub || len(fr.nodes) <= 1 || frame_hidden(&fr) do continue
+		if fr.stub || len(fr.nodes) <= 1 do continue
 		rb := xform_rect(frame_xform(&fr), fr.nodes[0].bounds)
 		if !rect_overlaps(rb, view) || max(rb.w, rb.h) > PREVIEW_MAX_PX || rb.w < 3 && rb.h < 3 do continue
 		dx, dy := rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy

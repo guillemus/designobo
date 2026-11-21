@@ -8,8 +8,8 @@ import "core:strings"
 import "core:time"
 
 // The database: one SQLite file holding every project, page, frame and image, so a copy of the
-// file is a copy of everything. A frame is its design, the HTML of its default look with its
-// layer ids, plus rows for its states (src/design/stored.odin).
+// file is a copy of everything. A frame is its design, its HTML with its layer ids
+// (src/design/stored.odin).
 
 @(private, thread_local)
 conn: ^Sqlite

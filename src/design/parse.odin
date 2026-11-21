@@ -45,8 +45,8 @@ Doc_Parser :: struct {
 	by_name:       map[string][dynamic]Node,
 	written:       map[string]int,
 	// stored reads a frame as the database keeps it: absolute boxes stay where they are written,
-	// and what its instances say is kept even when their components no longer take it (a prop,
-	// state or slot gone, or the component itself), as it was valid when written.
+	// and what its instances say is kept even when their components no longer take it (a prop or
+	// slot gone, or the component itself), as it was valid when written.
 	stored:        bool,
 }
 
@@ -398,7 +398,7 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 
 	style := compute_style(tag, decls, ctx, sc)
 	st := &style
-	// A display: none element is a hidden layer laid out as without it, for a state to show.
+	// A display: none element is a hidden layer laid out as without it, for a prop to show.
 	hide := st.display == "none"
 
 	if hide {
@@ -526,7 +526,7 @@ parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Ba
 		b.to = strings.trim_space(to)
 		if len(b.to) > 100 {
 			b.to = ""
-			warn(scope_for(p, el), "data-to", to, "names a state such as view=table or a frame, so it was dropped", "")
+			warn(scope_for(p, el), "data-to", to, "names a frame, so it was dropped", "")
 		}
 	}
 
@@ -554,8 +554,6 @@ id_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
 
 	if el != nil {
 		id, _ := html_attr(el, "id")
-		// get_html of a state's card writes its ids with the state, which names the same layers.
-		id, _ = split_state_id(id)
 		if id == "" do id = id_by_name(p, el)
 
 		if p.reusable[id] && !p.used[id] {
@@ -1457,7 +1455,6 @@ INSTANCE_ATTRS := map[string]bool {
 	"id"              = true,
 	"data-name"       = true,
 	"style"           = true,
-	"state"           = true,
 	"of"              = true,
 	"slot"            = true,
 	"class"           = true,
@@ -1484,7 +1481,7 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 			return nil
 		}
 
-		// Nothing to read its props, states and slots against: they stay as written.
+		// Nothing to read its props and slots against: they stay as written.
 		empty := new(Box)
 		empty.id = root_id(file)
 		c, dangling = Component {
@@ -1508,25 +1505,9 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 	inst := new(Instance)
 	inst.base = parser_base(p, el, c.name)
 	inst.component = c.file
-	state, _ := html_attr(el, "state")
-	picks := slice.clone_to_dynamic(strings.fields(state, context.temp_allocator))
 
 	for a in el.attrs {
 		if a.namespace != "" || INSTANCE_ATTRS[a.key] || strings.has_prefix(a.key, "data-") || strings.has_prefix(a.key, "aria-") do continue
-
-		if sig_has_axis(sig, a.key) {
-			if _, clash := sig_param(sig, a.key); clash {
-				p.err = fmt.aprintf(
-					"%s: %s has a prop and a state axis named %s; rename one in its frame",
-					ERR_UNKNOWN_PROP,
-					component_tag(c.name),
-					a.key,
-				)
-				return nil
-			}
-			append(&picks, strings.concatenate({a.key, "=", strings.trim_space(a.val)}))
-			continue
-		}
 
 		param, ok := sig_param(sig, a.key)
 		if !ok && p.stored {
@@ -1551,23 +1532,12 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 				a.key,
 				value,
 				strings.concatenate({param.name, " is a text, so the instance shows the word ", word}),
-				"pass the text to show; hide its layer with a state of the component",
+				"pass the text to show; hide its layer with a show/hide prop of the component",
 			)
 		}
 
 		inst.props[param.name] = value
 	}
-
-	chosen, serr := choose_states(c, sig, "", picks[:])
-	if serr != "" && p.stored {
-		chosen, serr = strings.join(picks[:], " "), ""
-	}
-	if serr != "" {
-		p.err = serr
-		return nil
-	}
-
-	inst.state = chosen
 
 	style := computed(p, el, ctx, sc)
 	st := &style
@@ -1578,7 +1548,7 @@ parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: i
 		if group_of(d.prop, d.value) != .Base {
 			add: map[string]string
 			add[d.prop] = d.value
-			inst.css = merge_change(Change{css = inst.css}, Change{css = add}).css
+			inst.css = merge_css(inst.css, add)
 		}
 	}
 
@@ -1671,39 +1641,6 @@ slot_name :: proc(name: string) -> string {
 	return strings.concatenate({"slot ", name})
 }
 
-unknown_state :: proc(name: string, sig: Signature, state: string) -> string {
-	if len(sig.states) == 0 {
-		return fmt.aprintf(
-			"%s: %s has no states; give it one with write_html state=%q on its frame",
-			ERR_UNKNOWN_STATE,
-			component_tag(name),
-			state,
-		)
-	}
-
-	axes := signature_axes(sig)
-	if len(axes) == 1 && axes[0].name == IMPLICIT_AXIS {
-		return fmt.aprintf(
-			"%s %q: %s's states are %s",
-			ERR_UNKNOWN_STATE,
-			state,
-			component_tag(name),
-			strings.join(axes[0].values[:], ", "),
-		)
-	}
-
-	parts: [dynamic]string
-	for axis in axes do append(&parts, strings.concatenate({axis.name, ": ", strings.join(axis.values[:], "|")}))
-
-	return fmt.aprintf(
-		"%s %q: %s's states are %s",
-		ERR_UNKNOWN_STATE,
-		state,
-		component_tag(name),
-		strings.join(parts[:], "; "),
-	)
-}
-
 unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
 	if len(sig.params) == 0 {
 		return fmt.aprintf(
@@ -1719,7 +1656,7 @@ unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
 	for p in sig.params do append(&names, p.name)
 
 	return fmt.aprintf(
-		"%s %q: %s takes %s, and state",
+		"%s %q: %s takes %s",
 		ERR_UNKNOWN_PROP,
 		key,
 		signature_string(sig, name),

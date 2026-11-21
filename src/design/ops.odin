@@ -62,7 +62,7 @@ new_document :: proc(
 	name := clean_name(name)
 	if name == "" do name = "Frame"
 
-	doc, _, lerr := load_source(new_source(file_id, name), 1, nil, lib)
+	doc, _, lerr := load_source(new_source(file_id, name), 1, lib)
 	if lerr != "" do return {}, nil, lerr
 	if len(styles) == 0 do return doc, nil, ""
 
@@ -76,20 +76,8 @@ new_document :: proc(
 with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil) -> (Document, string) {
 	if file_id <= 0 do return {}, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 
-	// States name the layers they change by id.
 	moved := doc
 	moved.problems = nil
-	moved.states = clone_states(doc.states[:])
-	for &st in moved.states {
-		changes := make(map[string]Change)
-		for layer, c in st.changes {
-			c := c
-			for &child in c.children do child = id_in_file(child, file_id)
-			changes[id_in_file(layer, file_id)] = c
-		}
-		st.changes = changes
-	}
-
 	out, _, err := reload(moved, move_ids(doc.source, file_id, components), doc.next_id)
 	return out, err
 }
@@ -275,9 +263,8 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 	}
 
 	// A map has no order, so what sets more goes first and narrower properties refine it, as an
-	// agent means: border-color, then border-bottom, then border-bottom-color. Removals go first:
-	// a state's diff from its default removes what another property in it sets anew, such as
-	// border-color beside border.
+	// agent means: border-color, then border-bottom, then border-bottom-color. Removals go first,
+	// so a property set anew beside one removed stays, such as border-color beside border.
 	slice.sort_by(updates[:], proc(a, b: Style_Update) -> bool {
 		is_shorthand :: proc(prop: string) -> bool {
 			longhands := longhands_of(prop)
@@ -338,253 +325,6 @@ merge_decls :: proc(current: []Decl, updates: []Style_Update, hidden: bool, sc: 
 node_scope :: proc(ws: ^Warnings, n: Node) -> Scope {
 	b := base_of(n)
 	return Scope{ws = ws, element = fmt.aprintf("%s %s %q", type_of(n), b.id, b.name)}
-}
-
-// tree_update_styles is update_styles on a tree that is only drawn, such as a frame in a state, with
-// the same mapping as HTML writes.
-tree_update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Document, Style_Result, string) {
-	updates, err := style_updates(styles)
-	if err != "" do return {}, {}, err
-	show: Maybe(bool)
-	updates, show = display_updates(updates[:], false)
-	out := clone_document(doc)
-	ws := new(Warnings)
-	result: Style_Result
-
-	for id in node_ids {
-		t := index_tree(&out)
-		found, ferr := tree_find(t, id)
-		if ferr != "" do return {}, {}, ferr
-
-		if found.holder != nil {
-			return {}, {}, fmt.aprintf("%s: %s holds what instance %s puts in a slot and takes no styles; style the component's slot", ERR_INVALID_MOVE, id, found.holder.id)
-		}
-
-		sc := node_scope(ws, found.node)
-		ctx := tree_parent_ctx(t, found)
-
-		merged := merge_decls(
-			expand(css_of(found.node, ctx)[:], discard_scope())[:],
-			updates[:],
-			base_of(found.node).hidden,
-			sc,
-		)
-
-		rebuilt := rebuild(found.node, merged[:], ctx, sc)
-		if text, ok := found.node.(^Text); ok {
-			style := compute_style("p", merged[:], ctx, discard_scope())
-			if style_has_box(&style) do rebuilt = box_around_text(&out, text, merged[:], ctx, sc)
-		}
-
-		set: [dynamic]Decl
-		for u in updates do if u.value != "" do append(&set, Decl{u.prop, u.value})
-		warn_inert(rebuilt, set[:], sc, true)
-
-		if v, ok := show.?; ok {
-			if found.parent == nil {
-				if !v do warn(sc, "display", "none", "the frame itself cannot be hidden", "")
-			} else {
-				base_of(rebuilt).hidden = !v
-			}
-		}
-
-		if inst, ok := rebuilt.(^Instance); ok do override_root(inst, updates[:])
-
-		if found.parent == nil {
-			out.hug_w, out.hug_h = root_hug(updates[:], out.hug_w, out.hug_h)
-
-			visible := compute_style("div", merged[:], ctx, discard_scope()).visible
-			root, resized := rebuild_root(found.node.(^Box), rebuilt.(^Box), sc, out.hug_w, out.hug_h, visible)
-			out.root = root
-			if resized do result.resized = frame_size(out)
-			rebuilt = root
-		} else {
-			found.parent.children[found.index] = rebuilt
-		}
-
-		#partial switch r in rebuilt {
-		case ^Box:
-			if old, ok := found.node.(^Box); ok {
-				restyle_children(old, r, t, found, updates[:])
-			} else if inner, is_text := r.children[0].(^Text); is_text {
-				clear_span_format(inner, updates[:])
-			}
-
-		case ^Text:
-			clear_span_format(r, updates[:])
-		}
-	}
-
-	result.warnings = warnings_result(ws)
-	return out, result, ""
-}
-
-// display_updates takes display: none out of updates as hiding the nodes, which keep their
-// layout for when they show again. Explicit, any other display shows a hidden node, so a state
-// can show a layer its default hides.
-display_updates :: proc(updates: []Style_Update, explicit: bool) -> ([dynamic]Style_Update, Maybe(bool)) {
-	show: Maybe(bool)
-	out: [dynamic]Style_Update
-
-	for u in updates {
-		if u.prop == "display" {
-			value := lower(strings.trim_space(u.value))
-			switch {
-			case value == "none":
-				show = false
-				continue
-			case value != "" && explicit:
-				show = true
-			}
-		}
-
-		append(&out, u)
-	}
-	return out, show
-}
-
-// override_root keeps the updates to an instance beyond its place and size as overrides of its
-// component's root, as its tag's style does; an empty value drops the override.
-override_root :: proc(inst: ^Instance, updates: []Style_Update) {
-	css := clone_map(inst.css)
-
-	for u in updates {
-		if group_of(u.prop, u.value) == .Base do continue
-
-		if u.value == "" {
-			for longhand in removed_by(u.prop) do delete_key(&css, longhand)
-			delete_key(&css, u.prop)
-			continue
-		}
-
-		add := make(map[string]string)
-		add[u.prop] = u.value
-		css = merge_change(Change{css = css}, Change{css = add}).css
-	}
-
-	inst.css = css if len(css) > 0 else nil
-}
-
-// box_around_text is what a text styled with a fill, border or padding becomes, as write_html
-// makes of such an element: a box that keeps the text's id, name and placement, around the text
-// with a new id. set_text on the box changes its text.
-box_around_text :: proc(doc: ^Document, text: ^Text, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> ^Box {
-	style := compute_style("p", decls, ctx, sc)
-	st := &style
-	f := new(Box)
-	f.id, f.name, f.w, f.h, f.prop, f.hidden, f.to =
-		text.id, text.name, SIZE_HUG, SIZE_HUG, text.prop, text.hidden, text.to
-	apply_box(st, f, ctx, sc)
-
-	// The box holds the text styles a box can, so later ones on the box reach its text as they
-	// would on the element; the text keeps only its own, such as white-space.
-	own: [dynamic]Decl
-	for d in decls do if group_of(d.prop, d.value) == .Text && css_text_prop(d.prop) == {} do append(&own, d)
-
-	child_ctx := box_ctx(f, ctx)
-	child_ctx.inherit = st.inherit
-
-	inner := new(Text)
-	inner^ = text^
-	inner.id, inner.prop, inner.hidden, inner.to = alloc_id(doc), "", false, ""
-	f.children = make([dynamic]Node)
-	append(&f.children, rebuild(inner, own[:], child_ctx, sc))
-
-	return f
-}
-
-// rebuild makes a node of the same kind from CSS declarations, keeping its identity and content.
-rebuild :: proc(n: Node, decls: []Decl, ctx: Parent_Ctx, sc: Scope) -> Node {
-	style := compute_style(tag_of(n), decls, ctx, sc)
-	st := &style
-
-	if _, is_text := n.(^Text); st.ellipsis && !is_text do check_ellipsis(st, false, sc)
-
-	b := base_of(n)
-	base := Base {
-		id     = b.id,
-		name   = b.name,
-		w      = SIZE_HUG,
-		h      = SIZE_HUG,
-		prop   = b.prop,
-		hidden = b.hidden,
-		to     = b.to,
-	}
-
-	switch v in n {
-	case ^Box:
-		f := new(Box)
-		f.base, f.children, f.slot = base, v.children, v.slot
-		apply_box(st, f, ctx, sc)
-		return f
-
-	case ^Rect:
-		r := new(Rect)
-		r.base = base
-		apply_rect(st, r, ctx, sc, false)
-		return r
-
-	case ^Text:
-		t := new(Text)
-		t.base, t.text, t.spans = base, v.text, slice.clone_to_dynamic(v.spans[:])
-		apply_text(st, t, ctx, sc)
-		return t
-
-	case ^Image:
-		img := new(Image)
-		img.base, img.src = base, v.src
-		apply_image(st, img, ctx, size_of(v.base), sc)
-
-		if img.fill != nil {
-			warn(sc, "background", "", "images have no background", "put the background on a box around the image")
-			img.fill = nil
-		}
-		return img
-
-	case ^SVG:
-		s := new(SVG)
-		s.base, s.color, s.own_color = base, st.inherit.typo.color, st.text.color != nil
-		apply_base(st, &s.base, ctx, sc)
-		leaf_percent(st, &s.base, sc)
-
-		if s.w.mode == .Fill || s.h.mode == .Fill {
-			warn(sc, "width/height", "100%", "an svg needs a size in px", "set width and height in px")
-			s.w, s.h = SIZE_HUG, SIZE_HUG
-		}
-		fix_leaf_size(&s.base, size_of(v.base), st.aspect, nil, sc, 24)
-		s.markup = resize_svg(v.markup, s.w.px, s.h.px)
-		return s
-
-	case ^Instance:
-		inst := clone_node(v).(^Instance)
-		inst.base = base
-		apply_base(st, &inst.base, ctx, sc)
-		inst.sized_w, inst.sized_h = instance_sized(st, ctx)
-		return inst
-	}
-
-	panic("design: unknown node")
-}
-
-size_of :: proc(b: Base) -> [2]Maybe(f64) {
-	size: [2]Maybe(f64)
-	if b.w.mode == .Fixed do size[0] = b.w.px
-	if b.h.mode == .Fixed do size[1] = b.h.px
-	return size
-}
-
-// resize_svg sets the root width and height of stored markup.
-resize_svg :: proc(markup: string, w, h: f64) -> string {
-	nodes, err := parse_fragment(markup)
-	if err != "" || len(nodes) != 1 || nodes[0].data != "svg" do return markup
-
-	root := nodes[0]
-	set_attr(&root.attrs, "width", css_format_number(w))
-	set_attr(&root.attrs, "height", css_format_number(h))
-
-	s := strings.builder_make()
-	if rerr := html_render(&s, root); rerr != "" do return markup
-	return strings.to_string(s)
 }
 
 // root_hug is whether a frame's instances hug their content after updates to its root: width
@@ -655,58 +395,13 @@ rebuild_root :: proc(old, root: ^Box, sc: Scope, hug_w, hug_h, visible: bool) ->
 	return root, root.w != old.w || root.h != old.h
 }
 
-// restyle_children carries a box's change to its subtree: inherited text styles flow down as
-// CSS inheritance would, and children re-resolve their placement when the layout changed.
-restyle_children :: proc(old, updated: ^Box, t: ^Tree, loc: ^Located, updates: []Style_Update) {
-	old_ctx := tree_child_ctx(t, old, loc)
-	new_ctx := tree_child_ctx(t, updated, loc)
-	propagate_text(updated.children[:], old_ctx.inherit, new_ctx.inherit)
-	// A box around one text is that text's layer, as write_html makes of a text with padding or
-	// a fill: text styles set on it reach the text even where the text wrote its own.
-	if len(updated.children) == 1 {
-		if text, ok := updated.children[0].(^Text); ok {
-			props: Text_Props
-			for u in updates do if u.value != "" do props |= css_text_prop(u.prop)
-			text.own &~= props
-			inherit_change(text, old_ctx.inherit, new_ctx.inherit, props)
-			clear_span_format(text, updates)
-		}
-	}
-
-	if old_ctx.layout != new_ctx.layout || old_ctx.border != new_ctx.border {
-		for child in updated.children do rebase(child, old_ctx, new_ctx)
-	}
-}
-
-// rebase re-resolves a node's placement and size for a new parent context.
-rebase :: proc(n: Node, from, to: Parent_Ctx) {
-	if from.layout == to.layout && from.border == to.border do return
-
-	b := base_of(n)
-	style := compute_style(tag_of(n), base_css(n, from)[:], to, discard_scope())
-	st := &style
-
-	base := Base {
-		id     = b.id,
-		name   = b.name,
-		w      = SIZE_HUG,
-		h      = SIZE_HUG,
-		prop   = b.prop,
-		hidden = b.hidden,
-		to     = b.to,
-	}
-
-	apply_base(st, &base, to, discard_scope())
-	b^ = base
-}
-
 // propagate_text updates what nodes inherited: a value equal to the old inherited one was
 // inherited, since text nodes store resolved styles.
 propagate_text :: proc(nodes: []Node, old_in, new_in: Inherited) {
 	for n in nodes {
 		#partial switch v in n {
 		case ^Text:
-			inherit_change(v, old_in, new_in, {})
+			inherit_change(v, old_in, new_in)
 		case ^Box:
 			propagate_text(v.children[:], inherited_with(old_in, v.text_style), inherited_with(new_in, v.text_style))
 		case ^SVG:
@@ -717,68 +412,31 @@ propagate_text :: proc(nodes: []Node, old_in, new_in: Inherited) {
 	}
 }
 
-inherit_change :: proc(t: ^Text, old_in, new_in: Inherited, force: Text_Props) {
+inherit_change :: proc(t: ^Text, old_in, new_in: Inherited) {
 	typo, was, now := &t.typography, old_in.typo, new_in.typo
 
 	// A property follows the inherited value when the text did not write it itself and still
-	// holds the old inherited one, or is forced to. Texts stored before own existed count as
-	// inheriting.
-	follows :: proc(t: ^Text, force: Text_Props, prop: Text_Prop, equal: bool) -> bool {
-		return prop not_in t.own && (equal || prop in force)
+	// holds the old inherited one.
+	follows :: proc(t: ^Text, prop: Text_Prop, equal: bool) -> bool {
+		return prop not_in t.own && equal
 	}
 
-	if follows(t, force, .Color, typo.color == was.color) do typo.color = now.color
-	if follows(t, force, .Font_Family, typo.font_family == was.font_family) do typo.font_family = now.font_family
-	if follows(t, force, .Font_Weight, typo.font_weight == was.font_weight) do typo.font_weight = now.font_weight
-	if follows(t, force, .Italic, typo.italic == was.italic) do typo.italic = now.italic
-	if follows(t, force, .Letter_Spacing, typo.letter_spacing == was.letter_spacing) do typo.letter_spacing = now.letter_spacing
-	if follows(t, force, .Text_Align, typo.text_align == was.text_align) do typo.text_align = now.text_align
-	if follows(t, force, .Decoration, typo.decoration == was.decoration) do typo.decoration = now.decoration
-	if follows(t, force, .Font_Features, typo.font_features == was.font_features) do typo.font_features = now.font_features
+	if follows(t, .Color, typo.color == was.color) do typo.color = now.color
+	if follows(t, .Font_Family, typo.font_family == was.font_family) do typo.font_family = now.font_family
+	if follows(t, .Font_Weight, typo.font_weight == was.font_weight) do typo.font_weight = now.font_weight
+	if follows(t, .Italic, typo.italic == was.italic) do typo.italic = now.italic
+	if follows(t, .Letter_Spacing, typo.letter_spacing == was.letter_spacing) do typo.letter_spacing = now.letter_spacing
+	if follows(t, .Text_Align, typo.text_align == was.text_align) do typo.text_align = now.text_align
+	if follows(t, .Decoration, typo.decoration == was.decoration) do typo.decoration = now.decoration
+	if follows(t, .Font_Features, typo.font_features == was.font_features) do typo.font_features = now.font_features
 
 	old_size := typo.font_size
-	if follows(t, force, .Font_Size, typo.font_size == was.font_size) do typo.font_size = now.font_size
+	if follows(t, .Font_Size, typo.font_size == was.font_size) do typo.font_size = now.font_size
 
-	if follows(
-		t,
-		force,
-		.Line_Height,
-		round4(typo.line_height) == round4(line_height_multiple(old_in.line_height, old_size)),
-	) {
-		typo.line_height = line_height_multiple(new_in.line_height, typo.font_size)
-	}
+	line_height := round4(typo.line_height) == round4(line_height_multiple(old_in.line_height, old_size))
+	if follows(t, .Line_Height, line_height) do typo.line_height = line_height_multiple(new_in.line_height, typo.font_size)
 
-	if follows(t, force, .Transform, t.transform == old_in.transform) do t.transform = new_in.transform
-}
-
-// clear_span_format makes text styles set on a text node apply to all of it, spans included.
-clear_span_format :: proc(t: ^Text, updates: []Style_Update) {
-	if len(t.spans) == 0 do return
-
-	for u in updates {
-		for &span in t.spans {
-			switch u.prop {
-			case "color":
-				span.color = nil
-			case "font-weight", "font":
-				span.font_weight = nil
-			case "font-style":
-				span.italic = nil
-			case "font-family":
-				span.font_family = nil
-			case "text-decoration",
-			     "text-decoration-line",
-			     "text-decoration-style",
-			     "text-decoration-color",
-			     "text-decoration-thickness":
-				span.decoration = nil
-			case "font-variant-numeric", "font-feature-settings":
-				span.font_features = nil
-			}
-		}
-	}
-
-	normalize_spans(t)
+	if follows(t, .Transform, t.transform == old_in.transform) do t.transform = new_in.transform
 }
 
 // normalize_spans merges spans with the same formatting and folds formatting shared by all of
@@ -819,41 +477,6 @@ set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic
 	)
 	if err != "" do return {}, nil, err
 	return out, merge_warnings(warnings_result(ws), fresh), ""
-}
-
-// tree_set_text is set_text on a tree that is only drawn, such as a frame in a state.
-tree_set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic]Warning, string) {
-	out := clone_document(doc)
-	t := index_tree(&out)
-	found, err := tree_find(t, node_id)
-	if err != "" do return {}, nil, err
-
-	// A box around one text, such as a padded button, is that text's layer: its text changes.
-	holder: ^Box
-	if box, is_box := found.node.(^Box); is_box && len(box.children) == 1 {
-		if _, is_text := box.children[0].(^Text); is_text {
-			holder = box
-			found = t.nodes[base_of(box.children[0]).id]
-		}
-	}
-
-	text, ok := found.node.(^Text)
-	if !ok do return {}, nil, fmt.aprintf("%s: %s is a %s; set_text only changes text nodes", ERR_NOT_TEXT, node_id, type_of(found.node))
-
-	ws := new(Warnings)
-	derived := has_derived_name(text)
-	holder_derived := holder != nil && holder.name == text.name
-	in_ := tree_parent_ctx(t, found).inherit
-	in_.typo = text.typography
-	in_.line_height = Line_Height {
-		value = text.line_height,
-	}
-	in_.transform = text.transform
-
-	if perr := parse_rich_text(content, text, in_, node_scope(ws, text)); perr != "" do return {}, nil, perr
-	if derived do text.name = text_name(plain_text(text))
-	if holder_derived && derived do holder.name = text.name
-	return out, warnings_result(ws), ""
 }
 
 // edit_text sets a text node's content the way the canvas's text editing draws it, for the
@@ -963,36 +586,4 @@ move_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Documen
 	new_src, _, rerr := delete_nodes(src, {node_id})
 	if rerr != "" do return {}, {}, {}, rerr
 	return new_src, new_dst, copied, ""
-}
-// css_text_prop is the text style property a CSS longhand sets, if any.
-css_text_prop :: proc(prop: string) -> Text_Props {
-	switch prop {
-	case "color":
-		return {.Color}
-	case "font-family":
-		return {.Font_Family}
-	case "font-size":
-		return {.Font_Size}
-	case "font-weight":
-		return {.Font_Weight}
-	case "font-style":
-		return {.Italic}
-	case "line-height":
-		return {.Line_Height}
-	case "letter-spacing":
-		return {.Letter_Spacing}
-	case "text-align":
-		return {.Text_Align}
-	case "text-decoration",
-	     "text-decoration-line",
-	     "text-decoration-style",
-	     "text-decoration-color",
-	     "text-decoration-thickness":
-		return {.Decoration}
-	case "text-transform":
-		return {.Transform}
-	case "font-variant-numeric", "font-feature-settings":
-		return {.Font_Features}
-	}
-	return {}
 }

@@ -328,7 +328,7 @@ hover_at :: proc(m: [2]f32) {
 		r.set_highlight_ids(0, "")
 	case .Node, .Label:
 		set_cursor(.Default)
-		r.set_highlight_ids(0, selectable(id))
+		r.set_highlight_ids(0, id)
 	case .Body, .None:
 		set_cursor(.Default)
 		r.set_highlight_ids(0, "")
@@ -392,7 +392,7 @@ canvas_press :: proc() {
 
 	if plat.clicks >= 2 && len(app.selection) > 0 {
 		zone, _, picked := r.pick(f64(m.x), f64(m.y), first_selected(), {.Descend})
-		id := selectable(picked)
+		id := picked
 		target := first_selected()
 		if zone == .Node && id != "" do target = id
 
@@ -411,7 +411,7 @@ canvas_press :: proc() {
 
 	deep: r.Pick_Flags = .Cmd in plat.mods ? {.Deep} : {}
 	zone, h, picked := r.pick(f64(m.x), f64(m.y), first_selected(), deep)
-	id := zone == .Handle ? picked : selectable(picked)
+	id := picked
 	gesture.start = m
 
 	if zone != .Handle &&

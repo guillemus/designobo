@@ -207,7 +207,7 @@ description = "Run the scripted end-to-end session into build/test"
 depends = ["build"]
 run = "tests/e2e.sh"
 
-# The board commands on a fresh database: flows, states, notes, pointers, findings and board's checks.
+# The board commands on a fresh database: flows, notes, pointers, findings and board's checks.
 [tasks."test:board"]
 description = "Run the board commands' tests on a fresh database"
 depends = ["build"]

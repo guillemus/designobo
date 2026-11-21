@@ -126,14 +126,6 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	a, err := cli_parse(raw, "force", "dashed", "solid", "ends")
 	if err != "" do return err
 	if _, ok := a.flags["gap"]; ok do return "spacing is automatic: drop -gap"
-	if len(a.pos) > 0 &&
-	   slice.contains([]string{"tree", "html", "write", "styles", "text", "rename", "add-state", "screenshot"}, cmd) {
-		head, _, state := strings.partition(a.pos[0], "@")
-		if state != "" {
-			a.pos[0] = head
-			a.flags["state"] = state
-		}
-	}
 
 	switch cmd {
 	case "projects",
@@ -156,7 +148,6 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "text",
 	     "rename",
 	     "delete",
-	     "add-state",
 	     "note",
 	     "title",
 	     "edit-note",
@@ -196,7 +187,6 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "text",
 	     "rename",
 	     "delete",
-	     "add-state",
 	     "note",
 	     "title",
 	     "edit-note",
@@ -330,7 +320,7 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 	case "delete":
 		return cli_delete(a)
 
-	case "tree", "html", "write", "styles", "text", "rename", "add-state":
+	case "tree", "html", "write", "styles", "text", "rename":
 		if err = cli_need(a, 1, cmd); err != "" do return err
 		id, ierr := cli_id(a, 0)
 		if ierr != "" do return ierr
@@ -533,10 +523,6 @@ cli_ls :: proc(id: i64) -> string {
 			if g := find_design(p, f.parent); g != nil do fmt.sbprintf(&line, " in section %d", g.id)
 
 			if is_image_frame(f) do strings.write_string(&line, " image")
-
-			if states := d.state_names(f.doc); len(states) > 0 {
-				fmt.sbprintf(&line, " states: %s", strings.join(states, ", "))
-			}
 
 			fmt.println(strings.to_string(line))
 		}
@@ -887,8 +873,6 @@ Frame_Edit :: struct {
 }
 
 cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> string {
-	state := a.flags["state"]
-
 	e := Frame_Edit {
 		cmd = cmd,
 		a   = a,
@@ -900,7 +884,6 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 	case "tree":
 		node := a.flags["node"]
 		if node == "" do node = f.doc.root.id
-		if state != "" do node = d.state_id(node, state)
 
 		depth := 3
 		if s := a.flags["depth"]; s != "" {
@@ -918,13 +901,7 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 	case "html":
 		node := a.flags["node"]
 		if node == "" do node = f.doc.root.id
-		doc := f.doc
-		if state != "" {
-			serr: string
-			if doc, serr = d.state_document(f.doc, state); serr != "" do return serr
-		}
-
-		out, err := d.write_html(doc, node, &p.lib, false)
+		out, err := d.write_html(f.doc, node, &p.lib, false)
 		if err != "" do return err
 
 		fmt.println(out)
@@ -940,7 +917,7 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 		}
 
 		if strings.trim_space(e.src) == "" do return "no HTML to write"
-		if err := cli_edit(&e, state); err != "" do return err
+		if err := cli_edit(&e); err != "" do return err
 
 		fmt.println("wrote", strings.join(e.ids, " "))
 		return ""
@@ -950,53 +927,35 @@ cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> stri
 		if len(parse_styles(cli_join(a.pos[2:]))) == 0 do return "styles are CSS declarations, such as 'padding: 24px; background: #fff'"
 
 		e.ids = root_ids(f, strings.split(a.pos[1], ","))
-		return cli_edit(&e, state)
+		return cli_edit(&e)
 
 	case "text":
 		if err := cli_need(a, 3, "text"); err != "" do return err
-		return cli_edit(&e, state)
+		return cli_edit(&e)
 
 	case "rename":
 		if err := cli_need(a, 3, "rename"); err != "" do return err
 		e.node, e.name = root_ids(f, a.pos[1:2])[0], cli_join(a.pos[2:])
 		if e.node == f.doc.root.id do f.name = strings.trim_space(e.name)
-		return cli_edit(&e, state)
+		return cli_edit(&e)
 
 	case "delete":
 		if err := cli_need(a, 2, "delete"); err != "" do return err
-		return cli_edit(&e, state)
-
-	case "add-state":
-		if err := cli_need(a, 2, "add-state"); err != "" do return err
-
-		doc, err := d.add_state(f.doc, cli_join(a.pos[1:]), a.flags["from"])
-		if err != "" do return err
-
-		f.doc, f.edited = doc, true
-		return save_designs(p, {f})
+		return cli_edit(&e)
 	}
 
 	return ""
 }
 
-// cli_edit applies e to the frame's document, or to one of its states, and saves it.
-cli_edit :: proc(e: ^Frame_Edit, state: string) -> string {
-	doc: d.Document
-	err: string
-
-	if state != "" {
-		doc, err = d.edit_state(e.f.doc, state, e, apply_edit)
-	} else {
-		doc, err = apply_edit(e.f.doc, e)
-	}
-
+// cli_edit applies e to the frame's document and saves it.
+cli_edit :: proc(e: ^Frame_Edit) -> string {
+	doc, err := apply_edit(e.f.doc, e)
 	if err != "" do return err
 	e.f.doc, e.f.edited = doc, true
 	return save_designs(e.p, {e.f})
 }
 
-apply_edit :: proc(doc: d.Document, data: rawptr) -> (d.Document, string) {
-	e := (^Frame_Edit)(data)
+apply_edit :: proc(doc: d.Document, e: ^Frame_Edit) -> (d.Document, string) {
 	a := e.a
 
 	switch e.cmd {
@@ -1101,7 +1060,6 @@ cli_screenshot :: proc(a: Cli_Args) -> string {
 	// The window fits the frame, up to what a screen holds; bigger frames are drawn scaled down.
 	scale := min(1, 1600 / w, 1200 / h)
 	ref := fmt.aprintf("%d", id)
-	if st := a.flags["state"]; st != "" do ref = fmt.aprintf("%s=%s", ref, st)
 	_ = os.remove(out)
 
 	env, _ := os.environ(context.allocator)

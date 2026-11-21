@@ -69,9 +69,9 @@ test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
 
 	testing.expect(t, migrate(":memory:", 0))
 	n, _ := one_int(
-		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes) + (SELECT count(*) FROM favorites)`,
+		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM favorites)`,
 	)
-	testing.expect_value(t, n, 6)
+	testing.expect_value(t, n, 4)
 	testing.expect_value(t, version(), len(steps))
 	testing.expect_value(t, describe(), want)
 }
@@ -150,10 +150,6 @@ fill :: proc() {
 	exec(
 		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev) VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1)`,
 	)
-	exec(`INSERT INTO states (frame, name, position) VALUES (3, 'hover', 0)`)
-	exec(
-		`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (3, 'hover', '3-1', 'css', 'color', 'red')`,
-	)
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 	insert_arrow({page = 2, from_frame = 3, to_frame = 3, color = "ink", heads = "end"})
 }
@@ -161,7 +157,7 @@ fill :: proc() {
 @(private = "file")
 left :: proc() -> i64 {
 	n, _ := one_int(
-		`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes) + (SELECT count(*) FROM arrows)`,
+		`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM arrows)`,
 	)
 	return n
 }

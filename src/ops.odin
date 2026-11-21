@@ -63,8 +63,8 @@ edited :: proc(f: ^Design, doc: d.Document, err: string) -> bool {
 	return true
 }
 
-// The node of f's document a renderer id names; layers drawn from components or in a state
-// aren't the frame's own and are nil.
+// The node of f's document a renderer id names; layers drawn from components aren't the frame's
+// own and are nil.
 node_of :: proc(f: ^Design, id: string) -> d.Node {
 	if f.doc.root == nil do return nil
 	return d.find_node(f.doc.root, id)

@@ -25,7 +25,7 @@ like step 1.
 ## Revisions and views
 
 `frames.rev` comes from the database-wide `counters` row `rev`, so a reused frame id never gets an
-old rev. `write_frame` bumps it when HTML, name, next id or states may have changed.
+old rev. `write_frame` bumps it when HTML, name, next id, kind or parent change.
 
 `frame_views` caches each frame's drawn scene with the revs it was drawn from; it's used only
 while they all match, else redrawn. Its root node holds the frame's box, so `get_view_head`

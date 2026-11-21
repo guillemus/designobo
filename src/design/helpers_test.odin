@@ -99,7 +99,7 @@ expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #c
 must_store :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> string {
 	s, err := store_frame(doc, lib)
 	ok_or_fail(t, err, loc)
-	return fmt.tprintf("%s\nnext %d, states %v %v", s.html, s.next_id, s.states, s.changes)
+	return fmt.tprintf("%s\nnext %d", s.html, s.next_id)
 }
 
 stored_again :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> Document {
@@ -114,45 +114,6 @@ must_html :: proc(t: ^testing.T, doc: Document, id: string, lib: ^Library = nil,
 	h, err := write_html(doc, id, lib, false)
 	ok_or_fail(t, err, loc)
 	return h
-}
-
-// An edit made in a state: styles on layers, then replacements, in order.
-Edit_Op :: struct {
-	id:      string,
-	styles:  Styles,
-	replace: string,
-}
-
-Edit_Ops :: struct {
-	ops: []Edit_Op,
-	lib: ^Library,
-}
-
-run_ops :: proc(doc: Document, data: rawptr) -> (Document, string) {
-	e := (^Edit_Ops)(data)
-	doc := doc
-
-	for op in e.ops {
-		err: string
-		id := op.id == "" ? doc.root.id : op.id
-
-		if op.replace != "" {
-			doc, _, err = replace_html(doc, id, op.replace, e.lib)
-		} else {
-			doc, _, err = update_styles(doc, {id}, op.styles)
-		}
-
-		if err != "" do return doc, err
-	}
-
-	return doc, ""
-}
-
-edit_in_state :: proc(t: ^testing.T, doc: Document, state: string, lib: ^Library, ops: ..Edit_Op) -> Document {
-	e := Edit_Ops{ops, lib}
-	out, err := edit_state(doc, state, &e, run_ops)
-	ok_or_fail(t, err)
-	return out
 }
 
 // Test_Lib is a project's frames as components, by file id.
@@ -186,9 +147,7 @@ new_lib :: proc() -> ^Test_Lib {
 	return l
 }
 
-State_Styles :: map[string]map[string]Styles
-
-// lib_frame adds a frame made of html to the library, its states styling layers by name.
+// lib_frame adds a frame made of html to the library.
 lib_frame :: proc(
 	t: ^testing.T,
 	l: ^Test_Lib,
@@ -196,7 +155,6 @@ lib_frame :: proc(
 	name: string,
 	root: Styles,
 	src: string,
-	states: State_Styles = nil,
 	loc := #caller_location,
 ) -> Document {
 	styles := S("width", "400px", "height", "300px")
@@ -206,19 +164,6 @@ lib_frame :: proc(
 	ok_or_fail(t, err, loc)
 	doc, _, err = insert_html(doc, Into{parent_id = doc.root.id}, src, &l.lib)
 	ok_or_fail(t, err, loc)
-
-	for state in sorted_keys(states) {
-		layers := states[state]
-		for layer in sorted_keys(layers) {
-			doc = edit_in_state(
-				t,
-				doc,
-				state,
-				&l.lib,
-				Edit_Op{id = id_named(t, doc, layer, loc), styles = layers[layer]},
-			)
-		}
-	}
 
 	l.frames[file] = Component {
 		file = file,

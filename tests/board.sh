@@ -40,8 +40,7 @@ screen() {
 o1=$(screen "1 · Sign in" '<div style="padding: 40px"><p>Sign in</p><div data-name="Send" style="width: 200px; height: 48px; background: #111"></div></div>')
 o2=$(screen "2 · Check email" '<div style="padding: 40px"><p data-name="Title">Check your email</p></div>')
 o3=$(screen "3 · Welcome" '<div style="padding: 40px"><p>Welcome</p></div>')
-$cli add-state "$o2" wrong >/dev/null
-$cli text "$o2" "$o2-2" "That code didn't match" -state wrong >/dev/null
+o2a=$(screen "2a · Wrong code" '<div style="padding: 40px"><p data-name="Title">That code didn'"'"'t match</p></div>')
 
 board=$($cli pages new "$proj" Board | id)
 check "$($cli pages new "$proj" Spare)" "page $((board + 1)) \"Spare\"" "pages new prints just the page"
@@ -53,12 +52,11 @@ v3=$(sed -n 3p <<<"$row" | awk '{print $2}')
 has "$($cli pages "$proj")" "page $board \"Board\" 3 frames" "on the board page, not the screens' page"
 has "$($cli html "$v1")" "<N1SignIn id=\"$v1-1\" of=\"$o1-0\"" "a view places its frame, a digit name as an N tag"
 has "$row" "\"1 · Sign in · view\"" "and doesn't take its frame's name"
-wrong=$($cli new-view "$board" "$o2@wrong" -name "2a · Wrong code" -below "$v2" | id)
-has "$($cli html "$wrong")" 'state="wrong"' "FRAME@STATE pins the state"
-has "$($cli tree "$wrong")" "That code didn't match" "and draws the state's look"
-has "$($cli new-view "$board" "$o2@nope" 2>&1 || true)" 'no state "nope"; it has wrong' "an unknown state is refused by name"
+wrong=$($cli new-view "$board" "$o2a" -name "2a · Wrong code" -below "$v2" | id)
+has "$($cli tree "$wrong")" "That code didn't match" "a view draws its frame's look"
+has "$($cli new-view "$board" "$o2@wrong" 2>&1 || true)" 'is not a frame id' "FRAME@STATE is refused"
 has "$($cli new-view "$board" "$o1" -below "$o2" 2>&1 || true)" "no frame $o2 on page $board" "a view is placed beside frames on its own page"
-pair=$($cli new-view "$board" "$o2,$o2@wrong" -crop 0,0,400,200 -scale 2 -name "Before|After" -caption "The title changes" -below "$wrong")
+pair=$($cli new-view "$board" "$o2,$o2a" -crop 0,0,400,200 -scale 2 -name "Before|After" -caption "The title changes" -below "$wrong")
 has "$pair" '"Before", 800x400' "-crop and -scale size the views"
 has "$pair" '"After", 800x400' "with the same crop for each"
 has "$($cli ls "$proj")" "caption of $(id <<<"$pair")" "-caption goes under the row"
@@ -66,8 +64,6 @@ has "$($cli new-view "$board" "$o1,$o2" -name "Only one" 2>&1 || true)" "-name h
 has "$($cli delete "$(id <<<"$pair")")" "and 1 notes on it" "delete says what it deleted"
 $cli delete "$(sed -n 2p <<<"$pair" | awk '{print $2}')" >/dev/null
 has "$($cli ls Board)" "project $proj \"Board\"" "ls takes a project's name"
-has "$($cli html "$o2@wrong")" "That code didn" "html takes FRAME@STATE"
-has "$($cli tree "$o2@wrong")" "That code didn't match" "and so does tree"
 has "$($cli arrange "$board" row "$v1,$v2" -gap 50 2>&1 || true)" "spacing is automatic" "-gap is refused"
 
 page=$board
@@ -196,7 +192,7 @@ check "$((cx > bx + bw + 720))" "1" "and pushes the next view right"
 pa=$($cli arrows "$r4" | grep -F "$p1 ->" | awk '{print $2}')
 $cli delete-arrow "$pa" >/dev/null
 lacks "$($cli ls "$proj")" "pointer $p1 " "delete-arrow takes a pointer's note too"
-w=$($cli new-view "$r4" "$o2@wrong" -name "Bw" | id)
+w=$($cli new-view "$r4" "$o2a" -name "Bw" | id)
 $cli arrow "$b" "$w" -label "Wrong" -color red -dashed >/dev/null
 $cli arrow "$w" "$b" -label "Back" -color gray >/dev/null
 $cli arrow "$b" "$c" -label "Right" -color green >/dev/null

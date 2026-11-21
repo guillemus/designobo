@@ -50,28 +50,6 @@ CREATE TABLE frames (
 CREATE INDEX frames_list
     ON frames (page, position, id, name, x, y, rev, next_id, kind, parent);
 
--- A frame's other looks, named like hover or variant=destructive: what each changes on which
--- layer is its state_changes.
-CREATE TABLE states (
-    frame INTEGER NOT NULL REFERENCES frames(id),
-    name TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    PRIMARY KEY (frame, name)
-);
-
--- One thing a state changes on a layer: kind is css (key the property), text, markup, src,
--- hidden, state, prop (key the prop) or child (key its index).
-CREATE TABLE state_changes (
-    frame INTEGER NOT NULL,
-    state TEXT NOT NULL,
-    layer TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    key TEXT NOT NULL,
-    value TEXT NOT NULL,
-    PRIMARY KEY (frame, state, layer, kind, key),
-    FOREIGN KEY (frame, state) REFERENCES states(frame, name)
-);
-
 CREATE TABLE images (
     sha TEXT PRIMARY KEY,
     bytes BLOB NOT NULL

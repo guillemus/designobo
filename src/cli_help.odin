@@ -36,8 +36,7 @@ CLI_TOPICS := [?]Cli_Topic {
    [Open in Designobo](https://designobo.com/app/open?project=PROJECT&frames=ID,ID)
 
 Every frame is a component, placed by name: <NavRow label="Work"/>. Build new UI from the
-project's frames rather than rewriting their HTML; when a piece repeats, make it a frame first.
-FRAME@STATE works wherever a command takes -state.`,
+project's frames rather than rewriting their HTML; when a piece repeats, make it a frame first.`,
 		{
 			"projects",
 			"new-project",
@@ -50,7 +49,6 @@ FRAME@STATE works wherever a command takes -state.`,
 			"styles",
 			"text",
 			"rename",
-			"add-state",
 			"add-image",
 			"fit",
 			"move",
@@ -70,8 +68,8 @@ Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.
 1. pages new PROJECT "Sign-in review". Leave the user's pages as they are.
 2. title PAGE 'Sign-in\n= The answer in one line.' Lead with the answer when they asked a
    question; when they ask which to pick, say which you recommend and why.
-3. new-view PAGE FRAME[@STATE],... shows screens from any page and follows them as they change:
-   12@wrong for a state, 14,12 -crop X,Y,W,H -name "Before|After" for a before and after.
+3. new-view PAGE FRAME,... shows screens from any page and follows them as they change:
+   14,12 -crop X,Y,W,H -name "Before|After" for a before and after.
    Show every screen on a board at one -scale, so their text reads the same size.
 4. caption VIEW 'Its idea in one line', or point VIEW-N 'Why it matters' for one layer. N is
    the number after the dash in the ids tree prints for the frame the view shows.
@@ -82,7 +80,7 @@ Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.
 The commands space things for you: place with -right-of and -below, not x and y. move and delete
 take anything on a page, and what's attached to it comes along.
 
-Flows: name steps "1 · Sign in", and states that branch off "2a · Wrong code". Join them with
+Flows: name steps "1 · Sign in", and screens that branch off "2a · Wrong code". Join them with
 arrow, labelled in a word or two with what the user does: -color green the happy path, ink (the
 default) the user acts, ink -dashed the system moves on, red -dashed a failure, gray -dashed
 waiting, gray a way back. Then arrange PAGE flow -root FIRST -lanes "Main path|When it fails" -ends.
@@ -146,9 +144,8 @@ CLI_CMDS := [?]Cli_Cmd {
 	{
 		"ls",
 		"PROJECT",
-		"a project's pages and frames, with states",
-		`Each frame line has its id, name, size, position, the tag other frames place it with and its
-states.`,
+		"a project's pages and frames",
+		`Each frame line has its id, name, size, position and the tag other frames place it with.`,
 	},
 	{"pages", "PROJECT", "a project's pages in order; pages new, rename, move and delete change them", ""},
 	{
@@ -184,16 +181,15 @@ example:
 	},
 	{
 		"tree",
-		"FRAME [-node ID] [-depth N] [-state S]",
+		"FRAME [-node ID] [-depth N]",
 		"a frame's layer tree, with layer ids",
 		`  -node ID      start at this layer instead of the frame's root
-  -depth N      how many levels to show, 3 by default
-  -state S      show state S`,
+  -depth N      how many levels to show, 3 by default`,
 	},
-	{"html", "FRAME [-node ID] [-state S]", "a frame, or one of its layers, as HTML", ""},
+	{"html", "FRAME [-node ID]", "a frame, or one of its layers, as HTML", ""},
 	{
 		"write",
-		"FRAME [HTML|-] [-into ID [-index N] | -before ID | -after ID | -replace ID] [-state S]",
+		"FRAME [HTML|-] [-into ID [-index N] | -before ID | -after ID | -replace ID]",
 		"add HTML to a frame, or replace a layer with it",
 		`Adds the HTML at the end of the frame unless an option places it, and prints the new layers'
 ids. With - or no HTML it reads stdin.
@@ -203,7 +199,6 @@ ids. With - or no HTML it reads stdin.
   -before ID    before layer ID
   -after ID     after layer ID
   -replace ID   in place of layer ID
-  -state S      write into state S
 
 Use inline CSS, flex layout and px sizes. Name layers with data-name. Put text in its own
 element. CSS variables and floats are not supported. Other frames are components: place one by
@@ -219,21 +214,21 @@ example:
 	},
 	{
 		"styles",
-		"FRAME ID[,ID...] CSS [-state S]",
+		"FRAME ID[,ID...] CSS",
 		"set CSS on layers",
 		`An empty value removes a property, as in 'padding:'. root stands for the frame's root layer.
 
 example:
   designobo styles 12 12-3,12-4 'padding: 24px; background: #ffffff'`,
 	},
-	{"text", "FRAME ID TEXT [-state S]", "set a text layer's text", ""},
+	{"text", "FRAME ID TEXT", "set a text layer's text", ""},
 	{"rename", "FRAME ID NAME", "rename a layer", "Renaming the root layer renames the frame."},
 	{
 		"delete",
-		"ID[,ID...] [-state S]",
+		"ID[,ID...]",
 		"delete anything: a frame, view, note, section, finding, or a layer",
 		`A plain id (412) deletes that thing from the page; a layer id (412-5) deletes the layer from
-its frame, or from state S. Frames that place a deleted frame as a component draw without it.
+its frame. Frames that place a deleted frame as a component draw without it.
 Its caption, markers and arrows go with it; a section's frames stay.
 
 example:
@@ -251,13 +246,6 @@ place it. The title isn't moved: it stays above everything by itself.` +
 
 example:
   designobo move 412 -below 380`,
-	},
-	{
-		"add-state",
-		"FRAME NAME [-from S]",
-		"add a state, such as hover, loading or variant=danger",
-		`The state starts as a copy of the frame, or of state S with -from. Edit it with -state NAME
-on write, styles, text and delete, and look at it with tree or screenshot -state NAME.`,
 	},
 	{
 		"add-image",
@@ -390,15 +378,15 @@ example:
 	{"delete-arrow", "ARROW[,ARROW...]", "delete arrows; a pointer's note goes with its line", ""},
 	{
 		"new-view",
-		"PAGE FRAME[@STATE][,FRAME[@STATE]...] [-crop X,Y,W,H] [-scale N] [-name N] [-caption T] [-right-of ID ...]",
-		"show frames, or their states, on a board page",
-		`Makes a frame on PAGE per FRAME that shows it (in STATE) and follows it as it changes. Several
+		"PAGE FRAME[,FRAME...] [-crop X,Y,W,H] [-scale N] [-name N] [-caption T] [-right-of ID ...]",
+		"show frames on a board page",
+		`Makes a frame on PAGE per FRAME that shows it and follows it as it changes. Several
 go in a row with the same crop. Prints each view's id. Views go right of what's on PAGE unless
 placed.
 
   -crop X,Y,W,H the part to show, in FRAME's px; all of it by default
   -scale N      enlarge it, so a small part reads on the board
-  -name N       its name, FRAME's name and state by default; with several, "A|B"
+  -name N       its name, FRAME's name by default; with several, "A|B"
   -caption T    a caption under the whole row` +
 		PLACE_HELP +
 		`
@@ -469,7 +457,7 @@ Last it prints the Markdown link that opens the board in the app: give the user 
 	},
 	{
 		"screenshot",
-		"FRAME [-state S] [-o FILE]",
+		"FRAME [-o FILE]",
 		"render a frame to PNG",
 		"Prints the PNG's path, in the temp folder unless -o. Look at it to check your work.",
 	},

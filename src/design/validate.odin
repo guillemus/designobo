@@ -93,7 +93,7 @@ validate :: proc(d: Document) -> string {
 		)
 	}
 
-	return validate_states(d)
+	return ""
 }
 
 validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: ^map[string]bool) -> string {

@@ -59,11 +59,6 @@ App :: struct {
 	fit_from:        [3]f64,
 	cam_dirty:       f64, // when the camera last moved, 0 when saved
 	focus:           bool, // Focus mode: the canvas without the side panels
-	// The page's frames that have states, their names, and the state each frame shows.
-	states:          map[i64][dynamic]string,
-	states_arena:    virtual.Arena,
-	shown:           map[i64]string,
-	shown_arena:     virtual.Arena,
 	db_version:      i64,
 	outside:         Outside_Diff,
 	outside_version: i64,
@@ -173,18 +168,16 @@ order_scene :: proc() {
 	r.order_frames(keys[:])
 }
 
-// draw_frame draws f on the canvas in the state it shows, its instances expanded. A frame not
+// draw_frame draws f on the canvas, its instances expanded. A frame not
 // drawn yet, unless detail, starts as a stub sized from its view and is drawn when seen.
-draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
+draw_frame :: proc(f: ^Design, key := "", detail := false) {
 	own := key == ""
 	key := own ? frame_key(f.id) : key
 	p := app.designs
-	state := app.shown[f.id]
-	plain := state == "" && !ghost
 	root := frame_root(f, key)
 
-	if plain && own && !detail && !app.bare && !drawn_in_full(key) && card_place(p, f, root) do return
-	if plain && draw_view(p, f, root) do return
+	if own && !detail && !app.bare && !drawn_in_full(key) && card_place(p, f, root) do return
+	if draw_view(p, f, root) do return
 
 	rec := Deps {
 		files = make([dynamic]i64, frame_alloc()),
@@ -199,15 +192,13 @@ draw_frame :: proc(f: ^Design, key := "", ghost := false, detail := false) {
 	}
 
 	context.allocator = frame_alloc()
-	doc := d.expand_state(src, state, &p.lib)
+	doc := d.expand_frame(src, &p.lib)
 	p.rec = nil
-	if state != "" do doc = d.in_state(doc, state)
-	if ghost do doc = d.in_state(doc, "morph")
 
 	deps, named := view_deps(p, f, &rec, frame_alloc())
-	if plain && !deps_edited(p, deps) do root.version = view_version(deps, fonts.hash, named ? names_hash(p) : 0)
+	if !deps_edited(p, deps) do root.version = view_version(deps, fonts.hash, named ? names_hash(p) : 0)
 	i := r.put_frame(doc, root)
-	frame_drawn(p, f, key, i, deps, named, plain)
+	frame_drawn(p, f, key, i, deps, named)
 }
 
 view_version :: proc(deps: [][2]i64, fonts, names: i64) -> u64 {
@@ -232,11 +223,11 @@ frame_root :: proc(f: ^Design, key: string) -> r.Frame_Root {
 	return {id = key, name = f.name, x = f.x, y = f.y}
 }
 
-frame_drawn :: proc(p: ^Designs, f: ^Design, key: string, i: int, deps: [][2]i64, named, plain: bool) {
+frame_drawn :: proc(p: ^Designs, f: ^Design, key: string, i: int, deps: [][2]i64, named: bool) {
 	f.drawn = make([]i64, len(deps), design_alloc())
 	for dep, k in deps do f.drawn[k] = dep[0]
 
-	if !plain || app.bare || deps_edited(p, deps) {
+	if app.bare || deps_edited(p, deps) {
 		card_forget(f)
 		return
 	}
@@ -284,7 +275,7 @@ deps_edited :: proc(p: ^Designs, deps: [][2]i64) -> bool {
 }
 
 place_frame :: proc(f: ^Design) {
-	if !app.bare && app.shown[f.id] == "" {
+	if !app.bare {
 		if card_place(app.designs, f, frame_root(f, frame_key(f.id))) do return
 		if loader_can_parse(f) do return
 	}
@@ -445,7 +436,6 @@ redraw :: proc(files: map[i64]bool) {
 clear_scene :: proc() {
 	r.text_edit_stop()
 	r.clear_frames()
-	clear(&morph_ghosts)
 }
 
 // --- Screens.
@@ -455,7 +445,6 @@ prefs_load :: proc() {
 	dash.sort = db.pref_get("sort", frame_alloc()) == "name" ? .Name : .Edited
 	if v, ok := strconv.parse_f64(db.pref_get("sidebar_w", frame_alloc())); ok do panels.sidebar_w = f32(v)
 	if v, ok := strconv.parse_f64(db.pref_get("pages_h", frame_alloc())); ok do panels.pages_h = f32(v)
-	panels.controls_hidden = db.pref_get("controls_hidden", frame_alloc()) != ""
 	perf_load()
 
 	r.st.background = theme.SURFACE
@@ -472,7 +461,6 @@ open_dashboard :: proc() {
 	end_text_edit()
 	app.screen = .Dashboard
 	clear_selection()
-	clear_shown()
 
 	app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
 	dashboard_reload()
@@ -549,11 +537,9 @@ open_page :: proc(page: i64) {
 	{
 		prof.zone("clear scene")
 		clear_scene()
-		clear_shown()
 	}
 	{
 		prof.zone("page frames")
-		reload_states()
 		page_frames()
 	}
 
@@ -768,20 +754,6 @@ snap_of :: proc(c: ^Change, id: i64) -> Snap {
 clone_stored :: proc(src: d.Stored_Frame, allocator := context.allocator) -> d.Stored_Frame {
 	st := src
 	st.html = strings.clone(src.html, allocator)
-	st.states = make([dynamic]string, len(src.states), allocator)
-	for name, i in src.states do st.states[i] = strings.clone(name, allocator)
-	st.changes = make([dynamic]d.Change_Row, len(src.changes), allocator)
-
-	for row, i in src.changes {
-		st.changes[i] = {
-			strings.clone(row.owner, allocator),
-			strings.clone(row.layer, allocator),
-			strings.clone(row.kind, allocator),
-			strings.clone(row.key, allocator),
-			strings.clone(row.value, allocator),
-		}
-	}
-
 	return st
 }
 
@@ -872,7 +844,6 @@ tx_commit :: proc() {
 // left much behind in the arena.
 after_change :: proc(files: map[i64]bool) {
 	for id in files do if find_design(app.designs, id) == nil do r.remove_frames(frame_key(id))
-	reload_states()
 
 	if app.designs_arena.total_used > 256 << 20 {
 		load_project_designs(app.project.id)
@@ -934,40 +905,12 @@ apply_snaps :: proc(snaps: []Snap) {
 
 		f.loaded = true
 		f.stored.html, f.stored.next_id = strings.clone(s.stored.html), s.stored.next_id
-		for name in s.stored.states do append(&f.stored.states, strings.clone(name))
-
-		for row in s.stored.changes {
-			append(
-				&f.stored.changes,
-				d.Change_Row {
-					strings.clone(row.owner),
-					strings.clone(row.layer),
-					strings.clone(row.kind),
-					strings.clone(row.key),
-					strings.clone(row.value),
-				},
-			)
-		}
-
-		write_design(f, true)
+		write_design(f)
 	}
 
 	db.project_touch(app.project.id)
 	db.commit()
 	after_change(files)
-}
-
-reload_states :: proc() {
-	app.states = db.page_state_names(app.page, ar.reset(&app.states_arena))
-	gone := make([dynamic]i64, frame_alloc())
-
-	for fid, st in app.shown {
-		has := false
-		for name in app.states[fid] do has ||= name == st
-		if !has do append(&gone, fid)
-	}
-
-	for fid in gone do forget_shown(fid)
 }
 
 undo :: proc() {
@@ -1060,7 +1003,6 @@ reload_page :: proc() {
 	was_empty := len(app.frames) == 0
 
 	load_project_designs(app.project.id)
-	reload_states()
 
 	keep := make(map[i64]bool, allocator = frame_alloc())
 	for f in app.frames do keep[f.id] = true
@@ -1275,15 +1217,14 @@ open_link :: proc(url: string) {
 	zoom_to_selection(max_zoom = 2)
 }
 
-// Shows frame id alone, filling the window, in state ("" for its default).
-open_bare :: proc(id: i64, state: string) -> bool {
+// Shows frame id alone, filling the window.
+open_bare :: proc(id: i64) -> bool {
 	project, page, ok := db.frame_place(id)
 	if !ok do return false
 
 	app.bare = true
 	open_project(project, page)
 	app.focus = true
-	if state != "" do show_state(id, state)
 
 	i := frame_index(id)
 	if i < 0 do return false
@@ -1294,7 +1235,7 @@ open_bare :: proc(id: i64, state: string) -> bool {
 	for g in app.frames do if g.id != id do r.remove_frames(frame_key(g.id))
 
 	// A frame that fits its content keeps the size it last had (data-width) only unexpanded.
-	size, last := d.frame_size(d.expand_state(f.doc, state, &app.designs.lib)), d.frame_size(f.doc)
+	size, last := d.frame_size(d.expand_frame(f.doc, &app.designs.lib)), d.frame_size(f.doc)
 	w := size.w > 0 ? size.w : last.w > 0 ? last.w : 1440
 	h := size.h > 0 ? size.h : last.h > 0 ? last.h : 900
 

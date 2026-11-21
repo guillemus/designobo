@@ -9,16 +9,13 @@ import "core:unicode"
 // Every frame of a design project is also a component: another frame's HTML places it by its
 // name in PascalCase (frame "Project card" is <ProjectCard/>). Its signature comes from marks on
 // its layers: data-prop on a text is a text parameter, data-prop on any other layer a show/hide
-// one, data-slot on a box takes the instance's children, and its states are the looks an instance
-// picks with state.
+// one, and data-slot on a box takes the instance's children.
 
 ERR_UNKNOWN_COMPONENT :: "unknown component"
 ERR_UNKNOWN_PROP :: "unknown parameter"
-ERR_UNKNOWN_STATE :: "unknown state"
 ERR_UNKNOWN_SLOT :: "unknown slot"
 ERR_CYCLE :: "component cycle"
 ERR_INSTANCE_DEPTH :: "instances nest too deep"
-ERR_STATE_EDIT :: "not possible in a state"
 ERR_NOT_INSTANCE :: "not an instance"
 
 MAX_INSTANCE_DEPTH :: 8
@@ -92,9 +89,8 @@ Param :: struct {
 	layer:   string,
 }
 
-// Signature is how a component is used: its states, params and slots.
+// Signature is how a component is used: its params and slots.
 Signature :: struct {
-	states:      [dynamic]string,
 	params:      [dynamic]Param,
 	// slots are named, the default one "".
 	slots:       [dynamic]string,
@@ -106,11 +102,9 @@ sig_param :: proc(s: Signature, name: string) -> (Param, bool) {
 	return {}, false
 }
 
-// signature_string is the signature as agents read it: Button(variant: default|outline, state:
-// default|loading, label, icon?, slot).
+// signature_string is the signature as agents read it: Button(label, icon?, slot).
 signature_string :: proc(s: Signature, name: string) -> string {
 	parts: [dynamic]string
-	for axis in signature_axes(s) do append(&parts, strings.concatenate({axis.name, ": ", strings.join(axis.values[:], "|")}))
 	for p in s.params {
 		append(&parts, strings.concatenate({p.name, "?"}) if p.type == PARAM_BOOLEAN else p.name)
 	}
@@ -122,14 +116,12 @@ signature_string :: proc(s: Signature, name: string) -> string {
 	return strings.concatenate({component_tag(name), "(", strings.join(parts[:], ", "), ")"})
 }
 
-// signature_of reads a component's signature from its states and the marks on its own layers;
+// signature_of reads a component's signature from the marks on its own layers;
 // the layers of instances inside it belong to theirs.
 signature_of :: proc(doc: Document) -> Signature {
 	sig := Signature {
 		slot_layers = make(map[string]string),
 	}
-
-	for state in doc.states do append(&sig.states, state.name)
 
 	walk(doc.root, &sig, proc(n: Node, _: int, data: rawptr) -> bool {
 		sig := (^Signature)(data)
@@ -256,7 +248,7 @@ nesting_depth :: proc(lib: ^Library, file: i64, depth: int) -> int {
 	return deepest
 }
 
-// valid_name is a state or prop name: letters, digits, - and _, starting with a letter.
+// valid_name is a prop name: letters, digits, - and _, starting with a letter.
 valid_name :: proc(name: string) -> bool {
 	if name == "" || len(name) > 40 do return false
 	i := 0
@@ -273,10 +265,6 @@ valid_name :: proc(name: string) -> bool {
 validate_instance :: proc(inst: ^Instance, file_id: i64) -> string {
 	if inst.component <= 0 do return fmt.aprintf("%s: instance %s has no component", ERR_INVALID, inst.id)
 	if inst.component == file_id do return fmt.aprintf("%s: instance %s places its own frame", ERR_CYCLE, inst.id)
-
-	for pick in strings.fields(inst.state) {
-		if !valid_state_name(pick) do return fmt.aprintf("%s: instance %s has state %q", ERR_INVALID, inst.id, inst.state)
-	}
 
 	for name in inst.props {
 		if !valid_name(name) do return fmt.aprintf("%s: instance %s has prop %q", ERR_INVALID, inst.id, name)
@@ -297,29 +285,6 @@ validate_instance :: proc(inst: ^Instance, file_id: i64) -> string {
 		name := box.slot.?
 		if slice.contains(slots[:], name) do return fmt.aprintf("%s: instance %s fills slot %q twice", ERR_INVALID, inst.id, name)
 		append(&slots, name)
-	}
-
-	return ""
-}
-
-validate_states :: proc(d: Document) -> string {
-	names: [dynamic]string
-
-	for state in d.states {
-		if !valid_state_name(state.name) {
-			return fmt.aprintf(
-				"%s: state %q needs a name like loading, error or variant=outline",
-				ERR_INVALID,
-				state.name,
-			)
-		}
-
-		if slice.contains(names[:], state.name) do return fmt.aprintf("%s: two states are named %q", ERR_INVALID, state.name)
-		append(&names, state.name)
-
-		for id in state.changes {
-			if parse_layer_id(id) != "" do return fmt.aprintf("%s: state %s changes %q", ERR_INVALID, state.name, id)
-		}
 	}
 
 	return ""
@@ -391,174 +356,16 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 	)
 }
 
-// describe is an instance as get_tree shows it: Button(state: loading, label: "Saving…").
+// describe is an instance as get_tree shows it: Button(label: "Saving…").
 describe :: proc(inst: ^Instance, lib: ^Library) -> string {
 	name := strings.concatenate({"missing component ", root_id(inst.component)})
 	if c, ok := lookup(lib, inst.component); ok do name = component_tag(c.name)
 
 	parts: [dynamic]string
 
-	for pick in strings.fields(inst.state) {
-		axis, value := state_axis(pick)
-		append(&parts, strings.concatenate({axis, ": ", value}))
-	}
 	for key in sorted_keys(inst.props) do append(&parts, fmt.aprintf("%s: %q", key, preview(inst.props[key], 30)))
 
 	return strings.concatenate({name, "(", strings.join(parts[:], ", "), ")"})
-}
-
-// Axes. A state named axis=value (variant=destructive, size=sm) is one value of an axis; a plain
-// name (hover, loading) is a value of the implicit axis state. An instance picks at most one
-// value per axis, and Instance.state holds the picks joined by a space in the component's state
-// order, such as "variant=destructive size=sm hover". A pick of default (state default,
-// variant=default) in a setting clears that axis.
-
-IMPLICIT_AXIS :: "state"
-
-state_axis :: proc(name: string) -> (axis, value: string) {
-	if a, v, ok := cut(name, "="); ok do return a, v
-	return IMPLICIT_AXIS, name
-}
-
-axis_pick :: proc(axis, value: string) -> string {
-	if axis == IMPLICIT_AXIS do return value
-	return strings.concatenate({axis, "=", value})
-}
-
-// valid_state_name is a state name: a name, or axis=value with a name and a value, which may
-// also be a number, as design systems size things (size=24).
-valid_state_name :: proc(name: string) -> bool {
-	axis, value, ok := cut(name, "=")
-	if !ok do return valid_name(name) && name != "default"
-	return valid_name(axis) && valid_value(value) && !INSTANCE_ATTRS[axis] && value != "default"
-}
-
-valid_value :: proc(value: string) -> bool {
-	if value == "" || len(value) > 40 do return false
-	for r in value do if !unicode.is_letter(r) && !unicode.is_digit(r) && r != '-' && r != '_' do return false
-	return true
-}
-
-Axis :: struct {
-	name:   string,
-	values: [dynamic]string,
-}
-
-// signature_axes are a component's state axes, in the order its states first name them.
-signature_axes :: proc(s: Signature) -> [dynamic]Axis {
-	axes: [dynamic]Axis
-
-	for name in s.states {
-		axis, value := state_axis(name)
-		i := -1
-		for a, j in axes do if a.name == axis do i = j
-
-		if i < 0 {
-			append(&axes, Axis{name = axis})
-			append(&axes[len(axes) - 1].values, "default")
-			i = len(axes) - 1
-		}
-
-		append(&axes[i].values, value)
-	}
-
-	return axes
-}
-
-sig_has_axis :: proc(s: Signature, name: string) -> bool {
-	for a in signature_axes(s) do if a.name == name do return true
-	return false
-}
-
-// merge_picks is picks a with the axes b picks replaced, default picks included.
-merge_picks :: proc(a, b: string) -> string {
-	out := slice.clone_to_dynamic(strings.fields(a, context.temp_allocator))
-
-	for pick in strings.fields(b) {
-		axis, _ := state_axis(pick)
-		kept: [dynamic]string
-		for p in out {
-			other, _ := state_axis(p)
-			if other != axis do append(&kept, p)
-		}
-
-		out = kept
-		append(&out, pick)
-	}
-
-	return strings.join(out[:], " ")
-}
-
-// apply_picks is an instance's state with the axes picks sets replaced; default picks clear theirs.
-apply_picks :: proc(state, picks: string) -> string {
-	kept: [dynamic]string
-	for p in strings.fields(merge_picks(state, picks)) {
-		_, value := state_axis(p)
-		if value != "default" do append(&kept, p)
-	}
-	return strings.join(kept[:], " ")
-}
-
-// choose_states checks picks against a component's states and applies them to state, in the
-// component's order.
-choose_states :: proc(c: Component, sig: Signature, state: string, picks: []string) -> (string, string) {
-	for pick in picks {
-		axis, value := state_axis(pick)
-		if value == "default" {
-			if axis != IMPLICIT_AXIS && !sig_has_axis(sig, axis) do return "", unknown_state(c.name, sig, pick)
-			continue
-		}
-		if !slice.contains(sig.states[:], pick) do return "", unknown_state(c.name, sig, pick)
-	}
-
-	chosen := strings.fields(apply_picks(state, strings.join(picks, " ")))
-	ordered: [dynamic]string
-	for name in sig.states do if slice.contains(chosen[:], name) do append(&ordered, name)
-	return strings.join(ordered[:], " "), ""
-}
-
-// state_collisions warns about states on other axes than state that change the same CSS
-// property of the same layer: an instance picking both shows the later one's.
-state_collisions :: proc(doc: Document, state: string) -> [dynamic]string {
-	s, ok := state_named(doc, state)
-	if !ok do return nil
-
-	axis, _ := state_axis(state)
-	lines: [dynamic]string
-
-	for other, i in doc.states {
-		if other_axis, _ := state_axis(other.name); other_axis == axis do continue
-
-		for id in sorted_keys(s.changes) {
-			theirs, has := other.changes[id]
-			if !has do continue
-
-			props: [dynamic]string
-			for prop in sorted_keys(s.changes[id].css) {
-				if prop in theirs.css do append(&props, prop)
-			}
-
-			if len(props) == 0 do continue
-			later := other.name
-			mine := -1
-			for x, j in doc.states do if x.name == state {mine = j; break}
-			if mine > i do later = state
-
-			append(
-				&lines,
-				fmt.aprintf(
-					"%s and %s both set %s on %s; an instance with both shows %s's.",
-					state,
-					other.name,
-					strings.join(props[:], ", "),
-					id,
-					later,
-				),
-			)
-		}
-	}
-
-	return lines
 }
 
 // slot_layer finds a slot an instance of c fills, and its box.
@@ -575,21 +382,4 @@ slot_layer :: proc(c: Component, name: string) -> (^Box, string) {
 	}
 
 	return box, ""
-}
-
-change_empty :: proc(c: Change) -> bool {
-	return(
-		len(c.css) == 0 &&
-		c.text == nil &&
-		c.markup == nil &&
-		c.src == nil &&
-		c.hidden == nil &&
-		c.children == nil &&
-		!change_sets_instance(c) \
-	)
-}
-
-// change_sets_instance reports a change that sets a nested instance's state or props.
-change_sets_instance :: proc(c: Change) -> bool {
-	return c.state != nil || len(c.props) > 0
 }

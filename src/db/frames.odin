@@ -13,10 +13,6 @@ Frame :: struct {
 }
 
 
-State_Change :: struct {
-	owner, layer, kind, key, value: string,
-}
-
 project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic]Frame {
 	query :: `
 		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind, coalesce(f.parent, 0)
@@ -43,47 +39,6 @@ project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic
 				next_id = int(col_int(s, 7)),
 				kind = col_text(s, 8, allocator),
 				parent = col_int(s, 9),
-			},
-		)
-	}
-
-	return out
-}
-
-frame_states :: proc(frame: i64, allocator := context.allocator) -> [dynamic]string {
-	query :: `
-		SELECT name
-		FROM states
-		WHERE frame = ?
-		ORDER BY position`
-
-	out := make([dynamic]string, allocator)
-	s := prepare(query, frame)
-	defer sqlite3_finalize(s)
-
-	for sqlite3_step(s) == SQLITE_ROW do append(&out, col_text(s, 0, allocator))
-	return out
-}
-
-frame_state_changes :: proc(frame: i64, allocator := context.allocator) -> [dynamic]State_Change {
-	query :: `
-		SELECT state, layer, kind, key, value
-		FROM state_changes
-		WHERE frame = ?`
-
-	out := make([dynamic]State_Change, allocator)
-	s := prepare(query, frame)
-	defer sqlite3_finalize(s)
-
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(
-			&out,
-			State_Change {
-				col_text(s, 0, allocator),
-				col_text(s, 1, allocator),
-				col_text(s, 2, allocator),
-				col_text(s, 3, allocator),
-				col_text(s, 4, allocator),
 			},
 		)
 	}
@@ -179,7 +134,7 @@ insert_frame :: proc(page: i64, name: string, x, y: f64, kind := "design", paren
 	}
 }
 
-write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Change, changed: bool) -> i64 {
+write_frame :: proc(f: Frame, html: string) -> i64 {
 	same :: `
 		SELECT rev
 		FROM frames
@@ -192,30 +147,11 @@ write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Chan
 			position = excluded.position, html = excluded.html, next_id = excluded.next_id,
 			updated_at = excluded.updated_at, rev = excluded.rev, kind = excluded.kind,
 			parent = excluded.parent`
-	delete_changes :: `
-		DELETE FROM state_changes
-		WHERE frame = ?`
-	delete_states :: `
-		DELETE FROM states
-		WHERE frame = ?`
-	insert_state :: `
-		INSERT INTO states (frame, name, position)
-		VALUES (?, ?, ?)`
-	insert_change :: `
-		INSERT INTO state_changes (frame, state, layer, kind, key, value)
-		VALUES (?, ?, ?, ?, ?, ?)`
-
 	kind := f.kind != "" ? f.kind : "design"
 	rev, kept := one_int(same, f.id, html, f.name, f.next_id, kind, f.parent)
-	if changed || !kept do rev = next_rev()
+	if !kept do rev = next_rev()
 
 	exec(upsert, f.id, f.page, f.name, f.x, f.y, f.position, html, f.next_id, now_unix(), rev, kind, f.parent)
-	if !changed && kept do return rev
-
-	exec(delete_changes, f.id)
-	exec(delete_states, f.id)
-	for name, i in states do exec(insert_state, f.id, name, i)
-	for r in rows do exec(insert_change, f.id, r.owner, r.layer, r.kind, r.key, r.value)
 	return rev
 }
 
@@ -229,41 +165,11 @@ frame_rev :: proc(id: i64) -> (i64, bool) {
 }
 
 delete_frame :: proc(id: i64) {
-	delete_changes :: `
-		DELETE FROM state_changes
-		WHERE frame = ?`
-	delete_states :: `
-		DELETE FROM states
-		WHERE frame = ?`
-	delete_frame :: `
+	query :: `
 		DELETE FROM frames
 		WHERE id = ?`
 
-	exec(delete_changes, id)
-	exec(delete_states, id)
-	exec(delete_frame, id)
-}
-
-// The names of every frame's states on a page, by frame id.
-page_state_names :: proc(page: i64, allocator := context.allocator) -> map[i64][dynamic]string {
-	query :: `
-		SELECT st.frame, st.name
-		FROM states st
-		JOIN frames f ON f.id = st.frame
-		WHERE f.page = ?
-		ORDER BY st.frame, st.position`
-
-	out := make(map[i64][dynamic]string, allocator)
-	s := prepare(query, page)
-	defer sqlite3_finalize(s)
-
-	for sqlite3_step(s) == SQLITE_ROW {
-		id := col_int(s, 0)
-		if id not_in out do out[id] = make([dynamic]string, allocator)
-		append(&out[id], col_text(s, 1, allocator))
-	}
-
-	return out
+	exec(query, id)
 }
 
 Frame_Find :: struct {

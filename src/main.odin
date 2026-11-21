@@ -227,7 +227,6 @@ frame :: proc() {
 	r.st.css_w, r.st.css_h, r.st.dpr = plat.w, plat.h, plat.density
 
 	ui.begin()
-	drop_finished_ghosts()
 	set_cursor(.Default)
 	if ui.sel_keys() do show_copied()
 	global_keys()

@@ -40,10 +40,9 @@ id_in_file :: proc(id: string, file_id: i64) -> string {
 	return fmt.aprintf("%d-%s", file_id, rest)
 }
 
-// file_id_of returns the id of the frame file a node id belongs to, derived and state ids included.
+// file_id_of returns the id of the frame file a node id belongs to, derived ids included.
 file_id_of :: proc(node_id: string) -> (i64, string) {
-	layer, _ := split_state_id(node_id)
-	own, _, _ := cut(layer, "/")
+	own, _, _ := cut(strings.trim_space(node_id), "/")
 	file_id, _, err := parse_node_id(own)
 	if err != "" do return 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, node_id)
 	return file_id, ""
@@ -54,14 +53,9 @@ file_id_of :: proc(node_id: string) -> (i64, string) {
 
 derived_id :: proc(instance_id, inner: string) -> string {return strings.concatenate({instance_id, "/", inner})}
 
-// parse_layer_id checks a node id or a derived one, in a state or not.
+// parse_layer_id checks a node id or a derived one.
 parse_layer_id :: proc(id: string) -> string {
-	layer, state, in_state := cut(id, "@")
-	if in_state && state != "default" && !valid_state_name(state) {
-		return fmt.aprintf("%s %q: a state follows @, such as 12-3@loading", ERR_INVALID_NODE_ID, id)
-	}
-
-	for part in strings.split(layer, "/") {
+	for part in strings.split(id, "/") {
 		if _, _, err := parse_node_id(part); err != "" {
 			return fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, id)
 		}
@@ -79,21 +73,6 @@ alloc_id :: proc(d: ^Document) -> string {
 	id := node_id(doc_file_id(d^), d.next_id)
 	d.next_id += 1
 	return id
-}
-
-// A layer as one of its frame's states shows it is its id, "@" and the state, such as
-// 12-4@view=list. The canvas draws each state as a card with these ids.
-
-state_id :: proc(id, state: string) -> string {
-	if state == "" || state == "default" do return id
-	return strings.concatenate({id, "@", state})
-}
-
-// split_state_id splits a node id into the layer's id and the state it names, "" for the default.
-split_state_id :: proc(id: string) -> (layer, state: string) {
-	layer, state, _ = cut(strings.trim_space(id), "@")
-	if state == "default" do state = ""
-	return
 }
 
 base_of :: proc(n: Node) -> ^Base {
@@ -331,27 +310,6 @@ clone_base :: proc(b: Base) -> Base {
 	return b
 }
 
-clone_changes :: proc(changes: map[string]Change) -> map[string]Change {
-	if changes == nil do return nil
-
-	out := make(map[string]Change)
-	for id, change in changes {
-		change := change
-		change.css = clone_map(change.css)
-		change.props = clone_map(change.props)
-		change.children = slice.clone_to_dynamic(change.children[:])
-		out[id] = change
-	}
-
-	return out
-}
-
-clone_states :: proc(states: []State) -> [dynamic]State {
-	out: [dynamic]State
-	for s in states do append(&out, State{s.name, clone_changes(s.changes)})
-	return out
-}
-
 clone_paint :: proc(p: Paint) -> Paint {
 	p := p
 	p.shadows = slice.clone_to_dynamic(p.shadows[:])
@@ -368,7 +326,6 @@ clone_document :: proc(doc: Document) -> Document {
 	root, _ := clone_node(doc.root).(^Box)
 	out := doc
 	out.root = root
-	out.states = clone_states(doc.states[:])
 	return out
 }
 

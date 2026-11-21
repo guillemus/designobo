@@ -41,15 +41,12 @@ ERR_TEXT_CHANGED :: "the text changed since"
 Document :: struct {
 	root:     ^Box,
 	next_id:  int,
-	// States are the frame's other looks, such as loading, error or view=list, as changes to its
-	// default tree. The canvas draws each as a card beside the frame.
-	states:   [dynamic]State,
 	// hug_w and hug_h make instances fit their content on that axis (the root's width:
 	// fit-content) unless they set a size; the root keeps its px size for the canvas card.
 	hug_w:    bool,
 	hug_h:    bool,
 	// source is the frame's HTML as written, with ids added; each node's at points into it. A
-	// document without one, such as a frame in a state, is only drawn.
+	// document without one, such as an expanded frame, is only drawn.
 	source:   string,
 	lib:      ^Library,
 	// problems are the warnings the source reads with, which an edit does not add to.
@@ -93,7 +90,7 @@ Base :: struct {
 	opacity:      Maybe(f64),
 	// prop names the layer as a parameter of its frame used as a component (data-prop).
 	prop:         string,
-	// Hidden layers are left out wherever the frame is drawn; states and props show them.
+	// Hidden layers are left out wherever the frame is drawn; props show them.
 	hidden:       bool,
 	// to is where a click on the layer goes when the frame plays (data-to).
 	to:           string,
@@ -208,35 +205,17 @@ SVG :: struct {
 	own_color:  bool,
 }
 
-// Instance draws another frame of the project, its component, in a state, with its props and
-// what goes in its slots. What it shows of the component is only what those set.
+// Instance draws another frame of the project, its component, with its props and what goes in
+// its slots. What it shows of the component is only what those set.
 Instance :: struct {
 	using base: Base,
 	component:  i64,
-	state:      string,
 	props:      map[string]string,
 	// css is what the tag's style sets on the component's root beyond its place and size.
 	css:        map[string]string,
 	sized_w:    bool,
 	sized_h:    bool,
 	children:   [dynamic]Node,
-}
-
-State :: struct {
-	name:    string,
-	changes: map[string]Change,
-}
-
-// Change is what a state changes on one of its frame's layers.
-Change :: struct {
-	css:      map[string]string,
-	text:     Maybe(string),
-	markup:   Maybe(string),
-	src:      Maybe(string),
-	hidden:   Maybe(bool),
-	state:    Maybe(string),
-	props:    map[string]string,
-	children: [dynamic]string,
 }
 
 Size_Mode :: enum {

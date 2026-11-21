@@ -14,46 +14,28 @@ Summary :: struct {
 	children:       [dynamic]Summary,
 	// child_count is the number of children, listed or not.
 	child_count:    int,
-	// instance describes an instance's component, state and props.
+	// instance describes an instance's component and props.
 	instance:       string,
 	// marks are the layer's component marks, such as prop label.
 	marks:          [dynamic]string,
 }
 
 // tree_summary describes a subtree to depth levels below the node (0 is the node alone).
-// Instances are listed expanded, their layers with derived ids, in the state node_id names
-// (12-4@loading): the ids it lists are in that state too. Hidden layers are listed, marked.
+// Instances are listed expanded, their layers with derived ids. Hidden layers are listed, marked.
 tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) -> (Summary, string) {
-	node_id, state := split_state_id(node_id)
-	if state != "" {
-		if _, ok := state_named(doc, state); !ok do return {}, unknown_frame_state(doc, state)
-	}
-
-	// Instances are described with the state and props the state gives them, as it draws them.
-	settings := make(map[string]Change)
-	picks := strings.fields(state)
-
-	for s in doc.states {
-		if slice.contains(picks[:], s.name) {
-			for id, change in settings_of(s.changes) do settings[id] = merge_change(settings[id], change)
-		}
-	}
-
 	insts := make(map[string]^Instance)
 	for v in all_nodes(doc.root) {
 		if inst, ok := v.node.(^Instance); ok {
-			settled := clone_node(inst).(^Instance)
-			settle(settled, settings)
-			insts[inst.id] = settled
+			insts[inst.id] = inst
 		}
 	}
 
 	expanded := doc
-	if len(insts) > 0 || state != "" {
+	if len(insts) > 0 {
 		e := Expander {
 			lib = lib,
 		}
-		root, _ := expander_frame(&e, doc, state, {doc_file_id(doc)}, 0)
+		root := expander_frame(&e, doc, {doc_file_id(doc)}, 0)
 		expanded = Document {
 			root    = root,
 			next_id = doc.next_id,
@@ -78,13 +60,7 @@ tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) 
 		}
 	})
 
-	if state != "" do summary_in_state(&summary, state)
 	return summary, ""
-}
-
-summary_in_state :: proc(s: ^Summary, state: string) {
-	s.id = state_id(s.id, state)
-	for &c in s.children do summary_in_state(&c, state)
 }
 
 summarize :: proc(n: Node, depth: int, data: rawptr, annotate: proc(s: ^Summary, data: rawptr)) -> Summary {

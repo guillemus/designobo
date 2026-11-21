@@ -51,7 +51,7 @@ inspector :: proc() {
 	f := find_design(app.designs, frame_of_node(id))
 	if f == nil || !read_design(app.designs, f) do return
 
-	// Layers drawn from a component or in a state aren't the frame's own: nothing to edit.
+	// Layers drawn from a component aren't the frame's own: nothing to edit.
 	node := node_of(f, id)
 	if node == nil {
 		drawn_layer(id)
@@ -61,7 +61,7 @@ inspector :: proc() {
 	root := is_root(id)
 	kind := root ? "Frame" : d.type_of(node)
 	name := root ? f.name : d.base_of(node).name
-	ic, c := layer_icon(Layer_Row{icon = root ? "frame" : d.type_of(node), states = root && f.id in app.states})
+	ic, c := layer_icon(Layer_Row{icon = root ? "frame" : d.type_of(node)})
 
 	if header() {
 		ui.icon(ic, c)
@@ -167,7 +167,7 @@ drawn_layer :: proc(id: string) {
 		ui.label(r.layer_name(fr, &fr.nodes[ref.node]), {weight = .Semibold, width = ui.grow()})
 	}
 	if ui.open({width = ui.grow(), padding = {x = 16, y = 16}}) {
-		ui.text("This layer comes from a component or a state. Edit it there.", {tone = .Muted})
+		ui.text("This layer comes from a component. Edit it there.", {tone = .Muted})
 	}
 }
 

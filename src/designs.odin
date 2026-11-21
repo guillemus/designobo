@@ -226,14 +226,10 @@ peek_design :: proc(p: ^Designs, f: ^Design, allocator: runtime.Allocator) -> (d
 	return doc, true
 }
 
-#assert(size_of(d.Change_Row) == size_of(db.State_Change))
-
 load_stored :: proc(f: ^Design) {
 	if f.loaded do return
 	f.loaded = true
 	f.stored.html, _ = db.frame_html(f.id)
-	f.stored.states = db.frame_states(f.id)
-	f.stored.changes = transmute([dynamic]d.Change_Row)db.frame_state_changes(f.id)
 }
 
 find_design :: proc(p: ^Designs, id: i64) -> ^Design {
@@ -339,7 +335,7 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 	for id in gone do db.delete_frame(id)
 
 	for f in changed {
-		write_design(f, f.edited)
+		write_design(f)
 		f.edited = false
 	}
 
@@ -348,11 +344,10 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 }
 
 // write_design puts f's row and stored form in the database.
-write_design :: proc(f: ^Design, changed: bool) {
+write_design :: proc(f: ^Design) {
 	load_stored(f)
 	row := db.Frame{f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.stored.next_id, f.kind, f.parent}
-	rows := transmute([]db.State_Change)f.stored.changes[:]
-	f.rev = db.write_frame(row, f.stored.html, f.stored.states[:], rows, changed)
+	f.rev = db.write_frame(row, f.stored.html)
 }
 
 hold_names :: proc(p: ^Designs, on: bool) {

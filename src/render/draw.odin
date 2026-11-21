@@ -64,7 +64,7 @@ draw_scene :: proc(view: Rect) {
 }
 
 draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
-	if len(fr.nodes) == 0 || frame_hidden(fr) {
+	if len(fr.nodes) == 0 {
 		return
 	}
 
@@ -92,7 +92,7 @@ draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
 	}
 
 	live := !preview_draw(fr, rb)
-	if live && len(fr.nodes) > 1 && !st.preview.off && (len(morphs) == 0 || morph_of(frame_id(fr)) == nil) {
+	if live && len(fr.nodes) > 1 && !st.preview.off {
 		batch_close(&st.batch)
 		probe.kind = .Live
 		fallback := preview_fallback(fr, rb)
@@ -101,7 +101,7 @@ draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
 		if c := st.cache.refs[len(st.cache.refs) - 1]; c.entry >= 0 do probe.kind = .Live
 		if probe.on do probe_note(fr, ai, rb, probe.kind)
 	} else {
-		if live do draw_card(fr, t, view)
+		if live do draw_frame(fr, t, view)
 		if probe.on do probe_note(fr, ai, rb, live ? .Live : probe.kind)
 	}
 	if pad := outline_pad(fr); pad > 0 {
@@ -853,7 +853,7 @@ draw_labels :: proc(view: Rect) {
 		if ref, ok := node_ref(string(st.solo[:])); ok do solo = int(ref.frame)
 	}
 	for &fr, ai in st.frames {
-		if len(fr.nodes) == 0 || frame_hidden(&fr) || (solo >= 0 && ai != solo) do continue
+		if len(fr.nodes) == 0 || (solo >= 0 && ai != solo) do continue
 		draw_label(ai, frame_xform(&fr), view)
 	}
 }
