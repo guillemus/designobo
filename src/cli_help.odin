@@ -25,7 +25,7 @@ Read the one topic your task needs. help COMMAND shows a command's options.
 CLI_TOPICS := [?]Cli_Topic {
 	{
 		"design",
-		"make or change screens, or act on comments the user pinned on them",
+		"make or change screens",
 		`Make or change screens
 
 1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you.
@@ -37,10 +37,7 @@ CLI_TOPICS := [?]Cli_Topic {
 
 Every frame is a component, placed by name: <NavRow label="Work"/>. Build new UI from the
 project's frames rather than rewriting their HTML; when a piece repeats, make it a frame first.
-FRAME@STATE works wherever a command takes -state.
-
-Comments: comments PROJECT lists what the user pinned for you. Make each change, then
-resolve COMMENT 'What you changed'.`,
+FRAME@STATE works wherever a command takes -state.`,
 		{
 			"projects",
 			"new-project",
@@ -59,8 +56,6 @@ resolve COMMENT 'What you changed'.`,
 			"move",
 			"delete",
 			"screenshot",
-			"comments",
-			"resolve",
 		},
 	},
 	{
@@ -151,9 +146,9 @@ CLI_CMDS := [?]Cli_Cmd {
 	{
 		"ls",
 		"PROJECT",
-		"a project's pages and frames, with states and open comments",
-		`Each frame line has its id, name, size, position, the tag other frames place it with, its
-states and how many open comments it has.`,
+		"a project's pages and frames, with states",
+		`Each frame line has its id, name, size, position, the tag other frames place it with and its
+states.`,
 	},
 	{"pages", "PROJECT", "a project's pages in order; pages new, rename, move and delete change them", ""},
 	{
@@ -472,13 +467,6 @@ Last it prints the Markdown link that opens the board in the app: give the user 
 		"install TTF or OTF fonts",
 		"Installs them for every project and prints the font-family name to use for each.",
 	},
-	{
-		"comments",
-		"PROJECT [-all]",
-		"comments the user pinned for you",
-		"Lists open comments, or all of them with -all. Make each change, then resolve the comment.",
-	},
-	{"resolve", "COMMENT NOTE", "resolve a comment, saying what you changed", ""},
 	{
 		"screenshot",
 		"FRAME [-state S] [-o FILE]",

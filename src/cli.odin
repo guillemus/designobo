@@ -123,7 +123,7 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 		}
 	}
 
-	a, err := cli_parse(raw, "all", "force", "dashed", "solid", "ends")
+	a, err := cli_parse(raw, "force", "dashed", "solid", "ends")
 	if err != "" do return err
 	if _, ok := a.flags["gap"]; ok do return "spacing is automatic: drop -gap"
 	if len(a.pos) > 0 &&
@@ -145,8 +145,6 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "pages move",
 	     "pages delete",
 	     "move",
-	     "comments",
-	     "resolve",
 	     "new-frame",
 	     "add-image",
 	     "add-font",
@@ -270,20 +268,6 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 
 	case "move":
 		return cli_move(a)
-
-	case "comments":
-		if err = cli_need(a, 1, "comments"); err != "" do return err
-		id, ierr := cli_project(a, 0)
-		if ierr != "" do return ierr
-		return cli_comments(id, a.flags["all"] != "")
-
-	case "resolve":
-		if err = cli_need(a, 2, "resolve"); err != "" do return err
-		id, ierr := cli_id(a, 0)
-		if ierr != "" do return ierr
-
-		if !db.resolve_comment(id, cli_join(a.pos[1:])) do return fmt.aprintf("no comment %d", id)
-		return ""
 
 	case "new-frame":
 		return cli_new_frame(a)
@@ -501,8 +485,6 @@ cli_ls :: proc(id: i64) -> string {
 
 	p := load_designs(id)
 
-	open := db.open_comment_counts(id)
-
 	fmt.printf("project %d %q\n", id, name)
 	for pg in db.list_pages(id) {
 		fmt.printf("page %d %q\n", pg.id, pg.name)
@@ -556,7 +538,6 @@ cli_ls :: proc(id: i64) -> string {
 				fmt.sbprintf(&line, " states: %s", strings.join(states, ", "))
 			}
 
-			if n := open[f.id]; n > 0 do fmt.sbprintf(&line, " (%d open comments)", n)
 			fmt.println(strings.to_string(line))
 		}
 		for ar in db.list_arrows(pg.id) do fmt.printf("  %s\n", arrow_line(ar))
@@ -1076,30 +1057,6 @@ write_target :: proc(doc: d.Document, a: Cli_Args) -> d.Target {
 	}
 
 	return into
-}
-
-cli_comments :: proc(project: i64, all: bool) -> string {
-	comments := db.list_comments(project)
-	n := 0
-
-	#reverse for c in comments {
-		if !all && c.resolved_at != 0 do continue
-		n += 1
-
-		frame_name := c.page != 0 ? c.frame_name : "(deleted frame)"
-		at := fmt.aprintf("frame %d %q at %.0f,%.0f", c.frame, frame_name, c.x, c.y)
-
-		if c.node != "" do at = fmt.aprintf("%s on %s", at, c.node)
-		body, _ := strings.replace_all(c.body, "\n", "\n  ")
-		fmt.printf("comment %d, %s, by %s %s\n  %s\n", c.id, at, c.author, cli_ago(c.created_at), body)
-
-		if c.resolved_at != 0 {
-			fmt.printf("  resolved %s: %s\n", cli_ago(c.resolved_at), c.resolution)
-		}
-	}
-
-	if n == 0 && !all do fmt.println("no open comments")
-	return ""
 }
 
 cli_ago :: proc(t: i64) -> string {

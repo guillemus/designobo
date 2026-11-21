@@ -92,25 +92,6 @@ CREATE TABLE prefs (
     value TEXT
 );
 
--- Comments pinned to frames for the agent: x, y from the frame's top left, node the layer under
--- the pin. They outlive a deleted frame, for undo.
-CREATE TABLE comments (
-    id INTEGER PRIMARY KEY,
-    project INTEGER NOT NULL REFERENCES projects(id),
-    frame INTEGER NOT NULL,
-    node TEXT NOT NULL,
-    x REAL NOT NULL,
-    y REAL NOT NULL,
-    body TEXT NOT NULL,
-    author TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    resolved_at INTEGER,
-    resolution TEXT NOT NULL
-);
-
-CREATE INDEX comments_project
-    ON comments (project, created_at);
-
 -- Arrows between frames on a page, or from a layer in one: an end's node is '' for the frame
 -- itself, its side '' to route on its own. color is ink, blue, gray, red or green; heads end,
 -- start, both or none. They outlive a deleted frame, for undo, and draw only while both ends do.

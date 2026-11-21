@@ -19,7 +19,7 @@ import sdl "vendor:sdl3"
 // ; apart, or `designobo ctl` sends them to a running app. Each step takes at least a frame, and
 // input arrives as real input would (a click is a press one frame and a release the next).
 //
-//   snapshot                 list what's on screen to aim at: e1 button "Comments" 1392,28
+//   snapshot                 list what's on screen to aim at: e1 button "Focus" 1392,28
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record:path.mp4  stop    record a video, and a contact sheet beside it (see record_start)
 //   caption:text             show text over the recording (caption: clears it)
@@ -44,7 +44,7 @@ import sdl "vendor:sdl3"
 //   board:PAGE  boardfit[:IDS]  boxes:path  issues:path   the page alone, fitted, for the CLI
 //   state  layers  quit
 //
-// A point P is x,y or @T, a target from the snapshot: @e12 (its ref), @Comments (a label, exact,
+// A point P is x,y or @T, a target from the snapshot: @e12 (its ref), @Focus (a label, exact,
 // then its start, then anywhere in it), @layer:Headline (a role too), @Nav item#2 (the second).
 // A step aiming at a target waits for the screen to settle first, and fails when nothing matches:
 // it says "error: ..." and drops the steps after it. While recording, the pointer travels to a
@@ -416,13 +416,9 @@ run :: proc(s: string) {
 			app.tool = .Text
 		case "hand":
 			app.tool = .Hand
-		case "comment":
-			app.tool = .Comment
 		}
 	case "focus":
 		set_focus(arg != "off")
-	case "comments":
-		app.comments_open = arg != "off"
 
 	case "frame":
 		// Selects the page's first frame whose name contains arg; frame:Name=state also shows a state.
@@ -694,17 +690,7 @@ say_state :: proc() {
 		}
 
 		say("undo %d, redo %d", len(app.undo), len(app.redo))
-		open := 0
-		for c in app.comments do if c.resolved_at == 0 do open += 1
-
-		say(
-			"focus %v, comments %d open of %d, panel %v, %d frames with states",
-			app.focus,
-			open,
-			len(app.comments),
-			app.comments_open,
-			len(app.states),
-		)
+		say("focus %v, %d frames with states", app.focus, len(app.states))
 
 		for fid, st in app.shown do say("  %s shows state %q", frame_key(fid), st)
 	}

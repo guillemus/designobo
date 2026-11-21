@@ -7,7 +7,7 @@ import "core:fmt"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS}
+migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS, NO_COMMENTS}
 
 @(private)
 NO_CASCADES :: `
@@ -145,6 +145,9 @@ BOARDS :: `
 		heads TEXT NOT NULL
 	);
 	CREATE INDEX arrows_page ON arrows (page);`
+
+@(private)
+NO_COMMENTS :: `DROP TABLE comments`
 
 @(private)
 steps: []string = migrations[:]

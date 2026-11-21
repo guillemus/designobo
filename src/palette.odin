@@ -25,7 +25,6 @@ Palette_Action :: enum {
 	New_Project,
 	Dashboard,
 	Focus,
-	Comments,
 	Fit,
 	Onboarding,
 }
@@ -98,7 +97,6 @@ palette_load :: proc(a := context.allocator) {
 		{"All projects", "⌘W", .Dashboard, true},
 		{"Fit all frames", "⇧1", .Fit, true},
 		{"Focus: hide the panels", "F", .Focus, true},
-		{"Comments", "", .Comments, true},
 		{"Welcome and setup", "", .Onboarding, false},
 	}
 
@@ -265,8 +263,6 @@ palette_go :: proc(it: Palette_Item) {
 			fit_view()
 		case .Focus:
 			set_focus(!app.focus)
-		case .Comments:
-			app.comments_open = true
 		case .Onboarding:
 			open_onboarding()
 		case .None:

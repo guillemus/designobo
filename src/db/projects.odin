@@ -143,9 +143,6 @@ delete_project :: proc(id: i64) {
 	delete_pages :: `
 		DELETE FROM pages
 		WHERE project = ?`
-	delete_comments :: `
-		DELETE FROM comments
-		WHERE project = ?`
 	delete_favorite :: `
 		DELETE FROM favorites
 		WHERE project = ?`
@@ -159,7 +156,6 @@ delete_project :: proc(id: i64) {
 	exec(delete_frames, id)
 	exec(delete_arrows, id)
 	exec(delete_pages, id)
-	exec(delete_comments, id)
 	exec(delete_favorite, id)
 	exec(delete_project, id)
 	commit()

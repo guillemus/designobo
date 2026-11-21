@@ -94,10 +94,10 @@ selectable :: proc(id: string) -> string {
 // The selected frame's controls, as the web app's design canvas shows them
 // (design_canvas.templ designControlsSheet): for the frame of whatever is selected in it, hung
 // from its bottom-right corner, below it, else above, else over the canvas's bottom; hidden when
-// the frame is off screen, zoomed far out, or while comments are open. Hiding them is the
+// the frame is off screen or zoomed far out. Hiding them is the
 // viewer's choice, kept across frames and launches.
 states_panel :: proc() {
-	if len(app.selection) == 0 || app.comments_open || r.st.cam.zoom < 0.3 do return
+	if len(app.selection) == 0 || r.st.cam.zoom < 0.3 do return
 
 	fid := frame_of_node(app.selection[0])
 	names, has := app.states[fid]

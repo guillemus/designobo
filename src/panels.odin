@@ -11,11 +11,10 @@ import "ui"
 import sdl "vendor:sdl3"
 
 // The editor's chrome, laid out like the web app's design canvas: the sidebar with the logo,
-// pages and layers; floating controls over the canvas (sidebar toggle, Focus/Full, comments,
-// the tool bar, zoom); the inspector or the comments on the right. Focus hides the side panels.
+// pages and layers; floating controls over the canvas (sidebar toggle, Focus/Full, the tool bar,
+// zoom); the inspector on the right. Focus hides the side panels.
 
 RIGHT_W :: f32(320)
-COMMENTS_W :: f32(320)
 HEADER_H :: f32(56)
 
 Layer_Row :: struct {
@@ -55,6 +54,7 @@ Panels :: struct {
 	pages_h:         f32,
 	resizing:        int, // 1 the sidebar's width, 2 the pages' height
 	page_drag:       i64,
+	page_press:      i64,
 	page_dragging:   bool,
 	page_grab:       f32,
 	page_drop:       int,
@@ -77,7 +77,6 @@ sidebar_w :: proc() -> f32 {
 }
 
 right_w :: proc() -> f32 {
-	if app.comments_open do return COMMENTS_W
 	if app.focus || len(app.selection) == 0 do return 0
 	return RIGHT_W
 }
@@ -89,8 +88,7 @@ editor_chrome :: proc() {
 			empty_canvas()
 			canvas_controls()
 		}
-		if app.comments_open do comments_panel()
-		else if right_w() > 0 do right_panel()
+		if right_w() > 0 do right_panel()
 	}
 	if app.focus do ui.box({float = {to = .Rect, rect = {0, 0, 76, HEADER_H}}, width = ui.fixed(76), height = ui.fixed(HEADER_H), drag_window = true})
 }
@@ -346,12 +344,13 @@ page_item :: proc(pg: db.Page, dy: f32) {
 	) {
 		hit := ui.clicked()
 		if ui.pressed() {
-			if plat.clicks >= 2 {
+			if plat.clicks >= 2 && panels.page_press == pg.id {
 				ui.focus_field(fname, pg.name)
 			} else {
 				panels.page_drag = pg.id
 				panels.page_grab = plat.mouse.y - ui.rect().y
 			}
+			panels.page_press = pg.id
 		}
 		if hit && !panels.page_dragging && pg.id != app.page do open_page(pg.id)
 
@@ -725,7 +724,7 @@ canvas_controls :: proc() {
 		}
 	}
 
-	// Focus / Full and the comments, top right.
+	// Focus / Full, top right.
 	if ui.open(
 		{
 			dir = .Row,
@@ -768,15 +767,6 @@ canvas_controls :: proc() {
 				}
 			}
 		}
-
-		open := 0
-		for cm in app.comments do if cm.resolved_at == 0 do open += 1
-		if ui.open({}) {
-			if ui.icon_button(.Comment, "Comments", app.comments_open, style = .Secondary, press = true) {
-				app.comments_open = !app.comments_open
-			}
-			if open > 0 do ui.badge(tprintf("%d", open))
-		}
 	}
 
 	tool_bar()
@@ -799,14 +789,10 @@ toolbar_sep :: proc() {
 	ui.box({width = ui.fixed(1), height = ui.fixed(18), fill = theme.LINE})
 }
 
-// The web app's design toolbar: Select, Hand and Comment, then undo and redo. The drawing tools
+// The web app's design toolbar: Select and Hand, then undo and redo. The drawing tools
 // (A, R, T) stay on their keys.
 tool_bar :: proc() {
-	tools := [?]Tool_Button {
-		{.Move, .Move, "Select  V"},
-		{.Hand, .Hand, "Hand  H"},
-		{.Comment, .Comment_Add, "Comment  C"},
-	}
+	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}}
 
 	if ui.open(
 		{
@@ -825,7 +811,6 @@ tool_bar :: proc() {
 				(t.tool == .Move && (app.tool == .Frame || app.tool == .Rect || app.tool == .Text))
 			if ui.icon_button(t.icon, t.tip, on, tip_above = true, style = .Raised, press = true) {
 				app.tool = t.tool
-				comment_cancel()
 			}
 		}
 		toolbar_sep()

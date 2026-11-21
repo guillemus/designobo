@@ -195,33 +195,6 @@ segmented :: proc(labels: []string, sel: int, role := "tab", names: []string = n
 	return out
 }
 
-badge :: proc(text: string, color := theme.ACCENT, loc := #caller_location) {
-	if open(
-		{
-			height = fixed(16),
-			width = fit(16),
-			padding = {x = 4},
-			radius = 8,
-			fill = color,
-			align = .Center,
-			justify = .Center,
-			float = {to = .Parent, on = .Top_Right, self = .Top_Right, offset = {6, -6}},
-		},
-		loc,
-	) {
-		label(text, {variant = .Meta, weight = .Semibold, tone = .On_Accent})
-	}
-}
-
-avatar :: proc(text: string, color: Color, size: f32 = 20, radius: f32 = 10, loc := #caller_location) {
-	if open(
-		{width = fixed(size), height = fixed(size), radius = radius, fill = color, align = .Center, justify = .Center},
-		loc,
-	) {
-		label(text, {variant = .Label, weight = .Semibold, tone = .On_Accent})
-	}
-}
-
 @(deferred_out = close)
 modal :: proc(
 	width: f32,

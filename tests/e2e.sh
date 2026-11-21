@@ -38,7 +38,7 @@ editor() {
 	drag:1100,450,950,350,600;wait:200;state;
 	key:cmd+z;wait:200;state;
 	key:shift+cmd+z;wait:200;
-	key:esc;key:c;click:1000,500;type:Make the headline bigger;key:enter;wait:200;key:v;state;shot:$out/comment.png;
+	key:esc;
 	key:f;wait:200;state;key:f;
 	pan:0,-200,500;zoom:-120,900,450;wait:300;
 	shot:$out/edited.png;
@@ -55,7 +55,6 @@ editor() {
 	expect "$log" 'selection: 103-90' "the rect tool draws a layer and selects it"
 	expect "$log" 'page "Page 2" (2 pages), 0 frames' "a new page opens empty"
 	expect "$log" 'page "Page 2" (2 pages), 1 frames' "the frame tool draws a frame"
-	expect "$log" 'comments 1 open of 1' "the comment tool leaves a comment"
 	expect "$log" 'focus true' "F switches to Focus"
 	expect "$log" 'at project "Untitled project", page "Page 1" (1 pages), 0 frames' "cmd+N starts an empty project"
 
@@ -64,40 +63,33 @@ editor() {
 	open:Astryx;frame:Button=variant=destructive;idle;state;shot:$out/state.png" $app >"$out/reopen.log" 2>&1
 	log=$out/reopen.log
 	expect "$log" 'at project "Untitled project"' "the app reopens the last project"
-	expect "$log" 'comments 1 open of 1' "the comment was saved"
 	expect "$log" 'shows state "variant=destructive"' "a frame shows one of its states"
 	expect "$log" 'at dashboard, 11 projects' "the new project was saved"
 	expect "$log" '103-0 at -1280,-846' "the move was saved"
 	expect "$log" '"Hello from the desktop" (text)' "the text edit was saved"
 	expect "$log" '"Rectangle"' "the new layer was saved"
 
-	# An agent's turn through the CLI: read the comment, add a frame, draw it, resolve; the app
-	# then shows both.
+	# An agent's turn through the CLI: add a frame and draw it; the app then shows it.
 	cli=$app
 	log=$out/cli.log
 	{
 		$cli ls 3
 		$cli html 103 -node 103-21
-		$cli comments 3
 		$cli new-frame 6 "Agent card" -w 320 -h 120 -styles 'padding: 24px; background: #eef2ff'
 	} >"$log" 2>&1
 	fid=$(awk '/^frame [0-9]+ "Agent card"/ {print $2}' "$log")
-	cid=$(awk '/^comment [0-9]+,/ {sub(",", "", $2); print $2; exit}' "$log")
 	{
 		echo '<p style="font-size:24px;font-weight:600;color:#312e81">Made by an agent</p>' | $cli write "$fid"
 		$cli screenshot "$fid" -o "$out/agent.png"
-		$cli resolve "$cid" "Made the headline bigger"
 	} >>"$log" 2>&1
 	expect "$log" 'frame 103 "Landing"' "the CLI lists frames"
 	expect "$log" '>Hello from the desktop</p>' "the edited text is stored as typed"
-	expect "$log" 'Make the headline bigger' "the CLI reads the comment"
 	expect "$log" 'wrote ' "the CLI writes HTML into a new frame"
 	expect "$log" "$out/agent.png" "the CLI draws the frame"
 	DESIGNOBO_DO="open:Fidelity loop;page:Main;idle;state;frame:Agent card;layers" $app >"$out/agent.log" 2>&1
 	log=$out/agent.log
 	expect "$log" '5 frames' "the app shows the agent's frame"
 	expect "$log" '"Made by an agent" (text)' "with what the agent wrote"
-	expect "$log" 'comments 0 open of 1' "and the comment resolved"
 
 	cp tests/fixtures/images/49f3dfde67c85afddf600b9f09713f7953d6d3738592c111bf4840ba8728f3e1 "$out/Reference.jpg"
 	log=$out/image.log
@@ -120,7 +112,7 @@ session() {
 	{
 		$s start e2e
 		$s do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@layer:Landing" state
-		$s cli comments 3
+		$s cli ls 3
 		$s do "click:@nothing like this" && echo "missing target passed" || echo "missing target failed the command"
 		$s do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle state
 		$s do "down:@project:Astryx" "glide:500,300" "glide:432,251" "up:432,251" wait:300 home idle state
@@ -193,6 +185,9 @@ pages() {
 		$s do glide:900,350 wait:100 up:900,350
 		$s do wait:100 state
 		$s cli html 162 || true
+		$s do click:160,113 press:160,149,2 up:160,149 wait:100 snapshot >"$out/pages-quick.log"
+		$s do dbl:160,113 wait:100 snapshot >"$out/pages-dbl.log"
+		$s do press:160,149,2 up:160,149 wait:100 snapshot >"$out/pages-away.log"
 		$s stop
 	} >"$log" 2>&1
 	expect "$log" 'page "Screens" (3 pages)' "the open app lists a page the CLI adds"
@@ -202,6 +197,10 @@ pages() {
 	expect "$log" '156-0 "Nav item" at 0,1200' "where the CLI put it"
 	expect "$log" 'page "Parts" (2 pages), 7 frames' "deleting the page on screen opens another"
 	expect "$log" 'no frame 162' "and a drag under way doesn't bring its frame back"
+	expect "$out/pages-quick.log" 'page "Parts" 160,149' "a quick click on the next page opens it without renaming it"
+	expect "$out/pages-dbl.log" 'field "Flows" 160,113 (typing)' "a double click on a page renames it"
+	expect "$out/pages-away.log" 'page "Flows" 160,113' "clicking another page ends the rename"
+	expect "$out/pages-away.log" 'page "Parts" 160,149' "and doesn't start one there"
 	return $fails
 }
 

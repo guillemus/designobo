@@ -2,7 +2,7 @@
 # A recorded session of the app, driven by an agent or by hand, to see what happened afterwards:
 #
 #   tools/session start [name]   the app, hidden, on a fresh copy of the test designs, recording
-#   tools/session do STEP...     drive it (src/script.odin's steps: snapshot, click:@Comments, ...)
+#   tools/session do STEP...     drive it (src/script.odin's steps: snapshot, click:@Focus, ...)
 #   tools/session cli ARGS...    designobo (the CLI) on the session's database, noted in the log and video
 #   tools/session shot           save what the app shows now and print the png's path
 #   tools/session stop           finish: prints the video, its contact sheet and the logs

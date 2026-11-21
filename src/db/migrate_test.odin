@@ -65,14 +65,13 @@ test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
 	exec(
 		`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (3, 'hover', '3-1', 'css', 'color', 'red')`,
 	)
-	exec(`INSERT INTO comments (project, frame, x, y, body, created_at) VALUES (1, 3, 0, 0, 'hi', 0)`)
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 
 	testing.expect(t, migrate(":memory:", 0))
 	n, _ := one_int(
-		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes) + (SELECT count(*) FROM comments) + (SELECT count(*) FROM favorites)`,
+		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes) + (SELECT count(*) FROM favorites)`,
 	)
-	testing.expect_value(t, n, 7)
+	testing.expect_value(t, n, 6)
 	testing.expect_value(t, version(), len(steps))
 	testing.expect_value(t, describe(), want)
 }
@@ -155,9 +154,6 @@ fill :: proc() {
 	exec(
 		`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (3, 'hover', '3-1', 'css', 'color', 'red')`,
 	)
-	exec(
-		`INSERT INTO comments (project, frame, node, x, y, body, author, created_at, resolution) VALUES (1, 3, '', 0, 0, 'hi', 'you', 0, '')`,
-	)
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 	insert_arrow({page = 2, from_frame = 3, to_frame = 3, color = "ink", heads = "end"})
 }
@@ -181,21 +177,17 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 	testing.expect_value(t, left(), 1)
 
 	exec(`DELETE FROM pages`)
-	exec(`DELETE FROM comments`)
 	exec(`DELETE FROM favorites`)
 	exec(`DELETE FROM projects`)
 	fill()
 	delete_page(2)
 	testing.expect_value(t, left(), 0)
 
-	exec(`DELETE FROM comments`)
 	exec(`DELETE FROM favorites`)
 	exec(`DELETE FROM projects`)
 	fill()
 	delete_project(1)
 	testing.expect_value(t, left(), 0)
-	n, _ := one_int(
-		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM comments) + (SELECT count(*) FROM favorites)`,
-	)
+	n, _ := one_int(`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`)
 	testing.expect_value(t, n, 0)
 }

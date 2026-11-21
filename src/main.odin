@@ -257,10 +257,6 @@ frame :: proc() {
 		draw_board_arrows()
 		prof.zone("editor ui")
 		{
-			prof.zone("comment pins")
-			comment_pins()
-		}
-		{
 			prof.zone("editor chrome")
 			editor_chrome()
 		}

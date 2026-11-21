@@ -342,7 +342,6 @@ open_board :: proc(page: i64) -> bool {
 	app.bare, app.board = true, true
 	open_project(project, page)
 	app.focus = true
-	app.comments_open = false
 	clear_selection()
 	board_fit()
 	return true

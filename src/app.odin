@@ -26,7 +26,6 @@ Tool :: enum u8 {
 	Rect,
 	Text,
 	Hand,
-	Comment,
 }
 
 App :: struct {
@@ -66,12 +65,6 @@ App :: struct {
 	states_arena:    virtual.Arena,
 	shown:           map[i64]string,
 	shown_arena:     virtual.Arena,
-	comments:        [dynamic]db.Comment,
-	comments_arena:  virtual.Arena,
-	comments_open:   bool,
-	comments_tab:    int,
-	comment_sel:     i64,
-	draft:           Draft,
 	db_version:      i64,
 	outside:         Outside_Diff,
 	outside_version: i64,
@@ -478,7 +471,6 @@ open_dashboard :: proc() {
 	nav_leave()
 	save_camera_now()
 	end_text_edit()
-	comment_cancel()
 	app.screen = .Dashboard
 	clear_selection()
 	clear_shown()
@@ -536,12 +528,10 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	app.covers = false
 	ui.focus = 0
 	app.focus = db.pref_get("focus", frame_alloc()) != ""
-	app.comment_sel = 0
 
 	clear_history()
 	load_project_designs(id)
 	pref_set("project", tprintf("%d", id))
-	comments_reload()
 	open_page(target)
 }
 
@@ -550,7 +540,6 @@ open_page :: proc(page: i64) {
 	nav_leave()
 	save_camera_now()
 	end_text_edit()
-	comment_cancel()
 	clear_selection()
 
 	{
@@ -1109,7 +1098,6 @@ reload_page :: proc() {
 
 	prune_history(diff.files)
 	prune_selection()
-	comments_reload()
 	if was_empty && len(app.frames) > 0 do fit_view()
 }
 
@@ -1297,7 +1285,6 @@ open_bare :: proc(id: i64, state: string) -> bool {
 	app.bare = true
 	open_project(project, page)
 	app.focus = true
-	app.comments_open = false
 	if state != "" do show_state(id, state)
 
 	i := frame_index(id)

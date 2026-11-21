@@ -56,6 +56,11 @@ world_at :: proc(p: [2]f32) -> [2]f64 {
 	return {r.st.cam.x + f64(p.x) / r.st.cam.zoom, r.st.cam.y + f64(p.y) / r.st.cam.zoom}
 }
 
+screen_of :: proc(wx, wy: f64) -> [2]f32 {
+	z := r.st.cam.zoom
+	return {f32((wx - r.st.cam.x) * z), f32((wy - r.st.cam.y) * z)}
+}
+
 handle_edges :: proc(h: int) -> r.Snap_Edges {
 	switch h {
 	case 0:
@@ -360,11 +365,6 @@ canvas_press :: proc() {
 		end_text_edit()
 	}
 
-	if app.tool == .Comment {
-		comment_press(m)
-		return
-	}
-
 	if app.tool == .Frame || app.tool == .Rect {
 		gesture.kind = .Draw
 		gesture.start = m
@@ -578,9 +578,7 @@ canvas_keys :: proc() {
 			delete_selection()
 
 		case k == sdl.K_ESCAPE && m == {}:
-			if app.comments_open && app.tool != .Comment && len(app.selection) == 0 {
-				app.comments_open = false
-			} else if app.tool != .Move {
+			if app.tool != .Move {
 				app.tool = .Move
 			} else if len(app.selection) == 1 && !is_root(app.selection[0]) {
 				ref, _ := r.node_ref(app.selection[0])
@@ -634,8 +632,6 @@ canvas_keys :: proc() {
 			set_focus(!app.focus)
 		case k == sdl.K_A && m == {}:
 			app.tool = .Frame
-		case k == sdl.K_C && m == {}:
-			app.tool = .Comment
 		case k == sdl.K_R && m == {}:
 			app.tool = .Rect
 		case k == sdl.K_T && m == {}:
