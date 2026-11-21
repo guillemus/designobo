@@ -1,5 +1,6 @@
 package renderer
 
+import "../applog"
 import "../prof"
 import "base:runtime"
 import "core:sync"
@@ -40,7 +41,7 @@ decode_submit :: proc(image: i32, ticket: u32, url: string, max_px: i32) {
 		decoder.jobs.allocator = runtime.heap_allocator()
 		decoder.done.allocator = runtime.heap_allocator()
 		for _ in 0 ..< DECODE_THREADS {
-			thread.create_and_start(decode_worker)
+			thread.create_and_start(decode_worker, applog.thread_context())
 		}
 	}
 

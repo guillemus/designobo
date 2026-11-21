@@ -1,6 +1,7 @@
 #+test
 package db
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
@@ -131,6 +132,7 @@ test_old_database_runs_the_steps_it_missed :: proc(t: ^testing.T) {
 
 @(test)
 test_newer_database_is_refused :: proc(t: ^testing.T) {
+	context.logger = runtime.default_logger()
 	testing.expect(t, open_at(":memory:"))
 	defer close()
 
@@ -141,6 +143,7 @@ test_newer_database_is_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_failed_step_changes_nothing :: proc(t: ^testing.T) {
+	context.logger = runtime.default_logger()
 	testing.expect(t, open_at(":memory:"))
 	defer close()
 

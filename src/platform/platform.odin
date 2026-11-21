@@ -4,6 +4,7 @@ import "../arena"
 import "../render"
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
@@ -104,7 +105,7 @@ tick_alloc :: proc() -> runtime.Allocator {
 }
 
 die :: proc(what: string) -> ! {
-	fmt.eprintfln("designobo: %s failed: %s", what, sdl.GetError())
+	log.errorf("%s failed: %s", what, sdl.GetError())
 	os.exit(1)
 }
 

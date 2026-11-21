@@ -3,6 +3,7 @@ package designobo
 import "base:runtime"
 import "core:fmt"
 import "core:hash"
+import "core:log"
 import "core:slice"
 import "core:strings"
 import "db"
@@ -244,7 +245,7 @@ read_design :: proc(designs: ^Designs, frame: ^Design) -> bool {
 	if err != "" {
 		frame.read = .Broken
 		frame.err = err
-		fmt.eprintfln("designobo: frame %d %q can't be read: %s", frame.id, frame.name, err)
+		log.errorf("frame %d %q can't be read: %s", frame.id, frame.name, err)
 		return false
 	}
 
@@ -290,7 +291,7 @@ peek_design :: proc(designs: ^Designs, frame: ^Design, allocator: runtime.Alloca
 	if err != "" {
 		frame.read = .Broken
 		frame.err = strings.clone(err)
-		fmt.eprintfln("designobo: frame %d %q can't be read: %s", frame.id, frame.name, err)
+		log.errorf("frame %d %q can't be read: %s", frame.id, frame.name, err)
 		return {}, false
 	}
 

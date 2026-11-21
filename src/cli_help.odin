@@ -118,7 +118,7 @@ note PAGE '$ 5/8 | pasted the code\n$ 3/8 | came back to an expired code'.`,
 		`designobo with no command opens the app; designobo app PATH opens the app on PATH.
 Changes land in the database the app has open. For development, $DESIGNOBO_DB, or tmp/dev.db
 next to a checkout's build/, points it elsewhere.`,
-		{"setup", "open", "add-font"},
+		{"setup", "open", "add-font", "logs"},
 	},
 }
 
@@ -138,6 +138,13 @@ CLI_CMDS := [?]Cli_Cmd {
 		`Links designobo into ~/.local/bin and installs the agent skill in ~/.agents/skills.
 
   -agents A,B   also install the skill for claude-code, windsurf, antigravity, amp, goose or kiro`,
+	},
+	{
+		"logs",
+		"[-n N]",
+		"the app's latest warnings and errors",
+		`Prints the last N lines of the log, 40 by default, then where it is. The log starts over past
+5 MB; the one before is kept as designobo.old.log beside it.`,
 	},
 	{"projects", "", "list projects", "Prints each project's id, name, frame count and last edit."},
 	{"new-project", "NAME", "create a project", "Creates a project with one page and prints both ids."},

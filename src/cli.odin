@@ -46,6 +46,10 @@ cli_main :: proc() -> int {
 		return cli_setup(rest)
 	}
 
+	if command == "logs" {
+		return cli_logs(rest)
+	}
+
 	if err := cli_run(command, rest); err != "" {
 		fmt.eprintln("designobo:", err)
 		return 1

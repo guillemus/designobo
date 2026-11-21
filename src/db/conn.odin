@@ -1,8 +1,10 @@
 package db
 
+import "../applog"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:strings"
 import "core:time"
@@ -29,14 +31,8 @@ path :: proc() -> string {
 		return env_path
 	}
 
-	if strings.contains_rune(os.args[0], '/') {
-		exe, _ := os.get_absolute_path(os.args[0], context.temp_allocator)
-		exe_dir, _ := os.split_path(exe)
-		_, exe_dir_name := os.split_path(exe_dir)
-		run_from_checkout := exe_dir_name == "build" && os.exists(fmt.tprintf("%s/../mise.toml", exe_dir))
-		if run_from_checkout {
-			return fmt.tprintf("%s/../tmp/dev.db", exe_dir)
-		}
+	if checkout, ok := applog.checkout_dir(); ok {
+		return fmt.tprintf("%s/tmp/dev.db", checkout)
 	}
 
 	home := os.get_env("HOME", context.temp_allocator)
@@ -65,7 +61,7 @@ open_at :: proc(file_path: string, busy_ms := 0) -> bool {
 
 	file_cstring := strings.clone_to_cstring(file_path, context.temp_allocator)
 	if sqlite3_open(file_cstring, &conn) != SQLITE_OK {
-		fmt.eprintln("designobo: can't open", file_path, sqlite3_errmsg(conn))
+		log.error("can't open", file_path, sqlite3_errmsg(conn))
 		return false
 	}
 
@@ -113,7 +109,7 @@ can_share :: proc() -> bool {
 open_reader :: proc() -> bool {
 	file := strings.clone_to_cstring(db_file, context.temp_allocator)
 	if sqlite3_open_v2(file, &conn, SQLITE_OPEN_READONLY, nil) != SQLITE_OK {
-		fmt.eprintln("designobo: can't read", db_file, sqlite3_errmsg(conn))
+		log.error("can't read", db_file, sqlite3_errmsg(conn))
 		sqlite3_close(conn)
 		conn = nil
 		return false
@@ -214,7 +210,7 @@ prepare_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> ^Stmt {
 	stmt: ^Stmt
 
 	if sqlite3_prepare_v2(connection, raw_data(sql), c.int(len(sql)), &stmt, nil) != SQLITE_OK {
-		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(connection))
+		log.errorf("sql %q: %s", sql, sqlite3_errmsg(connection))
 		return nil
 	}
 
@@ -278,7 +274,7 @@ exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
 		err: cstring
 		script := strings.clone_to_cstring(sql, context.temp_allocator)
 		if sqlite3_exec(connection, script, nil, nil, &err) != SQLITE_OK {
-			fmt.eprintln("designobo: sql:", err)
+			log.error("sql:", err)
 			return false
 		}
 
@@ -293,7 +289,7 @@ exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
 
 	step_result := sqlite3_step(stmt)
 	if step_result != SQLITE_DONE && step_result != SQLITE_ROW {
-		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(connection))
+		log.errorf("sql %q: %s", sql, sqlite3_errmsg(connection))
 		return false
 	}
 

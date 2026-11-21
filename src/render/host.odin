@@ -4,6 +4,7 @@ import "../arena"
 import "../prof"
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
@@ -402,7 +403,7 @@ gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 	fragment_shader := shader(code, "fs", .FRAGMENT, u32(slots) + 1, 1, 2)
 
 	if vertex_shader == nil || fragment_shader == nil {
-		fmt.eprintln("renderer: shader:", sdl.GetError())
+		log.error("shader:", sdl.GetError())
 		return false
 	}
 
@@ -462,7 +463,7 @@ gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 	clear(&host.attribs)
 
 	if host.pipeline == nil || host.atlas_pipeline == nil || host.preview_pipeline == nil {
-		fmt.eprintln("renderer: pipeline:", sdl.GetError())
+		log.error("pipeline:", sdl.GetError())
 		return false
 	}
 

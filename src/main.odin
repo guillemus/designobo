@@ -1,6 +1,8 @@
 package designobo
 
+import "applog"
 import "core:fmt"
+import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
@@ -23,10 +25,13 @@ FONTS :: [4][]u8 {
 }
 
 main :: proc() {
+	context.logger = applog.logger()
+	context.assertion_failure_proc = applog.assertion_failure
+
 	if len(os.args) > 2 && os.args[1] == "app" {
 		path, err := os.get_absolute_path(os.args[2], context.allocator)
 		if err != nil || os.set_env("DESIGNOBO_DB", path) != nil {
-			fmt.eprintln("designobo: can't use the database at", os.args[2])
+			log.error("can't use the database at", os.args[2])
 			os.exit(1)
 		}
 	} else if len(os.args) > 1 && os.args[1] != "app" {
@@ -79,6 +84,7 @@ main :: proc() {
 	if !db.open(busy_ms = 2000) {
 		os.exit(1)
 	}
+	log.info("started, pid", os.get_pid(), "on", db.path())
 	load_custom_fonts()
 
 	gpu_device := sdl.CreateGPUDevice(render.SHADER_FORMAT, false, nil)
@@ -102,7 +108,7 @@ main :: proc() {
 
 	fonts_init()
 	if !render.renderer_init(platform.state.w, platform.state.h, platform.state.density) {
-		fmt.eprintln("designobo: the renderer failed to start")
+		log.error("the renderer failed to start")
 		os.exit(1)
 	}
 

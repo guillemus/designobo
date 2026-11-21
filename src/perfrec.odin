@@ -1,5 +1,6 @@
 package designobo
 
+import "applog"
 import "base:intrinsics"
 import "base:runtime"
 import "core:c/libc"
@@ -297,11 +298,13 @@ rec_start :: proc() {
 	session.recording = true
 	session.video_thread = thread.create(rec_video)
 	session.video_thread.data = session
+	session.video_thread.init_context = applog.thread_context()
 	thread.start(session.video_thread)
 
 	session.sampling = true
 	session.sampler = thread.create(rec_sampler)
 	session.sampler.data = session
+	session.sampler.init_context = applog.thread_context()
 	thread.start(session.sampler)
 
 	sample_path := fmt.tprintf("%s/sample.txt", session.dir)
@@ -329,6 +332,7 @@ rec_stop :: proc() {
 
 	session.finisher = thread.create(rec_finish)
 	session.finisher.data = session
+	session.finisher.init_context = applog.thread_context()
 	thread.start(session.finisher)
 }
 

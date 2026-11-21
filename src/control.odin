@@ -1,6 +1,8 @@
 package designobo
 
+import "applog"
 import "core:fmt"
+import "core:log"
 import "core:net"
 import "core:os"
 import "core:strconv"
@@ -72,7 +74,7 @@ control_init :: proc() {
 	socket, err := net.listen_tcp({net.IP4_Loopback, port})
 	for try := 1; err != nil; try += 1 {
 		if try == CONTROL_LISTEN_TRIES {
-			fmt.eprintfln("designobo: can't listen on port %d: %v", port, err)
+			log.errorf("can't listen on port %d: %v", port, err)
 			os.exit(1)
 		}
 
@@ -82,7 +84,12 @@ control_init :: proc() {
 
 	posix.fcntl(posix.FD(socket), .SETFD, i32(posix.FD_CLOEXEC))
 	fmt.printfln("designobo: controlled on port %d", port)
-	thread.create_and_start_with_poly_data(socket, control_serve, self_cleanup = true)
+	thread.create_and_start_with_poly_data(
+		socket,
+		control_serve,
+		init_context = applog.thread_context(),
+		self_cleanup = true,
+	)
 }
 
 @(private = "file")

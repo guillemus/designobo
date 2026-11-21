@@ -2,6 +2,7 @@ package db
 
 import "core:c"
 import "core:fmt"
+import "core:log"
 import "core:mem"
 import "core:slice"
 import "core:strings"
@@ -55,7 +56,7 @@ views_open :: proc() -> bool {
 	file := fmt.tprintf("%s.views", db_file)
 	file_cstring := strings.clone_to_cstring(file, context.temp_allocator)
 	if sqlite3_open(file_cstring, &views_conn) != SQLITE_OK {
-		fmt.eprintln("designobo: can't open", file, sqlite3_errmsg(views_conn))
+		log.error("can't open", file, sqlite3_errmsg(views_conn))
 		sqlite3_close(views_conn)
 		views_conn = nil
 		return false

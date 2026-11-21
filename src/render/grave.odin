@@ -1,5 +1,6 @@
 package renderer
 
+import "../applog"
 import "../arena"
 import "../prof"
 import "base:runtime"
@@ -81,7 +82,7 @@ grave_start :: proc() {
 	grave.list = make([dynamic]^virtual.Arena, runtime.heap_allocator())
 	grave.ids = make([dynamic]map[string]Node_Ref, runtime.heap_allocator())
 	grave.calls = make([dynamic]Grave_Call, runtime.heap_allocator())
-	thread.create_and_start(grave_worker)
+	thread.create_and_start(grave_worker, applog.thread_context())
 }
 
 @(private = "file")

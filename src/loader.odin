@@ -1,5 +1,6 @@
 package designobo
 
+import "applog"
 import "arena"
 import "base:runtime"
 import "core:mem/virtual"
@@ -122,9 +123,9 @@ loader_ready :: proc() -> bool {
 	thread_count := clamp(os.get_processor_core_count() - 2, 1, LOAD_THREADS_MAX)
 	loader.threads = make([]^thread.Thread, thread_count)
 	for &worker in loader.threads {
-		worker = thread.create_and_start(parse_worker)
+		worker = thread.create_and_start(parse_worker, applog.thread_context())
 	}
-	loader.writer = thread.create_and_start(views_worker)
+	loader.writer = thread.create_and_start(views_worker, applog.thread_context())
 	loader.running = true
 
 	return true

@@ -1,5 +1,6 @@
 package designobo
 
+import "applog"
 import "base:runtime"
 import "core:fmt"
 import "core:hash"
@@ -307,7 +308,7 @@ font_fetch :: proc(key, family, url: string) {
 	if fonts.worker == nil {
 		fonts.jobs, _ = chan.create(chan.Chan(Font_Job), FONT_JOBS_CAPACITY, context.allocator)
 		fonts.done, _ = chan.create(chan.Chan(Font_Done), FONT_DONE_CAPACITY, context.allocator)
-		fonts.worker = thread.create_and_start(font_worker)
+		fonts.worker = thread.create_and_start(font_worker, applog.thread_context())
 	}
 
 	job := Font_Job {

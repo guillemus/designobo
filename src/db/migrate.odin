@@ -2,6 +2,7 @@ package db
 
 import "core:c"
 import "core:fmt"
+import "core:log"
 
 @(private)
 SCHEMA :: #load("schema.sql", string)
@@ -187,8 +188,8 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 		current_version := version()
 		if current_version > len(steps) {
 			rollback()
-			fmt.eprintfln(
-				"designobo: %s is at version %d, this build reads up to %d; update designobo",
+			log.errorf(
+				"%s is at version %d, this build reads up to %d; update designobo",
 				file_path,
 				current_version,
 				len(steps),
@@ -204,7 +205,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 					rollback()
 				}
 
-				fmt.eprintfln("designobo: %s: can't create the database", file_path)
+				log.errorf("%s: can't create the database", file_path)
 				return false
 			}
 
@@ -224,8 +225,8 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 				rollback()
 			}
 
-			fmt.eprintfln(
-				"designobo: %s: migration %d failed, the database is left at version %d",
+			log.errorf(
+				"%s: migration %d failed, the database is left at version %d",
 				file_path,
 				current_version + 1,
 				current_version,
@@ -245,7 +246,7 @@ empty :: proc() -> bool {
 keys_hold :: proc() -> bool {
 	broken_rows, _ := one_int(`SELECT count(*) FROM pragma_foreign_key_check`)
 	if broken_rows > 0 {
-		fmt.eprintfln("designobo: %d rows point at rows that don't exist", broken_rows)
+		log.errorf("%d rows point at rows that don't exist", broken_rows)
 	}
 
 	return broken_rows == 0

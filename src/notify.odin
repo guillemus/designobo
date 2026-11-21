@@ -1,5 +1,6 @@
 package designobo
 
+import "applog"
 import "base:runtime"
 import "core:net"
 import "core:os"
@@ -46,7 +47,12 @@ notify_listen :: proc() {
 
 	posix.fcntl(posix.FD(listen_socket), .SETFD, i32(posix.FD_CLOEXEC))
 	notify.db_file = notify_db_file(runtime.heap_allocator())
-	thread.create_and_start_with_poly_data(listen_socket, notify_serve, self_cleanup = true)
+	thread.create_and_start_with_poly_data(
+		listen_socket,
+		notify_serve,
+		init_context = applog.thread_context(),
+		self_cleanup = true,
+	)
 }
 
 @(private = "file")
