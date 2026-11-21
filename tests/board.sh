@@ -206,6 +206,11 @@ $cli edit-arrow "$($cli arrows "$r4" | grep -F '"Back"' | awk '{print $2}')" -fr
 $cli edit-arrow "$($cli arrows "$r4" | grep -F '"Wrong"' | awk '{print $2}')" -from-side right -to-side right >/dev/null
 has "$($cli board "$r4" -o "$out/r4.png")" "runs alongside" "board flags arrows that run side by side"
 
+r5=$($cli pages new "$proj" "Scales" | id)
+$cli new-view "$r5" "$o1" >/dev/null
+$cli new-view "$r5" "$o2" -scale 2 >/dev/null
+has "$($cli board "$r5" -o "$out/r5.png")" "show their screens at 1×, 2×" "board flags views shown at different scales"
+
 if [ "$fails" -gt 0 ]; then
 	echo "$fails failed"
 	exit 1

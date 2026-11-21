@@ -27,6 +27,13 @@ NOTE_BODY :: "#c9cdd4"
 NOTE_MUTED :: "#8a909b"
 NOTE_ACCENT :: "#5aaeff"
 
+TYPE_DISPLAY :: "font: 650 200px/1.04 Inter; letter-spacing: -5px"
+TYPE_HEADING :: "font: 650 128px/1.08 Inter; letter-spacing: -3px"
+TYPE_SUBHEADING :: "font: 600 72px/1.2 Inter; letter-spacing: -0.5px"
+TYPE_BODY :: "font: 400 56px/1.4 Inter"
+TYPE_LABEL :: "font: 600 40px/1.3 Inter; letter-spacing: 4px"
+TYPE_SMALL :: "font: 400 40px/1.4 Inter"
+
 SECTION_PAD :: 160.0
 SECTION_HEAD_GAP :: 240.0
 CAPTION_GAP :: 72.0
@@ -447,11 +454,12 @@ note_html :: proc(text: string) -> (html, name: string) {
 				fmt.sbprintf(&b, `<div data-name="Stat" style="display: flex; flex-direction: column; gap: 12px">`)
 				fmt.sbprintf(
 					&b,
-					`<p data-name="Value" style="margin: 0; font: 650 176px/1 Inter; color: %s; letter-spacing: -5px">%s</p>`,
+					`<p data-name="Value" style="margin: 0; %s; color: %s">%s</p>`,
+					TYPE_DISPLAY,
 					NOTE_INK,
 					html_escape(value),
 				)
-				if yard != "" do fmt.sbprintf(&b, `<p data-name="Yardstick" style="margin: 0; font: 400 38px/1.35 Inter; color: %s">%s</p>`, NOTE_MUTED, html_escape(yard))
+				if yard != "" do fmt.sbprintf(&b, `<p data-name="Yardstick" style="margin: 0; %s; color: %s">%s</p>`, TYPE_SMALL, NOTE_MUTED, html_escape(yard))
 				strings.write_string(&b, `</div>`)
 				if name == "" do name = value
 			}
@@ -474,10 +482,10 @@ note_html :: proc(text: string) -> (html, name: string) {
 				)
 				for c in cells {
 					font :=
-						first ? fmt.aprintf("600 32px/1.3 Inter; color: %s; letter-spacing: 3px", NOTE_MUTED) : fmt.aprintf("400 42px/1.4 Inter; color: %s", NOTE_BODY)
+						first ? fmt.aprintf("%s; color: %s", TYPE_LABEL, NOTE_MUTED) : fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
 					fmt.sbprintf(
 						&b,
-						`<p style="margin: 0; flex: 1; font: %s">%s</p>`,
+						`<p style="margin: 0; flex: 1; %s">%s</p>`,
 						font,
 						html_escape(first ? strings.to_upper(c) : c),
 					)
@@ -493,8 +501,9 @@ note_html :: proc(text: string) -> (html, name: string) {
 		if strings.has_prefix(line, "@ ") {
 			fmt.sbprintf(
 				&b,
-				`<div data-name="Marker" style="display: flex; align-self: flex-start; padding: 32px 64px; border: 6px solid %s; border-radius: 999px"><p style="margin: 0; font: 650 96px/1 Inter; letter-spacing: 10px; color: %s">%s</p></div>`,
+				`<div data-name="Marker" style="display: flex; align-self: flex-start; padding: 20px 44px; border: 4px solid %s; border-radius: 999px"><p style="margin: 0; %s; color: %s">%s</p></div>`,
 				NOTE_MUTED,
+				TYPE_LABEL,
 				NOTE_INK,
 				html_escape(strings.to_upper(line[2:])),
 			)
@@ -512,35 +521,35 @@ note_html :: proc(text: string) -> (html, name: string) {
 		switch {
 		case strings.has_prefix(line, "### "):
 			role, body = "Subheading", line[4:]
-			style = fmt.aprintf("font: 600 72px/1.2 Inter; color: %s; letter-spacing: -0.5px", NOTE_INK)
+			style = fmt.aprintf("%s; color: %s", TYPE_SUBHEADING, NOTE_INK)
 			inner = note_numeral(body)
 		case strings.has_prefix(line, "## "):
 			role, body = "Heading", line[3:]
-			style = fmt.aprintf("font: 600 104px/1.12 Inter; color: %s; letter-spacing: -1.5px", NOTE_INK)
+			style = fmt.aprintf("%s; color: %s", TYPE_HEADING, NOTE_INK)
 			inner = note_numeral(body)
 		case strings.has_prefix(line, "# "):
 			role, body = "Title", line[2:]
-			style = fmt.aprintf("font: 650 200px/1.04 Inter; color: %s; letter-spacing: -5px", NOTE_INK)
+			style = fmt.aprintf("%s; color: %s", TYPE_DISPLAY, NOTE_INK)
 		case strings.has_prefix(line, "! "):
 			role, body = "Claim", line[2:]
-			style = fmt.aprintf("font: 600 112px/1.1 Inter; color: %s; letter-spacing: -2px", NOTE_INK)
+			style = fmt.aprintf("%s; color: %s", TYPE_HEADING, NOTE_INK)
 		case strings.has_prefix(line, "= "):
 			role, body = "Answer", line[2:]
-			style = fmt.aprintf("font: 500 84px/1.18 Inter; color: %s; letter-spacing: -1px", NOTE_INK)
+			style = fmt.aprintf("%s; font-weight: 500; color: %s", TYPE_BODY, NOTE_INK)
 		case strings.has_prefix(line, "+ "):
 			role, body = "Lede", line[2:]
-			style = fmt.aprintf("font: 400 56px/1.4 Inter; color: %s", NOTE_BODY)
+			style = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
 		case strings.has_prefix(line, "^ "):
 			role, body = "Eyebrow", strings.to_upper(line[2:])
-			style = fmt.aprintf("font: 600 36px/1.3 Inter; color: %s; letter-spacing: 6px", NOTE_ACCENT)
+			style = fmt.aprintf("%s; color: %s", TYPE_LABEL, NOTE_ACCENT)
 		case strings.has_prefix(line, "- "):
 			role, body = "Point", fmt.aprintf("•  %s", line[2:])
-			style = fmt.aprintf("font: 400 48px/1.45 Inter; color: %s", NOTE_BODY)
+			style = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
 		case strings.has_prefix(line, "> "):
 			role, body = "Quiet", line[2:]
-			style = fmt.aprintf("font: 400 38px/1.4 Inter; color: %s", NOTE_MUTED)
+			style = fmt.aprintf("%s; color: %s", TYPE_SMALL, NOTE_MUTED)
 		case:
-			style = fmt.aprintf("font: 400 48px/1.45 Inter; color: %s", NOTE_BODY)
+			style = fmt.aprintf("%s; color: %s", TYPE_BODY, NOTE_BODY)
 		}
 		if inner == "" do inner = html_escape(body)
 
@@ -709,15 +718,17 @@ section_html :: proc(name, text: string) -> string {
 	b := strings.builder_make()
 	fmt.sbprintf(
 		&b,
-		`<p data-name="Heading" style="margin: 0; font: 650 128px/1.08 Inter; color: %s; letter-spacing: -3px">%s</p>`,
+		`<p data-name="Heading" style="margin: 0; %s; color: %s">%s</p>`,
+		TYPE_HEADING,
 		NOTE_INK,
 		html_escape(name),
 	)
 	if strings.trim_space(text) != "" {
 		fmt.sbprintf(
 			&b,
-			`<p data-name="Description" style="margin: 0; font: 400 56px/1.4 Inter; color: %s; max-width: 3200px">%s</p>`,
-			NOTE_MUTED,
+			`<p data-name="Description" style="margin: 0; %s; color: %s; max-width: 3200px">%s</p>`,
+			TYPE_BODY,
+			NOTE_BODY,
 			html_escape(text),
 		)
 	}
@@ -1205,7 +1216,7 @@ arrange_flow :: proc(b: ^Board, items: []^Design, x, y: f64, a: Cli_Args) -> str
 	made := make([dynamic]^Design)
 	for l, r in lanes {
 		if r >= rows || l == "" do continue
-		n, err := flow_note(b, fmt.aprintf("Lane · %s", l), fmt.aprintf("## %s", l), LANE_W, items[0].id)
+		n, err := flow_note(b, fmt.aprintf("Lane · %s", l), fmt.aprintf("### %s", l), LANE_W, items[0].id)
 		if err != "" do return err
 		n.x, n.y = x, tops[r]
 		append(&made, n)
@@ -1774,11 +1785,12 @@ cli_new_findings :: proc(a: Cli_Args) -> string {
 		n, nerr := new_board_frame(&b, fmt.aprintf("%d · %s", i + 1, fd.words), "disc", f.id)
 		if nerr != "" do return nerr
 		html := fmt.aprintf(
-			`<div data-name="Disc" style="display: flex; align-items: center; justify-content: center; width: %dpx; height: %dpx; border-radius: %dpx; background: %s"><p style="margin: 0; font: 700 96px/1 Inter; color: #ffffff">%d</p></div>`,
+			`<div data-name="Disc" style="display: flex; align-items: center; justify-content: center; width: %dpx; height: %dpx; border-radius: %dpx; background: %s"><p style="margin: 0; %s; font-weight: 700; color: #ffffff">%d</p></div>`,
 			int(DISC_SIZE),
 			int(DISC_SIZE),
 			int(DISC_SIZE / 2),
 			DISC_RED,
+			TYPE_SUBHEADING,
 			i + 1,
 		)
 		if err = fill_html(&b, n, html, DISC_SIZE); err != "" do return err

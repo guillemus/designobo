@@ -7,6 +7,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "db"
+import d "design"
 import r "render"
 
 with_children :: proc(ids: []string) -> []string {
@@ -670,6 +671,31 @@ board_issues :: proc(out: string) -> bool {
 		}
 	}
 
+	scales := make(map[i64][dynamic]f64, frame_alloc())
+	for it in items {
+		k, ok := view_scale(it.f)
+		if !ok do continue
+		group := it.f.parent
+		if p := find_design(app.designs, group); p == nil || !is_section(p) do group = 0
+		if group not_in scales do scales[group] = make([dynamic]f64, frame_alloc())
+		if !slice.contains(scales[group][:], k) do append(&scales[group], k)
+	}
+	for group, ks in scales {
+		if len(ks) < 2 do continue
+		slice.sort(ks[:])
+		list := make([dynamic]string, frame_alloc())
+		for k in ks do append(&list, tprintf("%g×", k))
+		place := "this page"
+		if p := find_design(app.designs, group); p != nil do place = item_name(p)
+		issue(
+			&b,
+			&n,
+			"the views in %s show their screens at %s: give them one -scale, so the same text reads the same size",
+			place,
+			strings.join(list[:], ", ", frame_alloc()),
+		)
+	}
+
 	labels := make([dynamic][4]f64, frame_alloc())
 	runs := make([dynamic]Arrow_Run, frame_alloc())
 	for a in app.arrows {
@@ -756,4 +782,13 @@ board_issues :: proc(out: string) -> bool {
 
 	if n == 0 do strings.write_string(&b, "no issues\n")
 	return os.write_entire_file(out, transmute([]u8)strings.to_string(b)) == nil
+}
+
+@(private = "file")
+view_scale :: proc(f: ^Design) -> (f64, bool) {
+	if !is_design(f) || !read_design(app.designs, f) || f.doc.root == nil || len(f.doc.root.children) != 1 do return 0, false
+	inst, ok := f.doc.root.children[0].(^d.Instance)
+	if !ok do return 0, false
+	for t in inst.base.transforms do if t.kind == .Scale do return math.round(t.x.value * 100) / 100, true
+	return 1, true
 }

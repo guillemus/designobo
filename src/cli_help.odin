@@ -77,6 +77,7 @@ Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.
    question; when they ask which to pick, say which you recommend and why.
 3. new-view PAGE FRAME[@STATE],... shows screens from any page and follows them as they change:
    12@wrong for a state, 14,12 -crop X,Y,W,H -name "Before|After" for a before and after.
+   Show every screen on a board at one -scale, so their text reads the same size.
 4. caption VIEW 'Its idea in one line', or point VIEW-N 'Why it matters' for one layer. N is
    the number after the dash in the ids tree prints for the frame the view shows.
 5. arrange for rows, grids and flows, then new-section PAGE NAME IDS with a line of context.
