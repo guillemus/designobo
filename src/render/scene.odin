@@ -812,7 +812,7 @@ rebuild_node_ids :: proc() {
 	old := st.node_ids
 	st.node_ids = ids_make(st.alloc)
 	for m in old.shards do bury_ids(m)
-	st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0
+	st.stats.frames, st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0, 0
 
 	for _, ai in st.frames {
 		index_frame(ai)

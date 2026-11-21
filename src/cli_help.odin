@@ -75,7 +75,7 @@ Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.
    Show every screen on a board at one -scale, so their text reads the same size.
 4. caption VIEW 'Its idea in one line', or point VIEW-N 'Why it matters' for one layer. N is
    the number after the dash in the ids tree prints for the frame the view shows.
-5. arrange for rows, grids and flows, then new-section PAGE NAME IDS with a line of context.
+5. arrange for rows, grids and flows, then new-section PAGE NAME IDS with an optional line of context.
 6. board PAGE -o FILE.png: look at the PNG and fix every issue until it says no issues. Give
    the user the link it prints.
 

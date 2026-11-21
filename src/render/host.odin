@@ -115,7 +115,6 @@ Host :: struct {
 	pixels_w:          u32,
 	pixels_h:          u32,
 	fence:             ^sdl.GPUFence,
-	fonts:             [4][]u8,
 	files:             [dynamic][]u8,
 	file_keys:         map[string]i32,
 	font_source:       proc(family: string, weight: i32, italic: bool) -> (key: string, synth_italic: bool, ok: bool),
@@ -133,7 +132,6 @@ host: Host
 
 host_init :: proc(dev: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextureFormat, fonts: [4][]u8) {
 	host.dev, host.window, host.format = dev, window, format
-	host.fonts = fonts
 	for f in fonts do append(&host.files, f)
 	host.present = true
 	host.textures = make([dynamic]Host_Texture, 1, 256)

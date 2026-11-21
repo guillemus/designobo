@@ -58,7 +58,6 @@ App :: struct {
 	outside_at:      f64,
 	fit_from:        [3]f64,
 	cam_dirty:       f64, // when the camera last moved, 0 when saved
-	covers:          bool, // the scene holds the dashboard's cover frames
 	focus:           bool, // Focus mode: the canvas without the side panels
 	// The page's frames that have states, their names, and the state each frame shows.
 	states:          map[i64][dynamic]string,
@@ -493,7 +492,6 @@ open_dashboard :: proc() {
 	}
 
 	app.designs = nil
-	app.covers = true
 	pref_set("project", "")
 	nav.ready = true
 }
@@ -525,7 +523,6 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	for p in app.pages do if p.id == want do target = p.id
 
 	app.screen = .Editor
-	app.covers = false
 	ui.focus = 0
 	app.focus = db.pref_get("focus", frame_alloc()) != ""
 
@@ -547,6 +544,7 @@ open_page :: proc(page: i64) {
 		cards_snapshot()
 	}
 	app.page = page
+	app.project.page = page
 	if !app.bare do db.set_project_page(app.project.id, page)
 	{
 		prof.zone("clear scene")

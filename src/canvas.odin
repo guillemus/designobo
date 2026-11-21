@@ -123,6 +123,7 @@ canvas_input :: proc() {
 	c := canvas_rect()
 	m := plat.mouse
 	inside := contains(c, m) && !ui.over_ui()
+	r.st.ed.measure = inside && plat.mods == {.Alt} && !r.st.te.active
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
 	if inside || gesture.kind != .None {
