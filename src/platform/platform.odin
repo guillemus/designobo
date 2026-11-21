@@ -2,7 +2,6 @@ package platform
 
 import ar "../arena"
 import r "../render"
-import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
@@ -75,7 +74,7 @@ Platform :: struct {
 	events:      [dynamic]Input_Event,
 	ime:         string,
 	ime_mem:     Swap,
-	cursors:     [Cursor]^NS_Cursor,
+	cursors:     [Cursor]rawptr,
 	sdl_cursors: [Cursor]^sdl.Cursor,
 	cursor:      Cursor,
 	cursor_want: Cursor,
@@ -126,19 +125,7 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 	wheel_monitor()
 	_ = sdl.StartTextInput(plat.window)
 
-	plat.cursors = {
-		.Default     = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "arrowCursor"),
-		.Text        = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "IBeamCursor"),
-		.Pointer     = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "pointingHandCursor"),
-		.Grab        = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "openHandCursor"),
-		.Grabbing    = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "closedHandCursor"),
-		.Move        = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "arrowCursor"),
-		.Resize_EW   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "resizeLeftRightCursor"),
-		.Resize_NS   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "resizeUpDownCursor"),
-		.Resize_NWSE = ns_diagonal(true),
-		.Resize_NESW = ns_diagonal(false),
-		.Crosshair   = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor"),
-	}
+	plat.cursors = native_cursors()
 	sys := [Cursor]sdl.SystemCursor {
 		.Default     = .DEFAULT,
 		.Text        = .TEXT,
@@ -220,9 +207,11 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 mods_of :: proc(m: sdl.Keymod) -> Mods {
 	r: Mods
 	if .LSHIFT in m || .RSHIFT in m do r += {.Shift}
-	if .LCTRL in m || .RCTRL in m do r += {.Ctrl}
 	if .LALT in m || .RALT in m do r += {.Alt}
-	if .LGUI in m || .RGUI in m do r += {.Cmd}
+	ctrl, gui := .LCTRL in m || .RCTRL in m, .LGUI in m || .RGUI in m
+	when ODIN_OS != .Darwin do ctrl, gui = gui, ctrl
+	if ctrl do r += {.Ctrl}
+	if gui do r += {.Cmd}
 	return r
 }
 
@@ -307,35 +296,15 @@ set_cursor :: proc(c: Cursor) {
 	plat.cursor_want = c
 }
 
-// SDL's cursor goes through AppKit cursor rects, which this window doesn't honor, so the cursor is
-// set on AppKit directly, and again whenever the mouse moves in case AppKit put back the arrow.
+// On macOS SDL's cursor goes through AppKit cursor rects, which this window doesn't honor, so the
+// cursor is also set on AppKit directly, and again whenever the mouse moves in case AppKit put back
+// the arrow.
 apply_cursor :: proc() {
 	c := plat.cursor_want
 	if c == plat.cursor && !plat.moved do return
 	if c != plat.cursor && plat.sdl_cursors[c] != nil do _ = sdl.SetCursor(plat.sdl_cursors[c])
 	plat.cursor = c
-	if plat.cursors[c] != nil do intrinsics.objc_send(nil, plat.cursors[c], "set")
-}
-
-@(objc_class = "NSCursor")
-NS_Cursor :: struct {
-	using _: intrinsics.objc_object,
-}
-
-// The diagonal resize cursors are private to AppKit; the crosshair stands in if they go away.
-ns_diagonal :: proc(nwse: bool) -> ^NS_Cursor {
-	if nwse {
-		sel := intrinsics.objc_find_selector("_windowResizeNorthWestSouthEastCursor")
-		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", sel) {
-			return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "_windowResizeNorthWestSouthEastCursor")
-		}
-	} else {
-		sel := intrinsics.objc_find_selector("_windowResizeNorthEastSouthWestCursor")
-		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", sel) {
-			return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "_windowResizeNorthEastSouthWestCursor")
-		}
-	}
-	return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor")
+	if plat.cursors[c] != nil do native_cursor_set(plat.cursors[c])
 }
 
 clipboard_set :: proc(s: string) {
@@ -349,137 +318,6 @@ clipboard_get :: proc(allocator := context.allocator) -> string {
 	s := strings.clone(string(cstring(p)), allocator)
 	sdl.free(rawptr(p))
 	return s
-}
-
-// The app draws its own title bar: the content runs up under a transparent one, an empty
-// toolbar makes it 52pt tall so the traffic lights line up with the 56pt headers, and the areas the chrome
-// marks as plat.drag move the window.
-
-@(objc_class = "NSWindow")
-NS_Window :: struct {
-	using _: intrinsics.objc_object,
-}
-
-@(objc_class = "NSToolbar")
-NS_Toolbar :: struct {
-	using _: intrinsics.objc_object,
-}
-
-NS_Rect :: struct {
-	x, y, w, h: f64,
-}
-
-@(private = "file")
-fill_screen :: proc() {
-	win := (^NS_Window)(
-		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
-	)
-	if win == nil do return
-
-	screen := intrinsics.objc_send(rawptr, win, "screen")
-	if screen == nil do return
-	frame := intrinsics.objc_send(NS_Rect, (^NS_Window)(screen), "visibleFrame")
-	intrinsics.objc_send(nil, win, "setFrame:display:", frame, bool(true))
-	_ = sdl.SyncWindow(plat.window)
-}
-
-@(private = "file")
-window_chrome :: proc() {
-	win := (^NS_Window)(
-		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
-	)
-	if win == nil do return
-
-	FULL_SIZE_CONTENT_VIEW :: 1 << 15
-	mask := intrinsics.objc_send(uint, win, "styleMask")
-	intrinsics.objc_send(nil, win, "setStyleMask:", mask | FULL_SIZE_CONTENT_VIEW)
-	intrinsics.objc_send(nil, win, "setTitlebarAppearsTransparent:", bool(true))
-	intrinsics.objc_send(nil, win, "setTitleVisibility:", int(1))
-
-	toolbar := intrinsics.objc_send(^NS_Toolbar, intrinsics.objc_send(^NS_Toolbar, NS_Toolbar, "alloc"), "init")
-	intrinsics.objc_send(nil, win, "setToolbar:", toolbar)
-	intrinsics.objc_send(nil, win, "setToolbarStyle:", int(3)) // unified
-	intrinsics.objc_send(nil, win, "setTitlebarSeparatorStyle:", int(1))
-
-	hit :: proc "c" (w: ^sdl.Window, p: ^sdl.Point, data: rawptr) -> sdl.HitTestResult {
-		context = runtime.default_context()
-		pt := [2]f32{f32(p.x), f32(p.y)}
-
-		for r in plat.no_drag {
-			if r.w > 0 && contains(r, pt) do return .NORMAL
-		}
-
-		for r in plat.drag {
-			if r.w > 0 && contains(r, pt) do return .DRAGGABLE
-		}
-
-		return .NORMAL
-	}
-	_ = sdl.SetWindowHitTest(plat.window, hit, nil)
-}
-
-@(objc_class = "NSEvent")
-NS_Event :: struct {
-	using _: intrinsics.objc_object,
-}
-
-Block_Descriptor :: struct {
-	reserved, size: uint,
-}
-
-Block_Literal :: struct {
-	isa:        rawptr,
-	flags:      i32,
-	reserved:   i32,
-	invoke:     rawptr,
-	descriptor: ^Block_Descriptor,
-}
-
-foreign import libSystem "system:System"
-@(default_calling_convention = "c")
-foreign libSystem {
-	_NSConcreteGlobalBlock: intrinsics.objc_class
-}
-
-wheel_block_descriptor := Block_Descriptor{0, size_of(Block_Literal)}
-wheel_block: Block_Literal
-
-@(private = "file")
-wheel_monitor :: proc() {
-	SCROLL_WHEEL_MASK :: u64(1) << 22
-	BLOCK_IS_GLOBAL :: 1 << 28
-
-	on_wheel :: proc "c" (b: rawptr, e: ^NS_Event) -> ^NS_Event {
-		if intrinsics.objc_send(bool, e, "hasPreciseScrollingDeltas") {
-			plat.wheel_px += {
-				intrinsics.objc_send(f64, e, "scrollingDeltaX"),
-				intrinsics.objc_send(f64, e, "scrollingDeltaY"),
-			}
-		} else {
-			SHIFT :: uint(1) << 17
-			dx := intrinsics.objc_send(f64, e, "deltaX")
-			if intrinsics.objc_send(uint, e, "modifierFlags") & SHIFT == 0 do dx = -dx
-			plat.wheel_px += {dx, intrinsics.objc_send(f64, e, "deltaY")} * 40
-		}
-
-		return e
-	}
-
-	wheel_block = {
-		isa        = &_NSConcreteGlobalBlock,
-		flags      = BLOCK_IS_GLOBAL,
-		invoke     = rawptr(on_wheel),
-		descriptor = &wheel_block_descriptor,
-	}
-
-	m := intrinsics.objc_send(
-		rawptr,
-		NS_Event,
-		"addLocalMonitorForEventsMatchingMask:handler:",
-		SCROLL_WHEEL_MASK,
-		&wheel_block,
-	)
-	plat.wheel_raw = m != nil
 }
 
 Rect :: struct {

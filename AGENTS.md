@@ -13,3 +13,4 @@ There are two designobos:
 
 - `tmp/` holds the app's databases and the user's own files; leave what you didn't make alone. `tmp/dev.db` is about 3 GB: copy it with `cp -c`, and delete the copy (and its `-wal`, `-shm` and `.views` files) before you finish.
 
+- Linux: `mise build:linux` builds an AppImage in Docker (`tools/linux`). `odin check src -target:linux_amd64` type-checks it from macOS. Code only macOS has goes in `*_darwin.odin`, with a `*_other.odin` beside it.

@@ -48,11 +48,11 @@ run = [
 
 # The renderer's WGSL shader, translated to Metal for the SDL GPU API.
 [tasks."build:shader"]
-description = "Translate src/render/gpu.wgsl into src/render/gpu.metal"
-sources = ["src/render/gpu.wgsl", "src/render/msl.sh"]
-outputs = ["src/render/gpu.metal"]
+description = "Translate src/render/gpu.wgsl into src/render/gpu.metal and gpu.spv"
+sources = ["src/render/gpu.wgsl", "src/render/msl.sh", "src/render/spv.sh"]
+outputs = ["src/render/gpu.metal", "src/render/gpu.spv"]
 dir = "src/render"
-run = "./msl.sh"
+run = ["./msl.sh", "./spv.sh"]
 
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
@@ -98,7 +98,7 @@ description = "Type-check the app and check the shader is current"
 depends = ["build:libs", "build:sqlite"]
 run = [
   "odin check src -vet-unused -vet-using-stmt -strict-style",
-  "cd src/render && ./msl.sh --check",
+  "cd src/render && ./msl.sh --check && ./spv.sh --check",
 ]
 
 [tasks.test]
@@ -134,6 +134,12 @@ run = "tools/motion/run.sh"
 description = "Package the optimized app into build/Designobo.app, with SDL3 inside"
 depends = ["build"]
 run = "tools/bundle.sh"
+
+[tasks."build:linux"]
+description = "Build the Linux AppImage into build/linux/ARCH (x86_64, or aarch64)"
+depends = ["build:shader"]
+usage = 'arg "[arch]" default="x86_64"'
+run = "tools/linux/build.sh $usage_arch"
 
 [tasks."app:install"]
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"

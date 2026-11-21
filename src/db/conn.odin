@@ -20,7 +20,7 @@ db_file: string
 Blob :: distinct []u8
 
 // $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else main.db in
-// Application Support. ":memory:" keeps nothing.
+// Application Support (~/.local/share/designobo on Linux). ":memory:" keeps nothing.
 path :: proc() -> string {
 	if p := os.get_env("DESIGNOBO_DB", context.temp_allocator); p != "" do return p
 
@@ -32,7 +32,12 @@ path :: proc() -> string {
 	}
 
 	home := os.get_env("HOME", context.temp_allocator)
-	return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
+	when ODIN_OS == .Darwin {
+		return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
+	} else {
+		if data := os.get_env("XDG_DATA_HOME", context.temp_allocator); data != "" do return fmt.tprintf("%s/designobo/main.db", data)
+		return fmt.tprintf("%s/.local/share/designobo/main.db", home)
+	}
 }
 
 open :: proc(busy_ms := 0) -> bool {

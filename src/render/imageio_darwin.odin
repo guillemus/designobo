@@ -6,9 +6,24 @@ import "core:c"
 // Image decoding through macOS's ImageIO: every format the system reads, scaled down while it
 // decodes (as the browser's createImageBitmap did), into premultiplied sRGB RGBA.
 
+foreign import accelerate "system:Accelerate.framework"
 foreign import corefoundation "system:CoreFoundation.framework"
 foreign import coregraphics "system:CoreGraphics.framework"
 foreign import imageio "system:ImageIO.framework"
+
+vImage_Buffer :: struct {
+	data:      rawptr,
+	height:    c.ulong,
+	width:     c.ulong,
+	row_bytes: c.size_t,
+}
+
+K_VIMAGE_HIGH_QUALITY_RESAMPLING :: 32
+
+@(default_calling_convention = "c")
+foreign accelerate {
+	vImageScale_ARGB8888 :: proc(src, dest: ^vImage_Buffer, temp: rawptr, flags: u32) -> c.long ---
+}
 
 CFTypeRef :: distinct rawptr
 CGImageRef :: distinct rawptr
@@ -166,4 +181,10 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 	CGContextDrawImage(ctx, {0, 0, c.double(w), c.double(h)}, image)
 	CGContextRelease(ctx)
 	return pixels, w, h, true
+}
+
+scale_rgba :: proc(src: []u8, sw, sh: int, dst: []u8, dw, dh: int) {
+	s := vImage_Buffer{raw_data(src), c.ulong(sh), c.ulong(sw), c.size_t(sw * 4)}
+	d := vImage_Buffer{raw_data(dst), c.ulong(dh), c.ulong(dw), c.size_t(dw * 4)}
+	vImageScale_ARGB8888(&s, &d, nil, K_VIMAGE_HIGH_QUALITY_RESAMPLING)
 }

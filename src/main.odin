@@ -60,7 +60,7 @@ main :: proc() {
 	if !db.open(busy_ms = 2000) do os.exit(1)
 	load_custom_fonts()
 
-	dev := sdl.CreateGPUDevice({.MSL}, false, nil)
+	dev := sdl.CreateGPUDevice(r.SHADER_FORMAT, false, nil)
 	if dev == nil do die("SDL_CreateGPUDevice")
 	if !sdl.ClaimWindowForGPUDevice(dev, plat.window) do die("SDL_ClaimWindowForGPUDevice")
 	_ = sdl.SetGPUSwapchainParameters(dev, plat.window, .SDR, .VSYNC)

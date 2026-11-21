@@ -1,5 +1,7 @@
 package renderer
 
+import sdl "vendor:sdl3"
+
 TEX_R8 :: 0
 TEX_RGBA8 :: 1
 
@@ -33,7 +35,13 @@ gpu_init :: proc() -> bool {
 	return gpu_create_pipeline(SHADER, size_of(Instance), TEX_SLOTS)
 }
 
-// gpu.wgsl translated by msl.sh. Fragment bindings: textures 0 the gradient ramp, 1.. the
-// TEX_SLOTS textures of the draw, all through sampler 0; buffers 1 and 2 the glyph curve and band
-// storage (curves.odin). Instances are a per-instance vertex buffer.
-SHADER :: #load("gpu.metal", string)
+// gpu.wgsl translated by msl.sh for Metal and spv.sh for Vulkan. Fragment bindings: textures 0 the
+// gradient ramp, 1.. the TEX_SLOTS textures of the draw, all through sampler 0; then the glyph
+// curve and band storage (curves.odin). Instances are a per-instance vertex buffer.
+when ODIN_OS == .Darwin {
+	SHADER :: #load("gpu.metal", string)
+	SHADER_FORMAT :: sdl.GPUShaderFormat{.MSL}
+} else {
+	SHADER :: #load("gpu.spv", string)
+	SHADER_FORMAT :: sdl.GPUShaderFormat{.SPIRV}
+}

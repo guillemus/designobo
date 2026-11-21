@@ -66,6 +66,7 @@ setup_exe :: proc() -> string {
 	if cached == "" {
 		context.allocator = os.heap_allocator()
 		path, _ := os.get_executable_path(context.allocator)
+		if image := os.get_env("APPIMAGE", context.allocator); image != "" do path = image
 		cached = setup_real(path)
 		if cached == "" do cached = path
 	}

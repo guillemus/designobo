@@ -2,25 +2,8 @@ package renderer
 
 import "../prof"
 import "base:runtime"
-import "core:c"
 import "core:sync"
 import "core:thread"
-
-foreign import accelerate "system:Accelerate.framework"
-
-vImage_Buffer :: struct {
-	data:      rawptr,
-	height:    c.ulong,
-	width:     c.ulong,
-	row_bytes: c.size_t,
-}
-
-K_VIMAGE_HIGH_QUALITY_RESAMPLING :: 32
-
-@(default_calling_convention = "c")
-foreign accelerate {
-	vImageScale_ARGB8888 :: proc(src, dest: ^vImage_Buffer, temp: rawptr, flags: u32) -> c.long ---
-}
 
 DECODE_THREADS :: 3
 
@@ -154,9 +137,7 @@ build_mips :: proc(px: []u8, w, h: int) -> ([]u8, i32) {
 		pw, ph := max(w >> uint(i - 1), 1), max(h >> uint(i - 1), 1)
 		lw, lh := max(w >> uint(i), 1), max(h >> uint(i), 1)
 		next := at + pw * ph * 4
-		src := vImage_Buffer{&out[at], c.ulong(ph), c.ulong(pw), c.size_t(pw * 4)}
-		dst := vImage_Buffer{&out[next], c.ulong(lh), c.ulong(lw), c.size_t(lw * 4)}
-		vImageScale_ARGB8888(&src, &dst, nil, K_VIMAGE_HIGH_QUALITY_RESAMPLING)
+		scale_rgba(out[at:][:pw * ph * 4], pw, ph, out[next:][:lw * lh * 4], lw, lh)
 		clamp_premultiplied(out[next:][:lw * lh * 4])
 		at = next
 	}

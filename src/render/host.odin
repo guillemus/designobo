@@ -326,9 +326,9 @@ gpu_attrib :: proc(location: u32, format: Attrib_Format, offset: uintptr) {
 	)
 }
 
-gpu_create_pipeline :: proc(msl: string, stride: i32, slots: i32) -> bool {
+gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 	shader :: proc(
-		msl: string,
+		code: string,
 		entry: cstring,
 		stage: sdl.GPUShaderStage,
 		samplers, uniforms, storage: u32,
@@ -336,10 +336,10 @@ gpu_create_pipeline :: proc(msl: string, stride: i32, slots: i32) -> bool {
 		return sdl.CreateGPUShader(
 			host.dev,
 			{
-				code_size = len(msl),
-				code = raw_data(msl),
+				code_size = len(code),
+				code = raw_data(code),
 				entrypoint = entry,
-				format = {.MSL},
+				format = SHADER_FORMAT,
 				stage = stage,
 				num_samplers = samplers,
 				num_uniform_buffers = uniforms,
@@ -348,8 +348,8 @@ gpu_create_pipeline :: proc(msl: string, stride: i32, slots: i32) -> bool {
 		)
 	}
 
-	vs := shader(msl, "vs", .VERTEX, 0, 1, 0)
-	fs := shader(msl, "fs", .FRAGMENT, u32(slots) + 1, 1, 2)
+	vs := shader(code, "vs", .VERTEX, 0, 1, 0)
+	fs := shader(code, "fs", .FRAGMENT, u32(slots) + 1, 1, 2)
 
 	if vs == nil || fs == nil {
 		fmt.eprintln("renderer: shader:", sdl.GetError())
@@ -877,7 +877,9 @@ gpu_end_frame :: proc() {
 		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
 	} else {
 		prof.zone("submit")
+		t := host_now()
 		_ = sdl.SubmitGPUCommandBuffer(cmd)
+		sched_waited(host_now() - t)
 	}
 
 	prof.zone("release")

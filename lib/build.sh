@@ -18,7 +18,7 @@ sources=(
 libs=(harfbuzz freetype sheenbidi unibreak svgr)
 out="$PWD/../build/lib"
 
-hash_cmd() { shasum -a 256 "$@"; }
+hash_cmd() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
 command -v cargo >/dev/null || {
 	echo "cargo not found (install rustup: https://rustup.rs)" >&2
 	exit 1
@@ -79,7 +79,8 @@ src="$PWD/.cache/src"
 obj="$PWD/.cache/obj"
 rm -rf "$obj"
 mkdir -p "$obj" "$out"
-cflags=(-c -O2 -DNDEBUG -Wno-everything -mmacosx-version-min=13.0)
+cflags=(-c -O2 -DNDEBUG -w)
+[ "$(uname -s)" = Darwin ] && cflags+=(-Wno-everything -mmacosx-version-min=13.0)
 pids=()
 compile() {
 	local name="$1"
