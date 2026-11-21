@@ -71,10 +71,6 @@ draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
 	t := frame_xform(fr)
 	root := &fr.nodes[0]
 
-	if .Hide_Labels not_in st.options {
-		draw_label(ai, t, view)
-	}
-
 	rb := xform_rect(t, root.bounds)
 	if !rect_overlaps(rb, view) {
 		return
@@ -848,6 +844,18 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 			meta = {u8(Instance_Kind.Glyph), 0, slot, 0},
 		},
 	)
+}
+
+draw_labels :: proc(view: Rect) {
+	if .Hide_Labels in st.options do return
+	solo := -1
+	if len(st.solo) > 0 {
+		if ref, ok := node_ref(string(st.solo[:])); ok do solo = int(ref.frame)
+	}
+	for &fr, ai in st.frames {
+		if len(fr.nodes) == 0 || frame_hidden(&fr) || (solo >= 0 && ai != solo) do continue
+		draw_label(ai, frame_xform(&fr), view)
+	}
 }
 
 // The frame's name above its top-left corner, cut with an ellipsis at the frame's width

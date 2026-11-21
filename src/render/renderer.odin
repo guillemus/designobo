@@ -272,6 +272,7 @@ render_begin :: proc(scene: bool) {
 			scene_build()
 		}
 		st.cache.pending = true
+		draw_labels({0, 0, f32(w), f32(h)})
 
 		if .Hide_Highlights not_in st.options {
 			draw_highlights()
