@@ -2,72 +2,117 @@ package renderer
 
 import "core:mem"
 
-Card_Geo :: struct {
+Card_Geometry :: struct {
 	box, bounds: Rect,
 	fill:        Color,
 	solid:       bool,
 	kids:        bool,
 }
 
-card_geo_ok :: proc(g: Card_Geo) -> bool {
-	return g.bounds.w > 0 && g.bounds.h > 0
+card_geometry_ok :: proc(geometry: Card_Geometry) -> bool {
+	return geometry.bounds.w > 0 && geometry.bounds.h > 0
 }
 
-card_from_view :: proc(head: []u8) -> (Card_Geo, bool) {
-	if len(head) < VIEW_HEAD do return {}, false
-	h: View_Header
-	n: Node
-	mem.copy(&h, raw_data(head), size_of(h))
-	if h.magic != VIEW_MAGIC || h.nodes == 0 do return {}, false
-	mem.copy(&n, &head[size_of(h)], size_of(n))
-	g := Card_Geo {
-		box    = n.box,
-		bounds = n.bounds,
-		fill   = n.fill_kind == .Solid ? n.fill : {},
-		solid  = n.fill_kind == .Solid,
-		kids   = h.nodes > 1,
+card_from_view :: proc(head: []u8) -> (Card_Geometry, bool) {
+	if len(head) < VIEW_HEAD {
+		return {}, false
 	}
-	return g, card_geo_ok(g)
-}
 
-card_from_html :: proc(w, h: f32, fill: Color) -> Card_Geo {
-	return {box = {0, 0, w, h}, bounds = {0, 0, w, h}, fill = fill, solid = true, kids = true}
-}
-
-card_of_frame :: proc(i: int) -> (g: Card_Geo, version: u64, ok: bool) {
-	if i < 0 || i >= len(st.frames) do return
-	fr := &st.frames[i]
-	if len(fr.nodes) == 0 || fr.dirty do return
-	n := &fr.nodes[0]
-	g = {
-		box    = n.box,
-		bounds = n.bounds,
-		fill   = n.fill_kind == .Solid ? n.fill : {},
-		solid  = n.fill_kind == .Solid,
-		kids   = fr.stub ? fr.stub_kids : len(fr.nodes) > 1,
+	header: View_Header
+	root_node: Node
+	mem.copy(&header, raw_data(head), size_of(header))
+	if header.magic != VIEW_MAGIC || header.nodes == 0 {
+		return {}, false
 	}
-	return g, fr.version, card_geo_ok(g)
+
+	mem.copy(&root_node, &head[size_of(header)], size_of(root_node))
+
+	is_solid := root_node.fill_kind == .Solid
+	fill: Color
+	if is_solid {
+		fill = root_node.fill
+	}
+
+	geometry := Card_Geometry {
+		box    = root_node.box,
+		bounds = root_node.bounds,
+		fill   = fill,
+		solid  = is_solid,
+		kids   = header.nodes > 1,
+	}
+	return geometry, card_geometry_ok(geometry)
 }
 
-card_bytes :: proc(g: Card_Geo, allocator := context.allocator) -> []u8 {
-	g := g
-	out := make([]u8, size_of(Card_Geo), allocator)
-	mem.copy(raw_data(out), &g, size_of(Card_Geo))
+card_from_html :: proc(w, h: f32, fill: Color) -> Card_Geometry {
+	geometry := Card_Geometry {
+		box    = {0, 0, w, h},
+		bounds = {0, 0, w, h},
+		fill   = fill,
+		solid  = true,
+		kids   = true,
+	}
+	return geometry
+}
+
+card_of_frame :: proc(frame_idx: int) -> (Card_Geometry, u64, bool) {
+	if frame_idx < 0 || frame_idx >= len(state.frames) {
+		return {}, 0, false
+	}
+
+	frame := &state.frames[frame_idx]
+	if len(frame.nodes) == 0 || frame.dirty {
+		return {}, 0, false
+	}
+
+	root_node := &frame.nodes[0]
+
+	is_solid := root_node.fill_kind == .Solid
+	fill: Color
+	if is_solid {
+		fill = root_node.fill
+	}
+
+	has_kids := len(frame.nodes) > 1
+	if frame.stub {
+		has_kids = frame.stub_kids
+	}
+
+	geometry := Card_Geometry {
+		box    = root_node.box,
+		bounds = root_node.bounds,
+		fill   = fill,
+		solid  = is_solid,
+		kids   = has_kids,
+	}
+	return geometry, frame.version, card_geometry_ok(geometry)
+}
+
+card_bytes :: proc(geometry: Card_Geometry, allocator := context.allocator) -> []u8 {
+	geometry := geometry
+	out := make([]u8, size_of(Card_Geometry), allocator)
+	mem.copy(raw_data(out), &geometry, size_of(Card_Geometry))
 	return out
 }
 
-card_read :: proc(b: []u8) -> (Card_Geo, bool) {
-	if len(b) != size_of(Card_Geo) do return {}, false
-	g: Card_Geo
-	mem.copy(&g, raw_data(b), size_of(Card_Geo))
-	return g, card_geo_ok(g)
+card_read :: proc(bytes: []u8) -> (Card_Geometry, bool) {
+	if len(bytes) != size_of(Card_Geometry) {
+		return {}, false
+	}
+
+	geometry: Card_Geometry
+	mem.copy(&geometry, raw_data(bytes), size_of(Card_Geometry))
+	return geometry, card_geometry_ok(geometry)
 }
 
-put_card_geo :: proc(g: Card_Geo, root: Frame_Root) -> bool {
-	n: Node
-	n.box = g.box
-	n.bounds = g.bounds
-	n.fill = g.fill
-	n.fill_kind = g.solid ? .Solid : .None
-	return put_stub(n, g.kids, root)
+put_card_geometry :: proc(geometry: Card_Geometry, root: Frame_Root) -> bool {
+	stub_node: Node
+	stub_node.box = geometry.box
+	stub_node.bounds = geometry.bounds
+	stub_node.fill = geometry.fill
+	stub_node.fill_kind = .None
+	if geometry.solid {
+		stub_node.fill_kind = .Solid
+	}
+
+	return put_stub(stub_node, geometry.kids, root)
 }

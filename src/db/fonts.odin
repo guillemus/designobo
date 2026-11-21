@@ -6,9 +6,13 @@ font_bytes :: proc(key: string, allocator := context.allocator) -> []u8 {
 		FROM fonts
 		WHERE key = ?`
 
-	s := prepare(query, key)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) == SQLITE_ROW do return col_blob(s, 0, allocator)
+	stmt := prepare(query, key)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) == SQLITE_ROW {
+		return col_blob(stmt, 0, allocator)
+	}
+
 	return nil
 }
 
@@ -29,12 +33,15 @@ custom_font_keys :: proc(allocator := context.allocator) -> [dynamic]string {
 		WHERE key LIKE 'custom/%'
 		ORDER BY key`
 
-	out := make([dynamic]string, allocator)
-	s := prepare(query)
-	defer sqlite3_finalize(s)
+	keys := make([dynamic]string, allocator)
+	stmt := prepare(query)
+	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(s) == SQLITE_ROW do append(&out, col_text(s, 0, allocator))
-	return out
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		append(&keys, col_text(stmt, 0, allocator))
+	}
+
+	return keys
 }
 
 put_font :: proc(key: string, bytes: []u8) {

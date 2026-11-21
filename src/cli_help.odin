@@ -9,7 +9,7 @@ Cli_Cmd :: struct {
 
 Cli_Topic :: struct {
 	name, brief, body: string,
-	cmds:              []string,
+	commands:          []string,
 }
 
 CLI_INTRO :: `designobo edits the Designobo canvas the user has open; they see changes live.
@@ -466,73 +466,126 @@ Last it prints the Markdown link that opens the board in the app: give the user 
 cli_help :: proc(topic: string) -> int {
 	if topic == "" {
 		fmt.print(CLI_INTRO)
-		width := 0
-		for t in CLI_TOPICS do width = max(width, len(t.name))
-		for t in CLI_TOPICS do fmt.printf("  help %s%s  %s\n", t.name, strings.repeat(" ", width - len(t.name)), t.brief)
+
+		name_width := 0
+		for listed_topic in CLI_TOPICS {
+			name_width = max(name_width, len(listed_topic.name))
+		}
+
+		for listed_topic in CLI_TOPICS {
+			padding := strings.repeat(" ", name_width - len(listed_topic.name))
+			fmt.printf("  help %s%s  %s\n", listed_topic.name, padding, listed_topic.brief)
+		}
+
 		fmt.print(CLI_OUTRO)
 		return 0
 	}
 
-	for t in CLI_TOPICS {
-		if t.name != topic do continue
-		fmt.printf("%s\n\nCommands (help COMMAND shows its options):\n", t.body)
-		width := 0
-		for name in t.cmds do width = max(width, len(name))
-		for name in t.cmds {
-			c := cli_cmd(name) or_continue
-			fmt.printf("  %s%s  %s\n", name, strings.repeat(" ", width - len(name)), c.brief)
+	for listed_topic in CLI_TOPICS {
+		if listed_topic.name != topic {
+			continue
 		}
+
+		fmt.printf("%s\n\nCommands (help COMMAND shows its options):\n", listed_topic.body)
+
+		name_width := 0
+		for name in listed_topic.commands {
+			name_width = max(name_width, len(name))
+		}
+
+		for name in listed_topic.commands {
+			command := cli_cmd(name) or_continue
+			padding := strings.repeat(" ", name_width - len(name))
+			fmt.printf("  %s%s  %s\n", name, padding, command.brief)
+		}
+
 		return 0
 	}
 
-	n := 0
-	for c in CLI_CMDS {
-		if c.name != topic && !strings.has_prefix(c.name, strings.concatenate({topic, " "})) do continue
+	shown_count := 0
+	for command in CLI_CMDS {
+		is_subcommand := strings.has_prefix(command.name, strings.concatenate({topic, " "}))
+		if command.name != topic && !is_subcommand {
+			continue
+		}
 
-		if n > 0 do fmt.println()
-		n += 1
+		if shown_count > 0 {
+			fmt.println()
+		}
+		shown_count += 1
 
-		fmt.printf("designobo %s %s\n", c.name, c.args)
-		fmt.printf("  %s\n", c.brief)
-		if c.help != "" do fmt.printf("\n%s\n", c.help)
+		fmt.printf("designobo %s %s\n", command.name, command.args)
+		fmt.printf("  %s\n", command.brief)
+		if command.help != "" {
+			fmt.printf("\n%s\n", command.help)
+		}
 	}
 
-	if n == 0 {
+	if shown_count == 0 {
 		fmt.eprintf("designobo: no command or topic %q (designobo help lists the topics)\n", topic)
 		return 1
 	}
+
 	return 0
 }
 
 cli_cmd :: proc(name: string) -> (Cli_Cmd, bool) {
-	for c in CLI_CMDS do if c.name == name do return c, true
+	for command in CLI_CMDS {
+		if command.name == name {
+			return command, true
+		}
+	}
+
 	return {}, false
 }
 
-cli_call :: proc(c: Cli_Cmd) -> string {
-	args := c.args
-	if i := strings.index(args, "[-"); i >= 0 do args = args[:i]
-	return strings.trim_space(strings.join({c.name, args}, " "))
+cli_call :: proc(command: Cli_Cmd) -> string {
+	args := command.args
+	if option_start := strings.index(args, "[-"); option_start >= 0 {
+		args = args[:option_start]
+	}
+
+	return strings.trim_space(strings.join({command.name, args}, " "))
 }
 
-cli_help_topic :: proc(cmd: string, rest: []string) -> (topic: string, ok: bool) {
-	for s, i in rest {
-		if s != "--help" && s != "-help" && !(s == "-h" && i == len(rest) - 1) do continue
+cli_help_topic :: proc(command: string, rest: []string) -> (string, bool) {
+	for word, i in rest {
+		is_last := i == len(rest) - 1
+		asks_help := word == "--help" || word == "-help" || word == "-h" && is_last
+		if !asks_help {
+			continue
+		}
 
 		if len(rest) > 1 {
-			sub := strings.join({cmd, rest[0]}, " ")
-			for c in CLI_CMDS do if c.name == sub do return sub, true
+			subcommand := strings.join({command, rest[0]}, " ")
+			for listed in CLI_CMDS {
+				if listed.name == subcommand {
+					return subcommand, true
+				}
+			}
 		}
-		return cmd, true
+
+		return command, true
 	}
+
 	return "", false
 }
 
-cli_need :: proc(a: Cli_Args, n: int, name: string) -> string {
-	if len(a.pos) >= n do return ""
-
-	for c in CLI_CMDS {
-		if c.name == name do return fmt.aprintf("usage: designobo %s %s (designobo help %s explains it)", c.name, c.args, c.name)
+cli_need :: proc(args: Cli_Args, count: int, name: string) -> string {
+	if len(args.positional) >= count {
+		return ""
 	}
+
+	for command in CLI_CMDS {
+		if command.name == name {
+			return fmt.aprintf(
+				"usage: designobo %s %s (designobo help %s explains it)",
+				command.name,
+				command.args,
+				command.name,
+			)
+		}
+	}
+
 	return fmt.aprintf("usage: designobo %s", name)
 }

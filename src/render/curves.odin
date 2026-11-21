@@ -26,9 +26,9 @@ MAX_CUBIC_SPLIT :: 8
 NO_VECTOR :: max(u32) // cached marker: the glyph has no outline
 
 Vector_Glyph :: struct {
-	base: u32, // record offset in `bands`
-	bbox: [4]f32, // em, x0, y0, x1, y1, y up
-	fg:   bool, // color glyphs: some layer is the text color
+	base:            u32, // record offset in `bands`
+	bbox:            [4]f32, // em, x0, y0, x1, y1, y up
+	uses_text_color: bool, // color glyphs: some layer is the text color
 }
 
 Glyph_Store :: struct {
@@ -63,58 +63,68 @@ scratch: struct {
 	band:   [dynamic]Band_Entry,
 }
 
-glyph_store_init :: proc(s: ^Glyph_Store, allocator: mem.Allocator) {
-	s.curves = make([dynamic][4]f32, 0, 1 << 14, allocator)
-	s.bands = make([dynamic]u32, 0, 1 << 15, allocator)
-	s.glyphs = make(map[u64]Vector_Glyph, 1024, allocator)
-	s.colors = make(map[u64]Vector_Glyph, 64, allocator)
+glyph_store_init :: proc(store: ^Glyph_Store, allocator: mem.Allocator) {
+	store.curves = make([dynamic][4]f32, 0, 1 << 14, allocator)
+	store.bands = make([dynamic]u32, 0, 1 << 15, allocator)
+	store.glyphs = make(map[u64]Vector_Glyph, 1024, allocator)
+	store.colors = make(map[u64]Vector_Glyph, 64, allocator)
 	scratch.curves = make([dynamic]Curve, 0, 256, allocator)
 	scratch.band = make([dynamic]Band_Entry, 0, 256, allocator)
 }
 
-glyph_store_begin_frame :: proc(s: ^Glyph_Store) {
-	if len(s.curves) > CURVE_BUDGET || len(s.bands) > BAND_BUDGET {
-		clear(&s.curves)
-		clear(&s.bands)
-		clear(&s.glyphs)
-		clear(&s.colors)
-		s.curves_sent, s.bands_sent = 0, 0
-		st.base_gen += 1
+glyph_store_begin_frame :: proc(store: ^Glyph_Store) {
+	if len(store.curves) > CURVE_BUDGET || len(store.bands) > BAND_BUDGET {
+		clear(&store.curves)
+		clear(&store.bands)
+		clear(&store.glyphs)
+		clear(&store.colors)
+		store.curves_sent = 0
+		store.bands_sent = 0
+		state.base_gen += 1
 		resources_changed()
 	}
 }
 
-glyph_store_upload :: proc(s: ^Glyph_Store) {
-	upload :: proc(which: i32, data: rawptr, elem, n: int, sent, cap: ^int) {
-		if n == sent^ {
+glyph_store_upload :: proc(store: ^Glyph_Store) {
+	upload :: proc(which: i32, data: rawptr, elem_size, count: int, sent, buffer_cap: ^int) {
+		if count == sent^ {
 			return
 		}
 
-		if n > cap^ {
+		if count > buffer_cap^ {
 			// A bigger buffer starts empty: send everything.
-			cap^ = max(n + n / 2, 1 << 12)
+			buffer_cap^ = max(count + count / 2, 1 << 12)
 			sent^ = 0
 		}
 
-		from := uintptr(data) + uintptr(sent^ * elem)
-		gpu_storage_upload(which, sent^ * elem, rawptr(from), (n - sent^) * elem, cap^ * elem)
-		sent^ = n
+		unsent_offset := sent^ * elem_size
+		unsent_data := rawptr(uintptr(data) + uintptr(unsent_offset))
+		unsent_bytes := (count - sent^) * elem_size
+		gpu_storage_upload(which, unsent_offset, unsent_data, unsent_bytes, buffer_cap^ * elem_size)
+		sent^ = count
 	}
 
-	upload(STORE_CURVES, raw_data(s.curves), size_of([4]f32), len(s.curves), &s.curves_sent, &s.curves_cap)
-	upload(STORE_BANDS, raw_data(s.bands), size_of(u32), len(s.bands), &s.bands_sent, &s.bands_cap)
+	upload(
+		STORE_CURVES,
+		raw_data(store.curves),
+		size_of([4]f32),
+		len(store.curves),
+		&store.curves_sent,
+		&store.curves_cap,
+	)
+	upload(STORE_BANDS, raw_data(store.bands), size_of(u32), len(store.bands), &store.bands_sent, &store.bands_cap)
 }
 
 // Returns the glyph's curves, building them on first use. `ok` is false for blank glyphs;
 // `pending` while the frame's raster budget is spent (the caller draws a bitmap meanwhile).
-vector_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (vg: Vector_Glyph, ok, pending: bool) {
+vector_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (vector: Vector_Glyph, ok, pending: bool) {
 	key := u64(font) << 48 | u64(glyph)
-	if cached, found := s.glyphs[key]; found {
+	if cached, found := store.glyphs[key]; found {
 		return cached, cached.base != NO_VECTOR, false
 	}
 
-	f := &st.fonts[font]
-	if f.state != .Ready {
+	glyph_font := &state.fonts[font]
+	if glyph_font.state != .Ready {
 		return {}, false, false
 	}
 	if raster_budget_spent(.Glyph) {
@@ -122,181 +132,210 @@ vector_glyph :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> (vg: Vector_Glyp
 	}
 
 	prof.zone("glyph curves")
-	t0 := host_now()
-	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
+	start_time := host_now()
+	defer state.stats.raster_us += u32((host_now() - start_time) * 1000)
 	sched_unit_begin(.Glyph)
 	defer sched_unit_end()
 
-	vg = vector_glyph_build(s, font, glyph)
-	return vg, vg.base != NO_VECTOR, false
+	vector = vector_glyph_build(store, font, glyph)
+
+	return vector, vector.base != NO_VECTOR, false
 }
 
 // vector_glyph without the budget check: the cached curves, else built now.
-vector_glyph_build :: proc(s: ^Glyph_Store, font: int, glyph: u32) -> Vector_Glyph {
+vector_glyph_build :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> Vector_Glyph {
 	key := u64(font) << 48 | u64(glyph)
-	if cached, found := s.glyphs[key]; found {
+	if cached, found := store.glyphs[key]; found {
 		return cached
 	}
 
-	vg := Vector_Glyph {
+	vector := Vector_Glyph {
 		base = NO_VECTOR,
 	}
 
-	if outline, has := glyph_outline(&st.fonts[font], glyph); has {
-		vg = build_vector(s, outline, st.fonts[font].inv_upem)
+	if outline, has_outline := glyph_outline(&state.fonts[font], glyph); has_outline {
+		vector = build_vector(store, outline, state.fonts[font].em_per_unit)
 	}
 
-	s.glyphs[key] = vg
-	return vg
+	store.glyphs[key] = vector
+
+	return vector
 }
 
 @(private = "file")
 Decompose :: struct {
 	ctx:        runtime.Context,
-	s:          ^Glyph_Store,
+	store:      ^Glyph_Store,
 	scale:      f32,
 	pen, start: [2]f32,
 	open:       bool,
 }
 
 @(private = "file")
-close_contour :: proc(d: ^Decompose) {
-	if d.pen != d.start {
-		emit(d.s, d.pen, d.start, d.start)
+close_contour :: proc(decompose: ^Decompose) {
+	if decompose.pen != decompose.start {
+		emit(decompose.store, decompose.pen, decompose.start, decompose.start)
 	}
-	append(&d.s.curves, [4]f32{d.start.x, d.start.y, 0, 0})
+
+	contour_end := [4]f32{decompose.start.x, decompose.start.y, 0, 0}
+	append(&decompose.store.curves, contour_end)
 }
 
 @(private = "file")
 OUTLINE_FUNCS := FT_Outline_Funcs {
 	move_to = proc "c" (to: ^FT_Vector, user: rawptr) -> c.int {
-		d := (^Decompose)(user)
-		context = d.ctx
+		decompose := (^Decompose)(user)
+		context = decompose.ctx
 
-		if d.open {
-			close_contour(d)
+		if decompose.open {
+			close_contour(decompose)
 		}
 
-		p := [2]f32{f32(to.x), f32(to.y)} * d.scale
-		d.start, d.pen, d.open = p, p, true
+		point := [2]f32{f32(to.x), f32(to.y)} * decompose.scale
+		decompose.start = point
+		decompose.pen = point
+		decompose.open = true
+
 		return 0
 	},
 	line_to = proc "c" (to: ^FT_Vector, user: rawptr) -> c.int {
-		d := (^Decompose)(user)
-		context = d.ctx
-		p := [2]f32{f32(to.x), f32(to.y)} * d.scale
-		emit(d.s, d.pen, p, p)
-		d.pen = p
+		decompose := (^Decompose)(user)
+		context = decompose.ctx
+
+		point := [2]f32{f32(to.x), f32(to.y)} * decompose.scale
+		emit(decompose.store, decompose.pen, point, point)
+		decompose.pen = point
+
 		return 0
 	},
 	conic_to = proc "c" (control, to: ^FT_Vector, user: rawptr) -> c.int {
-		d := (^Decompose)(user)
-		context = d.ctx
-		p := [2]f32{f32(to.x), f32(to.y)} * d.scale
-		emit(d.s, d.pen, [2]f32{f32(control.x), f32(control.y)} * d.scale, p)
-		d.pen = p
+		decompose := (^Decompose)(user)
+		context = decompose.ctx
+
+		point := [2]f32{f32(to.x), f32(to.y)} * decompose.scale
+		control_point := [2]f32{f32(control.x), f32(control.y)} * decompose.scale
+		emit(decompose.store, decompose.pen, control_point, point)
+		decompose.pen = point
+
 		return 0
 	},
-	cubic_to = proc "c" (c1, c2, to: ^FT_Vector, user: rawptr) -> c.int {
-		d := (^Decompose)(user)
-		context = d.ctx
-		p := [2]f32{f32(to.x), f32(to.y)} * d.scale
-		cubic_to_quads(d.s, d.pen, [2]f32{f32(c1.x), f32(c1.y)} * d.scale, [2]f32{f32(c2.x), f32(c2.y)} * d.scale, p)
-		d.pen = p
+	cubic_to = proc "c" (control1, control2, to: ^FT_Vector, user: rawptr) -> c.int {
+		decompose := (^Decompose)(user)
+		context = decompose.ctx
+
+		point := [2]f32{f32(to.x), f32(to.y)} * decompose.scale
+		control_point1 := [2]f32{f32(control1.x), f32(control1.y)} * decompose.scale
+		control_point2 := [2]f32{f32(control2.x), f32(control2.y)} * decompose.scale
+		cubic_to_quads(decompose.store, decompose.pen, control_point1, control_point2, point)
+		decompose.pen = point
+
 		return 0
 	},
 }
 
 @(private = "file")
-build_vector :: proc(s: ^Glyph_Store, o: Outline, scale: f32) -> Vector_Glyph {
+build_vector :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> Vector_Glyph {
 	curves := &scratch.curves
 	clear(curves)
-	curves_start := len(s.curves)
+	curves_start := len(store.curves)
 
 	// FreeType closes every contour with an explicit segment back to its start.
-	d := Decompose {
+	decompose := Decompose {
 		ctx   = context,
-		s     = s,
+		store = store,
 		scale = scale,
 	}
 
-	if FT_Outline_Decompose(o.ol, &OUTLINE_FUNCS, &d) != 0 {
-		resize(&s.curves, curves_start)
+	if FT_Outline_Decompose(outline.outline, &OUTLINE_FUNCS, &decompose) != 0 {
+		resize(&store.curves, curves_start)
 		return {base = NO_VECTOR}
 	}
 
-	if d.open {
-		close_contour(&d)
+	if decompose.open {
+		close_contour(&decompose)
 	}
 
 	if len(curves) == 0 {
-		resize(&s.curves, curves_start)
+		resize(&store.curves, curves_start)
 		return {base = NO_VECTOR}
 	}
 
-	lo := [2]f32{max(f32), max(f32)}
-	hi := [2]f32{min(f32), min(f32)}
+	bbox_min := [2]f32{max(f32), max(f32)}
+	bbox_max := [2]f32{min(f32), min(f32)}
 
-	for c in curves {
-		lo = {min(lo.x, c.p1.x, c.p2.x, c.p3.x), min(lo.y, c.p1.y, c.p2.y, c.p3.y)}
-		hi = {max(hi.x, c.p1.x, c.p2.x, c.p3.x), max(hi.y, c.p1.y, c.p2.y, c.p3.y)}
+	for curve in curves {
+		bbox_min = {
+			min(bbox_min.x, curve.p1.x, curve.p2.x, curve.p3.x),
+			min(bbox_min.y, curve.p1.y, curve.p2.y, curve.p3.y),
+		}
+		bbox_max = {
+			max(bbox_max.x, curve.p1.x, curve.p2.x, curve.p3.x),
+			max(bbox_max.y, curve.p1.y, curve.p2.y, curve.p3.y),
+		}
 	}
 
-	if hi.x - lo.x < 1e-6 || hi.y - lo.y < 1e-6 {
-		resize(&s.curves, curves_start)
+	MIN_EXTENT :: 1e-6
+	if bbox_max.x - bbox_min.x < MIN_EXTENT || bbox_max.y - bbox_min.y < MIN_EXTENT {
+		resize(&store.curves, curves_start)
 		return {base = NO_VECTOR}
 	}
 
 	// More bands, fewer curves per pixel: one band per ~2 curves, up to MAX_BANDS per axis.
-	nb := clamp(len(curves) / 2, 1, MAX_BANDS)
-	base := u32(len(s.bands))
+	band_count := clamp(len(curves) / 2, 1, MAX_BANDS)
+	base := u32(len(store.bands))
 	// The header's second word is unused; it keeps the bands' offsets the shader reads.
-	append(&s.bands, u32(nb), 0)
+	append(&store.bands, u32(band_count), 0)
 
-	headers := len(s.bands)
-	resize(&s.bands, headers + 4 * nb)
+	headers_start := len(store.bands)
+	resize(&store.bands, headers_start + 4 * band_count)
 
 	for axis in 0 ..< 2 {
 		// axis 0: horizontal bands (split along y, rays along +x); 1: vertical bands.
 		across := 1 - axis
-		band := (hi[across] - lo[across]) / f32(nb)
+		band_size := (bbox_max[across] - bbox_min[across]) / f32(band_count)
 
-		for b in 0 ..< nb {
-			b0 := lo[across] + f32(b) * band - BAND_EPSILON
-			b1 := b0 + band + 2 * BAND_EPSILON
+		for band_index in 0 ..< band_count {
+			band_start := bbox_min[across] + f32(band_index) * band_size - BAND_EPSILON
+			band_end := band_start + band_size + 2 * BAND_EPSILON
 			clear(&scratch.band)
 
-			for c in curves {
+			for curve in curves {
 				// A straight line parallel to the ray never crosses it.
-				if c.p1[across] == c.p2[across] && c.p2[across] == c.p3[across] {
+				if curve.p1[across] == curve.p2[across] && curve.p2[across] == curve.p3[across] {
 					continue
 				}
 
-				if max(c.p1[across], c.p2[across], c.p3[across]) < b0 ||
-				   min(c.p1[across], c.p2[across], c.p3[across]) > b1 {
+				curve_low := min(curve.p1[across], curve.p2[across], curve.p3[across])
+				curve_high := max(curve.p1[across], curve.p2[across], curve.p3[across])
+				if curve_high < band_start || curve_low > band_end {
 					continue
 				}
 
-				append(&scratch.band, Band_Entry{key = max(c.p1[axis], c.p2[axis], c.p3[axis]), at = c.at})
+				entry := Band_Entry {
+					key = max(curve.p1[axis], curve.p2[axis], curve.p3[axis]),
+					at  = curve.at,
+				}
+				append(&scratch.band, entry)
 			}
 
 			// Descending along the ray, so the shader stops at the first curve behind the pixel.
 			slice.sort_by(scratch.band[:], proc(a, b: Band_Entry) -> bool {return a.key > b.key})
 
-			s.bands[headers + 2 * (axis * nb + b)] = u32(len(s.bands))
-			s.bands[headers + 2 * (axis * nb + b) + 1] = u32(len(scratch.band))
+			header := headers_start + 2 * (axis * band_count + band_index)
+			store.bands[header] = u32(len(store.bands))
+			store.bands[header + 1] = u32(len(scratch.band))
 
-			for e in scratch.band {
-				append(&s.bands, e.at)
+			for entry in scratch.band {
+				append(&store.bands, entry.at)
 			}
 		}
 	}
 
-	return {base = base, bbox = {lo.x, lo.y, hi.x, hi.y}}
+	return {base = base, bbox = {bbox_min.x, bbox_min.y, bbox_max.x, bbox_max.y}}
 }
 
 @(private = "file")
-emit :: proc(s: ^Glyph_Store, p1, p2, p3: [2]f32) {
+emit :: proc(store: ^Glyph_Store, p1, p2, p3: [2]f32) {
 	if p1 == p3 && p2 == p3 {
 		return
 	}
@@ -308,20 +347,29 @@ emit :: proc(s: ^Glyph_Store, p1, p2, p3: [2]f32) {
 		p2 = (p1 + p3) * 0.5
 	}
 
-	at := u32(len(s.curves))
-	append(&s.curves, [4]f32{p1.x, p1.y, p2.x, p2.y})
-	append(&scratch.curves, Curve{at = at, p1 = p1, p2 = p2, p3 = p3})
+	at := u32(len(store.curves))
+	append(&store.curves, [4]f32{p1.x, p1.y, p2.x, p2.y})
+
+	curve := Curve {
+		at = at,
+		p1 = p1,
+		p2 = p2,
+		p3 = p3,
+	}
+	append(&scratch.curves, curve)
 }
 
 // CFF outlines are cubic: split into n pieces (error bound ~ √3/36 |P3 − 3P2 + 3P1 − P0| / n³),
 // each replaced by the quadratic through its end points and mid tangent.
 @(private = "file")
-cubic_to_quads :: proc(s: ^Glyph_Store, p0, p1, p2, p3: [2]f32) {
-	d := p3 - 3 * p2 + 3 * p1 - p0
-	err := math.sqrt(d.x * d.x + d.y * d.y) * (math.SQRT_THREE / 36)
-	n := clamp(int(math.ceil(math.cbrt(err / CUBIC_TOLERANCE))), 1, MAX_CUBIC_SPLIT)
+cubic_to_quads :: proc(store: ^Glyph_Store, p0, p1, p2, p3: [2]f32) {
+	third_difference := p3 - 3 * p2 + 3 * p1 - p0
+	difference_length := math.sqrt(third_difference.x * third_difference.x + third_difference.y * third_difference.y)
+	error_bound := difference_length * (math.SQRT_THREE / 36)
+	pieces_needed := int(math.ceil(math.cbrt(error_bound / CUBIC_TOLERANCE)))
+	piece_count := clamp(pieces_needed, 1, MAX_CUBIC_SPLIT)
 
-	at :: proc(p0, p1, p2, p3: [2]f32, t: f32) -> [2]f32 {
+	point_at :: proc(p0, p1, p2, p3: [2]f32, t: f32) -> [2]f32 {
 		u := 1 - t
 		return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3
 	}
@@ -332,43 +380,48 @@ cubic_to_quads :: proc(s: ^Glyph_Store, p0, p1, p2, p3: [2]f32) {
 	}
 
 	prev := p0
-	for i in 1 ..= n {
-		t0 := f32(i - 1) / f32(n)
-		t1 := f32(i) / f32(n)
-		end := i == n ? p3 : at(p0, p1, p2, p3, t1)
+	for i in 1 ..= piece_count {
+		t0 := f32(i - 1) / f32(piece_count)
+		t1 := f32(i) / f32(piece_count)
+
+		end := p3
+		if i != piece_count {
+			end = point_at(p0, p1, p2, p3, t1)
+		}
 
 		// Control point of the piece's quadratic: (3 (c1 + c2) − a − b) / 4 of its sub-cubic.
-		h := (t1 - t0) / 3
-		c1 := prev + tangent(p0, p1, p2, p3, t0) * h
-		c2 := end - tangent(p0, p1, p2, p3, t1) * h
+		tangent_scale := (t1 - t0) / 3
+		c1 := prev + tangent(p0, p1, p2, p3, t0) * tangent_scale
+		c2 := end - tangent(p0, p1, p2, p3, t1) * tangent_scale
+		control := (3 * (c1 + c2) - prev - end) / 4
 
-		emit(s, prev, (3 * (c1 + c2) - prev - end) / 4, end)
+		emit(store, prev, control, end)
 		prev = end
 	}
 }
 
 // Deletes every key of a (font << shift | ...) map that belongs to `font`. Deleting while
 // iterating a map is not allowed: collect a batch, delete, repeat.
-delete_font_keys :: proc(m: ^map[u64]$V, shift: u64, font: int) {
+delete_font_keys :: proc(keyed: ^map[u64]$V, shift: u64, font: int) {
 	for {
 		keys: [128]u64
-		k := 0
+		key_count := 0
 
-		for key in m {
+		for key in keyed {
 			if int(key >> shift) == font {
-				keys[k] = key
-				k += 1
-				if k == len(keys) {
+				keys[key_count] = key
+				key_count += 1
+				if key_count == len(keys) {
 					break
 				}
 			}
 		}
 
-		for key in keys[:k] {
-			delete_key(m, key)
+		for key in keys[:key_count] {
+			delete_key(keyed, key)
 		}
 
-		if k < len(keys) {
+		if key_count < len(keys) {
 			return
 		}
 	}

@@ -20,8 +20,8 @@ native_cursors :: proc() -> [Cursor]rawptr {
 	}
 }
 
-native_cursor_set :: proc(c: rawptr) {
-	intrinsics.objc_send(nil, (^NS_Cursor)(c), "set")
+native_cursor_set :: proc(cursor: rawptr) {
+	intrinsics.objc_send(nil, (^NS_Cursor)(cursor), "set")
 }
 
 @(objc_class = "NSCursor")
@@ -32,22 +32,23 @@ NS_Cursor :: struct {
 // The diagonal resize cursors are private to AppKit; the crosshair stands in if they go away.
 ns_diagonal :: proc(nwse: bool) -> ^NS_Cursor {
 	if nwse {
-		sel := intrinsics.objc_find_selector("_windowResizeNorthWestSouthEastCursor")
-		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", sel) {
+		selector := intrinsics.objc_find_selector("_windowResizeNorthWestSouthEastCursor")
+		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", selector) {
 			return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "_windowResizeNorthWestSouthEastCursor")
 		}
 	} else {
-		sel := intrinsics.objc_find_selector("_windowResizeNorthEastSouthWestCursor")
-		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", sel) {
+		selector := intrinsics.objc_find_selector("_windowResizeNorthEastSouthWestCursor")
+		if intrinsics.objc_send(bool, NS_Cursor, "respondsToSelector:", selector) {
 			return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "_windowResizeNorthEastSouthWestCursor")
 		}
 	}
+
 	return intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor")
 }
 
 // The app draws its own title bar: the content runs up under a transparent one, an empty
 // toolbar makes it 52pt tall so the traffic lights line up with the 56pt headers, and the areas the chrome
-// marks as plat.drag move the window.
+// marks as state.drag move the window.
 
 @(objc_class = "NSWindow")
 NS_Window :: struct {
@@ -64,50 +65,66 @@ NS_Rect :: struct {
 }
 
 fill_screen :: proc() {
-	win := (^NS_Window)(
-		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
-	)
-	if win == nil do return
+	window_props := sdl.GetWindowProperties(state.window)
+	window_pointer := sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
+	ns_window := (^NS_Window)(window_pointer)
+	if ns_window == nil {
+		return
+	}
 
-	screen := intrinsics.objc_send(rawptr, win, "screen")
-	if screen == nil do return
-	frame := intrinsics.objc_send(NS_Rect, (^NS_Window)(screen), "visibleFrame")
-	intrinsics.objc_send(nil, win, "setFrame:display:", frame, bool(true))
-	_ = sdl.SyncWindow(plat.window)
+	screen := intrinsics.objc_send(rawptr, ns_window, "screen")
+	if screen == nil {
+		return
+	}
+
+	visible_frame := intrinsics.objc_send(NS_Rect, (^NS_Window)(screen), "visibleFrame")
+	intrinsics.objc_send(nil, ns_window, "setFrame:display:", visible_frame, bool(true))
+	_ = sdl.SyncWindow(state.window)
 }
 
 window_chrome :: proc() {
-	win := (^NS_Window)(
-		sdl.GetPointerProperty(sdl.GetWindowProperties(plat.window), sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
-	)
-	if win == nil do return
+	window_props := sdl.GetWindowProperties(state.window)
+	window_pointer := sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
+	ns_window := (^NS_Window)(window_pointer)
+	if ns_window == nil {
+		return
+	}
 
 	FULL_SIZE_CONTENT_VIEW :: 1 << 15
-	mask := intrinsics.objc_send(uint, win, "styleMask")
-	intrinsics.objc_send(nil, win, "setStyleMask:", mask | FULL_SIZE_CONTENT_VIEW)
-	intrinsics.objc_send(nil, win, "setTitlebarAppearsTransparent:", bool(true))
-	intrinsics.objc_send(nil, win, "setTitleVisibility:", int(1))
+	TITLE_HIDDEN :: 1
+	TOOLBAR_STYLE_UNIFIED :: 3
+	TITLEBAR_SEPARATOR_NONE :: 1
 
-	toolbar := intrinsics.objc_send(^NS_Toolbar, intrinsics.objc_send(^NS_Toolbar, NS_Toolbar, "alloc"), "init")
-	intrinsics.objc_send(nil, win, "setToolbar:", toolbar)
-	intrinsics.objc_send(nil, win, "setToolbarStyle:", int(3)) // unified
-	intrinsics.objc_send(nil, win, "setTitlebarSeparatorStyle:", int(1))
+	style_mask := intrinsics.objc_send(uint, ns_window, "styleMask")
+	intrinsics.objc_send(nil, ns_window, "setStyleMask:", style_mask | FULL_SIZE_CONTENT_VIEW)
+	intrinsics.objc_send(nil, ns_window, "setTitlebarAppearsTransparent:", bool(true))
+	intrinsics.objc_send(nil, ns_window, "setTitleVisibility:", int(TITLE_HIDDEN))
 
-	hit :: proc "c" (w: ^sdl.Window, p: ^sdl.Point, data: rawptr) -> sdl.HitTestResult {
+	new_toolbar := intrinsics.objc_send(^NS_Toolbar, NS_Toolbar, "alloc")
+	toolbar := intrinsics.objc_send(^NS_Toolbar, new_toolbar, "init")
+	intrinsics.objc_send(nil, ns_window, "setToolbar:", toolbar)
+	intrinsics.objc_send(nil, ns_window, "setToolbarStyle:", int(TOOLBAR_STYLE_UNIFIED)) // unified
+	intrinsics.objc_send(nil, ns_window, "setTitlebarSeparatorStyle:", int(TITLEBAR_SEPARATOR_NONE))
+
+	hit_test :: proc "c" (window: ^sdl.Window, point: ^sdl.Point, data: rawptr) -> sdl.HitTestResult {
 		context = runtime.default_context()
-		pt := [2]f32{f32(p.x), f32(p.y)}
+		mouse_point := [2]f32{f32(point.x), f32(point.y)}
 
-		for r in plat.no_drag {
-			if r.w > 0 && contains(r, pt) do return .NORMAL
+		for rect in state.no_drag {
+			if rect.w > 0 && contains(rect, mouse_point) {
+				return .NORMAL
+			}
 		}
 
-		for r in plat.drag {
-			if r.w > 0 && contains(r, pt) do return .DRAGGABLE
+		for rect in state.drag {
+			if rect.w > 0 && contains(rect, mouse_point) {
+				return .DRAGGABLE
+			}
 		}
 
 		return .NORMAL
 	}
-	_ = sdl.SetWindowHitTest(plat.window, hit, nil)
+	_ = sdl.SetWindowHitTest(state.window, hit_test, nil)
 }
 
 @(objc_class = "NSEvent")
@@ -140,20 +157,27 @@ wheel_monitor :: proc() {
 	SCROLL_WHEEL_MASK :: u64(1) << 22
 	BLOCK_IS_GLOBAL :: 1 << 28
 
-	on_wheel :: proc "c" (b: rawptr, e: ^NS_Event) -> ^NS_Event {
-		if intrinsics.objc_send(bool, e, "hasPreciseScrollingDeltas") {
-			plat.wheel_px += {
-				intrinsics.objc_send(f64, e, "scrollingDeltaX"),
-				intrinsics.objc_send(f64, e, "scrollingDeltaY"),
+	POINTS_PER_LINE :: 40
+
+	on_wheel :: proc "c" (block: rawptr, ns_event: ^NS_Event) -> ^NS_Event {
+		if intrinsics.objc_send(bool, ns_event, "hasPreciseScrollingDeltas") {
+			state.wheel_px += {
+				intrinsics.objc_send(f64, ns_event, "scrollingDeltaX"),
+				intrinsics.objc_send(f64, ns_event, "scrollingDeltaY"),
 			}
 		} else {
 			SHIFT :: uint(1) << 17
-			dx := intrinsics.objc_send(f64, e, "deltaX")
-			if intrinsics.objc_send(uint, e, "modifierFlags") & SHIFT == 0 do dx = -dx
-			plat.wheel_px += {dx, intrinsics.objc_send(f64, e, "deltaY")} * 40
+			delta_x := intrinsics.objc_send(f64, ns_event, "deltaX")
+			modifier_flags := intrinsics.objc_send(uint, ns_event, "modifierFlags")
+			if modifier_flags & SHIFT == 0 {
+				delta_x = -delta_x
+			}
+
+			delta_y := intrinsics.objc_send(f64, ns_event, "deltaY")
+			state.wheel_px += {delta_x, delta_y} * POINTS_PER_LINE
 		}
 
-		return e
+		return ns_event
 	}
 
 	wheel_block = {
@@ -163,12 +187,12 @@ wheel_monitor :: proc() {
 		descriptor = &wheel_block_descriptor,
 	}
 
-	m := intrinsics.objc_send(
+	monitor := intrinsics.objc_send(
 		rawptr,
 		NS_Event,
 		"addLocalMonitorForEventsMatchingMask:handler:",
 		SCROLL_WHEEL_MASK,
 		&wheel_block,
 	)
-	plat.wheel_raw = m != nil
+	state.wheel_raw = monitor != nil
 }

@@ -19,7 +19,7 @@ Html_Type :: enum u8 {
 }
 
 Html_Attr :: struct {
-	namespace, key, val: string,
+	namespace, key, value: string,
 }
 
 Html_Node :: struct {
@@ -27,35 +27,59 @@ Html_Node :: struct {
 	data, namespace:                                             string,
 	attrs:                                                       [dynamic]Html_Attr,
 	parent, first_child, last_child, prev_sibling, next_sibling: ^Html_Node,
-	src:                                                         Src,
+	at:                                                          Source_Span,
 }
 
-html_append_child :: proc(n, c: ^Html_Node) {
-	last := n.last_child
-	if last != nil do last.next_sibling = c
-	else do n.first_child = c
-	n.last_child = c
-	c.parent = n
-	c.prev_sibling = last
+html_append_child :: proc(parent, child: ^Html_Node) {
+	last := parent.last_child
+	if last != nil {
+		last.next_sibling = child
+	} else {
+		parent.first_child = child
+	}
+
+	parent.last_child = child
+	child.parent = parent
+	child.prev_sibling = last
 }
 
-html_remove_child :: proc(n, c: ^Html_Node) {
-	if c.prev_sibling != nil do c.prev_sibling.next_sibling = c.next_sibling
-	else do n.first_child = c.next_sibling
-	if c.next_sibling != nil do c.next_sibling.prev_sibling = c.prev_sibling
-	else do n.last_child = c.prev_sibling
-	c.parent, c.prev_sibling, c.next_sibling = nil, nil, nil
+html_remove_child :: proc(parent, child: ^Html_Node) {
+	if child.prev_sibling != nil {
+		child.prev_sibling.next_sibling = child.next_sibling
+	} else {
+		parent.first_child = child.next_sibling
+	}
+
+	if child.next_sibling != nil {
+		child.next_sibling.prev_sibling = child.prev_sibling
+	} else {
+		parent.last_child = child.prev_sibling
+	}
+
+	child.parent = nil
+	child.prev_sibling = nil
+	child.next_sibling = nil
 }
 
-html_clone :: proc(n: ^Html_Node) -> ^Html_Node {
-	c := new(Html_Node)
-	c.type, c.data, c.namespace = n.type, n.data, n.namespace
-	for a in n.attrs do append(&c.attrs, a)
-	return c
+html_clone :: proc(node: ^Html_Node) -> ^Html_Node {
+	clone := new(Html_Node)
+	clone.type = node.type
+	clone.data = node.data
+	clone.namespace = node.namespace
+	for attr in node.attrs {
+		append(&clone.attrs, attr)
+	}
+
+	return clone
 }
 
-html_attr :: proc(el: ^Html_Node, name: string) -> (string, bool) {
-	for a in el.attrs do if a.namespace == "" && a.key == name do return a.val, true
+html_attr :: proc(element: ^Html_Node, name: string) -> (string, bool) {
+	for attr in element.attrs {
+		if attr.namespace == "" && attr.key == name {
+			return attr.value, true
+		}
+	}
+
 	return "", false
 }
 
@@ -68,7 +92,7 @@ html_is_atom :: proc(name: string) -> bool {
 // Tokenizer.
 
 @(private = "file")
-Tok_Type :: enum u8 {
+Token_Type :: enum u8 {
 	Error,
 	Text,
 	Start_Tag,
@@ -85,130 +109,159 @@ Span :: struct {
 
 @(private = "file")
 Tokenizer :: struct {
-	buf:                                   string,
+	input:                                 string,
 	err:                                   bool,
 	raw, data:                             Span,
-	tt:                                    Tok_Type,
+	token_type:                            Token_Type,
 	pending:                               [2]Span,
 	attr:                                  [dynamic][2]Span,
 	attr_names:                            map[string]bool,
-	dup_attr:                              string,
+	duplicate_attr:                        string,
 	raw_tag:                               string,
 	text_is_raw, convert_nul, allow_cdata: bool,
 }
 
 @(private = "file")
 Token :: struct {
-	type:  Tok_Type,
+	type:  Token_Type,
 	data:  string,
 	attrs: [dynamic]Html_Attr,
 }
 
 @(private = "file")
-read_byte :: proc(z: ^Tokenizer) -> byte {
-	if z.raw.end >= len(z.buf) {
-		z.err = true
+read_byte :: proc(tokenizer: ^Tokenizer) -> byte {
+	if tokenizer.raw.end >= len(tokenizer.input) {
+		tokenizer.err = true
 		return 0
 	}
-	x := z.buf[z.raw.end]
-	z.raw.end += 1
-	return x
+
+	next_byte := tokenizer.input[tokenizer.raw.end]
+	tokenizer.raw.end += 1
+
+	return next_byte
 }
 
 @(private = "file")
-skip_white_space :: proc(z: ^Tokenizer) {
-	if z.err do return
+skip_white_space :: proc(tokenizer: ^Tokenizer) {
+	if tokenizer.err {
+		return
+	}
+
 	for {
-		c := read_byte(z)
-		if z.err do return
-		switch c {
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			return
+		}
+
+		switch char {
 		case ' ', '\n', '\r', '\t', '\f':
 		case:
-			z.raw.end -= 1
+			tokenizer.raw.end -= 1
 			return
 		}
 	}
 }
 
 @(private = "file")
-read_raw_or_rcdata :: proc(z: ^Tokenizer) {
+read_raw_or_rcdata :: proc(tokenizer: ^Tokenizer) {
 	loop: for {
-		c := read_byte(z)
-		if z.err do break
-		if c != '<' do continue
-		c = read_byte(z)
-		if z.err do break
-		if c != '/' {
-			z.raw.end -= 1
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			break
+		}
+		if char != '<' {
 			continue
 		}
-		if read_raw_end_tag(z) || z.err do break loop
+
+		char = read_byte(tokenizer)
+		if tokenizer.err {
+			break
+		}
+		if char != '/' {
+			tokenizer.raw.end -= 1
+			continue
+		}
+
+		if read_raw_end_tag(tokenizer) || tokenizer.err {
+			break loop
+		}
 	}
 
-	z.data.end = z.raw.end
+	tokenizer.data.end = tokenizer.raw.end
 	// A textarea's or title's RCDATA can contain escaped entities.
-	z.text_is_raw = z.raw_tag != "textarea" && z.raw_tag != "title"
-	z.raw_tag = ""
+	tokenizer.text_is_raw = tokenizer.raw_tag != "textarea" && tokenizer.raw_tag != "title"
+	tokenizer.raw_tag = ""
 }
 
 @(private = "file")
-read_raw_end_tag :: proc(z: ^Tokenizer) -> bool {
-	for i in 0 ..< len(z.raw_tag) {
-		c := read_byte(z)
-		if z.err do return false
-		if c != z.raw_tag[i] && c != z.raw_tag[i] - ('a' - 'A') {
-			z.raw.end -= 1
+read_raw_end_tag :: proc(tokenizer: ^Tokenizer) -> bool {
+	for i in 0 ..< len(tokenizer.raw_tag) {
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			return false
+		}
+
+		tag_byte := tokenizer.raw_tag[i]
+		upper_tag_byte := tag_byte - ('a' - 'A')
+		if char != tag_byte && char != upper_tag_byte {
+			tokenizer.raw.end -= 1
 			return false
 		}
 	}
 
-	c := read_byte(z)
-	if z.err do return false
-	switch c {
+	char := read_byte(tokenizer)
+	if tokenizer.err {
+		return false
+	}
+
+	switch char {
 	case ' ', '\n', '\r', '\t', '\f', '/', '>':
-		z.raw.end -= 3 + len(z.raw_tag)
+		tokenizer.raw.end -= len("</") + 1 + len(tokenizer.raw_tag)
 		return true
 	}
 
-	z.raw.end -= 1
+	tokenizer.raw.end -= 1
 	return false
 }
 
 @(private = "file")
-read_comment :: proc(z: ^Tokenizer) {
-	z.data.start = z.raw.end
-	defer if z.data.end < z.data.start do z.data.end = z.data.start
+read_comment :: proc(tokenizer: ^Tokenizer) {
+	tokenizer.data.start = tokenizer.raw.end
+	defer if tokenizer.data.end < tokenizer.data.start {
+		tokenizer.data.end = tokenizer.data.start
+	}
+
 	dash_count := 0
 	beginning := true
 
 	for {
-		c := read_byte(z)
-		if z.err {
-			z.data.end = abrupt_comment_data_end(z)
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.data.end = abrupt_comment_data_end(tokenizer)
 			return
 		}
 
-		switch c {
+		switch char {
 		case '-':
 			dash_count += 1
 			continue
 
 		case '>':
 			if dash_count >= 2 || beginning {
-				z.data.end = z.raw.end - len("-->")
+				tokenizer.data.end = tokenizer.raw.end - len("-->")
 				return
 			}
 
 		case '!':
 			if dash_count >= 2 {
-				c = read_byte(z)
-				if z.err {
-					z.data.end = abrupt_comment_data_end(z)
+				char = read_byte(tokenizer)
+				if tokenizer.err {
+					tokenizer.data.end = abrupt_comment_data_end(tokenizer)
 					return
-				} else if c == '>' {
-					z.data.end = z.raw.end - len("--!>")
+				} else if char == '>' {
+					tokenizer.data.end = tokenizer.raw.end - len("--!>")
 					return
-				} else if c == '-' {
+				} else if char == '-' {
 					dash_count = 1
 					beginning = false
 					continue
@@ -222,128 +275,141 @@ read_comment :: proc(z: ^Tokenizer) {
 }
 
 @(private = "file")
-abrupt_comment_data_end :: proc(z: ^Tokenizer) -> int {
-	raw := z.buf[z.raw.start:z.raw.end]
-	if len(raw) >= 4 {
-		raw = raw[4:]
-		if strings.has_suffix(raw, "--!") do return z.raw.end - 3
-		if strings.has_suffix(raw, "--") do return z.raw.end - 2
-		if strings.has_suffix(raw, "-") do return z.raw.end - 1
+abrupt_comment_data_end :: proc(tokenizer: ^Tokenizer) -> int {
+	raw := tokenizer.input[tokenizer.raw.start:tokenizer.raw.end]
+	if len(raw) >= len("<!--") {
+		raw = raw[len("<!--"):]
+		if strings.has_suffix(raw, "--!") {
+			return tokenizer.raw.end - len("--!")
+		}
+		if strings.has_suffix(raw, "--") {
+			return tokenizer.raw.end - len("--")
+		}
+		if strings.has_suffix(raw, "-") {
+			return tokenizer.raw.end - len("-")
+		}
 	}
 
-	return z.raw.end
+	return tokenizer.raw.end
 }
 
 @(private = "file")
-read_until_close_angle :: proc(z: ^Tokenizer) {
-	z.data.start = z.raw.end
+read_until_close_angle :: proc(tokenizer: ^Tokenizer) {
+	tokenizer.data.start = tokenizer.raw.end
 
 	for {
-		c := read_byte(z)
-		if z.err {
-			z.data.end = z.raw.end
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.data.end = tokenizer.raw.end
 			return
 		}
-		if c == '>' {
-			z.data.end = z.raw.end - 1
+		if char == '>' {
+			tokenizer.data.end = tokenizer.raw.end - 1
 			return
 		}
 	}
 }
 
 @(private = "file")
-read_markup_declaration :: proc(z: ^Tokenizer) -> Tok_Type {
-	z.data.start = z.raw.end
-	c: [2]byte
+read_markup_declaration :: proc(tokenizer: ^Tokenizer) -> Token_Type {
+	tokenizer.data.start = tokenizer.raw.end
+	opening: [2]byte
 
 	for i in 0 ..< 2 {
-		c[i] = read_byte(z)
-		if z.err {
-			z.data.end = z.raw.end
-			if i == 1 && c[0] == '>' do z.data.end -= 1
+		opening[i] = read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.data.end = tokenizer.raw.end
+			if i == 1 && opening[0] == '>' {
+				tokenizer.data.end -= 1
+			}
+
 			return .Comment
 		}
 	}
 
-	if c[0] == '-' && c[1] == '-' {
-		read_comment(z)
+	if opening[0] == '-' && opening[1] == '-' {
+		read_comment(tokenizer)
 		return .Comment
 	}
 
-	z.raw.end -= 2
-	if read_doctype(z) do return .Doctype
-	if z.allow_cdata && read_cdata(z) {
-		z.convert_nul = true
+	tokenizer.raw.end -= 2
+	if read_doctype(tokenizer) {
+		return .Doctype
+	}
+	if tokenizer.allow_cdata && read_cdata(tokenizer) {
+		tokenizer.convert_nul = true
 		return .Text
 	}
 
-	read_until_close_angle(z)
+	read_until_close_angle(tokenizer)
 	return .Comment
 }
 
 @(private = "file")
-read_doctype :: proc(z: ^Tokenizer) -> bool {
-	S := "DOCTYPE"
+read_doctype :: proc(tokenizer: ^Tokenizer) -> bool {
+	expected := "DOCTYPE"
 
-	for i in 0 ..< len(S) {
-		c := read_byte(z)
-		if z.err {
+	for i in 0 ..< len(expected) {
+		char := read_byte(tokenizer)
+		if tokenizer.err {
 			// At the end of input the declaration is read again as a comment.
-			z.raw.end = z.data.start
-			z.err = false
+			tokenizer.raw.end = tokenizer.data.start
+			tokenizer.err = false
 			return false
 		}
 
-		if c != S[i] && c != S[i] + ('a' - 'A') {
-			z.raw.end = z.data.start
+		lower_expected := expected[i] + ('a' - 'A')
+		if char != expected[i] && char != lower_expected {
+			tokenizer.raw.end = tokenizer.data.start
 			return false
 		}
 	}
 
-	skip_white_space(z)
-	if z.err {
-		z.data.start = z.raw.end
-		z.data.end = z.raw.end
+	skip_white_space(tokenizer)
+	if tokenizer.err {
+		tokenizer.data.start = tokenizer.raw.end
+		tokenizer.data.end = tokenizer.raw.end
 		return true
 	}
 
-	read_until_close_angle(z)
+	read_until_close_angle(tokenizer)
 	return true
 }
 
 @(private = "file")
-read_cdata :: proc(z: ^Tokenizer) -> bool {
-	S := "[CDATA["
+read_cdata :: proc(tokenizer: ^Tokenizer) -> bool {
+	expected := "[CDATA["
 
-	for i in 0 ..< len(S) {
-		c := read_byte(z)
-		if z.err {
-			z.raw.end = z.data.start
-			z.err = false
+	for i in 0 ..< len(expected) {
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.raw.end = tokenizer.data.start
+			tokenizer.err = false
 			return false
 		}
-		if c != S[i] {
-			z.raw.end = z.data.start
+		if char != expected[i] {
+			tokenizer.raw.end = tokenizer.data.start
 			return false
 		}
 	}
 
-	z.data.start = z.raw.end
+	tokenizer.data.start = tokenizer.raw.end
 	brackets := 0
 
 	for {
-		c := read_byte(z)
-		if z.err {
-			z.data.end = z.raw.end
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.data.end = tokenizer.raw.end
 			return true
 		}
-		switch c {
+
+		switch char {
 		case ']':
 			brackets += 1
 
 		case '>':
 			if brackets >= 2 {
-				z.data.end = z.raw.end - len("]]>")
+				tokenizer.data.end = tokenizer.raw.end - len("]]>")
 				return true
 			}
 			brackets = 0
@@ -369,142 +435,182 @@ RAW_TAGS := [?]string {
 }
 
 @(private = "file")
-read_start_tag :: proc(z: ^Tokenizer) -> Tok_Type {
-	read_tag(z, true)
-	if z.err do return .Error
+read_start_tag :: proc(tokenizer: ^Tokenizer) -> Token_Type {
+	read_tag(tokenizer, true)
+	if tokenizer.err {
+		return .Error
+	}
 
-	name := lower(z.buf[z.data.start:z.data.end])
-	for t in RAW_TAGS do if name == t do z.raw_tag = t
+	name := lower(tokenizer.input[tokenizer.data.start:tokenizer.data.end])
+	for raw_tag in RAW_TAGS {
+		if name == raw_tag {
+			tokenizer.raw_tag = raw_tag
+		}
+	}
 
-	n := len(z.attr)
-	if !z.err && z.buf[z.raw.end - 2] == '/' && (n == 0 || z.raw.end - 2 != z.attr[n - 1][1].end - 1) do return .Self_Closing
+	attr_count := len(tokenizer.attr)
+	slash_at := tokenizer.raw.end - 2
+	ends_with_slash := !tokenizer.err && tokenizer.input[slash_at] == '/'
+	slash_is_in_last_value := attr_count > 0 && slash_at == tokenizer.attr[attr_count - 1][1].end - 1
+	if ends_with_slash && !slash_is_in_last_value {
+		return .Self_Closing
+	}
+
 	return .Start_Tag
 }
 
 @(private = "file")
-read_tag :: proc(z: ^Tokenizer, save_attr: bool) {
-	clear(&z.attr)
-	clear(&z.attr_names)
-	z.dup_attr = ""
-	read_tag_name(z)
-	skip_white_space(z)
-	if z.err do return
-
-	for {
-		c := read_byte(z)
-		if z.err || c == '>' do break
-		z.raw.end -= 1
-		read_tag_attr_key(z)
-		read_tag_attr_val(z)
-		key := lower(z.buf[z.pending[0].start:z.pending[0].end])
-		if save_attr && z.pending[0].start != z.pending[0].end {
-			if z.attr_names[key] {
-				if z.dup_attr == "" do z.dup_attr = key
-			} else {
-				append(&z.attr, z.pending)
-				z.attr_names[key] = true
-			}
-		}
-		skip_white_space(z)
-		if z.err do break
-	}
-}
-
-@(private = "file")
-read_tag_name :: proc(z: ^Tokenizer) {
-	z.data.start = z.raw.end - 1
-	for {
-		c := read_byte(z)
-		if z.err {
-			z.data.end = z.raw.end
-			return
-		}
-		switch c {
-		case ' ', '\n', '\r', '\t', '\f':
-			z.data.end = z.raw.end - 1
-			return
-		case '/', '>':
-			z.raw.end -= 1
-			z.data.end = z.raw.end
-			return
-		}
-	}
-}
-
-@(private = "file")
-read_tag_attr_key :: proc(z: ^Tokenizer) {
-	z.pending[0].start = z.raw.end
-	for {
-		c := read_byte(z)
-		if z.err {
-			z.pending[0].end = z.raw.end
-			return
-		}
-		switch c {
-		case '=':
-			if z.pending[0].start + 1 == z.raw.end do continue
-			fallthrough
-		case ' ', '\n', '\r', '\t', '\f', '/', '>':
-			z.raw.end -= 1
-			z.pending[0].end = z.raw.end
-			return
-		}
-	}
-}
-
-@(private = "file")
-read_tag_attr_val :: proc(z: ^Tokenizer) {
-	z.pending[1] = {z.raw.end, z.raw.end}
-	skip_white_space(z)
-	if z.err do return
-
-	c := read_byte(z)
-	if z.err do return
-	if c == '/' do return
-
-	if c != '=' {
-		z.raw.end -= 1
+read_tag :: proc(tokenizer: ^Tokenizer, save_attr: bool) {
+	clear(&tokenizer.attr)
+	clear(&tokenizer.attr_names)
+	tokenizer.duplicate_attr = ""
+	read_tag_name(tokenizer)
+	skip_white_space(tokenizer)
+	if tokenizer.err {
 		return
 	}
 
-	skip_white_space(z)
-	if z.err do return
-	quote := read_byte(z)
-	if z.err do return
+	for {
+		char := read_byte(tokenizer)
+		if tokenizer.err || char == '>' {
+			break
+		}
+
+		tokenizer.raw.end -= 1
+		read_tag_attr_key(tokenizer)
+		read_tag_attr_val(tokenizer)
+
+		key_span := tokenizer.pending[0]
+		key := lower(tokenizer.input[key_span.start:key_span.end])
+		if save_attr && key_span.start != key_span.end {
+			if tokenizer.attr_names[key] {
+				if tokenizer.duplicate_attr == "" {
+					tokenizer.duplicate_attr = key
+				}
+			} else {
+				append(&tokenizer.attr, tokenizer.pending)
+				tokenizer.attr_names[key] = true
+			}
+		}
+
+		skip_white_space(tokenizer)
+		if tokenizer.err {
+			break
+		}
+	}
+}
+
+@(private = "file")
+read_tag_name :: proc(tokenizer: ^Tokenizer) {
+	tokenizer.data.start = tokenizer.raw.end - 1
+	for {
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.data.end = tokenizer.raw.end
+			return
+		}
+
+		switch char {
+		case ' ', '\n', '\r', '\t', '\f':
+			tokenizer.data.end = tokenizer.raw.end - 1
+			return
+		case '/', '>':
+			tokenizer.raw.end -= 1
+			tokenizer.data.end = tokenizer.raw.end
+			return
+		}
+	}
+}
+
+@(private = "file")
+read_tag_attr_key :: proc(tokenizer: ^Tokenizer) {
+	tokenizer.pending[0].start = tokenizer.raw.end
+	for {
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			tokenizer.pending[0].end = tokenizer.raw.end
+			return
+		}
+
+		switch char {
+		case '=':
+			if tokenizer.pending[0].start + 1 == tokenizer.raw.end {
+				continue
+			}
+			fallthrough
+		case ' ', '\n', '\r', '\t', '\f', '/', '>':
+			tokenizer.raw.end -= 1
+			tokenizer.pending[0].end = tokenizer.raw.end
+			return
+		}
+	}
+}
+
+@(private = "file")
+read_tag_attr_val :: proc(tokenizer: ^Tokenizer) {
+	tokenizer.pending[1] = {tokenizer.raw.end, tokenizer.raw.end}
+	skip_white_space(tokenizer)
+	if tokenizer.err {
+		return
+	}
+
+	char := read_byte(tokenizer)
+	if tokenizer.err {
+		return
+	}
+	if char == '/' {
+		return
+	}
+
+	if char != '=' {
+		tokenizer.raw.end -= 1
+		return
+	}
+
+	skip_white_space(tokenizer)
+	if tokenizer.err {
+		return
+	}
+
+	quote := read_byte(tokenizer)
+	if tokenizer.err {
+		return
+	}
 
 	switch quote {
 	case '>':
-		z.raw.end -= 1
+		tokenizer.raw.end -= 1
 
 	case '\'', '"':
-		z.pending[1].start = z.raw.end
+		tokenizer.pending[1].start = tokenizer.raw.end
 		for {
-			c = read_byte(z)
-			if z.err {
-				z.pending[1].end = z.raw.end
+			char = read_byte(tokenizer)
+			if tokenizer.err {
+				tokenizer.pending[1].end = tokenizer.raw.end
 				return
 			}
-			if c == quote {
-				z.pending[1].end = z.raw.end - 1
+			if char == quote {
+				tokenizer.pending[1].end = tokenizer.raw.end - 1
 				return
 			}
 		}
 
 	case:
-		z.pending[1].start = z.raw.end - 1
+		tokenizer.pending[1].start = tokenizer.raw.end - 1
 		for {
-			c = read_byte(z)
-			if z.err {
-				z.pending[1].end = z.raw.end
+			char = read_byte(tokenizer)
+			if tokenizer.err {
+				tokenizer.pending[1].end = tokenizer.raw.end
 				return
 			}
-			switch c {
+
+			switch char {
 			case ' ', '\n', '\r', '\t', '\f':
-				z.pending[1].end = z.raw.end - 1
+				tokenizer.pending[1].end = tokenizer.raw.end - 1
 				return
 			case '>':
-				z.raw.end -= 1
-				z.pending[1].end = z.raw.end
+				tokenizer.raw.end -= 1
+				tokenizer.pending[1].end = tokenizer.raw.end
 				return
 			}
 		}
@@ -512,144 +618,185 @@ read_tag_attr_val :: proc(z: ^Tokenizer) {
 }
 
 @(private = "file")
-next :: proc(z: ^Tokenizer) -> Tok_Type {
-	z.raw.start = z.raw.end
-	z.data = {z.raw.end, z.raw.end}
-
-	if z.err {
-		z.tt = .Error
-		return z.tt
+next :: proc(tokenizer: ^Tokenizer) -> Token_Type {
+	is_letter :: proc(char: byte) -> bool {
+		return 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z'
 	}
 
-	if z.raw_tag != "" {
-		if z.raw_tag == "plaintext" {
-			for !z.err do read_byte(z)
-			z.data.end = z.raw.end
-			z.text_is_raw = true
+	tokenizer.raw.start = tokenizer.raw.end
+	tokenizer.data = {tokenizer.raw.end, tokenizer.raw.end}
+
+	if tokenizer.err {
+		tokenizer.token_type = .Error
+		return tokenizer.token_type
+	}
+
+	if tokenizer.raw_tag != "" {
+		if tokenizer.raw_tag == "plaintext" {
+			for !tokenizer.err {
+				read_byte(tokenizer)
+			}
+			tokenizer.data.end = tokenizer.raw.end
+			tokenizer.text_is_raw = true
 		} else {
-			read_raw_or_rcdata(z)
+			read_raw_or_rcdata(tokenizer)
 		}
-		if z.data.end > z.data.start {
-			z.tt = .Text
-			z.convert_nul = true
-			return z.tt
+
+		if tokenizer.data.end > tokenizer.data.start {
+			tokenizer.token_type = .Text
+			tokenizer.convert_nul = true
+			return tokenizer.token_type
 		}
 	}
-	z.text_is_raw = false
-	z.convert_nul = false
+
+	tokenizer.text_is_raw = false
+	tokenizer.convert_nul = false
 
 	loop: for {
-		c := read_byte(z)
-		if z.err do break
-		if c != '<' do continue
-		c = read_byte(z)
-		if z.err do break
-
-		token_type: Tok_Type
-		switch {
-		case 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z':
-			token_type = .Start_Tag
-		case c == '/':
-			token_type = .End_Tag
-		case c == '!' || c == '?':
-			token_type = .Comment
-		case:
-			z.raw.end -= 1
+		char := read_byte(tokenizer)
+		if tokenizer.err {
+			break
+		}
+		if char != '<' {
 			continue
 		}
 
-		if x := z.raw.end - 2; z.raw.start < x {
-			z.raw.end = x
-			z.data.end = x
-			z.tt = .Text
-			return z.tt
+		char = read_byte(tokenizer)
+		if tokenizer.err {
+			break
+		}
+
+		token_type: Token_Type
+		switch {
+		case is_letter(char):
+			token_type = .Start_Tag
+		case char == '/':
+			token_type = .End_Tag
+		case char == '!' || char == '?':
+			token_type = .Comment
+		case:
+			tokenizer.raw.end -= 1
+			continue
+		}
+
+		text_end := tokenizer.raw.end - 2
+		if tokenizer.raw.start < text_end {
+			tokenizer.raw.end = text_end
+			tokenizer.data.end = text_end
+			tokenizer.token_type = .Text
+			return tokenizer.token_type
 		}
 
 		#partial switch token_type {
 		case .Start_Tag:
-			z.tt = read_start_tag(z)
-			return z.tt
+			tokenizer.token_type = read_start_tag(tokenizer)
+			return tokenizer.token_type
+
 		case .End_Tag:
-			c = read_byte(z)
-			if z.err do break loop
-			if c == '>' {
-				z.tt = .Comment
-				return z.tt
+			char = read_byte(tokenizer)
+			if tokenizer.err {
+				break loop
+			}
+			if char == '>' {
+				tokenizer.token_type = .Comment
+				return tokenizer.token_type
 			}
 
-			if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' {
-				read_tag(z, false)
-				z.tt = .Error if z.err else .End_Tag
-				return z.tt
+			if is_letter(char) {
+				read_tag(tokenizer, false)
+				tokenizer.token_type = .End_Tag
+				if tokenizer.err {
+					tokenizer.token_type = .Error
+				}
+
+				return tokenizer.token_type
 			}
 
-			z.raw.end -= 1
-			read_until_close_angle(z)
-			z.tt = .Comment
-			return z.tt
+			tokenizer.raw.end -= 1
+			read_until_close_angle(tokenizer)
+			tokenizer.token_type = .Comment
+			return tokenizer.token_type
+
 		case .Comment:
-			if c == '!' {
-				z.tt = read_markup_declaration(z)
-				return z.tt
+			if char == '!' {
+				tokenizer.token_type = read_markup_declaration(tokenizer)
+				return tokenizer.token_type
 			}
-			z.raw.end -= 1
-			read_until_close_angle(z)
-			z.tt = .Comment
-			return z.tt
+
+			tokenizer.raw.end -= 1
+			read_until_close_angle(tokenizer)
+			tokenizer.token_type = .Comment
+			return tokenizer.token_type
 		}
 	}
 
-	if z.raw.start < z.raw.end {
-		z.data.end = z.raw.end
-		z.tt = .Text
-		return z.tt
+	if tokenizer.raw.start < tokenizer.raw.end {
+		tokenizer.data.end = tokenizer.raw.end
+		tokenizer.token_type = .Text
+		return tokenizer.token_type
 	}
 
-	z.tt = .Error
-	return z.tt
+	tokenizer.token_type = .Error
+	return tokenizer.token_type
 }
 
 @(private = "file")
-token :: proc(z: ^Tokenizer) -> Token {
-	t := Token {
-		type = z.tt,
+token :: proc(tokenizer: ^Tokenizer) -> Token {
+	result := Token {
+		type = tokenizer.token_type,
 	}
 
-	#partial switch z.tt {
+	#partial switch tokenizer.token_type {
 	case .Text, .Comment, .Doctype:
-		s := convert_newlines(z.buf[z.data.start:z.data.end])
-		if (z.convert_nul || z.tt == .Comment) && strings.index_byte(s, 0) >= 0 do s = replace_nul(s)
-		if !z.text_is_raw do s = html_unescape(s, false)
-		t.data = s
+		text := convert_newlines(tokenizer.input[tokenizer.data.start:tokenizer.data.end])
+		converts_nul := tokenizer.convert_nul || tokenizer.token_type == .Comment
+		if converts_nul && strings.index_byte(text, 0) >= 0 {
+			text = replace_nul(text)
+		}
+		if !tokenizer.text_is_raw {
+			text = html_unescape(text, false)
+		}
+		result.data = text
 
 	case .Start_Tag, .Self_Closing, .End_Tag:
-		t.data = lower(replace_nul(z.buf[z.data.start:z.data.end]))
-		if z.tt != .End_Tag && len(z.attr) > 0 {
-			t.attrs = make([dynamic]Html_Attr, 0, len(z.attr))
-			for a in z.attr {
-				key := lower(replace_nul(z.buf[a[0].start:a[0].end]))
-				val := replace_nul(z.buf[a[1].start:a[1].end])
-				append(&t.attrs, Html_Attr{key = key, val = html_unescape(convert_newlines(val), true)})
+		raw_name := tokenizer.input[tokenizer.data.start:tokenizer.data.end]
+		result.data = lower(replace_nul(raw_name))
+		if tokenizer.token_type != .End_Tag && len(tokenizer.attr) > 0 {
+			result.attrs = make([dynamic]Html_Attr, 0, len(tokenizer.attr))
+			for spans in tokenizer.attr {
+				key_span := spans[0]
+				value_span := spans[1]
+				key := lower(replace_nul(tokenizer.input[key_span.start:key_span.end]))
+				raw_value := replace_nul(tokenizer.input[value_span.start:value_span.end])
+				value := html_unescape(convert_newlines(raw_value), true)
+				append(&result.attrs, Html_Attr{key = key, value = value})
 			}
 		}
 	}
-	return t
+
+	return result
 }
 
 @(private = "file")
-convert_newlines :: proc(s: string) -> string {
-	if strings.index_byte(s, '\r') < 0 do return s
+convert_newlines :: proc(text: string) -> string {
+	if strings.index_byte(text, '\r') < 0 {
+		return text
+	}
 
-	b := strings.builder_make()
-	for i := 0; i < len(s); i += 1 {
-		if s[i] != '\r' {
-			strings.write_byte(&b, s[i])
+	builder := strings.builder_make()
+	for i := 0; i < len(text); i += 1 {
+		if text[i] != '\r' {
+			strings.write_byte(&builder, text[i])
 			continue
 		}
-		if i + 1 < len(s) && s[i + 1] == '\n' do i += 1
-		strings.write_byte(&b, '\n')
+
+		if i + 1 < len(text) && text[i + 1] == '\n' {
+			i += 1
+		}
+		strings.write_byte(&builder, '\n')
 	}
-	return strings.to_string(b)
+
+	return strings.to_string(builder)
 }
 
 @(private = "file")
@@ -657,103 +804,151 @@ LONGEST_ENTITY_WITHOUT_SEMICOLON :: 6
 
 @(private = "file")
 lookup_entity :: proc(name: string) -> (Html_Entity, bool) {
-	i, found := slice.binary_search_by(HTML_ENTITIES[:], name, proc(e: Html_Entity, k: string) -> slice.Ordering {
-		return slice.Ordering(strings.compare(e.name, k))
-	})
-	if !found do return {}, false
-	return HTML_ENTITIES[i], true
+	compare_name :: proc(entity: Html_Entity, name: string) -> slice.Ordering {
+		return slice.Ordering(strings.compare(entity.name, name))
+	}
+
+	index, found := slice.binary_search_by(HTML_ENTITIES[:], name, compare_name)
+	if !found {
+		return {}, false
+	}
+
+	return HTML_ENTITIES[index], true
 }
 
 @(private = "file")
-unescape_entity :: proc(s: string, attribute: bool) -> (rune, rune, int) {
-	i := 1
-	if len(s) <= 1 do return '&', 0, 1
+unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
+	cursor := 1
+	if len(text) <= 1 {
+		return '&', 0, 1
+	}
 
-	if s[i] == '#' {
-		if len(s) <= 2 do return '&', 0, 1
-		i += 1
-		c := s[i]
-		hex := false
-
-		if c == 'x' || c == 'X' {
-			hex = true
-			i += 1
+	if text[cursor] == '#' {
+		if len(text) <= 2 {
+			return '&', 0, 1
 		}
 
-		i0 := i
-		x: rune
-		loop: for i < len(s) {
-			c = s[i]
-			d, mult: rune
+		cursor += 1
+		char := text[cursor]
+		hex := false
+
+		if char == 'x' || char == 'X' {
+			hex = true
+			cursor += 1
+		}
+
+		digits_start := cursor
+		code_point: rune
+		loop: for cursor < len(text) {
+			char = text[cursor]
+			digit: rune
 			switch {
-			case '0' <= c && c <= '9':
-				d = rune(c) - '0'
-			case hex && 'a' <= c && c <= 'f':
-				d = rune(c) - 'a' + 10
-			case hex && 'A' <= c && c <= 'F':
-				d = rune(c) - 'A' + 10
+			case '0' <= char && char <= '9':
+				digit = rune(char) - '0'
+			case hex && 'a' <= char && char <= 'f':
+				digit = rune(char) - 'a' + 10
+			case hex && 'A' <= char && char <= 'F':
+				digit = rune(char) - 'A' + 10
 			case:
 				break loop
 			}
 
-			mult = 16 if hex else 10
-			if x <= 0x10FFFF do x = mult * x + d
-			i += 1
+			radix: rune = 10
+			if hex {
+				radix = 16
+			}
+			if code_point <= utf8.MAX_RUNE {
+				code_point = radix * code_point + digit
+			}
+			cursor += 1
 		}
 
-		if i == i0 do return '&', 0, 1
-		if i < len(s) && s[i] == ';' do i += 1
-
-		if 0x80 <= x && x <= 0x9F {
-			x = HTML_REPLACEMENTS[x - 0x80]
-		} else if x == 0 || (0xD800 <= x && x <= 0xDFFF) || x > 0x10FFFF {
-			x = utf8.RUNE_ERROR
+		if cursor == digits_start {
+			return '&', 0, 1
 		}
-		return x, 0, i
+		if cursor < len(text) && text[cursor] == ';' {
+			cursor += 1
+		}
+
+		is_surrogate := 0xD800 <= code_point && code_point <= 0xDFFF
+		if 0x80 <= code_point && code_point <= 0x9F {
+			code_point = HTML_REPLACEMENTS[code_point - 0x80]
+		} else if code_point == 0 || is_surrogate || code_point > utf8.MAX_RUNE {
+			code_point = utf8.RUNE_ERROR
+		}
+
+		return code_point, 0, cursor
 	}
 
-	for i < len(s) {
-		c := s[i]
-		i += 1
-		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' do continue
-		if c != ';' do i -= 1
+	for cursor < len(text) {
+		char := text[cursor]
+		cursor += 1
+
+		is_alphanumeric := 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || '0' <= char && char <= '9'
+		if is_alphanumeric {
+			continue
+		}
+
+		if char != ';' {
+			cursor -= 1
+		}
 		break
 	}
 
-	name := s[1:i]
+	name := text[1:cursor]
 	if name == "" {
-	} else if attribute && name[len(name) - 1] != ';' && len(s) > i && s[i] == '=' {
-	} else if e, ok := lookup_entity(name); ok {
-		return e.a, e.b, i
-	} else if !attribute {
-		for j := min(len(name) - 1, LONGEST_ENTITY_WITHOUT_SEMICOLON); j > 1; j -= 1 {
-			if e2, ok2 := lookup_entity(name[:j]); ok2 && e2.b == 0 do return e2.a, 0, j + 1
+		return '&', 0, 1
+	}
+
+	ends_with_semicolon := name[len(name) - 1] == ';'
+	followed_by_equals := len(text) > cursor && text[cursor] == '='
+	if attribute && !ends_with_semicolon && followed_by_equals {
+		return '&', 0, 1
+	}
+
+	if entity, ok := lookup_entity(name); ok {
+		return entity.first, entity.second, cursor
+	}
+
+	if !attribute {
+		longest_prefix := min(len(name) - 1, LONGEST_ENTITY_WITHOUT_SEMICOLON)
+		for prefix_length := longest_prefix; prefix_length > 1; prefix_length -= 1 {
+			prefix_entity, found := lookup_entity(name[:prefix_length])
+			if found && prefix_entity.second == 0 {
+				return prefix_entity.first, 0, prefix_length + 1
+			}
 		}
 	}
 
 	return '&', 0, 1
 }
 
-html_unescape :: proc(s: string, attribute: bool) -> string {
-	first := strings.index_byte(s, '&')
-	if first < 0 do return s
-	b := strings.builder_make()
-	strings.write_string(&b, s[:first])
+html_unescape :: proc(text: string, attribute: bool) -> string {
+	first_ampersand := strings.index_byte(text, '&')
+	if first_ampersand < 0 {
+		return text
+	}
 
-	src := first
-	for src < len(s) {
-		if s[src] != '&' {
-			strings.write_byte(&b, s[src])
-			src += 1
+	builder := strings.builder_make()
+	strings.write_string(&builder, text[:first_ampersand])
+
+	position := first_ampersand
+	for position < len(text) {
+		if text[position] != '&' {
+			strings.write_byte(&builder, text[position])
+			position += 1
 			continue
 		}
 
-		r1, r2, n := unescape_entity(s[src:], attribute)
-		strings.write_rune(&b, r1)
-		if r2 != 0 do strings.write_rune(&b, r2)
-		src += n
+		first_rune, second_rune, consumed := unescape_entity(text[position:], attribute)
+		strings.write_rune(&builder, first_rune)
+		if second_rune != 0 {
+			strings.write_rune(&builder, second_rune)
+		}
+		position += consumed
 	}
-	return strings.to_string(b)
+
+	return strings.to_string(builder)
 }
 
 // Tree construction.
@@ -766,13 +961,13 @@ Mode :: enum u8 {
 
 @(private = "file")
 Parser :: struct {
-	z:            Tokenizer,
-	tok:          Token,
-	doc:          ^Html_Node,
-	oe, afe:      [dynamic]^Html_Node,
-	mode:         Mode,
-	self_closing: bool,
-	form:         ^Html_Node,
+	tokenizer:                        Tokenizer,
+	token:                            Token,
+	doc:                              ^Html_Node,
+	open_elements, active_formatting: [dynamic]^Html_Node,
+	mode:                             Mode,
+	self_closing:                     bool,
+	form:                             ^Html_Node,
 }
 
 @(private = "file")
@@ -789,26 +984,37 @@ Scope :: enum u8 {
 }
 
 @(private = "file")
-top :: proc(p: ^Parser) -> ^Html_Node {
-	if len(p.oe) > 0 do return p.oe[len(p.oe) - 1]
-	return p.doc
+top :: proc(parser: ^Parser) -> ^Html_Node {
+	open_count := len(parser.open_elements)
+	if open_count > 0 {
+		return parser.open_elements[open_count - 1]
+	}
+
+	return parser.doc
 }
 
 @(private = "file")
-stack_index :: proc(s: [dynamic]^Html_Node, n: ^Html_Node) -> int {
-	#reverse for x, i in s do if x == n do return i
+stack_index :: proc(stack: [dynamic]^Html_Node, node: ^Html_Node) -> int {
+	#reverse for element, i in stack {
+		if element == node {
+			return i
+		}
+	}
+
 	return -1
 }
 
 @(private = "file")
-stack_remove :: proc(s: ^[dynamic]^Html_Node, n: ^Html_Node) {
-	if i := stack_index(s^, n); i >= 0 do ordered_remove(s, i)
+stack_remove :: proc(stack: ^[dynamic]^Html_Node, node: ^Html_Node) {
+	if i := stack_index(stack^, node); i >= 0 {
+		ordered_remove(stack, i)
+	}
 }
 
 @(private = "file")
-replace_nul :: proc(s: string) -> string {
-	out, _ := strings.replace_all(s, "\x00", "\uFFFD")
-	return out
+replace_nul :: proc(text: string) -> string {
+	replaced, _ := strings.replace_all(text, "\x00", "\uFFFD")
+	return replaced
 }
 
 @(private = "file")
@@ -830,26 +1036,36 @@ SCOPE_STOPS_MATH := [?]string{"annotation-xml", "mi", "mn", "mo", "ms", "mtext"}
 SCOPE_STOPS_SVG := [?]string{"desc", "foreignObject", "title"}
 
 @(private = "file")
-index_in_scope :: proc(p: ^Parser, s: Scope, tags: ..string) -> int {
-	#reverse for n, i in p.oe {
-		tag := n.data
-		if n.namespace == "" {
-			for t in tags do if t == tag do return i
+index_in_scope :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> int {
+	#reverse for element, i in parser.open_elements {
+		tag := element.data
+		if element.namespace == "" {
+			for wanted in tags {
+				if wanted == tag {
+					return i
+				}
+			}
 
-			switch s {
+			switch scope {
 			case .Default:
 			case .List_Item:
-				if tag == "ol" || tag == "ul" do return -1
+				if tag == "ol" || tag == "ul" {
+					return -1
+				}
 			case .Button:
-				if tag == "button" do return -1
+				if tag == "button" {
+					return -1
+				}
 			case .Table:
-				if tag == "html" || tag == "table" || tag == "template" do return -1
+				if tag == "html" || tag == "table" || tag == "template" {
+					return -1
+				}
 			}
 		}
 
-		if s != .Table {
+		if scope != .Table {
 			stops: []string
-			switch n.namespace {
+			switch element.namespace {
 			case "":
 				stops = SCOPE_STOPS_HTML[:]
 			case "math":
@@ -857,128 +1073,187 @@ index_in_scope :: proc(p: ^Parser, s: Scope, tags: ..string) -> int {
 			case "svg":
 				stops = SCOPE_STOPS_SVG[:]
 			}
-			for t in stops do if t == tag do return -1
+
+			for stop in stops {
+				if stop == tag {
+					return -1
+				}
+			}
 		}
 	}
+
 	return -1
 }
 
 @(private = "file")
-in_scope :: proc(p: ^Parser, s: Scope, tags: ..string) -> bool {return index_in_scope(p, s, ..tags) != -1}
+in_scope :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> bool {
+	return index_in_scope(parser, scope, ..tags) != -1
+}
 
 @(private = "file")
-pop_until :: proc(p: ^Parser, s: Scope, tags: ..string) -> bool {
-	i := index_in_scope(p, s, ..tags)
-	if i == -1 do return false
-	resize(&p.oe, i)
+pop_until :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> bool {
+	index := index_in_scope(parser, scope, ..tags)
+	if index == -1 {
+		return false
+	}
+
+	resize(&parser.open_elements, index)
 	return true
 }
 
 @(private = "file")
-pop :: proc(p: ^Parser) -> ^Html_Node {
-	if len(p.oe) == 0 do return nil
-	return pop_safe(&p.oe) or_else nil
+pop :: proc(parser: ^Parser) -> ^Html_Node {
+	popped, _ := pop_safe(&parser.open_elements)
+
+	return popped
 }
 
 @(private = "file")
-generate_implied_end_tags :: proc(p: ^Parser, exceptions: ..string) {
-	i := len(p.oe) - 1
-	loop: for ; i >= 0; i -= 1 {
-		n := p.oe[i]
-		if n.type != .Element do break
-		if slice.contains([]string{"dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"}, n.data) {
-			for e in exceptions do if n.data == e do break loop
+generate_implied_end_tags :: proc(parser: ^Parser, exceptions: ..string) {
+	implied_end_tags := []string{"dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"}
+
+	index := len(parser.open_elements) - 1
+	loop: for ; index >= 0; index -= 1 {
+		element := parser.open_elements[index]
+		if element.type != .Element {
+			break
+		}
+
+		if slice.contains(implied_end_tags, element.data) {
+			for exception in exceptions {
+				if element.data == exception {
+					break loop
+				}
+			}
 			continue
 		}
+
 		break
 	}
-	resize(&p.oe, i + 1)
+
+	resize(&parser.open_elements, index + 1)
 }
 
 @(private = "file")
-add_child :: proc(p: ^Parser, n: ^Html_Node) {
-	html_append_child(top(p), n)
-	if n.type == .Element do append(&p.oe, n)
+add_child :: proc(parser: ^Parser, node: ^Html_Node) {
+	html_append_child(top(parser), node)
+	if node.type == .Element {
+		append(&parser.open_elements, node)
+	}
 }
 
 @(private = "file")
-add_text :: proc(p: ^Parser, text: string) {
-	if text == "" do return
-	t := top(p)
-	if last := t.last_child; last != nil && last.type == .Text {
+add_text :: proc(parser: ^Parser, text: string) {
+	if text == "" {
+		return
+	}
+
+	current := top(parser)
+	last := current.last_child
+	if last != nil && last.type == .Text {
 		last.data = strings.concatenate({last.data, text})
 		return
 	}
 
-	n := new(Html_Node)
-	n.type, n.data = .Text, text
-	add_child(p, n)
+	text_node := new(Html_Node)
+	text_node.type = .Text
+	text_node.data = text
+	add_child(parser, text_node)
 }
 
 @(private = "file")
-add_element :: proc(p: ^Parser) {
-	n := new(Html_Node)
-	n.type, n.data, n.attrs = .Element, p.tok.data, p.tok.attrs
-	add_child(p, n)
+add_element :: proc(parser: ^Parser) {
+	element := new(Html_Node)
+	element.type = .Element
+	element.data = parser.token.data
+	element.attrs = parser.token.attrs
+	add_child(parser, element)
 }
 
 @(private = "file")
 attr_less :: proc(a, b: Html_Attr) -> bool {
-	if a.namespace != b.namespace do return a.namespace < b.namespace
-	if a.key != b.key do return a.key < b.key
-	return a.val < b.val
+	if a.namespace != b.namespace {
+		return a.namespace < b.namespace
+	}
+	if a.key != b.key {
+		return a.key < b.key
+	}
+
+	return a.value < b.value
 }
 
 @(private = "file")
-add_formatting_element :: proc(p: ^Parser) {
-	tag := p.tok.data
-	add_element(p)
-	t := top(p)
-	slice.sort_by(t.attrs[:], attr_less)
+add_formatting_element :: proc(parser: ^Parser) {
+	tag := parser.token.data
+	add_element(parser)
+	added := top(parser)
+	slice.sort_by(added.attrs[:], attr_less)
 
 	// The Noah's Ark clause, with three per family instead of two.
 	identical := 0
-	#reverse for n in p.afe {
-		if n.type == .Marker do break
-		if n.type != .Element || n.namespace != "" || n.data != tag do continue
-		if !slice.equal(n.attrs[:], t.attrs[:]) do continue
-		identical += 1
-		if identical >= 3 do stack_remove(&p.afe, n)
-	}
-
-	append(&p.afe, t)
-}
-
-@(private = "file")
-clear_active_formatting :: proc(p: ^Parser) {
-	for len(p.afe) > 0 {
-		n := pop_safe(&p.afe) or_else nil
-		if len(p.afe) == 0 || n.type == .Marker do return
-	}
-}
-
-@(private = "file")
-reconstruct_active_formatting :: proc(p: ^Parser) {
-	if len(p.afe) == 0 do return
-	n := p.afe[len(p.afe) - 1]
-	if n.type == .Marker || stack_index(p.oe, n) != -1 do return
-
-	i := len(p.afe) - 1
-	for n.type != .Marker && stack_index(p.oe, n) == -1 {
-		if i == 0 {
-			i = -1
+	#reverse for entry in parser.active_formatting {
+		if entry.type == .Marker {
 			break
 		}
-		i -= 1
-		n = p.afe[i]
+
+		same_tag := entry.type == .Element && entry.namespace == "" && entry.data == tag
+		if !same_tag {
+			continue
+		}
+		if !slice.equal(entry.attrs[:], added.attrs[:]) {
+			continue
+		}
+
+		identical += 1
+		if identical >= 3 {
+			stack_remove(&parser.active_formatting, entry)
+		}
+	}
+
+	append(&parser.active_formatting, added)
+}
+
+@(private = "file")
+clear_active_formatting :: proc(parser: ^Parser) {
+	for len(parser.active_formatting) > 0 {
+		entry := pop_safe(&parser.active_formatting) or_else nil
+		if len(parser.active_formatting) == 0 || entry.type == .Marker {
+			return
+		}
+	}
+}
+
+@(private = "file")
+reconstruct_active_formatting :: proc(parser: ^Parser) {
+	formatting_count := len(parser.active_formatting)
+	if formatting_count == 0 {
+		return
+	}
+
+	entry := parser.active_formatting[formatting_count - 1]
+	if entry.type == .Marker || stack_index(parser.open_elements, entry) != -1 {
+		return
+	}
+
+	index := formatting_count - 1
+	for entry.type != .Marker && stack_index(parser.open_elements, entry) == -1 {
+		if index == 0 {
+			index = -1
+			break
+		}
+
+		index -= 1
+		entry = parser.active_formatting[index]
 	}
 
 	for {
-		i += 1
-		clone := html_clone(p.afe[i])
-		add_child(p, clone)
-		p.afe[i] = clone
-		if i == len(p.afe) - 1 do break
+		index += 1
+		clone := html_clone(parser.active_formatting[index])
+		add_child(parser, clone)
+		parser.active_formatting[index] = clone
+		if index == len(parser.active_formatting) - 1 {
+			break
+		}
 	}
 }
 
@@ -1069,36 +1344,50 @@ SPECIAL := [?]string {
 }
 
 @(private = "file")
-is_special :: proc(n: ^Html_Node) -> bool {
-	switch n.namespace {
+is_special :: proc(node: ^Html_Node) -> bool {
+	switch node.namespace {
 	case "", "html":
-		for s in SPECIAL do if s == n.data do return true
+		for special in SPECIAL {
+			if special == node.data {
+				return true
+			}
+		}
 	case "math":
-		return slice.contains([]string{"mi", "mo", "mn", "ms", "mtext", "annotation-xml"}, n.data)
+		return slice.contains([]string{"mi", "mo", "mn", "ms", "mtext", "annotation-xml"}, node.data)
 	case "svg":
-		return slice.contains([]string{"foreignObject", "desc", "title"}, n.data)
+		return slice.contains([]string{"foreignObject", "desc", "title"}, node.data)
 	}
+
 	return false
 }
 
-html_integration_point :: proc(n: ^Html_Node) -> bool {
-	if n.type != .Element do return false
-	switch n.namespace {
+html_integration_point :: proc(node: ^Html_Node) -> bool {
+	if node.type != .Element {
+		return false
+	}
+
+	switch node.namespace {
 	case "math":
-		if n.data == "annotation-xml" {
-			for a in n.attrs {
-				if a.key == "encoding" && (strings.equal_fold(a.val, "text/html") || strings.equal_fold(a.val, "application/xhtml+xml")) do return true
+		if node.data == "annotation-xml" {
+			for attr in node.attrs {
+				is_html_encoding :=
+					strings.equal_fold(attr.value, "text/html") ||
+					strings.equal_fold(attr.value, "application/xhtml+xml")
+				if attr.key == "encoding" && is_html_encoding {
+					return true
+				}
 			}
 		}
 	case "svg":
-		return slice.contains([]string{"desc", "foreignObject", "title"}, n.data)
+		return slice.contains([]string{"desc", "foreignObject", "title"}, node.data)
 	}
+
 	return false
 }
 
 @(private = "file")
-mathml_text_integration_point :: proc(n: ^Html_Node) -> bool {
-	return n.namespace == "math" && slice.contains([]string{"mi", "mo", "mn", "ms", "mtext"}, n.data)
+mathml_text_integration_point :: proc(node: ^Html_Node) -> bool {
+	return node.namespace == "math" && slice.contains([]string{"mi", "mo", "mn", "ms", "mtext"}, node.data)
 }
 
 @(private = "file")
@@ -1253,183 +1542,245 @@ SVG_ATTR_NAMES := map[string]string {
 
 @(private = "file")
 adjust_attribute_names :: proc(attrs: []Html_Attr, math: bool) {
-	for &a in attrs {
+	for &attr in attrs {
 		if math {
-			if a.key == "definitionurl" do a.key = "definitionURL"
-		} else if name, ok := SVG_ATTR_NAMES[a.key]; ok {
-			a.key = name
+			if attr.key == "definitionurl" {
+				attr.key = "definitionURL"
+			}
+		} else if name, ok := SVG_ATTR_NAMES[attr.key]; ok {
+			attr.key = name
 		}
 	}
 }
 
 @(private = "file")
 adjust_foreign_attributes :: proc(attrs: []Html_Attr) {
-	for &a in attrs {
-		if a.key == "" || a.key[0] != 'x' do continue
-		if slice.contains(
-			[]string {
-				"xlink:actuate",
-				"xlink:arcrole",
-				"xlink:href",
-				"xlink:role",
-				"xlink:show",
-				"xlink:title",
-				"xlink:type",
-				"xml:lang",
-				"xml:space",
-				"xmlns:xlink",
-			},
-			a.key,
-		) {
-			j := strings.index_byte(a.key, ':')
-			a.namespace, a.key = a.key[:j], a.key[j + 1:]
+	foreign_keys := []string {
+		"xlink:actuate",
+		"xlink:arcrole",
+		"xlink:href",
+		"xlink:role",
+		"xlink:show",
+		"xlink:title",
+		"xlink:type",
+		"xml:lang",
+		"xml:space",
+		"xmlns:xlink",
+	}
+
+	for &attr in attrs {
+		if attr.key == "" || attr.key[0] != 'x' {
+			continue
 		}
+		if !slice.contains(foreign_keys, attr.key) {
+			continue
+		}
+
+		colon := strings.index_byte(attr.key, ':')
+		attr.namespace = attr.key[:colon]
+		attr.key = attr.key[colon + 1:]
 	}
 }
 
 // in_foreign_content: the fragment's context is <body>, so the bottom of the stack is HTML.
 @(private = "file")
-in_foreign_content :: proc(p: ^Parser) -> bool {
-	if len(p.oe) <= 1 do return false
-	n := top(p)
-	if n.namespace == "" do return false
-
-	if mathml_text_integration_point(n) {
-		if p.tok.type == .Start_Tag && p.tok.data != "mglyph" && p.tok.data != "malignmark" do return false
-		if p.tok.type == .Text do return false
+in_foreign_content :: proc(parser: ^Parser) -> bool {
+	if len(parser.open_elements) <= 1 {
+		return false
 	}
 
-	if n.namespace == "math" && n.data == "annotation-xml" && p.tok.type == .Start_Tag && p.tok.data == "svg" do return false
-	if html_integration_point(n) && (p.tok.type == .Start_Tag || p.tok.type == .Text) do return false
+	current := top(parser)
+	if current.namespace == "" {
+		return false
+	}
 
-	return p.tok.type != .Error
+	token_type := parser.token.type
+	token_data := parser.token.data
+
+	if mathml_text_integration_point(current) {
+		is_html_start_tag := token_type == .Start_Tag && token_data != "mglyph" && token_data != "malignmark"
+		if is_html_start_tag {
+			return false
+		}
+		if token_type == .Text {
+			return false
+		}
+	}
+
+	in_annotation_xml := current.namespace == "math" && current.data == "annotation-xml"
+	if in_annotation_xml && token_type == .Start_Tag && token_data == "svg" {
+		return false
+	}
+
+	is_start_or_text := token_type == .Start_Tag || token_type == .Text
+	if html_integration_point(current) && is_start_or_text {
+		return false
+	}
+
+	return token_type != .Error
 }
 
 @(private = "file")
-parse_foreign_content :: proc(p: ^Parser) -> bool {
-	#partial switch p.tok.type {
+parse_foreign_content :: proc(parser: ^Parser) -> bool {
+	#partial switch parser.token.type {
 	case .Text:
-		add_text(p, replace_nul(p.tok.data))
+		add_text(parser, replace_nul(parser.token.data))
+
 	case .Comment:
-		n := new(Html_Node)
-		n.type, n.data = .Comment, p.tok.data
-		add_child(p, n)
+		comment := new(Html_Node)
+		comment.type = .Comment
+		comment.data = parser.token.data
+		add_child(parser, comment)
 
 	case .Start_Tag:
-		b := false
-		for x in BREAKOUT do if x == p.tok.data do b = true
+		breaks_out := false
+		for breakout_tag in BREAKOUT {
+			if breakout_tag == parser.token.data {
+				breaks_out = true
+			}
+		}
 
-		if p.tok.data == "font" {
-			for a in p.tok.attrs do if slice.contains([]string{"color", "face", "size"}, a.key) {
-				b = true
+		if parser.token.data == "font" {
+			for attr in parser.token.attrs {
+				if slice.contains([]string{"color", "face", "size"}, attr.key) {
+					breaks_out = true
+					break
+				}
+			}
+		}
+
+		if breaks_out {
+			#reverse for element, i in parser.open_elements {
+				is_html_point :=
+					element.namespace == "" ||
+					html_integration_point(element) ||
+					mathml_text_integration_point(element)
+				if is_html_point {
+					resize(&parser.open_elements, i + 1)
+					break
+				}
+			}
+
+			return in_body(parser)
+		}
+
+		current := top(parser)
+		switch current.namespace {
+		case "math":
+			adjust_attribute_names(parser.token.attrs[:], true)
+		case "svg":
+			if svg_name, ok := SVG_TAG_NAMES[parser.token.data]; ok {
+				parser.token.data = svg_name
+			}
+			adjust_attribute_names(parser.token.attrs[:], false)
+		}
+
+		adjust_foreign_attributes(parser.token.attrs[:])
+		namespace := current.namespace
+		add_element(parser)
+		added := top(parser)
+		added.namespace = namespace
+
+		// Don't let the tokenizer go into raw text mode in foreign content (e.g. an SVG <title>).
+		parser.tokenizer.raw_tag = ""
+		if parser.self_closing {
+			pop(parser)
+			parser.self_closing = false
+		}
+
+	case .End_Tag:
+		current := top(parser)
+		if strings.equal_fold(current.data, parser.token.data) {
+			pop(parser)
+			return true
+		}
+
+		#reverse for element, i in parser.open_elements {
+			if strings.equal_fold(element.data, parser.token.data) {
+				resize(&parser.open_elements, i)
+				return true
+			}
+			if i > 0 && parser.open_elements[i - 1].namespace == "" {
 				break
 			}
 		}
 
-		if b {
-			#reverse for n, i in p.oe {
-				if n.namespace == "" || html_integration_point(n) || mathml_text_integration_point(n) {
-					resize(&p.oe, i + 1)
-					break
-				}
-			}
-			return in_body(p)
-		}
-
-		current := top(p)
-		switch current.namespace {
-		case "math":
-			adjust_attribute_names(p.tok.attrs[:], true)
-		case "svg":
-			if x, ok := SVG_TAG_NAMES[p.tok.data]; ok do p.tok.data = x
-			adjust_attribute_names(p.tok.attrs[:], false)
-		}
-		adjust_foreign_attributes(p.tok.attrs[:])
-		namespace := current.namespace
-		add_element(p)
-		top(p).namespace = namespace
-
-		// Don't let the tokenizer go into raw text mode in foreign content (e.g. an SVG <title>).
-		p.z.raw_tag = ""
-		if p.self_closing {
-			pop(p)
-			p.self_closing = false
-		}
-
-	case .End_Tag:
-		if strings.equal_fold(top(p).data, p.tok.data) {
-			pop(p)
-			return true
-		}
-
-		#reverse for n, i in p.oe {
-			if strings.equal_fold(n.data, p.tok.data) {
-				resize(&p.oe, i)
-				return true
-			}
-			if i > 0 && p.oe[i - 1].namespace == "" do break
-		}
-		return in_body(p)
+		return in_body(parser)
 	}
+
 	return true
 }
 
 @(private = "file")
-parse_raw_text_element :: proc(p: ^Parser) {
-	add_element(p)
-	p.mode = .Text
+parse_raw_text_element :: proc(parser: ^Parser) {
+	add_element(parser)
+	parser.mode = .Text
 }
 
 @(private = "file")
-text_mode :: proc(p: ^Parser) -> bool {
-	#partial switch p.tok.type {
+text_mode :: proc(parser: ^Parser) -> bool {
+	#partial switch parser.token.type {
 	case .Error:
-		pop(p)
+		pop(parser)
+
 	case .Text:
-		d := p.tok.data
-		if n := top(p); n.data == "textarea" && n.first_child == nil {
-			d = strings.trim_prefix(d, "\r")
-			d = strings.trim_prefix(d, "\n")
+		text := parser.token.data
+		current := top(parser)
+		if current.data == "textarea" && current.first_child == nil {
+			text = strings.trim_prefix(text, "\r")
+			text = strings.trim_prefix(text, "\n")
 		}
-		if d != "" do add_text(p, d)
+		if text != "" {
+			add_text(parser, text)
+		}
+
 		return true
 
 	case .End_Tag:
-		pop(p)
+		pop(parser)
 	}
 
-	p.mode = .In_Body
-	return p.tok.type == .End_Tag
+	parser.mode = .In_Body
+	return parser.token.type == .End_Tag
 }
 
 @(private = "file")
-parse_implied :: proc(p: ^Parser, type: Tok_Type, data: string) {
-	saved, saved_self := p.tok, p.self_closing
-	p.tok = Token {
+parse_implied :: proc(parser: ^Parser, type: Token_Type, data: string) {
+	saved_token := parser.token
+	saved_self_closing := parser.self_closing
+
+	parser.token = Token {
 		type = type,
 		data = data,
 	}
-	p.self_closing = false
-	parse_current(p)
-	p.tok, p.self_closing = saved, saved_self
+	parser.self_closing = false
+	parse_current(parser)
+
+	parser.token = saved_token
+	parser.self_closing = saved_self_closing
 }
 
 @(private = "file")
-in_body :: proc(p: ^Parser) -> bool {
-	tag := p.tok.data
-	#partial switch p.tok.type {
+in_body :: proc(parser: ^Parser) -> bool {
+	tag := parser.token.data
+	#partial switch parser.token.type {
 	case .Text:
-		d := p.tok.data
-		if n := top(p); (n.data == "pre" || n.data == "listing") && n.namespace == "" && n.first_child == nil {
+		text := parser.token.data
+		current := top(parser)
+		in_pre := (current.data == "pre" || current.data == "listing") && current.namespace == ""
+		if in_pre && current.first_child == nil {
 			// Ignore a newline at the start of a <pre> block.
-			d = strings.trim_prefix(d, "\r")
-			d = strings.trim_prefix(d, "\n")
+			text = strings.trim_prefix(text, "\r")
+			text = strings.trim_prefix(text, "\n")
 		}
 
-		d, _ = strings.remove_all(d, "\x00")
-		if d == "" do return true
-		reconstruct_active_formatting(p)
-		add_text(p, d)
+		text, _ = strings.remove_all(text, "\x00")
+		if text == "" {
+			return true
+		}
+
+		reconstruct_active_formatting(parser)
+		add_text(parser, text)
 
 	case .Start_Tag:
 		switch tag {
@@ -1447,21 +1798,21 @@ in_body :: proc(p: ^Parser) -> bool {
 		     "th",
 		     "thead",
 		     "tr":
-			if !slice.contains([]string{"html", "body", "frameset", "head", "frame"}, tag) &&
-			   in_scope(p, .Table, "table") {
-				table_start_tag(p)
+			is_table_part := !slice.contains([]string{"html", "body", "frameset", "head", "frame"}, tag)
+			if is_table_part && in_scope(parser, .Table, "table") {
+				table_start_tag(parser)
 			}
 
 		case "base", "basefont", "bgsound", "link", "meta":
-			add_element(p)
-			pop(p)
-			p.self_closing = false
+			add_element(parser)
+			pop(parser)
+			parser.self_closing = false
 
 		case "noframes", "script", "style", "title":
-			parse_raw_text_element(p)
+			parse_raw_text_element(parser)
 		case "template":
-			add_element(p)
-			append(&p.afe, &scope_marker)
+			add_element(parser)
+			append(&parser.active_formatting, &scope_marker)
 		case "address",
 		     "article",
 		     "aside",
@@ -1487,148 +1838,176 @@ in_body :: proc(p: ^Parser) -> bool {
 		     "section",
 		     "summary",
 		     "ul":
-			pop_until(p, .Button, "p")
-			add_element(p)
+			pop_until(parser, .Button, "p")
+			add_element(parser)
 		case "h1", "h2", "h3", "h4", "h5", "h6":
-			pop_until(p, .Button, "p")
-			if n := top(p); slice.contains([]string{"h1", "h2", "h3", "h4", "h5", "h6"}, n.data) && n.namespace == "" do pop(p)
-			add_element(p)
+			pop_until(parser, .Button, "p")
+			current := top(parser)
+			is_heading :=
+				slice.contains([]string{"h1", "h2", "h3", "h4", "h5", "h6"}, current.data) && current.namespace == ""
+			if is_heading {
+				pop(parser)
+			}
+			add_element(parser)
 
 		case "pre", "listing", "plaintext":
-			pop_until(p, .Button, "p")
-			add_element(p)
+			pop_until(parser, .Button, "p")
+			add_element(parser)
 		case "form":
-			if p.form != nil do return true
-			pop_until(p, .Button, "p")
-			add_element(p)
-			p.form = top(p)
+			if parser.form != nil {
+				return true
+			}
+			pop_until(parser, .Button, "p")
+			add_element(parser)
+			parser.form = top(parser)
 
 		case "li", "dd", "dt":
-			#reverse for n, i in p.oe {
-				if tag == "li" ? n.data == "li" : (n.data == "dd" || n.data == "dt") {
-					resize(&p.oe, i)
-				} else if slice.contains([]string{"address", "div", "p"}, n.data) || !is_special(n) {
+			#reverse for element, i in parser.open_elements {
+				same_item := element.data == "dd" || element.data == "dt"
+				if tag == "li" {
+					same_item = element.data == "li"
+				}
+
+				if same_item {
+					resize(&parser.open_elements, i)
+				} else if slice.contains([]string{"address", "div", "p"}, element.data) || !is_special(element) {
 					continue
 				}
 				break
 			}
 
-			pop_until(p, .Button, "p")
-			add_element(p)
+			pop_until(parser, .Button, "p")
+			add_element(parser)
 
 		case "button":
-			if in_scope(p, .Default, "button") {
-				generate_implied_end_tags(p)
-				pop_until(p, .Default, "button")
+			if in_scope(parser, .Default, "button") {
+				generate_implied_end_tags(parser)
+				pop_until(parser, .Default, "button")
 			}
 
-			reconstruct_active_formatting(p)
-			add_element(p)
+			reconstruct_active_formatting(parser)
+			add_element(parser)
 
 		case "a":
-			#reverse for n in p.afe {
-				if n.type == .Marker do break
-				if n.type == .Element && n.data == "a" {
-					end_tag_formatting(p, "a")
-					stack_remove(&p.oe, n)
-					stack_remove(&p.afe, n)
+			#reverse for entry in parser.active_formatting {
+				if entry.type == .Marker {
+					break
+				}
+				if entry.type == .Element && entry.data == "a" {
+					end_tag_formatting(parser, "a")
+					stack_remove(&parser.open_elements, entry)
+					stack_remove(&parser.active_formatting, entry)
 					break
 				}
 			}
 
-			reconstruct_active_formatting(p)
-			add_formatting_element(p)
+			reconstruct_active_formatting(parser)
+			add_formatting_element(parser)
 
 		case "b", "big", "code", "em", "font", "i", "s", "small", "strike", "strong", "tt", "u":
-			reconstruct_active_formatting(p)
-			add_formatting_element(p)
+			reconstruct_active_formatting(parser)
+			add_formatting_element(parser)
 		case "nobr":
-			reconstruct_active_formatting(p)
-			if in_scope(p, .Default, "nobr") {
-				end_tag_formatting(p, "nobr")
-				reconstruct_active_formatting(p)
+			reconstruct_active_formatting(parser)
+			if in_scope(parser, .Default, "nobr") {
+				end_tag_formatting(parser, "nobr")
+				reconstruct_active_formatting(parser)
 			}
-			add_formatting_element(p)
+			add_formatting_element(parser)
 
 		case "applet", "marquee", "object":
-			reconstruct_active_formatting(p)
-			add_element(p)
-			append(&p.afe, &scope_marker)
+			reconstruct_active_formatting(parser)
+			add_element(parser)
+			append(&parser.active_formatting, &scope_marker)
 
 		case "table":
-			pop_until(p, .Button, "p")
-			add_element(p)
+			pop_until(parser, .Button, "p")
+			add_element(parser)
 		case "area", "br", "embed", "img", "keygen", "wbr", "input":
-			if tag == "input" do pop_until(p, .Default, "select")
-			reconstruct_active_formatting(p)
-			add_element(p)
-			pop(p)
-			p.self_closing = false
+			if tag == "input" {
+				pop_until(parser, .Default, "select")
+			}
+			reconstruct_active_formatting(parser)
+			add_element(parser)
+			pop(parser)
+			parser.self_closing = false
 
 		case "param", "source", "track":
-			add_element(p)
-			pop(p)
-			p.self_closing = false
+			add_element(parser)
+			pop(parser)
+			parser.self_closing = false
 
 		case "hr":
-			if in_scope(p, .Button, "p") {
-				generate_implied_end_tags(p, "p")
-				pop_until(p, .Default, "p")
+			if in_scope(parser, .Button, "p") {
+				generate_implied_end_tags(parser, "p")
+				pop_until(parser, .Default, "p")
 			}
-			if in_scope(p, .Default, "select") do generate_implied_end_tags(p)
-			add_element(p)
-			pop(p)
-			p.self_closing = false
+			if in_scope(parser, .Default, "select") {
+				generate_implied_end_tags(parser)
+			}
+			add_element(parser)
+			pop(parser)
+			parser.self_closing = false
 
 		case "image":
-			p.tok.data = "img"
+			parser.token.data = "img"
 			return false
 		case "textarea":
-			add_element(p)
-			p.mode = .Text
+			add_element(parser)
+			parser.mode = .Text
 		case "xmp":
-			pop_until(p, .Button, "p")
-			reconstruct_active_formatting(p)
-			parse_raw_text_element(p)
+			pop_until(parser, .Button, "p")
+			reconstruct_active_formatting(parser)
+			parse_raw_text_element(parser)
 
 		case "iframe", "noembed", "noscript":
-			parse_raw_text_element(p)
+			parse_raw_text_element(parser)
 		case "select":
-			if pop_until(p, .Default, "select") do return true
-			reconstruct_active_formatting(p)
-			add_element(p)
+			if pop_until(parser, .Default, "select") {
+				return true
+			}
+			reconstruct_active_formatting(parser)
+			add_element(parser)
 
 		case "option", "optgroup":
-			if in_scope(p, .Default, "select") {
-				if tag == "option" do generate_implied_end_tags(p, "optgroup")
-				else do generate_implied_end_tags(p)
-			} else if top(p).data == "option" {
-				pop(p)
+			if in_scope(parser, .Default, "select") {
+				if tag == "option" {
+					generate_implied_end_tags(parser, "optgroup")
+				} else {
+					generate_implied_end_tags(parser)
+				}
+			} else if top(parser).data == "option" {
+				pop(parser)
 			}
 
-			reconstruct_active_formatting(p)
-			add_element(p)
+			reconstruct_active_formatting(parser)
+			add_element(parser)
 
 		case "rb", "rtc":
-			if in_scope(p, .Default, "ruby") do generate_implied_end_tags(p)
-			add_element(p)
+			if in_scope(parser, .Default, "ruby") {
+				generate_implied_end_tags(parser)
+			}
+			add_element(parser)
 		case "rp", "rt":
-			if in_scope(p, .Default, "ruby") do generate_implied_end_tags(p, "rtc")
-			add_element(p)
+			if in_scope(parser, .Default, "ruby") {
+				generate_implied_end_tags(parser, "rtc")
+			}
+			add_element(parser)
 		case "math", "svg":
-			reconstruct_active_formatting(p)
-			adjust_attribute_names(p.tok.attrs[:], tag == "math")
-			adjust_foreign_attributes(p.tok.attrs[:])
-			add_element(p)
-			top(p).namespace = tag
-			if p.self_closing {
-				pop(p)
-				p.self_closing = false
+			reconstruct_active_formatting(parser)
+			adjust_attribute_names(parser.token.attrs[:], tag == "math")
+			adjust_foreign_attributes(parser.token.attrs[:])
+			add_element(parser)
+			added := top(parser)
+			added.namespace = tag
+			if parser.self_closing {
+				pop(parser)
+				parser.self_closing = false
 			}
 
 		case:
-			reconstruct_active_formatting(p)
-			add_element(p)
+			reconstruct_active_formatting(parser)
+			add_element(parser)
 		}
 
 	case .End_Tag:
@@ -1662,253 +2041,328 @@ in_body :: proc(p: ^Parser) -> bool {
 		     "select",
 		     "summary",
 		     "ul":
-			if !in_scope(p, .Default, tag) do return true
-			generate_implied_end_tags(p)
-			pop_until(p, .Default, tag)
+			if !in_scope(parser, .Default, tag) {
+				return true
+			}
+			generate_implied_end_tags(parser)
+			pop_until(parser, .Default, tag)
 
 		case "form":
-			node := p.form
-			p.form = nil
-			i := index_in_scope(p, .Default, "form")
-			if node == nil || i == -1 || p.oe[i] != node do return true
-			generate_implied_end_tags(p)
-			stack_remove(&p.oe, node)
+			form := parser.form
+			parser.form = nil
+			form_index := index_in_scope(parser, .Default, "form")
+			if form == nil || form_index == -1 || parser.open_elements[form_index] != form {
+				return true
+			}
+			generate_implied_end_tags(parser)
+			stack_remove(&parser.open_elements, form)
 
 		case "p":
-			if !in_scope(p, .Button, "p") do parse_implied(p, .Start_Tag, "p")
-			pop_until(p, .Button, "p")
+			if !in_scope(parser, .Button, "p") {
+				parse_implied(parser, .Start_Tag, "p")
+			}
+			pop_until(parser, .Button, "p")
 		case "li":
-			pop_until(p, .List_Item, "li")
+			pop_until(parser, .List_Item, "li")
 		case "dd", "dt":
-			pop_until(p, .Default, tag)
+			pop_until(parser, .Default, tag)
 		case "h1", "h2", "h3", "h4", "h5", "h6":
-			pop_until(p, .Default, "h1", "h2", "h3", "h4", "h5", "h6")
+			pop_until(parser, .Default, "h1", "h2", "h3", "h4", "h5", "h6")
 		case "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u":
-			end_tag_formatting(p, tag)
+			end_tag_formatting(parser, tag)
 		case "applet", "marquee", "object", "template":
-			if pop_until(p, .Default, tag) do clear_active_formatting(p)
+			if pop_until(parser, .Default, tag) {
+				clear_active_formatting(parser)
+			}
 		case "br":
-			p.tok.type = .Start_Tag
+			parser.token.type = .Start_Tag
 			return false
 		case "table", "caption", "tbody", "tfoot", "thead", "tr":
-			pop_until(p, .Table, tag)
+			pop_until(parser, .Table, tag)
 		case "td", "th":
-			if pop_until(p, .Table, tag) do clear_active_formatting(p)
+			if pop_until(parser, .Table, tag) {
+				clear_active_formatting(parser)
+			}
 		case:
-			end_tag_other(p, tag)
+			end_tag_other(parser, tag)
 		}
 
 	case .Comment:
-		n := new(Html_Node)
-		n.type, n.data = .Comment, p.tok.data
-		add_child(p, n)
+		comment := new(Html_Node)
+		comment.type = .Comment
+		comment.data = parser.token.data
+		add_child(parser, comment)
 	}
+
 	return true
 }
 
 // table_start_tag adds a table part inside an open table, with the implied parts around it.
 @(private = "file")
-table_start_tag :: proc(p: ^Parser) {
-	tag := p.tok.data
-	implied :: proc(p: ^Parser, data: string) {
-		n := new(Html_Node)
-		n.type, n.data = .Element, data
-		add_child(p, n)
+table_start_tag :: proc(parser: ^Parser) {
+	tag := parser.token.data
+
+	add_implied :: proc(parser: ^Parser, data: string) {
+		element := new(Html_Node)
+		element.type = .Element
+		element.data = data
+		add_child(parser, element)
 	}
-	clear_to :: proc(p: ^Parser, tags: ..string) {
-		for len(p.oe) > 1 && !slice.contains(tags, top(p).data) do pop(p)
+
+	clear_to :: proc(parser: ^Parser, tags: ..string) {
+		for len(parser.open_elements) > 1 && !slice.contains(tags, top(parser).data) {
+			pop(parser)
+		}
 	}
+
 	switch tag {
 	case "caption", "colgroup", "col", "tbody", "tfoot", "thead":
-		clear_to(p, "table")
-		add_element(p)
-		if tag == "col" do pop(p)
-		if tag == "caption" do append(&p.afe, &scope_marker)
+		clear_to(parser, "table")
+		add_element(parser)
+		if tag == "col" {
+			pop(parser)
+		}
+		if tag == "caption" {
+			append(&parser.active_formatting, &scope_marker)
+		}
 
 	case "tr":
-		if pop_until(p, .Table, "td", "th") do clear_active_formatting(p)
-		clear_to(p, "tbody", "tfoot", "thead", "table")
-		if top(p).data == "table" do implied(p, "tbody")
-		add_element(p)
+		if pop_until(parser, .Table, "td", "th") {
+			clear_active_formatting(parser)
+		}
+		clear_to(parser, "tbody", "tfoot", "thead", "table")
+		if top(parser).data == "table" {
+			add_implied(parser, "tbody")
+		}
+		add_element(parser)
 
 	case "td", "th":
-		if pop_until(p, .Table, "td", "th") do clear_active_formatting(p)
-		clear_to(p, "tr", "tbody", "tfoot", "thead", "table")
-		if top(p).data == "table" do implied(p, "tbody")
-		if top(p).data != "tr" do implied(p, "tr")
-		add_element(p)
-		append(&p.afe, &scope_marker)
+		if pop_until(parser, .Table, "td", "th") {
+			clear_active_formatting(parser)
+		}
+		clear_to(parser, "tr", "tbody", "tfoot", "thead", "table")
+		if top(parser).data == "table" {
+			add_implied(parser, "tbody")
+		}
+		if top(parser).data != "tr" {
+			add_implied(parser, "tr")
+		}
+		add_element(parser)
+		append(&parser.active_formatting, &scope_marker)
 	}
 }
 
 @(private = "file")
-end_tag_other :: proc(p: ^Parser, tag: string) {
-	#reverse for n, i in p.oe {
-		if n.namespace == "" && n.data == tag {
-			resize(&p.oe, i)
+end_tag_other :: proc(parser: ^Parser, tag: string) {
+	#reverse for element, i in parser.open_elements {
+		if element.namespace == "" && element.data == tag {
+			resize(&parser.open_elements, i)
 			break
 		}
-		if is_special(n) do break
+		if is_special(element) {
+			break
+		}
 	}
 }
 
 // end_tag_formatting is the adoption agency algorithm.
 @(private = "file")
-end_tag_formatting :: proc(p: ^Parser, tag: string) {
-	if current := top(p); current.data == tag && stack_index(p.afe, current) == -1 {
-		pop(p)
+end_tag_formatting :: proc(parser: ^Parser, tag: string) {
+	OUTER_LOOP_LIMIT :: 8
+	INNER_LOOP_LIMIT :: 3
+
+	current := top(parser)
+	if current.data == tag && stack_index(parser.active_formatting, current) == -1 {
+		pop(parser)
 		return
 	}
 
-	for _ in 0 ..< 8 {
+	for _ in 0 ..< OUTER_LOOP_LIMIT {
 		formatting: ^Html_Node
-		#reverse for n in p.afe {
-			if n.type == .Marker do break
-			if n.data == tag {
-				formatting = n
+		#reverse for entry in parser.active_formatting {
+			if entry.type == .Marker {
+				break
+			}
+			if entry.data == tag {
+				formatting = entry
 				break
 			}
 		}
 
 		if formatting == nil {
-			end_tag_other(p, tag)
+			end_tag_other(parser, tag)
 			return
 		}
 
-		fe_index := stack_index(p.oe, formatting)
-		if fe_index == -1 {
-			stack_remove(&p.afe, formatting)
+		formatting_index := stack_index(parser.open_elements, formatting)
+		if formatting_index == -1 {
+			stack_remove(&parser.active_formatting, formatting)
 			return
 		}
-		if !in_scope(p, .Default, tag) do return
+		if !in_scope(parser, .Default, tag) {
+			return
+		}
 
 		furthest: ^Html_Node
-		for e in p.oe[fe_index:] {
-			if is_special(e) {
-				furthest = e
+		for element in parser.open_elements[formatting_index:] {
+			if is_special(element) {
+				furthest = element
 				break
 			}
 		}
 
 		if furthest == nil {
-			e := pop(p)
-			for e != formatting do e = pop(p)
-			stack_remove(&p.afe, e)
+			popped := pop(parser)
+			for popped != formatting {
+				popped = pop(parser)
+			}
+			stack_remove(&parser.active_formatting, popped)
 			return
 		}
 
-		common := p.oe[fe_index - 1]
-		bookmark := stack_index(p.afe, formatting)
+		common := parser.open_elements[formatting_index - 1]
+		bookmark := stack_index(parser.active_formatting, formatting)
 		last := furthest
 		node := furthest
-		x := stack_index(p.oe, node)
-		j := 0
+		node_index := stack_index(parser.open_elements, node)
+		inner_count := 0
 		for {
-			j += 1
-			x -= 1
-			node = p.oe[x]
-			if node == formatting do break
+			inner_count += 1
+			node_index -= 1
+			node = parser.open_elements[node_index]
+			if node == formatting {
+				break
+			}
 
-			if ni := stack_index(p.afe, node); j > 3 && ni > -1 {
-				stack_remove(&p.afe, node)
-				if ni <= bookmark do bookmark -= 1
+			node_formatting_index := stack_index(parser.active_formatting, node)
+			if inner_count > INNER_LOOP_LIMIT && node_formatting_index > -1 {
+				stack_remove(&parser.active_formatting, node)
+				if node_formatting_index <= bookmark {
+					bookmark -= 1
+				}
 				continue
 			}
 
-			if stack_index(p.afe, node) == -1 {
-				stack_remove(&p.oe, node)
+			if stack_index(parser.active_formatting, node) == -1 {
+				stack_remove(&parser.open_elements, node)
 				continue
 			}
 
 			clone := html_clone(node)
-			p.afe[stack_index(p.afe, node)] = clone
-			p.oe[stack_index(p.oe, node)] = clone
+			active_index := stack_index(parser.active_formatting, node)
+			parser.active_formatting[active_index] = clone
+			open_index := stack_index(parser.open_elements, node)
+			parser.open_elements[open_index] = clone
 			node = clone
-			if last == furthest do bookmark = stack_index(p.afe, node) + 1
-			if last.parent != nil do html_remove_child(last.parent, last)
+
+			if last == furthest {
+				bookmark = stack_index(parser.active_formatting, node) + 1
+			}
+			if last.parent != nil {
+				html_remove_child(last.parent, last)
+			}
 			html_append_child(node, last)
 			last = node
 		}
 
-		if last.parent != nil do html_remove_child(last.parent, last)
+		if last.parent != nil {
+			html_remove_child(last.parent, last)
+		}
 		html_append_child(common, last)
 
-		clone := html_clone(formatting)
-		for c := furthest.first_child; c != nil; {
-			following := c.next_sibling
-			html_remove_child(furthest, c)
-			html_append_child(clone, c)
-			c = following
+		formatting_clone := html_clone(formatting)
+		for child := furthest.first_child; child != nil; {
+			following := child.next_sibling
+			html_remove_child(furthest, child)
+			html_append_child(formatting_clone, child)
+			child = following
 		}
-		html_append_child(furthest, clone)
+		html_append_child(furthest, formatting_clone)
 
-		if old := stack_index(p.afe, formatting); old != -1 && old < bookmark do bookmark -= 1
-		stack_remove(&p.afe, formatting)
-		inject_at(&p.afe, bookmark, clone)
+		old_bookmark := stack_index(parser.active_formatting, formatting)
+		if old_bookmark != -1 && old_bookmark < bookmark {
+			bookmark -= 1
+		}
+		stack_remove(&parser.active_formatting, formatting)
+		inject_at(&parser.active_formatting, bookmark, formatting_clone)
 
-		stack_remove(&p.oe, formatting)
-		inject_at(&p.oe, stack_index(p.oe, furthest) + 1, clone)
+		stack_remove(&parser.open_elements, formatting)
+		furthest_index := stack_index(parser.open_elements, furthest)
+		inject_at(&parser.open_elements, furthest_index + 1, formatting_clone)
 	}
 }
 
 @(private = "file")
-parse_current :: proc(p: ^Parser) {
-	if p.tok.type == .Self_Closing {
-		p.self_closing = true
-		p.tok.type = .Start_Tag
+parse_current :: proc(parser: ^Parser) {
+	if parser.token.type == .Self_Closing {
+		parser.self_closing = true
+		parser.token.type = .Start_Tag
 	}
 
 	consumed := false
 	for !consumed {
-		if in_foreign_content(p) do consumed = parse_foreign_content(p)
-		else if p.mode == .Text do consumed = text_mode(p)
-		else do consumed = in_body(p)
+		if in_foreign_content(parser) {
+			consumed = parse_foreign_content(parser)
+		} else if parser.mode == .Text {
+			consumed = text_mode(parser)
+		} else {
+			consumed = in_body(parser)
+		}
 	}
 
-	p.self_closing = false
+	parser.self_closing = false
 }
 
 // html_parse_fragment parses src as the content of a <body>, returning its top-level nodes.
-html_parse_fragment :: proc(src: string) -> (nodes: [dynamic]^Html_Node, problem: string) {
-	p := Parser {
-		z = {buf = src},
+html_parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
+	MAX_OPEN_ELEMENTS :: 4 * MAX_DEPTH
+
+	parser := Parser {
+		tokenizer = {input = src},
 		doc = new(Html_Node),
 	}
 
 	root := new(Html_Node)
-	root.type, root.data = .Element, "html"
-	html_append_child(p.doc, root)
-	append(&p.oe, root)
+	root.type = .Element
+	root.data = "html"
+	html_append_child(parser.doc, root)
+	append(&parser.open_elements, root)
 
-	c: Html_Check
-	c.src = src
+	check: Html_Check
+	check.source = src
 	for {
-		top_node := top(&p)
-		p.z.allow_cdata = top_node != nil && top_node.namespace != ""
-		next(&p.z)
-		p.tok = token(&p.z)
-		check_token(&c, p.tok, p.z.raw.start, p.z.raw.end, p.z.dup_attr)
-		parse_current(&p)
-		if p.tok.type == .Error do break
-		if len(p.oe) > 4 * MAX_DEPTH {
-			return nil, err_limit("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
+		top_node := top(&parser)
+		parser.tokenizer.allow_cdata = top_node != nil && top_node.namespace != ""
+		next(&parser.tokenizer)
+		parser.token = token(&parser.tokenizer)
+
+		raw := parser.tokenizer.raw
+		check_token(&check, parser.token, raw.start, raw.end, parser.tokenizer.duplicate_attr)
+		parse_current(&parser)
+		if parser.token.type == .Error {
+			break
+		}
+		if len(parser.open_elements) > MAX_OPEN_ELEMENTS {
+			return nil, limit_error("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
 		}
 	}
 
-	for c := root.first_child; c != nil; {
-		following := c.next_sibling
-		html_remove_child(root, c)
-		append(&nodes, c)
-		c = following
+	nodes: [dynamic]^Html_Node
+	for child := root.first_child; child != nil; {
+		following := child.next_sibling
+		html_remove_child(root, child)
+		append(&nodes, child)
+		child = following
 	}
 
-	problem = check_end(&c, nodes[:])
-	return
+	problem := check_end(&check, nodes[:])
+
+	return nodes, problem
 }
 
 @(private = "file")
 Html_Check :: struct {
-	src:     string,
+	source:  string,
 	open:    [dynamic]int,
 	written: [dynamic]Written_Element,
 	problem: string,
@@ -1918,136 +2372,205 @@ Html_Check :: struct {
 Written_Element :: struct {
 	tag, parent: string,
 	depth:       int,
-	src:         Src,
+	at:          Source_Span,
 }
 
 @(private = "file")
-check_token :: proc(c: ^Html_Check, tok: Token, at, end: int, dup_attr: string) {
-	if c.problem != "" do return
+check_token :: proc(check: ^Html_Check, current_token: Token, at, end: int, duplicate_attr: string) {
+	if check.problem != "" {
+		return
+	}
 
 	in_foreign := false
-	for o in c.open do if c.written[o].tag == "svg" || c.written[o].tag == "math" do in_foreign = true
-
-	#partial switch tok.type {
-	case .Start_Tag, .Self_Closing:
-		if dup_attr != "" {
-			c.problem = fmt.aprintf("%s: <%s> sets %s twice; keep one", html_where(c.src, at), tok.data, dup_attr)
-			return
+	for open_index in check.open {
+		open_tag := check.written[open_index].tag
+		if open_tag == "svg" || open_tag == "math" {
+			in_foreign = true
 		}
-		parent := "the frame"
-		if len(c.open) > 0 do parent = fmt.aprintf("<%s>", c.written[c.open[len(c.open) - 1]].tag)
-		append(&c.written, Written_Element{tok.data, parent, len(c.open), {at, end, end, end}})
+	}
 
-		if html_is_void(tok.data) do return
-		if tok.type == .Self_Closing && !in_foreign && tok.data != "svg" && tok.data != "math" {
-			c.problem = fmt.aprintf(
-				"%s: <%s/> does not close itself in HTML; write <%s></%s>",
-				html_where(c.src, at),
-				tok.data,
-				tok.data,
-				tok.data,
+	tag := current_token.data
+
+	#partial switch current_token.type {
+	case .Start_Tag, .Self_Closing:
+		if duplicate_attr != "" {
+			check.problem = fmt.aprintf(
+				"%s: <%s> sets %s twice; keep one",
+				html_where(check.source, at),
+				tag,
+				duplicate_attr,
 			)
 			return
 		}
-		if tok.type == .Self_Closing do return
-		append(&c.open, len(c.written) - 1)
+
+		parent := "the frame"
+		if len(check.open) > 0 {
+			parent_index := check.open[len(check.open) - 1]
+			parent = fmt.aprintf("<%s>", check.written[parent_index].tag)
+		}
+
+		written := Written_Element {
+			tag    = tag,
+			parent = parent,
+			depth  = len(check.open),
+			at     = {at, end, end, end},
+		}
+		append(&check.written, written)
+
+		if html_is_void(tag) {
+			return
+		}
+
+		is_self_closing := current_token.type == .Self_Closing
+		may_close_itself := in_foreign || tag == "svg" || tag == "math"
+		if is_self_closing && !may_close_itself {
+			check.problem = fmt.aprintf(
+				"%s: <%s/> does not close itself in HTML; write <%s></%s>",
+				html_where(check.source, at),
+				tag,
+				tag,
+				tag,
+			)
+			return
+		}
+		if is_self_closing {
+			return
+		}
+
+		append(&check.open, len(check.written) - 1)
 
 	case .End_Tag:
-		if html_is_void(tok.data) {
-			c.problem = fmt.aprintf(
+		if html_is_void(tag) {
+			check.problem = fmt.aprintf(
 				"%s: </%s> closes nothing: <%s> has no end tag",
-				html_where(c.src, at),
-				tok.data,
-				tok.data,
+				html_where(check.source, at),
+				tag,
+				tag,
 			)
 			return
 		}
-		if len(c.open) == 0 {
-			c.problem = fmt.aprintf(
+		if len(check.open) == 0 {
+			check.problem = fmt.aprintf(
 				"%s: </%s> closes nothing: no <%s> is open",
-				html_where(c.src, at),
-				tok.data,
-				tok.data,
+				html_where(check.source, at),
+				tag,
+				tag,
 			)
 			return
 		}
-		last := &c.written[c.open[len(c.open) - 1]]
-		if strings.equal_fold(last.tag, tok.data) {
-			last.src.close_start, last.src.end = at, end
-			resize(&c.open, len(c.open) - 1)
+
+		last_open_index := check.open[len(check.open) - 1]
+		last := &check.written[last_open_index]
+		if strings.equal_fold(last.tag, tag) {
+			last.at.close_start = at
+			last.at.end = end
+			resize(&check.open, len(check.open) - 1)
 			return
 		}
-		for o in c.open {
-			if strings.equal_fold(c.written[o].tag, tok.data) {
-				c.problem = fmt.aprintf(
+
+		for open_index in check.open {
+			if strings.equal_fold(check.written[open_index].tag, tag) {
+				check.problem = fmt.aprintf(
 					"%s: </%s> comes while <%s> (%s) is still open; close the <%s> first",
-					html_where(c.src, at),
-					tok.data,
+					html_where(check.source, at),
+					tag,
 					last.tag,
-					html_where(c.src, last.src.start),
+					html_where(check.source, last.at.start),
 					last.tag,
 				)
 				return
 			}
 		}
-		c.problem = fmt.aprintf("%s: </%s> closes nothing: no <%s> is open", html_where(c.src, at), tok.data, tok.data)
+
+		check.problem = fmt.aprintf(
+			"%s: </%s> closes nothing: no <%s> is open",
+			html_where(check.source, at),
+			tag,
+			tag,
+		)
 	}
 }
 
 @(private = "file")
-check_end :: proc(c: ^Html_Check, nodes: []^Html_Node) -> string {
-	if c.problem != "" do return c.problem
-	if len(c.open) > 0 {
-		o := c.written[c.open[len(c.open) - 1]]
-		return fmt.aprintf("%s: <%s> is never closed; add </%s>", html_where(c.src, o.src.start), o.tag, o.tag)
+check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
+	if check.problem != "" {
+		return check.problem
+	}
+
+	if len(check.open) > 0 {
+		unclosed_index := check.open[len(check.open) - 1]
+		unclosed := check.written[unclosed_index]
+		return fmt.aprintf(
+			"%s: <%s> is never closed; add </%s>",
+			html_where(check.source, unclosed.at.start),
+			unclosed.tag,
+			unclosed.tag,
+		)
 	}
 
 	Built :: struct {
 		node:  ^Html_Node,
 		depth: int,
 	}
-	built: [dynamic]Built
-	walk :: proc(built: ^[dynamic]Built, n: ^Html_Node, depth: int) {
-		if n.type != .Element do return
-		append(built, Built{n, depth})
-		for k := n.first_child; k != nil; k = k.next_sibling do walk(built, k, depth + 1)
-	}
-	for n in nodes do walk(&built, n, 0)
 
-	for w, i in c.written {
-		if i < len(built) && strings.equal_fold(built[i].node.data, w.tag) && built[i].depth == w.depth {
-			built[i].node.src = w.src
+	collect_elements :: proc(built: ^[dynamic]Built, node: ^Html_Node, depth: int) {
+		if node.type != .Element {
+			return
+		}
+
+		append(built, Built{node, depth})
+		for child := node.first_child; child != nil; child = child.next_sibling {
+			collect_elements(built, child, depth + 1)
+		}
+	}
+
+	built: [dynamic]Built
+	for node in nodes {
+		collect_elements(&built, node, 0)
+	}
+
+	for written, i in check.written {
+		built_matches :=
+			i < len(built) && strings.equal_fold(built[i].node.data, written.tag) && built[i].depth == written.depth
+		if built_matches {
+			built[i].node.at = written.at
 			continue
 		}
+
 		return fmt.aprintf(
 			"%s: <%s> can't go in %s here: an HTML parser would move or close elements around it, so the result would not be what is written. Restructure it, such as a <div> in place of a <p> or <a> that holds blocks",
-			html_where(c.src, w.src.start),
-			w.tag,
-			w.parent,
+			html_where(check.source, written.at.start),
+			written.tag,
+			written.parent,
 		)
 	}
-	if len(built) > len(c.written) {
-		return fmt.aprintf(
-			"the HTML parser added <%s>, which is not written; write the full structure",
-			built[len(c.written)].node.data,
-		)
+
+	if len(built) > len(check.written) {
+		added := built[len(check.written)].node
+		return fmt.aprintf("the HTML parser added <%s>, which is not written; write the full structure", added.data)
 	}
+
 	return ""
 }
 
 
 html_where :: proc(src: string, at: int) -> string {
-	line, col := 1, 1
-	for r, i in src {
-		if i >= at do break
-		if r == '\n' {
+	line := 1
+	column := 1
+	for char, i in src {
+		if i >= at {
+			break
+		}
+
+		if char == '\n' {
 			line += 1
-			col = 1
+			column = 1
 		} else {
-			col += 1
+			column += 1
 		}
 	}
-	return fmt.aprintf("line %d, col %d", line, col)
+
+	return fmt.aprintf("line %d, col %d", line, column)
 }
 
 // Rendering.
@@ -2071,58 +2594,71 @@ HTML_VOID := [?]string {
 }
 
 html_is_void :: proc(tag: string) -> bool {
-	for v in HTML_VOID do if v == tag do return true
+	for void_tag in HTML_VOID {
+		if void_tag == tag {
+			return true
+		}
+	}
+
 	return false
 }
 
-html_escape :: proc(b: ^strings.Builder, s: string) {
-	for i in 0 ..< len(s) {
-		switch s[i] {
+html_escape :: proc(builder: ^strings.Builder, text: string) {
+	for i in 0 ..< len(text) {
+		switch text[i] {
 		case '&':
-			strings.write_string(b, "&amp;")
+			strings.write_string(builder, "&amp;")
 		case '\'':
-			strings.write_string(b, "&#39;")
+			strings.write_string(builder, "&#39;")
 		case '<':
-			strings.write_string(b, "&lt;")
+			strings.write_string(builder, "&lt;")
 		case '>':
-			strings.write_string(b, "&gt;")
+			strings.write_string(builder, "&gt;")
 		case '"':
-			strings.write_string(b, "&#34;")
+			strings.write_string(builder, "&#34;")
 		case '\r':
-			strings.write_string(b, "&#13;")
+			strings.write_string(builder, "&#13;")
 		case:
-			strings.write_byte(b, s[i])
+			strings.write_byte(builder, text[i])
 		}
 	}
 }
 
 @(private = "file")
-escape_comment :: proc(b: ^strings.Builder, s: string) {
-	for j in 0 ..< len(s) {
-		switch s[j] {
+escape_comment :: proc(builder: ^strings.Builder, text: string) {
+	for i in 0 ..< len(text) {
+		switch text[i] {
 		case '&':
-			strings.write_string(b, "&amp;")
+			strings.write_string(builder, "&amp;")
 		case '>':
-			if j > 0 && s[j - 1] != '!' && s[j - 1] != '-' {
-				strings.write_byte(b, '>')
+			if i > 0 && text[i - 1] != '!' && text[i - 1] != '-' {
+				strings.write_byte(builder, '>')
 			} else {
-				strings.write_string(b, "&gt;")
+				strings.write_string(builder, "&gt;")
 			}
 
 		case:
-			strings.write_byte(b, s[j])
+			strings.write_byte(builder, text[i])
 		}
 	}
 }
 
 @(private = "file")
-child_text_literal :: proc(n: ^Html_Node) -> bool {
-	if n.namespace != "" do return false
-	if !slice.contains([]string{"iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "xmp"}, n.data) do return false
+child_text_literal :: proc(node: ^Html_Node) -> bool {
+	if node.namespace != "" {
+		return false
+	}
 
-	for a := n.parent; a != nil; a = a.parent {
-		if a.namespace != "" {
-			if !html_integration_point(a) do return false
+	raw_text_tags := []string{"iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "xmp"}
+	if !slice.contains(raw_text_tags, node.data) {
+		return false
+	}
+
+	for ancestor := node.parent; ancestor != nil; ancestor = ancestor.parent {
+		if ancestor.namespace != "" {
+			if !html_integration_point(ancestor) {
+				return false
+			}
 			break
 		}
 	}
@@ -2130,29 +2666,29 @@ child_text_literal :: proc(n: ^Html_Node) -> bool {
 	return true
 }
 
-// html_render writes n as x/net/html's Render does.
-html_render :: proc(b: ^strings.Builder, n: ^Html_Node) -> string {
+// html_render writes node as x/net/html's Render does.
+html_render :: proc(builder: ^strings.Builder, node: ^Html_Node) -> string {
 	stop: bool
-	return render1(b, n, &stop)
+	return render_node(builder, node, &stop)
 }
 
-// render1 sets stop after a <plaintext>, which ends the output.
+// render_node sets stop after a <plaintext>, which ends the output.
 @(private = "file")
-render1 :: proc(b: ^strings.Builder, n: ^Html_Node, stop: ^bool) -> string {
-	switch n.type {
+render_node :: proc(builder: ^strings.Builder, node: ^Html_Node, stop: ^bool) -> string {
+	switch node.type {
 	case .Text:
-		html_escape(b, n.data)
+		html_escape(builder, node.data)
 		return ""
 	case .Comment:
-		strings.write_string(b, "<!--")
-		escape_comment(b, n.data)
-		strings.write_string(b, "-->")
+		strings.write_string(builder, "<!--")
+		escape_comment(builder, node.data)
+		strings.write_string(builder, "-->")
 		return ""
 
 	case .Doctype:
-		strings.write_string(b, "<!DOCTYPE ")
-		html_escape(b, n.data)
-		strings.write_byte(b, '>')
+		strings.write_string(builder, "<!DOCTYPE ")
+		html_escape(builder, node.data)
+		strings.write_byte(builder, '>')
 		return ""
 
 	case .Marker:
@@ -2160,55 +2696,62 @@ render1 :: proc(b: ^strings.Builder, n: ^Html_Node, stop: ^bool) -> string {
 	case .Element:
 	}
 
-	strings.write_byte(b, '<')
-	strings.write_string(b, n.data)
+	strings.write_byte(builder, '<')
+	strings.write_string(builder, node.data)
 
-	for a in n.attrs {
-		strings.write_byte(b, ' ')
-		if a.namespace != "" {
-			strings.write_string(b, a.namespace)
-			strings.write_byte(b, ':')
+	for attr in node.attrs {
+		strings.write_byte(builder, ' ')
+		if attr.namespace != "" {
+			strings.write_string(builder, attr.namespace)
+			strings.write_byte(builder, ':')
 		}
-		strings.write_string(b, a.key)
-		strings.write_string(b, `="`)
-		html_escape(b, a.val)
-		strings.write_byte(b, '"')
+		strings.write_string(builder, attr.key)
+		strings.write_string(builder, `="`)
+		html_escape(builder, attr.value)
+		strings.write_byte(builder, '"')
 	}
 
-	if html_is_void(n.data) {
-		if n.first_child != nil do return fmt.aprintf("html: void element <%s> has child nodes", n.data)
-		strings.write_string(b, "/>")
+	if html_is_void(node.data) {
+		if node.first_child != nil {
+			return fmt.aprintf("html: void element <%s> has child nodes", node.data)
+		}
+
+		strings.write_string(builder, "/>")
 		return ""
 	}
 
-	strings.write_byte(b, '>')
+	strings.write_byte(builder, '>')
 
-	if c := n.first_child;
-	   c != nil &&
-	   c.type == .Text &&
-	   strings.has_prefix(c.data, "\n") &&
-	   slice.contains([]string{"pre", "listing", "textarea"}, n.data) {
-		strings.write_byte(b, '\n')
+	first_child := node.first_child
+	starts_with_newline :=
+		first_child != nil && first_child.type == .Text && strings.has_prefix(first_child.data, "\n")
+	if starts_with_newline && slice.contains([]string{"pre", "listing", "textarea"}, node.data) {
+		strings.write_byte(builder, '\n')
 	}
 
-	literal := child_text_literal(n)
+	literal := child_text_literal(node)
 
-	for c := n.first_child; c != nil; c = c.next_sibling {
-		if literal && c.type == .Text {
-			strings.write_string(b, c.data)
+	for child := node.first_child; child != nil; child = child.next_sibling {
+		if literal && child.type == .Text {
+			strings.write_string(builder, child.data)
 		} else {
-			if err := render1(b, c, stop); err != "" do return err
-			if stop^ do return ""
+			if err := render_node(builder, child, stop); err != "" {
+				return err
+			}
+			if stop^ {
+				return ""
+			}
 		}
 	}
 
-	if literal && n.data == "plaintext" {
+	if literal && node.data == "plaintext" {
 		stop^ = true
 		return ""
 	}
 
-	strings.write_string(b, "</")
-	strings.write_string(b, n.data)
-	strings.write_byte(b, '>')
+	strings.write_string(builder, "</")
+	strings.write_string(builder, node.data)
+	strings.write_byte(builder, '>')
+
 	return ""
 }

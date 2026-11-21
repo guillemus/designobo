@@ -8,635 +8,944 @@ import "core:strings"
 INF :: f32(1e9)
 
 @(private)
-pad_l :: #force_inline proc(p: Pad) -> f32 {return p.x + p.left}
-@(private)
-pad_r :: #force_inline proc(p: Pad) -> f32 {return p.x + p.right}
-@(private)
-pad_t :: #force_inline proc(p: Pad) -> f32 {return p.y + p.top}
-@(private)
-pad_b :: #force_inline proc(p: Pad) -> f32 {return p.y + p.bottom}
+SIZE_EPSILON :: 0.01
 
 @(private)
-size_axis :: proc(s: Size, v, mn: f32) -> (f32, f32) {
-	hi := s.max > 0 ? s.max : INF
-	switch s.kind {
+WINDOW_MARGIN :: 8
+
+@(private)
+pad_left :: #force_inline proc(padding: Pad) -> f32 {
+	return padding.x + padding.left
+}
+
+@(private)
+pad_right :: #force_inline proc(padding: Pad) -> f32 {
+	return padding.x + padding.right
+}
+
+@(private)
+pad_top :: #force_inline proc(padding: Pad) -> f32 {
+	return padding.y + padding.top
+}
+
+@(private)
+pad_bottom :: #force_inline proc(padding: Pad) -> f32 {
+	return padding.y + padding.bottom
+}
+
+@(private)
+size_axis :: proc(size: Size, value, min_value: f32) -> (f32, f32) {
+	upper := INF
+	if size.max > 0 {
+		upper = size.max
+	}
+
+	switch size.kind {
 	case .Fixed:
-		return s.value, s.value
+		return size.value, size.value
 	case .Percent:
 		return 0, 0
 	case .Fit, .Grow:
-		return clamp(v, s.min, hi), clamp(mn, s.min, hi)
+		return clamp(value, size.min, upper), clamp(min_value, size.min, upper)
 	}
-	return v, mn
+	return value, min_value
 }
 
 @(private)
-floating :: #force_inline proc(n: ^Node) -> bool {
-	return n.e.float.to != .None
+floating :: #force_inline proc(node: ^Node) -> bool {
+	return node.el.float.to != .None
 }
 
 @(private)
-fit_box :: proc(i: i32) {
-	n := &frame.nodes[i]
-	is_row := n.e.dir == .Row
-	cw, ch, mw, mh: f32
-	k: i32
-	for c := n.first; c >= 0; c = frame.nodes[c].next {
-		ch_ := &frame.nodes[c]
-		if floating(ch_) do continue
+fit_box :: proc(node_idx: i32) {
+	node := &tick.nodes[node_idx]
+	is_row := node.el.dir == .Row
+
+	content_w, content_h, min_w, min_h: f32
+	child_count: i32
+	for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		child := &tick.nodes[child_idx]
+		if floating(child) {
+			continue
+		}
+
 		if is_row {
-			cw += ch_.w
-			mw = n.e.wrap ? max(mw, ch_.min_w) : mw + ch_.min_w
-			ch = max(ch, ch_.h)
-			mh = max(mh, ch_.min_h)
+			content_w += child.w
+			if node.el.wrap {
+				min_w = max(min_w, child.min_w)
+			} else {
+				min_w += child.min_w
+			}
+			content_h = max(content_h, child.h)
+			min_h = max(min_h, child.min_h)
 		} else {
-			ch += ch_.h
-			mh += ch_.min_h
-			cw = max(cw, ch_.w)
-			mw = max(mw, ch_.min_w)
+			content_h += child.h
+			min_h += child.min_h
+			content_w = max(content_w, child.w)
+			min_w = max(min_w, child.min_w)
 		}
-		k += 1
+		child_count += 1
 	}
-	gaps := f32(max(k - 1, 0)) * n.e.gap
+
+	gaps := f32(max(child_count - 1, 0)) * node.el.gap
 	if is_row {
-		cw += gaps
-		if !n.e.wrap do mw += gaps
+		content_w += gaps
+		if !node.el.wrap {
+			min_w += gaps
+		}
 	} else {
-		ch += gaps
-		mh += gaps
+		content_h += gaps
+		min_h += gaps
 	}
-	n.count = k
-	px := pad_l(n.e.padding) + pad_r(n.e.padding)
-	py := pad_t(n.e.padding) + pad_b(n.e.padding)
-	n.w = cw + px
-	n.h = ch + py
-	n.min_w = mw + px
-	n.min_h = (n.e.scroll ? 0 : mh) + py
-	n.w, n.min_w = size_axis(n.e.width, n.w, n.min_w)
-	n.h, n.min_h = size_axis(n.e.height, n.h, n.min_h)
+	node.count = child_count
+
+	padding_x := pad_left(node.el.padding) + pad_right(node.el.padding)
+	padding_y := pad_top(node.el.padding) + pad_bottom(node.el.padding)
+	content_min_h := min_h
+	if node.el.scroll {
+		content_min_h = 0
+	}
+
+	node.w = content_w + padding_x
+	node.h = content_h + padding_y
+	node.min_w = min_w + padding_x
+	node.min_h = content_min_h + padding_y
+	node.w, node.min_w = size_axis(node.el.width, node.w, node.min_w)
+	node.h, node.min_h = size_axis(node.el.height, node.h, node.min_h)
 }
 
 @(private)
-dim :: #force_inline proc(n: ^Node, axis: int) -> ^f32 {
-	return axis == 0 ? &n.w : &n.h
+axis_size :: #force_inline proc(node: ^Node, axis: int) -> ^f32 {
+	if axis == 0 {
+		return &node.w
+	}
+	return &node.h
 }
 
 @(private)
-min_dim :: #force_inline proc(n: ^Node, axis: int) -> f32 {
-	return axis == 0 ? n.min_w : n.min_h
+axis_min_size :: #force_inline proc(node: ^Node, axis: int) -> f32 {
+	if axis == 0 {
+		return node.min_w
+	}
+	return node.min_h
 }
 
 @(private)
-sizing :: #force_inline proc(n: ^Node, axis: int) -> Size {
-	return axis == 0 ? n.e.width : n.e.height
+sizing :: #force_inline proc(node: ^Node, axis: int) -> Size {
+	if axis == 0 {
+		return node.el.width
+	}
+	return node.el.height
 }
 
 @(private)
-size_children :: proc(p: i32, axis: int) {
-	P := &frame.nodes[p]
-	if P.kind != .Box || P.first < 0 do return
-	is_row := P.e.dir == .Row
-	main := (axis == 0) == is_row
-	pad := axis == 0 ? pad_l(P.e.padding) + pad_r(P.e.padding) : pad_t(P.e.padding) + pad_b(P.e.padding)
-	inner := dim(P, axis)^ - pad
-	noshrink := axis == 1 && P.e.scroll
+size_children :: proc(parent_idx: i32, axis: int) {
+	parent := &tick.nodes[parent_idx]
+	if parent.kind != .Box || parent.first < 0 {
+		return
+	}
 
-	if P.e.wrap && is_row && axis == 0 {
-		for c := P.first; c >= 0; c = frame.nodes[c].next {
-			C := &frame.nodes[c]
-			if floating(C) do continue
-			s := C.e.width
-			if s.kind == .Percent do C.w = inner * s.value
-			C.w = max(min(C.w, inner), C.min_w if s.kind == .Fixed else s.min)
+	is_row := parent.el.dir == .Row
+	is_main_axis := (axis == 0) == is_row
+	padding_total := pad_top(parent.el.padding) + pad_bottom(parent.el.padding)
+	if axis == 0 {
+		padding_total = pad_left(parent.el.padding) + pad_right(parent.el.padding)
+	}
+	inner := axis_size(parent, axis)^ - padding_total
+	no_shrink := axis == 1 && parent.el.scroll
+
+	if parent.el.wrap && is_row && axis == 0 {
+		for child_idx := parent.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			child := &tick.nodes[child_idx]
+			if floating(child) {
+				continue
+			}
+
+			width := child.el.width
+			if width.kind == .Percent {
+				child.w = inner * width.value
+			}
+
+			min_width := width.min
+			if width.kind == .Fixed {
+				min_width = child.min_w
+			}
+			child.w = max(min(child.w, inner), min_width)
 		}
 		return
 	}
 
-	if !main {
-		for c := P.first; c >= 0; c = frame.nodes[c].next {
-			C := &frame.nodes[c]
-			if floating(C) do continue
-			s := sizing(C, axis)
-			d := dim(C, axis)
-			if s.kind == .Percent do d^ = inner * s.value
-			hi := inner
-			if noshrink do hi = max(hi, d^)
-			if s.kind == .Grow do d^ = min(hi, s.max > 0 ? s.max : INF)
-			d^ = max(s.min, min(d^, hi))
+	if !is_main_axis {
+		for child_idx := parent.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			child := &tick.nodes[child_idx]
+			if floating(child) {
+				continue
+			}
+
+			child_sizing := sizing(child, axis)
+			child_size := axis_size(child, axis)
+			if child_sizing.kind == .Percent {
+				child_size^ = inner * child_sizing.value
+			}
+
+			limit := inner
+			if no_shrink {
+				limit = max(limit, child_size^)
+			}
+
+			if child_sizing.kind == .Grow {
+				grow_max := INF
+				if child_sizing.max > 0 {
+					grow_max = child_sizing.max
+				}
+				child_size^ = min(limit, grow_max)
+			}
+			child_size^ = max(child_sizing.min, min(child_size^, limit))
 		}
 		return
 	}
 
-	gaps := f32(max(P.count - 1, 0)) * P.e.gap
+	gaps := f32(max(parent.count - 1, 0)) * parent.el.gap
 	content := gaps
-	for c := P.first; c >= 0; c = frame.nodes[c].next {
-		C := &frame.nodes[c]
-		if floating(C) do continue
-		s := sizing(C, axis)
-		if s.kind == .Percent do dim(C, axis)^ = (inner - gaps) * s.value
-		content += dim(C, axis)^
+	for child_idx := parent.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		child := &tick.nodes[child_idx]
+		if floating(child) {
+			continue
+		}
+
+		child_sizing := sizing(child, axis)
+		if child_sizing.kind == .Percent {
+			axis_size(child, axis)^ = (inner - gaps) * child_sizing.value
+		}
+		content += axis_size(child, axis)^
 	}
 	remaining := inner - content
 
-	if remaining < -0.01 && !noshrink {
-		list := make([dynamic]i32, 0, P.count, context.temp_allocator)
-		for c := P.first; c >= 0; c = frame.nodes[c].next {
-			C := &frame.nodes[c]
-			k := sizing(C, axis).kind
-			if floating(C) || k == .Fixed || k == .Percent do continue
-			if dim(C, axis)^ > min_dim(C, axis) + 0.01 do append(&list, c)
+	if remaining < -SIZE_EPSILON && !no_shrink {
+		shrinkable := make([dynamic]i32, 0, parent.count, context.temp_allocator)
+		for child_idx := parent.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			child := &tick.nodes[child_idx]
+			kind := sizing(child, axis).kind
+			if floating(child) || kind == .Fixed || kind == .Percent {
+				continue
+			}
+
+			if axis_size(child, axis)^ > axis_min_size(child, axis) + SIZE_EPSILON {
+				append(&shrinkable, child_idx)
+			}
 		}
-		for remaining < -0.01 && len(list) > 0 {
+
+		for remaining < -SIZE_EPSILON && len(shrinkable) > 0 {
 			largest, second: f32
-			add := remaining
-			for c in list {
-				s := dim(&frame.nodes[c], axis)^
-				if abs(s - largest) < 0.01 do continue
-				if s > largest {
+			step := remaining
+			for child_idx in shrinkable {
+				size := axis_size(&tick.nodes[child_idx], axis)^
+				if abs(size - largest) < SIZE_EPSILON {
+					continue
+				}
+
+				if size > largest {
 					second = largest
-					largest = s
+					largest = size
 				}
-				if s < largest {
-					second = max(second, s)
-					add = second - largest
+				if size < largest {
+					second = max(second, size)
+					step = second - largest
 				}
 			}
-			n := 0
-			for c in list do if abs(dim(&frame.nodes[c], axis)^ - largest) < 0.01 do n += 1
-			add = max(add, remaining / f32(n))
-			for j := len(list) - 1; j >= 0; j -= 1 {
-				C := &frame.nodes[list[j]]
-				d := dim(C, axis)
-				if abs(d^ - largest) >= 0.01 do continue
-				prev := d^
-				d^ += add
-				if d^ <= min_dim(C, axis) {
-					d^ = min_dim(C, axis)
-					unordered_remove(&list, j)
+
+			largest_count := 0
+			for child_idx in shrinkable {
+				size := axis_size(&tick.nodes[child_idx], axis)^
+				if abs(size - largest) < SIZE_EPSILON {
+					largest_count += 1
 				}
-				remaining -= d^ - prev
+			}
+			step = max(step, remaining / f32(largest_count))
+
+			for j := len(shrinkable) - 1; j >= 0; j -= 1 {
+				child := &tick.nodes[shrinkable[j]]
+				child_size := axis_size(child, axis)
+				if abs(child_size^ - largest) >= SIZE_EPSILON {
+					continue
+				}
+
+				before := child_size^
+				child_size^ += step
+				if child_size^ <= axis_min_size(child, axis) {
+					child_size^ = axis_min_size(child, axis)
+					unordered_remove(&shrinkable, j)
+				}
+				remaining -= child_size^ - before
 			}
 		}
-	} else if remaining > 0.01 {
-		list := make([dynamic]i32, 0, P.count, context.temp_allocator)
-		for c := P.first; c >= 0; c = frame.nodes[c].next {
-			C := &frame.nodes[c]
-			if floating(C) || sizing(C, axis).kind != .Grow do continue
-			append(&list, c)
+	} else if remaining > SIZE_EPSILON {
+		growable := make([dynamic]i32, 0, parent.count, context.temp_allocator)
+		for child_idx := parent.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			child := &tick.nodes[child_idx]
+			if floating(child) || sizing(child, axis).kind != .Grow {
+				continue
+			}
+			append(&growable, child_idx)
 		}
-		for remaining > 0.01 && len(list) > 0 {
-			smallest, second := INF, INF
-			add := remaining
-			for c in list {
-				s := dim(&frame.nodes[c], axis)^
-				if abs(s - smallest) < 0.01 do continue
-				if s < smallest {
+
+		for remaining > SIZE_EPSILON && len(growable) > 0 {
+			smallest := INF
+			second := INF
+			step := remaining
+			for child_idx in growable {
+				size := axis_size(&tick.nodes[child_idx], axis)^
+				if abs(size - smallest) < SIZE_EPSILON {
+					continue
+				}
+
+				if size < smallest {
 					second = smallest
-					smallest = s
+					smallest = size
 				}
-				if s > smallest {
-					second = min(second, s)
-					add = second - smallest
+				if size > smallest {
+					second = min(second, size)
+					step = second - smallest
 				}
 			}
-			n := 0
-			for c in list do if abs(dim(&frame.nodes[c], axis)^ - smallest) < 0.01 do n += 1
-			add = min(add, remaining / f32(n))
-			for j := len(list) - 1; j >= 0; j -= 1 {
-				C := &frame.nodes[list[j]]
-				d := dim(C, axis)
-				if abs(d^ - smallest) >= 0.01 do continue
-				prev := d^
-				hi := sizing(C, axis).max
-				d^ += add
-				if hi > 0 && d^ >= hi {
-					d^ = hi
-					unordered_remove(&list, j)
+
+			smallest_count := 0
+			for child_idx in growable {
+				size := axis_size(&tick.nodes[child_idx], axis)^
+				if abs(size - smallest) < SIZE_EPSILON {
+					smallest_count += 1
 				}
-				remaining -= d^ - prev
+			}
+			step = min(step, remaining / f32(smallest_count))
+
+			for j := len(growable) - 1; j >= 0; j -= 1 {
+				child := &tick.nodes[growable[j]]
+				child_size := axis_size(child, axis)
+				if abs(child_size^ - smallest) >= SIZE_EPSILON {
+					continue
+				}
+
+				before := child_size^
+				grow_max := sizing(child, axis).max
+				child_size^ += step
+				if grow_max > 0 && child_size^ >= grow_max {
+					child_size^ = grow_max
+					unordered_remove(&growable, j)
+				}
+				remaining -= child_size^ - before
 			}
 		}
 	}
 }
 
 @(private)
-size_pass :: proc(i: i32, axis: int) {
-	size_children(i, axis)
-	for c := frame.nodes[i].first; c >= 0; c = frame.nodes[c].next {
-		if !floating(&frame.nodes[c]) do size_pass(c, axis)
-	}
-}
-
-@(private)
-wrap_lines_of :: proc(i: i32) -> (h: f32) {
-	n := &frame.nodes[i]
-	inner := n.w - pad_l(n.e.padding) - pad_r(n.e.padding)
-	x, lh: f32
-	lines := 0
-	for c := n.first; c >= 0; c = frame.nodes[c].next {
-		C := &frame.nodes[c]
-		if floating(C) do continue
-		if x > 0 && x + C.w > inner + 0.01 {
-			h += lh + n.e.line_gap
-			x, lh = 0, 0
+size_pass :: proc(node_idx: i32, axis: int) {
+	size_children(node_idx, axis)
+	for child_idx := tick.nodes[node_idx].first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		if !floating(&tick.nodes[child_idx]) {
+			size_pass(child_idx, axis)
 		}
-		if lines == 0 do lines = 1
-		x += C.w + n.e.gap
-		lh = max(lh, C.h)
 	}
-	return h + lh
 }
 
 @(private)
-heights :: proc(i: i32) {
-	n := &frame.nodes[i]
-	if n.kind == .Text {
-		text_wrap(n)
-		n.h, n.min_h = size_axis(n.e.height, n.h, n.h)
+wrap_lines_of :: proc(node_idx: i32) -> f32 {
+	node := &tick.nodes[node_idx]
+	inner := node.w - pad_left(node.el.padding) - pad_right(node.el.padding)
+
+	height, row_x, row_h: f32
+	for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		child := &tick.nodes[child_idx]
+		if floating(child) {
+			continue
+		}
+
+		if row_x > 0 && row_x + child.w > inner + SIZE_EPSILON {
+			height += row_h + node.el.line_gap
+			row_x = 0
+			row_h = 0
+		}
+		row_x += child.w + node.el.gap
+		row_h = max(row_h, child.h)
+	}
+
+	return height + row_h
+}
+
+@(private)
+heights :: proc(node_idx: i32) {
+	node := &tick.nodes[node_idx]
+	if node.kind == .Text {
+		text_wrap(node)
+		node.h, node.min_h = size_axis(node.el.height, node.h, node.h)
 		return
 	}
-	if n.kind != .Box || n.first < 0 do return
-	for c := n.first; c >= 0; c = frame.nodes[c].next {
-		if !floating(&frame.nodes[c]) do heights(c)
+	if node.kind != .Box || node.first < 0 {
+		return
 	}
-	n = &frame.nodes[i]
-	ch, mh: f32
-	if n.e.wrap && n.e.dir == .Row {
-		ch = wrap_lines_of(i)
-		mh = ch
+
+	for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		if !floating(&tick.nodes[child_idx]) {
+			heights(child_idx)
+		}
+	}
+
+	node = &tick.nodes[node_idx]
+	content_h, min_h: f32
+	if node.el.wrap && node.el.dir == .Row {
+		content_h = wrap_lines_of(node_idx)
+		min_h = content_h
 	} else {
-		k := 0
-		for c := n.first; c >= 0; c = frame.nodes[c].next {
-			C := &frame.nodes[c]
-			if floating(C) do continue
-			if n.e.dir == .Row {
-				ch = max(ch, C.h)
-				mh = max(mh, C.min_h)
-			} else {
-				ch += C.h
-				mh += C.min_h
+		child_count := 0
+		for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			child := &tick.nodes[child_idx]
+			if floating(child) {
+				continue
 			}
-			k += 1
+
+			if node.el.dir == .Row {
+				content_h = max(content_h, child.h)
+				min_h = max(min_h, child.min_h)
+			} else {
+				content_h += child.h
+				min_h += child.min_h
+			}
+			child_count += 1
 		}
-		if n.e.dir == .Column {
-			ch += f32(max(k - 1, 0)) * n.e.gap
-			mh += f32(max(k - 1, 0)) * n.e.gap
+
+		if node.el.dir == .Column {
+			gaps := f32(max(child_count - 1, 0)) * node.el.gap
+			content_h += gaps
+			min_h += gaps
 		}
 	}
-	py := pad_t(n.e.padding) + pad_b(n.e.padding)
-	n.content_h = ch + py
-	if n.e.scroll do mh = 0
-	n.h, n.min_h = size_axis(n.e.height, ch + py, mh + py)
+
+	padding_y := pad_top(node.el.padding) + pad_bottom(node.el.padding)
+	node.content_h = content_h + padding_y
+	if node.el.scroll {
+		min_h = 0
+	}
+	node.h, node.min_h = size_axis(node.el.height, content_h + padding_y, min_h + padding_y)
 }
 
 @(private)
-anchor_at :: proc(a: Rect, k: Anchor) -> [2]f32 {
-	fx, fy: f32
-	switch k {
+anchor_at :: proc(area: Rect, anchor: Anchor) -> [2]f32 {
+	fraction_x, fraction_y: f32
+	switch anchor {
 	case .Top_Left:
 	case .Top:
-		fx = 0.5
+		fraction_x = 0.5
 	case .Top_Right:
-		fx = 1
+		fraction_x = 1
 	case .Left:
-		fy = 0.5
+		fraction_y = 0.5
 	case .Center:
-		fx, fy = 0.5, 0.5
+		fraction_x = 0.5
+		fraction_y = 0.5
 	case .Right:
-		fx, fy = 1, 0.5
+		fraction_x = 1
+		fraction_y = 0.5
 	case .Bottom_Left:
-		fy = 1
+		fraction_y = 1
 	case .Bottom:
-		fx, fy = 0.5, 1
+		fraction_x = 0.5
+		fraction_y = 1
 	case .Bottom_Right:
-		fx, fy = 1, 1
+		fraction_x = 1
+		fraction_y = 1
 	}
-	return {a.x + a.w * fx, a.y + a.h * fy}
+	return {area.x + area.w * fraction_x, area.y + area.h * fraction_y}
 }
 
 @(private)
 window :: #force_inline proc() -> Rect {
-	return {0, 0, plat.w, plat.h}
+	return {0, 0, platform.state.w, platform.state.h}
 }
 
 @(private)
-root_size :: proc(i: i32, avail: Rect) {
-	n := &frame.nodes[i]
-	if n.e.width.kind == .Grow do n.w = clamp(avail.w, n.e.width.min, n.e.width.max > 0 ? n.e.width.max : INF)
-	if n.e.width.kind == .Percent do n.w = avail.w * n.e.width.value
-	if n.e.height.kind == .Grow do n.h = clamp(avail.h, n.e.height.min, n.e.height.max > 0 ? n.e.height.max : INF)
-	if n.e.height.kind == .Percent do n.h = avail.h * n.e.height.value
-	if n.kind == .Text && n.w > avail.w && n.e.width.kind != .Fixed do n.w = max(avail.w, n.min_w)
+root_size :: proc(node_idx: i32, avail: Rect) {
+	node := &tick.nodes[node_idx]
+	width := node.el.width
+	height := node.el.height
+
+	if width.kind == .Grow {
+		max_w := INF
+		if width.max > 0 {
+			max_w = width.max
+		}
+		node.w = clamp(avail.w, width.min, max_w)
+	}
+	if width.kind == .Percent {
+		node.w = avail.w * width.value
+	}
+
+	if height.kind == .Grow {
+		max_h := INF
+		if height.max > 0 {
+			max_h = height.max
+		}
+		node.h = clamp(avail.h, height.min, max_h)
+	}
+	if height.kind == .Percent {
+		node.h = avail.h * height.value
+	}
+
+	is_overflowing_text := node.kind == .Text && node.w > avail.w && width.kind != .Fixed
+	if is_overflowing_text {
+		node.w = max(avail.w, node.min_w)
+	}
 }
 
 @(private)
-layout_tree :: proc(i: i32, avail: Rect) {
-	root_size(i, avail)
-	size_pass(i, 0)
-	heights(i)
-	if frame.nodes[i].e.height.kind == .Grow || frame.nodes[i].e.height.kind == .Percent do root_size(i, avail)
-	size_pass(i, 1)
+layout_tree :: proc(node_idx: i32, avail: Rect) {
+	root_size(node_idx, avail)
+	size_pass(node_idx, 0)
+	heights(node_idx)
+
+	height_kind := tick.nodes[node_idx].el.height.kind
+	if height_kind == .Grow || height_kind == .Percent {
+		root_size(node_idx, avail)
+	}
+	size_pass(node_idx, 1)
 }
 
 @(private)
-process_root :: proc(i: i32) {
-	n := &frame.nodes[i]
-	win := window()
-	lo := 0
-	if floating(n) {
-		layout_tree(i, win)
-		place_float(i)
+process_root :: proc(root_idx: i32) {
+	root := &tick.nodes[root_idx]
+	window_rect := window()
+	if floating(root) {
+		layout_tree(root_idx, window_rect)
+		place_float(root_idx)
 	} else {
-		layout_tree(i, win)
-		place(i, n.x + n.e.offset.x, n.y + n.e.offset.y)
+		layout_tree(root_idx, window_rect)
+		place(root_idx, root.x + root.el.offset.x, root.y + root.el.offset.y)
 	}
 
-	for k := lo; k < len(frame.floats); k += 1 {
-		f := frame.floats[k]
-		layout_tree(f, win)
-		place_float(f)
+	for i := 0; i < len(tick.floats); i += 1 {
+		float_idx := tick.floats[i]
+		layout_tree(float_idx, window_rect)
+		place_float(float_idx)
 	}
 
-	queue_draw(i)
-	for k := lo; k < len(frame.floats); k += 1 do queue_draw(frame.floats[k])
-	clear(&frame.floats)
+	queue_draw(root_idx)
+	for i := 0; i < len(tick.floats); i += 1 {
+		queue_draw(tick.floats[i])
+	}
+	clear(&tick.floats)
 }
 
 @(private)
-queue_draw :: proc(i: i32) {
-	n := &frame.nodes[i]
-	if floating(n) && n.e.float.z > 0 {
-		append(&frame.deferred, Deferred{i, n.e.float.z})
+queue_draw :: proc(node_idx: i32) {
+	node := &tick.nodes[node_idx]
+	if floating(node) && node.el.float.z > 0 {
+		append(&tick.deferred, Deferred{node_idx, node.el.float.z})
 		return
 	}
+
 	clip := NO_CLIP
-	if floating(n) && n.e.float.clip && n.parent >= 0 do clip = clip_of(n.parent)
-	draw_tree(i, clip, -1)
-}
-
-@(private)
-clip_of :: proc(i: i32) -> Rect {
-	c := NO_CLIP
-	for p := i; p >= 0; p = frame.nodes[p].parent {
-		P := &frame.nodes[p]
-		if P.e.clip || P.e.scroll do c = intersect(c, {P.x, P.y, P.w, P.h})
-		if floating(P) do break
+	if floating(node) && node.el.float.clip && node.parent >= 0 {
+		clip = clip_of(node.parent)
 	}
-	return c
+	draw_tree(node_idx, clip, -1)
 }
 
 @(private)
-place_float :: proc(i: i32) {
-	n := &frame.nodes[i]
-	fl := n.e.float
+clip_of :: proc(node_idx: i32) -> Rect {
+	clip := NO_CLIP
+	for ancestor_idx := node_idx; ancestor_idx >= 0; ancestor_idx = tick.nodes[ancestor_idx].parent {
+		ancestor := &tick.nodes[ancestor_idx]
+		if ancestor.el.clip || ancestor.el.scroll {
+			ancestor_rect := Rect{ancestor.x, ancestor.y, ancestor.w, ancestor.h}
+			clip = intersect(clip, ancestor_rect)
+		}
+		if floating(ancestor) {
+			break
+		}
+	}
+	return clip
+}
+
+@(private)
+place_float :: proc(node_idx: i32) {
+	node := &tick.nodes[node_idx]
+	float_spec := node.el.float
+
 	target := window()
-	switch fl.to {
+	switch float_spec.to {
 	case .None, .Window:
 	case .Rect:
-		target = fl.rect
+		target = float_spec.rect
 	case .Parent:
-		if n.parent >= 0 {
-			P := &frame.nodes[n.parent]
-			target = {P.x, P.y, P.w, P.h}
+		if node.parent >= 0 {
+			parent := &tick.nodes[node.parent]
+			target = {parent.x, parent.y, parent.w, parent.h}
 		}
 	case .Element:
-		if a, ok := rect_of(fl.id); ok do target = a
+		if element_rect, ok := rect_of(float_spec.id); ok {
+			target = element_rect
+		}
 	}
-	at := anchor_at(target, fl.on)
-	self := anchor_at({0, 0, n.w, n.h}, fl.self)
-	x := at.x - self.x + fl.offset.x
-	y := at.y - self.y + fl.offset.y
-	if fl.clamp {
-		x = clamp(x, 8, max(plat.w - n.w - 8, 8))
-		y = clamp(y, 8, max(plat.h - n.h - 8, 8))
+
+	target_point := anchor_at(target, float_spec.on)
+	self_point := anchor_at({0, 0, node.w, node.h}, float_spec.self)
+	x := target_point.x - self_point.x + float_spec.offset.x
+	y := target_point.y - self_point.y + float_spec.offset.y
+	if float_spec.clamp {
+		x = clamp(x, WINDOW_MARGIN, max(platform.state.w - node.w - WINDOW_MARGIN, WINDOW_MARGIN))
+		y = clamp(y, WINDOW_MARGIN, max(platform.state.h - node.h - WINDOW_MARGIN, WINDOW_MARGIN))
 	}
-	place(i, x + n.e.offset.x, y + n.e.offset.y)
+
+	place(node_idx, x + node.el.offset.x, y + node.el.offset.y)
 }
 
 @(private)
-place :: proc(i: i32, x, y: f32) {
-	n := &frame.nodes[i]
-	n.x, n.y = x, y
-	frame.rects[n.id] = {x, y, n.w, n.h}
-	if n.kind != .Box || n.first < 0 do return
-
-	cx := x + pad_l(n.e.padding)
-	cy := y + pad_t(n.e.padding)
-	iw := n.w - pad_l(n.e.padding) - pad_r(n.e.padding)
-	ih := n.h - pad_t(n.e.padding) - pad_b(n.e.padding)
-	sy: f32
-	if n.e.scroll {
-		s := scroll_state(n.id)
-		s.content = n.content_h
-		s.view = {x, y, n.w, n.h}
-		top := max(s.content - n.h, 0)
-		s.y = clamp(s.y, 0, top)
-		s.to = clamp(s.to, 0, top)
-		d := dpr()
-		sy = math.round(s.y * d) / d
+place :: proc(node_idx: i32, x, y: f32) {
+	node := &tick.nodes[node_idx]
+	node.x = x
+	node.y = y
+	tick.rects[node.id] = {x, y, node.w, node.h}
+	if node.kind != .Box || node.first < 0 {
+		return
 	}
 
-	if n.e.wrap && n.e.dir == .Row {
-		lx, ly, lh: f32
-		start := n.first
-		for start >= 0 {
-			for start >= 0 && floating(&frame.nodes[start]) do start = frame.nodes[start].next
-			if start < 0 do break
-			lw: f32
-			lh = 0
-			end := start
-			k := 0
-			for c := start; c >= 0; c = frame.nodes[c].next {
-				C := &frame.nodes[c]
-				if floating(C) do continue
-				if k > 0 && lw + n.e.gap + C.w > iw + 0.01 do break
-				lw += (k > 0 ? n.e.gap : 0) + C.w
-				lh = max(lh, C.h)
-				k += 1
-				end = frame.nodes[c].next
+	content_x := x + pad_left(node.el.padding)
+	content_y := y + pad_top(node.el.padding)
+	inner_w := node.w - pad_left(node.el.padding) - pad_right(node.el.padding)
+	inner_h := node.h - pad_top(node.el.padding) - pad_bottom(node.el.padding)
+
+	scroll_offset: f32
+	if node.el.scroll {
+		scroll := scroll_state(node.id)
+		scroll.content = node.content_h
+		scroll.view = {x, y, node.w, node.h}
+		max_scroll := max(scroll.content - node.h, 0)
+		scroll.y = clamp(scroll.y, 0, max_scroll)
+		scroll.to = clamp(scroll.to, 0, max_scroll)
+		ratio := pixel_ratio()
+		scroll_offset = math.round(scroll.y * ratio) / ratio
+	}
+
+	if node.el.wrap && node.el.dir == .Row {
+		row_x, row_y, row_h: f32
+		row_start := node.first
+		for row_start >= 0 {
+			for row_start >= 0 && floating(&tick.nodes[row_start]) {
+				row_start = tick.nodes[row_start].next
 			}
-			extra := max(iw - lw, 0)
-			lx = 0
-			switch n.e.justify {
+			if row_start < 0 {
+				break
+			}
+
+			row_w: f32
+			row_h = 0
+			row_end := row_start
+			row_count := 0
+			for child_idx := row_start; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+				child := &tick.nodes[child_idx]
+				if floating(child) {
+					continue
+				}
+
+				overflows := row_count > 0 && row_w + node.el.gap + child.w > inner_w + SIZE_EPSILON
+				if overflows {
+					break
+				}
+
+				lead_gap: f32
+				if row_count > 0 {
+					lead_gap = node.el.gap
+				}
+				row_w += lead_gap + child.w
+				row_h = max(row_h, child.h)
+				row_count += 1
+				row_end = tick.nodes[child_idx].next
+			}
+
+			extra := max(inner_w - row_w, 0)
+			row_x = 0
+			switch node.el.justify {
 			case .Start, .Between:
 			case .Center:
-				lx = extra / 2
+				row_x = extra / 2
 			case .End:
-				lx = extra
+				row_x = extra
 			}
-			for c := start; c != end; c = frame.nodes[c].next {
-				C := &frame.nodes[c]
-				if floating(C) do continue
-				off: f32
-				switch n.e.align {
+
+			for child_idx := row_start; child_idx != row_end; child_idx = tick.nodes[child_idx].next {
+				child := &tick.nodes[child_idx]
+				if floating(child) {
+					continue
+				}
+
+				cross_offset: f32
+				switch node.el.align {
 				case .Start:
 				case .Center:
-					off = (lh - C.h) / 2
+					cross_offset = (row_h - child.h) / 2
 				case .End:
-					off = lh - C.h
+					cross_offset = row_h - child.h
 				}
-				place(c, cx + lx + C.e.offset.x, cy + ly + off - sy + C.e.offset.y)
-				lx += C.w + n.e.gap
+
+				child_x := content_x + row_x + child.el.offset.x
+				child_y := content_y + row_y + cross_offset - scroll_offset + child.el.offset.y
+				place(child_idx, child_x, child_y)
+				row_x += child.w + node.el.gap
 			}
-			ly += lh + n.e.line_gap
-			start = end
+
+			row_y += row_h + node.el.line_gap
+			row_start = row_end
 		}
 		return
 	}
 
-	is_row := n.e.dir == .Row
-	content := f32(max(n.count - 1, 0)) * n.e.gap
-	for c := n.first; c >= 0; c = frame.nodes[c].next {
-		C := &frame.nodes[c]
-		if !floating(C) do content += is_row ? C.w : C.h
+	is_row := node.el.dir == .Row
+	content := f32(max(node.count - 1, 0)) * node.el.gap
+	for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		child := &tick.nodes[child_idx]
+		if floating(child) {
+			continue
+		}
+
+		if is_row {
+			content += child.w
+		} else {
+			content += child.h
+		}
 	}
-	extra := max((is_row ? iw : ih) - content, 0)
-	gap := n.e.gap
-	pos: f32
-	switch n.e.justify {
+
+	main_size := inner_h
+	if is_row {
+		main_size = inner_w
+	}
+	extra := max(main_size - content, 0)
+
+	child_gap := node.el.gap
+	main_pos: f32
+	switch node.el.justify {
 	case .Start:
 	case .Center:
-		pos = extra / 2
+		main_pos = extra / 2
 	case .End:
-		pos = extra
+		main_pos = extra
 	case .Between:
-		if n.count > 1 do gap += extra / f32(n.count - 1)
+		if node.count > 1 {
+			child_gap += extra / f32(node.count - 1)
+		}
 	}
 
-	for c := n.first; c >= 0; c = frame.nodes[c].next {
-		C := &frame.nodes[c]
-		if floating(C) do continue
-		cross := is_row ? ih - C.h : iw - C.w
-		off: f32
-		switch n.e.align {
+	for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+		child := &tick.nodes[child_idx]
+		if floating(child) {
+			continue
+		}
+
+		cross := inner_w - child.w
+		if is_row {
+			cross = inner_h - child.h
+		}
+
+		cross_offset: f32
+		switch node.el.align {
 		case .Start:
 		case .Center:
-			off = cross / 2
+			cross_offset = cross / 2
 		case .End:
-			off = cross
+			cross_offset = cross
 		}
+
 		if is_row {
-			place(c, cx + pos + C.e.offset.x, cy + off - sy + C.e.offset.y)
-			pos += C.w + gap
+			child_x := content_x + main_pos + child.el.offset.x
+			child_y := content_y + cross_offset - scroll_offset + child.el.offset.y
+			place(child_idx, child_x, child_y)
+			main_pos += child.w + child_gap
 		} else {
-			place(c, cx + off + C.e.offset.x, cy + pos - sy + C.e.offset.y)
-			pos += C.h + gap
+			child_x := content_x + cross_offset + child.el.offset.x
+			child_y := content_y + main_pos - scroll_offset + child.el.offset.y
+			place(child_idx, child_x, child_y)
+			main_pos += child.h + child_gap
 		}
 	}
 }
 
 @(private)
-style_of :: proc(n: ^Node) -> Surface_Style {
-	s := surface_style(n.e.surface)
-	if n.e.fill.a > 0 do s.fill = n.e.fill
-	if n.e.line.a > 0 do s.line = n.e.line
-	if n.e.radius > 0 do s.radius = n.e.radius
-	if n.e.shadow.color.a > 0 do s.shadow = n.e.shadow
-	return s
+style_of :: proc(node: ^Node) -> Surface_Style {
+	style := surface_style(node.el.surface)
+	if node.el.fill.a > 0 {
+		style.fill = node.el.fill
+	}
+	if node.el.line.a > 0 {
+		style.line = node.el.line
+	}
+	if node.el.radius > 0 {
+		style.radius = node.el.radius
+	}
+	if node.el.shadow.color.a > 0 {
+		style.shadow = node.el.shadow
+	}
+	return style
 }
 
 @(private)
-draw_tree :: proc(i: i32, clip: Rect, hp: i32) {
-	n := &frame.nodes[i]
-	a := Rect{n.x, n.y, n.w, n.h}
-	vis := intersect(a, clip)
-	st := style_of(n)
+draw_tree :: proc(node_idx: i32, clip: Rect, parent_hit: i32) {
+	node := &tick.nodes[node_idx]
+	area := Rect{node.x, node.y, node.w, node.h}
+	visible := intersect(area, clip)
+	style := style_of(node)
 
-	if !n.e.passive {
-		if st.fill.a > 0 || st.line.a > 0 || n.e.block do n.flags += {.Capture}
-		if n.e.scroll do n.flags += {.Scroll, .Capture}
-		if floating(n) do n.flags += {.Float}
+	if !node.el.passive {
+		if style.fill.a > 0 || style.line.a > 0 || node.el.block {
+			node.flags += {.Capture}
+		}
+		if node.el.scroll {
+			node.flags += {.Scroll, .Capture}
+		}
+		if floating(node) {
+			node.flags += {.Float}
+		}
 	}
 
-	hit := hp
-	if !n.e.passive && (n.flags != {} || n.e.cursor != .Default) {
-		hit = i32(len(frame.hits))
-		append(&frame.hits, Hit{n.id, hp, vis, n.flags, n.e.cursor})
+	hit_idx := parent_hit
+	wants_hit := node.flags != {} || node.el.cursor != .Default
+	if !node.el.passive && wants_hit {
+		hit_idx = i32(len(tick.hits))
+		new_hit := Hit {
+			id     = node.id,
+			parent = parent_hit,
+			rect   = visible,
+			flags  = node.flags,
+			cursor = node.el.cursor,
+		}
+		append(&tick.hits, new_hit)
 	}
-	if n.e.role != "" && vis.w >= 1 && vis.h >= 1 {
-		append(
-			&frame.targets,
-			Target{n.id, vis, n.e.role, strings.clone(n.e.label, platform.swap_alloc(&frame.labels)), len(frame.hits)},
-		)
+
+	if node.el.role != "" && visible.w >= 1 && visible.h >= 1 {
+		target_label := strings.clone(node.el.label, platform.swap_alloc(&tick.labels))
+		target := Target {
+			id    = node.id,
+			rect  = visible,
+			role  = node.el.role,
+			label = target_label,
+			layer = len(tick.hits),
+		}
+		append(&tick.targets, target)
 	}
-	if n.e.drag_window {
-		for &d in plat.drag {
-			if d.w == 0 {
-				d = a
+
+	if node.el.drag_window {
+		for &drag_rect in platform.state.drag {
+			if drag_rect.w == 0 {
+				drag_rect = area
 				break
 			}
 		}
 	}
 
-	if vis.w <= 0 || vis.h <= 0 {
-		if n.kind != .Box || n.e.clip || n.e.scroll do return
+	if visible.w <= 0 || visible.h <= 0 {
+		if node.kind != .Box || node.el.clip || node.el.scroll {
+			return
+		}
 	}
 
 	paint_clip = clip
-	if st.shadow.color.a > 0 do paint_shadow(a, st.shadow, st.radius)
-	if st.fill.a > 0 do paint_rect(a, st.fill, st.radius)
-	if n.e.bg != nil {
-		n.e.bg(a, n.e.bg_data)
-		n = &frame.nodes[i]
+	if style.shadow.color.a > 0 {
+		paint_shadow(area, style.shadow, style.radius)
+	}
+	if style.fill.a > 0 {
+		paint_rect(area, style.fill, style.radius)
+	}
+	if node.el.background != nil {
+		node.el.background(area, node.el.background_data)
+		node = &tick.nodes[node_idx]
 		paint_clip = clip
 	}
 
-	switch n.kind {
+	switch node.kind {
 	case .Box:
 	case .Text:
-		text_draw(n)
-		if .Selectable in n.flags do text_info(n)
+		text_draw(node)
+		if .Selectable in node.flags {
+			text_info(node)
+		}
 	case .Icon:
-		paint_icon(n.icon, a, n.color)
+		paint_icon(node.icon, area, node.color)
 	case .Custom:
-		if n.draw != nil do n.draw(a, n.data)
+		if node.draw != nil {
+			node.draw(area, node.data)
+		}
 	}
 
-	if n.first >= 0 {
-		cc := clip
-		if n.e.clip || n.e.scroll do cc = intersect(clip, a)
-		for c := n.first; c >= 0; c = frame.nodes[c].next {
-			if !floating(&frame.nodes[c]) do draw_tree(c, cc, hit)
+	if node.first >= 0 {
+		child_clip := clip
+		if node.el.clip || node.el.scroll {
+			child_clip = intersect(clip, area)
 		}
-		n = &frame.nodes[i]
+
+		for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			if !floating(&tick.nodes[child_idx]) {
+				draw_tree(child_idx, child_clip, hit_idx)
+			}
+		}
+		node = &tick.nodes[node_idx]
 	}
 
 	paint_clip = clip
-	if st.line.a > 0 {
-		lw := n.e.line_w > 0 ? n.e.line_w : 1
-		if n.e.edges == {} {
-			if n.e.dashed do paint_dashed(a, st.line, st.radius, lw)
-			else do paint_stroke(a, st.line, st.radius, lw)
+	if style.line.a > 0 {
+		stroke_width: f32 = 1
+		if node.el.line_w > 0 {
+			stroke_width = node.el.line_w
+		}
+
+		if node.el.edges == {} {
+			if node.el.dashed {
+				paint_dashed(area, style.line, style.radius, stroke_width)
+			} else {
+				paint_stroke(area, style.line, style.radius, stroke_width)
+			}
 		} else {
-			px := 1 / dpr()
-			if .Top in n.e.edges do paint_rect({a.x, a.y, a.w, px}, st.line)
-			if .Bottom in n.e.edges do paint_rect({a.x, a.y + a.h - px, a.w, px}, st.line)
-			if .Left in n.e.edges do paint_rect({a.x, a.y, px, a.h}, st.line)
-			if .Right in n.e.edges do paint_rect({a.x + a.w - px, a.y, px, a.h}, st.line)
+			hairline := 1 / pixel_ratio()
+			if .Top in node.el.edges {
+				paint_rect({area.x, area.y, area.w, hairline}, style.line)
+			}
+			if .Bottom in node.el.edges {
+				paint_rect({area.x, area.y + area.h - hairline, area.w, hairline}, style.line)
+			}
+			if .Left in node.el.edges {
+				paint_rect({area.x, area.y, hairline, area.h}, style.line)
+			}
+			if .Right in node.el.edges {
+				paint_rect({area.x + area.w - hairline, area.y, hairline, area.h}, style.line)
+			}
 		}
 	}
 
-	if n.e.dividers.a > 0 && n.first >= 0 {
-		cc := clip
-		if n.e.clip || n.e.scroll do cc = intersect(clip, a)
-		paint_clip = cc
-		prev: ^Node
-		for c := n.first; c >= 0; c = frame.nodes[c].next {
-			C := &frame.nodes[c]
-			if floating(C) do continue
-			if prev != nil {
-				if n.e.dir == .Row {
-					x := (prev.x + prev.w + C.x) / 2
-					paint_vline(x, a.y, a.y + a.h, n.e.dividers)
+	if node.el.dividers.a > 0 && node.first >= 0 {
+		divider_clip := clip
+		if node.el.clip || node.el.scroll {
+			divider_clip = intersect(clip, area)
+		}
+		paint_clip = divider_clip
+
+		prev_child: ^Node
+		for child_idx := node.first; child_idx >= 0; child_idx = tick.nodes[child_idx].next {
+			child := &tick.nodes[child_idx]
+			if floating(child) {
+				continue
+			}
+
+			if prev_child != nil {
+				if node.el.dir == .Row {
+					divider_x := (prev_child.x + prev_child.w + child.x) / 2
+					paint_vline(divider_x, area.y, area.y + area.h, node.el.dividers)
 				} else {
-					y := (prev.y + prev.h + C.y) / 2
-					paint_hline(a.x, a.x + a.w, y, n.e.dividers)
+					divider_y := (prev_child.y + prev_child.h + child.y) / 2
+					paint_hline(area.x, area.x + area.w, divider_y, node.el.dividers)
 				}
 			}
-			prev = C
+			prev_child = child
 		}
 		paint_clip = clip
 	}
 
-	if n.e.scroll do scroll_bar_draw(n.id, a)
+	if node.el.scroll {
+		scroll_bar_draw(node.id, area)
+	}
 }

@@ -22,13 +22,13 @@ Shaped_Flag :: enum u8 {
 Shaped_Flags :: bit_set[Shaped_Flag;u8]
 
 Shaped_Glyph :: struct {
-	id:      u32, // glyph index in `font`
-	cluster: u32, // byte offset in the paragraph of the glyph's first codepoint
-	adv:     f32, // em
-	ox, oy:  f32, // em, oy up
-	font:    u16,
-	level:   u8, // bidi embedding level: even is left to right
-	flags:   Shaped_Flags,
+	id:                 u32, // glyph index in `font`
+	cluster:            u32, // byte offset in the paragraph of the glyph's first codepoint
+	advance:            f32, // em
+	offset_x, offset_y: f32, // em, offset_y up
+	font:               u16,
+	level:              u8, // bidi embedding level: even is left to right
+	flags:              Shaped_Flags,
 }
 
 // A paragraph's glyphs live in Shaper.pool.
@@ -52,20 +52,20 @@ Shape_Run :: struct {
 }
 
 Shaper :: struct {
-	buf:          Hb_Buffer,
+	buffer:       Hb_Buffer,
 	scripts:      rawptr, // SheenBidi script locator
 	cache:        map[u64]Shaped,
 	pool:         [dynamic]Shaped_Glyph,
 	// Scratch, per byte of the paragraph: BF_* bits of the character starting there, its bidi
 	// level, script and font.
-	bf:           [dynamic]u8,
+	char_flags:   [dynamic]u8,
 	levels:       [dynamic]u8,
 	script:       [dynamic]u32,
 	font:         [dynamic]i32,
-	brks:         [dynamic]u8,
+	breaks:       [dynamic]u8,
 	run:          [dynamic]Shaped_Glyph,
 	families:     [dynamic]int, // a span's fallback fonts, best first
-	feats:        [dynamic]Hb_Feature, // the paragraph's features, by byte range
+	features:     [dynamic]Hb_Feature, // the paragraph's features, by byte range
 	// Interned OpenType feature sets of text and spans; 0 is none.
 	feature_sets: [dynamic][]Hb_Feature,
 	feature_ids:  map[string]u16,
@@ -77,43 +77,46 @@ BF_HIDDEN :: 4 // no loaded font covers the character yet
 
 SHAPE_POOL_MAX :: 600_000 // glyphs; the cache restarts empty past this at the next frame
 
-shaper_init :: proc(sh: ^Shaper) {
-	sh.buf = hb_buffer_create()
-	sh.scripts = SBScriptLocatorCreate()
+shaper_init :: proc(shaper: ^Shaper) {
+	shaper.buffer = hb_buffer_create()
+	shaper.scripts = SBScriptLocatorCreate()
 
-	sh.cache = make(map[u64]Shaped, 1024, st.alloc)
-	sh.pool = make([dynamic]Shaped_Glyph, 0, 1 << 14, st.alloc)
+	shaper.cache = make(map[u64]Shaped, 1024, state.allocator)
+	shaper.pool = make([dynamic]Shaped_Glyph, 0, 1 << 14, state.allocator)
 
-	for arr in ([]^[dynamic]u8{&sh.bf, &sh.levels, &sh.brks}) {
-		arr^ = make([dynamic]u8, 0, 256, st.alloc)
+	byte_arrays := []^[dynamic]u8{&shaper.char_flags, &shaper.levels, &shaper.breaks}
+	for byte_array in byte_arrays {
+		byte_array^ = make([dynamic]u8, 0, 256, state.allocator)
 	}
 
-	sh.script = make([dynamic]u32, 0, 256, st.alloc)
-	sh.font = make([dynamic]i32, 0, 256, st.alloc)
-	sh.run = make([dynamic]Shaped_Glyph, 0, 256, st.alloc)
-	sh.families = make([dynamic]int, 0, 16, st.alloc)
-	sh.feats = make([dynamic]Hb_Feature, 0, 16, st.alloc)
-	sh.feature_sets = make([dynamic][]Hb_Feature, 0, 16, st.alloc)
-	append(&sh.feature_sets, nil)
-	sh.feature_ids = make(map[string]u16, 16, st.alloc)
+	shaper.script = make([dynamic]u32, 0, 256, state.allocator)
+	shaper.font = make([dynamic]i32, 0, 256, state.allocator)
+	shaper.run = make([dynamic]Shaped_Glyph, 0, 256, state.allocator)
+	shaper.families = make([dynamic]int, 0, 16, state.allocator)
+	shaper.features = make([dynamic]Hb_Feature, 0, 16, state.allocator)
+	shaper.feature_sets = make([dynamic][]Hb_Feature, 0, 16, state.allocator)
+	append(&shaper.feature_sets, nil)
+	shaper.feature_ids = make(map[string]u16, 16, state.allocator)
 }
 
 // Interns features as the document writes them, "tnum cv11=2 liga=0", for Node.features and
 // Span.features. Sets are few and never freed, so their ids can key the shape cache.
-feature_intern :: proc(s: string) -> u16 {
-	sh := &st.shaper
-	if s == "" {
-		return 0
-	}
-	if id, ok := sh.feature_ids[s]; ok {
-		return id
-	}
-	if len(sh.feature_sets) > int(max(u16)) {
+feature_intern :: proc(text: string) -> u16 {
+	shaper := &state.shaper
+	if text == "" {
 		return 0
 	}
 
-	set := make([dynamic]Hb_Feature, 0, 4, st.alloc)
-	rest := s
+	if id, ok := shaper.feature_ids[text]; ok {
+		return id
+	}
+
+	if len(shaper.feature_sets) > int(max(u16)) {
+		return 0
+	}
+
+	set := make([dynamic]Hb_Feature, 0, 4, state.allocator)
+	rest := text
 
 	for part in strings.fields_iterator(&rest) {
 		tag, _, value := strings.partition(part, "=")
@@ -121,186 +124,215 @@ feature_intern :: proc(s: string) -> u16 {
 			continue
 		}
 
-		v: u32 = 1
+		feature_value: u32 = 1
 		if value != "" {
-			n, ok := strconv.parse_uint(value, 10)
-			if !ok {
-				continue
-			}
-			v = u32(n)
+			parsed := strconv.parse_uint(value, 10) or_continue
+
+			feature_value = u32(parsed)
 		}
 
-		append(&set, Hb_Feature{hb_tag(tag), v, 0, max(u32)})
+		feature := Hb_Feature{hb_tag(tag), feature_value, 0, max(u32)}
+		append(&set, feature)
 	}
 
-	id := u16(len(sh.feature_sets))
-	append(&sh.feature_sets, set[:])
-	sh.feature_ids[strings.clone(s, st.alloc)] = id
+	id := u16(len(shaper.feature_sets))
+	append(&shaper.feature_sets, set[:])
+	shaper.feature_ids[strings.clone(text, state.allocator)] = id
 	return id
 }
 
 shape_cache_clear :: proc() {
-	clear(&st.shaper.cache)
-	clear(&st.shaper.pool)
+	clear(&state.shaper.cache)
+	clear(&state.shaper.pool)
 }
 
 shape_cache_trim :: proc() {
-	if len(st.shaper.pool) > SHAPE_POOL_MAX {
+	if len(state.shaper.pool) > SHAPE_POOL_MAX {
 		shape_cache_clear()
 	}
 }
 
-shaped_glyphs :: #force_inline proc(s: Shaped) -> []Shaped_Glyph {
-	return st.shaper.pool[s.first:][:s.count]
+shaped_glyphs :: #force_inline proc(shaped: Shaped) -> []Shaped_Glyph {
+	return state.shaper.pool[shaped.first:][:shaped.count]
 }
 
 @(private = "file")
-fnv :: #force_inline proc(h: u64, v: u64) -> u64 {
-	return (h ~ v) * 0x100000001b3
+FNV64_OFFSET_BASIS :: 0xcbf29ce484222325
+
+@(private = "file")
+FNV64_PRIME :: 0x100000001b3
+
+@(private = "file")
+fnv_mix :: #force_inline proc(hash: u64, value: u64) -> u64 {
+	return (hash ~ value) * FNV64_PRIME
 }
 
-shape_key :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir: Text_Dir) -> u64 {
-	h: u64 = 0xcbf29ce484222325
+shape_key :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, direction: Text_Dir) -> u64 {
+	hash: u64 = FNV64_OFFSET_BASIS
 
-	for b in transmute([]u8)text {
-		h = fnv(h, u64(b))
+	text_bytes := transmute([]u8)text
+	for text_byte in text_bytes {
+		hash = fnv_mix(hash, u64(text_byte))
 	}
 
-	for r in runs {
-		h = fnv(h, u64(r.from) << 32 | u64(r.font))
-		h = fnv(h, u64(r.features))
+	for run in runs {
+		hash = fnv_mix(hash, u64(run.from) << 32 | u64(run.font))
+		hash = fnv_mix(hash, u64(run.features))
 	}
 
-	return fnv(h, u64(dir) << 1 | u64(no_ligatures))
+	return fnv_mix(hash, u64(direction) << 1 | u64(no_ligatures))
 }
 
 // Shapes one paragraph. `runs` cover `text` from byte 0 to its end without gaps.
-shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir: Text_Dir) -> Shaped {
-	sh := &st.shaper
-	key := shape_key(text, runs, no_ligatures, dir)
-	if s, ok := sh.cache[key]; ok {
-		return s
+shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, direction: Text_Dir) -> Shaped {
+	shaper := &state.shaper
+	key := shape_key(text, runs, no_ligatures, direction)
+	if cached, ok := shaper.cache[key]; ok {
+		return cached
 	}
 
 	result := Shaped {
-		first = u32(len(sh.pool)),
+		first = u32(len(shaper.pool)),
 	}
 
-	n := len(text)
+	text_len := len(text)
 
-	for arr in ([]^[dynamic]u8{&sh.bf, &sh.levels, &sh.brks}) {
-		resize(arr, n + 1)
+	byte_arrays := []^[dynamic]u8{&shaper.char_flags, &shaper.levels, &shaper.breaks}
+	for byte_array in byte_arrays {
+		resize(byte_array, text_len + 1)
 	}
-	resize(&sh.script, n + 1)
-	resize(&sh.font, n + 1)
 
-	if n == 0 {
-		sh.cache[key] = result
+	resize(&shaper.script, text_len + 1)
+	resize(&shaper.font, text_len + 1)
+
+	if text_len == 0 {
+		shaper.cache[key] = result
 		return result
 	}
 
 	bytes := raw_data(text)
 
 	// Breaks: libunibreak marks the opportunity after each character's last byte.
-	set_linebreaks_utf8(bytes, c.size_t(n), nil, raw_data(sh.brks))
+	set_linebreaks_utf8(bytes, c.size_t(text_len), nil, raw_data(shaper.breaks))
 
-	for &b in sh.bf[:n] {
-		b = 0
+	for &char_flag in shaper.char_flags[:text_len] {
+		char_flag = 0
 	}
 
-	for _, off in text {
-		if off > 0 && (sh.brks[off - 1] == LINEBREAK_ALLOWBREAK || sh.brks[off - 1] == LINEBREAK_MUSTBREAK) {
-			sh.bf[off] |= BF_SOFT
+	for _, offset in text {
+		if offset == 0 {
+			continue
+		}
+
+		break_after := shaper.breaks[offset - 1]
+		if break_after == LINEBREAK_ALLOWBREAK || break_after == LINEBREAK_MUSTBREAK {
+			shaper.char_flags[offset] |= BF_SOFT
 		}
 	}
 
-	set_graphemebreaks_utf8(bytes, c.size_t(n), nil, raw_data(sh.brks))
-	for _, off in text {
-		if off == 0 || sh.brks[off - 1] == GRAPHEMEBREAK_BREAK {
-			sh.bf[off] |= BF_GRAPHEME
+	set_graphemebreaks_utf8(bytes, c.size_t(text_len), nil, raw_data(shaper.breaks))
+	for _, offset in text {
+		if offset == 0 || shaper.breaks[offset - 1] == GRAPHEMEBREAK_BREAK {
+			shaper.char_flags[offset] |= BF_GRAPHEME
 		}
 	}
 
 	// Bidi levels per byte. SheenBidi stops a paragraph at a separator other than '\n' (CR, U+2029):
 	// the rest continues with the first paragraph's direction.
-	seq := SB_Codepoint_Sequence{0, bytes, uint(n)}
-	algo := SBAlgorithmCreate(&seq)
-	base: u8 = SB_LEVEL_DEFAULT_LTR
+	sequence := SB_Codepoint_Sequence{0, bytes, uint(text_len)}
+	algorithm := SBAlgorithmCreate(&sequence)
+	base_level: u8 = SB_LEVEL_DEFAULT_LTR
 
-	switch dir {
+	switch direction {
 	case .Auto:
 	case .Ltr:
-		base = 0
+		base_level = 0
 	case .Rtl:
-		base = 1
+		base_level = 1
 	}
 
-	for off := 0; off < n; {
-		para := SBAlgorithmCreateParagraph(algo, uint(off), uint(n - off), base)
-		if para == nil {
-			for &l in sh.levels[off:n] {
-				l = base == SB_LEVEL_DEFAULT_LTR ? 0 : base
+	for offset := 0; offset < text_len; {
+		paragraph := SBAlgorithmCreateParagraph(algorithm, uint(offset), uint(text_len - offset), base_level)
+		if paragraph == nil {
+			fallback_level := base_level
+			if base_level == SB_LEVEL_DEFAULT_LTR {
+				fallback_level = 0
 			}
+
+			for &level in shaper.levels[offset:text_len] {
+				level = fallback_level
+			}
+
 			break
 		}
 
-		if off == 0 {
-			result.base_level = SBParagraphGetBaseLevel(para)
-			base = result.base_level
+		if offset == 0 {
+			result.base_level = SBParagraphGetBaseLevel(paragraph)
+			base_level = result.base_level
 		}
 
-		plen := int(SBParagraphGetLength(para))
-		copy(sh.levels[off:off + plen], SBParagraphGetLevelsPtr(para)[:plen])
-		SBParagraphRelease(para)
-		off += max(plen, 1)
+		paragraph_len := int(SBParagraphGetLength(paragraph))
+		paragraph_levels := SBParagraphGetLevelsPtr(paragraph)[:paragraph_len]
+		copy(shaper.levels[offset:offset + paragraph_len], paragraph_levels)
+		SBParagraphRelease(paragraph)
+		offset += max(paragraph_len, 1)
 	}
 
-	SBAlgorithmRelease(algo)
+	SBAlgorithmRelease(algorithm)
 
 	// Script runs, with common and inherited characters resolved to their neighbours'.
-	SBScriptLocatorLoadCodepoints(sh.scripts, &seq)
-	for SBScriptLocatorMoveNext(sh.scripts) {
-		agent := SBScriptLocatorGetAgent(sh.scripts)
-		script := hb_script_from_iso15924_tag(SBScriptGetUnicodeTag(agent.script))
-		for &s in sh.script[agent.offset:][:agent.length] {
-			s = script
+	SBScriptLocatorLoadCodepoints(shaper.scripts, &sequence)
+	for SBScriptLocatorMoveNext(shaper.scripts) {
+		agent := SBScriptLocatorGetAgent(shaper.scripts)
+		run_script := hb_script_from_iso15924_tag(SBScriptGetUnicodeTag(agent.script))
+		for &byte_script in shaper.script[agent.offset:][:agent.length] {
+			byte_script = run_script
 		}
 	}
 
 	han := han_preference(text)
-	for r in runs {
-		assign_fonts(text, r, han, &result.pending)
+	for run in runs {
+		assign_fonts(text, run, han, &result.pending)
 	}
 
 	// One HarfBuzz run per maximal range of the same font, level and script.
-	clear(&sh.feats)
+	clear(&shaper.features)
 
 	if no_ligatures {
-		append(&sh.feats, Hb_Feature{hb_tag("liga"), 0, 0, max(u32)}, Hb_Feature{hb_tag("clig"), 0, 0, max(u32)})
+		no_liga := Hb_Feature{hb_tag("liga"), 0, 0, max(u32)}
+		no_clig := Hb_Feature{hb_tag("clig"), 0, 0, max(u32)}
+		append(&shaper.features, no_liga, no_clig)
 	}
 
 	// HarfBuzz matches the ranges against clusters, which are byte offsets of the paragraph.
-	for r in runs {
-		for f in sh.feature_sets[r.features] {
-			append(&sh.feats, Hb_Feature{f.tag, f.value, u32(r.from), u32(r.to)})
+	for run in runs {
+		for feature in shaper.feature_sets[run.features] {
+			ranged_feature := Hb_Feature{feature.tag, feature.value, u32(run.from), u32(run.to)}
+			append(&shaper.features, ranged_feature)
 		}
 	}
 
 	from := 0
-	for from < n {
+	for from < text_len {
 		to := from + 1
-		for to < n &&
-		    (sh.font[to] == sh.font[from] && sh.levels[to] == sh.levels[from] && sh.script[to] == sh.script[from] ||
-				    !utf8.rune_start(text[to])) {
+		for to < text_len {
+			same_font := shaper.font[to] == shaper.font[from]
+			same_level := shaper.levels[to] == shaper.levels[from]
+			same_script := shaper.script[to] == shaper.script[from]
+			same_run := same_font && same_level && same_script
+			if !same_run && utf8.rune_start(text[to]) {
+				break
+			}
+
 			to += 1
 		}
 
-		shape_run(text, from, to, sh.feats[:], &result)
+		shape_run(text, from, to, shaper.features[:], &result)
 		from = to
 	}
 
-	result.count = u32(len(sh.pool)) - result.first
-	sh.cache[key] = result
+	result.count = u32(len(shaper.pool)) - result.first
+	shaper.cache[key] = result
 	return result
 }
 
@@ -308,33 +340,38 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 // grapheme's characters (in its slice's ranges and cmap), else one that has its first character,
 // else the span's metrics face (.notdef). Faces are asked for as the text needs them.
 @(private = "file")
-assign_fonts :: proc(text: string, r: Shape_Run, han: Han_Pref, pending: ^bool) {
-	sh := &st.shaper
-	primary := font_primary(r.font)
-	if !font_drawable(primary) || st.styles[primary].state != .Ready {
+assign_fonts :: proc(text: string, run: Shape_Run, han: Han_Pref, pending: ^bool) {
+	shaper := &state.shaper
+	primary := font_primary(run.font)
+	drawable := font_drawable(primary)
+	if !drawable || state.styles[primary].state != .Ready {
 		// Still loading, or the default font failed too: nothing to draw with yet.
-		pending^ = pending^ || !font_drawable(primary)
-		for i in r.from ..< r.to {
-			sh.font[i] = NO_FACE
-			sh.bf[i] |= BF_HIDDEN
+		pending^ = pending^ || !drawable
+		for i in run.from ..< run.to {
+			shaper.font[i] = NO_FACE
+			shaper.char_flags[i] |= BF_HIDDEN
 		}
+
 		return
 	}
 
-	g := r.from
-	for g < r.to {
-		end := g + 1
-		for end < r.to && sh.bf[end] & BF_GRAPHEME == 0 {
-			end += 1
+	grapheme_start := run.from
+	for grapheme_start < run.to {
+		grapheme_end := grapheme_start + 1
+		for grapheme_end < run.to && shaper.char_flags[grapheme_end] & BF_GRAPHEME == 0 {
+			grapheme_end += 1
 		}
-		font, hidden := pick_face(text[g:end], primary, han, pending)
-		for i in g ..< end {
-			sh.font[i] = i32(font)
+
+		grapheme := text[grapheme_start:grapheme_end]
+		font, hidden := pick_face(grapheme, primary, han, pending)
+		for i in grapheme_start ..< grapheme_end {
+			shaper.font[i] = i32(font)
 			if hidden {
-				sh.bf[i] |= BF_HIDDEN
+				shaper.char_flags[i] |= BF_HIDDEN
 			}
 		}
-		g = end
+
+		grapheme_start = grapheme_end
 	}
 }
 
@@ -342,17 +379,18 @@ NO_FACE :: -1
 
 // Characters every face can stand in for: controls and invisible format characters.
 @(private = "file")
-ignorable :: #force_inline proc(cp: rune) -> bool {
-	return cp < 0x20 || is_invisible(cp)
+ignorable :: #force_inline proc(codepoint: rune) -> bool {
+	return codepoint < 0x20 || is_invisible(codepoint)
 }
 
 @(private = "file")
-font_covers :: proc(f: ^Font, grapheme: string) -> bool {
-	for cp in grapheme {
-		if !ignorable(cp) && !font_has(f, cp) {
+font_covers :: proc(font: ^Font, grapheme: string) -> bool {
+	for codepoint in grapheme {
+		if !ignorable(codepoint) && !font_has(font, codepoint) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -369,55 +407,58 @@ Pick :: struct {
 // the grapheme, so a page downloads no slice it ends up not drawing with. Manifests are asked
 // for eagerly (they are small) so the next face is known when its turn comes.
 @(private = "file")
-pick_in :: proc(p: ^Pick, style: int) -> (face: int, found: bool) {
-	s := &st.styles[style]
-	if s.state == .Idle {
+pick_in :: proc(pick: ^Pick, style: int) -> (face: int, found: bool) {
+	font_style := &state.styles[style]
+	if font_style.state == .Idle {
 		style_request(style)
 	}
 
-	switch s.state {
+	switch font_style.state {
 	case .Idle, .Loading:
-		p.blocked = true
-		return
+		pick.blocked = true
+		return 0, false
 	case .Failed:
-		return
+		return 0, false
 	case .Ready:
 	}
 
-	for id in s.faces {
-		f := &st.fonts[id]
-		if !serves_any(&st.files[f.file], p.grapheme) {
+	for font_id in font_style.faces {
+		font := &state.fonts[font_id]
+		font_file := &state.files[font.file]
+		if !serves_any(font_file, pick.grapheme) {
 			continue
 		}
 
-		if f.state == .Idle && !p.blocked {
-			face_request(int(id))
+		if font.state == .Idle && !pick.blocked {
+			face_request(int(font_id))
 		}
 
-		switch f.state {
+		switch font.state {
 		case .Idle, .Loading:
-			p.blocked = true
+			pick.blocked = true
 		case .Failed:
 		case .Ready:
-			if font_covers(f, p.grapheme) {
-				return int(id), true
+			if font_covers(font, pick.grapheme) {
+				return int(font_id), true
 			}
-			if p.base < 0 && font_has(f, p.first) {
-				p.base = int(id)
+
+			if pick.base < 0 && font_has(font, pick.first) {
+				pick.base = int(font_id)
 			}
 		}
 	}
 
-	return
+	return 0, false
 }
 
 @(private = "file")
 serves_any :: proc(file: ^Font_File, grapheme: string) -> bool {
-	for cp in grapheme {
-		if !ignorable(cp) && file_has(file, cp) {
+	for codepoint in grapheme {
+		if !ignorable(codepoint) && file_has(file, codepoint) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -427,123 +468,147 @@ serves_any :: proc(file: ^Font_File, grapheme: string) -> bool {
 // that comes first is still loading.
 @(private = "file")
 pick_face :: proc(grapheme: string, primary: int, han: Han_Pref, pending: ^bool) -> (font: int, hidden: bool) {
-	sh := &st.shaper
-	weight, italic := st.styles[primary].weight, st.styles[primary].italic
+	shaper := &state.shaper
+	weight := state.styles[primary].weight
+	italic := state.styles[primary].italic
 
-	p := Pick {
+	pick := Pick {
 		grapheme = grapheme,
 		first    = -1,
 		base     = -1,
 	}
 
-	for cp in grapheme {
-		if !ignorable(cp) {
-			p.first = cp
+	for codepoint in grapheme {
+		if !ignorable(codepoint) {
+			pick.first = codepoint
 			break
 		}
 	}
 
-	if p.first < 0 {
+	if pick.first < 0 {
 		return notdef_face(primary), false
 	}
+
 	presentation := grapheme_presentation(grapheme)
 
-	// Interning grows st.styles: no pointers into it are held across these.
-	color := font_intern_lazy(EMOJI_FAMILY, 400)
-	mono := font_intern_lazy(TEXT_EMOJI_FAMILY, weight)
+	// Interning grows state.styles: no pointers into it are held across these.
+	color_emoji := font_intern_lazy(EMOJI_FAMILY, 400)
+	mono_emoji := font_intern_lazy(TEXT_EMOJI_FAMILY, weight)
 
-	clear(&sh.families)
+	clear(&shaper.families)
 
 	if presentation == .Emoji {
-		append(&sh.families, color)
+		append(&shaper.families, color_emoji)
 	}
-	append(&sh.families, primary)
 
-	for id in sh.families {
-		if face, found := pick_in(&p, id); found || p.blocked {
-			return settle(p, face, found, primary, pending)
+	append(&shaper.families, primary)
+
+	for style in shaper.families {
+		face, found := pick_in(&pick, style)
+		if found || pick.blocked {
+			return settle(pick, face, found, primary, pending)
 		}
 	}
 
 	// What the span's faces lack, by fallback rank.
 	for rank in 0 ..= 2 {
-		for cp in grapheme {
-			if ignorable(cp) || style_has(primary, cp) {
+		for codepoint in grapheme {
+			if ignorable(codepoint) || style_has(primary, codepoint) {
 				continue
 			}
-			for family in fallback_families(cp, han) {
+
+			for family in fallback_families(codepoint, han) {
 				if family_rank(family) != rank {
 					continue
 				}
-				id := font_intern_lazy(family, weight, italic)
-				if !contains_int(sh.families[:], id) {
-					append(&sh.families, id)
+
+				style := font_intern_lazy(family, weight, italic)
+				if !contains_int(shaper.families[:], style) {
+					append(&shaper.families, style)
 				}
 			}
 		}
 	}
 
-	if presentation == .Emoji || may_be_emoji(p.first) {
-		tail := presentation == .Text ? [2]int{mono, color} : [2]int{color, mono}
-		for id in tail {
-			if !contains_int(sh.families[:], id) {
-				append(&sh.families, id)
+	if presentation == .Emoji || may_be_emoji(pick.first) {
+		emoji_styles := [2]int{color_emoji, mono_emoji}
+		if presentation == .Text {
+			emoji_styles = {mono_emoji, color_emoji}
+		}
+
+		for style in emoji_styles {
+			if !contains_int(shaper.families[:], style) {
+				append(&shaper.families, style)
 			}
 		}
 	}
 
 	// Past a loading face the walk goes on only to ask for manifests.
-	for id in sh.families[presentation == .Emoji ? 2 : 1:] {
-		if face, found := pick_in(&p, id); found {
-			return settle(p, face, true, primary, pending)
+	already_tried := 1
+	if presentation == .Emoji {
+		already_tried = 2
+	}
+
+	for style in shaper.families[already_tried:] {
+		if face, found := pick_in(&pick, style); found {
+			return settle(pick, face, true, primary, pending)
 		}
 	}
 
-	return settle(p, NO_FACE, false, primary, pending)
+	return settle(pick, NO_FACE, false, primary, pending)
 }
 
 @(private = "file")
-settle :: proc(p: Pick, face: int, found: bool, primary: int, pending: ^bool) -> (int, bool) {
-	if p.blocked {
+settle :: proc(pick: Pick, face: int, found: bool, primary: int, pending: ^bool) -> (int, bool) {
+	if pick.blocked {
 		pending^ = true
 		return NO_FACE, true
 	}
+
 	if found {
 		return face, false
 	}
-	return p.base >= 0 ? p.base : notdef_face(primary), false
+
+	if pick.base >= 0 {
+		return pick.base, false
+	}
+
+	return notdef_face(primary), false
 }
 
 // The face that draws what no face has: the style's metrics face, as Chrome draws .notdef with
 // its first available font.
 @(private = "file")
 notdef_face :: proc(style: int) -> int {
-	s := &st.styles[style]
-	if s.metrics >= 0 && st.fonts[s.metrics].state == .Ready {
-		return s.metrics
+	font_style := &state.styles[style]
+	if font_style.metrics >= 0 && state.fonts[font_style.metrics].state == .Ready {
+		return font_style.metrics
 	}
+
 	return NO_FACE
 }
 
 // Whether a ready face of the style serves the character.
 @(private = "file")
-style_has :: proc(style: int, cp: rune) -> bool {
-	for id in st.styles[style].faces {
-		f := &st.fonts[id]
-		if f.state == .Ready && font_has(f, cp) {
+style_has :: proc(style: int, codepoint: rune) -> bool {
+	for font_id in state.styles[style].faces {
+		font := &state.fonts[font_id]
+		if font.state == .Ready && font_has(font, codepoint) {
 			return true
 		}
 	}
+
 	return false
 }
 
 @(private = "file")
-contains_int :: proc(list: []int, v: int) -> bool {
-	for x in list {
-		if x == v {
+contains_int :: proc(list: []int, value: int) -> bool {
+	for item in list {
+		if item == value {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -558,116 +623,142 @@ family_rank :: proc(family: string) -> int {
 	case EMOJI_FAMILY, TEXT_EMOJI_FAMILY:
 		return 3
 	}
+
 	return 1
 }
 
 han_preference :: proc(text: string) -> Han_Pref {
-	pref := Han_Pref.Simplified
-	for r in text {
-		switch r {
+	preference := Han_Pref.Simplified
+	for codepoint in text {
+		switch codepoint {
 		case 0x3040 ..= 0x30FF:
 			return .Japanese
 		case 0x1100 ..= 0x11FF, 0xAC00 ..= 0xD7AF, 0x3130 ..= 0x318F:
-			pref = .Korean
+			preference = .Korean
 		}
 	}
-	return pref
+
+	return preference
 }
 
 // Shapes text[from:to] with its font, level and script, the whole paragraph as context, and
 // appends the glyphs to the pool in logical order.
 @(private = "file")
 shape_run :: proc(text: string, from, to: int, features: []Hb_Feature, result: ^Shaped) {
-	sh := &st.shaper
-	font := int(sh.font[from])
-	f := &st.fonts[font] if font != NO_FACE else nil
-	rtl := sh.levels[from] & 1 == 1
+	shaper := &state.shaper
+	font_idx := int(shaper.font[from])
 
-	clear(&sh.run)
-	if f != nil && f.state == .Ready {
-		buf := sh.buf
-		hb_buffer_clear_contents(buf)
-		hb_buffer_add_utf8(buf, raw_data(text), c.int(len(text)), c.uint(from), c.int(to - from))
-		hb_buffer_set_direction(buf, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR)
-		hb_buffer_set_script(buf, sh.script[from])
+	font: ^Font = nil
+	if font_idx != NO_FACE {
+		font = &state.fonts[font_idx]
+	}
+
+	level := shaper.levels[from]
+	rtl := level & 1 == 1
+
+	clear(&shaper.run)
+	if font != nil && font.state == .Ready {
+		buffer := shaper.buffer
+		hb_buffer_clear_contents(buffer)
+		hb_buffer_add_utf8(buffer, raw_data(text), c.int(len(text)), c.uint(from), c.int(to - from))
+
+		direction: c.int = HB_DIRECTION_LTR
+		if rtl {
+			direction = HB_DIRECTION_RTL
+		}
+
+		hb_buffer_set_direction(buffer, direction)
+		hb_buffer_set_script(buffer, shaper.script[from])
 
 		flags: u32
 		if from == 0 {
 			flags |= HB_BUFFER_FLAG_BOT
 		}
+
 		if to == len(text) {
 			flags |= HB_BUFFER_FLAG_EOT
 		}
 
-		hb_buffer_set_flags(buf, flags)
-		hb_shape(f.hb, buf, raw_data(features), c.uint(len(features)))
+		hb_buffer_set_flags(buffer, flags)
+		hb_shape(font.harfbuzz_font, buffer, raw_data(features), c.uint(len(features)))
 
 		count: c.uint
-		infos := hb_buffer_get_glyph_infos(buf, &count)
-		pos := hb_buffer_get_glyph_positions(buf, &count)
+		glyph_infos := hb_buffer_get_glyph_infos(buffer, &count)
+		positions := hb_buffer_get_glyph_positions(buffer, &count)
 
 		for i in 0 ..< int(count) {
-			append(
-				&sh.run,
-				Shaped_Glyph {
-					id = infos[i].codepoint,
-					cluster = infos[i].cluster,
-					adv = f32(pos[i].x_advance) * f.inv_upem,
-					ox = f32(pos[i].x_offset) * f.inv_upem,
-					oy = f32(pos[i].y_offset) * f.inv_upem,
-					font = u16(font),
-					level = sh.levels[from],
-				},
-			)
+			info := glyph_infos[i]
+			position := positions[i]
+			glyph := Shaped_Glyph {
+				id       = info.codepoint,
+				cluster  = info.cluster,
+				advance  = f32(position.x_advance) * font.em_per_unit,
+				offset_x = f32(position.x_offset) * font.em_per_unit,
+				offset_y = f32(position.y_offset) * font.em_per_unit,
+				font     = u16(font_idx),
+				level    = level,
+			}
+			append(&shaper.run, glyph)
 		}
 
 		// HarfBuzz returns right-to-left runs in visual order.
 		if rtl {
-			for i in 0 ..< len(sh.run) / 2 {
-				sh.run[i], sh.run[len(sh.run) - 1 - i] = sh.run[len(sh.run) - 1 - i], sh.run[i]
+			run_len := len(shaper.run)
+			for i in 0 ..< run_len / 2 {
+				mirror := run_len - 1 - i
+				shaper.run[i], shaper.run[mirror] = shaper.run[mirror], shaper.run[i]
 			}
 		}
 	} else {
 		// No usable face: one hidden glyph per character keeps clusters and breaks.
-		for _, off in text[from:to] {
-			append(
-				&sh.run,
-				Shaped_Glyph{cluster = u32(from + off), font = u16(font), level = sh.levels[from], flags = {.Hidden}},
-			)
+		for _, offset in text[from:to] {
+			hidden_glyph := Shaped_Glyph {
+				cluster = u32(from + offset),
+				font    = u16(font_idx),
+				level   = level,
+				flags   = {.Hidden},
+			}
+			append(&shaper.run, hidden_glyph)
 		}
 	}
 
-	prev := -1
-	for &g in sh.run {
-		at := int(g.cluster)
-		cp, _ := utf8.decode_rune(text[at:])
-		bits := sh.bf[at]
+	previous_cluster := -1
+	for &glyph in shaper.run {
+		cluster := int(glyph.cluster)
+		codepoint, _ := utf8.decode_rune(text[cluster:])
+		char_flags := shaper.char_flags[cluster]
 
-		if at != prev {
-			if bits & BF_SOFT != 0 {
-				g.flags += {.Break_Before}
+		if cluster != previous_cluster {
+			if char_flags & BF_SOFT != 0 {
+				glyph.flags += {.Break_Before}
 			}
-			if bits & BF_GRAPHEME != 0 {
-				g.flags += {.Grapheme_Start}
+
+			if char_flags & BF_GRAPHEME != 0 {
+				glyph.flags += {.Grapheme_Start}
 			}
 		}
 
-		prev = at
+		previous_cluster = cluster
 
 		switch {
-		case cp == ' ':
-			g.flags += {.Space}
-		case cp == '\t':
-			g.flags += {.Space, .Hidden}
-			g.adv = f.space_adv if f != nil else 0
-		case is_invisible(cp) || cp < 0x20:
-			g.flags += {.Hidden}
-			g.adv, g.ox, g.oy = 0, 0, 0
-		case bits & BF_HIDDEN != 0:
-			g.flags += {.Hidden}
+		case codepoint == ' ':
+			glyph.flags += {.Space}
+		case codepoint == '\t':
+			glyph.flags += {.Space, .Hidden}
+			glyph.advance = 0
+			if font != nil {
+				glyph.advance = font.space_advance
+			}
+		case is_invisible(codepoint) || codepoint < 0x20:
+			glyph.flags += {.Hidden}
+			glyph.advance = 0
+			glyph.offset_x = 0
+			glyph.offset_y = 0
+		case char_flags & BF_HIDDEN != 0:
+			glyph.flags += {.Hidden}
 		}
 
-		append(&sh.pool, g)
+		append(&shaper.pool, glyph)
 	}
 }
 
@@ -680,38 +771,39 @@ shape_plain :: proc(font: int, text: string) -> Shaped {
 // Visual order of a line (UAX #9 rule L2): reverses every run at or above each odd level, highest
 // first. `order` receives indices into `levels`.
 visual_order :: proc(levels: []u8, order: []int) {
-	hi, lo_odd: u8 = 0, 255
+	highest: u8 = 0
+	lowest_odd: u8 = 255
 
-	for lvl, i in levels {
+	for level, i in levels {
 		order[i] = i
-		hi = max(hi, lvl)
-		if lvl & 1 == 1 {
-			lo_odd = min(lo_odd, lvl)
+		highest = max(highest, level)
+		if level & 1 == 1 {
+			lowest_odd = min(lowest_odd, level)
 		}
 	}
 
-	if hi == 0 {
+	if highest == 0 {
 		return
 	}
 
-	for lvl := hi; lvl >= lo_odd && lvl > 0; lvl -= 1 {
-		i := 0
-		for i < len(order) {
-			if levels[order[i]] < lvl {
-				i += 1
+	for level := highest; level >= lowest_odd && level > 0; level -= 1 {
+		run_start := 0
+		for run_start < len(order) {
+			if levels[order[run_start]] < level {
+				run_start += 1
 				continue
 			}
 
-			j := i
-			for j < len(order) && levels[order[j]] >= lvl {
-				j += 1
+			run_end := run_start
+			for run_end < len(order) && levels[order[run_end]] >= level {
+				run_end += 1
 			}
 
-			for x, y := i, j - 1; x < y; x, y = x + 1, y - 1 {
-				order[x], order[y] = order[y], order[x]
+			for left, right := run_start, run_end - 1; left < right; left, right = left + 1, right - 1 {
+				order[left], order[right] = order[right], order[left]
 			}
 
-			i = j
+			run_start = run_end
 		}
 	}
 }

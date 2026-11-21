@@ -44,8 +44,10 @@ decode_submit :: proc(image: i32, ticket: u32, url: string, max_px: i32) {
 		}
 	}
 
+	job := Decode_Job{image, ticket, url, max_px}
+
 	sync.mutex_lock(&decoder.mutex)
-	append(&decoder.jobs, Decode_Job{image, ticket, url, max_px})
+	append(&decoder.jobs, job)
 	sync.mutex_unlock(&decoder.mutex)
 	sync.cond_signal(&decoder.cond)
 }
@@ -59,19 +61,25 @@ decode_pending :: proc() -> int {
 decode_take_one :: proc() -> (Decoded, bool) {
 	sync.mutex_lock(&decoder.mutex)
 	defer sync.mutex_unlock(&decoder.mutex)
-	if len(decoder.done) == 0 do return {}, false
+	if len(decoder.done) == 0 {
+		return {}, false
+	}
+
 	return pop_front(&decoder.done), true
 }
 
 decode_next_weight :: proc() -> int {
 	sync.mutex_lock(&decoder.mutex)
 	defer sync.mutex_unlock(&decoder.mutex)
-	if len(decoder.done) == 0 do return 1
+	if len(decoder.done) == 0 {
+		return 1
+	}
+
 	return decoded_weight(decoder.done[0])
 }
 
-decoded_weight :: proc(d: Decoded) -> int {
-	return len(d.pixels) >> 16 + 1
+decoded_weight :: proc(decoded: Decoded) -> int {
+	return len(decoded.pixels) >> 16 + 1
 }
 
 @(private = "file")
@@ -92,14 +100,19 @@ decode_worker :: proc() {
 			image  = job.image,
 			ticket = job.ticket,
 		}
+
 		bytes: []u8
-		if host.image_source != nil do bytes = host.image_source(job.url)
+		if host.image_source != nil {
+			bytes = host.image_source(job.url)
+		}
 		delete(job.url)
+
 		if bytes != nil {
-			if px, w, h, ok := decode_image(bytes, int(job.max_px)); ok {
+			if pixels, w, h, ok := decode_image(bytes, int(job.max_px)); ok {
 				prof.zone("mips")
-				out.pixels, out.levels = build_mips(px, w, h)
-				out.w, out.h = i32(w), i32(h)
+				out.pixels, out.levels = build_mips(pixels, w, h)
+				out.w = i32(w)
+				out.h = i32(h)
 			}
 			delete(bytes)
 		}
@@ -113,15 +126,15 @@ decode_worker :: proc() {
 }
 
 mip_count :: proc(w, h: int) -> int {
-	n := 1
-	for s := max(w, h); s > 1; s >>= 1 {
-		n += 1
+	count := 1
+	for size := max(w, h); size > 1; size >>= 1 {
+		count += 1
 	}
-	return n
+	return count
 }
 
 @(private = "file")
-build_mips :: proc(px: []u8, w, h: int) -> ([]u8, i32) {
+build_mips :: proc(pixels: []u8, w, h: int) -> ([]u8, i32) {
 	levels := mip_count(w, h)
 	total := 0
 	for i in 0 ..< levels {
@@ -129,28 +142,34 @@ build_mips :: proc(px: []u8, w, h: int) -> ([]u8, i32) {
 	}
 
 	out := make([]u8, total)
-	copy(out, px)
-	delete(px)
+	copy(out, pixels)
+	delete(pixels)
 
-	at := 0
+	level_start := 0
 	for i in 1 ..< levels {
-		pw, ph := max(w >> uint(i - 1), 1), max(h >> uint(i - 1), 1)
-		lw, lh := max(w >> uint(i), 1), max(h >> uint(i), 1)
-		next := at + pw * ph * 4
-		scale_rgba(out[at:][:pw * ph * 4], pw, ph, out[next:][:lw * lh * 4], lw, lh)
-		clamp_premultiplied(out[next:][:lw * lh * 4])
-		at = next
+		parent_w := max(w >> uint(i - 1), 1)
+		parent_h := max(h >> uint(i - 1), 1)
+		level_w := max(w >> uint(i), 1)
+		level_h := max(h >> uint(i), 1)
+		next_start := level_start + parent_w * parent_h * 4
+
+		parent_pixels := out[level_start:][:parent_w * parent_h * 4]
+		level_pixels := out[next_start:][:level_w * level_h * 4]
+		scale_rgba(parent_pixels, parent_w, parent_h, level_pixels, level_w, level_h)
+		clamp_premultiplied(level_pixels)
+
+		level_start = next_start
 	}
 
 	return out, i32(levels)
 }
 
 @(private = "file")
-clamp_premultiplied :: proc(px: []u8) {
-	for i := 0; i < len(px); i += 4 {
-		a := px[i + 3]
-		px[i] = min(px[i], a)
-		px[i + 1] = min(px[i + 1], a)
-		px[i + 2] = min(px[i + 2], a)
+clamp_premultiplied :: proc(pixels: []u8) {
+	for i := 0; i < len(pixels); i += 4 {
+		alpha := pixels[i + 3]
+		pixels[i] = min(pixels[i], alpha)
+		pixels[i + 1] = min(pixels[i + 1], alpha)
+		pixels[i + 2] = min(pixels[i + 2], alpha)
 	}
 }

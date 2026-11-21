@@ -1,6 +1,6 @@
 package motion
 
-import r "../render"
+import "../render"
 import "../theme"
 import "core:math"
 
@@ -31,25 +31,34 @@ backdrop :: proc(w, h: f32, aura: f32 = 1) {
 }
 
 dots :: proc(x0, y0, x1, y1, gap: f32, color: Color, radius: f32 = 1) {
-	sx := math.floor(x0 / gap) * gap
-	sy := math.floor(y0 / gap) * gap
-	for y := sy; y <= y1; y += gap {
-		for x := sx; x <= x1; x += gap do rrect({x - radius, y - radius, radius * 2, radius * 2}, radius, color)
+	start_x := math.floor(x0 / gap) * gap
+	start_y := math.floor(y0 / gap) * gap
+	for y := start_y; y <= y1; y += gap {
+		for x := start_x; x <= x1; x += gap {
+			dot := Rect{x - radius, y - radius, radius * 2, radius * 2}
+			rrect(dot, radius, color)
+		}
 	}
 }
 
 logo :: proc(cx, cy, size: f32, alpha: f32 = 1) {
 	opacity := clamp01(alpha) * view.alpha
-	if opacity <= 0 do return
-	id := r.svg_intern(theme.LOGO_SVG, theme.LOGO_INK)
-	r.st.svgs[id].pinned = true
-	p, k := dev(cx - size / 2, cy - size / 2), unit()
-	cur := r.Clip_Frame {
+	if opacity <= 0 {
+		return
+	}
+
+	svg_id := render.svg_intern(theme.LOGO_SVG, theme.LOGO_INK)
+	render.state.svgs[svg_id].pinned = true
+
+	top_left := device_point(cx - size / 2, cy - size / 2)
+	pixels_per_unit := unit()
+	clip_frame := render.Clip_Frame {
 		clip    = view.clip,
 		radii   = view.round,
 		opacity = 1,
 	}
-	r.draw_svg_id(id, {p.x, p.y, size * k, size * k}, &cur, opacity)
+	logo_size := size * pixels_per_unit
+	render.draw_svg_id(svg_id, {top_left.x, top_left.y, logo_size, logo_size}, &clip_frame, opacity)
 }
 
 MARK_ROUND :: f32(0.225)
@@ -62,28 +71,33 @@ mark :: proc(cx, cy, size: f32) {
 
 mark_tile :: proc(cx, cy, size: f32) {
 	radius := size * MARK_ROUND
-	b := Rect{cx - size / 2, cy - size / 2, size, size}
-	shadow(b, radius, {0, size * 0.1}, size * 0.36, fade(BLACK, 0.4))
-	rrect(b, radius, LOGO_BG)
-	stroke(b, radius, 1, fade(WHITE, 0.14))
+	tile_rect := Rect{cx - size / 2, cy - size / 2, size, size}
+	shadow(tile_rect, radius, {0, size * 0.1}, size * 0.36, fade(BLACK, 0.4))
+	rrect(tile_rect, radius, LOGO_BG)
+	stroke(tile_rect, radius, 1, fade(WHITE, 0.14))
 }
 
 TEXT_HEADING :: theme.TEXT_HEADING
 HEADING_WEIGHT :: Weight(theme.WEIGHT_HEADING)
 
 cursor :: proc(x, y: f32, label: string, color: Color, alpha: f32 = 1) {
-	if alpha <= 0 do return
+	if alpha <= 0 {
+		return
+	}
+
 	push_alpha(alpha)
 	glow(x, y + 2, 16, 16, 10, fade(BLACK, 0.4))
 	circle(x, y, 8, WHITE)
 	circle(x, y, 6, color)
+
 	if label != "" {
-		w := measure(label, 12, weight = .Semibold) + 18
-		b := Rect{x + 9, y + 9, w, 23}
-		shadow(b, 11.5, {0, 3}, 8, fade(BLACK, 0.3))
-		rrect(b, 11.5, color)
-		text(b.x + 9, b.y + 16, label, 12, WHITE, weight = .Semibold)
+		label_width := measure(label, 12, weight = .Semibold) + 18
+		pill := Rect{x + 9, y + 9, label_width, 23}
+		shadow(pill, 11.5, {0, 3}, 8, fade(BLACK, 0.3))
+		rrect(pill, 11.5, color)
+		text(pill.x + 9, pill.y + 16, label, 12, WHITE, weight = .Semibold)
 	}
+
 	pop_alpha()
 }
 

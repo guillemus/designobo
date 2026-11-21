@@ -6,40 +6,40 @@ import "core:hash"
 import "core:slice"
 import "core:strings"
 import "db"
-import d "design"
+import "design"
 
 // A project's frames as designs: each frame's row and stored HTML, read into a document when
 // first needed. The CLI edits them, and the app turns its canvas edits into the same operations.
 // A frame's file id, which its layer ids carry, is its row id.
 
 Design :: struct {
-	id, page:  i64,
-	name:      string,
-	name_for:  string,
-	name_sum:  u64,
-	name_ok:   bool,
-	x, y:      f64,
-	position:  i64,
-	rev:       i64,
-	kind:      string,
-	parent:    i64,
-	stored:    d.Stored_Frame,
-	loaded:    bool,
-	doc:       d.Document,
-	read:      Read_State,
-	err:       string,
+	id, page:      i64,
+	name:          string,
+	hashed_name:   string,
+	name_hash:     u64,
+	name_hashed:   bool,
+	x, y:          f64,
+	position:      i64,
+	rev:           i64,
+	kind:          string,
+	parent:        i64,
+	stored:        design.Stored_Frame,
+	loaded:        bool,
+	doc:           design.Document,
+	read:          Read_State,
+	err:           string,
 	// edited is set when doc changed since it was stored.
-	edited:    bool,
+	edited:        bool,
 	// key is the component_key of key_name, the name it was last worked out for.
-	key:       string,
-	key_name:  string,
-	uses:      [dynamic]i64,
-	named:     bool,
-	drawn:     []i64,
-	sync:      bool,
-	card:      Card,
-	card_src:  Card_Src,
-	card_wait: bool,
+	key:           string,
+	key_name:      string,
+	uses:          [dynamic]i64,
+	named:         bool,
+	drawn_deps:    []i64,
+	load_in_place: bool,
+	card:          Card,
+	card_src:      Card_Src,
+	card_wait:     bool,
 }
 
 Read_State :: enum {
@@ -50,17 +50,17 @@ Read_State :: enum {
 }
 
 Designs :: struct {
-	project:  i64,
-	frames:   [dynamic]^Design,
-	by_id:    map[i64]^Design,
-	lib:      d.Library,
-	// alloc holds the designs and the documents read from them.
-	alloc:    runtime.Allocator,
-	reading:  [dynamic]^Design,
-	rec:      ^Deps,
-	names:    i64,
-	hold:     bool,
-	far_done: bool,
+	project:             i64,
+	frames:              [dynamic]^Design,
+	by_id:               map[i64]^Design,
+	library:             design.Library,
+	// allocator holds the designs and the documents read from them.
+	allocator:           runtime.Allocator,
+	reading:             [dynamic]^Design,
+	deps_recorder:       ^Deps,
+	held_names_hash:     i64,
+	names_held:          bool,
+	far_cards_requested: bool,
 }
 
 Deps :: struct {
@@ -69,209 +69,300 @@ Deps :: struct {
 }
 
 deps_add :: proc(files: ^[dynamic]i64, file: i64) {
-	if !slice.contains(files[:], file) do append(files, file)
+	if !slice.contains(files[:], file) {
+		append(files, file)
+	}
 }
 
-record_use :: proc(p: ^Designs, file: i64) {
-	if p.rec != nil do deps_add(&p.rec.files, file)
-	if n := len(p.reading); n > 0 do deps_add(&p.reading[n - 1].uses, file)
+record_use :: proc(designs: ^Designs, file: i64) {
+	if designs.deps_recorder != nil {
+		deps_add(&designs.deps_recorder.files, file)
+	}
+
+	reading_count := len(designs.reading)
+	if reading_count > 0 {
+		reading_design := designs.reading[reading_count - 1]
+		deps_add(&reading_design.uses, file)
+	}
 }
 
-record_named :: proc(p: ^Designs, key: string) {
-	if p.rec != nil do p.rec.named = true
-	if n := len(p.reading); n > 0 do p.reading[n - 1].named = true
-	for f in p.frames do if design_key(p, f) == key do record_use(p, f.id)
+record_named :: proc(designs: ^Designs, key: string) {
+	if designs.deps_recorder != nil {
+		designs.deps_recorder.named = true
+	}
+
+	reading_count := len(designs.reading)
+	if reading_count > 0 {
+		designs.reading[reading_count - 1].named = true
+	}
+
+	for frame in designs.frames {
+		if design_key(designs, frame) == key {
+			record_use(designs, frame.id)
+		}
+	}
 }
 
 new_designs :: proc(project: i64) -> ^Designs {
-	p := new(Designs)
-	p.project = project
-	p.alloc = context.allocator
-	p.frames = make([dynamic]^Design)
-	p.by_id = make(map[i64]^Design)
+	designs := new(Designs)
+	designs.project = project
+	designs.allocator = context.allocator
+	designs.frames = make([dynamic]^Design)
+	designs.by_id = make(map[i64]^Design)
 
-	p.lib = d.Library {
-		data = p,
-		component = proc(data: rawptr, file: i64) -> (d.Component, bool) {
-			p := (^Designs)(data)
-			record_use(p, file)
-			f := find_design(p, file)
-			if f == nil || !read_design(p, f) do return {}, false
-			return d.Component{file = file, name = f.name, doc = f.doc}, true
+	designs.library = design.Library {
+		data = designs,
+		component = proc(data: rawptr, file: i64) -> (design.Component, bool) {
+			designs := (^Designs)(data)
+			record_use(designs, file)
+
+			frame := find_design(designs, file)
+			if frame == nil || !read_design(designs, frame) {
+				return {}, false
+			}
+
+			component := design.Component {
+				file = file,
+				name = frame.name,
+				doc  = frame.doc,
+			}
+			return component, true
 		},
 		named = proc(data: rawptr, key: string) -> []i64 {
-			p := (^Designs)(data)
-			record_named(p, key)
-			n := 0
-			for f in p.frames do if is_component(f) && design_key(p, f) == key do n += 1
-			if n == 0 do return nil
-			out := make([]i64, n)
-			n = 0
-			for f in p.frames do if is_component(f) && design_key(p, f) == key {
-				out[n] = f.id
-				n += 1
+			designs := (^Designs)(data)
+			record_named(designs, key)
+
+			match_count := 0
+			for frame in designs.frames {
+				if is_component(frame) && design_key(designs, frame) == key {
+					match_count += 1
+				}
 			}
-			return out
+			if match_count == 0 {
+				return nil
+			}
+
+			matches := make([]i64, match_count)
+			match_count = 0
+			for frame in designs.frames {
+				if is_component(frame) && design_key(designs, frame) == key {
+					matches[match_count] = frame.id
+					match_count += 1
+				}
+			}
+
+			return matches
 		},
 		names = proc(data: rawptr) -> []string {
-			p := (^Designs)(data)
-			out := make([dynamic]string)
-			for f in p.frames do if is_component(f) do append(&out, f.name)
-			return out[:]
+			designs := (^Designs)(data)
+			component_names := make([dynamic]string)
+			for frame in designs.frames {
+				if is_component(frame) {
+					append(&component_names, frame.name)
+				}
+			}
+
+			return component_names[:]
 		},
 	}
 
-	return p
+	return designs
 }
 
-is_component :: proc(f: ^Design) -> bool {
-	return f.read != .Broken && is_design(f)
+is_component :: proc(frame: ^Design) -> bool {
+	return frame.read != .Broken && is_design(frame)
 }
 
-is_design :: proc(f: ^Design) -> bool {
-	return f.kind == "" || f.kind == "design"
+is_design :: proc(frame: ^Design) -> bool {
+	return frame.kind == "" || frame.kind == "design"
 }
 
-is_note :: proc(f: ^Design) -> bool {
-	return f.kind == "note" || f.kind == "pointer" || f.kind == "disc" || f.kind == "marker" || f.kind == "title"
-}
-
-is_section :: proc(f: ^Design) -> bool {
-	return f.kind == "section"
-}
-
-design_key :: proc(p: ^Designs, f: ^Design) -> string {
-	if f.key_name != f.name {
-		f.key = d.component_key(f.name, p.alloc)
-		f.key_name = f.name
+is_note :: proc(frame: ^Design) -> bool {
+	switch frame.kind {
+	case "note", "pointer", "disc", "marker", "title":
+		return true
 	}
-	return f.key
+	return false
+}
+
+is_section :: proc(frame: ^Design) -> bool {
+	return frame.kind == "section"
+}
+
+design_key :: proc(designs: ^Designs, frame: ^Design) -> string {
+	if frame.key_name != frame.name {
+		frame.key = design.component_key(frame.name, designs.allocator)
+		frame.key_name = frame.name
+	}
+
+	return frame.key
 }
 
 // load_designs reads the rows of every frame of project; their documents are read when needed.
 load_designs :: proc(project: i64) -> ^Designs {
-	p := new_designs(project)
+	designs := new_designs(project)
+
 	for row in db.project_frames(project) {
-		f := new(Design)
-		f.id, f.page, f.name, f.x, f.y, f.position, f.rev =
-			row.id, row.page, row.name, row.x, row.y, row.position, row.rev
-		f.kind, f.parent = row.kind, row.parent
-		f.stored.next_id = row.next_id
-		add_design(p, f)
+		frame := new(Design)
+		frame.id = row.id
+		frame.page = row.page
+		frame.name = row.name
+		frame.x = row.x
+		frame.y = row.y
+		frame.position = row.position
+		frame.rev = row.rev
+		frame.kind = row.kind
+		frame.parent = row.parent
+		frame.stored.next_id = row.next_id
+		add_design(designs, frame)
 	}
 
-	return p
+	return designs
 }
 
-// read_design parses f's stored form, once; the components it places are read first.
-read_design :: proc(p: ^Designs, f: ^Design) -> bool {
-	switch f.read {
+// read_design parses frame's stored form, once; the components it places are read first.
+read_design :: proc(designs: ^Designs, frame: ^Design) -> bool {
+	switch frame.read {
 	case .Read:
 		return true
 	case .Reading:
-		f.err = "it places itself"
+		frame.err = "it places itself"
 		return false
 	case .Broken:
 		return false
 	case .Unread:
 	}
 
-	context.allocator = p.alloc
-	load_stored(f)
-	f.read = .Reading
-	append(&p.reading, f)
-	doc, err := d.load_stored(f.stored, &p.lib)
-	pop(&p.reading)
+	context.allocator = designs.allocator
+	load_stored(frame)
+
+	frame.read = .Reading
+	append(&designs.reading, frame)
+	doc, err := design.load_stored(frame.stored, &designs.library)
+	pop(&designs.reading)
+
 	if err != "" {
-		f.read, f.err = .Broken, err
-		fmt.eprintfln("designobo: frame %d %q can't be read: %s", f.id, f.name, err)
+		frame.read = .Broken
+		frame.err = err
+		fmt.eprintfln("designobo: frame %d %q can't be read: %s", frame.id, frame.name, err)
 		return false
 	}
 
-	doc.root.name = f.name
-	f.doc, f.read = doc, .Read
+	doc.root.name = frame.name
+	frame.doc = doc
+	frame.read = .Read
+
 	return true
 }
 
-// peek_design is f's document read into allocator for one use and not kept, unless f was read
-// already; the components it places are read and kept.
-peek_design :: proc(p: ^Designs, f: ^Design, allocator: runtime.Allocator) -> (d.Document, bool) {
-	if f.read != .Unread {
-		ok := read_design(p, f)
-		return f.doc, ok
+// peek_design is frame's document read into allocator for one use and not kept, unless frame was
+// read already; the components it places are read and kept.
+peek_design :: proc(designs: ^Designs, frame: ^Design, allocator: runtime.Allocator) -> (design.Document, bool) {
+	if frame.read != .Unread {
+		ok := read_design(designs, frame)
+		return frame.doc, ok
 	}
 
-	context.allocator = p.alloc
-	if f.uses == nil do f.uses = make([dynamic]i64)
-	loaded, stored := f.loaded, f.stored
-	f.read = .Reading
-	append(&p.reading, f)
-	doc: d.Document
+	context.allocator = designs.allocator
+	if frame.uses == nil {
+		frame.uses = make([dynamic]i64)
+	}
+
+	was_loaded := frame.loaded
+	original_stored := frame.stored
+
+	frame.read = .Reading
+	append(&designs.reading, frame)
+	doc: design.Document
 	err: string
 	{
 		context.allocator = allocator
-		load_stored(f)
-		doc, err = d.load_stored(f.stored, &p.lib)
+		load_stored(frame)
+		doc, err = design.load_stored(frame.stored, &designs.library)
 	}
-	pop(&p.reading)
-	if !loaded do f.loaded, f.stored = false, stored
+	pop(&designs.reading)
+
+	if !was_loaded {
+		frame.loaded = false
+		frame.stored = original_stored
+	}
+
 	if err != "" {
-		f.read, f.err = .Broken, strings.clone(err)
-		fmt.eprintfln("designobo: frame %d %q can't be read: %s", f.id, f.name, err)
+		frame.read = .Broken
+		frame.err = strings.clone(err)
+		fmt.eprintfln("designobo: frame %d %q can't be read: %s", frame.id, frame.name, err)
 		return {}, false
 	}
 
-	f.read = .Unread
-	doc.root.name = f.name
+	frame.read = .Unread
+	doc.root.name = frame.name
+
 	return doc, true
 }
 
-load_stored :: proc(f: ^Design) {
-	if f.loaded do return
-	f.loaded = true
-	f.stored.html, _ = db.frame_html(f.id)
-}
-
-find_design :: proc(p: ^Designs, id: i64) -> ^Design {
-	if p == nil do return nil
-	return p.by_id[id]
-}
-
-add_design :: proc(p: ^Designs, f: ^Design) {
-	append(&p.frames, f)
-	p.by_id[f.id] = f
-}
-
-drop_design :: proc(p: ^Designs, id: i64) {
-	for f, i in p.frames do if f.id == id {
-		ordered_remove(&p.frames, i)
-		break
+load_stored :: proc(frame: ^Design) {
+	if frame.loaded {
+		return
 	}
-	delete_key(&p.by_id, id)
+
+	frame.loaded = true
+	frame.stored.html, _ = db.frame_html(frame.id)
+}
+
+find_design :: proc(designs: ^Designs, id: i64) -> ^Design {
+	if designs == nil {
+		return nil
+	}
+
+	return designs.by_id[id]
+}
+
+add_design :: proc(designs: ^Designs, frame: ^Design) {
+	append(&designs.frames, frame)
+	designs.by_id[frame.id] = frame
+}
+
+drop_design :: proc(designs: ^Designs, id: i64) {
+	for frame, i in designs.frames {
+		if frame.id == id {
+			ordered_remove(&designs.frames, i)
+			break
+		}
+	}
+
+	delete_key(&designs.by_id, id)
 }
 
 // designs_of_frame loads the project of frame id.
 designs_of_frame :: proc(id: i64) -> (^Designs, ^Design, string) {
-	pid, _, found := db.frame_place(id)
+	project, _, found := db.frame_place(id)
+	if !found {
+		return nil, nil, fmt.aprintf("no frame %d (ls PROJECT lists them)", id)
+	}
 
-	if !found do return nil, nil, fmt.aprintf("no frame %d (ls PROJECT lists them)", id)
-	p := load_designs(pid)
-	f := find_design(p, id)
-	if f == nil || !read_design(p, f) do return nil, nil, fmt.aprintf("frame %d can't be read as a design: %s", id, f != nil ? f.err : "gone")
+	designs := load_designs(project)
+	frame := find_design(designs, id)
+	if frame == nil || !read_design(designs, frame) {
+		reason := "gone"
+		if frame != nil {
+			reason = frame.err
+		}
+		return nil, nil, fmt.aprintf("frame %d can't be read as a design: %s", id, reason)
+	}
 
-	return p, f, ""
+	return designs, frame, ""
 }
 
 // new_design adds a frame to page, its row now and its design (doc, or an empty frame of
 // styles) when saved.
 new_design :: proc(
-	p: ^Designs,
+	designs: ^Designs,
 	page: i64,
 	name: string,
 	x, y: f64,
-	styles: d.Styles = nil,
-	doc: Maybe(d.Document) = nil,
-	stored: Maybe(d.Stored_Frame) = nil,
+	styles: design.Styles = nil,
+	doc: Maybe(design.Document) = nil,
+	stored: Maybe(design.Stored_Frame) = nil,
 	kind := "design",
 	parent: i64 = 0,
 ) -> (
@@ -280,19 +371,27 @@ new_design :: proc(
 ) {
 	row := db.insert_frame(page, name, x, y, kind, parent)
 	id := row.id
-	f := new(Design)
-	f.id, f.page, f.name, f.x, f.y, f.position, f.rev = id, page, name, x, y, row.position, row.rev
-	f.kind, f.parent = kind, parent
-	f.loaded = true
+
+	frame := new(Design)
+	frame.id = id
+	frame.page = page
+	frame.name = name
+	frame.x = x
+	frame.y = y
+	frame.position = row.position
+	frame.rev = row.rev
+	frame.kind = kind
+	frame.parent = parent
+	frame.loaded = true
 
 	err: string
-	if src, ok := stored.?; ok {
-		f.stored, err = d.stored_with_file_id(src, id)
+	if stored_frame, ok := stored.?; ok {
+		frame.stored, err = design.stored_with_file_id(stored_frame, id)
 		if err == "" {
-			if from, has := doc.?; has {
-				f.doc, err = d.with_file_id(from, id)
-				f.doc.root.name = name
-				f.read = .Read
+			if source_doc, has_doc := doc.?; has_doc {
+				frame.doc, err = design.with_file_id(source_doc, id)
+				frame.doc.root.name = name
+				frame.read = .Read
 			}
 		}
 
@@ -301,14 +400,14 @@ new_design :: proc(
 			return nil, err
 		}
 
-		add_design(p, f)
-		return f, ""
+		add_design(designs, frame)
+		return frame, ""
 	}
 
-	if src, ok := doc.?; ok {
-		f.doc, err = d.with_file_id(src, id)
+	if source_doc, ok := doc.?; ok {
+		frame.doc, err = design.with_file_id(source_doc, id)
 	} else {
-		f.doc, _, err = d.new_document(id, name, styles)
+		frame.doc, _, err = design.new_document(id, name, styles)
 	}
 
 	if err != "" {
@@ -316,143 +415,221 @@ new_design :: proc(
 		return nil, err
 	}
 
-	f.read, f.edited = .Read, true
-	add_design(p, f)
-	return f, ""
+	frame.read = .Read
+	frame.edited = true
+	add_design(designs, frame)
+
+	return frame, ""
 }
 
 // save_designs stores the changed designs and rows, and deletes the frames gone.
-save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> string {
-	for f in changed {
-		if !f.edited do continue
+save_designs :: proc(designs: ^Designs, changed: []^Design, gone: []i64 = nil) -> string {
+	for frame in changed {
+		if !frame.edited {
+			continue
+		}
 
-		f.doc.root.name = f.name
-		stored, err := d.store_frame(f.doc, &p.lib)
-		if err != "" do return fmt.aprintf("frame %d %q: %s", f.id, f.name, err)
-		f.stored = stored
+		frame.doc.root.name = frame.name
+		stored, err := design.store_frame(frame.doc, &designs.library)
+		if err != "" {
+			return fmt.aprintf("frame %d %q: %s", frame.id, frame.name, err)
+		}
+
+		frame.stored = stored
 	}
 
-	for id in gone do db.delete_frame(id)
-
-	for f in changed {
-		write_design(f)
-		f.edited = false
+	for id in gone {
+		db.delete_frame(id)
 	}
 
-	db.project_touch(p.project)
+	for frame in changed {
+		write_design(frame)
+		frame.edited = false
+	}
+
+	db.project_touch(designs.project)
 	return ""
 }
 
-// write_design puts f's row and stored form in the database.
-write_design :: proc(f: ^Design) {
-	load_stored(f)
-	row := db.Frame{f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.stored.next_id, f.kind, f.parent}
-	f.rev = db.write_frame(row, f.stored.html)
-}
+// write_design puts frame's row and stored form in the database.
+write_design :: proc(frame: ^Design) {
+	load_stored(frame)
 
-hold_names :: proc(p: ^Designs, on: bool) {
-	if p == nil do return
-	p.hold, p.names = on, 0
-}
-
-names_hash :: proc(p: ^Designs) -> i64 {
-	if p.hold && p.names != 0 do return p.names
-	sum: u64
-	for f in p.frames {
-		if !f.name_ok || raw_data(f.name) != raw_data(f.name_for) || len(f.name) != len(f.name_for) {
-			id := transmute([8]u8)f.id
-			f.name_sum = hash.fnv64a(id[:]) ~ hash.fnv64a(transmute([]u8)design_key(p, f))
-			f.name_for = f.name
-			f.name_ok = true
-		}
-		sum += f.name_sum
+	row := db.Frame {
+		id       = frame.id,
+		page     = frame.page,
+		name     = frame.name,
+		x        = frame.x,
+		y        = frame.y,
+		position = frame.position,
+		rev      = frame.rev,
+		next_id  = frame.stored.next_id,
+		kind     = frame.kind,
+		parent   = frame.parent,
 	}
-	if p.hold do p.names = i64(sum | 1)
-	return i64(sum | 1)
+	frame.rev = db.write_frame(row, frame.stored.html)
+}
+
+hold_names :: proc(designs: ^Designs, held: bool) {
+	if designs == nil {
+		return
+	}
+
+	designs.names_held = held
+	designs.held_names_hash = 0
+}
+
+names_hash :: proc(designs: ^Designs) -> i64 {
+	if designs.names_held && designs.held_names_hash != 0 {
+		return designs.held_names_hash
+	}
+
+	names_sum: u64
+	for frame in designs.frames {
+		same_name_memory := raw_data(frame.name) == raw_data(frame.hashed_name)
+		same_name := same_name_memory && len(frame.name) == len(frame.hashed_name)
+		if !frame.name_hashed || !same_name {
+			id_bytes := transmute([8]u8)frame.id
+			key := design_key(designs, frame)
+			frame.name_hash = hash.fnv64a(id_bytes[:]) ~ hash.fnv64a(transmute([]u8)key)
+			frame.hashed_name = frame.name
+			frame.name_hashed = true
+		}
+
+		names_sum += frame.name_hash
+	}
+
+	hash_value := i64(names_sum | 1)
+	if designs.names_held {
+		designs.held_names_hash = hash_value
+	}
+
+	return hash_value
 }
 
 view_deps :: proc(
-	p: ^Designs,
-	f: ^Design,
-	rec: ^Deps,
+	designs: ^Designs,
+	frame: ^Design,
+	recorder: ^Deps,
 	allocator := context.allocator,
 ) -> (
 	deps: [][2]i64,
 	named: bool,
 ) {
 	files := make([dynamic]i64, context.temp_allocator)
-	append(&files, f.id)
-	for id in rec.files do deps_add(&files, id)
-	named = rec.named
+	append(&files, frame.id)
+	for id in recorder.files {
+		deps_add(&files, id)
+	}
+	named = recorder.named
 
 	for i := 0; i < len(files); i += 1 {
-		g := find_design(p, files[i])
-		if g == nil do continue
-		named ||= g.named
-		for id in g.uses do deps_add(&files, id)
+		dependency := find_design(designs, files[i])
+		if dependency == nil {
+			continue
+		}
+
+		named ||= dependency.named
+		for id in dependency.uses {
+			deps_add(&files, id)
+		}
 	}
 
 	deps = make([][2]i64, len(files), allocator)
 	for id, i in files {
-		g := find_design(p, id)
-		deps[i] = {id, g != nil ? g.rev : -1}
+		dependency := find_design(designs, id)
+
+		rev: i64 = -1
+		if dependency != nil {
+			rev = dependency.rev
+		}
+		deps[i] = {id, rev}
 	}
-	return
+
+	return deps, named
 }
 
-deps_current :: proc(p: ^Designs, deps: [][2]i64) -> bool {
+deps_current :: proc(designs: ^Designs, deps: [][2]i64) -> bool {
 	for dep in deps {
-		g := find_design(p, dep[0])
-		if (g != nil ? g.rev : -1) != dep[1] do return false
+		dependency := find_design(designs, dep[0])
+
+		rev: i64 = -1
+		if dependency != nil {
+			rev = dependency.rev
+		}
+		if rev != dep[1] {
+			return false
+		}
 	}
+
 	return true
 }
 
 // copy_designs copies project from's frames to the pages of project to, by page id; the copies
 // place each other where the originals did.
 copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
-	src := load_designs(from)
-	dst := new_designs(to)
-	files := make(map[i64]i64)
+	originals := load_designs(from)
+	copies := new_designs(to)
+	copied_ids := make(map[i64]i64)
 
-	for f in src.frames {
-		g, err := new_design(dst, pages[f.page], f.name, f.x, f.y, kind = f.kind)
-		if err != "" do return err
-		g.position = f.position
-		files[f.id] = g.id
+	for original in originals.frames {
+		copy_page := pages[original.page]
+		copied, err := new_design(copies, copy_page, original.name, original.x, original.y, kind = original.kind)
+		if err != "" {
+			return err
+		}
+
+		copied.position = original.position
+		copied_ids[original.id] = copied.id
 	}
 
-	for f, i in src.frames do if f.parent != 0 do dst.frames[i].parent = files[f.parent]
+	for original, i in originals.frames {
+		if original.parent != 0 {
+			copies.frames[i].parent = copied_ids[original.parent]
+		}
+	}
 
-	for f, i in src.frames {
-		g := dst.frames[i]
-		if !read_design(src, f) {
-			load_stored(f)
-			g.stored, g.edited = f.stored, false
+	for original, i in originals.frames {
+		copied := copies.frames[i]
+		if !read_design(originals, original) {
+			load_stored(original)
+			copied.stored = original.stored
+			copied.edited = false
 			continue
 		}
 
-		doc, err := d.with_file_id(f.doc, g.id, files)
-		if err != "" do return err
-		g.doc = doc
+		doc, err := design.with_file_id(original.doc, copied.id, copied_ids)
+		if err != "" {
+			return err
+		}
+
+		copied.doc = doc
 	}
 
-	for old, page in pages {
-		for a in db.list_arrows(old) {
-			b := a
-			b.page, b.from_frame, b.to_frame = page, files[a.from_frame], files[a.to_frame]
-			if b.from_frame == 0 || b.to_frame == 0 do continue
-			b.from_node = renumber_node(a.from_node, a.from_frame, b.from_frame)
-			b.to_node = renumber_node(a.to_node, a.to_frame, b.to_frame)
-			db.insert_arrow(b)
+	for old_page, new_page in pages {
+		for arrow in db.list_arrows(old_page) {
+			copied_arrow := arrow
+			copied_arrow.page = new_page
+			copied_arrow.from_frame = copied_ids[arrow.from_frame]
+			copied_arrow.to_frame = copied_ids[arrow.to_frame]
+			if copied_arrow.from_frame == 0 || copied_arrow.to_frame == 0 {
+				continue
+			}
+
+			copied_arrow.from_node = renumber_node(arrow.from_node, arrow.from_frame, copied_arrow.from_frame)
+			copied_arrow.to_node = renumber_node(arrow.to_node, arrow.to_frame, copied_arrow.to_frame)
+			db.insert_arrow(copied_arrow)
 		}
 	}
 
-	return save_designs(dst, dst.frames[:])
+	return save_designs(copies, copies.frames[:])
 }
 
 renumber_node :: proc(node: string, from, to: i64) -> string {
 	prefix := fmt.tprintf("%d-", from)
-	if !strings.has_prefix(node, prefix) do return node
+	if !strings.has_prefix(node, prefix) {
+		return node
+	}
+
 	return fmt.aprintf("%d-%s", to, node[len(prefix):])
 }

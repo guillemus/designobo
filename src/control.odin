@@ -9,7 +9,8 @@ import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
-import r "render"
+import "platform"
+import "render"
 import sdl "vendor:sdl3"
 
 // DESIGNOBO_CONTROL=1 (or a port) lets another program drive the app as it runs:
@@ -19,7 +20,7 @@ import sdl "vendor:sdl3"
 CONTROL_PORT :: 47431
 
 Control :: struct {
-	on:       bool,
+	enabled:  bool,
 	lock:     sync.Mutex,
 	asked:    string,
 	answered: sync.Sema,
@@ -27,16 +28,20 @@ Control :: struct {
 	running:  bool,
 	started:  f64,
 	quit:     bool,
-	frames:   int,
-	work:     f64,
+	ticks:    int,
+	work_ms:  f64,
 	slowest:  f64,
 }
 
 control: Control
 
 control_port :: proc() -> int {
-	v := os.get_env("DESIGNOBO_CONTROL", context.temp_allocator)
-	if p, ok := strconv.parse_int(v); ok && p > 1 do return p
+	port_setting := os.get_env("DESIGNOBO_CONTROL", context.temp_allocator)
+	port, ok := strconv.parse_int(port_setting)
+	if ok && port > 1 {
+		return port
+	}
+
 	return CONTROL_PORT
 }
 
@@ -44,85 +49,111 @@ control_wanted :: proc() -> bool {
 	return os.get_env("DESIGNOBO_CONTROL", context.temp_allocator) != ""
 }
 
-control_init :: proc() {
-	if !control_wanted() do return
+@(private = "file")
+CONTROL_LISTEN_TRIES :: 50
 
-	control.on = true
+@(private = "file")
+CONTROL_RECEIVE_BUFFER_SIZE :: 1 << 20
+
+@(private = "file")
+CTL_DIAL_TRIES :: 3000
+
+@(private = "file")
+CTL_REPLY_TIMEOUT :: 600 * time.Second
+
+control_init :: proc() {
+	if !control_wanted() {
+		return
+	}
+
+	control.enabled = true
 	port := control_port()
 
-	sock, err := net.listen_tcp({net.IP4_Loopback, port})
+	socket, err := net.listen_tcp({net.IP4_Loopback, port})
 	for try := 1; err != nil; try += 1 {
-		if try == 50 {
+		if try == CONTROL_LISTEN_TRIES {
 			fmt.eprintfln("designobo: can't listen on port %d: %v", port, err)
 			os.exit(1)
 		}
 
 		time.sleep(100 * time.Millisecond)
-		sock, err = net.listen_tcp({net.IP4_Loopback, port})
+		socket, err = net.listen_tcp({net.IP4_Loopback, port})
 	}
 
-	posix.fcntl(posix.FD(sock), .SETFD, i32(posix.FD_CLOEXEC))
+	posix.fcntl(posix.FD(socket), .SETFD, i32(posix.FD_CLOEXEC))
 	fmt.printfln("designobo: controlled on port %d", port)
-	thread.create_and_start_with_poly_data(sock, control_serve, self_cleanup = true)
+	thread.create_and_start_with_poly_data(socket, control_serve, self_cleanup = true)
 }
 
 @(private = "file")
-control_serve :: proc(sock: net.TCP_Socket) {
-	buf := make([]u8, 1 << 20)
+control_serve :: proc(socket: net.TCP_Socket) {
+	request_buf := make([]u8, CONTROL_RECEIVE_BUFFER_SIZE)
 	for {
-		c, _, err := net.accept_tcp(sock)
-		if err != nil do continue
+		client, _ := net.accept_tcp(socket) or_continue
 
 		// Or ffmpeg, started by a record step meanwhile, keeps the reply's connection open.
-		posix.fcntl(posix.FD(c), .SETFD, i32(posix.FD_CLOEXEC))
+		posix.fcntl(posix.FD(client), .SETFD, i32(posix.FD_CLOEXEC))
 
-		n := 0
-		for n < len(buf) {
-			k, rerr := net.recv_tcp(c, buf[n:])
-			if rerr != nil || k == 0 do break
-			n += k
-			if buf[n - 1] == '\n' do break
+		received := 0
+		for received < len(request_buf) {
+			chunk_size, receive_err := net.recv_tcp(client, request_buf[received:])
+			if receive_err != nil || chunk_size == 0 {
+				break
+			}
+
+			received += chunk_size
+			if request_buf[received - 1] == '\n' {
+				break
+			}
 		}
 
-		if asked := string(buf[:n]); strings.contains_rune(asked, '\r') || strings.contains(asked, " HTTP/") {
-			net.close(c)
+		asked := string(request_buf[:received])
+		looks_like_http := strings.contains_rune(asked, '\r') || strings.contains(asked, " HTTP/")
+		if looks_like_http {
+			net.close(client)
 			continue
 		}
 
 		sync.mutex_lock(&control.lock)
-		// Not copied: this thread waits for the answer before reading into buf again.
-		control.asked = strings.trim_space(string(buf[:n]))
+		// Not copied: this thread waits for the answer before reading into request_buf again.
+		control.asked = strings.trim_space(asked)
 		sync.mutex_unlock(&control.lock)
 
-		e: sdl.Event
-		e.type = .USER
-		_ = sdl.PushEvent(&e)
+		wake_event: sdl.Event
+		wake_event.type = .USER
+		_ = sdl.PushEvent(&wake_event)
 		sync.sema_wait(&control.answered)
 
-		out := transmute([]u8)strings.to_string(control.reply)
-		for len(out) > 0 {
-			k, serr := net.send_tcp(c, out)
-			if serr != nil do break
-			out = out[k:]
+		unsent := transmute([]u8)strings.to_string(control.reply)
+		for len(unsent) > 0 {
+			sent := net.send_tcp(client, unsent) or_break
+
+			unsent = unsent[sent:]
 		}
 
-		net.close(c)
+		net.close(client)
 	}
 }
 
 say :: proc(format: string, args: ..any) {
-	if control.on do fmt.sbprintfln(&control.reply, format, ..args)
-	else do fmt.printfln(format, ..args)
+	if control.enabled {
+		fmt.sbprintfln(&control.reply, format, ..args)
+	} else {
+		fmt.printfln(format, ..args)
+	}
+
 	log_line(format, ..args)
 }
 
 // Runs after each frame: takes up steps that came in, notes how frames went.
 control_frame :: proc(work_ms: f64) {
-	if !control.on do return
+	if !control.enabled {
+		return
+	}
 
 	if control.running {
-		control.frames += 1
-		control.work += work_ms
+		control.ticks += 1
+		control.work_ms += work_ms
 		control.slowest = max(control.slowest, work_ms)
 		return
 	}
@@ -132,31 +163,39 @@ control_frame :: proc(work_ms: f64) {
 	control.asked = ""
 	sync.mutex_unlock(&control.lock)
 
-	if asked == "" do return
+	if asked == "" {
+		return
+	}
 
 	script_load(asked)
 	strings.builder_reset(&control.reply)
-	control.started = r.real_ms()
-	control.frames, control.work, control.slowest = 0, 0, 0
+	control.started = render.real_ms()
+	control.ticks = 0
+	control.work_ms = 0
+	control.slowest = 0
 	control.running = true
 }
 
 control_done :: proc() {
-	script.on = false
+	script.running = false
 	control.running = false
 
-	nf := max(control.frames, 1)
+	tick_count := max(control.ticks, 1)
+	elapsed_ms := render.real_ms() - control.started
+	average_work_ms := control.work_ms / f64(tick_count)
 	fmt.sbprintfln(
 		&control.reply,
 		"done in %.0f ms: %d frames, %.2f ms of work a frame on average, slowest %.2f ms",
-		r.real_ms() - control.started,
-		control.frames,
-		control.work / f64(nf),
+		elapsed_ms,
+		control.ticks,
+		average_work_ms,
 		control.slowest,
 	)
 
 	sync.sema_post(&control.answered)
-	if control.quit do plat.quit = true
+	if control.quit {
+		platform.state.quit = true
+	}
 }
 
 // `designobo ctl STEP...`: sends the steps to the app listening and prints its reply.
@@ -166,17 +205,18 @@ ctl_main :: proc() -> int {
 		return 2
 	}
 
-	line := fmt.tprintf("%s\n", strings.join(os.args[2:], ";", context.temp_allocator))
+	steps := strings.join(os.args[2:], ";", context.temp_allocator)
+	line := fmt.tprintf("%s\n", steps)
 
-	sock: net.TCP_Socket
+	socket: net.TCP_Socket
 	for try := 0;; try += 1 {
-		s, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, control_port()})
+		dialed, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, control_port()})
 		if err == nil {
-			sock = s
+			socket = dialed
 			break
 		}
 
-		if try == 3000 {
+		if try == CTL_DIAL_TRIES {
 			fmt.eprintfln("designobo: nothing listens on port %d: %v", control_port(), err)
 			return 1
 		}
@@ -184,19 +224,26 @@ ctl_main :: proc() -> int {
 		time.sleep(10 * time.Millisecond)
 	}
 
-	defer net.close(sock)
-	_ = net.set_option(sock, .Receive_Timeout, 600 * time.Second)
-	_, _ = net.send_tcp(sock, transmute([]u8)line)
+	defer net.close(socket)
+	_ = net.set_option(socket, .Receive_Timeout, CTL_REPLY_TIMEOUT)
+	_, _ = net.send_tcp(socket, transmute([]u8)line)
 
-	buf: [16 * 1024]u8
-	out: strings.Builder
+	reply_buf: [16 * 1024]u8
+	reply: strings.Builder
 	for {
-		k, err := net.recv_tcp(sock, buf[:])
-		if err != nil || k == 0 do break
-		os.write(os.stdout, buf[:k])
-		strings.write_bytes(&out, buf[:k])
+		received, err := net.recv_tcp(socket, reply_buf[:])
+		if err != nil || received == 0 {
+			break
+		}
+
+		os.write(os.stdout, reply_buf[:received])
+		strings.write_bytes(&reply, reply_buf[:received])
 	}
 
 	// A step that failed (script.odin's fail) fails the command, so a shell script stops there.
-	return strings.contains(strings.to_string(out), "error: ") ? 1 : 0
+	if strings.contains(strings.to_string(reply), "error: ") {
+		return 1
+	}
+
+	return 0
 }

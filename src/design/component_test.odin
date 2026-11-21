@@ -11,13 +11,13 @@ import "core:testing"
 
 GREEN :: Color{0, 255, 0, 255}
 
-solid_color :: proc(f: Fill) -> (Color, bool) {
-	s, ok := f.(Solid)
-	return s.color, ok
+solid_color :: proc(fill: Fill) -> (Color, bool) {
+	solid, ok := fill.(Solid)
+	return solid.color, ok
 }
 
-expand_lib :: proc(doc: Document, l: ^Test_Lib) -> Document {
-	return expand_frame(doc, &l.lib)
+expand_lib :: proc(doc: Document, test_lib: ^Test_Lib) -> Document {
+	return expand_frame(doc, &test_lib.lib)
 }
 
 insert_into :: proc(
@@ -43,48 +43,53 @@ must_style :: proc(
 	Document,
 	Style_Result,
 ) {
-	out, res, err := update_styles(doc, ids, styles)
+	styled, result, err := update_styles(doc, ids, styles)
 	ok_or_fail(t, err, loc)
-	return out, res
+
+	return styled, result
 }
 
 @(test)
 test_instance_prop_shows_instance :: proc(t: ^testing.T) {
-	l := new_lib()
-	lib_frame(t, l, 40, "Badge", nil, `<span data-prop="label">New</span>`)
-	lib_frame(t, l, 41, "Project card", nil, `<p>Title</p><Badge data-prop="private" hidden label="Private"/>`)
-	screen := lib_frame(t, l, 42, "Screen", nil, `<ProjectCard private/>`)
+	test_lib := new_lib()
+	lib_frame(t, test_lib, 40, "Badge", nil, `<span data-prop="label">New</span>`)
+	lib_frame(t, test_lib, 41, "Project card", nil, `<p>Title</p><Badge data-prop="private" hidden label="Private"/>`)
+	screen := lib_frame(t, test_lib, 42, "Screen", nil, `<ProjectCard private/>`)
 
-	expanded := expand_lib(screen, l)
+	expanded := expand_lib(screen, test_lib)
 	text_named(t, expanded, "Private")
 
-	for v in all_nodes(expanded.root) {
-		if text, ok := v.node.(^Text); ok && text.text == "true" do testing.fail_now(t, "a show/hide prop on an instance became its text")
+	for visited in all_nodes(expanded.root) {
+		text, is_text := visited.node.(^Text)
+		if is_text && text.text == "true" {
+			testing.fail_now(t, "a show/hide prop on an instance became its text")
+		}
 	}
 }
 
 @(test)
 test_instance_tag_styles_its_root :: proc(t: ^testing.T) {
-	l := new_lib()
+	test_lib := new_lib()
 	lib_frame(
 		t,
-		l,
+		test_lib,
 		70,
 		"Settings row",
-		S("background", "#ffffff", "border-bottom", "1px solid #000000"),
+		styles_of("background", "#ffffff", "border-bottom", "1px solid #000000"),
 		`<span data-name="label">Name</span>`,
 	)
 
 	screen := lib_frame(
 		t,
-		l,
+		test_lib,
 		71,
 		"Screen",
 		nil,
 		`<SettingsRow data-name="row" style="border-bottom: 0; background: #ff0000; width: 200px"/>`,
 	)
 
-	row := box_named(t, expand_lib(screen, l), "row")
+	expanded := expand_lib(screen, test_lib)
+	row := box_named(t, expanded, "row")
 	fill, _ := solid_color(row.fill)
 
 	testing.expectf(
@@ -96,30 +101,31 @@ test_instance_tag_styles_its_root :: proc(t: ^testing.T) {
 		row.w,
 	)
 
-	h := must_html(t, screen, screen.root.id, &l.lib)
-	testing.expectf(
-		t,
-		strings.contains(h, "background: #ff0000") &&
-		strings.contains(h, "border-bottom: 0") &&
-		strings.count(h, "#ff0000") == 1,
-		"get_html doesn't write the root styles on the tag:\n%s",
-		h,
-	)
+	html := must_html(t, screen, screen.root.id, &test_lib.lib)
+	root_styles_on_tag :=
+		strings.contains(html, "background: #ff0000") &&
+		strings.contains(html, "border-bottom: 0") &&
+		strings.count(html, "#ff0000") == 1
+	testing.expectf(t, root_styles_on_tag, "get_html doesn't write the root styles on the tag:\n%s", html)
 
-	id := id_named(t, screen, "row")
+	row_id := id_named(t, screen, "row")
+	replacement := fmt.tprintf(`<SettingsRow id="%s" data-name="row"/>`, row_id)
 	err: string
-	screen, _, err = replace_html(screen, id, fmt.tprintf(`<SettingsRow id="%s" data-name="row"/>`, id), &l.lib)
+	screen, _, err = replace_html(screen, row_id, replacement, &test_lib.lib)
 	ok_or_fail(t, err)
-	fill, _ = solid_color(box_named(t, expand_lib(screen, l), "row").fill)
+
+	expanded = expand_lib(screen, test_lib)
+	replaced_row := box_named(t, expanded, "row")
+	fill, _ = solid_color(replaced_row.fill)
 	testing.expectf(t, fill == WHITE, "a style removed from the tag still styles the root: %v", fill)
 }
 
-plain_frame :: proc(t: ^testing.T, l: ^Test_Lib, file: i64, name: string, src: string) -> Document {
-	doc, _, err := new_document(file, name, S("width", "400px", "height", "100px"))
+plain_frame :: proc(t: ^testing.T, test_lib: ^Test_Lib, file: i64, name: string, src: string) -> Document {
+	doc, _, err := new_document(file, name, styles_of("width", "400px", "height", "100px"))
 	ok_or_fail(t, err)
 
-	doc, _ = insert_into(t, doc, src, &l.lib)
-	l.frames[file] = Component {
+	doc, _ = insert_into(t, doc, src, &test_lib.lib)
+	test_lib.frames[file] = Component {
 		file = file,
 		name = name,
 		doc  = doc,
@@ -130,30 +136,27 @@ plain_frame :: proc(t: ^testing.T, l: ^Test_Lib, file: i64, name: string, src: s
 
 @(test)
 test_slot_content_inherits_from_the_slot :: proc(t: ^testing.T) {
-	l := new_lib()
-	plain_frame(t, l, 80, "Icon button", `<div data-slot style="padding: 4px"></div>`)
+	test_lib := new_lib()
+	plain_frame(t, test_lib, 80, "Icon button", `<div data-slot style="padding: 4px"></div>`)
 	plain_frame(
 		t,
-		l,
+		test_lib,
 		81,
 		"Toolbar",
 		`<div style="color: #aaaaaa"><div data-slot="actions" style="display: flex"></div></div>`,
 	)
 
 	icon :: `<svg data-name="%s" %s width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 12h16"/></svg>`
-	screen := plain_frame(
-		t,
-		l,
-		82,
-		"Screen",
-		fmt.tprintf(
-			`<Toolbar><IconButton slot="actions">%s%s</IconButton><p slot="actions">Label</p></Toolbar>`,
-			fmt.tprintf(icon, "plain", ""),
-			fmt.tprintf(icon, "red", `style="color: #ff0000"`),
-		),
+	plain_icon := fmt.tprintf(icon, "plain", "")
+	red_icon := fmt.tprintf(icon, "red", `style="color: #ff0000"`)
+	screen_src := fmt.tprintf(
+		`<Toolbar><IconButton slot="actions">%s%s</IconButton><p slot="actions">Label</p></Toolbar>`,
+		plain_icon,
+		red_icon,
 	)
+	screen := plain_frame(t, test_lib, 82, "Screen", screen_src)
 
-	expanded := expand_lib(screen, l)
+	expanded := expand_lib(screen, test_lib)
 	want := Color{0xaa, 0xaa, 0xaa, 255}
 	plain := node_named(t, expanded, "plain").(^SVG)
 
@@ -171,9 +174,10 @@ test_slot_content_inherits_from_the_slot :: proc(t: ^testing.T) {
 	text := text_with(t, expanded, "Label")
 	testing.expectf(t, text.color == want, "text in the slot is %v, want %v", text.color, want)
 
-	plain_frame(t, l, 83, "Badge", `<span>New</span>`)
-	placed := plain_frame(t, l, 84, "Placed", `<div style="color: #00ff00; font-size: 12px"><Badge/></div>`)
-	text = text_with(t, expand_lib(placed, l), "New")
+	plain_frame(t, test_lib, 83, "Badge", `<span>New</span>`)
+	placed := plain_frame(t, test_lib, 84, "Placed", `<div style="color: #00ff00; font-size: 12px"><Badge/></div>`)
+	expanded_placed := expand_lib(placed, test_lib)
+	text = text_with(t, expanded_placed, "New")
 
 	testing.expectf(
 		t,
@@ -194,12 +198,12 @@ test_flex_grow_weights :: proc(t: ^testing.T) {
 	)
 
 	back := stored_again(t, doc)
-	h := must_html(t, back, back.root.id)
+	html := must_html(t, back, back.root.id)
 	testing.expectf(
 		t,
-		strings.contains(h, "flex: 2") && strings.contains(h, "flex: 1"),
+		strings.contains(html, "flex: 2") && strings.contains(html, "flex: 1"),
 		"the HTML lost the weights:\n%s",
-		h,
+		html,
 	)
 }
 
@@ -208,22 +212,21 @@ test_flex_grow_weights :: proc(t: ^testing.T) {
 test_text_prop_true_warns :: proc(t: ^testing.T) {
 	badge, _ := insert_into(t, new_doc(t), `<p data-prop="label">New</p>`)
 
-	l := new_lib()
-	l.frames[85] = Component {
+	test_lib := new_lib()
+	test_lib.frames[85] = Component {
 		file = 85,
 		name = "Badge",
 		doc  = badge,
 	}
 
-	host, _, err := new_document(86, "Host", S("width", "400px", "height", "100px"))
+	host, _, err := new_document(86, "Host", styles_of("width", "400px", "height", "100px"))
 	ok_or_fail(t, err)
-	_, res := insert_into(t, host, `<Badge label="true"/>`, &l.lib)
+	_, result := insert_into(t, host, `<Badge label="true"/>`, &test_lib.lib)
 
-	warned := slice.any_of_proc(
-		res.warnings[:],
-		proc(w: Warning) -> bool {return strings.contains(w.problem, "the word true")},
-	)
-	testing.expectf(t, warned, "no warning for label=\"true\":\n%s", warning_lines(res.warnings[:]))
+	warned := slice.any_of_proc(result.warnings[:], proc(warning: Warning) -> bool {
+		return strings.contains(warning.problem, "the word true")
+	})
+	testing.expectf(t, warned, "no warning for label=\"true\":\n%s", warning_lines(result.warnings[:]))
 }
 
 // A border with a style and colour but no width yet keeps them, so a later style can give it a
@@ -231,28 +234,25 @@ test_text_prop_true_warns :: proc(t: ^testing.T) {
 @(test)
 test_border_width_widens_zero_border :: proc(t: ^testing.T) {
 	doc := new_doc(t)
-	doc, _ = must_style(t, doc, {doc.root.id}, S("border", "0 solid #ef4444"))
-	doc, _ = must_style(t, doc, {doc.root.id}, S("border-width", "2px"))
+	doc, _ = must_style(t, doc, {doc.root.id}, styles_of("border", "0 solid #ef4444"))
+	doc, _ = must_style(t, doc, {doc.root.id}, styles_of("border-width", "2px"))
 
-	stroke, ok := doc.root.stroke.?
-	testing.expectf(
-		t,
-		ok && stroke.width == (Sides{2, 2, 2, 2}) && stroke.color == (Color{0xef, 0x44, 0x44, 255}),
-		"the border is %v, want 2px solid #ef4444",
-		stroke,
-	)
+	stroke, has_stroke := doc.root.stroke.?
+	width_is_2px := stroke.width == (Sides{2, 2, 2, 2})
+	color_is_red := stroke.color == (Color{0xef, 0x44, 0x44, 255})
+	testing.expectf(t, has_stroke && width_is_2px && color_is_red, "the border is %v, want 2px solid #ef4444", stroke)
 }
 
 // display: none writes a hidden layer, as CSS lays it out without it, and another display shows
 // it as it was; update_styles hides with display: none too.
 @(test)
 test_display_none_hides :: proc(t: ^testing.T) {
-	doc, res := insert_into(
+	doc, result := insert_into(
 		t,
 		new_doc(t),
 		`<div data-name="Menu" style="display: none; flex-direction: column; gap: 4px; padding: 8px"><p>Edit</p></div><p data-name="Label">Open</p>`,
 	)
-	expect_warnings(t, res.warnings[:], nil)
+	expect_warnings(t, result.warnings[:], nil)
 
 	menu := box_named(t, doc, "Menu")
 	if !menu.hidden || menu.padding != (Sides{8, 8, 8, 8}) {
@@ -266,45 +266,54 @@ test_display_none_hides :: proc(t: ^testing.T) {
 		)
 	}
 
-	label := id_named(t, doc, "Label")
-	shown, _ := must_style(t, doc, {menu.id}, S("display", "flex"))
-	shown, _ = must_style(t, shown, {label}, S("display", "none"))
+	label_id := id_named(t, doc, "Label")
+	shown, _ := must_style(t, doc, {menu.id}, styles_of("display", "flex"))
+	shown, _ = must_style(t, shown, {label_id}, styles_of("display", "none"))
+
+	shown_menu := base_of(node_named(t, shown, "Menu"))
+	shown_label := base_of(node_named(t, shown, "Label"))
 	testing.expect(
 		t,
-		!base_of(node_named(t, shown, "Menu")).hidden && base_of(node_named(t, shown, "Label")).hidden,
+		!shown_menu.hidden && shown_label.hidden,
 		"display: flex should show the menu and display: none hide the label",
 	)
 
 	layout := box_named(t, shown, "Menu").layout
 	testing.expectf(t, layout == .Column, "showing the menu made it layout %v, want the column it was", layout)
 
-	h := must_html(t, shown, menu.id)
-	testing.expectf(t, strings.contains(h, "display: flex") && !strings.contains(h, "hidden"), "the menu reads\n%s", h)
+	html := must_html(t, shown, menu.id)
+	menu_is_flex := strings.contains(html, "display: flex") && !strings.contains(html, "hidden")
+	testing.expectf(t, menu_is_flex, "the menu reads\n%s", html)
 }
 
 // A component's root clips its instances as overflow: hidden would, unless written overflow:
 // visible, so a focus ring or badge can sit outside it; its own card still clips.
 @(test)
 test_component_root_overflow_visible :: proc(t: ^testing.T) {
-	l := new_lib()
+	test_lib := new_lib()
 	field := lib_frame(
 		t,
-		l,
+		test_lib,
 		60,
 		"Field",
-		S("width", "120px", "height", "32px", "overflow", "visible", "position", "relative"),
+		styles_of("width", "120px", "height", "32px", "overflow", "visible", "position", "relative"),
 		`<div data-name="Ring" style="position: absolute; top: -4px; left: -4px; right: -4px; bottom: -4px; border: 2px solid #2563eb"></div>`,
 	)
 
-	lib_frame(t, l, 61, "Clipped", S("width", "120px", "height", "32px"), `<p>x</p>`)
-	screen := lib_frame(t, l, 62, "Screen", nil, `<Field data-name="a"/><Clipped data-name="b"/>`)
+	lib_frame(t, test_lib, 61, "Clipped", styles_of("width", "120px", "height", "32px"), `<p>x</p>`)
+	screen := lib_frame(t, test_lib, 62, "Screen", nil, `<Field data-name="a"/><Clipped data-name="b"/>`)
 
-	if field.root.clip do testing.fail_now(t, "the field's root clips despite overflow: visible")
-	h := must_html(t, field, field.root.id)
-	testing.expectf(t, strings.contains(h, "overflow: visible"), "get_html lost overflow: visible:\n%s", h)
-	testing.expect(t, !stored_again(t, field).root.clip, "overflow: visible did not survive storage")
+	if field.root.clip {
+		testing.fail_now(t, "the field's root clips despite overflow: visible")
+	}
 
-	expanded := expand_lib(screen, l)
+	html := must_html(t, field, field.root.id)
+	testing.expectf(t, strings.contains(html, "overflow: visible"), "get_html lost overflow: visible:\n%s", html)
+
+	stored_field := stored_again(t, field)
+	testing.expect(t, !stored_field.root.clip, "overflow: visible did not survive storage")
+
+	expanded := expand_lib(screen, test_lib)
 	testing.expect(t, !box_named(t, expanded, "a").clip, "the field's instance clips its ring")
 	testing.expect(t, box_named(t, expanded, "b").clip, "a component without overflow: visible stopped clipping")
 }
@@ -321,15 +330,21 @@ test_text_box_takes_text_styles :: proc(t: ^testing.T) {
 
 	chip := box_named(t, doc, "Chip")
 	chip_id := chip.id
-	doc, _ = must_style(t, doc, {chip.children[0].(^Text).id}, S("color", "#333"))
-	tag := id_named(t, doc, "Tag")
-	doc, _ = must_style(t, doc, {tag}, S("padding", "2px"))
+	chip_text := chip.children[0].(^Text)
+	doc, _ = must_style(t, doc, {chip_text.id}, styles_of("color", "#333"))
 
-	for id in ([]string{chip_id, tag}) {
-		doc, _ = must_style(t, doc, {id}, S("color", "#ff0000", "font-size", "20px"))
-		found, err := tree_find(index_tree(&doc), id)
+	tag_id := id_named(t, doc, "Tag")
+	doc, _ = must_style(t, doc, {tag_id}, styles_of("padding", "2px"))
+
+	for id in ([]string{chip_id, tag_id}) {
+		doc, _ = must_style(t, doc, {id}, styles_of("color", "#ff0000", "font-size", "20px"))
+
+		tree := index_tree(&doc)
+		found, err := tree_find(tree, id)
 		ok_or_fail(t, err)
-		text := found.node.(^Box).children[0].(^Text)
+
+		text_box := found.node.(^Box)
+		text := text_box.children[0].(^Text)
 		testing.expectf(
 			t,
 			color_hex(text.color) == "#ff0000" && text.font_size == 20,
@@ -343,33 +358,41 @@ test_text_box_takes_text_styles :: proc(t: ^testing.T) {
 
 @(test)
 test_hug_component :: proc(t: ^testing.T) {
-	l := new_lib()
-	badge := lib_frame(t, l, 30, "Badge", S("width", "fit-content", "padding", "4px 8px"), `<span>New</span>`)
+	test_lib := new_lib()
+	badge := lib_frame(
+		t,
+		test_lib,
+		30,
+		"Badge",
+		styles_of("width", "fit-content", "padding", "4px 8px"),
+		`<span>New</span>`,
+	)
 
 	screen := lib_frame(
 		t,
-		l,
+		test_lib,
 		31,
 		"Screen",
 		nil,
 		`<Badge data-name="hugs"/><Badge data-name="sized" style="width: 200px"/>`,
 	)
 
-	expanded := expand_lib(screen, l)
+	expanded := expand_lib(screen, test_lib)
 	hugs := base_of(node_named(t, expanded, "hugs"))
 	testing.expectf(t, hugs.w.mode == .Hug, "an instance of a fit-content frame has width %v, want hug", hugs.w)
-	sized := base_of(node_named(t, expanded, "sized")).w
-	testing.expectf(t, sized == fixed(200), "an instance that sets its width has %v, want 200px", sized)
+
+	sized_width := base_of(node_named(t, expanded, "sized")).w
+	testing.expectf(t, sized_width == fixed(200), "an instance that sets its width has %v, want 200px", sized_width)
 	testing.expectf(t, hugs.h == fixed(300), "height = %v, want the frame's 300px", hugs.h)
 
-	h := must_html(t, badge, badge.root.id, &l.lib)
-	decoded := stored_again(t, badge, &l.lib)
+	html := must_html(t, badge, badge.root.id, &test_lib.lib)
+	decoded := stored_again(t, badge, &test_lib.lib)
 	testing.expectf(
 		t,
-		decoded.hug_w && strings.contains(h, "width: fit-content"),
+		decoded.hug_w && strings.contains(html, "width: fit-content"),
 		"the frame doesn't keep fit-content (decoded %v):\n%s",
 		decoded.hug_w,
-		h,
+		html,
 	)
 }
 

@@ -1,9 +1,9 @@
 package db
 
 Page :: struct {
-	id:   i64,
-	name: string,
-	cam:  [3]f64, // x, y, zoom; zoom 0 when never opened
+	id:     i64,
+	name:   string,
+	camera: [3]f64, // x, y, zoom; zoom 0 when never opened
 }
 
 list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Page {
@@ -13,15 +13,18 @@ list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Pag
 		WHERE project = ?
 		ORDER BY position, id`
 
-	out := make([dynamic]Page, allocator)
-	s := prepare(query, project)
-	defer sqlite3_finalize(s)
+	pages := make([dynamic]Page, allocator)
+	stmt := prepare(query, project)
+	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(&out, Page{col_int(s, 0), col_text(s, 1, allocator), {col_f64(s, 2), col_f64(s, 3), col_f64(s, 4)}})
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		id := col_int(stmt, 0)
+		name := col_text(stmt, 1, allocator)
+		camera := [3]f64{col_f64(stmt, 2), col_f64(stmt, 3), col_f64(stmt, 4)}
+		append(&pages, Page{id = id, name = name, camera = camera})
 	}
 
-	return out
+	return pages
 }
 
 page_project :: proc(page: i64) -> (i64, bool) {
@@ -42,8 +45,8 @@ create_page :: proc(project: i64, name: string) -> i64 {
 		INSERT INTO pages (project, name, position)
 		VALUES (?, ?, ?)`
 
-	pos, _ := one_int(position, project)
-	return insert(query, project, name, pos)
+	next_position, _ := one_int(position, project)
+	return insert(query, project, name, next_position)
 }
 
 rename_page :: proc(page: i64, name: string) {
@@ -71,7 +74,7 @@ delete_page :: proc(page: i64) {
 	exec(delete_page, page)
 }
 
-move_page :: proc(project, page: i64, to: int) {
+move_page :: proc(project, page: i64, to_index: int) {
 	others :: `
 		SELECT id
 		FROM pages
@@ -82,22 +85,28 @@ move_page :: proc(project, page: i64, to: int) {
 		SET position = ?
 		WHERE id = ?`
 
-	ids := make([dynamic]i64, context.temp_allocator)
-	s := prepare(others, project, page)
-	for sqlite3_step(s) == SQLITE_ROW do append(&ids, col_int(s, 0))
-	sqlite3_finalize(s)
+	page_ids := make([dynamic]i64, context.temp_allocator)
+	stmt := prepare(others, project, page)
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		append(&page_ids, col_int(stmt, 0))
+	}
+	sqlite3_finalize(stmt)
 
-	inject_at(&ids, clamp(to, 0, len(ids)), page)
-	for id, i in ids do exec(set_position, i, id)
+	insert_index := clamp(to_index, 0, len(page_ids))
+	inject_at(&page_ids, insert_index, page)
+
+	for page_id, position in page_ids {
+		exec(set_position, position, page_id)
+	}
 }
 
-save_camera :: proc(page: i64, cam: [3]f64) {
+save_camera :: proc(page: i64, camera: [3]f64) {
 	query :: `
 		UPDATE pages
 		SET cam_x = ?, cam_y = ?, zoom = ?
 		WHERE id = ?`
 
-	exec(query, cam.x, cam.y, cam.z, page)
+	exec(query, camera.x, camera.y, camera.z, page)
 }
 
 Page_Find :: struct {
@@ -115,23 +124,21 @@ find_pages :: proc(allocator := context.allocator) -> [dynamic]Page_Find {
 		JOIN projects p ON p.id = g.project
 		ORDER BY p.updated_at DESC, g.position, g.id`
 
-	out := make([dynamic]Page_Find, allocator)
-	s := prepare(query)
-	defer sqlite3_finalize(s)
+	found := make([dynamic]Page_Find, allocator)
+	stmt := prepare(query)
+	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(
-			&out,
-			Page_Find {
-				page = col_int(s, 0),
-				name = col_text(s, 1, allocator),
-				project = col_int(s, 2),
-				project_name = col_text(s, 3, allocator),
-				edited = col_int(s, 4),
-				pages = int(col_int(s, 5)),
-			},
-		)
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		page_found := Page_Find {
+			page         = col_int(stmt, 0),
+			name         = col_text(stmt, 1, allocator),
+			project      = col_int(stmt, 2),
+			project_name = col_text(stmt, 3, allocator),
+			edited       = col_int(stmt, 4),
+			pages        = int(col_int(stmt, 5)),
+		}
+		append(&found, page_found)
 	}
 
-	return out
+	return found
 }

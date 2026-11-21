@@ -13,13 +13,13 @@ PRESENCE_COLOR :: Color{168, 85, 247, 255}
 PLACEHOLDER_COLOR :: Color{226, 232, 240, 255}
 
 Clip_Frame :: struct {
-	end:     u32, // paint position one past the subtree
-	clip:    [4]f32,
-	radii:   [4]f32,
-	clip_xf: Mat2, // device to the clip's space: a rotated box clips in its own space
-	outer:   [4]f32, // device clip rect of ancestors' clips in another space (Instance.outer)
-	opacity: f32,
-	stroke:  i32, // box whose stroke is drawn when its subtree ends, -1 = none
+	end:        u32, // paint position one past the subtree
+	clip:       [4]f32,
+	radii:      [4]f32,
+	clip_xform: Mat2, // device to the clip's space: a rotated box clips in its own space
+	outer:      [4]f32, // device clip rect of ancestors' clips in another space (Instance.outer)
+	opacity:    f32,
+	stroke:     i32, // box whose stroke is drawn when its subtree ends, -1 = none
 }
 
 // Which instances push_box emits. A box whose children reach into its stroke paints the stroke
@@ -31,8 +31,8 @@ Box_Part :: enum u8 {
 	Stroke,
 }
 
-clip_rect :: #force_inline proc(c: [4]f32) -> Rect {
-	return {c[0], c[1], c[2], c[3]}
+clip_rect :: #force_inline proc(clip: [4]f32) -> Rect {
+	return {clip[0], clip[1], clip[2], clip[3]}
 }
 
 rect_overlaps :: #force_inline proc(a, b: Rect) -> bool {
@@ -40,72 +40,101 @@ rect_overlaps :: #force_inline proc(a, b: Rect) -> bool {
 }
 
 rect_intersect :: proc(a, b: Rect) -> Rect {
-	x0, y0 := max(a.x, b.x), max(a.y, b.y)
-	x1, y1 := min(a.x + a.w, b.x + b.w), min(a.y + a.h, b.y + b.h)
+	x0 := max(a.x, b.x)
+	y0 := max(a.y, b.y)
+	x1 := min(a.x + a.w, b.x + b.w)
+	y1 := min(a.y + a.h, b.y + b.h)
 	return {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
 }
 
 draw_scene :: proc(view: Rect) {
 	prof.zone("draw scene")
-	solo := -1
-	if len(st.solo) > 0 {
-		if ref, ok := node_ref(string(st.solo[:])); ok {
-			solo = int(ref.frame)
+	solo_frame := -1
+	if len(state.solo) > 0 {
+		if ref, ok := node_ref(string(state.solo[:])); ok {
+			solo_frame = int(ref.frame)
 		}
 	}
 
-	if solo < 0 do previews_centre_first(view)
+	if solo_frame < 0 {
+		previews_centre_first(view)
+	}
+
 	for pass in 0 ..< 2 {
-		for &fr, ai in st.frames {
-			if fr.raised != (pass == 1) || (solo >= 0 && ai != solo) do continue
-			draw_scene_frame(&fr, ai, view)
+		raised_pass := pass == 1
+		for &frame, frame_idx in state.frames {
+			hidden_by_solo := solo_frame >= 0 && frame_idx != solo_frame
+			if frame.raised != raised_pass || hidden_by_solo {
+				continue
+			}
+
+			draw_scene_frame(&frame, frame_idx, view)
 		}
 	}
 }
 
-draw_scene_frame :: proc(fr: ^Frame, ai: int, view: Rect) {
-	if len(fr.nodes) == 0 {
+draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
+	if len(frame.nodes) == 0 {
 		return
 	}
 
-	t := frame_xform(fr)
-	root := &fr.nodes[0]
+	transform := frame_xform(frame)
+	root := &frame.nodes[0]
 
-	rb := xform_rect(t, root.bounds)
-	if !rect_overlaps(rb, view) {
+	root_bounds := xform_rect(transform, root.bounds)
+	if !rect_overlaps(root_bounds, view) {
 		return
 	}
 
-	if rb.w < 3 && rb.h < 3 {
-		batch_push(
-			&st.batch,
-			Instance {
-				rect = {rb.x, rb.y, max(rb.w, 0.5), max(rb.h, 0.5)},
-				clip = NO_CLIP,
-				color0 = root.fill,
-				params = {1, 0, 0, 1},
-				meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-			},
-		)
-		if probe.on do probe_note(fr, ai, rb, .Dot)
+	if root_bounds.w < 3 && root_bounds.h < 3 {
+		dot := Instance {
+			rect   = {root_bounds.x, root_bounds.y, max(root_bounds.w, 0.5), max(root_bounds.h, 0.5)},
+			clip   = NO_CLIP,
+			color0 = root.fill,
+			params = {1, 0, 0, 1},
+			meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+		}
+		batch_push(&state.batch, dot)
+
+		if probe.on {
+			probe_note(frame, frame_idx, root_bounds, .Dot)
+		}
 		return
 	}
 
-	live := !preview_draw(fr, rb)
-	if live && len(fr.nodes) > 1 && !st.preview.off {
-		batch_close(&st.batch)
+	live := !preview_draw(frame, root_bounds)
+	if live && len(frame.nodes) > 1 && !state.preview.off {
+		batch_close(&state.batch)
 		probe.kind = .Live
-		fallback := preview_fallback(fr, rb)
-		batch_close(&st.batch)
-		live_ref(fr, ai, rb, fallback)
-		if c := st.cache.refs[len(st.cache.refs) - 1]; c.entry >= 0 do probe.kind = .Live
-		if probe.on do probe_note(fr, ai, rb, probe.kind)
+		fallback := preview_fallback(frame, root_bounds)
+		batch_close(&state.batch)
+		live_ref(frame, frame_idx, root_bounds, fallback)
+
+		newest_ref := state.cache.refs[len(state.cache.refs) - 1]
+		if newest_ref.entry >= 0 {
+			probe.kind = .Live
+		}
+
+		if probe.on {
+			probe_note(frame, frame_idx, root_bounds, probe.kind)
+		}
 	} else {
-		if live do draw_frame(fr, t, view)
-		if probe.on do probe_note(fr, ai, rb, live ? .Live : probe.kind)
+		if live {
+			draw_frame(frame, transform, view)
+		}
+
+		if probe.on {
+			probe_kind := probe.kind
+			if live {
+				probe_kind = .Live
+			}
+			probe_note(frame, frame_idx, root_bounds, probe_kind)
+		}
 	}
-	if pad := outline_pad(fr); pad > 0 {
-		draw_outline(outline_rect(t, root.box, pad), t.scale, view)
+
+	if pad := outline_pad(frame); pad > 0 {
+		outline := outline_rect(transform, root.box, pad)
+		draw_outline(outline, transform.scale, view)
 	}
 }
 
@@ -116,48 +145,55 @@ OUTLINE_PAD :: 12.0
 OUTLINE_RADIUS :: 6.0
 OUTLINE_COLOR :: Color{151, 71, 255, 255}
 
-outline_pad :: proc(fr: ^Frame) -> f32 {
-	if len(fr.nodes) == 0 || .Hide_Labels in st.options || frame_plain(fr) {
+outline_pad :: proc(frame: ^Frame) -> f32 {
+	if len(frame.nodes) == 0 || .Hide_Labels in state.options || frame_plain(frame) {
 		return 0
 	}
 
-	root := &fr.nodes[0]
+	root := &frame.nodes[0]
 	unfilled := root.fill_kind == .None || (root.fill_kind == .Solid && root.fill.a == 0)
-	return unfilled ? OUTLINE_PAD : 0
+	if unfilled {
+		return OUTLINE_PAD
+	}
+
+	return 0
 }
 
-outline_rect :: proc(t: Xform, box: Rect, pad: f32) -> Rect {
-	r := xform_rect(t, box)
-	p := pad * t.scale
-	return {r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p}
+outline_rect :: proc(transform: Xform, box: Rect, pad: f32) -> Rect {
+	screen_box := xform_rect(transform, box)
+	screen_pad := pad * transform.scale
+	return {
+		screen_box.x - screen_pad,
+		screen_box.y - screen_pad,
+		screen_box.w + 2 * screen_pad,
+		screen_box.h + 2 * screen_pad,
+	}
 }
 
-draw_outline :: proc(r: Rect, scale: f32, view: Rect) {
-	if !rect_overlaps(r, view) {
+draw_outline :: proc(rect: Rect, scale: f32, view: Rect) {
+	if !rect_overlaps(rect, view) {
 		return
 	}
 
 	radius := OUTLINE_RADIUS * scale
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {r.x, r.y, r.w, r.h},
-			radii = radius,
-			clip = NO_CLIP,
-			color1 = with_alpha(OUTLINE_COLOR, 0.9),
-			params = {st.dpr + 1, st.dpr, 0, 1},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Center)},
-			extra = {0, u16(Stroke_Style.Dashed) | STROKE_THIN},
-		},
-	)
+	outline := Instance {
+		rect   = {rect.x, rect.y, rect.w, rect.h},
+		radii  = radius,
+		clip   = NO_CLIP,
+		color1 = with_alpha(OUTLINE_COLOR, 0.9),
+		params = {state.pixel_ratio + 1, state.pixel_ratio, 0, 1},
+		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Center)},
+		extra  = {0, u16(Stroke_Style.Dashed) | STROKE_THIN},
+	}
+	batch_push(&state.batch, outline)
 }
 
 // Draws the nodes in [first, last), a subtree or one node; last < 0 means to the end. They
 // paint in the frame's paint order (paint_order), where the subtree is as many positions long.
 // clip and radii confine the frame to a device rect, as the app's cards draw it.
 draw_frame :: proc(
-	fr: ^Frame,
-	t: Xform,
+	frame: ^Frame,
+	transform: Xform,
 	view: Rect,
 	first := 0,
 	last := -1,
@@ -166,439 +202,551 @@ draw_frame :: proc(
 	radii := [4]f32{},
 	clip_xf := MAT2_IDENTITY,
 ) {
-	clear(&st.clip_stack)
-	cur := Clip_Frame {
-		end     = max(u32),
-		clip    = clip,
-		radii   = radii,
-		clip_xf = clip_xf,
-		outer   = NO_CLIP,
-		opacity = opacity,
-		stroke  = -1,
+	clear(&state.clip_stack)
+	clip_frame := Clip_Frame {
+		end        = max(u32),
+		clip       = clip,
+		radii      = radii,
+		clip_xform = clip_xf,
+		outer      = NO_CLIP,
+		opacity    = opacity,
+		stroke     = -1,
 	}
 
-	defer st.batch.space = DEVICE_SPACE
+	defer state.batch.space = DEVICE_SPACE
 	cull := view
 
 	// Boxes painting after their negative z children (box_late), the innermost last.
 	Late_Box :: struct {
 		node, at, depth: int,
-		cur:             Clip_Frame,
-		op:              f32,
+		clip_frame:      Clip_Frame,
+		opacity:         f32,
 		cull:            Rect,
 		part:            Box_Part,
 	}
 
 	late := make([dynamic]Late_Box, 0, 4, context.temp_allocator)
 
-	paint_late :: proc(fr: ^Frame, t: Xform, l: ^Late_Box) {
-		n := &fr.nodes[l.node]
-		tn, _ := node_space(t, n, l.cur)
-		draw_node(fr, n, tn, xform_rect(tn, n.box), &l.cur, l.op, l.cull, l.part)
+	paint_late_box :: proc(frame: ^Frame, transform: Xform, late_box: ^Late_Box) {
+		node := &frame.nodes[late_box.node]
+		node_transform, _ := node_space(transform, node, late_box.clip_frame)
+		node_box := xform_rect(node_transform, node.box)
+		draw_node(
+			frame,
+			node,
+			node_transform,
+			node_box,
+			&late_box.clip_frame,
+			late_box.opacity,
+			late_box.cull,
+			late_box.part,
+		)
 	}
 
-	p := paint_index(fr, first)
-	stop := last < 0 ? len(fr.nodes) : p + last - first
-	for p < stop {
+	paint_pos := paint_index(frame, first)
+	stop := len(frame.nodes)
+	if last >= 0 {
+		stop = paint_pos + last - first
+	}
+
+	for paint_pos < stop {
 		for {
-			if len(late) > 0 && p >= late[len(late) - 1].at && len(st.clip_stack) <= late[len(late) - 1].depth + 1 {
-				paint_late(fr, t, &late[len(late) - 1])
-				pop(&late)
-				continue
+			late_count := len(late)
+			if late_count > 0 {
+				innermost := &late[late_count - 1]
+				reached := paint_pos >= innermost.at && len(state.clip_stack) <= innermost.depth + 1
+				if reached {
+					paint_late_box(frame, transform, innermost)
+					pop(&late)
+					continue
+				}
 			}
 
-			if len(st.clip_stack) == 0 || u32(p) < cur.end {
+			if len(state.clip_stack) == 0 || u32(paint_pos) < clip_frame.end {
 				break
 			}
 
-			cur = end_subtree(fr, t, cur)
-			cull = rect_intersect(view, clip_device_rect(cur))
+			clip_frame = end_subtree(frame, transform, clip_frame)
+			cull = rect_intersect(view, clip_device_rect(clip_frame))
 		}
 
-		i := paint_node(fr, p)
-		n := &fr.nodes[i]
-		span := int(n.end) - i
+		node_idx := paint_node(frame, paint_pos)
+		node := &frame.nodes[node_idx]
+		span := int(node.end) - node_idx
 
-		if n.lifted && i != first {
-			p += span
+		if node.lifted && node_idx != first {
+			paint_pos += span
 			continue
 		}
 
-		st.stats.nodes_visited += 1
-		b := xform_rect(t, n.bounds)
-		op := cur.opacity * n.opacity
+		state.stats.nodes_visited += 1
+		bounds := xform_rect(transform, node.bounds)
+		node_opacity := clip_frame.opacity * node.opacity
 
-		if !rect_overlaps(b, cull) || (b.w < 0.25 && b.h < 0.25) || op <= 0.002 {
-			p += span
+		too_small := bounds.w < 0.25 && bounds.h < 0.25
+		invisible := node_opacity <= 0.002
+		if !rect_overlaps(bounds, cull) || too_small || invisible {
+			paint_pos += span
 			continue
 		}
 
-		tn, m := node_space(t, n, cur)
-		box := xform_rect(tn, n.box)
+		node_transform, rotation := node_space(transform, node, clip_frame)
+		box := xform_rect(node_transform, node.box)
 
 		node_cull := cull
-		if m != MAT2_IDENTITY {
-			inv, _ := xform_inverse(mat2_xform(m))
-			node_cull = xform_rect(inv, cull)
+		if rotation != MAT2_IDENTITY {
+			inverse, _ := xform_inverse(mat2_xform(rotation))
+			node_cull = xform_rect(inverse, cull)
 		}
 
-		has_children := int(n.end) > i + 1
-		late_stroke := has_children && n.kind == .Box && n.late_stroke
-		part: Box_Part = late_stroke ? .Fill : .All
+		has_children := int(node.end) > node_idx + 1
+		late_stroke := has_children && node.kind == .Box && node.late_stroke
+		part := Box_Part.All
+		if late_stroke {
+			part = .Fill
+		}
 
-		if n.box_late {
-			append(&late, Late_Box{i, box_late_at(fr, i, p), len(st.clip_stack), cur, op, node_cull, part})
+		if node.box_late {
+			late_box := Late_Box {
+				node       = node_idx,
+				at         = box_late_at(frame, node_idx, paint_pos),
+				depth      = len(state.clip_stack),
+				clip_frame = clip_frame,
+				opacity    = node_opacity,
+				cull       = node_cull,
+				part       = part,
+			}
+			append(&late, late_box)
 		} else {
-			draw_node(fr, n, tn, box, &cur, op, node_cull, part)
+			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
 		}
 
 		if has_children {
-			append(&st.clip_stack, cur)
-			next := cur
-			next.end = u32(p + span)
-			next.opacity = op
-			next.stroke = late_stroke ? i32(i) : -1
+			append(&state.clip_stack, clip_frame)
 
-			if n.clip {
-				clip_to(&next, cur, box, n.radius * tn.scale, m)
-				cull = rect_intersect(view, clip_device_rect(next))
+			child_clip := clip_frame
+			child_clip.end = u32(paint_pos + span)
+			child_clip.opacity = node_opacity
+			child_clip.stroke = -1
+			if late_stroke {
+				child_clip.stroke = i32(node_idx)
 			}
 
-			cur = next
+			if node.clip {
+				clip_radii := node.radius * node_transform.scale
+				clip_to(&child_clip, clip_frame, box, clip_radii, rotation)
+				cull = rect_intersect(view, clip_device_rect(child_clip))
+			}
+
+			clip_frame = child_clip
 		}
 
-		p += 1
+		paint_pos += 1
 	}
 
 	for {
-		if len(late) > 0 && len(st.clip_stack) <= late[len(late) - 1].depth + 1 {
-			paint_late(fr, t, &late[len(late) - 1])
-			pop(&late)
-			continue
+		late_count := len(late)
+		if late_count > 0 {
+			innermost := &late[late_count - 1]
+			if len(state.clip_stack) <= innermost.depth + 1 {
+				paint_late_box(frame, transform, innermost)
+				pop(&late)
+				continue
+			}
 		}
 
-		if len(st.clip_stack) == 0 {
+		if len(state.clip_stack) == 0 {
 			break
 		}
 
-		cur = end_subtree(fr, t, cur)
+		clip_frame = end_subtree(frame, transform, clip_frame)
 	}
 }
 
 // Leaves a subtree: restores the parent's clip state and paints the box's deferred stroke.
-end_subtree :: proc(fr: ^Frame, t: Xform, done: Clip_Frame) -> Clip_Frame {
-	parent := pop(&st.clip_stack)
+end_subtree :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) -> Clip_Frame {
+	parent := pop(&state.clip_stack)
 	if done.stroke >= 0 {
-		n := &fr.nodes[done.stroke]
-		tn, _ := node_space(t, n, parent)
-		push_box(fr, n, xform_rect(tn, n.box), n.radius * tn.scale, &parent, done.opacity, tn.scale, .Stroke)
+		node := &frame.nodes[done.stroke]
+		node_transform, _ := node_space(transform, node, parent)
+		node_box := xform_rect(node_transform, node.box)
+		node_radii := node.radius * node_transform.scale
+		push_box(frame, node, node_box, node_radii, &parent, done.opacity, node_transform.scale, .Stroke)
 	}
 
 	return parent
 }
 
-// Sets the batch's space for drawing node n under the clip cur and returns the node's plain
+// Sets the batch's space for drawing node under the clip clip_frame and returns the node's plain
 // transform in that space, and the space's rotation.
-node_space :: proc(t: Xform, n: ^Node, cur: Clip_Frame) -> (Xform, Mat2) {
-	tn, m := xform_split(xform_mul(t, n.xf))
-	st.batch.space = {m, cur.clip_xf, cur.outer}
-	return tn, m
+node_space :: proc(transform: Xform, node: ^Node, clip_frame: Clip_Frame) -> (Xform, Mat2) {
+	node_full_transform := xform_mul(transform, node.xform)
+	node_transform, rotation := xform_split(node_full_transform)
+	state.batch.space = {rotation, clip_frame.clip_xform, clip_frame.outer}
+	return node_transform, rotation
 }
 
-// Narrows next, a copy of the parent's clip state cur, to box, which is in the space m maps to
-// device px. Clips in one space intersect into one rounded rect; across spaces the parent's
-// clip becomes the outer device rect, around its corners.
-clip_to :: proc(next: ^Clip_Frame, cur: Clip_Frame, box: Rect, radii: [4]f32, m: Mat2) {
-	inv, _ := xform_inverse(mat2_xform(m))
-	clip_xf := xform_mat2(inv)
+// Narrows next, a copy of the parent's clip state parent_clip, to box, which is in the space
+// rotation maps to device px. Clips in one space intersect into one rounded rect; across spaces
+// the parent's clip becomes the outer device rect, around its corners.
+clip_to :: proc(next: ^Clip_Frame, parent_clip: Clip_Frame, box: Rect, radii: [4]f32, rotation: Mat2) {
+	inverse, _ := xform_inverse(mat2_xform(rotation))
+	clip_xform := xform_mat2(inverse)
 
-	if mat2_near(clip_xf, cur.clip_xf) {
-		next.clip, next.radii = intersect_clip(cur, box, radii)
+	if mat2_near(clip_xform, parent_clip.clip_xform) {
+		next.clip, next.radii = intersect_clip(parent_clip, box, radii)
 		return
 	}
 
-	if cur.clip[2] < 1e8 {
-		next.outer = rect_to_clip(clip_device_rect(cur))
+	if parent_clip.clip[2] < 1e8 {
+		next.outer = rect_to_clip(clip_device_rect(parent_clip))
 	}
 
-	next.clip, next.radii, next.clip_xf = rect_to_clip(box), radii, clip_xf
+	next.clip = rect_to_clip(box)
+	next.radii = radii
+	next.clip_xform = clip_xform
 }
 
 mat2_near :: #force_inline proc(a, b: Mat2) -> bool {
-	d := a - b
-	return abs(d[0]) < 1e-4 && abs(d[1]) < 1e-4 && abs(d[2]) < 1e-4 && abs(d[3]) < 1e-4
+	difference := a - b
+	return(
+		abs(difference[0]) < 1e-4 &&
+		abs(difference[1]) < 1e-4 &&
+		abs(difference[2]) < 1e-4 &&
+		abs(difference[3]) < 1e-4 \
+	)
 }
 
-rect_to_clip :: #force_inline proc(r: Rect) -> [4]f32 {
-	return {r.x, r.y, r.w, r.h}
+rect_to_clip :: #force_inline proc(rect: Rect) -> [4]f32 {
+	return {rect.x, rect.y, rect.w, rect.h}
 }
 
 // The device px a clip state lets through, as a bounding box.
-clip_device_rect :: proc(c: Clip_Frame) -> Rect {
-	r := clip_rect(c.clip)
-	if c.clip_xf != MAT2_IDENTITY && c.clip[2] < 1e8 {
-		to_device, _ := xform_inverse(mat2_xform(c.clip_xf))
-		r = xform_rect(to_device, r)
+clip_device_rect :: proc(clip_frame: Clip_Frame) -> Rect {
+	rect := clip_rect(clip_frame.clip)
+	rotated := clip_frame.clip_xform != MAT2_IDENTITY && clip_frame.clip[2] < 1e8
+	if rotated {
+		to_device, _ := xform_inverse(mat2_xform(clip_frame.clip_xform))
+		rect = xform_rect(to_device, rect)
 	}
 
-	return rect_intersect(r, clip_rect(c.outer))
+	return rect_intersect(rect, clip_rect(clip_frame.outer))
 }
 
 // Nested rounded clips are approximated by one rounded rect: the intersection of both rects,
 // keeping the radius of whichever rect owns each corner. A corner set inside the parent's rounded
 // one, as a child inside a border is, keeps that curve shrunk by the inset, as CSS's inner radius.
 intersect_clip :: proc(parent: Clip_Frame, box: Rect, radii: [4]f32) -> (clip: [4]f32, out_radii: [4]f32) {
-	p := clip_rect(parent.clip)
-	r := rect_intersect(p, box)
-	clip = {r.x, r.y, r.w, r.h}
-	corners := [4][2]f32{{r.x, r.y}, {r.x + r.w, r.y}, {r.x + r.w, r.y + r.h}, {r.x, r.y + r.h}}
-	own := [4][2]f32{{box.x, box.y}, {box.x + box.w, box.y}, {box.x + box.w, box.y + box.h}, {box.x, box.y + box.h}}
-	par := [4][2]f32{{p.x, p.y}, {p.x + p.w, p.y}, {p.x + p.w, p.y + p.h}, {p.x, p.y + p.h}}
+	parent_rect := clip_rect(parent.clip)
+	clipped := rect_intersect(parent_rect, box)
+	clip = {clipped.x, clipped.y, clipped.w, clipped.h}
 
-	for k in 0 ..< 4 {
-		if abs(corners[k].x - own[k].x) < 0.5 && abs(corners[k].y - own[k].y) < 0.5 {
-			out_radii[k] = max(out_radii[k], radii[k])
-		}
-
-		inset := max(abs(corners[k].x - par[k].x), abs(corners[k].y - par[k].y))
-		out_radii[k] = max(out_radii[k], parent.radii[k] - inset)
+	clipped_corners := [4][2]f32 {
+		{clipped.x, clipped.y},
+		{clipped.x + clipped.w, clipped.y},
+		{clipped.x + clipped.w, clipped.y + clipped.h},
+		{clipped.x, clipped.y + clipped.h},
+	}
+	box_corners := [4][2]f32 {
+		{box.x, box.y},
+		{box.x + box.w, box.y},
+		{box.x + box.w, box.y + box.h},
+		{box.x, box.y + box.h},
+	}
+	parent_corners := [4][2]f32 {
+		{parent_rect.x, parent_rect.y},
+		{parent_rect.x + parent_rect.w, parent_rect.y},
+		{parent_rect.x + parent_rect.w, parent_rect.y + parent_rect.h},
+		{parent_rect.x, parent_rect.y + parent_rect.h},
 	}
 
-	return
+	for corner in 0 ..< 4 {
+		clipped_corner := clipped_corners[corner]
+		box_corner := box_corners[corner]
+		parent_corner := parent_corners[corner]
+
+		at_box_corner := abs(clipped_corner.x - box_corner.x) < 0.5 && abs(clipped_corner.y - box_corner.y) < 0.5
+		if at_box_corner {
+			out_radii[corner] = max(out_radii[corner], radii[corner])
+		}
+
+		inset := max(abs(clipped_corner.x - parent_corner.x), abs(clipped_corner.y - parent_corner.y))
+		out_radii[corner] = max(out_radii[corner], parent.radii[corner] - inset)
+	}
+
+	return clip, out_radii
 }
 
-draw_node :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, op: f32, cull: Rect, part: Box_Part) {
-	sc := t.scale
-	radii := n.radius * sc
+draw_node :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	box: Rect,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	cull: Rect,
+	part: Box_Part,
+) {
+	scale := transform.scale
+	radii := node.radius * scale
 
 	// CSS paints the first shadow on top.
-	#reverse for s in fr.shadows[n.shadow_first:][:n.shadow_count] {
-		if s.inset {
+	node_shadows := frame.shadows[node.shadow_first:][:node.shadow_count]
+	#reverse for shadow in node_shadows {
+		if shadow.inset {
 			continue
 		}
 
-		spread := s.spread * sc
-		sigma := s.blur * 0.5 * sc
-		r := Rect{box.x + s.x * sc - spread, box.y + s.y * sc - spread, box.w + 2 * spread, box.h + 2 * spread}
-		if r.w <= 0 || r.h <= 0 {
+		spread := shadow.spread * scale
+		sigma := shadow.blur * 0.5 * scale
+		shadow_rect := Rect {
+			box.x + shadow.x * scale - spread,
+			box.y + shadow.y * scale - spread,
+			box.w + 2 * spread,
+			box.h + 2 * spread,
+		}
+		if shadow_rect.w <= 0 || shadow_rect.h <= 0 {
 			continue
 		}
 
-		batch_push(
-			&st.batch,
-			Instance {
-				rect = {r.x, r.y, r.w, r.h},
-				radii = radii,
-				clip = cur.clip,
-				clip_radii = cur.radii,
-				uv = {box.x, box.y, box.w, box.h},
-				color0 = s.color,
-				params = {3 * sigma + 1, spread, sigma, op},
-				meta = {u8(Instance_Kind.Shadow), 0, 0, 0},
-			},
-		)
+		shadow_instance := Instance {
+			rect       = {shadow_rect.x, shadow_rect.y, shadow_rect.w, shadow_rect.h},
+			radii      = radii,
+			clip       = clip_frame.clip,
+			clip_radii = clip_frame.radii,
+			uv         = {box.x, box.y, box.w, box.h},
+			color0     = shadow.color,
+			params     = {3 * sigma + 1, spread, sigma, opacity},
+			meta       = {u8(Instance_Kind.Shadow), 0, 0, 0},
+		}
+		batch_push(&state.batch, shadow_instance)
 	}
 
-	switch n.kind {
+	switch node.kind {
 	case .Box, .Rect:
-		if n.fill_kind != .None || n.stroke_width > 0 {
-			push_box(fr, n, box, radii, cur, op, sc, part)
+		if node.fill_kind != .None || node.stroke_width > 0 {
+			push_box(frame, node, box, radii, clip_frame, opacity, scale, part)
 		}
 
-		draw_inset_shadows(fr, n, box, radii, cur, op, sc, part)
+		draw_inset_shadows(frame, node, box, radii, clip_frame, opacity, scale, part)
 
 	case .Image:
 		// Under the picture, which is the image's content.
-		draw_inset_shadows(fr, n, box, radii, cur, op, sc, part)
-		push_box(fr, n, box, radii, cur, op, sc, part)
+		draw_inset_shadows(frame, node, box, radii, clip_frame, opacity, scale, part)
+		push_box(frame, node, box, radii, clip_frame, opacity, scale, part)
 
 	case .Svg:
-		if n.fill_kind != .None || n.stroke_width > 0 {
-			push_box(fr, n, box, radii, cur, op, sc, part)
+		if node.fill_kind != .None || node.stroke_width > 0 {
+			push_box(frame, node, box, radii, clip_frame, opacity, scale, part)
 		}
 
-		draw_inset_shadows(fr, n, box, radii, cur, op, sc, part)
-		draw_svg(n, box, cur, op)
+		draw_inset_shadows(frame, node, box, radii, clip_frame, opacity, scale, part)
+		draw_svg(node, box, clip_frame, opacity)
 
 	case .Text:
-		draw_text(fr, n, t, box, cur, op, cull)
+		draw_text(frame, node, transform, box, clip_frame, opacity, cull)
 	}
 }
 
 // Inset shadows paint over the fill and under the children and the border, inside the padding box.
 draw_inset_shadows :: proc(
-	fr: ^Frame,
-	n: ^Node,
+	frame: ^Frame,
+	node: ^Node,
 	box: Rect,
 	radii: [4]f32,
-	cur: ^Clip_Frame,
-	op: f32,
-	sc: f32,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	scale: f32,
 	part: Box_Part,
 ) {
-	if part == .Stroke || n.shadow_count == 0 {
+	if part == .Stroke || node.shadow_count == 0 {
 		return
 	}
 
-	pad, pad_r := padding_box(n, box, radii, sc)
-	if pad.w <= 0 || pad.h <= 0 {
+	padding, padding_radii := padding_box(node, box, radii, scale)
+	if padding.w <= 0 || padding.h <= 0 {
 		return
 	}
 
-	#reverse for s in fr.shadows[n.shadow_first:][:n.shadow_count] {
-		if !s.inset {
+	node_shadows := frame.shadows[node.shadow_first:][:node.shadow_count]
+	#reverse for shadow in node_shadows {
+		if !shadow.inset {
 			continue
 		}
 
-		spread := s.spread * sc
-		sigma := s.blur * 0.5 * sc
-		hole := Rect{pad.x + s.x * sc + spread, pad.y + s.y * sc + spread, pad.w - 2 * spread, pad.h - 2 * spread}
+		spread := shadow.spread * scale
+		sigma := shadow.blur * 0.5 * scale
+		hole := Rect {
+			padding.x + shadow.x * scale + spread,
+			padding.y + shadow.y * scale + spread,
+			padding.w - 2 * spread,
+			padding.h - 2 * spread,
+		}
 
-		batch_push(
-			&st.batch,
-			Instance {
-				rect = {pad.x, pad.y, pad.w, pad.h},
-				radii = pad_r,
-				clip = cur.clip,
-				clip_radii = cur.radii,
-				uv = {hole.x, hole.y, max(hole.w, 0), max(hole.h, 0)},
-				color0 = s.color,
-				params = {1, -spread, sigma, op},
-				meta = {u8(Instance_Kind.Shadow), 0, 0, 1},
-			},
-		)
+		shadow_instance := Instance {
+			rect       = {padding.x, padding.y, padding.w, padding.h},
+			radii      = padding_radii,
+			clip       = clip_frame.clip,
+			clip_radii = clip_frame.radii,
+			uv         = {hole.x, hole.y, max(hole.w, 0), max(hole.h, 0)},
+			color0     = shadow.color,
+			params     = {1, -spread, sigma, opacity},
+			meta       = {u8(Instance_Kind.Shadow), 0, 0, 1},
+		}
+		batch_push(&state.batch, shadow_instance)
 	}
 }
 
 // The box inside its inside stroke (CSS's padding box), with corner radii shrunk by the stroke.
-padding_box :: proc(n: ^Node, box: Rect, radii: [4]f32, sc: f32) -> (Rect, [4]f32) {
-	if n.stroke_width <= 0 || n.stroke_align != .Inside {
+padding_box :: proc(node: ^Node, box: Rect, radii: [4]f32, scale: f32) -> (Rect, [4]f32) {
+	if node.stroke_width <= 0 || node.stroke_align != .Inside {
 		return box, radii
 	}
-	w := n.stroke_widths * sc
-	inner := Rect{box.x + w[3], box.y + w[0], box.w - w[1] - w[3], box.h - w[0] - w[2]}
-	return inner, {
-		max(radii[0] - max(w[0], w[3]), 0),
-		max(radii[1] - max(w[0], w[1]), 0),
-		max(radii[2] - max(w[2], w[1]), 0),
-		max(radii[3] - max(w[2], w[3]), 0),
+
+	widths := node.stroke_widths * scale
+	inner := Rect{box.x + widths[3], box.y + widths[0], box.w - widths[1] - widths[3], box.h - widths[0] - widths[2]}
+	inner_radii := [4]f32 {
+		max(radii[0] - max(widths[0], widths[3]), 0),
+		max(radii[1] - max(widths[0], widths[1]), 0),
+		max(radii[2] - max(widths[2], widths[1]), 0),
+		max(radii[3] - max(widths[2], widths[3]), 0),
 	}
+
+	return inner, inner_radii
 }
 
-push_box :: proc(fr: ^Frame, n: ^Node, box: Rect, radii: [4]f32, cur: ^Clip_Frame, op: f32, sc: f32, part: Box_Part) {
-	sw := part == .Fill ? 0 : n.stroke_width * sc
-	outside: f32
+push_box :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	box: Rect,
+	radii: [4]f32,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	scale: f32,
+	part: Box_Part,
+) {
+	stroke_w: f32 = 0
+	if part != .Fill {
+		stroke_w = node.stroke_width * scale
+	}
 
-	switch n.stroke_align {
+	outside: f32
+	switch node.stroke_align {
 	case .Inside:
 	case .Center:
-		outside = sw * 0.5
+		outside = stroke_w * 0.5
 	case .Outside:
-		outside = sw
+		outside = stroke_w
 	}
 
-	inst := Instance {
+	instance := Instance {
 		rect       = {box.x, box.y, box.w, box.h},
 		radii      = radii,
-		clip       = cur.clip,
-		clip_radii = cur.radii,
-		color0     = n.fill,
-		color1     = n.stroke,
-		params     = {outside + 1, sw, 0, op},
-		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(n.stroke_align)},
+		clip       = clip_frame.clip,
+		clip_radii = clip_frame.radii,
+		color0     = node.fill,
+		color1     = node.stroke,
+		params     = {outside + 1, stroke_w, 0, opacity},
+		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(node.stroke_align)},
 	}
 
-	if n.stroke_style != .Solid {
-		inst.extra[1] = u16(n.stroke_style) | (n.stroke_width < 3 ? STROKE_THIN : 0)
+	if node.stroke_style != .Solid {
+		style_flags := u16(node.stroke_style)
+		if node.stroke_width < 3 {
+			style_flags |= STROKE_THIN
+		}
+		instance.extra[1] = style_flags
 	}
 
 	if part == .Stroke {
 		// Fill already drawn before the children.
-	} else if n.kind == .Image || n.fill_kind == .Image {
+	} else if node.kind == .Image || node.fill_kind == .Image {
 		ready := false
-		if n.image >= 0 {
-			img := image_request(int(n.image), box.w, box.h, n.fit)
-			if img.state == .Ready {
-				inst.meta[2] = batch_slot(&st.batch, img.texture)
-				inst.meta[1] = u8(Instance_Fill.Image)
-				inst.uv = fit_uv(n.fit, n.image_pos, n.box.w, n.box.h, img.w, img.h)
-				if !batch_rotated(&st.batch) {
-					snap_image(&inst, img.w, img.h)
+		if node.image >= 0 {
+			image := image_request(int(node.image), box.w, box.h, node.fit)
+			if image.state == .Ready {
+				instance.meta[2] = batch_slot(&state.batch, image.texture)
+				instance.meta[1] = u8(Instance_Fill.Image)
+				instance.uv = fit_uv(node.fit, node.image_pos, node.box.w, node.box.h, image.w, image.h)
+				if !batch_rotated(&state.batch) {
+					snap_image(&instance, image.w, image.h)
 				}
 				ready = true
 			}
 		}
 
 		if !ready {
-			st.unready += 1
-			inst.meta[1] = u8(Instance_Fill.Solid)
-			inst.color0 = PLACEHOLDER_COLOR
+			state.unready += 1
+			instance.meta[1] = u8(Instance_Fill.Solid)
+			instance.color0 = PLACEHOLDER_COLOR
 		}
 	} else {
-		switch n.fill_kind {
+		switch node.fill_kind {
 		case .None, .Image:
 		case .Solid:
-			inst.meta[1] = u8(Instance_Fill.Solid)
+			instance.meta[1] = u8(Instance_Fill.Solid)
 		case .Gradient:
-			g := &fr.gradients[n.gradient]
-			inst.meta[1] = u8(Instance_Fill.Gradient)
-			inst.extra[0] = ramp_row(&st.ramps, g)
-			inst.uv = gradient_line(g.angle, box.w, box.h)
+			gradient := &frame.gradients[node.gradient]
+			instance.meta[1] = u8(Instance_Fill.Gradient)
+			instance.extra[0] = ramp_row(&state.ramps, gradient)
+			instance.uv = gradient_line(gradient.angle, box.w, box.h)
 		}
 	}
 
-	if n.stroke_sides && sw > 0 {
+	if node.stroke_sides && stroke_w > 0 {
 		// Per-side widths travel in the uv slot; when the fill needs it too, the border is a
 		// second quad.
-		if inst.meta[1] == u8(Instance_Fill.Gradient) || inst.meta[1] == u8(Instance_Fill.Image) {
-			fill := inst
+		fill_kind := instance.meta[1]
+		if fill_kind == u8(Instance_Fill.Gradient) || fill_kind == u8(Instance_Fill.Image) {
+			fill := instance
 			fill.params.y = 0
-			batch_push(&st.batch, fill)
-			inst.meta[1] = u8(Instance_Fill.None)
+			batch_push(&state.batch, fill)
+			instance.meta[1] = u8(Instance_Fill.None)
 		}
 
-		inst.uv = n.stroke_widths * sc
-		inst.meta[3] = STROKE_SIDES
+		instance.uv = node.stroke_widths * scale
+		instance.meta[3] = STROKE_SIDES
 
-		if n.stroke_multi {
+		if node.stroke_multi {
 			// One quad per colour, each drawing only its sides of the ring.
-			if inst.meta[1] != u8(Instance_Fill.None) {
-				fill := inst
+			if instance.meta[1] != u8(Instance_Fill.None) {
+				fill := instance
 				fill.params.y = 0
 				fill.meta[3] = 0
-				batch_push(&st.batch, fill)
-				inst.meta[1] = u8(Instance_Fill.None)
+				batch_push(&state.batch, fill)
+				instance.meta[1] = u8(Instance_Fill.None)
 			}
 
-			done: bit_set[0 ..< 4;u8]
-			for k in 0 ..< 4 {
-				if k in done || n.stroke_widths[k] <= 0 {
+			sides_done: bit_set[0 ..< 4;u8]
+			for side in 0 ..< 4 {
+				if side in sides_done || node.stroke_widths[side] <= 0 {
 					continue
 				}
 
-				mask: u16
-				for j in k ..< 4 {
-					if n.stroke_widths[j] > 0 && n.stroke_colors[j] == n.stroke_colors[k] {
-						mask |= 1 << u16(j)
-						done += {j}
+				side_mask: u16
+				for other_side in side ..< 4 {
+					has_width := node.stroke_widths[other_side] > 0
+					if has_width && node.stroke_colors[other_side] == node.stroke_colors[side] {
+						side_mask |= 1 << u16(other_side)
+						sides_done += {other_side}
 					}
 				}
 
-				side := inst
-				side.color1 = n.stroke_colors[k]
-				side.extra[1] |= mask << 8
-				batch_push(&st.batch, side)
+				side_instance := instance
+				side_instance.color1 = node.stroke_colors[side]
+				side_instance.extra[1] |= side_mask << 8
+				batch_push(&state.batch, side_instance)
 			}
 
 			return
 		}
 	}
 
-	if inst.meta[1] == u8(Instance_Fill.None) && sw <= 0 {
+	if instance.meta[1] == u8(Instance_Fill.None) && stroke_w <= 0 {
 		return
 	}
 
-	batch_push(&st.batch, inst)
+	batch_push(&state.batch, instance)
 }
 
 // Stroke style flag: under 3 CSS px, where Chrome's dashes are longer and its dots square.
@@ -607,105 +755,127 @@ STROKE_THIN :: 4
 // Stroke align value telling the shader that uv holds [t, r, b, l] inside border widths.
 STROKE_SIDES :: 3
 
-draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, op: f32, cull: Rect) {
-	ti := text_of(fr, n)
-	sc := t.scale
-	em := ti.font_size * sc
-	lines := fr.lines[ti.line_first:][:ti.line_count]
+draw_text :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	box: Rect,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	cull: Rect,
+) {
+	text_info := text_of(frame, node)
+	scale := transform.scale
+	em := text_info.font_size * scale
+	lines := frame.lines[text_info.line_first:][:text_info.line_count]
 
 	if em < GREEK_PX {
-		if !font_drawable(int(ti.font)) {
+		if !font_drawable(int(text_info.font)) {
 			return
 		}
 
-		bar_color := with_alpha(n.fill, 0.45)
+		bar_color := with_alpha(node.fill, 0.45)
 		for line in lines {
 			if line.w <= 0 {
 				continue
 			}
 
-			h := max(ti.font_size * 0.55 * sc, 0.5)
-			batch_push(
-				&st.batch,
-				Instance {
-					rect = {box.x + line.x * sc, box.y + line.baseline * sc - h, line.w * sc, h},
-					clip = cur.clip,
-					clip_radii = cur.radii,
-					color0 = bar_color,
-					params = {1, 0, 0, op},
-					meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-				},
-			)
+			bar_h := max(text_info.font_size * 0.55 * scale, 0.5)
+			bar := Instance {
+				rect       = {box.x + line.x * scale, box.y + line.baseline * scale - bar_h, line.w * scale, bar_h},
+				clip       = clip_frame.clip,
+				clip_radii = clip_frame.radii,
+				color0     = bar_color,
+				params     = {1, 0, 0, opacity},
+				meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+			}
+			batch_push(&state.batch, bar)
 		}
 
 		return
 	}
 
-	spans := fr.spans[ti.span_first:][:ti.span_count]
-	node_ready := font_drawable(int(ti.font))
-	sy := t.scale_y
+	spans := frame.spans[text_info.span_first:][:text_info.span_count]
+	node_ready := font_drawable(int(text_info.font))
+	scale_y := transform.scale_y
 
 	for line in lines {
-		baseline := box.y + line.baseline * sy
-		if baseline + em * 0.6 < cull.y || baseline - em * 1.3 > cull.y + cull.h {
+		baseline := box.y + line.baseline * scale_y
+		above_cull := baseline + em * 0.6 < cull.y
+		below_cull := baseline - em * 1.3 > cull.y + cull.h
+		if above_cull || below_cull {
 			continue
 		}
 
-		for g in fr.glyphs[line.glyph_first:][:line.glyph_count] {
-			pen_x := box.x + g.x * sc
+		line_glyphs := frame.glyphs[line.glyph_first:][:line.glyph_count]
+		for glyph in line_glyphs {
+			pen_x := box.x + glyph.x * scale
 			if pen_x > cull.x + cull.w || pen_x + em * 1.5 < cull.x {
 				continue
 			}
 
-			color := len(spans) == 0 ? n.fill : spans[g.span].color
-			push_glyph(int(g.font), g.id, em, pen_x, box.y + g.y * sy, color, cur, op)
+			color := node.fill
+			if len(spans) > 0 {
+				color = spans[glyph.span].color
+			}
+
+			glyph_y := box.y + glyph.y * scale_y
+			push_glyph(int(glyph.font), glyph.id, em, pen_x, glyph_y, color, clip_frame, opacity)
 		}
 	}
 
 	if !node_ready {
 		return
 	}
-	for d in fr.decos[ti.deco_first:][:ti.deco_count] {
-		h := max(d.h * sy, 1)
-		y := box.y + d.y * sy
+
+	push_bar :: proc(rect: [4]f32, corner_radius: f32, color: Color, clip_frame: ^Clip_Frame, opacity: f32) {
+		bar := Instance {
+			rect       = rect,
+			radii      = corner_radius,
+			clip       = clip_frame.clip,
+			clip_radii = clip_frame.radii,
+			color0     = color,
+			params     = {1, 0, 0, opacity},
+			meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+		}
+		batch_push(&state.batch, bar)
+	}
+
+	decorations := frame.decorations[text_info.decoration_first:][:text_info.decoration_count]
+	for decoration in decorations {
+		h := max(decoration.h * scale_y, 1)
+		y := box.y + decoration.y * scale_y
 		if h < 3 {
 			y = math.round(y)
 		}
-		x, w := box.x + d.x * sc, d.w * sc
 
-		bar :: proc(r: [4]f32, round: f32, color: Color, cur: ^Clip_Frame, op: f32) {
-			batch_push(
-				&st.batch,
-				Instance {
-					rect = r,
-					radii = round,
-					clip = cur.clip,
-					clip_radii = cur.radii,
-					color0 = color,
-					params = {1, 0, 0, op},
-					meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-				},
-			)
-		}
+		x := box.x + decoration.x * scale
+		w := decoration.w * scale
 
-		switch d.style {
+		switch decoration.style {
 		case .Solid, .Double:
-			bar({x, y, w, h}, 0, d.color, cur, op)
+			push_bar({x, y, w, h}, 0, decoration.color, clip_frame, opacity)
+
 		case .Dotted, .Dashed:
-			dash := d.style == .Dotted ? h : 2 * h
+			dash := 2 * h
+			if decoration.style == .Dotted {
+				dash = h
+			}
+
 			for at: f32 = 0; at < w; at += dash + h {
-				bar({x + at, y, min(dash, w - at), h}, 0, d.color, cur, op)
+				push_bar({x + at, y, min(dash, w - at), h}, 0, decoration.color, clip_frame, opacity)
 			}
 
 		case .Wavy:
 			// A chain of overlapping dots along the wave strokes it h thick.
-			amp, length := WAVE_AMPLITUDE * h, WAVE_LENGTH * h
+			amplitude := WAVE_AMPLITUDE * h
+			wave_length := WAVE_LENGTH * h
 			step := max(h * 0.3, 0.5, w / 4000)
-			mid := y + h * 0.5 + amp
+			mid := y + h * 0.5 + amplitude
 
 			for at: f32 = 0; at <= w; at += step {
-				cy := mid + amp * math.sin(at / length * math.TAU)
-				bar({x + at - h * 0.5, cy - h * 0.5, h, h}, h * 0.5, d.color, cur, op)
+				dot_y := mid + amplitude * math.sin(at / wave_length * math.TAU)
+				push_bar({x + at - h * 0.5, dot_y - h * 0.5, h, h}, h * 0.5, decoration.color, clip_frame, opacity)
 			}
 		}
 	}
@@ -713,89 +883,112 @@ draw_text :: proc(fr: ^Frame, n: ^Node, t: Xform, box: Rect, cur: ^Clip_Frame, o
 
 // Small glyphs come from the bitmap atlas (Chrome-like coverage, subpixel bins), large and rotated
 // ones from their curves. Color glyphs (COLR v1 emoji) are one quad running their paint program at any size.
-push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color, cur: ^Clip_Frame, op: f32) {
-	if font >= len(st.fonts) {
+push_glyph :: proc(
+	font: int,
+	glyph: u32,
+	em, pen_x, baseline: f32,
+	color: Color,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+) {
+	if font >= len(state.fonts) {
 		return
 	}
 
-	rotated := batch_rotated(&st.batch)
-	if st.fonts[font].colr {
-		cg, ok, pending := color_glyph(&st.glyph_store, font, glyph)
+	rotated := batch_rotated(&state.batch)
+	if state.fonts[font].colr {
+		paint_program, ok, pending := color_glyph(&state.glyph_store, font, glyph)
 		if pending {
-			st.unready += 1
+			state.unready += 1
 			return
 		}
 
 		if ok {
-			st.stats.glyphs_drawn += 1
-			x, y := math.round(pen_x), math.round(baseline)
+			state.stats.glyphs_drawn += 1
+			x := math.round(pen_x)
+			y := math.round(baseline)
 
 			if em < COLOR_CELL_MAX_EM && !rotated {
-				if e, has := color_cell(&st.color_atlas, font, glyph, cg, em, color); has {
-					ratio := em / e.size
-					if st.recording do note_cell(em, e.size)
-					page := &st.color_atlas.pages[e.page]
-					slot := batch_slot(&st.batch, page.texture)
-					inv: f32 = 1.0 / COLOR_PAGE_SIZE
+				if cell, has := color_cell(&state.color_atlas, font, glyph, paint_program, em, color); has {
+					ratio := em / cell.size
+					if state.recording {
+						note_cell(em, cell.size)
+					}
 
-					batch_push(
-						&st.batch,
-						Instance {
-							rect = {x + f32(e.ox) * ratio, y + f32(e.oy) * ratio, f32(e.w) * ratio, f32(e.h) * ratio},
-							clip = cur.clip,
-							clip_radii = cur.radii,
-							uv = {f32(e.x) * inv, f32(e.y) * inv, f32(e.x + e.w) * inv, f32(e.y + e.h) * inv},
-							color0 = color,
-							params = {0, 0, 0, op},
-							meta = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
+					page := &state.color_atlas.pages[cell.page]
+					slot := batch_slot(&state.batch, page.texture)
+					texel: f32 = 1.0 / COLOR_PAGE_SIZE
+
+					cell_instance := Instance {
+						rect       = {
+							x + f32(cell.offset_x) * ratio,
+							y + f32(cell.offset_y) * ratio,
+							f32(cell.w) * ratio,
+							f32(cell.h) * ratio,
 						},
-					)
+						clip       = clip_frame.clip,
+						clip_radii = clip_frame.radii,
+						uv         = {
+							f32(cell.x) * texel,
+							f32(cell.y) * texel,
+							f32(cell.x + cell.w) * texel,
+							f32(cell.y + cell.h) * texel,
+						},
+						color0     = color,
+						params     = {0, 0, 0, opacity},
+						meta       = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
+					}
+					batch_push(&state.batch, cell_instance)
 					return
 				}
 			}
 
-			b := cg.bbox
-			batch_push(
-				&st.batch,
-				Instance {
-					rect = {x + b[0] * em, y - b[3] * em, (b[2] - b[0]) * em, (b[3] - b[1]) * em},
-					clip = cur.clip,
-					clip_radii = cur.radii,
-					uv = {b[0], b[3], b[2], b[1]},
-					color0 = color,
-					params = {1, 0, 0, op},
-					meta = {u8(Instance_Kind.Color), 0, 0, 0},
-					extra = {u16(cg.base), u16(cg.base >> 16)},
-				},
-			)
+			bbox := paint_program.bbox
+			color_instance := Instance {
+				rect       = {x + bbox[0] * em, y - bbox[3] * em, (bbox[2] - bbox[0]) * em, (bbox[3] - bbox[1]) * em},
+				clip       = clip_frame.clip,
+				clip_radii = clip_frame.radii,
+				uv         = {bbox[0], bbox[3], bbox[2], bbox[1]},
+				color0     = color,
+				params     = {1, 0, 0, opacity},
+				meta       = {u8(Instance_Kind.Color), 0, 0, 0},
+				extra      = {u16(paint_program.base), u16(paint_program.base >> 16)},
+			}
+			batch_push(&state.batch, color_instance)
 			return
 		}
 	}
 
 	if em >= VECTOR_MIN_EM || rotated {
-		vg, ok, pending := vector_glyph(&st.glyph_store, font, glyph)
+		vector, ok, pending := vector_glyph(&state.glyph_store, font, glyph)
 		if ok {
-			st.stats.glyphs_drawn += 1
-			st.stats.glyphs_vector += 1
-			b := vg.bbox
+			state.stats.glyphs_drawn += 1
+			state.stats.glyphs_vector += 1
+			bbox := vector.bbox
 
 			// Whole-pixel baselines like the bitmaps below SUBPIXEL_MAX, so crossing the threshold
 			// moves nothing; x stays exact (the bitmaps' quarter-pixel bins are within 1/8 px).
-			y := em <= SUBPIXEL_MAX && !rotated ? math.round(baseline) : baseline
+			y := baseline
+			if em <= SUBPIXEL_MAX && !rotated {
+				y = math.round(baseline)
+			}
 
-			batch_push(
-				&st.batch,
-				Instance {
-					rect = {pen_x + b[0] * em, y - b[3] * em, (b[2] - b[0]) * em, (b[3] - b[1]) * em},
-					clip = cur.clip,
-					clip_radii = cur.radii,
-					uv = {b[0], b[3], b[2], b[1]},
-					color0 = color,
-					params = {1, 0, 0, op},
-					meta = {u8(Instance_Kind.Vector), 0, 0, 0},
-					extra = {u16(vg.base), u16(vg.base >> 16)},
+			vector_instance := Instance {
+				rect       = {
+					pen_x + bbox[0] * em,
+					y - bbox[3] * em,
+					(bbox[2] - bbox[0]) * em,
+					(bbox[3] - bbox[1]) * em,
 				},
-			)
+				clip       = clip_frame.clip,
+				clip_radii = clip_frame.radii,
+				uv         = {bbox[0], bbox[3], bbox[2], bbox[1]},
+				color0     = color,
+				params     = {1, 0, 0, opacity},
+				meta       = {u8(Instance_Kind.Vector), 0, 0, 0},
+				extra      = {u16(vector.base), u16(vector.base >> 16)},
+			}
+			batch_push(&state.batch, vector_instance)
 			return
 		}
 
@@ -805,128 +998,173 @@ push_glyph :: proc(font: int, glyph: u32, em, pen_x, baseline: f32, color: Color
 	}
 
 	bin: u32
-	x, y := pen_x, baseline
+	x := pen_x
+	y := baseline
 
 	if em <= SUBPIXEL_MAX {
 		// Nearest of the subpixel positions, like Chrome; the last one rounds up to the next pixel.
-		fx := math.floor(pen_x)
-		b := u32((pen_x - fx) * SUBPIXEL_BINS)
-		if b == SUBPIXEL_BINS {
-			fx, b = fx + 1, 0
+		pixel_x := math.floor(pen_x)
+		subpixel_bin := u32((pen_x - pixel_x) * SUBPIXEL_BINS)
+		if subpixel_bin == SUBPIXEL_BINS {
+			pixel_x += 1
+			subpixel_bin = 0
 		}
 
-		bin = b
-		x = fx
+		bin = subpixel_bin
+		x = pixel_x
 		y = math.round(baseline)
 	}
 
-	e, ok := atlas_glyph(&st.atlas, font, glyph, em, bin)
+	entry, ok := atlas_glyph(&state.atlas, font, glyph, em, bin)
 	if !ok {
 		return
 	}
 
-	ratio := em / e.size
-	if st.recording do note_cell(em, e.size)
-	page := &st.atlas.pages[e.page]
-	slot := batch_slot(&st.batch, page.texture)
-	inv: f32 = 1.0 / ATLAS_SIZE
-	st.stats.glyphs_drawn += 1
+	ratio := em / entry.size
+	if state.recording {
+		note_cell(em, entry.size)
+	}
 
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {x + f32(e.ox) * ratio, y + f32(e.oy) * ratio, f32(e.w) * ratio, f32(e.h) * ratio},
-			clip = cur.clip,
-			clip_radii = cur.radii,
-			uv = {f32(e.x) * inv, f32(e.y) * inv, f32(e.x + e.w) * inv, f32(e.y + e.h) * inv},
-			color0 = color,
-			params = {0, 0, ratio > 1.05 ? ratio : 0, op},
-			meta = {u8(Instance_Kind.Glyph), 0, slot, 0},
+	page := &state.atlas.pages[entry.page]
+	slot := batch_slot(&state.batch, page.texture)
+	texel: f32 = 1.0 / ATLAS_SIZE
+	state.stats.glyphs_drawn += 1
+
+	magnify: f32 = 0
+	if ratio > 1.05 {
+		magnify = ratio
+	}
+
+	glyph_instance := Instance {
+		rect       = {
+			x + f32(entry.offset_x) * ratio,
+			y + f32(entry.offset_y) * ratio,
+			f32(entry.w) * ratio,
+			f32(entry.h) * ratio,
 		},
-	)
+		clip       = clip_frame.clip,
+		clip_radii = clip_frame.radii,
+		uv         = {
+			f32(entry.x) * texel,
+			f32(entry.y) * texel,
+			f32(entry.x + entry.w) * texel,
+			f32(entry.y + entry.h) * texel,
+		},
+		color0     = color,
+		params     = {0, 0, magnify, opacity},
+		meta       = {u8(Instance_Kind.Glyph), 0, slot, 0},
+	}
+	batch_push(&state.batch, glyph_instance)
 }
 
 draw_labels :: proc(view: Rect) {
-	if .Hide_Labels in st.options do return
-	solo := -1
-	if len(st.solo) > 0 {
-		if ref, ok := node_ref(string(st.solo[:])); ok do solo = int(ref.frame)
+	if .Hide_Labels in state.options {
+		return
 	}
-	for &fr, ai in st.frames {
-		if len(fr.nodes) == 0 || (solo >= 0 && ai != solo) do continue
-		draw_label(ai, frame_xform(&fr), view)
+
+	solo_frame := -1
+	if len(state.solo) > 0 {
+		if ref, ok := node_ref(string(state.solo[:])); ok {
+			solo_frame = int(ref.frame)
+		}
+	}
+
+	for &frame, frame_idx in state.frames {
+		hidden_by_solo := solo_frame >= 0 && frame_idx != solo_frame
+		if len(frame.nodes) == 0 || hidden_by_solo {
+			continue
+		}
+
+		draw_label(frame_idx, frame_xform(&frame), view)
 	}
 }
 
 // The frame's name above its top-left corner, cut with an ellipsis at the frame's width
 // and hidden when it has no room (label_band).
-draw_label :: proc(ai: int, t: Xform, view: Rect) {
-	fr := &st.frames[ai]
-	color := outline_pad(fr) > 0 ? OUTLINE_COLOR : LABEL_COLOR
+draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
+	frame := &state.frames[frame_idx]
+
+	color := LABEL_COLOR
+	if outline_pad(frame) > 0 {
+		color = OUTLINE_COLOR
+	}
+
 	gap: f32 = 8
-	if c, ok := presence_color(frame_id(fr)); ok {
-		color = c
+	if ring_color, ok := presence_color(frame_id(frame)); ok {
+		color = ring_color
 		gap = 16 // clear of the presence ring and halo
 	}
 
-	if !font_drawable(st.ui_font) {
+	if !font_drawable(state.ui_font) {
 		return
 	}
 
-	rb := outline_rect(t, fr.nodes[0].box, outline_pad(fr))
-	px := LABEL_PX * st.dpr
-	baseline := rb.y - gap * st.dpr
-	if baseline < view.y || baseline - px > view.y + view.h || rb.x > view.x + view.w || rb.x + rb.w < view.x {
+	outline := outline_rect(transform, frame.nodes[0].box, outline_pad(frame))
+	label_px := LABEL_PX * state.pixel_ratio
+	baseline := outline.y - gap * state.pixel_ratio
+
+	above_view := baseline < view.y
+	below_view := baseline - label_px > view.y + view.h
+	right_of_view := outline.x > view.x + view.w
+	left_of_view := outline.x + outline.w < view.x
+	if above_view || below_view || right_of_view || left_of_view {
 		return
 	}
 
-	if _, shown := label_band(ai); !shown {
+	if _, shown := label_band(frame_idx); !shown {
 		return
 	}
 
-	cur := Clip_Frame {
-		clip    = {rb.x, view.y, rb.w, view.h},
+	clip_frame := Clip_Frame {
+		clip    = {outline.x, view.y, outline.w, view.h},
 		opacity = 1,
 	}
 
-	shaped := shape_plain(st.ui_font, frame_label(fr))
+	shaped := shape_plain(state.ui_font, frame_label(frame))
 	glyphs := shaped_glyphs(shaped)
-	levels := &st.text.levels
-	order := &st.text.order
+	levels := &state.text.levels
+	order := &state.text.order
 	resize(levels, len(glyphs))
 	resize(order, len(glyphs))
 
 	width: f32
-	for g, i in glyphs {
-		levels[i] = g.level
-		width += g.adv * px
+	for glyph, i in glyphs {
+		levels[i] = glyph.level
+		width += glyph.advance * label_px
 	}
 
 	visual_order(levels[:], order[:])
-	ellipsis := shaped_glyphs(shape_plain(st.ui_font, "…"))
-	room := rb.x + rb.w
-	if width > rb.w {
-		for g in ellipsis {
-			room -= g.adv * px
+
+	ellipsis_shaped := shape_plain(state.ui_font, "…")
+	ellipsis_glyphs := shaped_glyphs(ellipsis_shaped)
+	truncated := width > outline.w
+	room := outline.x + outline.w
+	if truncated {
+		for mark in ellipsis_glyphs {
+			room -= mark.advance * label_px
 		}
 	}
 
-	x := rb.x
-	for oi in order {
-		g := glyphs[oi]
-		if width > rb.w && x + g.adv * px > room {
-			for e in ellipsis {
-				push_glyph(int(e.font), e.id, px, x + e.ox * px, baseline - e.oy * px, color, &cur, 1)
-				x += e.adv * px
+	pen_x := outline.x
+	for glyph_idx in order {
+		glyph := glyphs[glyph_idx]
+		if truncated && pen_x + glyph.advance * label_px > room {
+			for mark in ellipsis_glyphs {
+				mark_x := pen_x + mark.offset_x * label_px
+				mark_y := baseline - mark.offset_y * label_px
+				push_glyph(int(mark.font), mark.id, label_px, mark_x, mark_y, color, &clip_frame, 1)
+				pen_x += mark.advance * label_px
 			}
 			break
 		}
 
-		if .Hidden not_in g.flags && .Space not_in g.flags {
-			push_glyph(int(g.font), g.id, px, x + g.ox * px, baseline - g.oy * px, color, &cur, 1)
+		if .Hidden not_in glyph.flags && .Space not_in glyph.flags {
+			glyph_x := pen_x + glyph.offset_x * label_px
+			glyph_y := baseline - glyph.offset_y * label_px
+			push_glyph(int(glyph.font), glyph.id, label_px, glyph_x, glyph_y, color, &clip_frame, 1)
 		}
 
-		x += g.adv * px
+		pen_x += glyph.advance * label_px
 	}
 }
 
@@ -934,138 +1172,128 @@ set_highlight_ids :: proc(kind: int, ids: string) {
 	list: ^[dynamic]u8
 	switch kind {
 	case 0:
-		list = &st.hover
+		list = &state.hover
 	case 1:
-		list = &st.selection
+		list = &state.selection
 	case 3:
-		list = &st.saving
+		list = &state.saving
 	case:
-		list = &st.presence
+		list = &state.presence
 	}
 
 	clear(list)
 	append(list, ids)
-	if list == &st.presence {
+	if list == &state.presence {
 		scene_moved()
 	} else {
-		st.dirty = true
+		state.dirty = true
 	}
 }
 
 // Presence lines are "id" or "id\tcolor".
 presence_color :: proc(id: string) -> (Color, bool) {
-	lines := string(st.presence[:])
+	lines := string(state.presence[:])
 	for line in strings.split_lines_iterator(&lines) {
-		pid, _, color := strings.partition(line, "\t")
-		if pid != id {
+		line_id, _, color_text := strings.partition(line, "\t")
+		if line_id != id {
 			continue
 		}
 
-		if c, ok := parse_color(color); ok {
-			return c, true
-		}
-		return PRESENCE_COLOR, true
+		color := parse_color(color_text) or_else PRESENCE_COLOR
+		return color, true
 	}
 
 	return {}, false
 }
 
 draw_highlights :: proc() {
-	outline :: proc(ids: string, width: f32, color: Color) {
+	outline_nodes :: proc(ids: string, width: f32, color: Color) {
 		ids := ids
 		for id in strings.split_lines_iterator(&ids) {
-			ref, ok := node_ref(id)
-			if !ok {
-				continue
+			ref := node_ref(id) or_continue
+
+			frame := &state.frames[ref.frame]
+			node := &frame.nodes[ref.node]
+			lift := lift_offset(frame, int(ref.node))
+			box, _ := node_overlay(frame, node, lift)
+
+			defer state.batch.space = DEVICE_SPACE
+			stroke_w := width * state.pixel_ratio
+
+			outline := Instance {
+				rect   = {box.x, box.y, box.w, box.h},
+				clip   = NO_CLIP,
+				color1 = color,
+				params = {stroke_w + 1, stroke_w, 0, 1},
+				meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Outside)},
 			}
-
-			fr := &st.frames[ref.frame]
-			box, _ := node_overlay(fr, &fr.nodes[ref.node], lift_offset(fr, int(ref.node)))
-
-			defer st.batch.space = DEVICE_SPACE
-			w := width * st.dpr
-
-			batch_push(
-				&st.batch,
-				Instance {
-					rect = {box.x, box.y, box.w, box.h},
-					clip = NO_CLIP,
-					color1 = color,
-					params = {w + 1, w, 0, 1},
-					meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Outside)},
-				},
-			)
+			batch_push(&state.batch, outline)
 		}
 	}
 
 	// An agent working on a frame: a ring a few px outside it with a soft halo, distinct
 	// from the hover/selection outlines that sit on the edge.
-	presence :: proc() {
-		lines := string(st.presence[:])
+	presence_rings :: proc() {
+		lines := string(state.presence[:])
 		for line in strings.split_lines_iterator(&lines) {
-			id, _, color_s := strings.partition(line, "\t")
-			ref, ok := node_ref(id)
-			if !ok {
-				continue
-			}
+			id, _, color_text := strings.partition(line, "\t")
+			ref := node_ref(id) or_continue
 
-			color, valid := parse_color(color_s)
-			if !valid {
-				color = PRESENCE_COLOR
-			}
+			color := parse_color(color_text) or_else PRESENCE_COLOR
 
-			fr := &st.frames[ref.frame]
-			n := &fr.nodes[ref.node]
-			t := frame_xform(fr)
-			d := st.dpr
-			ring := rect_expand(xform_rect(t, paint_box(n)), 4 * d)
-			r := n.radius * t.scale + 4 * d
+			frame := &state.frames[ref.frame]
+			node := &frame.nodes[ref.node]
+			transform := frame_xform(frame)
+			pixel_ratio := state.pixel_ratio
+			node_box := xform_rect(transform, paint_box(node))
+			ring := rect_expand(node_box, 4 * pixel_ratio)
+			ring_radius := node.radius * transform.scale + 4 * pixel_ratio
 
-			for k in 0 ..< 2 {
-				w := k == 0 ? 6 * d : 2 * d
-				c := k == 0 ? with_alpha(color, 0.22) : color
+			for ring_pass in 0 ..< 2 {
+				stroke_w := 2 * pixel_ratio
+				stroke_color := color
+				stroke_align := Stroke_Align.Center
+				if ring_pass == 0 {
+					stroke_w = 6 * pixel_ratio
+					stroke_color = with_alpha(color, 0.22)
+					stroke_align = .Outside
+				}
 
-				batch_push(
-					&st.batch,
-					Instance {
-						rect = {ring.x, ring.y, ring.w, ring.h},
-						radii = r,
-						clip = NO_CLIP,
-						color1 = c,
-						params = {w + 1, w, 0, 1},
-						meta = {
-							u8(Instance_Kind.Rect),
-							u8(Instance_Fill.None),
-							0,
-							u8(Stroke_Align.Outside if k == 0 else Stroke_Align.Center),
-						},
-					},
-				)
+				ring_instance := Instance {
+					rect   = {ring.x, ring.y, ring.w, ring.h},
+					radii  = ring_radius,
+					clip   = NO_CLIP,
+					color1 = stroke_color,
+					params = {stroke_w + 1, stroke_w, 0, 1},
+					meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(stroke_align)},
+				}
+				batch_push(&state.batch, ring_instance)
 			}
 		}
 	}
 
 	draw_flashes()
 	draw_saving()
-	presence()
+	presence_rings()
 	draw_node_drag()
 
-	if !st.ed.measure || len(st.selection) == 0 {
-		outline(string(st.hover[:]), 1, HOVER_COLOR)
+	if !state.editor.measure || len(state.selection) == 0 {
+		outline_nodes(string(state.hover[:]), 1, HOVER_COLOR)
 	}
 
 	// Thin, square and just outside the node, so it never reads as the node's own border.
-	outline(string(st.selection[:]), 1, SELECT_COLOR)
+	outline_nodes(string(state.selection[:]), 1, SELECT_COLOR)
 
 	draw_text_edit()
 	draw_editor()
 }
 
-// Sets the batch's space to draw over node n where it paints, moved by lift frame units, rotated
+// Sets the batch's space to draw over node where it paints, moved by lift frame units, rotated
 // with it; returns its box and scale there. Reset the space to DEVICE_SPACE after.
-node_overlay :: proc(fr: ^Frame, n: ^Node, lift: [2]f32 = {}) -> (box: Rect, scale: f32) {
-	t := xform_mul(xform_mul(frame_xform(fr), xform_translate(lift.x, lift.y)), n.xf)
-	tn, m := xform_split(t)
-	st.batch.space = {m, MAT2_IDENTITY, NO_CLIP}
-	return xform_rect(tn, n.box), tn.scale
+node_overlay :: proc(frame: ^Frame, node: ^Node, lift: [2]f32 = {}) -> (box: Rect, scale: f32) {
+	lifted_frame := xform_mul(frame_xform(frame), xform_translate(lift.x, lift.y))
+	node_full_transform := xform_mul(lifted_frame, node.xform)
+	node_transform, rotation := xform_split(node_full_transform)
+	state.batch.space = {rotation, MAT2_IDENTITY, NO_CLIP}
+	return xform_rect(node_transform, node.box), node_transform.scale
 }

@@ -7,21 +7,26 @@ import "core:strings"
 // calc(var(--radius) - 4px) and agents clamp(2rem, 5vw, 4rem). They take px, rem, viewport
 // units (the frame's size) and plain numbers. A percentage only works in the container
 // patterns of percent_limits; what can't be worked out is left for the property to reject.
-append_math :: proc(out: ^[dynamic]Decl, d: Decl, vp: Dimensions) {
-	if strings.index_byte(d.value, '(') < 0 {
-		append(out, d)
+append_math :: proc(out: ^[dynamic]Decl, decl: Decl, viewport: Dimensions) {
+	if strings.index_byte(decl.value, '(') < 0 {
+		append(out, decl)
 		return
 	}
-	if limits, ok := percent_limits(d, vp); ok {
+
+	if limits, ok := percent_limits(decl, viewport); ok {
 		append(out, ..limits[:])
 		return
 	}
-	append(out, math_decl(d, vp))
+
+	append(out, math_decl(decl, viewport))
 }
 
-math_decl :: proc(d: Decl, vp: Dimensions) -> Decl {
-	if next_math(d.value) < 0 do return d
-	value := d.value
+math_decl :: proc(decl: Decl, viewport: Dimensions) -> Decl {
+	if next_math(decl.value) < 0 {
+		return decl
+	}
+
+	value := decl.value
 	out := strings.builder_make()
 
 	for {
@@ -31,17 +36,23 @@ math_decl :: proc(d: Decl, vp: Dimensions) -> Decl {
 			break
 		}
 
-		end := closing_paren(value, strings.index_byte(value[start:], '(') + start)
-		if end < 0 do return d
-		v, ok := eval_math(value[start:end + 1], vp)
-		if !ok do return d
+		open_paren := strings.index_byte(value[start:], '(') + start
+		end := closing_paren(value, open_paren)
+		if end < 0 {
+			return decl
+		}
+
+		result, ok := eval_math(value[start:end + 1], viewport)
+		if !ok {
+			return decl
+		}
 
 		strings.write_string(&out, value[:start])
-		strings.write_string(&out, calc_css(v))
+		strings.write_string(&out, calc_css(result))
 		value = value[end + 1:]
 	}
 
-	return Decl{d.prop, strings.to_string(out)}
+	return Decl{decl.prop, strings.to_string(out)}
 }
 
 MATH_FUNCTIONS :: [?]string{"calc(", "min(", "max(", "clamp("}
@@ -50,39 +61,62 @@ MATH_FUNCTIONS :: [?]string{"calc(", "min(", "max(", "clamp("}
 next_math :: proc(value: string) -> int {
 	for i in 0 ..< len(value) {
 		// Not the end of another name, such as minmax( or a vendor -webkit-calc(.
-		if i > 0 && is_name_byte(ascii_lower(value[i - 1])) do continue
+		if i > 0 {
+			previous := ascii_lower(value[i - 1])
+			if is_name_byte(previous) {
+				continue
+			}
+		}
+
 		for name in MATH_FUNCTIONS {
-			if len(value) - i >= len(name) && strings.equal_fold(value[i:][:len(name)], name) do return i
+			fits := len(value) - i >= len(name)
+			if !fits {
+				continue
+			}
+
+			candidate := value[i:][:len(name)]
+			if strings.equal_fold(candidate, name) {
+				return i
+			}
 		}
 	}
 	return -1
 }
 
 ascii_lower :: proc(b: u8) -> u8 {
-	return b >= 'A' && b <= 'Z' ? b + 32 : b
+	if b >= 'A' && b <= 'Z' {
+		return b + 32
+	}
+	return b
 }
 
 is_name_byte :: proc(b: u8) -> bool {
-	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_'
+	is_lower := b >= 'a' && b <= 'z'
+	is_digit := b >= '0' && b <= '9'
+	return is_lower || is_digit || b == '-' || b == '_'
 }
 
-eval_math :: proc(expr: string, vp: Dimensions) -> (Calc_Value, bool) {
-	p := Calc_Parser {
-		s  = lower(expr),
-		vp = vp,
+eval_math :: proc(expr: string, viewport: Dimensions) -> (Calc_Value, bool) {
+	parser := Calc_Parser {
+		source   = lower(expr),
+		viewport = viewport,
 	}
-	v, ok := calc_factor(&p)
-	calc_space(&p)
-	return v, ok && p.i == len(p.s) && in_range(v.n)
+
+	result, ok := calc_factor(&parser)
+	calc_space(&parser)
+
+	consumed_all := parser.position == len(parser.source)
+	valid := ok && consumed_all && in_range(result.value)
+	return result, valid
 }
 
 // percent_limits turns min(), max() and clamp() between lengths and a percentage of the parent
 // into a size and its limits, as containers write width: min(1200px, 100%), which is width:
 // 100% with max-width: 1200px.
-percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
+percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool) {
 	axis: string
 
-	switch d.prop {
+	switch decl.prop {
 	case "width", "max-width":
 		axis = "width"
 	case "height", "max-height":
@@ -91,74 +125,104 @@ percent_limits :: proc(d: Decl, vp: Dimensions) -> ([dynamic]Decl, bool) {
 		return nil, false
 	}
 
-	name, args, ok := css_function(strings.trim_space(d.value))
-	if !ok || name != "min" && name != "max" && name != "clamp" do return nil, false
-	parts := split_top(args, ',')
-	if name == "clamp" && len(parts) != 3 || len(parts) < 2 do return nil, false
+	name, args, ok := css_function(strings.trim_space(decl.value))
+	is_limit_function := name == "min" || name == "max" || name == "clamp"
+	if !ok || !is_limit_function {
+		return nil, false
+	}
 
-	percent, at := "", -1
-	lens: [dynamic]f64
+	parts := split_top(args, ',')
+	bad_clamp := name == "clamp" && len(parts) != 3
+	if bad_clamp || len(parts) < 2 {
+		return nil, false
+	}
+
+	percent := ""
+	percent_index := -1
+	lengths: [dynamic]f64
 	for part, i in parts {
-		if _, is_pct := is_percent(part); is_pct && at < 0 {
-			percent, at = strings.trim_space(part), i
+		_, is_pct := is_percent(part)
+		if is_pct && percent_index < 0 {
+			percent = strings.trim_space(part)
+			percent_index = i
 			continue
 		}
 
-		v, vok := eval_math(strings.concatenate({"calc(", part, ")"}), vp)
-		if !vok || !v.px && v.n != 0 do return nil, false
-		append(&lens, v.n)
+		length, length_ok := eval_math(strings.concatenate({"calc(", part, ")"}), viewport)
+		is_length := length.px || length.value == 0
+		if !length_ok || !is_length {
+			return nil, false
+		}
+		append(&lengths, length.value)
 	}
 
-	if at < 0 do return nil, false
+	if percent_index < 0 {
+		return nil, false
+	}
 
-	limit :: proc(prefix, axis: string, v: f64) -> Decl {
-		return Decl{strings.concatenate({prefix, axis}), css_px(round2(v))}
+	limit_decl :: proc(prefix, axis: string, value: f64) -> Decl {
+		return Decl{strings.concatenate({prefix, axis}), css_px(round2(value))}
 	}
 
 	out: [dynamic]Decl
-	if d.prop != axis {
-		if name != "min" || percent != "100%" do return nil, false
-		append(&out, limit("max-", axis, min_of(lens[:])))
+	if decl.prop != axis {
+		if name != "min" || percent != "100%" {
+			return nil, false
+		}
+		append(&out, limit_decl("max-", axis, min_of(lengths[:])))
 		return out, true
 	}
+
+	size := Decl{axis, percent}
 
 	switch name {
 	case "min":
-		append(&out, Decl{axis, percent}, limit("max-", axis, min_of(lens[:])))
+		append(&out, size, limit_decl("max-", axis, min_of(lengths[:])))
 		return out, true
 	case "max":
-		append(&out, Decl{axis, percent}, limit("min-", axis, max_of(lens[:])))
+		append(&out, size, limit_decl("min-", axis, max_of(lengths[:])))
 		return out, true
 	}
 
-	if at != 1 do return nil, false
-	append(&out, Decl{axis, percent}, limit("min-", axis, lens[0]), limit("max-", axis, lens[1]))
+	if percent_index != 1 {
+		return nil, false
+	}
+
+	lower_limit := limit_decl("min-", axis, lengths[0])
+	upper_limit := limit_decl("max-", axis, lengths[1])
+	append(&out, size, lower_limit, upper_limit)
 	return out, true
 }
 
 min_of :: proc(values: []f64) -> f64 {
-	out := math.inf_f64(1)
-	for v in values do out = min(out, v)
-	return out
+	smallest := math.inf_f64(1)
+	for value in values {
+		smallest = min(smallest, value)
+	}
+	return smallest
 }
 
 max_of :: proc(values: []f64) -> f64 {
-	out := math.inf_f64(-1)
-	for v in values do out = max(out, v)
-	return out
+	largest := math.inf_f64(-1)
+	for value in values {
+		largest = max(largest, value)
+	}
+	return largest
 }
 
 // closing_paren is the index of the parenthesis closing the one at open, or -1.
-closing_paren :: proc(s: string, open: int) -> int {
+closing_paren :: proc(text: string, open: int) -> int {
 	depth := 0
 
-	for i := open; i < len(s); i += 1 {
-		switch s[i] {
+	for i := open; i < len(text); i += 1 {
+		switch text[i] {
 		case '(':
 			depth += 1
 		case ')':
 			depth -= 1
-			if depth == 0 do return i
+			if depth == 0 {
+				return i
+			}
 		}
 	}
 
@@ -166,187 +230,263 @@ closing_paren :: proc(s: string, open: int) -> int {
 }
 
 Calc_Value :: struct {
-	n:  f64,
-	px: bool,
+	value: f64,
+	px:    bool,
 }
 
-calc_css :: proc(v: Calc_Value) -> string {
-	if v.px do return css_px(round2(v.n))
-	return css_format_number(round4(v.n))
+calc_css :: proc(calc_value: Calc_Value) -> string {
+	if calc_value.px {
+		return css_px(round2(calc_value.value))
+	}
+	return css_format_number(round4(calc_value.value))
 }
 
 Calc_Parser :: struct {
-	s:     string,
-	i:     int,
-	vp:    Dimensions,
-	depth: int,
+	source:   string,
+	position: int,
+	viewport: Dimensions,
+	depth:    int,
 }
 
 CALC_MAX_DEPTH :: 32
 
-calc_space :: proc(p: ^Calc_Parser) {
-	for p.i < len(p.s) && css_is_space(rune(p.s[p.i])) do p.i += 1
+calc_space :: proc(parser: ^Calc_Parser) {
+	for parser.position < len(parser.source) && css_is_space(rune(parser.source[parser.position])) {
+		parser.position += 1
+	}
 }
 
-calc_sum :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
-	v, ok := calc_product(p)
+calc_sum :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
+	sum, ok := calc_product(parser)
 
 	for ok {
-		calc_space(p)
-		if p.i >= len(p.s) || (p.s[p.i] != '+' && p.s[p.i] != '-') do return v, true
+		calc_space(parser)
+		if parser.position >= len(parser.source) {
+			return sum, true
+		}
 
-		op := p.s[p.i]
-		p.i += 1
-		w: Calc_Value
-		if w, ok = calc_product(p); !ok do return v, false
-		if v, ok = units_match(v, w); !ok do return v, false
+		operator := parser.source[parser.position]
+		if operator != '+' && operator != '-' {
+			return sum, true
+		}
+		parser.position += 1
 
-		if op == '+' do v.n += w.n
-		else do v.n -= w.n
+		term: Calc_Value
+		term, ok = calc_product(parser)
+		if !ok {
+			return sum, false
+		}
+
+		sum, ok = units_match(sum, term)
+		if !ok {
+			return sum, false
+		}
+
+		if operator == '+' {
+			sum.value += term.value
+		} else {
+			sum.value -= term.value
+		}
 	}
 
-	return v, false
+	return sum, false
 }
 
 // units_match reports a and b of the same kind, length or number, and a with b's kind: 0 has
 // no unit to clash with.
 units_match :: proc(a, b: Calc_Value) -> (Calc_Value, bool) {
 	a := a
-	if a.px != b.px && a.n != 0 && b.n != 0 do return a, false
+	kinds_clash := a.px != b.px && a.value != 0 && b.value != 0
+	if kinds_clash {
+		return a, false
+	}
+
 	a.px = a.px || b.px
 	return a, true
 }
 
-calc_product :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
-	v, ok := calc_factor(p)
+calc_product :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
+	product, ok := calc_factor(parser)
 
 	for ok {
-		calc_space(p)
-		if p.i >= len(p.s) || (p.s[p.i] != '*' && p.s[p.i] != '/') do return v, true
+		calc_space(parser)
+		if parser.position >= len(parser.source) {
+			return product, true
+		}
 
-		op := p.s[p.i]
-		p.i += 1
-		w: Calc_Value
-		if w, ok = calc_factor(p); !ok do return v, false
+		operator := parser.source[parser.position]
+		if operator != '*' && operator != '/' {
+			return product, true
+		}
+		parser.position += 1
+
+		factor: Calc_Value
+		factor, ok = calc_factor(parser)
+		if !ok {
+			return product, false
+		}
 
 		switch {
-		case op == '*' && (!v.px || !w.px):
-			v = Calc_Value{v.n * w.n, v.px || w.px}
-		case op == '/' && !w.px && w.n != 0:
-			v.n /= w.n
+		case operator == '*' && (!product.px || !factor.px):
+			product = Calc_Value{product.value * factor.value, product.px || factor.px}
+		case operator == '/' && !factor.px && factor.value != 0:
+			product.value /= factor.value
 		case:
-			return v, false
+			return product, false
 		}
 	}
 
-	return v, false
+	return product, false
 }
 
-calc_factor :: proc(p: ^Calc_Parser) -> (Calc_Value, bool) {
-	if p.depth >= CALC_MAX_DEPTH do return {}, false
-	p.depth += 1
-	defer p.depth -= 1
-	calc_space(p)
-	rest := p.s[p.i:]
+calc_factor :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
+	if parser.depth >= CALC_MAX_DEPTH {
+		return {}, false
+	}
+	parser.depth += 1
+	defer parser.depth -= 1
+
+	calc_space(parser)
+	rest := parser.source[parser.position:]
 
 	for name in MATH_FUNCTIONS {
-		if !strings.has_prefix(rest, name) do continue
-		p.i += len(name)
+		if !strings.has_prefix(rest, name) {
+			continue
+		}
+		parser.position += len(name)
 
 		if name == "calc(" {
-			p.i -= 1
-			return calc_factor(p)
+			parser.position -= 1
+			return calc_factor(parser)
 		}
 
-		return calc_compare(p, name)
+		return calc_compare(parser, name)
 	}
 
 	if strings.has_prefix(rest, "(") {
-		p.i += 1
-		v, ok := calc_sum(p)
-		calc_space(p)
-		if !ok || p.i >= len(p.s) || p.s[p.i] != ')' do return v, false
-		p.i += 1
-		return v, true
+		parser.position += 1
+		inner, ok := calc_sum(parser)
+		calc_space(parser)
+
+		if !ok || parser.position >= len(parser.source) {
+			return inner, false
+		}
+		if parser.source[parser.position] != ')' {
+			return inner, false
+		}
+
+		parser.position += 1
+		return inner, true
 	}
 
-	end := 0
-	for end < len(rest) && (rest[end] == '.' || rest[end] >= '0' && rest[end] <= '9' || end == 0 && (rest[end] == '-' || rest[end] == '+')) do end += 1
-	n, ok := css_number(rest[:end])
-	if !ok do return {}, false
+	number_end := 0
+	for number_end < len(rest) {
+		c := rest[number_end]
+		is_digit := c >= '0' && c <= '9'
+		is_sign := number_end == 0 && (c == '-' || c == '+')
+		if c != '.' && !is_digit && !is_sign {
+			break
+		}
+		number_end += 1
+	}
 
-	unit_end := end
-	for unit_end < len(rest) && (rest[unit_end] >= 'a' && rest[unit_end] <= 'z' || rest[unit_end] == '%') do unit_end += 1
-	p.i += unit_end
+	number, ok := css_number(rest[:number_end])
+	if !ok {
+		return {}, false
+	}
+
+	unit_end := number_end
+	for unit_end < len(rest) {
+		c := rest[unit_end]
+		is_unit_byte := c >= 'a' && c <= 'z' || c == '%'
+		if !is_unit_byte {
+			break
+		}
+		unit_end += 1
+	}
+	parser.position += unit_end
 
 	scale: f64
 	known := true
 
-	switch rest[end:unit_end] {
+	switch rest[number_end:unit_end] {
 	case "px":
 		scale = 1
 	case "rem":
 		scale = ROOT_FONT_SIZE
 	case "vw":
-		scale = p.vp.w / 100
+		scale = parser.viewport.w / 100
 	case "vh":
-		scale = p.vp.h / 100
+		scale = parser.viewport.h / 100
 	case "vmin":
-		scale = min(p.vp.w, p.vp.h) / 100
+		scale = min(parser.viewport.w, parser.viewport.h) / 100
 	case "vmax":
-		scale = max(p.vp.w, p.vp.h) / 100
+		scale = max(parser.viewport.w, parser.viewport.h) / 100
 	case:
 		known = false
 	}
 
 	switch {
-	case unit_end == end:
-		return Calc_Value{n = n}, true
+	case unit_end == number_end:
+		return Calc_Value{value = number}, true
 	case known:
-		return Calc_Value{n * scale, true}, true
+		return Calc_Value{number * scale, true}, true
 	}
 
 	return {}, false
 }
 
 // calc_compare reads the arguments of min(, max( or clamp( up to its closing parenthesis.
-calc_compare :: proc(p: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
+calc_compare :: proc(parser: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 	args: [dynamic]Calc_Value
 
 	for {
-		v, ok := calc_sum(p)
-		if !ok do return v, false
-
-		if len(args) > 0 {
-			if v, ok = units_match(v, args[0]); !ok do return v, false
-			args[0], _ = units_match(args[0], v)
+		arg, ok := calc_sum(parser)
+		if !ok {
+			return arg, false
 		}
 
-		append(&args, v)
-		calc_space(p)
-		if p.i >= len(p.s) do return v, false
+		if len(args) > 0 {
+			arg, ok = units_match(arg, args[0])
+			if !ok {
+				return arg, false
+			}
+			args[0], _ = units_match(args[0], arg)
+		}
 
-		if p.s[p.i] == ')' {
-			p.i += 1
+		append(&args, arg)
+		calc_space(parser)
+		if parser.position >= len(parser.source) {
+			return arg, false
+		}
+
+		if parser.source[parser.position] == ')' {
+			parser.position += 1
 			break
 		}
 
-		if p.s[p.i] != ',' do return v, false
-		p.i += 1
+		if parser.source[parser.position] != ',' {
+			return arg, false
+		}
+		parser.position += 1
 	}
 
-	out := args[0]
+	result := args[0]
 
 	switch {
 	case name == "clamp(" && len(args) == 3:
-		out.n = max(args[0].n, min(args[1].n, args[2].n))
+		result.value = max(args[0].value, min(args[1].value, args[2].value))
 	case name == "min(":
-		for a in args[1:] do out.n = min(out.n, a.n)
+		for other in args[1:] {
+			result.value = min(result.value, other.value)
+		}
 	case name == "max(":
-		for a in args[1:] do out.n = max(out.n, a.n)
+		for other in args[1:] {
+			result.value = max(result.value, other.value)
+		}
 	case:
-		return out, false
+		return result, false
 	}
 
-	return out, true
+	return result, true
 }

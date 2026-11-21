@@ -6,21 +6,30 @@ import "core:strings"
 import sdl "vendor:sdl3"
 
 clipboard_files :: proc() -> [dynamic]string {
-	out := make([dynamic]string, frame_alloc())
-	if !sdl.HasClipboardData("text/uri-list") do return out
-
-	n: uint
-	p := sdl.GetClipboardData("text/uri-list", &n)
-	if p == nil do return out
-	defer sdl.free(p)
-
-	list := string(([^]u8)(p)[:n])
-	for line in strings.split_lines_iterator(&list) {
-		url := strings.trim_space(line)
-		if !strings.has_prefix(url, "file://") do continue
-		path, ok := net.percent_decode(strings.trim_prefix(url, "file://"), frame_alloc())
-		path = strings.trim_suffix(path, "/")
-		if ok do append(&out, path)
+	paths := make([dynamic]string, tick_alloc())
+	if !sdl.HasClipboardData("text/uri-list") {
+		return paths
 	}
-	return out
+
+	data_size: uint
+	data := sdl.GetClipboardData("text/uri-list", &data_size)
+	if data == nil {
+		return paths
+	}
+	defer sdl.free(data)
+
+	uri_list := string(([^]u8)(data)[:data_size])
+	for line in strings.split_lines_iterator(&uri_list) {
+		url := strings.trim_space(line)
+		if !strings.has_prefix(url, "file://") {
+			continue
+		}
+
+		encoded_path := strings.trim_prefix(url, "file://")
+		decoded_path := net.percent_decode(encoded_path, tick_alloc()) or_continue
+		path := strings.trim_suffix(decoded_path, "/")
+		append(&paths, path)
+	}
+
+	return paths
 }

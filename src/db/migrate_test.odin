@@ -7,7 +7,8 @@ import "core:testing"
 
 @(private = "file")
 describe :: proc() -> string {
-	b := strings.builder_make(context.temp_allocator)
+	description := strings.builder_make(context.temp_allocator)
+
 	tables :: `
 		SELECT name
 		FROM sqlite_schema
@@ -29,22 +30,31 @@ describe :: proc() -> string {
 		GROUP BY il.name
 		ORDER BY il.name`
 
-	ts := prepare(tables)
-	defer sqlite3_finalize(ts)
-	for sqlite3_step(ts) == SQLITE_ROW {
-		t := col_text(ts, 0, context.temp_allocator)
-		fmt.sbprintfln(&b, "%s", t)
-		for q in ([]string{columns, keys, indexes}) {
-			s := prepare(q, t)
-			for sqlite3_step(s) == SQLITE_ROW {
-				strings.write_string(&b, " ")
-				for i in 0 ..< int(sqlite3_column_count(s)) do fmt.sbprintf(&b, " %s", col_text(s, i, context.temp_allocator))
-				strings.write_string(&b, "\n")
+	tables_stmt := prepare(tables)
+	defer sqlite3_finalize(tables_stmt)
+
+	for sqlite3_step(tables_stmt) == SQLITE_ROW {
+		table := col_text(tables_stmt, 0, context.temp_allocator)
+		fmt.sbprintfln(&description, "%s", table)
+
+		for table_query in ([]string{columns, keys, indexes}) {
+			row_stmt := prepare(table_query, table)
+			for sqlite3_step(row_stmt) == SQLITE_ROW {
+				strings.write_string(&description, " ")
+
+				column_count := int(sqlite3_column_count(row_stmt))
+				for i in 0 ..< column_count {
+					value := col_text(row_stmt, i, context.temp_allocator)
+					fmt.sbprintf(&description, " %s", value)
+				}
+
+				strings.write_string(&description, "\n")
 			}
-			sqlite3_finalize(s)
+			sqlite3_finalize(row_stmt)
 		}
 	}
-	return strings.to_string(b)
+
+	return strings.to_string(description)
 }
 
 @(test)
@@ -68,18 +78,18 @@ test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 
 	testing.expect(t, migrate(":memory:", 0))
-	n, _ := one_int(
+	kept_rows, _ := one_int(
 		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM favorites)`,
 	)
-	testing.expect_value(t, n, 4)
+	testing.expect_value(t, kept_rows, 4)
 	testing.expect_value(t, version(), len(steps))
 	testing.expect_value(t, describe(), want)
 }
 
 @(private = "file")
 has_column :: proc(table, column: string) -> bool {
-	n, _ := one_int(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column)
-	return n == 1
+	matches, _ := one_int(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column)
+	return matches == 1
 }
 
 @(private = "file")
@@ -115,8 +125,8 @@ test_old_database_runs_the_steps_it_missed :: proc(t: ^testing.T) {
 	testing.expect(t, migrate(":memory:", 0))
 	testing.expect_value(t, version(), 1)
 	testing.expect(t, has_column("projects", "later"))
-	n, _ := one_int(`SELECT count(*) FROM projects WHERE id = 7`)
-	testing.expect_value(t, n, 1)
+	kept_rows, _ := one_int(`SELECT count(*) FROM projects WHERE id = 7`)
+	testing.expect_value(t, kept_rows, 1)
 }
 
 @(test)
@@ -155,11 +165,11 @@ fill :: proc() {
 }
 
 @(private = "file")
-left :: proc() -> i64 {
-	n, _ := one_int(
+rows_left :: proc() -> i64 {
+	rows, _ := one_int(
 		`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM arrows)`,
 	)
-	return n
+	return rows
 }
 
 @(test)
@@ -170,20 +180,20 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 	fill()
 	delete_frame(3)
 	delete_frame_arrows(3)
-	testing.expect_value(t, left(), 1)
+	testing.expect_value(t, rows_left(), 1)
 
 	exec(`DELETE FROM pages`)
 	exec(`DELETE FROM favorites`)
 	exec(`DELETE FROM projects`)
 	fill()
 	delete_page(2)
-	testing.expect_value(t, left(), 0)
+	testing.expect_value(t, rows_left(), 0)
 
 	exec(`DELETE FROM favorites`)
 	exec(`DELETE FROM projects`)
 	fill()
 	delete_project(1)
-	testing.expect_value(t, left(), 0)
-	n, _ := one_int(`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`)
-	testing.expect_value(t, n, 0)
+	testing.expect_value(t, rows_left(), 0)
+	remaining, _ := one_int(`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`)
+	testing.expect_value(t, remaining, 0)
 }

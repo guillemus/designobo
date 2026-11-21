@@ -1,5 +1,6 @@
 package ui
 
+import "../platform"
 import "../theme"
 import "core:strings"
 
@@ -14,7 +15,7 @@ Button_Kind :: enum u8 {
 button :: proc(
 	text: string,
 	kind := Button_Kind.Secondary,
-	ic: Icon = .None,
+	icon_kind: Icon = .None,
 	chevron := false,
 	press := false,
 	width := Size{},
@@ -23,44 +24,74 @@ button :: proc(
 	tip := "",
 	loc := #caller_location,
 ) -> bool {
+	button_box := Element {
+		dir = .Row,
+		width = width,
+		height = fixed(height),
+		padding = {x = pad},
+		gap = 8,
+		align = .Center,
+		justify = .Center,
+		radius = theme.RADIUS_MD,
+		role = "button",
+		label = text,
+	}
+
 	hit := false
-	if open(
-		{
-			dir = .Row,
-			width = width,
-			height = fixed(height),
-			padding = {x = pad},
-			gap = 8,
-			align = .Center,
-			justify = .Center,
-			radius = theme.RADIUS_MD,
-			role = "button",
-			label = text,
-		},
-		loc,
-	) {
-		hit = press ? pressed() : clicked()
-		hot := is_hot()
-		bg, fg, ln: Color
+	if open(button_box, loc) {
+		if press {
+			hit = pressed()
+		} else {
+			hit = clicked()
+		}
+		button_hot := is_hot()
+
+		background, foreground, border: Color
 		switch kind {
 		case .Secondary:
-			bg, fg, ln = hot ? theme.SURFACE_RAISED : theme.SURFACE, theme.INK, theme.LINE
+			background = theme.SURFACE
+			if button_hot {
+				background = theme.SURFACE_RAISED
+			}
+			foreground = theme.INK
+			border = theme.LINE
 		case .Primary:
-			bg, fg = hot ? theme.ACCENT_HOVER : theme.ACCENT, theme.WHITE
+			background = theme.ACCENT
+			if button_hot {
+				background = theme.ACCENT_HOVER
+			}
+			foreground = theme.WHITE
 		case .Inverse:
-			bg, fg = hot ? theme.WHITE : theme.INK, theme.CANVAS
+			background = theme.INK
+			if button_hot {
+				background = theme.WHITE
+			}
+			foreground = theme.CANVAS
 		case .Danger:
-			bg, fg = hot ? theme.DANGER_FILL_HOVER : theme.DANGER_FILL, theme.WHITE
+			background = theme.DANGER_FILL
+			if button_hot {
+				background = theme.DANGER_FILL_HOVER
+			}
+			foreground = theme.WHITE
 		case .Ghost:
-			bg, fg = hot ? theme.SURFACE_RAISED : {}, theme.INK
+			if button_hot {
+				background = theme.SURFACE_RAISED
+			}
+			foreground = theme.INK
 		}
-		fill(bg)
-		line(ln)
-		if ic != .None do icon(ic, fg)
-		label(text, {weight = .Semibold, color = fg})
-		if chevron do icon(.Chevron_Down, fg)
+		fill(background)
+		line(border)
+
+		if icon_kind != .None {
+			icon(icon_kind, foreground)
+		}
+		label(text, {weight = .Semibold, color = foreground})
+		if chevron {
+			icon(.Chevron_Down, foreground)
+		}
 		tooltip(tip)
 	}
+
 	return hit
 }
 
@@ -71,7 +102,7 @@ Icon_Style :: enum u8 {
 }
 
 icon_button :: proc(
-	ic: Icon,
+	icon_kind: Icon,
 	tip := "",
 	on := false,
 	enabled := true,
@@ -83,62 +114,92 @@ icon_button :: proc(
 	loc := #caller_location,
 ) -> bool {
 	name := tip
-	if k := strings.index(tip, "  "); k >= 0 do name = tip[:k]
+	if shortcut_at := strings.index(tip, "  "); shortcut_at >= 0 {
+		name = tip[:shortcut_at]
+	}
+
+	button_box := Element {
+		width   = fixed(size),
+		height  = fixed(size),
+		align   = .Center,
+		justify = .Center,
+		radius  = theme.RADIUS_MD,
+		role    = "button",
+		label   = name,
+	}
+
 	hit := false
-	if open(
-		{
-			width = fixed(size),
-			height = fixed(size),
-			align = .Center,
-			justify = .Center,
-			radius = theme.RADIUS_MD,
-			role = "button",
-			label = name,
-		},
-		loc,
-	) {
-		hot := false
+	if open(button_box, loc) {
+		button_hot := false
 		if enabled {
-			hit = press ? pressed() : clicked()
-			hot = is_hot()
+			if press {
+				hit = pressed()
+			} else {
+				hit = clicked()
+			}
+			button_hot = is_hot()
 		}
-		fg := enabled ? theme.MUTED : theme.FAINT
+
+		foreground := theme.FAINT
+		if enabled {
+			foreground = theme.MUTED
+		}
 		switch style {
 		case .Secondary:
-			fill(on ? theme.SURFACE_PRESSED : hot ? theme.SURFACE_RAISED : theme.SURFACE)
+			secondary_fill := theme.SURFACE
+			if on {
+				secondary_fill = theme.SURFACE_PRESSED
+			} else if button_hot {
+				secondary_fill = theme.SURFACE_RAISED
+			}
+			fill(secondary_fill)
 			line(theme.LINE)
-			fg = enabled ? theme.INK : theme.FAINT
+
+			foreground = theme.FAINT
+			if enabled {
+				foreground = theme.INK
+			}
 		case .Ghost:
-			if on || hot do fill(theme.SURFACE_RAISED)
+			if on || button_hot {
+				fill(theme.SURFACE_RAISED)
+			}
 		case .Raised:
-			if on || hot do fill(theme.FILL_STRONG)
+			if on || button_hot {
+				fill(theme.FILL_STRONG)
+			}
 		}
-		if on || hot do fg = theme.INK
-		if color.a > 0 do fg = color
-		icon(ic, fg)
-		if enabled do tooltip(tip, tip_above)
+
+		if on || button_hot {
+			foreground = theme.INK
+		}
+		if color.a > 0 {
+			foreground = color
+		}
+		icon(icon_kind, foreground)
+		if enabled {
+			tooltip(tip, tip_above)
+		}
 	}
+
 	return hit
 }
 
 kbd :: proc(text: string, loc := #caller_location) {
-	if open(
-		{
-			height = fixed(20),
-			padding = {x = 6},
-			radius = theme.RADIUS_SM,
-			fill = theme.FILL_STRONG,
-			align = .Center,
-			justify = .Center,
-		},
-		loc,
-	) {
+	key_box := Element {
+		height = fixed(20),
+		padding = {x = 6},
+		radius = theme.RADIUS_SM,
+		fill = theme.FILL_STRONG,
+		align = .Center,
+		justify = .Center,
+	}
+	if open(key_box, loc) {
 		label(text, {variant = .Label, tone = .Secondary})
 	}
 }
 
 check :: proc(on: bool, locked := false, loc := #caller_location) {
-	e := Element {
+	check_box := Element {
 		width   = fixed(16),
 		height  = fixed(16),
 		radius  = theme.RADIUS_SM,
@@ -147,52 +208,74 @@ check :: proc(on: bool, locked := false, loc := #caller_location) {
 	}
 	switch {
 	case locked:
-		e.fill = theme.FILL_STRONG
+		check_box.fill = theme.FILL_STRONG
 	case on:
-		e.fill = theme.ACCENT
+		check_box.fill = theme.ACCENT
 	case:
-		e.line = theme.LINE_STRONG
+		check_box.line = theme.LINE_STRONG
 	}
-	if open(e, loc) {
-		if locked do icon(.Check, theme.INK_SECONDARY, 12)
-		else if on do icon(.Check, theme.WHITE, 12)
+
+	if open(check_box, loc) {
+		if locked {
+			icon(.Check, theme.INK_SECONDARY, 12)
+		} else if on {
+			icon(.Check, theme.WHITE, 12)
+		}
 	}
 }
 
-segmented :: proc(labels: []string, sel: int, role := "tab", names: []string = nil, loc := #caller_location) -> int {
-	out := sel
-	if open(
-		{
-			dir = .Row,
-			width = grow(),
-			height = fixed(32),
-			padding = all(3),
-			radius = 7,
-			fill = theme.SURFACE,
-			line = theme.LINE,
-		},
-		loc,
-	) {
-		for text, i in labels {
-			if open(
-				{
-					width = grow(),
-					height = grow(),
-					radius = 5,
-					align = .Center,
-					justify = .Center,
-					key = i,
-					role = role,
-					label = names != nil ? names[i] : text,
-				},
-			) {
-				if pressed() do out = i
-				if i == sel do fill(theme.SURFACE_RAISED)
-				label(text, {variant = .Label, tone = i == sel ? .Ink : .Secondary})
+segmented :: proc(
+	labels: []string,
+	selected: int,
+	role := "tab",
+	names: []string = nil,
+	loc := #caller_location,
+) -> int {
+	picked := selected
+	track := Element {
+		dir     = .Row,
+		width   = grow(),
+		height  = fixed(32),
+		padding = all(3),
+		radius  = 7,
+		fill    = theme.SURFACE,
+		line    = theme.LINE,
+	}
+	if open(track, loc) {
+		for segment_text, i in labels {
+			segment_label := segment_text
+			if names != nil {
+				segment_label = names[i]
+			}
+
+			segment := Element {
+				width   = grow(),
+				height  = grow(),
+				radius  = 5,
+				align   = .Center,
+				justify = .Center,
+				key     = i,
+				role    = role,
+				label   = segment_label,
+			}
+			if open(segment) {
+				if pressed() {
+					picked = i
+				}
+				if i == selected {
+					fill(theme.SURFACE_RAISED)
+				}
+
+				segment_tone := Tone.Secondary
+				if i == selected {
+					segment_tone = .Ink
+				}
+				label(segment_text, {variant = .Label, tone = segment_tone})
 			}
 		}
 	}
-	return out
+
+	return picked
 }
 
 @(deferred_out = close)
@@ -203,28 +286,25 @@ modal :: proc(
 	gap: f32 = 0,
 	loc := #caller_location,
 ) -> bool {
-	enter(
-		{
-			float = {to = .Window, z = 200},
-			width = fixed(plat.w),
-			height = fixed(plat.h),
-			fill = shade(theme.BLACK, 140),
-			block = true,
-		},
-		loc,
-	)
+	backdrop := Element {
+		float = {to = .Window, z = 200},
+		width = fixed(platform.state.w),
+		height = fixed(platform.state.h),
+		fill = shade(theme.BLACK, 140),
+		block = true,
+	}
+	enter(backdrop, loc)
 	leave()
-	enter(
-		{
-			name = name,
-			float = {to = .Window, on = .Center, self = .Center, z = 201},
-			width = fixed(width),
-			surface = .Dialog,
-			padding = padding,
-			gap = gap,
-		},
-		loc,
-	)
+
+	dialog := Element {
+		name = name,
+		float = {to = .Window, on = .Center, self = .Center, z = 201},
+		width = fixed(width),
+		surface = .Dialog,
+		padding = padding,
+		gap = gap,
+	}
+	enter(dialog, loc)
 	return true
 }
 

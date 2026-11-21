@@ -7,35 +7,67 @@ import "core:strings"
 
 // Node ids are "<frame file id>-<n>", so an id alone locates its frame.
 
-node_id :: proc(file_id: i64, n: int) -> string {
-	return strings.concatenate({fmt.aprintf("%d", file_id), "-", fmt.aprintf("%d", n)})
+node_id :: proc(file_id: i64, node_number: int) -> string {
+	file_text := fmt.aprintf("%d", file_id)
+	number_text := fmt.aprintf("%d", node_number)
+	return strings.concatenate({file_text, "-", number_text})
 }
 
-root_id :: proc(file_id: i64) -> string {return node_id(file_id, 0)}
+root_id :: proc(file_id: i64) -> string {
+	return node_id(file_id, 0)
+}
 
-parse_node_id :: proc(id: string) -> (file_id: i64, n: int, err: string) {
-	bad :: proc(id: string) -> (i64, int, string) {
+parse_node_id :: proc(id: string) -> (file_id: i64, node_number: int, err: string) {
+	invalid_id :: proc(id: string) -> (i64, int, string) {
 		return 0, 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, id)
 	}
 
-	head, part, inner := cut(id, ".")
-	if inner {
-		if part == "" do return bad(id)
-		for c in part do if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') do return bad(id)
-	}
-	file, number, ok := cut(head, "-")
-	if !ok do return bad(id)
-	f, fok := strconv.parse_i64_of_base(file, 10)
-	if !fok || f <= 0 || fmt.aprintf("%d", f) != file do return bad(id)
-	v, vok := strconv.parse_int(number, 10)
-	if !vok || v < 0 || fmt.aprintf("%d", v) != number do return bad(id)
+	head, inner_part, has_inner := cut(id, ".")
+	if has_inner {
+		if inner_part == "" {
+			return invalid_id(id)
+		}
 
-	return f, v, ""
+		for c in inner_part {
+			is_letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+			is_digit := c >= '0' && c <= '9'
+			is_symbol := c == '-' || c == '_' || c == '.'
+			if !is_letter && !is_digit && !is_symbol {
+				return invalid_id(id)
+			}
+		}
+	}
+
+	file_text, number_text, ok := cut(head, "-")
+	if !ok {
+		return invalid_id(id)
+	}
+
+	parsed_file_id, file_ok := strconv.parse_i64_of_base(file_text, 10)
+	if !file_ok || parsed_file_id <= 0 {
+		return invalid_id(id)
+	}
+	if fmt.aprintf("%d", parsed_file_id) != file_text {
+		return invalid_id(id)
+	}
+
+	parsed_number, number_ok := strconv.parse_int(number_text, 10)
+	if !number_ok || parsed_number < 0 {
+		return invalid_id(id)
+	}
+	if fmt.aprintf("%d", parsed_number) != number_text {
+		return invalid_id(id)
+	}
+
+	return parsed_file_id, parsed_number, ""
 }
 
 // id_in_file is a node id with another frame file's id, its number and inner part kept.
 id_in_file :: proc(id: string, file_id: i64) -> string {
-	if _, _, err := parse_node_id(id); err != "" do return id
+	if _, _, err := parse_node_id(id); err != "" {
+		return id
+	}
+
 	_, rest, _ := cut(id, "-")
 	return fmt.aprintf("%d-%s", file_id, rest)
 }
@@ -44,14 +76,18 @@ id_in_file :: proc(id: string, file_id: i64) -> string {
 file_id_of :: proc(node_id: string) -> (i64, string) {
 	own, _, _ := cut(strings.trim_space(node_id), "/")
 	file_id, _, err := parse_node_id(own)
-	if err != "" do return 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, node_id)
+	if err != "" {
+		return 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, node_id)
+	}
 	return file_id, ""
 }
 
 // A layer of an expanded instance has a derived id: the instance's id, then the layer's id in its
 // component, such as 12-7/40-3. Derived ids are only in what is drawn, never stored.
 
-derived_id :: proc(instance_id, inner: string) -> string {return strings.concatenate({instance_id, "/", inner})}
+derived_id :: proc(instance_id, inner: string) -> string {
+	return strings.concatenate({instance_id, "/", inner})
+}
 
 // parse_layer_id checks a node id or a derived one.
 parse_layer_id :: proc(id: string) -> string {
@@ -64,37 +100,37 @@ parse_layer_id :: proc(id: string) -> string {
 	return ""
 }
 
-doc_file_id :: proc(d: Document) -> i64 {
-	file_id, _ := file_id_of(d.root.id)
+doc_file_id :: proc(doc: Document) -> i64 {
+	file_id, _ := file_id_of(doc.root.id)
 	return file_id
 }
 
-alloc_id :: proc(d: ^Document) -> string {
-	id := node_id(doc_file_id(d^), d.next_id)
-	d.next_id += 1
+alloc_id :: proc(doc: ^Document) -> string {
+	id := node_id(doc_file_id(doc^), doc.next_id)
+	doc.next_id += 1
 	return id
 }
 
-base_of :: proc(n: Node) -> ^Base {
-	switch v in n {
+base_of :: proc(node: Node) -> ^Base {
+	switch variant in node {
 	case ^Box:
-		return &v.base
+		return &variant.base
 	case ^Rect:
-		return &v.base
+		return &variant.base
 	case ^Text:
-		return &v.base
+		return &variant.base
 	case ^Image:
-		return &v.base
+		return &variant.base
 	case ^SVG:
-		return &v.base
+		return &variant.base
 	case ^Instance:
-		return &v.base
+		return &variant.base
 	}
 	panic("design: unknown node")
 }
 
-type_of :: proc(n: Node) -> string {
-	switch _ in n {
+type_of :: proc(node: Node) -> string {
+	switch _ in node {
 	case ^Box:
 		return "box"
 	case ^Rect:
@@ -111,20 +147,25 @@ type_of :: proc(n: Node) -> string {
 	panic("design: unknown node")
 }
 
-children_of :: proc(n: Node) -> []Node {
-	#partial switch v in n {
+children_of :: proc(node: Node) -> []Node {
+	#partial switch variant in node {
 	case ^Box:
-		return v.children[:]
+		return variant.children[:]
 	case ^Instance:
-		return v.children[:]
+		return variant.children[:]
 	}
 	return nil
 }
 
-// walk visits n and its descendants depth first; returning false skips a node's children.
-walk :: proc(n: Node, data: rawptr, visit: proc(n: Node, depth: int, data: rawptr) -> bool, depth := 0) {
-	if !visit(n, depth, data) do return
-	for child in children_of(n) do walk(child, data, visit, depth + 1)
+// walk visits node and its descendants depth first; returning false skips a node's children.
+walk :: proc(node: Node, data: rawptr, visit: proc(n: Node, depth: int, data: rawptr) -> bool, depth := 0) {
+	if !visit(node, depth, data) {
+		return
+	}
+
+	for child in children_of(node) {
+		walk(child, data, visit, depth + 1)
+	}
 }
 
 Visited :: struct {
@@ -132,14 +173,18 @@ Visited :: struct {
 	depth: int,
 }
 
-// all_nodes lists n and its descendants depth first, for walks that visit every node.
-all_nodes :: proc(n: Node) -> [dynamic]Visited {
+// all_nodes lists node and its descendants depth first, for walks that visit every node.
+all_nodes :: proc(node: Node) -> [dynamic]Visited {
 	out: [dynamic]Visited
-	rec :: proc(out: ^[dynamic]Visited, n: Node, depth: int) {
-		append(out, Visited{n, depth})
-		for child in children_of(n) do rec(out, child, depth + 1)
+
+	collect :: proc(out: ^[dynamic]Visited, node: Node, depth: int) {
+		append(out, Visited{node, depth})
+		for child in children_of(node) {
+			collect(out, child, depth + 1)
+		}
 	}
-	rec(&out, n, 0)
+
+	collect(&out, node, 0)
 	return out
 }
 
@@ -153,7 +198,9 @@ Located :: struct {
 	holder: ^Instance,
 }
 
-located_is_root :: proc(l: ^Located) -> bool {return l.parent == nil && l.holder == nil}
+located_is_root :: proc(located: ^Located) -> bool {
+	return located.parent == nil && located.holder == nil
+}
 
 // Tree indexes a document for one operation.
 Tree :: struct {
@@ -162,52 +209,85 @@ Tree :: struct {
 }
 
 index_tree :: proc(doc: ^Document) -> ^Tree {
-	t := new(Tree)
-	t.doc = doc
-	t.nodes = make(map[string]^Located)
+	tree := new(Tree)
+	tree.doc = doc
+	tree.nodes = make(map[string]^Located)
 
-	rec :: proc(t: ^Tree, n: Node, parent: ^Box, holder: ^Instance, index: int, path: []^Box) {
-		l := new(Located)
-		l^ = Located{n, parent, index, path, holder}
-		t.nodes[base_of(n).id] = l
+	index_node :: proc(tree: ^Tree, node: Node, parent: ^Box, holder: ^Instance, index: int, path: []^Box) {
+		located := new(Located)
+		located^ = Located {
+			node   = node,
+			parent = parent,
+			index  = index,
+			path   = path,
+			holder = holder,
+		}
+		tree.nodes[base_of(node).id] = located
 
-		#partial switch v in n {
+		#partial switch variant in node {
 		case ^Box:
 			child_path := make([]^Box, len(path) + 1)
 			copy(child_path, path)
-			child_path[len(path)] = v
-			for child, i in v.children do rec(t, child, v, nil, i, child_path)
+			child_path[len(path)] = variant
+			for child, i in variant.children {
+				index_node(tree, child, variant, nil, i, child_path)
+			}
 		case ^Instance:
-			for child, i in v.children do rec(t, child, nil, v, i, path)
+			for child, i in variant.children {
+				index_node(tree, child, nil, variant, i, path)
+			}
 		}
 	}
 
-	rec(t, doc.root, nil, nil, 0, nil)
-	return t
+	index_node(tree, doc.root, nil, nil, 0, nil)
+	return tree
 }
 
-find_node :: proc(n: Node, id: string) -> Node {
-	if n == nil do return nil
-	if base_of(n).id == id do return n
-	#partial switch v in n {
-	case ^Box:
-		for c in v.children do if found := find_node(c, id); found != nil do return found
-	case ^Instance:
-		for c in v.children do if found := find_node(c, id); found != nil do return found
+find_node :: proc(node: Node, id: string) -> Node {
+	if node == nil {
+		return nil
 	}
+
+	if base_of(node).id == id {
+		return node
+	}
+
+	#partial switch variant in node {
+	case ^Box:
+		for child in variant.children {
+			if found := find_node(child, id); found != nil {
+				return found
+			}
+		}
+	case ^Instance:
+		for child in variant.children {
+			if found := find_node(child, id); found != nil {
+				return found
+			}
+		}
+	}
+
 	return nil
 }
 
-tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
+tree_find :: proc(tree: ^Tree, id: string) -> (^Located, string) {
 	file_id, err := file_id_of(id)
-	if err != "" do return nil, err
-
-	own := doc_file_id(t.doc^)
-	if file_id != own {
-		return nil, fmt.aprintf("%s: %s belongs to frame %d, not to frame %d", ERR_UNKNOWN_NODE, id, file_id, own)
+	if err != "" {
+		return nil, err
 	}
 
-	found, ok := t.nodes[id]
+	own_file_id := doc_file_id(tree.doc^)
+	if file_id != own_file_id {
+		return nil, fmt.aprintf(
+			"%s: %s belongs to frame %d, not to frame %d",
+			ERR_UNKNOWN_NODE,
+			id,
+			file_id,
+			own_file_id,
+		)
+	}
+
+	found, ok := tree.nodes[id]
 	if !ok {
 		return nil, fmt.aprintf(
 			"%s: %s is not in frame %d; call get_tree to see its current nodes",
@@ -220,9 +300,11 @@ tree_find :: proc(t: ^Tree, id: string) -> (^Located, string) {
 	return found, ""
 }
 
-tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
-	found, err := tree_find(t, id)
-	if err != "" do return nil, nil, err
+tree_box :: proc(tree: ^Tree, id: string) -> (^Box, ^Located, string) {
+	found, err := tree_find(tree, id)
+	if err != "" {
+		return nil, nil, err
+	}
 
 	box, ok := found.node.(^Box)
 	if !ok {
@@ -237,89 +319,97 @@ tree_box :: proc(t: ^Tree, id: string) -> (^Box, ^Located, string) {
 	return box, found, ""
 }
 
-count_nodes :: proc(n: Node) -> int {
+count_nodes :: proc(node: Node) -> int {
 	total := 1
-	for child in children_of(n) do total += count_nodes(child)
+	for child in children_of(node) {
+		total += count_nodes(child)
+	}
 	return total
 }
 
-subtree_depth :: proc(n: Node) -> int {
+subtree_depth :: proc(node: Node) -> int {
 	deepest := 0
-	for child in children_of(n) do deepest = max(deepest, subtree_depth(child) + 1)
+	for child in children_of(node) {
+		deepest = max(deepest, subtree_depth(child) + 1)
+	}
 	return deepest
 }
 
-clone_node :: proc(n: Node) -> Node {
-	switch v in n {
+clone_node :: proc(node: Node) -> Node {
+	switch source in node {
 	case ^Box:
-		c := new(Box)
-		c^ = v^
-		c.paint = clone_paint(v.paint)
-		c.base = clone_base(v.base)
-		c.grid.columns = slice.clone_to_dynamic(v.grid.columns[:])
-		c.grid.rows = slice.clone_to_dynamic(v.grid.rows[:])
-		c.children = make([dynamic]Node, len(v.children))
-		for child, i in v.children do c.children[i] = clone_node(child)
-		return c
+		clone := new(Box)
+		clone^ = source^
+		clone.paint = clone_paint(source.paint)
+		clone.base = clone_base(source.base)
+		clone.grid.columns = slice.clone_to_dynamic(source.grid.columns[:])
+		clone.grid.rows = slice.clone_to_dynamic(source.grid.rows[:])
+		clone.children = make([dynamic]Node, len(source.children))
+		for child, i in source.children {
+			clone.children[i] = clone_node(child)
+		}
+		return clone
 
 	case ^Rect:
-		c := new(Rect)
-		c^ = v^
-		c.base = clone_base(v.base)
-		c.paint = clone_paint(v.paint)
-		return c
+		clone := new(Rect)
+		clone^ = source^
+		clone.base = clone_base(source.base)
+		clone.paint = clone_paint(source.paint)
+		return clone
 
 	case ^Text:
-		c := new(Text)
-		c^ = v^
-		c.base = clone_base(v.base)
-		c.spans = slice.clone_to_dynamic(v.spans[:])
-		return c
+		clone := new(Text)
+		clone^ = source^
+		clone.base = clone_base(source.base)
+		clone.spans = slice.clone_to_dynamic(source.spans[:])
+		return clone
 
 	case ^Image:
-		c := new(Image)
-		c^ = v^
-		c.base = clone_base(v.base)
-		c.paint = clone_paint(v.paint)
-		return c
+		clone := new(Image)
+		clone^ = source^
+		clone.base = clone_base(source.base)
+		clone.paint = clone_paint(source.paint)
+		return clone
 
 	case ^SVG:
-		c := new(SVG)
-		c^ = v^
-		c.base = clone_base(v.base)
-		return c
+		clone := new(SVG)
+		clone^ = source^
+		clone.base = clone_base(source.base)
+		return clone
 
 	case ^Instance:
-		c := new(Instance)
-		c^ = v^
-		c.base = clone_base(v.base)
-		c.props = clone_map(v.props)
-		c.css = clone_map(v.css)
-		c.children = make([dynamic]Node, len(v.children))
-		for child, i in v.children do c.children[i] = clone_node(child)
-		return c
+		clone := new(Instance)
+		clone^ = source^
+		clone.base = clone_base(source.base)
+		clone.props = clone_map(source.props)
+		clone.css = clone_map(source.css)
+		clone.children = make([dynamic]Node, len(source.children))
+		for child, i in source.children {
+			clone.children[i] = clone_node(child)
+		}
+		return clone
 	}
 	panic("design: unknown node")
 }
 
 // Go shared the base's slices and maps between clones and never wrote through them; Odin's
 // dynamic arrays append in place, so clones get their own.
-clone_base :: proc(b: Base) -> Base {
-	b := b
-	b.transforms = slice.clone_to_dynamic(b.transforms[:])
-	return b
+clone_base :: proc(base: Base) -> Base {
+	base := base
+	base.transforms = slice.clone_to_dynamic(base.transforms[:])
+	return base
 }
 
-clone_paint :: proc(p: Paint) -> Paint {
-	p := p
-	p.shadows = slice.clone_to_dynamic(p.shadows[:])
+clone_paint :: proc(paint: Paint) -> Paint {
+	paint := paint
+	paint.shadows = slice.clone_to_dynamic(paint.shadows[:])
 
-	if gradient, ok := p.fill.(Linear_Gradient); ok {
+	if gradient, ok := paint.fill.(Linear_Gradient); ok {
 		gradient.stops = slice.clone_to_dynamic(gradient.stops[:])
-		p.fill = gradient
+		paint.fill = gradient
 	}
 
-	return p
+	return paint
 }
 
 clone_document :: proc(doc: Document) -> Document {
@@ -346,37 +436,48 @@ Warning :: struct {
 	more:       int,
 }
 
-warning_string :: proc(w: Warning) -> string {
-	s := strings.builder_make()
-	strings.write_string(&s, w.element)
+warning_string :: proc(warning: Warning) -> string {
+	builder := strings.builder_make()
+	strings.write_string(&builder, warning.element)
 
-	if w.property != "" {
-		fmt.sbprintf(&s, " %s", w.property)
-		if w.value != "" do fmt.sbprintf(&s, ": %s", w.value)
+	if warning.property != "" {
+		fmt.sbprintf(&builder, " %s", warning.property)
+		if warning.value != "" {
+			fmt.sbprintf(&builder, ": %s", warning.value)
+		}
 	}
 
-	fmt.sbprintf(&s, " — %s", w.problem)
-	if w.suggestion != "" do fmt.sbprintf(&s, "; %s", w.suggestion)
-
-	if w.more == 1 {
-		strings.write_string(&s, " (also on 1 more element)")
-	} else if w.more > 1 {
-		fmt.sbprintf(&s, " (also on %d more elements)", w.more)
+	fmt.sbprintf(&builder, " — %s", warning.problem)
+	if warning.suggestion != "" {
+		fmt.sbprintf(&builder, "; %s", warning.suggestion)
 	}
 
-	return strings.to_string(s)
+	if warning.more == 1 {
+		strings.write_string(&builder, " (also on 1 more element)")
+	} else if warning.more > 1 {
+		fmt.sbprintf(&builder, " (also on %d more elements)", warning.more)
+	}
+
+	return strings.to_string(builder)
 }
 
-rejected :: proc(ws: []Warning) -> string {
-	if len(ws) == 0 do return ""
-	s := strings.builder_make()
-	if len(ws) == 1 {
-		strings.write_string(&s, "rejected, nothing was written: 1 problem. Fix it and write again:")
-	} else {
-		fmt.sbprintf(&s, "rejected, nothing was written: %d problems. Fix them and write again:", len(ws))
+rejected :: proc(warnings: []Warning) -> string {
+	if len(warnings) == 0 {
+		return ""
 	}
-	for w in ws do fmt.sbprintf(&s, "\n  %s", warning_string(w))
-	return strings.to_string(s)
+
+	builder := strings.builder_make()
+	if len(warnings) == 1 {
+		strings.write_string(&builder, "rejected, nothing was written: 1 problem. Fix it and write again:")
+	} else {
+		fmt.sbprintf(&builder, "rejected, nothing was written: %d problems. Fix them and write again:", len(warnings))
+	}
+
+	for warning in warnings {
+		fmt.sbprintf(&builder, "\n  %s", warning_string(warning))
+	}
+
+	return strings.to_string(builder)
 }
 
 Warnings :: struct {
@@ -385,45 +486,67 @@ Warnings :: struct {
 	dropped: int,
 }
 
-warnings_add :: proc(ws: ^Warnings, w: Warning) {
-	if ws.index == nil do ws.index = make(map[string]int)
+warnings_add :: proc(warnings: ^Warnings, warning: Warning) {
+	if warnings.index == nil {
+		warnings.index = make(map[string]int)
+	}
 
-	key := strings.concatenate({w.property, "\x00", w.value, "\x00", w.problem})
+	key := strings.concatenate({warning.property, "\x00", warning.value, "\x00", warning.problem})
 
-	if i, ok := ws.index[key]; ok {
-		if ws.list[i].element != w.element do ws.list[i].more += 1
+	if existing_idx, ok := warnings.index[key]; ok {
+		existing := &warnings.list[existing_idx]
+		if existing.element != warning.element {
+			existing.more += 1
+		}
 		return
 	}
 
-	if len(ws.list) >= MAX_WARNINGS {
-		ws.dropped += 1
+	if len(warnings.list) >= MAX_WARNINGS {
+		warnings.dropped += 1
 		return
 	}
 
-	ws.index[key] = len(ws.list)
-	append(&ws.list, w)
+	warnings.index[key] = len(warnings.list)
+	append(&warnings.list, warning)
 }
 
-warnings_result :: proc(ws: ^Warnings) -> [dynamic]Warning {
-	if ws.dropped == 0 do return ws.list
-	append(&ws.list, Warning{element = "html", problem = fmt.aprintf("%d more warnings were left out", ws.dropped)})
-	return ws.list
+warnings_result :: proc(warnings: ^Warnings) -> [dynamic]Warning {
+	if warnings.dropped == 0 {
+		return warnings.list
+	}
+
+	dropped_note := Warning {
+		element = "html",
+		problem = fmt.aprintf("%d more warnings were left out", warnings.dropped),
+	}
+	append(&warnings.list, dropped_note)
+	return warnings.list
 }
 
 // Scope reports warnings about one element or node.
 Scope :: struct {
-	ws:      ^Warnings,
-	element: string,
+	warnings: ^Warnings,
+	element:  string,
 	// node is described as the element when a warning needs it.
-	node:    ^Html_Node,
+	node:     ^Html_Node,
 }
 
-warn :: proc(s: Scope, property, value, problem, suggestion: string) {
-	if is_discard(s) do return
-	element := s.element
-	if element == "" && s.node != nil do element = describe_node(s.node)
-	warnings_add(
-		s.ws,
-		Warning{element = element, property = property, value = value, problem = problem, suggestion = suggestion},
-	)
+warn :: proc(scope: Scope, property, value, problem, suggestion: string) {
+	if is_discard(scope) {
+		return
+	}
+
+	element := scope.element
+	if element == "" && scope.node != nil {
+		element = describe_node(scope.node)
+	}
+
+	warning := Warning {
+		element    = element,
+		property   = property,
+		value      = value,
+		problem    = problem,
+		suggestion = suggestion,
+	}
+	warnings_add(scope.warnings, warning)
 }

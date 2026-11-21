@@ -10,6 +10,9 @@ put_image :: proc(sha: string, bytes: []u8) {
 	exec(query, sha, Blob(bytes))
 }
 
+@(private = "file")
+IMAGE_PREFIX :: "image:"
+
 image_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 	by_sha :: `
 		SELECT bytes
@@ -21,8 +24,18 @@ image_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 		JOIN images i ON i.sha = u.sha
 		WHERE u.url = ?`
 
-	s := strings.has_prefix(url, "image:") ? prepare(by_sha, url[6:]) : prepare(by_url, url)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) == SQLITE_ROW do return col_blob(s, 0, allocator)
+	stmt: ^Stmt
+	if strings.has_prefix(url, IMAGE_PREFIX) {
+		sha := url[len(IMAGE_PREFIX):]
+		stmt = prepare(by_sha, sha)
+	} else {
+		stmt = prepare(by_url, url)
+	}
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) == SQLITE_ROW {
+		return col_blob(stmt, 0, allocator)
+	}
+
 	return nil
 }

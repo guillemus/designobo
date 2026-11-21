@@ -137,95 +137,130 @@ SVG_PAINT_PROPS := map[string]bool {
 
 @(private = "file")
 Svg_Copy :: struct {
-	sc:     Scope,
+	scope:  Scope,
 	warned: map[string]bool,
 }
 
 @(private = "file")
-svg_warn :: proc(c: ^Svg_Copy, tag, problem, suggestion: string) {
-	if c.warned[tag] do return
-	c.warned[tag] = true
-	warn(c.sc, "", "", problem, suggestion)
+svg_warn :: proc(svg_copy: ^Svg_Copy, tag, problem, suggestion: string) {
+	if svg_copy.warned[tag] {
+		return
+	}
+
+	svg_copy.warned[tag] = true
+	warn(svg_copy.scope, "", "", problem, suggestion)
 }
 
 // svg_markup renders the svg standalone at its node size: only the allowed elements and
 // attributes, styles as attributes, colours as hex, and the svg's own paint properties on the root.
-svg_markup :: proc(el: ^Html_Node, decls: []Decl, w, h: f64, sc: Scope) -> (string, string) {
+svg_markup :: proc(svg_element: ^Html_Node, decls: []Decl, width, height: f64, scope: Scope) -> (string, string) {
 	root := new(Html_Node)
-	root.type, root.data, root.namespace = .Element, "svg", el.namespace
-	append(&root.attrs, Html_Attr{key = "xmlns", val = "http://www.w3.org/2000/svg"})
+	root.type = .Element
+	root.data = "svg"
+	root.namespace = svg_element.namespace
+	xmlns_attr := Html_Attr {
+		key   = "xmlns",
+		value = "http://www.w3.org/2000/svg",
+	}
+	append(&root.attrs, xmlns_attr)
 
-	for a in el.attrs {
-		if a.namespace == "" &&
-		   (a.key == "viewBox" || a.key == "preserveAspectRatio" || SVG_PRESENTATION[a.key]) &&
-		   a.key != "color" {
-			set_svg_attr(&root.attrs, a.key, a.val)
+	for attr in svg_element.attrs {
+		is_root_attr := attr.key == "viewBox" || attr.key == "preserveAspectRatio" || SVG_PRESENTATION[attr.key]
+		if attr.namespace == "" && is_root_attr && attr.key != "color" {
+			set_svg_attr(&root.attrs, attr.key, attr.value)
 		}
 	}
 
-	for d in decls do if SVG_PAINT_PROPS[d.prop] do set_svg_attr(&root.attrs, d.prop, d.value)
-	set_attr(&root.attrs, "width", css_format_number(w))
-	set_attr(&root.attrs, "height", css_format_number(h))
-
-	c := Svg_Copy {
-		sc = sc,
+	for decl in decls {
+		if SVG_PAINT_PROPS[decl.prop] {
+			set_svg_attr(&root.attrs, decl.prop, decl.value)
+		}
 	}
-	copy_children(&c, el, root)
 
-	s := strings.builder_make()
-	if err := html_render(&s, root); err != "" do return "", strings.concatenate({"render svg: ", err})
+	set_attr(&root.attrs, "width", css_format_number(width))
+	set_attr(&root.attrs, "height", css_format_number(height))
 
-	if strings.builder_len(s) > MAX_SVG_BYTES {
-		return "", err_limit(
+	svg_copy := Svg_Copy {
+		scope = scope,
+	}
+	copy_children(&svg_copy, svg_element, root)
+
+	markup_builder := strings.builder_make()
+	if err := html_render(&markup_builder, root); err != "" {
+		return "", strings.concatenate({"render svg: ", err})
+	}
+
+	markup_size := strings.builder_len(markup_builder)
+	if markup_size > MAX_SVG_BYTES {
+		return "", limit_error(
 			"an svg is %d KiB, over the limit of %d KiB; simplify its paths or use an img",
-			strings.builder_len(s) >> 10,
+			markup_size >> 10,
 			MAX_SVG_BYTES >> 10,
 		)
 	}
 
-	return strings.to_string(s), ""
+	return strings.to_string(markup_builder), ""
 }
 
 @(private = "file")
-copy_children :: proc(c: ^Svg_Copy, src, dst: ^Html_Node) {
+copy_children :: proc(svg_copy: ^Svg_Copy, src, dst: ^Html_Node) {
 	for child := src.first_child; child != nil; child = child.next_sibling {
 		switch {
 		case child.type != .Element || SVG_SILENT[child.data]:
 			continue
 		case !SVG_ELEMENTS[child.data]:
-			warn_svg_element(c, child.data)
+			warn_svg_element(svg_copy, child.data)
 			continue
 		}
 
 		clone := new(Html_Node)
-		clone.type, clone.data, clone.namespace = child.type, child.data, child.namespace
+		clone.type = child.type
+		clone.data = child.data
+		clone.namespace = child.namespace
 
-		for a in child.attrs {
-			a := a
-			key := a.key
+		for child_attr in child.attrs {
+			attr := child_attr
+			key := attr.key
 
-			if a.namespace == "xlink" && key == "href" do a.namespace = ""
-			if a.namespace != "" || !SVG_ATTRS[key] && !SVG_PRESENTATION[key] do continue
-			if key == "href" && !strings.has_prefix(strings.trim_space(a.val), "#") do continue
-			set_svg_attr(&clone.attrs, key, a.val)
+			if attr.namespace == "xlink" && key == "href" {
+				attr.namespace = ""
+			}
+
+			is_known_attr := SVG_ATTRS[key] || SVG_PRESENTATION[key]
+			if attr.namespace != "" || !is_known_attr {
+				continue
+			}
+
+			if key == "href" {
+				href := strings.trim_space(attr.value)
+				if !strings.has_prefix(href, "#") {
+					continue
+				}
+			}
+
+			set_svg_attr(&clone.attrs, key, attr.value)
 		}
 
 		// Like CSS, style="" wins over the presentation attributes.
 		if style, ok := html_attr(child, "style"); ok {
-			for d in parse_style_attr(style) do if SVG_PRESENTATION[d.prop] do set_svg_attr(&clone.attrs, d.prop, d.value)
+			for decl in parse_style_attr(style) {
+				if SVG_PRESENTATION[decl.prop] {
+					set_svg_attr(&clone.attrs, decl.prop, decl.value)
+				}
+			}
 		}
 
 		html_append_child(dst, clone)
-		copy_children(c, child, clone)
+		copy_children(svg_copy, child, clone)
 	}
 }
 
 @(private = "file")
-warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
+warn_svg_element :: proc(svg_copy: ^Svg_Copy, tag: string) {
 	switch {
 	case tag == "style":
 		svg_warn(
-			c,
+			svg_copy,
 			tag,
 			"<style> is not supported inside an svg",
 			"set fill, stroke and the other properties as attributes",
@@ -233,86 +268,118 @@ warn_svg_element :: proc(c: ^Svg_Copy, tag: string) {
 
 	case tag == "text" || tag == "tspan" || tag == "textPath":
 		svg_warn(
-			c,
+			svg_copy,
 			"text",
 			"<text> is not supported inside an svg",
 			"put the text next to the svg as an HTML text element",
 		)
 
 	case tag == "image":
-		svg_warn(c, tag, "<image> is not supported inside an svg", "use an <img> next to the svg")
+		svg_warn(svg_copy, tag, "<image> is not supported inside an svg", "use an <img> next to the svg")
 	case tag == "foreignObject":
-		svg_warn(c, tag, "<foreignObject> is not supported inside an svg", "draw it with svg shapes")
+		svg_warn(svg_copy, tag, "<foreignObject> is not supported inside an svg", "draw it with svg shapes")
 	case tag == "filter" || strings.has_prefix(tag, "fe"):
-		svg_warn(c, "filter", "svg filters are not supported", "draw the effect with shapes, gradients and opacity")
+		svg_warn(
+			svg_copy,
+			"filter",
+			"svg filters are not supported",
+			"draw the effect with shapes, gradients and opacity",
+		)
 
 	case:
+		problem := strings.concatenate({"<", tag, "> is not supported inside an svg"})
 		svg_warn(
-			c,
+			svg_copy,
 			tag,
-			strings.concatenate({"<", tag, "> is not supported inside an svg"}),
+			problem,
 			"use paths, basic shapes, groups, gradients, patterns, clipPath, mask and use",
 		)
 	}
 }
 
 set_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
-	for &a in attrs {
-		if a.namespace == "" && a.key == key {
-			a.val = value
+	for &attr in attrs {
+		if attr.namespace == "" && attr.key == key {
+			attr.value = value
 			return
 		}
 	}
 
-	append(attrs, Html_Attr{key = key, val = value})
+	new_attr := Html_Attr {
+		key   = key,
+		value = value,
+	}
+	append(attrs, new_attr)
 }
 
 // set_svg_attr sets a normalised attribute, or leaves it out when its value is not one the
 // renderer reads the way a browser does.
 set_svg_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 	value := strings.trim_space(value)
-	if strings.contains(lower(value), "var(") do return
-
-	if SVG_COLOR_PROPS[key] {
-		v, ok := svg_paint(value, key == "fill" || key == "stroke")
-		if !ok do return
-		value = v
+	lower_value := lower(value)
+	if strings.contains(lower_value, "var(") {
+		return
 	}
 
-	if SVG_REF_PROPS[key] && value != "none" && !local_url(value) do return
+	if SVG_COLOR_PROPS[key] {
+		allows_url := key == "fill" || key == "stroke"
+		paint, ok := svg_paint(value, allows_url)
+		if !ok {
+			return
+		}
+
+		value = paint
+	}
+
+	if SVG_REF_PROPS[key] && value != "none" && !local_url(value) {
+		return
+	}
+
 	set_attr(attrs, key, value)
 }
 
 // svg_paint normalises a colour to hex, which every svg renderer reads the same way.
-svg_paint :: proc(value: string, url: bool) -> (string, bool) {
-	l := lower(value)
+svg_paint :: proc(value: string, allow_url: bool) -> (string, bool) {
+	lower_value := lower(value)
 	switch {
-	case l == "none":
+	case lower_value == "none":
 		return "none", true
-	case l == "currentcolor":
+	case lower_value == "currentcolor":
 		return "currentColor", true
 
-	case url && strings.has_prefix(l, "url("):
-		end := strings.index_byte(value, ')')
-		if end < 0 || !local_url(value[:end + 1]) do return "", false
+	case allow_url && strings.has_prefix(lower_value, "url("):
+		close_paren := strings.index_byte(value, ')')
+		if close_paren < 0 || !local_url(value[:close_paren + 1]) {
+			return "", false
+		}
 
-		ref := value[:end + 1]
-		rest := strings.trim_space(value[end + 1:])
+		ref := value[:close_paren + 1]
+		rest := strings.trim_space(value[close_paren + 1:])
+		if rest == "" {
+			return ref, true
+		}
 
-		if rest == "" do return ref, true
 		fallback, ok := svg_paint(rest, false)
-		if !ok do return ref, true
+		if !ok {
+			return ref, true
+		}
+
 		return strings.concatenate({ref, " ", fallback}), true
 	}
 
-	c, ok := parse_color(value)
-	if !ok do return "", false
-	return color_hex(c), true
+	color, ok := parse_color(value)
+	if !ok {
+		return "", false
+	}
+
+	return color_hex(color), true
 }
 
 local_url :: proc(value: string) -> bool {
-	inner, ok := cut_prefix(value, "url(")
-	if !ok do return false
-	inner = strings.trim(strings.trim_suffix(strings.trim_space(inner), ")"), ` "'`)
+	inner := cut_prefix(value, "url(") or_return
+
+	inner = strings.trim_space(inner)
+	inner = strings.trim_suffix(inner, ")")
+	inner = strings.trim(inner, ` "'`)
 	return strings.has_prefix(inner, "#")
 }

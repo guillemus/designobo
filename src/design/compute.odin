@@ -16,40 +16,74 @@ Inherited :: struct {
 }
 
 root_inherited :: proc() -> Inherited {
-	return Inherited{typo = DEFAULT_TYPOGRAPHY, white_space = "normal"}
+	inherited := Inherited {
+		typo        = DEFAULT_TYPOGRAPHY,
+		white_space = "normal",
+	}
+	return inherited
 }
 
-inherited_with :: proc(in_: Inherited, ts: Text_Style) -> Inherited {
-	in_ := in_
-	if v, ok := ts.color.?; ok do in_.typo.color = v
-	if v, ok := ts.font_family.?; ok do in_.typo.font_family = v
-	if v, ok := ts.font_size.?; ok do in_.typo.font_size = v
-	if v, ok := ts.font_weight.?; ok do in_.typo.font_weight = v
-	if v, ok := ts.italic.?; ok do in_.typo.italic = v
-	if v, ok := ts.line_height.?; ok do in_.line_height = v
-	if v, ok := ts.letter_spacing.?; ok do in_.typo.letter_spacing = v
-	if v, ok := ts.text_align.?; ok do in_.typo.text_align = v
+inherited_with :: proc(inherited: Inherited, text_style: Text_Style) -> Inherited {
+	inherited := inherited
+
+	if color, ok := text_style.color.?; ok {
+		inherited.typo.color = color
+	}
+	if font_family, ok := text_style.font_family.?; ok {
+		inherited.typo.font_family = font_family
+	}
+	if font_size, ok := text_style.font_size.?; ok {
+		inherited.typo.font_size = font_size
+	}
+	if font_weight, ok := text_style.font_weight.?; ok {
+		inherited.typo.font_weight = font_weight
+	}
+	if italic, ok := text_style.italic.?; ok {
+		inherited.typo.italic = italic
+	}
+	if line_height, ok := text_style.line_height.?; ok {
+		inherited.line_height = line_height
+	}
+	if letter_spacing, ok := text_style.letter_spacing.?; ok {
+		inherited.typo.letter_spacing = letter_spacing
+	}
+	if text_align, ok := text_style.text_align.?; ok {
+		inherited.typo.text_align = text_align
+	}
+
 	// Decorations propagate to descendants, which cannot remove them.
-	if v, ok := ts.decoration.?; ok && v.lines != {} do in_.typo.decoration = v
-	if v, ok := ts.font_features.?; ok do in_.typo.font_features = v
-	if v, ok := ts.text_transform.?; ok do in_.transform = v
-	return in_
+	decoration, has_decoration := text_style.decoration.?
+	if has_decoration && decoration.lines != {} {
+		inherited.typo.decoration = decoration
+	}
+
+	if font_features, ok := text_style.font_features.?; ok {
+		inherited.typo.font_features = font_features
+	}
+	if text_transform, ok := text_style.text_transform.?; ok {
+		inherited.transform = text_transform
+	}
+
+	return inherited
 }
 
-line_height_multiple :: proc(lh: Line_Height, font_size: f64) -> f64 {
-	if lh.px && font_size > 0 do return round4(lh.value / font_size)
-	return lh.value
+line_height_multiple :: proc(line_height: Line_Height, font_size: f64) -> f64 {
+	if line_height.px && font_size > 0 {
+		return round4(line_height.value / font_size)
+	}
+
+	return line_height.value
 }
 
-inherited_typography :: proc(in_: Inherited) -> Typography {
-	t := in_.typo
-	t.line_height = line_height_multiple(in_.line_height, t.font_size)
-	return t
+inherited_typography :: proc(inherited: Inherited) -> Typography {
+	typography := inherited.typo
+	typography.line_height = line_height_multiple(inherited.line_height, typography.font_size)
+	return typography
 }
 
-// Parent_Ctx is what a node's styles resolve against: its parent's inherited text style, layout
+// Parent_Context is what a node's styles resolve against: its parent's inherited text style, layout
 // direction and content size.
-Parent_Ctx :: struct {
+Parent_Context :: struct {
 	inherit:    Inherited,
 	// layout is .None when there is no parent (the frame root).
 	layout:     Layout,
@@ -70,76 +104,106 @@ Parent_Ctx :: struct {
 	positioned: bool,
 }
 
-// box_ctx is what the children of f resolve against, given f's own parent context.
-box_ctx :: proc(f: ^Box, parent: Parent_Ctx) -> Parent_Ctx {
-	ctx := Parent_Ctx {
-		inherit  = inherited_with(parent.inherit, f.text_style),
-		layout   = f.layout,
-		align    = f.align,
+// box_context is what the children of f resolve against, given f's own parent context.
+box_context :: proc(box: ^Box, parent: Parent_Context) -> Parent_Context {
+	child_context := Parent_Context {
+		inherit  = inherited_with(parent.inherit, box.text_style),
+		layout   = box.layout,
+		align    = box.align,
 		viewport = parent.viewport,
 	}
 
-	if w, ok := known_width(f.base, parent).?; ok {
-		ctx.inner_w = max(w - f.padding[1] - f.padding[3], 0)
-	}
-	if f.h.mode == .Fixed {
-		ctx.inner_h = max(f.h.px - f.padding[0] - f.padding[2], 0)
-	}
-	if h, ok := parent.inner_h.?; ok && f.h.mode == .Percent && !f.absolute {
-		ctx.inner_h = max(h * f.h.percent / 100 - f.padding[0] - f.padding[2], 0)
+	if width, ok := known_width(box.base, parent).?; ok {
+		child_context.inner_w = max(width - box.padding[1] - box.padding[3], 0)
 	}
 
-	ctx.border = inside_stroke(f.paint)
-	if f.layout == .Grid do ctx.grid = cells_of(f, ctx.inner_w)
-	return ctx
-}
+	if box.h.mode == .Fixed {
+		child_context.inner_h = max(box.h.px - box.padding[0] - box.padding[2], 0)
+	}
 
-get2 :: proc(o: Maybe($T), fallback: T) -> T {
-	if v, ok := o.?; ok do return v
-	return fallback
+	parent_height, has_parent_height := parent.inner_h.?
+	if has_parent_height && box.h.mode == .Percent && !box.absolute {
+		percent_height := parent_height * box.h.percent / 100
+		child_context.inner_h = max(percent_height - box.padding[0] - box.padding[2], 0)
+	}
+
+	child_context.border = inside_stroke(box.paint)
+	if box.layout == .Grid {
+		child_context.grid = cells_of(box, child_context.inner_w)
+	}
+
+	return child_context
 }
 
 // known_width is a node's width when it follows from fixed sizes without layout: a column
 // stretches its hug and fill children across, like CSS block layout.
-known_width :: proc(b: Base, ctx: Parent_Ctx) -> Maybe(f64) {
-	w: f64
+known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
+	alignment := base.align_self.? or_else parent.align
+
+	width: f64
 	switch {
-	case b.w.mode == .Fixed:
-		w = b.w.px
-	case ctx.layout == .Grid && !b.absolute:
-		cells, ok := ctx.grid.?
-		if !ok do return nil
-		cell := cells_width(cells, b.grid_column)
+	case base.w.mode == .Fixed:
+		width = base.w.px
+
+	case parent.layout == .Grid && !base.absolute:
+		cells, ok := parent.grid.?
+		if !ok {
+			return nil
+		}
+
+		cell_width := cells_width(cells, base.grid_column)
+		justify_self := base.justify_self.? or_else cells.justify
+		stretches_in_cell := justify_self == .Stretch && !base.margin.auto[1] && !base.margin.auto[3]
 		switch {
-		case b.w.mode == .Fill:
-			w = cell
-		case b.w.mode == .Percent:
-			w = cell * b.w.percent / 100
-		case get2(b.justify_self, cells.justify) == .Stretch && !b.margin.auto[1] && !b.margin.auto[3]:
-			w = max(cell - b.margin.px[1] - b.margin.px[3], 0)
+		case base.w.mode == .Fill:
+			width = cell_width
+		case base.w.mode == .Percent:
+			width = cell_width * base.w.percent / 100
+		case stretches_in_cell:
+			width = max(cell_width - base.margin.px[1] - base.margin.px[3], 0)
 		case:
 			return nil
 		}
-	case b.w.mode == .Percent:
-		inner, ok := ctx.inner_w.?
-		if !ok || b.absolute || ctx.layout == .Grid do return nil
-		w = inner * b.w.percent / 100
-	case b.absolute || ctx.layout != .Column:
+
+	case base.w.mode == .Percent:
+		inner_width, ok := parent.inner_w.?
+		if !ok || base.absolute || parent.layout == .Grid {
+			return nil
+		}
+
+		width = inner_width * base.w.percent / 100
+
+	case base.absolute || parent.layout != .Column:
 		return nil
-	case b.w.mode == .Fill:
-		inner, ok := ctx.inner_w.?
-		if !ok do return nil
-		w = inner
-	case get2(b.align_self, ctx.align) == .Stretch && !b.margin.auto[1] && !b.margin.auto[3]:
-		inner, ok := ctx.inner_w.?
-		if !ok do return nil
-		w = max(inner - b.margin.px[1] - b.margin.px[3], 0)
+
+	case base.w.mode == .Fill:
+		inner_width, ok := parent.inner_w.?
+		if !ok {
+			return nil
+		}
+
+		width = inner_width
+
+	case alignment == .Stretch && !base.margin.auto[1] && !base.margin.auto[3]:
+		inner_width, ok := parent.inner_w.?
+		if !ok {
+			return nil
+		}
+
+		width = max(inner_width - base.margin.px[1] - base.margin.px[3], 0)
+
 	case:
 		return nil
 	}
-	if v, ok := b.max_w.?; ok do w = min(w, v)
-	if v, ok := b.min_w.?; ok do w = max(w, v)
-	return w
+
+	if max_width, ok := base.max_w.?; ok {
+		width = min(width, max_width)
+	}
+	if min_width, ok := base.min_w.?; ok {
+		width = max(width, min_width)
+	}
+
+	return width
 }
 
 Size_Spec :: struct {
@@ -222,9 +286,9 @@ Style :: struct {
 	list_markers:   bool,
 }
 
-// ua_decls are the browser defaults the format keeps: heading sizes, bold, italic, underline.
+// user_agent_decls are the browser defaults the format keeps: heading sizes, bold, italic, underline.
 // Margins and paddings of the user agent stylesheet are not applied, like a CSS reset.
-ua_decls :: proc(tag: string) -> []Decl {
+user_agent_decls :: proc(tag: string) -> []Decl {
 	switch tag {
 	case "h1":
 		return decls({"font-size", "2em"}, {"font-weight", "bold"})
@@ -257,6 +321,7 @@ ua_decls :: proc(tag: string) -> []Decl {
 	case "ul", "ol":
 		return decls({"list-style-type", "disc"})
 	}
+
 	return nil
 }
 
@@ -317,13 +382,20 @@ UNSUPPORTED_PROPS := map[string][2]string {
 }
 
 unsupported_for :: proc(prop: string) -> ([2]string, bool) {
-	if v, ok := UNSUPPORTED_PROPS[prop]; ok do return v, true
+	if unsupported, ok := UNSUPPORTED_PROPS[prop]; ok {
+		return unsupported, true
+	}
 
 	for prefix in ([]string{"grid", "mask", "text-underline"}) {
-		if !strings.has_prefix(prop, prefix) do continue
+		if !strings.has_prefix(prop, prefix) {
+			continue
+		}
 
 		if prefix == "grid" {
-			if GRID_PROPS[prop] do return {}, false
+			if GRID_PROPS[prop] {
+				return {}, false
+			}
+
 			if prop == "grid-template-areas" {
 				return {
 						"named grid areas are not supported",
@@ -331,44 +403,55 @@ unsupported_for :: proc(prop: string) -> ([2]string, bool) {
 					},
 					true
 			}
-			return {
-					strings.concatenate({prop, " is not supported"}),
-					"use grid-template-columns and grid-template-rows",
-				},
-				true
+
+			message := strings.concatenate({prop, " is not supported"})
+			return {message, "use grid-template-columns and grid-template-rows"}, true
 		}
 
-		if v, ok := UNSUPPORTED_PROPS[prefix]; ok do return v, true
-		return {strings.concatenate({prop, " is not supported"}), ""}, true
+		if unsupported, ok := UNSUPPORTED_PROPS[prefix]; ok {
+			return unsupported, true
+		}
+
+		message := strings.concatenate({prop, " is not supported"})
+		return {message, ""}, true
 	}
+
 	return {}, false
 }
 
 DISCARD_WARNINGS: Warnings
 
 // discard_scope reports warnings nobody reads, for working out values a second time.
-discard_scope :: proc() -> Scope {return Scope{ws = &DISCARD_WARNINGS}}
+discard_scope :: proc() -> Scope {
+	return Scope{warnings = &DISCARD_WARNINGS}
+}
 
-is_discard :: proc(sc: Scope) -> bool {return sc.ws == &DISCARD_WARNINGS}
+is_discard :: proc(scope: Scope) -> bool {
+	return scope.warnings == &DISCARD_WARNINGS
+}
 
 // resolve_vars works out calc(), min(), max() and clamp(). CSS variables are not supported, so
 // var() warns; frames stored with one draw its fallback.
-resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, vp: Dimensions, sc: Scope) {
-	for d in decls {
-		if !strings.contains(d.value, "var(") {
-			append_math(out, d, vp)
+resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, viewport: Dimensions, scope: Scope) {
+	for decl in decls {
+		if !strings.contains(decl.value, "var(") {
+			append_math(out, decl, viewport)
 			continue
 		}
 
 		warn(
-			sc,
-			d.prop,
-			d.value,
+			scope,
+			decl.prop,
+			decl.value,
 			"CSS variables aren't supported yet",
 			"write the value itself, such as #111111 or 16px",
 		)
-		value, _, ok := substitute_vars(d.value)
-		if ok do append_math(out, Decl{d.prop, value}, vp)
+
+		value, _, ok := substitute_vars(decl.value)
+		if ok {
+			resolved := Decl{decl.prop, value}
+			append_math(out, resolved, viewport)
+		}
 	}
 }
 
@@ -377,122 +460,172 @@ MAX_VAR_NESTING :: 16
 MAX_FONT_SIZE :: 2000
 MAX_LINE_HEIGHT_MULTIPLE :: 500
 MIN_ASPECT_RATIO :: 1e-3
+FONT_SIZE_STEP :: 1.2
 
 // substitute_vars replaces every var() with its fallback. missing is the first variable without one.
 substitute_vars :: proc(value: string, nesting := 0) -> (string, string, bool) {
-	if nesting > MAX_VAR_NESTING do return "", "", false
+	if nesting > MAX_VAR_NESTING {
+		return "", "", false
+	}
 
 	value := value
-	out := strings.builder_make()
+	substituted := strings.builder_make()
 
 	for {
-		start := strings.index(value, "var(")
-		if start < 0 {
-			strings.write_string(&out, value)
-			return strings.to_string(out), "", true
+		var_start := strings.index(value, "var(")
+		if var_start < 0 {
+			strings.write_string(&substituted, value)
+			return strings.to_string(substituted), "", true
 		}
 
-		depth, end := 0, -1
-		for i := start + 3; i < len(value); i += 1 {
-			if value[i] == '(' do depth += 1
+		depth := 0
+		var_end := -1
+		for i := var_start + 3; i < len(value); i += 1 {
+			if value[i] == '(' {
+				depth += 1
+			}
+
 			if value[i] == ')' {
 				depth -= 1
 				if depth == 0 {
-					end = i
+					var_end = i
 					break
 				}
 			}
 		}
-		if end < 0 do return "", "", false
 
-		name, fallback, has_fallback := cut(value[start + 4:end], ",")
-		name, fallback = strings.trim_space(name), strings.trim_space(fallback)
-		if !strings.has_prefix(name, "--") do return "", "", false
-		if !has_fallback || fallback == "" do return "", name, false
+		if var_end < 0 {
+			return "", "", false
+		}
+
+		var_args := value[var_start + 4:var_end]
+		name, fallback, has_fallback := cut(var_args, ",")
+		name = strings.trim_space(name)
+		fallback = strings.trim_space(fallback)
+		if !strings.has_prefix(name, "--") {
+			return "", "", false
+		}
+		if !has_fallback || fallback == "" {
+			return "", name, false
+		}
+
 		resolved, missing, ok := substitute_vars(fallback, nesting + 1)
-		if !ok do return "", missing, false
+		if !ok {
+			return "", missing, false
+		}
 
-		strings.write_string(&out, value[:start])
-		strings.write_string(&out, resolved)
-		value = value[end + 1:]
+		strings.write_string(&substituted, value[:var_start])
+		strings.write_string(&substituted, resolved)
+		value = value[var_end + 1:]
 	}
 }
 
 // compute_style resolves an element's declarations, after the user agent defaults of its tag.
-compute_style :: proc(tag: string, decls: []Decl, ctx: Parent_Ctx, sc: Scope, set: ^map[string]bool = nil) -> Style {
-	bufs := &style_buffers
-	reused := !bufs.busy
-	with_ua, all: [dynamic]Decl
+compute_style :: proc(
+	tag: string,
+	decls: []Decl,
+	parent: Parent_Context,
+	scope: Scope,
+	set: ^map[string]bool = nil,
+) -> Style {
+	buffers := &style_buffers
+	reused := !buffers.busy
+	with_user_agent: [dynamic]Decl
+	all_decls: [dynamic]Decl
 	if reused {
-		bufs.busy = true
-		if bufs.with_ua.allocator.procedure == nil {
-			bufs.with_ua = make([dynamic]Decl, 0, 64, runtime.heap_allocator())
-			bufs.all = make([dynamic]Decl, 0, 64, runtime.heap_allocator())
+		buffers.busy = true
+		if buffers.with_ua.allocator.procedure == nil {
+			buffers.with_ua = make([dynamic]Decl, 0, 64, runtime.heap_allocator())
+			buffers.all = make([dynamic]Decl, 0, 64, runtime.heap_allocator())
 		}
-		clear(&bufs.with_ua)
-		clear(&bufs.all)
-		with_ua, all = bufs.with_ua, bufs.all
+
+		clear(&buffers.with_ua)
+		clear(&buffers.all)
+		with_user_agent = buffers.with_ua
+		all_decls = buffers.all
 	}
 	defer if reused {
-		bufs.with_ua, bufs.all = with_ua, all
-		bufs.busy = false
+		buffers.with_ua = with_user_agent
+		buffers.all = all_decls
+		buffers.busy = false
 	}
 
-	append(&with_ua, ..ua_decls(tag))
-	resolve_vars(&with_ua, decls, ctx.viewport, sc)
-	expand_into(&all, with_ua[:], sc)
+	append(&with_user_agent, ..user_agent_decls(tag))
+	resolve_vars(&with_user_agent, decls, parent.viewport, scope)
+	expand_into(&all_decls, with_user_agent[:], scope)
 
 	kept := 0
-	for d in all {
-		if too_big(d.value) {
-			warn(sc, d.prop, d.value, "number out of range, ignored", "lengths go up to 1,000,000px")
+	for decl in all_decls {
+		if too_big(decl.value) {
+			warn(scope, decl.prop, decl.value, "number out of range, ignored", "lengths go up to 1,000,000px")
 			continue
 		}
-		all[kept] = d
+
+		all_decls[kept] = decl
 		kept += 1
 	}
-	resize(&all, kept)
+	resize(&all_decls, kept)
 
-	st := Style {
+	style := Style {
 		display = default_display(tag),
 	}
-	c := Computer {
-		st  = &st,
-		ctx = ctx,
-		sc  = sc,
+	computer := Computer {
+		style  = &style,
+		parent = parent,
+		scope  = scope,
 	}
 
-	font_size := ctx.inherit.typo.font_size
-	for d in all {
-		if d.prop != "font-size" do continue
-		if size, ok := computer_font_size(&c, d, font_size); ok {
-			font_size = size
-			st.text.font_size = size
-		}
-	}
-
-	c.font = Lengths {
-		font_size = font_size,
-		viewport  = ctx.viewport,
-	}
-
-	for d in all {
-		if d.prop == "font-size" {
-			if set != nil do set[d.prop] = true
+	font_size := parent.inherit.typo.font_size
+	for decl in all_decls {
+		if decl.prop != "font-size" {
 			continue
 		}
-		if text_decl(&c, d) && set != nil do set[d.prop] = true
+
+		if size, ok := computer_font_size(&computer, decl, font_size); ok {
+			font_size = size
+			style.text.font_size = size
+		}
 	}
 
-	if d, ok := st.text.decoration.?; ok && d.lines == {} do st.text.decoration = Decoration{}
-	st.inherit = inherited_with(ctx.inherit, st.text)
-	if ws, ok := st.white_space.?; ok do st.inherit.white_space = ws
-
-	for d in all {
-		if TEXT_PROPS[d.prop] do continue
-		if box_decl(&c, d) && set != nil do set[d.prop] = true
+	computer.font = Lengths {
+		font_size = font_size,
+		viewport  = parent.viewport,
 	}
-	return st
+
+	for decl in all_decls {
+		if decl.prop == "font-size" {
+			if set != nil {
+				set[decl.prop] = true
+			}
+			continue
+		}
+
+		if text_decl(&computer, decl) && set != nil {
+			set[decl.prop] = true
+		}
+	}
+
+	decoration, has_decoration := style.text.decoration.?
+	if has_decoration && decoration.lines == {} {
+		style.text.decoration = Decoration{}
+	}
+
+	style.inherit = inherited_with(parent.inherit, style.text)
+	if white_space, ok := style.white_space.?; ok {
+		style.inherit.white_space = white_space
+	}
+
+	for decl in all_decls {
+		if TEXT_PROPS[decl.prop] {
+			continue
+		}
+
+		if box_decl(&computer, decl) && set != nil {
+			set[decl.prop] = true
+		}
+	}
+
+	return style
 }
 
 @(private = "file", thread_local)
@@ -502,38 +635,41 @@ style_buffers: struct {
 }
 
 Computer :: struct {
-	st:   ^Style,
-	ctx:  Parent_Ctx,
-	sc:   Scope,
-	font: Lengths,
+	style:  ^Style,
+	parent: Parent_Context,
+	scope:  Scope,
+	font:   Lengths,
 }
 
-bad :: proc(c: ^Computer, d: Decl, suggestion: string) {
-	if next_math(d.value) >= 0 {
+warn_unsupported :: proc(computer: ^Computer, decl: Decl, suggestion: string) {
+	if next_math(decl.value) >= 0 {
 		warn(
-			c.sc,
-			d.prop,
-			d.value,
+			computer.scope,
+			decl.prop,
+			decl.value,
 			"calc(), min(), max() and clamp() take px, rem, vw, vh and numbers; percentages only as a width's min(1200px, 100%)",
 			"use a px value or flex: 1",
 		)
 		return
 	}
 
-	warn(c.sc, d.prop, d.value, "unsupported value, ignored", suggestion)
+	warn(computer.scope, decl.prop, decl.value, "unsupported value, ignored", suggestion)
 }
 
-keyword :: proc(d: Decl) -> string {return lower(strings.trim_space(d.value))}
+keyword :: proc(decl: Decl) -> string {
+	trimmed := strings.trim_space(decl.value)
+	return lower(trimmed)
+}
 
-is_global :: proc(v: string) -> bool {
-	return v == "inherit" || v == "initial" || v == "unset" || v == "revert" || v == "revert-layer"
+is_global :: proc(value: string) -> bool {
+	return value == "inherit" || value == "initial" || value == "unset" || value == "revert" || value == "revert-layer"
 }
 
 _ :: slice
 
-computer_font_size :: proc(c: ^Computer, d: Decl, parent: f64) -> (f64, bool) {
-	v := keyword(d)
-	switch v {
+computer_font_size :: proc(computer: ^Computer, decl: Decl, parent_font_size: f64) -> (f64, bool) {
+	value := keyword(decl)
+	switch value {
 	case "xx-small":
 		return 9, true
 	case "x-small":
@@ -551,28 +687,32 @@ computer_font_size :: proc(c: ^Computer, d: Decl, parent: f64) -> (f64, bool) {
 	case "xxx-large":
 		return 48, true
 	case "larger":
-		return round2(parent * 1.2), true
+		return round2(parent_font_size * FONT_SIZE_STEP), true
 	case "smaller":
-		return round2(parent / 1.2), true
+		return round2(parent_font_size / FONT_SIZE_STEP), true
 	}
 
-	if is_global(v) do return 0, false
-	size, ok := lengths_px(Lengths{font_size = parent, viewport = c.ctx.viewport, percent = parent}, v)
+	if is_global(value) {
+		return 0, false
+	}
+
+	lengths := Lengths {
+		font_size = parent_font_size,
+		viewport  = computer.parent.viewport,
+		percent   = parent_font_size,
+	}
+	size, ok := lengths_px(lengths, value)
 	if !ok || size <= 0 {
-		bad(c, d, "use px, such as 16px")
+		warn_unsupported(computer, decl, "use px, such as 16px")
 		return 0, false
 	}
 
 	if size > MAX_FONT_SIZE {
-		warn(
-			c.sc,
-			d.prop,
-			d.value,
-			strings.concatenate({"font sizes go up to ", css_px(MAX_FONT_SIZE), ", ignored"}),
-			"",
-		)
+		message := strings.concatenate({"font sizes go up to ", css_px(MAX_FONT_SIZE), ", ignored"})
+		warn(computer.scope, decl.prop, decl.value, message, "")
 		return 0, false
 	}
+
 	return size, true
 }
 
@@ -597,23 +737,23 @@ TEXT_PROPS := map[string]bool {
 
 // computer_decoration sets one longhand of the box's own decoration; the others keep what the
 // box set.
-computer_decoration :: proc(c: ^Computer, d: Decl, v: string) {
-	deco, _ := c.st.text.decoration.?
+computer_decoration :: proc(computer: ^Computer, decl: Decl, value: string) {
+	decoration, _ := computer.style.text.decoration.?
 
-	switch d.prop {
+	switch decl.prop {
 	case "text-decoration-line":
-		deco.lines = {}
-		for part in strings.fields(v) {
+		decoration.lines = {}
+		for part in strings.fields(value) {
 			found := false
 			for line in Decoration_Line {
 				if DECORATION_LINE_NAMES[line] == part {
-					deco.lines += {line}
+					decoration.lines += {line}
 					found = true
 				}
 			}
 
 			if !found && part != "none" {
-				bad(c, d, "use underline, line-through, overline or none")
+				warn_unsupported(computer, decl, "use underline, line-through, overline or none")
 				return
 			}
 		}
@@ -621,100 +761,120 @@ computer_decoration :: proc(c: ^Computer, d: Decl, v: string) {
 	case "text-decoration-style":
 		found := false
 		for style in Decoration_Style {
-			if DECORATION_STYLE_NAMES[style] == v {
-				deco.style = style
+			if DECORATION_STYLE_NAMES[style] == value {
+				decoration.style = style
 				found = true
 			}
 		}
+
 		if !found {
-			bad(c, d, "use solid, double, dotted, dashed or wavy")
+			warn_unsupported(computer, decl, "use solid, double, dotted, dashed or wavy")
 			return
 		}
 
 	case "text-decoration-color":
-		deco.color = nil
-		if v != "currentcolor" {
-			color, ok := parse_color(v)
+		decoration.color = nil
+		if value != "currentcolor" {
+			color, ok := parse_color(value)
 			if !ok {
-				bad(c, d, "use a hex, rgb(), hsl() or oklch() colour")
+				warn_unsupported(computer, decl, "use a hex, rgb(), hsl() or oklch() colour")
 				return
 			}
-			deco.color = color
+
+			decoration.color = color
 		}
 
 	case "text-decoration-thickness":
-		deco.thickness = 0
-		if v != "auto" && v != "from-font" {
-			th, ok := computer_length(c, d, c.font.font_size)
-			if !ok do return
-			deco.thickness = max(th, 0)
+		decoration.thickness = 0
+		if value != "auto" && value != "from-font" {
+			thickness, ok := computer_length(computer, decl, computer.font.font_size)
+			if !ok {
+				return
+			}
+
+			decoration.thickness = max(thickness, 0)
 		}
 	}
 
-	c.st.text.decoration = deco
+	computer.style.text.decoration = decoration
 }
 
 // text_decl applies an inherited text property; it reports whether prop is one.
-text_decl :: proc(c: ^Computer, d: Decl) -> bool {
-	if !TEXT_PROPS[d.prop] do return false
-	v := keyword(d)
-	if is_global(v) do return true
+text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
+	if !TEXT_PROPS[decl.prop] {
+		return false
+	}
 
-	parent := c.ctx.inherit
-	text := &c.st.text
-	switch d.prop {
+	value := keyword(decl)
+	if is_global(value) {
+		return true
+	}
+
+	parent := computer.parent.inherit
+	text := &computer.style.text
+	switch decl.prop {
 	case "color":
-		if v == "currentcolor" do return true
-		color, ok := parse_color(v)
-		if !ok {
-			bad(c, d, "use a hex, rgb(), hsl() or oklch() colour")
+		if value == "currentcolor" {
 			return true
 		}
+
+		color, ok := parse_color(value)
+		if !ok {
+			warn_unsupported(computer, decl, "use a hex, rgb(), hsl() or oklch() colour")
+			return true
+		}
+
 		text.color = color
 
 	case "font-family":
-		if family, ok := pick_family(d.value, c.sc); ok do text.font_family = family
+		if family, ok := pick_family(decl.value, computer.scope); ok {
+			text.font_family = family
+		}
 
 	case "font-weight":
-		weight, ok := font_weight(v, parent.typo.font_weight)
+		weight, ok := font_weight(value, parent.typo.font_weight)
 		if !ok {
-			bad(c, d, "use 100 to 900")
+			warn_unsupported(computer, decl, "use 100 to 900")
 			return true
 		}
+
 		text.font_weight = weight
 
 	case "font-style":
 		switch {
-		case v == "italic" || strings.has_prefix(v, "oblique"):
+		case value == "italic" || strings.has_prefix(value, "oblique"):
 			text.italic = true
-		case v == "normal":
+		case value == "normal":
 			text.italic = false
 		case:
-			bad(c, d, "use italic or normal")
+			warn_unsupported(computer, decl, "use italic or normal")
 		}
 
 	case "line-height":
-		lh, ok := computer_line_height(c, v)
+		line_height, ok := computer_line_height(computer, value)
 		if !ok {
-			bad(c, d, "use px, such as 24px, or a multiple such as 1.5")
+			warn_unsupported(computer, decl, "use px, such as 24px, or a multiple such as 1.5")
 			return true
 		}
-		text.line_height = lh
+
+		text.line_height = line_height
 
 	case "letter-spacing":
-		if v == "normal" {
+		if value == "normal" {
 			text.letter_spacing = 0.0
 			return true
 		}
-		spacing, ok := lengths_px(c.font, v)
+
+		spacing, ok := lengths_px(computer.font, value)
 		if !ok {
-			bad(c, d, "use px or em, such as -0.02em")
+			warn_unsupported(computer, decl, "use px or em, such as -0.02em")
 			return true
 		}
+
 		text.letter_spacing = spacing
 
 	case "text-align":
-		switch v {
+		switch value {
 		case "left", "start":
 			text.text_align = .Left
 		case "center":
@@ -723,16 +883,16 @@ text_decl :: proc(c: ^Computer, d: Decl) -> bool {
 			text.text_align = .Right
 		case "justify":
 			text.text_align = .Left
-			warn(c.sc, d.prop, d.value, "justified text is not supported; it is left aligned", "")
+			warn(computer.scope, decl.prop, decl.value, "justified text is not supported; it is left aligned", "")
 		case:
-			bad(c, d, "use left, center or right")
+			warn_unsupported(computer, decl, "use left, center or right")
 		}
 
 	case "text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness":
-		computer_decoration(c, d, v)
+		computer_decoration(computer, decl, value)
 
 	case "text-transform":
-		switch v {
+		switch value {
 		case "none":
 			text.text_transform = .None
 		case "uppercase":
@@ -742,79 +902,100 @@ text_decl :: proc(c: ^Computer, d: Decl) -> bool {
 		case "capitalize":
 			text.text_transform = .Capitalize
 		case:
-			bad(c, d, "use uppercase, lowercase, capitalize or none")
+			warn_unsupported(computer, decl, "use uppercase, lowercase, capitalize or none")
 		}
 
 	case "font-variant-numeric", "font-feature-settings":
-		features := parent.typo.font_features
-		if own, ok := text.font_features.?; ok do features = own
+		features := text.font_features.? or_else parent.typo.font_features
+
 		ok: bool
-		if d.prop == "font-variant-numeric" {
-			features, ok = features_with_numeric(features, v)
+		if decl.prop == "font-variant-numeric" {
+			features, ok = features_with_numeric(features, value)
 		} else {
-			features, ok = features_with_settings(features, strings.trim_space(d.value))
+			settings := strings.trim_space(decl.value)
+			features, ok = features_with_settings(features, settings)
 		}
+
 		if !ok {
-			bad(c, d, "use tabular-nums, slashed-zero or OpenType features such as \"tnum\", \"cv11\" 2")
+			warn_unsupported(
+				computer,
+				decl,
+				"use tabular-nums, slashed-zero or OpenType features such as \"tnum\", \"cv11\" 2",
+			)
 			return true
 		}
+
 		text.font_features = features
 
 	case "white-space":
-		switch v {
+		switch value {
 		case "normal", "pre", "pre-wrap", "pre-line", "break-spaces":
-			c.st.white_space = v
+			computer.style.white_space = value
 		case "nowrap":
-			c.st.white_space = "normal"
-			c.st.nowrap = true
+			computer.style.white_space = "normal"
+			computer.style.nowrap = true
 		case:
-			bad(c, d, "use normal or pre-wrap")
+			warn_unsupported(computer, decl, "use normal or pre-wrap")
 		}
 	}
 
 	return true
 }
 
-font_weight :: proc(v: string, parent: int) -> (int, bool) {
-	switch v {
+font_weight :: proc(value: string, parent_weight: int) -> (int, bool) {
+	switch value {
 	case "normal":
 		return 400, true
 	case "bold":
 		return 700, true
 	case "bolder":
 		switch {
-		case parent < 350:
+		case parent_weight < 350:
 			return 400, true
-		case parent < 550:
+		case parent_weight < 550:
 			return 700, true
 		}
 		return 900, true
 	case "lighter":
 		switch {
-		case parent < 550:
+		case parent_weight < 550:
 			return 100, true
-		case parent < 750:
+		case parent_weight < 750:
 			return 400, true
 		}
 		return 700, true
 	}
 
-	weight, ok := css_int(v)
-	if !ok || weight < 1 || weight > 1000 do return 0, false
+	weight, ok := css_int(value)
+	in_range := weight >= 1 && weight <= 1000
+	if !ok || !in_range {
+		return 0, false
+	}
+
 	return weight, true
 }
 
-computer_line_height :: proc(c: ^Computer, v: string) -> (Line_Height, bool) {
-	if v == "normal" do return {}, true
-	if number, ok := css_number(v); ok {
-		return Line_Height{value = round4(number)}, number > 0 && number <= MAX_LINE_HEIGHT_MULTIPLE
+computer_line_height :: proc(computer: ^Computer, value: string) -> (Line_Height, bool) {
+	if value == "normal" {
+		return {}, true
 	}
 
-	l := c.font
-	l.percent = c.font.font_size
-	value, ok := lengths_px(l, v)
-	if !ok || value <= 0 do return {}, false
-	return Line_Height{value, true}, true
+	if number, ok := css_number(value); ok {
+		line_height := Line_Height {
+			value = round4(number),
+		}
+		in_range := number > 0 && number <= MAX_LINE_HEIGHT_MULTIPLE
+		return line_height, in_range
+	}
+
+	lengths := computer.font
+	lengths.percent = computer.font.font_size
+	length, ok := lengths_px(lengths, value)
+	if !ok || length <= 0 {
+		return {}, false
+	}
+
+	return Line_Height{length, true}, true
 }
 
 default_display :: proc(tag: string) -> string {
@@ -854,12 +1035,13 @@ default_display :: proc(tag: string) -> string {
 	case "img", "svg", "button", "input", "textarea", "select":
 		return "inline-block"
 	}
+
 	return "block"
 }
 
-computer_size :: proc(c: ^Computer, d: Decl, base: Maybe(f64)) -> (Maybe(Size_Spec), bool) {
-	v := keyword(d)
-	switch v {
+computer_size :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> (Maybe(Size_Spec), bool) {
+	value := keyword(decl)
+	switch value {
 	case "auto", "none", "initial", "unset":
 		return nil, true
 	case "100%", "stretch", "-webkit-fill-available", "-moz-available":
@@ -867,55 +1049,69 @@ computer_size :: proc(c: ^Computer, d: Decl, base: Maybe(f64)) -> (Maybe(Size_Sp
 	case "fit-content", "max-content", "-webkit-fit-content", "-moz-fit-content":
 		return Size_Spec{size = SIZE_HUG, fit_content = true}, true
 	case "min-content":
-		warn(c.sc, d.prop, d.value, "min-content is not supported; fit-content was used", "")
+		warn(computer.scope, decl.prop, decl.value, "min-content is not supported; fit-content was used", "")
 		return Size_Spec{size = SIZE_HUG, fit_content = true}, true
 	}
 
-	if pct, is_pct := is_percent(v); is_pct {
-		if pct < 0 {
-			bad(c, d, "use px, a percentage or fit-content")
+	if percent, ok := is_percent(value); ok {
+		if percent < 0 {
+			warn_unsupported(computer, decl, "use px, a percentage or fit-content")
 			return nil, false
 		}
-		if pct == 0 do return Size_Spec{size = fixed(0)}, true
+
+		if percent == 0 {
+			return Size_Spec{size = fixed(0)}, true
+		}
 
 		spec := Size_Spec {
-			size = Size{mode = .Percent, percent = round4(pct)},
+			size = Size{mode = .Percent, percent = round4(percent)},
 		}
-		if b, known := base.?; known do spec.px = round2(b * pct / 100)
+		if base_px, known := base.?; known {
+			spec.px = round2(base_px * percent / 100)
+		}
+
 		return spec, true
 	}
 
-	l := c.font
-	l.percent = base
-	value, ok := lengths_px(l, v)
-	if !ok || value < 0 {
-		bad(c, d, "use px, 100% or fit-content")
+	lengths := computer.font
+	lengths.percent = base
+	length, ok := lengths_px(lengths, value)
+	if !ok || length < 0 {
+		warn_unsupported(computer, decl, "use px, 100% or fit-content")
 		return nil, false
 	}
-	return Size_Spec{size = fixed(value)}, true
+
+	return Size_Spec{size = fixed(length)}, true
 }
 
-computer_length :: proc(c: ^Computer, d: Decl, base: Maybe(f64)) -> (f64, bool) {
-	l := c.font
-	l.percent = base
-	value, ok := lengths_px(l, keyword(d))
+computer_length :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> (f64, bool) {
+	lengths := computer.font
+	lengths.percent = base
+	length, ok := lengths_px(lengths, keyword(decl))
 	if !ok {
-		bad(c, d, "use px")
+		warn_unsupported(computer, decl, "use px")
 		return 0, false
 	}
-	return value, true
+
+	return length, true
 }
 
-opt_length :: proc(c: ^Computer, d: Decl, base: Maybe(f64)) -> Maybe(f64) {
-	v := keyword(d)
-	if v == "auto" || v == "none" || is_global(v) do return nil
-	value, ok := computer_length(c, d, base)
-	if !ok do return nil
-	return value
+optional_length :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> Maybe(f64) {
+	value := keyword(decl)
+	if value == "auto" || value == "none" || is_global(value) {
+		return nil
+	}
+
+	length, ok := computer_length(computer, decl, base)
+	if !ok {
+		return nil
+	}
+
+	return length
 }
 
-align_value :: proc(v: string) -> (Align, bool) {
-	switch v {
+align_value :: proc(value: string) -> (Align, bool) {
+	switch value {
 	case "flex-start", "start", "self-start", "left", "normal":
 		return .Start, true
 	case "center":
@@ -927,11 +1123,12 @@ align_value :: proc(v: string) -> (Align, bool) {
 	case "baseline", "first baseline":
 		return .Baseline, true
 	}
+
 	return {}, false
 }
 
-justify_value :: proc(v: string) -> (Justify, bool) {
-	switch v {
+justify_value :: proc(value: string) -> (Justify, bool) {
+	switch value {
 	case "flex-start", "start", "left", "normal", "stretch":
 		return .Start, true
 	case "center":
@@ -945,32 +1142,44 @@ justify_value :: proc(v: string) -> (Justify, bool) {
 	case "space-evenly":
 		return .Space_Evenly, true
 	}
+
 	return {}, false
 }
 
 // box_decl applies a non-inherited property; it reports whether prop is supported.
-box_decl :: proc(c: ^Computer, d: Decl) -> bool {
-	st := c.st
-	v := keyword(d)
+box_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
+	style := computer.style
+	value := keyword(decl)
 
-	if IGNORED_PROPS[d.prop] do return false
-	if unsupported, ok := unsupported_for(d.prop); ok {
-		if v == "none" || v == "auto" || v == "normal" || v == "0" do return false
-		warn(c.sc, d.prop, d.value, unsupported[0], unsupported[1])
+	if IGNORED_PROPS[decl.prop] {
 		return false
 	}
 
-	if used, known := box_prop(c, st, d, v); known do return used
-	if side, part, ok := border_prop(d.prop); ok {
-		border_decl(c, d, &st.border[side], part)
-		return true
+	if unsupported, ok := unsupported_for(decl.prop); ok {
+		is_neutral := value == "none" || value == "auto" || value == "normal" || value == "0"
+		if is_neutral {
+			return false
+		}
+
+		warn(computer.scope, decl.prop, decl.value, unsupported[0], unsupported[1])
+		return false
 	}
-	if corner, ok := radius_prop(d.prop); ok {
-		st.radius[corner] = v
+
+	if used, known := box_prop(computer, style, decl, value); known {
+		return used
+	}
+
+	if side, part, ok := border_prop(decl.prop); ok {
+		border_decl(computer, decl, &style.border[side], part)
 		return true
 	}
 
-	warn(c.sc, d.prop, d.value, "property is not supported", "")
+	if corner, ok := radius_prop(decl.prop); ok {
+		style.radius[corner] = value
+		return true
+	}
+
+	warn(computer.scope, decl.prop, decl.value, "property is not supported", "")
 	return false
 }
 
@@ -1205,11 +1414,14 @@ BOX_PROP_NAMES := [Box_Prop]string {
 // box_prop_of finds a property's case in box_prop with one hashed probe, where a switch on the
 // string compares it with each case in turn.
 box_prop_of :: proc(prop: string) -> Box_Prop {
-	h := box_prop_hash(prop)
+	slot := box_prop_hash(prop)
 	for {
-		k := box_prop_slots[h]
-		if k == .None || BOX_PROP_NAMES[k] == prop do return k
-		h = (h + 1) & (len(box_prop_slots) - 1)
+		slot_prop := box_prop_slots[slot]
+		if slot_prop == .None || BOX_PROP_NAMES[slot_prop] == prop {
+			return slot_prop
+		}
+
+		slot = (slot + 1) & (len(box_prop_slots) - 1)
 	}
 }
 
@@ -1217,29 +1429,42 @@ box_prop_of :: proc(prop: string) -> Box_Prop {
 box_prop_slots: [256]Box_Prop
 
 @(private = "file")
-box_prop_hash :: #force_inline proc "contextless" (s: string) -> u32 {
-	n := len(s)
-	if n == 0 do return 0
-	h := u32(n) * 0x9E3779B1 ~ u32(s[0]) * 0x85EBCA77 ~ u32(s[n - 1]) * 0xC2B2AE3D ~ u32(s[n / 2]) * 0x27D4EB2F
-	return h >> 24
+box_prop_hash :: #force_inline proc "contextless" (name: string) -> u32 {
+	length := len(name)
+	if length == 0 {
+		return 0
+	}
+
+	hash :=
+		u32(length) * 0x9E3779B1 ~
+		u32(name[0]) * 0x85EBCA77 ~
+		u32(name[length - 1]) * 0xC2B2AE3D ~
+		u32(name[length / 2]) * 0x27D4EB2F
+	return hash >> 24
 }
 
 @(init, private = "file")
 box_prop_init :: proc "contextless" () {
-	for name, k in BOX_PROP_NAMES {
-		if k == .None do continue
-		h := box_prop_hash(name)
-		for box_prop_slots[h] != .None do h = (h + 1) & (len(box_prop_slots) - 1)
-		box_prop_slots[h] = k
+	for name, prop in BOX_PROP_NAMES {
+		if prop == .None {
+			continue
+		}
+
+		slot := box_prop_hash(name)
+		for box_prop_slots[slot] != .None {
+			slot = (slot + 1) & (len(box_prop_slots) - 1)
+		}
+
+		box_prop_slots[slot] = prop
 	}
 }
 
-box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, known: bool) {
+box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) -> (used: bool, known: bool) {
 	known = true
 
-	#partial switch box_prop_of(d.prop) {
+	#partial switch box_prop_of(decl.prop) {
 	case .Display:
-		switch v {
+		switch value {
 		case "flex",
 		     "inline-flex",
 		     "block",
@@ -1252,103 +1477,143 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		     "contents",
 		     "grid",
 		     "inline-grid":
-			st.display = v
+			style.display = value
 		case "table", "table-row", "table-cell", "table-row-group", "table-header-group", "inline-table":
-			st.display = "block"
+			style.display = "block"
 		case:
-			bad(c, d, "use flex or block")
+			warn_unsupported(computer, decl, "use flex or block")
 		}
 		return true, known
 
 	case .Flex_Direction:
-		switch v {
+		switch value {
 		case "row":
-			st.direction = .Row
+			style.direction = .Row
 		case "column":
-			st.direction = .Column
+			style.direction = .Column
 		case "row-reverse", "column-reverse":
-			st.direction = v == "column-reverse" ? .Column : .Row
+			style.direction = .Row
+			if value == "column-reverse" {
+				style.direction = .Column
+			}
+
 			warn(
-				c.sc,
-				d.prop,
-				d.value,
+				computer.scope,
+				decl.prop,
+				decl.value,
 				"reversed directions are not supported",
 				"write the children in the order to show them",
 			)
 		case:
-			bad(c, d, "use row or column")
+			warn_unsupported(computer, decl, "use row or column")
 		}
 		return true, known
 
 	case .Flex_Wrap:
-		switch v {
+		switch value {
 		case "wrap":
-			st.wrap = true
+			style.wrap = true
 		case "nowrap":
-			st.wrap = false
+			style.wrap = false
 		case "wrap-reverse":
-			st.wrap = true
-			warn(c.sc, d.prop, d.value, "wrap-reverse is not supported; wrap was used", "")
+			style.wrap = true
+			warn(computer.scope, decl.prop, decl.value, "wrap-reverse is not supported; wrap was used", "")
 		case:
-			bad(c, d, "use wrap or nowrap")
+			warn_unsupported(computer, decl, "use wrap or nowrap")
 		}
 		return true, known
 
 	case .Row_Gap, .Column_Gap:
-		if v == "normal" do return true, known
-		gap, ok := computer_length(c, d, nil)
-		if !ok do return false, known
-		if d.prop == "row-gap" do st.row_gap = gap
-		else do st.column_gap = gap
+		if value == "normal" {
+			return true, known
+		}
+
+		gap, ok := computer_length(computer, decl, nil)
+		if !ok {
+			return false, known
+		}
+
+		if decl.prop == "row-gap" {
+			style.row_gap = gap
+		} else {
+			style.column_gap = gap
+		}
 		return true, known
 
 	case .Align_Items, .Align_Self:
-		if d.prop == "align-self" && v == "auto" {
-			st.align_self = nil
+		if decl.prop == "align-self" && value == "auto" {
+			style.align_self = nil
 			return true, known
 		}
-		align, ok := align_value(v)
-		if v == "last baseline" {
-			align, ok = .Baseline, true
-			warn(c.sc, d.prop, d.value, "last baseline alignment is not supported; the first baseline was used", "")
+
+		align, ok := align_value(value)
+		if value == "last baseline" {
+			align = .Baseline
+			ok = true
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"last baseline alignment is not supported; the first baseline was used",
+				"",
+			)
 		}
+
 		if !ok {
-			bad(c, d, "use flex-start, center, flex-end, stretch or baseline")
+			warn_unsupported(computer, decl, "use flex-start, center, flex-end, stretch or baseline")
 			return false, known
 		}
-		if d.prop == "align-items" do st.align = align
-		else do st.align_self = align
+
+		if decl.prop == "align-items" {
+			style.align = align
+		} else {
+			style.align_self = align
+		}
 		return true, known
 
 	case .Justify_Content:
-		value, ok := justify_value(v)
+		justify, ok := justify_value(value)
 		if !ok {
-			bad(c, d, "use flex-start, center, flex-end or space-between")
+			warn_unsupported(computer, decl, "use flex-start, center, flex-end or space-between")
 			return false, known
 		}
-		st.justify = value
+
+		style.justify = justify
 		return true, known
 
 	case .Grid_Template_Columns, .Grid_Template_Rows:
-		tracks, ok := track_list(c, d, d.prop == "grid-template-columns")
-		if !ok do return false, known
-		if d.prop == "grid-template-columns" do st.columns = tracks
-		else do st.rows = tracks
+		is_columns := decl.prop == "grid-template-columns"
+		tracks, ok := track_list(computer, decl, is_columns)
+		if !ok {
+			return false, known
+		}
+
+		if is_columns {
+			style.columns = tracks
+		} else {
+			style.rows = tracks
+		}
 		return true, known
 
 	case .Grid_Auto_Rows:
-		tracks, ok := track_list(c, d, false)
-		if !ok || len(tracks) == 0 do return false, known
-		if len(tracks) > 1 do warn(c.sc, d.prop, d.value, "grid-auto-rows takes one size here; the first was used", "")
-		st.auto_rows = tracks[0]
+		tracks, ok := track_list(computer, decl, false)
+		if !ok || len(tracks) == 0 {
+			return false, known
+		}
+
+		if len(tracks) > 1 {
+			warn(computer.scope, decl.prop, decl.value, "grid-auto-rows takes one size here; the first was used", "")
+		}
+
+		style.auto_rows = tracks[0]
 		return true, known
 
 	case .Grid_Auto_Columns:
-		if v != "auto" {
+		if value != "auto" {
 			warn(
-				c.sc,
-				d.prop,
-				d.value,
+				computer.scope,
+				decl.prop,
+				decl.value,
 				"grid-auto-columns is not supported; extra columns are auto",
 				"list every column in grid-template-columns",
 			)
@@ -1357,11 +1622,11 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 
 	case .Grid_Auto_Flow:
-		if v != "row" {
+		if value != "row" {
 			warn(
-				c.sc,
-				d.prop,
-				d.value,
+				computer.scope,
+				decl.prop,
+				decl.value,
 				"only grid-auto-flow: row is supported",
 				"place items with grid-column and grid-row",
 			)
@@ -1370,318 +1635,410 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		return true, known
 
 	case .Grid_Column_Start, .Grid_Column_End:
-		return grid_line(c, d, &st.grid_column), known
+		return grid_line(computer, decl, &style.grid_column), known
 	case .Grid_Row_Start, .Grid_Row_End:
-		return grid_line(c, d, &st.grid_row), known
+		return grid_line(computer, decl, &style.grid_row), known
 
 	case .Justify_Items, .Justify_Self:
-		if v == "auto" || v == "normal" || v == "legacy" {
-			if d.prop == "justify-items" do st.justify_items = nil
-			else do st.justify_self = nil
-			return true, known
-		}
-		align, ok := align_value(v)
-		if !ok || align == .Baseline {
-			bad(c, d, "use start, center, end or stretch")
-			return false, known
-		}
-		if d.prop == "justify-items" do st.justify_items = align
-		else do st.justify_self = align
-		return true, known
-
-	case .Align_Content:
-		if v == "normal" || v == "stretch" {
-			st.align_content = nil
-			return true, known
-		}
-		value, ok := justify_value(v)
-		if !ok {
-			bad(c, d, "use start, center, end or space-between")
-			return false, known
-		}
-		st.align_content = value
-		return true, known
-
-	case .Flex_Grow:
-		grow, ok := css_number(v)
-		if !ok || grow < 0 {
-			bad(c, d, "use 1 to fill the free space")
-			return false, known
-		}
-		st.grow = grow
-		return true, known
-
-	case .Flex_Basis:
-		switch v {
-		case "auto", "content", "0", "0%", "0px":
-			st.basis = nil
-			return true, known
-		}
-		basis, ok := lengths_px(c.font, v)
-		if !ok {
-			bad(c, d, "use px")
-			return false, known
-		}
-		st.basis = fixed(basis)
-		return true, known
-
-	case .Width, .Height, .Min_Width, .Max_Width, .Min_Height, .Max_Height:
-		base := c.ctx.inner_w
-		if strings.has_suffix(d.prop, "height") do base = c.ctx.inner_h
-		if strings.has_prefix(d.prop, "min-") || strings.has_prefix(d.prop, "max-") {
-			if v == "100%" && strings.has_prefix(d.prop, "max-") do return true, known
-			value := opt_length(c, d, base)
-			switch d.prop {
-			case "min-width":
-				st.min_w = value
-			case "max-width":
-				st.max_w = value
-			case "min-height":
-				st.min_h = value
-			case:
-				st.max_h = value
+		if value == "auto" || value == "normal" || value == "legacy" {
+			if decl.prop == "justify-items" {
+				style.justify_items = nil
+			} else {
+				style.justify_self = nil
 			}
 			return true, known
 		}
-		spec, ok := computer_size(c, d, base)
-		if !ok do return false, known
-		if d.prop == "width" do st.width = spec
-		else do st.height = spec
+
+		align, ok := align_value(value)
+		if !ok || align == .Baseline {
+			warn_unsupported(computer, decl, "use start, center, end or stretch")
+			return false, known
+		}
+
+		if decl.prop == "justify-items" {
+			style.justify_items = align
+		} else {
+			style.justify_self = align
+		}
+		return true, known
+
+	case .Align_Content:
+		if value == "normal" || value == "stretch" {
+			style.align_content = nil
+			return true, known
+		}
+
+		align_content, ok := justify_value(value)
+		if !ok {
+			warn_unsupported(computer, decl, "use start, center, end or space-between")
+			return false, known
+		}
+
+		style.align_content = align_content
+		return true, known
+
+	case .Flex_Grow:
+		grow, ok := css_number(value)
+		if !ok || grow < 0 {
+			warn_unsupported(computer, decl, "use 1 to fill the free space")
+			return false, known
+		}
+
+		style.grow = grow
+		return true, known
+
+	case .Flex_Basis:
+		switch value {
+		case "auto", "content", "0", "0%", "0px":
+			style.basis = nil
+			return true, known
+		}
+
+		basis, ok := lengths_px(computer.font, value)
+		if !ok {
+			warn_unsupported(computer, decl, "use px")
+			return false, known
+		}
+
+		style.basis = fixed(basis)
+		return true, known
+
+	case .Width, .Height, .Min_Width, .Max_Width, .Min_Height, .Max_Height:
+		base := computer.parent.inner_w
+		if strings.has_suffix(decl.prop, "height") {
+			base = computer.parent.inner_h
+		}
+
+		is_max := strings.has_prefix(decl.prop, "max-")
+		is_limit := strings.has_prefix(decl.prop, "min-") || is_max
+		if is_limit {
+			if value == "100%" && is_max {
+				return true, known
+			}
+
+			limit := optional_length(computer, decl, base)
+			switch decl.prop {
+			case "min-width":
+				style.min_w = limit
+			case "max-width":
+				style.max_w = limit
+			case "min-height":
+				style.min_h = limit
+			case:
+				style.max_h = limit
+			}
+			return true, known
+		}
+
+		spec, ok := computer_size(computer, decl, base)
+		if !ok {
+			return false, known
+		}
+
+		if decl.prop == "width" {
+			style.width = spec
+		} else {
+			style.height = spec
+		}
 		return true, known
 
 	case .Aspect_Ratio:
-		w, h, has_slash := cut(v, "/")
-		ratio, ok := css_number(w)
+		width_text, height_text, has_slash := cut(value, "/")
+		ratio, ok := css_number(width_text)
 		if has_slash {
-			denominator, ok_h := css_number(h)
-			ok = ok && ok_h && denominator > 0
+			denominator, denominator_ok := css_number(height_text)
+			ok = ok && denominator_ok && denominator > 0
 			ratio /= denominator
 		}
+
 		if !ok || ratio <= 0 {
-			bad(c, d, "use a ratio such as 16 / 9")
+			warn_unsupported(computer, decl, "use a ratio such as 16 / 9")
 			return false, known
 		}
+
 		if ratio < MIN_ASPECT_RATIO || ratio > 1 / MIN_ASPECT_RATIO {
-			warn(c.sc, d.prop, d.value, "aspect ratios go from 1 / 1000 to 1000 / 1, ignored", "")
+			warn(computer.scope, decl.prop, decl.value, "aspect ratios go from 1 / 1000 to 1000 / 1, ignored", "")
 			return false, known
 		}
-		st.aspect = ratio
+
+		style.aspect = ratio
 		return true, known
 
 	case .Position:
-		switch v {
+		switch value {
 		case "static", "relative", "absolute":
-			st.position = v
+			style.position = value
 		case "fixed":
-			st.position = "absolute"
-			warn(c.sc, d.prop, d.value, "fixed positioning is treated as absolute", "")
+			style.position = "absolute"
+			warn(computer.scope, decl.prop, decl.value, "fixed positioning is treated as absolute", "")
 		case "sticky":
-			st.position = "static"
-			warn(c.sc, d.prop, d.value, "sticky positioning is not supported", "")
+			style.position = "static"
+			warn(computer.scope, decl.prop, decl.value, "sticky positioning is not supported", "")
 		case:
-			bad(c, d, "use absolute")
+			warn_unsupported(computer, decl, "use absolute")
 		}
 		return true, known
 
 	case .Left, .Right:
-		value := opt_length(c, d, c.ctx.inner_w)
-		if d.prop == "left" do st.left = value
-		else do st.right = value
+		offset := optional_length(computer, decl, computer.parent.inner_w)
+		if decl.prop == "left" {
+			style.left = offset
+		} else {
+			style.right = offset
+		}
 		return true, known
 
 	case .Top, .Bottom:
-		value := opt_length(c, d, c.ctx.inner_h)
-		if d.prop == "top" do st.top = value
-		else do st.bottom = value
+		offset := optional_length(computer, decl, computer.parent.inner_h)
+		if decl.prop == "top" {
+			style.top = offset
+		} else {
+			style.bottom = offset
+		}
 		return true, known
 
 	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
-		value, ok := computer_length(c, d, c.ctx.inner_w)
-		if !ok do return false, known
-		side, _ := slice.linear_search(SIDES[:], strings.trim_prefix(d.prop, "padding-"))
-		st.padding[side] = max(value, 0)
+		padding, ok := computer_length(computer, decl, computer.parent.inner_w)
+		if !ok {
+			return false, known
+		}
+
+		side_name := strings.trim_prefix(decl.prop, "padding-")
+		side, _ := slice.linear_search(SIDES[:], side_name)
+		style.padding[side] = max(padding, 0)
 		return true, known
 
 	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
-		side, _ := slice.linear_search(SIDES[:], strings.trim_prefix(d.prop, "margin-"))
-		if v == "auto" {
-			st.margin.px[side], st.margin.auto[side] = 0, true
+		side_name := strings.trim_prefix(decl.prop, "margin-")
+		side, _ := slice.linear_search(SIDES[:], side_name)
+		if value == "auto" {
+			style.margin.px[side] = 0
+			style.margin.auto[side] = true
 			return true, known
 		}
-		value, ok := computer_length(c, d, c.ctx.inner_w)
-		if !ok do return false, known
-		st.margin.px[side], st.margin.auto[side] = value, false
+
+		margin, ok := computer_length(computer, decl, computer.parent.inner_w)
+		if !ok {
+			return false, known
+		}
+
+		style.margin.px[side] = margin
+		style.margin.auto[side] = false
 		return true, known
 
 	case .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
-		return transform_decl(c, d), known
+		return transform_decl(computer, decl), known
 
 	case .Isolation:
-		switch v {
+		switch value {
 		case "isolate", "auto":
-			st.isolate = v == "isolate"
+			style.isolate = value == "isolate"
 		case:
-			bad(c, d, "use isolate or auto")
+			warn_unsupported(computer, decl, "use isolate or auto")
 			return false, known
 		}
 		return true, known
 
 	case .Z_Index:
-		if v == "auto" {
-			st.z_index = nil
+		if value == "auto" {
+			style.z_index = nil
 			return true, known
 		}
-		z, ok := css_int(v)
+
+		z_index, ok := css_int(value)
 		if !ok {
-			bad(c, d, "use a whole number, such as 1")
+			warn_unsupported(computer, decl, "use a whole number, such as 1")
 			return false, known
 		}
-		st.z_index = int(min(max(z, -2147483648), 2147483647))
+
+		style.z_index = int(min(max(z_index, -2147483648), 2147483647))
 		return true, known
 
 	case .Background_Color:
-		color, ok := computer_color(c, d)
-		if !ok do return false, known
-		st.bg_color = color
+		color, ok := computer_color(computer, decl)
+		if !ok {
+			return false, known
+		}
+
+		style.bg_color = color
 		return true, known
 
 	case .Background_Image:
-		st.bg_image = v == "none" ? "" : d.value
+		style.bg_image = decl.value
+		if value == "none" {
+			style.bg_image = ""
+		}
 		return true, known
+
 	case .Background_Size:
-		st.bg_size = v
+		style.bg_size = value
 		return true, known
+
 	case .Background_Position:
-		st.bg_position = v
+		style.bg_position = value
 		return true, known
+
 	case .Background_Repeat:
 		return true, known
+
 	case .Background_Clip, .Webkit_Background_Clip:
-		if v == "text" do warn(c.sc, d.prop, d.value, "text fills are not supported", "use a solid color")
+		if value == "text" {
+			warn(computer.scope, decl.prop, decl.value, "text fills are not supported", "use a solid color")
+		}
 		return true, known
 
 	case .Box_Shadow:
-		shadows, note, ok := parse_shadows(d.value, c.font, st.inherit.typo.color)
+		shadows, note, ok := parse_shadows(decl.value, computer.font, style.inherit.typo.color)
 		if !ok {
-			bad(c, d, "write it as x y blur spread colour, such as 0 4px 12px rgba(0, 0, 0, 0.1)")
+			warn_unsupported(
+				computer,
+				decl,
+				"write it as x y blur spread colour, such as 0 4px 12px rgba(0, 0, 0, 0.1)",
+			)
 			return false, known
 		}
-		if note != "" do warn(c.sc, d.prop, d.value, note, "")
-		st.shadows = shadows
+
+		if note != "" {
+			warn(computer.scope, decl.prop, decl.value, note, "")
+		}
+
+		style.shadows = shadows
 		return true, known
 
 	case .Opacity:
-		opacity, ok := css_number(v)
-		if pct, is_pct := is_percent(v); is_pct do opacity, ok = pct / 100, true
+		opacity, ok := css_number(value)
+		if percent, is_percent_value := is_percent(value); is_percent_value {
+			opacity = percent / 100
+			ok = true
+		}
+
 		if !ok {
-			bad(c, d, "use 0 to 1")
+			warn_unsupported(computer, decl, "use 0 to 1")
 			return false, known
 		}
-		st.opacity = min(max(opacity, 0), 1)
+
+		style.opacity = min(max(opacity, 0), 1)
 		return true, known
 
 	case .Overflow_X, .Overflow_Y:
-		switch v {
+		switch value {
 		case "hidden", "clip", "auto", "scroll":
-			st.clip = true
+			style.clip = true
 		case "visible":
-			st.visible = true
+			style.visible = true
 		case:
-			bad(c, d, "use hidden")
+			warn_unsupported(computer, decl, "use hidden")
 		}
 		return true, known
 
 	case .Object_Fit:
-		switch v {
+		switch value {
 		case "cover":
-			st.fit = .Cover
+			style.fit = .Cover
 		case "contain", "scale-down", "none":
-			st.fit = .Contain
-			if v != "contain" do warn(c.sc, d.prop, d.value, "contain was used", "")
+			style.fit = .Contain
+			if value != "contain" {
+				warn(computer.scope, decl.prop, decl.value, "contain was used", "")
+			}
 		case "fill":
-			st.fit = .Fill
+			style.fit = .Fill
 		case:
-			bad(c, d, "use cover, contain or fill")
+			warn_unsupported(computer, decl, "use cover, contain or fill")
 		}
 		return true, known
 
 	case .Object_Position:
-		position, ok := parse_position(v)
+		position, ok := parse_position(value)
 		if !ok {
-			bad(c, d, "use keywords or percentages, such as center, top or 50% 20%")
+			warn_unsupported(computer, decl, "use keywords or percentages, such as center, top or 50% 20%")
 			return false, known
 		}
-		st.object_pos = position
+
+		style.object_pos = position
 		return true, known
 
 	case .Line_Clamp:
-		lines, ok := css_int(v)
-		if v == "none" {
-			st.line_clamp = 0
+		lines, ok := css_int(value)
+		if value == "none" {
+			style.line_clamp = 0
 			return true, known
 		}
+
 		if !ok || lines < 1 {
-			bad(c, d, "use a number of lines")
+			warn_unsupported(computer, decl, "use a number of lines")
 			return false, known
 		}
-		st.line_clamp = lines
+
+		style.line_clamp = lines
 		return true, known
 
 	case .Text_Overflow:
-		switch v {
+		switch value {
 		case "ellipsis":
-			st.ellipsis = true
+			style.ellipsis = true
 		case "clip":
-			st.ellipsis = false
+			style.ellipsis = false
 		case:
-			bad(c, d, "use ellipsis")
+			warn_unsupported(computer, decl, "use ellipsis")
 		}
 		return true, known
 
 	case .List_Style_Type:
-		st.list_markers = v != "none"
+		style.list_markers = value != "none"
 		return true, known
 
 	case .Fill, .Stroke:
 		warn(
-			c.sc,
-			d.prop,
-			d.value,
+			computer.scope,
+			decl.prop,
+			decl.value,
 			"SVG paint belongs on the svg's own elements",
 			"use fill and stroke attributes inside the svg",
 		)
 		return true, known
 
 	case .Outline_Width, .Outline_Style, .Outline_Color:
-		border_decl(c, d, &st.outline, strings.trim_prefix(d.prop, "outline-"))
+		part := strings.trim_prefix(decl.prop, "outline-")
+		border_decl(computer, decl, &style.outline, part)
 		return true, known
 
 	case .Outline_Offset:
-		offset, ok := computer_length(c, d, nil)
-		if !ok do return false, known
-		st.outline_offset = offset
+		offset, ok := computer_length(computer, decl, nil)
+		if !ok {
+			return false, known
+		}
+
+		style.outline_offset = offset
 		return true, known
 	}
+
 	return false, false
 }
 
-is_zero :: proc(v: string) -> bool {
-	for part in strings.fields(v) {
-		number := strings.trim_right(part, "pxremvwh%")
-		if f, ok := css_number(number); !ok || f != 0 do return false
+is_zero :: proc(value: string) -> bool {
+	for part in strings.fields(value) {
+		number_text := strings.trim_right(part, "pxremvwh%")
+		number, ok := css_number(number_text)
+		if !ok || number != 0 {
+			return false
+		}
 	}
+
 	return true
 }
 
-computer_color :: proc(c: ^Computer, d: Decl) -> (Color, bool) {
-	v := keyword(d)
-	if v == "currentcolor" do return c.st.inherit.typo.color, true
+computer_color :: proc(computer: ^Computer, decl: Decl) -> (Color, bool) {
+	value := keyword(decl)
+	if value == "currentcolor" {
+		return computer.style.inherit.typo.color, true
+	}
 
-	color, ok := parse_color(v)
+	color, ok := parse_color(value)
 	if !ok {
-		bad(c, d, "use a hex, rgb(), hsl() or oklch() colour")
+		warn_unsupported(computer, decl, "use a hex, rgb(), hsl() or oklch() colour")
 		return {}, false
 	}
+
 	return color, true
 }
 
@@ -1690,31 +2047,50 @@ CORNERS := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 
 border_prop :: proc(prop: string) -> (int, string, bool) {
 	rest, ok := cut_prefix(prop, "border-")
-	if !ok do return 0, "", false
-
-	for side, i in SIDES {
-		part, has := cut_prefix(rest, side)
-		if !has || len(part) == 0 || part[0] != '-' do continue
-		part = part[1:]
-		if part == "width" || part == "style" || part == "color" do return i, part, true
+	if !ok {
+		return 0, "", false
 	}
+
+	for side, side_index in SIDES {
+		part, has_side := cut_prefix(rest, side)
+		if !has_side || len(part) == 0 || part[0] != '-' {
+			continue
+		}
+
+		part = part[1:]
+		if part == "width" || part == "style" || part == "color" {
+			return side_index, part, true
+		}
+	}
+
 	return 0, "", false
 }
 
 radius_prop :: proc(prop: string) -> (int, bool) {
 	rest, ok := cut_prefix(prop, "border-")
-	if !ok do return 0, false
+	if !ok {
+		return 0, false
+	}
+
 	rest, ok = cut_suffix(rest, "-radius")
-	if !ok do return 0, false
-	for corner, i in CORNERS do if rest == corner do return i, true
+	if !ok {
+		return 0, false
+	}
+
+	for corner, corner_index in CORNERS {
+		if rest == corner {
+			return corner_index, true
+		}
+	}
+
 	return 0, false
 }
 
-border_decl :: proc(c: ^Computer, d: Decl, side: ^Border_Side, part: string) {
-	v := keyword(d)
+border_decl :: proc(computer: ^Computer, decl: Decl, side: ^Border_Side, part: string) {
+	value := keyword(decl)
 	switch part {
 	case "width":
-		switch v {
+		switch value {
 		case "thin":
 			side.width = 1
 			return
@@ -1726,49 +2102,54 @@ border_decl :: proc(c: ^Computer, d: Decl, side: ^Border_Side, part: string) {
 			return
 		}
 
-		w, ok := lengths_px(c.font, v)
-		if !ok || w < 0 {
-			bad(c, d, "use px")
+		width, ok := lengths_px(computer.font, value)
+		if !ok || width < 0 {
+			warn_unsupported(computer, decl, "use px")
 			return
 		}
-		side.width = w
+
+		side.width = width
 
 	case "style":
-		if !BORDER_STYLES[v] {
-			bad(c, d, "use solid, dashed or dotted")
+		if !BORDER_STYLES[value] {
+			warn_unsupported(computer, decl, "use solid, dashed or dotted")
 			return
 		}
-		side.style = v
+
+		side.style = value
 
 	case "color":
-		if v == "currentcolor" {
+		if value == "currentcolor" {
 			side.color = nil
 			return
 		}
-		if color, ok := computer_color(c, d); ok do side.color = color
+
+		if color, ok := computer_color(computer, decl); ok {
+			side.color = color
+		}
 	}
 }
 
 describe_element :: proc(tag, id, name, text: string) -> string {
-	s := strings.builder_make()
-	strings.write_string(&s, "<")
-	strings.write_string(&s, tag)
+	builder := strings.builder_make()
+	strings.write_string(&builder, "<")
+	strings.write_string(&builder, tag)
 
 	if id != "" {
-		strings.write_string(&s, " id=")
-		fmt.sbprintf(&s, "%q", id)
+		strings.write_string(&builder, " id=")
+		fmt.sbprintf(&builder, "%q", id)
 	}
 
 	if name != "" {
-		strings.write_string(&s, " data-name=")
-		fmt.sbprintf(&s, "%q", name)
+		strings.write_string(&builder, " data-name=")
+		fmt.sbprintf(&builder, "%q", name)
 	}
 
-	strings.write_string(&s, ">")
+	strings.write_string(&builder, ">")
 	if text != "" {
-		strings.write_string(&s, " ")
-		fmt.sbprintf(&s, "%q", preview(text, 24))
+		strings.write_string(&builder, " ")
+		fmt.sbprintf(&builder, "%q", preview(text, 24))
 	}
 
-	return strings.to_string(s)
+	return strings.to_string(builder)
 }

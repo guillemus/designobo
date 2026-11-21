@@ -12,7 +12,6 @@ Frame :: struct {
 	parent:        i64,
 }
 
-
 project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic]Frame {
 	query :: `
 		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind, coalesce(f.parent, 0)
@@ -21,29 +20,27 @@ project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic
 		WHERE g.project = ?
 		ORDER BY g.position, f.position, f.id`
 
-	out := make([dynamic]Frame, allocator)
-	s := prepare(query, project)
-	defer sqlite3_finalize(s)
+	frames := make([dynamic]Frame, allocator)
+	stmt := prepare(query, project)
+	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(
-			&out,
-			Frame {
-				id = col_int(s, 0),
-				page = col_int(s, 1),
-				name = col_text(s, 2, allocator),
-				x = col_f64(s, 3),
-				y = col_f64(s, 4),
-				position = col_int(s, 5),
-				rev = col_int(s, 6),
-				next_id = int(col_int(s, 7)),
-				kind = col_text(s, 8, allocator),
-				parent = col_int(s, 9),
-			},
-		)
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		frame := Frame {
+			id       = col_int(stmt, 0),
+			page     = col_int(stmt, 1),
+			name     = col_text(stmt, 2, allocator),
+			x        = col_f64(stmt, 3),
+			y        = col_f64(stmt, 4),
+			position = col_int(stmt, 5),
+			rev      = col_int(stmt, 6),
+			next_id  = int(col_int(stmt, 7)),
+			kind     = col_text(stmt, 8, allocator),
+			parent   = col_int(stmt, 9),
+		}
+		append(&frames, frame)
 	}
 
-	return out
+	return frames
 }
 
 frame_html :: proc(id: i64, allocator := context.allocator) -> (string, bool) {
@@ -52,10 +49,14 @@ frame_html :: proc(id: i64, allocator := context.allocator) -> (string, bool) {
 		FROM frames
 		WHERE id = ?`
 
-	s := prepare(query, id)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return "", false
-	return col_text(s, 0, allocator), true
+	stmt := prepare(query, id)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return "", false
+	}
+
+	return col_text(stmt, 0, allocator), true
 }
 
 Frame_Stored :: struct {
@@ -71,30 +72,39 @@ frame_stored :: proc(id: i64, allocator := context.allocator) -> (Frame_Stored, 
 		FROM frames
 		WHERE id = ?`
 
-	s := prepare(query, id)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return {}, false
-	return Frame_Stored {
-			html = col_text(s, 0, allocator),
-			next_id = int(col_int(s, 1)),
-			rev = col_int(s, 2),
-			name = col_text(s, 3, allocator),
-		},
-		true
+	stmt := prepare(query, id)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return {}, false
+	}
+
+	stored := Frame_Stored {
+		html    = col_text(stmt, 0, allocator),
+		next_id = int(col_int(stmt, 1)),
+		rev     = col_int(stmt, 2),
+		name    = col_text(stmt, 3, allocator),
+	}
+
+	return stored, true
 }
 
-frame_head :: proc(id: i64, n: int, allocator := context.allocator) -> string {
-	b: ^Blob_Handle
-	if sqlite3_blob_open(conn, "main", "frames", "html", id, 0, &b) != SQLITE_OK {
-		sqlite3_blob_close(b)
+frame_head :: proc(id: i64, max_bytes: int, allocator := context.allocator) -> string {
+	html_blob: ^Blob_Handle
+	if sqlite3_blob_open(conn, "main", "frames", "html", id, 0, &html_blob) != SQLITE_OK {
+		sqlite3_blob_close(html_blob)
 		return ""
 	}
-	defer sqlite3_blob_close(b)
+	defer sqlite3_blob_close(html_blob)
 
-	size := min(n, int(sqlite3_blob_bytes(b)))
-	out := make([]u8, size, allocator)
-	if sqlite3_blob_read(b, raw_data(out), c.int(size), 0) != SQLITE_OK do return ""
-	return string(out)
+	html_size := int(sqlite3_blob_bytes(html_blob))
+	size := min(max_bytes, html_size)
+	head := make([]u8, size, allocator)
+	if sqlite3_blob_read(html_blob, raw_data(head), c.int(size), 0) != SQLITE_OK {
+		return ""
+	}
+
+	return string(head)
 }
 
 frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
@@ -104,10 +114,14 @@ frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
 		JOIN pages g ON g.id = f.page
 		WHERE f.id = ?`
 
-	s := prepare(query, id)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return
-	return col_int(s, 0), col_int(s, 1), true
+	stmt := prepare(query, id)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return 0, 0, false
+	}
+
+	return col_int(stmt, 0), col_int(stmt, 1), true
 }
 
 insert_frame :: proc(page: i64, name: string, x, y: f64, kind := "design", parent: i64 = 0) -> Frame {
@@ -117,24 +131,30 @@ insert_frame :: proc(page: i64, name: string, x, y: f64, kind := "design", paren
 		RETURNING id, position`
 
 	rev := next_rev()
-	s := prepare(query, page, name, x, y, page, now_unix(), rev, kind, parent)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return {}
-	return {
-		id = col_int(s, 0),
-		page = page,
-		name = name,
-		x = x,
-		y = y,
-		position = col_int(s, 1),
-		rev = rev,
-		next_id = 1,
-		kind = kind,
-		parent = parent,
+	stmt := prepare(query, page, name, x, y, page, now_unix(), rev, kind, parent)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return {}
 	}
+
+	frame := Frame {
+		id       = col_int(stmt, 0),
+		page     = page,
+		name     = name,
+		x        = x,
+		y        = y,
+		position = col_int(stmt, 1),
+		rev      = rev,
+		next_id  = 1,
+		kind     = kind,
+		parent   = parent,
+	}
+
+	return frame
 }
 
-write_frame :: proc(f: Frame, html: string) -> i64 {
+write_frame :: proc(frame: Frame, html: string) -> i64 {
 	same :: `
 		SELECT rev
 		FROM frames
@@ -147,11 +167,30 @@ write_frame :: proc(f: Frame, html: string) -> i64 {
 			position = excluded.position, html = excluded.html, next_id = excluded.next_id,
 			updated_at = excluded.updated_at, rev = excluded.rev, kind = excluded.kind,
 			parent = excluded.parent`
-	kind := f.kind != "" ? f.kind : "design"
-	rev, kept := one_int(same, f.id, html, f.name, f.next_id, kind, f.parent)
-	if !kept do rev = next_rev()
 
-	exec(upsert, f.id, f.page, f.name, f.x, f.y, f.position, html, f.next_id, now_unix(), rev, kind, f.parent)
+	kind := "design"
+	if frame.kind != "" {
+		kind = frame.kind
+	}
+
+	rev := one_int(same, frame.id, html, frame.name, frame.next_id, kind, frame.parent) or_else next_rev()
+
+	exec(
+		upsert,
+		frame.id,
+		frame.page,
+		frame.name,
+		frame.x,
+		frame.y,
+		frame.position,
+		html,
+		frame.next_id,
+		now_unix(),
+		rev,
+		kind,
+		frame.parent,
+	)
+
 	return rev
 }
 
@@ -188,25 +227,23 @@ find_frames :: proc(allocator := context.allocator) -> [dynamic]Frame_Find {
 		JOIN projects p ON p.id = g.project
 		ORDER BY p.updated_at DESC, g.position, f.position, f.id`
 
-	out := make([dynamic]Frame_Find, allocator)
-	s := prepare(query)
-	defer sqlite3_finalize(s)
+	found := make([dynamic]Frame_Find, allocator)
+	stmt := prepare(query)
+	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(
-			&out,
-			Frame_Find {
-				frame = col_int(s, 0),
-				name = col_text(s, 1, allocator),
-				page = col_int(s, 2),
-				page_name = col_text(s, 3, allocator),
-				project = col_int(s, 4),
-				project_name = col_text(s, 5, allocator),
-				edited = col_int(s, 6),
-				pages = int(col_int(s, 7)),
-			},
-		)
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		frame_found := Frame_Find {
+			frame        = col_int(stmt, 0),
+			name         = col_text(stmt, 1, allocator),
+			page         = col_int(stmt, 2),
+			page_name    = col_text(stmt, 3, allocator),
+			project      = col_int(stmt, 4),
+			project_name = col_text(stmt, 5, allocator),
+			edited       = col_int(stmt, 6),
+			pages        = int(col_int(stmt, 7)),
+		}
+		append(&found, frame_found)
 	}
 
-	return out
+	return found
 }

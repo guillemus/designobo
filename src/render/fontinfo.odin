@@ -14,41 +14,65 @@ Font_Info :: struct {
 FT_STYLE_FLAG_ITALIC :: 1
 FT_STYLE_FLAG_BOLD :: 2
 
-font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (info: Font_Info, ok: bool) {
-	if len(bytes) < 12 do return
+font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (Font_Info, bool) {
+	SFNT_HEADER_SIZE :: 12
+	FT_FIXED_ONE :: 65536
 
-	lib: FT_Library
-	if FT_Init_FreeType(&lib) != 0 do return
-	defer FT_Done_FreeType(lib)
+	info: Font_Info
+	if len(bytes) < SFNT_HEADER_SIZE {
+		return info, false
+	}
+
+	library: FT_Library
+	if FT_Init_FreeType(&library) != 0 {
+		return info, false
+	}
+	defer FT_Done_FreeType(library)
 
 	face: FT_Face
-	if FT_New_Memory_Face(lib, raw_data(bytes), c.long(len(bytes)), 0, &face) != 0 do return
+	if FT_New_Memory_Face(library, raw_data(bytes), c.long(len(bytes)), 0, &face) != 0 {
+		return info, false
+	}
 	defer FT_Done_Face(face)
 
-	if face.family_name == nil || face.units_per_em == 0 do return
-	info.family = strings.clone(strings.trim_space(string(face.family_name)), allocator)
-	if info.family == "" do return
-	info.italic = face.style_flags & FT_STYLE_FLAG_ITALIC != 0
-	info.weight = face.style_flags & FT_STYLE_FLAG_BOLD != 0 ? 700 : 400
+	if face.family_name == nil || face.units_per_em == 0 {
+		return info, false
+	}
 
-	os2: [6]u8
-	n := c.ulong(len(os2))
-	if FT_Load_Sfnt_Table(face, c.ulong(hb_tag("OS/2")), 0, raw_data(os2[:]), &n) == 0 && n >= 6 {
-		if w := int(os2[4]) << 8 | int(os2[5]); w >= 1 && w <= 1000 do info.weight = w
+	family := strings.trim_space(string(face.family_name))
+	info.family = strings.clone(family, allocator)
+	if info.family == "" {
+		return info, false
+	}
+
+	info.italic = face.style_flags & FT_STYLE_FLAG_ITALIC != 0
+	info.weight = 400
+	if face.style_flags & FT_STYLE_FLAG_BOLD != 0 {
+		info.weight = 700
+	}
+
+	os2_head: [6]u8
+	os2_read_size := c.ulong(len(os2_head))
+	os2_status := FT_Load_Sfnt_Table(face, c.ulong(hb_tag("OS/2")), 0, raw_data(os2_head[:]), &os2_read_size)
+	if os2_status == 0 && os2_read_size >= 6 {
+		weight_class := int(os2_head[4]) << 8 | int(os2_head[5])
+		if weight_class >= 1 && weight_class <= 1000 {
+			info.weight = weight_class
+		}
 	}
 
 	if face.face_flags & FT_FACE_FLAG_MULTIPLE_MASTERS != 0 {
-		mm: ^FT_MM_Var
-		if FT_Get_MM_Var(face, &mm) == 0 {
-			for i in 0 ..< int(mm.num_axis) {
-				axis := &mm.axis[i]
+		variation: ^FT_MM_Var
+		if FT_Get_MM_Var(face, &variation) == 0 {
+			for i in 0 ..< int(variation.num_axis) {
+				axis := &variation.axis[i]
 				if axis.tag == c.ulong(hb_tag("wght")) {
 					info.variable = true
-					info.wght = {f32(axis.minimum) / 65536, f32(axis.maximum) / 65536}
-					info.weight = int(f32(axis.def) / 65536)
+					info.wght = {f32(axis.minimum) / FT_FIXED_ONE, f32(axis.maximum) / FT_FIXED_ONE}
+					info.weight = int(f32(axis.def) / FT_FIXED_ONE)
 				}
 			}
-			FT_Done_MM_Var(lib, mm)
+			FT_Done_MM_Var(library, variation)
 		}
 	}
 

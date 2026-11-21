@@ -1,0 +1,112 @@
+# Domain
+
+Designobo is a native design app. People and their own AI agents design screens on an infinite canvas.
+Agents work through the `designobo` CLI, which writes to the same SQLite database the app watches.
+
+## Language
+
+**Project**:
+One design effort: its pages, frames and arrows. Listed on the dashboard, can be a favorite.
+_Avoid_: Workspace, file
+
+**Page**:
+A named, ordered part of a project. Each page is its own canvas, with its own camera. A project
+remembers the page it was last open on.
+_Avoid_: Board (for the page itself), sheet
+
+**Frame**:
+Anything placed on a page, stored as one row in `frames`. Its **kind** says what it is: a design or
+one of the board kinds. A frame can have a **parent** frame it belongs to and moves with.
+_Avoid_: Screen, artboard, card
+
+**Design**:
+A frame of kind `design`: one screen of UI, stored as HTML. The HTML is the truth; every edit
+rewrites it and reparses it.
+_Avoid_: Mockup, screen
+
+**Layer**:
+One element inside a design: a box, rect, text, image, SVG or instance. Addressed as
+`FRAME-N`, like `412-5`. In code it's a `design.Node`.
+_Avoid_: Element, node (outside code)
+
+**Component**:
+Every design is a component. Another design places it by its name in PascalCase, like
+`<NavRow/>`. `data-prop` marks what an instance can change, `data-slot` where it takes children.
+_Avoid_: Symbol, widget
+
+**Instance**:
+A layer that places a component. **Expanding** a design replaces each instance with the
+component's layers, for drawing only; expanded designs are never stored.
+_Avoid_: Copy, reference
+
+**Board**:
+A page laid out to show screens to someone: designs plus notes, sections and arrows. The agent
+builds it with the CLI; the app shows it in board mode.
+_Avoid_: Presentation, deck
+
+**Board kinds**:
+Frames that aren't designs and only explain them:
+- **note**: free text on the page.
+- **caption**: a note whose parent is a frame.
+- **section**: a titled panel behind a group of frames. Sections don't nest.
+- **title**: the page's one big heading.
+- **marker**: a small pill on a flow step, like START.
+- **pointer**: a note pointing at one layer of a frame.
+- **disc**: a numbered finding on a frame, redrawn on every review.
+
+**Arrow**:
+A connector between two frames, or from a layer in one, on the same page. Has a label, color,
+dash and heads. Outlives a deleted frame for undo, but draws only while both ends exist.
+_Avoid_: Link, connector
+
+**Mirror**:
+A design that shows part of another frame, cropped and scaled, and follows its changes. Made with
+`new-view`.
+_Avoid_: View
+
+**Canvas**:
+The infinite plane of the open page, between the panels. Pan, zoom, drag, select, draw.
+_Avoid_: Board, workspace
+
+**Camera**:
+Where the canvas looks: `x`, `y` and `zoom`. Saved per page.
+_Avoid_: Viewport
+
+**Panels**:
+The chrome around the canvas: the left panel (pages and layers) and the **inspector** on the right,
+which edits the selected layers.
+_Avoid_: Sidebar (for the left panel)
+
+**Dashboard**:
+The home screen: favorites and project tiles. Each tile shows the project's **cover**, a frame
+the user picked, or the first frame.
+_Avoid_: Home, board
+
+**Agent**:
+The user's own AI tool, driving Designobo through the CLI. Its writes aren't undoable in the app;
+an in-app edit that clashes with one is rolled back.
+_Avoid_: Bot, assistant
+
+**Rev**:
+A database-wide counter stamped on a frame each time it changes. The app redraws only frames whose
+rev moved.
+_Avoid_: Version
+
+## Code words
+
+**Tick**:
+One pass of the app's main loop: read input, build the UI, draw. The `ui` package rebuilds its
+whole tree every tick.
+_Avoid_: Frame (that's a frame on the canvas)
+
+**Element**, **UI node**:
+In `src/ui`, an `Element` is what a caller asks for, like a `<div>` with styles. A `ui.Node` is the
+element plus what the UI adds: tree links, id and computed layout.
+
+**Index** and **id**:
+An index (`_idx`) is a position in an array, valid only this tick. An id is stable across ticks.
+
+**Drawn frame**:
+A frame already laid out and encoded for the renderer, cached in `<database>.views`. A **card** is
+its box and fill, enough to place a frame before it's loaded.
+_Avoid_: View

@@ -18,27 +18,27 @@ TAG_CHARS :: 16 // a target's name label is cut after this many characters
 MAX_DEPTH :: 64
 
 Node_Drag :: struct {
-	active:  bool,
-	root:    [dynamic]u8, // the frame's root id
-	orig:    [dynamic]Node, // the frame's nodes when the drag began
-	scratch: [dynamic]Node,
-	moved:   [dynamic]int, // the outermost dragged nodes in orig, in document order
-	origins: [dynamic][2]f32, // their box corners in orig, frame units
-	free:    bool, // all absolutely positioned: they move by the offset
-	target:  [dynamic]u8, // the box they drop into; empty when nowhere
-	index:   int, // among its children, counted without the dragged ones
-	applied: bool, // the frame is laid out with target and index
-	dx, dy:  f64, // the pointer's offset since the press, world units
+	active:   bool,
+	root:     [dynamic]u8, // the frame's root id
+	original: [dynamic]Node, // the frame's nodes when the drag began
+	scratch:  [dynamic]Node,
+	moved:    [dynamic]int, // the outermost dragged nodes in original, in document order
+	origins:  [dynamic][2]f32, // their box corners in original, frame units
+	free:     bool, // all absolutely positioned: they move by the offset
+	target:   [dynamic]u8, // the box they drop into; empty when nowhere
+	index:    int, // among its children, counted without the dragged ones
+	applied:  bool, // the frame is laid out with target and index
+	dx, dy:   f64, // the pointer's offset since the press, world units
 }
 
 node_drag_init :: proc() {
-	d := &st.ed.drag
-	d.root = make([dynamic]u8, 0, 32, st.alloc)
-	d.orig = make([dynamic]Node, 0, 64, st.alloc)
-	d.scratch = make([dynamic]Node, 0, 64, st.alloc)
-	d.moved = make([dynamic]int, 0, 8, st.alloc)
-	d.origins = make([dynamic][2]f32, 0, 8, st.alloc)
-	d.target = make([dynamic]u8, 0, 32, st.alloc)
+	drag := &state.editor.drag
+	drag.root = make([dynamic]u8, 0, 32, state.allocator)
+	drag.original = make([dynamic]Node, 0, 64, state.allocator)
+	drag.scratch = make([dynamic]Node, 0, 64, state.allocator)
+	drag.moved = make([dynamic]int, 0, 8, state.allocator)
+	drag.origins = make([dynamic][2]f32, 0, 8, state.allocator)
+	drag.target = make([dynamic]u8, 0, 32, state.allocator)
 }
 
 Drop :: enum u8 {
@@ -51,72 +51,80 @@ Drop :: enum u8 {
 // freely; others are lifted out of the layout, which flows as if they were in the box they would
 // drop into, starting with their parent.
 node_drag_begin :: proc(ids: string) -> bool {
-	d := &st.ed.drag
-	d.active, d.applied = false, false
-	clear(&d.moved)
-	clear(&d.origins)
-	clear(&d.target)
+	drag := &state.editor.drag
+	drag.active = false
+	drag.applied = false
+	clear(&drag.moved)
+	clear(&drag.origins)
+	clear(&drag.target)
 
 	layout_dirty_frames()
-	ai := -1
+	frame_idx := -1
 	list := ids
 
 	for id in strings.split_lines_iterator(&list) {
 		ref, ok := node_ref(id)
-		if !ok || ref.node == 0 || (ai >= 0 && int(ref.frame) != ai) {
+		in_other_frame := frame_idx >= 0 && int(ref.frame) != frame_idx
+		if !ok || ref.node == 0 || in_other_frame {
 			return false
 		}
-		ai = int(ref.frame)
-		append(&d.moved, int(ref.node))
+
+		frame_idx = int(ref.frame)
+		append(&drag.moved, int(ref.node))
 	}
 
-	if ai < 0 {
+	if frame_idx < 0 {
 		return false
 	}
 
-	fr := &st.frames[ai]
-	slice.sort(d.moved[:])
+	frame := &state.frames[frame_idx]
+	slice.sort(drag.moved[:])
 	kept := 0
 
-	for i in d.moved {
-		if kept > 0 && i < int(fr.nodes[d.moved[kept - 1]].end) {
-			continue
+	for node_idx in drag.moved {
+		if kept > 0 {
+			last_kept := drag.moved[kept - 1]
+			if node_idx < int(frame.nodes[last_kept].end) {
+				continue
+			}
 		}
-		d.moved[kept] = i
+
+		drag.moved[kept] = node_idx
 		kept += 1
 	}
-	resize(&d.moved, kept)
+	resize(&drag.moved, kept)
 
-	d.free = true
-	for i in d.moved {
-		n := &fr.nodes[i]
-		d.free = d.free && n.absolute
-		append(&d.origins, [2]f32{n.box.x, n.box.y})
+	drag.free = true
+	for node_idx in drag.moved {
+		node := &frame.nodes[node_idx]
+		drag.free = drag.free && node.absolute
+		append(&drag.origins, [2]f32{node.box.x, node.box.y})
 	}
 
-	clear(&d.root)
-	append(&d.root, frame_id(fr))
-	clear(&d.orig)
-	append(&d.orig, ..fr.nodes[:])
+	clear(&drag.root)
+	append(&drag.root, frame_id(frame))
+	clear(&drag.original)
+	append(&drag.original, ..frame.nodes[:])
 
-	first := &fr.nodes[d.moved[0]]
-	append(&d.target, str_get(fr, fr.nodes[first.parent].id))
+	first_moved := &frame.nodes[drag.moved[0]]
+	first_parent := &frame.nodes[first_moved.parent]
+	append(&drag.target, str_get(frame, first_parent.id))
 
-	d.index = 0
-	for c := int(first.parent) + 1; c < d.moved[0]; c = int(fr.nodes[c].end) {
-		if !slice.contains(d.moved[:], c) {
-			d.index += 1
+	drag.index = 0
+	for sibling := int(first_moved.parent) + 1; sibling < drag.moved[0]; sibling = int(frame.nodes[sibling].end) {
+		if !slice.contains(drag.moved[:], sibling) {
+			drag.index += 1
 		}
 	}
 
-	if !d.free {
-		for i in d.moved {
-			fr.nodes[i].lifted = true
+	if !drag.free {
+		for node_idx in drag.moved {
+			frame.nodes[node_idx].lifted = true
 		}
 	}
 
-	d.active = true
-	fr.edits += 1
+	drag.active = true
+	frame.edits += 1
 	scene_moved()
 	return true
 }
@@ -127,225 +135,257 @@ node_drag_begin :: proc(ids: string) -> bool {
 // between the box and its parent, and near a box's edge they go beside it. Off the frame they go
 // back to where they were.
 node_drag_update :: proc(sx, sy, dx, dy: f64) {
-	d := &st.ed.drag
-	if !d.active {
+	drag := &state.editor.drag
+	if !drag.active {
 		return
 	}
 
-	d.dx, d.dy = dx, dy
-	ai := frame_slot(string(d.root[:]))
-	if ai < 0 {
-		d.active = false
+	drag.dx = dx
+	drag.dy = dy
+	frame_idx := frame_slot(string(drag.root[:]))
+	if frame_idx < 0 {
+		drag.active = false
 		return
 	}
 
-	fr := &st.frames[ai]
-	fr.edits += 1
+	frame := &state.frames[frame_idx]
+	frame.edits += 1
 	scene_moved()
 
-	if d.free {
-		copy(fr.nodes[:], d.orig[:])
-		for i in d.moved {
-			offset_node(&fr.nodes[i], f32(dx), f32(dy))
+	if drag.free {
+		copy(frame.nodes[:], drag.original[:])
+		for node_idx in drag.moved {
+			offset_node(&frame.nodes[node_idx], f32(dx), f32(dy))
 		}
-		fr.dirty = true
+		frame.dirty = true
 		return
 	}
 
 	layout_dirty_frames()
-	px := f32(st.cam.x + sx / st.cam.zoom - fr.x)
-	py := f32(st.cam.y + sy / st.cam.zoom - fr.y)
-	if !rect_contains(fr.nodes[0].box, px, py) {
-		drop_at(ai, "", 0)
+	point_x := f32(state.camera.x + sx / state.camera.zoom - frame.x)
+	point_y := f32(state.camera.y + sy / state.camera.zoom - frame.y)
+	if !rect_contains(frame.nodes[0].box, point_x, point_y) {
+		drop_at(frame_idx, "", 0)
 		return
 	}
 
 	chain: [MAX_DEPTH]int
-	depth := containers_at(fr, px, py, chain[:])
-	deepest := depth > 0 ? chain[depth - 1] : -1
-
-	t := -1
-	if ref, ok := node_ref(string(d.target[:])); ok && int(ref.frame) == ai && container(fr, int(ref.node)) {
-		t = int(ref.node)
+	depth := containers_at(frame, point_x, point_y, chain[:])
+	deepest := -1
+	if depth > 0 {
+		deepest = chain[depth - 1]
 	}
 
-	margin := f32(LEAVE_PX / st.cam.zoom)
-	near := t >= 0 && rect_contains(rect_expand(paint_box(&fr.nodes[t]), margin), px, py)
-
-	if !near || (deepest > t && deepest < int(fr.nodes[t].end)) {
-		t = deepest
+	target_idx := -1
+	target_ref, target_ok := node_ref(string(drag.target[:]))
+	if target_ok && int(target_ref.frame) == frame_idx && container(frame, int(target_ref.node)) {
+		target_idx = int(target_ref.node)
 	}
 
-	if t < 0 {
-		drop_at(ai, "", 0)
+	margin := f32(LEAVE_PX / state.camera.zoom)
+	near := false
+	if target_idx >= 0 {
+		target_area := rect_expand(paint_box(&frame.nodes[target_idx]), margin)
+		near = rect_contains(target_area, point_x, point_y)
+	}
+
+	deepest_inside_target := near && deepest > target_idx && deepest < int(frame.nodes[target_idx].end)
+	if !near || deepest_inside_target {
+		target_idx = deepest
+	}
+
+	if target_idx < 0 {
+		drop_at(frame_idx, "", 0)
 		return
 	}
 
 	// Near a box's leading or trailing edge the layers go beside it, so rows that are boxes
 	// themselves (a sidebar item) can be reordered instead of only nested into.
-	if p := int(fr.nodes[t].parent); t > 0 && !fr.nodes[t].absolute && container(fr, p) {
-		b := fr.nodes[t].box
-		lo, size, at := b.y, b.h, py
-		if fr.nodes[p].layout == .Row || fr.nodes[p].layout == .Grid {
-			lo, size, at = b.x, b.w, px
+	target_node := &frame.nodes[target_idx]
+	parent_idx := int(target_node.parent)
+	if target_idx > 0 && !target_node.absolute && container(frame, parent_idx) {
+		target_box := target_node.box
+		edge_start := target_box.y
+		edge_size := target_box.h
+		along := point_y
+
+		parent_layout := frame.nodes[parent_idx].layout
+		if parent_layout == .Row || parent_layout == .Grid {
+			edge_start = target_box.x
+			edge_size = target_box.w
+			along = point_x
 		}
 
-		zone := min(size * EDGE_SHARE, f32(EDGE_PX / st.cam.zoom))
+		zone := min(edge_size * EDGE_SHARE, f32(EDGE_PX / state.camera.zoom))
 
-		if at < lo + zone || at > lo + size - zone {
-			t = p
+		if along < edge_start + zone || along > edge_start + edge_size - zone {
+			target_idx = parent_idx
 		}
 	}
 
-	c := &fr.nodes[t]
-	row := c.layout == .Row || c.layout == .Grid
-	index, pos := 0, 0
-	for k := t + 1; k < int(c.end); k = int(fr.nodes[k].end) {
-		child := &fr.nodes[k]
+	container_node := &frame.nodes[target_idx]
+	is_row := container_node.layout == .Row || container_node.layout == .Grid
+	wraps := container_node.wrap || container_node.layout == .Grid
+	drop_index := 0
+	position := 0
+	for child_idx := target_idx + 1; child_idx < int(container_node.end); child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
 		if child.lifted {
 			continue
 		}
 
-		pos += 1
+		position += 1
 		if child.absolute {
 			continue
 		}
 
-		b := child.box
+		child_box := child.box
 		ahead: bool
 		switch {
-		case row && (c.wrap || c.layout == .Grid):
-			ahead = b.y + b.h <= py || (b.y <= py && b.x + b.w * 0.5 < px)
-		case row:
-			ahead = b.x + b.w * 0.5 < px
+		case is_row && wraps:
+			above := child_box.y + child_box.h <= point_y
+			left_on_same_line := child_box.y <= point_y && child_box.x + child_box.w * 0.5 < point_x
+			ahead = above || left_on_same_line
+		case is_row:
+			ahead = child_box.x + child_box.w * 0.5 < point_x
 		case:
-			ahead = b.y + b.h * 0.5 < py
+			ahead = child_box.y + child_box.h * 0.5 < point_y
 		}
 
 		if ahead {
-			index = pos
+			drop_index = position
 		}
 	}
 
-	drop_at(ai, str_get(fr, c.id), index)
+	container_id := str_get(frame, container_node.id)
+	drop_at(frame_idx, container_id, drop_index)
 }
 
 // Lays the frame out from its nodes at the press with the lifted layers moved into box `target`
 // at index, or where they were when there is none.
-drop_at :: proc(ai: int, target: string, index: int) {
-	d := &st.ed.drag
-	if d.applied && string(d.target[:]) == target && d.index == index {
+drop_at :: proc(frame_idx: int, target: string, index: int) {
+	drag := &state.editor.drag
+	if drag.applied && string(drag.target[:]) == target && drag.index == index {
 		return
 	}
 
-	clear(&d.target)
-	append(&d.target, target)
-	d.index = index
-	d.applied = true
+	clear(&drag.target)
+	append(&drag.target, target)
+	drag.index = index
+	drag.applied = true
 
-	fr := &st.frames[ai]
-	copy(fr.nodes[:], d.orig[:])
-	for i in d.moved {
-		fr.nodes[i].lifted = true
+	frame := &state.frames[frame_idx]
+	copy(frame.nodes[:], drag.original[:])
+	for node_idx in drag.moved {
+		frame.nodes[node_idx].lifted = true
 	}
 
-	at := -1
+	target_idx := -1
 	if target != "" {
-		for &n, i in fr.nodes {
-			if str_get(fr, n.id) == target {
-				at = i
+		for &node, i in frame.nodes {
+			if str_get(frame, node.id) == target {
+				target_idx = i
 				break
 			}
 		}
 	}
 
-	if at >= 0 {
-		clear(&d.scratch)
-		emit_tree(fr, &d.scratch, 0, at, index)
-		copy(fr.nodes[:], d.scratch[:])
+	if target_idx >= 0 {
+		clear(&drag.scratch)
+		emit_tree(frame, &drag.scratch, 0, target_idx, index)
+		copy(frame.nodes[:], drag.scratch[:])
 	}
 
-	reindex_nodes(ai)
-	fr.dirty = true
+	reindex_nodes(frame_idx)
+	frame.dirty = true
 	scene_changed()
 }
 
-// Appends node i's subtree in pre-order without the lifted layers, which go among target's
+// Appends the subtree of node_idx in pre-order without the lifted layers, which go among target's
 // children at index.
-emit_tree :: proc(fr: ^Frame, out: ^[dynamic]Node, i, target, index: int) {
-	at := len(out)
-	append(out, fr.nodes[i])
-	placed := i != target
-	pos := 0
+emit_tree :: proc(frame: ^Frame, out: ^[dynamic]Node, node_idx, target, index: int) {
+	out_idx := len(out)
+	append(out, frame.nodes[node_idx])
+	placed := node_idx != target
+	position := 0
 
-	for c := i + 1; c < int(fr.nodes[i].end); c = int(fr.nodes[c].end) {
-		if fr.nodes[c].lifted {
+	for child_idx := node_idx + 1;
+	    child_idx < int(frame.nodes[node_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		if frame.nodes[child_idx].lifted {
 			continue
 		}
 
-		if !placed && pos == index {
-			for m in st.ed.drag.moved {
-				emit_tree(fr, out, m, -1, 0)
+		if !placed && position == index {
+			for moved_idx in state.editor.drag.moved {
+				emit_tree(frame, out, moved_idx, -1, 0)
 			}
 			placed = true
 		}
 
-		emit_tree(fr, out, c, target, index)
-		pos += 1
+		emit_tree(frame, out, child_idx, target, index)
+		position += 1
 	}
 
 	if !placed {
-		for m in st.ed.drag.moved {
-			emit_tree(fr, out, m, -1, 0)
+		for moved_idx in state.editor.drag.moved {
+			emit_tree(frame, out, moved_idx, -1, 0)
 		}
 	}
 
-	out[at].end = u32(len(out))
+	out[out_idx].end = u32(len(out))
 }
 
 // Points the index at the frame's nodes after they were reordered in place.
-reindex_nodes :: proc(ai: int) {
-	fr := &st.frames[ai]
-	for &n, i in fr.nodes {
-		if r, ok := node_ref_ptr(str_get(fr, n.id)); ok && r.frame == u32(ai) {
-			r.node = u32(i)
+reindex_nodes :: proc(frame_idx: int) {
+	frame := &state.frames[frame_idx]
+	for &node, i in frame.nodes {
+		ref, ok := node_ref_ptr(str_get(frame, node.id))
+		if ok && ref.frame == u32(frame_idx) {
+			ref.node = u32(i)
 		}
 	}
 }
 
 // A box the dragged layers can go into: a row or column, not dragged, and not an instance,
 // whose layers come from its component.
-container :: proc(fr: ^Frame, i: int) -> bool {
-	n := &fr.nodes[i]
-	if n.kind != .Box || n.layout == .None || n.lifted {
+container :: proc(frame: ^Frame, node_idx: int) -> bool {
+	node := &frame.nodes[node_idx]
+	if node.kind != .Box || node.layout == .None || node.lifted {
 		return false
 	}
 
-	if strings.contains_rune(str_get(fr, n.id), '/') {
+	if strings.contains_rune(str_get(frame, node.id), '/') {
 		return false
 	}
 
-	return int(n.end) == i + 1 || !strings.contains_rune(str_get(fr, fr.nodes[i + 1].id), '/')
+	if int(node.end) == node_idx + 1 {
+		return true
+	}
+
+	first_child := &frame.nodes[node_idx + 1]
+	first_child_id := str_get(frame, first_child.id)
+	return !strings.contains_rune(first_child_id, '/')
 }
 
 // The containers under (px, py) frame units from the outermost, skipping lifted layers. Returns
 // how many.
-containers_at :: proc(fr: ^Frame, px, py: f32, out: []int) -> int {
+containers_at :: proc(frame: ^Frame, px, py: f32, out: []int) -> int {
 	count := 0
-	i := 0
+	node_idx := 0
 
-	for i < len(fr.nodes) && count < len(out) {
-		n := &fr.nodes[i]
-		if n.lifted || !rect_contains(n.bounds, px, py) || n.opacity <= 0.002 {
-			i = int(n.end)
+	for node_idx < len(frame.nodes) && count < len(out) {
+		node := &frame.nodes[node_idx]
+		if node.lifted || !rect_contains(node.bounds, px, py) || node.opacity <= 0.002 {
+			node_idx = int(node.end)
 			continue
 		}
 
-		if node_contains(n, px, py) && container(fr, i) {
-			out[count] = i
+		if node_contains(node, px, py) && container(frame, node_idx) {
+			out[count] = node_idx
 			count += 1
 		}
-		i += 1
+		node_idx += 1
 	}
 
 	return count
@@ -353,70 +393,71 @@ containers_at :: proc(fr: ^Frame, px, py: f32, out: []int) -> int {
 
 // Moves an absolutely positioned node by (dx, dy) along the sides it is anchored to, as the
 // server's offsetNodes does.
-offset_node :: proc(n: ^Node, dx, dy: f32) {
-	if .Left in n.anchors || .Right not_in n.anchors {
-		n.x += dx
+offset_node :: proc(node: ^Node, dx, dy: f32) {
+	if .Left in node.anchors || .Right not_in node.anchors {
+		node.x += dx
 	}
 
-	if .Right in n.anchors {
-		n.right -= dx
+	if .Right in node.anchors {
+		node.right -= dx
 	}
 
-	if .Top in n.anchors || .Bottom not_in n.anchors {
-		n.y += dy
+	if .Top in node.anchors || .Bottom not_in node.anchors {
+		node.y += dy
 	}
-	if .Bottom in n.anchors {
-		n.bottom -= dy
+
+	if .Bottom in node.anchors {
+		node.bottom -= dy
 	}
 }
 
 // Ends the drag. Kept, the frame stays laid out with the drop until the server's document
 // replaces it; otherwise, or when the layers end where they were, it goes back.
-node_drag_end :: proc(keep: bool) -> (drop: Drop, parent: string, index: int) {
-	d := &st.ed.drag
-	if !d.active {
-		return
+node_drag_end :: proc(keep: bool) -> (Drop, string, int) {
+	drag := &state.editor.drag
+	if !drag.active {
+		return .None, "", 0
 	}
 
-	d.active = false
+	drag.active = false
 	scene_changed()
-	ai := frame_slot(string(d.root[:]))
-	if ai < 0 {
-		return
+	frame_idx := frame_slot(string(drag.root[:]))
+	if frame_idx < 0 {
+		return .None, "", 0
 	}
 
-	fr := &st.frames[ai]
-	for &n in fr.nodes {
-		n.lifted = false
+	frame := &state.frames[frame_idx]
+	for &node in frame.nodes {
+		node.lifted = false
 	}
 
 	changed := false
-	for n, i in fr.nodes {
-		if n.id != d.orig[i].id {
+	for node, i in frame.nodes {
+		if node.id != drag.original[i].id {
 			changed = true
 			break
 		}
 	}
 
 	switch {
-	case d.free && keep:
+	case drag.free && keep:
 		return .Offset, "", 0
-	case !d.free && keep && changed && len(d.target) > 0:
-		return .Into, string(d.target[:]), d.index
+	case !drag.free && keep && changed && len(drag.target) > 0:
+		return .Into, string(drag.target[:]), drag.index
 	}
 
-	copy(fr.nodes[:], d.orig[:])
-	reindex_nodes(ai)
-	fr.dirty = true
-	return
+	copy(frame.nodes[:], drag.original[:])
+	reindex_nodes(frame_idx)
+	frame.dirty = true
+	return .None, "", 0
 }
 
-// The frame in slot ai is replaced or reordered by a document: a drag of it has nothing to go
+// The frame in slot frame_idx is replaced or reordered by a document: a drag of it has nothing to go
 // back to.
-node_drag_forget :: proc(ai: int) {
-	d := &st.ed.drag
-	if d.active && (ai < 0 || frame_slot(string(d.root[:])) == ai) {
-		d.active = false
+node_drag_forget :: proc(frame_idx: int) {
+	drag := &state.editor.drag
+	if drag.active && (frame_idx < 0 || frame_slot(string(drag.root[:])) == frame_idx) {
+		drag.active = false
 	}
 }
 
@@ -429,195 +470,212 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 	}
 
 	layout_dirty_frames()
-	fr := &st.frames[ref.frame]
-	n := &fr.nodes[ref.node]
-	parent := fr.nodes[n.parent].box
+	frame := &state.frames[ref.frame]
+	node := &frame.nodes[ref.node]
+	parent_box := frame.nodes[node.parent].box
 
 	if .Left in edges || .Right in edges {
-		n.w, n.w_mode, n.pct_w = f32(max(w, 1)), .Fixed, 0
-		if n.absolute {
-			n.x = f32(x - fr.x) - parent.x
-			n.anchors += {.Left}
+		node.w = f32(max(w, 1))
+		node.w_mode = .Fixed
+		node.percent_w = 0
+		if node.absolute {
+			node.x = f32(x - frame.x) - parent_box.x
+			node.anchors += {.Left}
 		}
 	}
 
 	if .Top in edges || .Bottom in edges {
-		n.h, n.h_mode, n.pct_h = f32(max(h, 1)), .Fixed, 0
-		if n.absolute {
-			n.y = f32(y - fr.y) - parent.y
-			n.anchors += {.Top}
+		node.h = f32(max(h, 1))
+		node.h_mode = .Fixed
+		node.percent_h = 0
+		if node.absolute {
+			node.y = f32(y - frame.y) - parent_box.y
+			node.anchors += {.Top}
 		}
 	}
 
-	fr.dirty = true
+	frame.dirty = true
 	scene_changed()
 	return true
 }
 
 // How far a lifted layer is drawn from its place in the layout, frame units: where it was at the
 // press plus the pointer's offset. Zero for others.
-lift_offset :: proc(fr: ^Frame, i: int) -> [2]f32 {
-	d := &st.ed.drag
-	n := &fr.nodes[i]
+lift_offset :: proc(frame: ^Frame, node_idx: int) -> [2]f32 {
+	drag := &state.editor.drag
+	node := &frame.nodes[node_idx]
 
-	if !n.lifted || !d.active {
+	if !node.lifted || !drag.active {
 		return {}
 	}
 
-	k := 0
-	for j in 0 ..< i {
-		if fr.nodes[j].lifted {
-			k += 1
+	lifted_before := 0
+	for j in 0 ..< node_idx {
+		if frame.nodes[j].lifted {
+			lifted_before += 1
 		}
 	}
 
-	if k >= len(d.origins) {
+	if lifted_before >= len(drag.origins) {
 		return {}
 	}
 
-	o := d.origins[k]
-	return {o.x + f32(d.dx) - n.box.x, o.y + f32(d.dy) - n.box.y}
+	origin := drag.origins[lifted_before]
+	return {origin.x + f32(drag.dx) - node.box.x, origin.y + f32(drag.dy) - node.box.y}
 }
 
 // The dragged layers under the pointer, and the box they drop into outlined with its name; in
 // the frame's own flow, which the frame's outline doesn't tell apart, a line marks their slot.
 // Their selection box follows them (node_span).
 draw_node_drag :: proc() {
-	d := &st.ed.drag
-	if !d.active || d.free {
+	drag := &state.editor.drag
+	if !drag.active || drag.free {
 		return
 	}
 
-	ai := frame_slot(string(d.root[:]))
-	if ai < 0 {
+	frame_idx := frame_slot(string(drag.root[:]))
+	if frame_idx < 0 {
 		return
 	}
 
-	fr := &st.frames[ai]
-	px := st.dpr
-	t := frame_xform(fr)
+	frame := &state.frames[frame_idx]
+	pixel_ratio := state.pixel_ratio
+	frame_transform := frame_xform(frame)
 
-	if ref, ok := node_ref(string(d.target[:])); ok && int(ref.frame) == ai {
-		n := &fr.nodes[ref.node]
-		box := xform_rect(t, paint_box(n))
-		stroke_rect(box, px, SELECT_COLOR, n.radius * t.scale)
-		if ref.node != 0 {
-			draw_tag(layer_name(fr, n), box.x, box.y - 4 * px, SELECT_COLOR)
+	target_ref, target_ok := node_ref(string(drag.target[:]))
+	if target_ok && int(target_ref.frame) == frame_idx {
+		target_node := &frame.nodes[target_ref.node]
+		box := xform_rect(frame_transform, paint_box(target_node))
+		stroke_rect(box, pixel_ratio, SELECT_COLOR, target_node.radius * frame_transform.scale)
+		if target_ref.node != 0 {
+			draw_tag(layer_name(frame, target_node), box.x, box.y - 4 * pixel_ratio, SELECT_COLOR)
 		} else {
-			for &slot in fr.nodes {
+			for &slot in frame.nodes {
 				if !slot.lifted {
 					continue
 				}
 
 				inner := Rect {
-					n.box.x + n.padding[3],
-					n.box.y + n.padding[0],
-					n.box.w - n.padding[1] - n.padding[3],
-					n.box.h - n.padding[0] - n.padding[2],
+					target_node.box.x + target_node.padding[3],
+					target_node.box.y + target_node.padding[0],
+					target_node.box.w - target_node.padding[1] - target_node.padding[3],
+					target_node.box.h - target_node.padding[0] - target_node.padding[2],
 				}
 
 				line := Rect{inner.x, slot.box.y + slot.box.h * 0.5, inner.w, 0}
-				if n.layout == .Row || n.layout == .Grid {
+				if target_node.layout == .Row || target_node.layout == .Grid {
 					line = {slot.box.x + slot.box.w * 0.5, inner.y, 0, inner.h}
 				}
 
-				r := xform_rect(t, line)
-				fill_rect(
-					{r.x - (r.w == 0 ? px : 0), r.y - (r.h == 0 ? px : 0), max(r.w, 2 * px), max(r.h, 2 * px)},
-					SELECT_COLOR,
-				)
+				line_on_screen := xform_rect(frame_transform, line)
+				marker_x := line_on_screen.x
+				if line_on_screen.w == 0 {
+					marker_x -= pixel_ratio
+				}
+
+				marker_y := line_on_screen.y
+				if line_on_screen.h == 0 {
+					marker_y -= pixel_ratio
+				}
+
+				marker := Rect {
+					marker_x,
+					marker_y,
+					max(line_on_screen.w, 2 * pixel_ratio),
+					max(line_on_screen.h, 2 * pixel_ratio),
+				}
+				fill_rect(marker, SELECT_COLOR)
 				break
 			}
 		}
 	}
 
-	view := Rect{0, 0, st.css_w * st.dpr, st.css_h * st.dpr}
-	for i := 0; i < len(fr.nodes); {
-		n := &fr.nodes[i]
-		if !n.lifted {
-			i += 1
+	view := Rect{0, 0, state.css_w * state.pixel_ratio, state.css_h * state.pixel_ratio}
+	for node_idx := 0; node_idx < len(frame.nodes); {
+		node := &frame.nodes[node_idx]
+		if !node.lifted {
+			node_idx += 1
 			continue
 		}
 
-		o := lift_offset(fr, i)
-		lift := t
-		lift.ox += o.x * t.scale
-		lift.oy += o.y * t.scale
-		draw_frame(fr, lift, view, i, int(n.end))
-		i = int(n.end)
+		offset := lift_offset(frame, node_idx)
+		lifted_transform := frame_transform
+		lifted_transform.offset_x += offset.x * frame_transform.scale
+		lifted_transform.offset_y += offset.y * frame_transform.scale
+		draw_frame(frame, lifted_transform, view, node_idx, int(node.end))
+		node_idx = int(node.end)
 	}
 }
 
 // A short left-to-right text with its baseline at (x, y) device px, cut to TAG_CHARS characters.
 draw_tag :: proc(text: string, x, y: f32, color: Color) {
-	if !font_drawable(st.ui_font) {
+	if !font_drawable(state.ui_font) {
 		return
 	}
 
 	text := text
-	buf: [TAG_CHARS * 4 + 3]u8
+	buffer: [TAG_CHARS * 4 + 3]u8
 	chars := 0
 
-	for _, at in text {
+	for _, byte_idx in text {
 		if chars == TAG_CHARS {
-			n := copy(buf[:], text[:at])
-			n += copy(buf[n:], "…")
-			text = string(buf[:n])
+			length := copy(buffer[:], text[:byte_idx])
+			length += copy(buffer[length:], "…")
+			text = string(buffer[:length])
 			break
 		}
 		chars += 1
 	}
 
-	px := LABEL_PX * st.dpr
-	cur := Clip_Frame {
+	font_px := LABEL_PX * state.pixel_ratio
+	clip_frame := Clip_Frame {
 		clip    = NO_CLIP,
 		opacity = 1,
 	}
 
 	pen := x
-	for g in shaped_glyphs(shape_plain(st.ui_font, text)) {
-		if .Hidden not_in g.flags && .Space not_in g.flags {
-			push_glyph(int(g.font), g.id, px, pen + g.ox * px, math.round(y) - g.oy * px, color, &cur, 1)
+	baseline := math.round(y)
+	shaped := shape_plain(state.ui_font, text)
+	for glyph in shaped_glyphs(shaped) {
+		if .Hidden not_in glyph.flags && .Space not_in glyph.flags {
+			glyph_x := pen + glyph.offset_x * font_px
+			glyph_y := baseline - glyph.offset_y * font_px
+			push_glyph(int(glyph.font), glyph.id, font_px, glyph_x, glyph_y, color, &clip_frame, 1)
 		}
 
-		pen += g.adv * px
+		pen += glyph.advance * font_px
 	}
 }
 
-// A veil of the canvas background that breathes over each node in st.saving, which reads as the
+// A veil of the canvas background that breathes over each node in state.saving, which reads as the
 // node fading while the server works.
 draw_saving :: proc() {
-	if len(st.saving) == 0 {
+	if len(state.saving) == 0 {
 		return
 	}
 
 	phase := f32(math.sin(host_now() / SAVING_PERIOD_MS * 2 * math.PI))
-	veil := with_alpha(st.background, 0.32 + 0.14 * phase)
+	veil := with_alpha(state.background, 0.32 + 0.14 * phase)
 
-	ids := string(st.saving[:])
+	ids := string(state.saving[:])
 	for id in strings.split_lines_iterator(&ids) {
-		ref, ok := node_ref(id)
-		if !ok {
-			continue
+		ref := node_ref(id) or_continue
+
+		frame := &state.frames[ref.frame]
+		node := &frame.nodes[ref.node]
+		box, scale := node_overlay(frame, node)
+
+		defer state.batch.space = DEVICE_SPACE
+		veil_instance := Instance {
+			rect   = {box.x, box.y, box.w, box.h},
+			radii  = node.radius * scale,
+			clip   = NO_CLIP,
+			color0 = veil,
+			params = {1, 0, 0, 1},
+			meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 		}
-
-		fr := &st.frames[ref.frame]
-		n := &fr.nodes[ref.node]
-		box, sc := node_overlay(fr, n)
-
-		defer st.batch.space = DEVICE_SPACE
-		batch_push(
-			&st.batch,
-			Instance {
-				rect = {box.x, box.y, box.w, box.h},
-				radii = n.radius * sc,
-				clip = NO_CLIP,
-				color0 = veil,
-				params = {1, 0, 0, 1},
-				meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-			},
-		)
+		batch_push(&state.batch, veil_instance)
 	}
 
-	st.more_frames = true
+	state.more_frames = true
 }

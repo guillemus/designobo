@@ -363,7 +363,7 @@ def report(d):
         if p['cpu']:
             top = ', '.join(f'{name[:60]} {100 * v / p["cpu"]:.0f}%' for name, v in p['self'].most_common(6))
             print(f'- CPU {p["cpu"]:.0f} ms. self: {top}')
-            common = {'designobo::main', 'designobo::frame'}
+            common = {'designobo::main', 'designobo::tick'}
             incl = [(name, v) for name, v in p['incl'].most_common(14) if name not in common][:10]
             print('- inclusive: ' + ', '.join(f'{name[:60]} {100 * v / p["cpu"]:.0f}%' for name, v in incl))
         nxt = phases[i + 1] if i + 1 < len(phases) else None

@@ -13,35 +13,35 @@ import "db"
 FIXTURES :: "tests/fixtures"
 
 seed :: proc() -> bool {
-	dir := FIXTURES
+	fixtures_dir := FIXTURES
+
 	arena: virtual.Arena
 	_ = virtual.arena_init_growing(&arena)
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 
-	sql, err := os.read_entire_file(fmt.tprintf("%s/seed.sql", dir), context.allocator)
+	sql_path := fmt.tprintf("%s/seed.sql", fixtures_dir)
+	sql, err := os.read_entire_file(sql_path, context.allocator)
 	if err != nil {
-		fmt.eprintfln("designobo: no fixtures in %s", dir)
+		fmt.eprintfln("designobo: no fixtures in %s", fixtures_dir)
 		return false
 	}
 
 	db.begin()
-	images, _ := os.read_all_directory_by_path(fmt.tprintf("%s/images", dir), context.allocator)
-	for f in images {
-		bytes, rerr := os.read_entire_file(f.fullpath, context.allocator)
-		if rerr == nil do db.put_image(f.name, bytes)
+
+	images_dir := fmt.tprintf("%s/images", fixtures_dir)
+	images, _ := os.read_all_directory_by_path(images_dir, context.allocator)
+	for image_file in images {
+		bytes := os.read_entire_file(image_file.fullpath, context.allocator) or_continue
+		db.put_image(image_file.name, bytes)
 	}
 
 	db.seed(string(sql))
 	db.pref_set("onboarded", "1")
 	db.commit()
 
-	fmt.printfln(
-		"designobo: seeded %d projects with %d images from %s",
-		strings.count(string(sql), "INSERT INTO projects"),
-		len(images),
-		dir,
-	)
+	project_count := strings.count(string(sql), "INSERT INTO projects")
+	fmt.printfln("designobo: seeded %d projects with %d images from %s", project_count, len(images), fixtures_dir)
 
 	return true
 }

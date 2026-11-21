@@ -1,9 +1,10 @@
 package designobo
 
-import ar "arena"
+import "arena"
 import "core:mem/virtual"
 import "db"
-import m "motion"
+import "motion"
+import "platform"
 import "theme"
 import "ui"
 import sdl "vendor:sdl3"
@@ -18,6 +19,9 @@ SETUP_AGENT_ROWS :: (len(SETUP_AGENTS) + 1) / 2
 SETUP_SHARED_NAME :: "Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot and more"
 EMPTY_W :: f32(460)
 EMPTY_COPIED_S :: 1.6
+EMPTY_MIN_W :: 300
+EMPTY_MIN_H :: 380
+ONBOARD_TIMER_START :: f32(0.001)
 
 Onboard_Step :: enum u8 {
 	Animation,
@@ -25,172 +29,250 @@ Onboard_Step :: enum u8 {
 }
 
 Onboarding :: struct {
-	step:     Onboard_Step,
-	t:        f32,
-	tap:      f32,
-	hover:    f32,
-	fade:     f32,
-	rise:     f32,
-	back:     i64,
-	report:   Setup_Report,
-	picked:   [len(SETUP_AGENTS)]bool,
-	arena:    virtual.Arena,
-	copied_t: f64,
+	step:            Onboard_Step,
+	clock:           f32,
+	tapped_at:       f32,
+	hover:           f32,
+	fade:            f32,
+	rise:            f32,
+	return_project:  i64,
+	report:          Setup_Report,
+	picked:          [len(SETUP_AGENTS)]bool,
+	arena:           virtual.Arena,
+	copied_shown_at: f64,
 }
 
-onboard: Onboarding
+onboarding: Onboarding
 
 onboarding_due :: proc() -> bool {
 	return !control_wanted() && !script_running() && !onboarding_seen()
 }
 
 onboarding_seen :: proc() -> bool {
-	return db.pref_get("onboarded", frame_alloc()) != ""
+	return db.pref_get("onboarded", tick_alloc()) != ""
 }
 
 open_onboarding :: proc(step := Onboard_Step.Animation) {
-	back := app.screen == .Editor ? app.project.id : 0
+	return_project: i64 = 0
+	if app.screen == .Editor {
+		return_project = app.project.id
+	}
+
 	open_dashboard()
-	onboard.step = step
-	onboard.t = 0
-	onboard.tap = -1
-	onboard.hover = 0
-	onboard.fade = 0
-	onboard.rise = 0
-	onboard.back = back
-	context.allocator = ar.reset(&onboard.arena)
-	onboard.report = setup_check()
-	for state, i in onboard.report.agents do onboard.picked[i] = state.linked
+
+	onboarding.step = step
+	onboarding.clock = 0
+	onboarding.tapped_at = -1
+	onboarding.hover = 0
+	onboarding.fade = 0
+	onboarding.rise = 0
+	onboarding.return_project = return_project
+
+	context.allocator = arena.reset(&onboarding.arena)
+	onboarding.report = setup_check()
+	for agent_state, i in onboarding.report.agents {
+		onboarding.picked[i] = agent_state.linked
+	}
+
 	app.screen = .Welcome
 }
 
 onboarding_finish :: proc() {
 	pref_set("onboarded", "1")
-	back := onboard.back
+	return_project := onboarding.return_project
 	open_dashboard()
-	if back != 0 {
-		open_project(back)
+
+	if return_project != 0 {
+		open_project(return_project)
 	} else if len(app.projects) == 0 {
 		new_project()
 	}
 }
 
 welcome_screen :: proc() {
-	full := Rect{0, 0, plat.w, plat.h}
-	ui.paint_rect(full, theme.SURFACE)
-	ui.box({float = {to = .Window}, width = ui.fixed(plat.w), height = ui.fixed(40), drag_window = true})
-	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
+	screen_rect := Rect{0, 0, platform.state.w, platform.state.h}
+	ui.paint_rect(screen_rect, theme.SURFACE)
+	ui.box({float = {to = .Window}, width = ui.fixed(platform.state.w), height = ui.fixed(40), drag_window = true})
+	motion.set_view(0, 0, 1, ui.pixel_ratio(), platform.state.w, platform.state.h)
 
-	switch onboard.step {
+	switch onboarding.step {
 	case .Animation:
 		welcome_animation()
 	case .Setup:
-		m.backdrop(plat.w, plat.h, 1.2)
+		motion.backdrop(platform.state.w, platform.state.h, 1.2)
 		setup_panel()
-		if onboard.rise > 0 {
-			onboard.rise += f32(ui.dt)
-			if onboard.rise >= SETUP_HOLD_S + SETUP_RISE_S do onboard.rise = 0
+		if onboarding.rise > 0 {
+			onboarding.rise += f32(ui.dt)
+			if onboarding.rise >= SETUP_HOLD_S + SETUP_RISE_S {
+				onboarding.rise = 0
+			}
 			ui.busy = true
 		}
 	}
 
-	if onboard.fade <= 0 do return
-	onboard.fade += f32(ui.dt) / WELCOME_FADE_S
-	if onboard.step == .Animation && onboard.fade >= 0.5 do onboard.step = .Setup
-	if onboard.fade >= 1 {
-		onboard.fade = 0
+	if onboarding.fade <= 0 {
 		return
 	}
-	cover := 1 - abs(2 * onboard.fade - 1)
-	ui.paint_rect(full, ui.shade(theme.SURFACE, u8(cover * 255)))
+
+	onboarding.fade += f32(ui.dt) / WELCOME_FADE_S
+	if onboarding.step == .Animation && onboarding.fade >= 0.5 {
+		onboarding.step = .Setup
+	}
+	if onboarding.fade >= 1 {
+		onboarding.fade = 0
+		return
+	}
+
+	cover := 1 - abs(2 * onboarding.fade - 1)
+	cover_color := ui.shade(theme.SURFACE, u8(cover * 255))
+	ui.paint_rect(screen_rect, cover_color)
 	ui.busy = true
 }
 
 welcome_animation :: proc() {
-	clock := onboard.t
-	tapped := onboard.tap >= 0
-	since := tapped ? clock - onboard.tap : -1
-	m.waiting = false
-	m.welcome_tap(since, clock, onboard.hover)
+	clock := onboarding.clock
+	tapped := onboarding.tapped_at >= 0
+	since_tap: f32 = -1
+	if tapped {
+		since_tap = clock - onboarding.tapped_at
+	}
+
+	motion.waiting = false
+	motion.welcome_tap(since_tap, clock, onboarding.hover)
 	ui.busy = true
-	if m.waiting do return
-	onboard.t += f32(ui.dt)
-	if onboard.fade > 0 do return
+	if motion.waiting {
+		return
+	}
+
+	onboarding.clock += f32(ui.dt)
+	if onboarding.fade > 0 {
+		return
+	}
 
 	if !tapped {
-		over := m.welcome_orb_hit(plat.mouse.x, plat.mouse.y)
-		step := f32(ui.dt) / m.HOVER_S
-		onboard.hover = over ? min(onboard.hover + step, 1) : max(onboard.hover - step * 1.4, 0)
-		if over do set_cursor(.Pointer)
-		if plat.pressed || ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) {
-			onboard.tap = clock
+		mouse := platform.state.mouse
+		over_orb := motion.welcome_orb_hit(mouse.x, mouse.y)
+		hover_step := f32(ui.dt) / motion.HOVER_S
+		if over_orb {
+			onboarding.hover = min(onboarding.hover + hover_step, 1)
+			set_cursor(.Pointer)
+		} else {
+			onboarding.hover = max(onboarding.hover - hover_step * 1.4, 0)
+		}
+
+		if platform.state.pressed || ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) {
+			onboarding.tapped_at = clock
 		} else if ui.key(sdl.K_ESCAPE) {
-			onboard.fade = 0.001
+			onboarding.fade = ONBOARD_TIMER_START
 		}
 		return
 	}
 
-	skip := ui.key(sdl.K_RETURN) || ui.key(sdl.K_SPACE) || ui.key(sdl.K_ESCAPE) || (plat.pressed && since > 0.4)
-	if since >= m.WELCOME_LENGTH - SETUP_HOLD_S {
-		onboard.step = .Setup
-		onboard.rise = 0.001
+	skip :=
+		ui.key(sdl.K_RETURN) ||
+		ui.key(sdl.K_SPACE) ||
+		ui.key(sdl.K_ESCAPE) ||
+		(platform.state.pressed && since_tap > 0.4)
+	if since_tap >= motion.WELCOME_LENGTH - SETUP_HOLD_S {
+		onboarding.step = .Setup
+		onboarding.rise = ONBOARD_TIMER_START
 	} else if skip {
-		onboard.fade = 0.001
+		onboarding.fade = ONBOARD_TIMER_START
 	}
 }
 
 setup_install :: proc() {
-	context.allocator = ar.reset(&onboard.arena)
-	onboard.report = setup_run(onboard.picked[:], true)
+	context.allocator = arena.reset(&onboarding.arena)
+	onboarding.report = setup_run(onboarding.picked[:], true)
 }
 
 setup_changed :: proc() -> bool {
-	for state, i in onboard.report.agents {
-		if state.linked != onboard.picked[i] do return true
+	for agent_state, i in onboarding.report.agents {
+		if agent_state.linked != onboarding.picked[i] {
+			return true
+		}
 	}
 	return false
 }
 
 setup_failed :: proc() -> bool {
-	rep := &onboard.report
-	if rep.link.err != "" || rep.skill.err != "" do return true
-	for state in rep.agents {
-		if state.err != "" do return true
+	report := &onboarding.report
+	if report.link.err != "" || report.skill.err != "" {
+		return true
+	}
+
+	for agent_state in report.agents {
+		if agent_state.err != "" {
+			return true
+		}
 	}
 	return false
 }
 
 setup_panel :: proc() {
-	rep := &onboard.report
-	installed := rep.link.ok && rep.skill.ok
+	report := &onboarding.report
+	installed := report.link.ok && report.skill.ok
 	done := installed && !setup_changed()
 	failed := setup_failed()
-	w := min(SETUP_W, plat.w - 48)
+
+	panel_w := min(SETUP_W, platform.state.w - 48)
+	panel_x := (platform.state.w - panel_w) / 2
 	card_h := SETUP_AGENT_H * f32(1 + SETUP_AGENT_ROWS) + 16
-	height := 44 + 12 + 34 + 24 + 16 + card_h + 16 + 36
-	y := max((plat.h - height) / 2, 16)
+	panel_h := 44 + 12 + 34 + 24 + 16 + card_h + 16 + 36
+	panel_y := max((platform.state.h - panel_h) / 2, 16)
 
-	rise := onboard.rise > 0 ? m.progress(onboard.rise, SETUP_HOLD_S, SETUP_RISE_S) : 1
+	rise: f32 = 1
+	if onboarding.rise > 0 {
+		rise = motion.progress(onboarding.rise, SETUP_HOLD_S, SETUP_RISE_S)
+	}
+
 	shown: [3]f32
-	for &k, i in shown do k = m.ease(rise, 0.46 + 0.07 * f32(i), 0.4)
-	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
-	if onboard.rise <= 0 do m.mark(plat.w / 2, y + 22, 44)
+	for &row_shown, i in shown {
+		row_shown = motion.ease(rise, 0.46 + 0.07 * f32(i), 0.4)
+	}
 
-	finish_label := back_to_work() ? "Done" : "Start designing"
-	primary := done ? finish_label : failed ? "Try again" : installed ? "Update" : "Install"
-	secondary := done ? "" : failed ? "Continue anyway" : "Skip for now"
-	go := ui.key(sdl.K_RETURN)
+	motion.set_view(0, 0, 1, ui.pixel_ratio(), platform.state.w, platform.state.h)
+	if onboarding.rise <= 0 {
+		motion.mark(platform.state.w / 2, panel_y + 22, 44)
+	}
+
+	finish_label := "Start designing"
+	if back_to_work() {
+		finish_label = "Done"
+	}
+
+	primary := "Install"
+	if done {
+		primary = finish_label
+	} else if failed {
+		primary = "Try again"
+	} else if installed {
+		primary = "Update"
+	}
+
+	secondary := "Skip for now"
+	if done {
+		secondary = ""
+	} else if failed {
+		secondary = "Continue anyway"
+	}
+
+	confirm := ui.key(sdl.K_RETURN)
 	skip := ui.key(sdl.K_ESCAPE)
 
-	if ui.open({float = {to = .Rect, rect = {(plat.w - w) / 2, y + 56, w, 0}}, width = ui.fixed(w), align = .Center}) {
+	if ui.open(
+		{float = {to = .Rect, rect = {panel_x, panel_y + 56, panel_w, 0}}, width = ui.fixed(panel_w), align = .Center},
+	) {
 		ui.text(SETUP_TITLE + "Designobo", {variant = .Heading, weight = .Heading})
 		if ui.open({height = ui.fixed(24), justify = .Center, offset = {0, setup_lift(shown[0])}}) {
-			ui.text(
-				rep.skill.ok ? "Designobo skill installed" : "Installs the Designobo skill for your agents",
-				{tone = .Muted},
-			)
+			skill_text := "Installs the Designobo skill for your agents"
+			if report.skill.ok {
+				skill_text = "Designobo skill installed"
+			}
+			ui.text(skill_text, {tone = .Muted})
 		}
 		ui.gap(16)
+
 		if ui.open(
 			{
 				width = ui.grow(),
@@ -203,32 +285,46 @@ setup_panel :: proc() {
 		) {
 			setup_shared()
 			if ui.open({dir = .Row, wrap = true, width = ui.grow()}) {
-				for _, i in SETUP_AGENTS do setup_agent(i)
+				for _, i in SETUP_AGENTS {
+					setup_agent(i)
+				}
 			}
 		}
 		ui.gap(16)
+
 		if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center, offset = {0, setup_lift(shown[2])}}) {
-			note, note_color := setup_note(rep^, installed)
+			note, note_color := setup_note(report^, installed)
 			if ui.open({width = ui.grow(), padding = {right = 8}}) {
-				if note != "" do ui.text(note, {variant = .Label, color = note_color, width = ui.grow()})
+				if note != "" {
+					ui.text(note, {variant = .Label, color = note_color, width = ui.grow()})
+				}
 			}
-			if secondary != "" do skip = ui.button(secondary) || skip
-			go = ui.button(primary, .Inverse, pad = 18) || go
+			if secondary != "" {
+				skip = ui.button(secondary) || skip
+			}
+			confirm = ui.button(primary, .Inverse, pad = 18) || confirm
 		}
 	}
 
-	if onboard.rise > 0 {
-		setup_rise(rise, shown, {(plat.w - w) / 2 - 8, y + 56, w + 16, 0}, card_h)
+	if onboarding.rise > 0 {
+		rise_area := Rect{panel_x - 8, panel_y + 56, panel_w + 16, 0}
+		setup_rise(rise, shown, rise_area, card_h)
 		return
 	}
-	if onboard.fade > 0 && onboard.fade < 0.75 do return
-	if go {
+
+	if onboarding.fade > 0 && onboarding.fade < 0.75 {
+		return
+	}
+
+	if confirm {
 		finish := done
 		if !done {
 			setup_install()
-			finish = onboard.report.link.ok && onboard.report.skill.ok && !setup_failed()
+			finish = onboarding.report.link.ok && onboarding.report.skill.ok && !setup_failed()
 		}
-		if finish do onboarding_finish()
+		if finish {
+			onboarding_finish()
+		}
 	} else if skip {
 		onboarding_finish()
 	}
@@ -238,57 +334,63 @@ setup_lift :: proc(shown: f32) -> f32 {
 	return 14 * (1 - shown)
 }
 
-setup_rise :: proc(k: f32, shown: [3]f32, area: Rect, card_h: f32) {
+setup_rise :: proc(rise: f32, shown: [3]f32, area: Rect, card_h: f32) {
 	heading := theme.TYPE_HEADING
 	bands := [4]Rect {
-		{area.x, area.y, area.w, heading.line},
-		{area.x, area.y + heading.line + setup_lift(shown[0]), area.w, 24},
-		{area.x, area.y + heading.line + 40 + setup_lift(shown[1]), area.w, card_h},
-		{area.x, area.y + heading.line + 56 + card_h + setup_lift(shown[2]), area.w, 36},
+		{area.x, area.y, area.w, heading.line_height},
+		{area.x, area.y + heading.line_height + setup_lift(shown[0]), area.w, 24},
+		{area.x, area.y + heading.line_height + 40 + setup_lift(shown[1]), area.w, card_h},
+		{area.x, area.y + heading.line_height + 56 + card_h + setup_lift(shown[2]), area.w, 36},
 	}
 	for band, i in bands {
-		m.push_clip(m.Rect(band))
-		m.push_alpha(i == 0 ? 1 : 1 - shown[i - 1])
-		m.backdrop(plat.w, plat.h, 1.2)
-		m.pop_alpha()
-		m.pop_clip()
+		band_alpha: f32 = 1
+		if i > 0 {
+			band_alpha = 1 - shown[i - 1]
+		}
+
+		motion.push_clip(motion.Rect(band))
+		motion.push_alpha(band_alpha)
+		motion.backdrop(platform.state.w, platform.state.h, 1.2)
+		motion.pop_alpha()
+		motion.pop_clip()
 	}
 
-	from := m.welcome_lockup()
-	m.set_view(0, 0, 1, ui.dpr(), plat.w, plat.h)
-	style := ui.Text {
+	lockup := motion.welcome_lockup()
+	motion.set_view(0, 0, 1, ui.pixel_ratio(), platform.state.w, platform.state.h)
+
+	title_style := ui.Text {
 		variant = .Heading,
 		weight  = .Heading,
 	}
-	title_x := plat.w / 2 - ui.measure(SETUP_TITLE + "Designobo", style) / 2
-	word_to := [2]f32{title_x + ui.measure(SETUP_TITLE, style), area.y + heading.line / 2 + heading.size * 0.36}
-	mark_to := [2]f32{plat.w / 2, area.y - 34}
+	title_x := platform.state.w / 2 - ui.measure(SETUP_TITLE + "Designobo", title_style) / 2
+	word_x := title_x + ui.measure(SETUP_TITLE, title_style)
+	word_y := area.y + heading.line_height / 2 + heading.size * 0.36
+	word_target := [2]f32{word_x, word_y}
+	mark_target := [2]f32{platform.state.w / 2, area.y - 34}
 
-	glide :: proc(from, to: [2]f32, u: f32) -> [2]f32 {
-		return {
-			m.lerp(from.x, to.x, m.bezier({0.55, 0, 0.2, 1}, u)),
-			m.lerp(from.y, to.y, m.bezier({0.35, 0, 0.15, 1}, u)),
-		}
+	glide :: proc(from, to: [2]f32, t: f32) -> [2]f32 {
+		x_t := motion.bezier({0.55, 0, 0.2, 1}, t)
+		y_t := motion.bezier({0.35, 0, 0.15, 1}, t)
+		return {motion.lerp(from.x, to.x, x_t), motion.lerp(from.y, to.y, y_t)}
 	}
 
-	u := m.progress(k, 0, 0.72)
-	size := m.lerp(from.word_size, heading.size, m.bezier(m.EASE_IN_OUT, u))
-	word := glide(from.word, word_to, m.progress(k, 0.04, 0.72))
-	lead := m.ease(k, 0.36, 0.4)
-	m.push_alpha(lead)
-	m.text(
-		word.x - m.measure(SETUP_TITLE, size, weight = m.HEADING_WEIGHT) - 10 * (1 - lead),
-		word.y,
-		SETUP_TITLE,
-		size,
-		theme.INK,
-		weight = m.HEADING_WEIGHT,
-	)
-	m.pop_alpha()
-	m.text(word.x, word.y, "Designobo", size, theme.INK, weight = m.HEADING_WEIGHT)
+	move_t := motion.progress(rise, 0, 0.72)
+	eased_t := motion.bezier(motion.EASE_IN_OUT, move_t)
+	word_size := motion.lerp(lockup.word_size, heading.size, eased_t)
+	word_t := motion.progress(rise, 0.04, 0.72)
+	word_at := glide(lockup.word, word_target, word_t)
 
-	p := glide(from.mark, mark_to, u)
-	m.mark(p.x, p.y, m.lerp(from.mark_size, 44, m.bezier(m.EASE_IN_OUT, u)))
+	lead_alpha := motion.ease(rise, 0.36, 0.4)
+	motion.push_alpha(lead_alpha)
+	title_w := motion.measure(SETUP_TITLE, word_size, weight = motion.HEADING_WEIGHT)
+	lead_x := word_at.x - title_w - 10 * (1 - lead_alpha)
+	motion.text(lead_x, word_at.y, SETUP_TITLE, word_size, theme.INK, weight = motion.HEADING_WEIGHT)
+	motion.pop_alpha()
+	motion.text(word_at.x, word_at.y, "Designobo", word_size, theme.INK, weight = motion.HEADING_WEIGHT)
+
+	mark_at := glide(lockup.mark, mark_target, move_t)
+	mark_size := motion.lerp(lockup.mark_size, 44, eased_t)
+	motion.mark(mark_at.x, mark_at.y, mark_size)
 }
 
 setup_shared :: proc() {
@@ -304,15 +406,16 @@ setup_shared :: proc() {
 	) {
 		ui.check(true, locked = true)
 		if ui.open({width = ui.grow()}) {
+			skills_path := tprintf("~/%s", SETUP_SKILLS_DIR)
 			ui.label(SETUP_SHARED_NAME, {width = ui.grow()})
-			ui.label(tprintf("~/%s", SETUP_SKILLS_DIR), {variant = .Label, tone = .Muted, width = ui.grow()})
+			ui.label(skills_path, {variant = .Label, tone = .Muted, width = ui.grow()})
 		}
 	}
 }
 
-setup_agent :: proc(i: int) {
-	agent := SETUP_AGENTS[i]
-	state := onboard.report.agents[i]
+setup_agent :: proc(agent_index: int) {
+	agent := SETUP_AGENTS[agent_index]
+	agent_state := onboarding.report.agents[agent_index]
 	if ui.open(
 		{
 			dir = .Row,
@@ -322,64 +425,90 @@ setup_agent :: proc(i: int) {
 			gap = 10,
 			align = .Center,
 			radius = 6,
-			key = i,
+			key = agent_index,
 			role = "checkbox",
 			label = agent.name,
 		},
 	) {
-		if ui.clicked() && onboard.rise <= 0 do onboard.picked[i] = !onboard.picked[i]
-		if ui.is_hot() do ui.fill(theme.FILL)
-		ui.check(onboard.picked[i])
+		if ui.clicked() && onboarding.rise <= 0 {
+			onboarding.picked[agent_index] = !onboarding.picked[agent_index]
+		}
+		if ui.is_hot() {
+			ui.fill(theme.FILL)
+		}
+
+		ui.check(onboarding.picked[agent_index])
 		if ui.open({width = ui.grow()}) {
 			if ui.open({dir = .Row, gap = 8, align = .Center}) {
 				ui.label(agent.name)
-				if state.found do ui.label("Detected", {variant = .Label, tone = .Muted})
+				if agent_state.found {
+					ui.label("Detected", {variant = .Label, tone = .Muted})
+				}
 			}
-			detail := state.err != "" ? state.err : tprintf("~/%s", agent.skills)
-			ui.label(detail, {variant = .Label, tone = state.err != "" ? .Danger : .Muted, width = ui.grow()})
+
+			detail := agent_state.err
+			detail_tone := ui.Tone.Danger
+			if agent_state.err == "" {
+				detail = tprintf("~/%s", agent.skills)
+				detail_tone = .Muted
+			}
+			ui.label(detail, {variant = .Label, tone = detail_tone, width = ui.grow()})
 		}
 	}
 }
 
 back_to_work :: proc() -> bool {
-	return onboard.back != 0 || len(app.projects) > 0
+	return onboarding.return_project != 0 || len(app.projects) > 0
 }
 
-setup_note :: proc(rep: Setup_Report, installed: bool) -> (string, Color) {
-	if rep.link.err != "" do return rep.link.err, theme.DANGER
-	if rep.skill.err != "" do return rep.skill.err, theme.DANGER
-	if !installed do return "Also adds the designobo command to your terminal.", theme.MUTED
+setup_note :: proc(report: Setup_Report, installed: bool) -> (string, Color) {
+	if report.link.err != "" {
+		return report.link.err, theme.DANGER
+	}
+	if report.skill.err != "" {
+		return report.skill.err, theme.DANGER
+	}
+	if !installed {
+		return "Also adds the designobo command to your terminal.", theme.MUTED
+	}
 	return "", theme.MUTED
 }
 
 agent_prompt :: proc() -> string {
-	place := tprintf("project %d, page %d", app.project.id, app.page)
-	cmd := setup_command()
-	if setup_bundled(setup_exe()) && setup_skill_installed() {
+	location := tprintf("project %d, page %d", app.project.id, app.page)
+	command := setup_command()
+	skill_ready := setup_bundled(setup_exe()) && setup_skill_installed()
+	if skill_ready {
 		return tprintf(
 			"Use the designobo skill to design in Designobo %s. If you don't have that skill, run `%s help` first. Design this: ",
-			place,
-			cmd,
+			location,
+			command,
 		)
 	}
+
 	return tprintf(
 		"Run `%s help` to learn the Designobo command line, and use that command for everything. Then design in Designobo %s. Design this: ",
-		cmd,
-		place,
+		command,
+		location,
 	)
 }
 
 empty_canvas :: proc() {
-	if len(app.frames) > 0 || app.tool != .Move do return
-	c := canvas_rect()
-	w := min(EMPTY_W, c.w - 32)
-	if w < 300 || c.h < 380 do return
+	if len(app.frames) > 0 || app.tool != .Move {
+		return
+	}
+
+	canvas := canvas_rect()
+	card_w := min(EMPTY_W, canvas.w - 32)
+	if card_w < EMPTY_MIN_W || canvas.h < EMPTY_MIN_H {
+		return
+	}
 
 	prompt := agent_prompt()
 	if ui.open(
 		{
 			float = {to = .Parent, on = .Center, self = .Center},
-			width = ui.fixed(w),
+			width = ui.fixed(card_w),
 			padding = ui.all(24),
 			surface = .Card,
 			shadow = {{0, 12}, 32, ui.shade(theme.BLACK, 70)},
@@ -401,22 +530,29 @@ empty_canvas :: proc() {
 		}
 		ui.gap(16)
 
-		age := ui.t - onboard.copied_t
-		copied := onboard.copied_t > 0 && age < EMPTY_COPIED_S
-		if copied do wake_in(EMPTY_COPIED_S - age + 0.01)
+		age := ui.time - onboarding.copied_shown_at
+		copied := onboarding.copied_shown_at > 0 && age < EMPTY_COPIED_S
+		if copied {
+			wake_in(EMPTY_COPIED_S - age + 0.01)
+		}
+
 		if ui.open({dir = .Row, width = ui.grow(), gap = 8, justify = .End}) {
 			if !setup_skill_installed() {
-				if ui.button("Set up agents") do open_onboarding(.Setup)
+				if ui.button("Set up agents") {
+					open_onboarding(.Setup)
+				}
 			}
-			bw := max(ui.measure("Copy prompt", {weight = .Semibold}) + 52, 132)
-			if ui.button(
-				copied ? "Copied" : "Copy prompt",
-				.Inverse,
-				copied ? .Check : .Clipboard,
-				width = ui.fixed(bw),
-			) {
+
+			copy_button_w := max(ui.measure("Copy prompt", {weight = .Semibold}) + 52, 132)
+			copy_text := "Copy prompt"
+			copy_icon := ui.Icon.Clipboard
+			if copied {
+				copy_text = "Copied"
+				copy_icon = .Check
+			}
+			if ui.button(copy_text, .Inverse, copy_icon, width = ui.fixed(copy_button_w)) {
 				clipboard_set(prompt)
-				onboard.copied_t = ui.t
+				onboarding.copied_shown_at = ui.time
 			}
 		}
 	}

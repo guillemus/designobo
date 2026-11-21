@@ -45,8 +45,8 @@ Track :: struct {
 }
 
 Track_Size :: struct {
-	unit: Track_Unit,
-	v:    f32, // px, a percentage as a fraction, or an fr factor
+	unit:  Track_Unit,
+	value: f32, // px, a percentage as a fraction, or an fr factor
 }
 
 Track_Unit :: enum u8 {
@@ -111,7 +111,7 @@ Decoration :: enum u8 {
 	Overline,
 }
 
-Deco_Style :: enum u8 {
+Decoration_Style :: enum u8 {
 	Solid,
 	Double,
 	Dotted,
@@ -120,9 +120,9 @@ Deco_Style :: enum u8 {
 }
 
 // A CSS text-decoration: no color is the text's, zero thickness the font's.
-Text_Deco :: struct {
+Text_Decoration :: struct {
 	lines:     bit_set[Decoration;u8],
-	style:     Deco_Style,
+	style:     Decoration_Style,
 	has_color: bool,
 	color:     Color,
 	thickness: f32,
@@ -162,9 +162,9 @@ Transform_Kind :: enum u8 {
 // One CSS transform function. Translate is in px, or a fraction of the node's own box on an
 // axis in pct; scale is a factor per axis; rotate (v[0]) and skew are degrees.
 Transform_Fn :: struct {
-	kind: Transform_Kind,
-	pct:  bit_set[0 ..< 2;u8],
-	v:    [2]f32,
+	kind:    Transform_Kind,
+	percent: bit_set[0 ..< 2;u8],
+	values:  [2]f32,
 }
 
 Fill_Kind :: enum u8 {
@@ -177,7 +177,7 @@ Fill_Kind :: enum u8 {
 // Offset into the owning frame's string pool. Offsets instead of slices so the pool can grow
 // and be compacted without fixing up pointers.
 Str :: struct {
-	off, len: u32,
+	offset, len: u32,
 }
 
 Rect :: struct {
@@ -185,127 +185,127 @@ Rect :: struct {
 }
 
 Node :: struct {
-	id:                Str,
+	id:                   Str,
 	// Not drawn: the inspector shows them as the document has them (selection_info).
-	name:              Str,
-	end:               u32, // index one past the last descendant (nodes are stored in pre-order)
-	parent:            u32, // index of the parent node (the root's is 0), set by layout
-	kind:              Node_Kind,
-	w_mode, h_mode:    Size_Mode,
-	layout:            Layout_Mode,
-	align:             Align,
-	justify:           Justify,
-	wrap:              bool,
-	absolute:          bool,
-	clip:              bool,
-	fill_kind:         Fill_Kind,
-	stroke_align:      Stroke_Align,
-	stroke_sides:      bool, // stroke_widths differ per side (CSS border-*), always inside
-	stroke_multi:      bool, // stroke_colors differ per side; implies stroke_sides
-	stroke_style:      Stroke_Style,
-	text_align:        Text_Align,
-	fit:               Image_Fit,
-	align_self:        Align_Self,
-	anchors:           bit_set[Anchor;u8],
-	frozen:            bool, // layout scratch: fill size pinned by a min/max constraint
-	lifted:            bool, // dragged: drawn under the pointer instead of in its place (drag.odin)
-	nowrap:            bool, // text stays on one line and overflows, without an ellipsis
-	min_w_set:         bool, // minW was given, which replaces CSS's automatic minimum of flex items
-	late_stroke:       bool, // a child reaches into the stroke band, so the stroke paints after the subtree
-	z_set:             bool, // z is CSS z-index; without it, auto
+	name:                 Str,
+	end:                  u32, // index one past the last descendant (nodes are stored in pre-order)
+	parent:               u32, // index of the parent node (the root's is 0), set by layout
+	kind:                 Node_Kind,
+	w_mode, h_mode:       Size_Mode,
+	layout:               Layout_Mode,
+	align:                Align,
+	justify:              Justify,
+	wrap:                 bool,
+	absolute:             bool,
+	clip:                 bool,
+	fill_kind:            Fill_Kind,
+	stroke_align:         Stroke_Align,
+	stroke_sides:         bool, // stroke_widths differ per side (CSS border-*), always inside
+	stroke_multi:         bool, // stroke_colors differ per side; implies stroke_sides
+	stroke_style:         Stroke_Style,
+	text_align:           Text_Align,
+	fit:                  Image_Fit,
+	align_self:           Align_Self,
+	anchors:              bit_set[Anchor;u8],
+	frozen:               bool, // layout scratch: fill size pinned by a min/max constraint
+	lifted:               bool, // dragged: drawn under the pointer instead of in its place (drag.odin)
+	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
+	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
+	late_stroke:          bool, // a child reaches into the stroke band, so the stroke paints after the subtree
+	z_set:                bool, // z is CSS z-index; without it, auto
 	// Not a stacking context and has negative z-index children, which CSS paints under its box:
 	// it paints after them (box_late_at).
-	box_late:          bool,
-	isolate:           bool, // CSS isolation: isolate, a stacking context
-	justify_items:     Align, // a grid's inline-axis alignment of its items in their cells
-	justify_self:      Align_Self,
-	align_content:     Justify, // a grid's rows in its free height, when align_content_set
+	box_late:             bool,
+	isolate:              bool, // CSS isolation: isolate, a stacking context
+	justify_items:        Align, // a grid's inline-axis alignment of its items in their cells
+	justify_self:         Align_Self,
+	align_content:        Justify, // a grid's rows in its free height, when align_content_set
 	// Without align-content (CSS normal), a grid stretches its auto rows over its free height.
-	align_content_set: bool,
-	margin_auto:       bit_set[0 ..< 4;u8],
-	origin_pct:        bit_set[0 ..< 2;u8],
-	direction:         Text_Dir,
-	max_lines:         u16,
-	text_ix:           u32, // 1 + its index in fr.texts, 0 for none (text_of)
-	grid_ix:           u32, // 1 + its index in fr.grids, 0 for none (grid_of)
-	x, y, w, h:        f32,
-	right, bottom:     f32,
-	min_w, max_w:      f32,
-	min_h, max_h:      f32,
-	gap:               f32,
-	grow:              f32, // a fill's weight against its siblings that fill, as CSS flex-grow; 0 is 1
+	align_content_set:    bool,
+	margin_auto:          bit_set[0 ..< 4;u8],
+	origin_percent:       bit_set[0 ..< 2;u8],
+	direction:            Text_Dir,
+	max_lines:            u16,
+	text_index:           u32, // 1 + its index in fr.texts, 0 for none (text_of)
+	grid_index:           u32, // 1 + its index in fr.grids, 0 for none (grid_of)
+	x, y, w, h:           f32,
+	right, bottom:        f32,
+	min_w, max_w:         f32,
+	min_h, max_h:         f32,
+	gap:                  f32,
+	grow:                 f32, // a fill's weight against its siblings that fill, as CSS flex-grow; 0 is 1
 	// A percentage of the parent's content box as a fraction, 0 for none: layout turns it into a
 	// fixed size once it knows the parent's, and hugs until then.
-	pct_w, pct_h:      f32,
-	padding:           [4]f32, // top, right, bottom, left
+	percent_w, percent_h: f32,
+	padding:              [4]f32, // top, right, bottom, left
 	// CSS margin outside the box, top, right, bottom, left; an auto side is 0 here and takes free
 	// space on its axis.
-	margin:            [4]f32,
-	z:                 i32,
+	margin:               [4]f32,
+	z:                    i32,
 	// CSS transform functions in fr.transforms, in the order they apply; paint only.
-	transform_first:   u32,
-	transform_count:   u32,
-	origin:            [2]f32, // transform-origin, px or a fraction of the box on an axis in origin_pct
-	fill:              Color,
-	gradient:          u32,
-	stroke:            Color,
-	stroke_colors:     [4]Color, // top, right, bottom, left, when stroke_multi
-	stroke_width:      f32, // the widest side
-	stroke_widths:     [4]f32, // top, right, bottom, left
-	radius:            [4]f32, // tl, tr, br, bl
-	opacity:           f32,
-	shadow_first:      u32,
-	shadow_count:      u32,
-	image:             i32, // image node source or image fill, -1 = none
-	image_pos:         [2]f32, // CSS object-/background-position as fractions of the free space
-	svg:               i32, // -1 = none
+	transform_first:      u32,
+	transform_count:      u32,
+	origin:               [2]f32, // transform-origin, px or a fraction of the box on an axis in origin_pct
+	fill:                 Color,
+	gradient:             u32,
+	stroke:               Color,
+	stroke_colors:        [4]Color, // top, right, bottom, left, when stroke_multi
+	stroke_width:         f32, // the widest side
+	stroke_widths:        [4]f32, // top, right, bottom, left
+	radius:               [4]f32, // tl, tr, br, bl
+	opacity:              f32,
+	shadow_first:         u32,
+	shadow_count:         u32,
+	image:                i32, // image node source or image fill, -1 = none
+	image_pos:            [2]f32, // CSS object-/background-position as fractions of the free space
+	svg:                  i32, // -1 = none
 
 	// Layout output, relative to the frame origin.
-	box:               Rect,
-	bounds:            Rect, // painted area of the node and its subtree
-	content_w:         f32,
-	min_content:       f32, // min-content width: narrowest the content gets without overflowing
-	content_h:         f32,
+	box:                  Rect,
+	bounds:               Rect, // painted area of the node and its subtree
+	content_w:            f32,
+	min_content:          f32, // min-content width: narrowest the content gets without overflowing
+	content_h:            f32,
 	// Where the node paints: frame units of its layout box to frame units on screen, its
 	// ancestors' transforms included. Hit testing and highlights follow it (paint_box).
-	xf:                Xform,
+	xform:                Xform,
 }
 
 Text_Info :: struct {
-	text:           Str,
-	family:         Str, // fontFamily as written, before generic families map to Noto
-	source:         Str, // the text before textTransform; empty when it is the text
-	span_first:     u32, // rich text runs in fr.spans; none means one run in the node's style
-	span_count:     u32,
-	font_size:      f32,
-	line_height:    f32, // multiple of font_size
-	letter_spacing: f32,
-	decoration:     Text_Deco,
-	font:           u16,
-	features:       u16, // OpenType feature set (feature_intern), 0 for the font's defaults
+	text:             Str,
+	family:           Str, // fontFamily as written, before generic families map to Noto
+	source:           Str, // the text before textTransform; empty when it is the text
+	span_first:       u32, // rich text runs in fr.spans; none means one run in the node's style
+	span_count:       u32,
+	font_size:        f32,
+	line_height:      f32, // multiple of font_size
+	letter_spacing:   f32,
+	decoration:       Text_Decoration,
+	font:             u16,
+	features:         u16, // OpenType feature set (feature_intern), 0 for the font's defaults
 	// Layout output.
-	glyph_first:    u32,
-	glyph_count:    u32,
-	line_first:     u32,
-	line_count:     u32,
-	deco_first:     u32,
-	deco_count:     u32,
+	glyph_first:      u32,
+	glyph_count:      u32,
+	line_first:       u32,
+	line_count:       u32,
+	decoration_first: u32,
+	decoration_count: u32,
 }
 
 Grid_Info :: struct {
 	// A grid's tracks and its gap between rows (gap is between columns); a grid item's CSS
 	// grid-column and grid-row as start line, end line and span, 0 for auto.
-	cols, rows: Track_Range,
-	auto_row:   Track,
-	row_gap:    f32,
-	grid_col:   [3]i16,
-	grid_row:   [3]i16,
+	columns, rows: Track_Range,
+	auto_row:      Track,
+	row_gap:       f32,
+	grid_column:   [3]i16,
+	grid_row:      [3]i16,
 	// Layout output. A grid item's cell: column, row, column span, row span. A grid's track
 	// sizes in fr.grid, its columns then its rows.
-	cell:       [4]u16,
-	grid_first: u32,
-	grid_cols:  u16,
-	grid_rows:  u16,
+	cell:          [4]u16,
+	grid_first:    u32,
+	grid_columns:  u16,
+	grid_rows:     u16,
 }
 
 @(rodata)
@@ -314,28 +314,38 @@ NO_TEXT := Text_Info{}
 @(rodata)
 NO_GRID := Grid_Info{}
 
-text_of :: #force_inline proc(fr: ^Frame, n: ^Node) -> ^Text_Info {
-	return n.text_ix == 0 ? &NO_TEXT : &fr.texts[n.text_ix - 1]
-}
-
-grid_of :: #force_inline proc(fr: ^Frame, n: ^Node) -> ^Grid_Info {
-	return n.grid_ix == 0 ? &NO_GRID : &fr.grids[n.grid_ix - 1]
-}
-
-text_add :: proc(fr: ^Frame, n: ^Node) -> ^Text_Info {
-	if n.text_ix == 0 {
-		append(&fr.texts, Text_Info{font_size = 16})
-		n.text_ix = u32(len(fr.texts))
+text_of :: #force_inline proc(frame: ^Frame, node: ^Node) -> ^Text_Info {
+	if node.text_index == 0 {
+		return &NO_TEXT
 	}
-	return &fr.texts[n.text_ix - 1]
+
+	return &frame.texts[node.text_index - 1]
 }
 
-grid_add :: proc(fr: ^Frame, n: ^Node) -> ^Grid_Info {
-	if n.grid_ix == 0 {
-		append(&fr.grids, Grid_Info{})
-		n.grid_ix = u32(len(fr.grids))
+grid_of :: #force_inline proc(frame: ^Frame, node: ^Node) -> ^Grid_Info {
+	if node.grid_index == 0 {
+		return &NO_GRID
 	}
-	return &fr.grids[n.grid_ix - 1]
+
+	return &frame.grids[node.grid_index - 1]
+}
+
+text_add :: proc(frame: ^Frame, node: ^Node) -> ^Text_Info {
+	if node.text_index == 0 {
+		append(&frame.texts, Text_Info{font_size = 16})
+		node.text_index = u32(len(frame.texts))
+	}
+
+	return &frame.texts[node.text_index - 1]
+}
+
+grid_add :: proc(frame: ^Frame, node: ^Node) -> ^Grid_Info {
+	if node.grid_index == 0 {
+		append(&frame.grids, Grid_Info{})
+		node.grid_index = u32(len(frame.grids))
+	}
+
+	return &frame.grids[node.grid_index - 1]
 }
 
 MAX_STOPS :: 8
@@ -370,17 +380,17 @@ Glyph :: struct {
 Span :: struct {
 	start, end: u32, // relative to the node's text
 	font:       u16,
-	decoration: Text_Deco,
+	decoration: Text_Decoration,
 	color:      Color,
 	features:   u16,
 }
 
 // One decoration line, laid out with the text (relative to the node box). h is its thickness; a
 // double line is two, and a wavy one runs between y and y + (1 + 2 * WAVE_AMPLITUDE) * h.
-Deco :: struct {
+Decoration_Rect :: struct {
 	x, y, w, h: f32,
 	color:      Color,
-	style:      Deco_Style,
+	style:      Decoration_Style,
 }
 
 Text_Line :: struct {
@@ -408,7 +418,7 @@ Frame :: struct {
 	grids:        [dynamic]Grid_Info,
 	glyphs:       [dynamic]Glyph, // layout output
 	lines:        [dynamic]Text_Line, // layout output
-	decos:        [dynamic]Deco, // layout output
+	decorations:  [dynamic]Decoration_Rect, // layout output
 	dirty:        bool,
 	// Paint order as node indices when z-index or positioning reorders siblings (paint_order);
 	// empty when it is the array order. paint_pos is each node's place in it.
@@ -432,12 +442,18 @@ Frame :: struct {
 }
 
 raise_frames :: proc(ids: []string, on: bool) {
-	for &fr in st.frames do fr.raised = false
+	for &frame in state.frames {
+		frame.raised = false
+	}
+
 	if on {
 		for id in ids {
-			if ref, ok := node_ref(id); ok do st.frames[ref.frame].raised = true
+			if ref, ok := node_ref(id); ok {
+				state.frames[ref.frame].raised = true
+			}
 		}
 	}
+
 	scene_moved()
 }
 
@@ -447,14 +463,24 @@ frame_arena :: proc(block: uint = FRAME_BLOCK) -> ^virtual.Arena {
 }
 
 frame_make :: proc(small := false) -> Frame {
-	arena := frame_arena(small ? SMALL_FRAME_BLOCK : FRAME_BLOCK)
+	block: uint = FRAME_BLOCK
+	node_capacity := 64
+	string_capacity := 1024
+	big := 1
+	if small {
+		block = SMALL_FRAME_BLOCK
+		node_capacity = 1
+		string_capacity = 64
+		big = 0
+	}
+
+	arena := frame_arena(block)
 	allocator := virtual.arena_allocator(arena)
-	big := small ? 0 : 1
 
 	return Frame {
 		arena = arena,
-		nodes = make([dynamic]Node, 0, small ? 1 : 64, allocator),
-		strings = make([dynamic]u8, 0, small ? 64 : 1024, allocator),
+		nodes = make([dynamic]Node, 0, node_capacity, allocator),
+		strings = make([dynamic]u8, 0, string_capacity, allocator),
 		gradients = make([dynamic]Gradient, 0, 4 * big, allocator),
 		shadows = make([dynamic]Shadow, 0, 8 * big, allocator),
 		transforms = make([dynamic]Transform_Fn, 0, 0, allocator),
@@ -463,7 +489,7 @@ frame_make :: proc(small := false) -> Frame {
 		grids = make([dynamic]Grid_Info, 0, 0, allocator),
 		glyphs = make([dynamic]Glyph, 0, 256 * big, allocator),
 		lines = make([dynamic]Text_Line, 0, 32 * big, allocator),
-		decos = make([dynamic]Deco, 0, 0, allocator),
+		decorations = make([dynamic]Decoration_Rect, 0, 0, allocator),
 		paint = make([dynamic]u32, 0, 0, allocator),
 		paint_pos = make([dynamic]u32, 0, 0, allocator),
 		tracks = make([dynamic]Track, 0, 0, allocator),
@@ -475,38 +501,44 @@ frame_make :: proc(small := false) -> Frame {
 FRAME_BLOCK :: 256 << 10
 SMALL_FRAME_BLOCK :: 4 << 10
 
-frame_destroy :: proc(fr: ^Frame) {
-	if fr.heap {
-		delete(fr.nodes)
-		delete(fr.strings)
-		fr.nodes, fr.strings = nil, nil
-		fr.heap = false
+frame_destroy :: proc(frame: ^Frame) {
+	if frame.heap {
+		delete(frame.nodes)
+		delete(frame.strings)
+		frame.nodes = nil
+		frame.strings = nil
+		frame.heap = false
 		return
 	}
-	if fr.arena == nil {
+
+	if frame.arena == nil {
 		return
 	}
-	bury(fr.arena)
-	fr.arena = nil
+
+	bury(frame.arena)
+	frame.arena = nil
 }
 
-frame_bytes :: proc(fr: ^Frame) -> int {
-	if fr.arena == nil do return cap(fr.nodes) * size_of(Node) + cap(fr.strings)
-	return int(fr.arena.total_used)
+frame_bytes :: proc(frame: ^Frame) -> int {
+	if frame.arena == nil {
+		return cap(frame.nodes) * size_of(Node) + cap(frame.strings)
+	}
+
+	return int(frame.arena.total_used)
 }
 
-str_get :: #force_inline proc(fr: ^Frame, s: Str) -> string {
-	return string(fr.strings[s.off:][:s.len])
+str_get :: #force_inline proc(frame: ^Frame, str: Str) -> string {
+	return string(frame.strings[str.offset:][:str.len])
 }
 
-str_put :: proc(fr: ^Frame, s: string) -> Str {
-	off := len(fr.strings)
-	append(&fr.strings, s)
-	return {u32(off), u32(len(s))}
+str_put :: proc(frame: ^Frame, text: string) -> Str {
+	offset := len(frame.strings)
+	append(&frame.strings, text)
+	return {u32(offset), u32(len(text))}
 }
 
-frame_id :: proc(fr: ^Frame) -> string {
-	return str_get(fr, fr.nodes[0].id)
+frame_id :: proc(frame: ^Frame) -> string {
+	return str_get(frame, frame.nodes[0].id)
 }
 
 find_frame :: proc(id: string) -> int {
@@ -515,9 +547,11 @@ find_frame :: proc(id: string) -> int {
 
 // The frame whose root id is id, through the node index, where roots always hold their ids.
 frame_slot :: proc(id: string) -> int {
-	if ref, ok := node_ref(id); ok && ref.node == 0 {
+	ref, ok := node_ref(id)
+	if ok && ref.node == 0 {
 		return int(ref.frame)
 	}
+
 	return -1
 }
 
@@ -530,87 +564,104 @@ Frame_Root :: struct {
 
 // put_frame draws doc, already expanded, as the frame with root's id, replacing the one there.
 put_frame :: proc(doc: design.Document, root: Frame_Root) -> int {
-	t0 := host_now()
-	defer mem.dynamic_arena_reset(&st.parse_arena)
+	started_at := host_now()
+	defer mem.dynamic_arena_reset(&state.parse_arena)
 
 	// The frame and the fonts, images and features it interns outlive the caller's allocator.
 	context.allocator = runtime.default_allocator()
 
-	fr := frame_make()
-	frame_from_document(doc, &fr)
-	fr.nodes[0].id = str_put(&fr, root.id)
-	fr.name = str_put(&fr, root.name)
-	fr.x, fr.y = root.x, root.y
-	fr.version = root.version
+	frame := frame_make()
+	frame_from_document(doc, &frame)
+	frame.nodes[0].id = str_put(&frame, root.id)
+	frame.name = str_put(&frame, root.name)
+	frame.x = root.x
+	frame.y = root.y
+	frame.version = root.version
 
-	i := install_frame(fr)
-	st.stats.parse_ms = f32(host_now() - t0)
-	return i
+	slot := install_frame(frame)
+	state.stats.parse_ms = f32(host_now() - started_at)
+	return slot
 }
 
-install_frame :: proc(fr: Frame) -> int {
-	fr := fr
+install_frame :: proc(new_frame: Frame) -> int {
+	frame := new_frame
 	armed := flash_armed
 	flash_armed = false
-	st.sweep = true
+	state.sweep = true
 
-	if fr.uid == 0 {
-		st.next_uid += 1
-		fr.uid = st.next_uid
-	}
-	if fr.version == 0 do fr.version = fresh_version()
-	fr.pic = screen_attach(frame_id(&fr))
-
-	i := frame_slot(frame_id(&fr))
-	if i >= 0 && armed {
-		before := st.frames[i].stub ? make(map[string]u64, context.temp_allocator) : node_hashes(&st.frames[i])
-		flash_changed(before, &fr)
+	if frame.uid == 0 {
+		state.next_uid += 1
+		frame.uid = state.next_uid
 	}
 
-	if i >= 0 {
-		node_drag_forget(i)
-		unindex_frame(i)
-		frame_destroy(&st.frames[i])
-		st.frames[i] = fr
+	if frame.version == 0 {
+		frame.version = fresh_version()
+	}
+
+	root_id := frame_id(&frame)
+	frame.pic = screen_attach(root_id)
+
+	slot := frame_slot(root_id)
+	if slot >= 0 && armed {
+		before: map[string]u64
+		if state.frames[slot].stub {
+			before = make(map[string]u64, context.temp_allocator)
+		} else {
+			before = node_hashes(&state.frames[slot])
+		}
+
+		flash_changed(before, &frame)
+	}
+
+	if slot >= 0 {
+		node_drag_forget(slot)
+		unindex_frame(slot)
+		frame_destroy(&state.frames[slot])
+		state.frames[slot] = frame
 	} else {
-		i = len(st.frames)
-		append(&st.frames, fr)
+		slot = len(state.frames)
+		append(&state.frames, frame)
 	}
 
-	index_frame(i)
-	sweep_mark(&st.frames[i])
-	if !fr.stub do retry_failed_resources()
+	index_frame(slot)
+	sweep_mark(&state.frames[slot])
+	if !frame.stub {
+		retry_failed_resources()
+	}
+
 	scene_moved()
-	return i
+	return slot
 }
 
-swap_frame :: proc(i: int, fr: Frame) {
-	node_drag_forget(i)
-	unindex_frame(i)
-	frame_destroy(&st.frames[i])
-	st.frames[i] = fr
-	index_frame(i)
-	sweep_mark(&st.frames[i])
-	st.sweep = true
+swap_frame :: proc(slot: int, frame: Frame) {
+	node_drag_forget(slot)
+	unindex_frame(slot)
+	frame_destroy(&state.frames[slot])
+	state.frames[slot] = frame
+	index_frame(slot)
+	sweep_mark(&state.frames[slot])
+	state.sweep = true
 }
 
 // clear_frames removes every frame, as when leaving a project.
 clear_frames :: proc() {
 	node_drag_forget(-1)
-	doomed := make([dynamic]^virtual.Arena, 0, len(st.frames), context.temp_allocator)
-	for &fr in st.frames {
-		screen_detach(fr.pic)
-		if !fr.heap && fr.arena != nil {
-			append(&doomed, fr.arena)
-			fr.arena = nil
+
+	doomed := make([dynamic]^virtual.Arena, 0, len(state.frames), context.temp_allocator)
+	for &frame in state.frames {
+		screen_detach(frame.pic)
+		if !frame.heap && frame.arena != nil {
+			append(&doomed, frame.arena)
+			frame.arena = nil
 		} else {
-			frame_destroy(&fr)
+			frame_destroy(&frame)
 		}
 	}
+
 	bury_all(doomed[:])
-	clear(&st.frames)
+	clear(&state.frames)
 	sweep_restart()
-	ramps_reset(&st.ramps)
+	ramps_reset(&state.ramps)
 	rebuild_node_ids()
 	scene_moved()
 }
@@ -619,29 +670,42 @@ clear_frames :: proc() {
 order_frames :: proc(ids: []string) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
-	from := make([dynamic]int, 0, len(ids), context.temp_allocator)
-	for id in ids do if i := frame_slot(id); i >= 0 do append(&from, i)
-	if slice.is_sorted(from[:]) do return
-
-	to := slice.clone(from[:], context.temp_allocator)
-	slice.sort(to)
-	old := make([]Frame, len(from), context.temp_allocator)
-	for i, k in from do old[k] = st.frames[i]
-	for k in 0 ..< len(from) {
-		st.frames[to[k]] = old[k]
-		reindex_frame(to[k], from[k])
+	from_slots := make([dynamic]int, 0, len(ids), context.temp_allocator)
+	for id in ids {
+		if slot := frame_slot(id); slot >= 0 {
+			append(&from_slots, slot)
+		}
 	}
 
-	clear(&st.label_spans)
+	if slice.is_sorted(from_slots[:]) {
+		return
+	}
+
+	to_slots := slice.clone(from_slots[:], context.temp_allocator)
+	slice.sort(to_slots)
+
+	moving_frames := make([]Frame, len(from_slots), context.temp_allocator)
+	for slot, i in from_slots {
+		moving_frames[i] = state.frames[slot]
+	}
+
+	for i in 0 ..< len(from_slots) {
+		state.frames[to_slots[i]] = moving_frames[i]
+		reindex_frame(to_slots[i], from_slots[i])
+	}
+
+	clear(&state.label_spans)
 	scene_moved()
 }
 
 move_frame :: proc(id: string, x, y: f64) -> bool {
-	i := find_frame(id)
-	if i < 0 {
+	slot := find_frame(id)
+	if slot < 0 {
 		return false
 	}
-	st.frames[i].x, st.frames[i].y = x, y
+
+	state.frames[slot].x = x
+	state.frames[slot].y = y
 	scene_moved()
 	return true
 }
@@ -656,8 +720,8 @@ remove_frames :: proc(ids: string) -> int {
 	rest := ids
 
 	for id in strings.split_lines_iterator(&rest) {
-		if i := frame_slot(id); i >= 0 {
-			gone[i] = {}
+		if slot := frame_slot(id); slot >= 0 {
+			gone[slot] = {}
 		}
 	}
 
@@ -665,256 +729,290 @@ remove_frames :: proc(ids: string) -> int {
 		return 0
 	}
 
-	if len(gone) == len(st.frames) {
-		for &fr in st.frames {
-			screen_detach(fr.pic)
-			frame_destroy(&fr)
+	if len(gone) == len(state.frames) {
+		for &frame in state.frames {
+			screen_detach(frame.pic)
+			frame_destroy(&frame)
 		}
-		clear(&st.frames)
+
+		clear(&state.frames)
 		rebuild_node_ids()
 	} else {
 		kept := 0
-		for i in 0 ..< len(st.frames) {
-			if i in gone {
-				unindex_frame(i)
-				screen_detach(st.frames[i].pic)
-				frame_destroy(&st.frames[i])
+		for slot in 0 ..< len(state.frames) {
+			if slot in gone {
+				unindex_frame(slot)
+				screen_detach(state.frames[slot].pic)
+				frame_destroy(&state.frames[slot])
 				continue
 			}
 
-			if kept != i {
-				st.frames[kept] = st.frames[i]
-				reindex_frame(kept, i)
+			if kept != slot {
+				state.frames[kept] = state.frames[slot]
+				reindex_frame(kept, slot)
 			}
+
 			kept += 1
 		}
 
-		resize(&st.frames, kept)
-		st.stats.frames = u32(kept)
+		resize(&state.frames, kept)
+		state.stats.frames = u32(kept)
 	}
 
 	sweep_restart()
-	st.sweep = true
+	state.sweep = true
 	scene_moved()
 	return len(gone)
 }
 
 // Points the index entries of the frame that moved from slot `from` to slot `to`.
 reindex_frame :: proc(to, from: int) {
-	fr := &st.frames[to]
-	for &n in fr.nodes {
-		if r, ok := node_ref_ptr(str_get(fr, n.id)); ok && r.frame == u32(from) {
-			r.frame = u32(to)
+	frame := &state.frames[to]
+	for &node in frame.nodes {
+		node_id := str_get(frame, node.id)
+		ref, ok := node_ref_ptr(node_id)
+		if ok && ref.frame == u32(from) {
+			ref.frame = u32(to)
 		}
 	}
 }
 
 // Copies live strings, shadows and gradients into a fresh arena and drops the old one.
-compact_frame :: proc(fr: ^Frame) {
+compact_frame :: proc(frame: ^Frame) {
 	arena := frame_arena()
-	a := virtual.arena_allocator(arena)
-	strs := make([dynamic]u8, 0, len(fr.strings) - fr.garbage + 64, a)
-	shadows := make([dynamic]Shadow, 0, len(fr.shadows), a)
-	transforms := make([dynamic]Transform_Fn, 0, len(fr.transforms), a)
-	gradients := make([dynamic]Gradient, 0, len(fr.gradients), a)
-	spans := make([dynamic]Span, 0, len(fr.spans), a)
-	tracks := make([dynamic]Track, 0, len(fr.tracks), a)
-	texts := make([dynamic]Text_Info, 0, len(fr.texts), a)
-	grids := make([dynamic]Grid_Info, 0, len(fr.grids), a)
+	allocator := virtual.arena_allocator(arena)
+	pooled_strings := make([dynamic]u8, 0, len(frame.strings) - frame.garbage + 64, allocator)
+	shadows := make([dynamic]Shadow, 0, len(frame.shadows), allocator)
+	transforms := make([dynamic]Transform_Fn, 0, len(frame.transforms), allocator)
+	gradients := make([dynamic]Gradient, 0, len(frame.gradients), allocator)
+	spans := make([dynamic]Span, 0, len(frame.spans), allocator)
+	tracks := make([dynamic]Track, 0, len(frame.tracks), allocator)
+	texts := make([dynamic]Text_Info, 0, len(frame.texts), allocator)
+	grids := make([dynamic]Grid_Info, 0, len(frame.grids), allocator)
 
-	move :: proc(dst: ^[dynamic]u8, fr: ^Frame, s: Str) -> Str {
-		off := len(dst)
-		append(dst, str_get(fr, s))
-		return {u32(off), s.len}
+	move_str :: proc(pool: ^[dynamic]u8, frame: ^Frame, str: Str) -> Str {
+		offset := len(pool)
+		append(pool, str_get(frame, str))
+		return {u32(offset), str.len}
 	}
 
-	fr.name = move(&strs, fr, fr.name)
-	for &n in fr.nodes {
-		n.id = move(&strs, fr, n.id)
-		n.name = move(&strs, fr, n.name)
+	frame.name = move_str(&pooled_strings, frame, frame.name)
+	for &node in frame.nodes {
+		node.id = move_str(&pooled_strings, frame, node.id)
+		node.name = move_str(&pooled_strings, frame, node.name)
 
-		if n.shadow_count > 0 {
+		if node.shadow_count > 0 {
 			first := len(shadows)
-			append(&shadows, ..fr.shadows[n.shadow_first:][:n.shadow_count])
-			n.shadow_first = u32(first)
+			append(&shadows, ..frame.shadows[node.shadow_first:][:node.shadow_count])
+			node.shadow_first = u32(first)
 		}
 
-		if n.transform_count > 0 {
+		if node.transform_count > 0 {
 			first := len(transforms)
-			append(&transforms, ..fr.transforms[n.transform_first:][:n.transform_count])
-			n.transform_first = u32(first)
+			append(&transforms, ..frame.transforms[node.transform_first:][:node.transform_count])
+			node.transform_first = u32(first)
 		}
 
-		if n.fill_kind == .Gradient {
-			append(&gradients, fr.gradients[n.gradient])
-			n.gradient = u32(len(gradients) - 1)
+		if node.fill_kind == .Gradient {
+			append(&gradients, frame.gradients[node.gradient])
+			node.gradient = u32(len(gradients) - 1)
 		}
 
-		if n.text_ix > 0 {
-			t := fr.texts[n.text_ix - 1]
-			t.text = move(&strs, fr, t.text)
-			t.family = move(&strs, fr, t.family)
-			t.source = move(&strs, fr, t.source)
-			if t.span_count > 0 {
+		if node.text_index > 0 {
+			text_info := frame.texts[node.text_index - 1]
+			text_info.text = move_str(&pooled_strings, frame, text_info.text)
+			text_info.family = move_str(&pooled_strings, frame, text_info.family)
+			text_info.source = move_str(&pooled_strings, frame, text_info.source)
+			if text_info.span_count > 0 {
 				first := len(spans)
-				append(&spans, ..fr.spans[t.span_first:][:t.span_count])
-				t.span_first = u32(first)
+				append(&spans, ..frame.spans[text_info.span_first:][:text_info.span_count])
+				text_info.span_first = u32(first)
 			}
-			append(&texts, t)
-			n.text_ix = u32(len(texts))
+
+			append(&texts, text_info)
+			node.text_index = u32(len(texts))
 		}
 
-		if n.grid_ix > 0 {
-			g := fr.grids[n.grid_ix - 1]
-			g.cols = move_tracks(&tracks, fr, g.cols)
-			g.rows = move_tracks(&tracks, fr, g.rows)
-			append(&grids, g)
-			n.grid_ix = u32(len(grids))
+		if node.grid_index > 0 {
+			grid_info := frame.grids[node.grid_index - 1]
+			grid_info.columns = move_tracks(&tracks, frame, grid_info.columns)
+			grid_info.rows = move_tracks(&tracks, frame, grid_info.rows)
+			append(&grids, grid_info)
+			node.grid_index = u32(len(grids))
 		}
 	}
 
-	moved := fr^
+	moved := frame^
 	moved.arena = arena
-	moved.strings, moved.shadows, moved.gradients, moved.spans = strs, shadows, gradients, spans
-	moved.transforms, moved.tracks = transforms, tracks
-	moved.texts, moved.grids = texts, grids
+	moved.strings = pooled_strings
+	moved.shadows = shadows
+	moved.gradients = gradients
+	moved.spans = spans
+	moved.transforms = transforms
+	moved.tracks = tracks
+	moved.texts = texts
+	moved.grids = grids
 
-	moved.nodes = copy_into(fr.nodes, a)
-	moved.glyphs = copy_into(fr.glyphs, a)
-	moved.lines = copy_into(fr.lines, a)
-	moved.decos = copy_into(fr.decos, a)
-	moved.paint = copy_into(fr.paint, a)
-	moved.paint_pos = copy_into(fr.paint_pos, a)
-	moved.grid = copy_into(fr.grid, a)
+	moved.nodes = copy_into(frame.nodes, allocator)
+	moved.glyphs = copy_into(frame.glyphs, allocator)
+	moved.lines = copy_into(frame.lines, allocator)
+	moved.decorations = copy_into(frame.decorations, allocator)
+	moved.paint = copy_into(frame.paint, allocator)
+	moved.paint_pos = copy_into(frame.paint_pos, allocator)
+	moved.grid = copy_into(frame.grid, allocator)
 	moved.garbage = 0
 
-	frame_destroy(fr)
-	fr^ = moved
+	frame_destroy(frame)
+	frame^ = moved
 }
 
-copy_into :: proc(src: [dynamic]$T, a: mem.Allocator) -> [dynamic]T {
-	out := make([dynamic]T, len(src), max(len(src), 1), a)
-	copy(out[:], src[:])
-	return out
+copy_into :: proc(src: [dynamic]$T, allocator: mem.Allocator) -> [dynamic]T {
+	copied := make([dynamic]T, len(src), max(len(src), 1), allocator)
+	copy(copied[:], src[:])
+	return copied
 }
 
-move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, r: Track_Range) -> Track_Range {
-	if r.count == 0 {
+move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, range: Track_Range) -> Track_Range {
+	if range.count == 0 {
 		return {}
 	}
 
 	first := len(dst)
-	append(dst, ..from.tracks[r.first:][:r.count])
-	return {u32(first), r.count}
+	append(dst, ..from.tracks[range.first:][:range.count])
+	return {u32(first), range.count}
 }
 
 rebuild_node_ids :: proc() {
-	old := st.node_ids
-	st.node_ids = ids_make(st.alloc)
-	for m in old.shards do bury_ids(m)
-	st.stats.frames, st.stats.nodes, st.stats.text_nodes, st.stats.scene_bytes = 0, 0, 0, 0
+	old_ids := state.node_ids
+	state.node_ids = ids_make(state.allocator)
+	for shard in old_ids.shards {
+		bury_ids(shard)
+	}
 
-	for _, ai in st.frames {
-		index_frame(ai)
+	state.stats.frames = 0
+	state.stats.nodes = 0
+	state.stats.text_nodes = 0
+	state.stats.scene_bytes = 0
+
+	for _, slot in state.frames {
+		index_frame(slot)
 	}
 }
 
 // Adds a frame's ids to the index and its counts to the stats. An id another frame
 // already holds keeps pointing there, unless it is this frame's root id. Per frame, so
 // loading n frames one by one stays linear in their nodes.
-index_frame :: proc(ai: int) {
-	fr := &st.frames[ai]
-	texts := 0
+index_frame :: proc(slot: int) {
+	frame := &state.frames[slot]
+	text_count := 0
 
-	for &n, ni in fr.nodes {
-		if n.kind == .Text {
-			texts += 1
+	for &node, node_idx in frame.nodes {
+		if node.kind == .Text {
+			text_count += 1
 		}
 
-		id := str_get(fr, n.id)
+		id := str_get(frame, node.id)
 		if id == "" {
 			continue
 		}
 
-		key, ref, inserted := ids_entry(&st.node_ids, id)
+		key, ref, inserted := ids_entry(&state.node_ids, id)
 		if inserted {
 			key^ = strings.clone(id, runtime.heap_allocator())
-			ref^ = {u32(ai), u32(ni)}
-		} else if ni == 0 {
-			ref^ = {u32(ai), 0}
+			ref^ = {u32(slot), u32(node_idx)}
+		} else if node_idx == 0 {
+			ref^ = {u32(slot), 0}
 		}
 	}
 
-	st.stats.frames = u32(len(st.frames))
-	st.stats.nodes += u32(len(fr.nodes))
-	st.stats.text_nodes += u32(texts)
-	st.stats.scene_bytes += u32(frame_bytes(fr))
+	state.stats.frames = u32(len(state.frames))
+	state.stats.nodes += u32(len(frame.nodes))
+	state.stats.text_nodes += u32(text_count)
+	state.stats.scene_bytes += u32(frame_bytes(frame))
 }
 
 // Takes a frame's ids out of the index and its counts out of the stats.
-unindex_frame :: proc(ai: int) {
-	fr := &st.frames[ai]
-	texts := 0
+unindex_frame :: proc(slot: int) {
+	frame := &state.frames[slot]
+	text_count := 0
 
-	for &n in fr.nodes {
-		if n.kind == .Text {
-			texts += 1
+	for &node in frame.nodes {
+		if node.kind == .Text {
+			text_count += 1
 		}
 
-		id := str_get(fr, n.id)
-		if r, ok := node_ref(id); ok && r.frame == u32(ai) {
-			key := ids_delete(&st.node_ids, id)
+		id := str_get(frame, node.id)
+		ref, ok := node_ref(id)
+		if ok && ref.frame == u32(slot) {
+			key := ids_delete(&state.node_ids, id)
 			delete(key, runtime.heap_allocator())
 		}
 	}
 
-	st.stats.nodes -= min(st.stats.nodes, u32(len(fr.nodes)))
-	st.stats.text_nodes -= min(st.stats.text_nodes, u32(texts))
-	st.stats.scene_bytes -= min(st.stats.scene_bytes, u32(frame_bytes(fr)))
+	state.stats.nodes -= min(state.stats.nodes, u32(len(frame.nodes)))
+	state.stats.text_nodes -= min(state.stats.text_nodes, u32(text_count))
+	state.stats.scene_bytes -= min(state.stats.scene_bytes, u32(frame_bytes(frame)))
 }
 
 layout_dirty_frames :: proc() {
 	any_dirty := false
-	t0 := host_now()
+	started_at := host_now()
 	bytes := 0
 
-	for &fr in st.frames {
-		if fr.dirty && fr.stub {
-			fr.dirty = false
-		} else if fr.dirty {
-			layout_frame(&fr)
-			link_parents(&fr)
-			fr.dirty = false
-			if fr.gen > 0 do fr.version = fresh_version()
-			fr.gen += 1
+	for &frame in state.frames {
+		if frame.dirty && frame.stub {
+			frame.dirty = false
+		} else if frame.dirty {
+			layout_frame(&frame)
+			link_parents(&frame)
+			frame.dirty = false
+			if frame.gen > 0 {
+				frame.version = fresh_version()
+			}
+
+			frame.gen += 1
 			any_dirty = true
 		}
-		bytes += frame_bytes(&fr)
+
+		bytes += frame_bytes(&frame)
 	}
 
 	if any_dirty {
-		st.scene_gen += 1
-		st.stats.layout_ms = f32(host_now() - t0)
-		st.stats.scene_bytes = u32(bytes)
+		state.scene_gen += 1
+		state.stats.layout_ms = f32(host_now() - started_at)
+		state.stats.scene_bytes = u32(bytes)
 	}
 }
 
-layout_one :: proc(i: int) {
-	if i < 0 || i >= len(st.frames) do return
-	fr := &st.frames[i]
-	if !fr.dirty do return
-	fr.dirty = false
-	if fr.stub do return
-	layout_frame(fr)
-	link_parents(fr)
-	if fr.gen > 0 do fr.version = fresh_version()
-	fr.gen += 1
-	st.scene_gen += 1
+layout_one :: proc(slot: int) {
+	if slot < 0 || slot >= len(state.frames) {
+		return
+	}
+
+	frame := &state.frames[slot]
+	if !frame.dirty {
+		return
+	}
+
+	frame.dirty = false
+	if frame.stub {
+		return
+	}
+
+	layout_frame(frame)
+	link_parents(frame)
+	if frame.gen > 0 {
+		frame.version = fresh_version()
+	}
+
+	frame.gen += 1
+	state.scene_gen += 1
 }
 
 mark_all_dirty :: proc() {
-	for &fr in st.frames {
-		fr.dirty = true
+	for &frame in state.frames {
+		frame.dirty = true
 	}
+
 	scene_changed()
 }

@@ -82,14 +82,14 @@ Pic_Page :: struct {
 }
 
 Pic_Tier :: struct {
-	pages:     [dynamic]Pic_Page,
-	max_pages: int,
-	freed:     u64,
-	cands:     [dynamic]Pic_Cand,
-	exhausted: bool,
+	pages:      [dynamic]Pic_Page,
+	max_pages:  int,
+	freed:      u64,
+	candidates: [dynamic]Pic_Candidate,
+	exhausted:  bool,
 }
 
-Pic_Cand :: struct {
+Pic_Candidate :: struct {
 	screen: i32,
 	page:   i32,
 	y:      i32,
@@ -128,121 +128,152 @@ Previews :: struct {
 
 @(private = "file")
 Pic_Want :: struct {
-	i:  int,
-	d:  f32,
-	rb: Rect,
+	frame_slot: int,
+	distance:   f32,
+	bounds:     Rect,
 }
 
-previews_init :: proc(p: ^Previews) {
-	a := context.allocator
-	p.tiers[.Base] = {
-		pages     = make([dynamic]Pic_Page, 0, PREVIEW_BASE_PAGES, a),
-		max_pages = PREVIEW_BASE_PAGES,
-		cands     = make([dynamic]Pic_Cand, 0, 256, a),
+previews_init :: proc(previews: ^Previews) {
+	allocator := context.allocator
+	previews.tiers[.Base] = {
+		pages      = make([dynamic]Pic_Page, 0, PREVIEW_BASE_PAGES, allocator),
+		max_pages  = PREVIEW_BASE_PAGES,
+		candidates = make([dynamic]Pic_Candidate, 0, 256, allocator),
 	}
-	p.tiers[.Detail] = {
-		pages     = make([dynamic]Pic_Page, 0, PREVIEW_DETAIL_PAGES, a),
-		max_pages = PREVIEW_DETAIL_PAGES,
-		cands     = make([dynamic]Pic_Cand, 0, 256, a),
+	previews.tiers[.Detail] = {
+		pages      = make([dynamic]Pic_Page, 0, PREVIEW_DETAIL_PAGES, allocator),
+		max_pages  = PREVIEW_DETAIL_PAGES,
+		candidates = make([dynamic]Pic_Candidate, 0, 256, allocator),
 	}
-	p.screens = make([dynamic]Screen_Pics, 0, 256, a)
-	p.screen_ids = make(map[string]i32, 256, a)
-	p.free_ids = make([dynamic]i32, 0, 64, a)
-	batch_init(&p.batch, a)
-	p.draws = make([dynamic]Preview_Draw, 0, 64, a)
-	p.wanted = make([dynamic]Want, 0, 64, a)
-	p.base_px = PREVIEW_BASE_SIZES[0]
+
+	previews.screens = make([dynamic]Screen_Pics, 0, 256, allocator)
+	previews.screen_ids = make(map[string]i32, 256, allocator)
+	previews.free_ids = make([dynamic]i32, 0, 64, allocator)
+	batch_init(&previews.batch, allocator)
+	previews.draws = make([dynamic]Preview_Draw, 0, 64, allocator)
+	previews.wanted = make([dynamic]Want, 0, 64, allocator)
+	previews.base_px = PREVIEW_BASE_SIZES[0]
 }
 
 fresh_version :: proc() -> u64 {
-	st.preview.versions += 1
-	return VERSION_FRESH | st.preview.versions
+	state.preview.versions += 1
+	return VERSION_FRESH | state.preview.versions
 }
 
 screen_attach :: proc(key: string) -> i32 {
-	p := &st.preview
-	if id, ok := p.screen_ids[key]; ok {
-		s := &p.screens[id]
-		if !s.live do p.plan_dirty = true
-		s.live = true
-		return id
+	previews := &state.preview
+	if existing_id, ok := previews.screen_ids[key]; ok {
+		screen := &previews.screens[existing_id]
+		if !screen.live {
+			previews.plan_dirty = true
+		}
+
+		screen.live = true
+		return existing_id
 	}
 
 	id: i32
-	if n := len(p.free_ids); n > 0 {
-		id = p.free_ids[n - 1]
-		pop(&p.free_ids)
+	if free_count := len(previews.free_ids); free_count > 0 {
+		id = previews.free_ids[free_count - 1]
+		pop(&previews.free_ids)
 	} else {
-		append(&p.screens, Screen_Pics{})
-		id = i32(len(p.screens) - 1)
+		append(&previews.screens, Screen_Pics{})
+		id = i32(len(previews.screens) - 1)
 	}
-	k := strings.clone(key, st.alloc)
-	p.screens[id] = Screen_Pics {
-		key = k,
+
+	owned_key := strings.clone(key, state.allocator)
+	previews.screens[id] = Screen_Pics {
+		key = owned_key,
 		live = true,
 		pics = {.Base = NO_PIC, .Detail = NO_PIC},
 	}
-	p.screen_ids[k] = id
-	p.plan_dirty = true
+	previews.screen_ids[owned_key] = id
+	previews.plan_dirty = true
 	return id
 }
 
 screen_detach :: proc(id: i32) {
-	p := &st.preview
-	if id < 0 || int(id) >= len(p.screens) do return
-	s := &p.screens[id]
-	if !s.live do return
-	s.live = false
-	s.left = st.frame_index
-	p.plan_dirty = true
-	if s.pics[.Base].page < 0 && s.pics[.Detail].page < 0 do screen_forget(id)
+	previews := &state.preview
+	if id < 0 || int(id) >= len(previews.screens) {
+		return
+	}
+
+	screen := &previews.screens[id]
+	if !screen.live {
+		return
+	}
+
+	screen.live = false
+	screen.left = state.frame_index
+	previews.plan_dirty = true
+
+	has_no_pics := screen.pics[.Base].page < 0 && screen.pics[.Detail].page < 0
+	if has_no_pics {
+		screen_forget(id)
+	}
 }
 
 @(private = "file")
 screen_forget :: proc(id: i32) {
-	p := &st.preview
-	s := &p.screens[id]
-	live_free(s.entry)
-	delete_key(&p.screen_ids, s.key)
-	delete(s.key, st.alloc)
-	s^ = {}
-	append(&p.free_ids, id)
+	previews := &state.preview
+	screen := &previews.screens[id]
+	live_free(screen.entry)
+	delete_key(&previews.screen_ids, screen.key)
+	delete(screen.key, state.allocator)
+	screen^ = {}
+	append(&previews.free_ids, id)
 }
 
 @(private = "file")
-screen_of :: proc(fr: ^Frame) -> ^Screen_Pics {
-	return &st.preview.screens[fr.pic]
+screen_of :: proc(frame: ^Frame) -> ^Screen_Pics {
+	return &state.preview.screens[frame.pic]
 }
 
-previews_begin_frame :: proc(p: ^Previews) {
-	for w in p.wanted do delete(w.key, st.alloc)
-	clear(&p.wanted)
+previews_begin_frame :: proc(previews: ^Previews) {
+	for want in previews.wanted {
+		delete(want.key, state.allocator)
+	}
+	clear(&previews.wanted)
+
 	previews_strip()
-	if p.plan_dirty do preview_plan()
+
+	if previews.plan_dirty {
+		preview_plan()
+	}
 }
 
 previews_build_begin :: proc() {
-	p := &st.preview
-	p.prev_build = p.build
-	p.build = st.frame_index
-	p.room_short = false
-	for &t in p.tiers {
-		t.exhausted = false
+	previews := &state.preview
+	previews.prev_build = previews.build
+	previews.build = state.frame_index
+	previews.room_short = false
+
+	for &pic_tier in previews.tiers {
+		pic_tier.exhausted = false
 	}
 }
 
 previews_build_end :: proc() {
-	p := &st.preview
-	if !p.room_short do return
-	t := &p.tiers[.Detail]
-	for &pg, pi in t.pages {
-		for &sh in pg.shelves {
-			for o in sh.owners {
-				if o < 0 do continue
-				s := &p.screens[o]
-				pic := &s.pics[.Detail]
-				if pic.page == i32(pi) && pic.used < p.build && pic.used >= p.prev_build && s.pics[.Base].page >= 0 {
-					st.more_frames = true
+	previews := &state.preview
+	if !previews.room_short {
+		return
+	}
+
+	detail_tier := &previews.tiers[.Detail]
+	for &pic_page, page_idx in detail_tier.pages {
+		for &shelf in pic_page.shelves {
+			for owner in shelf.owners {
+				if owner < 0 {
+					continue
+				}
+
+				screen := &previews.screens[owner]
+				pic := &screen.pics[.Detail]
+				on_this_page := pic.page == i32(page_idx)
+				used_last_build := pic.used < previews.build && pic.used >= previews.prev_build
+				has_base := screen.pics[.Base].page >= 0
+				if on_this_page && used_last_build && has_base {
+					state.more_frames = true
 					return
 				}
 			}
@@ -252,49 +283,84 @@ previews_build_end :: proc() {
 
 @(private = "file")
 preview_plan :: proc() {
-	p := &st.preview
-	p.plan_dirty = false
+	previews := &state.preview
+	previews.plan_dirty = false
 	budget := f64(PREVIEW_BASE_PAGES) * f64(PREVIEW_PAGE_SIZE * PREVIEW_PAGE_SIZE) * PREVIEW_BASE_FILL
-	for b in PREVIEW_BASE_SIZES {
-		p.base_px = b
+
+	for base_size in PREVIEW_BASE_SIZES {
+		previews.base_px = base_size
 		area: f64
-		for &fr in st.frames {
-			r := fr.nodes[0].bounds
-			if r.w <= 0 || r.h <= 0 do continue
-			pw, ph := pic_size(r, b)
-			area += f64(slot_dim(pw + 2)) * f64(slot_dim(ph + 2))
+
+		for &frame in state.frames {
+			bounds := frame.nodes[0].bounds
+			if bounds.w <= 0 || bounds.h <= 0 {
+				continue
+			}
+
+			pic_w, pic_h := pic_size(bounds, base_size)
+			slot_w := slot_dim(pic_w + 2)
+			slot_h := slot_dim(pic_h + 2)
+			area += f64(slot_w) * f64(slot_h)
 		}
-		if area <= budget do break
+
+		if area <= budget {
+			break
+		}
 	}
 }
 
 @(private = "file")
-pic_size :: proc(b: Rect, bucket: f32) -> (w, h: i32) {
-	s := bucket / max(b.w, b.h)
-	return i32(math.ceil(b.w * s)), i32(math.ceil(b.h * s))
+pic_size :: proc(bounds: Rect, bucket: f32) -> (w, h: i32) {
+	scale := bucket / max(bounds.w, bounds.h)
+	w = i32(math.ceil(bounds.w * scale))
+	h = i32(math.ceil(bounds.h * scale))
+	return w, h
 }
 
 @(private = "file")
-slot_dim :: proc(n: i32) -> i32 {
-	q: i32 = n <= 128 ? 4 : n <= 256 ? 8 : 16
-	return (n + q - 1) / q * q
+slot_dim :: proc(size: i32) -> i32 {
+	step: i32 = 16
+	if size <= 128 {
+		step = 4
+	} else if size <= 256 {
+		step = 8
+	}
+
+	return (size + step - 1) / step * step
 }
 
-preview_room :: proc(p: ^Previews, fr: ^Frame) -> bool {
-	if len(p.batch.instances) >= PREVIEW_BATCH_MAX do return false
-	n := len(p.batch.instances)
-	flush := sched_pics_ms(n + 2 * len(fr.nodes)) - sched_pics_ms(n)
-	return sched_room_ms(.Picture, max(sched_estimate(.Picture, len(fr.nodes)), screen_cost(fr, false)) + flush)
+preview_room :: proc(previews: ^Previews, frame: ^Frame) -> bool {
+	if len(previews.batch.instances) >= PREVIEW_BATCH_MAX {
+		return false
+	}
+
+	instance_count := len(previews.batch.instances)
+	flush_ms := sched_pics_ms(instance_count + 2 * len(frame.nodes)) - sched_pics_ms(instance_count)
+	estimate_ms := max(sched_estimate(.Picture, len(frame.nodes)), screen_cost(frame, false))
+	return sched_room_ms(.Picture, estimate_ms + flush_ms)
 }
 
-screen_cost :: proc(fr: ^Frame, live: bool) -> f64 {
-	if fr.pic < 0 || int(fr.pic) >= len(st.preview.screens) do return 0
-	s := &st.preview.screens[fr.pic]
-	return f64(live ? s.live_ms : s.pic_ms) * 1.1
+screen_cost :: proc(frame: ^Frame, live: bool) -> f64 {
+	if frame.pic < 0 || int(frame.pic) >= len(state.preview.screens) {
+		return 0
+	}
+
+	screen := &state.preview.screens[frame.pic]
+	cost_ms := screen.pic_ms
+	if live {
+		cost_ms = screen.live_ms
+	}
+
+	return f64(cost_ms) * 1.1
 }
 
 preview_bucket :: proc(px: f32) -> f32 {
-	for b in PREVIEW_BUCKETS do if px <= b do return b
+	for bucket in PREVIEW_BUCKETS {
+		if px <= bucket {
+			return bucket
+		}
+	}
+
 	return PREVIEW_MAX_PX
 }
 
@@ -305,693 +371,1029 @@ pic_fits :: proc(pic: Pic, need: f32) -> bool {
 
 @(private = "file")
 pic_settled :: proc(pic: Pic) -> bool {
-	return !(pic.incomplete && (pic.retry || pic.loads != st.loads))
+	return !(pic.incomplete && (pic.retry || pic.loads != state.loads))
 }
 
 @(private = "file")
-pic_sharp :: proc(pic: Pic, fr: ^Frame, need: f32) -> bool {
-	return pic.page >= 0 && pic.version == fr.version && pic_fits(pic, need) && pic_settled(pic)
+pic_sharp :: proc(pic: Pic, frame: ^Frame, need: f32) -> bool {
+	is_current := pic.page >= 0 && pic.version == frame.version
+	return is_current && pic_fits(pic, need) && pic_settled(pic)
 }
 
 @(private = "file")
-pic_better :: proc(a, b: Pic, fr: ^Frame, need: f32) -> bool {
-	if b.page < 0 do return a.page >= 0
-	if a.page < 0 do return false
-	if (a.version == fr.version) != (b.version == fr.version) do return a.version == fr.version
-	if pic_fits(a, need) != pic_fits(b, need) do return pic_fits(a, need)
-	if a.bucket < need || b.bucket < need do return a.bucket > b.bucket
+pic_better :: proc(a, b: Pic, frame: ^Frame, need: f32) -> bool {
+	if b.page < 0 {
+		return a.page >= 0
+	}
+
+	if a.page < 0 {
+		return false
+	}
+
+	a_current := a.version == frame.version
+	b_current := b.version == frame.version
+	if a_current != b_current {
+		return a_current
+	}
+
+	a_fits := pic_fits(a, need)
+	if a_fits != pic_fits(b, need) {
+		return a_fits
+	}
+
+	if a.bucket < need || b.bucket < need {
+		return a.bucket > b.bucket
+	}
+
 	return a.bucket < b.bucket
 }
 
 @(private = "file")
-pic_best :: proc(s: ^Screen_Pics, fr: ^Frame, need: f32) -> (Pic, Tier) {
-	base, detail := s.pics[.Base], s.pics[.Detail]
-	if pic_better(detail, base, fr, need) do return detail, .Detail
+pic_best :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> (Pic, Tier) {
+	base := screen.pics[.Base]
+	detail := screen.pics[.Detail]
+	if pic_better(detail, base, frame, need) {
+		return detail, .Detail
+	}
+
 	return base, .Base
 }
 
 @(private = "file")
 base_bucket :: proc(need: f32) -> f32 {
-	return min(need, st.preview.base_px)
+	return min(need, state.preview.base_px)
 }
 
 @(private = "file")
-base_ok :: proc(s: ^Screen_Pics, fr: ^Frame, need: f32) -> bool {
-	pic := s.pics[.Base]
-	b := base_bucket(need)
-	if pic.page >= 0 && pic.version == fr.version && pic_settled(pic) {
-		if need <= st.preview.base_px ? pic_fits(pic, need) : pic.bucket <= st.preview.base_px do return true
+base_ok :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> bool {
+	pic := screen.pics[.Base]
+	bucket := base_bucket(need)
+
+	if pic.page >= 0 && pic.version == frame.version && pic_settled(pic) {
+		good_enough := pic.bucket <= state.preview.base_px
+		if need <= state.preview.base_px {
+			good_enough = pic_fits(pic, need)
+		}
+
+		if good_enough {
+			return true
+		}
 	}
-	f := s.fail[.Base]
-	switch f.kind {
+
+	fail := screen.fail[.Base]
+	switch fail.kind {
 	case .None:
 	case .Incomplete:
-		return f.version == fr.version && f.bucket == b && f.loads == st.loads
+		return fail.version == frame.version && fail.bucket == bucket && fail.loads == state.loads
 	case .Room:
-		return f.freed == st.preview.tiers[.Base].freed
+		return fail.freed == state.preview.tiers[.Base].freed
 	}
+
 	return false
 }
 
 @(private = "file")
-detail_ok :: proc(s: ^Screen_Pics, fr: ^Frame, need: f32) -> bool {
-	if need <= st.preview.base_px || pic_sharp(s.pics[.Detail], fr, need) do return true
-	f := s.fail[.Detail]
-	#partial switch f.kind {
-	case .Incomplete:
-		return f.version == fr.version && f.bucket == need && f.loads == st.loads
-	case .Room:
-		return st.preview.tiers[.Detail].exhausted
-	}
-	return false
-}
-
-@(private = "file")
-push_placeholder :: proc(fr: ^Frame, rb: Rect) {
-	probe.kind = .Flat
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {rb.x, rb.y, rb.w, rb.h},
-			clip = NO_CLIP,
-			color0 = fr.nodes[0].fill,
-			params = {1, 0, 0, 1},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-		},
-	)
-}
-
-@(private = "file")
-push_pic :: proc(fr: ^Frame, s: ^Screen_Pics, rb: Rect, pic: Pic, tier: Tier) {
-	p := &st.preview
-	s.pics[tier].used = st.frame_index
-	s.shown = true
-	s.seen = true
-	page := &p.tiers[tier].pages[pic.page]
-	b := fr.nodes[0].bounds
-	inv := 1.0 / f32(PREVIEW_PAGE_SIZE)
-	x, y := f32(pic.x), f32(pic.y)
-	slot := batch_slot(&st.batch, page.texture)
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {rb.x, rb.y, rb.w, rb.h},
-			clip = NO_CLIP,
-			uv = {x * inv, y * inv, (x + b.w * pic.scale) * inv, (y + b.h * pic.scale) * inv},
-			params = {1, 0, 0, 1},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
-		},
-	)
-}
-
-preview_draw :: proc(fr: ^Frame, rb: Rect) -> bool {
-	if fr.stub {
-		stub_draw(fr, rb)
+detail_ok :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> bool {
+	if need <= state.preview.base_px || pic_sharp(screen.pics[.Detail], frame, need) {
 		return true
 	}
 
-	p := &st.preview
-	long := max(rb.w, rb.h)
-	s := screen_of(fr)
-	s.need = preview_bucket(long)
-	b := fr.nodes[0].bounds
-	if b.w <= 0 || b.h <= 0 do return false
-	if p.off {
-		s.shown = true
-		return false
+	fail := screen.fail[.Detail]
+	#partial switch fail.kind {
+	case .Incomplete:
+		return fail.version == frame.version && fail.bucket == need && fail.loads == state.loads
+	case .Room:
+		return state.preview.tiers[.Detail].exhausted
 	}
-	if long > PREVIEW_MAX_PX || len(fr.nodes) == 1 {
-		if !st.zooming {
-			if !base_ok(s, fr, PREVIEW_MAX_PX * 2) do pic_render(fr, .Base, p.base_px)
-			if long > PREVIEW_MAX_PX && !detail_ok(screen_of(fr), fr, PREVIEW_MAX_PX) do pic_render(fr, .Detail, PREVIEW_MAX_PX)
-		}
-		s = screen_of(fr)
-		s.shown = true
-		if s.pics[.Detail].page >= 0 do s.pics[.Detail].used = st.frame_index
+
+	return false
+}
+
+@(private = "file")
+push_placeholder :: proc(frame: ^Frame, rect: Rect) {
+	probe.kind = .Flat
+	placeholder := Instance {
+		rect   = {rect.x, rect.y, rect.w, rect.h},
+		clip   = NO_CLIP,
+		color0 = frame.nodes[0].fill,
+		params = {1, 0, 0, 1},
+		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+	}
+	batch_push(&state.batch, placeholder)
+}
+
+@(private = "file")
+push_pic :: proc(frame: ^Frame, screen: ^Screen_Pics, rect: Rect, pic: Pic, tier: Tier) {
+	previews := &state.preview
+	screen.pics[tier].used = state.frame_index
+	screen.shown = true
+	screen.seen = true
+
+	page := &previews.tiers[tier].pages[pic.page]
+	bounds := frame.nodes[0].bounds
+	texel := 1.0 / f32(PREVIEW_PAGE_SIZE)
+	pic_x := f32(pic.x)
+	pic_y := f32(pic.y)
+	slot := batch_slot(&state.batch, page.texture)
+
+	pic_instance := Instance {
+		rect   = {rect.x, rect.y, rect.w, rect.h},
+		clip   = NO_CLIP,
+		uv     = {
+			pic_x * texel,
+			pic_y * texel,
+			(pic_x + bounds.w * pic.scale) * texel,
+			(pic_y + bounds.h * pic.scale) * texel,
+		},
+		params = {1, 0, 0, 1},
+		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
+	}
+	batch_push(&state.batch, pic_instance)
+}
+
+preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
+	if frame.stub {
+		stub_draw(frame, rect)
+		return true
+	}
+
+	previews := &state.preview
+	long_side := max(rect.w, rect.h)
+	screen := screen_of(frame)
+	screen.need = preview_bucket(long_side)
+
+	bounds := frame.nodes[0].bounds
+	if bounds.w <= 0 || bounds.h <= 0 {
 		return false
 	}
 
-	need := preview_bucket(long)
-	pic, tier := pic_best(s, fr, need)
-	if pic.page >= 0 && st.zooming {
-		if !pic_sharp(pic, fr, need) do st.more_frames = true
+	if previews.off {
+		screen.shown = true
+		return false
+	}
+
+	if long_side > PREVIEW_MAX_PX || len(frame.nodes) == 1 {
+		if !state.zooming {
+			if !base_ok(screen, frame, PREVIEW_MAX_PX * 2) {
+				pic_render(frame, .Base, previews.base_px)
+			}
+
+			if long_side > PREVIEW_MAX_PX {
+				screen = screen_of(frame)
+				if !detail_ok(screen, frame, PREVIEW_MAX_PX) {
+					pic_render(frame, .Detail, PREVIEW_MAX_PX)
+				}
+			}
+		}
+
+		screen = screen_of(frame)
+		screen.shown = true
+		if screen.pics[.Detail].page >= 0 {
+			screen.pics[.Detail].used = state.frame_index
+		}
+		return false
+	}
+
+	need := preview_bucket(long_side)
+	pic, tier := pic_best(screen, frame, need)
+	if pic.page >= 0 && state.zooming {
+		if !pic_sharp(pic, frame, need) {
+			state.more_frames = true
+		}
 	} else {
-		if !base_ok(s, fr, need) do pic_render(fr, .Base, base_bucket(need))
-		s = screen_of(fr)
-		if !detail_ok(s, fr, need) do pic_render(fr, .Detail, need)
-		s = screen_of(fr)
-		pic, tier = pic_best(s, fr, need)
+		if !base_ok(screen, frame, need) {
+			pic_render(frame, .Base, base_bucket(need))
+		}
+
+		screen = screen_of(frame)
+		if !detail_ok(screen, frame, need) {
+			pic_render(frame, .Detail, need)
+		}
+
+		screen = screen_of(frame)
+		pic, tier = pic_best(screen, frame, need)
 	}
 
 	if pic.page < 0 {
-		if s.shown {
+		if screen.shown {
 			return false
 		}
-		push_placeholder(fr, rb)
+
+		push_placeholder(frame, rect)
 		return true
 	}
 
-	sharp := pic_sharp(pic, fr, need)
-	if sharp && fr.lazy && base_ok(s, fr, need) do fr.strip = true
-	probe.kind = sharp ? .Sharp : .Soft
-	push_pic(fr, s, rb, pic, tier)
+	sharp := pic_sharp(pic, frame, need)
+	if sharp && frame.lazy && base_ok(screen, frame, need) {
+		frame.strip = true
+	}
+
+	probe.kind = .Soft
+	if sharp {
+		probe.kind = .Sharp
+	}
+
+	push_pic(frame, screen, rect, pic, tier)
 	return true
 }
 
-preview_fallback :: proc(fr: ^Frame, rb: Rect) -> bool {
-	s := screen_of(fr)
-	need := preview_bucket(max(rb.w, rb.h))
-	pic, tier := pic_best(s, fr, need)
+preview_fallback :: proc(frame: ^Frame, rect: Rect) -> bool {
+	screen := screen_of(frame)
+	need := preview_bucket(max(rect.w, rect.h))
+	pic, tier := pic_best(screen, frame, need)
 	if pic.page < 0 {
-		if s.seen || s.entry > 0 do return false
-		push_placeholder(fr, rb)
+		if screen.seen || screen.entry > 0 {
+			return false
+		}
+
+		push_placeholder(frame, rect)
 		return true
 	}
+
 	probe.kind = .Soft
-	push_pic(fr, s, rb, pic, tier)
+	push_pic(frame, screen, rect, pic, tier)
 	return true
 }
 
 @(private = "file")
-stub_draw :: proc(fr: ^Frame, rb: Rect) {
-	s := screen_of(fr)
-	long := max(rb.w, rb.h)
-	need := preview_bucket(long)
-	s.need = need
-	pic, tier := pic_best(s, fr, need)
-	sharp := pic_sharp(pic, fr, need) && long <= PREVIEW_MAX_PX
-	if pic.page < 0 || long > PREVIEW_MAX_PX || (!st.zooming && (!sharp || !base_ok(s, fr, need))) {
-		want_frame(fr, rb)
-	} else if st.zooming && !sharp {
-		st.more_frames = true
+stub_draw :: proc(frame: ^Frame, rect: Rect) {
+	screen := screen_of(frame)
+	long_side := max(rect.w, rect.h)
+	need := preview_bucket(long_side)
+	screen.need = need
+
+	pic, tier := pic_best(screen, frame, need)
+	sharp := pic_sharp(pic, frame, need) && long_side <= PREVIEW_MAX_PX
+
+	wants_render := pic.page < 0 || long_side > PREVIEW_MAX_PX
+	if !wants_render && !state.zooming {
+		wants_render = !sharp || !base_ok(screen, frame, need)
+	}
+
+	if wants_render {
+		want_frame(frame, rect)
+	} else if state.zooming && !sharp {
+		state.more_frames = true
 	}
 
 	if pic.page >= 0 {
-		probe.kind = sharp ? .Sharp : .Soft
-		push_pic(fr, s, rb, pic, tier)
+		probe.kind = .Soft
+		if sharp {
+			probe.kind = .Sharp
+		}
+
+		push_pic(frame, screen, rect, pic, tier)
 	} else {
-		push_placeholder(fr, rb)
+		push_placeholder(frame, rect)
 	}
 }
 
 previews_centre_first :: proc(view: Rect) {
-	p := &st.preview
-	if p.denied == 0 || p.off do return
-	p.denied = 0
-	cx, cy := view.x + view.w / 2, view.y + view.h / 2
-	wants := make([dynamic]Pic_Want, 0, 64, context.temp_allocator)
-	for &fr, i in st.frames {
-		if fr.stub || len(fr.nodes) <= 1 do continue
-		rb := xform_rect(frame_xform(&fr), fr.nodes[0].bounds)
-		if !rect_overlaps(rb, view) || max(rb.w, rb.h) > PREVIEW_MAX_PX || rb.w < 3 && rb.h < 3 do continue
-		dx, dy := rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy
-		append(&wants, Pic_Want{i, dx * dx + dy * dy, rb})
+	previews := &state.preview
+	if previews.denied == 0 || previews.off {
+		return
 	}
-	slice.sort_by(wants[:], proc(a, b: Pic_Want) -> bool {return a.d < b.d})
-	for w in wants {
-		fr := &st.frames[w.i]
-		need := preview_bucket(max(w.rb.w, w.rb.h))
-		s := screen_of(fr)
-		pic, _ := pic_best(s, fr, need)
-		if pic.page >= 0 && st.zooming do continue
-		if !base_ok(s, fr, need) do pic_render(fr, .Base, base_bucket(need))
-		s = screen_of(fr)
-		if !detail_ok(s, fr, need) do pic_render(fr, .Detail, need)
-		if p.denied > 0 do return
+
+	previews.denied = 0
+	centre_x := view.x + view.w / 2
+	centre_y := view.y + view.h / 2
+	wants := make([dynamic]Pic_Want, 0, 64, context.temp_allocator)
+
+	for &frame, frame_idx in state.frames {
+		if frame.stub || len(frame.nodes) <= 1 {
+			continue
+		}
+
+		bounds := xform_rect(frame_xform(&frame), frame.nodes[0].bounds)
+		too_big := max(bounds.w, bounds.h) > PREVIEW_MAX_PX
+		too_small := bounds.w < 3 && bounds.h < 3
+		if !rect_overlaps(bounds, view) || too_big || too_small {
+			continue
+		}
+
+		dx := bounds.x + bounds.w / 2 - centre_x
+		dy := bounds.y + bounds.h / 2 - centre_y
+		want := Pic_Want {
+			frame_slot = frame_idx,
+			distance   = dx * dx + dy * dy,
+			bounds     = bounds,
+		}
+		append(&wants, want)
+	}
+
+	closer :: proc(a, b: Pic_Want) -> bool {
+		return a.distance < b.distance
+	}
+	slice.sort_by(wants[:], closer)
+
+	for want in wants {
+		frame := &state.frames[want.frame_slot]
+		need := preview_bucket(max(want.bounds.w, want.bounds.h))
+		screen := screen_of(frame)
+		pic, _ := pic_best(screen, frame, need)
+		if pic.page >= 0 && state.zooming {
+			continue
+		}
+
+		if !base_ok(screen, frame, need) {
+			pic_render(frame, .Base, base_bucket(need))
+		}
+
+		screen = screen_of(frame)
+		if !detail_ok(screen, frame, need) {
+			pic_render(frame, .Detail, need)
+		}
+
+		if previews.denied > 0 {
+			return
+		}
 	}
 }
 
 probe_pictured :: proc() -> int {
-	n := 0
-	for &fr in st.frames {
-		if !fr.stub {
-			n += 1
-		} else if s := screen_of(&fr); s.pics[.Base].page >= 0 || s.pics[.Detail].page >= 0 {
-			n += 1
+	pictured := 0
+	for &frame in state.frames {
+		if !frame.stub {
+			pictured += 1
+			continue
+		}
+
+		screen := screen_of(&frame)
+		if screen.pics[.Base].page >= 0 || screen.pics[.Detail].page >= 0 {
+			pictured += 1
 		}
 	}
-	return n
+
+	return pictured
 }
 
 @(private = "file")
-want_frame :: proc(fr: ^Frame, rb: Rect) {
-	cx, cy := st.css_w * st.dpr / 2, st.css_h * st.dpr / 2
-	dx := max(rb.x - cx, cx - (rb.x + rb.w), 0)
-	dy := max(rb.y - cy, cy - (rb.y + rb.h), 0)
-	mx, my := rb.x + rb.w / 2 - cx, rb.y + rb.h / 2 - cy
-	append(&st.preview.wanted, Want{strings.clone(frame_id(fr), st.alloc), dx * dx + dy * dy, mx * mx + my * my})
-	st.more_frames = true
+want_frame :: proc(frame: ^Frame, rect: Rect) {
+	centre_x := state.css_w * state.pixel_ratio / 2
+	centre_y := state.css_h * state.pixel_ratio / 2
+	gap_x := max(rect.x - centre_x, centre_x - (rect.x + rect.w), 0)
+	gap_y := max(rect.y - centre_y, centre_y - (rect.y + rect.h), 0)
+	mid_x := rect.x + rect.w / 2 - centre_x
+	mid_y := rect.y + rect.h / 2 - centre_y
+
+	want := Want {
+		key  = strings.clone(frame_id(frame), state.allocator),
+		near = gap_x * gap_x + gap_y * gap_y,
+		mid  = mid_x * mid_x + mid_y * mid_y,
+	}
+	append(&state.preview.wanted, want)
+	state.more_frames = true
 }
 
 take_wanted :: proc(allocator := context.allocator) -> (keys: []string, fresh: bool) {
-	p := &st.preview
-	fresh = p.build == st.frame_index
-	slice.sort_by(p.wanted[:], proc(a, b: Want) -> bool {return a.near < b.near || a.near == b.near && a.mid < b.mid})
-	out := make([]string, len(p.wanted), allocator)
-	for w, i in p.wanted {
-		out[i] = strings.clone(w.key, allocator)
-		delete(w.key, st.alloc)
+	previews := &state.preview
+	fresh = previews.build == state.frame_index
+
+	nearer :: proc(a, b: Want) -> bool {
+		return a.near < b.near || (a.near == b.near && a.mid < b.mid)
 	}
-	clear(&p.wanted)
-	return out, fresh
+	slice.sort_by(previews.wanted[:], nearer)
+
+	keys = make([]string, len(previews.wanted), allocator)
+	for want, i in previews.wanted {
+		keys[i] = strings.clone(want.key, allocator)
+		delete(want.key, state.allocator)
+	}
+
+	clear(&previews.wanted)
+	return keys, fresh
 }
 
-frame_is_stub :: proc(i: int) -> bool {
-	return i >= 0 && i < len(st.frames) && st.frames[i].stub
+frame_is_stub :: proc(slot: int) -> bool {
+	return slot >= 0 && slot < len(state.frames) && state.frames[slot].stub
 }
 
-frame_has_kids :: proc(i: int) -> bool {
-	if i < 0 || i >= len(st.frames) do return false
-	fr := &st.frames[i]
-	return fr.stub ? fr.stub_kids : len(fr.nodes) > 1
+frame_has_kids :: proc(slot: int) -> bool {
+	if slot < 0 || slot >= len(state.frames) {
+		return false
+	}
+
+	frame := &state.frames[slot]
+	if frame.stub {
+		return frame.stub_kids
+	}
+
+	return len(frame.nodes) > 1
 }
 
-frame_set_lazy :: proc(i: int, lazy: bool) {
-	if i < 0 || i >= len(st.frames) do return
-	st.frames[i].lazy = lazy
-	st.frames[i].strip = false
+frame_set_lazy :: proc(slot: int, lazy: bool) {
+	if slot < 0 || slot >= len(state.frames) {
+		return
+	}
+
+	state.frames[slot].lazy = lazy
+	state.frames[slot].strip = false
 }
 
 @(private = "file")
-stub_make :: proc(n: Node, kids: bool, id, name: string, x, y: f64, version: u64) -> Frame {
-	alloc := runtime.heap_allocator()
-	fr: Frame
-	fr.heap = true
-	fr.nodes = make([dynamic]Node, 0, 1, alloc)
-	fr.strings = make([dynamic]u8, 0, len(id) + len(name), alloc)
-	fr.dirty = false
-	fr.stub = true
-	fr.stub_kids = kids
-	fr.x, fr.y = x, y
-	fr.version = version
-	append(
-		&fr.nodes,
-		Node {
-			kind = .Box,
-			w_mode = .Fixed,
-			h_mode = .Fixed,
-			w = n.box.w,
-			h = n.box.h,
-			box = n.box,
-			bounds = n.bounds,
-			fill = n.fill_kind == .Solid ? n.fill : {},
-			fill_kind = n.fill_kind == .Solid ? .Solid : .None,
-			opacity = 1,
-			end = 1,
-			image = -1,
-			svg = -1,
-			xf = XFORM_IDENTITY,
-		},
-	)
-	fr.nodes[0].id = str_put(&fr, id)
-	fr.name = str_put(&fr, name)
-	return fr
+stub_make :: proc(root_node: Node, kids: bool, id, name: string, x, y: f64, version: u64) -> Frame {
+	allocator := runtime.heap_allocator()
+	frame: Frame
+	frame.heap = true
+	frame.nodes = make([dynamic]Node, 0, 1, allocator)
+	frame.strings = make([dynamic]u8, 0, len(id) + len(name), allocator)
+	frame.dirty = false
+	frame.stub = true
+	frame.stub_kids = kids
+	frame.x = x
+	frame.y = y
+	frame.version = version
+
+	fill: Color
+	fill_kind := Fill_Kind.None
+	if root_node.fill_kind == .Solid {
+		fill = root_node.fill
+		fill_kind = .Solid
+	}
+
+	stub_root := Node {
+		kind      = .Box,
+		w_mode    = .Fixed,
+		h_mode    = .Fixed,
+		w         = root_node.box.w,
+		h         = root_node.box.h,
+		box       = root_node.box,
+		bounds    = root_node.bounds,
+		fill      = fill,
+		fill_kind = fill_kind,
+		opacity   = 1,
+		end       = 1,
+		image     = -1,
+		svg       = -1,
+		xform     = XFORM_IDENTITY,
+	}
+	append(&frame.nodes, stub_root)
+
+	frame.nodes[0].id = str_put(&frame, id)
+	frame.name = str_put(&frame, name)
+	return frame
 }
 
-put_stub :: proc(n: Node, kids: bool, root: Frame_Root) -> bool {
-	if n.bounds.w <= 0 || n.bounds.h <= 0 do return false
-	install_frame(stub_make(n, kids, root.id, root.name, root.x, root.y, root.version))
+put_stub :: proc(root_node: Node, kids: bool, root: Frame_Root) -> bool {
+	if root_node.bounds.w <= 0 || root_node.bounds.h <= 0 {
+		return false
+	}
+
+	stub := stub_make(root_node, kids, root.id, root.name, root.x, root.y, root.version)
+	install_frame(stub)
 	return true
 }
 
 put_card :: proc(w, h: f32, fill: Color, root: Frame_Root) -> bool {
-	n: Node
-	n.box = {0, 0, w, h}
-	n.bounds = n.box
-	n.fill = fill
-	n.fill_kind = .Solid
-	return put_stub(n, true, root)
+	card_node: Node
+	card_node.box = {0, 0, w, h}
+	card_node.bounds = card_node.box
+	card_node.fill = fill
+	card_node.fill_kind = .Solid
+	return put_stub(card_node, true, root)
 }
 
 @(private = "file")
 previews_strip :: proc() {
-	for i in 0 ..< len(st.frames) {
-		fr := &st.frames[i]
-		if !fr.strip do continue
+	for slot in 0 ..< len(state.frames) {
+		frame := &state.frames[slot]
+		if !frame.strip {
+			continue
+		}
+
 		if !sched_room(.Strip) {
-			st.more_frames = true
+			state.more_frames = true
 			return
 		}
-		fr.strip = false
-		if !fr.lazy || fr.stub || fr.dirty do continue
+
+		frame.strip = false
+		if !frame.lazy || frame.stub || frame.dirty {
+			continue
+		}
 
 		sched_unit_begin(.Strip)
-		s := stub_make(fr.nodes[0], len(fr.nodes) > 1, frame_id(fr), str_get(fr, fr.name), fr.x, fr.y, fr.version)
-		s.uid, s.gen, s.raised, s.pic = fr.uid, fr.gen, fr.raised, fr.pic
-		swap_frame(i, s)
+		has_kids := len(frame.nodes) > 1
+		root_id := frame_id(frame)
+		name := str_get(frame, frame.name)
+		stub := stub_make(frame.nodes[0], has_kids, root_id, name, frame.x, frame.y, frame.version)
+		stub.uid = frame.uid
+		stub.gen = frame.gen
+		stub.raised = frame.raised
+		stub.pic = frame.pic
+		swap_frame(slot, stub)
 		sched_unit_end()
 	}
 }
 
 @(private = "file")
-pic_render :: proc(fr: ^Frame, tier: Tier, bucket: f32) {
-	p := &st.preview
-	if !preview_room(p, fr) {
-		st.more_frames = true
-		p.denied += 1
+pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
+	previews := &state.preview
+	if !preview_room(previews, frame) {
+		state.more_frames = true
+		previews.denied += 1
 		return
 	}
 
-	b := fr.nodes[0].bounds
-	sc := bucket / max(b.w, b.h)
-	pw, ph := pic_size(b, bucket)
-	id := fr.pic
-	page, x, y, ok := tier_alloc(tier, pw + 2, ph + 2, id)
-	s := &p.screens[id]
+	bounds := frame.nodes[0].bounds
+	scale := bucket / max(bounds.w, bounds.h)
+	pic_w, pic_h := pic_size(bounds, bucket)
+	id := frame.pic
+	page, x, y, ok := tier_alloc(tier, pic_w + 2, pic_h + 2, id)
+	screen := &previews.screens[id]
 	if !ok {
-		s.fail[tier] = {
+		screen.fail[tier] = {
 			kind  = .Room,
-			freed = p.tiers[tier].freed,
+			freed = previews.tiers[tier].freed,
 		}
-		if tier == .Detail do p.room_short = true
+		if tier == .Detail {
+			previews.room_short = true
+		}
 		return
 	}
 
 	sched_unit_begin(.Picture)
-	defer sched_unit_end(len(fr.nodes))
+	defer sched_unit_end(len(frame.nodes))
 	mark := sched_mark()
-	defer p.screens[id].pic_ms = sched_own_ms(mark)
-	sw, sh := slot_dim(pw + 2), slot_dim(ph + 2)
+	defer previews.screens[id].pic_ms = sched_own_ms(mark)
+	slot_w := slot_dim(pic_w + 2)
+	slot_h := slot_dim(pic_h + 2)
 
-	saved := st.batch
-	st.batch = p.batch
-	first := len(st.batch.cmds)
-	st.batch.cur = {
-		first = len(st.batch.instances),
+	saved_batch := state.batch
+	state.batch = previews.batch
+	first := len(state.batch.commands)
+	state.batch.current = {
+		first = len(state.batch.instances),
 	}
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {f32(x), f32(y), f32(sw), f32(sh)},
-			clip = {f32(x), f32(y), f32(sw), f32(sh)},
-			params = {0, 0, 0, 1},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-		},
-	)
-	batch_close(&st.batch)
-	append(&p.draws, Preview_Draw{tier, int(page), first, 1, true})
 
-	cx, cy := f32(x + 1), f32(y + 1)
-	t := Xform {
-		ox      = cx - b.x * sc,
-		oy      = cy - b.y * sc,
-		scale   = sc,
-		scale_y = sc,
+	clear_slot := Instance {
+		rect   = {f32(x), f32(y), f32(slot_w), f32(slot_h)},
+		clip   = {f32(x), f32(y), f32(slot_w), f32(slot_h)},
+		params = {0, 0, 0, 1},
+		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 	}
-	cell := Rect{cx, cy, f32(pw), f32(ph)}
+	batch_push(&state.batch, clear_slot)
+	batch_close(&state.batch)
 
-	more, unready := st.more_frames, st.unready
-	st.more_frames = false
-	first = len(st.batch.cmds)
-	draw_frame(fr, t, cell, clip = {cell.x, cell.y, cell.w, cell.h})
-	batch_close(&st.batch)
-	p.batch = st.batch
-	st.batch = saved
-	append(&p.draws, Preview_Draw{tier, int(page), first, len(p.batch.cmds) - first, false})
+	clear_draw := Preview_Draw {
+		tier  = tier,
+		page  = int(page),
+		first = first,
+		count = 1,
+		fill  = true,
+	}
+	append(&previews.draws, clear_draw)
 
-	budget := st.more_frames
-	st.more_frames = more || budget
+	cell_x := f32(x + 1)
+	cell_y := f32(y + 1)
+	transform := Xform {
+		offset_x = cell_x - bounds.x * scale,
+		offset_y = cell_y - bounds.y * scale,
+		scale    = scale,
+		scale_y  = scale,
+	}
+	cell := Rect{cell_x, cell_y, f32(pic_w), f32(pic_h)}
+
+	more_frames_before := state.more_frames
+	unready_before := state.unready
+	state.more_frames = false
+	first = len(state.batch.commands)
+	draw_frame(frame, transform, cell, clip = {cell.x, cell.y, cell.w, cell.h})
+	batch_close(&state.batch)
+	previews.batch = state.batch
+	state.batch = saved_batch
+
+	frame_draw := Preview_Draw {
+		tier  = tier,
+		page  = int(page),
+		first = first,
+		count = len(previews.batch.commands) - first,
+		fill  = false,
+	}
+	append(&previews.draws, frame_draw)
+
+	needs_more_frames := state.more_frames
+	state.more_frames = more_frames_before || needs_more_frames
 
 	pic := Pic {
 		page       = page,
-		x          = i32(cx),
-		y          = i32(cy),
-		w          = pw,
-		h          = ph,
-		scale      = sc,
+		x          = i32(cell_x),
+		y          = i32(cell_y),
+		w          = pic_w,
+		h          = pic_h,
+		scale      = scale,
 		bucket     = bucket,
-		version    = fr.version,
-		loads      = st.loads,
-		incomplete = budget || st.unready != unready || fr.text_pending,
-		retry      = budget,
+		version    = frame.version,
+		loads      = state.loads,
+		incomplete = needs_more_frames || state.unready != unready_before || frame.text_pending,
+		retry      = needs_more_frames,
 	}
 
-	old := s.pics[tier]
-	publish := old.page < 0 || !pic.incomplete || (!pic.retry && (old.version != pic.version || old.incomplete))
+	old_pic := screen.pics[tier]
+	replaces_stale := !pic.retry && (old_pic.version != pic.version || old_pic.incomplete)
+	publish := old_pic.page < 0 || !pic.incomplete || replaces_stale
 	if !publish {
 		tier_free(tier, page, pic.x - 1, pic.y - 1)
 		if !pic.retry {
-			s.fail[tier] = {
+			screen.fail[tier] = {
 				kind    = .Incomplete,
 				version = pic.version,
 				bucket  = bucket,
-				loads   = st.loads,
+				loads   = state.loads,
 			}
 		}
 		return
 	}
 
-	if old.page >= 0 do tier_free(tier, old.page, old.x - 1, old.y - 1)
-	s.pics[tier] = pic
-	s.fail[tier] = {}
+	if old_pic.page >= 0 {
+		tier_free(tier, old_pic.page, old_pic.x - 1, old_pic.y - 1)
+	}
+
+	screen.pics[tier] = pic
+	screen.fail[tier] = {}
 }
 
 @(private = "file")
 tier_alloc :: proc(tier: Tier, w, h: i32, owner: i32) -> (page, x, y: i32, ok: bool) {
-	t := &st.preview.tiers[tier]
-	sw, sh := slot_dim(w), slot_dim(h)
-	if page, x, y, ok = tier_take(t, sw, sh, owner); ok do return
-	if t.exhausted do return
+	pic_tier := &state.preview.tiers[tier]
+	slot_w := slot_dim(w)
+	slot_h := slot_dim(h)
 
-	tier_candidates(tier, sw, sh)
-	for c in t.cands {
-		if c.screen >= 0 {
-			pic := st.preview.screens[c.screen].pics[tier]
-			if pic.page != c.page || pic.y - 1 != c.y do continue
-			pic_evict(tier, c.screen)
-		} else {
-			shelf_evict(tier, c.page, c.y)
-		}
-		if page, x, y, ok = tier_take(t, sw, sh, owner); ok do return
+	page, x, y, ok = tier_take(pic_tier, slot_w, slot_h, owner)
+	if ok {
+		return page, x, y, true
 	}
-	t.exhausted = true
-	return
+
+	if pic_tier.exhausted {
+		return 0, 0, 0, false
+	}
+
+	tier_candidates(tier, slot_w, slot_h)
+	for candidate in pic_tier.candidates {
+		if candidate.screen >= 0 {
+			pic := state.preview.screens[candidate.screen].pics[tier]
+			if pic.page != candidate.page || pic.y - 1 != candidate.y {
+				continue
+			}
+
+			pic_evict(tier, candidate.screen)
+		} else {
+			shelf_evict(tier, candidate.page, candidate.y)
+		}
+
+		page, x, y, ok = tier_take(pic_tier, slot_w, slot_h, owner)
+		if ok {
+			return page, x, y, true
+		}
+	}
+
+	pic_tier.exhausted = true
+	return 0, 0, 0, false
 }
 
 @(private = "file")
 pic_evict :: proc(tier: Tier, id: i32) {
-	s := &st.preview.screens[id]
-	pic := s.pics[tier]
-	s.pics[tier] = NO_PIC
+	screen := &state.preview.screens[id]
+	pic := screen.pics[tier]
+	screen.pics[tier] = NO_PIC
 	tier_free(tier, pic.page, pic.x - 1, pic.y - 1)
-	if !s.live && s.pics[.Base].page < 0 && s.pics[.Detail].page < 0 do screen_forget(id)
+
+	has_no_pics := screen.pics[.Base].page < 0 && screen.pics[.Detail].page < 0
+	if !screen.live && has_no_pics {
+		screen_forget(id)
+	}
 }
 
 @(private = "file")
 shelf_evict :: proc(tier: Tier, page, y: i32) {
-	pg := &st.preview.tiers[tier].pages[page]
-	for &sh in pg.shelves {
-		if sh.y != y || sh.slot_w == 0 do continue
-		owners := slice.clone(sh.owners[:], context.temp_allocator)
-		for o in owners do if o >= 0 do pic_evict(tier, o)
+	pic_page := &state.preview.tiers[tier].pages[page]
+	for &shelf in pic_page.shelves {
+		if shelf.y != y || shelf.slot_w == 0 {
+			continue
+		}
+
+		owners := slice.clone(shelf.owners[:], context.temp_allocator)
+		for owner in owners {
+			if owner >= 0 {
+				pic_evict(tier, owner)
+			}
+		}
 		return
 	}
 }
 
 @(private = "file")
-pic_evictable :: proc(s: ^Screen_Pics, tier: Tier) -> bool {
-	if !s.live do return true
-	if tier == .Base do return false
-	return(
-		s.pics[.Base].page >= 0 &&
-		(s.pics[.Detail].used < st.preview.prev_build || !pic_fits(s.pics[.Detail], s.need)) \
-	)
+pic_evictable :: proc(screen: ^Screen_Pics, tier: Tier) -> bool {
+	if !screen.live {
+		return true
+	}
+
+	if tier == .Base {
+		return false
+	}
+
+	has_base := screen.pics[.Base].page >= 0
+	detail := screen.pics[.Detail]
+	detail_unneeded := detail.used < state.preview.prev_build || !pic_fits(detail, screen.need)
+	return has_base && detail_unneeded
 }
 
 @(private = "file")
-pic_rank :: proc(s: ^Screen_Pics, tier: Tier) -> u64 {
-	return s.live ? (u64(1) << 62) + s.pics[tier].used : s.left
+pic_rank :: proc(screen: ^Screen_Pics, tier: Tier) -> u64 {
+	if screen.live {
+		return (u64(1) << 62) + screen.pics[tier].used
+	}
+
+	return screen.left
 }
 
 @(private = "file")
-tier_candidates :: proc(tier: Tier, sw, sh: i32) {
-	p := &st.preview
-	t := &p.tiers[tier]
-	clear(&t.cands)
-	for &pg, pi in t.pages {
-		for &shelf in pg.shelves {
-			if shelf.slot_w == 0 do continue
-			fits :=
-				shelf.slot_w >= sw && shelf.h >= sh && f32(shelf.slot_w * shelf.h) <= f32(sw * sh) * PREVIEW_SLOT_WASTE
+tier_candidates :: proc(tier: Tier, slot_w, slot_h: i32) {
+	previews := &state.preview
+	pic_tier := &previews.tiers[tier]
+	clear(&pic_tier.candidates)
+
+	for &pic_page, page_idx in pic_tier.pages {
+		for &shelf in pic_page.shelves {
+			if shelf.slot_w == 0 {
+				continue
+			}
+
+			shelf_area := f32(shelf.slot_w * shelf.h)
+			max_area := f32(slot_w * slot_h) * PREVIEW_SLOT_WASTE
+			fits := shelf.slot_w >= slot_w && shelf.h >= slot_h && shelf_area <= max_area
 			whole := !fits
-			top: u64
-			for o in shelf.owners {
-				if o < 0 do continue
-				s := &p.screens[o]
-				if !pic_evictable(s, tier) {
+			top_rank: u64
+
+			for owner in shelf.owners {
+				if owner < 0 {
+					continue
+				}
+
+				screen := &previews.screens[owner]
+				if !pic_evictable(screen, tier) {
 					whole = false
 					continue
 				}
-				rank := pic_rank(s, tier)
-				top = max(top, rank)
-				if fits do append(&t.cands, Pic_Cand{o, i32(pi), shelf.y, rank})
+
+				rank := pic_rank(screen, tier)
+				top_rank = max(top_rank, rank)
+				if fits {
+					candidate := Pic_Candidate {
+						screen = owner,
+						page   = i32(page_idx),
+						y      = shelf.y,
+						rank   = rank,
+					}
+					append(&pic_tier.candidates, candidate)
+				}
 			}
-			if whole do append(&t.cands, Pic_Cand{-1, i32(pi), shelf.y, top})
+
+			if whole {
+				whole_shelf := Pic_Candidate {
+					screen = -1,
+					page   = i32(page_idx),
+					y      = shelf.y,
+					rank   = top_rank,
+				}
+				append(&pic_tier.candidates, whole_shelf)
+			}
 		}
 	}
-	slice.sort_by(t.cands[:], proc(a, b: Pic_Cand) -> bool {return a.rank < b.rank})
+
+	lower_rank :: proc(a, b: Pic_Candidate) -> bool {
+		return a.rank < b.rank
+	}
+	slice.sort_by(pic_tier.candidates[:], lower_rank)
 }
 
 @(private = "file")
-tier_take :: proc(t: ^Pic_Tier, sw, sh: i32, owner: i32) -> (page, x, y: i32, ok: bool) {
+tier_take :: proc(pic_tier: ^Pic_Tier, slot_w, slot_h: i32, owner: i32) -> (page, x, y: i32, ok: bool) {
 	best: ^Pic_Shelf
 	best_page: int
-	for &pg, pi in t.pages {
-		for &s in pg.shelves {
-			if s.slot_w < sw || s.h < sh || s.used >= i32(len(s.owners)) do continue
-			if f32(s.slot_w * s.h) > f32(sw * sh) * PREVIEW_SLOT_WASTE do continue
-			if best == nil || s.slot_w * s.h < best.slot_w * best.h do best, best_page = &s, pi
-		}
-	}
-	if best != nil {
-		for &o, k in best.owners {
-			if o >= 0 do continue
-			o = owner
-			best.used += 1
-			return i32(best_page), i32(k) * best.slot_w, best.y, true
-		}
-	}
 
-	for &pg, pi in t.pages {
-		if k, found := page_shelf(&pg, sw, sh); found {
-			return i32(pi), 0, shelf_claim(&pg, k, owner), true
-		}
-	}
-
-	if len(t.pages) < t.max_pages {
-		append(
-			&t.pages,
-			Pic_Page {
-				texture = gpu_create_texture(PREVIEW_PAGE_SIZE, PREVIEW_PAGE_SIZE, TEX_RGBA8),
-				shelves = make([dynamic]Pic_Shelf, 0, 32, st.alloc),
-				fresh = true,
-			},
-		)
-		pg := &t.pages[len(t.pages) - 1]
-		if k, found := page_shelf(pg, sw, sh); found {
-			return i32(len(t.pages) - 1), 0, shelf_claim(pg, k, owner), true
-		}
-	}
-	return
-}
-
-@(private = "file")
-page_shelf :: proc(pg: ^Pic_Page, sw, sh: i32) -> (index: int, ok: bool) {
-	for &s, i in pg.shelves {
-		if s.slot_w != 0 || s.h < sh do continue
-		if s.h > sh + sh / 2 + 8 {
-			rest := Pic_Shelf {
-				y = s.y + sh,
-				h = s.h - sh,
+	for &pic_page, page_idx in pic_tier.pages {
+		for &shelf in pic_page.shelves {
+			too_small := shelf.slot_w < slot_w || shelf.h < slot_h
+			full := shelf.used >= i32(len(shelf.owners))
+			if too_small || full {
+				continue
 			}
-			s.h = sh
-			inject_at(&pg.shelves, i + 1, rest)
+
+			wasteful := f32(shelf.slot_w * shelf.h) > f32(slot_w * slot_h) * PREVIEW_SLOT_WASTE
+			if wasteful {
+				continue
+			}
+
+			smaller := best == nil || shelf.slot_w * shelf.h < best.slot_w * best.h
+			if smaller {
+				best = &shelf
+				best_page = page_idx
+			}
 		}
-		shelf_init(&pg.shelves[i], sw)
-		return i, true
 	}
 
-	if pg.top + sh > PREVIEW_PAGE_SIZE do return
-	append(&pg.shelves, Pic_Shelf{y = pg.top, h = sh})
-	pg.top += sh
-	shelf_init(&pg.shelves[len(pg.shelves) - 1], sw)
-	return len(pg.shelves) - 1, true
+	if best != nil {
+		for &slot_owner, slot_idx in best.owners {
+			if slot_owner >= 0 {
+				continue
+			}
+
+			slot_owner = owner
+			best.used += 1
+			return i32(best_page), i32(slot_idx) * best.slot_w, best.y, true
+		}
+	}
+
+	for &pic_page, page_idx in pic_tier.pages {
+		if shelf_idx, found := page_shelf(&pic_page, slot_w, slot_h); found {
+			shelf_y := shelf_claim(&pic_page, shelf_idx, owner)
+			return i32(page_idx), 0, shelf_y, true
+		}
+	}
+
+	if len(pic_tier.pages) < pic_tier.max_pages {
+		new_page := Pic_Page {
+			texture = gpu_create_texture(PREVIEW_PAGE_SIZE, PREVIEW_PAGE_SIZE, TEX_RGBA8),
+			shelves = make([dynamic]Pic_Shelf, 0, 32, state.allocator),
+			fresh   = true,
+		}
+		append(&pic_tier.pages, new_page)
+
+		new_page_idx := len(pic_tier.pages) - 1
+		pic_page := &pic_tier.pages[new_page_idx]
+		if shelf_idx, found := page_shelf(pic_page, slot_w, slot_h); found {
+			shelf_y := shelf_claim(pic_page, shelf_idx, owner)
+			return i32(new_page_idx), 0, shelf_y, true
+		}
+	}
+
+	return 0, 0, 0, false
 }
 
 @(private = "file")
-shelf_init :: proc(s: ^Pic_Shelf, sw: i32) {
-	s.slot_w = sw
-	s.used = 0
-	if s.owners == nil do s.owners = make([dynamic]i32, 0, PREVIEW_PAGE_SIZE / sw, st.alloc)
-	resize(&s.owners, int(PREVIEW_PAGE_SIZE / sw))
-	for &o in s.owners do o = -1
+page_shelf :: proc(pic_page: ^Pic_Page, slot_w, slot_h: i32) -> (index: int, ok: bool) {
+	for &shelf, shelf_idx in pic_page.shelves {
+		if shelf.slot_w != 0 || shelf.h < slot_h {
+			continue
+		}
+
+		if shelf.h > slot_h + slot_h / 2 + 8 {
+			rest := Pic_Shelf {
+				y = shelf.y + slot_h,
+				h = shelf.h - slot_h,
+			}
+			shelf.h = slot_h
+			inject_at(&pic_page.shelves, shelf_idx + 1, rest)
+		}
+
+		shelf_init(&pic_page.shelves[shelf_idx], slot_w)
+		return shelf_idx, true
+	}
+
+	if pic_page.top + slot_h > PREVIEW_PAGE_SIZE {
+		return 0, false
+	}
+
+	new_shelf := Pic_Shelf {
+		y = pic_page.top,
+		h = slot_h,
+	}
+	append(&pic_page.shelves, new_shelf)
+	pic_page.top += slot_h
+
+	new_shelf_idx := len(pic_page.shelves) - 1
+	shelf_init(&pic_page.shelves[new_shelf_idx], slot_w)
+	return new_shelf_idx, true
 }
 
 @(private = "file")
-shelf_claim :: proc(pg: ^Pic_Page, k: int, owner: i32) -> i32 {
-	s := &pg.shelves[k]
-	s.owners[0] = owner
-	s.used = 1
-	return s.y
+shelf_init :: proc(shelf: ^Pic_Shelf, slot_w: i32) {
+	shelf.slot_w = slot_w
+	shelf.used = 0
+
+	slot_count := PREVIEW_PAGE_SIZE / slot_w
+	if shelf.owners == nil {
+		shelf.owners = make([dynamic]i32, 0, slot_count, state.allocator)
+	}
+
+	resize(&shelf.owners, int(slot_count))
+	for &owner in shelf.owners {
+		owner = -1
+	}
+}
+
+@(private = "file")
+shelf_claim :: proc(pic_page: ^Pic_Page, shelf_idx: int, owner: i32) -> i32 {
+	shelf := &pic_page.shelves[shelf_idx]
+	shelf.owners[0] = owner
+	shelf.used = 1
+	return shelf.y
 }
 
 @(private = "file")
 tier_free :: proc(tier: Tier, page, x, y: i32) {
-	t := &st.preview.tiers[tier]
-	t.freed += 1
-	t.exhausted = false
-	pg := &t.pages[page]
-	for &s, i in pg.shelves {
-		if s.y != y || s.slot_w == 0 do continue
-		k := x / s.slot_w
-		if k < 0 || int(k) >= len(s.owners) || s.owners[k] < 0 do return
-		s.owners[k] = -1
-		s.used -= 1
-		if s.used == 0 do shelf_release(pg, i)
+	pic_tier := &state.preview.tiers[tier]
+	pic_tier.freed += 1
+	pic_tier.exhausted = false
+
+	pic_page := &pic_tier.pages[page]
+	for &shelf, shelf_idx in pic_page.shelves {
+		if shelf.y != y || shelf.slot_w == 0 {
+			continue
+		}
+
+		slot_idx := x / shelf.slot_w
+		out_of_range := slot_idx < 0 || int(slot_idx) >= len(shelf.owners)
+		if out_of_range || shelf.owners[slot_idx] < 0 {
+			return
+		}
+
+		shelf.owners[slot_idx] = -1
+		shelf.used -= 1
+		if shelf.used == 0 {
+			shelf_release(pic_page, shelf_idx)
+		}
 		return
 	}
 }
 
 @(private = "file")
-shelf_release :: proc(pg: ^Pic_Page, i: int) {
-	pg.shelves[i].slot_w = 0
-	clear(&pg.shelves[i].owners)
-	i := i
-	if i + 1 < len(pg.shelves) && pg.shelves[i + 1].slot_w == 0 {
-		pg.shelves[i].h += pg.shelves[i + 1].h
-		delete(pg.shelves[i + 1].owners)
-		ordered_remove(&pg.shelves, i + 1)
+shelf_release :: proc(pic_page: ^Pic_Page, shelf_idx: int) {
+	pic_page.shelves[shelf_idx].slot_w = 0
+	clear(&pic_page.shelves[shelf_idx].owners)
+	shelf_idx := shelf_idx
+
+	next_idx := shelf_idx + 1
+	if next_idx < len(pic_page.shelves) && pic_page.shelves[next_idx].slot_w == 0 {
+		pic_page.shelves[shelf_idx].h += pic_page.shelves[next_idx].h
+		delete(pic_page.shelves[next_idx].owners)
+		ordered_remove(&pic_page.shelves, next_idx)
 	}
-	if i > 0 && pg.shelves[i - 1].slot_w == 0 {
-		pg.shelves[i - 1].h += pg.shelves[i].h
-		delete(pg.shelves[i].owners)
-		ordered_remove(&pg.shelves, i)
-		i -= 1
+
+	if shelf_idx > 0 && pic_page.shelves[shelf_idx - 1].slot_w == 0 {
+		pic_page.shelves[shelf_idx - 1].h += pic_page.shelves[shelf_idx].h
+		delete(pic_page.shelves[shelf_idx].owners)
+		ordered_remove(&pic_page.shelves, shelf_idx)
+		shelf_idx -= 1
 	}
-	if i == len(pg.shelves) - 1 {
-		pg.top = pg.shelves[i].y
-		delete(pg.shelves[i].owners)
-		pop(&pg.shelves)
+
+	if shelf_idx == len(pic_page.shelves) - 1 {
+		pic_page.top = pic_page.shelves[shelf_idx].y
+		delete(pic_page.shelves[shelf_idx].owners)
+		pop(&pic_page.shelves)
 	}
 }
 
 previews_flush :: proc() {
 	prof.zone("previews flush")
-	p := &st.preview
-	if len(p.draws) == 0 do return
+	previews := &state.preview
+	if len(previews.draws) == 0 {
+		return
+	}
 
-	gpu_preview_upload(raw_data(p.batch.instances), len(p.batch.instances) * size_of(Instance))
+	instance_bytes := len(previews.batch.instances) * size_of(Instance)
+	gpu_preview_upload(raw_data(previews.batch.instances), instance_bytes)
 
 	for tier in Tier {
-		for &pg, pi in p.tiers[tier].pages {
+		for &pic_page, page_idx in previews.tiers[tier].pages {
 			started := false
-			for d in p.draws {
-				if d.page != pi || d.tier != tier do continue
+
+			for draw in previews.draws {
+				if draw.page != page_idx || draw.tier != tier {
+					continue
+				}
+
 				if !started {
-					gpu_preview_begin(pg.texture, pg.fresh)
-					pg.fresh = false
+					gpu_preview_begin(pic_page.texture, pic_page.fresh)
+					pic_page.fresh = false
 					started = true
 				}
-				for &cmd in p.batch.cmds[d.first:][:d.count] {
-					if d.fill {
-						gpu_preview_fill(i32(cmd.first), i32(cmd.count))
+
+				draw_commands := previews.batch.commands[draw.first:][:draw.count]
+				for &command in draw_commands {
+					if draw.fill {
+						gpu_preview_fill(i32(command.first), i32(command.count))
 					} else {
-						gpu_draw(i32(cmd.first), i32(cmd.count), &cmd.textures[0], i32(cmd.used))
+						gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
 					}
 				}
 			}
-			if started do gpu_pass_end()
+
+			if started {
+				gpu_pass_end()
+			}
 		}
 	}
 
-	st.stats.instances += u32(len(p.batch.instances))
-	batch_begin(&p.batch)
-	clear(&p.draws)
+	state.stats.instances += u32(len(previews.batch.instances))
+	batch_begin(&previews.batch)
+	clear(&previews.draws)
 }
 
 preview_memory :: proc() -> (base, detail: int, base_pages, detail_pages: int) {
-	p := &st.preview
-	n := PREVIEW_PAGE_SIZE * PREVIEW_PAGE_SIZE * 4
-	base_pages, detail_pages = len(p.tiers[.Base].pages), len(p.tiers[.Detail].pages)
-	return base_pages * n, detail_pages * n, base_pages, detail_pages
+	previews := &state.preview
+	page_bytes := PREVIEW_PAGE_SIZE * PREVIEW_PAGE_SIZE * 4
+	base_pages = len(previews.tiers[.Base].pages)
+	detail_pages = len(previews.tiers[.Detail].pages)
+	return base_pages * page_bytes, detail_pages * page_bytes, base_pages, detail_pages
 }

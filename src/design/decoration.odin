@@ -15,16 +15,27 @@ DECORATION_STYLE_NAMES := [Decoration_Style]string {
 	.Wavy   = "wavy",
 }
 
-decoration_css :: proc(d: Decoration) -> string {
-	if d.lines == {} do return "none"
+decoration_css :: proc(decoration: Decoration) -> string {
+	if decoration.lines == {} {
+		return "none"
+	}
 
 	parts: [dynamic]string
 	for line in Decoration_Line {
-		if line in d.lines do append(&parts, DECORATION_LINE_NAMES[line])
+		if line in decoration.lines {
+			append(&parts, DECORATION_LINE_NAMES[line])
+		}
 	}
-	if d.style != .Solid do append(&parts, DECORATION_STYLE_NAMES[d.style])
-	if c, ok := d.color.?; ok do append(&parts, color_css(c))
-	if d.thickness > 0 do append(&parts, css_px(round2(d.thickness)))
+
+	if decoration.style != .Solid {
+		append(&parts, DECORATION_STYLE_NAMES[decoration.style])
+	}
+	if color, ok := decoration.color.?; ok {
+		append(&parts, color_css(color))
+	}
+	if decoration.thickness > 0 {
+		append(&parts, css_px(round2(decoration.thickness)))
+	}
 
 	return strings.join(parts[:], " ")
 }

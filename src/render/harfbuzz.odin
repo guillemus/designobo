@@ -39,8 +39,8 @@ HB_DIRECTION_RTL :: 5
 HB_BUFFER_FLAG_BOT :: 1
 HB_BUFFER_FLAG_EOT :: 2
 
-hb_tag :: #force_inline proc "contextless" (s: string) -> u32 {
-	return u32(s[0]) << 24 | u32(s[1]) << 16 | u32(s[2]) << 8 | u32(s[3])
+hb_tag :: #force_inline proc "contextless" (tag: string) -> u32 {
+	return u32(tag[0]) << 24 | u32(tag[1]) << 16 | u32(tag[2]) << 8 | u32(tag[3])
 }
 
 @(default_calling_convention = "c")

@@ -1,164 +1,208 @@
 package ui
 
-import r "../render"
+import "../render"
 import "../theme"
 import "core:math"
 
 NO_CLIP :: Rect{-1e9, -1e9, 2e9, 2e9}
 
+@(private)
+UNCLIPPED_MIN_W :: 1e8
+
+@(private)
+BASELINE_OFFSET :: 0.36
+
 paint_clip := NO_CLIP
 
-dpr :: #force_inline proc() -> f32 {
-	return r.st.dpr
+pixel_ratio :: #force_inline proc() -> f32 {
+	return render.state.pixel_ratio
 }
 
-rgb :: proc(hex: u32, a: u8 = 255) -> Color {
-	return {u8(hex >> 16), u8(hex >> 8), u8(hex), a}
+rgb :: proc(hex: u32, alpha: u8 = 255) -> Color {
+	return {u8(hex >> 16), u8(hex >> 8), u8(hex), alpha}
 }
 
-shade :: proc(c: Color, a: u8) -> Color {
-	return {c.r, c.g, c.b, a}
+shade :: proc(color: Color, alpha: u8) -> Color {
+	return {color.r, color.g, color.b, alpha}
 }
 
-fade :: proc(c: Color, k: f32) -> Color {
-	return {c.r, c.g, c.b, u8(f32(c.a) * clamp(k, 0, 1))}
+fade :: proc(color: Color, amount: f32) -> Color {
+	faded_alpha := u8(f32(color.a) * clamp(amount, 0, 1))
+	return {color.r, color.g, color.b, faded_alpha}
 }
 
-inset :: proc(a: Rect, d: f32) -> Rect {
-	return {a.x + d, a.y + d, a.w - 2 * d, a.h - 2 * d}
+inset :: proc(area: Rect, amount: f32) -> Rect {
+	return {area.x + amount, area.y + amount, area.w - 2 * amount, area.h - 2 * amount}
 }
 
 intersect :: proc(a, b: Rect) -> Rect {
-	x0, y0 := max(a.x, b.x), max(a.y, b.y)
-	x1, y1 := min(a.x + a.w, b.x + b.w), min(a.y + a.h, b.y + b.h)
-	return {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
+	left := max(a.x, b.x)
+	top := max(a.y, b.y)
+	right := min(a.x + a.w, b.x + b.w)
+	bottom := min(a.y + a.h, b.y + b.h)
+	return {left, top, max(right - left, 0), max(bottom - top, 0)}
 }
 
-clip_dev :: proc() -> [4]f32 {
-	c := paint_clip
-	if c.w >= 1e8 do return r.NO_CLIP
-	d := dpr()
-	return {c.x * d, c.y * d, c.w * d, c.h * d}
+device_clip :: proc() -> [4]f32 {
+	clip := paint_clip
+	if clip.w >= UNCLIPPED_MIN_W {
+		return render.NO_CLIP
+	}
+
+	ratio := pixel_ratio()
+	return {clip.x * ratio, clip.y * ratio, clip.w * ratio, clip.h * ratio}
 }
 
-paint_rect :: proc(a: Rect, color: Color, radius: f32 = 0) {
-	if color.a == 0 do return
-	d := dpr()
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {a.x * d, a.y * d, a.w * d, a.h * d},
-			radii = radius * d,
-			clip = clip_dev(),
-			color0 = color,
-			params = {1, 0, 0, 1},
-			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.Solid), 0, 0},
-		},
-	)
+paint_rect :: proc(area: Rect, color: Color, radius: f32 = 0) {
+	if color.a == 0 {
+		return
+	}
+
+	ratio := pixel_ratio()
+	instance := render.Instance {
+		rect   = {area.x * ratio, area.y * ratio, area.w * ratio, area.h * ratio},
+		radii  = radius * ratio,
+		clip   = device_clip(),
+		color0 = color,
+		params = {1, 0, 0, 1},
+		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.Solid), 0, 0},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
-paint_stroke :: proc(a: Rect, color: Color, radius: f32 = 0, width: f32 = 1) {
-	if color.a == 0 do return
-	d := dpr()
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {a.x * d, a.y * d, a.w * d, a.h * d},
-			radii = radius * d,
-			clip = clip_dev(),
-			color1 = color,
-			params = {1, width * d, 0, 1},
-			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.None), 0, u8(r.Stroke_Align.Inside)},
-		},
-	)
+paint_stroke :: proc(area: Rect, color: Color, radius: f32 = 0, width: f32 = 1) {
+	if color.a == 0 {
+		return
+	}
+
+	ratio := pixel_ratio()
+	instance := render.Instance {
+		rect   = {area.x * ratio, area.y * ratio, area.w * ratio, area.h * ratio},
+		radii  = radius * ratio,
+		clip   = device_clip(),
+		color1 = color,
+		params = {1, width * ratio, 0, 1},
+		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, u8(render.Stroke_Align.Inside)},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
-paint_dashed :: proc(a: Rect, color: Color, radius: f32 = 8, width: f32 = 1.5) {
-	if color.a == 0 do return
-	d := dpr()
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {a.x * d, a.y * d, a.w * d, a.h * d},
-			radii = radius * d,
-			clip = clip_dev(),
-			color1 = color,
-			params = {1, width * d, 0, 1},
-			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.None), 0, u8(r.Stroke_Align.Inside)},
-			extra = {0, u16(r.Stroke_Style.Dashed) | r.STROKE_THIN},
-		},
-	)
+paint_dashed :: proc(area: Rect, color: Color, radius: f32 = 8, width: f32 = 1.5) {
+	if color.a == 0 {
+		return
+	}
+
+	ratio := pixel_ratio()
+	instance := render.Instance {
+		rect   = {area.x * ratio, area.y * ratio, area.w * ratio, area.h * ratio},
+		radii  = radius * ratio,
+		clip   = device_clip(),
+		color1 = color,
+		params = {1, width * ratio, 0, 1},
+		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, u8(render.Stroke_Align.Inside)},
+		extra  = {0, u16(render.Stroke_Style.Dashed) | render.STROKE_THIN},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
-paint_shadow :: proc(a: Rect, s: theme.Shadow, radius: f32 = 0) {
-	if s.color.a == 0 || s.blur <= 0 do return
-	d := dpr()
-	sigma := s.blur * 0.5 * d
-	box := [4]f32{a.x * d, a.y * d, a.w * d, a.h * d}
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {box.x + s.offset.x * d, box.y + s.offset.y * d, box.z, box.w},
-			radii = radius * d,
-			clip = clip_dev(),
-			uv = box,
-			color0 = s.color,
-			params = {3 * sigma + 1, 0, sigma, 1},
-			meta = {u8(r.Instance_Kind.Shadow), 0, 0, 0},
-		},
-	)
+paint_shadow :: proc(area: Rect, shadow: theme.Shadow, radius: f32 = 0) {
+	if shadow.color.a == 0 || shadow.blur <= 0 {
+		return
+	}
+
+	ratio := pixel_ratio()
+	sigma := shadow.blur * 0.5 * ratio
+	shadow_box := [4]f32{area.x * ratio, area.y * ratio, area.w * ratio, area.h * ratio}
+	shadow_rect := [4]f32 {
+		shadow_box.x + shadow.offset.x * ratio,
+		shadow_box.y + shadow.offset.y * ratio,
+		shadow_box.z,
+		shadow_box.w,
+	}
+
+	instance := render.Instance {
+		rect   = shadow_rect,
+		radii  = radius * ratio,
+		clip   = device_clip(),
+		uv     = shadow_box,
+		color0 = shadow.color,
+		params = {3 * sigma + 1, 0, sigma, 1},
+		meta   = {u8(render.Instance_Kind.Shadow), 0, 0, 0},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
 paint_hline :: proc(x0, x1, y: f32, color: Color) {
-	paint_rect({x0, y, x1 - x0, 1 / dpr()}, color)
+	paint_rect({x0, y, x1 - x0, 1 / pixel_ratio()}, color)
 }
 
 paint_vline :: proc(x, y0, y1: f32, color: Color) {
-	paint_rect({x, y0, 1 / dpr(), y1 - y0}, color)
+	paint_rect({x, y0, 1 / pixel_ratio(), y1 - y0}, color)
 }
 
-paint_icon :: proc(ic: Icon, a: Rect, color: Color) {
-	if ic == .None do return
-	id := r.svg_intern(ICON_SVG[ic], color)
-	r.st.svgs[id].pinned = true
-	d := dpr()
-	cur := r.Clip_Frame {
-		clip    = clip_dev(),
+paint_icon :: proc(icon_kind: Icon, area: Rect, color: Color) {
+	if icon_kind == .None {
+		return
+	}
+
+	svg_id := render.svg_intern(ICON_SVG[icon_kind], color)
+	render.state.svgs[svg_id].pinned = true
+
+	ratio := pixel_ratio()
+	clip_frame := render.Clip_Frame {
+		clip    = device_clip(),
 		opacity = 1,
 	}
-	r.draw_svg_id(id, {a.x * d, a.y * d, a.w * d, a.h * d}, &cur, 1)
+	device_rect := render.Rect{area.x * ratio, area.y * ratio, area.w * ratio, area.h * ratio}
+	render.draw_svg_id(svg_id, device_rect, &clip_frame, 1)
 }
 
-paint_icon_in :: proc(ic: Icon, a: Rect, color: Color, size: f32 = 16) {
-	paint_icon(ic, {a.x + (a.w - size) / 2, a.y + (a.h - size) / 2, size, size}, color)
+paint_icon_in :: proc(icon_kind: Icon, area: Rect, color: Color, size: f32 = 16) {
+	icon_x := area.x + (area.w - size) / 2
+	icon_y := area.y + (area.h - size) / 2
+	paint_icon(icon_kind, {icon_x, icon_y, size, size}, color)
 }
 
-paint_glyphs :: proc(font: int, shaped: r.Shaped, from, to: int, x, baseline, size: f32, color: Color) -> f32 {
-	d := dpr()
-	px := size * d
-	cur := r.Clip_Frame {
-		clip    = clip_dev(),
+paint_glyphs :: proc(font: int, shaped: render.Shaped, from, to: int, x, baseline, size: f32, color: Color) -> f32 {
+	ratio := pixel_ratio()
+	size_px := size * ratio
+	clip_frame := render.Clip_Frame {
+		clip    = device_clip(),
 		opacity = 1,
 	}
-	pen := math.round(x * d)
-	base := math.round(baseline * d)
-	start := pen
-	glyphs := r.shaped_glyphs(shaped)
-	for g in glyphs[from:to] {
-		if .Hidden not_in g.flags && .Space not_in g.flags {
-			r.push_glyph(int(g.font), g.id, px, pen + g.ox * px, base - g.oy * px, color, &cur, 1)
+
+	pen := math.round(x * ratio)
+	baseline_px := math.round(baseline * ratio)
+	pen_start := pen
+	glyphs := render.shaped_glyphs(shaped)
+	for glyph in glyphs[from:to] {
+		if .Hidden not_in glyph.flags && .Space not_in glyph.flags {
+			glyph_x := pen + glyph.offset_x * size_px
+			glyph_y := baseline_px - glyph.offset_y * size_px
+			render.push_glyph(int(glyph.font), glyph.id, size_px, glyph_x, glyph_y, color, &clip_frame, 1)
 		}
-		pen += g.adv * px
+		pen += glyph.advance * size_px
 	}
-	return (pen - start) / d
+
+	return (pen - pen_start) / ratio
 }
 
-paint_text :: proc(x, cy: f32, s: string, t := Text{}) -> f32 {
-	if s == "" do return 0
-	st := resolve(t)
-	f := font_of(st.weight)
-	shaped := r.shape_plain(f, s)
-	if !r.font_drawable(f) || shaped.pending do busy = true
-	if !r.font_drawable(f) do return measure(s, t)
-	return paint_glyphs(f, shaped, 0, int(shaped.count), x, cy + st.size * 0.36, st.size, st.color)
+paint_text :: proc(x, center_y: f32, content: string, text_style := Text{}) -> f32 {
+	if content == "" {
+		return 0
+	}
+
+	style := resolve(text_style)
+	font := font_of(style.weight)
+	shaped := render.shape_plain(font, content)
+	drawable := render.font_drawable(font)
+	if !drawable || shaped.pending {
+		busy = true
+	}
+	if !drawable {
+		return measure(content, text_style)
+	}
+
+	baseline := center_y + style.size * BASELINE_OFFSET
+	return paint_glyphs(font, shaped, 0, int(shaped.count), x, baseline, style.size, style.color)
 }

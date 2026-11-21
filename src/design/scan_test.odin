@@ -5,16 +5,28 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 
-top_parts :: proc(s: string, sep: rune) -> []string {
-	out: [dynamic]string
-	rest := s
-	for part in next_top(&rest, sep) do append(&out, part)
-	return out[:]
+top_parts :: proc(value: string, separator: rune) -> []string {
+	parts: [dynamic]string
+	rest := value
+	for part in next_top(&rest, separator) {
+		append(&parts, part)
+	}
+
+	return parts[:]
 }
 
-expect_parts :: proc(t: ^testing.T, s: string, sep: rune, want: ..string, loc := #caller_location) {
-	got := top_parts(s, sep)
-	testing.expectf(t, slice.equal(got, want), "next_top(%q, %q) = %q, want %q", s, sep, got, want, loc = loc)
+expect_parts :: proc(t: ^testing.T, value: string, separator: rune, want: ..string, loc := #caller_location) {
+	got := top_parts(value, separator)
+	testing.expectf(
+		t,
+		slice.equal(got, want),
+		"next_top(%q, %q) = %q, want %q",
+		value,
+		separator,
+		got,
+		want,
+		loc = loc,
+	)
 }
 
 @(test)
@@ -36,18 +48,25 @@ test_next_top :: proc(t: ^testing.T) {
 	expect_parts(t, `font-family: "Ünï; x"; a: ü`, ';', `font-family: "Ünï; x"`, "a: ü")
 	expect_parts(t, "  a  ;b", ';', "a", "b")
 
-	for n in 0 ..< 40 {
-		pad := strings.repeat("x", n, context.temp_allocator)
-		if n == 0 {
+	for pad_length in 0 ..< 40 {
+		pad := strings.repeat("x", pad_length, context.temp_allocator)
+		if pad_length == 0 {
 			expect_parts(t, ";y", ';', "y")
 		} else {
-			expect_parts(t, strings.concatenate({pad, ";y"}, context.temp_allocator), ';', pad, "y")
-			expect_parts(t, strings.concatenate({pad, " y"}, context.temp_allocator), ' ', pad, "y")
+			semicolon_split := strings.concatenate({pad, ";y"}, context.temp_allocator)
+			expect_parts(t, semicolon_split, ';', pad, "y")
+
+			space_split := strings.concatenate({pad, " y"}, context.temp_allocator)
+			expect_parts(t, space_split, ' ', pad, "y")
 		}
+
 		quoted := strings.concatenate({`"`, pad, `;"`, pad, ";z"}, context.temp_allocator)
-		expect_parts(t, quoted, ';', strings.concatenate({`"`, pad, `;"`, pad}, context.temp_allocator), "z")
+		quoted_part := strings.concatenate({`"`, pad, `;"`, pad}, context.temp_allocator)
+		expect_parts(t, quoted, ';', quoted_part, "z")
+
 		nested := strings.concatenate({"(", pad, ";)", pad, ";z"}, context.temp_allocator)
-		expect_parts(t, nested, ';', strings.concatenate({"(", pad, ";)", pad}, context.temp_allocator), "z")
+		nested_part := strings.concatenate({"(", pad, ";)", pad}, context.temp_allocator)
+		expect_parts(t, nested, ';', nested_part, "z")
 	}
 }
 
@@ -61,21 +80,30 @@ test_tag_close :: proc(t: ^testing.T) {
 	testing.expect_value(t, tag_close(`<a x=y`, 2), -1)
 	testing.expect_value(t, tag_close(`<a>`, 3), -1)
 
-	for n in 0 ..< 40 {
-		pad := strings.repeat(" ", n, context.temp_allocator)
-		testing.expect_value(t, tag_close(strings.concatenate({pad, ">"}, context.temp_allocator), 0), n)
-		testing.expect_value(t, tag_close(strings.concatenate({pad, "<>"}, context.temp_allocator), 0), -1)
-		s := strings.concatenate({`"`, pad, `>"`, pad, ">"}, context.temp_allocator)
-		testing.expect_value(t, tag_close(s, 0), len(s) - 1)
+	for pad_length in 0 ..< 40 {
+		pad := strings.repeat(" ", pad_length, context.temp_allocator)
+
+		closed := strings.concatenate({pad, ">"}, context.temp_allocator)
+		testing.expect_value(t, tag_close(closed, 0), pad_length)
+
+		reopened := strings.concatenate({pad, "<>"}, context.temp_allocator)
+		testing.expect_value(t, tag_close(reopened, 0), -1)
+
+		quoted := strings.concatenate({`"`, pad, `>"`, pad, ">"}, context.temp_allocator)
+		testing.expect_value(t, tag_close(quoted, 0), len(quoted) - 1)
 	}
 }
 
 @(test)
 test_box_prop_of :: proc(t: ^testing.T) {
-	for name, k in BOX_PROP_NAMES {
-		if k == .None do continue
-		testing.expect_value(t, box_prop_of(name), k)
+	for name, prop in BOX_PROP_NAMES {
+		if prop == .None {
+			continue
+		}
+
+		testing.expect_value(t, box_prop_of(name), prop)
 	}
+
 	for name in ([]string{"", "color", "padding", "border-top-width", "displays", "Display", "widt"}) {
 		testing.expect_value(t, box_prop_of(name), Box_Prop.None)
 	}

@@ -21,6 +21,10 @@ SVG_BIG_IDLE :: 60
 // as many as the frame has room for; the old raster stays up meanwhile.
 // One full-screen svg with gradients takes tens of ms, which made zooming stutter.
 SVG_BAND_PX :: 32 << 10
+// Pixels rasterised per unit of scheduler weight.
+SVG_PIXELS_PER_WEIGHT :: 4096
+// A key ends in a zero byte and the four color bytes.
+SVG_KEY_TAIL :: 5
 
 Svg :: struct {
 	key:     string, // owned: markup + '\x00' + color, also the intern key
@@ -49,132 +53,146 @@ Svg_Cache :: struct {
 	big_bytes:   int,
 }
 
-svg_cache_init :: proc(c: ^Svg_Cache) {
-	a := context.allocator
-	shelf_pages_init(&c.shelf, SVG_MAX_PAGES, SVG_PAGE_SIZE, TEX_RGBA8, false, a)
-	c.entries = make(map[u64]Svg_Raster, 256, a)
+svg_cache_init :: proc(cache: ^Svg_Cache) {
+	allocator := context.allocator
+	shelf_pages_init(&cache.shelf, SVG_MAX_PAGES, SVG_PAGE_SIZE, TEX_RGBA8, false, allocator)
+	cache.entries = make(map[u64]Svg_Raster, 256, allocator)
 }
 
 svg_intern :: proc(markup: string, color: Color) -> int {
 	buf: [8]u8
-	tail := [5]u8{0, color.r, color.g, color.b, color.a}
+	tail := [SVG_KEY_TAIL]u8{0, color.r, color.g, color.b, color.a}
 	copy(buf[:], tail[:])
-	key := strings.concatenate({markup, string(buf[:5])}, mem.dynamic_arena_allocator(&st.parse_arena))
 
-	if id, ok := st.svg_ids[key]; ok {
-		st.svgs[id].used = true
+	parse_allocator := mem.dynamic_arena_allocator(&state.parse_arena)
+	key := strings.concatenate({markup, string(buf[:SVG_KEY_TAIL])}, parse_allocator)
+
+	if id, ok := state.svg_ids[key]; ok {
+		state.svgs[id].used = true
 		return id
 	}
 
-	owned := strings.clone(key, st.alloc)
-	rec := Svg {
+	owned := strings.clone(key, state.allocator)
+	svg := Svg {
 		key   = owned,
 		color = color,
 		used  = true,
 	}
 
 	id: int
-	if n := len(st.svg_free); n > 0 {
-		id = st.svg_free[n - 1]
-		pop(&st.svg_free)
-		st.svgs[id] = rec
+	if free_count := len(state.svg_free); free_count > 0 {
+		id = state.svg_free[free_count - 1]
+		pop(&state.svg_free)
+		state.svgs[id] = svg
 	} else {
-		id = len(st.svgs)
-		append(&st.svgs, rec)
+		id = len(state.svgs)
+		append(&state.svgs, svg)
 	}
 
-	st.svg_ids[owned] = id
+	state.svg_ids[owned] = id
+
 	return id
 }
 
-svg_markup :: proc(s: ^Svg) -> string {
-	return s.key[:len(s.key) - 5]
+svg_markup :: proc(svg: ^Svg) -> string {
+	return svg.key[:len(svg.key) - SVG_KEY_TAIL]
 }
 
 svg_release :: proc(id: int) {
-	s := &st.svgs[id]
+	svg := &state.svgs[id]
 	svg_forget_rasters(u64(id))
 
-	if s.doc != nil {
-		svgr_free(s.doc)
+	if svg.doc != nil {
+		svgr_free(svg.doc)
 	}
 
-	delete_key(&st.svg_ids, s.key)
-	delete(s.key, st.alloc)
-	s^ = {}
-	append(&st.svg_free, id)
+	delete_key(&state.svg_ids, svg.key)
+	delete(svg.key, state.allocator)
+	svg^ = {}
+	append(&state.svg_free, id)
 }
 
 @(private = "file")
 svg_forget_rasters :: proc(id: u64) {
-	c := &st.svg_cache
+	cache := &state.svg_cache
 
 	for {
 		keys: [64]u64
-		k := 0
+		key_count := 0
 
-		for key in c.entries {
+		for key in cache.entries {
 			if key >> 40 == id {
-				keys[k] = key
-				k += 1
-				if k == len(keys) {
+				keys[key_count] = key
+				key_count += 1
+				if key_count == len(keys) {
 					break
 				}
 			}
 		}
 
-		for key in keys[:k] {
-			e := c.entries[key]
-			if e.page < 0 {
-				gpu_delete_texture(e.texture)
-				c.big_bytes -= int(e.w * e.h * 4)
+		for key in keys[:key_count] {
+			raster := cache.entries[key]
+			if raster.page < 0 {
+				gpu_delete_texture(raster.texture)
+				cache.big_bytes -= int(raster.w * raster.h * 4)
 			}
-			delete_key(&c.entries, key)
+			delete_key(&cache.entries, key)
 		}
 
-		if k < len(keys) {
+		if key_count < len(keys) {
 			return
 		}
 	}
 }
 
-// Raster size for a box of bw*bh device px: exact pixels for icon sizes so they map 1:1 onto
-// the screen, then 2^(1/8) steps rounded up (at most ~9% minification), capped.
-svg_raster_size :: proc(bw, bh: f32) -> (pw, ph: i32, exact: bool) {
-	big := max(bw, bh)
-	if big <= SVG_EXACT_MAX {
-		return max(i32(math.round(bw)), 1), max(i32(math.round(bh)), 1), true
+// Raster size for a box of box_w*box_h device px: exact pixels for icon sizes so they map 1:1
+// onto the screen, then 2^(1/8) steps rounded up (at most ~9% minification), capped.
+svg_raster_size :: proc(box_w, box_h: f32) -> (raster_w, raster_h: i32, exact: bool) {
+	longest_side := max(box_w, box_h)
+	if longest_side <= SVG_EXACT_MAX {
+		exact_w := max(i32(math.round(box_w)), 1)
+		exact_h := max(i32(math.round(box_h)), 1)
+		return exact_w, exact_h, true
 	}
 
-	steps := math.ceil(math.log2(big / SVG_EXACT_MAX) * 8)
+	steps := math.ceil(math.log2(longest_side / SVG_EXACT_MAX) * 8)
 	target := min(SVG_EXACT_MAX * math.pow(2, steps / 8), SVG_RASTER_CAP)
-	k := target / big
-	return max(i32(math.round(bw * k)), 1), max(i32(math.round(bh * k)), 1), false
+	scale := target / longest_side
+	scaled_w := max(i32(math.round(box_w * scale)), 1)
+	scaled_h := max(i32(math.round(box_h * scale)), 1)
+
+	return scaled_w, scaled_h, false
 }
 
-// Returns a raster of the svg at pw*ph, drawing it if needed. While over the per-frame raster
-// budget, or while a new big raster is still being drawn, it falls back to the newest complete
-// raster of any size and asks for another frame.
-svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
-	c := &st.svg_cache
-	s := &st.svgs[id]
-	key := u64(id) << 40 | u64(pw) << 20 | u64(ph)
-	latest, has_latest := &c.entries[s.latest]
-	has_latest = has_latest && s.latest != 0 && svg_raster_valid(latest)
+// Returns a raster of the svg at raster_w*raster_h, drawing it if needed. While over the
+// per-frame raster budget, or while a new big raster is still being drawn, it falls back to the
+// newest complete raster of any size and asks for another frame.
+svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
+	cache := &state.svg_cache
+	svg := &state.svgs[id]
+	key := u64(id) << 40 | u64(raster_w) << 20 | u64(raster_h)
+	latest, has_latest := &cache.entries[svg.latest]
+	has_latest = has_latest && svg.latest != 0 && svg_raster_valid(latest)
 
-	if cached, found := &c.entries[key]; found && svg_raster_valid(cached) {
+	cached, found := &cache.entries[key]
+	if found && svg_raster_valid(cached) {
 		svg_touch(cached)
 
 		if cached.rows == cached.h {
 			return cached^, true
 		}
 
-		return svg_draw_bands(s, key, cached, has_latest ? latest : nil)
+		fallback: ^Svg_Raster = nil
+		if has_latest {
+			fallback = latest
+		}
+
+		return svg_draw_bands(svg, key, cached, fallback)
 	}
 
-	if has_latest && zoom_reuse(f32(pw), f32(latest.w)) {
+	if has_latest && zoom_reuse(f32(raster_w), f32(latest.w)) {
 		svg_touch(latest)
-		st.more_frames = true
+		state.more_frames = true
 		return latest^, true
 	}
 
@@ -183,137 +201,175 @@ svg_raster :: proc(id: int, pw, ph: i32) -> (e: Svg_Raster, ok: bool) {
 			svg_touch(latest)
 			return latest^, true
 		}
-		st.cell_gap = true
+
+		state.cell_gap = true
 		return {}, false
 	}
 
-	if pw > SVG_ATLAS_MAX || ph > SVG_ATLAS_MAX {
-		svg_evict_big(int(pw * ph * 4))
-		c.entries[key] = Svg_Raster {
-			texture    = gpu_create_texture(pw, ph, TEX_RGBA8),
-			page       = -1,
-			w          = pw,
-			h          = ph,
-			last_frame = st.frame_index,
-		}
+	if raster_w > SVG_ATLAS_MAX || raster_h > SVG_ATLAS_MAX {
+		raster_bytes := int(raster_w * raster_h * 4)
+		svg_evict_big(raster_bytes)
 
-		c.big_bytes += int(pw * ph * 4)
+		big_raster := Svg_Raster {
+			texture    = gpu_create_texture(raster_w, raster_h, TEX_RGBA8),
+			page       = -1,
+			w          = raster_w,
+			h          = raster_h,
+			last_frame = state.frame_index,
+		}
+		cache.entries[key] = big_raster
+		cache.big_bytes += raster_bytes
 
 		// Eviction may have taken the old raster.
-		latest, has_latest = &c.entries[s.latest]
-		if has_latest && s.latest != 0 && svg_raster_valid(latest) {
-			return svg_draw_bands(s, key, &c.entries[key], latest)
+		latest, has_latest = &cache.entries[svg.latest]
+		latest_valid := has_latest && svg.latest != 0 && svg_raster_valid(latest)
+		new_raster := &cache.entries[key]
+		if latest_valid {
+			return svg_draw_bands(svg, key, new_raster, latest)
 		}
 
-		return svg_draw_bands(s, key, &c.entries[key], nil)
+		return svg_draw_bands(svg, key, new_raster, nil)
 	}
 
-	page, x, y, allocated := shelf_alloc(&c.shelf, pw, ph)
+	page, x, y, allocated := shelf_alloc(&cache.shelf, raster_w, raster_h)
 	if !allocated {
 		return {}, false
 	}
 
-	p := &c.pages[page]
-	p.last_frame = st.frame_index
+	shelf_page := &cache.pages[page]
+	shelf_page.last_frame = state.frame_index
 
-	e = Svg_Raster {
-		texture    = p.texture,
+	raster := Svg_Raster {
+		texture    = shelf_page.texture,
 		page       = i32(page),
-		gen        = p.gen,
+		gen        = shelf_page.gen,
 		x          = x,
 		y          = y,
-		w          = pw,
-		h          = ph,
-		last_frame = st.frame_index,
+		w          = raster_w,
+		h          = raster_h,
+		last_frame = state.frame_index,
 	}
 
-	svg_draw_rows(s, &e, ph)
-	c.entries[key] = e
-	s.latest = key
-	return e, true
+	svg_draw_rows(svg, &raster, raster_h)
+	cache.entries[key] = raster
+	svg.latest = key
+
+	return raster, true
 }
 
 // Draws bands of an unfinished raster while the frame has room and returns it once complete,
 // `latest` until then, or nothing when there is no older raster.
 @(private = "file")
-svg_draw_bands :: proc(s: ^Svg, key: u64, e, latest: ^Svg_Raster) -> (Svg_Raster, bool) {
-	band := max(SVG_BAND_PX / e.w, 1)
+svg_draw_bands :: proc(svg: ^Svg, key: u64, raster, latest: ^Svg_Raster) -> (Svg_Raster, bool) {
+	ESTIMATE_MARGIN :: 1.25
 
-	for e.rows < e.h {
-		est := e.band_ms > 0 ? e.band_ms : s.band_ms
-		room := est > 0 ? sched_room_ms(.Svg, f64(est) * 1.25) : sched_room(.Svg, int(band * e.w) / 4096)
-		if !room do break
-		svg_draw_rows(s, e, band)
+	band_rows := max(SVG_BAND_PX / raster.w, 1)
+
+	for raster.rows < raster.h {
+		estimated_ms := svg.band_ms
+		if raster.band_ms > 0 {
+			estimated_ms = raster.band_ms
+		}
+
+		has_room := false
+		if estimated_ms > 0 {
+			has_room = sched_room_ms(.Svg, f64(estimated_ms) * ESTIMATE_MARGIN)
+		} else {
+			has_room = sched_room(.Svg, int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT)
+		}
+
+		if !has_room {
+			break
+		}
+
+		svg_draw_rows(svg, raster, band_rows)
 	}
 
-	if e.rows == e.h {
-		s.latest = key
-		return e^, true
+	if raster.rows == raster.h {
+		svg.latest = key
+		return raster^, true
 	}
 
-	st.more_frames = true
-	st.partial = true
+	state.more_frames = true
+	state.partial = true
 	if latest == nil {
-		st.cell_gap = true
+		state.cell_gap = true
 		return {}, false
 	}
+
 	svg_touch(latest)
+
 	return latest^, true
 }
 
-// Rasterises and uploads the next `rows` rows of e.
+// Rasterises and uploads the next `rows` rows of raster.
 @(private = "file")
-svg_draw_rows :: proc(s: ^Svg, e: ^Svg_Raster, rows: i32) {
-	n := min(rows, e.h - e.rows)
-	t0 := host_now()
+svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
+	BAND_MS_DECAY :: 0.8
+
+	row_count := min(rows, raster.h - raster.rows)
+	start_time := host_now()
 	sched_unit_begin(.Svg)
-	defer sched_unit_end(int(n * e.w) / 4096)
+	defer sched_unit_end(int(row_count * raster.w) / SVG_PIXELS_PER_WEIGHT)
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	pixels := make([]u8, int(e.w * n * 4), context.temp_allocator)
+	pixels := make([]u8, int(raster.w * row_count * 4), context.temp_allocator)
 	{
 		prof.zone("svg raster")
-		svgr_render(s.doc, u32(e.w), u32(e.h), u32(e.rows), u32(n), raw_data(pixels))
+		svgr_render(svg.doc, u32(raster.w), u32(raster.h), u32(raster.rows), u32(row_count), raw_data(pixels))
 	}
-	gpu_texture_upload(e.texture, e.x, e.y + e.rows, e.w, n, TEX_RGBA8, raw_data(pixels), len(pixels))
 
-	e.rows += n
-	e.band_ms = f32(host_now() - t0)
-	s.band_ms = max(s.band_ms * 0.8, e.band_ms)
-	st.stats.raster_us += u32((host_now() - t0) * 1000)
-	st.stats.raster_px += u32(e.w * n)
+	upload_y := raster.y + raster.rows
+	gpu_texture_upload(
+		raster.texture,
+		raster.x,
+		upload_y,
+		raster.w,
+		row_count,
+		TEX_RGBA8,
+		raw_data(pixels),
+		len(pixels),
+	)
 
-	if e.rows == e.h {
-		st.stats.svgs_rastered += 1
+	raster.rows += row_count
+	raster.band_ms = f32(host_now() - start_time)
+	svg.band_ms = max(svg.band_ms * BAND_MS_DECAY, raster.band_ms)
+	state.stats.raster_us += u32((host_now() - start_time) * 1000)
+	state.stats.raster_px += u32(raster.w * row_count)
+
+	if raster.rows == raster.h {
+		state.stats.svgs_rastered += 1
 	}
 }
 
 @(private = "file")
-svg_raster_valid :: #force_inline proc(e: ^Svg_Raster) -> bool {
-	return e.page < 0 || st.svg_cache.pages[e.page].gen == e.gen
+svg_raster_valid :: #force_inline proc(raster: ^Svg_Raster) -> bool {
+	return raster.page < 0 || state.svg_cache.pages[raster.page].gen == raster.gen
 }
 
 @(private = "file")
-svg_touch :: #force_inline proc(e: ^Svg_Raster) {
-	e.last_frame = st.frame_index
-	if e.page >= 0 {
-		st.svg_cache.pages[e.page].last_frame = st.frame_index
+svg_touch :: #force_inline proc(raster: ^Svg_Raster) {
+	raster.last_frame = state.frame_index
+	if raster.page >= 0 {
+		state.svg_cache.pages[raster.page].last_frame = state.frame_index
 	}
 }
 
 // Deletes the least recently drawn dedicated rasters until `need` more bytes fit the budget.
 @(private = "file")
 svg_evict_big :: proc(need: int) {
-	c := &st.svg_cache
+	cache := &state.svg_cache
 
-	for c.big_bytes + need > SVG_BIG_BUDGET {
+	for cache.big_bytes + need > SVG_BIG_BUDGET {
 		oldest: u64
 		found := false
-		oldest_frame := st.frame_index
+		oldest_frame := state.frame_index
 
-		for key, e in c.entries {
-			if e.page < 0 && e.last_frame < oldest_frame {
-				oldest, oldest_frame, found = key, e.last_frame, true
+		for key, raster in cache.entries {
+			if raster.page < 0 && raster.last_frame < oldest_frame {
+				oldest = key
+				oldest_frame = raster.last_frame
+				found = true
 			}
 		}
 
@@ -321,95 +377,120 @@ svg_evict_big :: proc(need: int) {
 			return
 		}
 
-		e := c.entries[oldest]
-		gpu_delete_texture(e.texture)
-		c.big_bytes -= int(e.w * e.h * 4)
-		delete_key(&c.entries, oldest)
+		oldest_raster := cache.entries[oldest]
+		gpu_delete_texture(oldest_raster.texture)
+		cache.big_bytes -= int(oldest_raster.w * oldest_raster.h * 4)
+		delete_key(&cache.entries, oldest)
 	}
 }
 
 // Entries whose page was recycled are dead; drop them all once the map gets large.
 svg_cache_begin_frame :: proc() {
-	c := &st.svg_cache
-	if len(c.entries) > 20_000 {
-		for _, e in c.entries {
-			if e.page < 0 {
-				gpu_delete_texture(e.texture)
+	MAX_ENTRIES :: 20_000
+	IDLE_SWEEP_EVERY :: 30
+
+	cache := &state.svg_cache
+	if len(cache.entries) > MAX_ENTRIES {
+		for _, raster in cache.entries {
+			if raster.page < 0 {
+				gpu_delete_texture(raster.texture)
 			}
 		}
 
-		clear(&c.entries)
-		c.big_bytes = 0
-		shelf_pages_reset(&c.shelf)
+		clear(&cache.entries)
+		cache.big_bytes = 0
+		shelf_pages_reset(&cache.shelf)
 
-		for &s in st.svgs {
-			s.latest = 0
+		for &svg in state.svgs {
+			svg.latest = 0
 		}
 	}
 
-	if st.zooming || c.big_bytes <= SVG_BIG_KEEP || st.frame_index % 30 != 0 do return
+	sweep_frame := state.frame_index % IDLE_SWEEP_EVERY == 0
+	if state.zooming || cache.big_bytes <= SVG_BIG_KEEP || !sweep_frame {
+		return
+	}
+
 	idle := make([dynamic]u64, 0, 64, context.temp_allocator)
-	for key, e in c.entries do if e.page < 0 && e.last_frame + SVG_BIG_IDLE < st.frame_index do append(&idle, key)
+	for key, raster in cache.entries {
+		is_idle := raster.page < 0 && raster.last_frame + SVG_BIG_IDLE < state.frame_index
+		if is_idle {
+			append(&idle, key)
+		}
+	}
+
 	for key in idle {
-		e := c.entries[key]
-		gpu_delete_texture(e.texture)
-		c.big_bytes -= int(e.w * e.h * 4)
-		delete_key(&c.entries, key)
+		raster := cache.entries[key]
+		gpu_delete_texture(raster.texture)
+		cache.big_bytes -= int(raster.w * raster.h * 4)
+		delete_key(&cache.entries, key)
 	}
 }
 
-draw_svg :: proc(n: ^Node, box: Rect, cur: ^Clip_Frame, op: f32) {
-	if n.svg < 0 {
+draw_svg :: proc(node: ^Node, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
+	if node.svg < 0 {
 		return
 	}
-	draw_svg_id(int(n.svg), box, cur, op)
+
+	draw_svg_id(int(node.svg), box, clip_frame, opacity)
 }
 
-draw_svg_id :: proc(id: int, box: Rect, cur: ^Clip_Frame, op: f32) {
-	s := &st.svgs[id]
+draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
+	svg := &state.svgs[id]
 
-	if s.doc == nil && !s.failed {
-		markup := svg_markup(s)
-		s.doc = svgr_parse(raw_data(markup), len(markup), color_u32(s.color))
-		s.failed = s.doc == nil
+	if svg.doc == nil && !svg.failed {
+		markup := svg_markup(svg)
+		svg.doc = svgr_parse(raw_data(markup), len(markup), color_u32(svg.color))
+		svg.failed = svg.doc == nil
 	}
 
-	if s.doc == nil {
+	if svg.doc == nil {
 		return
 	}
 
-	pw, ph, exact := svg_raster_size(box.w, box.h)
-	e, ok := svg_raster(id, pw, ph)
+	raster_w, raster_h, exact := svg_raster_size(box.w, box.h)
+	raster, ok := svg_raster(id, raster_w, raster_h)
 
 	if !ok {
 		return
 	}
 
-	r := box
-	if st.recording && e.w > 0 do st.cell_mag = max(st.cell_mag, f32(pw) / f32(e.w))
-	if exact && e.w == pw && e.h == ph {
+	draw_rect := box
+	if state.recording && raster.w > 0 {
+		magnification := f32(raster_w) / f32(raster.w)
+		state.cell_magnification = max(state.cell_magnification, magnification)
+	}
+	if exact && raster.w == raster_w && raster.h == raster_h {
 		// Same size as the screen: snap to device pixels so the raster is not resampled.
-		r = {math.round(box.x), math.round(box.y), f32(pw), f32(ph)}
+		draw_rect = {math.round(box.x), math.round(box.y), f32(raster_w), f32(raster_h)}
 	}
 
-	tex_w := e.page < 0 ? f32(e.w) : f32(SVG_PAGE_SIZE)
-	tex_h := e.page < 0 ? f32(e.h) : f32(SVG_PAGE_SIZE)
+	texture_w := f32(SVG_PAGE_SIZE)
+	texture_h := f32(SVG_PAGE_SIZE)
+	if raster.page < 0 {
+		texture_w = f32(raster.w)
+		texture_h = f32(raster.h)
+	}
 
-	slot := batch_slot(&st.batch, e.texture)
+	slot := batch_slot(&state.batch, raster.texture)
 
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {r.x, r.y, r.w, r.h},
-			clip = cur.clip,
-			clip_radii = cur.radii,
-			uv = {f32(e.x) / tex_w, f32(e.y) / tex_h, f32(e.x + e.w) / tex_w, f32(e.y + e.h) / tex_h},
-			params = {1, 0, 0, op},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
-		},
-	)
+	uv := [4]f32 {
+		f32(raster.x) / texture_w,
+		f32(raster.y) / texture_h,
+		f32(raster.x + raster.w) / texture_w,
+		f32(raster.y + raster.h) / texture_h,
+	}
+	instance := Instance {
+		rect       = {draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h},
+		clip       = clip_frame.clip,
+		clip_radii = clip_frame.radii,
+		uv         = uv,
+		params     = {1, 0, 0, opacity},
+		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
+	}
+	batch_push(&state.batch, instance)
 }
 
-color_u32 :: proc(c: Color) -> u32 {
-	return u32(c.r) << 24 | u32(c.g) << 16 | u32(c.b) << 8 | u32(c.a)
+color_u32 :: proc(color: Color) -> u32 {
+	return u32(color.r) << 24 | u32(color.g) << 16 | u32(color.b) << 8 | u32(color.a)
 }

@@ -8,23 +8,36 @@ import "core:strings"
 // css_number reads a CSS number: decimal only, finite, surrounding space trimmed. Unlike
 // strconv.parse_f64 it rejects digit separators ("1_000"), inf and nan.
 css_number :: proc(s: string) -> (f64, bool) {
-	t := strings.trim_space(s)
-	if strings.contains_rune(t, '_') do return 0, false
+	trimmed := strings.trim_space(s)
+	if strings.contains_rune(trimmed, '_') {
+		return 0, false
+	}
 
-	n: int
-	v, ok := strconv.parse_f64(t, &n)
-	if !ok || n != len(t) || math.is_nan(v) || math.is_inf(v) do return 0, false
-	return v, true
+	parsed_len: int
+	value, ok := strconv.parse_f64(trimmed, &parsed_len)
+	read_whole := ok && parsed_len == len(trimmed)
+	is_finite := !math.is_nan(value) && !math.is_inf(value)
+	if !read_whole || !is_finite {
+		return 0, false
+	}
+
+	return value, true
 }
 
 // css_int reads a CSS integer: an optional sign and decimal digits only.
 css_int :: proc(s: string) -> (int, bool) {
-	t := s
-	if len(t) > 0 && (t[0] == '+' || t[0] == '-') do t = t[1:]
-	if t == "" do return 0, false
+	digits := s
+	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
+		digits = digits[1:]
+	}
+	if digits == "" {
+		return 0, false
+	}
 
-	for i in 0 ..< len(t) {
-		if t[i] < '0' || t[i] > '9' do return 0, false
+	for i in 0 ..< len(digits) {
+		if digits[i] < '0' || digits[i] > '9' {
+			return 0, false
+		}
 	}
 
 	return strconv.parse_int(s, 10)
@@ -34,19 +47,29 @@ css_int :: proc(s: string) -> (int, bool) {
 // with an exponent or a + sign.
 css_format_float :: proc(v: f64, allocator := context.allocator) -> string {
 	buf: [400]u8
-	return strings.clone(strconv.write_float(buf[:], v, 'f', -1, 64, {}), allocator)
+	written := strconv.write_float(buf[:], v, 'f', -1, 64, {})
+	return strings.clone(written, allocator)
 }
 
-round2 :: proc(v: f64) -> f64 {return math.round(v * 100) / 100}
-round4 :: proc(v: f64) -> f64 {return math.round(v * 10000) / 10000}
+round2 :: proc(v: f64) -> f64 {
+	return math.round(v * 100) / 100
+}
+
+round4 :: proc(v: f64) -> f64 {
+	return math.round(v * 10000) / 10000
+}
 
 css_format_number :: proc(v: f64, allocator := context.allocator) -> string {
 	return css_format_float(round2(v), allocator)
 }
 
 css_px :: proc(v: f64, allocator := context.allocator) -> string {
-	if v == 0 do return "0"
-	return strings.concatenate({css_format_number(v, context.temp_allocator), "px"}, allocator)
+	if v == 0 {
+		return "0"
+	}
+
+	number := css_format_number(v, context.temp_allocator)
+	return strings.concatenate({number, "px"}, allocator)
 }
 
 css_is_space :: proc(r: rune) -> bool {
@@ -56,24 +79,36 @@ css_is_space :: proc(r: rune) -> bool {
 lower :: proc(s: string) -> string {
 	for i in 0 ..< len(s) {
 		c := s[i]
-		if c >= 0x80 || (c >= 'A' && c <= 'Z') do return strings.to_lower(s)
+		if c >= 0x80 || (c >= 'A' && c <= 'Z') {
+			return strings.to_lower(s)
+		}
 	}
+
 	return s
 }
 
 // cut splits s around the first sep.
 cut :: proc(s, sep: string) -> (before, after: string, found: bool) {
-	if i := strings.index(s, sep); i >= 0 do return s[:i], s[i + len(sep):], true
+	if i := strings.index(s, sep); i >= 0 {
+		return s[:i], s[i + len(sep):], true
+	}
+
 	return s, "", false
 }
 
 cut_prefix :: proc(s, prefix: string) -> (string, bool) {
-	if strings.has_prefix(s, prefix) do return s[len(prefix):], true
+	if strings.has_prefix(s, prefix) {
+		return s[len(prefix):], true
+	}
+
 	return s, false
 }
 
 cut_suffix :: proc(s, suffix: string) -> (string, bool) {
-	if strings.has_suffix(s, suffix) do return s[:len(s) - len(suffix)], true
+	if strings.has_suffix(s, suffix) {
+		return s[:len(s) - len(suffix)], true
+	}
+
 	return s, false
 }
 
@@ -84,8 +119,14 @@ sorted_keys :: proc(m: map[string]$T) -> []string {
 }
 
 clone_map :: proc(m: map[string]$T) -> map[string]T {
-	if m == nil do return nil
+	if m == nil {
+		return nil
+	}
+
 	out := make(map[string]T, len(m))
-	for k, v in m do out[k] = v
+	for key, value in m {
+		out[key] = value
+	}
+
 	return out
 }

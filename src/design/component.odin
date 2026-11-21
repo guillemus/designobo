@@ -19,6 +19,9 @@ ERR_INSTANCE_DEPTH :: "instances nest too deep"
 ERR_NOT_INSTANCE :: "not an instance"
 
 MAX_INSTANCE_DEPTH :: 8
+MAX_PROP_NAME_LENGTH :: 40
+SUGGESTION_MAX_EDITS :: 2
+MAX_LISTED_COMPONENTS :: 30
 
 Component :: struct {
 	file: i64,
@@ -36,49 +39,74 @@ Library :: struct {
 	names:     proc(data: rawptr) -> []string,
 }
 
-lookup :: proc(lib: ^Library, file: i64) -> (Component, bool) {
-	if lib == nil do return {}, false
-	return lib.component(lib.data, file)
+lookup :: proc(library: ^Library, file: i64) -> (Component, bool) {
+	if library == nil {
+		return {}, false
+	}
+
+	return library.component(library.data, file)
 }
 
-lib_named :: proc(lib: ^Library, key: string) -> []i64 {
-	if lib == nil do return nil
-	return lib.named(lib.data, key)
+lib_named :: proc(library: ^Library, key: string) -> []i64 {
+	if library == nil {
+		return nil
+	}
+
+	return library.named(library.data, key)
 }
 
-lib_names :: proc(lib: ^Library) -> []string {
-	if lib == nil do return nil
-	return lib.names(lib.data)
+lib_names :: proc(library: ^Library) -> []string {
+	if library == nil {
+		return nil
+	}
+
+	return library.names(library.data)
 }
 
 // component_key is what a tag and a frame name match on: letters and digits, lowercased.
 component_key :: proc(name: string, allocator := context.allocator) -> string {
-	s := strings.builder_make(allocator)
-	for r in name {
-		if unicode.is_letter(r) || unicode.is_digit(r) do strings.write_rune(&s, unicode.to_lower(r))
+	key_builder := strings.builder_make(allocator)
+	for char in name {
+		if unicode.is_letter(char) || unicode.is_digit(char) {
+			strings.write_rune(&key_builder, unicode.to_lower(char))
+		}
 	}
-	key := strings.to_string(s)
-	if len(key) > 1 && key[0] == 'n' && key[1] >= '0' && key[1] <= '9' do return key[1:]
+
+	key := strings.to_string(key_builder)
+	if len(key) > 1 {
+		second := key[1]
+		starts_with_n_digit := key[0] == 'n' && second >= '0' && second <= '9'
+		if starts_with_n_digit {
+			return key[1:]
+		}
+	}
+
 	return key
 }
 
 // component_tag is the tag that places a frame: its name in PascalCase.
 component_tag :: proc(name: string) -> string {
-	s := strings.builder_make()
-	up := true
-	for r in name {
-		r := r
-		if !unicode.is_letter(r) && !unicode.is_digit(r) {
-			up = true
+	tag_builder := strings.builder_make()
+	next_upper := true
+	for name_char in name {
+		char := name_char
+		if !unicode.is_letter(char) && !unicode.is_digit(char) {
+			next_upper = true
 			continue
 		}
-		if up do r = unicode.to_upper(r)
-		if strings.builder_len(s) == 0 && unicode.is_digit(r) do strings.write_rune(&s, 'N')
-		strings.write_rune(&s, r)
-		up = false
+
+		if next_upper {
+			char = unicode.to_upper(char)
+		}
+		if strings.builder_len(tag_builder) == 0 && unicode.is_digit(char) {
+			strings.write_rune(&tag_builder, 'N')
+		}
+
+		strings.write_rune(&tag_builder, char)
+		next_upper = false
 	}
 
-	return strings.to_string(s)
+	return strings.to_string(tag_builder)
 }
 
 Param :: struct {
@@ -97,100 +125,131 @@ Signature :: struct {
 	slot_layers: map[string]string,
 }
 
-sig_param :: proc(s: Signature, name: string) -> (Param, bool) {
-	for p in s.params do if strings.equal_fold(p.name, name) do return p, true
+signature_param :: proc(signature: Signature, name: string) -> (Param, bool) {
+	for param in signature.params {
+		if strings.equal_fold(param.name, name) {
+			return param, true
+		}
+	}
+
 	return {}, false
 }
 
 // signature_string is the signature as agents read it: Button(label, icon?, slot).
-signature_string :: proc(s: Signature, name: string) -> string {
+signature_string :: proc(signature: Signature, name: string) -> string {
 	parts: [dynamic]string
-	for p in s.params {
-		append(&parts, strings.concatenate({p.name, "?"}) if p.type == PARAM_BOOLEAN else p.name)
+	for param in signature.params {
+		part := param.name
+		if param.type == PARAM_BOOLEAN {
+			part = strings.concatenate({param.name, "?"})
+		}
+		append(&parts, part)
 	}
 
-	for slot in s.slots {
-		append(&parts, "slot" if slot == "" else strings.concatenate({"slot ", slot}))
+	for slot in signature.slots {
+		part := "slot"
+		if slot != "" {
+			part = strings.concatenate({"slot ", slot})
+		}
+		append(&parts, part)
 	}
 
-	return strings.concatenate({component_tag(name), "(", strings.join(parts[:], ", "), ")"})
+	tag := component_tag(name)
+	joined_parts := strings.join(parts[:], ", ")
+	return strings.concatenate({tag, "(", joined_parts, ")"})
 }
 
 // signature_of reads a component's signature from the marks on its own layers;
 // the layers of instances inside it belong to theirs.
 signature_of :: proc(doc: Document) -> Signature {
-	sig := Signature {
+	signature := Signature {
 		slot_layers = make(map[string]string),
 	}
 
-	walk(doc.root, &sig, proc(n: Node, _: int, data: rawptr) -> bool {
-		sig := (^Signature)(data)
-		b := base_of(n)
+	walk(doc.root, &signature, proc(node: Node, _: int, data: rawptr) -> bool {
+		signature := (^Signature)(data)
+		base := base_of(node)
 
-		if b.prop != "" {
-			if _, seen := sig_param(sig^, b.prop); !seen do append(&sig.params, param_of(n))
-		}
-
-		if box, ok := n.(^Box); ok {
-			if name, has := box.slot.?; has && !slice.contains(sig.slots[:], name) {
-				append(&sig.slots, name)
-				sig.slot_layers[name] = box.id
+		if base.prop != "" {
+			if _, seen := signature_param(signature^, base.prop); !seen {
+				append(&signature.params, param_of(node))
 			}
 		}
 
-		_, instance := n.(^Instance)
-		return !instance
+		if box, ok := node.(^Box); ok {
+			slot_name, has_slot := box.slot.?
+			if has_slot && !slice.contains(signature.slots[:], slot_name) {
+				append(&signature.slots, slot_name)
+				signature.slot_layers[slot_name] = box.id
+			}
+		}
+
+		_, is_instance := node.(^Instance)
+		return !is_instance
 	})
 
-	return sig
+	return signature
 }
 
 // text_of_layer is the text a layer is: a text, or a box around one text such as a padded button.
-text_of_layer :: proc(n: Node) -> (^Text, bool) {
-	#partial switch v in n {
+text_of_layer :: proc(node: Node) -> (^Text, bool) {
+	#partial switch layer in node {
 	case ^Text:
-		return v, true
+		return layer, true
 	case ^Box:
-		if len(v.children) == 1 {
-			text, ok := v.children[0].(^Text)
+		if len(layer.children) == 1 {
+			text, ok := layer.children[0].(^Text)
 			return text, ok
 		}
 	}
+
 	return nil, false
 }
 
 // param_of is the parameter a marked layer makes.
-param_of :: proc(n: Node) -> Param {
-	b := base_of(n)
-	p := Param {
-		name  = b.prop,
-		layer = b.id,
+param_of :: proc(node: Node) -> Param {
+	base := base_of(node)
+	param := Param {
+		name  = base.prop,
+		layer = base.id,
 	}
 
-	text, is_text := text_of_layer(n)
-	p.type = PARAM_TEXT if is_text else PARAM_BOOLEAN
+	text, is_text := text_of_layer(node)
+	param.type = PARAM_BOOLEAN
+	if is_text {
+		param.type = PARAM_TEXT
+	}
 
-	if p.type == PARAM_BOOLEAN {
-		p.default = "true" if !b.hidden else "false"
+	if param.type == PARAM_BOOLEAN {
+		param.default = "true"
+		if base.hidden {
+			param.default = "false"
+		}
 	} else {
-		p.default = plain_text(text)
+		param.default = plain_text(text)
 	}
 
-	return p
+	return param
 }
 
 // param_expects says what a param takes, after its name.
-param_expects :: proc(p: Param) -> string {
-	if p.type == PARAM_BOOLEAN do return "shows or hides a layer, so it is true or false"
+param_expects :: proc(param: Param) -> string {
+	if param.type == PARAM_BOOLEAN {
+		return "shows or hides a layer, so it is true or false"
+	}
+
 	return "is a text"
 }
 
 // param_value checks a value given for the param and writes it as instances keep it: true or
 // false, or the text itself.
-param_value :: proc(p: Param, raw: string) -> (string, bool) {
-	if p.type != PARAM_BOOLEAN do return raw, true
+param_value :: proc(param: Param, raw: string) -> (string, bool) {
+	if param.type != PARAM_BOOLEAN {
+		return raw, true
+	}
 
-	switch lower(strings.trim_space(raw)) {
+	trimmed := strings.trim_space(raw)
+	switch lower(trimmed) {
 	case "", "true":
 		return "true", true
 	case "false":
@@ -203,88 +262,129 @@ param_value :: proc(p: Param, raw: string) -> (string, bool) {
 // uses lists the components a document places directly, in order, without repeats.
 uses :: proc(doc: Document) -> [dynamic]i64 {
 	files: [dynamic]i64
-	if doc.root == nil do return nil
-	walk(doc.root, &files, proc(n: Node, _: int, data: rawptr) -> bool {
+	if doc.root == nil {
+		return nil
+	}
+
+	walk(doc.root, &files, proc(node: Node, _: int, data: rawptr) -> bool {
 		files := (^[dynamic]i64)(data)
-		if inst, ok := n.(^Instance); ok && !slice.contains(files[:], inst.component) do append(files, inst.component)
+		instance, is_instance := node.(^Instance)
+		if is_instance && !slice.contains(files[:], instance.component) {
+			append(files, instance.component)
+		}
+
 		return true
 	})
+
 	return files
 }
 
 // instances lists the ids of a document's instances of component file.
 instances :: proc(doc: Document, file: i64) -> [dynamic]string {
-	if doc.root == nil do return nil
+	if doc.root == nil {
+		return nil
+	}
 
 	out: [dynamic]string
 
-	for v in all_nodes(doc.root) {
-		if inst, ok := v.node.(^Instance); ok && inst.component == file do append(&out, inst.id)
+	for visited in all_nodes(doc.root) {
+		instance, is_instance := visited.node.(^Instance)
+		if is_instance && instance.component == file {
+			append(&out, instance.id)
+		}
 	}
 
 	return out
 }
 
 // uses_file reports whether component file places target, directly or through others.
-uses_file :: proc(lib: ^Library, file, target: i64, depth: int) -> bool {
-	if file == target do return true
-	if depth > MAX_INSTANCE_DEPTH do return false
+uses_file :: proc(library: ^Library, file, target: i64, depth: int) -> bool {
+	if file == target {
+		return true
+	}
+	if depth > MAX_INSTANCE_DEPTH {
+		return false
+	}
 
-	c, ok := lookup(lib, file)
-	if !ok do return false
-	for used in uses(c.doc) do if uses_file(lib, used, target, depth + 1) do return true
+	component := lookup(library, file) or_return
+
+	for used in uses(component.doc) {
+		if uses_file(library, used, target, depth + 1) {
+			return true
+		}
+	}
 
 	return false
 }
 
 // nesting_depth is how deep instances nest inside a component, itself counting as one.
-nesting_depth :: proc(lib: ^Library, file: i64, depth: int) -> int {
-	c, ok := lookup(lib, file)
-	if !ok || depth > MAX_INSTANCE_DEPTH do return depth
+nesting_depth :: proc(library: ^Library, file: i64, depth: int) -> int {
+	component, ok := lookup(library, file)
+	if !ok || depth > MAX_INSTANCE_DEPTH {
+		return depth
+	}
 
 	deepest := depth
-	for used in uses(c.doc) do deepest = max(deepest, nesting_depth(lib, used, depth + 1))
+	for used in uses(component.doc) {
+		deepest = max(deepest, nesting_depth(library, used, depth + 1))
+	}
 
 	return deepest
 }
 
 // valid_name is a prop name: letters, digits, - and _, starting with a letter.
 valid_name :: proc(name: string) -> bool {
-	if name == "" || len(name) > 40 do return false
-	i := 0
+	if name == "" || len(name) > MAX_PROP_NAME_LENGTH {
+		return false
+	}
 
-	for r in name {
-		ok := unicode.is_letter(r) || i > 0 && (unicode.is_digit(r) || r == '-' || r == '_')
-		if !ok do return false
-		i += 1
+	rune_index := 0
+	for char in name {
+		is_letter := unicode.is_letter(char)
+		is_name_char := unicode.is_digit(char) || char == '-' || char == '_'
+		allowed := is_letter || (rune_index > 0 && is_name_char)
+		if !allowed {
+			return false
+		}
+
+		rune_index += 1
 	}
 
 	return true
 }
 
-validate_instance :: proc(inst: ^Instance, file_id: i64) -> string {
-	if inst.component <= 0 do return fmt.aprintf("%s: instance %s has no component", ERR_INVALID, inst.id)
-	if inst.component == file_id do return fmt.aprintf("%s: instance %s places its own frame", ERR_CYCLE, inst.id)
-
-	for name in inst.props {
-		if !valid_name(name) do return fmt.aprintf("%s: instance %s has prop %q", ERR_INVALID, inst.id, name)
+validate_instance :: proc(instance: ^Instance, file_id: i64) -> string {
+	if instance.component <= 0 {
+		return fmt.aprintf("%s: instance %s has no component", ERR_INVALID, instance.id)
+	}
+	if instance.component == file_id {
+		return fmt.aprintf("%s: instance %s places its own frame", ERR_CYCLE, instance.id)
 	}
 
-	slots: [dynamic]string
-	for child in inst.children {
+	for name in instance.props {
+		if !valid_name(name) {
+			return fmt.aprintf("%s: instance %s has prop %q", ERR_INVALID, instance.id, name)
+		}
+	}
+
+	filled_slots: [dynamic]string
+	for child in instance.children {
 		box, ok := child.(^Box)
 		if !ok || box.slot == nil {
 			return fmt.aprintf(
 				"%s: instance %s holds %s, which is not a slot box",
 				ERR_INVALID,
-				inst.id,
+				instance.id,
 				base_of(child).id,
 			)
 		}
 
-		name := box.slot.?
-		if slice.contains(slots[:], name) do return fmt.aprintf("%s: instance %s fills slot %q twice", ERR_INVALID, inst.id, name)
-		append(&slots, name)
+		slot_name := box.slot.?
+		if slice.contains(filled_slots[:], slot_name) {
+			return fmt.aprintf("%s: instance %s fills slot %q twice", ERR_INVALID, instance.id, slot_name)
+		}
+
+		append(&filled_slots, slot_name)
 	}
 
 	return ""
@@ -292,60 +392,80 @@ validate_instance :: proc(inst: ^Instance, file_id: i64) -> string {
 
 // resolve_component finds the component a tag names, or the one of names, a frame's root id or
 // file id.
-resolve_component :: proc(lib: ^Library, tag, of: string) -> (Component, string) {
-	if lib == nil {
+resolve_component :: proc(library: ^Library, tag, of: string) -> (Component, string) {
+	if library == nil {
 		return {}, fmt.aprintf("%s <%s>: components only work in a design project", ERR_UNKNOWN_COMPONENT, tag)
 	}
 
-	if of := strings.trim_space(of); of != "" {
-		file, ok := strconv.parse_i64_of_base(strings.trim_suffix(of, "-0"), 10)
-		if !ok do return {}, fmt.aprintf("%s: of=%q is a frame's root id such as 12-0", ERR_UNKNOWN_COMPONENT, of)
-		c, found := lookup(lib, file)
-		if !found do return {}, fmt.aprintf("%s: of=%q is not a frame of this project; ls lists them", ERR_UNKNOWN_COMPONENT, of)
-		return c, ""
+	of_id := strings.trim_space(of)
+	if of_id != "" {
+		file_text := strings.trim_suffix(of_id, "-0")
+		file, ok := strconv.parse_i64_of_base(file_text, 10)
+		if !ok {
+			return {}, fmt.aprintf("%s: of=%q is a frame's root id such as 12-0", ERR_UNKNOWN_COMPONENT, of_id)
+		}
+
+		component, found := lookup(library, file)
+		if !found {
+			return {}, fmt.aprintf("%s: of=%q is not a frame of this project; ls lists them", ERR_UNKNOWN_COMPONENT, of_id)
+		}
+
+		return component, ""
 	}
 
-	files := lib_named(lib, component_key(tag))
+	key := component_key(tag)
+	files := lib_named(library, key)
 	switch len(files) {
 	case 0:
-		return {}, unknown_component(lib, tag)
+		return {}, unknown_component(library, tag)
 	case 1:
-		c, ok := lookup(lib, files[0])
-		if !ok do return {}, unknown_component(lib, tag)
-		return c, ""
+		component, ok := lookup(library, files[0])
+		if !ok {
+			return {}, unknown_component(library, tag)
+		}
+
+		return component, ""
 	}
 
 	options := make([]string, len(files))
-	for file, i in files do options[i] = fmt.aprintf(`of="%s"`, root_id(file))
-	return {}, fmt.aprintf("%s: %d frames are named like <%s>; add %s", ERR_UNKNOWN_COMPONENT, len(files), tag, strings.join(options, " or "))
+	for file, i in files {
+		options[i] = fmt.aprintf(`of="%s"`, root_id(file))
+	}
+
+	joined_options := strings.join(options, " or ")
+	return {}, fmt.aprintf("%s: %d frames are named like <%s>; add %s", ERR_UNKNOWN_COMPONENT, len(files), tag, joined_options)
 }
 
-unknown_component :: proc(lib: ^Library, tag: string) -> string {
+unknown_component :: proc(library: ^Library, tag: string) -> string {
 	key := component_key(tag)
 
-	close, all: [dynamic]string
-	for name in lib_names(lib) {
-		candidate := component_tag(name)
-		append(&all, candidate)
-		other := component_key(name)
-		if strings.contains(other, key) || strings.contains(key, other) || edit_distance(key, other) <= 2 do append(&close, candidate)
+	close_tags, all_tags: [dynamic]string
+	for name in lib_names(library) {
+		candidate_tag := component_tag(name)
+		append(&all_tags, candidate_tag)
+
+		other_key := component_key(name)
+		keys_overlap := strings.contains(other_key, key) || strings.contains(key, other_key)
+		if keys_overlap || edit_distance(key, other_key) <= SUGGESTION_MAX_EDITS {
+			append(&close_tags, candidate_tag)
+		}
 	}
 
 	switch {
-	case len(close) > 0:
+	case len(close_tags) > 0:
 		return fmt.aprintf(
 			"%s <%s>: no frame has that name; did you mean %s? A component is a frame, placed by its name in PascalCase",
 			ERR_UNKNOWN_COMPONENT,
 			tag,
-			strings.join(close[:], ", "),
+			strings.join(close_tags[:], ", "),
 		)
 
-	case len(all) > 0 && len(all) <= 30:
+	case len(all_tags) > 0 && len(all_tags) <= MAX_LISTED_COMPONENTS:
 		return fmt.aprintf(
 			"%s <%s>: no frame has that name. Components are the project's frames: %s",
 			ERR_UNKNOWN_COMPONENT,
 			tag,
-			strings.join(all[:], ", "),
+			strings.join(all_tags[:], ", "),
 		)
 	}
 
@@ -357,28 +477,39 @@ unknown_component :: proc(lib: ^Library, tag: string) -> string {
 }
 
 // describe is an instance as get_tree shows it: Button(label: "Saving…").
-describe :: proc(inst: ^Instance, lib: ^Library) -> string {
-	name := strings.concatenate({"missing component ", root_id(inst.component)})
-	if c, ok := lookup(lib, inst.component); ok do name = component_tag(c.name)
+describe :: proc(instance: ^Instance, library: ^Library) -> string {
+	name := strings.concatenate({"missing component ", root_id(instance.component)})
+	if component, ok := lookup(library, instance.component); ok {
+		name = component_tag(component.name)
+	}
 
 	parts: [dynamic]string
 
-	for key in sorted_keys(inst.props) do append(&parts, fmt.aprintf("%s: %q", key, preview(inst.props[key], 30)))
+	for key in sorted_keys(instance.props) {
+		value_preview := preview(instance.props[key], 30)
+		append(&parts, fmt.aprintf("%s: %q", key, value_preview))
+	}
 
-	return strings.concatenate({name, "(", strings.join(parts[:], ", "), ")"})
+	joined_parts := strings.join(parts[:], ", ")
+	return strings.concatenate({name, "(", joined_parts, ")"})
 }
 
-// slot_layer finds a slot an instance of c fills, and its box.
-slot_layer :: proc(c: Component, name: string) -> (^Box, string) {
-	sig := signature_of(c.doc)
-	layer, ok := sig.slot_layers[name]
-	if !ok do return nil, unknown_slot(c.name, sig, name)
+// slot_layer finds a slot an instance of component fills, and its box.
+slot_layer :: proc(component: Component, name: string) -> (^Box, string) {
+	signature := signature_of(component.doc)
+	layer, ok := signature.slot_layers[name]
+	if !ok {
+		return nil, unknown_slot(component.name, signature, name)
+	}
 
 	box := new(Box)
-	c := c
+	component := component
 
-	if found, err := tree_find(index_tree(&c.doc), layer); err == "" {
-		if b, is_box := found.node.(^Box); is_box do box = b
+	tree := index_tree(&component.doc)
+	if found, err := tree_find(tree, layer); err == "" {
+		if slot_box, is_box := found.node.(^Box); is_box {
+			box = slot_box
+		}
 	}
 
 	return box, ""

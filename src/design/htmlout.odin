@@ -5,40 +5,43 @@ import "core:strings"
 
 // write_html is get_html; pinned writes instances by their component's id as well as its tag,
 // as a stored frame keeps them, so renaming frames leaves it readable.
-write_html :: proc(doc: Document, node_id: string, lib: ^Library, pinned: bool) -> (string, string) {
+write_html :: proc(doc: Document, node_id: string, library: ^Library, pinned: bool) -> (string, string) {
 	doc := doc
-	t := index_tree(&doc)
-	found, err := tree_find(t, node_id)
-	if err != "" do return "", err
+	tree := index_tree(&doc)
+	found, err := tree_find(tree, node_id)
+	if err != "" {
+		return "", err
+	}
 
 	if doc.source != "" {
-		if el, eerr := element_of(t, found); eerr == "" {
-			s := base_of(el.node).at
-			return doc.source[s.start:s.end], ""
+		if element, element_err := element_of(tree, found); element_err == "" {
+			source_range := base_of(element.node).at
+			return doc.source[source_range.start:source_range.end], ""
 		}
 	}
 
-	w := Html_Writer {
-		s      = strings.builder_make(),
-		lib    = lib,
-		doc    = doc,
-		pinned = pinned,
+	writer := Html_Writer {
+		builder = strings.builder_make(),
+		lib     = library,
+		doc     = doc,
+		pinned  = pinned,
 	}
 
-	writer_node(&w, found.node, tree_parent_ctx(t, found), 0, "")
-	return strings.to_string(w.s), ""
+	parent := tree_parent_context(tree, found)
+	writer_node(&writer, found.node, parent, 0, "")
+	return strings.to_string(writer.builder), ""
 }
 
 Html_Writer :: struct {
-	s:      strings.Builder,
-	lib:    ^Library,
-	doc:    Document,
-	pinned: bool,
+	builder: strings.Builder,
+	lib:     ^Library,
+	doc:     Document,
+	pinned:  bool,
 }
 
 // tag_of is the element a node kind is written as; parsing that element gives the same kind.
-tag_of :: proc(n: Node) -> string {
-	switch _ in n {
+tag_of :: proc(node: Node) -> string {
+	switch _ in node {
 	case ^Box:
 		return "div"
 	case ^Rect:
@@ -52,329 +55,478 @@ tag_of :: proc(n: Node) -> string {
 	case ^Instance:
 		return "div"
 	}
+
 	panic("design: unknown node")
 }
 
-// writer_node writes n; extra are attributes its parent gives it, such as the slot it fills.
-writer_node :: proc(w: ^Html_Writer, n: Node, ctx: Parent_Ctx, indent: int, extra: string) {
-	s := &w.s
-	b := base_of(n)
-	pad := strings.repeat("  ", indent)
-	strings.write_string(s, pad)
+// writer_node writes node; extra are attributes its parent gives it, such as the slot it fills.
+writer_node :: proc(writer: ^Html_Writer, node: Node, parent: Parent_Context, indent: int, extra: string) {
+	builder := &writer.builder
+	base := base_of(node)
+	indentation := strings.repeat("  ", indent)
+	strings.write_string(builder, indentation)
 
-	if inst, ok := n.(^Instance); ok {
-		writer_instance(w, inst, ctx, indent, extra)
+	if instance, ok := node.(^Instance); ok {
+		writer_instance(writer, instance, parent, indent, extra)
 		return
 	}
 
-	attrs := strings.concatenate(
-		{` id="`, escape_attr(b.id), `" data-name="`, escape_attr(b.name), `"`, extra, mark_attrs(n)},
-	)
-	decls := css_of(n, ctx)
+	escaped_id := escape_attr(base.id)
+	escaped_name := escape_attr(base.name)
+	marks := mark_attrs(node)
+	attrs := strings.concatenate({` id="`, escaped_id, `" data-name="`, escaped_name, `"`, extra, marks})
+	decls := css_of(node, parent)
 
-	if box, is_box := n.(^Box); is_box && box == w.doc.root {
-		decls = hug_decls(decls[:], w.doc)
+	box, is_box := node.(^Box)
+	if is_box && box == writer.doc.root {
+		decls = hug_decls(decls[:], writer.doc)
+
 		// The size the canvas card keeps while instances hug.
-		if w.doc.hug_w do attrs = strings.concatenate({attrs, ` data-width="`, css_format_number(box.w.px), `"`})
-		if w.doc.hug_h do attrs = strings.concatenate({attrs, ` data-height="`, css_format_number(box.h.px), `"`})
+		if writer.doc.hug_w {
+			width := css_format_number(box.w.px)
+			attrs = strings.concatenate({attrs, ` data-width="`, width, `"`})
+		}
+		if writer.doc.hug_h {
+			height := css_format_number(box.h.px)
+			attrs = strings.concatenate({attrs, ` data-height="`, height, `"`})
+		}
 	}
 
-	if style := style_attr(decls[:]); style != "" do attrs = strings.concatenate({attrs, ` style="`, escape_attr(style), `"`})
+	if style := style_attr(decls[:]); style != "" {
+		attrs = strings.concatenate({attrs, ` style="`, escape_attr(style), `"`})
+	}
 
-	switch v in n {
+	switch layer in node {
 	case ^Box:
-		if len(v.children) == 0 {
-			strings.write_string(s, strings.concatenate({"<div", attrs, "></div>\n"}))
+		if len(layer.children) == 0 {
+			empty_div := strings.concatenate({"<div", attrs, "></div>\n"})
+			strings.write_string(builder, empty_div)
 			return
 		}
 
-		strings.write_string(s, strings.concatenate({"<div", attrs, ">\n"}))
-		child_ctx := box_ctx(v, ctx)
-		for child in v.children do writer_node(w, child, child_ctx, indent + 1, "")
-		strings.write_string(s, strings.concatenate({pad, "</div>\n"}))
+		opening_tag := strings.concatenate({"<div", attrs, ">\n"})
+		strings.write_string(builder, opening_tag)
+
+		child_context := box_context(layer, parent)
+		for child in layer.children {
+			writer_node(writer, child, child_context, indent + 1, "")
+		}
+
+		closing_tag := strings.concatenate({indentation, "</div>\n"})
+		strings.write_string(builder, closing_tag)
+
 	case ^Rect:
-		strings.write_string(s, strings.concatenate({"<hr", attrs, ">\n"}))
+		strings.write_string(builder, strings.concatenate({"<hr", attrs, ">\n"}))
+
 	case ^Text:
-		strings.write_string(s, strings.concatenate({"<p", attrs, ">", rich_text(v), "</p>\n"}))
+		paragraph := strings.concatenate({"<p", attrs, ">", rich_text(layer), "</p>\n"})
+		strings.write_string(builder, paragraph)
+
 	case ^Image:
-		strings.write_string(s, strings.concatenate({`<img src="`, escape_attr(v.src), `"`, attrs, ">\n"}))
+		image_tag := strings.concatenate({`<img src="`, escape_attr(layer.src), `"`, attrs, ">\n"})
+		strings.write_string(builder, image_tag)
+
 	case ^SVG:
-		markup, ok := cut_prefix(v.markup, "<svg")
-		if !ok do markup = strings.concatenate({">", v.markup, "</svg>"})
-		strings.write_string(s, strings.concatenate({"<svg", attrs, markup, "\n"}))
+		markup := cut_prefix(layer.markup, "<svg") or_else strings.concatenate({">", layer.markup, "</svg>"})
+
+		strings.write_string(builder, strings.concatenate({"<svg", attrs, markup, "\n"}))
+
 	case ^Instance:
 	}
 }
 
 // hug_decls writes fit-content for the root sizes a frame's instances hug on.
 hug_decls :: proc(decls: []Decl, doc: Document) -> [dynamic]Decl {
-	out := make([dynamic]Decl, len(decls))
-	copy(out[:], decls)
+	hugged := make([dynamic]Decl, len(decls))
+	copy(hugged[:], decls)
 
-	for &d in out {
-		if d.prop == "width" && doc.hug_w || d.prop == "height" && doc.hug_h do d.value = "fit-content"
+	for &decl in hugged {
+		hugs_width := decl.prop == "width" && doc.hug_w
+		hugs_height := decl.prop == "height" && doc.hug_h
+		if hugs_width || hugs_height {
+			decl.value = "fit-content"
+		}
 	}
 
-	return out
+	return hugged
 }
 
 // mark_attrs are the component marks of a layer.
-mark_attrs :: proc(n: Node) -> string {
-	b := base_of(n)
-	s := strings.builder_make()
+mark_attrs :: proc(node: Node) -> string {
+	base := base_of(node)
+	builder := strings.builder_make()
 
-	if b.prop != "" do strings.write_string(&s, strings.concatenate({` data-prop="`, escape_attr(b.prop), `"`}))
+	if base.prop != "" {
+		strings.write_string(&builder, strings.concatenate({` data-prop="`, escape_attr(base.prop), `"`}))
+	}
 
-	if box, ok := n.(^Box); ok {
-		if name, has := box.slot.?; has && name == "" {
-			strings.write_string(&s, " data-slot")
-		} else if has {
-			strings.write_string(&s, strings.concatenate({` data-slot="`, escape_attr(name), `"`}))
+	if box, ok := node.(^Box); ok {
+		slot_name, has_slot := box.slot.?
+		if has_slot && slot_name == "" {
+			strings.write_string(&builder, " data-slot")
+		} else if has_slot {
+			strings.write_string(&builder, strings.concatenate({` data-slot="`, escape_attr(slot_name), `"`}))
 		}
 	}
 
-	if b.hidden do strings.write_string(&s, " hidden")
-	if b.to != "" do strings.write_string(&s, strings.concatenate({` data-to="`, escape_attr(b.to), `"`}))
+	if base.hidden {
+		strings.write_string(&builder, " hidden")
+	}
+	if base.to != "" {
+		strings.write_string(&builder, strings.concatenate({` data-to="`, escape_attr(base.to), `"`}))
+	}
 
-	return strings.to_string(s)
+	return strings.to_string(builder)
 }
 
 // writer_instance writes an instance compactly: its component's tag, props and slot content.
-writer_instance :: proc(w: ^Html_Writer, inst: ^Instance, ctx: Parent_Ctx, indent: int, extra: string) {
-	s := &w.s
-	tag, of, named := "Component", root_id(inst.component), false
-	if c, ok := lookup(w.lib, inst.component); ok {
-		tag, named = component_tag(c.name), inst.name == c.name
-		if len(lib_named(w.lib, component_key(c.name))) == 1 && !w.pinned do of = ""
+writer_instance :: proc(
+	writer: ^Html_Writer,
+	instance: ^Instance,
+	parent: Parent_Context,
+	indent: int,
+	extra: string,
+) {
+	builder := &writer.builder
+
+	tag := "Component"
+	component_id := root_id(instance.component)
+	named_like_component := false
+	if component, ok := lookup(writer.lib, instance.component); ok {
+		tag = component_tag(component.name)
+		named_like_component = instance.name == component.name
+
+		same_named := lib_named(writer.lib, component_key(component.name))
+		if len(same_named) == 1 && !writer.pinned {
+			component_id = ""
+		}
 	}
 
 	attrs := strings.builder_make()
-	strings.write_string(&attrs, strings.concatenate({` id="`, escape_attr(inst.id), `"`}))
-	if !named do strings.write_string(&attrs, strings.concatenate({` data-name="`, escape_attr(inst.name), `"`}))
+	strings.write_string(&attrs, strings.concatenate({` id="`, escape_attr(instance.id), `"`}))
+	if !named_like_component {
+		strings.write_string(&attrs, strings.concatenate({` data-name="`, escape_attr(instance.name), `"`}))
+	}
+
 	strings.write_string(&attrs, extra)
-	if of != "" do strings.write_string(&attrs, strings.concatenate({` of="`, of, `"`}))
+	if component_id != "" {
+		strings.write_string(&attrs, strings.concatenate({` of="`, component_id, `"`}))
+	}
 
-	for key in sorted_keys(inst.props) do strings.write_string(&attrs, strings.concatenate({" ", key, `="`, escape_attr(inst.props[key]), `"`}))
+	for key in sorted_keys(instance.props) {
+		escaped_value := escape_attr(instance.props[key])
+		strings.write_string(&attrs, strings.concatenate({" ", key, `="`, escaped_value, `"`}))
+	}
 
-	strings.write_string(&attrs, mark_attrs(inst))
-	if style := style_attr(css_of(inst, ctx)[:]); style != "" do strings.write_string(&attrs, strings.concatenate({` style="`, escape_attr(style), `"`}))
+	strings.write_string(&attrs, mark_attrs(instance))
+	instance_decls := css_of(instance, parent)
+	if style := style_attr(instance_decls[:]); style != "" {
+		strings.write_string(&attrs, strings.concatenate({` style="`, escape_attr(style), `"`}))
+	}
 
 	Content :: struct {
-		node: Node,
-		ctx:  Parent_Ctx,
-		slot: string,
+		node:   Node,
+		parent: Parent_Context,
+		slot:   string,
 	}
 
 	content: [dynamic]Content
-	for child in inst.children {
-		holder, ok := child.(^Box)
-		if !ok do continue
+	for child in instance.children {
+		holder := child.(^Box) or_continue
 
-		name := holder.slot.? or_else ""
-		slot := ""
-		if name != "" do slot = strings.concatenate({` slot="`, escape_attr(name), `"`})
+		slot_name := holder.slot.? or_else ""
+		slot_attr := ""
+		if slot_name != "" {
+			slot_attr = strings.concatenate({` slot="`, escape_attr(slot_name), `"`})
+		}
 
-		holder_ctx := box_ctx(holder, ctx)
-		for c in holder.children do append(&content, Content{c, holder_ctx, slot})
+		holder_context := box_context(holder, parent)
+		for holder_child in holder.children {
+			append(&content, Content{holder_child, holder_context, slot_attr})
+		}
 	}
 
+	attrs_text := strings.to_string(attrs)
 	if len(content) == 0 {
-		strings.write_string(s, strings.concatenate({"<", tag, strings.to_string(attrs), "/>\n"}))
+		strings.write_string(builder, strings.concatenate({"<", tag, attrs_text, "/>\n"}))
 		return
 	}
 
-	strings.write_string(s, strings.concatenate({"<", tag, strings.to_string(attrs), ">\n"}))
-	for c in content do writer_node(w, c.node, c.ctx, indent + 1, c.slot)
-	strings.write_string(s, strings.concatenate({strings.repeat("  ", indent), "</", tag, ">\n"}))
+	strings.write_string(builder, strings.concatenate({"<", tag, attrs_text, ">\n"}))
+	for item in content {
+		writer_node(writer, item.node, item.parent, indent + 1, item.slot)
+	}
+
+	indentation := strings.repeat("  ", indent)
+	strings.write_string(builder, strings.concatenate({indentation, "</", tag, ">\n"}))
 }
 
 // rich_text is a text's content as inline HTML.
-rich_text :: proc(t: ^Text) -> string {
-	if len(t.spans) == 0 do return escape_text(t.text)
+rich_text :: proc(text: ^Text) -> string {
+	if len(text.spans) == 0 {
+		return escape_text(text.text)
+	}
 
-	s := strings.builder_make()
-	for span in t.spans {
+	builder := strings.builder_make()
+	for span in text.spans {
 		decls: [dynamic]Decl
-		if v, ok := span.font_family.?; ok do append(&decls, Decl{"font-family", quote_family(v)})
-		if v, ok := span.font_weight.?; ok do append(&decls, Decl{"font-weight", fmt.aprintf("%d", v)})
-		if v, ok := span.italic.?; ok do append(&decls, Decl{"font-style", "italic" if v else "normal"})
-		if v, ok := span.color.?; ok do append(&decls, Decl{"color", color_css(v)})
-		if v, ok := span.decoration.?; ok do append(&decls, Decl{"text-decoration", decoration_css(v)})
-		if v, ok := span.font_features.?; ok do for d in features_css(v, t.font_features) do append(&decls, d)
+		if font_family, ok := span.font_family.?; ok {
+			append(&decls, Decl{"font-family", quote_family(font_family)})
+		}
+		if font_weight, ok := span.font_weight.?; ok {
+			append(&decls, Decl{"font-weight", fmt.aprintf("%d", font_weight)})
+		}
+		if italic, ok := span.italic.?; ok {
+			font_style := "normal"
+			if italic {
+				font_style = "italic"
+			}
+			append(&decls, Decl{"font-style", font_style})
+		}
+		if color, ok := span.color.?; ok {
+			append(&decls, Decl{"color", color_css(color)})
+		}
+		if decoration, ok := span.decoration.?; ok {
+			append(&decls, Decl{"text-decoration", decoration_css(decoration)})
+		}
+		if font_features, ok := span.font_features.?; ok {
+			for decl in features_css(font_features, text.font_features) {
+				append(&decls, decl)
+			}
+		}
 
 		if len(decls) == 0 {
-			strings.write_string(&s, escape_text(span.text))
+			strings.write_string(&builder, escape_text(span.text))
 			continue
 		}
 
-		strings.write_string(
-			&s,
-			strings.concatenate(
-				{`<span style="`, escape_attr(style_attr(decls[:])), `">`, escape_text(span.text), "</span>"},
-			),
-		)
+		style := escape_attr(style_attr(decls[:]))
+		span_html := strings.concatenate({`<span style="`, style, `">`, escape_text(span.text), "</span>"})
+		strings.write_string(&builder, span_html)
 	}
-	return strings.to_string(s)
+
+	return strings.to_string(builder)
 }
 
-escape_attr :: proc(s: string) -> string {
-	if !strings.contains_any(s, `&"`) do return s
-	b := strings.builder_make()
-	for i in 0 ..< len(s) {
-		switch s[i] {
+escape_attr :: proc(value: string) -> string {
+	if !strings.contains_any(value, `&"`) {
+		return value
+	}
+
+	builder := strings.builder_make()
+	for i in 0 ..< len(value) {
+		switch value[i] {
 		case '&':
-			strings.write_string(&b, "&amp;")
+			strings.write_string(&builder, "&amp;")
 		case '"':
-			strings.write_string(&b, "&quot;")
+			strings.write_string(&builder, "&quot;")
 		case:
-			strings.write_byte(&b, s[i])
+			strings.write_byte(&builder, value[i])
 		}
 	}
 
-	return strings.to_string(b)
+	return strings.to_string(builder)
 }
 
 // escape_text is Go's html.EscapeString, with line breaks as <br>.
 escape_text :: proc(text: string) -> string {
-	b := strings.builder_make()
+	builder := strings.builder_make()
 	for i in 0 ..< len(text) {
 		switch text[i] {
 		case '&':
-			strings.write_string(&b, "&amp;")
+			strings.write_string(&builder, "&amp;")
 		case '\'':
-			strings.write_string(&b, "&#39;")
+			strings.write_string(&builder, "&#39;")
 		case '<':
-			strings.write_string(&b, "&lt;")
+			strings.write_string(&builder, "&lt;")
 		case '>':
-			strings.write_string(&b, "&gt;")
+			strings.write_string(&builder, "&gt;")
 		case '"':
-			strings.write_string(&b, "&#34;")
+			strings.write_string(&builder, "&#34;")
 		case '\n':
-			strings.write_string(&b, "<br>")
+			strings.write_string(&builder, "<br>")
 		case:
-			strings.write_byte(&b, text[i])
+			strings.write_byte(&builder, text[i])
 		}
 	}
 
-	return strings.to_string(b)
+	return strings.to_string(builder)
 }
 
 style_attr :: proc(decls: []Decl) -> string {
 	parts := make([]string, len(decls))
-	for d, i in decls do parts[i] = strings.concatenate({d.prop, ": ", d.value})
+	for decl, i in decls {
+		parts[i] = strings.concatenate({decl.prop, ": ", decl.value})
+	}
+
 	return strings.join(parts, "; ")
 }
 
 // grow_of is a fill's weight against its siblings that fill.
-grow_of :: proc(n: Node) -> f64 {
-	if g := base_of(n).grow; g > 0 do return g
+grow_of :: proc(node: Node) -> f64 {
+	if grow := base_of(node).grow; grow > 0 {
+		return grow
+	}
+
 	return 1
 }
 
-// css_of is a node's inline style in the HTML subset, relative to its parent's context.
-css_of :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
-	decls: [dynamic]Decl
-	add :: proc(decls: ^[dynamic]Decl, prop, value: string) {append(decls, Decl{prop, value})}
+@(private = "file")
+add_decl :: proc(decls: ^[dynamic]Decl, prop, value: string) {
+	append(decls, Decl{prop, value})
+}
 
-	f, is_box := n.(^Box)
+// css_of is a node's inline style in the HTML subset, relative to its parent's context.
+css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
+	decls: [dynamic]Decl
+
+	box, is_box := node.(^Box)
 	switch {
-	case is_box && f.layout == .Grid:
-		add(&decls, "display", "grid")
+	case is_box && box.layout == .Grid:
+		add_decl(&decls, "display", "grid")
 	case is_box:
-		add(&decls, "display", "flex")
-		if f.layout != .Row do add(&decls, "flex-direction", "column")
-		if f.wrap do add(&decls, "flex-wrap", "wrap")
+		add_decl(&decls, "display", "flex")
+		if box.layout != .Row {
+			add_decl(&decls, "flex-direction", "column")
+		}
+		if box.wrap {
+			add_decl(&decls, "flex-wrap", "wrap")
+		}
 	}
 
-	for d in base_css(n, ctx) do append(&decls, d)
+	for decl in base_css(node, parent) {
+		append(&decls, decl)
+	}
 
-	switch v in n {
+	switch layer in node {
 	case ^Box:
-		if v.layout == .Grid {
-			for d in grid_css(v) do append(&decls, d)
-		} else if v.gap != 0 {
-			add(&decls, "gap", css_px(v.gap))
+		if layer.layout == .Grid {
+			for decl in grid_css(layer) {
+				append(&decls, decl)
+			}
+		} else if layer.gap != 0 {
+			add_decl(&decls, "gap", css_px(layer.gap))
 		}
 
-		border := inside_stroke(v.paint)
+		border := inside_stroke(layer.paint)
 		padding: Sides
-		for i in 0 ..< 4 do padding[i] = max(v.padding[i] - border[i], 0)
-		if padding != {} do add(&decls, "padding", box_value(padding))
+		for i in 0 ..< 4 {
+			padding[i] = max(layer.padding[i] - border[i], 0)
+		}
+		if padding != {} {
+			add_decl(&decls, "padding", box_value(padding))
+		}
 
 		switch {
-		case v.align == .Stretch:
-		case v.layout == .Grid:
-			add(&decls, "align-items", grid_align_css(v.align))
+		case layer.align == .Stretch:
+		case layer.layout == .Grid:
+			add_decl(&decls, "align-items", grid_align_css(layer.align))
 		case:
-			add(&decls, "align-items", align_css(v.align))
+			add_decl(&decls, "align-items", align_css(layer.align))
 		}
-		if v.justify != .Start do add(&decls, "justify-content", justify_css(v.justify))
-		for d in paint_css(v.paint) do append(&decls, d)
+
+		if layer.justify != .Start {
+			add_decl(&decls, "justify-content", justify_css(layer.justify))
+		}
+		for decl in paint_css(layer.paint) {
+			append(&decls, decl)
+		}
 
 		// Absolute children are placed against their box; in a browser that takes this.
-		if !v.absolute {
-			for c in v.children {
-				if base_of(c).absolute {
-					add(&decls, "position", "relative")
+		if !layer.absolute {
+			for child in layer.children {
+				if base_of(child).absolute {
+					add_decl(&decls, "position", "relative")
 					break
 				}
 			}
 		}
 
-		root := v.id == root_id_of(v.id)
+		is_root := layer.id == root_id_of(layer.id)
 
 		switch {
-		case v.clip && !root:
-			add(&decls, "overflow", "hidden")
-		case !v.clip && root:
-			add(&decls, "overflow", "visible")
+		case layer.clip && !is_root:
+			add_decl(&decls, "overflow", "hidden")
+		case !layer.clip && is_root:
+			add_decl(&decls, "overflow", "visible")
 		}
 
-		for d in text_style_css(v.text_style, ctx.inherit.typo.font_features) do append(&decls, d)
+		for decl in text_style_css(layer.text_style, parent.inherit.typo.font_features) {
+			append(&decls, decl)
+		}
 
 	case ^Rect:
 		// An <hr> has browser margins and an inset border the rect does not.
-		if v.margin == {} do add(&decls, "margin", "0")
-		add(&decls, "border", "0")
-		for d in paint_css(v.paint) do append(&decls, d)
-
-	case ^Text:
-		for d in typography_css(v.typography, v.own, ctx.inherit) do append(&decls, d)
-		if v.transform != ctx.inherit.transform || .Transform in v.own do add(&decls, "text-transform", TRANSFORM_NAMES[v.transform])
-
-		switch {
-		case v.max_lines == 1:
-			add(&decls, "white-space", "nowrap")
-			add(&decls, "overflow", "hidden")
-			add(&decls, "text-overflow", "ellipsis")
-
-		case v.max_lines > 1:
-			// Browsers clamp only a vertical -webkit-box.
-			add(&decls, "display", "-webkit-box")
-			add(&decls, "-webkit-box-orient", "vertical")
-			add(&decls, "overflow", "hidden")
-			add(&decls, "-webkit-line-clamp", fmt.aprintf("%d", v.max_lines))
+		if layer.margin == {} {
+			add_decl(&decls, "margin", "0")
 		}
 
-		if v.max_lines != 1 {
-			if needs_pre_wrap(plain_text(v)) {
-				add(&decls, "white-space", "pre-wrap")
-			} else if v.no_wrap {
-				add(&decls, "white-space", "nowrap")
+		add_decl(&decls, "border", "0")
+		for decl in paint_css(layer.paint) {
+			append(&decls, decl)
+		}
+
+	case ^Text:
+		for decl in typography_css(layer.typography, layer.own, parent.inherit) {
+			append(&decls, decl)
+		}
+
+		if layer.transform != parent.inherit.transform || .Transform in layer.own {
+			add_decl(&decls, "text-transform", TRANSFORM_NAMES[layer.transform])
+		}
+
+		switch {
+		case layer.max_lines == 1:
+			add_decl(&decls, "white-space", "nowrap")
+			add_decl(&decls, "overflow", "hidden")
+			add_decl(&decls, "text-overflow", "ellipsis")
+
+		case layer.max_lines > 1:
+			// Browsers clamp only a vertical -webkit-box.
+			add_decl(&decls, "display", "-webkit-box")
+			add_decl(&decls, "-webkit-box-orient", "vertical")
+			add_decl(&decls, "overflow", "hidden")
+			add_decl(&decls, "-webkit-line-clamp", fmt.aprintf("%d", layer.max_lines))
+		}
+
+		if layer.max_lines != 1 {
+			if needs_pre_wrap(plain_text(layer)) {
+				add_decl(&decls, "white-space", "pre-wrap")
+			} else if layer.no_wrap {
+				add_decl(&decls, "white-space", "nowrap")
 			}
 		}
 
 	case ^Image:
-		if v.fit != .Fill do add(&decls, "object-fit", FIT_NAMES[v.fit])
-		if v.position != POSITION_CENTER do add(&decls, "object-position", position_css(v.position))
-		for d in paint_css(v.paint) do append(&decls, d)
+		if layer.fit != .Fill {
+			add_decl(&decls, "object-fit", FIT_NAMES[layer.fit])
+		}
+		if layer.position != POSITION_CENTER {
+			add_decl(&decls, "object-position", position_css(layer.position))
+		}
+		for decl in paint_css(layer.paint) {
+			append(&decls, decl)
+		}
+
 	case ^SVG:
-		if v.color != ctx.inherit.typo.color || v.own_color do add(&decls, "color", color_css(v.color))
+		if layer.color != parent.inherit.typo.color || layer.own_color {
+			add_decl(&decls, "color", color_css(layer.color))
+		}
 
 	case ^Instance:
-		if v.sized_w && v.w.mode == .Hug do add(&decls, "width", "fit-content")
-		if v.sized_h && v.h.mode == .Hug do add(&decls, "height", "fit-content")
-		for prop in sorted_keys(v.css) do if v.css[prop] != "" do add(&decls, prop, v.css[prop])
+		if layer.sized_w && layer.w.mode == .Hug {
+			add_decl(&decls, "width", "fit-content")
+		}
+		if layer.sized_h && layer.h.mode == .Hug {
+			add_decl(&decls, "height", "fit-content")
+		}
+
+		for prop in sorted_keys(layer.css) {
+			value := layer.css[prop]
+			if value != "" {
+				add_decl(&decls, prop, value)
+			}
+		}
 	}
 
 	return decls
@@ -382,7 +534,10 @@ css_of :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
 
 root_id_of :: proc(id: string) -> string {
 	file_id, _, err := parse_node_id(id)
-	if err != "" do return ""
+	if err != "" {
+		return ""
+	}
+
 	return root_id(file_id)
 }
 
@@ -398,13 +553,12 @@ needs_pre_wrap :: proc(text: string) -> bool {
 }
 
 // base_css is placement and size.
-base_css :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
-	b := base_of(n)
+base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
+	base := base_of(node)
 	decls: [dynamic]Decl
-	add :: proc(decls: ^[dynamic]Decl, prop, value: string) {append(decls, Decl{prop, value})}
 
-	if b.absolute {
-		add(&decls, "position", "absolute")
+	if base.absolute {
+		add_decl(&decls, "position", "absolute")
 
 		Offset :: struct {
 			prop:   string,
@@ -412,31 +566,45 @@ base_css :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
 			border: f64,
 		}
 
-		for o in ([]Offset{{"left", b.x, ctx.border[3]}, {"top", b.y, ctx.border[0]}, {"right", b.right, ctx.border[1]}, {"bottom", b.bottom, ctx.border[2]}}) {
-			if v, ok := o.value.?; ok do add(&decls, o.prop, css_px(v - o.border))
+		offsets := []Offset {
+			{"left", base.x, parent.border[3]},
+			{"top", base.y, parent.border[0]},
+			{"right", base.right, parent.border[1]},
+			{"bottom", base.bottom, parent.border[2]},
+		}
+		for offset in offsets {
+			if value, ok := offset.value.?; ok {
+				add_decl(&decls, offset.prop, css_px(value - offset.border))
+			}
 		}
 	}
 
-	main_is_w := ctx.layout != .Column
-	in_flex := !b.absolute && ctx.layout != .None && ctx.layout != .Grid
+	width_is_main := parent.layout != .Column
+	in_flex := !base.absolute && parent.layout != .None && parent.layout != .Grid
+
 	Side :: struct {
 		prop: string,
 		size: Size,
 		main: bool,
 	}
-	for side in ([]Side{{"width", b.w, main_is_w}, {"height", b.h, !main_is_w}}) {
+
+	sides := []Side{{"width", base.w, width_is_main}, {"height", base.h, !width_is_main}}
+	for side in sides {
 		switch side.size.mode {
 		case .Fixed:
-			add(&decls, side.prop, css_px(side.size.px))
+			add_decl(&decls, side.prop, css_px(side.size.px))
 
 		case .Fill:
 			if side.main && in_flex {
-				add(&decls, "flex", css_format_number(grow_of(n)))
+				add_decl(&decls, "flex", css_format_number(grow_of(node)))
 			} else {
-				add(&decls, side.prop, "100%")
+				add_decl(&decls, side.prop, "100%")
 			}
+
 		case .Percent:
-			add(&decls, side.prop, strings.concatenate({css_format_number(side.size.percent), "%"}))
+			percent := strings.concatenate({css_format_number(side.size.percent), "%"})
+			add_decl(&decls, side.prop, percent)
+
 		case .Hug:
 		}
 	}
@@ -445,34 +613,69 @@ base_css :: proc(n: Node, ctx: Parent_Ctx) -> [dynamic]Decl {
 		prop:  string,
 		value: Maybe(f64),
 	}
-	for limit in ([]Limit{{"min-width", b.min_w}, {"max-width", b.max_w}, {"min-height", b.min_h}, {"max-height", b.max_h}}) {
-		if v, ok := limit.value.?; ok do add(&decls, limit.prop, css_px(v))
+
+	limits := []Limit {
+		{"min-width", base.min_w},
+		{"max-width", base.max_w},
+		{"min-height", base.min_h},
+		{"max-height", base.max_h},
+	}
+	for limit in limits {
+		if value, ok := limit.value.?; ok {
+			add_decl(&decls, limit.prop, css_px(value))
+		}
 	}
 
-	if align, ok := b.align_self.?; ok {
-		add(&decls, "align-self", grid_align_css(align) if ctx.layout == .Grid else align_css(align))
+	if align, ok := base.align_self.?; ok {
+		align_self: string
+		if parent.layout == .Grid {
+			align_self = grid_align_css(align)
+		} else {
+			align_self = align_css(align)
+		}
+
+		add_decl(&decls, "align-self", align_self)
 	}
 
-	if opacity, ok := b.opacity.?; ok do add(&decls, "opacity", css_format_number(opacity))
-	if b.margin != {} do add(&decls, "margin", margin_value(b.margin))
-	if z, ok := b.z.?; ok do add(&decls, "z-index", fmt.aprintf("%d", z))
+	if opacity, ok := base.opacity.?; ok {
+		add_decl(&decls, "opacity", css_format_number(opacity))
+	}
+	if base.margin != {} {
+		add_decl(&decls, "margin", margin_value(base.margin))
+	}
+	if z_index, ok := base.z.?; ok {
+		add_decl(&decls, "z-index", fmt.aprintf("%d", z_index))
+	}
 
 	// The frame's root is the page, a stacking context in the renderer: say so to browsers when
 	// it matters, as it does under negative z-index children.
-	if b.isolate || b.id == root_id_of(b.id) && under_content(n) do add(&decls, "isolation", "isolate")
-	if len(b.transforms) > 0 do add(&decls, "transform", transform_css(b.transforms[:]))
-	if origin, ok := b.origin.?; ok do add(&decls, "transform-origin", origin_css(origin))
-
-	if ctx.layout == .Grid && !b.absolute {
-		if v := grid_place_css(b.grid_column); v != "" do add(&decls, "grid-column", v)
-		if v := grid_place_css(b.grid_row); v != "" do add(&decls, "grid-row", v)
-		if align, ok := b.justify_self.?; ok do add(&decls, "justify-self", grid_align_css(align))
+	if base.isolate || base.id == root_id_of(base.id) && under_content(node) {
+		add_decl(&decls, "isolation", "isolate")
 	}
+	if len(base.transforms) > 0 {
+		add_decl(&decls, "transform", transform_css(base.transforms[:]))
+	}
+	if origin, ok := base.origin.?; ok {
+		add_decl(&decls, "transform-origin", origin_css(origin))
+	}
+
+	if parent.layout == .Grid && !base.absolute {
+		if column := grid_place_css(base.grid_column); column != "" {
+			add_decl(&decls, "grid-column", column)
+		}
+		if row := grid_place_css(base.grid_row); row != "" {
+			add_decl(&decls, "grid-row", row)
+		}
+		if align, ok := base.justify_self.?; ok {
+			add_decl(&decls, "justify-self", grid_align_css(align))
+		}
+	}
+
 	return decls
 }
 
-align_css :: proc(a: Align) -> string {
-	switch a {
+align_css :: proc(align: Align) -> string {
+	switch align {
 	case .Start:
 		return "flex-start"
 	case .Center:
@@ -484,202 +687,309 @@ align_css :: proc(a: Align) -> string {
 	case .Baseline:
 		return "baseline"
 	}
+
 	return "flex-start"
 }
 
-justify_css :: proc(j: Justify) -> string {
-	#partial switch j {
+justify_css :: proc(justify: Justify) -> string {
+	#partial switch justify {
 	case .Start:
 		return "flex-start"
 	case .End:
 		return "flex-end"
 	}
-	return JUSTIFY_NAMES[j]
+
+	return JUSTIFY_NAMES[justify]
 }
 
 // box_value writes 1 to 4 CSS box values, shortest first.
-box_value :: proc(s: [4]f64) -> string {
-	return short_box({css_px(s[0]), css_px(s[1]), css_px(s[2]), css_px(s[3])})
-}
-
-margin_value :: proc(m: Margin) -> string {
-	values: [4]string
-	for i in 0 ..< 4 do values[i] = "auto" if m.auto[i] else css_px(m.px[i])
+box_value :: proc(sides: [4]f64) -> string {
+	values := [4]string{css_px(sides[0]), css_px(sides[1]), css_px(sides[2]), css_px(sides[3])}
 	return short_box(values)
 }
 
-short_box :: proc(s: [4]string) -> string {
-	switch {
-	case s[0] == s[1] && s[1] == s[2] && s[2] == s[3]:
-		return s[0]
-	case s[0] == s[2] && s[1] == s[3]:
-		return strings.concatenate({s[0], " ", s[1]})
-	case s[1] == s[3]:
-		return strings.concatenate({s[0], " ", s[1], " ", s[2]})
+margin_value :: proc(margin: Margin) -> string {
+	values: [4]string
+	for i in 0 ..< 4 {
+		if margin.auto[i] {
+			values[i] = "auto"
+		} else {
+			values[i] = css_px(margin.px[i])
+		}
 	}
-	return strings.concatenate({s[0], " ", s[1], " ", s[2], " ", s[3]})
+
+	return short_box(values)
+}
+
+short_box :: proc(values: [4]string) -> string {
+	switch {
+	case values[0] == values[1] && values[1] == values[2] && values[2] == values[3]:
+		return values[0]
+	case values[0] == values[2] && values[1] == values[3]:
+		return strings.concatenate({values[0], " ", values[1]})
+	case values[1] == values[3]:
+		return strings.concatenate({values[0], " ", values[1], " ", values[2]})
+	}
+
+	return strings.concatenate({values[0], " ", values[1], " ", values[2], " ", values[3]})
 }
 
 paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 	decls: [dynamic]Decl
-	add :: proc(decls: ^[dynamic]Decl, prop, value: string) {append(decls, Decl{prop, value})}
 
 	switch fill in paint.fill {
 	case Solid:
-		add(&decls, "background-color", color_css(fill.color))
+		add_decl(&decls, "background-color", color_css(fill.color))
+
 	case Linear_Gradient:
-		add(&decls, "background-image", gradient_css(fill))
+		add_decl(&decls, "background-image", gradient_css(fill))
 
 	case Image_Fill:
-		add(&decls, "background-image", strings.concatenate({"url(", quote_css(fill.src), ")"}))
+		image_url := strings.concatenate({"url(", quote_css(fill.src), ")"})
+		add_decl(&decls, "background-image", image_url)
 
 		switch fill.fit {
 		case .Cover:
-			add(&decls, "background-size", "cover")
+			add_decl(&decls, "background-size", "cover")
 		case .Contain:
-			add(&decls, "background-size", "contain")
+			add_decl(&decls, "background-size", "contain")
 		case .Fill:
-			add(&decls, "background-size", "100% 100%")
+			add_decl(&decls, "background-size", "100% 100%")
 		}
 
-		if fill.position != {} do add(&decls, "background-position", position_css(fill.position))
+		if fill.position != {} {
+			add_decl(&decls, "background-position", position_css(fill.position))
+		}
 	}
 
 	if stroke, ok := paint.stroke.?; ok {
-		w := stroke.width
-		uniform := w[0] == w[1] && w[1] == w[2] && w[2] == w[3]
+		widths := stroke.width
+		uniform := widths[0] == widths[1] && widths[1] == widths[2] && widths[2] == widths[3]
 		color := color_css(stroke.color)
 		style := STROKE_STYLES[stroke.style]
 
 		switch {
 		case uniform && stroke.align != .Inside:
-			add(&decls, "outline", strings.concatenate({css_px(w[0]), " ", style, " ", color}))
-			if stroke.align == .Center do add(&decls, "outline-offset", css_px(-w[0] / 2))
+			outline := strings.concatenate({css_px(widths[0]), " ", style, " ", color})
+			add_decl(&decls, "outline", outline)
+			if stroke.align == .Center {
+				add_decl(&decls, "outline-offset", css_px(-widths[0] / 2))
+			}
 
 		case uniform && stroke.side_colors == nil:
-			add(&decls, "border", strings.concatenate({css_px(w[0]), " ", style, " ", color}))
+			border := strings.concatenate({css_px(widths[0]), " ", style, " ", color})
+			add_decl(&decls, "border", border)
 
 		case:
 			for side, i in SIDES {
-				if w[i] > 0 do add(&decls, strings.concatenate({"border-", side}), strings.concatenate({css_px(w[i]), " ", style, " ", color_css(stroke_side_color(stroke, i))}))
+				if widths[i] > 0 {
+					prop := strings.concatenate({"border-", side})
+					side_color := color_css(stroke_side_color(stroke, i))
+					border := strings.concatenate({css_px(widths[i]), " ", style, " ", side_color})
+					add_decl(&decls, prop, border)
+				}
 			}
 		}
 	}
 
-	if paint.radius != {} do add(&decls, "border-radius", radius_value(paint.radius))
-	if len(paint.shadows) > 0 do add(&decls, "box-shadow", shadows_css(paint.shadows[:]))
+	if paint.radius != {} {
+		add_decl(&decls, "border-radius", radius_value(paint.radius))
+	}
+	if len(paint.shadows) > 0 {
+		add_decl(&decls, "box-shadow", shadows_css(paint.shadows[:]))
+	}
+
 	return decls
 }
 
 // shadows_css writes shadows as a box-shadow value.
 shadows_css :: proc(shadows: []Shadow) -> string {
 	parts := make([]string, len(shadows))
-	for s, i in shadows {
+	for shadow, i in shadows {
 		parts[i] = strings.concatenate(
-			{css_px(s.x), " ", css_px(s.y), " ", css_px(s.blur), " ", css_px(s.spread), " ", color_css(s.color)},
+			{
+				css_px(shadow.x),
+				" ",
+				css_px(shadow.y),
+				" ",
+				css_px(shadow.blur),
+				" ",
+				css_px(shadow.spread),
+				" ",
+				color_css(shadow.color),
+			},
 		)
-		if s.inset do parts[i] = strings.concatenate({"inset ", parts[i]})
+		if shadow.inset {
+			parts[i] = strings.concatenate({"inset ", parts[i]})
+		}
 	}
 
 	return strings.join(parts, ", ")
 }
 
-radius_value :: proc(c: Corners) -> string {
-	if c[0] == c[1] && c[1] == c[2] && c[2] == c[3] do return css_px(c[0])
-	return strings.concatenate({css_px(c[0]), " ", css_px(c[1]), " ", css_px(c[2]), " ", css_px(c[3])})
+radius_value :: proc(corners: Corners) -> string {
+	uniform := corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3]
+	if uniform {
+		return css_px(corners[0])
+	}
+
+	return strings.concatenate(
+		{css_px(corners[0]), " ", css_px(corners[1]), " ", css_px(corners[2]), " ", css_px(corners[3])},
+	)
 }
 
-gradient_css :: proc(g: Linear_Gradient) -> string {
+gradient_css :: proc(gradient: Linear_Gradient) -> string {
 	parts: [dynamic]string
-	append(&parts, strings.concatenate({css_format_number(g.angle), "deg"}))
+	append(&parts, strings.concatenate({css_format_number(gradient.angle), "deg"}))
 
-	for stop in g.stops {
+	for stop in gradient.stops {
 		part := color_css(stop.color)
-		if pos, ok := stop.pos.?; ok do part = strings.concatenate({part, " ", css_format_float(round2(pos * 100)), "%"})
+		if position, ok := stop.pos.?; ok {
+			percent := css_format_float(round2(position * 100))
+			part = strings.concatenate({part, " ", percent, "%"})
+		}
+
 		append(&parts, part)
 	}
 
-	return strings.concatenate({"linear-gradient(", strings.join(parts[:], ", "), ")"})
+	joined := strings.join(parts[:], ", ")
+	return strings.concatenate({"linear-gradient(", joined, ")"})
 }
 
-text_style_css :: proc(ts: Text_Style, parent_features: Font_Features) -> [dynamic]Decl {
+text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -> [dynamic]Decl {
 	decls: [dynamic]Decl
-	add :: proc(decls: ^[dynamic]Decl, prop, value: string) {append(decls, Decl{prop, value})}
 
-	if v, ok := ts.color.?; ok do add(&decls, "color", color_css(v))
-	if v, ok := ts.font_family.?; ok do add(&decls, "font-family", quote_family(v))
-	if v, ok := ts.font_size.?; ok do add(&decls, "font-size", css_px(v))
-	if v, ok := ts.font_weight.?; ok do add(&decls, "font-weight", fmt.aprintf("%d", v))
-	if v, ok := ts.italic.?; ok do add(&decls, "font-style", "italic" if v else "normal")
+	if color, ok := text_style.color.?; ok {
+		add_decl(&decls, "color", color_css(color))
+	}
+	if font_family, ok := text_style.font_family.?; ok {
+		add_decl(&decls, "font-family", quote_family(font_family))
+	}
+	if font_size, ok := text_style.font_size.?; ok {
+		add_decl(&decls, "font-size", css_px(font_size))
+	}
+	if font_weight, ok := text_style.font_weight.?; ok {
+		add_decl(&decls, "font-weight", fmt.aprintf("%d", font_weight))
+	}
+	if italic, ok := text_style.italic.?; ok {
+		font_style := "normal"
+		if italic {
+			font_style = "italic"
+		}
+		add_decl(&decls, "font-style", font_style)
+	}
 
-	if v, ok := ts.line_height.?; ok {
+	if line_height, ok := text_style.line_height.?; ok {
 		switch {
-		case v == {}:
-			add(&decls, "line-height", "normal")
-		case v.px:
-			add(&decls, "line-height", css_px(v.value))
+		case line_height == {}:
+			add_decl(&decls, "line-height", "normal")
+		case line_height.px:
+			add_decl(&decls, "line-height", css_px(line_height.value))
 		case:
-			add(&decls, "line-height", css_format_float(round4(v.value)))
+			add_decl(&decls, "line-height", css_format_float(round4(line_height.value)))
 		}
 	}
 
-	if v, ok := ts.letter_spacing.?; ok do add(&decls, "letter-spacing", css_px(v))
-	if v, ok := ts.text_align.?; ok do add(&decls, "text-align", TEXT_ALIGN_NAMES[v])
-	if v, ok := ts.decoration.?; ok do add(&decls, "text-decoration", decoration_css(v))
-	if v, ok := ts.text_transform.?; ok do add(&decls, "text-transform", TRANSFORM_NAMES[v])
+	if letter_spacing, ok := text_style.letter_spacing.?; ok {
+		add_decl(&decls, "letter-spacing", css_px(letter_spacing))
+	}
+	if text_align, ok := text_style.text_align.?; ok {
+		add_decl(&decls, "text-align", TEXT_ALIGN_NAMES[text_align])
+	}
+	if decoration, ok := text_style.decoration.?; ok {
+		add_decl(&decls, "text-decoration", decoration_css(decoration))
+	}
+	if text_transform, ok := text_style.text_transform.?; ok {
+		add_decl(&decls, "text-transform", TRANSFORM_NAMES[text_transform])
+	}
 
-	if v, ok := ts.font_features.?; ok {
-		features := features_css(v, parent_features)
-		if len(features) == 0 do features = features_css(v, "")
-		for d in features do append(&decls, d)
+	if font_features, ok := text_style.font_features.?; ok {
+		features := features_css(font_features, parent_features)
+		if len(features) == 0 {
+			features = features_css(font_features, "")
+		}
+
+		for decl in features {
+			append(&decls, decl)
+		}
 	}
 
 	return decls
 }
 
 // typography_css is what a text declares: what differs from what it inherits, and what it owns.
-typography_css :: proc(t: Typography, own: Text_Props, in_: Inherited) -> [dynamic]Decl {
+typography_css :: proc(typography: Typography, own: Text_Props, inherited: Inherited) -> [dynamic]Decl {
 	decls: [dynamic]Decl
-	add :: proc(decls: ^[dynamic]Decl, prop, value: string) {append(decls, Decl{prop, value})}
 
-	parent := in_.typo
-	if t.color != parent.color || .Color in own do add(&decls, "color", color_css(t.color))
-	if t.font_family != parent.font_family || .Font_Family in own do add(&decls, "font-family", quote_family(t.font_family))
-	if t.font_size != parent.font_size || .Font_Size in own do add(&decls, "font-size", css_px(t.font_size))
-	if t.font_weight != parent.font_weight || .Font_Weight in own do add(&decls, "font-weight", fmt.aprintf("%d", t.font_weight))
-	if t.italic != parent.italic || .Italic in own do add(&decls, "font-style", "italic" if t.italic else "normal")
-
-	if round4(t.line_height) != round4(line_height_multiple(in_.line_height, t.font_size)) || .Line_Height in own {
-		add(&decls, "line-height", line_height_css(t.line_height))
+	parent := inherited.typo
+	if typography.color != parent.color || .Color in own {
+		add_decl(&decls, "color", color_css(typography.color))
+	}
+	if typography.font_family != parent.font_family || .Font_Family in own {
+		add_decl(&decls, "font-family", quote_family(typography.font_family))
+	}
+	if typography.font_size != parent.font_size || .Font_Size in own {
+		add_decl(&decls, "font-size", css_px(typography.font_size))
+	}
+	if typography.font_weight != parent.font_weight || .Font_Weight in own {
+		add_decl(&decls, "font-weight", fmt.aprintf("%d", typography.font_weight))
+	}
+	if typography.italic != parent.italic || .Italic in own {
+		font_style := "normal"
+		if typography.italic {
+			font_style = "italic"
+		}
+		add_decl(&decls, "font-style", font_style)
 	}
 
-	if t.letter_spacing != parent.letter_spacing || .Letter_Spacing in own do add(&decls, "letter-spacing", css_px(t.letter_spacing))
-	if t.text_align != parent.text_align || .Text_Align in own do add(&decls, "text-align", TEXT_ALIGN_NAMES[t.text_align])
-	if t.decoration != parent.decoration || .Decoration in own do add(&decls, "text-decoration", decoration_css(t.decoration))
+	inherited_line_height := line_height_multiple(inherited.line_height, typography.font_size)
+	line_height_differs := round4(typography.line_height) != round4(inherited_line_height)
+	if line_height_differs || .Line_Height in own {
+		add_decl(&decls, "line-height", line_height_css(typography.line_height))
+	}
 
-	features := features_css(t.font_features, parent.font_features)
-	if len(features) == 0 && .Font_Features in own do features = features_css(t.font_features, "")
-	for d in features do append(&decls, d)
+	if typography.letter_spacing != parent.letter_spacing || .Letter_Spacing in own {
+		add_decl(&decls, "letter-spacing", css_px(typography.letter_spacing))
+	}
+	if typography.text_align != parent.text_align || .Text_Align in own {
+		add_decl(&decls, "text-align", TEXT_ALIGN_NAMES[typography.text_align])
+	}
+	if typography.decoration != parent.decoration || .Decoration in own {
+		add_decl(&decls, "text-decoration", decoration_css(typography.decoration))
+	}
+
+	features := features_css(typography.font_features, parent.font_features)
+	if len(features) == 0 && .Font_Features in own {
+		features = features_css(typography.font_features, "")
+	}
+
+	for decl in features {
+		append(&decls, decl)
+	}
 
 	return decls
 }
 
 // under_content reports a descendant with negative z-index, which CSS paints under the box
 // unless the box is a stacking context.
-under_content :: proc(n: Node) -> bool {
-	box, ok := n.(^Box)
-	if !ok do return false
+under_content :: proc(node: Node) -> bool {
+	box := node.(^Box) or_return
 
-	for c in box.children {
-		z, set := base_of(c).z.?
-		if set && z < 0 || under_content(c) do return true
+	for child in box.children {
+		z_index, has_z_index := base_of(child).z.?
+		if has_z_index && z_index < 0 || under_content(child) {
+			return true
+		}
 	}
 
 	return false
 }
 
 line_height_css :: proc(multiple: f64) -> string {
-	if multiple == 0 do return "normal"
+	if multiple == 0 {
+		return "normal"
+	}
+
 	return css_format_float(round4(multiple))
 }
 

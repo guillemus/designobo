@@ -12,72 +12,84 @@ Camera :: struct {
 }
 
 camera_set_view :: proc(x, y, zoom: f64) {
-	st.cam = {x, y, math.clamp(zoom, MIN_ZOOM, MAX_ZOOM)}
-	st.dirty = true
+	clamped_zoom := math.clamp(zoom, MIN_ZOOM, MAX_ZOOM)
+	state.camera = {x, y, clamped_zoom}
+	state.dirty = true
 }
 
 camera_pan_by :: proc(dx, dy: f64) {
-	st.cam.x -= dx / st.cam.zoom
-	st.cam.y -= dy / st.cam.zoom
-	st.dirty = true
+	state.camera.x -= dx / state.camera.zoom
+	state.camera.y -= dy / state.camera.zoom
+	state.dirty = true
 }
 
-camera_zoom :: proc(factor, sx, sy: f64) {
-	wx := st.cam.x + sx / st.cam.zoom
-	wy := st.cam.y + sy / st.cam.zoom
+camera_zoom :: proc(factor, screen_x, screen_y: f64) {
+	world_x := state.camera.x + screen_x / state.camera.zoom
+	world_y := state.camera.y + screen_y / state.camera.zoom
 
-	zoom := math.clamp(st.cam.zoom * factor, MIN_ZOOM, MAX_ZOOM)
-	st.cam = {wx - sx / zoom, wy - sy / zoom, zoom}
-	st.dirty = true
+	zoom := math.clamp(state.camera.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+	state.camera = {world_x - screen_x / zoom, world_y - screen_y / zoom, zoom}
+	state.dirty = true
 }
 
 camera_fit_all :: proc(margin: f64) {
 	layout_dirty_frames()
-	if len(st.frames) == 0 {
+	if len(state.frames) == 0 {
 		return
 	}
 
-	x0, y0 := math.F64_MAX, math.F64_MAX
-	x1, y1 := -math.F64_MAX, -math.F64_MAX
+	x0 := math.F64_MAX
+	y0 := math.F64_MAX
+	x1 := -math.F64_MAX
+	y1 := -math.F64_MAX
 
-	for &fr in st.frames {
-		b := fr.nodes[0].box
+	for &frame in state.frames {
+		root_box := frame.nodes[0].box
 		// Leave room for the name label above each frame.
-		x0 = min(x0, fr.x + f64(b.x))
-		y0 = min(y0, fr.y + f64(b.y) - 24)
-		x1 = max(x1, fr.x + f64(b.x + b.w))
-		y1 = max(y1, fr.y + f64(b.y + b.h))
+		x0 = min(x0, frame.x + f64(root_box.x))
+		y0 = min(y0, frame.y + f64(root_box.y) - 24)
+		x1 = max(x1, frame.x + f64(root_box.x + root_box.w))
+		y1 = max(y1, frame.y + f64(root_box.y + root_box.h))
 	}
+
 	camera_fit_box(x0, y0, x1, y1, margin)
 }
 
 camera_fit_box :: proc(x0, y0, x1, y1, margin: f64) {
-	vw := max(f64(st.css_w) - 2 * margin, 1)
-	vh := max(f64(st.css_h) - 2 * margin, 1)
-	zoom := math.clamp(min(vw / (x1 - x0), vh / (y1 - y0)), MIN_ZOOM, MAX_ZOOM)
+	view_w := max(f64(state.css_w) - 2 * margin, 1)
+	view_h := max(f64(state.css_h) - 2 * margin, 1)
+	fit_zoom := min(view_w / (x1 - x0), view_h / (y1 - y0))
+	zoom := math.clamp(fit_zoom, MIN_ZOOM, MAX_ZOOM)
 
-	cx, cy := (x0 + x1) * 0.5, (y0 + y1) * 0.5
-	st.cam = {cx - f64(st.css_w) * 0.5 / zoom, cy - f64(st.css_h) * 0.5 / zoom, zoom}
-	st.dirty = true
+	center_x := (x0 + x1) * 0.5
+	center_y := (y0 + y1) * 0.5
+	state.camera = {center_x - f64(state.css_w) * 0.5 / zoom, center_y - f64(state.css_h) * 0.5 / zoom, zoom}
+	state.dirty = true
 }
 
-// out = (ox, oy) + [scale xy; yx scale_y] in: for one frame, frame units to device px. Only node
+// out = (offset_x, offset_y) + [scale xy; yx scale_y] in: for one frame, frame units to device px. Only node
 // transforms scale the axes apart (scaleX) or mix them (rotate, skew); sizes that are not along an
 // axis (radii, strokes, font size) take scale on a plain transform (xform_plain).
 Xform :: struct {
-	ox, oy, scale, scale_y: f32,
-	xy, yx:                 f32,
+	offset_x, offset_y, scale, scale_y: f32,
+	xy, yx:                             f32,
 }
 
 XFORM_IDENTITY :: Xform{0, 0, 1, 1, 0, 0}
 
-frame_xform :: proc(fr: ^Frame, cam := st.cam) -> Xform {
-	s := cam.zoom * f64(st.dpr)
-	return {ox = f32((fr.x - cam.x) * s), oy = f32((fr.y - cam.y) * s), scale = f32(s), scale_y = f32(s)}
+frame_xform :: proc(frame: ^Frame, cam := state.camera) -> Xform {
+	scale := cam.zoom * f64(state.pixel_ratio)
+	xform := Xform {
+		offset_x = f32((frame.x - cam.x) * scale),
+		offset_y = f32((frame.y - cam.y) * scale),
+		scale    = f32(scale),
+		scale_y  = f32(scale),
+	}
+	return xform
 }
 
 xform_translate :: #force_inline proc(x, y: f32) -> Xform {
-	return {ox = x, oy = y, scale = 1, scale_y = 1}
+	return {offset_x = x, offset_y = y, scale = 1, scale_y = 1}
 }
 
 // Axis-aligned without mirroring: rects stay rects.
@@ -86,21 +98,24 @@ xform_plain :: #force_inline proc(t: Xform) -> bool {
 }
 
 xform_point :: #force_inline proc(t: Xform, x, y: f32) -> [2]f32 {
-	return {t.ox + x * t.scale + y * t.xy, t.oy + x * t.yx + y * t.scale_y}
+	return {t.offset_x + x * t.scale + y * t.xy, t.offset_y + x * t.yx + y * t.scale_y}
 }
 
 // The bounding box of r mapped by t.
 xform_rect :: proc(t: Xform, r: Rect) -> Rect {
 	if xform_plain(t) {
-		return {t.ox + r.x * t.scale, t.oy + r.y * t.scale_y, r.w * t.scale, r.h * t.scale_y}
+		return {t.offset_x + r.x * t.scale, t.offset_y + r.y * t.scale_y, r.w * t.scale, r.h * t.scale_y}
 	}
 
-	p := xform_point(t, r.x, r.y)
-	lo, hi := p, p
+	top_left := xform_point(t, r.x, r.y)
+	lo := top_left
+	hi := top_left
 
-	for c in ([3][2]f32{{r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}) {
-		q := xform_point(t, c.x, c.y)
-		lo, hi = {min(lo.x, q.x), min(lo.y, q.y)}, {max(hi.x, q.x), max(hi.y, q.y)}
+	other_corners := [3][2]f32{{r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}
+	for corner in other_corners {
+		mapped := xform_point(t, corner.x, corner.y)
+		lo = {min(lo.x, mapped.x), min(lo.y, mapped.y)}
+		hi = {max(hi.x, mapped.x), max(hi.y, mapped.y)}
 	}
 
 	return {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y}
@@ -109,8 +124,8 @@ xform_rect :: proc(t: Xform, r: Rect) -> Rect {
 // b, then a.
 xform_mul :: #force_inline proc(a, b: Xform) -> Xform {
 	return {
-		ox = a.ox + b.ox * a.scale + b.oy * a.xy,
-		oy = a.oy + b.ox * a.yx + b.oy * a.scale_y,
+		offset_x = a.offset_x + b.offset_x * a.scale + b.offset_y * a.xy,
+		offset_y = a.offset_y + b.offset_x * a.yx + b.offset_y * a.scale_y,
 		scale = a.scale * b.scale + a.xy * b.yx,
 		xy = a.scale * b.xy + a.xy * b.scale_y,
 		yx = a.yx * b.scale + a.scale_y * b.yx,
@@ -132,8 +147,8 @@ xform_inverse :: proc(t: Xform) -> (inv: Xform, ok: bool) {
 		scale_y = t.scale / det,
 	}
 
-	inv.ox = -(inv.scale * t.ox + inv.xy * t.oy)
-	inv.oy = -(inv.yx * t.ox + inv.scale_y * t.oy)
+	inv.offset_x = -(inv.scale * t.offset_x + inv.xy * t.offset_y)
+	inv.offset_y = -(inv.yx * t.offset_x + inv.scale_y * t.offset_y)
 
 	return inv, true
 }
@@ -151,16 +166,22 @@ xform_split :: proc(t: Xform) -> (local: Xform, m: Mat2) {
 		return t, MAT2_IDENTITY
 	}
 
-	s := math.sqrt(abs(t.scale * t.scale_y - t.xy * t.yx))
-	if s < 1e-6 {
+	scale := math.sqrt(abs(t.scale * t.scale_y - t.xy * t.yx))
+	if scale < 1e-6 {
 		return {}, MAT2_IDENTITY
 	}
 
-	m = {t.scale / s, t.yx / s, t.xy / s, t.scale_y / s}
+	m = {t.scale / scale, t.yx / scale, t.xy / scale, t.scale_y / scale}
 	inv, _ := xform_inverse(mat2_xform(m))
-	o := xform_point(inv, t.ox, t.oy)
+	offset := xform_point(inv, t.offset_x, t.offset_y)
 
-	return {ox = o.x, oy = o.y, scale = s, scale_y = s}, m
+	local = {
+		offset_x = offset.x,
+		offset_y = offset.y,
+		scale    = scale,
+		scale_y  = scale,
+	}
+	return local, m
 }
 
 mat2_xform :: #force_inline proc(m: Mat2) -> Xform {
@@ -172,25 +193,26 @@ xform_mat2 :: #force_inline proc(t: Xform) -> Mat2 {
 }
 
 // Where a node's box paints, in frame units: its bounding box when rotated.
-paint_box :: #force_inline proc(n: ^Node) -> Rect {
-	return xform_rect(n.xf, n.box)
+paint_box :: #force_inline proc(node: ^Node) -> Rect {
+	return xform_rect(node.xform, node.box)
 }
 
 // Whether the frame point (px, py) is on the node's box where it paints.
-node_contains :: proc(n: ^Node, px, py: f32) -> bool {
-	if xform_plain(n.xf) {
-		return rect_contains(paint_box(n), px, py)
+node_contains :: proc(node: ^Node, px, py: f32) -> bool {
+	if xform_plain(node.xform) {
+		return rect_contains(paint_box(node), px, py)
 	}
 
-	inv := xform_inverse(n.xf) or_return
-	p := xform_point(inv, px, py)
-	return rect_contains(n.box, p.x, p.y)
+	inv := xform_inverse(node.xform) or_return
+	local_point := xform_point(inv, px, py)
+	return rect_contains(node.box, local_point.x, local_point.y)
 }
 
 node_world_rect :: proc(id: string) -> (r: [4]f64, ok: bool) {
 	ref := node_ref(id) or_return
 	layout_dirty_frames()
-	fr := &st.frames[ref.frame]
-	b := paint_box(&fr.nodes[ref.node])
-	return {fr.x + f64(b.x), fr.y + f64(b.y), f64(b.w), f64(b.h)}, true
+
+	frame := &state.frames[ref.frame]
+	box := paint_box(&frame.nodes[ref.node])
+	return {frame.x + f64(box.x), frame.y + f64(box.y), f64(box.w), f64(box.h)}, true
 }

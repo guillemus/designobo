@@ -1,8 +1,8 @@
 package theme
 
-import r "../render"
+import "../render"
 
-Color :: r.Color
+Color :: render.Color
 
 FONT :: "Funnel Display"
 LOGO_SVG :: #load("../../assets/logo.svg", string)
@@ -63,7 +63,7 @@ LOGO_BG :: BLACK
 LOGO_INK :: WHITE
 
 Type :: struct {
-	size, line: f32,
+	size, line_height: f32,
 }
 
 TYPE_BODY :: Type{14, 21}

@@ -5,93 +5,138 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 
-color_hex :: proc(c: Color) -> string {
-	if c.a == 255 do return fmt.aprintf("#%02x%02x%02x", c.r, c.g, c.b)
-	return fmt.aprintf("#%02x%02x%02x%02x", c.r, c.g, c.b, c.a)
+color_hex :: proc(color: Color) -> string {
+	if color.a == 255 {
+		return fmt.aprintf("#%02x%02x%02x", color.r, color.g, color.b)
+	}
+
+	return fmt.aprintf("#%02x%02x%02x%02x", color.r, color.g, color.b, color.a)
 }
 
 // color_css is how the HTML format writes the colour: hex when opaque, rgba() otherwise.
-color_css :: proc(c: Color) -> string {
-	if c.a == 255 do return color_hex(c)
-	alpha := css_format_float(math.round(f64(c.a) / 255 * 1000) / 1000)
-	return fmt.aprintf("rgba(%d, %d, %d, %s)", c.r, c.g, c.b, alpha)
+color_css :: proc(color: Color) -> string {
+	if color.a == 255 {
+		return color_hex(color)
+	}
+
+	rounded_alpha := math.round(f64(color.a) / 255 * 1000) / 1000
+	alpha := css_format_float(rounded_alpha)
+	return fmt.aprintf("rgba(%d, %d, %d, %s)", color.r, color.g, color.b, alpha)
 }
 
 // parse_color reads every common CSS colour form: hex, named colours, rgb(), hsl(), hwb(),
 // oklab() and oklch(), in legacy comma and modern space syntax.
 parse_color :: proc(value: string) -> (Color, bool) {
 	value := lower(strings.trim_space(value))
-	if value == "" do return {}, false
-	if hex, ok := cut_prefix(value, "#"); ok do return parse_hex(hex)
-	if named, ok := named_color(value); ok do return named, true
+	if value == "" {
+		return {}, false
+	}
 
-	name, args, ok := css_function(value)
-	if !ok do return {}, false
-	channels, alpha, ok2 := color_args(args)
-	if !ok2 || len(channels) != 3 do return {}, false
+	if hex, ok := cut_prefix(value, "#"); ok {
+		return parse_hex(hex)
+	}
 
-	r, g, b: f64
-	switch name {
+	if named, ok := named_color(value); ok {
+		return named, true
+	}
+
+	function_name, args, is_function := css_function(value)
+	if !is_function {
+		return {}, false
+	}
+
+	channels, alpha, args_ok := color_args(args)
+	if !args_ok || len(channels) != 3 {
+		return {}, false
+	}
+
+	red, green, blue: f64
+	switch function_name {
 	case "rgb", "rgba":
-		v: [3]f64
+		rgb: [3]f64
 		for part, i in channels {
-			n, nok := color_number(part, 255)
-			if !nok do return {}, false
-			v[i] = n / 255
+			number, number_ok := color_number(part, 255)
+			if !number_ok {
+				return {}, false
+			}
+
+			rgb[i] = number / 255
 		}
-		r, g, b = v[0], v[1], v[2]
+
+		red = rgb[0]
+		green = rgb[1]
+		blue = rgb[2]
 
 	case "hsl", "hsla":
-		h, ok_h := hue(channels[0])
-		s, ok_s := color_number(channels[1], 100)
-		l, ok_l := color_number(channels[2], 100)
-		if !ok_h || !ok_s || !ok_l do return {}, false
-		r, g, b = hsl_to_rgb(h, s / 100, l / 100)
+		hue_degrees, hue_ok := hue(channels[0])
+		saturation, saturation_ok := color_number(channels[1], 100)
+		lightness, lightness_ok := color_number(channels[2], 100)
+		if !hue_ok || !saturation_ok || !lightness_ok {
+			return {}, false
+		}
+
+		red, green, blue = hsl_to_rgb(hue_degrees, saturation / 100, lightness / 100)
 
 	case "hwb":
-		h, ok_h := hue(channels[0])
-		w, ok_w := color_number(channels[1], 100)
-		bl, ok_b := color_number(channels[2], 100)
-		if !ok_h || !ok_w || !ok_b do return {}, false
-		r, g, b = hwb_to_rgb(h, w / 100, bl / 100)
+		hue_degrees, hue_ok := hue(channels[0])
+		whiteness, whiteness_ok := color_number(channels[1], 100)
+		blackness, blackness_ok := color_number(channels[2], 100)
+		if !hue_ok || !whiteness_ok || !blackness_ok {
+			return {}, false
+		}
+
+		red, green, blue = hwb_to_rgb(hue_degrees, whiteness / 100, blackness / 100)
 
 	case "oklab":
-		l, ok_l := color_number(channels[0], 1)
-		a, ok_a := color_number(channels[1], 0.4)
-		bb, ok_b := color_number(channels[2], 0.4)
-		if !ok_l || !ok_a || !ok_b do return {}, false
-		r, g, b = oklab_to_rgb(l, a, bb)
+		lightness, lightness_ok := color_number(channels[0], 1)
+		a_axis, a_axis_ok := color_number(channels[1], 0.4)
+		b_axis, b_axis_ok := color_number(channels[2], 0.4)
+		if !lightness_ok || !a_axis_ok || !b_axis_ok {
+			return {}, false
+		}
+
+		red, green, blue = oklab_to_rgb(lightness, a_axis, b_axis)
 
 	case "oklch":
-		l, ok_l := color_number(channels[0], 1)
-		c, ok_c := color_number(channels[1], 0.4)
-		h, ok_h := hue(channels[2])
-		if !ok_l || !ok_c || !ok_h do return {}, false
-		rad := h * math.PI / 180
-		r, g, b = oklab_to_rgb(l, c * math.cos(rad), c * math.sin(rad))
+		lightness, lightness_ok := color_number(channels[0], 1)
+		chroma, chroma_ok := color_number(channels[1], 0.4)
+		hue_degrees, hue_ok := hue(channels[2])
+		if !lightness_ok || !chroma_ok || !hue_ok {
+			return {}, false
+		}
+
+		hue_radians := hue_degrees * math.PI / 180
+		a_axis := chroma * math.cos(hue_radians)
+		b_axis := chroma * math.sin(hue_radians)
+		red, green, blue = oklab_to_rgb(lightness, a_axis, b_axis)
 	case:
 		return {}, false
 	}
 
-	return Color{channel(r), channel(g), channel(b), channel(alpha)}, true
+	color := Color{channel(red), channel(green), channel(blue), channel(alpha)}
+	return color, true
 }
 
-channel :: proc(v: f64) -> u8 {
-	if math.is_nan(v) do return 0
-	return u8(math.round(min(max(v, 0), 1) * 255))
+channel :: proc(value: f64) -> u8 {
+	if math.is_nan(value) {
+		return 0
+	}
+
+	clamped := min(max(value, 0), 1)
+	return u8(math.round(clamped * 255))
 }
 
 parse_hex :: proc(hex: string) -> (Color, bool) {
 	digits := make([]u8, len(hex))
 	for i in 0 ..< len(hex) {
-		c := hex[i]
-		switch c {
+		hex_char := hex[i]
+		switch hex_char {
 		case '0' ..= '9':
-			digits[i] = c - '0'
+			digits[i] = hex_char - '0'
 		case 'a' ..= 'f':
-			digits[i] = c - 'a' + 10
+			digits[i] = hex_char - 'a' + 10
 		case 'A' ..= 'F':
-			digits[i] = c - 'A' + 10
+			digits[i] = hex_char - 'A' + 10
 		case:
 			return {}, false
 		}
@@ -99,77 +144,107 @@ parse_hex :: proc(hex: string) -> (Color, bool) {
 
 	switch len(digits) {
 	case 3, 4:
-		c := Color {
+		color := Color {
 			a = 255,
 		}
-		c.r, c.g, c.b = digits[0] * 17, digits[1] * 17, digits[2] * 17
-		if len(digits) == 4 do c.a = digits[3] * 17
-		return c, true
+		color.r = digits[0] * 17
+		color.g = digits[1] * 17
+		color.b = digits[2] * 17
+		if len(digits) == 4 {
+			color.a = digits[3] * 17
+		}
+
+		return color, true
 
 	case 6, 8:
-		c := Color {
+		color := Color {
 			a = 255,
 		}
-		c.r, c.g, c.b = digits[0] << 4 | digits[1], digits[2] << 4 | digits[3], digits[4] << 4 | digits[5]
-		if len(digits) == 8 do c.a = digits[6] << 4 | digits[7]
-		return c, true
+		color.r = digits[0] << 4 | digits[1]
+		color.g = digits[2] << 4 | digits[3]
+		color.b = digits[4] << 4 | digits[5]
+		if len(digits) == 8 {
+			color.a = digits[6] << 4 | digits[7]
+		}
+
+		return color, true
 	}
+
 	return {}, false
 }
 
 // color_args splits "1 2 3 / 0.5" or "1, 2, 3, 0.5" into channels and alpha (0..1).
 color_args :: proc(args: string) -> ([dynamic]string, f64, bool) {
 	parts: [dynamic]string
-	alpha := "1"
+	alpha_text := "1"
 
 	if strings.contains(args, ",") {
-		for part in strings.split(args, ",") do append(&parts, strings.trim_space(part))
+		for part in strings.split(args, ",") {
+			append(&parts, strings.trim_space(part))
+		}
+
 		if len(parts) == 4 {
-			alpha = parts[3]
+			alpha_text = parts[3]
 			resize(&parts, 3)
 		}
 	} else {
-		main, a, has_alpha := cut(args, "/")
-		append(&parts, ..strings.fields(main, context.temp_allocator))
-		if has_alpha do alpha = strings.trim_space(a)
+		channels_text, after_slash, has_alpha := cut(args, "/")
+		append(&parts, ..strings.fields(channels_text, context.temp_allocator))
+		if has_alpha {
+			alpha_text = strings.trim_space(after_slash)
+		}
 	}
 
-	a, ok := color_number(alpha, 1)
-	if !ok do return nil, 0, false
-	return parts, a, true
+	alpha, alpha_ok := color_number(alpha_text, 1)
+	if !alpha_ok {
+		return nil, 0, false
+	}
+
+	return parts, alpha, true
 }
 
 // color_number reads a number or a percentage of full; "none" is 0.
-color_number :: proc(s: string, full: f64) -> (f64, bool) {
-	if s == "none" do return 0, true
-
-	if pct, ok := cut_suffix(s, "%"); ok {
-		v, vok := css_number(pct)
-		if !vok do return 0, false
-		return v / 100 * full, true
+color_number :: proc(text: string, full: f64) -> (f64, bool) {
+	if text == "none" {
+		return 0, true
 	}
 
-	return css_number(s)
+	if percent_text, ok := cut_suffix(text, "%"); ok {
+		percent, percent_ok := css_number(percent_text)
+		if !percent_ok {
+			return 0, false
+		}
+
+		return percent / 100 * full, true
+	}
+
+	return css_number(text)
 }
 
 go_mod :: proc(x, y: f64) -> f64 {
 	return math.mod(x, y)
 }
 
-hue :: proc(s: string) -> (f64, bool) {
-	if s == "none" do return 0, true
-	v, ok := angle(s)
-	if !ok {
-		number, is_number := css_number(s)
-		if !is_number do return 0, false
-		v = number
+hue :: proc(text: string) -> (f64, bool) {
+	if text == "none" {
+		return 0, true
 	}
 
-	return math.mod(math.mod(v, 360) + 360, 360), true
+	hue_degrees, is_angle := angle(text)
+	if !is_angle {
+		number, is_number := css_number(text)
+		if !is_number {
+			return 0, false
+		}
+
+		hue_degrees = number
+	}
+
+	return math.mod(math.mod(hue_degrees, 360) + 360, 360), true
 }
 
 // angle reads a CSS angle in degrees.
-angle :: proc(s: string) -> (f64, bool) {
+angle :: proc(text: string) -> (f64, bool) {
 	Unit :: struct {
 		suffix: string,
 		scale:  f64,
@@ -177,24 +252,32 @@ angle :: proc(s: string) -> (f64, bool) {
 	units := [?]Unit{{"deg", 1}, {"grad", 0.9}, {"rad", 180 / math.PI}, {"turn", 360}}
 
 	for unit in units {
-		if number, ok := cut_suffix(s, unit.suffix); ok {
-			v, vok := css_number(number)
-			if !vok || math.is_inf(v * unit.scale) do return 0, false
-			return v * unit.scale, true
+		if number_text, ok := cut_suffix(text, unit.suffix); ok {
+			number, number_ok := css_number(number_text)
+			angle_degrees := number * unit.scale
+			if !number_ok || math.is_inf(angle_degrees) {
+				return 0, false
+			}
+
+			return angle_degrees, true
 		}
 	}
 
-	if s == "0" do return 0, true
+	if text == "0" {
+		return 0, true
+	}
+
 	return 0, false
 }
 
 hsl_to_rgb :: proc(h, s, l: f64) -> (f64, f64, f64) {
-	f :: proc(n, h, s, l: f64) -> f64 {
+	hsl_channel :: proc(n, h, s, l: f64) -> f64 {
 		k := math.mod(n + h / 30, 12)
 		a := s * min(l, 1 - l)
 		return l - a * max(-1, min(k - 3, 9 - k, 1))
 	}
-	return f(0, h, s, l), f(8, h, s, l), f(4, h, s, l)
+
+	return hsl_channel(0, h, s, l), hsl_channel(8, h, s, l), hsl_channel(4, h, s, l)
 }
 
 hwb_to_rgb :: proc(h, w, b: f64) -> (f64, f64, f64) {
@@ -202,32 +285,49 @@ hwb_to_rgb :: proc(h, w, b: f64) -> (f64, f64, f64) {
 		gray := w / (w + b)
 		return gray, gray, gray
 	}
-	r, g, bl := hsl_to_rgb(h, 1, 0.5)
-	scale :: proc(v, w, b: f64) -> f64 {return v * (1 - w - b) + w}
-	return scale(r, w, b), scale(g, w, b), scale(bl, w, b)
+
+	red, green, blue := hsl_to_rgb(h, 1, 0.5)
+
+	scale_channel :: proc(v, w, b: f64) -> f64 {
+		return v * (1 - w - b) + w
+	}
+
+	return scale_channel(red, w, b), scale_channel(green, w, b), scale_channel(blue, w, b)
 }
 
 oklab_to_rgb :: proc(l, a, b: f64) -> (f64, f64, f64) {
 	lp := l + 0.3963377774 * a + 0.2158037573 * b
 	mp := l - 0.1055613458 * a - 0.0638541728 * b
 	sp := l - 0.0894841775 * a - 1.2914855480 * b
-	lc, mc, sc := lp * lp * lp, mp * mp * mp, sp * sp * sp
 
-	r := 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
-	g := -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
-	bl := -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc
-	return gamma(r), gamma(g), gamma(bl)
+	lc := lp * lp * lp
+	mc := mp * mp * mp
+	sc := sp * sp * sp
+
+	red := 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
+	green := -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
+	blue := -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc
+	return gamma(red), gamma(green), gamma(blue)
 }
 
 gamma :: proc(v: f64) -> f64 {
-	if v <= 0.0031308 do return 12.92 * v
+	if v <= 0.0031308 {
+		return 12.92 * v
+	}
+
 	return 1.055 * math.pow(v, 1 / 2.4) - 0.055
 }
 
 named_color :: proc(name: string) -> (Color, bool) {
-	if name == "transparent" do return {}, true
+	if name == "transparent" {
+		return {}, true
+	}
+
 	hex, ok := NAMED_COLORS[name]
-	if !ok do return {}, false
+	if !ok {
+		return {}, false
+	}
+
 	return parse_hex(hex)
 }
 

@@ -49,14 +49,14 @@ Shelf_Pages :: struct {
 }
 
 shelf_pages_init :: proc(
-	sp: ^Shelf_Pages,
+	shelf_pages: ^Shelf_Pages,
 	max_pages: int,
 	size: i32,
 	format: i32,
 	mirror: bool,
 	allocator: mem.Allocator,
 ) {
-	sp^ = {
+	shelf_pages^ = {
 		pages     = make([dynamic]Shelf_Page, 0, max_pages, allocator),
 		max_pages = max_pages,
 		size      = size,
@@ -67,102 +67,128 @@ shelf_pages_init :: proc(
 }
 
 // Forgets every page without deleting textures (used after a lost GPU device).
-shelf_pages_drop :: proc(sp: ^Shelf_Pages) {
-	for &p in sp.pages {
-		delete(p.shelves)
-		delete(p.data, sp.allocator)
+shelf_pages_drop :: proc(shelf_pages: ^Shelf_Pages) {
+	for &page in shelf_pages.pages {
+		delete(page.shelves)
+		delete(page.data, shelf_pages.allocator)
 	}
-	clear(&sp.pages)
+
+	clear(&shelf_pages.pages)
 }
 
-shelf_pages_reset :: proc(sp: ^Shelf_Pages) {
-	for &p in sp.pages {
-		page_reset(&p)
+shelf_pages_reset :: proc(shelf_pages: ^Shelf_Pages) {
+	for &page in shelf_pages.pages {
+		page_reset(&page)
 	}
 }
 
 @(private = "file")
-page_alloc :: proc(p: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
-	for &s in p.shelves {
-		if h <= s.h && h + h / 4 + 8 >= s.h && s.x + w <= p.size {
-			x, y = s.x, s.y
-			s.x += w + 1
-			return x, y, true
+page_alloc :: proc(page: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
+	for &shelf in page.shelves {
+		fits_height := h <= shelf.h && h + h / 4 + 8 >= shelf.h
+		fits_width := shelf.x + w <= page.size
+		if fits_height && fits_width {
+			cell_x := shelf.x
+			shelf.x += w + 1
+			return cell_x, shelf.y, true
 		}
 	}
 
-	sh := (h + 7) &~ 7
-	if p.shelf_y + sh > p.size {
-		return
+	shelf_h := (h + 7) &~ 7
+	if page.shelf_y + shelf_h > page.size {
+		return 0, 0, false
 	}
 
-	append(&p.shelves, Shelf{y = p.shelf_y, h = sh, x = w + 1})
-	y = p.shelf_y
-	p.shelf_y += sh + 1
-	return 0, y, true
+	new_shelf := Shelf {
+		y = page.shelf_y,
+		h = shelf_h,
+		x = w + 1,
+	}
+	append(&page.shelves, new_shelf)
+
+	cell_y := page.shelf_y
+	page.shelf_y += shelf_h + 1
+
+	return 0, cell_y, true
 }
 
 @(private = "file")
-page_reset :: proc(p: ^Shelf_Page) {
-	clear(&p.shelves)
-	p.shelf_y = 0
-	p.gen += 1
-	gpu_texture_bump(p.texture)
+page_reset :: proc(page: ^Shelf_Page) {
+	clear(&page.shelves)
+	page.shelf_y = 0
+	page.gen += 1
+	gpu_texture_bump(page.texture)
 	resources_changed()
 }
 
 // Finds room for a w*h cell, growing to max_pages and then evicting the least recently used
 // page that the current frame has not touched.
-shelf_alloc :: proc(sp: ^Shelf_Pages, w, h: i32, lo := 0, hi := -1) -> (page: int, x, y: i32, ok: bool) {
-	hi := hi < 0 ? sp.max_pages : hi
-	for i in lo ..< min(hi, len(sp.pages)) {
-		if x, y, ok = page_alloc(&sp.pages[i], w, h); ok {
+shelf_alloc :: proc(shelf_pages: ^Shelf_Pages, w, h: i32, lo := 0, hi := -1) -> (page: int, x, y: i32, ok: bool) {
+	hi := hi
+	if hi < 0 {
+		hi = shelf_pages.max_pages
+	}
+
+	for i in lo ..< min(hi, len(shelf_pages.pages)) {
+		if x, y, ok = page_alloc(&shelf_pages.pages[i], w, h); ok {
 			return i, x, y, true
 		}
 	}
 
-	for len(sp.pages) < hi {
-		append(
-			&sp.pages,
-			Shelf_Page {
-				texture = gpu_create_texture(sp.size, sp.size, sp.format),
-				size = sp.size,
-				shelves = make([dynamic]Shelf, 0, 64, sp.allocator),
-				data = sp.mirror ? make([]u8, int(sp.size * sp.size), sp.allocator) : nil,
-				dirty_y0 = max(i32),
-			},
-		)
-		page = len(sp.pages) - 1
+	for len(shelf_pages.pages) < hi {
+		texture := gpu_create_texture(shelf_pages.size, shelf_pages.size, shelf_pages.format)
+		shelves := make([dynamic]Shelf, 0, 64, shelf_pages.allocator)
+		data: []u8
+		if shelf_pages.mirror {
+			data = make([]u8, int(shelf_pages.size * shelf_pages.size), shelf_pages.allocator)
+		}
+
+		new_page := Shelf_Page {
+			texture  = texture,
+			size     = shelf_pages.size,
+			shelves  = shelves,
+			data     = data,
+			dirty_y0 = max(i32),
+		}
+		append(&shelf_pages.pages, new_page)
+
+		page = len(shelf_pages.pages) - 1
 		if page >= lo {
-			x, y, ok = page_alloc(&sp.pages[page], w, h)
-			return
+			x, y, ok = page_alloc(&shelf_pages.pages[page], w, h)
+			return page, x, y, ok
 		}
 	}
 
 	oldest := -1
 	for i in lo ..< hi {
-		p := &sp.pages[i]
-		if p.last_frame < st.frame_index && (oldest < 0 || p.last_frame < sp.pages[oldest].last_frame) {
+		candidate := &shelf_pages.pages[i]
+		if candidate.last_frame >= state.frame_index {
+			continue
+		}
+
+		if oldest < 0 || candidate.last_frame < shelf_pages.pages[oldest].last_frame {
 			oldest = i
 		}
 	}
 
 	if oldest < 0 {
-		return
+		return 0, 0, 0, false
 	}
 
-	page_reset(&sp.pages[oldest])
-	x, y, ok = page_alloc(&sp.pages[oldest], w, h)
+	oldest_page := &shelf_pages.pages[oldest]
+	page_reset(oldest_page)
+	x, y, ok = page_alloc(oldest_page, w, h)
+
 	return oldest, x, y, ok
 }
 
 Glyph_Entry :: struct {
-	page:   u16,
-	gen:    u32,
-	x, y:   u16,
-	w, h:   u16,
-	ox, oy: i16, // cell top-left relative to the pen at the baseline, in bucket px
-	size:   f32, // em size the cell was rasterised at
+	page:               u16,
+	gen:                u32,
+	x, y:               u16,
+	w, h:               u16,
+	offset_x, offset_y: i16, // cell top-left relative to the pen at the baseline, in bucket px
+	size:               f32, // em size the cell was rasterised at
 }
 
 Atlas :: struct {
@@ -171,36 +197,43 @@ Atlas :: struct {
 	latest:      map[u64]u64, // (font, glyph) -> key of the newest raster, used while over budget
 }
 
-atlas_init :: proc(a: ^Atlas, allocator: mem.Allocator) {
-	shelf_pages_init(&a.shelf, MAX_PAGES, ATLAS_SIZE, TEX_R8, true, allocator)
-	a.entries = make(map[u64]Glyph_Entry, 4096, allocator)
-	a.latest = make(map[u64]u64, 1024, allocator)
+atlas_init :: proc(atlas: ^Atlas, allocator: mem.Allocator) {
+	shelf_pages_init(&atlas.shelf, MAX_PAGES, ATLAS_SIZE, TEX_R8, true, allocator)
+	atlas.entries = make(map[u64]Glyph_Entry, 4096, allocator)
+	atlas.latest = make(map[u64]u64, 1024, allocator)
 }
 
-glyph_bucket :: proc(em: f32) -> (size: f32, q: u32) {
+glyph_bucket :: proc(em: f32) -> (size: f32, bucket: u32) {
 	if em <= BUCKET_LINEAR_MAX {
 		size = max(math.round(em * 2) / 2, 1)
 	} else {
 		steps := math.round(math.log2(em / BUCKET_LINEAR_MAX) * 12)
 		size = min(BUCKET_LINEAR_MAX * math.pow(2, steps / 12), RASTER_CAP)
 	}
-	return size, u32(size * 16 + 0.5)
+
+	bucket = u32(size * 16 + 0.5)
+	return size, bucket
 }
 
 note_cell :: proc(em, size: f32) {
 	want, _ := glyph_bucket(em)
-	st.cell_mag = max(st.cell_mag, want / size)
+	state.cell_magnification = max(state.cell_magnification, want / size)
 }
 
 zoom_reuse :: proc(want, have: f32) -> bool {
-	return st.zooming && want <= have * (st.recording ? LIVE_MAGNIFY : ZOOM_REUSE) && have <= want * ZOOM_REUSE
+	max_magnify: f32 = ZOOM_REUSE
+	if state.recording {
+		max_magnify = LIVE_MAGNIFY
+	}
+
+	return state.zooming && want <= have * max_magnify && have <= want * ZOOM_REUSE
 }
 
-atlas_begin_frame :: proc(a: ^Atlas) {
-	if len(a.entries) > MAX_ENTRIES {
-		clear(&a.entries)
-		clear(&a.latest)
-		shelf_pages_reset(&a.shelf)
+atlas_begin_frame :: proc(atlas: ^Atlas) {
+	if len(atlas.entries) > MAX_ENTRIES {
+		clear(&atlas.entries)
+		clear(&atlas.latest)
+		shelf_pages_reset(&atlas.shelf)
 	}
 }
 
@@ -209,142 +242,159 @@ NO_CELL :: max(u16) // cached marker: the glyph has no outline (blanks), nothing
 // Returns the cell for a glyph at `em` device px, rasterising it if needed. While over the
 // per-frame budget it returns the newest cell of any size (the caller scales it) and asks for
 // another frame, so zooming stays smooth and sharpens progressively.
-atlas_glyph :: proc(a: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (e: Glyph_Entry, ok: bool) {
-	size, q := glyph_bucket(em)
-	key := u64(font) << 48 | u64(glyph) << 32 | u64(q) << 2 | u64(bin)
+atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (entry: Glyph_Entry, ok: bool) {
+	size, bucket := glyph_bucket(em)
+	key := u64(font) << 48 | u64(glyph) << 32 | u64(bucket) << 2 | u64(bin)
 
-	if cached, found := a.entries[key]; found {
+	if cached, found := atlas.entries[key]; found {
 		if cached.page == NO_CELL {
 			return {}, false
 		}
-		if a.pages[cached.page].gen == cached.gen {
-			a.pages[cached.page].last_frame = st.frame_index
+
+		cached_page := &atlas.pages[cached.page]
+		if cached_page.gen == cached.gen {
+			cached_page.last_frame = state.frame_index
 			return cached, true
 		}
 	}
 
-	latest, has_latest := Glyph_Entry{}, false
-	if key, found := a.latest[u64(font) << 32 | u64(glyph)]; found {
-		if cached, found2 := a.entries[key];
-		   found2 && cached.page != NO_CELL && a.pages[cached.page].gen == cached.gen {
-			latest, has_latest = cached, true
+	font_glyph_key := u64(font) << 32 | u64(glyph)
+	latest: Glyph_Entry
+	has_latest := false
+	if latest_key, found := atlas.latest[font_glyph_key]; found {
+		latest_cached, has_cached := atlas.entries[latest_key]
+		if has_cached && latest_cached.page != NO_CELL && atlas.pages[latest_cached.page].gen == latest_cached.gen {
+			latest = latest_cached
+			has_latest = true
 		}
 	}
 
 	if has_latest && zoom_reuse(size, latest.size) {
-		a.pages[latest.page].last_frame = st.frame_index
-		st.more_frames = true
+		atlas.pages[latest.page].last_frame = state.frame_index
+		state.more_frames = true
 		return latest, true
 	}
 
 	if raster_budget_spent(.Glyph) {
 		if has_latest {
-			a.pages[latest.page].last_frame = st.frame_index
+			atlas.pages[latest.page].last_frame = state.frame_index
 		}
-		st.cell_gap ||= !has_latest
+
+		state.cell_gap ||= !has_latest
 		return latest, has_latest
 	}
 
 	prof.zone("glyph raster")
-	t0 := host_now()
-	defer st.stats.raster_us += u32((host_now() - t0) * 1000)
+	raster_start := host_now()
+	defer state.stats.raster_us += u32((host_now() - raster_start) * 1000)
 	sched_unit_begin(.Glyph)
 	defer sched_unit_end()
-	f := &st.fonts[font]
-	if f.state != .Ready {
+
+	font_face := &state.fonts[font]
+	if font_face.state != .Ready {
 		return {}, false
 	}
 
-	outline, has_outline := glyph_outline(f, glyph)
+	outline, has_outline := glyph_outline(font_face, glyph)
 	if !has_outline {
-		a.entries[key] = Glyph_Entry {
+		atlas.entries[key] = Glyph_Entry {
 			page = NO_CELL,
 		}
 		return {}, false
 	}
 
-	scale := size * f.inv_upem
+	scale := size * font_face.em_per_unit
 	shift_x := f32(bin) / SUBPIXEL_BINS
 	box := outline_box(outline, scale, shift_x)
-	w, h := min(box.x1 - box.x0, ATLAS_SIZE), min(box.y1 - box.y0, ATLAS_SIZE)
+	w := min(box.x1 - box.x0, ATLAS_SIZE)
+	h := min(box.y1 - box.y0, ATLAS_SIZE)
 	if w <= 0 || h <= 0 {
-		a.entries[key] = Glyph_Entry {
+		atlas.entries[key] = Glyph_Entry {
 			page = NO_CELL,
 		}
 		return {}, false
 	}
 
-	page, x, y, allocated := shelf_alloc(&a.shelf, w, h)
-	if !allocated {
-		return {}, false
-	}
-	p := &a.pages[page]
-	raster_outline(p, outline, scale, shift_x, box.x0, box.y0, x, y, w, h)
-	p.last_frame = st.frame_index
-	st.stats.glyphs_rastered += 1
-	st.stats.raster_px += u32(w * h)
-	st.stats.max_glyph_px = max(st.stats.max_glyph_px, u32(size))
+	page_idx, x, y := shelf_alloc(&atlas.shelf, w, h) or_return
 
-	e = Glyph_Entry {
-		page = u16(page),
-		gen  = p.gen,
-		x    = u16(x),
-		y    = u16(y),
-		w    = u16(w),
-		h    = u16(h),
-		ox   = i16(box.x0),
-		oy   = i16(box.y0),
-		size = size,
+	page := &atlas.pages[page_idx]
+	raster_outline(page, outline, scale, shift_x, box.x0, box.y0, x, y, w, h)
+	page.last_frame = state.frame_index
+	state.stats.glyphs_rastered += 1
+	state.stats.raster_px += u32(w * h)
+	state.stats.max_glyph_px = max(state.stats.max_glyph_px, u32(size))
+
+	entry = Glyph_Entry {
+		page     = u16(page_idx),
+		gen      = page.gen,
+		x        = u16(x),
+		y        = u16(y),
+		w        = u16(w),
+		h        = u16(h),
+		offset_x = i16(box.x0),
+		offset_y = i16(box.y0),
+		size     = size,
 	}
 
-	a.entries[key] = e
-	a.latest[u64(font) << 32 | u64(glyph)] = key
-	return e, true
+	atlas.entries[key] = entry
+	atlas.latest[font_glyph_key] = key
+
+	return entry, true
 }
 
 // Uploads the rows of every glyph page that were rasterised into since the last call.
-atlas_upload :: proc(a: ^Atlas) {
-	for &p in a.pages {
-		if p.dirty_y0 >= p.dirty_y1 {
+atlas_upload :: proc(atlas: ^Atlas) {
+	for &page in atlas.pages {
+		if page.dirty_y0 >= page.dirty_y1 {
 			continue
 		}
-		rows := p.dirty_y1 - p.dirty_y0
+
+		rows := page.dirty_y1 - page.dirty_y0
+		first_dirty_pixel := &page.data[int(page.dirty_y0 * page.size)]
 		gpu_texture_upload(
-			p.texture,
+			page.texture,
 			0,
-			p.dirty_y0,
-			p.size,
+			page.dirty_y0,
+			page.size,
 			rows,
 			TEX_R8,
-			&p.data[int(p.dirty_y0 * p.size)],
-			int(rows * p.size),
+			first_dirty_pixel,
+			int(rows * page.size),
 		)
-		p.dirty_y0, p.dirty_y1 = max(i32), 0
+
+		page.dirty_y0 = max(i32)
+		page.dirty_y1 = 0
 	}
 }
 
 // Rasters are deferrable: without room in the frame, callers draw what they already have and a
 // frame is asked.
 raster_budget_spent :: proc(kind: Unit_Kind) -> bool {
-	if sched_room(kind) do return false
-	st.glyph_budget_hit = true
-	st.more_frames = true
-	st.partial = true
+	if sched_room(kind) {
+		return false
+	}
+
+	state.glyph_budget_hit = true
+	state.more_frames = true
+	state.partial = true
 	return true
 }
 
 cache_bytes :: proc() -> int {
-	n := len(st.atlas.entries) * (size_of(u64) + size_of(Glyph_Entry)) + len(st.atlas.latest) * 16
-	for &file in st.files {
-		n += len(file.data)
+	total := len(state.atlas.entries) * (size_of(u64) + size_of(Glyph_Entry)) + len(state.atlas.latest) * 16
+	for &file in state.files {
+		total += len(file.data)
 	}
-	n += len(st.shaper.pool) * size_of(Shaped_Glyph) + len(st.shaper.cache) * 24
-	for &p in st.atlas.pages {
-		n += len(p.data)
+
+	total += len(state.shaper.pool) * size_of(Shaped_Glyph) + len(state.shaper.cache) * 24
+	for &page in state.atlas.pages {
+		total += len(page.data)
 	}
-	n += cap(st.batch.instances) * size_of(Instance)
-	n += len(st.svg_cache.entries) * (size_of(u64) + size_of(Svg_Raster))
-	n += cap(st.glyph_store.curves) * size_of([4]f32) + cap(st.glyph_store.bands) * size_of(u32)
-	n += (len(st.glyph_store.glyphs) + len(st.glyph_store.colors)) * (size_of(u64) + size_of(Vector_Glyph))
-	return n
+
+	total += cap(state.batch.instances) * size_of(Instance)
+	total += len(state.svg_cache.entries) * (size_of(u64) + size_of(Svg_Raster))
+	total += cap(state.glyph_store.curves) * size_of([4]f32) + cap(state.glyph_store.bands) * size_of(u32)
+	total += (len(state.glyph_store.glyphs) + len(state.glyph_store.colors)) * (size_of(u64) + size_of(Vector_Glyph))
+
+	return total
 }

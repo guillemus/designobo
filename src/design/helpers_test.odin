@@ -8,10 +8,13 @@ import "core:testing"
 
 // What the tests share: building documents, finding layers by name, and a library of frames.
 
-// S builds Styles from key, value pairs.
-S :: proc(pairs: ..string) -> Styles {
+// styles_of builds Styles from key, value pairs.
+styles_of :: proc(pairs: ..string) -> Styles {
 	out := make(Styles)
-	for i := 0; i + 1 < len(pairs); i += 2 do out[pairs[i]] = pairs[i + 1]
+	for i := 0; i + 1 < len(pairs); i += 2 {
+		out[pairs[i]] = pairs[i + 1]
+	}
+
 	return out
 }
 
@@ -20,11 +23,14 @@ has_err :: proc(err, sentinel: string) -> bool {
 }
 
 ok_or_fail :: proc(t: ^testing.T, err: string, loc := #caller_location) {
-	if err != "" do testing.fail_now(t, err, loc)
+	if err != "" {
+		testing.fail_now(t, err, loc)
+	}
 }
 
 new_doc :: proc(t: ^testing.T) -> Document {
-	doc, _, err := new_document(5, "Test", S("width", "800px", "height", "600px"))
+	styles := styles_of("width", "800px", "height", "600px")
+	doc, _, err := new_document(5, "Test", styles)
 	ok_or_fail(t, err)
 	return doc
 }
@@ -33,53 +39,82 @@ write_into :: proc(
 	t: ^testing.T,
 	doc: Document,
 	parent_id, src: string,
-	lib: ^Library = nil,
+	library: ^Library = nil,
 	loc := #caller_location,
 ) -> (
 	Document,
 	Write_Result,
 ) {
-	out, res, err := insert_html(doc, Into{parent_id = parent_id}, src, lib)
+	into := Into {
+		parent_id = parent_id,
+	}
+	out, result, err := insert_html(doc, into, src, library)
 	ok_or_fail(t, err, loc)
-	return out, res
+	return out, result
 }
 
 node_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_location) -> Node {
-	if doc.root == nil do testing.fail_now(t, "no root", loc)
-	for v in all_nodes(doc.root) do if base_of(v.node).name == name do return v.node
+	if doc.root == nil {
+		testing.fail_now(t, "no root", loc)
+	}
+
+	for visited in all_nodes(doc.root) {
+		if base_of(visited.node).name == name {
+			return visited.node
+		}
+	}
+
 	testing.fail_now(t, fmt.tprintf("no node named %q", name), loc)
 }
 
 text_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_location) -> ^Text {
-	text, ok := node_named(t, doc, name, loc).(^Text)
-	if !ok do testing.fail_now(t, fmt.tprintf("%q is not a text", name), loc)
+	node := node_named(t, doc, name, loc)
+	text, ok := node.(^Text)
+	if !ok {
+		testing.fail_now(t, fmt.tprintf("%q is not a text", name), loc)
+	}
+
 	return text
 }
 
 box_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_location) -> ^Box {
-	box, ok := node_named(t, doc, name, loc).(^Box)
-	if !ok do testing.fail_now(t, fmt.tprintf("%q is not a box", name), loc)
+	node := node_named(t, doc, name, loc)
+	box, ok := node.(^Box)
+	if !ok {
+		testing.fail_now(t, fmt.tprintf("%q is not a box", name), loc)
+	}
+
 	return box
 }
 
 id_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_location) -> string {
-	return base_of(node_named(t, doc, name, loc)).id
+	node := node_named(t, doc, name, loc)
+	return base_of(node).id
 }
 
 text_with :: proc(t: ^testing.T, doc: Document, content: string, loc := #caller_location) -> ^Text {
 	found: ^Text
 
-	for v in all_nodes(doc.root) {
-		if text, ok := v.node.(^Text); ok && strings.contains(text.text, content) do found = text
+	for visited in all_nodes(doc.root) {
+		text, ok := visited.node.(^Text)
+		if ok && strings.contains(text.text, content) {
+			found = text
+		}
 	}
 
-	if found == nil do testing.fail_now(t, fmt.tprintf("no text %q", content), loc)
+	if found == nil {
+		testing.fail_now(t, fmt.tprintf("no text %q", content), loc)
+	}
+
 	return found
 }
 
-warning_lines :: proc(ws: []Warning) -> string {
+warning_lines :: proc(warnings: []Warning) -> string {
 	lines := make([dynamic]string)
-	for w in ws do append(&lines, strings.concatenate({"  ", warning_string(w)}))
+	for warning in warnings {
+		append(&lines, strings.concatenate({"  ", warning_string(warning)}))
+	}
+
 	return strings.join(lines[:], "\n")
 }
 
@@ -89,31 +124,46 @@ expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #c
 		return
 	}
 
-	for w, i in want {
-		s := warning_string(got[i])
-		testing.expectf(t, strings.contains(s, w), "warning %d is %q, want it to contain %q", i, s, w, loc = loc)
+	for wanted, i in want {
+		got_string := warning_string(got[i])
+		testing.expectf(
+			t,
+			strings.contains(got_string, wanted),
+			"warning %d is %q, want it to contain %q",
+			i,
+			got_string,
+			wanted,
+			loc = loc,
+		)
 	}
 }
 
 // must_store is a document as the database keeps it; stored_again is it read back.
-must_store :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> string {
-	s, err := store_frame(doc, lib)
+must_store :: proc(t: ^testing.T, doc: Document, library: ^Library = nil, loc := #caller_location) -> string {
+	stored, err := store_frame(doc, library)
 	ok_or_fail(t, err, loc)
-	return fmt.tprintf("%s\nnext %d", s.html, s.next_id)
+	return fmt.tprintf("%s\nnext %d", stored.html, stored.next_id)
 }
 
-stored_again :: proc(t: ^testing.T, doc: Document, lib: ^Library = nil, loc := #caller_location) -> Document {
-	s, err := store_frame(doc, lib)
+stored_again :: proc(t: ^testing.T, doc: Document, library: ^Library = nil, loc := #caller_location) -> Document {
+	stored, err := store_frame(doc, library)
 	ok_or_fail(t, err, loc)
-	back, lerr := load_stored(s, lib)
-	ok_or_fail(t, lerr, loc)
-	return back
+
+	loaded, load_err := load_stored(stored, library)
+	ok_or_fail(t, load_err, loc)
+	return loaded
 }
 
-must_html :: proc(t: ^testing.T, doc: Document, id: string, lib: ^Library = nil, loc := #caller_location) -> string {
-	h, err := write_html(doc, id, lib, false)
+must_html :: proc(
+	t: ^testing.T,
+	doc: Document,
+	id: string,
+	library: ^Library = nil,
+	loc := #caller_location,
+) -> string {
+	html, err := write_html(doc, id, library, false)
 	ok_or_fail(t, err, loc)
-	return h
+	return html
 }
 
 // Test_Lib is a project's frames as components, by file id.
@@ -123,49 +173,66 @@ Test_Lib :: struct {
 }
 
 new_lib :: proc() -> ^Test_Lib {
-	l := new(Test_Lib)
-	l.data = l
+	library := new(Test_Lib)
+	library.data = library
 
-	l.component = proc(data: rawptr, file: i64) -> (Component, bool) {
-		c, ok := (^Test_Lib)(data).frames[file]
-		return c, ok
+	library.component = proc(data: rawptr, file: i64) -> (Component, bool) {
+		test_library := (^Test_Lib)(data)
+		component, ok := test_library.frames[file]
+		return component, ok
 	}
 
-	l.named = proc(data: rawptr, key: string) -> []i64 {
+	library.named = proc(data: rawptr, key: string) -> []i64 {
+		test_library := (^Test_Lib)(data)
 		files := make([dynamic]i64)
-		for file, c in (^Test_Lib)(data).frames do if component_key(c.name) == key do append(&files, file)
+		for file, component in test_library.frames {
+			if component_key(component.name) == key {
+				append(&files, file)
+			}
+		}
+
 		slice.sort(files[:])
 		return files[:]
 	}
 
-	l.names = proc(data: rawptr) -> []string {
+	library.names = proc(data: rawptr) -> []string {
+		test_library := (^Test_Lib)(data)
 		names := make([dynamic]string)
-		for _, c in (^Test_Lib)(data).frames do append(&names, c.name)
+		for _, component in test_library.frames {
+			append(&names, component.name)
+		}
+
 		return names[:]
 	}
 
-	return l
+	return library
 }
 
 // lib_frame adds a frame made of html to the library.
 lib_frame :: proc(
 	t: ^testing.T,
-	l: ^Test_Lib,
+	library: ^Test_Lib,
 	file: i64,
 	name: string,
 	root: Styles,
 	src: string,
 	loc := #caller_location,
 ) -> Document {
-	styles := S("width", "400px", "height", "300px")
-	for k, v in root do styles[k] = v
+	styles := styles_of("width", "400px", "height", "300px")
+	for key, value in root {
+		styles[key] = value
+	}
 
 	doc, _, err := new_document(file, name, styles)
 	ok_or_fail(t, err, loc)
-	doc, _, err = insert_html(doc, Into{parent_id = doc.root.id}, src, &l.lib)
+
+	into := Into {
+		parent_id = doc.root.id,
+	}
+	doc, _, err = insert_html(doc, into, src, &library.lib)
 	ok_or_fail(t, err, loc)
 
-	l.frames[file] = Component {
+	library.frames[file] = Component {
 		file = file,
 		name = name,
 		doc  = doc,

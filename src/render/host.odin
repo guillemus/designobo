@@ -1,6 +1,6 @@
 package renderer
 
-import ar "../arena"
+import "../arena"
 import "../prof"
 import "base:runtime"
 import "core:fmt"
@@ -15,23 +15,23 @@ import sdl "vendor:sdl3"
 // or a capture sees the very pixels a person would.
 
 Host_Texture :: struct {
-	tex:    ^sdl.GPUTexture,
-	w, h:   u32,
-	format: i32,
+	texture: ^sdl.GPUTexture,
+	w, h:    u32,
+	format:  i32,
 }
 
 DIRECT_MIN :: 16 << 20
 
 Upload :: struct {
-	tex:        ^sdl.GPUTexture, // a texture region, or else
-	buf:        ^sdl.GPUBuffer, // a buffer range
-	x, y, w, h: u32,
-	at:         u32, // where its bytes start in host.staging
-	size:       u32,
-	dst:        u32, // byte offset in buf
-	cycle:      bool,
-	direct:     bool,
-	level:      u32,
+	texture:       ^sdl.GPUTexture, // a texture region, or else
+	buffer:        ^sdl.GPUBuffer, // a buffer range
+	x, y, w, h:    u32,
+	at:            u32, // where its bytes start in host.staging
+	size:          u32,
+	buffer_offset: u32, // byte offset in buffer
+	cycle:         bool,
+	direct:        bool,
+	level:         u32,
 }
 
 Font_Request :: struct {
@@ -56,7 +56,7 @@ FONT_EMOJI :: 2
 FONT_FUNNEL :: 3
 
 Host :: struct {
-	dev:               ^sdl.GPUDevice,
+	device:            ^sdl.GPUDevice,
 	window:            ^sdl.Window,
 	format:            sdl.GPUTextureFormat,
 	pipeline:          ^sdl.GPUGraphicsPipeline,
@@ -66,7 +66,7 @@ Host :: struct {
 	stride:            u32,
 	sampler:           ^sdl.GPUSampler,
 	textures:          [dynamic]Host_Texture, // by handle; 0 is none
-	tex_gens:          [dynamic]u32,
+	texture_gens:      [dynamic]u32,
 	free_handles:      [dynamic]u32,
 	buffers:           [dynamic]^sdl.GPUBuffer,
 	free_buffers:      [dynamic]u32,
@@ -93,7 +93,7 @@ Host :: struct {
 	direct_cap:        int,
 	direct_map:        [^]u8,
 	direct_used:       int,
-	cmd:               ^sdl.GPUCommandBuffer,
+	command_buffer:    ^sdl.GPUCommandBuffer,
 	pass:              ^sdl.GPURenderPass,
 	target:            ^sdl.GPUTexture,
 	target_w:          u32,
@@ -130,42 +130,43 @@ Host :: struct {
 
 host: Host
 
-host_init :: proc(dev: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextureFormat, fonts: [4][]u8) {
-	host.dev, host.window, host.format = dev, window, format
-	for f in fonts do append(&host.files, f)
+host_init :: proc(device: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextureFormat, fonts: [4][]u8) {
+	host.device = device
+	host.window = window
+	host.format = format
+	for font_file in fonts {
+		append(&host.files, font_file)
+	}
+
 	host.present = true
 	host.textures = make([dynamic]Host_Texture, 1, 256)
-	host.tex_gens = make([dynamic]u32, 1, 256)
+	host.texture_gens = make([dynamic]u32, 1, 256)
 
-	host.sampler = sdl.CreateGPUSampler(
-		dev,
-		{
-			min_filter = .LINEAR,
-			mag_filter = .LINEAR,
-			mipmap_mode = .LINEAR,
-			max_lod = 1000,
-			address_mode_u = .CLAMP_TO_EDGE,
-			address_mode_v = .CLAMP_TO_EDGE,
-			address_mode_w = .CLAMP_TO_EDGE,
-		},
-	)
+	sampler_info := sdl.GPUSamplerCreateInfo {
+		min_filter     = .LINEAR,
+		mag_filter     = .LINEAR,
+		mipmap_mode    = .LINEAR,
+		max_lod        = 1000,
+		address_mode_u = .CLAMP_TO_EDGE,
+		address_mode_v = .CLAMP_TO_EDGE,
+		address_mode_w = .CLAMP_TO_EDGE,
+	}
+	host.sampler = sdl.CreateGPUSampler(device, sampler_info)
 
-	host.empty = sdl.CreateGPUTexture(
-		dev,
-		{
-			type = .D2,
-			format = .R8G8B8A8_UNORM,
-			usage = {.SAMPLER},
-			width = 1,
-			height = 1,
-			layer_count_or_depth = 1,
-			num_levels = 1,
-		},
-	)
+	empty_info := sdl.GPUTextureCreateInfo {
+		type                 = .D2,
+		format               = .R8G8B8A8_UNORM,
+		usage                = {.SAMPLER},
+		width                = 1,
+		height               = 1,
+		layer_count_or_depth = 1,
+		num_levels           = 1,
+	}
+	host.empty = sdl.CreateGPUTexture(device, empty_info)
 
-	zero := [4]u8{}
-	stage_texture(host.empty, 0, 0, 1, 1, zero[:])
-	host.empty_storage = sdl.CreateGPUBuffer(dev, {usage = {.GRAPHICS_STORAGE_READ}, size = 16})
+	blank_pixel := [4]u8{}
+	stage_texture(host.empty, 0, 0, 1, 1, blank_pixel[:])
+	host.empty_storage = sdl.CreateGPUBuffer(device, {usage = {.GRAPHICS_STORAGE_READ}, size = 16})
 }
 
 // Recordings run on a clock of their own (the app's script.odin): frames come as fast as they
@@ -179,7 +180,10 @@ Clock :: struct {
 clock: Clock
 
 host_now :: proc() -> f64 {
-	if clock.virtual do return clock.ms
+	if clock.virtual {
+		return clock.ms
+	}
+
 	return real_ms() + clock.offset
 }
 
@@ -193,52 +197,80 @@ clock_start :: proc() {
 }
 
 clock_stop :: proc() {
-	if !clock.virtual do return
+	if !clock.virtual {
+		return
+	}
+
 	clock.offset = clock.ms - real_ms()
 	clock.virtual = false
 }
 
 @(private = "file")
 ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
-	if host.cmd == nil {
-		if host.fence != nil {
-			prof.zone("gpu fence wait")
-			t0 := host_now()
-			_ = sdl.WaitForGPUFences(host.dev, true, &host.fence, 1)
-			st.stats.wait_us += u32((host_now() - t0) * 1000)
-			probe.wait_us += u64((host_now() - t0) * 1000)
-			sched_waited(host_now() - t0)
-			sdl.ReleaseGPUFence(host.dev, host.fence)
-			host.fence = nil
-		}
-		host.cmd = sdl.AcquireGPUCommandBuffer(host.dev)
+	if host.command_buffer != nil {
+		return host.command_buffer
 	}
-	return host.cmd
+
+	if host.fence != nil {
+		prof.zone("gpu fence wait")
+		wait_start := host_now()
+		_ = sdl.WaitForGPUFences(host.device, true, &host.fence, 1)
+		state.stats.wait_us += u32((host_now() - wait_start) * 1000)
+		probe.wait_us += u64((host_now() - wait_start) * 1000)
+		sched_waited(host_now() - wait_start)
+		sdl.ReleaseGPUFence(host.device, host.fence)
+		host.fence = nil
+	}
+
+	host.command_buffer = sdl.AcquireGPUCommandBuffer(host.device)
+
+	return host.command_buffer
 }
 
 @(private = "file")
 stage :: proc(data: []u8) -> u32 {
 	at := len(host.staging)
 	// Texture rows from the transfer buffer must start 4-byte aligned on Metal.
-	pad := (4 - at % 4) % 4
+	padding := (4 - at % 4) % 4
 
-	need := at + pad + len(data)
-	if need > cap(host.staging) do reserve(&host.staging, max(need, cap(host.staging) * 2, 1 << 20))
+	need := at + padding + len(data)
+	if need > cap(host.staging) {
+		reserve(&host.staging, max(need, cap(host.staging) * 2, 1 << 20))
+	}
+
 	non_zero_resize(&host.staging, need)
-	copy(host.staging[at + pad:], data)
-	return u32(at + pad)
+	copy(host.staging[at + padding:], data)
+
+	return u32(at + padding)
 }
 
 @(private = "file")
-stage_texture :: proc(tex: ^sdl.GPUTexture, x, y, w, h: u32, data: []u8, level: u32 = 0) {
+stage_texture :: proc(texture: ^sdl.GPUTexture, x, y, w, h: u32, data: []u8, level: u32 = 0) {
 	at := stage(data)
-	append(&host.uploads, Upload{tex = tex, x = x, y = y, w = w, h = h, at = at, size = u32(len(data)), level = level})
+	upload := Upload {
+		texture = texture,
+		x       = x,
+		y       = y,
+		w       = w,
+		h       = h,
+		at      = at,
+		size    = u32(len(data)),
+		level   = level,
+	}
+	append(&host.uploads, upload)
 }
 
 @(private = "file")
-stage_buffer :: proc(buf: ^sdl.GPUBuffer, dst: u32, data: []u8, cycle: bool) {
+stage_buffer :: proc(buffer: ^sdl.GPUBuffer, offset: u32, data: []u8, cycle: bool) {
 	at := stage(data)
-	append(&host.uploads, Upload{buf = buf, at = at, size = u32(len(data)), dst = dst, cycle = cycle})
+	upload := Upload {
+		buffer        = buffer,
+		at            = at,
+		size          = u32(len(data)),
+		buffer_offset = offset,
+		cycle         = cycle,
+	}
+	append(&host.uploads, upload)
 }
 
 // Sends what was staged in one copy pass, before the pass that needs it.
@@ -249,42 +281,60 @@ flush_uploads :: proc() {
 		return
 	}
 
-	cmd := ensure_cmd()
+	command_buffer := ensure_cmd()
 	need := len(host.staging)
 	gpu_direct_end()
 
 	if need > 0 && need > host.transfer_cap {
 		if host.transfer != nil {
-			sdl.ReleaseGPUTransferBuffer(host.dev, host.transfer)
+			sdl.ReleaseGPUTransferBuffer(host.device, host.transfer)
 		}
+
 		host.transfer_cap = max(need, host.transfer_cap * 2, 4 << 20)
-		host.transfer = sdl.CreateGPUTransferBuffer(host.dev, {usage = .UPLOAD, size = u32(host.transfer_cap)})
+		host.transfer = sdl.CreateGPUTransferBuffer(host.device, {usage = .UPLOAD, size = u32(host.transfer_cap)})
 	}
 
 	if need > 0 {
 		sched_unit_begin(.Stage)
-		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.dev, host.transfer, true))
+		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.transfer, true))
 		mem.copy(mapped, raw_data(host.staging), need)
-		sdl.UnmapGPUTransferBuffer(host.dev, host.transfer)
+		sdl.UnmapGPUTransferBuffer(host.device, host.transfer)
 		sched_unit_end(need >> 16)
 	}
 
-	cp := sdl.BeginGPUCopyPass(cmd)
+	copy_pass := sdl.BeginGPUCopyPass(command_buffer)
 
-	for u in host.uploads {
-		if u.tex != nil {
-			sdl.UploadToGPUTexture(
-				cp,
-				{transfer_buffer = host.transfer, offset = u.at, pixels_per_row = u.w, rows_per_layer = u.h},
-				{texture = u.tex, mip_level = u.level, x = u.x, y = u.y, w = u.w, h = u.h, d = 1},
-				false,
-			)
+	for upload in host.uploads {
+		if upload.texture != nil {
+			source := sdl.GPUTextureTransferInfo {
+				transfer_buffer = host.transfer,
+				offset          = upload.at,
+				pixels_per_row  = upload.w,
+				rows_per_layer  = upload.h,
+			}
+			destination := sdl.GPUTextureRegion {
+				texture   = upload.texture,
+				mip_level = upload.level,
+				x         = upload.x,
+				y         = upload.y,
+				w         = upload.w,
+				h         = upload.h,
+				d         = 1,
+			}
+			sdl.UploadToGPUTexture(copy_pass, source, destination, false)
 		} else {
-			sdl.UploadToGPUBuffer(cp, {u.direct ? host.direct : host.transfer, u.at}, {u.buf, u.dst, u.size}, u.cycle)
+			transfer_buffer := host.transfer
+			if upload.direct {
+				transfer_buffer = host.direct
+			}
+
+			source := sdl.GPUTransferBufferLocation{transfer_buffer, upload.at}
+			destination := sdl.GPUBufferRegion{upload.buffer, upload.buffer_offset, upload.size}
+			sdl.UploadToGPUBuffer(copy_pass, source, destination, upload.cycle)
 		}
 	}
 
-	sdl.EndGPUCopyPass(cp)
+	sdl.EndGPUCopyPass(copy_pass)
 
 	host.direct_used = 0
 	clear(&host.uploads)
@@ -292,36 +342,39 @@ flush_uploads :: proc() {
 }
 
 @(private = "file")
-grow_buffer :: proc(buf: ^^sdl.GPUBuffer, cap: ^int, size: int, usage: sdl.GPUBufferUsageFlags) {
-	if buf^ != nil && cap^ >= size {
+grow_buffer :: proc(buffer: ^^sdl.GPUBuffer, capacity: ^int, size: int, usage: sdl.GPUBufferUsageFlags) {
+	if buffer^ != nil && capacity^ >= size {
 		return
 	}
 
-	if buf^ != nil {
-		append(&host.doomed_buffers, buf^)
+	if buffer^ != nil {
+		append(&host.doomed_buffers, buffer^)
 	}
 
-	cap^ = max(size, cap^ * 3 / 2, 1 << 16)
-	buf^ = sdl.CreateGPUBuffer(host.dev, {usage = usage, size = u32(cap^)})
+	capacity^ = max(size, capacity^ * 3 / 2, 1 << 16)
+	buffer^ = sdl.CreateGPUBuffer(host.device, {usage = usage, size = u32(capacity^)})
 }
 
 gpu_attrib :: proc(location: u32, format: Attrib_Format, offset: uintptr) {
-	f: sdl.GPUVertexElementFormat
+	element_format: sdl.GPUVertexElementFormat
 	switch format {
 	case .Float32x4:
-		f = .FLOAT4
+		element_format = .FLOAT4
 	case .Unorm8x4:
-		f = .UBYTE4_NORM
+		element_format = .UBYTE4_NORM
 	case .Uint8x4:
-		f = .UBYTE4
+		element_format = .UBYTE4
 	case .Uint16x2:
-		f = .USHORT2
+		element_format = .USHORT2
 	}
 
-	append(
-		&host.attribs,
-		sdl.GPUVertexAttribute{location = location, buffer_slot = 0, format = f, offset = u32(offset)},
-	)
+	attribute := sdl.GPUVertexAttribute {
+		location    = location,
+		buffer_slot = 0,
+		format      = element_format,
+		offset      = u32(offset),
+	}
+	append(&host.attribs, attribute)
 }
 
 gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
@@ -331,51 +384,50 @@ gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 		stage: sdl.GPUShaderStage,
 		samplers, uniforms, storage: u32,
 	) -> ^sdl.GPUShader {
-		return sdl.CreateGPUShader(
-			host.dev,
-			{
-				code_size = len(code),
-				code = raw_data(code),
-				entrypoint = entry,
-				format = SHADER_FORMAT,
-				stage = stage,
-				num_samplers = samplers,
-				num_uniform_buffers = uniforms,
-				num_storage_buffers = storage,
-			},
-		)
+		shader_info := sdl.GPUShaderCreateInfo {
+			code_size           = len(code),
+			code                = raw_data(code),
+			entrypoint          = entry,
+			format              = SHADER_FORMAT,
+			stage               = stage,
+			num_samplers        = samplers,
+			num_uniform_buffers = uniforms,
+			num_storage_buffers = storage,
+		}
+
+		return sdl.CreateGPUShader(host.device, shader_info)
 	}
 
-	vs := shader(code, "vs", .VERTEX, 0, 1, 0)
-	fs := shader(code, "fs", .FRAGMENT, u32(slots) + 1, 1, 2)
+	vertex_shader := shader(code, "vs", .VERTEX, 0, 1, 0)
+	fragment_shader := shader(code, "fs", .FRAGMENT, u32(slots) + 1, 1, 2)
 
-	if vs == nil || fs == nil {
+	if vertex_shader == nil || fragment_shader == nil {
 		fmt.eprintln("renderer: shader:", sdl.GetError())
 		return false
 	}
 
-	defer sdl.ReleaseGPUShader(host.dev, vs)
-	defer sdl.ReleaseGPUShader(host.dev, fs)
+	defer sdl.ReleaseGPUShader(host.device, vertex_shader)
+	defer sdl.ReleaseGPUShader(host.device, fragment_shader)
 
 	host.stride = u32(stride)
-	vb := sdl.GPUVertexBufferDescription {
+	vertex_buffer := sdl.GPUVertexBufferDescription {
 		slot       = 0,
 		pitch      = u32(stride),
 		input_rate = .INSTANCE,
 	}
 
 	make_pipeline :: proc(
-		vs, fs: ^sdl.GPUShader,
-		vb: ^sdl.GPUVertexBufferDescription,
+		vertex_shader, fragment_shader: ^sdl.GPUShader,
+		vertex_buffer: ^sdl.GPUVertexBufferDescription,
 		format: sdl.GPUTextureFormat,
 		blend: bool,
 	) -> ^sdl.GPUGraphicsPipeline {
-		ct := sdl.GPUColorTargetDescription {
+		color_target := sdl.GPUColorTargetDescription {
 			format = format,
 		}
 
 		if blend {
-			ct.blend_state = {
+			color_target.blend_state = {
 				src_color_blendfactor = .ONE,
 				dst_color_blendfactor = .ONE_MINUS_SRC_ALPHA,
 				color_blend_op        = .ADD,
@@ -386,21 +438,26 @@ gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 			}
 		}
 
-		return sdl.CreateGPUGraphicsPipeline(
-			host.dev,
-			{
-				vertex_shader = vs,
-				fragment_shader = fs,
-				vertex_input_state = {vb, 1, raw_data(host.attribs), u32(len(host.attribs))},
-				primitive_type = .TRIANGLESTRIP,
-				target_info = {color_target_descriptions = &ct, num_color_targets = 1},
-			},
-		)
+		vertex_input := sdl.GPUVertexInputState {
+			vertex_buffer_descriptions = vertex_buffer,
+			num_vertex_buffers         = 1,
+			vertex_attributes          = raw_data(host.attribs),
+			num_vertex_attributes      = u32(len(host.attribs)),
+		}
+		pipeline_info := sdl.GPUGraphicsPipelineCreateInfo {
+			vertex_shader = vertex_shader,
+			fragment_shader = fragment_shader,
+			vertex_input_state = vertex_input,
+			primitive_type = .TRIANGLESTRIP,
+			target_info = {color_target_descriptions = &color_target, num_color_targets = 1},
+		}
+
+		return sdl.CreateGPUGraphicsPipeline(host.device, pipeline_info)
 	}
 
-	host.pipeline = make_pipeline(vs, fs, &vb, host.format, true)
-	host.atlas_pipeline = make_pipeline(vs, fs, &vb, .R8G8B8A8_UNORM, false)
-	host.preview_pipeline = make_pipeline(vs, fs, &vb, .R8G8B8A8_UNORM, true)
+	host.pipeline = make_pipeline(vertex_shader, fragment_shader, &vertex_buffer, host.format, true)
+	host.atlas_pipeline = make_pipeline(vertex_shader, fragment_shader, &vertex_buffer, .R8G8B8A8_UNORM, false)
+	host.preview_pipeline = make_pipeline(vertex_shader, fragment_shader, &vertex_buffer, .R8G8B8A8_UNORM, true)
 
 	clear(&host.attribs)
 
@@ -413,282 +470,399 @@ gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 }
 
 @(private = "file")
-new_handle :: proc(t: Host_Texture) -> u32 {
-	if n := len(host.free_handles); n > 0 {
-		h := host.free_handles[n - 1]
+new_handle :: proc(host_texture: Host_Texture) -> u32 {
+	if free_count := len(host.free_handles); free_count > 0 {
+		handle := host.free_handles[free_count - 1]
 		pop(&host.free_handles)
-		host.textures[h] = t
-		host.tex_gens[h] += 1
-		return h
+		host.textures[handle] = host_texture
+		host.texture_gens[handle] += 1
+		return handle
 	}
 
-	append(&host.textures, t)
-	append(&host.tex_gens, 1)
+	append(&host.textures, host_texture)
+	append(&host.texture_gens, 1)
+
 	return u32(len(host.textures) - 1)
 }
 
 gpu_texture_gen :: proc(texture: u32) -> u32 {
-	return int(texture) < len(host.tex_gens) ? host.tex_gens[texture] : 0
+	if int(texture) < len(host.texture_gens) {
+		return host.texture_gens[texture]
+	}
+
+	return 0
 }
 
 gpu_texture_bump :: proc(texture: u32) {
-	if int(texture) < len(host.tex_gens) do host.tex_gens[texture] += 1
+	if int(texture) < len(host.texture_gens) {
+		host.texture_gens[texture] += 1
+	}
 }
 
-gpu_buffer_upload :: proc(handle: ^u32, cap: ^int, data: rawptr, size: int) {
-	if size <= 0 do return
+gpu_buffer_upload :: proc(handle: ^u32, capacity: ^int, data: rawptr, size: int) {
+	if size <= 0 {
+		return
+	}
+
 	if handle^ == 0 {
-		if n := len(host.free_buffers); n > 0 {
-			handle^ = host.free_buffers[n - 1]
+		if free_count := len(host.free_buffers); free_count > 0 {
+			handle^ = host.free_buffers[free_count - 1]
 			pop(&host.free_buffers)
 		} else {
-			if len(host.buffers) == 0 do append(&host.buffers, nil)
+			if len(host.buffers) == 0 {
+				append(&host.buffers, nil)
+			}
+
 			append(&host.buffers, nil)
 			handle^ = u32(len(host.buffers) - 1)
 		}
-		cap^ = 0
+
+		capacity^ = 0
 	}
-	buf := &host.buffers[handle^]
-	if buf^ == nil || cap^ < size {
-		if buf^ != nil do append(&host.doomed_buffers, buf^)
-		cap^ = max(size, cap^ * 5 / 4, 16 << 10)
-		buf^ = sdl.CreateGPUBuffer(host.dev, {usage = {.VERTEX}, size = u32(cap^)})
+
+	buffer := &host.buffers[handle^]
+	if buffer^ == nil || capacity^ < size {
+		if buffer^ != nil {
+			append(&host.doomed_buffers, buffer^)
+		}
+
+		capacity^ = max(size, capacity^ * 5 / 4, 16 << 10)
+		buffer^ = sdl.CreateGPUBuffer(host.device, {usage = {.VERTEX}, size = u32(capacity^)})
 	}
-	if !direct_stage(buf^, data, size) do stage_buffer(buf^, 0, ([^]u8)(data)[:size], true)
+
+	if !direct_stage(buffer^, data, size) {
+		bytes := ([^]u8)(data)[:size]
+		stage_buffer(buffer^, 0, bytes, true)
+	}
 }
 
 @(private = "file")
-direct_stage :: proc(buf: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
+direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 	if host.direct_map == nil {
-		if host.direct_used > 0 do return false
-		if host.direct == nil || host.direct_cap < size {
-			if host.direct != nil do sdl.ReleaseGPUTransferBuffer(host.dev, host.direct)
-			host.direct_cap = max(size, host.direct_cap, DIRECT_MIN)
-			host.direct = sdl.CreateGPUTransferBuffer(host.dev, {usage = .UPLOAD, size = u32(host.direct_cap)})
+		if host.direct_used > 0 {
+			return false
 		}
-		host.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(host.dev, host.direct, true))
+
+		if host.direct == nil || host.direct_cap < size {
+			if host.direct != nil {
+				sdl.ReleaseGPUTransferBuffer(host.device, host.direct)
+			}
+
+			host.direct_cap = max(size, host.direct_cap, DIRECT_MIN)
+			host.direct = sdl.CreateGPUTransferBuffer(host.device, {usage = .UPLOAD, size = u32(host.direct_cap)})
+		}
+
+		host.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.direct, true))
 		host.direct_used = 0
-		if host.direct_map == nil do return false
+		if host.direct_map == nil {
+			return false
+		}
 	}
+
 	at := (host.direct_used + 3) &~ 3
-	if at + size > host.direct_cap do return false
+	if at + size > host.direct_cap {
+		return false
+	}
+
 	mem.copy(host.direct_map[at:], data, size)
 	host.direct_used = at + size
-	append(&host.uploads, Upload{buf = buf, at = u32(at), size = u32(size), cycle = true, direct = true})
+
+	upload := Upload {
+		buffer = buffer,
+		at     = u32(at),
+		size   = u32(size),
+		cycle  = true,
+		direct = true,
+	}
+	append(&host.uploads, upload)
+
 	return true
 }
 
 gpu_direct_end :: proc() {
-	if host.direct_map == nil do return
-	sdl.UnmapGPUTransferBuffer(host.dev, host.direct)
+	if host.direct_map == nil {
+		return
+	}
+
+	sdl.UnmapGPUTransferBuffer(host.device, host.direct)
 	host.direct_map = nil
 }
 
 gpu_buffer_free :: proc(handle: u32) {
-	if handle == 0 || int(handle) >= len(host.buffers) do return
-	if host.buffers[handle] != nil do append(&host.doomed_buffers, host.buffers[handle])
+	if handle == 0 || int(handle) >= len(host.buffers) {
+		return
+	}
+
+	if host.buffers[handle] != nil {
+		append(&host.doomed_buffers, host.buffers[handle])
+	}
+
 	host.buffers[handle] = nil
 	append(&host.free_buffers, handle)
 }
 
-gpu_draw_buffer :: proc(handle: u32, cam: [4]f32, cmds: []Draw_Cmd) {
-	if host.pass == nil || handle == 0 || int(handle) >= len(host.buffers) || host.buffers[handle] == nil do return
-	vb := sdl.GPUBufferBinding{host.buffers[handle], 0}
-	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
-	view := host.view
-	view[4], view[5], view[6], view[7] = cam[0], cam[1], cam[2], cam[3]
-	sdl.PushGPUVertexUniformData(host.cmd, 0, &view, size_of(view))
-	for &cmd in cmds {
-		gpu_draw(i32(cmd.first), i32(cmd.count), &cmd.textures[0], i32(cmd.used))
+gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
+	if host.pass == nil {
+		return
 	}
-	vb = {host.scene, 0}
-	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
-	sdl.PushGPUVertexUniformData(host.cmd, 0, &host.view, size_of(host.view))
+
+	handle_in_range := handle != 0 && int(handle) < len(host.buffers)
+	if !handle_in_range || host.buffers[handle] == nil {
+		return
+	}
+
+	buffer_binding := sdl.GPUBufferBinding{host.buffers[handle], 0}
+	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
+
+	view := host.view
+	view[4] = camera[0]
+	view[5] = camera[1]
+	view[6] = camera[2]
+	view[7] = camera[3]
+	sdl.PushGPUVertexUniformData(host.command_buffer, 0, &view, size_of(view))
+
+	for &command in commands {
+		gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+	}
+
+	buffer_binding = {host.scene, 0}
+	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
+	sdl.PushGPUVertexUniformData(host.command_buffer, 0, &host.view, size_of(host.view))
 }
 
 gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
-	tex := sdl.CreateGPUTexture(
-		host.dev,
-		{
-			type = .D2,
-			format = format == TEX_RGBA8 ? .R8G8B8A8_UNORM : .R8_UNORM,
-			usage = {.SAMPLER, .COLOR_TARGET},
-			width = u32(w),
-			height = u32(h),
-			layer_count_or_depth = 1,
-			num_levels = 1,
-		},
-	)
+	texture_format := sdl.GPUTextureFormat.R8_UNORM
+	if format == TEX_RGBA8 {
+		texture_format = .R8G8B8A8_UNORM
+	}
 
-	if tex == nil {
+	texture_info := sdl.GPUTextureCreateInfo {
+		type                 = .D2,
+		format               = texture_format,
+		usage                = {.SAMPLER, .COLOR_TARGET},
+		width                = u32(w),
+		height               = u32(h),
+		layer_count_or_depth = 1,
+		num_levels           = 1,
+	}
+	texture := sdl.CreateGPUTexture(host.device, texture_info)
+
+	if texture == nil {
 		return 0
 	}
 
-	return new_handle({tex, u32(w), u32(h), format})
+	host_texture := Host_Texture{texture, u32(w), u32(h), format}
+
+	return new_handle(host_texture)
 }
 
-host_image_texture :: proc(d: Decoded) -> u32 {
-	tex := sdl.CreateGPUTexture(
-		host.dev,
-		{
-			type = .D2,
-			format = .R8G8B8A8_UNORM,
-			usage = {.SAMPLER},
-			width = u32(d.w),
-			height = u32(d.h),
-			layer_count_or_depth = 1,
-			num_levels = u32(d.levels),
-		},
-	)
+host_image_texture :: proc(decoded: Decoded) -> u32 {
+	texture_info := sdl.GPUTextureCreateInfo {
+		type                 = .D2,
+		format               = .R8G8B8A8_UNORM,
+		usage                = {.SAMPLER},
+		width                = u32(decoded.w),
+		height               = u32(decoded.h),
+		layer_count_or_depth = 1,
+		num_levels           = u32(decoded.levels),
+	}
+	texture := sdl.CreateGPUTexture(host.device, texture_info)
 
-	if tex == nil {
+	if texture == nil {
 		return 0
 	}
 
 	at := 0
-	for i in 0 ..< u32(d.levels) {
-		lw, lh := max(u32(d.w) >> i, 1), max(u32(d.h) >> i, 1)
-		n := int(lw * lh * 4)
-		stage_texture(tex, 0, 0, lw, lh, d.pixels[at:][:n], i)
-		at += n
+	for level in 0 ..< u32(decoded.levels) {
+		level_w := max(u32(decoded.w) >> level, 1)
+		level_h := max(u32(decoded.h) >> level, 1)
+		level_bytes := int(level_w * level_h * 4)
+		stage_texture(texture, 0, 0, level_w, level_h, decoded.pixels[at:][:level_bytes], level)
+		at += level_bytes
 	}
-	return new_handle({tex, u32(d.w), u32(d.h), TEX_RGBA8})
+
+	host_texture := Host_Texture{texture, u32(decoded.w), u32(decoded.h), TEX_RGBA8}
+
+	return new_handle(host_texture)
 }
 
 gpu_texture_upload :: proc(texture: u32, x, y, w, h: i32, format: i32, data: rawptr, size: int) {
-	if texture == 0 || int(texture) >= len(host.textures) || host.textures[texture].tex == nil {
+	handle_in_range := texture != 0 && int(texture) < len(host.textures)
+	if !handle_in_range || host.textures[texture].texture == nil {
 		return
 	}
 
-	bytes := int(w) * int(h) * (format == TEX_RGBA8 ? 4 : 1)
-	stage_texture(host.textures[texture].tex, u32(x), u32(y), u32(w), u32(h), ([^]u8)(data)[:bytes])
+	bytes_per_pixel := 1
+	if format == TEX_RGBA8 {
+		bytes_per_pixel = 4
+	}
+
+	byte_count := int(w) * int(h) * bytes_per_pixel
+	bytes := ([^]u8)(data)[:byte_count]
+	stage_texture(host.textures[texture].texture, u32(x), u32(y), u32(w), u32(h), bytes)
 }
 
 gpu_delete_texture :: proc(texture: u32) {
-	if texture == 0 || int(texture) >= len(host.textures) || host.textures[texture].tex == nil {
+	handle_in_range := texture != 0 && int(texture) < len(host.textures)
+	if !handle_in_range || host.textures[texture].texture == nil {
 		return
 	}
 
-	append(&host.doomed, host.textures[texture].tex)
+	append(&host.doomed, host.textures[texture].texture)
 	host.textures[texture] = {}
-	host.tex_gens[texture] += 1
+	host.texture_gens[texture] += 1
 	append(&host.free_handles, texture)
 	resources_changed()
 }
 
 @(private = "file")
 texture_of :: proc(handle: u32) -> ^sdl.GPUTexture {
-	if handle == 0 || int(handle) >= len(host.textures) || host.textures[handle].tex == nil {
+	handle_in_range := handle != 0 && int(handle) < len(host.textures)
+	if !handle_in_range || host.textures[handle].texture == nil {
 		return host.empty
 	}
-	return host.textures[handle].tex
+
+	return host.textures[handle].texture
 }
 
 gpu_begin_frame :: proc(w, h: i32, r, g, b, a: f32) {
 	ensure_cmd()
-	host.frame_w, host.frame_h = u32(max(w, 1)), u32(max(h, 1))
+	host.frame_w = u32(max(w, 1))
+	host.frame_h = u32(max(h, 1))
 	host.clear = {r, g, b, a}
 	host.cleared = false
 
-	if host.target == nil || host.target_w != host.frame_w || host.target_h != host.frame_h {
+	size_changed := host.target_w != host.frame_w || host.target_h != host.frame_h
+	if host.target == nil || size_changed {
 		if host.target != nil {
 			append(&host.doomed, host.target)
 		}
-		host.target_w, host.target_h = host.frame_w, host.frame_h
 
-		host.target = sdl.CreateGPUTexture(
-			host.dev,
-			{
-				type = .D2,
-				format = host.format,
-				usage = {.COLOR_TARGET, .SAMPLER},
-				width = host.target_w,
-				height = host.target_h,
-				layer_count_or_depth = 1,
-				num_levels = 1,
-			},
-		)
+		host.target_w = host.frame_w
+		host.target_h = host.frame_h
+
+		target_info := sdl.GPUTextureCreateInfo {
+			type                 = .D2,
+			format               = host.format,
+			usage                = {.COLOR_TARGET, .SAMPLER},
+			width                = host.target_w,
+			height               = host.target_h,
+			layer_count_or_depth = 1,
+			num_levels           = 1,
+		}
+		host.target = sdl.CreateGPUTexture(host.device, target_info)
 	}
 }
 
 @(private = "file")
-bind_common :: proc(pass: ^sdl.GPURenderPass, w, h: f32, cam := [4]f32{1, 0, 0, 0}) {
-	cmd := host.cmd
-	host.view = [8]f32{w, h, 0, 0, cam[0], cam[1], cam[2], cam[3]}
-	sdl.PushGPUVertexUniformData(cmd, 0, &host.view, size_of(host.view))
+bind_common :: proc(pass: ^sdl.GPURenderPass, w, h: f32, camera := [4]f32{1, 0, 0, 0}) {
+	command_buffer := host.command_buffer
+	host.view = [8]f32{w, h, 0, 0, camera[0], camera[1], camera[2], camera[3]}
+	sdl.PushGPUVertexUniformData(command_buffer, 0, &host.view, size_of(host.view))
+
 	sizes := [4]u32{}
-	sdl.PushGPUFragmentUniformData(cmd, 0, &sizes, size_of(sizes))
+	sdl.PushGPUFragmentUniformData(command_buffer, 0, &sizes, size_of(sizes))
 	sdl.SetGPUViewport(pass, {0, 0, w, h, 0, 1})
 
-	storage := [2]^sdl.GPUBuffer {
-		host.storage[0] != nil ? host.storage[0] : host.empty_storage,
-		host.storage[1] != nil ? host.storage[1] : host.empty_storage,
+	curve_storage := host.empty_storage
+	if host.storage[STORE_CURVES] != nil {
+		curve_storage = host.storage[STORE_CURVES]
 	}
 
+	band_storage := host.empty_storage
+	if host.storage[STORE_BANDS] != nil {
+		band_storage = host.storage[STORE_BANDS]
+	}
+
+	storage := [2]^sdl.GPUBuffer{curve_storage, band_storage}
 	sdl.BindGPUFragmentStorageBuffers(pass, 0, &storage[0], 2)
 }
 
-gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, cam := [4]f32{1, 0, 0, 0}) {
+gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, camera := [4]f32{1, 0, 0, 0}) {
 	if host.pipeline == nil || host.target == nil {
 		return
 	}
 
-	buf := host.scene
+	vertex_buffer := host.scene
 	if instances != nil {
 		grow_buffer(&host.instances, &host.instances_cap, size, {.VERTEX})
-		stage_buffer(host.instances, 0, ([^]u8)(instances)[:size], true)
-		buf = host.instances
+		instance_bytes := ([^]u8)(instances)[:size]
+		stage_buffer(host.instances, 0, instance_bytes, true)
+		vertex_buffer = host.instances
 	}
+
 	flush_uploads()
-	if buf == nil {
+	if vertex_buffer == nil {
 		return
 	}
+
 	prof.zone("pass begin")
 
-	ct := sdl.GPUColorTargetInfo {
+	load_op := sdl.GPULoadOp.CLEAR
+	if host.cleared {
+		load_op = .LOAD
+	}
+
+	color_target := sdl.GPUColorTargetInfo {
 		texture     = host.target,
-		load_op     = host.cleared ? .LOAD : .CLEAR,
+		load_op     = load_op,
 		store_op    = .STORE,
 		clear_color = host.clear,
 	}
 
 	host.cleared = true
-	host.pass = sdl.BeginGPURenderPass(host.cmd, &ct, 1, nil)
+	host.pass = sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil)
 	sdl.BindGPUGraphicsPipeline(host.pass, host.pipeline)
-	vb := sdl.GPUBufferBinding{buf, 0}
-	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
-	bind_common(host.pass, min(w, f32(host.target_w)), min(h, f32(host.target_h)), cam)
+
+	buffer_binding := sdl.GPUBufferBinding{vertex_buffer, 0}
+	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
+
+	viewport_w := min(w, f32(host.target_w))
+	viewport_h := min(h, f32(host.target_h))
+	bind_common(host.pass, viewport_w, viewport_h, camera)
 	host.ramp = ramp
 }
 
 gpu_preview_upload :: proc(instances: rawptr, size: int) {
 	grow_buffer(&host.preview_instances, &host.preview_cap, size, {.VERTEX})
-	stage_buffer(host.preview_instances, 0, ([^]u8)(instances)[:size], true)
+	instance_bytes := ([^]u8)(instances)[:size]
+	stage_buffer(host.preview_instances, 0, instance_bytes, true)
 	flush_uploads()
 }
 
 gpu_preview_begin :: proc(texture: u32, clear: bool) {
-	if texture == 0 || int(texture) >= len(host.textures) || host.textures[texture].tex == nil {
+	handle_in_range := texture != 0 && int(texture) < len(host.textures)
+	if !handle_in_range || host.textures[texture].texture == nil {
 		return
 	}
 
-	t := host.textures[texture]
-	ct := sdl.GPUColorTargetInfo {
-		texture  = t.tex,
-		load_op  = clear ? .CLEAR : .LOAD,
+	page_texture := host.textures[texture]
+	load_op := sdl.GPULoadOp.LOAD
+	if clear {
+		load_op = .CLEAR
+	}
+
+	color_target := sdl.GPUColorTargetInfo {
+		texture  = page_texture.texture,
+		load_op  = load_op,
 		store_op = .STORE,
 	}
 
-	host.pass = sdl.BeginGPURenderPass(ensure_cmd(), &ct, 1, nil)
+	command_buffer := ensure_cmd()
+	host.pass = sdl.BeginGPURenderPass(command_buffer, &color_target, 1, nil)
 	sdl.BindGPUGraphicsPipeline(host.pass, host.preview_pipeline)
-	vb := sdl.GPUBufferBinding{host.preview_instances, 0}
-	sdl.BindGPUVertexBuffers(host.pass, 0, &vb, 1)
-	bind_common(host.pass, f32(t.w), f32(t.h))
-	host.ramp = st.ramps.texture
+
+	buffer_binding := sdl.GPUBufferBinding{host.preview_instances, 0}
+	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
+	bind_common(host.pass, f32(page_texture.w), f32(page_texture.h))
+	host.ramp = state.ramps.texture
 }
 
 gpu_preview_fill :: proc(first, count: i32) {
-	if host.pass == nil do return
+	if host.pass == nil {
+		return
+	}
+
 	sdl.BindGPUGraphicsPipeline(host.pass, host.atlas_pipeline)
 	gpu_draw(first, count, nil, 0)
 	sdl.BindGPUGraphicsPipeline(host.pass, host.preview_pipeline)
@@ -701,10 +875,11 @@ gpu_scene_upload :: proc(instances: rawptr, size: int) {
 	}
 
 	grow_buffer(&host.scene, &host.scene_cap, size, {.VERTEX})
-	stage_buffer(host.scene, 0, ([^]u8)(instances)[:size], true)
+	instance_bytes := ([^]u8)(instances)[:size]
+	stage_buffer(host.scene, 0, instance_bytes, true)
 }
 
-gpu_draw :: proc(first, count: i32, textures: [^]u32, n: i32) {
+gpu_draw :: proc(first, count: i32, textures: [^]u32, texture_count: i32) {
 	if host.pass == nil {
 		return
 	}
@@ -713,7 +888,12 @@ gpu_draw :: proc(first, count: i32, textures: [^]u32, n: i32) {
 	bindings[0] = {texture_of(host.ramp), host.sampler}
 
 	for i in 0 ..< TEX_SLOTS {
-		bindings[i + 1] = {i < int(n) ? texture_of(textures[i]) : host.empty, host.sampler}
+		slot_texture := host.empty
+		if i < int(texture_count) {
+			slot_texture = texture_of(textures[i])
+		}
+
+		bindings[i + 1] = {slot_texture, host.sampler}
 	}
 
 	sdl.BindGPUFragmentSamplers(host.pass, 0, &bindings[0], len(bindings))
@@ -729,33 +909,33 @@ gpu_pass_end :: proc() {
 }
 
 gpu_texture_pass :: proc(texture: u32, instances: rawptr, size: int, count: i32) {
-	if texture == 0 ||
-	   int(texture) >= len(host.textures) ||
-	   host.textures[texture].tex == nil ||
-	   host.atlas_pipeline == nil {
+	handle_in_range := texture != 0 && int(texture) < len(host.textures)
+	if !handle_in_range || host.textures[texture].texture == nil || host.atlas_pipeline == nil {
 		return
 	}
 
-	t := host.textures[texture]
+	target_texture := host.textures[texture]
 	grow_buffer(&host.atlas_instances, &host.atlas_cap, size, {.VERTEX})
-	stage_buffer(host.atlas_instances, 0, ([^]u8)(instances)[:size], true)
+	instance_bytes := ([^]u8)(instances)[:size]
+	stage_buffer(host.atlas_instances, 0, instance_bytes, true)
 	flush_uploads()
 
-	ct := sdl.GPUColorTargetInfo {
-		texture  = t.tex,
+	color_target := sdl.GPUColorTargetInfo {
+		texture  = target_texture.texture,
 		load_op  = .LOAD,
 		store_op = .STORE,
 	}
 
-	pass := sdl.BeginGPURenderPass(host.cmd, &ct, 1, nil)
+	pass := sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil)
 	sdl.BindGPUGraphicsPipeline(pass, host.atlas_pipeline)
-	vb := sdl.GPUBufferBinding{host.atlas_instances, 0}
-	sdl.BindGPUVertexBuffers(pass, 0, &vb, 1)
-	bind_common(pass, f32(t.w), f32(t.h))
+
+	buffer_binding := sdl.GPUBufferBinding{host.atlas_instances, 0}
+	sdl.BindGPUVertexBuffers(pass, 0, &buffer_binding, 1)
+	bind_common(pass, f32(target_texture.w), f32(target_texture.h))
 
 	bindings: [TEX_SLOTS + 1]sdl.GPUTextureSamplerBinding
-	for &b in bindings {
-		b = {host.empty, host.sampler}
+	for &binding in bindings {
+		binding = {host.empty, host.sampler}
 	}
 
 	sdl.BindGPUFragmentSamplers(pass, 0, &bindings[0], len(bindings))
@@ -768,133 +948,166 @@ gpu_storage_upload :: proc(which: i32, offset: int, data: rawptr, size: int, cap
 		return
 	}
 
-	buf := &host.storage[which]
-	if buf^ == nil || host.storage_cap[which] < capacity {
-		if buf^ != nil {
-			append(&host.doomed_buffers, buf^)
+	buffer := &host.storage[which]
+	if buffer^ == nil || host.storage_cap[which] < capacity {
+		if buffer^ != nil {
+			append(&host.doomed_buffers, buffer^)
 		}
-		buf^ = sdl.CreateGPUBuffer(host.dev, {usage = {.GRAPHICS_STORAGE_READ}, size = u32((capacity + 3) / 4 * 4)})
+
+		aligned_size := u32((capacity + 3) / 4 * 4)
+		buffer^ = sdl.CreateGPUBuffer(host.device, {usage = {.GRAPHICS_STORAGE_READ}, size = aligned_size})
 		host.storage_cap[which] = capacity
 	}
 
-	stage_buffer(buf^, u32(offset), ([^]u8)(data)[:size], false)
+	bytes := ([^]u8)(data)[:size]
+	stage_buffer(buffer^, u32(offset), bytes, false)
 }
 
 gpu_end_frame :: proc() {
 	prof.zone("gpu end frame")
-	cmd := ensure_cmd()
+	command_buffer := ensure_cmd()
 	flush_uploads()
+
 	if !host.cleared && host.target != nil {
-		ct := sdl.GPUColorTargetInfo {
+		color_target := sdl.GPUColorTargetInfo {
 			texture     = host.target,
 			load_op     = .CLEAR,
 			store_op    = .STORE,
 			clear_color = host.clear,
 		}
-		sdl.EndGPURenderPass(sdl.BeginGPURenderPass(cmd, &ct, 1, nil))
+		clear_pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, nil)
+		sdl.EndGPURenderPass(clear_pass)
 		host.cleared = true
 	}
 
 	download: ^sdl.GPUTransferBuffer
-	w, h := host.frame_w, host.frame_h
+	w := host.frame_w
+	h := host.frame_h
 
 	if host.capture && host.target != nil {
-		download = sdl.CreateGPUTransferBuffer(host.dev, {usage = .DOWNLOAD, size = w * h * 4})
-		cp := sdl.BeginGPUCopyPass(cmd)
-		sdl.DownloadFromGPUTexture(
-			cp,
-			{texture = host.target, w = w, h = h, d = 1},
-			{transfer_buffer = download, pixels_per_row = w, rows_per_layer = h},
-		)
-		sdl.EndGPUCopyPass(cp)
+		download = sdl.CreateGPUTransferBuffer(host.device, {usage = .DOWNLOAD, size = w * h * 4})
+		copy_pass := sdl.BeginGPUCopyPass(command_buffer)
+		source := sdl.GPUTextureRegion {
+			texture = host.target,
+			w       = w,
+			h       = h,
+			d       = 1,
+		}
+		destination := sdl.GPUTextureTransferInfo {
+			transfer_buffer = download,
+			pixels_per_row  = w,
+			rows_per_layer  = h,
+		}
+		sdl.DownloadFromGPUTexture(copy_pass, source, destination)
+		sdl.EndGPUCopyPass(copy_pass)
 	}
 
 	if host.present && !host.hidden && host.target != nil {
-		swap: ^sdl.GPUTexture
-		sw, sh: u32
-		t0 := host_now()
+		swapchain: ^sdl.GPUTexture
+		swapchain_w, swapchain_h: u32
+		wait_start := host_now()
 		acquired: bool
 		{
 			prof.zone("swapchain wait")
-			acquired = sdl.WaitAndAcquireGPUSwapchainTexture(cmd, host.window, &swap, &sw, &sh)
-		}
-		st.stats.wait_us += u32((host_now() - t0) * 1000)
-		probe.wait_us += u64((host_now() - t0) * 1000)
-		sched_waited(host_now() - t0)
-		if acquired && swap != nil {
-			prof.zone("blit")
-			host.swap_w, host.swap_h = sw, sh
-			bw, bh := min(sw, w), min(sh, h)
-			sdl.BlitGPUTexture(
-				cmd,
-				{
-					source = {texture = host.target, w = bw, h = bh},
-					destination = {texture = swap, w = bw, h = bh},
-					load_op = .CLEAR,
-					clear_color = host.clear,
-				},
+			acquired = sdl.WaitAndAcquireGPUSwapchainTexture(
+				command_buffer,
+				host.window,
+				&swapchain,
+				&swapchain_w,
+				&swapchain_h,
 			)
+		}
+
+		state.stats.wait_us += u32((host_now() - wait_start) * 1000)
+		probe.wait_us += u64((host_now() - wait_start) * 1000)
+		sched_waited(host_now() - wait_start)
+
+		if acquired && swapchain != nil {
+			prof.zone("blit")
+			host.swap_w = swapchain_w
+			host.swap_h = swapchain_h
+			blit_w := min(swapchain_w, w)
+			blit_h := min(swapchain_h, h)
+			blit := sdl.GPUBlitInfo {
+				source = {texture = host.target, w = blit_w, h = blit_h},
+				destination = {texture = swapchain, w = blit_w, h = blit_h},
+				load_op = .CLEAR,
+				clear_color = host.clear,
+			}
+			sdl.BlitGPUTexture(command_buffer, blit)
 		}
 	}
 
 	{
 		prof.zone("video blit")
-		video_blit(cmd)
+		video_blit(command_buffer)
 	}
-	host.cmd = nil
+
+	host.command_buffer = nil
 	if download != nil {
-		fence := sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
-		_ = sdl.WaitForGPUFences(host.dev, true, &fence, 1)
-		sdl.ReleaseGPUFence(host.dev, fence)
+		fence := sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
+		_ = sdl.WaitForGPUFences(host.device, true, &fence, 1)
+		sdl.ReleaseGPUFence(host.device, fence)
 
-		px := ([^]u8)(sdl.MapGPUTransferBuffer(host.dev, download, false))
-		host.pixels = make([]u8, w * h * 4, ar.reset(&host.pixels_arena))
-		copy(host.pixels, px[:w * h * 4])
-		sdl.UnmapGPUTransferBuffer(host.dev, download)
-		sdl.ReleaseGPUTransferBuffer(host.dev, download)
+		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, download, false))
+		pixel_bytes := w * h * 4
+		pixels_allocator := arena.reset(&host.pixels_arena)
+		host.pixels = make([]u8, pixel_bytes, pixels_allocator)
+		copy(host.pixels, mapped[:pixel_bytes])
+		sdl.UnmapGPUTransferBuffer(host.device, download)
+		sdl.ReleaseGPUTransferBuffer(host.device, download)
 
-		host.pixels_w, host.pixels_h = w, h
+		host.pixels_w = w
+		host.pixels_h = h
 		// The target is BGRA and premultiplied; captures are straight RGBA.
 		bgra := host.format == .B8G8R8A8_UNORM
 
 		for i := 0; i < len(host.pixels); i += 4 {
-			p := host.pixels[i:][:4]
+			pixel := host.pixels[i:][:4]
 			if bgra {
-				p[0], p[2] = p[2], p[0]
+				pixel[0], pixel[2] = pixel[2], pixel[0]
 			}
 
-			if a := u32(p[3]); a > 0 && a < 255 {
-				p[0] = u8(min(u32(p[0]) * 255 / a, 255))
-				p[1] = u8(min(u32(p[1]) * 255 / a, 255))
-				p[2] = u8(min(u32(p[2]) * 255 / a, 255))
+			alpha := u32(pixel[3])
+			if alpha > 0 && alpha < 255 {
+				pixel[0] = u8(min(u32(pixel[0]) * 255 / alpha, 255))
+				pixel[1] = u8(min(u32(pixel[1]) * 255 / alpha, 255))
+				pixel[2] = u8(min(u32(pixel[2]) * 255 / alpha, 255))
 			}
 		}
+
 		host.capture = false
 	} else if host.hidden || !host.present {
 		// With no swapchain to wait on, a frame waits for the one before.
-		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
+		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
 	} else {
 		prof.zone("submit")
-		t := host_now()
-		_ = sdl.SubmitGPUCommandBuffer(cmd)
-		sched_waited(host_now() - t)
+		submit_start := host_now()
+		_ = sdl.SubmitGPUCommandBuffer(command_buffer)
+		sched_waited(host_now() - submit_start)
 	}
 
 	prof.zone("release")
-	for t in host.doomed {
-		sdl.ReleaseGPUTexture(host.dev, t)
+	for doomed_texture in host.doomed {
+		sdl.ReleaseGPUTexture(host.device, doomed_texture)
 	}
 	clear(&host.doomed)
 
-	for b in host.doomed_buffers {
-		sdl.ReleaseGPUBuffer(host.dev, b)
+	for doomed_buffer in host.doomed_buffers {
+		sdl.ReleaseGPUBuffer(host.device, doomed_buffer)
 	}
 	clear(&host.doomed_buffers)
 }
 
 // Font and image requests are answered between frames, as the browser answered them later.
 host_font_load :: proc(style: i32, family: string, weight: i32, italic: b32) {
-	append(&host.font_requests, Font_Request{style, strings.clone(family, requests_alloc()), weight, bool(italic)})
+	request := Font_Request {
+		style  = style,
+		family = strings.clone(family, requests_alloc()),
+		weight = weight,
+		italic = bool(italic),
+	}
+	append(&host.font_requests, request)
 }
 
 host_font_file :: proc(file: i32) {
@@ -902,18 +1115,35 @@ host_font_file :: proc(file: i32) {
 }
 
 host_image_load :: proc(image: i32, ticket: u32, url: string, max_px: i32) {
-	append(&host.image_requests, Image_Request{image, ticket, strings.clone(url, requests_alloc()), max_px})
+	request := Image_Request {
+		image  = image,
+		ticket = ticket,
+		url    = strings.clone(url, requests_alloc()),
+		max_px = max_px,
+	}
+	append(&host.image_requests, request)
 }
 
 host_font_id :: proc(key: string) -> i32 {
-	if id, ok := host.file_keys[key]; ok do return id
-	if host.font_bytes == nil do return -1
+	if known_id, ok := host.file_keys[key]; ok {
+		return known_id
+	}
+
+	if host.font_bytes == nil {
+		return -1
+	}
+
 	bytes := host.font_bytes(key)
-	if len(bytes) == 0 do return -1
-	id := i32(len(host.files))
+	if len(bytes) == 0 {
+		return -1
+	}
+
+	file_id := i32(len(host.files))
 	append(&host.files, bytes)
-	host.file_keys[strings.clone(key, runtime.heap_allocator())] = id
-	return id
+	owned_key := strings.clone(key, runtime.heap_allocator())
+	host.file_keys[owned_key] = file_id
+
+	return file_id
 }
 
 requests_alloc :: proc() -> mem.Allocator {
@@ -924,75 +1154,102 @@ requests_alloc :: proc() -> mem.Allocator {
 host_poll :: proc() -> bool {
 	// Answering a request can make more, which go to the other arena.
 	host.requests_at = 1 - host.requests_at
-	ar.reset(&host.requests_mem[host.requests_at])
+	arena.reset(&host.requests_mem[host.requests_at])
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
-	any := false
+	arrived := false
 
 	for len(host.font_requests) > 0 || len(host.file_requests) > 0 {
 		for i := 0; i < len(host.font_requests); i += 1 {
-			r := host.font_requests[i]
-			any = true
+			request := host.font_requests[i]
+			arrived = true
 			words := make([dynamic]u32, context.temp_allocator)
-			if strings.equal_fold(r.family, "Noto Color Emoji") {
-				append(&words, 0, 0, 1, FONT_EMOJI, 0)
-			} else if strings.equal_fold(r.family, "Funnel Display") {
-				wght := transmute(u32)f32(clamp(r.weight, 300, 800))
-				append(&words, r.italic ? 1 : 0, wght, 3, FONT_FUNNEL, 0, FONT_UPRIGHT, 0, FONT_EMOJI, 0)
-			} else if host.font_source != nil &&
-			   !strings.equal_fold(r.family, "Inter") &&
-			   !strings.equal_fold(r.family, DEFAULT_FAMILY) {
-				key, synth, ok := host.font_source(r.family, r.weight, r.italic)
-				file := ok ? host_font_id(key) : -1
-				if file >= 0 {
-					wght := transmute(u32)f32(clamp(r.weight, 1, 1000))
-					fallback: u32 = r.italic ? FONT_ITALIC : FONT_UPRIGHT
-					append(&words, synth ? 1 : 0, wght, 3, u32(file), 0, fallback, 0, FONT_EMOJI, 0)
-				}
-			} else {
-				wght := transmute(u32)f32(clamp(r.weight, 100, 900))
-				append(&words, 0, wght, 2, r.italic ? FONT_ITALIC : FONT_UPRIGHT, 0, FONT_EMOJI, 0)
+
+			italic_flag: u32 = 0
+			upright_or_italic: u32 = FONT_UPRIGHT
+			if request.italic {
+				italic_flag = 1
+				upright_or_italic = FONT_ITALIC
 			}
 
-			on_font_style(int(r.style), words[:])
+			is_emoji_family := strings.equal_fold(request.family, "Noto Color Emoji")
+			is_funnel_family := strings.equal_fold(request.family, "Funnel Display")
+			is_inter_family := strings.equal_fold(request.family, "Inter")
+			is_default_family := strings.equal_fold(request.family, DEFAULT_FAMILY)
+			has_own_file := host.font_source != nil && !is_inter_family && !is_default_family
+
+			if is_emoji_family {
+				append(&words, 0, 0, 1, FONT_EMOJI, 0)
+			} else if is_funnel_family {
+				weight_word := transmute(u32)f32(clamp(request.weight, 300, 800))
+				append(&words, italic_flag, weight_word, 3, FONT_FUNNEL, 0, FONT_UPRIGHT, 0, FONT_EMOJI, 0)
+			} else if has_own_file {
+				key, synth_italic, ok := host.font_source(request.family, request.weight, request.italic)
+				file: i32 = -1
+				if ok {
+					file = host_font_id(key)
+				}
+
+				if file >= 0 {
+					weight_word := transmute(u32)f32(clamp(request.weight, 1, 1000))
+					synth_flag: u32 = 0
+					if synth_italic {
+						synth_flag = 1
+					}
+
+					append(&words, synth_flag, weight_word, 3, u32(file), 0, upright_or_italic, 0, FONT_EMOJI, 0)
+				}
+			} else {
+				weight_word := transmute(u32)f32(clamp(request.weight, 100, 900))
+				append(&words, 0, weight_word, 2, upright_or_italic, 0, FONT_EMOJI, 0)
+			}
+
+			on_font_style(int(request.style), words[:])
 		}
 		clear(&host.font_requests)
 
 		for i := 0; i < len(host.file_requests); i += 1 {
-			f := host.file_requests[i]
-			any = true
-			if f >= 0 && int(f) < len(host.files) && host.files[f] != nil {
-				on_font_file(int(f), raw_data(host.files[f]), len(host.files[f]))
+			file := host.file_requests[i]
+			arrived = true
+
+			file_in_range := file >= 0 && int(file) < len(host.files)
+			if file_in_range && host.files[file] != nil {
+				file_bytes := host.files[file]
+				on_font_file(int(file), raw_data(file_bytes), len(file_bytes))
 			} else {
-				on_font_file(int(f), nil, 0)
+				on_font_file(int(file), nil, 0)
 			}
 		}
 		clear(&host.file_requests)
 	}
 
 	for i := 0; i < len(host.image_requests); i += 1 {
-		r := host.image_requests[i]
-		any = true
-		decode_submit(r.image, r.ticket, strings.clone(r.url, runtime.heap_allocator()), r.max_px)
+		request := host.image_requests[i]
+		arrived = true
+		url := strings.clone(request.url, runtime.heap_allocator())
+		decode_submit(request.image, request.ticket, url, request.max_px)
 	}
 
 	for sched_room(.Image, decode_next_weight()) {
-		d, ok := decode_take_one()
-		if !ok do break
-		any = true
+		decoded := decode_take_one() or_break
+
+		arrived = true
 		sched_unit_begin(.Image)
+
 		texture: u32
-		if d.pixels != nil {
-			texture = host_image_texture(d)
-			delete(d.pixels, runtime.heap_allocator())
+		if decoded.pixels != nil {
+			texture = host_image_texture(decoded)
+			delete(decoded.pixels, runtime.heap_allocator())
 		}
-		on_image_loaded(int(d.image), d.ticket, texture, d.w, d.h)
-		sched_unit_end(decoded_weight(d))
+
+		on_image_loaded(int(decoded.image), decoded.ticket, texture, decoded.w, decoded.h)
+		sched_unit_end(decoded_weight(decoded))
 	}
 
 	clear(&host.image_requests)
-	if any {
+	if arrived {
 		layout_dirty_frames()
 	}
-	return any
+
+	return arrived
 }

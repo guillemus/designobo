@@ -12,7 +12,7 @@ SYNTHETIC_SKEW :: 0.25
 
 // The glyph slot's outline in font units, y up; valid until the font's next glyph load.
 Outline :: struct {
-	ol: ^FT_Outline,
+	outline: ^FT_Outline,
 }
 
 Cell_Box :: struct {
@@ -26,38 +26,40 @@ scratch: struct {
 	contours: [dynamic]u16,
 }
 
-glyph_outline :: proc(f: ^Font, glyph: u32) -> (o: Outline, ok: bool) {
-	if FT_Load_Glyph(
-		   f.face,
-		   c.uint(glyph),
-		   FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_IGNORE_TRANSFORM,
-	   ) !=
-	   0 {
+glyph_outline :: proc(font: ^Font, glyph: u32) -> (Outline, bool) {
+	load_flags: i32 = FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_IGNORE_TRANSFORM
+	load_error := FT_Load_Glyph(font.face, c.uint(glyph), load_flags)
+	if load_error != 0 {
 		return {}, false
 	}
 
-	slot := f.face.glyph
-	if slot.format != hb_tag("outl") || slot.outline.n_points == 0 || slot.outline.n_contours == 0 {
+	slot := font.face.glyph
+	is_outline := slot.format == hb_tag("outl")
+	is_empty := slot.outline.n_points == 0 || slot.outline.n_contours == 0
+	if !is_outline || is_empty {
 		return {}, false
 	}
 
-	o.ol = &slot.outline
-	if f.synth_italic {
-		m := FT_Matrix{1 << 16, c.long(SYNTHETIC_SKEW * (1 << 16)), 0, 1 << 16}
-		FT_Outline_Transform(o.ol, &m)
+	outline := Outline {
+		outline = &slot.outline,
+	}
+	if font.synth_italic {
+		skew := FT_Matrix{1 << 16, c.long(SYNTHETIC_SKEW * (1 << 16)), 0, 1 << 16}
+		FT_Outline_Transform(outline.outline, &skew)
 	}
 
-	return o, true
+	return outline, true
 }
 
 // Pixel box covering the outline at `scale` px per font unit, with a margin for antialiasing.
-outline_box :: proc(o: Outline, scale, shift_x: f32) -> Cell_Box {
+outline_box :: proc(glyph: Outline, scale, shift_x: f32) -> Cell_Box {
 	lo := [2]f32{max(f32), max(f32)}
 	hi := [2]f32{min(f32), min(f32)}
 
-	for p in o.ol.points[:o.ol.n_points] {
-		lo = {min(lo.x, f32(p.x)), min(lo.y, f32(p.y))}
-		hi = {max(hi.x, f32(p.x)), max(hi.y, f32(p.y))}
+	points := glyph.outline.points[:glyph.outline.n_points]
+	for point in points {
+		lo = {min(lo.x, f32(point.x)), min(lo.y, f32(point.y))}
+		hi = {max(hi.x, f32(point.x)), max(hi.y, f32(point.y))}
 	}
 
 	return {
@@ -70,31 +72,37 @@ outline_box :: proc(o: Outline, scale, shift_x: f32) -> Cell_Box {
 
 // Rasterises into the w*h cell at (x, y) of the page; (x0, y0) is the cell's top-left relative to
 // the pen.
-raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, x, y, w, h: i32) {
-	src := o.ol
-	n := int(src.n_points)
+raster_outline :: proc(page: ^Shelf_Page, glyph: Outline, scale, shift_x: f32, x0, y0, x, y, w, h: i32) {
+	source := glyph.outline
+	point_count := int(source.n_points)
 	if scratch.points.allocator.procedure == nil {
-		scratch.points.allocator, scratch.tags.allocator, scratch.contours.allocator = st.alloc, st.alloc, st.alloc
+		scratch.points.allocator = state.allocator
+		scratch.tags.allocator = state.allocator
+		scratch.contours.allocator = state.allocator
 	}
-	resize(&scratch.points, n)
-	resize(&scratch.tags, n)
-	resize(&scratch.contours, int(src.n_contours))
+
+	resize(&scratch.points, point_count)
+	resize(&scratch.tags, point_count)
+	resize(&scratch.contours, int(source.n_contours))
 
 	// 26.6 px with the cell's bottom-left at the origin: FreeType's bitmaps are y up from there.
-	sx, sy := (shift_x - f32(x0)) * 64, f32(y0 + h) * 64
-	s := scale * 64
+	offset_x := (shift_x - f32(x0)) * 64
+	offset_y := f32(y0 + h) * 64
+	scale_26_6 := scale * 64
 
-	for i in 0 ..< n {
-		v := src.points[i]
-		scratch.points[i] = {c.long(math.round(f32(v.x) * s + sx)), c.long(math.round(f32(v.y) * s + sy))}
+	for i in 0 ..< point_count {
+		point := source.points[i]
+		scaled_x := c.long(math.round(f32(point.x) * scale_26_6 + offset_x))
+		scaled_y := c.long(math.round(f32(point.y) * scale_26_6 + offset_y))
+		scratch.points[i] = {scaled_x, scaled_y}
 	}
 
-	copy(scratch.tags[:], src.tags[:n])
-	copy(scratch.contours[:], src.contours[:src.n_contours])
+	copy(scratch.tags[:], source.tags[:point_count])
+	copy(scratch.contours[:], source.contours[:source.n_contours])
 
 	outline := FT_Outline {
-		n_contours = src.n_contours,
-		n_points   = src.n_points,
+		n_contours = source.n_contours,
+		n_points   = source.n_points,
 		points     = raw_data(scratch.points),
 		tags       = raw_data(scratch.tags),
 		contours   = raw_data(scratch.contours),
@@ -102,17 +110,18 @@ raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, 
 
 	// The rasteriser only writes covered spans: the recycled cell is cleared first.
 	for row in y ..< y + h {
-		start := int(row * p.size + x)
-		for &b in p.data[start:][:w] {
-			b = 0
+		row_start := int(row * page.size + x)
+		for &pixel in page.data[row_start:][:w] {
+			pixel = 0
 		}
 	}
 
+	cell_start := int(y * page.size + x)
 	target := FT_Bitmap {
 		rows       = c.uint(h),
 		width      = c.uint(w),
-		pitch      = c.int(p.size),
-		buffer     = raw_data(p.data[int(y * p.size + x):]),
+		pitch      = c.int(page.size),
+		buffer     = raw_data(page.data[cell_start:]),
 		num_grays  = 256,
 		pixel_mode = FT_PIXEL_MODE_GRAY,
 	}
@@ -123,7 +132,7 @@ raster_outline :: proc(p: ^Shelf_Page, o: Outline, scale, shift_x: f32, x0, y0, 
 		flags  = FT_RASTER_FLAG_AA,
 	}
 
-	_ = FT_Outline_Render(st.ft, &outline, &params)
-	p.dirty_y0 = min(p.dirty_y0, y)
-	p.dirty_y1 = max(p.dirty_y1, y + h)
+	_ = FT_Outline_Render(state.freetype, &outline, &params)
+	page.dirty_y0 = min(page.dirty_y0, y)
+	page.dirty_y1 = max(page.dirty_y1, y + h)
 }

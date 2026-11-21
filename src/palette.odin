@@ -1,10 +1,11 @@
 package designobo
 
-import ar "arena"
+import "arena"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import "db"
+import "platform"
 import "theme"
 import "ui"
 import sdl "vendor:sdl3"
@@ -43,54 +44,69 @@ Palette_Item :: struct {
 }
 
 Palette :: struct {
-	open:      bool,
-	opened_at: f64,
-	arena:     virtual.Arena,
-	items:     [dynamic]Palette_Item, // everything there is, in the arena
-	shown:     [dynamic]int, // what matches, best first
-	sel:       int,
-	last_q:    string,
-	mouse:     [2]f32,
+	open:       bool,
+	opened_at:  f64,
+	arena:      virtual.Arena,
+	items:      [dynamic]Palette_Item, // everything there is, in the arena
+	shown:      [dynamic]int, // what matches, best first
+	selected:   int,
+	last_query: string,
+	mouse:      [2]f32,
 }
 
-pal: Palette
+palette_state: Palette
 
 PALETTE_FIELD :: "palette-field"
 PALETTE_MAX :: 60
 PALETTE_LIST :: "palette-list"
 
+@(private = "file")
+PALETTE_RECENT_FRAMES :: 8
+
+@(private = "file")
+PALETTE_RECENT_PROJECTS :: 6
+
+@(private = "file")
+PALETTE_FADE_S :: 0.12
+
 palette_open :: proc() {
-	if pal.open do return
-	ui.close_menu()
-	ar.reset(&pal.arena)
-	pal = {
-		open      = true,
-		opened_at = ui.t,
-		arena     = pal.arena,
-		mouse     = plat.mouse,
+	if palette_state.open {
+		return
 	}
 
-	a := virtual.arena_allocator(&pal.arena)
-	pal.items = make([dynamic]Palette_Item, a)
-	pal.shown = make([dynamic]int, a)
+	ui.close_menu()
+	arena.reset(&palette_state.arena)
+	palette_state = {
+		open      = true,
+		opened_at = ui.time,
+		arena     = palette_state.arena,
+		mouse     = platform.state.mouse,
+	}
+
+	allocator := virtual.arena_allocator(&palette_state.arena)
+	palette_state.items = make([dynamic]Palette_Item, allocator)
+	palette_state.shown = make([dynamic]int, allocator)
 
 	end_text_edit()
-	palette_load(a)
+	palette_load(allocator)
 	ui.focus_field(PALETTE_FIELD, "")
 	palette_filter("")
 }
 
 palette_close :: proc() {
-	if ui.focused(PALETTE_FIELD) do ui.blur()
-	pal.last_q = ""
-	pal.open = false
+	if ui.focused(PALETTE_FIELD) {
+		ui.blur()
+	}
+
+	palette_state.last_query = ""
+	palette_state.open = false
 }
 
 @(private = "file")
-palette_load :: proc(a := context.allocator) {
-	acts := [?]struct {
+palette_load :: proc(allocator := context.allocator) {
+	actions := [?]struct {
 		label, keys: string,
-		act:         Palette_Action,
+		action:      Palette_Action,
 		editor:      bool,
 	} {
 		{"New project", "⌘N", .New_Project, false},
@@ -100,161 +116,227 @@ palette_load :: proc(a := context.allocator) {
 		{"Welcome and setup", "", .Onboarding, false},
 	}
 
-	for x in acts {
-		if x.editor && app.screen != .Editor do continue
-		append(&pal.items, Palette_Item{kind = .Action, label = x.label, keys = x.keys, action = x.act})
+	for action in actions {
+		if action.editor && app.screen != .Editor {
+			continue
+		}
+
+		action_item := Palette_Item {
+			kind   = .Action,
+			label  = action.label,
+			keys   = action.keys,
+			action = action.action,
+		}
+		append(&palette_state.items, action_item)
 	}
 
-	for p in db.list_projects(allocator = a) {
-		append(
-			&pal.items,
-			Palette_Item {
-				kind = .Project,
-				label = p.name != "" ? p.name : "Untitled project",
-				detail = "Project",
-				project = p.id,
-				edited = p.updated_at,
-			},
-		)
+	for project in db.list_projects(allocator = allocator) {
+		label := project.name
+		if label == "" {
+			label = "Untitled project"
+		}
+
+		project_item := Palette_Item {
+			kind    = .Project,
+			label   = label,
+			detail  = "Project",
+			project = project.id,
+			edited  = project.updated_at,
+		}
+		append(&palette_state.items, project_item)
 	}
 
-	for pg in db.find_pages(a) {
+	for found_page in db.find_pages(allocator) {
 		// A project's only page is the project itself.
-		if pg.pages < 2 do continue
-		append(
-			&pal.items,
-			Palette_Item {
-				kind = .Page,
-				label = pg.name,
-				detail = pg.project_name,
-				page = pg.page,
-				project = pg.project,
-				edited = pg.edited,
-			},
-		)
+		if found_page.pages < 2 {
+			continue
+		}
+
+		page_item := Palette_Item {
+			kind    = .Page,
+			label   = found_page.name,
+			detail  = found_page.project_name,
+			page    = found_page.page,
+			project = found_page.project,
+			edited  = found_page.edited,
+		}
+		append(&palette_state.items, page_item)
 	}
 
-	for f in db.find_frames(a) {
-		detail := f.pages > 1 ? strings.concatenate({f.project_name, " · ", f.page_name}, a) : f.project_name
-		append(
-			&pal.items,
-			Palette_Item {
-				kind = .Frame,
-				label = f.name,
-				detail = detail,
-				frame = f.frame,
-				page = f.page,
-				project = f.project,
-				edited = f.edited,
-			},
-		)
+	for found_frame in db.find_frames(allocator) {
+		detail := found_frame.project_name
+		if found_frame.pages > 1 {
+			detail = strings.concatenate({found_frame.project_name, " · ", found_frame.page_name}, allocator)
+		}
+
+		frame_item := Palette_Item {
+			kind    = .Frame,
+			label   = found_frame.name,
+			detail  = detail,
+			frame   = found_frame.frame,
+			page    = found_frame.page,
+			project = found_frame.project,
+			edited  = found_frame.edited,
+		}
+		append(&palette_state.items, frame_item)
 	}
 }
 
-// How well q matches: every word of it in the label, or else in where it is, the label's
+// How well query matches: every word of it in the label, or else in where it is, the label's
 // letters in order at worst. -1 for no match.
 @(private = "file")
-palette_score :: proc(it: Palette_Item, q: string) -> int {
-	label := strings.to_lower(it.label, frame_alloc())
-	detail := strings.to_lower(it.detail, frame_alloc())
+palette_score :: proc(item: Palette_Item, query: string) -> int {
+	label := strings.to_lower(item.label, tick_alloc())
+	detail := strings.to_lower(item.detail, tick_alloc())
 	total := 0
 
-	for word in strings.fields(q, frame_alloc()) {
-		best := -1
-		if i := strings.index(label, word); i >= 0 {
-			best = 1000 - min(i, 100)
-			if i == 0 do best += 500
-			else if label[i - 1] == ' ' || label[i - 1] == '-' do best += 300
-			if len(word) == len(label) do best += 400
+	for word in strings.fields(query, tick_alloc()) {
+		word_score := -1
+		if label_at := strings.index(label, word); label_at >= 0 {
+			word_score = 1000 - min(label_at, 100)
+
+			if label_at == 0 {
+				word_score += 500
+			} else if label[label_at - 1] == ' ' || label[label_at - 1] == '-' {
+				word_score += 300
+			}
+
+			if len(word) == len(label) {
+				word_score += 400
+			}
 		} else if strings.contains(detail, word) {
-			best = 400
-		} else if n := subsequence(label, word); n >= 0 {
-			best = n
+			word_score = 400
+		} else if letters_score := subsequence(label, word); letters_score >= 0 {
+			word_score = letters_score
 		}
 
-		if best < 0 do return -1
-		total += best
+		if word_score < 0 {
+			return -1
+		}
+
+		total += word_score
 	}
 
 	return total
 }
 
-// Points for word's letters found in order in s, more when they run together or start words.
+// Points for word's letters found in order in text, more when they run together or start words.
 @(private = "file")
-subsequence :: proc(s, word: string) -> int {
-	score, at := 0, 0
-	prev := -2
+subsequence :: proc(text, word: string) -> int {
+	score := 0
+	search_from := 0
+	previous_found := -2
 
 	for i in 0 ..< len(word) {
 		found := -1
-		for j in at ..< len(s) {
-			if s[j] == word[i] {
+		for j in search_from ..< len(text) {
+			if text[j] == word[i] {
 				found = j
 				break
 			}
 		}
 
-		if found < 0 do return -1
+		if found < 0 {
+			return -1
+		}
+
 		score += 10
-		if found == prev + 1 do score += 15
-		if found == 0 || s[found - 1] == ' ' do score += 20
-		prev = found
-		at = found + 1
+		if found == previous_found + 1 {
+			score += 15
+		}
+		if found == 0 || text[found - 1] == ' ' {
+			score += 20
+		}
+
+		previous_found = found
+		search_from = found + 1
 	}
 
 	return score
 }
 
 @(private = "file")
-palette_filter :: proc(q: string) {
-	clear(&pal.shown)
-	pal.sel = 0
+palette_filter :: proc(query: string) {
+	clear(&palette_state.shown)
+	palette_state.selected = 0
 	ui.scroll_reset(ui.id(PALETTE_LIST))
-	q := strings.to_lower(strings.trim_space(q), frame_alloc())
+	lower_query := strings.to_lower(strings.trim_space(query), tick_alloc())
 
-	if q == "" {
+	if lower_query == "" {
 		// Nothing typed: what's at hand. This project's frames, the recent projects, the commands.
-		n := 0
-		for it, i in pal.items do if it.kind == .Frame && app.screen == .Editor && it.page == app.page {
-			append(&pal.shown, i)
-			n += 1
-			if n == 8 do break
+		shown_count := 0
+		for item, i in palette_state.items {
+			is_open_page_frame := item.kind == .Frame && app.screen == .Editor && item.page == app.page
+			if !is_open_page_frame {
+				continue
+			}
+
+			append(&palette_state.shown, i)
+			shown_count += 1
+			if shown_count == PALETTE_RECENT_FRAMES {
+				break
+			}
 		}
 
-		n = 0
-		for it, i in pal.items do if it.kind == .Project && !(app.screen == .Editor && it.project == app.project.id) {
-			append(&pal.shown, i)
-			n += 1
-			if n == 6 do break
+		shown_count = 0
+		for item, i in palette_state.items {
+			is_open_project := app.screen == .Editor && item.project == app.project.id
+			if item.kind != .Project || is_open_project {
+				continue
+			}
+
+			append(&palette_state.shown, i)
+			shown_count += 1
+			if shown_count == PALETTE_RECENT_PROJECTS {
+				break
+			}
 		}
 
-		for it, i in pal.items do if it.kind == .Action do append(&pal.shown, i)
+		for item, i in palette_state.items {
+			if item.kind == .Action {
+				append(&palette_state.shown, i)
+			}
+		}
 
 		return
 	}
 
-	for &it, i in pal.items {
-		it.score = palette_score(it, q)
-		if it.score < 0 do continue
+	for &item, i in palette_state.items {
+		item.score = palette_score(item, lower_query)
+		if item.score < 0 {
+			continue
+		}
 
 		// Projects first among equals, then what's in the open project.
-		if it.kind == .Project do it.score += 50
-		if app.screen == .Editor && it.project == app.project.id do it.score += 30
-		append(&pal.shown, i)
-	}
-	// Stable, so the database's own order (recent projects first) breaks ties.
-	slice.stable_sort_by(pal.shown[:], proc(a, b: int) -> bool {return pal.items[a].score > pal.items[b].score})
+		if item.kind == .Project {
+			item.score += 50
+		}
+		if app.screen == .Editor && item.project == app.project.id {
+			item.score += 30
+		}
 
-	if len(pal.shown) > PALETTE_MAX do resize(&pal.shown, PALETTE_MAX)
+		append(&palette_state.shown, i)
+	}
+
+	by_score :: proc(a, b: int) -> bool {
+		return palette_state.items[a].score > palette_state.items[b].score
+	}
+
+	// Stable, so the database's own order (recent projects first) breaks ties.
+	slice.stable_sort_by(palette_state.shown[:], by_score)
+
+	if len(palette_state.shown) > PALETTE_MAX {
+		resize(&palette_state.shown, PALETTE_MAX)
+	}
 }
 
 @(private = "file")
-palette_go :: proc(it: Palette_Item) {
+palette_go :: proc(item: Palette_Item) {
 	palette_close()
 
-	switch it.kind {
+	switch item.kind {
 	case .Action:
-		switch it.action {
+		switch item.action {
 		case .New_Project:
 			new_project()
 		case .Dashboard:
@@ -269,31 +351,44 @@ palette_go :: proc(it: Palette_Item) {
 		}
 
 	case .Project:
-		if !(app.screen == .Editor && app.project.id == it.project) do open_project(it.project)
+		is_open_project := app.screen == .Editor && app.project.id == item.project
+		if !is_open_project {
+			open_project(item.project)
+		}
 
 	case .Page:
-		if app.screen == .Editor && app.project.id == it.project {
-			if app.page != it.page do open_page(it.page)
+		if app.screen == .Editor && app.project.id == item.project {
+			if app.page != item.page {
+				open_page(item.page)
+			}
 		} else {
-			open_project(it.project, it.page)
+			open_project(item.project, item.page)
 		}
 
 	case .Frame:
 		nav_leave()
-		if app.screen == .Editor && app.project.id == it.project {
-			if app.page != it.page do open_page(it.page)
+
+		if app.screen == .Editor && app.project.id == item.project {
+			if app.page != item.page {
+				open_page(item.page)
+			}
 		} else {
-			open_project(it.project, it.page)
+			open_project(item.project, item.page)
 		}
-		select_only(frame_key(it.frame))
+
+		select_only(frame_key(item.frame))
 		// Jumping to a 32px icon shouldn't fill the screen with it.
 		zoom_to_selection(max_zoom = 2)
 	}
 }
 
 palette :: proc() {
-	if !pal.open {
-		if ui.focus == 0 && dlg.kind == .None && app.screen != .Welcome && ui.key(sdl.K_K, {.Cmd}) do palette_open()
+	if !palette_state.open {
+		can_open := ui.focus == 0 && dialog_state.kind == .None && app.screen != .Welcome
+		if can_open && ui.key(sdl.K_K, {.Cmd}) {
+			palette_open()
+		}
+
 		return
 	}
 
@@ -303,42 +398,57 @@ palette :: proc() {
 		return
 	}
 
-	n := len(pal.shown)
-	if ui.key(sdl.K_DOWN) && n > 0 do pal.sel = (pal.sel + 1) % n
-	if ui.key(sdl.K_UP) && n > 0 do pal.sel = (pal.sel + n - 1) % n
+	shown_count := len(palette_state.shown)
+	if ui.key(sdl.K_DOWN) && shown_count > 0 {
+		palette_state.selected = (palette_state.selected + 1) % shown_count
+	}
+	if ui.key(sdl.K_UP) && shown_count > 0 {
+		palette_state.selected = (palette_state.selected + shown_count - 1) % shown_count
+	}
 
-	if ui.key(sdl.K_RETURN) && n > 0 {
-		palette_go(pal.items[pal.shown[pal.sel]])
+	if ui.key(sdl.K_RETURN) && shown_count > 0 {
+		selected_item_index := palette_state.shown[palette_state.selected]
+		palette_go(palette_state.items[selected_item_index])
 		return
 	}
 
-	if plat.pressed && !ui.is_hovered(ui.id("palette")) && ui.t > pal.opened_at {
+	clicked_outside := platform.state.pressed && !ui.is_hovered(ui.id("palette"))
+	if clicked_outside && ui.time > palette_state.opened_at {
 		palette_close()
 		return
 	}
 
-	e := f32(min((ui.t - pal.opened_at) / 0.12, 1))
-	if e < 1 do ui.busy = true
+	appear := f32(min((ui.time - palette_state.opened_at) / PALETTE_FADE_S, 1))
+	if appear < 1 {
+		ui.busy = true
+	}
+
 	ui.box(
 		{
 			float = {to = .Window, z = 300},
-			width = ui.fixed(plat.w),
-			height = ui.fixed(plat.h),
-			fill = ui.shade(theme.BLACK, u8(110 * e)),
+			width = ui.fixed(platform.state.w),
+			height = ui.fixed(platform.state.h),
+			fill = ui.shade(theme.BLACK, u8(110 * appear)),
 			block = true,
 		},
 	)
 
-	W := min(f32(640), plat.w - 48)
-	ROW :: f32(40)
-	list_h := min(f32(max(n, 1)) * ROW + 12, plat.h * 0.6)
-	go := -1
+	palette_w := min(f32(640), platform.state.w - 48)
+	ROW_H :: f32(40)
+	list_h := min(f32(max(shown_count, 1)) * ROW_H + 12, platform.state.h * 0.6)
+	chosen_row := -1
 
 	if ui.open(
 		{
 			name = "palette",
-			float = {to = .Window, on = .Top, self = .Top, offset = {0, plat.h * 0.14 - (1 - e) * 8}, z = 301},
-			width = ui.fixed(W),
+			float = {
+				to = .Window,
+				on = .Top,
+				self = .Top,
+				offset = {0, platform.state.h * 0.14 - (1 - appear) * 8},
+				z = 301,
+			},
+			width = ui.fixed(palette_w),
 			fill = theme.SURFACE_RAISED,
 			line = theme.LINE,
 			radius = 12,
@@ -372,20 +482,23 @@ palette :: proc() {
 			)
 		}
 
-		if !ui.focused(PALETTE_FIELD) do ui.focus_field(PALETTE_FIELD, pal.last_q)
+		if !ui.focused(PALETTE_FIELD) {
+			ui.focus_field(PALETTE_FIELD, palette_state.last_query)
+		}
+
 		typed := ui.field_text()
-		if typed != pal.last_q {
-			pal.last_q = strings.clone(typed, virtual.arena_allocator(&pal.arena))
+		if typed != palette_state.last_query {
+			palette_state.last_query = strings.clone(typed, virtual.arena_allocator(&palette_state.arena))
 			palette_filter(typed)
-			n = len(pal.shown)
+			shown_count = len(palette_state.shown)
 		}
 
 		// Keep the selection in view when the keys move it.
-		top_y := f32(pal.sel) * ROW + 6
-		ui.scroll_to(ui.id(PALETTE_LIST), top_y - 6, top_y + ROW + 6)
+		top_y := f32(palette_state.selected) * ROW_H + 6
+		ui.scroll_to(ui.id(PALETTE_LIST), top_y - 6, top_y + ROW_H + 6)
 
-		moved := plat.mouse != pal.mouse
-		pal.mouse = plat.mouse
+		moved := platform.state.mouse != palette_state.mouse
+		palette_state.mouse = platform.state.mouse
 
 		if ui.open(
 			{
@@ -396,47 +509,68 @@ palette :: proc() {
 				padding = ui.all(6),
 			},
 		) {
-			if n == 0 {
+			if shown_count == 0 {
 				if ui.open({height = ui.fixed(40), padding = {left = 14}, justify = .Center}) {
 					ui.text("Nothing matches.", {tone = .Muted})
 				}
 			}
-			for idx, i in pal.shown {
-				it := pal.items[idx]
+
+			for item_index, row in palette_state.shown {
+				item := palette_state.items[item_index]
 				if ui.open(
 					{
 						dir = .Row,
 						width = ui.grow(),
-						height = ui.fixed(ROW),
+						height = ui.fixed(ROW_H),
 						padding = {left = 10, right = 12},
 						gap = 12,
 						align = .Center,
 						radius = 8,
-						key = i,
+						key = row,
 						role = "result",
-						label = it.label,
+						label = item.label,
 					},
 				) {
-					if ui.clicked() do go = i
-					if ui.hovered() && moved do pal.sel = i
-					on := i == pal.sel
-					if on do ui.fill(theme.ACCENT_SOFT)
+					if ui.clicked() {
+						chosen_row = row
+					}
+					if ui.hovered() && moved {
+						palette_state.selected = row
+					}
 
-					ic := ui.Icon.Frame
-					switch it.kind {
+					is_selected := row == palette_state.selected
+					if is_selected {
+						ui.fill(theme.ACCENT_SOFT)
+					}
+
+					icon := ui.Icon.Frame
+					switch item.kind {
 					case .Project:
-						ic = .Grid
+						icon = .Grid
 					case .Page:
-						ic = .Folder
+						icon = .Folder
 					case .Frame:
 					case .Action:
-						ic = .Chevron_Right
+						icon = .Chevron_Right
 					}
-					ui.icon(ic, on ? theme.INK : theme.MUTED)
-					ui.label(it.label, {weight = .Medium, tone = on ? .Ink : .Secondary})
-					if it.detail != "" do ui.label(it.detail, {variant = .Label, tone = .Muted, width = ui.fit(0, W * 0.45)})
+
+					icon_color := theme.MUTED
+					label_tone := ui.Tone.Secondary
+					if is_selected {
+						icon_color = theme.INK
+						label_tone = .Ink
+					}
+
+					ui.icon(icon, icon_color)
+					ui.label(item.label, {weight = .Medium, tone = label_tone})
+					if item.detail != "" {
+						ui.label(item.detail, {variant = .Label, tone = .Muted, width = ui.fit(0, palette_w * 0.45)})
+					}
+
 					ui.spacer()
-					if it.keys != "" do ui.kbd(it.keys)
+					if item.keys != "" {
+						ui.kbd(item.keys)
+					}
 				}
 			}
 		}
@@ -456,9 +590,15 @@ palette :: proc() {
 				"↑↓ to move   ↵ to open   esc to close",
 				{variant = .Label, tone = .Muted, width = ui.grow()},
 			)
-			if n > 0 do ui.label(tprintf("%d", n), {variant = .Label, tone = .Faint})
+
+			if shown_count > 0 {
+				ui.label(tprintf("%d", shown_count), {variant = .Label, tone = .Faint})
+			}
 		}
 	}
 
-	if go >= 0 do palette_go(pal.items[pal.shown[go]])
+	if chosen_row >= 0 {
+		chosen_item_index := palette_state.shown[chosen_row]
+		palette_go(palette_state.items[chosen_item_index])
+	}
 }

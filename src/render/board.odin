@@ -4,29 +4,44 @@ import "base:runtime"
 import "core:math"
 import "core:strings"
 
-plain: map[string]bool
+plain_frames: map[string]bool
 
 set_plain :: proc(keys: []string) {
-	same := len(keys) == len(plain)
-	if same do for k in keys do if k not_in plain {
-		same = false
-		break
+	same := len(keys) == len(plain_frames)
+	if same {
+		for key in keys {
+			if key not_in plain_frames {
+				same = false
+				break
+			}
+		}
 	}
-	if same do return
 
-	for k in plain do delete(k, runtime.default_allocator())
-	clear(&plain)
-	if plain == nil do plain = make(map[string]bool, runtime.default_allocator())
-	for k in keys do plain[strings.clone(k, runtime.default_allocator())] = true
+	if same {
+		return
+	}
+
+	for key in plain_frames {
+		delete(key, runtime.default_allocator())
+	}
+	clear(&plain_frames)
+	if plain_frames == nil {
+		plain_frames = make(map[string]bool, runtime.default_allocator())
+	}
+
+	for key in keys {
+		plain_frames[strings.clone(key, runtime.default_allocator())] = true
+	}
+
 	scene_changed()
 }
 
-frame_plain :: proc(fr: ^Frame) -> bool {
-	return len(plain) > 0 && len(fr.nodes) > 0 && frame_id(fr) in plain
+frame_plain :: proc(frame: ^Frame) -> bool {
+	return len(plain_frames) > 0 && len(frame.nodes) > 0 && frame_id(frame) in plain_frames
 }
 
 Arrow_Draw :: struct {
-	pts:        [][2]f64,
+	points:     [][2]f64,
 	color:      Color,
 	dashed:     bool,
 	head_start: bool,
@@ -39,81 +54,138 @@ Arrow_Draw :: struct {
 }
 
 ARROW_PX :: 1.5
+ARROW_SELECTED_PX :: 2.5
 ARROW_HEAD_PX :: 9.0
 ARROW_HEAD_HALF_PX :: 4.5
+ARROW_HEAD_PULL :: 0.8
+ARROW_DOT_RADIUS_PX :: 3.5
 ARROW_DASH_PX :: 6.0
 ARROW_GAP_PX :: 4.0
 ARROW_LABEL_PX :: 12.0
+ARROW_LABEL_H :: 22.0
+ARROW_LABEL_PAD_PX :: 8.0
 
-draw_arrow :: proc(a: Arrow_Draw) {
-	if len(a.pts) < 2 do return
-	d := st.dpr
-	w := max(ARROW_PX * d, 1)
-	if a.selected do w = max(2.5 * d, 2)
-
-	pts := make([][2]f32, len(a.pts), context.temp_allocator)
-	for p, i in a.pts do pts[i] = {dev_x(p.x), dev_y(p.y)}
-
-	head := ARROW_HEAD_PX * d
-	if a.head_end do pts[len(pts) - 1] = pull_back(pts[len(pts) - 2], pts[len(pts) - 1], head * 0.8)
-	if a.head_start do pts[0] = pull_back(pts[1], pts[0], head * 0.8)
-
-	carry: f32
-	for i in 0 ..< len(pts) - 1 {
-		carry = arrow_segment(pts[i], pts[i + 1], w, a.color, a.dashed, carry)
+draw_arrow :: proc(arrow: Arrow_Draw) {
+	if len(arrow.points) < 2 {
+		return
 	}
 
-	if a.head_end do arrow_head(a.pts[len(a.pts) - 2], a.pts[len(a.pts) - 1], a.color)
-	if a.head_start do arrow_head(a.pts[1], a.pts[0], a.color)
-	if a.dot_start do arrow_dot(a.pts[0], a.color)
-	if a.dot_end do arrow_dot(a.pts[len(a.pts) - 1], a.color)
+	pixel_ratio := state.pixel_ratio
+	line_width := max(ARROW_PX * pixel_ratio, 1)
+	if arrow.selected {
+		line_width = max(ARROW_SELECTED_PX * pixel_ratio, 2)
+	}
 
-	if a.label != "" do arrow_label(a.label, dev_x(a.label_at.x), dev_y(a.label_at.y), a.color)
+	device_points := make([][2]f32, len(arrow.points), context.temp_allocator)
+	for point, i in arrow.points {
+		device_points[i] = {device_x(point.x), device_y(point.y)}
+	}
+
+	head := ARROW_HEAD_PX * pixel_ratio
+	last := len(device_points) - 1
+	if arrow.head_end {
+		device_points[last] = pull_back(device_points[last - 1], device_points[last], head * ARROW_HEAD_PULL)
+	}
+	if arrow.head_start {
+		device_points[0] = pull_back(device_points[1], device_points[0], head * ARROW_HEAD_PULL)
+	}
+
+	carry: f32
+	for i in 0 ..< len(device_points) - 1 {
+		carry = arrow_segment(device_points[i], device_points[i + 1], line_width, arrow.color, arrow.dashed, carry)
+	}
+
+	first_point := arrow.points[0]
+	second_point := arrow.points[1]
+	last_point := arrow.points[len(arrow.points) - 1]
+	before_last_point := arrow.points[len(arrow.points) - 2]
+	if arrow.head_end {
+		arrow_head(before_last_point, last_point, arrow.color)
+	}
+	if arrow.head_start {
+		arrow_head(second_point, first_point, arrow.color)
+	}
+	if arrow.dot_start {
+		arrow_dot(first_point, arrow.color)
+	}
+	if arrow.dot_end {
+		arrow_dot(last_point, arrow.color)
+	}
+
+	if arrow.label != "" {
+		arrow_label(arrow.label, device_x(arrow.label_at.x), device_y(arrow.label_at.y), arrow.color)
+	}
 }
 
 @(private = "file")
 arrow_dot :: proc(at: [2]f64, color: Color) {
-	p := [2]f32{dev_x(at.x), dev_y(at.y)}
-	r := 3.5 * st.dpr
-	fill_rect({p.x - r, p.y - r, 2 * r, 2 * r}, color, r)
+	center := [2]f32{device_x(at.x), device_y(at.y)}
+	radius := ARROW_DOT_RADIUS_PX * state.pixel_ratio
+	dot_rect := Rect{center.x - radius, center.y - radius, 2 * radius, 2 * radius}
+	fill_rect(dot_rect, color, radius)
 }
 
 @(private = "file")
 pull_back :: proc(from, to: [2]f32, by: f32) -> [2]f32 {
-	dx, dy := to.x - from.x, to.y - from.y
-	n := math.sqrt(dx * dx + dy * dy)
-	if n <= by do return from
-	return {to.x - dx / n * by, to.y - dy / n * by}
+	dx := to.x - from.x
+	dy := to.y - from.y
+	distance := math.sqrt(dx * dx + dy * dy)
+	if distance <= by {
+		return from
+	}
+
+	return {to.x - dx / distance * by, to.y - dy / distance * by}
 }
 
 @(private = "file")
 arrow_segment :: proc(a, b: [2]f32, w: f32, color: Color, dashed: bool, carry: f32) -> f32 {
 	horizontal := abs(b.y - a.y) < abs(b.x - a.x)
-	length := horizontal ? abs(b.x - a.x) : abs(b.y - a.y)
+	segment_length := abs(b.y - a.y)
+	if horizontal {
+		segment_length = abs(b.x - a.x)
+	}
+
 	if !dashed {
-		piece(a, b, horizontal, 0, length, w, color)
+		piece(a, b, horizontal, 0, segment_length, w, color)
 		return 0
 	}
 
-	dash, gap := ARROW_DASH_PX * st.dpr, ARROW_GAP_PX * st.dpr
+	dash := ARROW_DASH_PX * state.pixel_ratio
+	gap := ARROW_GAP_PX * state.pixel_ratio
 	period := dash + gap
-	for t := -carry; t < length; t += period {
-		s, e := max(t, 0), min(t + dash, length)
-		if e > s do piece(a, b, horizontal, s, e, w, color)
+	for t := -carry; t < segment_length; t += period {
+		dash_start := max(t, 0)
+		dash_end := min(t + dash, segment_length)
+		if dash_end > dash_start {
+			piece(a, b, horizontal, dash_start, dash_end, w, color)
+		}
 	}
-	return math.mod(carry + length, period)
+
+	return math.mod(carry + segment_length, period)
 }
 
 @(private = "file")
-piece :: proc(a, b: [2]f32, horizontal: bool, s, e, w: f32, color: Color) {
+piece :: proc(a, b: [2]f32, horizontal: bool, start, end, w: f32, color: Color) {
 	if horizontal {
-		dir: f32 = b.x >= a.x ? 1 : -1
-		x0, x1 := a.x + dir * s, a.x + dir * e
-		fill_gapped({min(x0, x1) - w * 0.5, a.y - w * 0.5, abs(x1 - x0) + w, w}, true, color)
+		dir: f32 = -1
+		if b.x >= a.x {
+			dir = 1
+		}
+
+		x0 := a.x + dir * start
+		x1 := a.x + dir * end
+		piece_rect := Rect{min(x0, x1) - w * 0.5, a.y - w * 0.5, abs(x1 - x0) + w, w}
+		fill_gapped(piece_rect, true, color)
 	} else {
-		dir: f32 = b.y >= a.y ? 1 : -1
-		y0, y1 := a.y + dir * s, a.y + dir * e
-		fill_gapped({a.x - w * 0.5, min(y0, y1) - w * 0.5, w, abs(y1 - y0) + w}, false, color)
+		dir: f32 = -1
+		if b.y >= a.y {
+			dir = 1
+		}
+
+		y0 := a.y + dir * start
+		y1 := a.y + dir * end
+		piece_rect := Rect{a.x - w * 0.5, min(y0, y1) - w * 0.5, w, abs(y1 - y0) + w}
+		fill_gapped(piece_rect, false, color)
 	}
 }
 
@@ -121,61 +193,97 @@ piece :: proc(a, b: [2]f32, horizontal: bool, s, e, w: f32, color: Color) {
 label_gaps: [dynamic]Rect
 
 arrow_gaps_begin :: proc() {
-	if label_gaps == nil do label_gaps = make([dynamic]Rect, runtime.default_allocator())
+	if label_gaps == nil {
+		label_gaps = make([dynamic]Rect, runtime.default_allocator())
+	}
 	clear(&label_gaps)
-	d := st.dpr
-	pad := 6 * d
-	sw, sh := st.css_w * d, st.css_h * d
-	for _, ai in st.frames {
-		band, ok := label_box(ai)
-		if !ok do continue
-		x0, x1 := dev_x(band.x0) - pad, dev_x(band.x1) + pad
-		bottom := dev_y(band.y1) - 6 * d
-		top := bottom - (LABEL_PX + 6) * d
-		if x1 < 0 || x0 > sw || bottom < 0 || top > sh do continue
-		if !label_clear(ai, band) do continue
+
+	pixel_ratio := state.pixel_ratio
+	pad := 6 * pixel_ratio
+	screen_w := state.css_w * pixel_ratio
+	screen_h := state.css_h * pixel_ratio
+	for _, frame_idx in state.frames {
+		band := label_box(frame_idx) or_continue
+
+		x0 := device_x(band.x0) - pad
+		x1 := device_x(band.x1) + pad
+		bottom := device_y(band.y1) - 6 * pixel_ratio
+		top := bottom - (LABEL_PX + 6) * pixel_ratio
+		off_screen := x1 < 0 || x0 > screen_w || bottom < 0 || top > screen_h
+		if off_screen {
+			continue
+		}
+
+		if !label_clear(frame_idx, band) {
+			continue
+		}
+
 		append(&label_gaps, Rect{x0, top, x1 - x0, bottom - top})
 	}
 }
 
 @(private = "file")
-fill_gapped :: proc(r: Rect, horizontal: bool, color: Color) {
-	for g in label_gaps {
-		if g.x >= r.x + r.w || r.x >= g.x + g.w || g.y >= r.y + r.h || r.y >= g.y + g.h do continue
-		if horizontal {
-			if g.x > r.x do fill_gapped({r.x, r.y, g.x - r.x, r.h}, true, color)
-			if e := g.x + g.w; e < r.x + r.w do fill_gapped({e, r.y, r.x + r.w - e, r.h}, true, color)
-		} else {
-			if g.y > r.y do fill_gapped({r.x, r.y, r.w, g.y - r.y}, false, color)
-			if e := g.y + g.h; e < r.y + r.h do fill_gapped({r.x, e, r.w, r.y + r.h - e}, false, color)
+fill_gapped :: proc(rect: Rect, horizontal: bool, color: Color) {
+	for gap in label_gaps {
+		apart_x := gap.x >= rect.x + rect.w || rect.x >= gap.x + gap.w
+		apart_y := gap.y >= rect.y + rect.h || rect.y >= gap.y + gap.h
+		if apart_x || apart_y {
+			continue
 		}
+
+		if horizontal {
+			if gap.x > rect.x {
+				fill_gapped({rect.x, rect.y, gap.x - rect.x, rect.h}, true, color)
+			}
+			if gap_right := gap.x + gap.w; gap_right < rect.x + rect.w {
+				fill_gapped({gap_right, rect.y, rect.x + rect.w - gap_right, rect.h}, true, color)
+			}
+		} else {
+			if gap.y > rect.y {
+				fill_gapped({rect.x, rect.y, rect.w, gap.y - rect.y}, false, color)
+			}
+			if gap_bottom := gap.y + gap.h; gap_bottom < rect.y + rect.h {
+				fill_gapped({rect.x, gap_bottom, rect.w, rect.y + rect.h - gap_bottom}, false, color)
+			}
+		}
+
 		return
 	}
-	fill_rect(r, color)
+
+	fill_rect(rect, color)
 }
 
 @(private = "file")
 arrow_head :: proc(from, to: [2]f64, color: Color) {
-	d := st.dpr
-	tip := [2]f32{dev_x(to.x), dev_y(to.y)}
-	dx, dy := f32(to.x - from.x), f32(to.y - from.y)
-	length := ARROW_HEAD_PX * d
-	half := ARROW_HEAD_HALF_PX * d
-	step := max(d * 0.5, 0.5)
+	pixel_ratio := state.pixel_ratio
+	tip := [2]f32{device_x(to.x), device_y(to.y)}
+	dx := f32(to.x - from.x)
+	dy := f32(to.y - from.y)
+	head_length := ARROW_HEAD_PX * pixel_ratio
+	half := ARROW_HEAD_HALF_PX * pixel_ratio
+	step := max(pixel_ratio * 0.5, 0.5)
 
 	if abs(dx) >= abs(dy) {
-		dir: f32 = dx >= 0 ? 1 : -1
-		for t: f32 = 0; t < length; t += step {
-			hw := half * t / length
+		dir: f32 = -1
+		if dx >= 0 {
+			dir = 1
+		}
+
+		for t: f32 = 0; t < head_length; t += step {
+			half_width := half * t / head_length
 			x := tip.x - dir * t
-			fill_rect({x - step * 0.5, tip.y - hw, step + 0.5, 2 * hw}, color)
+			fill_rect({x - step * 0.5, tip.y - half_width, step + 0.5, 2 * half_width}, color)
 		}
 	} else {
-		dir: f32 = dy >= 0 ? 1 : -1
-		for t: f32 = 0; t < length; t += step {
-			hw := half * t / length
+		dir: f32 = -1
+		if dy >= 0 {
+			dir = 1
+		}
+
+		for t: f32 = 0; t < head_length; t += step {
+			half_width := half * t / head_length
 			y := tip.y - dir * t
-			fill_rect({tip.x - hw, y - step * 0.5, 2 * hw, step + 0.5}, color)
+			fill_rect({tip.x - half_width, y - step * 0.5, 2 * half_width, step + 0.5}, color)
 		}
 	}
 }
@@ -185,113 +293,180 @@ ARROW_LABEL_WRAP :: 20
 ARROW_LABEL_LINE :: 16.0
 
 label_lines :: proc(text: string) -> []string {
-	out := make([dynamic]string, context.temp_allocator)
+	lines := make([dynamic]string, context.temp_allocator)
 	line := ""
 	for word in strings.fields(text, context.temp_allocator) {
 		if line != "" && len(line) + 1 + len(word) > ARROW_LABEL_WRAP {
-			append(&out, line)
+			append(&lines, line)
 			line = ""
 		}
-		line = line == "" ? word : strings.concatenate({line, " ", word}, context.temp_allocator)
+
+		if line == "" {
+			line = word
+		} else {
+			line = strings.concatenate({line, " ", word}, context.temp_allocator)
+		}
 	}
-	if line != "" do append(&out, line)
-	return out[:]
+
+	if line != "" {
+		append(&lines, line)
+	}
+
+	return lines[:]
 }
 
 arrow_label :: proc(text: string, cx, cy: f32, color: Color) {
-	if !font_drawable(st.ui_font) do return
+	if !font_drawable(state.ui_font) {
+		return
+	}
 
-	d := st.dpr
-	px := ARROW_LABEL_PX * d
+	pixel_ratio := state.pixel_ratio
+	px := ARROW_LABEL_PX * pixel_ratio
 	lines := label_lines(text)
-	tw: f32
-	for l in lines do tw = max(tw, ui_text_width(l, px))
-	step := f32(ARROW_LABEL_LINE) * d
-	h := 22 * d + step * f32(len(lines) - 1)
-	r := Rect{math.round(cx - tw * 0.5 - 8 * d), math.round(cy - h * 0.5), math.round(tw + 16 * d), h}
-	radius := min(h, 22 * d) * 0.5
-	fill_rect(r, st.background, radius)
-	stroke_rect(r, d, with_alpha(color, 0.35), {radius, radius, radius, radius})
+	text_width: f32
+	for line in lines {
+		text_width = max(text_width, ui_text_width(line, px))
+	}
 
-	cur := Clip_Frame {
+	line_step := f32(ARROW_LABEL_LINE) * pixel_ratio
+	label_h := ARROW_LABEL_H * pixel_ratio + line_step * f32(len(lines) - 1)
+	label_rect := Rect {
+		math.round(cx - text_width * 0.5 - ARROW_LABEL_PAD_PX * pixel_ratio),
+		math.round(cy - label_h * 0.5),
+		math.round(text_width + 2 * ARROW_LABEL_PAD_PX * pixel_ratio),
+		label_h,
+	}
+	radius := min(label_h, ARROW_LABEL_H * pixel_ratio) * 0.5
+	fill_rect(label_rect, state.background, radius)
+	stroke_rect(label_rect, pixel_ratio, with_alpha(color, 0.35), {radius, radius, radius, radius})
+
+	clip_frame := Clip_Frame {
 		clip    = NO_CLIP,
 		opacity = 1,
 	}
 
-	for l, i in lines {
-		lw := ui_text_width(l, px)
-		x := math.round(cx - lw * 0.5)
-		baseline := math.round(r.y + 11 * d + step * f32(i) + px * 0.36)
-		for g in shaped_glyphs(shape_plain(st.ui_font, l)) {
-			if .Hidden not_in g.flags && .Space not_in g.flags {
-				push_glyph(int(g.font), g.id, px, x + g.ox * px, baseline - g.oy * px, color, &cur, 1)
+	for line, i in lines {
+		line_width := ui_text_width(line, px)
+		x := math.round(cx - line_width * 0.5)
+		baseline := math.round(label_rect.y + 11 * pixel_ratio + line_step * f32(i) + px * 0.36)
+		shaped_line := shape_plain(state.ui_font, line)
+		for glyph in shaped_glyphs(shaped_line) {
+			if .Hidden not_in glyph.flags && .Space not_in glyph.flags {
+				glyph_x := x + glyph.offset_x * px
+				glyph_y := baseline - glyph.offset_y * px
+				push_glyph(int(glyph.font), glyph.id, px, glyph_x, glyph_y, color, &clip_frame, 1)
 			}
-			x += g.adv * px
+
+			x += glyph.advance * px
 		}
 	}
 }
 
 arrow_label_w :: proc(text: string) -> f64 {
-	if text == "" || !font_drawable(st.ui_font) do return 0
-	w: f32
-	for l in label_lines(text) do w = max(w, ui_text_width(l, ARROW_LABEL_PX))
-	return f64(w + 16)
+	if text == "" || !font_drawable(state.ui_font) {
+		return 0
+	}
+
+	widest: f32
+	for line in label_lines(text) {
+		widest = max(widest, ui_text_width(line, ARROW_LABEL_PX))
+	}
+
+	return f64(widest + 2 * ARROW_LABEL_PAD_PX)
 }
 
 arrow_label_h :: proc(text: string) -> f64 {
-	return 22 + ARROW_LABEL_LINE * f64(max(len(label_lines(text)), 1) - 1)
+	line_count := max(len(label_lines(text)), 1)
+	return ARROW_LABEL_H + ARROW_LABEL_LINE * f64(line_count - 1)
 }
 
+LIGHT_CANVAS_LUMA :: 140
+
 canvas_light :: proc() -> bool {
-	c := st.background
-	return 0.299 * f32(c.r) + 0.587 * f32(c.g) + 0.114 * f32(c.b) > 140
+	background := state.background
+	luma := 0.299 * f32(background.r) + 0.587 * f32(background.g) + 0.114 * f32(background.b)
+	return luma > LIGHT_CANVAS_LUMA
 }
 
 frame_text_px :: proc(key: string) -> (lo, hi: f32) {
-	i := frame_slot(key)
-	if i < 0 do return
-	for t in st.frames[i].texts {
-		if t.font_size <= 0 do continue
-		lo = lo == 0 ? t.font_size : min(lo, t.font_size)
-		hi = max(hi, t.font_size)
+	frame_idx := frame_slot(key)
+	if frame_idx < 0 {
+		return 0, 0
 	}
-	return
+
+	for text in state.frames[frame_idx].texts {
+		if text.font_size <= 0 {
+			continue
+		}
+
+		if lo == 0 {
+			lo = text.font_size
+		} else {
+			lo = min(lo, text.font_size)
+		}
+		hi = max(hi, text.font_size)
+	}
+
+	return lo, hi
 }
 
 frame_label_shown :: proc(key: string) -> bool {
-	i := frame_slot(key)
-	if i < 0 do return false
-	_, shown := label_band(i)
+	frame_idx := frame_slot(key)
+	if frame_idx < 0 {
+		return false
+	}
+
+	_, shown := label_band(frame_idx)
 	return shown
 }
 
 frame_label_span :: proc(key: string) -> (Span4, bool) {
-	i := frame_slot(key)
-	if i < 0 do return {}, false
-	return label_box(i)
+	frame_idx := frame_slot(key)
+	if frame_idx < 0 {
+		return {}, false
+	}
+
+	return label_box(frame_idx)
 }
 
 frame_content_extent :: proc(key: string) -> (top, bottom, height: f64, cropped, ok: bool) {
-	i := frame_slot(key)
-	if i < 0 do return
+	frame_idx := frame_slot(key)
+	if frame_idx < 0 {
+		return 0, 0, 0, false, false
+	}
+
 	layout_dirty_frames()
-	fr := &st.frames[i]
-	if len(fr.nodes) < 2 do return
-	for c := 1; c < int(fr.nodes[0].end); c = int(fr.nodes[c].end) {
-		b := paint_box(&fr.nodes[c])
-		if b.x < -1 || b.y < -1 do cropped = true
+	frame := &state.frames[frame_idx]
+	if len(frame.nodes) < 2 {
+		return 0, 0, 0, false, false
 	}
-	height = f64(paint_box(&fr.nodes[0]).h)
-	top, bottom = math.F64_MAX, -math.F64_MAX
-	for c := 1; c < len(fr.nodes); {
-		n := &fr.nodes[c]
-		b := paint_box(n)
-		if b.w > 0 && b.h > 0 {
-			top = min(top, f64(b.y))
-			bottom = max(bottom, f64(b.y + b.h))
+
+	root_end := int(frame.nodes[0].end)
+	for child := 1; child < root_end; child = int(frame.nodes[child].end) {
+		child_box := paint_box(&frame.nodes[child])
+		if child_box.x < -1 || child_box.y < -1 {
+			cropped = true
 		}
-		c = n.clip ? int(n.end) : c + 1
 	}
+
+	height = f64(paint_box(&frame.nodes[0]).h)
+	top = math.F64_MAX
+	bottom = -math.F64_MAX
+	for node_idx := 1; node_idx < len(frame.nodes); {
+		node := &frame.nodes[node_idx]
+		node_box := paint_box(node)
+		if node_box.w > 0 && node_box.h > 0 {
+			top = min(top, f64(node_box.y))
+			bottom = max(bottom, f64(node_box.y + node_box.h))
+		}
+
+		if node.clip {
+			node_idx = int(node.end)
+		} else {
+			node_idx += 1
+		}
+	}
+
 	ok = bottom > top
-	return
+	return top, bottom, height, cropped, ok
 }

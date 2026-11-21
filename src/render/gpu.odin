@@ -28,8 +28,8 @@ gpu_init :: proc() -> bool {
 	gpu_attrib(7, .Float32x4, offset_of(Instance, params))
 	gpu_attrib(8, .Uint8x4, offset_of(Instance, meta))
 	gpu_attrib(9, .Uint16x2, offset_of(Instance, extra))
-	gpu_attrib(10, .Float32x4, offset_of(Instance, xf))
-	gpu_attrib(11, .Float32x4, offset_of(Instance, clip_xf))
+	gpu_attrib(10, .Float32x4, offset_of(Instance, xform))
+	gpu_attrib(11, .Float32x4, offset_of(Instance, clip_xform))
 	gpu_attrib(12, .Float32x4, offset_of(Instance, outer))
 
 	return gpu_create_pipeline(SHADER, size_of(Instance), TEX_SLOTS)

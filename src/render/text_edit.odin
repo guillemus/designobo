@@ -1,6 +1,6 @@
 package renderer
 
-import ar "../arena"
+import "../arena"
 import "base:runtime"
 import "core:c"
 import "core:mem/virtual"
@@ -40,7 +40,7 @@ Edit_Format :: struct {
 
 // Caret geometry of the edited node from its last layout, in node box units and display offsets.
 Edit_Stop :: struct {
-	off:    int,
+	offset: int,
 	x0, x1: f32,
 	rtl:    bool,
 }
@@ -58,7 +58,7 @@ Text_Edit :: struct {
 	capturing:     bool, // layout_text is laying out the edited node
 	id:            [dynamic]u8,
 	spanned:       bool,
-	tcase:         Text_Case,
+	text_case:     Text_Case,
 	text:          [dynamic]u8,
 	runs:          [dynamic]Edit_Run,
 	formats:       [dynamic]Edit_Format,
@@ -76,346 +76,387 @@ Text_Edit :: struct {
 	stops:         [dynamic]Edit_Stop,
 	lines:         [dynamic]Edit_Line,
 	display:       [dynamic]u8,
-	brks:          [dynamic]u8,
+	breaks:        [dynamic]u8,
 	families:      virtual.Arena,
 }
 
 CARET_PX :: 1.0
 
 @(private = "file")
-te_init :: proc() {
-	te := &st.te
-	if cap(te.text) > 0 {
+COMPACT_MIN_GARBAGE :: 64 * 1024
+
+@(private = "file")
+EDIT_HIT_SLOP_PX :: 4
+
+@(private = "file")
+text_edit_init :: proc() {
+	edit := &state.text_edit
+	if cap(edit.text) > 0 {
 		return
 	}
 
-	a := st.alloc
-	te.id = make([dynamic]u8, 0, 32, a)
-	te.text = make([dynamic]u8, 0, 256, a)
-	te.runs = make([dynamic]Edit_Run, 0, 8, a)
-	te.formats = make([dynamic]Edit_Format, 0, 8, a)
-	te.stops = make([dynamic]Edit_Stop, 0, 256, a)
-	te.lines = make([dynamic]Edit_Line, 0, 16, a)
-	te.display = make([dynamic]u8, 0, 256, a)
-	te.brks = make([dynamic]u8, 0, 256, a)
+	allocator := state.allocator
+	edit.id = make([dynamic]u8, 0, 32, allocator)
+	edit.text = make([dynamic]u8, 0, 256, allocator)
+	edit.runs = make([dynamic]Edit_Run, 0, 8, allocator)
+	edit.formats = make([dynamic]Edit_Format, 0, 8, allocator)
+	edit.stops = make([dynamic]Edit_Stop, 0, 256, allocator)
+	edit.lines = make([dynamic]Edit_Line, 0, 16, allocator)
+	edit.display = make([dynamic]u8, 0, 256, allocator)
+	edit.breaks = make([dynamic]u8, 0, 256, allocator)
 }
 
-te_node :: proc() -> (^Frame, ^Node, bool) {
-	if !st.te.active {
+text_edit_node :: proc() -> (^Frame, ^Node, bool) {
+	if !state.text_edit.active {
 		return nil, nil, false
 	}
 
-	ref, ok := node_ref(string(st.te.id[:]))
+	ref, ok := node_ref(string(state.text_edit.id[:]))
 	if !ok {
 		return nil, nil, false
 	}
-	fr := &st.frames[ref.frame]
-	n := &fr.nodes[ref.node]
-	return fr, n, n.kind == .Text
+
+	frame := &state.frames[ref.frame]
+	node := &frame.nodes[ref.node]
+	return frame, node, node.kind == .Text
 }
 
 // Whether layout_text is laying out the edited node, whose caret geometry it then records.
-te_capture_begin :: proc(fr: ^Frame, n: ^Node) {
-	te := &st.te
-	te.capturing = te.active && str_get(fr, n.id) == string(te.id[:])
-	if te.capturing {
-		clear(&te.stops)
-		clear(&te.lines)
+text_edit_capture_begin :: proc(frame: ^Frame, node: ^Node) {
+	edit := &state.text_edit
+	edit.capturing = edit.active && str_get(frame, node.id) == string(edit.id[:])
+	if edit.capturing {
+		clear(&edit.stops)
+		clear(&edit.lines)
 	}
 }
 
-te_capture_end :: proc() {
-	st.te.capturing = false
+text_edit_capture_end :: proc() {
+	state.text_edit.capturing = false
 }
 
 // One laid out line of the edited node: its items in visual order with their logical offsets,
 // then the blanks it hangs past its end, which carets after typed spaces need.
-te_capture_line :: proc(
+text_edit_capture_line :: proc(
 	items: []Line_Item,
 	order: []int,
 	glyphs: []Shaped_Glyph,
 	para_from, para_to: int,
-	a, b, trimmed: int,
+	line_from, line_to, trimmed_to: int,
 	rtl: bool,
-	top, lh, baseline, dx: f32,
-	size, ls: f32,
+	top, line_h, baseline, shift_x: f32,
+	size, letter_spacing: f32,
 ) {
-	te := &st.te
-	first := len(te.stops)
+	edit := &state.text_edit
+	first_stop := len(edit.stops)
 
 	x: f32
-	for oi in order {
-		it := items[oi]
-		if it.cluster >= 0 {
-			append(&te.stops, Edit_Stop{it.cluster, x + dx, x + it.adv + dx, it.level & 1 == 1})
+	for item_idx in order {
+		item := items[item_idx]
+		if item.cluster >= 0 {
+			item_rtl := item.level & 1 == 1
+			stop := Edit_Stop{item.cluster, x + shift_x, x + item.advance + shift_x, item_rtl}
+			append(&edit.stops, stop)
 		}
-		x += it.adv
+
+		x += item.advance
 	}
 
 	if rtl {
-		lx: f32
-		for c in trimmed ..< b {
-			adv := glyph_adv(glyphs, c, size, ls)
-			lx -= adv
-			append(&te.stops, Edit_Stop{para_from + int(glyphs[c].cluster), lx + dx, lx + adv + dx, true})
+		hang_x: f32
+		for glyph_idx in trimmed_to ..< line_to {
+			advance := glyph_adv(glyphs, glyph_idx, size, letter_spacing)
+			hang_x -= advance
+			offset := para_from + int(glyphs[glyph_idx].cluster)
+			stop := Edit_Stop{offset, hang_x + shift_x, hang_x + advance + shift_x, true}
+			append(&edit.stops, stop)
 		}
 	} else {
-		for c in trimmed ..< b {
-			adv := glyph_adv(glyphs, c, size, ls)
-			append(&te.stops, Edit_Stop{para_from + int(glyphs[c].cluster), x + dx, x + adv + dx, false})
-			x += adv
+		for glyph_idx in trimmed_to ..< line_to {
+			advance := glyph_adv(glyphs, glyph_idx, size, letter_spacing)
+			offset := para_from + int(glyphs[glyph_idx].cluster)
+			stop := Edit_Stop{offset, x + shift_x, x + advance + shift_x, false}
+			append(&edit.stops, stop)
+			x += advance
 		}
 	}
 
-	start := a < len(glyphs) ? para_from + int(glyphs[a].cluster) : para_to
-	end := b < len(glyphs) ? para_from + int(glyphs[b].cluster) : para_to
+	start := para_to
+	if line_from < len(glyphs) {
+		start = para_from + int(glyphs[line_from].cluster)
+	}
 
-	append(
-		&te.lines,
-		Edit_Line {
-			y = top,
-			h = lh,
-			baseline = baseline,
-			x = dx,
-			start = start,
-			end = end,
-			first = first,
-			count = len(te.stops) - first,
-			para_end = b >= len(glyphs),
-		},
-	)
+	end := para_to
+	if line_to < len(glyphs) {
+		end = para_from + int(glyphs[line_to].cluster)
+	}
+
+	line := Edit_Line {
+		y        = top,
+		h        = line_h,
+		baseline = baseline,
+		x        = shift_x,
+		start    = start,
+		end      = end,
+		first    = first_stop,
+		count    = len(edit.stops) - first_stop,
+		para_end = line_to >= len(glyphs),
+	}
+	append(&edit.lines, line)
 }
 
 // Display offset of a source offset: the same number of runes in.
 @(private = "file")
-to_display :: proc(off: int) -> int {
-	te := &st.te
-	if te.tcase == .None {
-		return off
+to_display :: proc(source_offset: int) -> int {
+	edit := &state.text_edit
+	if edit.text_case == .None {
+		return source_offset
 	}
 
-	runes := utf8.rune_count(string(te.text[:off]))
-	disp := string(te.display[:])
+	runes_before := utf8.rune_count(string(edit.text[:source_offset]))
+	display := string(edit.display[:])
 
-	k := 0
-	for i in 0 ..< len(disp) {
-		if utf8.rune_start(disp[i]) {
-			if k == runes {
+	runes_seen := 0
+	for i in 0 ..< len(display) {
+		if utf8.rune_start(display[i]) {
+			if runes_seen == runes_before {
 				return i
 			}
-			k += 1
+
+			runes_seen += 1
 		}
 	}
 
-	return len(disp)
+	return len(display)
 }
 
 @(private = "file")
-to_source :: proc(doff: int) -> int {
-	te := &st.te
-	if te.tcase == .None {
-		return doff
+to_source :: proc(display_offset: int) -> int {
+	edit := &state.text_edit
+	if edit.text_case == .None {
+		return display_offset
 	}
 
-	runes := utf8.rune_count(string(te.display[:min(doff, len(te.display))]))
-	src := string(te.text[:])
+	display_before := edit.display[:min(display_offset, len(edit.display))]
+	runes_before := utf8.rune_count(string(display_before))
+	source := string(edit.text[:])
 
-	k := 0
-	for i in 0 ..< len(src) {
-		if utf8.rune_start(src[i]) {
-			if k == runes {
+	runes_seen := 0
+	for i in 0 ..< len(source) {
+		if utf8.rune_start(source[i]) {
+			if runes_seen == runes_before {
 				return i
 			}
-			k += 1
+
+			runes_seen += 1
 		}
 	}
 
-	return len(src)
+	return len(source)
 }
 
 // CSS text-transform as the server applies it (design.applyTransform), to one span's text.
 @(private = "file")
-case_map :: proc(dst: ^[dynamic]u8, s: string, tcase: Text_Case) {
-	if tcase == .None {
-		append(dst, s)
+case_map :: proc(dst: ^[dynamic]u8, text: string, text_case: Text_Case) {
+	if text_case == .None {
+		append(dst, text)
 		return
 	}
-	prev: rune = -1
-	for r in s {
-		m := r
-		switch tcase {
+
+	previous: rune = -1
+	for char in text {
+		mapped := char
+		switch text_case {
 		case .Upper:
-			m = unicode.to_upper(r)
+			mapped = unicode.to_upper(char)
 		case .Lower:
-			m = unicode.to_lower(r)
+			mapped = unicode.to_lower(char)
 		case .Capitalize:
-			if prev < 0 || (!unicode.is_letter(prev) && !is_decimal_digit(prev) && prev != '\'') {
-				m = unicode.to_title(r)
+			follows_word :=
+				previous >= 0 && (unicode.is_letter(previous) || is_decimal_digit(previous) || previous == '\'')
+			if !follows_word {
+				mapped = unicode.to_title(char)
 			}
 		case .None:
 		}
 
-		buf, n := utf8.encode_rune(m)
-		append(dst, ..buf[:n])
-		prev = r
+		encoded, encoded_len := utf8.encode_rune(mapped)
+		append(dst, ..encoded[:encoded_len])
+		previous = char
 	}
 }
 
 @(private = "file")
-is_decimal_digit :: proc(r: rune) -> bool {
-	if r < 0x80 {
-		return '0' <= r && r <= '9'
+is_decimal_digit :: proc(char: rune) -> bool {
+	if char < 0x80 {
+		return '0' <= char && char <= '9'
 	}
-	return unicode.is_decimal(r)
+
+	return unicode.is_decimal(char)
 }
 
 // Writes the edited text into the node, as design.EditText would store it.
 @(private = "file")
 commit :: proc() {
-	te := &st.te
-	fr, n, ok := te_node()
+	edit := &state.text_edit
+	frame, node, ok := text_edit_node()
 	if !ok {
 		return
 	}
-	ti := text_of(fr, n)
 
-	clear(&te.display)
+	text_info := text_of(frame, node)
+
+	clear(&edit.display)
 	from := 0
-	for r in te.runs {
-		case_map(&te.display, string(te.text[from:r.end]), te.tcase)
-		from = r.end
+	for run in edit.runs {
+		case_map(&edit.display, string(edit.text[from:run.end]), edit.text_case)
+		from = run.end
 	}
 
-	fr.garbage += int(ti.text.len + ti.source.len)
-	ti.text = str_put(fr, string(te.display[:]))
-	ti.source = {}
+	frame.garbage += int(text_info.text.len + text_info.source.len)
+	text_info.text = str_put(frame, string(edit.display[:]))
+	text_info.source = {}
 
-	if te.tcase != .None && string(te.display[:]) != string(te.text[:]) {
-		ti.source = str_put(fr, string(te.text[:]))
+	display_text := string(edit.display[:])
+	source_text := string(edit.text[:])
+	if edit.text_case != .None && display_text != source_text {
+		text_info.source = str_put(frame, source_text)
 	}
 
-	if len(te.runs) == 1 {
-		if te.spanned {
-			f := te.formats[te.runs[0].format]
-			ti.font, n.fill, n.fill_kind, ti.decoration = f.span.font, f.span.color, .Solid, f.span.decoration
-			ti.features = f.span.features
-			if f.family != "" {
-				fr.garbage += int(ti.family.len)
-				ti.family = str_put(fr, f.family)
+	if len(edit.runs) == 1 {
+		if edit.spanned {
+			format := edit.formats[edit.runs[0].format]
+			text_info.font = format.span.font
+			node.fill = format.span.color
+			node.fill_kind = .Solid
+			text_info.decoration = format.span.decoration
+			text_info.features = format.span.features
+			if format.family != "" {
+				frame.garbage += int(text_info.family.len)
+				text_info.family = str_put(frame, format.family)
 			}
 		}
 
-		fr.garbage += int(ti.span_count) * size_of(Span)
-		ti.span_count = 0
+		frame.garbage += int(text_info.span_count) * size_of(Span)
+		text_info.span_count = 0
 	} else {
-		if int(ti.span_count) < len(te.runs) {
-			fr.garbage += int(ti.span_count) * size_of(Span)
-			ti.span_first = u32(len(fr.spans))
-			resize(&fr.spans, len(fr.spans) + len(te.runs))
+		if int(text_info.span_count) < len(edit.runs) {
+			frame.garbage += int(text_info.span_count) * size_of(Span)
+			text_info.span_first = u32(len(frame.spans))
+			resize(&frame.spans, len(frame.spans) + len(edit.runs))
 		}
 
-		ti.span_count = u32(len(te.runs))
+		text_info.span_count = u32(len(edit.runs))
 
-		dstart := 0
-		for r, k in te.runs {
-			dend := to_display(r.end)
-			sp := te.formats[r.format].span
-			sp.start, sp.end = u32(dstart), u32(dend)
-			fr.spans[int(ti.span_first) + k] = sp
-			dstart = dend
+		display_start := 0
+		for run, i in edit.runs {
+			display_end := to_display(run.end)
+			span := edit.formats[run.format].span
+			span.start = u32(display_start)
+			span.end = u32(display_end)
+			frame.spans[int(text_info.span_first) + i] = span
+			display_start = display_end
 		}
 	}
 
-	if fr.garbage > 64 * 1024 && fr.garbage > len(fr.strings) / 2 {
-		compact_frame(fr)
+	if frame.garbage > COMPACT_MIN_GARBAGE && frame.garbage > len(frame.strings) / 2 {
+		compact_frame(frame)
 	}
 
-	fr.dirty = true
+	frame.dirty = true
 	scene_moved()
 }
 
 @(private = "file")
-sel_range :: proc() -> (int, int) {
-	te := &st.te
-	return min(te.caret, te.anchor), max(te.caret, te.anchor)
+selection_range :: proc() -> (int, int) {
+	edit := &state.text_edit
+	return min(edit.caret, edit.anchor), max(edit.caret, edit.anchor)
 }
 
 // The format typed text takes: the first selected character's, else the one before the caret.
 @(private = "file")
 format_at :: proc(from, to: int) -> int {
-	te := &st.te
-	at := from < to ? from : from - 1
+	edit := &state.text_edit
+	at := from - 1
+	if from < to {
+		at = from
+	}
+
 	at = max(at, 0)
 
-	for r, k in te.runs {
-		if at < r.end || k == len(te.runs) - 1 {
-			return r.format
+	last_run := len(edit.runs) - 1
+	for run, i in edit.runs {
+		if at < run.end || i == last_run {
+			return run.format
 		}
 	}
 
 	return 0
 }
 
-// Replaces text[from:to] with s in `format`.
+// Replaces text[from:to] with text in `format`.
 @(private = "file")
-replace :: proc(from, to: int, s: string, format: int) {
-	te := &st.te
-	pieces := make([dynamic]Edit_Run, 0, len(te.runs) + 2, context.temp_allocator)
+replace :: proc(from, to: int, text: string, format: int) {
+	edit := &state.text_edit
+	pieces := make([dynamic]Edit_Run, 0, len(edit.runs) + 2, context.temp_allocator)
 
 	start := 0
 	inserted := false
+	last_run := len(edit.runs) - 1
 
-	for r, k in te.runs {
-		a, b := start, r.end
-		start = r.end
-		keep_before := min(b, from) - a
+	for run, i in edit.runs {
+		run_start := start
+		run_end := run.end
+		start = run.end
+		keep_before := min(run_end, from) - run_start
 
 		if keep_before > 0 {
-			append(&pieces, Edit_Run{keep_before, r.format})
+			append(&pieces, Edit_Run{keep_before, run.format})
 		}
 
-		if !inserted && (from < b || k == len(te.runs) - 1) {
-			append(&pieces, Edit_Run{len(s), format})
+		if !inserted && (from < run_end || i == last_run) {
+			append(&pieces, Edit_Run{len(text), format})
 			inserted = true
 		}
 
-		keep_after := b - max(a, to)
+		keep_after := run_end - max(run_start, to)
 		if keep_after > 0 {
-			append(&pieces, Edit_Run{keep_after, r.format})
+			append(&pieces, Edit_Run{keep_after, run.format})
 		}
 	}
 
 	if !inserted {
-		append(&pieces, Edit_Run{len(s), format})
+		append(&pieces, Edit_Run{len(text), format})
 	}
 
-	remove_range(&te.text, from, to)
-	inject_at(&te.text, from, ..transmute([]u8)s)
+	remove_range(&edit.text, from, to)
+	inject_at(&edit.text, from, ..transmute([]u8)text)
 
 	// Typed text joins the run it took its format from, so typing never splits a run.
-	clear(&te.runs)
+	clear(&edit.runs)
 	end := 0
-	for p in pieces {
-		if p.end == 0 && len(pieces) > 1 {
+	for piece in pieces {
+		if piece.end == 0 && len(pieces) > 1 {
 			continue
 		}
 
-		end += p.end
-		if k := len(te.runs) - 1; k >= 0 && te.runs[k].format == p.format {
-			te.runs[k].end = end
+		end += piece.end
+		previous_run := len(edit.runs) - 1
+		if previous_run >= 0 && edit.runs[previous_run].format == piece.format {
+			edit.runs[previous_run].end = end
 		} else {
-			append(&te.runs, Edit_Run{end, p.format})
+			append(&edit.runs, Edit_Run{end, piece.format})
 		}
 	}
 
-	if len(te.runs) == 0 {
-		append(&te.runs, Edit_Run{0, format})
+	if len(edit.runs) == 0 {
+		append(&edit.runs, Edit_Run{0, format})
 	}
 
-	te.caret = from + len(s)
-	te.anchor = te.caret
-	te.has_goal = false
-	te.upstream = false
+	edit.caret = from + len(text)
+	edit.anchor = edit.caret
+	edit.has_goal = false
+	edit.upstream = false
 	commit()
 }
 
@@ -424,51 +465,53 @@ remove_range :: proc(text: ^[dynamic]u8, from, to: int) {
 	if to <= from {
 		return
 	}
+
 	copy(text[from:], text[to:])
 	resize(text, len(text) - (to - from))
 }
 
-// UAX #29 grapheme or word boundaries of the source text: brks[i] is the break after byte i.
+// UAX #29 grapheme or word boundaries of the source text: break_flags[i] is the break after byte i.
 @(private = "file")
 breaks :: proc(words: bool) -> []u8 {
-	te := &st.te
-	resize(&te.brks, len(te.text))
+	edit := &state.text_edit
+	resize(&edit.breaks, len(edit.text))
 
-	if len(te.text) > 0 {
+	text_len := c.size_t(len(edit.text))
+	if text_len > 0 {
 		if words {
-			set_wordbreaks_utf8(raw_data(te.text), c.size_t(len(te.text)), nil, raw_data(te.brks))
+			set_wordbreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
 		} else {
-			set_graphemebreaks_utf8(raw_data(te.text), c.size_t(len(te.text)), nil, raw_data(te.brks))
+			set_graphemebreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
 		}
 	}
 
-	return te.brks[:]
+	return edit.breaks[:]
 }
 
 @(private = "file")
-is_boundary :: proc(brks: []u8, off: int) -> bool {
-	return off <= 0 || off >= len(brks) || brks[off - 1] == 0
+is_boundary :: proc(break_flags: []u8, offset: int) -> bool {
+	return offset <= 0 || offset >= len(break_flags) || break_flags[offset - 1] == 0
 }
 
 @(private = "file")
-next_grapheme :: proc(off: int) -> int {
-	brks := breaks(false)
+next_grapheme :: proc(offset: int) -> int {
+	break_flags := breaks(false)
 
-	for i := off + 1; i <= len(brks); i += 1 {
-		if is_boundary(brks, i) {
+	for i := offset + 1; i <= len(break_flags); i += 1 {
+		if is_boundary(break_flags, i) {
 			return i
 		}
 	}
 
-	return len(brks)
+	return len(break_flags)
 }
 
 @(private = "file")
-prev_grapheme :: proc(off: int) -> int {
-	brks := breaks(false)
+prev_grapheme :: proc(offset: int) -> int {
+	break_flags := breaks(false)
 
-	for i := off - 1; i > 0; i -= 1 {
-		if is_boundary(brks, i) {
+	for i := offset - 1; i > 0; i -= 1 {
+		if is_boundary(break_flags, i) {
 			return i
 		}
 	}
@@ -479,38 +522,40 @@ prev_grapheme :: proc(off: int) -> int {
 // The word segment [from, to) holding byte `at`, and whether it is a word (letters or digits).
 @(private = "file")
 segment_at :: proc(at: int) -> (from, to: int, word: bool) {
-	te := &st.te
-	brks := breaks(true)
-	at := clamp(at, 0, max(len(brks) - 1, 0))
-	from = at
+	edit := &state.text_edit
+	break_flags := breaks(true)
+	at := clamp(at, 0, max(len(break_flags) - 1, 0))
 
-	for from > 0 && !is_boundary(brks, from) {
+	from = at
+	for from > 0 && !is_boundary(break_flags, from) {
 		from -= 1
 	}
 
 	to = at + 1
-	for to < len(brks) && !is_boundary(brks, to) {
+	for to < len(break_flags) && !is_boundary(break_flags, to) {
 		to += 1
 	}
-	to = min(to, len(brks))
 
-	if from < len(te.text) {
-		r, _ := utf8.decode_rune(te.text[from:])
-		word = unicode.is_letter(r) || is_decimal_digit(r) || r == '_'
+	to = min(to, len(break_flags))
+
+	if from < len(edit.text) {
+		first_char, _ := utf8.decode_rune(edit.text[from:])
+		word = unicode.is_letter(first_char) || is_decimal_digit(first_char) || first_char == '_'
 	}
 
-	return
+	return from, to, word
 }
 
 @(private = "file")
-word_left :: proc(off: int) -> int {
-	at := off
+word_left :: proc(offset: int) -> int {
+	at := offset
 
 	for at > 0 {
 		from, _, word := segment_at(at - 1)
 		if word {
 			return from
 		}
+
 		at = from
 	}
 
@@ -518,50 +563,57 @@ word_left :: proc(off: int) -> int {
 }
 
 @(private = "file")
-word_right :: proc(off: int) -> int {
-	te := &st.te
-	at := off
+word_right :: proc(offset: int) -> int {
+	edit := &state.text_edit
+	at := offset
 
-	for at < len(te.text) {
+	for at < len(edit.text) {
 		_, to, word := segment_at(at)
 		if word {
 			return to
 		}
+
 		at = to
 	}
 
-	return len(te.text)
+	return len(edit.text)
 }
 
 @(private = "file")
-para_bounds :: proc(off: int) -> (int, int) {
-	te := &st.te
-	s := string(te.text[:])
-	from := strings.last_index_byte(s[:off], '\n') + 1
-	to := strings.index_byte(s[off:], '\n')
-	return from, to < 0 ? len(s) : off + to
+para_bounds :: proc(offset: int) -> (int, int) {
+	edit := &state.text_edit
+	text := string(edit.text[:])
+	from := strings.last_index_byte(text[:offset], '\n') + 1
+
+	to := len(text)
+	newline := strings.index_byte(text[offset:], '\n')
+	if newline >= 0 {
+		to = offset + newline
+	}
+
+	return from, to
 }
 
 // The line a source offset's caret is on.
 @(private = "file")
-line_of :: proc(off: int) -> int {
-	te := &st.te
-	if len(te.lines) == 0 {
+line_of :: proc(offset: int) -> int {
+	edit := &state.text_edit
+	if len(edit.lines) == 0 {
 		return -1
 	}
 
-	d := to_display(off)
+	display_offset := to_display(offset)
 	found := 0
 
-	for l, i in te.lines {
-		if l.start <= d {
+	for line, i in edit.lines {
+		if line.start <= display_offset {
 			found = i
 		}
 	}
 
-	if te.upstream && found > 0 {
-		prev := te.lines[found - 1]
-		if !prev.para_end && prev.end == d {
+	if edit.upstream && found > 0 {
+		previous_line := edit.lines[found - 1]
+		if !previous_line.para_end && previous_line.end == display_offset {
 			return found - 1
 		}
 	}
@@ -569,145 +621,182 @@ line_of :: proc(off: int) -> int {
 	return found
 }
 
-// Caret x of display offset d on line l.
+// Where a caret before the stop's character goes: its left edge, or its right one when RTL.
 @(private = "file")
-caret_x :: proc(l: Edit_Line, d: int) -> f32 {
-	te := &st.te
-	stops := te.stops[l.first:][:l.count]
-
-	if len(stops) == 0 {
-		return l.x
+stop_leading_x :: proc(stop: Edit_Stop) -> f32 {
+	if stop.rtl {
+		return stop.x1
 	}
 
-	best := -1
-	for s, i in stops {
-		if s.off == d {
-			return s.rtl ? s.x1 : s.x0
-		}
-		if s.off < d && (best < 0 || s.off > stops[best].off) {
-			best = i
-		}
-	}
-
-	if best < 0 {
-		s := stops[0]
-		for t in stops {
-			if t.off < s.off {
-				s = t
-			}
-		}
-		return s.rtl ? s.x1 : s.x0
-	}
-
-	s := stops[best]
-	next := l.end
-
-	for t in stops {
-		if t.off > s.off && t.off < next {
-			next = t.off
-		}
-	}
-
-	if d >= next || next <= s.off {
-		return s.rtl ? s.x0 : s.x1
-	}
-
-	f := f32(d - s.off) / f32(next - s.off)
-	if s.rtl {
-		return s.x1 - (s.x1 - s.x0) * f
-	}
-	return s.x0 + (s.x1 - s.x0) * f
+	return stop.x0
 }
 
-// The source offset nearest x on line l.
 @(private = "file")
-offset_on_line :: proc(l: Edit_Line, x: f32) -> (off: int, upstream: bool) {
-	te := &st.te
-	stops := te.stops[l.first:][:l.count]
-	if len(stops) == 0 {
-		return to_source(l.start), false
+stop_trailing_x :: proc(stop: Edit_Stop) -> f32 {
+	if stop.rtl {
+		return stop.x0
 	}
 
-	next_of :: proc(stops: []Edit_Stop, s: Edit_Stop, end: int) -> int {
-		next := end
-		for t in stops {
-			if t.off > s.off && t.off < next {
-				next = t.off
+	return stop.x1
+}
+
+// Caret x of display_offset on the line.
+@(private = "file")
+caret_x :: proc(line: Edit_Line, display_offset: int) -> f32 {
+	edit := &state.text_edit
+	stops := edit.stops[line.first:][:line.count]
+
+	if len(stops) == 0 {
+		return line.x
+	}
+
+	best_idx := -1
+	for stop, i in stops {
+		if stop.offset == display_offset {
+			return stop_leading_x(stop)
+		}
+
+		if stop.offset < display_offset && (best_idx < 0 || stop.offset > stops[best_idx].offset) {
+			best_idx = i
+		}
+	}
+
+	if best_idx < 0 {
+		first_stop := stops[0]
+		for other in stops {
+			if other.offset < first_stop.offset {
+				first_stop = other
 			}
 		}
+
+		return stop_leading_x(first_stop)
+	}
+
+	best := stops[best_idx]
+	next := line.end
+
+	for other in stops {
+		if other.offset > best.offset && other.offset < next {
+			next = other.offset
+		}
+	}
+
+	if display_offset >= next || next <= best.offset {
+		return stop_trailing_x(best)
+	}
+
+	fraction := f32(display_offset - best.offset) / f32(next - best.offset)
+	if best.rtl {
+		return best.x1 - (best.x1 - best.x0) * fraction
+	}
+
+	return best.x0 + (best.x1 - best.x0) * fraction
+}
+
+// The source offset nearest x on the line.
+@(private = "file")
+offset_on_line :: proc(line: Edit_Line, x: f32) -> (offset: int, upstream: bool) {
+	edit := &state.text_edit
+	stops := edit.stops[line.first:][:line.count]
+	if len(stops) == 0 {
+		return to_source(line.start), false
+	}
+
+	next_offset :: proc(stops: []Edit_Stop, stop: Edit_Stop, end: int) -> int {
+		next := end
+		for other in stops {
+			if other.offset > stop.offset && other.offset < next {
+				next = other.offset
+			}
+		}
+
 		return next
 	}
 
-	left, right := stops[0], stops[0]
-	for s in stops {
-		if x >= s.x0 && x < s.x1 {
-			after := x >= (s.x0 + s.x1) * 0.5
-			d := s.off
-			if after != s.rtl {
-				d = next_of(stops, s, l.end)
+	leftmost := stops[0]
+	rightmost := stops[0]
+	for stop in stops {
+		if x >= stop.x0 && x < stop.x1 {
+			after_middle := x >= (stop.x0 + stop.x1) * 0.5
+			display_offset := stop.offset
+			if after_middle != stop.rtl {
+				display_offset = next_offset(stops, stop, line.end)
 			}
-			return to_source(d), d == l.end && !l.para_end
+
+			at_soft_wrap := display_offset == line.end && !line.para_end
+			return to_source(display_offset), at_soft_wrap
 		}
 
-		if s.x0 < left.x0 {
-			left = s
+		if stop.x0 < leftmost.x0 {
+			leftmost = stop
 		}
-		if s.x1 > right.x1 {
-			right = s
+
+		if stop.x1 > rightmost.x1 {
+			rightmost = stop
 		}
 	}
 
-	if x < left.x0 {
-		d := left.rtl ? next_of(stops, left, l.end) : left.off
-		return to_source(d), d == l.end && !l.para_end
+	if x < leftmost.x0 {
+		display_offset := leftmost.offset
+		if leftmost.rtl {
+			display_offset = next_offset(stops, leftmost, line.end)
+		}
+
+		at_soft_wrap := display_offset == line.end && !line.para_end
+		return to_source(display_offset), at_soft_wrap
 	}
 
-	d := right.rtl ? right.off : next_of(stops, right, l.end)
-	return to_source(d), d == l.end && !l.para_end
+	display_offset := rightmost.offset
+	if !rightmost.rtl {
+		display_offset = next_offset(stops, rightmost, line.end)
+	}
+
+	at_soft_wrap := display_offset == line.end && !line.para_end
+	return to_source(display_offset), at_soft_wrap
 }
 
 // Node-local point (box units) to source offset.
 @(private = "file")
 offset_at :: proc(x, y: f32) -> (int, bool) {
-	te := &st.te
-	if len(te.lines) == 0 {
+	edit := &state.text_edit
+	if len(edit.lines) == 0 {
 		return 0, false
 	}
 
-	li := len(te.lines) - 1
-	for l, i in te.lines {
-		if y < l.y + l.h {
-			li = i
+	line_idx := len(edit.lines) - 1
+	for line, i in edit.lines {
+		if y < line.y + line.h {
+			line_idx = i
 			break
 		}
 	}
 
-	return offset_on_line(te.lines[li], x)
+	return offset_on_line(edit.lines[line_idx], x)
 }
 
 @(private = "file")
-local_point :: proc(sx, sy: f64) -> (f32, f32, bool) {
-	fr, n, ok := te_node()
+local_point :: proc(css_x, css_y: f64) -> (f32, f32, bool) {
+	frame, node, ok := text_edit_node()
 	if !ok {
 		return 0, 0, false
 	}
 
-	wx := st.cam.x + sx / st.cam.zoom
-	wy := st.cam.y + sy / st.cam.zoom
-	inv, invertible := xform_inverse(n.xf)
+	world_x := state.camera.x + css_x / state.camera.zoom
+	world_y := state.camera.y + css_y / state.camera.zoom
+	inverse, invertible := xform_inverse(node.xform)
 	if !invertible {
 		return 0, 0, false
 	}
 
-	p := xform_point(inv, f32(wx - fr.x), f32(wy - fr.y))
-	return p.x - n.box.x, p.y - n.box.y, true
+	frame_point := xform_point(inverse, f32(world_x - frame.x), f32(world_y - frame.y))
+	return frame_point.x - node.box.x, frame_point.y - node.box.y, true
 }
 
 @(private = "file")
 prepare_geometry :: proc() -> bool {
 	layout_dirty_frames()
-	_, _, ok := te_node()
-	return ok && len(st.te.lines) > 0
+	_, _, ok := text_edit_node()
+	return ok && len(state.text_edit.lines) > 0
 }
 
 Te_Move :: enum i32 {
@@ -727,7 +816,7 @@ Te_Move :: enum i32 {
 
 @(private = "file")
 move_target :: proc(op: Te_Move, from: int) -> (to: int, upstream: bool) {
-	te := &st.te
+	edit := &state.text_edit
 	switch op {
 	case .Left:
 		return prev_grapheme(from), false
@@ -740,52 +829,58 @@ move_target :: proc(op: Te_Move, from: int) -> (to: int, upstream: bool) {
 	case .Text_Start:
 		return 0, false
 	case .Text_End:
-		return len(te.text), false
+		return len(edit.text), false
 
 	case .Para_Start:
-		a, _ := para_bounds(from)
-		if a == from && from > 0 {
-			a, _ = para_bounds(from - 1)
+		para_start, _ := para_bounds(from)
+		if para_start == from && from > 0 {
+			para_start, _ = para_bounds(from - 1)
 		}
-		return a, false
+
+		return para_start, false
 
 	case .Para_End:
-		_, b := para_bounds(from)
-		if b == from && from < len(te.text) {
-			_, b = para_bounds(from + 1)
+		_, para_end := para_bounds(from)
+		if para_end == from && from < len(edit.text) {
+			_, para_end = para_bounds(from + 1)
 		}
-		return b, false
+
+		return para_end, false
 
 	case .Line_Start, .Line_End, .Up, .Down:
 		if !prepare_geometry() {
 			return from, false
 		}
 
-		li := line_of(from)
-		l := te.lines[li]
+		line_idx := line_of(from)
+		line := edit.lines[line_idx]
 
 		#partial switch op {
 		case .Line_Start:
-			return to_source(l.start), false
+			return to_source(line.start), false
 		case .Line_End:
-			return to_source(l.end), !l.para_end
+			return to_source(line.end), !line.para_end
 		}
 
-		if !te.has_goal {
-			te.goal_x = caret_x(l, to_display(from))
-			te.has_goal = true
+		if !edit.has_goal {
+			edit.goal_x = caret_x(line, to_display(from))
+			edit.has_goal = true
 		}
 
-		target := li - 1 if op == .Up else li + 1
+		target := line_idx + 1
+		if op == .Up {
+			target = line_idx - 1
+		}
+
 		if target < 0 {
 			return 0, false
 		}
 
-		if target >= len(te.lines) {
-			return len(te.text), false
+		if target >= len(edit.lines) {
+			return len(edit.text), false
 		}
 
-		return offset_on_line(te.lines[target], te.goal_x)
+		return offset_on_line(edit.lines[target], edit.goal_x)
 	}
 
 	return from, false
@@ -793,7 +888,8 @@ move_target :: proc(op: Te_Move, from: int) -> (to: int, upstream: bool) {
 
 @(private = "file")
 end_compose :: proc() {
-	st.te.compose_from, st.te.compose_to = -1, -1
+	state.text_edit.compose_from = -1
+	state.text_edit.compose_to = -1
 }
 
 // Result bits for the host: the text changed (save it), and something to draw changed.
@@ -802,14 +898,14 @@ TE_VIEW :: 2
 
 @(private = "file")
 moved :: proc() -> i32 {
-	st.te.caret_on = true
+	state.text_edit.caret_on = true
 	scene_moved()
 	return TE_VIEW
 }
 
 @(private = "file")
 changed :: proc() -> i32 {
-	st.te.caret_on = true
+	state.text_edit.caret_on = true
 	return TE_TEXT | TE_VIEW
 }
 
@@ -819,102 +915,113 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
-	te_init()
-	te := &st.te
+	text_edit_init()
+	edit := &state.text_edit
 	text_edit_stop()
 
-	clear(&te.id)
-	append(&te.id, string(id[:id_len]))
-	te.active = true
-	fr, n, ok := te_node()
+	clear(&edit.id)
+	append(&edit.id, string(id[:id_len]))
+	edit.active = true
+	frame, node, ok := text_edit_node()
 	if !ok {
-		te.active = false
+		edit.active = false
 		return false
 	}
-	ti := text_of(fr, n)
+
+	text_info := text_of(frame, node)
 
 	lines := strings.split(string(desc[:desc_len]), "\n", context.temp_allocator)
-	te.tcase = .None
+	edit.text_case = .None
 	if len(lines) > 0 {
 		switch lines[0] {
 		case "uppercase":
-			te.tcase = .Upper
+			edit.text_case = .Upper
 		case "lowercase":
-			te.tcase = .Lower
+			edit.text_case = .Lower
 		case "capitalize":
-			te.tcase = .Capitalize
+			edit.text_case = .Capitalize
 		}
 	}
 
-	display := str_get(fr, ti.text)
-	source := ti.source.len > 0 ? str_get(fr, ti.source) : display
+	display := str_get(frame, text_info.text)
+	source := display
+	if text_info.source.len > 0 {
+		source = str_get(frame, text_info.source)
+	}
 
-	clear(&te.text)
-	append(&te.text, source)
-	clear(&te.runs)
-	clear(&te.formats)
-	te.spanned = ti.span_count > 0
+	clear(&edit.text)
+	append(&edit.text, source)
+	clear(&edit.runs)
+	clear(&edit.formats)
+	edit.spanned = text_info.span_count > 0
 
-	if !te.spanned {
-		append(
-			&te.formats,
-			Edit_Format {
-				span = Span{font = ti.font, decoration = ti.decoration, color = n.fill, features = ti.features},
-			},
-		)
-		append(&te.runs, Edit_Run{len(source), 0})
+	if !edit.spanned {
+		span := Span {
+			font       = text_info.font,
+			decoration = text_info.decoration,
+			color      = node.fill,
+			features   = text_info.features,
+		}
+		append(&edit.formats, Edit_Format{span = span})
+		append(&edit.runs, Edit_Run{len(source), 0})
 	} else {
 		// Span ends are display offsets; the source has as many runes before each.
-		src_at := 0
-		disp_at := 0
+		source_at := 0
+		display_at := 0
 
-		for sp, k in fr.spans[ti.span_first:][:ti.span_count] {
-			f := Edit_Format {
-				span = sp,
+		spans := frame.spans[text_info.span_first:][:text_info.span_count]
+		for span, i in spans {
+			format := Edit_Format {
+				span = span,
 			}
 
-			if k + 1 < len(lines) {
-				f.family = strings.clone(lines[k + 1], virtual.arena_allocator(&te.families))
-			}
-			append(&te.formats, f)
-			runes := utf8.rune_count(display[disp_at:int(sp.end)])
-			disp_at = int(sp.end)
-
-			for runes > 0 && src_at < len(source) {
-				_, size := utf8.decode_rune(source[src_at:])
-				src_at += size
-				runes -= 1
+			if i + 1 < len(lines) {
+				families_allocator := virtual.arena_allocator(&edit.families)
+				format.family = strings.clone(lines[i + 1], families_allocator)
 			}
 
-			append(&te.runs, Edit_Run{src_at, k})
+			append(&edit.formats, format)
+			runes_left := utf8.rune_count(display[display_at:int(span.end)])
+			display_at = int(span.end)
+
+			for runes_left > 0 && source_at < len(source) {
+				_, rune_size := utf8.decode_rune(source[source_at:])
+				source_at += rune_size
+				runes_left -= 1
+			}
+
+			append(&edit.runs, Edit_Run{source_at, i})
 		}
 
-		te.runs[len(te.runs) - 1].end = len(source)
+		edit.runs[len(edit.runs) - 1].end = len(source)
 	}
 
-	te.caret, te.anchor = len(te.text), len(te.text)
-	te.has_goal, te.upstream = false, false
-	te.caret_on = true
+	edit.caret = len(edit.text)
+	edit.anchor = len(edit.text)
+	edit.has_goal = false
+	edit.upstream = false
+	edit.caret_on = true
 	end_compose()
-	clear(&te.display)
-	case_map(&te.display, display, .None)
+	clear(&edit.display)
+	case_map(&edit.display, display, .None)
 
 	// Lays the node out again so its caret geometry is captured.
-	fr.dirty = true
+	frame.dirty = true
 	scene_moved()
 	return true
 }
 
 text_edit_stop :: proc() {
-	te := &st.te
-	if !te.active {
+	edit := &state.text_edit
+	if !edit.active {
 		return
 	}
-	te.active = false
-	ar.reset(&te.families)
-	clear(&te.formats)
-	clear(&te.stops)
-	clear(&te.lines)
+
+	edit.active = false
+	arena.reset(&edit.families)
+	clear(&edit.formats)
+	clear(&edit.stops)
+	clear(&edit.lines)
 	scene_moved()
 }
 
@@ -922,46 +1029,47 @@ text_edit_stop :: proc() {
 // text after it. Returns the byte length.
 text_edit_state :: proc "c" () -> i32 {
 	context = runtime.default_context()
-	te := &st.te
-	out := &st.ed.out
+	edit := &state.text_edit
+	out := &state.editor.out
 	clear(out)
-	buf: [32]u8
+	number_buffer: [32]u8
 
-	for r, k in te.runs {
-		if k > 0 {
+	for run, i in edit.runs {
+		if i > 0 {
 			append(out, ',')
 		}
-		append(out, strconv.write_int(buf[:], i64(r.end), 10))
+
+		append(out, strconv.write_int(number_buffer[:], i64(run.end), 10))
 		append(out, '\t')
-		append(out, strconv.write_int(buf[:], i64(r.format), 10))
+		append(out, strconv.write_int(number_buffer[:], i64(run.format), 10))
 	}
 
 	append(out, '\n')
-	append(out, ..te.text[:])
+	append(out, ..edit.text[:])
 	return i32(len(out))
 }
 
 // The selected source text at editor_out(); returns its length.
 text_edit_selection :: proc "c" () -> i32 {
 	context = runtime.default_context()
-	a, b := sel_range()
-	clear(&st.ed.out)
-	append(&st.ed.out, ..st.te.text[a:b])
-	return i32(len(st.ed.out))
+	from, to := selection_range()
+	clear(&state.editor.out)
+	append(&state.editor.out, ..state.text_edit.text[from:to])
+	return i32(len(state.editor.out))
 }
 
 // Inserts text at the caret, replacing the selection (typing, paste, Enter).
-text_edit_insert :: proc "c" (s: [^]u8, n: i32) -> i32 {
+text_edit_insert :: proc "c" (text_ptr: [^]u8, text_len: i32) -> i32 {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
-	te := &st.te
-	if !te.active {
+	edit := &state.text_edit
+	if !edit.active {
 		return 0
 	}
 
-	text := string(s[:n])
-	from, to := sel_range()
+	text := string(text_ptr[:text_len])
+	from, to := selection_range()
 	if text == "" && from == to {
 		return 0
 	}
@@ -983,11 +1091,13 @@ Te_Delete :: enum i32 {
 text_edit_delete :: proc "c" (op: Te_Delete) -> i32 {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	te := &st.te
-	if !te.active {
+
+	edit := &state.text_edit
+	if !edit.active {
 		return 0
 	}
-	from, to := sel_range()
+
+	from, to := selection_range()
 	if from == to {
 		switch op {
 		case .Back:
@@ -1025,29 +1135,35 @@ text_edit_delete :: proc "c" (op: Te_Delete) -> i32 {
 text_edit_move :: proc "c" (op: Te_Move, extend: b32) -> i32 {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	te := &st.te
-	if !te.active {
+
+	edit := &state.text_edit
+	if !edit.active {
 		return 0
 	}
 
-	from, to := sel_range()
+	from, to := selection_range()
 	vertical := op == .Up || op == .Down
 	if !vertical {
-		te.has_goal = false
+		edit.has_goal = false
 	}
 
-	if !extend && from != to && (op == .Left || op == .Right) {
-		te.caret = op == .Left ? from : to
-		te.anchor = te.caret
-		te.upstream = false
+	horizontal := op == .Left || op == .Right
+	if !extend && from != to && horizontal {
+		edit.caret = to
+		if op == .Left {
+			edit.caret = from
+		}
+
+		edit.anchor = edit.caret
+		edit.upstream = false
 		return moved()
 	}
 
-	target, upstream := move_target(op, te.caret)
-	te.caret = target
-	te.upstream = upstream
+	target, upstream := move_target(op, edit.caret)
+	edit.caret = target
+	edit.upstream = upstream
 	if !extend {
-		te.anchor = target
+		edit.anchor = target
 	}
 
 	return moved()
@@ -1055,142 +1171,179 @@ text_edit_move :: proc "c" (op: Te_Move, extend: b32) -> i32 {
 
 text_edit_select_all :: proc "c" () -> i32 {
 	context = runtime.default_context()
-	te := &st.te
-	if !te.active {
+	edit := &state.text_edit
+	if !edit.active {
 		return 0
 	}
-	te.anchor, te.caret = 0, len(te.text)
-	te.has_goal, te.upstream = false, false
+
+	edit.anchor = 0
+	edit.caret = len(edit.text)
+	edit.has_goal = false
+	edit.upstream = false
 	return moved()
 }
 
 // A press (clicks 1 to 3: caret, word, paragraph) or, with clicks 0, a drag from the last press,
-// at (sx, sy) CSS px. extend: Shift held.
-text_edit_pointer :: proc "c" (sx, sy: f32, clicks: i32, extend: b32) -> i32 {
+// at (css_x, css_y) CSS px. extend: Shift held.
+text_edit_pointer :: proc "c" (css_x, css_y: f32, clicks: i32, extend: b32) -> i32 {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	te := &st.te
+
+	edit := &state.text_edit
 	if !prepare_geometry() {
 		return 0
 	}
 
-	x, y, _ := local_point(f64(sx), f64(sy))
-	off, upstream := offset_at(x, y)
-	te.has_goal = false
+	x, y, _ := local_point(f64(css_x), f64(css_y))
+	offset, upstream := offset_at(x, y)
+	edit.has_goal = false
 	end_compose()
 
-	clicks := int(clicks)
-	unit := clicks if clicks > 0 else te.press_unit
-	from, to := off, off
+	click_count := int(clicks)
+	unit := edit.press_unit
+	if click_count > 0 {
+		unit = click_count
+	}
+
+	from := offset
+	to := offset
 
 	switch unit {
 	case 2:
-		at := off
-		if at >= len(te.text) && at > 0 {
+		at := offset
+		if at >= len(edit.text) && at > 0 {
 			at -= 1
 		}
+
 		from, to, _ = segment_at(at)
 	case 3:
-		from, to = para_bounds(off)
+		from, to = para_bounds(offset)
 	}
 
-	if clicks > 0 && !extend {
-		te.press_from, te.press_to, te.press_unit = from, to, clicks
-		te.anchor, te.caret = from, to
-		te.upstream = upstream && from == to
+	if click_count > 0 && !extend {
+		edit.press_from = from
+		edit.press_to = to
+		edit.press_unit = click_count
+		edit.anchor = from
+		edit.caret = to
+		edit.upstream = upstream && from == to
 		return moved()
 	}
-	if clicks > 0 {
-		te.press_from, te.press_to, te.press_unit = te.anchor, te.anchor, clicks
+
+	if click_count > 0 {
+		edit.press_from = edit.anchor
+		edit.press_to = edit.anchor
+		edit.press_unit = click_count
 	}
 
 	// Dragging extends from the pressed unit to the unit under the pointer.
-	if from < te.press_from {
-		te.anchor, te.caret = te.press_to, from
+	if from < edit.press_from {
+		edit.anchor = edit.press_to
+		edit.caret = from
 	} else {
-		te.anchor, te.caret = te.press_from, to
+		edit.anchor = edit.press_from
+		edit.caret = to
 	}
 
-	te.upstream = upstream && from == to
+	edit.upstream = upstream && from == to
 	return moved()
 }
 
 text_edit_blink :: proc "c" (on: b32) {
-	st.te.caret_on = bool(on)
+	state.text_edit.caret_on = bool(on)
 	scene_moved()
 }
 
 // Selection, composition underline and caret over the edited node.
 draw_text_edit :: proc() {
-	te := &st.te
-	fr, n, ok := te_node()
-	if !ok || len(te.lines) == 0 {
+	edit := &state.text_edit
+	frame, node, ok := text_edit_node()
+	if !ok || len(edit.lines) == 0 {
 		return
 	}
 
-	box, sc := node_overlay(fr, n)
-	defer st.batch.space = DEVICE_SPACE
-	d := st.dpr
+	box, scale := node_overlay(frame, node)
+	defer state.batch.space = DEVICE_SPACE
+	pixel_ratio := state.pixel_ratio
+	font_size := text_of(frame, node).font_size
+	selection_color := with_alpha(SELECT_COLOR, 0.3)
 
-	from, to := sel_range()
+	from, to := selection_range()
 	if from != to {
-		a, b := to_display(from), to_display(to)
-		for l in te.lines {
-			for s in te.stops[l.first:][:l.count] {
-				if s.off >= a && s.off < b {
-					fill_rect(
-						{box.x + s.x0 * sc, box.y + l.y * sc, (s.x1 - s.x0) * sc, l.h * sc},
-						with_alpha(SELECT_COLOR, 0.3),
-					)
+		display_from := to_display(from)
+		display_to := to_display(to)
+		for line in edit.lines {
+			line_stops := edit.stops[line.first:][:line.count]
+			for stop in line_stops {
+				if stop.offset >= display_from && stop.offset < display_to {
+					highlight := Rect {
+						box.x + stop.x0 * scale,
+						box.y + line.y * scale,
+						(stop.x1 - stop.x0) * scale,
+						line.h * scale,
+					}
+					fill_rect(highlight, selection_color)
 				}
 			}
 
 			// A selected line break shows as a sliver past the line's end, like Figma.
-			if l.para_end && b > l.end && a <= l.end && l.end < len(te.display) {
-				x := l.x
-				for s in te.stops[l.first:][:l.count] {
-					x = max(x, s.x1)
+			selects_break := display_to > line.end && display_from <= line.end
+			if line.para_end && selects_break && line.end < len(edit.display) {
+				line_end_x := line.x
+				for stop in line_stops {
+					line_end_x = max(line_end_x, stop.x1)
 				}
 
-				w := text_of(fr, n).font_size * 0.3
-				fill_rect({box.x + x * sc, box.y + l.y * sc, w * sc, l.h * sc}, with_alpha(SELECT_COLOR, 0.3))
+				sliver_w := font_size * 0.3
+				sliver := Rect{box.x + line_end_x * scale, box.y + line.y * scale, sliver_w * scale, line.h * scale}
+				fill_rect(sliver, selection_color)
 			}
 		}
 	}
 
-	if te.compose_from >= 0 && te.compose_to > te.compose_from {
-		a, b := to_display(te.compose_from), to_display(te.compose_to)
-		for l in te.lines {
-			for s in te.stops[l.first:][:l.count] {
-				if s.off >= a && s.off < b {
-					y := box.y + (l.baseline + text_of(fr, n).font_size * 0.15) * sc
-					fill_rect({box.x + s.x0 * sc, y, (s.x1 - s.x0) * sc, max(d, sc)}, n.fill)
+	if edit.compose_from >= 0 && edit.compose_to > edit.compose_from {
+		display_from := to_display(edit.compose_from)
+		display_to := to_display(edit.compose_to)
+		for line in edit.lines {
+			for stop in edit.stops[line.first:][:line.count] {
+				if stop.offset >= display_from && stop.offset < display_to {
+					underline_y := box.y + (line.baseline + font_size * 0.15) * scale
+					underline := Rect {
+						box.x + stop.x0 * scale,
+						underline_y,
+						(stop.x1 - stop.x0) * scale,
+						max(pixel_ratio, scale),
+					}
+					fill_rect(underline, node.fill)
 				}
 			}
 		}
 	}
 
-	if from == to && te.caret_on {
-		l := te.lines[line_of(te.caret)]
-		x := caret_x(l, to_display(te.caret))
-		w := max(d * CARET_PX, 1)
-		color := te.formats[format_at(te.caret, te.caret)].span.color
+	if from == to && edit.caret_on {
+		line := edit.lines[line_of(edit.caret)]
+		x := caret_x(line, to_display(edit.caret))
+		caret_w := max(pixel_ratio * CARET_PX, 1)
+		format := format_at(edit.caret, edit.caret)
+		color := edit.formats[format].span.color
 		color.a = 255
 
 		// Kept clear of the selection outline on the box's left edge.
-		cx := max(box.x + x * sc - w * 0.5, box.x + d)
-		fill_rect({cx, box.y + l.y * sc, w, l.h * sc}, color)
+		caret_left := max(box.x + x * scale - caret_w * 0.5, box.x + pixel_ratio)
+		fill_rect({caret_left, box.y + line.y * scale, caret_w, line.h * scale}, color)
 	}
 }
 
-// Whether (sx, sy) CSS px falls on the edited text's box, a few px around it included.
-text_edit_contains :: proc(sx, sy: f64) -> bool {
-	_, n, ok := te_node()
-	if !ok || !st.te.active {
+// Whether (css_x, css_y) CSS px falls on the edited text's box, a few px around it included.
+text_edit_contains :: proc(css_x, css_y: f64) -> bool {
+	_, node, ok := text_edit_node()
+	if !ok || !state.text_edit.active {
 		return false
 	}
 
-	x, y, inv := local_point(sx, sy)
-	slop := f32(4 / st.cam.zoom)
-	return inv && x >= -slop && y >= -slop && x <= n.box.w + slop && y <= n.box.h + slop
+	x, y, has_point := local_point(css_x, css_y)
+	slop := f32(EDIT_HIT_SLOP_PX / state.camera.zoom)
+	inside_x := x >= -slop && x <= node.box.w + slop
+	inside_y := y >= -slop && y <= node.box.h + slop
+	return has_point && inside_x && inside_y
 }

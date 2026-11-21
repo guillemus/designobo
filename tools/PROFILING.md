@@ -39,7 +39,7 @@ tools/profile cpu idle "open:Port: Logs workspace" page:Workspace fit idle wheel
 tools/profile mem idle "open:Port: Logs workspace" page:Workspace fit idle
 tools/profile live                                              # use the app by hand, quit to get the report
 tools/profile live-mem                                          # use the app, press Enter for the memory report
-tools/profile tree build/profile/cpu-... designobo::frame 5000   # call tree under a function, after 5 s
+tools/profile tree build/profile/cpu-... designobo::tick 5000   # call tree under a function, after 5 s
 tools/profile lines build/profile/cpu-... 5000                   # hottest source lines
 ```
 

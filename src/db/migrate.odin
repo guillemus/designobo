@@ -160,54 +160,76 @@ steps: []string = migrations[:]
 
 @(private)
 version :: proc() -> int {
-	v, _ := one_int(`PRAGMA user_version`)
-	return int(v)
+	user_version, _ := one_int(`PRAGMA user_version`)
+	return int(user_version)
 }
 
-@(private)
-migrate :: proc(p: string, busy_ms: int) -> bool {
-	if version() == len(steps) && !empty() do return true
+@(private = "file")
+MIGRATE_BUSY_TIMEOUT_MS :: 10_000
 
-	sqlite3_busy_timeout(conn, 10_000)
+@(private)
+migrate :: proc(file_path: string, busy_ms: int) -> bool {
+	if version() == len(steps) && !empty() {
+		return true
+	}
+
+	sqlite3_busy_timeout(conn, MIGRATE_BUSY_TIMEOUT_MS)
 	defer sqlite3_busy_timeout(conn, c.int(busy_ms))
+
 	exec(`PRAGMA foreign_keys = OFF`)
 	defer exec(`PRAGMA foreign_keys = ON`)
 
 	for {
-		if !exec(`BEGIN IMMEDIATE`) do return false
+		if !exec(`BEGIN IMMEDIATE`) {
+			return false
+		}
 
-		v := version()
-		if v > len(steps) {
+		current_version := version()
+		if current_version > len(steps) {
 			rollback()
 			fmt.eprintfln(
 				"designobo: %s is at version %d, this build reads up to %d; update designobo",
-				p,
-				v,
+				file_path,
+				current_version,
 				len(steps),
 			)
 			return false
 		}
 
 		if empty() {
-			if !exec(SCHEMA) || !exec(fmt.tprintf("PRAGMA user_version = %d", len(steps))) || !exec(`COMMIT`) {
-				if sqlite3_get_autocommit(conn) == 0 do rollback()
-				fmt.eprintfln("designobo: %s: can't create the database", p)
+			set_latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
+			created := exec(SCHEMA) && exec(set_latest_version) && exec(`COMMIT`)
+			if !created {
+				if sqlite3_get_autocommit(conn) == 0 {
+					rollback()
+				}
+
+				fmt.eprintfln("designobo: %s: can't create the database", file_path)
 				return false
 			}
+
 			return true
 		}
 
-		if v == len(steps) {
+		if current_version == len(steps) {
 			rollback()
 			return true
 		}
 
-		if !exec(steps[v]) ||
-		   !keys_hold() ||
-		   !exec(fmt.tprintf("PRAGMA user_version = %d", v + 1)) ||
-		   !exec(`COMMIT`) {
-			if sqlite3_get_autocommit(conn) == 0 do rollback()
-			fmt.eprintfln("designobo: %s: migration %d failed, the database is left at version %d", p, v + 1, v)
+		next_step := steps[current_version]
+		set_next_version := fmt.tprintf("PRAGMA user_version = %d", current_version + 1)
+		migrated := exec(next_step) && keys_hold() && exec(set_next_version) && exec(`COMMIT`)
+		if !migrated {
+			if sqlite3_get_autocommit(conn) == 0 {
+				rollback()
+			}
+
+			fmt.eprintfln(
+				"designobo: %s: migration %d failed, the database is left at version %d",
+				file_path,
+				current_version + 1,
+				current_version,
+			)
 			return false
 		}
 	}
@@ -215,13 +237,16 @@ migrate :: proc(p: string, busy_ms: int) -> bool {
 
 @(private)
 empty :: proc() -> bool {
-	n, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
-	return n == 0
+	table_count, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
+	return table_count == 0
 }
 
 @(private)
 keys_hold :: proc() -> bool {
-	n, _ := one_int(`SELECT count(*) FROM pragma_foreign_key_check`)
-	if n > 0 do fmt.eprintfln("designobo: %d rows point at rows that don't exist", n)
-	return n == 0
+	broken_rows, _ := one_int(`SELECT count(*) FROM pragma_foreign_key_check`)
+	if broken_rows > 0 {
+		fmt.eprintfln("designobo: %d rows point at rows that don't exist", broken_rows)
+	}
+
+	return broken_rows == 0
 }

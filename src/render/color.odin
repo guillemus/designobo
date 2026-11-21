@@ -6,9 +6,9 @@ import "core:mem"
 import "core:strconv"
 import "core:strings"
 
-parse_color :: proc(s: string) -> (c: Color, ok: bool) {
-	s := strings.trim_space(s)
-	switch s {
+parse_color :: proc(text: string) -> (color: Color, ok: bool) {
+	text := strings.trim_space(text)
+	switch text {
 	case "transparent":
 		return {0, 0, 0, 0}, true
 	case "white":
@@ -17,93 +17,99 @@ parse_color :: proc(s: string) -> (c: Color, ok: bool) {
 		return {0, 0, 0, 255}, true
 	}
 
-	if strings.has_prefix(s, "#") {
-		return parse_hex(s[1:])
+	if strings.has_prefix(text, "#") {
+		return parse_hex(text[1:])
 	}
 
-	if strings.has_prefix(s, "rgb") {
-		open := strings.index_byte(s, '(')
-		close := strings.last_index_byte(s, ')')
+	if strings.has_prefix(text, "rgb") {
+		open := strings.index_byte(text, '(')
+		close := strings.last_index_byte(text, ')')
 		if open < 0 || close < open {
-			return
+			return {}, false
 		}
 
 		parts: [4]f64 = {0, 0, 0, 1}
-		n := 0
-		rest := s[open + 1:close]
+		part_count := 0
+		rest := text[open + 1:close]
 
 		for part in strings.split_iterator(&rest, ",") {
-			if n == 4 {
-				return
+			if part_count == 4 {
+				return {}, false
 			}
 
-			p := strings.trim_space(part)
-			pct := strings.has_suffix(p, "%")
-			if pct {
-				p = p[:len(p) - 1]
+			number := strings.trim_space(part)
+			is_percent := strings.has_suffix(number, "%")
+			if is_percent {
+				number = number[:len(number) - 1]
 			}
 
-			v := strconv.parse_f64(p) or_return
-			if pct {
-				v = v / 100 * (n < 3 ? 255 : 1)
+			value := strconv.parse_f64(number) or_return
+			if is_percent {
+				percent_scale: f64 = 1
+				if part_count < 3 {
+					percent_scale = 255
+				}
+				value = value / 100 * percent_scale
 			}
 
-			parts[n] = v
-			n += 1
+			parts[part_count] = value
+			part_count += 1
 		}
 
-		if n < 3 {
-			return
+		if part_count < 3 {
+			return {}, false
 		}
 
-		return {
-				u8(math.clamp(parts[0], 0, 255)),
-				u8(math.clamp(parts[1], 0, 255)),
-				u8(math.clamp(parts[2], 0, 255)),
-				u8(math.clamp(parts[3], 0, 1) * 255 + 0.5),
-			},
-			true
+		parsed := Color {
+			u8(math.clamp(parts[0], 0, 255)),
+			u8(math.clamp(parts[1], 0, 255)),
+			u8(math.clamp(parts[2], 0, 255)),
+			u8(math.clamp(parts[3], 0, 1) * 255 + 0.5),
+		}
+		return parsed, true
 	}
-	return
+
+	return {}, false
 }
 
-parse_hex :: proc(h: string) -> (c: Color, ok: bool) {
-	nib :: proc(b: u8) -> (u8, bool) {
-		switch b {
+parse_hex :: proc(hex: string) -> (color: Color, ok: bool) {
+	nibble :: proc(digit: u8) -> (u8, bool) {
+		switch digit {
 		case '0' ..= '9':
-			return b - '0', true
+			return digit - '0', true
 		case 'a' ..= 'f':
-			return b - 'a' + 10, true
+			return digit - 'a' + 10, true
 		case 'A' ..= 'F':
-			return b - 'A' + 10, true
+			return digit - 'A' + 10, true
 		}
 		return 0, false
 	}
 
-	c = {0, 0, 0, 255}
+	color = {0, 0, 0, 255}
 
-	switch len(h) {
+	switch len(hex) {
 	case 3, 4:
-		for i in 0 ..< len(h) {
-			v := nib(h[i]) or_return
-			c[i] = v * 17
+		for i in 0 ..< len(hex) {
+			value := nibble(hex[i]) or_return
+			color[i] = value * 17
 		}
 
 	case 6, 8:
-		for i in 0 ..< len(h) / 2 {
-			hi := nib(h[i * 2]) or_return
-			lo := nib(h[i * 2 + 1]) or_return
-			c[i] = hi * 16 + lo
+		for i in 0 ..< len(hex) / 2 {
+			high := nibble(hex[i * 2]) or_return
+			low := nibble(hex[i * 2 + 1]) or_return
+			color[i] = high * 16 + low
 		}
 	case:
-		return
+		return color, false
 	}
 
-	return c, true
+	return color, true
 }
 
-with_alpha :: #force_inline proc(c: Color, opacity: f32) -> Color {
-	return {c.r, c.g, c.b, u8(f32(c.a) * opacity + 0.5)}
+with_alpha :: #force_inline proc(color: Color, opacity: f32) -> Color {
+	alpha := u8(f32(color.a) * opacity + 0.5)
+	return {color.r, color.g, color.b, alpha}
 }
 
 RAMP_WIDTH :: 256
@@ -117,77 +123,83 @@ Ramps :: struct {
 	pixels:  [RAMP_WIDTH * 4]u8,
 }
 
-ramps_init :: proc(r: ^Ramps, allocator: mem.Allocator) {
-	r.texture = gpu_create_texture(RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
-	r.rows = make(map[u64]u16, 64, allocator)
+ramps_init :: proc(ramps: ^Ramps, allocator: mem.Allocator) {
+	ramps.texture = gpu_create_texture(RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
+	ramps.rows = make(map[u64]u16, 64, allocator)
 }
 
-ramps_reset :: proc(r: ^Ramps) {
-	clear(&r.rows)
-	r.next = 0
-	st.base_gen += 1
+ramps_reset :: proc(ramps: ^Ramps) {
+	clear(&ramps.rows)
+	ramps.next = 0
+	state.base_gen += 1
 	resources_changed()
 }
 
-ramp_row :: proc(r: ^Ramps, g: ^Gradient) -> u16 {
-	key := hash.fnv64a(mem.slice_to_bytes(g.stops[:g.count]))
-	if row, ok := r.rows[key]; ok {
+ramp_row :: proc(ramps: ^Ramps, gradient: ^Gradient) -> u16 {
+	used_stops := gradient.stops[:gradient.count]
+	key := hash.fnv64a(mem.slice_to_bytes(used_stops))
+	if row, ok := ramps.rows[key]; ok {
 		return row
 	}
 
-	if r.next == RAMP_ROWS {
+	if ramps.next == RAMP_ROWS {
 		// Instances already batched this frame point at rows that are about to be overwritten:
 		// draw them first.
 		frame_flush()
-		ramps_reset(r)
+		ramps_reset(ramps)
 	}
 
-	row := u16(r.next)
-	r.next += 1
-	r.rows[key] = row
+	row := u16(ramps.next)
+	ramps.next += 1
+	ramps.rows[key] = row
 
 	// Interpolate in premultiplied space, like CSS gradients.
-	stops := g.stops[:g.count]
+	stops := gradient.stops[:gradient.count]
 	for x in 0 ..< RAMP_WIDTH {
 		t := f32(x) / (RAMP_WIDTH - 1)
-		a, b := stops[0], stops[len(stops) - 1]
+		from_stop := stops[0]
+		to_stop := stops[len(stops) - 1]
 
 		for i in 0 ..< len(stops) - 1 {
 			if t >= stops[i].pos && t <= stops[i + 1].pos {
-				a, b = stops[i], stops[i + 1]
+				from_stop = stops[i]
+				to_stop = stops[i + 1]
 				break
 			}
 		}
 
-		f: f32 = 0
-		if b.pos > a.pos {
-			f = math.clamp((t - a.pos) / (b.pos - a.pos), 0, 1)
-		} else if t > a.pos {
-			f = 1
+		progress: f32 = 0
+		if to_stop.pos > from_stop.pos {
+			progress = math.clamp((t - from_stop.pos) / (to_stop.pos - from_stop.pos), 0, 1)
+		} else if t > from_stop.pos {
+			progress = 1
 		}
 
-		pa := premultiplied(a.color)
-		pb := premultiplied(b.color)
+		from_color := premultiplied(from_stop.color)
+		to_color := premultiplied(to_stop.color)
 
-		for k in 0 ..< 4 {
-			r.pixels[x * 4 + k] = u8(math.lerp(pa[k], pb[k], f) * 255 + 0.5)
+		for channel in 0 ..< 4 {
+			mixed := math.lerp(from_color[channel], to_color[channel], progress)
+			ramps.pixels[x * 4 + channel] = u8(mixed * 255 + 0.5)
 		}
 	}
 
-	gpu_texture_upload(r.texture, 0, i32(row), RAMP_WIDTH, 1, TEX_RGBA8, &r.pixels[0], len(r.pixels))
+	gpu_texture_upload(ramps.texture, 0, i32(row), RAMP_WIDTH, 1, TEX_RGBA8, &ramps.pixels[0], len(ramps.pixels))
 	return row
 }
 
-premultiplied :: proc(c: Color) -> [4]f32 {
-	a := f32(c.a) / 255
-	return {f32(c.r) / 255 * a, f32(c.g) / 255 * a, f32(c.b) / 255 * a, a}
+premultiplied :: proc(color: Color) -> [4]f32 {
+	alpha := f32(color.a) / 255
+	return {f32(color.r) / 255 * alpha, f32(color.g) / 255 * alpha, f32(color.b) / 255 * alpha, alpha}
 }
 
 // Gradient line for a CSS angle across a w*h box, as start and end points relative to the box.
 gradient_line :: proc(angle_deg, w, h: f32) -> [4]f32 {
-	a := angle_deg * math.PI / 180
-	dx, dy := math.sin(a), -math.cos(a)
+	angle := angle_deg * math.PI / 180
+	dx := math.sin(angle)
+	dy := -math.cos(angle)
 	half := (abs(w * dx) + abs(h * dy)) * 0.5
-	cx, cy := w * 0.5, h * 0.5
+	cx := w * 0.5
+	cy := h * 0.5
 	return {cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half}
 }

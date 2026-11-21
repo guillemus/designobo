@@ -87,22 +87,28 @@ FALLBACK_RANGES := [?]Fallback_Range {
 	{0x20000, 0x2FFFF, {"Noto Sans SC"}},
 }
 
-// Families that can show `cp`, best first. Han and CJK punctuation follow the paragraph's
+// Families that can show `codepoint`, best first. Han and CJK punctuation follow the paragraph's
 // preference (kana makes it Japanese, Hangul Korean).
-fallback_families :: proc(cp: rune, han: Han_Pref) -> []string {
-	if is_emoji(cp) {
+fallback_families :: proc(codepoint: rune, han: Han_Pref) -> []string {
+	if is_emoji(codepoint) {
 		return EMOJI_LIST[:]
 	}
 
-	for r in FALLBACK_RANGES {
-		if cp < r.lo {
+	for fallback_range in FALLBACK_RANGES {
+		if codepoint < fallback_range.lo {
 			break
 		}
-		if cp <= r.hi {
-			if han != .Simplified && r.families[0] == "Noto Sans SC" {
-				return han == .Japanese ? JAPANESE_LIST[:] : KOREAN_LIST[:]
+
+		if codepoint <= fallback_range.hi {
+			is_han_family := fallback_range.families[0] == "Noto Sans SC"
+			if han != .Simplified && is_han_family {
+				if han == .Japanese {
+					return JAPANESE_LIST[:]
+				}
+				return KOREAN_LIST[:]
 			}
-			return r.families
+
+			return fallback_range.families
 		}
 	}
 
@@ -132,8 +138,8 @@ Presentation :: enum u8 {
 
 // Like Chrome, which keeps the font-family order but honours explicit variation selectors.
 grapheme_presentation :: proc(grapheme: string) -> Presentation {
-	for cp in grapheme {
-		switch cp {
+	for codepoint in grapheme {
+		switch codepoint {
 		case 0xFE0E:
 			return .Text
 		case 0xFE0F, 0x1F3FB ..= 0x1F3FF, 0xE0020 ..= 0xE007F:
@@ -145,8 +151,8 @@ grapheme_presentation :: proc(grapheme: string) -> Presentation {
 
 // Characters an emoji font may be the only one to have. The emoji fonts are asked for only
 // for these, so a character no font covers does not download them.
-may_be_emoji :: proc(cp: rune) -> bool {
-	switch cp {
+may_be_emoji :: proc(codepoint: rune) -> bool {
+	switch codepoint {
 	case '#',
 	     '*',
 	     '0' ..=
@@ -172,8 +178,8 @@ may_be_emoji :: proc(cp: rune) -> bool {
 	return false
 }
 
-is_emoji :: proc(cp: rune) -> bool {
-	switch cp {
+is_emoji :: proc(codepoint: rune) -> bool {
+	switch codepoint {
 	case 0x1F300 ..= 0x1F64F, 0x1F680 ..= 0x1F6FF, 0x1F900 ..= 0x1F9FF, 0x1FA70 ..= 0x1FAFF, 0x1F1E6 ..= 0x1F1FF:
 		return true
 	case 0x231A ..=
@@ -243,8 +249,8 @@ is_emoji :: proc(cp: rune) -> bool {
 
 // Characters that shape to nothing visible: they stay in the glyph run (kb keeps them for
 // cluster bookkeeping) with no advance.
-is_invisible :: proc(cp: rune) -> bool {
-	switch cp {
+is_invisible :: proc(codepoint: rune) -> bool {
+	switch codepoint {
 	case 0x00AD,
 	     0x200B ..=
 	     0x200F,

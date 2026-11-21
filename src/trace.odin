@@ -8,8 +8,9 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "platform"
 import "prof"
-import r "render"
+import "render"
 
 @(private = "file")
 trace_file: ^libc.FILE
@@ -30,9 +31,9 @@ Trace_Screen :: struct {
 
 @(private = "file")
 Trace_New :: struct {
-	id:   i64,
-	dist: f32,
-	kind: r.Probe_Kind,
+	id:       i64,
+	distance: f32,
+	kind:     render.Probe_Kind,
 }
 
 @(private = "file")
@@ -42,22 +43,22 @@ Trace_Tick :: struct {
 
 @(private = "file")
 trace: struct {
-	screens:  [dynamic]Trace_Screen,
-	visit:    u32,
-	spent:    f64,
-	wait_us:  u64,
-	builds:   u64,
-	ticks:    u64,
-	pictured: int,
-	meta:     bool,
-	tick:     Trace_Tick,
-	flats:    [dynamic]f32,
-	news:     [dynamic]Trace_New,
-	units:    [dynamic]Trace_Unit,
+	screens:        [dynamic]Trace_Screen,
+	visit:          u32,
+	spent:          f64,
+	wait_us:        u64,
+	builds:         u64,
+	ticks:          u64,
+	pictured:       int,
+	meta_written:   bool,
+	tick:           Trace_Tick,
+	flat_distances: [dynamic]f32,
+	newly_drawn:    [dynamic]Trace_New,
+	units:          [dynamic]Trace_Unit,
 }
 
 Trace_Unit :: struct {
-	kind:   r.Unit_Kind,
+	kind:   render.Unit_Kind,
 	ms:     f32,
 	weight: i32,
 }
@@ -65,154 +66,247 @@ Trace_Unit :: struct {
 TRACE_ZONE_WORK :: 7.5
 TRACE_ZONE_MS :: 0.3
 
+@(private = "file")
+TRACE_PICTURE_EVERY :: 4
+
 trace_init :: proc() {
 	path := os.get_env("DESIGNOBO_TRACE", context.temp_allocator)
-	if path == "" do return
+	if path == "" {
+		return
+	}
+
 	trace_file = libc.fopen(strings.clone_to_cstring(path, context.temp_allocator), "w")
-	if trace_file == nil do return
-	r.probe_start()
+	if trace_file == nil {
+		return
+	}
+
+	render.probe_start()
 	prof.start()
 	trace.units = make([dynamic]Trace_Unit, 0, 4096, runtime.heap_allocator())
-	r.sched.trace = proc(kind: r.Unit_Kind, ms: f64, weight: int) {
+	render.scheduler.trace = proc(kind: render.Unit_Kind, ms: f64, weight: int) {
 		append(&trace.units, Trace_Unit{kind, f32(ms), i32(weight)})
 	}
 }
 
 trace_step :: proc(index: int, step: string) {
-	if trace_file == nil do return
-	t0 := r.real_ms()
+	if trace_file == nil {
+		return
+	}
+
+	started_ms := render.real_ms()
 	trace_write(fmt.tprintf("step\t%.3f\t%d\t%d\t%s\n", wall_ms(), index, prof.footprint(), step))
-	trace.spent += r.real_ms() - t0
+	trace.spent += render.real_ms() - started_ms
 }
 
 trace_frame :: proc(start: f64, step_ms, frame_ms: f64) {
-	if trace_file == nil do return
-	t0 := r.real_ms()
-	s := r.st.stats
+	if trace_file == nil {
+		return
+	}
+
+	started_ms := render.real_ms()
+	stats := render.state.stats
 	trace_write(
 		fmt.tprintf(
 			"frame\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\n",
-			wall_ms() - (r.real_ms() - start),
+			wall_ms() - (render.real_ms() - start),
 			step_ms,
 			frame_ms,
-			s.instances,
-			s.nodes_visited,
-			s.draw_calls,
-			s.image_bytes,
+			stats.instances,
+			stats.nodes_visited,
+			stats.draw_calls,
+			stats.image_bytes,
 			prof.footprint(),
 		),
 	)
-	trace.spent += r.real_ms() - t0
+	trace.spent += render.real_ms() - started_ms
 }
 
 trace_visit :: proc(page: i64) {
-	if trace_file == nil do return
-	t0 := r.real_ms()
+	if trace_file == nil {
+		return
+	}
+
+	started_ms := render.real_ms()
 	trace.visit += 1
 	trace_write(fmt.tprintf("visit\t%.3f\t%d\t%d\t%d\n", wall_ms(), trace.visit, page, len(app.frames)))
-	trace.spent += r.real_ms() - t0
+	trace.spent += render.real_ms() - started_ms
 }
 
 @(private = "file")
 trace_id :: proc(key: string) -> i64 {
-	n: i64
+	id: i64
 	for i in 0 ..< len(key) {
-		c := key[i]
-		if c < '0' || c > '9' do break
-		n = n * 10 + i64(c - '0')
+		digit := key[i]
+		if digit < '0' || digit > '9' {
+			break
+		}
+
+		id = id * 10 + i64(digit - '0')
 	}
-	return n
+
+	return id
 }
 
 @(private = "file")
 trace_screen :: proc(id: i64) -> ^Trace_Screen {
-	if id <= 0 || id >= TRACE_MAX_ID do return nil
-	if int(id) >= len(trace.screens) do resize(&trace.screens, max(int(id) + 1, 2 * len(trace.screens)))
+	if id <= 0 || id >= TRACE_MAX_ID {
+		return nil
+	}
+
+	if int(id) >= len(trace.screens) {
+		new_len := max(int(id) + 1, 2 * len(trace.screens))
+		resize(&trace.screens, new_len)
+	}
+
 	return &trace.screens[id]
 }
 
 trace_probe :: proc() {
-	if trace_file == nil do return
-	t0 := r.real_ms()
-	defer trace.spent += r.real_ms() - t0
+	if trace_file == nil {
+		return
+	}
+
+	started_ms := render.real_ms()
+	defer trace.spent += render.real_ms() - started_ms
 
 	trace.tick = {}
-	clear(&trace.flats)
-	clear(&trace.news)
-	if app.screen != .Editor || app.bare do return
+	clear(&trace.flat_distances)
+	clear(&trace.newly_drawn)
+	if app.screen != .Editor || app.bare {
+		return
+	}
 
-	t := &trace.tick
-	xf := r.st.cache.xf
-	d := r.st.dpr
-	v := canvas_rect()
-	vx, vy, vw, vh := v.x * d, v.y * d, v.w * d, v.h * d
-	cx, cy := vx + vw / 2, vy + vh / 2
-	zoom := f32(r.st.cache.cam.zoom) * d
-	live := make(map[i32]bool, len(r.st.cache.refs), context.temp_allocator)
-	for ref in r.st.cache.refs do if ref.entry >= 0 do live[ref.slot] = true
+	counts := &trace.tick
+	reuse_transform := render.state.cache.reuse_transform
+	pixel_ratio := render.state.pixel_ratio
+	canvas := canvas_rect()
+	view_x := canvas.x * pixel_ratio
+	view_y := canvas.y * pixel_ratio
+	view_w := canvas.w * pixel_ratio
+	view_h := canvas.h * pixel_ratio
+	center_x := view_x + view_w / 2
+	center_y := view_y + view_h / 2
+	zoom := f32(render.state.cache.camera.zoom) * pixel_ratio
 
-	for note in r.probe.notes {
-		if int(note.slot) >= len(r.st.frames) do continue
-		fr := &r.st.frames[note.slot]
-		if fr.uid != note.uid || len(fr.nodes) == 0 do continue
-		n := note
-		if live[n.slot] do n.kind = .Live
+	live := make(map[i32]bool, len(render.state.cache.refs), context.temp_allocator)
+	for ref in render.state.cache.refs {
+		if ref.entry >= 0 {
+			live[ref.slot] = true
+		}
+	}
 
-		x, y := n.rect.x * xf[0] + xf[1], n.rect.y * xf[0] + xf[2]
-		w, h := n.rect.w * xf[0], n.rect.h * xf[0]
-		if x >= vx + vw || y >= vy + vh || x + w <= vx || y + h <= vy do continue
-
-		id := trace_id(r.frame_id(fr))
-		sc := trace_screen(id)
-		if sc == nil do continue
-
-		mx, my := x + w / 2 - cx, y + h / 2 - cy
-		dist := math.sqrt(mx * mx + my * my)
-		t.visible += 1
-		if script.shot != "" {
-			trace_write(
-				fmt.tprintf("shotrect\t%s\t%d\t%v\t%.1f\t%.1f\t%.1f\t%.1f\n", script.shot, id, n.kind, x, y, w, h),
-			)
+	for note in render.probe.notes {
+		if int(note.slot) >= len(render.state.frames) {
+			continue
 		}
 
-		#partial switch n.kind {
+		drawn_frame := &render.state.frames[note.slot]
+		if drawn_frame.uid != note.uid || len(drawn_frame.nodes) == 0 {
+			continue
+		}
+
+		probed := note
+		if live[probed.slot] {
+			probed.kind = .Live
+		}
+
+		x := probed.rect.x * reuse_transform[0] + reuse_transform[1]
+		y := probed.rect.y * reuse_transform[0] + reuse_transform[2]
+		w := probed.rect.w * reuse_transform[0]
+		h := probed.rect.h * reuse_transform[0]
+		outside_view := x >= view_x + view_w || y >= view_y + view_h || x + w <= view_x || y + h <= view_y
+		if outside_view {
+			continue
+		}
+
+		id := trace_id(render.frame_id(drawn_frame))
+		traced_screen := trace_screen(id)
+		if traced_screen == nil {
+			continue
+		}
+
+		offset_x := x + w / 2 - center_x
+		offset_y := y + h / 2 - center_y
+		distance := math.sqrt(offset_x * offset_x + offset_y * offset_y)
+		counts.visible += 1
+
+		if script.shot != "" {
+			shot_line := fmt.tprintf(
+				"shotrect\t%s\t%d\t%v\t%.1f\t%.1f\t%.1f\t%.1f\n",
+				script.shot,
+				id,
+				probed.kind,
+				x,
+				y,
+				w,
+				h,
+			)
+			trace_write(shot_line)
+		}
+
+		#partial switch probed.kind {
 		case .Dot:
-			t.dots += 1
+			counts.dots += 1
 		case .Flat:
-			if sc.ever {
-				t.regressed += 1
-				if !sc.flat do trace_write(fmt.tprintf("lost\t%.3f\t%d\t%d\t%.1f\n", wall_ms(), trace.visit, id, dist))
+			if traced_screen.ever {
+				counts.regressed += 1
+				if !traced_screen.flat {
+					trace_write(fmt.tprintf("lost\t%.3f\t%d\t%d\t%.1f\n", wall_ms(), trace.visit, id, distance))
+				}
 			} else {
-				t.never += 1
+				counts.never += 1
 			}
-			sc.flat = true
-			append(&trace.flats, dist)
+
+			traced_screen.flat = true
+			append(&trace.flat_distances, distance)
 		case .Sharp, .Soft, .Live:
-			if n.kind == .Soft do t.soft += 1
-			else do t.sharp += 1
-			sc.flat = false
-			sc.ever = true
-			sc.w, sc.h = n.rect.w / zoom, n.rect.h / zoom
-			if sc.visit != trace.visit {
-				sc.visit = trace.visit
-				append(&trace.news, Trace_New{id, dist, n.kind})
+			if probed.kind == .Soft {
+				counts.soft += 1
+			} else {
+				counts.sharp += 1
+			}
+
+			traced_screen.flat = false
+			traced_screen.ever = true
+			traced_screen.w = probed.rect.w / zoom
+			traced_screen.h = probed.rect.h / zoom
+
+			if traced_screen.visit != trace.visit {
+				traced_screen.visit = trace.visit
+				append(&trace.newly_drawn, Trace_New{id, distance, probed.kind})
 			}
 		}
 	}
 
-	if len(r.st.frames) < len(app.frames) do trace_gaps(vx, vy, vw, vh, d)
-	if len(trace.news) > 0 do trace_firsts()
+	if len(render.state.frames) < len(app.frames) {
+		trace_gaps(view_x, view_y, view_w, view_h, pixel_ratio)
+	}
+
+	if len(trace.newly_drawn) > 0 {
+		trace_firsts()
+	}
 }
 
 @(private = "file")
-trace_gaps :: proc(vx, vy, vw, vh, d: f32) {
-	z := r.st.cam.zoom * f64(d)
-	for f in app.frames {
-		sc := trace_screen(f.id)
-		if sc == nil || !sc.ever || r.frame_slot(frame_key(f.id)) >= 0 do continue
-		x, y := f32((f.x - r.st.cam.x) * z), f32((f.y - r.st.cam.y) * z)
-		w, h := sc.w * f32(z), sc.h * f32(z)
-		if x < vx + vw && y < vy + vh && x + w > vx && y + h > vy {
+trace_gaps :: proc(view_x, view_y, view_w, view_h, pixel_ratio: f32) {
+	zoom := render.state.camera.zoom * f64(pixel_ratio)
+	for listed_frame in app.frames {
+		traced_screen := trace_screen(listed_frame.id)
+		if traced_screen == nil || !traced_screen.ever {
+			continue
+		}
+
+		if render.frame_slot(frame_key(listed_frame.id)) >= 0 {
+			continue
+		}
+
+		x := f32((listed_frame.x - render.state.camera.x) * zoom)
+		y := f32((listed_frame.y - render.state.camera.y) * zoom)
+		w := traced_screen.w * f32(zoom)
+		h := traced_screen.h * f32(zoom)
+
+		on_view := x < view_x + view_w && y < view_y + view_h && x + w > view_x && y + h > view_y
+		if on_view {
 			trace.tick.visible += 1
 			trace.tick.regressed += 1
 		}
@@ -221,67 +315,107 @@ trace_gaps :: proc(vx, vy, vw, vh, d: f32) {
 
 @(private = "file")
 trace_firsts :: proc() {
-	slice.sort(trace.flats[:])
-	dists := make([]f32, len(trace.news), context.temp_allocator)
-	for n, i in trace.news do dists[i] = n.dist
-	slice.sort(dists)
+	slice.sort(trace.flat_distances[:])
 
-	below :: proc(xs: []f32, v: f32) -> int {
-		lo, hi := 0, len(xs)
-		for lo < hi {
-			mid := (lo + hi) / 2
-			if xs[mid] < v do lo = mid + 1
-			else do hi = mid
+	new_distances := make([]f32, len(trace.newly_drawn), context.temp_allocator)
+	for drawn, i in trace.newly_drawn {
+		new_distances[i] = drawn.distance
+	}
+	slice.sort(new_distances)
+
+	count_below :: proc(sorted: []f32, value: f32) -> int {
+		low := 0
+		high := len(sorted)
+		for low < high {
+			mid := (low + high) / 2
+			if sorted[mid] < value {
+				low = mid + 1
+			} else {
+				high = mid
+			}
 		}
-		return lo
+
+		return low
 	}
 
-	at := wall_ms()
-	waiting := len(trace.flats) + len(trace.news)
-	for n in trace.news {
-		rank := below(trace.flats[:], n.dist) + below(dists, n.dist)
-		closer := below(trace.flats[:], n.dist * TRACE_CLOSER)
+	now_ms := wall_ms()
+	waiting := len(trace.flat_distances) + len(trace.newly_drawn)
+	for drawn in trace.newly_drawn {
+		rank := count_below(trace.flat_distances[:], drawn.distance) + count_below(new_distances, drawn.distance)
+		closer := count_below(trace.flat_distances[:], drawn.distance * TRACE_CLOSER)
 		trace_write(
 			fmt.tprintf(
 				"first\t%.3f\t%d\t%d\t%.1f\t%d\t%d\t%d\t%v\n",
-				at,
+				now_ms,
 				trace.visit,
-				n.id,
-				n.dist,
+				drawn.id,
+				drawn.distance,
 				rank,
 				closer,
 				waiting,
-				n.kind,
+				drawn.kind,
 			),
 		)
 	}
 }
 
+@(private = "file")
+bit :: proc(on: bool) -> int {
+	if on {
+		return 1
+	}
+
+	return 0
+}
+
 trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
-	if trace_file == nil do return
-	end := r.real_ms()
-	wait := f64(r.probe.wait_us - trace.wait_us) / 1000
-	trace.wait_us = r.probe.wait_us
+	if trace_file == nil {
+		return
+	}
+
+	end := render.real_ms()
+	wait := f64(render.probe.wait_us - trace.wait_us) / 1000
+	trace.wait_us = render.probe.wait_us
 	total := end - polled
 	work := max(total - wait - trace.spent, 0)
 	spent := trace.spent
 	trace.spent = 0
 
-	if !trace.meta {
-		trace.meta = true
-		trace_write(fmt.tprintf("meta\t%.3f\t%.0f\t%.0f\t%.2f\n", 1000 / r.sched.period, plat.w, plat.h, plat.density))
+	if !trace.meta_written {
+		trace.meta_written = true
+		trace_write(
+			fmt.tprintf(
+				"meta\t%.3f\t%.0f\t%.0f\t%.2f\n",
+				1000 / render.scheduler.period,
+				platform.state.w,
+				platform.state.h,
+				platform.state.density,
+			),
+		)
 	}
 
-	if trace.ticks % 4 == 0 do trace.pictured = app.screen == .Editor ? r.probe_pictured() : 0
-	trace.ticks += 1
-	builds := r.probe.builds - trace.builds
-	trace.builds = r.probe.builds
+	if trace.ticks % TRACE_PICTURE_EVERY == 0 {
+		pictured := 0
+		if app.screen == .Editor {
+			pictured = render.probe_pictured()
+		}
+		trace.pictured = pictured
+	}
 
-	t := trace.tick
+	trace.ticks += 1
+	builds := render.probe.builds - trace.builds
+	trace.builds = render.probe.builds
+
+	counts := trace.tick
+	editor_frames := 0
+	if app.screen == .Editor {
+		editor_frames = len(app.frames)
+	}
+
 	trace_write(
 		fmt.tprintf(
 			"tick\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.3f\t%d\n",
-			wall_ms() - (r.real_ms() - polled),
+			wall_ms() - (render.real_ms() - polled),
 			work,
 			wait,
 			total,
@@ -289,45 +423,65 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 			frame_ms,
 			load_ms,
 			spent,
-			t.visible,
-			t.sharp,
-			t.soft,
-			t.never,
-			t.regressed,
-			t.dots,
+			counts.visible,
+			counts.sharp,
+			counts.soft,
+			counts.never,
+			counts.regressed,
+			counts.dots,
 			trace.pictured,
-			app.screen == .Editor ? len(app.frames) : 0,
-			r.st.more_frames ? 1 : 0,
-			quiet ? 1 : 0,
-			r.st.zooming ? 1 : 0,
-			r.st.moving ? 1 : 0,
+			editor_frames,
+			bit(render.state.more_frames),
+			bit(quiet),
+			bit(render.state.zooming),
+			bit(render.state.moving),
 			builds,
-			r.st.stats.instances,
+			render.state.stats.instances,
 			prof.footprint(),
-			r.sched.last_spent,
-			r.sched.last_busy ? 1 : 0,
+			render.scheduler.last_spent,
+			bit(render.scheduler.last_busy),
 		),
 	)
+
 	if app.screen == .Editor {
-		max_s, max_m, drawn, over := r.live_mag_stats()
+		max_scale, max_magnification, drawn, over := render.live_mag_stats()
 		trace_write(
-			fmt.tprintf("mag\t%.3f\t%.5f\t%.4f\t%.4f\t%d\t%d\n", wall_ms(), r.st.cam.zoom, max_s, max_m, drawn, over),
+			fmt.tprintf(
+				"mag\t%.3f\t%.5f\t%.4f\t%.4f\t%d\t%d\n",
+				wall_ms(),
+				render.state.camera.zoom,
+				max_scale,
+				max_magnification,
+				drawn,
+				over,
+			),
 		)
 	}
-	main_tid := prof.thread_id()
-	for z in prof.take(context.temp_allocator) {
-		if z.tid != main_tid || work <= TRACE_ZONE_WORK do continue
-		b := strings.builder_make(0, 256, context.temp_allocator)
-		for e in z.events {
-			ms := f64(e.dur) / 1e6
-			if ms >= TRACE_ZONE_MS do fmt.sbprintf(&b, "zone\t%s\t%.3f\n", e.name, ms)
+
+	main_thread_id := prof.thread_id()
+	for zone in prof.take(context.temp_allocator) {
+		if zone.thread_id != main_thread_id || work <= TRACE_ZONE_WORK {
+			continue
 		}
-		trace_write(strings.to_string(b))
+
+		zone_lines := strings.builder_make(0, 256, context.temp_allocator)
+		for event in zone.events {
+			ms := f64(event.duration) / 1e6
+			if ms >= TRACE_ZONE_MS {
+				fmt.sbprintf(&zone_lines, "zone\t%s\t%.3f\n", event.name, ms)
+			}
+		}
+
+		trace_write(strings.to_string(zone_lines))
 	}
+
 	if len(trace.units) > 0 {
-		b := strings.builder_make(0, len(trace.units) * 32, context.temp_allocator)
-		for u in trace.units do fmt.sbprintf(&b, "unit\t%s\t%.4f\t%d\n", r.UNIT_NAMES[u.kind], u.ms, u.weight)
-		trace_write(strings.to_string(b))
+		unit_lines := strings.builder_make(0, len(trace.units) * 32, context.temp_allocator)
+		for unit in trace.units {
+			fmt.sbprintf(&unit_lines, "unit\t%s\t%.4f\t%d\n", render.UNIT_NAMES[unit.kind], unit.ms, unit.weight)
+		}
+
+		trace_write(strings.to_string(unit_lines))
 		clear(&trace.units)
 	}
 }

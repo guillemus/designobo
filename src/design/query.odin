@@ -23,101 +23,147 @@ Summary :: struct {
 // tree_summary describes a subtree to depth levels below the node (0 is the node alone).
 // Instances are listed expanded, their layers with derived ids. Hidden layers are listed, marked.
 tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) -> (Summary, string) {
-	insts := make(map[string]^Instance)
-	for v in all_nodes(doc.root) {
-		if inst, ok := v.node.(^Instance); ok {
-			insts[inst.id] = inst
+	instances_by_id := make(map[string]^Instance)
+	for visited in all_nodes(doc.root) {
+		if instance, ok := visited.node.(^Instance); ok {
+			instances_by_id[instance.id] = instance
 		}
 	}
 
 	expanded := doc
-	if len(insts) > 0 {
-		e := Expander {
+	if len(instances_by_id) > 0 {
+		expander := Expander {
 			lib = lib,
 		}
-		root := expander_frame(&e, doc, {doc_file_id(doc)}, 0)
+		root := expander_frame(&expander, doc, {doc_file_id(doc)}, 0)
 		expanded = Document {
 			root    = root,
 			next_id = doc.next_id,
 		}
 	}
 
-	t := index_tree(&expanded)
-	found, err := tree_find(t, node_id)
-	if err != "" do return {}, err
+	tree := index_tree(&expanded)
+	found, err := tree_find(tree, node_id)
+	if err != "" {
+		return {}, err
+	}
 
 	Annotate :: struct {
-		insts: map[string]^Instance,
-		lib:   ^Library,
+		instances_by_id: map[string]^Instance,
+		lib:             ^Library,
 	}
-	ann := Annotate{insts, lib}
+	annotation := Annotate{instances_by_id, lib}
 
-	summary := summarize(found.node, min(max(depth, 0), MAX_TREE_DEPTH), &ann, proc(s: ^Summary, data: rawptr) {
-		a := (^Annotate)(data)
-		if inst, ok := a.insts[s.id]; ok {
-			s.type = "instance"
-			s.instance = describe(inst, a.lib)
+	annotate_instance :: proc(summary: ^Summary, data: rawptr) {
+		annotation := (^Annotate)(data)
+		if instance, ok := annotation.instances_by_id[summary.id]; ok {
+			summary.type = "instance"
+			summary.instance = describe(instance, annotation.lib)
 		}
-	})
+	}
+
+	summary_depth := min(max(depth, 0), MAX_TREE_DEPTH)
+	summary := summarize(found.node, summary_depth, &annotation, annotate_instance)
 
 	return summary, ""
 }
 
-summarize :: proc(n: Node, depth: int, data: rawptr, annotate: proc(s: ^Summary, data: rawptr)) -> Summary {
-	b := base_of(n)
-	s := Summary {
-		id   = b.id,
-		name = b.name,
-		type = type_of(n),
-	}
-	if b.prop != "" {
-		append(&s.marks, strings.concatenate({"prop ", b.prop}))
-	}
+summarize :: proc(node: Node, depth: int, data: rawptr, annotate: proc(summary: ^Summary, data: rawptr)) -> Summary {
+	TEXT_PREVIEW_LENGTH :: 40
 
-	if box, ok := n.(^Box); ok {
-		if name, has := box.slot.?; has do append(&s.marks, strings.trim_space(strings.concatenate({"slot ", name})))
+	base := base_of(node)
+	summary := Summary {
+		id   = base.id,
+		name = base.name,
+		type = type_of(node),
+	}
+	if base.prop != "" {
+		append(&summary.marks, strings.concatenate({"prop ", base.prop}))
 	}
 
-	if b.hidden do append(&s.marks, "hidden")
-	if b.to != "" do append(&s.marks, strings.concatenate({"to ", b.to}))
-	if annotate != nil do annotate(&s, data)
-	if b.w.mode == .Fixed do s.w = b.w.px
-	if b.h.mode == .Fixed do s.h = b.h.px
-	if t, ok := n.(^Text); ok do s.text = preview(plain_text(t), 40)
+	if box, ok := node.(^Box); ok {
+		if slot_name, has_slot := box.slot.?; has_slot {
+			slot_mark := strings.concatenate({"slot ", slot_name})
+			append(&summary.marks, strings.trim_space(slot_mark))
+		}
+	}
 
-	children := children_of(n)
-	s.child_count = len(children)
-	if depth == 0 do return s
+	if base.hidden {
+		append(&summary.marks, "hidden")
+	}
+	if base.to != "" {
+		append(&summary.marks, strings.concatenate({"to ", base.to}))
+	}
+	if annotate != nil {
+		annotate(&summary, data)
+	}
+	if base.w.mode == .Fixed {
+		summary.w = base.w.px
+	}
+	if base.h.mode == .Fixed {
+		summary.h = base.h.px
+	}
+	if text_node, ok := node.(^Text); ok {
+		summary.text = preview(plain_text(text_node), TEXT_PREVIEW_LENGTH)
+	}
 
-	for child in children do append(&s.children, summarize(child, depth - 1, data, annotate))
-	return s
+	children := children_of(node)
+	summary.child_count = len(children)
+	if depth == 0 {
+		return summary
+	}
+
+	for child in children {
+		append(&summary.children, summarize(child, depth - 1, data, annotate))
+	}
+
+	return summary
 }
 
 // summary_string is the summary as indented lines, one node each.
-summary_string :: proc(s: Summary) -> string {
-	rec :: proc(out: ^strings.Builder, s: Summary, indent: int) {
-		fmt.sbprintf(out, "%s%s %s %q", strings.repeat("  ", indent), s.type, s.id, s.name)
-		if s.w != nil || s.h != nil do strings.write_string(out, strings.concatenate({" ", summary_size(s.w), "×", summary_size(s.h)}))
-		if s.text != "" && s.text != s.name do fmt.sbprintf(out, " %q", s.text)
-		if s.instance != "" do strings.write_string(out, strings.concatenate({" → ", s.instance}))
-		if len(s.marks) > 0 do strings.write_string(out, strings.concatenate({" [", strings.join(s.marks[:], ", "), "]"}))
+summary_string :: proc(summary: Summary) -> string {
+	write_summary :: proc(out: ^strings.Builder, summary: Summary, indent: int) {
+		fmt.sbprintf(out, "%s%s %s %q", strings.repeat("  ", indent), summary.type, summary.id, summary.name)
 
-		if s.child_count == 1 && len(s.children) == 0 {
+		if summary.w != nil || summary.h != nil {
+			size := strings.concatenate({" ", summary_size(summary.w), "×", summary_size(summary.h)})
+			strings.write_string(out, size)
+		}
+		if summary.text != "" && summary.text != summary.name {
+			fmt.sbprintf(out, " %q", summary.text)
+		}
+		if summary.instance != "" {
+			strings.write_string(out, strings.concatenate({" → ", summary.instance}))
+		}
+		if len(summary.marks) > 0 {
+			marks := strings.join(summary.marks[:], ", ")
+			strings.write_string(out, strings.concatenate({" [", marks, "]"}))
+		}
+
+		children_listed := len(summary.children) > 0
+		if summary.child_count == 1 && !children_listed {
 			strings.write_string(out, " (1 child)")
-		} else if s.child_count > 1 && len(s.children) == 0 {
-			fmt.sbprintf(out, " (%d children)", s.child_count)
+		} else if summary.child_count > 1 && !children_listed {
+			fmt.sbprintf(out, " (%d children)", summary.child_count)
 		}
 
 		strings.write_string(out, "\n")
-		for child in s.children do rec(out, child, indent + 1)
+		for child in summary.children {
+			write_summary(out, child, indent + 1)
+		}
 	}
+
 	out := strings.builder_make()
-	rec(&out, s, 0)
+	write_summary(&out, summary, 0)
+
 	return strings.to_string(out)
 }
 
-summary_size :: proc(v: Maybe(f64)) -> string {
-	if x, ok := v.?; ok do return css_format_number(x)
+summary_size :: proc(size: Maybe(f64)) -> string {
+	if px, ok := size.?; ok {
+		return css_format_number(px)
+	}
+
 	return "?"
 }
 
@@ -125,9 +171,9 @@ Node_Ref :: struct {
 	id, name, type: string,
 }
 
-ref_of :: proc(n: Node) -> Node_Ref {
-	b := base_of(n)
-	return Node_Ref{b.id, b.name, type_of(n)}
+ref_of :: proc(node: Node) -> Node_Ref {
+	base := base_of(node)
+	return Node_Ref{base.id, base.name, type_of(node)}
 }
 
 // Location is a node and where it sits in its frame.
@@ -140,17 +186,22 @@ Location :: struct {
 
 locate :: proc(doc: Document, node_id: string) -> (Location, string) {
 	doc := doc
-	t := index_tree(&doc)
-	found, err := tree_find(t, node_id)
-	if err != "" do return {}, err
+	tree := index_tree(&doc)
+	found, err := tree_find(tree, node_id)
+	if err != "" {
+		return {}, err
+	}
 
-	loc := Location {
+	location := Location {
 		node  = found.node,
 		index = found.index,
 	}
 
-	for ancestor in found.path do append(&loc.ancestors, ref_of(ancestor))
-	return loc, ""
+	for ancestor in found.path {
+		append(&location.ancestors, ref_of(ancestor))
+	}
+
+	return location, ""
 }
 
 // Font_Face is a font the renderer loads.
@@ -164,28 +215,36 @@ Font_Face :: struct {
 fonts :: proc(doc: Document) -> [dynamic]Font_Face {
 	seen := make(map[Font_Face]bool)
 
-	for v in all_nodes(doc.root) {
-		t, ok := v.node.(^Text)
-		if !ok do continue
+	for visited in all_nodes(doc.root) {
+		text_node := visited.node.(^Text) or_continue
 
-		base := Font_Face{t.font_family, t.font_weight, t.italic}
-		if len(t.spans) == 0 do seen[base] = true
+		base := Font_Face{text_node.font_family, text_node.font_weight, text_node.italic}
+		if len(text_node.spans) == 0 {
+			seen[base] = true
+		}
 
-		for span in t.spans {
+		for span in text_node.spans {
 			face := base
-			face.family = get2(span.font_family, face.family)
-			face.weight = get2(span.font_weight, face.weight)
-			face.italic = get2(span.italic, face.italic)
+			face.family = span.font_family.? or_else face.family
+			face.weight = span.font_weight.? or_else face.weight
+			face.italic = span.italic.? or_else face.italic
 			seen[face] = true
 		}
 	}
 
 	faces := make([dynamic]Font_Face, 0, len(seen))
-	for face in seen do append(&faces, face)
+	for face in seen {
+		append(&faces, face)
+	}
 
 	slice.sort_by(faces[:], proc(a, b: Font_Face) -> bool {
-		if a.family != b.family do return a.family < b.family
-		if a.weight != b.weight do return a.weight < b.weight
+		if a.family != b.family {
+			return a.family < b.family
+		}
+		if a.weight != b.weight {
+			return a.weight < b.weight
+		}
+
 		return !a.italic && b.italic
 	})
 
@@ -196,22 +255,27 @@ fonts :: proc(doc: Document) -> [dynamic]Font_Face {
 image_urls :: proc(doc: Document) -> [dynamic]string {
 	urls: [dynamic]string
 
-	add :: proc(urls: ^[dynamic]string, url: string) {
-		if url != "" && !slice.contains(urls[:], url) do append(urls, url)
+	add_url :: proc(urls: ^[dynamic]string, url: string) {
+		if url != "" && !slice.contains(urls[:], url) {
+			append(urls, url)
+		}
 	}
 
-	for v in all_nodes(doc.root) {
+	for visited in all_nodes(doc.root) {
 		fill: Fill
-		#partial switch n in v.node {
+		#partial switch node in visited.node {
 		case ^Image:
-			add(&urls, n.src)
+			add_url(&urls, node.src)
 		case ^Box:
-			fill = n.fill
+			fill = node.fill
 		case ^Rect:
-			fill = n.fill
+			fill = node.fill
 		}
 
-		if image, ok := fill.(Image_Fill); ok do add(&urls, image.src)
+		if image, ok := fill.(Image_Fill); ok {
+			add_url(&urls, image.src)
+		}
 	}
+
 	return urls
 }

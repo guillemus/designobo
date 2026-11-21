@@ -1,7 +1,7 @@
 package motion_viewer
 
-import m "../../src/motion"
-import r "../../src/render"
+import "../../src/motion"
+import "../../src/render"
 import "core:fmt"
 import "core:image"
 import "core:image/png"
@@ -51,7 +51,7 @@ FAINT :: 0x5d616b
 ACCENT :: 0x2f7cf6
 
 Doc :: struct {
-	tunes:     m.Tunes,
+	tunes:     motion.Tunes,
 	tune_seen: time.Time,
 }
 
@@ -68,46 +68,53 @@ Drag :: enum {
 }
 
 Viewer :: struct {
-	window:     ^sdl.Window,
-	w, h, dpr:  f32,
-	scene:      int,
-	t:          f32,
-	playing:    bool,
-	looping:    bool,
-	speed:      f32,
-	compare:    bool,
-	knobs_open: bool,
-	mouse:      [2]f32,
-	clicked:    bool,
-	released:   bool,
-	held:       bool,
-	wheel:      f32,
-	drag:       Drag,
-	drag_from:  [2]f32,
-	drag_value: f32,
-	drag_index: int,
-	drag_moved: bool,
-	knob:       int,
-	scroll:     f32,
-	undo:       [dynamic]Change,
-	redo:       [dynamic]Change,
-	docs:       [len(m.scenes)]Doc,
-	pointer:    sdl.SystemCursor,
-	cursors:    [sdl.SystemCursor]^sdl.Cursor,
-	checked:    f64,
-	quit:       bool,
-	code:       int,
+	window:            ^sdl.Window,
+	w, h, pixel_ratio: f32,
+	scene:             int,
+	t:                 f32,
+	playing:           bool,
+	looping:           bool,
+	speed:             f32,
+	compare:           bool,
+	knobs_open:        bool,
+	mouse:             [2]f32,
+	clicked:           bool,
+	released:          bool,
+	held:              bool,
+	wheel:             f32,
+	drag:              Drag,
+	drag_from:         [2]f32,
+	drag_value:        f32,
+	drag_index:        int,
+	drag_moved:        bool,
+	knob:              int,
+	scroll:            f32,
+	undo:              [dynamic]Change,
+	redo:              [dynamic]Change,
+	docs:              [len(motion.scenes)]Doc,
+	pointer:           sdl.SystemCursor,
+	cursors:           [sdl.SystemCursor]^sdl.Cursor,
+	checked:           f64,
+	quit:              bool,
+	code:              int,
 }
 
-v: Viewer
+viewer: Viewer
+
+COARSE_KNOB_MIN :: 10
 
 main :: proc() {
 	args := os.args[1:]
-	if len(args) > 0 && args[0] == "render" do os.exit(render_main(args[1:]))
+	if len(args) > 0 && args[0] == "render" {
+		exit_code := render_main(args[1:])
+		os.exit(exit_code)
+	}
+
 	if len(args) > 0 {
 		fmt.eprintln(USAGE)
 		os.exit(2)
 	}
+
 	view_main()
 }
 
@@ -116,628 +123,964 @@ die :: proc(what: string) -> ! {
 	os.exit(1)
 }
 
-gpu_init :: proc(w, h: i32, hidden: bool, dpr: f32 = 0) -> ^sdl.Window {
-	if !sdl.Init({.VIDEO}) do die("SDL_Init")
+gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
+	if !sdl.Init({.VIDEO}) {
+		die("SDL_Init")
+	}
+
 	flags: sdl.WindowFlags = {.HIGH_PIXEL_DENSITY, .RESIZABLE}
-	if hidden do flags += {.HIDDEN}
+	if hidden {
+		flags += {.HIDDEN}
+	}
 	window := sdl.CreateWindow("Motion", w, h, flags)
-	if window == nil do die("SDL_CreateWindow")
-	dev := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if dev == nil do die("SDL_CreateGPUDevice")
-	if !sdl.ClaimWindowForGPUDevice(dev, window) do die("SDL_ClaimWindowForGPUDevice")
-	if !hidden do _ = sdl.SetGPUSwapchainParameters(dev, window, .SDR, .VSYNC)
-	r.host_init(dev, window, sdl.GetGPUSwapchainTextureFormat(dev, window), FONTS)
-	r.host.hidden = hidden
-	density := dpr
-	if density <= 0 do density = max(sdl.GetWindowPixelDensity(window), 1)
-	if !r.renderer_init(f32(w), f32(h), density) {
+	if window == nil {
+		die("SDL_CreateWindow")
+	}
+
+	device := sdl.CreateGPUDevice({.MSL}, false, nil)
+	if device == nil {
+		die("SDL_CreateGPUDevice")
+	}
+	if !sdl.ClaimWindowForGPUDevice(device, window) {
+		die("SDL_ClaimWindowForGPUDevice")
+	}
+	if !hidden {
+		_ = sdl.SetGPUSwapchainParameters(device, window, .SDR, .VSYNC)
+	}
+
+	swapchain_format := sdl.GetGPUSwapchainTextureFormat(device, window)
+	render.host_init(device, window, swapchain_format, FONTS)
+	render.host.hidden = hidden
+
+	density := pixel_ratio
+	if density <= 0 {
+		density = max(sdl.GetWindowPixelDensity(window), 1)
+	}
+	if !render.renderer_init(f32(w), f32(h), density) {
 		fmt.eprintln("motion: the renderer failed to start")
 		os.exit(1)
 	}
+
 	return window
 }
 
-scene :: proc() -> ^m.Scene {
-	return &m.scenes[v.scene]
+scene :: proc() -> ^motion.Scene {
+	return &motion.scenes[viewer.scene]
 }
 
 doc :: proc() -> ^Doc {
-	return &v.docs[v.scene]
+	return &viewer.docs[viewer.scene]
 }
 
-scene_file :: proc(i: int, name: string) -> string {
-	return fmt.tprintf("%s/%s/%s", ANIMATIONS, m.scenes[i].name, name)
+scene_file :: proc(scene_index: int, name: string) -> string {
+	return fmt.tprintf("%s/%s/%s", ANIMATIONS, motion.scenes[scene_index].name, name)
 }
 
-use :: proc(i: int) {
-	m.use_tunes(&v.docs[i].tunes)
+use :: proc(scene_index: int) {
+	motion.use_tunes(&viewer.docs[scene_index].tunes)
 }
 
-duration :: proc(i: int) -> f32 {
-	use(i)
-	return m.tune("duration", m.scenes[i].duration)
+duration :: proc(scene_index: int) -> f32 {
+	use(scene_index)
+	return motion.tune("duration", motion.scenes[scene_index].duration)
 }
 
 group :: proc(allocator := context.temp_allocator) -> []int {
-	out := make([dynamic]int, allocator)
-	for s, i in m.scenes do if s.group == scene().group do append(&out, i)
-	return out[:]
+	current_group := scene().group
+	members := make([dynamic]int, allocator)
+	for other, i in motion.scenes {
+		if other.group == current_group {
+			append(&members, i)
+		}
+	}
+
+	return members[:]
 }
 
 total :: proc() -> f32 {
-	if !v.compare do return duration(v.scene)
+	if !viewer.compare {
+		return duration(viewer.scene)
+	}
+
 	longest: f32
-	for i in group() do longest = max(longest, duration(i))
+	for scene_index in group() {
+		longest = max(longest, duration(scene_index))
+	}
+
 	return longest
 }
 
 view_main :: proc() {
+	WINDOW_W :: 1480
+	WINDOW_H :: 900
+	MIN_WINDOW_W :: 1100
+	MIN_WINDOW_H :: 640
+	MAX_STEP :: 0.1
+
 	_ = sdl.SetHint(sdl.HINT_MOUSE_FOCUS_CLICKTHROUGH, "1")
-	v.window = gpu_init(1480, 900, false)
-	_ = sdl.SetWindowMinimumSize(v.window, 1100, 640)
-	_ = sdl.MaximizeWindow(v.window)
-	for c in sdl.SystemCursor do v.cursors[c] = sdl.CreateSystemCursor(c)
-	v.speed, v.looping, v.playing, v.knobs_open = 1, true, true, true
-	v.knob = -1
-	for _, i in m.scenes do load(i)
+	viewer.window = gpu_init(WINDOW_W, WINDOW_H, false)
+	_ = sdl.SetWindowMinimumSize(viewer.window, MIN_WINDOW_W, MIN_WINDOW_H)
+	_ = sdl.MaximizeWindow(viewer.window)
+	for cursor in sdl.SystemCursor {
+		viewer.cursors[cursor] = sdl.CreateSystemCursor(cursor)
+	}
+
+	viewer.speed = 1
+	viewer.looping = true
+	viewer.playing = true
+	viewer.knobs_open = true
+	viewer.knob = -1
+	for _, i in motion.scenes {
+		load(i)
+	}
 	state_load()
 
 	last := time.tick_now()
-	for !v.quit {
+	for !viewer.quit {
 		now := time.tick_now()
-		dt := min(f32(time.duration_seconds(time.tick_diff(last, now))), 0.1)
+		elapsed := f32(time.duration_seconds(time.tick_diff(last, now)))
+		dt := min(elapsed, MAX_STEP)
 		last = now
+
 		events()
 		step(dt)
 		watch()
 		frame()
 		free_all(context.temp_allocator)
 	}
+
 	state_save()
-	os.exit(v.code)
+	os.exit(viewer.code)
 }
 
-load :: proc(i: int) {
-	v.docs[i].tune_seen = tune_read(i)
+load :: proc(scene_index: int) {
+	viewer.docs[scene_index].tune_seen = tune_read(scene_index)
 }
 
-open_scene :: proc(i: int, keep_time := false) {
-	if i == v.scene && keep_time do return
-	v.scene = i
-	v.knob, v.scroll = -1, 0
+open_scene :: proc(scene_index: int, keep_time := false) {
+	if scene_index == viewer.scene && keep_time {
+		return
+	}
+
+	viewer.scene = scene_index
+	viewer.knob = -1
+	viewer.scroll = 0
 	if !keep_time {
-		v.t = 0
-		v.playing = true
+		viewer.t = 0
+		viewer.playing = true
 	}
 }
 
 events :: proc() {
-	v.clicked, v.released, v.wheel = false, false, 0
-	e: sdl.Event
-	for sdl.PollEvent(&e) {
-		#partial switch e.type {
+	viewer.clicked = false
+	viewer.released = false
+	viewer.wheel = 0
+
+	event: sdl.Event
+	for sdl.PollEvent(&event) {
+		#partial switch event.type {
 		case .QUIT, .WINDOW_CLOSE_REQUESTED:
-			v.quit = true
+			viewer.quit = true
 		case .MOUSE_MOTION:
-			v.mouse = {e.motion.x, e.motion.y}
+			viewer.mouse = {event.motion.x, event.motion.y}
 		case .MOUSE_BUTTON_DOWN:
-			if e.button.button == 1 {
-				v.mouse = {e.button.x, e.button.y}
-				v.clicked, v.held = true, true
+			if event.button.button == 1 {
+				viewer.mouse = {event.button.x, event.button.y}
+				viewer.clicked = true
+				viewer.held = true
 			}
 		case .MOUSE_BUTTON_UP:
-			if e.button.button == 1 do v.held, v.released = false, true
+			if event.button.button == 1 {
+				viewer.held = false
+				viewer.released = true
+			}
 		case .MOUSE_WHEEL:
-			v.wheel += e.wheel.y
+			viewer.wheel += event.wheel.y
 		case .KEY_DOWN:
-			key(e.key.key, e.key.mod)
+			key(event.key.key, event.key.mod)
 		}
 	}
 }
 
-take_click :: proc(a: m.Rect) -> bool {
-	if v.clicked && inside(a) {
-		v.clicked = false
+take_click :: proc(area: motion.Rect) -> bool {
+	if viewer.clicked && inside(area) {
+		viewer.clicked = false
 		return true
 	}
+
 	return false
 }
 
-key :: proc(k: sdl.Keycode, mod: sdl.Keymod) {
-	cmd := mod & sdl.KMOD_GUI != {}
-	shift := mod & sdl.KMOD_SHIFT != {}
+key :: proc(keycode: sdl.Keycode, keymod: sdl.Keymod) {
+	SHIFT_KNOB_STEPS :: 10
+
+	cmd := keymod & sdl.KMOD_GUI != {}
+	shift := keymod & sdl.KMOD_SHIFT != {}
 
 	if cmd {
-		switch k {
+		switch keycode {
 		case sdl.K_R:
-			v.code = RESTART
-			v.quit = true
+			viewer.code = RESTART
+			viewer.quit = true
 		case sdl.K_Q, sdl.K_W:
-			v.quit = true
+			viewer.quit = true
 		case sdl.K_Z:
-			if shift do redo()
-			else do undo()
+			if shift {
+				redo()
+			} else {
+				undo()
+			}
 		}
 		return
 	}
 
-	if v.knob >= 0 {
-		knobs := &doc().tunes.order
-		if v.knob >= len(knobs) do v.knob = -1
-		else {
-			kn := knobs[v.knob]
-			switch k {
+	if viewer.knob >= 0 {
+		knob_list := &doc().tunes.order
+		if viewer.knob >= len(knob_list) {
+			viewer.knob = -1
+		} else {
+			selected := knob_list[viewer.knob]
+			switch keycode {
 			case sdl.K_LEFT, sdl.K_RIGHT:
-				dir: f32 = k == sdl.K_LEFT ? -1 : 1
-				value, _ := m.tune_value(&doc().tunes, kn.name)
-				knob_commit(v.scene, kn.name, value, snap(kn, value + dir * knob_step(kn) * (shift ? 10 : 1)))
+				direction: f32 = 1
+				if keycode == sdl.K_LEFT {
+					direction = -1
+				}
+				steps: f32 = 1
+				if shift {
+					steps = SHIFT_KNOB_STEPS
+				}
+
+				value, _ := motion.tune_value(&doc().tunes, selected.name)
+				nudged := value + direction * knob_step(selected) * steps
+				knob_commit(viewer.scene, selected.name, value, snap(selected, nudged))
 				return
 			case sdl.K_UP:
-				v.knob = max(v.knob - 1, 0)
+				viewer.knob = max(viewer.knob - 1, 0)
 				return
 			case sdl.K_DOWN:
-				v.knob = min(v.knob + 1, len(knobs) - 1)
+				viewer.knob = min(viewer.knob + 1, len(knob_list) - 1)
 				return
 			case sdl.K_BACKSPACE, sdl.K_DELETE:
-				value, _ := m.tune_value(&doc().tunes, kn.name)
-				knob_commit(v.scene, kn.name, value, kn.default)
+				value, _ := motion.tune_value(&doc().tunes, selected.name)
+				knob_commit(viewer.scene, selected.name, value, selected.default)
 				return
 			case sdl.K_ESCAPE:
-				v.knob = -1
+				viewer.knob = -1
 				return
 			}
 		}
 	}
 
-	frame_step: f32 = shift ? 0.5 : 1.0 / 60
-	switch k {
+	frame_step: f32 = 1.0 / 60
+	if shift {
+		frame_step = 0.5
+	}
+
+	switch keycode {
 	case sdl.K_SPACE:
-		if !v.playing && v.t >= total() do v.t = 0
-		v.playing = !v.playing
+		if !viewer.playing && viewer.t >= total() {
+			viewer.t = 0
+		}
+		viewer.playing = !viewer.playing
 	case sdl.K_R:
-		v.t = 0
-		v.playing = true
+		viewer.t = 0
+		viewer.playing = true
 	case sdl.K_LEFT:
-		v.playing = false
-		v.t = max(min(v.t, total()) - frame_step, 0)
+		viewer.playing = false
+		viewer.t = max(min(viewer.t, total()) - frame_step, 0)
 	case sdl.K_RIGHT:
-		v.playing = false
-		v.t = min(v.t + frame_step, total())
+		viewer.playing = false
+		viewer.t = min(viewer.t + frame_step, total())
 	case sdl.K_UP:
-		open_scene((v.scene + len(m.scenes) - 1) % len(m.scenes), v.compare)
+		scene_count := len(motion.scenes)
+		previous_scene := (viewer.scene + scene_count - 1) % scene_count
+		open_scene(previous_scene, viewer.compare)
 	case sdl.K_DOWN:
-		open_scene((v.scene + 1) % len(m.scenes), v.compare)
+		next_scene := (viewer.scene + 1) % len(motion.scenes)
+		open_scene(next_scene, viewer.compare)
 	case sdl.K_1:
-		v.speed = 1
+		viewer.speed = 1
 	case sdl.K_2:
-		v.speed = 0.5
+		viewer.speed = 0.5
 	case sdl.K_3:
-		v.speed = 0.25
+		viewer.speed = 0.25
 	case sdl.K_L:
-		v.looping = !v.looping
+		viewer.looping = !viewer.looping
 	case sdl.K_C:
-		v.compare = !v.compare
+		viewer.compare = !viewer.compare
 	case sdl.K_K:
-		v.knobs_open = !v.knobs_open
-		if !v.knobs_open do v.knob = -1
+		viewer.knobs_open = !viewer.knobs_open
+		if !viewer.knobs_open {
+			viewer.knob = -1
+		}
 	case sdl.K_ESCAPE:
-		v.compare = false
+		viewer.compare = false
 	}
 }
 
 step :: proc(dt: f32) {
-	if !v.playing || v.drag == .Scrub do return
+	if !viewer.playing || viewer.drag == .Scrub {
+		return
+	}
+
 	end := total()
-	v.t += dt * v.speed
-	if v.t < end do return
-	if !v.looping {
-		v.t = end
-		v.playing = false
-	} else if v.t >= end + HOLD {
-		v.t = 0
+	viewer.t += dt * viewer.speed
+	if viewer.t < end {
+		return
+	}
+
+	if !viewer.looping {
+		viewer.t = end
+		viewer.playing = false
+	} else if viewer.t >= end + HOLD {
+		viewer.t = 0
 	}
 }
 
 watch :: proc() {
+	CHECK_INTERVAL :: 0.25
+
 	now := f64(sdl.GetTicks()) / 1000
-	if now - v.checked < 0.25 do return
-	v.checked = now
-	for _, i in m.scenes {
-		d := &v.docs[i]
-		if mt, err := os.modification_time_by_path(scene_file(i, "tune.txt")); err == nil && mt != d.tune_seen {
-			d.tune_seen = tune_read(i)
+	if now - viewer.checked < CHECK_INTERVAL {
+		return
+	}
+
+	viewer.checked = now
+	for _, i in motion.scenes {
+		scene_doc := &viewer.docs[i]
+		modified, err := os.modification_time_by_path(scene_file(i, "tune.txt"))
+		if err == nil && modified != scene_doc.tune_seen {
+			scene_doc.tune_seen = tune_read(i)
 		}
 	}
 }
 
-tune_read :: proc(i: int) -> time.Time {
-	path := scene_file(i, "tune.txt")
+tune_read :: proc(scene_index: int) -> time.Time {
+	path := scene_file(scene_index, "tune.txt")
 	data, err := os.read_entire_file(path, context.temp_allocator)
-	m.tune_parse(&v.docs[i].tunes, err == nil ? string(data) : "")
-	mt, _ := os.modification_time_by_path(path)
-	return mt
+
+	text := ""
+	if err == nil {
+		text = string(data)
+	}
+	motion.tune_parse(&viewer.docs[scene_index].tunes, text)
+
+	modified, _ := os.modification_time_by_path(path)
+	return modified
 }
 
-tune_header :: proc(i: int) -> string {
+tune_header :: proc(scene_index: int) -> string {
 	return fmt.tprintf(
 		"# %s %s: times in seconds; \".after\" counts from the beat before.\n# Save and the viewer replays with the new values.\n\n",
-		m.scenes[i].group,
-		m.scenes[i].title,
+		motion.scenes[scene_index].group,
+		motion.scenes[scene_index].title,
 	)
 }
 
-tune_write_missing :: proc(i: int) {
-	missing := m.tune_missing(&v.docs[i].tunes)
-	if missing == "" do return
-	path := scene_file(i, "tune.txt")
+tune_write_missing :: proc(scene_index: int) {
+	missing := motion.tune_missing(&viewer.docs[scene_index].tunes)
+	if missing == "" {
+		return
+	}
+
+	path := scene_file(scene_index, "tune.txt")
 	old, err := os.read_entire_file(path, context.temp_allocator)
-	head := err == nil ? string(old) : tune_header(i)
-	if head != "" && !strings.has_suffix(head, "\n") do head = fmt.tprintf("%s\n", head)
-	tune_write(i, fmt.tprintf("%s%s", head, missing))
+
+	head: string
+	if err == nil {
+		head = string(old)
+	} else {
+		head = tune_header(scene_index)
+	}
+	if head != "" && !strings.has_suffix(head, "\n") {
+		head = fmt.tprintf("%s\n", head)
+	}
+
+	text := fmt.tprintf("%s%s", head, missing)
+	tune_write(scene_index, text)
 }
 
-tune_write :: proc(i: int, text: string) {
-	_ = os.make_directory_all(fmt.tprintf("%s/%s", ANIMATIONS, m.scenes[i].name))
-	if os.write_entire_file(scene_file(i, "tune.txt"), text) != nil do return
-	v.docs[i].tune_seen = tune_read(i)
+tune_write :: proc(scene_index: int, text: string) {
+	scene_dir := fmt.tprintf("%s/%s", ANIMATIONS, motion.scenes[scene_index].name)
+	_ = os.make_directory_all(scene_dir)
+
+	write_err := os.write_entire_file(scene_file(scene_index, "tune.txt"), text)
+	if write_err != nil {
+		return
+	}
+
+	viewer.docs[scene_index].tune_seen = tune_read(scene_index)
 }
 
-tune_store :: proc(i: int, name: string, value: f32) {
-	m.tune_set(&v.docs[i].tunes, name, value)
-	path := scene_file(i, "tune.txt")
+tune_store :: proc(scene_index: int, name: string, value: f32) {
+	motion.tune_set(&viewer.docs[scene_index].tunes, name, value)
+
+	path := scene_file(scene_index, "tune.txt")
 	old, err := os.read_entire_file(path, context.temp_allocator)
-	b := strings.builder_make(context.temp_allocator)
+	builder := strings.builder_make(context.temp_allocator)
 	found := false
-	line_for := fmt.tprintf("%-20s = %s", name, m.number(value))
-	if err != nil do strings.write_string(&b, tune_header(i))
-	rest := err == nil ? string(old) : ""
+	tuned_line := fmt.tprintf("%-20s = %s", name, motion.number(value))
+	if err != nil {
+		strings.write_string(&builder, tune_header(scene_index))
+	}
+
+	rest := ""
+	if err == nil {
+		rest = string(old)
+	}
 	for line in strings.split_lines_iterator(&rest) {
-		l := strings.trim_space(line)
-		end := strings.index_any(l, "= \t#")
-		if !found && end > 0 && l[:end] == name {
-			strings.write_string(&b, line_for)
+		trimmed := strings.trim_space(line)
+		name_end := strings.index_any(trimmed, "= \t#")
+		if !found && name_end > 0 && trimmed[:name_end] == name {
+			strings.write_string(&builder, tuned_line)
 			found = true
 		} else {
-			strings.write_string(&b, line)
+			strings.write_string(&builder, line)
 		}
-		strings.write_byte(&b, '\n')
+		strings.write_byte(&builder, '\n')
 	}
-	if !found do fmt.sbprintln(&b, line_for)
-	tune_write(i, strings.to_string(b))
+
+	if !found {
+		fmt.sbprintln(&builder, tuned_line)
+	}
+	tune_write(scene_index, strings.to_string(builder))
 }
 
-knob_step :: proc(k: m.Knob) -> f32 {
-	return abs(k.default) >= 10 ? 1 : 0.05
+knob_step :: proc(knob: motion.Knob) -> f32 {
+	if abs(knob.default) >= COARSE_KNOB_MIN {
+		return 1
+	}
+
+	return 0.05
 }
 
-snap :: proc(k: m.Knob, value: f32) -> f32 {
-	unit: f32 = abs(k.default) >= 10 ? 0.5 : 0.01
-	out := math.round(value / unit) * unit
-	if k.default >= 0 && !strings.has_suffix(k.name, "bounce") do out = max(out, 0)
-	return out
+snap :: proc(knob: motion.Knob, value: f32) -> f32 {
+	unit: f32 = 0.01
+	if abs(knob.default) >= COARSE_KNOB_MIN {
+		unit = 0.5
+	}
+
+	snapped := math.round(value / unit) * unit
+	if knob.default >= 0 && !strings.has_suffix(knob.name, "bounce") {
+		snapped = max(snapped, 0)
+	}
+
+	return snapped
 }
 
-knob_commit :: proc(i: int, name: string, before, after: f32) {
-	if before == after do return
-	append(&v.undo, Change{scene = i, name = name, before = before, after = after})
-	clear(&v.redo)
-	tune_store(i, name, after)
+knob_commit :: proc(scene_index: int, name: string, before, after: f32) {
+	if before == after {
+		return
+	}
+
+	change := Change {
+		scene  = scene_index,
+		name   = name,
+		before = before,
+		after  = after,
+	}
+	append(&viewer.undo, change)
+	clear(&viewer.redo)
+	tune_store(scene_index, name, after)
 }
 
-change_apply :: proc(c: Change, back: bool) {
-	tune_store(c.scene, c.name, back ? c.before : c.after)
-	open_scene(c.scene, true)
+change_apply :: proc(change: Change, back: bool) {
+	value := change.after
+	if back {
+		value = change.before
+	}
+
+	tune_store(change.scene, change.name, value)
+	open_scene(change.scene, true)
 }
 
 undo :: proc() {
-	if len(v.undo) == 0 do return
-	c := pop(&v.undo)
-	change_apply(c, true)
-	append(&v.redo, c)
+	if len(viewer.undo) == 0 {
+		return
+	}
+
+	change := pop(&viewer.undo)
+	change_apply(change, true)
+	append(&viewer.redo, change)
 }
 
 redo :: proc() {
-	if len(v.redo) == 0 do return
-	c := pop(&v.redo)
-	change_apply(c, false)
-	append(&v.undo, c)
+	if len(viewer.redo) == 0 {
+		return
+	}
+
+	change := pop(&viewer.redo)
+	change_apply(change, false)
+	append(&viewer.undo, change)
 }
 
 state_load :: proc() {
 	data, err := os.read_entire_file(STATE, context.temp_allocator)
-	if err != nil do return
+	if err != nil {
+		return
+	}
+
 	fields := strings.fields(string(data), context.temp_allocator)
-	if len(fields) < 2 do return
-	i := m.find_scene(fields[0])
-	if i < 0 do return
-	v.scene = i
-	v.t, _ = strconv.parse_f32(fields[1])
-	if len(fields) >= 3 do v.speed, _ = strconv.parse_f32(fields[2])
-	if v.speed <= 0 do v.speed = 1
-	if len(fields) >= 4 do v.compare = fields[3] == "compare"
-	if len(fields) >= 5 do v.knobs_open = fields[4] != "noknobs"
+	if len(fields) < 2 {
+		return
+	}
+
+	scene_index := motion.find_scene(fields[0])
+	if scene_index < 0 {
+		return
+	}
+
+	viewer.scene = scene_index
+	viewer.t, _ = strconv.parse_f32(fields[1])
+	if len(fields) >= 3 {
+		viewer.speed, _ = strconv.parse_f32(fields[2])
+	}
+	if viewer.speed <= 0 {
+		viewer.speed = 1
+	}
+	if len(fields) >= 4 {
+		viewer.compare = fields[3] == "compare"
+	}
+	if len(fields) >= 5 {
+		viewer.knobs_open = fields[4] != "noknobs"
+	}
 }
 
 state_save :: proc() {
 	_ = os.make_directory_all(OUT)
-	_ = os.write_entire_file(
-		STATE,
-		fmt.tprintf(
-			"%s %.3f %.2f %s %s\n",
-			scene().name,
-			v.t,
-			v.speed,
-			v.compare ? "compare" : "single",
-			v.knobs_open ? "knobs" : "noknobs",
-		),
-	)
+
+	compare_word := "single"
+	if viewer.compare {
+		compare_word = "compare"
+	}
+	knobs_word := "noknobs"
+	if viewer.knobs_open {
+		knobs_word = "knobs"
+	}
+
+	saved := fmt.tprintf("%s %.3f %.2f %s %s\n", scene().name, viewer.t, viewer.speed, compare_word, knobs_word)
+	_ = os.write_entire_file(STATE, saved)
 }
 
-inside :: proc(a: m.Rect) -> bool {
-	return v.mouse.x >= a.x && v.mouse.x < a.x + a.w && v.mouse.y >= a.y && v.mouse.y < a.y + a.h
+inside :: proc(area: motion.Rect) -> bool {
+	inside_x := viewer.mouse.x >= area.x && viewer.mouse.x < area.x + area.w
+	inside_y := viewer.mouse.y >= area.y && viewer.mouse.y < area.y + area.h
+
+	return inside_x && inside_y
 }
 
 frame :: proc() {
-	ww, hh: i32
-	_ = sdl.GetWindowSize(v.window, &ww, &hh)
-	v.w, v.h, v.dpr = f32(ww), f32(hh), max(sdl.GetWindowPixelDensity(v.window), 1)
-	r.st.css_w, r.st.css_h, r.st.dpr = v.w, v.h, v.dpr
-	r.st.background = {17, 18, 20, 255}
-	v.pointer = .DEFAULT
-	v.t = min(v.t, total() + HOLD)
+	window_w, window_h: i32
+	_ = sdl.GetWindowSize(viewer.window, &window_w, &window_h)
+	viewer.w = f32(window_w)
+	viewer.h = f32(window_h)
+	viewer.pixel_ratio = max(sdl.GetWindowPixelDensity(viewer.window), 1)
 
-	r.host_poll()
-	r.render_begin(false)
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
+	render.state.css_w = viewer.w
+	render.state.css_h = viewer.h
+	render.state.pixel_ratio = viewer.pixel_ratio
+	render.state.background = {17, 18, 20, 255}
+	viewer.pointer = .DEFAULT
+	viewer.t = min(viewer.t, total() + HOLD)
+
+	render.host_poll()
+	render.render_begin(false)
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
 	timeline()
 	knobs()
 	tabs()
 	stage()
-	r.render_end()
+	render.render_end()
 
-	if v.released {
-		if v.drag == .Knob {
-			d := doc()
-			if v.drag_index < len(d.tunes.order) {
-				kn := d.tunes.order[v.drag_index]
-				if v.drag_moved {
-					now, _ := m.tune_value(&d.tunes, kn.name)
-					m.tune_set(&d.tunes, kn.name, v.drag_value)
-					knob_commit(v.scene, kn.name, v.drag_value, now)
+	if viewer.released {
+		if viewer.drag == .Knob {
+			scene_doc := doc()
+			if viewer.drag_index < len(scene_doc.tunes.order) {
+				dragged := scene_doc.tunes.order[viewer.drag_index]
+				if viewer.drag_moved {
+					dropped_value, _ := motion.tune_value(&scene_doc.tunes, dragged.name)
+					motion.tune_set(&scene_doc.tunes, dragged.name, viewer.drag_value)
+					knob_commit(viewer.scene, dragged.name, viewer.drag_value, dropped_value)
 				} else {
-					v.knob = v.drag_index
+					viewer.knob = viewer.drag_index
 				}
 			}
 		}
-		v.drag = .None
+		viewer.drag = .None
 	}
-	if v.drag == .Knob && v.drag_moved do v.pointer = .EW_RESIZE
-	_ = sdl.SetCursor(v.cursors[v.pointer])
 
-	for i in shown() do tune_write_missing(i)
+	if viewer.drag == .Knob && viewer.drag_moved {
+		viewer.pointer = .EW_RESIZE
+	}
+	_ = sdl.SetCursor(viewer.cursors[viewer.pointer])
+
+	for scene_index in shown() {
+		tune_write_missing(scene_index)
+	}
 }
 
 shown :: proc() -> []int {
-	if v.compare do return group()
-	out := make([]int, 1, context.temp_allocator)
-	out[0] = v.scene
-	return out
+	if viewer.compare {
+		return group()
+	}
+
+	only_current := make([]int, 1, context.temp_allocator)
+	only_current[0] = viewer.scene
+
+	return only_current
 }
 
-stage_area :: proc() -> m.Rect {
-	right := v.knobs_open ? f32(KNOBS) : 0
-	return {0, TOP, v.w - right, v.h - BAR - TOP}
+stage_area :: proc() -> motion.Rect {
+	knobs_w: f32 = 0
+	if viewer.knobs_open {
+		knobs_w = KNOBS
+	}
+
+	return {0, TOP, viewer.w - knobs_w, viewer.h - BAR - TOP}
 }
 
 stage :: proc() {
+	SINGLE_MARGIN_W :: 48
+	SINGLE_MARGIN_H :: 32
+	PAD :: 28
+	LABEL_H :: 26
+
 	area := stage_area()
-	if !v.compare {
-		s := scene()
-		scale := min((area.w - 48) / s.w, (area.h - 32) / s.h)
-		x := area.x + (area.w - s.w * scale) / 2
-		y := area.y + (area.h - s.h * scale) / 2
-		draw_tile(v.scene, x, y, scale, duration(v.scene))
+	if !viewer.compare {
+		current := scene()
+		fit_w := (area.w - SINGLE_MARGIN_W) / current.w
+		fit_h := (area.h - SINGLE_MARGIN_H) / current.h
+		scale := min(fit_w, fit_h)
+		x := area.x + (area.w - current.w * scale) / 2
+		y := area.y + (area.h - current.h * scale) / 2
+		draw_tile(viewer.scene, x, y, scale, duration(viewer.scene))
 		return
 	}
 
-	ids := group()
-	cols := len(ids) <= 1 ? 1 : 2
-	rows := (len(ids) + cols - 1) / cols
-	PAD :: 28
-	LABEL_H :: 26
+	scene_ids := group()
+	cols := 2
+	if len(scene_ids) <= 1 {
+		cols = 1
+	}
+	rows := (len(scene_ids) + cols - 1) / cols
 	cell_w := (area.w - PAD * f32(cols + 1)) / f32(cols)
 	cell_h := (area.h - PAD * f32(rows + 1)) / f32(rows)
-	for i, n in ids {
-		s := &m.scenes[i]
-		scale := min(cell_w / s.w, (cell_h - LABEL_H) / s.h)
-		cx := area.x + PAD + f32(n % cols) * (cell_w + PAD)
-		cy := area.y + PAD + f32(n / cols) * (cell_h + PAD)
-		x := cx + (cell_w - s.w * scale) / 2
-		y := cy + LABEL_H + (cell_h - LABEL_H - s.h * scale) / 2
-		box := m.Rect{x, y, s.w * scale, s.h * scale}
-		m.set_view(0, 0, 1, v.dpr, v.w, v.h)
+
+	for scene_index, cell in scene_ids {
+		tile_scene := &motion.scenes[scene_index]
+		scale := min(cell_w / tile_scene.w, (cell_h - LABEL_H) / tile_scene.h)
+		cell_x := area.x + PAD + f32(cell % cols) * (cell_w + PAD)
+		cell_y := area.y + PAD + f32(cell / cols) * (cell_h + PAD)
+		x := cell_x + (cell_w - tile_scene.w * scale) / 2
+		y := cell_y + LABEL_H + (cell_h - LABEL_H - tile_scene.h * scale) / 2
+		box := motion.Rect{x, y, tile_scene.w * scale, tile_scene.h * scale}
+
+		motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
 		hover := inside(box)
-		m.text(x, y - 10, s.title, 13, m.rgb(i == v.scene ? TEXT : MUTED), .Sans, .Medium)
-		draw_tile(i, x, y, scale, duration(i))
-		m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-		if i == v.scene do m.stroke({x - 3, y - 3, box.w + 6, box.h + 6}, 12, 2, m.rgb(ACCENT))
-		else if hover do m.stroke({x - 3, y - 3, box.w + 6, box.h + 6}, 12, 1.5, m.rgb(0x4a4f59))
-		if hover do v.pointer = .POINTER
+		is_current := scene_index == viewer.scene
+
+		title_color: u32 = MUTED
+		if is_current {
+			title_color = TEXT
+		}
+		motion.text(x, y - 10, tile_scene.title, 13, motion.rgb(title_color), .Sans, .Medium)
+		draw_tile(scene_index, x, y, scale, duration(scene_index))
+
+		motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+		outline := motion.Rect{x - 3, y - 3, box.w + 6, box.h + 6}
+		if is_current {
+			motion.stroke(outline, 12, 2, motion.rgb(ACCENT))
+		} else if hover {
+			motion.stroke(outline, 12, 1.5, motion.rgb(0x4a4f59))
+		}
+
+		if hover {
+			viewer.pointer = .POINTER
+		}
 		if take_click(box) {
-			if i == v.scene do v.compare = false
-			else do open_scene(i, true)
+			if is_current {
+				viewer.compare = false
+			} else {
+				open_scene(scene_index, true)
+			}
 		}
 	}
 }
 
-draw_tile :: proc(i: int, x, y, scale, end: f32) {
-	s := &m.scenes[i]
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	m.shadow({x, y, s.w * scale, s.h * scale}, 0, {0, 10}, 40, m.rgb(0x000000, 0.5))
-	use(i)
-	m.draw_scene(s, min(v.t, end), x, y, scale, v.dpr)
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
+draw_tile :: proc(scene_index: int, x, y, scale, end: f32) {
+	tile_scene := &motion.scenes[scene_index]
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+
+	tile := motion.Rect{x, y, tile_scene.w * scale, tile_scene.h * scale}
+	motion.shadow(tile, 0, {0, 10}, 40, motion.rgb(0x000000, 0.5))
+
+	use(scene_index)
+	tile_t := min(viewer.t, end)
+	motion.draw_scene(tile_scene, tile_t, x, y, scale, viewer.pixel_ratio)
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
 }
 
 tabs :: proc() {
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+
 	x: f32 = 20
-	if tab(&x, "All", v.compare) do v.compare = true
-	for sc, i in m.scenes {
-		if tab(&x, sc.title, !v.compare && i == v.scene) {
-			v.compare = false
+	if tab(&x, "All", viewer.compare) {
+		viewer.compare = true
+	}
+
+	for tab_scene, i in motion.scenes {
+		picked := !viewer.compare && i == viewer.scene
+		if tab(&x, tab_scene.title, picked) {
+			viewer.compare = false
 			open_scene(i, true)
 		}
 	}
 }
 
 tab :: proc(x: ^f32, label: string, picked: bool) -> bool {
-	b := m.Rect{x^, 13, m.measure(label, 13, .Sans, .Medium) + 24, 30}
-	x^ += b.w + 4
-	hover := inside(b)
-	if picked do m.rrect(b, 8, m.rgb(PICKED))
-	else if hover do m.rrect(b, 8, m.rgb(HOVER))
-	m.text(b.x + 12, b.y + 20, label, 13, m.rgb(picked || hover ? TEXT : MUTED), .Sans, .Medium)
-	if hover do v.pointer = .POINTER
-	return take_click(b)
+	label_w := motion.measure(label, 13, .Sans, .Medium)
+	tab_rect := motion.Rect{x^, 13, label_w + 24, 30}
+	x^ += tab_rect.w + 4
+
+	hover := inside(tab_rect)
+	if picked {
+		motion.rrect(tab_rect, 8, motion.rgb(PICKED))
+	} else if hover {
+		motion.rrect(tab_rect, 8, motion.rgb(HOVER))
+	}
+
+	label_color: u32 = MUTED
+	if picked || hover {
+		label_color = TEXT
+	}
+	motion.text(tab_rect.x + 12, tab_rect.y + 20, label, 13, motion.rgb(label_color), .Sans, .Medium)
+
+	if hover {
+		viewer.pointer = .POINTER
+	}
+
+	return take_click(tab_rect)
 }
 
 knobs :: proc() {
-	if !v.knobs_open do return
-	x0 := v.w - KNOBS
-	bottom := v.h - BAR
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	m.rrect({x0, 0, KNOBS, bottom}, 0, m.rgb(SIDE))
-	m.rrect({x0, 0, 1, bottom}, 0, m.rgb(LINE))
+	WHEEL_SPEED :: 24
+	CHANGED_EPSILON :: 1e-4
+	DRAG_THRESHOLD :: 3
 
-	d := doc()
-	list := m.Rect{x0, 14, KNOBS, bottom - 28}
-	if inside(list) && v.wheel != 0 do v.scroll -= v.wheel * 24
-	max_scroll := max(f32(len(d.tunes.order)) * ROW - list.h, 0)
-	if v.knob >= 0 {
-		ky := f32(v.knob) * ROW
-		if ky - v.scroll < 0 do v.scroll = ky
-		if ky + ROW - v.scroll > list.h do v.scroll = ky + ROW - list.h
+	if !viewer.knobs_open {
+		return
 	}
-	v.scroll = clamp(v.scroll, 0, max_scroll)
 
-	m.push_clip(list)
-	for k, i in d.tunes.order {
-		y := list.y + f32(i) * ROW - v.scroll
-		if y + ROW < list.y || y > list.y + list.h do continue
-		row := m.Rect{x0 + 8, y, KNOBS - 16, ROW - 2}
-		value, _ := m.tune_value(&d.tunes, k.name)
-		changed := abs(value - k.default) > 1e-4
-		hover := inside(row) && inside(list)
-		dragging := v.drag == .Knob && v.drag_index == i
-		if i == v.knob {
-			m.rrect(row, 7, m.rgb(ACCENT, 0.18))
-			m.stroke(row, 7, 1, m.rgb(ACCENT, 0.7))
-		} else if hover || dragging {
-			m.rrect(row, 7, m.rgb(HOVER))
+	panel_x := viewer.w - KNOBS
+	bottom := viewer.h - BAR
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+	motion.rrect({panel_x, 0, KNOBS, bottom}, 0, motion.rgb(SIDE))
+	motion.rrect({panel_x, 0, 1, bottom}, 0, motion.rgb(LINE))
+
+	scene_doc := doc()
+	list := motion.Rect{panel_x, 14, KNOBS, bottom - 28}
+	if inside(list) && viewer.wheel != 0 {
+		viewer.scroll -= viewer.wheel * WHEEL_SPEED
+	}
+
+	max_scroll := max(f32(len(scene_doc.tunes.order)) * ROW - list.h, 0)
+	if viewer.knob >= 0 {
+		knob_y := f32(viewer.knob) * ROW
+		if knob_y - viewer.scroll < 0 {
+			viewer.scroll = knob_y
 		}
-		if changed do m.circle(x0 + 18, y + ROW / 2 - 1, 3, m.rgb(ACCENT))
-		m.text(x0 + 28, y + 19, k.name, 13, m.rgb(changed ? TEXT : 0xb9bec8))
-		num := m.number(value)
-		nw := m.measure(num, 13, .Sans, .Medium)
-		vx := x0 + KNOBS - 22 - nw
+		if knob_y + ROW - viewer.scroll > list.h {
+			viewer.scroll = knob_y + ROW - list.h
+		}
+	}
+	viewer.scroll = clamp(viewer.scroll, 0, max_scroll)
+
+	motion.push_clip(list)
+	for knob, i in scene_doc.tunes.order {
+		y := list.y + f32(i) * ROW - viewer.scroll
+		if y + ROW < list.y || y > list.y + list.h {
+			continue
+		}
+
+		row := motion.Rect{panel_x + 8, y, KNOBS - 16, ROW - 2}
+		value, _ := motion.tune_value(&scene_doc.tunes, knob.name)
+		changed := abs(value - knob.default) > CHANGED_EPSILON
+		hover := inside(row) && inside(list)
+		dragging := viewer.drag == .Knob && viewer.drag_index == i
+		if i == viewer.knob {
+			motion.rrect(row, 7, motion.rgb(ACCENT, 0.18))
+			motion.stroke(row, 7, 1, motion.rgb(ACCENT, 0.7))
+		} else if hover || dragging {
+			motion.rrect(row, 7, motion.rgb(HOVER))
+		}
+
 		if changed {
-			reset := m.Rect{x0 + KNOBS - 40, y + 4, 22, 20}
-			vx -= 24
-			over := inside(reset) && inside(list)
-			m.text_mid(reset.x + 11, reset.y + 15, "↺", 13, m.rgb(over ? TEXT : MUTED))
-			if over {
-				v.pointer = .POINTER
-				if take_click(reset) do knob_commit(v.scene, k.name, value, k.default)
+			motion.circle(panel_x + 18, y + ROW / 2 - 1, 3, motion.rgb(ACCENT))
+		}
+		name_color: u32 = 0xb9bec8
+		if changed {
+			name_color = TEXT
+		}
+		motion.text(panel_x + 28, y + 19, knob.name, 13, motion.rgb(name_color))
+
+		value_text := motion.number(value)
+		value_w := motion.measure(value_text, 13, .Sans, .Medium)
+		value_x := panel_x + KNOBS - 22 - value_w
+		if changed {
+			reset := motion.Rect{panel_x + KNOBS - 40, y + 4, 22, 20}
+			value_x -= 24
+
+			reset_hover := inside(reset) && inside(list)
+			reset_color: u32 = MUTED
+			if reset_hover {
+				reset_color = TEXT
+			}
+			motion.text_mid(reset.x + 11, reset.y + 15, "↺", 13, motion.rgb(reset_color))
+			if reset_hover {
+				viewer.pointer = .POINTER
+				if take_click(reset) {
+					knob_commit(viewer.scene, knob.name, value, knob.default)
+				}
 			}
 		}
-		m.text(vx, y + 19, num, 13, m.rgb(changed ? TEXT : MUTED), .Sans, .Medium)
-		if hover do v.pointer = .EW_RESIZE
+
+		value_color: u32 = MUTED
+		if changed {
+			value_color = TEXT
+		}
+		motion.text(value_x, y + 19, value_text, 13, motion.rgb(value_color), .Sans, .Medium)
+
+		if hover {
+			viewer.pointer = .EW_RESIZE
+		}
 		if hover && take_click(row) {
-			v.drag, v.drag_index, v.drag_from, v.drag_value, v.drag_moved = .Knob, i, v.mouse, value, false
+			viewer.drag = .Knob
+			viewer.drag_index = i
+			viewer.drag_from = viewer.mouse
+			viewer.drag_value = value
+			viewer.drag_moved = false
 		}
 	}
-	m.pop_clip()
+	motion.pop_clip()
 
-	if v.drag == .Knob && v.held && v.drag_index < len(d.tunes.order) {
-		k := d.tunes.order[v.drag_index]
-		dx := v.mouse.x - v.drag_from.x
-		if abs(dx) > 3 do v.drag_moved = true
-		if v.drag_moved {
-			fine: f32 = abs(k.default) >= 10 ? 0.25 : 0.005
-			m.tune_set(&d.tunes, k.name, snap(k, v.drag_value + dx * fine))
+	if viewer.drag == .Knob && viewer.held && viewer.drag_index < len(scene_doc.tunes.order) {
+		dragged := scene_doc.tunes.order[viewer.drag_index]
+		drag_dx := viewer.mouse.x - viewer.drag_from.x
+		if abs(drag_dx) > DRAG_THRESHOLD {
+			viewer.drag_moved = true
+		}
+
+		if viewer.drag_moved {
+			per_point: f32 = 0.005
+			if abs(dragged.default) >= COARSE_KNOB_MIN {
+				per_point = 0.25
+			}
+			dragged_value := snap(dragged, viewer.drag_value + drag_dx * per_point)
+			motion.tune_set(&scene_doc.tunes, dragged.name, dragged_value)
 		}
 	}
-
 }
 
 timeline :: proc() {
-	y0 := v.h - BAR
-	m.set_view(0, 0, 1, v.dpr, v.w, v.h)
-	m.rrect({0, y0, v.w, BAR}, 0, m.rgb(SIDE))
-	m.rrect({0, y0, v.w, 1}, 0, m.rgb(LINE))
+	bar_y := viewer.h - BAR
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+	motion.rrect({0, bar_y, viewer.w, BAR}, 0, motion.rgb(SIDE))
+	motion.rrect({0, bar_y, viewer.w, 1}, 0, motion.rgb(LINE))
 
 	end := total()
-	t := min(v.t, end)
-	clock := fmt.tprintf("%.2f / %.2f", t, end)
-	cw := m.measure(clock, 12, .Sans, .Medium)
-	m.text(v.w - 20 - cw, y0 + BAR / 2 + 4, clock, 12, m.rgb(MUTED), .Sans, .Medium)
+	shown_t := min(viewer.t, end)
+	clock := fmt.tprintf("%.2f / %.2f", shown_t, end)
+	clock_w := motion.measure(clock, 12, .Sans, .Medium)
+	motion.text(viewer.w - 20 - clock_w, bar_y + BAR / 2 + 4, clock, 12, motion.rgb(MUTED), .Sans, .Medium)
 
-	track := m.Rect{20, y0 + BAR / 2 - 2, v.w - 56 - cw, 4}
-	k := end > 0 ? t / end : 0
-	m.rrect(track, 2, m.rgb(LINE))
-	if v.compare {
-		for i in group() {
-			d := duration(i)
-			if d < end do m.rrect({track.x + track.w * d / end - 1, track.y - 3, 2, 10}, 1, m.rgb(FAINT))
+	track := motion.Rect{20, bar_y + BAR / 2 - 2, viewer.w - 56 - clock_w, 4}
+	progress: f32 = 0
+	if end > 0 {
+		progress = shown_t / end
+	}
+
+	motion.rrect(track, 2, motion.rgb(LINE))
+	if viewer.compare {
+		for scene_index in group() {
+			scene_end := duration(scene_index)
+			if scene_end < end {
+				marker_x := track.x + track.w * scene_end / end - 1
+				motion.rrect({marker_x, track.y - 3, 2, 10}, 1, motion.rgb(FAINT))
+			}
 		}
 	}
-	m.rrect({track.x, track.y, track.w * k, track.h}, 2, m.rgb(ACCENT))
-	m.circle(track.x + track.w * k, track.y + 2, 7, m.rgb(0xffffff))
+	motion.rrect({track.x, track.y, track.w * progress, track.h}, 2, motion.rgb(ACCENT))
+	motion.circle(track.x + track.w * progress, track.y + 2, 7, motion.rgb(0xffffff))
 
-	hit := m.Rect{track.x - 8, track.y - 10, track.w + 16, 24}
-	if take_click(hit) do v.drag = .Scrub
-	if v.drag == .Scrub && v.held {
-		v.t = clamp((v.mouse.x - track.x) / track.w, 0, 1) * end
-		v.playing = false
+	hit := motion.Rect{track.x - 8, track.y - 10, track.w + 16, 24}
+	if take_click(hit) {
+		viewer.drag = .Scrub
+	}
+	if viewer.drag == .Scrub && viewer.held {
+		scrub_fraction := clamp((viewer.mouse.x - track.x) / track.w, 0, 1)
+		viewer.t = scrub_fraction * end
+		viewer.playing = false
 	}
 }
 
 LABEL :: 28
 
 Shot :: struct {
-	px:   []u8,
-	w, h: int,
+	pixels: []u8,
+	w, h:   int,
 }
 
 pick_scenes :: proc(name: string) -> []int {
 	picked := make([dynamic]int)
-	for s, i in m.scenes do if name == "all" || s.name == name || strings.to_lower(s.group, context.temp_allocator) == strings.to_lower(name, context.temp_allocator) do append(&picked, i)
+	lower_name := strings.to_lower(name, context.temp_allocator)
+	for candidate, i in motion.scenes {
+		lower_group := strings.to_lower(candidate.group, context.temp_allocator)
+		if name == "all" || candidate.name == name || lower_group == lower_name {
+			append(&picked, i)
+		}
+	}
+
 	if len(picked) == 0 {
 		fmt.eprintfln("motion: no scene or group %q. Scenes:", name)
-		for s in m.scenes do fmt.eprintfln("  %s (%s)", s.name, s.group)
+		for candidate in motion.scenes {
+			fmt.eprintfln("  %s (%s)", candidate.name, candidate.group)
+		}
 	}
+
 	return picked[:]
 }
 
 render_main :: proc(args: []string) -> int {
+	END_SLACK :: 1e-3
+
 	if len(args) == 0 {
 		fmt.eprintln(USAGE)
 		return 2
 	}
+
 	picked := pick_scenes(args[0])
-	if len(picked) == 0 do return 2
-	every, at, from, to, scale: f32 = 0.25, -1, 0, -1, 1
+	if len(picked) == 0 {
+		return 2
+	}
+
+	every: f32 = 0.25
+	at: f32 = -1
+	from: f32 = 0
+	to: f32 = -1
+	scale: f32 = 1
 	for i := 1; i < len(args); i += 1 {
 		if i + 1 >= len(args) {
 			fmt.eprintln(USAGE)
 			return 2
 		}
+
 		value, ok := strconv.parse_f32(args[i + 1])
 		if !ok {
 			fmt.eprintln(USAGE)
 			return 2
 		}
+
 		switch args[i] {
 		case "-every":
 			every = max(value, 0.02)
@@ -757,12 +1100,13 @@ render_main :: proc(args: []string) -> int {
 	}
 
 	gpu_init(64, 64, true, scale)
-	for idx in picked {
-		load(idx)
-		s := &m.scenes[idx]
-		end := duration(idx)
+	for scene_index in picked {
+		load(scene_index)
+		rendered := &motion.scenes[scene_index]
+		end := duration(scene_index)
 
-		dir, _ := filepath.clean(fmt.tprintf("%s/%s", OUT, s.name), context.allocator)
+		scene_out := fmt.tprintf("%s/%s", OUT, rendered.name)
+		dir, _ := filepath.clean(scene_out, context.allocator)
 		_ = os.remove_all(dir)
 		if err := os.make_directory_all(dir); err != nil {
 			fmt.eprintfln("motion: can't make %s: %v", dir, err)
@@ -773,104 +1117,162 @@ render_main :: proc(args: []string) -> int {
 		if at >= 0 {
 			append(&times, min(at, end))
 		} else {
-			last := to >= 0 ? min(to, end) : end
-			for t := from; t < last + 1e-3; t += every do append(&times, min(t, last))
+			last := end
+			if to >= 0 {
+				last = min(to, end)
+			}
+			for t := from; t < last + END_SLACK; t += every {
+				append(&times, min(t, last))
+			}
 		}
 
 		shots := make([dynamic]Shot)
 		for t in times {
-			shot := shoot(idx, t, scale)
-			save_png(fmt.tprintf("%s/%06.3f.png", dir, t), shot)
+			shot := shoot(scene_index, t, scale)
+			shot_path := fmt.tprintf("%s/%06.3f.png", dir, t)
+			save_png(shot_path, shot)
 			append(&shots, shot)
 		}
+
 		if len(shots) > 1 {
-			path := fmt.tprintf("%s/sheet.png", dir)
-			save_sheet(path, shots[:])
-			fmt.println(path)
+			sheet_path := fmt.tprintf("%s/sheet.png", dir)
+			save_sheet(sheet_path, shots[:])
+			fmt.println(sheet_path)
 		} else if len(shots) == 1 {
-			fmt.println(fmt.tprintf("%s/%06.3f.png", dir, times[0]))
+			shot_path := fmt.tprintf("%s/%06.3f.png", dir, times[0])
+			fmt.println(shot_path)
 		}
-		fmt.printfln("%s: %d frames in %s", s.name, len(shots), dir)
-		tune_write_missing(idx)
-		for sh in shots do delete(sh.px)
+		fmt.printfln("%s: %d frames in %s", rendered.name, len(shots), dir)
+		tune_write_missing(scene_index)
+
+		for shot in shots {
+			delete(shot.pixels)
+		}
 		delete(shots)
 		delete(times)
 		delete(dir)
 	}
+
 	return 0
 }
 
-shoot :: proc(idx: int, t, scale: f32) -> Shot {
-	s := &m.scenes[idx]
-	r.st.css_w, r.st.css_h, r.st.dpr = s.w, s.h + LABEL, scale
-	r.st.background = {17, 18, 20, 255}
-	draw :: proc(idx: int, t, scale: f32) {
-		s := &m.scenes[idx]
-		use(idx)
-		m.draw_scene(s, t, 0, 0, 1, scale)
-		m.set_view(0, 0, 1, scale, s.w, s.h + LABEL)
-		m.rrect({0, s.h, s.w, LABEL}, 0, m.rgb(WINDOW_BG))
-		m.text(12, s.h + 19, fmt.tprintf("%s  %.2fs", s.name, t), 13, m.rgb(TEXT), .Sans, .Medium)
+shoot :: proc(scene_index: int, t, scale: f32) -> Shot {
+	MAX_SETTLE_FRAMES :: 300
+	SETTLE_WAIT :: 2 * time.Millisecond
+
+	shot_scene := &motion.scenes[scene_index]
+	render.state.css_w = shot_scene.w
+	render.state.css_h = shot_scene.h + LABEL
+	render.state.pixel_ratio = scale
+	render.state.background = {17, 18, 20, 255}
+
+	draw :: proc(scene_index: int, t, scale: f32) {
+		drawn := &motion.scenes[scene_index]
+		use(scene_index)
+		motion.draw_scene(drawn, t, 0, 0, 1, scale)
+
+		motion.set_view(0, 0, 1, scale, drawn.w, drawn.h + LABEL)
+		motion.rrect({0, drawn.h, drawn.w, LABEL}, 0, motion.rgb(WINDOW_BG))
+		caption := fmt.tprintf("%s  %.2fs", drawn.name, t)
+		motion.text(12, drawn.h + 19, caption, 13, motion.rgb(TEXT), .Sans, .Medium)
 	}
-	for i in 0 ..< 300 {
-		r.host_poll()
-		m.waiting = false
-		r.render_begin(false)
-		draw(idx, t, scale)
-		more := r.render_end()
+
+	for i in 0 ..< MAX_SETTLE_FRAMES {
+		render.host_poll()
+		motion.waiting = false
+		render.render_begin(false)
+		draw(scene_index, t, scale)
+		more := render.render_end()
+
 		busy :=
 			more ||
-			m.waiting ||
-			r.pending_loads() > 0 ||
-			len(r.host.font_requests) > 0 ||
-			len(r.host.file_requests) > 0
-		if i >= 1 && !busy do break
-		time.sleep(2 * time.Millisecond)
+			motion.waiting ||
+			render.pending_loads() > 0 ||
+			len(render.host.font_requests) > 0 ||
+			len(render.host.file_requests) > 0
+		if i >= 1 && !busy {
+			break
+		}
+		time.sleep(SETTLE_WAIT)
 	}
-	r.host.capture = true
-	r.render_begin(false)
-	draw(idx, t, scale)
-	r.render_end()
-	r.host.capture = false
-	shot := Shot{slice.clone(r.host.pixels), int(r.host.pixels_w), int(r.host.pixels_h)}
-	for i := 3; i < len(shot.px); i += 4 do shot.px[i] = 255
+
+	render.host.capture = true
+	render.render_begin(false)
+	draw(scene_index, t, scale)
+	render.render_end()
+	render.host.capture = false
+
+	shot := Shot {
+		pixels = slice.clone(render.host.pixels),
+		w      = int(render.host.pixels_w),
+		h      = int(render.host.pixels_h),
+	}
+	for alpha_at := 3; alpha_at < len(shot.pixels); alpha_at += 4 {
+		shot.pixels[alpha_at] = 255
+	}
 	free_all(context.temp_allocator)
+
 	return shot
 }
 
-save_png :: proc(path: string, s: Shot) {
-	img := image.Image {
-		width    = s.w,
-		height   = s.h,
+save_png :: proc(path: string, shot: Shot) {
+	png_image := image.Image {
+		width    = shot.w,
+		height   = shot.h,
 		channels = 4,
 		depth    = 8,
 	}
-	resize(&img.pixels, len(s.px))
-	copy(img.pixels[:], s.px)
-	if err := png.save_to_file(path, &img); err != nil do fmt.eprintfln("motion: can't save %s: %v", path, err)
-	delete(img.pixels)
+	resize(&png_image.pixels, len(shot.pixels))
+	copy(png_image.pixels[:], shot.pixels)
+
+	if err := png.save_to_file(path, &png_image); err != nil {
+		fmt.eprintfln("motion: can't save %s: %v", path, err)
+	}
+	delete(png_image.pixels)
 }
 
 save_sheet :: proc(path: string, shots: []Shot) {
 	COLS :: 4
 	GAP :: 8
-	tw, th := shots[0].w / 2, shots[0].h / 2
+
+	thumb_w := shots[0].w / 2
+	thumb_h := shots[0].h / 2
 	rows := (len(shots) + COLS - 1) / COLS
-	w, h := COLS * tw + (COLS + 1) * GAP, rows * th + (rows + 1) * GAP
-	sheet := Shot{make([]u8, w * h * 4), w, h}
-	for i := 0; i < len(sheet.px); i += 4 do sheet.px[i], sheet.px[i + 1], sheet.px[i + 2], sheet.px[i + 3] = 40, 41, 46, 255
-	for s, n in shots {
-		ox, oy := GAP + (n % COLS) * (tw + GAP), GAP + (n / COLS) * (th + GAP)
-		for y in 0 ..< th {
-			for x in 0 ..< tw {
+	sheet_w := COLS * thumb_w + (COLS + 1) * GAP
+	sheet_h := rows * thumb_h + (rows + 1) * GAP
+	sheet := Shot {
+		pixels = make([]u8, sheet_w * sheet_h * 4),
+		w      = sheet_w,
+		h      = sheet_h,
+	}
+	for i := 0; i < len(sheet.pixels); i += 4 {
+		sheet.pixels[i] = 40
+		sheet.pixels[i + 1] = 41
+		sheet.pixels[i + 2] = 46
+		sheet.pixels[i + 3] = 255
+	}
+
+	for shot, shot_index in shots {
+		origin_x := GAP + (shot_index % COLS) * (thumb_w + GAP)
+		origin_y := GAP + (shot_index / COLS) * (thumb_h + GAP)
+		for y in 0 ..< thumb_h {
+			for x in 0 ..< thumb_w {
 				for c in 0 ..< 4 {
 					sum := 0
-					for dy in 0 ..< 2 do for dx in 0 ..< 2 do sum += int(s.px[((y * 2 + dy) * s.w + x * 2 + dx) * 4 + c])
-					sheet.px[((oy + y) * w + ox + x) * 4 + c] = u8(sum / 4)
+					for dy in 0 ..< 2 {
+						for dx in 0 ..< 2 {
+							source_at := ((y * 2 + dy) * shot.w + x * 2 + dx) * 4 + c
+							sum += int(shot.pixels[source_at])
+						}
+					}
+
+					sheet_at := ((origin_y + y) * sheet_w + origin_x + x) * 4 + c
+					sheet.pixels[sheet_at] = u8(sum / 4)
 				}
 			}
 		}
 	}
+
 	save_png(path, sheet)
-	delete(sheet.px)
+	delete(sheet.pixels)
 }

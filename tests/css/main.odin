@@ -1,7 +1,7 @@
 package css
 
-import d "../../src/design"
-import r "../../src/render"
+import "../../src/design"
+import "../../src/render"
 import "core:encoding/json"
 import "core:fmt"
 import "core:image"
@@ -56,121 +56,195 @@ Known :: struct {
 }
 
 main :: proc() {
-	update, keep := false, false
+	update := false
+	keep := false
 	prefixes := make([dynamic]string)
-	for a in os.args[1:] {
-		switch a {
+	for arg in os.args[1:] {
+		switch arg {
 		case "-update":
 			update = true
 		case "-keep":
 			keep = true
 		case:
-			append(&prefixes, a)
+			append(&prefixes, arg)
 		}
 	}
+
 	fixtures := list_fixtures(prefixes[:])
 	if len(fixtures) == 0 {
 		fmt.eprintln("css: no fixture matches")
 		os.exit(1)
 	}
+
 	baseline := read_baseline()
 	gpu_init()
 
 	start := time.now()
-	failed, fresh := 0, 0
+	failed := 0
+	fresh := 0
 	results := make(map[string]Known)
 	for name, i in fixtures {
-		res, report, images, total, err := draw_fixture(name)
+		result, report, images, total, err := draw_fixture(name)
+
 		status := "ok"
 		problems := make([dynamic]string)
 		if err != "" {
 			append(&problems, err)
 		} else {
-			results[name] = res
+			results[name] = result
 			if was, ok := baseline[name]; ok {
-				problems = worse(res, was)
-				if len(improved(res, was)) > 0 do status = "ok+"
+				problems = worse(result, was)
+				improvements := improved(result, was)
+				if len(improvements) > 0 {
+					status = "ok+"
+				}
 			} else {
 				append(&problems, "not in baseline.json: run with -update to record it")
 			}
 		}
-		if len(problems) > 0 && update do status = "new"
-		if len(problems) > 0 && !update do status = "FAIL"
-		if status == "FAIL" do failed += 1
-		if status == "new" do fresh += 1
+
+		has_problems := len(problems) > 0
+		if has_problems && update {
+			status = "new"
+		}
+		if has_problems && !update {
+			status = "FAIL"
+		}
+		if status == "FAIL" {
+			failed += 1
+		}
+		if status == "new" {
+			fresh += 1
+		}
+
 		detail := ""
 		if total > 0 {
-			detail = fmt.tprintf("%5.2f%% px off", 100 * f64(res.pixels) / f64(total))
-			if n := len(res.boxes); n > 0 do detail = fmt.tprintf("%s, %d box(es) off", detail, n)
+			off_percent := 100 * f64(result.pixels) / f64(total)
+			detail = fmt.tprintf("%5.2f%% px off", off_percent)
+
+			boxes_off := len(result.boxes)
+			if boxes_off > 0 {
+				detail = fmt.tprintf("%s, %d box(es) off", detail, boxes_off)
+			}
 		}
-		fmt.printfln(
-			"[%2d/%d %4.1fs] %-4s %-34s %s",
-			i + 1,
-			len(fixtures),
-			time.duration_seconds(time.since(start)),
-			status,
-			name,
-			detail,
-		)
+
+		elapsed := time.duration_seconds(time.since(start))
+		fmt.printfln("[%2d/%d %4.1fs] %-4s %-34s %s", i + 1, len(fixtures), elapsed, status, name, detail)
+
 		if status == "FAIL" {
-			for p in problems do fmt.printfln("      %s", p)
-			for line in report do fmt.printfln("      . %s", line)
+			for problem in problems {
+				fmt.printfln("      %s", problem)
+			}
+			for line in report {
+				fmt.printfln("      . %s", line)
+			}
 		}
-		if (status == "FAIL" || keep) && images[0] != nil {
+
+		save_images := status == "FAIL" || keep
+		if save_images && images[0] != nil {
 			path := save_sheet(name, images[:])
-			if status == "FAIL" do fmt.printfln("      images: %s", path)
+			if status == "FAIL" {
+				fmt.printfln("      images: %s", path)
+			}
 		}
 	}
+
 	if update {
 		next := make(map[string]Known)
-		for k, v in baseline do next[k] = v
-		for k, v in results do next[k] = v
+		for name, known in baseline {
+			next[name] = known
+		}
+		for name, known in results {
+			next[name] = known
+		}
+
 		write_baseline(next)
 		fmt.printfln("baseline.json updated (%d new or changed)", fresh)
 	}
-	fmt.printfln("%d fixtures in %.1fs, %d failed", len(fixtures), time.duration_seconds(time.since(start)), failed)
-	os.exit(failed > 0 ? 1 : 0)
+
+	elapsed := time.duration_seconds(time.since(start))
+	fmt.printfln("%d fixtures in %.1fs, %d failed", len(fixtures), elapsed, failed)
+
+	exit_code := 0
+	if failed > 0 {
+		exit_code = 1
+	}
+	os.exit(exit_code)
 }
 
 list_fixtures :: proc(prefixes: []string) -> []string {
-	out := make([dynamic]string)
+	fixtures := make([dynamic]string)
 	for group in ([]string{"layout", "paint", "text", "elements"}) {
-		files, err := os.read_all_directory_by_path(fmt.tprintf("%s/%s", HERE, group), context.allocator)
-		if err != nil do continue
-		for f in files {
-			if !strings.has_suffix(f.name, ".html") do continue
-			name := fmt.aprintf("%s/%s", group, strings.trim_suffix(f.name, ".html"))
+		group_dir := fmt.tprintf("%s/%s", HERE, group)
+		files := os.read_all_directory_by_path(group_dir, context.allocator) or_continue
+
+		for file in files {
+			if !strings.has_suffix(file.name, ".html") {
+				continue
+			}
+
+			file_stem := strings.trim_suffix(file.name, ".html")
+			name := fmt.aprintf("%s/%s", group, file_stem)
+
 			picked := len(prefixes) == 0
-			for p in prefixes do if strings.has_prefix(name, p) do picked = true
-			if picked do append(&out, name)
+			for prefix in prefixes {
+				if strings.has_prefix(name, prefix) {
+					picked = true
+				}
+			}
+			if picked {
+				append(&fixtures, name)
+			}
 		}
 	}
-	slice.sort(out[:])
-	return out[:]
+
+	slice.sort(fixtures[:])
+	return fixtures[:]
 }
 
 // --- Drawing with the app's renderer, offscreen.
 
 gpu_init :: proc() {
-	if !sdl.Init({.VIDEO}) do die("SDL_Init")
-	window := sdl.CreateWindow("css", 64, 64, {.HIDDEN, .HIGH_PIXEL_DENSITY})
-	if window == nil do die("SDL_CreateWindow")
-	dev := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if dev == nil do die("SDL_CreateGPUDevice")
-	if !sdl.ClaimWindowForGPUDevice(dev, window) do die("SDL_ClaimWindowForGPUDevice")
-	r.host_init(dev, window, sdl.GetGPUSwapchainTextureFormat(dev, window), FONTS)
-	r.host.hidden = true
-	r.host.image_source = proc(url: string) -> []u8 {
-		if !strings.has_prefix(url, "/assets/") do return nil
-		data, err := os.read_entire_file(fmt.tprintf("%s%s", HERE, url), context.allocator)
-		return err == nil ? data : nil
+	if !sdl.Init({.VIDEO}) {
+		die("SDL_Init")
 	}
-	if !r.renderer_init(64, 64, SCALE) {
+
+	window := sdl.CreateWindow("css", 64, 64, {.HIDDEN, .HIGH_PIXEL_DENSITY})
+	if window == nil {
+		die("SDL_CreateWindow")
+	}
+
+	device := sdl.CreateGPUDevice({.MSL}, false, nil)
+	if device == nil {
+		die("SDL_CreateGPUDevice")
+	}
+	if !sdl.ClaimWindowForGPUDevice(device, window) {
+		die("SDL_ClaimWindowForGPUDevice")
+	}
+
+	swapchain_format := sdl.GetGPUSwapchainTextureFormat(device, window)
+	render.host_init(device, window, swapchain_format, FONTS)
+	render.host.hidden = true
+	render.host.image_source = proc(url: string) -> []u8 {
+		if !strings.has_prefix(url, "/assets/") {
+			return nil
+		}
+
+		asset_path := fmt.tprintf("%s%s", HERE, url)
+		data, err := os.read_entire_file(asset_path, context.allocator)
+		if err != nil {
+			return nil
+		}
+
+		return data
+	}
+
+	if !render.renderer_init(64, 64, SCALE) {
 		fmt.eprintln("css: the renderer failed to start")
 		os.exit(1)
 	}
-	r.st.options = {.Hide_Labels, .Hide_Highlights, .Readonly}
-	r.st.background = {255, 255, 255, 255}
+	render.state.options = {.Hide_Labels, .Hide_Highlights, .Readonly}
+	render.state.background = {255, 255, 255, 255}
 }
 
 die :: proc(what: string) -> ! {
@@ -181,7 +255,7 @@ die :: proc(what: string) -> ! {
 // A fixture as the canvas gets it: a frame of the size, the HTML written into its root, and the
 // document the library keeps, loaded and expanded as the canvas draws it.
 Canvas_Frame :: struct {
-	doc:      d.Document,
+	doc:      design.Document,
 	root:     string,
 	// ids maps each layer name to its node id; the outermost when a name repeats (a text element
 	// with a background is a box around a text node of the same name).
@@ -189,71 +263,125 @@ Canvas_Frame :: struct {
 	warnings: [dynamic]string,
 }
 
-canvas_frame :: proc(html: string, w, h: int) -> (f: Canvas_Frame, err: string) {
-	styles := make(d.Styles)
+canvas_frame :: proc(html: string, w, h: int) -> (frame: Canvas_Frame, err: string) {
+	styles := make(design.Styles)
 	styles["width"] = fmt.aprintf("%dpx", w)
 	styles["height"] = fmt.aprintf("%dpx", h)
-	doc: d.Document
-	doc, _, err = d.new_document(1, "Frame", styles)
-	if err != "" do return
-	result: d.Write_Result
-	doc, result, err = d.insert_html(doc, d.Into{parent_id = doc.root.id}, html, nil)
-	if err != "" do return f, fmt.aprintf("write_html: %s", err)
-	// Through the library's form, as the app draws it.
-	stored: d.Stored_Frame
-	if stored, err = d.store_frame(doc, nil); err != "" do return
-	loaded, lerr := d.load_stored(stored, nil)
-	if lerr != "" do return f, lerr
-	f.doc = d.expand_state(loaded, "", nil)
-	f.root = loaded.root.id
-	for w in result.warnings do append(&f.warnings, d.warning_string(w))
-	for v in d.all_nodes(loaded.root) {
-		b := d.base_of(v.node)
-		if b.id == f.root || b.name == "" || b.name in f.ids do continue
-		f.ids[b.name] = b.id
+
+	doc: design.Document
+	doc, _, err = design.new_document(1, "Frame", styles)
+	if err != "" {
+		return frame, err
 	}
-	return
+
+	result: design.Write_Result
+	into_root := design.Into {
+		parent_id = doc.root.id,
+	}
+	doc, result, err = design.insert_html(doc, into_root, html, nil)
+	if err != "" {
+		return frame, fmt.aprintf("write_html: %s", err)
+	}
+
+	// Through the library's form, as the app draws it.
+	stored: design.Stored_Frame
+	stored, err = design.store_frame(doc, nil)
+	if err != "" {
+		return frame, err
+	}
+
+	loaded, load_err := design.load_stored(stored, nil)
+	if load_err != "" {
+		return frame, load_err
+	}
+
+	frame.doc = design.expand_frame(loaded, nil)
+	frame.root = loaded.root.id
+	for warning in result.warnings {
+		append(&frame.warnings, design.warning_string(warning))
+	}
+
+	for visited in design.all_nodes(loaded.root) {
+		base := design.base_of(visited.node)
+		if base.id == frame.root || base.name == "" || base.name in frame.ids {
+			continue
+		}
+
+		frame.ids[base.name] = base.id
+	}
+
+	return frame, err
 }
 
 Image :: struct {
-	px:   []u8, // RGBA
-	w, h: int,
+	pixels: []u8, // RGBA
+	w, h:   int,
 }
 
 draw_fixture :: proc(
 	name: string,
 ) -> (
-	res: Known,
+	result: Known,
 	report: [dynamic]string,
 	images: [3]^Image,
 	total: int,
 	err: string,
 ) {
-	src, rerr := os.read_entire_file(fmt.tprintf("%s/%s.html", HERE, name), context.allocator)
-	if rerr != nil do return res, report, images, 0, fmt.aprintf("can't read the fixture: %v", rerr)
-	html := string(src)
-	if !strings.has_prefix(html, "<!--") do return res, report, images, 0, "start the fixture with its frame size, as <!-- 360x160 -->"
-	end := strings.index(html, "-->")
-	size := strings.trim_space(html[4:end])
-	x := strings.index_byte(size, 'x')
-	w, _ := strconv.parse_int(size[:x])
-	h, _ := strconv.parse_int(size[x + 1:])
-	html = strings.trim_left_space(html[end + 3:])
+	COMMENT_OPEN :: "<!--"
+	COMMENT_CLOSE :: "-->"
 
-	frame, ferr := canvas_frame(html, w, h)
-	if ferr != "" do return res, report, images, 0, ferr
-	r.put_frame(frame.doc, r.Frame_Root{id = frame.root, name = "Frame"})
+	fixture_path := fmt.tprintf("%s/%s.html", HERE, name)
+	source, read_err := os.read_entire_file(fixture_path, context.allocator)
+	if read_err != nil {
+		return result, report, images, 0, fmt.aprintf("can't read the fixture: %v", read_err)
+	}
+
+	html := string(source)
+	if !strings.has_prefix(html, COMMENT_OPEN) {
+		return result, report, images, 0, "start the fixture with its frame size, as <!-- 360x160 -->"
+	}
+
+	comment_end := strings.index(html, COMMENT_CLOSE)
+	size := strings.trim_space(html[len(COMMENT_OPEN):comment_end])
+	size_separator := strings.index_byte(size, 'x')
+	w, _ := strconv.parse_int(size[:size_separator])
+	h, _ := strconv.parse_int(size[size_separator + 1:])
+	html = strings.trim_left_space(html[comment_end + len(COMMENT_CLOSE):])
+
+	frame, frame_err := canvas_frame(html, w, h)
+	if frame_err != "" {
+		return result, report, images, 0, frame_err
+	}
+
+	frame_root := render.Frame_Root {
+		id   = frame.root,
+		name = "Frame",
+	}
+	render.put_frame(frame.doc, frame_root)
 	canvas, settled := shoot(w, h)
-	if !settled do append(&report, "the canvas never went idle")
+	if !settled {
+		append(&report, "the canvas never went idle")
+	}
 
-	chrome, cerr := load_png(fmt.tprintf("%s%s.png", CHROME_DIR, name))
-	if cerr != "" do return res, report, images, 0, fmt.aprintf("%s (run node tests/css/chrome.mjs)", cerr)
-	data, jerr := os.read_entire_file(fmt.tprintf("%s%s.json", CHROME_DIR, name), context.allocator)
-	if jerr != nil do return res, report, images, 0, "no chrome boxes (run node tests/css/chrome.mjs)"
-	expected, perr := json.parse(data)
-	if perr != nil do return res, report, images, 0, "chrome boxes don't parse"
+	chrome_png_path := fmt.tprintf("%s%s.png", CHROME_DIR, name)
+	chrome, chrome_err := load_png(chrome_png_path)
+	if chrome_err != "" {
+		return result, report, images, 0, fmt.aprintf("%s (run node tests/css/chrome.mjs)", chrome_err)
+	}
+
+	chrome_boxes_path := fmt.tprintf("%s%s.json", CHROME_DIR, name)
+	data, boxes_err := os.read_entire_file(chrome_boxes_path, context.allocator)
+	if boxes_err != nil {
+		return result, report, images, 0, "no chrome boxes (run node tests/css/chrome.mjs)"
+	}
+
+	expected, parse_err := json.parse(data)
+	if parse_err != nil {
+		return result, report, images, 0, "chrome boxes don't parse"
+	}
+
 	if canvas.w != chrome.w || canvas.h != chrome.h {
-		return res, report, images, 0, fmt.aprintf(
+		return result, report, images, 0, fmt.aprintf(
 			"the canvas is %dx%d px, chrome %dx%d",
 			canvas.w,
 			canvas.h,
@@ -264,200 +392,314 @@ draw_fixture :: proc(
 
 	over, diff_image := diff(canvas, chrome)
 	total = canvas.w * canvas.h
-	res.pixels = over
-	res.warnings = frame.warnings
+	result.pixels = over
+	result.warnings = frame.warnings
 	images = {canvas, chrome, diff_image}
-	append(&report, fmt.aprintf("%d of %d px off (%.2f%%)", over, total, 100 * f64(over) / f64(total)))
 
-	root_rect, _ := r.node_world_rect(frame.root)
-	obj := expected.(json.Object)
-	boxes := obj["boxes"].(json.Object)
+	off_percent := 100 * f64(over) / f64(total)
+	append(&report, fmt.aprintf("%d of %d px off (%.2f%%)", over, total, off_percent))
+
+	root_rect, _ := render.node_world_rect(frame.root)
+	expected_fields := expected.(json.Object)
+	chrome_boxes := expected_fields["boxes"].(json.Object)
+
 	inline := make(map[string]bool)
-	if arr, ok := obj["inline"].(json.Array); ok do for v in arr do inline[v.(json.String)] = true
-	names := slice.map_keys(boxes) or_else nil
-	slice.sort(names)
-	for n in names {
-		want, want_ok := box_of(boxes[n])
-		label, id := n, frame.ids[n]
-		if n == "" do label, id = "(frame)", frame.root
+	if inline_names, ok := expected_fields["inline"].(json.Array); ok {
+		for inline_name in inline_names {
+			inline[inline_name.(json.String)] = true
+		}
+	}
+
+	box_names := slice.map_keys(chrome_boxes) or_else nil
+	slice.sort(box_names)
+	for box_name in box_names {
+		want, want_ok := box_of(chrome_boxes[box_name])
+
+		label := box_name
+		node_id := frame.ids[box_name]
+		if box_name == "" {
+			label = "(frame)"
+			node_id = frame.root
+		}
+
 		got: [4]f64
 		got_ok := false
-		if id != "" {
-			if rect, ok := r.node_world_rect(id); ok {
+		if node_id != "" {
+			if rect, ok := render.node_world_rect(node_id); ok {
 				got = {rect[0] - root_rect[0], rect[1] - root_rect[1], rect[2], rect[3]}
 				got_ok = true
 			}
 		}
+
 		switch {
 		case !want_ok && !got_ok:
 			continue
 		case !want_ok:
-			res.boxes[label] = NOT_HIDDEN
+			result.boxes[label] = NOT_HIDDEN
 			append(&report, fmt.aprintf("box %s: drawn, but chrome hides it", label))
 			continue
-		case !got_ok && id == "" && inline[n]:
+		case !got_ok && node_id == "" && inline[box_name]:
 			// An inline element is a run of its text node, not a layer of its own.
 			continue
 		case !got_ok:
-			res.boxes[label] = NOT_DRAWN
+			result.boxes[label] = NOT_DRAWN
 			append(&report, fmt.aprintf("box %s: not drawn; chrome %s", label, fmt_box(want)))
 			continue
 		}
+
 		delta := 0.0
-		for k in 0 ..< 4 do delta = max(delta, abs(want[k] - got[k]))
+		for k in 0 ..< 4 {
+			delta = max(delta, abs(want[k] - got[k]))
+		}
 		if delta > BOX_SLACK {
-			res.boxes[label] = math.round(delta * 10) / 10
+			result.boxes[label] = math.round(delta * 10) / 10
 			append(&report, fmt.aprintf("box %s: chrome %s, canvas %s", label, fmt_box(want), fmt_box(got)))
 		}
 	}
-	for w in frame.warnings do append(&report, fmt.aprintf("write_html: %s", w))
-	return
+
+	for warning in frame.warnings {
+		append(&report, fmt.aprintf("write_html: %s", warning))
+	}
+
+	return result, report, images, total, err
 }
 
-box_of :: proc(v: json.Value) -> (b: [4]f64, ok: bool) {
-	arr := v.(json.Array) or_return
-	if len(arr) != 4 do return
-	for x, i in arr {
-		#partial switch n in x {
+box_of :: proc(value: json.Value) -> (box: [4]f64, ok: bool) {
+	values := value.(json.Array) or_return
+	if len(values) != 4 {
+		return box, false
+	}
+
+	for entry, i in values {
+		#partial switch number in entry {
 		case json.Float:
-			b[i] = f64(n)
+			box[i] = f64(number)
 		case json.Integer:
-			b[i] = f64(n)
+			box[i] = f64(number)
 		}
 	}
-	return b, true
+
+	return box, true
 }
 
-fmt_box :: proc(b: [4]f64) -> string {
-	return fmt.aprintf("x %v y %v w %v h %v", num(b[0]), num(b[1]), num(b[2]), num(b[3]))
+fmt_box :: proc(box: [4]f64) -> string {
+	return fmt.aprintf("x %v y %v w %v h %v", num(box[0]), num(box[1]), num(box[2]), num(box[3]))
 }
 
-num :: proc(v: f64) -> string {
-	v := math.round(v * 10) / 10
-	if v == math.floor(v) do return fmt.aprintf("%d", int(v))
-	return fmt.aprintf("%.1f", v)
+num :: proc(value: f64) -> string {
+	rounded := math.round(value * 10) / 10
+	if rounded == math.floor(rounded) {
+		return fmt.aprintf("%d", int(rounded))
+	}
+
+	return fmt.aprintf("%.1f", rounded)
 }
 
 // shoot draws the frame alone at the top left until nothing more loads or rasterises, then reads
 // its pixels back.
-shoot :: proc(w, h: int) -> (img: ^Image, settled: bool) {
-	r.st.css_w, r.st.css_h, r.st.dpr = f32(w), f32(h), SCALE
-	r.camera_set_view(0, 0, 1)
-	deadline := time.tick_now()
+shoot :: proc(w, h: int) -> (^Image, bool) {
+	MAX_SETTLE_TIME :: 8 * time.Second
+	ZOOM_WAIT :: 5 * time.Millisecond
+
+	render.state.css_w = f32(w)
+	render.state.css_h = f32(h)
+	render.state.pixel_ratio = SCALE
+	render.camera_set_view(0, 0, 1)
+
+	settled := false
+	started := time.tick_now()
 	for frames := 0;; frames += 1 {
-		r.host_poll()
-		r.render_begin(true)
-		more := r.render_end()
+		render.host_poll()
+		render.render_begin(true)
+		more := render.render_end()
+
 		busy :=
 			more ||
-			r.pending_loads() > 0 ||
-			len(r.host.font_requests) > 0 ||
-			len(r.host.file_requests) > 0 ||
-			len(r.host.image_requests) > 0
-		if frames >= 1 && !busy && !r.st.zooming {
+			render.pending_loads() > 0 ||
+			len(render.host.font_requests) > 0 ||
+			len(render.host.file_requests) > 0 ||
+			len(render.host.image_requests) > 0
+		if frames >= 1 && !busy && !render.state.zooming {
 			settled = true
 			break
 		}
-		if time.tick_since(deadline) > 8 * time.Second do break
-		if !more && r.st.zooming do time.sleep(5 * time.Millisecond)
+
+		if time.tick_since(started) > MAX_SETTLE_TIME {
+			break
+		}
+		if !more && render.state.zooming {
+			time.sleep(ZOOM_WAIT)
+		}
 	}
-	r.host.capture = true
-	r.render_begin(true)
-	r.render_end()
-	img = new(Image)
-	img.w, img.h = int(r.host.pixels_w), int(r.host.pixels_h)
-	img.px = r.host.pixels
-	r.host.pixels = nil
-	for i := 3; i < len(img.px); i += 4 do img.px[i] = 255
-	return
+
+	render.host.capture = true
+	render.render_begin(true)
+	render.render_end()
+
+	captured := new(Image)
+	captured.w = int(render.host.pixels_w)
+	captured.h = int(render.host.pixels_h)
+	captured.pixels = render.host.pixels
+	render.host.pixels = nil
+	for alpha_at := 3; alpha_at < len(captured.pixels); alpha_at += 4 {
+		captured.pixels[alpha_at] = 255
+	}
+
+	return captured, settled
 }
 
 load_png :: proc(path: string) -> (^Image, string) {
-	loaded, err := png.load_from_file(path, {.alpha_add_if_missing})
-	if err != nil do return nil, fmt.aprintf("can't read %s: %v", path, err)
-	if loaded.depth != 8 || loaded.channels != 4 do return nil, fmt.aprintf("%s isn't 8-bit RGBA", path)
-	img := new(Image)
-	img.w, img.h = loaded.width, loaded.height
-	img.px = loaded.pixels[:]
-	return img, ""
+	decoded, err := png.load_from_file(path, {.alpha_add_if_missing})
+	if err != nil {
+		return nil, fmt.aprintf("can't read %s: %v", path, err)
+	}
+	if decoded.depth != 8 || decoded.channels != 4 {
+		return nil, fmt.aprintf("%s isn't 8-bit RGBA", path)
+	}
+
+	result := new(Image)
+	result.w = decoded.width
+	result.h = decoded.height
+	result.pixels = decoded.pixels[:]
+
+	return result, ""
 }
 
 // diff counts the pixels where a channel differs by more than TOLERANCE, and draws them red on a
 // faded copy of a.
-diff :: proc(a, b: ^Image) -> (over: int, out: ^Image) {
-	out = new(Image)
-	out.w, out.h = a.w, a.h
-	out.px = make([]u8, len(a.px))
-	for i := 0; i < len(a.px); i += 4 {
-		dmax := 0
-		for c in 0 ..< 4 do dmax = max(dmax, abs(int(a.px[i + c]) - int(b.px[i + c])))
-		if dmax > TOLERANCE {
+diff :: proc(a, b: ^Image) -> (int, ^Image) {
+	marked := new(Image)
+	marked.w = a.w
+	marked.h = a.h
+	marked.pixels = make([]u8, len(a.pixels))
+
+	over := 0
+	for i := 0; i < len(a.pixels); i += 4 {
+		widest_gap := 0
+		for c in 0 ..< 4 {
+			channel_gap := abs(int(a.pixels[i + c]) - int(b.pixels[i + c]))
+			widest_gap = max(widest_gap, channel_gap)
+		}
+
+		if widest_gap > TOLERANCE {
 			over += 1
-			out.px[i], out.px[i + 1], out.px[i + 2], out.px[i + 3] = 255, 0, 0, 255
+			marked.pixels[i] = 255
+			marked.pixels[i + 1] = 0
+			marked.pixels[i + 2] = 0
+			marked.pixels[i + 3] = 255
 		} else {
-			for c in 0 ..< 3 do out.px[i + c] = 128 + a.px[i + c] / 2
-			out.px[i + 3] = 255
+			for c in 0 ..< 3 {
+				marked.pixels[i + c] = 128 + a.pixels[i + c] / 2
+			}
+			marked.pixels[i + 3] = 255
 		}
 	}
-	return
+
+	return over, marked
 }
 
 // save_sheet writes canvas, chrome and diff side by side to build/css/out/<name>.png.
 save_sheet :: proc(name: string, images: []^Image) -> string {
 	GAP :: 16
-	w, h := -GAP, 0
-	for img in images {
-		w += img.w + GAP
-		h = max(h, img.h)
+	BACKGROUND_GRAY :: 136
+
+	sheet_w := -GAP
+	sheet_h := 0
+	for part in images {
+		sheet_w += part.w + GAP
+		sheet_h = max(sheet_h, part.h)
 	}
+
 	sheet := image.Image {
-		width    = w,
-		height   = h,
+		width    = sheet_w,
+		height   = sheet_h,
 		channels = 4,
 		depth    = 8,
 	}
-	resize(&sheet.pixels, w * h * 4)
-	for i := 0; i < len(sheet.pixels); i += 4 do sheet.pixels[i], sheet.pixels[i + 1], sheet.pixels[i + 2], sheet.pixels[i + 3] = 136, 136, 136, 255
-	x := 0
-	for img in images {
-		for y in 0 ..< img.h do copy(sheet.pixels[((y * w) + x) * 4:][:img.w * 4], img.px[y * img.w * 4:][:img.w * 4])
-		x += img.w + GAP
+	resize(&sheet.pixels, sheet_w * sheet_h * 4)
+	for i := 0; i < len(sheet.pixels); i += 4 {
+		sheet.pixels[i] = BACKGROUND_GRAY
+		sheet.pixels[i + 1] = BACKGROUND_GRAY
+		sheet.pixels[i + 2] = BACKGROUND_GRAY
+		sheet.pixels[i + 3] = 255
 	}
-	file, _ := strings.replace_all(name, "/", "_")
-	dir, _ := filepath.clean(OUT_DIR)
-	path := fmt.aprintf("%s/%s.png", dir, file)
-	_ = os.make_directory_all(dir)
-	if err := png.save_to_file(path, &sheet); err != nil do fmt.eprintfln("css: can't save %s: %v", path, err)
+
+	x := 0
+	for part in images {
+		row_bytes := part.w * 4
+		for y in 0 ..< part.h {
+			sheet_row := sheet.pixels[((y * sheet_w) + x) * 4:][:row_bytes]
+			part_row := part.pixels[y * row_bytes:][:row_bytes]
+			copy(sheet_row, part_row)
+		}
+		x += part.w + GAP
+	}
+
+	file_name, _ := strings.replace_all(name, "/", "_")
+	out_dir, _ := filepath.clean(OUT_DIR)
+	path := fmt.aprintf("%s/%s.png", out_dir, file_name)
+	_ = os.make_directory_all(out_dir)
+	if err := png.save_to_file(path, &sheet); err != nil {
+		fmt.eprintfln("css: can't save %s: %v", path, err)
+	}
+
 	return path
 }
 
 // --- The baseline: each fixture's known differences from Chrome.
 
-worse :: proc(res, was: Known) -> [dynamic]string {
-	out := make([dynamic]string)
-	if res.pixels > was.pixels + pixel_slack(was) do append(&out, fmt.aprintf("%d px off, baseline %d", res.pixels, was.pixels))
-	for name, off in res.boxes {
+worse :: proc(result, was: Known) -> [dynamic]string {
+	problems := make([dynamic]string)
+
+	pixel_limit := was.pixels + pixel_slack(was)
+	if result.pixels > pixel_limit {
+		append(&problems, fmt.aprintf("%d px off, baseline %d", result.pixels, was.pixels))
+	}
+
+	for name, off in result.boxes {
 		before, ok := was.boxes[name]
 		switch {
 		case !ok:
-			append(&out, fmt.aprintf("box %s: newly %s", name, box_off(off)))
+			append(&problems, fmt.aprintf("box %s: newly %s", name, box_off(off)))
 		case off < 0 && off != before:
-			append(&out, fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)))
+			append(&problems, fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)))
 		case off >= 0 && before >= 0 && off > before + BOX_SLACK:
-			append(&out, fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)))
+			append(&problems, fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)))
 		}
 	}
-	for w in res.warnings do if !slice.contains(was.warnings[:], w) do append(&out, fmt.aprintf("new write_html warning: %s", w))
-	slice.sort(out[:])
-	return out
+
+	for warning in result.warnings {
+		if slice.contains(was.warnings[:], warning) {
+			continue
+		}
+		append(&problems, fmt.aprintf("new write_html warning: %s", warning))
+	}
+
+	slice.sort(problems[:])
+	return problems
 }
 
-improved :: proc(res, was: Known) -> [dynamic]string {
-	out := make([dynamic]string)
-	if res.pixels < was.pixels - pixel_slack(was) do append(&out, "fewer px off")
-	for name in was.boxes do if name not_in res.boxes do append(&out, name)
-	for w in was.warnings do if !slice.contains(res.warnings[:], w) do append(&out, w)
-	return out
+improved :: proc(result, was: Known) -> [dynamic]string {
+	improvements := make([dynamic]string)
+
+	pixel_floor := was.pixels - pixel_slack(was)
+	if result.pixels < pixel_floor {
+		append(&improvements, "fewer px off")
+	}
+
+	for name in was.boxes {
+		if name not_in result.boxes {
+			append(&improvements, name)
+		}
+	}
+
+	for warning in was.warnings {
+		if !slice.contains(result.warnings[:], warning) {
+			append(&improvements, warning)
+		}
+	}
+
+	return improvements
 }
 
 // pixel_slack absorbs antialiasing noise between runs.
@@ -472,78 +714,122 @@ box_off :: proc(off: f64) -> string {
 	case NOT_HIDDEN:
 		return "drawn, chrome hides it"
 	}
+
 	return fmt.aprintf("%spx off", num(off))
 }
 
 read_baseline :: proc() -> map[string]Known {
-	out := make(map[string]Known)
+	baseline := make(map[string]Known)
 	data, err := os.read_entire_file(BASELINE, context.allocator)
-	if err != nil do return out
-	v, perr := json.parse(data)
-	if perr != nil {
-		fmt.eprintfln("css: baseline.json doesn't parse: %v", perr)
+	if err != nil {
+		return baseline
+	}
+
+	parsed, parse_err := json.parse(data)
+	if parse_err != nil {
+		fmt.eprintfln("css: baseline.json doesn't parse: %v", parse_err)
 		os.exit(1)
 	}
-	for name, entry in v.(json.Object) {
-		o := entry.(json.Object)
-		k: Known
-		#partial switch p in o["pixels"] {
+
+	for name, entry in parsed.(json.Object) {
+		fields := entry.(json.Object)
+		known: Known
+
+		#partial switch pixels in fields["pixels"] {
 		case json.Integer:
-			k.pixels = int(p)
+			known.pixels = int(pixels)
 		case json.Float:
-			k.pixels = int(p)
+			known.pixels = int(pixels)
 		}
-		if boxes, ok := o["boxes"].(json.Object); ok {
+
+		if boxes, ok := fields["boxes"].(json.Object); ok {
 			for box, off in boxes {
-				#partial switch x in off {
+				#partial switch value in off {
 				case json.String:
-					k.boxes[box] = x == "not drawn" ? NOT_DRAWN : NOT_HIDDEN
+					missing: f64 = NOT_HIDDEN
+					if value == "not drawn" {
+						missing = NOT_DRAWN
+					}
+					known.boxes[box] = missing
 				case json.Integer:
-					k.boxes[box] = f64(x)
+					known.boxes[box] = f64(value)
 				case json.Float:
-					k.boxes[box] = f64(x)
+					known.boxes[box] = f64(value)
 				}
 			}
 		}
-		if ws, ok := o["warnings"].(json.Array); ok do for w in ws do append(&k.warnings, w.(json.String))
-		out[name] = k
+
+		if warnings, ok := fields["warnings"].(json.Array); ok {
+			for warning in warnings {
+				append(&known.warnings, warning.(json.String))
+			}
+		}
+
+		baseline[name] = known
 	}
-	return out
+
+	return baseline
 }
 
 write_baseline :: proc(baseline: map[string]Known) {
-	b := strings.builder_make()
-	strings.write_string(&b, "{\n")
+	builder := strings.builder_make()
+	strings.write_string(&builder, "{\n")
+
 	names, _ := slice.map_keys(baseline)
 	slice.sort(names)
 	for name, i in names {
-		k := baseline[name]
-		fmt.sbprintf(&b, "\t%s: {{\n\t\t\"pixels\": %d", quote(name), k.pixels)
-		if len(k.boxes) > 0 {
-			strings.write_string(&b, ",\n\t\t\"boxes\": {\n")
-			boxes, _ := slice.map_keys(k.boxes)
+		known := baseline[name]
+		fmt.sbprintf(&builder, "\t%s: {{\n\t\t\"pixels\": %d", quote(name), known.pixels)
+
+		if len(known.boxes) > 0 {
+			strings.write_string(&builder, ",\n\t\t\"boxes\": {\n")
+			boxes, _ := slice.map_keys(known.boxes)
 			slice.sort(boxes)
 			for box, j in boxes {
-				off := k.boxes[box]
-				value := off < 0 ? quote(box_off(off)) : num(off)
-				fmt.sbprintf(&b, "\t\t\t%s: %s%s\n", quote(box), value, j + 1 < len(boxes) ? "," : "")
+				off := known.boxes[box]
+				value: string
+				if off < 0 {
+					value = quote(box_off(off))
+				} else {
+					value = num(off)
+				}
+
+				separator := ""
+				if j + 1 < len(boxes) {
+					separator = ","
+				}
+				fmt.sbprintf(&builder, "\t\t\t%s: %s%s\n", quote(box), value, separator)
 			}
-			strings.write_string(&b, "\t\t}")
+			strings.write_string(&builder, "\t\t}")
 		}
-		if len(k.warnings) > 0 {
-			strings.write_string(&b, ",\n\t\t\"warnings\": [\n")
-			for w, j in k.warnings do fmt.sbprintf(&b, "\t\t\t%s%s\n", quote(w), j + 1 < len(k.warnings) ? "," : "")
-			strings.write_string(&b, "\t\t]")
+
+		if len(known.warnings) > 0 {
+			strings.write_string(&builder, ",\n\t\t\"warnings\": [\n")
+			for warning, j in known.warnings {
+				separator := ""
+				if j + 1 < len(known.warnings) {
+					separator = ","
+				}
+				fmt.sbprintf(&builder, "\t\t\t%s%s\n", quote(warning), separator)
+			}
+			strings.write_string(&builder, "\t\t]")
 		}
-		fmt.sbprintf(&b, "\n\t}}%s\n", i + 1 < len(names) ? "," : "")
+
+		separator := ""
+		if i + 1 < len(names) {
+			separator = ","
+		}
+		fmt.sbprintf(&builder, "\n\t}}%s\n", separator)
 	}
-	strings.write_string(&b, "}\n")
-	if err := os.write_entire_file(BASELINE, transmute([]u8)strings.to_string(b)); err != nil {
+	strings.write_string(&builder, "}\n")
+
+	baseline_bytes := transmute([]u8)strings.to_string(builder)
+	if err := os.write_entire_file(BASELINE, baseline_bytes); err != nil {
 		fmt.eprintfln("css: can't write baseline.json: %v", err)
 	}
 }
 
-quote :: proc(s: string) -> string {
-	data, _ := json.marshal(s)
+quote :: proc(text: string) -> string {
+	data, _ := json.marshal(text)
 	return string(data)
 }

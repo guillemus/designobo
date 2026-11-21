@@ -58,37 +58,50 @@ TRACK_UNIT_NAMES := [Track_Unit]string {
 }
 
 // validate checks the invariants every stored document keeps.
-validate :: proc(d: Document) -> string {
-	if d.root == nil do return fmt.aprintf("%s: document has no root", ERR_INVALID)
-	file_id, n, err := parse_node_id(d.root.id)
-	if err != "" || n != 0 do return fmt.aprintf("%s: the root id %q must be <file id>-0", ERR_INVALID, d.root.id)
-	if d.root.w.mode != .Fixed || d.root.h.mode != .Fixed do return fmt.aprintf("%s: the frame needs a fixed width and height", ERR_INVALID)
+validate :: proc(doc: Document) -> string {
+	if doc.root == nil {
+		return fmt.aprintf("%s: document has no root", ERR_INVALID)
+	}
 
-	Ctx :: struct {
+	file_id, root_number, err := parse_node_id(doc.root.id)
+	if err != "" || root_number != 0 {
+		return fmt.aprintf("%s: the root id %q must be <file id>-0", ERR_INVALID, doc.root.id)
+	}
+
+	if doc.root.w.mode != .Fixed || doc.root.h.mode != .Fixed {
+		return fmt.aprintf("%s: the frame needs a fixed width and height", ERR_INVALID)
+	}
+
+	Walk_State :: struct {
 		file_id: i64,
 		next_id: int,
 		seen:    map[string]bool,
 		problem: string,
 	}
-	ctx := Ctx {
+	state := Walk_State {
 		file_id = file_id,
-		next_id = d.next_id,
+		next_id = doc.next_id,
 		seen    = make(map[string]bool, allocator = runtime.heap_allocator()),
 	}
-	defer delete(ctx.seen)
+	defer delete(state.seen)
 
-	walk(d.root, &ctx, proc(node: Node, depth: int, data: rawptr) -> bool {
-		c := (^Ctx)(data)
-		if c.problem != "" do return false
-		c.problem = validate_node(node, depth, c.file_id, c.next_id, &c.seen)
-		return c.problem == ""
+	walk(doc.root, &state, proc(node: Node, depth: int, data: rawptr) -> bool {
+		state := (^Walk_State)(data)
+		if state.problem != "" {
+			return false
+		}
+
+		state.problem = validate_node(node, depth, state.file_id, state.next_id, &state.seen)
+		return state.problem == ""
 	})
-	if ctx.problem != "" do return ctx.problem
+	if state.problem != "" {
+		return state.problem
+	}
 
-	if len(ctx.seen) > MAX_NODES {
-		return err_limit(
+	if len(state.seen) > MAX_NODES {
+		return limit_error(
 			"the frame would have %d nodes, over the limit of %d; split it into more frames",
-			len(ctx.seen),
+			len(state.seen),
 			MAX_NODES,
 		)
 	}
@@ -97,71 +110,97 @@ validate :: proc(d: Document) -> string {
 }
 
 validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: ^map[string]bool) -> string {
-	b := base_of(node)
-	node_file, n, err := parse_node_id(b.id)
-	if err != "" do return fmt.aprintf("%s: %s", ERR_INVALID, err)
+	base := base_of(node)
+	node_file, node_number, err := parse_node_id(base.id)
+	if err != "" {
+		return fmt.aprintf("%s: %s", ERR_INVALID, err)
+	}
 
-	if node_file != file_id || n >= next_id {
+	if node_file != file_id || node_number >= next_id {
 		return fmt.aprintf(
 			"%s: node id %s does not belong to frame %d with nextId %d",
 			ERR_INVALID,
-			b.id,
+			base.id,
 			file_id,
 			next_id,
 		)
 	}
 
-	if seen[b.id] do return fmt.aprintf("%s: node id %s is used twice", ERR_INVALID, b.id)
-	seen[b.id] = true
-	if depth > MAX_DEPTH do return err_limit("nodes would nest %d levels deep, over the limit of %d; flatten the structure", depth, MAX_DEPTH)
+	if seen[base.id] {
+		return fmt.aprintf("%s: node id %s is used twice", ERR_INVALID, base.id)
+	}
+	seen[base.id] = true
 
-	#partial switch v in node {
+	if depth > MAX_DEPTH {
+		return limit_error(
+			"nodes would nest %d levels deep, over the limit of %d; flatten the structure",
+			depth,
+			MAX_DEPTH,
+		)
+	}
+
+	#partial switch layer in node {
 	case ^Text:
-		if size := len(plain_text(v)); size > MAX_TEXT_BYTES {
-			return err_limit(
+		if size := len(plain_text(layer)); size > MAX_TEXT_BYTES {
+			return limit_error(
 				"text node %s would hold %d bytes of text, over the limit of %d",
-				b.id,
+				base.id,
 				size,
 				MAX_TEXT_BYTES,
 			)
 		}
-		if len(v.spans) > MAX_SPANS {
-			return err_limit("text node %s would have %d spans, over the limit of %d", b.id, len(v.spans), MAX_SPANS)
+
+		if len(layer.spans) > MAX_SPANS {
+			return limit_error(
+				"text node %s would have %d spans, over the limit of %d",
+				base.id,
+				len(layer.spans),
+				MAX_SPANS,
+			)
 		}
 
 	case ^SVG:
-		if len(v.markup) > MAX_SVG_BYTES {
-			return err_limit(
+		if len(layer.markup) > MAX_SVG_BYTES {
+			return limit_error(
 				"svg %s is %d KiB, over the limit of %d KiB; simplify its paths",
-				b.id,
-				len(v.markup) >> 10,
+				base.id,
+				len(layer.markup) >> 10,
 				MAX_SVG_BYTES >> 10,
 			)
 		}
 
 	case ^Instance:
-		if err := validate_instance(v, file_id); err != "" do return err
+		if instance_err := validate_instance(layer, file_id); instance_err != "" {
+			return instance_err
+		}
 	}
 
-	if b.prop != "" && !valid_name(b.prop) {
+	if base.prop != "" && !valid_name(base.prop) {
 		return fmt.aprintf(
 			"%s: node %s has prop %q; props are names like label or showIcon",
 			ERR_INVALID,
-			b.id,
-			b.prop,
+			base.id,
+			base.prop,
 		)
 	}
 
 	return ""
 }
 
-plain_text :: proc(t: ^Text) -> string {
-	if len(t.spans) == 0 do return t.text
-	b := strings.builder_make()
-	for span in t.spans do strings.write_string(&b, span.text)
-	return strings.to_string(b)
+plain_text :: proc(text: ^Text) -> string {
+	if len(text.spans) == 0 {
+		return text.text
+	}
+
+	builder := strings.builder_make()
+	for span in text.spans {
+		strings.write_string(&builder, span.text)
+	}
+
+	return strings.to_string(builder)
 }
 
-err_limit :: proc(format: string, args: ..any) -> string {
-	return strings.concatenate({ERR_LIMIT, ": ", fmt.aprintf(format, ..args)})
+limit_error :: proc(format: string, args: ..any) -> string {
+	message := fmt.aprintf(format, ..args)
+	return strings.concatenate({ERR_LIMIT, ": ", message})
 }

@@ -16,68 +16,94 @@ Tunes :: struct {
 }
 
 @(private = "file")
-fallback: Tunes
+fallback_tunes: Tunes
 
-current: ^Tunes = &fallback
+current_tunes: ^Tunes = &fallback_tunes
 
-use_tunes :: proc(t: ^Tunes) {
-	current = t if t != nil else &fallback
+use_tunes :: proc(tunes: ^Tunes) {
+	current_tunes = &fallback_tunes
+	if tunes != nil {
+		current_tunes = tunes
+	}
 }
 
 tune :: proc(name: string, default: f32) -> f32 {
-	t := current
-	if name not_in t.seen {
+	tunes := current_tunes
+	if name not_in tunes.seen {
 		key := strings.clone(name)
-		t.seen[key] = len(t.order)
-		append(&t.order, Knob{key, default})
+		tunes.seen[key] = len(tunes.order)
+		append(&tunes.order, Knob{key, default})
 	}
-	if v, ok := t.values[name]; ok do return v
-	return default
+
+	value := tunes.values[name] or_else default
+
+	return value
 }
 
-tune_value :: proc(t: ^Tunes, name: string) -> (value: f32, set: bool) {
-	if v, ok := t.values[name]; ok do return v, true
-	if i, ok := t.seen[name]; ok do return t.order[i].default, false
+tune_value :: proc(tunes: ^Tunes, name: string) -> (value: f32, set: bool) {
+	if stored, ok := tunes.values[name]; ok {
+		return stored, true
+	}
+	if knob_index, ok := tunes.seen[name]; ok {
+		return tunes.order[knob_index].default, false
+	}
+
 	return 0, false
 }
 
-tune_set :: proc(t: ^Tunes, name: string, value: f32) {
-	if name in t.values {
-		t.values[name] = value
+tune_set :: proc(tunes: ^Tunes, name: string, value: f32) {
+	if name in tunes.values {
+		tunes.values[name] = value
 	} else {
-		t.values[strings.clone(name)] = value
+		tunes.values[strings.clone(name)] = value
 	}
 }
 
-tune_parse :: proc(t: ^Tunes, text: string) {
-	for k in t.values do delete(k)
-	clear(&t.values)
-	rest := text
+tune_parse :: proc(tunes: ^Tunes, source: string) {
+	for key in tunes.values {
+		delete(key)
+	}
+	clear(&tunes.values)
+
+	rest := source
 	for line in strings.split_lines_iterator(&rest) {
-		l := line
-		if i := strings.index_byte(l, '#'); i >= 0 do l = l[:i]
-		l = strings.trim_space(l)
-		i := strings.index_any(l, "= \t")
-		if i <= 0 do continue
-		value, ok := strconv.parse_f32(strings.trim_left(l[i:], "= \t"))
-		if !ok do continue
-		tune_set(t, l[:i], value)
+		setting := line
+		if comment_start := strings.index_byte(setting, '#'); comment_start >= 0 {
+			setting = setting[:comment_start]
+		}
+		setting = strings.trim_space(setting)
+
+		name_end := strings.index_any(setting, "= \t")
+		if name_end <= 0 {
+			continue
+		}
+
+		value_text := strings.trim_left(setting[name_end:], "= \t")
+		value := strconv.parse_f32(value_text) or_continue
+
+		tune_set(tunes, setting[:name_end], value)
 	}
 }
 
-tune_missing :: proc(t: ^Tunes, allocator := context.temp_allocator) -> string {
-	b := strings.builder_make(allocator)
-	for k in t.order {
-		if k.name in t.values do continue
-		fmt.sbprintf(&b, "%-20s = %s\n", k.name, number(k.default))
+tune_missing :: proc(tunes: ^Tunes, allocator := context.temp_allocator) -> string {
+	builder := strings.builder_make(allocator)
+	for knob in tunes.order {
+		if knob.name in tunes.values {
+			continue
+		}
+		fmt.sbprintf(&builder, "%-20s = %s\n", knob.name, number(knob.default))
 	}
-	return strings.to_string(b)
+
+	return strings.to_string(builder)
 }
 
 number :: proc(x: f32, allocator := context.temp_allocator) -> string {
-	s := fmt.aprintf("%.3f", x, allocator = allocator)
-	s = strings.trim_right(s, "0")
-	s = strings.trim_right(s, ".")
-	if s == "-0" || s == "" do return "0"
-	return s
+	formatted := fmt.aprintf("%.3f", x, allocator = allocator)
+	formatted = strings.trim_right(formatted, "0")
+	formatted = strings.trim_right(formatted, ".")
+	if formatted == "-0" || formatted == "" {
+		return "0"
+	}
+
+	return formatted
 }

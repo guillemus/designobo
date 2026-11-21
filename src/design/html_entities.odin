@@ -2,8 +2,8 @@
 package design
 
 Html_Entity :: struct {
-	name: string,
-	a, b: rune,
+	name:          string,
+	first, second: rune,
 }
 
 // HTML_ENTITIES is sorted by name, for a binary search.

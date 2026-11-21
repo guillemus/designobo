@@ -1,10 +1,10 @@
 package motion
 
-import r "../render"
+import "../render"
 import "../theme"
 import "core:math"
 
-Color :: r.Color
+Color :: render.Color
 
 Rect :: struct {
 	x, y, w, h: f32,
@@ -23,14 +23,14 @@ Weight :: enum i32 {
 }
 
 View :: struct {
-	x, y:  f32,
-	scale: f32,
-	dpr:   f32,
-	w, h:  f32,
-	clip:  [4]f32,
-	round: f32,
-	cam:   [3]f32,
-	alpha: f32,
+	x, y:        f32,
+	scale:       f32,
+	pixel_ratio: f32,
+	w, h:        f32,
+	clip:        [4]f32,
+	round:       f32,
+	camera:      [3]f32,
+	alpha:       f32,
 }
 
 Saved_Clip :: struct {
@@ -39,118 +39,156 @@ Saved_Clip :: struct {
 }
 
 view: View
-cams: [dynamic][3]f32
-alphas: [dynamic]f32
-clips: [dynamic]Saved_Clip
+camera_stack: [dynamic][3]f32
+alpha_stack: [dynamic]f32
+clip_stack: [dynamic]Saved_Clip
 waiting: bool
 
-set_view :: proc(x, y, scale, dpr, w, h: f32) {
+set_view :: proc(x, y, scale, pixel_ratio, w, h: f32) {
 	view = {
-		x     = x,
-		y     = y,
-		scale = scale,
-		dpr   = dpr,
-		w     = w,
-		h     = h,
-		cam   = {0, 0, 1},
-		alpha = 1,
-		clip  = {x * dpr, y * dpr, w * scale * dpr, h * scale * dpr},
+		x           = x,
+		y           = y,
+		scale       = scale,
+		pixel_ratio = pixel_ratio,
+		w           = w,
+		h           = h,
+		camera      = {0, 0, 1},
+		alpha       = 1,
+		clip        = {x * pixel_ratio, y * pixel_ratio, w * scale * pixel_ratio, h * scale * pixel_ratio},
 	}
-	clear(&cams)
-	clear(&alphas)
-	clear(&clips)
+	clear(&camera_stack)
+	clear(&alpha_stack)
+	clear(&clip_stack)
 }
 
 push_camera :: proc(cx, cy, zoom: f32) {
-	append(&cams, view.cam)
-	c := view.cam
-	view.cam = {c.x + cx * (1 - zoom) * c.z, c.y + cy * (1 - zoom) * c.z, c.z * zoom}
+	append(&camera_stack, view.camera)
+
+	camera := view.camera
+	zoomed_x := camera.x + cx * (1 - zoom) * camera.z
+	zoomed_y := camera.y + cy * (1 - zoom) * camera.z
+	view.camera = {zoomed_x, zoomed_y, camera.z * zoom}
 }
 
 push_offset :: proc(dx, dy: f32) {
-	append(&cams, view.cam)
-	c := view.cam
-	view.cam = {c.x + dx * c.z, c.y + dy * c.z, c.z}
+	append(&camera_stack, view.camera)
+
+	camera := view.camera
+	view.camera = {camera.x + dx * camera.z, camera.y + dy * camera.z, camera.z}
 }
 
 pop_camera :: proc() {
-	if len(cams) > 0 do view.cam = pop(&cams)
-}
-
-push_alpha :: proc(a: f32) {
-	append(&alphas, view.alpha)
-	view.alpha *= clamp01(a)
-}
-
-pop_alpha :: proc() {
-	if len(alphas) > 0 do view.alpha = pop(&alphas)
-}
-
-push_clip :: proc(a: Rect, radius: f32 = 0) {
-	append(&clips, Saved_Clip{view.clip, view.round})
-	p, k := dev(a.x, a.y), unit()
-	c := view.clip
-	x0, y0 := max(p.x, c.x), max(p.y, c.y)
-	x1, y1 := min(p.x + a.w * k, c.x + c.z), min(p.y + a.h * k, c.y + c.w)
-	view.clip = {x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)}
-	view.round = radius * k
-}
-
-pop_clip :: proc() {
-	if len(clips) > 0 {
-		c := pop(&clips)
-		view.clip, view.round = c.clip, c.round
+	if len(camera_stack) > 0 {
+		view.camera = pop(&camera_stack)
 	}
 }
 
-dev :: proc(x, y: f32) -> [2]f32 {
-	c := view.cam
-	k := view.scale * view.dpr
-	return {view.x * view.dpr + (x * c.z + c.x) * k, view.y * view.dpr + (y * c.z + c.y) * k}
+push_alpha :: proc(alpha: f32) {
+	append(&alpha_stack, view.alpha)
+	view.alpha *= clamp01(alpha)
+}
+
+pop_alpha :: proc() {
+	if len(alpha_stack) > 0 {
+		view.alpha = pop(&alpha_stack)
+	}
+}
+
+push_clip :: proc(area: Rect, radius: f32 = 0) {
+	append(&clip_stack, Saved_Clip{view.clip, view.round})
+
+	top_left := device_point(area.x, area.y)
+	pixels_per_unit := unit()
+	outer := view.clip
+	left := max(top_left.x, outer.x)
+	top := max(top_left.y, outer.y)
+	right := min(top_left.x + area.w * pixels_per_unit, outer.x + outer.z)
+	bottom := min(top_left.y + area.h * pixels_per_unit, outer.y + outer.w)
+
+	view.clip = {left, top, max(right - left, 0), max(bottom - top, 0)}
+	view.round = radius * pixels_per_unit
+}
+
+pop_clip :: proc() {
+	if len(clip_stack) > 0 {
+		saved := pop(&clip_stack)
+		view.clip = saved.clip
+		view.round = saved.round
+	}
+}
+
+device_point :: proc(x, y: f32) -> [2]f32 {
+	camera := view.camera
+	device_scale := view.scale * view.pixel_ratio
+	device_x := view.x * view.pixel_ratio + (x * camera.z + camera.x) * device_scale
+	device_y := view.y * view.pixel_ratio + (y * camera.z + camera.y) * device_scale
+	return {device_x, device_y}
 }
 
 unit :: proc() -> f32 {
-	return view.cam.z * view.scale * view.dpr
+	return view.camera.z * view.scale * view.pixel_ratio
 }
 
 rgb :: proc(hex: u32, alpha: f32 = 1) -> Color {
 	return {u8(hex >> 16), u8(hex >> 8), u8(hex), u8(clamp01(alpha) * 255 + 0.5)}
 }
 
-fade :: proc(c: Color, alpha: f32) -> Color {
-	c := c
-	c.a = u8(f32(c.a) * clamp01(alpha) + 0.5)
-	return c
+fade :: proc(color: Color, alpha: f32) -> Color {
+	color := color
+	color.a = u8(f32(color.a) * clamp01(alpha) + 0.5)
+	return color
 }
 
-mix :: proc(a, b: Color, k: f32) -> Color {
-	k := clamp01(k)
-	if k == 0 do return a
-	if k == 1 do return b
-	la, lb := oklab(a), oklab(b)
-	c := la + (lb - la) * k
-	return from_oklab(c, lerp(f32(a.a), f32(b.a), k))
+color_mix :: proc(from, to: Color, amount: f32) -> Color {
+	amount := clamp01(amount)
+	if amount == 0 {
+		return from
+	}
+	if amount == 1 {
+		return to
+	}
+
+	from_lab := oklab(from)
+	to_lab := oklab(to)
+	mixed_lab := from_lab + (to_lab - from_lab) * amount
+	mixed_alpha := lerp(f32(from.a), f32(to.a), amount)
+	return from_oklab(mixed_lab, mixed_alpha)
 }
 
 @(private = "file")
-linear :: proc(c: u8) -> f32 {
-	x := f32(c) / 255
-	return x <= 0.04045 ? x / 12.92 : math.pow((x + 0.055) / 1.055, 2.4)
+linear :: proc(channel: u8) -> f32 {
+	x := f32(channel) / 255
+	if x <= 0.04045 {
+		return x / 12.92
+	}
+
+	return math.pow((x + 0.055) / 1.055, 2.4)
 }
 
 @(private = "file")
 gamma :: proc(x: f32) -> u8 {
 	x := clamp01(x)
-	y := x <= 0.0031308 ? x * 12.92 : 1.055 * math.pow(x, 1 / 2.4) - 0.055
-	return u8(clamp01(y) * 255 + 0.5)
+
+	encoded: f32
+	if x <= 0.0031308 {
+		encoded = x * 12.92
+	} else {
+		encoded = 1.055 * math.pow(x, 1 / 2.4) - 0.055
+	}
+
+	return u8(clamp01(encoded) * 255 + 0.5)
 }
 
 @(private = "file")
-oklab :: proc(c: Color) -> [3]f32 {
-	r, g, b := linear(c.r), linear(c.g), linear(c.b)
+oklab :: proc(color: Color) -> [3]f32 {
+	r := linear(color.r)
+	g := linear(color.g)
+	b := linear(color.b)
+
 	l := math.pow(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 1.0 / 3)
 	m := math.pow(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 1.0 / 3)
 	s := math.pow(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b, 1.0 / 3)
+
 	return {
 		0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
 		1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
@@ -159,11 +197,15 @@ oklab :: proc(c: Color) -> [3]f32 {
 }
 
 @(private = "file")
-from_oklab :: proc(c: [3]f32, alpha: f32) -> Color {
-	l := c.x + 0.3963377774 * c.y + 0.2158037573 * c.z
-	m := c.x - 0.1055613458 * c.y - 0.0638541728 * c.z
-	s := c.x - 0.0894841775 * c.y - 1.2914855480 * c.z
-	l, m, s = l * l * l, m * m * m, s * s * s
+from_oklab :: proc(lab: [3]f32, alpha: f32) -> Color {
+	l := lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z
+	m := lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z
+	s := lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z
+
+	l = l * l * l
+	m = m * m * m
+	s = s * s * s
+
 	return {
 		gamma(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
 		gamma(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
@@ -172,22 +214,24 @@ from_oklab :: proc(c: [3]f32, alpha: f32) -> Color {
 	}
 }
 
-rrect :: proc(a: Rect, radius: f32, color: Color) {
+rrect :: proc(area: Rect, radius: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 do return
-	p, k := dev(a.x, a.y), unit()
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {p.x, p.y, a.w * k, a.h * k},
-			radii = radius * k,
-			clip = view.clip,
-			clip_radii = view.round,
-			color0 = color,
-			params = {1, 0, 0, 1},
-			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.Solid), 0, 0},
-		},
-	)
+	if color.a == 0 {
+		return
+	}
+
+	top_left := device_point(area.x, area.y)
+	pixels_per_unit := unit()
+	instance := render.Instance {
+		rect       = {top_left.x, top_left.y, area.w * pixels_per_unit, area.h * pixels_per_unit},
+		radii      = radius * pixels_per_unit,
+		clip       = view.clip,
+		clip_radii = view.round,
+		color0     = color,
+		params     = {1, 0, 0, 1},
+		meta       = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.Solid), 0, 0},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
 circle :: proc(cx, cy, radius: f32, color: Color) {
@@ -195,166 +239,233 @@ circle :: proc(cx, cy, radius: f32, color: Color) {
 }
 
 pen_line :: proc(points: [][2]f32, width: f32, color: Color) {
-	if len(points) == 0 do return
+	if len(points) == 0 {
+		return
+	}
+
 	radius := width / 2
 	last := points[len(points) - 1]
 	for i in 0 ..< len(points) - 1 {
-		a, b := points[i], points[i + 1]
-		length := pen_length(b - a)
-		if length == 0 do continue
-		ta := pen_tangent(b - points[max(i - 1, 0)], length)
-		tb := pen_tangent(points[min(i + 2, len(points) - 1)] - a, length)
+		from := points[i]
+		to := points[i + 1]
+		length := pen_length(to - from)
+		if length == 0 {
+			continue
+		}
+
+		before := points[max(i - 1, 0)]
+		after := points[min(i + 2, len(points) - 1)]
+		from_tangent := pen_tangent(to - before, length)
+		to_tangent := pen_tangent(after - from, length)
+
 		steps := max(int(math.ceil(length / (radius * 0.4))), 1)
-		for s in 0 ..< steps {
-			t := f32(s) / f32(steps)
-			t2, t3 := t * t, t * t * t
-			p := a * (2 * t3 - 3 * t2 + 1) + ta * (t3 - 2 * t2 + t) + b * (3 * t2 - 2 * t3) + tb * (t3 - t2)
-			circle(p.x, p.y, radius, color)
+		for step in 0 ..< steps {
+			t := f32(step) / f32(steps)
+			t2 := t * t
+			t3 := t * t * t
+			point :=
+				from * (2 * t3 - 3 * t2 + 1) +
+				from_tangent * (t3 - 2 * t2 + t) +
+				to * (3 * t2 - 2 * t3) +
+				to_tangent * (t3 - t2)
+			circle(point.x, point.y, radius, color)
 		}
 	}
+
 	circle(last.x, last.y, radius, color)
 }
 
 @(private = "file")
-pen_length :: proc(d: [2]f32) -> f32 {
-	return math.sqrt(d.x * d.x + d.y * d.y)
+pen_length :: proc(delta: [2]f32) -> f32 {
+	return math.sqrt(delta.x * delta.x + delta.y * delta.y)
 }
 
 @(private = "file")
-pen_tangent :: proc(d: [2]f32, length: f32) -> [2]f32 {
-	n := pen_length(d)
-	return n == 0 ? {} : d / n * length
+pen_tangent :: proc(direction: [2]f32, length: f32) -> [2]f32 {
+	direction_length := pen_length(direction)
+	if direction_length == 0 {
+		return {}
+	}
+
+	return direction / direction_length * length
 }
 
-stroke :: proc(a: Rect, radius, width: f32, color: Color) {
+stroke :: proc(area: Rect, radius, width: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 do return
-	p, k := dev(a.x, a.y), unit()
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {p.x, p.y, a.w * k, a.h * k},
-			radii = radius * k,
-			clip = view.clip,
-			clip_radii = view.round,
-			color1 = color,
-			params = {1, width * k, 0, 1},
-			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.None), 0, u8(r.Stroke_Align.Inside)},
-		},
-	)
+	if color.a == 0 {
+		return
+	}
+
+	top_left := device_point(area.x, area.y)
+	pixels_per_unit := unit()
+	instance := render.Instance {
+		rect       = {top_left.x, top_left.y, area.w * pixels_per_unit, area.h * pixels_per_unit},
+		radii      = radius * pixels_per_unit,
+		clip       = view.clip,
+		clip_radii = view.round,
+		color1     = color,
+		params     = {1, width * pixels_per_unit, 0, 1},
+		meta       = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, u8(render.Stroke_Align.Inside)},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
-shadow :: proc(a: Rect, radius: f32, offset: [2]f32, blur: f32, color: Color) {
+shadow :: proc(area: Rect, radius: f32, offset: [2]f32, blur: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 do return
-	p, k := dev(a.x, a.y), unit()
-	sigma := blur * 0.5 * k
-	box := [4]f32{p.x, p.y, a.w * k, a.h * k}
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {box.x + offset.x * k, box.y + offset.y * k, box.z, box.w},
-			radii = radius * k,
-			clip = view.clip,
-			clip_radii = view.round,
-			uv = box,
-			color0 = color,
-			params = {3 * sigma + 1, 0, sigma, 1},
-			meta = {u8(r.Instance_Kind.Shadow), 0, 1, 0},
-		},
-	)
+	if color.a == 0 {
+		return
+	}
+
+	top_left := device_point(area.x, area.y)
+	pixels_per_unit := unit()
+	sigma := blur * 0.5 * pixels_per_unit
+	box := [4]f32{top_left.x, top_left.y, area.w * pixels_per_unit, area.h * pixels_per_unit}
+	shifted_x := box.x + offset.x * pixels_per_unit
+	shifted_y := box.y + offset.y * pixels_per_unit
+
+	instance := render.Instance {
+		rect       = {shifted_x, shifted_y, box.z, box.w},
+		radii      = radius * pixels_per_unit,
+		clip       = view.clip,
+		clip_radii = view.round,
+		uv         = box,
+		color0     = color,
+		params     = {3 * sigma + 1, 0, sigma, 1},
+		meta       = {u8(render.Instance_Kind.Shadow), 0, 1, 0},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
 glow :: proc(cx, cy, w, h, blur: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 do return
-	p, k := dev(cx - w / 2, cy - h / 2), unit()
-	sigma := blur * 0.5 * k
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {p.x, p.y, w * k, h * k},
-			radii = min(w, h) * 0.5 * k,
-			clip = view.clip,
-			clip_radii = view.round,
-			uv = {-1e6, -1e6, 0, 0},
-			color0 = color,
-			params = {3 * sigma + 1, 0, sigma, 1},
-			meta = {u8(r.Instance_Kind.Shadow), 0, 1, 0},
-		},
-	)
+	if color.a == 0 {
+		return
+	}
+
+	top_left := device_point(cx - w / 2, cy - h / 2)
+	pixels_per_unit := unit()
+	sigma := blur * 0.5 * pixels_per_unit
+	instance := render.Instance {
+		rect       = {top_left.x, top_left.y, w * pixels_per_unit, h * pixels_per_unit},
+		radii      = min(w, h) * 0.5 * pixels_per_unit,
+		clip       = view.clip,
+		clip_radii = view.round,
+		uv         = {-1e6, -1e6, 0, 0},
+		color0     = color,
+		params     = {3 * sigma + 1, 0, sigma, 1},
+		meta       = {u8(render.Instance_Kind.Shadow), 0, 1, 0},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
-gradient :: proc(a: Rect, radius, angle: f32, from, to: Color, alpha: f32 = 1) {
+gradient :: proc(area: Rect, radius, angle: f32, from, to: Color, alpha: f32 = 1) {
 	opacity := clamp01(alpha) * view.alpha
-	if opacity <= 0 do return
-	p, k := dev(a.x, a.y), unit()
-	g := r.Gradient {
+	if opacity <= 0 {
+		return
+	}
+
+	top_left := device_point(area.x, area.y)
+	pixels_per_unit := unit()
+	width := area.w * pixels_per_unit
+	height := area.h * pixels_per_unit
+
+	ramp := render.Gradient {
 		angle = angle,
 		count = 2,
 	}
-	g.stops[0] = {0, from}
-	g.stops[1] = {1, to}
-	r.batch_push(
-		&r.st.batch,
-		r.Instance {
-			rect = {p.x, p.y, a.w * k, a.h * k},
-			radii = radius * k,
-			clip = view.clip,
-			clip_radii = view.round,
-			uv = r.gradient_line(angle, a.w * k, a.h * k),
-			params = {1, 0, 0, opacity},
-			meta = {u8(r.Instance_Kind.Rect), u8(r.Instance_Fill.Gradient), 0, 0},
-			extra = {r.ramp_row(&r.st.ramps, &g), 0},
-		},
-	)
+	ramp.stops[0] = {0, from}
+	ramp.stops[1] = {1, to}
+
+	instance := render.Instance {
+		rect       = {top_left.x, top_left.y, width, height},
+		radii      = radius * pixels_per_unit,
+		clip       = view.clip,
+		clip_radii = view.round,
+		uv         = render.gradient_line(angle, width, height),
+		params     = {1, 0, 0, opacity},
+		meta       = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.Gradient), 0, 0},
+		extra      = {render.ramp_row(&render.state.ramps, &ramp), 0},
+	}
+	render.batch_push(&render.state.batch, instance)
 }
 
 font :: proc(family: Family, weight: Weight) -> int {
-	return r.font_intern(family == .Display ? theme.FONT : "Inter", i32(weight), false)
+	font_name := "Inter"
+	if family == .Display {
+		font_name = theme.FONT
+	}
+
+	return render.font_intern(font_name, i32(weight), false)
 }
 
-measure :: proc(s: string, size: f32, family := Family.Display, weight := Weight.Regular) -> f32 {
-	if s == "" do return 0
-	w: f32
-	for g in r.shaped_glyphs(r.shape_plain(font(family, weight), s)) do w += g.adv * size
-	return w
+measure :: proc(content: string, size: f32, family := Family.Display, weight := Weight.Regular) -> f32 {
+	if content == "" {
+		return 0
+	}
+
+	shaped := render.shape_plain(font(family, weight), content)
+	width: f32
+	for glyph in render.shaped_glyphs(shaped) {
+		width += glyph.advance * size
+	}
+
+	return width
 }
 
 text :: proc(
 	x, y: f32,
-	s: string,
+	content: string,
 	size: f32,
 	color: Color,
 	family := Family.Display,
 	weight := Weight.Regular,
 ) -> f32 {
-	if s == "" do return 0
-	f := font(family, weight)
-	color := fade(color, view.alpha)
-	if color.a == 0 do return measure(s, size, family, weight)
-	if !r.font_drawable(f) {
-		waiting = true
-		return measure(s, size, family, weight)
+	if content == "" {
+		return 0
 	}
-	k := unit()
-	px := size * k
-	cur := r.Clip_Frame {
+
+	font_id := font(family, weight)
+	color := fade(color, view.alpha)
+	if color.a == 0 {
+		return measure(content, size, family, weight)
+	}
+	if !render.font_drawable(font_id) {
+		waiting = true
+		return measure(content, size, family, weight)
+	}
+
+	pixels_per_unit := unit()
+	pixel_size := size * pixels_per_unit
+	clip_frame := render.Clip_Frame {
 		clip    = view.clip,
 		radii   = view.round,
 		opacity = 1,
 	}
-	p := dev(x, y)
-	pen := p.x
-	for g in r.shaped_glyphs(r.shape_plain(f, s)) {
-		if .Hidden not_in g.flags && .Space not_in g.flags {
-			r.push_glyph(int(g.font), g.id, px, pen + g.ox * px, p.y - g.oy * px, color, &cur, 1)
+	origin := device_point(x, y)
+	pen_x := origin.x
+
+	shaped := render.shape_plain(font_id, content)
+	for glyph in render.shaped_glyphs(shaped) {
+		glyph_shows := .Hidden not_in glyph.flags && .Space not_in glyph.flags
+		if glyph_shows {
+			glyph_x := pen_x + glyph.offset_x * pixel_size
+			glyph_y := origin.y - glyph.offset_y * pixel_size
+			render.push_glyph(int(glyph.font), glyph.id, pixel_size, glyph_x, glyph_y, color, &clip_frame, 1)
 		}
-		pen += g.adv * px
+		pen_x += glyph.advance * pixel_size
 	}
-	return (pen - p.x) / k
+
+	return (pen_x - origin.x) / pixels_per_unit
 }
 
-text_mid :: proc(cx, y: f32, s: string, size: f32, color: Color, family := Family.Display, weight := Weight.Regular) {
-	text(cx - measure(s, size, family, weight) / 2, y, s, size, color, family, weight)
+text_mid :: proc(
+	cx, y: f32,
+	content: string,
+	size: f32,
+	color: Color,
+	family := Family.Display,
+	weight := Weight.Regular,
+) {
+	width := measure(content, size, family, weight)
+	text(cx - width / 2, y, content, size, color, family, weight)
 }

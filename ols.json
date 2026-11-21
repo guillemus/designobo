@@ -1,6 +1,6 @@
 {
 	"$schema": "https://raw.githubusercontent.com/DanielGavin/ols/master/misc/ols.schema.json",
-	"checker_args": "-vet-unused -vet-using-stmt -strict-style",
+	"checker_args": "-vet-unused -vet-using-stmt",
 	"profile": "default",
 	"profiles": [
 		{ "name": "default", "checker_path": ["src", "tests/css"] }

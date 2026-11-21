@@ -6,29 +6,29 @@ import "core:sync"
 import sdl "vendor:sdl3"
 
 Zone_Event :: struct {
-	name:  string,
-	start: u64,
-	dur:   u64,
+	name:     string,
+	start:    u64,
+	duration: u64,
 }
 
 Zone_Track :: struct {
-	mu:     sync.Mutex,
-	tid:    u64,
-	name:   string,
-	events: [dynamic]Zone_Event,
+	mutex:     sync.Mutex,
+	thread_id: u64,
+	name:      string,
+	events:    [dynamic]Zone_Event,
 }
 
 Zones :: struct {
-	tid:    u64,
-	name:   string,
-	events: []Zone_Event,
+	thread_id: u64,
+	name:      string,
+	events:    []Zone_Event,
 }
 
 @(private = "file")
 state: struct {
-	on:     bool,
-	mu:     sync.Mutex,
-	tracks: [dynamic]^Zone_Track,
+	enabled: bool,
+	mu:      sync.Mutex,
+	tracks:  [dynamic]^Zone_Track,
 }
 
 @(thread_local, private = "file")
@@ -43,44 +43,68 @@ thread_label :: proc(name: string) {
 }
 
 on :: #force_inline proc "contextless" () -> bool {
-	return intrinsics.atomic_load_explicit(&state.on, .Relaxed)
+	return intrinsics.atomic_load_explicit(&state.enabled, .Relaxed)
 }
 
 @(thread_local, private = "file")
-zstack: [64]u64
+zone_stack: [64]u64
 
 @(thread_local, private = "file")
-zdepth: int
+zone_depth: int
 
 @(deferred_in = zone_end)
 zone :: proc(name: string) {
-	if zdepth < len(zstack) do zstack[zdepth] = on() ? u64(sdl.GetTicksNS()) : 0
-	zdepth += 1
+	if zone_depth < len(zone_stack) {
+		start_ns: u64 = 0
+		if on() {
+			start_ns = u64(sdl.GetTicksNS())
+		}
+		zone_stack[zone_depth] = start_ns
+	}
+
+	zone_depth += 1
 }
 
 zone_end :: proc(name: string) {
-	zdepth -= 1
-	if zdepth < 0 || zdepth >= len(zstack) do return
-	if t0 := zstack[zdepth]; t0 != 0 do zone_add(name, t0, u64(sdl.GetTicksNS()))
+	zone_depth -= 1
+	if zone_depth < 0 || zone_depth >= len(zone_stack) {
+		return
+	}
+
+	if start_ns := zone_stack[zone_depth]; start_ns != 0 {
+		end_ns := u64(sdl.GetTicksNS())
+		zone_add(name, start_ns, end_ns)
+	}
 }
 
-zone_add :: proc(name: string, t0, t1: u64) {
-	if !on() do return
-	t := my_track
-	if t == nil {
-		heap := runtime.heap_allocator()
-		t = new(Zone_Track, heap)
-		t.tid = thread_id()
-		t.name = my_name
-		t.events = make([dynamic]Zone_Event, 0, 4096, heap)
-		sync.mutex_lock(&state.mu)
-		append(&state.tracks, t)
-		sync.mutex_unlock(&state.mu)
-		my_track = t
+zone_add :: proc(name: string, start_ns, end_ns: u64) {
+	if !on() {
+		return
 	}
-	sync.mutex_lock(&t.mu)
-	append(&t.events, Zone_Event{name, t0, t1 - t0})
-	sync.mutex_unlock(&t.mu)
+
+	track := my_track
+	if track == nil {
+		heap := runtime.heap_allocator()
+		track = new(Zone_Track, heap)
+		track.thread_id = thread_id()
+		track.name = my_name
+		track.events = make([dynamic]Zone_Event, 0, 4096, heap)
+
+		sync.mutex_lock(&state.mu)
+		append(&state.tracks, track)
+		sync.mutex_unlock(&state.mu)
+
+		my_track = track
+	}
+
+	event := Zone_Event {
+		name     = name,
+		start    = start_ns,
+		duration = end_ns - start_ns,
+	}
+	sync.mutex_lock(&track.mutex)
+	append(&track.events, event)
+	sync.mutex_unlock(&track.mutex)
 }
 
 thread_id :: proc() -> u64 {
@@ -89,30 +113,43 @@ thread_id :: proc() -> u64 {
 
 start :: proc() {
 	sync.mutex_lock(&state.mu)
-	if state.tracks.allocator.procedure == nil do state.tracks.allocator = runtime.heap_allocator()
-	for t in state.tracks {
-		sync.mutex_lock(&t.mu)
-		clear(&t.events)
-		sync.mutex_unlock(&t.mu)
+	if state.tracks.allocator.procedure == nil {
+		state.tracks.allocator = runtime.heap_allocator()
+	}
+
+	for track in state.tracks {
+		sync.mutex_lock(&track.mutex)
+		clear(&track.events)
+		sync.mutex_unlock(&track.mutex)
 	}
 	sync.mutex_unlock(&state.mu)
-	intrinsics.atomic_store(&state.on, true)
+
+	intrinsics.atomic_store(&state.enabled, true)
 }
 
 stop :: proc() {
-	intrinsics.atomic_store(&state.on, false)
+	intrinsics.atomic_store(&state.enabled, false)
 }
 
 take :: proc(allocator := context.allocator) -> []Zones {
 	sync.mutex_lock(&state.mu)
 	defer sync.mutex_unlock(&state.mu)
-	out := make([]Zones, len(state.tracks), allocator)
-	for t, i in state.tracks {
-		sync.mutex_lock(&t.mu)
-		out[i] = {t.tid, t.name, make([]Zone_Event, len(t.events), allocator)}
-		copy(out[i].events, t.events[:])
-		clear(&t.events)
-		sync.mutex_unlock(&t.mu)
+
+	taken := make([]Zones, len(state.tracks), allocator)
+	for track, i in state.tracks {
+		sync.mutex_lock(&track.mutex)
+
+		events := make([]Zone_Event, len(track.events), allocator)
+		copy(events, track.events[:])
+		taken[i] = Zones {
+			thread_id = track.thread_id,
+			name      = track.name,
+			events    = events,
+		}
+		clear(&track.events)
+
+		sync.mutex_unlock(&track.mutex)
 	}
-	return out
+
+	return taken
 }

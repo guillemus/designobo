@@ -59,36 +59,60 @@ Snap_Edge :: enum u32 {
 }
 Snap_Edges :: bit_set[Snap_Edge;u32]
 
+// Nodes this faint are skipped by picking, the layers panel and the marquee.
+@(private = "file")
+VISIBLE_OPACITY :: 0.002
+
+// World units within which two edges count as lined up.
+@(private = "file")
+SAME_POSITION :: 0.01
+
+// Measured gaps narrower than this (world units) draw nothing.
+@(private = "file")
+MIN_MEASURED_GAP :: 0.05
+
 editor_init :: proc() {
-	st.ed.guides = make([dynamic][4]f64, 0, 16, st.alloc)
-	st.ed.out = make([dynamic]u8, 0, 1024, st.alloc)
-	st.ed.stack = make([dynamic]u32, 0, 64, st.alloc)
+	state.editor.guides = make([dynamic][4]f64, 0, 16, state.allocator)
+	state.editor.out = make([dynamic]u8, 0, 1024, state.allocator)
+	state.editor.stack = make([dynamic]u32, 0, 64, state.allocator)
 	node_drag_init()
 }
 
 // Parent indices follow the pre-order tree; filled with each layout.
-link_parents :: proc(fr: ^Frame) {
-	stack := &st.ed.stack
+link_parents :: proc(frame: ^Frame) {
+	stack := &state.editor.stack
 	clear(stack)
 
-	for &n, i in fr.nodes {
-		for len(stack) > 0 && u32(i) >= fr.nodes[stack[len(stack) - 1]].end {
+	for &node, i in frame.nodes {
+		for len(stack) > 0 {
+			open_idx := stack[len(stack) - 1]
+			if u32(i) < frame.nodes[open_idx].end {
+				break
+			}
+
 			pop(stack)
 		}
 
-		n.parent = len(stack) > 0 ? stack[len(stack) - 1] : 0
-		if n.end > u32(i) + 1 {
+		parent: u32 = 0
+		if len(stack) > 0 {
+			parent = stack[len(stack) - 1]
+		}
+
+		node.parent = parent
+		if node.end > u32(i) + 1 {
 			append(stack, u32(i))
 		}
 	}
 }
 
 // A node's box in world units; a dragged one's where it is drawn under the pointer.
-node_span :: proc(fr: ^Frame, i: int) -> Span4 {
-	b := paint_box(&fr.nodes[i])
-	o := lift_offset(fr, i)
-	x, y := fr.x + f64(b.x + o.x), fr.y + f64(b.y + o.y)
-	return {x, y, x + f64(b.w), y + f64(b.h)}
+node_span :: proc(frame: ^Frame, node_idx: int) -> Span4 {
+	box := paint_box(&frame.nodes[node_idx])
+	offset := lift_offset(frame, node_idx)
+	x := frame.x + f64(box.x + offset.x)
+	y := frame.y + f64(box.y + offset.y)
+
+	return {x, y, x + f64(box.w), y + f64(box.h)}
 }
 
 id_span :: proc(id: string) -> (Span4, bool) {
@@ -96,7 +120,10 @@ id_span :: proc(id: string) -> (Span4, bool) {
 	if !ok {
 		return {}, false
 	}
-	return node_span(&st.frames[ref.frame], int(ref.node)), true
+
+	frame := &state.frames[ref.frame]
+
+	return node_span(frame, int(ref.node)), true
 }
 
 span_union :: proc(a, b: Span4) -> Span4 {
@@ -104,21 +131,22 @@ span_union :: proc(a, b: Span4) -> Span4 {
 }
 
 // World to device px.
-dev_x :: #force_inline proc(x: f64) -> f32 {
-	return f32((x - st.cam.x) * st.cam.zoom * f64(st.dpr))
+device_x :: #force_inline proc(x: f64) -> f32 {
+	return f32((x - state.camera.x) * state.camera.zoom * f64(state.pixel_ratio))
 }
-dev_y :: #force_inline proc(y: f64) -> f32 {
-	return f32((y - st.cam.y) * st.cam.zoom * f64(st.dpr))
+device_y :: #force_inline proc(y: f64) -> f32 {
+	return f32((y - state.camera.y) * state.camera.zoom * f64(state.pixel_ratio))
 }
-dev_rect :: proc(s: Span4) -> Rect {
-	x0, y0 := dev_x(s.x0), dev_y(s.y0)
-	return {x0, y0, dev_x(s.x1) - x0, dev_y(s.y1) - y0}
+device_rect :: proc(span: Span4) -> Rect {
+	x0 := device_x(span.x0)
+	y0 := device_y(span.y0)
+	return {x0, y0, device_x(span.x1) - x0, device_y(span.y1) - y0}
 }
 
-// Topmost painted node of the frame under (px, py) in frame units, -1 when outside it: the
+// Topmost painted node of the frame under (x, y) in frame units, -1 when outside it: the
 // last one in paint order.
-leaf_at :: proc(fr: ^Frame, px, py: f32) -> int {
-	if len(fr.nodes) == 0 || !rect_contains(fr.nodes[0].bounds, px, py) {
+leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
+	if len(frame.nodes) == 0 || !rect_contains(frame.nodes[0].bounds, x, y) {
 		return -1
 	}
 
@@ -126,27 +154,36 @@ leaf_at :: proc(fr: ^Frame, px, py: f32) -> int {
 	// Boxes under the point that paint after their negative z children (box_late) and where.
 	late := make([dynamic][2]int, 0, 4, context.temp_allocator)
 
-	for p := 0; p < len(fr.nodes); {
-		for len(late) > 0 && p >= late[len(late) - 1][1] {
-			hit = pop(&late)[0]
+	for paint_pos := 0; paint_pos < len(frame.nodes); {
+		for len(late) > 0 {
+			late_box := late[len(late) - 1]
+			if paint_pos < late_box[1] {
+				break
+			}
+
+			pop(&late)
+			hit = late_box[0]
 		}
 
-		i := paint_node(fr, p)
-		n := &fr.nodes[i]
-		inside := node_contains(n, px, py)
+		node_idx := paint_node(frame, paint_pos)
+		node := &frame.nodes[node_idx]
+		inside := node_contains(node, x, y)
 
-		if !rect_contains(n.bounds, px, py) || (n.clip && !inside) || n.opacity <= 0.002 {
-			p += int(n.end) - i
+		clipped_out := node.clip && !inside
+		invisible := node.opacity <= VISIBLE_OPACITY
+		if !rect_contains(node.bounds, x, y) || clipped_out || invisible {
+			paint_pos += int(node.end) - node_idx
 			continue
 		}
 
-		if inside && n.box_late {
-			append(&late, [2]int{i, box_late_at(fr, i, p)})
+		if inside && node.box_late {
+			late_at := box_late_at(frame, node_idx, paint_pos)
+			append(&late, [2]int{node_idx, late_at})
 		} else if inside {
-			hit = i
+			hit = node_idx
 		}
 
-		p += 1
+		paint_pos += 1
 	}
 
 	for len(late) > 0 {
@@ -158,137 +195,171 @@ leaf_at :: proc(fr: ^Frame, px, py: f32) -> int {
 
 // The selection is exactly one frame or layer: it shows resize handles.
 selected_one :: proc() -> (Node_Ref, bool) {
-	sel := string(st.selection[:])
-	if sel == "" || strings.contains_rune(sel, '\n') || .Readonly in st.options {
+	selection := string(state.selection[:])
+	several := strings.contains_rune(selection, '\n')
+	if selection == "" || several || .Readonly in state.options {
 		return {}, false
 	}
-	ref, ok := node_ref(sel)
+
+	ref, ok := node_ref(selection)
+
 	return ref, ok
 }
 
 // Handle centers in CSS px: nw, n, ne, e, se, s, sw, w. Only the corners draw; the edges are
 // invisible grab zones along the sides.
-handle_points :: proc(s: Span4) -> [8][2]f64 {
-	z := st.cam.zoom
-	x0, y0 := (s.x0 - st.cam.x) * z, (s.y0 - st.cam.y) * z
-	x1, y1 := (s.x1 - st.cam.x) * z, (s.y1 - st.cam.y) * z
-	mx, my := (x0 + x1) * 0.5, (y0 + y1) * 0.5
-	return {{x0, y0}, {mx, y0}, {x1, y0}, {x1, my}, {x1, y1}, {mx, y1}, {x0, y1}, {x0, my}}
+handle_points :: proc(span: Span4) -> [8][2]f64 {
+	zoom := state.camera.zoom
+	x0 := (span.x0 - state.camera.x) * zoom
+	y0 := (span.y0 - state.camera.y) * zoom
+	x1 := (span.x1 - state.camera.x) * zoom
+	y1 := (span.y1 - state.camera.y) * zoom
+	mid_x := (x0 + x1) * 0.5
+	mid_y := (y0 + y1) * 0.5
+
+	return {{x0, y0}, {mid_x, y0}, {x1, y0}, {x1, mid_y}, {x1, y1}, {mid_x, y1}, {x0, y1}, {x0, mid_y}}
 }
 
 // Edge zones are off on nodes too small on screen to tell them from the corners.
-handle_shown :: proc(s: Span4, h: int) -> bool {
-	if h % 2 == 0 {
+handle_shown :: proc(span: Span4, handle: int) -> bool {
+	if handle % 2 == 0 {
 		return true
 	}
 
-	z := st.cam.zoom
-	return (s.x1 - s.x0) * z >= 4 * HANDLE_PX && (s.y1 - s.y0) * z >= 4 * HANDLE_PX
+	zoom := state.camera.zoom
+	wide_enough := (span.x1 - span.x0) * zoom >= 4 * HANDLE_PX
+	tall_enough := (span.y1 - span.y0) * zoom >= 4 * HANDLE_PX
+
+	return wide_enough && tall_enough
 }
 
-// What a press at (sx, sy) CSS px grabs: a resize handle of the selected frame, a frame's
-// name label, or the node to select given the selected node `from`. A click outside the frame's
-// layers selects the frame itself, and inside them stays at the depth reached: the child, toward the
-// deepest node under the point, of the deepest container of `from` that holds that node. So it
-// picks siblings of `from` and of its containers, and keeps `from` for a point inside it.
-pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, handle: int, id: string) {
+// What a press at (screen_x, screen_y) CSS px grabs: a resize handle of the selected frame, a
+// frame's name label, or the node to select given the selected node `from`. A click outside the
+// frame's layers selects the frame itself, and inside them stays at the depth reached: the child,
+// toward the deepest node under the point, of the deepest container of `from` that holds that
+// node. So it picks siblings of `from` and of its containers, and keeps `from` for a point inside it.
+pick :: proc(screen_x, screen_y: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, handle: int, id: string) {
 	layout_dirty_frames()
-	if ref, ok := selected_one(); ok && .Descend not_in flags {
-		fr := &st.frames[ref.frame]
-		s := node_span(fr, int(ref.node))
-		pts := handle_points(s)
-		id := str_get(fr, fr.nodes[ref.node].id)
-		r := HANDLE_PX * 0.5 + HANDLE_SLOP
 
-		for h := 0; h < 8; h += 2 {
-			if abs(sx - pts[h].x) <= r && abs(sy - pts[h].y) <= r {
-				return .Handle, h, id
+	selected_ref, has_selected := selected_one()
+	if has_selected && .Descend not_in flags {
+		selected_frame := &state.frames[selected_ref.frame]
+		selected_span := node_span(selected_frame, int(selected_ref.node))
+		points := handle_points(selected_span)
+		selected_id := str_get(selected_frame, selected_frame.nodes[selected_ref.node].id)
+		grab_radius := HANDLE_PX * 0.5 + HANDLE_SLOP
+
+		for corner := 0; corner < 8; corner += 2 {
+			near_x := abs(screen_x - points[corner].x) <= grab_radius
+			near_y := abs(screen_y - points[corner].y) <= grab_radius
+			if near_x && near_y {
+				return .Handle, corner, selected_id
 			}
 		}
 
-		x0, y0, x1, y1 := pts[0].x, pts[0].y, pts[4].x, pts[4].y
-		if handle_shown(s, 1) {
-			between_y := sy > y0 && sy < y1
-			between_x := sx > x0 && sx < x1
+		x0 := points[0].x
+		y0 := points[0].y
+		x1 := points[4].x
+		y1 := points[4].y
+		if handle_shown(selected_span, 1) {
+			between_y := screen_y > y0 && screen_y < y1
+			between_x := screen_x > x0 && screen_x < x1
 
 			switch {
-			case between_x && abs(sy - y0) <= HANDLE_SLOP:
-				return .Handle, 1, id
-			case between_y && abs(sx - x1) <= HANDLE_SLOP:
-				return .Handle, 3, id
-			case between_x && abs(sy - y1) <= HANDLE_SLOP:
-				return .Handle, 5, id
-			case between_y && abs(sx - x0) <= HANDLE_SLOP:
-				return .Handle, 7, id
+			case between_x && abs(screen_y - y0) <= HANDLE_SLOP:
+				return .Handle, 1, selected_id
+			case between_y && abs(screen_x - x1) <= HANDLE_SLOP:
+				return .Handle, 3, selected_id
+			case between_x && abs(screen_y - y1) <= HANDLE_SLOP:
+				return .Handle, 5, selected_id
+			case between_y && abs(screen_x - x0) <= HANDLE_SLOP:
+				return .Handle, 7, selected_id
 			}
 		}
 	}
 
-	wx := st.cam.x + sx / st.cam.zoom
-	wy := st.cam.y + sy / st.cam.zoom
+	world_x := state.camera.x + screen_x / state.camera.zoom
+	world_y := state.camera.y + screen_y / state.camera.zoom
 	from_ref, has_from := node_ref(from)
-	#reverse for &fr, ai in st.frames {
-		if len(fr.nodes) == 0 {
+
+	#reverse for &frame, frame_idx in state.frames {
+		if len(frame.nodes) == 0 {
 			continue
 		}
 
 		if .Descend not_in flags {
-			if band, ok := label_box(ai);
-			   ok && wx >= band.x0 && wx <= band.x1 && wy >= band.y0 && wy < band.y1 && label_clear(ai, band) {
-				return .Label, -1, frame_id(&fr)
+			band, has_band := label_box(frame_idx)
+			in_band_x := world_x >= band.x0 && world_x <= band.x1
+			in_band_y := world_y >= band.y0 && world_y < band.y1
+			if has_band && in_band_x && in_band_y && label_clear(frame_idx, band) {
+				return .Label, -1, frame_id(&frame)
 			}
 		}
 
-		leaf := leaf_at(&fr, f32(wx - fr.x), f32(wy - fr.y))
+		leaf := leaf_at(&frame, f32(world_x - frame.x), f32(world_y - frame.y))
 		if leaf < 0 {
 			continue
 		}
 
-		inside :: proc(fr: ^Frame, outer, n: int) -> bool {
-			return outer < n && u32(n) < fr.nodes[outer].end
+		inside :: proc(frame: ^Frame, outer, node_idx: int) -> bool {
+			return outer < node_idx && u32(node_idx) < frame.nodes[outer].end
 		}
 
-		toward :: proc(fr: ^Frame, top, leaf: int) -> int {
-			at := leaf
-			for at > top && int(fr.nodes[at].parent) != top {
-				at = int(fr.nodes[at].parent)
+		toward :: proc(frame: ^Frame, top, leaf: int) -> int {
+			ancestor := leaf
+			for ancestor > top && int(frame.nodes[ancestor].parent) != top {
+				ancestor = int(frame.nodes[ancestor].parent)
 			}
-			return at
+
+			return ancestor
 		}
 
-		mine := has_from && int(from_ref.frame) == ai
+		from_in_frame := has_from && int(from_ref.frame) == frame_idx
+		from_node := int(from_ref.node)
 
 		if .Descend in flags {
-			if !mine || !inside(&fr, int(from_ref.node), leaf) {
+			if !from_in_frame || !inside(&frame, from_node, leaf) {
 				return .None, -1, ""
 			}
 
-			return .Node, -1, str_get(&fr, fr.nodes[toward(&fr, int(from_ref.node), leaf)].id)
+			child_idx := toward(&frame, from_node, leaf)
+			return .Node, -1, str_get(&frame, frame.nodes[child_idx].id)
 		}
 
 		if .Deep in flags {
-			return .Node, -1, str_get(&fr, fr.nodes[leaf].id)
+			return .Node, -1, str_get(&frame, frame.nodes[leaf].id)
 		}
 
 		// The first click takes the whole frame, so it can be moved or copied; a double click goes in.
-		if !mine || from_ref.node == 0 {
-			return .Node, -1, frame_id(&fr)
+		if !from_in_frame || from_ref.node == 0 {
+			return .Node, -1, frame_id(&frame)
 		}
+
 		if leaf == 0 {
-			return fr.nodes[0].end > 1 ? .Body : .Node, -1, frame_id(&fr)
+			root_zone := Pick_Zone.Node
+			if frame.nodes[0].end > 1 {
+				root_zone = .Body
+			}
+
+			return root_zone, -1, frame_id(&frame)
 		}
 
 		top := 0
-		if mine && from_ref.node != 0 {
-			for a := int(fr.nodes[from_ref.node].parent); a > 0; a = int(fr.nodes[a].parent) {
-				if inside(&fr, a, leaf) {
-					top = a
+		if from_in_frame && from_ref.node != 0 {
+			first_container := int(frame.nodes[from_ref.node].parent)
+			for container_idx := first_container;
+			    container_idx > 0;
+			    container_idx = int(frame.nodes[container_idx].parent) {
+				if inside(&frame, container_idx, leaf) {
+					top = container_idx
 					break
 				}
 			}
 		}
 
-		return .Node, -1, str_get(&fr, fr.nodes[toward(&fr, top, leaf)].id)
+		child_idx := toward(&frame, top, leaf)
+
+		return .Node, -1, str_get(&frame, frame.nodes[child_idx].id)
 	}
 
 	return .None, -1, ""
@@ -297,75 +368,101 @@ pick :: proc(sx, sy: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, 
 // Where a frame's name label sits in world units: above its top-left corner, as wide as the
 // name and at most the frame. Hidden like Figma's when the frame is too narrow on screen or
 // another frame reaches into that band, which the label would cover.
-label_band :: proc(ai: int) -> (band: Span4, shown: bool) {
+label_band :: proc(frame_idx: int) -> (band: Span4, shown: bool) {
 	ok: bool
-	band, ok = label_box(ai)
-	return band, ok && label_clear(ai, band)
+	band, ok = label_box(frame_idx)
+	shown = ok && label_clear(frame_idx, band)
+
+	return band, shown
 }
 
-label_box :: proc(ai: int) -> (band: Span4, ok: bool) {
-	fr := &st.frames[ai]
-	if len(fr.nodes) == 0 || .Hide_Labels in st.options || frame_plain(fr) {
+label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
+	frame := &state.frames[frame_idx]
+	if len(frame.nodes) == 0 || .Hide_Labels in state.options || frame_plain(frame) {
 		return {}, false
 	}
 
-	s := node_span(fr, 0)
-	pad := f64(outline_pad(fr))
-	s = {s.x0 - pad, s.y0 - pad, s.x1 + pad, s.y1 + pad}
+	root_span := node_span(frame, 0)
+	padding := f64(outline_pad(frame))
+	outlined := Span4{root_span.x0 - padding, root_span.y0 - padding, root_span.x1 + padding, root_span.y1 + padding}
 
-	z := st.cam.zoom
-	w := (s.x1 - s.x0) * z
-	if w < LABEL_MIN_PX {
+	zoom := state.camera.zoom
+	screen_w := (outlined.x1 - outlined.x0) * zoom
+	if screen_w < LABEL_MIN_PX {
 		return {}, false
 	}
 
-	text := f64(ui_text_width(frame_label(fr), LABEL_PX))
-	return {s.x0, s.y0 - LABEL_ZONE_PX / z, s.x0 + min(text, w) / z, s.y0}, true
+	label_text := frame_label(frame)
+	text_w := f64(ui_text_width(label_text, LABEL_PX))
+	label_w := min(text_w, screen_w)
+	label := Span4{outlined.x0, outlined.y0 - LABEL_ZONE_PX / zoom, outlined.x0 + label_w / zoom, outlined.y0}
+
+	return label, true
 }
 
-label_clear :: proc(ai: int, band: Span4) -> bool {
-	for o, oi in frame_spans() {
-		if oi == ai do continue
-		if o.x0 < band.x1 && band.x0 < o.x1 && o.y0 < band.y1 && band.y0 < o.y1 {
+label_clear :: proc(frame_idx: int, band: Span4) -> bool {
+	for other, other_idx in frame_spans() {
+		if other_idx == frame_idx {
+			continue
+		}
+
+		overlaps_x := other.x0 < band.x1 && band.x0 < other.x1
+		overlaps_y := other.y0 < band.y1 && band.y0 < other.y1
+		if overlaps_x && overlaps_y {
 			return false
 		}
 	}
+
 	return true
 }
 
 frame_spans :: proc() -> []Span4 {
-	if st.label_spans_at != st.frame_index || len(st.label_spans) != len(st.frames) {
-		resize(&st.label_spans, len(st.frames))
-		for &fr, i in st.frames {
-			none := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
-			st.label_spans[i] = len(fr.nodes) == 0 || frame_plain(&fr) ? none : node_span(&fr, 0)
+	stale := state.label_spans_at != state.frame_index || len(state.label_spans) != len(state.frames)
+	if stale {
+		resize(&state.label_spans, len(state.frames))
+		for &frame, i in state.frames {
+			span := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
+			if len(frame.nodes) > 0 && !frame_plain(&frame) {
+				span = node_span(&frame, 0)
+			}
+
+			state.label_spans[i] = span
 		}
-		st.label_spans_at = st.frame_index
+
+		state.label_spans_at = state.frame_index
 	}
-	return st.label_spans[:]
+
+	return state.label_spans[:]
 }
 
-frame_label :: proc(fr: ^Frame) -> string {
-	name := str_get(fr, fr.name)
-	return name != "" ? name : frame_id(fr)
+frame_label :: proc(frame: ^Frame) -> string {
+	name := str_get(frame, frame.name)
+	if name != "" {
+		return name
+	}
+
+	return frame_id(frame)
 }
 
 // The layers a selection key moves to: the children of `id` (Enter), written '\n' separated to
-// st.ed.out. Returns how many.
+// state.editor.out. Returns how many.
 node_children :: proc(id: string) -> int {
-	clear(&st.ed.out)
+	clear(&state.editor.out)
 	ref, ok := node_ref(id)
 	if !ok {
 		return 0
 	}
 
 	layout_dirty_frames()
-	fr := &st.frames[ref.frame]
-	p := int(ref.node)
+	frame := &state.frames[ref.frame]
+	parent_idx := int(ref.node)
 	count := 0
 
-	for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
-		out_line(str_get(fr, fr.nodes[c].id))
+	for child_idx := parent_idx + 1;
+	    child_idx < int(frame.nodes[parent_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child_id := str_get(frame, frame.nodes[child_idx].id)
+		out_line(child_id)
 		count += 1
 	}
 
@@ -373,121 +470,165 @@ node_children :: proc(id: string) -> int {
 }
 
 out_line :: proc(parts: ..string) {
-	if len(st.ed.out) > 0 {
-		append(&st.ed.out, '\n')
+	if len(state.editor.out) > 0 {
+		append(&state.editor.out, '\n')
 	}
 
 	for part, i in parts {
 		if i > 0 {
-			append(&st.ed.out, '\t')
+			append(&state.editor.out, '\t')
 		}
-		for c in transmute([]u8)part {
-			append(&st.ed.out, c == '\t' || c == '\n' || c == '\r' ? ' ' : c)
+
+		for character in transmute([]u8)part {
+			out_character := character
+			if character == '\t' || character == '\n' || character == '\r' {
+				out_character = ' '
+			}
+
+			append(&state.editor.out, out_character)
 		}
 	}
 }
 
 // A layer's icon name, the symbol designLayerIcons (internal/views/design_panels.templ) draws.
-layer_icon :: proc(fr: ^Frame, i: int) -> string {
-	n := &fr.nodes[i]
+layer_icon :: proc(frame: ^Frame, node_idx: int) -> string {
+	node := &frame.nodes[node_idx]
 	switch {
-	case i == 0:
+	case node_idx == 0:
 		return "frame"
-	case n.kind != .Box:
-		return NODE_KIND_NAMES[n.kind]
+	case node.kind != .Box:
+		return NODE_KIND_NAMES[node.kind]
 	}
-	return n.layout == .Row ? "row" : "column"
+
+	if node.layout == .Row {
+		return "row"
+	}
+
+	return "column"
 }
 
-layer_name :: proc(fr: ^Frame, n: ^Node) -> string {
-	name := str_get(fr, n.name)
-	return name != "" ? name : NODE_KIND_NAMES[n.kind]
+layer_name :: proc(frame: ^Frame, node: ^Node) -> string {
+	name := str_get(frame, node.name)
+	if name != "" {
+		return name
+	}
+
+	return NODE_KIND_NAMES[node.kind]
 }
 
 // A frame's layers for the layers panel, the way Figma lists them: depth first, the topmost
-// layer first. Lines "id\tname\ticon\tdepth\tchildren\tvisible" at st.ed.out, children and visible
+// layer first. Lines "id\tname\ticon\tdepth\tchildren\tvisible" at state.editor.out, children and visible
 // 0 or 1. Returns how many.
 layer_rows :: proc(root: string) -> int {
-	clear(&st.ed.out)
+	clear(&state.editor.out)
 	ref, ok := node_ref(root)
 	if !ok || ref.node != 0 {
 		return 0
 	}
 
-	fr := &st.frames[ref.frame]
-	return layer_rows_of(fr, 0, 1)
+	frame := &state.frames[ref.frame]
+
+	return layer_rows_of(frame, 0, 1)
 }
 
-layer_rows_of :: proc(fr: ^Frame, p, depth: int) -> int {
+layer_rows_of :: proc(frame: ^Frame, parent_idx, depth: int) -> int {
 	count := 0
-	kids := children_of(fr, p)
+	children := children_of(frame, parent_idx)
 
-	#reverse for c in kids {
-		n := &fr.nodes[c]
-		buf: [16]u8
-		has := n.end > u32(c) + 1 ? "1" : "0"
-		out_line(
-			str_get(fr, n.id),
-			layer_name(fr, n),
-			layer_icon(fr, c),
-			format_px(buf[:], f64(depth)),
-			has,
-			n.opacity > 0.002 ? "1" : "0",
-		)
-		count += 1 + layer_rows_of(fr, c, depth + 1)
+	#reverse for child_idx in children {
+		child := &frame.nodes[child_idx]
+
+		has_children := "0"
+		if child.end > u32(child_idx) + 1 {
+			has_children = "1"
+		}
+
+		visible := "0"
+		if child.opacity > VISIBLE_OPACITY {
+			visible = "1"
+		}
+
+		depth_buf: [16]u8
+		child_id := str_get(frame, child.id)
+		name := layer_name(frame, child)
+		icon := layer_icon(frame, child_idx)
+		depth_text := format_px(depth_buf[:], f64(depth))
+		out_line(child_id, name, icon, depth_text, has_children, visible)
+
+		count += 1 + layer_rows_of(frame, child_idx, depth + 1)
 	}
 
 	return count
 }
 
-// Child indices of node p in paint order, in the temp allocator.
-children_of :: proc(fr: ^Frame, p: int) -> []int {
-	kids := make([dynamic]int, 0, 8, context.temp_allocator)
-	for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
-		append(&kids, c)
+// Child indices of node `parent_idx` in paint order, in the temp allocator.
+children_of :: proc(frame: ^Frame, parent_idx: int) -> []int {
+	children := make([dynamic]int, 0, 8, context.temp_allocator)
+	for child_idx := parent_idx + 1;
+	    child_idx < int(frame.nodes[parent_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		append(&children, child_idx)
 	}
-	return kids[:]
+
+	return children[:]
 }
 
-// Node p's children in paint order, the bottom one first.
-painted_children :: proc(fr: ^Frame, p: int) -> []int {
-	kids := make([dynamic]int, 0, 8, context.temp_allocator)
-	at := paint_index(fr, p)
-	end := at + int(fr.nodes[p].end) - p
+// Node `parent_idx`'s children in paint order, the bottom one first.
+painted_children :: proc(frame: ^Frame, parent_idx: int) -> []int {
+	children := make([dynamic]int, 0, 8, context.temp_allocator)
+	parent_pos := paint_index(frame, parent_idx)
+	end_pos := parent_pos + int(frame.nodes[parent_idx].end) - parent_idx
 
-	for q := at + 1; q < end; {
-		c := paint_node(fr, q)
-		append(&kids, c)
-		q += int(fr.nodes[c].end) - c
+	for paint_pos := parent_pos + 1; paint_pos < end_pos; {
+		child_idx := paint_node(frame, paint_pos)
+		append(&children, child_idx)
+		paint_pos += int(frame.nodes[child_idx].end) - child_idx
 	}
 
-	return kids[:]
+	return children[:]
 }
 
 MAX_STACK_LAYERS :: 200
 
-layers_under :: proc(fr: ^Frame, i, depth: int, px, py: f32) -> int {
-	n := &fr.nodes[i]
-	inside := node_contains(n, px, py)
-	if !rect_contains(n.bounds, px, py) || (n.clip && !inside) || n.opacity <= 0.002 {
+layers_under :: proc(frame: ^Frame, node_idx, depth: int, x, y: f32) -> int {
+	node := &frame.nodes[node_idx]
+	inside := node_contains(node, x, y)
+	clipped_out := node.clip && !inside
+	invisible := node.opacity <= VISIBLE_OPACITY
+	if !rect_contains(node.bounds, x, y) || clipped_out || invisible {
 		return 0
 	}
+
 	count := 0
 	if inside {
-		buf: [16]u8
-		name := i == 0 ? frame_label(fr) : layer_name(fr, n)
-		out_line(str_get(fr, n.id), name, layer_icon(fr, i), format_px(buf[:], f64(depth)))
+		name: string
+		if node_idx == 0 {
+			name = frame_label(frame)
+		} else {
+			name = layer_name(frame, node)
+		}
+
+		depth_buf: [16]u8
+		node_id := str_get(frame, node.id)
+		icon := layer_icon(frame, node_idx)
+		depth_text := format_px(depth_buf[:], f64(depth))
+		out_line(node_id, name, icon, depth_text)
 		count = 1
 	}
 
-	inner := depth + (inside ? 1 : 0)
-	kids := painted_children(fr, i)
+	child_depth := depth
+	if inside {
+		child_depth = depth + 1
+	}
 
-	#reverse for c in kids {
+	children := painted_children(frame, node_idx)
+
+	#reverse for child_idx in children {
 		if count >= MAX_STACK_LAYERS {
 			break
 		}
-		count += layers_under(fr, c, inner, px, py)
+
+		count += layers_under(frame, child_idx, child_depth, x, y)
 	}
 
 	return count
@@ -496,95 +637,131 @@ layers_under :: proc(fr: ^Frame, i, depth: int, px, py: f32) -> int {
 // The node a selection key moves to: the parent, the first child, or the next or previous
 // sibling (frames cycle through the page's frames).
 node_nav :: proc(id: string, op: Nav) -> string {
+	PASSED_SELF :: -2
+
 	ref, ok := node_ref(id)
 	if !ok {
 		return ""
 	}
 
 	layout_dirty_frames()
-	fr := &st.frames[ref.frame]
-	i := int(ref.node)
+	frame := &state.frames[ref.frame]
+	node_idx := int(ref.node)
 
 	switch op {
 	case .Parent:
-		return i == 0 ? "" : str_get(fr, fr.nodes[fr.nodes[i].parent].id)
+		if node_idx == 0 {
+			return ""
+		}
+
+		parent_idx := frame.nodes[node_idx].parent
+		return str_get(frame, frame.nodes[parent_idx].id)
+
 	case .First_Child:
-		return int(fr.nodes[i].end) > i + 1 ? str_get(fr, fr.nodes[i + 1].id) : ""
+		has_children := int(frame.nodes[node_idx].end) > node_idx + 1
+		if !has_children {
+			return ""
+		}
+
+		return str_get(frame, frame.nodes[node_idx + 1].id)
 
 	case .Next, .Prev:
-		step := op == .Next ? 1 : -1
-
-		if i == 0 {
-			n := len(st.frames)
-			next := &st.frames[(int(ref.frame) + step + n) % n]
-			return frame_id(next)
+		step := -1
+		if op == .Next {
+			step = 1
 		}
 
-		p := int(fr.nodes[i].parent)
-		first, last, prev := p + 1, p + 1, -1
+		if node_idx == 0 {
+			frame_count := len(state.frames)
+			next_frame_idx := (int(ref.frame) + step + frame_count) % frame_count
+			return frame_id(&state.frames[next_frame_idx])
+		}
+
+		parent_idx := int(frame.nodes[node_idx].parent)
+		first := parent_idx + 1
+		last := parent_idx + 1
+		prev := -1
 		after := -1
 
-		for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
-			if c == i {
-				after = -2
-			} else if after == -2 {
-				after = c
+		for child_idx := parent_idx + 1;
+		    child_idx < int(frame.nodes[parent_idx].end);
+		    child_idx = int(frame.nodes[child_idx].end) {
+			if child_idx == node_idx {
+				after = PASSED_SELF
+			} else if after == PASSED_SELF {
+				after = child_idx
 			}
-			if c < i {
-				prev = c
+
+			if child_idx < node_idx {
+				prev = child_idx
 			}
-			last = c
+
+			last = child_idx
 		}
 
-		target := i
+		target := node_idx
 		if op == .Next {
-			target = after >= 0 ? after : first
+			target = first
+			if after >= 0 {
+				target = after
+			}
 		} else {
-			target = prev >= 0 ? prev : last
+			target = last
+			if prev >= 0 {
+				target = prev
+			}
 		}
 
-		return str_get(fr, fr.nodes[target].id)
+		return str_get(frame, frame.nodes[target].id)
 	}
 
 	return ""
 }
 
 marquee_set :: proc(x0, y0, x1, y1: f32) {
-	st.ed.marquee = {min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)}
+	state.editor.marquee = {min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)}
 	scene_moved()
 }
 
 // What the marquee touches: frames, or the children of `scope` when given. Writes the ids to
-// st.ed.out.
+// state.editor.out.
 marquee_pick :: proc(scope: string) -> int {
 	layout_dirty_frames()
-	clear(&st.ed.out)
-	m := st.ed.marquee
-	z := st.cam.zoom
+	clear(&state.editor.out)
+	marquee := state.editor.marquee
+	zoom := state.camera.zoom
 
 	area := Span4 {
-		st.cam.x + f64(m.x) / z,
-		st.cam.y + f64(m.y) / z,
-		st.cam.x + f64(m.x + m.w) / z,
-		st.cam.y + f64(m.y + m.h) / z,
+		state.camera.x + f64(marquee.x) / zoom,
+		state.camera.y + f64(marquee.y) / zoom,
+		state.camera.x + f64(marquee.x + marquee.w) / zoom,
+		state.camera.y + f64(marquee.y + marquee.h) / zoom,
 	}
 
 	touches :: proc(a, b: Span4) -> bool {
-		return a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1
+		touches_x := a.x0 <= b.x1 && b.x0 <= a.x1
+		touches_y := a.y0 <= b.y1 && b.y0 <= a.y1
+		return touches_x && touches_y
 	}
 
 	add :: proc(id: string) {
-		if len(st.ed.out) > 0 {
-			append(&st.ed.out, '\n')
+		if len(state.editor.out) > 0 {
+			append(&state.editor.out, '\n')
 		}
-		append(&st.ed.out, id)
+
+		append(&state.editor.out, id)
 	}
 
 	count := 0
 	if scope == "" {
-		for &fr in st.frames {
-			if len(fr.nodes) > 0 && touches(node_span(&fr, 0), area) {
-				add(frame_id(&fr))
+		for &frame in state.frames {
+			if len(frame.nodes) == 0 {
+				continue
+			}
+
+			root_span := node_span(&frame, 0)
+			if touches(root_span, area) {
+				add(frame_id(&frame))
 				count += 1
 			}
 		}
@@ -597,12 +774,20 @@ marquee_pick :: proc(scope: string) -> int {
 		return 0
 	}
 
-	fr := &st.frames[ref.frame]
-	p := int(ref.node)
+	frame := &state.frames[ref.frame]
+	scope_idx := int(ref.node)
 
-	for c := p + 1; c < int(fr.nodes[p].end); c = int(fr.nodes[c].end) {
-		if fr.nodes[c].opacity > 0.002 && touches(node_span(fr, c), area) {
-			add(str_get(fr, fr.nodes[c].id))
+	for child_idx := scope_idx + 1;
+	    child_idx < int(frame.nodes[scope_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if child.opacity <= VISIBLE_OPACITY {
+			continue
+		}
+
+		child_span := node_span(frame, child_idx)
+		if touches(child_span, area) {
+			add(str_get(frame, child.id))
 			count += 1
 		}
 	}
@@ -610,59 +795,71 @@ marquee_pick :: proc(scope: string) -> int {
 	return count
 }
 
-// Snaps the edges of a moved or resized frame (world rect r = x, y, w, h) to the edges and
+// Snaps the edges of a moved or resized frame (world rect `rect` = x, y, w, h) to the edges and
 // centers of the other frames within threshold CSS px, and records guides where they line up.
-snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [4]f64 {
+snap_rect :: proc(id: string, rect: [4]f64, edges: Snap_Edges, threshold: f64) -> [4]f64 {
 	layout_dirty_frames()
-	clear(&st.ed.guides)
+	clear(&state.editor.guides)
 	scene_moved()
-	out := r
+	out := rect
 
 	if edges == {} {
 		return out
 	}
 
-	tol := threshold / st.cam.zoom
+	tolerance := threshold / state.camera.zoom
 	move := .Move in edges
 
 	for axis in 0 ..< 2 {
-		pos, size := out[axis], out[axis + 2]
-		lo, hi := Snap_Edge.Left, Snap_Edge.Right
+		pos := out[axis]
+		size := out[axis + 2]
+
+		low_edge := Snap_Edge.Left
+		high_edge := Snap_Edge.Right
 		if axis == 1 {
-			lo, hi = .Top, .Bottom
+			low_edge = .Top
+			high_edge = .Bottom
 		}
 
 		sources: [3]f64
-		n := 0
-		if move || lo in edges {
-			sources[n] = pos
-			n += 1
-		}
-		if move {
-			sources[n] = pos + size * 0.5
-			n += 1
-		}
-		if move || hi in edges {
-			sources[n] = pos + size
-			n += 1
+		source_count := 0
+		if move || low_edge in edges {
+			sources[source_count] = pos
+			source_count += 1
 		}
 
-		best := tol
+		if move {
+			sources[source_count] = pos + size * 0.5
+			source_count += 1
+		}
+
+		if move || high_edge in edges {
+			sources[source_count] = pos + size
+			source_count += 1
+		}
+
+		best := tolerance
 		delta := 0.0
 		found := false
 
-		for &fr in st.frames {
-			if len(fr.nodes) == 0 || snap_skips(&fr, id) {
+		for &frame in state.frames {
+			if len(frame.nodes) == 0 || snap_skips(&frame, id) {
 				continue
 			}
 
-			s := node_span(&fr, 0)
-			lines := axis == 0 ? [3]f64{s.x0, (s.x0 + s.x1) * 0.5, s.x1} : [3]f64{s.y0, (s.y0 + s.y1) * 0.5, s.y1}
+			other := node_span(&frame, 0)
+			lines := [3]f64{other.y0, (other.y0 + other.y1) * 0.5, other.y1}
+			if axis == 0 {
+				lines = {other.x0, (other.x0 + other.x1) * 0.5, other.x1}
+			}
 
-			for src in sources[:n] {
-				for t in lines {
-					if d := t - src; abs(d) <= best {
-						best, delta, found = abs(d), d, true
+			for source in sources[:source_count] {
+				for line in lines {
+					distance := line - source
+					if abs(distance) <= best {
+						best = abs(distance)
+						delta = distance
+						found = true
 					}
 				}
 			}
@@ -675,39 +872,49 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 		switch {
 		case move:
 			out[axis] = pos + delta
-		case lo in edges:
+		case low_edge in edges:
 			out[axis] = pos + delta
 			out[axis + 2] = max(size - delta, 1)
-		case hi in edges:
+		case high_edge in edges:
 			out[axis + 2] = max(size + delta, 1)
 		}
 	}
 
 	// Guides wherever an edge or center of the result lines up with another frame's.
-	res := Span4{out[0], out[1], out[0] + out[2], out[1] + out[3]}
-	for &fr in st.frames {
-		if len(fr.nodes) == 0 || snap_skips(&fr, id) {
+	result := Span4{out[0], out[1], out[0] + out[2], out[1] + out[3]}
+	for &frame in state.frames {
+		if len(frame.nodes) == 0 || snap_skips(&frame, id) {
 			continue
 		}
 
-		s := node_span(&fr, 0)
-		mine := [2][3]f64{{res.x0, (res.x0 + res.x1) * 0.5, res.x1}, {res.y0, (res.y0 + res.y1) * 0.5, res.y1}}
-		theirs := [2][3]f64{{s.x0, (s.x0 + s.x1) * 0.5, s.x1}, {s.y0, (s.y0 + s.y1) * 0.5, s.y1}}
+		other := node_span(&frame, 0)
+		result_lines := [2][3]f64 {
+			{result.x0, (result.x0 + result.x1) * 0.5, result.x1},
+			{result.y0, (result.y0 + result.y1) * 0.5, result.y1},
+		}
+		other_lines := [2][3]f64 {
+			{other.x0, (other.x0 + other.x1) * 0.5, other.x1},
+			{other.y0, (other.y0 + other.y1) * 0.5, other.y1},
+		}
 
 		for axis in 0 ..< 2 {
-			for k in 0 ..< 3 {
-				if k == 1 && !move {
+			for line_idx in 0 ..< 3 {
+				is_center := line_idx == 1
+				if is_center && !move {
 					continue
 				}
-				for t in theirs[axis] {
-					if abs(t - mine[axis][k]) > 0.01 {
+
+				for line in other_lines[axis] {
+					if abs(line - result_lines[axis][line_idx]) > SAME_POSITION {
 						continue
 					}
 
 					if axis == 0 {
-						append(&st.ed.guides, [4]f64{t, min(res.y0, s.y0), t, max(res.y1, s.y1)})
+						guide := [4]f64{line, min(result.y0, other.y0), line, max(result.y1, other.y1)}
+						append(&state.editor.guides, guide)
 					} else {
-						append(&st.ed.guides, [4]f64{min(res.x0, s.x0), t, max(res.x1, s.x1), t})
+						guide := [4]f64{min(result.x0, other.x0), line, max(result.x1, other.x1), line}
+						append(&state.editor.guides, guide)
 					}
 				}
 			}
@@ -718,15 +925,15 @@ snap_rect :: proc(id: string, r: [4]f64, edges: Snap_Edges, threshold: f64) -> [
 }
 
 // Snapping ignores the dragged frame and the others moving with it (the selection).
-snap_skips :: proc(fr: ^Frame, id: string) -> bool {
-	aid := frame_id(fr)
-	if aid == id {
+snap_skips :: proc(frame: ^Frame, id: string) -> bool {
+	own_id := frame_id(frame)
+	if own_id == id {
 		return true
 	}
 
-	sel := string(st.selection[:])
-	for s in strings.split_lines_iterator(&sel) {
-		if s == aid {
+	selection := string(state.selection[:])
+	for selected_id in strings.split_lines_iterator(&selection) {
+		if selected_id == own_id {
 			return true
 		}
 	}
@@ -736,248 +943,284 @@ snap_skips :: proc(fr: ^Frame, id: string) -> bool {
 
 // Moves and resizes a frame's root box live, while its handles are dragged.
 resize_frame :: proc(id: string, x, y, w, h: f64) -> bool {
-	i := find_frame(id)
-	if i < 0 {
+	frame_idx := find_frame(id)
+	if frame_idx < 0 {
 		return false
 	}
 
-	fr := &st.frames[i]
-	root := &fr.nodes[0]
-	fr.x, fr.y = x, y
-	root.w, root.h = f32(max(w, 1)), f32(max(h, 1))
-	root.w_mode, root.h_mode = .Fixed, .Fixed
+	frame := &state.frames[frame_idx]
+	root := &frame.nodes[0]
+	frame.x = x
+	frame.y = y
+	root.w = f32(max(w, 1))
+	root.h = f32(max(h, 1))
+	root.w_mode = .Fixed
+	root.h_mode = .Fixed
 
-	fr.dirty = true
+	frame.dirty = true
 	scene_moved()
+
 	return true
 }
 
 // Lengths in frame px: whole numbers, else one decimal.
-format_px :: proc(buf: []u8, v: f64) -> string {
-	v := math.round(abs(v) * 10) / 10
-	whole := int(v)
-	tenth := int(math.round((v - f64(whole)) * 10))
+format_px :: proc(buf: []u8, value: f64) -> string {
+	rounded := math.round(abs(value) * 10) / 10
+	whole := int(rounded)
+	tenth := int(math.round((rounded - f64(whole)) * 10))
 	if tenth == 10 {
-		whole, tenth = whole + 1, 0
+		whole += 1
+		tenth = 0
 	}
 
 	digits: [24]u8
-	n := 0
+	digit_count := 0
 	for {
-		digits[n] = u8('0' + whole % 10)
-		n += 1
+		digits[digit_count] = u8('0' + whole % 10)
+		digit_count += 1
 		whole /= 10
 		if whole == 0 {
 			break
 		}
 	}
 
-	k := 0
-	for j := n - 1; j >= 0 && k < len(buf); j -= 1 {
-		buf[k] = digits[j]
-		k += 1
+	written := 0
+	for j := digit_count - 1; j >= 0 && written < len(buf); j -= 1 {
+		buf[written] = digits[j]
+		written += 1
 	}
 
-	if tenth != 0 && k + 2 <= len(buf) {
-		buf[k] = '.'
-		buf[k + 1] = u8('0' + tenth)
-		k += 2
+	if tenth != 0 && written + 2 <= len(buf) {
+		buf[written] = '.'
+		buf[written + 1] = u8('0' + tenth)
+		written += 2
 	}
 
-	return string(buf[:k])
+	return string(buf[:written])
 }
 
-fill_rect :: proc(r: Rect, color: Color, radius: f32 = 0) {
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {r.x, r.y, r.w, r.h},
-			radii = radius,
-			clip = NO_CLIP,
-			color0 = color,
-			params = {1, 0, 0, 1},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
-		},
-	)
+fill_rect :: proc(box: Rect, color: Color, radius: f32 = 0) {
+	instance := Instance {
+		rect   = {box.x, box.y, box.w, box.h},
+		radii  = radius,
+		clip   = NO_CLIP,
+		color0 = color,
+		params = {1, 0, 0, 1},
+		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+	}
+	batch_push(&state.batch, instance)
 }
 
-stroke_rect :: proc(r: Rect, width: f32, color: Color, radii: [4]f32 = {}) {
-	batch_push(
-		&st.batch,
-		Instance {
-			rect = {r.x, r.y, r.w, r.h},
-			radii = radii,
-			clip = NO_CLIP,
-			color1 = color,
-			params = {width + 1, width, 0, 1},
-			meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Center)},
-		},
-	)
+stroke_rect :: proc(box: Rect, width: f32, color: Color, radii: [4]f32 = {}) {
+	instance := Instance {
+		rect   = {box.x, box.y, box.w, box.h},
+		radii  = radii,
+		clip   = NO_CLIP,
+		color1 = color,
+		params = {width + 1, width, 0, 1},
+		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Center)},
+	}
+	batch_push(&state.batch, instance)
 }
 
 // One device px wide lines, centered on whole pixels so they stay crisp.
 hline :: proc(x0, x1, y: f32, color: Color) {
-	w := max(st.dpr, 1)
-	fill_rect({min(x0, x1), math.round(y - w * 0.5), abs(x1 - x0), w}, color)
+	thickness := max(state.pixel_ratio, 1)
+	line := Rect{min(x0, x1), math.round(y - thickness * 0.5), abs(x1 - x0), thickness}
+	fill_rect(line, color)
 }
 vline :: proc(x, y0, y1: f32, color: Color) {
-	w := max(st.dpr, 1)
-	fill_rect({math.round(x - w * 0.5), min(y0, y1), w, abs(y1 - y0)}, color)
+	thickness := max(state.pixel_ratio, 1)
+	line := Rect{math.round(x - thickness * 0.5), min(y0, y1), thickness, abs(y1 - y0)}
+	fill_rect(line, color)
 }
 
 dashed :: proc(x0, y0, x1, y1: f32, color: Color) {
-	dash, gap := 4 * st.dpr, 3 * st.dpr
+	dash := 4 * state.pixel_ratio
+	gap := 3 * state.pixel_ratio
+
 	if y0 == y1 {
-		for x := min(x0, x1); x < max(x0, x1); x += dash + gap {
-			hline(x, min(x + dash, max(x0, x1)), y0, color)
+		end_x := max(x0, x1)
+		for x := min(x0, x1); x < end_x; x += dash + gap {
+			hline(x, min(x + dash, end_x), y0, color)
 		}
 	} else {
-		for y := min(y0, y1); y < max(y0, y1); y += dash + gap {
-			vline(x0, y, min(y + dash, max(y0, y1)), color)
+		end_y := max(y0, y1)
+		for y := min(y0, y1); y < end_y; y += dash + gap {
+			vline(x0, y, min(y + dash, end_y), color)
 		}
 	}
 }
 
 ui_text_width :: proc(text: string, px: f32) -> f32 {
-	w: f32
-	for g in shaped_glyphs(shape_plain(st.ui_font, text)) {
-		w += g.adv * px
+	total_w: f32
+	shaped := shape_plain(state.ui_font, text)
+	for glyph in shaped_glyphs(shaped) {
+		total_w += glyph.advance * px
 	}
-	return w
+
+	return total_w
 }
 
-// A pill with a short left-to-right text, centered on (cx, cy) device px.
-draw_pill :: proc(text: string, cx, cy: f32, bg: Color) {
-	if !font_drawable(st.ui_font) {
+// A pill with a short left-to-right text, centered on (center_x, center_y) device px.
+draw_pill :: proc(text: string, center_x, center_y: f32, background: Color) {
+	PADDING :: 4
+	HEIGHT :: 16
+	RADIUS :: 2
+	BASELINE_DROP :: 0.36
+
+	if !font_drawable(state.ui_font) {
 		return
 	}
 
-	d := st.dpr
-	px := LABEL_PX * d
-	tw := ui_text_width(text, px)
-	h := 16 * d
-	r := Rect{math.round(cx - tw * 0.5 - 4 * d), math.round(cy - h * 0.5), math.round(tw + 8 * d), h}
-	fill_rect(r, bg, 2 * d)
+	pixel_ratio := state.pixel_ratio
+	font_px := LABEL_PX * pixel_ratio
+	text_w := ui_text_width(text, font_px)
+	pill_h := HEIGHT * pixel_ratio
+	pill := Rect {
+		math.round(center_x - text_w * 0.5 - PADDING * pixel_ratio),
+		math.round(center_y - pill_h * 0.5),
+		math.round(text_w + 2 * PADDING * pixel_ratio),
+		pill_h,
+	}
+	fill_rect(pill, background, RADIUS * pixel_ratio)
 
-	cur := Clip_Frame {
+	clip_frame := Clip_Frame {
 		clip    = NO_CLIP,
 		opacity = 1,
 	}
 
-	x := r.x + 4 * d
-	baseline := math.round(cy + px * 0.36)
+	pen_x := pill.x + PADDING * pixel_ratio
+	baseline := math.round(center_y + font_px * BASELINE_DROP)
 
-	for g in shaped_glyphs(shape_plain(st.ui_font, text)) {
-		if .Hidden not_in g.flags && .Space not_in g.flags {
-			push_glyph(int(g.font), g.id, px, x + g.ox * px, baseline - g.oy * px, BADGE_TEXT, &cur, 1)
+	shaped := shape_plain(state.ui_font, text)
+	for glyph in shaped_glyphs(shaped) {
+		drawn := .Hidden not_in glyph.flags && .Space not_in glyph.flags
+		if drawn {
+			glyph_x := pen_x + glyph.offset_x * font_px
+			glyph_y := baseline - glyph.offset_y * font_px
+			push_glyph(int(glyph.font), glyph.id, font_px, glyph_x, glyph_y, BADGE_TEXT, &clip_frame, 1)
 		}
-		x += g.adv * px
+
+		pen_x += glyph.advance * font_px
 	}
 }
 
 draw_editor :: proc() {
-	d := st.dpr
-	sel := string(st.selection[:])
+	pixel_ratio := state.pixel_ratio
+	selection := string(state.selection[:])
 	count := 0
 	box: Span4
 	first := ""
 
-	for id in strings.split_lines_iterator(&sel) {
-		s, ok := id_span(id)
-		if !ok {
-			continue
-		}
+	for id in strings.split_lines_iterator(&selection) {
+		span := id_span(id) or_continue
 
 		if count == 0 {
-			box, first = s, id
+			box = span
+			first = id
 		} else {
-			box = span_union(box, s)
+			box = span_union(box, span)
 		}
 
 		count += 1
 	}
 
 	if count > 0 {
-		r := dev_rect(box)
+		selection_rect := device_rect(box)
 		if count > 1 {
-			stroke_rect(r, d, SELECT_COLOR)
+			stroke_rect(selection_rect, pixel_ratio, SELECT_COLOR)
 		}
+
 		// The selection's parent, dashed; a drag outlines where it drops instead.
-		if p, ok := id_span(node_nav(first, .Parent)); ok && !st.ed.drag.active && !st.te.active {
-			pr := dev_rect(p)
-			c := with_alpha(SELECT_COLOR, 0.7)
-			dashed(pr.x, pr.y, pr.x + pr.w, pr.y, c)
-			dashed(pr.x, pr.y + pr.h, pr.x + pr.w, pr.y + pr.h, c)
-			dashed(pr.x, pr.y, pr.x, pr.y + pr.h, c)
-			dashed(pr.x + pr.w, pr.y, pr.x + pr.w, pr.y + pr.h, c)
+		parent_span, has_parent := id_span(node_nav(first, .Parent))
+		if has_parent && !state.editor.drag.active && !state.text_edit.active {
+			parent_rect := device_rect(parent_span)
+			dash_color := with_alpha(SELECT_COLOR, 0.7)
+			left := parent_rect.x
+			top := parent_rect.y
+			right := parent_rect.x + parent_rect.w
+			bottom := parent_rect.y + parent_rect.h
+			dashed(left, top, right, top, dash_color)
+			dashed(left, bottom, right, bottom, dash_color)
+			dashed(left, top, left, bottom, dash_color)
+			dashed(right, top, right, bottom, dash_color)
 		}
 
-		buf: [48]u8
-		n := len(format_px(buf[:], box.x1 - box.x0))
-		n += copy(buf[n:], " × ")
-		n += len(format_px(buf[n:], box.y1 - box.y0))
+		size_buf: [48]u8
+		size_len := len(format_px(size_buf[:], box.x1 - box.x0))
+		size_len += copy(size_buf[size_len:], " × ")
+		size_len += len(format_px(size_buf[size_len:], box.y1 - box.y0))
 
-		if !st.te.active {
-			draw_pill(string(buf[:n]), r.x + r.w * 0.5, r.y + r.h + 14 * d, SELECT_COLOR)
+		if !state.text_edit.active {
+			size_text := string(size_buf[:size_len])
+			pill_x := selection_rect.x + selection_rect.w * 0.5
+			pill_y := selection_rect.y + selection_rect.h + 14 * pixel_ratio
+			draw_pill(size_text, pill_x, pill_y, SELECT_COLOR)
 		}
 
-		if ref, ok := selected_one(); ok {
-			s := node_span(&st.frames[ref.frame], int(ref.node))
-			pts := handle_points(s)
-			side := HANDLE_PX * d
+		if selected_ref, ok := selected_one(); ok {
+			selected_span := node_span(&state.frames[selected_ref.frame], int(selected_ref.node))
+			points := handle_points(selected_span)
+			side := HANDLE_PX * pixel_ratio
 
-			for p, h in pts {
-				if h % 2 == 1 {
+			for point, handle in points {
+				if handle % 2 == 1 {
 					continue
 				}
-				x := math.round(f32(p.x) * d - side * 0.5)
-				y := math.round(f32(p.y) * d - side * 0.5)
 
-				batch_push(
-					&st.batch,
-					Instance {
-						rect = {x, y, side, side},
-						clip = NO_CLIP,
-						color0 = {255, 255, 255, 255},
-						color1 = SELECT_COLOR,
-						params = {d + 1, d, 0, 1},
-						meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, u8(Stroke_Align.Inside)},
-					},
-				)
+				x := math.round(f32(point.x) * pixel_ratio - side * 0.5)
+				y := math.round(f32(point.y) * pixel_ratio - side * 0.5)
+
+				handle_square := Instance {
+					rect   = {x, y, side, side},
+					clip   = NO_CLIP,
+					color0 = {255, 255, 255, 255},
+					color1 = SELECT_COLOR,
+					params = {pixel_ratio + 1, pixel_ratio, 0, 1},
+					meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, u8(Stroke_Align.Inside)},
+				}
+				batch_push(&state.batch, handle_square)
 			}
 		}
 
-		if st.ed.measure {
+		if state.editor.measure {
 			draw_measure(box, first)
 		}
 	}
 
-	for g in st.ed.guides {
-		if g[0] == g[2] {
-			vline(dev_x(g[0]), dev_y(g[1]), dev_y(g[3]), MEASURE_COLOR)
+	for guide in state.editor.guides {
+		if guide[0] == guide[2] {
+			vline(device_x(guide[0]), device_y(guide[1]), device_y(guide[3]), MEASURE_COLOR)
 		} else {
-			hline(dev_x(g[0]), dev_x(g[2]), dev_y(g[1]), MEASURE_COLOR)
+			hline(device_x(guide[0]), device_x(guide[2]), device_y(guide[1]), MEASURE_COLOR)
 		}
 	}
 
-	if m := st.ed.marquee; m.w > 0 || m.h > 0 {
-		r := Rect{m.x * d, m.y * d, m.w * d, m.h * d}
-		fill_rect(r, with_alpha(SELECT_COLOR, 0.08))
-		stroke_rect(r, d, SELECT_COLOR)
+	marquee := state.editor.marquee
+	if marquee.w > 0 || marquee.h > 0 {
+		marquee_rect := Rect {
+			marquee.x * pixel_ratio,
+			marquee.y * pixel_ratio,
+			marquee.w * pixel_ratio,
+			marquee.h * pixel_ratio,
+		}
+		fill_rect(marquee_rect, with_alpha(SELECT_COLOR, 0.08))
+		stroke_rect(marquee_rect, pixel_ratio, SELECT_COLOR)
 	}
 }
 
 // Alt held: red distances from the selection to the hovered node, or to the edges of the
 // selection's parent when nothing else is hovered.
-draw_measure :: proc(a: Span4, first: string) {
+draw_measure :: proc(selected: Span4, first: string) {
 	target := ""
-	hovered := string(st.hover[:])
+	hovered := string(state.hover[:])
 
 	if hovered != "" && !strings.contains_rune(hovered, '\n') {
 		target = hovered
-		sel := string(st.selection[:])
+		selection := string(state.selection[:])
 
-		for id in strings.split_lines_iterator(&sel) {
+		for id in strings.split_lines_iterator(&selection) {
 			if id == hovered {
 				target = ""
 			}
@@ -988,76 +1231,97 @@ draw_measure :: proc(a: Span4, first: string) {
 		target = node_nav(first, .Parent)
 	}
 
-	b, ok := id_span(target)
+	target_span, ok := id_span(target)
 	if target == "" || !ok {
 		return
 	}
 
-	stroke_rect(dev_rect(b), st.dpr, MEASURE_COLOR)
+	stroke_rect(device_rect(target_span), state.pixel_ratio, MEASURE_COLOR)
 
-	ox0, ox1 := max(a.x0, b.x0), min(a.x1, b.x1)
-	oy0, oy1 := max(a.y0, b.y0), min(a.y1, b.y1)
-	x_overlap, y_overlap := ox0 < ox1, oy0 < oy1
+	overlap_x0 := max(selected.x0, target_span.x0)
+	overlap_x1 := min(selected.x1, target_span.x1)
+	overlap_y0 := max(selected.y0, target_span.y0)
+	overlap_y1 := min(selected.y1, target_span.y1)
+	x_overlap := overlap_x0 < overlap_x1
+	y_overlap := overlap_y0 < overlap_y1
 
 	// Lines run through the middle of the shared span, else through the selection's middle.
-	my := y_overlap ? (oy0 + oy1) * 0.5 : (a.y0 + a.y1) * 0.5
-	mx := x_overlap ? (ox0 + ox1) * 0.5 : (a.x0 + a.x1) * 0.5
-
-	if b.x1 <= a.x0 {
-		gap_x(b.x1, a.x0, my, b)
-	} else if b.x0 >= a.x1 {
-		gap_x(a.x1, b.x0, my, b)
-	} else if y_overlap {
-		gap_x(a.x0, b.x0, my, b)
-		gap_x(a.x1, b.x1, my, b)
+	mid_y := (selected.y0 + selected.y1) * 0.5
+	if y_overlap {
+		mid_y = (overlap_y0 + overlap_y1) * 0.5
 	}
 
-	if b.y1 <= a.y0 {
-		gap_y(b.y1, a.y0, mx, b)
-	} else if b.y0 >= a.y1 {
-		gap_y(a.y1, b.y0, mx, b)
+	mid_x := (selected.x0 + selected.x1) * 0.5
+	if x_overlap {
+		mid_x = (overlap_x0 + overlap_x1) * 0.5
+	}
+
+	if target_span.x1 <= selected.x0 {
+		gap_x(target_span.x1, selected.x0, mid_y, target_span)
+	} else if target_span.x0 >= selected.x1 {
+		gap_x(selected.x1, target_span.x0, mid_y, target_span)
+	} else if y_overlap {
+		gap_x(selected.x0, target_span.x0, mid_y, target_span)
+		gap_x(selected.x1, target_span.x1, mid_y, target_span)
+	}
+
+	if target_span.y1 <= selected.y0 {
+		gap_y(target_span.y1, selected.y0, mid_x, target_span)
+	} else if target_span.y0 >= selected.y1 {
+		gap_y(selected.y1, target_span.y0, mid_x, target_span)
 	} else if x_overlap {
-		gap_y(a.y0, b.y0, mx, b)
-		gap_y(a.y1, b.y1, mx, b)
+		gap_y(selected.y0, target_span.y0, mid_x, target_span)
+		gap_y(selected.y1, target_span.y1, mid_x, target_span)
 	}
 }
 
-gap_x :: proc(x0, x1, y: f64, b: Span4) {
-	if abs(x1 - x0) < 0.05 {
+gap_x :: proc(x0, x1, y: f64, target: Span4) {
+	if abs(x1 - x0) < MIN_MEASURED_GAP {
 		return
 	}
 
-	sy := dev_y(y)
-	hline(dev_x(x0), dev_x(x1), sy, MEASURE_COLOR)
+	line_y := device_y(y)
+	hline(device_x(x0), device_x(x1), line_y, MEASURE_COLOR)
 
 	// The target does not reach the line: a dashed extension of its edge does.
-	edge := abs(x0 - b.x1) < 0.01 || abs(x0 - b.x0) < 0.01 ? x0 : x1
+	edge := x1
+	if abs(x0 - target.x1) < SAME_POSITION || abs(x0 - target.x0) < SAME_POSITION {
+		edge = x0
+	}
 
-	if y < b.y0 {
-		dashed(dev_x(edge), sy, dev_x(edge), dev_y(b.y0), MEASURE_COLOR)
-	} else if y > b.y1 {
-		dashed(dev_x(edge), dev_y(b.y1), dev_x(edge), sy, MEASURE_COLOR)
+	if y < target.y0 {
+		dashed(device_x(edge), line_y, device_x(edge), device_y(target.y0), MEASURE_COLOR)
+	} else if y > target.y1 {
+		dashed(device_x(edge), device_y(target.y1), device_x(edge), line_y, MEASURE_COLOR)
 	}
 
 	buf: [16]u8
-	draw_pill(format_px(buf[:], x1 - x0), (dev_x(x0) + dev_x(x1)) * 0.5, sy, MEASURE_COLOR)
+	label := format_px(buf[:], x1 - x0)
+	label_x := (device_x(x0) + device_x(x1)) * 0.5
+	draw_pill(label, label_x, line_y, MEASURE_COLOR)
 }
 
-gap_y :: proc(y0, y1, x: f64, b: Span4) {
-	if abs(y1 - y0) < 0.05 {
+gap_y :: proc(y0, y1, x: f64, target: Span4) {
+	if abs(y1 - y0) < MIN_MEASURED_GAP {
 		return
 	}
 
-	sx := dev_x(x)
-	vline(sx, dev_y(y0), dev_y(y1), MEASURE_COLOR)
+	line_x := device_x(x)
+	vline(line_x, device_y(y0), device_y(y1), MEASURE_COLOR)
 
-	edge := abs(y0 - b.y1) < 0.01 || abs(y0 - b.y0) < 0.01 ? y0 : y1
-	if x < b.x0 {
-		dashed(sx, dev_y(edge), dev_x(b.x0), dev_y(edge), MEASURE_COLOR)
-	} else if x > b.x1 {
-		dashed(dev_x(b.x1), dev_y(edge), sx, dev_y(edge), MEASURE_COLOR)
+	edge := y1
+	if abs(y0 - target.y1) < SAME_POSITION || abs(y0 - target.y0) < SAME_POSITION {
+		edge = y0
+	}
+
+	if x < target.x0 {
+		dashed(line_x, device_y(edge), device_x(target.x0), device_y(edge), MEASURE_COLOR)
+	} else if x > target.x1 {
+		dashed(device_x(target.x1), device_y(edge), line_x, device_y(edge), MEASURE_COLOR)
 	}
 
 	buf: [16]u8
-	draw_pill(format_px(buf[:], y1 - y0), sx, (dev_y(y0) + dev_y(y1)) * 0.5, MEASURE_COLOR)
+	label := format_px(buf[:], y1 - y0)
+	label_y := (device_y(y0) + device_y(y1)) * 0.5
+	draw_pill(label, line_x, label_y, MEASURE_COLOR)
 }

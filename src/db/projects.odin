@@ -34,29 +34,36 @@ list_projects :: proc(
 		%s JOIN favorites v ON v.project = p.id
 		ORDER BY %s`
 
-	order :=
-		favorites_only ? "v.position" : sort == .Name ? "p.name COLLATE NOCASE, p.id" : "p.updated_at DESC, p.id DESC"
-
-	out := make([dynamic]Project, allocator)
-	s := prepare(fmt.tprintf(query, favorites_only ? "" : "LEFT", order))
-	defer sqlite3_finalize(s)
-
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(
-			&out,
-			Project {
-				col_int(s, 0),
-				col_text(s, 1, allocator),
-				col_int(s, 2),
-				col_int(s, 3),
-				int(col_int(s, 4)),
-				col_int(s, 5),
-				col_int(s, 6) != 0,
-			},
-		)
+	order := "p.updated_at DESC, p.id DESC"
+	if favorites_only {
+		order = "v.position"
+	} else if sort == .Name {
+		order = "p.name COLLATE NOCASE, p.id"
 	}
 
-	return out
+	favorites_join := "LEFT"
+	if favorites_only {
+		favorites_join = ""
+	}
+
+	projects := make([dynamic]Project, allocator)
+	stmt := prepare(fmt.tprintf(query, favorites_join, order))
+	defer sqlite3_finalize(stmt)
+
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		project := Project {
+			id         = col_int(stmt, 0),
+			name       = col_text(stmt, 1, allocator),
+			updated_at = col_int(stmt, 2),
+			page       = col_int(stmt, 3),
+			frames     = int(col_int(stmt, 4)),
+			cover      = col_int(stmt, 5),
+			favorite   = col_int(stmt, 6) != 0,
+		}
+		append(&projects, project)
+	}
+
+	return projects
 }
 
 get_project :: proc(id: i64, allocator := context.allocator) -> (Project, bool) {
@@ -65,10 +72,20 @@ get_project :: proc(id: i64, allocator := context.allocator) -> (Project, bool) 
 		FROM projects
 		WHERE id = ?`
 
-	s := prepare(query, id)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return {}, false
-	return Project{id = id, name = col_text(s, 0, allocator), page = col_int(s, 1)}, true
+	stmt := prepare(query, id)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return {}, false
+	}
+
+	project := Project {
+		id   = id,
+		name = col_text(stmt, 0, allocator),
+		page = col_int(stmt, 1),
+	}
+
+	return project, true
 }
 
 project_count :: proc() -> int {
@@ -76,8 +93,8 @@ project_count :: proc() -> int {
 		SELECT count(*)
 		FROM projects`
 
-	n, _ := one_int(query)
-	return int(n)
+	count, _ := one_int(query)
+	return int(count)
 }
 
 create_project :: proc(name: string) -> (project, page: i64) {
@@ -92,11 +109,12 @@ create_project :: proc(name: string) -> (project, page: i64) {
 		SET page = ?
 		WHERE id = ?`
 
-	t := now_unix()
-	project = insert(insert_project, name, t, t)
+	now := now_unix()
+	project = insert(insert_project, name, now, now)
 	page = insert(insert_page, project)
 	exec(set_page, page, project)
-	return
+
+	return project, page
 }
 
 copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
@@ -111,11 +129,15 @@ copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 		FROM pages
 		WHERE id = ?`
 
-	t := now_unix()
-	project = insert(insert_project, t, t, id)
+	now := now_unix()
+	project = insert(insert_project, now, now, id)
+
 	pages = make(map[i64]i64)
-	for pg in list_pages(id, context.temp_allocator) do pages[pg.id] = insert(insert_page, project, pg.id)
-	return
+	for source_page in list_pages(id, context.temp_allocator) {
+		pages[source_page.id] = insert(insert_page, project, source_page.id)
+	}
+
+	return project, pages
 }
 
 set_cover :: proc(project, frame: i64) {
@@ -189,11 +211,16 @@ set_favorite :: proc(project: i64, on: bool) {
 		DELETE FROM favorites
 		WHERE project = ?`
 
-	exec(on ? add : remove, project)
+	query := remove
+	if on {
+		query = add
+	}
+
+	exec(query, project)
 }
 
-// Puts favorite project at index to among the favorites.
-move_favorite :: proc(project: i64, to: int) {
+// Puts favorite project at index to_index among the favorites.
+move_favorite :: proc(project: i64, to_index: int) {
 	others :: `
 		SELECT project
 		FROM favorites
@@ -204,13 +231,19 @@ move_favorite :: proc(project: i64, to: int) {
 		SET position = ?
 		WHERE project = ?`
 
-	ids := make([dynamic]i64, context.temp_allocator)
-	s := prepare(others, project)
-	for sqlite3_step(s) == SQLITE_ROW do append(&ids, col_int(s, 0))
-	sqlite3_finalize(s)
+	project_ids := make([dynamic]i64, context.temp_allocator)
+	stmt := prepare(others, project)
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		append(&project_ids, col_int(stmt, 0))
+	}
+	sqlite3_finalize(stmt)
 
-	inject_at(&ids, clamp(to, 0, len(ids)), project)
+	insert_index := clamp(to_index, 0, len(project_ids))
+	inject_at(&project_ids, insert_index, project)
+
 	begin()
-	for id, i in ids do exec(set_position, i, id)
+	for project_id, position in project_ids {
+		exec(set_position, position, project_id)
+	}
 	commit()
 }

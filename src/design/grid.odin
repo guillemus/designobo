@@ -10,6 +10,7 @@ import "core:strings"
 // knows the width.
 
 MAX_TRACKS :: 100
+MAX_FR :: 1000
 
 // GRID_PROPS are the grid properties compute_style reads; the other grid-* are not supported.
 GRID_PROPS := map[string]bool {
@@ -24,41 +25,49 @@ GRID_PROPS := map[string]bool {
 	"grid-row-end"          = true,
 }
 
-style_is_grid :: proc(st: ^Style) -> bool {return st.display == "grid" || st.display == "inline-grid"}
+style_is_grid :: proc(style: ^Style) -> bool {
+	return style.display == "grid" || style.display == "inline-grid"
+}
 
 // track_list reads grid-template-columns or grid-template-rows.
-track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, bool) {
-	switch keyword(d) {
+track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]Track, bool) {
+	switch keyword(decl) {
 	case "none":
 		return nil, true
 	case "subgrid", "masonry":
 		warn(
-			c.sc,
-			d.prop,
-			d.value,
-			strings.concatenate({keyword(d), " is not supported"}),
+			computer.scope,
+			decl.prop,
+			decl.value,
+			strings.concatenate({keyword(decl), " is not supported"}),
 			"write the tracks, such as repeat(3, 1fr)",
 		)
 		return nil, false
 	}
 
-	out: [dynamic]Track
-	named, auto_repeat := false, false
-	tokens := split_top(d.value, ' ')
+	tracks: [dynamic]Track
+	named := false
+	auto_repeat := false
+	tokens := split_top(decl.value, ' ')
 
 	for i := 0; i < len(tokens); i += 1 {
 		token := tokens[i]
 		if strings.has_prefix(token, "[") {
 			named = true
-			for !strings.has_suffix(tokens[i], "]") && i + 1 < len(tokens) do i += 1
+			for !strings.has_suffix(tokens[i], "]") && i + 1 < len(tokens) {
+				i += 1
+			}
 			continue
 		}
 
 		name, args, is_function := css_function(token)
 		if !is_function || name != "repeat" {
-			track, ok := computer_track(c, d, token)
-			if !ok do return nil, false
-			append(&out, track)
+			track, ok := computer_track(computer, decl, token)
+			if !ok {
+				return nil, false
+			}
+
+			append(&tracks, track)
 			continue
 		}
 
@@ -69,13 +78,17 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 				named = true
 				continue
 			}
-			track, ok := computer_track(c, d, part)
-			if !ok do return nil, false
+
+			track, ok := computer_track(computer, decl, part)
+			if !ok {
+				return nil, false
+			}
+
 			append(&repeated, track)
 		}
 
 		if len(repeated) == 0 {
-			bad(c, d, "write repeat(3, 1fr)")
+			warn_unsupported(computer, decl, "write repeat(3, 1fr)")
 			return nil, false
 		}
 
@@ -85,18 +98,18 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			switch {
 			case !columns:
 				warn(
-					c.sc,
-					d.prop,
-					d.value,
+					computer.scope,
+					decl.prop,
+					decl.value,
 					strings.concatenate({"repeat(", count, ") only repeats columns; the rows were written once"}),
 					"write the rows, or use grid-auto-rows",
 				)
 
 			case auto_repeat:
 				warn(
-					c.sc,
-					d.prop,
-					d.value,
+					computer.scope,
+					decl.prop,
+					decl.value,
 					strings.concatenate({"only one repeat(", count, ") is supported; the others were written once"}),
 					"",
 				)
@@ -104,9 +117,9 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			case:
 				if len(repeated) > 1 {
 					warn(
-						c.sc,
-						d.prop,
-						d.value,
+						computer.scope,
+						decl.prop,
+						decl.value,
 						strings.concatenate({"repeat(", count, ") repeats one track here; the first was used"}),
 						strings.concatenate({"write repeat(", count, ", minmax(200px, 1fr))"}),
 					)
@@ -119,76 +132,110 @@ track_list :: proc(c: ^Computer, d: Decl, columns: bool) -> ([dynamic]Track, boo
 			if repeat_once {
 				track := repeated[0]
 				if !definite_track(track) {
-					bad(c, d, "the repeated track needs a size in px, such as minmax(200px, 1fr)")
+					warn_unsupported(
+						computer,
+						decl,
+						"the repeated track needs a size in px, such as minmax(200px, 1fr)",
+					)
 					return nil, false
 				}
 
-				track.repeat = count == "auto-fit" ? .Fit : .Fill
+				track.repeat = .Fill
+				if count == "auto-fit" {
+					track.repeat = .Fit
+				}
+
 				auto_repeat = true
-				append(&out, track)
+				append(&tracks, track)
 				continue
 			}
-			append(&out, ..repeated[:])
+
+			append(&tracks, ..repeated[:])
 			continue
 		}
 
-		n, ok := css_int(count)
-		if !ok || n < 1 {
-			bad(c, d, "write repeat(3, 1fr)")
+		repeat_count, ok := css_int(count)
+		if !ok || repeat_count < 1 {
+			warn_unsupported(computer, decl, "write repeat(3, 1fr)")
 			return nil, false
 		}
 
-		if len(out) + n * len(repeated) > MAX_TRACKS {
-			warn(c.sc, d.prop, d.value, fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS), "")
+		if len(tracks) + repeat_count * len(repeated) > MAX_TRACKS {
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS),
+				"",
+			)
 			return nil, false
 		}
 
-		for _ in 0 ..< n do append(&out, ..repeated[:])
+		for _ in 0 ..< repeat_count {
+			append(&tracks, ..repeated[:])
+		}
 	}
 
-	if named do warn(c.sc, d.prop, d.value, "line names are ignored", "place items with line numbers, such as grid-column: 1 / 3")
-	if len(out) > MAX_TRACKS {
-		warn(c.sc, d.prop, d.value, fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS), "")
+	if named {
+		warn(
+			computer.scope,
+			decl.prop,
+			decl.value,
+			"line names are ignored",
+			"place items with line numbers, such as grid-column: 1 / 3",
+		)
+	}
+
+	if len(tracks) > MAX_TRACKS {
+		warn(computer.scope, decl.prop, decl.value, fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS), "")
 		return nil, false
 	}
-	return out, true
+
+	return tracks, true
 }
 
 // definite_track is a track auto-fill can count: one with a size in px or %.
-definite_track :: proc(t: Track) -> bool {
-	is_fixed :: proc(s: Track_Size) -> bool {return s.unit == .Px || s.unit == .Percent}
-	return is_fixed(t.min) || is_fixed(t.max)
+definite_track :: proc(track: Track) -> bool {
+	is_fixed :: proc(size: Track_Size) -> bool {
+		return size.unit == .Px || size.unit == .Percent
+	}
+
+	return is_fixed(track.min) || is_fixed(track.max)
 }
 
-computer_track :: proc(c: ^Computer, d: Decl, token: string) -> (Track, bool) {
+computer_track :: proc(computer: ^Computer, decl: Decl, token: string) -> (Track, bool) {
 	name, args, is_function := css_function(token)
 	switch {
 	case is_function && name == "minmax":
-		lo, hi, ok := cut_top(args, ',')
-		min_size, ok_min := track_size(c, lo)
-		max_size, ok_max := track_size(c, hi)
-		if !ok || !ok_min || !ok_max || min_size.unit == .Fr {
-			bad(c, d, "write minmax(200px, 1fr)")
+		min_text, max_text, has_comma := cut_top(args, ',')
+		min_size, min_ok := track_size(computer, min_text)
+		max_size, max_ok := track_size(computer, max_text)
+
+		invalid := !has_comma || !min_ok || !max_ok || min_size.unit == .Fr
+		if invalid {
+			warn_unsupported(computer, decl, "write minmax(200px, 1fr)")
 			return {}, false
 		}
+
 		return Track{min = min_size, max = max_size}, true
 
 	case is_function && name == "fit-content":
-		warn(c.sc, d.prop, d.value, "fit-content() tracks are sized as auto", "use auto or a px size")
+		warn(computer.scope, decl.prop, decl.value, "fit-content() tracks are sized as auto", "use auto or a px size")
 		return {}, true
 	}
 
-	size, ok := track_size(c, token)
+	size, ok := track_size(computer, token)
 	if !ok {
-		bad(c, d, "use px, %, fr, auto, minmax() or repeat()")
+		warn_unsupported(computer, decl, "use px, %, fr, auto, minmax() or repeat()")
 		return {}, false
 	}
+
 	return Track{min = size, max = size}, true
 }
 
-track_size :: proc(c: ^Computer, token: string) -> (Track_Size, bool) {
-	v := lower(strings.trim_space(token))
-	switch v {
+track_size :: proc(computer: ^Computer, token: string) -> (Track_Size, bool) {
+	size_text := lower(strings.trim_space(token))
+	switch size_text {
 	case "auto":
 		return Track_Size{unit = .Auto}, true
 	case "min-content":
@@ -197,24 +244,29 @@ track_size :: proc(c: ^Computer, token: string) -> (Track_Size, bool) {
 		return Track_Size{unit = .Max_Content}, true
 	}
 
-	if name, args, ok := css_function(v); ok && (name == "min" || name == "max") {
-		return track_limit(c, name, args)
+	function_name, function_args, is_function := css_function(size_text)
+	if is_function && (function_name == "min" || function_name == "max") {
+		return track_limit(computer, function_name, function_args)
 	}
 
-	if number, ok := cut_suffix(v, "fr"); ok {
-		fr, fok := css_number(number)
-		return Track_Size{.Fr, round4(fr)}, fok && fr >= 0 && fr <= 1000
+	if number, ok := cut_suffix(size_text, "fr"); ok {
+		fraction, number_ok := css_number(number)
+		fraction_ok := number_ok && fraction >= 0 && fraction <= MAX_FR
+		return Track_Size{.Fr, round4(fraction)}, fraction_ok
 	}
-	if pct, ok := is_percent(v); ok do return Track_Size{.Percent, round4(pct)}, pct >= 0
 
-	value, ok := lengths_px(c.font, v)
+	if percent, ok := is_percent(size_text); ok {
+		return Track_Size{.Percent, round4(percent)}, percent >= 0
+	}
+
+	value, ok := lengths_px(computer.font, size_text)
 	return Track_Size{.Px, value}, ok && value >= 0
 }
 
 // track_limit is a min() or max() in a track size that still holds a percentage, as agents write
 // minmax(min(240px, 100%), 1fr) so a column never overflows a narrow grid. The percentage only
 // binds in a grid narrower than the px, so min() keeps the px; max() with one is not supported.
-track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
+track_limit :: proc(computer: ^Computer, name, args: string) -> (Track_Size, bool) {
 	values: [dynamic]f64
 	percent := false
 
@@ -223,55 +275,79 @@ track_limit :: proc(c: ^Computer, name, args: string) -> (Track_Size, bool) {
 			percent = true
 			continue
 		}
-		v, ok := lengths_px(c.font, part)
-		if !ok do return {}, false
-		append(&values, v)
+
+		length, ok := lengths_px(computer.font, part)
+		if !ok {
+			return {}, false
+		}
+
+		append(&values, length)
 	}
 
-	if len(values) == 0 || name == "max" && percent do return {}, false
-	value := name == "max" ? max_of(values[:]) : min_of(values[:])
+	if len(values) == 0 || name == "max" && percent {
+		return {}, false
+	}
+
+	value: f64
+	if name == "max" {
+		value = max_of(values[:])
+	} else {
+		value = min_of(values[:])
+	}
+
 	return Track_Size{.Px, value}, value >= 0
 }
 
 // grid_line reads grid-column-start and its kin into place: a line number, or span N.
-grid_line :: proc(c: ^Computer, d: Decl, place: ^Grid_Place) -> bool {
-	v := keyword(d)
-	start := strings.has_suffix(d.prop, "-start")
+grid_line :: proc(computer: ^Computer, decl: Decl, place: ^Grid_Place) -> bool {
+	line_text := keyword(decl)
+	start := strings.has_suffix(decl.prop, "-start")
 
-	if v == "auto" {
-		if start do place.start = 0
-		else do place.end = 0
+	if line_text == "auto" {
+		if start {
+			place.start = 0
+		} else {
+			place.end = 0
+		}
+
 		return true
 	}
 
-	words := strings.fields(v)[:]
+	words := strings.fields(line_text)[:]
 	span := len(words) == 2 && words[0] == "span"
-	if span do words = words[1:]
-	if len(words) == 0 do return false
+	if span {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return false
+	}
 
-	n, ok := css_int(words[0])
-	if len(words) != 1 || !ok || n == 0 || span && n < 1 || n > MAX_TRACKS || n < -MAX_TRACKS {
+	line_number, ok := css_int(words[0])
+	out_of_range := line_number > MAX_TRACKS || line_number < -MAX_TRACKS
+	invalid := len(words) != 1 || !ok || line_number == 0 || span && line_number < 1 || out_of_range
+	if invalid {
 		if !ok && len(words) == 1 {
 			warn(
-				c.sc,
-				d.prop,
-				d.value,
+				computer.scope,
+				decl.prop,
+				decl.value,
 				"named lines and areas are not supported",
 				"use line numbers, such as 1 / 3, or span 2",
 			)
 			return false
 		}
-		bad(c, d, "use a line number such as 2 or -1, or span 2")
+
+		warn_unsupported(computer, decl, "use a line number such as 2 or -1, or span 2")
 		return false
 	}
 
 	switch {
 	case span:
-		place.span = n
+		place.span = line_number
 	case start:
-		place.start = n
+		place.start = line_number
 	case:
-		place.end = n
+		place.end = line_number
 	}
 
 	return true
@@ -285,33 +361,40 @@ expand_grid_place :: proc(prop, value: string) -> [dynamic]Decl {
 	if !found {
 		end = "auto"
 		// A lone name stands for both lines; a number or a span only for the start.
-		if _, ok := css_int(start); !ok && !strings.has_prefix(lower(start), "span") do end = start
+		_, is_number := css_int(start)
+		if !is_number && !strings.has_prefix(lower(start), "span") {
+			end = start
+		}
 	}
 
-	out: [dynamic]Decl
-	append(
-		&out,
-		Decl{strings.concatenate({prop, "-start"}), start},
-		Decl{strings.concatenate({prop, "-end"}), strings.trim_space(end)},
-	)
-	return out
+	start_decl := Decl{strings.concatenate({prop, "-start"}), start}
+	end_decl := Decl{strings.concatenate({prop, "-end"}), strings.trim_space(end)}
+
+	decls: [dynamic]Decl
+	append(&decls, start_decl, end_decl)
+
+	return decls
 }
 
 // expand_grid_area splits grid-area, "row-start / column-start / row-end / column-end".
-expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
+expand_grid_area :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	parts: [dynamic]string
-	for part in strings.split(d.value, "/") do append(&parts, strings.trim_space(part))
+	for part in strings.split(decl.value, "/") {
+		append(&parts, strings.trim_space(part))
+	}
 
 	if len(parts) == 1 {
-		if _, ok := css_int(parts[0]); !ok && !strings.has_prefix(lower(parts[0]), "span") {
+		_, is_number := css_int(parts[0])
+		names_an_area := !is_number && !strings.has_prefix(lower(parts[0]), "span")
+		if names_an_area {
 			if strings.equal_fold(parts[0], "auto") {
 				clear(&parts)
 				append(&parts, "auto", "auto", "auto", "auto")
 			} else {
 				warn(
-					sc,
-					d.prop,
-					d.value,
+					scope,
+					decl.prop,
+					decl.value,
 					"named grid areas are not supported",
 					"place items with grid-column and grid-row, such as grid-column: 1 / 3",
 				)
@@ -321,54 +404,71 @@ expand_grid_area :: proc(d: Decl, sc: Scope) -> [dynamic]Decl {
 	}
 
 	if len(parts) > 4 {
-		warn(sc, d.prop, d.value, "invalid value, ignored", "write row-start / column-start / row-end / column-end")
+		warn(
+			scope,
+			decl.prop,
+			decl.value,
+			"invalid value, ignored",
+			"write row-start / column-start / row-end / column-end",
+		)
 		return nil
 	}
 
-	for len(parts) < 4 do append(&parts, "auto")
+	for len(parts) < 4 {
+		append(&parts, "auto")
+	}
 
-	out: [dynamic]Decl
+	decls: [dynamic]Decl
 	append(
-		&out,
+		&decls,
 		Decl{"grid-row-start", parts[0]},
 		Decl{"grid-column-start", parts[1]},
 		Decl{"grid-row-end", parts[2]},
 		Decl{"grid-column-end", parts[3]},
 	)
 
-	return out
+	return decls
 }
 
 // Grid_Cells is what a grid's children know of their cells before layout: the column width when
 // every column has the same size, which follows from the grid's width.
 Grid_Cells :: struct {
-	col, gap: f64,
-	count:    int,
-	justify:  Align,
+	column_w, gap: f64,
+	count:         int,
+	justify:       Align,
 }
 
-cells_of :: proc(f: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
-	w, known := inner_w.?
-	if !known || len(f.grid.columns) == 0 do return nil
-	t := f.grid.columns[0]
-	for other in f.grid.columns[1:] do if other != t do return nil
+cells_of :: proc(box: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
+	inner_width, known := inner_w.?
+	if !known || len(box.grid.columns) == 0 {
+		return nil
+	}
 
-	n := len(f.grid.columns)
-	switch t.repeat {
+	column := box.grid.columns[0]
+	for other in box.grid.columns[1:] {
+		if other != column {
+			return nil
+		}
+	}
+
+	column_count := len(box.grid.columns)
+	switch column.repeat {
 	case .Fill:
 		size := 1.0
 
-		for s in ([]Track_Size{t.min, t.max}) {
-			#partial switch s.unit {
+		for bound in ([]Track_Size{column.min, column.max}) {
+			#partial switch bound.unit {
 			case .Px:
-				size = max(size, s.value)
+				size = max(size, bound.value)
 			case .Percent:
-				size = max(size, w * s.value / 100)
+				size = max(size, inner_width * bound.value / 100)
 			}
 		}
 
-		n = 1
-		if w >= size do n += int((w - size) / (size + f.gap))
+		column_count = 1
+		if inner_width >= size {
+			column_count += int((inner_width - size) / (size + box.gap))
+		}
 
 	case .Fit:
 		// Its empty repetitions collapse, which depends on the children.
@@ -376,67 +476,89 @@ cells_of :: proc(f: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 	case .None:
 	}
 
-	col: f64
+	column_width: f64
 	switch {
-	case t.max.unit == .Fr && (t.min.unit == .Fr || t.min.unit == .Px):
-		col = (w - f.gap * f64(n - 1)) / f64(n)
-		if t.min.unit == .Px do col = max(col, t.min.value)
-	case t.min == t.max && t.max.unit == .Px:
-		col = t.max.value
-	case t.min == t.max && t.max.unit == .Percent:
-		col = w * t.max.value / 100
+	case column.max.unit == .Fr && (column.min.unit == .Fr || column.min.unit == .Px):
+		column_width = (inner_width - box.gap * f64(column_count - 1)) / f64(column_count)
+		if column.min.unit == .Px {
+			column_width = max(column_width, column.min.value)
+		}
+	case column.min == column.max && column.max.unit == .Px:
+		column_width = column.max.value
+	case column.min == column.max && column.max.unit == .Percent:
+		column_width = inner_width * column.max.value / 100
 	case:
 		return nil
 	}
 
-	return Grid_Cells{max(col, 0), f.gap, n, f.grid.justify_items}
+	return Grid_Cells{max(column_width, 0), box.gap, column_count, box.grid.justify_items}
 }
 
 // cells_width is the width of an item's cells, as the renderer places it (grid.odin line_range).
-cells_width :: proc(g: Grid_Cells, p: Grid_Place) -> f64 {
-	line :: proc(g: Grid_Cells, l: int) -> int {
-		if l > 0 do return l - 1
-		return max(g.count + 1 + l, 0)
+cells_width :: proc(cells: Grid_Cells, grid_place: Grid_Place) -> f64 {
+	line_index :: proc(cells: Grid_Cells, line: int) -> int {
+		if line > 0 {
+			return line - 1
+		}
+
+		return max(cells.count + 1 + line, 0)
 	}
 
-	span := max(p.span, 1)
-	if p.start != 0 && p.end != 0 {
-		span = max(line(g, p.end) - line(g, p.start), line(g, p.start) - line(g, p.end), 1)
+	span := max(grid_place.span, 1)
+	if grid_place.start != 0 && grid_place.end != 0 {
+		start_index := line_index(cells, grid_place.start)
+		end_index := line_index(cells, grid_place.end)
+		span = max(end_index - start_index, start_index - end_index, 1)
 	}
 
-	span = min(span, g.count)
-	return round2(f64(span) * g.col + f64(span - 1) * g.gap)
+	span = min(span, cells.count)
+
+	return round2(f64(span) * cells.column_w + f64(span - 1) * cells.gap)
 }
 
 // apply_grid fills what a grid box has besides its flex fields.
-apply_grid :: proc(st: ^Style, f: ^Box) {
-	f.grid = Grid {
-		columns       = st.columns,
-		rows          = st.rows,
-		auto_rows     = st.auto_rows,
-		justify_items = get2(st.justify_items, Align.Stretch),
-		align_content = st.align_content,
+apply_grid :: proc(style: ^Style, box: ^Box) {
+	box.grid = Grid {
+		columns       = style.columns,
+		rows          = style.rows,
+		auto_rows     = style.auto_rows,
+		justify_items = style.justify_items.? or_else Align.Stretch,
+		align_content = style.align_content,
 	}
 
-	row_gap, column_gap := get2(st.row_gap, 0), get2(st.column_gap, 0)
-	f.gap = column_gap
-	if row_gap != column_gap do f.grid.row_gap = row_gap
+	row_gap := style.row_gap.? or_else 0
+	column_gap := style.column_gap.? or_else 0
+	box.gap = column_gap
+	if row_gap != column_gap {
+		box.grid.row_gap = row_gap
+	}
 }
 
 // grid_css is a grid box's declarations besides the flex ones it shares.
-grid_css :: proc(f: ^Box) -> [dynamic]Decl {
+grid_css :: proc(box: ^Box) -> [dynamic]Decl {
 	decls: [dynamic]Decl
-	if len(f.grid.columns) > 0 do append(&decls, Decl{"grid-template-columns", tracks_css(f.grid.columns[:])})
-	if len(f.grid.rows) > 0 do append(&decls, Decl{"grid-template-rows", tracks_css(f.grid.rows[:])})
-	if f.grid.auto_rows != {} do append(&decls, Decl{"grid-auto-rows", track_css(f.grid.auto_rows)})
-
-	if row_gap, ok := f.grid.row_gap.?; ok {
-		append(&decls, Decl{"gap", strings.concatenate({css_px(row_gap), " ", css_px(f.gap)})})
-	} else if f.gap != 0 {
-		append(&decls, Decl{"gap", css_px(f.gap)})
+	if len(box.grid.columns) > 0 {
+		append(&decls, Decl{"grid-template-columns", tracks_css(box.grid.columns[:])})
 	}
-	if f.grid.justify_items != .Stretch do append(&decls, Decl{"justify-items", grid_align_css(f.grid.justify_items)})
-	if align, ok := f.grid.align_content.?; ok do append(&decls, Decl{"align-content", grid_justify_css(align)})
+	if len(box.grid.rows) > 0 {
+		append(&decls, Decl{"grid-template-rows", tracks_css(box.grid.rows[:])})
+	}
+	if box.grid.auto_rows != {} {
+		append(&decls, Decl{"grid-auto-rows", track_css(box.grid.auto_rows)})
+	}
+
+	if row_gap, ok := box.grid.row_gap.?; ok {
+		append(&decls, Decl{"gap", strings.concatenate({css_px(row_gap), " ", css_px(box.gap)})})
+	} else if box.gap != 0 {
+		append(&decls, Decl{"gap", css_px(box.gap)})
+	}
+
+	if box.grid.justify_items != .Stretch {
+		append(&decls, Decl{"justify-items", grid_align_css(box.grid.justify_items)})
+	}
+	if align, ok := box.grid.align_content.?; ok {
+		append(&decls, Decl{"align-content", grid_justify_css(align)})
+	}
 
 	return decls
 }
@@ -446,25 +568,30 @@ tracks_css :: proc(tracks: []Track) -> string {
 	parts: [dynamic]string
 
 	for i := 0; i < len(tracks); {
-		n := 1
-		for i + n < len(tracks) && tracks[i + n] == tracks[i] do n += 1
+		run_length := 1
+		for i + run_length < len(tracks) && tracks[i + run_length] == tracks[i] {
+			run_length += 1
+		}
 
-		if n > 1 {
-			append(&parts, fmt.aprintf("repeat(%d, %s)", n, track_css(tracks[i])))
+		if run_length > 1 {
+			append(&parts, fmt.aprintf("repeat(%d, %s)", run_length, track_css(tracks[i])))
 		} else {
 			append(&parts, track_css(tracks[i]))
 		}
-		i += n
+
+		i += run_length
 	}
 
 	return strings.join(parts[:], " ")
 }
 
-track_css :: proc(t: Track) -> string {
-	size := track_size_css(t.max)
-	if t.min != t.max do size = strings.concatenate({"minmax(", track_size_css(t.min), ", ", size, ")"})
+track_css :: proc(track: Track) -> string {
+	size := track_size_css(track.max)
+	if track.min != track.max {
+		size = strings.concatenate({"minmax(", track_size_css(track.min), ", ", size, ")"})
+	}
 
-	switch t.repeat {
+	switch track.repeat {
 	case .Fill:
 		return strings.concatenate({"repeat(auto-fill, ", size, ")"})
 	case .Fit:
@@ -475,57 +602,67 @@ track_css :: proc(t: Track) -> string {
 	return size
 }
 
-track_size_css :: proc(s: Track_Size) -> string {
-	#partial switch s.unit {
+track_size_css :: proc(size: Track_Size) -> string {
+	#partial switch size.unit {
 	case .Px:
-		return css_px(s.value)
+		return css_px(size.value)
 	case .Percent, .Fr:
-		return strings.concatenate({css_format_number(s.value), TRACK_UNIT_NAMES[s.unit]})
+		return strings.concatenate({css_format_number(size.value), TRACK_UNIT_NAMES[size.unit]})
 	}
 
-	return TRACK_UNIT_NAMES[s.unit]
+	return TRACK_UNIT_NAMES[size.unit]
 }
 
-grid_align_css :: proc(a: Align) -> string {
-	#partial switch a {
+grid_align_css :: proc(align: Align) -> string {
+	#partial switch align {
 	case .Start:
 		return "start"
 	case .End:
 		return "end"
 	}
-	return align_css(a)
+
+	return align_css(align)
 }
 
-grid_justify_css :: proc(j: Justify) -> string {
-	#partial switch j {
+grid_justify_css :: proc(justify: Justify) -> string {
+	#partial switch justify {
 	case .Start:
 		return "start"
 	case .End:
 		return "end"
 	}
-	return justify_css(j)
+
+	return justify_css(justify)
 }
 
 // grid_place_css writes grid-column or grid-row; empty for auto.
-grid_place_css :: proc(p: Grid_Place) -> string {
-	start, end := "auto", "auto"
-	if p.start != 0 do start = fmt.aprintf("%d", p.start)
-	if p.end != 0 do end = fmt.aprintf("%d", p.end)
+grid_place_css :: proc(grid_place: Grid_Place) -> string {
+	start := "auto"
+	end := "auto"
+	if grid_place.start != 0 {
+		start = fmt.aprintf("%d", grid_place.start)
+	}
+	if grid_place.end != 0 {
+		end = fmt.aprintf("%d", grid_place.end)
+	}
 
-	if p.span > 1 {
-		span := strings.concatenate({"span ", fmt.aprintf("%d", p.span)})
+	if grid_place.span > 1 {
+		span := strings.concatenate({"span ", fmt.aprintf("%d", grid_place.span)})
 		switch {
-		case p.start == 0 && p.end == 0:
+		case grid_place.start == 0 && grid_place.end == 0:
 			return span
-		case p.start != 0 && p.end == 0:
+		case grid_place.start != 0 && grid_place.end == 0:
 			end = span
-		case p.start == 0:
+		case grid_place.start == 0:
 			start = span
 		}
 	}
 
 	if end == "auto" {
-		if start == "auto" do return ""
+		if start == "auto" {
+			return ""
+		}
+
 		return start
 	}
 

@@ -58,51 +58,76 @@ set_thread_name :: proc(name: string) {
 
 footprint :: proc() -> u64 {
 	info: darwin.rusage_info_v0
-	if darwin.proc_pid_rusage(posix.getpid(), .V0, &info) != 0 do return 0
+	pid := posix.getpid()
+	if darwin.proc_pid_rusage(pid, .V0, &info) != 0 {
+		return 0
+	}
+
 	return info.ri_phys_footprint
 }
 
 gpu_allocated :: proc() -> int {
-	dev := MTLCreateSystemDefaultDevice()
-	if dev == nil do return 0
-	defer intrinsics.objc_send(nil, dev, "release")
-	return int(intrinsics.objc_send(uint, dev, "currentAllocatedSize"))
+	device := MTLCreateSystemDefaultDevice()
+	if device == nil {
+		return 0
+	}
+	defer intrinsics.objc_send(nil, device, "release")
+
+	allocated := intrinsics.objc_send(uint, device, "currentAllocatedSize")
+	return int(allocated)
 }
 
 Gpu_Stats :: struct {
-	service: u32,
-	perf:    rawptr,
-	keys:    [4]rawptr,
+	service:  u32,
+	perf_key: rawptr,
+	keys:     [4]rawptr,
 }
 
 gpu_stats_open :: proc() -> Gpu_Stats {
-	g: Gpu_Stats
+	stats: Gpu_Stats
 	UTF8 :: 0x08000100
-	g.service = IOServiceGetMatchingService(0, IOServiceMatching("IOAccelerator"))
-	g.perf = CFStringCreateWithCString(nil, "PerformanceStatistics", UTF8)
-	g.keys = {
+
+	matching := IOServiceMatching("IOAccelerator")
+	stats.service = IOServiceGetMatchingService(0, matching)
+	stats.perf_key = CFStringCreateWithCString(nil, "PerformanceStatistics", UTF8)
+	stats.keys = {
 		CFStringCreateWithCString(nil, "Device Utilization %", UTF8),
 		CFStringCreateWithCString(nil, "Renderer Utilization %", UTF8),
 		CFStringCreateWithCString(nil, "Tiler Utilization %", UTF8),
 		CFStringCreateWithCString(nil, "In use system memory", UTF8),
 	}
-	return g
+
+	return stats
 }
 
-gpu_stats_read :: proc(g: ^Gpu_Stats) -> (out: Gpu_Sample) {
-	if g.service == 0 do return
-	d := IORegistryEntryCreateCFProperty(g.service, g.perf, nil, 0)
-	if d == nil do return
-	defer CFRelease(d)
-	SINT64 :: 4
-	for k, i in g.keys {
-		v: i64
-		n := CFDictionaryGetValue(d, k)
-		if n == nil || !CFNumberGetValue(n, SINT64, &v) do continue
-		if i < 3 do out.util[i] = i32(v)
-		else do out.mem = u64(v)
+gpu_stats_read :: proc(stats: ^Gpu_Stats) -> Gpu_Sample {
+	sample: Gpu_Sample
+	if stats.service == 0 {
+		return sample
 	}
-	return
+
+	perf_stats := IORegistryEntryCreateCFProperty(stats.service, stats.perf_key, nil, 0)
+	if perf_stats == nil {
+		return sample
+	}
+	defer CFRelease(perf_stats)
+
+	SINT64 :: 4
+	for key, i in stats.keys {
+		value: i64
+		number := CFDictionaryGetValue(perf_stats, key)
+		if number == nil || !CFNumberGetValue(number, SINT64, &value) {
+			continue
+		}
+
+		if i < len(sample.utilization) {
+			sample.utilization[i] = i32(value)
+		} else {
+			sample.mem = u64(value)
+		}
+	}
+
+	return sample
 }
 
 @(private = "file")
@@ -128,34 +153,62 @@ Thread_Extended_Info :: struct {
 }
 
 threads :: proc(out: []Thread_Cpu, names: ^map[u64]string) -> int {
-	list: [^]u32
+	THREAD_IDENTIFIER_INFO :: 4
+	THREAD_EXTENDED_INFO :: 5
+
+	thread_list: [^]u32
 	count: u32
 	task := mach_task_self_
-	if task_threads(task, &list, &count) != 0 do return 0
-	n := 0
+	if task_threads(task, &thread_list, &count) != 0 {
+		return 0
+	}
+
+	found := 0
 	for i in 0 ..< int(count) {
-		th := list[i]
-		defer mach_port_deallocate(task, th)
-		if n >= len(out) do continue
-		id: Thread_Identifier_Info
-		k := u32(size_of(id) / 4)
-		if thread_info(th, 4, &id, &k) != 0 do continue
-		ext: Thread_Extended_Info
-		k = u32(size_of(ext) / 4)
-		if thread_info(th, 5, &ext, &k) != 0 do continue
-		out[n] = {id.thread_id, ext.user_time + ext.system_time}
-		n += 1
-		if id.thread_id not_in names {
-			names[id.thread_id] = strings.clone(string(cstring(raw_data(ext.name[:]))))
+		thread := thread_list[i]
+		defer mach_port_deallocate(task, thread)
+
+		if found >= len(out) {
+			continue
+		}
+
+		identifier_info: Thread_Identifier_Info
+		info_count := u32(size_of(identifier_info) / size_of(u32))
+		if thread_info(thread, THREAD_IDENTIFIER_INFO, &identifier_info, &info_count) != 0 {
+			continue
+		}
+
+		extended_info: Thread_Extended_Info
+		info_count = u32(size_of(extended_info) / size_of(u32))
+		if thread_info(thread, THREAD_EXTENDED_INFO, &extended_info, &info_count) != 0 {
+			continue
+		}
+
+		thread_cpu := Thread_Cpu {
+			id     = identifier_info.thread_id,
+			cpu_ns = extended_info.user_time + extended_info.system_time,
+		}
+		out[found] = thread_cpu
+		found += 1
+
+		if identifier_info.thread_id not_in names {
+			thread_name := cstring(raw_data(extended_info.name[:]))
+			names[identifier_info.thread_id] = strings.clone(string(thread_name))
 		}
 	}
-	vm_deallocate(task, uintptr(list), uintptr(count) * size_of(u32))
-	return n
+
+	vm_deallocate(task, uintptr(thread_list), uintptr(count) * size_of(u32))
+
+	return found
 }
 
 cpu_sampler_start :: proc(out_path: string) -> (os.Process, bool) {
-	p, err := os.process_start(
-		{command = {"/usr/bin/sample", fmt.tprint(posix.getpid()), "3600", "1", "-mayDie", "-file", out_path}},
-	)
-	return p, err == nil
+	SAMPLE_SECONDS :: "3600"
+	SAMPLE_INTERVAL_MS :: "1"
+
+	pid := fmt.tprint(posix.getpid())
+	command := []string{"/usr/bin/sample", pid, SAMPLE_SECONDS, SAMPLE_INTERVAL_MS, "-mayDie", "-file", out_path}
+	process, err := os.process_start({command = command})
+
+	return process, err == nil
 }

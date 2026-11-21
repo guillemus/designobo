@@ -32,8 +32,8 @@ Instance :: struct {
 	meta:       [4]u8, // kind, fill, texture slot, stroke align
 	extra:      [2]u16, // gradient ramp row and Stroke_Style, or a vector glyph's band record (lo, hi)
 	// Set by batch_push from the batch's space.
-	xf:         Mat2, // rect space to device
-	clip_xf:    Mat2, // device to the clip rect's space
+	xform:      Mat2, // rect space to device
+	clip_xform: Mat2, // device to the clip rect's space
 	outer:      [4]f32, // a device clip rect around a clip in another space, w >= 1e8 means none
 }
 
@@ -41,13 +41,13 @@ Instance :: struct {
 
 // Where instances draw: what a rotated node's subtree sets for the instances it pushes.
 Space :: struct {
-	xf, clip_xf: Mat2,
-	outer:       [4]f32,
+	xform, clip_xform: Mat2,
+	outer:             [4]f32,
 }
 
 DEVICE_SPACE :: Space{MAT2_IDENTITY, MAT2_IDENTITY, NO_CLIP}
 
-Draw_Cmd :: struct {
+Draw_Command :: struct {
 	first, count: int,
 	textures:     [TEX_SLOTS]u32,
 	used:         int,
@@ -55,80 +55,84 @@ Draw_Cmd :: struct {
 
 Batch :: struct {
 	instances: [dynamic]Instance,
-	cmds:      [dynamic]Draw_Cmd,
-	cur:       Draw_Cmd,
+	commands:  [dynamic]Draw_Command,
+	current:   Draw_Command,
 	space:     Space,
 }
 
 NO_CLIP :: [4]f32{-1e9, -1e9, 2e9, 2e9}
 
-batch_init :: proc(b: ^Batch, allocator: mem.Allocator) {
-	b.instances = make([dynamic]Instance, 0, 1 << 16, allocator)
-	b.cmds = make([dynamic]Draw_Cmd, 0, 64, allocator)
-	b.space = DEVICE_SPACE
+batch_init :: proc(batch: ^Batch, allocator: mem.Allocator) {
+	batch.instances = make([dynamic]Instance, 0, 1 << 16, allocator)
+	batch.commands = make([dynamic]Draw_Command, 0, 64, allocator)
+	batch.space = DEVICE_SPACE
 }
 
-batch_begin :: proc(b: ^Batch) {
-	clear(&b.instances)
-	clear(&b.cmds)
-	b.cur = {}
-	b.space = DEVICE_SPACE
+batch_begin :: proc(batch: ^Batch) {
+	clear(&batch.instances)
+	clear(&batch.commands)
+	batch.current = {}
+	batch.space = DEVICE_SPACE
 }
 
 // Rotated content: the bitmap atlases are axis-aligned, so text draws from glyph curves.
-batch_rotated :: #force_inline proc(b: ^Batch) -> bool {
-	return b.space.xf != MAT2_IDENTITY
+batch_rotated :: #force_inline proc(batch: ^Batch) -> bool {
+	return batch.space.xform != MAT2_IDENTITY
 }
 
-// Returns the texture slot for `tex` in the current draw command, closing the command when all
+// Returns the texture slot for `texture` in the current draw command, closing the command when all
 // slots are taken. Call before pushing the instance that samples it.
-batch_slot :: proc(b: ^Batch, tex: u32) -> u8 {
-	for i in 0 ..< b.cur.used {
-		if b.cur.textures[i] == tex {
+batch_slot :: proc(batch: ^Batch, texture: u32) -> u8 {
+	for i in 0 ..< batch.current.used {
+		if batch.current.textures[i] == texture {
 			return u8(i)
 		}
 	}
 
-	if b.cur.used == TEX_SLOTS {
-		batch_close(b)
+	if batch.current.used == TEX_SLOTS {
+		batch_close(batch)
 	}
 
-	b.cur.textures[b.cur.used] = tex
-	b.cur.used += 1
-	return u8(b.cur.used - 1)
+	batch.current.textures[batch.current.used] = texture
+	batch.current.used += 1
+
+	return u8(batch.current.used - 1)
 }
 
-batch_push :: #force_inline proc(b: ^Batch, inst: Instance) {
-	inst := inst
-	inst.xf, inst.clip_xf, inst.outer = b.space.xf, b.space.clip_xf, b.space.outer
-	append(&b.instances, inst)
+batch_push :: #force_inline proc(batch: ^Batch, instance: Instance) {
+	instance := instance
+	instance.xform = batch.space.xform
+	instance.clip_xform = batch.space.clip_xform
+	instance.outer = batch.space.outer
+	append(&batch.instances, instance)
 }
 
-batch_close :: proc(b: ^Batch) {
-	n := len(b.instances)
-	b.cur.count = n - b.cur.first
-	if b.cur.count > 0 {
-		append(&b.cmds, b.cur)
+batch_close :: proc(batch: ^Batch) {
+	instance_count := len(batch.instances)
+	batch.current.count = instance_count - batch.current.first
+	if batch.current.count > 0 {
+		append(&batch.commands, batch.current)
 	}
 
-	b.cur = {
-		first = n,
+	batch.current = {
+		first = instance_count,
 	}
 }
 
-batch_flush :: proc(b: ^Batch, w, h: f32) {
-	batch_close(b)
-	if len(b.instances) == 0 {
+batch_flush :: proc(batch: ^Batch, w, h: f32) {
+	batch_close(batch)
+	if len(batch.instances) == 0 {
 		return
 	}
 
-	gpu_pass_begin(w, h, st.ramps.texture, raw_data(b.instances), len(b.instances) * size_of(Instance))
-	batch_draw(b)
+	instance_bytes := len(batch.instances) * size_of(Instance)
+	gpu_pass_begin(w, h, state.ramps.texture, raw_data(batch.instances), instance_bytes)
+	batch_draw(batch)
 }
 
-batch_draw :: proc(b: ^Batch) {
-	for &cmd in b.cmds {
-		gpu_draw(i32(cmd.first), i32(cmd.count), &cmd.textures[0], i32(cmd.used))
+batch_draw :: proc(batch: ^Batch) {
+	for &command in batch.commands {
+		gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
 	}
 	gpu_pass_end()
 }

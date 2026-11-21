@@ -1,7 +1,7 @@
 package ui
 
 import "../platform"
-import r "../render"
+import "../render"
 import "../theme"
 import "base:runtime"
 import "core:hash"
@@ -10,22 +10,14 @@ import "core:strings"
 import sdl "vendor:sdl3"
 
 Rect :: platform.Rect
-Color :: r.Color
+Color :: render.Color
 Cursor :: platform.Cursor
 Mods :: platform.Mods
 
 contains :: platform.contains
-frame_alloc :: platform.frame_alloc
+tick_alloc :: platform.tick_alloc
 clipboard_set :: platform.clipboard_set
 clipboard_get :: platform.clipboard_get
-
-@(private)
-plat: ^platform.Platform
-
-@(init)
-bind_platform :: proc "contextless" () {
-	plat = &platform.plat
-}
 
 Dir :: enum u8 {
 	Column,
@@ -58,20 +50,20 @@ Size :: struct {
 	min, max: f32,
 }
 
-fit :: proc(lo: f32 = 0, hi: f32 = 0) -> Size {
-	return {.Fit, 0, lo, hi}
+fit :: proc(min_size: f32 = 0, max_size: f32 = 0) -> Size {
+	return {.Fit, 0, min_size, max_size}
 }
 
-grow :: proc(lo: f32 = 0, hi: f32 = 0) -> Size {
-	return {.Grow, 0, lo, hi}
+grow :: proc(min_size: f32 = 0, max_size: f32 = 0) -> Size {
+	return {.Grow, 0, min_size, max_size}
 }
 
-fixed :: proc(v: f32) -> Size {
-	return {.Fixed, v, v, v}
+fixed :: proc(size: f32) -> Size {
+	return {.Fixed, size, size, size}
 }
 
-percent :: proc(p: f32) -> Size {
-	return {.Percent, p, 0, 0}
+percent :: proc(fraction: f32) -> Size {
+	return {.Percent, fraction, 0, 0}
 }
 
 Pad :: struct {
@@ -79,8 +71,8 @@ Pad :: struct {
 	left, top, right, bottom: f32,
 }
 
-all :: proc(v: f32) -> Pad {
-	return {x = v, y = v}
+all :: proc(padding: f32) -> Pad {
+	return {x = padding, y = padding}
 }
 
 Surface :: enum u8 {
@@ -101,8 +93,8 @@ Surface_Style :: struct {
 	shadow:     theme.Shadow,
 }
 
-surface_style :: proc(s: Surface) -> Surface_Style {
-	switch s {
+surface_style :: proc(surface: Surface) -> Surface_Style {
+	switch surface {
 	case .None:
 	case .Card:
 		return {theme.CANVAS, theme.LINE, theme.RADIUS_XL, theme.SHADOW_CARD}
@@ -166,38 +158,38 @@ Edge :: enum u8 {
 Edges :: bit_set[Edge]
 
 Element :: struct {
-	dir:         Dir,
-	width:       Size,
-	height:      Size,
-	padding:     Pad,
-	gap:         f32,
-	line_gap:    f32,
-	align:       Align,
-	justify:     Justify,
-	wrap:        bool,
-	surface:     Surface,
-	fill:        Color,
-	line:        Color,
-	line_w:      f32,
-	edges:       Edges,
-	dividers:    Color,
-	radius:      f32,
-	shadow:      theme.Shadow,
-	dashed:      bool,
-	clip:        bool,
-	scroll:      bool,
-	float:       Float,
-	offset:      [2]f32,
-	key:         int,
-	name:        string,
-	role:        string,
-	label:       string,
-	cursor:      Cursor,
-	block:       bool,
-	drag_window: bool,
-	passive:     bool,
-	bg:          proc(a: Rect, data: rawptr),
-	bg_data:     rawptr,
+	dir:             Dir,
+	width:           Size,
+	height:          Size,
+	padding:         Pad,
+	gap:             f32,
+	line_gap:        f32,
+	align:           Align,
+	justify:         Justify,
+	wrap:            bool,
+	surface:         Surface,
+	fill:            Color,
+	line:            Color,
+	line_w:          f32,
+	edges:           Edges,
+	dividers:        Color,
+	radius:          f32,
+	shadow:          theme.Shadow,
+	dashed:          bool,
+	clip:            bool,
+	scroll:          bool,
+	float:           Float,
+	offset:          [2]f32,
+	key:             int,
+	name:            string,
+	role:            string,
+	label:           string,
+	cursor:          Cursor,
+	block:           bool,
+	drag_window:     bool,
+	passive:         bool,
+	background:      proc(a: Rect, data: rawptr),
+	background_data: rawptr,
 }
 
 Node_Kind :: enum u8 {
@@ -218,7 +210,7 @@ Flag :: enum u8 {
 Flags :: bit_set[Flag]
 
 Node :: struct {
-	e:           Element,
+	el:          Element,
 	kind:        Node_Kind,
 	flags:       Flags,
 	id:          u64,
@@ -230,15 +222,15 @@ Node :: struct {
 	min_w:       f32,
 	min_h:       f32,
 	content_h:   f32,
-	pref:        f32,
-	str:         string,
+	preferred_w: f32,
+	text:        string,
 	style:       Style,
 	wrap:        bool,
 	ellipsis:    bool,
 	max_lines:   int,
 	align:       Align,
-	line_lo:     i32,
-	line_n:      i32,
+	first_line:  i32,
+	line_count:  i32,
 	icon:        Icon,
 	color:       Color,
 	draw:        proc(a: Rect, data: rawptr),
@@ -255,7 +247,7 @@ Hit :: struct {
 
 Target :: struct {
 	id:    u64,
-	a:     Rect,
+	rect:  Rect,
 	role:  string,
 	label: string,
 	layer: int,
@@ -266,34 +258,34 @@ Deferred :: struct {
 	z:    i32,
 }
 
-Frame :: struct {
-	nodes:      [dynamic]Node,
-	stack:      [dynamic]i32,
-	lines:      [dynamic]Line,
-	floats:     [dynamic]i32,
-	deferred:   [dynamic]Deferred,
-	seen:       map[u64]u32,
-	hits:       [dynamic]Hit,
-	hits_prev:  [dynamic]Hit,
-	hit_of:     map[u64]i32,
-	rects:      map[u64]Rect,
-	rects_prev: map[u64]Rect,
-	text_cur:   map[u64]Text_Info,
-	text_prev:  map[u64]Text_Info,
-	text_mem:   platform.Swap,
-	targets:    [dynamic]Target,
-	labels:     platform.Swap,
-	chain:      [dynamic]u64,
+Tick :: struct {
+	nodes:        [dynamic]Node,
+	stack:        [dynamic]i32,
+	lines:        [dynamic]Line,
+	floats:       [dynamic]i32,
+	deferred:     [dynamic]Deferred,
+	seen:         map[u64]u32,
+	hits:         [dynamic]Hit,
+	hits_prev:    [dynamic]Hit,
+	hit_of:       map[u64]i32,
+	rects:        map[u64]Rect,
+	rects_prev:   map[u64]Rect,
+	text_current: map[u64]Text_Info,
+	text_prev:    map[u64]Text_Info,
+	text_mem:     platform.Swap,
+	targets:      [dynamic]Target,
+	labels:       platform.Swap,
+	chain:        [dynamic]u64,
 }
 
-frame: Frame
+tick: Tick
 
-t: f64
+time: f64
 dt: f64
 busy: bool
 wake_at: f64
 focus: u64
-caret_t: f64
+caret_time: f64
 over: bool
 hot: u64
 active: u64
@@ -302,7 +294,7 @@ hot_text: u64
 last_id: u64
 press_taken: bool
 press_at: [2]f32
-frame_no: u64
+tick_count: u64
 want_cursor: Cursor
 
 @(private)
@@ -321,309 +313,433 @@ menu_state: struct {
 
 @(private)
 tip_state: struct {
-	id:    u64,
-	since: f64,
-	cur:   u64,
-	text:  string,
-	above: bool,
+	id:           u64,
+	since:        f64,
+	requested_id: u64,
+	text:         string,
+	above:        bool,
 }
+
+@(private)
+FNV64_OFFSET :: 0xcbf29ce484222325
+
+@(private)
+FNV64_PRIME :: 0x100000001b3
+
+@(private)
+ID_KEY_SPREAD :: 0x9E3779B97F4A7C15
+
+@(private)
+TIP_DELAY :: 0.45
 
 begin :: proc() {
 	if !inited {
 		inited = true
 		heap := runtime.heap_allocator()
-		frame.nodes = make([dynamic]Node, 0, 1024, heap)
-		frame.stack = make([dynamic]i32, 0, 64, heap)
-		frame.lines = make([dynamic]Line, 0, 1024, heap)
-		frame.floats = make([dynamic]i32, 0, 32, heap)
-		frame.deferred = make([dynamic]Deferred, 0, 32, heap)
-		frame.seen = make(map[u64]u32, 1024, heap)
-		frame.hits = make([dynamic]Hit, 0, 1024, heap)
-		frame.hits_prev = make([dynamic]Hit, 0, 1024, heap)
-		frame.hit_of = make(map[u64]i32, 1024, heap)
-		frame.rects = make(map[u64]Rect, 1024, heap)
-		frame.rects_prev = make(map[u64]Rect, 1024, heap)
-		frame.text_cur = make(map[u64]Text_Info, 64, heap)
-		frame.text_prev = make(map[u64]Text_Info, 64, heap)
-		frame.targets = make([dynamic]Target, 0, 256, heap)
-		frame.chain = make([dynamic]u64, 0, 32, heap)
-		sel.text = make([dynamic]u8, 0, 256, heap)
+		tick.nodes = make([dynamic]Node, 0, 1024, heap)
+		tick.stack = make([dynamic]i32, 0, 64, heap)
+		tick.lines = make([dynamic]Line, 0, 1024, heap)
+		tick.floats = make([dynamic]i32, 0, 32, heap)
+		tick.deferred = make([dynamic]Deferred, 0, 32, heap)
+		tick.seen = make(map[u64]u32, 1024, heap)
+		tick.hits = make([dynamic]Hit, 0, 1024, heap)
+		tick.hits_prev = make([dynamic]Hit, 0, 1024, heap)
+		tick.hit_of = make(map[u64]i32, 1024, heap)
+		tick.rects = make(map[u64]Rect, 1024, heap)
+		tick.rects_prev = make(map[u64]Rect, 1024, heap)
+		tick.text_current = make(map[u64]Text_Info, 64, heap)
+		tick.text_prev = make(map[u64]Text_Info, 64, heap)
+		tick.targets = make([dynamic]Target, 0, 256, heap)
+		tick.chain = make([dynamic]u64, 0, 32, heap)
+		selection.text = make([dynamic]u8, 0, 256, heap)
 		field_buf = make([dynamic]u8, 0, 256, heap)
 		scrolls = make(map[u64]Scroll, 32, heap)
 	}
 
-	frame_no += 1
+	tick_count += 1
 	now := platform.now()
-	dt = clamp(now - t, 0, 0.1)
-	t = now
+	dt = clamp(now - time, 0, 0.1)
+	time = now
 	busy = false
 	press_taken = false
 	want_cursor = .Default
-	sel.live = false
-	tip_state.cur = 0
+	selection.live = false
+	tip_state.requested_id = 0
 	menu_state.seen = false
 	last_id = 0
 
-	frame.hits, frame.hits_prev = frame.hits_prev, frame.hits
-	clear(&frame.hits)
-	frame.rects, frame.rects_prev = frame.rects_prev, frame.rects
-	clear(&frame.rects)
-	frame.text_cur, frame.text_prev = frame.text_prev, frame.text_cur
-	clear(&frame.text_cur)
-	_ = platform.swap(&frame.text_mem)
-	clear(&frame.targets)
-	_ = platform.swap(&frame.labels)
-	clear(&frame.nodes)
-	clear(&frame.stack)
-	clear(&frame.lines)
-	clear(&frame.floats)
-	clear(&frame.deferred)
-	clear(&frame.seen)
-	plat.drag, plat.no_drag = {}, {}
+	tick.hits, tick.hits_prev = tick.hits_prev, tick.hits
+	clear(&tick.hits)
+	tick.rects, tick.rects_prev = tick.rects_prev, tick.rects
+	clear(&tick.rects)
+	tick.text_current, tick.text_prev = tick.text_prev, tick.text_current
+	clear(&tick.text_current)
+	_ = platform.swap(&tick.text_mem)
+	clear(&tick.targets)
+	_ = platform.swap(&tick.labels)
+	clear(&tick.nodes)
+	clear(&tick.stack)
+	clear(&tick.lines)
+	clear(&tick.floats)
+	clear(&tick.deferred)
+	clear(&tick.seen)
+	platform.state.drag = {}
+	platform.state.no_drag = {}
 
 	resolve_hover()
 	scroll_begin()
 
-	if plat.pressed || plat.rpressed {
+	if platform.state.pressed || platform.state.right_pressed {
 		if menu_state.id != 0 && !in_chain(menu_state.id) {
 			menu_state.id = 0
-			if plat.pressed {
-				plat.pressed = false
-				plat.clicks = 0
+			if platform.state.pressed {
+				platform.state.pressed = false
+				platform.state.clicks = 0
 			}
 		}
 	}
-	if plat.pressed {
-		press_at = plat.mouse
-		if active == 0 do active = hot
+
+	if platform.state.pressed {
+		press_at = platform.state.mouse
+		if active == 0 {
+			active = hot
+		}
 	}
 }
 
 @(private)
 resolve_hover :: proc() {
-	clear(&frame.chain)
-	clear(&frame.hit_of)
-	for h, i in frame.hits_prev do frame.hit_of[h.id] = i32(i)
-	hot, hot_scroll, hot_text = 0, 0, 0
+	clear(&tick.chain)
+	clear(&tick.hit_of)
+	for hit, i in tick.hits_prev {
+		tick.hit_of[hit.id] = i32(i)
+	}
+
+	hot = 0
+	hot_scroll = 0
+	hot_text = 0
 	top_hit = -1
-	m := plat.mouse
-	hits := frame.hits_prev[:]
+
+	mouse := platform.state.mouse
+	hits := tick.hits_prev[:]
 	for i := len(hits) - 1; i >= 0; i -= 1 {
-		if .Capture in hits[i].flags && contains(hits[i].rect, m) {
+		hit := hits[i]
+		if .Capture in hit.flags && contains(hit.rect, mouse) {
 			top_hit = i32(i)
 			break
 		}
 	}
-	over = top_hit >= 0
-	if top_hit < 0 do return
 
-	if .Selectable in hits[top_hit].flags do hot_text = hits[top_hit].id
-	i := top_hit
-	for i >= 0 {
-		h := hits[i]
-		if i == top_hit || contains(h.rect, m) {
-			append(&frame.chain, h.id)
-			if hot == 0 && .Clickable in h.flags do hot = h.id
-			if hot_scroll == 0 && .Scroll in h.flags do hot_scroll = h.id
+	over = top_hit >= 0
+	if top_hit < 0 {
+		return
+	}
+
+	topmost := hits[top_hit]
+	if .Selectable in topmost.flags {
+		hot_text = topmost.id
+	}
+
+	hit_idx := top_hit
+	for hit_idx >= 0 {
+		hit := hits[hit_idx]
+		if hit_idx == top_hit || contains(hit.rect, mouse) {
+			append(&tick.chain, hit.id)
+			if hot == 0 && .Clickable in hit.flags {
+				hot = hit.id
+			}
+			if hot_scroll == 0 && .Scroll in hit.flags {
+				hot_scroll = hit.id
+			}
 		}
-		if .Float in h.flags do break
-		i = h.parent
+
+		if .Float in hit.flags {
+			break
+		}
+		hit_idx = hit.parent
 	}
 }
 
 in_chain :: proc(id: u64) -> bool {
-	for c in frame.chain do if c == id do return true
-	return false
-}
-
-end :: proc() {
-	slice.stable_sort_by(frame.deferred[:], proc(a, b: Deferred) -> bool {return a.z < b.z})
-	for d in frame.deferred do draw_tree(d.node, NO_CLIP, -1)
-	clear(&frame.deferred)
-
-	draw_tip()
-
-	if menu_state.id != 0 && !menu_state.seen && !menu_state.opened do menu_state.id = 0
-	menu_state.opened = false
-
-	if !sel.live do sel.id = 0
-	if plat.released do active = 0
-
-	cursor := want_cursor
-	if cursor == .Default && top_hit >= 0 {
-		hits := frame.hits_prev[:]
-		i := top_hit
-		for i >= 0 && cursor == .Default {
-			h := hits[i]
-			if h.cursor != .Default do cursor = h.cursor
-			else if h.id == hot do cursor = .Pointer
-			if .Float in h.flags do break
-			i = h.parent
-		}
-		if cursor == .Default && hot_text != 0 do cursor = .Text
-	}
-	if cursor != .Default && plat.cursor_want == .Default do platform.set_cursor(cursor)
-
-	nd := 0
-	for h in frame.hits {
-		if .Clickable not_in h.flags || nd >= len(plat.no_drag) do continue
-		for d in plat.drag {
-			if d.w > 0 && intersect(d, h.rect).w > 0 {
-				plat.no_drag[nd] = h.rect
-				nd += 1
-				break
-			}
-		}
-	}
-}
-
-key :: proc(k: sdl.Keycode, mods: Mods = {}) -> bool {
-	for &e in plat.events {
-		if e.kind == .Key && !e.used && e.key == k && e.mods == mods {
-			e.used = true
+	for chain_id in tick.chain {
+		if chain_id == id {
 			return true
 		}
 	}
 	return false
 }
 
-wake_in :: proc(s: f64) {
-	at := t + s
-	if wake_at == 0 || at < wake_at do wake_at = at
+end :: proc() {
+	by_z :: proc(a, b: Deferred) -> bool {
+		return a.z < b.z
+	}
+	slice.stable_sort_by(tick.deferred[:], by_z)
+	for deferred_draw in tick.deferred {
+		draw_tree(deferred_draw.node, NO_CLIP, -1)
+	}
+	clear(&tick.deferred)
+
+	draw_tip()
+
+	menu_was_dropped := menu_state.id != 0 && !menu_state.seen && !menu_state.opened
+	if menu_was_dropped {
+		menu_state.id = 0
+	}
+	menu_state.opened = false
+
+	if !selection.live {
+		selection.id = 0
+	}
+	if platform.state.released {
+		active = 0
+	}
+
+	cursor := want_cursor
+	if cursor == .Default && top_hit >= 0 {
+		hits := tick.hits_prev[:]
+		hit_idx := top_hit
+		for hit_idx >= 0 && cursor == .Default {
+			hit := hits[hit_idx]
+			if hit.cursor != .Default {
+				cursor = hit.cursor
+			} else if hit.id == hot {
+				cursor = .Pointer
+			}
+
+			if .Float in hit.flags {
+				break
+			}
+			hit_idx = hit.parent
+		}
+
+		if cursor == .Default && hot_text != 0 {
+			cursor = .Text
+		}
+	}
+	if cursor != .Default && platform.state.cursor_want == .Default {
+		platform.set_cursor(cursor)
+	}
+
+	no_drag_count := 0
+	for hit in tick.hits {
+		if .Clickable not_in hit.flags || no_drag_count >= len(platform.state.no_drag) {
+			continue
+		}
+
+		for drag_rect in platform.state.drag {
+			if drag_rect.w > 0 && intersect(drag_rect, hit.rect).w > 0 {
+				platform.state.no_drag[no_drag_count] = hit.rect
+				no_drag_count += 1
+				break
+			}
+		}
+	}
+}
+
+key :: proc(keycode: sdl.Keycode, mods: Mods = {}) -> bool {
+	for &event in platform.state.events {
+		is_match := event.kind == .Key && !event.used && event.key == keycode && event.mods == mods
+		if is_match {
+			event.used = true
+			return true
+		}
+	}
+	return false
+}
+
+wake_in :: proc(seconds: f64) {
+	wake_time := time + seconds
+	if wake_at == 0 || wake_time < wake_at {
+		wake_at = wake_time
+	}
 }
 
 take_press :: proc() {
 	press_taken = true
-	if plat.pressed do active = 0
-}
-
-id :: proc(name: string, n: int = 0) -> u64 {
-	h := hash.fnv64a(transmute([]u8)name)
-	return h ~ (u64(n) * 0x9E3779B97F4A7C15) | 1
-}
-
-@(private)
-mix :: #force_inline proc(h, v: u64) -> u64 {
-	x := (h ~ v) * 0x100000001b3
-	return x ~ (x >> 29)
-}
-
-@(private)
-make_id :: proc(e: ^Element, loc: runtime.Source_Code_Location) -> u64 {
-	if e.name != "" do return id(e.name, e.key)
-	h: u64 = 0xcbf29ce484222325
-	if len(frame.stack) > 0 do h = frame.nodes[frame.stack[len(frame.stack) - 1]].id
-	h = mix(h, u64(uintptr(raw_data(loc.file_path))))
-	h = mix(h, u64(loc.line) << 20 | u64(loc.column))
-	h = mix(h, u64(e.key))
-	n := frame.seen[h]
-	frame.seen[h] = n + 1
-	if n > 0 do h = mix(h, u64(n))
-	return h | 1
-}
-
-@(private)
-add_node :: proc(e: ^Element, loc: runtime.Source_Code_Location, kind: Node_Kind) -> i32 {
-	idx := i32(len(frame.nodes))
-	parent: i32 = len(frame.stack) > 0 ? frame.stack[len(frame.stack) - 1] : -1
-	nid := make_id(e, loc)
-	e.label = strings.clone(e.label, platform.frame_alloc())
-	append(&frame.nodes, Node{e = e^, kind = kind, id = nid, parent = parent, first = -1, last = -1, next = -1})
-	if parent >= 0 {
-		p := &frame.nodes[parent]
-		if p.last >= 0 do frame.nodes[p.last].next = idx
-		else do p.first = idx
-		p.last = idx
+	if platform.state.pressed {
+		active = 0
 	}
-	if e.float.to != .None && parent >= 0 do append(&frame.floats, idx)
-	return idx
+}
+
+id :: proc(name: string, element_key: int = 0) -> u64 {
+	name_hash := hash.fnv64a(transmute([]u8)name)
+	return name_hash ~ (u64(element_key) * ID_KEY_SPREAD) | 1
+}
+
+@(private)
+hash_mix :: #force_inline proc(h, v: u64) -> u64 {
+	mixed := (h ~ v) * FNV64_PRIME
+	return mixed ~ (mixed >> 29)
+}
+
+@(private)
+make_id :: proc(el: ^Element, loc: runtime.Source_Code_Location) -> u64 {
+	if el.name != "" {
+		return id(el.name, el.key)
+	}
+
+	id_hash: u64 = FNV64_OFFSET
+	if len(tick.stack) > 0 {
+		parent_idx := tick.stack[len(tick.stack) - 1]
+		id_hash = tick.nodes[parent_idx].id
+	}
+
+	id_hash = hash_mix(id_hash, u64(uintptr(raw_data(loc.file_path))))
+	id_hash = hash_mix(id_hash, u64(loc.line) << 20 | u64(loc.column))
+	id_hash = hash_mix(id_hash, u64(el.key))
+
+	repeat_count := tick.seen[id_hash]
+	tick.seen[id_hash] = repeat_count + 1
+	if repeat_count > 0 {
+		id_hash = hash_mix(id_hash, u64(repeat_count))
+	}
+
+	return id_hash | 1
+}
+
+@(private)
+add_node :: proc(el: ^Element, loc: runtime.Source_Code_Location, kind: Node_Kind) -> i32 {
+	new_node_idx := i32(len(tick.nodes))
+
+	parent: i32 = -1
+	if len(tick.stack) > 0 {
+		parent = tick.stack[len(tick.stack) - 1]
+	}
+
+	el.label = strings.clone(el.label, platform.tick_alloc())
+	new_node_id := make_id(el, loc)
+
+	new_node := Node {
+		el     = el^,
+		kind   = kind,
+		id     = new_node_id,
+		parent = parent,
+		first  = -1,
+		last   = -1,
+		next   = -1,
+	}
+	append(&tick.nodes, new_node)
+
+	if parent >= 0 {
+		parent_node := &tick.nodes[parent]
+		if parent_node.last >= 0 {
+			tick.nodes[parent_node.last].next = new_node_idx
+		} else {
+			parent_node.first = new_node_idx
+		}
+
+		parent_node.last = new_node_idx
+	}
+
+	if el.float.to != .None && parent >= 0 {
+		append(&tick.floats, new_node_idx)
+	}
+
+	return new_node_idx
 }
 
 @(deferred_out = close)
-open :: proc(e: Element, loc := #caller_location) -> bool {
-	enter(e, loc)
+open :: proc(el: Element, loc := #caller_location) -> bool {
+	enter(el, loc)
 	return true
 }
 
 close :: proc(ok: bool) {
-	if ok do leave()
+	if ok {
+		leave()
+	}
 }
 
-enter :: proc(e: Element, loc := #caller_location) -> u64 {
-	e := e
-	i := add_node(&e, loc, .Box)
-	append(&frame.stack, i)
-	return frame.nodes[i].id
+enter :: proc(el: Element, loc := #caller_location) -> u64 {
+	el := el
+	node_idx := add_node(&el, loc, .Box)
+	append(&tick.stack, node_idx)
+	return tick.nodes[node_idx].id
 }
 
 leave :: proc() {
-	i := pop(&frame.stack)
-	close_node(i)
+	node_idx := pop(&tick.stack)
+	close_node(node_idx)
 }
 
 @(private)
-cur :: #force_inline proc() -> ^Node {
-	return &frame.nodes[frame.stack[len(frame.stack) - 1]]
+current_node :: #force_inline proc() -> ^Node {
+	current_idx := tick.stack[len(tick.stack) - 1]
+	return &tick.nodes[current_idx]
 }
 
 current :: proc() -> u64 {
-	return len(frame.stack) > 0 ? cur().id : 0
+	if len(tick.stack) > 0 {
+		return current_node().id
+	}
+	return 0
 }
 
 parent_dir :: proc() -> Dir {
-	return len(frame.stack) > 0 ? cur().e.dir : .Column
+	if len(tick.stack) > 0 {
+		return current_node().el.dir
+	}
+	return .Column
 }
 
 @(private)
-close_leaf :: proc(i: i32) {
-	n := &frame.nodes[i]
-	n.w, n.min_w = size_axis(n.e.width, n.w, n.min_w)
-	n.h, n.min_h = size_axis(n.e.height, n.h, n.min_h)
-	last_id = n.id
-	if n.parent < 0 do process_root(i)
+close_leaf :: proc(node_idx: i32) {
+	node := &tick.nodes[node_idx]
+	node.w, node.min_w = size_axis(node.el.width, node.w, node.min_w)
+	node.h, node.min_h = size_axis(node.el.height, node.h, node.min_h)
+
+	last_id = node.id
+	if node.parent < 0 {
+		process_root(node_idx)
+	}
 }
 
 @(private)
-close_node :: proc(i: i32) {
-	fit_box(i)
-	last_id = frame.nodes[i].id
-	if frame.nodes[i].parent < 0 do process_root(i)
+close_node :: proc(node_idx: i32) {
+	fit_box(node_idx)
+
+	node := &tick.nodes[node_idx]
+	last_id = node.id
+	if node.parent < 0 {
+		process_root(node_idx)
+	}
 }
 
 @(private)
-mark :: proc(f: Flags) -> ^Node {
-	n := cur()
-	n.flags += f
-	return n
+mark :: proc(flags: Flags) -> ^Node {
+	node := current_node()
+	node.flags += flags
+	return node
 }
 
 hovered :: proc() -> bool {
-	return in_chain(mark({.Capture}).id)
+	node := mark({.Capture})
+	return in_chain(node.id)
 }
 
 clicked :: proc() -> bool {
-	n := mark({.Capture, .Clickable})
-	return plat.released && active == n.id && in_chain(n.id)
+	node := mark({.Capture, .Clickable})
+	return platform.state.released && active == node.id && in_chain(node.id)
 }
 
 pressed :: proc() -> bool {
-	n := mark({.Capture, .Clickable})
-	return plat.pressed && !press_taken && active == n.id
+	node := mark({.Capture, .Clickable})
+	return platform.state.pressed && !press_taken && active == node.id
 }
 
 held :: proc() -> bool {
-	n := mark({.Capture, .Clickable})
-	return active == n.id && plat.down
+	node := mark({.Capture, .Clickable})
+	return active == node.id && platform.state.down
 }
 
 rclicked :: proc() -> bool {
-	n := mark({.Capture, .Clickable})
-	return plat.rpressed && hot == n.id
+	node := mark({.Capture, .Clickable})
+	return platform.state.right_pressed && hot == node.id
 }
 
 is_hot :: proc() -> bool {
-	n := mark({.Capture, .Clickable})
-	return hot == n.id
+	node := mark({.Capture, .Clickable})
+	return hot == node.id
 }
 
 clickable :: proc() {
@@ -638,39 +754,49 @@ is_active :: proc(id: u64) -> bool {
 	return active == id
 }
 
-fill :: proc(c: Color) {
-	cur().e.fill = c
+fill :: proc(color: Color) {
+	current_node().el.fill = color
 }
 
-line :: proc(c: Color) {
-	cur().e.line = c
+line :: proc(color: Color) {
+	current_node().el.line = color
 }
 
-set_cursor :: proc(c: Cursor) {
-	cur().e.cursor = c
+set_cursor :: proc(cursor: Cursor) {
+	current_node().el.cursor = cursor
 }
 
 rect :: proc() -> Rect {
-	return frame.rects_prev[cur().id]
+	node := current_node()
+	return tick.rects_prev[node.id]
 }
 
 rect_of :: proc(id: u64) -> (Rect, bool) {
-	if a, ok := frame.rects[id]; ok do return a, true
-	a, ok := frame.rects_prev[id]
-	return a, ok
+	if current_rect, ok := tick.rects[id]; ok {
+		return current_rect, true
+	}
+
+	prev_rect, ok := tick.rects_prev[id]
+	return prev_rect, ok
 }
 
 last_rect :: proc() -> Rect {
-	a, _ := rect_of(last_id)
-	return a
+	last, _ := rect_of(last_id)
+	return last
 }
 
 @(private)
 inside_clickable :: proc() -> bool {
-	for i in frame.stack {
-		n := &frame.nodes[i]
-		if .Clickable in n.flags do return true
-		if h, ok := frame.hit_of[n.id]; ok && .Clickable in frame.hits_prev[h].flags do return true
+	for node_idx in tick.stack {
+		node := &tick.nodes[node_idx]
+		if .Clickable in node.flags {
+			return true
+		}
+
+		hit_idx, was_hit := tick.hit_of[node.id]
+		if was_hit && .Clickable in tick.hits_prev[hit_idx].flags {
+			return true
+		}
 	}
 	return false
 }
@@ -680,166 +806,268 @@ over_ui :: proc() -> bool {
 }
 
 over_id :: proc() -> u64 {
-	return top_hit >= 0 ? frame.hits_prev[top_hit].id : 0
+	if top_hit >= 0 {
+		return tick.hits_prev[top_hit].id
+	}
+	return 0
 }
 
 targets :: proc() -> []Target {
-	return frame.targets[:]
+	return tick.targets[:]
 }
 
-top_at :: proc(p: [2]f32) -> i32 {
-	for i := len(frame.hits) - 1; i >= 0; i -= 1 {
-		if .Capture in frame.hits[i].flags && contains(frame.hits[i].rect, p) do return i32(i)
+top_at :: proc(point: [2]f32) -> i32 {
+	for i := len(tick.hits) - 1; i >= 0; i -= 1 {
+		hit := tick.hits[i]
+		if .Capture in hit.flags && contains(hit.rect, point) {
+			return i32(i)
+		}
 	}
 	return -1
 }
 
-reachable :: proc(tg: Target) -> bool {
-	c := [2]f32{tg.a.x + tg.a.w / 2, tg.a.y + tg.a.h / 2}
-	i := top_at(c)
-	if i < 0 do return true
-	for i >= 0 {
-		h := frame.hits[i]
-		if h.id == tg.id do return true
-		if .Float in h.flags do break
-		i = h.parent
+reachable :: proc(target: Target) -> bool {
+	center := [2]f32{target.rect.x + target.rect.w / 2, target.rect.y + target.rect.h / 2}
+	hit_idx := top_at(center)
+	if hit_idx < 0 {
+		return true
+	}
+
+	for hit_idx >= 0 {
+		hit := tick.hits[hit_idx]
+		if hit.id == target.id {
+			return true
+		}
+		if .Float in hit.flags {
+			break
+		}
+		hit_idx = hit.parent
 	}
 	return false
 }
 
-covered :: proc(p: [2]f32) -> bool {
-	return top_at(p) >= 0
+covered :: proc(point: [2]f32) -> bool {
+	return top_at(point) >= 0
 }
 
 spacer :: proc(loc := #caller_location) {
-	e := Element{}
-	if parent_dir() == .Row do e.width = grow()
-	else do e.height = grow()
-	enter(e, loc)
+	el := Element{}
+	if parent_dir() == .Row {
+		el.width = grow()
+	} else {
+		el.height = grow()
+	}
+
+	enter(el, loc)
 	leave()
 }
 
-gap :: proc(v: f32, loc := #caller_location) {
-	e := Element{}
-	if parent_dir() == .Row do e.width = fixed(v)
-	else do e.height = fixed(v)
-	enter(e, loc)
+gap :: proc(size: f32, loc := #caller_location) {
+	el := Element{}
+	if parent_dir() == .Row {
+		el.width = fixed(size)
+	} else {
+		el.height = fixed(size)
+	}
+
+	enter(el, loc)
 	leave()
 }
 
-box :: proc(e: Element, loc := #caller_location) {
-	enter(e, loc)
+box :: proc(el: Element, loc := #caller_location) {
+	enter(el, loc)
 	leave()
 }
 
-icon :: proc(ic: Icon, color: Color = {}, size: f32 = 16, loc := #caller_location) {
-	e := Element {
+icon :: proc(icon_kind: Icon, color: Color = {}, size: f32 = 16, loc := #caller_location) {
+	el := Element {
 		width  = fixed(size),
 		height = fixed(size),
 	}
-	i := add_node(&e, loc, .Icon)
-	n := &frame.nodes[i]
-	n.icon = ic
-	n.color = color.a > 0 ? color : theme.MUTED
-	n.w, n.h, n.min_w, n.min_h = size, size, size, size
-	close_leaf(i)
+	node_idx := add_node(&el, loc, .Icon)
+
+	icon_color: Color = theme.MUTED
+	if color.a > 0 {
+		icon_color = color
+	}
+
+	node := &tick.nodes[node_idx]
+	node.icon = icon_kind
+	node.color = icon_color
+	node.w = size
+	node.h = size
+	node.min_w = size
+	node.min_h = size
+	close_leaf(node_idx)
 }
 
-custom :: proc(e: Element, draw: proc(a: Rect, data: rawptr), data: rawptr = nil, loc := #caller_location) {
-	e := e
-	i := add_node(&e, loc, .Custom)
-	n := &frame.nodes[i]
-	n.draw = draw
-	n.data = data
-	if e.width.kind == .Fixed do n.w = e.width.value
-	if e.height.kind == .Fixed do n.h = e.height.value
-	close_leaf(i)
+custom :: proc(el: Element, draw: proc(a: Rect, data: rawptr), data: rawptr = nil, loc := #caller_location) {
+	el := el
+	node_idx := add_node(&el, loc, .Custom)
+
+	node := &tick.nodes[node_idx]
+	node.draw = draw
+	node.data = data
+	if el.width.kind == .Fixed {
+		node.w = el.width.value
+	}
+	if el.height.kind == .Fixed {
+		node.h = el.height.value
+	}
+
+	close_leaf(node_idx)
 }
 
-bg :: proc(data: $T, draw: proc(a: Rect, data: ^T)) {
-	n := cur()
-	n.e.bg = transmute(proc(a: Rect, data: rawptr))draw
-	n.e.bg_data = new_clone(data, frame_alloc())
+background :: proc(data: $T, draw: proc(a: Rect, data: ^T)) {
+	node := current_node()
+	node.el.background = transmute(proc(a: Rect, data: rawptr))draw
+	node.el.background_data = new_clone(data, tick_alloc())
 }
 
-paint :: proc(e: Element, data: $T, draw: proc(a: Rect, data: ^T), loc := #caller_location) {
-	p := new_clone(data, frame_alloc())
-	custom(e, transmute(proc(a: Rect, data: rawptr))draw, p, loc)
+paint :: proc(el: Element, data: $T, draw: proc(a: Rect, data: ^T), loc := #caller_location) {
+	data_copy := new_clone(data, tick_alloc())
+	custom(el, transmute(proc(a: Rect, data: rawptr))draw, data_copy, loc)
 }
 
 @(private)
 draw_tip :: proc() {
-	if tip_state.cur == 0 {
+	if tip_state.requested_id == 0 {
 		tip_state.id = 0
 		return
 	}
-	if tip_state.id != tip_state.cur {
-		tip_state.id = tip_state.cur
-		tip_state.since = t
+
+	if tip_state.id != tip_state.requested_id {
+		tip_state.id = tip_state.requested_id
+		tip_state.since = time
 	}
-	wait := 0.45 - (t - tip_state.since)
+
+	wait := TIP_DELAY - (time - tip_state.since)
 	if wait > 0 {
 		wake_in(wait + 0.01)
 		return
 	}
-	a, ok := rect_of(tip_state.cur)
-	if !ok do return
-	fl := Float {
+
+	anchor_rect, ok := rect_of(tip_state.requested_id)
+	if !ok {
+		return
+	}
+
+	tip_on := Anchor.Bottom
+	tip_self := Anchor.Top
+	tip_offset_y: f32 = 6
+	if tip_state.above {
+		tip_on = .Top
+		tip_self = .Bottom
+		tip_offset_y = -6
+	}
+
+	tip_float := Float {
 		to     = .Rect,
-		rect   = a,
-		on     = tip_state.above ? .Top : .Bottom,
-		self   = tip_state.above ? .Bottom : .Top,
-		offset = {0, tip_state.above ? -6 : 6},
+		rect   = anchor_rect,
+		on     = tip_on,
+		self   = tip_self,
+		offset = {0, tip_offset_y},
 		clamp  = true,
 	}
-	if open({float = fl, surface = .Tip, height = fixed(26), padding = {x = 8}, dir = .Row, align = .Center}) {
+	tip_box := Element {
+		float = tip_float,
+		surface = .Tip,
+		height = fixed(26),
+		padding = {x = 8},
+		dir = .Row,
+		align = .Center,
+	}
+	if open(tip_box) {
 		label(tip_state.text, {variant = .Label})
 	}
 }
 
 tooltip :: proc(tip: string, above := false) {
-	if tip == "" || len(frame.stack) == 0 do return
-	n := cur()
-	if !in_chain(n.id) do return
-	if active != 0 && active != n.id do return
-	tip_state.cur = n.id
-	tip_state.text = strings.clone(tip, frame_alloc())
+	if tip == "" || len(tick.stack) == 0 {
+		return
+	}
+
+	node := current_node()
+	if !in_chain(node.id) {
+		return
+	}
+	if active != 0 && active != node.id {
+		return
+	}
+
+	tip_state.requested_id = node.id
+	tip_state.text = strings.clone(tip, tick_alloc())
 	tip_state.above = above
 }
 
 open_menu :: proc(name: string, right := false, up := false, anchor: u64 = 0) {
 	from := anchor
-	if from == 0 do from = active != 0 ? active : last_id
-	a, _ := rect_of(from)
+	if from == 0 {
+		from = last_id
+		if active != 0 {
+			from = active
+		}
+	}
+	anchor_rect, _ := rect_of(from)
+
 	on, self: Anchor
 	switch {
 	case !up && !right:
-		on, self = .Bottom_Left, .Top_Left
+		on = .Bottom_Left
+		self = .Top_Left
 	case !up && right:
-		on, self = .Bottom_Right, .Top_Right
+		on = .Bottom_Right
+		self = .Top_Right
 	case up && !right:
-		on, self = .Top_Left, .Bottom_Left
+		on = .Top_Left
+		self = .Bottom_Left
 	case:
-		on, self = .Top_Right, .Bottom_Right
+		on = .Top_Right
+		self = .Bottom_Right
 	}
-	open_menu_float(name, {to = .Rect, rect = a, on = on, self = self, offset = {0, up ? -4 : 4}, clamp = true})
+
+	offset_y: f32 = 4
+	if up {
+		offset_y = -4
+	}
+
+	menu_float := Float {
+		to     = .Rect,
+		rect   = anchor_rect,
+		on     = on,
+		self   = self,
+		offset = {0, offset_y},
+		clamp  = true,
+	}
+	open_menu_float(name, menu_float)
 }
 
-open_menu_at :: proc(name: string, p: [2]f32) {
-	open_menu_float(name, {to = .Rect, rect = {p.x, p.y, 0, 0}, clamp = true})
+open_menu_at :: proc(name: string, point: [2]f32) {
+	menu_float := Float {
+		to    = .Rect,
+		rect  = {point.x, point.y, 0, 0},
+		clamp = true,
+	}
+	open_menu_float(name, menu_float)
 }
 
-open_menu_float :: proc(name: string, f: Float) {
-	f := f
-	if f.z == 0 do f.z = 100
+open_menu_float :: proc(name: string, menu_float: Float) {
+	menu_float := menu_float
+	if menu_float.z == 0 {
+		menu_float.z = 100
+	}
+
 	menu_state.id = id(name)
-	menu_state.float = f
+	menu_state.float = menu_float
 	menu_state.opened = true
 }
 
 toggle_menu :: proc(name: string, right := false, up := false, anchor: u64 = 0) {
-	if menu_state.id == id(name) do menu_state.id = 0
-	else do open_menu(name, right, up, anchor)
+	if menu_state.id == id(name) {
+		menu_state.id = 0
+	} else {
+		open_menu(name, right, up, anchor)
+	}
 }
 
 close_menu :: proc() {
@@ -847,7 +1075,9 @@ close_menu :: proc() {
 }
 
 menu_open :: proc(name := "") -> bool {
-	if name == "" do return menu_state.id != 0
+	if name == "" {
+		return menu_state.id != 0
+	}
 	return menu_state.id == id(name)
 }
 
@@ -865,72 +1095,102 @@ popover :: proc(
 	loc := #caller_location,
 ) -> bool {
 	ok := popup(name, width, padding, loc)
-	if ok do cur().e.gap = gap
+	if ok {
+		current_node().el.gap = gap
+	}
 	return ok
 }
 
 @(private)
 popup :: proc(name: string, width: f32, padding: Pad, loc: runtime.Source_Code_Location) -> bool {
-	if menu_state.id != id(name) do return false
+	if menu_state.id != id(name) {
+		return false
+	}
 	if !menu_state.opened && key(sdl.K_ESCAPE) {
 		menu_state.id = 0
 		return false
 	}
 	menu_state.seen = true
-	enter(
-		{
-			name = name,
-			width = width > 0 ? fixed(width) : fit(),
-			surface = .Popover,
-			padding = padding,
-			float = menu_state.float,
-			block = true,
-		},
-		loc,
-	)
+
+	popup_width := fit()
+	if width > 0 {
+		popup_width = fixed(width)
+	}
+
+	popup_box := Element {
+		name    = name,
+		width   = popup_width,
+		surface = .Popover,
+		padding = padding,
+		float   = menu_state.float,
+		block   = true,
+	}
+	enter(popup_box, loc)
 	return true
 }
 
 item :: proc(
 	text: string,
-	ic: Icon = .None,
+	item_icon: Icon = .None,
 	danger := false,
 	checked := false,
 	keys := "",
 	loc := #caller_location,
 ) -> bool {
-	hit := false
-	if open(
-		{
-			dir = .Row,
-			width = grow(),
-			height = fixed(32),
-			padding = {x = 8},
-			gap = 10,
-			align = .Center,
-			radius = 6,
-			role = "menuitem",
-			label = text,
-		},
-		loc,
-	) {
-		hit = clicked()
-		fill(hovered() ? theme.FILL_STRONG : {})
-		if ic != .None do icon(ic, danger ? theme.DANGER : theme.MUTED)
-		label(text, {tone = danger ? .Danger : .Ink, width = grow()})
-		if keys != "" do label(keys, {tone = .Muted, variant = .Label})
-		if checked do icon(.Check, theme.INK)
+	row := Element {
+		dir = .Row,
+		width = grow(),
+		height = fixed(32),
+		padding = {x = 8},
+		gap = 10,
+		align = .Center,
+		radius = 6,
+		role = "menuitem",
+		label = text,
 	}
-	if hit do menu_state.id = 0
+
+	hit := false
+	if open(row, loc) {
+		hit = clicked()
+
+		row_fill: Color
+		if hovered() {
+			row_fill = theme.FILL_STRONG
+		}
+		fill(row_fill)
+
+		icon_color: Color = theme.MUTED
+		text_tone := Tone.Ink
+		if danger {
+			icon_color = theme.DANGER
+			text_tone = .Danger
+		}
+
+		if item_icon != .None {
+			icon(item_icon, icon_color)
+		}
+		label(text, {tone = text_tone, width = grow()})
+		if keys != "" {
+			label(keys, {tone = .Muted, variant = .Label})
+		}
+		if checked {
+			icon(.Check, theme.INK)
+		}
+	}
+
+	if hit {
+		menu_state.id = 0
+	}
 	return hit
 }
 
 separator :: proc(loc := #caller_location) {
 	if open({width = grow(), padding = {y = 4}}, loc) {
-		box({width = grow(), height = fixed(1 / dpr()), fill = theme.LINE})
+		hairline := 1 / pixel_ratio()
+		box({width = grow(), height = fixed(hairline), fill = theme.LINE})
 	}
 }
 
-line_width :: proc(w: f32) {
-	cur().e.line_w = w
+line_width :: proc(width: f32) {
+	current_node().el.line_w = width
 }

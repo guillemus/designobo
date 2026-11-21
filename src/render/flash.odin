@@ -1,6 +1,6 @@
 package renderer
 
-import ar "../arena"
+import "../arena"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
@@ -24,27 +24,29 @@ flash_arena: virtual.Arena
 
 // The content hash of each node by id, in the temp allocator, for flash_changed once the
 // frame has changed.
-node_hashes :: proc(fr: ^Frame) -> map[string]u64 {
-	hashes := make(map[string]u64, len(fr.nodes), context.temp_allocator)
-	for &n in fr.nodes {
-		hashes[strings.clone(str_get(fr, n.id), context.temp_allocator)] = node_hash(fr, &n)
+node_hashes :: proc(frame: ^Frame) -> map[string]u64 {
+	hashes := make(map[string]u64, len(frame.nodes), context.temp_allocator)
+	for &node in frame.nodes {
+		node_id := strings.clone(str_get(frame, node.id), context.temp_allocator)
+		hashes[node_id] = node_hash(frame, &node)
 	}
+
 	return hashes
 }
 
 // Flashes the nodes of next that are new or differ from before.
 flash_changed :: proc(before: map[string]u64, next: ^Frame) {
-	context.allocator = st.alloc
+	context.allocator = state.allocator
 	if cap(flashes) == 0 {
-		flashes = make([dynamic]Flash, 0, 64, st.alloc)
+		flashes = make([dynamic]Flash, 0, 64, state.allocator)
 	}
 
 	changed := make([dynamic]string, 0, 16, context.temp_allocator)
-	for &n, i in next.nodes {
-		id := str_get(next, n.id)
-		h, found := before[id]
-		if i > 0 && (!found || h != node_hash(next, &n)) {
-			append(&changed, id)
+	for &node, i in next.nodes {
+		node_id := str_get(next, node.id)
+		before_hash, found := before[node_id]
+		if i > 0 && (!found || before_hash != node_hash(next, &node)) {
+			append(&changed, node_id)
 		}
 	}
 
@@ -54,78 +56,112 @@ flash_changed :: proc(before: map[string]u64, next: ^Frame) {
 
 	if len(changed) > FLASH_MAX_NODES {
 		clear(&changed)
-		append(&changed, str_get(next, next.nodes[0].id))
+		root_id := str_get(next, next.nodes[0].id)
+		append(&changed, root_id)
 	}
 
 	now := host_now()
-	for id in changed {
-		append(&flashes, Flash{strings.clone(id, virtual.arena_allocator(&flash_arena)), now})
+	flash_allocator := virtual.arena_allocator(&flash_arena)
+	for node_id in changed {
+		flash := Flash {
+			id    = strings.clone(node_id, flash_allocator),
+			start = now,
+		}
+		append(&flashes, flash)
 	}
+
 	scene_moved()
 }
 
 // A hash of what a node draws by itself: not its children, ids, pool offsets or layout output,
 // which differ between two parses of the same content.
-node_hash :: proc(fr: ^Frame, n: ^Node) -> u64 {
-	h := u64(14695981039346656037)
-	mix :: proc(h: ^u64, data: []byte) {
-		for c in data {
-			h^ = (h^ ~ u64(c)) * 1099511628211
+node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
+	FNV_OFFSET_BASIS :: 14695981039346656037
+	FNV_PRIME :: 1099511628211
+
+	hash := u64(FNV_OFFSET_BASIS)
+	mix :: proc(hash: ^u64, data: []byte) {
+		for byte_value in data {
+			hash^ = (hash^ ~ u64(byte_value)) * FNV_PRIME
 		}
 	}
 
-	c := n^
-	c.id, c.name = {}, {}
-	c.end, c.parent, c.gradient, c.shadow_first = 0, 0, 0, 0
-	c.text_ix, c.grid_ix = 0, 0
-	c.frozen, c.late_stroke = false, false
-	c.box, c.bounds, c.xf = {}, {}, {}
-	c.transform_first = 0
-	c.content_w, c.min_content, c.content_h = 0, 0, 0
-	mix(&h, mem.ptr_to_bytes(&c))
+	own := node^
+	own.id = {}
+	own.name = {}
+	own.end = 0
+	own.parent = 0
+	own.gradient = 0
+	own.shadow_first = 0
+	own.text_index = 0
+	own.grid_index = 0
+	own.frozen = false
+	own.late_stroke = false
+	own.box = {}
+	own.bounds = {}
+	own.xform = {}
+	own.transform_first = 0
+	own.content_w = 0
+	own.min_content = 0
+	own.content_h = 0
+	mix(&hash, mem.ptr_to_bytes(&own))
 
-	ti := text_of(fr, n)
-	tc := ti^
-	tc.text, tc.family, tc.source, tc.span_first = {}, {}, {}, 0
-	tc.glyph_first, tc.glyph_count, tc.line_first, tc.line_count, tc.deco_first, tc.deco_count = 0, 0, 0, 0, 0, 0
-	mix(&h, mem.ptr_to_bytes(&tc))
-	mix(&h, transmute([]byte)str_get(fr, ti.text))
-	mix(&h, transmute([]byte)str_get(fr, ti.family))
-	mix(&h, transmute([]byte)str_get(fr, ti.source))
+	text_info := text_of(frame, node)
+	own_text := text_info^
+	own_text.text = {}
+	own_text.family = {}
+	own_text.source = {}
+	own_text.span_first = 0
+	own_text.glyph_first = 0
+	own_text.glyph_count = 0
+	own_text.line_first = 0
+	own_text.line_count = 0
+	own_text.decoration_first = 0
+	own_text.decoration_count = 0
+	mix(&hash, mem.ptr_to_bytes(&own_text))
+	mix(&hash, transmute([]byte)str_get(frame, text_info.text))
+	mix(&hash, transmute([]byte)str_get(frame, text_info.family))
+	mix(&hash, transmute([]byte)str_get(frame, text_info.source))
 
-	gi := grid_of(fr, n)
-	gc := gi^
-	gc.cols.first, gc.rows.first, gc.cell, gc.grid_first, gc.grid_cols, gc.grid_rows = 0, 0, {}, 0, 0, 0
-	mix(&h, mem.ptr_to_bytes(&gc))
+	grid_info := grid_of(frame, node)
+	own_grid := grid_info^
+	own_grid.columns.first = 0
+	own_grid.rows.first = 0
+	own_grid.cell = {}
+	own_grid.grid_first = 0
+	own_grid.grid_columns = 0
+	own_grid.grid_rows = 0
+	mix(&hash, mem.ptr_to_bytes(&own_grid))
 
-	if n.fill_kind == .Gradient {
-		g := fr.gradients[n.gradient]
-		mix(&h, mem.ptr_to_bytes(&g))
+	if node.fill_kind == .Gradient {
+		gradient := frame.gradients[node.gradient]
+		mix(&hash, mem.ptr_to_bytes(&gradient))
 	}
 
-	for k in 0 ..< int(n.shadow_count) {
-		s := fr.shadows[int(n.shadow_first) + k]
-		mix(&h, mem.ptr_to_bytes(&s))
+	for k in 0 ..< int(node.shadow_count) {
+		shadow := frame.shadows[int(node.shadow_first) + k]
+		mix(&hash, mem.ptr_to_bytes(&shadow))
 	}
 
-	for k in 0 ..< int(n.transform_count) {
-		f := fr.transforms[int(n.transform_first) + k]
-		mix(&h, mem.ptr_to_bytes(&f))
+	for k in 0 ..< int(node.transform_count) {
+		transform := frame.transforms[int(node.transform_first) + k]
+		mix(&hash, mem.ptr_to_bytes(&transform))
 	}
 
-	for k in 0 ..< int(ti.span_count) {
-		s := fr.spans[int(ti.span_first) + k]
-		mix(&h, mem.ptr_to_bytes(&s))
+	for k in 0 ..< int(text_info.span_count) {
+		span := frame.spans[int(text_info.span_first) + k]
+		mix(&hash, mem.ptr_to_bytes(&span))
 	}
 
-	for r in ([2]Track_Range{gi.cols, gi.rows}) {
-		for t in fr.tracks[r.first:][:r.count] {
-			t := t
-			mix(&h, mem.ptr_to_bytes(&t))
+	track_ranges := [2]Track_Range{grid_info.columns, grid_info.rows}
+	for track_range in track_ranges {
+		for track in frame.tracks[track_range.first:][:track_range.count] {
+			track := track
+			mix(&hash, mem.ptr_to_bytes(&track))
 		}
 	}
 
-	return h
+	return hash
 }
 
 // A fading tint and ring on each changed node; asks for frames until they are gone.
@@ -135,48 +171,43 @@ draw_flashes :: proc() {
 	}
 
 	now := host_now()
-	d := st.dpr
+	pixel_ratio := state.pixel_ratio
 	kept := 0
 
-	for f in flashes {
-		t := (now - f.start) / FLASH_MS
-		if t >= 1 {
+	for flash in flashes {
+		progress := (now - flash.start) / FLASH_MS
+		if progress >= 1 {
 			continue
 		}
 
-		flashes[kept] = f
+		flashes[kept] = flash
 		kept += 1
 
-		ref, ok := node_ref(f.id)
-		if !ok {
-			continue
+		ref := node_ref(flash.id) or_continue
+
+		frame := &state.frames[ref.frame]
+		node := &frame.nodes[ref.node]
+		box, scale := node_overlay(frame, node)
+
+		fade := f32(1 - progress * progress)
+		instance := Instance {
+			rect   = {box.x, box.y, box.w, box.h},
+			radii  = node.radius * scale,
+			clip   = NO_CLIP,
+			color0 = with_alpha(PRESENCE_COLOR, 0.14 * fade),
+			color1 = with_alpha(PRESENCE_COLOR, fade),
+			params = {2 * pixel_ratio + 1, 2 * pixel_ratio, 0, 1},
+			meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, u8(Stroke_Align.Center)},
 		}
-
-		fr := &st.frames[ref.frame]
-		n := &fr.nodes[ref.node]
-		box, sc := node_overlay(fr, n)
-
-		fade := f32(1 - t * t)
-		batch_push(
-			&st.batch,
-			Instance {
-				rect = {box.x, box.y, box.w, box.h},
-				radii = n.radius * sc,
-				clip = NO_CLIP,
-				color0 = with_alpha(PRESENCE_COLOR, 0.14 * fade),
-				color1 = with_alpha(PRESENCE_COLOR, fade),
-				params = {2 * d + 1, 2 * d, 0, 1},
-				meta = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, u8(Stroke_Align.Center)},
-			},
-		)
+		batch_push(&state.batch, instance)
 	}
 
-	st.batch.space = DEVICE_SPACE
+	state.batch.space = DEVICE_SPACE
 	resize(&flashes, kept)
 
 	if kept == 0 {
-		ar.reset(&flash_arena)
+		arena.reset(&flash_arena)
 	}
 
-	st.more_frames = true
+	state.more_frames = true
 }

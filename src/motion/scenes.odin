@@ -58,11 +58,16 @@ scenes := [?]Scene {
 }
 
 find_scene :: proc(name: string) -> int {
-	for s, i in scenes do if s.name == name do return i
+	for scene, i in scenes {
+		if scene.name == name {
+			return i
+		}
+	}
+
 	return -1
 }
 
-draw_scene :: proc(s: ^Scene, t: f32, x, y, scale, dpr: f32) {
-	set_view(x, y, scale, dpr, s.w, s.h)
-	s.draw(t)
+draw_scene :: proc(scene: ^Scene, t: f32, x, y, scale, pixel_ratio: f32) {
+	set_view(x, y, scale, pixel_ratio, scene.w, scene.h)
+	scene.draw(t)
 }

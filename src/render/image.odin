@@ -33,134 +33,142 @@ Image :: struct {
 }
 
 image_intern :: proc(url: string) -> int {
-	if id, ok := st.image_ids[url]; ok {
-		st.images[id].orphan = false
-		st.images[id].used = true
-		return id
+	if existing_id, ok := state.image_ids[url]; ok {
+		state.images[existing_id].orphan = false
+		state.images[existing_id].used = true
+		return existing_id
 	}
 
-	owned := strings.clone(url, st.alloc)
+	owned_url := strings.clone(url, state.allocator)
+	new_image := Image {
+		url  = owned_url,
+		used = true,
+	}
+
 	id: int
-
-	if n := len(st.image_free); n > 0 {
-		id = st.image_free[n - 1]
-		pop(&st.image_free)
-		st.images[id] = Image {
-			url  = owned,
-			used = true,
-		}
+	if free_count := len(state.image_free); free_count > 0 {
+		id = state.image_free[free_count - 1]
+		pop(&state.image_free)
+		state.images[id] = new_image
 	} else {
-		id = len(st.images)
-		append(&st.images, Image{url = owned, used = true})
+		id = len(state.images)
+		append(&state.images, new_image)
 	}
 
-	st.image_ids[owned] = id
+	state.image_ids[owned_url] = id
 	return id
 }
 
 // Images load lazily the first time they are drawn, so off-screen frames fetch nothing.
-// bw/bh is the box the image is drawn into in device px, which sizes the decode.
-image_request :: proc(id: int, bw, bh: f32, fit: Image_Fit) -> ^Image {
-	img := &st.images[id]
-	img.last_frame = st.frame_index
+// box_w/box_h is the box the image is drawn into in device px, which sizes the decode.
+image_request :: proc(id: int, box_w, box_h: f32, fit: Image_Fit) -> ^Image {
+	image := &state.images[id]
+	image.last_frame = state.frame_index
 
-	switch img.state {
+	switch image.state {
 	case .Idle:
-		img.state = .Loading
-		img.limit = image_limit(max(bw, bh))
-		image_load(id, img)
+		image.state = .Loading
+		image.limit = image_limit(max(box_w, box_h))
+		image_load(id, image)
 	case .Ready:
-		if img.need_frame != st.frame_index {
-			img.need_last = img.need
-			img.need = 0
-			img.need_frame = st.frame_index
+		if image.need_frame != state.frame_index {
+			image.need_last = image.need
+			image.need = 0
+			image.need_frame = state.frame_index
 		}
-		img.need = max(img.need, image_drawn_px(img, bw, bh, fit))
+		drawn_px := image_drawn_px(image, box_w, box_h, fit)
+		image.need = max(image.need, drawn_px)
 	case .Loading, .Failed:
 	}
 
-	return img
+	return image
 }
 
 image_limit :: proc(px: f32) -> i32 {
-	p := i32(IMAGE_MIN_PX)
-	for p < IMAGE_MAX_PX && f32(p) < px * 2 {
-		p *= 2
+	limit := i32(IMAGE_MIN_PX)
+	for limit < IMAGE_MAX_PX && f32(limit) < px * 2 {
+		limit *= 2
 	}
-	return p
+	return limit
 }
 
-// Longest side of the whole image as drawn in a bw*bh box, in device px.
-image_drawn_px :: proc(img: ^Image, bw, bh: f32, fit: Image_Fit) -> f32 {
-	iw, ih := f32(img.w), f32(img.h)
-	if iw <= 0 || ih <= 0 {
-		return max(bw, bh)
+// Longest side of the whole image as drawn in a box_w*box_h box, in device px.
+image_drawn_px :: proc(image: ^Image, box_w, box_h: f32, fit: Image_Fit) -> f32 {
+	image_w := f32(image.w)
+	image_h := f32(image.h)
+	if image_w <= 0 || image_h <= 0 {
+		return max(box_w, box_h)
 	}
 
 	switch fit {
 	case .Cover:
-		s := max(bw / iw, bh / ih)
-		return max(iw, ih) * s
+		scale := max(box_w / image_w, box_h / image_h)
+		return max(image_w, image_h) * scale
 	case .Contain:
-		s := min(bw / iw, bh / ih)
-		return max(iw, ih) * s
+		scale := min(box_w / image_w, box_h / image_h)
+		return max(image_w, image_h) * scale
 	case .Fill:
 	}
 
-	return max(bw, bh)
+	return max(box_w, box_h)
 }
 
 images_retune :: proc() {
-	for &img, id in st.images {
-		if img.state == .Ready && !img.upgrading && img.need_frame == st.frame_index {
-			image_retune(id, &img)
+	for &image, id in state.images {
+		needed_this_frame := image.need_frame == state.frame_index
+		if image.state == .Ready && !image.upgrading && needed_this_frame {
+			image_retune(id, &image)
 		}
 	}
 }
 
-image_retune :: proc(id: int, img: ^Image) {
-	have := f32(max(img.w, img.h))
-	need := max(img.need, img.need_last)
+image_retune :: proc(id: int, image: ^Image) {
+	have := f32(max(image.w, image.h))
+	need := max(image.need, image.need_last)
 	limit := image_limit(need)
-	capped := i32(have) + 1 >= img.limit
-	grow := capped && limit > img.limit
-	shrink := have >= IMAGE_MIN_PX * 4 && have >= need * 8 && limit < img.limit
+	capped := i32(have) + 1 >= image.limit
+	grow := capped && limit > image.limit
+	shrink := have >= IMAGE_MIN_PX * 4 && have >= need * 8 && limit < image.limit
 
 	if !grow && !shrink {
 		return
 	}
 
-	img.upgrading = true
-	img.limit = limit
-	image_load(id, img)
+	image.upgrading = true
+	image.limit = limit
+	image_load(id, image)
 }
 
-image_load :: proc(id: int, img: ^Image) {
-	st.image_ticket += 1
-	img.ticket = st.image_ticket
-	host_image_load(i32(id), img.ticket, img.url, img.limit)
+image_load :: proc(id: int, image: ^Image) {
+	state.image_ticket += 1
+	image.ticket = state.image_ticket
+	host_image_load(i32(id), image.ticket, image.url, image.limit)
 }
 
 on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
-	st.loads += 1
-	if id < 0 || id >= len(st.images) || st.images[id].ticket != ticket {
+	state.loads += 1
+
+	is_stale := id < 0 || id >= len(state.images) || state.images[id].ticket != ticket
+	if is_stale {
 		if texture != 0 {
 			gpu_delete_texture(texture)
 		}
 		return
 	}
 
-	img := &st.images[id]
-	if img.upgrading && img.state == .Ready {
-		img.upgrading = false
+	image := &state.images[id]
+	if image.upgrading && image.state == .Ready {
+		image.upgrading = false
 		if texture != 0 {
-			gpu_delete_texture(img.texture)
-			st.image_bytes -= image_bytes(img)
-			img.texture, img.w, img.h = texture, w, h
-			st.image_bytes += image_bytes(img)
+			gpu_delete_texture(image.texture)
+			state.image_bytes -= image_bytes(image)
+			image.texture = texture
+			image.w = w
+			image.h = h
+			state.image_bytes += image_bytes(image)
 		}
 
-		if img.orphan {
+		if image.orphan {
 			image_release(id)
 		}
 
@@ -168,7 +176,7 @@ on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 		return
 	}
 
-	if img.state != .Loading {
+	if image.state != .Loading {
 		if texture != 0 {
 			gpu_delete_texture(texture)
 		}
@@ -176,13 +184,16 @@ on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 	}
 
 	if texture == 0 {
-		img.state = .Failed
+		image.state = .Failed
 	} else {
-		img.texture, img.w, img.h, img.state = texture, w, h, .Ready
-		st.image_bytes += image_bytes(img)
+		image.texture = texture
+		image.w = w
+		image.h = h
+		image.state = .Ready
+		state.image_bytes += image_bytes(image)
 	}
 
-	if img.orphan {
+	if image.orphan {
 		image_release(id)
 	}
 
@@ -190,46 +201,48 @@ on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 }
 
 // Texture bytes including the mip chain.
-image_bytes :: #force_inline proc(img: ^Image) -> int {
-	return int(img.w) * int(img.h) * 4 * 4 / 3
+image_bytes :: #force_inline proc(image: ^Image) -> int {
+	return int(image.w) * int(image.h) * 4 * 4 / 3
 }
 
-image_unload :: proc(img: ^Image) {
-	if img.state == .Ready {
-		gpu_delete_texture(img.texture)
-		st.image_bytes -= image_bytes(img)
+image_unload :: proc(image: ^Image) {
+	if image.state == .Ready {
+		gpu_delete_texture(image.texture)
+		state.image_bytes -= image_bytes(image)
 	}
 
-	img.texture, img.w, img.h = 0, 0, 0
-	img.state = .Idle
-	img.upgrading = false
+	image.texture = 0
+	image.w = 0
+	image.h = 0
+	image.state = .Idle
+	image.upgrading = false
 }
 
 image_release :: proc(id: int) {
-	img := &st.images[id]
-	if img.state == .Loading || img.upgrading {
-		img.orphan = true
+	image := &state.images[id]
+	if image.state == .Loading || image.upgrading {
+		image.orphan = true
 		return
 	}
 
-	image_unload(img)
-	delete_key(&st.image_ids, img.url)
-	delete(img.url, st.alloc)
-	img^ = {}
-	append(&st.image_free, id)
+	image_unload(image)
+	delete_key(&state.image_ids, image.url)
+	delete(image.url, state.allocator)
+	image^ = {}
+	append(&state.image_free, id)
 }
 
 // Least recently drawn images give their textures back until the budget holds again; they
 // reload (from the HTTP cache, usually) when they become visible. Images drawn in the last two
 // frames are kept so a frame never loses what it shows.
 images_enforce_budget :: proc() {
-	for st.image_bytes > st.image_budget {
+	for state.image_bytes > state.image_budget {
 		oldest := -1
 
-		for &img, i in st.images {
-			if img.state == .Ready &&
-			   img.last_frame + 2 <= st.frame_index &&
-			   (oldest < 0 || img.last_frame < st.images[oldest].last_frame) {
+		for &image, i in state.images {
+			drawn_recently := image.last_frame + 2 > state.frame_index
+			older_than_oldest := oldest < 0 || image.last_frame < state.images[oldest].last_frame
+			if image.state == .Ready && !drawn_recently && older_than_oldest {
 				oldest = i
 			}
 		}
@@ -238,67 +251,69 @@ images_enforce_budget :: proc() {
 			return
 		}
 
-		image_unload(&st.images[oldest])
-		st.stats.images_evicted += 1
+		image_unload(&state.images[oldest])
+		state.stats.images_evicted += 1
 	}
 }
 
 // UV rect mapping the node box onto the image. Contain yields coordinates outside [0, 1],
 // which the shader leaves transparent (letterboxing). pos is the CSS position as fractions of
 // the free space: the image's offset in the box is (box - image) × pos on each axis.
-fit_uv :: proc(fit: Image_Fit, pos: [2]f32, bw, bh: f32, iw, ih: i32) -> [4]f32 {
-	if fit == .Fill || bw <= 0 || bh <= 0 || iw <= 0 || ih <= 0 {
+fit_uv :: proc(fit: Image_Fit, pos: [2]f32, box_w, box_h: f32, image_w, image_h: i32) -> [4]f32 {
+	empty_box := box_w <= 0 || box_h <= 0
+	empty_image := image_w <= 0 || image_h <= 0
+	if fit == .Fill || empty_box || empty_image {
 		return {0, 0, 1, 1}
 	}
 
-	box_aspect := bw / bh
-	img_aspect := f32(iw) / f32(ih)
-	wider := img_aspect > box_aspect
+	box_aspect := box_w / box_h
+	image_aspect := f32(image_w) / f32(image_h)
+	wider := image_aspect > box_aspect
 
 	switch fit {
 	case .Cover:
-		// f is the fraction of the image the box shows on the cropped axis.
+		// shown is the fraction of the image the box shows on the cropped axis.
 		if wider {
-			f := box_aspect / img_aspect
-			u := (1 - f) * pos.x
-			return {u, 0, u + f, 1}
+			shown := box_aspect / image_aspect
+			u := (1 - shown) * pos.x
+			return {u, 0, u + shown, 1}
 		}
 
-		f := img_aspect / box_aspect
-		v := (1 - f) * pos.y
-		return {0, v, 1, v + f}
+		shown := image_aspect / box_aspect
+		v := (1 - shown) * pos.y
+		return {0, v, 1, v + shown}
 
 	case .Contain:
-		// f is the fraction of the box the image covers on the letterboxed axis.
+		// covered is the fraction of the box the image covers on the letterboxed axis.
 		if wider {
-			f := box_aspect / img_aspect
-			top := (1 - f) * pos.y
-			return {0, -top / f, 1, (1 - top) / f}
+			covered := box_aspect / image_aspect
+			top := (1 - covered) * pos.y
+			return {0, -top / covered, 1, (1 - top) / covered}
 		}
 
-		f := img_aspect / box_aspect
-		left := (1 - f) * pos.x
-		return {-left / f, 0, (1 - left) / f, 1}
+		covered := image_aspect / box_aspect
+		left := (1 - covered) * pos.x
+		return {-left / covered, 0, (1 - left) / covered, 1}
 	case .Fill:
 	}
 
 	return {0, 0, 1, 1}
 }
 
-snap_image :: proc(inst: ^Instance, iw, ih: i32) {
-	size := [2]f32{f32(iw), f32(ih)}
+snap_image :: proc(instance: ^Instance, image_w, image_h: i32) {
+	size := [2]f32{f32(image_w), f32(image_h)}
 
-	for k in 0 ..< 2 {
-		texels := (inst.uv[k + 2] - inst.uv[k]) * size[k]
-		if abs(texels - inst.rect[k + 2]) > SNAP_DRIFT {
+	for axis in 0 ..< 2 {
+		texels := (instance.uv[axis + 2] - instance.uv[axis]) * size[axis]
+		if abs(texels - instance.rect[axis + 2]) > SNAP_DRIFT {
 			continue
 		}
 
-		inst.rect[k] = math.ceil(inst.rect[k] - 0.5)
-		off := inst.rect[k] - inst.uv[k] * size[k]
-		d := (off - math.round(off)) / size[k]
-		inst.uv[k] += d
-		inst.uv[k + 2] += d
+		instance.rect[axis] = math.ceil(instance.rect[axis] - 0.5)
+		offset := instance.rect[axis] - instance.uv[axis] * size[axis]
+		correction := (offset - math.round(offset)) / size[axis]
+		instance.uv[axis] += correction
+		instance.uv[axis + 2] += correction
 	}
 }
 

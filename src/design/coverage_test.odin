@@ -14,35 +14,71 @@ CSS_FIXTURES :: #directory + "/../../tests/css"
 @(test)
 test_fixtures_cover_css :: proc(t: ^testing.T) {
 	supported := make(map[string]bool)
-	for p in BOX_PROPS do supported[p] = true
-	for p in TEXT_PROPS do supported[p] = true
-	for side in SIDES do for part in ([]string{"width", "style", "color"}) do supported[strings.concatenate({"border-", side, "-", part})] = true
-	for corner in CORNERS do supported[strings.concatenate({"border-", corner, "-radius"})] = true
+	for prop in BOX_PROPS {
+		supported[prop] = true
+	}
+	for prop in TEXT_PROPS {
+		supported[prop] = true
+	}
+	for side in SIDES {
+		for part in ([]string{"width", "style", "color"}) {
+			border_longhand := strings.concatenate({"border-", side, "-", part})
+			supported[border_longhand] = true
+		}
+	}
+	for corner in CORNERS {
+		radius_longhand := strings.concatenate({"border-", corner, "-radius"})
+		supported[radius_longhand] = true
+	}
 
 	used := make(map[string]bool)
 	for group in ([]string{"layout", "paint", "text", "elements"}) {
-		files, err := os.read_all_directory_by_path(strings.concatenate({CSS_FIXTURES, "/", group}), context.allocator)
-		if err != nil do testing.fail_now(t, fmt.tprintf("reading tests/css/%s: %v", group, err))
-		for f in files {
-			if !strings.has_suffix(f.name, ".html") do continue
-			src, rerr := os.read_entire_file(f.fullpath, context.allocator)
-			if rerr != nil do testing.fail_now(t, fmt.tprintf("reading %s: %v", f.fullpath, rerr))
-			rest := string(src)
+		group_dir := strings.concatenate({CSS_FIXTURES, "/", group})
+		files, err := os.read_all_directory_by_path(group_dir, context.allocator)
+		if err != nil {
+			testing.fail_now(t, fmt.tprintf("reading tests/css/%s: %v", group, err))
+		}
+
+		for file in files {
+			if !strings.has_suffix(file.name, ".html") {
+				continue
+			}
+
+			html, read_err := os.read_entire_file(file.fullpath, context.allocator)
+			if read_err != nil {
+				testing.fail_now(t, fmt.tprintf("reading %s: %v", file.fullpath, read_err))
+			}
+
+			rest := string(html)
 			for {
-				i := strings.index(rest, `style="`)
-				if i < 0 do break
-				rest = rest[i + len(`style="`):]
-				end := strings.index_byte(rest, '"')
-				if end < 0 do break
-				value, _ := strings.replace_all(rest[:end], "&quot;", `"`)
-				for decl in expand(parse_style_attr(value)[:], discard_scope()) do used[decl.prop] = true
-				rest = rest[end:]
+				style_start := strings.index(rest, `style="`)
+				if style_start < 0 {
+					break
+				}
+
+				rest = rest[style_start + len(`style="`):]
+				style_end := strings.index_byte(rest, '"')
+				if style_end < 0 {
+					break
+				}
+
+				value, _ := strings.replace_all(rest[:style_end], "&quot;", `"`)
+				style_decls := parse_style_attr(value)
+				for decl in expand(style_decls[:], discard_scope()) {
+					used[decl.prop] = true
+				}
+
+				rest = rest[style_end:]
 			}
 		}
 	}
 
 	missing := make([dynamic]string)
-	for p in supported do if !used[p] do append(&missing, p)
+	for prop in supported {
+		if !used[prop] {
+			append(&missing, prop)
+		}
+	}
 	slice.sort(missing[:])
 
 	testing.expectf(

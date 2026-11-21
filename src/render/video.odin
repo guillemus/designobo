@@ -6,17 +6,17 @@ import sdl "vendor:sdl3"
 VIDEO_PERIOD_NS :: 1_000_000_000 / 30
 
 Video_Slot :: struct {
-	buf:   ^sdl.GPUTransferBuffer,
-	fence: ^sdl.GPUFence,
-	at:    u64,
-	seq:   u64,
-	mouse: [3]f32,
+	buffer: ^sdl.GPUTransferBuffer,
+	fence:  ^sdl.GPUFence,
+	at:     u64,
+	seq:    u64,
+	mouse:  [3]f32,
 }
 
 Video :: struct {
 	on:       bool,
 	seq:      u64,
-	tex:      ^sdl.GPUTexture,
+	texture:  ^sdl.GPUTexture,
 	w, h:     u32,
 	scale:    f32,
 	bgra:     bool,
@@ -32,68 +32,82 @@ Video :: struct {
 video: Video
 
 video_start :: proc(max_w: u32, sink: proc(px: []u8, at: u64, mouse: [3]f32)) -> (w, h: u32, bgra: bool) {
-	fw, fh := max(host.frame_w, 1), max(host.frame_h, 1)
-	s := 1 / max(st.dpr, 1)
-	s = min(s, f32(max_w) / f32(fw))
-	w = max(u32(f32(fw) * s) &~ 1, 2)
-	h = max(u32(f32(fh) * s) &~ 1, 2)
+	frame_w := max(host.frame_w, 1)
+	frame_h := max(host.frame_h, 1)
+	scale := 1 / max(state.pixel_ratio, 1)
+	scale = min(scale, f32(max_w) / f32(frame_w))
+	w = max(u32(f32(frame_w) * scale) &~ 1, 2)
+	h = max(u32(f32(frame_h) * scale) &~ 1, 2)
 
-	video.w, video.h, video.scale = w, h, s
+	video.w = w
+	video.h = h
+	video.scale = scale
 	video.bgra = host.format == .B8G8R8A8_UNORM
 	video.sink = sink
 	video.seq = 0
 	video.dirty = false
 	video.last = 0
-	video.tex = sdl.CreateGPUTexture(
-		host.dev,
-		{
-			type = .D2,
-			format = host.format,
-			usage = {.COLOR_TARGET, .SAMPLER},
-			width = w,
-			height = h,
-			layer_count_or_depth = 1,
-			num_levels = 1,
-		},
-	)
-	for &s in video.slots {
-		s.buf = sdl.CreateGPUTransferBuffer(host.dev, {usage = .DOWNLOAD, size = w * h * 4})
-		s.fence = nil
+
+	texture_info := sdl.GPUTextureCreateInfo {
+		type                 = .D2,
+		format               = host.format,
+		usage                = {.COLOR_TARGET, .SAMPLER},
+		width                = w,
+		height               = h,
+		layer_count_or_depth = 1,
+		num_levels           = 1,
 	}
+	video.texture = sdl.CreateGPUTexture(host.device, texture_info)
+
+	for &slot in video.slots {
+		slot.buffer = sdl.CreateGPUTransferBuffer(host.device, {usage = .DOWNLOAD, size = w * h * 4})
+		slot.fence = nil
+	}
+
 	video.on = true
 	return w, h, video.bgra
 }
 
 video_stop :: proc() {
-	if !video.on do return
+	if !video.on {
+		return
+	}
+
 	video_drain(true)
 	video.on = false
-	for &s in video.slots {
-		sdl.ReleaseGPUTransferBuffer(host.dev, s.buf)
-		s = {}
+
+	for &slot in video.slots {
+		sdl.ReleaseGPUTransferBuffer(host.device, slot.buffer)
+		slot = {}
 	}
-	sdl.ReleaseGPUTexture(host.dev, video.tex)
-	video.tex = nil
+
+	sdl.ReleaseGPUTexture(host.device, video.texture)
+	video.texture = nil
 }
 
 video_blit :: proc(cmd: ^sdl.GPUCommandBuffer) {
-	if !video.on || host.target == nil do return
-	s := video.scale
-	dw := min(video.w, u32(f32(host.frame_w) * s))
-	dh := min(video.h, u32(f32(host.frame_h) * s))
-	if dw == 0 || dh == 0 do return
-	sw := min(host.frame_w, u32(f32(dw) / s + 0.5))
-	sh := min(host.frame_h, u32(f32(dh) / s + 0.5))
-	sdl.BlitGPUTexture(
-		cmd,
-		{
-			source = {texture = host.target, w = sw, h = sh},
-			destination = {texture = video.tex, w = dw, h = dh},
-			load_op = .CLEAR,
-			clear_color = {0, 0, 0, 1},
-			filter = .LINEAR,
-		},
-	)
+	if !video.on || host.target == nil {
+		return
+	}
+
+	scale := video.scale
+	dst_w := min(video.w, u32(f32(host.frame_w) * scale))
+	dst_h := min(video.h, u32(f32(host.frame_h) * scale))
+	if dst_w == 0 || dst_h == 0 {
+		return
+	}
+
+	src_w := min(host.frame_w, u32(f32(dst_w) / scale + 0.5))
+	src_h := min(host.frame_h, u32(f32(dst_h) / scale + 0.5))
+	blit_info := sdl.GPUBlitInfo {
+		source = {texture = host.target, w = src_w, h = src_h},
+		destination = {texture = video.texture, w = dst_w, h = dst_h},
+		load_op = .CLEAR,
+		clear_color = {0, 0, 0, 1},
+		filter = .LINEAR,
+	}
+	sdl.BlitGPUTexture(cmd, blit_info)
+
 	video.dirty = true
 	video.drawn_at = u64(sdl.GetTicksNS())
 	video.drawn = video.mouse
@@ -101,44 +115,71 @@ video_blit :: proc(cmd: ^sdl.GPUCommandBuffer) {
 
 @(private = "file")
 video_oldest :: proc() -> ^Video_Slot {
-	next: ^Video_Slot
-	for &s in video.slots do if s.fence != nil && (next == nil || s.seq < next.seq) do next = &s
-	return next
+	oldest: ^Video_Slot
+	for &slot in video.slots {
+		if slot.fence == nil {
+			continue
+		}
+
+		if oldest == nil || slot.seq < oldest.seq {
+			oldest = &slot
+		}
+	}
+
+	return oldest
 }
 
 @(private = "file")
 video_drain :: proc(wait: bool) -> bool {
 	for {
-		s := video_oldest()
-		if s == nil do return false
-		if !sdl.QueryGPUFence(host.dev, s.fence) {
-			if !wait do return true
-			_ = sdl.WaitForGPUFences(host.dev, true, &s.fence, 1)
+		slot := video_oldest()
+		if slot == nil {
+			return false
 		}
-		sdl.ReleaseGPUFence(host.dev, s.fence)
-		s.fence = nil
-		px := ([^]u8)(sdl.MapGPUTransferBuffer(host.dev, s.buf, false))
-		if px != nil {
-			if video.sink != nil do video.sink(px[:video.w * video.h * 4], s.at, s.mouse)
-			sdl.UnmapGPUTransferBuffer(host.dev, s.buf)
+
+		if !sdl.QueryGPUFence(host.device, slot.fence) {
+			if !wait {
+				return true
+			}
+			_ = sdl.WaitForGPUFences(host.device, true, &slot.fence, 1)
+		}
+
+		sdl.ReleaseGPUFence(host.device, slot.fence)
+		slot.fence = nil
+
+		pixels := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, slot.buffer, false))
+		if pixels != nil {
+			if video.sink != nil {
+				video.sink(pixels[:video.w * video.h * 4], slot.at, slot.mouse)
+			}
+			sdl.UnmapGPUTransferBuffer(host.device, slot.buffer)
 		}
 	}
 }
 
 @(private = "file")
-video_download :: proc(s: ^Video_Slot) {
-	cmd := sdl.AcquireGPUCommandBuffer(host.dev)
-	cp := sdl.BeginGPUCopyPass(cmd)
-	sdl.DownloadFromGPUTexture(
-		cp,
-		{texture = video.tex, w = video.w, h = video.h, d = 1},
-		{transfer_buffer = s.buf, pixels_per_row = video.w, rows_per_layer = video.h},
-	)
-	sdl.EndGPUCopyPass(cp)
-	s.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
-	s.at = video.drawn_at
-	s.mouse = video.drawn
-	s.seq = video.seq
+video_download :: proc(slot: ^Video_Slot) {
+	cmd := sdl.AcquireGPUCommandBuffer(host.device)
+	copy_pass := sdl.BeginGPUCopyPass(cmd)
+
+	source := sdl.GPUTextureRegion {
+		texture = video.texture,
+		w       = video.w,
+		h       = video.h,
+		d       = 1,
+	}
+	destination := sdl.GPUTextureTransferInfo {
+		transfer_buffer = slot.buffer,
+		pixels_per_row  = video.w,
+		rows_per_layer  = video.h,
+	}
+	sdl.DownloadFromGPUTexture(copy_pass, source, destination)
+	sdl.EndGPUCopyPass(copy_pass)
+
+	slot.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
+	slot.at = video.drawn_at
+	slot.mouse = video.drawn
+	slot.seq = video.seq
 	video.seq += 1
 	video.dirty = false
 }
@@ -146,36 +187,55 @@ video_download :: proc(s: ^Video_Slot) {
 // Takes the frame just drawn into the video, waiting for the oldest download
 // when all are in flight. False when no frame was drawn since the last one.
 video_frame :: proc() -> bool {
-	if !video.on || !video.dirty do return false
+	if !video.on || !video.dirty {
+		return false
+	}
+
 	prof.zone("video capture")
 	_ = video_drain(false)
+
 	for {
-		for &s in video.slots do if s.fence == nil {
-			video_download(&s)
-			return true
+		for &slot in video.slots {
+			if slot.fence == nil {
+				video_download(&slot)
+				return true
+			}
 		}
-		o := video_oldest()
-		_ = sdl.WaitForGPUFences(host.dev, true, &o.fence, 1)
+
+		oldest := video_oldest()
+		_ = sdl.WaitForGPUFences(host.device, true, &oldest.fence, 1)
 		_ = video_drain(false)
 	}
 }
 
 video_tick :: proc(idle: bool) -> f64 {
-	if !video.on do return -1
+	if !video.on {
+		return -1
+	}
+
 	prof.zone("video capture")
 	pending := video_drain(idle)
 
 	now := u64(sdl.GetTicksNS())
 	if video.dirty && now - video.last >= VIDEO_PERIOD_NS {
-		for &s in video.slots do if s.fence == nil {
-			video_download(&s)
-			video.last = now
-			pending = true
-			break
+		for &slot in video.slots {
+			if slot.fence == nil {
+				video_download(&slot)
+				video.last = now
+				pending = true
+				break
+			}
 		}
 	}
 
-	if pending do return 0.002
-	if video.dirty do return f64(VIDEO_PERIOD_NS - min(now - video.last, VIDEO_PERIOD_NS)) / 1e9 + 0.001
+	if pending {
+		return 0.002
+	}
+
+	if video.dirty {
+		since_last := min(now - video.last, VIDEO_PERIOD_NS)
+		return f64(VIDEO_PERIOD_NS - since_last) / 1e9 + 0.001
+	}
+
 	return -1
 }

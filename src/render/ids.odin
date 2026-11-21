@@ -9,42 +9,62 @@ Id_Index :: struct {
 	shards: [ID_SHARDS]map[string]Node_Ref,
 }
 
-ids_make :: proc(allocator: runtime.Allocator) -> (ix: Id_Index) {
-	for &m in ix.shards do m = make(map[string]Node_Ref, 16, allocator)
-	return
+ids_make :: proc(allocator: runtime.Allocator) -> Id_Index {
+	index: Id_Index
+	for &shard in index.shards {
+		shard = make(map[string]Node_Ref, 16, allocator)
+	}
+
+	return index
 }
 
 @(private = "file")
-ids_shard :: #force_inline proc(ix: ^Id_Index, id: string) -> ^map[string]Node_Ref {
-	return &ix.shards[hash.fnv32a(transmute([]u8)id) & (ID_SHARDS - 1)]
+ids_shard :: #force_inline proc(index: ^Id_Index, id: string) -> ^map[string]Node_Ref {
+	id_hash := hash.fnv32a(transmute([]u8)id)
+	shard_idx := id_hash & (ID_SHARDS - 1)
+	return &index.shards[shard_idx]
 }
 
 node_ref :: proc(id: string) -> (Node_Ref, bool) {
-	return ids_shard(&st.node_ids, id)^[id]
+	shard := ids_shard(&state.node_ids, id)
+	return shard^[id]
 }
 
 node_ref_ptr :: proc(id: string) -> (^Node_Ref, bool) {
-	return &ids_shard(&st.node_ids, id)^[id]
+	shard := ids_shard(&state.node_ids, id)
+	return &shard^[id]
 }
 
-ids_len :: proc(ix: ^Id_Index) -> (n: int) {
-	for m in ix.shards do n += len(m)
-	return
+ids_len :: proc(index: ^Id_Index) -> int {
+	count := 0
+	for shard in index.shards {
+		count += len(shard)
+	}
+
+	return count
 }
 
-ids_cap :: proc(ix: ^Id_Index) -> (n: int) {
-	for m in ix.shards do n += cap(m)
-	return
+ids_cap :: proc(index: ^Id_Index) -> int {
+	capacity := 0
+	for shard in index.shards {
+		capacity += cap(shard)
+	}
+
+	return capacity
 }
 
-ids_entry :: proc(ix: ^Id_Index, id: string) -> (key: ^string, ref: ^Node_Ref, inserted: bool) {
-	m := ids_shard(ix, id)
-	if len(m) + 1 > cap(m) do reserve(m, max(16, 2 * cap(m)))
-	key, ref, inserted, _ = map_entry(m, id)
-	return
+ids_entry :: proc(index: ^Id_Index, id: string) -> (key: ^string, ref: ^Node_Ref, inserted: bool) {
+	shard := ids_shard(index, id)
+	if len(shard) + 1 > cap(shard) {
+		reserve(shard, max(16, 2 * cap(shard)))
+	}
+
+	key, ref, inserted, _ = map_entry(shard, id)
+	return key, ref, inserted
 }
 
-ids_delete :: proc(ix: ^Id_Index, id: string) -> string {
-	k, _ := delete_key(ids_shard(ix, id), id)
-	return k
+ids_delete :: proc(index: ^Id_Index, id: string) -> string {
+	shard := ids_shard(index, id)
+	deleted_key, _ := delete_key(shard, id)
+	return deleted_key
 }

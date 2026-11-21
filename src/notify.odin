@@ -12,6 +12,7 @@ import "prof"
 import sdl "vendor:sdl3"
 
 NOTIFY_PORT :: 47432
+NOTIFY_BUFFER_SIZE :: 4096
 
 Notify :: struct {
 	db_file: string,
@@ -20,51 +21,68 @@ Notify :: struct {
 notify: Notify
 
 notify_db_file :: proc(allocator := context.allocator) -> string {
-	p := db.path()
-	if real := posix.realpath(strings.clone_to_cstring(p, context.temp_allocator)); real != nil {
-		defer posix.free(real)
-		return strings.clone_from_cstring(real, allocator)
+	db_path := db.path()
+
+	db_path_cstring := strings.clone_to_cstring(db_path, context.temp_allocator)
+	real_path := posix.realpath(db_path_cstring)
+	if real_path != nil {
+		defer posix.free(real_path)
+		return strings.clone_from_cstring(real_path, allocator)
 	}
-	if abs, err := os.get_absolute_path(p, allocator); err == nil do return abs
-	return strings.clone(p, allocator)
+
+	absolute_path := os.get_absolute_path(db_path, allocator) or_else strings.clone(db_path, allocator)
+	return absolute_path
 }
 
 notify_listen :: proc() {
-	if db.path() == ":memory:" do return
-	sock, err := net.listen_tcp({net.IP4_Loopback, NOTIFY_PORT})
-	if err != nil do return
+	if db.path() == ":memory:" {
+		return
+	}
 
-	posix.fcntl(posix.FD(sock), .SETFD, i32(posix.FD_CLOEXEC))
+	listen_socket, err := net.listen_tcp({net.IP4_Loopback, NOTIFY_PORT})
+	if err != nil {
+		return
+	}
+
+	posix.fcntl(posix.FD(listen_socket), .SETFD, i32(posix.FD_CLOEXEC))
 	notify.db_file = notify_db_file(runtime.heap_allocator())
-	thread.create_and_start_with_poly_data(sock, notify_serve, self_cleanup = true)
+	thread.create_and_start_with_poly_data(listen_socket, notify_serve, self_cleanup = true)
 }
 
 @(private = "file")
-notify_serve :: proc(sock: net.TCP_Socket) {
+notify_serve :: proc(listen_socket: net.TCP_Socket) {
 	context.allocator = runtime.heap_allocator()
 	prof.thread_label("notify")
-	buf: [4096]u8
+	buffer: [NOTIFY_BUFFER_SIZE]u8
 
 	for {
-		c, _, err := net.accept_tcp(sock)
-		if err != nil {
+		client, _, accept_err := net.accept_tcp(listen_socket)
+		if accept_err != nil {
 			time.sleep(100 * time.Millisecond)
 			continue
 		}
 
-		posix.fcntl(posix.FD(c), .SETFD, i32(posix.FD_CLOEXEC))
-		_ = net.set_option(c, .Receive_Timeout, time.Second)
+		posix.fcntl(posix.FD(client), .SETFD, i32(posix.FD_CLOEXEC))
+		_ = net.set_option(client, .Receive_Timeout, time.Second)
 
-		n := 0
-		for n < len(buf) {
-			k, rerr := net.recv_tcp(c, buf[n:])
-			if rerr != nil || k == 0 do break
-			n += k
-			if buf[n - 1] == '\n' do break
+		received := 0
+		for received < len(buffer) {
+			chunk_size, recv_err := net.recv_tcp(client, buffer[received:])
+			if recv_err != nil || chunk_size == 0 {
+				break
+			}
+
+			received += chunk_size
+			if buffer[received - 1] == '\n' {
+				break
+			}
 		}
-		net.close(c)
+		net.close(client)
 
-		if strings.trim_space(string(buf[:n])) != notify.db_file do continue
+		message := strings.trim_space(string(buffer[:received]))
+		if message != notify.db_file {
+			continue
+		}
 
 		wake := sdl.Event {
 			type = .USER,
@@ -74,10 +92,13 @@ notify_serve :: proc(sock: net.TCP_Socket) {
 }
 
 notify_post :: proc() {
-	c, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, NOTIFY_PORT})
-	if err != nil do return
-	defer net.close(c)
+	connection, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, NOTIFY_PORT})
+	if err != nil {
+		return
+	}
+	defer net.close(connection)
 
-	msg := strings.concatenate({notify_db_file(context.temp_allocator), "\n"}, context.temp_allocator)
-	_, _ = net.send_tcp(c, transmute([]u8)msg)
+	db_file := notify_db_file(context.temp_allocator)
+	message := strings.concatenate({db_file, "\n"}, context.temp_allocator)
+	_, _ = net.send_tcp(connection, transmute([]u8)message)
 }

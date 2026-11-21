@@ -11,10 +11,10 @@ import "core:testing"
 // another frame named like it, a prop or slot gone, or the component deleted.
 @(test)
 test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
-	l := new_lib()
+	test_lib := new_lib()
 	lib_frame(
 		t,
-		l,
+		test_lib,
 		60,
 		"Button",
 		nil,
@@ -23,83 +23,80 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 
 	page := lib_frame(
 		t,
-		l,
+		test_lib,
 		70,
 		"Page",
 		nil,
 		`<Button label="Save"><svg slot="icon" width="10" height="10"></svg></Button>`,
 	)
 
-	s, err := store_frame(page, &l.lib)
+	stored, err := store_frame(page, &test_lib.lib)
 	ok_or_fail(t, err)
 
 	testing.expectf(
 		t,
-		strings.contains(s.html, `of="60-0"`),
+		strings.contains(stored.html, `of="60-0"`),
 		"a stored instance isn't pinned to its component:\n%s",
-		s.html,
+		stored.html,
 	)
 
-	read :: proc(t: ^testing.T, s: Stored_Frame, l: ^Test_Lib, what: string) -> Document {
-		doc, err := load_stored(s, &l.lib)
-		testing.expectf(t, err == "", "after %s the frame can't be read: %s", what, err)
+	read_after :: proc(t: ^testing.T, stored: Stored_Frame, test_lib: ^Test_Lib, change: string) -> Document {
+		doc, err := load_stored(stored, &test_lib.lib)
+		testing.expectf(t, err == "", "after %s the frame can't be read: %s", change, err)
 		return doc
 	}
 
-	button := l.frames[60]
+	button := test_lib.frames[60]
 	button.name = "Primary action"
-	l.frames[60] = button
-	read(t, s, l, "renaming its component")
-	lib_frame(t, l, 80, "Primary action", nil, `<p>other</p>`)
-	read(t, s, l, "naming another frame like its component")
+	test_lib.frames[60] = button
+	read_after(t, stored, test_lib, "renaming its component")
 
-	bare, _, _ := new_document(60, "Primary action", S("width", "100px", "height", "40px"))
-	l.frames[60] = Component {
+	lib_frame(t, test_lib, 80, "Primary action", nil, `<p>other</p>`)
+	read_after(t, stored, test_lib, "naming another frame like its component")
+
+	bare_doc, _, _ := new_document(60, "Primary action", styles_of("width", "100px", "height", "40px"))
+	test_lib.frames[60] = Component {
 		file = 60,
 		name = "Primary action",
-		doc  = bare,
+		doc  = bare_doc,
 	}
-	read(t, s, l, "its component losing its prop and slot")
+	read_after(t, stored, test_lib, "its component losing its prop and slot")
 
-	delete_key(&l.frames, 60)
-	doc := read(t, s, l, "deleting its component")
-	again, serr := store_frame(doc, &l.lib)
-	ok_or_fail(t, serr)
+	delete_key(&test_lib.frames, 60)
+	doc := read_after(t, stored, test_lib, "deleting its component")
+	stored_again, store_err := store_frame(doc, &test_lib.lib)
+	ok_or_fail(t, store_err)
 
-	testing.expectf(
-		t,
-		again.html == s.html || strings.contains(again.html, `label="Save"`),
-		"a dangling instance lost what it set:\n%s",
-		again.html,
-	)
+	kept_what_it_set := stored_again.html == stored.html || strings.contains(stored_again.html, `label="Save"`)
+	testing.expectf(t, kept_what_it_set, "a dangling instance lost what it set:\n%s", stored_again.html)
 }
 
 @(test)
 test_stored_with_file_id_matches_with_file_id :: proc(t: ^testing.T) {
-	l := new_lib()
+	test_lib := new_lib()
 	doc := lib_frame(
 		t,
-		l,
+		test_lib,
 		60,
 		"Card",
 		nil,
 		`<p data-name="Title">id="60-1" <b>Hi</b></p><div data-name="Box" title='a id="60-2"'></div>`,
 	)
 
-	s, err := store_frame(doc, &l.lib)
+	stored, err := store_frame(doc, &test_lib.lib)
 	ok_or_fail(t, err)
-	moved, merr := stored_with_file_id(s, 61)
-	ok_or_fail(t, merr)
+	moved, move_err := stored_with_file_id(stored, 61)
+	ok_or_fail(t, move_err)
 
-	read, rerr := load_stored(moved, &l.lib)
-	ok_or_fail(t, rerr)
-	got, gerr := store_frame(read, &l.lib)
-	ok_or_fail(t, gerr)
+	read_doc, read_err := load_stored(moved, &test_lib.lib)
+	ok_or_fail(t, read_err)
+	got, got_err := store_frame(read_doc, &test_lib.lib)
+	ok_or_fail(t, got_err)
 
-	want_doc, werr := with_file_id(doc, 61)
-	ok_or_fail(t, werr)
-	want, serr := store_frame(want_doc, &l.lib)
-	ok_or_fail(t, serr)
+	want_doc, want_doc_err := with_file_id(doc, 61)
+	ok_or_fail(t, want_doc_err)
+	want, want_err := store_frame(want_doc, &test_lib.lib)
+	ok_or_fail(t, want_err)
 
 	testing.expectf(
 		t,

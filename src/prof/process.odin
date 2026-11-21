@@ -8,6 +8,6 @@ Thread_Cpu :: struct {
 }
 
 Gpu_Sample :: struct {
-	util: [3]i32,
-	mem:  u64,
+	utilization: [3]i32,
+	mem:         u64,
 }

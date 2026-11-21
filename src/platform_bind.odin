@@ -10,15 +10,8 @@ Platform :: platform.Platform
 Swap :: platform.Swap
 Rect :: platform.Rect
 
-plat: ^platform.Platform
-
-@(init)
-bind_platform :: proc "contextless" () {
-	plat = &platform.plat
-}
-
 contains :: platform.contains
-frame_alloc :: platform.frame_alloc
+tick_alloc :: platform.tick_alloc
 die :: platform.die
 platform_init :: platform.platform_init
 platform_show :: platform.platform_show

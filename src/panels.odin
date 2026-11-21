@@ -5,7 +5,8 @@ import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
 import "db"
-import r "render"
+import "platform"
+import "render"
 import "theme"
 import "ui"
 import sdl "vendor:sdl3"
@@ -17,10 +18,58 @@ import sdl "vendor:sdl3"
 RIGHT_W :: f32(320)
 HEADER_H :: f32(56)
 
+@(private = "file")
+SIDEBAR_DEFAULT_W :: f32(320)
+
+@(private = "file")
+SIDEBAR_MIN_W :: f32(260)
+
+@(private = "file")
+SIDEBAR_MAX_W :: f32(640)
+
+@(private = "file")
+CANVAS_MIN_W :: f32(360)
+
+@(private = "file")
+PAGES_DEFAULT_H :: f32(328)
+
+@(private = "file")
+LAYERS_MIN_H :: f32(200)
+
+@(private = "file")
+PAGE_ROW_H :: f32(32)
+
+@(private = "file")
+PAGE_ROW_STEP :: f32(36)
+
+@(private = "file")
+PAGE_DRAG_THRESHOLD :: 4
+
+@(private = "file")
+PAGE_LIFT_SPEED :: 8
+
+@(private = "file")
+PAGE_SETTLE_RATE :: 16
+
+@(private = "file")
+LAYER_ROW_STEP :: f32(32)
+
+@(private = "file")
+FRAME_ROW_STEP :: f32(36)
+
+@(private = "file")
+RESIZING_NONE :: 0
+
+@(private = "file")
+RESIZING_SIDEBAR :: 1
+
+@(private = "file")
+RESIZING_PAGES :: 2
+
 Layer_Row :: struct {
 	id, name, icon: string,
 	depth:          int,
-	kids:           bool,
+	has_children:   bool,
 }
 
 Row_Ref :: struct {
@@ -32,70 +81,99 @@ Row_Ref :: struct {
 }
 
 Rows_Key :: struct {
-	gen, expanded: u64,
-	frames:        int,
-	data:          rawptr,
+	generation, expanded: u64,
+	frames:               int,
+	data:                 rawptr,
 }
 
 Panels :: struct {
-	rows:            [dynamic]Row_Ref,
-	rows_h:          f32,
-	rows_key:        Rows_Key,
-	expanded_ver:    u64,
-	expanded:        map[string]bool,
-	expanded_arena:  virtual.Arena,
-	sel_seen:        string,
-	sel_seen_mem:    Swap,
-	page_menu:       i64,
-	renaming:        bool, // the project name in the sidebar is a field
-	sidebar_w:       f32, // dragged by its edge, like the web app's split
-	pages_h:         f32,
-	resizing:        int, // 1 the sidebar's width, 2 the pages' height
-	page_drag:       i64,
-	page_press:      i64,
-	page_dragging:   bool,
-	page_grab:       f32,
-	page_drop:       int,
-	page_lift:       f32,
-	page_ghost:      f32,
-	page_anim:       map[i64]f32,
-	page_anim_until: f64,
-	page_t:          f64,
+	rows:               [dynamic]Row_Ref,
+	rows_height:        f32,
+	rows_key:           Rows_Key,
+	expanded_version:   u64,
+	expanded:           map[string]bool,
+	expanded_arena:     virtual.Arena,
+	selection_seen:     string,
+	selection_seen_mem: Swap,
+	page_menu:          i64,
+	renaming:           bool, // the project name in the sidebar is a field
+	sidebar_width:      f32, // dragged by its edge, like the web app's split
+	pages_height:       f32,
+	resizing:           int, // 1 the sidebar's width, 2 the pages' height
+	page_drag:          i64,
+	page_press:         i64,
+	page_dragging:      bool,
+	page_grab:          f32,
+	page_drop:          int,
+	page_lift:          f32,
+	page_ghost:         f32,
+	page_anim:          map[i64]f32,
+	page_anim_until:    f64,
+	page_anim_time:     f64,
 }
 
 panels: Panels
 
 left_w :: proc() -> f32 {
-	return app.focus ? 0 : sidebar_w()
+	if app.focus {
+		return 0
+	}
+
+	return sidebar_w()
 }
 
 sidebar_w :: proc() -> f32 {
-	if panels.sidebar_w == 0 do panels.sidebar_w = 320
-	return clamp(panels.sidebar_w, 260, max(260, min(640, plat.w - 360)))
+	if panels.sidebar_width == 0 {
+		panels.sidebar_width = SIDEBAR_DEFAULT_W
+	}
+
+	widest := max(SIDEBAR_MIN_W, min(SIDEBAR_MAX_W, platform.state.w - CANVAS_MIN_W))
+	return clamp(panels.sidebar_width, SIDEBAR_MIN_W, widest)
 }
 
 right_w :: proc() -> f32 {
-	if app.focus || len(app.selection) == 0 do return 0
+	if app.focus || len(app.selection) == 0 {
+		return 0
+	}
+
 	return RIGHT_W
 }
 
 editor_chrome :: proc() {
 	if ui.open({dir = .Row, width = ui.grow(), height = ui.grow()}) {
-		if !app.focus do left_panel()
+		if !app.focus {
+			left_panel()
+		}
+
 		if ui.open({name = "canvas-area", width = ui.grow(), height = ui.grow()}) {
 			empty_canvas()
 			canvas_controls()
 		}
-		if right_w() > 0 do right_panel()
+
+		if right_w() > 0 {
+			right_panel()
+		}
 	}
-	if app.focus do ui.box({float = {to = .Rect, rect = {0, 0, 76, HEADER_H}}, width = ui.fixed(76), height = ui.fixed(HEADER_H), drag_window = true})
+
+	if app.focus {
+		window_drag_area := ui.Element {
+			float = {to = .Rect, rect = {0, 0, 76, HEADER_H}},
+			width = ui.fixed(76),
+			height = ui.fixed(HEADER_H),
+			drag_window = true,
+		}
+		ui.box(window_drag_area)
+	}
 }
 
 // --- Left: logo, project, pages and layers.
 
 home_button :: proc() {
 	if ui.open({width = ui.fixed(LOGO.w), height = ui.fixed(LOGO.h), role = "button", label = "All projects"}) {
-		if ui.pressed() do open_dashboard()
+		if ui.pressed() {
+			open_dashboard()
+		}
+
 		ui.clickable()
 		logo_mark()
 		ui.tooltip("All projects  ⌘W")
@@ -103,8 +181,10 @@ home_button :: proc() {
 }
 
 left_panel :: proc() {
-	W := sidebar_w()
-	if ui.open({width = ui.fixed(W), height = ui.grow(), fill = theme.CANVAS, line = theme.LINE, edges = {.Right}}) {
+	panel_w := sidebar_w()
+	if ui.open(
+		{width = ui.fixed(panel_w), height = ui.grow(), fill = theme.CANVAS, line = theme.LINE, edges = {.Right}},
+	) {
 		if ui.open(
 			{
 				dir = .Row,
@@ -119,7 +199,7 @@ left_panel :: proc() {
 			},
 		) {
 			home_button()
-			project_name(W - 118 - 12)
+			project_name(panel_w - 118 - 12)
 		}
 
 		if ui.open(
@@ -127,32 +207,45 @@ left_panel :: proc() {
 		) {
 			ui.label("Pages", {weight = .Semibold, width = ui.grow()})
 			if ui.icon_button(.Plus, "New page", size = 28) {
-				id := db.create_page(app.project.id, tprintf("Page %d", len(app.pages) + 1))
+				new_page_name := tprintf("Page %d", len(app.pages) + 1)
+				new_page_id := db.create_page(app.project.id, new_page_name)
 				reload_pages(app.project.id)
-				open_page(id)
+				open_page(new_page_id)
 			}
 		}
 
-		if panels.pages_h == 0 do panels.pages_h = 328
-		list_h := min(f32(len(app.pages)) * 36 - 4 + 8, panels.pages_h, plat.h - 200 - HEADER_H - 41)
+		if panels.pages_height == 0 {
+			panels.pages_height = PAGES_DEFAULT_H
+		}
+
+		pages_max_h := platform.state.h - LAYERS_MIN_H - HEADER_H - 41
+		all_pages_h := f32(len(app.pages)) * PAGE_ROW_STEP - 4 + 8
+		list_h := min(all_pages_h, panels.pages_height, pages_max_h)
 		pages_list(max(list_h, 32))
 
 		if ui.open({width = ui.grow(), height = ui.fixed(1), fill = theme.LINE}) {
 			if ui.open(
 				{
 					float = {to = .Parent, on = .Left, self = .Left},
-					width = ui.fixed(W),
+					width = ui.fixed(panel_w),
 					height = ui.fixed(9),
 					cursor = .Resize_NS,
 				},
 			) {
-				if ui.pressed() do panels.resizing = 2
+				if ui.pressed() {
+					panels.resizing = RESIZING_PAGES
+				}
 			}
 		}
-		if panels.resizing == 2 {
+
+		if panels.resizing == RESIZING_PAGES {
 			set_cursor(.Resize_NS)
-			panels.pages_h = clamp(plat.mouse.y - HEADER_H - 41, 72, plat.h - 200 - HEADER_H - 41)
-			if plat.clicks >= 2 && plat.pressed do panels.pages_h = 328
+			panels.pages_height = clamp(platform.state.mouse.y - HEADER_H - 41, 72, pages_max_h)
+
+			double_clicked := platform.state.clicks >= 2 && platform.state.pressed
+			if double_clicked {
+				panels.pages_height = PAGES_DEFAULT_H
+			}
 		}
 
 		if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(40), padding = {left = 18}, align = .Center}) {
@@ -164,50 +257,63 @@ left_panel :: proc() {
 			{
 				float = {to = .Parent, on = .Top_Right, self = .Top, offset = {0, HEADER_H}},
 				width = ui.fixed(8),
-				height = ui.fixed(plat.h - HEADER_H),
+				height = ui.fixed(platform.state.h - HEADER_H),
 				cursor = .Resize_EW,
 			},
 		) {
-			if ui.pressed() do panels.resizing = 1
+			if ui.pressed() {
+				panels.resizing = RESIZING_SIDEBAR
+			}
 		}
-		if panels.resizing == 1 {
+
+		if panels.resizing == RESIZING_SIDEBAR {
 			set_cursor(.Resize_EW)
-			panels.sidebar_w = plat.mouse.x
+			panels.sidebar_width = platform.state.mouse.x
 		}
 	}
 
-	if plat.released && panels.resizing != 0 {
+	if platform.state.released && panels.resizing != RESIZING_NONE {
 		pref_set("sidebar_w", tprintf("%d", int(sidebar_w())))
-		pref_set("pages_h", tprintf("%d", int(panels.pages_h)))
-		panels.resizing = 0
+		pref_set("pages_h", tprintf("%d", int(panels.pages_height)))
+		panels.resizing = RESIZING_NONE
 	}
 }
 
 // The project's name, a button that turns into a field in place to rename it, and the chevron
 // that opens the project's menu.
 project_name :: proc(max_w: f32) {
-	name := app.project.name == "" ? "Untitled project" : app.project.name
+	name := app.project.name
+	if name == "" {
+		name = "Untitled project"
+	}
 
 	if panels.renaming {
-		if !ui.focused("project-name") do ui.focus_field("project-name", app.project.name)
-		if v, done := ui.field(
-			app.project.name,
-			{
-				name = "project-name",
-				weight = .Heading,
-				style = .Boxed,
-				fill = theme.SURFACE_RAISED,
-				height = ui.fixed(31),
-			},
-		); done {
-			v := strings.trim_space(v)
-			if v != "" && v != app.project.name {
-				db.rename_project(app.project.id, v)
-				app.project.name = swap_clone(&app.project_name, v)
+		if !ui.focused("project-name") {
+			ui.focus_field("project-name", app.project.name)
+		}
+
+		field := ui.Field {
+			name   = "project-name",
+			weight = .Heading,
+			style  = .Boxed,
+			fill   = theme.SURFACE_RAISED,
+			height = ui.fixed(31),
+		}
+		typed_name, done := ui.field(app.project.name, field)
+		if done {
+			new_name := strings.trim_space(typed_name)
+			if new_name != "" && new_name != app.project.name {
+				db.rename_project(app.project.id, new_name)
+				app.project.name = swap_clone(&app.project_name, new_name)
 			}
+
 			panels.renaming = false
 		}
-		if !ui.focused("project-name") do panels.renaming = false
+
+		if !ui.focused("project-name") {
+			panels.renaming = false
+		}
+
 		return
 	}
 
@@ -215,7 +321,15 @@ project_name :: proc(max_w: f32) {
 	if ui.open({dir = .Row, width = ui.fit(0, max_w), height = ui.fixed(31), radius = 6}) {
 		group := ui.current()
 		hover := ui.hovered() || menu_open
-		ui.fill(hover ? theme.SURFACE_RAISED : {})
+
+		group_fill: Color
+		options_line: Color
+		if hover {
+			group_fill = theme.SURFACE_RAISED
+			options_line = theme.LINE
+		}
+		ui.fill(group_fill)
+
 		if ui.open(
 			{
 				dir = .Row,
@@ -226,11 +340,15 @@ project_name :: proc(max_w: f32) {
 				label = "Rename project",
 			},
 		) {
-			if ui.pressed() do panels.renaming = true
+			if ui.pressed() {
+				panels.renaming = true
+			}
+
 			ui.clickable()
 			ui.label(name, {weight = .Heading})
 			ui.tooltip("Rename project")
 		}
+
 		if ui.open(
 			{
 				width = ui.fixed(27),
@@ -238,16 +356,24 @@ project_name :: proc(max_w: f32) {
 				align = .Center,
 				justify = .Center,
 				radius = 6,
-				line = hover ? theme.LINE : {},
+				line = options_line,
 				edges = {.Left},
 				role = "button",
 				label = "Project options",
 			},
 		) {
-			if ui.pressed() do ui.toggle_menu("project-menu-editor", anchor = group)
-			on := ui.is_hot() || menu_open
-			if on do ui.fill(theme.SURFACE_PRESSED)
-			ui.icon(.Chevron_Down, on ? theme.INK : theme.INK_SECONDARY, 14)
+			if ui.pressed() {
+				ui.toggle_menu("project-menu-editor", anchor = group)
+			}
+
+			options_active := ui.is_hot() || menu_open
+			chevron_color := theme.INK_SECONDARY
+			if options_active {
+				ui.fill(theme.SURFACE_PRESSED)
+				chevron_color = theme.INK
+			}
+
+			ui.icon(.Chevron_Down, chevron_color, 14)
 			ui.tooltip("Project options")
 		}
 	}
@@ -255,110 +381,166 @@ project_name :: proc(max_w: f32) {
 
 PAGES_SCROLL :: "pages"
 
-pages_list :: proc(h: f32) {
-	dt := f32(clamp(ui.t - panels.page_t, 0, 0.05))
-	panels.page_t = ui.t
+pages_list :: proc(list_h: f32) {
+	delta_time := f32(clamp(ui.time - panels.page_anim_time, 0, 0.05))
+	panels.page_anim_time = ui.time
 	view := ui.scroll_view(ui.id(PAGES_SCROLL))
 	top := view.y - ui.scroll_y(ui.id(PAGES_SCROLL))
 
-	if panels.page_drag != 0 && !plat.down && !plat.released do panels.page_drag, panels.page_dragging = 0, false
-	if panels.page_drag != 0 && !panels.page_dragging && plat.down {
-		if d := plat.mouse - ui.press_at; d.x * d.x + d.y * d.y > 16 {
+	drag_dropped := panels.page_drag != 0 && !platform.state.down && !platform.state.released
+	if drag_dropped {
+		panels.page_drag = 0
+		panels.page_dragging = false
+	}
+
+	if panels.page_drag != 0 && !panels.page_dragging && platform.state.down {
+		drag := platform.state.mouse - ui.press_at
+		drag_distance_squared := drag.x * drag.x + drag.y * drag.y
+		if drag_distance_squared > PAGE_DRAG_THRESHOLD * PAGE_DRAG_THRESHOLD {
 			panels.page_dragging = true
 			panels.page_lift = 0
 			ui.close_menu()
 		}
 	}
 
-	n := len(app.pages)
+	page_count := len(app.pages)
 	if panels.page_dragging {
-		panels.page_lift = min(panels.page_lift + dt * 8, 1)
-		if panels.page_lift < 1 do ui.busy = true
-		panels.page_ghost = clamp(plat.mouse.y - panels.page_grab, view.y, view.y + view.h - 32)
-		panels.page_drop = clamp(int(math.round((panels.page_ghost - top) / 36)), 0, n - 1)
+		panels.page_lift = min(panels.page_lift + delta_time * PAGE_LIFT_SPEED, 1)
+		if panels.page_lift < 1 {
+			ui.busy = true
+		}
+
+		panels.page_ghost = clamp(platform.state.mouse.y - panels.page_grab, view.y, view.y + view.h - PAGE_ROW_H)
+		drop_slot := int(math.round((panels.page_ghost - top) / PAGE_ROW_STEP))
+		panels.page_drop = clamp(drop_slot, 0, page_count - 1)
 	}
 
 	if ui.open(
 		{
 			name = PAGES_SCROLL,
 			width = ui.grow(),
-			height = ui.fixed(h),
+			height = ui.fixed(list_h),
 			scroll = true,
 			padding = {x = 8, bottom = 4},
 			gap = 4,
 		},
 	) {
-		k, li := 0, 0
-		for pg in app.pages {
-			dragged := panels.page_dragging && pg.id == panels.page_drag
-			if !dragged && panels.page_dragging && k == panels.page_drop do k += 1
-			slot := f32(dragged ? panels.page_drop : k)
-			if !dragged do k += 1
-			y := page_place(pg.id, slot * 36, dt)
-			if dragged do continue
-			page_item(pg, y - f32(li) * 36)
-			li += 1
+		next_slot := 0
+		laid_out_count := 0
+		for listed_page in app.pages {
+			dragged := panels.page_dragging && listed_page.id == panels.page_drag
+
+			opens_drop_gap := !dragged && panels.page_dragging && next_slot == panels.page_drop
+			if opens_drop_gap {
+				next_slot += 1
+			}
+
+			slot := next_slot
+			if dragged {
+				slot = panels.page_drop
+			} else {
+				next_slot += 1
+			}
+
+			place_y := page_place(listed_page.id, f32(slot) * PAGE_ROW_STEP, delta_time)
+			if dragged {
+				continue
+			}
+
+			page_item(listed_page, place_y - f32(laid_out_count) * PAGE_ROW_STEP)
+			laid_out_count += 1
 		}
-		if panels.page_dragging do ui.box({width = ui.grow(), height = ui.fixed(32)})
+
+		if panels.page_dragging {
+			ui.box({width = ui.grow(), height = ui.fixed(PAGE_ROW_H)})
+		}
 	}
 
-	if panels.page_dragging do page_drag_end(top)
+	if panels.page_dragging {
+		page_drag_end(top)
+	}
 }
 
 @(private = "file")
-page_item :: proc(pg: db.Page, dy: f32) {
-	on := pg.id == app.page
-	weight: ui.Weight = on ? .Medium : .Regular
-	fname := tprintf("page-%d", pg.id)
+page_item :: proc(listed_page: db.Page, offset_y: f32) {
+	is_current := listed_page.id == app.page
 
-	if ui.focused(fname) {
-		if name, done := ui.field(
-			pg.name,
-			{name = fname, weight = weight, pad = 10, style = .Boxed, fill = theme.SURFACE_RAISED, label = pg.name},
-		); done && strings.trim_space(name) != "" {
-			db.rename_page(pg.id, strings.trim_space(name))
-			for &q in app.pages do if q.id == pg.id {
-				q.name = strings.clone(strings.trim_space(name), swap_alloc(&app.pages_mem))
+	weight: ui.Weight = .Regular
+	tone: ui.Tone = .Secondary
+	if is_current {
+		weight = .Medium
+		tone = .Ink
+	}
+
+	field_name := tprintf("page-%d", listed_page.id)
+
+	if ui.focused(field_name) {
+		field := ui.Field {
+			name   = field_name,
+			weight = weight,
+			pad    = 10,
+			style  = .Boxed,
+			fill   = theme.SURFACE_RAISED,
+			label  = listed_page.name,
+		}
+		typed_name, done := ui.field(listed_page.name, field)
+		if done && strings.trim_space(typed_name) != "" {
+			new_name := strings.trim_space(typed_name)
+			db.rename_page(listed_page.id, new_name)
+			for &stored_page in app.pages {
+				if stored_page.id == listed_page.id {
+					stored_page.name = strings.clone(new_name, swap_alloc(&app.pages_mem))
+				}
 			}
 		}
+
 		return
 	}
 
-	menu_open := ui.menu_open("page-menu") && panels.page_menu == pg.id
+	menu_open := ui.menu_open("page-menu") && panels.page_menu == listed_page.id
 	if ui.open(
 		{
 			dir = .Row,
 			width = ui.grow(),
-			height = ui.fixed(32),
+			height = ui.fixed(PAGE_ROW_H),
 			padding = {left = 10, right = 4},
 			gap = 4,
 			align = .Center,
 			radius = 6,
-			offset = {0, dy},
-			key = int(pg.id),
+			offset = {0, offset_y},
+			key = int(listed_page.id),
 			role = "page",
-			label = pg.name,
+			label = listed_page.name,
 		},
 	) {
-		hit := ui.clicked()
+		clicked := ui.clicked()
 		if ui.pressed() {
-			if plat.clicks >= 2 && panels.page_press == pg.id {
-				ui.focus_field(fname, pg.name)
+			if platform.state.clicks >= 2 && panels.page_press == listed_page.id {
+				ui.focus_field(field_name, listed_page.name)
 			} else {
-				panels.page_drag = pg.id
-				panels.page_grab = plat.mouse.y - ui.rect().y
+				panels.page_drag = listed_page.id
+				panels.page_grab = platform.state.mouse.y - ui.rect().y
 			}
-			panels.page_press = pg.id
+
+			panels.page_press = listed_page.id
 		}
-		if hit && !panels.page_dragging && pg.id != app.page do open_page(pg.id)
+
+		if clicked && !panels.page_dragging && listed_page.id != app.page {
+			open_page(listed_page.id)
+		}
 
 		hot := ui.hovered() && !panels.page_dragging
-		if plat.rpressed && hot {
-			panels.page_menu = pg.id
-			ui.open_menu_at("page-menu", plat.mouse)
+		if platform.state.right_pressed && hot {
+			panels.page_menu = listed_page.id
+			ui.open_menu_at("page-menu", platform.state.mouse)
 		}
-		ui.fill(on || hot ? theme.SURFACE_RAISED : {})
-		ui.label(pg.name, {weight = weight, tone = on ? .Ink : .Secondary, width = ui.grow()})
+
+		row_fill: Color
+		if is_current || hot {
+			row_fill = theme.SURFACE_RAISED
+		}
+		ui.fill(row_fill)
+		ui.label(listed_page.name, {weight = weight, tone = tone, width = ui.grow()})
 
 		if hot || menu_open {
 			if ui.open(
@@ -369,16 +551,24 @@ page_item :: proc(pg: db.Page, dy: f32) {
 					align = .Center,
 					justify = .Center,
 					role = "button",
-					label = tprintf("Options %s", pg.name),
+					label = tprintf("Options %s", listed_page.name),
 				},
 			) {
 				if ui.pressed() {
-					panels.page_menu = pg.id
+					panels.page_menu = listed_page.id
 					ui.open_menu("page-menu")
 				}
-				mh := ui.is_hot()
-				if mh || menu_open do ui.fill(theme.FILL_STRONG)
-				ui.icon(.More, mh ? theme.INK : theme.INK_SECONDARY)
+
+				options_hot := ui.is_hot()
+				if options_hot || menu_open {
+					ui.fill(theme.FILL_STRONG)
+				}
+
+				more_color := theme.INK_SECONDARY
+				if options_hot {
+					more_color = theme.INK
+				}
+				ui.icon(.More, more_color)
 			}
 		} else {
 			ui.gap(24)
@@ -387,82 +577,118 @@ page_item :: proc(pg: db.Page, dy: f32) {
 }
 
 @(private = "file")
-page_place :: proc(id: i64, to, dt: f32) -> f32 {
-	cur, ok := panels.page_anim[id]
-	if !ok || (!panels.page_dragging && ui.t >= panels.page_anim_until) {
-		panels.page_anim[id] = to
-		return to
+page_place :: proc(id: i64, target_y, delta_time: f32) -> f32 {
+	current_y, ok := panels.page_anim[id]
+	settled := !panels.page_dragging && ui.time >= panels.page_anim_until
+	if !ok || settled {
+		panels.page_anim[id] = target_y
+		return target_y
 	}
 
-	cur += (to - cur) * (1 - math.exp(-dt * 16))
-	if abs(cur - to) < 0.5 do cur = to
-	else do ui.busy = true
+	current_y += (target_y - current_y) * (1 - math.exp(-delta_time * PAGE_SETTLE_RATE))
+	if abs(current_y - target_y) < 0.5 {
+		current_y = target_y
+	} else {
+		ui.busy = true
+	}
 
-	panels.page_anim[id] = cur
-	return cur
+	panels.page_anim[id] = current_y
+	return current_y
 }
 
 @(private = "file")
 page_drag_end :: proc(top: f32) {
-	pg: db.Page
-	for q in app.pages do if q.id == panels.page_drag do pg = q
+	dragged_page: db.Page
+	for listed_page in app.pages {
+		if listed_page.id == panels.page_drag {
+			dragged_page = listed_page
+		}
+	}
 
-	e := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
-	w := sidebar_w() - 16
-	on := pg.id == app.page
+	lift := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
+	ghost_w := sidebar_w() - 16
+
+	weight: ui.Weight = .Regular
+	tone: ui.Tone = .Secondary
+	if dragged_page.id == app.page {
+		weight = .Medium
+		tone = .Ink
+	}
+
+	ghost_shadow := theme.Shadow {
+		offset = {0, 4 + 6 * lift},
+		blur   = 10 + 14 * lift,
+		color  = ui.shade(theme.BLACK, u8(50 + 70 * lift)),
+	}
 	if ui.open(
 		{
-			float = {to = .Rect, rect = {8, panels.page_ghost, w, 32}, z = 10},
+			float = {to = .Rect, rect = {8, panels.page_ghost, ghost_w, PAGE_ROW_H}, z = 10},
 			dir = .Row,
-			width = ui.fixed(w),
-			height = ui.fixed(32),
+			width = ui.fixed(ghost_w),
+			height = ui.fixed(PAGE_ROW_H),
 			padding = {left = 10, right = 28},
 			align = .Center,
 			radius = 6,
 			fill = theme.SURFACE_RAISED,
-			shadow = {{0, 4 + 6 * e}, 10 + 14 * e, ui.shade(theme.BLACK, u8(50 + 70 * e))},
+			shadow = ghost_shadow,
 		},
 	) {
-		ui.label(pg.name, {weight = on ? .Medium : .Regular, tone = on ? .Ink : .Secondary, width = ui.grow()})
+		ui.label(dragged_page.name, {weight = weight, tone = tone, width = ui.grow()})
 	}
 	set_cursor(.Grabbing)
 
 	cancel := ui.key(sdl.K_ESCAPE)
-	if !plat.released && !cancel do return
+	if !platform.state.released && !cancel {
+		return
+	}
 
-	panels.page_anim[pg.id] = panels.page_ghost - top
+	panels.page_anim[dragged_page.id] = panels.page_ghost - top
 	if !cancel {
 		db.begin()
-		db.move_page(app.project.id, pg.id, panels.page_drop)
+		db.move_page(app.project.id, dragged_page.id, panels.page_drop)
 		db.project_touch(app.project.id)
 		db.commit()
 		reload_pages(app.project.id)
 	}
 
-	panels.page_anim_until = ui.t + 0.7
-	panels.page_drag, panels.page_dragging = 0, false
+	panels.page_anim_until = ui.time + 0.7
+	panels.page_drag = 0
+	panels.page_dragging = false
 	ui.busy = true
 }
 
 editor_menus :: proc() {
 	if ui.menu("canvas-menu", 176) {
-		if ui.item("Make preview", .Image) do make_preview()
+		if ui.item("Make preview", .Image) {
+			make_preview()
+		}
 	}
 
 	if ui.menu("project-menu-editor", 240) {
-		if ui.item("Rename project", .Pencil) do panels.renaming = true
+		if ui.item("Rename project", .Pencil) {
+			panels.renaming = true
+		}
+
 		if ui.item("Duplicate project", .Copy) {
 			duplicate_project(app.project.id)
 			toast("Duplicated: it's on the projects page")
 		}
+
 		ui.separator()
-		if ui.item("Delete project", .Trash, danger = true) do open_dialog(.Delete, app.project.id, app.project.name)
+		if ui.item("Delete project", .Trash, danger = true) {
+			open_dialog(.Delete, app.project.id, app.project.name)
+		}
 	}
 
 	if ui.menu("page-menu") {
 		if ui.item("Rename page", .Pencil) {
-			for pg in app.pages do if pg.id == panels.page_menu do ui.focus_field(tprintf("page-%d", pg.id), pg.name)
+			for listed_page in app.pages {
+				if listed_page.id == panels.page_menu {
+					ui.focus_field(tprintf("page-%d", listed_page.id), listed_page.name)
+				}
+			}
 		}
+
 		ui.separator()
 		if ui.item("Delete page", .Trash, danger = true) {
 			if len(app.pages) <= 1 {
@@ -480,76 +706,129 @@ editor_menus :: proc() {
 	}
 
 	if ui.menu("zoom", 180) {
-		if ui.item("Zoom to fit") do fit_view()
-		if ui.item("Zoom to selection") do zoom_to_selection()
+		if ui.item("Zoom to fit") {
+			fit_view()
+		}
+		if ui.item("Zoom to selection") {
+			zoom_to_selection()
+		}
+
 		ui.separator()
-		if ui.item("50%") do zoom_center(0.5 / r.st.cam.zoom)
-		if ui.item("100%") do zoom_center(1 / r.st.cam.zoom)
-		if ui.item("200%") do zoom_center(2 / r.st.cam.zoom)
+		if ui.item("50%") {
+			zoom_center(0.5 / render.state.camera.zoom)
+		}
+		if ui.item("100%") {
+			zoom_center(1 / render.state.camera.zoom)
+		}
+		if ui.item("200%") {
+			zoom_center(2 / render.state.camera.zoom)
+		}
 	}
 }
 
 // Rows of every frame on the page, the ones holding the selection unfolded to it.
-frame_has_children :: proc(f: ^Design, key: string) -> bool {
-	if f.read == .Read do return len(f.doc.root.children) > 0
-	i := r.frame_slot(key)
-	return r.frame_has_kids(i)
+frame_has_children :: proc(frame: ^Design, key: string) -> bool {
+	if frame.read == .Read {
+		return len(frame.doc.root.children) > 0
+	}
+
+	slot := render.frame_slot(key)
+	return render.frame_has_kids(slot)
 }
 
 frame_key_buf :: proc(buf: []u8, id: i64) -> string {
-	n := len(strconv.write_int(buf, id, 10))
-	buf[n], buf[n + 1] = '-', '0'
-	return string(buf[:n + 2])
+	digit_count := len(strconv.write_int(buf, id, 10))
+	buf[digit_count] = '-'
+	buf[digit_count + 1] = '0'
+	return string(buf[:digit_count + 2])
 }
 
 LAYERS_SCROLL :: "layers"
 
 layers_list :: proc() {
-	sel := strings.join(app.selection[:], "\n", frame_alloc())
-	if sel != panels.sel_seen {
-		found := true
-		for id in app.selection do found = expand_to(id) && found
-		if found do panels.sel_seen = swap_clone(&panels.sel_seen_mem, sel)
+	selection_key := strings.join(app.selection[:], "\n", tick_alloc())
+	if selection_key != panels.selection_seen {
+		all_expanded := true
+		for id in app.selection {
+			all_expanded = expand_to(id) && all_expanded
+		}
+
+		if all_expanded {
+			panels.selection_seen = swap_clone(&panels.selection_seen_mem, selection_key)
+		}
 	}
 
-	key := Rows_Key{r.st.scene_gen, panels.expanded_ver, len(app.frames), raw_data(app.frames)}
-	if key != panels.rows_key {
-		panels.rows_key = key
+	rows_key := Rows_Key {
+		generation = render.state.scene_gen,
+		expanded   = panels.expanded_version,
+		frames     = len(app.frames),
+		data       = raw_data(app.frames),
+	}
+	if rows_key != panels.rows_key {
+		panels.rows_key = rows_key
 		build_layer_rows()
 	}
 
-	sid := ui.id(LAYERS_SCROLL)
-	sy := ui.scroll_y(sid)
-	view := ui.scroll_view(sid)
-	if view.h == 0 do view.h = plat.h
-	hovered := ""
+	scroll_id := ui.id(LAYERS_SCROLL)
+	scroll_y := ui.scroll_y(scroll_id)
+	view := ui.scroll_view(scroll_id)
+	if view.h == 0 {
+		view.h = platform.state.h
+	}
 
-	lo, hi := 0, len(panels.rows)
-	for lo < hi {
-		mid := (lo + hi) / 2
-		if panels.rows[mid].y + 32 < sy do lo = mid + 1
-		else do hi = mid
+	hovered_id := ""
+
+	first_visible := 0
+	search_end := len(panels.rows)
+	for first_visible < search_end {
+		middle := (first_visible + search_end) / 2
+		if panels.rows[middle].y + LAYER_ROW_STEP < scroll_y {
+			first_visible = middle + 1
+		} else {
+			search_end = middle
+		}
 	}
 
 	if ui.open({name = LAYERS_SCROLL, width = ui.grow(), height = ui.grow(), scroll = true, padding = {bottom = 8}}) {
-		start := lo < len(panels.rows) ? panels.rows[lo].y : panels.rows_h
-		if start > 0 do ui.box({height = ui.fixed(start)})
-		end := start
-		for ref, i in panels.rows[lo:] {
-			if ref.y > sy + view.h do break
-			row, ok := layer_row_of(ref)
+		rows_top := panels.rows_height
+		if first_visible < len(panels.rows) {
+			rows_top = panels.rows[first_visible].y
+		}
+
+		if rows_top > 0 {
+			ui.box({height = ui.fixed(rows_top)})
+		}
+
+		rows_bottom := rows_top
+		for row_ref, i in panels.rows[first_visible:] {
+			if row_ref.y > scroll_y + view.h {
+				break
+			}
+
+			row, ok := layer_row_of(row_ref)
 			if !ok {
 				panels.rows_key = {}
 				break
 			}
-			next := lo + i + 1 < len(panels.rows) ? panels.rows[lo + i + 1].y : panels.rows_h
-			layer_row(row, next - ref.y, &hovered)
-			end = next
+
+			next_index := first_visible + i + 1
+			next_y := panels.rows_height
+			if next_index < len(panels.rows) {
+				next_y = panels.rows[next_index].y
+			}
+
+			layer_row(row, next_y - row_ref.y, &hovered_id)
+			rows_bottom = next_y
 		}
-		if panels.rows_h > end do ui.box({height = ui.fixed(panels.rows_h - end)})
+
+		if panels.rows_height > rows_bottom {
+			ui.box({height = ui.fixed(panels.rows_height - rows_bottom)})
+		}
 	}
 
-	if hovered != "" do r.set_highlight_ids(0, hovered)
+	if hovered_id != "" {
+		render.set_highlight_ids(0, hovered_id)
+	}
 }
 
 build_layer_rows :: proc() {
@@ -557,56 +836,111 @@ build_layer_rows :: proc() {
 	y: f32 = 0
 	buf: [32]u8
 
-	walk :: proc(fi, slot, p, depth: int, y: ^f32) {
-		fr := &r.st.frames[slot]
-		#reverse for c in r.children_of(fr, p) {
-			append(&panels.rows, Row_Ref{fi, slot, c, depth, y^})
-			y^ += 32
-			if fr.nodes[c].end > u32(c) + 1 && panels.expanded[r.str_get(fr, fr.nodes[c].id)] {
-				walk(fi, slot, c, depth + 1, y)
+	walk :: proc(frame_idx, slot, parent, depth: int, y: ^f32) {
+		drawn_frame := &render.state.frames[slot]
+		#reverse for child in render.children_of(drawn_frame, parent) {
+			child_ref := Row_Ref {
+				frame = frame_idx,
+				slot  = slot,
+				node  = child,
+				depth = depth,
+				y     = y^,
+			}
+			append(&panels.rows, child_ref)
+			y^ += LAYER_ROW_STEP
+
+			child_node := &drawn_frame.nodes[child]
+			has_children := child_node.end > u32(child) + 1
+			if !has_children {
+				continue
+			}
+
+			child_id := render.str_get(drawn_frame, child_node.id)
+			if panels.expanded[child_id] {
+				walk(frame_idx, slot, child, depth + 1, y)
 			}
 		}
 	}
 
-	#reverse for f, fi in app.frames {
-		append(&panels.rows, Row_Ref{fi, -1, -1, 0, y})
-		y += 36
-		key := frame_key_buf(buf[:], f.id)
-		if !panels.expanded[key] do continue
-		ref, ok := r.node_ref(key)
-		if !ok || ref.node != 0 do continue
-		walk(fi, int(ref.frame), 0, 1, &y)
+	#reverse for frame, frame_idx in app.frames {
+		frame_ref := Row_Ref {
+			frame = frame_idx,
+			slot  = -1,
+			node  = -1,
+			depth = 0,
+			y     = y,
+		}
+		append(&panels.rows, frame_ref)
+		y += FRAME_ROW_STEP
+
+		frame_key := frame_key_buf(buf[:], frame.id)
+		if !panels.expanded[frame_key] {
+			continue
+		}
+
+		ref, ok := render.node_ref(frame_key)
+		if !ok || ref.node != 0 {
+			continue
+		}
+
+		walk(frame_idx, int(ref.frame), 0, 1, &y)
 	}
 
-	panels.rows_h = y
+	panels.rows_height = y
 }
 
 layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
-	if ref.frame >= len(app.frames) do return {}, false
-	f := app.frames[ref.frame]
-	if ref.node < 0 {
-		buf: [32]u8
-		id := strings.clone(frame_key_buf(buf[:], f.id), frame_alloc())
-		return {id, f.name, "frame", 0, frame_has_children(f, id)}, true
+	if ref.frame >= len(app.frames) {
+		return {}, false
 	}
 
-	if ref.slot >= len(r.st.frames) do return {}, false
-	fr := &r.st.frames[ref.slot]
-	if ref.node >= len(fr.nodes) do return {}, false
-	n := &fr.nodes[ref.node]
-	kids := n.end > u32(ref.node) + 1
-	return {r.str_get(fr, n.id), r.layer_name(fr, n), r.layer_icon(fr, ref.node), ref.depth, kids}, true
+	frame := app.frames[ref.frame]
+	if ref.node < 0 {
+		buf: [32]u8
+		frame_id := strings.clone(frame_key_buf(buf[:], frame.id), tick_alloc())
+		frame_row := Layer_Row {
+			id           = frame_id,
+			name         = frame.name,
+			icon         = "frame",
+			depth        = 0,
+			has_children = frame_has_children(frame, frame_id),
+		}
+		return frame_row, true
+	}
+
+	if ref.slot >= len(render.state.frames) {
+		return {}, false
+	}
+
+	drawn_frame := &render.state.frames[ref.slot]
+	if ref.node >= len(drawn_frame.nodes) {
+		return {}, false
+	}
+
+	node := &drawn_frame.nodes[ref.node]
+	layer := Layer_Row {
+		id           = render.str_get(drawn_frame, node.id),
+		name         = render.layer_name(drawn_frame, node),
+		icon         = render.layer_icon(drawn_frame, ref.node),
+		depth        = ref.depth,
+		has_children = node.end > u32(ref.node) + 1,
+	}
+	return layer, true
 }
 
 layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
-	h: f32 = row.depth == 0 ? 32 : 28
-	key := int(ui.id(row.id))
-	if ui.open({width = ui.grow(), height = ui.fixed(step), padding = {x = 8}, key = key}) {
+	row_h: f32 = 28
+	if row.depth == 0 {
+		row_h = 32
+	}
+
+	row_key := int(ui.id(row.id))
+	if ui.open({width = ui.grow(), height = ui.fixed(step), padding = {x = 8}, key = row_key}) {
 		if ui.open(
 			{
 				dir = .Row,
 				width = ui.grow(),
-				height = ui.fixed(h),
+				height = ui.fixed(row_h),
 				padding = {left = 4 + f32(row.depth) * 16, right = 8},
 				gap = 2,
 				align = .Center,
@@ -616,24 +950,36 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 			},
 		) {
 			if ui.pressed() {
-				if .Shift in plat.mods {
+				if .Shift in platform.state.mods {
 					toggle_selected(row.id)
 				} else {
 					select_only(row.id)
 					center_frame(frame_of_node(row.id))
 				}
-				if r.st.te.active do end_text_edit()
+
+				if render.state.text_edit.active {
+					end_text_edit()
+				}
 			}
-			on := is_selected(row.id)
-			if on {
+
+			selected := is_selected(row.id)
+			if selected {
 				ui.fill(theme.ACCENT_SOFT)
 			} else if ui.hovered() {
 				ui.fill(theme.SURFACE_RAISED)
-				hovered^ = strings.clone(row.id, frame_alloc())
+				hovered^ = strings.clone(row.id, tick_alloc())
 			}
 
-			if row.kids {
-				open := panels.expanded[row.id]
+			if row.has_children {
+				expanded := panels.expanded[row.id]
+
+				toggle_verb := "Expand"
+				chevron := ui.Icon.Chevron_Right
+				if expanded {
+					toggle_verb = "Collapse"
+					chevron = .Chevron_Down
+				}
+
 				if ui.open(
 					{
 						width = ui.fixed(16),
@@ -641,20 +987,28 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 						align = .Center,
 						justify = .Center,
 						role = "button",
-						label = tprintf("%s %s", open ? "Collapse" : "Expand", row.name),
+						label = tprintf("%s %s", toggle_verb, row.name),
 					},
 				) {
-					if ui.pressed() do set_expanded(row.id, !open)
-					ui.icon(open ? .Chevron_Down : .Chevron_Right, theme.MUTED, 12)
+					if ui.pressed() {
+						set_expanded(row.id, !expanded)
+					}
+
+					ui.icon(chevron, theme.MUTED, 12)
 				}
 			} else {
 				ui.gap(16)
 			}
 
-			ic, c := layer_icon(row)
-			ui.icon(ic, c, 14)
+			icon, icon_color := layer_icon(row)
+			ui.icon(icon, icon_color, 14)
 			ui.gap(6)
-			ui.label(row.name, {tone = on ? .Ink : .Secondary, width = ui.grow()})
+
+			tone := ui.Tone.Secondary
+			if selected {
+				tone = .Ink
+			}
+			ui.label(row.name, {tone = tone, width = ui.grow()})
 		}
 	}
 }
@@ -679,24 +1033,33 @@ layer_icon :: proc(row: Layer_Row) -> (ui.Icon, Color) {
 	return .Rect, theme.MUTED
 }
 
-set_expanded :: proc(id: string, on: bool) {
-	panels.expanded_ver += 1
-	if on {
-		if id not_in panels.expanded do panels.expanded[strings.clone(id, virtual.arena_allocator(&panels.expanded_arena))] = true
-		else do panels.expanded[id] = true
+set_expanded :: proc(id: string, expanded: bool) {
+	panels.expanded_version += 1
+	if expanded {
+		if id not_in panels.expanded {
+			owned_id := strings.clone(id, virtual.arena_allocator(&panels.expanded_arena))
+			panels.expanded[owned_id] = true
+		} else {
+			panels.expanded[id] = true
+		}
 	} else if id in panels.expanded {
 		panels.expanded[id] = false
 	}
 }
 
 expand_to :: proc(id: string) -> bool {
-	ref, ok := r.node_ref(id)
-	if !ok do return false
+	ref := render.node_ref(id) or_return
 
-	fr := &r.st.frames[ref.frame]
-	for a := int(fr.nodes[ref.node].parent);; a = int(fr.nodes[a].parent) {
-		set_expanded(r.str_get(fr, fr.nodes[a].id), true)
-		if a == 0 do break
+	drawn_frame := &render.state.frames[ref.frame]
+	ancestor := int(drawn_frame.nodes[ref.node].parent)
+	for {
+		ancestor_node := &drawn_frame.nodes[ancestor]
+		set_expanded(render.str_get(drawn_frame, ancestor_node.id), true)
+		if ancestor == 0 {
+			break
+		}
+
+		ancestor = int(ancestor_node.parent)
 	}
 
 	return true
@@ -705,17 +1068,22 @@ expand_to :: proc(id: string) -> bool {
 // --- Over the canvas.
 
 canvas_controls :: proc() {
+	toggle_x: f32 = 12
+	toggle_icon := ui.Icon.Panel_Close
+	toggle_tooltip := "Hide sidebar  F"
+	if app.focus {
+		toggle_x = LOGO.x
+		toggle_icon = .Panel_Open
+		toggle_tooltip = "Show sidebar  F"
+	}
+
 	// Sidebar toggle, top left; in Focus the logo leads back home.
-	if ui.open(
-		{dir = .Row, float = {to = .Parent, offset = {app.focus ? LOGO.x : 12, 12}}, gap = 12, align = .Center},
-	) {
-		if app.focus do home_button()
-		if ui.icon_button(
-			app.focus ? .Panel_Open : .Panel_Close,
-			app.focus ? "Show sidebar  F" : "Hide sidebar  F",
-			style = .Secondary,
-			press = true,
-		) {
+	if ui.open({dir = .Row, float = {to = .Parent, offset = {toggle_x, 12}}, gap = 12, align = .Center}) {
+		if app.focus {
+			home_button()
+		}
+
+		if ui.icon_button(toggle_icon, toggle_tooltip, style = .Secondary, press = true) {
 			set_focus(!app.focus)
 		}
 	}
@@ -741,7 +1109,7 @@ canvas_controls :: proc() {
 			},
 		) {
 			for mode, i in ([2]string{"Focus", "Full"}) {
-				focus := i == 0
+				is_focus_mode := i == 0
 				if ui.open(
 					{
 						height = ui.grow(),
@@ -754,12 +1122,27 @@ canvas_controls :: proc() {
 						label = mode,
 					},
 				) {
-					if ui.pressed() do set_focus(focus)
-					on := app.focus == focus
+					if ui.pressed() {
+						set_focus(is_focus_mode)
+					}
+
+					active := app.focus == is_focus_mode
 					hot := ui.is_hot()
-					if on do ui.fill(theme.SURFACE_RAISED)
-					ui.label(mode, {variant = .Label, tone = on || hot ? .Ink : .Secondary})
-					ui.tooltip(focus ? "Hide the panels  F" : "Show the panels  F")
+					if active {
+						ui.fill(theme.SURFACE_RAISED)
+					}
+
+					tone := ui.Tone.Secondary
+					if active || hot {
+						tone = .Ink
+					}
+					ui.label(mode, {variant = .Label, tone = tone})
+
+					tooltip := "Show the panels  F"
+					if is_focus_mode {
+						tooltip = "Hide the panels  F"
+					}
+					ui.tooltip(tooltip)
 				}
 			}
 		}
@@ -771,13 +1154,18 @@ canvas_controls :: proc() {
 
 set_focus :: proc(on: bool) {
 	app.focus = on
-	pref_set("focus", on ? "1" : "")
+
+	pref_value := ""
+	if on {
+		pref_value = "1"
+	}
+	pref_set("focus", pref_value)
 }
 
 Tool_Button :: struct {
-	tool: Tool,
-	icon: ui.Icon,
-	tip:  string,
+	tool:    Tool,
+	icon:    ui.Icon,
+	tooltip: string,
 }
 
 toolbar_sep :: proc() {
@@ -800,17 +1188,25 @@ tool_bar :: proc() {
 			surface = .Popover,
 		},
 	) {
-		for t in tools {
-			on :=
-				app.tool == t.tool ||
-				(t.tool == .Move && (app.tool == .Frame || app.tool == .Rect || app.tool == .Text))
-			if ui.icon_button(t.icon, t.tip, on, tip_above = true, style = .Raised, press = true) {
-				app.tool = t.tool
+		for button in tools {
+			drawing := app.tool == .Frame || app.tool == .Rect || app.tool == .Text
+			active := app.tool == button.tool || (button.tool == .Move && drawing)
+			if ui.icon_button(button.icon, button.tooltip, active, tip_above = true, style = .Raised, press = true) {
+				app.tool = button.tool
 			}
 		}
+
 		toolbar_sep()
-		if ui.icon_button(.Undo, "Undo  ⌘Z", enabled = len(app.undo) > 0, tip_above = true, style = .Raised) do undo()
-		if ui.icon_button(.Redo, "Redo  ⇧⌘Z", enabled = len(app.redo) > 0, tip_above = true, style = .Raised) do redo()
+
+		can_undo := len(app.undo) > 0
+		if ui.icon_button(.Undo, "Undo  ⌘Z", enabled = can_undo, tip_above = true, style = .Raised) {
+			undo()
+		}
+
+		can_redo := len(app.redo) > 0
+		if ui.icon_button(.Redo, "Redo  ⇧⌘Z", enabled = can_redo, tip_above = true, style = .Raised) {
+			redo()
+		}
 	}
 }
 
@@ -831,8 +1227,10 @@ zoom_control :: proc() {
 			surface = .Popover,
 		},
 	) {
-		bar := ui.current()
-		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, style = .Raised, press = true) do zoom_center(1 / ZOOM_STEP)
+		zoom_bar := ui.current()
+		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, style = .Raised, press = true) {
+			zoom_center(1 / ZOOM_STEP)
+		}
 
 		if ui.open(
 			{
@@ -845,12 +1243,20 @@ zoom_control :: proc() {
 				label = "Zoom",
 			},
 		) {
-			if ui.pressed() do ui.toggle_menu("zoom", right = true, up = true, anchor = bar)
-			if ui.is_hot() do ui.fill(theme.FILL_STRONG)
-			ui.label(tprintf("%d%%", int(r.st.cam.zoom * 100 + 0.5)), {variant = .Label, tone = .Secondary})
+			if ui.pressed() {
+				ui.toggle_menu("zoom", right = true, up = true, anchor = zoom_bar)
+			}
+			if ui.is_hot() {
+				ui.fill(theme.FILL_STRONG)
+			}
+
+			zoom_percent := int(render.state.camera.zoom * 100 + 0.5)
+			ui.label(tprintf("%d%%", zoom_percent), {variant = .Label, tone = .Secondary})
 		}
 
-		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, style = .Raised, press = true) do zoom_center(ZOOM_STEP)
+		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, style = .Raised, press = true) {
+			zoom_center(ZOOM_STEP)
+		}
 		toolbar_sep()
 
 		if ui.open(
@@ -864,8 +1270,13 @@ zoom_control :: proc() {
 				label = "Fit",
 			},
 		) {
-			if ui.pressed() do fit_view()
-			if ui.is_hot() do ui.fill(theme.FILL_STRONG)
+			if ui.pressed() {
+				fit_view()
+			}
+			if ui.is_hot() {
+				ui.fill(theme.FILL_STRONG)
+			}
+
 			ui.label("FIT", {variant = .Label, tone = .Secondary})
 			ui.tooltip("Fit all frames  ⇧1", true)
 		}
@@ -882,17 +1293,21 @@ zoom_control :: proc() {
 				label = "Canvas color",
 			},
 		) {
-			if ui.pressed() do ui.toggle_menu("canvas-color", right = true, up = true, anchor = bar)
-			if ui.is_hot() || ui.menu_open("canvas-color") do ui.fill(theme.FILL_STRONG)
-			ui.box(
-				{
-					width = ui.fixed(16),
-					height = ui.fixed(16),
-					radius = 8,
-					fill = r.st.background,
-					line = ui.shade(theme.WHITE, 64),
-				},
-			)
+			if ui.pressed() {
+				ui.toggle_menu("canvas-color", right = true, up = true, anchor = zoom_bar)
+			}
+			if ui.is_hot() || ui.menu_open("canvas-color") {
+				ui.fill(theme.FILL_STRONG)
+			}
+
+			swatch := ui.Element {
+				width  = ui.fixed(16),
+				height = ui.fixed(16),
+				radius = 8,
+				fill   = render.state.background,
+				line   = ui.shade(theme.WHITE, 64),
+			}
+			ui.box(swatch)
 			ui.tooltip("Canvas color", true)
 		}
 	}
@@ -906,10 +1321,11 @@ canvas_color_popover :: proc() {
 		if ui.open({height = ui.fixed(18), justify = .Center}) {
 			ui.label("Canvas", {variant = .Label, tone = .Secondary})
 		}
+
 		if ui.open({dir = .Row, gap = 8}) {
-			for col, i in CANVAS_COLORS {
-				c := ui.rgb(col.hex)
-				on := r.st.background == c
+			for preset, i in CANVAS_COLORS {
+				preset_color := ui.rgb(preset.hex)
+				is_current := render.state.background == preset_color
 				if ui.open(
 					{
 						width = ui.fixed(28),
@@ -918,30 +1334,36 @@ canvas_color_popover :: proc() {
 						radius = 8,
 						key = i,
 						role = "button",
-						label = col.label,
+						label = preset.label,
 					},
 				) {
 					if ui.clicked() {
-						r.st.background = c
-						pref_set("canvas_color", i == 0 ? "" : tprintf("%06x", col.hex))
-						r.st.dirty = true
+						render.state.background = preset_color
+
+						pref_value := ""
+						if i != 0 {
+							pref_value = tprintf("%06x", preset.hex)
+						}
+						pref_set("canvas_color", pref_value)
+						render.state.dirty = true
 					}
-					if on {
+
+					if is_current {
 						ui.line(theme.ACCENT)
 						ui.line_width(2)
 					} else if ui.is_hot() {
 						ui.fill(theme.FILL_STRONG)
 					}
-					ui.box(
-						{
-							width = ui.grow(),
-							height = ui.grow(),
-							radius = 12,
-							fill = c,
-							line = ui.shade(theme.WHITE, 64),
-						},
-					)
-					ui.tooltip(col.label)
+
+					swatch := ui.Element {
+						width  = ui.grow(),
+						height = ui.grow(),
+						radius = 12,
+						fill   = preset_color,
+						line   = ui.shade(theme.WHITE, 64),
+					}
+					ui.box(swatch)
+					ui.tooltip(preset.label)
 				}
 			}
 		}
@@ -950,12 +1372,20 @@ canvas_color_popover :: proc() {
 
 menu_frame: i64
 
-canvas_menu :: proc(p: [2]f32) {
+canvas_menu :: proc(point: [2]f32) {
 	menu_frame = 0
-	if ui.over_ui() do return
-	zone, _, id := r.pick(f64(p.x), f64(p.y), "", {})
-	if zone == .Node || zone == .Label do menu_frame = frame_of_node(id)
-	if menu_frame != 0 do ui.open_menu_at("canvas-menu", p)
+	if ui.over_ui() {
+		return
+	}
+
+	zone, _, picked_id := render.pick(f64(point.x), f64(point.y), "", {})
+	if zone == .Node || zone == .Label {
+		menu_frame = frame_of_node(picked_id)
+	}
+
+	if menu_frame != 0 {
+		ui.open_menu_at("canvas-menu", point)
+	}
 }
 
 make_preview :: proc() {

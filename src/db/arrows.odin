@@ -16,31 +16,29 @@ list_arrows :: proc(page: i64, allocator := context.allocator) -> [dynamic]Arrow
 		WHERE page = ?
 		ORDER BY id`
 
-	out := make([dynamic]Arrow, allocator)
-	s := prepare(query, page)
-	defer sqlite3_finalize(s)
+	arrows := make([dynamic]Arrow, allocator)
+	stmt := prepare(query, page)
+	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(s) == SQLITE_ROW {
-		append(
-			&out,
-			Arrow {
-				id = col_int(s, 0),
-				page = col_int(s, 1),
-				from_frame = col_int(s, 2),
-				from_node = col_text(s, 3, allocator),
-				from_side = col_text(s, 4, allocator),
-				to_frame = col_int(s, 5),
-				to_node = col_text(s, 6, allocator),
-				to_side = col_text(s, 7, allocator),
-				label = col_text(s, 8, allocator),
-				color = col_text(s, 9, allocator),
-				dashed = col_int(s, 10) != 0,
-				heads = col_text(s, 11, allocator),
-			},
-		)
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		arrow := Arrow {
+			id         = col_int(stmt, 0),
+			page       = col_int(stmt, 1),
+			from_frame = col_int(stmt, 2),
+			from_node  = col_text(stmt, 3, allocator),
+			from_side  = col_text(stmt, 4, allocator),
+			to_frame   = col_int(stmt, 5),
+			to_node    = col_text(stmt, 6, allocator),
+			to_side    = col_text(stmt, 7, allocator),
+			label      = col_text(stmt, 8, allocator),
+			color      = col_text(stmt, 9, allocator),
+			dashed     = col_int(stmt, 10) != 0,
+			heads      = col_text(stmt, 11, allocator),
+		}
+		append(&arrows, arrow)
 	}
 
-	return out
+	return arrows
 }
 
 get_arrow :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
@@ -50,33 +48,41 @@ get_arrow :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
 		WHERE id = ?`
 
 	page, ok := one_int(query, id)
-	if !ok do return {}, false
-	for a in list_arrows(page, allocator) do if a.id == id do return a, true
+	if !ok {
+		return {}, false
+	}
+
+	for arrow in list_arrows(page, allocator) {
+		if arrow.id == id {
+			return arrow, true
+		}
+	}
+
 	return {}, false
 }
 
-insert_arrow :: proc(a: Arrow) -> i64 {
+insert_arrow :: proc(arrow: Arrow) -> i64 {
 	query :: `
 		INSERT INTO arrows (page, from_frame, from_node, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	return insert(
 		query,
-		a.page,
-		a.from_frame,
-		a.from_node,
-		a.from_side,
-		a.to_frame,
-		a.to_node,
-		a.to_side,
-		a.label,
-		a.color,
-		a.dashed,
-		a.heads,
+		arrow.page,
+		arrow.from_frame,
+		arrow.from_node,
+		arrow.from_side,
+		arrow.to_frame,
+		arrow.to_node,
+		arrow.to_side,
+		arrow.label,
+		arrow.color,
+		arrow.dashed,
+		arrow.heads,
 	)
 }
 
-update_arrow :: proc(a: Arrow) {
+update_arrow :: proc(arrow: Arrow) {
 	query :: `
 		UPDATE arrows
 		SET from_frame = ?, from_node = ?, from_side = ?, to_frame = ?, to_node = ?, to_side = ?,
@@ -85,17 +91,17 @@ update_arrow :: proc(a: Arrow) {
 
 	exec(
 		query,
-		a.from_frame,
-		a.from_node,
-		a.from_side,
-		a.to_frame,
-		a.to_node,
-		a.to_side,
-		a.label,
-		a.color,
-		a.dashed,
-		a.heads,
-		a.id,
+		arrow.from_frame,
+		arrow.from_node,
+		arrow.from_side,
+		arrow.to_frame,
+		arrow.to_node,
+		arrow.to_side,
+		arrow.label,
+		arrow.color,
+		arrow.dashed,
+		arrow.heads,
+		arrow.id,
 	)
 }
 

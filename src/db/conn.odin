@@ -19,23 +19,34 @@ db_file: string
 
 Blob :: distinct []u8
 
+@(private)
+BUSY_TIMEOUT_MS :: 2000
+
 // $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else main.db in
 // Application Support (~/.local/share/designobo on Linux). ":memory:" keeps nothing.
 path :: proc() -> string {
-	if p := os.get_env("DESIGNOBO_DB", context.temp_allocator); p != "" do return p
+	if env_path := os.get_env("DESIGNOBO_DB", context.temp_allocator); env_path != "" {
+		return env_path
+	}
 
 	if strings.contains_rune(os.args[0], '/') {
 		exe, _ := os.get_absolute_path(os.args[0], context.temp_allocator)
-		dir, _ := os.split_path(exe)
-		_, name := os.split_path(dir)
-		if name == "build" && os.exists(fmt.tprintf("%s/../mise.toml", dir)) do return fmt.tprintf("%s/../tmp/dev.db", dir)
+		exe_dir, _ := os.split_path(exe)
+		_, exe_dir_name := os.split_path(exe_dir)
+		run_from_checkout := exe_dir_name == "build" && os.exists(fmt.tprintf("%s/../mise.toml", exe_dir))
+		if run_from_checkout {
+			return fmt.tprintf("%s/../tmp/dev.db", exe_dir)
+		}
 	}
 
 	home := os.get_env("HOME", context.temp_allocator)
 	when ODIN_OS == .Darwin {
 		return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
 	} else {
-		if data := os.get_env("XDG_DATA_HOME", context.temp_allocator); data != "" do return fmt.tprintf("%s/designobo/main.db", data)
+		if xdg_data_home := os.get_env("XDG_DATA_HOME", context.temp_allocator); xdg_data_home != "" {
+			return fmt.tprintf("%s/designobo/main.db", xdg_data_home)
+		}
+
 		return fmt.tprintf("%s/.local/share/designobo/main.db", home)
 	}
 }
@@ -45,18 +56,24 @@ open :: proc(busy_ms := 0) -> bool {
 }
 
 @(private)
-open_at :: proc(p: string, busy_ms := 0) -> bool {
-	if p != ":memory:" {
-		if dir, _ := os.split_path(p); dir != "" do _ = os.make_directory_all(dir)
+open_at :: proc(file_path: string, busy_ms := 0) -> bool {
+	if file_path != ":memory:" {
+		if dir, _ := os.split_path(file_path); dir != "" {
+			_ = os.make_directory_all(dir)
+		}
 	}
 
-	if sqlite3_open(strings.clone_to_cstring(p, context.temp_allocator), &conn) != SQLITE_OK {
-		fmt.eprintln("designobo: can't open", p, sqlite3_errmsg(conn))
+	file_cstring := strings.clone_to_cstring(file_path, context.temp_allocator)
+	if sqlite3_open(file_cstring, &conn) != SQLITE_OK {
+		fmt.eprintln("designobo: can't open", file_path, sqlite3_errmsg(conn))
 		return false
 	}
 
-	db_file = strings.clone(p, runtime.heap_allocator())
-	if busy_ms > 0 do sqlite3_busy_timeout(conn, c.int(busy_ms))
+	db_file = strings.clone(file_path, runtime.heap_allocator())
+	if busy_ms > 0 {
+		sqlite3_busy_timeout(conn, c.int(busy_ms))
+	}
+
 	incremental()
 	exec(`PRAGMA journal_mode = WAL`)
 	exec(`PRAGMA synchronous = NORMAL`)
@@ -64,7 +81,8 @@ open_at :: proc(p: string, busy_ms := 0) -> bool {
 	exec(`PRAGMA temp_store = MEMORY`)
 	exec(`PRAGMA journal_size_limit = 134217728`)
 	exec(`PRAGMA foreign_keys = ON`)
-	if !migrate(p, busy_ms) {
+
+	if !migrate(file_path, busy_ms) {
 		close()
 		return false
 	}
@@ -72,13 +90,20 @@ open_at :: proc(p: string, busy_ms := 0) -> bool {
 	return true
 }
 
+@(private = "file")
+AUTO_VACUUM_INCREMENTAL :: 2
+
 @(private)
 incremental :: proc() {
-	if mode, _ := one_int(`PRAGMA auto_vacuum`); mode == 2 do return
+	if mode, _ := one_int(`PRAGMA auto_vacuum`); mode == AUTO_VACUUM_INCREMENTAL {
+		return
+	}
 
 	exec(`PRAGMA auto_vacuum = INCREMENTAL`)
 	tables, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
-	if tables > 0 do exec(`VACUUM`)
+	if tables > 0 {
+		exec(`VACUUM`)
+	}
 }
 
 can_share :: proc() -> bool {
@@ -94,7 +119,7 @@ open_reader :: proc() -> bool {
 		return false
 	}
 
-	sqlite3_busy_timeout(conn, 2000)
+	sqlite3_busy_timeout(conn, BUSY_TIMEOUT_MS)
 	return true
 }
 
@@ -111,26 +136,38 @@ read_end :: proc() {
 }
 
 reclaim :: proc() {
-	free, _ := one_int(`PRAGMA freelist_count`)
-	pages, _ := one_int(`PRAGMA page_count`)
-	if free == 0 || free * 4 < pages do return
+	free_pages, _ := one_int(`PRAGMA freelist_count`)
+	total_pages, _ := one_int(`PRAGMA page_count`)
+	under_a_quarter_free := free_pages * 4 < total_pages
+	if free_pages == 0 || under_a_quarter_free {
+		return
+	}
 
-	s := prepare(`PRAGMA incremental_vacuum(1000)`)
-	defer sqlite3_finalize(s)
-	for sqlite3_step(s) == SQLITE_ROW {}
+	stmt := prepare(`PRAGMA incremental_vacuum(1000)`)
+	defer sqlite3_finalize(stmt)
+
+	for sqlite3_step(stmt) == SQLITE_ROW {}
 }
 
 close :: proc() {
 	views_close()
-	if conn != nil do sqlite3_close(conn)
+	if conn != nil {
+		sqlite3_close(conn)
+	}
+
 	conn = nil
 }
 
 // Changes when another connection commits to the database.
 data_version :: proc() -> i64 {
-	s := prepare(`PRAGMA data_version`)
-	defer sqlite3_finalize(s)
-	return sqlite3_step(s) == SQLITE_ROW ? col_int(s, 0) : 0
+	stmt := prepare(`PRAGMA data_version`)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return 0
+	}
+
+	return col_int(stmt, 0)
 }
 
 begin :: proc() {
@@ -157,9 +194,14 @@ next_rev :: proc() -> i64 {
 		WHERE name = 'rev'
 		RETURNING value`
 
-	s := prepare(query)
-	defer sqlite3_finalize(s)
-	return sqlite3_step(s) == SQLITE_ROW ? col_int(s, 0) : 0
+	stmt := prepare(query)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return 0
+	}
+
+	return col_int(stmt, 0)
 }
 
 @(private)
@@ -168,44 +210,57 @@ prepare :: proc(sql: string, args: ..any) -> ^Stmt {
 }
 
 @(private)
-prepare_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> ^Stmt {
-	s: ^Stmt
+prepare_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> ^Stmt {
+	stmt: ^Stmt
 
-	if sqlite3_prepare_v2(on, raw_data(sql), c.int(len(sql)), &s, nil) != SQLITE_OK {
-		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(on))
+	if sqlite3_prepare_v2(connection, raw_data(sql), c.int(len(sql)), &stmt, nil) != SQLITE_OK {
+		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(connection))
 		return nil
 	}
 
-	bind(s, ..args)
-	return s
+	bind(stmt, ..args)
+	return stmt
 }
 
 @(private)
-bind :: proc(s: ^Stmt, args: ..any) {
-	for a, i in args {
-		k := c.int(i + 1)
-		switch v in a {
+bind :: proc(stmt: ^Stmt, args: ..any) {
+	for arg, i in args {
+		param_index := c.int(i + 1)
+		switch value in arg {
 		case string:
 			// An empty string's data is nil, which SQLite takes for NULL.
-			text := raw_data(v) if len(v) > 0 else raw_data(string(" "))
-			sqlite3_bind_text(s, k, text, c.int(len(v)), SQLITE_TRANSIENT)
+			text := raw_data(string(" "))
+			if len(value) > 0 {
+				text = raw_data(value)
+			}
+
+			sqlite3_bind_text(stmt, param_index, text, c.int(len(value)), SQLITE_TRANSIENT)
 		case Blob:
-			data := raw_data(v) if len(v) > 0 else raw_data(string(" "))
-			sqlite3_bind_blob(s, k, data, c.int(len(v)), SQLITE_TRANSIENT)
+			data := raw_data(string(" "))
+			if len(value) > 0 {
+				data = raw_data(value)
+			}
+
+			sqlite3_bind_blob(stmt, param_index, data, c.int(len(value)), SQLITE_TRANSIENT)
 		case int:
-			sqlite3_bind_int64(s, k, i64(v))
+			sqlite3_bind_int64(stmt, param_index, i64(value))
 		case i64:
-			sqlite3_bind_int64(s, k, v)
+			sqlite3_bind_int64(stmt, param_index, value)
 		case f64:
-			sqlite3_bind_double(s, k, v)
+			sqlite3_bind_double(stmt, param_index, value)
 		case f32:
-			sqlite3_bind_double(s, k, f64(v))
+			sqlite3_bind_double(stmt, param_index, f64(value))
 		case bool:
-			sqlite3_bind_int64(s, k, v ? 1 : 0)
+			flag: i64 = 0
+			if value {
+				flag = 1
+			}
+
+			sqlite3_bind_int64(stmt, param_index, flag)
 		case nil:
-			sqlite3_bind_null(s, k)
+			sqlite3_bind_null(stmt, param_index)
 		case:
-			fmt.panicf("db: can't bind %v", a.id)
+			fmt.panicf("db: can't bind %v", arg.id)
 		}
 	}
 }
@@ -217,10 +272,12 @@ exec :: proc(sql: string, args: ..any) -> bool {
 }
 
 @(private)
-exec_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> bool {
-	if len(args) == 0 && strings.count(sql, ";") > 1 {
+exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
+	is_script := len(args) == 0 && strings.count(sql, ";") > 1
+	if is_script {
 		err: cstring
-		if sqlite3_exec(on, strings.clone_to_cstring(sql, context.temp_allocator), nil, nil, &err) != SQLITE_OK {
+		script := strings.clone_to_cstring(sql, context.temp_allocator)
+		if sqlite3_exec(connection, script, nil, nil, &err) != SQLITE_OK {
 			fmt.eprintln("designobo: sql:", err)
 			return false
 		}
@@ -228,12 +285,15 @@ exec_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> bool {
 		return true
 	}
 
-	s := prepare_on(on, sql, ..args)
-	if s == nil do return false
-	defer sqlite3_finalize(s)
+	stmt := prepare_on(connection, sql, ..args)
+	if stmt == nil {
+		return false
+	}
+	defer sqlite3_finalize(stmt)
 
-	if r := sqlite3_step(s); r != SQLITE_DONE && r != SQLITE_ROW {
-		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(on))
+	step_result := sqlite3_step(stmt)
+	if step_result != SQLITE_DONE && step_result != SQLITE_ROW {
+		fmt.eprintfln("designobo: sql %q: %s", sql, sqlite3_errmsg(connection))
 		return false
 	}
 
@@ -242,7 +302,10 @@ exec_on :: proc(on: ^Sqlite, sql: string, args: ..any) -> bool {
 
 @(private)
 insert :: proc(sql: string, args: ..any) -> i64 {
-	if !exec(sql, ..args) do return 0
+	if !exec(sql, ..args) {
+		return 0
+	}
+
 	return sqlite3_last_insert_rowid(conn)
 }
 
@@ -253,50 +316,63 @@ changes :: proc() -> int {
 
 @(private)
 one_int :: proc(sql: string, args: ..any) -> (i64, bool) {
-	s := prepare(sql, ..args)
-	defer sqlite3_finalize(s)
-	if sqlite3_step(s) != SQLITE_ROW do return 0, false
-	return col_int(s, 0), true
+	stmt := prepare(sql, ..args)
+	defer sqlite3_finalize(stmt)
+
+	if sqlite3_step(stmt) != SQLITE_ROW {
+		return 0, false
+	}
+
+	return col_int(stmt, 0), true
 }
 
 @(private)
-col_text :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> string {
-	p := sqlite3_column_text(s, c.int(i))
-	n := sqlite3_column_bytes(s, c.int(i))
+col_text :: proc(stmt: ^Stmt, column: int, allocator := context.allocator) -> string {
+	text := sqlite3_column_text(stmt, c.int(column))
+	byte_count := sqlite3_column_bytes(stmt, c.int(column))
 
-	if p == nil do return ""
-	return strings.clone(string(p[:n]), allocator)
+	if text == nil {
+		return ""
+	}
+
+	return strings.clone(string(text[:byte_count]), allocator)
 }
 
 @(private)
-col_blob :: proc(s: ^Stmt, i: int, allocator := context.allocator) -> []u8 {
-	b := col_bytes(s, i)
-	if b == nil do return nil
-	out := make([]u8, len(b), allocator)
-	copy(out, b)
-	return out
+col_blob :: proc(stmt: ^Stmt, column: int, allocator := context.allocator) -> []u8 {
+	bytes := col_bytes(stmt, column)
+	if bytes == nil {
+		return nil
+	}
+
+	copied := make([]u8, len(bytes), allocator)
+	copy(copied, bytes)
+	return copied
 }
 
 @(private)
-col_bytes :: proc(s: ^Stmt, i: int) -> []u8 {
-	p := ([^]u8)(sqlite3_column_blob(s, c.int(i)))
-	n := sqlite3_column_bytes(s, c.int(i))
+col_bytes :: proc(stmt: ^Stmt, column: int) -> []u8 {
+	data := ([^]u8)(sqlite3_column_blob(stmt, c.int(column)))
+	byte_count := sqlite3_column_bytes(stmt, c.int(column))
 
-	if p == nil do return nil
-	return p[:n]
+	if data == nil {
+		return nil
+	}
+
+	return data[:byte_count]
 }
 
 @(private)
-col_int :: proc(s: ^Stmt, i: int) -> i64 {
-	return sqlite3_column_int64(s, c.int(i))
+col_int :: proc(stmt: ^Stmt, column: int) -> i64 {
+	return sqlite3_column_int64(stmt, c.int(column))
 }
 
 @(private)
-col_f64 :: proc(s: ^Stmt, i: int) -> f64 {
-	return sqlite3_column_double(s, c.int(i))
+col_f64 :: proc(stmt: ^Stmt, column: int) -> f64 {
+	return sqlite3_column_double(stmt, c.int(column))
 }
 
 @(private)
-col_null :: proc(s: ^Stmt, i: int) -> bool {
-	return sqlite3_column_type(s, c.int(i)) == SQLITE_NULL
+col_null :: proc(stmt: ^Stmt, column: int) -> bool {
+	return sqlite3_column_type(stmt, c.int(column)) == SQLITE_NULL
 }

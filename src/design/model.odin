@@ -53,8 +53,8 @@ Document :: struct {
 	problems: [dynamic]string,
 }
 
-// Src is where an element is in its frame's source: its start tag, content and end tag.
-Src :: struct {
+// Source_Span is where an element is in its frame's source: its start tag, content and end tag.
+Source_Span :: struct {
 	start, open_end, close_start, end: int,
 }
 
@@ -71,7 +71,7 @@ Node :: union {
 Base :: struct {
 	id:           string,
 	// at is where the node's element is in its frame's source; zero without one.
-	at:           Src,
+	at:           Source_Span,
 	name:         string,
 	w, h:         Size,
 	absolute:     bool,
@@ -231,7 +231,10 @@ Size :: struct {
 	percent: f64,
 }
 
-fixed :: proc(px: f64) -> Size {return Size{mode = .Fixed, px = px}}
+fixed :: proc(px: f64) -> Size {
+	return Size{mode = .Fixed, px = px}
+}
+
 SIZE_HUG :: Size {
 	mode = .Hug,
 }
@@ -392,9 +395,12 @@ Stroke :: struct {
 	style:       Stroke_Style,
 }
 
-stroke_side_color :: proc(s: Stroke, i: int) -> Color {
-	if colors, ok := s.side_colors.?; ok do return colors[i]
-	return s.color
+stroke_side_color :: proc(stroke: Stroke, side: int) -> Color {
+	if colors, ok := stroke.side_colors.?; ok {
+		return colors[side]
+	}
+
+	return stroke.color
 }
 
 Shadow :: struct {
@@ -470,19 +476,43 @@ TEXT_PROP_NAMES := [Text_Prop]string {
 }
 
 // own_props are the properties a style sets.
-own_props :: proc(ts: Text_Style) -> (own: Text_Props) {
-	if ts.color != nil do own += {.Color}
-	if ts.font_family != nil do own += {.Font_Family}
-	if ts.font_size != nil do own += {.Font_Size}
-	if ts.font_weight != nil do own += {.Font_Weight}
-	if ts.italic != nil do own += {.Italic}
-	if ts.line_height != nil do own += {.Line_Height}
-	if ts.letter_spacing != nil do own += {.Letter_Spacing}
-	if ts.text_align != nil do own += {.Text_Align}
-	if ts.decoration != nil do own += {.Decoration}
-	if ts.text_transform != nil do own += {.Transform}
-	if ts.font_features != nil do own += {.Font_Features}
-	return
+own_props :: proc(text_style: Text_Style) -> Text_Props {
+	own: Text_Props
+	if text_style.color != nil {
+		own += {.Color}
+	}
+	if text_style.font_family != nil {
+		own += {.Font_Family}
+	}
+	if text_style.font_size != nil {
+		own += {.Font_Size}
+	}
+	if text_style.font_weight != nil {
+		own += {.Font_Weight}
+	}
+	if text_style.italic != nil {
+		own += {.Italic}
+	}
+	if text_style.line_height != nil {
+		own += {.Line_Height}
+	}
+	if text_style.letter_spacing != nil {
+		own += {.Letter_Spacing}
+	}
+	if text_style.text_align != nil {
+		own += {.Text_Align}
+	}
+	if text_style.decoration != nil {
+		own += {.Decoration}
+	}
+	if text_style.text_transform != nil {
+		own += {.Transform}
+	}
+	if text_style.font_features != nil {
+		own += {.Font_Features}
+	}
+
+	return own
 }
 
 // Line_Height is a multiple of the font size, or px; the zero value is normal.

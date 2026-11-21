@@ -80,31 +80,63 @@ K_CF_NUMBER_DOUBLE :: 13
 K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST :: 1
 K_CG_BITMAP_BYTE_ORDER_32_BIG :: 4 << 12
 
+ORIENTATION_ROTATED_FIRST :: 5
+ORIENTATION_ROTATED_LAST :: 8
+BASE_DPI :: 72
+DENSITY_TOLERANCE :: 0.02
+
 image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
-	if len(bytes) == 0 do return
+	if len(bytes) == 0 {
+		return 0, 0, 0, false
+	}
+
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
-	if data == nil do return
+	if data == nil {
+		return 0, 0, 0, false
+	}
 	defer CFRelease(data)
-	src := CGImageSourceCreateWithData(data, nil)
-	if src == nil do return
-	defer CFRelease(src)
-	props := CGImageSourceCopyPropertiesAtIndex(src, 0, nil)
-	if props == nil do return
+
+	source := CGImageSourceCreateWithData(data, nil)
+	if source == nil {
+		return 0, 0, 0, false
+	}
+	defer CFRelease(source)
+
+	props := CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
+	if props == nil {
+		return 0, 0, 0, false
+	}
 	defer CFRelease(props)
 
 	number :: proc(props, key: CFTypeRef) -> f64 {
-		v: f64
-		if n := CFDictionaryGetValue(props, key); n != nil && CFNumberGetValue(n, K_CF_NUMBER_DOUBLE, &v) do return v
+		value: f64
+		number_ref := CFDictionaryGetValue(props, key)
+		if number_ref != nil && CFNumberGetValue(number_ref, K_CF_NUMBER_DOUBLE, &value) {
+			return value
+		}
+
 		return 0
 	}
 
-	w, h = int(number(props, kCGImagePropertyPixelWidth)), int(number(props, kCGImagePropertyPixelHeight))
-	if w <= 0 || h <= 0 do return 0, 0, 0, false
-	if o := int(number(props, kCGImagePropertyOrientation)); o >= 5 && o <= 8 do w, h = h, w
+	w = int(number(props, kCGImagePropertyPixelWidth))
+	h = int(number(props, kCGImagePropertyPixelHeight))
+	if w <= 0 || h <= 0 {
+		return 0, 0, 0, false
+	}
+
+	orientation := int(number(props, kCGImagePropertyOrientation))
+	if orientation >= ORIENTATION_ROTATED_FIRST && orientation <= ORIENTATION_ROTATED_LAST {
+		w, h = h, w
+	}
 
 	density = 1
-	ratio := number(props, kCGImagePropertyDPIWidth) / 72
-	for k in 2 ..= 3 do if abs(ratio - f64(k)) < 0.02 do density = k
+	ratio := number(props, kCGImagePropertyDPIWidth) / BASE_DPI
+	for candidate in 2 ..= 3 {
+		if abs(ratio - f64(candidate)) < DENSITY_TOLERANCE {
+			density = candidate
+		}
+	}
+
 	return w, h, density, true
 }
 
@@ -112,32 +144,34 @@ image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
 decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
 	prof.zone("decode image")
 	if len(bytes) == 0 {
-		return
+		return nil, 0, 0, false
 	}
 
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
 	if data == nil {
-		return
+		return nil, 0, 0, false
 	}
 	defer CFRelease(data)
-	src := CGImageSourceCreateWithData(data, nil)
-	if src == nil {
-		return
+
+	source := CGImageSourceCreateWithData(data, nil)
+	if source == nil {
+		return nil, 0, 0, false
 	}
-	defer CFRelease(src)
+	defer CFRelease(source)
 
 	image: CGImageRef
 	if max_px > 0 {
-		px := c.int(max_px)
-		num := CFNumberCreate(nil, K_CF_NUMBER_INT, &px)
-		defer CFRelease(num)
+		max_px_c := c.int(max_px)
+		max_px_number := CFNumberCreate(nil, K_CF_NUMBER_INT, &max_px_c)
+		defer CFRelease(max_px_number)
+
 		keys := [3]CFTypeRef {
 			kCGImageSourceCreateThumbnailFromImageAlways,
 			kCGImageSourceThumbnailMaxPixelSize,
 			kCGImageSourceCreateThumbnailWithTransform,
 		}
-		values := [3]CFTypeRef{kCFBooleanTrue, num, kCFBooleanTrue}
-		opts := CFDictionaryCreate(
+		values := [3]CFTypeRef{kCFBooleanTrue, max_px_number, kCFBooleanTrue}
+		options := CFDictionaryCreate(
 			nil,
 			&keys[0],
 			&values[0],
@@ -145,46 +179,51 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 			&kCFTypeDictionaryKeyCallBacks,
 			&kCFTypeDictionaryValueCallBacks,
 		)
-		defer CFRelease(opts)
-		image = CGImageSourceCreateThumbnailAtIndex(src, 0, opts)
+		defer CFRelease(options)
+
+		image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
 	} else {
-		image = CGImageSourceCreateImageAtIndex(src, 0, nil)
+		image = CGImageSourceCreateImageAtIndex(source, 0, nil)
 	}
+
 	if image == nil {
-		return
+		return nil, 0, 0, false
 	}
 	defer CGImageRelease(image)
-	w, h = int(CGImageGetWidth(image)), int(CGImageGetHeight(image))
+
+	w = int(CGImageGetWidth(image))
+	h = int(CGImageGetHeight(image))
 	if w <= 0 || h <= 0 {
-		return
+		return nil, w, h, false
 	}
 
 	pixels = make([]u8, w * h * 4, allocator)
-	cs := CGColorSpaceCreateWithName(kCGColorSpaceSRGB)
-	defer CGColorSpaceRelease(cs)
+	color_space := CGColorSpaceCreateWithName(kCGColorSpaceSRGB)
+	defer CGColorSpaceRelease(color_space)
 
-	ctx := CGBitmapContextCreate(
+	bitmap_context := CGBitmapContextCreate(
 		raw_data(pixels),
 		c.size_t(w),
 		c.size_t(h),
 		8,
 		c.size_t(w * 4),
-		cs,
+		color_space,
 		K_CG_IMAGE_ALPHA_PREMULTIPLIED_LAST | K_CG_BITMAP_BYTE_ORDER_32_BIG,
 	)
 
-	if ctx == nil {
+	if bitmap_context == nil {
 		delete(pixels, allocator)
 		return nil, 0, 0, false
 	}
 
-	CGContextDrawImage(ctx, {0, 0, c.double(w), c.double(h)}, image)
-	CGContextRelease(ctx)
+	CGContextDrawImage(bitmap_context, {0, 0, c.double(w), c.double(h)}, image)
+	CGContextRelease(bitmap_context)
+
 	return pixels, w, h, true
 }
 
 scale_rgba :: proc(src: []u8, sw, sh: int, dst: []u8, dw, dh: int) {
-	s := vImage_Buffer{raw_data(src), c.ulong(sh), c.ulong(sw), c.size_t(sw * 4)}
-	d := vImage_Buffer{raw_data(dst), c.ulong(dh), c.ulong(dw), c.size_t(dw * 4)}
-	vImageScale_ARGB8888(&s, &d, nil, K_VIMAGE_HIGH_QUALITY_RESAMPLING)
+	source_buffer := vImage_Buffer{raw_data(src), c.ulong(sh), c.ulong(sw), c.size_t(sw * 4)}
+	dest_buffer := vImage_Buffer{raw_data(dst), c.ulong(dh), c.ulong(dw), c.size_t(dw * 4)}
+	vImageScale_ARGB8888(&source_buffer, &dest_buffer, nil, K_VIMAGE_HIGH_QUALITY_RESAMPLING)
 }

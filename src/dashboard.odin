@@ -2,7 +2,8 @@ package designobo
 
 import "core:math"
 import "db"
-import r "render"
+import "platform"
+import "render"
 import "theme"
 import "ui"
 import sdl "vendor:sdl3"
@@ -17,49 +18,91 @@ GAP :: f32(20)
 SEARCH_ID :: "project-search"
 
 Dashboard :: struct {
-	menu:          i64, // the project whose menu is open
-	sort:          db.Project_Sort,
-	favorites:     [dynamic]db.Project, // starred, in order
-	favorites_mem: Swap,
-	projects_mem:  Swap,
-	press:         i64,
-	drag:          i64,
-	dragging:      bool,
-	settling:      bool,
-	order:         [dynamic]i64,
-	start_order:   [dynamic]i64,
-	grab:          [2]f32,
-	lift_t:        f64,
-	settle_t:      f64,
-	settle_from:   [2]f32,
-	settle_to:     [2]f32,
-	flip:          map[i64]Flip,
-	card:          [3]f32,
+	menu:              i64, // the project whose menu is open
+	sort:              db.Project_Sort,
+	favorites:         [dynamic]db.Project, // starred, in order
+	favorites_mem:     Swap,
+	projects_mem:      Swap,
+	pressed_project:   i64,
+	dragged_project:   i64,
+	dragging:          bool,
+	settling:          bool,
+	order:             [dynamic]i64,
+	start_order:       [dynamic]i64,
+	grab_offset:       [2]f32,
+	lifted_at:         f64,
+	settle_started_at: f64,
+	settle_from:       [2]f32,
+	settle_to:         [2]f32,
+	flip:              map[i64]Flip,
+	card_size:         [3]f32,
 }
 
 Flip :: struct {
-	off: [2]f32,
-	t0:  f64,
+	offset:     [2]f32,
+	start_time: f64,
 }
 
 REORDER_THRESHOLD :: f32(6)
 REORDER_MS :: 0.2
 LIFT_MS :: 0.15
 
-dash: Dashboard
+dashboard_state: Dashboard
+
+@(private = "file")
+DASHBOARD_MAX_CONTENT_W :: f32(1080)
+
+@(private = "file")
+DASHBOARD_SIDE_MARGIN :: 48
+
+@(private = "file")
+CARD_CAPTION_H :: 49
+
+@(private = "file")
+GHOST_TILT_DEGREES :: 3
+
+@(private = "file")
+GHOST_LIFT_SCALE :: 0.04
+
+@(private = "file")
+EASE_BISECTION_STEPS :: 24
+
+@(private = "file")
+SECONDS_PER_MINUTE :: 60
+
+@(private = "file")
+SECONDS_PER_HOUR :: 3600
+
+@(private = "file")
+SECONDS_PER_DAY :: 86400
+
+@(private = "file")
+DAYS_PER_MONTH :: 30
+
+@(private = "file")
+DAYS_PER_YEAR :: 365
 
 dashboard_reload :: proc() {
-	dash.favorites = db.list_projects(favorites_only = true, allocator = swap(&dash.favorites_mem))
+	dashboard_state.favorites = db.list_projects(
+		favorites_only = true,
+		allocator = swap(&dashboard_state.favorites_mem),
+	)
 }
 
 dashboard :: proc() {
-	main_w := plat.w - SIDEBAR_W
-	content_w := min(f32(1080), main_w - 48)
-	cols := max(int((content_w + GAP) / (CARD_MIN + GAP)), 1)
-	card_w := (content_w - GAP * f32(cols - 1)) / f32(cols)
+	main_w := platform.state.w - SIDEBAR_W
+	content_w := min(DASHBOARD_MAX_CONTENT_W, main_w - DASHBOARD_SIDE_MARGIN)
+	columns := max(int((content_w + GAP) / (CARD_MIN + GAP)), 1)
+	card_w := (content_w - GAP * f32(columns - 1)) / f32(columns)
 	thumb_h := card_w * 10 / 16
-	card_h := thumb_h + 49
-	dash.card = {card_w, card_h, thumb_h}
+	card_h := thumb_h + CARD_CAPTION_H
+	dashboard_state.card_size = {card_w, card_h, thumb_h}
+
+	has_favorites := len(dashboard_state.favorites) > 0
+	all_projects_top_padding: f32 = 0
+	if has_favorites {
+		all_projects_top_padding = 12
+	}
 
 	if ui.open({dir = .Row, width = ui.grow(), height = ui.grow()}) {
 		dashboard_sidebar()
@@ -76,22 +119,29 @@ dashboard :: proc() {
 		) {
 			if ui.open({width = ui.fixed(content_w), gap = 28}) {
 				dashboard_header()
-				if len(dash.favorites) > 0 {
+				if has_favorites {
 					if ui.open({width = ui.grow(), gap = 12}) {
 						section_title("Favorites")
-						favorites_grid(cols)
+						favorites_grid(columns)
 					}
 				}
-				if ui.open({width = ui.grow(), gap = 12, padding = {top = len(dash.favorites) > 0 ? 12 : 0}}) {
-					if len(dash.favorites) > 0 do section_title("All projects")
+
+				if ui.open({width = ui.grow(), gap = 12, padding = {top = all_projects_top_padding}}) {
+					if has_favorites {
+						section_title("All projects")
+					}
+
 					if ui.open({dir = .Row, wrap = true, width = ui.grow(), gap = GAP, line_gap = GAP}) {
 						new_project_card()
-						for p in app.projects do project_card(p, "card")
+						for project in app.projects {
+							project_card(project, "card")
+						}
 					}
 				}
 			}
 		}
 	}
+
 	ui.box(
 		{
 			float = {to = .Rect, rect = {SIDEBAR_W, 0, main_w, 40}},
@@ -102,16 +152,20 @@ dashboard :: proc() {
 	)
 	favorite_ghost()
 
-	if dlg.kind == .None {
-		if ui.key(sdl.K_N, {.Cmd}) do new_project()
-		if ui.key(sdl.K_F, {.Cmd}) do palette_open()
+	if dialog_state.kind == .None {
+		if ui.key(sdl.K_N, {.Cmd}) {
+			new_project()
+		}
+		if ui.key(sdl.K_F, {.Cmd}) {
+			palette_open()
+		}
 	}
 }
 
 @(private = "file")
-section_title :: proc(s: string) {
+section_title :: proc(title: string) {
 	if ui.open({height = ui.fixed(24), align = .Start, justify = .Center}) {
-		ui.text(s, {weight = .Semibold})
+		ui.text(title, {weight = .Semibold})
 	}
 }
 
@@ -120,12 +174,24 @@ dashboard_header :: proc() {
 	if ui.open({dir = .Row, width = ui.grow(), align = .End, gap = 8}) {
 		if ui.open({width = ui.grow(), gap = 4}) {
 			ui.text("Projects", {variant = .Heading, weight = .Heading})
-			n := len(app.projects)
-			ui.text(tprintf("%d project%s", n, n == 1 ? "" : "s"), {tone = .Muted})
+
+			project_count := len(app.projects)
+			plural := "s"
+			if project_count == 1 {
+				plural = ""
+			}
+			ui.text(tprintf("%d project%s", project_count, plural), {tone = .Muted})
 		}
+
 		search_button()
-		sort_label := dash.sort == .Name ? "Name" : "Last edited"
-		if ui.button(sort_label, chevron = true, press = true) do ui.toggle_menu("sort-menu", right = true)
+
+		sort_label := "Last edited"
+		if dashboard_state.sort == .Name {
+			sort_label = "Name"
+		}
+		if ui.button(sort_label, chevron = true, press = true) {
+			ui.toggle_menu("sort-menu", right = true)
+		}
 	}
 }
 
@@ -144,10 +210,19 @@ search_button :: proc() {
 			label = "Search",
 		},
 	) {
-		if ui.pressed() do palette_open()
-		hot := ui.is_hot()
-		ui.fill(hot ? theme.SURFACE_RAISED : theme.CANVAS)
-		ui.line(hot ? theme.LINE_STRONG : theme.LINE)
+		if ui.pressed() {
+			palette_open()
+		}
+
+		fill_color := theme.CANVAS
+		line_color := theme.LINE
+		if ui.is_hot() {
+			fill_color = theme.SURFACE_RAISED
+			line_color = theme.LINE_STRONG
+		}
+
+		ui.fill(fill_color)
+		ui.line(line_color)
 		ui.icon(.Search)
 		ui.label("Search", {tone = .Muted, width = ui.grow()})
 		ui.kbd("⌘K")
@@ -156,209 +231,316 @@ search_button :: proc() {
 
 @(private = "file")
 fav_slot :: proc(i: int) -> Rect {
-	g, _ := ui.rect_of(ui.id("fav-grid"))
-	cols := max(int((g.w + GAP) / (dash.card[0] + GAP)), 1)
-	w, h := dash.card[0], dash.card[1]
-	return {g.x + f32(i % cols) * (w + GAP), g.y + f32(i / cols) * (h + GAP), w, h}
+	grid, _ := ui.rect_of(ui.id("fav-grid"))
+	card_w := dashboard_state.card_size[0]
+	card_h := dashboard_state.card_size[1]
+	columns := max(int((grid.w + GAP) / (card_w + GAP)), 1)
+
+	column := f32(i % columns)
+	row := f32(i / columns)
+	slot := Rect{grid.x + column * (card_w + GAP), grid.y + row * (card_h + GAP), card_w, card_h}
+	return slot
 }
 
 favorites_grid :: proc(cols: int) {
-	if dash.settling && ui.t - dash.settle_t >= REORDER_MS do dash.drag, dash.settling = 0, false
-
-	if dash.drag == 0 {
-		clear(&dash.order)
-		for p in dash.favorites do append(&dash.order, p.id)
+	settle_done := ui.time - dashboard_state.settle_started_at >= REORDER_MS
+	if dashboard_state.settling && settle_done {
+		dashboard_state.dragged_project = 0
+		dashboard_state.settling = false
 	}
 
-	if dash.press != 0 && !plat.down do dash.press = 0
-
-	if dash.press != 0 && !dash.dragging {
-		if d := plat.mouse - ui.press_at; d.x * d.x + d.y * d.y >= REORDER_THRESHOLD * REORDER_THRESHOLD {
-			for id, i in dash.order do if id == dash.press {
-				o := fav_slot(i)
-				dash.drag, dash.dragging, dash.settling = dash.press, true, false
-				dash.grab = ui.press_at - {o.x, o.y}
-				dash.lift_t = ui.t
-				clear(&dash.start_order)
-				append(&dash.start_order, ..dash.order[:])
-				ui.close_menu()
-			}
-			dash.press = 0
+	if dashboard_state.dragged_project == 0 {
+		clear(&dashboard_state.order)
+		for project in dashboard_state.favorites {
+			append(&dashboard_state.order, project.id)
 		}
 	}
 
-	if dash.dragging {
-		from, to := -1, -1
-		for id, i in dash.order {
-			if id == dash.drag do from = i
-			else if contains(fav_slot(i), plat.mouse) do to = i
+	if dashboard_state.pressed_project != 0 && !platform.state.down {
+		dashboard_state.pressed_project = 0
+	}
+
+	if dashboard_state.pressed_project != 0 && !dashboard_state.dragging {
+		drag := platform.state.mouse - ui.press_at
+		drag_distance_squared := drag.x * drag.x + drag.y * drag.y
+		if drag_distance_squared >= REORDER_THRESHOLD * REORDER_THRESHOLD {
+			for id, i in dashboard_state.order {
+				if id != dashboard_state.pressed_project {
+					continue
+				}
+
+				slot := fav_slot(i)
+				dashboard_state.dragged_project = dashboard_state.pressed_project
+				dashboard_state.dragging = true
+				dashboard_state.settling = false
+				dashboard_state.grab_offset = ui.press_at - {slot.x, slot.y}
+				dashboard_state.lifted_at = ui.time
+				clear(&dashboard_state.start_order)
+				append(&dashboard_state.start_order, ..dashboard_state.order[:])
+				ui.close_menu()
+			}
+
+			dashboard_state.pressed_project = 0
+		}
+	}
+
+	if dashboard_state.dragging {
+		from := -1
+		to := -1
+		for id, i in dashboard_state.order {
+			if id == dashboard_state.dragged_project {
+				from = i
+			} else if contains(fav_slot(i), platform.state.mouse) {
+				to = i
+			}
 		}
 
 		if from >= 0 && to >= 0 {
-			next := make([dynamic]i64, frame_alloc())
-			append(&next, ..dash.order[:])
-			ordered_remove(&next, from)
-			inject_at(&next, to, dash.drag)
-			reorder_favorites(next[:], cols)
+			new_order := make([dynamic]i64, tick_alloc())
+			append(&new_order, ..dashboard_state.order[:])
+			ordered_remove(&new_order, from)
+			inject_at(&new_order, to, dashboard_state.dragged_project)
+			reorder_favorites(new_order[:], cols)
 		}
 	}
 
 	if ui.open({name = "fav-grid", dir = .Row, wrap = true, width = ui.grow(), gap = GAP, line_gap = GAP}) {
-		for id in dash.order {
-			if id == dash.drag {
-				ui.paint(
-					{width = ui.fixed(dash.card[0]), height = ui.fixed(dash.card[1]), key = int(id)},
-					0,
-					proc(a: Rect, _: ^int) {
-						ui.paint_rect(a, theme.FILL, 8)
-						ui.paint_dashed(ui.inset(a, -2), theme.LINE_STRONG, 10, 2)
-					},
-				)
-				if dash.settling {
-					s := ui.last_rect()
-					dash.settle_to = {s.x, s.y}
+		for id in dashboard_state.order {
+			if id == dashboard_state.dragged_project {
+				placeholder := ui.Element {
+					width  = ui.fixed(dashboard_state.card_size[0]),
+					height = ui.fixed(dashboard_state.card_size[1]),
+					key    = int(id),
 				}
+				ui.paint(placeholder, 0, proc(area: Rect, _: ^int) {
+					ui.paint_rect(area, theme.FILL, 8)
+					ui.paint_dashed(ui.inset(area, -2), theme.LINE_STRONG, 10, 2)
+				})
+
+				if dashboard_state.settling {
+					placeholder_rect := ui.last_rect()
+					dashboard_state.settle_to = {placeholder_rect.x, placeholder_rect.y}
+				}
+
 				continue
 			}
 
-			off: [2]f32
-			if f, ok := dash.flip[id]; ok {
-				k := (ui.t - f.t0) / REORDER_MS
-				if k >= 1 {
-					delete_key(&dash.flip, id)
+			offset: [2]f32
+			if flip, ok := dashboard_state.flip[id]; ok {
+				progress := (ui.time - flip.start_time) / REORDER_MS
+				if progress >= 1 {
+					delete_key(&dashboard_state.flip, id)
 				} else {
-					off = f.off * (1 - ease_standard(f32(k)))
+					offset = flip.offset * (1 - ease_standard(f32(progress)))
 					ui.busy = true
 				}
 			}
 
-			for p in dash.favorites do if p.id == id do project_card(p, "fav", off)
+			for project in dashboard_state.favorites {
+				if project.id == id {
+					project_card(project, "fav", offset)
+				}
+			}
 		}
 	}
 
-	if dash.dragging && plat.released do finish_favorite_drag(true, cols)
-	else if dash.dragging && ui.key(sdl.K_ESCAPE) do finish_favorite_drag(false, cols)
+	if dashboard_state.dragging && platform.state.released {
+		finish_favorite_drag(true, cols)
+	} else if dashboard_state.dragging && ui.key(sdl.K_ESCAPE) {
+		finish_favorite_drag(false, cols)
+	}
 }
 
 reorder_favorites :: proc(next: []i64, cols: int) {
-	at :: proc(i, cols: int) -> [2]f32 {
-		w, h := dash.card[0], dash.card[1]
-		return {f32(i % cols) * (w + GAP), f32(i / cols) * (h + GAP)}
+	slot_offset :: proc(i, cols: int) -> [2]f32 {
+		card_w := dashboard_state.card_size[0]
+		card_h := dashboard_state.card_size[1]
+		column := f32(i % cols)
+		row := f32(i / cols)
+		return {column * (card_w + GAP), row * (card_h + GAP)}
 	}
 
-	for id, i in dash.order {
-		if id == dash.drag do continue
-		visual := at(i, cols)
-		if f, ok := dash.flip[id]; ok && ui.t - f.t0 < REORDER_MS {
-			visual += f.off * (1 - ease_standard(f32((ui.t - f.t0) / REORDER_MS)))
+	for id, i in dashboard_state.order {
+		if id == dashboard_state.dragged_project {
+			continue
 		}
 
-		for nid, j in next do if nid == id {
-			d := visual - at(j, cols)
-			if d != {} do dash.flip[id] = {d, ui.t}
+		visual := slot_offset(i, cols)
+		flip, has_flip := dashboard_state.flip[id]
+		if has_flip && ui.time - flip.start_time < REORDER_MS {
+			progress := f32((ui.time - flip.start_time) / REORDER_MS)
+			visual += flip.offset * (1 - ease_standard(progress))
+		}
+
+		for next_id, j in next {
+			if next_id != id {
+				continue
+			}
+
+			shift := visual - slot_offset(j, cols)
+			if shift != {} {
+				dashboard_state.flip[id] = {shift, ui.time}
+			}
 		}
 	}
 
-	clear(&dash.order)
-	append(&dash.order, ..next)
+	clear(&dashboard_state.order)
+	append(&dashboard_state.order, ..next)
 	ui.busy = true
 }
 
 finish_favorite_drag :: proc(commit: bool, cols: int) {
-	if !commit do reorder_favorites(dash.start_order[:], cols)
+	if !commit {
+		reorder_favorites(dashboard_state.start_order[:], cols)
+	}
 
-	dash.settle_from = plat.mouse - dash.grab
-	dash.settle_t = ui.t
-	dash.dragging, dash.settling = false, true
+	dashboard_state.settle_from = platform.state.mouse - dashboard_state.grab_offset
+	dashboard_state.settle_started_at = ui.time
+	dashboard_state.dragging = false
+	dashboard_state.settling = true
 	ui.busy = true
 
 	changed := false
 	index := 0
-	for id, i in dash.order do if id == dash.drag do index = i
-	for id, i in dash.start_order do if id == dash.drag do changed = i != index
+	for id, i in dashboard_state.order {
+		if id == dashboard_state.dragged_project {
+			index = i
+		}
+	}
+	for id, i in dashboard_state.start_order {
+		if id == dashboard_state.dragged_project {
+			changed = i != index
+		}
+	}
+
 	if commit && changed {
-		db.move_favorite(dash.drag, index)
+		db.move_favorite(dashboard_state.dragged_project, index)
 		dashboard_reload()
 	}
+
 	if commit {
-		s := fav_slot(index)
-		dash.settle_to = {s.x, s.y}
+		slot := fav_slot(index)
+		dashboard_state.settle_to = {slot.x, slot.y}
 	}
 }
 
 favorite_ghost :: proc() {
-	if dash.drag == 0 do return
+	if dashboard_state.dragged_project == 0 {
+		return
+	}
 
-	p: db.Project
-	for q in app.projects do if q.id == dash.drag do p = q
+	project: db.Project
+	for candidate in app.projects {
+		if candidate.id == dashboard_state.dragged_project {
+			project = candidate
+		}
+	}
 
-	pos: [2]f32
-	rot, sc: f32
-	if dash.dragging {
-		k := ease_standard(f32(min((ui.t - dash.lift_t) / LIFT_MS, 1)))
-		pos = plat.mouse - dash.grab
-		rot, sc = 3 * k, 1 + 0.04 * k
-		if k < 1 do ui.busy = true
+	position: [2]f32
+	tilt_degrees: f32
+	scale: f32
+	if dashboard_state.dragging {
+		lift_progress := min((ui.time - dashboard_state.lifted_at) / LIFT_MS, 1)
+		lift := ease_standard(f32(lift_progress))
+		position = platform.state.mouse - dashboard_state.grab_offset
+		tilt_degrees = GHOST_TILT_DEGREES * lift
+		scale = 1 + GHOST_LIFT_SCALE * lift
+		if lift < 1 {
+			ui.busy = true
+		}
 	} else {
-		e := ease_standard(f32(min((ui.t - dash.settle_t) / REORDER_MS, 1)))
-		pos = dash.settle_from + (dash.settle_to - dash.settle_from) * e
-		rot, sc = 3 * (1 - e), 1 + 0.04 * (1 - e)
+		settle_progress := min((ui.time - dashboard_state.settle_started_at) / REORDER_MS, 1)
+		settle := ease_standard(f32(settle_progress))
+		position = dashboard_state.settle_from + (dashboard_state.settle_to - dashboard_state.settle_from) * settle
+		tilt_degrees = GHOST_TILT_DEGREES * (1 - settle)
+		scale = 1 + GHOST_LIFT_SCALE * (1 - settle)
 		ui.busy = true
 	}
 
-	cw, ch, th := dash.card[0], dash.card[1], dash.card[2]
-	c := pos + {cw, ch} / 2
-	rad := rot * math.PI / 180
-	cs, sn := math.cos(rad), math.sin(rad)
-	m := r.Mat2{cs, sn, -sn, cs}
-	inv := r.Mat2{cs, -sn, sn, cs}
-	o := [2]f32{inv[0] * c.x + inv[2] * c.y, inv[1] * c.x + inv[3] * c.y} - c
+	card_w := dashboard_state.card_size[0]
+	card_h := dashboard_state.card_size[1]
+	thumb_h := dashboard_state.card_size[2]
+	center := position + {card_w, card_h} / 2
 
-	x, y := c.x - cw * sc / 2 + o.x, c.y - ch * sc / 2 + o.y
-	thumb := Rect{x, y, cw * sc, th * sc}
-	space := r.Space{m, inv, r.NO_CLIP}
+	tilt_radians := tilt_degrees * math.PI / 180
+	cosine := math.cos(tilt_radians)
+	sine := math.sin(tilt_radians)
+	rotation := render.Mat2{cosine, sine, -sine, cosine}
+	inverse := render.Mat2{cosine, -sine, sine, cosine}
+	rotated_center := [2]f32 {
+		inverse[0] * center.x + inverse[2] * center.y,
+		inverse[1] * center.x + inverse[3] * center.y,
+	}
+	pivot_shift := rotated_center - center
 
-	r.st.batch.space = space
-	ui.paint_shadow(thumb, {{0, 16 * sc}, 24 * sc, ui.shade(theme.BLACK, 89)}, 8 * sc)
-	ui.paint_rect(thumb, theme.CANVAS, 8 * sc)
-	draw_cover(p, thumb, m, inv, 8 * sc)
-	r.st.batch.space = space
-	ui.paint_stroke(thumb, theme.LINE, 8 * sc, 1 * sc)
+	x := center.x - card_w * scale / 2 + pivot_shift.x
+	y := center.y - card_h * scale / 2 + pivot_shift.y
+	thumb := Rect{x, y, card_w * scale, thumb_h * scale}
+	space := render.Space{rotation, inverse, render.NO_CLIP}
+	corner_radius := 8 * scale
 
-	if p.favorite {
-		star := Rect{thumb.x + 8 * sc, thumb.y + 8 * sc, 32 * sc, 32 * sc}
-		ui.paint_rect(star, theme.SURFACE_RAISED, 6 * sc)
-		ui.paint_icon_in(.Star_Filled, star, theme.WARNING, 16 * sc)
+	render.state.batch.space = space
+	shadow := theme.Shadow {
+		offset = {0, 16 * scale},
+		blur   = 24 * scale,
+		color  = ui.shade(theme.BLACK, 89),
+	}
+	ui.paint_shadow(thumb, shadow, corner_radius)
+	ui.paint_rect(thumb, theme.CANVAS, corner_radius)
+	draw_cover(project, thumb, rotation, inverse, corner_radius)
+	render.state.batch.space = space
+	ui.paint_stroke(thumb, theme.LINE, corner_radius, 1 * scale)
+
+	if project.favorite {
+		star := Rect{thumb.x + 8 * scale, thumb.y + 8 * scale, 32 * scale, 32 * scale}
+		ui.paint_rect(star, theme.SURFACE_RAISED, 6 * scale)
+		ui.paint_icon_in(.Star_Filled, star, theme.WARNING, 16 * scale)
 	}
 
-	ty := thumb.y + thumb.h + 20.5 * sc
-	name := p.name == "" ? "Untitled project" : p.name
+	text_y := thumb.y + thumb.h + 20.5 * scale
+	name := project.name
+	if project.name == "" {
+		name = "Untitled project"
+	}
+
 	body := ui.Text {
 		weight = .Semibold,
-		size   = theme.TYPE_BODY.size * sc,
+		size   = theme.TYPE_BODY.size * scale,
 	}
-	ui.paint_text(x, ty, ui.fit_text(name, thumb.w, body), body)
-	ui.paint_text(
-		x,
-		ty + 19.5 * sc,
-		tprintf("Design · edited %s", relative_date(p.updated_at)),
-		{variant = .Label, tone = .Muted, size = theme.TYPE_LABEL.size * sc},
-	)
-	r.st.batch.space = r.DEVICE_SPACE
+	ui.paint_text(x, text_y, ui.fit_text(name, thumb.w, body), body)
+
+	meta := tprintf("Design · edited %s", relative_date(project.updated_at))
+	meta_style := ui.Text {
+		variant = .Label,
+		tone    = .Muted,
+		size    = theme.TYPE_LABEL.size * scale,
+	}
+	ui.paint_text(x, text_y + 19.5 * scale, meta, meta_style)
+	render.state.batch.space = render.DEVICE_SPACE
 }
 
 ease_standard :: proc(t: f32) -> f32 {
-	if t <= 0 do return 0
-	if t >= 1 do return 1
-	lo, hi := f32(0), f32(1)
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+
+	low := f32(0)
+	high := f32(1)
 	s := t
-	for _ in 0 ..< 24 {
-		s = (lo + hi) / 2
+	for _ in 0 ..< EASE_BISECTION_STEPS {
+		s = (low + high) / 2
 		u := 1 - s
 		x := 3 * u * u * s * 0.2 + s * s * s
-		if x < t do lo = s
-		else do hi = s
+		if x < t {
+			low = s
+		} else {
+			high = s
+		}
 	}
+
 	u := 1 - s
 	return 3 * u * s * s + s * s * s
 }
@@ -381,8 +563,12 @@ dashboard_sidebar :: proc() {
 			logo_mark()
 			ui.label("designobo", {weight = .Heading})
 		}
+
 		if ui.open({width = ui.grow(), padding = {left = 12, right = 13, top = 3}, gap = 14}) {
-			if ui.button("New project", .Inverse, .Plus, width = ui.grow(), tip = "New project  ⌘N") do new_project()
+			if ui.button("New project", .Inverse, .Plus, width = ui.grow(), tip = "New project  ⌘N") {
+				new_project()
+			}
+
 			if ui.open(
 				{
 					dir = .Row,
@@ -412,25 +598,40 @@ logo_mark :: proc() {
 
 new_project_card :: proc() {
 	if ui.open(
-		{width = ui.fixed(dash.card[0]), height = ui.fixed(dash.card[1]), role = "card", label = "New project"},
+		{
+			width = ui.fixed(dashboard_state.card_size[0]),
+			height = ui.fixed(dashboard_state.card_size[1]),
+			role = "card",
+			label = "New project",
+		},
 	) {
-		if ui.clicked() do new_project()
-		hot := ui.is_hot()
+		if ui.clicked() {
+			new_project()
+		}
+
+		line_color := theme.LINE
+		icon_color := theme.MUTED
+		if ui.is_hot() {
+			line_color = theme.LINE_STRONG
+			icon_color = theme.INK
+		}
+
 		if ui.open(
 			{
 				width = ui.grow(),
-				height = ui.fixed(dash.card[2]),
+				height = ui.fixed(dashboard_state.card_size[2]),
 				radius = 8,
 				fill = theme.CANVAS,
-				line = hot ? theme.LINE_STRONG : theme.LINE,
+				line = line_color,
 				dashed = true,
 				line_w = 1.5,
 				align = .Center,
 				justify = .Center,
 			},
 		) {
-			ui.icon(.Plus, hot ? theme.INK : theme.MUTED, 24)
+			ui.icon(.Plus, icon_color, 24)
 		}
+
 		card_caption("New project", "A blank design")
 	}
 }
@@ -444,60 +645,95 @@ card_caption :: proc(name, meta: string) {
 }
 
 // One project's card; kind keeps its copy among favorites apart from the one in all projects.
-project_card :: proc(p: db.Project, kind: string, offset := [2]f32{}) {
-	name := p.name == "" ? "Untitled project" : p.name
+project_card :: proc(project: db.Project, kind: string, offset := [2]f32{}) {
+	name := project.name
+	if project.name == "" {
+		name = "Untitled project"
+	}
+
+	cursor := ui.Cursor.Pointer
+	if dashboard_state.dragging {
+		cursor = .Default
+	}
+
 	if ui.open(
 		{
-			width = ui.fixed(dash.card[0]),
-			height = ui.fixed(dash.card[1]),
+			width = ui.fixed(dashboard_state.card_size[0]),
+			height = ui.fixed(dashboard_state.card_size[1]),
 			offset = offset,
-			key = int(p.id),
+			key = int(project.id),
 			role = "project",
 			label = name,
-			cursor = dash.dragging ? .Default : .Pointer,
+			cursor = cursor,
 		},
 	) {
-		if ui.clicked() && !dash.dragging do open_project(p.id)
+		if ui.clicked() && !dashboard_state.dragging {
+			open_project(project.id)
+		}
+
 		if kind == "fav" && ui.pressed() {
-			if dash.settling do dash.drag, dash.settling = 0, false
-			dash.press = p.id
+			if dashboard_state.settling {
+				dashboard_state.dragged_project = 0
+				dashboard_state.settling = false
+			}
+			dashboard_state.pressed_project = project.id
 		}
-		hot := ui.hovered() && !dash.dragging
-		if plat.rpressed && ui.hovered() {
-			dash.menu = p.id
-			ui.open_menu_at("project-menu", plat.mouse)
+
+		hot := ui.hovered() && !dashboard_state.dragging
+		if platform.state.right_pressed && ui.hovered() {
+			dashboard_state.menu = project.id
+			ui.open_menu_at("project-menu", platform.state.mouse)
 		}
-		menu_open := ui.menu_open("project-menu") && dash.menu == p.id
+
+		menu_open := ui.menu_open("project-menu") && dashboard_state.menu == project.id
+
+		line_color := theme.LINE
+		if hot {
+			line_color = theme.LINE_STRONG
+		}
 
 		if ui.open(
 			{
 				dir = .Row,
 				width = ui.grow(),
-				height = ui.fixed(dash.card[2]),
+				height = ui.fixed(dashboard_state.card_size[2]),
 				padding = ui.all(8),
 				radius = 8,
 				fill = theme.CANVAS,
-				line = hot ? theme.LINE_STRONG : theme.LINE,
+				line = line_color,
 			},
 		) {
-			ui.bg(p, proc(a: Rect, p: ^db.Project) {draw_cover(p^, a)})
-			if hot || p.favorite || menu_open {
-				star_button(p)
+			ui.background(project, proc(area: Rect, project: ^db.Project) {
+				draw_cover(project^, area)
+			})
+
+			if hot || project.favorite || menu_open {
+				star_button(project)
 			}
+
 			ui.spacer()
+
 			if hot || menu_open {
-				if card_button(.More, tprintf("Options %s", p.name), menu_open, press = true) {
-					dash.menu = p.id
+				options_label := tprintf("Options %s", project.name)
+				if card_button(.More, options_label, menu_open, press = true) {
+					dashboard_state.menu = project.id
 					ui.open_menu("project-menu", right = true)
 				}
 			}
 		}
-		card_caption(name, tprintf("Design · edited %s", relative_date(p.updated_at)))
+
+		meta := tprintf("Design · edited %s", relative_date(project.updated_at))
+		card_caption(name, meta)
 	}
 }
 
 @(private = "file")
-star_button :: proc(p: db.Project) {
+star_button :: proc(project: db.Project) {
+	action := "Star"
+	if project.favorite {
+		action = "Unstar"
+	}
+
 	if ui.open(
 		{
 			width = ui.fixed(32),
@@ -506,24 +742,47 @@ star_button :: proc(p: db.Project) {
 			align = .Center,
 			justify = .Center,
 			role = "button",
-			label = tprintf("%s %s", p.favorite ? "Unstar" : "Star", p.name),
+			label = tprintf("%s %s", action, project.name),
 		},
 	) {
 		if ui.clicked() {
-			db.set_favorite(p.id, !p.favorite)
-			for &q in app.projects do if q.id == p.id do q.favorite = !p.favorite
+			db.set_favorite(project.id, !project.favorite)
+			for &listed in app.projects {
+				if listed.id == project.id {
+					listed.favorite = !project.favorite
+				}
+			}
 			dashboard_reload()
 		}
+
 		hot := ui.is_hot()
-		ui.fill(p.favorite || hot ? theme.SURFACE_RAISED : ui.shade(theme.CANVAS, 217))
-		if p.favorite do ui.icon(.Star_Filled, theme.WARNING)
-		else do ui.icon(.Star, hot ? theme.INK : theme.MUTED)
-		ui.tooltip(p.favorite ? "Remove from favorites" : "Add to favorites")
+
+		fill_color := ui.shade(theme.CANVAS, 217)
+		if project.favorite || hot {
+			fill_color = theme.SURFACE_RAISED
+		}
+		ui.fill(fill_color)
+
+		if project.favorite {
+			ui.icon(.Star_Filled, theme.WARNING)
+		} else {
+			icon_color := theme.MUTED
+			if hot {
+				icon_color = theme.INK
+			}
+			ui.icon(.Star, icon_color)
+		}
+
+		tooltip := "Add to favorites"
+		if project.favorite {
+			tooltip = "Remove from favorites"
+		}
+		ui.tooltip(tooltip)
 	}
 }
 
 @(private = "file")
-card_button :: proc(ic: ui.Icon, label: string, on: bool, press := false) -> bool {
+card_button :: proc(icon: ui.Icon, label: string, on: bool, press := false) -> bool {
 	hit := false
 	if ui.open(
 		{
@@ -536,33 +795,63 @@ card_button :: proc(ic: ui.Icon, label: string, on: bool, press := false) -> boo
 			label = label,
 		},
 	) {
-		hit = press ? ui.pressed() : ui.clicked()
+		if press {
+			hit = ui.pressed()
+		} else {
+			hit = ui.clicked()
+		}
+
 		hot := ui.is_hot() || on
-		ui.fill(hot ? theme.SURFACE_RAISED : ui.shade(theme.CANVAS, 217))
-		ui.icon(ic, hot ? theme.INK : theme.MUTED)
+
+		fill_color := ui.shade(theme.CANVAS, 217)
+		icon_color := theme.MUTED
+		if hot {
+			fill_color = theme.SURFACE_RAISED
+			icon_color = theme.INK
+		}
+
+		ui.fill(fill_color)
+		ui.icon(icon, icon_color)
 	}
+
 	return hit
 }
 
 dashboard_menus :: proc() {
 	if ui.menu("project-menu", 176) {
 		if ui.item("Rename project") {
-			for p in app.projects do if p.id == dash.menu do open_dialog(.Rename, p.id, p.name)
+			for project in app.projects {
+				if project.id == dashboard_state.menu {
+					open_dialog(.Rename, project.id, project.name)
+				}
+			}
 		}
+
 		if ui.item("Duplicate project") {
-			duplicate_project(dash.menu)
+			duplicate_project(dashboard_state.menu)
 			open_dashboard()
 		}
+
 		if ui.item("Delete project", danger = true) {
-			for p in app.projects do if p.id == dash.menu do open_dialog(.Delete, p.id, p.name)
+			for project in app.projects {
+				if project.id == dashboard_state.menu {
+					open_dialog(.Delete, project.id, project.name)
+				}
+			}
 		}
 	}
 
 	if ui.menu("sort-menu", 176) {
 		for label, i in ([2]string{"Last edited", "Name"}) {
-			if ui.item(label, checked = int(dash.sort) == i) {
-				dash.sort = db.Project_Sort(i)
-				pref_set("sort", i == 1 ? "name" : "")
+			if ui.item(label, checked = int(dashboard_state.sort) == i) {
+				dashboard_state.sort = db.Project_Sort(i)
+
+				sort_pref := ""
+				if i == 1 {
+					sort_pref = "name"
+				}
+				pref_set("sort", sort_pref)
+
 				open_dashboard()
 			}
 		}
@@ -571,95 +860,128 @@ dashboard_menus :: proc() {
 
 // The project's largest first-page frame, filling the card's width from its top like the web
 // app's thumbnails.
-draw_cover :: proc(p: db.Project, box: Rect, rot := r.MAT2_IDENTITY, inv := r.MAT2_IDENTITY, radius: f32 = 8) {
-	ai := r.frame_slot(tprintf("cover%d", p.id))
-	if ai < 0 {
-		ui.paint_icon_in(.Image, {box.x, box.y + box.h / 2 - 22, box.w, 16}, theme.MUTED)
-		msg := "No preview yet"
+draw_cover :: proc(
+	project: db.Project,
+	box: Rect,
+	rotation := render.MAT2_IDENTITY,
+	inverse := render.MAT2_IDENTITY,
+	radius: f32 = 8,
+) {
+	slot := render.frame_slot(tprintf("cover%d", project.id))
+	if slot < 0 {
+		icon_rect := Rect{box.x, box.y + box.h / 2 - 22, box.w, 16}
+		ui.paint_icon_in(.Image, icon_rect, theme.MUTED)
+
+		message := "No preview yet"
 		meta := ui.Text {
 			variant = .Label,
 			tone    = .Muted,
 		}
-		ui.paint_text(box.x + (box.w - ui.measure(msg, meta)) / 2, box.y + box.h / 2 + 8, msg, meta)
+		message_x := box.x + (box.w - ui.measure(message, meta)) / 2
+		ui.paint_text(message_x, box.y + box.h / 2 + 8, message, meta)
 		return
 	}
 
-	fr := &r.st.frames[ai]
-	if len(fr.nodes) == 0 do return
-	b := fr.nodes[0].box
-	if b.w <= 0 || b.h <= 0 do return
-
-	s := box.w / b.w
-	if b.h * s < box.h do s = min(box.h / b.h, box.w / b.w)
-	w := b.w * s
-	d := ui.dpr()
-	ox := (box.x + (box.w - w) / 2) * d - b.x * s * d
-	oy := box.y * d - b.y * s * d
-
-	t := r.Xform {
-		ox      = ox,
-		oy      = oy,
-		scale   = s * d,
-		scale_y = s * d,
+	drawn_frame := &render.state.frames[slot]
+	if len(drawn_frame.nodes) == 0 {
+		return
 	}
 
-	view := r.Rect{box.x * d, box.y * d, box.w * d, box.h * d}
+	root_box := drawn_frame.nodes[0].box
+	if root_box.w <= 0 || root_box.h <= 0 {
+		return
+	}
+
+	scale := box.w / root_box.w
+	if root_box.h * scale < box.h {
+		scale = min(box.h / root_box.h, box.w / root_box.w)
+	}
+
+	drawn_w := root_box.w * scale
+	pixel_ratio := ui.pixel_ratio()
+	offset_x := (box.x + (box.w - drawn_w) / 2) * pixel_ratio - root_box.x * scale * pixel_ratio
+	offset_y := box.y * pixel_ratio - root_box.y * scale * pixel_ratio
+
+	transform := render.Xform {
+		offset_x = offset_x,
+		offset_y = offset_y,
+		scale    = scale * pixel_ratio,
+		scale_y  = scale * pixel_ratio,
+	}
+
+	view := render.Rect{box.x * pixel_ratio, box.y * pixel_ratio, box.w * pixel_ratio, box.h * pixel_ratio}
 	clip := [4]f32{view.x, view.y, view.w, view.h}
-	rad := radius * d
-	if rot != r.MAT2_IDENTITY {
-		t = r.xform_mul(r.mat2_xform(rot), t)
-		view = {0, 0, plat.w * d, plat.h * d}
+	corner_radius := radius * pixel_ratio
+	if rotation != render.MAT2_IDENTITY {
+		transform = render.xform_mul(render.mat2_xform(rotation), transform)
+		view = {0, 0, platform.state.w * pixel_ratio, platform.state.h * pixel_ratio}
 	}
-	r.draw_frame(fr, t, view, clip = clip, radii = {rad, rad, rad, rad}, clip_xf = inv)
+
+	radii := [4]f32{corner_radius, corner_radius, corner_radius, corner_radius}
+	render.draw_frame(drawn_frame, transform, view, clip = clip, radii = radii, clip_xf = inverse)
 }
 
-ago :: proc(t: i64) -> string {
-	d := db.now_unix() - t
+time_ago :: proc(unix_time: i64) -> string {
+	elapsed := db.now_unix() - unix_time
 	switch {
-	case d < 60:
+	case elapsed < SECONDS_PER_MINUTE:
 		return "just now"
-	case d < 3600:
-		return tprintf("%dm ago", d / 60)
-	case d < 86400:
-		return tprintf("%dh ago", d / 3600)
-	case d < 86400 * 30:
-		return tprintf("%dd ago", d / 86400)
+	case elapsed < SECONDS_PER_HOUR:
+		return tprintf("%dm ago", elapsed / SECONDS_PER_MINUTE)
+	case elapsed < SECONDS_PER_DAY:
+		return tprintf("%dh ago", elapsed / SECONDS_PER_HOUR)
+	case elapsed < SECONDS_PER_DAY * DAYS_PER_MONTH:
+		return tprintf("%dd ago", elapsed / SECONDS_PER_DAY)
 	}
-	return tprintf("%dmo ago", d / (86400 * 30))
+
+	return tprintf("%dmo ago", elapsed / (SECONDS_PER_DAY * DAYS_PER_MONTH))
 }
 
 // "today", "yesterday", "3 weeks ago": calendar days, as the web app's cards count them.
-relative_date :: proc(t: i64) -> string {
-	days := int(db.now_unix() / 86400 - t / 86400)
-	if days <= 0 do return "today"
-	if days == 1 do return "yesterday"
-
-	count, unit := days, "day"
-
-	switch {
-	case days >= 365:
-		count, unit = days / 365, "year"
-	case days >= 30:
-		count, unit = days / 30, "month"
-	case days >= 7:
-		count, unit = days / 7, "week"
+relative_date :: proc(unix_time: i64) -> string {
+	days := int(db.now_unix() / SECONDS_PER_DAY - unix_time / SECONDS_PER_DAY)
+	if days <= 0 {
+		return "today"
+	}
+	if days == 1 {
+		return "yesterday"
 	}
 
-	return tprintf("%d %s%s ago", count, unit, count == 1 ? "" : "s")
+	count := days
+	unit := "day"
+
+	switch {
+	case days >= DAYS_PER_YEAR:
+		count = days / DAYS_PER_YEAR
+		unit = "year"
+	case days >= DAYS_PER_MONTH:
+		count = days / DAYS_PER_MONTH
+		unit = "month"
+	case days >= 7:
+		count = days / 7
+		unit = "week"
+	}
+
+	plural := "s"
+	if count == 1 {
+		plural = ""
+	}
+
+	return tprintf("%d %s%s ago", count, unit, plural)
 }
 
 new_project :: proc() {
 	id, _ := db.create_project("Untitled project")
-	app.projects = db.list_projects(sort = dash.sort, allocator = swap(&dash.projects_mem))
+	app.projects = db.list_projects(sort = dashboard_state.sort, allocator = swap(&dashboard_state.projects_mem))
 	open_project(id)
 }
 
 duplicate_project :: proc(id: i64) {
-	context.allocator = frame_alloc()
+	context.allocator = tick_alloc()
 	db.begin()
-	np, pages := db.copy_project(id)
+	new_project_id, pages := db.copy_project(id)
 
-	if err := copy_designs(id, np, pages); err != "" {
+	if err := copy_designs(id, new_project_id, pages); err != "" {
 		db.rollback()
 		toast(tprintf("Can't duplicate: %s", err))
 		return

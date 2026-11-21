@@ -1,15 +1,15 @@
 package designobo
 
-import ar "arena"
+import "arena"
 import "base:runtime"
 import "core:mem/virtual"
 import "core:os"
 import "core:sync"
 import "core:thread"
 import "db"
-import d "design"
+import "design"
 import "prof"
-import r "render"
+import "render"
 
 LOAD_THREADS_MAX :: 8
 LOAD_REQUEST_MAX :: 512
@@ -23,45 +23,45 @@ Frame_Entry :: struct {
 }
 
 Frame_Index :: struct {
-	arena:  virtual.Arena,
-	refs:   int,
-	hash:   i64,
-	frames: []Frame_Entry,
-	by_id:  map[i64]int,
-	by_key: map[string][dynamic]int,
-	names:  []string,
+	arena:     virtual.Arena,
+	ref_count: int,
+	hash:      i64,
+	frames:    []Frame_Entry,
+	by_id:     map[i64]int,
+	by_key:    map[string][dynamic]int,
+	names:     []string,
 }
 
 Parsed :: struct {
-	arena:  virtual.Arena,
-	gen:    u64,
-	id:     i64,
-	fonts:  i64,
-	names:  i64,
-	doc:    d.Document,
-	deps:   [dynamic][2]i64,
-	named:  bool,
-	ok:     bool,
-	view:   []u8,
-	vdeps:  [][2]i64,
-	vnames: i64,
+	arena:      virtual.Arena,
+	generation: u64,
+	id:         i64,
+	fonts:      i64,
+	names:      i64,
+	doc:        design.Document,
+	deps:       [dynamic][2]i64,
+	named:      bool,
+	ok:         bool,
+	view:       []u8,
+	view_deps:  [][2]i64,
+	view_names: i64,
 }
 
 Parse_Job :: struct {
-	gen:     u64,
-	id:      i64,
-	fonts:   i64,
-	index:   ^Frame_Index,
-	no_view: bool,
+	generation: u64,
+	id:         i64,
+	fonts:      i64,
+	index:      ^Frame_Index,
+	no_view:    bool,
 }
 
 Parse_Ctx :: struct {
-	out:     ^Parsed,
+	parsed:  ^Parsed,
 	index:   ^Frame_Index,
-	docs:    map[i64]d.Document,
+	docs:    map[i64]design.Document,
 	failed:  map[i64]bool,
 	reading: map[i64]bool,
-	lib:     d.Library,
+	library: design.Library,
 }
 
 View_Batch :: struct {
@@ -72,15 +72,15 @@ View_Batch :: struct {
 }
 
 Loader :: struct {
-	mu:         sync.Mutex,
+	mutex:      sync.Mutex,
 	work:       sync.Cond,
 	written:    sync.Cond,
 	tried:      bool,
-	on:         bool,
+	running:    bool,
 	stop:       bool,
 	threads:    []^thread.Thread,
 	writer:     ^thread.Thread,
-	gen:        u64,
+	generation: u64,
 	fonts:      i64,
 	index:      ^Frame_Index,
 	pending:    [dynamic]i64,
@@ -96,255 +96,354 @@ Loader :: struct {
 	cards_busy: int,
 }
 
-load: Loader
+loader: Loader
 
 loader_ready :: proc() -> bool {
-	if load.tried do return load.on
-	load.tried = true
-	if !db.can_share() do return false
+	if loader.tried {
+		return loader.running
+	}
+
+	loader.tried = true
+	if !db.can_share() {
+		return false
+	}
 
 	context.allocator = runtime.heap_allocator()
-	load.pending = make([dynamic]i64)
-	load.busy = make(map[i64]bool)
-	load.done = make([dynamic]^Parsed)
-	load.batches = make([dynamic]View_Batch)
-	load.no_view = make(map[i64]bool)
-	load.rank = make(map[i64]int)
-	load.cards = make([dynamic]Card_Job)
-	load.cards_done = make([dynamic]Card_Got)
-	load.gen = 1
+	loader.pending = make([dynamic]i64)
+	loader.busy = make(map[i64]bool)
+	loader.done = make([dynamic]^Parsed)
+	loader.batches = make([dynamic]View_Batch)
+	loader.no_view = make(map[i64]bool)
+	loader.rank = make(map[i64]int)
+	loader.cards = make([dynamic]Card_Job)
+	loader.cards_done = make([dynamic]Card_Got)
+	loader.generation = 1
 
-	n := clamp(os.get_processor_core_count() - 2, 1, LOAD_THREADS_MAX)
-	load.threads = make([]^thread.Thread, n)
-	for &t in load.threads do t = thread.create_and_start(parse_worker)
-	load.writer = thread.create_and_start(views_worker)
-	load.on = true
+	thread_count := clamp(os.get_processor_core_count() - 2, 1, LOAD_THREADS_MAX)
+	loader.threads = make([]^thread.Thread, thread_count)
+	for &worker in loader.threads {
+		worker = thread.create_and_start(parse_worker)
+	}
+	loader.writer = thread.create_and_start(views_worker)
+	loader.running = true
+
 	return true
 }
 
 loader_stop :: proc() {
-	if !load.on do return
-	sync.lock(&load.mu)
-	load.stop = true
-	sync.cond_broadcast(&load.work)
-	sync.cond_broadcast(&load.written)
-	sync.unlock(&load.mu)
-	for t in load.threads do thread.join(t)
-	thread.join(load.writer)
-	load.on = false
+	if !loader.running {
+		return
+	}
+
+	sync.lock(&loader.mutex)
+	loader.stop = true
+	sync.cond_broadcast(&loader.work)
+	sync.cond_broadcast(&loader.written)
+	sync.unlock(&loader.mutex)
+
+	for worker in loader.threads {
+		thread.join(worker)
+	}
+	thread.join(loader.writer)
+	loader.running = false
 }
 
-loader_can_parse :: proc(f: ^Design) -> bool {
-	if app.bare || f.sync || f.loaded || f.edited || f.read != .Unread do return false
+loader_can_parse :: proc(frame: ^Design) -> bool {
+	already_handled := frame.load_in_place || frame.loaded || frame.edited || frame.read != .Unread
+	if app.bare || already_handled {
+		return false
+	}
+
 	return loader_ready()
 }
 
 loader_reset :: proc() {
-	if !load.on do return
-	sync.lock(&load.mu)
-	load.gen += 1
-	clear(&load.pending)
-	clear(&load.busy)
-	for p in load.done do parsed_free(p)
-	clear(&load.done)
-	index_release(load.index)
-	load.index = nil
-	clear(&load.no_view)
-	clear(&load.rank)
-	clear(&load.cards)
-	for got in load.cards_done {
-		delete(got.row.deps, runtime.heap_allocator())
-		delete(got.row.card, runtime.heap_allocator())
+	if !loader.running {
+		return
 	}
-	clear(&load.cards_done)
-	sync.unlock(&load.mu)
+
+	sync.lock(&loader.mutex)
+	loader.generation += 1
+	clear(&loader.pending)
+	clear(&loader.busy)
+	for parsed in loader.done {
+		parsed_free(parsed)
+	}
+	clear(&loader.done)
+	index_release(loader.index)
+	loader.index = nil
+	clear(&loader.no_view)
+	clear(&loader.rank)
+	clear(&loader.cards)
+	for card_got in loader.cards_done {
+		delete(card_got.row.deps, runtime.heap_allocator())
+		delete(card_got.row.card, runtime.heap_allocator())
+	}
+	clear(&loader.cards_done)
+	sync.unlock(&loader.mutex)
 }
 
 loader_pending :: proc() -> bool {
-	if !load.on do return false
-	sync.lock(&load.mu)
-	defer sync.unlock(&load.mu)
+	if !loader.running {
+		return false
+	}
+
+	sync.lock(&loader.mutex)
+	defer sync.unlock(&loader.mutex)
 	return(
-		len(load.pending) > 0 ||
-		len(load.busy) > 0 ||
-		len(load.cards) > 0 ||
-		len(load.cards_done) > 0 ||
-		load.cards_busy > 0 \
+		len(loader.pending) > 0 ||
+		len(loader.busy) > 0 ||
+		len(loader.cards) > 0 ||
+		len(loader.cards_done) > 0 ||
+		loader.cards_busy > 0 \
 	)
 }
 
-loader_request :: proc(p: ^Designs, ids: []i64) {
-	if !load.on do return
-	index: ^Frame_Index
-	hash: i64
+loader_request :: proc(designs: ^Designs, ids: []i64) {
+	if !loader.running {
+		return
+	}
+
+	new_index: ^Frame_Index
+	current_names_hash: i64
 	if len(ids) > 0 {
 		{
 			prof.zone("names hash")
-			hash = names_hash(p)
+			current_names_hash = names_hash(designs)
 		}
-		sync.lock(&load.mu)
-		fresh := load.index != nil && load.index.hash == hash
-		sync.unlock(&load.mu)
-		if !fresh {
+
+		sync.lock(&loader.mutex)
+		index_is_fresh := loader.index != nil && loader.index.hash == current_names_hash
+		sync.unlock(&loader.mutex)
+
+		if !index_is_fresh {
 			prof.zone("index build")
-			index = index_build(p, hash)
+			new_index = index_build(designs, current_names_hash)
 		}
 	}
 
 	{
 		prof.zone("loader lock")
-		sync.lock(&load.mu)
+		sync.lock(&loader.mutex)
 	}
-	defer sync.unlock(&load.mu)
-	if index != nil {
-		index_release(load.index)
-		load.index = index
+	defer sync.unlock(&loader.mutex)
+
+	if new_index != nil {
+		index_release(loader.index)
+		loader.index = new_index
 	}
-	load.fonts = fonts.hash
-	clear(&load.pending)
-	clear(&load.rank)
-	for id, k in ids do load.rank[id] = k
-	#reverse for id in ids do if id not_in load.busy do append(&load.pending, id)
-	sync.cond_broadcast(&load.work)
+
+	loader.fonts = fonts.hash
+	clear(&loader.pending)
+	clear(&loader.rank)
+	for id, rank in ids {
+		loader.rank[id] = rank
+	}
+	#reverse for id in ids {
+		if id not_in loader.busy {
+			append(&loader.pending, id)
+		}
+	}
+
+	sync.cond_broadcast(&loader.work)
 }
 
 @(private = "file")
 loader_rank :: proc(id: i64) -> int {
-	if k, ok := load.rank[id]; ok do return k
-	return max(int)
+	rank := loader.rank[id] or_else max(int)
+	return rank
 }
 
 @(private = "file")
-parsed_weight :: proc(res: ^Parsed) -> int {
-	if res.view != nil do return len(res.view) >> 10 + 1
-	return len(res.doc.source) >> 10 + 1
+parsed_weight :: proc(parsed: ^Parsed) -> int {
+	if parsed.view != nil {
+		return len(parsed.view) >> 10 + 1
+	}
+
+	return len(parsed.doc.source) >> 10 + 1
 }
 
-loader_install :: proc(p: ^Designs) {
-	if !load.on do return
+@(private = "file")
+parsed_unit_kind :: proc(parsed: ^Parsed) -> render.Unit_Kind {
+	if parsed.view != nil {
+		return .View
+	}
+
+	return .Install
+}
+
+loader_install :: proc(designs: ^Designs) {
+	if !loader.running {
+		return
+	}
 
 	for {
-		sync.lock(&load.mu)
-		if len(load.done) == 0 || load.backlog > VIEWS_BACKLOG_MAX {
-			sync.unlock(&load.mu)
+		sync.lock(&loader.mutex)
+		if len(loader.done) == 0 || loader.backlog > VIEWS_BACKLOG_MAX {
+			sync.unlock(&loader.mutex)
 			return
 		}
-		best := 0
-		for res, k in load.done do if loader_rank(res.id) < loader_rank(load.done[best].id) do best = k
-		res := load.done[best]
-		if !r.sched_room(res.view != nil ? .View : .Install, parsed_weight(res)) {
-			sync.unlock(&load.mu)
-			return
-		}
-		ordered_remove(&load.done, best)
-		delete_key(&load.busy, res.id)
-		sync.cond_broadcast(&load.work)
-		sync.unlock(&load.mu)
 
-		r.sched_unit_begin(res.view != nil ? .View : .Install)
-		install_parsed(p, res)
-		r.sched_unit_end(parsed_weight(res))
-		parsed_free(res)
+		best := 0
+		for candidate, i in loader.done {
+			best_rank := loader_rank(loader.done[best].id)
+			if loader_rank(candidate.id) < best_rank {
+				best = i
+			}
+		}
+
+		parsed := loader.done[best]
+		if !render.sched_room(parsed_unit_kind(parsed), parsed_weight(parsed)) {
+			sync.unlock(&loader.mutex)
+			return
+		}
+
+		ordered_remove(&loader.done, best)
+		delete_key(&loader.busy, parsed.id)
+		sync.cond_broadcast(&loader.work)
+		sync.unlock(&loader.mutex)
+
+		render.sched_unit_begin(parsed_unit_kind(parsed))
+		install_parsed(designs, parsed)
+		render.sched_unit_end(parsed_weight(parsed))
+		parsed_free(parsed)
 	}
 }
 
 @(private = "file")
-install_parsed :: proc(p: ^Designs, res: ^Parsed) {
-	f := find_design(p, res.id)
-	if f == nil || f.page != app.page do return
-	key := frame_key(f.id)
-	if !r.frame_is_stub(r.frame_slot(key)) do return
+install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
+	frame := find_design(designs, parsed.id)
+	if frame == nil || frame.page != app.page {
+		return
+	}
 
-	if res.view != nil {
-		if install_view(p, f, key, res) do return
-		sync.lock(&load.mu)
-		load.no_view[f.id] = true
-		sync.unlock(&load.mu)
+	key := frame_key(frame.id)
+	slot := render.frame_slot(key)
+	if !render.frame_is_stub(slot) {
+		return
+	}
+
+	if parsed.view != nil {
+		if install_view(designs, frame, key, parsed) {
+			return
+		}
+
+		sync.lock(&loader.mutex)
+		loader.no_view[frame.id] = true
+		sync.unlock(&loader.mutex)
 		return
 	}
 
 	current :=
-		res.ok &&
-		res.fonts == fonts.hash &&
-		deps_current(p, res.deps[:]) &&
-		!deps_edited(p, res.deps[:]) &&
-		(!res.named || res.names == names_hash(p))
+		parsed.ok &&
+		parsed.fonts == fonts.hash &&
+		deps_current(designs, parsed.deps[:]) &&
+		!deps_edited(designs, parsed.deps[:]) &&
+		(!parsed.named || parsed.names == names_hash(designs))
 	if !current {
-		f.sync = true
+		frame.load_in_place = true
 		return
 	}
 
-	root := frame_root(f, key)
-	root.version = view_version(res.deps[:], res.fonts, res.named ? res.names : 0)
-	i := r.put_frame(res.doc, root)
-	frame_drawn(p, f, key, i, res.deps[:], res.named)
-	r.frame_set_lazy(i, true)
-	r.layout_one(i)
-	sync.lock(&load.mu)
-	delete_key(&load.no_view, f.id)
-	sync.unlock(&load.mu)
+	names_version: i64 = 0
+	if parsed.named {
+		names_version = parsed.names
+	}
+
+	root := frame_root(frame, key)
+	root.version = view_version(parsed.deps[:], parsed.fonts, names_version)
+	drawn_slot := render.put_frame(parsed.doc, root)
+	frame_drawn(designs, frame, key, drawn_slot, parsed.deps[:], parsed.named)
+	render.frame_set_lazy(drawn_slot, true)
+	render.layout_one(drawn_slot)
+
+	sync.lock(&loader.mutex)
+	delete_key(&loader.no_view, frame.id)
+	sync.unlock(&loader.mutex)
 }
 
 @(private = "file")
-install_view :: proc(p: ^Designs, f: ^Design, key: string, res: ^Parsed) -> bool {
-	if res.fonts != fonts.hash do return false
-	if res.vnames != 0 && res.vnames != names_hash(p) do return false
-	if !r.view_has_root(res.view) || !deps_current(p, res.vdeps) do return false
-	root := frame_root(f, key)
-	root.version = view_version(res.vdeps, res.fonts, res.vnames)
-	if !r.frame_decode(res.view, root) do return false
+install_view :: proc(designs: ^Designs, frame: ^Design, key: string, parsed: ^Parsed) -> bool {
+	if parsed.fonts != fonts.hash {
+		return false
+	}
+	if parsed.view_names != 0 && parsed.view_names != names_hash(designs) {
+		return false
+	}
+	if !render.view_has_root(parsed.view) || !deps_current(designs, parsed.view_deps) {
+		return false
+	}
 
-	f.drawn = make([]i64, len(res.vdeps), design_alloc())
-	for dep, k in res.vdeps do f.drawn[k] = dep[0]
-	card_drawn(f, res.vdeps, res.fonts, res.vnames)
-	i := r.frame_slot(key)
-	r.frame_set_lazy(i, true)
-	r.layout_one(i)
+	root := frame_root(frame, key)
+	root.version = view_version(parsed.view_deps, parsed.fonts, parsed.view_names)
+	if !render.frame_decode(parsed.view, root) {
+		return false
+	}
+
+	frame.drawn_deps = make([]i64, len(parsed.view_deps), design_alloc())
+	for dep, i in parsed.view_deps {
+		frame.drawn_deps[i] = dep[0]
+	}
+	card_drawn(frame, parsed.view_deps, parsed.fonts, parsed.view_names)
+
+	slot := render.frame_slot(key)
+	render.frame_set_lazy(slot, true)
+	render.layout_one(slot)
+
 	return true
 }
 
 views_backlogged :: proc() -> bool {
-	sync.lock(&load.mu)
-	defer sync.unlock(&load.mu)
-	return load.backlog > VIEWS_BACKLOG_MAX
+	sync.lock(&loader.mutex)
+	defer sync.unlock(&loader.mutex)
+	return loader.backlog > VIEWS_BACKLOG_MAX
 }
 
 views_send :: proc(batch: View_Batch) {
-	sync.lock(&load.mu)
-	defer sync.unlock(&load.mu)
-	append(&load.batches, batch)
-	load.backlog += batch.bytes
-	sync.cond_broadcast(&load.written)
+	sync.lock(&loader.mutex)
+	defer sync.unlock(&loader.mutex)
+	append(&loader.batches, batch)
+	loader.backlog += batch.bytes
+	sync.cond_broadcast(&loader.written)
 }
 
 batch_free :: proc(batch: View_Batch) {
-	ar.destroy(batch.arena)
+	arena.destroy(batch.arena)
 	free(batch.arena, runtime.heap_allocator())
 }
 
 @(private = "file")
-index_build :: proc(p: ^Designs, hash: i64) -> ^Frame_Index {
+index_build :: proc(designs: ^Designs, hash: i64) -> ^Frame_Index {
 	index := new(Frame_Index, runtime.heap_allocator())
 	context.allocator = virtual.arena_allocator(&index.arena)
-	index.refs, index.hash = 1, hash
-	index.frames = make([]Frame_Entry, len(p.frames))
-	index.by_id = make(map[i64]int, len(p.frames))
-	index.by_key = make(map[string][dynamic]int, len(p.frames))
-	names := make([dynamic]string, 0, len(p.frames))
 
-	for f, i in p.frames {
-		e := Frame_Entry {
-			id     = f.id,
-			rev    = f.rev,
-			name   = clone(f.name),
-			key    = clone(design_key(p, f)),
-			broken = f.read == .Broken,
+	frame_count := len(designs.frames)
+	index.ref_count = 1
+	index.hash = hash
+	index.frames = make([]Frame_Entry, frame_count)
+	index.by_id = make(map[i64]int, frame_count)
+	index.by_key = make(map[string][dynamic]int, frame_count)
+	names := make([dynamic]string, 0, frame_count)
+
+	for frame, i in designs.frames {
+		entry := Frame_Entry {
+			id     = frame.id,
+			rev    = frame.rev,
+			name   = clone(frame.name),
+			key    = clone(design_key(designs, frame)),
+			broken = frame.read == .Broken,
 		}
-		index.frames[i] = e
-		index.by_id[f.id] = i
-		if e.key not_in index.by_key do index.by_key[e.key] = make([dynamic]int)
-		append(&index.by_key[e.key], i)
-		if !e.broken do append(&names, e.name)
+		index.frames[i] = entry
+		index.by_id[frame.id] = i
+
+		if entry.key not_in index.by_key {
+			index.by_key[entry.key] = make([dynamic]int)
+		}
+		append(&index.by_key[entry.key], i)
+
+		if !entry.broken {
+			append(&names, entry.name)
+		}
 	}
 
 	index.names = names[:]
@@ -352,111 +451,145 @@ index_build :: proc(p: ^Designs, hash: i64) -> ^Frame_Index {
 }
 
 @(private = "file")
-clone :: proc(s: string) -> string {
-	out := make([]u8, len(s))
-	copy(out, s)
-	return string(out)
+clone :: proc(text: string) -> string {
+	bytes := make([]u8, len(text))
+	copy(bytes, text)
+	return string(bytes)
 }
 
 @(private = "file")
 index_release :: proc(index: ^Frame_Index) {
-	if index == nil do return
-	index.refs -= 1
-	if index.refs > 0 do return
-	r.bury_call(proc(data: rawptr) {
+	if index == nil {
+		return
+	}
+
+	index.ref_count -= 1
+	if index.ref_count > 0 {
+		return
+	}
+
+	render.bury_call(proc(data: rawptr) {
 			index := (^Frame_Index)(data)
-			ar.destroy(&index.arena)
+			arena.destroy(&index.arena)
 			free(index, runtime.heap_allocator())
 		}, index)
 }
 
 @(private = "file")
-parsed_free :: proc(p: ^Parsed) {
-	r.bury_call(proc(data: rawptr) {
-			p := (^Parsed)(data)
-			ar.destroy(&p.arena)
-			free(p, runtime.heap_allocator())
-		}, p)
+parsed_free :: proc(parsed: ^Parsed) {
+	render.bury_call(proc(data: rawptr) {
+			parsed := (^Parsed)(data)
+			arena.destroy(&parsed.arena)
+			free(parsed, runtime.heap_allocator())
+		}, parsed)
 }
 
 @(private = "file")
 parse_worker :: proc() {
 	prof.thread_label("parse")
-	reader := db.open_reader()
+	reader_open := db.open_reader()
 	defer db.close()
 
 	for {
-		sync.lock(&load.mu)
-		for !load.stop && len(load.cards) == 0 && (len(load.pending) == 0 || len(load.done) >= LOAD_DONE_MAX) {
-			sync.cond_wait(&load.work, &load.mu)
+		sync.lock(&loader.mutex)
+		for {
+			nothing_to_parse := len(loader.pending) == 0 || len(loader.done) >= LOAD_DONE_MAX
+			idle := !loader.stop && len(loader.cards) == 0 && nothing_to_parse
+			if !idle {
+				break
+			}
+
+			sync.cond_wait(&loader.work, &loader.mutex)
 		}
-		if load.stop {
-			sync.unlock(&load.mu)
+
+		if loader.stop {
+			sync.unlock(&loader.mutex)
 			return
 		}
-		if len(load.cards) > 0 {
-			cj := pop(&load.cards)
-			load.cards_busy += 1
-			sync.unlock(&load.mu)
-			got := reader ? card_work(cj) : Card_Got{gen = cj.gen, row = {frame = cj.id}}
-			sync.lock(&load.mu)
-			load.cards_busy -= 1
-			if got.gen == load.gen {
-				append(&load.cards_done, got)
-				sync.cond_broadcast(&load.carded)
-			} else {
-				delete(got.row.deps, runtime.heap_allocator())
-				delete(got.row.card, runtime.heap_allocator())
+
+		if len(loader.cards) > 0 {
+			card_job := pop(&loader.cards)
+			loader.cards_busy += 1
+			sync.unlock(&loader.mutex)
+
+			card_got := Card_Got {
+				generation = card_job.generation,
+				row = {frame = card_job.id},
 			}
-			sync.unlock(&load.mu)
+			if reader_open {
+				card_got = card_work(card_job)
+			}
+
+			sync.lock(&loader.mutex)
+			loader.cards_busy -= 1
+			if card_got.generation == loader.generation {
+				append(&loader.cards_done, card_got)
+				sync.cond_broadcast(&loader.carded)
+			} else {
+				delete(card_got.row.deps, runtime.heap_allocator())
+				delete(card_got.row.card, runtime.heap_allocator())
+			}
+			sync.unlock(&loader.mutex)
+
 			free_all(context.temp_allocator)
 			continue
 		}
 
 		job := Parse_Job {
-			gen   = load.gen,
-			id    = pop(&load.pending),
-			fonts = load.fonts,
-			index = load.index,
+			generation = loader.generation,
+			id         = pop(&loader.pending),
+			fonts      = loader.fonts,
+			index      = loader.index,
 		}
-		job.no_view = job.id in load.no_view
-		load.busy[job.id] = true
-		if job.index != nil do job.index.refs += 1
-		sync.unlock(&load.mu)
+		job.no_view = job.id in loader.no_view
+		loader.busy[job.id] = true
+		if job.index != nil {
+			job.index.ref_count += 1
+		}
+		sync.unlock(&loader.mutex)
 
-		res := parse_frame(job, reader && job.index != nil)
+		parsed := parse_frame(job, reader_open && job.index != nil)
 
-		sync.lock(&load.mu)
+		sync.lock(&loader.mutex)
 		index_release(job.index)
-		if res.gen == load.gen {
-			append(&load.done, res)
+		if parsed.generation == loader.generation {
+			append(&loader.done, parsed)
 		} else {
-			parsed_free(res)
+			parsed_free(parsed)
 		}
-		sync.unlock(&load.mu)
+		sync.unlock(&loader.mutex)
+
 		free_all(context.temp_allocator)
 	}
 }
 
 @(private = "file")
 parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
-	out := new(Parsed, runtime.heap_allocator())
-	out.gen, out.id, out.fonts = job.gen, job.id, job.fonts
-	if !can_read do return out
+	parsed := new(Parsed, runtime.heap_allocator())
+	parsed.generation = job.generation
+	parsed.id = job.id
+	parsed.fonts = job.fonts
+	if !can_read {
+		return parsed
+	}
 
-	mem := virtual.arena_allocator(&out.arena)
-	context.allocator = mem
-	context.temp_allocator = mem
-	if !job.no_view && read_view(out, job) do return out
-	out.names = job.index.hash
-	out.deps = make([dynamic][2]i64)
+	parsed_allocator := virtual.arena_allocator(&parsed.arena)
+	context.allocator = parsed_allocator
+	context.temp_allocator = parsed_allocator
+	if !job.no_view && read_view(parsed, job) {
+		return parsed
+	}
+
+	parsed.names = job.index.hash
+	parsed.deps = make([dynamic][2]i64)
 
 	ctx := new(Parse_Ctx)
-	ctx.out, ctx.index = out, job.index
-	ctx.docs = make(map[i64]d.Document)
+	ctx.parsed = parsed
+	ctx.index = job.index
+	ctx.docs = make(map[i64]design.Document)
 	ctx.failed = make(map[i64]bool)
 	ctx.reading = make(map[i64]bool)
-	ctx.lib = d.Library {
+	ctx.library = design.Library {
 		data      = ctx,
 		component = lib_component,
 		named     = lib_named,
@@ -467,32 +600,41 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 	defer db.read_end()
 
 	ctx.reading[job.id] = true
-	src, ok := parse_stored(ctx, job.id)
+	stored_doc, ok := parse_stored(ctx, job.id)
 	delete_key(&ctx.reading, job.id)
-	if !ok do return out
+	if !ok {
+		return parsed
+	}
 
-	ctx.docs[job.id] = src
-	out.doc = d.expand_frame(src, &ctx.lib)
-	out.doc.lib = nil
-	out.ok = true
-	return out
+	ctx.docs[job.id] = stored_doc
+	parsed.doc = design.expand_frame(stored_doc, &ctx.library)
+	parsed.doc.lib = nil
+	parsed.ok = true
+
+	return parsed
 }
 
 @(private = "file")
-read_view :: proc(out: ^Parsed, job: Parse_Job) -> bool {
-	v, ok := db.get_view(job.id, context.allocator)
+read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
+	view, ok := db.get_view(job.id, context.allocator)
 	defer db.view_done()
-	if !ok || v.version != r.VIEW_VERSION || v.fonts != job.fonts || len(v.bytes) == 0 do return false
-	out.view = make([]u8, len(v.bytes))
-	copy(out.view, v.bytes)
-	out.vdeps = v.deps
-	out.vnames = v.names
-	out.ok = true
+
+	view_is_current := view.version == render.VIEW_VERSION && view.fonts == job.fonts && len(view.bytes) > 0
+	if !ok || !view_is_current {
+		return false
+	}
+
+	parsed.view = make([]u8, len(view.bytes))
+	copy(parsed.view, view.bytes)
+	parsed.view_deps = view.deps
+	parsed.view_names = view.names
+	parsed.ok = true
+
 	return true
 }
 
 @(private = "file")
-parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (d.Document, bool) {
+parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (design.Document, bool) {
 	row, found := db.frame_stored(id)
 	if !found {
 		dep_add(ctx, id, -1)
@@ -500,31 +642,52 @@ parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (d.Document, bool) {
 	}
 
 	dep_add(ctx, id, row.rev)
-	doc, err := d.load_stored({html = row.html, next_id = row.next_id}, &ctx.lib)
-	if err != "" do return {}, false
+
+	stored := design.Stored_Frame {
+		html    = row.html,
+		next_id = row.next_id,
+	}
+	doc, err := design.load_stored(stored, &ctx.library)
+	if err != "" {
+		return {}, false
+	}
+
 	doc.root.name = row.name
 	return doc, true
 }
 
 @(private = "file")
 dep_add :: proc(ctx: ^Parse_Ctx, id, rev: i64) {
-	for dep in ctx.out.deps do if dep[0] == id do return
-	append(&ctx.out.deps, [2]i64{id, rev})
+	for dep in ctx.parsed.deps {
+		if dep[0] == id {
+			return
+		}
+	}
+
+	append(&ctx.parsed.deps, [2]i64{id, rev})
 }
 
 @(private = "file")
-lib_component :: proc(data: rawptr, file: i64) -> (d.Component, bool) {
+lib_component :: proc(data: rawptr, file: i64) -> (design.Component, bool) {
 	ctx := (^Parse_Ctx)(data)
-	k, known := ctx.index.by_id[file]
+	frame_idx, known := ctx.index.by_id[file]
 	if !known {
 		dep_add(ctx, file, -1)
 		return {}, false
 	}
 
-	name := ctx.index.frames[k].name
-	if doc, ok := ctx.docs[file]; ok do return d.Component{file = file, name = name, doc = doc}, true
+	entry := ctx.index.frames[frame_idx]
+	if doc, ok := ctx.docs[file]; ok {
+		component := design.Component {
+			file = file,
+			name = entry.name,
+			doc  = doc,
+		}
+		return component, true
+	}
+
 	if ctx.failed[file] || ctx.reading[file] {
-		dep_add(ctx, file, ctx.index.frames[k].rev)
+		dep_add(ctx, file, entry.rev)
 		return {}, false
 	}
 
@@ -537,28 +700,41 @@ lib_component :: proc(data: rawptr, file: i64) -> (d.Component, bool) {
 	}
 
 	ctx.docs[file] = doc
-	return d.Component{file = file, name = name, doc = doc}, true
+
+	component := design.Component {
+		file = file,
+		name = entry.name,
+		doc  = doc,
+	}
+	return component, true
 }
 
 @(private = "file")
 lib_named :: proc(data: rawptr, key: string) -> []i64 {
 	ctx := (^Parse_Ctx)(data)
-	ctx.out.named = true
-	found, ok := ctx.index.by_key[key]
-	if !ok do return nil
+	ctx.parsed.named = true
 
-	out := make([dynamic]i64, 0, len(found))
-	for k in found {
-		e := ctx.index.frames[k]
-		dep_add(ctx, e.id, e.rev)
-		if !e.broken do append(&out, e.id)
+	frame_indices, ok := ctx.index.by_key[key]
+	if !ok {
+		return nil
 	}
-	return out[:]
+
+	ids := make([dynamic]i64, 0, len(frame_indices))
+	for frame_idx in frame_indices {
+		entry := ctx.index.frames[frame_idx]
+		dep_add(ctx, entry.id, entry.rev)
+		if !entry.broken {
+			append(&ids, entry.id)
+		}
+	}
+
+	return ids[:]
 }
 
 @(private = "file")
 lib_names :: proc(data: rawptr) -> []string {
-	return (^Parse_Ctx)(data).index.names
+	ctx := (^Parse_Ctx)(data)
+	return ctx.index.names
 }
 
 @(private = "file")
@@ -567,23 +743,27 @@ views_worker :: proc() {
 	defer db.close()
 
 	for {
-		sync.lock(&load.mu)
-		for !load.stop && len(load.batches) == 0 do sync.cond_wait(&load.written, &load.mu)
-		if len(load.batches) == 0 {
-			sync.unlock(&load.mu)
+		sync.lock(&loader.mutex)
+		for !loader.stop && len(loader.batches) == 0 {
+			sync.cond_wait(&loader.written, &loader.mutex)
+		}
+		if len(loader.batches) == 0 {
+			sync.unlock(&loader.mutex)
 			return
 		}
-		batch := load.batches[0]
-		ordered_remove(&load.batches, 0)
-		sync.unlock(&load.mu)
+
+		batch := loader.batches[0]
+		ordered_remove(&loader.batches, 0)
+		sync.unlock(&loader.mutex)
 
 		db.put_views(batch.views, batch.cards)
-		bytes := batch.bytes
+		batch_bytes := batch.bytes
 		batch_free(batch)
 
-		sync.lock(&load.mu)
-		load.backlog -= bytes
-		sync.unlock(&load.mu)
+		sync.lock(&loader.mutex)
+		loader.backlog -= batch_bytes
+		sync.unlock(&loader.mutex)
+
 		free_all(context.temp_allocator)
 	}
 }

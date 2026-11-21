@@ -7,94 +7,161 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "db"
-import d "design"
+import "design"
 
 // The agent CLI: `designobo ls 3` and friends read and edit the database the open app keeps, and
 // exit before any window opens. The app notices the writes and reloads.
 
-cli_main :: proc() -> int {
-	cmd, rest := os.args[1], os.args[2:]
-	if cmd == "help" || cmd == "-h" || cmd == "--help" do return cli_help(strings.join(rest, " "))
-	if topic, ok := cli_help_topic(cmd, rest); ok do return cli_help(topic)
-	if cmd == "setup" do return cli_setup(rest)
+@(private = "file")
+NEW_FRAME_GAP :: 80
 
-	if err := cli_run(cmd, rest); err != "" {
+@(private = "file")
+SCREENSHOT_MAX_W :: 1600
+
+@(private = "file")
+SCREENSHOT_MAX_H :: 1200
+
+@(private = "file")
+SECONDS_PER_MINUTE :: 60
+
+@(private = "file")
+SECONDS_PER_HOUR :: 3600
+
+@(private = "file")
+SECONDS_PER_DAY :: 86400
+
+cli_main :: proc() -> int {
+	command := os.args[1]
+	rest := os.args[2:]
+
+	if command == "help" || command == "-h" || command == "--help" {
+		return cli_help(strings.join(rest, " "))
+	}
+
+	if topic, ok := cli_help_topic(command, rest); ok {
+		return cli_help(topic)
+	}
+
+	if command == "setup" {
+		return cli_setup(rest)
+	}
+
+	if err := cli_run(command, rest); err != "" {
 		fmt.eprintln("designobo:", err)
 		return 1
 	}
+
 	return 0
 }
 
 Cli_Args :: struct {
-	pos:   [dynamic]string,
-	flags: map[string]string,
+	positional: [dynamic]string,
+	flags:      map[string]string,
 }
 
 // cli_parse takes flags anywhere among the arguments; bools lists those without a value.
-cli_parse :: proc(raw: []string, bools: ..string) -> (a: Cli_Args, err: string) {
+cli_parse :: proc(raw: []string, bools: ..string) -> (Cli_Args, string) {
+	args: Cli_Args
+
 	for i := 0; i < len(raw); i += 1 {
-		s := raw[i]
-		if len(s) < 2 ||
-		   s[0] != '-' ||
-		   !(s[1] == '-' || s[1] >= 'a' && s[1] <= 'z' || s[1] >= 'A' && s[1] <= 'Z') ||
-		   cli_spaced(s) {
-			append(&a.pos, s)
+		word := raw[i]
+
+		is_flag := len(word) >= 2 && word[0] == '-'
+		if is_flag {
+			second := word[1]
+			is_flag = second == '-' || second >= 'a' && second <= 'z' || second >= 'A' && second <= 'Z'
+		}
+
+		if !is_flag || cli_spaced(word) {
+			append(&args.positional, word)
 			continue
 		}
 
-		name := strings.trim_left(s, "-")
+		name := strings.trim_left(word, "-")
 		name = strings.trim_prefix(name, "=")
 
-		if k, _, v := strings.partition(name, "="); len(k) < len(name) {
-			a.flags[k] = v
+		key, _, value := strings.partition(name, "=")
+		if len(key) < len(name) {
+			args.flags[key] = value
 			continue
 		}
 
 		is_bool := false
-		for b in bools do is_bool ||= b == name
+		for bool_name in bools {
+			is_bool ||= bool_name == name
+		}
 
 		if is_bool {
-			a.flags[name] = "1"
+			args.flags[name] = "1"
 			continue
 		}
 
-		if i + 1 >= len(raw) do return a, fmt.aprintf("-%s needs a value", name)
-		a.flags[name] = raw[i + 1]
+		if i + 1 >= len(raw) {
+			return args, fmt.aprintf("-%s needs a value", name)
+		}
+
+		args.flags[name] = raw[i + 1]
 		i += 1
 	}
 
-	return a, ""
+	return args, ""
 }
 
-cli_spaced :: proc(s: string) -> bool {
-	head, _, _ := strings.partition(s, "=")
+cli_spaced :: proc(word: string) -> bool {
+	head, _, _ := strings.partition(word, "=")
 	return strings.contains_any(head, " \n")
 }
 
-cli_id :: proc(a: Cli_Args, i: int) -> (i64, string) {
-	v, ok := strconv.parse_i64_of_base(a.pos[i], 10)
-	if !ok do return 0, fmt.aprintf("%q is not an id", a.pos[i])
-	return v, ""
+cli_id :: proc(args: Cli_Args, index: int) -> (i64, string) {
+	id, ok := strconv.parse_i64_of_base(args.positional[index], 10)
+	if !ok {
+		return 0, fmt.aprintf("%q is not an id", args.positional[index])
+	}
+
+	return id, ""
 }
 
-cli_project :: proc(a: Cli_Args, i: int) -> (i64, string) {
-	if v, ok := strconv.parse_i64_of_base(a.pos[i], 10); ok do return v, ""
-	want := strings.to_lower(strings.trim_space(a.pos[i]))
-	found: i64
-	for p in db.list_projects() do if strings.to_lower(p.name) == want {
-		if found != 0 do return 0, fmt.aprintf("two projects are called %q: give the id (projects lists them)", a.pos[i])
-		found = p.id
+cli_project :: proc(args: Cli_Args, index: int) -> (i64, string) {
+	if id, ok := strconv.parse_i64_of_base(args.positional[index], 10); ok {
+		return id, ""
 	}
-	if found == 0 do return 0, fmt.aprintf("no project %q (projects lists them)", a.pos[i])
+
+	wanted_name := strings.to_lower(strings.trim_space(args.positional[index]))
+	found: i64
+	for project in db.list_projects() {
+		if strings.to_lower(project.name) != wanted_name {
+			continue
+		}
+
+		if found != 0 {
+			return 0, fmt.aprintf(
+				"two projects are called %q: give the id (projects lists them)",
+				args.positional[index],
+			)
+		}
+
+		found = project.id
+	}
+
+	if found == 0 {
+		return 0, fmt.aprintf("no project %q (projects lists them)", args.positional[index])
+	}
+
 	return found, ""
 }
 
-cli_num :: proc(a: Cli_Args, name: string) -> (Maybe(f64), string) {
-	s, ok := a.flags[name]
-	if !ok do return nil, ""
-	v, vok := strconv.parse_f64(strings.trim_suffix(s, "px"))
-	if !vok do return nil, fmt.aprintf("-%s %q is not a number", name, s)
-	return v, ""
+cli_num :: proc(args: Cli_Args, name: string) -> (Maybe(f64), string) {
+	text, ok := args.flags[name]
+	if !ok {
+		return nil, ""
+	}
+
+	number, number_ok := strconv.parse_f64(strings.trim_suffix(text, "px"))
+	if !number_ok {
+		return nil, fmt.aprintf("-%s %q is not a number", name, text)
+	}
+
+	return number, ""
 }
 
 cli_join :: proc(parts: []string) -> string {
@@ -103,31 +170,49 @@ cli_join :: proc(parts: []string) -> string {
 
 read_stdin :: proc() -> (string, os.Error) {
 	out: [dynamic]u8
-	buf: [64 * 1024]u8
-	for {
-		n, err := os.read(os.stdin, buf[:])
-		append(&out, ..buf[:n])
-		if err == .EOF || err == .Broken_Pipe do break
-		if err != nil do return "", err
-		if n == 0 do break
-	}
-	return string(out[:]), nil
-}
+	buffer: [64 * 1024]u8
 
-cli_run :: proc(cmd: string, raw: []string) -> string {
-	cmd, raw := cmd, raw
-	if cmd == "pages" && len(raw) > 0 {
-		switch raw[0] {
-		case "new", "rename", "move", "delete":
-			cmd, raw = strings.concatenate({"pages ", raw[0]}), raw[1:]
+	for {
+		read_count, err := os.read(os.stdin, buffer[:])
+		append(&out, ..buffer[:read_count])
+
+		if err == .EOF || err == .Broken_Pipe {
+			break
+		}
+
+		if err != nil {
+			return "", err
+		}
+
+		if read_count == 0 {
+			break
 		}
 	}
 
-	a, err := cli_parse(raw, "force", "dashed", "solid", "ends")
-	if err != "" do return err
-	if _, ok := a.flags["gap"]; ok do return "spacing is automatic: drop -gap"
+	return string(out[:]), nil
+}
 
-	switch cmd {
+cli_run :: proc(command: string, raw: []string) -> string {
+	command := command
+	raw := raw
+	if command == "pages" && len(raw) > 0 {
+		switch raw[0] {
+		case "new", "rename", "move", "delete":
+			command = strings.concatenate({"pages ", raw[0]})
+			raw = raw[1:]
+		}
+	}
+
+	args, err := cli_parse(raw, "force", "dashed", "solid", "ends")
+	if err != "" {
+		return err
+	}
+
+	if _, ok := args.flags["gap"]; ok {
+		return "spacing is automatic: drop -gap"
+	}
+
+	switch command {
 	case "projects",
 	     "new-project",
 	     "ls",
@@ -166,13 +251,15 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "board",
 	     "open":
 	case:
-		return fmt.aprintf("unknown command %q (designobo help design and help present list them)", cmd)
+		return fmt.aprintf("unknown command %q (designobo help design and help present list them)", command)
 	}
 
-	if err = cli_open(); err != "" do return err
+	if err = cli_open(); err != "" {
+		return err
+	}
 	defer db.close()
 
-	switch cmd {
+	switch command {
 	case "new-project",
 	     "pages new",
 	     "pages rename",
@@ -202,77 +289,109 @@ cli_run :: proc(cmd: string, raw: []string) -> string {
 	     "fit",
 	     "new-findings":
 		db.begin()
-		err = cli_command(cmd, a)
+		err = cli_command(command, args)
 		if err != "" {
 			db.rollback()
 			return err
 		}
+
 		db.commit()
 		notify_post()
 		return ""
 	}
 
-	return cli_command(cmd, a)
+	return cli_command(command, args)
 }
 
-cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
-	switch cmd {
+cli_command :: proc(command: string, args: Cli_Args) -> string {
+	switch command {
 	case "projects":
 		return cli_projects()
 
 	case "new-project":
-		if err = cli_need(a, 1, "new-project"); err != "" do return err
-		return cli_new_project(cli_join(a.pos[:]))
+		if err := cli_need(args, 1, "new-project"); err != "" {
+			return err
+		}
+
+		return cli_new_project(cli_join(args.positional[:]))
 
 	case "ls":
-		if err = cli_need(a, 1, "ls"); err != "" do return err
-		id, ierr := cli_project(a, 0)
-		if ierr != "" do return ierr
-		return cli_ls(id)
+		if err := cli_need(args, 1, "ls"); err != "" {
+			return err
+		}
+
+		project_id, err := cli_project(args, 0)
+		if err != "" {
+			return err
+		}
+
+		return cli_ls(project_id)
 
 	case "pages":
-		if err = cli_need(a, 1, "pages"); err != "" do return err
-		id, ierr := cli_project(a, 0)
-		if ierr != "" do return ierr
-		return cli_pages(id)
+		if err := cli_need(args, 1, "pages"); err != "" {
+			return err
+		}
+
+		project_id, err := cli_project(args, 0)
+		if err != "" {
+			return err
+		}
+
+		return cli_pages(project_id)
 
 	case "pages new":
-		return cli_new_page(a)
+		return cli_new_page(args)
 
 	case "pages rename":
-		if err = cli_need(a, 2, "pages rename"); err != "" do return err
-		page, pid, perr := cli_page(a, 0)
-		if perr != "" do return perr
+		if err := cli_need(args, 2, "pages rename"); err != "" {
+			return err
+		}
 
-		name := strings.trim_space(cli_join(a.pos[1:]))
-		if name == "" do return "a page needs a name"
+		page, project_id, err := cli_page(args, 0)
+		if err != "" {
+			return err
+		}
+
+		name := strings.trim_space(cli_join(args.positional[1:]))
+		if name == "" {
+			return "a page needs a name"
+		}
+
 		db.rename_page(page.id, name)
-		db.project_touch(pid)
+		db.project_touch(project_id)
 		return ""
 
 	case "pages move":
-		return cli_move_page(a)
+		return cli_move_page(args)
 
 	case "pages delete":
-		return cli_delete_page(a)
+		return cli_delete_page(args)
 
 	case "move":
-		return cli_move(a)
+		return cli_move(args)
 
 	case "new-frame":
-		return cli_new_frame(a)
+		return cli_new_frame(args)
 
 	case "add-image":
-		return cli_add_image(a)
+		return cli_add_image(args)
 
 	case "add-font":
-		if err = cli_need(a, 1, "add-font"); err != "" do return err
+		if err := cli_need(args, 1, "add-font"); err != "" {
+			return err
+		}
 
-		for path in a.pos {
-			bytes, rerr := os.read_entire_file(path, context.allocator)
-			if rerr != nil do return fmt.aprintf("can't read %s: %v", path, rerr)
-			family, ierr := install_font(bytes)
-			if ierr != "" do return fmt.aprintf("%s %s", path, ierr)
+		for path in args.positional {
+			font_bytes, read_err := os.read_entire_file(path, context.allocator)
+			if read_err != nil {
+				return fmt.aprintf("can't read %s: %v", path, read_err)
+			}
+
+			family, install_err := install_font(font_bytes)
+			if install_err != "" {
+				return fmt.aprintf("%s %s", path, install_err)
+			}
+
 			fmt.printf("%s: font-family: '%s'\n", path, family)
 		}
 
@@ -280,54 +399,64 @@ cli_command :: proc(cmd: string, a: Cli_Args) -> (err: string) {
 		return ""
 
 	case "screenshot":
-		return cli_screenshot(a)
+		return cli_screenshot(args)
 
 	case "note":
-		return cli_note(a)
+		return cli_note(args)
 	case "title":
-		return cli_title(a)
+		return cli_title(args)
 	case "edit-note":
-		return cli_edit_note(a)
+		return cli_edit_note(args)
 	case "caption":
-		return cli_caption(a)
+		return cli_caption(args)
 	case "new-section":
-		return cli_new_section(a)
+		return cli_new_section(args)
 	case "section":
-		return cli_section(a)
+		return cli_section(args)
 	case "arrange":
-		return cli_arrange(a)
+		return cli_arrange(args)
 	case "arrow":
-		return cli_arrow(a)
+		return cli_arrow(args)
 	case "arrows":
-		return cli_arrows(a)
+		return cli_arrows(args)
 	case "edit-arrow":
-		return cli_edit_arrow(a)
+		return cli_edit_arrow(args)
 	case "delete-arrow":
-		return cli_delete_arrow(a)
+		return cli_delete_arrow(args)
 	case "new-view":
-		return cli_new_view(a)
+		return cli_new_view(args)
 	case "new-findings":
-		return cli_new_findings(a)
+		return cli_new_findings(args)
 	case "fit":
-		return cli_fit(a)
+		return cli_fit(args)
 	case "point":
-		return cli_point(a)
+		return cli_point(args)
 	case "board":
-		return cli_board(a)
+		return cli_board(args)
 	case "open":
-		return cli_open_app(a)
+		return cli_open_app(args)
 
 	case "delete":
-		return cli_delete(a)
+		return cli_delete(args)
 
 	case "tree", "html", "write", "styles", "text", "rename":
-		if err = cli_need(a, 1, cmd); err != "" do return err
-		id, ierr := cli_id(a, 0)
-		if ierr != "" do return ierr
-		p, f, perr := designs_of_frame(id)
-		if perr != "" do return perr
-		return cli_frame_cmd(cmd, p, f, a)
+		if err := cli_need(args, 1, command); err != "" {
+			return err
+		}
+
+		frame_id, id_err := cli_id(args, 0)
+		if id_err != "" {
+			return id_err
+		}
+
+		designs, frame, frame_err := designs_of_frame(frame_id)
+		if frame_err != "" {
+			return frame_err
+		}
+
+		return cli_frame_cmd(command, designs, frame, args)
 	}
+
 	return ""
 }
 
@@ -339,14 +468,24 @@ cli_open :: proc() -> string {
 			path,
 		)
 	}
-	if !db.open(busy_ms = 5000) do return "can't open the database"
+
+	if !db.open(busy_ms = 5000) {
+		return "can't open the database"
+	}
+
 	load_custom_fonts()
 	return ""
 }
 
 cli_projects :: proc() -> string {
-	for p in db.list_projects() {
-		fmt.printf("%d\t%s\t%d frames\tedited %s\n", p.id, p.name, p.frames, cli_ago(p.updated_at))
+	for project in db.list_projects() {
+		fmt.printf(
+			"%d\t%s\t%d frames\tedited %s\n",
+			project.id,
+			project.name,
+			project.frames,
+			cli_ago(project.updated_at),
+		)
 	}
 
 	return ""
@@ -359,79 +498,122 @@ cli_new_project :: proc(name: string) -> string {
 }
 
 cli_pages :: proc(project: i64) -> string {
-	if _, found := db.get_project(project); !found do return fmt.aprintf("no project %d (projects lists them)", project)
-
-	p := load_designs(project)
-	for pg in db.list_pages(project) {
-		n := 0
-		for f in p.frames do if f.page == pg.id do n += 1
-		fmt.printf("page %d %q %d frames\n", pg.id, pg.name, n)
+	if _, found := db.get_project(project); !found {
+		return fmt.aprintf("no project %d (projects lists them)", project)
 	}
+
+	designs := load_designs(project)
+	for page in db.list_pages(project) {
+		frame_count := 0
+		for frame in designs.frames {
+			if frame.page == page.id {
+				frame_count += 1
+			}
+		}
+
+		fmt.printf("page %d %q %d frames\n", page.id, page.name, frame_count)
+	}
+
 	return ""
 }
 
-cli_page :: proc(a: Cli_Args, i: int) -> (page: db.Page, project: i64, err: string) {
-	id: i64
-	if id, err = cli_id(a, i); err != "" do return
-
-	found: bool
-	if project, found = db.page_project(id); !found {
-		err = fmt.aprintf("no page %d (pages PROJECT lists them)", id)
-		return
+cli_page :: proc(args: Cli_Args, index: int) -> (db.Page, i64, string) {
+	id, err := cli_id(args, index)
+	if err != "" {
+		return {}, 0, err
 	}
 
-	for pg in db.list_pages(project) do if pg.id == id do page = pg
-	return
+	project, found := db.page_project(id)
+	if !found {
+		return {}, project, fmt.aprintf("no page %d (pages PROJECT lists them)", id)
+	}
+
+	page: db.Page
+	for listed in db.list_pages(project) {
+		if listed.id == id {
+			page = listed
+		}
+	}
+
+	return page, project, ""
 }
 
-cli_place :: proc(s: string, what: string) -> (int, string) {
-	n, ok := strconv.parse_int(s, 10)
-	if !ok || n < 1 do return 0, fmt.aprintf("%s%q is not a place among the pages: 1 is first", what, s)
-	return n - 1, ""
+cli_place :: proc(text: string, what: string) -> (int, string) {
+	place_number, ok := strconv.parse_int(text, 10)
+	if !ok || place_number < 1 {
+		return 0, fmt.aprintf("%s%q is not a place among the pages: 1 is first", what, text)
+	}
+
+	return place_number - 1, ""
 }
 
-cli_new_page :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "pages new"); err != "" do return err
+cli_new_page :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 2, "pages new"); err != "" {
+		return err
+	}
 
-	project, err := cli_project(a, 0)
-	if err != "" do return err
-	if _, found := db.get_project(project); !found do return fmt.aprintf("no project %d (projects lists them)", project)
+	project, err := cli_project(args, 0)
+	if err != "" {
+		return err
+	}
 
-	name := strings.trim_space(cli_join(a.pos[1:]))
-	if name == "" do return "a page needs a name"
+	if _, found := db.get_project(project); !found {
+		return fmt.aprintf("no project %d (projects lists them)", project)
+	}
 
-	at := -1
-	if s, ok := a.flags["at"]; ok {
-		if at, err = cli_place(s, "-at "); err != "" do return err
+	name := strings.trim_space(cli_join(args.positional[1:]))
+	if name == "" {
+		return "a page needs a name"
+	}
+
+	page_index := -1
+	if at_text, ok := args.flags["at"]; ok {
+		page_index, err = cli_place(at_text, "-at ")
+		if err != "" {
+			return err
+		}
 	}
 
 	page := db.create_page(project, name)
-	if at >= 0 do db.move_page(project, page, at)
+	if page_index >= 0 {
+		db.move_page(project, page, page_index)
+	}
 	db.project_touch(project)
 
 	fmt.printf("page %d %q\n", page, name)
 	return ""
 }
 
-cli_move_page :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "pages move"); err != "" do return err
+cli_move_page :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 2, "pages move"); err != "" {
+		return err
+	}
 
-	page, project, err := cli_page(a, 0)
-	if err != "" do return err
+	page, project, err := cli_page(args, 0)
+	if err != "" {
+		return err
+	}
 
-	to: int
-	if to, err = cli_place(a.pos[1], ""); err != "" do return err
+	new_index: int
+	new_index, err = cli_place(args.positional[1], "")
+	if err != "" {
+		return err
+	}
 
-	db.move_page(project, page.id, to)
+	db.move_page(project, page.id, new_index)
 	db.project_touch(project)
 	return cli_pages(project)
 }
 
-cli_delete_page :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "pages delete"); err != "" do return err
+cli_delete_page :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 1, "pages delete"); err != "" {
+		return err
+	}
 
-	page, project, err := cli_page(a, 0)
-	if err != "" do return err
+	page, project, err := cli_page(args, 0)
+	if err != "" {
+		return err
+	}
 
 	if len(db.list_pages(project)) <= 1 {
 		return fmt.aprintf(
@@ -441,21 +623,29 @@ cli_delete_page :: proc(a: Cli_Args) -> string {
 		)
 	}
 
-	gone := strings.builder_make()
-	n := 0
-	for f in load_designs(project).frames {
-		if f.page != page.id do continue
-		fmt.sbprintf(&gone, "%s%d %q", n > 0 ? ", " : "", f.id, f.name)
-		n += 1
+	frame_list := strings.builder_make()
+	frame_count := 0
+	for frame in load_designs(project).frames {
+		if frame.page != page.id {
+			continue
+		}
+
+		separator := ""
+		if frame_count > 0 {
+			separator = ", "
+		}
+
+		fmt.sbprintf(&frame_list, "%s%d %q", separator, frame.id, frame.name)
+		frame_count += 1
 	}
 
-	if n > 0 && a.flags["force"] == "" {
+	if frame_count > 0 && args.flags["force"] == "" {
 		return fmt.aprintf(
 			"page %d %q has %d frames: %s. pages delete %d -force deletes them with it, and frames on other pages that place them draw without them; move FRAME -page PAGE keeps one",
 			page.id,
 			page.name,
-			n,
-			strings.to_string(gone),
+			frame_count,
+			strings.to_string(frame_list),
 			page.id,
 		)
 	}
@@ -463,645 +653,1082 @@ cli_delete_page :: proc(a: Cli_Args) -> string {
 	db.delete_page(page.id)
 	db.project_touch(project)
 
-	if n == 0 do fmt.printf("deleted page %d %q, which had no frames\n", page.id, page.name)
-	else do fmt.printf("deleted page %d %q and its %d frames: %s\n", page.id, page.name, n, strings.to_string(gone))
+	if frame_count == 0 {
+		fmt.printf("deleted page %d %q, which had no frames\n", page.id, page.name)
+	} else {
+		fmt.printf(
+			"deleted page %d %q and its %d frames: %s\n",
+			page.id,
+			page.name,
+			frame_count,
+			strings.to_string(frame_list),
+		)
+	}
+
 	return ""
 }
 
 cli_ls :: proc(id: i64) -> string {
 	project, found := db.get_project(id)
-	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
-	name := project.name
+	if !found {
+		return fmt.aprintf("no project %d (projects lists them)", id)
+	}
 
-	p := load_designs(id)
+	name := project.name
+	designs := load_designs(id)
 
 	fmt.printf("project %d %q\n", id, name)
-	for pg in db.list_pages(id) {
-		fmt.printf("page %d %q\n", pg.id, pg.name)
-		for f in p.frames {
-			if f.page != pg.id || !read_design(p, f) do continue
+	for page in db.list_pages(id) {
+		fmt.printf("page %d %q\n", page.id, page.name)
+
+		for frame in designs.frames {
+			if frame.page != page.id || !read_design(designs, frame) {
+				continue
+			}
 
 			line := strings.builder_make()
-			if !is_design(f) {
+			if !is_design(frame) {
 				fmt.sbprintf(
 					&line,
 					"  %s %d %q %s at %s,%s",
-					f.kind,
-					f.id,
-					f.name,
-					frame_size_text(f.doc),
-					d.css_format_float(f.x),
-					d.css_format_float(f.y),
+					frame.kind,
+					frame.id,
+					frame.name,
+					frame_size_text(frame.doc),
+					design.css_format_float(frame.x),
+					design.css_format_float(frame.y),
 				)
-				if g := find_design(p, f.parent); g != nil {
-					how := " caption of %d"
+
+				if parent := find_design(designs, frame.parent); parent != nil {
+					relation := " caption of %d"
 					switch {
-					case is_section(g):
-						how = " in section %d"
-					case f.kind == "pointer":
-						how = " points into %d"
-					case f.kind == "disc":
-						how = " finding on %d"
-					case f.kind == "marker":
-						how = " marks %d"
+					case is_section(parent):
+						relation = " in section %d"
+					case frame.kind == "pointer":
+						relation = " points into %d"
+					case frame.kind == "disc":
+						relation = " finding on %d"
+					case frame.kind == "marker":
+						relation = " marks %d"
 					}
-					fmt.sbprintf(&line, how, g.id)
+
+					fmt.sbprintf(&line, relation, parent.id)
 				}
+
 				fmt.println(strings.to_string(line))
 				continue
 			}
+
 			fmt.sbprintf(
 				&line,
 				"  frame %d %q %s at %s,%s <%s/>",
-				f.id,
-				f.name,
-				frame_size_text(f.doc),
-				d.css_format_float(f.x),
-				d.css_format_float(f.y),
-				d.component_tag(f.name),
+				frame.id,
+				frame.name,
+				frame_size_text(frame.doc),
+				design.css_format_float(frame.x),
+				design.css_format_float(frame.y),
+				design.component_tag(frame.name),
 			)
-			if g := find_design(p, f.parent); g != nil do fmt.sbprintf(&line, " in section %d", g.id)
 
-			if is_image_frame(f) do strings.write_string(&line, " image")
+			if parent := find_design(designs, frame.parent); parent != nil {
+				fmt.sbprintf(&line, " in section %d", parent.id)
+			}
+
+			if is_image_frame(frame) {
+				strings.write_string(&line, " image")
+			}
 
 			fmt.println(strings.to_string(line))
 		}
-		for ar in db.list_arrows(pg.id) do fmt.printf("  %s\n", arrow_line(ar))
+
+		for arrow in db.list_arrows(page.id) {
+			fmt.printf("  %s\n", arrow_line(arrow))
+		}
 	}
+
 	return ""
 }
 
-frame_size_text :: proc(doc: d.Document) -> string {
-	s, err := d.tree_summary(doc, doc.root.id, 0, nil)
-	if err != "" do return ""
-	w, h := "fit", "fit"
-	if v, ok := s.w.?; ok do w = d.css_format_float(v)
-	if v, ok := s.h.?; ok do h = d.css_format_float(v)
-	if doc.hug_w do w = "fit"
-	if doc.hug_h do h = "fit"
-	return fmt.aprintf("%sx%s", w, h)
+frame_size_text :: proc(doc: design.Document) -> string {
+	summary, err := design.tree_summary(doc, doc.root.id, 0, nil)
+	if err != "" {
+		return ""
+	}
+
+	width := "fit"
+	height := "fit"
+	if w, ok := summary.w.?; ok {
+		width = design.css_format_float(w)
+	}
+	if h, ok := summary.h.?; ok {
+		height = design.css_format_float(h)
+	}
+
+	if doc.hug_w {
+		width = "fit"
+	}
+	if doc.hug_h {
+		height = "fit"
+	}
+
+	return fmt.aprintf("%sx%s", width, height)
 }
 
-cli_new_frame :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "new-frame"); err != "" do return err
-
-	page, err := cli_id(a, 0)
-	if err != "" do return err
-
-	name := strings.trim_space(cli_join(a.pos[1:]))
-	x, y: Maybe(f64)
-	if x, err = cli_num(a, "x"); err != "" do return err
-	if y, err = cli_num(a, "y"); err != "" do return err
-
-	styles := parse_styles(a.flags["styles"])
-
-	for k in ([]string{"w", "h"}) {
-		v, ok := a.flags[k]
-		if !ok do continue
-		if !strings.has_suffix(v, "px") do v = fmt.aprintf("%spx", v)
-		styles[k == "w" ? "width" : "height"] = v
-	}
-
-	p, f, ferr := cli_new_design(page, name, x, y)
-	if ferr != "" do return ferr
-
-	if len(styles) > 0 {
-		doc, res, serr := d.update_styles(f.doc, {f.doc.root.id}, styles)
-		if serr == "" do serr = d.rejected(res.warnings[:])
-		if serr != "" {
-			db.delete_frame(f.id)
-			return serr
-		}
-		f.doc = doc
-	}
-
-	if err = save_designs(p, {f}); err != "" {
-		db.delete_frame(f.id)
+cli_new_frame :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 2, "new-frame"); err != "" {
 		return err
 	}
-	if err = cli_place_new(page, f, a); err != "" do return err
+
+	page, err := cli_id(args, 0)
+	if err != "" {
+		return err
+	}
+
+	name := strings.trim_space(cli_join(args.positional[1:]))
+
+	x, y: Maybe(f64)
+	if x, err = cli_num(args, "x"); err != "" {
+		return err
+	}
+	if y, err = cli_num(args, "y"); err != "" {
+		return err
+	}
+
+	styles := parse_styles(args.flags["styles"])
+
+	for size_flag in ([]string{"w", "h"}) {
+		value, ok := args.flags[size_flag]
+		if !ok {
+			continue
+		}
+
+		if !strings.has_suffix(value, "px") {
+			value = fmt.aprintf("%spx", value)
+		}
+
+		property := "height"
+		if size_flag == "w" {
+			property = "width"
+		}
+		styles[property] = value
+	}
+
+	designs, frame, new_err := cli_new_design(page, name, x, y)
+	if new_err != "" {
+		return new_err
+	}
+
+	if len(styles) > 0 {
+		styled_doc, result, style_err := design.update_styles(frame.doc, {frame.doc.root.id}, styles)
+		if style_err == "" {
+			style_err = design.rejected(result.warnings[:])
+		}
+
+		if style_err != "" {
+			db.delete_frame(frame.id)
+			return style_err
+		}
+
+		frame.doc = styled_doc
+	}
+
+	if err = save_designs(designs, {frame}); err != "" {
+		db.delete_frame(frame.id)
+		return err
+	}
+
+	if err = cli_place_new(page, frame, args); err != "" {
+		return err
+	}
 
 	fmt.printf(
 		"frame %d %q, root %s, at %s,%s\n",
-		f.id,
-		f.name,
-		f.doc.root.id,
-		d.css_format_float(f.x),
-		d.css_format_float(f.y),
+		frame.id,
+		frame.name,
+		frame.doc.root.id,
+		design.css_format_float(frame.x),
+		design.css_format_float(frame.y),
 	)
 	return ""
 }
 
-cli_add_image :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 2, "add-image"); err != "" do return err
-
-	page, err := cli_id(a, 0)
-	if err != "" do return err
-
-	path := cli_join(a.pos[1:])
-	bytes, rerr := os.read_entire_file(path, context.allocator)
-	if rerr != nil do return fmt.aprintf("can't read %s: %v", path, rerr)
-
-	url, w, h, ok := store_image(bytes)
-	if !ok do return fmt.aprintf("%s isn't an image", path)
-	url = strings.clone(url)
-
-	x, y, width: Maybe(f64)
-	if x, err = cli_num(a, "x"); err != "" do return err
-	if y, err = cli_num(a, "y"); err != "" do return err
-	if width, err = cli_num(a, "w"); err != "" do return err
-
-	if v, wok := width.?; wok && v > 0 {
-		h = max(1, math.round(h * v / w))
-		w = v
-	}
-
-	name := a.flags["name"]
-	if name == "" do name = image_name(path)
-
-	p, f, ferr := cli_new_design(page, name, x, y)
-	if ferr != "" do return ferr
-
-	doc, _, serr := d.update_styles(f.doc, {f.doc.root.id}, image_frame_styles(url, w, h))
-	if serr != "" {
-		db.delete_frame(f.id)
-		return serr
-	}
-
-	f.doc = doc
-
-	if err = save_designs(p, {f}); err != "" {
-		db.delete_frame(f.id)
+cli_add_image :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 2, "add-image"); err != "" {
 		return err
 	}
-	if err = cli_place_new(page, f, a); err != "" do return err
+
+	page, err := cli_id(args, 0)
+	if err != "" {
+		return err
+	}
+
+	path := cli_join(args.positional[1:])
+	image_bytes, read_err := os.read_entire_file(path, context.allocator)
+	if read_err != nil {
+		return fmt.aprintf("can't read %s: %v", path, read_err)
+	}
+
+	url, image_w, image_h, ok := store_image(image_bytes)
+	if !ok {
+		return fmt.aprintf("%s isn't an image", path)
+	}
+
+	url = strings.clone(url)
+
+	x, y, wanted_width: Maybe(f64)
+	if x, err = cli_num(args, "x"); err != "" {
+		return err
+	}
+	if y, err = cli_num(args, "y"); err != "" {
+		return err
+	}
+	if wanted_width, err = cli_num(args, "w"); err != "" {
+		return err
+	}
+
+	wanted := wanted_width.? or_else 0
+	if wanted > 0 {
+		image_h = max(1, math.round(image_h * wanted / image_w))
+		image_w = wanted
+	}
+
+	name := args.flags["name"]
+	if name == "" {
+		name = image_name(path)
+	}
+
+	designs, frame, new_err := cli_new_design(page, name, x, y)
+	if new_err != "" {
+		return new_err
+	}
+
+	styles := image_frame_styles(url, image_w, image_h)
+	styled_doc, _, style_err := design.update_styles(frame.doc, {frame.doc.root.id}, styles)
+	if style_err != "" {
+		db.delete_frame(frame.id)
+		return style_err
+	}
+
+	frame.doc = styled_doc
+
+	if err = save_designs(designs, {frame}); err != "" {
+		db.delete_frame(frame.id)
+		return err
+	}
+
+	if err = cli_place_new(page, frame, args); err != "" {
+		return err
+	}
 
 	fmt.printf(
 		"frame %d %q %sx%s at %s,%s\n",
-		f.id,
-		f.name,
-		d.css_format_float(w),
-		d.css_format_float(h),
-		d.css_format_float(f.x),
-		d.css_format_float(f.y),
+		frame.id,
+		frame.name,
+		design.css_format_float(image_w),
+		design.css_format_float(image_h),
+		design.css_format_float(frame.x),
+		design.css_format_float(frame.y),
 	)
 	return ""
 }
 
 // parse_styles reads CSS declarations, as a style attribute has them.
-parse_styles :: proc(s: string) -> d.Styles {
-	styles := make(d.Styles)
-	for decl in d.parse_style_attr(s) do styles[decl.prop] = decl.value
+parse_styles :: proc(text: string) -> design.Styles {
+	styles := make(design.Styles)
+	for declaration in design.parse_style_attr(text) {
+		styles[declaration.prop] = declaration.value
+	}
+
 	return styles
 }
 
 // cli_new_design adds an empty frame to a page, right of what's there.
 cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, ^Design, string) {
-	pid, found := db.page_project(page)
-	if !found do return nil, nil, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	project_id, found := db.page_project(page)
+	if !found {
+		return nil, nil, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	}
 
-	p := load_designs(pid)
-	at := page_spot(p, page, 0, x, y)
-	f, err := new_design(p, page, name, at.x, at.y)
-	return p, f, err
+	designs := load_designs(project_id)
+	spot := page_spot(designs, page, 0, x, y)
+	frame, err := new_design(designs, page, name, spot.x, spot.y)
+	return designs, frame, err
 }
 
-page_spot :: proc(p: ^Designs, page, skip: i64, x, y: Maybe(f64)) -> [2]f64 {
+page_spot :: proc(designs: ^Designs, page, skip: i64, x, y: Maybe(f64)) -> [2]f64 {
 	right, top: Maybe(f64)
 
-	for f in p.frames {
-		if f.page != page || f.id == skip || f.kind == "title" || !read_design(p, f) do continue
-		right = max(right.? or_else f.x, f.x + d.frame_size(f.doc).w + 80)
-		top = min(top.? or_else f.y, f.y)
-	}
-
-	if v, ok := x.?; ok do right = v
-	if v, ok := y.?; ok do top = v
-	return {right.? or_else 0, top.? or_else 0}
-}
-
-cli_delete :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "delete"); err != "" do return err
-	frames := make([dynamic]i64)
-	layers := make(map[i64][dynamic]string)
-	order := make([dynamic]i64)
-	for part in strings.split(cli_join(a.pos[:]), ",") {
-		id := strings.trim_space(part)
-		if id == "" do continue
-		head, dash, _ := strings.partition(id, "-")
-		n, ok := strconv.parse_i64_of_base(head, 10)
-		if !ok do return fmt.aprintf("%q is not an id: give a frame, note, view or section (412), or a layer (412-5)", id)
-		if dash == "" {
-			append(&frames, n)
+	for frame in designs.frames {
+		is_skipped := frame.page != page || frame.id == skip || frame.kind == "title"
+		if is_skipped || !read_design(designs, frame) {
 			continue
 		}
-		if n not_in layers {
-			layers[n] = make([dynamic]string)
-			append(&order, n)
+
+		frame_right := frame.x + design.frame_size(frame.doc).w + NEW_FRAME_GAP
+		current_right := right.? or_else frame.x
+		current_top := top.? or_else frame.y
+		right = max(current_right, frame_right)
+		top = min(current_top, frame.y)
+	}
+
+	right_edge := right.? or_else 0
+	top_edge := top.? or_else 0
+	spot_x := x.? or_else right_edge
+	spot_y := y.? or_else top_edge
+
+	return {spot_x, spot_y}
+}
+
+cli_delete :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 1, "delete"); err != "" {
+		return err
+	}
+
+	frame_ids := make([dynamic]i64)
+	layers_by_frame := make(map[i64][dynamic]string)
+	layer_frame_order := make([dynamic]i64)
+
+	for part in strings.split(cli_join(args.positional[:]), ",") {
+		id := strings.trim_space(part)
+		if id == "" {
+			continue
 		}
-		append(&layers[n], id)
+
+		head, dash, _ := strings.partition(id, "-")
+		frame_id, ok := strconv.parse_i64_of_base(head, 10)
+		if !ok {
+			return fmt.aprintf("%q is not an id: give a frame, note, view or section (412), or a layer (412-5)", id)
+		}
+
+		if dash == "" {
+			append(&frame_ids, frame_id)
+			continue
+		}
+
+		if frame_id not_in layers_by_frame {
+			layers_by_frame[frame_id] = make([dynamic]string)
+			append(&layer_frame_order, frame_id)
+		}
+
+		append(&layers_by_frame[frame_id], id)
 	}
-	for frame in order {
-		if slice.contains(frames[:], frame) do continue
-		p, f, err := designs_of_frame(frame)
-		if err != "" do return err
-		la := a
-		la.pos = make([dynamic]string)
-		append(&la.pos, fmt.aprintf("%d", frame), strings.join(layers[frame][:], ","))
-		if err = cli_frame_cmd("delete", p, f, la); err != "" do return err
+
+	for frame_id in layer_frame_order {
+		if slice.contains(frame_ids[:], frame_id) {
+			continue
+		}
+
+		designs, frame, err := designs_of_frame(frame_id)
+		if err != "" {
+			return err
+		}
+
+		layer_args := args
+		layer_args.positional = make([dynamic]string)
+		frame_text := fmt.aprintf("%d", frame_id)
+		layer_list := strings.join(layers_by_frame[frame_id][:], ",")
+		append(&layer_args.positional, frame_text, layer_list)
+
+		if err = cli_frame_cmd("delete", designs, frame, layer_args); err != "" {
+			return err
+		}
 	}
-	for id in frames do if _, _, found := db.frame_place(id); !found do return fmt.aprintf("no frame %d", id)
-	pages := make([dynamic]i64)
-	for id in frames {
-		_, page, found := db.frame_place(id)
-		if !found do continue
-		if err := cli_delete_frame(id); err != "" do return err
-		if !slice.contains(pages[:], page) do append(&pages, page)
+
+	for id in frame_ids {
+		if _, _, found := db.frame_place(id); !found {
+			return fmt.aprintf("no frame %d", id)
+		}
 	}
-	for page in pages do if err := repin_title(page); err != "" do return err
+
+	touched_pages := make([dynamic]i64)
+	for id in frame_ids {
+		_, page := db.frame_place(id) or_continue
+
+		if err := cli_delete_frame(id); err != "" {
+			return err
+		}
+
+		if !slice.contains(touched_pages[:], page) {
+			append(&touched_pages, page)
+		}
+	}
+
+	for page in touched_pages {
+		if err := repin_title(page); err != "" {
+			return err
+		}
+	}
+
 	return ""
 }
 
 cli_delete_frame :: proc(id: i64) -> string {
-	pid, _, found := db.frame_place(id)
-	if !found do return fmt.aprintf("no frame %d", id)
+	project_id, _, found := db.frame_place(id)
+	if !found {
+		return fmt.aprintf("no frame %d", id)
+	}
 
-	p := load_designs(pid)
-	gone := make([dynamic]i64)
-	changed := make([dynamic]^Design)
-	append(&gone, id)
-	whole := find_design(p, id)
-	for f in p.frames {
-		if f.parent != id do continue
-		if is_note(f) && !(whole != nil && is_section(whole)) {
-			append(&gone, f.id)
+	designs := load_designs(project_id)
+	deleted_ids := make([dynamic]i64)
+	reparented := make([dynamic]^Design)
+	append(&deleted_ids, id)
+
+	deleted_frame := find_design(designs, id)
+	for frame in designs.frames {
+		if frame.parent != id {
+			continue
+		}
+
+		deleting_section := deleted_frame != nil && is_section(deleted_frame)
+		if is_note(frame) && !deleting_section {
+			append(&deleted_ids, frame.id)
 		} else {
-			f.parent = 0
-			append(&changed, f)
+			frame.parent = 0
+			append(&reparented, frame)
 		}
 	}
-	for g in gone do db.delete_frame_arrows(g)
-	section: i64
-	if f := find_design(p, id); f != nil && f.parent != 0 {
-		if s := find_design(p, f.parent); s != nil && is_section(s) do section = s.id
-	}
-	name := ""
-	if f := find_design(p, id); f != nil do name = f.name
-	if err := save_designs(p, changed[:], gone[:]); err != "" do return err
-	fmt.printf("deleted %s %d %q", whole != nil ? kind_word(whole) : "frame", id, name)
-	if len(gone) > 1 do fmt.printf(" and %d notes on it", len(gone) - 1)
-	fmt.println()
-	if section == 0 do return ""
 
-	_, page, _ := db.frame_place(section)
-	b, berr := board_open(page)
-	if berr != "" do return berr
-	if err := fit_section(&b, find_design(b.p, section)); err != "" do return err
-	return board_save(&b)
+	for deleted_id in deleted_ids {
+		db.delete_frame_arrows(deleted_id)
+	}
+
+	section_id: i64
+	if deleted_frame != nil && deleted_frame.parent != 0 {
+		parent := find_design(designs, deleted_frame.parent)
+		if parent != nil && is_section(parent) {
+			section_id = parent.id
+		}
+	}
+
+	name := ""
+	if deleted_frame != nil {
+		name = deleted_frame.name
+	}
+
+	if err := save_designs(designs, reparented[:], deleted_ids[:]); err != "" {
+		return err
+	}
+
+	kind := "frame"
+	if deleted_frame != nil {
+		kind = kind_word(deleted_frame)
+	}
+
+	fmt.printf("deleted %s %d %q", kind, id, name)
+	if len(deleted_ids) > 1 {
+		fmt.printf(" and %d notes on it", len(deleted_ids) - 1)
+	}
+	fmt.println()
+
+	if section_id == 0 {
+		return ""
+	}
+
+	_, page, _ := db.frame_place(section_id)
+	board, board_err := board_open(page)
+	if board_err != "" {
+		return board_err
+	}
+
+	section_frame := find_design(board.designs, section_id)
+	if err := fit_section(&board, section_frame); err != "" {
+		return err
+	}
+
+	return board_save(&board)
 }
 
-cli_move :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "move"); err != "" do return err
-
-	id, err := cli_id(a, 0)
-	if err != "" do return err
-
-	p, f, ferr := designs_of_frame(id)
-	if ferr != "" do return ferr
-	if f.kind == "title" do return "the title stays above everything on its page by itself; title PAGE TEXT changes its words"
-	if len(a.pos) > 1 do return fmt.aprintf("move %d takes one id; -page PAGE moves it to another page", id)
-
-	page := f.page
-	pg: db.Page
-	project := p.project
-	if v, ok := a.flags["page"]; ok {
-		n, okn := strconv.parse_i64_of_base(v, 10)
-		if !okn do return fmt.aprintf("-page %q is not a page id", v)
-		page = n
+cli_move :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 1, "move"); err != "" {
+		return err
 	}
+
+	id, err := cli_id(args, 0)
+	if err != "" {
+		return err
+	}
+
+	designs, frame, frame_err := designs_of_frame(id)
+	if frame_err != "" {
+		return frame_err
+	}
+
+	if frame.kind == "title" {
+		return "the title stays above everything on its page by itself; title PAGE TEXT changes its words"
+	}
+
+	if len(args.positional) > 1 {
+		return fmt.aprintf("move %d takes one id; -page PAGE moves it to another page", id)
+	}
+
+	page := frame.page
+	page_info: db.Page
+	project := designs.project
+	if page_text, ok := args.flags["page"]; ok {
+		parsed_page, parsed_ok := strconv.parse_i64_of_base(page_text, 10)
+		if !parsed_ok {
+			return fmt.aprintf("-page %q is not a page id", page_text)
+		}
+
+		page = parsed_page
+	}
+
 	found: bool
-	if project, found = db.page_project(page); !found do return fmt.aprintf("no page %d (pages PROJECT lists them)", page)
-	for g in db.list_pages(project) do if g.id == page do pg = g
+	project, found = db.page_project(page)
+	if !found {
+		return fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	}
+
+	for listed in db.list_pages(project) {
+		if listed.id == page {
+			page_info = listed
+		}
+	}
 
 	x, y: Maybe(f64)
-	if x, err = cli_num(a, "x"); err != "" do return err
-	if y, err = cli_num(a, "y"); err != "" do return err
+	if x, err = cli_num(args, "x"); err != "" {
+		return err
+	}
+	if y, err = cli_num(args, "y"); err != "" {
+		return err
+	}
 
-	if p.project != project {
+	if designs.project != project {
 		return fmt.aprintf(
 			"page %d is in project %d and frame %d in project %d: move takes a frame to another page of its project",
 			page,
 			project,
 			id,
-			p.project,
+			designs.project,
 		)
 	}
 
-	pl, perr := cli_placement(a)
-	if perr != "" do return perr
-	if f.page == page && (pl.side != "" || pl.section != 0) {
-		if err = cli_place_new(page, f, a); err != "" do return err
-		if err = repin_title(page); err != "" do return err
-		fmt.printf("%s %d %q at %s,%s\n", kind_word(f), f.id, f.name, d.css_format_float(f.x), d.css_format_float(f.y))
+	placement, placement_err := cli_placement(args)
+	if placement_err != "" {
+		return placement_err
+	}
+
+	same_page := frame.page == page
+	has_placement := placement.side != "" || placement.section != 0
+	if same_page && has_placement {
+		if err = cli_place_new(page, frame, args); err != "" {
+			return err
+		}
+
+		if err = repin_title(page); err != "" {
+			return err
+		}
+
+		fmt.printf(
+			"%s %d %q at %s,%s\n",
+			kind_word(frame),
+			frame.id,
+			frame.name,
+			design.css_format_float(frame.x),
+			design.css_format_float(frame.y),
+		)
 		return ""
 	}
 
-	_, xok := x.?
-	_, yok := y.?
-	if f.page == page && !xok && !yok do return fmt.aprintf("move %d where? -right-of, -left-of, -below or -above ID, -in SECTION, -x and -y, or -page PAGE", id)
+	_, has_x := x.?
+	_, has_y := y.?
+	if same_page && !has_x && !has_y {
+		return fmt.aprintf(
+			"move %d where? -right-of, -left-of, -below or -above ID, -in SECTION, -x and -y, or -page PAGE",
+			id,
+		)
+	}
 
-	if f.page == page {
-		x, y = x.? or_else f.x, y.? or_else f.y
+	if same_page {
+		x = x.? or_else frame.x
+		y = y.? or_else frame.y
 	} else {
-		f.position = 0
-		for g in p.frames do if g.page == page do f.position = max(f.position, g.position + 1)
+		frame.position = 0
+		for other in designs.frames {
+			if other.page == page {
+				frame.position = max(frame.position, other.position + 1)
+			}
+		}
 	}
 
-	at := page_spot(p, page, f.id, x, y)
-	dx, dy := at.x - f.x, at.y - f.y
+	spot := page_spot(designs, page, frame.id, x, y)
+	dx := spot.x - frame.x
+	dy := spot.y - frame.y
+
 	moved := make([dynamic]^Design)
-	append(&moved, f)
+	append(&moved, frame)
 	for i := 0; i < len(moved); i += 1 {
-		for g in p.frames do if g.parent == moved[i].id && !slice.contains(moved[:], g) do append(&moved, g)
-	}
-	from := f.page
-	for g in moved {
-		if g != f {
-			g.x, g.y = g.x + dx, g.y + dy
-		}
-		g.page = page
-		if from != page do db.move_frame_arrows(g.id, page)
-	}
-	if from != page {
-		if s := find_design(p, f.parent); s != nil && s.page != page do f.parent = 0
-	}
-	f.x, f.y = at.x, at.y
-	if err = save_designs(p, moved[:]); err != "" do return err
-	if from == page && f.parent != 0 {
-		b, berr := board_open(page)
-		if berr != "" do return berr
-		if s := section_of(&b, find_design(b.p, f.id)); s != nil {
-			if err = fit_section(&b, s); err != "" do return err
-			if err = board_save(&b); err != "" do return err
+		parent_id := moved[i].id
+		for other in designs.frames {
+			if other.parent == parent_id && !slice.contains(moved[:], other) {
+				append(&moved, other)
+			}
 		}
 	}
-	if err = repin_title(page); err != "" do return err
-	if from != page do if err = repin_title(from); err != "" do return err
+
+	from_page := frame.page
+	for moved_frame in moved {
+		if moved_frame != frame {
+			moved_frame.x = moved_frame.x + dx
+			moved_frame.y = moved_frame.y + dy
+		}
+
+		moved_frame.page = page
+		if from_page != page {
+			db.move_frame_arrows(moved_frame.id, page)
+		}
+	}
+
+	if from_page != page {
+		parent := find_design(designs, frame.parent)
+		if parent != nil && parent.page != page {
+			frame.parent = 0
+		}
+	}
+
+	frame.x = spot.x
+	frame.y = spot.y
+	if err = save_designs(designs, moved[:]); err != "" {
+		return err
+	}
+
+	if from_page == page && frame.parent != 0 {
+		board, board_err := board_open(page)
+		if board_err != "" {
+			return board_err
+		}
+
+		moved_on_board := find_design(board.designs, frame.id)
+		if section_frame := section_of(&board, moved_on_board); section_frame != nil {
+			if err = fit_section(&board, section_frame); err != "" {
+				return err
+			}
+
+			if err = board_save(&board); err != "" {
+				return err
+			}
+		}
+	}
+
+	if err = repin_title(page); err != "" {
+		return err
+	}
+
+	if from_page != page {
+		if err = repin_title(from_page); err != "" {
+			return err
+		}
+	}
 
 	fmt.printf(
 		"%s %d %q on page %d %q at %s,%s\n",
-		kind_word(f),
-		f.id,
-		f.name,
+		kind_word(frame),
+		frame.id,
+		frame.name,
 		page,
-		pg.name,
-		d.css_format_float(f.x),
-		d.css_format_float(f.y),
+		page_info.name,
+		design.css_format_float(frame.x),
+		design.css_format_float(frame.y),
 	)
 	return ""
 }
 
 Frame_Edit :: struct {
-	cmd:  string,
-	a:    Cli_Args,
-	p:    ^Designs,
-	f:    ^Design,
-	src:  string,
-	ids:  []string,
-	node: string,
-	name: string,
+	command: string,
+	args:    Cli_Args,
+	designs: ^Designs,
+	frame:   ^Design,
+	source:  string,
+	ids:     []string,
+	node:    string,
+	name:    string,
 }
 
-cli_frame_cmd :: proc(cmd: string, p: ^Designs, f: ^Design, a: Cli_Args) -> string {
-	e := Frame_Edit {
-		cmd = cmd,
-		a   = a,
-		p   = p,
-		f   = f,
+cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: Cli_Args) -> string {
+	edit := Frame_Edit {
+		command = command,
+		args    = args,
+		designs = designs,
+		frame   = frame,
 	}
 
-	switch cmd {
+	switch command {
 	case "tree":
-		node := a.flags["node"]
-		if node == "" do node = f.doc.root.id
-
-		depth := 3
-		if s := a.flags["depth"]; s != "" {
-			n, ok := strconv.parse_int(s, 10)
-			if !ok do return fmt.aprintf("-depth %q is not a number", s)
-			depth = n
+		node_id := args.flags["node"]
+		if node_id == "" {
+			node_id = frame.doc.root.id
 		}
 
-		s, err := d.tree_summary(f.doc, node, depth, &p.lib)
-		if err != "" do return err
+		depth := 3
+		if depth_text := args.flags["depth"]; depth_text != "" {
+			parsed_depth, ok := strconv.parse_int(depth_text, 10)
+			if !ok {
+				return fmt.aprintf("-depth %q is not a number", depth_text)
+			}
 
-		fmt.print(d.summary_string(s))
+			depth = parsed_depth
+		}
+
+		summary, err := design.tree_summary(frame.doc, node_id, depth, &designs.library)
+		if err != "" {
+			return err
+		}
+
+		fmt.print(design.summary_string(summary))
 		return ""
 
 	case "html":
-		node := a.flags["node"]
-		if node == "" do node = f.doc.root.id
-		out, err := d.write_html(f.doc, node, &p.lib, false)
-		if err != "" do return err
+		node_id := args.flags["node"]
+		if node_id == "" {
+			node_id = frame.doc.root.id
+		}
+
+		out, err := design.write_html(frame.doc, node_id, &designs.library, false)
+		if err != "" {
+			return err
+		}
 
 		fmt.println(out)
 		return ""
 
 	case "write":
-		e.src = cli_join(a.pos[1:])
+		edit.source = cli_join(args.positional[1:])
 
-		if e.src == "" || e.src == "-" {
-			src, rerr := read_stdin()
-			if rerr != nil do return fmt.aprint(rerr)
-			e.src = src
+		if edit.source == "" || edit.source == "-" {
+			stdin_text, read_err := read_stdin()
+			if read_err != nil {
+				return fmt.aprint(read_err)
+			}
+
+			edit.source = stdin_text
 		}
 
-		if strings.trim_space(e.src) == "" do return "no HTML to write"
-		if err := cli_edit(&e); err != "" do return err
+		if strings.trim_space(edit.source) == "" {
+			return "no HTML to write"
+		}
 
-		fmt.println("wrote", strings.join(e.ids, " "))
+		if err := cli_edit(&edit); err != "" {
+			return err
+		}
+
+		fmt.println("wrote", strings.join(edit.ids, " "))
 		return ""
 
 	case "styles":
-		if err := cli_need(a, 3, "styles"); err != "" do return err
-		if len(parse_styles(cli_join(a.pos[2:]))) == 0 do return "styles are CSS declarations, such as 'padding: 24px; background: #fff'"
+		if err := cli_need(args, 3, "styles"); err != "" {
+			return err
+		}
 
-		e.ids = root_ids(f, strings.split(a.pos[1], ","))
-		return cli_edit(&e)
+		styles := parse_styles(cli_join(args.positional[2:]))
+		if len(styles) == 0 {
+			return "styles are CSS declarations, such as 'padding: 24px; background: #fff'"
+		}
+
+		edit.ids = root_ids(frame, strings.split(args.positional[1], ","))
+		return cli_edit(&edit)
 
 	case "text":
-		if err := cli_need(a, 3, "text"); err != "" do return err
-		return cli_edit(&e)
+		if err := cli_need(args, 3, "text"); err != "" {
+			return err
+		}
+
+		return cli_edit(&edit)
 
 	case "rename":
-		if err := cli_need(a, 3, "rename"); err != "" do return err
-		e.node, e.name = root_ids(f, a.pos[1:2])[0], cli_join(a.pos[2:])
-		if e.node == f.doc.root.id do f.name = strings.trim_space(e.name)
-		return cli_edit(&e)
+		if err := cli_need(args, 3, "rename"); err != "" {
+			return err
+		}
+
+		renamed_ids := root_ids(frame, args.positional[1:2])
+		edit.node = renamed_ids[0]
+		edit.name = cli_join(args.positional[2:])
+		if edit.node == frame.doc.root.id {
+			frame.name = strings.trim_space(edit.name)
+		}
+
+		return cli_edit(&edit)
 
 	case "delete":
-		if err := cli_need(a, 2, "delete"); err != "" do return err
-		return cli_edit(&e)
+		if err := cli_need(args, 2, "delete"); err != "" {
+			return err
+		}
+
+		return cli_edit(&edit)
 	}
 
 	return ""
 }
 
-// cli_edit applies e to the frame's document and saves it.
-cli_edit :: proc(e: ^Frame_Edit) -> string {
-	doc, err := apply_edit(e.f.doc, e)
-	if err != "" do return err
-	e.f.doc, e.f.edited = doc, true
-	return save_designs(e.p, {e.f})
+// cli_edit applies edit to the frame's document and saves it.
+cli_edit :: proc(edit: ^Frame_Edit) -> string {
+	doc, err := apply_edit(edit.frame.doc, edit)
+	if err != "" {
+		return err
+	}
+
+	edit.frame.doc = doc
+	edit.frame.edited = true
+	return save_designs(edit.designs, {edit.frame})
 }
 
-apply_edit :: proc(doc: d.Document, e: ^Frame_Edit) -> (d.Document, string) {
-	a := e.a
+apply_edit :: proc(doc: design.Document, edit: ^Frame_Edit) -> (design.Document, string) {
+	args := edit.args
 
-	switch e.cmd {
+	switch edit.command {
 	case "write":
-		res: d.Write_Result
-		out: d.Document
+		result: design.Write_Result
+		out: design.Document
 		err: string
 
-		if id := a.flags["replace"]; id != "" {
-			out, res, err = d.replace_html(doc, id, e.src, &e.p.lib)
+		if replace_id := args.flags["replace"]; replace_id != "" {
+			out, result, err = design.replace_html(doc, replace_id, edit.source, &edit.designs.library)
 		} else {
-			out, res, err = d.insert_html(doc, write_target(doc, a), e.src, &e.p.lib)
+			target := write_target(doc, args)
+			out, result, err = design.insert_html(doc, target, edit.source, &edit.designs.library)
 		}
 
-		e.ids = res.ids
-		if err == "" do err = d.rejected(res.warnings[:])
+		edit.ids = result.ids
+		if err == "" {
+			err = design.rejected(result.warnings[:])
+		}
+
 		return out, err
+
 	case "styles":
-		styles := parse_styles(cli_join(a.pos[2:]))
-		out, res, err := d.update_styles(doc, e.ids, styles)
-		if err == "" do err = d.rejected(res.warnings[:])
+		styles := parse_styles(cli_join(args.positional[2:]))
+		out, result, err := design.update_styles(doc, edit.ids, styles)
+		if err == "" {
+			err = design.rejected(result.warnings[:])
+		}
+
 		return out, err
+
 	case "text":
-		out, ws, err := d.set_text(doc, a.pos[1], cli_join(a.pos[2:]))
-		if err == "" do err = d.rejected(ws[:])
+		out, warnings, err := design.set_text(doc, args.positional[1], cli_join(args.positional[2:]))
+		if err == "" {
+			err = design.rejected(warnings[:])
+		}
+
 		return out, err
+
 	case "rename":
-		return d.rename(doc, e.node, e.name)
+		return design.rename(doc, edit.node, edit.name)
+
 	case "delete":
-		out, _, err := d.delete_nodes(doc, strings.split(a.pos[1], ","))
+		out, _, err := design.delete_nodes(doc, strings.split(args.positional[1], ","))
 		return out, err
 	}
+
 	return doc, ""
 }
 
 // root_ids lets "frame" stand for the frame's root layer.
-root_ids :: proc(f: ^Design, ids: []string) -> []string {
+root_ids :: proc(frame: ^Design, ids: []string) -> []string {
 	out := make([]string, len(ids))
 	for id, i in ids {
-		id := strings.trim_space(id)
-		if id == "frame" || id == "root" do id = f.doc.root.id
-		out[i] = id
+		trimmed := strings.trim_space(id)
+		if trimmed == "frame" || trimmed == "root" {
+			trimmed = frame.doc.root.id
+		}
+
+		out[i] = trimmed
 	}
+
 	return out
 }
 
-write_target :: proc(doc: d.Document, a: Cli_Args) -> d.Target {
-	if id := a.flags["before"]; id != "" do return d.Before_Node{id}
-	if id := a.flags["after"]; id != "" do return d.After_Node{id}
+write_target :: proc(doc: design.Document, args: Cli_Args) -> design.Target {
+	if before_id := args.flags["before"]; before_id != "" {
+		return design.Before_Node{before_id}
+	}
 
-	into := d.Into {
+	if after_id := args.flags["after"]; after_id != "" {
+		return design.After_Node{after_id}
+	}
+
+	into := design.Into {
 		parent_id = doc.root.id,
 	}
-	if id := a.flags["into"]; id != "" && id != "frame" && id != "root" do into.parent_id = id
 
-	if s := a.flags["index"]; s != "" {
-		if n, ok := strconv.parse_int(s, 10); ok do into.index = n
+	into_id := args.flags["into"]
+	if into_id != "" && into_id != "frame" && into_id != "root" {
+		into.parent_id = into_id
+	}
+
+	if index_text := args.flags["index"]; index_text != "" {
+		if index, ok := strconv.parse_int(index_text, 10); ok {
+			into.index = index
+		}
 	}
 
 	return into
 }
 
-cli_ago :: proc(t: i64) -> string {
-	secs := db.now_unix() - t
+cli_ago :: proc(unix_time: i64) -> string {
+	seconds := db.now_unix() - unix_time
 	switch {
-	case secs < 60:
+	case seconds < SECONDS_PER_MINUTE:
 		return "just now"
-	case secs < 3600:
-		return fmt.aprintf("%dm ago", secs / 60)
-	case secs < 86400:
-		return fmt.aprintf("%dh ago", secs / 3600)
+	case seconds < SECONDS_PER_HOUR:
+		return fmt.aprintf("%dm ago", seconds / SECONDS_PER_MINUTE)
+	case seconds < SECONDS_PER_DAY:
+		return fmt.aprintf("%dh ago", seconds / SECONDS_PER_HOUR)
 	}
-	return fmt.aprintf("%dd ago", secs / 86400)
+
+	return fmt.aprintf("%dd ago", seconds / SECONDS_PER_DAY)
 }
 
 // cli_screenshot runs this binary again as the app, hidden, to draw the frame alone as the
 // canvas does.
-cli_screenshot :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "screenshot"); err != "" do return err
-
-	id, err := cli_id(a, 0)
-	if err != "" do return err
-
-	_, f, ferr := designs_of_frame(id)
-	if ferr != "" do return ferr
-	out := a.flags["o"]
-	if out == "" {
-		tmp, _ := os.temp_directory(context.allocator)
-		out = fmt.aprintf("%s/designobo-frame-%d.png", strings.trim_right(tmp, "/"), id)
+cli_screenshot :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 1, "screenshot"); err != "" {
+		return err
 	}
 
-	if abs, aerr := os.get_absolute_path(out, context.allocator); aerr == nil do out = abs
-	self, serr := os.get_executable_path(context.allocator)
-	if serr != nil do return fmt.aprint("can't find this binary:", serr)
+	id, err := cli_id(args, 0)
+	if err != "" {
+		return err
+	}
 
-	w, h := 1440.0, 900.0
-	if s, terr := d.tree_summary(f.doc, f.doc.root.id, 0, nil); terr == "" {
-		if v, ok := s.w.?; ok do w = v
-		if v, ok := s.h.?; ok do h = v
+	_, frame, frame_err := designs_of_frame(id)
+	if frame_err != "" {
+		return frame_err
+	}
+
+	png_path := args.flags["o"]
+	if png_path == "" {
+		temp_dir, _ := os.temp_directory(context.allocator)
+		png_path = fmt.aprintf("%s/designobo-frame-%d.png", strings.trim_right(temp_dir, "/"), id)
+	}
+
+	if absolute_path, path_err := os.get_absolute_path(png_path, context.allocator); path_err == nil {
+		png_path = absolute_path
+	}
+
+	binary_path, binary_err := os.get_executable_path(context.allocator)
+	if binary_err != nil {
+		return fmt.aprint("can't find this binary:", binary_err)
+	}
+
+	width := 1440.0
+	height := 900.0
+	if summary, summary_err := design.tree_summary(frame.doc, frame.doc.root.id, 0, nil); summary_err == "" {
+		if w, ok := summary.w.?; ok {
+			width = w
+		}
+		if h, ok := summary.h.?; ok {
+			height = h
+		}
 	}
 
 	// The window fits the frame, up to what a screen holds; bigger frames are drawn scaled down.
-	scale := min(1, 1600 / w, 1200 / h)
-	ref := fmt.aprintf("%d", id)
-	_ = os.remove(out)
+	scale := min(1, SCREENSHOT_MAX_W / width, SCREENSHOT_MAX_H / height)
+	frame_ref := fmt.aprintf("%d", id)
+	_ = os.remove(png_path)
 
 	env, _ := os.environ(context.allocator)
 	env_list := make([dynamic]string)
-	for kv in env do if !strings.has_prefix(kv, "DESIGNOBO_DB=") && !strings.has_prefix(kv, "DESIGNOBO_SIZE=") && !strings.has_prefix(kv, "DESIGNOBO_DO=") do append(&env_list, kv)
+	for entry in env {
+		is_ours :=
+			strings.has_prefix(entry, "DESIGNOBO_DB=") ||
+			strings.has_prefix(entry, "DESIGNOBO_SIZE=") ||
+			strings.has_prefix(entry, "DESIGNOBO_DO=")
+		if is_ours {
+			continue
+		}
+
+		append(&env_list, entry)
+	}
+
+	window_w := int(max(width * scale, 1))
+	window_h := int(max(height * scale, 1))
 	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
-	append(&env_list, fmt.aprintf("DESIGNOBO_SIZE=%dx%d", int(max(w * scale, 1)), int(max(h * scale, 1))))
-	append(&env_list, fmt.aprintf("DESIGNOBO_DO=bare:%s;idle;shot:%s;quit", ref, out))
+	append(&env_list, fmt.aprintf("DESIGNOBO_SIZE=%dx%d", window_w, window_h))
+	append(&env_list, fmt.aprintf("DESIGNOBO_DO=bare:%s;idle;shot:%s;quit", frame_ref, png_path))
 
-	proc_, perr := os.process_start({command = {self}, env = env_list[:], stdout = os.stderr, stderr = os.stderr})
-	if perr != nil do return fmt.aprint("the app failed drawing the frame:", perr)
+	description := os.Process_Desc {
+		command = {binary_path},
+		env     = env_list[:],
+		stdout  = os.stderr,
+		stderr  = os.stderr,
+	}
+	app_process, start_err := os.process_start(description)
+	if start_err != nil {
+		return fmt.aprint("the app failed drawing the frame:", start_err)
+	}
 
-	state, werr := os.process_wait(proc_)
-	if werr != nil || !state.success do return fmt.aprintf("the app failed drawing the frame: exit status %d", state.exit_code)
+	exit_state, wait_err := os.process_wait(app_process)
+	if wait_err != nil || !exit_state.success {
+		return fmt.aprintf("the app failed drawing the frame: exit status %d", exit_state.exit_code)
+	}
 
-	if !os.exists(out) do return "the app drew nothing"
-	fmt.println(out)
+	if !os.exists(png_path) {
+		return "the app drew nothing"
+	}
+
+	fmt.println(png_path)
 	return ""
 }
 
-cli_open_app :: proc(a: Cli_Args) -> string {
-	if err := cli_need(a, 1, "open"); err != "" do return err
-	project, err := cli_project(a, 0)
-	if err != "" do return err
-	if _, found := db.get_project(project); !found do return fmt.aprintf("no project %d (projects lists them)", project)
+cli_open_app :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 1, "open"); err != "" {
+		return err
+	}
 
-	if len(a.pos) > 1 {
-		page, perr := cli_id(a, 1)
-		if perr != "" do return perr
-		if pid, found := db.page_project(page); !found || pid != project do return fmt.aprintf("no page %d in project %d", page, project)
+	project, err := cli_project(args, 0)
+	if err != "" {
+		return err
+	}
+
+	if _, found := db.get_project(project); !found {
+		return fmt.aprintf("no project %d (projects lists them)", project)
+	}
+
+	if len(args.positional) > 1 {
+		page, page_err := cli_id(args, 1)
+		if page_err != "" {
+			return page_err
+		}
+
+		page_project, page_found := db.page_project(page)
+		if !page_found || page_project != project {
+			return fmt.aprintf("no page %d in project %d", page, project)
+		}
+
 		db.set_project_page(project, page)
 	}
-	db.pref_set("project", fmt.aprintf("%d", project))
-	if db.pref_get("onboarded") == "" do db.pref_set("onboarded", "1")
 
-	self, serr := os.get_executable_path(context.allocator)
-	if serr != nil do return fmt.aprint("can't find this binary:", serr)
+	db.pref_set("project", fmt.aprintf("%d", project))
+	if db.pref_get("onboarded") == "" {
+		db.pref_set("onboarded", "1")
+	}
+
+	binary_path, binary_err := os.get_executable_path(context.allocator)
+	if binary_err != nil {
+		return fmt.aprint("can't find this binary:", binary_err)
+	}
+
 	env, _ := os.environ(context.allocator)
-	list := make([dynamic]string)
-	for kv in env do if !strings.has_prefix(kv, "DESIGNOBO_DB=") && !strings.has_prefix(kv, "DESIGNOBO_DO=") do append(&list, kv)
-	append(&list, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
-	if _, perr := os.process_start({command = {self}, env = list[:]}); perr != nil do return fmt.aprint("the app failed to start:", perr)
+	env_list := make([dynamic]string)
+	for entry in env {
+		is_ours := strings.has_prefix(entry, "DESIGNOBO_DB=") || strings.has_prefix(entry, "DESIGNOBO_DO=")
+		if is_ours {
+			continue
+		}
+
+		append(&env_list, entry)
+	}
+
+	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
+
+	description := os.Process_Desc {
+		command = {binary_path},
+		env     = env_list[:],
+	}
+	if _, start_err := os.process_start(description); start_err != nil {
+		return fmt.aprint("the app failed to start:", start_err)
+	}
+
 	fmt.printf("opened project %d in the app on %s\n", project, db.path())
 	return ""
 }

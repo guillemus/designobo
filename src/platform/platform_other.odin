@@ -8,10 +8,10 @@ native_cursors :: proc() -> [Cursor]rawptr {
 	return {}
 }
 
-native_cursor_set :: proc(c: rawptr) {}
+native_cursor_set :: proc(cursor: rawptr) {}
 
 fill_screen :: proc() {
-	_ = sdl.MaximizeWindow(plat.window)
+	_ = sdl.MaximizeWindow(state.window)
 }
 
 window_chrome :: proc() {}

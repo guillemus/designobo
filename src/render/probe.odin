@@ -33,6 +33,12 @@ probe_start :: proc() {
 	probe.notes = make([dynamic]Probe_Note, 0, 8192, runtime.heap_allocator())
 }
 
-probe_note :: proc(fr: ^Frame, slot: int, rb: Rect, kind: Probe_Kind) {
-	append(&probe.notes, Probe_Note{fr.uid, i32(slot), kind, rb})
+probe_note :: proc(frame: ^Frame, slot: int, rect: Rect, kind: Probe_Kind) {
+	note := Probe_Note {
+		uid  = frame.uid,
+		slot = i32(slot),
+		kind = kind,
+		rect = rect,
+	}
+	append(&probe.notes, note)
 }

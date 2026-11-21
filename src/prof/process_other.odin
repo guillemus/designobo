@@ -21,7 +21,7 @@ gpu_stats_open :: proc() -> Gpu_Stats {
 	return {}
 }
 
-gpu_stats_read :: proc(g: ^Gpu_Stats) -> Gpu_Sample {
+gpu_stats_read :: proc(stats: ^Gpu_Stats) -> Gpu_Sample {
 	return {}
 }
 

@@ -9,10 +9,10 @@ import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 
-// Doc_Parser turns one HTML fragment into nodes of doc, numbering them from doc's counter.
-Doc_Parser :: struct {
+// Document_Parser turns one HTML fragment into nodes of doc, numbering them from doc's counter.
+Document_Parser :: struct {
 	doc:           ^Document,
-	ws:            ^Warnings,
+	warnings:      ^Warnings,
 	// reusable are ids of the nodes being replaced: an element that names one keeps it.
 	reusable:      map[string]bool,
 	// names are the layer names of reusable nodes, kept when an element gives none.
@@ -51,185 +51,262 @@ Doc_Parser :: struct {
 }
 
 // decls_of is the parsed style attribute of el; callers must not modify it.
-decls_of :: proc(p: ^Doc_Parser, el: ^Html_Node) -> []Decl {
-	if d, ok := p.styles[el]; ok do return d[:]
+decls_of :: proc(parser: ^Document_Parser, el: ^Html_Node) -> []Decl {
+	if cached, ok := parser.styles[el]; ok {
+		return cached[:]
+	}
+
 	style, _ := html_attr(el, "style")
-	d := parse_style_attr(style)
-	p.styles[el] = d
-	return d[:]
+	decls := parse_style_attr(style)
+	parser.styles[el] = decls
+
+	return decls[:]
 }
 
-new_parser :: proc(doc: ^Document, t: ^Tree, ws: ^Warnings, removed: int, parent_depth: int) -> ^Doc_Parser {
-	p := new(Doc_Parser)
-	p.doc, p.ws = doc, ws
+new_parser :: proc(
+	doc: ^Document,
+	tree: ^Tree,
+	warnings: ^Warnings,
+	removed: int,
+	parent_depth: int,
+) -> ^Document_Parser {
+	parser := new(Document_Parser)
+	parser.doc = doc
+	parser.warnings = warnings
+
 	heap := runtime.heap_allocator()
-	p.existing = make(map[string]bool, len(t.nodes), heap)
-	p.reusable = make(map[string]bool, allocator = heap)
-	p.used = make(map[string]bool, allocator = heap)
-	p.styles = make(map[^Html_Node][dynamic]Decl, allocator = heap)
-	for id in t.nodes do p.existing[id] = true
-	p.viewport = Dimensions{doc.root.w.px, doc.root.h.px}
-	p.budget = MAX_NODES - (len(t.nodes) - removed)
-	p.depth = parent_depth
-	return p
+	parser.existing = make(map[string]bool, len(tree.nodes), heap)
+	parser.reusable = make(map[string]bool, allocator = heap)
+	parser.used = make(map[string]bool, allocator = heap)
+	parser.styles = make(map[^Html_Node][dynamic]Decl, allocator = heap)
+	for id in tree.nodes {
+		parser.existing[id] = true
+	}
+
+	parser.viewport = Dimensions{doc.root.w.px, doc.root.h.px}
+	parser.budget = MAX_NODES - (len(tree.nodes) - removed)
+	parser.depth = parent_depth
+
+	return parser
 }
 
 // parser_free gives back the parser's lookups, which nothing keeps once it is done.
-parser_free :: proc(p: ^Doc_Parser) {
-	delete(p.existing)
-	delete(p.reusable)
-	delete(p.used)
-	delete(p.styles)
+parser_free :: proc(parser: ^Document_Parser) {
+	delete(parser.existing)
+	delete(parser.reusable)
+	delete(parser.used)
+	delete(parser.styles)
 }
 
 parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 	if len(src) > MAX_HTML_BYTES {
-		return nil, err_limit(
+		return nil, limit_error(
 			"the HTML is %d KiB, over the limit of %d KiB per write; write it in smaller parts",
 			len(src) >> 10,
 			MAX_HTML_BYTES >> 10,
 		)
 	}
-	if !utf8.valid_string(src) do return nil, "the HTML is not valid UTF-8"
+	if !utf8.valid_string(src) {
+		return nil, "the HTML is not valid UTF-8"
+	}
+
 	return html_parse_fragment(src)
 }
 
-// parse converts a fragment into the children of a box whose context is ctx.
-parse_html :: proc(p: ^Doc_Parser, src: string, ctx: Parent_Ctx) -> ([dynamic]Node, string) {
-	fragment, err := parse_source(src, p.lib)
-	if err != "" do return nil, err
-	if len(p.by_name) > 0 do p.written = written_names(fragment[:])
+// parse converts a fragment into the children of a box whose context is parent.
+parse_html :: proc(parser: ^Document_Parser, src: string, parent: Parent_Context) -> ([dynamic]Node, string) {
+	fragment, err := parse_source(src, parser.lib)
+	if err != "" {
+		return nil, err
+	}
+	if len(parser.by_name) > 0 {
+		parser.written = written_names(fragment[:])
+	}
 
 	// Whatever is written into is taken as positioned: its CSS is not known here.
-	ctx := ctx
-	ctx.positioned = true
-	nodes := parse_content(p, fragment[:], ctx, 1, Scope{ws = p.ws, element = "html"})
-	if p.err != "" do return nil, p.err
+	parent := parent
+	parent.positioned = true
+	html_scope := Scope {
+		warnings = parser.warnings,
+		element  = "html",
+	}
+	nodes := parse_content(parser, fragment[:], parent, 1, html_scope)
+	if parser.err != "" {
+		return nil, parser.err
+	}
 	if len(nodes) == 0 {
 		return nil, strings.concatenate(
 			{ERR_NO_NODES, `: write at least one element, such as <div style="...">…</div>`},
 		)
 	}
+
 	return nodes, ""
 }
 
-scope_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> Scope {
-	return Scope{ws = p.ws, node = el}
+scope_for :: proc(parser: ^Document_Parser, el: ^Html_Node) -> Scope {
+	return Scope{warnings = parser.warnings, node = el}
 }
 
 describe_node :: proc(el: ^Html_Node) -> string {
 	id, _ := html_attr(el, "id")
 	name, _ := html_attr(el, "data-name")
+
 	text: string
-	if id == "" && name == "" do text = text_content(el)
+	if id == "" && name == "" {
+		text = text_content(el)
+	}
+
 	return describe_element(el.data, id, name, text)
 }
 
-text_content :: proc(n: ^Html_Node) -> string {
-	b := strings.builder_make()
-	rec :: proc(b: ^strings.Builder, n: ^Html_Node) {
-		if n.type == .Text do strings.write_string(b, n.data)
-		for c := n.first_child; c != nil; c = c.next_sibling do rec(b, c)
+text_content :: proc(node: ^Html_Node) -> string {
+	write_text :: proc(builder: ^strings.Builder, node: ^Html_Node) {
+		if node.type == .Text {
+			strings.write_string(builder, node.data)
+		}
+		for child := node.first_child; child != nil; child = child.next_sibling {
+			write_text(builder, child)
+		}
 	}
 
-	rec(&b, n)
-	return strings.to_string(b)
+	builder := strings.builder_make()
+	write_text(&builder, node)
+
+	return strings.to_string(builder)
 }
 
-child_nodes :: proc(n: ^Html_Node) -> []^Html_Node {
+child_nodes :: proc(node: ^Html_Node) -> []^Html_Node {
 	count := 0
-	for c := n.first_child; c != nil; c = c.next_sibling do count += 1
-	if count == 0 do return nil
-	out := make([]^Html_Node, count)
+	for child := node.first_child; child != nil; child = child.next_sibling {
+		count += 1
+	}
+	if count == 0 {
+		return nil
+	}
+
+	children := make([]^Html_Node, count)
 	i := 0
-	for c := n.first_child; c != nil; c = c.next_sibling {
-		out[i] = c
+	for child := node.first_child; child != nil; child = child.next_sibling {
+		children[i] = child
 		i += 1
 	}
-	return out
+
+	return children
 }
 
 // parse_content converts the children of a container. In a flex container every element and
 // every text run is its own item; in a block container consecutive inline content becomes one
 // text.
-parse_content :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, depth: int, sc: Scope) -> [dynamic]Node {
-	out: [dynamic]Node
-	pending: [dynamic]^Html_Node
-	flush :: proc(p: ^Doc_Parser, out: ^[dynamic]Node, pending: ^[dynamic]^Html_Node, ctx: Parent_Ctx, depth: int) {
-		if len(pending) == 0 do return
-		if text := anonymous_text(p, pending[:], ctx, depth); text != nil do append(out, text)
+parse_content :: proc(
+	parser: ^Document_Parser,
+	nodes: []^Html_Node,
+	parent: Parent_Context,
+	depth: int,
+	scope: Scope,
+) -> [dynamic]Node {
+	flush :: proc(
+		parser: ^Document_Parser,
+		out: ^[dynamic]Node,
+		pending: ^[dynamic]^Html_Node,
+		parent: Parent_Context,
+		depth: int,
+	) {
+		if len(pending) == 0 {
+			return
+		}
+
+		if text := anonymous_text(parser, pending[:], parent, depth); text != nil {
+			append(out, text)
+		}
 		pending^ = nil
 	}
 
-	if ctx.flow do warn_inline_boxes(p, nodes, ctx, sc)
+	out: [dynamic]Node
+	pending: [dynamic]^Html_Node
 
-	for n in nodes {
-		if p.err != "" do return nil
-		#partial switch n.type {
+	if parent.flow {
+		warn_inline_boxes(parser, nodes, parent, scope)
+	}
+
+	for html_node in nodes {
+		if parser.err != "" {
+			return nil
+		}
+
+		#partial switch html_node.type {
 		case .Text:
-			if ctx.flow {
-				append(&pending, n)
+			if parent.flow {
+				append(&pending, html_node)
 				continue
 			}
 
-			if strings.trim_space(n.data) == "" do continue
-			if text := anonymous_text(p, {n}, ctx, depth); text != nil do append(&out, text)
+			if strings.trim_space(html_node.data) == "" {
+				continue
+			}
+			if text := anonymous_text(parser, {html_node}, parent, depth); text != nil {
+				append(&out, text)
+			}
 
 		case .Element:
-			if ctx.flow && is_inline_content(p, n, ctx) {
-				append(&pending, n)
+			if parent.flow && is_inline_content(parser, html_node, parent) {
+				append(&pending, html_node)
 				continue
 			}
-			flush(p, &out, &pending, ctx, depth)
-			for node in parse_element(p, n, ctx, depth) do append(&out, node)
+
+			flush(parser, &out, &pending, parent, depth)
+			for node in parse_element(parser, html_node, parent, depth) {
+				append(&out, node)
+			}
 		}
 	}
 
-	flush(p, &out, &pending, ctx, depth)
+	flush(parser, &out, &pending, parent, depth)
 
 	if len(out) > 1 {
-		for n in out {
-			text, ok := n.(^Text)
-			if !ok || text.at != {} do continue
+		for node in out {
+			text, ok := node.(^Text)
+			if !ok || text.at != {} {
+				continue
+			}
+
+			text_preview := preview(plain_text(text), 30)
 			warn(
-				sc,
+				scope,
 				"",
 				"",
 				strings.concatenate(
-					{
-						"the text \"",
-						preview(plain_text(text), 30),
-						"\" sits beside elements, so it has no layer of its own",
-					},
+					{"the text \"", text_preview, "\" sits beside elements, so it has no layer of its own"},
 				),
 				"put it in its own element, such as a <span> or a <p>",
 			)
 			break
 		}
 	}
+
 	return out
 }
 
 // warn_inline_boxes reports inline boxes that CSS would place on a line with their neighbours: a
 // block container stacks every box.
-warn_inline_boxes :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, sc: Scope) {
-	boxes, inline_text := 0, false
+warn_inline_boxes :: proc(parser: ^Document_Parser, nodes: []^Html_Node, parent: Parent_Context, scope: Scope) {
+	boxes := 0
+	inline_text := false
 
-	for n in nodes {
+	for node in nodes {
 		switch {
-		case n.type == .Text:
-			inline_text = inline_text || strings.trim_space(n.data) != ""
-		case n.type != .Element:
-		case is_inline_content(p, n, ctx):
-			inline_text = inline_text || strings.trim_space(text_content(n)) != ""
-		case is_inline_box(p, n, ctx):
+		case node.type == .Text:
+			inline_text = inline_text || strings.trim_space(node.data) != ""
+		case node.type != .Element:
+		case is_inline_content(parser, node, parent):
+			inline_text = inline_text || strings.trim_space(text_content(node)) != ""
+		case is_inline_box(parser, node, parent):
 			boxes += 1
 		}
 	}
 
 	if boxes >= 2 || boxes == 1 && inline_text {
 		warn(
-			sc,
+			scope,
 			"display",
 			"inline",
 			"inline elements with a box or a size are placed on their own line here",
@@ -238,8 +315,14 @@ warn_inline_boxes :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, 
 	}
 }
 
-computed :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, sc: Scope, set: ^map[string]bool = nil) -> Style {
-	return compute_style(el.data, decls_of(p, el), ctx, sc, set)
+computed :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+	scope: Scope,
+	set: ^map[string]bool = nil,
+) -> Style {
+	return compute_style(el.data, decls_of(parser, el), parent, scope, set)
 }
 
 SKIPPED_TAGS := map[string][2]string {
@@ -270,29 +353,36 @@ META_TAGS := map[string]bool {
 
 // is_inline_content reports an element that flows as part of a text: inline, without a box,
 // holding only text and other inline content.
-is_inline_content :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx) -> bool {
-	if el.data == "br" do return true
-	if el.data in SKIPPED_TAGS || META_TAGS[el.data] do return false
-	style := computed(p, el, ctx, discard_scope())
-	st := &style
+is_inline_content :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context) -> bool {
+	if el.data == "br" {
+		return true
+	}
+	if el.data in SKIPPED_TAGS || META_TAGS[el.data] {
+		return false
+	}
+
+	style := computed(parser, el, parent, discard_scope())
 
 	// An absolutely positioned element leaves the text: CSS makes it a block.
-	if st.display != "inline" || style_has_box(st) || st.position == "absolute" do return false
+	if style.display != "inline" || style_has_box(&style) || style.position == "absolute" {
+		return false
+	}
 
-	child_ctx := ctx
-	child_ctx.inherit = st.inherit
+	child_context := parent
+	child_context.inherit = style.inherit
 
-	for c := el.first_child; c != nil; c = c.next_sibling {
-		if c.type == .Element && !is_inline_content(p, c, child_ctx) do return false
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		if child.type == .Element && !is_inline_content(parser, child, child_context) {
+			return false
+		}
 	}
 
 	return true
 }
 
-is_inline_box :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx) -> bool {
-	style := computed(p, el, ctx, discard_scope())
-	st := &style
-	return style_is_inline_level(st) && st.display != "none"
+is_inline_box :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context) -> bool {
+	style := computed(parser, el, parent, discard_scope())
+	return style_is_inline_level(&style) && style.display != "none"
 }
 
 // TEXT_TAGS hold text in HTML: empty, one is an empty text to fill with set_text later, not a
@@ -324,71 +414,94 @@ TEXT_TAGS := map[string]bool {
 
 // is_empty_text is a text element with no elements inside; get_html writes a text without
 // characters as an empty <p>.
-is_empty_text :: proc(el: ^Html_Node, st: ^Style) -> bool {
-	if !TEXT_TAGS[el.data] || st.width != nil || st.height != nil do return false
-	for c := el.first_child; c != nil; c = c.next_sibling do if c.type == .Element do return false
+is_empty_text :: proc(el: ^Html_Node, style: ^Style) -> bool {
+	if !TEXT_TAGS[el.data] || style.width != nil || style.height != nil {
+		return false
+	}
+
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		if child.type == .Element {
+			return false
+		}
+	}
+
 	return true
 }
 
 // is_text_only reports an element whose content is a text: some text, and only inline content.
-is_text_only :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx) -> bool {
-	if strings.trim(text_content(el), " \t\n\r\f") == "" && !is_empty_text(el, st) do return false
+is_text_only :: proc(parser: ^Document_Parser, el: ^Html_Node, style: ^Style, parent: Parent_Context) -> bool {
+	has_text := strings.trim(text_content(el), " \t\n\r\f") != ""
+	if !has_text && !is_empty_text(el, style) {
+		return false
+	}
 
-	child_ctx := ctx
-	child_ctx.inherit = st.inherit
+	child_context := parent
+	child_context.inherit = style.inherit
 
-	for c := el.first_child; c != nil; c = c.next_sibling {
-		if c.type == .Element && !is_inline_content(p, c, child_ctx) do return false
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		if child.type == .Element && !is_inline_content(parser, child, child_context) {
+			return false
+		}
 	}
 
 	return true
 }
 
 @(private = "file")
-too_deep :: proc(p: ^Doc_Parser) {
-	p.err = err_limit("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
+too_deep :: proc(parser: ^Document_Parser) {
+	parser.err = limit_error("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
 }
 
-parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: int) -> []Node {
-	ctx := ctx
-	sc := scope_for(p, el)
+parse_element :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context, depth: int) -> []Node {
+	parent := parent
+	scope := scope_for(parser, el)
 	tag := el.data
 
 	if META_TAGS[tag] {
-		warn(sc, "", "", strings.concatenate({"<", tag, "> was ignored"}), "write only the visible elements")
+		warn(scope, "", "", strings.concatenate({"<", tag, "> was ignored"}), "write only the visible elements")
 		return nil
 	}
 
 	if skipped, ok := SKIPPED_TAGS[tag]; ok {
-		warn(sc, "", "", skipped[0], skipped[1])
+		warn(scope, "", "", skipped[0], skipped[1])
 		return nil
 	}
 
-	if tag == "br" do return nil
+	if tag == "br" {
+		return nil
+	}
 	if tag == INSTANCE_TAG {
-		if p.depth + depth > MAX_DEPTH {
-			too_deep(p)
+		if parser.depth + depth > MAX_DEPTH {
+			too_deep(parser)
 			return nil
 		}
 
-		if node := parse_instance(p, el, ctx, depth); node != nil && p.err == "" do return slice.clone([]Node{node})
+		instance_node := parse_instance(parser, el, parent, depth)
+		if instance_node != nil && parser.err == "" {
+			return slice.clone([]Node{instance_node})
+		}
+
 		return nil
 	}
 
 	if _, ok := html_attr(el, "class"); ok {
-		warn(sc, "class", "", "classes are not supported", "write every style inline in style=\"…\"")
+		warn(scope, "class", "", "classes are not supported", "write every style inline in style=\"…\"")
 	}
 
-	decls := decls_of(p, el)
+	decls := decls_of(parser, el)
 	if tag == "svg" {
 		kept: [dynamic]Decl
-		for d in decls do if !SVG_PAINT_PROPS[d.prop] do append(&kept, d)
+		for decl in decls {
+			if !SVG_PAINT_PROPS[decl.prop] {
+				append(&kept, decl)
+			}
+		}
 		decls = kept[:]
 	}
 
-	if position_of(decls) == "absolute" && !ctx.positioned {
+	if position_of(decls) == "absolute" && !parent.positioned {
 		warn(
-			sc,
+			scope,
 			"position",
 			"absolute",
 			"its parent has no position, so a browser would place it against another box",
@@ -396,174 +509,226 @@ parse_element :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: in
 		)
 	}
 
-	style := compute_style(tag, decls, ctx, sc)
-	st := &style
+	style := compute_style(tag, decls, parent, scope)
 	// A display: none element is a hidden layer laid out as without it, for a prop to show.
-	hide := st.display == "none"
+	hide := style.display == "none"
 
 	if hide {
 		kept: [dynamic]Decl
-		for d in decls do if d.prop != "display" do append(&kept, d)
+		for decl in decls {
+			if decl.prop != "display" {
+				append(&kept, decl)
+			}
+		}
 		decls = kept[:]
-		st^ = compute_style(tag, decls, ctx, discard_scope())
+		style = compute_style(tag, decls, parent, discard_scope())
 	}
 
-	if st.display == "contents" {
-		warn(sc, "display", "contents", "display: contents is not supported", "drop the element and keep its children")
+	if style.display == "contents" {
+		warn(
+			scope,
+			"display",
+			"contents",
+			"display: contents is not supported",
+			"drop the element and keep its children",
+		)
 		return nil
 	}
 
-	if p.depth + depth > MAX_DEPTH {
-		too_deep(p)
+	if parser.depth + depth > MAX_DEPTH {
+		too_deep(parser)
 		return nil
 	}
 
-	ctx.inline = ctx.flow && style_is_inline_level(st)
+	parent.inline = parent.flow && style_is_inline_level(&style)
 
-	_, slot := html_attr(el, "data-slot")
+	_, is_slot := html_attr(el, "data-slot")
 	textual :=
-		!style_is_flex(st) &&
-		!style_is_grid(st) &&
-		!slot &&
+		!style_is_flex(&style) &&
+		!style_is_grid(&style) &&
+		!is_slot &&
 		tag != "img" &&
 		tag != "svg" &&
 		tag != "hr" &&
-		is_text_only(p, el, st, ctx)
+		is_text_only(parser, el, &style, parent)
 
-	if st.ellipsis && !textual do check_ellipsis(st, false, sc)
+	if style.ellipsis && !textual {
+		check_ellipsis(&style, false, scope)
+	}
 
 	node: Node
 	switch {
 	case tag == "img":
-		node = parse_image(p, el, st, ctx, sc)
+		node = parse_image(parser, el, &style, parent, scope)
 
 	case tag == "svg":
-		node = parse_svg(p, el, st, ctx, sc)
+		node = parse_svg(parser, el, &style, parent, scope)
 
 	case tag == "hr":
-		r := new(Rect)
-		r.base = parser_base(p, el, "Divider")
-		apply_rect(st, r, ctx, sc, true)
-		node = r
+		divider := new(Rect)
+		divider.base = parser_base(parser, el, "Divider")
+		apply_rect(&style, divider, parent, scope, true)
+		node = divider
 
 	case textual:
-		node = text_element(p, el, st, ctx, depth, sc)
+		node = text_element(parser, el, &style, parent, depth, scope)
 
 	case:
-		f := new(Box)
-		f.base = parser_base(p, el, box_name(tag))
-		apply_box(st, f, ctx, sc)
-		f.hidden = f.hidden || hide
+		box := new(Box)
+		box.base = parser_base(parser, el, box_name(tag))
+		apply_box(&style, box, parent, scope)
+		box.hidden = box.hidden || hide
 
-		if slot {
-			name, _ := html_attr(el, "data-slot")
-			f.slot = strings.trim_space(name)
+		if is_slot {
+			slot_attr, _ := html_attr(el, "data-slot")
+			box.slot = strings.trim_space(slot_attr)
 		}
 
-		child_ctx := parser_child_ctx(f, st, ctx)
-		holder := p.holder
-		p.holder = f.id
-		f.children = parse_content(p, child_nodes(el), child_ctx, depth + 1, sc)
-		p.holder = holder
+		child_context := parser_child_context(box, &style, parent)
+		outer_holder := parser.holder
+		parser.holder = box.id
+		box.children = parse_content(parser, child_nodes(el), child_context, depth + 1, scope)
+		parser.holder = outer_holder
 
-		node = f
+		node = box
 	}
 
-	if node == nil || p.err != "" do return nil
+	if node == nil || parser.err != "" {
+		return nil
+	}
 
-	if hide do base_of(node).hidden = true
+	if hide {
+		base_of(node).hidden = true
+	}
 
-	warn_inert(node, decls, sc, false)
+	warn_inert(node, decls, scope, false)
+
 	return slice.clone([]Node{node})
 }
 
-parser_child_ctx :: proc(f: ^Box, st: ^Style, ctx: Parent_Ctx) -> Parent_Ctx {
-	child := box_ctx(f, ctx)
-	child.inherit = st.inherit
-	child.flow = !style_is_flex(st) && !style_is_grid(st)
-	child.positioned = st.position == "relative" || st.position == "absolute"
-	return child
+parser_child_context :: proc(box: ^Box, style: ^Style, parent: Parent_Context) -> Parent_Context {
+	child_context := box_context(box, parent)
+	child_context.inherit = style.inherit
+	child_context.flow = !style_is_flex(style) && !style_is_grid(style)
+	child_context.positioned = style.position == "relative" || style.position == "absolute"
+
+	return child_context
 }
 
-// parser_base starts a node for an element: its id and layer name.
-parser_base :: proc(p: ^Doc_Parser, el: ^Html_Node, fallback_name: string) -> Base {
-	fallback_name := fallback_name
-	id := id_for(p, el)
-	name := name_for(el, "") if el != nil else ""
+MAX_CLICK_TARGET_LENGTH :: 100
 
-	if old, ok := p.names[id]; ok && p.reusable[id] {
+// parser_base starts a node for an element: its id and layer name.
+parser_base :: proc(parser: ^Document_Parser, el: ^Html_Node, fallback_name: string) -> Base {
+	fallback_name := fallback_name
+	id := id_for(parser, el)
+
+	name := ""
+	if el != nil {
+		name = name_for(el, "")
+	}
+
+	old_name, has_old_name := parser.names[id]
+	if has_old_name && parser.reusable[id] {
 		switch {
-		case p.derived[id] && (name == "" || name == old):
+		case parser.derived[id] && (name == "" || name == old_name):
 			name = ""
-			p.named[id] = ""
+			parser.named[id] = ""
 		case name == "":
-			if old != fallback_name do p.named[id] = old
-			fallback_name = old
+			if old_name != fallback_name {
+				parser.named[id] = old_name
+			}
+			fallback_name = old_name
 		}
 	}
 
-	b := Base {
+	layer_name := fallback_name
+	if name != "" {
+		layer_name = name
+	}
+
+	base := Base {
 		id   = id,
-		name = name if name != "" else fallback_name,
+		name = layer_name,
 		w    = SIZE_HUG,
 		h    = SIZE_HUG,
 	}
 
-	if el == nil do return b
-	b.at = el.src
+	if el == nil {
+		return base
+	}
+
+	base.at = el.at
 	if prop, ok := html_attr(el, "data-prop"); ok {
 		prop := strings.trim_space(prop)
 		if valid_name(prop) {
-			b.prop = prop
+			base.prop = prop
 		} else {
-			warn(scope_for(p, el), "data-prop", prop, "a prop is a name like label or showIcon, so it was dropped", "")
+			warn(
+				scope_for(parser, el),
+				"data-prop",
+				prop,
+				"a prop is a name like label or showIcon, so it was dropped",
+				"",
+			)
 		}
 	}
 
-	_, b.hidden = html_attr(el, "hidden")
+	_, base.hidden = html_attr(el, "hidden")
 
 	if to, ok := html_attr(el, "data-to"); ok {
-		b.to = strings.trim_space(to)
-		if len(b.to) > 100 {
-			b.to = ""
-			warn(scope_for(p, el), "data-to", to, "names a frame, so it was dropped", "")
+		base.to = strings.trim_space(to)
+		if len(base.to) > MAX_CLICK_TARGET_LENGTH {
+			base.to = ""
+			warn(scope_for(parser, el), "data-to", to, "names a frame, so it was dropped", "")
 		}
 	}
 
-	return b
+	return base
 }
 
 // inner_id is the id of a node that a node holds without an element of its own: the holder's
 // id, a dot and what it is, such as 12-3.text.
-inner_id :: proc(p: ^Doc_Parser, holder, part: string) -> string {
-	if holder == "" do return id_for(p, nil)
-	if p.budget <= 0 {
-		p.err = err_limit("the frame would have more than %d nodes; split the design into more frames", MAX_NODES)
+inner_id :: proc(parser: ^Document_Parser, holder, part: string) -> string {
+	if holder == "" {
+		return id_for(parser, nil)
+	}
+	if parser.budget <= 0 {
+		parser.err = limit_error(
+			"the frame would have more than %d nodes; split the design into more frames",
+			MAX_NODES,
+		)
 		return ""
 	}
-	p.budget -= 1
+
+	parser.budget -= 1
+
 	return strings.concatenate({holder, ".", part})
 }
 
-id_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
-	if p.budget <= 0 {
-		p.err = err_limit("the frame would have more than %d nodes; split the design into more frames", MAX_NODES)
+id_for :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
+	if parser.budget <= 0 {
+		parser.err = limit_error(
+			"the frame would have more than %d nodes; split the design into more frames",
+			MAX_NODES,
+		)
 		return ""
 	}
-	p.budget -= 1
+	parser.budget -= 1
 
 	if el != nil {
 		id, _ := html_attr(el, "id")
-		if id == "" do id = id_by_name(p, el)
+		if id == "" {
+			id = id_by_name(parser, el)
+		}
 
-		if p.reusable[id] && !p.used[id] {
-			p.used[id] = true
+		if parser.reusable[id] && !parser.used[id] {
+			parser.used[id] = true
 			return id
 		}
 
-		if p.existing[id] || p.used[id] {
+		if parser.existing[id] || parser.used[id] {
 			warn(
-				scope_for(p, el),
+				scope_for(parser, el),
 				"id",
 				id,
 				"that node is already in the frame, so this element got a new id",
@@ -572,44 +737,67 @@ id_for :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
 		}
 	}
 
-	return alloc_id(p.doc)
+	return alloc_id(parser.doc)
 }
 
 // id_by_name is the id of the replaced node an element without id takes by its data-name.
-id_by_name :: proc(p: ^Doc_Parser, el: ^Html_Node) -> string {
+id_by_name :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
 	name, ok := html_attr(el, "data-name")
-	if !ok do return ""
+	if !ok {
+		return ""
+	}
 
 	name = clean_name(name)
-	old := p.by_name[name]
-	if name == "" || len(old) != 1 || p.written[name] != 1 do return ""
+	old_nodes := parser.by_name[name]
+	if name == "" || len(old_nodes) != 1 || parser.written[name] != 1 {
+		return ""
+	}
 
-	_, was_instance := old[0].(^Instance)
-	if was_instance != (el.data == INSTANCE_TAG) do return ""
-	return base_of(old[0]).id
+	_, was_instance := old_nodes[0].(^Instance)
+	is_instance := el.data == INSTANCE_TAG
+	if was_instance != is_instance {
+		return ""
+	}
+
+	return base_of(old_nodes[0]).id
 }
 
 written_names :: proc(fragment: []^Html_Node) -> map[string]int {
-	counts: map[string]int
-	visit :: proc(counts: ^map[string]int, n: ^Html_Node) {
-		if n.type == .Element {
-			name, named := html_attr(n, "data-name")
-			if _, has_id := html_attr(n, "id"); named && !has_id do counts[clean_name(name)] += 1
+	visit :: proc(counts: ^map[string]int, node: ^Html_Node) {
+		if node.type == .Element {
+			name, named := html_attr(node, "data-name")
+			_, has_id := html_attr(node, "id")
+			if named && !has_id {
+				counts[clean_name(name)] += 1
+			}
 		}
-		for child := n.first_child; child != nil; child = child.next_sibling do visit(counts, child)
+
+		for child := node.first_child; child != nil; child = child.next_sibling {
+			visit(counts, child)
+		}
 	}
 
-	for n in fragment do visit(&counts, n)
+	counts: map[string]int
+	for node in fragment {
+		visit(&counts, node)
+	}
+
 	return counts
 }
 
 name_for :: proc(el: ^Html_Node, fallback: string) -> string {
 	for key in ([]string{"data-name", "aria-label", "alt"}) {
-		if name, ok := html_attr(el, key); ok && strings.trim_space(name) != "" do return clean_name(name)
+		name, ok := html_attr(el, key)
+		if ok && strings.trim_space(name) != "" {
+			return clean_name(name)
+		}
 	}
 
-	if id, ok := html_attr(el, "id"); ok && strings.trim_space(id) != "" {
-		if _, _, err := parse_node_id(id); err != "" do return clean_name(id)
+	id, has_id := html_attr(el, "id")
+	if has_id && strings.trim_space(id) != "" {
+		if _, _, err := parse_node_id(id); err != "" {
+			return clean_name(id)
+		}
 	}
 
 	return fallback
@@ -617,11 +805,15 @@ name_for :: proc(el: ^Html_Node, fallback: string) -> string {
 
 clean_name :: proc(name: string) -> string {
 	name := name
-	if !is_clean(name) do name = strings.join(strings.fields(name)[:], " ")
+	if !is_clean(name) {
+		name = strings.join(strings.fields(name)[:], " ")
+	}
+
 	if utf8.rune_count(name) > MAX_NAME_RUNES {
 		runes := utf8_runes(name)
 		name = utf8.runes_to_string(runes[:MAX_NAME_RUNES])
 	}
+
 	return name
 }
 
@@ -629,14 +821,18 @@ clean_name :: proc(name: string) -> string {
 @(private = "file")
 is_clean :: proc(name: string) -> bool {
 	after_space := true
-	for r in name {
-		if !unicode.is_space(r) {
+	for character in name {
+		if !unicode.is_space(character) {
 			after_space = false
 			continue
 		}
-		if r != ' ' || after_space do return false
+
+		if character != ' ' || after_space {
+			return false
+		}
 		after_space = true
 	}
+
 	return !after_space || name == ""
 }
 
@@ -670,127 +866,181 @@ SEMANTIC_TAGS := map[string]bool {
 }
 
 box_name :: proc(tag: string) -> string {
-	if SEMANTIC_TAGS[tag] do return tag
+	if SEMANTIC_TAGS[tag] {
+		return tag
+	}
+
 	return "Box"
 }
 
 text_name :: proc(text: string) -> string {
 	name := preview(text, 40)
-	if name == "" do return "Text"
+	if name == "" {
+		return "Text"
+	}
+
 	return name
 }
 
 @(private = "file")
-new_text :: proc(p: ^Doc_Parser, in_: Inherited, holder: string) -> ^Text {
-	t := new(Text)
-	t.id = inner_id(p, holder, "text")
-	t.w, t.h = SIZE_HUG, SIZE_HUG
-	t.typography = inherited_typography(in_)
-	t.transform = in_.transform
-	return t
+new_text :: proc(parser: ^Document_Parser, inherited: Inherited, holder: string) -> ^Text {
+	text := new(Text)
+	text.id = inner_id(parser, holder, "text")
+	text.w = SIZE_HUG
+	text.h = SIZE_HUG
+	text.typography = inherited_typography(inherited)
+	text.transform = inherited.transform
+
+	return text
 }
 
 // text_element is an element holding only text. A text has no box, so an element that paints
 // one becomes a box around its text.
-text_element :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx, depth: int, sc: Scope) -> Node {
-	if !style_has_box(st) {
-		t := new(Text)
-		t.base = parser_base(p, el, "")
-		apply_text(st, t, ctx, sc)
-		text_ctx := ctx
-		text_ctx.inherit = st.inherit
-		fill_text(p, t, child_nodes(el), text_ctx, sc)
-		if t.name == "" do t.name = text_name(plain_text(t))
-		return t
+text_element :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	style: ^Style,
+	parent: Parent_Context,
+	depth: int,
+	scope: Scope,
+) -> Node {
+	if !style_has_box(style) {
+		text := new(Text)
+		text.base = parser_base(parser, el, "")
+		apply_text(style, text, parent, scope)
+
+		text_context := parent
+		text_context.inherit = style.inherit
+		fill_text(parser, text, child_nodes(el), text_context, scope)
+		if text.name == "" {
+			text.name = text_name(plain_text(text))
+		}
+
+		return text
 	}
 
 	// Named after its text like a text would be, not after its tag: it is the text's layer.
-	f := new(Box)
-	f.base = parser_base(p, el, "")
-	apply_box(st, f, ctx, sc)
-	child_ctx := parser_child_ctx(f, st, ctx)
+	box := new(Box)
+	box.base = parser_base(parser, el, "")
+	apply_box(style, box, parent, scope)
+	child_context := parser_child_context(box, style, parent)
 
-	if p.depth + depth + 1 > MAX_DEPTH {
-		too_deep(p)
+	if parser.depth + depth + 1 > MAX_DEPTH {
+		too_deep(parser)
 		return nil
 	}
 
-	t := new_text(p, st.inherit, f.id)
-	t.max_lines = style_max_lines(st)
-	t.no_wrap = st.nowrap && t.max_lines == 0
-	if st.ellipsis do check_ellipsis(st, true, sc)
-	fill_text(p, t, child_nodes(el), child_ctx, sc)
-	t.name = text_name(plain_text(t))
-	if f.name == "" do f.name = t.name
-	append(&f.children, t)
-	return f
+	text := new_text(parser, style.inherit, box.id)
+	text.max_lines = style_max_lines(style)
+	text.no_wrap = style.nowrap && text.max_lines == 0
+	if style.ellipsis {
+		check_ellipsis(style, true, scope)
+	}
+
+	fill_text(parser, text, child_nodes(el), child_context, scope)
+	text.name = text_name(plain_text(text))
+	if box.name == "" {
+		box.name = text.name
+	}
+	append(&box.children, text)
+
+	return box
 }
 
-anonymous_text :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, depth: int) -> Node {
-	if strings.trim_space(text_of(nodes)) == "" && !has_preserved_space(nodes, ctx.inherit) do return nil
-
-	if p.depth + depth > MAX_DEPTH {
-		too_deep(p)
+anonymous_text :: proc(parser: ^Document_Parser, nodes: []^Html_Node, parent: Parent_Context, depth: int) -> Node {
+	has_text := strings.trim_space(text_of(nodes)) != ""
+	if !has_text && !has_preserved_space(nodes, parent.inherit) {
 		return nil
 	}
 
-	t := new_text(p, ctx.inherit, p.holder)
-	fill_text(p, t, nodes, ctx, Scope{ws = p.ws, element = "text"})
-	if plain_text(t) == "" do return nil
-	t.name = text_name(plain_text(t))
-	return t
+	if parser.depth + depth > MAX_DEPTH {
+		too_deep(parser)
+		return nil
+	}
+
+	text := new_text(parser, parent.inherit, parser.holder)
+	text_scope := Scope {
+		warnings = parser.warnings,
+		element  = "text",
+	}
+	fill_text(parser, text, nodes, parent, text_scope)
+	if plain_text(text) == "" {
+		return nil
+	}
+
+	text.name = text_name(plain_text(text))
+
+	return text
 }
 
 text_of :: proc(nodes: []^Html_Node) -> string {
-	b := strings.builder_make()
+	builder := strings.builder_make()
 
-	for n in nodes {
-		if n.type == .Text {
-			strings.write_string(&b, n.data)
+	for node in nodes {
+		if node.type == .Text {
+			strings.write_string(&builder, node.data)
 			continue
 		}
-		strings.write_string(&b, text_content(n))
+
+		strings.write_string(&builder, text_content(node))
 	}
 
-	return strings.to_string(b)
+	return strings.to_string(builder)
 }
 
-has_preserved_space :: proc(nodes: []^Html_Node, in_: Inherited) -> bool {
-	return preserves_space(in_.white_space) && text_of(nodes) != ""
+has_preserved_space :: proc(nodes: []^Html_Node, inherited: Inherited) -> bool {
+	return preserves_space(inherited.white_space) && text_of(nodes) != ""
 }
 
 // Run is a piece of text with the style it inherits.
 Run :: struct {
-	text: string,
-	in_:  Inherited,
+	text:      string,
+	inherited: Inherited,
 	// hard is a <br>.
-	hard: bool,
+	hard:      bool,
 }
 
-collect_runs :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, sc: Scope, runs: ^[dynamic]Run) {
-	for n in nodes {
-		#partial switch n.type {
+collect_runs :: proc(
+	parser: ^Document_Parser,
+	nodes: []^Html_Node,
+	parent: Parent_Context,
+	scope: Scope,
+	runs: ^[dynamic]Run,
+) {
+	for node in nodes {
+		#partial switch node.type {
 		case .Text:
-			append(runs, Run{text = n.data, in_ = ctx.inherit})
+			append(runs, Run{text = node.data, inherited = parent.inherit})
 
 		case .Element:
-			if n.data == "br" {
-				append(runs, Run{text = "\n", in_ = ctx.inherit, hard = true})
+			if node.data == "br" {
+				line_break := Run {
+					text      = "\n",
+					inherited = parent.inherit,
+					hard      = true,
+				}
+				append(runs, line_break)
 				continue
 			}
 
-			el := scope_for(p, n)
-			if _, ok := html_attr(n, "class"); ok {
-				warn(el, "class", "", "classes are not supported", "write every style inline in style=\"…\"")
+			element_scope := scope_for(parser, node)
+			if _, ok := html_attr(node, "class"); ok {
+				warn(
+					element_scope,
+					"class",
+					"",
+					"classes are not supported",
+					"write every style inline in style=\"…\"",
+				)
 			}
 
-			set := make(map[string]bool, context.temp_allocator)
-			st := computed(p, n, ctx, el, &set)
+			set_props := make(map[string]bool, context.temp_allocator)
+			style := computed(parser, node, parent, element_scope, &set_props)
 
-			for prop in sorted_keys(set) {
+			for prop in sorted_keys(set_props) {
 				if !TEXT_PROPS[prop] && prop != "display" {
 					warn(
-						el,
+						element_scope,
 						prop,
 						"",
 						"has no effect on inline text",
@@ -799,10 +1049,13 @@ collect_runs :: proc(p: ^Doc_Parser, nodes: []^Html_Node, ctx: Parent_Ctx, sc: S
 				}
 			}
 
-			if st.display == "none" do continue
-			child_ctx := ctx
-			child_ctx.inherit = st.inherit
-			collect_runs(p, child_nodes(n), child_ctx, sc, runs)
+			if style.display == "none" {
+				continue
+			}
+
+			child_context := parent
+			child_context.inherit = style.inherit
+			collect_runs(parser, child_nodes(node), child_context, scope, runs)
 		}
 	}
 }
@@ -811,25 +1064,28 @@ preserves_space :: proc(white_space: string) -> bool {
 	return white_space == "pre" || white_space == "pre-wrap" || white_space == "break-spaces"
 }
 
-// fill_text sets t's content from inline nodes, collapsing white space like CSS and turning
-// formatting that differs from t's own style into spans.
-fill_text :: proc(p: ^Doc_Parser, t: ^Text, nodes: []^Html_Node, ctx: Parent_Ctx, sc: Scope) {
-	bufs := &run_buffers
-	reused := !bufs.busy
+// fill_text sets text's content from inline nodes, collapsing white space like CSS and turning
+// formatting that differs from text's own style into spans.
+fill_text :: proc(parser: ^Document_Parser, text: ^Text, nodes: []^Html_Node, parent: Parent_Context, scope: Scope) {
+	buffers := &run_buffers
+	reused := !buffers.busy
 	runs: [dynamic]Run
 	if reused {
-		bufs.busy = true
-		if bufs.runs.allocator.procedure == nil do bufs.runs = make([dynamic]Run, 0, 16, runtime.heap_allocator())
-		clear(&bufs.runs)
-		runs = bufs.runs
+		buffers.busy = true
+		if buffers.runs.allocator.procedure == nil {
+			buffers.runs = make([dynamic]Run, 0, 16, runtime.heap_allocator())
+		}
+
+		clear(&buffers.runs)
+		runs = buffers.runs
 	}
 	defer if reused {
-		bufs.runs = runs
-		bufs.busy = false
+		buffers.runs = runs
+		buffers.busy = false
 	}
 
-	collect_runs(p, nodes, ctx, sc, &runs)
-	set_runs(t, runs[:], sc)
+	collect_runs(parser, nodes, parent, scope, &runs)
+	set_runs(text, runs[:], scope)
 }
 
 @(private = "file", thread_local)
@@ -847,160 +1103,191 @@ span_buffers: struct {
 	busy:   bool,
 }
 
-set_runs :: proc(t: ^Text, runs: []Run, sc: Scope) {
-	bufs := &span_buffers
-	reused := !bufs.busy
+set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
+	buffers := &span_buffers
+	reused := !buffers.busy
 	spans: [dynamic]Span
 	ranges: [dynamic][2]int
 	sizes: [dynamic][3]f64
-	text: [dynamic]u8
+	content: [dynamic]u8
 	if reused {
-		bufs.busy = true
-		if bufs.text.allocator.procedure == nil {
+		buffers.busy = true
+		if buffers.text.allocator.procedure == nil {
 			heap := runtime.heap_allocator()
-			bufs.spans = make([dynamic]Span, 0, 16, heap)
-			bufs.ranges = make([dynamic][2]int, 0, 16, heap)
-			bufs.sizes = make([dynamic][3]f64, 0, 16, heap)
-			bufs.text = make([dynamic]u8, 0, 256, heap)
+			buffers.spans = make([dynamic]Span, 0, 16, heap)
+			buffers.ranges = make([dynamic][2]int, 0, 16, heap)
+			buffers.sizes = make([dynamic][3]f64, 0, 16, heap)
+			buffers.text = make([dynamic]u8, 0, 256, heap)
 		}
-		clear(&bufs.spans)
-		clear(&bufs.ranges)
-		clear(&bufs.sizes)
-		clear(&bufs.text)
-		spans, ranges, sizes, text = bufs.spans, bufs.ranges, bufs.sizes, bufs.text
+
+		clear(&buffers.spans)
+		clear(&buffers.ranges)
+		clear(&buffers.sizes)
+		clear(&buffers.text)
+		spans = buffers.spans
+		ranges = buffers.ranges
+		sizes = buffers.sizes
+		content = buffers.text
 	}
 	defer if reused {
-		bufs.spans, bufs.ranges, bufs.sizes, bufs.text = spans, ranges, sizes, text
-		bufs.busy = false
+		buffers.spans = spans
+		buffers.ranges = ranges
+		buffers.sizes = sizes
+		buffers.text = content
+		buffers.busy = false
 	}
 
 	after_space := true
 
-	for r in runs {
-		if r.hard {
-			trim_last_span(&text, ranges[:])
+	for run in runs {
+		if run.hard {
+			trim_last_span(&content, ranges[:])
 			after_space = true
 		}
 
-		start := len(text)
-		if r.hard {
-			append(&text, r.text)
+		start := len(content)
+		if run.hard {
+			append(&content, run.text)
 		} else {
-			collapse_space(&text, r.text, r.in_.white_space, &after_space)
+			collapse_space(&content, run.text, run.inherited.white_space, &after_space)
 			// The node's own transform is kept as a property; a part that differs is baked in.
-			if r.in_.transform != t.transform && len(text) > start {
+			if run.inherited.transform != text.transform && len(content) > start {
 				context.allocator = context.temp_allocator
-				part := apply_transform(string(text[start:]), r.in_.transform)
-				resize(&text, start)
-				append(&text, part)
+				part := apply_transform(string(content[start:]), run.inherited.transform)
+				resize(&content, start)
+				append(&content, part)
 			}
 		}
 
-		if len(text) == start do continue
-
-		span := span_for("", inherited_typography(r.in_), t.typography)
-		append(&sizes, sizing_of(inherited_typography(r.in_)))
-
-		if n := len(spans); n > 0 && same_format(spans[n - 1], span) {
-			ranges[n - 1][1] = len(text)
+		if len(content) == start {
 			continue
 		}
+
+		run_typography := inherited_typography(run.inherited)
+		span := span_for("", run_typography, text.typography)
+		append(&sizes, sizing_of(run_typography))
+
+		span_count := len(spans)
+		if span_count > 0 && same_format(spans[span_count - 1], span) {
+			ranges[span_count - 1][1] = len(content)
+			continue
+		}
+
 		append(&spans, span)
-		append(&ranges, [2]int{start, len(text)})
+		append(&ranges, [2]int{start, len(content)})
 	}
 
-	if !preserves_space(last_white_space(runs)) do trim_last_span(&text, ranges[:])
+	if !preserves_space(last_white_space(runs)) {
+		trim_last_span(&content, ranges[:])
+	}
 
 	kept := 0
-	for s, i in spans {
-		if ranges[i][0] == ranges[i][1] do continue
-		spans[kept], ranges[kept] = s, ranges[i]
+	for span, i in spans {
+		if ranges[i][0] == ranges[i][1] {
+			continue
+		}
+
+		spans[kept] = span
+		ranges[kept] = ranges[i]
 		kept += 1
 	}
 	resize(&spans, kept)
 	resize(&ranges, kept)
 
-	fit_sizing(t, sizes[:], sc)
+	fit_sizing(text, sizes[:], scope)
 
-	t.text, t.spans = "", nil
-	if len(spans) == 0 do return
+	text.text = ""
+	text.spans = nil
+	if len(spans) == 0 {
+		return
+	}
 
-	all := strings.clone(string(text[:]))
+	all_text := strings.clone(string(content[:]))
 
 	// Formatting shared by all of the text belongs to the node, as Paper does.
 	shared := spans[0]
-	for s in spans[1:] {
-		if !same_format(shared, s) {
-			t.spans = make([dynamic]Span, len(spans), len(spans))
-			for &out, i in t.spans {
-				out = spans[i]
-				out.text = all[ranges[i][0]:ranges[i][1]]
+	for span in spans[1:] {
+		if !same_format(shared, span) {
+			text.spans = make([dynamic]Span, len(spans), len(spans))
+			for &text_span, i in text.spans {
+				text_span = spans[i]
+				text_span.text = all_text[ranges[i][0]:ranges[i][1]]
 			}
+
 			return
 		}
 	}
 
-	apply_span_format(t, shared)
-	t.text = all
+	apply_span_format(text, shared)
+	text.text = all_text
 }
 
 // trim_last_span drops the spaces that end the text, which belong to its last span.
 @(private = "file")
 trim_last_span :: proc(text: ^[dynamic]u8, ranges: [][2]int) {
-	n := len(ranges)
-	if n == 0 do return
-	for len(text) > ranges[n - 1][0] && text[len(text) - 1] == ' ' do pop(text)
-	ranges[n - 1][1] = len(text)
+	if len(ranges) == 0 {
+		return
+	}
+
+	last := len(ranges) - 1
+	for len(text) > ranges[last][0] && text[len(text) - 1] == ' ' {
+		pop(text)
+	}
+	ranges[last][1] = len(text)
 }
 
 last_white_space :: proc(runs: []Run) -> string {
-	if len(runs) == 0 do return "normal"
-	return runs[len(runs) - 1].in_.white_space
+	if len(runs) == 0 {
+		return "normal"
+	}
+
+	return runs[len(runs) - 1].inherited.white_space
 }
 
 // apply_span_format moves a span's formatting onto the text, which then owns it.
-apply_span_format :: proc(t: ^Text, s: Span) {
-	if v, ok := s.font_family.?; ok {
-		t.font_family = v
-		t.own += {.Font_Family}
+apply_span_format :: proc(text: ^Text, span: Span) {
+	if value, ok := span.font_family.?; ok {
+		text.font_family = value
+		text.own += {.Font_Family}
 	}
 
-	if v, ok := s.font_weight.?; ok {
-		t.font_weight = v
-		t.own += {.Font_Weight}
+	if value, ok := span.font_weight.?; ok {
+		text.font_weight = value
+		text.own += {.Font_Weight}
 	}
 
-	if v, ok := s.italic.?; ok {
-		t.italic = v
-		t.own += {.Italic}
+	if value, ok := span.italic.?; ok {
+		text.italic = value
+		text.own += {.Italic}
 	}
 
-	if v, ok := s.color.?; ok {
-		t.color = v
-		t.own += {.Color}
+	if value, ok := span.color.?; ok {
+		text.color = value
+		text.own += {.Color}
 	}
 
-	if v, ok := s.decoration.?; ok {
-		t.decoration = v
-		t.own += {.Decoration}
+	if value, ok := span.decoration.?; ok {
+		text.decoration = value
+		text.own += {.Decoration}
 	}
 
-	if v, ok := s.font_features.?; ok {
-		t.font_features = v
-		t.own += {.Font_Features}
+	if value, ok := span.font_features.?; ok {
+		text.font_features = value
+		text.own += {.Font_Features}
 	}
 }
 
 // sizing_of is the part of a typography a span cannot carry: size, line height, letter spacing.
-sizing_of :: proc(ty: Typography) -> [3]f64 {
-	return {ty.font_size, round4(ty.line_height), ty.letter_spacing}
+sizing_of :: proc(typography: Typography) -> [3]f64 {
+	return {typography.font_size, round4(typography.line_height), typography.letter_spacing}
 }
 
-// fit_sizing gives t the size shared by all of its text. Parts that differ in size cannot be
+// fit_sizing gives text the size shared by all of its text. Parts that differ in size cannot be
 // spans, so they use the text's.
-fit_sizing :: proc(t: ^Text, sizes: [][3]f64, sc: Scope) {
-	own := sizing_of(t.typography)
-	differs, mixed := false, false
+fit_sizing :: proc(text: ^Text, sizes: [][3]f64, scope: Scope) {
+	own := sizing_of(text.typography)
+	differs := false
+	mixed := false
 
 	for size in sizes {
 		differs = differs || size != own
@@ -1011,7 +1298,7 @@ fit_sizing :: proc(t: ^Text, sizes: [][3]f64, sc: Scope) {
 	case !differs:
 	case mixed:
 		warn(
-			sc,
+			scope,
 			"font-size",
 			"",
 			"parts of a text can only differ in font-weight, font-style, font-family, color and text-decoration; the parts that differ in size, line height or letter spacing use the text's",
@@ -1019,23 +1306,38 @@ fit_sizing :: proc(t: ^Text, sizes: [][3]f64, sc: Scope) {
 		)
 
 	case:
-		t.font_size, t.line_height, t.letter_spacing = sizes[0][0], sizes[0][1], sizes[0][2]
-		t.own += {.Font_Size, .Line_Height, .Letter_Spacing}
+		shared_size := sizes[0]
+		text.font_size = shared_size[0]
+		text.line_height = shared_size[1]
+		text.letter_spacing = shared_size[2]
+		text.own += {.Font_Size, .Line_Height, .Letter_Spacing}
 	}
 }
 
-// span_for is text styled as typo inside a text styled as base.
-span_for :: proc(text: string, typo, base: Typography) -> Span {
+// span_for is text styled as typography inside a text styled as base.
+span_for :: proc(text: string, typography, base: Typography) -> Span {
 	span := Span {
 		text = text,
 	}
 
-	if typo.font_family != base.font_family do span.font_family = typo.font_family
-	if typo.font_weight != base.font_weight do span.font_weight = typo.font_weight
-	if typo.italic != base.italic do span.italic = typo.italic
-	if typo.color != base.color do span.color = typo.color
-	if typo.decoration != base.decoration do span.decoration = typo.decoration
-	if typo.font_features != base.font_features do span.font_features = typo.font_features
+	if typography.font_family != base.font_family {
+		span.font_family = typography.font_family
+	}
+	if typography.font_weight != base.font_weight {
+		span.font_weight = typography.font_weight
+	}
+	if typography.italic != base.italic {
+		span.italic = typography.italic
+	}
+	if typography.color != base.color {
+		span.color = typography.color
+	}
+	if typography.decoration != base.decoration {
+		span.decoration = typography.decoration
+	}
+	if typography.font_features != base.font_features {
+		span.font_features = typography.font_features
+	}
 
 	return span
 }
@@ -1057,29 +1359,38 @@ collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space
 	if preserves_space(white_space) {
 		rest := text
 		for {
-			i := strings.index(rest, "\r\n")
-			if i < 0 do break
-			append(out, rest[:i])
+			crlf := strings.index(rest, "\r\n")
+			if crlf < 0 {
+				break
+			}
+
+			append(out, rest[:crlf])
 			append(out, '\n')
-			rest = rest[i + 2:]
+			rest = rest[crlf + 2:]
 		}
 		append(out, rest)
-		if text != "" do after_space^ = strings.has_suffix(text, "\n")
+
+		if text != "" {
+			after_space^ = strings.has_suffix(text, "\n")
+		}
+
 		return
 	}
 
 	start := len(out)
 	keep_breaks := white_space == "pre-line"
 
-	for r in text {
-		if keep_breaks && r == '\n' {
-			for len(out) > start && out[len(out) - 1] == ' ' do pop(out)
+	for character in text {
+		if keep_breaks && character == '\n' {
+			for len(out) > start && out[len(out) - 1] == ' ' {
+				pop(out)
+			}
 			append(out, '\n')
 			after_space^ = true
 			continue
 		}
 
-		if css_is_space(r) {
+		if css_is_space(character) {
 			if !after_space^ {
 				append(out, ' ')
 				after_space^ = true
@@ -1087,8 +1398,8 @@ collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space
 			continue
 		}
 
-		bytes, n := utf8.encode_rune(r)
-		append(out, ..bytes[:n])
+		bytes, byte_count := utf8.encode_rune(character)
+		append(out, ..bytes[:byte_count])
 		after_space^ = false
 	}
 }
@@ -1102,28 +1413,40 @@ apply_transform :: proc(text: string, transform: Text_Transform) -> string {
 
 	case .Capitalize:
 		runes := utf8_runes(text)
-		out := make([]rune, len(runes))
+		titled := make([]rune, len(runes))
 
-		for r, i in runes {
-			out[i] = r
-			if i == 0 || !unicode.is_letter(runes[i - 1]) && !unicode.is_digit(runes[i - 1]) && runes[i - 1] != '\'' {
-				out[i] = unicode.to_title(r)
+		for character, i in runes {
+			titled[i] = character
+
+			starts_word := i == 0
+			if i > 0 {
+				previous := runes[i - 1]
+				starts_word = !unicode.is_letter(previous) && !unicode.is_digit(previous) && previous != '\''
+			}
+			if starts_word {
+				titled[i] = unicode.to_title(character)
 			}
 		}
 
-		return utf8.runes_to_string(out)
+		return utf8.runes_to_string(titled)
 	case .None:
 	}
 
 	return text
 }
 
-parse_image :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx, sc: Scope) -> Node {
+parse_image :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	style: ^Style,
+	parent: Parent_Context,
+	scope: Scope,
+) -> Node {
 	src, _ := html_attr(el, "src")
 	src = strings.trim_space(src)
 	if src == "" {
 		warn(
-			sc,
+			scope,
 			"src",
 			"",
 			"<img> needs a src, so it was skipped",
@@ -1132,159 +1455,209 @@ parse_image :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx,
 		return nil
 	}
 
-	img := new(Image)
-	img.base = parser_base(p, el, "Image")
-	img.src = src
-	apply_image(st, img, ctx, {attr_length(el, "width"), attr_length(el, "height")}, sc)
-	check_image_url(src, "src", sc)
+	image := new(Image)
+	image.base = parser_base(parser, el, "Image")
+	image.src = src
 
-	if img.fill != nil {
-		warn(sc, "background", "", "images have no background", "put the background on a box around the image")
-		img.fill = nil
+	intrinsic := [2]Maybe(f64){attr_length(el, "width"), attr_length(el, "height")}
+	apply_image(style, image, parent, intrinsic, scope)
+	check_image_url(src, "src", scope)
+
+	if image.fill != nil {
+		warn(scope, "background", "", "images have no background", "put the background on a box around the image")
+		image.fill = nil
 	}
 
-	return img
+	return image
 }
 
 // attr_length reads a width or height attribute in px.
 attr_length :: proc(el: ^Html_Node, name: string) -> Maybe(f64) {
 	value, ok := html_attr(el, name)
-	if !ok do return nil
+	if !ok {
+		return nil
+	}
 
 	trimmed := strings.trim_space(value)
 	trimmed = strings.trim_suffix(trimmed, "px")
 
-	v, vok := css_number(trimmed)
-	if !vok || v <= 0 || !in_range(v) do return nil
-
-	return round2(v)
-}
-
-parse_svg :: proc(p: ^Doc_Parser, el: ^Html_Node, st: ^Style, ctx: Parent_Ctx, sc: Scope) -> Node {
-	s := new(SVG)
-	s.base = parser_base(p, el, "svg")
-	s.color, s.own_color = st.inherit.typo.color, st.text.color != nil
-
-	if c, ok := html_attr(el, "color"); ok {
-		if parsed, pok := parse_color(c); pok do s.color, s.own_color = parsed, true
-	}
-
-	apply_base(st, &s.base, ctx, sc)
-	leaf_percent(st, &s.base, sc)
-
-	if s.w.mode == .Fill || s.h.mode == .Fill {
-		warn(sc, "width/height", "100%", "an svg needs a size in px", "set width and height in px")
-		if s.w.mode == .Fill do s.w = SIZE_HUG
-		if s.h.mode == .Fill do s.h = SIZE_HUG
-	}
-
-	intrinsic := [2]Maybe(f64){attr_length(el, "width"), attr_length(el, "height")}
-	if box, ok := view_box(el); ok {
-		w, has_w := intrinsic[0].?
-		h, has_h := intrinsic[1].?
-
-		switch {
-		case !has_w && !has_h:
-			intrinsic = {box.w, box.h}
-		case has_w && !has_h && box.w > 0:
-			intrinsic[1] = round2(w * box.h / box.w)
-		case has_h && !has_w && box.h > 0:
-			intrinsic[0] = round2(h * box.w / box.h)
-		}
-	}
-	fix_leaf_size(&s.base, intrinsic, st.aspect, known_width(s.base, ctx), sc, 24)
-
-	markup, err := svg_markup(el, decls_of(p, el), s.w.px, s.h.px, sc)
-	if err != "" {
-		p.err = err
+	length, length_ok := css_number(trimmed)
+	if !length_ok || length <= 0 || !in_range(length) {
 		return nil
 	}
 
-	s.markup = markup
-	return s
+	return round2(length)
+}
+
+SVG_FALLBACK_SIZE :: 24
+
+parse_svg :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	style: ^Style,
+	parent: Parent_Context,
+	scope: Scope,
+) -> Node {
+	svg_node := new(SVG)
+	svg_node.base = parser_base(parser, el, "svg")
+	svg_node.color = style.inherit.typo.color
+	svg_node.own_color = style.text.color != nil
+
+	if color_attr, ok := html_attr(el, "color"); ok {
+		if parsed, parsed_ok := parse_color(color_attr); parsed_ok {
+			svg_node.color = parsed
+			svg_node.own_color = true
+		}
+	}
+
+	apply_base(style, &svg_node.base, parent, scope)
+	leaf_percent(style, &svg_node.base, scope)
+
+	if svg_node.w.mode == .Fill || svg_node.h.mode == .Fill {
+		warn(scope, "width/height", "100%", "an svg needs a size in px", "set width and height in px")
+		if svg_node.w.mode == .Fill {
+			svg_node.w = SIZE_HUG
+		}
+		if svg_node.h.mode == .Fill {
+			svg_node.h = SIZE_HUG
+		}
+	}
+
+	intrinsic := [2]Maybe(f64){attr_length(el, "width"), attr_length(el, "height")}
+	if view, ok := view_box(el); ok {
+		width, has_width := intrinsic[0].?
+		height, has_height := intrinsic[1].?
+
+		switch {
+		case !has_width && !has_height:
+			intrinsic = {view.w, view.h}
+		case has_width && !has_height && view.w > 0:
+			intrinsic[1] = round2(width * view.h / view.w)
+		case has_height && !has_width && view.h > 0:
+			intrinsic[0] = round2(height * view.w / view.h)
+		}
+	}
+
+	parent_width := known_width(svg_node.base, parent)
+	fix_leaf_size(&svg_node.base, intrinsic, style.aspect, parent_width, scope, SVG_FALLBACK_SIZE)
+
+	markup, err := svg_markup(el, decls_of(parser, el), svg_node.w.px, svg_node.h.px, scope)
+	if err != "" {
+		parser.err = err
+		return nil
+	}
+
+	svg_node.markup = markup
+
+	return svg_node
 }
 
 view_box :: proc(el: ^Html_Node) -> (Dimensions, bool) {
+	is_separator :: proc(character: rune) -> bool {
+		return character == ',' || css_is_space(character)
+	}
+
 	value, ok := html_attr(el, "viewBox")
-	if !ok do return {}, false
+	if !ok {
+		return {}, false
+	}
 
-	parts := strings.fields_proc(value, proc(r: rune) -> bool {return r == ',' || css_is_space(r)})
-	if len(parts) != 4 do return {}, false
+	parts := strings.fields_proc(value, is_separator)
+	if len(parts) != 4 {
+		return {}, false
+	}
 
-	w, ok_w := css_number(parts[2])
-	h, ok_h := css_number(parts[3])
-	if !ok_w || !ok_h || w <= 0 || h <= 0 || !in_range(w) || !in_range(h) do return {}, false
+	width, width_ok := css_number(parts[2])
+	height, height_ok := css_number(parts[3])
+	invalid := !width_ok || !height_ok || width <= 0 || height <= 0 || !in_range(width) || !in_range(height)
+	if invalid {
+		return {}, false
+	}
 
-	return Dimensions{w, h}, true
+	return Dimensions{width, height}, true
 }
 
 // parse_rich_text reads the inner HTML of a text node: inline formatting only, with white space
 // preserved as in Paper's set_text_content.
-parse_rich_text :: proc(src: string, t: ^Text, in_: Inherited, sc: Scope) -> string {
+parse_rich_text :: proc(src: string, text: ^Text, inherited: Inherited, scope: Scope) -> string {
 	fragment, err := parse_fragment(src)
-	if err != "" do return err
+	if err != "" {
+		return err
+	}
 
-	in_ := in_
-	in_.white_space = "pre-wrap"
-	ctx := Parent_Ctx {
-		inherit = in_,
+	inherited := inherited
+	inherited.white_space = "pre-wrap"
+	text_context := Parent_Context {
+		inherit = inherited,
 		flow    = true,
 	}
 
-	p := new(Doc_Parser)
-	p.ws = sc.ws
-	nodes := flatten_blocks(fragment[:], sc)
+	parser := new(Document_Parser)
+	parser.warnings = scope.warnings
+	nodes := flatten_blocks(fragment[:], scope)
 
-	fill_text(p, t, nodes[:], ctx, sc)
+	fill_text(parser, text, nodes[:], text_context, scope)
 
 	return ""
 }
 
 // flatten_blocks keeps the inline content of block elements, one line each.
-flatten_blocks :: proc(nodes: []^Html_Node, sc: Scope) -> [dynamic]^Html_Node {
+flatten_blocks :: proc(nodes: []^Html_Node, scope: Scope) -> [dynamic]^Html_Node {
 	out: [dynamic]^Html_Node
-	for n in nodes {
-		if n.type != .Element || default_display(n.data) == "inline" {
-			append(&out, n)
+	for node in nodes {
+		if node.type != .Element || default_display(node.data) == "inline" {
+			append(&out, node)
 			continue
 		}
 
 		warn(
-			sc,
+			scope,
 			"",
 			"",
-			strings.concatenate({"<", n.data, "> is not inline formatting; its text was kept"}),
+			strings.concatenate({"<", node.data, "> is not inline formatting; its text was kept"}),
 			"use only b, strong, i, em, u, s, span and br in a text",
 		)
 
 		if len(out) > 0 {
-			br := new(Html_Node)
-			br.type, br.data = .Element, "br"
-			append(&out, br)
+			line_break := new(Html_Node)
+			line_break.type = .Element
+			line_break.data = "br"
+			append(&out, line_break)
 		}
 
-		for c in flatten_blocks(child_nodes(n), sc) do append(&out, c)
+		for child in flatten_blocks(child_nodes(node), scope) {
+			append(&out, child)
+		}
 	}
 
 	return out
 }
 
 quote_family :: proc(family: string) -> string {
-	if strings.index_proc(
-		   family,
-		   proc(r: rune) -> bool {return !unicode.is_letter(r) && !unicode.is_digit(r) && r != '-'},
-	   ) >=
-	   0 {
+	needs_quotes :: proc(character: rune) -> bool {
+		return !unicode.is_letter(character) && !unicode.is_digit(character) && character != '-'
+	}
+
+	if strings.index_proc(family, needs_quotes) >= 0 {
 		return quote_css(family)
 	}
+
 	return family
 }
 
 // position_of is the position an element's declarations give it.
 position_of :: proc(decls: []Decl) -> string {
 	position := ""
-	for d in decls do if d.prop == "position" do position = lower(strings.trim_space(d.value))
-	if position == "fixed" do return "absolute"
+	for decl in decls {
+		if decl.prop == "position" {
+			position = lower(strings.trim_space(decl.value))
+		}
+	}
+
+	if position == "fixed" {
+		return "absolute"
+	}
+
 	return position
 }
 
@@ -1298,51 +1671,73 @@ INSTANCE_TAG :: "designobo-instance"
 INSTANCE_TAG_ATTR :: "data-designobo-tag"
 
 is_component_tag :: proc(name: string, lib: ^Library) -> bool {
-	if name == "" || !unicode.is_letter(rune(name[0])) do return false
-	if unicode.is_upper(rune(name[0])) do return true
-	if lib == nil || html_is_atom(lower(name)) || strings.contains(name, "-") do return false
+	if name == "" || !unicode.is_letter(rune(name[0])) {
+		return false
+	}
+	if unicode.is_upper(rune(name[0])) {
+		return true
+	}
+	if lib == nil || html_is_atom(lower(name)) || strings.contains(name, "-") {
+		return false
+	}
+
 	return len(lib_named(lib, component_key(name))) > 0
 }
 
 // rewrite_component_tags marks component tags in src for the HTML parser; quotes, comments and
 // svg content pass through as they are.
 rewrite_component_tags :: proc(src: string, lib: ^Library, shifts: ^[dynamic]Tag_Shift = nil) -> string {
-	if !strings.contains(src, "<") do return src
+	if !strings.contains(src, "<") {
+		return src
+	}
+
 	out: strings.Builder
 	started := false
 	// kept is where the part of src not yet written to out starts.
 	kept := 0
-	svg := 0
-	i := 0
+	svg_depth := 0
+	cursor := 0
 
-	for i < len(src) {
-		lt := strings.index_byte(src[i:], '<')
-		if lt < 0 do break
-		i += lt
+	for cursor < len(src) {
+		next_open := strings.index_byte(src[cursor:], '<')
+		if next_open < 0 {
+			break
+		}
+		cursor += next_open
 
-		if strings.has_prefix(src[i:], "<!--") {
-			end := strings.index(src[i + 4:], "-->")
-			if end < 0 do break
-			i += 4 + end + 3
+		if strings.has_prefix(src[cursor:], "<!--") {
+			comment_end := strings.index(src[cursor + 4:], "-->")
+			if comment_end < 0 {
+				break
+			}
+
+			cursor += 4 + comment_end + 3
 			continue
 		}
 
-		closing := strings.has_prefix(src[i:], "</")
-		start := i + 1
-		if closing do start += 1
+		closing := strings.has_prefix(src[cursor:], "</")
+		start := cursor + 1
+		if closing {
+			start += 1
+		}
 
 		name_end := start
-		for name_end < len(src) && is_tag_char(src[name_end]) do name_end += 1
+		for name_end < len(src) && is_tag_char(src[name_end]) {
+			name_end += 1
+		}
 		name := src[start:name_end]
 		tag_end := tag_close(src, name_end)
 
 		if strings.equal_fold(name, "svg") {
-			if closing do svg = max(svg - 1, 0)
-			else do svg += 1
+			if closing {
+				svg_depth = max(svg_depth - 1, 0)
+			} else {
+				svg_depth += 1
+			}
 		}
 
-		if svg > 0 || !is_component_tag(name, lib) || tag_end < 0 {
-			i += 1
+		if svg_depth > 0 || !is_component_tag(name, lib) || tag_end < 0 {
+			cursor += 1
 			continue
 		}
 
@@ -1350,35 +1745,63 @@ rewrite_component_tags :: proc(src: string, lib: ^Library, shifts: ^[dynamic]Tag
 			out = strings.builder_make(0, len(src) + len(src) / 8)
 			started = true
 		}
-		strings.write_string(&out, src[kept:i])
+		strings.write_string(&out, src[kept:cursor])
 
 		from := strings.builder_len(out)
+		after_tag := tag_end + 1
 		if closing {
 			strings.write_string(&out, "</" + INSTANCE_TAG + ">")
-			if shifts != nil do append(shifts, Tag_Shift{from, strings.builder_len(out), i, tag_end + 1})
-			i = tag_end + 1
-			kept = i
+			if shifts != nil {
+				shift := Tag_Shift {
+					from  = from,
+					to    = strings.builder_len(out),
+					start = cursor,
+					end   = after_tag,
+				}
+				append(shifts, shift)
+			}
+
+			cursor = after_tag
+			kept = cursor
 			continue
 		}
 
 		attrs := src[name_end:tag_end]
 		trimmed := strings.trim_right(attrs, " \t\n\r")
 		self_closing := strings.has_suffix(trimmed, "/")
-		if self_closing do attrs = trimmed[:len(trimmed) - 1]
+		if self_closing {
+			attrs = trimmed[:len(trimmed) - 1]
+		}
 
 		strings.write_string(&out, "<" + INSTANCE_TAG + " " + INSTANCE_TAG_ATTR + `="`)
 		strings.write_string(&out, name)
 		strings.write_string(&out, `"`)
 		strings.write_string(&out, attrs)
 		strings.write_string(&out, ">")
-		if self_closing do strings.write_string(&out, "</" + INSTANCE_TAG + ">")
-		if shifts != nil do append(shifts, Tag_Shift{from, strings.builder_len(out), i, tag_end + 1})
-		i = tag_end + 1
-		kept = i
+		if self_closing {
+			strings.write_string(&out, "</" + INSTANCE_TAG + ">")
+		}
+
+		if shifts != nil {
+			shift := Tag_Shift {
+				from  = from,
+				to    = strings.builder_len(out),
+				start = cursor,
+				end   = after_tag,
+			}
+			append(shifts, shift)
+		}
+
+		cursor = after_tag
+		kept = cursor
 	}
 
-	if !started do return src
+	if !started {
+		return src
+	}
+
 	strings.write_string(&out, src[kept:])
+
 	return strings.to_string(out)
 }
 
@@ -1390,40 +1813,59 @@ Tag_Shift :: struct {
 
 // parse_source parses HTML as written, component tags included, with each element's place in src.
 parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string) {
-	if len(src) > MAX_HTML_BYTES do return parse_fragment(src)
+	written_offset :: proc(shifts: []Tag_Shift, offset: int) -> int {
+		last_before := -1
+		for shift, i in shifts {
+			if shift.from > offset {
+				break
+			}
+			last_before = i
+		}
+		if last_before < 0 {
+			return offset
+		}
+
+		shift := shifts[last_before]
+		switch {
+		case offset >= shift.to:
+			return offset - shift.to + shift.end
+		case offset == shift.from:
+			return shift.start
+		}
+
+		return shift.end
+	}
+
+	remap :: proc(node: ^Html_Node, shifts: []Tag_Shift) {
+		if node.type == .Element {
+			node.at = {
+				written_offset(shifts, node.at.start),
+				written_offset(shifts, node.at.open_end),
+				written_offset(shifts, node.at.close_start),
+				written_offset(shifts, node.at.end),
+			}
+		}
+
+		for child := node.first_child; child != nil; child = child.next_sibling {
+			remap(child, shifts)
+		}
+	}
+
+	if len(src) > MAX_HTML_BYTES {
+		return parse_fragment(src)
+	}
+
 	shifts: [dynamic]Tag_Shift
 	rewritten := rewrite_component_tags(src, lib, &shifts)
 	nodes, err := parse_fragment(rewritten)
-	if err != "" || len(shifts) == 0 do return nodes, err
+	if err != "" || len(shifts) == 0 {
+		return nodes, err
+	}
 
-	at :: proc(shifts: []Tag_Shift, o: int) -> int {
-		k := -1
-		for s, i in shifts {
-			if s.from > o do break
-			k = i
-		}
-		if k < 0 do return o
-		s := shifts[k]
-		switch {
-		case o >= s.to:
-			return o - s.to + s.end
-		case o == s.from:
-			return s.start
-		}
-		return s.end
+	for node in nodes {
+		remap(node, shifts[:])
 	}
-	remap :: proc(n: ^Html_Node, shifts: []Tag_Shift) {
-		if n.type == .Element {
-			n.src = {
-				at(shifts, n.src.start),
-				at(shifts, n.src.open_end),
-				at(shifts, n.src.close_start),
-				at(shifts, n.src.end),
-			}
-		}
-		for c := n.first_child; c != nil; c = c.next_sibling do remap(c, shifts)
-	}
-	for n in nodes do remap(n, shifts[:])
+
 	return nodes, ""
 }
 
@@ -1431,21 +1873,29 @@ is_tag_char :: proc(c: byte) -> bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == ':'
 }
 
-// tag_close is the index of the > that ends a tag whose attributes start at i, skipping quotes.
-tag_close :: proc(src: string, i: int) -> int {
-	j := i
+// tag_close is the index of the > that ends a tag whose attributes start at attrs_start, skipping
+// quotes.
+tag_close :: proc(src: string, attrs_start: int) -> int {
+	cursor := attrs_start
 	for {
-		j = tag_skip(src, j)
-		if j >= len(src) do return -1
-		switch c := src[j]; c {
+		cursor = tag_skip(src, cursor)
+		if cursor >= len(src) {
+			return -1
+		}
+
+		stop := src[cursor]
+		switch stop {
 		case '>':
-			return j
+			return cursor
 		case '<':
 			return -1
 		case:
-			k := strings.index_byte(src[j + 1:], c)
-			if k < 0 do return -1
-			j += k + 2
+			quote_end := strings.index_byte(src[cursor + 1:], stop)
+			if quote_end < 0 {
+				return -1
+			}
+
+			cursor += quote_end + 2
 		}
 	}
 }
@@ -1466,110 +1916,140 @@ INSTANCE_ATTRS := map[string]bool {
 }
 
 // parse_instance turns an instance element into an instance of its component.
-parse_instance :: proc(p: ^Doc_Parser, el: ^Html_Node, ctx: Parent_Ctx, depth: int) -> Node {
+parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context, depth: int) -> Node {
 	tag, _ := html_attr(el, INSTANCE_TAG_ATTR)
 	of, _ := html_attr(el, "of")
-	sc := scope_for(p, el)
-	sc.element = strings.concatenate({"<", tag, ">"})
+	scope := scope_for(parser, el)
+	scope.element = strings.concatenate({"<", tag, ">"})
 
-	c, err := resolve_component(p.lib, tag, of)
+	component, err := resolve_component(parser.lib, tag, of)
 	dangling := false
 	if err != "" {
-		file, ok := strconv.parse_i64_of_base(strings.trim_suffix(strings.trim_space(of), "-0"), 10)
-		if !p.stored || !ok {
-			p.err = err
+		file_text := strings.trim_suffix(strings.trim_space(of), "-0")
+		file, ok := strconv.parse_i64_of_base(file_text, 10)
+		if !parser.stored || !ok {
+			parser.err = err
 			return nil
 		}
 
 		// Nothing to read its props and slots against: they stay as written.
 		empty := new(Box)
 		empty.id = root_id(file)
-		c, dangling = Component {
-				file = file,
-				name = tag,
-				doc = Document{root = empty},
-			}, true
+		component = Component {
+			file = file,
+			name = tag,
+			doc = Document{root = empty},
+		}
+		dangling = true
 	}
 
-	if file_id := doc_file_id(p.doc^); !dangling && uses_file(p.lib, c.file, file_id, 0) {
-		p.err = fmt.aprintf("%s: <%s> can't go in %s, which it is or places itself", ERR_CYCLE, tag, root_id(file_id))
+	file_id := doc_file_id(parser.doc^)
+	if !dangling && uses_file(parser.lib, component.file, file_id, 0) {
+		parser.err = fmt.aprintf(
+			"%s: <%s> can't go in %s, which it is or places itself",
+			ERR_CYCLE,
+			tag,
+			root_id(file_id),
+		)
 		return nil
 	}
 
-	if !dangling && nesting_depth(p.lib, c.file, 1) > MAX_INSTANCE_DEPTH {
-		p.err = fmt.aprintf("%s: <%s> places instances more than %d deep", ERR_INSTANCE_DEPTH, tag, MAX_INSTANCE_DEPTH)
+	if !dangling && nesting_depth(parser.lib, component.file, 1) > MAX_INSTANCE_DEPTH {
+		parser.err = fmt.aprintf(
+			"%s: <%s> places instances more than %d deep",
+			ERR_INSTANCE_DEPTH,
+			tag,
+			MAX_INSTANCE_DEPTH,
+		)
 		return nil
 	}
 
-	sig := signature_of(c.doc)
-	inst := new(Instance)
-	inst.base = parser_base(p, el, c.name)
-	inst.component = c.file
+	signature := signature_of(component.doc)
+	instance := new(Instance)
+	instance.base = parser_base(parser, el, component.name)
+	instance.component = component.file
 
-	for a in el.attrs {
-		if a.namespace != "" || INSTANCE_ATTRS[a.key] || strings.has_prefix(a.key, "data-") || strings.has_prefix(a.key, "aria-") do continue
+	for attr in el.attrs {
+		not_a_prop :=
+			attr.namespace != "" ||
+			INSTANCE_ATTRS[attr.key] ||
+			strings.has_prefix(attr.key, "data-") ||
+			strings.has_prefix(attr.key, "aria-")
+		if not_a_prop {
+			continue
+		}
 
-		param, ok := sig_param(sig, a.key)
-		if !ok && p.stored {
-			inst.props[a.key] = a.val
+		param, ok := signature_param(signature, attr.key)
+		if !ok && parser.stored {
+			instance.props[attr.key] = attr.value
 			continue
 		}
 
 		if !ok {
-			p.err = unknown_param(c.name, sig, a.key)
+			parser.err = unknown_param(component.name, signature, attr.key)
 			return nil
 		}
 
-		value, vok := param_value(param, a.val)
-		if !vok {
-			p.err = fmt.aprintf("%s: %s=%q of <%s> %s", ERR_UNKNOWN_PROP, param.name, a.val, tag, param_expects(param))
+		value, value_ok := param_value(param, attr.value)
+		if !value_ok {
+			parser.err = fmt.aprintf(
+				"%s: %s=%q of <%s> %s",
+				ERR_UNKNOWN_PROP,
+				param.name,
+				attr.value,
+				tag,
+				param_expects(param),
+			)
 			return nil
 		}
 
-		if word := lower(strings.trim_space(value)); param.type == PARAM_TEXT && (word == "true" || word == "false") {
+		word := lower(strings.trim_space(value))
+		is_boolean_word := word == "true" || word == "false"
+		if param.type == PARAM_TEXT && is_boolean_word {
 			warn(
-				sc,
-				a.key,
+				scope,
+				attr.key,
 				value,
 				strings.concatenate({param.name, " is a text, so the instance shows the word ", word}),
 				"pass the text to show; hide its layer with a show/hide prop of the component",
 			)
 		}
 
-		inst.props[param.name] = value
+		instance.props[param.name] = value
 	}
 
-	style := computed(p, el, ctx, sc)
-	st := &style
-	apply_base(st, &inst.base, ctx, sc)
-	inst.sized_w, inst.sized_h = instance_sized(st, ctx)
+	style := computed(parser, el, parent, scope)
+	apply_base(&style, &instance.base, parent, scope)
+	instance.sized_w, instance.sized_h = instance_sized(&style, parent)
 
-	for d in decls_of(p, el) {
-		if group_of(d.prop, d.value) != .Base {
-			add: map[string]string
-			add[d.prop] = d.value
-			inst.css = merge_css(inst.css, add)
+	for decl in decls_of(parser, el) {
+		if group_of(decl.prop, decl.value) != .Base {
+			added: map[string]string
+			added[decl.prop] = decl.value
+			instance.css = merge_css(instance.css, added)
 		}
 	}
 
-	holders, herr := slot_content(p, el, inst, c, sig, ctx, depth)
-	if herr != "" {
-		p.err = herr
+	holders, holders_err := slot_content(parser, el, instance, component, signature, parent, depth)
+	if holders_err != "" {
+		parser.err = holders_err
 		return nil
 	}
-	inst.children = holders
-	return inst
+
+	instance.children = holders
+
+	return instance
 }
 
 // slot_content puts an instance element's children in boxes by the slot they fill: the default
 // one, or the one named by their slot attribute.
 slot_content :: proc(
-	p: ^Doc_Parser,
+	parser: ^Document_Parser,
 	el: ^Html_Node,
-	inst: ^Instance,
-	c: Component,
-	sig: Signature,
-	ctx: Parent_Ctx,
+	instance: ^Instance,
+	component: Component,
+	signature: Signature,
+	parent: Parent_Context,
 	depth: int,
 ) -> (
 	[dynamic]Node,
@@ -1579,8 +2059,12 @@ slot_content :: proc(
 	groups: map[string][dynamic]^Html_Node
 
 	for child in child_nodes(el) {
-		if child.type == .Text && strings.trim_space(child.data) == "" do continue
-		if child.type != .Text && child.type != .Element do continue
+		if child.type == .Text && strings.trim_space(child.data) == "" {
+			continue
+		}
+		if child.type != .Text && child.type != .Element {
+			continue
+		}
 
 		name := ""
 		if child.type == .Element {
@@ -1588,7 +2072,9 @@ slot_content :: proc(
 			name = strings.trim_space(name)
 		}
 
-		if name not_in groups do append(&order, name)
+		if name not_in groups {
+			append(&order, name)
+		}
 		group := groups[name]
 		append(&group, child)
 		groups[name] = group
@@ -1597,39 +2083,57 @@ slot_content :: proc(
 	holders: [dynamic]Node
 	for name in order {
 		key := name
-		slot, err := slot_layer(c, name)
-		if err != "" && p.stored do slot, err = new(Box), ""
-		if err != "" do return nil, err
+		slot, err := slot_layer(component, name)
+		if err != "" && parser.stored {
+			slot = new(Box)
+			err = ""
+		}
+		if err != "" {
+			return nil, err
+		}
 
 		holder := new(Box)
 		part := "slot"
-		if name != "" do part = strings.concatenate({"slot-", name}) if valid_name(name) else fmt.aprintf("slot%d", len(holders))
-		holder.id = inner_id(p, inst.id, part)
+		if name != "" {
+			if valid_name(name) {
+				part = strings.concatenate({"slot-", name})
+			} else {
+				part = fmt.aprintf("slot%d", len(holders))
+			}
+		}
+		holder.id = inner_id(parser, instance.id, part)
 
 		holder.name = slot_name(name)
-		holder.w, holder.h = SIZE_HUG, SIZE_HUG
+		holder.w = SIZE_HUG
+		holder.h = SIZE_HUG
 		holder.slot = key
-		holder.layout, holder.align, holder.justify = slot.layout, slot.align, slot.justify
-		holder.wrap, holder.gap, holder.padding = slot.wrap, slot.gap, slot.padding
+		holder.layout = slot.layout
+		holder.align = slot.align
+		holder.justify = slot.justify
+		holder.wrap = slot.wrap
+		holder.gap = slot.gap
+		holder.padding = slot.padding
 		holder.grid = slot.grid
 		holder.text_style = slot.text_style
 
-		child_ctx := box_ctx(holder, ctx)
-		child_ctx.inherit = inherited_with(ctx.inherit, holder.text_style)
-		child_ctx.positioned = true
+		child_context := box_context(holder, parent)
+		child_context.inherit = inherited_with(parent.inherit, holder.text_style)
+		child_context.positioned = true
 
-		outer := p.holder
-		p.holder = holder.id
-		defer p.holder = outer
-		holder.children = parse_content(
-			p,
-			groups[name][:],
-			child_ctx,
-			depth + 1,
-			Scope{ws = p.ws, element = strings.concatenate({"<", component_tag(c.name), ">"})},
-		)
+		outer_holder := parser.holder
+		parser.holder = holder.id
+		defer parser.holder = outer_holder
 
-		if p.err != "" do return nil, p.err
+		component_element := strings.concatenate({"<", component_tag(component.name), ">"})
+		component_scope := Scope {
+			warnings = parser.warnings,
+			element  = component_element,
+		}
+		holder.children = parse_content(parser, groups[name][:], child_context, depth + 1, component_scope)
+
+		if parser.err != "" {
+			return nil, parser.err
+		}
 		append(&holders, holder)
 	}
 
@@ -1637,12 +2141,15 @@ slot_content :: proc(
 }
 
 slot_name :: proc(name: string) -> string {
-	if name == "" do return "slot"
+	if name == "" {
+		return "slot"
+	}
+
 	return strings.concatenate({"slot ", name})
 }
 
-unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
-	if len(sig.params) == 0 {
+unknown_param :: proc(name: string, signature: Signature, key: string) -> string {
+	if len(signature.params) == 0 {
 		return fmt.aprintf(
 			"%s %q: %s takes none; mark a layer of it with data-prop=%q",
 			ERR_UNKNOWN_PROP,
@@ -1653,19 +2160,21 @@ unknown_param :: proc(name: string, sig: Signature, key: string) -> string {
 	}
 
 	names: [dynamic]string
-	for p in sig.params do append(&names, p.name)
+	for param in signature.params {
+		append(&names, param.name)
+	}
 
 	return fmt.aprintf(
 		"%s %q: %s takes %s",
 		ERR_UNKNOWN_PROP,
 		key,
-		signature_string(sig, name),
+		signature_string(signature, name),
 		strings.join(names[:], ", "),
 	)
 }
 
-unknown_slot :: proc(name: string, sig: Signature, slot: string) -> string {
-	if len(sig.slots) == 0 {
+unknown_slot :: proc(name: string, signature: Signature, slot: string) -> string {
+	if len(signature.slots) == 0 {
 		return fmt.aprintf(
 			"%s: %s takes no children; mark a box of it with data-slot",
 			ERR_UNKNOWN_SLOT,
@@ -1674,9 +2183,18 @@ unknown_slot :: proc(name: string, sig: Signature, slot: string) -> string {
 	}
 
 	named: [dynamic]string
-	for s in sig.slots do append(&named, s if s != "" else "the default slot (children without slot)")
+	for signature_slot in signature.slots {
+		label := signature_slot
+		if label == "" {
+			label = "the default slot (children without slot)"
+		}
+		append(&named, label)
+	}
+
 	what := "the default slot"
-	if slot != "" do what = strings.concatenate({"slot ", slot})
+	if slot != "" {
+		what = strings.concatenate({"slot ", slot})
+	}
 
 	return fmt.aprintf(
 		"%s: %s has no %s; it has %s",

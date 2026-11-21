@@ -5,8 +5,9 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
 import "db"
+import "platform"
 import "prof"
-import r "render"
+import "render"
 import "theme"
 import "ui"
 import sdl "vendor:sdl3"
@@ -15,6 +16,24 @@ PERF_HISTORY :: 120
 PERF_REFRESH :: 0.25
 PERF_GAP_MS :: 100
 
+@(private = "file")
+PERF_WINDOW_MS :: 1000
+
+@(private = "file")
+PERF_MIN_FPS_FRAMES :: 3
+
+@(private = "file")
+PERF_BUDGET_120_FPS_MS :: 8.33
+
+@(private = "file")
+PERF_BUDGET_60_FPS_MS :: 16.7
+
+@(private = "file")
+PERF_GRAPH_MAX_MS :: 33.4
+
+@(private = "file")
+PERF_PANEL_W :: 248
+
 Perf_Sample :: struct {
 	at:   f64,
 	cpu:  f32,
@@ -22,140 +41,176 @@ Perf_Sample :: struct {
 }
 
 Perf :: struct {
-	on:        bool,
-	samples:   [PERF_HISTORY]Perf_Sample,
-	head:      int,
-	count:     int,
-	shown_at:  f64,
-	fps:       [32]u8,
-	cpu:       [64]u8,
-	ram:       [64]u8,
-	scene:     [96]u8,
-	fps_len:   int,
-	cpu_len:   int,
-	ram_len:   int,
-	scene_len: int,
-	stats:     r.Stats,
+	visible:     bool,
+	samples:     [PERF_HISTORY]Perf_Sample,
+	next_sample: int,
+	count:       int,
+	shown_at:    f64,
+	fps:         [32]u8,
+	cpu:         [64]u8,
+	ram:         [64]u8,
+	scene:       [96]u8,
+	fps_len:     int,
+	cpu_len:     int,
+	ram_len:     int,
+	scene_len:   int,
+	stats:       render.Stats,
 }
 
 perf: Perf
 
 perf_load :: proc() {
-	perf.on = db.pref_get("perf", frame_alloc()) != ""
+	perf.visible = db.pref_get("perf", tick_alloc()) != ""
 }
 
 perf_keys :: proc() {
-	if !ui.key(sdl.K_F, {.Ctrl}) do return
-	perf.on = !perf.on
+	if !ui.key(sdl.K_F, {.Ctrl}) {
+		return
+	}
+
+	perf.visible = !perf.visible
 	perf.shown_at = 0
-	pref_set("perf", perf.on ? "1" : "")
+
+	visible_pref := ""
+	if perf.visible {
+		visible_pref = "1"
+	}
+	pref_set("perf", visible_pref)
 }
 
 perf_frame :: proc(ms: f64) {
-	wait := f32(r.st.stats.wait_us) / 1000
-	perf.samples[perf.head] = {r.real_ms(), max(f32(ms) - wait, 0), wait}
-	perf.stats = r.st.stats
-	perf.head = (perf.head + 1) % PERF_HISTORY
+	wait := f32(render.state.stats.wait_us) / 1000
+	sample := Perf_Sample {
+		at   = render.real_ms(),
+		cpu  = max(f32(ms) - wait, 0),
+		wait = wait,
+	}
+	perf.samples[perf.next_sample] = sample
+
+	perf.stats = render.state.stats
+	perf.next_sample = (perf.next_sample + 1) % PERF_HISTORY
 	perf.count = min(perf.count + 1, PERF_HISTORY)
 }
 
-perf_at :: proc(i: int) -> Perf_Sample {
-	return perf.samples[(perf.head - perf.count + i + PERF_HISTORY) % PERF_HISTORY]
+perf_at :: proc(index: int) -> Perf_Sample {
+	slot := (perf.next_sample - perf.count + index + PERF_HISTORY) % PERF_HISTORY
+	return perf.samples[slot]
 }
 
-memory_lines :: proc(lines: ^[dynamic]r.Mem_Line, allocator: runtime.Allocator) {
-	lines^ = make([dynamic]r.Mem_Line, allocator)
-	r.memory_report(lines)
-	arena :: proc(lines: ^[dynamic]r.Mem_Line, name: string, a: ^virtual.Arena) {
-		append(lines, r.Mem_Line{"app", name, int(a.total_used), 0})
+memory_lines :: proc(lines: ^[dynamic]render.Mem_Line, allocator: runtime.Allocator) {
+	lines^ = make([dynamic]render.Mem_Line, allocator)
+	render.memory_report(lines)
+
+	add_arena_line :: proc(lines: ^[dynamic]render.Mem_Line, name: string, used_arena: ^virtual.Arena) {
+		append(lines, render.Mem_Line{"app", name, int(used_arena.total_used), 0})
 	}
-	arena(lines, "designs arena", &app.designs_arena)
-	if app.views_arena != nil do arena(lines, "views arena", app.views_arena)
-	append(lines, r.Mem_Line{"process", "footprint", int(prof.footprint()), 0})
-	for &l in lines {
-		l.area = strings.clone(l.area, allocator)
-		l.name = strings.clone(l.name, allocator)
+
+	add_arena_line(lines, "designs arena", &app.designs_arena)
+	if app.views_arena != nil {
+		add_arena_line(lines, "views arena", app.views_arena)
+	}
+
+	append(lines, render.Mem_Line{"process", "footprint", int(prof.footprint()), 0})
+
+	for &line in lines {
+		line.area = strings.clone(line.area, allocator)
+		line.name = strings.clone(line.name, allocator)
 	}
 }
 
-mb :: proc(bytes: u64) -> f64 {
+megabytes :: proc(bytes: u64) -> f64 {
 	return f64(bytes) / (1 << 20)
 }
 
-thousands :: proc(buf: []u8, n: u32) -> string {
-	if n >= 10_000 do return fmt.bprintf(buf, "%.0fk", f64(n) / 1000)
-	if n >= 1000 do return fmt.bprintf(buf, "%.1fk", f64(n) / 1000)
-	return fmt.bprintf(buf, "%d", n)
+thousands :: proc(buffer: []u8, count: u32) -> string {
+	if count >= 10_000 {
+		return fmt.bprintf(buffer, "%.0fk", f64(count) / 1000)
+	}
+
+	if count >= 1000 {
+		return fmt.bprintf(buffer, "%.1fk", f64(count) / 1000)
+	}
+
+	return fmt.bprintf(buffer, "%d", count)
 }
 
 perf_refresh :: proc() {
-	now_ms := r.real_ms()
-	frames, active: f64
-	cpu_sum, cpu_max: f32
-	recent := 0
+	now_ms := render.real_ms()
+	frame_count: f64
+	active_ms: f64
+	cpu_sum: f32
+	cpu_max: f32
+	recent_count := 0
 
 	for i in 1 ..< perf.count {
-		a, b := perf_at(i - 1), perf_at(i)
-		if now_ms - b.at > 1000 do continue
-		cpu_sum += b.cpu
-		cpu_max = max(cpu_max, b.cpu)
-		recent += 1
-		if gap := b.at - a.at; gap <= PERF_GAP_MS {
-			frames += 1
-			active += gap
+		previous := perf_at(i - 1)
+		sample := perf_at(i)
+		if now_ms - sample.at > PERF_WINDOW_MS {
+			continue
+		}
+
+		cpu_sum += sample.cpu
+		cpu_max = max(cpu_max, sample.cpu)
+		recent_count += 1
+
+		if gap := sample.at - previous.at; gap <= PERF_GAP_MS {
+			frame_count += 1
+			active_ms += gap
 		}
 	}
 
-	if frames >= 3 {
-		perf.fps_len = len(fmt.bprintf(perf.fps[:], "%.0f", frames * 1000 / active))
+	if frame_count >= PERF_MIN_FPS_FRAMES {
+		perf.fps_len = len(fmt.bprintf(perf.fps[:], "%.0f", frame_count * 1000 / active_ms))
 	} else {
 		perf.fps_len = len(fmt.bprintf(perf.fps[:], "idle"))
 	}
 
-	if recent > 0 {
-		perf.cpu_len = len(fmt.bprintf(perf.cpu[:], "cpu %.1f ms · max %.1f", cpu_sum / f32(recent), cpu_max))
+	if recent_count > 0 {
+		cpu_average := cpu_sum / f32(recent_count)
+		perf.cpu_len = len(fmt.bprintf(perf.cpu[:], "cpu %.1f ms · max %.1f", cpu_average, cpu_max))
 	} else {
 		perf.cpu_len = len(fmt.bprintf(perf.cpu[:], "cpu —"))
 	}
 
-	perf.ram_len = len(
-		fmt.bprintf(
-			perf.ram[:],
-			"RAM %.0f MB · designs %.0f MB",
-			mb(prof.footprint()),
-			mb(u64(app.designs_arena.total_used)),
-		),
-	)
+	footprint_mb := megabytes(prof.footprint())
+	designs_mb := megabytes(u64(app.designs_arena.total_used))
+	ram_text := fmt.bprintf(perf.ram[:], "RAM %.0f MB · designs %.0f MB", footprint_mb, designs_mb)
+	perf.ram_len = len(ram_text)
 
-	nodes, inst: [16]u8
-	s := perf.stats
-	perf.scene_len = len(
-		fmt.bprintf(
-			perf.scene[:],
-			"%d frames · %s nodes · %s inst · %d draws",
-			len(r.st.frames),
-			thousands(nodes[:], s.nodes_visited),
-			thousands(inst[:], s.instances),
-			s.draw_calls,
-		),
+	nodes_buffer: [16]u8
+	instances_buffer: [16]u8
+	stats := perf.stats
+	scene_text := fmt.bprintf(
+		perf.scene[:],
+		"%d frames · %s nodes · %s inst · %d draws",
+		len(render.state.frames),
+		thousands(nodes_buffer[:], stats.nodes_visited),
+		thousands(instances_buffer[:], stats.instances),
+		stats.draw_calls,
 	)
+	perf.scene_len = len(scene_text)
 }
 
 perf_overlay :: proc() {
-	if !perf.on || app.bare do return
+	if !perf.visible || app.bare {
+		return
+	}
 
-	if ui.t - perf.shown_at >= PERF_REFRESH || perf.shown_at == 0 {
+	if ui.time - perf.shown_at >= PERF_REFRESH || perf.shown_at == 0 {
 		perf_refresh()
-		perf.shown_at = ui.t
+		perf.shown_at = ui.time
 	}
 	wake_in(PERF_REFRESH)
 
-	W :: 248
-	area := app.screen == .Editor ? canvas_rect() : Rect{0, 0, plat.w, plat.h}
+	area := Rect{0, 0, platform.state.w, platform.state.h}
+	if app.screen == .Editor {
+		area = canvas_rect()
+	}
+
 	if ui.open(
 		{
 			float = {to = .Rect, rect = area, on = .Top_Right, self = .Top_Right, offset = {-12, 64}, z = 400},
-			width = ui.fixed(W),
+			width = ui.fixed(PERF_PANEL_W),
 			padding = {x = 12, top = 10, bottom = 10},
 			gap = 4,
 			radius = 8,
@@ -168,23 +223,42 @@ perf_overlay :: proc() {
 		if ui.open({dir = .Row, width = ui.grow(), gap = 5, align = .End}) {
 			fps := string(perf.fps[:perf.fps_len])
 			ui.label(fps, {variant = .Title, weight = .Semibold, size = 22})
-			if fps != "idle" do ui.label("fps", {variant = .Label, tone = .Muted})
+			if fps != "idle" {
+				ui.label("fps", {variant = .Label, tone = .Muted})
+			}
+
 			ui.spacer()
 			ui.label(string(perf.cpu[:perf.cpu_len]), {variant = .Label, tone = .Secondary})
 		}
-		ui.paint({width = ui.grow(), height = ui.fixed(44)}, 0, proc(g: Rect, _: ^int) {
-			ui.paint_rect(g, ui.shade(theme.WHITE, 8), 4)
-			scale := g.h / 33.4
-			for ms in ([2]f32{8.33, 16.7}) do ui.paint_hline(g.x, g.x + g.w, g.y + g.h - ms * scale, ui.shade(theme.WHITE, 28))
-			bar := g.w / PERF_HISTORY
-			for i in 0 ..< perf.count {
-				s := perf_at(i)
-				h := min(max(s.cpu * scale, 1), g.h)
-				color := s.cpu <= 8.33 ? theme.SUCCESS : s.cpu <= 16.7 ? theme.WARNING : theme.DANGER
-				bx := g.x + g.w - f32(perf.count - i) * bar
-				ui.paint_rect({bx, g.y + g.h - h, max(bar - 0.5, 0.5), h}, color)
+
+		draw_graph :: proc(graph: Rect, _: ^int) {
+			ui.paint_rect(graph, ui.shade(theme.WHITE, 8), 4)
+
+			scale := graph.h / PERF_GRAPH_MAX_MS
+			graph_bottom := graph.y + graph.h
+			for budget_ms in ([2]f32{PERF_BUDGET_120_FPS_MS, PERF_BUDGET_60_FPS_MS}) {
+				ui.paint_hline(graph.x, graph.x + graph.w, graph_bottom - budget_ms * scale, ui.shade(theme.WHITE, 28))
 			}
-		})
+
+			bar_w := graph.w / PERF_HISTORY
+			for i in 0 ..< perf.count {
+				sample := perf_at(i)
+				bar_h := min(max(sample.cpu * scale, 1), graph.h)
+
+				color := theme.DANGER
+				if sample.cpu <= PERF_BUDGET_120_FPS_MS {
+					color = theme.SUCCESS
+				} else if sample.cpu <= PERF_BUDGET_60_FPS_MS {
+					color = theme.WARNING
+				}
+
+				bar_x := graph.x + graph.w - f32(perf.count - i) * bar_w
+				bar := Rect{bar_x, graph_bottom - bar_h, max(bar_w - 0.5, 0.5), bar_h}
+				ui.paint_rect(bar, color)
+			}
+		}
+		ui.paint({width = ui.grow(), height = ui.fixed(44)}, 0, draw_graph)
+
 		ui.label(string(perf.ram[:perf.ram_len]), {variant = .Label, tone = .Secondary})
 		ui.label(string(perf.scene[:perf.scene_len]), {variant = .Label, tone = .Muted})
 	}

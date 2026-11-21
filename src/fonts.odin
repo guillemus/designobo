@@ -11,12 +11,14 @@ import "core:strings"
 import "core:sync/chan"
 import "core:thread"
 import "db"
-import d "design"
+import "design"
 import "prof"
-import r "render"
+import "render"
 import sdl "vendor:sdl3"
 
 FONT_RETRY_S :: 30.0
+FONT_JOBS_CAPACITY :: 257
+FONT_DONE_CAPACITY :: 256
 
 Font_Job :: struct {
 	key, family, url: string,
@@ -49,22 +51,29 @@ fonts: Font_Store
 
 fonts_init :: proc() {
 	fonts.offline = os.get_env("DESIGNOBO_FONTS", context.temp_allocator) == "offline"
-	r.host.font_source = font_source
+	render.host.font_source = font_source
 
-	r.host.font_bytes = proc(key: string) -> []u8 {
+	render.host.font_bytes = proc(key: string) -> []u8 {
 		return db.font_bytes(key, runtime.heap_allocator())
 	}
 }
 
 font_key :: proc(kind, family: string, weight: int, italic: bool, allocator := context.temp_allocator) -> string {
-	return fmt.aprintf("%s/%s/%d/%s", kind, family, weight, italic ? "i" : "n", allocator = allocator)
+	style := "n"
+	if italic {
+		style = "i"
+	}
+
+	return fmt.aprintf("%s/%s/%d/%s", kind, family, weight, style, allocator = allocator)
 }
 
 load_custom_fonts :: proc() {
 	context.allocator = runtime.heap_allocator()
 
 	for _, faces in fonts.custom {
-		for f in faces do delete(f.key)
+		for face in faces {
+			delete(face.key)
+		}
 		delete(faces)
 	}
 	clear(&fonts.custom)
@@ -72,9 +81,11 @@ load_custom_fonts :: proc() {
 	keys := db.custom_font_keys()
 	defer delete(keys)
 
-	sum: u64
-	for key in keys do sum += hash.fnv64a(transmute([]u8)key)
-	fonts.hash = i64(sum)
+	keys_hash: u64
+	for key in keys {
+		keys_hash += hash.fnv64a(transmute([]u8)key)
+	}
+	fonts.hash = i64(keys_hash)
 
 	for key in keys {
 		parts := strings.split(key, "/", context.temp_allocator)
@@ -85,35 +96,52 @@ load_custom_fonts :: proc() {
 		}
 
 		weight, _ := strconv.parse_int(parts[2])
-		low := strings.to_lower(parts[1])
-		if low not_in fonts.custom do fonts.custom[low] = make([dynamic]Custom_Face)
-		append(&fonts.custom[low], Custom_Face{key, weight, parts[3] == "i"})
+		lower_family := strings.to_lower(parts[1])
+		if lower_family not_in fonts.custom {
+			fonts.custom[lower_family] = make([dynamic]Custom_Face)
+		}
+
+		face := Custom_Face {
+			key    = key,
+			weight = weight,
+			italic = parts[3] == "i",
+		}
+		append(&fonts.custom[lower_family], face)
 	}
 
 	for _, faces in fonts.custom {
-		family := strings.split(faces[0].key, "/", context.temp_allocator)[1]
+		first_key_parts := strings.split(faces[0].key, "/", context.temp_allocator)
+		family := first_key_parts[1]
+
 		weights := make([dynamic]int, context.temp_allocator)
 		italics := make([dynamic]int, context.temp_allocator)
-		for f in faces do append(f.italic ? &italics : &weights, f.weight)
+		for face in faces {
+			if face.italic {
+				append(&italics, face.weight)
+			} else {
+				append(&weights, face.weight)
+			}
+		}
 
-		d.register_font(
-			d.Font {
-				family = family,
-				category = "custom",
-				weights = weights[:],
-				italics = italics[:],
-				wght = custom_wght(faces[:]),
-			},
-		)
+		font := design.Font {
+			family   = family,
+			category = "custom",
+			weights  = weights[:],
+			italics  = italics[:],
+			wght     = custom_wght(faces[:]),
+		}
+		design.register_font(font)
 	}
 }
 
 custom_wght :: proc(faces: []Custom_Face) -> []f64 {
-	for f in faces {
-		bytes := db.font_bytes(f.key, context.temp_allocator)
+	for face in faces {
+		bytes := db.font_bytes(face.key, context.temp_allocator)
 
-		if info, ok := r.font_file_info(bytes, context.temp_allocator); ok && info.variable {
-			return slice.clone([]f64{f64(info.wght[0]), f64(info.wght[1])}, context.temp_allocator)
+		info, ok := render.font_file_info(bytes, context.temp_allocator)
+		if ok && info.variable {
+			wght_range := []f64{f64(info.wght[0]), f64(info.wght[1])}
+			return slice.clone(wght_range, context.temp_allocator)
 		}
 	}
 
@@ -121,9 +149,13 @@ custom_wght :: proc(faces: []Custom_Face) -> []f64 {
 }
 
 install_font :: proc(bytes: []u8) -> (family: string, err: string) {
-	info, ok := r.font_file_info(bytes, context.temp_allocator)
-	if !ok do return "", "isn't a font file (TTF or OTF)"
-	if strings.contains(info.family, "/") do return "", "has a family name with a slash"
+	info, ok := render.font_file_info(bytes, context.temp_allocator)
+	if !ok {
+		return "", "isn't a font file (TTF or OTF)"
+	}
+	if strings.contains(info.family, "/") {
+		return "", "has a family name with a slash"
+	}
 
 	key := font_key("custom", info.family, info.weight, info.italic)
 	db.put_font(key, bytes)
@@ -133,55 +165,124 @@ install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 }
 
 nearest_weight :: proc(available: []int, want: int) -> int {
-	if len(available) == 0 do return want
-	if slice.contains(available, want) do return want
+	if len(available) == 0 {
+		return want
+	}
+	if slice.contains(available, want) {
+		return want
+	}
 
 	sorted := slice.clone(available, context.temp_allocator)
 	slice.sort(sorted)
 
-	below, above := -1, -1
-	for w in sorted {
-		if w < want do below = w
-		if w > want && above < 0 do above = w
+	below := -1
+	above := -1
+	for weight in sorted {
+		if weight < want {
+			below = weight
+		}
+		if weight > want && above < 0 {
+			above = weight
+		}
 	}
 
 	if want >= 400 && want <= 500 {
-		for w in sorted do if w > want && w <= 500 do return w
-		if below >= 0 do return below
+		for weight in sorted {
+			if weight > want && weight <= 500 {
+				return weight
+			}
+		}
+		if below >= 0 {
+			return below
+		}
 		return above
 	}
 
-	if want < 400 do return below >= 0 ? below : above
-	return above >= 0 ? above : below
+	if want < 400 {
+		if below >= 0 {
+			return below
+		}
+		return above
+	}
+
+	if above >= 0 {
+		return above
+	}
+	return below
 }
 
 font_source :: proc(family: string, weight: i32, italic: bool) -> (key: string, synth: bool, ok: bool) {
-	if faces, found := fonts.custom[strings.to_lower(family, context.temp_allocator)]; found {
+	lower_family := strings.to_lower(family, context.temp_allocator)
+	faces, found := fonts.custom[lower_family]
+	if found {
 		pool := make([dynamic]int, context.temp_allocator)
-		for f in faces do if f.italic == italic do append(&pool, f.weight)
-		want_italic := italic && len(pool) > 0
-		if len(pool) == 0 do for f in faces do if !f.italic do append(&pool, f.weight)
-		if len(pool) == 0 do for f in faces do append(&pool, f.weight)
-		w := nearest_weight(pool[:], int(weight))
-
-		for f in faces {
-			if f.weight == w && (f.italic == want_italic || len(faces) == 1) do return f.key, italic && !f.italic, true
+		for face in faces {
+			if face.italic == italic {
+				append(&pool, face.weight)
+			}
 		}
 
-		for f in faces do if f.weight == w do return f.key, italic && !f.italic, true
+		want_italic := italic && len(pool) > 0
+
+		if len(pool) == 0 {
+			for face in faces {
+				if !face.italic {
+					append(&pool, face.weight)
+				}
+			}
+		}
+		if len(pool) == 0 {
+			for face in faces {
+				append(&pool, face.weight)
+			}
+		}
+
+		chosen_weight := nearest_weight(pool[:], int(weight))
+
+		for face in faces {
+			style_matches := face.italic == want_italic || len(faces) == 1
+			if face.weight == chosen_weight && style_matches {
+				return face.key, italic && !face.italic, true
+			}
+		}
+
+		for face in faces {
+			if face.weight == chosen_weight {
+				return face.key, italic && !face.italic, true
+			}
+		}
+
 		return "", false, false
 	}
 
-	font, google := d.lookup_google_font(family)
-	if !google do return "", false, false
+	font := design.lookup_google_font(family) or_return
 
-	ital := italic && len(font.italics) > 0
-	w := nearest_weight(ital ? font.italics : font.weights, int(weight))
-	key = font_key("google", font.family, w, ital)
-	if font_cached(key) do return key, italic && !ital, true
+	use_italic := italic && len(font.italics) > 0
 
-	plus, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
-	url := fmt.tprintf("https://fonts.googleapis.com/css2?family=%s:ital,wght@%d,%d", plus, ital ? 1 : 0, w)
+	available := font.weights
+	if use_italic {
+		available = font.italics
+	}
+
+	chosen_weight := nearest_weight(available, int(weight))
+	key = font_key("google", font.family, chosen_weight, use_italic)
+	if font_cached(key) {
+		return key, italic && !use_italic, true
+	}
+
+	family_query, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
+
+	italic_axis := 0
+	if use_italic {
+		italic_axis = 1
+	}
+
+	url := fmt.tprintf(
+		"https://fonts.googleapis.com/css2?family=%s:ital,wght@%d,%d",
+		family_query,
+		italic_axis,
+		chosen_weight,
+	)
 	font_fetch(key, font.family, url)
 
 	return "", false, false
@@ -192,24 +293,35 @@ font_cached :: proc(key: string) -> bool {
 }
 
 font_fetch :: proc(key, family, url: string) {
-	if fonts.offline || key in fonts.queued do return
-	if t, failed := fonts.failed[key]; failed && now() - t < FONT_RETRY_S do return
+	if fonts.offline || key in fonts.queued {
+		return
+	}
+
+	failed_at, failed := fonts.failed[key]
+	if failed && now() - failed_at < FONT_RETRY_S {
+		return
+	}
 
 	context.allocator = runtime.heap_allocator()
 
 	if fonts.worker == nil {
-		fonts.jobs, _ = chan.create(chan.Chan(Font_Job), 257, context.allocator)
-		fonts.done, _ = chan.create(chan.Chan(Font_Done), 256, context.allocator)
+		fonts.jobs, _ = chan.create(chan.Chan(Font_Job), FONT_JOBS_CAPACITY, context.allocator)
+		fonts.done, _ = chan.create(chan.Chan(Font_Done), FONT_DONE_CAPACITY, context.allocator)
 		fonts.worker = thread.create_and_start(font_worker)
 	}
 
-	job := Font_Job{strings.clone(key), strings.clone(family), strings.clone(url)}
+	job := Font_Job {
+		key    = strings.clone(key),
+		family = strings.clone(family),
+		url    = strings.clone(url),
+	}
 	if !chan.try_send(fonts.jobs, job) {
 		delete(job.key)
 		delete(job.family)
 		delete(job.url)
 		return
 	}
+
 	fonts.queued[strings.clone(key)] = true
 }
 
@@ -220,10 +332,18 @@ fonts_pending :: proc() -> bool {
 font_worker :: proc() {
 	context.allocator = runtime.heap_allocator()
 	prof.thread_label("fonts")
+
 	for job in chan.recv(fonts.jobs) {
 		bytes, ok := fetch_google_face(job.url)
 		delete(job.url)
-		chan.send(fonts.done, Font_Done{job.key, job.family, bytes, ok})
+
+		result := Font_Done {
+			key    = job.key,
+			family = job.family,
+			bytes  = bytes,
+			ok     = ok,
+		}
+		chan.send(fonts.done, result)
 
 		wake := sdl.Event {
 			type = .USER,
@@ -236,17 +356,28 @@ font_worker :: proc() {
 
 fetch_google_face :: proc(css_url: string) -> ([]u8, bool) {
 	css, ok := http_get(css_url)
-	if !ok do return nil, false
+	if !ok {
+		return nil, false
+	}
 	defer delete(css)
 
 	text := string(css)
-	i := strings.index(text, "url(")
-	if i < 0 do return nil, false
-	j := strings.index_byte(text[i:], ')')
-	if j < 0 do return nil, false
+	url_start := strings.index(text, "url(")
+	if url_start < 0 {
+		return nil, false
+	}
 
-	bytes, got := http_get(strings.trim(text[i + 4:i + j], `"'`))
-	if !got do return nil, false
+	url_length := strings.index_byte(text[url_start:], ')')
+	if url_length < 0 {
+		return nil, false
+	}
+
+	quoted_url := text[url_start + len("url("):url_start + url_length]
+	face_url := strings.trim(quoted_url, `"'`)
+	bytes, got := http_get(face_url)
+	if !got {
+		return nil, false
+	}
 
 	if !is_sfnt(bytes) {
 		delete(bytes)
@@ -256,45 +387,60 @@ fetch_google_face :: proc(css_url: string) -> ([]u8, bool) {
 	return bytes, true
 }
 
-is_sfnt :: proc(b: []u8) -> bool {
-	if len(b) < 12 do return false
-	tag := string(b[:4])
+is_sfnt :: proc(data: []u8) -> bool {
+	if len(data) < 12 {
+		return false
+	}
+
+	tag := string(data[:4])
 	return tag == "\x00\x01\x00\x00" || tag == "OTTO" || tag == "true"
 }
 
 take_fonts :: proc() -> bool {
-	if fonts.worker == nil do return false
+	if fonts.worker == nil {
+		return false
+	}
+
 	done := make([dynamic]Font_Done, context.temp_allocator)
-	for x in chan.try_recv(fonts.done) do append(&done, x)
-	if len(done) == 0 do return false
+	for result in chan.try_recv(fonts.done) {
+		append(&done, result)
+	}
+	if len(done) == 0 {
+		return false
+	}
 
 	context.allocator = runtime.heap_allocator()
 
 	db.begin()
-	for x in done {
-		if x.ok do db.put_font(x.key, x.bytes)
+	for result in done {
+		if result.ok {
+			db.put_font(result.key, result.bytes)
+		}
 	}
 	db.commit()
 
-	for x in done {
-		if key, _ := delete_key(&fonts.queued, x.key); key != "" do delete(key)
-
-		if x.ok {
-			r.font_family_arrived(x.family)
-		} else if x.key in fonts.failed {
-			fonts.failed[x.key] = now()
-		} else {
-			fonts.failed[strings.clone(x.key)] = now()
+	for result in done {
+		if queued_key, _ := delete_key(&fonts.queued, result.key); queued_key != "" {
+			delete(queued_key)
 		}
 
-		delete(x.bytes)
-		delete(x.key)
-		delete(x.family)
+		if result.ok {
+			render.font_family_arrived(result.family)
+		} else if result.key in fonts.failed {
+			fonts.failed[result.key] = now()
+		} else {
+			fonts.failed[strings.clone(result.key)] = now()
+		}
+
+		delete(result.bytes)
+		delete(result.key)
+		delete(result.family)
 	}
+
 	return true
 }
 
 is_font_path :: proc(path: string) -> bool {
-	ext := strings.to_lower(filepath.ext(path), context.temp_allocator)
-	return ext == ".ttf" || ext == ".otf" || ext == ".woff2" || ext == ".woff"
+	extension := strings.to_lower(filepath.ext(path), context.temp_allocator)
+	return extension == ".ttf" || extension == ".otf" || extension == ".woff2" || extension == ".woff"
 }
