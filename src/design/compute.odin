@@ -1052,11 +1052,193 @@ BOX_PROPS :: []string {
 
 // box_prop applies one non-inherited property: used reports whether the value was used, known
 // whether prop is one of BOX_PROPS.
+Box_Prop :: enum u8 {
+	None,
+	Display,
+	Flex_Direction,
+	Flex_Wrap,
+	Row_Gap,
+	Column_Gap,
+	Align_Items,
+	Align_Self,
+	Justify_Content,
+	Grid_Template_Columns,
+	Grid_Template_Rows,
+	Grid_Auto_Rows,
+	Grid_Auto_Columns,
+	Grid_Auto_Flow,
+	Grid_Column_Start,
+	Grid_Column_End,
+	Grid_Row_Start,
+	Grid_Row_End,
+	Justify_Items,
+	Justify_Self,
+	Align_Content,
+	Flex_Grow,
+	Flex_Basis,
+	Width,
+	Height,
+	Min_Width,
+	Max_Width,
+	Min_Height,
+	Max_Height,
+	Aspect_Ratio,
+	Position,
+	Left,
+	Right,
+	Top,
+	Bottom,
+	Padding_Top,
+	Padding_Right,
+	Padding_Bottom,
+	Padding_Left,
+	Margin_Top,
+	Margin_Right,
+	Margin_Bottom,
+	Margin_Left,
+	Transform,
+	Translate,
+	Rotate,
+	Scale,
+	Transform_Origin,
+	Isolation,
+	Z_Index,
+	Background_Color,
+	Background_Image,
+	Background_Size,
+	Background_Position,
+	Background_Repeat,
+	Background_Clip,
+	Webkit_Background_Clip,
+	Box_Shadow,
+	Opacity,
+	Overflow_X,
+	Overflow_Y,
+	Object_Fit,
+	Object_Position,
+	Line_Clamp,
+	Text_Overflow,
+	List_Style_Type,
+	Fill,
+	Stroke,
+	Outline_Width,
+	Outline_Style,
+	Outline_Color,
+	Outline_Offset,
+}
+
+BOX_PROP_NAMES := [Box_Prop]string {
+	.None                   = "",
+	.Display                = "display",
+	.Flex_Direction         = "flex-direction",
+	.Flex_Wrap              = "flex-wrap",
+	.Row_Gap                = "row-gap",
+	.Column_Gap             = "column-gap",
+	.Align_Items            = "align-items",
+	.Align_Self             = "align-self",
+	.Justify_Content        = "justify-content",
+	.Grid_Template_Columns  = "grid-template-columns",
+	.Grid_Template_Rows     = "grid-template-rows",
+	.Grid_Auto_Rows         = "grid-auto-rows",
+	.Grid_Auto_Columns      = "grid-auto-columns",
+	.Grid_Auto_Flow         = "grid-auto-flow",
+	.Grid_Column_Start      = "grid-column-start",
+	.Grid_Column_End        = "grid-column-end",
+	.Grid_Row_Start         = "grid-row-start",
+	.Grid_Row_End           = "grid-row-end",
+	.Justify_Items          = "justify-items",
+	.Justify_Self           = "justify-self",
+	.Align_Content          = "align-content",
+	.Flex_Grow              = "flex-grow",
+	.Flex_Basis             = "flex-basis",
+	.Width                  = "width",
+	.Height                 = "height",
+	.Min_Width              = "min-width",
+	.Max_Width              = "max-width",
+	.Min_Height             = "min-height",
+	.Max_Height             = "max-height",
+	.Aspect_Ratio           = "aspect-ratio",
+	.Position               = "position",
+	.Left                   = "left",
+	.Right                  = "right",
+	.Top                    = "top",
+	.Bottom                 = "bottom",
+	.Padding_Top            = "padding-top",
+	.Padding_Right          = "padding-right",
+	.Padding_Bottom         = "padding-bottom",
+	.Padding_Left           = "padding-left",
+	.Margin_Top             = "margin-top",
+	.Margin_Right           = "margin-right",
+	.Margin_Bottom          = "margin-bottom",
+	.Margin_Left            = "margin-left",
+	.Transform              = "transform",
+	.Translate              = "translate",
+	.Rotate                 = "rotate",
+	.Scale                  = "scale",
+	.Transform_Origin       = "transform-origin",
+	.Isolation              = "isolation",
+	.Z_Index                = "z-index",
+	.Background_Color       = "background-color",
+	.Background_Image       = "background-image",
+	.Background_Size        = "background-size",
+	.Background_Position    = "background-position",
+	.Background_Repeat      = "background-repeat",
+	.Background_Clip        = "background-clip",
+	.Webkit_Background_Clip = "-webkit-background-clip",
+	.Box_Shadow             = "box-shadow",
+	.Opacity                = "opacity",
+	.Overflow_X             = "overflow-x",
+	.Overflow_Y             = "overflow-y",
+	.Object_Fit             = "object-fit",
+	.Object_Position        = "object-position",
+	.Line_Clamp             = "line-clamp",
+	.Text_Overflow          = "text-overflow",
+	.List_Style_Type        = "list-style-type",
+	.Fill                   = "fill",
+	.Stroke                 = "stroke",
+	.Outline_Width          = "outline-width",
+	.Outline_Style          = "outline-style",
+	.Outline_Color          = "outline-color",
+	.Outline_Offset         = "outline-offset",
+}
+
+// box_prop_of finds a property's case in box_prop with one hashed probe, where a switch on the
+// string compares it with each case in turn.
+box_prop_of :: proc(prop: string) -> Box_Prop {
+	h := box_prop_hash(prop)
+	for {
+		k := box_prop_slots[h]
+		if k == .None || BOX_PROP_NAMES[k] == prop do return k
+		h = (h + 1) & (len(box_prop_slots) - 1)
+	}
+}
+
+@(private = "file")
+box_prop_slots: [256]Box_Prop
+
+@(private = "file")
+box_prop_hash :: #force_inline proc "contextless" (s: string) -> u32 {
+	n := len(s)
+	if n == 0 do return 0
+	h := u32(n) * 0x9E3779B1 ~ u32(s[0]) * 0x85EBCA77 ~ u32(s[n - 1]) * 0xC2B2AE3D ~ u32(s[n / 2]) * 0x27D4EB2F
+	return h >> 24
+}
+
+@(init, private = "file")
+box_prop_init :: proc "contextless" () {
+	for name, k in BOX_PROP_NAMES {
+		if k == .None do continue
+		h := box_prop_hash(name)
+		for box_prop_slots[h] != .None do h = (h + 1) & (len(box_prop_slots) - 1)
+		box_prop_slots[h] = k
+	}
+}
+
 box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, known: bool) {
 	known = true
 
-	switch d.prop {
-	case "display":
+	#partial switch box_prop_of(d.prop) {
+	case .Display:
 		switch v {
 		case "flex",
 		     "inline-flex",
@@ -1078,7 +1260,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "flex-direction":
+	case .Flex_Direction:
 		switch v {
 		case "row":
 			st.direction = .Row
@@ -1098,7 +1280,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "flex-wrap":
+	case .Flex_Wrap:
 		switch v {
 		case "wrap":
 			st.wrap = true
@@ -1112,7 +1294,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "row-gap", "column-gap":
+	case .Row_Gap, .Column_Gap:
 		if v == "normal" do return true, known
 		gap, ok := computer_length(c, d, nil)
 		if !ok do return false, known
@@ -1120,7 +1302,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		else do st.column_gap = gap
 		return true, known
 
-	case "align-items", "align-self":
+	case .Align_Items, .Align_Self:
 		if d.prop == "align-self" && v == "auto" {
 			st.align_self = nil
 			return true, known
@@ -1138,7 +1320,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		else do st.align_self = align
 		return true, known
 
-	case "justify-content":
+	case .Justify_Content:
 		value, ok := justify_value(v)
 		if !ok {
 			bad(c, d, "use flex-start, center, flex-end or space-between")
@@ -1147,21 +1329,21 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.justify = value
 		return true, known
 
-	case "grid-template-columns", "grid-template-rows":
+	case .Grid_Template_Columns, .Grid_Template_Rows:
 		tracks, ok := track_list(c, d, d.prop == "grid-template-columns")
 		if !ok do return false, known
 		if d.prop == "grid-template-columns" do st.columns = tracks
 		else do st.rows = tracks
 		return true, known
 
-	case "grid-auto-rows":
+	case .Grid_Auto_Rows:
 		tracks, ok := track_list(c, d, false)
 		if !ok || len(tracks) == 0 do return false, known
 		if len(tracks) > 1 do warn(c.sc, d.prop, d.value, "grid-auto-rows takes one size here; the first was used", "")
 		st.auto_rows = tracks[0]
 		return true, known
 
-	case "grid-auto-columns":
+	case .Grid_Auto_Columns:
 		if v != "auto" {
 			warn(
 				c.sc,
@@ -1174,7 +1356,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "grid-auto-flow":
+	case .Grid_Auto_Flow:
 		if v != "row" {
 			warn(
 				c.sc,
@@ -1187,12 +1369,12 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "grid-column-start", "grid-column-end":
+	case .Grid_Column_Start, .Grid_Column_End:
 		return grid_line(c, d, &st.grid_column), known
-	case "grid-row-start", "grid-row-end":
+	case .Grid_Row_Start, .Grid_Row_End:
 		return grid_line(c, d, &st.grid_row), known
 
-	case "justify-items", "justify-self":
+	case .Justify_Items, .Justify_Self:
 		if v == "auto" || v == "normal" || v == "legacy" {
 			if d.prop == "justify-items" do st.justify_items = nil
 			else do st.justify_self = nil
@@ -1207,7 +1389,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		else do st.justify_self = align
 		return true, known
 
-	case "align-content":
+	case .Align_Content:
 		if v == "normal" || v == "stretch" {
 			st.align_content = nil
 			return true, known
@@ -1220,7 +1402,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.align_content = value
 		return true, known
 
-	case "flex-grow":
+	case .Flex_Grow:
 		grow, ok := css_number(v)
 		if !ok || grow < 0 {
 			bad(c, d, "use 1 to fill the free space")
@@ -1229,7 +1411,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.grow = grow
 		return true, known
 
-	case "flex-basis":
+	case .Flex_Basis:
 		switch v {
 		case "auto", "content", "0", "0%", "0px":
 			st.basis = nil
@@ -1243,7 +1425,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.basis = fixed(basis)
 		return true, known
 
-	case "width", "height", "min-width", "max-width", "min-height", "max-height":
+	case .Width, .Height, .Min_Width, .Max_Width, .Min_Height, .Max_Height:
 		base := c.ctx.inner_w
 		if strings.has_suffix(d.prop, "height") do base = c.ctx.inner_h
 		if strings.has_prefix(d.prop, "min-") || strings.has_prefix(d.prop, "max-") {
@@ -1267,7 +1449,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		else do st.height = spec
 		return true, known
 
-	case "aspect-ratio":
+	case .Aspect_Ratio:
 		w, h, has_slash := cut(v, "/")
 		ratio, ok := css_number(w)
 		if has_slash {
@@ -1286,7 +1468,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.aspect = ratio
 		return true, known
 
-	case "position":
+	case .Position:
 		switch v {
 		case "static", "relative", "absolute":
 			st.position = v
@@ -1301,26 +1483,26 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "left", "right":
+	case .Left, .Right:
 		value := opt_length(c, d, c.ctx.inner_w)
 		if d.prop == "left" do st.left = value
 		else do st.right = value
 		return true, known
 
-	case "top", "bottom":
+	case .Top, .Bottom:
 		value := opt_length(c, d, c.ctx.inner_h)
 		if d.prop == "top" do st.top = value
 		else do st.bottom = value
 		return true, known
 
-	case "padding-top", "padding-right", "padding-bottom", "padding-left":
+	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
 		value, ok := computer_length(c, d, c.ctx.inner_w)
 		if !ok do return false, known
 		side, _ := slice.linear_search(SIDES[:], strings.trim_prefix(d.prop, "padding-"))
 		st.padding[side] = max(value, 0)
 		return true, known
 
-	case "margin-top", "margin-right", "margin-bottom", "margin-left":
+	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
 		side, _ := slice.linear_search(SIDES[:], strings.trim_prefix(d.prop, "margin-"))
 		if v == "auto" {
 			st.margin.px[side], st.margin.auto[side] = 0, true
@@ -1331,10 +1513,10 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.margin.px[side], st.margin.auto[side] = value, false
 		return true, known
 
-	case "transform", "translate", "rotate", "scale", "transform-origin":
+	case .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
 		return transform_decl(c, d), known
 
-	case "isolation":
+	case .Isolation:
 		switch v {
 		case "isolate", "auto":
 			st.isolate = v == "isolate"
@@ -1344,7 +1526,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "z-index":
+	case .Z_Index:
 		if v == "auto" {
 			st.z_index = nil
 			return true, known
@@ -1357,28 +1539,28 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.z_index = int(min(max(z, -2147483648), 2147483647))
 		return true, known
 
-	case "background-color":
+	case .Background_Color:
 		color, ok := computer_color(c, d)
 		if !ok do return false, known
 		st.bg_color = color
 		return true, known
 
-	case "background-image":
+	case .Background_Image:
 		st.bg_image = v == "none" ? "" : d.value
 		return true, known
-	case "background-size":
+	case .Background_Size:
 		st.bg_size = v
 		return true, known
-	case "background-position":
+	case .Background_Position:
 		st.bg_position = v
 		return true, known
-	case "background-repeat":
+	case .Background_Repeat:
 		return true, known
-	case "background-clip", "-webkit-background-clip":
+	case .Background_Clip, .Webkit_Background_Clip:
 		if v == "text" do warn(c.sc, d.prop, d.value, "text fills are not supported", "use a solid color")
 		return true, known
 
-	case "box-shadow":
+	case .Box_Shadow:
 		shadows, note, ok := parse_shadows(d.value, c.font, st.inherit.typo.color)
 		if !ok {
 			bad(c, d, "write it as x y blur spread colour, such as 0 4px 12px rgba(0, 0, 0, 0.1)")
@@ -1388,7 +1570,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.shadows = shadows
 		return true, known
 
-	case "opacity":
+	case .Opacity:
 		opacity, ok := css_number(v)
 		if pct, is_pct := is_percent(v); is_pct do opacity, ok = pct / 100, true
 		if !ok {
@@ -1398,7 +1580,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.opacity = min(max(opacity, 0), 1)
 		return true, known
 
-	case "overflow-x", "overflow-y":
+	case .Overflow_X, .Overflow_Y:
 		switch v {
 		case "hidden", "clip", "auto", "scroll":
 			st.clip = true
@@ -1409,7 +1591,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "object-fit":
+	case .Object_Fit:
 		switch v {
 		case "cover":
 			st.fit = .Cover
@@ -1423,7 +1605,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "object-position":
+	case .Object_Position:
 		position, ok := parse_position(v)
 		if !ok {
 			bad(c, d, "use keywords or percentages, such as center, top or 50% 20%")
@@ -1432,7 +1614,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.object_pos = position
 		return true, known
 
-	case "line-clamp":
+	case .Line_Clamp:
 		lines, ok := css_int(v)
 		if v == "none" {
 			st.line_clamp = 0
@@ -1445,7 +1627,7 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		st.line_clamp = lines
 		return true, known
 
-	case "text-overflow":
+	case .Text_Overflow:
 		switch v {
 		case "ellipsis":
 			st.ellipsis = true
@@ -1456,11 +1638,11 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		}
 		return true, known
 
-	case "list-style-type":
+	case .List_Style_Type:
 		st.list_markers = v != "none"
 		return true, known
 
-	case "fill", "stroke":
+	case .Fill, .Stroke:
 		warn(
 			c.sc,
 			d.prop,
@@ -1470,11 +1652,11 @@ box_prop :: proc(c: ^Computer, st: ^Style, d: Decl, v: string) -> (used: bool, k
 		)
 		return true, known
 
-	case "outline-width", "outline-style", "outline-color":
+	case .Outline_Width, .Outline_Style, .Outline_Color:
 		border_decl(c, d, &st.outline, strings.trim_prefix(d.prop, "outline-"))
 		return true, known
 
-	case "outline-offset":
+	case .Outline_Offset:
 		offset, ok := computer_length(c, d, nil)
 		if !ok do return false, known
 		st.outline_offset = offset

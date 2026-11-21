@@ -1,7 +1,8 @@
-#+feature dynamic-literals
 package design
 
+import "base:intrinsics"
 import "core:math"
+import "core:simd"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -75,30 +76,102 @@ split_top :: proc(s: string, sep: rune) -> [dynamic]string {
 // next_top takes the next part of rest up to sep outside quotes and parentheses, trimmed and
 // not empty.
 next_top :: proc(rest: ^string, sep: rune) -> (string, bool) {
+	assert(sep < 0x80)
+	sb := u8(sep)
+	space := sep == ' '
 	for len(rest^) > 0 {
 		s := rest^
 		end, next := len(s), len(s)
 		depth := 0
-		quote: rune
-		loop: for r, i in s {
-			switch {
-			case quote != 0:
-				if r == quote do quote = 0
-			case r == '"' || r == '\'':
-				quote = r
-			case r == '(':
-				depth += 1
-			case r == ')':
-				depth = max(depth - 1, 0)
-			case depth == 0 && (r == sep || sep == ' ' && css_is_space(r)):
-				end, next = i, i + utf8.rune_size(r)
-				break loop
+		i := 0
+		for {
+			i = top_skip(s, i, sb, space)
+			if i >= len(s) do break
+			c := s[i]
+			if c == '"' || c == '\'' {
+				j := strings.index_byte(s[i + 1:], c)
+				i = j < 0 ? len(s) : i + j + 2
+				continue
 			}
+			if c == '(' {
+				depth += 1
+			} else if c == ')' {
+				depth = max(depth - 1, 0)
+			} else if depth == 0 {
+				end, next = i, i + 1
+				break
+			}
+			i += 1
 		}
 		rest^ = s[next:]
 		if part := strings.trim_space(s[:end]); part != "" do return part, true
 	}
 	return "", false
+}
+
+@(private = "file")
+U8x16 :: #simd[16]u8
+
+@(private = "file")
+LANES :: U8x16{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+
+@(private = "file")
+splat :: #force_inline proc "contextless" (c: u8) -> U8x16 {
+	v: U8x16 = c
+	return v
+}
+
+// top_skip is the index of the first byte from i on that next_top must look at (a quote, a
+// parenthesis, sep or, when sep is ' ', a CSS space), or len(s). They are all ASCII, so bytes
+// find the same places as runes.
+@(private = "file")
+top_skip :: #force_inline proc(s: string, i: int, sep: u8, space: bool) -> int {
+	i := i
+	p := raw_data(s)
+	for i + 16 <= len(s) {
+		v := intrinsics.unaligned_load((^U8x16)(&p[i]))
+		m :=
+			simd.lanes_eq(v, splat('"')) |
+			simd.lanes_eq(v, splat('\'')) |
+			simd.lanes_eq(v, splat('(')) |
+			simd.lanes_eq(v, splat(')')) |
+			simd.lanes_eq(v, splat(sep))
+		if space {
+			m |=
+				simd.lanes_eq(v, splat(' ')) |
+				simd.lanes_eq(v, splat('\t')) |
+				simd.lanes_eq(v, splat('\n')) |
+				simd.lanes_eq(v | splat(1), splat('\r'))
+		}
+		if simd.reduce_or(m) != 0 do return i + int(simd.reduce_min(simd.select(m, LANES, splat(0xff))))
+		i += 16
+	}
+	for ; i < len(s); i += 1 {
+		c := s[i]
+		if c == '"' || c == '\'' || c == '(' || c == ')' || c == sep || space && css_is_space(rune(c)) do break
+	}
+	return i
+}
+
+// tag_skip is the index of the first quote, < or > from i on, or len(s).
+tag_skip :: #force_inline proc(s: string, i: int) -> int {
+	i := i
+	p := raw_data(s)
+	for i + 16 <= len(s) {
+		v := intrinsics.unaligned_load((^U8x16)(&p[i]))
+		m :=
+			simd.lanes_eq(v, splat('"')) |
+			simd.lanes_eq(v, splat('\'')) |
+			simd.lanes_eq(v, splat('<')) |
+			simd.lanes_eq(v, splat('>'))
+		if simd.reduce_or(m) != 0 do return i + int(simd.reduce_min(simd.select(m, LANES, splat(0xff))))
+		i += 16
+	}
+	for ; i < len(s); i += 1 {
+		c := s[i]
+		if c == '"' || c == '\'' || c == '<' || c == '>' do break
+	}
+	return i
 }
 
 // cut_top cuts s around the first sep outside quotes and parentheses.

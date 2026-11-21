@@ -1,4 +1,3 @@
-#+feature dynamic-literals
 package design
 
 // The model of a frame document: the tree of nodes the canvas draws, the HTML subset agents

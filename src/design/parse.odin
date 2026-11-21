@@ -1435,23 +1435,21 @@ is_tag_char :: proc(c: byte) -> bool {
 
 // tag_close is the index of the > that ends a tag whose attributes start at i, skipping quotes.
 tag_close :: proc(src: string, i: int) -> int {
-	q: byte
-
-	for j := i; j < len(src); j += 1 {
-		c := src[j]
-		switch {
-		case q != 0:
-			if c == q do q = 0
-		case c == '"' || c == '\'':
-			q = c
-		case c == '>':
+	j := i
+	for {
+		j = tag_skip(src, j)
+		if j >= len(src) do return -1
+		switch c := src[j]; c {
+		case '>':
 			return j
-		case c == '<':
+		case '<':
 			return -1
+		case:
+			k := strings.index_byte(src[j + 1:], c)
+			if k < 0 do return -1
+			j += k + 2
 		}
 	}
-
-	return -1
 }
 
 // INSTANCE_ATTRS are an instance element's attributes that are not props.

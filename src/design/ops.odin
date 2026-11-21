@@ -1,4 +1,3 @@
-#+feature dynamic-literals
 package design
 
 import "core:fmt"
