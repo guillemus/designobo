@@ -7,7 +7,7 @@ import "core:fmt"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS}
+migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS}
 
 @(private)
 NO_CASCADES :: `
@@ -122,6 +122,29 @@ VIEWS_APART :: `DROP TABLE frame_views`
 
 @(private)
 COVERS :: `ALTER TABLE projects ADD COLUMN cover_frame INTEGER`
+
+@(private)
+BOARDS :: `
+	ALTER TABLE frames ADD COLUMN kind TEXT NOT NULL DEFAULT 'design';
+	ALTER TABLE frames ADD COLUMN parent INTEGER;
+	DROP INDEX frames_list;
+	CREATE INDEX frames_list ON frames (page, position, id, name, x, y, rev, next_id, kind, parent);
+
+	CREATE TABLE arrows (
+		id INTEGER PRIMARY KEY,
+		page INTEGER NOT NULL REFERENCES pages(id),
+		from_frame INTEGER NOT NULL,
+		from_node TEXT NOT NULL,
+		from_side TEXT NOT NULL,
+		to_frame INTEGER NOT NULL,
+		to_node TEXT NOT NULL,
+		to_side TEXT NOT NULL,
+		label TEXT NOT NULL,
+		color TEXT NOT NULL,
+		dashed INTEGER NOT NULL,
+		heads TEXT NOT NULL
+	);
+	CREATE INDEX arrows_page ON arrows (page);`
 
 @(private)
 steps: []string = migrations[:]

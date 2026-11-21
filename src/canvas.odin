@@ -186,6 +186,7 @@ canvas_input :: proc() {
 			tx_begin()
 			move_frames_by(gesture.ids[:], gesture.offset.x, gesture.offset.y)
 			bring_to_front(gesture.ids[:])
+			adopt_into_sections(gesture.ids[:])
 			tx_commit()
 			gesture_reset()
 		}
@@ -472,6 +473,9 @@ start_drag :: proc() {
 
 	if frames {
 		gesture.kind = .Frames
+		moved := with_children(gesture.ids[:])
+		clear(&gesture.ids)
+		for id in moved do append(&gesture.ids, strings.clone(id, gesture_alloc()))
 		for id in gesture.ids {
 			i := frame_index(frame_of_node(id))
 			append(&gesture.origins, i >= 0 ? [2]f64{app.frames[i].x, app.frames[i].y} : {})

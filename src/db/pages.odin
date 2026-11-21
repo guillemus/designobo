@@ -65,10 +65,14 @@ delete_page :: proc(page: i64) {
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page = ?`
+	delete_arrows :: `
+		DELETE FROM arrows
+		WHERE page = ?`
 	delete_page :: `
 		DELETE FROM pages
 		WHERE id = ?`
 
+	exec(delete_arrows, page)
 	exec(delete_changes, page)
 	exec(delete_states, page)
 	exec(delete_frames, page)

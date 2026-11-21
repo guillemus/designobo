@@ -691,3 +691,15 @@ test_state_adds_layers_to_the_default_hidden :: proc(t: ^testing.T) {
 		testing.expectf(t, len(box_named(t, open, "List").children) == 2, "the layer joins the list")
 	}
 }
+
+@(test)
+test_digit_names_get_an_n_tag :: proc(t: ^testing.T) {
+	testing.expect_value(t, component_tag("2 · Check email"), "N2CheckEmail")
+	testing.expect_value(t, component_tag("Check email"), "CheckEmail")
+	testing.expect_value(
+		t,
+		component_key("N2CheckEmail", context.temp_allocator),
+		component_key("2 · Check email", context.temp_allocator),
+	)
+	testing.expect_value(t, component_key("Nav", context.temp_allocator), "nav")
+}

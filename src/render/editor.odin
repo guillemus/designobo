@@ -305,7 +305,7 @@ label_band :: proc(ai: int) -> (band: Span4, shown: bool) {
 
 label_box :: proc(ai: int) -> (band: Span4, ok: bool) {
 	fr := &st.frames[ai]
-	if len(fr.nodes) == 0 || .Hide_Labels in st.options {
+	if len(fr.nodes) == 0 || .Hide_Labels in st.options || frame_plain(fr) {
 		return {}, false
 	}
 
@@ -338,7 +338,7 @@ frame_spans :: proc() -> []Span4 {
 		resize(&st.label_spans, len(st.frames))
 		for &fr, i in st.frames {
 			none := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
-			st.label_spans[i] = len(fr.nodes) == 0 || frame_hidden(&fr) ? none : node_span(&fr, 0)
+			st.label_spans[i] = len(fr.nodes) == 0 || frame_hidden(&fr) || frame_plain(&fr) ? none : node_span(&fr, 0)
 		}
 		st.label_spans_at = st.frame_index
 	}

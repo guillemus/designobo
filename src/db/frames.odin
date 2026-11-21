@@ -8,7 +8,10 @@ Frame :: struct {
 	x, y:          f64,
 	position, rev: i64,
 	next_id:       int,
+	kind:          string,
+	parent:        i64,
 }
+
 
 State_Change :: struct {
 	owner, layer, kind, key, value: string,
@@ -16,7 +19,7 @@ State_Change :: struct {
 
 project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic]Frame {
 	query :: `
-		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id
+		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind, coalesce(f.parent, 0)
 		FROM frames f
 		JOIN pages g ON g.id = f.page
 		WHERE g.project = ?
@@ -38,6 +41,8 @@ project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic
 				position = col_int(s, 5),
 				rev = col_int(s, 6),
 				next_id = int(col_int(s, 7)),
+				kind = col_text(s, 8, allocator),
+				parent = col_int(s, 9),
 			},
 		)
 	}
@@ -150,14 +155,14 @@ frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
 	return col_int(s, 0), col_int(s, 1), true
 }
 
-insert_frame :: proc(page: i64, name: string, x, y: f64) -> Frame {
+insert_frame :: proc(page: i64, name: string, x, y: f64, kind := "design", parent: i64 = 0) -> Frame {
 	query :: `
-		INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at, rev)
-		VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?, ?)
+		INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at, rev, kind, parent)
+		VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?, ?, ?, nullif(?, 0))
 		RETURNING id, position`
 
 	rev := next_rev()
-	s := prepare(query, page, name, x, y, page, now_unix(), rev)
+	s := prepare(query, page, name, x, y, page, now_unix(), rev, kind, parent)
 	defer sqlite3_finalize(s)
 	if sqlite3_step(s) != SQLITE_ROW do return {}
 	return {
@@ -169,6 +174,8 @@ insert_frame :: proc(page: i64, name: string, x, y: f64) -> Frame {
 		position = col_int(s, 1),
 		rev = rev,
 		next_id = 1,
+		kind = kind,
+		parent = parent,
 	}
 }
 
@@ -176,14 +183,15 @@ write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Chan
 	same :: `
 		SELECT rev
 		FROM frames
-		WHERE id = ? AND html = ? AND name = ? AND next_id = ?`
+		WHERE id = ? AND html = ? AND name = ? AND next_id = ? AND kind = ? AND coalesce(parent, 0) = ?`
 	upsert :: `
-		INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev, kind, parent)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, nullif(?, 0))
 		ON CONFLICT (id) DO UPDATE
 		SET page = excluded.page, name = excluded.name, x = excluded.x, y = excluded.y,
 			position = excluded.position, html = excluded.html, next_id = excluded.next_id,
-			updated_at = excluded.updated_at, rev = excluded.rev`
+			updated_at = excluded.updated_at, rev = excluded.rev, kind = excluded.kind,
+			parent = excluded.parent`
 	delete_changes :: `
 		DELETE FROM state_changes
 		WHERE frame = ?`
@@ -197,10 +205,11 @@ write_frame :: proc(f: Frame, html: string, states: []string, rows: []State_Chan
 		INSERT INTO state_changes (frame, state, layer, kind, key, value)
 		VALUES (?, ?, ?, ?, ?, ?)`
 
-	rev, kept := one_int(same, f.id, html, f.name, f.next_id)
+	kind := f.kind != "" ? f.kind : "design"
+	rev, kept := one_int(same, f.id, html, f.name, f.next_id, kind, f.parent)
 	if changed || !kept do rev = next_rev()
 
-	exec(upsert, f.id, f.page, f.name, f.x, f.y, f.position, html, f.next_id, now_unix(), rev)
+	exec(upsert, f.id, f.page, f.name, f.x, f.y, f.position, html, f.next_id, now_unix(), rev, kind, f.parent)
 	if !changed && kept do return rev
 
 	exec(delete_changes, f.id)

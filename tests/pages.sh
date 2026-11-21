@@ -42,11 +42,11 @@ $cli pages move "$drafts" 99 >/dev/null
 check "$(names 8)" "Components,Screens,Flows,Old drafts" "past the end means last"
 has "$($cli pages move 999 1 2>&1 || true)" "no page 999 (pages PROJECT lists them)" "a missing page says how to list them"
 
-check "$($cli move-frame 160 "$flows")" "frame 160 \"Task card\" on page $flows \"Flows\" at 0,0" "move-frame moves a frame to an empty page"
-check "$($cli move-frame 159 "$flows" -y 40)" "frame 159 \"Top bar\" on page $flows \"Flows\" at 344,40" "next to what's there, unless -x, -y"
-check "$($cli move-frame 159 "$flows" -x 10)" "frame 159 \"Top bar\" on page $flows \"Flows\" at 10,40" "on its own page -x moves it and keeps y"
-has "$($cli move-frame 159 "$flows" 2>&1 || true)" "is on page $flows already" "moving to its own page says so"
-has "$($cli move-frame 159 1 2>&1 || true)" "move-frame moves a frame between pages of its project" "another project's page is refused"
+check "$($cli move 160 -page "$flows")" "frame 160 \"Task card\" on page $flows \"Flows\" at 0,0" "move -page moves a frame to an empty page"
+check "$($cli move 159 -page "$flows" -y 40)" "frame 159 \"Top bar\" on page $flows \"Flows\" at 344,40" "next to what's there, unless -x, -y"
+check "$($cli move 159 -x 10)" "frame 159 \"Top bar\" on page $flows \"Flows\" at 10,40" "on its own page -x moves it and keeps y"
+has "$($cli move 159 2>&1 || true)" "move 159 where?" "moving nowhere says how"
+has "$($cli move 159 -page 1 2>&1 || true)" "move takes a frame to another page of its project" "another project's page is refused"
 check "$($cli pages 8)" "page 12 \"Components\" 5 frames
 page 13 \"Screens\" 2 frames
 page $flows \"Flows\" 2 frames
@@ -63,6 +63,6 @@ check "$(names 8)" "Components,Screens" "the page is gone"
 has "$($cli html 160 2>&1 || true)" "no frame 160" "and its frames"
 has "$($cli pages delete 6 -force 2>&1 || true)" "page 6 is the only page of project 3, and a project keeps at least one" "a project's last page stays"
 
-has "$($cli pages bogus 2>&1 || true)" "unknown pages command \"bogus\"" "an unknown pages command says which there are"
+has "$($cli pages bogus 2>&1 || true)" "no project \"bogus\" (projects lists them)" "pages takes a project by name, and says when there is none"
 
 exit $fails

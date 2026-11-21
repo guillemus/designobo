@@ -21,6 +21,8 @@ Design :: struct {
 	x, y:      f64,
 	position:  i64,
 	rev:       i64,
+	kind:      string,
+	parent:    i64,
 	stored:    d.Stored_Frame,
 	loaded:    bool,
 	doc:       d.Document,
@@ -101,11 +103,11 @@ new_designs :: proc(project: i64) -> ^Designs {
 			p := (^Designs)(data)
 			record_named(p, key)
 			n := 0
-			for f in p.frames do if f.read != .Broken && design_key(p, f) == key do n += 1
+			for f in p.frames do if is_component(f) && design_key(p, f) == key do n += 1
 			if n == 0 do return nil
 			out := make([]i64, n)
 			n = 0
-			for f in p.frames do if f.read != .Broken && design_key(p, f) == key {
+			for f in p.frames do if is_component(f) && design_key(p, f) == key {
 				out[n] = f.id
 				n += 1
 			}
@@ -114,12 +116,28 @@ new_designs :: proc(project: i64) -> ^Designs {
 		names = proc(data: rawptr) -> []string {
 			p := (^Designs)(data)
 			out := make([dynamic]string)
-			for f in p.frames do if f.read != .Broken do append(&out, f.name)
+			for f in p.frames do if is_component(f) do append(&out, f.name)
 			return out[:]
 		},
 	}
 
 	return p
+}
+
+is_component :: proc(f: ^Design) -> bool {
+	return f.read != .Broken && is_design(f)
+}
+
+is_design :: proc(f: ^Design) -> bool {
+	return f.kind == "" || f.kind == "design"
+}
+
+is_note :: proc(f: ^Design) -> bool {
+	return f.kind == "note" || f.kind == "pointer" || f.kind == "disc" || f.kind == "marker" || f.kind == "title"
+}
+
+is_section :: proc(f: ^Design) -> bool {
+	return f.kind == "section"
 }
 
 design_key :: proc(p: ^Designs, f: ^Design) -> string {
@@ -137,6 +155,7 @@ load_designs :: proc(project: i64) -> ^Designs {
 		f := new(Design)
 		f.id, f.page, f.name, f.x, f.y, f.position, f.rev =
 			row.id, row.page, row.name, row.x, row.y, row.position, row.rev
+		f.kind, f.parent = row.kind, row.parent
 		f.stored.next_id = row.next_id
 		add_design(p, f)
 	}
@@ -257,14 +276,17 @@ new_design :: proc(
 	styles: d.Styles = nil,
 	doc: Maybe(d.Document) = nil,
 	stored: Maybe(d.Stored_Frame) = nil,
+	kind := "design",
+	parent: i64 = 0,
 ) -> (
 	^Design,
 	string,
 ) {
-	row := db.insert_frame(page, name, x, y)
+	row := db.insert_frame(page, name, x, y, kind, parent)
 	id := row.id
 	f := new(Design)
 	f.id, f.page, f.name, f.x, f.y, f.position, f.rev = id, page, name, x, y, row.position, row.rev
+	f.kind, f.parent = kind, parent
 	f.loaded = true
 
 	err: string
@@ -328,7 +350,7 @@ save_designs :: proc(p: ^Designs, changed: []^Design, gone: []i64 = nil) -> stri
 // write_design puts f's row and stored form in the database.
 write_design :: proc(f: ^Design, changed: bool) {
 	load_stored(f)
-	row := db.Frame{f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.stored.next_id}
+	row := db.Frame{f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.stored.next_id, f.kind, f.parent}
 	rows := transmute([]db.State_Change)f.stored.changes[:]
 	f.rev = db.write_frame(row, f.stored.html, f.stored.states[:], rows, changed)
 }
@@ -399,11 +421,13 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 	files := make(map[i64]i64)
 
 	for f in src.frames {
-		g, err := new_design(dst, pages[f.page], f.name, f.x, f.y)
+		g, err := new_design(dst, pages[f.page], f.name, f.x, f.y, kind = f.kind)
 		if err != "" do return err
 		g.position = f.position
 		files[f.id] = g.id
 	}
+
+	for f, i in src.frames do if f.parent != 0 do dst.frames[i].parent = files[f.parent]
 
 	for f, i in src.frames {
 		g := dst.frames[i]
@@ -418,5 +442,22 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 		g.doc = doc
 	}
 
+	for old, page in pages {
+		for a in db.list_arrows(old) {
+			b := a
+			b.page, b.from_frame, b.to_frame = page, files[a.from_frame], files[a.to_frame]
+			if b.from_frame == 0 || b.to_frame == 0 do continue
+			b.from_node = renumber_node(a.from_node, a.from_frame, b.from_frame)
+			b.to_node = renumber_node(a.to_node, a.to_frame, b.to_frame)
+			db.insert_arrow(b)
+		}
+	}
+
 	return save_designs(dst, dst.frames[:])
+}
+
+renumber_node :: proc(node: string, from, to: i64) -> string {
+	prefix := fmt.tprintf("%d-", from)
+	if !strings.has_prefix(node, prefix) do return node
+	return fmt.aprintf("%d-%s", to, node[len(prefix):])
 }

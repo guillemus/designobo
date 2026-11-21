@@ -60,7 +60,9 @@ component_key :: proc(name: string, allocator := context.allocator) -> string {
 	for r in name {
 		if unicode.is_letter(r) || unicode.is_digit(r) do strings.write_rune(&s, unicode.to_lower(r))
 	}
-	return strings.to_string(s)
+	key := strings.to_string(s)
+	if len(key) > 1 && key[0] == 'n' && key[1] >= '0' && key[1] <= '9' do return key[1:]
+	return key
 }
 
 // component_tag is the tag that places a frame: its name in PascalCase.
@@ -74,6 +76,7 @@ component_tag :: proc(name: string) -> string {
 			continue
 		}
 		if up do r = unicode.to_upper(r)
+		if strings.builder_len(s) == 0 && unicode.is_digit(r) do strings.write_rune(&s, 'N')
 		strings.write_rune(&s, r)
 		up = false
 	}

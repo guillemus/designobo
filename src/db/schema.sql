@@ -28,7 +28,9 @@ CREATE INDEX pages_project
     ON pages (project, position);
 
 -- html is the frame's design, its layer ids "<frame id>-<n>"; new layers are numbered from
--- next_id, so ids are never reused.
+-- next_id, so ids are never reused. kind is design, note (text on the board, not a component)
+-- or section (a heading over a group, drawn behind it); parent is the frame it moves with: a
+-- caption's frame, or a frame's section.
 CREATE TABLE frames (
     id INTEGER PRIMARY KEY,
     page INTEGER NOT NULL REFERENCES pages(id),
@@ -39,12 +41,14 @@ CREATE TABLE frames (
     html TEXT NOT NULL,
     next_id INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    rev INTEGER NOT NULL
+    rev INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'design',
+    parent INTEGER
 );
 
 -- Covers the frame list, so listing frames never reads past html into its overflow pages.
 CREATE INDEX frames_list
-    ON frames (page, position, id, name, x, y, rev, next_id);
+    ON frames (page, position, id, name, x, y, rev, next_id, kind, parent);
 
 -- A frame's other looks, named like hover or variant=destructive: what each changes on which
 -- layer is its state_changes.
@@ -106,6 +110,27 @@ CREATE TABLE comments (
 
 CREATE INDEX comments_project
     ON comments (project, created_at);
+
+-- Arrows between frames on a page, or from a layer in one: an end's node is '' for the frame
+-- itself, its side '' to route on its own. color is ink, blue, gray, red or green; heads end,
+-- start, both or none. They outlive a deleted frame, for undo, and draw only while both ends do.
+CREATE TABLE arrows (
+    id INTEGER PRIMARY KEY,
+    page INTEGER NOT NULL REFERENCES pages(id),
+    from_frame INTEGER NOT NULL,
+    from_node TEXT NOT NULL,
+    from_side TEXT NOT NULL,
+    to_frame INTEGER NOT NULL,
+    to_node TEXT NOT NULL,
+    to_side TEXT NOT NULL,
+    label TEXT NOT NULL,
+    color TEXT NOT NULL,
+    dashed INTEGER NOT NULL,
+    heads TEXT NOT NULL
+);
+
+CREATE INDEX arrows_page
+    ON arrows (page);
 
 -- Starred projects, shown first on the projects page in the order dragged into.
 CREATE TABLE favorites (

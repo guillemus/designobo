@@ -42,6 +42,8 @@ App :: struct {
 	designs:         ^Designs,
 	designs_arena:   virtual.Arena,
 	frames:          [dynamic]^Design,
+	arrows:          [dynamic]db.Arrow,
+	board:           bool,
 	selection:       [dynamic]string, // renderer node ids
 	selection_mem:   Swap,
 	tool:            Tool,
@@ -98,6 +100,8 @@ Snap :: struct {
 	name:               string,
 	x, y:               f64,
 	stored:             d.Stored_Frame,
+	kind:               string,
+	parent:             i64,
 }
 
 Change :: struct {
@@ -156,15 +160,18 @@ load_project_designs :: proc(project: i64) {
 	page_frames()
 }
 
-// page_frames lists the page's frames in paint order.
 page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
+	app.arrows = db.list_arrows(app.page, design_alloc())
 	if app.designs == nil do return
 	for f in app.designs.frames do if f.page == app.page do append(&app.frames, f)
-	slice.sort_by(
-		app.frames[:],
-		proc(a, b: ^Design) -> bool {return a.position < b.position || a.position == b.position && a.id < b.id},
-	)
+	slice.sort_by(app.frames[:], proc(a, b: ^Design) -> bool {
+		if is_section(a) != is_section(b) do return is_section(a)
+		return a.position < b.position || a.position == b.position && a.id < b.id
+	})
+	plain := make([dynamic]string, frame_alloc())
+	for f in app.frames do if !is_design(f) do append(&plain, frame_key(f.id))
+	r.set_plain(plain[:])
 }
 
 // order_scene paints the renderer's frames in the page's order.
@@ -651,7 +658,7 @@ fit_view :: proc(glide := true) {
 	r.st.css_w, r.st.css_h = plat.w, plat.h
 	r.st.dirty = true
 
-	if glide do glide_from(before, FIT_GLIDE_S)
+	if glide && !app.bare do glide_from(before, FIT_GLIDE_S)
 }
 
 canvas_size :: proc() -> (f32, f32) {
@@ -756,7 +763,19 @@ snap_of :: proc(c: ^Change, id: i64) -> Snap {
 	f := find_design(app.designs, id)
 	if f == nil do return {id = id}
 	load_stored(f)
-	return {id, f.page, f.position, f.rev, true, strings.clone(f.name), f.x, f.y, clone_stored(f.stored)}
+	return {
+		id,
+		f.page,
+		f.position,
+		f.rev,
+		true,
+		strings.clone(f.name),
+		f.x,
+		f.y,
+		clone_stored(f.stored),
+		strings.clone(f.kind),
+		f.parent,
+	}
 }
 
 clone_stored :: proc(src: d.Stored_Frame, allocator := context.allocator) -> d.Stored_Frame {
@@ -802,7 +821,13 @@ tx_commit :: proc() {
 			append(&gone, s.id)
 
 		case f != nil &&
-		     (f.edited || !s.exists || f.name != s.name || f.x != s.x || f.y != s.y || f.position != s.position):
+		     (f.edited ||
+				     !s.exists ||
+				     f.name != s.name ||
+				     f.x != s.x ||
+				     f.y != s.y ||
+				     f.position != s.position ||
+				     f.parent != s.parent):
 			append(&changed, f)
 
 		case:
@@ -915,6 +940,8 @@ apply_snaps :: proc(snaps: []Snap) {
 			name     = strings.clone(s.name),
 			x        = s.x,
 			y        = s.y,
+			kind     = strings.clone(s.kind),
+			parent   = s.parent,
 		}
 		if fresh do add_design(p, f)
 
@@ -1171,6 +1198,7 @@ outside_refresh :: proc() {
 		}
 
 		f.page, f.x, f.y, f.position = row.page, row.x, row.y, row.position
+		f.kind, f.parent = strings.clone(row.kind), row.parent
 		if !content do continue
 
 		f.name, f.rev = strings.clone(row.name), row.rev

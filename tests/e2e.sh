@@ -185,8 +185,8 @@ pages() {
 		$s do wait:100 state snapshot
 		$s cli pages move 12 3
 		$s do wait:100 snapshot
-		$s cli move-frame 161 12
-		$s cli move-frame 156 13 -x 0 -y 1200
+		$s cli move 161 -page 12
+		$s cli move 156 -page 13 -x 0 -y 1200
 		$s do wait:100 state layers
 		$s do click:1136,454 wait:100 down:1136,454 glide:1000,400
 		$s cli pages delete 13 -force

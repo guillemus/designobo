@@ -243,6 +243,7 @@ frame :: proc() {
 	case .Editor:
 		if app.bare {
 			r.render_begin(true)
+			if app.board do draw_board_arrows()
 			break
 		}
 
@@ -253,6 +254,7 @@ frame :: proc() {
 		}
 
 		r.render_begin(true)
+		draw_board_arrows()
 		prof.zone("editor ui")
 		{
 			prof.zone("comment pins")

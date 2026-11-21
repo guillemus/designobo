@@ -87,7 +87,7 @@ move_frames_by :: proc(ids: []string, dx, dy: f64) {
 	if dx == 0 && dy == 0 do return
 
 	tx_begin()
-	for id in ids {
+	for id in with_children(ids) {
 		f := find_design(app.designs, frame_of_node(id))
 		if f == nil do continue
 		tx_touch(f.id)
@@ -237,6 +237,9 @@ delete_selection :: proc() {
 		for id in g.nodes do if is_root(id) do whole = true
 
 		if whole {
+			captions := make([dynamic]i64, frame_alloc())
+			for c in app.frames do if is_note(c) && c.parent == g.frame do append(&captions, c.id)
+			for c in captions do remove_design(c)
 			remove_design(g.frame)
 			continue
 		}

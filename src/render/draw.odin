@@ -121,7 +121,7 @@ OUTLINE_RADIUS :: 6.0
 OUTLINE_COLOR :: Color{151, 71, 255, 255}
 
 outline_pad :: proc(fr: ^Frame) -> f32 {
-	if len(fr.nodes) == 0 || .Hide_Labels in st.options {
+	if len(fr.nodes) == 0 || .Hide_Labels in st.options || frame_plain(fr) {
 		return 0
 	}
 

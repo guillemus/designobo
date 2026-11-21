@@ -159,12 +159,13 @@ fill :: proc() {
 		`INSERT INTO comments (project, frame, node, x, y, body, author, created_at, resolution) VALUES (1, 3, '', 0, 0, 'hi', 'you', 0, '')`,
 	)
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
+	insert_arrow({page = 2, from_frame = 3, to_frame = 3, color = "ink", heads = "end"})
 }
 
 @(private = "file")
 left :: proc() -> i64 {
 	n, _ := one_int(
-		`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes)`,
+		`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM states) + (SELECT count(*) FROM state_changes) + (SELECT count(*) FROM arrows)`,
 	)
 	return n
 }
@@ -176,6 +177,7 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 
 	fill()
 	delete_frame(3)
+	delete_frame_arrows(3)
 	testing.expect_value(t, left(), 1)
 
 	exec(`DELETE FROM pages`)

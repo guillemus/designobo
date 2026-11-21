@@ -137,6 +137,9 @@ delete_project :: proc(id: i64) {
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page IN (SELECT id FROM pages WHERE project = ?)`
+	delete_arrows :: `
+		DELETE FROM arrows
+		WHERE page IN (SELECT id FROM pages WHERE project = ?)`
 	delete_pages :: `
 		DELETE FROM pages
 		WHERE project = ?`
@@ -154,6 +157,7 @@ delete_project :: proc(id: i64) {
 	exec(delete_changes, id)
 	exec(delete_states, id)
 	exec(delete_frames, id)
+	exec(delete_arrows, id)
 	exec(delete_pages, id)
 	exec(delete_comments, id)
 	exec(delete_favorite, id)

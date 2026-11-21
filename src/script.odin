@@ -41,6 +41,7 @@ import sdl "vendor:sdl3"
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
 //   camfit:u,v,k             the same at k times the zoom that fits the page
 //   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom
+//   board:PAGE  boardfit[:IDS]  boxes:path  issues:path   the page alone, fitted, for the CLI
 //   state  layers  quit
 //
 // A point P is x,y or @T, a target from the snapshot: @e12 (its ref), @Comments (a label, exact,
@@ -337,6 +338,15 @@ run :: proc(s: string) {
 		if k := strings.index_byte(arg, '='); k >= 0 do ref, state = arg[:k], arg[k + 1:]
 		id, _ := strconv.parse_i64(ref)
 		if !open_bare(id, state) do say("no frame %q", ref)
+	case "board":
+		id, _ := strconv.parse_i64(arg)
+		if !open_board(id) do say("no page %q", arg)
+	case "boardfit":
+		board_fit(arg)
+	case "boxes":
+		if !board_boxes(arg) do say("can't write %s", arg)
+	case "issues":
+		if !board_issues(arg) do say("can't write %s", arg)
 	case "home":
 		open_dashboard()
 

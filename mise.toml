@@ -201,6 +201,12 @@ description = "Run the scripted end-to-end session into build/test"
 depends = ["build"]
 run = "tests/e2e.sh"
 
+# The board commands on a fresh database: flows, states, notes, pointers, findings and board's checks.
+[tasks."test:board"]
+description = "Run the board commands' tests on a fresh database"
+depends = ["build"]
+run = "tests/board.sh"
+
 # The end-to-end session on a debug build with AddressSanitizer, which also makes reset arenas
 # unreadable. Apple's clang has an older sanitizer runtime than Odin's LLVM emits for, so
 # Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
