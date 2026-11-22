@@ -336,6 +336,8 @@ tick :: proc() {
 	global_keys()
 	nav_keys()
 
+	render.state.camera_target = {}
+	render.state.page_screens = len(app.frames)
 	switch app.screen {
 	case .Dashboard:
 		render.render_begin(false)
@@ -358,6 +360,7 @@ tick :: proc() {
 			canvas_input()
 		}
 
+		render.state.camera_target = cam_headed()
 		render.render_begin(true)
 		draw_board_arrows()
 		prof.zone("editor ui")

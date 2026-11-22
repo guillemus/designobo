@@ -45,6 +45,10 @@ def read_trace(path):
             m = re.match(r'log:scn=(\w+)/(zoom|after)', f[4])
             if m:
                 marks[m.groups()] = float(f[1])
+            elif f[4].startswith('hold:'):
+                for (name, kind), t in list(marks.items()):
+                    if kind == 'after' and (name, 'end') not in marks:
+                        marks[(name, 'end')] = float(f[1]) + float(f[4][5:])
             elif f[4].startswith('zoom:'):
                 for (name, kind), t in list(marks.items()):
                     if kind == 'zoom' and (name, 'after') not in marks:
@@ -102,10 +106,15 @@ def main():
     p.add_argument('scenarios', nargs='*', default=list(SCENARIOS), help=f'any of {", ".join(SCENARIOS)}')
     p.add_argument('--video', action='store_true', help='record each case in real time, frames labelled')
     p.add_argument('--db', default=f'{REPO}/tmp/dev.db')
+    p.add_argument('--trace', help='measure an earlier run\'s trace.tsv instead of launching the app')
     a = p.parse_args()
     for s in a.scenarios:
         if s not in SCENARIOS:
             sys.exit(f'unknown scenario {s}')
+
+    if a.trace:
+        report(a, os.path.dirname(a.trace))
+        return
 
     subprocess.run(['mise', 'run', 'build'], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
     out = f'{REPO}/build/zoom-blur/{time.strftime("%Y%m%d-%H%M%S")}'
@@ -126,7 +135,10 @@ def main():
         for f in copies:
             if os.path.exists(f):
                 os.remove(f)
+    report(a, out)
 
+
+def report(a, out):
     marks, ticks = read_trace(f'{out}/trace.tsv')
     failed = False
     for i, name in enumerate(a.scenarios):
@@ -134,8 +146,7 @@ def main():
             print(f'MISSING {name}: the run stopped before it')
             failed = True
             continue
-        end = marks.get((a.scenarios[i + 1], 'zoom'), float('inf')) if i + 1 < len(a.scenarios) else float('inf')
-        m = measure(marks, ticks, name, end)
+        m = measure(marks, ticks, name, marks.get((name, 'end'), float('inf')))
         verdict = 'PASS' if m['soft_after_ms'] <= PASS_MS else 'FAIL'
         if not m['paced']:
             verdict = 'INVALID (frames not paced by the display: the window was covered)'

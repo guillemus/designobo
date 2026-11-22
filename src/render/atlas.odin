@@ -226,7 +226,7 @@ zoom_reuse :: proc(want, have: f32) -> bool {
 		max_magnify = LIVE_MAGNIFY
 	}
 
-	return state.zooming && want <= have * max_magnify && have <= want * ZOOM_REUSE
+	return state.zooming && !state.picturing && want <= have * max_magnify && have <= want * ZOOM_REUSE
 }
 
 atlas_begin_frame :: proc(atlas: ^Atlas) {

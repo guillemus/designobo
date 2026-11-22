@@ -62,10 +62,10 @@ State :: struct {
 	frame_start:               f64,
 	glyph_budget_hit:          bool,
 	more_frames:               bool, // something was drawn below final quality: ask for another frame
-	zooming:                   bool, // the zoom changed within ZOOM_SETTLE_MS
+	zooming:                   bool,
 	zoom_seen:                 f64,
-	zoom_changed_at:           f64,
-	zoom_rate:                 f64,
+	camera_target:             Camera,
+	page_screens:              int,
 	error_len:                 int,
 	stats:                     Stats,
 	scene_gen:                 u64,
@@ -78,12 +78,12 @@ State :: struct {
 	moving:                    bool,
 	camera_seen:               Camera,
 	previous_camera:           Camera,
-	camera_moved_at:           f64,
 	flushes:                   u64,
 	cache:                     Scene_Cache,
 	cell_magnification:        f32,
 	cell_gap:                  bool,
 	recording:                 bool,
+	picturing:                 bool,
 }
 
 Scene_Cache :: struct {
@@ -106,7 +106,6 @@ Scene_Cache :: struct {
 }
 
 SCENE_MARGIN :: 0.25
-SCENE_ZOOM_REUSE :: 1.25
 
 Option :: enum u32 {
 	Hide_Labels     = 0,
@@ -116,10 +115,6 @@ Option :: enum u32 {
 Options :: bit_set[Option;u32]
 
 state: State
-
-// A zoom unchanged for this long is settled and text is rasterised at its exact size.
-ZOOM_SETTLE_MS :: 80
-ZOOM_FIRST_STEP_MS :: 16
 
 Node_Ref :: struct {
 	frame: u32,
@@ -210,29 +205,9 @@ render_begin :: proc(scene: bool) {
 	state.glyph_budget_hit = false
 	state.more_frames = false
 
-	if state.camera.zoom != state.zoom_seen {
-		if state.zoom_seen > 0 {
-			zoom_step_ms: f64 = ZOOM_FIRST_STEP_MS
-			if state.zooming {
-				zoom_step_ms = max(state.frame_start - state.zoom_changed_at, 1)
-			}
-
-			rate := math.ln(state.camera.zoom / state.zoom_seen) / zoom_step_ms
-			if state.zooming {
-				state.zoom_rate = (state.zoom_rate + rate) / 2
-			} else {
-				state.zoom_rate = rate
-			}
-		}
-
-		state.zoom_seen = state.camera.zoom
-		state.zoom_changed_at = state.frame_start
-	}
-
-	state.zooming = state.frame_start - state.zoom_changed_at < ZOOM_SETTLE_MS
-	if !state.zooming {
-		state.zoom_rate = 0
-	}
+	target_zoom := state.camera_target.zoom
+	state.zooming = state.camera.zoom != state.zoom_seen || (target_zoom > 0 && target_zoom != state.camera.zoom)
+	state.zoom_seen = state.camera.zoom
 
 	state.stats.instances = 0
 	state.stats.draw_calls = 0
@@ -267,12 +242,8 @@ render_begin :: proc(scene: bool) {
 		layout_dirty_frames()
 	}
 
-	if state.camera != state.camera_seen {
-		state.camera_seen = state.camera
-		state.camera_moved_at = state.frame_start
-	}
-
-	state.moving = state.frame_start - state.camera_moved_at < ZOOM_SETTLE_MS
+	state.moving = state.camera != state.camera_seen || state.zooming
+	state.camera_seen = state.camera
 
 	device_w := i32(state.css_w * state.pixel_ratio + 0.5)
 	device_h := i32(state.css_h * state.pixel_ratio + 0.5)
@@ -311,13 +282,7 @@ render_begin :: proc(scene: bool) {
 }
 
 scene_margin :: proc() -> f32 {
-	if !state.moving || state.cache.partial || state.previous_camera.zoom <= 0 {
-		return 0
-	}
-
-	zoom_ratio := state.camera.zoom / state.previous_camera.zoom
-	zoom_ratio = max(zoom_ratio, 1 / zoom_ratio)
-	if zoom_ratio * zoom_ratio > SCENE_ZOOM_REUSE {
+	if !state.moving || state.zooming || state.cache.partial {
 		return 0
 	}
 
@@ -404,43 +369,42 @@ scene_reuse :: proc() -> bool {
 		return false
 	}
 
+	if !cache.final {
+		return false
+	}
+
 	reuse_transform := [4]f32{1, 0, 0, 0}
 	if state.camera != cache.camera {
 		if !state.moving {
 			return false
 		}
 
-		zoom_ratio := state.camera.zoom / cache.camera.zoom
-		if zoom_ratio > SCENE_ZOOM_REUSE || zoom_ratio < 1 / SCENE_ZOOM_REUSE {
+		if state.camera.zoom != cache.camera.zoom {
 			return false
 		}
 
 		pixel_ratio := f64(state.pixel_ratio)
 		offset_x := (cache.camera.x - state.camera.x) * state.camera.zoom * pixel_ratio
 		offset_y := (cache.camera.y - state.camera.y) * state.camera.zoom * pixel_ratio
-		if zoom_ratio == 1 {
-			offset_x = math.round(offset_x)
-			offset_y = math.round(offset_y)
-		}
+		offset_x = math.round(offset_x)
+		offset_y = math.round(offset_y)
 
 		device_w := f64(state.css_w * state.pixel_ratio)
 		device_h := f64(state.css_h * state.pixel_ratio)
 		view := cache.view
-		uncovered_left := -offset_x / zoom_ratio < f64(view.x)
-		uncovered_top := -offset_y / zoom_ratio < f64(view.y)
-		uncovered_right := (device_w - offset_x) / zoom_ratio > f64(view.x + view.w)
-		uncovered_bottom := (device_h - offset_y) / zoom_ratio > f64(view.y + view.h)
+		uncovered_left := -offset_x < f64(view.x)
+		uncovered_top := -offset_y < f64(view.y)
+		uncovered_right := device_w - offset_x > f64(view.x + view.w)
+		uncovered_bottom := device_h - offset_y > f64(view.y + view.h)
 		if uncovered_left || uncovered_top || uncovered_right || uncovered_bottom {
 			return false
 		}
 
-		reuse_transform = {f32(zoom_ratio), f32(offset_x), f32(offset_y), 0}
-	} else if !cache.final && !state.moving {
-		return false
+		reuse_transform = {1, f32(offset_x), f32(offset_y), 0}
 	}
 
 	cache.reuse_transform = reuse_transform
-	if !cache.final || reuse_transform != {1, 0, 0, 0} {
+	if reuse_transform != {1, 0, 0, 0} {
 		state.more_frames = true
 	}
 

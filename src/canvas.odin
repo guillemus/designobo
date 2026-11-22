@@ -909,6 +909,23 @@ cam_now :: proc() -> [3]f64 {
 	return {render.state.camera.x, render.state.camera.y, render.state.camera.zoom}
 }
 
+cam_headed :: proc() -> render.Camera {
+	camera := render.state.camera
+	if camera_smooth.zooming {
+		zoom := camera_smooth.target_zoom
+		anchor := camera_smooth.zoom_anchor
+		x := camera.x + f64(anchor.x) / camera.zoom - f64(anchor.x) / zoom
+		y := camera.y + f64(anchor.y) / camera.zoom - f64(anchor.y) / zoom
+		return {x, y, zoom}
+	}
+
+	if camera_glide.active {
+		return {camera_glide.to.x, camera_glide.to.y, camera_glide.to.z}
+	}
+
+	return {}
+}
+
 cam_set :: proc(camera: [3]f64) {
 	render.camera_set_view(camera.x, camera.y, camera.z)
 }

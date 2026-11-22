@@ -7,6 +7,7 @@ import "core:slice"
 import "core:strings"
 
 PREVIEW_MAX_PX :: 512
+PICTURES_FROM :: 500
 PREVIEW_PAGE_SIZE :: 2048
 PREVIEW_BASE_PAGES :: 4
 PREVIEW_DETAIL_PAGES :: 6
@@ -525,29 +526,27 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 	previews := &state.preview
 	long_side := max(rect.w, rect.h)
 	screen := screen_of(frame)
-	screen.need = preview_bucket(long_side)
+	screen.need = pic_need(frame, long_side)
 
 	bounds := frame.nodes[0].bounds
 	if bounds.w <= 0 || bounds.h <= 0 {
 		return false
 	}
 
-	if previews.off {
+	if previews.off || !pictures_on() {
 		screen.shown = true
 		return false
 	}
 
 	if long_side > PREVIEW_MAX_PX || len(frame.nodes) == 1 {
-		if !state.zooming {
-			if !base_ok(screen, frame, PREVIEW_MAX_PX * 2) {
-				pic_render(frame, .Base, previews.base_px)
-			}
+		if !base_ok(screen, frame, PREVIEW_MAX_PX * 2) {
+			pic_render(frame, .Base, previews.base_px)
+		}
 
-			if long_side > PREVIEW_MAX_PX {
-				screen = screen_of(frame)
-				if !detail_ok(screen, frame, PREVIEW_MAX_PX) {
-					pic_render(frame, .Detail, PREVIEW_MAX_PX)
-				}
+		if long_side > PREVIEW_MAX_PX {
+			screen = screen_of(frame)
+			if !detail_ok(screen, frame, PREVIEW_MAX_PX) {
+				pic_render(frame, .Detail, PREVIEW_MAX_PX)
 			}
 		}
 
@@ -559,25 +558,18 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 		return false
 	}
 
-	need := preview_bucket(long_side)
-	pic, tier := pic_best(screen, frame, need)
-	if pic.page >= 0 && state.zooming {
-		if !pic_sharp(pic, frame, need) {
-			state.more_frames = true
-		}
-	} else {
-		if !base_ok(screen, frame, need) {
-			pic_render(frame, .Base, base_bucket(need))
-		}
-
-		screen = screen_of(frame)
-		if !detail_ok(screen, frame, need) {
-			pic_render(frame, .Detail, need)
-		}
-
-		screen = screen_of(frame)
-		pic, tier = pic_best(screen, frame, need)
+	need := screen.need
+	if !base_ok(screen, frame, need) {
+		pic_render(frame, .Base, base_bucket(need))
 	}
+
+	screen = screen_of(frame)
+	if !detail_ok(screen, frame, need) {
+		pic_render(frame, .Detail, need)
+	}
+
+	screen = screen_of(frame)
+	pic, tier := pic_best(screen, frame, need)
 
 	if pic.page < 0 {
 		if screen.shown {
@@ -589,12 +581,12 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 	}
 
 	sharp := pic_sharp(pic, frame, need)
-	if sharp && frame.lazy && base_ok(screen, frame, need) {
+	if sharp && frame.lazy && base_ok(screen, frame, need) && !grows(frame, need) {
 		frame.strip = true
 	}
 
 	probe.kind = .Soft
-	if sharp {
+	if sharp || pic_sharp(pic, frame, preview_bucket(long_side)) {
 		probe.kind = .Sharp
 	}
 
@@ -602,12 +594,42 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 	return true
 }
 
+@(private = "file")
+target_px :: proc(frame: ^Frame) -> f32 {
+	target := state.camera_target
+	if target.zoom <= state.camera.zoom {
+		return 0
+	}
+
+	rect := xform_rect(frame_xform(frame, target), frame.nodes[0].bounds)
+	view := Rect{0, 0, state.css_w * state.pixel_ratio, state.css_h * state.pixel_ratio}
+	if !rect_overlaps(rect, view) {
+		return 0
+	}
+
+	return max(rect.w, rect.h)
+}
+
+@(private = "file")
+pic_need :: proc(frame: ^Frame, long_side: f32) -> f32 {
+	return preview_bucket(clamp(target_px(frame), long_side, long_side * 2))
+}
+
+@(private = "file")
+grows :: proc(frame: ^Frame, need: f32) -> bool {
+	return target_px(frame) > need
+}
+
+pictures_on :: proc() -> bool {
+	return state.page_screens >= PICTURES_FROM
+}
+
 preview_fallback :: proc(frame: ^Frame, rect: Rect) -> bool {
 	screen := screen_of(frame)
 	need := preview_bucket(max(rect.w, rect.h))
 	pic, tier := pic_best(screen, frame, need)
-	if pic.page < 0 {
-		if screen.seen || screen.entry > 0 {
+	if pic.page < 0 || !pictures_on() {
+		if screen.entry > 0 || (screen.seen && pictures_on()) {
 			return false
 		}
 
@@ -622,28 +644,29 @@ preview_fallback :: proc(frame: ^Frame, rect: Rect) -> bool {
 
 @(private = "file")
 stub_draw :: proc(frame: ^Frame, rect: Rect) {
+	if !pictures_on() {
+		want_frame(frame, rect)
+		push_placeholder(frame, rect)
+		return
+	}
+
 	screen := screen_of(frame)
 	long_side := max(rect.w, rect.h)
-	need := preview_bucket(long_side)
+	need := pic_need(frame, long_side)
 	screen.need = need
 
 	pic, tier := pic_best(screen, frame, need)
 	sharp := pic_sharp(pic, frame, need) && long_side <= PREVIEW_MAX_PX
 
-	wants_render := pic.page < 0 || long_side > PREVIEW_MAX_PX
-	if !wants_render && !state.zooming {
-		wants_render = !sharp || !base_ok(screen, frame, need)
-	}
-
+	wants_render := pic.page < 0 || long_side > PREVIEW_MAX_PX || !sharp || !base_ok(screen, frame, need)
+	wants_render ||= grows(frame, need)
 	if wants_render {
 		want_frame(frame, rect)
-	} else if state.zooming && !sharp {
-		state.more_frames = true
 	}
 
 	if pic.page >= 0 {
 		probe.kind = .Soft
-		if sharp {
+		if sharp || (pic_sharp(pic, frame, preview_bucket(long_side)) && long_side <= PREVIEW_MAX_PX) {
 			probe.kind = .Sharp
 		}
 
@@ -655,7 +678,7 @@ stub_draw :: proc(frame: ^Frame, rect: Rect) {
 
 previews_centre_first :: proc(view: Rect) {
 	previews := &state.preview
-	if previews.denied == 0 || previews.off {
+	if previews.denied == 0 || previews.off || !pictures_on() {
 		return
 	}
 
@@ -693,13 +716,8 @@ previews_centre_first :: proc(view: Rect) {
 
 	for want in wants {
 		frame := &state.frames[want.frame_slot]
-		need := preview_bucket(max(want.bounds.w, want.bounds.h))
+		need := pic_need(frame, max(want.bounds.w, want.bounds.h))
 		screen := screen_of(frame)
-		pic, _ := pic_best(screen, frame, need)
-		if pic.page >= 0 && state.zooming {
-			continue
-		}
-
 		if !base_ok(screen, frame, need) {
 			pic_render(frame, .Base, base_bucket(need))
 		}
@@ -954,7 +972,9 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 	unready_before := state.unready
 	state.more_frames = false
 	first = len(state.batch.commands)
+	state.picturing = true
 	draw_frame(frame, transform, cell, clip = {cell.x, cell.y, cell.w, cell.h})
+	state.picturing = false
 	batch_close(&state.batch)
 	previews.batch = state.batch
 	state.batch = saved_batch

@@ -12,7 +12,6 @@ LIVE_ZOOM_DRIFT :: 2.0
 LIVE_MAGNIFY :: 1.1
 LIVE_AHEAD :: 1.5
 LIVE_AHEAD_MAX :: 4.0
-LIVE_AHEAD_MS :: 60.0
 LIVE_RESERVE :: 0.4
 
 Live_Entry :: struct {
@@ -251,12 +250,11 @@ live_drawable :: proc(live_status: Live_State) -> bool {
 }
 
 live_ahead :: proc() -> f64 {
-	if !state.zooming || state.zoom_rate <= 0 {
+	if !state.zooming || state.camera_target.zoom <= state.camera.zoom {
 		return 1
 	}
 
-	ahead := LIVE_AHEAD * math.exp(state.zoom_rate * LIVE_AHEAD_MS)
-	return clamp(ahead, LIVE_AHEAD, LIVE_AHEAD_MAX)
+	return clamp(state.camera_target.zoom / state.camera.zoom, 1, LIVE_AHEAD_MAX)
 }
 
 live_ref :: proc(frame: ^Frame, slot: int, frame_rect: Rect, fallback: bool) {

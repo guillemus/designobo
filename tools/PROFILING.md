@@ -127,6 +127,7 @@ tools/profile smooth --hz 60                            # as on a 60 Hz display 
 ```sh
 tools/zoom-blur                  # every case in one launch: to5 to7 to10 to15 flick slow
 tools/zoom-blur to7 --video      # also a real-time video, each frame labelled sharp or soft
+tools/zoom-blur --trace build/zoom-blur/<run>/trace.tsv   # measure a run again, no launch
 ```
 
 It zooms in fast from 2% on the big stress page and prints, per case, how long screens stay soft
