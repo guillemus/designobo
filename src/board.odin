@@ -97,40 +97,36 @@ adopt_into_sections :: proc(ids: []string) {
 }
 
 Route :: struct {
-	points:       [dynamic][2]f64,
-	label_points: [][2]f64,
-	label_at:     [2]f64,
-	ok:           bool,
-	has_dot:      bool,
+	points:   [dynamic][2]f64,
+	label_at: [2]f64,
+	label_ok: bool,
+	beside:   int,
+	ok:       bool,
 }
 
-arrow_color :: proc(name: string) -> render.Color {
-	light := render.canvas_light()
+Arrow_Ink :: struct {
+	line, text: render.Color,
+}
 
-	light_color := render.Color{0x2b, 0x2e, 0x34, 255}
-	dark_color := render.Color{0xd5, 0xd8, 0xde, 255}
+arrow_ink :: proc(name: string) -> Arrow_Ink {
+	light := render.canvas_light()
 	switch name {
-	case "blue":
-		light_color = {0x1f, 0x6f, 0xd6, 255}
-		dark_color = {0x5a, 0xae, 0xff, 255}
-	case "gray":
-		light_color = {0x80, 0x85, 0x8f, 255}
-		dark_color = {0x8a, 0x90, 0x9b, 255}
 	case "red":
-		light_color = {0xd1, 0x36, 0x36, 255}
-		dark_color = {0xff, 0x6b, 0x6b, 255}
-	case "green":
-		light_color = {0x1a, 0x8f, 0x5a, 255}
-		dark_color = {0x4c, 0xc3, 0x8a, 255}
-	case "amber":
-		light_color = {0xb4, 0x6a, 0x00, 255}
-		dark_color = {0xf5, 0xb0, 0x3c, 255}
+		if light {
+			return {{0xd1, 0x36, 0x36, 255}, {0xc0, 0x2a, 0x2a, 255}}
+		}
+		return {{0xe5, 0x5b, 0x5b, 255}, {0xff, 0x7b, 0x7b, 255}}
+	case "yellow":
+		if light {
+			return {{0xd4, 0x9a, 0x00, 255}, {0xa6, 0x76, 0x00, 255}}
+		}
+		return {{0xd9, 0xa7, 0x2b, 255}, {0xf2, 0xc2, 0x4b, 255}}
 	}
 
 	if light {
-		return light_color
+		return {{0x7d, 0x82, 0x8b, 255}, {0x2b, 0x2e, 0x34, 255}}
 	}
-	return dark_color
+	return {{0x8a, 0x90, 0x9a, 255}, {0xe4, 0xe6, 0xea, 255}}
 }
 
 @(private = "file")
@@ -175,6 +171,37 @@ has_caption :: proc(id: i64) -> bool {
 }
 
 ARROW_VERTICAL_MIN_GAP :: 160.0
+ARROW_RAIL_PX :: 14.0
+ARROW_RAIL_MIN :: 32.0
+
+@(private = "file")
+rail_nest :: proc(arrow: db.Arrow, from_box, to_box: [4]f64, side: string) -> (nest, count: int) {
+	count = 1
+	goes_down := to_box[1] > from_box[1]
+	reach := abs(to_box[1] - from_box[1])
+	for other in app.arrows {
+		if other.id == arrow.id || other.from_frame != arrow.from_frame || other.heads == "dot" {
+			continue
+		}
+		if other.from_side != "" && other.from_side != side {
+			continue
+		}
+
+		other_box := frame_rect(other.to_frame) or_continue
+		same_column := other_box[0] < from_box[0] + from_box[2] && from_box[0] < other_box[0] + other_box[2]
+		same_way := (other_box[1] > from_box[1]) == goes_down
+		if !same_column || !same_way {
+			continue
+		}
+
+		count += 1
+		other_reach := abs(other_box[1] - from_box[1])
+		if other_reach < reach || other_reach == reach && other.id < arrow.id {
+			nest += 1
+		}
+	}
+	return nest, count
+}
 
 route_arrow :: proc(arrow: db.Arrow) -> Route {
 	route: Route
@@ -186,15 +213,10 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		return route
 	}
 
+	is_pointer := arrow.heads == "dot"
 	from_anchor := from_box
 	to_anchor := to_box
-	if arrow.from_node != "" {
-		if node_box, ok := render.node_world_rect(arrow.from_node); ok {
-			from_anchor = node_box
-			route.has_dot = true
-		}
-	}
-	if arrow.to_node != "" {
+	if is_pointer && arrow.to_node != "" {
 		if node_box, ok := render.node_world_rect(arrow.to_node); ok {
 			to_anchor = node_box
 		}
@@ -219,10 +241,10 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		case to_is_left:
 			auto_from = "left"
 			auto_to = "right"
-		case to_is_below && !has_caption(arrow.from_frame) && !route.has_dot:
+		case to_is_below && !has_caption(arrow.from_frame):
 			auto_from = "bottom"
 			auto_to = "top"
-		case to_is_above && !has_caption(arrow.to_frame) && !route.has_dot:
+		case to_is_above && !has_caption(arrow.to_frame):
 			auto_from = "top"
 			auto_to = "bottom"
 		case:
@@ -239,7 +261,6 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 	}
 
 	zoom := render.state.camera.zoom
-	is_pointer := arrow.heads == "dot"
 
 	from_along: f64
 	to_along: f64
@@ -249,10 +270,10 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		from_along = from_anchor[1] + from_anchor[3] / 2
 		shared_lo = max(from_anchor[1], to_anchor[1])
 		shared_hi = min(from_anchor[1] + from_anchor[3], to_anchor[1] + to_anchor[3])
-		if !route.has_dot && shared_hi > shared_lo {
+		if shared_hi > shared_lo {
 			from_along = (shared_lo + shared_hi) / 2
 		}
-		if !route.has_dot && shared_hi <= shared_lo && !is_pointer {
+		if shared_hi <= shared_lo && !is_pointer {
 			direction: f64 = -1
 			if to_anchor[1] > from_anchor[1] {
 				direction = 1
@@ -299,7 +320,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 	}
 
 	offset := 0.0
-	if sibling_count > 1 && !route.has_dot {
+	if sibling_count > 1 {
 		spread := max(40, 56 / zoom)
 		if shared_hi > shared_lo {
 			spread = min(spread, (shared_hi - shared_lo) / f64(sibling_count))
@@ -337,10 +358,28 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		}
 	}
 
+	rail := max(ARROW_RAIL_MIN, ARROW_RAIL_PX / zoom)
+	beside := 0
+	if from_side == to_side && horizontal_side(from_side) && !is_pointer {
+		nest, count := rail_nest(arrow, from_box, to_box, from_side)
+		if count > 1 {
+			direction: f64 = 1
+			if to_box[1] < from_box[1] {
+				direction = -1
+			}
+			share := 0.2 + 0.25 * f64(count - nest) / f64(count)
+			from_along = from_anchor[1] + from_anchor[3] / 2 + direction * from_anchor[3] * share
+			rail += f64(nest) * max(ARROW_RAIL_MIN, ARROW_NEST_PX / zoom)
+			beside = -1
+			if from_side == "left" {
+				beside = 1
+			}
+		}
+	}
+
 	start_point := side_point(from_anchor, from_side, from_along)
 	end_point := side_point(to_anchor, to_side, to_along)
 
-	rail := max(120, 40 / zoom)
 	append(&route.points, start_point)
 
 	goes_right := from_side == "right" && to_side == "left" && end_point.x > start_point.x
@@ -352,14 +391,6 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 	case goes_right, goes_left:
 		if start_point.y != end_point.y {
 			mid_x := (start_point.x + end_point.x) / 2
-			if route.has_dot {
-				if from_side == "right" {
-					mid_x = (from_box[0] + from_box[2] + to_box[0]) / 2
-				} else {
-					mid_x = (from_box[0] + to_box[0] + to_box[2]) / 2
-				}
-			}
-
 			same_slope := (end_point.y - start_point.y) * (end_point.x - start_point.x) > 0
 			if same_slope {
 				mid_x += -offset
@@ -411,7 +442,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		}
 		append(&route.points, [2]f64{start_point.x, rail_y}, [2]f64{end_point.x, rail_y})
 	case:
-		stub := max(60, 24 / zoom)
+		stub := max(ARROW_RAIL_MIN, ARROW_RAIL_PX / zoom)
 		start_stub := start_point + side_dir(from_side) * stub
 		end_stub := end_point + side_dir(to_side) * stub
 		append(&route.points, start_stub)
@@ -425,92 +456,168 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 
 	append(&route.points, end_point)
 
-	label_t := 0.5
-	if sibling_count > 1 {
-		label_t = f64(sibling_index + 1) / f64(sibling_count + 1)
-		if end_point.x < start_point.x || end_point.y < start_point.y {
-			label_t = 1 - label_t
-		}
-	}
-
-	route.label_points = route.points[:]
-	if route.has_dot && len(route.points) >= 2 {
-		label_points := slice.clone(route.points[:], tick_alloc())
-		if horizontal_side(from_side) {
-			label_points[0].x = from_box[0]
-			if from_side == "right" {
-				label_points[0].x = from_box[0] + from_box[2]
-			}
-		} else {
-			label_points[0].y = from_box[1]
-			if from_side == "bottom" {
-				label_points[0].y = from_box[1] + from_box[3]
-			}
-		}
-		route.label_points = label_points
-	}
-
-	route.label_at = path_middle(route.label_points, label_t)
+	route.beside = beside
 	route.ok = true
 
 	return route
 }
 
-label_fits :: proc(text: string, path: [][2]f64, position: [2]f64) -> bool {
-	longest := -1.0
-	longest_at := 0
-	for i in 0 ..< len(path) - 1 {
-		length := abs(path[i + 1].x - path[i].x) + abs(path[i + 1].y - path[i].y)
-		if length > longest {
-			longest = length
-			longest_at = i
+ARROW_NEST_PX :: 24.0
+
+route_arrows :: proc() -> map[i64]Route {
+	routes := make(map[i64]Route, allocator = tick_alloc())
+	for arrow in app.arrows {
+		if find_design(app.designs, arrow.from_frame) == nil || find_design(app.designs, arrow.to_frame) == nil {
+			continue
+		}
+
+		route := route_arrow(arrow)
+		if route.ok {
+			routes[arrow.id] = route
 		}
 	}
 
-	segment_start := path[longest_at]
-	segment_end := path[longest_at + 1]
-	needed := render.arrow_label_w(text)
-	if abs(segment_end.x - segment_start.x) < abs(segment_end.y - segment_start.y) {
-		needed = render.arrow_label_h(text)
+	blockers := make([dynamic][4]f64, tick_alloc())
+	for arrow in app.arrows {
+		route := routes[arrow.id] or_continue
+		if arrow.label == "" {
+			continue
+		}
+
+		clear(&blockers)
+		for other in app.arrows {
+			if other.id == arrow.id {
+				continue
+			}
+			other_route := routes[other.id] or_continue
+			for i in 0 ..< len(other_route.points) - 1 {
+				a := other_route.points[i]
+				b := other_route.points[i + 1]
+				append(&blockers, [4]f64{min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)})
+			}
+			if other_route.label_ok {
+				append(&blockers, arrow_label_box(other.label, other_route.label_at))
+			}
+		}
+
+		route.label_at, route.label_ok = label_spot(arrow.label, route.points[:], blockers[:], route.beside)
+		routes[arrow.id] = route
 	}
 
-	zoom := render.state.camera.zoom
-	if longest * zoom < needed + 24 {
-		return false
-	}
+	return routes
+}
 
-	label_w := render.arrow_label_w(text) / zoom
-	label_h := render.arrow_label_h(text) / zoom
-	label_box := [4]f64{position.x - label_w / 2, position.y - label_h / 2, label_w, label_h}
+ARROW_LABEL_LINE_PX :: 10.0
+ARROW_LABEL_CLEAR_PX :: 6.0
+
+label_blockers :: proc() -> [][4]f64 {
+	blockers := make([dynamic][4]f64, tick_alloc())
 	for frame in app.frames {
 		if is_section(frame) {
 			continue
 		}
 
-		frame_box := frame_rect(frame.id) or_continue
-		overlap_w, overlap_h := overlap(label_box, frame_box)
-		if overlap_w > 0 && overlap_h > 0 {
-			return false
-		}
-	}
+		box := frame_rect(frame.id) or_continue
+		append(&blockers, box)
 
-	return true
+		band := render.frame_label_span(frame_key(frame.id)) or_continue
+		append(&blockers, [4]f64{band.x0, band.y0, band.x1 - band.x0, band.y1 - band.y0})
+	}
+	return blockers[:]
 }
 
-path_middle :: proc(path: [][2]f64, t := 0.5) -> [2]f64 {
-	longest := -1.0
-	longest_at := 0
-	for i in 0 ..< len(path) - 1 {
-		length := abs(path[i + 1].x - path[i].x) + abs(path[i + 1].y - path[i].y)
-		if length > longest {
-			longest = length
-			longest_at = i
+label_spot :: proc(text: string, points: [][2]f64, placed: [][4]f64, beside := 0) -> ([2]f64, bool) {
+	zoom := render.state.camera.zoom
+	label_w := render.arrow_label_w(text) / zoom
+	label_h := render.arrow_label_h(text) / zoom
+	clearance := ARROW_LABEL_CLEAR_PX / zoom
+	line_room := ARROW_LABEL_LINE_PX / zoom
+	blockers := make([dynamic][4]f64, tick_alloc())
+	append(&blockers, ..label_blockers())
+	append(&blockers, ..placed)
+
+	found := false
+	best_score := 0.0
+	best_at: [2]f64
+	for i in 0 ..< len(points) - 1 {
+		segment_start := points[i]
+		segment_end := points[i + 1]
+		axis := 0
+		if abs(segment_end.x - segment_start.x) < abs(segment_end.y - segment_start.y) {
+			axis = 1
+		}
+		cross := 1 - axis
+		if beside != 0 && axis == 0 {
+			continue
+		}
+
+		along_size := label_w
+		across_size := label_h
+		if axis == 1 {
+			along_size = label_h
+			across_size = label_w
+		}
+
+		spans := make([dynamic][2]f64, tick_alloc())
+		lo := min(segment_start[axis], segment_end[axis]) + along_size / 2 + line_room
+		hi := max(segment_start[axis], segment_end[axis]) - along_size / 2 - line_room
+		if hi < lo {
+			continue
+		}
+		append(&spans, [2]f64{lo, hi})
+
+		line_at := segment_start[cross]
+		if beside != 0 {
+			line_at += f64(beside) * (across_size / 2 + clearance)
+		}
+		for box in blockers {
+			box_lo := box[cross] - clearance
+			box_hi := box[cross] + box[cross + 2] + clearance
+			if box_hi <= line_at - across_size / 2 || box_lo >= line_at + across_size / 2 {
+				continue
+			}
+
+			cut_lo := box[axis] - clearance - along_size / 2
+			cut_hi := box[axis] + box[axis + 2] + clearance + along_size / 2
+			kept := make([dynamic][2]f64, tick_alloc())
+			for span in spans {
+				if cut_hi <= span[0] || cut_lo >= span[1] {
+					append(&kept, span)
+					continue
+				}
+				if cut_lo > span[0] {
+					append(&kept, [2]f64{span[0], cut_lo})
+				}
+				if cut_hi < span[1] {
+					append(&kept, [2]f64{cut_hi, span[1]})
+				}
+			}
+			spans = kept
+		}
+
+		for span in spans {
+			score := span[1] - span[0]
+			if beside != 0 {
+				score = -abs((span[0] + span[1]) / 2 - segment_end[axis])
+			}
+			if !found || score > best_score {
+				found = true
+				best_score = score
+				best_at = segment_start
+				best_at[cross] = line_at
+				best_at[axis] = (span[0] + span[1]) / 2
+			}
 		}
 	}
 
-	segment_start := path[longest_at]
-	segment_end := path[longest_at + 1]
-	return segment_start + (segment_end - segment_start) * t
+	return best_at, found
+}
+
+arrow_label_box :: proc(text: string, at: [2]f64) -> [4]f64 {
+	zoom := render.state.camera.zoom
+	label_w := render.arrow_label_w(text) / zoom
+	label_h := render.arrow_label_h(text) / zoom
+	return {at.x - label_w / 2, at.y - label_h / 2, label_w, label_h}
 }
 
 draw_board_arrows :: proc() {
@@ -519,49 +626,47 @@ draw_board_arrows :: proc() {
 	}
 
 	render.arrow_gaps_begin()
-	labels := make([dynamic]Board_Label, context.temp_allocator)
+	Drawn :: struct {
+		arrow: db.Arrow,
+		route: Route,
+	}
+
+	drawn := make([dynamic]Drawn, context.temp_allocator)
+	routes := route_arrows()
 	for arrow in app.arrows {
-		if find_design(app.designs, arrow.from_frame) == nil {
-			continue
+		route := routes[arrow.id] or_continue
+		append(&drawn, Drawn{arrow, route})
+		if route.label_ok {
+			label_x := render.device_x(route.label_at.x)
+			label_y := render.device_y(route.label_at.y)
+			render.arrow_label_gap(arrow.label, label_x, label_y)
 		}
-		if find_design(app.designs, arrow.to_frame) == nil {
-			continue
-		}
+	}
 
-		route := route_arrow(arrow)
-		if !route.ok {
-			continue
-		}
-
-		color := arrow_color(arrow.color)
+	for item in drawn {
+		arrow := item.arrow
+		ink := arrow_ink(arrow.color)
 		arrow_draw := render.Arrow_Draw {
-			points     = route.points[:],
-			color      = color,
+			points     = item.route.points[:],
+			color      = ink.line,
 			dashed     = arrow.dashed,
 			head_end   = arrow.heads == "end" || arrow.heads == "both" || arrow.heads == "",
 			head_start = arrow.heads == "start" || arrow.heads == "both",
-			dot_start  = route.has_dot,
 			dot_end    = arrow.heads == "dot",
 		}
 		render.draw_arrow(arrow_draw)
+	}
 
-		if arrow.label != "" && label_fits(arrow.label, route.label_points, route.label_at) {
-			label := Board_Label{arrow.label, route.label_at, color}
-			append(&labels, label)
+	for item in drawn {
+		if !item.route.label_ok {
+			continue
 		}
-	}
 
-	for label in labels {
-		label_x := render.device_x(label.at.x)
-		label_y := render.device_y(label.at.y)
-		render.arrow_label(label.text, label_x, label_y, label.color)
+		ink := arrow_ink(item.arrow.color)
+		label_x := render.device_x(item.route.label_at.x)
+		label_y := render.device_y(item.route.label_at.y)
+		render.arrow_label(item.arrow.label, label_x, label_y, ink.text)
 	}
-}
-
-Board_Label :: struct {
-	text:  string,
-	at:    [2]f64,
-	color: render.Color,
 }
 
 open_board :: proc(page: i64) -> bool {
@@ -669,22 +774,20 @@ board_boxes :: proc(arg: string) -> bool {
 	}
 
 	for arrow in app.arrows {
-		for key in ([]string{arrow.from_node, arrow.to_node}) {
-			if key == "" {
-				continue
-			}
-
-			node_box := render.node_world_rect(key) or_continue
-			fmt.sbprintf(
-				&builder,
-				"node %s %.2f %.2f %.2f %.2f\n",
-				key,
-				node_box[0],
-				node_box[1],
-				node_box[2],
-				node_box[3],
-			)
+		if arrow.to_node == "" {
+			continue
 		}
+
+		node_box := render.node_world_rect(arrow.to_node) or_continue
+		fmt.sbprintf(
+			&builder,
+			"node %s %.2f %.2f %.2f %.2f\n",
+			arrow.to_node,
+			node_box[0],
+			node_box[1],
+			node_box[2],
+			node_box[3],
+		)
 	}
 
 	report := strings.to_string(builder)
@@ -812,12 +915,28 @@ side_by_side :: proc(path_a, path_b: [][2]f64, near, long: f64) -> bool {
 	return false
 }
 
-board_issues :: proc(out_path: string) -> bool {
+board_issues :: proc(arg: string) -> bool {
+	out_path, _, only := strings.partition(arg, "@")
 	builder := strings.builder_make(tick_alloc())
 	zoom := render.state.camera.zoom
 
+	pictured := make(map[i64]bool, allocator = tick_alloc())
+	if only != "" {
+		keys := make([dynamic]string, tick_alloc())
+		for part in strings.split(only, ",", tick_alloc()) {
+			id := strconv.parse_i64(strings.trim_space(part)) or_continue
+			append(&keys, frame_key(id))
+		}
+		for key in with_children(keys[:]) {
+			pictured[key_frame(key)] = true
+		}
+	}
+
 	items := make([dynamic]Board_Item, tick_alloc())
 	for frame in app.frames {
+		if only != "" && !pictured[frame.id] {
+			continue
+		}
 		box := frame_rect(frame.id) or_continue
 		append(&items, Board_Item{frame, box})
 	}
@@ -1086,9 +1205,19 @@ board_issues :: proc(out_path: string) -> bool {
 		)
 	}
 
-	label_boxes := make([dynamic][4]f64, tick_alloc())
-	runs := make([dynamic]Arrow_Run, tick_alloc())
+	Routed :: struct {
+		arrow: db.Arrow,
+		name:  string,
+		route: Route,
+	}
+
+	routed := make([dynamic]Routed, tick_alloc())
+	routes := route_arrows()
+	steps := make(map[i64]bool, allocator = tick_alloc())
 	for arrow in app.arrows {
+		if only != "" && (!pictured[arrow.from_frame] || !pictured[arrow.to_frame]) {
+			continue
+		}
 		from_frame := find_design(app.designs, arrow.from_frame)
 		to_frame := find_design(app.designs, arrow.to_frame)
 		if from_frame == nil || to_frame == nil {
@@ -1104,10 +1233,7 @@ board_issues :: proc(out_path: string) -> bool {
 			continue
 		}
 
-		route := route_arrow(arrow)
-		if !route.ok {
-			continue
-		}
+		route := routes[arrow.id] or_continue
 
 		name: string
 		if arrow.label != "" {
@@ -1115,8 +1241,24 @@ board_issues :: proc(out_path: string) -> bool {
 		} else {
 			name = tprintf("arrow %d", arrow.id)
 		}
+		append(&routed, Routed{arrow, name, route})
 
-		if arrow.color != "amber" {
+		if arrow.heads != "dot" {
+			steps[arrow.from_frame] = true
+			steps[arrow.to_frame] = true
+		}
+	}
+
+	runs := make([dynamic]Arrow_Run, tick_alloc())
+	label_boxes := make([dynamic][4]f64, tick_alloc())
+	for current in routed {
+		arrow := current.arrow
+		route := current.route
+		name := current.name
+		from_frame := find_design(app.designs, arrow.from_frame)
+		is_pointer := arrow.heads == "dot"
+
+		if !is_pointer {
 			for run in runs {
 				if side_by_side(route.points[:], run.points, 16 / zoom, 48 / zoom) {
 					issue(
@@ -1130,6 +1272,23 @@ board_issues :: proc(out_path: string) -> bool {
 				}
 			}
 			append(&runs, Arrow_Run{name, route.points[:]})
+
+			own_ends := [2]i64{arrow.from_frame, arrow.to_frame}
+			over_own: for end_id in own_ends {
+				end_box := frame_rect(end_id) or_continue
+				for i in 0 ..< len(route.points) - 1 {
+					if segment_hits(route.points[i], route.points[i + 1], end_box) {
+						issue(
+							&builder,
+							&issue_count,
+							"%s runs over its own frame %d: an arrow leaves one edge and enters the next; give it sides that face each other (-from-side, -to-side)",
+							name,
+							end_id,
+						)
+						break over_own
+					}
+				}
+			}
 		}
 
 		for item in items {
@@ -1142,10 +1301,6 @@ board_issues :: proc(out_path: string) -> bool {
 			}
 
 			for i in 0 ..< len(route.points) - 1 {
-				if i == 0 && route.has_dot {
-					continue
-				}
-
 				if segment_hits(route.points[i], route.points[i + 1], item.box) {
 					issue(
 						&builder,
@@ -1159,53 +1314,73 @@ board_issues :: proc(out_path: string) -> bool {
 			}
 		}
 
-		if arrow.label != "" {
-			label_w := render.arrow_label_w(arrow.label) / zoom
-			label_h := render.arrow_label_h(arrow.label) / zoom
-			label_box := [4]f64{route.label_at.x - label_w / 2, route.label_at.y - label_h / 2, label_w, label_h}
-			if !label_fits(arrow.label, route.label_points, route.label_at) {
+		if arrow.label == "" {
+			continue
+		}
+
+		if !route.label_ok {
+			issue(
+				&builder,
+				&issue_count,
+				"%s's label has no room on its line with the whole page on screen: shorten it to a word or two, or move its frames apart",
+				name,
+			)
+			continue
+		}
+
+		label_box := arrow_label_box(arrow.label, route.label_at)
+		for other_box in label_boxes {
+			overlap_w, overlap_h := overlap(other_box, label_box)
+			if overlap_w > 0 && overlap_h > 0 {
 				issue(
 					&builder,
 					&issue_count,
-					"%s's label doesn't show with the whole page on screen: shorten it to a word or two, or move its frames apart",
+					"%s's label lies on another arrow's label: move the frames apart, or give one of them sides",
 					name,
 				)
+				break
+			}
+		}
+		append(&label_boxes, label_box)
+
+		for other in routed {
+			if other.arrow.id == arrow.id {
 				continue
 			}
 
-			for other_box in label_boxes {
-				overlap_w, overlap_h := overlap(other_box, label_box)
-				if overlap_w > 0 && overlap_h > 0 {
-					issue(&builder, &issue_count, "%s's label lies on another arrow's", name)
+			crossed := false
+			for i in 0 ..< len(other.route.points) - 1 {
+				if segment_hits(other.route.points[i], other.route.points[i + 1], label_box) {
+					crossed = true
+					break
 				}
 			}
 
-			for item in items {
-				if !is_design(item.frame) {
-					continue
-				}
-
-				key := frame_key(item.frame.id)
-				if !render.frame_label_shown(key) {
-					continue
-				}
-
-				band := render.frame_label_span(key) or_continue
-				band_box := [4]f64{band.x0, band.y0, band.x1 - band.x0, band.y1 - band.y0}
-				overlap_w, overlap_h := overlap(label_box, band_box)
-				if overlap_w > 0 && overlap_h > 0 {
-					issue(
-						&builder,
-						&issue_count,
-						"%s's label lies on the name of %s: leave a wider gap between the frames, or give the arrow sides (-from-side, -to-side)",
-						name,
-						item_name(item.frame),
-					)
-				}
+			if crossed {
+				issue(
+					&builder,
+					&issue_count,
+					"%s's label sits on the line of %s, so a reader can't tell whose it is: move the frames apart, or give one of them sides",
+					name,
+					other.name,
+				)
+				break
 			}
-
-			append(&label_boxes, label_box)
 		}
+	}
+
+	for item in items {
+		if !is_design(item.frame) || !steps[item.frame.id] || has_caption(item.frame.id) {
+			continue
+		}
+
+		issue(
+			&builder,
+			&issue_count,
+			"%s is a step with no caption: caption %d 'What happens here, and what leads on'",
+			item_name(item.frame),
+			item.frame.id,
+		)
 	}
 
 	if issue_count == 0 {
@@ -1239,4 +1414,47 @@ view_scale :: proc(frame: ^Design) -> (f64, bool) {
 	}
 
 	return 1, true
+}
+
+board_rects :: proc(arg: string) -> bool {
+	out_path, _, only := strings.partition(arg, "@")
+	pictured := make(map[i64]bool, allocator = tick_alloc())
+	if only != "" {
+		keys := make([dynamic]string, tick_alloc())
+		for part in strings.split(only, ",", tick_alloc()) {
+			id := strconv.parse_i64(strings.trim_space(part)) or_continue
+			append(&keys, frame_key(id))
+		}
+		for key in with_children(keys[:]) {
+			pictured[key_frame(key)] = true
+		}
+	}
+
+	builder := strings.builder_make(tick_alloc())
+	for frame in app.frames {
+		if !is_design(frame) || only != "" && !pictured[frame.id] {
+			continue
+		}
+
+		box := frame_rect(frame.id) or_continue
+		x0 := render.device_x(box[0])
+		y0 := render.device_y(box[1])
+		x1 := render.device_x(box[0] + box[2])
+		y1 := render.device_y(box[1] + box[3])
+		fmt.sbprintf(
+			&builder,
+			"%d %.0f %.0f %.0f %.0f %.0f %.0f %s\n",
+			frame.id,
+			x0,
+			y0,
+			x1 - x0,
+			y1 - y0,
+			box[2],
+			box[3],
+			frame.name,
+		)
+	}
+
+	report := strings.to_string(builder)
+	return os.write_entire_file(out_path, transmute([]u8)report) == nil
 }

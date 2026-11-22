@@ -431,6 +431,10 @@ run :: proc(step: string) {
 		if !board_issues(arg) {
 			say("can't write %s", arg)
 		}
+	case "rects":
+		if !board_rects(arg) {
+			say("can't write %s", arg)
+		}
 	case "home":
 		open_dashboard()
 

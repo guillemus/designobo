@@ -55,8 +55,8 @@ Frames that aren't designs and only explain them:
 - **disc**: a numbered finding on a frame, redrawn on every review.
 
 **Arrow**:
-A connector between two frames, or from a layer in one, on the same page. Has a label, color,
-dash and heads. Outlives a deleted frame for undo, but draws only while both ends exist.
+A connector between two frames on the same page, edge to edge. Has a label, a color (ink, red
+for a failure, yellow for waiting), dash and heads. Outlives a deleted frame for undo, but draws only while both ends exist.
 _Avoid_: Link, connector
 
 **Mirror**:

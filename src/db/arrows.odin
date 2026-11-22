@@ -3,7 +3,7 @@ package db
 Arrow :: struct {
 	id, page:             i64,
 	from_frame, to_frame: i64,
-	from_node, to_node:   string,
+	to_node:              string,
 	from_side, to_side:   string,
 	label, color, heads:  string,
 	dashed:               bool,
@@ -11,7 +11,7 @@ Arrow :: struct {
 
 list_arrows :: proc(page: i64, allocator := context.allocator) -> [dynamic]Arrow {
 	query :: `
-		SELECT id, page, from_frame, from_node, from_side, to_frame, to_node, to_side, label, color, dashed, heads
+		SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
 		FROM arrows
 		WHERE page = ?
 		ORDER BY id`
@@ -25,15 +25,14 @@ list_arrows :: proc(page: i64, allocator := context.allocator) -> [dynamic]Arrow
 			id         = col_int(stmt, 0),
 			page       = col_int(stmt, 1),
 			from_frame = col_int(stmt, 2),
-			from_node  = col_text(stmt, 3, allocator),
-			from_side  = col_text(stmt, 4, allocator),
-			to_frame   = col_int(stmt, 5),
-			to_node    = col_text(stmt, 6, allocator),
-			to_side    = col_text(stmt, 7, allocator),
-			label      = col_text(stmt, 8, allocator),
-			color      = col_text(stmt, 9, allocator),
-			dashed     = col_int(stmt, 10) != 0,
-			heads      = col_text(stmt, 11, allocator),
+			from_side  = col_text(stmt, 3, allocator),
+			to_frame   = col_int(stmt, 4),
+			to_node    = col_text(stmt, 5, allocator),
+			to_side    = col_text(stmt, 6, allocator),
+			label      = col_text(stmt, 7, allocator),
+			color      = col_text(stmt, 8, allocator),
+			dashed     = col_int(stmt, 9) != 0,
+			heads      = col_text(stmt, 10, allocator),
 		}
 		append(&arrows, arrow)
 	}
@@ -63,14 +62,13 @@ get_arrow :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
 
 insert_arrow :: proc(arrow: Arrow) -> i64 {
 	query :: `
-		INSERT INTO arrows (page, from_frame, from_node, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		INSERT INTO arrows (page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	return insert(
 		query,
 		arrow.page,
 		arrow.from_frame,
-		arrow.from_node,
 		arrow.from_side,
 		arrow.to_frame,
 		arrow.to_node,
@@ -85,14 +83,13 @@ insert_arrow :: proc(arrow: Arrow) -> i64 {
 update_arrow :: proc(arrow: Arrow) {
 	query :: `
 		UPDATE arrows
-		SET from_frame = ?, from_node = ?, from_side = ?, to_frame = ?, to_node = ?, to_side = ?,
+		SET from_frame = ?, from_side = ?, to_frame = ?, to_node = ?, to_side = ?,
 			label = ?, color = ?, dashed = ?, heads = ?
 		WHERE id = ?`
 
 	exec(
 		query,
 		arrow.from_frame,
-		arrow.from_node,
 		arrow.from_side,
 		arrow.to_frame,
 		arrow.to_node,

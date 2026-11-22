@@ -80,10 +80,12 @@ Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.
 The commands space things for you: place with -right-of and -below, not x and y. move and delete
 take anything on a page, and what's attached to it comes along.
 
-Flows: name steps "1 · Sign in", and screens that branch off "2a · Wrong code". Join them with
-arrow, labelled in a word or two with what the user does: -color green the happy path, ink (the
-default) the user acts, ink -dashed the system moves on, red -dashed a failure, gray -dashed
-waiting, gray a way back. Then arrange PAGE flow -root FIRST -lanes "Main path|When it fails" -ends.
+Flows: one frame per step, named "1 · Sign in", and "2a · Wrong code" for what branches off
+it. Crop each to what changes (new-view -crop), so steps tell apart zoomed out. caption each
+with what happens and what leads on. Join them with arrow, frame to frame, labelled in a word
+with what the user does. Arrows are ink; red for a failure, yellow for waiting, -dashed when
+the system moves on by itself. Then arrange PAGE flow -root FIRST: the path runs left to right,
+and each step's branches stack in a column under it (-above IDS puts some over it).
 
 Reviews: new-findings PAGE - marks each problem with a numbered disc and lists them, worst first:
 lines of VIEW[-N] | what breaks | detail | fix, with -answer and -fix-first. For numbers:
@@ -339,41 +341,40 @@ example:
 	},
 	{
 		"arrange",
-		"PAGE row|column|grid|flow [ID,ID...] [-per-row N] [-x X] [-y Y] [-root ID]",
+		"PAGE row|column|grid|flow [ID,ID...] [-per-row N] [-x X] [-y Y] [-root ID] [-above IDS]",
 		"lay frames out",
 		`Frames move with their captions and markers, sections with their frames. They start where
 the first is unless -x and -y say. The spacing is set for you.
 
   row, column   one after another
   grid          rows of -per-row, a square by default
-  flow          follows the arrows from the first frame (or -root ID, with no ids): each step
-                a column right of the one before, a red or gray dashed arrow's end under the
-                step it leaves from, as an error or an aside. Gaps widen where arrows'
-                labels need room.
+  flow          follows the arrows from the first frame (or -root ID, with no ids). A step's
+                first ink arrow leads to the next column on the right; its other arrows, and
+                red or yellow ones, branch into the column under it, and a branch's own
+                arrows carry on down that column. A frame that leads into a step sits
+                under it too, and one that leads into a branch left of it. Gaps widen where
+                labels need room. It sets the arrows' sides: a way back up a column runs on
+                the left.
 
-  -lanes "A|B"  with flow, a heading left of each row: the main path, then what fails
-  -ends         with flow, a START marker before the first step and END after the last
-
-Lane headings and markers belong to the step beside them: they move with it and into its
-section.`,
+  -above IDS    with flow, put these over their step instead of under it`,
 	},
 	{
 		"arrow",
 		"FROM TO [-label L] [-color C] [-dashed] [-heads H] [-from-side S] [-to-side S]",
-		"draw an arrow from one frame, or layer, to another",
-		`FROM and TO are frame ids or layer ids (12-7): an arrow from a layer starts at a dot on it,
-as a link from a button. Arrows route round frames and follow them when they move. Prints the
+		"draw an arrow from one frame to another",
+		`FROM and TO are frame ids. An arrow leaves one frame's edge and enters the other's; say which
+button leads on in its label and the caption. Arrows follow frames when they move. Prints the
 arrow's id.
 
-  -label L      words on the line
-  -color C      ink (the default), blue, green, red or gray; amber is for pointers
-  -dashed       a dashed line
+  -label L      a word or two, in a gap in the line
+  -color C      ink (the default), red for a failure, or yellow for waiting
+  -dashed       a dashed line: the system moves on by itself
   -heads H      end (default), start, both, none, or dot (a dot at the end)
   -from-side S, -to-side S
                 left, right, top or bottom, auto by default
 
 example:
-  designobo arrow 12-9 14 -label "Pay" -color green`,
+  designobo arrow 12 14 -label "Pay"`,
 	},
 	{"arrows", "PAGE", "a page's arrows", ""},
 	{
@@ -406,9 +407,9 @@ examples:
 		"point",
 		"FRAME-LAYER TEXT|- [-side right|left] [-w W]",
 		"point a note at a layer",
-		`Puts a note beside FRAME, level with the layer, joined to it by an amber line ending in a
-dot. It moves with FRAME. On a view, VIEW-N names layer N of the frame it shows. Takes TEXT as
-note does.
+		`Puts a note beside FRAME, level with the layer, joined to it by a line ending in a dot.
+It moves with FRAME. On a view, VIEW-N names layer N of the frame it shows. Takes TEXT as note
+does.
 
   -side S       right (default) or left of the frame
   -w W          width, 720 by default
@@ -448,7 +449,7 @@ example:
 what a reader would trip on, each with how to fix it. Run it again until it prints no issues.
 Last it prints the Markdown link that opens the board in the app: give the user that one.
 
-  -only ID,ID   picture these frames (a section, say) up close; the issues are the page's`,
+  -only ID,ID   picture these frames (a section, say) up close, and list their issues`,
 	},
 	{
 		"open",

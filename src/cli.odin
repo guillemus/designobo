@@ -207,7 +207,7 @@ cli_run :: proc(command: string, raw: []string) -> string {
 		}
 	}
 
-	args, err := cli_parse(raw, "force", "dashed", "solid", "ends")
+	args, err := cli_parse(raw, "force", "dashed", "solid")
 	if err != "" {
 		return err
 	}

@@ -70,14 +70,14 @@ CREATE TABLE prefs (
     value TEXT
 );
 
--- Arrows between frames on a page, or from a layer in one: an end's node is '' for the frame
--- itself, its side '' to route on its own. color is ink, blue, gray, red or green; heads end,
--- start, both or none. They outlive a deleted frame, for undo, and draw only while both ends do.
+-- Arrows between frames on a page, edge to edge. to_node is '' but for a pointer, which ends on
+-- that layer. A side is '' to route on its own. color is ink, red (a failure) or yellow
+-- (waiting); heads end, start, both, none or dot. They outlive a deleted frame, for undo, and
+-- draw only while both ends do.
 CREATE TABLE arrows (
     id INTEGER PRIMARY KEY,
     page INTEGER NOT NULL REFERENCES pages(id),
     from_frame INTEGER NOT NULL,
-    from_node TEXT NOT NULL,
     from_side TEXT NOT NULL,
     to_frame INTEGER NOT NULL,
     to_node TEXT NOT NULL,

@@ -617,7 +617,6 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 				continue
 			}
 
-			copied_arrow.from_node = renumber_node(arrow.from_node, arrow.from_frame, copied_arrow.from_frame)
 			copied_arrow.to_node = renumber_node(arrow.to_node, arrow.to_frame, copied_arrow.to_frame)
 			db.insert_arrow(copied_arrow)
 		}

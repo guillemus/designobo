@@ -46,15 +46,10 @@ Arrow_Draw :: struct {
 	dashed:     bool,
 	head_start: bool,
 	head_end:   bool,
-	dot_start:  bool,
 	dot_end:    bool,
-	label:      string,
-	label_at:   [2]f64,
-	selected:   bool,
 }
 
 ARROW_PX :: 1.5
-ARROW_SELECTED_PX :: 2.5
 ARROW_HEAD_PX :: 9.0
 ARROW_HEAD_HALF_PX :: 4.5
 ARROW_HEAD_PULL :: 0.8
@@ -62,8 +57,8 @@ ARROW_DOT_RADIUS_PX :: 3.5
 ARROW_DASH_PX :: 6.0
 ARROW_GAP_PX :: 4.0
 ARROW_LABEL_PX :: 12.0
-ARROW_LABEL_H :: 22.0
-ARROW_LABEL_PAD_PX :: 8.0
+ARROW_LABEL_H :: 18.0
+ARROW_LABEL_PAD_PX :: 6.0
 
 draw_arrow :: proc(arrow: Arrow_Draw) {
 	if len(arrow.points) < 2 {
@@ -72,9 +67,6 @@ draw_arrow :: proc(arrow: Arrow_Draw) {
 
 	pixel_ratio := state.pixel_ratio
 	line_width := max(ARROW_PX * pixel_ratio, 1)
-	if arrow.selected {
-		line_width = max(ARROW_SELECTED_PX * pixel_ratio, 2)
-	}
 
 	device_points := make([][2]f32, len(arrow.points), context.temp_allocator)
 	for point, i in arrow.points {
@@ -105,15 +97,8 @@ draw_arrow :: proc(arrow: Arrow_Draw) {
 	if arrow.head_start {
 		arrow_head(second_point, first_point, arrow.color)
 	}
-	if arrow.dot_start {
-		arrow_dot(first_point, arrow.color)
-	}
 	if arrow.dot_end {
 		arrow_dot(last_point, arrow.color)
-	}
-
-	if arrow.label != "" {
-		arrow_label(arrow.label, device_x(arrow.label_at.x), device_y(arrow.label_at.y), arrow.color)
 	}
 }
 
@@ -315,6 +300,28 @@ label_lines :: proc(text: string) -> []string {
 	return lines[:]
 }
 
+arrow_label_rect :: proc(text: string, cx, cy: f32) -> Rect {
+	pixel_ratio := state.pixel_ratio
+	px := ARROW_LABEL_PX * pixel_ratio
+	text_width: f32
+	for line in label_lines(text) {
+		text_width = max(text_width, ui_text_width(line, px))
+	}
+
+	line_step := f32(ARROW_LABEL_LINE) * pixel_ratio
+	label_h := ARROW_LABEL_H * pixel_ratio + line_step * f32(len(label_lines(text)) - 1)
+	pad := ARROW_LABEL_PAD_PX * pixel_ratio
+	return {cx - text_width * 0.5 - pad, cy - label_h * 0.5, text_width + 2 * pad, label_h}
+}
+
+arrow_label_gap :: proc(text: string, cx, cy: f32) {
+	if !font_drawable(state.ui_font) {
+		return
+	}
+
+	append(&label_gaps, arrow_label_rect(text, cx, cy))
+}
+
 arrow_label :: proc(text: string, cx, cy: f32, color: Color) {
 	if !font_drawable(state.ui_font) {
 		return
@@ -322,33 +329,18 @@ arrow_label :: proc(text: string, cx, cy: f32, color: Color) {
 
 	pixel_ratio := state.pixel_ratio
 	px := ARROW_LABEL_PX * pixel_ratio
-	lines := label_lines(text)
-	text_width: f32
-	for line in lines {
-		text_width = max(text_width, ui_text_width(line, px))
-	}
-
 	line_step := f32(ARROW_LABEL_LINE) * pixel_ratio
-	label_h := ARROW_LABEL_H * pixel_ratio + line_step * f32(len(lines) - 1)
-	label_rect := Rect {
-		math.round(cx - text_width * 0.5 - ARROW_LABEL_PAD_PX * pixel_ratio),
-		math.round(cy - label_h * 0.5),
-		math.round(text_width + 2 * ARROW_LABEL_PAD_PX * pixel_ratio),
-		label_h,
-	}
-	radius := min(label_h, ARROW_LABEL_H * pixel_ratio) * 0.5
-	fill_rect(label_rect, state.background, radius)
-	stroke_rect(label_rect, pixel_ratio, with_alpha(color, 0.35), {radius, radius, radius, radius})
-
+	label_rect := arrow_label_rect(text, cx, cy)
 	clip_frame := Clip_Frame {
 		clip    = NO_CLIP,
 		opacity = 1,
 	}
 
-	for line, i in lines {
+	for line, i in label_lines(text) {
 		line_width := ui_text_width(line, px)
 		x := math.round(cx - line_width * 0.5)
-		baseline := math.round(label_rect.y + 11 * pixel_ratio + line_step * f32(i) + px * 0.36)
+		first_baseline := label_rect.y + ARROW_LABEL_H * pixel_ratio * 0.5 + px * 0.36
+		baseline := math.round(first_baseline + line_step * f32(i))
 		shaped_line := shape_plain(state.ui_font, line)
 		for glyph in shaped_glyphs(shaped_line) {
 			if .Hidden not_in glyph.flags && .Space not_in glyph.flags {
@@ -441,6 +433,7 @@ frame_content_extent :: proc(key: string) -> (top, bottom, height: f64, cropped,
 		return 0, 0, 0, false, false
 	}
 
+	cropped = frame.nodes[0].clip
 	root_end := int(frame.nodes[0].end)
 	for child := 1; child < root_end; child = int(frame.nodes[child].end) {
 		child_box := paint_box(&frame.nodes[child])

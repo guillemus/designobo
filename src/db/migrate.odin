@@ -8,7 +8,7 @@ import "core:log"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS, NO_COMMENTS, NO_STATES}
+migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS, NO_COMMENTS, NO_STATES, EDGE_ARROWS}
 
 @(private)
 NO_CASCADES :: `
@@ -154,6 +154,17 @@ NO_COMMENTS :: `DROP TABLE comments`
 NO_STATES :: `
 	DROP TABLE state_changes;
 	DROP TABLE states;
+`
+
+@(private)
+EDGE_ARROWS :: `
+	UPDATE arrows
+	SET color = CASE
+		WHEN color = 'red' THEN 'red'
+		WHEN color = 'gray' AND dashed = 1 THEN 'yellow'
+		ELSE 'ink'
+	END;
+	ALTER TABLE arrows DROP COLUMN from_node;
 `
 
 @(private)

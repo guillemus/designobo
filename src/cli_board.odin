@@ -1718,10 +1718,16 @@ flow_reach :: proc(board: ^Board, root: i64) -> []i64 {
 
 	arrows := db.list_arrows(board.page)
 	for i := 0; i < len(reached); i += 1 {
-		from_id := reached[i]
+		at := reached[i]
 		for arrow in arrows {
-			if arrow.from_frame == from_id && !slice.contains(reached[:], arrow.to_frame) {
+			if arrow.heads == "dot" {
+				continue
+			}
+			if arrow.from_frame == at && !slice.contains(reached[:], arrow.to_frame) {
 				append(&reached, arrow.to_frame)
+			}
+			if arrow.to_frame == at && !slice.contains(reached[:], arrow.from_frame) {
+				append(&reached, arrow.from_frame)
 			}
 		}
 	}
@@ -1793,15 +1799,13 @@ arrange :: proc(board: ^Board, items: []^Design, layout: string, args: Cli_Args,
 	return ""
 }
 
-LANE_W :: 900.0
-MARKER_W :: 560.0
-MARKER_GAP :: 120.0
-
-FLOW_LABEL_ROOM :: 320.0
-FLOW_LABEL_ROOM_PER_CHAR :: 48.0
+FLOW_COLUMN_GAP :: 400.0
+FLOW_LABEL_ROOM :: 400.0
+FLOW_LABEL_ROOM_PER_CHAR :: 64.0
 FLOW_LABEL_MAX_CHARS :: 20
-FLOW_ROW_GAP :: 240.0
-FLOW_ROW_GAP_PER_CROSSING :: 260.0
+FLOW_ROW_GAP :: 360.0
+FLOW_ROW_LABEL_GAP :: 640.0
+FLOW_BRANCH_ROOM :: 200.0
 
 drop_frame :: proc(board: ^Board, frame: ^Design) {
 	db.delete_frame_arrows(frame.id)
@@ -1822,19 +1826,6 @@ drop_frame :: proc(board: ^Board, frame: ^Design) {
 	}
 }
 
-flow_note :: proc(board: ^Board, name, text: string, width: f64, owner: i64) -> (^Design, string) {
-	note, err := new_board_frame(board, name, "marker", owner)
-	if err != "" {
-		return nil, err
-	}
-	if err = fill_note(board, note, text, width); err != "" {
-		return nil, err
-	}
-
-	note.name = name
-	return note, ""
-}
-
 markers_of :: proc(board: ^Board, items: []^Design) -> []^Design {
 	markers := make([dynamic]^Design)
 	for frame in board.designs.frames {
@@ -1851,16 +1842,25 @@ markers_of :: proc(board: ^Board, items: []^Design) -> []^Design {
 	return markers[:]
 }
 
+Flow_Cell :: struct {
+	column, row, heading: int,
+}
+
 arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args) -> string {
-	gap := 400.0
 	for marker in markers_of(board, items) {
 		drop_frame(board, marker)
 	}
 
-	arrows := db.list_arrows(board.page)
-	column_of := make(map[i64]int)
-	row_of := make(map[i64]int)
-	order := make([dynamic]i64)
+	above := make(map[i64]bool)
+	if above_flag := args.flags["above"]; above_flag != "" {
+		ids, err := cli_ids(above_flag)
+		if err != "" {
+			return err
+		}
+		for id in ids {
+			above[id] = true
+		}
+	}
 
 	in_items :: proc(items: []^Design, id: i64) -> bool {
 		for item in items {
@@ -1871,261 +1871,235 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 		return false
 	}
 
+	taken :: proc(cells: map[i64]Flow_Cell, column, row: int) -> bool {
+		for _, cell in cells {
+			if cell.column == column && cell.row == row {
+				return true
+			}
+		}
+		return false
+	}
+
+	arrows := db.list_arrows(board.page)
+	flow_arrows := make([dynamic]db.Arrow)
+	for arrow in arrows {
+		is_pointer := arrow.heads == "dot"
+		if !is_pointer && in_items(items, arrow.from_frame) && in_items(items, arrow.to_frame) {
+			append(&flow_arrows, arrow)
+		}
+	}
+
+	cells := make(map[i64]Flow_Cell)
+	order := make([dynamic]i64)
 	root := items[0].id
-	column_of[root] = 0
-	row_of[root] = 0
+	cells[root] = {}
 	append(&order, root)
 
-	for i := 0; i < len(order); i += 1 {
-		from_id := order[i]
-		for arrow in arrows {
-			if arrow.from_frame != from_id || !in_items(items, arrow.to_frame) {
-				continue
-			}
-			if _, seen := column_of[arrow.to_frame]; seen {
-				continue
-			}
+	next := 0
+	for {
+		for ; next < len(order); next += 1 {
+			from_id := order[next]
+			from := cells[from_id]
 
-			goes_aside := arrow.dashed && (arrow.color == "red" || arrow.color == "gray")
-			if goes_aside {
-				row := row_of[from_id] + 1
-				column := column_of[from_id]
-				for {
-					taken := false
-					for id, other_column in column_of {
-						if other_column == column && row_of[id] == row {
-							taken = true
-						}
-					}
-					if !taken {
+			leads_on: i64
+			if from.heading == 0 {
+				for arrow in flow_arrows {
+					_, seen := cells[arrow.to_frame]
+					if arrow.from_frame == from_id && arrow.color == "ink" && !above[arrow.to_frame] && !seen {
+						leads_on = arrow.to_frame
 						break
 					}
-					column += 1
 				}
-				column_of[arrow.to_frame] = column
-				row_of[arrow.to_frame] = row
-			} else {
-				column := column_of[from_id] + 1
-				row := row_of[from_id]
-				for {
-					taken := false
-					for id, other_column in column_of {
-						if other_column == column && row_of[id] == row {
-							taken = true
-						}
-					}
-					if !taken {
-						break
-					}
-					row += 1
-				}
-				column_of[arrow.to_frame] = column
-				row_of[arrow.to_frame] = row
 			}
 
-			append(&order, arrow.to_frame)
+			for arrow in flow_arrows {
+				if arrow.from_frame != from_id {
+					continue
+				}
+				if _, seen := cells[arrow.to_frame]; seen {
+					continue
+				}
+
+				cell := from
+				if arrow.to_frame == leads_on {
+					cell.column += 1
+					for taken(cells, cell.column, cell.row) {
+						cell.row += 1
+					}
+				} else {
+					if cell.heading == 0 {
+						cell.heading = 1
+						if above[arrow.to_frame] {
+							cell.heading = -1
+						}
+					}
+
+					cell.row += cell.heading
+					for taken(cells, cell.column, cell.row) {
+						cell.row += cell.heading
+					}
+				}
+
+				cells[arrow.to_frame] = cell
+				append(&order, arrow.to_frame)
+			}
 		}
+
+		feeder: i64
+		fed: Flow_Cell
+		for item in items {
+			if item.id in cells {
+				continue
+			}
+			for arrow in flow_arrows {
+				if arrow.from_frame == item.id && arrow.to_frame in cells {
+					feeder = item.id
+					fed = cells[arrow.to_frame]
+					break
+				}
+			}
+			if feeder != 0 {
+				break
+			}
+		}
+		if feeder == 0 {
+			break
+		}
+
+		cell := fed
+		if cell.heading == 0 || cell.column == 0 {
+			if cell.heading == 0 {
+				cell.heading = 1
+				if above[feeder] {
+					cell.heading = -1
+				}
+			}
+			cell.row += cell.heading
+		} else {
+			cell.column -= 1
+		}
+		for taken(cells, cell.column, cell.row) {
+			cell.row += cell.heading
+		}
+
+		cells[feeder] = cell
+		append(&order, feeder)
 	}
 
 	last_column := 0
-	for _, column in column_of {
-		last_column = max(last_column, column)
+	for _, cell in cells {
+		last_column = max(last_column, cell.column)
 	}
 	for item in items {
-		if item.id not_in column_of {
+		if item.id not_in cells {
 			last_column += 1
-			column_of[item.id] = last_column
-			row_of[item.id] = 0
+			cells[item.id] = {
+				column = last_column,
+			}
 		}
 	}
 
-	column_count := 0
-	row_count := 0
-	for id, column in column_of {
-		column_count = max(column_count, column + 1)
-		row_count = max(row_count, row_of[id] + 1)
+	first_row := 0
+	last_row := 0
+	for _, cell in cells {
+		first_row = min(first_row, cell.row)
+		last_row = max(last_row, cell.row)
 	}
 
+	column_count := last_column + 1
+	row_count := last_row - first_row + 1
 	widths := make([]f64, column_count)
 	heights := make([]f64, row_count)
 	column_gaps := make([]f64, column_count)
 	row_gaps := make([]f64, row_count)
-	crossing := make([]int, row_count)
 	for &column_gap in column_gaps {
-		column_gap = gap
+		column_gap = FLOW_COLUMN_GAP
 	}
 	for &row_gap in row_gaps {
-		row_gap = gap
+		row_gap = FLOW_ROW_GAP
 	}
 
 	for item in items {
 		item_group := group_of(board, item)
-		column := column_of[item.id]
-		row := row_of[item.id]
-		widths[column] = max(widths[column], item_group[2])
-		heights[row] = max(heights[row], item_group[3])
+		cell := cells[item.id]
+		widths[cell.column] = max(widths[cell.column], item_group[2])
+		heights[cell.row - first_row] = max(heights[cell.row - first_row], item_group[3])
 	}
 
-	for arrow in arrows {
-		if arrow.label == "" || !in_items(items, arrow.from_frame) || !in_items(items, arrow.to_frame) {
-			continue
+	branches := make(map[i64]int)
+	for arrow in flow_arrows {
+		from := cells[arrow.from_frame]
+		to := cells[arrow.to_frame]
+		if from.column == to.column && (to.row > from.row) == (from.heading >= 0) {
+			branches[arrow.from_frame] += 1
 		}
+	}
 
-		from_column := column_of[arrow.from_frame]
-		to_column := column_of[arrow.to_frame]
-		if from_column != to_column {
-			label_chars := min(len(arrow.label), FLOW_LABEL_MAX_CHARS)
+	for arrow in flow_arrows {
+		from := cells[arrow.from_frame]
+		to := cells[arrow.to_frame]
+		label_chars := min(len(arrow.label), FLOW_LABEL_MAX_CHARS)
+		if from.column != to.column && arrow.label != "" {
 			label_room := FLOW_LABEL_ROOM + FLOW_LABEL_ROOM_PER_CHAR * f64(label_chars)
-			left_column := min(from_column, to_column)
+			left_column := min(from.column, to.column)
 			column_gaps[left_column] = max(column_gaps[left_column], label_room)
 		}
 
-		from_row := row_of[arrow.from_frame]
-		to_row := row_of[arrow.to_frame]
-		for row in min(from_row, to_row) ..< max(from_row, to_row) {
-			crossing[row] += 1
+		if from.column == to.column && arrow.label != "" {
+			for row in min(from.row, to.row) ..< max(from.row, to.row) {
+				row_gaps[row - first_row] = max(row_gaps[row - first_row], FLOW_ROW_LABEL_GAP)
+			}
 		}
 	}
 
-	for crossing_count, row in crossing {
-		row_gaps[row] = max(row_gaps[row], FLOW_ROW_GAP + FLOW_ROW_GAP_PER_CROSSING * f64(crossing_count))
-	}
-
-	lanes := make([dynamic]string)
-	if lanes_flag := args.flags["lanes"]; lanes_flag != "" {
-		for lane in strings.split(lanes_flag, "|") {
-			append(&lanes, strings.trim_space(lane))
-		}
-	}
-
-	has_ends := args.flags["ends"] != ""
-	lead := 0.0
-	if len(lanes) > 0 {
-		lead += LANE_W + gap
-	}
-	if has_ends {
-		lead += MARKER_W + MARKER_GAP
-	}
-
-	left_x := x
-	if _, x_set := args.flags["x"]; !x_set {
-		left_x -= lead
+	for id, count in branches {
+		column := cells[id].column
+		column_gaps[column] += FLOW_BRANCH_ROOM * f64(max(count - 1, 0))
 	}
 
 	row_tops := make([]f64, row_count)
 	for row in 0 ..< row_count {
-		row_tops[row] = y
-		for above in 0 ..< row {
-			row_tops[row] += heights[above] + row_gaps[above]
+		row_tops[row] = 0
+		for above_row in 0 ..< row {
+			row_tops[row] += heights[above_row] + row_gaps[above_row]
 		}
+	}
+	top := y
+	if _, y_set := args.flags["y"]; !y_set {
+		for item in items {
+			top = min(top, group_of(board, item)[1])
+		}
+	}
+	shift_y := top - row_tops[0]
+	if first_row == 0 {
+		shift_y = y
 	}
 
 	for item in items {
-		cell_x := left_x + lead
-		for column in 0 ..< column_of[item.id] {
+		cell := cells[item.id]
+		cell_x := x
+		for column in 0 ..< cell.column {
 			cell_x += widths[column] + column_gaps[column]
 		}
 
 		item_group := group_of(board, item)
-		row_top := row_tops[row_of[item.id]]
+		row_top := row_tops[cell.row - first_row] + shift_y
 		cell_y := math.round(row_top + (item.y - item_group[1]))
 		move_to(board, item, cell_x + (item.x - item_group[0]), cell_y)
 	}
 
-	for &arrow in arrows {
-		has_sides := arrow.from_side != "" || arrow.to_side != ""
-		if has_sides || !in_items(items, arrow.from_frame) || !in_items(items, arrow.to_frame) {
-			continue
-		}
+	for &arrow in flow_arrows {
+		from := cells[arrow.from_frame]
+		to := cells[arrow.to_frame]
+		goes_back := from.column == to.column && abs(to.row) < abs(from.row)
 
-		same_column := column_of[arrow.from_frame] == column_of[arrow.to_frame]
-		goes_up := row_of[arrow.from_frame] > row_of[arrow.to_frame]
-		if !same_column || !goes_up {
-			continue
+		arrow.from_side = ""
+		arrow.to_side = ""
+		if goes_back {
+			arrow.from_side = "left"
+			arrow.to_side = "left"
 		}
-
-		arrow.from_side = "left"
-		arrow.to_side = "left"
 		db.update_arrow(arrow)
-	}
-
-	if len(lanes) == 0 && !has_ends {
-		return ""
-	}
-
-	made := make([dynamic]^Design)
-	for lane, row in lanes {
-		if row >= row_count || lane == "" {
-			continue
-		}
-
-		lane_name := fmt.aprintf("Lane · %s", lane)
-		lane_text := fmt.aprintf("### %s", lane)
-		lane_note, err := flow_note(board, lane_name, lane_text, LANE_W, items[0].id)
-		if err != "" {
-			return err
-		}
-
-		lane_note.x = left_x
-		lane_note.y = row_tops[row]
-		append(&made, lane_note)
-	}
-
-	starts := make([dynamic]^Design)
-	finals := make([dynamic]^Design)
-	if has_ends {
-		for item in items {
-			has_way_out := false
-			for arrow in arrows {
-				if arrow.from_frame == item.id && in_items(items, arrow.to_frame) {
-					has_way_out = true
-				}
-			}
-
-			if item.id == items[0].id {
-				start_note, err := flow_note(board, "Flow start", "@ Start", MARKER_W, item.id)
-				if err != "" {
-					return err
-				}
-				append(&starts, start_note)
-				append(&made, start_note)
-			} else if !has_way_out && row_of[item.id] == 0 {
-				end_note, err := flow_note(board, "Flow end", "@ End", MARKER_W, item.id)
-				if err != "" {
-					return err
-				}
-				append(&finals, end_note)
-				append(&made, end_note)
-			}
-		}
-	}
-
-	if err := board_save(board); err != "" {
-		return err
-	}
-	if err := board_measure(board); err != "" {
-		return err
-	}
-
-	place_marker :: proc(board: ^Board, marker, frame: ^Design, x: f64) {
-		frame_box := box_of(board, frame)
-		marker_h := board.size[marker.id][1]
-		move_to(board, marker, x, frame_box[1] + (frame_box[3] - marker_h) / 2)
-	}
-
-	for start_note in starts {
-		start_x := left_x + lead - MARKER_GAP - MARKER_W
-		place_marker(board, start_note, items[0], start_x)
-	}
-
-	for end_note in finals {
-		frame := find_design(board.designs, end_note.parent)
-		frame_box := box_of(board, frame)
-		place_marker(board, end_note, frame, frame_box[0] + frame_box[2] + MARKER_GAP)
-	}
-
-	for note in made {
-		touch(board, note)
 	}
 
 	return ""
@@ -2143,6 +2117,20 @@ view_layer :: proc(frame: ^Design, node: string) -> string {
 	}
 
 	return node
+}
+
+cli_frame_end :: proc(text: string) -> (i64, string) {
+	id, node, err := cli_end(text)
+	if err != "" {
+		return 0, err
+	}
+	if node != "" {
+		return 0, fmt.aprintf(
+			"%s is a layer: arrows join whole frames, edge to edge; say which button in -label and the caption",
+			text,
+		)
+	}
+	return id, ""
 }
 
 cli_end :: proc(text: string) -> (i64, string, string) {
@@ -2164,7 +2152,7 @@ cli_end :: proc(text: string) -> (i64, string, string) {
 	return id, node, ""
 }
 
-ARROW_COLORS := [6]string{"ink", "blue", "gray", "red", "green", "amber"}
+ARROW_COLORS := [3]string{"ink", "red", "yellow"}
 ARROW_HEADS := [5]string{"end", "start", "both", "none", "dot"}
 ARROW_SIDES := [5]string{"", "left", "right", "top", "bottom"}
 
@@ -2175,7 +2163,7 @@ arrow_flags :: proc(args: Cli_Args, arrow: ^db.Arrow) -> string {
 
 	if value, ok := args.flags["color"]; ok {
 		if !slice.contains(ARROW_COLORS[:], value) {
-			return fmt.aprintf("-color %q: ink, blue, gray, red, green or amber", value)
+			return fmt.aprintf("-color %q: ink, red for a failure or yellow for waiting", value)
 		}
 		arrow.color = value
 	}
@@ -2225,10 +2213,10 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 		heads = "end",
 	}
 	err: string
-	if arrow.from_frame, arrow.from_node, err = cli_end(args.positional[0]); err != "" {
+	if arrow.from_frame, err = cli_frame_end(args.positional[0]); err != "" {
 		return err
 	}
-	if arrow.to_frame, arrow.to_node, err = cli_end(args.positional[1]); err != "" {
+	if arrow.to_frame, err = cli_frame_end(args.positional[1]); err != "" {
 		return err
 	}
 
@@ -2243,8 +2231,8 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 	if from_page != to_page {
 		return fmt.aprintf("frames %d and %d are on different pages", arrow.from_frame, arrow.to_frame)
 	}
-	if arrow.from_frame == arrow.to_frame && arrow.from_node == arrow.to_node {
-		return "an arrow needs two different ends"
+	if arrow.from_frame == arrow.to_frame {
+		return "an arrow needs two different frames"
 	}
 	arrow.page = from_page
 
@@ -2281,14 +2269,15 @@ cli_edit_arrow :: proc(args: Cli_Args) -> string {
 	}
 
 	if value, ok := args.flags["from"]; ok {
-		if arrow.from_frame, arrow.from_node, err = cli_end(value); err != "" {
+		if arrow.from_frame, err = cli_frame_end(value); err != "" {
 			return err
 		}
 	}
 	if value, ok := args.flags["to"]; ok {
-		if arrow.to_frame, arrow.to_node, err = cli_end(value); err != "" {
+		if arrow.to_frame, err = cli_frame_end(value); err != "" {
 			return err
 		}
+		arrow.to_node = ""
 	}
 	if err = arrow_flags(args, &arrow); err != "" {
 		return err
@@ -2337,10 +2326,7 @@ cli_delete_arrow :: proc(args: Cli_Args) -> string {
 arrow_line :: proc(arrow: db.Arrow) -> string {
 	builder := strings.builder_make()
 
-	from := arrow.from_node
-	if arrow.from_node == "" {
-		from = fmt.tprintf("%d", arrow.from_frame)
-	}
+	from := fmt.tprintf("%d", arrow.from_frame)
 	to := arrow.to_node
 	if arrow.to_node == "" {
 		to = fmt.tprintf("%d", arrow.to_frame)
@@ -2690,8 +2676,10 @@ cli_board :: proc(args: Cli_Args) -> string {
 	}
 
 	issues_path := fmt.aprintf("%s.issues.txt", out_path)
+	rects_path := fmt.aprintf("%s.rects.txt", out_path)
 	_ = os.remove(out_path)
 	defer os.remove(issues_path)
+	defer os.remove(rects_path)
 
 	width := BOARD_SHOT_W
 	height := BOARD_SHOT_H
@@ -2711,7 +2699,20 @@ cli_board :: proc(args: Cli_Args) -> string {
 		fit_step = fmt.aprintf("boardfit:%s;idle;", only)
 	}
 
-	steps := fmt.aprintf("board:%d;idle;boardfit;idle;issues:%s;%sshot:%s;quit", page, issues_path, fit_step, out_path)
+	scope := ""
+	if only := args.flags["only"]; only != "" {
+		scope = fmt.aprintf("@%s", only)
+	}
+	steps := fmt.aprintf(
+		"board:%d;idle;boardfit;idle;%sissues:%s%s;rects:%s%s;shot:%s;quit",
+		page,
+		fit_step,
+		issues_path,
+		scope,
+		rects_path,
+		scope,
+		out_path,
+	)
 	if err = run_app(steps, width, height); err != "" {
 		return err
 	}
@@ -2720,8 +2721,16 @@ cli_board :: proc(args: Cli_Args) -> string {
 	}
 
 	fmt.println(out_path)
+	look_alikes := look_alike_issues(out_path, rects_path)
 	if data, read_err := os.read_entire_file(issues_path, context.allocator); read_err == nil {
-		fmt.print(string(data))
+		report := string(data)
+		if len(look_alikes) > 0 {
+			report, _ = strings.replace_all(report, "no issues\n", "")
+		}
+		fmt.print(report)
+	}
+	for look_alike in look_alikes {
+		fmt.printf("issue: %s\n", look_alike)
 	}
 	fmt.println(board_link(page))
 
@@ -2826,7 +2835,7 @@ cli_point :: proc(args: Cli_Args) -> string {
 		to_frame   = target.id,
 		to_node    = node,
 		to_side    = side,
-		color      = "amber",
+		color      = "ink",
 		heads      = "dot",
 	}
 	db.insert_arrow(arrow)

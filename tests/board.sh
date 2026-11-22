@@ -68,32 +68,39 @@ has "$($cli arrange "$board" row "$v1,$v2" -gap 50 2>&1 || true)" "spacing is au
 
 page=$board
 s1=$v1 s2=$v2 s3=$v3
-$cli arrow "$s1" "$s2" -label "Email me a code" -color green >/dev/null
-$cli arrow "$s2" "$s3" -label "Right code" -color green >/dev/null
+has "$($cli arrow "$s1-1" "$s2" 2>&1 || true)" "arrows join whole frames" "an arrow can't start on a layer"
+has "$($cli arrow "$s1" "$s2" -color green 2>&1 || true)" "ink, red for a failure or yellow for waiting" "arrows are ink, red or yellow"
+$cli arrow "$s1" "$s2" -label "Email me a code" >/dev/null
 $cli arrow "$s2" "$wrong" -label "Wrong code" -color red -dashed >/dev/null
-$cli arrow "$wrong" "$s2" -label "Try again" -color gray >/dev/null
-read -r x1_before _ _ _ <<<"$(box "$s1")"
+$cli arrow "$s2" "$s3" -label "Right code" >/dev/null
+$cli arrow "$wrong" "$s2" -label "Try again" >/dev/null
+read -r x1_before y1_before _ _ <<<"$(box "$s1")"
 flow=$($cli new-section "$page" "Sign in flow" "$s1,$s2,$s3,$wrong" -as keep | id)
-$cli arrange "$page" flow -root "$s1" -lanes "Main path|When the code fails" -ends >/dev/null
+$cli arrange "$page" flow -root "$s1" >/dev/null
 first=$($cli ls "$proj")
-$cli arrange "$page" flow -root "$s1" -lanes "Main path|When the code fails" -ends >/dev/null
+$cli arrange "$page" flow -root "$s1" >/dev/null
 again=$($cli ls "$proj")
-check "$(count "$again" '"Lane · Main path"')" "1" "arrange flow -lanes again keeps one heading per lane"
-check "$(count "$again" '"Flow start"')" "1" "and one START marker"
 check "$again" "$first" "a second arrange flow changes nothing"
 read -r x1 y1 _ _ <<<"$(box "$s1")"
 read -r x2 y2 w2 h2 <<<"$(box "$s2")"
+read -r x3 y3 _ _ <<<"$(box "$s3")"
 read -r xw yw _ _ <<<"$(box "$wrong")"
 check "$y2" "$y1" "steps share a row"
+check "$y3" "$y1" "a step's first ink arrow leads on, though a red one came first"
 check "$((x2 > x1 + 800))" "1" "each step is right of the one before"
 check "$xw" "$x2" "a failure sits under the step it leaves"
 check "$((yw > y2 + h2))" "1" "below it"
-check "$x1" "$x1_before" "lanes and markers go left of the first step"
-start=$($cli ls "$proj" | grep '"Flow start"' | awk '{print $2}')
-has "$($cli ls "$proj")" "marks $s1" "the START marker belongs to the first step"
-read -r mx my _ _ <<<"$(box "$start")"
-read -r fx fy _ _ <<<"$(box "$flow")"
-check "$((mx > fx && my > fy))" "1" "and sits inside the step's section"
+check "$x1 $y1" "$x1_before $y1_before" "the first step stays where it was"
+has "$($cli arrows "$page")" '"Try again" ink sides:left/left' "a way back up the column runs on the left"
+has "$($cli board "$page" -o "$out/flow.png" 2>/dev/null)" "is a step with no caption: caption $s1" "board asks for a caption under each step"
+up=$($cli new-view "$board" "$o1" -name "2b · Before" | id)
+$cli section "$flow" -add "$up" >/dev/null
+$cli arrow "$s2" "$up" -label "First time" >/dev/null
+$cli arrange "$page" flow -root "$s1" -above "$up" >/dev/null
+read -r xu yu _ hu <<<"$(box "$up")"
+read -r _ y2 _ _ <<<"$(box "$s2")"
+check "$xu" "$x2" "-above puts a branch in its step's column"
+check "$((yu + hu < y2))" "1" "over it"
 
 stats=$($cli note "$page" '# Results\n$ 41% | finish\n| Step | Drop |\n| Code | 20% |\n@ Start' -below "$flow" | id)
 tree=$($cli tree "$stats")
@@ -104,7 +111,7 @@ has "$tree" '"Marker"' "an @ line makes a marker pill"
 
 ptr=$($cli point "$s1-1/$o1-2" "The button says what happens next" | id)
 arrows=$($cli arrows "$page")
-has "$arrows" "amber" "point joins the note with an amber line"
+has "$arrows" "-> $s1-1/$o1-2" "point joins the note to the layer"
 has "$arrows" "heads:dot" "ending in a dot"
 has "$($cli ls "$proj")" "pointer $ptr" "the pointer is listed as one"
 ptr2=$($cli point "$s2-2" "The title says what to do")
@@ -164,7 +171,6 @@ $cli delete "$s1" >/dev/null
 arrows=$($cli arrows "$page")
 lacks "$arrows" "Email me a code" "deleting a frame deletes its arrows"
 lacks "$($cli ls "$proj")" "pointer $ptr" "and its pointers"
-lacks "$($cli ls "$proj")" "\"Flow start\"" "and the markers it owns"
 
 r4=$($cli pages new "$proj" R4 | id)
 $cli title "$r4" 'Round four' >/dev/null
@@ -194,13 +200,19 @@ $cli delete-arrow "$pa" >/dev/null
 lacks "$($cli ls "$proj")" "pointer $p1 " "delete-arrow takes a pointer's note too"
 w=$($cli new-view "$r4" "$o2a" -name "Bw" | id)
 $cli arrow "$b" "$w" -label "Wrong" -color red -dashed >/dev/null
-$cli arrow "$w" "$b" -label "Back" -color gray >/dev/null
-$cli arrow "$b" "$c" -label "Right" -color green >/dev/null
+$cli arrow "$w" "$b" -label "Back" >/dev/null
+$cli arrow "$b" "$c" -label "Right" >/dev/null
 $cli arrange "$r4" flow -root "$b" >/dev/null
-has "$($cli arrows "$r4")" '"Back" gray sides:left/left' "arrange flow sends a way back up the left"
+has "$($cli arrows "$r4")" '"Back" ink sides:left/left' "arrange flow sends a way back up the left"
 $cli edit-arrow "$($cli arrows "$r4" | grep -F '"Back"' | awk '{print $2}')" -from-side right -to-side right >/dev/null
 $cli edit-arrow "$($cli arrows "$r4" | grep -F '"Wrong"' | awk '{print $2}')" -from-side right -to-side right >/dev/null
 has "$($cli board "$r4" -o "$out/r4.png")" "runs alongside" "board flags arrows that run side by side"
+$cli edit-arrow "$($cli arrows "$r4" | grep -F '"Right"' | awk '{print $2}')" -from-side left -to-side right >/dev/null
+has "$($cli board "$r4" -o "$out/r4-own.png")" "runs over its own frame" "board flags an arrow that runs over its own frame"
+
+r6=$($cli pages new "$proj" "Look alike" | id)
+same=$($cli new-view "$r6" "$o2,$o2" -name "Same A|Same B")
+has "$($cli board "$r6" -o "$out/r6.png")" "look the same with the whole page on screen" "board flags frames that look the same"
 
 r5=$($cli pages new "$proj" "Scales" | id)
 $cli new-view "$r5" "$o1" >/dev/null
