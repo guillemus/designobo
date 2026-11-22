@@ -251,6 +251,7 @@ Target :: struct {
 	role:  string,
 	label: string,
 	layer: int,
+	hit:   i32,
 }
 
 Deferred :: struct {
@@ -835,7 +836,7 @@ reachable :: proc(target: Target) -> bool {
 
 	for hit_idx >= 0 {
 		hit := tick.hits[hit_idx]
-		if hit.id == target.id {
+		if hit.id == target.id || hit_idx == target.hit {
 			return true
 		}
 		if .Float in hit.flags {

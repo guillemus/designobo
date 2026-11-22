@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End to end: a hidden app on a fresh database seeded from the fixtures, driven through real input
 # (DESIGNOBO_DO steps), then reopened to check what it saved. Shots land in build/test/e2e. The
-# four parts run at once, each on its own database and control port (E2E_PORT and the three after).
+# parts run at once, each on its own database and control port (E2E_PORT and the three after).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -109,7 +109,7 @@ session() {
 		$s cli ls 3
 		$s do "click:@nothing like this" && echo "missing target passed" || echo "missing target failed the command"
 		$s do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle state
-		$s do "down:@project:Astryx" "glide:500,300" "glide:432,251" "up:432,251" wait:300 home idle state
+		$s do "down:@project:Astryx" "glide:500,300" "glide:150,288" "up:150,288" wait:300 home idle state
 		$s do key:cmd+k "type:astryx button" wait:100 key:enter idle state
 		echo "-- back"
 		$s do home idle back idle state
@@ -198,16 +198,103 @@ pages() {
 	return $fails
 }
 
+license() {
+	local dev=${DESIGNOBO_DEV_BIN:-./build/designobo-dev}
+	export DESIGNOBO_HZ=60
+	local base=tmp/e2e-license.db
+	DESIGNOBO_DB=$base $dev seed >/dev/null
+	local now
+	now=$(date +%s)
+	days() { echo $((now - $1 * 86400)); }
+	saved() {
+		echo "INSERT OR REPLACE INTO prefs VALUES ('license_key', 'DESIGNOBO-FAKE'), ('license_activation', 'fake'),
+			('license_name', 'Jane Doe'), ('license_email', 'jane@example.com'), ('license_machine', 'Test Mac'),
+			('license_checked', '$1');"
+	}
+	try() {
+		local name=$1 polar=$2 sql=$3 steps=$4 db=tmp/e2e-license-$1.db
+		rm -f "$db" "$db"-wal "$db"-shm "$db".views*
+		cp "$base" "$db"
+		[ -z "$sql" ] || sqlite3 "$db" "$sql"
+		log=$out/license-$name.log
+		DESIGNOBO_DB=$db DESIGNOBO_FAKE_POLAR=$polar DESIGNOBO_DO="wait:200;idle;$steps;state;shot:$out/license-$name.png" $dev >"$log" 2>&1 || true
+		echo "-- saved" >>"$log"
+		DESIGNOBO_DB=$db DESIGNOBO_FAKE_POLAR=$polar $dev license >>"$log" 2>&1
+	}
+	local open="click:@Get a work license;idle" activate="click:@License key;type:DESIGNOBO-FAKE;click:@Activate;wait:300;idle"
+
+	try personal ok "" "expect:!@banner:Using Designobo at work?;$open;expect:@Free for personal use;expect:@30 days left"
+	expect "$log" 'license Personal' "a new install is personal use"
+	expect "$log" 'Work trial: 30 days left' "with a 30-day work trial"
+	expect "$log" "shot $out/license-personal.png" "the pill opens License, with no banner during the trial"
+
+	try trial-over ok "INSERT INTO prefs VALUES ('first_seen', '$(days 31)')" \
+		"expect:@banner:Using Designobo at work?;click:@Not now;idle;expect:!@banner:Using Designobo at work?"
+	expect "$log" "shot $out/license-trial-over.png" "after the trial the work banner shows, and Not now hides it"
+	if [ "$(sqlite3 tmp/e2e-license-trial-over.db "SELECT value FROM prefs WHERE key = 'license_snoozed'")" -ge "$now" ]; then
+		echo "ok   Not now is remembered"
+	else
+		echo "FAIL Not now is remembered"
+		fails=$((fails + 1))
+	fi
+
+	try activate ok "" "$open;$activate;expect:@status:Active · licensed to Jane Doe;click:@Done;idle;expect:!@Get a work license"
+	expect "$log" 'license Active' "a key activates"
+	expect "$log" 'Licensed to Jane Doe' "and is saved with who it's for"
+	expect "$log" "shot $out/license-activate.png" "the pill goes away once licensed"
+
+	try wrong-key wrong-key "" "$open;$activate;expect:@That key isn't valid"
+	expect "$log" 'license Personal' "a wrong key stays personal use"
+	expect "$log" "shot $out/license-wrong-key.png" "and says so"
+
+	try full full "" "$open;$activate;expect:@This key is already on 3 Macs"
+	expect "$log" "shot $out/license-full.png" "a key on 3 Macs says so"
+
+	try busy busy "" "$open;$activate;expect:@Polar is busy"
+	expect "$log" "shot $out/license-busy.png" "a rate-limited activation asks to try again"
+
+	try no-network offline "" "$open;$activate;expect:@Couldn't reach Polar"
+	expect "$log" "shot $out/license-no-network.png" "activating offline says so"
+
+	try still-active ok "$(saved "$(days 2)")" "expect:!@Get a work license;key:cmd+,;idle;expect:@status:Active · licensed to Jane Doe"
+	expect "$log" 'license Active' "a license checked 2 days ago is checked again at launch"
+	if [ "$(sqlite3 tmp/e2e-license-still-active.db "SELECT value FROM prefs WHERE key = 'license_checked'")" -ge "$now" ]; then
+		echo "ok   and the check is saved"
+	else
+		echo "FAIL and the check is saved"
+		fails=$((fails + 1))
+	fi
+
+	try ended ended "$(saved "$(days 2)")" "expect:@Get a work license;key:cmd+,;idle;expect:@Renew to keep using it for work"
+	expect "$log" 'license Ended' "a subscription that ended is noticed at launch"
+	expect "$log" 'Ended: the subscription' "and saved"
+
+	try offline-15 offline "$(saved "$(days 15)")" "expect:@Get a work license;key:cmd+,;idle;expect:@status:Not checked for 14 days"
+	expect "$log" 'license Offline' "a license not checked for 15 days counts as personal use"
+
+	try offline-3 offline "$(saved "$(days 3)")" "expect:!@Get a work license"
+	expect "$log" 'license Active' "offline for 3 days stays licensed"
+
+	try remove ok "$(saved "$now")" "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;expect:@Free for personal use;key:esc;idle;expect:@Get a work license"
+	expect "$log" 'license Personal' "Remove from this Mac takes the license off"
+	expect "$log" 'Personal use. Work trial' "and forgets it"
+	return $fails
+}
+
+parts=("$@")
+[ ${#parts[@]} -gt 0 ] || parts=(editor session live pages license)
 total=0
 pids=()
-for part in editor session live pages; do
+for part in "${parts[@]}"; do
 	$part >"$out/$part.out" 2>&1 &
 	pids+=($!)
 done
-for i in 0 1 2 3; do
-	wait "${pids[$i]}" || total=$((total + $?))
+for pid in "${pids[@]}"; do
+	wait "$pid" || total=$((total + $?))
 done
-cat "$out/editor.out" "$out/session.out" "$out/live.out" "$out/pages.out"
+for part in "${parts[@]}"; do
+	cat "$out/$part.out"
+done
 
 echo "shots in $out"
 exit $total

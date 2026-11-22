@@ -826,6 +826,7 @@ draw_tree :: proc(node_idx: i32, clip: Rect, parent_hit: i32) {
 			role  = node.el.role,
 			label = target_label,
 			layer = len(tick.hits),
+			hit   = hit_idx,
 		}
 		append(&tick.targets, target)
 	}

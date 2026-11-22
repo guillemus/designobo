@@ -275,7 +275,7 @@ work_banner :: proc() {
 		) {
 			ui.icon(.Briefcase, theme.BRAND, 16)
 		}
-		ui.label("Using Designobo at work?", {weight = .Semibold})
+		ui.label("Using Designobo at work?", {weight = .Semibold, role = "banner"})
 		ui.label("A license is $89 a year. Personal use stays free.", {tone = .Muted, width = ui.grow()})
 		if ui.button("Not now", .Ghost, height = 32) {
 			pref_set("license_snoozed", tprintf("%d", unix_now()))
@@ -616,7 +616,7 @@ credit_row :: proc(credit: Credit, index: int) {
 status_line :: proc(color: Color, text: string) {
 	if ui.open({dir = .Row, gap = 8, align = .Center, height = ui.fixed(20)}) {
 		dot(color)
-		ui.label(text, {variant = .Label, weight = .Semibold, color = color})
+		ui.label(text, {variant = .Label, weight = .Semibold, color = color, role = "status"})
 	}
 	ui.gap(8)
 }

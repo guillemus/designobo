@@ -62,7 +62,7 @@ run = "odin build src -out:build/designobo -o:speed -use-separate-modules \"$LIN
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:libs", "build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo-dev -o:none -debug \"$LINK\""
+run = "odin build src -out:build/designobo-dev -o:none -debug -define:LICENSE_SANDBOX=true \"$LINK\""
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
@@ -206,7 +206,7 @@ run = "tools/profile"
 # build/test, with what each step said.
 [tasks."test:e2e"]
 description = "Run the scripted end-to-end session into build/test"
-depends = ["build"]
+depends = ["build", "build:dev"]
 run = "tests/e2e.sh"
 
 # The board commands on a fresh database: flows, notes, pointers, findings and board's checks.

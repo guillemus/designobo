@@ -2,13 +2,14 @@ package designobo
 
 import "core:encoding/json"
 import "core:fmt"
+@(require) import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
 import "db"
 
-LICENSE_SANDBOX :: #config(LICENSE_SANDBOX, true)
+LICENSE_SANDBOX :: #config(LICENSE_SANDBOX, false)
 
 when LICENSE_SANDBOX {
 	POLAR_API :: "https://sandbox-api.polar.sh"
@@ -162,11 +163,7 @@ license_activate :: proc(key: string, allocator := context.allocator) -> (Licens
 		machine,
 	)
 
-	status, response, ok := http_post_json(
-		POLAR_API + "/v1/customer-portal/license-keys/activate",
-		body,
-		context.temp_allocator,
-	)
+	status, response, ok := polar_post("activate", body)
 	if !ok {
 		return {}, .No_Network
 	}
@@ -211,11 +208,7 @@ license_validate :: proc(license: ^License, allocator := context.allocator) -> L
 		license.activation,
 	)
 
-	status, response, ok := http_post_json(
-		POLAR_API + "/v1/customer-portal/license-keys/validate",
-		body,
-		context.temp_allocator,
-	)
+	status, response, ok := polar_post("validate", body)
 	if !ok {
 		return .No_Network
 	}
@@ -254,11 +247,7 @@ license_deactivate :: proc(license: License) -> License_Result {
 		license.activation,
 	)
 
-	status, _, ok := http_post_json(
-		POLAR_API + "/v1/customer-portal/license-keys/deactivate",
-		body,
-		context.temp_allocator,
-	)
+	status, _, ok := polar_post("deactivate", body)
 	if !ok {
 		return .No_Network
 	}
@@ -387,4 +376,79 @@ license_masked :: proc(key: string) -> string {
 	}
 
 	return fmt.tprintf("****-%s", key[len(key) - 6:])
+}
+
+@(private = "file")
+polar_post :: proc(action, body: string) -> (status: int, response: []u8, ok: bool) {
+	when LICENSE_SANDBOX {
+		if scenario := os.get_env("DESIGNOBO_FAKE_POLAR", context.temp_allocator); scenario != "" {
+			return polar_fake(scenario, action)
+		}
+	}
+
+	return http_post_json(
+		fmt.tprintf("%s/v1/customer-portal/license-keys/%s", POLAR_API, action),
+		body,
+		context.temp_allocator,
+	)
+}
+
+when LICENSE_SANDBOX {
+	@(private = "file")
+	FAKE_CUSTOMER :: `{"id":"c2e5ff8d-63a3-4af5-9fec-db674ff2b110","email":"jane@example.com","name":"Jane Doe"}`
+
+	@(private = "file")
+	FAKE_KEY ::
+		`{"id":"76b25bd7-e325-43f6-bafc-1124a302e443","organization_id":"952c255e-55ab-43ee-9a99-05797792498e","customer_id":"c2e5ff8d-63a3-4af5-9fec-db674ff2b110","customer":` +
+		FAKE_CUSTOMER +
+		`,"benefit_id":"403965b8-f481-4d55-b021-b01fc1a1ee3c","key":"DESIGNOBO-FAKE","display_key":"****-F52A0C","status":"granted","limit_activations":3,"usage":0,"limit_usage":null,"validations":4,"last_validated_at":"2026-11-22T20:00:00Z","expires_at":null}`
+
+	@(private = "file")
+	FAKE_ACTIVATION ::
+		`{"id":"5f0b4a3e-9a7c-4f5e-8f3a-2d7a1c9b6e10","license_key_id":"76b25bd7-e325-43f6-bafc-1124a302e443","label":"This Mac","meta":{},"created_at":"2026-11-22T20:00:00Z","modified_at":null,"license_key":` +
+		FAKE_KEY +
+		`}`
+
+	@(private = "file")
+	FAKE_VALIDATED ::
+		`{"id":"76b25bd7-e325-43f6-bafc-1124a302e443","organization_id":"952c255e-55ab-43ee-9a99-05797792498e","customer_id":"c2e5ff8d-63a3-4af5-9fec-db674ff2b110","customer":` +
+		FAKE_CUSTOMER +
+		`,"benefit_id":"403965b8-f481-4d55-b021-b01fc1a1ee3c","key":"DESIGNOBO-FAKE","display_key":"****-F52A0C","status":"granted","limit_activations":3,"usage":0,"limit_usage":null,"validations":5,"last_validated_at":"2026-11-22T20:00:00Z","expires_at":null,"activation":null}`
+
+	@(private = "file")
+	FAKE_NOT_FOUND :: `{"error":"ResourceNotFound","detail":"Not found"}`
+
+	@(private = "file")
+	FAKE_LIMIT :: `{"error":"NotPermitted","detail":"License key activation limit already reached"}`
+
+	@(private = "file")
+	FAKE_BUSY :: `{"error":"TooManyRequests","detail":"Rate limit exceeded"}`
+
+	@(private = "file")
+	polar_fake :: proc(scenario, action: string) -> (status: int, response: []u8, ok: bool) {
+		reply :: proc(status: int, body: string) -> (int, []u8, bool) {
+			return status, transmute([]u8)body, true
+		}
+
+		switch scenario {
+		case "offline":
+			return 0, nil, false
+		case "busy":
+			return reply(429, FAKE_BUSY)
+		case "wrong-key", "ended":
+			return reply(404, FAKE_NOT_FOUND)
+		case "full":
+			if action == "activate" {
+				return reply(403, FAKE_LIMIT)
+			}
+		}
+
+		switch action {
+		case "activate":
+			return reply(200, FAKE_ACTIVATION)
+		case "validate":
+			return reply(200, FAKE_VALIDATED)
+		}
+		return reply(204, "")
+	}
 }

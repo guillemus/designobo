@@ -898,6 +898,8 @@ open_page_name :: proc() -> string {
 
 say_state :: proc() {
 	say("cursor %v", platform.state.cursor)
+	license := license_ui.license
+	say("license %v, machine %q, name %q", license_status(license), license.machine, license.name)
 
 	switch app.screen {
 	case .Dashboard:
