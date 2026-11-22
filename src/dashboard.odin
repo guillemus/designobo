@@ -12,7 +12,8 @@ import sdl "vendor:sdl3"
 // title with search and sort; favorites (starred, dragged into order) above all projects; cards
 // that draw each project's largest first-page frame live.
 
-SIDEBAR_W :: f32(248)
+TOP_BAR_H :: f32(56)
+TOP_BAR_SEARCH_W :: f32(440)
 CARD_MIN :: f32(220)
 GAP :: f32(20)
 SEARCH_ID :: "project-search"
@@ -50,10 +51,10 @@ LIFT_MS :: 0.15
 dashboard_state: Dashboard
 
 @(private = "file")
-DASHBOARD_MAX_CONTENT_W :: f32(1080)
+DASHBOARD_MAX_CONTENT_W :: f32(1360)
 
 @(private = "file")
-DASHBOARD_SIDE_MARGIN :: 48
+DASHBOARD_SIDE_MARGIN :: 40
 
 @(private = "file")
 CARD_CAPTION_H :: 49
@@ -90,8 +91,8 @@ dashboard_reload :: proc() {
 }
 
 dashboard :: proc() {
-	main_w := platform.state.w - SIDEBAR_W
-	content_w := min(DASHBOARD_MAX_CONTENT_W, main_w - DASHBOARD_SIDE_MARGIN)
+	main_w := platform.state.w
+	content_w := min(DASHBOARD_MAX_CONTENT_W, main_w - DASHBOARD_SIDE_MARGIN * 2)
 	columns := max(int((content_w + GAP) / (CARD_MIN + GAP)), 1)
 	card_w := (content_w - GAP * f32(columns - 1)) / f32(columns)
 	thumb_h := card_w * 10 / 16
@@ -104,8 +105,8 @@ dashboard :: proc() {
 		all_projects_top_padding = 12
 	}
 
-	if ui.open({dir = .Row, width = ui.grow(), height = ui.grow()}) {
-		dashboard_sidebar()
+	if ui.open({width = ui.grow(), height = ui.grow()}) {
+		dashboard_top_bar()
 		if ui.open(
 			{
 				name = "dash-scroll",
@@ -114,11 +115,12 @@ dashboard :: proc() {
 				fill = theme.SURFACE,
 				scroll = true,
 				align = .Center,
-				padding = {top = 48, bottom = 80},
+				padding = {top = 32, bottom = 80},
 			},
 		) {
-			if ui.open({width = ui.fixed(content_w), gap = 28}) {
+			if ui.open({width = ui.fixed(content_w), gap = 24}) {
 				dashboard_header()
+				work_banner()
 				if has_favorites {
 					if ui.open({width = ui.grow(), gap = 12}) {
 						section_title("Favorites")
@@ -142,22 +144,43 @@ dashboard :: proc() {
 		}
 	}
 
-	ui.box(
-		{
-			float = {to = .Rect, rect = {SIDEBAR_W, 0, main_w, 40}},
-			width = ui.fixed(main_w),
-			height = ui.fixed(40),
-			drag_window = true,
-		},
-	)
 	favorite_ghost()
 
-	if dialog_state.kind == .None {
+	if dialog_state.kind == .None && !license_ui.settings {
 		if ui.key(sdl.K_N, {.Cmd}) {
 			new_project()
 		}
 		if ui.key(sdl.K_F, {.Cmd}) {
 			palette_open()
+		}
+	}
+}
+
+@(private = "file")
+dashboard_top_bar :: proc() {
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.grow(),
+			height = ui.fixed(TOP_BAR_H),
+			padding = {left = LOGO.x, right = 16},
+			align = .Center,
+			fill = theme.CANVAS,
+			line = theme.LINE_SUBTLE,
+			edges = {.Bottom},
+			drag_window = true,
+		},
+	) {
+		side_w := max((platform.state.w - LOGO.x - 16 - TOP_BAR_SEARCH_W) / 2, 0)
+		if ui.open({dir = .Row, width = ui.fixed(side_w), gap = 17, align = .Center}) {
+			logo_mark()
+			ui.label("designobo", {weight = .Heading})
+		}
+
+		search_button(TOP_BAR_SEARCH_W)
+
+		if ui.open({dir = .Row, width = ui.fixed(side_w), gap = 10, align = .Center, justify = .End}) {
+			license_pill()
 		}
 	}
 }
@@ -171,19 +194,10 @@ section_title :: proc(title: string) {
 
 @(private = "file")
 dashboard_header :: proc() {
-	if ui.open({dir = .Row, width = ui.grow(), align = .End, gap = 8}) {
-		if ui.open({width = ui.grow(), gap = 4}) {
+	if ui.open({dir = .Row, width = ui.grow(), align = .Center, gap = 8}) {
+		if ui.open({width = ui.grow()}) {
 			ui.text("Projects", {variant = .Heading, weight = .Heading})
-
-			project_count := len(app.projects)
-			plural := "s"
-			if project_count == 1 {
-				plural = ""
-			}
-			ui.text(tprintf("%d project%s", project_count, plural), {tone = .Muted})
 		}
-
-		search_button()
 
 		sort_label := "Last edited"
 		if dashboard_state.sort == .Name {
@@ -196,11 +210,11 @@ dashboard_header :: proc() {
 }
 
 // Opens the ⌘K palette (palette.odin), which finds projects, pages and frames alike.
-search_button :: proc() {
+search_button :: proc(width: f32 = 240) {
 	if ui.open(
 		{
 			dir = .Row,
-			width = ui.fixed(240),
+			width = ui.fixed(width),
 			height = ui.fixed(36),
 			padding = {left = 12, right = 8},
 			gap = 8,
@@ -224,7 +238,7 @@ search_button :: proc() {
 		ui.fill(fill_color)
 		ui.line(line_color)
 		ui.icon(.Search)
-		ui.label("Search", {tone = .Muted, width = ui.grow()})
+		ui.label("Search projects", {tone = .Muted, width = ui.grow()})
 		ui.kbd("⌘K")
 	}
 }
@@ -543,49 +557,6 @@ ease_standard :: proc(t: f32) -> f32 {
 
 	u := 1 - s
 	return 3 * u * s * s + s * s * s
-}
-
-dashboard_sidebar :: proc() {
-	if ui.open(
-		{width = ui.fixed(SIDEBAR_W), height = ui.grow(), fill = theme.CANVAS, line = theme.LINE, edges = {.Right}},
-	) {
-		if ui.open(
-			{
-				dir = .Row,
-				width = ui.grow(),
-				height = ui.fixed(56),
-				padding = {left = LOGO.x},
-				gap = 17,
-				align = .Center,
-				drag_window = true,
-			},
-		) {
-			logo_mark()
-			ui.label("designobo", {weight = .Heading})
-		}
-
-		if ui.open({width = ui.grow(), padding = {left = 12, right = 13, top = 3}, gap = 14}) {
-			if ui.button("New project", .Inverse, .Plus, width = ui.grow(), tip = "New project  ⌘N") {
-				new_project()
-			}
-
-			if ui.open(
-				{
-					dir = .Row,
-					width = ui.grow(),
-					height = ui.fixed(32),
-					padding = {left = 10},
-					gap = 10,
-					align = .Center,
-					radius = 6,
-					fill = theme.SURFACE_RAISED,
-				},
-			) {
-				ui.icon(.Grid, theme.INK)
-				ui.label("Projects", {weight = .Medium})
-			}
-		}
-	}
 }
 
 // Where the logo sits on every screen, so it stays put when going between them.

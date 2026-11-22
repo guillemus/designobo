@@ -1,0 +1,390 @@
+package designobo
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:strconv"
+import "core:strings"
+import "core:sys/posix"
+import "core:time"
+import "db"
+
+LICENSE_SANDBOX :: #config(LICENSE_SANDBOX, true)
+
+when LICENSE_SANDBOX {
+	POLAR_API :: "https://sandbox-api.polar.sh"
+	POLAR_ORG_ID :: "952c255e-55ab-43ee-9a99-05797792498e"
+	BUY_URL :: "https://sandbox-api.polar.sh/v1/checkout-links/polar_cl_gLRu9JVsM2FMU2DgLgkO8Ve5tVpwlPIpFoLZF38goJr/redirect"
+	MANAGE_URL :: "https://sandbox.polar.sh/bytebridge-dev/portal"
+} else {
+	POLAR_API :: "https://api.polar.sh"
+	POLAR_ORG_ID :: "57207038-dcbd-4632-a8f5-4476b789488d"
+	BUY_URL :: "https://native.designobo.com/buy"
+	MANAGE_URL :: "https://native.designobo.com/account"
+}
+
+LICENSE_OFFLINE_DAYS :: 14
+LICENSE_CHECK_HOURS :: 24
+LICENSE_TRIAL_DAYS :: 30
+
+@(private = "file")
+SECONDS_PER_DAY :: 86400
+
+License_Status :: enum {
+	Personal,
+	Active,
+	Offline,
+	Ended,
+}
+
+License :: struct {
+	key:        string,
+	activation: string,
+	name:       string,
+	email:      string,
+	machine:    string,
+	checked:    i64,
+	ended:      bool,
+}
+
+License_Result :: enum {
+	Ok,
+	No_Network,
+	Not_Found,
+	Too_Many_Macs,
+	Busy,
+	Failed,
+}
+
+@(private = "file")
+Polar_Customer :: struct {
+	email: string,
+	name:  string,
+}
+
+@(private = "file")
+Polar_Key :: struct {
+	status:   string,
+	customer: Polar_Customer,
+}
+
+@(private = "file")
+Polar_Activation :: struct {
+	id:          string,
+	license_key: Polar_Key,
+}
+
+@(private = "file")
+Polar_Validated :: struct {
+	status:   string,
+	customer: Polar_Customer,
+}
+
+license_load :: proc(allocator := context.allocator) -> License {
+	checked, _ := strconv.parse_i64(db.pref_get("license_checked", context.temp_allocator))
+	return License {
+		key = db.pref_get("license_key", allocator),
+		activation = db.pref_get("license_activation", allocator),
+		name = db.pref_get("license_name", allocator),
+		email = db.pref_get("license_email", allocator),
+		machine = db.pref_get("license_machine", allocator),
+		checked = checked,
+		ended = db.pref_get("license_ended", context.temp_allocator) == "1",
+	}
+}
+
+license_save :: proc(license: License) {
+	db.pref_set("license_key", license.key)
+	db.pref_set("license_activation", license.activation)
+	db.pref_set("license_name", license.name)
+	db.pref_set("license_email", license.email)
+	db.pref_set("license_machine", license.machine)
+	db.pref_set("license_checked", fmt.tprint(license.checked))
+	db.pref_set("license_ended", license.ended ? "1" : "")
+}
+
+license_status :: proc(license: License) -> License_Status {
+	if license.key == "" {
+		return .Personal
+	}
+
+	if license.ended {
+		return .Ended
+	}
+
+	if unix_now() - license.checked > LICENSE_OFFLINE_DAYS * SECONDS_PER_DAY {
+		return .Offline
+	}
+
+	return .Active
+}
+
+license_due :: proc(license: License) -> bool {
+	return license.key != "" && !license.ended && unix_now() - license.checked > LICENSE_CHECK_HOURS * 3600
+}
+
+trial_days_left :: proc() -> int {
+	first, ok := strconv.parse_i64(db.pref_get("first_seen", context.temp_allocator))
+	if !ok {
+		first = unix_now()
+		db.pref_set("first_seen", fmt.tprint(first))
+	}
+
+	used := int((unix_now() - first) / SECONDS_PER_DAY)
+	return max(LICENSE_TRIAL_DAYS - used, 0)
+}
+
+unix_now :: proc() -> i64 {
+	return time.time_to_unix(time.now())
+}
+
+machine_name :: proc(allocator := context.allocator) -> string {
+	names: posix.utsname
+	if posix.uname(&names) != 0 {
+		return strings.clone("This Mac", allocator)
+	}
+
+	name := strings.trim_suffix(string(cstring(&names.nodename[0])), ".local")
+	name, _ = strings.replace_all(name, "-", " ", context.temp_allocator)
+	if name == "" {
+		return strings.clone("This Mac", allocator)
+	}
+
+	return strings.clone(name, allocator)
+}
+
+license_activate :: proc(key: string, allocator := context.allocator) -> (License, License_Result) {
+	key := strings.trim_space(key)
+	machine := machine_name(allocator)
+	body := fmt.tprintf(
+		`{{"key":%q,"organization_id":%q,"label":%q,"conditions":{{}},"meta":{{}}}}`,
+		key,
+		POLAR_ORG_ID,
+		machine,
+	)
+
+	status, response, ok := http_post_json(
+		POLAR_API + "/v1/customer-portal/license-keys/activate",
+		body,
+		context.temp_allocator,
+	)
+	if !ok {
+		return {}, .No_Network
+	}
+
+	switch status {
+	case 200, 201:
+	case 403:
+		return {}, .Too_Many_Macs
+	case 404, 422:
+		return {}, .Not_Found
+	case 429:
+		return {}, .Busy
+	case:
+		return {}, .Failed
+	}
+
+	activation: Polar_Activation
+	if json.unmarshal(response, &activation, allocator = context.temp_allocator) != nil || activation.id == "" {
+		return {}, .Failed
+	}
+
+	if activation.license_key.status != "" && activation.license_key.status != "granted" {
+		return {}, .Not_Found
+	}
+
+	return License {
+			key = strings.clone(key, allocator),
+			activation = strings.clone(activation.id, allocator),
+			name = strings.clone(activation.license_key.customer.name, allocator),
+			email = strings.clone(activation.license_key.customer.email, allocator),
+			machine = machine,
+			checked = unix_now(),
+		},
+		.Ok
+}
+
+license_validate :: proc(license: ^License, allocator := context.allocator) -> License_Result {
+	body := fmt.tprintf(
+		`{{"key":%q,"organization_id":%q,"activation_id":%q}}`,
+		license.key,
+		POLAR_ORG_ID,
+		license.activation,
+	)
+
+	status, response, ok := http_post_json(
+		POLAR_API + "/v1/customer-portal/license-keys/validate",
+		body,
+		context.temp_allocator,
+	)
+	if !ok {
+		return .No_Network
+	}
+
+	switch status {
+	case 200:
+	case 404, 422:
+		license.ended = true
+		return .Not_Found
+	case:
+		return .Failed
+	}
+
+	validated: Polar_Validated
+	if json.unmarshal(response, &validated, allocator = context.temp_allocator) != nil {
+		return .Failed
+	}
+
+	license.ended = validated.status != "granted"
+	license.checked = unix_now()
+	if validated.customer.name != "" {
+		license.name = strings.clone(validated.customer.name, allocator)
+	}
+	if validated.customer.email != "" {
+		license.email = strings.clone(validated.customer.email, allocator)
+	}
+
+	return license.ended ? .Not_Found : .Ok
+}
+
+license_deactivate :: proc(license: License) -> License_Result {
+	body := fmt.tprintf(
+		`{{"key":%q,"organization_id":%q,"activation_id":%q}}`,
+		license.key,
+		POLAR_ORG_ID,
+		license.activation,
+	)
+
+	status, _, ok := http_post_json(
+		POLAR_API + "/v1/customer-portal/license-keys/deactivate",
+		body,
+		context.temp_allocator,
+	)
+	if !ok {
+		return .No_Network
+	}
+
+	switch status {
+	case 200, 204, 404:
+		return .Ok
+	}
+
+	return .Failed
+}
+
+license_result_text :: proc(result: License_Result) -> string {
+	switch result {
+	case .Ok:
+		return ""
+	case .No_Network:
+		return "Couldn't reach Polar. Check your connection and try again."
+	case .Not_Found:
+		return "That key isn't valid. Check it in your Polar account and try again."
+	case .Too_Many_Macs:
+		return "This key is already on 3 Macs. Remove one in Manage subscription, then try again."
+	case .Busy:
+		return "Polar is busy. Try again in a minute."
+	case .Failed:
+		return "Polar couldn't activate the key. Try again in a minute."
+	}
+
+	return ""
+}
+
+cli_license :: proc(raw: []string) -> int {
+	if err := cli_open(); err != "" {
+		fmt.eprintln("designobo:", err)
+		return 1
+	}
+	defer db.close()
+
+	license := license_load()
+	arg := len(raw) > 0 ? raw[0] : ""
+
+	switch arg {
+	case "":
+		cli_license_print(license)
+		return 0
+
+	case "check":
+		if license.key == "" {
+			fmt.println("No license on this Mac.")
+			return 0
+		}
+
+		result := license_validate(&license)
+		license_save(license)
+		notify_post()
+		if result == .No_Network || result == .Busy || result == .Failed {
+			fmt.eprintln("designobo:", license_result_text(result))
+			return 1
+		}
+
+		cli_license_print(license)
+		return 0
+
+	case "remove":
+		if license.key == "" {
+			fmt.println("No license on this Mac.")
+			return 0
+		}
+
+		if result := license_deactivate(license); result != .Ok {
+			fmt.eprintln("designobo:", license_result_text(result))
+			return 1
+		}
+
+		license_save({})
+		notify_post()
+		fmt.println("Removed the license from this Mac.")
+		return 0
+	}
+
+	activated, result := license_activate(arg)
+	if result != .Ok {
+		fmt.eprintln("designobo:", license_result_text(result))
+		return 1
+	}
+
+	if license.key != "" && license.activation != activated.activation {
+		license_deactivate(license)
+	}
+
+	license_save(activated)
+	notify_post()
+	cli_license_print(activated)
+	return 0
+}
+
+cli_license_print :: proc(license: License) {
+	switch license_status(license) {
+	case .Personal:
+		days := trial_days_left()
+		if days > 0 {
+			fmt.printfln("Personal use. Work trial: %d days left. Buy a license at %s", days, BUY_URL)
+		} else {
+			fmt.printfln("Personal use. Using it for work? Buy a license at %s", BUY_URL)
+		}
+		return
+	case .Active:
+		fmt.println("Active")
+	case .Offline:
+		fmt.printfln("Not checked for %d days: connect to the internet to check it again", LICENSE_OFFLINE_DAYS)
+	case .Ended:
+		fmt.printfln("Ended: the subscription isn't active. Manage it at %s", MANAGE_URL)
+	}
+
+	who := license.name != "" ? license.name : license.email
+	if who != "" {
+		fmt.println("Licensed to", who)
+	}
+	fmt.println("This Mac:", license.machine)
+	fmt.println("Key:", license_masked(license.key))
+}
+
+license_masked :: proc(key: string) -> string {
+	if len(key) <= 6 {
+		return key
+	}
+
+	return fmt.tprintf("****-%s", key[len(key) - 6:])
+}

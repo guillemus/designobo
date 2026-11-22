@@ -28,6 +28,9 @@ Palette_Action :: enum {
 	Focus,
 	Fit,
 	Onboarding,
+	Settings,
+	License,
+	About,
 }
 
 Palette_Item :: struct {
@@ -114,6 +117,9 @@ palette_load :: proc(allocator := context.allocator) {
 		{"Fit all frames", "⇧1", .Fit, true},
 		{"Focus: hide the panels", "F", .Focus, true},
 		{"Welcome and setup", "", .Onboarding, false},
+		{"Settings", "⌘,", .Settings, false},
+		{"License", "", .License, false},
+		{"About Designobo", "", .About, false},
 	}
 
 	for action in actions {
@@ -347,6 +353,10 @@ palette_go :: proc(item: Palette_Item) {
 			set_focus(!app.focus)
 		case .Onboarding:
 			open_onboarding()
+		case .Settings, .License:
+			open_settings(.License)
+		case .About:
+			open_settings(.About)
 		case .None:
 		}
 

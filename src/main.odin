@@ -113,6 +113,7 @@ main :: proc() {
 
 	control_init()
 	prefs_load()
+	license_start()
 
 	do_command := os.get_env("DESIGNOBO_DO", context.temp_allocator)
 	app.bare = strings.has_prefix(do_command, "bare:")
@@ -333,6 +334,7 @@ tick :: proc() {
 	if ui.selection_keys() {
 		show_copied()
 	}
+	license_tick()
 	global_keys()
 	nav_keys()
 
@@ -355,7 +357,7 @@ tick :: proc() {
 		}
 
 		cam_glide_step()
-		if !ui.menu_open() && dialog_state.kind == .None && !palette_state.open {
+		if !ui.menu_open() && dialog_state.kind == .None && !palette_state.open && !license_ui.settings {
 			prof.zone("canvas input")
 			canvas_input()
 		}
@@ -381,6 +383,7 @@ tick :: proc() {
 
 	take_drops()
 	dialog()
+	settings()
 	palette()
 	draw_toast()
 	draw_copied()
@@ -422,6 +425,17 @@ global_keys :: proc() {
 
 	if ui.focus != 0 || render.state.text_edit.active || dialog_state.kind != .None {
 		return
+	}
+
+	if license_ui.settings {
+		if ui.key(sdl.K_W, {.Cmd}) {
+			close_settings()
+		}
+		return
+	}
+
+	if !app.bare && app.screen != .Welcome && ui.key(sdl.K_COMMA, {.Cmd}) {
+		open_settings()
 	}
 
 	perf_keys()

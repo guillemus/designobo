@@ -206,3 +206,26 @@ paint_text :: proc(x, center_y: f32, content: string, text_style := Text{}) -> f
 	baseline := center_y + style.size * BASELINE_OFFSET
 	return paint_glyphs(font, shaped, 0, int(shaped.count), x, baseline, style.size, style.color)
 }
+
+paint_gradient :: proc(area: Rect, from, to: Color, radius: f32 = 0, angle: f32 = 90) {
+	ratio := pixel_ratio()
+	gradient := render.Gradient {
+		angle = angle,
+		count = 2,
+	}
+	gradient.stops[0] = {0, from}
+	gradient.stops[1] = {1, to}
+
+	w := area.w * ratio
+	h := area.h * ratio
+	instance := render.Instance {
+		rect   = {area.x * ratio, area.y * ratio, w, h},
+		radii  = radius * ratio,
+		clip   = device_clip(),
+		params = {1, 0, 0, 1},
+		uv     = render.gradient_line(angle, w, h),
+		extra  = {render.ramp_row(&render.state.ramps, &gradient), 0},
+		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.Gradient), 0, 0},
+	}
+	render.batch_push(&render.state.batch, instance)
+}

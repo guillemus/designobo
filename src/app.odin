@@ -726,6 +726,7 @@ open_dashboard :: proc() {
 	end_text_edit()
 	app.screen = .Dashboard
 	clear_selection()
+	license_reload()
 
 	app.projects = db.list_projects(sort = dashboard_state.sort, allocator = swap(&dashboard_state.projects_mem))
 	dashboard_reload()

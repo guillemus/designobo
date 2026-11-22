@@ -120,7 +120,7 @@ note PAGE '$ 5/8 | pasted the code\n$ 3/8 | came back to an expired code'.`,
 		`designobo with no command opens the app; designobo app PATH opens the app on PATH.
 Changes land in the database the app has open. For development, $DESIGNOBO_DB, or tmp/dev.db
 next to a checkout's build/, points it elsewhere.`,
-		{"setup", "open", "add-font", "logs"},
+		{"setup", "open", "add-font", "logs", "license"},
 	},
 }
 
@@ -147,6 +147,13 @@ CLI_CMDS := [?]Cli_Cmd {
 		"the app's latest warnings and errors",
 		`Prints the last N lines of the log, 40 by default, then where it is. The log starts over past
 5 MB; the one before is kept as designobo.old.log beside it.`,
+	},
+	{
+		"license",
+		"[KEY | check | remove]",
+		"activate a work license on this Mac",
+		`With a key, activates it on this Mac. With no argument, shows the license. check asks Polar
+again now; remove takes the license off this Mac so another Mac can use it.`,
 	},
 	{"projects", "", "list projects", "Prints each project's id, name, frame count and last edit."},
 	{"new-project", "NAME", "create a project", "Creates a project with one page and prints both ids."},

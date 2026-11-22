@@ -50,6 +50,10 @@ cli_main :: proc() -> int {
 		return cli_logs(rest)
 	}
 
+	if command == "license" {
+		return cli_license(rest)
+	}
+
 	if err := cli_run(command, rest); err != "" {
 		fmt.eprintln("designobo:", err)
 		return 1
