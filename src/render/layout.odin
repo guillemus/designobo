@@ -1279,19 +1279,7 @@ compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
 	box := node.box
 
 	// Area children may paint without touching the stroke.
-	inner := box
-	if node.stroke_width > 0 {
-		inset := node.stroke_widths
-		switch {
-		case node.stroke_sides || node.stroke_align == .Inside:
-		case node.stroke_align == .Center:
-			inset *= 0.5
-		case:
-			inset = 0
-		}
-
-		inner = {box.x + inset[3], box.y + inset[0], box.w - inset[1] - inset[3], box.h - inset[0] - inset[2]}
-	}
+	inner := inset_rect(box, stroke_inset(node))
 
 	box = xform_rect(node.xform, box)
 	inner = xform_rect(node.xform, inner)
@@ -1581,4 +1569,32 @@ paint_index :: #force_inline proc(frame: ^Frame, node_idx: int) -> int {
 	}
 
 	return node_idx
+}
+
+stroke_inset :: proc(node: ^Node) -> [4]f32 {
+	if node.stroke_width <= 0 {
+		return 0
+	}
+
+	switch {
+	case node.stroke_sides || node.stroke_align == .Inside:
+		return node.stroke_widths
+	case node.stroke_align == .Center:
+		return node.stroke_widths * 0.5
+	}
+
+	return 0
+}
+
+inset_rect :: proc(box: Rect, inset: [4]f32) -> Rect {
+	return {box.x + inset[3], box.y + inset[0], box.w - inset[1] - inset[3], box.h - inset[0] - inset[2]}
+}
+
+inset_radii :: proc(radii: [4]f32, inset: [4]f32) -> [4]f32 {
+	return {
+		max(radii[0] - min(inset[0], inset[3]), 0),
+		max(radii[1] - min(inset[0], inset[1]), 0),
+		max(radii[2] - min(inset[2], inset[1]), 0),
+		max(radii[3] - min(inset[2], inset[3]), 0),
+	}
 }

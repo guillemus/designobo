@@ -612,7 +612,8 @@ fn dash_mask(p: vec2f, half_size: vec2f, radii: vec4f, widths: vec4f, w: f32, ou
 	return dash_pattern(p.y + h.y, dv - wv * 0.5, 2.0 * h.y, wv, style, false);
 }
 
-// Rounded-rect gaussian shadow, after Evan Wallace's closed form (erf along x, 4 samples in y).
+// Rounded-rect gaussian shadow, after Evan Wallace's closed form: erf along x, and in y erf
+// over the straight sides and 8 samples over each corner band.
 fn erf2(v: vec2f) -> vec2f {
 	let s = sign(v);
 	let a = abs(v);
@@ -632,18 +633,30 @@ fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2f) -> f32 {
 	return integral.y - integral.x;
 }
 
-fn shadow(p: vec2f, half_size: vec2f, sigma: f32, corner: f32) -> f32 {
-	let low = p.y - half_size.y;
-	let high = p.y + half_size.y;
-	let first = clamp(-3.0 * sigma, low, high);
-	let last = clamp(3.0 * sigma, low, high);
-	let dy = (last - first) / 4.0;
-	var y = first + dy * 0.5;
+fn shadow_band(p: vec2f, half_size: vec2f, sigma: f32, corner: f32, a: f32, b: f32) -> f32 {
+	if (b <= a) {
+		return 0.0;
+	}
+	let dy = (b - a) / 8.0;
+	var y = a + dy * 0.5;
 	var value = 0.0;
-	for (var i = 0; i < 4; i++) {
+	for (var i = 0; i < 8; i++) {
 		value += shadow_x(p.x, p.y - y, sigma, corner, half_size) * gaussian(y, sigma) * dy;
 		y += dy;
 	}
+	return value;
+}
+
+fn shadow(p: vec2f, half_size: vec2f, sigma: f32, corner: f32) -> f32 {
+	let first = clamp(-3.0 * sigma, p.y - half_size.y, p.y + half_size.y);
+	let last = clamp(3.0 * sigma, p.y - half_size.y, p.y + half_size.y);
+	let straight = half_size.y - corner;
+	let lo = clamp(p.y - straight, first, last);
+	let hi = clamp(p.y + straight, first, last);
+	let cdf = erf2(vec2f(lo, hi) * (0.70710678 / sigma));
+	var value = shadow_x(p.x, 0.0, sigma, corner, half_size) * 0.5 * (cdf.y - cdf.x);
+	value += shadow_band(p, half_size, sigma, corner, first, lo);
+	value += shadow_band(p, half_size, sigma, corner, hi, last);
 	return value;
 }
 

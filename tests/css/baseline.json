@@ -217,11 +217,20 @@
 	"paint/box-shadow": {
 		"pixels": 962
 	},
+	"paint/box-shadow-dialog": {
+		"pixels": 0
+	},
 	"paint/box-shadow-inset": {
+		"pixels": 0
+	},
+	"paint/box-shadow-large": {
 		"pixels": 0
 	},
 	"paint/box-shadow-multiple": {
 		"pixels": 327
+	},
+	"paint/clip-border-radius": {
+		"pixels": 0
 	},
 	"paint/image-pixels": {
 		"pixels": 0

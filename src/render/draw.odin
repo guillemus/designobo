@@ -333,8 +333,9 @@ draw_frame :: proc(
 			}
 
 			if node.clip {
-				clip_radii := node.radius * node_transform.scale
-				clip_to(&child_clip, clip_frame, box, clip_radii, rotation)
+				inset := stroke_inset(node) * node_transform.scale
+				clip_radii := inset_radii(node.radius * node_transform.scale, inset)
+				clip_to(&child_clip, clip_frame, inset_rect(box, inset), clip_radii, rotation)
 				cull = rect_intersect(view, clip_device_rect(child_clip))
 			}
 
