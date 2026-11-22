@@ -5,6 +5,7 @@ import "core:mem"
 Card_Geometry :: struct {
 	box, bounds: Rect,
 	fill:        Color,
+	tint:        Color,
 	solid:       bool,
 	kids:        bool,
 }
@@ -84,6 +85,9 @@ card_of_frame :: proc(frame_idx: int) -> (Card_Geometry, u64, bool) {
 		solid  = is_solid,
 		kids   = has_kids,
 	}
+	if tint_known(frame) {
+		geometry.tint = frame.tint
+	}
 	return geometry, frame.version, card_geometry_ok(geometry)
 }
 
@@ -114,5 +118,15 @@ put_card_geometry :: proc(geometry: Card_Geometry, root: Frame_Root) -> bool {
 		stub_node.fill_kind = .Solid
 	}
 
-	return put_stub(stub_node, geometry.kids, root)
+	if !put_stub(stub_node, geometry.kids, root) {
+		return false
+	}
+
+	if geometry.tint.a > 0 {
+		frame := &state.frames[frame_slot(root.id)]
+		frame.tint = geometry.tint
+		frame.tint_version = frame.version
+	}
+
+	return true
 }

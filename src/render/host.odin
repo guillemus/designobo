@@ -716,7 +716,7 @@ gpu_delete_texture :: proc(texture: u32) {
 	resources_changed()
 }
 
-@(private = "file")
+@(private)
 texture_of :: proc(handle: u32) -> ^sdl.GPUTexture {
 	handle_in_range := handle != 0 && int(handle) < len(host.textures)
 	if !handle_in_range || host.textures[handle].texture == nil {

@@ -323,10 +323,12 @@ pick :: proc(screen_x, screen_y: f64, from: string, flags: Pick_Flags) -> (zone:
 			}
 
 			child_idx := toward(&frame, from_node, leaf)
+			frame_set_lazy(frame_idx, false)
 			return .Node, -1, str_get(&frame, frame.nodes[child_idx].id)
 		}
 
 		if .Deep in flags {
+			frame_set_lazy(frame_idx, false)
 			return .Node, -1, str_get(&frame, frame.nodes[leaf].id)
 		}
 

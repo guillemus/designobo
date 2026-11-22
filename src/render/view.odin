@@ -1,5 +1,6 @@
 package renderer
 
+import "../prof"
 import "base:runtime"
 import "core:mem"
 
@@ -17,7 +18,10 @@ VIEW_SIZES :: [?]int {
 }
 
 VIEW_VERSION :: i64(
-	3 << 48 ~
+	4 << 48 ~
+	size_of(Glyph) << 52 ~
+	size_of(Text_Line) << 56 ~
+	size_of(Decoration_Rect) << 44 ~
 	VIEW_SIZES[6] << 40 ~
 	VIEW_SIZES[7] << 32 |
 	VIEW_SIZES[0] << 36 |
@@ -35,6 +39,9 @@ View_Header :: struct {
 	transforms, spans, tracks:          u32,
 	texts, grids:                       u32,
 	styles, features, images, svgs:     u32,
+	laid_out:                           u32,
+	glyphs, lines, decorations, grid:   u32,
+	paint, paint_pos, faces:            u32,
 }
 
 VIEW_HEAD :: size_of(View_Header) + size_of(Node)
@@ -68,26 +75,6 @@ view_has_root :: proc(bytes: []u8) -> bool {
 	return root_node.bounds.w > 0 && root_node.bounds.h > 0
 }
 
-view_set_root :: proc(bytes: []u8, frame_idx: int) {
-	if len(bytes) < VIEW_HEAD || frame_idx < 0 || frame_idx >= len(state.frames) {
-		return
-	}
-
-	header: View_Header
-	mem.copy(&header, raw_data(bytes), size_of(header))
-	if header.magic != VIEW_MAGIC || header.nodes == 0 {
-		return
-	}
-
-	root_node: Node
-	mem.copy(&root_node, &bytes[size_of(header)], size_of(root_node))
-
-	live_root := &state.frames[frame_idx].nodes[0]
-	root_node.box = live_root.box
-	root_node.bounds = live_root.bounds
-	mem.copy(&bytes[size_of(header)], &root_node, size_of(root_node))
-}
-
 @(private = "file")
 put_raw :: proc(out: ^[dynamic]u8, data: []$T) {
 	append(out, ..mem.slice_to_bytes(data))
@@ -117,10 +104,37 @@ local :: proc(ids: ^[dynamic]i32, id: i32) -> i32 {
 	return i32(len(ids) - 1)
 }
 
-frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> []u8 {
+// frame_encode saves the frame with its layout when the layout is settled: every font it asks for
+// arrived and no text waits for one. laid_out says which.
+frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> (bytes: []u8, laid_out: bool) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	frame := &state.frames[frame_idx]
 	temp_allocator := context.temp_allocator
+	face_places := make([dynamic]Face_Place, temp_allocator)
+	glyphs: []Glyph
+	laid_out = frame_layout_state(frame) == .Settled
+	if laid_out {
+		glyphs = make([]Glyph, len(frame.glyphs), temp_allocator)
+		copy(glyphs, frame.glyphs[:])
+		faces := make([dynamic]i32, temp_allocator)
+		for &glyph in glyphs {
+			glyph.font = u16(local(&faces, i32(glyph.font)))
+		}
+
+		for face_id in faces {
+			place, found := face_place(int(face_id))
+			if !found {
+				laid_out = false
+				break
+			}
+			append(&face_places, place)
+		}
+	}
+
+	if !laid_out {
+		glyphs = nil
+		clear(&face_places)
+	}
 
 	nodes := make([]Node, len(frame.nodes), temp_allocator)
 	copy(nodes, frame.nodes[:])
@@ -171,6 +185,17 @@ frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> []u8 {
 		svgs       = u32(len(svgs)),
 	}
 
+	if laid_out {
+		header.laid_out = 1
+		header.glyphs = u32(len(glyphs))
+		header.lines = u32(len(frame.lines))
+		header.decorations = u32(len(frame.decorations))
+		header.grid = u32(len(frame.grid))
+		header.paint = u32(len(frame.paint))
+		header.paint_pos = u32(len(frame.paint_pos))
+		header.faces = u32(len(face_places))
+	}
+
 	initial_capacity := size_of(header) + len(nodes) * size_of(Node) + len(frame.strings) + 4096
 	out := make([dynamic]u8, 0, initial_capacity, allocator)
 	append(&out, ..mem.ptr_to_bytes(&header))
@@ -183,6 +208,14 @@ frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> []u8 {
 	put_raw(&out, frame.tracks[:])
 	put_raw(&out, texts)
 	put_raw(&out, frame.grids[:])
+	if laid_out {
+		put_raw(&out, glyphs)
+		put_raw(&out, frame.lines[:])
+		put_raw(&out, frame.decorations[:])
+		put_raw(&out, frame.grid[:])
+		put_raw(&out, frame.paint[:])
+		put_raw(&out, frame.paint_pos[:])
+	}
 
 	for id in fonts {
 		style := &state.styles[id]
@@ -205,7 +238,87 @@ frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> []u8 {
 		put_str(&out, state.svgs[id].key)
 	}
 
-	return out[:]
+	for place in face_places {
+		style := &state.styles[place.style]
+		weight := style.weight
+		italic := u8(style.italic)
+		position := place.position
+		append(&out, ..mem.ptr_to_bytes(&weight))
+		append(&out, italic)
+		put_str(&out, style.family)
+		append(&out, ..mem.ptr_to_bytes(&position))
+	}
+
+	return out[:], laid_out
+}
+
+@(private = "file")
+Face_Place :: struct {
+	style:    int,
+	position: u32,
+}
+
+// Where a face sits among the faces of a style that has it, which a later session can find again.
+@(private = "file")
+face_place :: proc(face_id: int) -> (Face_Place, bool) {
+	if face_id < 0 || face_id >= len(state.fonts) || state.fonts[face_id].state != .Ready {
+		return {}, false
+	}
+
+	for &style, style_id in state.styles {
+		if style.state != .Ready {
+			continue
+		}
+
+		for style_face, position in style.faces {
+			if int(style_face) == face_id {
+				return {style_id, u32(position)}, true
+			}
+		}
+	}
+
+	return {}, false
+}
+
+Layout_State :: enum u8 {
+	Settled,
+	Waiting, // text waits for a font
+	Unsure, // a font the frame asks for failed: its fallback may only stand in for it this session
+}
+
+layout_state :: proc(slot: int) -> Layout_State {
+	if slot < 0 || slot >= len(state.frames) {
+		return .Unsure
+	}
+
+	return frame_layout_state(&state.frames[slot])
+}
+
+@(private = "file")
+frame_layout_state :: proc(frame: ^Frame) -> Layout_State {
+	if frame.stub {
+		return .Unsure
+	}
+
+	style_states: bit_set[Font_State]
+	for text in frame.texts {
+		style_states += {state.styles[text.font].state}
+	}
+
+	for span in frame.spans {
+		style_states += {state.styles[span.font].state}
+	}
+
+	if .Failed in style_states {
+		return .Unsure
+	}
+
+	waiting := frame.dirty || frame.text_pending || frame.gen == 0
+	if waiting || style_states - {.Ready} != {} {
+		return .Waiting
+	}
+
+	return .Settled
 }
 
 @(private = "file")
@@ -276,15 +389,24 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	context.allocator = runtime.default_allocator()
 
 	frame := frame_make()
-	take_into(&reader, &frame.nodes, header.nodes)
-	take_into(&reader, &frame.strings, header.strings)
-	take_into(&reader, &frame.gradients, header.gradients)
-	take_into(&reader, &frame.shadows, header.shadows)
-	take_into(&reader, &frame.transforms, header.transforms)
-	take_into(&reader, &frame.spans, header.spans)
-	take_into(&reader, &frame.tracks, header.tracks)
-	take_into(&reader, &frame.texts, header.texts)
-	take_into(&reader, &frame.grids, header.grids)
+	{
+		prof.zone("view copy")
+		take_into(&reader, &frame.nodes, header.nodes)
+		take_into(&reader, &frame.strings, header.strings)
+		take_into(&reader, &frame.gradients, header.gradients)
+		take_into(&reader, &frame.shadows, header.shadows)
+		take_into(&reader, &frame.transforms, header.transforms)
+		take_into(&reader, &frame.spans, header.spans)
+		take_into(&reader, &frame.tracks, header.tracks)
+		take_into(&reader, &frame.texts, header.texts)
+		take_into(&reader, &frame.grids, header.grids)
+		take_into(&reader, &frame.glyphs, header.glyphs)
+		take_into(&reader, &frame.lines, header.lines)
+		take_into(&reader, &frame.decorations, header.decorations)
+		take_into(&reader, &frame.grid, header.grid)
+		take_into(&reader, &frame.paint, header.paint)
+		take_into(&reader, &frame.paint_pos, header.paint_pos)
+	}
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	temp_allocator := context.temp_allocator
@@ -292,6 +414,7 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	features := make([]u16, header.features, temp_allocator)
 	images := make([]i32, header.images, temp_allocator)
 	svgs := make([]i32, header.svgs, temp_allocator)
+	faces := make([]u16, header.faces, temp_allocator)
 
 	for &font_id in fonts {
 		weight: i32
@@ -338,6 +461,31 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		svg_id = i32(svg_intern(markup, color))
 	}
 
+	faces_found := true
+	for &face_id in faces {
+		weight: i32
+		if weight_bytes := take(&reader, 4); !reader.bad {
+			mem.copy(&weight, raw_data(weight_bytes), 4)
+		}
+
+		italic := take(&reader, 1)
+		family := take_str(&reader)
+		position := take_u32(&reader)
+		if reader.bad {
+			break
+		}
+
+		style_id := font_intern_lazy(family, weight, italic[0] != 0)
+		style := &state.styles[style_id]
+		if style.state != .Ready || int(position) >= len(style.faces) {
+			faces_found = false
+			continue
+		}
+
+		face_id = style.faces[position]
+		faces_found &&= state.fonts[face_id].state == .Ready
+	}
+
 	ok := !reader.bad && reader.at == len(bytes)
 	if ok {
 		for &node in frame.nodes {
@@ -376,6 +524,41 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 			span.font = fonts[span.font]
 			span.features = features[span.features]
 		}
+
+		for &glyph in frame.glyphs {
+			if !faces_found {
+				break
+			}
+
+			ok &&= int(glyph.font) < len(faces)
+			if !ok {
+				break
+			}
+
+			glyph.font = faces[glyph.font]
+		}
+	}
+
+	if ok && header.laid_out != 0 && faces_found && layout_in_range(&frame) {
+		frame.dirty = false
+		frame.gen = 1
+		state.scene_gen += 1
+	} else {
+		clear(&frame.glyphs)
+		clear(&frame.lines)
+		clear(&frame.decorations)
+		clear(&frame.grid)
+		clear(&frame.paint)
+		clear(&frame.paint_pos)
+		for &text in frame.texts {
+			text.glyph_first, text.glyph_count = 0, 0
+			text.line_first, text.line_count = 0, 0
+			text.decoration_first, text.decoration_count = 0, 0
+		}
+
+		for &grid in frame.grids {
+			grid.grid_first, grid.grid_columns, grid.grid_rows = 0, 0, 0
+		}
 	}
 
 	if !ok {
@@ -390,9 +573,45 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	frame.x = root.x
 	frame.y = root.y
 	frame.version = root.version
+	frame.lazy = root.lazy
 
-	install_frame(frame)
+	{
+		prof.zone("view install frame")
+		install_frame(frame)
+	}
 	state.stats.parse_ms = f32(host_now() - start_time)
+
+	return true
+}
+
+@(private = "file")
+layout_in_range :: proc(frame: ^Frame) -> bool {
+	for text in frame.texts {
+		glyphs_fit := int(text.glyph_first) + int(text.glyph_count) <= len(frame.glyphs)
+		lines_fit := int(text.line_first) + int(text.line_count) <= len(frame.lines)
+		decorations_fit := int(text.decoration_first) + int(text.decoration_count) <= len(frame.decorations)
+		if !glyphs_fit || !lines_fit || !decorations_fit {
+			return false
+		}
+	}
+
+	for grid in frame.grids {
+		if int(grid.grid_first) + int(grid.grid_columns) + int(grid.grid_rows) > len(frame.grid) {
+			return false
+		}
+	}
+
+	for node_idx in frame.paint {
+		if int(node_idx) >= len(frame.nodes) {
+			return false
+		}
+	}
+
+	for &line in frame.lines {
+		if int(line.glyph_first) + int(line.glyph_count) > len(frame.glyphs) {
+			return false
+		}
+	}
 
 	return true
 }

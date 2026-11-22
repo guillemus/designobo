@@ -472,10 +472,15 @@ detail_ok :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> bool {
 @(private = "file")
 push_placeholder :: proc(frame: ^Frame, rect: Rect) {
 	probe.kind = .Flat
+	color := frame.nodes[0].fill
+	if tint_known(frame) {
+		color = frame.tint
+	}
+
 	placeholder := Instance {
 		rect   = {rect.x, rect.y, rect.w, rect.h},
 		clip   = NO_CLIP,
-		color0 = frame.nodes[0].fill,
+		color0 = color,
 		params = {1, 0, 0, 1},
 		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 	}
@@ -781,15 +786,6 @@ frame_has_kids :: proc(slot: int) -> bool {
 	return len(frame.nodes) > 1
 }
 
-frame_set_lazy :: proc(slot: int, lazy: bool) {
-	if slot < 0 || slot >= len(state.frames) {
-		return
-	}
-
-	state.frames[slot].lazy = lazy
-	state.frames[slot].strip = false
-}
-
 @(private = "file")
 stub_make :: proc(root_node: Node, kids: bool, id, name: string, x, y: f64, version: u64) -> Frame {
 	allocator := runtime.heap_allocator()
@@ -872,6 +868,7 @@ previews_strip :: proc() {
 		}
 
 		sched_unit_begin(.Strip)
+		prof.zone("strip frame")
 		has_kids := len(frame.nodes) > 1
 		root_id := frame_id(frame)
 		name := str_get(frame, frame.name)
@@ -1010,6 +1007,9 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 
 	screen.pics[tier] = pic
 	screen.fail[tier] = {}
+	if tier == .Base {
+		tint_ask(frame, pic)
+	}
 }
 
 @(private = "file")

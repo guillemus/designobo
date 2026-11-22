@@ -63,8 +63,10 @@ App :: struct {
 	pending_views:       [dynamic]db.View,
 	pending_view_frames: [dynamic]View_Of,
 	views_arena:         ^virtual.Arena,
-	views_bytes:         int,
 	pending_cards:       [dynamic]db.Card_Row,
+	// Views written before their layout settled, saved again with it once it does.
+	unsettled_views:     [dynamic]Unsettled_View,
+	unsettled_loads:     u64,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:                bool,
 }
@@ -74,6 +76,11 @@ app: App
 View_Of :: struct {
 	key: string,
 	uid: u64,
+}
+
+Unsettled_View :: struct {
+	view: db.View,
+	of:   View_Of,
 }
 
 // A frame as it was before and after a change, absent when it did not exist: its row and
@@ -311,10 +318,8 @@ frame_drawn :: proc(designs: ^Designs, frame: ^Design, key: string, slot: int, d
 		fonts   = fonts.hash,
 		names   = names_version,
 		deps    = slice.clone(deps, views_allocator),
-		bytes   = render.frame_encode(slot, views_allocator),
 	}
 	append(&app.pending_views, view)
-	app.views_bytes += len(view.bytes)
 
 	view_of := View_Of {
 		key = strings.clone(key, views_allocator),
@@ -522,61 +527,87 @@ key_frame :: proc(key: string) -> i64 {
 	return id
 }
 
-// views_flush writes the views drawn since the last flush, with the box each root was laid out at.
-views_flush :: proc() {
-	nothing_pending := len(app.pending_views) == 0 && len(app.pending_cards) == 0
+// views_flush writes the views drawn since the last flush, laid out. A view whose layout has not
+// settled (a font is still on its way) is written without it, and again with it once it settles.
+views_flush :: proc(final := false) {
+	fonts_moved := app.unsettled_loads != render.state.loads || final
+	revisit := len(app.unsettled_views) > 0 && fonts_moved
+	has_views := len(app.pending_views) > 0 || revisit
+	nothing_pending := !has_views && len(app.pending_cards) == 0
 	if nothing_pending || app.change_depth > 0 {
 		return
 	}
 
-	if len(app.pending_views) > 0 {
+	if has_views {
 		render.layout_dirty_frames()
 	}
 
-	views_allocator := virtual.arena_allocator(app.views_arena)
+	views_allocator := views_mem()
+	views := make([dynamic]db.View, 0, len(app.pending_views), views_allocator)
+	views_bytes := 0
+	app.unsettled_loads = render.state.loads
+
+	for i := len(app.unsettled_views) - 1; revisit && i >= 0; i -= 1 {
+		unsettled := &app.unsettled_views[i]
+		slot := view_slot(unsettled.of)
+		layout := render.layout_state(slot)
+		keep := slot >= 0 && layout != .Unsure && !final
+		if keep && layout == .Settled {
+			view := unsettled.view
+			view.deps = slice.clone(view.deps, views_allocator)
+			if laid_out := view_encode(&view, slot, views_allocator); laid_out {
+				append(&views, view)
+				views_bytes += len(view.bytes)
+				keep = false
+			}
+		}
+
+		if !keep {
+			unsettled_free(unsettled^)
+			unordered_remove(&app.unsettled_views, i)
+		}
+	}
+
 	for &view, i in app.pending_views {
 		view_of := app.pending_view_frames[i]
-		slot := render.frame_slot(view_of.key)
+		slot := view_slot(view_of)
 		if slot < 0 {
 			continue
 		}
 
-		drawn_frame := &render.state.frames[slot]
-		if drawn_frame.uid != view_of.uid || drawn_frame.dirty {
-			continue
-		}
+		laid_out := view_encode(&view, slot, views_allocator)
+		append(&views, view)
+		views_bytes += len(view.bytes)
 
-		render.view_set_root(view.bytes, slot)
-		geometry, version, ok := render.card_of_frame(slot)
-		if !ok || version != view_version(view.deps, view.fonts, view.names) {
-			continue
-		}
-
-		view.card = render.card_bytes(geometry, views_allocator)
-		frame := find_design(app.designs, view.frame)
-		if frame != nil && frame.card_src.ok {
-			frame.card = {
-				geometry = geometry,
-				has_view = true,
-				fonts    = view.fonts,
-				names    = view.names,
-				deps     = frame.card_src.deps,
-				ok       = true,
+		if !laid_out && render.layout_state(slot) == .Waiting && !final {
+			heap := runtime.heap_allocator()
+			unsettled := Unsettled_View {
+				view = view,
+				of = {key = strings.clone(view_of.key, heap), uid = view_of.uid},
 			}
+			unsettled.view.deps = slice.clone(view.deps, heap)
+			unsettled.view.bytes = nil
+			unsettled.view.card = nil
+			append(&app.unsettled_views, unsettled)
 		}
+	}
+
+	if len(views) == 0 && len(app.pending_cards) == 0 {
+		clear(&app.pending_views)
+		clear(&app.pending_view_frames)
+		return
 	}
 
 	batch := View_Batch {
 		arena = app.views_arena,
-		views = app.pending_views[:],
+		views = views[:],
 		cards = app.pending_cards[:],
-		bytes = app.views_bytes,
+		bytes = views_bytes,
 	}
 	app.pending_views = nil
 	app.pending_view_frames = nil
 	app.pending_cards = nil
 	app.views_arena = nil
-	app.views_bytes = 0
 
 	if loader_ready() {
 		views_send(batch)
@@ -584,6 +615,54 @@ views_flush :: proc() {
 		db.put_views(batch.views, batch.cards)
 		batch_free(batch)
 	}
+}
+
+@(private = "file")
+view_slot :: proc(view_of: View_Of) -> int {
+	slot := render.frame_slot(view_of.key)
+	if slot < 0 {
+		return -1
+	}
+
+	drawn_frame := &render.state.frames[slot]
+	if drawn_frame.uid != view_of.uid || drawn_frame.dirty || drawn_frame.stub {
+		return -1
+	}
+
+	return slot
+}
+
+// view_encode fills in the view's bytes and card from the frame in slot, laid out.
+@(private = "file")
+view_encode :: proc(view: ^db.View, slot: int, allocator: runtime.Allocator) -> (laid_out: bool) {
+	view.bytes, laid_out = render.frame_encode(slot, allocator)
+
+	geometry, version, ok := render.card_of_frame(slot)
+	if !ok || version != view_version(view.deps, view.fonts, view.names) {
+		return laid_out
+	}
+
+	view.card = render.card_bytes(geometry, allocator)
+	frame := find_design(app.designs, view.frame)
+	if frame != nil && frame.card_src.ok {
+		frame.card = {
+			geometry = geometry,
+			has_view = true,
+			fonts    = view.fonts,
+			names    = view.names,
+			deps     = frame.card_src.deps,
+			ok       = true,
+		}
+	}
+
+	return laid_out
+}
+
+@(private = "file")
+unsettled_free :: proc(unsettled: Unsettled_View) {
+	heap := runtime.heap_allocator()
+	delete(unsettled.view.deps, heap)
+	delete(unsettled.of.key, heap)
 }
 
 // redraw draws again the page's frames of files and those placing them, however deep.

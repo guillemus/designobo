@@ -478,3 +478,40 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 
 	return result
 }
+
+tints_apply :: proc() {
+	tints := render.take_tints(tick_alloc())
+	if len(tints) == 0 || app.designs == nil || app.bare {
+		return
+	}
+
+	designs := app.designs
+	hold_names(designs, true)
+	defer hold_names(designs, false)
+
+	for tint in tints {
+		frame := find_design(designs, key_frame(tint.key))
+		if frame == nil || !frame.card.ok || !frame.card.has_view {
+			continue
+		}
+
+		version, ok := card_version(designs, frame)
+		if !ok || version != tint.version || frame.card.geometry.tint == tint.color {
+			continue
+		}
+
+		frame.card.geometry.tint = tint.color
+
+		views_alloc := views_mem()
+		row := db.Card_Row {
+			frame   = frame.id,
+			version = render.VIEW_VERSION,
+			fonts   = frame.card.fonts,
+			names   = frame.card.names,
+			deps    = slice.clone(frame.card.deps, views_alloc),
+			rev     = frame.card.rev,
+			card    = render.card_bytes(frame.card.geometry, views_alloc),
+		}
+		append(&app.pending_cards, row)
+	}
+}

@@ -1,6 +1,7 @@
 package renderer
 
 import design "../design"
+import "../prof"
 import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"
@@ -434,6 +435,8 @@ Frame :: struct {
 	edits:        u32,
 	version:      u64,
 	pic:          i32,
+	tint:         Color,
+	tint_version: u64,
 	stub:         bool,
 	stub_kids:    bool,
 	lazy:         bool,
@@ -560,6 +563,7 @@ Frame_Root :: struct {
 	id, name: string,
 	x, y:     f64,
 	version:  u64,
+	lazy:     bool,
 }
 
 // put_frame draws doc, already expanded, as the frame with root's id, replacing the one there.
@@ -577,6 +581,7 @@ put_frame :: proc(doc: design.Document, root: Frame_Root) -> int {
 	frame.x = root.x
 	frame.y = root.y
 	frame.version = root.version
+	frame.lazy = root.lazy
 
 	slot := install_frame(frame)
 	state.stats.parse_ms = f32(host_now() - started_at)
@@ -614,6 +619,7 @@ install_frame :: proc(new_frame: Frame) -> int {
 	}
 
 	if slot >= 0 {
+		tint_carry(&frame, &state.frames[slot])
 		node_drag_forget(slot)
 		unindex_frame(slot)
 		frame_destroy(&state.frames[slot])
@@ -634,6 +640,8 @@ install_frame :: proc(new_frame: Frame) -> int {
 }
 
 swap_frame :: proc(slot: int, frame: Frame) {
+	frame := frame
+	tint_carry(&frame, &state.frames[slot])
 	node_drag_forget(slot)
 	unindex_frame(slot)
 	frame_destroy(&state.frames[slot])
@@ -659,6 +667,7 @@ clear_frames :: proc() {
 	}
 
 	bury_all(doomed[:])
+	tints_forget()
 	clear(&state.frames)
 	sweep_restart()
 	ramps_reset(&state.ramps)
@@ -768,7 +777,7 @@ remove_frames :: proc(ids: string) -> int {
 // Points the index entries of the frame that moved from slot `from` to slot `to`.
 reindex_frame :: proc(to, from: int) {
 	frame := &state.frames[to]
-	for &node in frame.nodes {
+	for &node in frame.nodes[:ids_indexed(frame)] {
 		node_id := str_get(frame, node.id)
 		ref, ok := node_ref_ptr(node_id)
 		if ok && ref.frame == u32(from) {
@@ -901,29 +910,19 @@ rebuild_node_ids :: proc() {
 
 // Adds a frame's ids to the index and its counts to the stats. An id another frame
 // already holds keeps pointing there, unless it is this frame's root id. Per frame, so
-// loading n frames one by one stays linear in their nodes.
+// loading n frames one by one stays linear in their nodes. A lazy frame only adds its root.
 index_frame :: proc(slot: int) {
+	prof.zone("index frame")
 	frame := &state.frames[slot]
 	text_count := 0
 
-	for &node, node_idx in frame.nodes {
+	for &node in frame.nodes {
 		if node.kind == .Text {
 			text_count += 1
 		}
-
-		id := str_get(frame, node.id)
-		if id == "" {
-			continue
-		}
-
-		key, ref, inserted := ids_entry(&state.node_ids, id)
-		if inserted {
-			key^ = strings.clone(id, runtime.heap_allocator())
-			ref^ = {u32(slot), u32(node_idx)}
-		} else if node_idx == 0 {
-			ref^ = {u32(slot), 0}
-		}
 	}
+
+	ids_add(slot, 0, ids_indexed(frame))
 
 	state.stats.frames = u32(len(state.frames))
 	state.stats.nodes += u32(len(frame.nodes))
@@ -933,6 +932,7 @@ index_frame :: proc(slot: int) {
 
 // Takes a frame's ids out of the index and its counts out of the stats.
 unindex_frame :: proc(slot: int) {
+	prof.zone("unindex frame")
 	frame := &state.frames[slot]
 	text_count := 0
 
@@ -940,14 +940,9 @@ unindex_frame :: proc(slot: int) {
 		if node.kind == .Text {
 			text_count += 1
 		}
-
-		id := str_get(frame, node.id)
-		ref, ok := node_ref(id)
-		if ok && ref.frame == u32(slot) {
-			key := ids_delete(&state.node_ids, id)
-			delete(key, runtime.heap_allocator())
-		}
 	}
+
+	ids_drop(slot, 0, ids_indexed(frame))
 
 	state.stats.nodes -= min(state.stats.nodes, u32(len(frame.nodes)))
 	state.stats.text_nodes -= min(state.stats.text_nodes, u32(text_count))
@@ -999,6 +994,7 @@ layout_one :: proc(slot: int) {
 		return
 	}
 
+	prof.zone("layout one")
 	layout_frame(frame)
 	link_parents(frame)
 	if frame.gen > 0 {
@@ -1015,4 +1011,66 @@ mark_all_dirty :: proc() {
 	}
 
 	scene_changed()
+}
+
+ids_indexed :: proc(frame: ^Frame) -> int {
+	if frame.lazy {
+		return min(len(frame.nodes), 1)
+	}
+
+	return len(frame.nodes)
+}
+
+@(private = "file")
+ids_add :: proc(slot, first, end: int) {
+	frame := &state.frames[slot]
+	for node_idx in first ..< end {
+		id := str_get(frame, frame.nodes[node_idx].id)
+		if id == "" {
+			continue
+		}
+
+		key, ref, inserted := ids_entry(&state.node_ids, id)
+		if inserted {
+			key^ = strings.clone(id, runtime.heap_allocator())
+			ref^ = {u32(slot), u32(node_idx)}
+		} else if node_idx == 0 {
+			ref^ = {u32(slot), 0}
+		}
+	}
+}
+
+@(private = "file")
+ids_drop :: proc(slot, first, end: int) {
+	frame := &state.frames[slot]
+	for node_idx in first ..< end {
+		id := str_get(frame, frame.nodes[node_idx].id)
+		ref, ok := node_ref(id)
+		if ok && ref.frame == u32(slot) {
+			key := ids_delete(&state.node_ids, id)
+			delete(key, runtime.heap_allocator())
+		}
+	}
+}
+
+// A lazy frame is drawn only for its picture and goes back to a stub: the index holds its root
+// alone, like a stub's, until it stops being lazy.
+frame_set_lazy :: proc(slot: int, lazy: bool) {
+	if slot < 0 || slot >= len(state.frames) {
+		return
+	}
+
+	frame := &state.frames[slot]
+	frame.strip = false
+	if frame.lazy == lazy {
+		return
+	}
+
+	if lazy {
+		ids_drop(slot, 1, len(frame.nodes))
+		frame.lazy = true
+	} else {
+		frame.lazy = false
+		ids_add(slot, 1, len(frame.nodes))
+	}
 }

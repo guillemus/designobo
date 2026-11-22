@@ -353,6 +353,7 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 
 	root := frame_root(frame, key)
 	root.version = view_version(parsed.deps[:], parsed.fonts, names_version)
+	root.lazy = true
 	drawn_slot := render.put_frame(parsed.doc, root)
 	frame_drawn(designs, frame, key, drawn_slot, parsed.deps[:], parsed.named)
 	render.frame_set_lazy(drawn_slot, true)
@@ -375,8 +376,10 @@ install_view :: proc(designs: ^Designs, frame: ^Design, key: string, parsed: ^Pa
 		return false
 	}
 
+	prof.zone("install view")
 	root := frame_root(frame, key)
 	root.version = view_version(parsed.view_deps, parsed.fonts, parsed.view_names)
+	root.lazy = true
 	if !render.frame_decode(parsed.view, root) {
 		return false
 	}

@@ -774,13 +774,14 @@ draw_text :: proc(
 			return
 		}
 
-		bar_color := with_alpha(node.fill, 0.45)
+		exact_h := text_info.font_size * 0.55 * scale
+		bar_h := max(exact_h, 0.5)
+		bar_color := with_alpha(node.fill, 0.45 * exact_h / bar_h)
 		for line in lines {
 			if line.w <= 0 {
 				continue
 			}
 
-			bar_h := max(text_info.font_size * 0.55 * scale, 0.5)
 			bar := Instance {
 				rect       = {box.x + line.x * scale, box.y + line.baseline * scale - bar_h, line.w * scale, bar_h},
 				clip       = clip_frame.clip,

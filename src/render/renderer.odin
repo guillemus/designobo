@@ -565,6 +565,7 @@ render_end :: proc() -> bool {
 		images_enforce_budget()
 	}
 	gpu_end_frame()
+	tints_download()
 
 	state.dirty = false
 	state.stats.frame_index = u32(state.frame_index)

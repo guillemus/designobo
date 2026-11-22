@@ -255,6 +255,7 @@ main :: proc() {
 		}
 		{
 			prof.zone("views flush")
+			tints_apply()
 			views_flush()
 		}
 		load_end := render.real_ms()
@@ -292,7 +293,7 @@ main :: proc() {
 	record_stop()
 	save_camera_now()
 	end_text_edit()
-	views_flush()
+	views_flush(final = true)
 	loader_stop()
 	db.close()
 
