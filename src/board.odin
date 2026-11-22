@@ -509,6 +509,7 @@ route_arrows :: proc() -> map[i64]Route {
 
 ARROW_LABEL_LINE_PX :: 10.0
 ARROW_LABEL_CLEAR_PX :: 6.0
+ARROW_LABEL_TIE :: 0.5
 
 label_blockers :: proc() -> [][4]f64 {
 	blockers := make([dynamic][4]f64, tick_alloc())
@@ -600,7 +601,7 @@ label_spot :: proc(text: string, points: [][2]f64, placed: [][4]f64, beside := 0
 			if beside != 0 {
 				score = -abs((span[0] + span[1]) / 2 - segment_end[axis])
 			}
-			if !found || score > best_score {
+			if !found || score > best_score + ARROW_LABEL_TIE {
 				found = true
 				best_score = score
 				best_at = segment_start
