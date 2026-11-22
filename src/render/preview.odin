@@ -473,7 +473,7 @@ detail_ok :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> bool {
 @(private = "file")
 push_placeholder :: proc(frame: ^Frame, rect: Rect) {
 	probe.kind = .Flat
-	color := frame.nodes[0].fill
+	color := shown_fill(frame)
 	if tint_known(frame) {
 		color = frame.tint
 	}
@@ -890,7 +890,9 @@ previews_strip :: proc() {
 		has_kids := len(frame.nodes) > 1
 		root_id := frame_id(frame)
 		name := str_get(frame, frame.name)
-		stub := stub_make(frame.nodes[0], has_kids, root_id, name, frame.x, frame.y, frame.version)
+		stub_root := frame.nodes[0]
+		stub_root.fill = shown_fill(frame)
+		stub := stub_make(stub_root, has_kids, root_id, name, frame.x, frame.y, frame.version)
 		stub.uid = frame.uid
 		stub.gen = frame.gen
 		stub.raised = frame.raised

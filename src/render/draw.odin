@@ -90,7 +90,7 @@ draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
 		dot := Instance {
 			rect   = {root_bounds.x, root_bounds.y, max(root_bounds.w, 0.5), max(root_bounds.h, 0.5)},
 			clip   = NO_CLIP,
-			color0 = root.fill,
+			color0 = shown_fill(frame),
 			params = {1, 0, 0, 1},
 			meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 		}
@@ -317,7 +317,7 @@ draw_frame :: proc(
 				part       = part,
 			}
 			append(&late, late_box)
-		} else {
+		} else if !(has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0) {
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
 		}
 
@@ -361,6 +361,48 @@ draw_frame :: proc(
 		}
 
 		clip_frame = end_subtree(frame, transform, clip_frame)
+	}
+}
+
+covering_child :: proc(frame: ^Frame, node_idx: int) -> int {
+	node := &frame.nodes[node_idx]
+	for child_idx := node_idx + 1; child_idx < int(node.end); child_idx = int(frame.nodes[child_idx].end) {
+		if covers(node, &frame.nodes[child_idx]) {
+			return child_idx
+		}
+	}
+
+	return -1
+}
+
+covers :: proc(node, child: ^Node) -> bool {
+	if node.kind != .Box || node.stroke_width > 0 || node.shadow_count > 0 {
+		return false
+	}
+
+	opaque := child.kind == .Box && child.fill_kind == .Solid && child.fill.a == 255 && child.opacity >= 1
+	if !opaque || child.lifted || child.xform != node.xform {
+		return false
+	}
+
+	square := child.radius == {} || (child.radius == node.radius && child.box == node.box)
+	inside :=
+		child.box.x <= node.box.x &&
+		child.box.y <= node.box.y &&
+		child.box.x + child.box.w >= node.box.x + node.box.w &&
+		child.box.y + child.box.h >= node.box.y + node.box.h
+	return square && inside
+}
+
+shown_fill :: proc(frame: ^Frame) -> Color {
+	node_idx := 0
+	for {
+		child_idx := covering_child(frame, node_idx)
+		if child_idx < 0 {
+			return frame.nodes[node_idx].fill
+		}
+
+		node_idx = child_idx
 	}
 }
 

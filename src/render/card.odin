@@ -33,6 +33,13 @@ card_from_view :: proc(head: []u8) -> (Card_Geometry, bool) {
 	if is_solid {
 		fill = root_node.fill
 	}
+	if is_solid && header.nodes > 1 && len(head) >= VIEW_CARD {
+		first_child: Node
+		mem.copy(&first_child, &head[VIEW_HEAD], size_of(first_child))
+		if covers(&root_node, &first_child) {
+			fill = first_child.fill
+		}
+	}
 
 	geometry := Card_Geometry {
 		box    = root_node.box,
@@ -70,7 +77,7 @@ card_of_frame :: proc(frame_idx: int) -> (Card_Geometry, u64, bool) {
 	is_solid := root_node.fill_kind == .Solid
 	fill: Color
 	if is_solid {
-		fill = root_node.fill
+		fill = shown_fill(frame)
 	}
 
 	has_kids := len(frame.nodes) > 1

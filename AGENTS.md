@@ -13,6 +13,9 @@ There are two designobos:
 
 - `tmp/` holds the app's databases and the user's own files; leave what you didn't make alone. `tmp/dev.db` is about 3 GB: copy it with `cp -c`, and delete the copy (and its `-wal`, `-shm` and `.views` files) before you finish.
 
+- Scripted runs (`DESIGNOBO_DO`) of the dev build need `DESIGNOBO_HZ=60`. On a 120 Hz display it has no
+  frame time left for text and pictures, so they never draw and `idle` gives up after 60 s.
+
 - Linux: `mise build:linux` builds an AppImage in Docker (`tools/linux`). `odin check src -target:linux_amd64` type-checks it from macOS. Code only macOS has goes in `*_darwin.odin`, with a `*_other.odin` beside it.
 
 - When you add or remove a library or font that ships in the app, update `src/credits.odin` and put its license text in `lib/licenses/` (fonts: `assets/fonts/`).

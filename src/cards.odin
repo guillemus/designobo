@@ -444,7 +444,7 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 	}
 
 	if !job.html {
-		view, view_ok := db.get_view_head(job.id, render.VIEW_HEAD, context.temp_allocator)
+		view, view_ok := db.get_view_head(job.id, render.VIEW_CARD, context.temp_allocator)
 		view_matches := view_ok && view.version == render.VIEW_VERSION && view.fonts == job.fonts
 		if view_matches {
 			if geometry, ok := render.card_from_view(view.bytes); ok {

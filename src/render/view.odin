@@ -18,7 +18,7 @@ VIEW_SIZES :: [?]int {
 }
 
 VIEW_VERSION :: i64(
-	4 << 48 ~
+	5 << 48 ~
 	size_of(Glyph) << 52 ~
 	size_of(Text_Line) << 56 ~
 	size_of(Decoration_Rect) << 44 ~
@@ -45,6 +45,7 @@ View_Header :: struct {
 }
 
 VIEW_HEAD :: size_of(View_Header) + size_of(Node)
+VIEW_CARD :: VIEW_HEAD + size_of(Node)
 
 stub_from_view :: proc(head: []u8, root: Frame_Root) -> bool {
 	if len(head) < VIEW_HEAD {
