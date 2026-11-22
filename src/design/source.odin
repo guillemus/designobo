@@ -113,7 +113,7 @@ load_source :: proc(source: string, next_id: int, lib: ^Library) -> (Document, [
 
 	doc.source = source
 	for warning in warnings {
-		append(&doc.problems, warning_string(warning))
+		append(&doc.problems, problem_key(warning))
 	}
 
 	return doc, warnings, ""
@@ -180,7 +180,7 @@ reload :: proc(doc: Document, source: string, next_id: int) -> (Document, [dynam
 
 	fresh: [dynamic]Warning
 	for warning in warnings {
-		if !slice.contains(doc.problems[:], warning_string(warning)) {
+		if !slice.contains(doc.problems[:], problem_key(warning)) {
 			append(&fresh, warning)
 		}
 	}

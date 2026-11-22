@@ -239,6 +239,7 @@ example:
 		`A plain id (412) deletes that thing from the page; a layer id (412-5) deletes the layer from
 its frame. Frames that place a deleted frame as a component draw without it.
 Its caption, markers and arrows go with it; a section's frames stay.
+Arrows have their own numbers: delete them with delete-arrow.
 
 example:
   designobo delete 412,415,388-7`,

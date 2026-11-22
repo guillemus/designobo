@@ -219,6 +219,12 @@ $cli new-view "$r5" "$o1" >/dev/null
 $cli new-view "$r5" "$o2" -scale 2 >/dev/null
 has "$($cli board "$r5" -o "$out/r5.png")" "show their screens at 1×, 2×" "board flags views shown at different scales"
 
+shot=$($cli new-frame "$page" "Shot" | id)
+sqlite3 "$DESIGNOBO_DB" "update frames set html = '<div id=\"$shot-0\" data-name=\"Shot\" style=\"width: 400px; height: 300px; background-color: #ffffff; background-image: linear-gradient(red, blue)\"></div>' where id = $shot"
+check "$($cli rename "$shot" "$shot-0" "Renamed shot" 2>&1 >/dev/null || true)" "" "rename goes through a warning the frame already had"
+has "$($cli ls "$proj")" "\"Renamed shot\"" "and renames it"
+has "$($cli write "$shot" '<div style="width: 10px; height: 10px; background-color: #fff; background-image: linear-gradient(red, blue)"></div>' 2>&1 || true)" "nodes have one fill" "a new box with that warning is still refused"
+
 if [ "$fails" -gt 0 ]; then
 	echo "$fails failed"
 	exit 1

@@ -428,6 +428,7 @@ insert_at :: proc(children: ^[dynamic]Node, index: int, nodes: ..Node) {
 Warning :: struct {
 	// element describes where it happened: the tag with its id or name, or a node id.
 	element:    string,
+	node_id:    string,
 	property:   string,
 	value:      string,
 	problem:    string,
@@ -459,6 +460,18 @@ warning_string :: proc(warning: Warning) -> string {
 	}
 
 	return strings.to_string(builder)
+}
+
+problem_key :: proc(warning: Warning) -> string {
+	place := warning.node_id if warning.node_id != "" else warning.element
+	return fmt.aprintf(
+		"%s\x00%s\x00%s\x00%s\x00%d",
+		place,
+		warning.property,
+		warning.value,
+		warning.problem,
+		warning.more,
+	)
 }
 
 rejected :: proc(warnings: []Warning) -> string {
@@ -527,6 +540,7 @@ warnings_result :: proc(warnings: ^Warnings) -> [dynamic]Warning {
 Scope :: struct {
 	warnings: ^Warnings,
 	element:  string,
+	node_id:  string,
 	// node is described as the element when a warning needs it.
 	node:     ^Html_Node,
 }
@@ -541,8 +555,14 @@ warn :: proc(scope: Scope, property, value, problem, suggestion: string) {
 		element = describe_node(scope.node)
 	}
 
+	node_id := scope.node_id
+	if node_id == "" && scope.node != nil {
+		node_id, _ = html_attr(scope.node, "id")
+	}
+
 	warning := Warning {
 		element    = element,
+		node_id    = node_id,
 		property   = property,
 		value      = value,
 		problem    = problem,

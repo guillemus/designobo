@@ -426,7 +426,7 @@ node_scope :: proc(warnings: ^Warnings, node: Node) -> Scope {
 	base := base_of(node)
 	element := fmt.aprintf("%s %s %q", type_of(node), base.id, base.name)
 
-	return Scope{warnings = warnings, element = element}
+	return Scope{warnings = warnings, element = element, node_id = base.id}
 }
 
 // root_hug is whether a frame's instances hug their content after updates to its root: width

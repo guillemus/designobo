@@ -1848,6 +1848,7 @@ Flow_Cell :: struct {
 
 arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args) -> string {
 	for marker in markers_of(board, items) {
+		fmt.printf("removed marker %d %q: flows have no lanes or start and end markers\n", marker.id, marker.name)
 		drop_frame(board, marker)
 	}
 
