@@ -1216,13 +1216,14 @@ draw_highlights :: proc() {
 			frame := &state.frames[ref.frame]
 			node := &frame.nodes[ref.node]
 			lift := lift_offset(frame, int(ref.node))
-			box, _ := node_overlay(frame, node, lift)
+			box, scale := node_overlay(frame, node, lift)
 
 			defer state.batch.space = DEVICE_SPACE
 			stroke_w := width * state.pixel_ratio
 
 			outline := Instance {
 				rect   = {box.x, box.y, box.w, box.h},
+				radii  = node.radius * scale,
 				clip   = NO_CLIP,
 				color1 = color,
 				params = {stroke_w + 1, stroke_w, 0, 1},
@@ -1282,7 +1283,6 @@ draw_highlights :: proc() {
 		outline_nodes(string(state.hover[:]), 1, HOVER_COLOR)
 	}
 
-	// Thin, square and just outside the node, so it never reads as the node's own border.
 	outline_nodes(string(state.selection[:]), 1, SELECT_COLOR)
 
 	draw_text_edit()
