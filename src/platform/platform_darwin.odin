@@ -16,7 +16,6 @@ native_cursors :: proc() -> [Cursor]rawptr {
 		.Resize_NS = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "resizeUpDownCursor"),
 		.Resize_NWSE = ns_diagonal(true),
 		.Resize_NESW = ns_diagonal(false),
-		.Crosshair = intrinsics.objc_send(^NS_Cursor, NS_Cursor, "crosshairCursor"),
 	}
 }
 

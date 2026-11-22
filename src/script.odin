@@ -27,7 +27,7 @@ import sdl "vendor:sdl3"
 //   note:text  log:text      put a line in the recording's log; a note shows on the video too
 //   ticker:off|on            the last steps, shown small at the bottom of recordings (on)
 //   size:WxH                 resize the window
-//   home  open:name  page:name  select:id,id  tool:move|frame|rect|text|hand  fit
+//   home  open:name  page:name  select:id,id  tool:move|hand  fit
 //   click:P  dbl:P  rclick:P  hover:P  move:P  glide:P[,ms]  down:P  up:P
 //   drag:P,P[,ms]            press, move there over ms (default 300), release
 //   back  forward            the mouse's side buttons
@@ -520,12 +520,6 @@ run :: proc(step: string) {
 		switch arg {
 		case "move":
 			app.tool = .Move
-		case "frame":
-			app.tool = .Frame
-		case "rect":
-			app.tool = .Rect
-		case "text":
-			app.tool = .Text
 		case "hand":
 			app.tool = .Hand
 		}

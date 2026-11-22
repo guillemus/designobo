@@ -22,7 +22,6 @@ Gesture_Kind :: enum u8 {
 	Nodes, // dragging layers through the renderer's drop preview
 	Resize,
 	Marquee,
-	Draw, // drawing a new frame or rectangle
 	Text_Select,
 }
 
@@ -49,13 +48,6 @@ gesture: Gesture
 DRAG_SLOP :: 3
 
 PINCH_WHEEL_PX :: 100
-DRAW_CLICK_PX :: 4
-NEW_FRAME_W :: 400
-NEW_FRAME_H :: 300
-NEW_RECT_SIZE :: 100
-NEW_TEXT_FRAME_W :: 200
-NEW_TEXT_FRAME_H :: 60
-NEW_TEXT_INSET :: 16
 ZOOM_FIT_MARGIN :: 128
 
 canvas_rect :: proc() -> Rect {
@@ -305,47 +297,6 @@ canvas_input :: proc() {
 			gesture_reset()
 		}
 
-	case .Draw:
-		start_world := world_at(gesture.start)
-		end_world := world_at(mouse)
-		min_x := math.round(min(start_world.x, end_world.x))
-		min_y := math.round(min(start_world.y, end_world.y))
-		max_x := math.round(max(start_world.x, end_world.x))
-		max_y := math.round(max(start_world.y, end_world.y))
-
-		render.marquee_set(gesture.start.x, gesture.start.y, mouse.x, mouse.y)
-		set_cursor(.Crosshair)
-
-		if platform.state.released {
-			render.marquee_set(0, 0, 0, 0)
-			w := max_x - min_x
-			h := max_y - min_y
-
-			if w < DRAW_CLICK_PX && h < DRAW_CLICK_PX {
-				w = NEW_RECT_SIZE
-				h = NEW_RECT_SIZE
-				if app.tool == .Frame {
-					w = NEW_FRAME_W
-					h = NEW_FRAME_H
-				}
-			}
-
-			if app.tool == .Frame {
-				create_frame(min_x, min_y, w, h)
-			} else {
-				frame_id := frame_of_node(gesture.node)
-				if frame_id != 0 {
-					rect_css := tprintf("width: %dpx; height: %dpx; background: #d9d9d9", i64(w), i64(h))
-					add_layer(frame_id, min_x, min_y, "div", "Rectangle", rect_css, "")
-				} else {
-					create_frame(min_x, min_y, w, h, "Rectangle")
-				}
-			}
-
-			app.tool = .Move
-			gesture_reset()
-		}
-
 	case .Text_Select:
 		render.text_edit_pointer(mouse.x, mouse.y, 0, true)
 		if platform.state.released {
@@ -381,11 +332,6 @@ is_selected_in :: proc(list: []string, id: string) -> bool {
 hover_at :: proc(mouse: [2]f32) {
 	if platform.state.space || app.tool == .Hand {
 		set_cursor(.Grab)
-		render.set_highlight_ids(0, "")
-		return
-	}
-	if app.tool != .Move {
-		set_cursor(.Crosshair)
 		render.set_highlight_ids(0, "")
 		return
 	}
@@ -442,31 +388,6 @@ canvas_press :: proc() {
 		}
 
 		end_text_edit()
-	}
-
-	if app.tool == .Frame || app.tool == .Rect {
-		gesture.kind = .Draw
-		gesture.start = mouse
-		_, _, picked_id := render.pick(f64(mouse.x), f64(mouse.y), "", {})
-		gesture.node = strings.clone(picked_id, gesture_alloc())
-		return
-	}
-
-	if app.tool == .Text {
-		world := world_at(mouse)
-		_, _, picked_id := render.pick(f64(mouse.x), f64(mouse.y), "", {})
-		frame_id := frame_of_node(picked_id)
-		app.tool = .Move
-
-		if frame_id == 0 {
-			frame_id = create_frame(world.x, world.y, NEW_TEXT_FRAME_W, NEW_TEXT_FRAME_H, "Text")
-			new_frame := app.frames[frame_index(frame_id)]
-			world = {new_frame.x + NEW_TEXT_INSET, new_frame.y + NEW_TEXT_INSET}
-		}
-
-		text_id := add_layer(frame_id, world.x, world.y, "p", "Text", "font-size: 16px; color: #000000", "Text")
-		begin_text_edit(text_id, true)
-		return
 	}
 
 	if platform.state.clicks >= 2 && len(app.selection) > 0 {
@@ -817,12 +738,6 @@ canvas_keys :: proc() {
 			app.tool = .Move
 		case (key == sdl.K_F && mods == {}) || (key == sdl.K_BACKSLASH && mods == {.Cmd}):
 			set_focus(!app.focus)
-		case key == sdl.K_A && mods == {}:
-			app.tool = .Frame
-		case key == sdl.K_R && mods == {}:
-			app.tool = .Rect
-		case key == sdl.K_T && mods == {}:
-			app.tool = .Text
 		case key == sdl.K_H && mods == {}:
 			app.tool = .Hand
 

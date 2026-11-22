@@ -33,7 +33,6 @@ editor() {
 	open:Fidelity loop;focus:off;fit;idle;shot:$out/editor.png;
 	click:1100,450;wait:200;state;
 	dbl:1075,278;dbl:1075,278;dbl:1075,278;wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;state;
-	tool:rect;drag:1000,600,1060,640;wait:200;state;
 	key:esc;key:esc;key:esc;click:1100,450;wait:200;
 	drag:1100,450,950,350,600;wait:200;state;
 	key:cmd+z;wait:200;state;
@@ -43,7 +42,6 @@ editor() {
 	pan:0,-200,500;zoom:-120,900,450;wait:300;
 	shot:$out/edited.png;
 	click:297,77;wait:200;state;
-	tool:frame;drag:500,300,800,500;wait:200;state;shot:$out/page.png;
 	home;wait:200;key:cmd+n;wait:200;state" $app >"$out/run.log" 2>&1
 
 	log=$out/run.log
@@ -52,9 +50,7 @@ editor() {
 	expect "$log" '103-0 at -1280,-846 size 1440x2092' "dragging moves it"
 	expect "$log" 'redo 1' "undo takes the move back"
 	expect "$log" 'selection: 103-21' "double clicks descend to the headline"
-	expect "$log" 'selection: 103-90' "the rect tool draws a layer and selects it"
 	expect "$log" 'page "Page 2" (2 pages), 0 frames' "a new page opens empty"
-	expect "$log" 'page "Page 2" (2 pages), 1 frames' "the frame tool draws a frame"
 	expect "$log" 'focus true' "F switches to Focus"
 	expect "$log" 'at project "Untitled project", page "Page 1" (1 pages), 0 frames' "cmd+N starts an empty project"
 
@@ -66,7 +62,6 @@ editor() {
 	expect "$log" 'at dashboard, 11 projects' "the new project was saved"
 	expect "$log" '103-0 at -1280,-846' "the move was saved"
 	expect "$log" '"Hello from the desktop" (text)' "the text edit was saved"
-	expect "$log" '"Rectangle"' "the new layer was saved"
 
 	# An agent's turn through the CLI: add a frame and draw it; the app then shows it.
 	cli=$app

@@ -45,7 +45,6 @@ Cursor :: enum u8 {
 	Resize_NS,
 	Resize_NWSE,
 	Resize_NESW,
-	Crosshair,
 }
 
 Platform :: struct {
@@ -153,7 +152,6 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 		.Resize_NS   = .NS_RESIZE,
 		.Resize_NWSE = .NWSE_RESIZE,
 		.Resize_NESW = .NESW_RESIZE,
-		.Crosshair   = .CROSSHAIR,
 	}
 	for cursor in Cursor {
 		state.sdl_cursors[cursor] = sdl.CreateSystemCursor(system_cursors[cursor])

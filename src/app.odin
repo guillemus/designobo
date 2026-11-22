@@ -23,9 +23,6 @@ Screen :: enum u8 {
 
 Tool :: enum u8 {
 	Move,
-	Frame,
-	Rect,
-	Text,
 	Hand,
 }
 

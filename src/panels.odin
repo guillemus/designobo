@@ -1172,8 +1172,7 @@ toolbar_sep :: proc() {
 	ui.box({width = ui.fixed(1), height = ui.fixed(18), fill = theme.LINE})
 }
 
-// The web app's design toolbar: Select and Hand, then undo and redo. The drawing tools
-// (A, R, T) stay on their keys.
+// The web app's design toolbar: Select and Hand, then undo and redo.
 tool_bar :: proc() {
 	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}}
 
@@ -1189,9 +1188,14 @@ tool_bar :: proc() {
 		},
 	) {
 		for button in tools {
-			drawing := app.tool == .Frame || app.tool == .Rect || app.tool == .Text
-			active := app.tool == button.tool || (button.tool == .Move && drawing)
-			if ui.icon_button(button.icon, button.tooltip, active, tip_above = true, style = .Raised, press = true) {
+			if ui.icon_button(
+				button.icon,
+				button.tooltip,
+				app.tool == button.tool,
+				tip_above = true,
+				style = .Raised,
+				press = true,
+			) {
 				app.tool = button.tool
 			}
 		}
