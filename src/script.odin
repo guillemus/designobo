@@ -10,6 +10,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
+import "core:time"
 import "platform"
 import "render"
 import "theme"
@@ -23,6 +24,7 @@ import sdl "vendor:sdl3"
 //   snapshot                 list what's on screen to aim at: e1 button "Focus" 1392,28
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record:path.mp4  stop    record a video, and a contact sheet beside it (see record_start)
+//   record:path.mp4,real     every frame as it happened, in real time, each one in path.log
 //   caption:text             show text over the recording (caption: clears it)
 //   note:text  log:text      put a line in the recording's log; a note shows on the video too
 //   ticker:off|on            the last steps, shown small at the bottom of recordings (on)
@@ -67,6 +69,10 @@ Script :: struct {
 	record_w:          u32,
 	record_h:          u32,
 	record_frames:     int,
+	record_real:       bool,
+	record_sunk:       int,
+	record_start_ms:   f64,
+	record_wall_ms:    f64,
 	record_last_ms:    f64, // real ms when the last frame was taken
 	record_path:       string,
 	record_mem:        Swap,
@@ -319,10 +325,17 @@ log_line :: proc(format: string, args: ..any) {
 		return
 	}
 
-	seconds := f64(script.record_frames) / RECORD_FPS
-	minutes := int(seconds) / 60
 	line := fmt.tprintf(format, ..args)
-	stamp := fmt.tprintf("[%02d:%04.1f] %s\n", minutes, seconds - f64(minutes * 60), line)
+	stamp: string
+	if script.record_real {
+		seconds := record_seconds()
+		minutes := int(seconds) / 60
+		stamp = fmt.tprintf("[%02d:%06.3f] %s\n", minutes, seconds - f64(minutes * 60), line)
+	} else {
+		seconds := f64(script.record_frames) / RECORD_FPS
+		minutes := int(seconds) / 60
+		stamp = fmt.tprintf("[%02d:%04.1f] %s\n", minutes, seconds - f64(minutes * 60), line)
+	}
 
 	libc.fwrite(raw_data(stamp), 1, uint(len(stamp)), script.record_log)
 	libc.fflush(script.record_log)
@@ -397,7 +410,11 @@ run :: proc(step: string) {
 	case "shot":
 		script.shot = swap_clone(&script.shot_mem, arg)
 	case "record":
-		record_start(arg)
+		path, real := arg, false
+		if strings.has_suffix(arg, ",real") {
+			path, real = strings.trim_suffix(arg, ",real"), true
+		}
+		record_start(path, real)
 	case "stop":
 		record_stop()
 
@@ -567,7 +584,7 @@ run :: proc(step: string) {
 
 	case "move", "hover":
 		positions, _ := points(arg, 1) or_break
-		if command == "hover" && script.record != nil {
+		if command == "hover" && record_demo() {
 			later("glide:%v,%v", positions[0].x, positions[0].y)
 		} else {
 			platform.state.mouse = positions[0]
@@ -684,7 +701,7 @@ run :: proc(step: string) {
 		later("up:%v,%v", to.x, to.y)
 
 	case "type":
-		if script.record != nil && strings.rune_count(arg) > 1 {
+		if record_demo() && strings.rune_count(arg) > 1 {
 			for typed_char in arg {
 				later("type:%c", typed_char)
 				later("wait:45")
@@ -1190,7 +1207,7 @@ travel_ms :: proc(from, to: [2]f32) -> f32 {
 // again with coordinates. False when it's there already, or not recording.
 @(private = "file")
 travel :: proc(command: string, point: [2]f32, rest := "") -> bool {
-	if script.record == nil {
+	if !record_demo() {
 		return false
 	}
 
@@ -1258,6 +1275,10 @@ script_after_tick :: proc() {
 		if size_changed {
 			say("recording stopped: the window changed size")
 			record_stop()
+		} else if script.record_real {
+			if render.video_frame() {
+				script.record_frames += 1
+			}
 		} else if render.video_frame() {
 			script.record_frames += 1
 			render.clock.ms += RECORD_FRAME_MS
@@ -1297,9 +1318,19 @@ script_after_tick :: proc() {
 
 @(private = "file")
 record_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
-	if script.record != nil {
-		libc.fwrite(raw_data(pixels), 1, uint(len(pixels)), script.record)
+	if script.record == nil {
+		return
 	}
+
+	libc.fwrite(raw_data(pixels), 1, uint(len(pixels)), script.record)
+	if script.record_real {
+		log_line("frame %d at %.3f", script.record_sunk, f64(at) / 1e6 + script.record_wall_ms)
+		script.record_sunk += 1
+	}
+}
+
+record_demo :: proc() -> bool {
+	return script.record != nil && !script.record_real
 }
 
 save_png :: proc(path: string, pixels: []u8, w, h: u32) {
@@ -1380,7 +1411,7 @@ save_tiff :: proc(path: string, pixels: []u8, w, h: u32) {
 	}
 }
 
-record_start :: proc(path: string) {
+record_start :: proc(path: string, real := false) {
 	if script.record != nil {
 		record_stop()
 	}
@@ -1392,6 +1423,15 @@ record_start :: proc(path: string) {
 
 	if dir, _ := os.split_path(path); dir != "" {
 		_ = os.make_directory_all(dir)
+	}
+
+	script.record_real = real
+	script.record_sunk = 0
+	script.record_start_ms = render.real_ms()
+	script.record_wall_ms = f64(time.to_unix_nanoseconds(time.now())) / 1e6 - render.real_ms()
+	fps := RECORD_FPS
+	if real {
+		fps = int(1000 / render.scheduler.period + 0.5)
 	}
 
 	video_w, video_h, bgra := render.video_start(max(u32), record_sink)
@@ -1406,7 +1446,7 @@ record_start :: proc(path: string) {
 		pixel_format,
 		video_w,
 		video_h,
-		RECORD_FPS,
+		fps,
 		sh_quote(path),
 	)
 
@@ -1427,7 +1467,9 @@ record_start :: proc(path: string) {
 	log_path := fmt.ctprintf("%s.log", strings.trim_suffix(path, ".mp4"))
 	script.record_log = libc.fopen(log_path, "w")
 	script.ticker = {}
-	render.clock_start()
+	if !real {
+		render.clock_start()
+	}
 	say("recording %s", path)
 }
 
@@ -1442,7 +1484,11 @@ record_stop :: proc() {
 	posix.pclose((^posix.FILE)(script.record))
 	script.record = nil
 	render.clock_stop()
-	say("recorded %d frames (%.1f s)", script.record_frames, f64(script.record_frames) / RECORD_FPS)
+	seconds := f64(script.record_frames) / RECORD_FPS
+	if script.record_real {
+		seconds = record_seconds()
+	}
+	say("recorded %d frames (%.1f s)", script.record_frames, seconds)
 
 	if script.record_log != nil {
 		libc.fclose(script.record_log)
@@ -1468,6 +1514,11 @@ record_stop :: proc() {
 	}
 }
 
+@(private = "file")
+record_seconds :: proc() -> f64 {
+	return (render.real_ms() - script.record_start_ms) / 1000
+}
+
 sh_quote :: proc(text: string) -> string {
 	escaped, _ := strings.replace_all(text, "'", `'\''`, context.temp_allocator)
 	return strings.concatenate({"'", escaped, "'"}, context.temp_allocator)
@@ -1475,7 +1526,7 @@ sh_quote :: proc(text: string) -> string {
 
 // Recordings show where the pointer is (a touch-style dot, bigger while pressed) and a caption.
 script_overlay :: proc() {
-	if script.record == nil {
+	if !record_demo() {
 		return
 	}
 

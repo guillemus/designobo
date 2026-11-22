@@ -3,7 +3,6 @@ package platform
 import "../arena"
 import "../render"
 import "base:runtime"
-import "core:fmt"
 import "core:log"
 import "core:mem/virtual"
 import "core:os"

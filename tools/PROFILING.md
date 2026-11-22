@@ -122,6 +122,20 @@ tools/profile smooth --hz 60                            # as on a 60 Hz display 
   7.5 ms of work: `name ms`. `tools/profile trace STEP...` records them with CPU
   samples and `spikes.txt` ranks the functions in those frames.
 
+## Blur after a fast zoom
+
+```sh
+tools/zoom-blur                  # every case in one launch: to5 to7 to10 to15 flick slow
+tools/zoom-blur to7 --video      # also a real-time video, each frame labelled sharp or soft
+```
+
+It zooms in fast from 2% on the big stress page and prints, per case, how long screens stay soft
+(stretched pictures) after the wheel stops. PASS is 50 ms or less. It shows a window, so ask first.
+A run whose frames weren't paced by the display (the window was covered) is INVALID.
+
+`record:path.mp4,real` in any script records every frame on the real clock; `path.log` gets each
+frame's wall-clock time, which lines up with `DESIGNOBO_TRACE`.
+
 ## Recording what happens by hand
 
 In `mise dev` and `mise dev:fast` (anything with `DESIGNOBO_DEV` set), ⌃⌘R starts a perf

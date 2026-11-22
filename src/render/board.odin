@@ -174,7 +174,6 @@ piece :: proc(a, b: [2]f32, horizontal: bool, start, end, w: f32, color: Color) 
 	}
 }
 
-@(private = "file")
 label_gaps: [dynamic]Rect
 
 arrow_gaps_begin :: proc() {
@@ -207,28 +206,29 @@ arrow_gaps_begin :: proc() {
 	}
 }
 
-@(private = "file")
-fill_gapped :: proc(rect: Rect, horizontal: bool, color: Color) {
-	for gap in label_gaps {
+fill_gapped :: proc(rect: Rect, horizontal: bool, color: Color, first_gap := 0) {
+	for gap_idx in first_gap ..< len(label_gaps) {
+		gap := label_gaps[gap_idx]
 		apart_x := gap.x >= rect.x + rect.w || rect.x >= gap.x + gap.w
 		apart_y := gap.y >= rect.y + rect.h || rect.y >= gap.y + gap.h
 		if apart_x || apart_y {
 			continue
 		}
 
+		next_gap := gap_idx + 1
 		if horizontal {
 			if gap.x > rect.x {
-				fill_gapped({rect.x, rect.y, gap.x - rect.x, rect.h}, true, color)
+				fill_gapped({rect.x, rect.y, gap.x - rect.x, rect.h}, true, color, next_gap)
 			}
 			if gap_right := gap.x + gap.w; gap_right < rect.x + rect.w {
-				fill_gapped({gap_right, rect.y, rect.x + rect.w - gap_right, rect.h}, true, color)
+				fill_gapped({gap_right, rect.y, rect.x + rect.w - gap_right, rect.h}, true, color, next_gap)
 			}
 		} else {
 			if gap.y > rect.y {
-				fill_gapped({rect.x, rect.y, rect.w, gap.y - rect.y}, false, color)
+				fill_gapped({rect.x, rect.y, rect.w, gap.y - rect.y}, false, color, next_gap)
 			}
 			if gap_bottom := gap.y + gap.h; gap_bottom < rect.y + rect.h {
-				fill_gapped({rect.x, gap_bottom, rect.w, rect.y + rect.h - gap_bottom}, false, color)
+				fill_gapped({rect.x, gap_bottom, rect.w, rect.y + rect.h - gap_bottom}, false, color, next_gap)
 			}
 		}
 

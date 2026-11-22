@@ -3,7 +3,6 @@ package renderer
 import "../arena"
 import "../prof"
 import "base:runtime"
-import "core:fmt"
 import "core:log"
 import "core:mem"
 import "core:mem/virtual"
