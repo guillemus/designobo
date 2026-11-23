@@ -926,10 +926,11 @@ snap_rect :: proc(id: string, rect: [4]f64, edges: Snap_Edges, threshold: f64) -
 	return out
 }
 
-// Snapping ignores the dragged frame and the others moving with it (the selection).
+// Snapping ignores the dragged frame and the others moving with it (the selection and, in a
+// move, the raised frames, children included).
 snap_skips :: proc(frame: ^Frame, id: string) -> bool {
 	own_id := frame_id(frame)
-	if own_id == id {
+	if own_id == id || frame.raised {
 		return true
 	}
 
