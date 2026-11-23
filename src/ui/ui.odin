@@ -518,7 +518,7 @@ end :: proc() {
 		}
 	}
 	if cursor != .Default && platform.state.cursor_want == .Default {
-		platform.set_cursor(cursor)
+		platform.state.cursor_want = cursor
 	}
 
 	no_drag_count := 0
@@ -800,10 +800,6 @@ inside_clickable :: proc() -> bool {
 		}
 	}
 	return false
-}
-
-over_ui :: proc() -> bool {
-	return over
 }
 
 over_id :: proc() -> u64 {

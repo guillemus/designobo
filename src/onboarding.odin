@@ -45,7 +45,7 @@ Onboarding :: struct {
 onboarding: Onboarding
 
 onboarding_due :: proc() -> bool {
-	return !control_wanted() && !script_running() && !onboarding_seen()
+	return !control_wanted() && !script.running && !onboarding_seen()
 }
 
 onboarding_seen :: proc() -> bool {
@@ -155,7 +155,7 @@ welcome_animation :: proc() {
 		hover_step := f32(ui.dt) / motion.HOVER_S
 		if over_orb {
 			onboarding.hover = min(onboarding.hover + hover_step, 1)
-			set_cursor(.Pointer)
+			platform.state.cursor_want = .Pointer
 		} else {
 			onboarding.hover = max(onboarding.hover - hover_step * 1.4, 0)
 		}

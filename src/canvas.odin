@@ -139,7 +139,7 @@ first_selected :: proc() -> string {
 canvas_input :: proc() {
 	canvas := canvas_rect()
 	mouse := platform.state.mouse
-	inside := contains(canvas, mouse) && !ui.over_ui()
+	inside := contains(canvas, mouse) && !ui.over
 	render.state.editor.measure = inside && platform.state.mods == {.Alt} && !render.state.text_edit.active
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
@@ -179,7 +179,7 @@ canvas_input :: proc() {
 		render.state.camera.y = gesture.camera.y - f64(mouse.y - gesture.start.y) / render.state.camera.zoom
 		render.state.dirty = true
 		app.camera_moved_at = now()
-		set_cursor(.Grabbing)
+		platform.state.cursor_want = .Grabbing
 		pan_sample(mouse)
 
 		if !platform.state.down && !platform.state.middle_down {
@@ -218,7 +218,7 @@ canvas_input :: proc() {
 			origin := gesture.origins[i]
 			render.move_frame(id, origin.x + gesture.offset.x, origin.y + gesture.offset.y)
 		}
-		set_cursor(.Move)
+		platform.state.cursor_want = .Move
 
 		cancel := ui.key(sdl.K_ESCAPE)
 		if platform.state.released || cancel {
@@ -244,7 +244,7 @@ canvas_input :: proc() {
 		}
 
 		render.node_drag_update(f64(mouse.x), f64(mouse.y), gesture.offset.x, gesture.offset.y)
-		set_cursor(.Move)
+		platform.state.cursor_want = .Move
 
 		if platform.state.released || ui.key(sdl.K_ESCAPE) {
 			commit_drop := platform.state.released
@@ -267,7 +267,7 @@ canvas_input :: proc() {
 
 	case .Resize:
 		resize_to(mouse)
-		set_cursor(handle_cursor(gesture.handle))
+		platform.state.cursor_want = handle_cursor(gesture.handle)
 
 		if platform.state.released {
 			resize_end()
@@ -336,7 +336,7 @@ is_selected_in :: proc(list: []string, id: string) -> bool {
 
 hover_at :: proc(mouse: [2]f32) {
 	if platform.state.space || app.tool == .Hand {
-		set_cursor(.Grab)
+		platform.state.cursor_want = .Grab
 		render.set_highlight_ids(0, "")
 		return
 	}
@@ -349,13 +349,13 @@ hover_at :: proc(mouse: [2]f32) {
 	zone, handle, id := render.pick(f64(mouse.x), f64(mouse.y), first_selected(), pick_flags)
 	switch zone {
 	case .Handle:
-		set_cursor(handle_cursor(handle))
+		platform.state.cursor_want = handle_cursor(handle)
 		render.set_highlight_ids(0, "")
 	case .Node, .Label:
-		set_cursor(.Default)
+		platform.state.cursor_want = .Default
 		render.set_highlight_ids(0, id)
 	case .Body, .None:
-		set_cursor(.Default)
+		platform.state.cursor_want = .Default
 		render.set_highlight_ids(0, "")
 	}
 }
@@ -824,7 +824,8 @@ nudge :: proc(dx, dy: f64) {
 
 zoom_center :: proc(factor: f64) {
 	before := cam_now()
-	cam_set(cam_target())
+	target := cam_target()
+	render.camera_set_view(target.x, target.y, target.z)
 
 	canvas := canvas_rect()
 	center_x := f64(canvas.x + canvas.w / 2)
@@ -936,10 +937,6 @@ cam_headed :: proc() -> render.Camera {
 	return {}
 }
 
-cam_set :: proc(camera: [3]f64) {
-	render.camera_set_view(camera.x, camera.y, camera.z)
-}
-
 // Where the camera is headed: moves made during a glide add to its end.
 cam_target :: proc() -> [3]f64 {
 	if camera_glide.active {
@@ -957,7 +954,7 @@ glide_from :: proc(before: [3]f64, duration: f64 = CAM_GLIDE_S) {
 		return
 	}
 
-	cam_set(before)
+	render.camera_set_view(before.x, before.y, before.z)
 	camera_glide = {
 		active      = true,
 		from        = before,
@@ -999,7 +996,7 @@ cam_glide_step :: proc() {
 	}
 
 	next_camera := [3]f64{from.x + (to.x - from.x) * pan_fraction, from.y + (to.y - from.y) * pan_fraction, zoom}
-	cam_set(next_camera)
+	render.camera_set_view(next_camera.x, next_camera.y, next_camera.z)
 	glide.last_camera = cam_now()
 
 	if progress >= 1 {

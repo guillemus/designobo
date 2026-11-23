@@ -387,10 +387,6 @@ platform_event :: proc(event: ^sdl.Event) {
 	}
 }
 
-set_cursor :: proc(cursor: Cursor) {
-	state.cursor_want = cursor
-}
-
 // On macOS the cursor is set on AppKit directly, never through SDL: SDL has no hand cursors, and its
 // AppKit cursor rects, which window_chrome turns off, put the arrow back on every mouse move. It is
 // set again whenever the mouse moves, and after any event AppKit changed it in (platform_poll).

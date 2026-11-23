@@ -131,10 +131,6 @@ text_edit_capture_begin :: proc(frame: ^Frame, node: ^Node) {
 	}
 }
 
-text_edit_capture_end :: proc() {
-	state.text_edit.capturing = false
-}
-
 // One laid out line of the edited node: its items in visual order with their logical offsets,
 // then the blanks it hangs past its end, which carets after typed spaces need.
 text_edit_capture_line :: proc(

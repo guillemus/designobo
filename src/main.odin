@@ -74,10 +74,10 @@ main :: proc() {
 	trace_init()
 	rec_init()
 
-	automated := script_running() || control_wanted()
+	automated := script.running || control_wanted()
 	hidden := automated && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
 	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
-	maximize := size == "" && !script_running() && !control_wanted()
+	maximize := size == "" && !script.running && !control_wanted()
 	platform_init(window_width, window_height, hidden, maximize = maximize)
 
 	if !db.open(busy_ms = 2000) {
@@ -125,7 +125,7 @@ main :: proc() {
 	if !app.bare {
 		db.reclaim()
 		notify_listen()
-		if !control_wanted() && !script_running() {
+		if !control_wanted() && !script.running {
 			setup_refresh()
 		}
 	}
@@ -159,7 +159,7 @@ main :: proc() {
 			len(render.host.file_requests) > 0 ||
 			loader_pending()
 		can_sleep := !ui.busy && settle_ticks == 0 && !render.state.dirty && !pending && script.tail_frames == 0
-		wait := can_sleep && !script_running()
+		wait := can_sleep && !script.running
 		if settle_ticks > 0 {
 			settle_ticks -= 1
 		}
@@ -206,7 +206,7 @@ main :: proc() {
 			!platform.state.resized &&
 			!changed &&
 			(ui.wake_at == 0 || now() < ui.wake_at)
-		if quiet && !script_running() {
+		if quiet && !script.running {
 			rec_idle()
 			free_all(context.temp_allocator)
 			continue
@@ -278,7 +278,7 @@ main :: proc() {
 		if script.record != nil {
 			// Recordings keep a short beat after anything happens and cut the idle time between,
 			// such as an agent thinking between two `designobo ctl` calls.
-			if script_running() || platform.state.got_input || changed || ui.busy {
+			if script.running || platform.state.got_input || changed || ui.busy {
 				script.tail_frames = RECORD_TAIL
 			} else if script.tail_frames > 0 {
 				script.tail_frames -= 1
@@ -335,7 +335,7 @@ tick :: proc() {
 	render.state.pixel_ratio = platform.state.density
 
 	ui.begin()
-	set_cursor(.Default)
+	platform.state.cursor_want = .Default
 	if ui.selection_keys() {
 		show_copied()
 	}

@@ -531,7 +531,7 @@ copied_badge_at: [2]f32
 copied_shown_at: f64 = -1
 
 show_copied :: proc() {
-	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !ui.over_ui()
+	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !ui.over
 	if mouse_on_canvas {
 		copied_badge_at = platform.state.mouse
 	} else if len(app.selection) > 0 {

@@ -239,7 +239,7 @@ left_panel :: proc() {
 		}
 
 		if panels.resizing == RESIZING_PAGES {
-			set_cursor(.Resize_NS)
+			platform.state.cursor_want = .Resize_NS
 			panels.pages_height = clamp(platform.state.mouse.y - HEADER_H - 41, 72, pages_max_h)
 
 			double_clicked := platform.state.clicks >= 2 && platform.state.pressed
@@ -267,7 +267,7 @@ left_panel :: proc() {
 		}
 
 		if panels.resizing == RESIZING_SIDEBAR {
-			set_cursor(.Resize_EW)
+			platform.state.cursor_want = .Resize_EW
 			panels.sidebar_width = platform.state.mouse.x
 		}
 	}
@@ -635,7 +635,7 @@ page_drag_end :: proc(top: f32) {
 	) {
 		ui.label(dragged_page.name, {weight = weight, tone = tone, width = ui.grow()})
 	}
-	set_cursor(.Grabbing)
+	platform.state.cursor_want = .Grabbing
 
 	cancel := ui.key(sdl.K_ESCAPE)
 	if !platform.state.released && !cancel {
@@ -1379,7 +1379,7 @@ menu_frame: i64
 
 canvas_menu :: proc(point: [2]f32) {
 	menu_frame = 0
-	if ui.over_ui() {
+	if ui.over {
 		return
 	}
 

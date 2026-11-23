@@ -278,7 +278,7 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 	}
 
 	text_edit_capture_begin(frame, node)
-	defer text_edit_capture_end()
+	defer state.text_edit.capturing = false
 
 	pos := 0
 	for from, to in next_para(text, &pos) {

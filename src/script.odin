@@ -235,10 +235,6 @@ key_named :: proc(spec: string) -> (sdl.Keycode, Mods) {
 	return 0, mods
 }
 
-script_running :: proc() -> bool {
-	return script.running
-}
-
 // Feeds this frame's part of the current step.
 script_step :: proc() {
 	if !script.running {

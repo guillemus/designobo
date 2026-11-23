@@ -19,7 +19,6 @@ platform_sizes :: platform.platform_sizes
 now :: platform.now
 platform_poll :: platform.platform_poll
 mods_of :: platform.mods_of
-set_cursor :: platform.set_cursor
 apply_cursor :: platform.apply_cursor
 clipboard_set :: platform.clipboard_set
 clipboard_get :: platform.clipboard_get
