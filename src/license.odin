@@ -100,7 +100,7 @@ license_save :: proc(license: License) {
 	db.pref_set("license_email", license.email)
 	db.pref_set("license_machine", license.machine)
 	db.pref_set("license_checked", fmt.tprint(license.checked))
-	db.pref_set("license_ended", license.ended ? "1" : "")
+	db.pref_set("license_ended", "1" if license.ended else "")
 }
 
 license_status :: proc(license: License) -> License_Status {
@@ -236,7 +236,7 @@ license_validate :: proc(license: ^License, allocator := context.allocator) -> L
 		license.email = strings.clone(validated.customer.email, allocator)
 	}
 
-	return license.ended ? .Not_Found : .Ok
+	return .Not_Found if license.ended else .Ok
 }
 
 license_deactivate :: proc(license: License) -> License_Result {
@@ -287,7 +287,7 @@ cli_license :: proc(raw: []string) -> int {
 	defer db.close()
 
 	license := license_load()
-	arg := len(raw) > 0 ? raw[0] : ""
+	arg := raw[0] if len(raw) > 0 else ""
 
 	switch arg {
 	case "":
@@ -362,7 +362,7 @@ cli_license_print :: proc(license: License) {
 		fmt.printfln("Ended: the subscription isn't active. Manage it at %s", MANAGE_URL)
 	}
 
-	who := license.name != "" ? license.name : license.email
+	who := license.name if license.name != "" else license.email
 	if who != "" {
 		fmt.println("Licensed to", who)
 	}

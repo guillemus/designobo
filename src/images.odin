@@ -52,11 +52,11 @@ data_url_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 	header, payload := url[:comma], url[comma + 1:]
 	if strings.has_suffix(header, ";base64") {
 		bytes, err := base64.decode(payload, allocator = allocator)
-		return err == nil ? bytes : nil
+		return bytes if err == nil else nil
 	}
 
 	text, ok := net.percent_decode(payload, allocator)
-	return ok ? transmute([]u8)text : nil
+	return transmute([]u8)text if ok else nil
 }
 
 image_frame_styles :: proc(url: string, w, h: f64) -> design.Styles {

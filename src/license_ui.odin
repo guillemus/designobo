@@ -391,8 +391,8 @@ settings_nav_item :: proc(section: Settings_Section, icon: ui.Icon, text: string
 		} else if ui.is_hot() {
 			ui.fill(theme.SURFACE)
 		}
-		ui.icon(icon, on ? theme.INK : theme.MUTED)
-		ui.label(text, {weight = .Medium, tone = on ? .Ink : .Secondary})
+		ui.icon(icon, theme.INK if on else theme.MUTED)
+		ui.label(text, {weight = .Medium, tone = .Ink if on else .Secondary})
 	}
 }
 
@@ -529,7 +529,7 @@ price_card :: proc() {
 @(private = "file")
 license_active_pane :: proc() -> (done: bool) {
 	license := license_ui.license
-	who := license.name != "" ? license.name : license.email
+	who := license.name if license.name != "" else license.email
 	status_text := "Active"
 	if who != "" {
 		status_text = tprintf("Active · licensed to %s", who)

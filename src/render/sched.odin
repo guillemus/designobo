@@ -93,10 +93,7 @@ Scheduler :: struct {
 scheduler: Scheduler
 
 sched_set_rate :: proc(hz: f64) {
-	hz := hz
-	if hz <= 1 {
-		hz = SCHED_DEFAULT_HZ
-	}
+	hz := hz if hz > 1 else SCHED_DEFAULT_HZ
 
 	scheduler.period = 1000 / hz
 	scheduler.margin = max(0.8, scheduler.period * 0.1)
