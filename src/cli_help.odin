@@ -473,9 +473,17 @@ Last it prints the Markdown link that opens the board in the app: give the user 
 	},
 	{
 		"screenshot",
-		"FRAME [-o FILE]",
+		"FRAME [-crop X,Y,W,H] [-scale N] [-o FILE]",
 		"render a frame to PNG",
-		"Prints the PNG's path, in the temp folder unless -o. Look at it to check your work.",
+		`Prints the PNG's path, in the temp folder unless -o. Look at it to check your work.
+Shots bigger than a screen are scaled down to fit; crop a tall frame to read it up close.
+
+  -crop X,Y,W,H the part to render, in FRAME's px; all of it by default
+  -scale N      enlarge it, so a small part reads
+
+examples:
+  designobo screenshot 12 -crop 0,900,1440,900
+  designobo screenshot 12 -crop 0,0,400,300 -scale 2`,
 	},
 }
 

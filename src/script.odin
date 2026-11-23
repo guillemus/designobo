@@ -428,9 +428,19 @@ run :: proc(step: string) {
 		}
 
 	case "bare":
-		// bare:ID draws frame ID alone, filling the window, for `designobo screenshot`.
-		id, _ := strconv.parse_i64(arg)
-		if !open_bare(id) {
+		// bare:ID[,X,Y,W,H] draws frame ID alone, or that part of it, filling the window, for
+		// `designobo screenshot`.
+		parts := strings.split(arg, ",", tick_alloc())
+		id, _ := strconv.parse_i64(parts[0])
+		crop: Maybe([4]f64)
+		if len(parts) == 5 {
+			box: [4]f64
+			for i in 0 ..< 4 {
+				box[i], _ = strconv.parse_f64(parts[i + 1])
+			}
+			crop = box
+		}
+		if !open_bare(id, crop) {
 			say("no frame %q", arg)
 		}
 	case "board":

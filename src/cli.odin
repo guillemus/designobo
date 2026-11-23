@@ -1616,9 +1616,23 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	// The window fits the frame, up to what a screen holds; bigger frames are drawn scaled down.
-	scale := min(1, SCREENSHOT_MAX_W / width, SCREENSHOT_MAX_H / height)
+	crop, zoom, crop_err := cli_crop(args)
+	if crop_err != "" {
+		return crop_err
+	}
+
 	frame_ref := fmt.aprintf("%d", id)
+	if box, cropped := crop.?; cropped {
+		width = box[2] * zoom
+		height = box[3] * zoom
+		frame_ref = fmt.aprintf("%d,%v,%v,%v,%v", id, box[0], box[1], box[2], box[3])
+	} else {
+		width *= zoom
+		height *= zoom
+	}
+
+	// The window fits the shot, up to what a screen holds; bigger shots are drawn scaled down.
+	scale := min(1, SCREENSHOT_MAX_W / width, SCREENSHOT_MAX_H / height)
 	_ = os.remove(png_path)
 
 	env, _ := os.environ(context.allocator)

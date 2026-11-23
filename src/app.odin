@@ -1785,8 +1785,8 @@ open_link :: proc(url: string) {
 BARE_DEFAULT_W :: 1440
 BARE_DEFAULT_H :: 900
 
-// Shows frame id alone, filling the window.
-open_bare :: proc(id: i64) -> bool {
+// Shows frame id alone, or the X,Y,W,H part of it, filling the window.
+open_bare :: proc(id: i64, crop: Maybe([4]f64) = nil) -> bool {
 	project, page := db.frame_place(id) or_return
 
 	app.bare = true
@@ -1804,11 +1804,14 @@ open_bare :: proc(id: i64) -> bool {
 	}
 
 	// A screenshot is of the frame alone, not of the frames that overlap it on the page.
+	others := strings.builder_make(tick_alloc())
 	for other in app.frames {
 		if other.id != id {
-			render.remove_frames(frame_key(other.id))
+			strings.write_string(&others, frame_key(other.id))
+			strings.write_byte(&others, '\n')
 		}
 	}
+	render.remove_frames(strings.to_string(others))
 
 	// A frame that fits its content keeps the size it last had (data-width) only unexpanded.
 	expanded_doc := design.expand_frame(frame.doc, &app.designs.library)
@@ -1827,6 +1830,13 @@ open_bare :: proc(id: i64) -> bool {
 		height = size.h
 	} else if last.h > 0 {
 		height = last.h
+	}
+
+	if box, cropped := crop.?; cropped {
+		zoom := min(f64(platform.state.w) / box[2], f64(platform.state.h) / box[3])
+		render.camera_set_view(frame.x + box[0], frame.y + box[1], zoom)
+		clear_selection()
+		return true
 	}
 
 	zoom := min(f64(platform.state.w) / width, f64(platform.state.h) / height)
