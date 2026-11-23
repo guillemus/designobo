@@ -209,6 +209,12 @@ description = "Run the scripted end-to-end session into build/test"
 depends = ["build", "build:dev"]
 run = "tests/e2e.sh"
 
+# Moves the real pointer for about 3 s, so it isn't part of test:e2e.
+[tasks."test:cursor"]
+description = "Check the grabbing cursor stays on while dragging the canvas (macOS, moves the pointer)"
+depends = ["build"]
+run = "tests/cursor.sh"
+
 [tasks."test:headless"]
 description = "Run the headless tests in parallel"
 depends = ["build"]

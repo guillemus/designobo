@@ -10,6 +10,10 @@ native_cursors :: proc() -> [Cursor]rawptr {
 
 native_cursor_set :: proc(cursor: rawptr) {}
 
+cursor_slipped :: proc(cursor: rawptr) -> bool {
+	return false
+}
+
 fill_screen :: proc() {
 	_ = sdl.MaximizeWindow(state.window)
 }

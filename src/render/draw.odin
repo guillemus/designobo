@@ -381,16 +381,23 @@ covers :: proc(node, child: ^Node) -> bool {
 	}
 
 	opaque := child.kind == .Box && child.fill_kind == .Solid && child.fill.a == 255 && child.opacity >= 1
-	if !opaque || child.lifted || child.xform != node.xform {
+	if !opaque || child.lifted {
 		return false
 	}
 
-	square := child.radius == {} || (child.radius == node.radius && child.box == node.box)
+	same_space := child.xform == node.xform
+	if !same_space && !(xform_plain(node.xform) && xform_plain(child.xform)) {
+		return false
+	}
+
+	area := xform_rect(node.xform, node.box)
+	child_area := xform_rect(child.xform, child.box)
+	square := child.radius == {} || (same_space && child.radius == node.radius && child.box == node.box)
 	inside :=
-		child.box.x <= node.box.x &&
-		child.box.y <= node.box.y &&
-		child.box.x + child.box.w >= node.box.x + node.box.w &&
-		child.box.y + child.box.h >= node.box.y + node.box.h
+		child_area.x <= area.x &&
+		child_area.y <= area.y &&
+		child_area.x + child_area.w >= area.x + area.w &&
+		child_area.y + child_area.h >= area.y + area.h
 	return square && inside
 }
 

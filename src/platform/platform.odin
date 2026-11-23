@@ -243,6 +243,10 @@ platform_poll :: proc(wait: bool, timeout: f64) {
 	for sdl.PollEvent(&event) {
 		platform_event(&event)
 	}
+	native_cursor := state.cursors[state.cursor]
+	if native_cursor != nil && sdl.GetMouseFocus() == state.window && cursor_slipped(native_cursor) {
+		native_cursor_set(native_cursor)
+	}
 
 	state.mods = mods_of(sdl.GetModState())
 	platform_sizes()
@@ -387,25 +391,23 @@ set_cursor :: proc(cursor: Cursor) {
 	state.cursor_want = cursor
 }
 
-// On macOS SDL's cursor goes through AppKit cursor rects, which this window doesn't honor, so the
-// cursor is also set on AppKit directly, and again whenever the mouse moves in case AppKit put back
-// the arrow.
+// On macOS the cursor is set on AppKit directly, never through SDL: SDL has no hand cursors, and its
+// AppKit cursor rects, which window_chrome turns off, put the arrow back on every mouse move. It is
+// set again whenever the mouse moves, and after any event AppKit changed it in (platform_poll).
 apply_cursor :: proc() {
 	wanted := state.cursor_want
 	if wanted == state.cursor && !state.moved {
 		return
 	}
 
+	native_cursor := state.cursors[wanted]
 	sdl_cursor := state.sdl_cursors[wanted]
-	if wanted != state.cursor && sdl_cursor != nil {
+	if native_cursor != nil {
+		native_cursor_set(native_cursor)
+	} else if wanted != state.cursor && sdl_cursor != nil {
 		_ = sdl.SetCursor(sdl_cursor)
 	}
 	state.cursor = wanted
-
-	native_cursor := state.cursors[wanted]
-	if native_cursor != nil {
-		native_cursor_set(native_cursor)
-	}
 }
 
 clipboard_set :: proc(text: string) {

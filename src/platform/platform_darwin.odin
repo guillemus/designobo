@@ -23,6 +23,10 @@ native_cursor_set :: proc(cursor: rawptr) {
 	intrinsics.objc_send(nil, (^NS_Cursor)(cursor), "set")
 }
 
+cursor_slipped :: proc(cursor: rawptr) -> bool {
+	return intrinsics.objc_send(rawptr, NS_Cursor, "currentCursor") != cursor
+}
+
 @(objc_class = "NSCursor")
 NS_Cursor :: struct {
 	using _: intrinsics.objc_object,
@@ -98,6 +102,7 @@ window_chrome :: proc() {
 	intrinsics.objc_send(nil, ns_window, "setStyleMask:", style_mask | FULL_SIZE_CONTENT_VIEW)
 	intrinsics.objc_send(nil, ns_window, "setTitlebarAppearsTransparent:", bool(true))
 	intrinsics.objc_send(nil, ns_window, "setTitleVisibility:", int(TITLE_HIDDEN))
+	intrinsics.objc_send(nil, ns_window, "disableCursorRects")
 
 	new_toolbar := intrinsics.objc_send(^NS_Toolbar, NS_Toolbar, "alloc")
 	toolbar := intrinsics.objc_send(^NS_Toolbar, new_toolbar, "init")
