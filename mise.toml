@@ -151,7 +151,7 @@ run = "tools/install.sh"
 # Try the published installer as a new user. The main database waits in
 # ~/Library/Application Support/Designobo.parked until app:unfresh puts it back.
 [tasks."app:fresh"]
-description = "Uninstall Designobo, park the main database, remove its agent skills, then install it from designobo.com/install.sh"
+description = "Uninstall Designobo, park the main database, remove its agent skills, then install it from native.designobo.com/install.sh"
 run = "tools/fresh-install.sh"
 
 [tasks."app:unfresh"]

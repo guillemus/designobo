@@ -31,4 +31,4 @@ fi
 
 tccutil reset All com.designobo.desktop >/dev/null 2>&1 || true
 
-curl -fsSL https://designobo.com/install.sh | env -u DESIGNOBO_DB sh
+curl -fsSL https://native.designobo.com/install.sh | env -u DESIGNOBO_DB sh
