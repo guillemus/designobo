@@ -1,43 +1,44 @@
 package renderer
 
-Unit_Kind :: enum u8 {
-	Install,
-	View,
-	Full,
-	Picture,
-	Glyph,
-	Svg,
-	Color,
-	Image,
-	Strip,
-	Card,
-	Upload,
-	Live,
-	Stage,
-	Sweep,
-	Pics,
+Unit_Kind :: distinct u8
+
+Unit_Flag :: enum u8 {
+	Raster,
+	Reserved,
+	Own_Time,
 }
 
-UNIT_NAMES := [Unit_Kind]string {
-	.Install = "install",
-	.View    = "view",
-	.Full    = "full",
-	.Picture = "picture",
-	.Glyph   = "glyph",
-	.Svg     = "svg",
-	.Color   = "color",
-	.Image   = "image",
-	.Strip   = "strip",
-	.Card    = "card",
-	.Upload  = "upload",
-	.Live    = "live",
-	.Stage   = "stage",
-	.Sweep   = "sweep",
-	.Pics    = "pics",
+Unit_Info :: struct {
+	name:  string,
+	flags: bit_set[Unit_Flag],
 }
 
-RASTER_KINDS :: bit_set[Unit_Kind]{.Glyph, .Svg, .Color}
-RESERVED_KINDS :: bit_set[Unit_Kind]{.Upload, .Stage, .Pics}
+MAX_UNIT_KINDS :: 32
+
+UNIT_GLYPH :: Unit_Kind(0)
+UNIT_SVG :: Unit_Kind(1)
+UNIT_COLOR :: Unit_Kind(2)
+UNIT_IMAGE :: Unit_Kind(3)
+UNIT_UPLOAD :: Unit_Kind(4)
+UNIT_STAGE :: Unit_Kind(5)
+
+unit_kinds := [MAX_UNIT_KINDS]Unit_Info {
+	0 = {"glyph", {.Raster}},
+	1 = {"svg", {.Raster}},
+	2 = {"color", {.Raster}},
+	3 = {"image", {}},
+	4 = {"upload", {.Reserved}},
+	5 = {"stage", {.Reserved}},
+}
+unit_kind_count := 6
+
+sched_kind :: proc(name: string, flags: bit_set[Unit_Flag] = {}) -> Unit_Kind {
+	assert(unit_kind_count < MAX_UNIT_KINDS, "too many scheduler unit kinds")
+	kind := Unit_Kind(unit_kind_count)
+	unit_kinds[kind] = {name, flags}
+	unit_kind_count += 1
+	return kind
+}
 
 SCHED_HISTORY :: 8
 SCHED_DEFAULT_HZ :: 60
@@ -78,16 +79,17 @@ Scheduler :: struct {
 	starved:        bool,
 	extra:          f64,
 	reserve:        f64,
-	rates:          [Unit_Kind]Unit_Rate,
+	rates:          [MAX_UNIT_KINDS]Unit_Rate,
 	stack:          [8]Open_Unit,
 	depth:          int,
 	nested:         f64,
 	raster:         f64,
 	upload_ratio:   f64,
-	spent_by:       [Unit_Kind]f64,
+	spent_by:       [MAX_UNIT_KINDS]f64,
 	last_spent:     f64,
 	last_busy:      bool,
 	trace:          proc(kind: Unit_Kind, ms: f64, weight: int),
+	queued_ms:      proc() -> f64,
 }
 
 scheduler: Scheduler
@@ -172,7 +174,10 @@ sched_left :: proc() -> f64 {
 	fixed_ms := max(scheduler.fixed, now_fixed + SCHED_TAIL_MS)
 	upload_ms := scheduler.upload_ratio * scheduler.raster
 	stage_ms := sched_stage_ms(len(host.staging))
-	pics_ms := sched_pics_ms(len(state.preview.batch.instances))
+	queued_ms: f64 = 0
+	if scheduler.queued_ms != nil {
+		queued_ms = scheduler.queued_ms()
+	}
 
 	return(
 		scheduler.period -
@@ -183,21 +188,13 @@ sched_left :: proc() -> f64 {
 		scheduler.reserve -
 		upload_ms -
 		stage_ms -
-		pics_ms \
+		queued_ms \
 	)
-}
-
-sched_pics_ms :: proc(instance_count: int) -> f64 {
-	if instance_count > 0 {
-		return sched_estimate(.Pics, instance_count >> 6)
-	}
-
-	return 0
 }
 
 sched_stage_ms :: proc(bytes: int) -> f64 {
 	if bytes > 0 {
-		return sched_estimate(.Stage, bytes >> 16)
+		return sched_estimate(UNIT_STAGE, bytes >> 16)
 	}
 
 	return 0
@@ -207,7 +204,7 @@ sched_estimate :: proc(kind: Unit_Kind, weight: int) -> f64 {
 	rate := scheduler.rates[kind]
 
 	upload_factor: f64 = 1
-	if kind in RASTER_KINDS {
+	if .Raster in unit_kinds[kind].flags {
 		upload_factor = 1 + scheduler.upload_ratio
 	}
 
@@ -271,7 +268,8 @@ sched_unit_end :: proc(weight := 1) {
 	unit := scheduler.stack[scheduler.depth]
 	ms := real_ms() - unit.started_at
 	own_ms := max(ms - (scheduler.nested - unit.nested), 0)
-	if unit.kind in RASTER_KINDS {
+	flags := unit_kinds[unit.kind].flags
+	if .Raster in flags {
 		scheduler.raster += own_ms
 	}
 
@@ -279,11 +277,11 @@ sched_unit_end :: proc(weight := 1) {
 		scheduler.nested += own_ms
 	} else {
 		scheduler.spent += ms
-		if unit.kind not_in RESERVED_KINDS {
+		if .Reserved not_in flags {
 			scheduler.ran = true
 		}
 
-		if unit.kind == .Upload {
+		if unit.kind == UNIT_UPLOAD {
 			if scheduler.raster > 0.05 {
 				upload_per_raster := min(ms / scheduler.raster, 2)
 				scheduler.upload_ratio = 0.9 * scheduler.upload_ratio + 0.1 * upload_per_raster
@@ -293,7 +291,7 @@ sched_unit_end :: proc(weight := 1) {
 	}
 
 	noted_ms := ms
-	if unit.kind == .Live {
+	if .Own_Time in flags {
 		noted_ms = own_ms
 	}
 

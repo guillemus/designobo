@@ -267,10 +267,10 @@ parsed_weight :: proc(parsed: ^Parsed) -> int {
 @(private = "file")
 parsed_unit_kind :: proc(parsed: ^Parsed) -> render.Unit_Kind {
 	if parsed.view != nil {
-		return .View
+		return render.unit_view
 	}
 
-	return .Install
+	return render.unit_install
 }
 
 loader_install :: proc(designs: ^Designs) {

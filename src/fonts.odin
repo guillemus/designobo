@@ -52,7 +52,7 @@ fonts: Font_Store
 
 fonts_init :: proc() {
 	fonts.offline = os.get_env("DESIGNOBO_FONTS", context.temp_allocator) == "offline"
-	render.host.font_source = font_source
+	render.family_source = font_source
 
 	render.host.font_bytes = proc(key: string) -> []u8 {
 		return db.font_bytes(key, runtime.heap_allocator())

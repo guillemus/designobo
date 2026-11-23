@@ -119,14 +119,14 @@ batch_close :: proc(batch: ^Batch) {
 	}
 }
 
-batch_flush :: proc(batch: ^Batch, w, h: f32) {
+batch_flush :: proc(batch: ^Batch, w, h: f32, ramp: u32) {
 	batch_close(batch)
 	if len(batch.instances) == 0 {
 		return
 	}
 
 	instance_bytes := len(batch.instances) * size_of(Instance)
-	gpu_pass_begin(w, h, state.ramps.texture, raw_data(batch.instances), instance_bytes)
+	gpu_pass_begin(w, h, ramp, raw_data(batch.instances), instance_bytes)
 	batch_draw(batch)
 }
 

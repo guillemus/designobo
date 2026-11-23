@@ -173,7 +173,8 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	previews_init(&state.preview)
 	lives_init()
 	state.sweep_index = -1
-	ramps_init(&state.ramps, allocator)
+	ramps_init(&state.ramps, ramps_full, allocator)
+	units_init()
 	shaper_init(&state.shaper)
 	text_scratch_init(&state.text)
 
@@ -192,6 +193,17 @@ scene_changed :: proc "contextless" () {
 scene_moved :: proc "contextless" () {
 	state.dirty = true
 	state.scene_gen += 1
+}
+
+ramps_full :: proc() {
+	frame_flush()
+	ramps_restart()
+}
+
+ramps_restart :: proc() {
+	ramps_reset(&state.ramps)
+	state.base_gen += 1
+	resources_changed()
 }
 
 resources_changed :: proc "contextless" () {
@@ -561,14 +573,14 @@ retry_failed_resources :: proc() {
 frame_flush :: proc() {
 	prof.zone("flush")
 	flush_start := host_now()
-	sched_unit_begin(.Upload)
+	sched_unit_begin(UNIT_UPLOAD)
 	atlas_upload(&state.atlas)
 	glyph_store_upload(&state.glyph_store)
 	color_atlas_render(&state.color_atlas)
 	sched_unit_end()
 
 	if preview_count := len(state.preview.batch.instances); preview_count > 0 {
-		sched_unit_begin(.Pics)
+		sched_unit_begin(unit_pics)
 		previews_flush()
 		sched_unit_end(preview_count >> 6)
 	} else {
@@ -585,7 +597,7 @@ frame_flush :: proc() {
 		scene_draw(device_w, device_h)
 	}
 
-	batch_flush(&state.batch, device_w, device_h)
+	batch_flush(&state.batch, device_w, device_h, state.ramps.texture)
 	state.stats.instances += u32(len(state.batch.instances))
 	state.stats.draw_calls += u32(len(state.batch.commands))
 
@@ -666,13 +678,13 @@ sweep_mark :: proc(frame: ^Frame) {
 sweep_step :: proc() {
 	for state.sweep_index < len(state.frames) {
 		frame := &state.frames[state.sweep_index]
-		sweep_spent := scheduler.spent_by[.Sweep] > SWEEP_FRAME_MS
-		if sweep_spent || !sched_room(.Sweep, len(frame.nodes)) {
+		sweep_spent := scheduler.spent_by[unit_sweep] > SWEEP_FRAME_MS
+		if sweep_spent || !sched_room(unit_sweep, len(frame.nodes)) {
 			state.more_frames = true
 			return
 		}
 
-		sched_unit_begin(.Sweep)
+		sched_unit_begin(unit_sweep)
 		sweep_mark(frame)
 		sched_unit_end(len(frame.nodes))
 		state.sweep_index += 1

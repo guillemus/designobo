@@ -48,13 +48,6 @@ Image_Request :: struct {
 	max_px: i32,
 }
 
-// The fonts the host serves, as file ids: Funnel Display (the app's own font) for that family,
-// Inter for every other, each with the emoji font behind it.
-FONT_UPRIGHT :: 0
-FONT_ITALIC :: 1
-FONT_EMOJI :: 2
-FONT_FUNNEL :: 3
-
 Host :: struct {
 	device:            ^sdl.GPUDevice,
 	window:            ^sdl.Window,
@@ -117,7 +110,9 @@ Host :: struct {
 	fence:             ^sdl.GPUFence,
 	files:             [dynamic][]u8,
 	file_keys:         map[string]i32,
-	font_source:       proc(family: string, weight: i32, italic: bool) -> (key: string, synth_italic: bool, ok: bool),
+	// Turns a font request into the style's words for on_font_style: flags, weight, file count,
+	// then a file id and face index per file.
+	font_resolve:      proc(request: Font_Request, words: ^[dynamic]u32),
 	font_bytes:        proc(key: string) -> []u8,
 	font_requests:     [dynamic]Font_Request,
 	file_requests:     [dynamic]i32,
@@ -130,7 +125,7 @@ Host :: struct {
 
 host: Host
 
-host_init :: proc(device: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextureFormat, fonts: [4][]u8) {
+host_init :: proc(device: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextureFormat, fonts: [][]u8) {
 	host.device = device
 	host.window = window
 	host.format = format
@@ -295,7 +290,7 @@ flush_uploads :: proc() {
 	}
 
 	if need > 0 {
-		sched_unit_begin(.Stage)
+		sched_unit_begin(UNIT_STAGE)
 		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.transfer, true))
 		mem.copy(mapped, raw_data(host.staging), need)
 		sdl.UnmapGPUTransferBuffer(host.device, host.transfer)
@@ -1164,44 +1159,8 @@ host_poll :: proc() -> bool {
 			request := host.font_requests[i]
 			arrived = true
 			words := make([dynamic]u32, context.temp_allocator)
-
-			italic_flag: u32 = 0
-			upright_or_italic: u32 = FONT_UPRIGHT
-			if request.italic {
-				italic_flag = 1
-				upright_or_italic = FONT_ITALIC
-			}
-
-			is_emoji_family := strings.equal_fold(request.family, "Noto Color Emoji")
-			is_funnel_family := strings.equal_fold(request.family, "Funnel Display")
-			is_inter_family := strings.equal_fold(request.family, "Inter")
-			is_default_family := strings.equal_fold(request.family, DEFAULT_FAMILY)
-			has_own_file := host.font_source != nil && !is_inter_family && !is_default_family
-
-			if is_emoji_family {
-				append(&words, 0, 0, 1, FONT_EMOJI, 0)
-			} else if is_funnel_family {
-				weight_word := transmute(u32)f32(clamp(request.weight, 300, 800))
-				append(&words, italic_flag, weight_word, 3, FONT_FUNNEL, 0, FONT_UPRIGHT, 0, FONT_EMOJI, 0)
-			} else if has_own_file {
-				key, synth_italic, ok := host.font_source(request.family, request.weight, request.italic)
-				file: i32 = -1
-				if ok {
-					file = host_font_id(key)
-				}
-
-				if file >= 0 {
-					weight_word := transmute(u32)f32(clamp(request.weight, 1, 1000))
-					synth_flag: u32 = 0
-					if synth_italic {
-						synth_flag = 1
-					}
-
-					append(&words, synth_flag, weight_word, 3, u32(file), 0, upright_or_italic, 0, FONT_EMOJI, 0)
-				}
-			} else {
-				weight_word := transmute(u32)f32(clamp(request.weight, 100, 900))
-				append(&words, 0, weight_word, 2, upright_or_italic, 0, FONT_EMOJI, 0)
+			if host.font_resolve != nil {
+				host.font_resolve(request, &words)
 			}
 
 			on_font_style(int(request.style), words[:])
@@ -1230,11 +1189,11 @@ host_poll :: proc() -> bool {
 		decode_submit(request.image, request.ticket, url, request.max_px)
 	}
 
-	for sched_room(.Image, decode_next_weight()) {
+	for sched_room(UNIT_IMAGE, decode_next_weight()) {
 		decoded := decode_take_one() or_break
 
 		arrived = true
-		sched_unit_begin(.Image)
+		sched_unit_begin(UNIT_IMAGE)
 
 		texture: u32
 		if decoded.pixels != nil {

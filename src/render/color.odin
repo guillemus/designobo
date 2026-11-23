@@ -118,12 +118,14 @@ RAMP_ROWS :: 1024
 // Gradients are baked into rows of one RGBA texture so any number of stops costs one sample.
 Ramps :: struct {
 	texture: u32,
+	full:    proc(),
 	rows:    map[u64]u16,
 	next:    int,
 	pixels:  [RAMP_WIDTH * 4]u8,
 }
 
-ramps_init :: proc(ramps: ^Ramps, allocator: mem.Allocator) {
+ramps_init :: proc(ramps: ^Ramps, full: proc(), allocator: mem.Allocator) {
+	ramps.full = full
 	ramps.texture = gpu_create_texture(RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
 	ramps.rows = make(map[u64]u16, 64, allocator)
 }
@@ -131,8 +133,6 @@ ramps_init :: proc(ramps: ^Ramps, allocator: mem.Allocator) {
 ramps_reset :: proc(ramps: ^Ramps) {
 	clear(&ramps.rows)
 	ramps.next = 0
-	state.base_gen += 1
-	resources_changed()
 }
 
 ramp_row :: proc(ramps: ^Ramps, gradient: ^Gradient) -> u16 {
@@ -143,10 +143,7 @@ ramp_row :: proc(ramps: ^Ramps, gradient: ^Gradient) -> u16 {
 	}
 
 	if ramps.next == RAMP_ROWS {
-		// Instances already batched this frame point at rows that are about to be overwritten:
-		// draw them first.
-		frame_flush()
-		ramps_reset(ramps)
+		ramps.full()
 	}
 
 	row := u16(ramps.next)

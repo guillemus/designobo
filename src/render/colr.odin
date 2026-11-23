@@ -168,14 +168,14 @@ color_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (program: Vec
 		return {}, false, false
 	}
 
-	if raster_budget_spent(.Glyph) {
+	if raster_budget_spent(UNIT_GLYPH) {
 		return {}, false, true
 	}
 
 	prof.zone("color glyph raster")
 	raster_start := host_now()
 	defer state.stats.raster_us += u32((host_now() - raster_start) * 1000)
-	sched_unit_begin(.Glyph)
+	sched_unit_begin(UNIT_GLYPH)
 	defer sched_unit_end()
 
 	program = build_color(store, font, loaded_font, glyph)
@@ -949,11 +949,11 @@ color_cell :: proc(
 		}
 	}
 
-	if raster_budget_spent(.Color) {
+	if raster_budget_spent(UNIT_COLOR) {
 		return {}, false
 	}
 
-	sched_unit_begin(.Color)
+	sched_unit_begin(UNIT_COLOR)
 	defer sched_unit_end()
 
 	bbox := program.bbox

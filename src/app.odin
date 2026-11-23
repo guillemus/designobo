@@ -436,8 +436,8 @@ load_frames :: proc() {
 		if loader_can_parse(frame) {
 			append(&parse_ids, frame.id)
 			fresh = true
-		} else if render.sched_room(.Full, FULL_DRAW_WEIGHT) {
-			render.sched_unit_begin(.Full)
+		} else if render.sched_room(render.unit_full, FULL_DRAW_WEIGHT) {
+			render.sched_unit_begin(render.unit_full)
 			draw_in_full(strings.clone(key, tick_alloc()), false)
 			render.sched_unit_end(FULL_DRAW_WEIGHT)
 		}
@@ -464,8 +464,8 @@ load_frames :: proc() {
 
 			if loader_can_parse(frame) {
 				append(&parse_ids, frame.id)
-			} else if render.sched_room(.Full, FULL_DRAW_WEIGHT) {
-				render.sched_unit_begin(.Full)
+			} else if render.sched_room(render.unit_full, FULL_DRAW_WEIGHT) {
+				render.sched_unit_begin(render.unit_full)
 				draw_in_full(key, true)
 				render.sched_unit_end(FULL_DRAW_WEIGHT)
 			}

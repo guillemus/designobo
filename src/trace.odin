@@ -478,7 +478,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 	if len(trace.units) > 0 {
 		unit_lines := strings.builder_make(0, len(trace.units) * 32, context.temp_allocator)
 		for unit in trace.units {
-			fmt.sbprintf(&unit_lines, "unit\t%s\t%.4f\t%d\n", render.UNIT_NAMES[unit.kind], unit.ms, unit.weight)
+			fmt.sbprintf(&unit_lines, "unit\t%s\t%.4f\t%d\n", render.unit_kinds[unit.kind].name, unit.ms, unit.weight)
 		}
 
 		trace_write(strings.to_string(unit_lines))

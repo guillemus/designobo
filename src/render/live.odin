@@ -303,7 +303,7 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 		new_entry.textures = make([dynamic][2]u32, 0, 8, state.allocator)
 	}
 
-	sched_unit_begin(.Live)
+	sched_unit_begin(unit_live)
 	defer sched_unit_end(len(frame.nodes))
 	mark := sched_mark()
 	defer state.preview.screens[frame.pic].live_ms = sched_own_ms(mark)
@@ -486,7 +486,7 @@ lives_update :: proc() {
 
 		distance_x := frame_rect.x + frame_rect.w / 2 - center_x
 		distance_y := frame_rect.y + frame_rect.h / 2 - center_y
-		draw_cost := sched_estimate(.Live, len(frame.nodes))
+		draw_cost := sched_estimate(unit_live, len(frame.nodes))
 		estimate := max(draw_cost, screen_cost(frame, true), screen_cost(frame, false))
 		want := Live_Want{i32(ref_idx), class, distance_x * distance_x + distance_y * distance_y, estimate}
 		append(&lives.wants, want)
@@ -531,7 +531,7 @@ lives_update :: proc() {
 		}
 
 		estimate := want.estimate + staging_ms
-		if want.class > 0 && !sched_room_ms(.Live, estimate) {
+		if want.class > 0 && !sched_room_ms(unit_live, estimate) {
 			out_of_time = true
 			break
 		}

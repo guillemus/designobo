@@ -670,7 +670,7 @@ clear_frames :: proc() {
 	tints_forget()
 	clear(&state.frames)
 	sweep_restart()
-	ramps_reset(&state.ramps)
+	ramps_restart()
 	rebuild_node_ids()
 	scene_moved()
 }

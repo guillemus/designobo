@@ -337,8 +337,8 @@ preview_room :: proc(previews: ^Previews, frame: ^Frame) -> bool {
 
 	instance_count := len(previews.batch.instances)
 	flush_ms := sched_pics_ms(instance_count + 2 * len(frame.nodes)) - sched_pics_ms(instance_count)
-	estimate_ms := max(sched_estimate(.Picture, len(frame.nodes)), screen_cost(frame, false))
-	return sched_room_ms(.Picture, estimate_ms + flush_ms)
+	estimate_ms := max(sched_estimate(unit_picture, len(frame.nodes)), screen_cost(frame, false))
+	return sched_room_ms(unit_picture, estimate_ms + flush_ms)
 }
 
 screen_cost :: proc(frame: ^Frame, live: bool) -> f64 {
@@ -875,7 +875,7 @@ previews_strip :: proc() {
 			continue
 		}
 
-		if !sched_room(.Strip) {
+		if !sched_room(unit_strip) {
 			state.more_frames = true
 			return
 		}
@@ -885,7 +885,7 @@ previews_strip :: proc() {
 			continue
 		}
 
-		sched_unit_begin(.Strip)
+		sched_unit_begin(unit_strip)
 		prof.zone("strip frame")
 		has_kids := len(frame.nodes) > 1
 		root_id := frame_id(frame)
@@ -928,7 +928,7 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 		return
 	}
 
-	sched_unit_begin(.Picture)
+	sched_unit_begin(unit_picture)
 	defer sched_unit_end(len(frame.nodes))
 	mark := sched_mark()
 	defer previews.screens[id].pic_ms = sched_own_ms(mark)

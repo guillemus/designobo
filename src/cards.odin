@@ -366,9 +366,9 @@ cards_install :: proc(designs: ^Designs) {
 	defer delete(arrived)
 
 	installed := 0
-	for ; installed < len(arrived) && render.sched_room(.Card); installed += 1 {
+	for ; installed < len(arrived) && render.sched_room(render.unit_card); installed += 1 {
 		got := arrived[installed]
-		render.sched_unit_begin(.Card)
+		render.sched_unit_begin(render.unit_card)
 		card_arrived(designs, got, true)
 		render.sched_unit_end()
 		delete(got.row.deps, runtime.heap_allocator())

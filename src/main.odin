@@ -96,7 +96,9 @@ main :: proc() {
 
 	_ = sdl.SetGPUSwapchainParameters(gpu_device, platform.state.window, .SDR, .VSYNC)
 	swapchain_format := sdl.GetGPUSwapchainTextureFormat(gpu_device, platform.state.window)
-	render.host_init(gpu_device, platform.state.window, swapchain_format, FONTS)
+	bundled_fonts := FONTS
+	render.host_init(gpu_device, platform.state.window, swapchain_format, bundled_fonts[:])
+	render.host.font_resolve = render.families_resolve
 	render.host.hidden = platform.state.hidden
 	render.host.image_source = proc(url: string) -> []u8 {
 		if strings.has_prefix(url, "data:") {

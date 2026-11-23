@@ -149,7 +149,9 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 	}
 
 	swapchain_format := sdl.GetGPUSwapchainTextureFormat(device, window)
-	render.host_init(device, window, swapchain_format, FONTS)
+	bundled_fonts := FONTS
+	render.host_init(device, window, swapchain_format, bundled_fonts[:])
+	render.host.font_resolve = render.families_resolve
 	render.host.hidden = hidden
 
 	density := pixel_ratio

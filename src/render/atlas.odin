@@ -275,7 +275,7 @@ atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> 
 		return latest, true
 	}
 
-	if raster_budget_spent(.Glyph) {
+	if raster_budget_spent(UNIT_GLYPH) {
 		if has_latest {
 			atlas.pages[latest.page].last_frame = state.frame_index
 		}
@@ -287,7 +287,7 @@ atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> 
 	prof.zone("glyph raster")
 	raster_start := host_now()
 	defer state.stats.raster_us += u32((host_now() - raster_start) * 1000)
-	sched_unit_begin(.Glyph)
+	sched_unit_begin(UNIT_GLYPH)
 	defer sched_unit_end()
 
 	font_face := &state.fonts[font]

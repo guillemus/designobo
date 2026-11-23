@@ -127,14 +127,14 @@ vector_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (vector: Vec
 	if glyph_font.state != .Ready {
 		return {}, false, false
 	}
-	if raster_budget_spent(.Glyph) {
+	if raster_budget_spent(UNIT_GLYPH) {
 		return {}, false, true
 	}
 
 	prof.zone("glyph curves")
 	start_time := host_now()
 	defer state.stats.raster_us += u32((host_now() - start_time) * 1000)
-	sched_unit_begin(.Glyph)
+	sched_unit_begin(UNIT_GLYPH)
 	defer sched_unit_end()
 
 	vector = vector_glyph_build(store, font, glyph)
