@@ -35,13 +35,7 @@ inset :: proc(area: Rect, amount: f32) -> Rect {
 	return {area.x + amount, area.y + amount, area.w - 2 * amount, area.h - 2 * amount}
 }
 
-intersect :: proc(a, b: Rect) -> Rect {
-	left := max(a.x, b.x)
-	top := max(a.y, b.y)
-	right := min(a.x + a.w, b.x + b.w)
-	bottom := min(a.y + a.h, b.y + b.h)
-	return {left, top, max(right - left, 0), max(bottom - top, 0)}
-}
+intersect :: render.rect_intersect
 
 device_clip :: proc() -> [4]f32 {
 	clip := paint_clip

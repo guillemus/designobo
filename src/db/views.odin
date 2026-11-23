@@ -1,6 +1,5 @@
 package db
 
-import "core:c"
 import "core:fmt"
 import "core:log"
 import "core:mem"
@@ -212,20 +211,12 @@ get_view_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator
 		deps    = deps_of(col_bytes(stmt, 3), allocator),
 	}
 
-	bytes_blob: ^Blob_Handle
-	if sqlite3_blob_open(views_conn, "main", "frame_views", "bytes", frame, 0, &bytes_blob) != SQLITE_OK {
-		sqlite3_blob_close(bytes_blob)
-		return {}, false
-	}
-	defer sqlite3_blob_close(bytes_blob)
-
-	stored_size := int(sqlite3_blob_bytes(bytes_blob))
-	size := min(max_bytes, stored_size)
-	view.bytes = make([]u8, size, allocator)
-	if sqlite3_blob_read(bytes_blob, raw_data(view.bytes), c.int(size), 0) != SQLITE_OK {
+	bytes, ok := blob_head(views_conn, "frame_views", "bytes", frame, max_bytes, allocator)
+	if !ok {
 		return {}, false
 	}
 
+	view.bytes = bytes
 	return view, true
 }
 

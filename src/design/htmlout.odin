@@ -602,7 +602,7 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			}
 
 		case .Percent:
-			percent := strings.concatenate({css_format_number(side.size.percent), "%"})
+			percent := css_percent(side.size.percent)
 			add_decl(&decls, side.prop, percent)
 
 		case .Hug:
@@ -845,8 +845,7 @@ gradient_css :: proc(gradient: Linear_Gradient) -> string {
 	for stop in gradient.stops {
 		part := color_css(stop.color)
 		if position, ok := stop.pos.?; ok {
-			percent := css_format_float(round2(position * 100))
-			part = strings.concatenate({part, " ", percent, "%"})
+			part = strings.concatenate({part, " ", css_percent(position * 100, context.temp_allocator)})
 		}
 
 		append(&parts, part)

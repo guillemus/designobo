@@ -430,7 +430,7 @@ is_empty_text :: proc(el: ^Html_Node, style: ^Style) -> bool {
 
 // is_text_only reports an element whose content is a text: some text, and only inline content.
 is_text_only :: proc(parser: ^Document_Parser, el: ^Html_Node, style: ^Style, parent: Parent_Context) -> bool {
-	has_text := strings.trim(text_content(el), " \t\n\r\f") != ""
+	has_text := strings.trim(text_content(el), CSS_SPACE) != ""
 	if !has_text && !is_empty_text(el, style) {
 		return false
 	}
@@ -1650,7 +1650,7 @@ position_of :: proc(decls: []Decl) -> string {
 	position := ""
 	for decl in decls {
 		if decl.prop == "position" {
-			position = lower(strings.trim_space(decl.value))
+			position = trim_lower(decl.value)
 		}
 	}
 
@@ -1767,7 +1767,7 @@ rewrite_component_tags :: proc(src: string, lib: ^Library, shifts: ^[dynamic]Tag
 		}
 
 		attrs := src[name_end:tag_end]
-		trimmed := strings.trim_right(attrs, " \t\n\r")
+		trimmed := strings.trim_right(attrs, CSS_SPACE)
 		self_closing := strings.has_suffix(trimmed, "/")
 		if self_closing {
 			attrs = trimmed[:len(trimmed) - 1]
@@ -2003,7 +2003,7 @@ parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_
 			return nil
 		}
 
-		word := lower(strings.trim_space(value))
+		word := trim_lower(value)
 		is_boolean_word := word == "true" || word == "false"
 		if param.type == PARAM_TEXT && is_boolean_word {
 			warn(

@@ -43,15 +43,15 @@ MEASURE_APP_H :: 1000
 
 board_open :: proc(page: i64) -> (Board, string) {
 	board: Board
-	project_id, found := db.page_project(page)
-	if !found {
-		return board, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	project_id, err := cli_page_project(page)
+	if err != "" {
+		return board, err
 	}
 
 	board.designs = load_designs(project_id)
 	board.page = page
 	board.changed = make([dynamic]^Design)
-	err := board_measure(&board)
+	err = board_measure(&board)
 
 	return board, err
 }
@@ -329,12 +329,7 @@ cli_placement :: proc(args: Cli_Args) -> (Placement, string) {
 	}
 
 	err: string
-	placement.x, err = cli_num(args, "x")
-	if err != "" {
-		return placement, err
-	}
-	placement.y, err = cli_num(args, "y")
-	if err != "" {
+	if placement.x, placement.y, err = cli_xy(args); err != "" {
 		return placement, err
 	}
 
@@ -587,11 +582,7 @@ pin_title :: proc(board: ^Board) {
 }
 
 cli_title :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "title"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "title")
 	if err != "" {
 		return err
 	}
@@ -672,10 +663,9 @@ repin_title :: proc(page: i64) -> string {
 }
 
 html_escape :: proc(text: string) -> string {
-	escaped, _ := strings.replace_all(text, "&", "&amp;")
-	escaped, _ = strings.replace_all(escaped, "<", "&lt;")
-	escaped, _ = strings.replace_all(escaped, ">", "&gt;")
-	return escaped
+	builder := strings.builder_make()
+	design.html_escape(&builder, text)
+	return strings.to_string(builder)
 }
 
 NOTE_RULE :: "rgba(255, 255, 255, 0.14)"
@@ -997,11 +987,7 @@ cli_text_arg :: proc(args: Cli_Args, from: int) -> (string, string) {
 }
 
 cli_note :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "note"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "note")
 	if err != "" {
 		return err
 	}
@@ -1057,11 +1043,7 @@ cli_note :: proc(args: Cli_Args) -> string {
 }
 
 cli_edit_note :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "edit-note"); err != "" {
-		return err
-	}
-
-	id, err := cli_id(args, 0)
+	id, err := cli_need_id(args, 2, "edit-note")
 	if err != "" {
 		return err
 	}
@@ -1112,11 +1094,7 @@ cli_edit_note :: proc(args: Cli_Args) -> string {
 }
 
 cli_caption :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "caption"); err != "" {
-		return err
-	}
-
-	id, err := cli_id(args, 0)
+	id, err := cli_need_id(args, 2, "caption")
 	if err != "" {
 		return err
 	}
@@ -1403,11 +1381,7 @@ NEW_SECTION_W :: 2000
 NEW_SECTION_H :: 1000
 
 cli_new_section :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 3, "new-section"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 3, "new-section")
 	if err != "" {
 		return err
 	}
@@ -1492,11 +1466,7 @@ cli_new_section :: proc(args: Cli_Args) -> string {
 }
 
 cli_section :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "section"); err != "" {
-		return err
-	}
-
-	id, err := cli_id(args, 0)
+	id, err := cli_need_id(args, 1, "section")
 	if err != "" {
 		return err
 	}
@@ -1595,11 +1565,7 @@ cli_section :: proc(args: Cli_Args) -> string {
 }
 
 cli_arrange :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "arrange"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "arrange")
 	if err != "" {
 		return err
 	}
@@ -1658,19 +1624,12 @@ cli_arrange :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	x_flag, x_err := cli_num(args, "x")
-	if x_err != "" {
-		return x_err
+	x_flag, y_flag, xy_err := cli_xy(args)
+	if xy_err != "" {
+		return xy_err
 	}
-	x := x_flag.? or_else start[0]
 
-	y_flag, y_err := cli_num(args, "y")
-	if y_err != "" {
-		return y_err
-	}
-	y := y_flag.? or_else start[1]
-
-	if err = arrange(&board, items, layout, args, x, y); err != "" {
+	if err = arrange(&board, items, layout, args, x_flag.? or_else start[0], y_flag.? or_else start[1]); err != "" {
 		return err
 	}
 
@@ -2255,11 +2214,7 @@ project_of_page :: proc(page: i64) -> i64 {
 }
 
 cli_edit_arrow :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "edit-arrow"); err != "" {
-		return err
-	}
-
-	id, err := cli_id(args, 0)
+	id, err := cli_need_id(args, 1, "edit-arrow")
 	if err != "" {
 		return err
 	}
@@ -2361,16 +2316,12 @@ arrow_line :: proc(arrow: db.Arrow) -> string {
 }
 
 cli_arrows :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "arrows"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 1, "arrows")
 	if err != "" {
 		return err
 	}
-	if _, found := db.page_project(page); !found {
-		return fmt.aprintf("no page %d", page)
+	if _, page_err := cli_page_project(page); page_err != "" {
+		return page_err
 	}
 
 	arrows := db.list_arrows(page)
@@ -2546,11 +2497,7 @@ view_line :: proc(frame: ^Design, board: ^Board) {
 }
 
 cli_new_view :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "new-view"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "new-view")
 	if err != "" {
 		return err
 	}
@@ -2654,16 +2601,12 @@ BOARD_SHOT_W :: 1600
 BOARD_SHOT_H :: 1000
 
 cli_board :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "board"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 1, "board")
 	if err != "" {
 		return err
 	}
-	if _, found := db.page_project(page); !found {
-		return fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	if _, page_err := cli_page_project(page); page_err != "" {
+		return page_err
 	}
 
 	out_path := args.flags["o"]
@@ -3031,11 +2974,7 @@ Finding :: struct {
 }
 
 cli_new_findings :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "new-findings"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "new-findings")
 	if err != "" {
 		return err
 	}

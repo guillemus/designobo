@@ -72,8 +72,18 @@ css_px :: proc(v: f64, allocator := context.allocator) -> string {
 	return strings.concatenate({number, "px"}, allocator)
 }
 
+css_percent :: proc(v: f64, allocator := context.allocator) -> string {
+	return strings.concatenate({css_format_number(v, context.temp_allocator), "%"}, allocator)
+}
+
+CSS_SPACE :: " \t\n\r\f"
+
 css_is_space :: proc(r: rune) -> bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f'
+}
+
+trim_lower :: proc(s: string) -> string {
+	return lower(strings.trim_space(s))
 }
 
 lower :: proc(s: string) -> string {

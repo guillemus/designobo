@@ -27,7 +27,7 @@ color_css :: proc(color: Color) -> string {
 // parse_color reads every common CSS colour form: hex, named colours, rgb(), hsl(), hwb(),
 // oklab() and oklch(), in legacy comma and modern space syntax.
 parse_color :: proc(value: string) -> (Color, bool) {
-	value := lower(strings.trim_space(value))
+	value := trim_lower(value)
 	if value == "" {
 		return {}, false
 	}

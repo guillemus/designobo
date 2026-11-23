@@ -192,7 +192,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 	defer exec(`PRAGMA foreign_keys = ON`)
 
 	for {
-		if !exec(`BEGIN IMMEDIATE`) {
+		if !begin() {
 			return false
 		}
 
@@ -210,7 +210,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 
 		if empty() {
 			set_latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
-			created := exec(SCHEMA) && exec(set_latest_version) && exec(`COMMIT`)
+			created := exec(SCHEMA) && exec(set_latest_version) && commit()
 			if !created {
 				if sqlite3_get_autocommit(conn) == 0 {
 					rollback()
@@ -230,7 +230,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 
 		next_step := steps[current_version]
 		set_next_version := fmt.tprintf("PRAGMA user_version = %d", current_version + 1)
-		migrated := exec(next_step) && keys_hold() && exec(set_next_version) && exec(`COMMIT`)
+		migrated := exec(next_step) && keys_hold() && exec(set_next_version) && commit()
 		if !migrated {
 			if sqlite3_get_autocommit(conn) == 0 {
 				rollback()

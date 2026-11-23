@@ -200,12 +200,12 @@ paint_box :: #force_inline proc(node: ^Node) -> Rect {
 // Whether the frame point (px, py) is on the node's box where it paints.
 node_contains :: proc(node: ^Node, px, py: f32) -> bool {
 	if xform_plain(node.xform) {
-		return rect_contains(paint_box(node), px, py)
+		return rect_contains(paint_box(node), {px, py})
 	}
 
 	inv := xform_inverse(node.xform) or_return
 	local_point := xform_point(inv, px, py)
-	return rect_contains(node.box, local_point.x, local_point.y)
+	return rect_contains(node.box, local_point)
 }
 
 node_world_rect :: proc(id: string) -> (r: [4]f64, ok: bool) {

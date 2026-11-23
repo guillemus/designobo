@@ -1,6 +1,5 @@
 package db
 
-import "core:c"
 
 Frame :: struct {
 	id, page:      i64,
@@ -90,20 +89,7 @@ frame_stored :: proc(id: i64, allocator := context.allocator) -> (Frame_Stored, 
 }
 
 frame_head :: proc(id: i64, max_bytes: int, allocator := context.allocator) -> string {
-	html_blob: ^Blob_Handle
-	if sqlite3_blob_open(conn, "main", "frames", "html", id, 0, &html_blob) != SQLITE_OK {
-		sqlite3_blob_close(html_blob)
-		return ""
-	}
-	defer sqlite3_blob_close(html_blob)
-
-	html_size := int(sqlite3_blob_bytes(html_blob))
-	size := min(max_bytes, html_size)
-	head := make([]u8, size, allocator)
-	if sqlite3_blob_read(html_blob, raw_data(head), c.int(size), 0) != SQLITE_OK {
-		return ""
-	}
-
+	head, _ := blob_head(conn, "frames", "html", id, max_bytes, allocator)
 	return string(head)
 }
 

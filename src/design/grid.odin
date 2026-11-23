@@ -92,7 +92,7 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 			return nil, false
 		}
 
-		count = lower(strings.trim_space(count))
+		count = trim_lower(count)
 		if count == "auto-fill" || count == "auto-fit" {
 			repeat_once := false
 			switch {
@@ -234,7 +234,7 @@ computer_track :: proc(computer: ^Computer, decl: Decl, token: string) -> (Track
 }
 
 track_size :: proc(computer: ^Computer, token: string) -> (Track_Size, bool) {
-	size_text := lower(strings.trim_space(token))
+	size_text := trim_lower(token)
 	switch size_text {
 	case "auto":
 		return Track_Size{unit = .Auto}, true

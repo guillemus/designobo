@@ -424,13 +424,6 @@ clipboard_get :: proc(allocator := context.allocator) -> string {
 	return text
 }
 
-Rect :: struct {
-	x, y, w, h: f32,
-}
+Rect :: render.Rect
 
-contains :: proc(rect: Rect, point: [2]f32) -> bool {
-	inside_x := point.x >= rect.x && point.x < rect.x + rect.w
-	inside_y := point.y >= rect.y && point.y < rect.y + rect.h
-
-	return inside_x && inside_y
-}
+contains :: render.rect_contains

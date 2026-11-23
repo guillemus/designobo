@@ -14,6 +14,7 @@ import "render"
 Frame_Nodes :: struct {
 	frame: i64,
 	nodes: [dynamic]string,
+	whole: bool,
 }
 
 @(private = "file")
@@ -27,25 +28,25 @@ FALLBACK_FRAME_WIDTH :: 400
 
 group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 	groups := make([dynamic]Frame_Nodes, tick_alloc())
-	outer: for id in ids {
+	for id in ids {
 		frame_id := frame_of_node(id)
 		if frame_id == 0 {
 			continue
 		}
 
-		for &group in groups {
-			if group.frame == frame_id {
-				append(&group.nodes, id)
-				continue outer
+		group: ^Frame_Nodes
+		for &existing in groups {
+			if existing.frame == frame_id {
+				group = &existing
 			}
 		}
-
-		new_group := Frame_Nodes {
-			frame = frame_id,
-			nodes = make([dynamic]string, tick_alloc()),
+		if group == nil {
+			append(&groups, Frame_Nodes{frame = frame_id, nodes = make([dynamic]string, tick_alloc())})
+			group = &groups[len(groups) - 1]
 		}
-		append(&new_group.nodes, id)
-		append(&groups, new_group)
+
+		append(&group.nodes, id)
+		group.whole ||= is_root(id)
 	}
 
 	return groups
@@ -311,14 +312,7 @@ delete_selection :: proc() {
 	tx_begin()
 
 	for &group in group_by_frame(app.selection[:]) {
-		whole_frame := false
-		for id in group.nodes {
-			if is_root(id) {
-				whole_frame = true
-			}
-		}
-
-		if whole_frame {
+		if group.whole {
 			captions := make([dynamic]i64, tick_alloc())
 			for other in app.frames {
 				if is_note(other) && other.parent == group.frame {
@@ -382,15 +376,8 @@ duplicate_selection :: proc() {
 			continue
 		}
 
-		whole_frame := false
-		for id in group.nodes {
-			if is_root(id) {
-				whole_frame = true
-			}
-		}
-
 		context.allocator = design_alloc()
-		if whole_frame {
+		if group.whole {
 			stored: Maybe(design.Stored_Frame)
 			if !frame.edited {
 				load_stored(frame)

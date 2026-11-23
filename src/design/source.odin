@@ -133,7 +133,7 @@ style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string)
 
 	kept: [dynamic]Style_Update
 	for update in updates {
-		if update.prop == "display" && lower(strings.trim_space(update.value)) == "none" {
+		if update.prop == "display" && trim_lower(update.value) == "none" {
 			warn(scope, "display", "none", "the frame itself cannot be hidden", "")
 			continue
 		}
@@ -393,7 +393,7 @@ restyle :: proc(style: string, updates: []Style_Update) -> string {
 		for segment, segment_index in segments {
 			text := style[segment[0]:segment[1]]
 			prop, _, _ := cut(text, ":")
-			prop_name := strings.to_lower(strings.trim_space(prop))
+			prop_name := trim_lower(prop)
 			if slice.contains(gone[:], prop_name) {
 				last_gone = segment_index == len(segments) - 1
 				continue
@@ -403,11 +403,11 @@ restyle :: proc(style: string, updates: []Style_Update) -> string {
 
 		restyled := strings.to_string(builder)
 		if last_gone {
-			trimmed := strings.trim_right(restyled, " \t\n")
+			trimmed := strings.trim_right(restyled, CSS_SPACE)
 			restyled = strings.trim_suffix(trimmed, ";")
 		}
 		if update.value != "" {
-			restyled = strings.trim_right(restyled, " \t\n")
+			restyled = strings.trim_right(restyled, CSS_SPACE)
 			if restyled != "" && !strings.has_suffix(restyled, ";") {
 				restyled = strings.concatenate({restyled, ";"})
 			}
@@ -715,7 +715,7 @@ update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Doc
 
 		for update in updates {
 			if update.prop == "display" {
-				display := lower(strings.trim_space(update.value))
+				display := trim_lower(update.value)
 				if display == "none" {
 					if !edit.root {
 						tag = tag_set(tag, "hidden", "", true)

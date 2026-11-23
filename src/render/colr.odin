@@ -66,47 +66,6 @@ COLR_COMPOSITE_SRC_OVER :: 3
 @(private = "file")
 COLR_FOREGROUND_INDEX :: 0xFFFF
 
-Affine :: struct {
-	xx, yx, xy, yy, dx, dy: f32,
-}
-
-AFFINE_IDENTITY :: Affine{1, 0, 0, 1, 0, 0}
-
-// a after b
-affine_mul :: proc(a, b: Affine) -> Affine {
-	return {
-		xx = a.xx * b.xx + a.xy * b.yx,
-		yx = a.yx * b.xx + a.yy * b.yx,
-		xy = a.xx * b.xy + a.xy * b.yy,
-		yy = a.yx * b.xy + a.yy * b.yy,
-		dx = a.xx * b.dx + a.xy * b.dy + a.dx,
-		dy = a.yx * b.dx + a.yy * b.dy + a.dy,
-	}
-}
-
-affine_inverse :: proc(a: Affine) -> (Affine, bool) {
-	det := a.xx * a.yy - a.xy * a.yx
-	if abs(det) < 1e-12 {
-		return {}, false
-	}
-
-	inv_det := 1 / det
-	inverse := Affine {
-		xx = a.yy * inv_det,
-		yx = -a.yx * inv_det,
-		xy = -a.xy * inv_det,
-		yy = a.xx * inv_det,
-	}
-	inverse.dx = -(inverse.xx * a.dx + inverse.xy * a.dy)
-	inverse.dy = -(inverse.yx * a.dx + inverse.yy * a.dy)
-
-	return inverse, true
-}
-
-affine_apply :: proc(a: Affine, p: [2]f32) -> [2]f32 {
-	return {a.xx * p.x + a.xy * p.y + a.dx, a.yx * p.x + a.yy * p.y + a.dy}
-}
-
 @(private = "file")
 Builder :: struct {
 	store:           ^Glyph_Store,
@@ -164,8 +123,8 @@ put_f32 :: #force_inline proc(builder: ^Builder, value: f32) {
 }
 
 @(private = "file")
-put_affine :: proc(builder: ^Builder, a: Affine) {
-	values := [6]f32{a.xx, a.yx, a.xy, a.yy, a.dx, a.dy}
+put_affine :: proc(builder: ^Builder, a: Xform) {
+	values := [6]f32{a.scale, a.yx, a.xy, a.scale_y, a.offset_x, a.offset_y}
 	for value in values {
 		put_f32(builder, value)
 	}
@@ -268,7 +227,10 @@ build_color :: proc(store: ^Glyph_Store, font_index: int, font: ^Font, glyph: u3
 
 	put(&builder, 0)
 	put(&builder, 0)
-	root_to_em := Affine{font.em_per_unit, 0, 0, font.em_per_unit, 0, 0}
+	root_to_em := Xform {
+		scale   = font.em_per_unit,
+		scale_y = font.em_per_unit,
+	}
 	box := emit(&builder, root, root_to_em)
 	if !box_empty(builder.clip) {
 		box = box_intersect(box, builder.clip)
@@ -426,7 +388,7 @@ word_box :: proc(words: []u32, at: int) -> [4]f32 {
 
 // Emits the paint's layers, `to_em` mapping its space (font units) to em. Returns their bounds in em.
 @(private = "file")
-emit :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Affine) -> [4]f32 {
+emit :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Xform) -> [4]f32 {
 	paint: FT_COLR_Paint
 	if builder.failed || !FT_Get_Paint(builder.font.face, op, &paint) {
 		return EMPTY_BOX
@@ -503,7 +465,7 @@ emit :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Affine) -> [4]f32 {
 	     FT_COLR_PAINTFORMAT_ROTATE,
 	     FT_COLR_PAINTFORMAT_SKEW:
 		child, child_transform := paint_transform(&paint)
-		child_to_em := affine_mul(to_em, child_transform)
+		child_to_em := xform_mul(to_em, child_transform)
 		return emit(builder, child, child_to_em)
 
 	case FT_COLR_PAINTFORMAT_COMPOSITE:
@@ -531,34 +493,52 @@ emit :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Affine) -> [4]f32 {
 
 // The transform a paint applies to its child (child space -> paint space).
 @(private = "file")
-paint_transform :: proc(paint: ^FT_COLR_Paint) -> (FT_Opaque_Paint, Affine) {
-	around_center :: proc(transform: Affine, center_x, center_y: f32) -> Affine {
-		from_center := Affine{1, 0, 0, 1, -center_x, -center_y}
-		back_to_center := Affine{1, 0, 0, 1, center_x, center_y}
-		centered := affine_mul(transform, from_center)
-		return affine_mul(back_to_center, centered)
+paint_transform :: proc(paint: ^FT_COLR_Paint) -> (FT_Opaque_Paint, Xform) {
+	around_center :: proc(transform: Xform, center_x, center_y: f32) -> Xform {
+		from_center := Xform {
+			scale    = 1,
+			scale_y  = 1,
+			offset_x = -center_x,
+			offset_y = -center_y,
+		}
+		back_to_center := Xform {
+			scale    = 1,
+			scale_y  = 1,
+			offset_x = center_x,
+			offset_y = center_y,
+		}
+		centered := xform_mul(transform, from_center)
+		return xform_mul(back_to_center, centered)
 	}
 
 	switch paint.format {
 	case FT_COLR_PAINTFORMAT_TRANSFORM:
 		ft_affine := paint.transform.affine
-		transform := Affine {
-			xx = fixed(ft_affine.xx),
-			yx = fixed(ft_affine.yx),
-			xy = fixed(ft_affine.xy),
-			yy = fixed(ft_affine.yy),
-			dx = fixed(ft_affine.dx),
-			dy = fixed(ft_affine.dy),
+		transform := Xform {
+			scale    = fixed(ft_affine.xx),
+			yx       = fixed(ft_affine.yx),
+			xy       = fixed(ft_affine.xy),
+			scale_y  = fixed(ft_affine.yy),
+			offset_x = fixed(ft_affine.dx),
+			offset_y = fixed(ft_affine.dy),
 		}
 		return paint.transform.paint, transform
 
 	case FT_COLR_PAINTFORMAT_TRANSLATE:
-		translation := Affine{1, 0, 0, 1, fixed(paint.translate.dx), fixed(paint.translate.dy)}
+		translation := Xform {
+			scale    = 1,
+			scale_y  = 1,
+			offset_x = fixed(paint.translate.dx),
+			offset_y = fixed(paint.translate.dy),
+		}
 		return paint.translate.paint, translation
 
 	case FT_COLR_PAINTFORMAT_SCALE:
 		scale := paint.scale
-		scaling := Affine{fixed(scale.sx), 0, 0, fixed(scale.sy), 0, 0}
+		scaling := Xform {
+			scale   = fixed(scale.sx),
+			scale_y = fixed(scale.sy),
+		}
 		return scale.paint, around_center(scaling, fixed(scale.center_x), fixed(scale.center_y))
 
 	case FT_COLR_PAINTFORMAT_ROTATE:
@@ -566,23 +546,33 @@ paint_transform :: proc(paint: ^FT_COLR_Paint) -> (FT_Opaque_Paint, Affine) {
 		angle := fixed(rotate.angle) * math.PI
 		cos_angle := math.cos(angle)
 		sin_angle := math.sin(angle)
-		rotation := Affine{cos_angle, sin_angle, -sin_angle, cos_angle, 0, 0}
+		rotation := Xform {
+			scale   = cos_angle,
+			yx      = sin_angle,
+			xy      = -sin_angle,
+			scale_y = cos_angle,
+		}
 		return rotate.paint, around_center(rotation, fixed(rotate.center_x), fixed(rotate.center_y))
 
 	case FT_COLR_PAINTFORMAT_SKEW:
 		skew := paint.skew
 		tan_x := math.tan(fixed(skew.ax) * math.PI)
 		tan_y := math.tan(fixed(skew.ay) * math.PI)
-		skewing := Affine{1, tan_y, -tan_x, 1, 0, 0}
+		skewing := Xform {
+			scale   = 1,
+			yx      = tan_y,
+			xy      = -tan_x,
+			scale_y = 1,
+		}
 		return skew.paint, around_center(skewing, fixed(skew.center_x), fixed(skew.center_y))
 	}
 
-	return {}, AFFINE_IDENTITY
+	return {}, XFORM_IDENTITY
 }
 
 // Follows transforms below a glyph down to a fill; the returned affine maps the fill's space to em.
 @(private = "file")
-follow_transforms :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Affine) -> (FT_COLR_Paint, Affine, bool) {
+follow_transforms :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Xform) -> (FT_COLR_Paint, Xform, bool) {
 	fill: FT_COLR_Paint
 	fill_to_em := to_em
 	current := op
@@ -605,7 +595,7 @@ follow_transforms :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Affine)
 		     FT_COLR_PAINTFORMAT_ROTATE,
 		     FT_COLR_PAINTFORMAT_SKEW:
 			child, child_transform := paint_transform(&fill)
-			fill_to_em = affine_mul(fill_to_em, child_transform)
+			fill_to_em = xform_mul(fill_to_em, child_transform)
 			current = child
 
 		case:
@@ -618,20 +608,23 @@ follow_transforms :: proc(builder: ^Builder, op: FT_Opaque_Paint, to_em: Affine)
 
 // Glyph em (the vector store's units) -> em, for a glyph drawn in paint space `to_em`.
 @(private = "file")
-glyph_to_em :: #force_inline proc(builder: ^Builder, to_em: Affine) -> Affine {
-	upem_scale := Affine{builder.upem, 0, 0, builder.upem, 0, 0}
-	return affine_mul(to_em, upem_scale)
+glyph_to_em :: #force_inline proc(builder: ^Builder, to_em: Xform) -> Xform {
+	upem_scale := Xform {
+		scale   = builder.upem,
+		scale_y = builder.upem,
+	}
+	return xform_mul(to_em, upem_scale)
 }
 
 @(private = "file")
-glyph_box :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Affine) -> [4]f32 {
+glyph_box :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform) -> [4]f32 {
 	outline_to_em := glyph_to_em(builder, to_em)
 	box := EMPTY_BOX
 
 	bbox := outline.bbox
 	corners := [4][2]f32{{bbox[0], bbox[1]}, {bbox[2], bbox[1]}, {bbox[0], bbox[3]}, {bbox[2], bbox[3]}}
 	for corner in corners {
-		mapped := affine_apply(outline_to_em, corner)
+		mapped := xform_point(outline_to_em, corner.x, corner.y)
 		box = box_union(box, {mapped.x, mapped.y, mapped.x, mapped.y})
 	}
 
@@ -640,12 +633,12 @@ glyph_box :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Affine) -> [4
 
 // Band record, bbox, G, glyph lo and size, px-per-em scale: 17 words.
 @(private = "file")
-put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Affine, box: [4]f32) {
+put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform, box: [4]f32) {
 	put(builder, outline.base)
 	put_box(builder, box)
 
 	if outline.base == NO_VECTOR {
-		put_affine(builder, AFFINE_IDENTITY)
+		put_affine(builder, XFORM_IDENTITY)
 		for _ in 0 ..< 6 {
 			put_f32(builder, 0)
 		}
@@ -653,7 +646,7 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Affine, box: 
 	}
 
 	outline_to_em := glyph_to_em(builder, to_em)
-	em_to_outline, ok := affine_inverse(outline_to_em)
+	em_to_outline, ok := xform_inverse(outline_to_em)
 	if !ok {
 		builder.failed = true
 	}
@@ -665,8 +658,8 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Affine, box: 
 	put_f32(builder, outline.bbox[3] - outline.bbox[1])
 
 	// Device px per glyph em along the glyph's axes, per device px per em.
-	scale_x := math.sqrt(outline_to_em.xx * outline_to_em.xx + outline_to_em.yx * outline_to_em.yx)
-	scale_y := math.sqrt(outline_to_em.xy * outline_to_em.xy + outline_to_em.yy * outline_to_em.yy)
+	scale_x := math.sqrt(outline_to_em.scale * outline_to_em.scale + outline_to_em.yx * outline_to_em.yx)
+	scale_y := math.sqrt(outline_to_em.xy * outline_to_em.xy + outline_to_em.scale_y * outline_to_em.scale_y)
 	put_f32(builder, scale_x)
 	put_f32(builder, scale_y)
 }
@@ -724,9 +717,9 @@ palette_color :: proc(builder: ^Builder, color_index: FT_Color_Index) -> (rgba: 
 emit_layer :: proc(
 	builder: ^Builder,
 	outline: Vector_Glyph,
-	to_em: Affine,
+	to_em: Xform,
 	fill: ^FT_COLR_Paint,
-	fill_to_em: Affine,
+	fill_to_em: Xform,
 ) -> [4]f32 {
 	box := builder.clip
 	if outline.base != NO_VECTOR {
@@ -844,7 +837,7 @@ emit_layer :: proc(
 		return EMPTY_BOX
 	}
 
-	em_to_fill, ok := affine_inverse(fill_to_em)
+	em_to_fill, ok := xform_inverse(fill_to_em)
 	if !ok {
 		return EMPTY_BOX
 	}

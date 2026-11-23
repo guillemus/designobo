@@ -456,60 +456,30 @@ run :: proc(step: string) {
 		open_dashboard()
 
 	case "open":
-		found := false
-
-		for project in app.projects {
-			project_name := strings.to_lower(project.name, tick_alloc())
-			wanted_name := strings.to_lower(arg, tick_alloc())
-			if strings.contains(project_name, wanted_name) {
-				open_project(project.id)
-				found = true
-				break
-			}
-		}
-
-		if !found {
+		index := find_named(app.projects[:], arg)
+		if index < 0 {
 			if app.screen != .Dashboard {
 				open_dashboard()
 			}
-
-			for project in app.projects {
-				project_name := strings.to_lower(project.name, tick_alloc())
-				wanted_name := strings.to_lower(arg, tick_alloc())
-				if strings.contains(project_name, wanted_name) {
-					open_project(project.id)
-					found = true
-					break
-				}
-			}
+			index = find_named(app.projects[:], arg)
 		}
 
-		if !found {
+		if index < 0 {
 			say("no project %q", arg)
-		}
-		if found {
+		} else {
+			open_project(app.projects[index].id)
 			settle(OPEN_SETTLE_MAX_S)
 		}
 
 	case "page", "visit":
-		found := false
-		for page in app.pages {
-			page_name := strings.to_lower(page.name, tick_alloc())
-			wanted_name := strings.to_lower(arg, tick_alloc())
-			if !strings.contains(page_name, wanted_name) {
-				continue
-			}
-
-			open_page(page.id)
-			found = true
-			break
-		}
-
-		if !found {
+		index := find_named(app.pages[:], arg)
+		if index < 0 {
 			say("no page %q", arg)
-		}
-		if found && command == "page" {
-			settle(OPEN_SETTLE_MAX_S)
+		} else {
+			open_page(app.pages[index].id)
+			if command == "page" {
+				settle(OPEN_SETTLE_MAX_S)
+			}
 		}
 	case "cam", "camfit":
 		numbers := parse_numbers(arg)
@@ -549,23 +519,11 @@ run :: proc(step: string) {
 
 	case "frame":
 		// Selects the page's first frame whose name contains arg.
-		name := arg
-		found := false
-
-		for listed_frame in app.frames {
-			frame_name := strings.to_lower(listed_frame.name, tick_alloc())
-			wanted_name := strings.to_lower(name, tick_alloc())
-			if !strings.contains(frame_name, wanted_name) {
-				continue
-			}
-
-			select_only(frame_key(listed_frame.id))
-			found = true
-			break
-		}
-
-		if !found {
-			say("no frame %q", name)
+		index := find_named(app.frames[:], arg)
+		if index < 0 {
+			say("no frame %q", arg)
+		} else {
+			select_only(frame_key(app.frames[index].id))
 		}
 	case "fit":
 		fit_view()
@@ -1598,4 +1556,14 @@ script_overlay :: proc() {
 	dot := Rect{mouse.x - dot_size / 2, mouse.y - dot_size / 2, dot_size, dot_size}
 	ui.paint_rect(dot, ui.shade(theme.WHITE, dot_alpha), dot_size / 2)
 	ui.paint_stroke(dot, ui.shade(theme.BLACK, 140), dot_size / 2, 2)
+}
+
+find_named :: proc(items: []$T, wanted: string) -> int {
+	wanted_lower := strings.to_lower(wanted, tick_alloc())
+	for item, index in items {
+		if strings.contains(strings.to_lower(item.name, tick_alloc()), wanted_lower) {
+			return index
+		}
+	}
+	return -1
 }

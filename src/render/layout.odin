@@ -1415,8 +1415,8 @@ rect_union :: proc(a, b: Rect) -> Rect {
 	return {x0, y0, x1 - x0, y1 - y0}
 }
 
-rect_contains :: #force_inline proc(rect: Rect, x, y: f32) -> bool {
-	return x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h
+rect_contains :: #force_inline proc(rect: Rect, point: [2]f32) -> bool {
+	return point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.w && point.y < rect.y + rect.h
 }
 
 // CSS paint order among siblings: negative z-index, in-flow children, positioned ones with

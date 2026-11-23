@@ -129,6 +129,31 @@ cli_id :: proc(args: Cli_Args, index: int) -> (i64, string) {
 	return id, ""
 }
 
+cli_need_id :: proc(args: Cli_Args, count: int, name: string) -> (i64, string) {
+	if err := cli_need(args, count, name); err != "" {
+		return 0, err
+	}
+
+	return cli_id(args, 0)
+}
+
+cli_page_project :: proc(page: i64) -> (i64, string) {
+	project, found := db.page_project(page)
+	if !found {
+		return project, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	}
+
+	return project, ""
+}
+
+cli_has_project :: proc(project: i64) -> string {
+	if _, found := db.get_project(project); !found {
+		return fmt.aprintf("no project %d (projects lists them)", project)
+	}
+
+	return ""
+}
+
 cli_project :: proc(args: Cli_Args, index: int) -> (i64, string) {
 	if id, ok := strconv.parse_i64_of_base(args.positional[index], 10); ok {
 		return id, ""
@@ -170,6 +195,14 @@ cli_num :: proc(args: Cli_Args, name: string) -> (Maybe(f64), string) {
 	}
 
 	return number, ""
+}
+
+cli_xy :: proc(args: Cli_Args) -> (x, y: Maybe(f64), err: string) {
+	if x, err = cli_num(args, "x"); err != "" {
+		return
+	}
+	y, err = cli_num(args, "y")
+	return
 }
 
 cli_join :: proc(parts: []string) -> string {
@@ -492,7 +525,7 @@ cli_projects :: proc() -> string {
 			project.id,
 			project.name,
 			project.frames,
-			cli_ago(project.updated_at),
+			time_ago(project.updated_at),
 		)
 	}
 
@@ -506,8 +539,8 @@ cli_new_project :: proc(name: string) -> string {
 }
 
 cli_pages :: proc(project: i64) -> string {
-	if _, found := db.get_project(project); !found {
-		return fmt.aprintf("no project %d (projects lists them)", project)
+	if err := cli_has_project(project); err != "" {
+		return err
 	}
 
 	designs := load_designs(project)
@@ -531,9 +564,9 @@ cli_page :: proc(args: Cli_Args, index: int) -> (db.Page, i64, string) {
 		return {}, 0, err
 	}
 
-	project, found := db.page_project(id)
-	if !found {
-		return {}, project, fmt.aprintf("no page %d (pages PROJECT lists them)", id)
+	project: i64
+	if project, err = cli_page_project(id); err != "" {
+		return {}, project, err
 	}
 
 	page: db.Page
@@ -565,8 +598,8 @@ cli_new_page :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	if _, found := db.get_project(project); !found {
-		return fmt.aprintf("no project %d (projects lists them)", project)
+	if err := cli_has_project(project); err != "" {
+		return err
 	}
 
 	name := strings.trim_space(cli_join(args.positional[1:]))
@@ -783,25 +816,12 @@ frame_size_text :: proc(doc: design.Document) -> string {
 }
 
 cli_new_frame :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "new-frame"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "new-frame")
 	if err != "" {
 		return err
 	}
 
 	name := strings.trim_space(cli_join(args.positional[1:]))
-
-	x, y: Maybe(f64)
-	if x, err = cli_num(args, "x"); err != "" {
-		return err
-	}
-	if y, err = cli_num(args, "y"); err != "" {
-		return err
-	}
-
 	styles := parse_styles(args.flags["styles"])
 
 	for size_flag in ([]string{"w", "h"}) {
@@ -821,32 +841,9 @@ cli_new_frame :: proc(args: Cli_Args) -> string {
 		styles[property] = value
 	}
 
-	designs, frame, new_err := cli_new_design(page, name, x, y)
+	frame, new_err := cli_create_frame(page, name, styles, args)
 	if new_err != "" {
 		return new_err
-	}
-
-	if len(styles) > 0 {
-		styled_doc, result, style_err := design.update_styles(frame.doc, {frame.doc.root.id}, styles)
-		if style_err == "" {
-			style_err = design.rejected(result.warnings[:])
-		}
-
-		if style_err != "" {
-			db.delete_frame(frame.id)
-			return style_err
-		}
-
-		frame.doc = styled_doc
-	}
-
-	if err = save_designs(designs, {frame}); err != "" {
-		db.delete_frame(frame.id)
-		return err
-	}
-
-	if err = cli_place_new(page, frame, args); err != "" {
-		return err
 	}
 
 	fmt.printf(
@@ -861,11 +858,7 @@ cli_new_frame :: proc(args: Cli_Args) -> string {
 }
 
 cli_add_image :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 2, "add-image"); err != "" {
-		return err
-	}
-
-	page, err := cli_id(args, 0)
+	page, err := cli_need_id(args, 2, "add-image")
 	if err != "" {
 		return err
 	}
@@ -883,13 +876,7 @@ cli_add_image :: proc(args: Cli_Args) -> string {
 
 	url = strings.clone(url)
 
-	x, y, wanted_width: Maybe(f64)
-	if x, err = cli_num(args, "x"); err != "" {
-		return err
-	}
-	if y, err = cli_num(args, "y"); err != "" {
-		return err
-	}
+	wanted_width: Maybe(f64)
 	if wanted_width, err = cli_num(args, "w"); err != "" {
 		return err
 	}
@@ -905,27 +892,15 @@ cli_add_image :: proc(args: Cli_Args) -> string {
 		name = image_name(path)
 	}
 
-	designs, frame, new_err := cli_new_design(page, name, x, y)
+	frame, new_err := cli_create_frame(
+		page,
+		name,
+		image_frame_styles(url, image_w, image_h),
+		args,
+		reject_warnings = false,
+	)
 	if new_err != "" {
 		return new_err
-	}
-
-	styles := image_frame_styles(url, image_w, image_h)
-	styled_doc, _, style_err := design.update_styles(frame.doc, {frame.doc.root.id}, styles)
-	if style_err != "" {
-		db.delete_frame(frame.id)
-		return style_err
-	}
-
-	frame.doc = styled_doc
-
-	if err = save_designs(designs, {frame}); err != "" {
-		db.delete_frame(frame.id)
-		return err
-	}
-
-	if err = cli_place_new(page, frame, args); err != "" {
-		return err
 	}
 
 	fmt.printf(
@@ -951,16 +926,55 @@ parse_styles :: proc(text: string) -> design.Styles {
 }
 
 // cli_new_design adds an empty frame to a page, right of what's there.
+cli_create_frame :: proc(
+	page: i64,
+	name: string,
+	styles: design.Styles,
+	args: Cli_Args,
+	reject_warnings := true,
+) -> (
+	^Design,
+	string,
+) {
+	x, y, err := cli_xy(args)
+	if err != "" {
+		return nil, err
+	}
+
+	designs, frame, new_err := cli_new_design(page, name, x, y)
+	if new_err != "" {
+		return nil, new_err
+	}
+
+	if len(styles) > 0 {
+		styled_doc, result, style_err := design.update_styles(frame.doc, {frame.doc.root.id}, styles)
+		if style_err == "" && reject_warnings {
+			style_err = design.rejected(result.warnings[:])
+		}
+		if style_err != "" {
+			return nil, style_err
+		}
+
+		frame.doc = styled_doc
+	}
+
+	if err = save_designs(designs, {frame}); err != "" {
+		return nil, err
+	}
+
+	return frame, cli_place_new(page, frame, args)
+}
+
 cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, ^Design, string) {
-	project_id, found := db.page_project(page)
-	if !found {
-		return nil, nil, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	project_id, err := cli_page_project(page)
+	if err != "" {
+		return nil, nil, err
 	}
 
 	designs := load_designs(project_id)
 	spot := page_spot(designs, page, 0, x, y)
-	frame, err := new_design(designs, page, name, spot.x, spot.y)
-	return designs, frame, err
+	frame, new_err := new_design(designs, page, name, spot.x, spot.y)
+	return designs, frame, new_err
 }
 
 page_spot :: proc(designs: ^Designs, page, skip: i64, x, y: Maybe(f64)) -> [2]f64 {
@@ -1147,11 +1161,7 @@ cli_delete_frame :: proc(id: i64) -> string {
 }
 
 cli_move :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "move"); err != "" {
-		return err
-	}
-
-	id, err := cli_id(args, 0)
+	id, err := cli_need_id(args, 1, "move")
 	if err != "" {
 		return err
 	}
@@ -1181,10 +1191,8 @@ cli_move :: proc(args: Cli_Args) -> string {
 		page = parsed_page
 	}
 
-	found: bool
-	project, found = db.page_project(page)
-	if !found {
-		return fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	if project, err = cli_page_project(page); err != "" {
+		return err
 	}
 
 	for listed in db.list_pages(project) {
@@ -1194,10 +1202,7 @@ cli_move :: proc(args: Cli_Args) -> string {
 	}
 
 	x, y: Maybe(f64)
-	if x, err = cli_num(args, "x"); err != "" {
-		return err
-	}
-	if y, err = cli_num(args, "y"); err != "" {
+	if x, y, err = cli_xy(args); err != "" {
 		return err
 	}
 
@@ -1572,28 +1577,10 @@ write_target :: proc(doc: design.Document, args: Cli_Args) -> design.Target {
 	return into
 }
 
-cli_ago :: proc(unix_time: i64) -> string {
-	seconds := db.now_unix() - unix_time
-	switch {
-	case seconds < SECONDS_PER_MINUTE:
-		return "just now"
-	case seconds < SECONDS_PER_HOUR:
-		return fmt.aprintf("%dm ago", seconds / SECONDS_PER_MINUTE)
-	case seconds < SECONDS_PER_DAY:
-		return fmt.aprintf("%dh ago", seconds / SECONDS_PER_HOUR)
-	}
-
-	return fmt.aprintf("%dd ago", seconds / SECONDS_PER_DAY)
-}
-
 // cli_screenshot runs this binary again as the app, hidden, to draw the frame alone as the
 // canvas does.
 cli_screenshot :: proc(args: Cli_Args) -> string {
-	if err := cli_need(args, 1, "screenshot"); err != "" {
-		return err
-	}
-
-	id, err := cli_id(args, 0)
+	id, err := cli_need_id(args, 1, "screenshot")
 	if err != "" {
 		return err
 	}
@@ -1688,8 +1675,8 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	if _, found := db.get_project(project); !found {
-		return fmt.aprintf("no project %d (projects lists them)", project)
+	if err := cli_has_project(project); err != "" {
+		return err
 	}
 
 	if len(args.positional) > 1 {

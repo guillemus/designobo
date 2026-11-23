@@ -146,7 +146,7 @@ device_rect :: proc(span: Span4) -> Rect {
 // Topmost painted node of the frame under (x, y) in frame units, -1 when outside it: the
 // last one in paint order.
 leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
-	if len(frame.nodes) == 0 || !rect_contains(frame.nodes[0].bounds, x, y) {
+	if len(frame.nodes) == 0 || !rect_contains(frame.nodes[0].bounds, {x, y}) {
 		return -1
 	}
 
@@ -171,7 +171,7 @@ leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
 
 		clipped_out := node.clip && !inside
 		invisible := node.opacity <= VISIBLE_OPACITY
-		if !rect_contains(node.bounds, x, y) || clipped_out || invisible {
+		if !rect_contains(node.bounds, {x, y}) || clipped_out || invisible {
 			paint_pos += int(node.end) - node_idx
 			continue
 		}
@@ -597,7 +597,7 @@ layers_under :: proc(frame: ^Frame, node_idx, depth: int, x, y: f32) -> int {
 	inside := node_contains(node, x, y)
 	clipped_out := node.clip && !inside
 	invisible := node.opacity <= VISIBLE_OPACITY
-	if !rect_contains(node.bounds, x, y) || clipped_out || invisible {
+	if !rect_contains(node.bounds, {x, y}) || clipped_out || invisible {
 		return 0
 	}
 

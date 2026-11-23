@@ -61,7 +61,7 @@ group_of :: proc(prop, value: string) -> Prop_Group {
 // that are not text are only reported when an agent targets the node directly.
 warn_inert :: proc(node: Node, decls: []Decl, scope: Scope, direct: bool) {
 	for decl in decls {
-		value := lower(strings.trim_space(decl.value))
+		value := trim_lower(decl.value)
 		is_empty_value :=
 			is_zero(value) ||
 			value == "none" ||
@@ -836,7 +836,7 @@ leaf_percent :: proc(style: ^Style, base: ^Base, scope: Scope) {
 		warn(
 			scope,
 			side.prop,
-			strings.concatenate({css_format_number(side.dst.percent), "%"}),
+			css_percent(side.dst.percent),
 			"percentages on images and svgs need a parent with a fixed size",
 			"use px, or 100% to fill",
 		)

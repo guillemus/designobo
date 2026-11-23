@@ -156,26 +156,20 @@ close :: proc() {
 
 // Changes when another connection commits to the database.
 data_version :: proc() -> i64 {
-	stmt := prepare(`PRAGMA data_version`)
-	defer sqlite3_finalize(stmt)
-
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return 0
-	}
-
-	return col_int(stmt, 0)
+	version, _ := one_int(`PRAGMA data_version`)
+	return version
 }
 
-begin :: proc() {
-	exec(`BEGIN IMMEDIATE`)
+begin :: proc() -> bool {
+	return exec(`BEGIN IMMEDIATE`)
 }
 
-commit :: proc() {
-	exec(`COMMIT`)
+commit :: proc() -> bool {
+	return exec(`COMMIT`)
 }
 
-rollback :: proc() {
-	exec(`ROLLBACK`)
+rollback :: proc() -> bool {
+	return exec(`ROLLBACK`)
 }
 
 now_unix :: proc() -> i64 {
@@ -190,14 +184,8 @@ next_rev :: proc() -> i64 {
 		WHERE name = 'rev'
 		RETURNING value`
 
-	stmt := prepare(query)
-	defer sqlite3_finalize(stmt)
-
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return 0
-	}
-
-	return col_int(stmt, 0)
+	rev, _ := one_int(query)
+	return rev
 }
 
 @(private)
@@ -303,6 +291,33 @@ insert :: proc(sql: string, args: ..any) -> i64 {
 	}
 
 	return sqlite3_last_insert_rowid(conn)
+}
+
+@(private)
+blob_head :: proc(
+	connection: ^Sqlite,
+	table, column: cstring,
+	row: i64,
+	max_bytes: int,
+	allocator := context.allocator,
+) -> (
+	[]u8,
+	bool,
+) {
+	handle: ^Blob_Handle
+	if sqlite3_blob_open(connection, "main", table, column, row, 0, &handle) != SQLITE_OK {
+		sqlite3_blob_close(handle)
+		return nil, false
+	}
+	defer sqlite3_blob_close(handle)
+
+	size := min(max_bytes, int(sqlite3_blob_bytes(handle)))
+	head := make([]u8, size, allocator)
+	if sqlite3_blob_read(handle, raw_data(head), c.int(size), 0) != SQLITE_OK {
+		return nil, false
+	}
+
+	return head, true
 }
 
 @(private)

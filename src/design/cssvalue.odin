@@ -474,8 +474,7 @@ position_css :: proc(position: Position) -> string {
 			return high
 		}
 
-		percent := css_format_number(fraction * 100)
-		return strings.concatenate({percent, "%"})
+		return css_percent(fraction * 100)
 	}
 
 	if position == POSITION_CENTER {

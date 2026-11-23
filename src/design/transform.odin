@@ -264,7 +264,7 @@ scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
 
 // degrees reads a transform angle.
 degrees :: proc(value: string) -> (f64, bool) {
-	trimmed := lower(strings.trim_space(value))
+	trimmed := trim_lower(value)
 	rotation, ok := angle(trimmed)
 
 	return round4(rotation), ok && in_range(rotation)
@@ -418,7 +418,7 @@ origin_css :: proc(origin: Origin) -> string {
 
 length_css :: proc(length: Length) -> string {
 	if length.percent {
-		return strings.concatenate({css_format_number(length.value), "%"})
+		return css_percent(length.value)
 	}
 
 	return css_px(length.value)

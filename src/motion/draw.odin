@@ -6,9 +6,7 @@ import "core:math"
 
 Color :: render.Color
 
-Rect :: struct {
-	x, y, w, h: f32,
-}
+Rect :: render.Rect
 
 Family :: enum {
 	Sans,

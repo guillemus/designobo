@@ -164,7 +164,7 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	layout_dirty_frames()
 	point_x := f32(state.camera.x + sx / state.camera.zoom - frame.x)
 	point_y := f32(state.camera.y + sy / state.camera.zoom - frame.y)
-	if !rect_contains(frame.nodes[0].box, point_x, point_y) {
+	if !rect_contains(frame.nodes[0].box, {point_x, point_y}) {
 		drop_at(frame_idx, "", 0)
 		return
 	}
@@ -186,7 +186,7 @@ node_drag_update :: proc(sx, sy, dx, dy: f64) {
 	near := false
 	if target_idx >= 0 {
 		target_area := rect_expand(paint_box(&frame.nodes[target_idx]), margin)
-		near = rect_contains(target_area, point_x, point_y)
+		near = rect_contains(target_area, {point_x, point_y})
 	}
 
 	deepest_inside_target := near && deepest > target_idx && deepest < int(frame.nodes[target_idx].end)
@@ -376,7 +376,7 @@ containers_at :: proc(frame: ^Frame, px, py: f32, out: []int) -> int {
 
 	for node_idx < len(frame.nodes) && count < len(out) {
 		node := &frame.nodes[node_idx]
-		if node.lifted || !rect_contains(node.bounds, px, py) || node.opacity <= 0.002 {
+		if node.lifted || !rect_contains(node.bounds, {px, py}) || node.opacity <= 0.002 {
 			node_idx = int(node.end)
 			continue
 		}
