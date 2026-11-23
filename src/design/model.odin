@@ -210,6 +210,7 @@ SVG :: struct {
 Instance :: struct {
 	using base: Base,
 	component:  i64,
+	tag:        string,
 	props:      map[string]string,
 	// css is what the tag's style sets on the component's root beyond its place and size.
 	css:        map[string]string,

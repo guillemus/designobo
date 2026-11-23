@@ -192,7 +192,7 @@ writer_instance :: proc(
 	tag := "Component"
 	component_id := root_id(instance.component)
 	named_like_component := false
-	if component, ok := lookup(writer.lib, instance.component); ok {
+	if component, ok := instance_component(writer.lib, instance); ok {
 		tag = component_tag(component.name)
 		named_like_component = instance.name == component.name
 

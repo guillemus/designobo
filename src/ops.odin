@@ -349,8 +349,14 @@ rename_node :: proc(node, name: string) {
 	if frame != nil {
 		context.allocator = design_alloc()
 		if is_root(node) {
-			frame.name = strings.clone(name)
+			frame.name = strings.clone(design.cap_name(name))
 			frame.edited = true
+			for placer in placing(app.designs, frame.id, tick_alloc()) {
+				doc, changed, err := design.retag_instances(placer.doc, frame.id, frame.name)
+				if (changed || err != "") && editing(placer.id) != nil {
+					edited(placer, doc, err)
+				}
+			}
 		} else {
 			doc, err := design.rename(frame.doc, node, strings.clone(name))
 			edited(frame, doc, err)
@@ -468,6 +474,7 @@ commit_text_edit :: proc() {
 
 	text_node, is_text := node_of(frame, id).(^design.Text)
 	if !is_text {
+		commit_instance_text(frame, id, content)
 		return
 	}
 
@@ -502,8 +509,50 @@ commit_text_edit :: proc() {
 		context.allocator = design_alloc()
 		has_spans := len(text_node.spans) > 0
 		doc, err := design.edit_text(frame.doc, id, old_text, content, spans[:], has_spans)
-		edited(frame, doc, err)
+		if !edited(frame, doc, err) {
+			draw_frame(frame)
+		}
 	}
 
 	tx_commit()
+}
+
+// An instance shows a text of its component through a text prop, which the edit sets.
+commit_instance_text :: proc(frame: ^Design, id, content: string) {
+	library := &app.designs.library
+	instance, param, ok := design.instance_text(frame.doc, library, id)
+	if !ok {
+		draw_frame(frame)
+		return
+	}
+
+	shown, has := instance.props[param.name]
+	if !has {
+		shown = param.default
+	}
+	if shown == content {
+		return
+	}
+
+	tx_begin()
+	if editing(frame.id) != nil {
+		context.allocator = design_alloc()
+		doc, err := design.set_instance_text(frame.doc, library, id, content)
+		if !edited(frame, doc, err) {
+			draw_frame(frame)
+		}
+	}
+
+	tx_commit()
+}
+
+// Texts drawn from a component change through the instance's text props alone.
+editable_text :: proc(id: string) -> bool {
+	frame := find_design(app.designs, frame_of_node(id))
+	if frame == nil || !read_design(app.designs, frame) || node_of(frame, id) != nil {
+		return true
+	}
+
+	_, _, ok := design.instance_text(frame.doc, &app.designs.library, id)
+	return ok
 }

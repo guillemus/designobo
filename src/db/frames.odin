@@ -42,6 +42,25 @@ project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic
 	return frames
 }
 
+// frames_placing lists the frames of project whose stored HTML holds text, such as of="12-0".
+frames_placing :: proc(project: i64, text: string, allocator := context.allocator) -> [dynamic]i64 {
+	query :: `
+		SELECT f.id
+		FROM frames f
+		JOIN pages g ON g.id = f.page
+		WHERE g.project = ? AND instr(f.html, ?) > 0`
+
+	ids := make([dynamic]i64, allocator)
+	stmt := prepare(query, project, text)
+	defer sqlite3_finalize(stmt)
+
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		append(&ids, col_int(stmt, 0))
+	}
+
+	return ids
+}
+
 frame_html :: proc(id: i64, allocator := context.allocator) -> (string, bool) {
 	query :: `
 		SELECT html

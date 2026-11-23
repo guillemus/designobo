@@ -1,0 +1,111 @@
+package designobo
+
+import "core:fmt"
+import "core:math"
+import "core:strings"
+import "db"
+import "design"
+
+cli_doctor :: proc(raw: []string) -> int {
+	if err := cli_open(); err != "" {
+		fmt.eprintln("designobo:", err)
+		return 1
+	}
+	defer db.close()
+
+	problems, frame_count, arrow_count: int
+	problem :: proc(problems: ^int, format: string, args: ..any) {
+		fmt.printfln(format, ..args)
+		problems^ += 1
+	}
+
+	for project in db.list_projects() {
+		designs := load_designs(project.id)
+		pages := db.list_pages(project.id)
+
+		for page in pages {
+			for value in page.camera {
+				if !finite(value) {
+					problem(&problems, "page %d %q: camera %v isn't finite", page.id, page.name, page.camera)
+					break
+				}
+			}
+		}
+
+		for frame in designs.frames {
+			frame_count += 1
+			if !finite(frame.x) || !finite(frame.y) {
+				problem(&problems, "frame %d %q: at %v,%v", frame.id, short_name(frame.name), frame.x, frame.y)
+			}
+
+			if !read_design(designs, frame) {
+				problem(&problems, "frame %d %q can't be read: %s", frame.id, short_name(frame.name), frame.err)
+				continue
+			}
+
+			size := design.frame_size(frame.doc)
+			if !finite(size.w) || !finite(size.h) || size.w < 0 || size.h < 0 {
+				problem(&problems, "frame %d %q: size %vx%v", frame.id, short_name(frame.name), size.w, size.h)
+			}
+
+			if parent := find_design(designs, frame.parent); parent != nil && is_section(frame) && is_section(parent) {
+				problem(&problems, "section %d %q is inside section %d", frame.id, short_name(frame.name), parent.id)
+			}
+
+			at := frame
+			for _ in 0 ..= len(designs.frames) {
+				at = find_design(designs, at.parent)
+				if at == nil {
+					break
+				}
+				if at.id == frame.id {
+					problem(&problems, "frame %d %q is its own ancestor", frame.id, short_name(frame.name))
+					break
+				}
+			}
+		}
+
+		for page in pages {
+			for arrow in db.list_arrows(page.id) {
+				arrow_count += 1
+				if arrow.from_frame == arrow.to_frame {
+					problem(&problems, "arrow %d goes from frame %d to itself", arrow.id, arrow.from_frame)
+				}
+
+				for end in ([2]i64{arrow.from_frame, arrow.to_frame}) {
+					_, end_page, found := db.frame_place(end)
+					if found && end_page != arrow.page {
+						problem(
+							&problems,
+							"arrow %d on page %d ends at frame %d on page %d",
+							arrow.id,
+							arrow.page,
+							end,
+							end_page,
+						)
+					}
+				}
+			}
+		}
+	}
+
+	if problems > 0 {
+		return 1
+	}
+
+	fmt.printfln("ok: %d frames, %d arrows", frame_count, arrow_count)
+	return 0
+}
+
+@(private = "file")
+finite :: proc(value: f64) -> bool {
+	return !math.is_nan(value) && !math.is_inf(value)
+}
+
+short_name :: proc(name: string) -> string {
+	if strings.rune_count(name) <= 60 {
+		return name
+	}
+
+	return strings.concatenate({strings.cut(name, 0, 60), "…"})
+}

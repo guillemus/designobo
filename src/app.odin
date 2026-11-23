@@ -69,6 +69,7 @@ App :: struct {
 	unsettled_loads:     u64,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:                bool,
+	bare_frame:          i64,
 }
 
 app: App
@@ -176,7 +177,7 @@ page_frames :: proc() {
 	}
 
 	for frame in app.designs.frames {
-		if frame.page == app.page {
+		if frame.page == app.page && (app.bare_frame == 0 || frame.id == app.bare_frame) {
 			append(&app.frames, frame)
 		}
 	}
@@ -409,9 +410,15 @@ load_frames :: proc() {
 	parse_ids := make([dynamic]i64, tick_alloc())
 	fresh: bool
 	for id in app.selection {
-		ref := render.node_ref(id) or_continue
-
+		ref, found := render.node_ref(id)
 		slot := int(ref.frame)
+		if !found {
+			slot = render.frame_slot(frame_key(key_frame(id)))
+		}
+		if slot < 0 {
+			continue
+		}
+
 		if !render.frame_is_stub(slot) {
 			render.frame_set_lazy(slot, false)
 			continue
@@ -921,6 +928,10 @@ fit_guess :: proc() {
 			h = f64(card_box.h)
 		}
 
+		if !render.finite(frame.x, frame.y, w, h) {
+			continue
+		}
+
 		min_x = min(min_x, frame.x)
 		min_y = min(min_y, frame.y - FIT_GUESS_LABEL_H)
 		max_x = max(max_x, frame.x + w)
@@ -957,6 +968,10 @@ fit_settle :: proc() {
 }
 
 fit_view :: proc(glide := true) {
+	if len(render.state.frames) == 0 {
+		return
+	}
+
 	before := cam_now()
 	render.state.css_w, render.state.css_h = canvas_size()
 	render.camera_fit_all(FIT_PADDING)
@@ -1282,14 +1297,22 @@ clear_history :: proc() {
 }
 
 // Puts the frames of snaps back as they were.
-apply_snaps :: proc(snaps: []Snap) {
+apply_snaps :: proc(snaps: []Snap, current: []Snap = nil) -> bool {
 	context.allocator = design_alloc()
 	designs := app.designs
 	files := make(map[i64]bool, allocator = tick_alloc())
 
 	db.begin()
 
-	for snap in snaps {
+	for snap in current {
+		rev, ok := db.frame_rev(snap.id)
+		if ok != snap.exists || (ok && rev != snap.rev) {
+			db.rollback()
+			return false
+		}
+	}
+
+	for &snap in snaps {
 		files[snap.id] = true
 		frame := find_design(designs, snap.id)
 
@@ -1325,25 +1348,38 @@ apply_snaps :: proc(snaps: []Snap) {
 		frame.stored.html = strings.clone(snap.stored.html)
 		frame.stored.next_id = snap.stored.next_id
 		write_design(frame)
+		snap.rev = frame.rev
 	}
 
 	db.project_touch(app.project.id)
 	db.commit()
 	after_change(files)
+	return true
 }
 
 undo :: proc() {
 	end_text_edit()
+	outside_refresh()
 	if len(app.undo) == 0 {
 		return
 	}
 
 	change := pop(&app.undo)
+	page_project, _ := db.page_project(change.page)
+	if page_project != app.project.id {
+		history_clash(&change, "undone")
+		return
+	}
+
 	if change.page != app.page {
 		open_page(change.page)
 	}
 
-	apply_snaps(change.before[:])
+	if !apply_snaps(change.before[:], change.after[:]) {
+		history_clash(&change, "undone")
+		return
+	}
+
 	select_only(..change.selection[:])
 	prune_selection()
 
@@ -1352,19 +1388,39 @@ undo :: proc() {
 
 redo :: proc() {
 	end_text_edit()
+	outside_refresh()
 	if len(app.redo) == 0 {
 		return
 	}
 
 	change := pop(&app.redo)
+	page_project, _ := db.page_project(change.page)
+	if page_project != app.project.id {
+		history_clash(&change, "redone")
+		return
+	}
+
 	if change.page != app.page {
 		open_page(change.page)
 	}
 
-	apply_snaps(change.after[:])
+	if !apply_snaps(change.after[:], change.before[:]) {
+		history_clash(&change, "redone")
+		return
+	}
+
 	prune_selection()
 
 	append(&app.undo, change)
+}
+
+history_clash :: proc(change: ^Change, verb: string) {
+	toast(tprintf("Changed meanwhile, so it can't be %s", verb))
+	for snap in change.before {
+		outside_note(snap.id, true)
+	}
+	change_free(change)
+	app.db_version = -1
 }
 
 end_text_edit :: proc() {
@@ -1417,6 +1473,17 @@ outside_changes :: proc() -> bool {
 	}
 
 	render.scene_changed()
+	return true
+}
+
+shown_page_gone :: proc() -> bool {
+	project, _ := db.page_project(app.page)
+	if project == app.project.id {
+		return false
+	}
+
+	reload_page()
+	toast("The page you were on was deleted")
 	return true
 }
 
@@ -1637,7 +1704,7 @@ outside_refresh :: proc() {
 			continue
 		}
 
-		frame.name = strings.clone(row.name)
+		frame.name = strings.clone(design.cap_name(row.name))
 		frame.rev = row.rev
 		frame.stored = {
 			next_id = row.next_id,
@@ -1790,6 +1857,7 @@ open_bare :: proc(id: i64, crop: Maybe([4]f64) = nil) -> bool {
 	project, page := db.frame_place(id) or_return
 
 	app.bare = true
+	app.bare_frame = id
 	open_project(project, page)
 	app.focus = true
 
@@ -1802,16 +1870,6 @@ open_bare :: proc(id: i64, crop: Maybe([4]f64) = nil) -> bool {
 	if !read_design(app.designs, frame) {
 		return false
 	}
-
-	// A screenshot is of the frame alone, not of the frames that overlap it on the page.
-	others := strings.builder_make(tick_alloc())
-	for other in app.frames {
-		if other.id != id {
-			strings.write_string(&others, frame_key(other.id))
-			strings.write_byte(&others, '\n')
-		}
-	}
-	render.remove_frames(strings.to_string(others))
 
 	// A frame that fits its content keeps the size it last had (data-width) only unexpanded.
 	expanded_doc := design.expand_frame(frame.doc, &app.designs.library)

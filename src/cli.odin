@@ -54,6 +54,10 @@ cli_main :: proc() -> int {
 		return cli_license(rest)
 	}
 
+	if command == "doctor" {
+		return cli_doctor(rest)
+	}
+
 	if err := cli_run(command, rest); err != "" {
 		fmt.eprintln("designobo:", err)
 		return 1
@@ -89,14 +93,20 @@ cli_parse :: proc(raw: []string, bools: ..string) -> (Cli_Args, string) {
 		name = strings.trim_prefix(name, "=")
 
 		key, _, value := strings.partition(name, "=")
+		is_bool := slice.contains(bools, key)
 		if len(key) < len(name) {
+			if is_bool {
+				switch value {
+				case "1", "true", "yes":
+					value = "1"
+				case "0", "false", "no":
+					value = "0"
+				case:
+					return args, fmt.aprintf("-%s=%q: true or false", key, value)
+				}
+			}
 			args.flags[key] = value
 			continue
-		}
-
-		is_bool := false
-		for bool_name in bools {
-			is_bool ||= bool_name == name
 		}
 
 		if is_bool {
@@ -190,7 +200,7 @@ cli_num :: proc(args: Cli_Args, name: string) -> (Maybe(f64), string) {
 	}
 
 	number, number_ok := strconv.parse_f64(strings.trim_suffix(text, "px"))
-	if !number_ok {
+	if !number_ok || math.is_nan(number) || math.is_inf(number) {
 		return nil, fmt.aprintf("-%s %q is not a number", name, text)
 	}
 
@@ -680,7 +690,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 		frame_count += 1
 	}
 
-	if frame_count > 0 && args.flags["force"] == "" {
+	if frame_count > 0 && args.flags["force"] != "1" {
 		return fmt.aprintf(
 			"page %d %q has %d frames: %s. pages delete %d -force deletes them with it, and frames on other pages that place them draw without them; move FRAME -page PAGE keeps one",
 			page.id,
@@ -936,12 +946,12 @@ cli_create_frame :: proc(
 	^Design,
 	string,
 ) {
-	x, y, err := cli_xy(args)
+	placement, err := cli_placement(args)
 	if err != "" {
 		return nil, err
 	}
 
-	designs, frame, new_err := cli_new_design(page, name, x, y)
+	designs, frame, new_err := cli_new_design(page, name, placement)
 	if new_err != "" {
 		return nil, new_err
 	}
@@ -965,14 +975,18 @@ cli_create_frame :: proc(
 	return frame, cli_place_new(page, frame, args)
 }
 
-cli_new_design :: proc(page: i64, name: string, x, y: Maybe(f64)) -> (^Designs, ^Design, string) {
+cli_new_design :: proc(page: i64, name: string, placement: Placement) -> (^Designs, ^Design, string) {
 	project_id, err := cli_page_project(page)
 	if err != "" {
 		return nil, nil, err
 	}
 
 	designs := load_designs(project_id)
-	spot := page_spot(designs, page, 0, x, y)
+	if err = placement_check(designs, page, placement); err != "" {
+		return nil, nil, err
+	}
+
+	spot := page_spot(designs, page, 0, placement.x, placement.y)
 	frame, new_err := new_design(designs, page, name, spot.x, spot.y)
 	return designs, frame, new_err
 }
@@ -1455,11 +1469,29 @@ cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: 
 		renamed_ids := root_ids(frame, args.positional[1:2])
 		edit.node = renamed_ids[0]
 		edit.name = cli_join(args.positional[2:])
-		if edit.node == frame.doc.root.id {
-			frame.name = strings.trim_space(edit.name)
+		if edit.node != frame.doc.root.id {
+			return cli_edit(&edit)
 		}
 
-		return cli_edit(&edit)
+		frame.name = design.cap_name(strings.trim_space(edit.name))
+		if err := cli_edit(&edit); err != "" {
+			return err
+		}
+
+		retagged := make([dynamic]^Design)
+		for placer in placing(edit.designs, frame.id, context.allocator) {
+			doc, changed, err := design.retag_instances(placer.doc, frame.id, frame.name)
+			if err != "" {
+				return fmt.aprintf("frame %d %q places %s: %s", placer.id, short_name(placer.name), frame.name, err)
+			}
+			if changed {
+				placer.doc = doc
+				placer.edited = true
+				append(&retagged, placer)
+			}
+		}
+
+		return save_designs(edit.designs, retagged[:])
 
 	case "delete":
 		if err := cli_need(args, 2, "delete"); err != "" {

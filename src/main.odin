@@ -99,6 +99,9 @@ main :: proc() {
 	render.host_init(gpu_device, platform.state.window, swapchain_format, FONTS)
 	render.host.hidden = platform.state.hidden
 	render.host.image_source = proc(url: string) -> []u8 {
+		if strings.has_prefix(url, "data:") {
+			return data_url_bytes(url)
+		}
 		if !db.reader_ready() {
 			return nil
 		}

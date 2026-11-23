@@ -2362,10 +2362,11 @@ html_parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 
 @(private = "file")
 Html_Check :: struct {
-	source:  string,
-	open:    [dynamic]int,
-	written: [dynamic]Written_Element,
-	problem: string,
+	source:       string,
+	open:         [dynamic]int,
+	foreign_open: int,
+	written:      [dynamic]Written_Element,
+	problem:      string,
 }
 
 @(private = "file")
@@ -2381,14 +2382,7 @@ check_token :: proc(check: ^Html_Check, current_token: Token, at, end: int, dupl
 		return
 	}
 
-	in_foreign := false
-	for open_index in check.open {
-		open_tag := check.written[open_index].tag
-		if open_tag == "svg" || open_tag == "math" {
-			in_foreign = true
-		}
-	}
-
+	in_foreign := check.foreign_open > 0
 	tag := current_token.data
 
 	#partial switch current_token.type {
@@ -2438,6 +2432,9 @@ check_token :: proc(check: ^Html_Check, current_token: Token, at, end: int, dupl
 		}
 
 		append(&check.open, len(check.written) - 1)
+		if tag == "svg" || tag == "math" {
+			check.foreign_open += 1
+		}
 
 	case .End_Tag:
 		if html_is_void(tag) {
@@ -2465,6 +2462,9 @@ check_token :: proc(check: ^Html_Check, current_token: Token, at, end: int, dupl
 			last.at.close_start = at
 			last.at.end = end
 			resize(&check.open, len(check.open) - 1)
+			if last.tag == "svg" || last.tag == "math" {
+				check.foreign_open -= 1
+			}
 			return
 		}
 

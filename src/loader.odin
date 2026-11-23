@@ -656,7 +656,7 @@ parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (design.Document, bool) {
 		return {}, false
 	}
 
-	doc.root.name = row.name
+	doc.root.name = design.cap_name(row.name)
 	return doc, true
 }
 
@@ -690,7 +690,7 @@ lib_component :: proc(data: rawptr, file: i64) -> (design.Component, bool) {
 		return component, true
 	}
 
-	if ctx.failed[file] || ctx.reading[file] {
+	if ctx.failed[file] || ctx.reading[file] || len(ctx.reading) >= design.MAX_READ_DEPTH {
 		dep_add(ctx, file, entry.rev)
 		return {}, false
 	}

@@ -6,6 +6,8 @@ import "core:math"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
+import "core:unicode/utf8"
+import "design"
 import "platform"
 import "render"
 import "ui"
@@ -218,17 +220,20 @@ canvas_input :: proc() {
 		}
 		set_cursor(.Move)
 
-		if platform.state.released {
+		cancel := ui.key(sdl.K_ESCAPE)
+		if platform.state.released || cancel {
 			for id, i in gesture.ids {
 				origin := gesture.origins[i]
 				render.move_frame(id, origin.x, origin.y)
 			}
 
-			tx_begin()
-			move_frames_by(gesture.ids[:], gesture.offset.x, gesture.offset.y)
-			bring_to_front(gesture.ids[:])
-			adopt_into_sections(gesture.ids[:])
-			tx_commit()
+			if !cancel {
+				tx_begin()
+				move_frames_by(gesture.ids[:], gesture.offset.x, gesture.offset.y)
+				bring_to_front(gesture.ids[:])
+				adopt_into_sections(gesture.ids[:])
+				tx_commit()
+			}
 			gesture_reset()
 		}
 
@@ -642,6 +647,11 @@ is_text :: proc(id: string) -> bool {
 }
 
 begin_text_edit :: proc(id: string, select_all: bool) {
+	if !editable_text(id) {
+		toast("This text is part of a component: edit it there, or make it a data-prop")
+		return
+	}
+
 	render.layout_dirty_frames()
 	if !render.text_edit_begin(raw_data(id), i32(len(id)), nil, 0) {
 		return
@@ -1159,6 +1169,24 @@ CARET_BLINK_S :: 1.0
 CARET_ON_S :: 0.6
 CARET_WAKE_S :: 0.25
 
+// Puts text at the caret, as much of it as a text node has room for.
+type_text :: proc(text: string) {
+	edit := &render.state.text_edit
+	room := design.MAX_TEXT_BYTES - len(edit.text) + abs(edit.caret - edit.anchor)
+	fits := len(text)
+	if fits > room {
+		toast(tprintf("A text holds at most %d KB", design.MAX_TEXT_BYTES >> 10))
+		fits = max(room, 0)
+		for fits > 0 && !utf8.rune_start(text[fits]) {
+			fits -= 1
+		}
+	}
+
+	if fits > 0 {
+		render.text_edit_insert(raw_data(text), i32(fits))
+	}
+}
+
 text_edit_keys :: proc() {
 	for &event in platform.state.events {
 		if event.used {
@@ -1168,7 +1196,7 @@ text_edit_keys :: proc() {
 		event.used = true
 
 		if event.kind == .Text {
-			render.text_edit_insert(raw_data(event.text), i32(len(event.text)))
+			type_text(event.text)
 			continue
 		}
 
@@ -1182,7 +1210,7 @@ text_edit_keys :: proc() {
 			end_text_edit()
 			select_only(id)
 		case key == sdl.K_RETURN && mods == {}:
-			render.text_edit_insert(raw_data(string("\n")), 1)
+			type_text("\n")
 		case key == sdl.K_RETURN && mods == {.Cmd}:
 			end_text_edit()
 		case key == sdl.K_BACKSPACE:
@@ -1241,7 +1269,7 @@ text_edit_keys :: proc() {
 
 		case key == sdl.K_V && mods == {.Cmd}:
 			pasted := clipboard_get(tick_alloc())
-			render.text_edit_insert(raw_data(pasted), i32(len(pasted)))
+			type_text(pasted)
 
 		case key == sdl.K_Z && mods == {.Cmd}:
 			end_text_edit()

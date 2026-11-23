@@ -687,6 +687,44 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 	return next, ""
 }
 
+// instance_text is the text prop an instance of the frame sets on node_id, a text drawn from its
+// component; texts that aren't a text prop of the instance's own component have none.
+instance_text :: proc(doc: Document, lib: ^Library, node_id: string) -> (instance: ^Instance, param: Param, ok: bool) {
+	instance_id, _, inner := strings.partition(node_id, "/")
+	if inner == "" || strings.contains(inner, "/") {
+		return
+	}
+
+	instance = instance_of(doc, instance_id) or_return
+	component := lookup(lib, instance.component) or_return
+
+	for marked in signature_of(component.doc).params {
+		if marked.type != PARAM_TEXT {
+			continue
+		}
+
+		text, is_text := text_of_layer(find_node(component.doc.root, marked.layer))
+		if is_text && text.id == inner {
+			return instance, marked, true
+		}
+	}
+
+	return nil, {}, false
+}
+
+// set_instance_text sets the text prop an instance shows in node_id, a text drawn from its component.
+set_instance_text :: proc(doc: Document, lib: ^Library, node_id, content: string) -> (Document, string) {
+	instance, param, ok := instance_text(doc, lib, node_id)
+	if !ok {
+		return {}, fmt.aprintf("%s: %s is not a text prop of an instance", ERR_NOT_TEXT, node_id)
+	}
+
+	span := instance.at
+	tag := doc.source[span.start:span.open_end]
+	set_tag := tag_set(tag, param.name, escape_attr(content))
+	return reloaded(doc, splice(doc.source, span.start, span.open_end, set_tag), doc.next_id)
+}
+
 // has_derived_name reports a text still named after its own text, which no one chose by hand:
 // the name is made from the text, so comparing the two needs no stored flag.
 has_derived_name :: proc(text: ^Text) -> bool {

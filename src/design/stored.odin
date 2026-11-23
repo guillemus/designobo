@@ -33,6 +33,9 @@ store_frame :: proc(doc: Document, lib: ^Library) -> (Stored_Frame, string) {
 			html = splice(html, root_span.start, root_span.open_end, renamed_tag)
 		}
 	}
+	if len(html) > MAX_HTML_BYTES {
+		return {}, limit_error("the frame's HTML would be %d KiB, over the limit of %d KiB", len(html) >> 10, MAX_HTML_BYTES >> 10)
+	}
 
 	stored := Stored_Frame {
 		html    = html,

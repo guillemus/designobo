@@ -700,6 +700,7 @@ editor_menus :: proc() {
 				db.commit()
 				reload_pages(app.project.id)
 				clear_history()
+				load_project_designs(app.project.id)
 				open_page(app.pages[0].id)
 			}
 		}

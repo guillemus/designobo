@@ -14,4 +14,3 @@ resvg = { version = "=0.50.0", default-features = false }
 [profile.release]
 lto = true
 codegen-units = 1
-panic = "abort"

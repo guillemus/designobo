@@ -308,7 +308,7 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	BAND_MS_DECAY :: 0.8
 
 	row_count := min(rows, raster.h - raster.rows)
-	start_time := host_now()
+	start_time := real_ms()
 	sched_unit_begin(.Svg)
 	defer sched_unit_end(int(row_count * raster.w) / SVG_PIXELS_PER_WEIGHT)
 
@@ -316,7 +316,8 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	pixels := make([]u8, int(raster.w * row_count * 4), context.temp_allocator)
 	{
 		prof.zone("svg raster")
-		svgr_render(svg.doc, u32(raster.w), u32(raster.h), u32(raster.rows), u32(row_count), raw_data(pixels))
+		drawn := svgr_render(svg.doc, u32(raster.w), u32(raster.h), u32(raster.rows), u32(row_count), raw_data(pixels))
+		svg.failed ||= !drawn
 	}
 
 	upload_y := raster.y + raster.rows
@@ -332,9 +333,9 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	)
 
 	raster.rows += row_count
-	raster.band_ms = f32(host_now() - start_time)
+	raster.band_ms = f32(real_ms() - start_time)
 	svg.band_ms = max(svg.band_ms * BAND_MS_DECAY, raster.band_ms)
-	state.stats.raster_us += u32((host_now() - start_time) * 1000)
+	state.stats.raster_us += u32((real_ms() - start_time) * 1000)
 	state.stats.raster_px += u32(raster.w * row_count)
 
 	if raster.rows == raster.h {
@@ -444,7 +445,7 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 		svg.failed = svg.doc == nil
 	}
 
-	if svg.doc == nil {
+	if svg.doc == nil || svg.failed {
 		return
 	}
 

@@ -19,6 +19,7 @@ ERR_INSTANCE_DEPTH :: "instances nest too deep"
 ERR_NOT_INSTANCE :: "not an instance"
 
 MAX_INSTANCE_DEPTH :: 8
+MAX_READ_DEPTH :: 2 * MAX_INSTANCE_DEPTH
 MAX_PROP_NAME_LENGTH :: 40
 SUGGESTION_MAX_EDITS :: 2
 MAX_LISTED_COMPONENTS :: 30
@@ -45,6 +46,18 @@ lookup :: proc(library: ^Library, file: i64) -> (Component, bool) {
 	}
 
 	return library.component(library.data, file)
+}
+
+instance_component :: proc(library: ^Library, instance: ^Instance) -> (Component, bool) {
+	component, ok := lookup(library, instance.component)
+	if !ok {
+		return {}, false
+	}
+	if instance.tag != "" && component_key(instance.tag) != component_key(component.name) {
+		return {}, false
+	}
+
+	return component, true
 }
 
 lib_named :: proc(library: ^Library, key: string) -> []i64 {
@@ -107,6 +120,54 @@ component_tag :: proc(name: string) -> string {
 	}
 
 	return strings.to_string(tag_builder)
+}
+
+// retag_instances writes doc's instances of file with the tag of name, file's new name; changed
+// is false when doc places none under another tag.
+retag_instances :: proc(doc: Document, file: i64, name: string) -> (out: Document, changed: bool, err: string) {
+	tag := component_tag(name)
+	if doc.root == nil || doc.source == "" || tag == "" {
+		return doc, false, ""
+	}
+
+	Cut :: struct {
+		start, end: int,
+	}
+	cuts := make([dynamic]Cut, context.temp_allocator)
+	source := doc.source
+	for visited in all_nodes(doc.root) {
+		instance, is_instance := visited.node.(^Instance)
+		if !is_instance || instance.component != file || instance.tag == tag {
+			continue
+		}
+
+		at := instance.at
+		open := at.start + 1
+		if open + len(instance.tag) > len(source) ||
+		   !strings.equal_fold(source[open:][:len(instance.tag)], instance.tag) {
+			continue
+		}
+
+		append(&cuts, Cut{open, open + len(instance.tag)})
+		close := at.close_start + 2
+		if at.close_start >= at.open_end &&
+		   at.close_start < at.end &&
+		   strings.has_prefix(source[at.close_start:], "</") {
+			append(&cuts, Cut{close, close + len(instance.tag)})
+		}
+	}
+
+	if len(cuts) == 0 {
+		return doc, false, ""
+	}
+
+	slice.sort_by(cuts[:], proc(a, b: Cut) -> bool {return a.start > b.start})
+	for cut in cuts {
+		source = splice(source, cut.start, cut.end, tag)
+	}
+
+	out, err = reloaded(doc, source, doc.next_id)
+	return out, err == "", err
 }
 
 Param :: struct {
@@ -178,7 +239,7 @@ signature_of :: proc(doc: Document) -> Signature {
 
 		if box, ok := node.(^Box); ok {
 			slot_name, has_slot := box.slot.?
-			if has_slot && !slice.contains(signature.slots[:], slot_name) {
+			if has_slot && slot_name not_in signature.slot_layers {
 				append(&signature.slots, slot_name)
 				signature.slot_layers[slot_name] = box.id
 			}
@@ -299,6 +360,11 @@ instances :: proc(doc: Document, file: i64) -> [dynamic]string {
 
 // uses_file reports whether component file places target, directly or through others.
 uses_file :: proc(library: ^Library, file, target: i64, depth: int) -> bool {
+	seen := make(map[[2]i64]bool, allocator = context.temp_allocator)
+	return uses_file_seen(library, file, target, depth, &seen)
+}
+
+uses_file_seen :: proc(library: ^Library, file, target: i64, depth: int, seen: ^map[[2]i64]bool) -> bool {
 	if file == target {
 		return true
 	}
@@ -306,10 +372,16 @@ uses_file :: proc(library: ^Library, file, target: i64, depth: int) -> bool {
 		return false
 	}
 
+	key := [2]i64{file, i64(depth)}
+	if key in seen {
+		return false
+	}
+	seen[key] = true
+
 	component := lookup(library, file) or_return
 
 	for used in uses(component.doc) {
-		if uses_file(library, used, target, depth + 1) {
+		if uses_file_seen(library, used, target, depth + 1, seen) {
 			return true
 		}
 	}
@@ -319,6 +391,16 @@ uses_file :: proc(library: ^Library, file, target: i64, depth: int) -> bool {
 
 // nesting_depth is how deep instances nest inside a component, itself counting as one.
 nesting_depth :: proc(library: ^Library, file: i64, depth: int) -> int {
+	depths := make(map[[2]i64]int, allocator = context.temp_allocator)
+	return nesting_depth_of(library, file, depth, &depths)
+}
+
+nesting_depth_of :: proc(library: ^Library, file: i64, depth: int, depths: ^map[[2]i64]int) -> int {
+	key := [2]i64{file, i64(depth)}
+	if known, ok := depths[key]; ok {
+		return known
+	}
+
 	component, ok := lookup(library, file)
 	if !ok || depth > MAX_INSTANCE_DEPTH {
 		return depth
@@ -326,8 +408,9 @@ nesting_depth :: proc(library: ^Library, file: i64, depth: int) -> int {
 
 	deepest := depth
 	for used in uses(component.doc) {
-		deepest = max(deepest, nesting_depth(library, used, depth + 1))
+		deepest = max(deepest, nesting_depth_of(library, used, depth + 1, depths))
 	}
+	depths[key] = deepest
 
 	return deepest
 }
@@ -367,7 +450,7 @@ validate_instance :: proc(instance: ^Instance, file_id: i64) -> string {
 		}
 	}
 
-	filled_slots: [dynamic]string
+	filled_slots: map[string]bool
 	for child in instance.children {
 		box, ok := child.(^Box)
 		if !ok || box.slot == nil {
@@ -380,11 +463,11 @@ validate_instance :: proc(instance: ^Instance, file_id: i64) -> string {
 		}
 
 		slot_name := box.slot.?
-		if slice.contains(filled_slots[:], slot_name) {
+		if slot_name in filled_slots {
 			return fmt.aprintf("%s: instance %s fills slot %q twice", ERR_INVALID, instance.id, slot_name)
 		}
 
-		append(&filled_slots, slot_name)
+		filled_slots[slot_name] = true
 	}
 
 	return ""
@@ -409,8 +492,9 @@ resolve_component :: proc(library: ^Library, tag, of: string) -> (Component, str
 		if !found {
 			return {}, fmt.aprintf("%s: of=%q is not a frame of this project; ls lists them", ERR_UNKNOWN_COMPONENT, of_id)
 		}
-
-		return component, ""
+		if component_key(component.name) == component_key(tag) {
+			return component, ""
+		}
 	}
 
 	key := component_key(tag)
@@ -479,7 +563,7 @@ unknown_component :: proc(library: ^Library, tag: string) -> string {
 // describe is an instance as get_tree shows it: Button(label: "Saving…").
 describe :: proc(instance: ^Instance, library: ^Library) -> string {
 	name := strings.concatenate({"missing component ", root_id(instance.component)})
-	if component, ok := lookup(library, instance.component); ok {
+	if component, ok := instance_component(library, instance); ok {
 		name = component_tag(component.name)
 	}
 
@@ -494,18 +578,14 @@ describe :: proc(instance: ^Instance, library: ^Library) -> string {
 	return strings.concatenate({name, "(", joined_parts, ")"})
 }
 
-// slot_layer finds a slot an instance of component fills, and its box.
-slot_layer :: proc(component: Component, name: string) -> (^Box, string) {
-	signature := signature_of(component.doc)
+// slot_layer finds a slot an instance of component fills, and its box in tree, the component's.
+slot_layer :: proc(component: Component, signature: Signature, tree: ^Tree, name: string) -> (^Box, string) {
 	layer, ok := signature.slot_layers[name]
 	if !ok {
 		return nil, unknown_slot(component.name, signature, name)
 	}
 
 	box := new(Box)
-	component := component
-
-	tree := index_tree(&component.doc)
 	if found, err := tree_find(tree, layer); err == "" {
 		if slot_box, is_box := found.node.(^Box); is_box {
 			box = slot_box

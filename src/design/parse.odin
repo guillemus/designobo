@@ -809,9 +809,16 @@ clean_name :: proc(name: string) -> string {
 		name = strings.join(strings.fields(name)[:], " ")
 	}
 
-	if utf8.rune_count(name) > MAX_NAME_RUNES {
-		runes := utf8_runes(name)
-		name = utf8.runes_to_string(runes[:MAX_NAME_RUNES])
+	return cap_name(name)
+}
+
+cap_name :: proc(name: string) -> string {
+	count := 0
+	for _, i in name {
+		if count == MAX_NAME_RUNES {
+			return name[:i]
+		}
+		count += 1
 	}
 
 	return name
@@ -1954,7 +1961,7 @@ parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_
 		return nil
 	}
 
-	if !dangling && nesting_depth(parser.lib, component.file, 1) > MAX_INSTANCE_DEPTH {
+	if !dangling && !parser.stored && nesting_depth(parser.lib, component.file, 1) > MAX_INSTANCE_DEPTH {
 		parser.err = fmt.aprintf(
 			"%s: <%s> places instances more than %d deep",
 			ERR_INSTANCE_DEPTH,
@@ -1968,6 +1975,7 @@ parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_
 	instance := new(Instance)
 	instance.base = parser_base(parser, el, component.name)
 	instance.component = component.file
+	instance.tag = tag
 
 	for attr in el.attrs {
 		not_a_prop :=
@@ -2080,10 +2088,17 @@ slot_content :: proc(
 		groups[name] = group
 	}
 
+	if len(order) == 0 {
+		return nil, ""
+	}
+
+	component := component
+	tree := index_tree(&component.doc)
+
 	holders: [dynamic]Node
 	for name in order {
 		key := name
-		slot, err := slot_layer(component, name)
+		slot, err := slot_layer(component, signature, tree, name)
 		if err != "" && parser.stored {
 			slot = new(Box)
 			err = ""

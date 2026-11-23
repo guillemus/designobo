@@ -1334,10 +1334,17 @@ draw_text_edit :: proc() {
 	}
 }
 
-// Whether (css_x, css_y) CSS px falls on the edited text's box, a few px around it included.
+// Whether (css_x, css_y) CSS px falls on the edited text's box inside its frame, a few px around it
+// included.
 text_edit_contains :: proc(css_x, css_y: f64) -> bool {
-	_, node, ok := text_edit_node()
+	frame, node, ok := text_edit_node()
 	if !ok || !state.text_edit.active {
+		return false
+	}
+
+	frame_x := f32(state.camera.x + css_x / state.camera.zoom - frame.x)
+	frame_y := f32(state.camera.y + css_y / state.camera.zoom - frame.y)
+	if !rect_contains(frame.nodes[0].box, {frame_x, frame_y}) {
 		return false
 	}
 

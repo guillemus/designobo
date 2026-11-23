@@ -209,6 +209,11 @@ description = "Run the scripted end-to-end session into build/test"
 depends = ["build", "build:dev"]
 run = "tests/e2e.sh"
 
+[tasks."test:headless"]
+description = "Run the headless tests in parallel"
+depends = ["build"]
+run = "tests/headless/run.sh {{arg(name='cases', var=true, default='')}}"
+
 # The board commands on a fresh database: flows, notes, pointers, findings and board's checks.
 [tasks."test:board"]
 description = "Run the board commands' tests on a fresh database"

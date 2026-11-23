@@ -46,16 +46,28 @@ camera_fit_all :: proc(margin: f64) {
 	for &frame in state.frames {
 		root_box := frame.nodes[0].box
 		// Leave room for the name label above each frame.
-		x0 = min(x0, frame.x + f64(root_box.x))
-		y0 = min(y0, frame.y + f64(root_box.y) - 24)
-		x1 = max(x1, frame.x + f64(root_box.x + root_box.w))
-		y1 = max(y1, frame.y + f64(root_box.y + root_box.h))
+		left := frame.x + f64(root_box.x)
+		top := frame.y + f64(root_box.y) - 24
+		right := frame.x + f64(root_box.x + root_box.w)
+		bottom := frame.y + f64(root_box.y + root_box.h)
+		if !finite(left, top, right, bottom) {
+			continue
+		}
+
+		x0 = min(x0, left)
+		y0 = min(y0, top)
+		x1 = max(x1, right)
+		y1 = max(y1, bottom)
 	}
 
 	camera_fit_box(x0, y0, x1, y1, margin)
 }
 
 camera_fit_box :: proc(x0, y0, x1, y1, margin: f64) {
+	if !finite(x0, y0, x1, y1) {
+		return
+	}
+
 	view_w := max(f64(state.css_w) - 2 * margin, 1)
 	view_h := max(f64(state.css_h) - 2 * margin, 1)
 	fit_zoom := min(view_w / (x1 - x0), view_h / (y1 - y0))
@@ -63,8 +75,22 @@ camera_fit_box :: proc(x0, y0, x1, y1, margin: f64) {
 
 	center_x := (x0 + x1) * 0.5
 	center_y := (y0 + y1) * 0.5
-	state.camera = {center_x - f64(state.css_w) * 0.5 / zoom, center_y - f64(state.css_h) * 0.5 / zoom, zoom}
+	camera := Camera{center_x - f64(state.css_w) * 0.5 / zoom, center_y - f64(state.css_h) * 0.5 / zoom, zoom}
+	if !finite(camera.x, camera.y) {
+		return
+	}
+
+	state.camera = camera
 	state.dirty = true
+}
+
+finite :: proc(values: ..f64) -> bool {
+	for value in values {
+		if math.is_nan(value) || math.is_inf(value) {
+			return false
+		}
+	}
+	return true
 }
 
 // out = (offset_x, offset_y) + [scale xy; yx scale_y] in: for one frame, frame units to device px. Only node

@@ -115,7 +115,7 @@ expander_instance :: proc(expander: ^Expander, instance: ^Instance, in_: Inherit
 		}
 	}
 
-	component, ok := lookup(expander.lib, instance.component)
+	component, ok := instance_component(expander.lib, instance)
 	switch {
 	case !ok:
 		return placeholder(instance, "missing component")
@@ -131,6 +131,7 @@ expander_instance :: proc(expander: ^Expander, instance: ^Instance, in_: Inherit
 	propagate_text({root}, root_inherited(), in_)
 	slots := slot_boxes(root)
 	prefix_ids(root, instance.id)
+	slots_inherit := slots_inherited(root, in_)
 
 	for child in instance.children {
 		holder := child.(^Box) or_continue
@@ -149,7 +150,7 @@ expander_instance :: proc(expander: ^Expander, instance: ^Instance, in_: Inherit
 		written := inherited_with(in_, holder.text_style)
 		instances_in(expander, content, written, stack, depth)
 
-		if slot_inherited, has := inherited_at(root, target, in_).?; has {
+		if slot_inherited, has := slots_inherit[target]; has {
 			propagate_text(content.children[:], written, slot_inherited)
 		}
 		target.children = content.children
@@ -189,25 +190,22 @@ nested_slot :: proc(root: ^Box, instance_id, name: string) -> (^Box, bool) {
 	return nil, false
 }
 
-// inherited_at is what the children of target, a box in root's tree, inherit when root's parent
-// passes down in_.
-inherited_at :: proc(root, target: ^Box, in_: Inherited) -> Maybe(Inherited) {
-	search :: proc(box, target: ^Box, parent_inherited: Inherited, found: ^Maybe(Inherited)) {
+slots_inherited :: proc(root: ^Box, in_: Inherited) -> map[^Box]Inherited {
+	search :: proc(box: ^Box, parent_inherited: Inherited, found: ^map[^Box]Inherited) {
 		inherited := inherited_with(parent_inherited, box.text_style)
-		if box == target {
-			found^ = inherited
+		if box.slot != nil && box not_in found {
+			found[box] = inherited
 		}
 
 		for child in box.children {
-			child_box, is_box := child.(^Box)
-			if is_box && found^ == nil {
-				search(child_box, target, inherited, found)
+			if child_box, is_box := child.(^Box); is_box {
+				search(child_box, inherited, found)
 			}
 		}
 	}
 
-	found: Maybe(Inherited)
-	search(root, target, in_, &found)
+	found := make(map[^Box]Inherited)
+	search(root, in_, &found)
 
 	return found
 }

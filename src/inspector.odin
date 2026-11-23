@@ -1,6 +1,5 @@
 package designobo
 
-import "core:strconv"
 import "core:strings"
 import "design"
 import "render"
@@ -75,7 +74,7 @@ inspector :: proc() {
 		ui.icon(icon, icon_color)
 
 		new_name, name_done := ui.field(name, {name = "insp-name", weight = .Semibold, pad = 4, label = "Name"})
-		if name_done && new_name != name {
+		if name_done && new_name != name && strings.trim_space(new_name) != "" {
 			rename_node(id, new_name)
 		}
 
@@ -266,6 +265,8 @@ set_css :: proc(id, prop, value: string) {
 	set_styles(id, styles)
 }
 
+NUM_FIELD_MAX :: 1_000_000
+
 // A boxed number field with a one-letter prefix, like the web inspector's.
 num_field :: proc(prefix, name: string, value: f64, label := "") -> (f64, bool) {
 	typed, done := ui.field(
@@ -276,8 +277,13 @@ num_field :: proc(prefix, name: string, value: f64, label := "") -> (f64, bool) 
 		return 0, false
 	}
 
-	number, ok := strconv.parse_f64(strings.trim_space(typed))
-	return number, ok && number != value
+	number, ok := design.css_number(typed)
+	if !ok {
+		return 0, false
+	}
+
+	number = clamp(number, -NUM_FIELD_MAX, NUM_FIELD_MAX)
+	return number, number != value
 }
 
 format_num :: proc(value: f64) -> string {

@@ -2,10 +2,12 @@ package designobo
 
 import "arena"
 import "core:crypto/hash"
+import "core:encoding/base64"
 import "core:encoding/hex"
 import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
+import "core:net"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -39,6 +41,22 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 	scaled_w := max(1, math.round(w * scale))
 	scaled_h := max(1, math.round(h * scale))
 	return url, scaled_w, scaled_h, true
+}
+
+data_url_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
+	comma := strings.index_byte(url, ',')
+	if comma < 0 {
+		return nil
+	}
+
+	header, payload := url[:comma], url[comma + 1:]
+	if strings.has_suffix(header, ";base64") {
+		bytes, err := base64.decode(payload, allocator = allocator)
+		return err == nil ? bytes : nil
+	}
+
+	text, ok := net.percent_decode(payload, allocator)
+	return ok ? transmute([]u8)text : nil
 }
 
 image_frame_styles :: proc(url: string, w, h: f64) -> design.Styles {
@@ -108,7 +126,7 @@ store_images :: proc(items: []Image_In) -> [dynamic]Stored_Image {
 }
 
 place_images :: proc(items: []Image_In, at: [2]f64, at_pointer := true) {
-	if app.designs == nil || app.page == 0 {
+	if app.designs == nil || app.page == 0 || shown_page_gone() {
 		return
 	}
 
@@ -564,21 +582,16 @@ draw_copied :: proc() {
 }
 
 cut_selection :: proc() {
-	ids := copy_selection()
-	if len(ids) == 0 {
+	if len(app.selection) == 0 {
 		return
 	}
 
-	tx_begin()
-	for id in ids {
-		remove_design(id)
-	}
-	clear_selection()
-	tx_commit()
+	copy_selection()
+	delete_selection()
 }
 
 paste :: proc() {
-	if app.designs == nil || app.page == 0 {
+	if app.designs == nil || app.page == 0 || shown_page_gone() {
 		return
 	}
 

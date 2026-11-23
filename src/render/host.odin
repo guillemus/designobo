@@ -213,11 +213,11 @@ ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
 
 	if host.fence != nil {
 		prof.zone("gpu fence wait")
-		wait_start := host_now()
+		wait_start := real_ms()
 		_ = sdl.WaitForGPUFences(host.device, true, &host.fence, 1)
-		state.stats.wait_us += u32((host_now() - wait_start) * 1000)
-		probe.wait_us += u64((host_now() - wait_start) * 1000)
-		sched_waited(host_now() - wait_start)
+		state.stats.wait_us += u32((real_ms() - wait_start) * 1000)
+		probe.wait_us += u64((real_ms() - wait_start) * 1000)
+		sched_waited(real_ms() - wait_start)
 		sdl.ReleaseGPUFence(host.device, host.fence)
 		host.fence = nil
 	}
@@ -1005,7 +1005,7 @@ gpu_end_frame :: proc() {
 	if host.present && !host.hidden && host.target != nil {
 		swapchain: ^sdl.GPUTexture
 		swapchain_w, swapchain_h: u32
-		wait_start := host_now()
+		wait_start := real_ms()
 		acquired: bool
 		{
 			prof.zone("swapchain wait")
@@ -1018,9 +1018,9 @@ gpu_end_frame :: proc() {
 			)
 		}
 
-		state.stats.wait_us += u32((host_now() - wait_start) * 1000)
-		probe.wait_us += u64((host_now() - wait_start) * 1000)
-		sched_waited(host_now() - wait_start)
+		state.stats.wait_us += u32((real_ms() - wait_start) * 1000)
+		probe.wait_us += u64((real_ms() - wait_start) * 1000)
+		sched_waited(real_ms() - wait_start)
 
 		if acquired && swapchain != nil {
 			prof.zone("blit")
@@ -1082,9 +1082,9 @@ gpu_end_frame :: proc() {
 		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
 	} else {
 		prof.zone("submit")
-		submit_start := host_now()
+		submit_start := real_ms()
 		_ = sdl.SubmitGPUCommandBuffer(command_buffer)
-		sched_waited(host_now() - submit_start)
+		sched_waited(real_ms() - submit_start)
 	}
 
 	prof.zone("release")

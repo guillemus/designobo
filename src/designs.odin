@@ -118,7 +118,10 @@ new_designs :: proc(project: i64) -> ^Designs {
 			record_use(designs, file)
 
 			frame := find_design(designs, file)
-			if frame == nil || !read_design(designs, frame) {
+			if frame == nil || (frame.read == .Unread && len(designs.reading) >= design.MAX_READ_DEPTH) {
+				return {}, false
+			}
+			if !read_design(designs, frame) {
 				return {}, false
 			}
 
@@ -172,6 +175,20 @@ new_designs :: proc(project: i64) -> ^Designs {
 
 is_component :: proc(frame: ^Design) -> bool {
 	return frame.read != .Broken && is_design(frame)
+}
+
+// placing lists the designs that place frame file, read, for a rename of file to retag.
+placing :: proc(designs: ^Designs, file: i64, allocator: runtime.Allocator) -> [dynamic]^Design {
+	found := make([dynamic]^Design, allocator)
+	of := fmt.tprintf(`of="%s"`, design.root_id(file))
+	for id in db.frames_placing(designs.project, of, context.temp_allocator) {
+		frame := find_design(designs, id)
+		if frame != nil && id != file && is_design(frame) && read_design(designs, frame) {
+			append(&found, frame)
+		}
+	}
+
+	return found
 }
 
 is_design :: proc(frame: ^Design) -> bool {
@@ -245,7 +262,7 @@ read_design :: proc(designs: ^Designs, frame: ^Design) -> bool {
 	if err != "" {
 		frame.read = .Broken
 		frame.err = err
-		log.errorf("frame %d %q can't be read: %s", frame.id, frame.name, err)
+		log.errorf("frame %d %q can't be read: %s", frame.id, short_name(frame.name), err)
 		return false
 	}
 
@@ -291,7 +308,7 @@ peek_design :: proc(designs: ^Designs, frame: ^Design, allocator: runtime.Alloca
 	if err != "" {
 		frame.read = .Broken
 		frame.err = strings.clone(err)
-		log.errorf("frame %d %q can't be read: %s", frame.id, frame.name, err)
+		log.errorf("frame %d %q can't be read: %s", frame.id, short_name(frame.name), err)
 		return {}, false
 	}
 
@@ -370,8 +387,12 @@ new_design :: proc(
 	^Design,
 	string,
 ) {
+	name := design.cap_name(name)
 	row := db.insert_frame(page, name, x, y, kind, parent)
 	id := row.id
+	if id == 0 {
+		return nil, fmt.aprintf("no page %d", page)
+	}
 
 	frame := new(Design)
 	frame.id = id
@@ -426,6 +447,7 @@ new_design :: proc(
 // save_designs stores the changed designs and rows, and deletes the frames gone.
 save_designs :: proc(designs: ^Designs, changed: []^Design, gone: []i64 = nil) -> string {
 	for frame in changed {
+		frame.name = design.cap_name(frame.name)
 		if !frame.edited {
 			continue
 		}

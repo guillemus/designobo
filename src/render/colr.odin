@@ -971,13 +971,16 @@ color_cell :: proc(
 	cell_color.a = 255
 
 	cell_instance := Instance {
-		rect   = {f32(x), f32(y), f32(cell_w), f32(cell_h)},
-		clip   = NO_CLIP,
-		uv     = {f32(x0) / size, f32(-y0) / size, f32(x1) / size, f32(-y1) / size},
-		color0 = cell_color,
-		params = {0, 0, 0, 1},
-		meta   = {u8(Instance_Kind.Color), 0, 0, 0},
-		extra  = {u16(program.base), u16(program.base >> 16)},
+		rect       = {f32(x), f32(y), f32(cell_w), f32(cell_h)},
+		clip       = NO_CLIP,
+		uv         = {f32(x0) / size, f32(-y0) / size, f32(x1) / size, f32(-y1) / size},
+		color0     = cell_color,
+		params     = {0, 0, 0, 1},
+		meta       = {u8(Instance_Kind.Color), 0, 0, 0},
+		extra      = {u16(program.base), u16(program.base >> 16)},
+		xform      = DEVICE_SPACE.xform,
+		clip_xform = DEVICE_SPACE.clip_xform,
+		outer      = DEVICE_SPACE.outer,
 	}
 	append(&atlas.jobs, Color_Job{page, cell_instance})
 

@@ -1258,6 +1258,7 @@ script_after_tick :: proc() {
 				wait_ms := script.record_last_ms + RECORD_FRAME_MS - render.real_ms()
 				if wait_ms > 0 {
 					sdl.Delay(u32(wait_ms))
+					render.sched_waited(wait_ms)
 				}
 			}
 
