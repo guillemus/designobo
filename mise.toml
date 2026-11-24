@@ -1,7 +1,6 @@
 [tools]
 odin = "dev-2026-11a"
 "cargo:naga-cli" = "30.0.1"
-"github:nushell/nushell" = "0.116.1"
 "npm:prettier" = "3.10.1"
 
 # Every variable the app reads. Only DESIGNOBO_DB has a value for the whole checkout; the rest are
