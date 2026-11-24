@@ -1006,6 +1006,9 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 			ui.gap(6)
 
 			tone := ui.Tone.Secondary
+			if strings.contains_rune(row.id, '/') {
+				tone = .Muted
+			}
 			if selected {
 				tone = .Ink
 			}
@@ -1029,6 +1032,8 @@ layer_icon :: proc(row: Layer_Row) -> (ui.Icon, Color) {
 		return .Row, theme.MUTED
 	case "column":
 		return .Column, theme.MUTED
+	case "instance":
+		return .Component, theme.COMPONENT
 	}
 
 	return .Rect, theme.MUTED

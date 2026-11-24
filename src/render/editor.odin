@@ -492,6 +492,8 @@ layer_icon :: proc(frame: ^Frame, node_idx: int) -> string {
 		return "frame"
 	case node.kind != .Box:
 		return NODE_KIND_NAMES[node.kind]
+	case is_instance(frame, node_idx):
+		return "instance"
 	}
 
 	if node.layout == .Row {
@@ -499,6 +501,18 @@ layer_icon :: proc(frame: ^Frame, node_idx: int) -> string {
 	}
 
 	return "column"
+}
+
+// A placed component: its expanded layers have ids under its own, as in 857-2/856-1.
+is_instance :: proc(frame: ^Frame, node_idx: int) -> bool {
+	node := &frame.nodes[node_idx]
+	if node.end <= u32(node_idx) + 1 {
+		return false
+	}
+
+	id := str_get(frame, node.id)
+	child_id := str_get(frame, frame.nodes[node_idx + 1].id)
+	return len(child_id) > len(id) && strings.has_prefix(child_id, id) && child_id[len(id)] == '/'
 }
 
 layer_name :: proc(frame: ^Frame, node: ^Node) -> string {
