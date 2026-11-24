@@ -94,10 +94,12 @@ env = { DEV_BIN = "./build/designobo", DEV_BUILD = "build" }
 run = "tools/dev.sh"
 
 [tasks.check]
-description = "Type-check the app and check the shader is current"
+description = "Type-check the app, the CSS test and tools/motion, and check the shader is current"
 depends = ["build:libs", "build:sqlite"]
 run = [
   "odin check src -vet-unused -vet-using-stmt -strict-style",
+  "odin check tests/css -vet-unused -vet-using-stmt -strict-style",
+  "odin check tools/motion -vet-unused -vet-using-stmt -strict-style",
   "cd src/render && ./msl.sh --check && ./spv.sh --check",
 ]
 

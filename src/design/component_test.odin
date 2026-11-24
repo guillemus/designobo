@@ -286,36 +286,73 @@ test_display_none_hides :: proc(t: ^testing.T) {
 	testing.expectf(t, menu_is_flex, "the menu reads\n%s", html)
 }
 
-// A component's root clips its instances as overflow: hidden would, unless written overflow:
-// visible, so a focus ring or badge can sit outside it; its own card still clips.
+// A component's root clips its instances only when written overflow: hidden, as a browser draws
+// the same HTML, so a child's shadow, focus ring or badge can sit outside it; its own card still
+// clips.
 @(test)
-test_component_root_overflow_visible :: proc(t: ^testing.T) {
+test_component_root_clips_only_when_written :: proc(t: ^testing.T) {
 	test_lib := new_lib()
 	field := lib_frame(
 		t,
 		test_lib,
 		60,
 		"Field",
-		styles_of("width", "120px", "height", "32px", "overflow", "visible", "position", "relative"),
+		styles_of("width", "120px", "height", "32px", "position", "relative"),
 		`<div data-name="Ring" style="position: absolute; top: -4px; left: -4px; right: -4px; bottom: -4px; border: 2px solid #2563eb"></div>`,
 	)
 
-	lib_frame(t, test_lib, 61, "Clipped", styles_of("width", "120px", "height", "32px"), `<p>x</p>`)
-	screen := lib_frame(t, test_lib, 62, "Screen", nil, `<Field data-name="a"/><Clipped data-name="b"/>`)
+	visible := lib_frame(
+		t,
+		test_lib,
+		61,
+		"Visible",
+		styles_of("width", "120px", "height", "32px", "overflow", "visible"),
+		`<p>x</p>`,
+	)
+	clipped := lib_frame(
+		t,
+		test_lib,
+		62,
+		"Clipped",
+		styles_of("width", "120px", "height", "32px", "overflow", "hidden"),
+		`<p>x</p>`,
+	)
+	screen := lib_frame(
+		t,
+		test_lib,
+		63,
+		"Screen",
+		nil,
+		`<Field data-name="a"/><Visible data-name="b"/><Clipped data-name="c"/>`,
+	)
 
-	if field.root.clip {
-		testing.fail_now(t, "the field's root clips despite overflow: visible")
-	}
+	testing.expect(t, !field.root.clip, "a root without overflow clips")
+	testing.expect(t, !visible.root.clip, "a root written overflow: visible clips")
+	testing.expect(t, clipped.root.clip, "a root written overflow: hidden does not clip")
 
-	html := must_html(t, field, field.root.id)
-	testing.expectf(t, strings.contains(html, "overflow: visible"), "get_html lost overflow: visible:\n%s", html)
+	field_html := must_html(t, field, field.root.id)
+	testing.expectf(
+		t,
+		!strings.contains(field_html, "overflow"),
+		"get_html wrote an overflow the root does not have:\n%s",
+		field_html,
+	)
 
-	stored_field := stored_again(t, field)
-	testing.expect(t, !stored_field.root.clip, "overflow: visible did not survive storage")
+	clipped_html := must_html(t, clipped, clipped.root.id)
+	testing.expectf(
+		t,
+		strings.contains(clipped_html, "overflow: hidden"),
+		"get_html lost overflow: hidden:\n%s",
+		clipped_html,
+	)
+
+	testing.expect(t, !stored_again(t, field).root.clip, "a root without overflow clips after storage")
+	testing.expect(t, stored_again(t, clipped).root.clip, "overflow: hidden did not survive storage")
 
 	expanded := expand_lib(screen, test_lib)
 	testing.expect(t, !box_named(t, expanded, "a").clip, "the field's instance clips its ring")
-	testing.expect(t, box_named(t, expanded, "b").clip, "a component without overflow: visible stopped clipping")
+	testing.expect(t, !box_named(t, expanded, "b").clip, "an overflow: visible instance clips")
+	testing.expect(t, box_named(t, expanded, "c").clip, "an overflow: hidden instance stopped clipping")
 }
 
 // A text with padding is a box around a text; colour and size set on that box reach its text,

@@ -451,11 +451,9 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 }
 
 // rebuild_root keeps what a frame always is: a fixed size. A root that hugs on an axis keeps its
-// px size there for the canvas card. The card always clips; a root clips where it is placed as
-// an instance unless it is written overflow: visible.
-rebuild_root :: proc(old, root: ^Box, scope: Scope, hug_w, hug_h, visible: bool) -> (^Box, bool) {
-	root.clip = !visible
-
+// px size there for the canvas card. The card always clips; placed as an instance, a root clips
+// only when written overflow: hidden, as a browser would.
+rebuild_root :: proc(old, root: ^Box, scope: Scope, hug_w, hug_h: bool) -> (^Box, bool) {
 	positioned := root.absolute || root.x != nil || root.y != nil
 	if positioned {
 		warn(scope, "position", "", "a frame's position is its place on the canvas", "move frames on the canvas")

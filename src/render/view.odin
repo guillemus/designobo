@@ -18,7 +18,7 @@ VIEW_SIZES :: [?]int {
 }
 
 VIEW_VERSION :: i64(
-	6 << 48 ~
+	ODIN_COMPILE_TIMESTAMP ~
 	size_of(Glyph) << 52 ~
 	size_of(Text_Line) << 56 ~
 	size_of(Decoration_Rect) << 44 ~

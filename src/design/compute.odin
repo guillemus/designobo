@@ -271,8 +271,6 @@ Style :: struct {
 	outline_offset: f64,
 	radius:         [4]string,
 	shadows:        [dynamic]Shadow,
-	// visible is overflow: visible written, which a frame's root needs to stop clipping.
-	visible:        bool,
 	opacity:        Maybe(f64),
 	clip:           bool,
 	text:           Text_Style,
@@ -1925,7 +1923,6 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		case "hidden", "clip", "auto", "scroll":
 			style.clip = true
 		case "visible":
-			style.visible = true
 		case:
 			warn_unsupported(computer, decl, "use hidden")
 		}

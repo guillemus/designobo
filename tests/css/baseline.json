@@ -199,6 +199,9 @@
 	"paint/border": {
 		"pixels": 0
 	},
+	"paint/border-child-overlap": {
+		"pixels": 0
+	},
 	"paint/border-radius": {
 		"pixels": 3456
 	},

@@ -212,7 +212,7 @@ Node :: struct {
 	lifted:               bool, // dragged: drawn under the pointer instead of in its place (drag.odin)
 	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
-	late_stroke:          bool, // a child reaches into the stroke band, so the stroke paints after the subtree
+	late_stroke:          bool, // a clipping box whose child reaches into the stroke band paints the stroke after the subtree
 	z_set:                bool, // z is CSS z-index; without it, auto
 	// Not a stacking context and has negative z-index children, which CSS paints under its box:
 	// it paints after them (box_late_at).

@@ -42,7 +42,6 @@ load_source :: proc(source: string, next_id: int, lib: ^Library) -> (Document, [
 	root := new(Box)
 	root.id = written_id
 	root.name = clean_name(name)
-	root.clip = true
 	root.align = .Stretch
 	if root.name == "" {
 		root.name = "Frame"
@@ -165,7 +164,7 @@ style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string)
 	warn_inert(root, written_decls[:], scope, true)
 
 	doc.hug_w, doc.hug_h = root_hug(kept[:], doc.hug_w, doc.hug_h)
-	doc.root, _ = rebuild_root(old_root, root, scope, doc.hug_w, doc.hug_h, style.visible)
+	doc.root, _ = rebuild_root(old_root, root, scope, doc.hug_w, doc.hug_h)
 
 	return warnings_result(warnings), ""
 }

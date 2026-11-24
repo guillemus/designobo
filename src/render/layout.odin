@@ -1304,7 +1304,7 @@ compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
 
 	node = &frame.nodes[node_idx]
 	node.bounds = bounds
-	node.late_stroke = child_crosses_stroke && node.stroke_width > 0
+	node.late_stroke = clip && child_crosses_stroke && node.stroke_width > 0
 
 	return bounds
 }

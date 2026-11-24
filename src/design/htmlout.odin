@@ -442,13 +442,8 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			}
 		}
 
-		is_root := layer.id == root_id_of(layer.id)
-
-		switch {
-		case layer.clip && !is_root:
+		if layer.clip {
 			add_decl(&decls, "overflow", "hidden")
-		case !layer.clip && is_root:
-			add_decl(&decls, "overflow", "visible")
 		}
 
 		for decl in text_style_css(layer.text_style, parent.inherit.typo.font_features) {

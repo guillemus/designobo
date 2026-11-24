@@ -223,7 +223,9 @@ gpu_init :: proc() {
 	}
 
 	swapchain_format := sdl.GetGPUSwapchainTextureFormat(device, window)
-	render.host_init(device, window, swapchain_format, FONTS)
+
+	fonts := FONTS
+	render.host_init(device, window, swapchain_format, fonts[:])
 	render.host.hidden = true
 	render.host.image_source = proc(url: string) -> []u8 {
 		if !strings.has_prefix(url, "/assets/") {
