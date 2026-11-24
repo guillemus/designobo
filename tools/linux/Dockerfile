@@ -30,4 +30,9 @@ RUN arch=$([ "$TARGETARCH" = arm64 ] && echo aarch64 || echo x86_64) \
 	&& chmod +x /usr/local/bin/linuxdeploy
 ENV APPIMAGE_EXTRACT_AND_RUN=1
 RUN apt-get update && apt-get install -y --no-install-recommends librsvg2-bin && rm -rf /var/lib/apt/lists/*
+
+ARG NU=0.116.1
+RUN arch=$([ "$TARGETARCH" = arm64 ] && echo aarch64 || echo x86_64) \
+	&& curl -fsSL https://github.com/nushell/nushell/releases/download/$NU/nu-$NU-$arch-unknown-linux-gnu.tar.gz \
+	| tar -xz -C /usr/local/bin --strip-components=1 nu-$NU-$arch-unknown-linux-gnu/nu
 WORKDIR /src

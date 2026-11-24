@@ -1,7 +1,7 @@
 [tools]
 odin = "dev-2026-11a"
 "cargo:naga-cli" = "30.0.1"
-shfmt = "3.14.1"
+"github:nushell/nushell" = "0.116.1"
 "npm:prettier" = "3.10.1"
 
 # Every variable the app reads. Only DESIGNOBO_DB has a value for the whole checkout; the rest are
@@ -18,14 +18,14 @@ shfmt = "3.14.1"
 #   DESIGNOBO_TRACE    file for the per-step and per-frame trace (tools/PROFILING.md)
 [env]
 LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
-DESIGNOBO_DB = "{{config_root}}/tmp/dev.db"
+DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
 
 # The renderer's native libraries (HarfBuzz, FreeType, SheenBidi, libunibreak, resvg) and SQLite,
 # built once from pinned sources into build/lib.
 [tasks."build:libs"]
 description = "Build the native libraries into build/lib"
 sources = [
-  "lib/build.sh",
+  "lib/build.nu",
   "lib/svgr/src/*.rs",
   "lib/svgr/Cargo.toml",
   "lib/svgr/Cargo.lock",
@@ -39,7 +39,7 @@ outputs = [
   "build/lib/libunibreak.a",
   "build/lib/libsvgr.a",
 ]
-run = "lib/build.sh"
+run = "lib/build.nu"
 
 [tasks."build:sqlite"]
 description = "Compile the vendored SQLite into build/lib/libsqlite3.a"
@@ -56,10 +56,10 @@ run = [
 # The renderer's WGSL shader, translated to Metal for the SDL GPU API.
 [tasks."build:shader"]
 description = "Translate src/render/gpu.wgsl into src/render/gpu.metal and gpu.spv"
-sources = ["src/render/gpu.wgsl", "src/render/msl.sh", "src/render/spv.sh"]
+sources = ["src/render/gpu.wgsl", "src/render/msl.nu", "src/render/spv.nu"]
 outputs = ["src/render/gpu.metal", "src/render/gpu.spv"]
 dir = "src/render"
-run = ["./msl.sh", "./spv.sh"]
+run = ["./msl.nu", "./spv.nu"]
 
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
@@ -76,7 +76,7 @@ run = "odin build src -out:build/designobo-dev -o:none -debug -define:LICENSE_SA
 [tasks.dev]
 description = "Build unoptimized (about half a second) and open the app on the dev database"
 depends = ["build:dev"]
-run = "tools/dev.sh"
+run = "tools/dev.nu"
 
 [tasks."db:seed"]
 description = "Refill the dev database with the test designs"
@@ -92,22 +92,23 @@ run = "./build/designobo"
 [tasks."open:onboarding"]
 description = "Build and open the app as a brand-new user, on an empty home folder and database"
 depends = ["build"]
-run = "tools/onboarding.sh"
+run = "tools/onboarding.nu"
 
 [tasks."dev:fast"]
 description = "Build optimized and open the app on the dev database"
 depends = ["build"]
 env = { DEV_BIN = "./build/designobo", DEV_BUILD = "build" }
-run = "tools/dev.sh"
+run = "tools/dev.nu"
 
 [tasks.check]
-description = "Type-check the app, the CSS test and tools/motion, and check the shader is current"
+description = "Type-check the app, the CSS test, tools/motion and the Nu scripts, and check the shader is current"
 depends = ["build:libs", "build:sqlite"]
 run = [
   "odin check src -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion -vet-unused -vet-using-stmt -strict-style",
-  "cd src/render && ./msl.sh --check && ./spv.sh --check",
+  "src/render/msl.nu --check && src/render/spv.nu --check",
+  "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
 ]
 
 [tasks.test]
@@ -139,33 +140,33 @@ run = [
 [tasks.motion]
 description = "Open the animation viewer, or render a scene's frames"
 depends = ["build:libs", "build:shader"]
-run = "tools/motion/run.sh"
+run = "tools/motion/run.nu"
 
 [tasks."build:app"]
 description = "Package the optimized app into build/Designobo.app, with SDL3 inside"
 depends = ["build"]
-run = "tools/bundle.sh"
+run = "tools/bundle.nu"
 
 [tasks."build:linux"]
 description = "Build the Linux AppImage into build/linux/ARCH (x86_64, or aarch64)"
 depends = ["build:shader"]
 usage = 'arg "[arch]" default="x86_64"'
-run = "tools/linux/build.sh $usage_arch"
+run = "tools/linux/build.nu $usage_arch"
 
 [tasks."app:install"]
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"
 depends = ["build:app"]
-run = "tools/install.sh"
+run = "tools/install.nu"
 
 # Try the published installer as a new user. The main database waits in
 # ~/Library/Application Support/Designobo.parked until app:unfresh puts it back.
 [tasks."app:fresh"]
 description = "Uninstall Designobo, park the main database, remove its agent skills, then install it from native.designobo.com/install.sh"
-run = "tools/fresh-install.sh"
+run = "tools/fresh-install.nu"
 
 [tasks."app:unfresh"]
 description = "Put back the main database app:fresh parked, moving the fresh one to the Trash"
-run = "tools/restore-main-db.sh"
+run = "tools/restore-main-db.nu"
 
 # Development only, macOS: `designobo` on PATH runs whatever build/designobo was last built.
 [tasks."app:link"]
@@ -179,12 +180,11 @@ case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your P
 
 # Odin follows odinfmt.json; the HTML fixtures and baseline.json are test data, left as they are.
 [tasks.format]
-description = "Format the Odin, Rust, shell and JavaScript sources"
+description = "Format the Odin, Rust and JavaScript sources"
 run = [
   "odinfmt -w src >/dev/null",
   "odinfmt -w tests >/dev/null",
   "cd lib/svgr && cargo fmt",
-  "shfmt -w $(git ls-files '*.sh' tools/session)",
   "prettier --log-level warn --no-semi --single-quote --print-width 120 --write $(git ls-files '*.mjs')",
 ]
 
@@ -202,38 +202,38 @@ exec ./build/designobo
 """
 
 # A recorded session to drive and watch afterwards: `mise drive:session start`, then `do STEP...`,
-# `cli ARGS...`, `stop` (see tools/session).
+# `cli ARGS...`, `stop` (see tools/session.nu).
 [tasks."drive:session"]
 description = "Record a driven session of the app into build/sessions"
-run = "tools/session"
+run = "tools/session.nu"
 
 [tasks.profile]
 description = "Profile a scripted run of the app into build/profile"
-run = "tools/profile"
+run = "tools/profile.nu"
 
 # The end-to-end check: a scripted session on a fresh database, saved as shots in
 # build/test, with what each step said.
 [tasks."test:e2e"]
 description = "Run the scripted end-to-end session into build/test"
 depends = ["build", "build:dev"]
-run = "tests/e2e.sh"
+run = "tests/e2e.nu"
 
 # Moves the real pointer for about 3 s, so it isn't part of test:e2e.
 [tasks."test:cursor"]
 description = "Check the grabbing cursor stays on while dragging the canvas (macOS, moves the pointer)"
 depends = ["build"]
-run = "tests/cursor.sh"
+run = "tests/cursor.nu"
 
 [tasks."test:headless"]
 description = "Run the headless tests in parallel"
 depends = ["build"]
-run = "tests/headless/run.sh {{arg(name='cases', var=true, default='')}}"
+run = "tests/headless/run.nu {{arg(name='cases', var=true, default='')}}"
 
 # The board commands on a fresh database: flows, notes, pointers, findings and board's checks.
 [tasks."test:board"]
 description = "Run the board commands' tests on a fresh database"
 depends = ["build"]
-run = "tests/board.sh"
+run = "tests/board.nu"
 
 # The end-to-end session on a debug build with AddressSanitizer, which also makes reset arenas
 # unreadable. Apple's clang has an older sanitizer runtime than Odin's LLVM emits for, so
@@ -249,7 +249,7 @@ depends = ["build:asan"]
 env = { DESIGNOBO_BIN = "./build/designobo-asan", ASAN_OPTIONS = "log_path=build/asan/report", ASAN_SYMBOLIZER_PATH = "/opt/homebrew/opt/llvm@21/bin/llvm-symbolizer" }
 run = [
   "rm -rf build/asan && mkdir -p build/asan",
-  "tests/e2e.sh",
+  "tests/e2e.nu",
   "if ls build/asan/report* >/dev/null 2>&1; then cat build/asan/report*; exit 1; fi",
 ]
 

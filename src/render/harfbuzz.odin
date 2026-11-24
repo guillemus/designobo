@@ -2,7 +2,7 @@ package renderer
 
 import "core:c"
 
-// The HarfBuzz entry points the shaper uses, linking the static library lib/build.sh builds.
+// The HarfBuzz entry points the shaper uses, linking the static library lib/build.nu builds.
 foreign import harfbuzz "../../build/lib/libharfbuzz.a"
 
 Hb_Blob :: distinct rawptr

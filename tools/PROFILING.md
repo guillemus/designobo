@@ -3,14 +3,14 @@
 The quick way, about 10 s once built (a build after a change in `src` adds about 17 s):
 
 ```sh
-tools/profile run idle "open:Port: Logs workspace" "page:medium frames stress test" fit idle x4 \
+tools/profile.nu run idle "open:Port: Logs workspace" "page:medium frames stress test" fit idle x4 \
   wheel:3,2,900,500 x60 idle x2 zoom:3,860,560 x25 idle x2
 ```
 
 Then read `report.md`. Pass each step as its own argument: `STEP xN` repeats a step N times in
 all, and a single argument holding several steps (`$steps` in zsh does not split) is refused.
 
-`tools/profile` (or `mise profile ...`) profiles the app. Results land in
+`tools/profile.nu` (or `mise profile ...`) profiles the app. Results land in
 `~/Library/Caches/designobo/profile/<kind>-<time>/` (`PROFILE_ROOT` to change it), linked from
 `build/profile`. They live outside `~/Documents` because a binary that xctrace launches is its own
 responsible process for macOS privacy: touching `~/Documents` would ask for folder access on every
@@ -20,7 +20,7 @@ runs (`PROFILE_KEEP` to change it). Runs take turns: one waits while another bui
 parallel agents don't skew each other's numbers.
 
 The dev database is about 3 GB, so copies fill the disk fast. When you need one outside
-`tools/profile`, for example in a scratchpad, make it with `cp -c` (an APFS clone that shares
+`tools/profile.nu`, for example in a scratchpad, make it with `cp -c` (an APFS clone that shares
 blocks with the original) and delete it, with its `.views`, `-wal` and `-shm` files, as soon as
 you are done. Point `SMOOTH_STATE` at a shared folder instead of building fixtures per session.
 
@@ -34,13 +34,13 @@ samples export. The app writes `trace.tsv` (a line per step and per frame, wall-
 when `DESIGNOBO_TRACE` is set, and the report lines it up with the CPU samples.
 
 ```sh
-tools/profile run idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
-tools/profile cpu idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
-tools/profile mem idle "open:Port: Logs workspace" page:Workspace fit idle
-tools/profile live                                              # use the app by hand, quit to get the report
-tools/profile live-mem                                          # use the app, press Enter for the memory report
-tools/profile tree build/profile/cpu-... designobo::tick 5000   # call tree under a function, after 5 s
-tools/profile lines build/profile/cpu-... 5000                   # hottest source lines
+tools/profile.nu run idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
+tools/profile.nu cpu idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
+tools/profile.nu mem idle "open:Port: Logs workspace" page:Workspace fit idle
+tools/profile.nu live                                              # use the app by hand, quit to get the report
+tools/profile.nu live-mem                                          # use the app, press Enter for the memory report
+tools/profile.nu tree build/profile/cpu-... designobo::tick 5000   # call tree under a function, after 5 s
+tools/profile.nu lines build/profile/cpu-... 5000                   # hottest source lines
 ```
 
 - `mem.txt` starts with the `memory` step's table, which any script can also run: GPU memory by
@@ -63,18 +63,18 @@ tools/profile lines build/profile/cpu-... 5000                   # hottest sourc
 
 ## The smoothness gate
 
-`tools/profile smooth` runs scripted scenarios on private copies of a fixture database and prints
+`tools/profile.nu smooth` runs scripted scenarios on private copies of a fixture database and prints
 PASS or FAIL per criterion. Reports land in `$PROFILE_ROOT/smooth-<time>/` (`summary.md`,
 `summary.json`, and a `trace.tsv` per run). Fixtures live in `db/` beside `PROFILE_ROOT`
-(`SMOOTH_STATE` to change it); `tools/profile smooth-fixture path/to/dev.db` creates them.
+(`SMOOTH_STATE` to change it); `tools/profile.nu smooth-fixture path/to/dev.db` creates them.
 
 ```sh
-tools/profile smooth                                    # quick: medium page, warm, one repeat
-tools/profile smooth --pages big --cache cold --scenarios pan,zoom --repeat 2
-tools/profile smooth --full --out DIR                   # every page and cache, 3 repeats, quality
-tools/profile smooth --write-reference DIR              # settled screenshots to compare against
-tools/profile smooth --pages small --reference DIR      # also compare screenshots with DIR
-tools/profile smooth --hz 60                            # as on a 60 Hz display (DESIGNOBO_HZ)
+tools/profile.nu smooth                                    # quick: medium page, warm, one repeat
+tools/profile.nu smooth --pages big --cache cold --scenarios pan,zoom --repeat 2
+tools/profile.nu smooth --full --out DIR                   # every page and cache, 3 repeats, quality
+tools/profile.nu smooth --write-reference DIR              # settled screenshots to compare against
+tools/profile.nu smooth --pages small --reference DIR      # also compare screenshots with DIR
+tools/profile.nu smooth --hz 60                            # as on a 60 Hz display (DESIGNOBO_HZ)
 ```
 
 - Scenarios: `open` (always runs), `idle`, `pan`, `zoom`, `revisit`, `session`, each on the small,
@@ -93,7 +93,7 @@ tools/profile smooth --hz 60                            # as on a 60 Hz display 
   select all takes no frame over 50 ms.
 - `--fixture realistic` (on `smooth` and `smooth-fixture`) uses `realistic/real.db` beside `db/`
   instead: the "Realistic bench" project with varied screens, images and fonts on pages of about
-  120, 720 and 5000 screens. Its generator lives in `realistic/`; run `tools/profile smooth-fixture
+  120, 720 and 5000 screens. Its generator lives in `realistic/`; run `tools/profile.nu smooth-fixture
   --fixture realistic` once to build its `warm.views`, and keep its references in
   `realistic/reference`. Reports land in `smooth-realistic-<time>/`.
 - Quality: a pixel differs when it is more than 16 away per channel from the reference and from the
@@ -119,15 +119,15 @@ tools/profile smooth --hz 60                            # as on a 60 Hz display 
   screens and `over` those with `m` over 1.1 or a raster left out.
 - `unit`: one deferrable unit of work of the tick line above: `kind ms weight`.
 - `zone`: the main thread's zones of 0.3 ms or more of the tick line above, written when it has over
-  7.5 ms of work: `name ms`. `tools/profile trace STEP...` records them with CPU
+  7.5 ms of work: `name ms`. `tools/profile.nu trace STEP...` records them with CPU
   samples and `spikes.txt` ranks the functions in those frames.
 
 ## Blur after a fast zoom
 
 ```sh
-tools/zoom-blur                  # every case in one launch: to5 to7 to10 to15 flick slow
-tools/zoom-blur to7 --video      # also a real-time video, each frame labelled sharp or soft
-tools/zoom-blur --trace build/zoom-blur/<run>/trace.tsv   # measure a run again, no launch
+tools/zoom-blur.nu               # every case in one launch: to5 to7 to10 to15 flick slow
+tools/zoom-blur.nu to7 --video   # also a real-time video, each frame labelled sharp or soft
+tools/zoom-blur.nu --trace build/zoom-blur/<run>/trace.tsv   # measure a run again, no launch
 ```
 
 It zooms in fast from 2% on the big stress page and prints, per case, how long screens stay soft

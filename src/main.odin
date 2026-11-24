@@ -413,7 +413,7 @@ tick :: proc() {
 	}
 }
 
-// The exit code asking tools/dev.sh to rebuild and reopen the app.
+// The exit code asking tools/dev.nu to rebuild and reopen the app.
 RESTART_EXIT :: 75
 restarting: bool
 
