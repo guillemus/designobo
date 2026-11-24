@@ -9,6 +9,7 @@ Instance_Kind :: enum u8 {
 	Vector     = 3, // glyph drawn from its curves (curves.odin)
 	Color      = 4, // color glyph drawn by its paint program (colr.odin)
 	Color_Cell = 5, // color glyph from its RGBA atlas cell
+	Layer      = 6,
 }
 
 Instance_Fill :: enum u8 {
@@ -21,23 +22,25 @@ Instance_Fill :: enum u8 {
 // One quad. Everything is in device pixels of the drawing buffer, or for a rotated node in its
 // draw space (xform_split), which xf maps to device pixels; the shader does the rest.
 Instance :: struct {
-	rect:       [4]f32, // x, y, w, h
-	radii:      [4]f32, // tl, tr, br, bl
-	clip:       [4]f32, // rounded clip rect, w >= 1e8 means none
-	clip_radii: [4]f32,
-	uv:         [4]f32, // image/glyph uv rect, gradient start/end relative to rect.xy, or em box
-	color0:     Color, // fill, text or shadow color (straight alpha)
-	color1:     Color, // stroke color
-	params:     [4]f32, // quad padding, stroke width, shadow sigma | glyph sharpen, opacity
-	meta:       [4]u8, // kind, fill, texture slot, stroke align
-	extra:      [2]u16, // gradient ramp row and Stroke_Style, or a vector glyph's band record (lo, hi)
+	rect:         [4]f32, // x, y, w, h
+	radii:        [4]f32, // tl, tr, br, bl
+	clip:         [4]f32, // rounded clip rect, w >= 1e8 means none
+	clip_radii:   [4]f32,
+	uv:           [4]f32, // image/glyph uv rect, gradient start/end relative to rect.xy, or em box
+	color0:       Color, // fill, text or shadow color (straight alpha)
+	color1:       Color, // stroke color
+	params:       [4]f32, // quad padding, stroke width, shadow sigma | glyph sharpen, opacity
+	meta:         [4]u8, // kind, fill, texture slot, stroke align
+	extra:        [2]u16, // gradient ramp row and Stroke_Style, or a vector glyph's band record (lo, hi)
 	// Set by batch_push from the batch's space.
-	xform:      Mat2, // rect space to device
-	clip_xform: Mat2, // device to the clip rect's space
-	outer:      [4]f32, // a device clip rect around a clip in another space, w >= 1e8 means none
+	xform:        Mat2, // rect space to device
+	clip_xform:   Mat2, // device to the clip rect's space
+	outer:        [4]f32, // a device clip rect around a clip in another space, w >= 1e8 means none
+	radii_y:      [4]f32,
+	clip_radii_y: [4]f32,
 }
 
-#assert(size_of(Instance) == 160)
+#assert(size_of(Instance) == 192)
 
 // Where instances draw: what a rotated node's subtree sets for the instances it pushes.
 Space :: struct {
@@ -51,6 +54,8 @@ Draw_Command :: struct {
 	first, count: int,
 	textures:     [TEX_SLOTS]u32,
 	used:         int,
+	layer:        i32,
+	layer_rect:   [4]f32,
 }
 
 Batch :: struct {
@@ -119,6 +124,11 @@ batch_close :: proc(batch: ^Batch) {
 	}
 }
 
+batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}) {
+	batch_close(batch)
+	append(&batch.commands, Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect})
+}
+
 batch_flush :: proc(batch: ^Batch, w, h: f32, ramp: u32) {
 	batch_close(batch)
 	if len(batch.instances) == 0 {
@@ -131,8 +141,6 @@ batch_flush :: proc(batch: ^Batch, w, h: f32, ramp: u32) {
 }
 
 batch_draw :: proc(batch: ^Batch) {
-	for &command in batch.commands {
-		gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
-	}
+	gpu_commands(batch.commands[:])
 	gpu_pass_end()
 }

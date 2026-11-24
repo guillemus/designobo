@@ -232,11 +232,14 @@ Style :: struct {
 	justify:        Maybe(Justify),
 	align_self:     Maybe(Align),
 	grow:           Maybe(f64),
+	shrink:         Maybe(f64),
 	basis:          Maybe(Size),
 	width:          Maybe(Size_Spec),
 	height:         Maybe(Size_Spec),
 	min_w:          Maybe(f64),
 	max_w:          Maybe(f64),
+	min_w_pct:      f64,
+	max_w_pct:      f64,
 	min_h:          Maybe(f64),
 	max_h:          Maybe(f64),
 	aspect:         Maybe(f64),
@@ -266,13 +269,14 @@ Style :: struct {
 	bg_image:       string,
 	bg_size:        string,
 	bg_position:    string,
+	bg_repeat:      string,
 	border:         [4]Border_Side,
 	outline:        Border_Side,
 	outline_offset: f64,
 	radius:         [4]string,
 	shadows:        [dynamic]Shadow,
 	opacity:        Maybe(f64),
-	clip:           bool,
+	clip:           [2]bool,
 	text:           Text_Style,
 	white_space:    Maybe(string),
 	inherit:        Inherited,
@@ -352,7 +356,6 @@ IGNORED_PROPS := map[string]bool {
 	"touch-action"                = true,
 	"-webkit-box-orient"          = true,
 	"box-sizing"                  = true,
-	"flex-shrink"                 = true,
 	"font-display"                = true,
 	"color-scheme"                = true,
 	"text-size-adjust"            = true,
@@ -688,6 +691,8 @@ computer_font_size :: proc(computer: ^Computer, decl: Decl, parent_font_size: f6
 		return round2(parent_font_size * FONT_SIZE_STEP), true
 	case "smaller":
 		return round2(parent_font_size / FONT_SIZE_STEP), true
+	case "initial":
+		return DEFAULT_TYPOGRAPHY.font_size, true
 	}
 
 	if is_global(value) {
@@ -804,6 +809,10 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	}
 
 	value := keyword(decl)
+	if value == "initial" {
+		text_initial(computer, decl.prop)
+		return true
+	}
 	if is_global(value) {
 		return true
 	}
@@ -938,6 +947,33 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	}
 
 	return true
+}
+
+text_initial :: proc(computer: ^Computer, prop: string) {
+	text := &computer.style.text
+	switch prop {
+	case "color":
+		text.color = DEFAULT_TYPOGRAPHY.color
+	case "font-family":
+		text.font_family = DEFAULT_TYPOGRAPHY.font_family
+	case "font-weight":
+		text.font_weight = DEFAULT_TYPOGRAPHY.font_weight
+	case "font-style":
+		text.italic = false
+	case "line-height":
+		text.line_height = Line_Height{}
+	case "letter-spacing":
+		text.letter_spacing = 0.0
+	case "text-align":
+		text.text_align = .Left
+	case "text-transform":
+		text.text_transform = .None
+	case "font-variant-numeric", "font-feature-settings":
+		text.font_features = DEFAULT_TYPOGRAPHY.font_features
+	case "white-space":
+		computer.style.white_space = "normal"
+		computer.style.nowrap = false
+	}
 }
 
 font_weight :: proc(value: string, parent_weight: int) -> (int, bool) {
@@ -1110,13 +1146,13 @@ optional_length :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> Ma
 
 align_value :: proc(value: string) -> (Align, bool) {
 	switch value {
-	case "flex-start", "start", "self-start", "left", "normal":
+	case "flex-start", "start", "self-start", "left":
 		return .Start, true
 	case "center":
 		return .Center, true
 	case "flex-end", "end", "self-end", "right":
 		return .End, true
-	case "stretch":
+	case "stretch", "normal":
 		return .Stretch, true
 	case "baseline", "first baseline":
 		return .Baseline, true
@@ -1205,6 +1241,7 @@ BOX_PROPS :: []string {
 	"justify-self",
 	"align-content",
 	"flex-grow",
+	"flex-shrink",
 	"flex-basis",
 	"width",
 	"height",
@@ -1282,6 +1319,7 @@ Box_Prop :: enum u8 {
 	Justify_Self,
 	Align_Content,
 	Flex_Grow,
+	Flex_Shrink,
 	Flex_Basis,
 	Width,
 	Height,
@@ -1357,6 +1395,7 @@ BOX_PROP_NAMES := [Box_Prop]string {
 	.Justify_Self           = "justify-self",
 	.Align_Content          = "align-content",
 	.Flex_Grow              = "flex-grow",
+	.Flex_Shrink            = "flex-shrink",
 	.Flex_Basis             = "flex-basis",
 	.Width                  = "width",
 	.Height                 = "height",
@@ -1685,16 +1724,47 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		style.grow = grow
 		return true, known
 
+	case .Flex_Shrink:
+		shrink, ok := css_number(value)
+		if !ok || shrink < 0 {
+			warn_unsupported(computer, decl, "use 0 to keep the size, or 1")
+			return false, known
+		}
+
+		style.shrink = shrink
+		return true, known
+
 	case .Flex_Basis:
 		switch value {
-		case "auto", "content", "0", "0%", "0px":
+		case "auto", "content":
 			style.basis = nil
 			return true, known
 		}
 
-		basis, ok := lengths_px(computer.font, value)
-		if !ok {
-			warn_unsupported(computer, decl, "use px")
+		main_base := computer.parent.inner_w
+		if computer.parent.layout == .Column {
+			main_base = computer.parent.inner_h
+		}
+		if percent, is_percent_value := is_percent(value); is_percent_value && percent == 0 {
+			style.basis = fixed(0)
+			return true, known
+		} else if is_percent_value && percent > 0 {
+			basis := Size {
+				mode    = .Percent,
+				percent = round4(percent),
+			}
+			if base_px, known_base := main_base.?; known_base {
+				basis.px = round2(base_px * percent / 100)
+			}
+			style.basis = basis
+			return true, known
+		}
+
+		lengths := computer.font
+		lengths.percent = main_base
+		basis, ok := lengths_px(lengths, value)
+		if !ok || basis < 0 {
+			warn_unsupported(computer, decl, "use px or a percentage")
 			return false, known
 		}
 
@@ -1710,7 +1780,20 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		is_max := strings.has_prefix(decl.prop, "max-")
 		is_limit := strings.has_prefix(decl.prop, "min-") || is_max
 		if is_limit {
-			if value == "100%" && is_max {
+			percent, is_percent_value := is_percent(value)
+			if is_percent_value && strings.has_suffix(decl.prop, "width") {
+				if percent < 0 {
+					warn_unsupported(computer, decl, "use px or a percentage")
+					return false, known
+				}
+
+				if decl.prop == "min-width" {
+					style.min_w = nil
+					style.min_w_pct = round4(percent / 100)
+				} else {
+					style.max_w = nil
+					style.max_w_pct = round4(percent / 100)
+				}
 				return true, known
 			}
 
@@ -1718,8 +1801,10 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 			switch decl.prop {
 			case "min-width":
 				style.min_w = limit
+				style.min_w_pct = 0
 			case "max-width":
 				style.max_w = limit
+				style.max_w_pct = 0
 			case "min-height":
 				style.min_h = limit
 			case:
@@ -1877,6 +1962,7 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		return true, known
 
 	case .Background_Repeat:
+		style.bg_repeat = value
 		return true, known
 
 	case .Background_Clip, .Webkit_Background_Clip:
@@ -1919,10 +2005,12 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		return true, known
 
 	case .Overflow_X, .Overflow_Y:
+		axis := 0 if decl.prop == "overflow-x" else 1
 		switch value {
 		case "hidden", "clip", "auto", "scroll":
-			style.clip = true
+			style.clip[axis] = true
 		case "visible":
+			style.clip[axis] = false
 		case:
 			warn_unsupported(computer, decl, "use hidden")
 		}

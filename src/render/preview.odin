@@ -1396,7 +1396,7 @@ previews_flush :: proc() {
 					if draw.fill {
 						gpu_preview_fill(i32(command.first), i32(command.count))
 					} else {
-						gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+						gpu_commands({command})
 					}
 				}
 			}

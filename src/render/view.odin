@@ -23,12 +23,12 @@ VIEW_VERSION :: i64(
 	size_of(Text_Line) << 56 ~
 	size_of(Decoration_Rect) << 44 ~
 	VIEW_SIZES[6] << 40 ~
-	VIEW_SIZES[7] << 32 |
-	VIEW_SIZES[0] << 36 |
-	VIEW_SIZES[1] << 28 |
-	VIEW_SIZES[2] << 20 |
-	VIEW_SIZES[3] << 12 |
-	VIEW_SIZES[4] << 6 |
+	VIEW_SIZES[7] << 32 ~
+	VIEW_SIZES[0] << 36 ~
+	VIEW_SIZES[1] << 28 ~
+	VIEW_SIZES[2] << 20 ~
+	VIEW_SIZES[3] << 12 ~
+	VIEW_SIZES[4] << 6 ~
 	VIEW_SIZES[5],
 )
 

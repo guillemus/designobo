@@ -84,7 +84,8 @@ load_custom_fonts :: proc() {
 
 	keys_hash: u64
 	for key in keys {
-		keys_hash += hash.fnv64a(transmute([]u8)key)
+		bytes := db.font_bytes(key, context.temp_allocator)
+		keys_hash += hash.fnv64a(bytes, hash.fnv64a(transmute([]u8)key))
 	}
 	fonts.hash = i64(keys_hash)
 

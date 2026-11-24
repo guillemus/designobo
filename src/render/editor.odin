@@ -151,46 +151,38 @@ leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
 	}
 
 	hit := -1
-	// Boxes under the point that paint after their negative z children (box_late) and where.
-	late := make([dynamic][2]int, 0, 4, context.temp_allocator)
-
 	for paint_pos := 0; paint_pos < len(frame.nodes); {
-		for len(late) > 0 {
-			late_box := late[len(late) - 1]
-			if paint_pos < late_box[1] {
-				break
-			}
-
-			pop(&late)
-			hit = late_box[0]
-		}
-
 		node_idx := paint_node(frame, paint_pos)
 		node := &frame.nodes[node_idx]
 		inside := node_contains(node, x, y)
 
 		clipped_out := node.clip && !inside
 		invisible := node.opacity <= VISIBLE_OPACITY
-		if !rect_contains(node.bounds, {x, y}) || clipped_out || invisible {
-			paint_pos += int(node.end) - node_idx
+		escaped := node.z_set && node.z != 0 && ancestor_clips_out(frame, node_idx, x, y)
+		if !rect_contains(node.bounds, {x, y}) || clipped_out || invisible || escaped {
+			paint_pos += paint_span(frame, node_idx)
 			continue
 		}
 
-		if inside && node.box_late {
-			late_at := box_late_at(frame, node_idx, paint_pos)
-			append(&late, [2]int{node_idx, late_at})
-		} else if inside {
+		if inside {
 			hit = node_idx
 		}
 
 		paint_pos += 1
 	}
 
-	for len(late) > 0 {
-		hit = pop(&late)[0]
+	return hit
+}
+
+ancestor_clips_out :: proc(frame: ^Frame, node_idx: int, x, y: f32) -> bool {
+	for ancestor := int(frame.nodes[node_idx].parent); ancestor > 0; ancestor = int(frame.nodes[ancestor].parent) {
+		ancestor_node := &frame.nodes[ancestor]
+		if ancestor_node.clip && !node_contains(ancestor_node, x, y) {
+			return true
+		}
 	}
 
-	return hit
+	return false
 }
 
 // The selection is exactly one frame or layer: it shows resize handles.
@@ -578,13 +570,16 @@ children_of :: proc(frame: ^Frame, parent_idx: int) -> []int {
 // Node `parent_idx`'s children in paint order, the bottom one first.
 painted_children :: proc(frame: ^Frame, parent_idx: int) -> []int {
 	children := make([dynamic]int, 0, 8, context.temp_allocator)
-	parent_pos := paint_index(frame, parent_idx)
-	end_pos := parent_pos + int(frame.nodes[parent_idx].end) - parent_idx
-
-	for paint_pos := parent_pos + 1; paint_pos < end_pos; {
-		child_idx := paint_node(frame, paint_pos)
+	for child_idx := parent_idx + 1;
+	    child_idx < int(frame.nodes[parent_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
 		append(&children, child_idx)
-		paint_pos += int(frame.nodes[child_idx].end) - child_idx
+	}
+
+	for i in 1 ..< len(children) {
+		for j := i; j > 0 && paint_index(frame, children[j - 1]) > paint_index(frame, children[j]); j -= 1 {
+			children[j - 1], children[j] = children[j], children[j - 1]
+		}
 	}
 
 	return children[:]

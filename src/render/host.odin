@@ -48,6 +48,16 @@ Image_Request :: struct {
 	max_px: i32,
 }
 
+Host_Pass :: struct {
+	texture:  ^sdl.GPUTexture,
+	pipeline: ^sdl.GPUGraphicsPipeline,
+	vertex:   ^sdl.GPUBuffer,
+	view:     [8]f32,
+}
+
+LAYER_DEPTH :: 8
+LAYER_MAX :: 8192
+
 Host :: struct {
 	device:            ^sdl.GPUDevice,
 	window:            ^sdl.Window,
@@ -88,6 +98,9 @@ Host :: struct {
 	direct_used:       int,
 	command_buffer:    ^sdl.GPUCommandBuffer,
 	pass:              ^sdl.GPURenderPass,
+	pass_info:         Host_Pass,
+	pass_stack:        [dynamic]Host_Pass,
+	layers:            [LAYER_DEPTH]u32,
 	target:            ^sdl.GPUTexture,
 	target_w:          u32,
 	target_h:          u32,
@@ -606,23 +619,125 @@ gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
 		return
 	}
 
-	buffer_binding := sdl.GPUBufferBinding{host.buffers[handle], 0}
-	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
+	saved := host.pass_info
+	host.pass_info.vertex = host.buffers[handle]
+	host.pass_info.view[4] = camera[0]
+	host.pass_info.view[5] = camera[1]
+	host.pass_info.view[6] = camera[2]
+	host.pass_info.view[7] = camera[3]
+	pass_bind(host.pass_info)
 
-	view := host.view
-	view[4] = camera[0]
-	view[5] = camera[1]
-	view[6] = camera[2]
-	view[7] = camera[3]
-	sdl.PushGPUVertexUniformData(host.command_buffer, 0, &view, size_of(view))
+	gpu_commands(commands)
 
+	host.pass_info = saved
+	if host.pass != nil {
+		pass_bind(host.pass_info)
+	}
+}
+
+gpu_commands :: proc(commands: []Draw_Command) {
 	for &command in commands {
-		gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+		switch {
+		case command.layer > 0:
+			gpu_layer_begin(int(command.layer) - 1, command.layer_rect)
+		case command.layer < 0:
+			gpu_layer_end()
+		case:
+			gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+		}
+	}
+}
+
+@(private = "file")
+pass_bind :: proc(info: Host_Pass) {
+	buffer_binding := sdl.GPUBufferBinding{info.vertex, 0}
+	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
+	host.view = info.view
+	sdl.PushGPUVertexUniformData(host.command_buffer, 0, &host.view, size_of(host.view))
+}
+
+@(private = "file")
+pass_open :: proc(info: Host_Pass, load_op: sdl.GPULoadOp) {
+	color_target := sdl.GPUColorTargetInfo {
+		texture  = info.texture,
+		load_op  = load_op,
+		store_op = .STORE,
 	}
 
-	buffer_binding = {host.scene, 0}
-	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
-	sdl.PushGPUVertexUniformData(host.command_buffer, 0, &host.view, size_of(host.view))
+	host.pass_info = info
+	host.pass = sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil)
+	sdl.BindGPUGraphicsPipeline(host.pass, info.pipeline)
+	bind_common(host.pass, info.view[0], info.view[1], {info.view[4], info.view[5], info.view[6], info.view[7]})
+	pass_bind(info)
+}
+
+gpu_layer_texture :: proc(depth: int, w, h: i32) -> u32 {
+	if host.device == nil || depth >= LAYER_DEPTH || w > LAYER_MAX || h > LAYER_MAX {
+		return 0
+	}
+
+	handle := host.layers[depth]
+	if handle != 0 && host.textures[handle].w >= u32(w) && host.textures[handle].h >= u32(h) {
+		return handle
+	}
+
+	grow :: proc(size: i32, have: u32) -> i32 {
+		return min(max((size + 255) / 256 * 256, i32(have)), LAYER_MAX)
+	}
+
+	have_w, have_h: u32
+	if handle != 0 {
+		have_w, have_h = host.textures[handle].w, host.textures[handle].h
+	}
+
+	texture_info := sdl.GPUTextureCreateInfo {
+		type                 = .D2,
+		format               = .R8G8B8A8_UNORM,
+		usage                = {.SAMPLER, .COLOR_TARGET},
+		width                = u32(grow(w, have_w)),
+		height               = u32(grow(h, have_h)),
+		layer_count_or_depth = 1,
+		num_levels           = 1,
+	}
+	texture := sdl.CreateGPUTexture(host.device, texture_info)
+	if texture == nil {
+		return 0
+	}
+
+	if handle == 0 {
+		handle = new_handle(Host_Texture{texture, texture_info.width, texture_info.height, TEX_RGBA8})
+		host.layers[depth] = handle
+	} else {
+		append(&host.doomed, host.textures[handle].texture)
+		host.textures[handle] = Host_Texture{texture, texture_info.width, texture_info.height, TEX_RGBA8}
+	}
+
+	return handle
+}
+
+gpu_layer_begin :: proc(depth: int, rect: [4]f32) {
+	if host.pass == nil || depth >= LAYER_DEPTH || host.layers[depth] == 0 {
+		return
+	}
+
+	layer := host.textures[host.layers[depth]]
+	sdl.EndGPURenderPass(host.pass)
+	append(&host.pass_stack, host.pass_info)
+
+	info := host.pass_info
+	info.texture = layer.texture
+	info.pipeline = host.preview_pipeline
+	info.view = {f32(layer.w), f32(layer.h), 0, 0, 1, -rect[0], -rect[1], 0}
+	pass_open(info, .CLEAR)
+}
+
+gpu_layer_end :: proc() {
+	if host.pass == nil || len(host.pass_stack) == 0 {
+		return
+	}
+
+	sdl.EndGPURenderPass(host.pass)
+	pass_open(pop(&host.pass_stack), .LOAD)
 }
 
 gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
@@ -815,6 +930,8 @@ gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, camer
 	viewport_w := min(w, f32(host.target_w))
 	viewport_h := min(h, f32(host.target_h))
 	bind_common(host.pass, viewport_w, viewport_h, camera)
+	host.pass_info = {host.target, host.pipeline, vertex_buffer, host.view}
+	resize(&host.pass_stack, 0)
 	host.ramp = ramp
 }
 
@@ -850,6 +967,8 @@ gpu_preview_begin :: proc(texture: u32, clear: bool) {
 	buffer_binding := sdl.GPUBufferBinding{host.preview_instances, 0}
 	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
 	bind_common(host.pass, f32(page_texture.w), f32(page_texture.h))
+	host.pass_info = {page_texture.texture, host.preview_pipeline, host.preview_instances, host.view}
+	resize(&host.pass_stack, 0)
 	host.ramp = state.ramps.texture
 }
 
@@ -1201,7 +1320,7 @@ host_poll :: proc() -> bool {
 			delete(decoded.pixels, runtime.heap_allocator())
 		}
 
-		on_image_loaded(int(decoded.image), decoded.ticket, texture, decoded.w, decoded.h)
+		on_image_loaded(int(decoded.image), decoded.ticket, texture, decoded.w, decoded.h, decoded.natural)
 		sched_unit_end(decoded_weight(decoded))
 	}
 

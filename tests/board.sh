@@ -134,6 +134,16 @@ read -r _ _ _ th <<<"$(box "$tall")"
 check "$th" "400" "fit makes it as tall as its content"
 lacks "$($cli board "$page" -o "$out/fit.png" 2>/dev/null)" "empty space" "and board stops flagging it"
 
+cut=$($cli new-frame "$page" "Long list" -w 800 -h 300 -below "$tall" | id)
+echo '<div style="padding: 40px; height: 700px; background: #eef2ff"><p>Long list</p></div>' | $cli write "$cut" >/dev/null
+crop=$($cli new-frame "$page" "Cropped list" -w 800 -h 300 -below "$cut" -styles 'overflow: hidden' | id)
+echo '<div style="padding: 40px; height: 700px; background: #eef2ff"><p>Cropped list</p></div>' | $cli write "$crop" >/dev/null
+said=$($cli board "$page" -o "$out/cut.png" 2>/dev/null)
+has "$said" "cuts off its content 400 px past its bottom: fit $cut" "board flags a frame that cuts off its content"
+lacks "$said" "fit $crop" "but not one written overflow: hidden"
+$cli fit "$cut" >/dev/null
+lacks "$($cli board "$page" -o "$out/cut-fit.png" 2>/dev/null)" "cuts off" "and stops once it fits"
+
 near1=$($cli new-frame "$page" "Near A" -w 400 -h 400 -x 100000 -y 0 | id)
 near2=$($cli new-frame "$page" "Near B" -w 400 -h 400 -x 100450 -y 0 | id)
 has "$($cli board "$page" -o "$out/close.png" 2>/dev/null)" "apart: leave 120 or more" "board flags items too close to each other"
@@ -220,10 +230,10 @@ $cli new-view "$r5" "$o2" -scale 2 >/dev/null
 has "$($cli board "$r5" -o "$out/r5.png")" "show their screens at 1×, 2×" "board flags views shown at different scales"
 
 shot=$($cli new-frame "$page" "Shot" | id)
-sqlite3 "$DESIGNOBO_DB" "update frames set html = '<div id=\"$shot-0\" data-name=\"Shot\" style=\"width: 400px; height: 300px; background-color: #ffffff; background-image: linear-gradient(red, blue)\"></div>' where id = $shot"
+sqlite3 "$DESIGNOBO_DB" "update frames set html = '<div id=\"$shot-0\" data-name=\"Shot\" style=\"width: 400px; height: 300px; background-color: #ffffff; mix-blend-mode: multiply\"></div>' where id = $shot"
 check "$($cli rename "$shot" "$shot-0" "Renamed shot" 2>&1 >/dev/null || true)" "" "rename goes through a warning the frame already had"
 has "$($cli ls "$proj")" "\"Renamed shot\"" "and renames it"
-has "$($cli write "$shot" '<div style="width: 10px; height: 10px; background-color: #fff; background-image: linear-gradient(red, blue)"></div>' 2>&1 || true)" "nodes have one fill" "a new box with that warning is still refused"
+has "$($cli write "$shot" '<div style="width: 10px; height: 10px; background-color: #fff; mix-blend-mode: multiply"></div>' 2>&1 || true)" "blend modes are not supported" "a new box with that warning is still refused"
 
 if [ "$fails" -gt 0 ]; then
 	echo "$fails failed"

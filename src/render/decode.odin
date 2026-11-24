@@ -16,11 +16,12 @@ Decode_Job :: struct {
 }
 
 Decoded :: struct {
-	image:  i32,
-	ticket: u32,
-	pixels: []u8,
-	w, h:   i32,
-	levels: i32,
+	image:   i32,
+	ticket:  u32,
+	pixels:  []u8,
+	w, h:    i32,
+	levels:  i32,
+	natural: [2]i32,
 }
 
 Decoder :: struct {
@@ -109,6 +110,9 @@ decode_worker :: proc() {
 		delete(job.url)
 
 		if bytes != nil {
+			if natural_w, natural_h, _, size_ok := image_size(bytes); size_ok {
+				out.natural = {i32(natural_w), i32(natural_h)}
+			}
 			if pixels, w, h, ok := decode_image(bytes, int(job.max_px)); ok {
 				prof.zone("mips")
 				out.pixels, out.levels = build_mips(pixels, w, h)

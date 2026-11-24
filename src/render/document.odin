@@ -11,6 +11,7 @@ frame_from_document :: proc(doc: design.Document, frame: ^Frame) {
 	node_from_design(frame, design.Node(doc.root), true, false)
 
 	root := &frame.nodes[0]
+	root.written_clip = root.clip
 	root.clip = true
 	if doc.hug_w {
 		root.w_mode = .Hug
@@ -164,6 +165,16 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.image = i32(image_intern(fill.src))
 		node.fit = Image_Fit(fill.fit)
 		node.image_pos = {f32(fill.position[0]), f32(fill.position[1])}
+		node.bg_sized = fill.sized
+		node.bg_size = {f32(fill.size[0]), f32(fill.size[1])}
+		for axis in 0 ..< 2 {
+			if fill.size_pct[axis] {
+				node.bg_size_pct += {axis}
+			}
+			if fill.repeat[axis] {
+				node.bg_repeat += {axis}
+			}
+		}
 	}
 
 	if stroke, ok := design_paint.stroke.?; ok {
@@ -191,6 +202,8 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	}
 
 	node.radius = round_quad(design_paint.radius)
+	node.under = rgba(design_paint.under)
+	node.radius_y = round_quad(design_paint.radius_y)
 	node.shadow_first = u32(len(frame.shadows))
 
 	for shadow in design_paint.shadows {
@@ -216,6 +229,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	new_node := Node {
 		kind           = .Box,
 		opacity        = 1,
+		shrink         = 1,
 		max_w          = max(f32),
 		max_h          = max(f32),
 		image          = -1,
@@ -262,6 +276,8 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	if max_w, ok := base.max_w.?; ok {
 		node.max_w = round2_f32(max_w)
 	}
+	node.percent_min_w = f32(base.min_w_pct)
+	node.percent_max_w = f32(base.max_w_pct)
 	if min_h, ok := base.min_h.?; ok {
 		node.min_h = round2_f32(min_h)
 	}
@@ -270,6 +286,13 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	}
 
 	node.grow = round2_f32(base.grow)
+	if basis, ok := base.basis.?; ok {
+		node.basis = round2_f32(basis.px)
+		node.basis_content = basis.mode == .Hug
+	}
+	if shrink, ok := base.shrink.?; ok {
+		node.shrink = f32(shrink)
+	}
 	if align_self, ok := base.align_self.?; ok {
 		node.align_self = Align_Self(int(align_self) + 1)
 	}

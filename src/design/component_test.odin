@@ -355,6 +355,37 @@ test_component_root_clips_only_when_written :: proc(t: ^testing.T) {
 	testing.expect(t, box_named(t, expanded, "c").clip, "an overflow: hidden instance stopped clipping")
 }
 
+@(test)
+test_instance_overflow_visible_unclips :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	lib_frame(
+		t,
+		test_lib,
+		64,
+		"Clipped",
+		styles_of("width", "120px", "height", "32px", "overflow", "hidden"),
+		`<p>x</p>`,
+	)
+	screen := lib_frame(
+		t,
+		test_lib,
+		65,
+		"Screen",
+		nil,
+		`<Clipped data-name="open" style="overflow: visible"/><Clipped data-name="both" style="overflow-x: visible; overflow-y: visible"/><Clipped data-name="half" style="overflow-y: visible"/><div data-name="plain" style="overflow: hidden; overflow: visible"></div>`,
+	)
+
+	expanded := expand_lib(screen, test_lib)
+	testing.expect(t, !box_named(t, expanded, "open").clip, "overflow: visible on the instance still clips")
+	testing.expect(
+		t,
+		!box_named(t, expanded, "both").clip,
+		"overflow-x and overflow-y visible on the instance still clip",
+	)
+	testing.expect(t, box_named(t, expanded, "half").clip, "overflow-x: hidden stopped clipping")
+	testing.expect(t, !box_named(t, expanded, "plain").clip, "a later overflow: visible still clips")
+}
+
 // A text with padding is a box around a text; colour and size set on that box reach its text,
 // however the text got there and whatever it set itself.
 @(test)

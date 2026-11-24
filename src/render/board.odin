@@ -433,7 +433,7 @@ frame_content_extent :: proc(key: string) -> (top, bottom, height: f64, cropped,
 		return 0, 0, 0, false, false
 	}
 
-	cropped = frame.nodes[0].clip
+	cropped = frame.nodes[0].written_clip
 	root_end := int(frame.nodes[0].end)
 	for child := 1; child < root_end; child = int(frame.nodes[child].end) {
 		child_box := paint_box(&frame.nodes[child])

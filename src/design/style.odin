@@ -271,14 +271,19 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		return false
 
 	case "border-radius":
-		horizontal, _, elliptical := cut_top(value, '/')
-		if elliptical {
-			warn(scope, decl.prop, value, "elliptical corners are not supported; the horizontal radii are used", "")
-		}
-
-		values, ok := box_values(horizontal)
+		horizontal, vertical, elliptical := cut_top(value, '/')
+		values, ok := box_values(strings.trim_space(horizontal))
 		if !ok {
 			return warn_invalid(decl, scope, "use 1 to 4 values")
+		}
+		if elliptical {
+			vertical_values, vertical_ok := box_values(strings.trim_space(vertical))
+			if !vertical_ok {
+				return warn_invalid(decl, scope, "use 1 to 4 values on each side of /")
+			}
+			for i in 0 ..< 4 {
+				values[i] = strings.concatenate({values[i], " ", vertical_values[i]})
+			}
 		}
 		set_decls(out, longhands_of(decl.prop), values[:])
 		return false
@@ -482,17 +487,18 @@ flex_parts :: proc(value: string) -> (grow, shrink, basis: string, ok: bool) {
 	numbers := 0
 
 	for part in parts {
-		if _, is_number := css_number(part); is_number {
-			switch numbers {
-			case 0:
+		_, is_number := css_number(part)
+		if is_number && numbers < 2 {
+			if numbers == 0 {
 				grow = part
-			case 1:
+			} else {
 				shrink = part
-			case:
-				return "", "", "", false
 			}
 			numbers += 1
 			continue
+		}
+		if is_number && part != "0" {
+			return "", "", "", false
 		}
 		basis = part
 	}

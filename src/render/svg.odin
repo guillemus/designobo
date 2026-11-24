@@ -482,12 +482,13 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 		f32(raster.y + raster.h) / texture_h,
 	}
 	instance := Instance {
-		rect       = {draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h},
-		clip       = clip_frame.clip,
-		clip_radii = clip_frame.radii,
-		uv         = uv,
-		params     = {1, 0, 0, opacity},
-		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
+		rect         = {draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h},
+		clip         = clip_frame.clip,
+		clip_radii   = clip_frame.radii,
+		clip_radii_y = clip_frame.radii_y,
+		uv           = uv,
+		params       = {1, 0, 0, opacity},
+		meta         = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
 	}
 	batch_push(&state.batch, instance)
 }

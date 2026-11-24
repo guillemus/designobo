@@ -508,7 +508,7 @@ scene_draw :: proc(w, h: f32) {
 			continue
 		}
 
-		gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+		gpu_commands({command})
 	}
 
 	for ; ref_index < len(cache.refs); ref_index += 1 {

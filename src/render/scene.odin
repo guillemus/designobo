@@ -191,6 +191,7 @@ Node :: struct {
 	name:                 Str,
 	end:                  u32, // index one past the last descendant (nodes are stored in pre-order)
 	parent:               u32, // index of the parent node (the root's is 0), set by layout
+	paint_span:           u32,
 	kind:                 Node_Kind,
 	w_mode, h_mode:       Size_Mode,
 	layout:               Layout_Mode,
@@ -213,10 +214,9 @@ Node :: struct {
 	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
 	late_stroke:          bool, // a clipping box whose child reaches into the stroke band paints the stroke after the subtree
+	basis_content:        bool,
+	written_clip:         bool,
 	z_set:                bool, // z is CSS z-index; without it, auto
-	// Not a stacking context and has negative z-index children, which CSS paints under its box:
-	// it paints after them (box_late_at).
-	box_late:             bool,
 	isolate:              bool, // CSS isolation: isolate, a stacking context
 	justify_items:        Align, // a grid's inline-axis alignment of its items in their cells
 	justify_self:         Align_Self,
@@ -232,9 +232,13 @@ Node :: struct {
 	x, y, w, h:           f32,
 	right, bottom:        f32,
 	min_w, max_w:         f32,
+	percent_min_w:        f32,
+	percent_max_w:        f32,
 	min_h, max_h:         f32,
 	gap:                  f32,
 	grow:                 f32, // a fill's weight against its siblings that fill, as CSS flex-grow; 0 is 1
+	basis:                f32,
+	shrink:               f32,
 	// A percentage of the parent's content box as a fraction, 0 for none: layout turns it into a
 	// fixed size once it knows the parent's, and hugs until then.
 	percent_w, percent_h: f32,
@@ -248,17 +252,23 @@ Node :: struct {
 	transform_count:      u32,
 	origin:               [2]f32, // transform-origin, px or a fraction of the box on an axis in origin_pct
 	fill:                 Color,
+	under:                Color,
 	gradient:             u32,
 	stroke:               Color,
 	stroke_colors:        [4]Color, // top, right, bottom, left, when stroke_multi
 	stroke_width:         f32, // the widest side
 	stroke_widths:        [4]f32, // top, right, bottom, left
 	radius:               [4]f32, // tl, tr, br, bl
+	radius_y:             [4]f32,
 	opacity:              f32,
 	shadow_first:         u32,
 	shadow_count:         u32,
 	image:                i32, // image node source or image fill, -1 = none
 	image_pos:            [2]f32, // CSS object-/background-position as fractions of the free space
+	bg_size:              [2]f32,
+	bg_size_pct:          bit_set[0 ..< 2;u8],
+	bg_repeat:            bit_set[0 ..< 2;u8],
+	bg_sized:             bool,
 	svg:                  i32, // -1 = none
 
 	// Layout output, relative to the frame origin.

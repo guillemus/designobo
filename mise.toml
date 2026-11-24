@@ -24,7 +24,14 @@ DESIGNOBO_DB = "{{config_root}}/tmp/dev.db"
 # built once from pinned sources into build/lib.
 [tasks."build:libs"]
 description = "Build the native libraries into build/lib"
-sources = ["lib/build.sh", "lib/svgr/src/*.rs", "lib/config/*.h"]
+sources = [
+  "lib/build.sh",
+  "lib/svgr/src/*.rs",
+  "lib/svgr/Cargo.toml",
+  "lib/svgr/Cargo.lock",
+  "lib/svgr/rust-toolchain.toml",
+  "lib/config/*.h",
+]
 outputs = [
   "build/lib/libharfbuzz.a",
   "build/lib/libfreetype.a",

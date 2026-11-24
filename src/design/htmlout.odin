@@ -362,6 +362,21 @@ style_attr :: proc(decls: []Decl) -> string {
 	return strings.join(parts, "; ")
 }
 
+flex_css :: proc(base: Base, grow: f64) -> string {
+	shrink := base.shrink.? or_else 1
+	basis, has_basis := base.basis.?
+	if !has_basis && shrink == 1 {
+		return css_format_number(grow)
+	}
+
+	basis_css := "0"
+	if has_basis {
+		basis_css = "auto" if basis.mode == .Hug else css_px(basis.px)
+	}
+
+	return strings.join({css_format_number(grow), css_format_number(shrink), basis_css}, " ")
+}
+
 // grow_of is a fill's weight against its siblings that fill.
 grow_of :: proc(node: Node) -> f64 {
 	if grow := base_of(node).grow; grow > 0 {
@@ -591,7 +606,7 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 		case .Fill:
 			if side.main && in_flex {
-				add_decl(&decls, "flex", css_format_number(grow_of(node)))
+				add_decl(&decls, "flex", flex_css(base^, grow_of(node)))
 			} else {
 				add_decl(&decls, side.prop, "100%")
 			}
@@ -602,6 +617,10 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 		case .Hug:
 		}
+	}
+
+	if shrink, ok := base.shrink.?; ok && in_flex && base.w.mode != .Fill && base.h.mode != .Fill {
+		add_decl(&decls, "flex-shrink", css_format_number(shrink))
 	}
 
 	Limit :: struct {
@@ -619,6 +638,12 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		if value, ok := limit.value.?; ok {
 			add_decl(&decls, limit.prop, css_px(value))
 		}
+	}
+	if base.min_w_pct > 0 {
+		add_decl(&decls, "min-width", css_percent(base.min_w_pct * 100))
+	}
+	if base.max_w_pct > 0 {
+		add_decl(&decls, "max-width", css_percent(base.max_w_pct * 100))
 	}
 
 	if align, ok := base.align_self.?; ok {
@@ -737,19 +762,50 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 		add_decl(&decls, "background-color", color_css(fill.color))
 
 	case Linear_Gradient:
+		if paint.under.a > 0 {
+			add_decl(&decls, "background-color", color_css(paint.under))
+		}
 		add_decl(&decls, "background-image", gradient_css(fill))
 
 	case Image_Fill:
+		if paint.under.a > 0 {
+			add_decl(&decls, "background-color", color_css(paint.under))
+		}
 		image_url := strings.concatenate({"url(", quote_css(fill.src), ")"})
 		add_decl(&decls, "background-image", image_url)
 
-		switch fill.fit {
-		case .Cover:
+		switch {
+		case fill.sized:
+			if fill.size != {} {
+				parts: [2]string
+				for axis in 0 ..< 2 {
+					switch {
+					case fill.size_pct[axis]:
+						parts[axis] = css_percent(fill.size[axis] * 100)
+					case fill.size[axis] > 0:
+						parts[axis] = css_px(fill.size[axis])
+					case:
+						parts[axis] = "auto"
+					}
+				}
+				add_decl(&decls, "background-size", strings.concatenate({parts[0], " ", parts[1]}))
+			}
+		case fill.fit == .Cover:
 			add_decl(&decls, "background-size", "cover")
-		case .Contain:
+		case fill.fit == .Contain:
 			add_decl(&decls, "background-size", "contain")
-		case .Fill:
+		case fill.fit == .Fill:
 			add_decl(&decls, "background-size", "100% 100%")
+		}
+
+		switch fill.repeat {
+		case {false, false}:
+			add_decl(&decls, "background-repeat", "no-repeat")
+		case {true, false}:
+			add_decl(&decls, "background-repeat", "repeat-x")
+		case {false, true}:
+			add_decl(&decls, "background-repeat", "repeat-y")
+		case {true, true}:
 		}
 
 		if fill.position != {} {
@@ -788,7 +844,11 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 	}
 
 	if paint.radius != {} {
-		add_decl(&decls, "border-radius", radius_value(paint.radius))
+		value := radius_value(paint.radius)
+		if paint.radius_y != {} {
+			value = strings.concatenate({value, " / ", radius_value(paint.radius_y)})
+		}
+		add_decl(&decls, "border-radius", value)
 	}
 	if len(paint.shadows) > 0 {
 		add_decl(&decls, "box-shadow", shadows_css(paint.shadows[:]))

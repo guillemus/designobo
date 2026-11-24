@@ -226,6 +226,7 @@ gpu_init :: proc() {
 
 	fonts := FONTS
 	render.host_init(device, window, swapchain_format, fonts[:])
+	render.host.font_resolve = render.families_resolve
 	render.host.hidden = true
 	render.host.image_source = proc(url: string) -> []u8 {
 		if !strings.has_prefix(url, "/assets/") {

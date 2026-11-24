@@ -148,6 +148,13 @@ measure_w :: proc(frame: ^Frame, node_idx: int) {
 	if node.percent_w > 0 {
 		node.w_mode = .Hug
 	}
+	if node.percent_max_w > 0 {
+		node.max_w = max(f32)
+	}
+	if node.percent_min_w > 0 {
+		node.min_w = 0
+		node.min_w_set = false
+	}
 
 	switch node.kind {
 	case .Text:
@@ -242,7 +249,10 @@ flex_basis :: #force_inline proc(node: ^Node) -> f32 {
 	basis := node.content_w
 	switch node.w_mode {
 	case .Fill:
-		basis = 0
+		basis = node.basis
+		if node.basis_content {
+			basis = node.content_w
+		}
 	case .Fixed:
 		basis = node.w
 	case .Hug:
@@ -283,6 +293,18 @@ flex_min :: #force_inline proc(node: ^Node) -> f32 {
 	return min(auto_min, node.max_w)
 }
 
+fill_base :: #force_inline proc(node: ^Node, horizontal: bool) -> f32 {
+	basis := node.basis
+	if node.basis_content {
+		basis = node.content_h
+		if horizontal {
+			basis = node.content_w
+		}
+	}
+
+	return max(basis, padding_main(node, horizontal))
+}
+
 grow_of :: #force_inline proc(node: ^Node) -> f32 {
 	if node.grow > 0 {
 		return node.grow
@@ -296,7 +318,7 @@ flex_clamp :: #force_inline proc(node: ^Node, w: f32) -> f32 {
 }
 
 // Sizes the in-flow children of a row's line, from first up to last, like CSS's "resolve flexible lengths":
-// fill children grow from 0 by their weights, every child shrinks in proportion to its basis, and an item
+// fill children grow from their basis by their weights, every child shrinks in proportion to its basis, and an item
 // whose min or max stops it is frozen there while the others share the rest again. Sizes go
 // into box.w; the caller resolves the children.
 resolve_line :: proc(frame: ^Frame, node_idx, first, last: int, inner: f32) {
@@ -328,7 +350,7 @@ resolve_line :: proc(frame: ^Frame, node_idx, first, last: int, inner: f32) {
 		if growing {
 			child.frozen = child.w_mode != .Fill || basis > size
 		} else {
-			child.frozen = basis < size
+			child.frozen = basis < size || child.shrink == 0
 		}
 		child.box.w = size
 
@@ -360,7 +382,7 @@ resolve_line :: proc(frame: ^Frame, node_idx, first, last: int, inner: f32) {
 			free -= basis
 			grow_total += grow_of(child)
 			// CSS scales shrinking by the inner (content-box) base size.
-			shrink_total += basis - padding_main(child, true)
+			shrink_total += child.shrink * (basis - padding_main(child, true))
 		}
 
 		violation: f32
@@ -376,7 +398,7 @@ resolve_line :: proc(frame: ^Frame, node_idx, first, last: int, inner: f32) {
 			if growing {
 				target += free * grow_of(child) / grow_total
 			} else if shrink_total > 0 {
-				target += free * (basis - padding_main(child, true)) / shrink_total
+				target += free * child.shrink * (basis - padding_main(child, true)) / shrink_total
 			}
 
 			child.box.w = target
@@ -431,6 +453,21 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 
 			child.w = child.percent_w * percent_base
 			child.w_mode = .Fixed
+		}
+
+		if child.percent_max_w > 0 || child.percent_min_w > 0 {
+			limit_base := node_w
+			if in_flow(node, child) {
+				limit_base = inner
+			}
+
+			if child.percent_max_w > 0 {
+				child.max_w = child.percent_max_w * limit_base
+			}
+			if child.percent_min_w > 0 {
+				child.min_w = child.percent_min_w * limit_base
+				child.min_w_set = true
+			}
 		}
 	}
 
@@ -534,14 +571,14 @@ distribute_fill :: proc(frame: ^Frame, node_idx: int, free: f32, fills: int, hor
 		return in_flow(parent, child) && mode == .Fill
 	}
 
-	// Fill children grow from their padding, as border-box flex: 1 items do.
+	// Fill children grow from their basis, never less than their padding, as border-box flex items do.
 	unfrozen_weight, fill_bases: f32
 	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		child.frozen = false
 		if is_fill(node, child, horizontal) {
 			unfrozen_weight += grow_of(child)
-			fill_bases += padding_main(child, horizontal)
+			fill_bases += fill_base(child, horizontal)
 		}
 	}
 
@@ -555,7 +592,7 @@ distribute_fill :: proc(frame: ^Frame, node_idx: int, free: f32, fills: int, hor
 		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			if is_fill(node, child, horizontal) && !child.frozen {
-				part := padding_main(child, horizontal) + share * grow_of(child)
+				part := fill_base(child, horizontal) + share * grow_of(child)
 
 				clamped: f32
 				if horizontal {
@@ -575,7 +612,7 @@ distribute_fill :: proc(frame: ^Frame, node_idx: int, free: f32, fills: int, hor
 				continue
 			}
 
-			base := padding_main(child, horizontal)
+			base := fill_base(child, horizontal)
 			part := base + share * grow_of(child)
 
 			clamped: f32
@@ -882,7 +919,7 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 				if child.frozen {
 					child_h = child.box.h
 				} else {
-					child_h = padding_main(child, false) + fill_h * grow_of(child)
+					child_h = fill_base(child, false) + fill_h * grow_of(child)
 				}
 			}
 
@@ -1419,21 +1456,21 @@ rect_contains :: #force_inline proc(rect: Rect, point: [2]f32) -> bool {
 	return point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.w && point.y < rect.y + rect.h
 }
 
-// CSS paint order among siblings: negative z-index, in-flow children, positioned ones with
-// z-index auto or 0, positive z-index; document order within each, z ascending. Positioned are
-// absolute nodes, boxes holding some, which get_html writes as position: relative, and
-// transformed nodes, which CSS paints as positioned ones. z is compared between siblings, and
-// negative z children of a box that is no stacking context paint under its box (box_late), but
-// not under its ancestors': they stay in their parent's subtree. Subtrees stay contiguous, so
-// painting and hit testing walk frame.paint as they would the node array.
+// CSS paint order: a stacking context paints its box, its negative z-index members, its in-flow
+// children, its positioned ones with z-index auto or 0, then its positive z-index members, z
+// ascending and in document order within each. Members are the z-index descendants reached
+// through boxes that are no stacking context, so they leave their parent's subtree. Positioned
+// are absolute nodes, boxes holding some, which get_html writes as position: relative, and
+// transformed or translucent nodes, which CSS paints as positioned ones. A node's paint_span
+// counts the positions its own painting takes: itself, the descendants painted with it and, for
+// a stacking context, its members.
 paint_order :: proc(frame: ^Frame) {
 	clear(&frame.paint)
 	clear(&frame.paint_pos)
 
 	reorder := false
 	for &node in frame.nodes {
-		node.box_late = false
-		if node.z_set || node.absolute || node.transform_count > 0 {
+		if node.z_set || node.absolute || node.transform_count > 0 || node.opacity < 0.999 {
 			reorder = true
 		}
 	}
@@ -1456,77 +1493,75 @@ paint_order :: proc(frame: ^Frame) {
 	clear(&frame.paint_pos)
 }
 
-// Puts the subtree of the node at `node_idx` in paint order from `position`.
-paint_place :: proc(frame: ^Frame, node_idx, position: int) {
+stacking_context :: proc(frame: ^Frame, node_idx: int) -> bool {
+	node := &frame.nodes[node_idx]
+	return node_idx == 0 || node.z_set || node.isolate || node.opacity < 0.999 || node.transform_count > 0
+}
+
+z_member :: #force_inline proc(node: ^Node) -> bool {
+	return node.z_set && node.z != 0
+}
+
+stacking_members :: proc(frame: ^Frame, node_idx: int, members: ^[dynamic]int) {
+	for child_idx := node_idx + 1;
+	    child_idx < int(frame.nodes[node_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		if z_member(&frame.nodes[child_idx]) {
+			append(members, child_idx)
+		} else if !stacking_context(frame, child_idx) {
+			stacking_members(frame, child_idx, members)
+		}
+	}
+}
+
+// Puts the node at `node_idx` and what paints with it in paint order from `position`, and
+// returns how many positions that takes.
+paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
 	frame.paint[position] = u32(node_idx)
 	frame.paint_pos[node_idx] = u32(position)
 	end := int(frame.nodes[node_idx].end)
 	at := position + 1
 
-	place_z :: proc(frame: ^Frame, node_idx, end: int, at: ^int, negative: bool) {
-		floor_z: i64 = 0
-		if negative {
-			floor_z = i64(min(i32)) - 1
-		}
-
-		for {
-			next_z := i32(0)
-			found := false
-			for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-				child := &frame.nodes[child_idx]
-				same_sign := (child.z < 0) == negative
-				above_floor := i64(child.z) > floor_z
-				nearer := !found || child.z < next_z
-				if child.z_set && same_sign && child.z != 0 && above_floor && nearer {
-					next_z = child.z
-					found = true
-				}
+	members := make([dynamic]int, 0, 0, context.temp_allocator)
+	if stacking_context(frame, node_idx) {
+		stacking_members(frame, node_idx, &members)
+		for i in 1 ..< len(members) {
+			for j := i; j > 0 && frame.nodes[members[j - 1]].z > frame.nodes[members[j]].z; j -= 1 {
+				members[j - 1], members[j] = members[j], members[j - 1]
 			}
-
-			if !found {
-				return
-			}
-
-			for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-				child := &frame.nodes[child_idx]
-				if child.z_set && child.z == next_z {
-					paint_place(frame, child_idx, at^)
-					at^ += int(child.end) - child_idx
-				}
-			}
-
-			floor_z = i64(next_z)
 		}
 	}
 
-	place_z(frame, node_idx, end, &at, true)
-
-	node := &frame.nodes[node_idx]
-	// The frame's root is the page: its background is the canvas, under everything.
-	has_negative_children := at > position + 1
-	no_stacking_context := !node.z_set && !node.isolate && node.opacity >= 0.999 && node.transform_count == 0
-	node.box_late = has_negative_children && node_idx > 0 && no_stacking_context
+	for member in members {
+		if frame.nodes[member].z < 0 {
+			at += paint_place(frame, member, at)
+		}
+	}
 
 	positioned_passes := [2]bool{false, true}
 	for positioned in positioned_passes {
 		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-			child := &frame.nodes[child_idx]
-			has_z := child.z_set && child.z != 0
-			if has_z || paint_positioned(frame, child_idx) != positioned {
+			if z_member(&frame.nodes[child_idx]) || paint_positioned(frame, child_idx) != positioned {
 				continue
 			}
 
-			paint_place(frame, child_idx, at)
-			at += int(child.end) - child_idx
+			at += paint_place(frame, child_idx, at)
 		}
 	}
 
-	place_z(frame, node_idx, end, &at, false)
+	for member in members {
+		if frame.nodes[member].z > 0 {
+			at += paint_place(frame, member, at)
+		}
+	}
+
+	frame.nodes[node_idx].paint_span = u32(at - position)
+	return at - position
 }
 
 paint_positioned :: proc(frame: ^Frame, node_idx: int) -> bool {
 	node := &frame.nodes[node_idx]
-	if node.absolute || node.z_set || node.transform_count > 0 {
+	if node.absolute || node.z_set || node.transform_count > 0 || node.opacity < 0.999 {
 		return true
 	}
 
@@ -1539,21 +1574,6 @@ paint_positioned :: proc(frame: ^Frame, node_idx: int) -> bool {
 	return false
 }
 
-// Where the node at `node_idx`, at paint `position`, paints its box when box_late: after its
-// negative z children, which paint_place puts first.
-box_late_at :: proc(frame: ^Frame, node_idx, position: int) -> int {
-	at := position + 1
-	end := int(frame.nodes[node_idx].end)
-	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-		child := &frame.nodes[child_idx]
-		if child.z_set && child.z < 0 {
-			at += int(child.end) - child_idx
-		}
-	}
-
-	return at
-}
-
 // The node painted at `position` of the frame's paint order, and the paint position of `node_idx`.
 paint_node :: #force_inline proc(frame: ^Frame, position: int) -> int {
 	if len(frame.paint) == len(frame.nodes) {
@@ -1561,6 +1581,14 @@ paint_node :: #force_inline proc(frame: ^Frame, position: int) -> int {
 	}
 
 	return position
+}
+
+paint_span :: #force_inline proc(frame: ^Frame, node_idx: int) -> int {
+	if len(frame.paint) == len(frame.nodes) {
+		return int(frame.nodes[node_idx].paint_span)
+	}
+
+	return int(frame.nodes[node_idx].end) - node_idx
 }
 
 paint_index :: #force_inline proc(frame: ^Frame, node_idx: int) -> int {
@@ -1588,6 +1616,18 @@ stroke_inset :: proc(node: ^Node) -> [4]f32 {
 
 inset_rect :: proc(box: Rect, inset: [4]f32) -> Rect {
 	return {box.x + inset[3], box.y + inset[0], box.w - inset[1] - inset[3], box.h - inset[0] - inset[2]}
+}
+
+inset_radii_y :: proc(radii_y: [4]f32, inset: [4]f32) -> [4]f32 {
+	insets := [4]f32{inset[0], inset[0], inset[2], inset[2]}
+	out: [4]f32
+	for corner in 0 ..< 4 {
+		if radii_y[corner] > 0 {
+			out[corner] = max(radii_y[corner] - insets[corner], 0.001)
+		}
+	}
+
+	return out
 }
 
 inset_radii :: proc(radii: [4]f32, inset: [4]f32) -> [4]f32 {

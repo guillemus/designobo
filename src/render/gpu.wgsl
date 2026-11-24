@@ -42,6 +42,8 @@ struct Instance {
 	@location(10) xf: vec4f,
 	@location(11) clip_xf: vec4f,
 	@location(12) outer: vec4f,
+	@location(13) radii_y: vec4f,
+	@location(14) clip_radii_y: vec4f,
 }
 
 // pos.xy is in the instance's rect space and pos.zw in its clip's space: a rotated node draws in
@@ -61,6 +63,8 @@ struct Varyings {
 	@location(10) @interpolate(flat) extra: vec2u,
 	@location(11) device: vec2f,
 	@location(12) @interpolate(flat) outer: vec4f,
+	@location(13) @interpolate(flat) radii_y: vec4f,
+	@location(14) @interpolate(flat) clip_radii_y: vec4f,
 }
 
 @vertex
@@ -84,7 +88,8 @@ fn vs(@builtin(vertex_index) vertex: u32, i: Instance) -> Varyings {
 	let ndc = screen / viewport.size.xy * 2.0 - 1.0;
 	let clip_pos = mat2x2f(i.clip_xf.xy, i.clip_xf.zw) * device;
 	return Varyings(vec4f(ndc.x, -ndc.y, 0.0, 1.0), vec4f(pos, clip_pos), i.rect, i.radii, i.clip,
-		i.clip_radii, i.uv, i.color0, i.color1, i.params, i.kinds, i.extra, device, i.outer);
+		i.clip_radii, i.uv, i.color0, i.color1, i.params, i.kinds, i.extra, device, i.outer, i.radii_y,
+		i.clip_radii_y);
 }
 
 fn corner_radius(p: vec2f, r: vec4f) -> f32 {
@@ -95,6 +100,30 @@ fn sd_round_box(p: vec2f, half_size: vec2f, r: vec4f) -> f32 {
 	let rad = min(corner_radius(p, r), min(half_size.x, half_size.y));
 	let q = abs(p) - half_size + rad;
 	return min(max(q.x, q.y), 0.0) + length(max(q, vec2f(0.0))) - rad;
+}
+
+fn sd_ellipse_box(p: vec2f, half_size: vec2f, r: vec4f, ry: vec4f) -> f32 {
+	let vy = corner_radius(p, ry);
+	if (vy <= 0.0) {
+		return sd_round_box(p, half_size, r);
+	}
+	var rad = vec2f(min(corner_radius(p, r), half_size.x), min(vy, half_size.y));
+	if (rad.x <= 0.0 || rad.y <= 0.0) {
+		rad = vec2f(0.0);
+	}
+	let a = abs(p);
+	let q = a - half_size + rad;
+	if (q.x > 0.0 && q.y > 0.0) {
+		let k0 = length(q / rad);
+		let k1 = length(q / (rad * rad));
+		return k0 * (k0 - 1.0) / k1;
+	}
+	let e = a - half_size;
+	return max(e.x, e.y);
+}
+
+fn inner_radii_y(ry: vec4f, shrink: vec4f) -> vec4f {
+	return select(vec4f(0.0), max(ry - shrink, vec4f(0.001)), ry > vec4f(0.0));
 }
 
 fn coverage(d: f32) -> f32 { return clamp(0.5 - d, 0.0, 1.0); }
@@ -679,11 +708,12 @@ fn border_side(p: vec2f, size: vec2f, widths: vec4f) -> u32 {
 }
 
 // Coverage of a rounded rect blurred by a gaussian of sigma.
-fn blurred_box(p: vec2f, half_size: vec2f, radii: vec4f, sigma: f32) -> f32 {
+fn blurred_box(p: vec2f, half_size: vec2f, radii: vec4f, radii_y: vec4f, sigma: f32) -> f32 {
 	if (sigma < 0.5) {
-		return coverage(sd_round_box(p, half_size, radii));
+		return coverage(sd_ellipse_box(p, half_size, radii, radii_y));
 	}
-	let corner = min(corner_radius(p, radii), min(half_size.x, half_size.y));
+	let ry = select(radii, radii_y, radii_y > vec4f(0.0));
+	let corner = min(corner_radius(p, min(radii, ry)), min(half_size.x, half_size.y));
 	return shadow(p, half_size, sigma, corner);
 }
 
@@ -734,25 +764,29 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 		let half_texel = 0.5 / slot_size(v.kinds.z);
 		let inside = clamp(uv, v.uv.xy + half_texel, v.uv.zw - half_texel);
 		color = sample_slot(v.kinds.z, inside, uv_dx, uv_dy) * v.color0.a;
+	} else if (kind == 6u) {
+		let size = slot_size(v.kinds.z);
+		color = sample_slot(v.kinds.z, uv / size, uv_dx / size, uv_dy / size);
 	} else if (kind == 1u) {
 		// rect is the shadow's shape and radii its box's; uv is the box, whose inside an outer
 		// shadow leaves bare. An inset shadow's rect is the padding box and uv the hole in it.
 		let sigma = v.params.z;
 		let inset = v.kinds.w == 1u;
 		let shape_r = spread_radii(v.radii, v.params.y);
+		let shape_ry = select(vec4f(0.0), max(spread_radii(v.radii_y, v.params.y), vec4f(0.001)), v.radii_y > vec4f(0.0));
 		var a: f32;
 		if (inset) {
 			let hole_half = v.uv.zw * 0.5;
 			let hp = pos - (v.uv.xy + hole_half);
 			var hole = 0.0;
 			if (all(hole_half > vec2f(0.0))) {
-				hole = blurred_box(hp, hole_half, shape_r, sigma);
+				hole = blurred_box(hp, hole_half, shape_r, shape_ry, sigma);
 			}
-			a = coverage(sd_round_box(p, half_size, v.radii)) * (1.0 - hole);
+			a = coverage(sd_ellipse_box(p, half_size, v.radii, v.radii_y)) * (1.0 - hole);
 		} else {
-			a = blurred_box(p, half_size, shape_r, sigma);
+			a = blurred_box(p, half_size, shape_r, shape_ry, sigma);
 			let box_half = v.uv.zw * 0.5;
-			a *= 1.0 - coverage(sd_round_box(pos - (v.uv.xy + box_half), box_half, v.radii));
+			a *= 1.0 - coverage(sd_ellipse_box(pos - (v.uv.xy + box_half), box_half, v.radii, v.radii_y));
 		}
 		color = premul(v.color0) * a;
 		// Faint wide glows band on 8 bit targets; kinds.z asks for triangular dither.
@@ -761,7 +795,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 			color = vec4f(max(color.rgb + vec3f(n / 255.0) * min(color.a * 255.0, 1.0), vec3f(0.0)), color.a);
 		}
 	} else {
-		let d = sd_round_box(p, half_size, v.radii);
+		let d = sd_ellipse_box(p, half_size, v.radii, v.radii_y);
 		let fill_kind = v.kinds.y;
 		var fill = vec4f(0.0);
 		if (fill_kind == 1u) {
@@ -774,10 +808,12 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 			fill = textureSampleLevel(ramp, smp, at, 0.0);
 		} else if (fill_kind == 3u) {
 			// Atlas cells (svg rasters) must not sample their neighbours.
-			let lo = min(v.uv.xy, v.uv.zw);
-			let hi = max(v.uv.xy, v.uv.zw);
+			let repeat = vec2<bool>((v.extra.x & 1u) != 0u, (v.extra.x & 2u) != 0u);
+			let lo = select(min(v.uv.xy, v.uv.zw), vec2f(0.0), repeat);
+			let hi = select(max(v.uv.xy, v.uv.zw), vec2f(1.0), repeat);
+			let tiled = select(uv, fract(uv), repeat);
 			let half_texel = 0.5 / slot_size(v.kinds.z);
-			let inside = clamp(uv, max(lo, vec2f(0.0)) + half_texel, min(hi, vec2f(1.0)) - half_texel);
+			let inside = clamp(tiled, max(lo, vec2f(0.0)) + half_texel, min(hi, vec2f(1.0)) - half_texel);
 			fill = sample_slot(v.kinds.z, inside, uv_dx, uv_dy);
 			let px = vec2f(length(vec2f(uv_dx.x, uv_dy.x)), length(vec2f(uv_dx.y, uv_dy.y)));
 			let in_lo = select(vec2f(1.0), clamp(uv / px + 0.5, vec2f(0.0), vec2f(1.0)), lo < vec2f(0.0));
@@ -797,9 +833,10 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 				let hi = v.rect.xy + v.rect.zw - vec2f(bw.y, bw.z);
 				let shrink = vec4f(max(bw.x, bw.w), max(bw.x, bw.y), max(bw.z, bw.y), max(bw.z, bw.w));
 				let ir = max(v.radii - shrink, vec4f(0.0));
+				let iry = inner_radii_y(v.radii_y, shrink);
 				var di = 1e9;
 				if (hi.x > lo.x && hi.y > lo.y) {
-					di = sd_round_box(pos - (lo + hi) * 0.5, (hi - lo) * 0.5, ir);
+					di = sd_ellipse_box(pos - (lo + hi) * 0.5, (hi - lo) * 0.5, ir, iry);
 				}
 				s = clamp(coverage(d) - coverage(di), 0.0, 1.0);
 				let style = v.extra.y & 0xFFu;
@@ -825,7 +862,7 @@ fn fs(v: Varyings) -> @location(0) vec4f {
 
 	if (v.clip.z < 1e8) {
 		let clip_half = v.clip.zw * 0.5;
-		color *= coverage(sd_round_box(v.pos.zw - (v.clip.xy + clip_half), clip_half, v.clip_radii));
+		color *= coverage(sd_ellipse_box(v.pos.zw - (v.clip.xy + clip_half), clip_half, v.clip_radii, v.clip_radii_y));
 	}
 	if (v.outer.z < 1e8) {
 		let inside = min(v.device - v.outer.xy, v.outer.xy + v.outer.zw - v.device);

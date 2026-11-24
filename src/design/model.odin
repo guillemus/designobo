@@ -81,11 +81,15 @@ Base :: struct {
 	bottom:       Maybe(f64),
 	min_w:        Maybe(f64),
 	max_w:        Maybe(f64),
+	min_w_pct:    f64,
+	max_w_pct:    f64,
 	min_h:        Maybe(f64),
 	max_h:        Maybe(f64),
 	// grow weighs a node that fills its parent's main axis against its siblings, as flex-grow;
 	// 0 counts as 1.
 	grow:         f64,
+	basis:        Maybe(Size),
+	shrink:       Maybe(f64),
 	align_self:   Maybe(Align),
 	opacity:      Maybe(f64),
 	// prop names the layer as a parameter of its frame used as a component (data-prop).
@@ -106,10 +110,12 @@ Base :: struct {
 
 // Paint is the paint of a box-shaped node.
 Paint :: struct {
-	fill:    Fill,
-	stroke:  Maybe(Stroke),
-	radius:  Corners,
-	shadows: [dynamic]Shadow,
+	fill:     Fill,
+	stroke:   Maybe(Stroke),
+	radius:   Corners,
+	radius_y: Corners,
+	under:    Color,
+	shadows:  [dynamic]Shadow,
 }
 
 Box :: struct {
@@ -381,6 +387,10 @@ Image_Fill :: struct {
 	src:      string,
 	fit:      Fit,
 	position: Position,
+	sized:    bool,
+	size:     [2]f64,
+	size_pct: [2]bool,
+	repeat:   [2]bool,
 }
 
 // Position is a CSS position as fractions of the free space: {0, 0} top left, {0.5, 0.5} center.

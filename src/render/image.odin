@@ -18,6 +18,8 @@ Image :: struct {
 	url:        string,
 	texture:    u32,
 	w, h:       i32,
+	natural_w:  i32,
+	natural_h:  i32,
 	state:      Image_State,
 	used:       bool, // sweep mark
 	orphan:     bool, // released while loading; freed when the load answers
@@ -145,7 +147,7 @@ image_load :: proc(id: int, image: ^Image) {
 	host_image_load(i32(id), image.ticket, image.url, image.limit)
 }
 
-on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
+on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32, natural: [2]i32) {
 	state.loads += 1
 
 	is_stale := id < 0 || id >= len(state.images) || state.images[id].ticket != ticket
@@ -157,6 +159,10 @@ on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32) {
 	}
 
 	image := &state.images[id]
+	if natural.x > 0 && natural.y > 0 {
+		image.natural_w = natural.x
+		image.natural_h = natural.y
+	}
 	if image.upgrading && image.state == .Ready {
 		image.upgrading = false
 		if texture != 0 {
@@ -298,6 +304,39 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, box_w, box_h: f32, image_w, image_h:
 	}
 
 	return {0, 0, 1, 1}
+}
+
+bg_tile :: proc(node: ^Node, image: ^Image) -> [2]f32 {
+	natural := [2]f32{f32(image.natural_w), f32(image.natural_h)}
+	if natural.x <= 0 || natural.y <= 0 {
+		natural = {f32(image.w), f32(image.h)}
+	}
+	box := [2]f32{node.box.w, node.box.h}
+
+	tile: [2]f32
+	for axis in 0 ..< 2 {
+		tile[axis] = node.bg_size[axis]
+		if axis in node.bg_size_pct {
+			tile[axis] = node.bg_size[axis] * box[axis]
+		}
+	}
+
+	ratio := natural.x / max(natural.y, 1)
+	switch {
+	case tile.x <= 0 && tile.y <= 0:
+		tile = natural
+	case tile.x <= 0:
+		tile.x = tile.y * ratio
+	case tile.y <= 0:
+		tile.y = tile.x / ratio
+	}
+
+	return {max(tile.x, 0.01), max(tile.y, 0.01)}
+}
+
+tile_uv :: proc(node: ^Node, tile: [2]f32) -> [4]f32 {
+	offset := ([2]f32{node.box.w, node.box.h} - tile) * node.image_pos
+	return {-offset.x / tile.x, -offset.y / tile.y, (node.box.w - offset.x) / tile.x, (node.box.h - offset.y) / tile.y}
 }
 
 snap_image :: proc(instance: ^Instance, image_w, image_h: i32) {

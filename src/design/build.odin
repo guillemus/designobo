@@ -252,17 +252,26 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	}
 	grow, growing := style.grow.?
 	base.grow = 0
+	base.basis = nil
+	base.shrink = nil
 
 	in_flex := !base.absolute && parent.layout != .None && !in_grid
 	if in_flex {
+		basis, has_basis := style.basis.?
 		switch {
 		case growing && grow > 0:
+			base.basis = grow_basis(main_size^, basis, has_basis)
 			main_size^ = SIZE_FILL
 			if grow != 1 {
 				base.grow = grow
 			}
-		case style.basis != nil:
-			main_size^ = style.basis.?
+		case has_basis && basis.mode == .Fixed && basis.px == 0:
+		case has_basis:
+			main_size^ = basis
+		}
+
+		if shrink, ok := style.shrink.?; ok && shrink != 1 {
+			base.shrink = shrink
 		}
 	}
 
@@ -351,6 +360,8 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	// min-width: 0 is kept: it turns off a flex item's automatic minimum (its min-content).
 	base.min_w = style.min_w
 	base.max_w = style.max_w
+	base.min_w_pct = style.min_w_pct
+	base.max_w_pct = style.max_w_pct
 	base.min_h = style.min_h
 	base.max_h = style.max_h
 	min_h, has_min_h := style.min_h.?
@@ -393,16 +404,11 @@ apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope
 		fill = image_fill(style, image, size, scope)
 	}
 
+	paint.under = {}
 	bg_color, has_bg_color := style.bg_color.?
 	if has_bg_color && bg_color.a > 0 {
 		if fill != nil {
-			warn(
-				scope,
-				"background-color",
-				color_css(bg_color),
-				"nodes have one fill; the colour under the image or gradient was dropped",
-				"put the colour on a box behind it",
-			)
+			paint.under = bg_color
 		} else {
 			fill = Solid{bg_color}
 		}
@@ -410,26 +416,53 @@ apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope
 
 	paint.fill = fill
 	paint.stroke = style_stroke(style, current, scope)
-	paint.radius = style_corners(style, size, scope)
+	paint.radius, paint.radius_y = style_corners(style, size, scope)
 	paint.shadows = style.shadows
 }
 
 image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope: Scope) -> Fill {
 	if src, ok := css_url(value); ok {
-		fit := Fit.Cover
+		fill := Image_Fill {
+			src = src,
+			fit = .Cover,
+		}
 		switch style.bg_size {
-		case "", "auto", "cover", "auto auto":
+		case "cover":
 		case "contain":
-			fit = .Contain
+			fill.fit = .Contain
 		case "100% 100%":
-			fit = .Fill
+			fill.fit = .Fill
+		case:
+			if size, pct, size_ok := background_size(style.bg_size, style.inherit.typo.font_size); size_ok {
+				fill.sized = true
+				fill.size = size
+				fill.size_pct = pct
+			} else {
+				warn(
+					scope,
+					"background-size",
+					style.bg_size,
+					"use cover, contain, auto, or one or two lengths or percentages; cover was used",
+					"",
+				)
+			}
+		}
 
+		fill.repeat = {true, true}
+		switch style.bg_repeat {
+		case "", "repeat", "repeat repeat":
+		case "no-repeat", "no-repeat no-repeat":
+			fill.repeat = {false, false}
+		case "repeat-x", "repeat no-repeat":
+			fill.repeat = {true, false}
+		case "repeat-y", "no-repeat repeat":
+			fill.repeat = {false, true}
 		case:
 			warn(
 				scope,
-				"background-size",
-				style.bg_size,
-				"only cover, contain and 100% 100% are supported; cover was used",
+				"background-repeat",
+				style.bg_repeat,
+				"only repeat, repeat-x, repeat-y and no-repeat are supported; repeat was used",
 				"",
 			)
 		}
@@ -452,11 +485,7 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 
 		check_image_url(src, "background-image", scope)
 
-		fill := Image_Fill {
-			src      = src,
-			fit      = fit,
-			position = position,
-		}
+		fill.position = position
 		return fill
 	}
 
@@ -630,39 +659,101 @@ stroke_style :: proc(style, prop: string, scope: Scope) -> Stroke_Style {
 	return .Solid
 }
 
-style_corners :: proc(style: ^Style, size: Maybe(Dimensions), scope: Scope) -> Corners {
-	radius: Corners
-
+style_corners :: proc(style: ^Style, size: Maybe(Dimensions), scope: Scope) -> (radius: Corners, radius_y: Corners) {
+	elliptical := false
 	for raw, i in style.radius {
 		if raw == "" {
 			continue
 		}
 
-		if percent, ok := is_percent(raw); ok {
-			if box_size, known := size.?; known {
-				radius[i] = round2(percent / 100 * min(box_size.w, box_size.h))
-				continue
-			}
-
-			if percent >= 50 {
-				radius[i] = FULLY_ROUND_RADIUS
-				continue
-			}
-
-			warn(scope, "border-radius", raw, "percentages need a fixed width and height", "use px")
-			continue
-		}
-
-		radius_px, ok := lengths_px(Lengths{font_size = style.inherit.typo.font_size}, raw)
-		if !ok {
+		parts := strings.fields(raw, context.temp_allocator)
+		if len(parts) > 2 {
 			warn(scope, "border-radius", raw, "unsupported value, ignored", "use px")
 			continue
 		}
 
-		radius[i] = max(radius_px, 0)
+		x, x_ok := corner_px(style, parts[0], size, false, scope)
+		y, y_ok := x, x_ok
+		if len(parts) == 2 || (x_ok && is_percent_value(parts[0]) && size != nil) {
+			y, y_ok = corner_px(style, parts[len(parts) - 1], size, true, scope)
+		}
+		if !x_ok || !y_ok {
+			continue
+		}
+
+		if x <= 0 || y <= 0 {
+			continue
+		}
+
+		radius[i] = x
+		if y != x {
+			radius_y[i] = y
+			elliptical = true
+		}
 	}
 
-	return radius
+	if !elliptical {
+		return radius, {}
+	}
+
+	for i in 0 ..< 4 {
+		if radius_y[i] == 0 {
+			radius_y[i] = radius[i]
+		}
+	}
+
+	if box_size, known := size.?; known {
+		f := 1.0
+		sums := [4]f64 {
+			radius[0] + radius[1],
+			radius_y[1] + radius_y[2],
+			radius[2] + radius[3],
+			radius_y[3] + radius_y[0],
+		}
+		sides := [4]f64{box_size.w, box_size.h, box_size.w, box_size.h}
+		for sum, side in sums {
+			if sum > sides[side] && sum > 0 {
+				f = min(f, sides[side] / sum)
+			}
+		}
+		if f < 1 {
+			for i in 0 ..< 4 {
+				radius[i] = round2(radius[i] * f)
+				radius_y[i] = round2(radius_y[i] * f)
+			}
+		}
+	}
+
+	return radius, radius_y
+}
+
+is_percent_value :: proc(value: string) -> bool {
+	_, ok := is_percent(value)
+	return ok
+}
+
+corner_px :: proc(style: ^Style, raw: string, size: Maybe(Dimensions), vertical: bool, scope: Scope) -> (f64, bool) {
+	if percent, ok := is_percent(raw); ok {
+		if box_size, known := size.?; known {
+			side := box_size.h if vertical else box_size.w
+			return round2(percent / 100 * side), true
+		}
+
+		if percent >= 50 {
+			return FULLY_ROUND_RADIUS, true
+		}
+
+		warn(scope, "border-radius", raw, "percentages need a fixed width and height", "use px")
+		return 0, false
+	}
+
+	radius_px, ok := lengths_px(Lengths{font_size = style.inherit.typo.font_size}, raw)
+	if !ok {
+		warn(scope, "border-radius", raw, "unsupported value, ignored", "use px")
+		return 0, false
+	}
+
+	return max(radius_px, 0), true
 }
 
 apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope) {
@@ -720,7 +811,7 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	}
 
 	box.padding = style.padding
-	box.clip = style.clip
+	box.clip = style_clips(style^)
 	box.text_style = style.text
 	if style.list_markers {
 		warn(
@@ -738,6 +829,58 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	for i in 0 ..< 4 {
 		box.padding[i] += border[i]
 	}
+}
+
+background_size :: proc(value: string, font_size: f64) -> (size: [2]f64, pct: [2]bool, ok: bool) {
+	words := strings.fields(value, context.temp_allocator)
+	if len(words) > 2 {
+		return {}, {}, false
+	}
+
+	for word, axis in words {
+		if word == "auto" {
+			continue
+		}
+		if percent, is_percent_value := is_percent(word); is_percent_value && percent >= 0 {
+			size[axis] = percent / 100
+			pct[axis] = true
+			continue
+		}
+		px, px_ok := lengths_px(Lengths{font_size = font_size}, word)
+		if !px_ok || px < 0 {
+			return {}, {}, false
+		}
+		size[axis] = px
+	}
+
+	return size, pct, true
+}
+
+grow_basis :: proc(main_size: Size, basis: Size, has_basis: bool) -> Maybe(Size) {
+	size := main_size
+	if has_basis {
+		size = basis
+	}
+
+	switch size.mode {
+	case .Fixed:
+		if size.px > 0 {
+			return fixed(size.px)
+		}
+	case .Percent:
+		if size.px > 0 {
+			return fixed(size.px)
+		}
+	case .Hug:
+		return SIZE_HUG
+	case .Fill:
+	}
+
+	return nil
+}
+
+style_clips :: proc(style: Style) -> bool {
+	return style.clip[0] || style.clip[1]
 }
 
 // inside_stroke is the space a stroke takes inside the box: a CSS border.
@@ -771,7 +914,7 @@ style_max_lines :: proc(style: ^Style) -> int {
 	if style.line_clamp > 0 {
 		return style.line_clamp
 	}
-	if style.ellipsis && style.nowrap && style.clip {
+	if style.ellipsis && style.nowrap && style_clips(style^) {
 		return 1
 	}
 
@@ -790,7 +933,7 @@ check_ellipsis :: proc(style: ^Style, is_text: bool, scope: Scope) {
 			"only truncates the text of the element it is on, not the children of a box",
 			FIX,
 		)
-	case style.line_clamp == 0 && (!style.nowrap || !style.clip):
+	case style.line_clamp == 0 && (!style.nowrap || !style_clips(style^)):
 		warn(
 			scope,
 			"text-overflow",

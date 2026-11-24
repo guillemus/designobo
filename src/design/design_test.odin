@@ -33,12 +33,7 @@ init_fixtures :: proc "contextless" () {
 			styles_of("width", "390px", "height", "844px", "background", "#f3f4f6", "position", "relative"),
 			string_list("SF Pro Text is not a Google Font", "classes are not supported"),
 		},
-		{
-			"pricing",
-			103,
-			styles_of("width", "1440px", "height", "900px"),
-			string_list("nodes have one fill; the colour under the image or gradient was dropped"),
-		},
+		{"pricing", 103, styles_of("width", "1440px", "height", "900px"), nil},
 		{"stacking", 104, styles_of("width", "800px", "height", "900px"), nil},
 		{"numbers", 105, styles_of("width", "1200px", "height", "900px"), nil},
 		{"transforms", 106, styles_of("width", "800px", "height", "780px", "background", "#f8fafc"), nil},

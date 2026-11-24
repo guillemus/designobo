@@ -16,10 +16,16 @@ Clip_Frame :: struct {
 	end:        u32, // paint position one past the subtree
 	clip:       [4]f32,
 	radii:      [4]f32,
+	radii_y:    [4]f32,
 	clip_xform: Mat2, // device to the clip's space: a rotated box clips in its own space
 	outer:      [4]f32, // device clip rect of ancestors' clips in another space (Instance.outer)
 	opacity:    f32,
 	stroke:     i32, // box whose stroke is drawn when its subtree ends, -1 = none
+	owner:      i32,
+	depth:      i32,
+	layer:      u32,
+	layer_rect: [4]f32,
+	layer_fade: f32,
 }
 
 // Which instances push_box emits. A box whose children reach into its stroke paints the stroke
@@ -211,57 +217,23 @@ draw_frame :: proc(
 		outer      = NO_CLIP,
 		opacity    = opacity,
 		stroke     = -1,
+		owner      = -1,
 	}
 
 	defer state.batch.space = DEVICE_SPACE
 	cull := view
 
-	// Boxes painting after their negative z children (box_late), the innermost last.
-	Late_Box :: struct {
-		node, at, depth: int,
-		clip_frame:      Clip_Frame,
-		opacity:         f32,
-		cull:            Rect,
-		part:            Box_Part,
-	}
-
-	late := make([dynamic]Late_Box, 0, 4, context.temp_allocator)
-
-	paint_late_box :: proc(frame: ^Frame, transform: Xform, late_box: ^Late_Box) {
-		node := &frame.nodes[late_box.node]
-		node_transform, _ := node_space(transform, node, late_box.clip_frame)
-		node_box := xform_rect(node_transform, node.box)
-		draw_node(
-			frame,
-			node,
-			node_transform,
-			node_box,
-			&late_box.clip_frame,
-			late_box.opacity,
-			late_box.cull,
-			late_box.part,
-		)
-	}
-
 	paint_pos := paint_index(frame, first)
 	stop := len(frame.nodes)
 	if last >= 0 {
 		stop = paint_pos + last - first
+		if last == int(frame.nodes[first].end) {
+			stop = paint_pos + paint_span(frame, first)
+		}
 	}
 
 	for paint_pos < stop {
 		for {
-			late_count := len(late)
-			if late_count > 0 {
-				innermost := &late[late_count - 1]
-				reached := paint_pos >= innermost.at && len(state.clip_stack) <= innermost.depth + 1
-				if reached {
-					paint_late_box(frame, transform, innermost)
-					pop(&late)
-					continue
-				}
-			}
-
 			if len(state.clip_stack) == 0 || u32(paint_pos) < clip_frame.end {
 				break
 			}
@@ -272,11 +244,17 @@ draw_frame :: proc(
 
 		node_idx := paint_node(frame, paint_pos)
 		node := &frame.nodes[node_idx]
-		span := int(node.end) - node_idx
+		span := paint_span(frame, node_idx)
 
 		if node.lifted && node_idx != first {
 			paint_pos += span
 			continue
+		}
+
+		if node_idx != first && clip_frame.owner >= 0 && i32(node.parent) != clip_frame.owner {
+			append(&state.clip_stack, clip_frame)
+			clip_frame = escape_clip(frame, transform, node_idx, clip_frame, paint_pos + span)
+			cull = rect_intersect(view, clip_device_rect(clip_frame))
 		}
 
 		state.stats.nodes_visited += 1
@@ -306,18 +284,25 @@ draw_frame :: proc(
 			part = .Fill
 		}
 
-		if node.box_late {
-			late_box := Late_Box {
-				node       = node_idx,
-				at         = box_late_at(frame, node_idx, paint_pos),
-				depth      = len(state.clip_stack),
-				clip_frame = clip_frame,
-				opacity    = node_opacity,
-				cull       = node_cull,
-				part       = part,
+		layer: u32
+		layer_rect: [4]f32
+		layer_fade := node_opacity
+		if has_children && node.opacity < 0.999 && !group_flat(frame, node_idx) {
+			area := rect_intersect(bounds, cull)
+			x0, y0 := math.floor(area.x), math.floor(area.y)
+			x1, y1 := math.ceil(area.x + area.w), math.ceil(area.y + area.h)
+			layer_rect = {x0, y0, x1 - x0, y1 - y0}
+			if layer_rect[2] > 0 && layer_rect[3] > 0 {
+				layer = gpu_layer_texture(int(clip_frame.depth), i32(layer_rect[2]), i32(layer_rect[3]))
 			}
-			append(&late, late_box)
-		} else if !(has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0) {
+
+			if layer != 0 {
+				batch_layer(&state.batch, clip_frame.depth + 1, layer_rect)
+				node_opacity = 1
+			}
+		}
+
+		if !(has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0) {
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
 		}
 
@@ -328,6 +313,13 @@ draw_frame :: proc(
 			child_clip.end = u32(paint_pos + span)
 			child_clip.opacity = node_opacity
 			child_clip.stroke = -1
+			child_clip.owner = i32(node_idx)
+			child_clip.layer = layer
+			if layer != 0 {
+				child_clip.depth += 1
+				child_clip.layer_rect = layer_rect
+				child_clip.layer_fade = layer_fade
+			}
 			if late_stroke {
 				child_clip.stroke = i32(node_idx)
 			}
@@ -335,7 +327,8 @@ draw_frame :: proc(
 			if node.clip {
 				inset := stroke_inset(node) * node_transform.scale
 				clip_radii := inset_radii(node.radius * node_transform.scale, inset)
-				clip_to(&child_clip, clip_frame, inset_rect(box, inset), clip_radii, rotation)
+				clip_radii_y := inset_radii_y(node.radius_y * node_transform.scale, inset)
+				clip_to(&child_clip, clip_frame, inset_rect(box, inset), clip_radii, clip_radii_y, rotation)
 				cull = rect_intersect(view, clip_device_rect(child_clip))
 			}
 
@@ -346,22 +339,47 @@ draw_frame :: proc(
 	}
 
 	for {
-		late_count := len(late)
-		if late_count > 0 {
-			innermost := &late[late_count - 1]
-			if len(state.clip_stack) <= innermost.depth + 1 {
-				paint_late_box(frame, transform, innermost)
-				pop(&late)
-				continue
-			}
-		}
-
 		if len(state.clip_stack) == 0 {
 			break
 		}
 
 		clip_frame = end_subtree(frame, transform, clip_frame)
 	}
+}
+
+escape_clip :: proc(frame: ^Frame, transform: Xform, node_idx: int, parent: Clip_Frame, end: int) -> Clip_Frame {
+	escape := parent
+	escape.end = u32(end)
+	escape.owner = i32(frame.nodes[node_idx].parent)
+	escape.stroke = -1
+	escape.layer = 0
+
+	chain := make([dynamic]int, 0, 8, context.temp_allocator)
+	for ancestor := int(frame.nodes[node_idx].parent); i32(ancestor) != parent.owner; {
+		append(&chain, ancestor)
+		if ancestor == 0 {
+			break
+		}
+		ancestor = int(frame.nodes[ancestor].parent)
+	}
+
+	#reverse for ancestor_idx in chain {
+		ancestor := &frame.nodes[ancestor_idx]
+		if !ancestor.clip {
+			continue
+		}
+
+		ancestor_transform, rotation := xform_split(xform_mul(transform, ancestor.xform))
+		box := xform_rect(ancestor_transform, ancestor.box)
+		inset := stroke_inset(ancestor) * ancestor_transform.scale
+		radii := inset_radii(ancestor.radius * ancestor_transform.scale, inset)
+		radii_y := inset_radii_y(ancestor.radius_y * ancestor_transform.scale, inset)
+		next := escape
+		clip_to(&next, escape, inset_rect(box, inset), radii, radii_y, rotation)
+		escape = next
+	}
+
+	return escape
 }
 
 covering_child :: proc(frame: ^Frame, node_idx: int) -> int {
@@ -392,7 +410,8 @@ covers :: proc(node, child: ^Node) -> bool {
 
 	area := xform_rect(node.xform, node.box)
 	child_area := xform_rect(child.xform, child.box)
-	square := child.radius == {} || (same_space && child.radius == node.radius && child.box == node.box)
+	same_radii := child.radius == node.radius && child.radius_y == node.radius_y
+	square := child.radius == {} || (same_space && same_radii && child.box == node.box)
 	inside :=
 		child_area.x <= area.x &&
 		child_area.y <= area.y &&
@@ -424,7 +443,50 @@ end_subtree :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) -> Clip_F
 		push_box(frame, node, node_box, node_radii, &parent, done.opacity, node_transform.scale, .Stroke)
 	}
 
+	if done.layer != 0 {
+		batch_layer(&state.batch, -1)
+		space := state.batch.space
+		state.batch.space = DEVICE_SPACE
+		rect := done.layer_rect
+		composite := Instance {
+			rect   = rect,
+			clip   = NO_CLIP,
+			uv     = {0, 0, rect[2], rect[3]},
+			color0 = {255, 255, 255, 255},
+			params = {0, 0, 0, done.layer_fade},
+			meta   = {u8(Instance_Kind.Layer), 0, batch_slot(&state.batch, done.layer), 0},
+		}
+		batch_push(&state.batch, composite)
+		state.batch.space = space
+	}
+
 	return parent
+}
+
+group_flat :: proc(frame: ^Frame, node_idx: int) -> bool {
+	node := &frame.nodes[node_idx]
+	if int(node.end) == node_idx + 1 {
+		return true
+	}
+
+	paints := node.fill_kind != .None || node.stroke_width > 0 || node.shadow_count > 0
+	if node.kind != .Box || paints || int(node.end) - node_idx > 64 {
+		return false
+	}
+
+	for child_idx := node_idx + 1; child_idx < int(node.end); child_idx = int(frame.nodes[child_idx].end) {
+		if !group_flat(frame, child_idx) {
+			return false
+		}
+
+		for other_idx := node_idx + 1; other_idx < child_idx; other_idx = int(frame.nodes[other_idx].end) {
+			if rect_overlaps(frame.nodes[other_idx].bounds, frame.nodes[child_idx].bounds) {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 // Sets the batch's space for drawing node under the clip clip_frame and returns the node's plain
@@ -439,12 +501,12 @@ node_space :: proc(transform: Xform, node: ^Node, clip_frame: Clip_Frame) -> (Xf
 // Narrows next, a copy of the parent's clip state parent_clip, to box, which is in the space
 // rotation maps to device px. Clips in one space intersect into one rounded rect; across spaces
 // the parent's clip becomes the outer device rect, around its corners.
-clip_to :: proc(next: ^Clip_Frame, parent_clip: Clip_Frame, box: Rect, radii: [4]f32, rotation: Mat2) {
+clip_to :: proc(next: ^Clip_Frame, parent_clip: Clip_Frame, box: Rect, radii, radii_y: [4]f32, rotation: Mat2) {
 	inverse, _ := xform_inverse(mat2_xform(rotation))
 	clip_xform := xform_mat2(inverse)
 
 	if mat2_near(clip_xform, parent_clip.clip_xform) {
-		next.clip, next.radii = intersect_clip(parent_clip, box, radii)
+		next.clip, next.radii, next.radii_y = intersect_clip(parent_clip, box, radii, radii_y)
 		return
 	}
 
@@ -454,6 +516,7 @@ clip_to :: proc(next: ^Clip_Frame, parent_clip: Clip_Frame, box: Rect, radii: [4
 
 	next.clip = rect_to_clip(box)
 	next.radii = radii
+	next.radii_y = radii_y
 	next.clip_xform = clip_xform
 }
 
@@ -486,7 +549,16 @@ clip_device_rect :: proc(clip_frame: Clip_Frame) -> Rect {
 // Nested rounded clips are approximated by one rounded rect: the intersection of both rects,
 // keeping the radius of whichever rect owns each corner. A corner set inside the parent's rounded
 // one, as a child inside a border is, keeps that curve shrunk by the inset, as CSS's inner radius.
-intersect_clip :: proc(parent: Clip_Frame, box: Rect, radii: [4]f32) -> (clip: [4]f32, out_radii: [4]f32) {
+intersect_clip :: proc(
+	parent: Clip_Frame,
+	box: Rect,
+	radii, radii_y: [4]f32,
+) -> (
+	clip: [4]f32,
+	out_radii: [4]f32,
+	out_radii_y: [4]f32,
+) {
+	elliptical := radii_y != {} || parent.radii_y != {}
 	parent_rect := clip_rect(parent.clip)
 	clipped := rect_intersect(parent_rect, box)
 	clip = {clipped.x, clipped.y, clipped.w, clipped.h}
@@ -518,13 +590,40 @@ intersect_clip :: proc(parent: Clip_Frame, box: Rect, radii: [4]f32) -> (clip: [
 		at_box_corner := abs(clipped_corner.x - box_corner.x) < 0.5 && abs(clipped_corner.y - box_corner.y) < 0.5
 		if at_box_corner {
 			out_radii[corner] = max(out_radii[corner], radii[corner])
+			out_radii_y[corner] = max(out_radii_y[corner], radius_y_of(radii, radii_y, corner))
 		}
 
-		inset := max(abs(clipped_corner.x - parent_corner.x), abs(clipped_corner.y - parent_corner.y))
-		out_radii[corner] = max(out_radii[corner], parent.radii[corner] - inset)
+		inset_x := abs(clipped_corner.x - parent_corner.x)
+		inset_y := abs(clipped_corner.y - parent_corner.y)
+		inset := max(inset_x, inset_y)
+		if elliptical {
+			out_radii[corner] = max(out_radii[corner], parent.radii[corner] - inset_x)
+			out_radii_y[corner] = max(out_radii_y[corner], radius_y_of(parent.radii, parent.radii_y, corner) - inset_y)
+		} else {
+			out_radii[corner] = max(out_radii[corner], parent.radii[corner] - inset)
+		}
 	}
 
-	return clip, out_radii
+	if !elliptical {
+		out_radii_y = {}
+	} else {
+		for corner in 0 ..< 4 {
+			if out_radii[corner] <= 0 || out_radii_y[corner] <= 0 {
+				out_radii[corner] = 0
+				out_radii_y[corner] = 0
+			}
+		}
+	}
+
+	return clip, out_radii, out_radii_y
+}
+
+radius_y_of :: #force_inline proc(radii, radii_y: [4]f32, corner: int) -> f32 {
+	if radii_y[corner] > 0 {
+		return radii_y[corner]
+	}
+
+	return radii[corner]
 }
 
 draw_node :: proc(
@@ -560,14 +659,16 @@ draw_node :: proc(
 		}
 
 		shadow_instance := Instance {
-			rect       = {shadow_rect.x, shadow_rect.y, shadow_rect.w, shadow_rect.h},
-			radii      = radii,
-			clip       = clip_frame.clip,
-			clip_radii = clip_frame.radii,
-			uv         = {box.x, box.y, box.w, box.h},
-			color0     = shadow.color,
-			params     = {3 * sigma + 1, spread, sigma, opacity},
-			meta       = {u8(Instance_Kind.Shadow), 0, 0, 0},
+			rect         = {shadow_rect.x, shadow_rect.y, shadow_rect.w, shadow_rect.h},
+			radii        = radii,
+			radii_y      = node.radius_y * scale,
+			clip         = clip_frame.clip,
+			clip_radii   = clip_frame.radii,
+			clip_radii_y = clip_frame.radii_y,
+			uv           = {box.x, box.y, box.w, box.h},
+			color0       = shadow.color,
+			params       = {3 * sigma + 1, spread, sigma, opacity},
+			meta         = {u8(Instance_Kind.Shadow), 0, 0, 0},
 		}
 		batch_push(&state.batch, shadow_instance)
 	}
@@ -617,6 +718,10 @@ draw_inset_shadows :: proc(
 	if padding.w <= 0 || padding.h <= 0 {
 		return
 	}
+	padding_radii_y := node.radius_y * scale
+	if node.stroke_width > 0 && node.stroke_align == .Inside {
+		padding_radii_y = inset_radii_y(padding_radii_y, node.stroke_widths * scale)
+	}
 
 	node_shadows := frame.shadows[node.shadow_first:][:node.shadow_count]
 	#reverse for shadow in node_shadows {
@@ -634,14 +739,16 @@ draw_inset_shadows :: proc(
 		}
 
 		shadow_instance := Instance {
-			rect       = {padding.x, padding.y, padding.w, padding.h},
-			radii      = padding_radii,
-			clip       = clip_frame.clip,
-			clip_radii = clip_frame.radii,
-			uv         = {hole.x, hole.y, max(hole.w, 0), max(hole.h, 0)},
-			color0     = shadow.color,
-			params     = {1, -spread, sigma, opacity},
-			meta       = {u8(Instance_Kind.Shadow), 0, 0, 1},
+			rect         = {padding.x, padding.y, padding.w, padding.h},
+			radii        = padding_radii,
+			radii_y      = padding_radii_y,
+			clip         = clip_frame.clip,
+			clip_radii   = clip_frame.radii,
+			clip_radii_y = clip_frame.radii_y,
+			uv           = {hole.x, hole.y, max(hole.w, 0), max(hole.h, 0)},
+			color0       = shadow.color,
+			params       = {1, -spread, sigma, opacity},
+			meta         = {u8(Instance_Kind.Shadow), 0, 0, 1},
 		}
 		batch_push(&state.batch, shadow_instance)
 	}
@@ -690,14 +797,16 @@ push_box :: proc(
 	}
 
 	instance := Instance {
-		rect       = {box.x, box.y, box.w, box.h},
-		radii      = radii,
-		clip       = clip_frame.clip,
-		clip_radii = clip_frame.radii,
-		color0     = node.fill,
-		color1     = node.stroke,
-		params     = {outside + 1, stroke_w, 0, opacity},
-		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(node.stroke_align)},
+		rect         = {box.x, box.y, box.w, box.h},
+		radii        = radii,
+		radii_y      = node.radius_y * scale,
+		clip         = clip_frame.clip,
+		clip_radii   = clip_frame.radii,
+		clip_radii_y = clip_frame.radii_y,
+		color0       = node.fill,
+		color1       = node.stroke,
+		params       = {outside + 1, stroke_w, 0, opacity},
+		meta         = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(node.stroke_align)},
 	}
 
 	if node.stroke_style != .Solid {
@@ -713,11 +822,24 @@ push_box :: proc(
 	} else if node.kind == .Image || node.fill_kind == .Image {
 		ready := false
 		if node.image >= 0 {
-			image := image_request(int(node.image), box.w, box.h, node.fit)
+			request_w, request_h, request_fit := box.w, box.h, node.fit
+			tile: [2]f32
+			if node.bg_sized && node.box.w > 0 {
+				tile = bg_tile(node, &state.images[node.image])
+				device := box.w / node.box.w
+				request_w, request_h, request_fit = tile.x * device, tile.y * device, .Fill
+			}
+			image := image_request(int(node.image), request_w, request_h, request_fit)
 			if image.state == .Ready {
 				instance.meta[2] = batch_slot(&state.batch, image.texture)
 				instance.meta[1] = u8(Instance_Fill.Image)
 				instance.uv = fit_uv(node.fit, node.image_pos, node.box.w, node.box.h, image.w, image.h)
+				if node.bg_sized {
+					instance.uv = tile_uv(node, tile)
+				}
+				if node.fill_kind == .Image {
+					instance.extra[0] = u16(transmute(u8)node.bg_repeat)
+				}
 				if !batch_rotated(&state.batch) {
 					snap_image(&instance, image.w, image.h)
 				}
@@ -741,6 +863,17 @@ push_box :: proc(
 			instance.extra[0] = ramp_row(&state.ramps, gradient)
 			instance.uv = gradient_line(gradient.angle, box.w, box.h)
 		}
+	}
+
+	layered_fill := instance.meta[1] == u8(Instance_Fill.Image) || instance.meta[1] == u8(Instance_Fill.Gradient)
+	if part != .Stroke && node.under.a > 0 && layered_fill {
+		under := instance
+		under.color0 = node.under
+		under.params.y = 0
+		under.meta[1] = u8(Instance_Fill.Solid)
+		under.meta[3] = 0
+		under.extra = {}
+		batch_push(&state.batch, under)
 	}
 
 	if node.stroke_sides && stroke_w > 0 {
@@ -833,12 +966,13 @@ draw_text :: proc(
 			}
 
 			bar := Instance {
-				rect       = {box.x + line.x * scale, box.y + line.baseline * scale - bar_h, line.w * scale, bar_h},
-				clip       = clip_frame.clip,
-				clip_radii = clip_frame.radii,
-				color0     = bar_color,
-				params     = {1, 0, 0, opacity},
-				meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+				rect         = {box.x + line.x * scale, box.y + line.baseline * scale - bar_h, line.w * scale, bar_h},
+				clip         = clip_frame.clip,
+				clip_radii   = clip_frame.radii,
+				clip_radii_y = clip_frame.radii_y,
+				color0       = bar_color,
+				params       = {1, 0, 0, opacity},
+				meta         = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 			}
 			batch_push(&state.batch, bar)
 		}
@@ -881,13 +1015,14 @@ draw_text :: proc(
 
 	push_bar :: proc(rect: [4]f32, corner_radius: f32, color: Color, clip_frame: ^Clip_Frame, opacity: f32) {
 		bar := Instance {
-			rect       = rect,
-			radii      = corner_radius,
-			clip       = clip_frame.clip,
-			clip_radii = clip_frame.radii,
-			color0     = color,
-			params     = {1, 0, 0, opacity},
-			meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+			rect         = rect,
+			radii        = corner_radius,
+			clip         = clip_frame.clip,
+			clip_radii   = clip_frame.radii,
+			clip_radii_y = clip_frame.radii_y,
+			color0       = color,
+			params       = {1, 0, 0, opacity},
+			meta         = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 		}
 		batch_push(&state.batch, bar)
 	}
@@ -971,23 +1106,24 @@ push_glyph :: proc(
 					texel: f32 = 1.0 / COLOR_PAGE_SIZE
 
 					cell_instance := Instance {
-						rect       = {
+						rect         = {
 							x + f32(cell.offset_x) * ratio,
 							y + f32(cell.offset_y) * ratio,
 							f32(cell.w) * ratio,
 							f32(cell.h) * ratio,
 						},
-						clip       = clip_frame.clip,
-						clip_radii = clip_frame.radii,
-						uv         = {
+						clip         = clip_frame.clip,
+						clip_radii   = clip_frame.radii,
+						clip_radii_y = clip_frame.radii_y,
+						uv           = {
 							f32(cell.x) * texel,
 							f32(cell.y) * texel,
 							f32(cell.x + cell.w) * texel,
 							f32(cell.y + cell.h) * texel,
 						},
-						color0     = color,
-						params     = {0, 0, 0, opacity},
-						meta       = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
+						color0       = color,
+						params       = {0, 0, 0, opacity},
+						meta         = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
 					}
 					batch_push(&state.batch, cell_instance)
 					return
@@ -996,14 +1132,20 @@ push_glyph :: proc(
 
 			bbox := paint_program.bbox
 			color_instance := Instance {
-				rect       = {x + bbox[0] * em, y - bbox[3] * em, (bbox[2] - bbox[0]) * em, (bbox[3] - bbox[1]) * em},
-				clip       = clip_frame.clip,
-				clip_radii = clip_frame.radii,
-				uv         = {bbox[0], bbox[3], bbox[2], bbox[1]},
-				color0     = color,
-				params     = {1, 0, 0, opacity},
-				meta       = {u8(Instance_Kind.Color), 0, 0, 0},
-				extra      = {u16(paint_program.base), u16(paint_program.base >> 16)},
+				rect         = {
+					x + bbox[0] * em,
+					y - bbox[3] * em,
+					(bbox[2] - bbox[0]) * em,
+					(bbox[3] - bbox[1]) * em,
+				},
+				clip         = clip_frame.clip,
+				clip_radii   = clip_frame.radii,
+				clip_radii_y = clip_frame.radii_y,
+				uv           = {bbox[0], bbox[3], bbox[2], bbox[1]},
+				color0       = color,
+				params       = {1, 0, 0, opacity},
+				meta         = {u8(Instance_Kind.Color), 0, 0, 0},
+				extra        = {u16(paint_program.base), u16(paint_program.base >> 16)},
 			}
 			batch_push(&state.batch, color_instance)
 			return
@@ -1025,19 +1167,20 @@ push_glyph :: proc(
 			}
 
 			vector_instance := Instance {
-				rect       = {
+				rect         = {
 					pen_x + bbox[0] * em,
 					y - bbox[3] * em,
 					(bbox[2] - bbox[0]) * em,
 					(bbox[3] - bbox[1]) * em,
 				},
-				clip       = clip_frame.clip,
-				clip_radii = clip_frame.radii,
-				uv         = {bbox[0], bbox[3], bbox[2], bbox[1]},
-				color0     = color,
-				params     = {1, 0, 0, opacity},
-				meta       = {u8(Instance_Kind.Vector), 0, 0, 0},
-				extra      = {u16(vector.base), u16(vector.base >> 16)},
+				clip         = clip_frame.clip,
+				clip_radii   = clip_frame.radii,
+				clip_radii_y = clip_frame.radii_y,
+				uv           = {bbox[0], bbox[3], bbox[2], bbox[1]},
+				color0       = color,
+				params       = {1, 0, 0, opacity},
+				meta         = {u8(Instance_Kind.Vector), 0, 0, 0},
+				extra        = {u16(vector.base), u16(vector.base >> 16)},
 			}
 			batch_push(&state.batch, vector_instance)
 			return
@@ -1087,23 +1230,24 @@ push_glyph :: proc(
 	}
 
 	glyph_instance := Instance {
-		rect       = {
+		rect         = {
 			x + f32(entry.offset_x) * ratio,
 			y + f32(entry.offset_y) * ratio,
 			f32(entry.w) * ratio,
 			f32(entry.h) * ratio,
 		},
-		clip       = clip_frame.clip,
-		clip_radii = clip_frame.radii,
-		uv         = {
+		clip         = clip_frame.clip,
+		clip_radii   = clip_frame.radii,
+		clip_radii_y = clip_frame.radii_y,
+		uv           = {
 			f32(entry.x) * texel,
 			f32(entry.y) * texel,
 			f32(entry.x + entry.w) * texel,
 			f32(entry.y + entry.h) * texel,
 		},
-		color0     = color,
-		params     = {0, 0, magnify, opacity},
-		meta       = {u8(Instance_Kind.Glyph), 0, slot, 0},
+		color0       = color,
+		params       = {0, 0, magnify, opacity},
+		meta         = {u8(Instance_Kind.Glyph), 0, slot, 0},
 	}
 	batch_push(&state.batch, glyph_instance)
 }

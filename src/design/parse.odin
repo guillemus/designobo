@@ -911,7 +911,8 @@ text_element :: proc(
 	depth: int,
 	scope: Scope,
 ) -> Node {
-	if !style_has_box(style) {
+	clips := style_clips(style^) && style_max_lines(style) == 0
+	if !style_has_box(style) && !clips {
 		text := new(Text)
 		text.base = parser_base(parser, el, "")
 		apply_text(style, text, parent, scope)
