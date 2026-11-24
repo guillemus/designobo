@@ -49,7 +49,7 @@ gesture_arena: virtual.Arena
 gesture: Gesture
 DRAG_SLOP :: 3
 
-PINCH_WHEEL_PX :: 100
+PINCH_WHEEL_PX :: 600
 ZOOM_FIT_MARGIN :: 128
 
 canvas_rect :: proc() -> Rect {
