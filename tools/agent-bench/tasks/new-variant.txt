@@ -1,0 +1,2 @@
+acme
+In the Acme project, show a "New" badge on the Billing item in the Settings sidebar.

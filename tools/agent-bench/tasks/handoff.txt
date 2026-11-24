@@ -1,0 +1,2 @@
+notify
+In the Relay project, add a Privacy screen with four on/off settings: profile visible, show activity, allow tagging and personalized ads.

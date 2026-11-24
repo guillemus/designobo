@@ -1,0 +1,9 @@
+(version 1)
+(allow default)
+(deny file-write* (subpath (param "HOME")))
+(allow file-write*
+	(subpath (param "RUN"))
+	(subpath (string-append (param "HOME") "/.claude"))
+	(regex (string-append "^" (param "HOME") "/\\.claude\\.json"))
+	(subpath (string-append (param "HOME") "/Library/Caches"))
+	(subpath (string-append (param "HOME") "/Library/Keychains")))

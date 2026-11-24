@@ -1,0 +1,2 @@
+empty
+In the Studio project, design a 3-step onboarding flow for a meditation app: welcome, pick your goals and set a daily reminder. Each step shows its progress and has a Continue button.

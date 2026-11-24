@@ -1,0 +1,2 @@
+empty
+In the Studio project, design a pricing page with three plans (Free, Pro and Team), each with a price, four features and a button.

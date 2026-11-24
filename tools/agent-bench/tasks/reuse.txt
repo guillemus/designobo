@@ -1,0 +1,2 @@
+acme
+In the Acme project, add a Billing screen next to Settings. It has the same sidebar with Billing selected, a card with the current plan (Pro, $24 a month, renews March 3) and a button to cancel the plan.

@@ -14,6 +14,7 @@ Cli_Topic :: struct {
 
 CLI_INTRO :: `designobo edits the Designobo canvas the user has open; they see changes live.
 Projects hold pages, pages hold frames: HTML designs. A project can be named instead of its id.
+Screens are built from components, frames other frames place by name.
 
 `
 
@@ -28,15 +29,28 @@ CLI_TOPICS := [?]Cli_Topic {
 		"make or change screens",
 		`Make or change screens
 
-1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you.
-2. Add a frame with new-frame, or find the one to change with tree.
-3. Write HTML into it with write, or change it with styles, text and write -replace.
+Build screens from components. Every frame is one: another frame places it by name, as in
+<NavRow label="Billing" active/>, and changing the component changes every screen using it.
+
+1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you. ls
+   lists each frame's tag; html FRAME shows what a component takes (its data-prop layers).
+2. List the pieces the screen needs. Use the project's components for what they cover. Make
+   anything that shows up more than once (rows, list items, cards, buttons, tabs) a
+   component first, before the screen.
+3. Make the screen with new-frame and write it from tags, adding plain HTML only for what
+   appears once. Never write the same HTML twice: make it a component instead.
 4. Check it: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
 5. End with a Markdown link to the frames you changed, which opens them in the app:
    [Open in Designobo](https://designobo.com/app/open?project=PROJECT&frames=ID,ID)
 
-Every frame is a component, placed by name: <NavRow label="Work"/>. Build new UI from the
-project's frames rather than rewriting their HTML; when a piece repeats, make it a frame first.`,
+Make a component as a frame of its own, sized to one copy, and mark what changes between
+copies with data-prop. On a text it's text (label="Pay rent"); on any other layer it's a
+switch: the layer is hidden until a copy turns it on (<TaskRow done/>). A variant is a switch, or its
+own component ("Danger button"). data-slot marks a box that takes children.
+
+  designobo new-frame PAGE "Task row" -w 360 -h 48 -styles 'flex-direction: row; align-items: center'
+  designobo write FRAME '<div data-prop="done" hidden>...</div><p data-prop="label">Pay rent</p>'
+  designobo write SCREEN '<TaskRow label="Pay rent" done/><TaskRow label="Call mum"/>'`,
 		{
 			"projects",
 			"new-project",
@@ -218,7 +232,7 @@ ids. With - or no HTML it reads stdin.
 
 Use inline CSS, flex layout and px sizes. Name layers with data-name. Put text in its own
 element. CSS variables and floats are not supported. Other frames are components: place one by
-name, such as <TaskRow done="true"/>. HTML the canvas can't draw as written is rejected with
+name, such as <TaskRow label="Pay rent" done/>; help design explains making them. HTML the canvas can't draw as written is rejected with
 what to fix, and nothing is written until it is.
 
 example:

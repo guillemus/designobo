@@ -1,0 +1,2 @@
+empty
+In the Studio project, design a notification settings screen for a mobile app: a title and six settings, each with a label, a one-line description and an on/off switch.
