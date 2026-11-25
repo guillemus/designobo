@@ -492,7 +492,7 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 		} else if ui.is_hot() {
 			tone = .Secondary
 		}
-		ui.label(name, {variant = .Label, weight = .Semibold, tone = tone})
+		ui.label(name, {variant = .Compact, weight = .Semibold, tone = tone})
 	}
 }
 
@@ -529,7 +529,7 @@ current_page_button :: proc() {
 			color = theme.INK_SECONDARY
 		}
 		ui.icon(.Folder, color, 14)
-		ui.label(page_name, {variant = .Label, color = color})
+		ui.label(page_name, {variant = .Compact, color = color})
 		ui.tooltip("Pages")
 	}
 }
