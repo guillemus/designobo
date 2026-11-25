@@ -32,7 +32,7 @@ EXPORT_H :: f32(82)
 RAIL_W :: f32(40)
 
 @(private = "file")
-RAIL_H :: f32(150)
+RAIL_H :: f32(73)
 
 @(private = "file")
 TOGGLE_W :: f32(100)
@@ -1370,7 +1370,7 @@ Tool_Button :: struct {
 	tooltip: string,
 }
 
-// Select and Hand, then undo and redo, in a rail beside the sidebar.
+// Select and Hand in a rail beside the sidebar.
 tool_rail :: proc() {
 	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}}
 
@@ -1385,20 +1385,6 @@ tool_rail :: proc() {
 				if ui.icon_button(button.icon, button.tooltip, app.tool == button.tool, press = true) {
 					app.tool = button.tool
 				}
-			}
-		}
-
-		if ui.open({width = ui.fixed(32), height = ui.fixed(9), align = .Center, justify = .Center}) {
-			ui.box({width = ui.fixed(20), height = ui.fixed(1), fill = theme.LINE_SUBTLE})
-		}
-
-		if ui.open({gap = 2}) {
-			if ui.icon_button(.Undo, "Undo  ⌘Z", enabled = len(app.undo) > 0) {
-				undo()
-			}
-
-			if ui.icon_button(.Redo, "Redo  ⇧⌘Z", enabled = len(app.redo) > 0) {
-				redo()
 			}
 		}
 	}
