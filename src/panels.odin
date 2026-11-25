@@ -65,6 +65,9 @@ FRAME_ROW_STEP :: f32(32)
 SECTION_HEAD_H :: f32(28)
 
 @(private = "file")
+SECTION_LIST_GAP :: f32(8)
+
+@(private = "file")
 RESIZING_NONE :: 0
 
 @(private = "file")
@@ -307,7 +310,7 @@ left_panel :: proc() {
 			panels.pages_height = PAGES_DEFAULT_H
 		}
 
-		pages_top := PANEL_INSET + TITLE_H + 5 + 10 + SECTION_HEAD_H
+		pages_top := PANEL_INSET + TITLE_H + 5 + 10 + SECTION_HEAD_H + SECTION_LIST_GAP
 		pages_max_h := platform.state.h - LAYERS_MIN_H - pages_top - 110
 		shown_pages := 0
 		for listed_page in app.pages {
@@ -356,6 +359,7 @@ left_panel :: proc() {
 		) {
 			ui.label("Layers", {variant = .Compact, weight = .Semibold})
 		}
+		ui.gap(SECTION_LIST_GAP)
 
 		if len(app.frames) == 0 {
 			if ui.open({width = ui.grow(), height = ui.grow(), padding = {left = 18, top = 4}}) {
@@ -454,6 +458,7 @@ pages_head :: proc() {
 			open_page(new_page_id)
 		}
 	}
+	ui.gap(SECTION_LIST_GAP)
 }
 
 close_page_search :: proc() {
