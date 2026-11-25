@@ -110,6 +110,7 @@ icon_button :: proc(
 	style := Icon_Style.Ghost,
 	press := false,
 	size: f32 = 32,
+	radius: f32 = theme.RADIUS_MD,
 	color := Color{},
 	loc := #caller_location,
 ) -> bool {
@@ -123,7 +124,7 @@ icon_button :: proc(
 		height  = fixed(size),
 		align   = .Center,
 		justify = .Center,
-		radius  = theme.RADIUS_MD,
+		radius  = radius,
 		role    = "button",
 		label   = name,
 	}
@@ -164,8 +165,10 @@ icon_button :: proc(
 				fill(theme.SURFACE_RAISED)
 			}
 		case .Raised:
-			if on || button_hot {
-				fill(theme.FILL_STRONG)
+			if on {
+				fill(theme.SELECTED)
+			} else if button_hot {
+				fill(theme.SURFACE_RAISED)
 			}
 		}
 

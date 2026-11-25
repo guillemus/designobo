@@ -1382,7 +1382,14 @@ tool_rail :: proc() {
 	if ui.open(rail) {
 		if ui.open({gap = 2}) {
 			for button in tools {
-				if ui.icon_button(button.icon, button.tooltip, app.tool == button.tool, press = true) {
+				if ui.icon_button(
+					button.icon,
+					button.tooltip,
+					app.tool == button.tool,
+					style = .Raised,
+					press = true,
+					radius = theme.RADIUS_XL - 4,
+				) {
 					app.tool = button.tool
 				}
 			}
