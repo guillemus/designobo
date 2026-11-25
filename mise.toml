@@ -63,12 +63,12 @@ run = ["./msl.nu", "./spv.nu"]
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
 depends = ["build:libs", "build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo -o:speed -use-separate-modules \"$LINK\""
+run = "odin build src -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:libs", "build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo-dev -o:none -debug -define:LICENSE_SANDBOX=true \"$LINK\""
+run = "odin build src -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true \"$LINK\""
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
@@ -240,7 +240,7 @@ run = "tests/board.nu"
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
 depends = ["build:libs", "build:sqlite", "build:shader"]
-run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src -out:build/designobo-asan -o:none -debug -sanitize:address \"$LINK\""
+run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
 
 [tasks."test:e2e-asan"]
 description = "Run the end-to-end session on the sanitizer build; fails on any report"
