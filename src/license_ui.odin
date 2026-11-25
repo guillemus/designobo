@@ -387,7 +387,7 @@ settings_nav_item :: proc(section: Settings_Section, icon: ui.Icon, text: string
 
 		on := license_ui.section == section
 		if on {
-			ui.fill(theme.SURFACE_RAISED)
+			ui.fill(theme.SELECTED)
 		} else if ui.is_hot() {
 			ui.fill(theme.SURFACE)
 		}

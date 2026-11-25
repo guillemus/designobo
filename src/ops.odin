@@ -215,28 +215,6 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 	tx_commit()
 }
 
-// Layers moved among a box's children at index, counted without them, as dropped.
-move_nodes_into :: proc(ids: []string, parent: string, index: int) {
-	tx_begin()
-	context.allocator = design_alloc()
-
-	frame := editing(frame_of_node(parent))
-	if frame != nil {
-		for id, offset in ids {
-			destination := design.Into {
-				parent_id = parent,
-				index     = index + offset,
-			}
-			doc, err := design.move(frame.doc, id, destination)
-			if !edited(frame, doc, err) {
-				break
-			}
-		}
-	}
-
-	tx_commit()
-}
-
 // Saves the size (and place, if absolute) the renderer's copy of a layer has after a resize.
 commit_node_box :: proc(id: string, edges: render.Snap_Edges) {
 	ref, ok := render.node_ref(id)

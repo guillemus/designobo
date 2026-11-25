@@ -19,9 +19,8 @@ import sdl "vendor:sdl3"
 Gesture_Kind :: enum u8 {
 	None,
 	Pan,
-	Press, // on a layer, not yet moved far enough to drag it
+	Press, // on a layer: a click selects; a drag moves it only if it's a frame
 	Frames, // moving whole frames
-	Nodes, // dragging layers through the renderer's drop preview
 	Resize,
 	Marquee,
 	Text_Select,
@@ -230,34 +229,6 @@ canvas_input :: proc() {
 				adopt_into_sections(gesture.ids[:])
 				tx_commit()
 			}
-			gesture_reset()
-		}
-
-	case .Nodes:
-		gesture.offset = {
-			math.round(f64(mouse.x - gesture.start.x) / render.state.camera.zoom),
-			math.round(f64(mouse.y - gesture.start.y) / render.state.camera.zoom),
-		}
-
-		render.node_drag_update(f64(mouse.x), f64(mouse.y), gesture.offset.x, gesture.offset.y)
-		platform.state.cursor_want = .Move
-
-		if platform.state.released || ui.key(sdl.K_ESCAPE) {
-			commit_drop := platform.state.released
-			drop, drop_parent, drop_index := render.node_drag_end(commit_drop)
-			parent_id := strings.clone(drop_parent, tick_alloc())
-			ids := gesture.ids[:]
-
-			switch drop {
-			case .Into:
-				move_nodes_into(ids, parent_id, drop_index)
-			case .Offset:
-				if gesture.offset != {} {
-					move_nodes_by(ids, gesture.offset.x, gesture.offset.y)
-				}
-			case .None:
-			}
-
 			gesture_reset()
 		}
 
@@ -536,23 +507,7 @@ start_drag :: proc() {
 		return
 	}
 
-	// Layers drag within one frame; frames in a mixed selection stay.
-	dragged_ids := make([dynamic]string, tick_alloc())
-	first_frame_id := frame_of_node(gesture.ids[0])
-	for id in gesture.ids {
-		if !is_root(id) && frame_of_node(id) == first_frame_id {
-			append(&dragged_ids, id)
-		}
-	}
-
-	joined_ids := strings.join(dragged_ids[:], "\n", tick_alloc())
-	if render.node_drag_begin(joined_ids) {
-		gesture.kind = .Nodes
-		clear(&gesture.ids)
-		append(&gesture.ids, ..dragged_ids[:])
-	} else {
-		gesture_reset()
-	}
+	gesture_reset()
 }
 
 resize_to :: proc(mouse: [2]f32) {

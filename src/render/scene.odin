@@ -210,7 +210,6 @@ Node :: struct {
 	align_self:           Align_Self,
 	anchors:              bit_set[Anchor;u8],
 	frozen:               bool, // layout scratch: fill size pinned by a min/max constraint
-	lifted:               bool, // dragged: drawn under the pointer instead of in its place (drag.odin)
 	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
 	late_stroke:          bool, // a clipping box whose child reaches into the stroke band paints the stroke after the subtree
@@ -630,7 +629,6 @@ install_frame :: proc(new_frame: Frame) -> int {
 
 	if slot >= 0 {
 		tint_carry(&frame, &state.frames[slot])
-		node_drag_forget(slot)
 		unindex_frame(slot)
 		frame_destroy(&state.frames[slot])
 		state.frames[slot] = frame
@@ -652,7 +650,6 @@ install_frame :: proc(new_frame: Frame) -> int {
 swap_frame :: proc(slot: int, frame: Frame) {
 	frame := frame
 	tint_carry(&frame, &state.frames[slot])
-	node_drag_forget(slot)
 	unindex_frame(slot)
 	frame_destroy(&state.frames[slot])
 	state.frames[slot] = frame
@@ -663,8 +660,6 @@ swap_frame :: proc(slot: int, frame: Frame) {
 
 // clear_frames removes every frame, as when leaving a project.
 clear_frames :: proc() {
-	node_drag_forget(-1)
-
 	doomed := make([dynamic]^virtual.Arena, 0, len(state.frames), context.temp_allocator)
 	for &frame in state.frames {
 		screen_detach(frame.pic)

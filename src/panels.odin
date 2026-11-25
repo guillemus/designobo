@@ -261,7 +261,7 @@ top_bar :: proc() {
 			toggle_sidebar()
 		}
 
-		ui.gap(8)
+		ui.gap(4)
 		project_name(360)
 	}
 }
@@ -304,7 +304,7 @@ view_toggle :: proc() {
 
 				active := app.focus == is_focus_mode
 				if active {
-					ui.fill(theme.SURFACE_RAISED)
+					ui.fill(theme.SELECTED)
 				}
 
 				tone := ui.Tone.Muted
@@ -383,7 +383,7 @@ project_name :: proc(max_w: f32) {
 			dir = .Row,
 			width = ui.fit(0, max_w),
 			height = ui.fixed(ROW_H),
-			padding = {left = 4, right = 6},
+			padding = {x = 8},
 			gap = 4,
 			radius = theme.RADIUS_MD,
 			align = .Center,
@@ -487,7 +487,7 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 		active := panels.tab == tab
 		tone := ui.Tone.Muted
 		if active {
-			ui.fill(theme.SURFACE_RAISED)
+			ui.fill(theme.SELECTED)
 			tone = .Ink
 		} else if ui.is_hot() {
 			tone = .Secondary
@@ -819,7 +819,9 @@ page_item :: proc(listed_page: db.Page, offset_y: f32) {
 		}
 
 		row_fill: Color
-		if is_current || hot {
+		if is_current {
+			row_fill = theme.SELECTED
+		} else if hot {
 			row_fill = theme.SURFACE_RAISED
 		}
 		ui.fill(row_fill)

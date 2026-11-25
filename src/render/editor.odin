@@ -20,7 +20,6 @@ Editor :: struct {
 	guides:  [dynamic][4]f64, // snap guides as world segments x0, y0, x1, y1
 	out:     [dynamic]u8, // '\n' separated ids for the host (marquee results)
 	stack:   [dynamic]u32, // link_parents scratch
-	drag:    Node_Drag,
 }
 
 Pick_Zone :: enum i32 {
@@ -75,7 +74,6 @@ editor_init :: proc() {
 	state.editor.guides = make([dynamic][4]f64, 0, 16, state.allocator)
 	state.editor.out = make([dynamic]u8, 0, 1024, state.allocator)
 	state.editor.stack = make([dynamic]u32, 0, 64, state.allocator)
-	node_drag_init()
 }
 
 // Parent indices follow the pre-order tree; filled with each layout.
@@ -105,12 +103,11 @@ link_parents :: proc(frame: ^Frame) {
 	}
 }
 
-// A node's box in world units; a dragged one's where it is drawn under the pointer.
+// A node's box in world units.
 node_span :: proc(frame: ^Frame, node_idx: int) -> Span4 {
 	box := paint_box(&frame.nodes[node_idx])
-	offset := lift_offset(frame, node_idx)
-	x := frame.x + f64(box.x + offset.x)
-	y := frame.y + f64(box.y + offset.y)
+	x := frame.x + f64(box.x)
+	y := frame.y + f64(box.y)
 
 	return {x, y, x + f64(box.w), y + f64(box.h)}
 }
@@ -1144,9 +1141,9 @@ draw_editor :: proc() {
 			stroke_rect(selection_rect, pixel_ratio, SELECT_COLOR)
 		}
 
-		// The selection's parent, dashed; a drag outlines where it drops instead.
+		// The selection's parent, dashed.
 		parent_span, has_parent := id_span(node_nav(first, .Parent))
-		if has_parent && !state.editor.drag.active && !state.text_edit.active {
+		if has_parent && !state.text_edit.active {
 			parent_rect := device_rect(parent_span)
 			dash_color := with_alpha(SELECT_COLOR, 0.7)
 			left := parent_rect.x

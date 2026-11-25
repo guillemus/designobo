@@ -263,7 +263,7 @@ segmented :: proc(
 					picked = i
 				}
 				if i == selected {
-					fill(theme.SURFACE_RAISED)
+					fill(theme.SELECTED)
 				}
 
 				segment_tone := Tone.Secondary

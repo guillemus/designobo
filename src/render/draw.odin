@@ -246,11 +246,6 @@ draw_frame :: proc(
 		node := &frame.nodes[node_idx]
 		span := paint_span(frame, node_idx)
 
-		if node.lifted && node_idx != first {
-			paint_pos += span
-			continue
-		}
-
 		if node_idx != first && clip_frame.owner >= 0 && i32(node.parent) != clip_frame.owner {
 			append(&state.clip_stack, clip_frame)
 			clip_frame = escape_clip(frame, transform, node_idx, clip_frame, paint_pos + span)
@@ -399,7 +394,7 @@ covers :: proc(node, child: ^Node) -> bool {
 	}
 
 	opaque := child.kind == .Box && child.fill_kind == .Solid && child.fill.a == 255 && child.opacity >= 1
-	if !opaque || child.lifted {
+	if !opaque {
 		return false
 	}
 
@@ -1423,8 +1418,7 @@ draw_highlights :: proc() {
 
 			frame := &state.frames[ref.frame]
 			node := &frame.nodes[ref.node]
-			lift := lift_offset(frame, int(ref.node))
-			box, scale := node_overlay(frame, node, lift)
+			box, scale := node_overlay(frame, node)
 
 			defer state.batch.space = DEVICE_SPACE
 			stroke_w := width * state.pixel_ratio
@@ -1485,7 +1479,6 @@ draw_highlights :: proc() {
 	draw_flashes()
 	draw_saving()
 	presence_rings()
-	draw_node_drag()
 
 	if !state.editor.measure || len(state.selection) == 0 {
 		outline_nodes(string(state.hover[:]), 1, HOVER_COLOR)
@@ -1497,11 +1490,10 @@ draw_highlights :: proc() {
 	draw_editor()
 }
 
-// Sets the batch's space to draw over node where it paints, moved by lift frame units, rotated
-// with it; returns its box and scale there. Reset the space to DEVICE_SPACE after.
-node_overlay :: proc(frame: ^Frame, node: ^Node, lift: [2]f32 = {}) -> (box: Rect, scale: f32) {
-	lifted_frame := xform_mul(frame_xform(frame), xform_translate(lift.x, lift.y))
-	node_full_transform := xform_mul(lifted_frame, node.xform)
+// Sets the batch's space to draw over node where it paints, rotated with it; returns its box and
+// scale there. Reset the space to DEVICE_SPACE after.
+node_overlay :: proc(frame: ^Frame, node: ^Node) -> (box: Rect, scale: f32) {
+	node_full_transform := xform_mul(frame_xform(frame), node.xform)
 	node_transform, rotation := xform_split(node_full_transform)
 	state.batch.space = {rotation, MAT2_IDENTITY, NO_CLIP}
 	return xform_rect(node_transform, node.box), node_transform.scale
