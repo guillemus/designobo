@@ -3,6 +3,7 @@ package designobo
 import "core:fmt"
 import "core:math"
 import "core:mem/virtual"
+import "core:strconv"
 import "core:strings"
 import "design"
 import "render"
@@ -149,6 +150,10 @@ inspector :: proc() {
 	}
 	icon, icon_color := layer_icon(Layer_Row{icon = icon_name})
 	title_row(icon, icon_color, name, kind, id)
+
+	if instance, is_instance := node.(^design.Instance); is_instance {
+		component_link(instance.component, frame_key(instance.component))
+	}
 
 	world_box, _ := render.node_world_rect(id)
 	ref, _ := render.node_ref(id)
@@ -527,16 +532,34 @@ drawn_layer :: proc(id: string) {
 	layer_name := render.layer_name(drawn_frame, &drawn_frame.nodes[ref.node])
 	title_row(icon, icon_color, layer_name, "")
 
+	source := id
+	if slash := strings.last_index_byte(id, '/'); slash >= 0 {
+		source = id[slash + 1:]
+	}
+	component, _ := strconv.parse_i64(strings.truncate_to_byte(source, '-'))
+	component_link(component, source, "This layer comes from a component.")
+}
+
+// A button that opens the component on its page and selects node there, under note if any.
+@(private = "file")
+component_link :: proc(component: i64, node: string, note := "") {
 	if ui.open(
 		{
+			dir = .Column,
 			width = ui.grow(),
 			padding = {x = 12, top = 12, bottom = 14},
+			gap = 10,
 			line = theme.LINE_SUBTLE,
 			line_w = hairline(),
 			edges = {.Top},
 		},
 	) {
-		ui.text("This layer comes from a component. Edit it there.", {variant = .Compact, tone = .Muted})
+		if note != "" {
+			ui.text(note, {variant = .Compact, tone = .Muted})
+		}
+		if ui.button("Go to component", icon_kind = .Component, width = ui.grow(), height = ROW_H) {
+			go_to_component(component, node)
+		}
 	}
 }
 

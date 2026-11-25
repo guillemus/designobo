@@ -1840,6 +1840,25 @@ open_link :: proc(url: string) {
 	zoom_to_selection(max_zoom = 2)
 }
 
+// Opens component's page, fits the view to it and selects node, one of its layers or its root.
+go_to_component :: proc(component: i64, node: string) {
+	node := strings.clone(node, tick_alloc())
+	project, page, found := db.frame_place(component)
+	if !found || project != app.project.id {
+		toast("That component isn't here")
+		return
+	}
+
+	nav_leave()
+	if app.page != page {
+		open_page(page)
+	}
+
+	select_only(frame_key(component))
+	zoom_to_selection(max_zoom = 2)
+	select_only(node)
+}
+
 BARE_DEFAULT_W :: 1440
 BARE_DEFAULT_H :: 900
 
