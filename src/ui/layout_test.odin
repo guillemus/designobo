@@ -257,3 +257,24 @@ drag_areas_are_rebuilt_every_tick :: proc(t: ^testing.T) {
 	testing.expect_value(t, controls, 1)
 	testing.expect_value(t, platform.state.no_drag[0], Rect{0, 0, 30, 30})
 }
+
+@(test)
+controls_below_drag_area_leave_it_draggable :: proc(t: ^testing.T) {
+	tick_at(800, 600)
+	if open({dir = .Column}) {
+		if open({width = fixed(300), height = fixed(40), drag_window = true}) {
+		}
+		for i in 0 ..< 20 {
+			if open({width = fixed(30), height = fixed(10), key = i}) {
+				clickable()
+			}
+		}
+		if open({width = fixed(30), height = fixed(30), float = {to = .Rect, rect = {100, 5, 30, 30}, z = 2}}) {
+			clickable()
+		}
+	}
+	end()
+
+	testing.expect_value(t, platform.state.no_drag[0], Rect{100, 5, 30, 30})
+	testing.expect_value(t, platform.state.no_drag[1].w, 0)
+}

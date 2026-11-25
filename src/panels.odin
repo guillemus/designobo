@@ -117,9 +117,6 @@ Panels :: struct {
 	page_anim:          map[i64]f32,
 	page_anim_until:    f64,
 	page_anim_time:     f64,
-	page_search:        bool,
-	page_query:         string,
-	page_query_mem:     Swap,
 	export_scale:       int,
 }
 
@@ -453,11 +450,6 @@ sidebar_head :: proc() {
 			edges = {.Bottom},
 		},
 	) {
-		if panels.tab == .Pages && panels.page_search {
-			page_search_field()
-			return
-		}
-
 		for tab in Sidebar_Tab {
 			sidebar_tab(tab)
 		}
@@ -467,10 +459,6 @@ sidebar_head :: proc() {
 		case .Layers:
 			current_page_button()
 		case .Pages:
-			if ui.icon_button(.Search, "Search pages", size = ROW_H) {
-				panels.page_search = true
-				panels.page_query = ""
-			}
 			new_page_button()
 		}
 	}
@@ -497,9 +485,6 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 	) {
 		if ui.pressed() {
 			panels.tab = tab
-			if tab == .Layers {
-				close_page_search()
-			}
 		}
 		ui.clickable()
 
@@ -556,64 +541,11 @@ current_page_button :: proc() {
 @(private = "file")
 new_page_button :: proc() {
 	if ui.icon_button(.Plus, "New page", size = ROW_H) {
-		close_page_search()
 		new_page_name := tprintf("Page %d", len(app.pages) + 1)
 		new_page_id := db.create_page(app.project.id, new_page_name)
 		reload_pages(app.project.id)
 		open_page(new_page_id)
 	}
-}
-
-@(private = "file")
-page_search_field :: proc() {
-	if !ui.focused("page-search") {
-		ui.focus_field("page-search", panels.page_query)
-	}
-
-	search_field := ui.Field {
-		name         = "page-search",
-		style        = .Filled,
-		variant      = .Compact,
-		prefix_icon  = .Search,
-		placeholder  = "Search pages",
-		keep_on_blur = true,
-		height       = ui.fixed(ROW_H),
-	}
-	typed, done := ui.field(panels.page_query, search_field)
-	if ui.focused("page-search") {
-		typed = ui.field_text()
-	}
-	if typed != panels.page_query {
-		panels.page_query = swap_clone(&panels.page_query_mem, typed)
-	}
-
-	closing := done && panels.page_query == ""
-	if closing || ui.key(sdl.K_ESCAPE) {
-		close_page_search()
-	}
-
-	if ui.icon_button(.Close, "Close search", size = ROW_H) {
-		close_page_search()
-	}
-	new_page_button()
-}
-
-close_page_search :: proc() {
-	if ui.focused("page-search") {
-		ui.blur()
-	}
-	panels.page_search = false
-	panels.page_query = ""
-}
-
-page_matches :: proc(listed_page: db.Page) -> bool {
-	if !panels.page_search || panels.page_query == "" {
-		return true
-	}
-
-	name := strings.to_lower(listed_page.name, tick_alloc())
-	query := strings.to_lower(strings.trim_space(panels.page_query), tick_alloc())
-	return strings.contains(name, query)
 }
 
 EXPORT_SCALES :: [3]int{1, 2, 3}
@@ -751,10 +683,6 @@ pages_list :: proc() {
 		panels.page_dragging = false
 	}
 
-	if panels.page_search && panels.page_query != "" {
-		panels.page_drag = 0
-	}
-
 	if panels.page_drag != 0 && !panels.page_dragging && platform.state.down {
 		drag := platform.state.mouse - ui.press_at
 		drag_distance_squared := drag.x * drag.x + drag.y * drag.y
@@ -790,10 +718,6 @@ pages_list :: proc() {
 		next_slot := 0
 		laid_out_count := 0
 		for listed_page in app.pages {
-			if !page_matches(listed_page) {
-				continue
-			}
-
 			dragged := panels.page_dragging && listed_page.id == panels.page_drag
 
 			opens_drop_gap := !dragged && panels.page_dragging && next_slot == panels.page_drop

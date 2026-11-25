@@ -528,7 +528,8 @@ end :: proc() {
 		}
 
 		for drag_rect in platform.state.drag {
-			if drag_rect.w > 0 && intersect(drag_rect, hit.rect).w > 0 {
+			overlap := intersect(drag_rect, hit.rect)
+			if drag_rect.w > 0 && overlap.w > 0 && overlap.h > 0 {
 				platform.state.no_drag[no_drag_count] = hit.rect
 				no_drag_count += 1
 				break
