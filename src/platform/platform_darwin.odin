@@ -2,6 +2,7 @@ package platform
 
 import "base:intrinsics"
 import "base:runtime"
+import objc "core:sys/darwin/ObjectiveC"
 import sdl "vendor:sdl3"
 
 native_cursors :: proc() -> [Cursor]rawptr {
@@ -129,6 +130,25 @@ window_chrome :: proc() {
 		return .NORMAL
 	}
 	_ = sdl.SetWindowHitTest(state.window, hit_test, nil)
+
+	can_move_window :: proc "c" (view: ^NS_View, cmd: objc.SEL) -> bool {
+		window := intrinsics.objc_send(^NS_Window, view, "window")
+		return window != nil && intrinsics.objc_send(bool, window, "isMovableByWindowBackground")
+	}
+	sdl_view := objc.objc_getClass("SDL3View")
+	if sdl_view != nil {
+		objc.class_replaceMethod(
+			sdl_view,
+			objc.sel_registerName("mouseDownCanMoveWindow"),
+			transmute(objc.IMP)rawptr(can_move_window),
+			"B16@0:8",
+		)
+	}
+}
+
+@(objc_class = "NSView")
+NS_View :: struct {
+	using _: intrinsics.objc_object,
 }
 
 @(objc_class = "NSEvent")

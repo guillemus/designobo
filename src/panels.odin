@@ -35,12 +35,6 @@ RAIL_W :: f32(40)
 RAIL_H :: f32(150)
 
 @(private = "file")
-TRAFFIC_LIGHTS_W :: f32(52)
-
-@(private = "file")
-TOP_BAR_X :: f32(20)
-
-@(private = "file")
 TOGGLE_W :: f32(100)
 
 @(private = "file")
@@ -219,7 +213,7 @@ set_sidebar_hidden :: proc(hidden: bool) {
 	pref_set("sidebar_hidden", pref_value)
 }
 
-// --- The top bar: the window's buttons, the sidebar toggle, the logo and the project.
+// --- The top bar: the window's buttons, the logo, the sidebar toggle and the project.
 
 home_button :: proc(size: f32) {
 	if ui.open({width = ui.fixed(size), height = ui.fixed(size), role = "button", label = "All projects"}) {
@@ -250,10 +244,13 @@ top_bar :: proc() {
 			dir = .Row,
 			float = {to = .Rect, rect = {0, 0, 0, TITLE_H}},
 			height = ui.fixed(TITLE_H),
-			padding = {left = TOP_BAR_X + TRAFFIC_LIGHTS_W + 8},
+			padding = {left = LOGO.x},
 			align = .Center,
 		},
 	) {
+		home_button(LOGO.w)
+		ui.gap(8)
+
 		icon := ui.Icon.Sidebar_Hide
 		tooltip := "Hide sidebar  ⌘\\"
 		if !sidebar_shown() {
@@ -265,7 +262,6 @@ top_bar :: proc() {
 		}
 
 		ui.gap(8)
-		home_button(ROW_H)
 		project_name(360)
 	}
 }
@@ -410,7 +406,6 @@ project_name :: proc(max_w: f32) {
 			chevron_color = theme.INK
 		}
 		ui.icon(.Chevron_Down, chevron_color, 14)
-		ui.tooltip("Project options")
 	}
 }
 
