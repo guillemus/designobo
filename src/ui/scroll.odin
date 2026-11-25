@@ -171,10 +171,9 @@ scroll_bar_draw :: proc(id: u64, area: Rect) {
 	}
 
 	bar_held := active == bar_id(id)
-	inside := in_chain(id)
 	since_moved := time - scroll.moved
 	recently_moved := since_moved < SCROLL_BAR_LINGER
-	engaged := scroll.hover || bar_held || inside
+	engaged := scroll.hover || bar_held
 	if !engaged && !recently_moved {
 		return
 	}

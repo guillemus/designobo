@@ -26,6 +26,7 @@ Field :: struct {
 	label:        string,
 	weight:       Weight,
 	variant:      Variant,
+	size:         f32,
 	pad:          Maybe(f32),
 	align_right:  bool,
 	keep_on_blur: bool,
@@ -88,6 +89,7 @@ field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (s
 	text_style := Text {
 		variant = options.variant,
 		weight  = options.weight,
+		size    = options.size,
 	}
 
 	width := options.width
@@ -104,7 +106,7 @@ field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (s
 		lead = 0
 	}
 	if options.prefix != "" || options.prefix_icon != .None {
-		lead = 9
+		lead = 8
 	}
 	if _, has_swatch := options.swatch.?; has_swatch {
 		lead = 6
@@ -229,12 +231,12 @@ field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (s
 	}
 
 	if options.prefix != "" {
-		if open({width = fixed(12), justify = .Center, align = .Center}) {
+		if open({width = fit(12), justify = .Center, align = .Center}) {
 			label(options.prefix, {variant = .Label, weight = .Medium, tone = .Muted})
 		}
 	}
 	if options.prefix_icon != .None {
-		icon(options.prefix_icon, theme.MUTED, 13)
+		icon(options.prefix_icon, theme.MUTED, 14)
 	}
 	if swatch_color, has_swatch := options.swatch.?; has_swatch {
 		paint({width = fixed(20), height = fixed(20)}, swatch_color, swatch_paint)

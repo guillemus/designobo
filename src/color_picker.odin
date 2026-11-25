@@ -10,8 +10,8 @@ import "theme"
 import "ui"
 import sdl "vendor:sdl3"
 
-PICKER_W :: f32(240)
-PICKER_AREA_W :: f32(216)
+PICKER_W :: f32(300)
+PICKER_AREA_W :: f32(276)
 PICKER_AREA_H :: f32(150)
 PICKER_BAR_H :: f32(10)
 PICKER_PAGE_COLORS :: 8
@@ -67,6 +67,10 @@ color_picker_toggle :: proc(target: Picker_Target, id, prop, title: string, colo
 	picker.opened_tick = ui.tick_count
 	picker_set(color)
 	picker_collect_page_colors()
+}
+
+picker_targets :: proc(target: Picker_Target, id, prop: string) -> bool {
+	return picker.target == target && picker.id == id && picker.prop == prop
 }
 
 color_picker_close :: proc() {
@@ -151,17 +155,12 @@ color_picker :: proc() {
 		return
 	}
 
-	panel_x := platform.state.w - PANEL_W
-	picker_h := f32(348)
+	picker_h := f32(346)
 	if picker.page_count == 0 {
-		picker_h -= 44
+		picker_h -= 56
 	}
-	picker_x := panel_x - 4 - PICKER_W
-	picker_y := clamp(
-		picker.anchor.y + picker.anchor.h / 2 - picker_h / 2,
-		f32(8),
-		max(platform.state.h - picker_h - 8, 8),
-	)
+	picker_x := inspector_rect().x - INSET - PICKER_W
+	picker_y := clamp(picker.anchor.y, TITLE_H, max(platform.state.h - picker_h - INSET, TITLE_H))
 
 	if ui.open(
 		{
@@ -170,19 +169,20 @@ color_picker :: proc() {
 			width = ui.fixed(PICKER_W),
 			padding = ui.all(12),
 			gap = 12,
-			fill = theme.CANVAS,
+			fill = theme.SURFACE,
 			line = theme.LINE,
-			radius = 10,
-			shadow = {{0, 12}, 32, {0, 0, 0, 115}},
+			line_w = hairline(),
+			radius = theme.RADIUS_XL,
+			shadow = {{0, 12}, 32, {0, 0, 0, 90}},
 			block = true,
 		},
 	) {
-		if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(22), gap = 4, align = .Center}) {
-			ui.label(picker.title, {variant = .Label, weight = .Semibold, width = ui.grow()})
-			if ui.icon_button(.Eyedropper, "Pick a color from the canvas", on = picker.eyedropping, size = 24) {
+		if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(20), gap = 4, align = .Center}) {
+			ui.label(picker.title, {variant = .Label, weight = .Semibold, tone = .Secondary, width = ui.grow()})
+			if ui.icon_button(.Eyedropper, "Pick a color from the canvas", on = picker.eyedropping, size = 20) {
 				picker.eyedropping = !picker.eyedropping
 			}
-			if ui.icon_button(.Close, "Close", size = 24) {
+			if ui.icon_button(.Close, "Close", size = 20) {
 				color_picker_close()
 			}
 		}
@@ -336,16 +336,15 @@ picker_value_row :: proc() {
 		{
 			dir = .Row,
 			width = ui.grow(),
-			height = ui.fixed(30),
-			padding = {x = 8},
+			height = ui.fixed(ROW_H),
+			padding = {left = 6, right = 8},
 			gap = 8,
 			align = .Center,
 			radius = theme.RADIUS_MD,
-			fill = theme.SURFACE,
-			line = theme.LINE,
+			fill = theme.SURFACE_RAISED,
 		},
 	) {
-		ui.paint({width = ui.fixed(14), height = ui.fixed(14)}, color, ui.swatch_paint)
+		ui.paint({width = ui.fixed(16), height = ui.fixed(16)}, color, ui.swatch_paint)
 
 		if new_color, ok := hex_field("picker-hex", color, "Hex"); ok {
 			picker_set(new_color)
@@ -365,15 +364,18 @@ picker_page_row :: proc() {
 		return
 	}
 
-	if ui.open({width = ui.grow(), gap = 8}) {
+	current := picker_color()
+	if ui.open({width = ui.grow(), gap = 6}) {
 		ui.label("On this page", {variant = .Meta, weight = .Medium, tone = .Muted})
-		if ui.open({dir = .Row, gap = 7}) {
+		if ui.open({dir = .Row, gap = 4}) {
 			for color, i in picker.page_colors[:picker.page_count] {
 				if ui.open(
 					{
-						width = ui.fixed(20),
-						height = ui.fixed(20),
-						radius = 4,
+						width = ui.fixed(22),
+						height = ui.fixed(22),
+						align = .Center,
+						justify = .Center,
+						radius = theme.RADIUS_MD,
 						key = i,
 						role = "button",
 						label = hex_text(color),
@@ -384,7 +386,13 @@ picker_page_row :: proc() {
 						picker_apply()
 					}
 					ui.clickable()
-					ui.paint({width = ui.grow(), height = ui.grow()}, color, ui.swatch_paint)
+					if color == current {
+						ui.line(theme.ACCENT)
+						ui.line_width(1.5)
+					} else if ui.is_hot() {
+						ui.line(theme.LINE)
+					}
+					ui.paint({width = ui.fixed(16), height = ui.fixed(16)}, color, ui.swatch_paint)
 					ui.tooltip(hex_text(color))
 				}
 			}

@@ -17,7 +17,7 @@ SETUP_W :: f32(560)
 SETUP_AGENT_H :: f32(46)
 SETUP_AGENT_ROWS :: (len(SETUP_AGENTS) + 1) / 2
 SETUP_SHARED_NAME :: "Codex, Cursor, OpenCode, Gemini CLI, GitHub Copilot and more"
-EMPTY_W :: f32(460)
+EMPTY_W :: f32(440)
 EMPTY_COPIED_S :: 1.6
 EMPTY_MIN_W :: 300
 EMPTY_MIN_H :: 380
@@ -509,24 +509,22 @@ empty_canvas :: proc() {
 		{
 			float = {to = .Rect, rect = canvas, on = .Center, self = .Center},
 			width = ui.fixed(card_w),
-			padding = ui.all(24),
-			fill = theme.SURFACE_RAISED,
+			padding = ui.all(20),
+			fill = theme.SURFACE,
 			line = theme.LINE,
-			radius = theme.RADIUS_LG,
-			shadow = {{0, 12}, 32, ui.shade(theme.BLACK, 70)},
+			line_w = hairline(),
+			radius = theme.RADIUS_XL,
 		},
 	) {
-		if ui.open({height = ui.fixed(26), justify = .Center}) {
-			ui.text("Start with your agent", {variant = .Title, weight = .Heading, size = 20})
-		}
-		ui.gap(8)
+		ui.text("Start with your agent", {variant = .Emphasis, weight = .Semibold, size = 18})
+		ui.gap(6)
 		ui.text(
 			"Copy this into Claude Code, Codex or any agent that can run commands, then say what you want.",
-			{tone = .Muted, width = ui.grow()},
+			{variant = .Compact, tone = .Secondary, width = ui.grow()},
 		)
 		ui.gap(14)
 		if ui.open(
-			{width = ui.grow(), padding = {x = 12, y = 11}, radius = 8, fill = theme.SURFACE, line = theme.LINE},
+			{width = ui.grow(), padding = {x = 12, y = 10}, radius = theme.RADIUS_MD, fill = theme.SURFACE_RAISED},
 		) {
 			ui.text(prompt, {variant = .Label, tone = .Secondary, width = ui.grow()})
 		}
@@ -540,22 +538,50 @@ empty_canvas :: proc() {
 
 		if ui.open({dir = .Row, width = ui.grow(), gap = 8, justify = .End}) {
 			if !setup_skill_installed() {
-				if ui.button("Set up agents") {
+				if empty_button("Set up agents", .None, theme.SURFACE_RAISED, theme.INK) {
 					open_onboarding(.Setup)
 				}
 			}
 
-			copy_button_w := max(ui.measure("Copy prompt", {weight = .Semibold}) + 52, 132)
 			copy_text := "Copy prompt"
 			copy_icon := ui.Icon.Clipboard
 			if copied {
 				copy_text = "Copied"
 				copy_icon = .Check
 			}
-			if ui.button(copy_text, .Inverse, copy_icon, width = ui.fixed(copy_button_w)) {
+			if empty_button(copy_text, copy_icon, theme.INK, theme.CANVAS) {
 				clipboard_set(prompt)
 				onboarding.copied_shown_at = ui.time
 			}
 		}
 	}
+}
+
+@(private = "file")
+empty_button :: proc(text: string, icon: ui.Icon, background, foreground: Color) -> bool {
+	hit := false
+	if ui.open(
+		{
+			dir = .Row,
+			height = ui.fixed(ROW_H),
+			padding = {x = 12},
+			gap = 6,
+			align = .Center,
+			radius = theme.RADIUS_MD,
+			fill = background,
+			role = "button",
+			label = text,
+		},
+	) {
+		hit = ui.clicked()
+		ui.clickable()
+		if ui.is_hot() {
+			ui.fill(background == theme.INK ? theme.WHITE : theme.SURFACE_PRESSED)
+		}
+		if icon != .None {
+			ui.icon(icon, foreground, 14)
+		}
+		ui.label(text, {variant = .Compact, weight = .Semibold, color = foreground})
+	}
+	return hit
 }

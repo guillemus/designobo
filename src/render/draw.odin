@@ -6,7 +6,7 @@ import "core:strings"
 
 GREEK_PX :: 4.0 // below this em size (device px) text lines are drawn as bars
 LABEL_PX :: 11.0
-LABEL_COLOR :: Color{110, 113, 122, 255}
+LABEL_COLOR :: Color{0x85, 0x8b, 0x96, 255}
 HOVER_COLOR :: Color{13, 153, 255, 255}
 SELECT_COLOR :: Color{13, 153, 255, 255}
 PRESENCE_COLOR :: Color{168, 85, 247, 255}
@@ -1274,6 +1274,17 @@ draw_labels :: proc(view: Rect) {
 	}
 }
 
+frame_selected :: proc(frame: ^Frame) -> bool {
+	id := frame_id(frame)
+	selection := string(state.selection[:])
+	for line in strings.split_lines_iterator(&selection) {
+		if line == id {
+			return true
+		}
+	}
+	return false
+}
+
 // The frame's name above its top-left corner, cut with an ellipsis at the frame's width
 // and hidden when it has no room (label_band).
 draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
@@ -1282,6 +1293,9 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 	color := LABEL_COLOR
 	if outline_pad(frame) > 0 {
 		color = OUTLINE_COLOR
+	}
+	if frame_selected(frame) {
+		color = SELECT_COLOR
 	}
 
 	gap: f32 = 8

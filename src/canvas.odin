@@ -52,12 +52,6 @@ DRAG_SLOP :: 3
 PINCH_WHEEL_PX :: 600
 ZOOM_FIT_MARGIN :: 128
 
-canvas_rect :: proc() -> Rect {
-	left := left_w()
-	width := max(platform.state.w - left - right_w(), 1)
-	return {left, 0, width, platform.state.h}
-}
-
 world_at :: proc(point: [2]f32) -> [2]f64 {
 	return {
 		render.state.camera.x + f64(point.x) / render.state.camera.zoom,

@@ -11,32 +11,43 @@ import "theme"
 import "ui"
 import sdl "vendor:sdl3"
 
-// The editor's chrome, panels docked to the window's sides: the sidebar with the project,
-// pages, layers and export; the inspector on the right, with Focus/Full in its header; the tool
-// bar and zoom over the canvas. The sidebar hides down to its header, and Focus hides both panels.
-// Headers are as tall as the window's title bar, so the traffic lights sit centred in them.
+// The editor's chrome, floating over the canvas: the top bar with the window's buttons, the
+// project and Focus/Full; the sidebar with its Layers and Pages tabs and the export card under it;
+// the tool rail beside the sidebar; the inspector on the right; the zoom in the bottom-right
+// corner. Hiding the sidebar moves the rail to the window's edge, and Focus leaves the top bar and
+// the zoom.
 
 PANEL_W :: f32(280)
 TITLE_H :: 2 * TRAFFIC_LIGHTS_Y
+INSET :: f32(8)
+ROW_H :: f32(28)
 
 @(private = "file")
-LOGO_NAME_GAP :: f32(9)
-
-// The separator before the toggle, and the gap after it.
-@(private = "file")
-SEPARATOR_W :: f32(8)
+HEAD_H :: f32(48)
 
 @(private = "file")
-PAGES_DEFAULT_H :: f32(328)
+EXPORT_H :: f32(82)
 
 @(private = "file")
-LAYERS_MIN_H :: f32(200)
+RAIL_W :: f32(40)
 
 @(private = "file")
-PAGE_ROW_H :: f32(30)
+RAIL_H :: f32(150)
 
 @(private = "file")
-PAGE_ROW_STEP :: f32(32)
+TRAFFIC_LIGHTS_W :: f32(52)
+
+@(private = "file")
+TOP_BAR_X :: f32(20)
+
+@(private = "file")
+TOGGLE_W :: f32(100)
+
+@(private = "file")
+PAGE_ROW_H :: ROW_H
+
+@(private = "file")
+PAGE_ROW_STEP :: f32(30)
 
 @(private = "file")
 PAGE_DRAG_THRESHOLD :: 4
@@ -48,22 +59,15 @@ PAGE_LIFT_SPEED :: 8
 PAGE_SETTLE_RATE :: 16
 
 @(private = "file")
-LAYER_ROW_STEP :: f32(32)
+LAYER_ROW_STEP :: f32(30)
 
 @(private = "file")
-FRAME_ROW_STEP :: f32(32)
+FRAME_ROW_STEP :: f32(30)
 
 @(private = "file")
-SECTION_HEAD_H :: f32(28)
+LIST_PAD :: f32(8)
 
-@(private = "file")
-SECTION_LIST_GAP :: f32(8)
-
-@(private = "file")
-RESIZING_NONE :: 0
-
-@(private = "file")
-RESIZING_PAGES :: 2
+LAYER_SELECTED :: Color{0x0d, 0x99, 0xff, 41}
 
 Layer_Row :: struct {
 	id, name, icon: string,
@@ -85,6 +89,11 @@ Rows_Key :: struct {
 	data:                 rawptr,
 }
 
+Sidebar_Tab :: enum u8 {
+	Layers,
+	Pages,
+}
+
 Panels :: struct {
 	rows:               [dynamic]Row_Ref,
 	rows_height:        f32,
@@ -95,10 +104,9 @@ Panels :: struct {
 	expanded_arena:     virtual.Arena,
 	selection_seen:     string,
 	selection_seen_mem: Swap,
+	tab:                Sidebar_Tab,
 	page_menu:          i64,
-	renaming:           bool, // the project name in the sidebar is a field
-	pages_height:       f32,
-	resizing:           int, // 2 the pages' height
+	renaming:           bool, // the project name in the top bar is a field
 	page_drag:          i64,
 	page_press:         i64,
 	page_dragging:      bool,
@@ -117,52 +125,81 @@ Panels :: struct {
 
 panels: Panels
 
-left_w :: proc() -> f32 {
-	if app.focus || app.sidebar_hidden {
-		return 0
-	}
-
-	return PANEL_W
+sidebar_shown :: proc() -> bool {
+	return !app.focus && !app.sidebar_hidden
 }
 
-right_w :: proc() -> f32 {
-	if app.focus {
-		return 0
-	}
+inspector_shown :: proc() -> bool {
+	return !app.focus
+}
 
-	return PANEL_W
+hairline :: proc() -> f32 {
+	return 1 / ui.pixel_ratio()
+}
+
+sidebar_rect :: proc() -> Rect {
+	return {INSET, TITLE_H, PANEL_W, max(platform.state.h - TITLE_H - EXPORT_H - 2 * INSET, 120)}
+}
+
+inspector_rect :: proc() -> Rect {
+	return {platform.state.w - INSET - PANEL_W, TITLE_H, PANEL_W, max(platform.state.h - TITLE_H - INSET, 120)}
+}
+
+rail_rect :: proc() -> Rect {
+	x := INSET
+	if sidebar_shown() {
+		x = INSET + PANEL_W + INSET
+	}
+	return {x, math.round((platform.state.h - RAIL_H) / 2), RAIL_W, RAIL_H}
+}
+
+canvas_rect :: proc() -> Rect {
+	left: f32 = 0
+	right := platform.state.w
+	if !app.focus {
+		rail := rail_rect()
+		left = rail.x + rail.w
+		right = inspector_rect().x
+	}
+	return {left, TITLE_H, max(right - left, 1), max(platform.state.h - TITLE_H, 1)}
+}
+
+floating_panel :: proc(name: string, rect: Rect) -> ui.Element {
+	return {
+		name = name,
+		float = {to = .Rect, rect = rect},
+		width = ui.fixed(rect.w),
+		height = ui.fixed(rect.h),
+		fill = theme.SURFACE,
+		line = theme.LINE,
+		line_w = hairline(),
+		radius = theme.RADIUS_XL,
+		clip = true,
+	}
 }
 
 editor_chrome :: proc() {
 	if ui.open({name = "canvas-area", width = ui.grow(), height = ui.grow()}) {
 		empty_canvas()
-		canvas_controls()
 	}
 
-	if left_w() > 0 {
+	top_bar()
+	view_toggle()
+
+	if sidebar_shown() {
 		left_panel()
-	} else {
-		sidebar_header()
+		export_card()
 	}
 
-	if right_w() > 0 {
+	if !app.focus {
+		tool_rail()
+	}
+
+	if inspector_shown() {
 		right_panel()
 	}
 
-	view_toggle()
-}
-
-side_panel :: proc(x: f32, name: string, edge: ui.Edge) -> ui.Element {
-	return {
-		name = name,
-		float = {to = .Rect, rect = {x, 0, PANEL_W, platform.state.h}},
-		width = ui.fixed(PANEL_W),
-		height = ui.fixed(platform.state.h),
-		fill = theme.CANVAS,
-		line = theme.LINE,
-		edges = {edge},
-		clip = true,
-	}
+	zoom_control()
 }
 
 toggle_sidebar :: proc() {
@@ -185,237 +222,125 @@ set_sidebar_hidden :: proc(hidden: bool) {
 	pref_set("sidebar_hidden", pref_value)
 }
 
-// --- Left: the title bar, pages, layers and export.
+// --- The top bar: the window's buttons, the sidebar toggle, the logo and the project.
 
-home_button :: proc() {
-	if ui.open({width = ui.fixed(LOGO.w), height = ui.fixed(LOGO.h), role = "button", label = "All projects"}) {
+home_button :: proc(size: f32) {
+	if ui.open({width = ui.fixed(size), height = ui.fixed(size), role = "button", label = "All projects"}) {
 		if ui.pressed() {
 			open_dashboard()
 		}
 
 		ui.clickable()
-		logo_mark()
+		ui.icon(.Logo, theme.WHITE, size)
 		ui.tooltip("All projects")
 	}
 }
 
-// The logo, the project's name and the sidebar toggle, in the same places whether the sidebar
-// shows or not; hidden, a separator comes before the toggle. The toggle sits as far from the right
-// edge as from the top.
-title_bar :: proc(collapsed: bool) {
+top_bar :: proc() {
+	ui.box(
+		{
+			float = {to = .Rect, rect = {0, 0, platform.state.w, TITLE_H}},
+			width = ui.fixed(platform.state.w),
+			height = ui.fixed(TITLE_H),
+			drag_window = true,
+			passive = true,
+		},
+	)
+
 	if ui.open(
 		{
+			name = "top-bar",
 			dir = .Row,
-			width = ui.grow(),
+			float = {to = .Rect, rect = {0, 0, 0, TITLE_H}},
 			height = ui.fixed(TITLE_H),
-			padding = {left = LOGO.x, right = (TITLE_H - 28) / 2},
+			padding = {left = TOP_BAR_X + TRAFFIC_LIGHTS_W + 8},
 			align = .Center,
-			line = collapsed ? {} : theme.LINE_SUBTLE,
-			edges = {.Bottom},
-			drag_window = true,
 		},
 	) {
-		home_button()
-		ui.gap(LOGO_NAME_GAP)
-		project_name(PANEL_W - LOGO.x - LOGO.w - LOGO_NAME_GAP - SEPARATOR_W - 28 - (TITLE_H - 28) / 2)
-		ui.spacer()
-
-		ui.box({width = ui.fixed(1), height = ui.fixed(20), fill = theme.LINE})
-		ui.gap(SEPARATOR_W - 1)
 		icon := ui.Icon.Sidebar_Hide
 		tooltip := "Hide sidebar  ⌘\\"
-		if collapsed {
+		if !sidebar_shown() {
 			icon = .Sidebar_Show
 			tooltip = "Show sidebar  ⌘\\"
 		}
-		if ui.icon_button(icon, tooltip, size = 28) {
+		if ui.icon_button(icon, tooltip, size = ROW_H) {
 			toggle_sidebar()
 		}
+
+		ui.gap(8)
+		home_button(ROW_H)
+		project_name(360)
 	}
 }
 
-// The sidebar's header alone, as wide as the sidebar. Only its bottom-right corner, the one over
-// the canvas, is round: it starts a radius past the window's top-left, where the other three
-// corners go unseen.
-sidebar_header :: proc() {
-	off := theme.RADIUS_XL
-	if ui.open(
-		{
-			name = "sidebar-header",
-			float = {to = .Rect, rect = {-off, -off, PANEL_W + off, TITLE_H + off}},
-			width = ui.fixed(PANEL_W + off),
-			height = ui.fixed(TITLE_H + off),
-			padding = {left = off, top = off},
-			fill = theme.CANVAS,
-			line = theme.LINE,
-			line_w = 1 / ui.pixel_ratio(),
-			radius = off,
-			clip = true,
-		},
-	) {
-		title_bar(collapsed = true)
-	}
-}
-
-left_panel :: proc() {
-	panel_w := PANEL_W
-	if ui.open(side_panel(0, "sidebar", .Right)) {
-		title_bar(collapsed = false)
-
-		pages_head()
-
-		if panels.pages_height == 0 {
-			panels.pages_height = PAGES_DEFAULT_H
-		}
-
-		pages_top := TITLE_H + 10 + SECTION_HEAD_H + SECTION_LIST_GAP
-		pages_max_h := platform.state.h - LAYERS_MIN_H - pages_top - 110
-		shown_pages := 0
-		for listed_page in app.pages {
-			if page_matches(listed_page) {
-				shown_pages += 1
-			}
-		}
-		all_pages_h := f32(max(shown_pages, 1)) * PAGE_ROW_STEP - 2 + 10
-		list_h := min(all_pages_h, panels.pages_height, max(pages_max_h, 72))
-		pages_list(max(list_h, 32))
-
-		if ui.open({width = ui.grow(), height = ui.fixed(1), fill = theme.LINE_SUBTLE}) {
-			if ui.open(
-				{
-					float = {to = .Parent, on = .Left, self = .Left},
-					width = ui.fixed(panel_w),
-					height = ui.fixed(9),
-					cursor = .Resize_NS,
-				},
-			) {
-				if ui.pressed() {
-					panels.resizing = RESIZING_PAGES
-				}
-			}
-		}
-
-		if panels.resizing == RESIZING_PAGES {
-			platform.state.cursor_want = .Resize_NS
-			panels.pages_height = clamp(platform.state.mouse.y - pages_top, 72, max(pages_max_h, 72))
-
-			double_clicked := platform.state.clicks >= 2 && platform.state.pressed
-			if double_clicked {
-				panels.pages_height = PAGES_DEFAULT_H
-			}
-		}
-
-		ui.gap(10)
-		if ui.open(
-			{
-				dir = .Row,
-				width = ui.grow(),
-				height = ui.fixed(SECTION_HEAD_H),
-				padding = {left = 18, right = 12},
-				align = .Center,
-			},
-		) {
-			ui.label("Layers", {variant = .Compact, weight = .Semibold})
-		}
-		ui.gap(SECTION_LIST_GAP)
-
-		if len(app.frames) == 0 {
-			if ui.open({width = ui.grow(), height = ui.grow(), padding = {left = 18, top = 4}}) {
-				ui.label("No layers yet", {variant = .Compact, tone = .Muted})
-			}
-		} else {
-			layers_list()
-		}
-
-		export_section()
-	}
-
-	if platform.state.released && panels.resizing != RESIZING_NONE {
-		pref_set("pages_h", tprintf("%d", int(panels.pages_height)))
-		panels.resizing = RESIZING_NONE
-	}
-}
-
-@(private = "file")
-pages_head :: proc() {
-	ui.gap(10)
-	head_left: f32 = 18
-	if panels.page_search {
-		head_left = 10
-	}
+// Focus/Full, at the top bar's right end.
+view_toggle :: proc() {
+	toggle_x := platform.state.w - INSET - TOGGLE_W
+	toggle_y := (TITLE_H - ROW_H) / 2
 	if ui.open(
 		{
 			dir = .Row,
-			width = ui.grow(),
-			height = ui.fixed(SECTION_HEAD_H),
-			padding = {left = head_left, right = 12},
+			float = {to = .Rect, rect = {toggle_x, toggle_y, TOGGLE_W, ROW_H}, z = 2},
+			width = ui.fixed(TOGGLE_W),
+			height = ui.fixed(ROW_H),
+			padding = ui.all(2),
 			align = .Center,
+			radius = theme.RADIUS_MD,
+			line = theme.LINE,
+			line_w = hairline(),
 		},
 	) {
-		if panels.page_search {
-			if !ui.focused("page-search") {
-				ui.focus_field("page-search", panels.page_query)
-			}
+		for mode, i in ([2]string{"Focus", "Full"}) {
+			is_focus_mode := i == 0
+			if ui.open(
+				{
+					width = ui.fixed(48),
+					height = ui.grow(),
+					radius = theme.RADIUS_SM,
+					align = .Center,
+					justify = .Center,
+					key = i,
+					role = "button",
+					label = mode,
+				},
+			) {
+				if ui.pressed() {
+					set_focus(is_focus_mode)
+				}
 
-			search_field := ui.Field {
-				name         = "page-search",
-				style        = .Bare,
-				variant      = .Compact,
-				placeholder  = "Search pages",
-				keep_on_blur = true,
-				height       = ui.fixed(SECTION_HEAD_H),
-			}
-			typed, done := ui.field(panels.page_query, search_field)
-			if ui.focused("page-search") {
-				typed = ui.field_text()
-			}
-			if typed != panels.page_query {
-				panels.page_query = swap_clone(&panels.page_query_mem, typed)
-			}
+				active := app.focus == is_focus_mode
+				if active {
+					ui.fill(theme.SURFACE_RAISED)
+				}
 
-			closing := done && panels.page_query == ""
-			if closing || ui.key(sdl.K_ESCAPE) {
-				close_page_search()
-			}
+				tone := ui.Tone.Muted
+				weight := ui.Weight.Medium
+				if active {
+					tone = .Ink
+					weight = .Semibold
+				} else if ui.is_hot() {
+					tone = .Secondary
+				}
+				ui.label(mode, {variant = .Label, weight = weight, tone = tone})
 
-			if ui.icon_button(.Close, "Close search", size = 28) {
-				close_page_search()
-			}
-		} else {
-			ui.label("Pages", {variant = .Compact, weight = .Semibold, width = ui.grow()})
-			if ui.icon_button(.Search, "Search pages", size = 28) {
-				panels.page_search = true
-				panels.page_query = ""
+				tooltip := "Show the panels  F"
+				if is_focus_mode {
+					tooltip = "Hide the panels  F"
+				}
+				ui.tooltip(tooltip)
 			}
 		}
-
-		if ui.icon_button(.Plus, "New page", size = 28) {
-			close_page_search()
-			new_page_name := tprintf("Page %d", len(app.pages) + 1)
-			new_page_id := db.create_page(app.project.id, new_page_name)
-			reload_pages(app.project.id)
-			open_page(new_page_id)
-		}
 	}
-	ui.gap(SECTION_LIST_GAP)
 }
 
-close_page_search :: proc() {
-	if ui.focused("page-search") {
-		ui.blur()
-	}
-	panels.page_search = false
-	panels.page_query = ""
-}
+set_focus :: proc(on: bool) {
+	app.focus = on
 
-page_matches :: proc(listed_page: db.Page) -> bool {
-	if !panels.page_search || panels.page_query == "" {
-		return true
+	pref_value := ""
+	if on {
+		pref_value = "1"
 	}
-
-	name := strings.to_lower(listed_page.name, tick_alloc())
-	query := strings.to_lower(strings.trim_space(panels.page_query), tick_alloc())
-	return strings.contains(name, query)
+	pref_set("focus", pref_value)
 }
 
 // The project's name, a button that opens the project's menu, and turns into a field in place
@@ -437,8 +362,8 @@ project_name :: proc(max_w: f32) {
 			weight  = .Semibold,
 			style   = .Boxed,
 			fill    = theme.SURFACE_RAISED,
-			width   = ui.fixed(max(max_w, 120)),
-			height  = ui.fixed(28),
+			width   = ui.fixed(max(ui.measure(app.project.name, {variant = .Compact, weight = .Semibold}) + 40, 160)),
+			height  = ui.fixed(ROW_H),
 		}
 		typed_name, done := ui.field(app.project.name, field)
 		if done {
@@ -462,11 +387,11 @@ project_name :: proc(max_w: f32) {
 	if ui.open(
 		{
 			dir = .Row,
-			width = ui.fit(0, max(max_w, 80)),
-			height = ui.fixed(28),
-			padding = {left = 8, right = 6},
+			width = ui.fit(0, max_w),
+			height = ui.fixed(ROW_H),
+			padding = {left = 4, right = 6},
 			gap = 4,
-			radius = 6,
+			radius = theme.RADIUS_MD,
 			align = .Center,
 			role = "button",
 			label = "Project options",
@@ -492,9 +417,208 @@ project_name :: proc(max_w: f32) {
 	}
 }
 
+left_panel :: proc() {
+	if ui.open(floating_panel("sidebar", sidebar_rect())) {
+		sidebar_head()
+
+		switch panels.tab {
+		case .Layers:
+			if len(app.frames) == 0 {
+				if ui.open({width = ui.grow(), height = ui.grow(), padding = ui.all(LIST_PAD)}) {
+					if ui.open({height = ui.fixed(ROW_H), padding = {x = 8}, align = .Center}) {
+						ui.label("No layers yet", {variant = .Compact, tone = .Muted})
+					}
+				}
+			} else {
+				layers_list()
+			}
+		case .Pages:
+			pages_list()
+		}
+	}
+}
+
+@(private = "file")
+sidebar_head :: proc() {
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.grow(),
+			height = ui.fixed(HEAD_H),
+			padding = {x = 8},
+			gap = 2,
+			align = .Center,
+			line = theme.LINE_SUBTLE,
+			line_w = hairline(),
+			edges = {.Bottom},
+		},
+	) {
+		if panels.tab == .Pages && panels.page_search {
+			page_search_field()
+			return
+		}
+
+		for tab in Sidebar_Tab {
+			sidebar_tab(tab)
+		}
+		ui.spacer()
+
+		switch panels.tab {
+		case .Layers:
+			current_page_button()
+		case .Pages:
+			if ui.icon_button(.Search, "Search pages", size = ROW_H) {
+				panels.page_search = true
+				panels.page_query = ""
+			}
+			new_page_button()
+		}
+	}
+}
+
+@(private = "file")
+sidebar_tab :: proc(tab: Sidebar_Tab) {
+	name := "Layers"
+	if tab == .Pages {
+		name = "Pages"
+	}
+
+	if ui.open(
+		{
+			height = ui.fixed(ROW_H),
+			padding = {x = 10},
+			align = .Center,
+			justify = .Center,
+			radius = theme.RADIUS_MD,
+			key = int(tab),
+			role = "tab",
+			label = name,
+		},
+	) {
+		if ui.pressed() {
+			panels.tab = tab
+			if tab == .Layers {
+				close_page_search()
+			}
+		}
+		ui.clickable()
+
+		active := panels.tab == tab
+		tone := ui.Tone.Muted
+		if active {
+			ui.fill(theme.SURFACE_RAISED)
+			tone = .Ink
+		} else if ui.is_hot() {
+			tone = .Secondary
+		}
+		ui.label(name, {variant = .Label, weight = .Semibold, tone = tone})
+	}
+}
+
+@(private = "file")
+current_page_button :: proc() {
+	page_name := ""
+	for listed_page in app.pages {
+		if listed_page.id == app.page {
+			page_name = listed_page.name
+		}
+	}
+
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.fit(0, 150),
+			height = ui.fixed(ROW_H),
+			padding = {left = 6, right = 6},
+			gap = 6,
+			align = .Center,
+			radius = theme.RADIUS_MD,
+			role = "button",
+			label = "Pages",
+		},
+	) {
+		if ui.pressed() {
+			panels.tab = .Pages
+		}
+		ui.clickable()
+
+		color := theme.MUTED
+		if ui.is_hot() {
+			ui.fill(theme.SURFACE_RAISED)
+			color = theme.INK_SECONDARY
+		}
+		ui.icon(.Folder, color, 14)
+		ui.label(page_name, {variant = .Label, color = color})
+		ui.tooltip("Pages")
+	}
+}
+
+@(private = "file")
+new_page_button :: proc() {
+	if ui.icon_button(.Plus, "New page", size = ROW_H) {
+		close_page_search()
+		new_page_name := tprintf("Page %d", len(app.pages) + 1)
+		new_page_id := db.create_page(app.project.id, new_page_name)
+		reload_pages(app.project.id)
+		open_page(new_page_id)
+	}
+}
+
+@(private = "file")
+page_search_field :: proc() {
+	if !ui.focused("page-search") {
+		ui.focus_field("page-search", panels.page_query)
+	}
+
+	search_field := ui.Field {
+		name         = "page-search",
+		style        = .Filled,
+		variant      = .Compact,
+		prefix_icon  = .Search,
+		placeholder  = "Search pages",
+		keep_on_blur = true,
+		height       = ui.fixed(ROW_H),
+	}
+	typed, done := ui.field(panels.page_query, search_field)
+	if ui.focused("page-search") {
+		typed = ui.field_text()
+	}
+	if typed != panels.page_query {
+		panels.page_query = swap_clone(&panels.page_query_mem, typed)
+	}
+
+	closing := done && panels.page_query == ""
+	if closing || ui.key(sdl.K_ESCAPE) {
+		close_page_search()
+	}
+
+	if ui.icon_button(.Close, "Close search", size = ROW_H) {
+		close_page_search()
+	}
+	new_page_button()
+}
+
+close_page_search :: proc() {
+	if ui.focused("page-search") {
+		ui.blur()
+	}
+	panels.page_search = false
+	panels.page_query = ""
+}
+
+page_matches :: proc(listed_page: db.Page) -> bool {
+	if !panels.page_search || panels.page_query == "" {
+		return true
+	}
+
+	name := strings.to_lower(listed_page.name, tick_alloc())
+	query := strings.to_lower(strings.trim_space(panels.page_query), tick_alloc())
+	return strings.contains(name, query)
+}
+
 EXPORT_SCALES :: [3]int{1, 2, 3}
 
-export_section :: proc() {
+export_card :: proc() {
 	if panels.export_scale == 0 {
 		panels.export_scale = 2
 	}
@@ -504,26 +628,29 @@ export_section :: proc() {
 	if selected {
 		what = "Selection"
 	}
-	noun := "frames"
-	if len(frames) == 1 {
-		noun = "frame"
+	components := len(frames) > 0
+	for frame in frames {
+		components &&= panels.placed[frame.id]
+	}
+	noun := "frame"
+	if components {
+		noun = "component"
+	}
+	if len(frames) != 1 {
+		noun = tprintf("%ss", noun)
 	}
 
-	if ui.open(
-		{
-			width = ui.grow(),
-			padding = {left = 16, right = 12, top = 12, bottom = 14},
-			gap = 10,
-			line = theme.LINE_SUBTLE,
-			edges = {.Top},
-		},
-	) {
+	sidebar := sidebar_rect()
+	card := floating_panel("export", {INSET, sidebar.y + sidebar.h + INSET, PANEL_W, EXPORT_H})
+	card.padding = ui.all(12)
+	card.gap = 10
+	if ui.open(card) {
 		if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(20), align = .Center}) {
-			ui.label("Export", {variant = .Compact, weight = .Semibold, width = ui.grow()})
+			ui.label("Export", {variant = .Label, weight = .Semibold, tone = .Secondary, width = ui.grow()})
 			ui.label(tprintf("%s · %d %s", what, len(frames), noun), {variant = .Label, tone = .Muted})
 		}
 
-		if ui.open({dir = .Row, width = ui.grow(), gap = 6, align = .Center}) {
+		if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center}) {
 			format_bar := ui.current()
 			if export_select("PNG", "Format") {
 				ui.toggle_menu("export-format", anchor = format_bar)
@@ -542,7 +669,7 @@ export_section :: proc() {
 				{
 					dir = .Row,
 					width = ui.grow(),
-					height = ui.fixed(32),
+					height = ui.fixed(ROW_H),
 					gap = 6,
 					align = .Center,
 					justify = .Center,
@@ -590,30 +717,29 @@ export_select :: proc(text, label: string) -> bool {
 	if ui.open(
 		{
 			dir = .Row,
-			height = ui.fixed(32),
-			padding = {left = 10, right = 8},
+			height = ui.fixed(ROW_H),
+			padding = {left = 8, right = 6},
 			gap = 4,
 			align = .Center,
 			radius = theme.RADIUS_MD,
-			fill = theme.SURFACE,
-			line = theme.LINE,
+			fill = theme.SURFACE_RAISED,
 			role = "button",
 			label = label,
 		},
 	) {
 		hit = ui.pressed()
 		if ui.is_hot() {
-			ui.fill(theme.SURFACE_RAISED)
+			ui.fill(theme.SURFACE_PRESSED)
 		}
 		ui.label(text, {variant = .Label, weight = .Medium, tone = .Secondary})
-		ui.icon(.Chevron_Down, theme.MUTED, 12)
+		ui.icon(.Chevron_Down, theme.MUTED, 14)
 	}
 	return hit
 }
 
 PAGES_SCROLL :: "pages"
 
-pages_list :: proc(list_h: f32) {
+pages_list :: proc() {
 	delta_time := f32(clamp(ui.time - panels.page_anim_time, 0, 0.05))
 	panels.page_anim_time = ui.time
 	view := ui.scroll_view(ui.id(PAGES_SCROLL))
@@ -655,9 +781,9 @@ pages_list :: proc(list_h: f32) {
 		{
 			name = PAGES_SCROLL,
 			width = ui.grow(),
-			height = ui.fixed(list_h),
+			height = ui.grow(),
 			scroll = true,
-			padding = {x = 8, bottom = 4},
+			padding = ui.all(LIST_PAD),
 			gap = 2,
 		},
 	) {
@@ -704,13 +830,8 @@ pages_list :: proc(list_h: f32) {
 @(private = "file")
 page_item :: proc(listed_page: db.Page, offset_y: f32) {
 	is_current := listed_page.id == app.page
-
 	weight: ui.Weight = .Regular
-	tone: ui.Tone = .Secondary
-	if is_current {
-		weight = .Medium
-		tone = .Ink
-	}
+	tone: ui.Tone = .Ink
 
 	field_name := tprintf("page-%d", listed_page.id)
 
@@ -719,7 +840,7 @@ page_item :: proc(listed_page: db.Page, offset_y: f32) {
 			name    = field_name,
 			variant = .Compact,
 			weight  = weight,
-			pad     = 10,
+			pad     = 8,
 			style   = .Boxed,
 			fill    = theme.SURFACE_RAISED,
 			label   = listed_page.name,
@@ -745,10 +866,10 @@ page_item :: proc(listed_page: db.Page, offset_y: f32) {
 			dir = .Row,
 			width = ui.grow(),
 			height = ui.fixed(PAGE_ROW_H),
-			padding = {left = 10, right = 4},
+			padding = {left = 8, right = 2},
 			gap = 4,
 			align = .Center,
-			radius = 6,
+			radius = theme.RADIUS_MD,
 			offset = {0, offset_y},
 			key = int(listed_page.id),
 			role = "page",
@@ -848,14 +969,7 @@ page_drag_end :: proc(top: f32) {
 	}
 
 	lift := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
-	ghost_w := PANEL_W - 16
-
-	weight: ui.Weight = .Regular
-	tone: ui.Tone = .Secondary
-	if dragged_page.id == app.page {
-		weight = .Medium
-		tone = .Ink
-	}
+	ghost_w := PANEL_W - 2 * LIST_PAD
 
 	ghost_shadow := theme.Shadow {
 		offset = {0, 4 + 6 * lift},
@@ -864,18 +978,18 @@ page_drag_end :: proc(top: f32) {
 	}
 	if ui.open(
 		{
-			float = {to = .Rect, rect = {8, panels.page_ghost, ghost_w, PAGE_ROW_H}, z = 10},
+			float = {to = .Rect, rect = {INSET + LIST_PAD, panels.page_ghost, ghost_w, PAGE_ROW_H}, z = 10},
 			dir = .Row,
 			width = ui.fixed(ghost_w),
 			height = ui.fixed(PAGE_ROW_H),
-			padding = {left = 10, right = 28},
+			padding = {left = 8, right = 28},
 			align = .Center,
-			radius = 6,
+			radius = theme.RADIUS_MD,
 			fill = theme.SURFACE_RAISED,
 			shadow = ghost_shadow,
 		},
 	) {
-		ui.label(dragged_page.name, {variant = .Compact, weight = weight, tone = tone, width = ui.grow()})
+		ui.label(dragged_page.name, {variant = .Compact, width = ui.grow()})
 	}
 	platform.state.cursor_want = .Grabbing
 
@@ -1032,7 +1146,15 @@ layers_list :: proc() {
 		}
 	}
 
-	if ui.open({name = LAYERS_SCROLL, width = ui.grow(), height = ui.grow(), scroll = true, padding = {bottom = 8}}) {
+	if ui.open(
+		{
+			name = LAYERS_SCROLL,
+			width = ui.grow(),
+			height = ui.grow(),
+			scroll = true,
+			padding = {x = LIST_PAD, y = LIST_PAD},
+		},
+	) {
 		rows_top := panels.rows_height
 		if first_visible < len(panels.rows) {
 			rows_top = panels.rows[first_visible].y
@@ -1185,19 +1307,17 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 }
 
 layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
-	row_h: f32 = 30
-
 	row_key := int(ui.id(row.id))
-	if ui.open({width = ui.grow(), height = ui.fixed(step), padding = {x = 8}, key = row_key}) {
+	if ui.open({width = ui.grow(), height = ui.fixed(step), key = row_key}) {
 		if ui.open(
 			{
 				dir = .Row,
 				width = ui.grow(),
-				height = ui.fixed(row_h),
+				height = ui.fixed(ROW_H),
 				padding = {left = 6 + f32(row.depth) * 16, right = 8},
-				gap = 6,
+				gap = 4,
 				align = .Center,
-				radius = 6,
+				radius = theme.RADIUS_MD,
 				role = "layer",
 				label = row.name,
 			},
@@ -1217,7 +1337,7 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 
 			selected := is_selected(row.id)
 			if selected {
-				ui.fill(theme.ACCENT_SOFT)
+				ui.fill(LAYER_SELECTED)
 			} else if ui.hovered() {
 				ui.fill(theme.SURFACE_RAISED)
 				hovered^ = strings.clone(row.id, tick_alloc())
@@ -1228,14 +1348,16 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 
 				toggle_verb := "Expand"
 				chevron := ui.Icon.Chevron_Right
+				chevron_color := theme.FAINT
 				if expanded {
 					toggle_verb = "Collapse"
 					chevron = .Chevron_Down
+					chevron_color = theme.MUTED
 				}
 
 				if ui.open(
 					{
-						width = ui.fixed(12),
+						width = ui.fixed(14),
 						height = ui.fixed(16),
 						align = .Center,
 						justify = .Center,
@@ -1247,25 +1369,21 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 						set_expanded(row.id, !expanded)
 					}
 
-					ui.icon(chevron, theme.MUTED, 12)
+					ui.icon(chevron, chevron_color, 14)
 				}
 			} else {
-				ui.gap(12)
+				ui.gap(14)
 			}
 
 			icon, icon_color := layer_icon(row)
-			ui.icon(icon, icon_color, 15)
+			ui.icon(icon, icon_color, 16)
+			ui.gap(2)
 
-			tone := ui.Tone.Secondary
-			weight := ui.Weight.Regular
-			if strings.contains_rune(row.id, '/') {
-				tone = .Muted
+			tone := ui.Tone.Ink
+			if strings.contains_rune(row.id, '/') && !selected {
+				tone = .Secondary
 			}
-			if selected {
-				tone = .Ink
-				weight = .Medium
-			}
-			ui.label(row.name, {variant = .Compact, tone = tone, weight = weight, width = ui.grow()})
+			ui.label(row.name, {variant = .Compact, tone = tone, width = ui.grow()})
 		}
 	}
 }
@@ -1326,160 +1444,67 @@ expand_to :: proc(id: string) -> bool {
 
 // --- Over the canvas.
 
-canvas_controls :: proc() {
-	canvas := canvas_rect()
-	tool_bar(canvas)
-	zoom_control(canvas)
-}
-
-// Focus/Full, in the inspector's header in Full and on its own in the same spot in Focus.
-view_toggle :: proc() {
-	toggle_w := f32(106)
-	toggle_x := platform.state.w - 10 - toggle_w
-	toggle_y := (TITLE_H - 32) / 2
-	if ui.open(
-		{
-			dir = .Row,
-			float = {to = .Rect, rect = {toggle_x, toggle_y, toggle_w, 32}, z = 2},
-			width = ui.fixed(toggle_w),
-			height = ui.fixed(32),
-			padding = {x = 4, y = 3},
-			gap = 2,
-			align = .Center,
-			radius = 6,
-			fill = theme.CANVAS,
-			line = theme.LINE,
-		},
-	) {
-		for mode, i in ([2]string{"Focus", "Full"}) {
-			is_focus_mode := i == 0
-			if ui.open(
-				{
-					width = ui.fixed(48),
-					height = ui.fixed(24),
-					radius = 4,
-					align = .Center,
-					justify = .Center,
-					key = i,
-					role = "button",
-					label = mode,
-				},
-			) {
-				if ui.pressed() {
-					set_focus(is_focus_mode)
-				}
-
-				active := app.focus == is_focus_mode
-				hot := ui.is_hot()
-				if active {
-					ui.fill(theme.SURFACE_RAISED)
-				}
-
-				tone := ui.Tone.Secondary
-				if active || hot {
-					tone = .Ink
-				}
-				ui.label(mode, {variant = .Label, tone = tone})
-
-				tooltip := "Show the panels  F"
-				if is_focus_mode {
-					tooltip = "Hide the panels  F"
-				}
-				ui.tooltip(tooltip)
-			}
-		}
-	}
-}
-
-set_focus :: proc(on: bool) {
-	app.focus = on
-
-	pref_value := ""
-	if on {
-		pref_value = "1"
-	}
-	pref_set("focus", pref_value)
-}
-
 Tool_Button :: struct {
 	tool:    Tool,
 	icon:    ui.Icon,
 	tooltip: string,
 }
 
-toolbar_sep :: proc() {
-	ui.box({width = ui.fixed(1), height = ui.fixed(18), fill = theme.LINE})
-}
-
-// The web app's design toolbar: Select and Hand, then undo and redo.
-tool_bar :: proc(canvas: Rect) {
+// Select and Hand, then undo and redo, in a rail beside the sidebar.
+tool_rail :: proc() {
 	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}}
 
-	if ui.open(
-		{
-			dir = .Row,
-			float = {to = .Rect, rect = canvas, on = .Bottom, self = .Bottom, offset = {0, -16}},
-			height = ui.fixed(42),
-			padding = {x = 5},
-			gap = 4,
-			align = .Center,
-			surface = .Popover,
-		},
-	) {
-		for button in tools {
-			if ui.icon_button(
-				button.icon,
-				button.tooltip,
-				app.tool == button.tool,
-				tip_above = true,
-				style = .Raised,
-				press = true,
-			) {
-				app.tool = button.tool
+	rail := floating_panel("tool-rail", rail_rect())
+	rail.padding = ui.all(3.5)
+	rail.align = .Center
+	rail.justify = .Center
+	rail.clip = false
+	if ui.open(rail) {
+		if ui.open({gap = 2}) {
+			for button in tools {
+				if ui.icon_button(button.icon, button.tooltip, app.tool == button.tool, press = true) {
+					app.tool = button.tool
+				}
 			}
 		}
 
-		toolbar_sep()
-
-		can_undo := len(app.undo) > 0
-		if ui.icon_button(.Undo, "Undo  ⌘Z", enabled = can_undo, tip_above = true, style = .Raised) {
-			undo()
+		if ui.open({width = ui.fixed(32), height = ui.fixed(9), align = .Center, justify = .Center}) {
+			ui.box({width = ui.fixed(20), height = ui.fixed(1), fill = theme.LINE_SUBTLE})
 		}
 
-		can_redo := len(app.redo) > 0
-		if ui.icon_button(.Redo, "Redo  ⇧⌘Z", enabled = can_redo, tip_above = true, style = .Raised) {
-			redo()
+		if ui.open({gap = 2}) {
+			if ui.icon_button(.Undo, "Undo  ⌘Z", enabled = len(app.undo) > 0) {
+				undo()
+			}
+
+			if ui.icon_button(.Redo, "Redo  ⇧⌘Z", enabled = len(app.redo) > 0) {
+				redo()
+			}
 		}
 	}
 }
 
-CANVAS_COLORS :: [4]struct {
-	label: string,
-	hex:   u32,
-}{{"Default", 0x22252a}, {"Gray", 0xbdbdbd}, {"Light gray", 0xf5f5f5}, {"White", 0xffffff}}
+DEFAULT_CANVAS :: u32(0x191a1d)
 
-zoom_control :: proc(canvas: Rect) {
+zoom_control :: proc() {
 	if ui.open(
 		{
 			dir = .Row,
-			float = {to = .Rect, rect = canvas, on = .Bottom_Right, self = .Bottom_Right, offset = {-16, -16}},
-			height = ui.fixed(42),
-			padding = {x = 5},
-			gap = 4,
+			float = {to = .Window, on = .Bottom_Right, self = .Bottom_Right, offset = {-2, -20}},
+			height = ui.fixed(ROW_H),
 			align = .Center,
-			surface = .Popover,
 		},
 	) {
 		zoom_bar := ui.current()
-		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, style = .Raised, press = true) {
+		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, press = true, size = ROW_H) {
 			zoom_center(1 / ZOOM_STEP)
 		}
 
 		if ui.open(
 			{
-				width = ui.fixed(48),
-				height = ui.fixed(32),
-				radius = 6,
+				width = ui.fixed(44),
+				height = ui.fixed(ROW_H),
+				radius = theme.RADIUS_MD,
 				align = .Center,
 				justify = .Center,
 				role = "button",
@@ -1489,126 +1514,17 @@ zoom_control :: proc(canvas: Rect) {
 			if ui.pressed() {
 				ui.toggle_menu("zoom", right = true, up = true, anchor = zoom_bar)
 			}
-			if ui.is_hot() {
-				ui.fill(theme.FILL_STRONG)
+			if ui.is_hot() || ui.menu_open("zoom") {
+				ui.fill(theme.SURFACE_RAISED)
 			}
 
 			zoom_percent := int(render.state.camera.zoom * 100 + 0.5)
-			ui.label(tprintf("%d%%", zoom_percent), {variant = .Label, tone = .Secondary})
+			ui.label(tprintf("%d%%", zoom_percent), {variant = .Label, weight = .Medium, tone = .Secondary})
+			ui.tooltip("Zoom", true)
 		}
 
-		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, style = .Raised, press = true) {
+		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, press = true, size = ROW_H) {
 			zoom_center(ZOOM_STEP)
-		}
-		toolbar_sep()
-
-		if ui.open(
-			{
-				width = ui.fixed(32),
-				height = ui.fixed(32),
-				radius = 6,
-				align = .Center,
-				justify = .Center,
-				role = "button",
-				label = "Fit",
-			},
-		) {
-			if ui.pressed() {
-				fit_view()
-			}
-			if ui.is_hot() {
-				ui.fill(theme.FILL_STRONG)
-			}
-
-			ui.label("FIT", {variant = .Label, tone = .Secondary})
-			ui.tooltip("Fit all frames  ⇧1", true)
-		}
-		toolbar_sep()
-
-		if ui.open(
-			{
-				width = ui.fixed(32),
-				height = ui.fixed(32),
-				radius = 6,
-				align = .Center,
-				justify = .Center,
-				role = "button",
-				label = "Canvas color",
-			},
-		) {
-			if ui.pressed() {
-				ui.toggle_menu("canvas-color", right = true, up = true, anchor = zoom_bar)
-			}
-			if ui.is_hot() || ui.menu_open("canvas-color") {
-				ui.fill(theme.FILL_STRONG)
-			}
-
-			swatch := ui.Element {
-				width  = ui.fixed(16),
-				height = ui.fixed(16),
-				radius = 8,
-				fill   = render.state.background,
-				line   = ui.shade(theme.WHITE, 64),
-			}
-			ui.box(swatch)
-			ui.tooltip("Canvas color", true)
-		}
-	}
-
-	canvas_color_popover()
-}
-
-// The canvas color presets, a popover over the zoom control.
-canvas_color_popover :: proc() {
-	if ui.popover("canvas-color", 224, gap = 10) {
-		if ui.open({height = ui.fixed(18), justify = .Center}) {
-			ui.label("Canvas", {variant = .Label, tone = .Secondary})
-		}
-
-		if ui.open({dir = .Row, gap = 8}) {
-			for preset, i in CANVAS_COLORS {
-				preset_color := ui.rgb(preset.hex)
-				is_current := render.state.background == preset_color
-				if ui.open(
-					{
-						width = ui.fixed(28),
-						height = ui.fixed(28),
-						padding = ui.all(2),
-						radius = 8,
-						key = i,
-						role = "button",
-						label = preset.label,
-					},
-				) {
-					if ui.clicked() {
-						render.state.background = preset_color
-
-						pref_value := ""
-						if i != 0 {
-							pref_value = tprintf("%06x", preset.hex)
-						}
-						pref_set("canvas_color", pref_value)
-						render.state.dirty = true
-					}
-
-					if is_current {
-						ui.line(theme.ACCENT)
-						ui.line_width(2)
-					} else if ui.is_hot() {
-						ui.fill(theme.FILL_STRONG)
-					}
-
-					swatch := ui.Element {
-						width  = ui.grow(),
-						height = ui.grow(),
-						radius = 12,
-						fill   = preset_color,
-						line   = ui.shade(theme.WHITE, 64),
-					}
-					ui.box(swatch)
-					ui.tooltip(preset.label)
-				}
-			}
 		}
 	}
 }

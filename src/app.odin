@@ -12,7 +12,6 @@ import "design"
 import "platform"
 import "prof"
 import "render"
-import "theme"
 import "ui"
 
 Screen :: enum u8 {
@@ -703,14 +702,9 @@ prefs_load :: proc() {
 		dashboard_state.sort = .Name
 	}
 
-	pages_pref := db.pref_get("pages_h", tick_alloc())
-	if pages_height, ok := strconv.parse_f64(pages_pref); ok {
-		panels.pages_height = f32(pages_height)
-	}
-
 	perf_load()
 
-	render.state.background = theme.SURFACE
+	render.state.background = ui.rgb(DEFAULT_CANVAS)
 	canvas_color_pref := db.pref_get("canvas_color", tick_alloc())
 	if canvas_color, ok := strconv.parse_u64(canvas_color_pref, 16); ok {
 		render.state.background = ui.rgb(u32(canvas_color))
