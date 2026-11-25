@@ -364,6 +364,7 @@ cards_install :: proc(designs: ^Designs) {
 	loader.cards_done = make([dynamic]Card_Got, runtime.heap_allocator())
 	sync.unlock(&loader.mutex)
 	defer delete(arrived)
+	defer order_scene()
 
 	installed := 0
 	for ; installed < len(arrived) && render.sched_room(render.unit_card); installed += 1 {
