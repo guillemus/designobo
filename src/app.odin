@@ -703,11 +703,6 @@ prefs_load :: proc() {
 		dashboard_state.sort = .Name
 	}
 
-	sidebar_pref := db.pref_get("sidebar_w", tick_alloc())
-	if sidebar_width, ok := strconv.parse_f64(sidebar_pref); ok {
-		panels.sidebar_width = f32(sidebar_width)
-	}
-
 	pages_pref := db.pref_get("pages_h", tick_alloc())
 	if pages_height, ok := strconv.parse_f64(pages_pref); ok {
 		panels.pages_height = f32(pages_height)

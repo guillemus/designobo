@@ -50,7 +50,7 @@ ns_diagonal :: proc(nwse: bool) -> ^NS_Cursor {
 }
 
 // The app draws its own title bar: the content runs up under a transparent one, an empty
-// toolbar makes it 52pt tall so the traffic lights line up with the 56pt headers, and the areas the chrome
+// toolbar makes it 52pt tall so the traffic lights centre in the 52pt headers, and the areas the chrome
 // marks as state.drag move the window.
 
 @(objc_class = "NSWindow")

@@ -151,7 +151,7 @@ color_picker :: proc() {
 		return
 	}
 
-	panel_x := platform.state.w - PANEL_INSET - RIGHT_W
+	panel_x := platform.state.w - PANEL_W
 	picker_h := f32(348)
 	if picker.page_count == 0 {
 		picker_h -= 44
@@ -159,8 +159,8 @@ color_picker :: proc() {
 	picker_x := panel_x - 4 - PICKER_W
 	picker_y := clamp(
 		picker.anchor.y + picker.anchor.h / 2 - picker_h / 2,
-		PANEL_INSET,
-		max(platform.state.h - picker_h - PANEL_INSET, PANEL_INSET),
+		f32(8),
+		max(platform.state.h - picker_h - 8, 8),
 	)
 
 	if ui.open(

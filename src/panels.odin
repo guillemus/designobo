@@ -11,28 +11,20 @@ import "theme"
 import "ui"
 import sdl "vendor:sdl3"
 
-// The editor's chrome, panels floating over the canvas: the sidebar with the project, pages,
-// layers and export; Focus/Full, the tool bar and zoom; the inspector on the right. The sidebar
-// hides to a pill with the project's name, and Focus hides both panels.
+// The editor's chrome, panels docked to the window's sides: the sidebar with the project,
+// pages, layers and export; the inspector on the right, with Focus/Full in its header; the tool
+// bar and zoom over the canvas. The sidebar hides down to its header, and Focus hides both panels.
+// Headers are as tall as the window's title bar, so the traffic lights sit centred in them.
 
-RIGHT_W :: f32(280)
-PANEL_INSET :: f32(8)
-TITLE_H :: f32(40)
-
-@(private = "file")
-LIGHTS_W :: f32(78)
+PANEL_W :: f32(280)
+TITLE_H :: 2 * TRAFFIC_LIGHTS_Y
 
 @(private = "file")
-SIDEBAR_DEFAULT_W :: f32(280)
+LOGO_NAME_GAP :: f32(9)
 
+// The separator before the toggle, and the gap after it.
 @(private = "file")
-SIDEBAR_MIN_W :: f32(240)
-
-@(private = "file")
-SIDEBAR_MAX_W :: f32(560)
-
-@(private = "file")
-CANVAS_MIN_W :: f32(360)
+SEPARATOR_W :: f32(8)
 
 @(private = "file")
 PAGES_DEFAULT_H :: f32(328)
@@ -71,12 +63,7 @@ SECTION_LIST_GAP :: f32(8)
 RESIZING_NONE :: 0
 
 @(private = "file")
-RESIZING_SIDEBAR :: 1
-
-@(private = "file")
 RESIZING_PAGES :: 2
-
-PANEL_SHADOW :: theme.Shadow{{0, 12}, 32, {0, 0, 0, 90}}
 
 Layer_Row :: struct {
 	id, name, icon: string,
@@ -110,9 +97,8 @@ Panels :: struct {
 	selection_seen_mem: Swap,
 	page_menu:          i64,
 	renaming:           bool, // the project name in the sidebar is a field
-	sidebar_width:      f32, // dragged by its edge, like the web app's split
 	pages_height:       f32,
-	resizing:           int, // 1 the sidebar's width, 2 the pages' height
+	resizing:           int, // 2 the pages' height
 	page_drag:          i64,
 	page_press:         i64,
 	page_dragging:      bool,
@@ -136,16 +122,7 @@ left_w :: proc() -> f32 {
 		return 0
 	}
 
-	return PANEL_INSET + sidebar_w()
-}
-
-sidebar_w :: proc() -> f32 {
-	if panels.sidebar_width == 0 {
-		panels.sidebar_width = SIDEBAR_DEFAULT_W
-	}
-
-	widest := max(SIDEBAR_MIN_W, min(SIDEBAR_MAX_W, platform.state.w - RIGHT_W - CANVAS_MIN_W))
-	return clamp(panels.sidebar_width, SIDEBAR_MIN_W, widest)
+	return PANEL_W
 }
 
 right_w :: proc() -> f32 {
@@ -153,7 +130,7 @@ right_w :: proc() -> f32 {
 		return 0
 	}
 
-	return PANEL_INSET + RIGHT_W
+	return PANEL_W
 }
 
 editor_chrome :: proc() {
@@ -165,25 +142,25 @@ editor_chrome :: proc() {
 	if left_w() > 0 {
 		left_panel()
 	} else {
-		title_pill()
+		sidebar_header()
 	}
 
 	if right_w() > 0 {
 		right_panel()
 	}
+
+	view_toggle()
 }
 
-floating_panel :: proc(x, w: f32, name: string) -> ui.Element {
-	panel_h := platform.state.h - 2 * PANEL_INSET
+side_panel :: proc(x: f32, name: string, edge: ui.Edge) -> ui.Element {
 	return {
 		name = name,
-		float = {to = .Rect, rect = {x, PANEL_INSET, w, panel_h}},
-		width = ui.fixed(w),
-		height = ui.fixed(panel_h),
+		float = {to = .Rect, rect = {x, 0, PANEL_W, platform.state.h}},
+		width = ui.fixed(PANEL_W),
+		height = ui.fixed(platform.state.h),
 		fill = theme.CANVAS,
 		line = theme.LINE,
-		radius = theme.RADIUS_XL,
-		shadow = PANEL_SHADOW,
+		edges = {edge},
 		clip = true,
 	}
 }
@@ -211,67 +188,69 @@ set_sidebar_hidden :: proc(hidden: bool) {
 // --- Left: the title bar, pages, layers and export.
 
 home_button :: proc() {
-	if ui.open(
-		{
-			width = ui.fixed(22),
-			height = ui.fixed(22),
-			radius = 4,
-			align = .Center,
-			justify = .Center,
-			role = "button",
-			label = "All projects",
-		},
-	) {
+	if ui.open({width = ui.fixed(LOGO.w), height = ui.fixed(LOGO.h), role = "button", label = "All projects"}) {
 		if ui.pressed() {
 			open_dashboard()
 		}
 
 		ui.clickable()
-		ui.icon(.Logo, theme.WHITE, 18)
+		logo_mark()
 		ui.tooltip("All projects  ⌘W")
 	}
 }
 
+// The logo, the project's name and the sidebar toggle, in the same places whether the sidebar
+// shows or not; hidden, a separator comes before the toggle. The toggle sits as far from the right
+// edge as from the top.
 title_bar :: proc(collapsed: bool) {
-	ui.gap(LIGHTS_W - 2)
-	home_button()
-	ui.gap(4)
-	name_max := sidebar_w() - LIGHTS_W - 62
-	if collapsed {
-		name_max = 240
-	}
-	project_name(name_max)
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.grow(),
+			height = ui.fixed(TITLE_H),
+			padding = {left = LOGO.x, right = (TITLE_H - 28) / 2},
+			align = .Center,
+			line = collapsed ? {} : theme.LINE_SUBTLE,
+			edges = {.Bottom},
+			drag_window = true,
+		},
+	) {
+		home_button()
+		ui.gap(LOGO_NAME_GAP)
+		project_name(PANEL_W - LOGO.x - LOGO.w - LOGO_NAME_GAP - SEPARATOR_W - 28 - (TITLE_H - 28) / 2)
+		ui.spacer()
 
-	if collapsed {
-		ui.gap(12)
 		ui.box({width = ui.fixed(1), height = ui.fixed(20), fill = theme.LINE})
-		ui.gap(8)
-		if ui.icon_button(.Sidebar_Show, "Show sidebar  ⌘\\", size = 28) {
+		ui.gap(SEPARATOR_W - 1)
+		icon := ui.Icon.Sidebar_Hide
+		tooltip := "Hide sidebar  ⌘\\"
+		if collapsed {
+			icon = .Sidebar_Show
+			tooltip = "Show sidebar  ⌘\\"
+		}
+		if ui.icon_button(icon, tooltip, size = 28) {
 			toggle_sidebar()
 		}
-		return
-	}
-
-	ui.spacer()
-	if ui.icon_button(.Sidebar_Hide, "Hide sidebar  ⌘\\", size = 28) {
-		toggle_sidebar()
 	}
 }
 
-title_pill :: proc() {
+// The sidebar's header alone, as wide as the sidebar. Only its bottom-right corner, the one over
+// the canvas, is round: it starts a radius past the window's top-left, where the other three
+// corners go unseen.
+sidebar_header :: proc() {
+	off := theme.RADIUS_XL
 	if ui.open(
 		{
-			name = "title-pill",
-			float = {to = .Rect, rect = {PANEL_INSET, PANEL_INSET, 0, TITLE_H}},
-			dir = .Row,
-			height = ui.fixed(TITLE_H),
-			padding = {right = 6},
-			align = .Center,
+			name = "sidebar-header",
+			float = {to = .Rect, rect = {-off, -off, PANEL_W + off, TITLE_H + off}},
+			width = ui.fixed(PANEL_W + off),
+			height = ui.fixed(TITLE_H + off),
+			padding = {left = off, top = off},
 			fill = theme.CANVAS,
 			line = theme.LINE,
-			radius = theme.RADIUS_XL,
-			shadow = PANEL_SHADOW,
-			drag_window = true,
+			line_w = 1 / ui.pixel_ratio(),
+			radius = off,
+			clip = true,
 		},
 	) {
 		title_bar(collapsed = true)
@@ -279,30 +258,9 @@ title_pill :: proc() {
 }
 
 left_panel :: proc() {
-	panel_w := sidebar_w()
-	if ui.open(floating_panel(PANEL_INSET, panel_w, "sidebar")) {
-		if ui.open(
-			{
-				width = ui.grow(),
-				padding = {bottom = 4},
-				line = theme.LINE_SUBTLE,
-				edges = {.Bottom},
-				drag_window = true,
-			},
-		) {
-			if ui.open(
-				{
-					dir = .Row,
-					width = ui.grow(),
-					height = ui.fixed(TITLE_H),
-					padding = {right = 8},
-					align = .Center,
-					drag_window = true,
-				},
-			) {
-				title_bar(collapsed = false)
-			}
-		}
+	panel_w := PANEL_W
+	if ui.open(side_panel(0, "sidebar", .Right)) {
+		title_bar(collapsed = false)
 
 		pages_head()
 
@@ -310,7 +268,7 @@ left_panel :: proc() {
 			panels.pages_height = PAGES_DEFAULT_H
 		}
 
-		pages_top := PANEL_INSET + TITLE_H + 5 + 10 + SECTION_HEAD_H + SECTION_LIST_GAP
+		pages_top := TITLE_H + 10 + SECTION_HEAD_H + SECTION_LIST_GAP
 		pages_max_h := platform.state.h - LAYERS_MIN_H - pages_top - 110
 		shown_pages := 0
 		for listed_page in app.pages {
@@ -372,26 +330,7 @@ left_panel :: proc() {
 		export_section()
 	}
 
-	if ui.open(
-		{
-			float = {to = .Rect, rect = {PANEL_INSET + panel_w - 4, PANEL_INSET + 56, 8, platform.state.h - 72}},
-			width = ui.fixed(8),
-			height = ui.fixed(platform.state.h - 72),
-			cursor = .Resize_EW,
-		},
-	) {
-		if ui.pressed() {
-			panels.resizing = RESIZING_SIDEBAR
-		}
-	}
-
-	if panels.resizing == RESIZING_SIDEBAR {
-		platform.state.cursor_want = .Resize_EW
-		panels.sidebar_width = platform.state.mouse.x - PANEL_INSET
-	}
-
 	if platform.state.released && panels.resizing != RESIZING_NONE {
-		pref_set("sidebar_w", tprintf("%d", int(sidebar_w())))
 		pref_set("pages_h", tprintf("%d", int(panels.pages_height)))
 		panels.resizing = RESIZING_NONE
 	}
@@ -525,7 +464,7 @@ project_name :: proc(max_w: f32) {
 			dir = .Row,
 			width = ui.fit(0, max(max_w, 80)),
 			height = ui.fixed(28),
-			padding = {left = 4, right = 4},
+			padding = {left = 8, right = 6},
 			gap = 4,
 			radius = 6,
 			align = .Center,
@@ -909,7 +848,7 @@ page_drag_end :: proc(top: f32) {
 	}
 
 	lift := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
-	ghost_w := sidebar_w() - 16
+	ghost_w := PANEL_W - 16
 
 	weight: ui.Weight = .Regular
 	tone: ui.Tone = .Secondary
@@ -925,7 +864,7 @@ page_drag_end :: proc(top: f32) {
 	}
 	if ui.open(
 		{
-			float = {to = .Rect, rect = {PANEL_INSET + 8, panels.page_ghost, ghost_w, PAGE_ROW_H}, z = 10},
+			float = {to = .Rect, rect = {8, panels.page_ghost, ghost_w, PAGE_ROW_H}, z = 10},
 			dir = .Row,
 			width = ui.fixed(ghost_w),
 			height = ui.fixed(PAGE_ROW_H),
@@ -1389,13 +1328,22 @@ expand_to :: proc(id: string) -> bool {
 
 canvas_controls :: proc() {
 	canvas := canvas_rect()
+	tool_bar(canvas)
+	zoom_control(canvas)
+}
 
+// Focus/Full, in the inspector's header in Full and on its own in the same spot in Focus.
+view_toggle :: proc() {
+	toggle_w := f32(106)
+	toggle_x := platform.state.w - 10 - toggle_w
+	toggle_y := (TITLE_H - 32) / 2
 	if ui.open(
 		{
 			dir = .Row,
-			float = {to = .Rect, rect = canvas, on = .Top_Right, self = .Top_Right, offset = {-16, 16}},
+			float = {to = .Rect, rect = {toggle_x, toggle_y, toggle_w, 32}, z = 2},
+			width = ui.fixed(toggle_w),
 			height = ui.fixed(32),
-			padding = ui.all(3),
+			padding = {x = 4, y = 3},
 			gap = 2,
 			align = .Center,
 			radius = 6,
@@ -1441,9 +1389,6 @@ canvas_controls :: proc() {
 			}
 		}
 	}
-
-	tool_bar(canvas)
-	zoom_control(canvas)
 }
 
 set_focus :: proc(on: bool) {

@@ -21,13 +21,12 @@ Inspector :: struct {
 inspector_state: Inspector
 
 right_panel :: proc() {
-	panel_x := platform.state.w - PANEL_INSET - RIGHT_W
-	if ui.open(floating_panel(panel_x, RIGHT_W, "inspector-panel")) {
+	if ui.open(side_panel(platform.state.w - PANEL_W, "inspector-panel", .Left)) {
 		if ui.open(
 			{
 				dir = .Row,
 				width = ui.grow(),
-				height = ui.fixed(48),
+				height = ui.fixed(TITLE_H),
 				padding = {x = 10},
 				gap = 4,
 				align = .Center,
@@ -35,7 +34,7 @@ right_panel :: proc() {
 				edges = {.Bottom},
 			},
 		) {
-			if ui.open({dir = .Row, height = ui.fixed(28), padding = {x = 8}, align = .Center, radius = 6}) {
+			if ui.open({dir = .Row, height = ui.fixed(32), padding = {x = 10}, align = .Center, radius = 6}) {
 				ui.fill(theme.SURFACE_RAISED)
 				ui.label("Design", {variant = .Compact, weight = .Semibold})
 			}

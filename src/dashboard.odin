@@ -12,7 +12,7 @@ import sdl "vendor:sdl3"
 // title with search and sort; favorites (starred, dragged into order) above all projects; cards
 // that draw each project's largest first-page frame live.
 
-TOP_BAR_H :: f32(56)
+TOP_BAR_H :: 2 * TRAFFIC_LIGHTS_Y
 TOP_BAR_SEARCH_W :: f32(440)
 CARD_MIN :: f32(220)
 GAP :: f32(20)
@@ -559,8 +559,11 @@ ease_standard :: proc(t: f32) -> f32 {
 	return 3 * u * s * s + s * s * s
 }
 
+// The traffic lights' vertical centre, fixed by the window's title bar. Top bars centre on it.
+TRAFFIC_LIGHTS_Y :: f32(26)
+
 // Where the logo sits on every screen, so it stays put when going between them.
-LOGO :: Rect{80, 12, 32, 32}
+LOGO :: Rect{80, TRAFFIC_LIGHTS_Y - 16, 32, 32}
 
 // The logo mark, as the web app's sidebar shows it.
 logo_mark :: proc() {
