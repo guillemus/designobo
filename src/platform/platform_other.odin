@@ -18,6 +18,8 @@ fill_screen :: proc() {
 	_ = sdl.MaximizeWindow(state.window)
 }
 
-window_chrome :: proc() {}
+window_chrome :: proc() {
+	state.traffic_lights_x = 64
+}
 
 wheel_monitor :: proc() {}

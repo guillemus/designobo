@@ -47,48 +47,49 @@ Cursor :: enum u8 {
 }
 
 Platform :: struct {
-	window:          ^sdl.Window,
-	shown:           bool,
-	quit:            bool,
-	w, h:            f32, // window size in points
-	density:         f32, // pixels per point
-	mouse:           [2]f32,
-	down:            bool,
-	pressed:         bool,
-	released:        bool,
-	clicks:          int,
-	right_pressed:   bool,
-	middle_down:     bool, // middle button
-	middle_pressed:  bool,
-	nav_button:      int, // the mouse's back (-1) or forward (1) button
-	wheel:           [2]f32, // points
-	wheel_px:        [2]f64,
-	wheel_raw:       bool,
-	wheel_mods:      Mods,
-	wheel_step:      bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
-	pinch:           f32, // scale factor this tick, 1 for none
-	display_changed: bool,
-	mods:            Mods,
-	space:           bool, // held
-	events:          [dynamic]Input_Event,
-	ime:             string,
-	ime_mem:         Swap,
-	cursors:         [Cursor]rawptr,
-	sdl_cursors:     [Cursor]^sdl.Cursor,
-	cursor:          Cursor,
-	cursor_want:     Cursor,
-	moved:           bool,
-	got_input:       bool,
-	notified:        bool,
-	hidden:          bool,
-	resized:         bool,
-	window_size:     [2]i32,
-	maximize:        bool,
-	drag:            [4]Rect, // empty title bar areas: they move the window
-	no_drag:         [16]Rect, // controls inside them, which take clicks instead
-	tick_arena:      virtual.Arena,
-	drops:           [dynamic]string,
-	drop_at:         [2]f32,
+	window:           ^sdl.Window,
+	shown:            bool,
+	quit:             bool,
+	w, h:             f32, // window size in points
+	density:          f32, // pixels per point
+	mouse:            [2]f32,
+	down:             bool,
+	pressed:          bool,
+	released:         bool,
+	clicks:           int,
+	right_pressed:    bool,
+	middle_down:      bool, // middle button
+	middle_pressed:   bool,
+	nav_button:       int, // the mouse's back (-1) or forward (1) button
+	wheel:            [2]f32, // points
+	wheel_px:         [2]f64,
+	wheel_raw:        bool,
+	wheel_mods:       Mods,
+	wheel_step:       bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
+	pinch:            f32, // scale factor this tick, 1 for none
+	display_changed:  bool,
+	mods:             Mods,
+	space:            bool, // held
+	events:           [dynamic]Input_Event,
+	ime:              string,
+	ime_mem:          Swap,
+	cursors:          [Cursor]rawptr,
+	sdl_cursors:      [Cursor]^sdl.Cursor,
+	cursor:           Cursor,
+	cursor_want:      Cursor,
+	moved:            bool,
+	got_input:        bool,
+	notified:         bool,
+	hidden:           bool,
+	resized:          bool,
+	window_size:      [2]i32,
+	maximize:         bool,
+	traffic_lights_x: f32, // where the window's traffic lights end, from its left edge
+	drag:             [4]Rect, // empty title bar areas: they move the window
+	no_drag:          [16]Rect, // controls inside them, which take clicks instead
+	tick_arena:       virtual.Arena,
+	drops:            [dynamic]string,
+	drop_at:          [2]f32,
 }
 
 state: Platform

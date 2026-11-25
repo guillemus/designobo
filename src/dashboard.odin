@@ -163,7 +163,7 @@ dashboard_top_bar :: proc() {
 			dir = .Row,
 			width = ui.grow(),
 			height = ui.fixed(TOP_BAR_H),
-			padding = {left = LOGO.x, right = 16},
+			padding = {left = logo_x(), right = 16},
 			align = .Center,
 			fill = theme.CANVAS,
 			line = theme.LINE_SUBTLE,
@@ -171,7 +171,7 @@ dashboard_top_bar :: proc() {
 			drag_window = true,
 		},
 	) {
-		side_w := max((platform.state.w - LOGO.x - 16 - TOP_BAR_SEARCH_W) / 2, 0)
+		side_w := max((platform.state.w - logo_x() - 16 - TOP_BAR_SEARCH_W) / 2, 0)
 		if ui.open({dir = .Row, width = ui.fixed(side_w), gap = 17, align = .Center}) {
 			logo_mark()
 			ui.label("designobo", {weight = .Heading})
@@ -562,12 +562,16 @@ ease_standard :: proc(t: f32) -> f32 {
 // The traffic lights' vertical centre, fixed by the window's title bar. Top bars centre on it.
 TRAFFIC_LIGHTS_Y :: f32(26)
 
+LOGO_SIZE :: f32(32)
+
 // Where the logo sits on every screen, so it stays put when going between them.
-LOGO :: Rect{80, TRAFFIC_LIGHTS_Y - 16, 32, 32}
+logo_x :: proc() -> f32 {
+	return platform.state.traffic_lights_x + 16
+}
 
 // The logo mark, as the web app's sidebar shows it.
 logo_mark :: proc() {
-	ui.icon(.Logo, theme.WHITE, LOGO.w)
+	ui.icon(.Logo, theme.WHITE, LOGO_SIZE)
 }
 
 new_project_card :: proc() {

@@ -182,9 +182,7 @@ editor_chrome :: proc() {
 		export_card()
 	}
 
-	if !app.focus {
-		tool_rail()
-	}
+	tool_rail()
 
 	if inspector_shown() {
 		right_panel()
@@ -244,11 +242,11 @@ top_bar :: proc() {
 			dir = .Row,
 			float = {to = .Rect, rect = {0, 0, 0, TITLE_H}},
 			height = ui.fixed(TITLE_H),
-			padding = {left = LOGO.x},
+			padding = {left = logo_x()},
 			align = .Center,
 		},
 	) {
-		home_button(LOGO.w)
+		home_button(LOGO_SIZE)
 		ui.gap(8)
 
 		icon := ui.Icon.Sidebar_Hide

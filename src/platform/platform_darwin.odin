@@ -111,6 +111,15 @@ window_chrome :: proc() {
 	intrinsics.objc_send(nil, ns_window, "setToolbarStyle:", int(TOOLBAR_STYLE_UNIFIED)) // unified
 	intrinsics.objc_send(nil, ns_window, "setTitlebarSeparatorStyle:", int(TITLEBAR_SEPARATOR_NONE))
 
+	ZOOM_BUTTON :: 2
+	state.traffic_lights_x = 74
+	zoom := intrinsics.objc_send(^NS_View, ns_window, "standardWindowButton:", int(ZOOM_BUTTON))
+	if zoom != nil {
+		bounds := intrinsics.objc_send(NS_Rect, zoom, "bounds")
+		frame := intrinsics.objc_send(NS_Rect, zoom, "convertRect:toView:", bounds, rawptr(nil))
+		state.traffic_lights_x = f32(frame.x + frame.w)
+	}
+
 	hit_test :: proc "c" (window: ^sdl.Window, point: ^sdl.Point, data: rawptr) -> sdl.HitTestResult {
 		context = runtime.default_context()
 		mouse_point := [2]f32{f32(point.x), f32(point.y)}
