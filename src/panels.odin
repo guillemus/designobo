@@ -195,7 +195,7 @@ home_button :: proc() {
 
 		ui.clickable()
 		logo_mark()
-		ui.tooltip("All projects  ⌘W")
+		ui.tooltip("All projects")
 	}
 }
 

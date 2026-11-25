@@ -113,7 +113,7 @@ palette_load :: proc(allocator := context.allocator) {
 		editor:      bool,
 	} {
 		{"New project", "⌘N", .New_Project, false},
-		{"All projects", "⌘W", .Dashboard, true},
+		{"All projects", "", .Dashboard, true},
 		{"Fit all frames", "⇧1", .Fit, true},
 		{"Focus: hide the panels", "F", .Focus, true},
 		{"Welcome and setup", "", .Onboarding, false},
