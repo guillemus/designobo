@@ -252,10 +252,10 @@ top_bar :: proc() {
 		ui.gap(8)
 
 		icon := ui.Icon.Sidebar_Hide
-		tooltip := "Hide sidebar  ⌘\\"
+		tooltip := "Hide sidebar  ⌘B"
 		if !sidebar_shown() {
 			icon = .Sidebar_Show
-			tooltip = "Show sidebar  ⌘\\"
+			tooltip = "Show sidebar  ⌘B"
 		}
 		if ui.icon_button(icon, tooltip, size = ROW_H) {
 			toggle_sidebar()
@@ -279,6 +279,7 @@ view_toggle :: proc() {
 			padding = ui.all(2),
 			align = .Center,
 			radius = theme.RADIUS_MD,
+			fill = theme.SURFACE,
 			line = theme.LINE,
 			line_w = hairline(),
 		},
@@ -1409,21 +1410,26 @@ zoom_control :: proc() {
 	if ui.open(
 		{
 			dir = .Row,
-			float = {to = .Window, on = .Bottom_Right, self = .Bottom_Right, offset = {-2, -20}},
+			float = {to = .Window, on = .Bottom_Right, self = .Bottom_Right, offset = {-INSET, -INSET}},
 			height = ui.fixed(ROW_H),
+			padding = ui.all(2),
 			align = .Center,
+			radius = theme.RADIUS_MD,
+			fill = theme.SURFACE,
+			line = theme.LINE,
+			line_w = hairline(),
 		},
 	) {
 		zoom_bar := ui.current()
-		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, press = true, size = ROW_H) {
+		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, press = true, size = ROW_H - 4) {
 			zoom_center(1 / ZOOM_STEP)
 		}
 
 		if ui.open(
 			{
 				width = ui.fixed(44),
-				height = ui.fixed(ROW_H),
-				radius = theme.RADIUS_MD,
+				height = ui.fixed(ROW_H - 4),
+				radius = theme.RADIUS_SM,
 				align = .Center,
 				justify = .Center,
 				role = "button",
@@ -1442,7 +1448,7 @@ zoom_control :: proc() {
 			ui.tooltip("Zoom", true)
 		}
 
-		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, press = true, size = ROW_H) {
+		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, press = true, size = ROW_H - 4) {
 			zoom_center(ZOOM_STEP)
 		}
 	}

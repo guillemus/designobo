@@ -744,7 +744,7 @@ canvas_keys :: proc() {
 			app.tool = .Move
 		case key == sdl.K_F && mods == {}:
 			set_focus(!app.focus)
-		case key == sdl.K_BACKSLASH && mods == {.Cmd}:
+		case key == sdl.K_B && mods == {.Cmd}:
 			toggle_sidebar()
 		case key == sdl.K_H && mods == {}:
 			app.tool = .Hand

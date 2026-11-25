@@ -131,17 +131,20 @@ window_chrome :: proc() {
 	}
 	_ = sdl.SetWindowHitTest(state.window, hit_test, nil)
 
-	can_move_window :: proc "c" (view: ^NS_View, cmd: objc.SEL) -> bool {
+	no_titlebar_move :: proc "c" (view: ^NS_View, cmd: objc.SEL) -> NS_Rect {
 		window := intrinsics.objc_send(^NS_Window, view, "window")
-		return window != nil && intrinsics.objc_send(bool, window, "isMovableByWindowBackground")
+		if window != nil && intrinsics.objc_send(bool, window, "isMovableByWindowBackground") {
+			return {}
+		}
+		return intrinsics.objc_send(NS_Rect, view, "bounds")
 	}
 	sdl_view := objc.objc_getClass("SDL3View")
 	if sdl_view != nil {
 		objc.class_replaceMethod(
 			sdl_view,
-			objc.sel_registerName("mouseDownCanMoveWindow"),
-			transmute(objc.IMP)rawptr(can_move_window),
-			"B16@0:8",
+			objc.sel_registerName("_opaqueRectForWindowMoveWhenInTitlebar"),
+			transmute(objc.IMP)rawptr(no_titlebar_move),
+			"{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",
 		)
 	}
 }
