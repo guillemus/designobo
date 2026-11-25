@@ -65,6 +65,7 @@ Script :: struct {
 	hold_until:        f64,
 	shot:              string,
 	shot_mem:          Swap,
+	shot_size:         [2]u32,
 	record:            ^libc.FILE,
 	record_w:          u32,
 	record_h:          u32,
@@ -347,7 +348,19 @@ log_step :: proc(step: string) {
 	}
 
 	switch command {
-	case "wait", "idle", "caption", "ticker", "record", "stop", "log", "snapshot", "state", "memory", "layers", "shot":
+	case "wait",
+	     "idle",
+	     "caption",
+	     "ticker",
+	     "record",
+	     "stop",
+	     "log",
+	     "snapshot",
+	     "state",
+	     "memory",
+	     "layers",
+	     "shot",
+	     "shotsize":
 		return
 	}
 
@@ -405,6 +418,13 @@ run :: proc(step: string) {
 	switch command {
 	case "shot":
 		script.shot = swap_clone(&script.shot_mem, arg)
+	case "shotsize":
+		parts := strings.split(arg, "x", tick_alloc())
+		if len(parts) == 2 {
+			w, _ := strconv.parse_int(parts[0])
+			h, _ := strconv.parse_int(parts[1])
+			script.shot_size = {u32(max(w, 1)), u32(max(h, 1))}
+		}
 	case "record":
 		path, real := arg, false
 		if strings.has_suffix(arg, ",real") {
@@ -1270,10 +1290,17 @@ script_after_tick :: proc() {
 	h := render.host.pixels_h
 
 	if script.shot != "" {
+		pixels := render.host.pixels
+		if script.shot_size != {} && script.shot_size != {w, h} {
+			pixels = resample(pixels, w, h, script.shot_size.x, script.shot_size.y)
+			w, h = script.shot_size.x, script.shot_size.y
+		}
+		script.shot_size = {}
+
 		if strings.has_suffix(script.shot, ".tif") {
-			save_tiff(script.shot, render.host.pixels, w, h)
+			save_tiff(script.shot, pixels, w, h)
 		} else {
-			save_png(script.shot, render.host.pixels, w, h)
+			save_png(script.shot, pixels, w, h)
 		}
 
 		say("shot %s (%dx%d)", script.shot, w, h)
@@ -1298,6 +1325,48 @@ record_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
 
 record_demo :: proc() -> bool {
 	return script.record != nil && !script.record_real
+}
+
+resample :: proc(pixels: []u8, from_w, from_h, w, h: u32) -> []u8 {
+	scaled := make([]u8, int(w) * int(h) * 4, tick_alloc())
+	step_x := f32(from_w) / f32(w)
+	step_y := f32(from_h) / f32(h)
+	taps_x := max(int(step_x), 1)
+	taps_y := max(int(step_y), 1)
+
+	for y in 0 ..< int(h) {
+		for x in 0 ..< int(w) {
+			sum: [4]f32
+			for tap_y in 0 ..< taps_y {
+				for tap_x in 0 ..< taps_x {
+					source_x := (f32(x) + (f32(tap_x) + 0.5) / f32(taps_x)) * step_x - 0.5
+					source_y := (f32(y) + (f32(tap_y) + 0.5) / f32(taps_y)) * step_y - 0.5
+					x0 := clamp(int(source_x), 0, int(from_w) - 1)
+					y0 := clamp(int(source_y), 0, int(from_h) - 1)
+					x1 := min(x0 + 1, int(from_w) - 1)
+					y1 := min(y0 + 1, int(from_h) - 1)
+					fx := clamp(source_x - f32(x0), 0, 1)
+					fy := clamp(source_y - f32(y0), 0, 1)
+					for channel in 0 ..< 4 {
+						top_left := f32(pixels[(y0 * int(from_w) + x0) * 4 + channel])
+						top_right := f32(pixels[(y0 * int(from_w) + x1) * 4 + channel])
+						bottom_left := f32(pixels[(y1 * int(from_w) + x0) * 4 + channel])
+						bottom_right := f32(pixels[(y1 * int(from_w) + x1) * 4 + channel])
+						top := top_left + (top_right - top_left) * fx
+						bottom := bottom_left + (bottom_right - bottom_left) * fx
+						sum[channel] += top + (bottom - top) * fy
+					}
+				}
+			}
+
+			taps := f32(taps_x * taps_y)
+			for channel in 0 ..< 4 {
+				scaled[(y * int(w) + x) * 4 + channel] = u8(clamp(sum[channel] / taps + 0.5, 0, 255))
+			}
+		}
+	}
+
+	return scaled
 }
 
 save_png :: proc(path: string, pixels: []u8, w, h: u32) {

@@ -1,35 +1,84 @@
 package designobo
 
+import "core:fmt"
+import "core:math"
+import "core:mem/virtual"
 import "core:strings"
 import "design"
+import "platform"
 import "render"
 import "theme"
 import "ui"
 
-// The inspector of the selection, on the right in Full mode.
+// The inspector, a floating panel on the right in Full mode: the page's color with nothing
+// selected, else the selected layer's sections of fields.
 
-// Laid out like the web app's inspector: a header with the layer's icon, name and type, then
-// sections of boxed fields.
+Inspector :: struct {
+	hidden_fills: map[string]string,
+	hidden_arena: virtual.Arena,
+}
+
+inspector_state: Inspector
+
 right_panel :: proc() {
-	if ui.open(
-		{width = ui.fixed(RIGHT_W), height = ui.grow(), fill = theme.CANVAS, line = theme.LINE, edges = {.Left}},
-	) {
-		inspector()
+	panel_x := platform.state.w - PANEL_INSET - RIGHT_W
+	if ui.open(floating_panel(panel_x, RIGHT_W, "inspector-panel")) {
+		if ui.open(
+			{
+				dir = .Row,
+				width = ui.grow(),
+				height = ui.fixed(48),
+				padding = {x = 10},
+				gap = 4,
+				align = .Center,
+				line = theme.LINE_SUBTLE,
+				edges = {.Bottom},
+			},
+		) {
+			if ui.open({dir = .Row, height = ui.fixed(28), padding = {x = 8}, align = .Center, radius = 6}) {
+				ui.fill(theme.SURFACE_RAISED)
+				ui.label("Design", {variant = .Compact, weight = .Semibold})
+			}
+		}
+
+		if ui.open({name = "inspector", width = ui.grow(), height = ui.grow(), scroll = true}) {
+			if len(app.selection) == 0 {
+				page_section()
+			} else {
+				inspector()
+			}
+		}
+	}
+
+	color_picker()
+}
+
+@(private = "file")
+page_section :: proc() {
+	if section("Page") {
+		background := render.state.background
+		if color_bar() {
+			color_swatch(background, .Page, "", "", "Page")
+			if typed, ok := hex_field("insp-page-color", background); ok {
+				set_canvas_color(typed, true)
+			}
+			ui.label("100 %", {variant = .Compact, tone = .Secondary})
+		}
 	}
 }
 
-@(private = "file", deferred_out = ui.close)
-header :: proc(loc := #caller_location) -> bool {
+@(deferred_out = ui.close)
+color_bar :: proc(loc := #caller_location) -> bool {
 	ui.enter(
 		{
 			dir = .Row,
 			width = ui.grow(),
-			height = ui.fixed(HEADER_H + 1),
-			padding = {x = 16, bottom = 1},
-			gap = 4,
+			height = ui.fixed(30),
+			padding = {left = 6, right = 9},
+			gap = 8,
 			align = .Center,
-			line = theme.LINE,
-			edges = {.Bottom},
+			radius = theme.RADIUS_MD,
+			fill = theme.SURFACE_RAISED,
 		},
 		loc,
 	)
@@ -37,12 +86,45 @@ header :: proc(loc := #caller_location) -> bool {
 }
 
 @(private = "file")
+title_row :: proc(icon: ui.Icon, icon_color: Color, name, kind: string, editable_id := "") {
+	if ui.open(
+		{
+			dir = .Row,
+			width = ui.grow(),
+			padding = {left = 16, right = 12, top = 10, bottom = 10},
+			gap = 8,
+			align = .Center,
+			line = theme.LINE_SUBTLE,
+			edges = {.Bottom},
+		},
+	) {
+		ui.icon(icon, icon_color, 15)
+
+		if editable_id == "" {
+			ui.label(name, {variant = .Compact, weight = .Semibold, width = ui.grow()})
+		} else {
+			name_field := ui.Field {
+				name    = "insp-name",
+				variant = .Compact,
+				weight  = .Semibold,
+				pad     = 4,
+				label   = "Name",
+				height  = ui.fixed(28),
+			}
+			new_name, name_done := ui.field(name, name_field)
+			if name_done && new_name != name && strings.trim_space(new_name) != "" {
+				rename_node(editable_id, new_name)
+			}
+		}
+
+		ui.label(kind, {variant = .Label, tone = .Muted})
+	}
+}
+
+@(private = "file")
 inspector :: proc() {
 	if len(app.selection) > 1 {
-		if header() {
-			ui.label(tprintf("%d layers", len(app.selection)), {weight = .Semibold, width = ui.grow()})
-			ui.label("Mixed", {variant = .Label, tone = .Muted})
-		}
+		title_row(.Frame, theme.MUTED, tprintf("%d layers", len(app.selection)), "Mixed")
 		return
 	}
 
@@ -52,7 +134,6 @@ inspector :: proc() {
 		return
 	}
 
-	// Layers drawn from a component aren't the frame's own: nothing to edit.
 	node := node_of(frame, id)
 	if node == nil {
 		drawn_layer(id)
@@ -63,24 +144,16 @@ inspector :: proc() {
 	kind := "Frame"
 	name := frame.name
 	icon_name := "frame"
+	if root && panels.placed[frame.id] {
+		icon_name = "component"
+	}
 	if !root {
-		kind = design.type_of(node)
+		kind = strings.to_pascal_case(design.type_of(node), tick_alloc())
 		name = design.base_of(node).name
 		icon_name = design.type_of(node)
 	}
 	icon, icon_color := layer_icon(Layer_Row{icon = icon_name})
-
-	if header() {
-		ui.icon(icon, icon_color)
-
-		new_name, name_done := ui.field(name, {name = "insp-name", weight = .Semibold, pad = 4, label = "Name"})
-		if name_done && new_name != name && strings.trim_space(new_name) != "" {
-			rename_node(id, new_name)
-		}
-
-		ui.gap(8)
-		ui.label(strings.to_pascal_case(kind, tick_alloc()), {variant = .Label, tone = .Muted})
-	}
+	title_row(icon, icon_color, name, kind, id)
 
 	world_box, _ := render.node_world_rect(id)
 	ref, _ := render.node_ref(id)
@@ -95,8 +168,8 @@ inspector :: proc() {
 		shown_y = f64(drawn_node.box.y - parent_box.y)
 	}
 
-	if ui.open({name = "inspector", width = ui.grow(), height = ui.grow(), scroll = true}) {
-		if section("Position and size") {
+	if section("Position") {
+		if group("Position") {
 			if pair() {
 				if new_x, ok := num_field("X", "insp-x", shown_x, "X"); ok {
 					if root {
@@ -114,7 +187,11 @@ inspector :: proc() {
 					}
 				}
 			}
+		}
+	}
 
+	if section("Layout") {
+		if group("Dimensions") {
 			if pair() {
 				new_w, w_ok := num_field("W", "insp-w", world_box[2], "Width")
 				if w_ok && new_w >= 1 {
@@ -136,53 +213,69 @@ inspector :: proc() {
 			}
 		}
 
-		switch layer in node {
-		case ^design.Text:
-			if section("Typography") {
+		if box, is_box := node.(^design.Box); is_box && box.layout != .None {
+			if group(tprintf("Auto layout · %v", box.layout)) {
 				if pair() {
-					new_size, size_ok := num_field("S", "insp-size", layer.font_size, "Font size")
+					if new_gap, ok := num_field("G", "insp-gap", box.gap, "Gap"); ok {
+						set_css(id, "gap", design.css_px(max(new_gap, 0), tick_alloc()))
+					}
+
+					if new_padding, ok := num_field("P", "insp-pad", box.padding[0], "Padding"); ok {
+						set_css(id, "padding", design.css_px(max(new_padding, 0), tick_alloc()))
+					}
+				}
+			}
+		}
+	}
+
+	if text, is_text := node.(^design.Text); is_text {
+		if section("Typography") {
+			if group("Font") {
+				if pair() {
+					new_size, size_ok := num_field("S", "insp-size", text.font_size, "Font size")
 					if size_ok && new_size > 0 {
 						set_css(id, "font-size", design.css_px(new_size, tick_alloc()))
 					}
 
-					if new_weight, ok := num_field("W", "insp-weight", f64(layer.font_weight), "Font weight"); ok {
+					if new_weight, ok := num_field("W", "insp-weight", f64(text.font_weight), "Font weight"); ok {
 						font_weight := int(clamp(new_weight, 100, 900))
 						set_css(id, "font-weight", tprintf("%d", font_weight))
 					}
 				}
-
-				color_row(id, "color", design.Solid{layer.color})
-				ui.text(design.plain_text(layer), {tone = .Muted, lines = 6, width = ui.grow()})
 			}
 
-		case ^design.Box:
-			if layer.layout != .None {
-				if section(tprintf("Layout · %v", layer.layout)) {
-					if pair() {
-						if new_gap, ok := num_field("G", "insp-gap", layer.gap, "Gap"); ok {
-							set_css(id, "gap", design.css_px(max(new_gap, 0), tick_alloc()))
-						}
-
-						if new_padding, ok := num_field("P", "insp-pad", layer.padding[0], "Padding"); ok {
-							set_css(id, "padding", design.css_px(max(new_padding, 0), tick_alloc()))
-						}
-					}
-				}
+			if group("Color") {
+				color_row(id, "color", design.Solid{text.color}, "Text color")
 			}
-
-			paint_rows(id, layer.paint)
-
-		case ^design.Rect:
-			paint_rows(id, layer.paint)
-		case ^design.Image:
-			paint_rows(id, layer.paint)
-		case ^design.SVG, ^design.Instance:
 		}
+	}
 
-		opacity := design.base_of(node).opacity.? or_else 1
-		if section("Appearance") {
-			if pair() {
-				if new_percent, ok := num_field("%", "insp-opacity", opacity * 100, "Opacity"); ok {
+	paint: ^design.Paint
+	#partial switch layer in node {
+	case ^design.Box:
+		paint = &layer.paint
+	case ^design.Rect:
+		paint = &layer.paint
+	case ^design.Image:
+		paint = &layer.paint
+	}
+
+	opacity := design.base_of(node).opacity.? or_else 1
+	if section("Appearance") {
+		if pair() {
+			if group("Opacity") {
+				typed, done := ui.field(
+					tprintf("%d%%", int(math.round(opacity * 100))),
+					{
+						name = "insp-opacity",
+						prefix_icon = .Opacity,
+						style = .Filled,
+						variant = .Compact,
+						label = "Opacity",
+						height = ui.fixed(30),
+					},
+				)
+				if new_percent, ok := percent_of(typed, done); ok {
 					new_opacity := clamp(new_percent, 0, 100) / 100
 
 					opacity_css := ""
@@ -191,25 +284,110 @@ inspector :: proc() {
 					}
 					set_css(id, "opacity", opacity_css)
 				}
+			}
 
+			if paint != nil {
+				if group("Corner radius") {
+					typed, done := ui.field(
+						format_num(paint.radius[0]),
+						{
+							name = "insp-radius",
+							prefix_icon = .Radius,
+							style = .Filled,
+							variant = .Compact,
+							label = "Corner radius",
+							height = ui.fixed(30),
+						},
+					)
+					if new_radius, ok := number_of(typed, done, paint.radius[0]); ok {
+						set_css(id, "border-radius", design.css_px(max(new_radius, 0), tick_alloc()))
+					}
+				}
+			} else {
 				ui.spacer()
+			}
+		}
+	}
+
+	if paint == nil {
+		return
+	}
+
+	hidden_fill, fill_hidden := inspector_state.hidden_fills[id]
+	has_fill := paint.fill != nil
+	fill_added := false
+	if section("Fill", add = !has_fill && !fill_hidden, added = &fill_added) {
+		if fill_hidden && !has_fill {
+			hidden_color, _ := design.parse_color(hidden_fill)
+			fill_row(id, design.Solid{hidden_color}, true)
+		} else if has_fill {
+			fill_row(id, paint.fill, false)
+		}
+	}
+	if fill_added {
+		set_css(id, "background", "#ffffff")
+	}
+
+	stroke, has_stroke := paint.stroke.?
+	stroke_added := false
+	if section("Stroke", add = !has_stroke, added = &stroke_added) {
+		if has_stroke {
+			stroke_row(id, stroke)
+		}
+	}
+	if stroke_added {
+		set_css(id, "border", "1px solid #000000")
+	}
+}
+
+@(private = "file")
+fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
+	if ui.open({dir = .Row, width = ui.grow(), gap = 6, align = .Center}) {
+		color_row(id, "background", fill, "Fill", hidden)
+
+		eye_icon := ui.Icon.Eye
+		eye_tip := "Hide fill"
+		if hidden {
+			eye_icon = .Eye_Off
+			eye_tip = "Show fill"
+		}
+		if ui.icon_button(eye_icon, eye_tip, size = 28) {
+			if hidden {
+				set_css(id, "background", inspector_state.hidden_fills[id])
+				delete_key(&inspector_state.hidden_fills, id)
+			} else if solid, ok := fill.(design.Solid); ok {
+				hidden_alloc := virtual.arena_allocator(&inspector_state.hidden_arena)
+				owned_id := strings.clone(id, hidden_alloc)
+				inspector_state.hidden_fills[owned_id] = strings.clone(css_color(solid.color), hidden_alloc)
+				set_css(id, "background", "")
 			}
 		}
 	}
 }
 
-paint_rows :: proc(id: string, paint: design.Paint) {
-	if section("Fill") {
-		color_row(id, "background", paint.fill)
-	}
+@(private = "file")
+stroke_row :: proc(id: string, stroke: design.Stroke) {
+	if ui.open({dir = .Row, width = ui.grow(), gap = 6, align = .Center}) {
+		color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
 
-	if section("Corner radius") {
-		if pair() {
-			if new_radius, ok := num_field("R", "insp-radius", paint.radius[0], "Radius"); ok {
-				set_css(id, "border-radius", design.css_px(max(new_radius, 0), tick_alloc()))
-			}
+		typed, done := ui.field(
+			format_num(stroke.width[0]),
+			{
+				name = "insp-stroke-w",
+				prefix = "W",
+				style = .Filled,
+				variant = .Compact,
+				label = "Stroke width",
+				width = ui.fixed(64),
+				height = ui.fixed(30),
+			},
+		)
+		if new_width, ok := number_of(typed, done, stroke.width[0]); ok {
+			set_css(id, "border-width", design.css_px(max(new_width, 0), tick_alloc()))
+		}
 
-			ui.spacer()
+		if ui.icon_button(.Minus, "Remove stroke", size = 28) {
+			set_css(id, "border", "")
 		}
 	}
 }
@@ -224,31 +402,45 @@ drawn_layer :: proc(id: string) {
 	drawn_frame := &render.state.frames[ref.frame]
 	icon_name := render.layer_icon(drawn_frame, int(ref.node))
 	icon, icon_color := layer_icon(Layer_Row{icon = icon_name})
-
-	if header() {
-		ui.icon(icon, icon_color)
-		ui.gap(8)
-
-		layer_name := render.layer_name(drawn_frame, &drawn_frame.nodes[ref.node])
-		ui.label(layer_name, {weight = .Semibold, width = ui.grow()})
-	}
+	layer_name := render.layer_name(drawn_frame, &drawn_frame.nodes[ref.node])
+	title_row(icon, icon_color, layer_name, "")
 
 	if ui.open({width = ui.grow(), padding = {x = 16, y = 16}}) {
-		ui.text("This layer comes from a component. Edit it there.", {tone = .Muted})
+		ui.text("This layer comes from a component. Edit it there.", {variant = .Compact, tone = .Muted})
 	}
 }
 
 @(deferred_out = ui.close)
-section :: proc(label: string, loc := #caller_location) -> bool {
+section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_location) -> bool {
 	ui.enter(
-		{width = ui.grow(), padding = {x = 16, top = 12, bottom = 16}, gap = 8, line = theme.LINE, edges = {.Bottom}},
+		{
+			width = ui.grow(),
+			padding = {left = 16, right = 12, top = 14, bottom = 16},
+			gap = 10,
+			line = theme.LINE_SUBTLE,
+			edges = {.Bottom},
+		},
 		loc,
 	)
 
-	if ui.open({height = ui.fixed(18), justify = .Center}) {
-		ui.label(label, {variant = .Label, weight = .Semibold})
+	if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(20), align = .Center}) {
+		ui.label(label, {variant = .Compact, weight = .Semibold, width = ui.grow()})
+		if add {
+			if ui.icon_button(.Plus, tprintf("Add %s", strings.to_lower(label, tick_alloc())), size = 28) {
+				if added != nil {
+					added^ = true
+				}
+			}
+		}
 	}
 
+	return true
+}
+
+@(deferred_out = ui.close)
+group :: proc(label: string, loc := #caller_location) -> bool {
+	ui.enter({width = ui.grow(), gap = 6}, loc)
+	ui.label(label, {variant = .Meta, weight = .Medium, tone = .Muted})
 	return true
 }
 
@@ -267,23 +459,37 @@ set_css :: proc(id, prop, value: string) {
 
 NUM_FIELD_MAX :: 1_000_000
 
-// A boxed number field with a one-letter prefix, like the web inspector's.
+// A filled number field with a one-letter prefix.
 num_field :: proc(prefix, name: string, value: f64, label := "") -> (f64, bool) {
 	typed, done := ui.field(
 		format_num(value),
-		{name = name, prefix = prefix, style = .Boxed, label = label, width = ui.percent(0.5)},
+		{name = name, prefix = prefix, style = .Filled, variant = .Compact, label = label, height = ui.fixed(30)},
 	)
+	return number_of(typed, done, value)
+}
+
+number_of :: proc(typed: string, done: bool, value: f64) -> (f64, bool) {
 	if !done {
 		return 0, false
 	}
 
-	number, ok := design.css_number(typed)
+	number, ok := design.css_number(strings.trim_space(typed))
 	if !ok {
 		return 0, false
 	}
 
 	number = clamp(number, -NUM_FIELD_MAX, NUM_FIELD_MAX)
 	return number, number != value
+}
+
+percent_of :: proc(typed: string, done: bool) -> (f64, bool) {
+	if !done {
+		return 0, false
+	}
+
+	trimmed := strings.trim_space(strings.trim_right(strings.trim_space(typed), "%"))
+	number, ok := design.css_number(trimmed)
+	return number, ok
 }
 
 format_num :: proc(value: f64) -> string {
@@ -294,43 +500,146 @@ format_num :: proc(value: f64) -> string {
 	return tprintf("%.2f", value)
 }
 
-color_row :: proc(id, prop: string, fill: design.Fill) {
+css_color :: proc(color: design.Color) -> string {
+	if color.a == 255 {
+		return tprintf("#%02x%02x%02x", color.r, color.g, color.b)
+	}
+
+	return tprintf("#%02x%02x%02x%02x", color.r, color.g, color.b, color.a)
+}
+
+hex_text :: proc(color: Color) -> string {
+	return tprintf("%02X%02X%02X", color.r, color.g, color.b)
+}
+
+alpha_text :: proc(alpha: u8) -> string {
+	return tprintf("%d %%", int(math.round(f32(alpha) / 255 * 100)))
+}
+
+hex_field :: proc(name: string, color: Color, label := "Color") -> (Color, bool) {
+	typed, done := ui.field(
+		hex_text(color),
+		{name = name, style = .Bare, variant = .Compact, pad = 0, label = label, height = ui.fixed(28)},
+	)
+	if !done {
+		return {}, false
+	}
+
+	text := strings.trim_space(typed)
+	if text == "" {
+		return {}, false
+	}
+	if text[0] != '#' {
+		text = tprintf("#%s", text)
+	}
+
+	parsed, valid := design.parse_color(text)
+	if !valid {
+		return {}, false
+	}
+
+	new_color := Color{parsed.r, parsed.g, parsed.b, parsed.a}
+	if len(text) == 7 || len(text) == 4 {
+		new_color.a = color.a
+	}
+	return new_color, new_color != color
+}
+
+alpha_field :: proc(name: string, alpha: u8) -> (u8, bool) {
+	typed, done := ui.field(
+		alpha_text(alpha),
+		{
+			name = name,
+			style = .Bare,
+			variant = .Compact,
+			pad = 0,
+			align_right = true,
+			label = "Opacity",
+			width = ui.fixed(44),
+			height = ui.fixed(28),
+		},
+	)
+	percent, ok := percent_of(typed, done)
+	if !ok {
+		return 0, false
+	}
+
+	new_alpha := u8(math.round(clamp(percent, 0, 100) / 100 * 255))
+	return new_alpha, new_alpha != alpha
+}
+
+color_swatch :: proc(color: Color, target: Picker_Target, id, prop, title: string, enabled := true) {
+	if ui.open(
+		{
+			width = ui.fixed(18),
+			height = ui.fixed(18),
+			radius = 4,
+			role = "button",
+			label = tprintf("Pick %s color", strings.to_lower(title, tick_alloc())),
+		},
+	) {
+		if enabled && ui.pressed() {
+			anchor, _ := ui.rect_of(ui.current())
+			color_picker_toggle(target, id, prop, title, color, anchor)
+		}
+		if enabled {
+			ui.clickable()
+		}
+		ui.paint({width = ui.grow(), height = ui.grow()}, color, ui.swatch_paint)
+	}
+}
+
+color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := false) {
 	shown := "None"
 	swatch: Color
+	solid := false
 
 	switch paint_fill in fill {
 	case design.Solid:
-		shown = design.color_hex(paint_fill.color)
 		swatch = {paint_fill.color.r, paint_fill.color.g, paint_fill.color.b, paint_fill.color.a}
+		solid = true
 	case design.Linear_Gradient:
 		shown = "Gradient"
 	case design.Image_Fill:
 		shown = "Image"
 	}
 
-	typed, done := ui.field(
-		shown,
-		{name = tprintf("insp-color-%s", prop), swatch = swatch, style = .Boxed, pad = 4, label = prop},
-	)
-	if !done || typed == shown {
-		return
-	}
-
-	color_text := strings.trim_space(typed)
-	if color_text == "" || strings.equal_fold(color_text, "none") {
-		cleared := ""
-		if prop == "color" {
-			cleared = "#000000"
+	if color_bar() {
+		color_swatch(swatch, .Css, id, prop, title, solid && !hidden)
+		if !solid || hidden {
+			label := shown
+			if hidden {
+				label = hex_text(swatch)
+			}
+			ui.label(label, {variant = .Compact, tone = .Muted, width = ui.grow()})
+			if hidden {
+				ui.label(alpha_text(swatch.a), {variant = .Compact, tone = .Muted})
+			}
+			return
 		}
-		set_css(id, prop, cleared)
+
+		if new_color, ok := hex_field(tprintf("insp-hex-%s", prop), swatch, title); ok {
+			set_css(id, prop, css_color({new_color.r, new_color.g, new_color.b, new_color.a}))
+		}
+
+		if new_alpha, ok := alpha_field(tprintf("insp-alpha-%s", prop), swatch.a); ok {
+			set_css(id, prop, css_color({swatch.r, swatch.g, swatch.b, new_alpha}))
+		}
+	}
+}
+
+set_canvas_color :: proc(color: Color, save: bool) {
+	opaque := Color{color.r, color.g, color.b, 255}
+	render.state.background = opaque
+	render.state.dirty = true
+	if !save {
 		return
 	}
 
-	if color_text[0] != '#' {
-		color_text = tprintf("#%s", color_text)
+	pref_value := ""
+	hex := u32(opaque.r) << 16 | u32(opaque.g) << 8 | u32(opaque.b)
+	if hex != CANVAS_COLORS[0].hex {
+		pref_value = fmt.tprintf("%06x", hex)
 	}
-
-	if _, valid := design.parse_color(color_text); valid {
-		set_css(id, prop, strings.to_lower(color_text, tick_alloc()))
-	}
+	pref_set("canvas_color", pref_value)
 }

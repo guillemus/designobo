@@ -54,7 +54,7 @@ ZOOM_FIT_MARGIN :: 128
 
 canvas_rect :: proc() -> Rect {
 	left := left_w()
-	width := platform.state.w - left - right_w()
+	width := max(platform.state.w - left - right_w(), 1)
 	return {left, 0, width, platform.state.h}
 }
 
@@ -137,9 +137,11 @@ first_selected :: proc() -> string {
 }
 
 canvas_input :: proc() {
-	canvas := canvas_rect()
 	mouse := platform.state.mouse
-	inside := contains(canvas, mouse) && !ui.over
+	inside := contains(Rect{0, 0, platform.state.w, platform.state.h}, mouse) && !ui.over
+	if color_picker_eyedrop(inside) {
+		return
+	}
 	render.state.editor.measure = inside && platform.state.mods == {.Alt} && !render.state.text_edit.active
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
@@ -167,7 +169,7 @@ canvas_input :: proc() {
 
 	switch gesture.kind {
 	case .None:
-		if platform.state.right_pressed && contains(canvas, mouse) && app.tool == .Move {
+		if platform.state.right_pressed && inside && app.tool == .Move {
 			canvas_menu(mouse)
 		}
 		if inside {
@@ -746,8 +748,10 @@ canvas_keys :: proc() {
 			zoom_center(1 / ZOOM_STEP)
 		case key == sdl.K_V && mods == {}:
 			app.tool = .Move
-		case (key == sdl.K_F && mods == {}) || (key == sdl.K_BACKSLASH && mods == {.Cmd}):
+		case key == sdl.K_F && mods == {}:
 			set_focus(!app.focus)
+		case key == sdl.K_BACKSLASH && mods == {.Cmd}:
+			toggle_sidebar()
 		case key == sdl.K_H && mods == {}:
 			app.tool = .Hand
 

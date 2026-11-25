@@ -507,10 +507,12 @@ empty_canvas :: proc() {
 	prompt := agent_prompt()
 	if ui.open(
 		{
-			float = {to = .Parent, on = .Center, self = .Center},
+			float = {to = .Rect, rect = canvas, on = .Center, self = .Center},
 			width = ui.fixed(card_w),
 			padding = ui.all(24),
-			surface = .Card,
+			fill = theme.SURFACE_RAISED,
+			line = theme.LINE,
+			radius = theme.RADIUS_LG,
 			shadow = {{0, 12}, 32, ui.shade(theme.BLACK, 70)},
 		},
 	) {

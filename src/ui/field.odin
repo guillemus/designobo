@@ -12,19 +12,21 @@ Field_Style :: enum u8 {
 	Ghost,
 	Boxed,
 	Bare,
+	Filled,
 }
 
 Field :: struct {
 	name:         string,
 	style:        Field_Style,
 	prefix:       string,
+	prefix_icon:  Icon,
 	swatch:       Maybe(Color),
 	fill:         Color,
 	placeholder:  string,
 	label:        string,
 	weight:       Weight,
 	variant:      Variant,
-	pad:          f32,
+	pad:          Maybe(f32),
 	align_right:  bool,
 	keep_on_blur: bool,
 	width:        Size,
@@ -82,10 +84,7 @@ Field_Paint :: struct {
 }
 
 field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (string, bool) {
-	pad: f32 = 8
-	if options.pad > 0 {
-		pad = options.pad
-	}
+	pad := options.pad.? or_else 8
 	text_style := Text {
 		variant = options.variant,
 		weight  = options.weight,
@@ -104,15 +103,15 @@ field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (s
 	if options.align_right {
 		lead = 0
 	}
-	if options.prefix != "" {
-		lead = 8
+	if options.prefix != "" || options.prefix_icon != .None {
+		lead = 9
 	}
 	if _, has_swatch := options.swatch.?; has_swatch {
 		lead = 6
 	}
 
 	content_gap: f32 = 6
-	if options.prefix != "" {
+	if options.prefix != "" || options.prefix_icon != .None {
 		content_gap = 8
 	}
 
@@ -215,6 +214,15 @@ field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (s
 		fill(theme.CANVAS)
 		line(boxed_line)
 	case .Bare:
+	case .Filled:
+		filled_line: Color
+		if is_focused {
+			filled_line = theme.ACCENT
+		} else if hot_now {
+			filled_line = theme.LINE
+		}
+		fill(theme.SURFACE_RAISED)
+		line(filled_line)
 	}
 	if options.fill.a > 0 {
 		fill(options.fill)
@@ -222,8 +230,11 @@ field :: proc(value: string, options: Field = {}, loc := #caller_location) -> (s
 
 	if options.prefix != "" {
 		if open({width = fixed(12), justify = .Center, align = .Center}) {
-			label(options.prefix, {variant = .Label, tone = .Muted})
+			label(options.prefix, {variant = .Label, weight = .Medium, tone = .Muted})
 		}
+	}
+	if options.prefix_icon != .None {
+		icon(options.prefix_icon, theme.MUTED, 13)
 	}
 	if swatch_color, has_swatch := options.swatch.?; has_swatch {
 		paint({width = fixed(20), height = fixed(20)}, swatch_color, swatch_paint)

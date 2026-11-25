@@ -57,6 +57,7 @@ App :: struct {
 	camera_before_fit:   [3]f64,
 	camera_moved_at:     f64, // when the camera last moved, 0 when saved
 	focus:               bool, // Focus mode: the canvas without the side panels
+	sidebar_hidden:      bool,
 	db_version:          i64,
 	outside:             Outside_Diff,
 	outside_version:     i64,
@@ -801,6 +802,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	app.screen = .Editor
 	ui.focus = 0
 	app.focus = db.pref_get("focus", tick_alloc()) != ""
+	app.sidebar_hidden = db.pref_get("sidebar_hidden", tick_alloc()) != ""
 
 	clear_history()
 	load_project_designs(id)
