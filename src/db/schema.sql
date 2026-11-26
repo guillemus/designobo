@@ -113,3 +113,9 @@ CREATE TABLE theme_vars (
     dark TEXT NOT NULL,
     PRIMARY KEY (theme, name)
 );
+
+-- Starred fonts, shown first in the font picker in the order starred.
+CREATE TABLE starred_fonts (
+    family TEXT PRIMARY KEY,
+    position INTEGER NOT NULL
+);

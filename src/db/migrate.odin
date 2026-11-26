@@ -18,6 +18,7 @@ migrations := [?]string {
 	EDGE_ARROWS,
 	THEMES,
 	THEME_GUIDELINES,
+	STARRED_FONTS,
 }
 
 @(private)
@@ -198,6 +199,14 @@ THEMES :: `
 @(private)
 THEME_GUIDELINES :: `
 	ALTER TABLE themes ADD COLUMN guidelines TEXT NOT NULL DEFAULT '';
+`
+
+@(private)
+STARRED_FONTS :: `
+	CREATE TABLE starred_fonts (
+		family TEXT PRIMARY KEY,
+		position INTEGER NOT NULL
+	);
 `
 
 @(private)

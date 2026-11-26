@@ -51,3 +51,37 @@ put_font :: proc(key: string, bytes: []u8) {
 
 	exec(query, key, Blob(bytes))
 }
+
+starred_fonts :: proc(allocator := context.allocator) -> [dynamic]string {
+	query :: `
+		SELECT family
+		FROM starred_fonts
+		ORDER BY position`
+
+	families := make([dynamic]string, allocator)
+	stmt := prepare(query)
+	defer sqlite3_finalize(stmt)
+
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		append(&families, col_text(stmt, 0, allocator))
+	}
+
+	return families
+}
+
+set_font_starred :: proc(family: string, on: bool) {
+	add :: `
+		INSERT OR IGNORE INTO starred_fonts (family, position)
+		SELECT ?, coalesce(max(position) + 1, 0)
+		FROM starred_fonts`
+	remove :: `
+		DELETE FROM starred_fonts
+		WHERE family = ?`
+
+	query := remove
+	if on {
+		query = add
+	}
+
+	exec(query, family)
+}
