@@ -275,7 +275,7 @@ atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> 
 		return latest, true
 	}
 
-	if raster_budget_spent(UNIT_GLYPH) {
+	if !state.ui_text && raster_budget_spent(UNIT_GLYPH) {
 		if has_latest {
 			atlas.pages[latest.page].last_frame = state.frame_index
 		}

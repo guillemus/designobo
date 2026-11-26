@@ -567,6 +567,7 @@ cli_open :: proc() -> string {
 	}
 
 	load_custom_fonts()
+	installed_load()
 	return ""
 }
 

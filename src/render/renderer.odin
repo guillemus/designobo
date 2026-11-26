@@ -63,6 +63,7 @@ State :: struct {
 	sweep_index:               int,
 	frame_start:               f64,
 	glyph_budget_hit:          bool,
+	ui_text:                   bool, // UI text is drawing: its glyphs skip the frame budget, so no word shows half drawn
 	more_frames:               bool, // something was drawn below final quality: ask for another frame
 	zooming:                   bool,
 	zoom_seen:                 f64,

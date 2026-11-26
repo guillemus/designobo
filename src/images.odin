@@ -321,6 +321,11 @@ take_drops :: proc() {
 		append(&paths, dropped_path)
 	}
 
+	if font_picker.open {
+		font_picker_add(paths[:])
+		return
+	}
+
 	image_paths := install_font_files(paths[:])
 	if len(image_paths) > 0 && app.screen == .Editor {
 		images := read_image_files(image_paths[:])

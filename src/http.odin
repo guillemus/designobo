@@ -16,15 +16,25 @@ HTTP_CONNECT_TIMEOUT_SECONDS :: 10
 HTTP_TIMEOUT_SECONDS :: 60
 
 http_get :: proc(url: string, allocator := context.allocator) -> ([]u8, bool) {
-	sync.once_do(&http_once, proc() {
-		curl.global_init(curl.GLOBAL_DEFAULT)
-	})
-
-	handle := curl.easy_init()
+	handle := http_handle()
 	if handle == nil {
 		return nil, false
 	}
 	defer curl.easy_cleanup(handle)
+
+	return http_get_on(handle, url, allocator)
+}
+
+http_handle :: proc() -> ^curl.CURL {
+	sync.once_do(&http_once, proc() {
+		curl.global_init(curl.GLOBAL_DEFAULT)
+	})
+	return curl.easy_init()
+}
+
+// A GET on a handle kept between calls, so it reuses the open connection to the same host.
+http_get_on :: proc(handle: ^curl.CURL, url: string, allocator := context.allocator) -> ([]u8, bool) {
+	curl.easy_reset(handle)
 
 	body := make([dynamic]u8, allocator)
 	write_body :: proc "c" (data: [^]byte, size, count: c.size_t, user: rawptr) -> c.size_t {

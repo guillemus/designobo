@@ -849,6 +849,8 @@ doui_text :: proc(command: doui.Command) {
 		clock.busy = true
 	}
 	baseline := command.rect.y + DOUI_ASCENT * command.size
+	render.state.ui_text = true
+	defer render.state.ui_text = false
 	_ = look.paint_glyphs(
 		font_idx,
 		shaped,

@@ -15,6 +15,7 @@ Font :: struct {
 	weights:  []int,
 	italics:  []int,
 	wght:     []f64,
+	symbols:  bool,
 }
 
 GOOGLE_FONTS :: #load("google_fonts.tsv", string)
@@ -65,6 +66,7 @@ read_fonts :: proc() {
 			category = columns[1],
 			weights  = parse_ints(columns[2]),
 			italics  = parse_ints(columns[3]),
+			symbols  = len(columns) > 5 && columns[5] == "1",
 		}
 
 		axis_weights := parse_ints(columns[4])
@@ -88,7 +90,55 @@ lookup_font :: proc(family: string) -> (Font, bool) {
 		}
 	}
 
-	return lookup_google_font(family)
+	if font, ok := lookup_google_font(family); ok {
+		return font, true
+	}
+
+	return lookup_installed_font(family)
+}
+
+@(private = "file")
+installed_fonts: ^map[string]Font
+
+lookup_installed_font :: proc(family: string) -> (Font, bool) {
+	if fonts := sync.atomic_load_explicit(&installed_fonts, .Acquire); fonts != nil {
+		if font, ok := fonts[lower(family)]; ok {
+			return font, true
+		}
+	}
+
+	return {}, false
+}
+
+set_installed_fonts :: proc(list: []Font) {
+	context.allocator = runtime.heap_allocator()
+	next_fonts := new(map[string]Font)
+	next_fonts^ = make(map[string]Font)
+	for font in list {
+		registered := font
+		registered.family = strings.clone(font.family)
+		registered.category = strings.clone(font.category)
+		registered.weights = slice.clone(font.weights)
+		registered.italics = slice.clone(font.italics)
+		registered.wght = slice.clone(font.wght)
+		next_fonts[lower(registered.family)] = registered
+	}
+
+	sync.atomic_store_explicit(&installed_fonts, next_fonts, .Release)
+}
+
+installed_font_list :: proc(allocator := context.allocator) -> [dynamic]Font {
+	list := make([dynamic]Font, allocator)
+	if fonts := sync.atomic_load_explicit(&installed_fonts, .Acquire); fonts != nil {
+		for _, font in fonts {
+			append(&list, font)
+		}
+	}
+
+	slice.sort_by(list[:], proc(a, b: Font) -> bool {
+		return strings.to_lower(a.family, context.temp_allocator) < strings.to_lower(b.family, context.temp_allocator)
+	})
+	return list
 }
 
 lookup_google_font :: proc(family: string) -> (Font, bool) {

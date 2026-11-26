@@ -84,6 +84,8 @@ main :: proc() {
 	}
 	log.info("started, pid", os.get_pid(), "on", db.path())
 	load_custom_fonts()
+	installed_load()
+	installed_scan_start()
 
 	gpu_device := sdl.CreateGPUDevice(render.SHADER_FORMAT, false, nil)
 	if gpu_device == nil {
@@ -195,6 +197,9 @@ main :: proc() {
 			prof.zone("outside changes")
 			changed = outside_changes()
 			if take_fonts() {
+				changed = true
+			}
+			if take_installed() {
 				changed = true
 			}
 		}
