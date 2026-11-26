@@ -68,6 +68,18 @@ test_instance_prop_shows_instance :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_no_background_is_transparent :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	part := lib_frame(t, test_lib, 72, "Empty note", nil, `<span data-name="label">Nothing yet</span>`)
+	testing.expectf(t, part.root.fill == nil, "a frame with no background has fill %v", part.root.fill)
+
+	screen := lib_frame(t, test_lib, 73, "Screen", nil, `<EmptyNote data-name="note"/>`)
+	expanded := expand_lib(screen, test_lib)
+	note := box_named(t, expanded, "note")
+	testing.expectf(t, note.fill == nil, "an instance of a component with no background has fill %v", note.fill)
+}
+
+@(test)
 test_instance_tag_styles_its_root :: proc(t: ^testing.T) {
 	test_lib := new_lib()
 	lib_frame(

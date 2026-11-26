@@ -60,17 +60,6 @@ load_source :: proc(source: string, next_id: int, lib: ^Library) -> (Document, [
 	warnings: [dynamic]Warning
 	own_decls := decls_of_attr(root_el)
 	styles := make(Styles)
-	white := true
-	for decl in own_decls {
-		sets_background :=
-			decl.prop == "background-color" || slice.contains(removed_by(decl.prop)[:], "background-color")
-		if sets_background {
-			white = false
-		}
-	}
-	if white {
-		styles["background-color"] = "#ffffff"
-	}
 	for decl in own_decls {
 		styles[decl.prop] = decl.value
 	}
