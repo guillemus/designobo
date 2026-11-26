@@ -17,6 +17,7 @@ FP_SAMPLE :: "Grow a garden that grows with you"
 FP_UPPER :: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 FP_LOWER :: "abcdefghijklmnopqrstuvwxyz 0123456789 & ?!"
 FP_SPECIMEN_FILL :: Color{0x1f, 0x21, 0x26, 255}
+FP_PICKED :: Color{0x20, 0x3a, 0x52, 255}
 FP_META :: theme.TYPE_META
 FP_UI :: theme.TYPE_BODY
 FP_NAME :: theme.TYPE_EMPHASIS
@@ -36,6 +37,18 @@ Font_Picker :: struct {
 }
 
 font_picker: Font_Picker
+
+FP_WEIGHT_NAMES := [9]string {
+	"Thin",
+	"ExtraLight",
+	"Light",
+	"Regular",
+	"Medium",
+	"SemiBold",
+	"Bold",
+	"ExtraBold",
+	"Black",
+}
 
 font_picker_toggle :: proc(id, family: string, weight: int, anchor: Rect) {
 	if font_picker.open && font_picker.id == id {
@@ -301,7 +314,7 @@ fp_specimen :: proc() {
 	if doui.column(ctx, body) {
 		fp_text(family, FP_NAME, theme.INK, weight = 600, width = doui.grow())
 		fp_text(known ? fp_category_label(font.category) : "", FP_META, theme.MUTED)
-		fp_ready(family)
+		fp_ready(family, font, known)
 	}
 
 	foot := doui.Box {
@@ -346,7 +359,7 @@ fp_use_button :: proc(enabled: bool, loc := #caller_location) -> bool {
 }
 
 @(private = "file")
-fp_ready :: proc(family: string) {
+fp_ready :: proc(family: string, font: design.Font, known: bool) {
 	ctx := &doui_host.ctx
 	weight := font_picker.weight
 	if doui.column(ctx, {width = doui.grow(), padding = {top = 16}, gap = 12}) {
@@ -355,5 +368,63 @@ fp_ready :: proc(family: string) {
 			fp_text(FP_UPPER, FP_UI, theme.INK_SECONDARY, family, weight, wrap = true, width = doui.grow())
 			fp_text(FP_LOWER, FP_UI, theme.INK_SECONDARY, family, weight, wrap = true, width = doui.grow())
 		}
+	}
+
+	weights := known ? font.weights : nil
+	if len(weights) == 0 {
+		return
+	}
+
+	grid := doui.Box {
+		width = doui.grow(),
+		padding = {top = 16},
+		gap = 6,
+		wrap = true,
+		row_gap = 6,
+	}
+	if doui.row(ctx, grid) {
+		for tile_weight in weights {
+			fp_weight_tile(family, tile_weight)
+		}
+	}
+}
+
+@(private = "file")
+fp_weight_tile :: proc(family: string, weight: int) {
+	ctx := &doui_host.ctx
+	id := doui.make_id(ctx, #location(), u64(weight))
+	result := doui.interact(ctx, id)
+	picked := font_picker.weight == weight
+	name := FP_WEIGHT_NAMES[clamp(weight / 100, 1, 9) - 1]
+	box := doui.Box {
+		dir       = .Column,
+		width     = doui.fixed(80),
+		height    = doui.fixed(56),
+		padding   = doui.pad(10, 6),
+		gap       = 0,
+		radius    = theme.RADIUS_MD,
+		fill      = theme.SURFACE_RAISED,
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = name,
+	}
+	if picked {
+		box.fill = FP_PICKED
+		box.border = theme.ACCENT
+		box.border_width = 1
+	} else if result.hovered {
+		box.fill = theme.SURFACE_PRESSED
+	}
+	doui.enter_node(ctx, id, box)
+	fp_text("Aa", FP_NAME, theme.INK, family, weight, key = weight)
+	fp_text(name, FP_META, theme.MUTED, key = weight)
+	doui.leave(ctx)
+
+	if result.clicked {
+		font_picker.weight = weight
+	}
+	if result.double_clicked {
+		fp_use(family, weight)
 	}
 }
