@@ -255,46 +255,25 @@ read_image_files :: proc(paths: []string) -> [dynamic]Image_In {
 	return images
 }
 
-take_drops :: proc() {
-	defer {
-		for dropped_path in platform.state.drops {
-			delete(dropped_path)
-		}
-		clear(&platform.state.drops)
-	}
-
-	if len(platform.state.drops) == 0 {
-		return
-	}
-
-	busy := app.bare || dialog_state.kind != .None || app.screen == .Welcome
-	if busy {
-		return
-	}
-
-	image_paths := make([dynamic]string, tick_alloc())
+install_font_files :: proc(paths: []string) -> [dynamic]string {
+	other_paths := make([dynamic]string, tick_alloc())
 	installed_families := make([dynamic]string, tick_alloc())
 
-	for dropped_path in platform.state.drops {
-		if strings.has_prefix(dropped_path, "designobo://") {
-			open_link(dropped_path)
+	for path in paths {
+		if !is_font_path(path) {
+			append(&other_paths, path)
 			continue
 		}
 
-		if !is_font_path(dropped_path) {
-			append(&image_paths, dropped_path)
-			continue
-		}
-
-		bytes, err := os.read_entire_file(dropped_path, tick_alloc())
+		bytes, err := os.read_entire_file(path, tick_alloc())
 		if err != nil {
-			toast(tprintf("Can't read %s", filepath.base(dropped_path)))
+			toast(tprintf("Can't read %s", filepath.base(path)))
 			continue
 		}
 
 		family, install_err := install_font(bytes)
 		if install_err != "" {
-			toast(tprintf("%s %s", filepath.base(dropped_path), install_err))
+			toast(tprintf("%s %s", filepath.base(path), install_err))
 			continue
 		}
 
@@ -313,6 +292,36 @@ take_drops :: proc() {
 		}
 	}
 
+	return other_paths
+}
+
+take_drops :: proc() {
+	defer {
+		for dropped_path in platform.state.drops {
+			delete(dropped_path)
+		}
+		clear(&platform.state.drops)
+	}
+
+	if len(platform.state.drops) == 0 {
+		return
+	}
+
+	busy := app.bare || dialog_state.kind != .None || app.screen == .Welcome
+	if busy {
+		return
+	}
+
+	paths := make([dynamic]string, tick_alloc())
+	for dropped_path in platform.state.drops {
+		if strings.has_prefix(dropped_path, "designobo://") {
+			open_link(dropped_path)
+			continue
+		}
+		append(&paths, dropped_path)
+	}
+
+	image_paths := install_font_files(paths[:])
 	if len(image_paths) > 0 && app.screen == .Editor {
 		images := read_image_files(image_paths[:])
 		drop_point := world_at(platform.state.drop_at)
@@ -599,7 +608,8 @@ paste :: proc() {
 	}
 
 	if files := clipboard_files(); len(files) > 0 {
-		images := read_image_files(files[:])
+		image_paths := install_font_files(files[:])
+		images := read_image_files(image_paths[:])
 		paste_images(images[:])
 		return
 	}
