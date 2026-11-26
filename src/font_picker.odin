@@ -1487,7 +1487,7 @@ fp_ready :: proc(family: string, font: design.Font, known: bool) {
 	}
 
 	weights := known ? font.weights : nil
-	if len(weights) == 0 {
+	if len(weights) == 0 || font_picker.target == .Theme_Var {
 		return
 	}
 
