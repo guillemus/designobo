@@ -54,6 +54,7 @@ right_panel :: proc() {
 	theme_editor_ui()
 	if !theme_editor.open {
 		color_picker()
+		font_picker_ui()
 	}
 }
 
@@ -450,17 +451,48 @@ weight_name :: proc(weight: int) -> string {
 }
 
 @(private = "file")
+family_button :: proc(id: string, text: ^design.Text) {
+	ctx := &doui_host.ctx
+	button_id := doui.make_id(ctx, #location())
+	result := doui.interact(ctx, button_id)
+	open := font_picker_targets(id)
+	box := doui.Box {
+		dir       = .Row,
+		width     = doui.grow(),
+		height    = doui.fixed(ROW_H),
+		padding   = doui.pad(8, 0),
+		gap       = 8,
+		align     = .Center,
+		radius    = theme.RADIUS_MD,
+		fill      = theme.SURFACE_RAISED,
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = "Font",
+	}
+	if open {
+		box.border = theme.ACCENT
+		box.border_width = 1
+	} else if result.hovered {
+		box.border = theme.LINE
+		box.border_width = 1
+	}
+
+	doui.enter_node(ctx, button_id, box)
+	dk_label(text.font_family, {family = text.font_family, variant = .Compact, width = doui.grow()})
+	dk_icon(.Chevron_Down, theme.MUTED, 14)
+	doui.leave(ctx)
+
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		font_picker_toggle(id, text.font_family, text.font_weight, doui_rect(result.rect))
+	}
+}
+
+@(private = "file")
 typography_section :: proc(id: string, text: ^design.Text) {
 	ctx := &doui_host.ctx
 	if section("Typography") {
-		typed_family, family_done := dk_field(
-			text.font_family,
-			{name = "insp-family", style = .Filled, variant = .Compact, label = "Font", height = doui.fixed(ROW_H)},
-		)
-		new_family := strings.trim_space(typed_family)
-		if family_done && new_family != "" && new_family != text.font_family {
-			set_css(id, "font-family", new_family)
-		}
+		family_button(id, text)
 
 		if pair() {
 			weight_id := doui.make_id(ctx, #location())
