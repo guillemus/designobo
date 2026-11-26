@@ -1,5 +1,7 @@
 package renderer
 
+import ft "../../vendor/doui/vendor/freetype"
+import hb "../../vendor/doui/vendor/harfbuzz"
 import "core:c"
 import "core:strings"
 
@@ -23,17 +25,17 @@ font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (Font_Inf
 		return info, false
 	}
 
-	library: FT_Library
-	if FT_Init_FreeType(&library) != 0 {
+	library: ft.FT_Library
+	if ft.FT_Init_FreeType(&library) != 0 {
 		return info, false
 	}
-	defer FT_Done_FreeType(library)
+	defer ft.FT_Done_FreeType(library)
 
-	face: FT_Face
-	if FT_New_Memory_Face(library, raw_data(bytes), c.long(len(bytes)), 0, &face) != 0 {
+	face: ft.FT_Face
+	if ft.FT_New_Memory_Face(library, raw_data(bytes), c.long(len(bytes)), 0, &face) != 0 {
 		return info, false
 	}
-	defer FT_Done_Face(face)
+	defer ft.FT_Done_Face(face)
 
 	if face.family_name == nil || face.units_per_em == 0 {
 		return info, false
@@ -53,7 +55,7 @@ font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (Font_Inf
 
 	os2_head: [6]u8
 	os2_read_size := c.ulong(len(os2_head))
-	os2_status := FT_Load_Sfnt_Table(face, c.ulong(hb_tag("OS/2")), 0, raw_data(os2_head[:]), &os2_read_size)
+	os2_status := ft.FT_Load_Sfnt_Table(face, c.ulong(hb.hb_tag("OS/2")), 0, raw_data(os2_head[:]), &os2_read_size)
 	if os2_status == 0 && os2_read_size >= 6 {
 		weight_class := int(os2_head[4]) << 8 | int(os2_head[5])
 		if weight_class >= 1 && weight_class <= 1000 {
@@ -61,18 +63,18 @@ font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (Font_Inf
 		}
 	}
 
-	if face.face_flags & FT_FACE_FLAG_MULTIPLE_MASTERS != 0 {
-		variation: ^FT_MM_Var
-		if FT_Get_MM_Var(face, &variation) == 0 {
+	if face.face_flags & ft.FT_FACE_FLAG_MULTIPLE_MASTERS != 0 {
+		variation: ^ft.FT_MM_Var
+		if ft.FT_Get_MM_Var(face, &variation) == 0 {
 			for i in 0 ..< int(variation.num_axis) {
 				axis := &variation.axis[i]
-				if axis.tag == c.ulong(hb_tag("wght")) {
+				if axis.tag == c.ulong(hb.hb_tag("wght")) {
 					info.variable = true
 					info.wght = {f32(axis.minimum) / FT_FIXED_ONE, f32(axis.maximum) / FT_FIXED_ONE}
 					info.weight = int(f32(axis.def) / FT_FIXED_ONE)
 				}
 			}
-			FT_Done_MM_Var(library, variation)
+			ft.FT_Done_MM_Var(library, variation)
 		}
 	}
 

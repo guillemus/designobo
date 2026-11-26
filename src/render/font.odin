@@ -1,5 +1,7 @@
 package renderer
 
+import ft "../../vendor/doui/vendor/freetype"
+import hb "../../vendor/doui/vendor/harfbuzz"
 import "base:runtime"
 import "core:c"
 import "core:slice"
@@ -40,8 +42,8 @@ Font :: struct {
 	wght:          f32, // the variable 'wght' axis value, 0 = the file's default
 	synth_italic:  bool, // italic asked for but the file is upright: outlines are sheared
 	state:         Font_State, // Ready once the file arrived and opened
-	face:          FT_Face,
-	harfbuzz_font: Hb_Font, // font units: HarfBuzz's default scale is the em
+	face:          ft.FT_Face,
+	harfbuzz_font: hb.Hb_Font, // font units: HarfBuzz's default scale is the em
 	em_per_unit:   f32, // em per font unit
 	ascent:        f32, // em, hhea
 	descent:       f32,
@@ -367,19 +369,19 @@ on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
 face_open :: proc(id: int) -> bool {
 	font := &state.fonts[id]
 	data := state.files[font.file].data
-	face: FT_Face
+	face: ft.FT_Face
 
-	open_error := FT_New_Memory_Face(state.freetype, raw_data(data), c.long(len(data)), 0, &face)
+	open_error := ft.FT_New_Memory_Face(state.freetype, raw_data(data), c.long(len(data)), 0, &face)
 	if open_error != 0 || face.units_per_em == 0 {
 		font.state = .Failed
 		return false
 	}
 
-	blob := hb_blob_create(raw_data(data), c.uint(len(data)), HB_MEMORY_MODE_READONLY, nil, nil)
-	hb_face := hb_face_create(blob, 0)
-	harfbuzz_font := hb_font_create(hb_face)
-	hb_face_destroy(hb_face)
-	hb_blob_destroy(blob)
+	blob := hb.hb_blob_create(raw_data(data), c.uint(len(data)), hb.HB_MEMORY_MODE_READONLY, nil, nil)
+	hb_face := hb.hb_face_create(blob, 0)
+	harfbuzz_font := hb.hb_font_create(hb_face)
+	hb.hb_face_destroy(hb_face)
+	hb.hb_blob_destroy(blob)
 	if font.wght != 0 {
 		face_set_weight(face, harfbuzz_font, font.wght)
 	}
@@ -395,8 +397,8 @@ face_open :: proc(id: int) -> bool {
 	font.line_gap = max(f32(line_gap_units) * font.em_per_unit, 0)
 
 	space_glyph: u32
-	_ = hb_font_get_nominal_glyph(harfbuzz_font, ' ', &space_glyph)
-	font.space_advance = f32(hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) * font.em_per_unit
+	_ = hb.hb_font_get_nominal_glyph(harfbuzz_font, ' ', &space_glyph)
+	font.space_advance = f32(hb.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) * font.em_per_unit
 	font.colr = font_has_colr(font)
 	font.state = .Ready
 
@@ -406,17 +408,17 @@ face_open :: proc(id: int) -> bool {
 // Sets a variable font's weight axis, as Chrome does with a face whose font-weight is a range:
 // the other axes keep their defaults.
 @(private = "file")
-face_set_weight :: proc(face: FT_Face, harfbuzz_font: Hb_Font, wght: f32) {
-	if face.face_flags & FT_FACE_FLAG_MULTIPLE_MASTERS == 0 {
+face_set_weight :: proc(face: ft.FT_Face, harfbuzz_font: hb.Hb_Font, wght: f32) {
+	if face.face_flags & ft.FT_FACE_FLAG_MULTIPLE_MASTERS == 0 {
 		return
 	}
 
-	mm_var: ^FT_MM_Var
-	if FT_Get_MM_Var(face, &mm_var) != 0 {
+	mm_var: ^ft.FT_MM_Var
+	if ft.FT_Get_MM_Var(face, &mm_var) != 0 {
 		return
 	}
 
-	defer FT_Done_MM_Var(state.freetype, mm_var)
+	defer ft.FT_Done_MM_Var(state.freetype, mm_var)
 
 	coords: [16]c.long
 	axis_count := min(int(mm_var.num_axis), len(coords))
@@ -425,7 +427,7 @@ face_set_weight :: proc(face: FT_Face, harfbuzz_font: Hb_Font, wght: f32) {
 	for i in 0 ..< axis_count {
 		axis := &mm_var.axis[i]
 		coords[i] = axis.def
-		if axis.tag == c.ulong(hb_tag("wght")) {
+		if axis.tag == c.ulong(hb.hb_tag("wght")) {
 			coords[i] = clamp(c.long(wght * 65536), axis.minimum, axis.maximum)
 			found = true
 		}
@@ -435,9 +437,9 @@ face_set_weight :: proc(face: FT_Face, harfbuzz_font: Hb_Font, wght: f32) {
 		return
 	}
 
-	_ = FT_Set_Var_Design_Coordinates(face, c.uint(axis_count), raw_data(coords[:]))
-	variation := Hb_Variation{hb_tag("wght"), wght}
-	hb_font_set_variations(harfbuzz_font, &variation, 1)
+	_ = ft.FT_Set_Var_Design_Coordinates(face, c.uint(axis_count), raw_data(coords[:]))
+	variation := hb.Hb_Variation{hb.hb_tag("wght"), wght}
+	hb.hb_font_set_variations(harfbuzz_font, &variation, 1)
 }
 
 // Whether the face serves `codepoint`: in its slice's ranges (CSS unicode-range) and in its cmap.
@@ -447,7 +449,7 @@ font_has :: proc(font: ^Font, codepoint: rune) -> bool {
 	}
 
 	glyph: u32
-	return bool(hb_font_get_nominal_glyph(font.harfbuzz_font, codepoint, &glyph))
+	return bool(hb.hb_font_get_nominal_glyph(font.harfbuzz_font, codepoint, &glyph))
 }
 
 file_has :: proc(file: ^Font_File, codepoint: rune) -> bool {

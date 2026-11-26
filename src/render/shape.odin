@@ -1,5 +1,8 @@
 package renderer
 
+import hb "../../vendor/doui/vendor/harfbuzz"
+import sb "../../vendor/doui/vendor/sheenbidi"
+import "../../vendor/doui/vendor/unibreak"
 import "core:c"
 import "core:strconv"
 import "core:strings"
@@ -52,7 +55,7 @@ Shape_Run :: struct {
 }
 
 Shaper :: struct {
-	buffer:       Hb_Buffer,
+	buffer:       hb.Hb_Buffer,
 	scripts:      rawptr, // SheenBidi script locator
 	cache:        map[u64]Shaped,
 	pool:         [dynamic]Shaped_Glyph,
@@ -65,9 +68,9 @@ Shaper :: struct {
 	breaks:       [dynamic]u8,
 	run:          [dynamic]Shaped_Glyph,
 	families:     [dynamic]int, // a span's fallback fonts, best first
-	features:     [dynamic]Hb_Feature, // the paragraph's features, by byte range
+	features:     [dynamic]hb.Hb_Feature, // the paragraph's features, by byte range
 	// Interned OpenType feature sets of text and spans; 0 is none.
-	feature_sets: [dynamic][]Hb_Feature,
+	feature_sets: [dynamic][]hb.Hb_Feature,
 	feature_ids:  map[string]u16,
 }
 
@@ -78,8 +81,8 @@ BF_HIDDEN :: 4 // no loaded font covers the character yet
 SHAPE_POOL_MAX :: 600_000 // glyphs; the cache restarts empty past this at the next frame
 
 shaper_init :: proc(shaper: ^Shaper) {
-	shaper.buffer = hb_buffer_create()
-	shaper.scripts = SBScriptLocatorCreate()
+	shaper.buffer = hb.hb_buffer_create()
+	shaper.scripts = sb.SBScriptLocatorCreate()
 
 	shaper.cache = make(map[u64]Shaped, 1024, state.allocator)
 	shaper.pool = make([dynamic]Shaped_Glyph, 0, 1 << 14, state.allocator)
@@ -93,8 +96,8 @@ shaper_init :: proc(shaper: ^Shaper) {
 	shaper.font = make([dynamic]i32, 0, 256, state.allocator)
 	shaper.run = make([dynamic]Shaped_Glyph, 0, 256, state.allocator)
 	shaper.families = make([dynamic]int, 0, 16, state.allocator)
-	shaper.features = make([dynamic]Hb_Feature, 0, 16, state.allocator)
-	shaper.feature_sets = make([dynamic][]Hb_Feature, 0, 16, state.allocator)
+	shaper.features = make([dynamic]hb.Hb_Feature, 0, 16, state.allocator)
+	shaper.feature_sets = make([dynamic][]hb.Hb_Feature, 0, 16, state.allocator)
 	append(&shaper.feature_sets, nil)
 	shaper.feature_ids = make(map[string]u16, 16, state.allocator)
 }
@@ -115,7 +118,7 @@ feature_intern :: proc(text: string) -> u16 {
 		return 0
 	}
 
-	set := make([dynamic]Hb_Feature, 0, 4, state.allocator)
+	set := make([dynamic]hb.Hb_Feature, 0, 4, state.allocator)
 	rest := text
 
 	for part in strings.fields_iterator(&rest) {
@@ -131,7 +134,7 @@ feature_intern :: proc(text: string) -> u16 {
 			feature_value = u32(parsed)
 		}
 
-		feature := Hb_Feature{hb_tag(tag), feature_value, 0, max(u32)}
+		feature := hb.Hb_Feature{hb.hb_tag(tag), feature_value, 0, max(u32)}
 		append(&set, feature)
 	}
 
@@ -213,7 +216,7 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 	bytes := raw_data(text)
 
 	// Breaks: libunibreak marks the opportunity after each character's last byte.
-	set_linebreaks_utf8(bytes, c.size_t(text_len), nil, raw_data(shaper.breaks))
+	unibreak.set_linebreaks_utf8(bytes, c.size_t(text_len), nil, raw_data(shaper.breaks))
 
 	for &char_flag in shaper.char_flags[:text_len] {
 		char_flag = 0
@@ -225,23 +228,23 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 		}
 
 		break_after := shaper.breaks[offset - 1]
-		if break_after == LINEBREAK_ALLOWBREAK || break_after == LINEBREAK_MUSTBREAK {
+		if break_after == unibreak.LINEBREAK_ALLOWBREAK || break_after == unibreak.LINEBREAK_MUSTBREAK {
 			shaper.char_flags[offset] |= BF_SOFT
 		}
 	}
 
-	set_graphemebreaks_utf8(bytes, c.size_t(text_len), nil, raw_data(shaper.breaks))
+	unibreak.set_graphemebreaks_utf8(bytes, c.size_t(text_len), nil, raw_data(shaper.breaks))
 	for _, offset in text {
-		if offset == 0 || shaper.breaks[offset - 1] == GRAPHEMEBREAK_BREAK {
+		if offset == 0 || shaper.breaks[offset - 1] == unibreak.GRAPHEMEBREAK_BREAK {
 			shaper.char_flags[offset] |= BF_GRAPHEME
 		}
 	}
 
 	// Bidi levels per byte. SheenBidi stops a paragraph at a separator other than '\n' (CR, U+2029):
 	// the rest continues with the first paragraph's direction.
-	sequence := SB_Codepoint_Sequence{0, bytes, uint(text_len)}
-	algorithm := SBAlgorithmCreate(&sequence)
-	base_level: u8 = SB_LEVEL_DEFAULT_LTR
+	sequence := sb.SB_Codepoint_Sequence{0, bytes, uint(text_len)}
+	algorithm := sb.SBAlgorithmCreate(&sequence)
+	base_level: u8 = sb.SB_LEVEL_DEFAULT_LTR
 
 	switch direction {
 	case .Auto:
@@ -252,10 +255,10 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 	}
 
 	for offset := 0; offset < text_len; {
-		paragraph := SBAlgorithmCreateParagraph(algorithm, uint(offset), uint(text_len - offset), base_level)
+		paragraph := sb.SBAlgorithmCreateParagraph(algorithm, uint(offset), uint(text_len - offset), base_level)
 		if paragraph == nil {
 			fallback_level := base_level
-			if base_level == SB_LEVEL_DEFAULT_LTR {
+			if base_level == sb.SB_LEVEL_DEFAULT_LTR {
 				fallback_level = 0
 			}
 
@@ -267,24 +270,24 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 		}
 
 		if offset == 0 {
-			result.base_level = SBParagraphGetBaseLevel(paragraph)
+			result.base_level = sb.SBParagraphGetBaseLevel(paragraph)
 			base_level = result.base_level
 		}
 
-		paragraph_len := int(SBParagraphGetLength(paragraph))
-		paragraph_levels := SBParagraphGetLevelsPtr(paragraph)[:paragraph_len]
+		paragraph_len := int(sb.SBParagraphGetLength(paragraph))
+		paragraph_levels := sb.SBParagraphGetLevelsPtr(paragraph)[:paragraph_len]
 		copy(shaper.levels[offset:offset + paragraph_len], paragraph_levels)
-		SBParagraphRelease(paragraph)
+		sb.SBParagraphRelease(paragraph)
 		offset += max(paragraph_len, 1)
 	}
 
-	SBAlgorithmRelease(algorithm)
+	sb.SBAlgorithmRelease(algorithm)
 
 	// Script runs, with common and inherited characters resolved to their neighbours'.
-	SBScriptLocatorLoadCodepoints(shaper.scripts, &sequence)
-	for SBScriptLocatorMoveNext(shaper.scripts) {
-		agent := SBScriptLocatorGetAgent(shaper.scripts)
-		run_script := hb_script_from_iso15924_tag(SBScriptGetUnicodeTag(agent.script))
+	sb.SBScriptLocatorLoadCodepoints(shaper.scripts, &sequence)
+	for sb.SBScriptLocatorMoveNext(shaper.scripts) {
+		agent := sb.SBScriptLocatorGetAgent(shaper.scripts)
+		run_script := hb.hb_script_from_iso15924_tag(sb.SBScriptGetUnicodeTag(agent.script))
 		for &byte_script in shaper.script[agent.offset:][:agent.length] {
 			byte_script = run_script
 		}
@@ -299,15 +302,15 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 	clear(&shaper.features)
 
 	if no_ligatures {
-		no_liga := Hb_Feature{hb_tag("liga"), 0, 0, max(u32)}
-		no_clig := Hb_Feature{hb_tag("clig"), 0, 0, max(u32)}
+		no_liga := hb.Hb_Feature{hb.hb_tag("liga"), 0, 0, max(u32)}
+		no_clig := hb.Hb_Feature{hb.hb_tag("clig"), 0, 0, max(u32)}
 		append(&shaper.features, no_liga, no_clig)
 	}
 
 	// HarfBuzz matches the ranges against clusters, which are byte offsets of the paragraph.
 	for run in runs {
 		for feature in shaper.feature_sets[run.features] {
-			ranged_feature := Hb_Feature{feature.tag, feature.value, u32(run.from), u32(run.to)}
+			ranged_feature := hb.Hb_Feature{feature.tag, feature.value, u32(run.from), u32(run.to)}
 			append(&shaper.features, ranged_feature)
 		}
 	}
@@ -644,7 +647,7 @@ han_preference :: proc(text: string) -> Han_Pref {
 // Shapes text[from:to] with its font, level and script, the whole paragraph as context, and
 // appends the glyphs to the pool in logical order.
 @(private = "file")
-shape_run :: proc(text: string, from, to: int, features: []Hb_Feature, result: ^Shaped) {
+shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result: ^Shaped) {
 	shaper := &state.shaper
 	font_idx := int(shaper.font[from])
 
@@ -659,32 +662,32 @@ shape_run :: proc(text: string, from, to: int, features: []Hb_Feature, result: ^
 	clear(&shaper.run)
 	if font != nil && font.state == .Ready {
 		buffer := shaper.buffer
-		hb_buffer_clear_contents(buffer)
-		hb_buffer_add_utf8(buffer, raw_data(text), c.int(len(text)), c.uint(from), c.int(to - from))
+		hb.hb_buffer_clear_contents(buffer)
+		hb.hb_buffer_add_utf8(buffer, raw_data(text), c.int(len(text)), c.uint(from), c.int(to - from))
 
-		direction: c.int = HB_DIRECTION_LTR
+		direction: c.int = hb.HB_DIRECTION_LTR
 		if rtl {
-			direction = HB_DIRECTION_RTL
+			direction = hb.HB_DIRECTION_RTL
 		}
 
-		hb_buffer_set_direction(buffer, direction)
-		hb_buffer_set_script(buffer, shaper.script[from])
+		hb.hb_buffer_set_direction(buffer, direction)
+		hb.hb_buffer_set_script(buffer, shaper.script[from])
 
 		flags: u32
 		if from == 0 {
-			flags |= HB_BUFFER_FLAG_BOT
+			flags |= hb.HB_BUFFER_FLAG_BOT
 		}
 
 		if to == len(text) {
-			flags |= HB_BUFFER_FLAG_EOT
+			flags |= hb.HB_BUFFER_FLAG_EOT
 		}
 
-		hb_buffer_set_flags(buffer, flags)
-		hb_shape(font.harfbuzz_font, buffer, raw_data(features), c.uint(len(features)))
+		hb.hb_buffer_set_flags(buffer, flags)
+		hb.hb_shape(font.harfbuzz_font, buffer, raw_data(features), c.uint(len(features)))
 
 		count: c.uint
-		glyph_infos := hb_buffer_get_glyph_infos(buffer, &count)
-		positions := hb_buffer_get_glyph_positions(buffer, &count)
+		glyph_infos := hb.hb_buffer_get_glyph_infos(buffer, &count)
+		positions := hb.hb_buffer_get_glyph_positions(buffer, &count)
 
 		for i in 0 ..< int(count) {
 			info := glyph_infos[i]

@@ -1,5 +1,7 @@
 package renderer
 
+import ft "../../vendor/doui/vendor/freetype"
+import hb "../../vendor/doui/vendor/harfbuzz"
 import "core:c"
 import "core:math"
 
@@ -12,7 +14,7 @@ SYNTHETIC_SKEW :: 0.25
 
 // The glyph slot's outline in font units, y up; valid until the font's next glyph load.
 Outline :: struct {
-	outline: ^FT_Outline,
+	outline: ^ft.FT_Outline,
 }
 
 Cell_Box :: struct {
@@ -21,20 +23,20 @@ Cell_Box :: struct {
 
 @(private = "file")
 scratch: struct {
-	points:   [dynamic]FT_Vector,
+	points:   [dynamic]ft.FT_Vector,
 	tags:     [dynamic]u8,
 	contours: [dynamic]u16,
 }
 
 glyph_outline :: proc(font: ^Font, glyph: u32) -> (Outline, bool) {
-	load_flags: i32 = FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_IGNORE_TRANSFORM
-	load_error := FT_Load_Glyph(font.face, c.uint(glyph), load_flags)
+	load_flags: i32 = ft.FT_LOAD_NO_SCALE | ft.FT_LOAD_NO_HINTING | ft.FT_LOAD_NO_BITMAP | ft.FT_LOAD_IGNORE_TRANSFORM
+	load_error := ft.FT_Load_Glyph(font.face, c.uint(glyph), load_flags)
 	if load_error != 0 {
 		return {}, false
 	}
 
 	slot := font.face.glyph
-	is_outline := slot.format == hb_tag("outl")
+	is_outline := slot.format == hb.hb_tag("outl")
 	is_empty := slot.outline.n_points == 0 || slot.outline.n_contours == 0
 	if !is_outline || is_empty {
 		return {}, false
@@ -44,8 +46,8 @@ glyph_outline :: proc(font: ^Font, glyph: u32) -> (Outline, bool) {
 		outline = &slot.outline,
 	}
 	if font.synth_italic {
-		skew := FT_Matrix{1 << 16, c.long(SYNTHETIC_SKEW * (1 << 16)), 0, 1 << 16}
-		FT_Outline_Transform(outline.outline, &skew)
+		skew := ft.FT_Matrix{1 << 16, c.long(SYNTHETIC_SKEW * (1 << 16)), 0, 1 << 16}
+		ft.FT_Outline_Transform(outline.outline, &skew)
 	}
 
 	return outline, true
@@ -100,7 +102,7 @@ raster_outline :: proc(page: ^Shelf_Page, glyph: Outline, scale, shift_x: f32, x
 	copy(scratch.tags[:], source.tags[:point_count])
 	copy(scratch.contours[:], source.contours[:source.n_contours])
 
-	outline := FT_Outline {
+	outline := ft.FT_Outline {
 		n_contours = source.n_contours,
 		n_points   = source.n_points,
 		points     = raw_data(scratch.points),
@@ -117,22 +119,22 @@ raster_outline :: proc(page: ^Shelf_Page, glyph: Outline, scale, shift_x: f32, x
 	}
 
 	cell_start := int(y * page.size + x)
-	target := FT_Bitmap {
+	target := ft.FT_Bitmap {
 		rows       = c.uint(h),
 		width      = c.uint(w),
 		pitch      = c.int(page.size),
 		buffer     = raw_data(page.data[cell_start:]),
 		num_grays  = 256,
-		pixel_mode = FT_PIXEL_MODE_GRAY,
+		pixel_mode = ft.FT_PIXEL_MODE_GRAY,
 	}
 
-	params := FT_Raster_Params {
+	params := ft.FT_Raster_Params {
 		target = &target,
 		source = &outline,
-		flags  = FT_RASTER_FLAG_AA,
+		flags  = ft.FT_RASTER_FLAG_AA,
 	}
 
-	_ = FT_Outline_Render(state.freetype, &outline, &params)
+	_ = ft.FT_Outline_Render(state.freetype, &outline, &params)
 	page.dirty_y0 = min(page.dirty_y0, y)
 	page.dirty_y1 = max(page.dirty_y1, y + h)
 }

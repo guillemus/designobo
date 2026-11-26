@@ -1,5 +1,6 @@
 package renderer
 
+import ft "../../vendor/doui/vendor/freetype"
 import "../prof"
 import "base:runtime"
 import "core:math"
@@ -8,7 +9,7 @@ import "core:slice"
 
 State :: struct {
 	allocator:                 runtime.Allocator, // what the caches allocate from
-	freetype:                  FT_Library,
+	freetype:                  ft.FT_Library,
 	css_w, css_h, pixel_ratio: f32,
 	camera:                    Camera,
 	background:                Color,
@@ -131,7 +132,7 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 
 	allocator := context.allocator
 	state.allocator = allocator
-	if FT_Init_FreeType(&state.freetype) != 0 {
+	if ft.FT_Init_FreeType(&state.freetype) != 0 {
 		return false
 	}
 

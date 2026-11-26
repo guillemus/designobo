@@ -1,5 +1,6 @@
 package renderer
 
+import "../../vendor/doui/vendor/unibreak"
 import "../arena"
 import "base:runtime"
 import "core:c"
@@ -475,9 +476,9 @@ breaks :: proc(words: bool) -> []u8 {
 	text_len := c.size_t(len(edit.text))
 	if text_len > 0 {
 		if words {
-			set_wordbreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
+			unibreak.set_wordbreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
 		} else {
-			set_graphemebreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
+			unibreak.set_graphemebreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
 		}
 	}
 

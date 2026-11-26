@@ -1,12 +1,13 @@
 package renderer
 
+import "../../vendor/doui/vendor/resvg"
 import "../prof"
 import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:strings"
 
-// SVG nodes are parsed once by resvg (svgr.odin) and rasterised at the size they cover on
+// SVG nodes are parsed once by resvg and rasterised at the size they cover on
 // screen. Small rasters share RGBA atlas pages so a screen full of icons stays one draw
 // call; large ones get their own texture under a byte budget. Both are evictable.
 SVG_PAGE_SIZE :: 1024
@@ -29,7 +30,7 @@ SVG_KEY_TAIL :: 5
 Svg :: struct {
 	key:     string, // owned: markup + '\x00' + color, also the intern key
 	color:   Color, // currentColor
-	doc:     Svgr_Doc, // parsed on first draw; nil before and when the markup failed
+	doc:     resvg.Svgr_Doc, // parsed on first draw; nil before and when the markup failed
 	failed:  bool,
 	used:    bool, // sweep mark
 	latest:  u64, // newest raster, drawn scaled while over the raster budget
@@ -103,7 +104,7 @@ svg_release :: proc(id: int) {
 	svg_forget_rasters(u64(id))
 
 	if svg.doc != nil {
-		svgr_free(svg.doc)
+		resvg.svgr_free(svg.doc)
 	}
 
 	delete_key(&state.svg_ids, svg.key)
@@ -316,7 +317,14 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	pixels := make([]u8, int(raster.w * row_count * 4), context.temp_allocator)
 	{
 		prof.zone("svg raster")
-		drawn := svgr_render(svg.doc, u32(raster.w), u32(raster.h), u32(raster.rows), u32(row_count), raw_data(pixels))
+		drawn := resvg.svgr_render(
+			svg.doc,
+			u32(raster.w),
+			u32(raster.h),
+			u32(raster.rows),
+			u32(row_count),
+			raw_data(pixels),
+		)
 		svg.failed ||= !drawn
 	}
 
@@ -441,7 +449,7 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 
 	if svg.doc == nil && !svg.failed {
 		markup := svg_markup(svg)
-		svg.doc = svgr_parse(raw_data(markup), len(markup), color_u32(svg.color))
+		svg.doc = resvg.svgr_parse(raw_data(markup), len(markup), color_u32(svg.color))
 		svg.failed = svg.doc == nil
 	}
 
