@@ -9,6 +9,7 @@ import "db"
 import "design"
 import "look"
 import "platform"
+import "render"
 import "theme"
 
 EDITOR_MAX_W :: f32(1240)
@@ -19,7 +20,7 @@ EDITOR_CARD_RADIUS :: f32(14)
 EDITOR_POP_W :: f32(300)
 EDITOR_POP_DEFAULT_H :: f32(240)
 EDITOR_POP_MARGIN :: f32(16)
-EDITOR_POP_OVERLAP :: f32(24)
+EDITOR_POP_GAP :: f32(8)
 EDITOR_SCREEN_MARGIN_X :: f32(64)
 EDITOR_SCREEN_MARGIN_Y :: f32(96)
 EDITOR_MIN_BODY_H :: f32(320)
@@ -32,6 +33,9 @@ Editor_Pop :: enum u8 {
 	None,
 	Corners,
 	Shadows,
+	Font,
+	Spacing,
+	Tracking,
 }
 
 Editor_Slider :: enum u8 {
@@ -39,7 +43,14 @@ Editor_Slider :: enum u8 {
 	Radius,
 	Softness,
 	Strength,
+	Spacing,
+	Tracking,
 }
+
+SPACING_MIN_REM :: 0.1
+SPACING_MAX_REM :: 0.5
+TRACKING_MIN_EM :: -0.05
+TRACKING_MAX_EM :: 0.2
 
 Theme_Editor :: struct {
 	open:       bool,
@@ -47,7 +58,8 @@ Theme_Editor :: struct {
 	theme_id:   i64,
 	name:       string,
 	draft:      design.Theme,
-	guidelines: [dynamic]string,
+	guidelines: string,
+	email:      string,
 	dark:       bool,
 	pop:        Editor_Pop,
 	pop_anchor: Rect,
@@ -131,7 +143,7 @@ theme_editor_open :: proc(theme_id: i64) {
 	theme_editor.theme_id = theme_id
 	theme_editor.creating = false
 	theme_editor.dark = theme_panel.dark
-	theme_editor.pop = .None
+	theme_editor_reset_pop()
 	theme_editor.open = true
 }
 
@@ -153,18 +165,28 @@ theme_editor_new :: proc(from: ^design.Theme, name: string, guidelines: string) 
 	theme_editor.theme_id = 0
 	theme_editor.creating = true
 	theme_editor.dark = theme_panel.dark
-	theme_editor.pop = .None
+	theme_editor_reset_pop()
 	theme_editor.open = true
 }
 
+theme_editor_reset_pop :: proc() {
+	theme_editor.email = ""
+	theme_editor.pop = .None
+}
+
 theme_editor_load_guidelines :: proc(text: string, allocator := context.allocator) {
-	theme_editor.guidelines = make([dynamic]string, allocator)
+	theme_editor.guidelines = strings.clone(guideline_lines(text), allocator)
+}
+
+guideline_lines :: proc(text: string) -> string {
+	lines := make([dynamic]string, tick_alloc())
 	for line in strings.split_lines(text, tick_alloc()) {
 		trimmed := strings.trim_space(line)
-		if trimmed == "" do continue
-
-		append(&theme_editor.guidelines, strings.clone(trimmed, allocator))
+		if trimmed != "" {
+			append(&lines, trimmed)
+		}
 	}
+	return strings.join(lines[:], "\n", tick_alloc())
 }
 
 theme_editor_set :: proc(name, value: string) {
@@ -202,12 +224,16 @@ editor_value :: proc(name: string) -> string {
 }
 
 editor_px :: proc(name: string, fallback: f64 = 0) -> f64 {
-	value, found := design.theme_value(&theme_editor.draft, name, theme_editor.dark)
+	return theme_px(&theme_editor.draft, name, theme_editor.dark, fallback)
+}
+
+theme_px :: proc(vars: ^design.Theme, name: string, dark: bool, fallback: f64 = 0) -> f64 {
+	value, found := design.theme_value(vars, name, dark)
 	if !found {
 		return fallback
 	}
 
-	resolved, _, resolved_ok := design.substitute_vars(value, &theme_editor.draft, theme_editor.dark)
+	resolved, _, resolved_ok := design.substitute_vars(value, vars, dark)
 	if !resolved_ok {
 		return fallback
 	}
@@ -299,12 +325,15 @@ theme_editor_save :: proc() {
 	}
 
 	vars := theme_db_vars(theme_editor.draft.vars, tick_alloc())
-	guidelines := strings.join(theme_editor.guidelines[:], "\n", tick_alloc())
+	guidelines := guideline_lines(theme_editor.guidelines)
 
+	on_dashboard := app.screen == .Dashboard
 	db.begin()
 	if theme_editor.creating {
 		new_theme_id := db.create_theme(name, vars, guidelines)
-		db.set_project_theme(app.project.id, new_theme_id)
+		if !on_dashboard {
+			db.set_project_theme(app.project.id, new_theme_id)
+		}
 	} else {
 		old_vars := db.theme_vars(theme_editor.theme_id, tick_alloc())
 		for value in vars {
@@ -328,15 +357,26 @@ theme_editor_save :: proc() {
 			}
 		}
 	}
-	db.project_touch(app.project.id)
+	if !on_dashboard {
+		db.project_touch(app.project.id)
+	}
 	db.commit()
 
 	theme_editor.open = false
-	theme_reload()
+	if on_dashboard {
+		open_dashboard()
+	} else {
+		theme_reload()
+	}
 }
 
 theme_editor_ui :: proc() {
-	if !theme_editor.open do return
+	if !theme_editor.open {
+		if font_picker_targets_any(.Theme_Var) {
+			font_picker_close()
+		}
+		return
+	}
 
 	ctx := &doui_host.ctx
 	if !platform.state.down {
@@ -351,14 +391,21 @@ theme_editor_ui :: proc() {
 	style.gap = 0
 
 	open := true
-	if doui.dialog(ctx, &open, {width = width, no_close = true, alert = true, clip = true, style = style}) {
+	if doui.dialog(ctx, &open, {width = width, no_close = true, clip = true, style = style}) {
 		theme_editor_body(width, body_h, style.panel.radius)
 		editor_popover()
 		color_picker()
+		font_picker_ui(.Theme_Var)
 	}
 
 	if !open {
 		switch {
+		case ctx.pointer.pressed[.Left]:
+			color_picker_close()
+			theme_editor.pop = .None
+			theme_editor.open = false
+		case font_picker_targets_any(.Theme_Var):
+			font_picker_close()
 		case picker.target == .Theme_Var:
 			color_picker_close()
 		case theme_editor.pop != .None:
@@ -419,7 +466,7 @@ editor_header :: proc() {
 			theme_editor.name,
 			{
 				name = "theme-name",
-				style = .Filled,
+				style = .Input,
 				variant = .Compact,
 				weight = .Semibold,
 				label = "Theme name",
@@ -587,6 +634,7 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 		fill         = card_fill,
 		border       = card_border,
 		border_width = card_border_width,
+		border_above = true,
 		clip         = true,
 		key          = card_key,
 	}
@@ -838,71 +886,64 @@ fonts_section :: proc() {
 
 	border := theme_editor_color("border")
 	if editor_section("Fonts") {
-		if doui.column(ctx, {width = doui.grow()}) {
+		if doui.column(ctx, {width = doui.grow(), gap = 4}) {
 			for row, row_idx in FONT_ROWS {
 				var_name := row[0]
 				label := row[1]
 				sample := row[2]
 				if !has_var(var_name) do continue
 
+				_ = doui.leaf(
+					ctx,
+					{width = doui.grow(), height = doui.fixed(1), fill = border, key = u64(row_idx + 1)},
+				)
+
 				line := doui.Box {
-					dir = .Row,
-					width = doui.grow(),
-					padding = doui.pad(0, 14),
-					gap = 16,
-					align = .Center,
-					border = border,
-					border_sides = {top = 1},
-					key = u64(row_idx + 1),
+					dir     = .Row,
+					width   = doui.grow(),
+					padding = doui.pad(12, 12),
+					gap     = 16,
+					align   = .Center,
+					radius  = 10,
+					key     = u64(row_idx + 1),
 				}
-				if doui.row(ctx, line) {
-					if doui.column(ctx, {width = doui.fixed(180), gap = 2}) {
-						dk_label(label, {family = editor_sans(), size = 13, weight = .Medium, color = editor_ink()})
-
-						family := editor_family(var_name)
-						typed, done := dk_field(
-							family,
-							{
-								name = tprintf("theme-font-%s", var_name),
-								style = .Bare,
-								pad = 0,
-								size = 12,
-								family = editor_sans(),
-								color = editor_muted(),
-								label = label,
-								height = doui.fixed(18),
-							},
-						)
-						trimmed := strings.trim_space(typed)
-						if done && trimmed != "" && trimmed != family {
-							theme_editor_set(var_name, font_stack(trimmed, var_name))
-						}
+				editor_target(label, .Font, line, var_name)
+				if doui.column(ctx, {width = doui.fixed(180), gap = 2}) {
+					dk_label(label, {family = editor_sans(), size = 13, weight = .Medium, color = editor_ink()})
+					if doui.row(ctx, {gap = 4, align = .Center}) {
+						dk_label(editor_family(var_name), {family = editor_sans(), size = 12, color = editor_muted()})
+						dk_icon(.Chevron_Down, editor_muted(), 12)
 					}
-
-					sample_size := f32(22)
-					if var_name == "font-mono" {
-						sample_size = 16
-					}
-
-					sample_weight := look.Weight.Regular
-					if var_name == "font-sans" {
-						sample_weight = .Semibold
-					}
-
-					dk_label(
-						sample,
-						{
-							family = editor_family(var_name),
-							size = sample_size,
-							weight = sample_weight,
-							color = editor_ink(),
-							width = doui.grow(),
-						},
-					)
 				}
+
+				sample_size := f32(22)
+				if var_name == "font-mono" {
+					sample_size = 16
+				}
+
+				sample_weight := look.Weight.Regular
+				if var_name == "font-sans" {
+					sample_weight = .Semibold
+				}
+
+				dk_label(
+					sample,
+					{
+						family = editor_family(var_name),
+						size = sample_size,
+						weight = sample_weight,
+						color = editor_ink(),
+						width = doui.grow(),
+					},
+				)
+				doui.leave(ctx)
 			}
 		}
 	}
+}
+
+theme_font_use :: proc(slot, family: string) {
+	theme_editor_set(slot, font_stack(family, slot))
 }
 
 font_stack :: proc(family, name: string) -> string {
@@ -936,19 +977,18 @@ context_section :: proc(content_w: f32) {
 				doui.gap(ctx, 4)
 
 				dk_label("Email", {family = editor_sans(), size = 13, weight = .Medium, color = editor_ink()})
-				input := doui.Box {
-					dir          = .Row,
-					width        = doui.grow(),
-					height       = doui.fixed(34),
-					padding      = doui.pad(12, 0),
-					align        = .Center,
-					radius       = f32(editor_px("radius-md", 8)),
-					fill         = theme_editor_color("background"),
-					border       = theme_editor_color("input"),
-					border_width = 1,
-				}
-				if doui.row(ctx, input) {
-					dk_label("you@company.com", {family = editor_sans(), size = 13, color = editor_muted()})
+				typed, _ := dk_field(
+					theme_editor.email,
+					{
+						name = "theme-preview-email",
+						label = "Email",
+						placeholder = "you@company.com",
+						height = doui.fixed(34),
+						look = preview_input_look(),
+					},
+				)
+				if typed != theme_editor.email {
+					theme_editor.email = strings.clone(typed, swap_alloc(&theme_editor.mem))
 				}
 				doui.gap(ctx, 6)
 
@@ -1040,13 +1080,24 @@ context_card :: proc(width: f32, title: string, key: int, loc := #caller_locatio
 }
 
 sample_button :: proc(text, kind: string, loc := #caller_location) {
+	ctx := &doui_host.ctx
+	id := doui.make_id(ctx, loc)
+	hovered := doui.interact(ctx, id).hovered
+	card := theme_editor_color("card")
+
 	fill: Color
 	line: Color
 	color := theme_editor_color("foreground")
+	hover_fill := theme_editor_color("accent")
+	hover_color := theme_editor_color("accent-foreground")
 	switch kind {
 	case "primary", "secondary", "destructive":
 		fill = theme_editor_color(kind)
 		color = theme_editor_color(tprintf("%s-foreground", kind))
+		faded := fill
+		faded.a = u8(f32(fill.a) * (kind == "secondary" ? 0.8 : 0.9))
+		hover_fill = color_over(faded, card)
+		hover_color = color
 	case "ghost":
 	case:
 		line = theme_editor_color("border")
@@ -1059,17 +1110,23 @@ sample_button :: proc(text, kind: string, loc := #caller_location) {
 	}
 
 	button := doui.Box {
-		height       = doui.fixed(34),
-		padding      = doui.pad(14, 0),
-		justify      = .Center,
-		radius       = f32(editor_px("radius-md", 8)),
-		fill         = fill,
-		border       = line,
+		height = doui.fixed(34),
+		padding = doui.pad(14, 0),
+		justify = .Center,
+		radius = f32(editor_px("radius-md", 8)),
+		fill = fill,
+		border = line,
 		border_width = line_width,
+		hover = {fill = hover_fill},
+		role = .Button,
+		label = text,
 	}
-	if doui.column(&doui_host.ctx, button, loc) {
-		dk_label(text, {family = editor_sans(), size = 13, weight = .Medium, color = color})
+	if hovered {
+		color = hover_color
 	}
+	doui.enter_node(ctx, id, button)
+	dk_label(text, {family = editor_sans(), size = 13, weight = .Medium, color = color})
+	doui.leave(ctx)
 }
 
 sample_badge :: proc(text, kind: string, loc := #caller_location) {
@@ -1103,75 +1160,123 @@ sample_badge :: proc(text, kind: string, loc := #caller_location) {
 	}
 }
 
-@(deferred_out = theme_end)
-clickable_group :: proc(name: string, pop: Editor_Pop, loc := #caller_location) -> bool {
+editor_pop_is :: proc(pop: Editor_Pop) -> bool {
+	return theme_editor.pop == pop
+}
+
+editor_pop_toggle :: proc(pop: Editor_Pop, anchor: Rect) {
+	if editor_pop_is(pop) {
+		theme_editor.pop = .None
+		return
+	}
+
+	theme_editor.pop = pop
+	theme_editor.pop_anchor = anchor
+	theme_editor.pop_tick = clock.ticks
+	color_picker_close()
+}
+
+theme_font_pick :: proc(slot: string, anchor: Rect) {
+	theme_editor.pop = .None
+	font_picker_toggle(slot, editor_family(slot), 400, anchor, .Theme_Var)
+}
+
+editor_target :: proc(name: string, pop: Editor_Pop, box: doui.Box, slot := "", loc := #caller_location) {
 	ctx := &doui_host.ctx
-	is_open := theme_editor.pop == pop
-	id := doui.make_id(ctx, loc)
+	id := doui.make_id(ctx, loc, box.key)
 	interaction := doui.interact(ctx, id)
 
 	if dk_press(interaction) {
-		if is_open {
-			theme_editor.pop = .None
+		anchor: Rect
+		if previous, ok := ctx.previous[id]; ok {
+			anchor = doui_rect(previous.rect)
+		}
+		if pop == .Font {
+			theme_font_pick(slot, anchor)
 		} else {
-			theme_editor.pop = pop
-			if previous, ok := ctx.previous[id]; ok {
-				theme_editor.pop_anchor = doui_rect(previous.rect)
-			}
-			theme_editor.pop_tick = clock.ticks
-			color_picker_close()
+			editor_pop_toggle(pop, anchor)
 		}
 	}
 
-	group_border: Color
-	if is_open {
-		group_border = theme.ACCENT
+	target := box
+	target.clickable = true
+	target.cursor = .Pointer
+	target.role = .Button
+	target.label = name
+	target.border_above = true
+	target.border_width = max(target.border_width, 1)
+	selected := editor_pop_is(pop)
+	if pop == .Font {
+		selected = font_picker_targets(slot, .Theme_Var)
 	}
+	if selected {
+		target.border = theme.ACCENT
+		target.border_width = 2
+	} else {
+		target.hover = {
+			border = editor_muted(),
+		}
+	}
+	doui.enter_node(ctx, id, target)
+}
 
+@(deferred_out = theme_end)
+clickable_group :: proc(name: string, pop: Editor_Pop, loc := #caller_location) -> bool {
 	box := doui.Box {
 		dir          = .Row,
 		width        = doui.grow(),
 		padding      = doui.all(10),
 		gap          = EDITOR_GAP,
 		radius       = EDITOR_CARD_RADIUS + 4,
-		border       = group_border,
 		border_width = 2,
-		clickable    = true,
-		cursor       = .Pointer,
-		role         = .Button,
-		label        = name,
 	}
-	doui.enter_node(ctx, id, box)
+	editor_target(name, pop, box, loc = loc)
 	return true
+}
+
+pop_chip :: proc(value: string) {
+	chip := doui.Box {
+		dir     = .Row,
+		height  = doui.fixed(24),
+		padding = doui.pad(8, 0),
+		gap     = 4,
+		align   = .Center,
+		radius  = 6,
+		fill    = theme_editor_color("muted"),
+	}
+	if doui.row(&doui_host.ctx, chip) {
+		dk_label(value, {family = editor_mono(), size = 12, color = editor_ink()})
+		dk_icon(.Chevron_Down, editor_muted(), 12)
+	}
 }
 
 corners_section :: proc() {
 	if !has_var("radius") do return
 
-	border := theme_editor_color("border")
+	tile_fill := theme_editor_color("muted")
+	tile_line := editor_ink()
 	if editor_section("Corners") {
 		if clickable_group("Corners", .Corners) {
 			for row, row_idx in CORNER_ROWS {
 				var_name := row[0]
 				label := row[1]
+				radius_px := editor_px(var_name, 8)
 				tile := doui.Box {
 					width        = doui.fixed(150),
 					height       = doui.fixed(88),
 					gap          = 2,
 					align        = .Center,
 					justify      = .Center,
-					radius       = f32(editor_px(var_name, 8)),
-					fill         = theme_editor_color("card"),
-					border       = border,
-					border_width = 1,
+					radius       = f32(radius_px),
+					fill         = tile_fill,
+					border       = tile_line,
+					border_width = 1.5,
 					key          = u64(row_idx + 1),
 				}
 				if doui.column(&doui_host.ctx, tile) {
 					dk_label(label, {family = editor_sans(), size = 12, color = editor_muted()})
-
-					radius_px := format_num(math.round(editor_px(var_name, 0)))
 					dk_label(
-						tprintf("%spx", radius_px),
+						tprintf("%spx", format_num(math.round(radius_px))),
 						{family = editor_sans(), size = 14, weight = .Medium, color = editor_ink()},
 					)
 				}
@@ -1225,50 +1330,93 @@ spacing_section :: proc(content_w: f32) {
 	if editor_section("Spacing and letters") {
 		if doui.row(ctx, {width = doui.grow(), gap = 16, align = .Start}) {
 			if has_var("spacing") {
-				if doui.column(ctx, card) {
-					value_header("Spacing", "spacing")
+				card.key = 1
+				editor_target("Spacing", .Spacing, card)
+				value_header("Spacing", "spacing")
 
-					unit := f32(editor_px("spacing", 4))
-					primary := theme_editor_color("primary")
-					soft := primary
-					soft.a = 40
+				unit := f32(editor_px("spacing", 4))
+				primary := theme_editor_color("primary")
+				soft := primary
+				soft.a = 40
 
-					if doui.row(ctx, {gap = 14, align = .End}) {
-						steps := [7]f32{1, 2, 3, 4, 6, 8, 12}
-						for step, step_idx in steps {
-							if doui.column(ctx, {gap = 6, align = .Center, key = u64(step_idx + 1)}) {
-								size := max(step * unit, 2)
-								square := doui.Box {
-									width        = doui.fixed(size),
-									height       = doui.fixed(size),
-									radius       = 2,
-									fill         = soft,
-									border       = primary,
-									border_width = 1,
-								}
-								_ = doui.leaf(ctx, square)
-
-								dk_label(
-									format_num(f64(step)),
-									{family = editor_mono(), size = 11, color = editor_muted()},
-								)
+				if doui.row(ctx, {gap = 14, align = .End}) {
+					steps := [7]f32{1, 2, 3, 4, 6, 8, 12}
+					for step, step_idx in steps {
+						if doui.column(ctx, {gap = 6, align = .Center, key = u64(step_idx + 1)}) {
+							size := max(step * unit, 2)
+							square := doui.Box {
+								width        = doui.fixed(size),
+								height       = doui.fixed(size),
+								radius       = 2,
+								fill         = soft,
+								border       = primary,
+								border_width = 1,
 							}
+							_ = doui.leaf(ctx, square)
+
+							dk_label(
+								format_num(f64(step)),
+								{family = editor_mono(), size = 11, color = editor_muted()},
+							)
 						}
 					}
 				}
+				doui.leave(ctx)
 			}
 
 			if has_var("tracking-normal") {
-				if doui.column(ctx, card) {
-					value_header("Letter spacing", "tracking-normal")
-					dk_label(
-						"Ship the prototype before lunch",
-						{family = editor_sans(), size = 22, weight = .Semibold, color = editor_ink()},
-					)
-				}
+				card.key = 2
+				editor_target("Letter spacing", .Tracking, card)
+				value_header("Letter spacing", "tracking-normal")
+				tracking_sample("Ship the prototype before lunch", 22)
+				doui.leave(ctx)
 			}
 		}
 	}
+}
+
+Tracked_Paint :: struct {
+	text:    string,
+	family:  string,
+	size:    f32,
+	spacing: f32,
+	color:   Color,
+}
+
+tracking_sample :: proc(text: string, size: f32) {
+	em := clamp(editor_px("tracking-normal", 0) / EDITOR_FONT_SIZE, TRACKING_MIN_EM, TRACKING_MAX_EM)
+	paint := Tracked_Paint {
+		text    = text,
+		family  = editor_sans(),
+		size    = size,
+		spacing = f32(em) * size,
+		color   = editor_ink(),
+	}
+	box := doui.Box {
+		width  = doui.grow(),
+		height = doui.fixed(size * 1.4),
+		role   = .Static_Text,
+		label  = text,
+	}
+	_ = dk_host(box, tracked_paint, new_clone(paint, tick_alloc()))
+}
+
+tracked_paint :: proc(box: Rect, raw: rawptr) {
+	data := (^Tracked_Paint)(raw)
+	weight := look.WEIGHTS[.Semibold]
+	font := look.font_of(.Semibold)
+	if data.family != "" {
+		font = render.font_intern(data.family, weight, false)
+	}
+
+	shaped := render.shape_plain(font, data.text)
+	if shaped.pending || !render.font_drawable(font) {
+		clock.busy = true
+		return
+	}
+
+	baseline := box.y + box.h / 2 + data.size * look.BASELINE_OFFSET
+	_ = look.paint_glyphs(font, shaped, 0, int(shaped.count), box.x, baseline, data.size, data.color, data.spacing)
 }
 
 value_header :: proc(title, name: string) {
@@ -1277,92 +1425,89 @@ value_header :: proc(title, name: string) {
 			title,
 			{family = editor_sans(), size = 14, weight = .Medium, color = editor_ink(), width = doui.grow()},
 		)
-
-		value := editor_value(name)
-		typed, done := dk_field(
-			value,
-			{
-				name = tprintf("theme-var-%s", name),
-				style = .Bare,
-				pad = 0,
-				size = 12,
-				family = editor_mono(),
-				color = editor_muted(),
-				align_right = true,
-				label = title,
-				width = doui.fixed(90),
-				height = doui.fixed(20),
-			},
-		)
-		trimmed := strings.trim_space(typed)
-		if done && trimmed != "" && trimmed != value {
-			theme_editor_set(name, trimmed)
-		}
+		pop_chip(editor_value(name))
 	}
 }
 
 guidelines_section :: proc() {
-	ctx := &doui_host.ctx
-	ink := editor_ink()
 	if editor_section("Guidelines for agents") {
-		if doui.column(ctx, {width = doui.grow(), gap = 6}) {
-			remove_idx := -1
-			for guideline, guideline_idx in theme_editor.guidelines {
-				if doui.row(ctx, {width = doui.grow(), gap = 8, align = .Center, key = u64(guideline_idx + 1)}) {
-					dk_label("·", {family = editor_sans(), size = 15, color = ink})
-					typed, done := dk_field(
-						guideline,
-						{
-							name = tprintf("theme-guideline-%d", guideline_idx),
-							style = .Bare,
-							pad = 0,
-							size = 15,
-							family = editor_sans(),
-							color = ink,
-							label = "Guideline",
-							height = doui.fixed(24),
-						},
-					)
-					if done {
-						trimmed := strings.trim_space(typed)
-						if trimmed == "" {
-							remove_idx = guideline_idx
-						} else if trimmed != guideline {
-							theme_editor.guidelines[guideline_idx] = strings.clone(
-								trimmed,
-								swap_alloc(&theme_editor.mem),
-							)
-						}
-					}
-				}
-			}
-			if remove_idx >= 0 {
-				ordered_remove(&theme_editor.guidelines, remove_idx)
-			}
-
-			if doui.row(ctx, {width = doui.grow(), gap = 8, align = .Center}) {
-				dk_label("·", {family = editor_sans(), size = 15, color = editor_muted()})
-				typed, done := dk_field(
-					"",
-					{
-						name = "theme-guideline-new",
-						style = .Bare,
-						pad = 0,
-						size = 15,
-						family = editor_sans(),
-						color = ink,
-						label = "New guideline",
-						placeholder = "Add a guideline",
-						height = doui.fixed(24),
-					},
-				)
-				trimmed := strings.trim_space(typed)
-				if done && trimmed != "" {
-					append(&theme_editor.guidelines, strings.clone(trimmed, swap_alloc(&theme_editor.mem)))
-				}
-			}
+		dk_label(
+			"One guideline per line. Agents follow them when they design with this theme.",
+			{family = editor_sans(), size = 13, color = editor_muted()},
+		)
+		typed, done := dk_field(
+			theme_editor.guidelines,
+			{
+				name = "theme-guidelines",
+				multiline = true,
+				rows = 5,
+				max_rows = 16,
+				label = "Guidelines for agents",
+				placeholder = "One primary button per screen.",
+				look = editor_field_look(15),
+			},
+		)
+		if done && typed != theme_editor.guidelines {
+			theme_editor.guidelines = strings.clone(typed, swap_alloc(&theme_editor.mem))
 		}
 	}
+}
+
+editor_field_look :: proc(size: f32) -> ^doui.Field_Style {
+	style := new_clone(doui_host.ctx.styles.field, tick_alloc())
+	ink := editor_ink()
+	line := editor_muted()
+	line.a = 110
+
+	style.padding = doui.pad(14, 10)
+	style.radius = 8
+	style.border_width = 1
+	style.fill = theme_editor_color("background")
+	style.hover_fill = {}
+	style.focus_fill = {}
+	style.border = line
+	style.hover_border = editor_muted()
+	style.focus_border = theme.ACCENT
+	style.ring = doui.with_alpha(theme.ACCENT, 70)
+	style.ring_spread = 3
+	style.text = doui_text_style({size = size})
+	style.text.font = doui_family_font(editor_sans(), .Regular)
+	style.text.color = ink
+	style.placeholder = editor_muted()
+	style.caret = ink
+	style.caret_width = 1.5
+	style.selection = doui.with_alpha(theme.ACCENT, 70)
+	style.selection_unfocused = doui.with_alpha(theme.ACCENT, 35)
+	return style
+}
+
+preview_input_look :: proc() -> ^doui.Field_Style {
+	style := new_clone(doui_host.ctx.styles.field, tick_alloc())
+	ink := editor_ink()
+	ring := theme_editor_color("ring")
+	primary := theme_editor_color("primary")
+
+	style.height = 34
+	style.padding = doui.pad(12, 0)
+	style.radius = f32(editor_px("radius-md", 8))
+	style.border_width = 1
+	style.fill = theme_editor_color("background")
+	style.hover_fill = {}
+	style.focus_fill = {}
+	style.border = theme_editor_color("input")
+	style.hover_border = {}
+	style.focus_border = ring
+	style.ring = doui.with_alpha(ring, 128)
+	style.ring_spread = 3
+	style.text = doui_text_style({size = 13})
+	style.text.font = doui_family_font(editor_sans(), .Regular)
+	style.text.color = ink
+	style.placeholder = editor_muted()
+	style.caret = ink
+	style.caret_width = 1.5
+	style.selection = doui.with_alpha(primary, 70)
+	style.selection_unfocused = doui.with_alpha(primary, 35)
+	return style
 }
 
 editor_popover :: proc() {
@@ -1372,7 +1517,11 @@ editor_popover :: proc() {
 	id := doui.make_id(ctx, #location())
 	previous, has_rect := ctx.previous[id]
 
-	pressed_outside := ctx.pointer.pressed[.Left] && has_rect && !doui.rect_contains(previous.rect, ctx.pointer.pos)
+	pressed_outside :=
+		ctx.pointer.pressed[.Left] &&
+		has_rect &&
+		!doui.rect_contains(previous.rect, ctx.pointer.pos) &&
+		!color_picker_contains(ctx.pointer.pos)
 	just_opened := clock.ticks == theme_editor.pop_tick
 	if pressed_outside && !just_opened && theme_editor.dragging == .None {
 		theme_editor.pop = .None
@@ -1389,9 +1538,9 @@ editor_popover :: proc() {
 	max_x := platform.state.w - EDITOR_POP_W - EDITOR_POP_MARGIN
 	x := clamp(centered_x, EDITOR_POP_MARGIN, max_x)
 
-	y := anchor.y + anchor.h - EDITOR_POP_OVERLAP
+	y := anchor.y + anchor.h + EDITOR_POP_GAP
 	if y + height > platform.state.h - EDITOR_POP_MARGIN {
-		y = anchor.y - height + EDITOR_POP_OVERLAP
+		y = max(anchor.y - height - EDITOR_POP_GAP, EDITOR_POP_MARGIN)
 	}
 
 	panel := doui.Box {
@@ -1412,9 +1561,17 @@ editor_popover :: proc() {
 	}
 	doui.layer_begin(ctx, id, {anchor = layer_anchor, keep_focus = true, box = panel})
 
-	title := "Shadows"
-	if theme_editor.pop == .Corners {
+	title: string
+	switch theme_editor.pop {
+	case .None, .Font:
+	case .Corners:
 		title = "Corners"
+	case .Shadows:
+		title = "Shadows"
+	case .Spacing:
+		title = "Spacing"
+	case .Tracking:
+		title = "Letter spacing"
 	}
 	if doui.row(ctx, {width = doui.grow(), height = doui.fixed(20), align = .Center}) {
 		dk_label(title, {variant = .Label, weight = .Semibold, tone = .Ink, width = doui.grow()})
@@ -1424,42 +1581,104 @@ editor_popover :: proc() {
 	}
 
 	switch theme_editor.pop {
-	case .None:
+	case .None, .Font:
 	case .Corners:
 		radius := editor_px("radius", 10)
 		if value, changed := editor_slider("Radius", .Radius, radius, 0, 32, "px"); changed {
-			theme_editor_set("radius", tprintf("%spx", format_num(math.round(value))))
+			theme_editor_set("radius", tprintf("%spx", trim_num(value)))
+		}
+	case .Spacing:
+		rem := editor_px("spacing", 4) / EDITOR_FONT_SIZE
+		if value, changed := editor_slider("Base unit", .Spacing, rem, SPACING_MIN_REM, SPACING_MAX_REM, "rem", 0.005);
+		   changed {
+			theme_editor_set("spacing", tprintf("%srem", trim_num(value)))
+		}
+		dk_label("Gaps and padding are multiples of this.", {variant = .Meta, tone = .Muted})
+	case .Tracking:
+		em := editor_px("tracking-normal", 0) / EDITOR_FONT_SIZE
+		if value, changed := editor_slider(
+			"Space between letters",
+			.Tracking,
+			em,
+			TRACKING_MIN_EM,
+			TRACKING_MAX_EM,
+			"em",
+			0.005,
+		); changed {
+			theme_editor_set("tracking-normal", tprintf("%sem", trim_num(value)))
 		}
 	case .Shadows:
 		softness := editor_percent("shadow-softness", 50)
 		strength := editor_percent("shadow-strength", 100)
 		if value, changed := editor_slider("Softness", .Softness, softness, 0, 100, "%"); changed {
-			shadows_set(math.round(value), strength, shadow_base_color())
+			shadows_set(value, strength, shadow_base_color())
 		}
 		if value, changed := editor_slider("Strength", .Strength, strength, 0, 200, "%"); changed {
-			shadows_set(softness, math.round(value), shadow_base_color())
+			shadows_set(softness, value, shadow_base_color())
 		}
 
 		dk_label("Colour", {variant = .Meta, weight = .Medium, tone = .Secondary})
-		color := shadow_base_color()
-		swatch_row := doui.Box {
-			dir     = .Row,
-			width   = doui.grow(),
-			height  = doui.fixed(ROW_H),
-			padding = doui.pad(8, 0),
-			gap     = 8,
-			align   = .Center,
-			radius  = theme.RADIUS_MD,
-			fill    = theme.SURFACE_RAISED,
-		}
-		if doui.row(ctx, swatch_row) {
-			token_swatch(color, 16)
-			if new_color, ok := hex_input("shadow-hex", color, "Shadow colour"); ok {
-				shadows_set(softness, strength, new_color)
-			}
-		}
+		editor_color_bar("shadow-color", "Shadow colour", shadow_base_color(), x)
 	}
 	doui.layer_end(ctx)
+}
+
+editor_color_bar :: proc(name, title: string, color: Color, pop_x: f32) {
+	ctx := &doui_host.ctx
+	id := doui.make_id(ctx, #location(), u64(hash_name(name)))
+	interaction := doui.interact(ctx, id)
+	picking := picker_targets(.Theme_Var, "", name)
+
+	bar := doui.Box {
+		dir = .Row,
+		width = doui.grow(),
+		height = doui.fixed(ROW_H),
+		padding = {left = 6, right = 8},
+		gap = 8,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		fill = theme.SURFACE_RAISED,
+		border = theme.LINE,
+		border_width = 1,
+		clickable = true,
+		cursor = .Pointer,
+		role = .Button,
+		label = tprintf("Pick %s", strings.to_lower(title, tick_alloc())),
+	}
+	if picking {
+		bar.border = theme.ACCENT
+	} else {
+		bar.hover = {
+			border = theme.MUTED,
+		}
+	}
+	doui.enter_node(ctx, id, bar)
+	token_swatch(color, 16)
+	dk_label(color_text(color), {variant = .Compact, width = doui.grow()})
+	dk_icon(.Chevron_Down, theme.MUTED, 12)
+	doui.leave(ctx)
+
+	if dk_press(interaction) {
+		anchor: Rect
+		if previous, ok := ctx.previous[id]; ok {
+			anchor = {pop_x, previous.rect.y, EDITOR_POP_W, previous.rect.h}
+		}
+		color_picker_toggle(.Theme_Var, "", name, title, color, anchor)
+	}
+}
+
+theme_editor_pick :: proc(name: string, color: Color) {
+	if name == "shadow-color" {
+		if color.rgb == shadow_base_color().rgb do return
+		softness := editor_percent("shadow-softness", 50)
+		strength := editor_percent("shadow-strength", 100)
+		shadows_set(softness, strength, color)
+		return
+	}
+
+	value := css_color({color.r, color.g, color.b, color.a})
+	if value == editor_value(name) do return
+	theme_editor_set(name, value)
 }
 
 shadow_base_color :: proc() -> Color {
@@ -1495,9 +1714,21 @@ shadows_set :: proc(softness, strength: f64, color: Color) {
 	}
 }
 
-editor_slider :: proc(label: string, which: Editor_Slider, value, low, high: f64, unit: string) -> (f64, bool) {
+editor_slider :: proc(
+	label: string,
+	which: Editor_Slider,
+	value, low, high: f64,
+	unit: string,
+	step: f64 = 1,
+) -> (
+	f64,
+	bool,
+) {
 	ctx := &doui_host.ctx
-	new_value := value
+	snap :: proc(number, step: f64) -> f64 {
+		return math.round(number / step) * step
+	}
+	new_value := snap(value, step)
 	changed := false
 
 	dk_label(label, {variant = .Meta, weight = .Medium, tone = .Secondary})
@@ -1517,8 +1748,8 @@ editor_slider :: proc(label: string, which: Editor_Slider, value, low, high: f64
 		dragging_this := theme_editor.dragging == which && platform.state.down && track.w > 0
 		if dragging_this {
 			fraction := clamp(f64((platform.state.mouse.x - track.x) / track.w), 0, 1)
-			new_value = low + fraction * (high - low)
-			changed = math.round(new_value) != math.round(value)
+			new_value = clamp(snap(low + fraction * (high - low), step), low, high)
+			changed = new_value != snap(value, step)
 		}
 
 		box := doui.Box {
@@ -1535,23 +1766,34 @@ editor_slider :: proc(label: string, which: Editor_Slider, value, low, high: f64
 		doui.leave(ctx)
 
 		typed, done := dk_field(
-			format_num(math.round(new_value)),
+			trim_num(new_value),
 			{
 				name = tprintf("theme-slider-%d", int(which)),
-				style = .Filled,
+				style = .Input,
 				variant = .Compact,
 				prefix = unit,
 				label = label,
-				width = doui.fixed(72),
+				width = doui.fixed(92),
 				height = doui.fixed(ROW_H),
 			},
 		)
-		if number, ok := number_of(typed, done, value); ok {
-			new_value = clamp(number, low, high)
+		number_text := strings.trim_suffix(strings.trim_space(typed), unit)
+		if number, ok := number_of(number_text, done, value); ok {
+			new_value = clamp(snap(number, step), low, high)
 			changed = true
 		}
 	}
 	return new_value, changed
+}
+
+trim_num :: proc(value: f64) -> string {
+	text := tprintf("%.3f", value)
+	text = strings.trim_right(text, "0")
+	text = strings.trim_suffix(text, ".")
+	if text == "-0" {
+		return "0"
+	}
+	return text
 }
 
 Slider_Paint :: struct {

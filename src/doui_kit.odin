@@ -35,6 +35,7 @@ Field_Style :: enum u8 {
 	Boxed,
 	Bare,
 	Filled,
+	Input,
 }
 
 Field :: struct {
@@ -55,6 +56,10 @@ Field :: struct {
 	autofocus:   bool,
 	width:       doui.Size,
 	height:      doui.Size,
+	look:        ^doui.Field_Style,
+	multiline:   bool,
+	rows:        int,
+	max_rows:    int,
 }
 
 dk_text_options :: proc(text_style: Dk_Text) -> doui.Text_Options {
@@ -380,21 +385,29 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 	if width == {} {
 		width = doui.grow()
 	}
+	field_look := options.look
+	if field_look == nil {
+		field_look = dk_field_look(options)
+	}
 	field := doui.Field {
 		id               = id,
 		width            = width,
 		label            = label,
 		placeholder      = options.placeholder,
 		autofocus        = options.autofocus,
-		style            = dk_field_look(options),
+		style            = field_look,
 		align            = options.align_right ? .End : .Start,
-		select_on_focus  = true,
-		revert_on_escape = true,
-		blur_on_enter    = true,
+		select_on_focus  = !options.multiline,
+		revert_on_escape = !options.multiline,
+		blur_on_enter    = !options.multiline,
+		rows             = options.rows,
+		max_rows         = options.max_rows,
 	}
 
 	result: doui.Result
-	if options.prefix == "" && options.prefix_icon == .None {
+	if options.multiline {
+		result = doui.text_area(ctx, buffer, field)
+	} else if options.prefix == "" && options.prefix_icon == .None {
 		result = doui.field(ctx, buffer, field)
 	} else {
 		result = doui.field_begin(ctx, buffer, field)
@@ -411,14 +424,15 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 	}
 
 	text := strings.to_string(buffer^)
-	if result.committed {
+	done := result.committed || (options.multiline && result.changed)
+	if done {
 		text = strings.clone(text, tick_alloc())
 	}
 	if editing && !result.focused {
 		strings.builder_destroy(&edit.text)
 		delete_key(&state.editing, id)
 	}
-	return text, result.committed
+	return text, done
 }
 
 @(private = "file")
@@ -441,6 +455,7 @@ dk_field_look :: proc(options: Field) -> ^doui.Field_Style {
 	style.text.font = doui_family_font(options.family, options.weight)
 	if options.color.a > 0 {
 		style.text.color = options.color
+		style.caret = options.color
 	}
 	style.fill = {}
 	style.border = {}
@@ -461,6 +476,12 @@ dk_field_look :: proc(options: Field) -> ^doui.Field_Style {
 	case .Filled:
 		style.fill = theme.SURFACE_RAISED
 		style.hover_border = theme.LINE
+	case .Input:
+		style.fill = theme.SURFACE_RAISED
+		style.border = theme.LINE
+		style.hover_border = theme.LINE_STRONG
+		style.ring = doui.with_alpha(theme.ACCENT, 80)
+		style.ring_spread = 2
 	}
 	if options.fill.a > 0 {
 		style.fill = options.fill

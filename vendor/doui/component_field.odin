@@ -1498,6 +1498,8 @@ field_core :: proc(
 		ui.dirty = true
 	}
 
+	shown_focus := focused || edit_state.menu_open
+
 	text := ec_text(&edit)
 	lo, hi := sel_range(edit_state)
 	display := ec_display(&edit, text)
@@ -1599,7 +1601,7 @@ field_core :: proc(
 		ring = field_style.invalid_ring
 	}
 	fill := field_style.fill
-	if focused {
+	if shown_focus {
 		border = options.invalid ? field_style.invalid_border : field_style.focus_border
 		if field_style.focus_fill.a > 0 {
 			fill = field_style.focus_fill
@@ -1654,7 +1656,7 @@ field_core :: proc(
 		label        = options.label,
 		text         = style,
 	}
-	if focused && !options.borderless && ring.a > 0 && field_style.ring_spread > 0 {
+	if shown_focus && !options.borderless && ring.a > 0 && field_style.ring_spread > 0 {
 		open.ring = {
 			color  = ring,
 			spread = field_style.ring_spread,
@@ -1688,7 +1690,7 @@ field_core :: proc(
 		padding     = padding,
 		bleed       = {-border_width, -border_width, -border_width, -border_width},
 		placeholder = tclone(ui, options.placeholder),
-		focused     = focused,
+		focused     = shown_focus,
 		caret       = caret_on,
 		empty       = len(display) == 0,
 		multiline   = multiline,
@@ -1700,7 +1702,7 @@ field_core :: proc(
 		bar_active  = edit_state.drag_mode ==
 			4 || (is_hovered(ui, id) && has_previous && ui.pointer.pos.x >= previous.rect.x + previous.rect.w - 10),
 	}
-	if !focused {
+	if !shown_focus {
 		open.draw.anchor = open.draw.head
 	}
 

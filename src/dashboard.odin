@@ -2,15 +2,17 @@ package designobo
 
 import "../vendor/doui"
 import "core:math"
+import "core:slice"
 import "db"
+import "design"
 import "look"
 import "platform"
 import "render"
 import "theme"
 
-// The projects page, laid out like the web app's: a sidebar with the logo and New project; the
-// title with search and sort; favorites (starred, dragged into order) above all projects; cards
-// that draw each project's largest first-page frame live.
+// The home page, laid out like the web app's: the top bar with the logo and search; Projects and
+// Themes tabs with sort; favorites (starred, dragged into order) above all projects; cards that
+// draw each project's largest first-page frame live, or a theme's own colors, font and corners.
 
 TOP_BAR_H :: 2 * TRAFFIC_LIGHTS_Y
 TOP_BAR_SEARCH_W :: f32(440)
@@ -18,12 +20,37 @@ CARD_MIN :: f32(220)
 GAP :: f32(20)
 SEARCH_ID :: "project-search"
 
+Dashboard_View :: enum u8 {
+	Projects,
+	Themes,
+}
+
+Theme_Item :: struct {
+	id:         i64,
+	preset:     int,
+	name:       string,
+	vars:       design.Theme,
+	uses:       int,
+	updated_at: i64,
+	favorite:   bool,
+}
+
+Card_Item :: union {
+	db.Project,
+	Theme_Item,
+}
+
 Dashboard :: struct {
+	view:            Dashboard_View,
 	sort:            db.Project_Sort,
+	themes:          [dynamic]Theme_Item,
+	themes_mem:      Swap,
 	favorites:       [dynamic]db.Project, // starred, in order
 	favorites_mem:   Swap,
+	theme_favorites: [dynamic]Theme_Item,
+	theme_fav_mem:   Swap,
 	projects_mem:    Swap,
-	dragged_project: i64,
+	dragged:         u64,
 	lifted_at:       f64,
 	card_size:       [3]f32,
 	fav_grid:        doui.Id,
@@ -72,6 +99,53 @@ dashboard_reload :: proc() {
 		favorites_only = true,
 		allocator = swap(&dashboard_state.favorites_mem),
 	)
+	dashboard_themes_load()
+}
+
+@(private = "file")
+dashboard_themes_load :: proc() {
+	allocator := swap(&dashboard_state.themes_mem)
+	dashboard_state.themes = make([dynamic]Theme_Item, allocator)
+
+	for row in db.list_themes(dashboard_state.sort, allocator = allocator) {
+		append(&dashboard_state.themes, theme_item(row, allocator))
+	}
+
+	fav_allocator := swap(&dashboard_state.theme_fav_mem)
+	dashboard_state.theme_favorites = make([dynamic]Theme_Item, fav_allocator)
+	for row in db.list_themes(favorites_only = true, allocator = fav_allocator) {
+		append(&dashboard_state.theme_favorites, theme_item(row, fav_allocator))
+	}
+
+	first_preset := len(dashboard_state.themes)
+	for preset, preset_idx in PRESETS {
+		parsed, _ := design.theme_from_css(preset.css, allocator)
+		item := Theme_Item {
+			preset = preset_idx,
+			name = preset.name,
+			vars = {name = preset.name, vars = parsed},
+		}
+		append(&dashboard_state.themes, item)
+	}
+
+	if dashboard_state.sort == .Name {
+		slice.sort_by(dashboard_state.themes[first_preset:], proc(a, b: Theme_Item) -> bool {
+			return a.name < b.name
+		})
+	}
+}
+
+@(private = "file")
+theme_item :: proc(row: db.Theme, allocator := context.allocator) -> Theme_Item {
+	return {
+		id = row.id,
+		preset = -1,
+		name = row.name,
+		vars = stored_theme(row, allocator),
+		uses = row.projects,
+		updated_at = row.updated_at,
+		favorite = row.favorite,
+	}
 }
 
 dashboard :: proc() {
@@ -107,22 +181,33 @@ dashboard :: proc() {
 			if doui.column(ctx, {width = doui.fixed(content_w), gap = 24}) {
 				dashboard_header()
 				work_banner()
-				if has_favorites {
+				if dashboard_state.view == .Themes {
+					themes_view()
+				} else if has_favorites {
 					if doui.column(ctx, {width = doui.grow(), gap = 12}) {
 						section_title("Favorites")
 						favorites_grid()
 					}
 				}
 
-				if doui.column(ctx, {width = doui.grow(), gap = 12, padding = {top = all_projects_top_padding}}) {
-					if has_favorites {
-						section_title("All projects")
+				if dashboard_state.view == .Projects {
+					all_projects := doui.Box {
+						width = doui.grow(),
+						gap = 12,
+						padding = {top = all_projects_top_padding},
 					}
+					if doui.column(ctx, all_projects) {
+						if has_favorites {
+							section_title("All projects")
+						}
 
-					if doui.row(ctx, {width = doui.grow(), wrap = true, gap = GAP, row_gap = GAP}) {
-						new_project_card()
-						for project in app.projects {
-							project_card(project)
+						if doui.row(ctx, card_grid_box()) {
+							if new_card("New project", "A blank design") {
+								new_project()
+							}
+							for project in app.projects {
+								dashboard_card(project)
+							}
 						}
 					}
 				}
@@ -131,10 +216,15 @@ dashboard :: proc() {
 	}
 
 	favorite_ghost()
+	theme_editor_ui()
 
-	if dialog_state.kind == .None && !license_ui.settings {
+	if dialog_state.kind == .None && !license_ui.settings && !theme_editor.open {
 		if doui.key_pressed(ctx, .N, {.Cmd}) {
-			new_project()
+			if dashboard_state.view == .Themes {
+				new_theme()
+			} else {
+				new_project()
+			}
 		}
 		if doui.key_pressed(ctx, .F, {.Cmd}) {
 			palette_open()
@@ -185,11 +275,102 @@ section_title :: proc(title: string) {
 }
 
 @(private = "file")
+card_grid_box :: proc() -> doui.Box {
+	return {width = doui.grow(), wrap = true, gap = GAP, row_gap = GAP}
+}
+
+@(private = "file")
+themes_view :: proc() {
+	ctx := &doui_host.ctx
+	has_favorites := len(dashboard_state.theme_favorites) > 0
+	your_themes := doui.Box {
+		width = doui.grow(),
+		gap   = 12,
+	}
+	if has_favorites {
+		if doui.column(ctx, {width = doui.grow(), gap = 12}) {
+			section_title("Favorites")
+			favorites_grid()
+		}
+		your_themes.padding.top = 12
+	}
+
+	if doui.column(ctx, your_themes) {
+		section_title("Your themes")
+		if doui.row(ctx, card_grid_box()) {
+			if new_card("New theme", "Start from Neutral") {
+				new_theme()
+			}
+			for item in dashboard_state.themes {
+				if item.preset < 0 {
+					dashboard_card(item)
+				}
+			}
+		}
+	}
+
+	if doui.column(ctx, {width = doui.grow(), gap = 12, padding = {top = 12}}) {
+		section_title("Presets")
+		if doui.row(ctx, card_grid_box()) {
+			for item in dashboard_state.themes {
+				if item.preset >= 0 {
+					dashboard_card(item)
+				}
+			}
+		}
+	}
+}
+
+new_theme :: proc() {
+	neutral, _ := design.theme_from_css(PRESETS[0].css, tick_alloc())
+	vars := design.Theme {
+		vars = neutral,
+	}
+	theme_editor_new(&vars, free_theme_name("New theme"), PRESET_GUIDELINES)
+}
+
+@(private = "file")
+view_tab :: proc(view: Dashboard_View, text: string) {
+	ctx := &doui_host.ctx
+	id := doui.make_id(ctx, #location(), u64(view))
+	result := doui.interact(ctx, id)
+	selected := dashboard_state.view == view
+	if dk_press(result) && !selected {
+		dashboard_state.view = view
+	}
+
+	text_color := theme.MUTED
+	if selected {
+		text_color = theme.WHITE
+	} else if result.hovered {
+		text_color = theme.INK_SECONDARY
+	}
+
+	underline: Color
+	if selected {
+		underline = theme.INK
+	}
+
+	tab := doui.Box {
+		gap       = 6,
+		clickable = true,
+		cursor    = selected ? .Default : .Pointer,
+		role      = .Tab,
+		label     = text,
+	}
+	doui.enter_node(ctx, id, tab)
+	_ = dk_label(text, {size = 15, weight = .Semibold, color = text_color})
+	_ = doui.leaf(ctx, {width = doui.grow(), height = doui.fixed(2), radius = 1, fill = underline})
+	doui.leave(ctx)
+}
+
+@(private = "file")
 dashboard_header :: proc() {
 	ctx := &doui_host.ctx
 	if doui.row(ctx, {width = doui.grow(), align = .Center, gap = 8}) {
-		if doui.column(ctx, {width = doui.grow()}) {
-			_ = dk_text("Projects", {variant = .Heading, weight = .Heading})
+		if doui.row(ctx, {width = doui.grow(), gap = 24}) {
+			view_tab(.Projects, "Projects")
+			view_tab(.Themes, "Themes")
 		}
 
 		sort_label := "Last edited"
@@ -255,14 +436,46 @@ favorites_grid :: proc() {
 		grid_node := doui.current_node(ctx)
 		dashboard_state.fav_grid = grid_node.id
 		grid_node.draw = favorite_slot_draw
-		for project, index in dashboard_state.favorites {
-			project_card(project, index)
+		for index in 0 ..< favorite_count() {
+			dashboard_card(favorite_at(index), index)
 		}
 	}
 	if order.moved {
-		db.move_favorite(dashboard_state.favorites[order.from].id, order.to)
+		switch item in favorite_at(order.from) {
+		case db.Project:
+			db.move_favorite(item.id, order.to)
+		case Theme_Item:
+			db.move_theme_favorite(item.id, order.to)
+		}
 		dashboard_reload()
 	}
+}
+
+@(private = "file")
+favorite_count :: proc() -> int {
+	if dashboard_state.view == .Themes {
+		return len(dashboard_state.theme_favorites)
+	}
+	return len(dashboard_state.favorites)
+}
+
+@(private = "file")
+favorite_at :: proc(index: int) -> Card_Item {
+	if dashboard_state.view == .Themes {
+		return dashboard_state.theme_favorites[index]
+	}
+	return dashboard_state.favorites[index]
+}
+
+@(private = "file")
+card_key :: proc(item: Card_Item) -> u64 {
+	switch card in item {
+	case db.Project:
+		return u64(card.id)
+	case Theme_Item:
+		return u64(card.id) * 16 + u64(card.preset + 1)
+	}
+	return 0
 }
 
 @(private = "file")
@@ -285,28 +498,28 @@ favorite_slot_draw :: proc(ctx: ^doui.Context, grid: ^doui.Node) {
 favorite_ghost :: proc() {
 	ctx := &doui_host.ctx
 	drag, dragging := doui.dragging(ctx, doui.Reorder_Drag)
-	if !dragging || drag.list != dashboard_state.fav_grid || drag.index >= len(dashboard_state.favorites) {
-		dashboard_state.dragged_project = 0
+	if !dragging || drag.list != dashboard_state.fav_grid || drag.index >= favorite_count() {
+		dashboard_state.dragged = 0
 		return
 	}
 
-	project := dashboard_state.favorites[drag.index]
-	if dashboard_state.dragged_project != project.id {
-		dashboard_state.dragged_project = project.id
+	item := favorite_at(drag.index)
+	if dashboard_state.dragged != card_key(item) {
+		dashboard_state.dragged = card_key(item)
 		dashboard_state.lifted_at = clock.time
 	}
 
 	clock.busy = true
 	if doui.drag_preview(ctx, {lift = {radius = 8}}) {
-		ghost := new(db.Project, tick_alloc())
-		ghost^ = project
+		ghost := new(Card_Item, tick_alloc())
+		ghost^ = item
 		dk_host({width = doui.grow(), height = doui.grow()}, proc(area: Rect, data: rawptr) {
-				draw_favorite_ghost((^db.Project)(data)^, area)
+				draw_favorite_ghost((^Card_Item)(data)^, area)
 			}, ghost)
 	}
 }
 
-draw_favorite_ghost :: proc(project: db.Project, area: Rect) {
+draw_favorite_ghost :: proc(item: Card_Item, area: Rect) {
 	lift_progress := min((clock.time - dashboard_state.lifted_at) / LIFT_MS, 1)
 	lift := ease_standard(f32(lift_progress))
 	position := [2]f32{area.x, area.y}
@@ -346,21 +559,26 @@ draw_favorite_ghost :: proc(project: db.Project, area: Rect) {
 	}
 	look.paint_shadow(thumb, shadow, corner_radius)
 	look.paint_rect(thumb, theme.CANVAS, corner_radius)
-	draw_cover(project, thumb, rotation, inverse, corner_radius)
+	favorite := false
+	switch card in item {
+	case db.Project:
+		draw_cover(card, thumb, rotation, inverse, corner_radius)
+		favorite = card.favorite
+	case Theme_Item:
+		paint_theme_cover(card, thumb, scale, corner_radius)
+		favorite = card.favorite
+	}
 	render.state.batch.space = space
 	look.paint_stroke(thumb, theme.LINE, corner_radius, 1 * scale)
 
-	if project.favorite {
+	if favorite {
 		star := Rect{thumb.x + 8 * scale, thumb.y + 8 * scale, 32 * scale, 32 * scale}
 		look.paint_rect(star, theme.SURFACE_RAISED, 6 * scale)
 		look.paint_icon_in(.Star_Filled, star, theme.WARNING, 16 * scale)
 	}
 
 	text_y := thumb.y + thumb.h + 20.5 * scale
-	name := project.name
-	if project.name == "" {
-		name = "Untitled project"
-	}
+	name := card_name(item)
 
 	body := look.Text {
 		weight = .Semibold,
@@ -370,7 +588,7 @@ draw_favorite_ghost :: proc(project: db.Project, area: Rect) {
 		clock.busy = true
 	}
 
-	meta := tprintf("Design · edited %s", relative_date(project.updated_at))
+	meta := card_meta(item)
 	meta_style := look.Text {
 		variant = .Label,
 		tone    = .Muted,
@@ -380,6 +598,89 @@ draw_favorite_ghost :: proc(project: db.Project, area: Rect) {
 		clock.busy = true
 	}
 	render.state.batch.space = render.DEVICE_SPACE
+}
+
+@(private = "file")
+paint_theme_cover :: proc(item: Theme_Item, area: Rect, scale, radius: f32) {
+	vars := item.vars
+	look.paint_rect(area, theme_tone(&vars, "background", false), radius)
+
+	sans_value, _ := design.theme_value(&vars, "font-sans", false)
+	family := font_family_of(sans_value)
+	padding := 16 * scale
+	heading_size := 44 * scale
+	paint_family_text(
+		family,
+		.Medium,
+		"Aa",
+		area.x + padding,
+		area.y + 48 * scale + heading_size * 0.6,
+		heading_size,
+		theme_tone(&vars, "foreground", false),
+	)
+
+	button_h := 26 * scale
+	button_radius := min(f32(theme_px(&vars, "radius", false, 6)), 13) * scale
+	row_y := area.y + area.h - padding - button_h
+	x := area.x + padding
+	buttons := [2][3]string{{"Save", "primary", "primary-foreground"}, {"Cancel", "secondary", "secondary-foreground"}}
+	for button in buttons {
+		text_size := 12 * scale
+		text_w := family_text_width(family, .Medium, button[0], text_size)
+		button_w := text_w + 20 * scale
+		look.paint_rect({x, row_y, button_w, button_h}, theme_tone(&vars, button[1], false), button_radius)
+		paint_family_text(
+			family,
+			.Medium,
+			button[0],
+			x + 10 * scale,
+			row_y + button_h / 2,
+			text_size,
+			theme_tone(&vars, button[2], false),
+		)
+		x += button_w + 6 * scale
+	}
+
+	swatch := 12 * scale
+	border := theme_tone(&vars, "border", false)
+	swatch_x := area.x + area.w - padding - swatch * 4 - 6 * scale * 3
+	for name in ([4]string{"primary", "secondary", "accent", "foreground"}) {
+		box := Rect{swatch_x, row_y + (button_h - swatch) / 2, swatch, swatch}
+		look.paint_rect(box, theme_tone(&vars, name, false), swatch / 2)
+		look.paint_stroke(box, border, swatch / 2, scale)
+		swatch_x += swatch + 6 * scale
+	}
+}
+
+@(private = "file")
+family_font :: proc(family: string, weight: look.Weight) -> int {
+	if family == "" {
+		return look.font_of(weight)
+	}
+	return render.font_intern(family, look.WEIGHTS[weight], false)
+}
+
+@(private = "file")
+family_text_width :: proc(family: string, weight: look.Weight, content: string, size: f32) -> f32 {
+	shaped := render.shape_plain(family_font(family, weight), content)
+	advance: f32
+	for glyph in render.shaped_glyphs(shaped) {
+		advance += glyph.advance
+	}
+	return advance * size
+}
+
+@(private = "file")
+paint_family_text :: proc(family: string, weight: look.Weight, content: string, x, center_y, size: f32, color: Color) {
+	font := family_font(family, weight)
+	shaped := render.shape_plain(font, content)
+	if !render.font_drawable(font) || shaped.pending {
+		clock.busy = true
+	}
+	if render.font_drawable(font) {
+		baseline := center_y + size * look.BASELINE_OFFSET
+		_ = look.paint_glyphs(font, shaped, 0, int(shaped.count), x, baseline, size, color)
+	}
 }
 
 ease_standard :: proc(t: f32) -> f32 {
@@ -418,13 +719,10 @@ logo_x :: proc() -> f32 {
 	return platform.state.traffic_lights_x + 16
 }
 
-new_project_card :: proc() {
+new_card :: proc(title, meta: string, loc := #caller_location) -> bool {
 	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, #location())
+	id := doui.make_id(ctx, loc)
 	result := doui.interact(ctx, id)
-	if result.clicked {
-		new_project()
-	}
 
 	card := doui.Box {
 		width     = doui.fixed(dashboard_state.card_size[0]),
@@ -432,7 +730,7 @@ new_project_card :: proc() {
 		clickable = true,
 		cursor    = .Pointer,
 		role      = .Group,
-		label     = "New project",
+		label     = title,
 		role_name = "card",
 	}
 	doui.enter_node(ctx, id, card)
@@ -459,8 +757,9 @@ new_project_card :: proc() {
 		dk_icon(.Plus, icon_color, 24)
 	}
 
-	card_caption("New project", "A blank design")
+	card_caption(title, meta)
 	doui.leave(ctx)
+	return result.clicked
 }
 
 @(private = "file")
@@ -477,13 +776,50 @@ Card_Cover :: struct {
 	line:    Color,
 }
 
-// One project's card; fav_index places it among favorites, where it drags into order.
-project_card :: proc(project: db.Project, fav_index := -1) {
-	ctx := &doui_host.ctx
-	name := project.name
-	if project.name == "" {
-		name = "Untitled project"
+@(private = "file")
+Theme_Cover :: struct {
+	fill, line: Color,
+}
+
+card_name :: proc(item: Card_Item) -> string {
+	switch card in item {
+	case db.Project:
+		if card.name == "" {
+			return "Untitled project"
+		}
+		return card.name
+	case Theme_Item:
+		return card.name
 	}
+	return ""
+}
+
+card_meta :: proc(item: Card_Item) -> string {
+	switch card in item {
+	case db.Project:
+		return tprintf("Design · edited %s", relative_date(card.updated_at))
+	case Theme_Item:
+		if card.preset >= 0 {
+			return "Preset"
+		}
+		if card.uses == 1 {
+			return "Used in 1 project"
+		}
+		return tprintf("Used in %d projects", card.uses)
+	}
+	return ""
+}
+
+// One card; fav_index places it among favorites, where it drags into order.
+dashboard_card :: proc(item: Card_Item, fav_index := -1) {
+	ctx := &doui_host.ctx
+	name := card_name(item)
+
+	role_name := "project"
+	if _, is_theme := item.(Theme_Item); is_theme {
+		role_name = "theme"
+	}
+	key := card_key(item)
 
 	_, dragging := doui.dragging(ctx, doui.Reorder_Drag)
 	card := doui.Box {
@@ -493,8 +829,8 @@ project_card :: proc(project: db.Project, fav_index := -1) {
 		cursor    = dragging ? .Default : .Pointer,
 		role      = .Group,
 		label     = name,
-		role_name = "project",
-		key       = u64(project.id),
+		role_name = role_name,
+		key       = key,
 	}
 
 	card_idx: i32 = -1
@@ -505,27 +841,27 @@ project_card :: proc(project: db.Project, fav_index := -1) {
 			properties = {.Position},
 		}
 		if doui.reorder_item(ctx, fav_index, card) {
-			card_idx = card_body(project, name, dragging)
+			card_idx = card_body(item, name, dragging)
 		}
 	} else if doui.column(ctx, card) {
-		card_idx = card_body(project, name, dragging)
+		card_idx = card_body(item, name, dragging)
 	}
 
 	ctx.last_id = ctx.nodes[card_idx].id
 	ctx.last_node = card_idx
 	if doui.context_menu(ctx, {id = doui.sub_id(ctx.last_id, 2), width = 176}) {
-		project_menu_items(project)
+		card_menu_items(item)
 	}
 }
 
 @(private = "file")
-card_body :: proc(project: db.Project, name: string, dragging: bool) -> i32 {
+card_body :: proc(item: Card_Item, name: string, dragging: bool) -> i32 {
 	ctx := &doui_host.ctx
 	card_idx := ctx.stack[len(ctx.stack) - 1]
 	id := ctx.nodes[card_idx].id
 	result := doui.interact(ctx, id)
 	if result.clicked {
-		open_project(project.id)
+		card_open(item)
 	}
 
 	hot := result.hovered && !dragging
@@ -546,58 +882,168 @@ card_body :: proc(project: db.Project, name: string, dragging: bool) -> i32 {
 		fill    = theme.CANVAS,
 	}
 	if doui.row(ctx, thumb) {
-		cover := new(Card_Cover, tick_alloc())
-		cover^ = {project, line_color}
-		dk_background(doui.current_node(ctx), proc(area: Rect, data: rawptr) {
-				cover := (^Card_Cover)(data)
-				draw_cover(cover.project, area)
-				look.paint_stroke(area, cover.line, 8)
-			}, cover)
+		switch card in item {
+		case db.Project:
+			cover := new(Card_Cover, tick_alloc())
+			cover^ = {card, line_color}
+			dk_background(doui.current_node(ctx), proc(area: Rect, data: rawptr) {
+					cover := (^Card_Cover)(data)
+					draw_cover(cover.project, area)
+					look.paint_stroke(area, cover.line, 8)
+				}, cover)
 
-		if hot || project.favorite || menu_open {
-			star_button(project)
+			if hot || card.favorite || menu_open {
+				star_button(card)
+			}
+		case Theme_Item:
+			theme_cover(card, line_color)
+			if card.preset < 0 && (hot || card.favorite || menu_open) {
+				star_button(card)
+			}
 		}
 
 		doui.spacer(ctx)
 
 		if hot || menu_open {
-			options_label := tprintf("Options %s", project.name)
+			options_label := tprintf("Options %s", name)
 			if card_button(.More, options_label, menu_open, press = true) {
 				doui.toggle_menu(ctx, options_menu)
 			}
 			if doui.menu(ctx, {}, {id = options_menu, anchor = ctx.last_id, width = 176, align = .End}) {
-				project_menu_items(project)
+				card_menu_items(item)
 			}
 		}
 	}
 
-	meta := tprintf("Design · edited %s", relative_date(project.updated_at))
-	card_caption(name, meta)
+	card_caption(name, card_meta(item))
 	return card_idx
 }
 
 @(private = "file")
-star_button :: proc(project: db.Project) {
+card_open :: proc(item: Card_Item) {
+	switch card in item {
+	case db.Project:
+		open_project(card.id)
+	case Theme_Item:
+		if card.preset < 0 {
+			theme_editor_open(card.id)
+			return
+		}
+		vars := card.vars
+		theme_editor_new(&vars, free_theme_name(tprintf("%s copy", card.name)), PRESET_GUIDELINES)
+	}
+}
+
+@(private = "file")
+theme_cover :: proc(item: Theme_Item, line: Color) {
 	ctx := &doui_host.ctx
+	vars := item.vars
+	background := theme_tone(&vars, "background", false)
+	cover := new_clone(Theme_Cover{background, line}, tick_alloc())
+	dk_background(doui.current_node(ctx), proc(area: Rect, data: rawptr) {
+			cover := (^Theme_Cover)(data)
+			look.paint_rect(area, cover.fill, 8)
+			look.paint_stroke(area, cover.line, 8)
+		}, cover)
+
+	sans_value, _ := design.theme_value(&vars, "font-sans", false)
+	family := font_family_of(sans_value)
+	button_h := f32(26)
+	radius := min(f32(theme_px(&vars, "radius", false, 6)), button_h / 2)
+
+	preview := doui.Box {
+		position = .Absolute,
+		width    = doui.fixed(dashboard_state.card_size[0]),
+		height   = doui.fixed(dashboard_state.card_size[2]),
+		padding  = {16, 48, 16, 16},
+		clip     = true,
+		radius   = 8,
+	}
+	if doui.column(ctx, preview) {
+		_ = dk_label(
+			"Aa",
+			{family = family, size = 44, weight = .Medium, color = theme_tone(&vars, "foreground", false)},
+		)
+		doui.spacer(ctx)
+		if doui.row(ctx, {width = doui.grow(), gap = 6, align = .Center}) {
+			buttons := [2][3]string {
+				{"Save", "primary", "primary-foreground"},
+				{"Cancel", "secondary", "secondary-foreground"},
+			}
+			for button in buttons {
+				box := doui.Box {
+					height  = doui.fixed(button_h),
+					padding = doui.pad(10, 0),
+					align   = .Center,
+					justify = .Center,
+					radius  = radius,
+					fill    = theme_tone(&vars, button[1], false),
+				}
+				if doui.row(ctx, box) {
+					button_text := Dk_Text {
+						family = family,
+						size   = 12,
+						weight = .Medium,
+						color  = theme_tone(&vars, button[2], false),
+					}
+					_ = dk_label(button[0], button_text)
+				}
+			}
+
+			doui.spacer(ctx)
+
+			border := theme_tone(&vars, "border", false)
+			for name, swatch_idx in ([4]string{"primary", "secondary", "accent", "foreground"}) {
+				swatch := doui.Box {
+					width        = doui.fixed(12),
+					height       = doui.fixed(12),
+					radius       = 6,
+					fill         = theme_tone(&vars, name, false),
+					border       = border,
+					border_width = 1,
+					key          = u64(swatch_idx),
+				}
+				_ = doui.leaf(ctx, swatch)
+			}
+		}
+	}
+}
+
+@(private = "file")
+star_button :: proc(item: Card_Item) {
+	ctx := &doui_host.ctx
+	favorite := false
+	switch card in item {
+	case db.Project:
+		favorite = card.favorite
+	case Theme_Item:
+		favorite = card.favorite
+	}
+
 	action := "Star"
-	if project.favorite {
+	if favorite {
 		action = "Unstar"
 	}
 
 	id := doui.make_id(ctx, #location())
 	result := doui.interact(ctx, id)
 	if result.clicked {
-		db.set_favorite(project.id, !project.favorite)
-		for &listed in app.projects {
-			if listed.id == project.id {
-				listed.favorite = !project.favorite
+		switch card in item {
+		case db.Project:
+			db.set_favorite(card.id, !favorite)
+			for &listed in app.projects {
+				if listed.id == card.id {
+					listed.favorite = !favorite
+				}
 			}
+		case Theme_Item:
+			db.set_theme_favorite(card.id, !favorite)
 		}
 		dashboard_reload()
 	}
 
 	fill_color := look.shade(theme.CANVAS, 217)
-	if project.favorite || result.hovered {
+	if favorite || result.hovered {
 		fill_color = theme.SURFACE_RAISED
 	}
 	box := doui.Box {
@@ -610,10 +1056,10 @@ star_button :: proc(project: db.Project) {
 		clickable = true,
 		cursor    = .Pointer,
 		role      = .Button,
-		label     = tprintf("%s %s", action, project.name),
+		label     = tprintf("%s %s", action, card_name(item)),
 	}
 	doui.enter_node(ctx, id, box)
-	if project.favorite {
+	if favorite {
 		dk_icon(.Star_Filled, theme.WARNING)
 	} else {
 		icon_color := theme.MUTED
@@ -625,7 +1071,7 @@ star_button :: proc(project: db.Project) {
 	doui.leave(ctx)
 
 	tooltip := "Add to favorites"
-	if project.favorite {
+	if favorite {
 		tooltip = "Remove from favorites"
 	}
 	dk_tooltip(tooltip, id)
@@ -666,6 +1112,53 @@ card_button :: proc(icon: look.Icon, label: string, on: bool, press := false) ->
 	doui.leave(ctx)
 	ctx.last_id = id
 	return hit
+}
+
+@(private = "file")
+card_menu_items :: proc(item: Card_Item) {
+	switch card in item {
+	case db.Project:
+		project_menu_items(card)
+	case Theme_Item:
+		theme_menu_items(card)
+	}
+}
+
+@(private = "file")
+theme_menu_items :: proc(item: Theme_Item) {
+	ctx := &doui_host.ctx
+	if item.preset < 0 && doui.menu_item(ctx, "Edit theme") {
+		theme_editor_open(item.id)
+	}
+
+	if doui.menu_item(ctx, "Duplicate") {
+		duplicate_theme(item)
+	}
+
+	if item.preset >= 0 {
+		return
+	}
+
+	if doui.menu_item(ctx, "Rename") {
+		open_dialog(.Rename_Theme, item.id, item.name)
+	}
+
+	if doui.menu_item(ctx, "Delete…", {danger = true}) {
+		open_dialog(.Delete_Theme, item.id, item.name, item.uses)
+	}
+}
+
+@(private = "file")
+duplicate_theme :: proc(item: Theme_Item) {
+	guidelines := PRESET_GUIDELINES
+	if item.preset < 0 {
+		row, _ := db.get_theme(item.id, tick_alloc())
+		guidelines = row.guidelines
+	}
+
+	name := free_theme_name(tprintf("%s copy", item.name))
+	db.create_theme(name, theme_db_vars(item.vars.vars, tick_alloc()), guidelines)
+	open_dashboard()
 }
 
 @(private = "file")

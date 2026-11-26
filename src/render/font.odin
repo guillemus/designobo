@@ -568,7 +568,8 @@ font_primary :: proc(id: int) -> int {
 // Whether the style's text is laid out for good: its metrics face arrived, or it failed and the
 // default family stands in.
 font_drawable :: proc(id: int) -> bool {
-	style := &state.styles[font_primary(id)]
+	primary := font_primary(id)
+	style := &state.styles[primary]
 
 	switch style.state {
 	case .Idle, .Loading:
@@ -583,7 +584,8 @@ font_drawable :: proc(id: int) -> bool {
 
 // Ascent, descent and line gap in em of the style's metrics face.
 font_metrics :: proc(id: int) -> (ascent, descent, line_gap: f32) {
-	style := &state.styles[font_primary(id)]
+	primary := font_primary(id)
+	style := &state.styles[primary]
 	if style.state == .Ready && style.metrics >= 0 && state.fonts[style.metrics].state == .Ready {
 		metrics_font := &state.fonts[style.metrics]
 		return metrics_font.ascent, metrics_font.descent, metrics_font.line_gap

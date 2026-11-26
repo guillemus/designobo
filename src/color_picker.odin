@@ -53,6 +53,7 @@ Picker :: struct {
 	page_colors: [PICKER_PAGE_COLORS]Color,
 	page_count:  int,
 	opened_tick: u64,
+	rect:        Rect,
 }
 
 picker: Picker
@@ -90,8 +91,13 @@ picker_targets :: proc(target: Picker_Target, id, prop: string) -> bool {
 	return picker.target == target && picker.id == id && picker.prop == prop
 }
 
+color_picker_contains :: proc(point: [2]f32) -> bool {
+	return picker.target != .None && picker.rect.w > 0 && contains(picker.rect, point)
+}
+
 color_picker_close :: proc() {
 	picker.target = .None
+	picker.rect = {}
 	picker.drag = .None
 	picker.eyedropping = false
 }
@@ -124,14 +130,14 @@ picker_apply :: proc() {
 			set_css(picker.id, picker.prop, value)
 		}
 	case .Theme_Var:
-		theme_editor_set(picker.prop, css_color({color.r, color.g, color.b, color.a}))
+		theme_editor_pick(picker.prop, color)
 	}
 }
 
 @(private = "file")
 picker_still_valid :: proc() -> bool {
 	if picker.target == .Theme_Var {
-		return theme_editor.open
+		return theme_editor.open && (picker.prop != "shadow-color" || theme_editor.pop == .Shadows)
 	}
 	if picker.page != app.page || app.focus || theme_editor.open {
 		return false
@@ -204,6 +210,7 @@ color_picker :: proc() {
 	}
 	if has_rect {
 		picker_h = previous.rect.h
+		picker.rect = doui_rect(previous.rect)
 	}
 	picker_x := inspector_rect().x - INSET - PICKER_W
 	picker_y := clamp(picker.anchor.y, TITLE_H, max(platform.state.h - picker_h - INSET, TITLE_H))
@@ -447,9 +454,11 @@ picker_value_row :: proc() {
 			picker_apply()
 		}
 
-		if new_alpha, ok := alpha_input("picker-alpha", color.a); ok {
-			picker.alpha = f32(new_alpha) / 255
-			picker_apply()
+		if !(picker.target == .Theme_Var && picker.prop == "shadow-color") {
+			if new_alpha, ok := alpha_input("picker-alpha", color.a); ok {
+				picker.alpha = f32(new_alpha) / 255
+				picker_apply()
+			}
 		}
 	}
 }
@@ -503,8 +512,11 @@ picker_page_row :: proc() {
 
 @(private = "file")
 picker_live :: proc() {
-	if picker.target == .Page {
+	#partial switch picker.target {
+	case .Page:
 		set_canvas_color(picker_color(), false)
+	case .Theme_Var:
+		picker_apply()
 	}
 }
 

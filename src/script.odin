@@ -900,6 +900,12 @@ say_state :: proc() {
 		}
 		say("favorites: %s", strings.join(favorite_names[:], ", ", tick_alloc()))
 
+		theme_names := make([dynamic]string, tick_alloc())
+		for favorite in dashboard_state.theme_favorites {
+			append(&theme_names, favorite.name)
+		}
+		say("theme favorites: %s", strings.join(theme_names[:], ", ", tick_alloc()))
+
 	case .Welcome:
 		say("at welcome, step %v", onboarding.step)
 

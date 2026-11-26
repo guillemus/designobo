@@ -203,47 +203,58 @@ project_touch :: proc(project: i64) {
 }
 
 set_favorite :: proc(project: i64, on: bool) {
+	set_in_order("favorites", "project", project, on)
+}
+
+@(private)
+set_in_order :: proc(table, column: string, id: i64, on: bool) {
 	add :: `
-		INSERT OR IGNORE INTO favorites (project, position)
+		INSERT OR IGNORE INTO %[0]s (%[1]s, position)
 		SELECT ?, coalesce(max(position) + 1, 0)
-		FROM favorites`
+		FROM %[0]s`
 	remove :: `
-		DELETE FROM favorites
-		WHERE project = ?`
+		DELETE FROM %[0]s
+		WHERE %[1]s = ?`
 
 	query := remove
 	if on {
 		query = add
 	}
 
-	exec(query, project)
+	exec(fmt.tprintf(query, table, column), id)
 }
 
 // Puts favorite project at index to_index among the favorites.
 move_favorite :: proc(project: i64, to_index: int) {
+	move_in_order("favorites", "project", project, to_index)
+}
+
+@(private)
+move_in_order :: proc(table, column: string, id: i64, to_index: int) {
 	others :: `
-		SELECT project
-		FROM favorites
-		WHERE project != ?
+		SELECT %[1]s
+		FROM %[0]s
+		WHERE %[1]s != ?
 		ORDER BY position`
 	set_position :: `
-		UPDATE favorites
+		UPDATE %[0]s
 		SET position = ?
-		WHERE project = ?`
+		WHERE %[1]s = ?`
 
-	project_ids := make([dynamic]i64, context.temp_allocator)
-	stmt := prepare(others, project)
+	ids := make([dynamic]i64, context.temp_allocator)
+	stmt := prepare(fmt.tprintf(others, table, column), id)
 	for sqlite3_step(stmt) == SQLITE_ROW {
-		append(&project_ids, col_int(stmt, 0))
+		append(&ids, col_int(stmt, 0))
 	}
 	sqlite3_finalize(stmt)
 
-	insert_index := clamp(to_index, 0, len(project_ids))
-	inject_at(&project_ids, insert_index, project)
+	insert_index := clamp(to_index, 0, len(ids))
+	inject_at(&ids, insert_index, id)
 
+	update := fmt.tprintf(set_position, table, column)
 	begin()
-	for project_id, position in project_ids {
-		exec(set_position, position, project_id)
+	for listed_id, position in ids {
+		exec(update, position, listed_id)
 	}
 	commit()
 }

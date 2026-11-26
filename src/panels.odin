@@ -122,7 +122,12 @@ sidebar_rect :: proc() -> Rect {
 }
 
 inspector_rect :: proc() -> Rect {
-	return {platform.state.w - INSET - PANEL_W, TITLE_H, PANEL_W, max(platform.state.h - TITLE_H - INSET, 120)}
+	return {
+		platform.state.w - INSET - PANEL_W,
+		TITLE_H,
+		PANEL_W,
+		max(platform.state.h - TITLE_H - ROW_H - 2 * INSET, 120),
+	}
 }
 
 rail_rect :: proc() -> Rect {

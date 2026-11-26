@@ -119,3 +119,8 @@ CREATE TABLE starred_fonts (
     family TEXT PRIMARY KEY,
     position INTEGER NOT NULL
 );
+
+CREATE TABLE theme_favorites (
+    theme INTEGER PRIMARY KEY REFERENCES themes(id),
+    position INTEGER NOT NULL
+);

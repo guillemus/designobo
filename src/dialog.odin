@@ -4,19 +4,22 @@ import "../vendor/doui"
 import "core:strings"
 import "db"
 
-// The web app's modal dialogs for renaming and deleting a project, drawn over everything.
+// The web app's modal dialogs for renaming and deleting a project or a theme, drawn over everything.
 
 Dialog_Kind :: enum {
 	None,
 	Rename,
 	Delete,
+	Rename_Theme,
+	Delete_Theme,
 }
 
 Dialog :: struct {
-	kind:    Dialog_Kind,
-	project: i64,
-	name:    string,
-	field:   strings.Builder,
+	kind:  Dialog_Kind,
+	id:    i64,
+	name:  string,
+	uses:  int,
+	field: strings.Builder,
 }
 
 dialog_state: Dialog
@@ -25,9 +28,9 @@ dialog_mem: Swap
 @(private = "file")
 DIALOG_WIDTH :: 430
 
-open_dialog :: proc(kind: Dialog_Kind, project: i64, name: string) {
+open_dialog :: proc(kind: Dialog_Kind, id: i64, name: string, uses := 0) {
 	field := dialog_state.field
-	dialog_state = {kind, project, swap_clone(&dialog_mem, name), field}
+	dialog_state = {kind, id, swap_clone(&dialog_mem, name), uses, field}
 	strings.builder_reset(&dialog_state.field)
 	strings.write_string(&dialog_state.field, name)
 }
@@ -48,9 +51,16 @@ dialog :: proc() {
 	cancel: bool
 	confirm: bool
 
-	title := "Delete project?"
-	if dialog_state.kind == .Rename {
-		title = "Rename project"
+	renaming := dialog_state.kind == .Rename || dialog_state.kind == .Rename_Theme
+	deleting := !renaming
+	noun := "project"
+	if dialog_state.kind == .Rename_Theme || dialog_state.kind == .Delete_Theme {
+		noun = "theme"
+	}
+
+	title := tprintf("Delete %s?", noun)
+	if renaming {
+		title = tprintf("Rename %s", noun)
 	}
 
 	if doui.dialog(ctx, &open, {no_close = true, width = DIALOG_WIDTH}) {
@@ -58,10 +68,14 @@ dialog :: proc() {
 			dk_label(title, {weight = .Semibold})
 		}
 
-		if dialog_state.kind == .Rename {
+		if renaming {
 			doui.gap(ctx, 16)
 			if doui.row(ctx, {height = doui.fixed(20), align = .Center}) {
-				dk_label("Project name", {weight = .Medium, tone = .Secondary})
+				field_title := "Project name"
+				if noun == "theme" {
+					field_title = "Theme name"
+				}
+				dk_label(field_title, {weight = .Medium, tone = .Secondary})
 			}
 
 			doui.gap(ctx, 8)
@@ -79,6 +93,17 @@ dialog :: proc() {
 				"Are you sure you want to delete “%s”? This action cannot be undone.",
 				dialog_state.name,
 			)
+			if dialog_state.kind == .Delete_Theme && dialog_state.uses > 0 {
+				used_in := "1 project"
+				if dialog_state.uses > 1 {
+					used_in = tprintf("%d projects", dialog_state.uses)
+				}
+				message = tprintf(
+					"“%s” is used in %s. Deleting it leaves them with no theme. This action cannot be undone.",
+					dialog_state.name,
+					used_in,
+				)
+			}
 			dk_text(message, {tone = .Muted, width = doui.grow()})
 		}
 
@@ -88,8 +113,8 @@ dialog :: proc() {
 				cancel = true
 			}
 
-			if dialog_state.kind == .Delete {
-				if dk_button("Delete project", .Danger, pad = 16) {
+			if deleting {
+				if dk_button(tprintf("Delete %s", noun), .Danger, pad = 16) {
 					confirm = true
 				}
 				if doui.key_pressed(ctx, .Enter) {
@@ -104,7 +129,7 @@ dialog :: proc() {
 	if !open {
 		cancel = true
 	}
-	if dialog_state.kind == .Rename {
+	if renaming {
 		dialog_state.name = swap_clone(&dialog_mem, strings.to_string(dialog_state.field))
 	}
 
@@ -117,7 +142,7 @@ dialog :: proc() {
 
 @(private = "file")
 dialog_confirm :: proc() {
-	project_id := dialog_state.project
+	project_id := dialog_state.id
 
 	switch dialog_state.kind {
 	case .None:
@@ -139,6 +164,31 @@ dialog_confirm :: proc() {
 		close_dialog()
 		db.delete_project(project_id)
 		toast("Project deleted")
+		open_dashboard()
+
+	case .Rename_Theme:
+		name := strings.trim_space(dialog_state.name)
+		if name == "" {
+			close_dialog()
+			return
+		}
+		other, taken := db.theme_named(name, tick_alloc())
+		if taken && other.id != dialog_state.id {
+			toast(tprintf("There's already a theme called %s", other.name))
+			return
+		}
+
+		db.rename_theme(dialog_state.id, name)
+		close_dialog()
+		open_dashboard()
+
+	case .Delete_Theme:
+		theme_id := dialog_state.id
+		close_dialog()
+		db.begin()
+		db.delete_theme(theme_id)
+		db.commit()
+		toast("Theme deleted")
 		open_dashboard()
 	}
 }

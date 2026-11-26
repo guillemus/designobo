@@ -19,6 +19,7 @@ migrations := [?]string {
 	THEMES,
 	THEME_GUIDELINES,
 	STARRED_FONTS,
+	THEME_FAVORITES,
 }
 
 @(private)
@@ -205,6 +206,14 @@ THEME_GUIDELINES :: `
 STARRED_FONTS :: `
 	CREATE TABLE starred_fonts (
 		family TEXT PRIMARY KEY,
+		position INTEGER NOT NULL
+	);
+`
+
+@(private)
+THEME_FAVORITES :: `
+	CREATE TABLE theme_favorites (
+		theme INTEGER PRIMARY KEY REFERENCES themes(id),
 		position INTEGER NOT NULL
 	);
 `

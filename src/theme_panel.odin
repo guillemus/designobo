@@ -164,13 +164,8 @@ theme_choices_load :: proc() {
 	choice_allocator := swap(&theme_panel.choice_mem)
 	theme_panel.choices = make([dynamic]Theme_Choice, choice_allocator)
 
-	for row in db.list_themes(choice_allocator) {
-		vars := design.Theme {
-			vars = make(map[string]design.Theme_Var, allocator = choice_allocator),
-		}
-		for value in db.theme_vars(row.id, choice_allocator) {
-			vars.vars[value.name] = {value.light, value.dark}
-		}
+	for row in db.list_themes(allocator = choice_allocator) {
+		vars := stored_theme(row, choice_allocator)
 
 		choice := Theme_Choice {
 			id     = row.id,
@@ -193,6 +188,28 @@ theme_choices_load :: proc() {
 			dots   = theme_dots(&vars, false),
 		}
 		append(&theme_panel.choices, choice)
+	}
+}
+
+stored_theme :: proc(row: db.Theme, allocator := context.allocator) -> design.Theme {
+	vars := design.Theme {
+		name = row.name,
+		vars = make(map[string]design.Theme_Var, allocator = allocator),
+	}
+	for value in db.theme_vars(row.id, allocator) {
+		vars.vars[value.name] = {value.light, value.dark}
+	}
+
+	return vars
+}
+
+free_theme_name :: proc(base: string) -> string {
+	name := base
+	for copy_number := 2;; copy_number += 1 {
+		if _, taken := db.theme_named(name, tick_alloc()); !taken {
+			return name
+		}
+		name = tprintf("%s %d", base, copy_number)
 	}
 }
 

@@ -26,6 +26,7 @@ FP_ROW_H :: f32(56)
 FP_ROW_GAP :: f32(4)
 FP_SECTION_H :: f32(28)
 FP_CONFIRM_H :: f32(116)
+FP_THEME_INDENT :: f32(200)
 FP_SAMPLE :: "Grow a garden that grows with you"
 FP_UPPER :: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 FP_LOWER :: "abcdefghijklmnopqrstuvwxyz 0123456789 & ?!"
@@ -62,6 +63,11 @@ Font_Pick_Category :: enum u8 {
 	Mono,
 }
 
+Font_Pick_Target :: enum u8 {
+	Layer,
+	Theme_Var,
+}
+
 Font_Pick_Status :: enum u8 {
 	Ready,
 	Loading,
@@ -70,6 +76,7 @@ Font_Pick_Status :: enum u8 {
 
 Font_Picker :: struct {
 	open:        bool,
+	target:      Font_Pick_Target,
 	id:          string,
 	page:        i64,
 	anchor:      Rect,
@@ -161,14 +168,15 @@ FP_WEIGHT_NAMES := [9]string {
 	"Black",
 }
 
-font_picker_toggle :: proc(id, family: string, weight: int, anchor: Rect) {
-	if font_picker.open && font_picker.id == id {
+font_picker_toggle :: proc(id, family: string, weight: int, anchor: Rect, target := Font_Pick_Target.Layer) {
+	if font_picker_targets(id, target) {
 		font_picker_close()
 		return
 	}
 
 	color_picker_close()
 	font_picker.open = true
+	font_picker.target = target
 	fp_set(&font_picker.id, id)
 	font_picker.page = app.page
 	font_picker.anchor = anchor
@@ -200,8 +208,12 @@ fp_set :: proc(field: ^string, value: string) {
 	delete(old, runtime.heap_allocator())
 }
 
-font_picker_targets :: proc(id: string) -> bool {
-	return font_picker.open && font_picker.id == id
+font_picker_targets :: proc(id: string, target := Font_Pick_Target.Layer) -> bool {
+	return font_picker_targets_any(target) && font_picker.id == id
+}
+
+font_picker_targets_any :: proc(target: Font_Pick_Target) -> bool {
+	return font_picker.open && font_picker.target == target
 }
 
 @(private = "file")
@@ -249,6 +261,9 @@ fp_nearest :: proc(font: design.Font, weight: int) -> int {
 
 @(private = "file")
 fp_still_valid :: proc() -> bool {
+	if font_picker.target == .Theme_Var {
+		return theme_editor.open
+	}
 	if font_picker.page != app.page || app.focus || theme_editor.open {
 		return false
 	}
@@ -632,6 +647,11 @@ fp_take_files :: proc() {
 
 @(private = "file")
 fp_use :: proc(family: string, weight: int) {
+	if font_picker.target == .Theme_Var {
+		theme_font_use(font_picker.id, family)
+		font_picker_close()
+		return
+	}
 	styles := make(design.Styles, allocator = tick_alloc())
 	styles["font-family"] = family
 	styles["font-weight"] = tprintf("%d", weight)
@@ -681,15 +701,15 @@ fp_text :: proc(
 	_ = doui.text(&doui_host.ctx, content, options, loc)
 }
 
-font_picker_ui :: proc() {
+font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 	fp_take_files()
 	if !font_picker.open do return
-
 
 	if !fp_still_valid() {
 		font_picker_close()
 		return
 	}
+	if font_picker.target != target do return
 
 	if fp_escape() {
 		if font_picker.removing != "" {
@@ -708,7 +728,7 @@ font_picker_ui :: proc() {
 		ctx.pointer.pressed[.Left] &&
 		has_rect &&
 		!doui.rect_contains(previous.rect, mouse) &&
-		!contains(inspector_state.panel, mouse) &&
+		!(target == .Layer && contains(inspector_state.panel, mouse)) &&
 		clock.ticks != font_picker.opened_tick
 	if pressed_outside {
 		font_picker_close()
@@ -717,6 +737,12 @@ font_picker_ui :: proc() {
 
 	panel_x := max(inspector_rect().x - INSET - FP_W, INSET)
 	panel_y := clamp(font_picker.anchor.y - 80, TITLE_H, max(platform.state.h - FP_H - INSET, TITLE_H))
+	if target == .Theme_Var {
+		max_x := max(platform.state.w - FP_W - INSET, INSET)
+		panel_x = clamp(font_picker.anchor.x + FP_THEME_INDENT, INSET, max_x)
+		below := font_picker.anchor.y + font_picker.anchor.h + 8
+		panel_y = clamp(below, TITLE_H, max(platform.state.h - FP_H - INSET, TITLE_H))
+	}
 
 	panel := doui.Box {
 		dir = .Column,

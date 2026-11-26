@@ -1,27 +1,53 @@
 package db
 
+import "core:fmt"
+
 Theme :: struct {
 	id, rev, updated_at: i64,
 	name:                string,
 	guidelines:          string,
+	projects:            int,
+	favorite:            bool,
 }
 
 Theme_Var :: struct {
 	name, light, dark: string,
 }
 
-list_themes :: proc(allocator := context.allocator) -> [dynamic]Theme {
+list_themes :: proc(
+	sort := Project_Sort.Name,
+	favorites_only := false,
+	allocator := context.allocator,
+) -> [dynamic]Theme {
 	query :: `
-		SELECT id, name, rev, updated_at, guidelines
-		FROM themes
-		ORDER BY name COLLATE NOCASE, id`
+		SELECT t.id, t.name, t.rev, t.updated_at, t.guidelines,
+			(SELECT count(*) FROM projects p WHERE p.theme = t.id),
+			v.theme IS NOT NULL
+		FROM themes t
+		%s JOIN theme_favorites v ON v.theme = t.id
+		ORDER BY %s`
+
+	order := "t.name COLLATE NOCASE, t.id"
+	if favorites_only {
+		order = "v.position"
+	} else if sort == .Edited {
+		order = "t.updated_at DESC, t.id DESC"
+	}
+
+	favorites_join := "LEFT"
+	if favorites_only {
+		favorites_join = ""
+	}
 
 	themes := make([dynamic]Theme, allocator)
-	stmt := prepare(query)
+	stmt := prepare(fmt.tprintf(query, favorites_join, order))
 	defer sqlite3_finalize(stmt)
 
 	for sqlite3_step(stmt) == SQLITE_ROW {
-		append(&themes, theme_row(stmt, allocator))
+		row := theme_row(stmt, allocator)
+		row.projects = int(col_int(stmt, 5))
+		row.favorite = col_int(stmt, 6) != 0
+		append(&themes, row)
 	}
 
 	return themes
@@ -150,13 +176,25 @@ delete_theme :: proc(id: i64) {
 	delete_vars :: `
 		DELETE FROM theme_vars
 		WHERE theme = ?`
+	delete_favorite :: `
+		DELETE FROM theme_favorites
+		WHERE theme = ?`
 	delete_theme :: `
 		DELETE FROM themes
 		WHERE id = ?`
 
 	exec(unset_projects, id)
 	exec(delete_vars, id)
+	exec(delete_favorite, id)
 	exec(delete_theme, id)
+}
+
+set_theme_favorite :: proc(theme: i64, on: bool) {
+	set_in_order("theme_favorites", "theme", theme, on)
+}
+
+move_theme_favorite :: proc(theme: i64, to_index: int) {
+	move_in_order("theme_favorites", "theme", theme, to_index)
 }
 
 project_theme :: proc(project: i64) -> i64 {

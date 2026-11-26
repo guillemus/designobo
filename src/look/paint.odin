@@ -13,7 +13,6 @@ NO_CLIP :: Rect{-1e9, -1e9, 2e9, 2e9}
 @(private)
 UNCLIPPED_MIN_W :: 1e8
 
-@(private)
 BASELINE_OFFSET :: 0.36
 
 paint_clip := NO_CLIP
@@ -157,7 +156,14 @@ paint_icon_in :: proc(icon_kind: Icon, area: Rect, color: Color, size: f32 = 16)
 	paint_icon(icon_kind, {icon_x, icon_y, size, size}, color)
 }
 
-paint_glyphs :: proc(font: int, shaped: render.Shaped, from, to: int, x, baseline, size: f32, color: Color) -> f32 {
+paint_glyphs :: proc(
+	font: int,
+	shaped: render.Shaped,
+	from, to: int,
+	x, baseline, size: f32,
+	color: Color,
+	spacing: f32 = 0,
+) -> f32 {
 	ratio := pixel_ratio()
 	size_px := size * ratio
 	clip_frame := render.Clip_Frame {
@@ -175,7 +181,7 @@ paint_glyphs :: proc(font: int, shaped: render.Shaped, from, to: int, x, baselin
 			glyph_y := baseline_px - glyph.offset_y * size_px
 			render.push_glyph(int(glyph.font), glyph.id, size_px, glyph_x, glyph_y, color, &clip_frame, 1)
 		}
-		pen += glyph.advance * size_px
+		pen += glyph.advance * size_px + spacing * ratio
 	}
 
 	return (pen - pen_start) / ratio
