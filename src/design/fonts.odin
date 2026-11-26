@@ -122,6 +122,26 @@ register_font :: proc(font: Font) {
 	sync.atomic_store_explicit(&custom_fonts, next_fonts, .Release)
 }
 
+google_font_list :: proc() -> []Font {
+	load_fonts()
+	return google_fonts[:]
+}
+
+custom_font_list :: proc(allocator := context.allocator) -> [dynamic]Font {
+	list := make([dynamic]Font, allocator)
+	if fonts := sync.atomic_load_explicit(&custom_fonts, .Acquire); fonts != nil {
+		for _, font in fonts {
+			append(&list, font)
+		}
+	}
+
+	slice.sort_by(list[:], proc(a, b: Font) -> bool {
+		allocator := context.temp_allocator
+		return strings.to_lower(a.family, allocator) < strings.to_lower(b.family, allocator)
+	})
+	return list
+}
+
 custom_font_families :: proc(allocator := context.allocator) -> [dynamic]string {
 	families := make([dynamic]string, allocator)
 	if fonts := sync.atomic_load_explicit(&custom_fonts, .Acquire); fonts != nil {
