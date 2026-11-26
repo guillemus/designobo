@@ -1,5 +1,7 @@
 package designobo
 
+import "../vendor/doui"
+import sdl "../vendor/doui/vendor/sdl3"
 import "arena"
 import "core:crypto/hash"
 import "core:encoding/base64"
@@ -13,11 +15,10 @@ import "core:path/filepath"
 import "core:strings"
 import "db"
 import "design"
+import "look"
 import "platform"
 import "render"
 import "theme"
-import "ui"
-import sdl "vendor:sdl3"
 
 IMAGE_MAX_SIDE :: 1600.0
 IMAGE_GAP :: 40.0
@@ -531,7 +532,7 @@ copied_badge_at: [2]f32
 copied_shown_at: f64 = -1
 
 show_copied :: proc() {
-	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !ui.over
+	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !dui_hovered()
 	if mouse_on_canvas {
 		copied_badge_at = platform.state.mouse
 	} else if len(app.selection) > 0 {
@@ -542,7 +543,7 @@ show_copied :: proc() {
 		return
 	}
 
-	copied_shown_at = ui.time
+	copied_shown_at = clock.time
 }
 
 COPIED_BADGE_SECONDS :: 0.7
@@ -553,7 +554,7 @@ draw_copied :: proc() {
 		return
 	}
 
-	age := ui.time - copied_shown_at
+	age := clock.time - copied_shown_at
 	if age > COPIED_BADGE_SECONDS {
 		return
 	}
@@ -561,23 +562,25 @@ draw_copied :: proc() {
 	wake_in(0.016)
 	opacity := f32(clamp((COPIED_BADGE_SECONDS - age) / COPIED_FADE_SECONDS, 0, 1))
 
-	if ui.open(
-		{
-			dir = .Row,
-			float = {to = .Rect, rect = {copied_badge_at.x + 12, copied_badge_at.y + 12, 0, 0}, z = 350},
-			height = ui.fixed(28),
-			padding = {left = 8, right = 10},
-			gap = 6,
-			align = .Center,
-			radius = 7,
-			fill = ui.fade(theme.SURFACE_RAISED, opacity),
-			line = ui.fade(theme.LINE, opacity),
-			shadow = {{0, 6}, 16, ui.fade(ui.shade(theme.BLACK, 90), opacity)},
-			passive = true,
-		},
-	) {
-		ui.icon(.Check, ui.fade(theme.INK, opacity), 14)
-		ui.label("Copied", {variant = .Label, color = ui.fade(theme.INK, opacity)})
+	ctx := &dui.ctx
+	badge := doui.Box {
+		dir = .Row,
+		position = .Absolute,
+		offset = {copied_badge_at.x + 12, copied_badge_at.y + 12},
+		height = doui.fixed(28),
+		padding = {left = 8, right = 10},
+		gap = 6,
+		align = .Center,
+		radius = 7,
+		fill = theme.SURFACE_RAISED,
+		border = theme.LINE,
+		border_width = 1,
+		shadow = {color = look.shade(theme.BLACK, 90), offset = {0, 6}, blur = 16},
+		opacity = max(opacity, 0.01),
+	}
+	if doui.row(ctx, badge) {
+		dk_icon(.Check, theme.INK, 14)
+		dk_label("Copied", {variant = .Label})
 	}
 }
 

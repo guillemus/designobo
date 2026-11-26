@@ -3,9 +3,9 @@ package renderer
 import "core:c"
 
 // SheenBidi (UAX #9 bidi levels, UAX #24 script runs) and libunibreak (UAX #14 line breaks,
-// UAX #29 grapheme clusters and words), linking the static libraries lib/build.nu builds.
-foreign import sheenbidi "../../build/lib/libsheenbidi.a"
-foreign import unibreak "../../build/lib/libunibreak.a"
+// UAX #29 grapheme clusters and words), linking doui's libdoui.a.
+foreign import sheenbidi "../../vendor/doui/libdoui.a"
+foreign import unibreak "../../vendor/doui/libdoui.a"
 
 SB_Codepoint_Sequence :: struct {
 	encoding: u32, // 0 = UTF-8

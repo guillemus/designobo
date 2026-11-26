@@ -31,7 +31,8 @@ and nodes drawn, the footprint before and after, the main thread's CPU by functi
 screenshot in `shots/`. Its first lines say which checkout, commit and build it profiled. The app
 saves shots as uncompressed `.tif` (`shot:path.tif`, a few ms) and they become PNGs while the CPU
 samples export. The app writes `trace.tsv` (a line per step and per frame, wall-clock ms)
-when `DESIGNOBO_TRACE` is set, and the report lines it up with the CPU samples.
+when `DESIGNOBO_TRACE` is set in a build with `-define:DESIGNOBO_TRACE=true` (`mise build:trace`;
+`profile.nu` builds its own), and the report lines it up with the CPU samples.
 
 ```sh
 tools/profile.nu run idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
@@ -139,7 +140,7 @@ frame's wall-clock time, which lines up with `DESIGNOBO_TRACE`.
 
 ## Recording what happens by hand
 
-In `mise dev` and `mise dev:fast` (anything with `DESIGNOBO_DEV` set), ⌃⌘R starts a perf
+In `mise dev` and `mise dev:fast` (builds with `-define:DESIGNOBO_DEV=true`), ⌃⌘R starts a perf
 trace and a red "Recording perf" pill shows top right; ⌃⌘R again saves it into
 `/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the newest). Start with its
 `report.md`: frame times, the slowest frames with the zones inside each and a still of each, zones by

@@ -1,5 +1,6 @@
 package renderer
 
+import sdl "../../vendor/doui/vendor/sdl3"
 import "../arena"
 import "../prof"
 import "base:runtime"
@@ -7,7 +8,6 @@ import "core:log"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
-import sdl "vendor:sdl3"
 
 // The native host: GPU, fonts and images for the renderer, on SDL3's GPU API (Metal), with
 // fonts embedded in the binary and images decoded by ImageIO. A frame records into one command

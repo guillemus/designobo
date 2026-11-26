@@ -1,5 +1,6 @@
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
 import "applog"
 import "base:runtime"
 import "core:fmt"
@@ -15,7 +16,6 @@ import "db"
 import "design"
 import "prof"
 import "render"
-import sdl "vendor:sdl3"
 
 FONT_RETRY_S :: 30.0
 FONT_JOBS_CAPACITY :: 257

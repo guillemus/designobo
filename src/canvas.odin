@@ -1,5 +1,6 @@
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
 import "arena"
 import "base:runtime"
 import "core:math"
@@ -10,8 +11,6 @@ import "core:unicode/utf8"
 import "design"
 import "platform"
 import "render"
-import "ui"
-import sdl "vendor:sdl3"
 
 // The infinite canvas: the gestures of Figma on the renderer's editing geometry. Screen points
 // here are the renderer's CSS px, as the canvas covers the whole window under the panels.
@@ -131,7 +130,7 @@ first_selected :: proc() -> string {
 
 canvas_input :: proc() {
 	mouse := platform.state.mouse
-	inside := contains(Rect{0, 0, platform.state.w, platform.state.h}, mouse) && !ui.over
+	inside := contains(Rect{0, 0, platform.state.w, platform.state.h}, mouse) && !dui_hovered()
 	if color_picker_eyedrop(inside) {
 		return
 	}
@@ -215,7 +214,7 @@ canvas_input :: proc() {
 		}
 		platform.state.cursor_want = .Move
 
-		cancel := ui.key(sdl.K_ESCAPE)
+		cancel := take_key(sdl.K_ESCAPE)
 		if platform.state.released || cancel {
 			for id, i in gesture.ids {
 				origin := gesture.origins[i]
@@ -345,17 +344,12 @@ canvas_press :: proc() {
 		return
 	}
 
-	ui.focus = 0
-
-	// A click that selects a frame opens the inspector under the pointer in this same frame.
-	ui.take_press()
-
 	// Clicks in the edited text move its caret; elsewhere they end editing.
 	if render.state.text_edit.active {
 		if render.text_edit_contains(f64(mouse.x), f64(mouse.y)) {
 			render.text_edit_pointer(mouse.x, mouse.y, i32(platform.state.clicks), .Shift in platform.state.mods)
 			gesture.kind = .Text_Select
-			ui.caret_time = ui.time
+			clock.caret_time = clock.time
 			return
 		}
 
@@ -608,7 +602,7 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 		return
 	}
 
-	ui.caret_time = ui.time
+	clock.caret_time = clock.time
 	if select_all {
 		render.text_edit_select_all()
 	}
@@ -616,10 +610,6 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 
 // Keys for the canvas, unless a text field or the edited text takes them.
 canvas_keys :: proc() {
-	if ui.focus != 0 {
-		return
-	}
-
 	if render.state.text_edit.active {
 		text_edit_keys()
 		return
@@ -917,7 +907,7 @@ glide_from :: proc(before: [3]f64, duration: f64 = CAM_GLIDE_S) {
 		duration    = duration,
 	}
 
-	ui.busy = true
+	clock.busy = true
 }
 
 // Runs before the canvas takes input. A camera moved by anything else (a drag, a trackpad) ends it.
@@ -955,7 +945,7 @@ cam_glide_step :: proc() {
 	if progress >= 1 {
 		glide.active = false
 	} else {
-		ui.busy = true
+		clock.busy = true
 	}
 
 	app.camera_moved_at = now()
@@ -997,7 +987,7 @@ wheel_zoom :: proc(delta: f64, anchor: [2]f32) {
 	zoom_factor := math.exp(-delta * ZOOM_PER_PX)
 	smooth.target_zoom = clamp(smooth.target_zoom * zoom_factor, render.MIN_ZOOM, render.MAX_ZOOM)
 	smooth.zoom_anchor = anchor
-	ui.busy = true
+	clock.busy = true
 }
 
 cam_smooth_step :: proc() {
@@ -1039,7 +1029,7 @@ cam_smooth_step :: proc() {
 
 	smooth.last_camera = cam_now()
 	if smooth.zooming || smooth.coasting {
-		ui.busy = true
+		clock.busy = true
 	}
 
 	app.camera_moved_at = now()
@@ -1112,7 +1102,7 @@ coast_start :: proc() {
 		last_time   = current_time,
 		last_camera = cam_now(),
 	}
-	ui.busy = true
+	clock.busy = true
 }
 
 CARET_BLINK_S :: 1.0
@@ -1229,15 +1219,15 @@ text_edit_keys :: proc() {
 		}
 
 		if event.used {
-			ui.caret_time = ui.time
+			clock.caret_time = clock.time
 		}
 	}
 
 	if gesture.kind == .Text_Select {
-		ui.caret_time = ui.time
+		clock.caret_time = clock.time
 	}
 
-	blink_phase := math.mod(ui.time - ui.caret_time, CARET_BLINK_S)
+	blink_phase := math.mod(clock.time - clock.caret_time, CARET_BLINK_S)
 	render.text_edit_blink(blink_phase < CARET_ON_S)
 	wake_in(CARET_WAKE_S)
 }

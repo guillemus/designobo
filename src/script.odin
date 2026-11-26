@@ -1,8 +1,11 @@
 package designobo
 
+import "../vendor/doui"
+import sdl "../vendor/doui/vendor/sdl3"
 import "arena"
 import "core:c/libc"
 import "core:fmt"
+import "core:hash"
 import "core:image"
 import "core:image/png"
 import "core:mem/virtual"
@@ -11,11 +14,10 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
+import "look"
 import "platform"
 import "render"
 import "theme"
-import "ui"
-import sdl "vendor:sdl3"
 
 // Driving the app without a person, for checking it end to end: $DESIGNOBO_DO holds steps,
 // ; apart, or `designobo ctl` sends them to a running app. Each step takes at least a frame, and
@@ -266,7 +268,7 @@ script_step :: proc() {
 		settled :=
 			render.pending_loads() == 0 &&
 			!render.state.more_frames &&
-			!ui.busy &&
+			!clock.busy &&
 			len(render.host.image_requests) == 0 &&
 			len(render.host.font_requests) == 0 &&
 			!fonts_pending()
@@ -280,7 +282,7 @@ script_step :: proc() {
 				script.idle_max,
 				render.pending_loads(),
 				render.state.more_frames,
-				ui.busy,
+				clock.busy,
 				len(render.host.image_requests),
 				len(render.host.font_requests),
 			)
@@ -948,14 +950,20 @@ say_state :: proc() {
 
 // --- Targets: what a script aims at, the way a person reads the screen rather than coordinates.
 
-// Everything on screen to aim at now: the chrome's named controls not covered by what's drawn
-// over them, the page's frames, and the layers of the frames holding the selection.
+Target :: struct {
+	id:    u64,
+	rect:  Rect,
+	role:  string,
+	label: string,
+}
+
+// Everything on screen to aim at now: the chrome's named controls, the page's frames, and the
+// layers of the frames holding the selection, where no chrome covers them.
 screen_targets :: proc() -> [dynamic]Target {
 	out := make([dynamic]Target, tick_alloc())
-	for target in ui.targets() {
-		if ui.reachable(target) {
-			append(&out, target)
-		}
+	dui_targets(&out)
+	if dui_modal() {
+		return out
 	}
 
 	if app.screen != .Editor || app.bare {
@@ -968,11 +976,10 @@ screen_targets :: proc() -> [dynamic]Target {
 		key := frame_key(listed_frame.id)
 		visible := on_canvas(view, key) or_continue
 		frame_target := Target {
-			id    = ui.id(key),
+			id    = target_id(key),
 			rect  = visible,
 			role  = "frame",
 			label = listed_frame.name,
-			layer = 0,
 		}
 		append(&out, frame_target)
 	}
@@ -1004,11 +1011,10 @@ screen_targets :: proc() -> [dynamic]Target {
 
 			visible := on_canvas(view, parts[0]) or_continue
 			node_target := Target {
-				id    = ui.id(parts[0]),
+				id    = target_id(parts[0]),
 				rect  = visible,
 				role  = "node",
 				label = label,
-				layer = 0,
 			}
 			append(&out, node_target)
 		}
@@ -1018,8 +1024,8 @@ screen_targets :: proc() -> [dynamic]Target {
 }
 
 @(private = "file")
-covered :: proc(rect: Rect) -> bool {
-	return ui.covered(center(rect))
+target_id :: proc(key: string) -> u64 {
+	return hash.fnv64a(transmute([]u8)key) | 1
 }
 
 @(private = "file")
@@ -1045,7 +1051,7 @@ on_canvas :: proc(view: Rect, id: string) -> (Rect, bool) {
 	visible := Rect{left, top, right - left, bottom - top}
 
 	too_small := visible.w < 2 || visible.h < 2
-	if too_small || covered(visible) {
+	if too_small || dui_covers(visible) {
 		return {}, false
 	}
 
@@ -1239,7 +1245,7 @@ say_snapshot :: proc() {
 		}
 
 		focused := ""
-		if target.id == ui.focus {
+		if doui.Id(target.id) == dui.ctx.focus {
 			focused = " (typing)"
 		}
 
@@ -1566,32 +1572,36 @@ script_overlay :: proc() {
 		return
 	}
 
+	ctx := &dui.ctx
 	if script.caption != "" {
-		if ui.open(
-			{
-				float = {to = .Window, on = .Top, self = .Top, offset = {0, 24}, z = 400},
-				height = ui.fixed(44),
-				padding = {x = 20},
-				justify = .Center,
-				radius = 22,
-				fill = ui.shade(theme.HUD, 235),
-				line = theme.LINE,
-				shadow = {{0, 8}, 24, ui.shade(theme.BLACK, 120)},
-				passive = true,
-			},
-		) {
-			ui.label(script.caption, {weight = .Medium})
+		pill := doui.Box {
+			position = .Absolute,
+			anchor = {0.5, 0},
+			pivot = {0.5, 0},
+			offset = {0, 24},
+			height = doui.fixed(44),
+			padding = doui.pad(20, 0),
+			justify = .Center,
+			radius = 22,
+			fill = look.shade(theme.HUD, 235),
+			border = theme.LINE,
+			border_width = 1,
+			shadow = {color = look.shade(theme.BLACK, 120), offset = {0, 8}, blur = 24},
+		}
+		if doui.column(ctx, pill) {
+			_ = dk_label(script.caption, {weight = .Medium})
 		}
 	}
 
 	if !script.no_ticker {
-		if ui.open(
-			{
-				float = {to = .Window, on = .Bottom_Left, self = .Bottom_Left, offset = {16, -16}, z = 400},
-				gap = 4,
-				passive = true,
-			},
-		) {
+		ticker := doui.Box {
+			position = .Absolute,
+			anchor   = {0, 1},
+			pivot    = {0, 1},
+			offset   = {16, -16},
+			gap      = 4,
+		}
+		if doui.column(ctx, ticker) {
 			for ticker_step, i in script.ticker {
 				if ticker_step == "" {
 					continue
@@ -1599,23 +1609,25 @@ script_overlay :: proc() {
 
 				is_newest := i == len(script.ticker) - 1
 				fill_alpha: u8 = 120
-				tone := ui.Tone.Secondary
+				tone := look.Tone.Secondary
 				if is_newest {
 					fill_alpha = 200
 					tone = .Warning
 				}
 
-				if ui.open(
-					{
-						height = ui.fixed(24),
-						padding = {x = 8},
-						justify = .Center,
-						radius = 6,
-						fill = ui.shade(theme.BLACK, fill_alpha),
-						passive = true,
-					},
-				) {
-					ui.label(ticker_step, {variant = .Label, tone = tone, width = ui.fit(0, platform.state.w / 2)})
+				step_box := doui.Box {
+					height  = doui.fixed(24),
+					padding = doui.pad(8, 0),
+					justify = .Center,
+					radius  = 6,
+					fill    = look.shade(theme.BLACK, fill_alpha),
+					key     = u64(i),
+				}
+				if doui.column(ctx, step_box) {
+					_ = dk_label(
+						ticker_step,
+						{variant = .Label, tone = tone, width = doui.fit(0, platform.state.w / 2)},
+					)
 				}
 			}
 		}
@@ -1629,9 +1641,17 @@ script_overlay :: proc() {
 	}
 
 	mouse := platform.state.mouse
-	dot := Rect{mouse.x - dot_size / 2, mouse.y - dot_size / 2, dot_size, dot_size}
-	ui.paint_rect(dot, ui.shade(theme.WHITE, dot_alpha), dot_size / 2)
-	ui.paint_stroke(dot, ui.shade(theme.BLACK, 140), dot_size / 2, 2)
+	dot := doui.Box {
+		position     = .Absolute,
+		offset       = {mouse.x - dot_size / 2, mouse.y - dot_size / 2},
+		width        = doui.fixed(dot_size),
+		height       = doui.fixed(dot_size),
+		radius       = dot_size / 2,
+		fill         = look.shade(theme.WHITE, dot_alpha),
+		border       = look.shade(theme.BLACK, 140),
+		border_width = 2,
+	}
+	_ = doui.leaf(ctx, dot)
 }
 
 find_named :: proc(items: []$T, wanted: string) -> int {

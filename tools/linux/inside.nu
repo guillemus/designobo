@@ -1,6 +1,5 @@
 #!/usr/bin/env nu
 cd /src
-^lib/build.nu | ignore
 
 let sqlite = "build/lib/libsqlite3.a"
 if not ($sqlite | path exists) or (ls vendor/sqlite/sqlite3.c).0.modified > (ls $sqlite).0.modified {

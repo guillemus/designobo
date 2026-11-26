@@ -1,14 +1,16 @@
 package designobo
 
+import "../vendor/doui"
 import "core:fmt"
+import "core:hash"
 import "core:math"
 import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
 import "design"
+import "look"
 import "render"
 import "theme"
-import "ui"
 
 // The inspector, a floating panel on the right in Full mode, as tall as what it shows: the page's
 // color with nothing selected, else the selected layer's sections of fields.
@@ -16,34 +18,44 @@ import "ui"
 Inspector :: struct {
 	hidden_fills: map[string]string,
 	hidden_arena: virtual.Arena,
+	panel:        Rect,
+	color_bar:    doui.Id,
 }
 
 inspector_state: Inspector
 
 right_panel :: proc() {
+	ctx := &dui.ctx
 	rect := inspector_rect()
-	if ui.open(
-		{
-			name = "inspector-panel",
-			float = {to = .Rect, rect = rect},
-			width = ui.fixed(rect.w),
-			height = ui.fit(0, rect.h),
-			fill = theme.SURFACE,
-			line = theme.LINE,
-			line_w = hairline(),
-			radius = theme.RADIUS_XL,
-			clip = true,
-			scroll = true,
-		},
-	) {
+
+	scope := u64(app.page)
+	if len(app.selection) > 0 {
+		scope = hash.fnv64a(transmute([]u8)app.selection[0])
+	}
+	dk_field_state.scope = scope
+	defer dk_field_state.scope = 0
+
+	panel := floating_box(rect)
+	panel.height = doui.fit(0, rect.h)
+	if doui.scroll(ctx, panel, keys = .None, smooth = dui.smooth) {
+		_, _, inspector_state.panel = dk_scroll_at()
+		_ = doui.enter(ctx, {width = doui.grow()})
 		if len(app.selection) == 0 {
 			page_section()
 		} else {
 			inspector()
 		}
+		doui.leave(ctx)
 	}
 
 	color_picker()
+}
+
+@(private = "file")
+insp_end :: proc(ok: bool) {
+	if ok {
+		doui.leave(&dui.ctx)
+	}
 }
 
 @(private = "file")
@@ -60,59 +72,65 @@ page_section :: proc() {
 		background := render.state.background
 		if color_bar(picker_targets(.Page, "", "")) {
 			color_swatch(background, .Page, "", "", "Background")
-			if typed, ok := hex_field("insp-page-color", background, "Background"); ok {
+			if typed, ok := hex_input("insp-page-color", background, "Background"); ok {
 				set_canvas_color(typed, true)
 			}
-			ui.label("100%", {variant = .Compact})
+			dk_label("100%", {variant = .Compact})
 		}
 	}
 }
 
-color_bar_id: u64
-
-@(deferred_out = ui.close)
+@(private = "file", deferred_out = insp_end)
 color_bar :: proc(open_picker := false, loc := #caller_location) -> bool {
-	color_bar_id = ui.enter(
-		{
-			dir = .Row,
-			width = ui.grow(),
-			height = ui.fixed(ROW_H),
-			padding = {left = 6, right = 8},
-			gap = 8,
-			align = .Center,
-			radius = theme.RADIUS_MD,
-			fill = theme.SURFACE_RAISED,
-			line = open_picker ? theme.ACCENT : {},
-		},
-		loc,
-	)
+	box := doui.Box {
+		dir = .Row,
+		width = doui.grow(),
+		height = doui.fixed(ROW_H),
+		padding = {left = 6, right = 8},
+		gap = 8,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		fill = theme.SURFACE_RAISED,
+	}
+	if open_picker {
+		box.border = theme.ACCENT
+		box.border_width = 1
+	}
+	inspector_state.color_bar = doui.enter(&dui.ctx, box, loc)
 	return true
 }
 
 @(private = "file")
-title_row :: proc(icon: ui.Icon, icon_color: Color, name, kind: string, editable_id := "") {
-	if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(48), padding = {x = 12}, gap = 8, align = .Center}) {
-		ui.icon(icon, icon_color, 16)
+title_row :: proc(icon: look.Icon, icon_color: Color, name, kind: string, editable_id := "") {
+	row := doui.Box {
+		width   = doui.grow(),
+		height  = doui.fixed(48),
+		padding = doui.pad(12, 0),
+		gap     = 8,
+		align   = .Center,
+	}
+	if doui.row(&dui.ctx, row) {
+		dk_icon(icon, icon_color, 16)
 
 		if editable_id == "" {
-			ui.label(name, {variant = .Compact, weight = .Semibold, size = 14, width = ui.grow()})
+			dk_label(name, {variant = .Compact, weight = .Semibold, size = 14, width = doui.grow()})
 		} else {
-			name_field := ui.Field {
+			name_field := Field {
 				name    = "insp-name",
 				variant = .Compact,
 				weight  = .Semibold,
 				size    = 14,
 				pad     = 4,
 				label   = "Name",
-				height  = ui.fixed(ROW_H),
+				height  = doui.fixed(ROW_H),
 			}
-			new_name, name_done := ui.field(name, name_field)
+			new_name, name_done := dk_field(name, name_field)
 			if name_done && new_name != name && strings.trim_space(new_name) != "" {
 				rename_node(editable_id, new_name)
 			}
 		}
 
-		ui.label(kind, {variant = .Label, tone = .Muted})
+		dk_label(kind, {variant = .Label, tone = .Muted})
 	}
 }
 
@@ -244,7 +262,7 @@ inspector :: proc() {
 	if section("Appearance") {
 		if pair() {
 			if group("Opacity", HALF_W) {
-				typed, done := ui.field(
+				typed, done := dk_field(
 					tprintf("%d%%", int(math.round(opacity * 100))),
 					{
 						name = "insp-opacity",
@@ -252,7 +270,7 @@ inspector :: proc() {
 						style = .Filled,
 						variant = .Compact,
 						label = "Opacity",
-						height = ui.fixed(ROW_H),
+						height = doui.fixed(ROW_H),
 					},
 				)
 				if new_percent, ok := percent_of(typed, done); ok {
@@ -268,7 +286,7 @@ inspector :: proc() {
 
 			if paint != nil {
 				if group("Corner radius", HALF_W) {
-					typed, done := ui.field(
+					typed, done := dk_field(
 						format_num(paint.radius[0]),
 						{
 							name = "insp-radius",
@@ -276,7 +294,7 @@ inspector :: proc() {
 							style = .Filled,
 							variant = .Compact,
 							label = "Corner radius",
-							height = ui.fixed(ROW_H),
+							height = doui.fixed(ROW_H),
 						},
 					)
 					if new_radius, ok := number_of(typed, done, paint.radius[0]); ok {
@@ -284,7 +302,7 @@ inspector :: proc() {
 					}
 				}
 			} else {
-				ui.spacer()
+				_ = doui.leaf(&dui.ctx, {width = doui.grow()})
 			}
 		}
 	}
@@ -322,10 +340,10 @@ inspector :: proc() {
 
 @(private = "file")
 fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
-	if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center}) {
+	if doui.row(&dui.ctx, {width = doui.grow(), gap = 8, align = .Center}) {
 		color_row(id, "background", fill, "Fill", hidden)
 
-		eye_icon := ui.Icon.Eye
+		eye_icon := look.Icon.Eye
 		eye_tip := "Hide fill"
 		if hidden {
 			eye_icon = .Eye_Off
@@ -347,10 +365,10 @@ fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
 
 @(private = "file")
 stroke_row :: proc(id: string, stroke: design.Stroke) {
-	if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center}) {
+	if doui.row(&dui.ctx, {width = doui.grow(), gap = 8, align = .Center}) {
 		color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
 
-		typed, done := ui.field(
+		typed, done := dk_field(
 			format_num(stroke.width[0]),
 			{
 				name = "insp-stroke-w",
@@ -358,8 +376,8 @@ stroke_row :: proc(id: string, stroke: design.Stroke) {
 				style = .Filled,
 				variant = .Compact,
 				label = "Stroke width",
-				width = ui.fixed(64),
-				height = ui.fixed(ROW_H),
+				width = doui.fixed(64),
+				height = doui.fixed(ROW_H),
 			},
 		)
 		if new_width, ok := number_of(typed, done, stroke.width[0]); ok {
@@ -373,30 +391,28 @@ stroke_row :: proc(id: string, stroke: design.Stroke) {
 }
 
 @(private = "file")
-row_action :: proc(icon: ui.Icon, tip: string, loc := #caller_location) -> bool {
-	hit := false
-	if ui.open(
-		{
-			dir = .Row,
-			width = ui.fixed(20),
-			height = ui.fixed(ROW_H),
-			align = .Center,
-			justify = .End,
-			role = "button",
-			label = tip,
-		},
-		loc,
-	) {
-		hit = ui.clicked()
-		ui.clickable()
-		color := theme.MUTED
-		if ui.is_hot() {
-			color = theme.INK
-		}
-		ui.icon(icon, color, 16)
-		ui.tooltip(tip)
+row_action :: proc(icon: look.Icon, tip: string, height := ROW_H, tooltip := true, loc := #caller_location) -> bool {
+	ctx := &dui.ctx
+	id := doui.make_id(ctx, loc)
+	result := doui.interact(ctx, id)
+	box := doui.Box {
+		dir       = .Row,
+		width     = doui.fixed(20),
+		height    = doui.fixed(height),
+		align     = .Center,
+		justify   = .End,
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = tip,
 	}
-	return hit
+	doui.enter_node(ctx, id, box)
+	dk_icon(icon, result.hovered ? theme.INK : theme.MUTED, 16)
+	doui.leave(ctx)
+	if tooltip {
+		dk_tooltip(tip, id)
+	}
+	return result.clicked
 }
 
 FONT_WEIGHTS :: [9]string {
@@ -418,11 +434,11 @@ weight_name :: proc(weight: int) -> string {
 
 @(private = "file")
 typography_section :: proc(id: string, text: ^design.Text) {
+	ctx := &dui.ctx
 	if section("Typography") {
-
-		typed_family, family_done := ui.field(
+		typed_family, family_done := dk_field(
 			text.font_family,
-			{name = "insp-family", style = .Filled, variant = .Compact, label = "Font", height = ui.fixed(ROW_H)},
+			{name = "insp-family", style = .Filled, variant = .Compact, label = "Font", height = doui.fixed(ROW_H)},
 		)
 		new_family := strings.trim_space(typed_family)
 		if family_done && new_family != "" && new_family != text.font_family {
@@ -430,42 +446,46 @@ typography_section :: proc(id: string, text: ^design.Text) {
 		}
 
 		if pair() {
-			if ui.open(
-				{
-					dir = .Row,
-					width = HALF_W,
-					height = ui.fixed(ROW_H),
-					padding = {x = 8},
-					gap = 8,
-					align = .Center,
-					radius = theme.RADIUS_MD,
-					fill = theme.SURFACE_RAISED,
-					role = "button",
-					label = "Font weight",
-				},
-			) {
-				if ui.pressed() {
-					ui.toggle_menu("font-weight", anchor = ui.current())
+			weight_id := doui.make_id(ctx, #location())
+			weight := doui.interact(ctx, weight_id)
+			weight_box := doui.Box {
+				dir       = .Row,
+				width     = doui.fixed(HALF_W),
+				height    = doui.fixed(ROW_H),
+				padding   = doui.pad(8, 0),
+				gap       = 8,
+				align     = .Center,
+				radius    = theme.RADIUS_MD,
+				fill      = theme.SURFACE_RAISED,
+				clickable = true,
+				cursor    = .Pointer,
+				role      = .Button,
+				label     = "Font weight",
+			}
+			weight_menu := doui.sub_id(weight_id, 1)
+			if weight.hovered || doui.menu_open(ctx, weight_menu) {
+				weight_box.border = theme.LINE
+				weight_box.border_width = 1
+			}
+			doui.enter_node(ctx, weight_id, weight_box)
+			dk_label(weight_name(text.font_weight), {variant = .Compact, width = doui.grow()})
+			dk_icon(.Chevron_Down, theme.MUTED, 14)
+			doui.leave(ctx)
+
+			if weight.pressed && ctx.pointer.pressed[.Left] {
+				doui.toggle_menu(ctx, weight_menu)
+			}
+			if doui.menu(ctx, {}, {id = weight_menu, anchor = weight_id, width = 160}) {
+				for name, i in FONT_WEIGHTS {
+					if doui.menu_item(ctx, name, {checked = weight_name(text.font_weight) == name, key = u64(i)}) {
+						set_css(id, "font-weight", tprintf("%d", (i + 1) * 100))
+					}
 				}
-				ui.clickable()
-				if ui.is_hot() || ui.menu_open("font-weight") {
-					ui.line(theme.LINE)
-				}
-				ui.label(weight_name(text.font_weight), {variant = .Compact, width = ui.grow()})
-				ui.icon(.Chevron_Down, theme.MUTED, 14)
 			}
 
 			new_size, size_ok := num_field("Size", "insp-size", text.font_size, "Font size")
 			if size_ok && new_size > 0 {
 				set_css(id, "font-size", design.css_px(new_size, tick_alloc()))
-			}
-		}
-
-		if ui.menu("font-weight", 160) {
-			for name, i in FONT_WEIGHTS {
-				if ui.item(name, checked = weight_name(text.font_weight) == name) {
-					set_css(id, "font-weight", tprintf("%d", (i + 1) * 100))
-				}
 			}
 		}
 
@@ -475,14 +495,14 @@ typography_section :: proc(id: string, text: ^design.Text) {
 				if text.line_height > 0 {
 					shown = format_num(math.round(text.line_height * 100) / 100)
 				}
-				typed, done := ui.field(
+				typed, done := dk_field(
 					shown,
 					{
 						name = "insp-lh",
 						style = .Filled,
 						variant = .Compact,
 						label = "Line height",
-						height = ui.fixed(ROW_H),
+						height = doui.fixed(ROW_H),
 					},
 				)
 				if done {
@@ -497,14 +517,14 @@ typography_section :: proc(id: string, text: ^design.Text) {
 			}
 
 			if group("Letter spacing", HALF_W) {
-				typed, done := ui.field(
+				typed, done := dk_field(
 					format_num(math.round(text.letter_spacing * 100) / 100),
 					{
 						name = "insp-ls",
 						style = .Filled,
 						variant = .Compact,
 						label = "Letter spacing",
-						height = ui.fixed(ROW_H),
+						height = doui.fixed(ROW_H),
 					},
 				)
 				if new_spacing, ok := number_of(typed, done, text.letter_spacing); ok {
@@ -543,63 +563,41 @@ drawn_layer :: proc(id: string) {
 // A button that opens the component on its page and selects node there, under note if any.
 @(private = "file")
 component_link :: proc(component: i64, node: string, note := "") {
-	if ui.open(
-		{
-			dir = .Column,
-			width = ui.grow(),
-			padding = {x = 12, top = 12, bottom = 14},
-			gap = 10,
-			line = theme.LINE_SUBTLE,
-			line_w = hairline(),
-			edges = {.Top},
-		},
-	) {
+	box := doui.Box {
+		width = doui.grow(),
+		padding = {left = 12, right = 12, top = 12, bottom = 14},
+		gap = 10,
+		border = theme.LINE_SUBTLE,
+		border_sides = {top = hairline()},
+	}
+	if doui.column(&dui.ctx, box) {
 		if note != "" {
-			ui.text(note, {variant = .Compact, tone = .Muted})
+			dk_text(note, {variant = .Compact, tone = .Muted, width = doui.grow()})
 		}
-		if ui.button("Go to component", icon_kind = .Component, width = ui.grow(), height = ROW_H) {
+		if dk_button("Go to component", icon = .Component, width = doui.grow(), height = ROW_H) {
 			go_to_component(component, node)
 		}
 	}
 }
 
-@(deferred_out = ui.close)
+@(deferred_out = insp_end)
 section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_location) -> bool {
-	ui.enter(
-		{
-			width = ui.grow(),
-			padding = {left = 12, right = 12, top = 12, bottom = 14},
-			gap = 8,
-			line = theme.LINE_SUBTLE,
-			line_w = hairline(),
-			edges = {.Top},
-		},
-		loc,
-	)
+	ctx := &dui.ctx
+	box := doui.Box {
+		width = doui.grow(),
+		padding = {left = 12, right = 12, top = 12, bottom = 14},
+		gap = 8,
+		border = theme.LINE_SUBTLE,
+		border_sides = {top = hairline()},
+	}
+	doui.enter(ctx, box, loc)
 
-	if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(20), align = .Center}) {
-		ui.label(label, {variant = .Label, weight = .Semibold, tone = .Secondary, width = ui.grow()})
+	if doui.row(ctx, {width = doui.grow(), height = doui.fixed(20), align = .Center}) {
+		dk_label(label, {variant = .Label, weight = .Semibold, tone = .Secondary, width = doui.grow()})
 		if add {
-			if ui.open(
-				{
-					dir = .Row,
-					width = ui.fixed(20),
-					height = ui.fixed(20),
-					align = .Center,
-					justify = .End,
-					role = "button",
-					label = tprintf("Add %s", strings.to_lower(label, tick_alloc())),
-				},
-			) {
-				if ui.clicked() && added != nil {
-					added^ = true
-				}
-				ui.clickable()
-				color := theme.MUTED
-				if ui.is_hot() {
-					color = theme.INK
-				}
-				ui.icon(.Plus, color, 16)
+			add_label := tprintf("Add %s", strings.to_lower(label, tick_alloc()))
+			if row_action(.Plus, add_label, 20, false) && added != nil {
+				added^ = true
 			}
 		}
 	}
@@ -607,16 +605,20 @@ section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_
 	return true
 }
 
-@(deferred_out = ui.close)
-group :: proc(label: string, width := ui.Size{}, loc := #caller_location) -> bool {
-	ui.enter({width = width == {} ? ui.grow() : width, gap = 6}, loc)
-	ui.label(label, {variant = .Meta, weight = .Medium, tone = .Muted})
+@(deferred_out = insp_end)
+group :: proc(label: string, width: f32 = 0, loc := #caller_location) -> bool {
+	box := doui.Box {
+		width = width > 0 ? doui.fixed(width) : doui.grow(),
+		gap   = 6,
+	}
+	doui.enter(&dui.ctx, box, loc)
+	dk_label(label, {variant = .Meta, weight = .Medium, tone = .Muted})
 	return true
 }
 
-@(deferred_out = ui.close)
+@(deferred_out = insp_end)
 pair :: proc(loc := #caller_location) -> bool {
-	ui.enter({dir = .Row, width = ui.grow(), gap = 8}, loc)
+	doui.enter(&dui.ctx, {dir = .Row, width = doui.grow(), gap = 8}, loc)
 	return true
 }
 
@@ -629,13 +631,13 @@ set_css :: proc(id, prop, value: string) {
 
 NUM_FIELD_MAX :: 1_000_000
 
-HALF_W :: ui.Size{.Fixed, (PANEL_W - 24 - 8) / 2, (PANEL_W - 24 - 8) / 2, (PANEL_W - 24 - 8) / 2}
+HALF_W :: (PANEL_W - 24 - 8) / 2
 
 // A filled number field with a one-letter prefix.
 num_field :: proc(prefix, name: string, value: f64, label := "") -> (f64, bool) {
-	typed, done := ui.field(
+	typed, done := dk_field(
 		format_num(value),
-		{name = name, prefix = prefix, style = .Filled, variant = .Compact, label = label, height = ui.fixed(ROW_H)},
+		{name = name, prefix = prefix, style = .Filled, variant = .Compact, label = label, height = doui.fixed(ROW_H)},
 	)
 	return number_of(typed, done, value)
 }
@@ -688,11 +690,7 @@ alpha_text :: proc(alpha: u8) -> string {
 	return tprintf("%d%%", int(math.round(f32(alpha) / 255 * 100)))
 }
 
-hex_field :: proc(name: string, color: Color, label := "Color") -> (Color, bool) {
-	typed, done := ui.field(
-		hex_text(color),
-		{name = name, style = .Bare, variant = .Compact, pad = 0, label = label, height = ui.fixed(28)},
-	)
+hex_parse :: proc(typed: string, done: bool, color: Color) -> (Color, bool) {
 	if !done {
 		return {}, false
 	}
@@ -717,20 +715,7 @@ hex_field :: proc(name: string, color: Color, label := "Color") -> (Color, bool)
 	return new_color, new_color != color
 }
 
-alpha_field :: proc(name: string, alpha: u8) -> (u8, bool) {
-	typed, done := ui.field(
-		alpha_text(alpha),
-		{
-			name = name,
-			style = .Bare,
-			variant = .Compact,
-			pad = 0,
-			align_right = true,
-			label = "Opacity",
-			width = ui.fixed(44),
-			height = ui.fixed(28),
-		},
-	)
+alpha_parse :: proc(typed: string, done: bool, alpha: u8) -> (u8, bool) {
 	percent, ok := percent_of(typed, done)
 	if !ok {
 		return 0, false
@@ -740,27 +725,58 @@ alpha_field :: proc(name: string, alpha: u8) -> (u8, bool) {
 	return new_alpha, new_alpha != alpha
 }
 
-color_swatch :: proc(color: Color, target: Picker_Target, id, prop, title: string, enabled := true) {
-	if ui.open(
+hex_input :: proc(name: string, color: Color, label := "Color") -> (Color, bool) {
+	typed, done := dk_field(
+		hex_text(color),
+		{name = name, style = .Bare, variant = .Compact, pad = 0, label = label, height = doui.fixed(28)},
+	)
+	return hex_parse(typed, done, color)
+}
+
+alpha_input :: proc(name: string, alpha: u8) -> (u8, bool) {
+	typed, done := dk_field(
+		alpha_text(alpha),
 		{
-			width = ui.fixed(16),
-			height = ui.fixed(16),
-			radius = theme.RADIUS_SM,
-			role = "button",
-			label = tprintf("Pick %s color", strings.to_lower(title, tick_alloc())),
+			name = name,
+			style = .Bare,
+			variant = .Compact,
+			pad = 0,
+			align_right = true,
+			label = "Opacity",
+			width = doui.fixed(44),
+			height = doui.fixed(28),
 		},
-	) {
-		if enabled && ui.pressed() {
-			anchor, _ := ui.rect_of(color_bar_id)
-			color_picker_toggle(target, id, prop, title, color, anchor)
+	)
+	return alpha_parse(typed, done, alpha)
+}
+
+swatch_draw :: proc(rect: Rect, data: rawptr) {
+	look.swatch_paint(rect, (^Color)(data))
+}
+
+@(private = "file")
+color_swatch :: proc(color: Color, target: Picker_Target, id, prop, title: string, enabled := true) {
+	ctx := &dui.ctx
+	box := doui.Box {
+		width     = doui.fixed(16),
+		height    = doui.fixed(16),
+		radius    = theme.RADIUS_SM,
+		clickable = enabled,
+		cursor    = enabled ? .Pointer : .Default,
+		role      = .Button,
+		label     = tprintf("Pick %s color", strings.to_lower(title, tick_alloc())),
+	}
+	result := dk_host(box, swatch_draw, new_clone(color, tick_alloc()))
+	if enabled && result.pressed && ctx.pointer.pressed[.Left] {
+		anchor: Rect
+		if previous, ok := ctx.previous[inspector_state.color_bar]; ok {
+			anchor = dui_rect(previous.rect)
 		}
-		if enabled {
-			ui.clickable()
-		}
-		ui.paint({width = ui.grow(), height = ui.grow()}, color, ui.swatch_paint)
+		color_picker_toggle(target, id, prop, title, color, anchor)
 	}
 }
 
+@(private = "file")
 color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := false) {
 	shown := "None"
 	swatch: Color
@@ -783,18 +799,18 @@ color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := 
 			if hidden {
 				label = hex_text(swatch)
 			}
-			ui.label(label, {variant = .Compact, tone = .Muted, width = ui.grow()})
+			dk_label(label, {variant = .Compact, tone = .Muted, width = doui.grow()})
 			if hidden {
-				ui.label(alpha_text(swatch.a), {variant = .Compact, tone = .Muted})
+				dk_label(alpha_text(swatch.a), {variant = .Compact, tone = .Muted})
 			}
 			return
 		}
 
-		if new_color, ok := hex_field(tprintf("insp-hex-%s", prop), swatch, title); ok {
+		if new_color, ok := hex_input(tprintf("insp-hex-%s", prop), swatch, title); ok {
 			set_css(id, prop, css_color({new_color.r, new_color.g, new_color.b, new_color.a}))
 		}
 
-		if new_alpha, ok := alpha_field(tprintf("insp-alpha-%s", prop), swatch.a); ok {
+		if new_alpha, ok := alpha_input(tprintf("insp-alpha-%s", prop), swatch.a); ok {
 			set_css(id, prop, css_color({swatch.r, swatch.g, swatch.b, new_alpha}))
 		}
 	}

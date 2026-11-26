@@ -10,7 +10,6 @@ let task = $env.DEV_BUILD? | default build:dev
 stop-previous $pidfile
 
 $env.DESIGNOBO_DB = "tmp/dev.db"
-$env.DESIGNOBO_DEV = "1"
 if not ("tmp/dev.db" | path exists) { ^$bin seed | ignore }
 $nu.pid | save --force $pidfile
 mut code = 0

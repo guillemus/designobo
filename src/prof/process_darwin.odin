@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/darwin"
+import CF "core:sys/darwin/CoreFoundation"
 import "core:sys/posix"
 
 VIDEO_ENCODER :: "h264_videotoolbox"
@@ -46,7 +47,6 @@ foreign iokit {
 
 @(private = "file")
 foreign corefoundation {
-	CFStringCreateWithCString :: proc(alloc: rawptr, s: cstring, encoding: u32) -> rawptr ---
 	CFDictionaryGetValue :: proc(d: rawptr, key: rawptr) -> rawptr ---
 	CFRelease :: proc(o: rawptr) ---
 	CFNumberGetValue :: proc(num: rawptr, type: c.long, value: rawptr) -> b8 ---
@@ -89,12 +89,12 @@ gpu_stats_open :: proc() -> Gpu_Stats {
 
 	matching := IOServiceMatching("IOAccelerator")
 	stats.service = IOServiceGetMatchingService(0, matching)
-	stats.perf_key = CFStringCreateWithCString(nil, "PerformanceStatistics", UTF8)
+	stats.perf_key = cf_string("PerformanceStatistics", UTF8)
 	stats.keys = {
-		CFStringCreateWithCString(nil, "Device Utilization %", UTF8),
-		CFStringCreateWithCString(nil, "Renderer Utilization %", UTF8),
-		CFStringCreateWithCString(nil, "Tiler Utilization %", UTF8),
-		CFStringCreateWithCString(nil, "In use system memory", UTF8),
+		cf_string("Device Utilization %", UTF8),
+		cf_string("Renderer Utilization %", UTF8),
+		cf_string("Tiler Utilization %", UTF8),
+		cf_string("In use system memory", UTF8),
 	}
 
 	return stats
@@ -211,4 +211,9 @@ cpu_sampler_start :: proc(out_path: string) -> (os.Process, bool) {
 	process, err := os.process_start({command = command})
 
 	return process, err == nil
+}
+
+@(private = "file")
+cf_string :: proc(s: cstring, encoding: u32) -> rawptr {
+	return rawptr(CF.StringCreateWithCString(nil, s, CF.StringEncoding(encoding)))
 }

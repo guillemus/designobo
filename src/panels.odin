@@ -1,15 +1,15 @@
 package designobo
 
+import "../vendor/doui"
 import "core:math"
 import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
 import "db"
+import "look"
 import "platform"
 import "render"
 import "theme"
-import "ui"
-import sdl "vendor:sdl3"
 
 // The editor's chrome, floating over the canvas: the top bar with the window's buttons, the
 // project and Focus/Full; the sidebar with its Layers and Pages tabs and the export card under it;
@@ -41,16 +41,10 @@ TOGGLE_W :: f32(100)
 PAGE_ROW_H :: ROW_H
 
 @(private = "file")
-PAGE_ROW_STEP :: f32(30)
+PAGE_LIFT :: 0.125
 
 @(private = "file")
-PAGE_DRAG_THRESHOLD :: 4
-
-@(private = "file")
-PAGE_LIFT_SPEED :: 8
-
-@(private = "file")
-PAGE_SETTLE_RATE :: 16
+PAGE_SETTLE :: 0.25
 
 @(private = "file")
 LAYER_ROW_STEP :: f32(30)
@@ -89,29 +83,24 @@ Sidebar_Tab :: enum u8 {
 }
 
 Panels :: struct {
-	rows:               [dynamic]Row_Ref,
-	rows_height:        f32,
-	rows_key:           Rows_Key,
-	placed:             map[i64]bool,
-	expanded_version:   u64,
-	expanded:           map[string]bool,
-	expanded_arena:     virtual.Arena,
-	selection_seen:     string,
-	selection_seen_mem: Swap,
-	tab:                Sidebar_Tab,
-	page_menu:          i64,
-	renaming:           bool, // the project name in the top bar is a field
-	page_drag:          i64,
-	page_press:         i64,
-	page_dragging:      bool,
-	page_grab:          f32,
-	page_drop:          int,
-	page_lift:          f32,
-	page_ghost:         f32,
-	page_anim:          map[i64]f32,
-	page_anim_until:    f64,
-	page_anim_time:     f64,
-	export_scale:       int,
+	rows:                [dynamic]Row_Ref,
+	rows_height:         f32,
+	rows_key:            Rows_Key,
+	placed:              map[i64]bool,
+	expanded_version:    u64,
+	expanded:            map[string]bool,
+	expanded_arena:      virtual.Arena,
+	selection_seen:      string,
+	selection_seen_mem:  Swap,
+	tab:                 Sidebar_Tab,
+	renaming:            bool, // the project name in the top bar is a field
+	page_press:          i64,
+	export_scale:        int,
+	rename_field:        strings.Builder,
+	rename_started:      bool,
+	page_renaming:       i64,
+	page_field:          strings.Builder,
+	page_rename_started: bool,
 }
 
 panels: Panels
@@ -125,7 +114,7 @@ inspector_shown :: proc() -> bool {
 }
 
 hairline :: proc() -> f32 {
-	return 1 / ui.pixel_ratio()
+	return 1 / look.pixel_ratio()
 }
 
 sidebar_rect :: proc() -> Rect {
@@ -155,24 +144,8 @@ canvas_rect :: proc() -> Rect {
 	return {left, TITLE_H, max(right - left, 1), max(platform.state.h - TITLE_H, 1)}
 }
 
-floating_panel :: proc(name: string, rect: Rect) -> ui.Element {
-	return {
-		name = name,
-		float = {to = .Rect, rect = rect},
-		width = ui.fixed(rect.w),
-		height = ui.fixed(rect.h),
-		fill = theme.SURFACE,
-		line = theme.LINE,
-		line_w = hairline(),
-		radius = theme.RADIUS_XL,
-		clip = true,
-	}
-}
-
 editor_chrome :: proc() {
-	if ui.open({name = "canvas-area", width = ui.grow(), height = ui.grow()}) {
-		empty_canvas()
-	}
+	empty_canvas()
 
 	top_bar()
 	view_toggle()
@@ -214,113 +187,117 @@ set_sidebar_hidden :: proc(hidden: bool) {
 // --- The top bar: the window's buttons, the logo, the sidebar toggle and the project.
 
 home_button :: proc(size: f32) {
-	if ui.open({width = ui.fixed(size), height = ui.fixed(size), role = "button", label = "All projects"}) {
-		if ui.pressed() {
-			open_dashboard()
-		}
-
-		ui.clickable()
-		ui.icon(.Logo, theme.WHITE, size)
-		ui.tooltip("All projects")
+	ctx := &dui.ctx
+	id := doui.make_id(ctx, #location())
+	result := doui.interact(ctx, id)
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		open_dashboard()
 	}
+
+	box := doui.Box {
+		width     = doui.fixed(size),
+		height    = doui.fixed(size),
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = "All projects",
+	}
+	doui.enter_node(ctx, id, box)
+	dk_icon(.Logo, theme.WHITE, size)
+	doui.leave(ctx)
+	dk_tooltip("All projects", id)
 }
 
 top_bar :: proc() {
-	ui.box(
-		{
-			float = {to = .Rect, rect = {0, 0, platform.state.w, TITLE_H}},
-			width = ui.fixed(platform.state.w),
-			height = ui.fixed(TITLE_H),
-			drag_window = true,
-			passive = true,
-		},
-	)
+	ctx := &dui.ctx
+	dk_drag_window({0, 0, platform.state.w, TITLE_H})
 
-	if ui.open(
-		{
-			name = "top-bar",
-			dir = .Row,
-			float = {to = .Rect, rect = {0, 0, 0, TITLE_H}},
-			height = ui.fixed(TITLE_H),
-			padding = {left = logo_x()},
-			align = .Center,
-		},
-	) {
+	bar := doui.Box {
+		dir = .Row,
+		position = .Absolute,
+		height = doui.fixed(TITLE_H),
+		padding = {left = logo_x()},
+		align = .Center,
+	}
+	if doui.row(ctx, bar) {
 		home_button(LOGO_SIZE)
-		ui.gap(8)
+		doui.gap(&dui.ctx, 8, 0)
 
-		icon := ui.Icon.Sidebar_Hide
+		icon := look.Icon.Sidebar_Hide
 		tooltip := "Hide sidebar  ⌘B"
 		if !sidebar_shown() {
 			icon = .Sidebar_Show
 			tooltip = "Show sidebar  ⌘B"
 		}
-		if ui.icon_button(icon, tooltip, size = ROW_H) {
+		if dk_icon_button(icon, tooltip, size = ROW_H) {
 			toggle_sidebar()
 		}
 
-		ui.gap(4)
+		doui.gap(&dui.ctx, 4, 0)
 		project_name(360)
 	}
 }
 
 // Focus/Full, at the top bar's right end.
 view_toggle :: proc() {
+	ctx := &dui.ctx
 	toggle_x := platform.state.w - INSET - TOGGLE_W
 	toggle_y := (TITLE_H - ROW_H) / 2
-	if ui.open(
-		{
-			dir = .Row,
-			float = {to = .Rect, rect = {toggle_x, toggle_y, TOGGLE_W, ROW_H}, z = 2},
-			width = ui.fixed(TOGGLE_W),
-			height = ui.fixed(ROW_H),
-			padding = ui.all(2),
-			align = .Center,
-			radius = theme.RADIUS_MD,
-			fill = theme.SURFACE,
-			line = theme.LINE,
-			line_w = hairline(),
-		},
-	) {
+	track := doui.Box {
+		dir          = .Row,
+		position     = .Absolute,
+		offset       = {toggle_x, toggle_y},
+		width        = doui.fixed(TOGGLE_W),
+		height       = doui.fixed(ROW_H),
+		padding      = doui.all(2),
+		align        = .Center,
+		radius       = theme.RADIUS_MD,
+		fill         = theme.SURFACE,
+		border       = theme.LINE,
+		border_width = hairline(),
+	}
+	if doui.row(ctx, track) {
 		for mode, i in ([2]string{"Focus", "Full"}) {
 			is_focus_mode := i == 0
-			if ui.open(
-				{
-					width = ui.fixed(48),
-					height = ui.grow(),
-					radius = theme.RADIUS_SM,
-					align = .Center,
-					justify = .Center,
-					key = i,
-					role = "button",
-					label = mode,
-				},
-			) {
-				if ui.pressed() {
-					set_focus(is_focus_mode)
-				}
-
-				active := app.focus == is_focus_mode
-				if active {
-					ui.fill(theme.SELECTED)
-				}
-
-				tone := ui.Tone.Muted
-				weight := ui.Weight.Medium
-				if active {
-					tone = .Ink
-					weight = .Semibold
-				} else if ui.is_hot() {
-					tone = .Secondary
-				}
-				ui.label(mode, {variant = .Label, weight = weight, tone = tone})
-
-				tooltip := "Show the panels  F"
-				if is_focus_mode {
-					tooltip = "Hide the panels  F"
-				}
-				ui.tooltip(tooltip)
+			id := doui.make_id(ctx, #location(), u64(i))
+			result := doui.interact(ctx, id)
+			if result.pressed && ctx.pointer.pressed[.Left] {
+				set_focus(is_focus_mode)
 			}
+
+			active := app.focus == is_focus_mode
+			segment := doui.Box {
+				width     = doui.fixed(48),
+				height    = doui.grow(),
+				radius    = theme.RADIUS_SM,
+				align     = .Center,
+				justify   = .Center,
+				clickable = true,
+				cursor    = .Pointer,
+				role      = .Button,
+				label     = mode,
+			}
+			if active {
+				segment.fill = theme.SELECTED
+			}
+
+			tone := look.Tone.Muted
+			weight := look.Weight.Medium
+			if active {
+				tone = .Ink
+				weight = .Semibold
+			} else if result.hovered {
+				tone = .Secondary
+			}
+			doui.enter_node(ctx, id, segment)
+			_ = dk_label(mode, {variant = .Label, weight = weight, tone = tone})
+			doui.leave(ctx)
+
+			tooltip := "Show the panels  F"
+			if is_focus_mode {
+				tooltip = "Hide the panels  F"
+			}
+			dk_tooltip(tooltip, id)
 		}
 	}
 }
@@ -338,116 +315,146 @@ set_focus :: proc(on: bool) {
 // The project's name, a button that opens the project's menu, and turns into a field in place
 // to rename it.
 project_name :: proc(max_w: f32) {
+	ctx := &dui.ctx
 	name := app.project.name
 	if name == "" {
 		name = "Untitled project"
 	}
 
 	if panels.renaming {
-		if !ui.focused("project-name") {
-			ui.focus_field("project-name", app.project.name)
+		if !panels.rename_started {
+			strings.builder_reset(&panels.rename_field)
+			strings.write_string(&panels.rename_field, app.project.name)
 		}
 
-		field := ui.Field {
-			name    = "project-name",
-			variant = .Compact,
-			weight  = .Semibold,
-			style   = .Boxed,
-			fill    = theme.SURFACE_RAISED,
-			width   = ui.fixed(max(ui.measure(app.project.name, {variant = .Compact, weight = .Semibold}) + 40, 160)),
-			height  = ui.fixed(ROW_H),
+		style := look.resolve({variant = .Compact, weight = .Semibold})
+		width := max(look.measure(app.project.name, {variant = .Compact, weight = .Semibold}) + 40, 160)
+		holder := doui.Box {
+			text = {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
 		}
-		typed_name, done := ui.field(app.project.name, field)
-		if done {
-			new_name := strings.trim_space(typed_name)
-			if new_name != "" && new_name != app.project.name {
-				db.rename_project(app.project.id, new_name)
-				app.project.name = swap_clone(&app.project_name, new_name)
+		cancel := doui.key_pressed(ctx, .Escape)
+		result: doui.Result
+		if doui.column(ctx, holder) {
+			field := doui.Field {
+				width     = doui.fixed(width),
+				autofocus = !panels.rename_started,
+				style     = dk_field_style(ROW_H, 8, theme.SURFACE_RAISED),
+				label     = "Project name",
+			}
+			result = doui.field(ctx, &panels.rename_field, field)
+		}
+
+		blurred := panels.rename_started && !result.focused
+		if result.focused {
+			panels.rename_started = true
+		}
+		if result.submitted || blurred || cancel {
+			typed_name := strings.trim_space(strings.to_string(panels.rename_field))
+			if !cancel && typed_name != "" && typed_name != app.project.name {
+				db.rename_project(app.project.id, typed_name)
+				app.project.name = swap_clone(&app.project_name, typed_name)
 			}
 
 			panels.renaming = false
+			panels.rename_started = false
 		}
-
-		if !ui.focused("project-name") {
-			panels.renaming = false
-		}
-
 		return
 	}
 
-	menu_open := ui.menu_open("project-menu-editor")
-	if ui.open(
-		{
-			dir = .Row,
-			width = ui.fit(0, max_w),
-			height = ui.fixed(ROW_H),
-			padding = {x = 8},
-			gap = 4,
-			radius = theme.RADIUS_MD,
-			align = .Center,
-			role = "button",
-			label = "Project options",
-		},
-	) {
-		if ui.pressed() {
-			ui.toggle_menu("project-menu-editor", anchor = ui.current())
+	id := doui.make_id(ctx, #location())
+	project_menu := doui.sub_id(id, 1)
+	menu_open := doui.menu_open(ctx, project_menu)
+	result := doui.interact(ctx, id)
+
+	hot := result.hovered || menu_open
+	button := doui.Box {
+		dir       = .Row,
+		width     = doui.fit(0, max_w),
+		height    = doui.fixed(ROW_H),
+		padding   = doui.pad(8, 0),
+		gap       = 4,
+		radius    = theme.RADIUS_MD,
+		align     = .Center,
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = "Project options",
+	}
+	if hot {
+		button.fill = theme.SURFACE_RAISED
+	}
+	doui.enter_node(ctx, id, button)
+	_ = dk_label(name, {variant = .Compact, weight = .Semibold})
+	dk_icon(.Chevron_Down, hot ? theme.INK : theme.MUTED, 14)
+	doui.leave(ctx)
+
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		doui.toggle_menu(ctx, project_menu)
+	}
+	if doui.menu(ctx, {}, {id = project_menu, anchor = id, width = 240}) {
+		if doui.menu_item(&dui.ctx, "Rename project", {icon_svg = look.ICON_SVG[.Pencil]}) {
+			panels.renaming = true
 		}
 
-		ui.clickable()
-		hot := ui.is_hot() || menu_open
-		if hot {
-			ui.fill(theme.SURFACE_RAISED)
+		if doui.menu_item(&dui.ctx, "Duplicate project", {icon_svg = look.ICON_SVG[.Copy]}) {
+			duplicate_project(app.project.id)
+			toast("Duplicated: it's on the projects page")
 		}
 
-		ui.label(name, {variant = .Compact, weight = .Semibold})
-		chevron_color := theme.MUTED
-		if hot {
-			chevron_color = theme.INK
+		doui.menu_separator(&dui.ctx)
+		if doui.menu_item(&dui.ctx, "Delete project", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
+			open_dialog(.Delete, app.project.id, app.project.name)
 		}
-		ui.icon(.Chevron_Down, chevron_color, 14)
 	}
 }
 
 left_panel :: proc() {
-	if ui.open(floating_panel("sidebar", sidebar_rect())) {
-		sidebar_head()
-
-		switch panels.tab {
-		case .Layers:
-			if len(app.frames) == 0 {
-				if ui.open({width = ui.grow(), height = ui.grow(), padding = ui.all(LIST_PAD)}) {
-					if ui.open({height = ui.fixed(ROW_H), padding = {x = 8}, align = .Center}) {
-						ui.label("No layers yet", {variant = .Compact, tone = .Muted})
-					}
-				}
-			} else {
-				layers_list()
-			}
-		case .Pages:
-			pages_list()
-		}
+	ctx := &dui.ctx
+	panel := floating_box(sidebar_rect())
+	panel.dir = .Column
+	panel.block_pointer = true
+	if page_dragging() {
+		panel.cursor = .Grabbing
 	}
+	doui.enter_node(ctx, doui.make_id(ctx, #location()), panel)
+	sidebar_head()
+
+	switch panels.tab {
+	case .Layers:
+		if len(app.frames) == 0 {
+			if doui.column(ctx, {width = doui.grow(), height = doui.grow(), padding = doui.all(LIST_PAD)}) {
+				if doui.column(ctx, {height = doui.fixed(ROW_H), padding = doui.pad(8, 0), align = .Center}) {
+					_ = dk_label("No layers yet", {variant = .Compact, tone = .Muted})
+				}
+			}
+		} else {
+			layers_list()
+		}
+	case .Pages:
+		pages_list()
+	}
+	doui.leave(ctx)
+	page_ghost()
 }
 
 @(private = "file")
 sidebar_head :: proc() {
-	if ui.open(
-		{
-			dir = .Row,
-			width = ui.grow(),
-			height = ui.fixed(HEAD_H),
-			padding = {x = 8},
-			gap = 2,
-			align = .Center,
-			line = theme.LINE_SUBTLE,
-			line_w = hairline(),
-			edges = {.Bottom},
-		},
-	) {
+	ctx := &dui.ctx
+	head := doui.Box {
+		dir = .Row,
+		width = doui.grow(),
+		height = doui.fixed(HEAD_H),
+		padding = doui.pad(8, 0),
+		gap = 2,
+		align = .Center,
+		border = theme.LINE_SUBTLE,
+		border_sides = {bottom = hairline()},
+	}
+	if doui.row(ctx, head) {
 		for tab in Sidebar_Tab {
 			sidebar_tab(tab)
 		}
-		ui.spacer()
+		_ = doui.leaf(ctx, {width = doui.grow()})
 
 		if panels.tab == .Pages {
 			new_page_button()
@@ -457,43 +464,45 @@ sidebar_head :: proc() {
 
 @(private = "file")
 sidebar_tab :: proc(tab: Sidebar_Tab) {
+	ctx := &dui.ctx
 	name := "Layers"
 	if tab == .Pages {
 		name = "Pages"
 	}
 
-	if ui.open(
-		{
-			height = ui.fixed(ROW_H),
-			padding = {x = 10},
-			align = .Center,
-			justify = .Center,
-			radius = theme.RADIUS_MD,
-			key = int(tab),
-			role = "tab",
-			label = name,
-		},
-	) {
-		if ui.pressed() {
-			panels.tab = tab
-		}
-		ui.clickable()
-
-		active := panels.tab == tab
-		tone := ui.Tone.Muted
-		if active {
-			ui.fill(theme.SELECTED)
-			tone = .Ink
-		} else if ui.is_hot() {
-			tone = .Secondary
-		}
-		ui.label(name, {variant = .Compact, weight = .Semibold, tone = tone})
+	id := doui.make_id(ctx, #location(), u64(tab))
+	result := doui.interact(ctx, id)
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		panels.tab = tab
 	}
+
+	active := panels.tab == tab
+	box := doui.Box {
+		height    = doui.fixed(ROW_H),
+		padding   = doui.pad(10, 0),
+		align     = .Center,
+		justify   = .Center,
+		radius    = theme.RADIUS_MD,
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Tab,
+		label     = name,
+	}
+	tone := look.Tone.Muted
+	if active {
+		box.fill = theme.SELECTED
+		tone = .Ink
+	} else if result.hovered {
+		tone = .Secondary
+	}
+	doui.enter_node(ctx, id, box)
+	_ = dk_label(name, {variant = .Compact, weight = .Semibold, tone = tone})
+	doui.leave(ctx)
 }
 
 @(private = "file")
 new_page_button :: proc() {
-	if ui.icon_button(.Plus, "New page", size = ROW_H) {
+	if dk_icon_button(.Plus, "New page", size = ROW_H) {
 		new_page_name := tprintf("Page %d", len(app.pages) + 1)
 		new_page_id := db.create_page(app.project.id, new_page_name)
 		reload_pages(app.project.id)
@@ -504,6 +513,7 @@ new_page_button :: proc() {
 EXPORT_SCALES :: [3]int{1, 2, 3}
 
 export_card :: proc() {
+	ctx := &dui.ctx
 	if panels.export_scale == 0 {
 		panels.export_scale = 2
 	}
@@ -526,438 +536,358 @@ export_card :: proc() {
 	}
 
 	sidebar := sidebar_rect()
-	card := floating_panel("export", {INSET, sidebar.y + sidebar.h + INSET, PANEL_W, EXPORT_H})
-	card.padding = ui.all(12)
+	card := floating_box({INSET, sidebar.y + sidebar.h + INSET, PANEL_W, EXPORT_H})
+	card.dir = .Column
+	card.padding = doui.all(12)
 	card.gap = 10
-	if ui.open(card) {
-		if ui.open({dir = .Row, width = ui.grow(), height = ui.fixed(20), align = .Center}) {
-			ui.label("Export", {variant = .Label, weight = .Semibold, tone = .Secondary, width = ui.grow()})
-			ui.label(tprintf("%s · %d %s", what, len(frames), noun), {variant = .Label, tone = .Muted})
-		}
-
-		if ui.open({dir = .Row, width = ui.grow(), gap = 8, align = .Center}) {
-			format_bar := ui.current()
-			if export_select("PNG", "Format") {
-				ui.toggle_menu("export-format", anchor = format_bar)
-			}
-			if export_select(tprintf("%dx", panels.export_scale), "Scale") {
-				ui.toggle_menu("export-scale", anchor = format_bar)
-			}
-
-			busy := export_running()
-			enabled := len(frames) > 0 && !busy
-			button_text := "Export"
-			if busy {
-				button_text = "Exporting…"
-			}
-			if ui.open(
-				{
-					dir = .Row,
-					width = ui.grow(),
-					height = ui.fixed(ROW_H),
-					gap = 6,
-					align = .Center,
-					justify = .Center,
-					radius = theme.RADIUS_MD,
-					role = "button",
-					label = "Export",
-				},
-			) {
-				foreground := theme.FAINT
-				background := theme.SURFACE_RAISED
-				if enabled {
-					foreground = theme.CANVAS
-					background = theme.INK
-					if ui.is_hot() {
-						background = theme.WHITE
-					}
-					if ui.clicked() {
-						export_start(frames[:], panels.export_scale)
-					}
-					ui.clickable()
-				}
-				ui.fill(background)
-				ui.icon(.Download, foreground, 14)
-				ui.label(button_text, {variant = .Compact, weight = .Semibold, color = foreground})
-			}
-		}
+	card.block_pointer = true
+	doui.enter_node(ctx, doui.make_id(ctx, #location()), card)
+	if doui.row(ctx, {width = doui.grow(), height = doui.fixed(20), align = .Center}) {
+		_ = dk_label("Export", {variant = .Label, weight = .Semibold, tone = .Secondary, width = doui.grow()})
+		_ = dk_label(tprintf("%s · %d %s", what, len(frames), noun), {variant = .Label, tone = .Muted})
 	}
 
-	if ui.menu("export-format", 120) {
-		ui.item("PNG", checked = true)
+	format_bar := doui.make_id(ctx, #location())
+	doui.enter_node(ctx, format_bar, {dir = .Row, width = doui.grow(), gap = 8, align = .Center})
+	format_pressed := export_select("PNG", "Format")
+	scale_pressed := export_select(tprintf("%dx", panels.export_scale), "Scale", 1)
+	format_menu := doui.sub_id(format_bar, 1)
+	scale_menu := doui.sub_id(format_bar, 2)
+	if format_pressed {
+		doui.close_menu(ctx, scale_menu)
+		doui.toggle_menu(ctx, format_menu)
+	}
+	if scale_pressed {
+		doui.close_menu(ctx, format_menu)
+		doui.toggle_menu(ctx, scale_menu)
+	}
+	if doui.menu(ctx, {}, {id = format_menu, anchor = format_bar, width = 120}) {
+		_ = doui.menu_item(ctx, "PNG", {checked = true})
 	}
 
-	if ui.menu("export-scale", 120) {
+	if doui.menu(ctx, {}, {id = scale_menu, anchor = format_bar, width = 120}) {
 		for scale in EXPORT_SCALES {
-			if ui.item(tprintf("%dx", scale), checked = scale == panels.export_scale) {
+			if doui.menu_item(ctx, tprintf("%dx", scale), {checked = scale == panels.export_scale, key = u64(scale)}) {
 				panels.export_scale = scale
 			}
 		}
 	}
+
+	busy := export_running()
+	enabled := len(frames) > 0 && !busy
+	button_text := "Export"
+	if busy {
+		button_text = "Exporting…"
+	}
+
+	id := doui.make_id(ctx, #location())
+	result := doui.interact(ctx, id)
+	button := doui.Box {
+		dir       = .Row,
+		width     = doui.grow(),
+		height    = doui.fixed(ROW_H),
+		gap       = 6,
+		align     = .Center,
+		justify   = .Center,
+		radius    = theme.RADIUS_MD,
+		fill      = theme.SURFACE_RAISED,
+		clickable = enabled,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = "Export",
+	}
+	foreground := theme.FAINT
+	if enabled {
+		foreground = theme.CANVAS
+		button.fill = theme.INK
+		if result.hovered {
+			button.fill = theme.WHITE
+		}
+		if result.clicked {
+			export_start(frames[:], panels.export_scale)
+		}
+	}
+	doui.enter_node(ctx, id, button)
+	dk_icon(.Download, foreground, 14)
+	_ = dk_label(button_text, {variant = .Compact, weight = .Semibold, color = foreground})
+	doui.leave(ctx)
+
+	doui.leave(ctx)
+	doui.leave(ctx)
 }
 
 @(private = "file")
-export_select :: proc(text, label: string) -> bool {
-	hit := false
-	if ui.open(
-		{
-			dir = .Row,
-			height = ui.fixed(ROW_H),
-			padding = {left = 8, right = 6},
-			gap = 4,
-			align = .Center,
-			radius = theme.RADIUS_MD,
-			fill = theme.SURFACE_RAISED,
-			role = "button",
-			label = label,
-		},
-	) {
-		hit = ui.pressed()
-		if ui.is_hot() {
-			ui.fill(theme.SURFACE_PRESSED)
-		}
-		ui.label(text, {variant = .Label, weight = .Medium, tone = .Secondary})
-		ui.icon(.Chevron_Down, theme.MUTED, 14)
+export_select :: proc(text, label: string, key := 0) -> bool {
+	ctx := &dui.ctx
+	id := doui.make_id(ctx, #location(), u64(key))
+	result := doui.interact(ctx, id)
+	box := doui.Box {
+		dir = .Row,
+		height = doui.fixed(ROW_H),
+		padding = {left = 8, right = 6},
+		gap = 4,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		fill = theme.SURFACE_RAISED,
+		clickable = true,
+		cursor = .Pointer,
+		role = .Button,
+		label = label,
 	}
-	return hit
+	if result.hovered {
+		box.fill = theme.SURFACE_PRESSED
+	}
+	doui.enter_node(ctx, id, box)
+	_ = dk_label(text, {variant = .Label, weight = .Medium, tone = .Secondary})
+	dk_icon(.Chevron_Down, theme.MUTED, 14)
+	doui.leave(ctx)
+	return result.pressed && ctx.pointer.pressed[.Left]
 }
-
-PAGES_SCROLL :: "pages"
 
 pages_list :: proc() {
-	delta_time := f32(clamp(ui.time - panels.page_anim_time, 0, 0.05))
-	panels.page_anim_time = ui.time
-	view := ui.scroll_view(ui.id(PAGES_SCROLL))
-	top := view.y - ui.scroll_y(ui.id(PAGES_SCROLL))
-
-	drag_dropped := panels.page_drag != 0 && !platform.state.down && !platform.state.released
-	if drag_dropped {
-		panels.page_drag = 0
-		panels.page_dragging = false
-	}
-
-	if panels.page_drag != 0 && !panels.page_dragging && platform.state.down {
-		drag := platform.state.mouse - ui.press_at
-		drag_distance_squared := drag.x * drag.x + drag.y * drag.y
-		if drag_distance_squared > PAGE_DRAG_THRESHOLD * PAGE_DRAG_THRESHOLD {
-			panels.page_dragging = true
-			panels.page_lift = 0
-			ui.close_menu()
+	ctx := &dui.ctx
+	if doui.scroll(ctx, {width = doui.grow(), height = doui.grow()}, keys = .None, smooth = dui.smooth) {
+		list := doui.Box {
+			width   = doui.grow(),
+			height  = doui.grow(),
+			padding = doui.all(LIST_PAD),
+			gap     = 2,
 		}
-	}
-
-	page_count := len(app.pages)
-	if panels.page_dragging {
-		panels.page_lift = min(panels.page_lift + delta_time * PAGE_LIFT_SPEED, 1)
-		if panels.page_lift < 1 {
-			ui.busy = true
-		}
-
-		panels.page_ghost = clamp(platform.state.mouse.y - panels.page_grab, view.y, view.y + view.h - PAGE_ROW_H)
-		drop_slot := int(math.round((panels.page_ghost - top) / PAGE_ROW_STEP))
-		panels.page_drop = clamp(drop_slot, 0, page_count - 1)
-	}
-
-	if ui.open(
-		{
-			name = PAGES_SCROLL,
-			width = ui.grow(),
-			height = ui.grow(),
-			scroll = true,
-			padding = ui.all(LIST_PAD),
-			gap = 2,
-		},
-	) {
-		next_slot := 0
-		laid_out_count := 0
-		for listed_page in app.pages {
-			dragged := panels.page_dragging && listed_page.id == panels.page_drag
-
-			opens_drop_gap := !dragged && panels.page_dragging && next_slot == panels.page_drop
-			if opens_drop_gap {
-				next_slot += 1
+		order: doui.Reorder
+		if doui.reorder(ctx, &order, list) {
+			for listed_page, index in app.pages {
+				page_item(listed_page, index)
 			}
-
-			slot := next_slot
-			if dragged {
-				slot = panels.page_drop
-			} else {
-				next_slot += 1
-			}
-
-			place_y := page_place(listed_page.id, f32(slot) * PAGE_ROW_STEP, delta_time)
-			if dragged {
-				continue
-			}
-
-			page_item(listed_page, place_y - f32(laid_out_count) * PAGE_ROW_STEP)
-			laid_out_count += 1
 		}
-
-		if panels.page_dragging {
-			ui.box({width = ui.grow(), height = ui.fixed(PAGE_ROW_H)})
+		if order.moved {
+			db.begin()
+			db.move_page(app.project.id, app.pages[order.from].id, order.to)
+			db.project_touch(app.project.id)
+			db.commit()
+			reload_pages(app.project.id)
 		}
-	}
-
-	if panels.page_dragging {
-		page_drag_end(top)
 	}
 }
 
 @(private = "file")
-page_item :: proc(listed_page: db.Page, offset_y: f32) {
-	is_current := listed_page.id == app.page
-	weight: ui.Weight = .Regular
-	tone: ui.Tone = .Ink
+page_dragging :: proc() -> bool {
+	_, dragging := doui.dragging(&dui.ctx, doui.Reorder_Drag)
+	return dragging
+}
 
-	field_name := tprintf("page-%d", listed_page.id)
+@(private = "file")
+page_item :: proc(listed_page: db.Page, index: int) {
+	ctx := &dui.ctx
+	doui.scope(ctx, int(listed_page.id))
 
-	if ui.focused(field_name) {
-		field := ui.Field {
-			name    = field_name,
-			variant = .Compact,
-			weight  = weight,
-			pad     = 8,
-			style   = .Boxed,
-			fill    = theme.SURFACE_RAISED,
-			label   = listed_page.name,
-			height  = ui.fixed(PAGE_ROW_H),
+	if panels.page_renaming == listed_page.id {
+		if doui.reorder_item(ctx, index, {width = doui.grow()}) {
+			page_rename_field(listed_page)
 		}
-		typed_name, done := ui.field(listed_page.name, field)
-		if done && strings.trim_space(typed_name) != "" {
-			new_name := strings.trim_space(typed_name)
-			db.rename_page(listed_page.id, new_name)
-			for &stored_page in app.pages {
-				if stored_page.id == listed_page.id {
-					stored_page.name = strings.clone(new_name, swap_alloc(&app.pages_mem))
-				}
-			}
-		}
-
 		return
 	}
 
-	menu_open := ui.menu_open("page-menu") && panels.page_menu == listed_page.id
-	if ui.open(
-		{
-			dir = .Row,
-			width = ui.grow(),
-			height = ui.fixed(PAGE_ROW_H),
-			padding = {left = 8, right = 2},
-			gap = 4,
-			align = .Center,
-			radius = theme.RADIUS_MD,
-			offset = {0, offset_y},
-			key = int(listed_page.id),
-			role = "page",
-			label = listed_page.name,
-		},
-	) {
-		clicked := ui.clicked()
-		if ui.pressed() {
-			if platform.state.clicks >= 2 && panels.page_press == listed_page.id {
-				ui.focus_field(field_name, listed_page.name)
-			} else {
-				panels.page_drag = listed_page.id
-				panels.page_grab = platform.state.mouse.y - ui.rect().y
-			}
-
-			panels.page_press = listed_page.id
+	dragging := page_dragging()
+	row := doui.Box {
+		dir = .Row,
+		width = doui.grow(),
+		height = doui.fixed(PAGE_ROW_H),
+		padding = {left = 8, right = 2},
+		gap = 4,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		clickable = true,
+		cursor = dragging ? .Grabbing : .Pointer,
+		role = .Group,
+		label = listed_page.name,
+		role_name = "page",
+		transition = {duration = PAGE_SETTLE, ease = doui.Ease_Proc(page_settle_ease), properties = {.Position}},
+	}
+	if listed_page.id == app.page {
+		row.fill = theme.SELECTED
+	} else if !dragging {
+		row.hover = {
+			fill = theme.SURFACE_RAISED,
 		}
+	}
+	row_idx: i32 = -1
+	if doui.reorder_item(ctx, index, row) {
+		row_idx = page_row(listed_page, dragging)
+	}
 
-		if clicked && !panels.page_dragging && listed_page.id != app.page {
-			open_page(listed_page.id)
-		}
-
-		hot := ui.hovered() && !panels.page_dragging
-		if platform.state.right_pressed && hot {
-			panels.page_menu = listed_page.id
-			ui.open_menu_at("page-menu", platform.state.mouse)
-		}
-
-		row_fill: Color
-		if is_current {
-			row_fill = theme.SELECTED
-		} else if hot {
-			row_fill = theme.SURFACE_RAISED
-		}
-		ui.fill(row_fill)
-		ui.label(listed_page.name, {variant = .Compact, weight = weight, tone = tone, width = ui.grow()})
-
-		if hot || menu_open {
-			if ui.open(
-				{
-					width = ui.fixed(24),
-					height = ui.fixed(24),
-					radius = 4,
-					align = .Center,
-					justify = .Center,
-					role = "button",
-					label = tprintf("Options %s", listed_page.name),
-				},
-			) {
-				if ui.pressed() {
-					panels.page_menu = listed_page.id
-					ui.open_menu("page-menu")
-				}
-
-				options_hot := ui.is_hot()
-				if options_hot || menu_open {
-					ui.fill(theme.FILL_STRONG)
-				}
-
-				more_color := theme.INK_SECONDARY
-				if options_hot {
-					more_color = theme.INK
-				}
-				ui.icon(.More, more_color)
-			}
-		} else {
-			ui.gap(24)
-		}
+	ctx.last_id = ctx.nodes[row_idx].id
+	ctx.last_node = row_idx
+	if doui.context_menu(ctx, {id = doui.sub_id(ctx.last_id, 2), width = 200}) {
+		page_menu_items(listed_page)
 	}
 }
 
 @(private = "file")
-page_place :: proc(id: i64, target_y, delta_time: f32) -> f32 {
-	current_y, ok := panels.page_anim[id]
-	settled := !panels.page_dragging && ui.time >= panels.page_anim_until
-	if !ok || settled {
-		panels.page_anim[id] = target_y
-		return target_y
+page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
+	ctx := &dui.ctx
+	row_idx := ctx.stack[len(ctx.stack) - 1]
+	id := ctx.nodes[row_idx].id
+	result := doui.interact(ctx, id)
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		if platform.state.clicks >= 2 && panels.page_press == listed_page.id {
+			panels.page_renaming = listed_page.id
+			panels.page_rename_started = false
+		}
+		panels.page_press = listed_page.id
 	}
+	if result.clicked && listed_page.id != app.page {
+		open_page(listed_page.id)
+	}
+	options_menu := doui.sub_id(id, 1)
+	menu_open := doui.menu_open(ctx, options_menu) || doui.menu_open(ctx, doui.sub_id(id, 2))
+	hot := result.hovered && !dragging
+	_ = dk_label(listed_page.name, {variant = .Compact, width = doui.grow()})
 
-	current_y += (target_y - current_y) * (1 - math.exp(-delta_time * PAGE_SETTLE_RATE))
-	if abs(current_y - target_y) < 0.5 {
-		current_y = target_y
+	if hot || menu_open {
+		options_id := doui.make_id(ctx, #location())
+		options := doui.interact(ctx, options_id)
+		if options.pressed && ctx.pointer.pressed[.Left] {
+			doui.toggle_menu(ctx, options_menu)
+		}
+
+		options_box := doui.Box {
+			width     = doui.fixed(24),
+			height    = doui.fixed(24),
+			radius    = 4,
+			align     = .Center,
+			justify   = .Center,
+			clickable = true,
+			cursor    = .Pointer,
+			role      = .Button,
+			label     = tprintf("Options %s", listed_page.name),
+		}
+		if options.hovered || menu_open {
+			options_box.fill = theme.FILL_STRONG
+		}
+		doui.enter_node(ctx, options_id, options_box)
+		dk_icon(.More, options.hovered ? theme.INK : theme.INK_SECONDARY)
+		doui.leave(ctx)
+		if doui.menu(ctx, {}, {id = options_menu, anchor = options_id, width = 200}) {
+			page_menu_items(listed_page)
+		}
 	} else {
-		ui.busy = true
+		doui.gap(&dui.ctx, 24, 0)
 	}
-
-	panels.page_anim[id] = current_y
-	return current_y
+	return row_idx
 }
 
 @(private = "file")
-page_drag_end :: proc(top: f32) {
-	dragged_page: db.Page
-	for listed_page in app.pages {
-		if listed_page.id == panels.page_drag {
-			dragged_page = listed_page
+page_menu_items :: proc(listed_page: db.Page) {
+	if doui.menu_item(&dui.ctx, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
+		panels.page_renaming = listed_page.id
+		panels.page_rename_started = false
+	}
+
+	doui.menu_separator(&dui.ctx)
+	if doui.menu_item(&dui.ctx, "Delete page", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
+		if len(app.pages) <= 1 {
+			toast("A project keeps at least one page")
+		} else {
+			db.begin()
+			db.delete_page(listed_page.id)
+			db.project_touch(app.project.id)
+			db.commit()
+			reload_pages(app.project.id)
+			clear_history()
+			load_project_designs(app.project.id)
+			open_page(app.pages[0].id)
 		}
 	}
+}
 
-	lift := 1 - (1 - panels.page_lift) * (1 - panels.page_lift)
-	ghost_w := PANEL_W - 2 * LIST_PAD
-
-	ghost_shadow := theme.Shadow {
-		offset = {0, 4 + 6 * lift},
-		blur   = 10 + 14 * lift,
-		color  = ui.shade(theme.BLACK, u8(50 + 70 * lift)),
+@(private = "file")
+page_rename_field :: proc(listed_page: db.Page) {
+	ctx := &dui.ctx
+	if !panels.page_rename_started {
+		strings.builder_reset(&panels.page_field)
+		strings.write_string(&panels.page_field, listed_page.name)
 	}
-	if ui.open(
-		{
-			float = {to = .Rect, rect = {INSET + LIST_PAD, panels.page_ghost, ghost_w, PAGE_ROW_H}, z = 10},
+
+	style := look.resolve({variant = .Compact})
+	holder := doui.Box {
+		width = doui.grow(),
+		text = {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
+	}
+	cancel := doui.key_pressed(ctx, .Escape)
+	result: doui.Result
+	if doui.column(ctx, holder) {
+		field := doui.Field {
+			width     = doui.grow(),
+			autofocus = !panels.page_rename_started,
+			style     = dk_field_style(PAGE_ROW_H, 8, theme.SURFACE_RAISED),
+			label     = listed_page.name,
+		}
+		result = doui.field(ctx, &panels.page_field, field)
+	}
+
+	blurred := panels.page_rename_started && !result.focused
+	if result.focused {
+		panels.page_rename_started = true
+	}
+	if !result.submitted && !blurred && !cancel {
+		return
+	}
+
+	panels.page_renaming = 0
+	panels.page_rename_started = false
+	new_name := strings.trim_space(strings.to_string(panels.page_field))
+	if cancel || new_name == "" {
+		return
+	}
+
+	db.rename_page(listed_page.id, new_name)
+	for &stored_page in app.pages {
+		if stored_page.id == listed_page.id {
+			stored_page.name = strings.clone(new_name, swap_alloc(&app.pages_mem))
+		}
+	}
+}
+
+@(private = "file")
+page_ghost :: proc() {
+	ctx := &dui.ctx
+	drag, dragging := doui.dragging(ctx, doui.Reorder_Drag)
+	if !dragging || drag.index >= len(app.pages) {
+		return
+	}
+	ghost := doui.Drag_Preview {
+		lift = {shadow = {offset = {0, 10}, blur = 24, color = look.shade(theme.BLACK, 120)}},
+		timing = {duration = PAGE_LIFT, ease = doui.Ease_Proc(page_lift_ease)},
+		box = {
 			dir = .Row,
-			width = ui.fixed(ghost_w),
-			height = ui.fixed(PAGE_ROW_H),
 			padding = {left = 8, right = 28},
 			align = .Center,
 			radius = theme.RADIUS_MD,
 			fill = theme.SURFACE_RAISED,
-			shadow = ghost_shadow,
+			shadow = {offset = {0, 4}, blur = 10, color = look.shade(theme.BLACK, 50)},
 		},
-	) {
-		ui.label(dragged_page.name, {variant = .Compact, width = ui.grow()})
+	}
+	if doui.drag_preview(ctx, ghost) {
+		_ = dk_label(app.pages[drag.index].name, {variant = .Compact, width = doui.grow()})
 	}
 	platform.state.cursor_want = .Grabbing
+}
 
-	cancel := ui.key(sdl.K_ESCAPE)
-	if !platform.state.released && !cancel {
-		return
-	}
+@(private = "file")
+page_settle_ease :: proc(progress: f32) -> f32 {
+	return (1 - math.exp(-4 * progress)) / (1 - math.exp(f32(-4)))
+}
 
-	panels.page_anim[dragged_page.id] = panels.page_ghost - top
-	if !cancel {
-		db.begin()
-		db.move_page(app.project.id, dragged_page.id, panels.page_drop)
-		db.project_touch(app.project.id)
-		db.commit()
-		reload_pages(app.project.id)
-	}
-
-	panels.page_anim_until = ui.time + 0.7
-	panels.page_drag = 0
-	panels.page_dragging = false
-	ui.busy = true
+@(private = "file")
+page_lift_ease :: proc(progress: f32) -> f32 {
+	return 1 - (1 - progress) * (1 - progress)
 }
 
 editor_menus :: proc() {
-	if ui.menu("canvas-menu", 176) {
-		if ui.item("Make preview", .Image) {
+	ctx := &dui.ctx
+	if doui.menu(ctx, {}, {id = doui.id(ctx, CANVAS_MENU), width = 176}) {
+		if doui.menu_item(ctx, "Make preview", {icon_svg = look.ICON_SVG[.Image]}) {
 			make_preview()
-		}
-	}
-
-	if ui.menu("project-menu-editor", 240) {
-		if ui.item("Rename project", .Pencil) {
-			panels.renaming = true
-		}
-
-		if ui.item("Duplicate project", .Copy) {
-			duplicate_project(app.project.id)
-			toast("Duplicated: it's on the projects page")
-		}
-
-		ui.separator()
-		if ui.item("Delete project", .Trash, danger = true) {
-			open_dialog(.Delete, app.project.id, app.project.name)
-		}
-	}
-
-	if ui.menu("page-menu") {
-		if ui.item("Rename page", .Pencil) {
-			for listed_page in app.pages {
-				if listed_page.id == panels.page_menu {
-					ui.focus_field(tprintf("page-%d", listed_page.id), listed_page.name)
-				}
-			}
-		}
-
-		ui.separator()
-		if ui.item("Delete page", .Trash, danger = true) {
-			if len(app.pages) <= 1 {
-				toast("A project keeps at least one page")
-			} else {
-				db.begin()
-				db.delete_page(panels.page_menu)
-				db.project_touch(app.project.id)
-				db.commit()
-				reload_pages(app.project.id)
-				clear_history()
-				load_project_designs(app.project.id)
-				open_page(app.pages[0].id)
-			}
-		}
-	}
-
-	if ui.menu("zoom", 180) {
-		if ui.item("Zoom to fit") {
-			fit_view()
-		}
-		if ui.item("Zoom to selection") {
-			zoom_to_selection()
-		}
-
-		ui.separator()
-		if ui.item("50%") {
-			zoom_center(0.5 / render.state.camera.zoom)
-		}
-		if ui.item("100%") {
-			zoom_center(1 / render.state.camera.zoom)
-		}
-		if ui.item("200%") {
-			zoom_center(2 / render.state.camera.zoom)
 		}
 	}
 }
@@ -979,9 +909,8 @@ frame_key_buf :: proc(buf: []u8, id: i64) -> string {
 	return string(buf[:digit_count + 2])
 }
 
-LAYERS_SCROLL :: "layers"
-
 layers_list :: proc() {
+	ctx := &dui.ctx
 	selection_key := strings.join(app.selection[:], "\n", tick_alloc())
 	if selection_key != panels.selection_seen {
 		all_expanded := true
@@ -1005,47 +934,42 @@ layers_list :: proc() {
 		build_layer_rows()
 	}
 
-	scroll_id := ui.id(LAYERS_SCROLL)
-	scroll_y := ui.scroll_y(scroll_id)
-	view := ui.scroll_view(scroll_id)
-	if view.h == 0 {
-		view.h = platform.state.h
-	}
-
 	hovered_id := ""
-
-	first_visible := 0
-	search_end := len(panels.rows)
-	for first_visible < search_end {
-		middle := (first_visible + search_end) / 2
-		if panels.rows[middle].y + LAYER_ROW_STEP < scroll_y {
-			first_visible = middle + 1
-		} else {
-			search_end = middle
-		}
+	list := doui.Box {
+		width   = doui.grow(),
+		height  = doui.grow(),
+		padding = doui.all(LIST_PAD),
 	}
+	if doui.scroll(ctx, list, keys = .None, smooth = dui.smooth) {
+		_, scroll_y, view := dk_scroll_at()
+		view_h := view.h
+		if view_h == 0 {
+			view_h = platform.state.h
+		}
 
-	if ui.open(
-		{
-			name = LAYERS_SCROLL,
-			width = ui.grow(),
-			height = ui.grow(),
-			scroll = true,
-			padding = {x = LIST_PAD, y = LIST_PAD},
-		},
-	) {
+		first_visible := 0
+		search_end := len(panels.rows)
+		for first_visible < search_end {
+			middle := (first_visible + search_end) / 2
+			if panels.rows[middle].y + LAYER_ROW_STEP < scroll_y {
+				first_visible = middle + 1
+			} else {
+				search_end = middle
+			}
+		}
+
 		rows_top := panels.rows_height
 		if first_visible < len(panels.rows) {
 			rows_top = panels.rows[first_visible].y
 		}
 
 		if rows_top > 0 {
-			ui.box({height = ui.fixed(rows_top)})
+			_ = doui.leaf(ctx, {height = doui.fixed(rows_top)})
 		}
 
 		rows_bottom := rows_top
 		for row_ref, i in panels.rows[first_visible:] {
-			if row_ref.y > scroll_y + view.h {
+			if row_ref.y > scroll_y + view_h {
 				break
 			}
 
@@ -1066,7 +990,7 @@ layers_list :: proc() {
 		}
 
 		if panels.rows_height > rows_bottom {
-			ui.box({height = ui.fixed(panels.rows_height - rows_bottom)})
+			_ = doui.leaf(ctx, {height = doui.fixed(panels.rows_height - rows_bottom)})
 		}
 	}
 
@@ -1186,89 +1110,103 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 }
 
 layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
-	row_key := int(ui.id(row.id))
-	if ui.open({width = ui.grow(), height = ui.fixed(step), key = row_key}) {
-		if ui.open(
-			{
-				dir = .Row,
-				width = ui.grow(),
-				height = ui.fixed(ROW_H),
-				padding = {left = 6 + f32(row.depth) * 16, right = 8},
-				gap = 4,
-				align = .Center,
-				radius = theme.RADIUS_MD,
-				role = "layer",
-				label = row.name,
-			},
-		) {
-			if ui.pressed() {
-				if .Shift in platform.state.mods {
-					toggle_selected(row.id)
-				} else {
-					select_only(row.id)
-					center_frame(frame_of_node(row.id))
-				}
-
-				if render.state.text_edit.active {
-					end_text_edit()
-				}
-			}
-
-			selected := is_selected(row.id)
-			if selected {
-				ui.fill(LAYER_SELECTED)
-			} else if ui.hovered() {
-				ui.fill(theme.SURFACE_RAISED)
-				hovered^ = strings.clone(row.id, tick_alloc())
-			}
-
-			if row.has_children {
-				expanded := panels.expanded[row.id]
-
-				toggle_verb := "Expand"
-				chevron := ui.Icon.Chevron_Right
-				chevron_color := theme.FAINT
-				if expanded {
-					toggle_verb = "Collapse"
-					chevron = .Chevron_Down
-					chevron_color = theme.MUTED
-				}
-
-				if ui.open(
-					{
-						width = ui.fixed(14),
-						height = ui.fixed(16),
-						align = .Center,
-						justify = .Center,
-						role = "button",
-						label = tprintf("%s %s", toggle_verb, row.name),
-					},
-				) {
-					if ui.pressed() {
-						set_expanded(row.id, !expanded)
-					}
-
-					ui.icon(chevron, chevron_color, 14)
-				}
-			} else {
-				ui.gap(14)
-			}
-
-			icon, icon_color := layer_icon(row)
-			ui.icon(icon, icon_color, 16)
-			ui.gap(2)
-
-			tone := ui.Tone.Ink
-			if strings.contains_rune(row.id, '/') && !selected {
-				tone = .Secondary
-			}
-			ui.label(row.name, {variant = .Compact, tone = tone, width = ui.grow()})
-		}
+	ctx := &dui.ctx
+	doui.scope(ctx, row.id)
+	if doui.column(ctx, {width = doui.grow(), height = doui.fixed(step)}) {
+		layer_row_body(row, hovered)
 	}
 }
 
+@(private = "file")
+layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
+	ctx := &dui.ctx
+	id := doui.make_id(ctx, #location())
+	result := doui.interact(ctx, id)
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		if .Shift in platform.state.mods {
+			toggle_selected(row.id)
+		} else {
+			select_only(row.id)
+			center_frame(frame_of_node(row.id))
+		}
+
+		if render.state.text_edit.active {
+			end_text_edit()
+		}
+	}
+
+	box := doui.Box {
+		dir = .Row,
+		width = doui.grow(),
+		height = doui.fixed(ROW_H),
+		padding = {left = 6 + f32(row.depth) * 16, right = 8},
+		gap = 4,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		clickable = true,
+		cursor = .Pointer,
+		role = .Group,
+		label = row.name,
+		role_name = "layer",
+	}
+	selected := is_selected(row.id)
+	if selected {
+		box.fill = LAYER_SELECTED
+	} else if result.hovered {
+		box.fill = theme.SURFACE_RAISED
+		hovered^ = strings.clone(row.id, tick_alloc())
+	}
+	doui.enter_node(ctx, id, box)
+
+	if row.has_children {
+		expanded := panels.expanded[row.id]
+
+		toggle_verb := "Expand"
+		chevron := look.Icon.Chevron_Right
+		chevron_color := theme.FAINT
+		if expanded {
+			toggle_verb = "Collapse"
+			chevron = .Chevron_Down
+			chevron_color = theme.MUTED
+		}
+
+		toggle_id := doui.make_id(ctx, #location())
+		toggle := doui.interact(ctx, toggle_id)
+		if toggle.pressed && ctx.pointer.pressed[.Left] {
+			set_expanded(row.id, !expanded)
+		}
+
+		toggle_box := doui.Box {
+			width     = doui.fixed(14),
+			height    = doui.fixed(16),
+			align     = .Center,
+			justify   = .Center,
+			clickable = true,
+			cursor    = .Pointer,
+			role      = .Button,
+			label     = tprintf("%s %s", toggle_verb, row.name),
+		}
+		doui.enter_node(ctx, toggle_id, toggle_box)
+		dk_icon(chevron, chevron_color, 14)
+		doui.leave(ctx)
+	} else {
+		doui.gap(&dui.ctx, 14, 0)
+	}
+
+	icon, icon_color := layer_icon(row)
+	dk_icon(icon, icon_color, 16)
+	doui.gap(&dui.ctx, 2, 0)
+
+	tone := look.Tone.Ink
+	if strings.contains_rune(row.id, '/') && !selected {
+		tone = .Secondary
+	}
+	_ = dk_label(row.name, {variant = .Compact, tone = tone, width = doui.grow()})
+	doui.leave(ctx)
+}
+
 // The web app's layer icons.
-layer_icon :: proc(row: Layer_Row) -> (ui.Icon, Color) {
+layer_icon :: proc(row: Layer_Row) -> (look.Icon, Color) {
 	switch row.icon {
 	case "frame":
 		return .Frame, theme.MUTED
@@ -1325,7 +1263,7 @@ expand_to :: proc(id: string) -> bool {
 
 Tool_Button :: struct {
 	tool:    Tool,
-	icon:    ui.Icon,
+	icon:    look.Icon,
 	tooltip: string,
 }
 
@@ -1333,22 +1271,25 @@ Tool_Button :: struct {
 tool_rail :: proc() {
 	tools := [?]Tool_Button{{.Move, .Move, "Select  V"}, {.Hand, .Hand, "Hand  H"}}
 
-	rail := floating_panel("tool-rail", rail_rect())
-	rail.padding = ui.all(3.5)
+	rect := rail_rect()
+	rail := floating_box(rect)
+	rail.padding = doui.all(3.5)
 	rail.align = .Center
 	rail.justify = .Center
 	rail.clip = false
-	if ui.open(rail) {
-		if ui.open({gap = 2}) {
-			for button in tools {
-				if ui.icon_button(
+	if doui.column(&dui.ctx, rail) {
+		if doui.column(&dui.ctx, {gap = 2}) {
+			for button, i in tools {
+				pressed := dk_icon_button(
 					button.icon,
 					button.tooltip,
 					app.tool == button.tool,
-					style = .Raised,
+					raised = true,
 					press = true,
 					radius = theme.RADIUS_XL - 4,
-				) {
+					key = i,
+				)
+				if pressed {
 					app.tool = button.tool
 				}
 			}
@@ -1356,61 +1297,105 @@ tool_rail :: proc() {
 	}
 }
 
+// A panel floating over the canvas at rect, on doui.
+floating_box :: proc(rect: Rect) -> doui.Box {
+	return {
+		position = .Absolute,
+		offset = {rect.x, rect.y},
+		width = doui.fixed(rect.w),
+		height = doui.fixed(rect.h),
+		fill = theme.SURFACE,
+		border = theme.LINE,
+		border_width = hairline(),
+		radius = theme.RADIUS_XL,
+		clip = true,
+	}
+}
+
 DEFAULT_CANVAS :: u32(0x191a1d)
 
+ZOOM_W :: 2 * (ROW_H - 4) + 44 + 4
+
 zoom_control :: proc() {
-	if ui.open(
-		{
-			dir = .Row,
-			float = {to = .Window, on = .Bottom_Right, self = .Bottom_Right, offset = {-INSET, -INSET}},
-			height = ui.fixed(ROW_H),
-			padding = ui.all(2),
-			align = .Center,
-			radius = theme.RADIUS_MD,
-			fill = theme.SURFACE,
-			line = theme.LINE,
-			line_w = hairline(),
-		},
-	) {
-		zoom_bar := ui.current()
-		if ui.icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, press = true, size = ROW_H - 4) {
-			zoom_center(1 / ZOOM_STEP)
+	ctx := &dui.ctx
+	bar := doui.Box {
+		dir          = .Row,
+		position     = .Absolute,
+		offset       = {platform.state.w - INSET - ZOOM_W, platform.state.h - INSET - ROW_H},
+		width        = doui.fixed(ZOOM_W),
+		height       = doui.fixed(ROW_H),
+		padding      = doui.all(2),
+		align        = .Center,
+		radius       = theme.RADIUS_MD,
+		fill         = theme.SURFACE,
+		border       = theme.LINE,
+		border_width = hairline(),
+	}
+	zoom_bar := doui.make_id(ctx, #location())
+	doui.enter_node(ctx, zoom_bar, bar)
+	if dk_icon_button(.Minus, "Zoom out  ⌘-", tip_above = true, press = true, size = ROW_H - 4) {
+		zoom_center(1 / ZOOM_STEP)
+	}
+
+	id := doui.make_id(ctx, #location())
+	result := doui.interact(ctx, id)
+	zoom_box := doui.Box {
+		width     = doui.fixed(44),
+		height    = doui.fixed(ROW_H - 4),
+		radius    = theme.RADIUS_SM,
+		align     = .Center,
+		justify   = .Center,
+		clickable = true,
+		cursor    = .Pointer,
+		role      = .Button,
+		label     = "Zoom",
+	}
+	zoom_menu := doui.sub_id(zoom_bar, 1)
+	if result.hovered || doui.menu_open(ctx, zoom_menu) {
+		zoom_box.fill = theme.SURFACE_RAISED
+	}
+	doui.enter_node(ctx, id, zoom_box)
+	zoom_percent := int(render.state.camera.zoom * 100 + 0.5)
+	_ = dk_label(tprintf("%d%%", zoom_percent), {variant = .Label, weight = .Medium, tone = .Secondary})
+	doui.leave(ctx)
+	dk_tooltip("Zoom", id, true)
+
+	if dk_icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, press = true, size = ROW_H - 4) {
+		zoom_center(ZOOM_STEP)
+	}
+	doui.leave(ctx)
+
+	if result.pressed && ctx.pointer.pressed[.Left] {
+		doui.toggle_menu(ctx, zoom_menu)
+	}
+	if doui.menu(ctx, {}, {id = zoom_menu, anchor = zoom_bar, width = 180, side = .Top, align = .End}) {
+		if doui.menu_item(ctx, "Zoom to fit") {
+			fit_view()
+		}
+		if doui.menu_item(ctx, "Zoom to selection") {
+			zoom_to_selection()
 		}
 
-		if ui.open(
-			{
-				width = ui.fixed(44),
-				height = ui.fixed(ROW_H - 4),
-				radius = theme.RADIUS_SM,
-				align = .Center,
-				justify = .Center,
-				role = "button",
-				label = "Zoom",
-			},
-		) {
-			if ui.pressed() {
-				ui.toggle_menu("zoom", right = true, up = true, anchor = zoom_bar)
-			}
-			if ui.is_hot() || ui.menu_open("zoom") {
-				ui.fill(theme.SURFACE_RAISED)
-			}
-
-			zoom_percent := int(render.state.camera.zoom * 100 + 0.5)
-			ui.label(tprintf("%d%%", zoom_percent), {variant = .Label, weight = .Medium, tone = .Secondary})
-			ui.tooltip("Zoom", true)
+		doui.menu_separator(&dui.ctx)
+		if doui.menu_item(ctx, "50%") {
+			zoom_center(0.5 / render.state.camera.zoom)
 		}
-
-		if ui.icon_button(.Plus, "Zoom in  ⌘+", tip_above = true, press = true, size = ROW_H - 4) {
-			zoom_center(ZOOM_STEP)
+		if doui.menu_item(ctx, "100%") {
+			zoom_center(1 / render.state.camera.zoom)
+		}
+		if doui.menu_item(ctx, "200%") {
+			zoom_center(2 / render.state.camera.zoom)
 		}
 	}
 }
 
 menu_frame: i64
 
+CANVAS_MENU :: "canvas menu"
+
 canvas_menu :: proc(point: [2]f32) {
 	menu_frame = 0
-	if ui.over {
+	if dui_owns_pointer() {
 		return
 	}
 
@@ -1420,7 +1405,7 @@ canvas_menu :: proc(point: [2]f32) {
 	}
 
 	if menu_frame != 0 {
-		ui.open_menu_at("canvas-menu", point)
+		doui.open_menu_at(&dui.ctx, doui.id(&dui.ctx, CANVAS_MENU), point)
 	}
 }
 

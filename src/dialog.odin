@@ -1,10 +1,8 @@
 package designobo
 
+import "../vendor/doui"
 import "core:strings"
 import "db"
-import "platform"
-import "ui"
-import sdl "vendor:sdl3"
 
 // The web app's modal dialogs for renaming and deleting a project, drawn over everything.
 
@@ -18,29 +16,26 @@ Dialog :: struct {
 	kind:    Dialog_Kind,
 	project: i64,
 	name:    string,
+	field:   strings.Builder,
 }
 
 dialog_state: Dialog
 dialog_mem: Swap
 
-DIALOG_FIELD :: "dialog-field"
-
 @(private = "file")
 DIALOG_WIDTH :: 430
 
 open_dialog :: proc(kind: Dialog_Kind, project: i64, name: string) {
-	dialog_state = {kind, project, swap_clone(&dialog_mem, name)}
-	if kind == .Rename {
-		ui.focus_field(DIALOG_FIELD, name)
-	}
+	field := dialog_state.field
+	dialog_state = {kind, project, swap_clone(&dialog_mem, name), field}
+	strings.builder_reset(&dialog_state.field)
+	strings.write_string(&dialog_state.field, name)
 }
 
 close_dialog :: proc() {
-	if ui.focused(DIALOG_FIELD) {
-		ui.blur()
-	}
-
+	field := dialog_state.field
 	dialog_state = {}
+	dialog_state.field = field
 }
 
 dialog :: proc() {
@@ -48,74 +43,69 @@ dialog :: proc() {
 		return
 	}
 
+	ctx := &dui.ctx
+	open := true
 	cancel: bool
 	confirm: bool
-	if platform.state.pressed && !ui.modal_hovered() {
-		cancel = true
+
+	title := "Delete project?"
+	if dialog_state.kind == .Rename {
+		title = "Rename project"
 	}
 
-	if ui.modal(DIALOG_WIDTH) {
-		if ui.open({height = ui.fixed(24), justify = .Center}) {
-			title := "Delete project?"
-			if dialog_state.kind == .Rename {
-				title = "Rename project"
-			}
-			ui.label(title, {weight = .Semibold})
+	if doui.dialog(ctx, &open, {no_close = true, width = DIALOG_WIDTH}) {
+		if doui.row(ctx, {height = doui.fixed(24), align = .Center}) {
+			dk_label(title, {weight = .Semibold})
 		}
 
 		if dialog_state.kind == .Rename {
-			ui.gap(16)
-			if ui.open({height = ui.fixed(20), justify = .Center}) {
-				ui.label("Project name", {weight = .Medium, tone = .Secondary})
+			doui.gap(ctx, 16)
+			if doui.row(ctx, {height = doui.fixed(20), align = .Center}) {
+				dk_label("Project name", {weight = .Medium, tone = .Secondary})
 			}
 
-			ui.gap(8)
-			field_options := ui.Field {
-				name         = DIALOG_FIELD,
-				style        = .Boxed,
-				pad          = 12,
-				keep_on_blur = true,
-				label        = "Name",
-				height       = ui.fixed(40),
+			doui.gap(ctx, 8)
+			field_options := doui.Field {
+				label = "Name",
+				width = doui.grow(),
+				style = dk_field_style(40, 12),
 			}
-			typed_name, done := ui.field(dialog_state.name, field_options)
-			if done {
-				dialog_state.name = swap_clone(&dialog_mem, typed_name)
+			if doui.field(ctx, &dialog_state.field, field_options).submitted {
 				confirm = true
 			}
 		} else {
-			ui.gap(8)
+			doui.gap(ctx, 8)
 			message := tprintf(
 				"Are you sure you want to delete “%s”? This action cannot be undone.",
 				dialog_state.name,
 			)
-			ui.text(message, {tone = .Muted, lines = 3, width = ui.grow()})
+			dk_text(message, {tone = .Muted, width = doui.grow()})
 		}
 
-		ui.gap(24)
-		if ui.open({dir = .Row, width = ui.grow(), gap = 8, justify = .End}) {
-			if ui.button("Cancel", pad = 16) {
+		doui.gap(ctx, 24)
+		if doui.row(ctx, {width = doui.grow(), gap = 8, justify = .End}) {
+			if dk_button("Cancel", pad = 16) {
 				cancel = true
 			}
 
 			if dialog_state.kind == .Delete {
-				if ui.button("Delete project", .Danger, pad = 16) {
+				if dk_button("Delete project", .Danger, pad = 16) {
 					confirm = true
 				}
-				if ui.key(sdl.K_RETURN) {
+				if doui.key_pressed(ctx, .Enter) {
 					confirm = true
 				}
-			} else if ui.button("Save name", .Primary, pad = 16) {
+			} else if dk_button("Save name", .Primary, pad = 16) {
 				confirm = true
-				if ui.focused(DIALOG_FIELD) {
-					dialog_state.name = swap_clone(&dialog_mem, ui.field_text())
-				}
 			}
 		}
 	}
 
-	if ui.key(sdl.K_ESCAPE) {
+	if !open {
 		cancel = true
+	}
+	if dialog_state.kind == .Rename {
+		dialog_state.name = swap_clone(&dialog_mem, strings.to_string(dialog_state.field))
 	}
 
 	if confirm {

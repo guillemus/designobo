@@ -1,7 +1,7 @@
 #+build !darwin
 package platform
 
-import sdl "vendor:sdl3"
+import sdl "../../vendor/doui/vendor/sdl3"
 
 
 native_cursors :: proc() -> [Cursor]rawptr {
@@ -9,6 +9,7 @@ native_cursors :: proc() -> [Cursor]rawptr {
 }
 
 native_cursor_set :: proc(cursor: rawptr) {}
+
 
 cursor_slipped :: proc(cursor: rawptr) -> bool {
 	return false

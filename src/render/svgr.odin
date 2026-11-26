@@ -1,7 +1,7 @@
 package renderer
 
-// resvg (lib/svgr, Rust) parses svg markup and rasterises it into premultiplied RGBA.
-foreign import svgr "../../build/lib/libsvgr.a"
+// resvg (Rust, in doui's libdoui.a) parses svg markup and rasterises it into premultiplied RGBA.
+foreign import svgr "../../vendor/doui/libdoui.a"
 
 Svgr_Doc :: distinct rawptr
 

@@ -4,7 +4,7 @@
 - Assume no backward compatibility, this project is very very new.
 - To find what's slow or what uses memory, see `tools/PROFILING.md`.
 - run `mise format` to format code.
-- Scripts (`tools/`, `tests/`, `lib/build.nu`) are Nushell; the heavy analysis (`tools/profile.py`, `tools/agent-bench/score.py`) is Python. Write new scripts in Nu. Nushell is installed globally (`brew install nushell`), not through mise.
+- Scripts (`tools/`, `tests/`) are Nushell; the heavy analysis (`tools/profile.py`, `tools/agent-bench/score.py`) is Python. Write new scripts in Nu. Nushell is installed globally (`brew install nushell`), not through mise.
 
 There are two designobos:
 
@@ -19,4 +19,6 @@ There are two designobos:
 
 - Linux: `mise build:linux` builds an AppImage in Docker (`tools/linux`). `odin check src -target:linux_amd64` type-checks it from macOS. Code only macOS has goes in `*_darwin.odin`, with a `*_other.odin` beside it.
 
-- When you add or remove a library or font that ships in the app, update `src/credits.odin` and put its license text in `lib/licenses/` (fonts: `assets/fonts/`).
+- Don't edit `vendor/` without asking first. doui changes go in the doui repo (`~/projects/doui`); then run `mise doui:sync` to copy it into `vendor/doui`.
+
+- When you add or remove a library or font that ships in the app, update `src/credits.odin` and put its license text in `licenses/` (fonts: `assets/fonts/`).

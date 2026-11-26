@@ -25,6 +25,9 @@ def build [ref: string, tree: string, out: string] {
     }
     mkdir $"($tree)/build" $out
     ^ln -s $"($repo)/build/lib" $"($tree)/build/lib"
+    if ($"($tree)/vendor/doui" | path exists) and not ($"($tree)/vendor/doui/libdoui.a" | path exists) {
+        ^ln -s $"($repo)/vendor/doui/libdoui.a" $"($tree)/vendor/doui/libdoui.a"
+    }
     ^odin build $"($tree)/src" $"-out:($out)/designobo" -o:none "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
     if $is_dir {
         $diff | save --force $"($out)/diff"

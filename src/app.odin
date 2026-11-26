@@ -9,10 +9,10 @@ import "core:strconv"
 import "core:strings"
 import "db"
 import "design"
+import "look"
 import "platform"
 import "prof"
 import "render"
-import "ui"
 
 Screen :: enum u8 {
 	Dashboard,
@@ -704,10 +704,10 @@ prefs_load :: proc() {
 
 	perf_load()
 
-	render.state.background = ui.rgb(DEFAULT_CANVAS)
+	render.state.background = look.rgb(DEFAULT_CANVAS)
 	canvas_color_pref := db.pref_get("canvas_color", tick_alloc())
 	if canvas_color, ok := strconv.parse_u64(canvas_color_pref, 16); ok {
-		render.state.background = ui.rgb(u32(canvas_color))
+		render.state.background = look.rgb(u32(canvas_color))
 	}
 }
 
@@ -789,7 +789,6 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	app.screen = .Editor
-	ui.focus = 0
 	app.focus = db.pref_get("focus", tick_alloc()) != ""
 	app.sidebar_hidden = db.pref_get("sidebar_hidden", tick_alloc()) != ""
 
@@ -1446,7 +1445,7 @@ outside_changes :: proc() -> bool {
 		return false
 	}
 
-	editing_text := ui.focus != 0 || render.state.text_edit.active
+	editing_text := dui_typing() || render.state.text_edit.active
 	user_busy := editing_text || app.change_depth > 0 || platform.state.down || dialog_state.kind != .None
 	if user_busy {
 		return false

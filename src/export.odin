@@ -9,8 +9,8 @@ import "core:strings"
 import "core:sync"
 import "core:thread"
 import "db"
+import "look"
 import "render"
-import "ui"
 
 EXPORT_WINDOW_MAX :: [2]f32{1600, 1200}
 
@@ -157,7 +157,7 @@ export_start :: proc(frames: []^Design, scale: int) {
 		}
 		box, _ := render.node_world_rect(frame_key(frame.id))
 		pixels := [2]int{max(int(math.round(box[2] * f64(scale))), 1), max(int(math.round(box[3] * f64(scale))), 1)}
-		ratio := ui.pixel_ratio()
+		ratio := look.pixel_ratio()
 		window := [2]f32{f32(pixels.x) / ratio, f32(pixels.y) / ratio}
 		fit := min(1, EXPORT_WINDOW_MAX.x / window.x, EXPORT_WINDOW_MAX.y / window.y)
 		window_size := [2]int{max(int(math.ceil(window.x * fit)), 1), max(int(math.ceil(window.y * fit)), 1)}

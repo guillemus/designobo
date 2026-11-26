@@ -1,9 +1,9 @@
 package platform
 
+import sdl "../../vendor/doui/vendor/sdl3"
 import "base:intrinsics"
 import "base:runtime"
 import objc "core:sys/darwin/ObjectiveC"
-import sdl "vendor:sdl3"
 
 native_cursors :: proc() -> [Cursor]rawptr {
 	return {
@@ -63,6 +63,7 @@ NS_Window :: struct {
 NS_Toolbar :: struct {
 	using _: intrinsics.objc_object,
 }
+
 
 NS_Rect :: struct {
 	x, y, w, h: f64,

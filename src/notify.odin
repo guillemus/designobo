@@ -1,5 +1,6 @@
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
 import "applog"
 import "base:runtime"
 import "core:net"
@@ -10,7 +11,6 @@ import "core:thread"
 import "core:time"
 import "db"
 import "prof"
-import sdl "vendor:sdl3"
 
 NOTIFY_PORT :: 47432
 NOTIFY_BUFFER_SIZE :: 4096

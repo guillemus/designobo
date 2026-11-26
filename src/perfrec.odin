@@ -1,5 +1,7 @@
 package designobo
 
+import "../vendor/doui"
+import sdl "../vendor/doui/vendor/sdl3"
 import "applog"
 import "base:intrinsics"
 import "base:runtime"
@@ -13,12 +15,11 @@ import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
+import "look"
 import "platform"
 import "prof"
 import "render"
 import "theme"
-import "ui"
-import sdl "vendor:sdl3"
 
 REC_ROOT :: "/tmp/designobo/perf-traces"
 REC_FPS :: 30
@@ -152,19 +153,14 @@ Session :: struct {
 }
 
 Recorder :: struct {
-	enabled: bool,
 	state:   Rec_State,
 	session: ^Session,
 }
 
 recorder: Recorder
 
-rec_init :: proc() {
-	recorder.enabled = os.get_env("DESIGNOBO_DEV", context.temp_allocator) != ""
-}
-
 rec_update :: proc() {
-	if !recorder.enabled {
+	when !DESIGNOBO_DEV {
 		return
 	}
 
@@ -173,7 +169,7 @@ rec_update :: proc() {
 		rec_done()
 	}
 
-	if ui.key(sdl.K_R, {.Ctrl, .Cmd}) {
+	if take_key(sdl.K_R, {.Ctrl, .Cmd}) {
 		switch recorder.state {
 		case .Off:
 			rec_start()
@@ -186,6 +182,9 @@ rec_update :: proc() {
 }
 
 rec_quit :: proc() {
+	when !DESIGNOBO_DEV {
+		return
+	}
 	if recorder.state == .On {
 		rec_stop()
 	}
@@ -337,6 +336,9 @@ rec_stop :: proc() {
 }
 
 rec_frame :: proc(step_start, step_ms, frame_ms: f64) {
+	when !DESIGNOBO_DEV {
+		return
+	}
 	session := recorder.session
 	if recorder.state != .On || session == nil || step_start < session.start_time {
 		return
@@ -360,6 +362,9 @@ rec_frame :: proc(step_start, step_ms, frame_ms: f64) {
 }
 
 rec_inputs :: proc(step_start: f64) {
+	when !DESIGNOBO_DEV {
+		return
+	}
 	session := recorder.session
 	if recorder.state != .On || session == nil || step_start < session.start_time {
 		return
@@ -453,6 +458,9 @@ key_label :: proc(keycode: sdl.Keycode, mods: Mods) -> string {
 }
 
 rec_timeout :: proc() -> f64 {
+	when !DESIGNOBO_DEV {
+		return -1
+	}
 	if recorder.state != .On {
 		return -1
 	}
@@ -461,12 +469,18 @@ rec_timeout :: proc() -> f64 {
 }
 
 rec_idle :: proc() {
+	when !DESIGNOBO_DEV {
+		return
+	}
 	if recorder.state == .On {
 		_ = render.video_tick(true)
 	}
 }
 
 rec_overlay :: proc() {
+	when !DESIGNOBO_DEV {
+		return
+	}
 	if recorder.state == .Off {
 		return
 	}
@@ -484,29 +498,26 @@ rec_overlay :: proc() {
 		dot_color = theme.PRESENCE_RED
 	}
 
-	if ui.open(
-		{
-			dir = .Row,
-			float = {to = .Window, on = .Top_Right, self = .Top_Right, offset = {-12, 10}, z = 400},
-			height = ui.fixed(24),
-			padding = {left = 11, right = 12},
-			gap = 6,
-			align = .Center,
-			radius = 12,
-			fill = ui.shade(theme.HUD, 235),
-			line = theme.LINE,
-			shadow = {{0, 4}, 12, ui.shade(theme.BLACK, 80)},
-			passive = true,
-		},
-	) {
-		dot := ui.Element {
-			width  = ui.fixed(8),
-			height = ui.fixed(8),
-			radius = 4,
-			fill   = dot_color,
-		}
-		ui.box(dot)
-		ui.label(label, {variant = .Label, weight = .Medium})
+	ctx := &dui.ctx
+	pill := doui.Box {
+		dir = .Row,
+		position = .Absolute,
+		anchor = {1, 0},
+		pivot = {1, 0},
+		offset = {-12, 10},
+		height = doui.fixed(24),
+		padding = {left = 11, right = 12},
+		gap = 6,
+		align = .Center,
+		radius = 12,
+		fill = look.shade(theme.HUD, 235),
+		border = theme.LINE,
+		border_width = 1,
+		shadow = {color = look.shade(theme.BLACK, 80), offset = {0, 4}, blur = 12},
+	}
+	if doui.row(ctx, pill) {
+		_ = doui.leaf(ctx, {width = doui.fixed(8), height = doui.fixed(8), radius = 4, fill = dot_color})
+		_ = dk_label(label, {variant = .Label, weight = .Medium})
 	}
 }
 

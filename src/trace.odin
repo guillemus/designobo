@@ -69,7 +69,12 @@ TRACE_ZONE_MS :: 0.3
 @(private = "file")
 TRACE_PICTURE_EVERY :: 4
 
+DESIGNOBO_TRACE :: #config(DESIGNOBO_TRACE, false)
+
 trace_init :: proc() {
+	when !DESIGNOBO_TRACE {
+		return
+	}
 	path := os.get_env("DESIGNOBO_TRACE", context.temp_allocator)
 	if path == "" {
 		return
@@ -89,6 +94,9 @@ trace_init :: proc() {
 }
 
 trace_step :: proc(index: int, step: string) {
+	when !DESIGNOBO_TRACE {
+		return
+	}
 	if trace_file == nil {
 		return
 	}
@@ -99,6 +107,9 @@ trace_step :: proc(index: int, step: string) {
 }
 
 trace_frame :: proc(start: f64, step_ms, frame_ms: f64) {
+	when !DESIGNOBO_TRACE {
+		return
+	}
 	if trace_file == nil {
 		return
 	}
@@ -122,6 +133,9 @@ trace_frame :: proc(start: f64, step_ms, frame_ms: f64) {
 }
 
 trace_visit :: proc(page: i64) {
+	when !DESIGNOBO_TRACE {
+		return
+	}
 	if trace_file == nil {
 		return
 	}
@@ -162,6 +176,9 @@ trace_screen :: proc(id: i64) -> ^Trace_Screen {
 }
 
 trace_probe :: proc() {
+	when !DESIGNOBO_TRACE {
+		return
+	}
 	if trace_file == nil {
 		return
 	}
@@ -369,6 +386,9 @@ bit :: proc(on: bool) -> int {
 }
 
 trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
+	when !DESIGNOBO_TRACE {
+		return
+	}
 	if trace_file == nil {
 		return
 	}

@@ -1,16 +1,17 @@
 package designobo
 
+import "../vendor/doui"
+import sdl "../vendor/doui/vendor/sdl3"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
 import "db"
+import "look"
 import "platform"
 import "prof"
 import "render"
 import "theme"
-import "ui"
-import sdl "vendor:sdl3"
 
 PERF_HISTORY :: 120
 PERF_REFRESH :: 0.25
@@ -64,7 +65,7 @@ perf_load :: proc() {
 }
 
 perf_keys :: proc() {
-	if !ui.key(sdl.K_F, {.Ctrl}) {
+	if !take_key(sdl.K_F, {.Ctrl}) {
 		return
 	}
 
@@ -196,9 +197,9 @@ perf_overlay :: proc() {
 		return
 	}
 
-	if ui.time - perf.shown_at >= PERF_REFRESH || perf.shown_at == 0 {
+	if clock.time - perf.shown_at >= PERF_REFRESH || perf.shown_at == 0 {
 		perf_refresh()
-		perf.shown_at = ui.time
+		perf.shown_at = clock.time
 	}
 	wake_in(PERF_REFRESH)
 
@@ -207,37 +208,43 @@ perf_overlay :: proc() {
 		area = canvas_rect()
 	}
 
-	if ui.open(
-		{
-			float = {to = .Rect, rect = area, on = .Top_Right, self = .Top_Right, offset = {-12, 64}, z = 400},
-			width = ui.fixed(PERF_PANEL_W),
-			padding = {x = 12, top = 10, bottom = 10},
-			gap = 4,
-			radius = 8,
-			fill = ui.shade(theme.HUD, 235),
-			line = theme.LINE,
-			shadow = {{0, 6}, 18, ui.shade(theme.BLACK, 90)},
-			passive = true,
-		},
-	) {
-		if ui.open({dir = .Row, width = ui.grow(), gap = 5, align = .End}) {
+	ctx := &dui.ctx
+	panel := doui.Box {
+		position = .Absolute,
+		offset = {area.x + area.w - 12 - PERF_PANEL_W, area.y + 64},
+		width = doui.fixed(PERF_PANEL_W),
+		padding = {left = 12, right = 12, top = 10, bottom = 10},
+		gap = 4,
+		radius = 8,
+		fill = look.shade(theme.HUD, 235),
+		border = theme.LINE,
+		border_width = 1,
+		shadow = {color = look.shade(theme.BLACK, 90), offset = {0, 6}, blur = 18},
+	}
+	if doui.column(ctx, panel) {
+		if doui.row(ctx, {width = doui.grow(), gap = 5, align = .End}) {
 			fps := string(perf.fps[:perf.fps_len])
-			ui.label(fps, {variant = .Title, weight = .Semibold, size = 22})
+			_ = dk_label(fps, {variant = .Title, weight = .Semibold, size = 22})
 			if fps != "idle" {
-				ui.label("fps", {variant = .Label, tone = .Muted})
+				_ = dk_label("fps", {variant = .Label, tone = .Muted})
 			}
 
-			ui.spacer()
-			ui.label(string(perf.cpu[:perf.cpu_len]), {variant = .Label, tone = .Secondary})
+			_ = doui.leaf(ctx, {width = doui.grow()})
+			_ = dk_label(string(perf.cpu[:perf.cpu_len]), {variant = .Label, tone = .Secondary})
 		}
 
-		draw_graph :: proc(graph: Rect, _: ^int) {
-			ui.paint_rect(graph, ui.shade(theme.WHITE, 8), 4)
+		draw_graph :: proc(graph: Rect, _: rawptr) {
+			look.paint_rect(graph, look.shade(theme.WHITE, 8), 4)
 
 			scale := graph.h / PERF_GRAPH_MAX_MS
 			graph_bottom := graph.y + graph.h
 			for budget_ms in ([2]f32{PERF_BUDGET_120_FPS_MS, PERF_BUDGET_60_FPS_MS}) {
-				ui.paint_hline(graph.x, graph.x + graph.w, graph_bottom - budget_ms * scale, ui.shade(theme.WHITE, 28))
+				look.paint_hline(
+					graph.x,
+					graph.x + graph.w,
+					graph_bottom - budget_ms * scale,
+					look.shade(theme.WHITE, 28),
+				)
 			}
 
 			bar_w := graph.w / PERF_HISTORY
@@ -254,12 +261,12 @@ perf_overlay :: proc() {
 
 				bar_x := graph.x + graph.w - f32(perf.count - i) * bar_w
 				bar := Rect{bar_x, graph_bottom - bar_h, max(bar_w - 0.5, 0.5), bar_h}
-				ui.paint_rect(bar, color)
+				look.paint_rect(bar, color)
 			}
 		}
-		ui.paint({width = ui.grow(), height = ui.fixed(44)}, 0, draw_graph)
+		_ = dk_host({width = doui.grow(), height = doui.fixed(44)}, draw_graph)
 
-		ui.label(string(perf.ram[:perf.ram_len]), {variant = .Label, tone = .Secondary})
-		ui.label(string(perf.scene[:perf.scene_len]), {variant = .Label, tone = .Muted})
+		_ = dk_label(string(perf.ram[:perf.ram_len]), {variant = .Label, tone = .Secondary})
+		_ = dk_label(string(perf.scene[:perf.scene_len]), {variant = .Label, tone = .Muted})
 	}
 }

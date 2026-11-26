@@ -14,9 +14,7 @@ def main [arch: string = x86_64] {
     ^src/render/spv.nu --check
     ^docker build --platform $platform -q -t $"designobo-linux:($arch)" tools/linux | ignore
     let out = $"build/linux/($arch)"
-    mkdir $"($out)/.libcache"
     (^docker run --rm --platform $platform
-        -v $"($repo):/src" -v $"($repo)/($out):/src/build" -v $"($repo)/($out)/.libcache:/src/lib/.cache"
-        -v $"designobo-cargo-($arch):/root/.cargo/registry"
+        -v $"($repo):/src" -v $"($repo)/($out):/src/build"
         $"designobo-linux:($arch)" tools/linux/inside.nu)
 }

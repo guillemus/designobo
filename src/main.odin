@@ -1,5 +1,7 @@
 package designobo
 
+import "../vendor/doui"
+import sdl "../vendor/doui/vendor/sdl3"
 import "applog"
 import "core:log"
 import "core:mem/virtual"
@@ -10,8 +12,6 @@ import "db"
 import "platform"
 import "prof"
 import "render"
-import "ui"
-import sdl "vendor:sdl3"
 
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
 // web app, kept in one SQLite file.
@@ -72,7 +72,6 @@ main :: proc() {
 	prof.thread_label("main")
 	script_init()
 	trace_init()
-	rec_init()
 
 	automated := script.running || control_wanted()
 	hidden := automated && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
@@ -158,15 +157,15 @@ main :: proc() {
 			len(render.host.font_requests) > 0 ||
 			len(render.host.file_requests) > 0 ||
 			loader_pending()
-		can_sleep := !ui.busy && settle_ticks == 0 && !render.state.dirty && !pending && script.tail_frames == 0
+		can_sleep := !clock.busy && settle_ticks == 0 && !render.state.dirty && !pending && script.tail_frames == 0
 		wait := can_sleep && !script.running
 		if settle_ticks > 0 {
 			settle_ticks -= 1
 		}
 
 		timeout: f64 = -1
-		if ui.wake_at > 0 {
-			timeout = max(ui.wake_at - now(), 0)
+		if clock.wake_at > 0 {
+			timeout = max(clock.wake_at - now(), 0)
 		}
 		// The CLI, run by an agent, may write the database meanwhile: look twice a second.
 		if timeout < 0 || timeout > 0.5 {
@@ -205,15 +204,15 @@ main :: proc() {
 			!platform.state.got_input &&
 			!platform.state.resized &&
 			!changed &&
-			(ui.wake_at == 0 || now() < ui.wake_at)
+			(clock.wake_at == 0 || now() < clock.wake_at)
 		if quiet && !script.running {
 			rec_idle()
 			free_all(context.temp_allocator)
 			continue
 		}
 
-		if ui.wake_at > 0 && now() >= ui.wake_at {
-			ui.wake_at = 0
+		if clock.wake_at > 0 && now() >= clock.wake_at {
+			clock.wake_at = 0
 		}
 		if platform.state.display_changed {
 			platform.state.display_changed = false
@@ -278,7 +277,7 @@ main :: proc() {
 		if script.record != nil {
 			// Recordings keep a short beat after anything happens and cut the idle time between,
 			// such as an agent thinking between two `designobo ctl` calls.
-			if script.running || platform.state.got_input || changed || ui.busy {
+			if script.running || platform.state.got_input || changed || clock.busy {
 				script.tail_frames = RECORD_TAIL
 			} else if script.tail_frames > 0 {
 				script.tail_frames -= 1
@@ -334,11 +333,12 @@ tick :: proc() {
 	render.state.css_h = platform.state.h
 	render.state.pixel_ratio = platform.state.density
 
-	ui.begin()
+	clock_tick()
+	platform.state.drag = {}
+	platform.state.no_drag = {}
+	dev_keys()
+	dui_begin()
 	platform.state.cursor_want = .Default
-	if ui.selection_keys() {
-		show_copied()
-	}
 	license_tick()
 	global_keys()
 	nav_keys()
@@ -350,7 +350,6 @@ tick :: proc() {
 		render.render_begin(false)
 		prof.zone("dashboard")
 		dashboard()
-		dashboard_menus()
 
 	case .Editor:
 		if app.bare {
@@ -362,7 +361,7 @@ tick :: proc() {
 		}
 
 		cam_glide_step()
-		if !ui.menu_open() && dialog_state.kind == .None && !palette_state.open && !license_ui.settings {
+		if !doui.menu_open(&dui.ctx) && dialog_state.kind == .None && !palette_state.open && !license_ui.settings {
 			prof.zone("canvas input")
 			canvas_input()
 		}
@@ -377,7 +376,7 @@ tick :: proc() {
 		}
 		editor_menus()
 		if render.state.zooming {
-			ui.busy = true
+			clock.busy = true
 		}
 
 	case .Welcome:
@@ -397,7 +396,7 @@ tick :: proc() {
 	rec_overlay()
 	{
 		prof.zone("ui end")
-		ui.end()
+		dui_end()
 	}
 	apply_cursor()
 
@@ -406,12 +405,14 @@ tick :: proc() {
 		platform_show()
 	}
 	if render.render_end() {
-		ui.busy = true
+		clock.busy = true
 	}
 	if render.pending_loads() > 0 {
-		ui.busy = true
+		clock.busy = true
 	}
 }
+
+DESIGNOBO_DEV :: #config(DESIGNOBO_DEV, false)
 
 // The exit code asking tools/dev.nu to rebuild and reopen the app.
 RESTART_EXIT :: 75
@@ -420,31 +421,34 @@ restarting: bool
 TOAST_DURATION_S :: 2.5
 CAMERA_SAVE_DELAY_S :: 1.0
 
-global_keys :: proc() {
-	dev_mode := os.get_env("DESIGNOBO_DEV", context.temp_allocator) != ""
-	if dev_mode && ui.key(sdl.K_R, {.Cmd}) {
-		restarting = true
-		platform.state.quit = true
+dev_keys :: proc() {
+	when DESIGNOBO_DEV {
+		if take_key(sdl.K_R, {.Cmd}) {
+			restarting = true
+			platform.state.quit = true
+		}
+		rec_update()
 	}
-	rec_update()
+}
 
-	if ui.focus != 0 || render.state.text_edit.active || dialog_state.kind != .None {
+global_keys :: proc() {
+	if render.state.text_edit.active || dialog_state.kind != .None {
 		return
 	}
 
 	if license_ui.settings {
-		if ui.key(sdl.K_W, {.Cmd}) {
+		if take_key(sdl.K_W, {.Cmd}) {
 			close_settings()
 		}
 		return
 	}
 
-	if !app.bare && app.screen != .Welcome && ui.key(sdl.K_COMMA, {.Cmd}) {
+	if !app.bare && app.screen != .Welcome && take_key(sdl.K_COMMA, {.Cmd}) {
 		open_settings()
 	}
 
 	perf_keys()
-	if ui.key(sdl.K_W, {.Cmd}) {
+	if take_key(sdl.K_W, {.Cmd}) {
 		if app.screen == .Editor {
 			open_dashboard()
 		} else if app.screen == .Welcome && onboarding_seen() {
@@ -454,10 +458,10 @@ global_keys :: proc() {
 		}
 	}
 
-	if ui.key(sdl.K_Q, {.Cmd}) {
+	if take_key(sdl.K_Q, {.Cmd}) {
 		platform.state.quit = true
 	}
-	if app.screen == .Editor && ui.key(sdl.K_ESCAPE, {.Cmd}) {
+	if app.screen == .Editor && take_key(sdl.K_ESCAPE, {.Cmd}) {
 		open_dashboard()
 	}
 }
@@ -467,28 +471,23 @@ draw_toast :: proc() {
 		return
 	}
 
-	age := ui.time - app.toast_shown_at
+	age := clock.time - app.toast_shown_at
 	if age > TOAST_DURATION_S {
 		return
 	}
 
 	wake_in(TOAST_DURATION_S - age + 0.01)
 
-	toast_float := ui.Float {
-		to     = .Window,
-		on     = .Bottom,
-		self   = .Top,
-		offset = {0, -120},
-		z      = 350,
-	}
-	toast_box := ui.Element {
-		float = toast_float,
-		height = ui.fixed(36),
-		padding = {x = 16},
-		justify = .Center,
-		surface = .Toast,
-	}
-	if ui.open(toast_box) {
-		ui.text(app.toast, {static = true})
+	ctx := &dui.ctx
+	toast_box := dk_surface(.Toast)
+	toast_box.position = .Absolute
+	toast_box.anchor = {0.5, 1}
+	toast_box.pivot = {0.5, 1}
+	toast_box.offset = {0, -(120 - 36)}
+	toast_box.height = doui.fixed(36)
+	toast_box.padding = doui.pad(16, 0)
+	toast_box.justify = .Center
+	if doui.column(ctx, toast_box) {
+		dk_label(app.toast)
 	}
 }

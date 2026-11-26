@@ -1,12 +1,11 @@
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
 import "base:runtime"
 import "core:strings"
 import "db"
 import "platform"
 import "render"
-import "ui"
-import sdl "vendor:sdl3"
 
 // Back and forward between places, like a browser: the mouse's side buttons, or ⌘[ and ⌘].
 // A place is the dashboard, or a page of a project with its camera and selection. Jumps add
@@ -154,14 +153,14 @@ nav_keys :: proc() {
 		return
 	}
 
-	if ui.focus != 0 || render.state.text_edit.active {
+	if render.state.text_edit.active {
 		return
 	}
 
-	if ui.key(sdl.K_LEFTBRACKET, {.Cmd}) {
+	if take_key(sdl.K_LEFTBRACKET, {.Cmd}) {
 		nav_go(-1)
 	}
-	if ui.key(sdl.K_RIGHTBRACKET, {.Cmd}) {
+	if take_key(sdl.K_RIGHTBRACKET, {.Cmd}) {
 		nav_go(1)
 	}
 }

@@ -1,5 +1,6 @@
 package platform
 
+import sdl "../../vendor/doui/vendor/sdl3"
 import "../arena"
 import "../render"
 import "base:runtime"
@@ -7,7 +8,6 @@ import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
-import sdl "vendor:sdl3"
 
 // The window and the real keyboard, mouse and trackpad, through SDL3. Input is gathered once a
 // tick into a still picture plus an ordered queue of key and text events.
@@ -68,6 +68,7 @@ Platform :: struct {
 	wheel_step:       bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
 	pinch:            f32, // scale factor this tick, 1 for none
 	display_changed:  bool,
+	prefs_changed:    bool,
 	mods:             Mods,
 	space:            bool, // held
 	events:           [dynamic]Input_Event,
@@ -379,6 +380,8 @@ platform_event :: proc(event: ^sdl.Event) {
 			append(&state.drops, dropped_path)
 		}
 		state.drop_at = {event.drop.x, event.drop.y}
+	case .WINDOW_FOCUS_GAINED, .SYSTEM_THEME_CHANGED:
+		state.prefs_changed = true
 	case .WINDOW_FOCUS_LOST:
 		state.down = false
 		state.space = false

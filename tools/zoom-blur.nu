@@ -149,7 +149,7 @@ def main [
     if $trace != null { report $names ($trace | path expand | path dirname) $video }
 
     cd $repo
-    ^mise run build | ignore
+    ^mise run build:trace | ignore
     let out = $"($repo)/build/zoom-blur/(stamp)"
     mkdir $out
     let src = $db | default $"($repo)/tmp/dev.db"
@@ -163,7 +163,7 @@ def main [
             DESIGNOBO_DO: $"@($out)/steps", DESIGNOBO_TRACE: $"($out)/trace.tsv", DESIGNOBO_SHOW: "1"
             DESIGNOBO_DB: $copy, DESIGNOBO_SIZE: $"($size.0)x($size.1)", DESIGNOBO_FONTS: offline
         }
-        with-env $vars { try { ^./build/designobo o+e> $"($out)/app.log" } }
+        with-env $vars { try { ^./build/designobo-trace o+e> $"($out)/app.log" } }
         null
     } catch {|e| $e }
     rm -f $copy $"($copy).views" $"($copy)-wal" $"($copy)-shm"

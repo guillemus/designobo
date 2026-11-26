@@ -13,32 +13,13 @@ odin = "dev-2026-11a"
 #   DESIGNOBO_SHOW     show the window of a scripted or controlled run, hidden otherwise
 #   DESIGNOBO_SIZE     fixed window size, WxH
 #   DESIGNOBO_FONTS    "offline": no Google Fonts downloads
-#   DESIGNOBO_DEV      ⌘R rebuilds and reopens, and ctrl+cmd+r records a trace
-#   DESIGNOBO_TRACE    file for the per-step and per-frame trace (tools/PROFILING.md)
+#   DESIGNOBO_TRACE    file for the per-step and per-frame trace, in a build:trace build (tools/PROFILING.md)
+#
+# Build flags (-define): DESIGNOBO_DEV (⌘R rebuilds and reopens, ⌃⌘R records a perf trace) is on in
+# build:dev and build:fast; DESIGNOBO_TRACE (writes the DESIGNOBO_TRACE file) is on in build:trace.
 [env]
-LINK = "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
+LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
 DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
-
-# The renderer's native libraries (HarfBuzz, FreeType, SheenBidi, libunibreak, resvg) and SQLite,
-# built once from pinned sources into build/lib.
-[tasks."build:libs"]
-description = "Build the native libraries into build/lib"
-sources = [
-  "lib/build.nu",
-  "lib/svgr/src/*.rs",
-  "lib/svgr/Cargo.toml",
-  "lib/svgr/Cargo.lock",
-  "lib/svgr/rust-toolchain.toml",
-  "lib/config/*.h",
-]
-outputs = [
-  "build/lib/libharfbuzz.a",
-  "build/lib/libfreetype.a",
-  "build/lib/libsheenbidi.a",
-  "build/lib/libunibreak.a",
-  "build/lib/libsvgr.a",
-]
-run = "lib/build.nu"
 
 [tasks."build:sqlite"]
 description = "Compile the vendored SQLite into build/lib/libsqlite3.a"
@@ -62,13 +43,23 @@ run = ["./msl.nu", "./spv.nu"]
 
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
-depends = ["build:libs", "build:sqlite", "build:shader"]
+depends = ["build:sqlite", "build:shader"]
 run = "odin build src -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
-depends = ["build:libs", "build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true \"$LINK\""
+depends = ["build:sqlite", "build:shader"]
+run = "odin build src -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true -define:DESIGNOBO_DEV=true \"$LINK\""
+
+[tasks."build:fast"]
+description = "Build optimized, with the dev keys, into build/designobo-fast"
+depends = ["build:sqlite", "build:shader"]
+run = "odin build src -out:build/designobo-fast -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_DEV=true \"$LINK\""
+
+[tasks."build:trace"]
+description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
+depends = ["build:sqlite", "build:shader"]
+run = "odin build src -out:build/designobo-trace -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_TRACE=true \"$LINK\""
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
@@ -95,13 +86,13 @@ run = "tools/onboarding.nu"
 
 [tasks."dev:fast"]
 description = "Build optimized and open the app on the dev database"
-depends = ["build"]
-env = { DEV_BIN = "./build/designobo", DEV_BUILD = "build" }
+depends = ["build:fast"]
+env = { DEV_BIN = "./build/designobo-fast", DEV_BUILD = "build:fast" }
 run = "tools/dev.nu"
 
 [tasks.check]
 description = "Type-check the app, the CSS test, tools/motion and the Nu scripts, and check the shader is current"
-depends = ["build:libs", "build:sqlite"]
+depends = ["build:sqlite"]
 run = [
   "odin check src -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css -vet-unused -vet-using-stmt -strict-style",
@@ -111,15 +102,13 @@ run = [
 ]
 
 [tasks.test]
-description = "Run the design engine's, the database's, the UI layout's and the renderer's tests"
-depends = ["build:libs", "build:sqlite"]
+description = "Run the design engine's, the database's and the renderer's tests"
+depends = ["build:sqlite"]
 run = [
   "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/design-test",
   "odin build src/db -build-mode:test -out:build/db-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/db-test",
-  "odin build src/ui -build-mode:test -out:build/ui-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false",
-  "./build/ui-test",
   "odin build src/render -build-mode:test -out:build/render-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \"$LINK\"",
   "./build/render-test",
 ]
@@ -129,7 +118,7 @@ run = [
 # (paint/), -update to record the current results, -keep for every fixture's images.
 [tasks."test:css"]
 description = "Compare the renderer with Chrome on the CSS fixtures"
-depends = ["build:libs", "build:sqlite"]
+depends = ["build:sqlite"]
 run = [
   "odin build tests/css -out:build/css-test \"$LINK\"",
   "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
@@ -138,11 +127,16 @@ run = [
 
 [tasks.motion]
 description = "Open the animation viewer, or render a scene's frames"
-depends = ["build:libs", "build:shader"]
+depends = ["build:shader"]
 run = "tools/motion/run.nu"
 
+# pending to refactor this out into proper github repository
+[tasks."doui:sync"]
+description = "Build doui (DOUI_DIR, default ~/projects/doui) and copy it into vendor/doui"
+run = "tools/doui-sync.nu"
+
 [tasks."build:app"]
-description = "Package the optimized app into build/Designobo.app, with SDL3 inside"
+description = "Package the optimized app and the licenses into build/Designobo.app"
 depends = ["build"]
 run = "tools/bundle.nu"
 
@@ -179,11 +173,10 @@ case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your P
 
 # Odin follows odinfmt.json; the HTML fixtures and baseline.json are test data, left as they are.
 [tasks.format]
-description = "Format the Odin, Rust and JavaScript sources"
+description = "Format the Odin and JavaScript sources"
 run = [
   "odinfmt -w src >/dev/null",
   "odinfmt -w tests >/dev/null",
-  "cd lib/svgr && cargo fmt",
   "prettier --log-level warn --no-semi --single-quote --print-width 120 --write $(git ls-files '*.mjs')",
 ]
 
@@ -239,7 +232,7 @@ run = "tests/board.nu"
 # Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
-depends = ["build:libs", "build:sqlite", "build:shader"]
+depends = ["build:sqlite", "build:shader"]
 run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
 
 [tasks."test:e2e-asan"]

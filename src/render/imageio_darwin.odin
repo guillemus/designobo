@@ -2,6 +2,7 @@ package renderer
 
 import "../prof"
 import "core:c"
+import CF "core:sys/darwin/CoreFoundation"
 
 // Image decoding through macOS's ImageIO: every format the system reads, scaled down while it
 // decodes (as the browser's createImageBitmap did), into premultiplied sRGB RGBA.
@@ -37,8 +38,6 @@ CGRect :: struct {
 @(default_calling_convention = "c")
 foreign corefoundation {
 	kCFBooleanTrue: CFTypeRef
-	kCFTypeDictionaryKeyCallBacks: [6]rawptr
-	kCFTypeDictionaryValueCallBacks: [5]rawptr
 	CFDataCreate :: proc(alloc: rawptr, bytes: [^]u8, length: c.long) -> CFTypeRef ---
 	CFNumberCreate :: proc(alloc: rawptr, type: c.long, value: rawptr) -> CFTypeRef ---
 	CFDictionaryCreate :: proc(alloc: rawptr, keys: [^]CFTypeRef, values: [^]CFTypeRef, n: c.long, key_cb: rawptr, value_cb: rawptr) -> CFTypeRef ---
@@ -176,8 +175,8 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 			&keys[0],
 			&values[0],
 			3,
-			&kCFTypeDictionaryKeyCallBacks,
-			&kCFTypeDictionaryValueCallBacks,
+			&CF.kTypeDictionaryKeyCallBacks,
+			&CF.kTypeDictionaryValueCallBacks,
 		)
 		defer CFRelease(options)
 

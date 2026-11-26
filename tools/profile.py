@@ -548,7 +548,6 @@ def smooth_app(cfg, d, steps, views, timeout):
     env = dict(os.environ, DESIGNOBO_SHOW='1', DESIGNOBO_DB=db, DESIGNOBO_SIZE=SMOOTH_SIZE, DESIGNOBO_FONTS='offline',
                DESIGNOBO_TRACE=f'{d}/trace.tsv', DESIGNOBO_DO=f'@{d}/steps', SDL_MAC_BACKGROUND_APP='1',
                SDL_WINDOW_ACTIVATE_WHEN_RAISED='0', SDL_WINDOW_ACTIVATE_WHEN_SHOWN='0')
-    env.pop('DESIGNOBO_DEV', None)
     if hz:
         env['DESIGNOBO_HZ'] = str(hz)
     with open(f'{d}/app.log', 'w') as log:

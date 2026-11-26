@@ -2,8 +2,8 @@ package renderer
 
 import "core:c"
 
-// The HarfBuzz entry points the shaper uses, linking the static library lib/build.nu builds.
-foreign import harfbuzz "../../build/lib/libharfbuzz.a"
+// The HarfBuzz entry points the shaper uses, linking doui's libdoui.a.
+foreign import harfbuzz "../../vendor/doui/libdoui.a"
 
 Hb_Blob :: distinct rawptr
 Hb_Face :: distinct rawptr

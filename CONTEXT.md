@@ -95,13 +95,9 @@ _Avoid_: Version
 ## Code words
 
 **Tick**:
-One pass of the app's main loop: read input, build the UI, draw. The `ui` package rebuilds its
-whole tree every tick.
+One pass of the app's main loop: read input, build the UI, draw. doui rebuilds its whole tree
+every tick.
 _Avoid_: Frame (that's a frame on the canvas)
-
-**Element**, **UI node**:
-In `src/ui`, an `Element` is what a caller asks for, like a `<div>` with styles. A `ui.Node` is the
-element plus what the UI adds: tree links, id and computed layout.
 
 **Index** and **id**:
 An index (`_idx`) is a position in an array, valid only this tick. An id is stable across ticks.

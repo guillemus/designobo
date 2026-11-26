@@ -3,8 +3,8 @@ package renderer
 import "core:c"
 
 // The FreeType entry points the renderer uses (fonts, outlines, the gray rasteriser), linking the
-// static library lib/build.nu builds. Structs are declared only up to the fields read here.
-foreign import freetype "../../build/lib/libfreetype.a"
+// doui's libdoui.a. Structs are declared only up to the fields read here.
+foreign import freetype "../../vendor/doui/libdoui.a"
 
 FT_Error :: c.int
 FT_Library :: distinct rawptr
@@ -253,7 +253,7 @@ FT_COLR_Paint :: struct {
 	},
 }
 
-// Offsets in FreeType 2.15's headers on arm64 macOS (lib/build.nu pins the version).
+// Offsets in FreeType 2.15's headers on arm64 macOS (doui pins the version).
 #assert(
 	offset_of(FT_Face_Rec, glyph) == 152 &&
 	offset_of(FT_Glyph_Slot, format) == 144 &&

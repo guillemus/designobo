@@ -12,7 +12,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import sdl "vendor:sdl3"
+import sdl "../../vendor/doui/vendor/sdl3"
 
 HERE :: #directory
 ROOT :: HERE + "/../.."

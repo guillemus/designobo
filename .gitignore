@@ -1,6 +1,5 @@
 build/
-lib/.cache/
-lib/svgr/target/
 __pycache__/
 animations/
 tmp/
+vendor/doui/libdoui.a

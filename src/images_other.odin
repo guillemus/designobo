@@ -1,9 +1,9 @@
 #+build !darwin
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
 import "core:net"
 import "core:strings"
-import sdl "vendor:sdl3"
 
 clipboard_files :: proc() -> [dynamic]string {
 	paths := make([dynamic]string, tick_alloc())

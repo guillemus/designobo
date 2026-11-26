@@ -1,5 +1,6 @@
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
 import "applog"
 import "core:fmt"
 import "core:log"
@@ -13,7 +14,6 @@ import "core:thread"
 import "core:time"
 import "platform"
 import "render"
-import sdl "vendor:sdl3"
 
 // DESIGNOBO_CONTROL=1 (or a port) lets another program drive the app as it runs:
 // `designobo ctl STEP...` sends script steps (script.odin) and prints what they said once

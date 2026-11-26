@@ -1,7 +1,8 @@
 package designobo
 
+import sdl "../vendor/doui/vendor/sdl3"
+import "look"
 import "platform"
-import "ui"
 
 Mods :: platform.Mods
 Input_Event :: platform.Input_Event
@@ -26,6 +27,14 @@ swap :: platform.swap
 swap_alloc :: platform.swap_alloc
 swap_clone :: platform.swap_clone
 
-Color :: ui.Color
-Target :: ui.Target
-wake_in :: ui.wake_in
+Color :: look.Color
+
+take_key :: proc(keycode: sdl.Keycode, mods: Mods = {}) -> bool {
+	for &event in platform.state.events {
+		if event.kind == .Key && !event.used && event.key == keycode && event.mods == mods {
+			event.used = true
+			return true
+		}
+	}
+	return false
+}

@@ -1,9 +1,9 @@
 package prof
 
+import sdl "../../vendor/doui/vendor/sdl3"
 import "base:intrinsics"
 import "base:runtime"
 import "core:sync"
-import sdl "vendor:sdl3"
 
 Zone_Event :: struct {
 	name:     string,

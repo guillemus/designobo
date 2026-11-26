@@ -1,14 +1,15 @@
 package designobo
 
+import "../vendor/doui"
+import sdl "../vendor/doui/vendor/sdl3"
 import "arena"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import "db"
+import "look"
 import "platform"
 import "theme"
-import "ui"
-import sdl "vendor:sdl3"
 
 // ⌘K, from anywhere: one box to jump to any project, page or frame of the database by typing a
 // few letters of it, and to run the main commands. Frames open on their page, selected and zoomed
@@ -55,13 +56,13 @@ Palette :: struct {
 	selected:   int,
 	last_query: string,
 	mouse:      [2]f32,
+	query:      strings.Builder,
+	reveal:     bool,
 }
 
 palette_state: Palette
 
-PALETTE_FIELD :: "palette-field"
 PALETTE_MAX :: 60
-PALETTE_LIST :: "palette-list"
 
 @(private = "file")
 PALETTE_RECENT_FRAMES :: 8
@@ -77,13 +78,15 @@ palette_open :: proc() {
 		return
 	}
 
-	ui.close_menu()
 	arena.reset(&palette_state.arena)
+	query := palette_state.query
+	strings.builder_reset(&query)
 	palette_state = {
 		open      = true,
-		opened_at = ui.time,
+		opened_at = clock.time,
 		arena     = palette_state.arena,
 		mouse     = platform.state.mouse,
+		query     = query,
 	}
 
 	allocator := virtual.arena_allocator(&palette_state.arena)
@@ -92,15 +95,10 @@ palette_open :: proc() {
 
 	end_text_edit()
 	palette_load(allocator)
-	ui.focus_field(PALETTE_FIELD, "")
 	palette_filter("")
 }
 
 palette_close :: proc() {
-	if ui.focused(PALETTE_FIELD) {
-		ui.blur()
-	}
-
 	palette_state.last_query = ""
 	palette_state.open = false
 }
@@ -265,7 +263,7 @@ subsequence :: proc(text, word: string) -> int {
 palette_filter :: proc(query: string) {
 	clear(&palette_state.shown)
 	palette_state.selected = 0
-	ui.scroll_reset(ui.id(PALETTE_LIST))
+	palette_state.reveal = true
 	lower_query := strings.to_lower(strings.trim_space(query), tick_alloc())
 
 	if lower_query == "" {
@@ -393,216 +391,210 @@ palette_go :: proc(item: Palette_Item) {
 }
 
 palette :: proc() {
+	ctx := &dui.ctx
 	if !palette_state.open {
-		can_open := ui.focus == 0 && dialog_state.kind == .None && app.screen != .Welcome
-		if can_open && ui.key(sdl.K_K, {.Cmd}) {
-			palette_open()
+		can_open := ctx.focus == 0 && dialog_state.kind == .None && app.screen != .Welcome
+		if !can_open || !take_key(sdl.K_K, {.Cmd}) {
+			return
 		}
-
-		return
+		// Built this tick too, so its field has focus by the next one.
+		palette_open()
+		_ = doui.key_pressed(ctx, .K, {.Cmd})
 	}
 
 	// Keys before the field, which takes every plain key typed into it.
-	if ui.key(sdl.K_ESCAPE) || ui.key(sdl.K_K, {.Cmd}) {
+	if doui.key_pressed(ctx, .Escape) || doui.key_pressed(ctx, .K, {.Cmd}) {
 		palette_close()
 		return
 	}
 
 	shown_count := len(palette_state.shown)
-	if ui.key(sdl.K_DOWN) && shown_count > 0 {
+	if doui.key_pressed(ctx, .Down) && shown_count > 0 {
 		palette_state.selected = (palette_state.selected + 1) % shown_count
+		palette_state.reveal = true
 	}
-	if ui.key(sdl.K_UP) && shown_count > 0 {
+	if doui.key_pressed(ctx, .Up) && shown_count > 0 {
 		palette_state.selected = (palette_state.selected + shown_count - 1) % shown_count
+		palette_state.reveal = true
 	}
 
-	if ui.key(sdl.K_RETURN) && shown_count > 0 {
+	if doui.key_pressed(ctx, .Enter) && shown_count > 0 {
 		selected_item_index := palette_state.shown[palette_state.selected]
 		palette_go(palette_state.items[selected_item_index])
 		return
 	}
 
-	clicked_outside := platform.state.pressed && !ui.is_hovered(ui.id("palette"))
-	if clicked_outside && ui.time > palette_state.opened_at {
+	appear := f32(min((clock.time - palette_state.opened_at) / PALETTE_FADE_S, 1))
+	if appear < 1 {
+		clock.busy = true
+	}
+
+	layer_id := doui.make_id(ctx, #location())
+	clicked_outside := ctx.pointer.pressed[.Left] && ctx.hot == layer_id
+	if clicked_outside && clock.time > palette_state.opened_at {
 		palette_close()
 		return
 	}
-
-	appear := f32(min((ui.time - palette_state.opened_at) / PALETTE_FADE_S, 1))
-	if appear < 1 {
-		ui.busy = true
-	}
-
-	ui.box(
-		{
-			float = {to = .Window, z = 300},
-			width = ui.fixed(platform.state.w),
-			height = ui.fixed(platform.state.h),
-			fill = ui.shade(theme.BLACK, u8(110 * appear)),
-			block = true,
-		},
-	)
 
 	palette_w := min(f32(640), platform.state.w - 48)
 	ROW_H :: f32(40)
 	list_h := min(f32(max(shown_count, 1)) * ROW_H + 12, platform.state.h * 0.6)
 	chosen_row := -1
 
-	if ui.open(
-		{
-			name = "palette",
-			float = {
-				to = .Window,
-				on = .Top,
-				self = .Top,
-				offset = {0, platform.state.h * 0.14 - (1 - appear) * 8},
-				z = 301,
-			},
-			width = ui.fixed(palette_w),
-			fill = theme.SURFACE_RAISED,
-			line = theme.LINE,
-			radius = 12,
-			shadow = {{0, 24}, 64, ui.shade(theme.BLACK, 130)},
+	backdrop := doui.Layer_Options {
+		anchor = {mode = .Fill},
+		modal = true,
+		autofocus = true,
+		box = {
+			fill = look.shade(theme.BLACK, u8(110 * appear)),
+			align = .Center,
+			padding = {top = platform.state.h * 0.14 - (1 - appear) * 8},
 		},
-	) {
-		if ui.open(
-			{
-				dir = .Row,
-				width = ui.grow(),
-				height = ui.fixed(56),
-				padding = {left = 18, right = 16},
-				gap = 6,
-				align = .Center,
-				line = theme.LINE,
-				edges = {.Bottom},
+	}
+	doui.layer_begin(ctx, layer_id, backdrop)
+	defer doui.layer_end(ctx)
+
+	panel := doui.Box {
+		width = doui.fixed(palette_w),
+		fill = theme.SURFACE_RAISED,
+		border = theme.LINE,
+		border_width = 1,
+		radius = 12,
+		shadow = {color = look.shade(theme.BLACK, 130), offset = {0, 24}, blur = 64},
+		clip = true,
+	}
+	hairline := 1 / look.pixel_ratio()
+	if doui.column(ctx, panel) {
+		header := doui.Box {
+			width = doui.grow(),
+			height = doui.fixed(56 + hairline),
+			padding = {left = 18, right = 16, bottom = hairline},
+			border = theme.LINE,
+			border_sides = {bottom = hairline},
+			gap = 6,
+			align = .Center,
+			text = {
+				font = dui_font(.Regular),
+				size = theme.TYPE_EMPHASIS.size,
+				line_height = theme.TYPE_EMPHASIS.line_height,
 			},
-		) {
-			ui.icon(.Search)
-			ui.field(
-				"",
-				{
-					name = PALETTE_FIELD,
-					style = .Bare,
-					variant = .Emphasis,
-					placeholder = "Search projects, pages and frames",
-					keep_on_blur = true,
-					label = "Palette",
-					height = ui.fixed(36),
-				},
-			)
+		}
+		if doui.row(ctx, header) {
+			dk_icon(.Search)
+			field_options := doui.Field {
+				label       = "Palette",
+				placeholder = "Search projects, pages and frames",
+				width       = doui.grow(),
+				style       = dk_field_style(36, 10, bare = true),
+				autofocus   = true,
+			}
+			_ = doui.field(ctx, &palette_state.query, field_options)
 		}
 
-		if !ui.focused(PALETTE_FIELD) {
-			ui.focus_field(PALETTE_FIELD, palette_state.last_query)
-		}
-
-		typed := ui.field_text()
+		typed := strings.to_string(palette_state.query)
 		if typed != palette_state.last_query {
 			palette_state.last_query = strings.clone(typed, virtual.arena_allocator(&palette_state.arena))
 			palette_filter(typed)
 			shown_count = len(palette_state.shown)
 		}
 
-		// Keep the selection in view when the keys move it.
-		top_y := f32(palette_state.selected) * ROW_H + 6
-		ui.scroll_to(ui.id(PALETTE_LIST), top_y - 6, top_y + ROW_H + 6)
-
 		moved := platform.state.mouse != palette_state.mouse
 		palette_state.mouse = platform.state.mouse
 
-		if ui.open(
-			{
-				name = PALETTE_LIST,
-				width = ui.grow(),
-				height = ui.fixed(list_h - 1),
-				scroll = true,
-				padding = ui.all(6),
-			},
-		) {
+		list := doui.Box {
+			width   = doui.grow(),
+			height  = doui.fixed(list_h - 1),
+			padding = doui.all(6),
+		}
+		if doui.scroll(ctx, list, smooth = dui.smooth) {
 			if shown_count == 0 {
-				if ui.open({height = ui.fixed(40), padding = {left = 14}, justify = .Center}) {
-					ui.text("Nothing matches.", {tone = .Muted})
+				if doui.column(ctx, {height = doui.fixed(40), padding = {left = 14}, justify = .Center}) {
+					dk_text("Nothing matches.", {tone = .Muted})
 				}
 			}
 
 			for item_index, row in palette_state.shown {
 				item := palette_state.items[item_index]
-				if ui.open(
-					{
-						dir = .Row,
-						width = ui.grow(),
-						height = ui.fixed(ROW_H),
-						padding = {left = 10, right = 12},
-						gap = 12,
-						align = .Center,
-						radius = 8,
-						key = row,
-						role = "result",
-						label = item.label,
-					},
-				) {
-					if ui.clicked() {
-						chosen_row = row
-					}
-					if ui.hovered() && moved {
-						palette_state.selected = row
-					}
+				is_selected := row == palette_state.selected
 
-					is_selected := row == palette_state.selected
-					if is_selected {
-						ui.fill(theme.ACCENT_SOFT)
-					}
-
-					icon := ui.Icon.Frame
-					switch item.kind {
-					case .Project:
-						icon = .Grid
-					case .Page:
-						icon = .Folder
-					case .Frame:
-					case .Action:
-						icon = .Chevron_Right
-					}
-
-					icon_color := theme.MUTED
-					label_tone := ui.Tone.Secondary
-					if is_selected {
-						icon_color = theme.INK
-						label_tone = .Ink
-					}
-
-					ui.icon(icon, icon_color)
-					ui.label(item.label, {weight = .Medium, tone = label_tone})
-					if item.detail != "" {
-						ui.label(item.detail, {variant = .Label, tone = .Muted, width = ui.fit(0, palette_w * 0.45)})
-					}
-
-					ui.spacer()
-					if item.keys != "" {
-						ui.kbd(item.keys)
-					}
+				row_id := doui.make_id(ctx, #location(), u64(row))
+				result := doui.interact(ctx, row_id)
+				if result.clicked {
+					chosen_row = row
 				}
+				if result.hovered && moved {
+					palette_state.selected = row
+					is_selected = true
+				}
+				if is_selected && palette_state.reveal {
+					ctx.reveal = row_id
+					palette_state.reveal = false
+				}
+
+				row_box := doui.Box {
+					dir = .Row,
+					width = doui.grow(),
+					height = doui.fixed(ROW_H),
+					padding = {left = 10, right = 12},
+					gap = 12,
+					align = .Center,
+					radius = 8,
+					clickable = true,
+					role = .Option,
+					label = item.label,
+				}
+				if is_selected {
+					row_box.fill = theme.ACCENT_SOFT
+				}
+				doui.enter_node(ctx, row_id, row_box)
+
+				icon := look.Icon.Frame
+				switch item.kind {
+				case .Project:
+					icon = .Grid
+				case .Page:
+					icon = .Folder
+				case .Frame:
+				case .Action:
+					icon = .Chevron_Right
+				}
+
+				icon_color := theme.MUTED
+				label_tone := look.Tone.Secondary
+				if is_selected {
+					icon_color = theme.INK
+					label_tone = .Ink
+				}
+
+				dk_icon(icon, icon_color)
+				dk_label(item.label, {weight = .Medium, tone = label_tone})
+				if item.detail != "" {
+					dk_label(item.detail, {variant = .Label, tone = .Muted, width = doui.fit(0, palette_w * 0.45)})
+				}
+
+				doui.spacer(ctx)
+				if item.keys != "" {
+					dk_kbd(item.keys)
+				}
+				doui.leave(ctx)
 			}
 		}
 
-		if ui.open(
-			{
-				dir = .Row,
-				width = ui.grow(),
-				height = ui.fixed(36),
-				padding = {x = 18},
-				align = .Center,
-				line = theme.LINE,
-				edges = {.Top},
-			},
-		) {
-			ui.label(
+		footer := doui.Box {
+			width = doui.grow(),
+			height = doui.fixed(36 + hairline),
+			padding = {left = 18, right = 18, top = hairline},
+			align = .Center,
+			border = theme.LINE,
+			border_sides = {top = hairline},
+		}
+		if doui.row(ctx, footer) {
+			dk_label(
 				"↑↓ to move   ↵ to open   esc to close",
-				{variant = .Label, tone = .Muted, width = ui.grow()},
+				{variant = .Label, tone = .Muted, width = doui.grow()},
 			)
-
 			if shown_count > 0 {
-				ui.label(tprintf("%d", shown_count), {variant = .Label, tone = .Faint})
+				dk_label(tprintf("%d", shown_count), {variant = .Label, tone = .Faint})
 			}
 		}
 	}
