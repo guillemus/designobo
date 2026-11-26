@@ -498,7 +498,7 @@ rec_overlay :: proc() {
 		dot_color = theme.PRESENCE_RED
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	pill := doui.Box {
 		dir = .Row,
 		position = .Absolute,

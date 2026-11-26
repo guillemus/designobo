@@ -11,7 +11,8 @@ CREATE TABLE projects (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     page INTEGER NOT NULL,
-    cover_frame INTEGER
+    cover_frame INTEGER,
+    theme INTEGER REFERENCES themes(id)
 );
 
 CREATE TABLE pages (
@@ -95,4 +96,20 @@ CREATE INDEX arrows_page
 CREATE TABLE favorites (
     project INTEGER PRIMARY KEY REFERENCES projects(id),
     position INTEGER NOT NULL
+);
+
+CREATE TABLE themes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    guidelines TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE theme_vars (
+    theme INTEGER NOT NULL REFERENCES themes(id),
+    name TEXT NOT NULL,
+    light TEXT NOT NULL,
+    dark TEXT NOT NULL,
+    PRIMARY KEY (theme, name)
 );

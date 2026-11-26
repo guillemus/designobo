@@ -50,7 +50,12 @@ own component ("Danger button"). data-slot marks a box that takes children.
 
   designobo new-frame PAGE "Task row" -w 360 -h 48 -styles 'flex-direction: row; align-items: center'
   designobo write FRAME '<div data-prop="done" hidden>...</div><p data-prop="label">Pay rent</p>'
-  designobo write SCREEN '<TaskRow label="Pay rent" done/><TaskRow label="Call mum"/>'`,
+  designobo write SCREEN '<TaskRow label="Pay rent" done/><TaskRow label="Call mum"/>'
+
+A project has a theme: shadcn CSS variables, each with a light and a dark value. Write
+var(--primary), var(--border), var(--radius-md) and the like instead of hex, so the screen
+follows the theme; theme show THEME lists them, and radius-sm, -md, -lg and -xl come from
+radius. write and styles warn about fixed colours. mode FRAME dark draws a frame's dark values.`,
 		{
 			"projects",
 			"new-project",
@@ -68,6 +73,8 @@ own component ("Danger button"). data-slot marks a box that takes children.
 			"move",
 			"delete",
 			"screenshot",
+			"theme",
+			"mode",
 		},
 	},
 	{
@@ -185,6 +192,54 @@ again now; remove takes the license off this Mac so another Mac can use it.`,
 		"Adds the page last, or Nth with -at (1 is first), and prints its id.",
 	},
 	{"pages rename", "PAGE NAME", "rename a page", ""},
+	{"theme", "", "list themes and presets; theme show, new, set and use change them", ""},
+	{
+		"theme show",
+		"THEME",
+		"print a theme as CSS",
+		`THEME is a theme's id or name, or a preset. Prints :root { } with the light values,
+.dark { } with the dark ones, and the theme's guidelines for agents. Follow them.`,
+	},
+	{"theme new", "NAME", "make a theme, starting from Neutral", "Prints its id."},
+	{"theme duplicate", "THEME NAME", "copy a theme or preset", "Prints its id."},
+	{
+		"theme import",
+		"NAME",
+		"make a theme from shadcn CSS on stdin",
+		`Reads --variables from :root { } and .dark { }, inside @layer too. Prints its id.
+
+example:
+  designobo theme import Acme < globals.css`,
+	},
+	{
+		"theme set",
+		"THEME NAME VALUE [-dark VALUE]",
+		"set a variable",
+		`NAME is without --. Without -dark the dark value stays; a variable with none uses its light
+value in dark frames.
+
+example:
+  designobo theme set Acme primary '#7c3aed' -dark '#a78bfa'`,
+	},
+	{"theme remove", "THEME NAME", "remove a variable", ""},
+	{"theme rename", "THEME NAME", "rename a theme", ""},
+	{
+		"theme guidelines",
+		"THEME [TEXT]",
+		"set the guidelines agents follow",
+		`One per line, from TEXT or stdin. theme show prints them.
+
+example:
+  designobo theme guidelines Acme 'One primary button per screen.'`,
+	},
+	{"theme delete", "THEME", "delete a theme; projects using it have none", ""},
+	{
+		"theme use",
+		"PROJECT THEME|none",
+		"give a project a theme",
+		"A preset is copied into a theme of that name first. Every frame of the project draws with it.",
+	},
+	{"mode", "FRAME light|dark", "draw a frame with the theme's light or dark values", ""},
 	{"pages move", "PAGE N", "put a page Nth in its project", "1 is first. Prints the pages in their new order."},
 	{
 		"pages delete",
@@ -231,7 +286,8 @@ ids. With - or no HTML it reads stdin.
   -replace ID   in place of layer ID
 
 Use inline CSS, flex layout and px sizes. Name layers with data-name. Put text in its own
-element. CSS variables and floats are not supported. Other frames are components: place one by
+element. Floats are not supported. Use the project's theme for colours, radius, shadows and
+fonts: var(--primary), var(--radius-md). Other frames are components: place one by
 name, such as <TaskRow label="Pay rent" done/>; help design explains making them. HTML the canvas can't draw as written is rejected with
 what to fix, and nothing is written until it is.
 

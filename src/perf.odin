@@ -208,7 +208,7 @@ perf_overlay :: proc() {
 		area = canvas_rect()
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	panel := doui.Box {
 		position = .Absolute,
 		offset = {area.x + area.w - 12 - PERF_PANEL_W, area.y + 64},

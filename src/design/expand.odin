@@ -44,6 +44,13 @@ Expander :: struct {
 	nodes: int,
 }
 
+expander_theme :: proc(expander: ^Expander) -> ^Theme {
+	if expander.lib == nil {
+		return nil
+	}
+	return expander.lib.theme
+}
+
 // Past this many expanded layers, further instances draw as placeholders.
 MAX_EXPANDED_NODES :: 4 * MAX_NODES
 
@@ -53,7 +60,7 @@ expander_frame :: proc(expander: ^Expander, doc: Document, stack: []i64, depth: 
 	root := clone_node(doc.root).(^Box)
 	expander.nodes += count_nodes(root)
 
-	inherited := inherited_with(root_inherited(), root.text_style)
+	inherited := inherited_with(root_inherited(expander_theme(expander), doc.dark), root.text_style)
 	instances_in(expander, root, inherited, stack, depth)
 
 	return root
@@ -87,8 +94,15 @@ expander_component :: proc(
 	instance: ^Instance,
 	stack: []i64,
 	depth: int,
+	dark: bool,
 ) -> ^Box {
 	doc := component.doc
+	if doc.dark != dark && doc.source != "" && strings.contains(doc.source, "var(") {
+		if moded, _, err := load_source(doc.source, doc.next_id, doc.lib, dark); err == "" {
+			moded.root.name = doc.root.name
+			doc = moded
+		}
+	}
 	if len(instance.css) > 0 && doc.source != "" {
 		if styled, _, err := update_styles(doc, {doc.root.id}, instance.css); err == "" {
 			doc = styled
@@ -127,8 +141,8 @@ expander_instance :: proc(expander: ^Expander, instance: ^Instance, in_: Inherit
 		return placeholder(instance, "too many layers")
 	}
 
-	root := expander_component(expander, component, instance, stack, depth)
-	propagate_text({root}, root_inherited(), in_)
+	root := expander_component(expander, component, instance, stack, depth, in_.dark)
+	propagate_text({root}, root_inherited(expander_theme(expander), in_.dark), in_)
 	slots := slot_boxes(root)
 	prefix_ids(root, instance.id)
 	slots_inherit := slots_inherited(root, in_)

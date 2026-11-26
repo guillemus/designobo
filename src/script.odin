@@ -961,8 +961,8 @@ Target :: struct {
 // layers of the frames holding the selection, where no chrome covers them.
 screen_targets :: proc() -> [dynamic]Target {
 	out := make([dynamic]Target, tick_alloc())
-	dui_targets(&out)
-	if dui_modal() {
+	doui_targets(&out)
+	if doui_modal() {
 		return out
 	}
 
@@ -1051,7 +1051,7 @@ on_canvas :: proc(view: Rect, id: string) -> (Rect, bool) {
 	visible := Rect{left, top, right - left, bottom - top}
 
 	too_small := visible.w < 2 || visible.h < 2
-	if too_small || dui_covers(visible) {
+	if too_small || doui_covers(visible) {
 		return {}, false
 	}
 
@@ -1245,7 +1245,7 @@ say_snapshot :: proc() {
 		}
 
 		focused := ""
-		if doui.Id(target.id) == dui.ctx.focus {
+		if doui.Id(target.id) == doui_host.ctx.focus {
 			focused = " (typing)"
 		}
 
@@ -1572,7 +1572,7 @@ script_overlay :: proc() {
 		return
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if script.caption != "" {
 		pill := doui.Box {
 			position = .Absolute,

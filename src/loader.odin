@@ -31,6 +31,8 @@ Frame_Index :: struct {
 	by_id:     map[i64]int,
 	by_key:    map[string][dynamic]int,
 	names:     []string,
+	theme:     ^design.Theme,
+	theme_rev: i64,
 }
 
 Parsed :: struct {
@@ -214,7 +216,11 @@ loader_request :: proc(designs: ^Designs, ids: []i64) {
 		}
 
 		sync.lock(&loader.mutex)
-		index_is_fresh := loader.index != nil && loader.index.hash == current_names_hash
+		index_is_fresh :=
+			loader.index != nil &&
+			loader.index.hash == current_names_hash &&
+			loader.index.theme_rev == designs.theme_rev &&
+			(loader.index.theme != nil) == (designs.library.theme != nil)
 		sync.unlock(&loader.mutex)
 
 		if !index_is_fresh {
@@ -451,6 +457,17 @@ index_build :: proc(designs: ^Designs, hash: i64) -> ^Frame_Index {
 	}
 
 	index.names = names[:]
+	if designs.library.theme != nil {
+		theme := new(design.Theme)
+		theme.name = clone(designs.theme.name)
+		theme.vars = make(map[string]design.Theme_Var, len(designs.theme.vars))
+		for name, value in designs.theme.vars {
+			theme.vars[clone(name)] = {clone(value.light), clone(value.dark)}
+		}
+		index.theme = theme
+		index.theme_rev = designs.theme_rev
+	}
+
 	return index
 }
 
@@ -598,6 +615,10 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 		component = lib_component,
 		named     = lib_named,
 		names     = lib_names,
+		theme     = job.index.theme,
+	}
+	if job.index.theme != nil {
+		dep_add(ctx, THEME_DEP, job.index.theme_rev)
 	}
 
 	db.read_begin()

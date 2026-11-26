@@ -187,7 +187,7 @@ set_sidebar_hidden :: proc(hidden: bool) {
 // --- The top bar: the window's buttons, the logo, the sidebar toggle and the project.
 
 home_button :: proc(size: f32) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location())
 	result := doui.interact(ctx, id)
 	if result.pressed && ctx.pointer.pressed[.Left] {
@@ -209,7 +209,7 @@ home_button :: proc(size: f32) {
 }
 
 top_bar :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	dk_drag_window({0, 0, platform.state.w, TITLE_H})
 
 	bar := doui.Box {
@@ -221,7 +221,7 @@ top_bar :: proc() {
 	}
 	if doui.row(ctx, bar) {
 		home_button(LOGO_SIZE)
-		doui.gap(&dui.ctx, 8, 0)
+		doui.gap(&doui_host.ctx, 8, 0)
 
 		icon := look.Icon.Sidebar_Hide
 		tooltip := "Hide sidebar  ⌘B"
@@ -233,14 +233,14 @@ top_bar :: proc() {
 			toggle_sidebar()
 		}
 
-		doui.gap(&dui.ctx, 4, 0)
+		doui.gap(&doui_host.ctx, 4, 0)
 		project_name(360)
 	}
 }
 
 // Focus/Full, at the top bar's right end.
 view_toggle :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	toggle_x := platform.state.w - INSET - TOGGLE_W
 	toggle_y := (TITLE_H - ROW_H) / 2
 	track := doui.Box {
@@ -315,7 +315,7 @@ set_focus :: proc(on: bool) {
 // The project's name, a button that opens the project's menu, and turns into a field in place
 // to rename it.
 project_name :: proc(max_w: f32) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	name := app.project.name
 	if name == "" {
 		name = "Untitled project"
@@ -330,7 +330,7 @@ project_name :: proc(max_w: f32) {
 		style := look.resolve({variant = .Compact, weight = .Semibold})
 		width := max(look.measure(app.project.name, {variant = .Compact, weight = .Semibold}) + 40, 160)
 		holder := doui.Box {
-			text = {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
+			text = {font = doui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
 		}
 		cancel := doui.key_pressed(ctx, .Escape)
 		result: doui.Result
@@ -392,24 +392,24 @@ project_name :: proc(max_w: f32) {
 		doui.toggle_menu(ctx, project_menu)
 	}
 	if doui.menu(ctx, {}, {id = project_menu, anchor = id, width = 240}) {
-		if doui.menu_item(&dui.ctx, "Rename project", {icon_svg = look.ICON_SVG[.Pencil]}) {
+		if doui.menu_item(&doui_host.ctx, "Rename project", {icon_svg = look.ICON_SVG[.Pencil]}) {
 			panels.renaming = true
 		}
 
-		if doui.menu_item(&dui.ctx, "Duplicate project", {icon_svg = look.ICON_SVG[.Copy]}) {
+		if doui.menu_item(&doui_host.ctx, "Duplicate project", {icon_svg = look.ICON_SVG[.Copy]}) {
 			duplicate_project(app.project.id)
 			toast("Duplicated: it's on the projects page")
 		}
 
-		doui.menu_separator(&dui.ctx)
-		if doui.menu_item(&dui.ctx, "Delete project", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
+		doui.menu_separator(&doui_host.ctx)
+		if doui.menu_item(&doui_host.ctx, "Delete project", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
 			open_dialog(.Delete, app.project.id, app.project.name)
 		}
 	}
 }
 
 left_panel :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	panel := floating_box(sidebar_rect())
 	panel.dir = .Column
 	panel.block_pointer = true
@@ -439,7 +439,7 @@ left_panel :: proc() {
 
 @(private = "file")
 sidebar_head :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	head := doui.Box {
 		dir = .Row,
 		width = doui.grow(),
@@ -464,7 +464,7 @@ sidebar_head :: proc() {
 
 @(private = "file")
 sidebar_tab :: proc(tab: Sidebar_Tab) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	name := "Layers"
 	if tab == .Pages {
 		name = "Pages"
@@ -513,7 +513,7 @@ new_page_button :: proc() {
 EXPORT_SCALES :: [3]int{1, 2, 3}
 
 export_card :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if panels.export_scale == 0 {
 		panels.export_scale = 2
 	}
@@ -618,7 +618,7 @@ export_card :: proc() {
 
 @(private = "file")
 export_select :: proc(text, label: string, key := 0) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location(), u64(key))
 	result := doui.interact(ctx, id)
 	box := doui.Box {
@@ -645,8 +645,8 @@ export_select :: proc(text, label: string, key := 0) -> bool {
 }
 
 pages_list :: proc() {
-	ctx := &dui.ctx
-	if doui.scroll(ctx, {width = doui.grow(), height = doui.grow()}, keys = .None, smooth = dui.smooth) {
+	ctx := &doui_host.ctx
+	if doui.scroll(ctx, {width = doui.grow(), height = doui.grow()}, keys = .None, smooth = doui_host.smooth) {
 		list := doui.Box {
 			width   = doui.grow(),
 			height  = doui.grow(),
@@ -671,13 +671,13 @@ pages_list :: proc() {
 
 @(private = "file")
 page_dragging :: proc() -> bool {
-	_, dragging := doui.dragging(&dui.ctx, doui.Reorder_Drag)
+	_, dragging := doui.dragging(&doui_host.ctx, doui.Reorder_Drag)
 	return dragging
 }
 
 @(private = "file")
 page_item :: proc(listed_page: db.Page, index: int) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	doui.scope(ctx, int(listed_page.id))
 
 	if panels.page_renaming == listed_page.id {
@@ -724,7 +724,7 @@ page_item :: proc(listed_page: db.Page, index: int) {
 
 @(private = "file")
 page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	row_idx := ctx.stack[len(ctx.stack) - 1]
 	id := ctx.nodes[row_idx].id
 	result := doui.interact(ctx, id)
@@ -771,20 +771,20 @@ page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
 			page_menu_items(listed_page)
 		}
 	} else {
-		doui.gap(&dui.ctx, 24, 0)
+		doui.gap(&doui_host.ctx, 24, 0)
 	}
 	return row_idx
 }
 
 @(private = "file")
 page_menu_items :: proc(listed_page: db.Page) {
-	if doui.menu_item(&dui.ctx, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
+	if doui.menu_item(&doui_host.ctx, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
 		panels.page_renaming = listed_page.id
 		panels.page_rename_started = false
 	}
 
-	doui.menu_separator(&dui.ctx)
-	if doui.menu_item(&dui.ctx, "Delete page", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
+	doui.menu_separator(&doui_host.ctx)
+	if doui.menu_item(&doui_host.ctx, "Delete page", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
 		if len(app.pages) <= 1 {
 			toast("A project keeps at least one page")
 		} else {
@@ -802,7 +802,7 @@ page_menu_items :: proc(listed_page: db.Page) {
 
 @(private = "file")
 page_rename_field :: proc(listed_page: db.Page) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if !panels.page_rename_started {
 		strings.builder_reset(&panels.page_field)
 		strings.write_string(&panels.page_field, listed_page.name)
@@ -811,7 +811,7 @@ page_rename_field :: proc(listed_page: db.Page) {
 	style := look.resolve({variant = .Compact})
 	holder := doui.Box {
 		width = doui.grow(),
-		text = {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
+		text = {font = doui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
 	}
 	cancel := doui.key_pressed(ctx, .Escape)
 	result: doui.Result
@@ -850,7 +850,7 @@ page_rename_field :: proc(listed_page: db.Page) {
 
 @(private = "file")
 page_ghost :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	drag, dragging := doui.dragging(ctx, doui.Reorder_Drag)
 	if !dragging || drag.index >= len(app.pages) {
 		return
@@ -884,7 +884,7 @@ page_lift_ease :: proc(progress: f32) -> f32 {
 }
 
 editor_menus :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if doui.menu(ctx, {}, {id = doui.id(ctx, CANVAS_MENU), width = 176}) {
 		if doui.menu_item(ctx, "Make preview", {icon_svg = look.ICON_SVG[.Image]}) {
 			make_preview()
@@ -910,7 +910,7 @@ frame_key_buf :: proc(buf: []u8, id: i64) -> string {
 }
 
 layers_list :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	selection_key := strings.join(app.selection[:], "\n", tick_alloc())
 	if selection_key != panels.selection_seen {
 		all_expanded := true
@@ -940,7 +940,7 @@ layers_list :: proc() {
 		height  = doui.grow(),
 		padding = doui.all(LIST_PAD),
 	}
-	if doui.scroll(ctx, list, keys = .None, smooth = dui.smooth) {
+	if doui.scroll(ctx, list, keys = .None, smooth = doui_host.smooth) {
 		_, scroll_y, view := dk_scroll_at()
 		view_h := view.h
 		if view_h == 0 {
@@ -1110,7 +1110,7 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 }
 
 layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	doui.scope(ctx, row.id)
 	if doui.column(ctx, {width = doui.grow(), height = doui.fixed(step)}) {
 		layer_row_body(row, hovered)
@@ -1119,7 +1119,7 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 
 @(private = "file")
 layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location())
 	result := doui.interact(ctx, id)
 	if result.pressed && ctx.pointer.pressed[.Left] {
@@ -1190,12 +1190,12 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 		dk_icon(chevron, chevron_color, 14)
 		doui.leave(ctx)
 	} else {
-		doui.gap(&dui.ctx, 14, 0)
+		doui.gap(&doui_host.ctx, 14, 0)
 	}
 
 	icon, icon_color := layer_icon(row)
 	dk_icon(icon, icon_color, 16)
-	doui.gap(&dui.ctx, 2, 0)
+	doui.gap(&doui_host.ctx, 2, 0)
 
 	tone := look.Tone.Ink
 	if strings.contains_rune(row.id, '/') && !selected {
@@ -1277,8 +1277,8 @@ tool_rail :: proc() {
 	rail.align = .Center
 	rail.justify = .Center
 	rail.clip = false
-	if doui.column(&dui.ctx, rail) {
-		if doui.column(&dui.ctx, {gap = 2}) {
+	if doui.column(&doui_host.ctx, rail) {
+		if doui.column(&doui_host.ctx, {gap = 2}) {
 			for button, i in tools {
 				pressed := dk_icon_button(
 					button.icon,
@@ -1317,7 +1317,7 @@ DEFAULT_CANVAS :: u32(0x191a1d)
 ZOOM_W :: 2 * (ROW_H - 4) + 44 + 4
 
 zoom_control :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	bar := doui.Box {
 		dir          = .Row,
 		position     = .Absolute,
@@ -1376,7 +1376,7 @@ zoom_control :: proc() {
 			zoom_to_selection()
 		}
 
-		doui.menu_separator(&dui.ctx)
+		doui.menu_separator(&doui_host.ctx)
 		if doui.menu_item(ctx, "50%") {
 			zoom_center(0.5 / render.state.camera.zoom)
 		}
@@ -1395,7 +1395,7 @@ CANVAS_MENU :: "canvas menu"
 
 canvas_menu :: proc(point: [2]f32) {
 	menu_frame = 0
-	if dui_owns_pointer() {
+	if doui_owns_pointer() {
 		return
 	}
 
@@ -1405,7 +1405,7 @@ canvas_menu :: proc(point: [2]f32) {
 	}
 
 	if menu_frame != 0 {
-		doui.open_menu_at(&dui.ctx, doui.id(&dui.ctx, CANVAS_MENU), point)
+		doui.open_menu_at(&doui_host.ctx, doui.id(&doui_host.ctx, CANVAS_MENU), point)
 	}
 }
 

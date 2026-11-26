@@ -337,7 +337,7 @@ tick :: proc() {
 	platform.state.drag = {}
 	platform.state.no_drag = {}
 	dev_keys()
-	dui_begin()
+	doui_begin()
 	platform.state.cursor_want = .Default
 	license_tick()
 	global_keys()
@@ -361,7 +361,11 @@ tick :: proc() {
 		}
 
 		cam_glide_step()
-		if !doui.menu_open(&dui.ctx) && dialog_state.kind == .None && !palette_state.open && !license_ui.settings {
+		if !doui.menu_open(&doui_host.ctx) &&
+		   dialog_state.kind == .None &&
+		   !theme_editor.open &&
+		   !palette_state.open &&
+		   !license_ui.settings {
 			prof.zone("canvas input")
 			canvas_input()
 		}
@@ -396,7 +400,7 @@ tick :: proc() {
 	rec_overlay()
 	{
 		prof.zone("ui end")
-		dui_end()
+		doui_end()
 	}
 	apply_cursor()
 
@@ -432,7 +436,7 @@ dev_keys :: proc() {
 }
 
 global_keys :: proc() {
-	if render.state.text_edit.active || dialog_state.kind != .None {
+	if render.state.text_edit.active || dialog_state.kind != .None || theme_editor.open {
 		return
 	}
 
@@ -478,7 +482,7 @@ draw_toast :: proc() {
 
 	wake_in(TOAST_DURATION_S - age + 0.01)
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	toast_box := dk_surface(.Toast)
 	toast_box.position = .Absolute
 	toast_box.anchor = {0.5, 1}

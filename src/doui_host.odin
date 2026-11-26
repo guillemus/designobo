@@ -12,7 +12,7 @@ import "theme"
 // doui draws Designobo's UI: it reads the platform's input each tick, shapes with the renderer's
 // shaper and draws its commands into the renderer's batch.
 
-Dui :: struct {
+Doui :: struct {
 	ctx:      doui.Context,
 	inited:   bool,
 	out:      ^doui.Output,
@@ -25,25 +25,32 @@ Dui :: struct {
 	smooth:   f32,
 }
 
-dui: Dui
+doui_host: Doui
 
-DUI_ASCENT :: 0.96
-DUI_DESCENT :: 0.24
+DOUI_ASCENT :: 0.96
+DOUI_DESCENT :: 0.24
 
-DUI_WHEEL_NOTCH :: 4
-DUI_WHEEL_SMOOTH :: 0.04
+DOUI_WHEEL_NOTCH :: 4
+DOUI_WHEEL_SMOOTH :: 0.04
 
-Dui_Host_Draw :: struct {
+Doui_Host_Draw :: struct {
 	draw: proc(rect: Rect, data: rawptr),
 	data: rawptr,
 }
 
-dui_font :: proc(weight: look.Weight) -> doui.Font {
+doui_font :: proc(weight: look.Weight) -> doui.Font {
 	return doui.Font(look.font_of(weight) + 1)
 }
 
+doui_family_font :: proc(family: string, weight: look.Weight) -> doui.Font {
+	if family == "" {
+		return doui_font(weight)
+	}
+	return doui.Font(render.font_intern(family, look.WEIGHTS[weight], false) + 1)
+}
+
 @(private = "file")
-dui_shape :: proc(user: rawptr, font: doui.Font, size: f32, text: string, rtl: bool, out: ^doui.Shaped) {
+doui_shape :: proc(user: rawptr, font: doui.Font, size: f32, text: string, rtl: bool, out: ^doui.Shaped) {
 	font_idx := int(font) - 1
 	shaped := render.shape_plain(font_idx, text)
 	if shaped.pending || !render.font_drawable(font_idx) {
@@ -51,8 +58,8 @@ dui_shape :: proc(user: rawptr, font: doui.Font, size: f32, text: string, rtl: b
 		out.pending = true
 	}
 
-	out.ascent = DUI_ASCENT * size
-	out.descent = DUI_DESCENT * size
+	out.ascent = DOUI_ASCENT * size
+	out.descent = DOUI_DESCENT * size
 	pen: f32
 	current: i32 = -1
 	for glyph in render.shaped_glyphs(shaped) {
@@ -74,49 +81,49 @@ dui_shape :: proc(user: rawptr, font: doui.Font, size: f32, text: string, rtl: b
 }
 
 @(private = "file")
-dui_clipboard_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
+doui_clipboard_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
 	return platform.clipboard_get(allocator)
 }
 
 @(private = "file")
-dui_clipboard_set :: proc(user: rawptr, text: string) {
+doui_clipboard_set :: proc(user: rawptr, text: string) {
 	platform.clipboard_set(text)
 }
 
 @(private = "file")
-dui_image :: proc(user: rawptr, src: string) -> doui.Image_Info {
+doui_image :: proc(user: rawptr, src: string) -> doui.Image_Info {
 	return {state = .Failed}
 }
 
-dui_init :: proc() {
+doui_init :: proc() {
 	host := doui.Host {
 		platform      = .Mac,
-		shape         = dui_shape,
-		clipboard_get = dui_clipboard_get,
-		clipboard_set = dui_clipboard_set,
-		image         = dui_image,
+		shape         = doui_shape,
+		clipboard_get = doui_clipboard_get,
+		clipboard_set = doui_clipboard_set,
+		image         = doui_image,
 	}
 	when ODIN_OS != .Darwin {
 		host.platform = .Linux
 	}
-	doui.context_init(&dui.ctx, host)
-	dui.ctx.styles = dui_styles()
-	dui.ctx.fonts = doui.Font_Set {
-		regular = dui_font(.Regular),
-		medium  = dui_font(.Semibold),
-		bold    = dui_font(.Bold),
+	doui.context_init(&doui_host.ctx, host)
+	doui_host.ctx.styles = doui_styles()
+	doui_host.ctx.fonts = doui.Font_Set {
+		regular = doui_font(.Regular),
+		medium  = doui_font(.Semibold),
+		bold    = doui_font(.Bold),
 	}
-	dui.alpha = make([dynamic]f32, 0, 8)
-	dui.inited = true
-	dui_read_prefs()
+	doui_host.alpha = make([dynamic]f32, 0, 8)
+	doui_host.inited = true
+	doui_read_prefs()
 }
 
-dui_read_prefs :: proc() {
-	dui.ctx.prefers_dark = doui.system_prefers_dark()
-	dui.ctx.prefers_reduced_motion = doui.system_prefers_reduced_motion()
+doui_read_prefs :: proc() {
+	doui_host.ctx.prefers_dark = doui.system_prefers_dark()
+	doui_host.ctx.prefers_reduced_motion = doui.system_prefers_reduced_motion()
 }
 
-dui_styles :: proc() -> doui.Styles {
+doui_styles :: proc() -> doui.Styles {
 	text_size := theme.TYPE_BODY.size
 	small_size := theme.TYPE_LABEL.size
 	radius := theme.RADIUS_MD
@@ -306,18 +313,18 @@ dui_styles :: proc() -> doui.Styles {
 	s.field.ring_spread = 0
 
 	s.dialog.gap = 0
-	s.dialog.panel = dui_surface(.Dialog)
+	s.dialog.panel = doui_surface(.Dialog)
 	s.dialog.panel.padding = doui.all(24)
 	s.dialog.scrim_padding = 16
 	s.dialog.slide = 24
 
-	s.tooltip.surface = dui_surface(.Tip)
+	s.tooltip.surface = doui_surface(.Tip)
 	s.tooltip.surface.padding = {8, 4, 8, 4}
-	s.tooltip.text = dui_text_style({variant = .Label})
+	s.tooltip.text = doui_text_style({variant = .Label})
 	s.tooltip.max_width = 0
 	s.tooltip.delay = 0.45
 
-	s.menu.panel = dui_surface(.Popover)
+	s.menu.panel = doui_surface(.Popover)
 	s.menu.panel.padding = doui.pad(4, 5)
 	s.menu.min_width = 200
 	s.menu.offset = 4
@@ -326,7 +333,7 @@ dui_styles :: proc() -> doui.Styles {
 	s.menu.item_padding = doui.pad(8, 0)
 	s.menu.item_radius = 6
 	s.menu.item_gap = 10
-	s.menu.item_text = dui_text_style({})
+	s.menu.item_text = doui_text_style({})
 	s.menu.highlight = theme.FILL_STRONG
 	s.menu.danger = theme.DANGER
 	s.menu.disabled = theme.FAINT
@@ -335,12 +342,12 @@ dui_styles :: proc() -> doui.Styles {
 	s.menu.check_trailing = true
 	s.menu.check = theme.INK
 	s.menu.tick_svg = look.ICON_SVG[.Check]
-	s.menu.shortcut = dui_text_style({tone = .Muted, variant = .Label})
+	s.menu.shortcut = doui_text_style({tone = .Muted, variant = .Label})
 	s.menu.separator = theme.LINE
 	s.menu.separator_px = 1
 	s.menu.separator_before = 0
 	s.menu.separator_after = 8
-	s.menu.label = dui_text_style({tone = .Muted, variant = .Label, weight = .Medium})
+	s.menu.label = doui_text_style({tone = .Muted, variant = .Label, weight = .Medium})
 	s.menu.placement = .Shift
 
 	s.checkbox.size = 16
@@ -374,7 +381,7 @@ dui_styles :: proc() -> doui.Styles {
 	return s
 }
 
-dui_surface :: proc(surface: look.Surface) -> doui.Surface {
+doui_surface :: proc(surface: look.Surface) -> doui.Surface {
 	style := look.surface_style(surface)
 	return {
 		fill = style.fill,
@@ -385,13 +392,13 @@ dui_surface :: proc(surface: look.Surface) -> doui.Surface {
 	}
 }
 
-dui_text_style :: proc(text_style: look.Text) -> doui.Text_Style {
+doui_text_style :: proc(text_style: look.Text) -> doui.Text_Style {
 	style := look.resolve(text_style)
-	return {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color}
+	return {font = doui_font(style.weight), size = style.size, line_height = style.line, color = style.color}
 }
 
 @(private = "file")
-dui_key :: proc(keycode: sdl.Keycode) -> doui.Key {
+doui_key :: proc(keycode: sdl.Keycode) -> doui.Key {
 	switch keycode {
 	case sdl.K_A ..= sdl.K_Z:
 		return doui.Key(int(doui.Key.A) + int(keycode - sdl.K_A))
@@ -446,7 +453,7 @@ dui_key :: proc(keycode: sdl.Keycode) -> doui.Key {
 }
 
 @(private = "file")
-dui_mods :: proc(mods: platform.Mods) -> doui.Mods {
+doui_mods :: proc(mods: platform.Mods) -> doui.Mods {
 	out: doui.Mods
 	if .Shift in mods {
 		out += {.Shift}
@@ -465,44 +472,44 @@ dui_mods :: proc(mods: platform.Mods) -> doui.Mods {
 
 // Whether doui takes the keyboard this tick: a doui field or control has focus, or a doui overlay
 // without keep_focus is open. Its events are then hidden from the app's own shortcuts.
-dui_owns_keys :: proc() -> bool {
-	return dui.inited && doui.layer_takes_keys(&dui.ctx)
+doui_owns_keys :: proc() -> bool {
+	return doui_host.inited && doui.layer_takes_keys(&doui_host.ctx)
 }
 
-dui_typing :: proc() -> bool {
-	if !dui.inited {
+doui_typing :: proc() -> bool {
+	if !doui_host.inited {
 		return false
 	}
-	focused, ok := dui.ctx.previous[dui.ctx.focus]
-	return dui.ime_on || (ok && .Text_Input in focused.flags)
+	focused, ok := doui_host.ctx.previous[doui_host.ctx.focus]
+	return doui_host.ime_on || (ok && .Text_Input in focused.flags)
 }
 
 // Whether the pointer is over something doui drew last tick, or an overlay without keep_focus is
 // open, so the canvas must not see it.
-dui_owns_pointer :: proc() -> bool {
-	return dui.inited && doui.layer_takes_pointer(&dui.ctx)
+doui_owns_pointer :: proc() -> bool {
+	return doui_host.inited && doui.layer_takes_pointer(&doui_host.ctx)
 }
 
-dui_hovered :: proc() -> bool {
-	return dui.inited && len(dui.ctx.chain) > 0
+doui_hovered :: proc() -> bool {
+	return doui_host.inited && len(doui_host.ctx.chain) > 0
 }
 
-dui_begin :: proc() {
-	if !dui.inited {
-		dui_init()
+doui_begin :: proc() {
+	if !doui_host.inited {
+		doui_init()
 	}
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	state := &platform.state
 	ctx.density = look.pixel_ratio()
 	if state.prefs_changed {
 		state.prefs_changed = false
-		dui_read_prefs()
+		doui_read_prefs()
 	}
 
 	pointer := doui.Vec2(state.mouse)
-	if pointer != dui.pointer {
+	if pointer != doui_host.pointer {
 		doui.input_pointer_move(ctx, pointer)
-		dui.pointer = pointer
+		doui_host.pointer = pointer
 	}
 	if state.pressed {
 		doui.input_pointer_button(ctx, .Left, true, pointer)
@@ -516,24 +523,24 @@ dui_begin :: proc() {
 	}
 	if state.wheel != {} && .Cmd not_in state.wheel_mods {
 		wheel := state.wheel
-		dui.smooth = 0
+		doui_host.smooth = 0
 		if state.wheel_step {
-			wheel *= DUI_WHEEL_NOTCH
-			dui.smooth = DUI_WHEEL_SMOOTH
+			wheel *= DOUI_WHEEL_NOTCH
+			doui_host.smooth = DOUI_WHEEL_SMOOTH
 		}
 		doui.input_wheel(ctx, {-wheel.x, wheel.y}, pointer)
 	}
 
-	owns_keys := dui_owns_keys()
+	owns_keys := doui_owns_keys()
 	for &event in state.events {
 		if event.used {
 			continue
 		}
 		switch event.kind {
 		case .Key:
-			key := dui_key(event.key)
+			key := doui_key(event.key)
 			if key != .None {
-				doui.input_key(ctx, key, dui_mods(event.mods), true, event.repeat)
+				doui.input_key(ctx, key, doui_mods(event.mods), true, event.repeat)
 			}
 		case .Text:
 			doui.input_text(ctx, event.text)
@@ -542,12 +549,12 @@ dui_begin :: proc() {
 			event.used = true
 		}
 	}
-	if state.ime != dui.composed {
-		dui.composed = strings.clone(state.ime)
-		doui.input_compose(ctx, dui.composed, len(dui.composed))
+	if state.ime != doui_host.composed {
+		doui_host.composed = strings.clone(state.ime)
+		doui.input_compose(ctx, doui_host.composed, len(doui_host.composed))
 	}
 
-	if dui_owns_pointer() {
+	if doui_owns_pointer() {
 		state.pressed = false
 		state.right_pressed = false
 		state.wheel = {}
@@ -556,9 +563,9 @@ dui_begin :: proc() {
 	doui.frame_begin(ctx, {state.w, state.h}, clock.time)
 }
 
-dui_end :: proc() {
-	out := doui.frame_end(&dui.ctx)
-	dui.out = out
+doui_end :: proc() {
+	out := doui.frame_end(&doui_host.ctx)
+	doui_host.out = out
 	if out.rerun {
 		clock.busy = true
 	}
@@ -566,12 +573,12 @@ dui_end :: proc() {
 		wake_in(out.wake_at - clock.time)
 	}
 	if out.cursor != .Default {
-		platform.state.cursor_want = dui_cursor(out.cursor)
+		platform.state.cursor_want = doui_cursor(out.cursor)
 	}
 
-	if out.ime.active != dui.ime_on || out.ime.rect != dui.ime_rect {
-		dui.ime_on = out.ime.active
-		dui.ime_rect = out.ime.rect
+	if out.ime.active != doui_host.ime_on || out.ime.rect != doui_host.ime_rect {
+		doui_host.ime_on = out.ime.active
+		doui_host.ime_rect = out.ime.rect
 		if out.ime.active {
 			r := out.ime.rect
 			area := sdl.Rect{i32(r.x), i32(r.y), i32(max(r.w, 1)), i32(r.h)}
@@ -579,21 +586,21 @@ dui_end :: proc() {
 		}
 	}
 
-	dui_no_drag()
-	dui_paint(out.commands)
+	doui_no_drag()
+	doui_paint(out.commands)
 }
 
 @(private = "file")
-dui_no_drag :: proc() {
+doui_no_drag :: proc() {
 	slot := 0
 	for slot < len(platform.state.no_drag) && platform.state.no_drag[slot].w > 0 {
 		slot += 1
 	}
-	for hit in dui.ctx.hits {
+	for hit in doui_host.ctx.hits {
 		if .Clickable not_in hit.flags || slot >= len(platform.state.no_drag) {
 			continue
 		}
-		rect := dui_rect(hit.rect)
+		rect := doui_rect(hit.rect)
 		for drag_rect in platform.state.drag {
 			overlap := look.intersect(drag_rect, rect)
 			if drag_rect.w > 0 && overlap.w > 0 && overlap.h > 0 {
@@ -606,7 +613,7 @@ dui_no_drag :: proc() {
 }
 
 @(private = "file")
-dui_cursor :: proc(cursor: doui.Cursor) -> platform.Cursor {
+doui_cursor :: proc(cursor: doui.Cursor) -> platform.Cursor {
 	switch cursor {
 	case .Default, .Not_Allowed:
 		return .Default
@@ -629,37 +636,37 @@ dui_cursor :: proc(cursor: doui.Cursor) -> platform.Cursor {
 }
 
 @(private = "file")
-dui_fade :: proc(color: doui.Color) -> doui.Color {
-	if len(dui.alpha) == 0 {
+doui_fade :: proc(color: doui.Color) -> doui.Color {
+	if len(doui_host.alpha) == 0 {
 		return color
 	}
-	return look.fade(color, dui.alpha[len(dui.alpha) - 1])
+	return look.fade(color, doui_host.alpha[len(doui_host.alpha) - 1])
 }
 
-dui_rect :: proc(r: doui.Rect) -> Rect {
+doui_rect :: proc(r: doui.Rect) -> Rect {
 	return {r.x, r.y, r.w, r.h}
 }
 
-dui_paint :: proc(commands: []doui.Command) {
+doui_paint :: proc(commands: []doui.Command) {
 	saved_clip := look.paint_clip
 	defer look.paint_clip = saved_clip
 	look.paint_clip = look.NO_CLIP
-	clear(&dui.alpha)
+	clear(&doui_host.alpha)
 
 	for command in commands {
 		switch command.kind {
 		case .Rect:
-			area := dui_rect(command.rect)
+			area := doui_rect(command.rect)
 			if command.gradient != nil && command.gradient.count > 0 {
-				dui_gradient(area, command.gradient^, command.radius)
+				doui_gradient(area, command.gradient^, command.radius)
 			} else {
-				look.paint_rect(area, dui_fade(command.color), command.radius)
+				look.paint_rect(area, doui_fade(command.color), command.radius)
 			}
 			sides := command.border_sides
 			if command.border_style != .Solid && (sides != {} || command.border_width > 0) {
-				dui_dashed(command)
+				doui_dashed(command)
 			} else if sides != {} {
-				border := dui_fade(command.border)
+				border := doui_fade(command.border)
 				edges := [4]Rect {
 					{area.x, area.y, area.w, sides.top},
 					{area.x, area.y + area.h - sides.bottom, area.w, sides.bottom},
@@ -672,32 +679,32 @@ dui_paint :: proc(commands: []doui.Command) {
 					}
 				}
 			} else if command.border_width > 0 {
-				look.paint_stroke(area, dui_fade(command.border), command.radius, command.border_width)
+				look.paint_stroke(area, doui_fade(command.border), command.radius, command.border_width)
 			}
 		case .Shadow:
-			dui_shadow(command)
+			doui_shadow(command)
 		case .Line:
-			dui_line(command)
+			doui_line(command)
 		case .Text:
-			dui_text(command)
+			doui_text(command)
 		case .Clip:
 			if command.rect.w < 0 {
 				look.paint_clip = look.NO_CLIP
 			} else {
-				look.paint_clip = dui_rect(command.rect)
+				look.paint_clip = doui_rect(command.rect)
 			}
 		case .Group_Begin:
 			parent: f32 = 1
-			if len(dui.alpha) > 0 {
-				parent = dui.alpha[len(dui.alpha) - 1]
+			if len(doui_host.alpha) > 0 {
+				parent = doui_host.alpha[len(doui_host.alpha) - 1]
 			}
-			append(&dui.alpha, parent * command.opacity)
+			append(&doui_host.alpha, parent * command.opacity)
 		case .Group_End:
-			if len(dui.alpha) > 0 {
-				pop(&dui.alpha)
+			if len(doui_host.alpha) > 0 {
+				pop(&doui_host.alpha)
 			}
 		case .Svg:
-			color := dui_fade(command.color)
+			color := doui_fade(command.color)
 			color.a = u8(f32(color.a) * max(command.opacity, 0))
 			svg_id := render.svg_intern(command.text, color)
 			render.state.svgs[svg_id].pinned = true
@@ -711,15 +718,15 @@ dui_paint :: proc(commands: []doui.Command) {
 		case .Image:
 		case .Host:
 			if command.user != nil {
-				host_draw := (^Dui_Host_Draw)(command.user)
-				host_draw.draw(dui_rect(command.rect), host_draw.data)
+				host_draw := (^Doui_Host_Draw)(command.user)
+				host_draw.draw(doui_rect(command.rect), host_draw.data)
 			}
 		}
 	}
 }
 
 @(private = "file")
-dui_gradient :: proc(area: Rect, source: doui.Gradient, radius: f32) {
+doui_gradient :: proc(area: Rect, source: doui.Gradient, radius: f32) {
 	ratio := look.pixel_ratio()
 	gradient := render.Gradient {
 		angle = source.angle,
@@ -727,7 +734,7 @@ dui_gradient :: proc(area: Rect, source: doui.Gradient, radius: f32) {
 	}
 	for stop_idx in 0 ..< int(source.count) {
 		stop := source.stops[stop_idx]
-		gradient.stops[stop_idx] = {stop.pos, dui_fade(stop.color)}
+		gradient.stops[stop_idx] = {stop.pos, doui_fade(stop.color)}
 	}
 	w := area.w * ratio
 	h := area.h * ratio
@@ -744,8 +751,8 @@ dui_gradient :: proc(area: Rect, source: doui.Gradient, radius: f32) {
 }
 
 @(private = "file")
-dui_dashed :: proc(command: doui.Command) {
-	color := dui_fade(command.border)
+doui_dashed :: proc(command: doui.Command) {
+	color := doui_fade(command.border)
 	if color.a == 0 {
 		return
 	}
@@ -781,7 +788,7 @@ dui_dashed :: proc(command: doui.Command) {
 }
 
 @(private = "file")
-dui_shadow :: proc(command: doui.Command) {
+doui_shadow :: proc(command: doui.Command) {
 	ratio := look.pixel_ratio()
 	sigma := command.width * 0.5 * ratio
 	r := command.rect
@@ -794,7 +801,7 @@ dui_shadow :: proc(command: doui.Command) {
 		radii  = command.radius * ratio,
 		clip   = look.device_clip(),
 		uv     = {box.x * ratio, box.y * ratio, box.w * ratio, box.h * ratio},
-		color0 = dui_fade(command.color),
+		color0 = doui_fade(command.color),
 		params = {3 * sigma + 1, 0, sigma, 1},
 		meta   = {u8(render.Instance_Kind.Shadow), 0, 0, 0},
 	}
@@ -802,10 +809,10 @@ dui_shadow :: proc(command: doui.Command) {
 }
 
 @(private = "file")
-dui_line :: proc(command: doui.Command) {
+doui_line :: proc(command: doui.Command) {
 	a := command.a
 	b := command.b
-	color := dui_fade(command.color)
+	color := doui_fade(command.color)
 	if a.x == b.x || a.y == b.y {
 		x0 := min(a.x, b.x)
 		y0 := min(a.y, b.y)
@@ -831,7 +838,7 @@ dui_line :: proc(command: doui.Command) {
 }
 
 @(private = "file")
-dui_text :: proc(command: doui.Command) {
+doui_text :: proc(command: doui.Command) {
 	font_idx := int(command.font) - 1
 	if font_idx < 0 || !render.font_drawable(font_idx) {
 		clock.busy = true
@@ -841,7 +848,7 @@ dui_text :: proc(command: doui.Command) {
 	if shaped.pending {
 		clock.busy = true
 	}
-	baseline := command.rect.y + DUI_ASCENT * command.size
+	baseline := command.rect.y + DOUI_ASCENT * command.size
 	_ = look.paint_glyphs(
 		font_idx,
 		shaped,
@@ -850,12 +857,12 @@ dui_text :: proc(command: doui.Command) {
 		command.rect.x,
 		baseline,
 		command.size,
-		dui_fade(command.color),
+		doui_fade(command.color),
 	)
 }
 
-dui_modal :: proc() -> bool {
-	for layer in dui.ctx.layers {
+doui_modal :: proc() -> bool {
+	for layer in doui_host.ctx.layers {
 		if layer.modal {
 			return true
 		}
@@ -864,9 +871,9 @@ dui_modal :: proc() -> bool {
 }
 
 // Whether anything doui drew last tick covers the rect's center.
-dui_covers :: proc(rect: Rect) -> bool {
+doui_covers :: proc(rect: Rect) -> bool {
 	center := doui.Vec2{rect.x + rect.w / 2, rect.y + rect.h / 2}
-	for hit in dui.ctx.prev_hits {
+	for hit in doui_host.ctx.prev_hits {
 		if doui.rect_contains(hit.rect, center) {
 			return true
 		}
@@ -875,7 +882,7 @@ dui_covers :: proc(rect: Rect) -> bool {
 }
 
 @(private = "file")
-dui_role :: proc(role: doui.Role) -> string {
+doui_role :: proc(role: doui.Role) -> string {
 	#partial switch role {
 	case .Button:
 		return "button"
@@ -916,12 +923,12 @@ dui_role :: proc(role: doui.Role) -> string {
 }
 
 // doui's accessibility tree as the script driver's targets, topmost first.
-dui_targets :: proc(out: ^[dynamic]Target) {
-	if dui.out == nil {
+doui_targets :: proc(out: ^[dynamic]Target) {
+	if doui_host.out == nil {
 		return
 	}
-	for node in dui.out.a11y {
-		role := dui_role(node.role)
+	for node in doui_host.out.a11y {
+		role := doui_role(node.role)
 		if node.role_name != "" {
 			role = node.role_name
 		}

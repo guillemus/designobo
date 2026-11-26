@@ -10,6 +10,7 @@ import "theme"
 // Designobo's look on doui widgets: text in its type scale, its buttons and its surfaces.
 
 Dk_Text :: struct {
+	family:  string,
 	variant: look.Variant,
 	weight:  look.Weight,
 	tone:    look.Tone,
@@ -47,8 +48,11 @@ Field :: struct {
 	weight:      look.Weight,
 	variant:     look.Variant,
 	size:        f32,
+	family:      string,
+	color:       Color,
 	pad:         Maybe(f32),
 	align_right: bool,
+	autofocus:   bool,
 	width:       doui.Size,
 	height:      doui.Size,
 }
@@ -64,7 +68,7 @@ dk_text_options :: proc(text_style: Dk_Text) -> doui.Text_Options {
 		},
 	)
 	options := doui.Text_Options {
-		font        = dui_font(style.weight),
+		font        = doui_family_font(text_style.family, style.weight),
 		size        = style.size,
 		line_height = style.line,
 		color       = style.color,
@@ -83,11 +87,11 @@ dk_label :: proc(content: string, text_style := Dk_Text{}, loc := #caller_locati
 	options.nowrap = true
 	options.ellipsis = true
 	options.role_name = DK_LABEL
-	return doui.text(&dui.ctx, content, options, loc)
+	return doui.text(&doui_host.ctx, content, options, loc)
 }
 
 dk_text :: proc(content: string, text_style := Dk_Text{}, loc := #caller_location) -> doui.Result {
-	return doui.text(&dui.ctx, content, dk_text_options(text_style), loc)
+	return doui.text(&doui_host.ctx, content, dk_text_options(text_style), loc)
 }
 
 dk_button :: proc(
@@ -102,7 +106,7 @@ dk_button :: proc(
 	press := false,
 	loc := #caller_location,
 ) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	style := new_clone(ctx.styles.button, tick_alloc())
 	style.sizes[.Medium] = {height, pad}
 	style.radius = theme.RADIUS_MD
@@ -174,7 +178,7 @@ dk_icon_button :: proc(
 	key := 0,
 	loc := #caller_location,
 ) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	name := tip
 	if shortcut_at := strings.index(tip, "  "); shortcut_at >= 0 {
 		name = tip[:shortcut_at]
@@ -211,7 +215,7 @@ dk_icon_button :: proc(
 }
 
 dk_surface :: proc(surface: look.Surface) -> doui.Box {
-	style := dui_surface(surface)
+	style := doui_surface(surface)
 	return {
 		fill = style.fill,
 		border = style.border,
@@ -222,7 +226,7 @@ dk_surface :: proc(surface: look.Surface) -> doui.Box {
 }
 
 dk_field_style :: proc(height, pad: f32, fill := theme.CANVAS, bare := false) -> ^doui.Field_Style {
-	style := new_clone(dui.ctx.styles.field, tick_alloc())
+	style := new_clone(doui_host.ctx.styles.field, tick_alloc())
 	style.height = height
 	style.padding = doui.pad(pad, 0)
 	style.fill = fill
@@ -237,7 +241,7 @@ dk_field_style :: proc(height, pad: f32, fill := theme.CANVAS, bare := false) ->
 
 dk_icon :: proc(icon: look.Icon, color := theme.MUTED, size: f32 = 16, loc := #caller_location) {
 	_ = doui.svg(
-		&dui.ctx,
+		&doui_host.ctx,
 		look.ICON_SVG[icon],
 		{width = doui.fixed(size), height = doui.fixed(size), color = color},
 		loc,
@@ -253,13 +257,13 @@ dk_kbd :: proc(text: string, loc := #caller_location) {
 		align   = .Center,
 		justify = .Center,
 	}
-	if doui.row(&dui.ctx, key_box, loc) {
+	if doui.row(&doui_host.ctx, key_box, loc) {
 		dk_label(text, {variant = .Label, tone = .Secondary})
 	}
 }
 
 dk_tooltip :: proc(tip: string, target: doui.Id, above := false, loc := #caller_location) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if target != 0 {
 		ctx.last_id = target
 	}
@@ -272,9 +276,9 @@ dk_host :: proc(
 	data: rawptr = nil,
 	loc := #caller_location,
 ) -> doui.Result {
-	host := new(Dui_Host_Draw, tick_alloc())
+	host := new(Doui_Host_Draw, tick_alloc())
 	host^ = {draw, data}
-	return doui.custom_raw(&dui.ctx, box, dk_host_draw, host, loc)
+	return doui.custom_raw(&doui_host.ctx, box, dk_host_draw, host, loc)
 }
 
 @(private = "file")
@@ -283,7 +287,7 @@ dk_host_draw :: proc(ctx: ^doui.Context, rect: doui.Rect, data: rawptr) {
 }
 
 dk_background :: proc(node: ^doui.Node, draw: proc(rect: Rect, data: rawptr), data: rawptr = nil) {
-	host := new(Dui_Host_Draw, tick_alloc())
+	host := new(Doui_Host_Draw, tick_alloc())
 	host^ = {draw, data}
 	node.draw = dk_background_draw
 	node.draw_data = host
@@ -304,21 +308,21 @@ dk_drag_window :: proc(rect: Rect) {
 }
 
 dk_scroll_at :: proc() -> (id: doui.Id, y: f32, view: Rect) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id = doui.current_node(ctx).id
 	return id, dk_scroll_y(id), dk_scroll_view(id)
 }
 
 dk_scroll_y :: proc(id: doui.Id) -> f32 {
-	if state := doui.scroll_state(&dui.ctx, id); state != nil {
+	if state := doui.scroll_state(&doui_host.ctx, id); state != nil {
 		return state.offset.y
 	}
 	return 0
 }
 
 dk_scroll_view :: proc(id: doui.Id) -> Rect {
-	if previous, ok := dui.ctx.previous[id]; ok {
-		return dui_rect(previous.rect)
+	if previous, ok := doui_host.ctx.previous[id]; ok {
+		return doui_rect(previous.rect)
 	}
 	return {}
 }
@@ -336,7 +340,7 @@ Dk_Edit :: struct {
 dk_field_state: Dk_Field
 
 dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (string, bool) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	state := &dk_field_state
 	id := doui.make_id(ctx, loc, hash.fnv64a(transmute([]u8)options.name) ~ state.scope)
 
@@ -380,6 +384,8 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 		id               = id,
 		width            = width,
 		label            = label,
+		placeholder      = options.placeholder,
+		autofocus        = options.autofocus,
 		style            = dk_field_look(options),
 		align            = options.align_right ? .End : .Start,
 		select_on_focus  = true,
@@ -417,7 +423,7 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 
 @(private = "file")
 dk_field_look :: proc(options: Field) -> ^doui.Field_Style {
-	style := new_clone(dui.ctx.styles.field, tick_alloc())
+	style := new_clone(doui_host.ctx.styles.field, tick_alloc())
 	pad := options.pad.? or_else 8
 	style.height = options.height.kind == .Fixed ? options.height.value : 32
 	style.padding = {
@@ -431,7 +437,11 @@ dk_field_look :: proc(options: Field) -> ^doui.Field_Style {
 		style.padding.left = 8
 	}
 	style.gap = 8
-	style.text = dui_text_style({variant = options.variant, weight = options.weight, size = options.size})
+	style.text = doui_text_style({variant = options.variant, weight = options.weight, size = options.size})
+	style.text.font = doui_family_font(options.family, options.weight)
+	if options.color.a > 0 {
+		style.text.color = options.color
+	}
 	style.fill = {}
 	style.border = {}
 	style.border_width = 1
@@ -458,4 +468,44 @@ dk_field_look :: proc(options: Field) -> ^doui.Field_Style {
 		style.focus_fill = {}
 	}
 	return style
+}
+
+dk_segmented :: proc(labels: []string, selected: int, loc := #caller_location) -> int {
+	ctx := &doui_host.ctx
+	picked := selected
+	track := doui.Box {
+		dir          = .Row,
+		width        = doui.grow(),
+		height       = doui.fixed(32),
+		padding      = doui.all(3),
+		radius       = 7,
+		fill         = theme.SURFACE,
+		border       = theme.LINE,
+		border_width = 1,
+	}
+	if doui.row(ctx, track, loc) {
+		for text, i in labels {
+			id := doui.make_id(ctx, #location(), u64(i))
+			result := doui.interact(ctx, id)
+			if result.pressed && ctx.pointer.pressed[.Left] {
+				picked = i
+			}
+			segment := doui.Box {
+				width     = doui.grow(),
+				height    = doui.grow(),
+				radius    = 5,
+				align     = .Center,
+				justify   = .Center,
+				fill      = i == selected ? theme.SELECTED : {},
+				clickable = true,
+				cursor    = .Pointer,
+				role      = .Tab,
+				label     = text,
+			}
+			doui.enter_node(ctx, id, segment)
+			dk_label(text, {variant = .Label, tone = i == selected ? .Ink : .Secondary})
+			doui.leave(ctx)
+		}
+	}
+	return picked
 }

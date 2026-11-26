@@ -8,7 +8,17 @@ import "core:log"
 SCHEMA :: #load("schema.sql", string)
 
 @(private, rodata)
-migrations := [?]string{NO_CASCADES, VIEWS_APART, COVERS, BOARDS, NO_COMMENTS, NO_STATES, EDGE_ARROWS}
+migrations := [?]string {
+	NO_CASCADES,
+	VIEWS_APART,
+	COVERS,
+	BOARDS,
+	NO_COMMENTS,
+	NO_STATES,
+	EDGE_ARROWS,
+	THEMES,
+	THEME_GUIDELINES,
+}
 
 @(private)
 NO_CASCADES :: `
@@ -165,6 +175,29 @@ EDGE_ARROWS :: `
 		ELSE 'ink'
 	END;
 	ALTER TABLE arrows DROP COLUMN from_node;
+`
+
+@(private)
+THEMES :: `
+	CREATE TABLE themes (
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		rev INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE theme_vars (
+		theme INTEGER NOT NULL REFERENCES themes(id),
+		name TEXT NOT NULL,
+		light TEXT NOT NULL,
+		dark TEXT NOT NULL,
+		PRIMARY KEY (theme, name)
+	);
+	ALTER TABLE projects ADD COLUMN theme INTEGER REFERENCES themes(id);
+`
+
+@(private)
+THEME_GUIDELINES :: `
+	ALTER TABLE themes ADD COLUMN guidelines TEXT NOT NULL DEFAULT '';
 `
 
 @(private)

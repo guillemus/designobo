@@ -1,0 +1,397 @@
+package designobo
+
+import "core:fmt"
+import "core:slice"
+import "core:strconv"
+import "core:strings"
+import "db"
+import "design"
+
+Preset :: struct {
+	name, css: string,
+}
+
+PRESETS := [?]Preset {
+	{"Neutral", #load("../assets/themes/neutral.css", string)},
+	{"Sorbet", #load("../assets/themes/sorbet.css", string)},
+	{"Terminal", #load("../assets/themes/terminal.css", string)},
+	{"Editorial", #load("../assets/themes/editorial.css", string)},
+}
+
+THEME_COMMANDS :: []string {
+	"list",
+	"show",
+	"new",
+	"duplicate",
+	"import",
+	"set",
+	"remove",
+	"rename",
+	"guidelines",
+	"delete",
+	"use",
+}
+
+PRESET_GUIDELINES :: "One primary button per screen. Everything else is secondary or ghost.\nCards sit on background with a border and the small shadow.\nAmounts and ids use the numbers font."
+
+cli_theme :: proc(command: string, args: Cli_Args) -> string {
+	switch command {
+	case "theme list":
+		for theme in db.list_themes() {
+			fmt.printfln("theme %d %q", theme.id, theme.name)
+		}
+		for preset in PRESETS {
+			fmt.printfln("preset %q", preset.name)
+		}
+		return ""
+
+	case "theme show":
+		if err := cli_need(args, 1, command); err != "" {
+			return err
+		}
+		vars, err := cli_theme_vars(args.positional[0])
+		if err != "" {
+			return err
+		}
+		theme := design.Theme {
+			vars = vars,
+		}
+		fmt.print(design.theme_css(&theme))
+		if guidelines := cli_theme_guidelines(args.positional[0]); guidelines != "" {
+			fmt.println("\n/* Guidelines")
+			for line in strings.split_lines(guidelines, context.temp_allocator) {
+				if strings.trim_space(line) != "" {
+					fmt.printfln("   - %s", strings.trim_space(line))
+				}
+			}
+			fmt.println("*/")
+		}
+		return ""
+
+	case "theme new":
+		if err := cli_need(args, 1, command); err != "" {
+			return err
+		}
+		vars, _ := design.theme_from_css(PRESETS[0].css)
+		return cli_theme_create(cli_join(args.positional[:]), vars, PRESET_GUIDELINES)
+
+	case "theme duplicate":
+		if err := cli_need(args, 2, command); err != "" {
+			return err
+		}
+		vars, err := cli_theme_vars(args.positional[0])
+		if err != "" {
+			return err
+		}
+		return cli_theme_create(cli_join(args.positional[1:]), vars, cli_theme_guidelines(args.positional[0]))
+
+	case "theme import":
+		if err := cli_need(args, 1, command); err != "" {
+			return err
+		}
+		css, read_err := read_stdin()
+		if read_err != nil {
+			return fmt.aprintf("reading stdin: %v", read_err)
+		}
+		vars, err := design.theme_from_css(css)
+		if err != "" {
+			return err
+		}
+		return cli_theme_create(cli_join(args.positional[:]), vars)
+
+	case "theme set":
+		if err := cli_need(args, 3, command); err != "" {
+			return err
+		}
+		theme, err := cli_theme_of(args.positional[0])
+		if err != "" {
+			return err
+		}
+		value := db.Theme_Var {
+			name  = strings.trim_prefix(args.positional[1], "--"),
+			light = strings.trim_space(cli_join(args.positional[2:])),
+		}
+		if dark, has_dark := args.flags["dark"]; has_dark {
+			value.dark = strings.trim_space(dark)
+		} else {
+			for old in db.theme_vars(theme.id) {
+				if old.name == value.name {
+					value.dark = old.dark
+				}
+			}
+		}
+		if err = cli_theme_value(value); err != "" {
+			return err
+		}
+		db.set_theme_var(theme.id, value)
+		return ""
+
+	case "theme remove":
+		if err := cli_need(args, 2, command); err != "" {
+			return err
+		}
+		theme, err := cli_theme_of(args.positional[0])
+		if err != "" {
+			return err
+		}
+		db.delete_theme_var(theme.id, strings.trim_prefix(args.positional[1], "--"))
+		return ""
+
+	case "theme rename":
+		if err := cli_need(args, 2, command); err != "" {
+			return err
+		}
+		theme, err := cli_theme_of(args.positional[0])
+		if err != "" {
+			return err
+		}
+		name := strings.trim_space(cli_join(args.positional[1:]))
+		if err = cli_theme_name_free(name, theme.id); err != "" {
+			return err
+		}
+		db.rename_theme(theme.id, name)
+		return ""
+
+	case "theme guidelines":
+		if err := cli_need(args, 1, command); err != "" {
+			return err
+		}
+		theme, err := cli_theme_of(args.positional[0])
+		if err != "" {
+			return err
+		}
+		text := cli_join(args.positional[1:])
+		if text == "" || text == "-" {
+			stdin_text, read_err := read_stdin()
+			if read_err != nil {
+				return fmt.aprintf("reading stdin: %v", read_err)
+			}
+			text = stdin_text
+		}
+		db.set_theme_guidelines(theme.id, clean_guidelines(text))
+		return ""
+
+	case "theme delete":
+		if err := cli_need(args, 1, command); err != "" {
+			return err
+		}
+		theme, err := cli_theme_of(args.positional[0])
+		if err != "" {
+			return err
+		}
+		db.delete_theme(theme.id)
+		return ""
+
+	case "theme use":
+		if err := cli_need(args, 2, command); err != "" {
+			return err
+		}
+		project, err := cli_project(args, 0)
+		if err != "" {
+			return err
+		}
+		wanted := cli_join(args.positional[1:])
+		if strings.equal_fold(wanted, "none") {
+			db.set_project_theme(project, 0)
+			db.project_touch(project)
+			return ""
+		}
+
+		theme, found := cli_find_theme(wanted)
+		if !found {
+			preset, is_preset := cli_preset(wanted)
+			if !is_preset {
+				return fmt.aprintf("no theme %q (theme list lists them)", wanted)
+			}
+			vars, _ := design.theme_from_css(preset.css)
+			theme.id = db.create_theme(preset.name, cli_db_vars(vars), PRESET_GUIDELINES)
+			fmt.printfln("theme %d %q", theme.id, preset.name)
+		}
+		db.set_project_theme(project, theme.id)
+		db.project_touch(project)
+		return ""
+	}
+
+	return fmt.aprintf("unknown command %q", command)
+}
+
+cli_find_theme :: proc(wanted: string) -> (db.Theme, bool) {
+	wanted := strings.trim_space(wanted)
+	if id, ok := strconv.parse_i64_of_base(wanted, 10); ok {
+		return db.get_theme(id)
+	}
+	return db.theme_named(wanted)
+}
+
+cli_preset :: proc(wanted: string) -> (Preset, bool) {
+	for preset in PRESETS {
+		if strings.equal_fold(preset.name, strings.trim_space(wanted)) {
+			return preset, true
+		}
+	}
+	return {}, false
+}
+
+cli_theme_of :: proc(wanted: string) -> (db.Theme, string) {
+	theme, found := cli_find_theme(wanted)
+	if !found {
+		if _, is_preset := cli_preset(wanted); is_preset {
+			return {}, fmt.aprintf("%s is a preset: theme duplicate %s NAME makes a theme to change", wanted, wanted)
+		}
+		return {}, fmt.aprintf("no theme %q (theme list lists them)", wanted)
+	}
+	return theme, ""
+}
+
+cli_theme_vars :: proc(wanted: string) -> (map[string]design.Theme_Var, string) {
+	if theme, found := cli_find_theme(wanted); found {
+		vars := make(map[string]design.Theme_Var)
+		for value in db.theme_vars(theme.id) {
+			vars[value.name] = {value.light, value.dark}
+		}
+		return vars, ""
+	}
+	if preset, is_preset := cli_preset(wanted); is_preset {
+		vars, _ := design.theme_from_css(preset.css)
+		return vars, ""
+	}
+	return nil, fmt.aprintf("no theme %q (theme list lists them)", wanted)
+}
+
+cli_theme_guidelines :: proc(wanted: string) -> string {
+	if theme, found := cli_find_theme(wanted); found {
+		return theme.guidelines
+	}
+	if _, is_preset := cli_preset(wanted); is_preset {
+		return PRESET_GUIDELINES
+	}
+	return ""
+}
+
+clean_guidelines :: proc(text: string, allocator := context.temp_allocator) -> string {
+	lines := make([dynamic]string, allocator)
+	for line in strings.split_lines(text, allocator) {
+		trimmed := strings.trim_space(strings.trim_left(strings.trim_space(line), "-·*•"))
+		if trimmed != "" {
+			append(&lines, trimmed)
+		}
+	}
+	return strings.join(lines[:], "\n", allocator)
+}
+
+cli_theme_create :: proc(name: string, vars: map[string]design.Theme_Var, guidelines := "") -> string {
+	name := strings.trim_space(name)
+	if err := cli_theme_name_free(name, 0); err != "" {
+		return err
+	}
+	for var_name, value in vars {
+		if err := cli_theme_value({var_name, value.light, value.dark}); err != "" {
+			return err
+		}
+	}
+
+	id := db.create_theme(name, cli_db_vars(vars), guidelines)
+	fmt.printfln("theme %d %q", id, name)
+	return ""
+}
+
+cli_theme_name_free :: proc(name: string, own: i64) -> string {
+	if name == "" {
+		return "a theme needs a name"
+	}
+	if strings.equal_fold(name, "none") {
+		return "none means no theme: pick another name"
+	}
+	if other, taken := db.theme_named(name); taken && other.id != own {
+		return fmt.aprintf("theme %d is already called %q", other.id, other.name)
+	}
+	if _, is_preset := cli_preset(name); is_preset && own == 0 {
+		return fmt.aprintf("%s is a preset's name: pick another", name)
+	}
+	return ""
+}
+
+cli_theme_value :: proc(value: db.Theme_Var) -> string {
+	if value.name == "" || strings.contains_any(value.name, " :;{}()") {
+		return fmt.aprintf("%q is not a variable name, such as primary or radius", value.name)
+	}
+	if value.light == "" {
+		return fmt.aprintf("--%s needs a value", value.name)
+	}
+	if strings.contains_any(value.light, ";{}") || strings.contains_any(value.dark, ";{}") {
+		return fmt.aprintf("--%s: a value can't hold ; { or }", value.name)
+	}
+	return ""
+}
+
+cli_db_vars :: proc(vars: map[string]design.Theme_Var) -> []db.Theme_Var {
+	out := make([dynamic]db.Theme_Var, 0, len(vars))
+	for name, value in vars {
+		append(&out, db.Theme_Var{name, value.light, value.dark})
+	}
+	return out[:]
+}
+
+cli_warn_fixed_colours :: proc(styles: []string, designs: ^Designs, frame: ^Design) {
+	vars := designs.library.theme
+	if vars == nil {
+		return
+	}
+	dark := frame.doc.dark
+	found := make([dynamic]string, context.temp_allocator)
+	tokens := make([dynamic]string, context.temp_allocator)
+	for style in styles {
+		for literal in design.colour_literals(style, context.temp_allocator) {
+			if slice.contains(found[:], literal) {
+				continue
+			}
+			color, ok := design.parse_color(literal)
+			if !ok || color.a == 0 {
+				continue
+			}
+			append(&found, literal)
+			append(&tokens, fmt.tprintf("var(--%s)", nearest_token(vars, color, dark)))
+		}
+	}
+	if len(found) == 0 {
+		return
+	}
+	noun := len(found) == 1 ? "fixed colour" : "fixed colours"
+	fmt.printfln("warning: %d %s, %s: use %s", len(found), noun, cli_and(found[:]), cli_and(tokens[:]))
+}
+
+cli_and :: proc(items: []string) -> string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	}
+	return fmt.tprintf(
+		"%s and %s",
+		strings.join(items[:len(items) - 1], ", ", context.temp_allocator),
+		items[len(items) - 1],
+	)
+}
+
+nearest_token :: proc(vars: ^design.Theme, color: design.Color, dark: bool) -> string {
+	best := ""
+	best_distance := max(int)
+	for group in TOKEN_GROUPS {
+		for name in group.names {
+			token, ok := design.theme_color(vars, name, dark)
+			if !ok {
+				continue
+			}
+			dr := int(token.r) - int(color.r)
+			dg := int(token.g) - int(color.g)
+			db_ := int(token.b) - int(color.b)
+			distance := dr * dr + dg * dg + db_ * db_
+			if distance < best_distance {
+				best_distance = distance
+				best = name
+			}
+		}
+	}
+	return best
+}

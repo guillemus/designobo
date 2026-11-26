@@ -13,12 +13,19 @@ Inherited :: struct {
 	transform:   Text_Transform,
 	// white_space only flows down while parsing; nodes do not store it.
 	white_space: string,
+	theme:       ^Theme,
+	dark:        bool,
 }
 
-root_inherited :: proc() -> Inherited {
+root_inherited :: proc(theme: ^Theme = nil, dark := false) -> Inherited {
 	inherited := Inherited {
 		typo        = DEFAULT_TYPOGRAPHY,
 		white_space = "normal",
+		theme       = theme,
+		dark        = dark,
+	}
+	if family, ok := theme_font(theme, "font-sans", dark); ok {
+		inherited.typo.font_family = family
 	}
 	return inherited
 }
@@ -431,27 +438,40 @@ is_discard :: proc(scope: Scope) -> bool {
 	return scope.warnings == &DISCARD_WARNINGS
 }
 
-// resolve_vars works out calc(), min(), max() and clamp(). CSS variables are not supported, so
-// var() warns; frames stored with one draw its fallback.
-resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, viewport: Dimensions, scope: Scope) {
+// resolve_vars works out var() from the theme, then calc(), min(), max() and clamp().
+resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, viewport: Dimensions, inherit: Inherited, scope: Scope) {
 	for decl in decls {
 		if !strings.contains(decl.value, "var(") {
 			append_math(out, decl, viewport)
 			continue
 		}
 
-		warn(
-			scope,
-			decl.prop,
-			decl.value,
-			"CSS variables aren't supported yet",
-			"write the value itself, such as #111111 or 16px",
-		)
-
-		value, _, ok := substitute_vars(decl.value)
+		value, missing, ok := substitute_vars(decl.value, inherit.theme, inherit.dark)
 		if ok {
 			resolved := Decl{decl.prop, value}
 			append_math(out, resolved, viewport)
+			continue
+		}
+
+		switch {
+		case missing == "":
+			warn(scope, decl.prop, decl.value, "var() needs a variable, such as var(--primary)", "")
+		case inherit.theme == nil:
+			warn(
+				scope,
+				decl.prop,
+				decl.value,
+				"this project has no theme",
+				"pick one with designobo theme use, or write the value itself, such as #111111",
+			)
+		case:
+			warn(
+				scope,
+				decl.prop,
+				decl.value,
+				fmt.tprintf("%s is not in the theme %s", missing, inherit.theme.name),
+				"designobo theme show lists its variables",
+			)
 		}
 	}
 }
@@ -463,8 +483,9 @@ MAX_LINE_HEIGHT_MULTIPLE :: 500
 MIN_ASPECT_RATIO :: 1e-3
 FONT_SIZE_STEP :: 1.2
 
-// substitute_vars replaces every var() with its fallback. missing is the first variable without one.
-substitute_vars :: proc(value: string, nesting := 0) -> (string, string, bool) {
+// substitute_vars replaces every var() with its theme value, or else its fallback. missing is the
+// first variable with neither.
+substitute_vars :: proc(value: string, theme: ^Theme, dark: bool, nesting := 0) -> (string, string, bool) {
 	if nesting > MAX_VAR_NESTING {
 		return "", "", false
 	}
@@ -506,11 +527,15 @@ substitute_vars :: proc(value: string, nesting := 0) -> (string, string, bool) {
 		if !strings.has_prefix(name, "--") {
 			return "", "", false
 		}
-		if !has_fallback || fallback == "" {
-			return "", name, false
+		replacement, themed := theme_value(theme, name, dark)
+		if !themed {
+			if !has_fallback || fallback == "" {
+				return "", name, false
+			}
+			replacement = fallback
 		}
 
-		resolved, missing, ok := substitute_vars(fallback, nesting + 1)
+		resolved, missing, ok := substitute_vars(replacement, theme, dark, nesting + 1)
 		if !ok {
 			return "", missing, false
 		}
@@ -552,7 +577,7 @@ compute_style :: proc(
 	}
 
 	append(&with_user_agent, ..user_agent_decls(tag))
-	resolve_vars(&with_user_agent, decls, parent.viewport, scope)
+	resolve_vars(&with_user_agent, decls, parent.viewport, parent.inherit, scope)
 	expand_into(&all_decls, with_user_agent[:], scope)
 
 	kept := 0

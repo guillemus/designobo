@@ -246,6 +246,13 @@ read_stdin :: proc() -> (string, os.Error) {
 cli_run :: proc(command: string, raw: []string) -> string {
 	command := command
 	raw := raw
+	if command == "theme" {
+		command = "theme list"
+		if len(raw) > 0 && slice.contains(THEME_COMMANDS, raw[0]) {
+			command = strings.concatenate({"theme ", raw[0]})
+			raw = raw[1:]
+		}
+	}
 	if command == "pages" && len(raw) > 0 {
 		switch raw[0] {
 		case "new", "rename", "move", "delete":
@@ -300,7 +307,19 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "fit",
 	     "new-findings",
 	     "board",
-	     "open":
+	     "open",
+	     "mode",
+	     "theme list",
+	     "theme show",
+	     "theme new",
+	     "theme duplicate",
+	     "theme import",
+	     "theme set",
+	     "theme remove",
+	     "theme rename",
+	     "theme guidelines",
+	     "theme delete",
+	     "theme use":
 	case:
 		return fmt.aprintf("unknown command %q (designobo help design and help present list them)", command)
 	}
@@ -338,7 +357,17 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "new-view",
 	     "point",
 	     "fit",
-	     "new-findings":
+	     "new-findings",
+	     "mode",
+	     "theme new",
+	     "theme duplicate",
+	     "theme import",
+	     "theme set",
+	     "theme remove",
+	     "theme rename",
+	     "theme guidelines",
+	     "theme delete",
+	     "theme use":
 		db.begin()
 		err = cli_command(command, args)
 		if err != "" {
@@ -490,7 +519,20 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 	case "delete":
 		return cli_delete(args)
 
-	case "tree", "html", "write", "styles", "text", "rename":
+	case "theme list",
+	     "theme show",
+	     "theme new",
+	     "theme duplicate",
+	     "theme import",
+	     "theme set",
+	     "theme remove",
+	     "theme rename",
+	     "theme guidelines",
+	     "theme delete",
+	     "theme use":
+		return cli_theme(command, args)
+
+	case "tree", "html", "write", "styles", "text", "rename", "mode":
 		if err := cli_need(args, 1, command); err != "" {
 			return err
 		}
@@ -1439,6 +1481,7 @@ cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: 
 		}
 
 		fmt.println("wrote", strings.join(edit.ids, " "))
+		cli_warn_fixed_colours(design.style_attrs(edit.source, context.temp_allocator), designs, frame)
 		return ""
 
 	case "styles":
@@ -1452,11 +1495,25 @@ cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: 
 		}
 
 		edit.ids = root_ids(frame, strings.split(args.positional[1], ","))
-		return cli_edit(&edit)
+		err := cli_edit(&edit)
+		if err == "" {
+			cli_warn_fixed_colours({cli_join(args.positional[2:])}, designs, frame)
+		}
+		return err
 
 	case "text":
 		if err := cli_need(args, 3, "text"); err != "" {
 			return err
+		}
+
+		return cli_edit(&edit)
+
+	case "mode":
+		if err := cli_need(args, 2, "mode"); err != "" {
+			return err
+		}
+		if args.positional[1] != "light" && args.positional[1] != "dark" {
+			return fmt.aprintf("mode is light or dark, not %q", args.positional[1])
 		}
 
 		return cli_edit(&edit)
@@ -1558,6 +1615,9 @@ apply_edit :: proc(doc: design.Document, edit: ^Frame_Edit) -> (design.Document,
 
 	case "rename":
 		return design.rename(doc, edit.node, edit.name)
+
+	case "mode":
+		return design.set_mode(doc, args.positional[1] == "dark")
 
 	case "delete":
 		out, _, err := design.delete_nodes(doc, strings.split(args.positional[1], ","))

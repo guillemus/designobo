@@ -391,7 +391,7 @@ palette_go :: proc(item: Palette_Item) {
 }
 
 palette :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if !palette_state.open {
 		can_open := ctx.focus == 0 && dialog_state.kind == .None && app.screen != .Welcome
 		if !can_open || !take_key(sdl.K_K, {.Cmd}) {
@@ -474,7 +474,7 @@ palette :: proc() {
 			gap = 6,
 			align = .Center,
 			text = {
-				font = dui_font(.Regular),
+				font = doui_font(.Regular),
 				size = theme.TYPE_EMPHASIS.size,
 				line_height = theme.TYPE_EMPHASIS.line_height,
 			},
@@ -506,7 +506,7 @@ palette :: proc() {
 			height  = doui.fixed(list_h - 1),
 			padding = doui.all(6),
 		}
-		if doui.scroll(ctx, list, smooth = dui.smooth) {
+		if doui.scroll(ctx, list, smooth = doui_host.smooth) {
 			if shown_count == 0 {
 				if doui.column(ctx, {height = doui.fixed(40), padding = {left = 14}, justify = .Center}) {
 					dk_text("Nothing matches.", {tone = .Muted})

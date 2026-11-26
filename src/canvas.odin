@@ -130,7 +130,7 @@ first_selected :: proc() -> string {
 
 canvas_input :: proc() {
 	mouse := platform.state.mouse
-	inside := contains(Rect{0, 0, platform.state.w, platform.state.h}, mouse) && !dui_hovered()
+	inside := contains(Rect{0, 0, platform.state.w, platform.state.h}, mouse) && !doui_hovered()
 	if color_picker_eyedrop(inside) {
 		return
 	}

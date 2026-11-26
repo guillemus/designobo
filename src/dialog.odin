@@ -43,7 +43,7 @@ dialog :: proc() {
 		return
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	open := true
 	cancel: bool
 	confirm: bool

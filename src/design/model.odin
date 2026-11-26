@@ -51,6 +51,7 @@ Document :: struct {
 	lib:      ^Library,
 	// problems are the warnings the source reads with, which an edit does not add to.
 	problems: [dynamic]string,
+	dark:     bool,
 }
 
 // Source_Span is where an element is in its frame's source: its start tag, content and end tag.

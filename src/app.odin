@@ -1445,7 +1445,7 @@ outside_changes :: proc() -> bool {
 		return false
 	}
 
-	editing_text := dui_typing() || render.state.text_edit.active
+	editing_text := doui_typing() || render.state.text_edit.active
 	user_busy := editing_text || app.change_depth > 0 || platform.state.down || dialog_state.kind != .None
 	if user_busy {
 		return false
@@ -1514,8 +1514,16 @@ reload_page :: proc() {
 		drawn_deps_before[frame.id] = slice.clone(frame.drawn_deps, tick_alloc())
 	}
 	was_empty := len(app.frames) == 0
+	theme_before := app.designs.theme_rev if app.designs != nil else -1
+	themed_before := app.designs.library.theme != nil if app.designs != nil else false
 
 	load_project_designs(app.project.id)
+
+	if app.designs.theme_rev != theme_before || (app.designs.library.theme != nil) != themed_before {
+		for frame in app.frames {
+			diff.content[frame.id] = true
+		}
+	}
 
 	kept := make(map[i64]bool, allocator = tick_alloc())
 	for frame in app.frames {

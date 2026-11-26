@@ -131,7 +131,7 @@ welcome_screen :: proc() {
 		height   = doui.fixed(screen_rect.h),
 		fill     = look.shade(theme.SURFACE, u8(cover * 255)),
 	}
-	_ = doui.leaf(&dui.ctx, cover_box)
+	_ = doui.leaf(&doui_host.ctx, cover_box)
 	clock.busy = true
 }
 
@@ -263,7 +263,7 @@ setup_panel :: proc() {
 		secondary = "Continue anyway"
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	confirm := doui.key_pressed(ctx, .Enter)
 	skip := doui.key_pressed(ctx, .Escape)
 
@@ -287,7 +287,7 @@ setup_panel :: proc() {
 			}
 			_ = dk_text(skill_text, {tone = .Muted})
 		}
-		doui.gap(&dui.ctx, 16, 0)
+		doui.gap(&doui_host.ctx, 16, 0)
 
 		card := doui.Box {
 			width        = doui.grow(),
@@ -306,7 +306,7 @@ setup_panel :: proc() {
 				}
 			}
 		}
-		doui.gap(&dui.ctx, 16, 0)
+		doui.gap(&doui_host.ctx, 16, 0)
 
 		actions := doui.Box {
 			width     = doui.grow(),
@@ -439,10 +439,10 @@ setup_shared :: proc() {
 		gap = 10,
 		align = .Center,
 	}
-	if doui.row(&dui.ctx, row) {
+	if doui.row(&doui_host.ctx, row) {
 		shared := true
-		_ = doui.checkbox(&dui.ctx, "", &shared, {indicator = true, disabled = true})
-		if doui.column(&dui.ctx, {width = doui.grow()}) {
+		_ = doui.checkbox(&doui_host.ctx, "", &shared, {indicator = true, disabled = true})
+		if doui.column(&doui_host.ctx, {width = doui.grow()}) {
 			skills_path := tprintf("~/%s", SETUP_SKILLS_DIR)
 			_ = dk_label(SETUP_SHARED_NAME, {width = doui.grow()})
 			_ = dk_label(skills_path, {variant = .Label, tone = .Muted, width = doui.grow()})
@@ -451,7 +451,7 @@ setup_shared :: proc() {
 }
 
 setup_agent :: proc(agent_index: int) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	agent := SETUP_AGENTS[agent_index]
 	agent_state := onboarding.report.agents[agent_index]
 	id := doui.make_id(ctx, #location(), u64(agent_index))
@@ -552,7 +552,7 @@ empty_canvas :: proc() {
 
 @(private = "file")
 empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	card := doui.Box {
 		position      = .Absolute,
 		offset        = center,
@@ -569,12 +569,12 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 	defer doui.leave(ctx)
 
 	_ = dk_text("Start with your agent", {variant = .Emphasis, weight = .Semibold, size = 18})
-	doui.gap(&dui.ctx, 6, 0)
+	doui.gap(&doui_host.ctx, 6, 0)
 	_ = dk_text(
 		"Copy this into Claude Code, Codex or any agent that can run commands, then say what you want.",
 		{variant = .Compact, tone = .Secondary, width = doui.grow()},
 	)
-	doui.gap(&dui.ctx, 14, 0)
+	doui.gap(&doui_host.ctx, 14, 0)
 	prompt_box := doui.Box {
 		width   = doui.grow(),
 		padding = doui.pad(12, 10),
@@ -584,7 +584,7 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 	if doui.column(ctx, prompt_box) {
 		_ = dk_text(prompt, {variant = .Label, tone = .Secondary, width = doui.grow()})
 	}
-	doui.gap(&dui.ctx, 16, 0)
+	doui.gap(&doui_host.ctx, 16, 0)
 
 	age := clock.time - onboarding.copied_shown_at
 	copied := onboarding.copied_shown_at > 0 && age < EMPTY_COPIED_S
@@ -614,7 +614,7 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 
 @(private = "file")
 empty_button :: proc(text: string, icon: look.Icon, background, foreground: Color, loc := #caller_location) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, loc)
 	result := doui.interact(ctx, id)
 	box := doui.Box {

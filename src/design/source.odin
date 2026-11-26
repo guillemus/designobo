@@ -11,7 +11,16 @@ import "core:strings"
 // document is always what its source says.
 
 // load_source reads a frame's source, with the warnings reading it gave.
-load_source :: proc(source: string, next_id: int, lib: ^Library) -> (Document, [dynamic]Warning, string) {
+load_source :: proc(
+	source: string,
+	next_id: int,
+	lib: ^Library,
+	dark: Maybe(bool) = nil,
+) -> (
+	Document,
+	[dynamic]Warning,
+	string,
+) {
 	fragment, err := parse_source(source, lib)
 	if err != "" {
 		return {}, nil, fmt.aprintf("%s: %s", ERR_INVALID, err)
@@ -51,10 +60,12 @@ load_source :: proc(source: string, next_id: int, lib: ^Library) -> (Document, [
 	root.w = fixed(frame_width)
 	root.h = fixed(frame_height)
 
+	mode, _ := html_attr(root_el, "data-mode")
 	doc := Document {
 		root    = root,
 		next_id = max(1, next_id),
 		lib     = lib,
+		dark    = dark.? or_else (mode == "dark"),
 	}
 
 	warnings: [dynamic]Warning

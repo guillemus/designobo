@@ -38,6 +38,7 @@ Library :: struct {
 	named:     proc(data: rawptr, key: string) -> []i64,
 	// names lists every frame's name, for suggestions.
 	names:     proc(data: rawptr) -> []string,
+	theme:     ^Theme,
 }
 
 lookup :: proc(library: ^Library, file: i64) -> (Component, bool) {

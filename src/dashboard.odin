@@ -89,7 +89,7 @@ dashboard :: proc() {
 		all_projects_top_padding = 12
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	screen := doui.Box {
 		width  = doui.fixed(platform.state.w),
 		height = doui.fixed(platform.state.h),
@@ -103,7 +103,7 @@ dashboard :: proc() {
 			align = .Center,
 			padding = {top = 32, bottom = 80},
 		}
-		if doui.scroll(ctx, scroll_box, smooth = dui.smooth) {
+		if doui.scroll(ctx, scroll_box, smooth = doui_host.smooth) {
 			if doui.column(ctx, {width = doui.fixed(content_w), gap = 24}) {
 				dashboard_header()
 				work_banner()
@@ -144,7 +144,7 @@ dashboard :: proc() {
 
 @(private = "file")
 dashboard_top_bar :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	dk_drag_window({0, 0, platform.state.w, TOP_BAR_H})
 	top_bar := doui.Box {
 		width = doui.grow(),
@@ -179,14 +179,14 @@ dashboard_top_bar :: proc() {
 
 @(private = "file")
 section_title :: proc(title: string) {
-	if doui.column(&dui.ctx, {height = doui.fixed(24), justify = .Center}) {
+	if doui.column(&doui_host.ctx, {height = doui.fixed(24), justify = .Center}) {
 		_ = dk_text(title, {weight = .Semibold})
 	}
 }
 
 @(private = "file")
 dashboard_header :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if doui.row(ctx, {width = doui.grow(), align = .Center, gap = 8}) {
 		if doui.column(ctx, {width = doui.grow()}) {
 			_ = dk_text("Projects", {variant = .Heading, weight = .Heading})
@@ -210,7 +210,7 @@ dashboard_header :: proc() {
 
 // Opens the ⌘K palette (palette.odin), which finds projects, pages and frames alike.
 search_button :: proc(width: f32 = 240) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location())
 	result := doui.interact(ctx, id)
 	if result.pressed && ctx.pointer.pressed[.Left] {
@@ -242,7 +242,7 @@ search_button :: proc(width: f32 = 240) {
 }
 
 favorites_grid :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	grid := doui.Box {
 		dir     = .Row,
 		wrap    = true,
@@ -272,7 +272,7 @@ favorite_slot_draw :: proc(ctx: ^doui.Context, grid: ^doui.Node) {
 	}
 	for node in ctx.nodes {
 		if node.id == ctx.drag.source && node.parent >= 0 && ctx.nodes[node.parent].id == grid.id {
-			host := new(Dui_Host_Draw, tick_alloc())
+			host := new(Doui_Host_Draw, tick_alloc())
 			host.draw = proc(area: Rect, _: rawptr) {
 				look.paint_rect(area, theme.FILL, 8)
 				look.paint_dashed(look.inset(area, -2), theme.LINE_STRONG, 10, 2)
@@ -283,7 +283,7 @@ favorite_slot_draw :: proc(ctx: ^doui.Context, grid: ^doui.Node) {
 }
 
 favorite_ghost :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	drag, dragging := doui.dragging(ctx, doui.Reorder_Drag)
 	if !dragging || drag.list != dashboard_state.fav_grid || drag.index >= len(dashboard_state.favorites) {
 		dashboard_state.dragged_project = 0
@@ -419,7 +419,7 @@ logo_x :: proc() -> f32 {
 }
 
 new_project_card :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location())
 	result := doui.interact(ctx, id)
 	if result.clicked {
@@ -465,7 +465,7 @@ new_project_card :: proc() {
 
 @(private = "file")
 card_caption :: proc(name, meta: string) {
-	if doui.column(&dui.ctx, {width = doui.grow(), padding = {top = 10}}) {
+	if doui.column(&doui_host.ctx, {width = doui.grow(), padding = {top = 10}}) {
 		_ = dk_label(name, {weight = .Semibold, width = doui.grow()})
 		_ = dk_label(meta, {variant = .Label, tone = .Muted, width = doui.grow()})
 	}
@@ -479,7 +479,7 @@ Card_Cover :: struct {
 
 // One project's card; fav_index places it among favorites, where it drags into order.
 project_card :: proc(project: db.Project, fav_index := -1) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	name := project.name
 	if project.name == "" {
 		name = "Untitled project"
@@ -520,7 +520,7 @@ project_card :: proc(project: db.Project, fav_index := -1) {
 
 @(private = "file")
 card_body :: proc(project: db.Project, name: string, dragging: bool) -> i32 {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	card_idx := ctx.stack[len(ctx.stack) - 1]
 	id := ctx.nodes[card_idx].id
 	result := doui.interact(ctx, id)
@@ -578,7 +578,7 @@ card_body :: proc(project: db.Project, name: string, dragging: bool) -> i32 {
 
 @(private = "file")
 star_button :: proc(project: db.Project) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	action := "Star"
 	if project.favorite {
 		action = "Unstar"
@@ -633,7 +633,7 @@ star_button :: proc(project: db.Project) {
 
 @(private = "file")
 card_button :: proc(icon: look.Icon, label: string, on: bool, press := false) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location())
 	result := doui.interact(ctx, id)
 	hit := result.clicked
@@ -670,7 +670,7 @@ card_button :: proc(icon: look.Icon, label: string, on: bool, press := false) ->
 
 @(private = "file")
 project_menu_items :: proc(project: db.Project) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if doui.menu_item(ctx, "Rename project") {
 		open_dialog(.Rename, project.id, project.name)
 	}
@@ -688,7 +688,7 @@ project_menu_items :: proc(project: db.Project) {
 @(private = "file")
 sort_menu_items :: proc() {
 	for label, i in ([2]string{"Last edited", "Name"}) {
-		if doui.menu_item(&dui.ctx, label, {checked = int(dashboard_state.sort) == i, key = u64(i)}) {
+		if doui.menu_item(&doui_host.ctx, label, {checked = int(dashboard_state.sort) == i, key = u64(i)}) {
 			dashboard_state.sort = db.Project_Sort(i)
 
 			sort_pref := ""

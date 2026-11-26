@@ -62,7 +62,11 @@ Designs :: struct {
 	held_names_hash:     i64,
 	names_held:          bool,
 	far_cards_requested: bool,
+	theme:               design.Theme,
+	theme_rev:           i64,
 }
+
+THEME_DEP :: 0
 
 Deps :: struct {
 	files: [dynamic]i64,
@@ -234,8 +238,30 @@ load_designs :: proc(project: i64) -> ^Designs {
 		frame.stored.next_id = row.next_id
 		add_design(designs, frame)
 	}
+	load_theme(designs)
 
 	return designs
+}
+
+load_theme :: proc(designs: ^Designs) {
+	designs.library.theme = nil
+	designs.theme_rev = 0
+
+	id := db.project_theme(designs.project)
+	row, found := db.get_theme(id, designs.allocator)
+	if !found {
+		return
+	}
+
+	designs.theme = design.Theme {
+		name = row.name,
+		vars = make(map[string]design.Theme_Var, designs.allocator),
+	}
+	for value in db.theme_vars(id, designs.allocator) {
+		designs.theme.vars[value.name] = {value.light, value.dark}
+	}
+	designs.library.theme = &designs.theme
+	designs.theme_rev = row.rev
 }
 
 // read_design parses frame's stored form, once; the components it places are read first.
@@ -429,7 +455,7 @@ new_design :: proc(
 	if source_doc, ok := doc.?; ok {
 		frame.doc, err = design.with_file_id(source_doc, id)
 	} else {
-		frame.doc, _, err = design.new_document(id, name, styles)
+		frame.doc, _, err = design.new_document(id, name, styles, &designs.library)
 	}
 
 	if err != "" {
@@ -568,12 +594,25 @@ view_deps :: proc(
 		}
 		deps[i] = {id, rev}
 	}
+	if designs.library.theme != nil {
+		themed := make([][2]i64, len(deps) + 1, allocator)
+		copy(themed, deps)
+		themed[len(deps)] = {THEME_DEP, designs.theme_rev}
+		deps = themed
+	}
 
 	return deps, named
 }
 
 deps_current :: proc(designs: ^Designs, deps: [][2]i64) -> bool {
 	for dep in deps {
+		if dep[0] == THEME_DEP {
+			if designs.library.theme == nil || designs.theme_rev != dep[1] {
+				return false
+			}
+			continue
+		}
+
 		dependency := find_design(designs, dep[0])
 
 		rev: i64 = -1

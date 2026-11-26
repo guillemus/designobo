@@ -532,7 +532,7 @@ copied_badge_at: [2]f32
 copied_shown_at: f64 = -1
 
 show_copied :: proc() {
-	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !dui_hovered()
+	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !doui_hovered()
 	if mouse_on_canvas {
 		copied_badge_at = platform.state.mouse
 	} else if len(app.selection) > 0 {
@@ -562,7 +562,7 @@ draw_copied :: proc() {
 	wake_in(0.016)
 	opacity := f32(clamp((COPIED_BADGE_SECONDS - age) / COPIED_FADE_SECONDS, 0, 1))
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	badge := doui.Box {
 		dir = .Row,
 		position = .Absolute,

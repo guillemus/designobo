@@ -102,7 +102,9 @@ frame_size :: proc(doc: Document) -> Dimensions {
 }
 
 root_parent_context :: proc(doc: ^Document) -> Parent_Context {
-	return Parent_Context{inherit = root_inherited(), layout = .None, viewport = frame_size(doc^)}
+	inherit := root_inherited(doc.lib.theme if doc.lib != nil else nil, doc.dark)
+
+	return Parent_Context{inherit = inherit, layout = .None, viewport = frame_size(doc^)}
 }
 
 // tree_child_context is what the children of box, found at location, resolve against.
@@ -616,7 +618,8 @@ set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic
 		warnings = parse_warnings,
 		element  = node_id,
 	}
-	parse_err := parse_rich_text(content, probe, root_inherited(), scope)
+	themed := doc
+	parse_err := parse_rich_text(content, probe, root_parent_context(&themed).inherit, scope)
 	if parse_err != "" {
 		return {}, nil, parse_err
 	}

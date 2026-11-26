@@ -25,7 +25,7 @@ Inspector :: struct {
 inspector_state: Inspector
 
 right_panel :: proc() {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	rect := inspector_rect()
 
 	scope := u64(app.page)
@@ -37,10 +37,13 @@ right_panel :: proc() {
 
 	panel := floating_box(rect)
 	panel.height = doui.fit(0, rect.h)
-	if doui.scroll(ctx, panel, keys = .None, smooth = dui.smooth) {
+	if doui.scroll(ctx, panel, keys = .None, smooth = doui_host.smooth) {
 		_, _, inspector_state.panel = dk_scroll_at()
 		_ = doui.enter(ctx, {width = doui.grow()})
-		if len(app.selection) == 0 {
+		inspector_tabs()
+		if theme_panel.tab == .Theme {
+			theme_tab()
+		} else if len(app.selection) == 0 {
 			page_section()
 		} else {
 			inspector()
@@ -48,13 +51,16 @@ right_panel :: proc() {
 		doui.leave(ctx)
 	}
 
-	color_picker()
+	theme_editor_ui()
+	if !theme_editor.open {
+		color_picker()
+	}
 }
 
 @(private = "file")
 insp_end :: proc(ok: bool) {
 	if ok {
-		doui.leave(&dui.ctx)
+		doui.leave(&doui_host.ctx)
 	}
 }
 
@@ -96,7 +102,7 @@ color_bar :: proc(open_picker := false, loc := #caller_location) -> bool {
 		box.border = theme.ACCENT
 		box.border_width = 1
 	}
-	inspector_state.color_bar = doui.enter(&dui.ctx, box, loc)
+	inspector_state.color_bar = doui.enter(&doui_host.ctx, box, loc)
 	return true
 }
 
@@ -109,7 +115,7 @@ title_row :: proc(icon: look.Icon, icon_color: Color, name, kind: string, editab
 		gap     = 8,
 		align   = .Center,
 	}
-	if doui.row(&dui.ctx, row) {
+	if doui.row(&doui_host.ctx, row) {
 		dk_icon(icon, icon_color, 16)
 
 		if editable_id == "" {
@@ -248,6 +254,10 @@ inspector :: proc() {
 		}
 	}
 
+	if root {
+		frame_theme_section(frame)
+	}
+
 	paint: ^design.Paint
 	#partial switch layer in node {
 	case ^design.Box:
@@ -286,28 +296,31 @@ inspector :: proc() {
 
 			if paint != nil {
 				if group("Corner radius", HALF_W) {
-					typed, done := dk_field(
-						format_num(paint.radius[0]),
-						{
-							name = "insp-radius",
-							prefix_icon = .Radius,
-							style = .Filled,
-							variant = .Compact,
-							label = "Corner radius",
-							height = doui.fixed(ROW_H),
-						},
-					)
-					if new_radius, ok := number_of(typed, done, paint.radius[0]); ok {
-						set_css(id, "border-radius", design.css_px(max(new_radius, 0), tick_alloc()))
-					}
+					radius_field(frame, id, paint.radius[0])
 				}
 			} else {
-				_ = doui.leaf(&dui.ctx, {width = doui.grow()})
+				_ = doui.leaf(&doui_host.ctx, {width = doui.grow()})
 			}
 		}
 	}
 
 	if paint == nil {
+		return
+	}
+
+	if app_theme() != nil {
+		if section("Fill") {
+			color_row(id, "background", paint.fill, "Fill")
+		}
+		stroke, has_stroke := paint.stroke.?
+		if section("Stroke") {
+			if !has_stroke {
+				color_row(id, "border-color", nil, "Stroke")
+			} else if pair() {
+				color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
+				stroke_width_field(id, stroke)
+			}
+		}
 		return
 	}
 
@@ -340,7 +353,7 @@ inspector :: proc() {
 
 @(private = "file")
 fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
-	if doui.row(&dui.ctx, {width = doui.grow(), gap = 8, align = .Center}) {
+	if doui.row(&doui_host.ctx, {width = doui.grow(), gap = 8, align = .Center}) {
 		color_row(id, "background", fill, "Fill", hidden)
 
 		eye_icon := look.Icon.Eye
@@ -365,24 +378,9 @@ fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
 
 @(private = "file")
 stroke_row :: proc(id: string, stroke: design.Stroke) {
-	if doui.row(&dui.ctx, {width = doui.grow(), gap = 8, align = .Center}) {
+	if doui.row(&doui_host.ctx, {width = doui.grow(), gap = 8, align = .Center}) {
 		color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
-
-		typed, done := dk_field(
-			format_num(stroke.width[0]),
-			{
-				name = "insp-stroke-w",
-				prefix = "W",
-				style = .Filled,
-				variant = .Compact,
-				label = "Stroke width",
-				width = doui.fixed(64),
-				height = doui.fixed(ROW_H),
-			},
-		)
-		if new_width, ok := number_of(typed, done, stroke.width[0]); ok {
-			set_css(id, "border-width", design.css_px(max(new_width, 0), tick_alloc()))
-		}
+		stroke_width_field(id, stroke)
 
 		if row_action(.Minus, "Remove stroke") {
 			set_css(id, "border", "")
@@ -391,8 +389,27 @@ stroke_row :: proc(id: string, stroke: design.Stroke) {
 }
 
 @(private = "file")
+stroke_width_field :: proc(id: string, stroke: design.Stroke) {
+	typed, done := dk_field(
+		format_num(stroke.width[0]),
+		{
+			name = "insp-stroke-w",
+			prefix = "W",
+			style = .Filled,
+			variant = .Compact,
+			label = "Stroke width",
+			width = doui.fixed(64),
+			height = doui.fixed(ROW_H),
+		},
+	)
+	if new_width, ok := number_of(typed, done, stroke.width[0]); ok {
+		set_css(id, "border-width", design.css_px(max(new_width, 0), tick_alloc()))
+	}
+}
+
+@(private = "file")
 row_action :: proc(icon: look.Icon, tip: string, height := ROW_H, tooltip := true, loc := #caller_location) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, loc)
 	result := doui.interact(ctx, id)
 	box := doui.Box {
@@ -434,7 +451,7 @@ weight_name :: proc(weight: int) -> string {
 
 @(private = "file")
 typography_section :: proc(id: string, text: ^design.Text) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	if section("Typography") {
 		typed_family, family_done := dk_field(
 			text.font_family,
@@ -570,7 +587,7 @@ component_link :: proc(component: i64, node: string, note := "") {
 		border = theme.LINE_SUBTLE,
 		border_sides = {top = hairline()},
 	}
-	if doui.column(&dui.ctx, box) {
+	if doui.column(&doui_host.ctx, box) {
 		if note != "" {
 			dk_text(note, {variant = .Compact, tone = .Muted, width = doui.grow()})
 		}
@@ -582,7 +599,7 @@ component_link :: proc(component: i64, node: string, note := "") {
 
 @(deferred_out = insp_end)
 section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_location) -> bool {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	box := doui.Box {
 		width = doui.grow(),
 		padding = {left = 12, right = 12, top = 12, bottom = 14},
@@ -611,14 +628,14 @@ group :: proc(label: string, width: f32 = 0, loc := #caller_location) -> bool {
 		width = width > 0 ? doui.fixed(width) : doui.grow(),
 		gap   = 6,
 	}
-	doui.enter(&dui.ctx, box, loc)
+	doui.enter(&doui_host.ctx, box, loc)
 	dk_label(label, {variant = .Meta, weight = .Medium, tone = .Muted})
 	return true
 }
 
 @(deferred_out = insp_end)
 pair :: proc(loc := #caller_location) -> bool {
-	doui.enter(&dui.ctx, {dir = .Row, width = doui.grow(), gap = 8}, loc)
+	doui.enter(&doui_host.ctx, {dir = .Row, width = doui.grow(), gap = 8}, loc)
 	return true
 }
 
@@ -756,7 +773,7 @@ swatch_draw :: proc(rect: Rect, data: rawptr) {
 
 @(private = "file")
 color_swatch :: proc(color: Color, target: Picker_Target, id, prop, title: string, enabled := true) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	box := doui.Box {
 		width     = doui.fixed(16),
 		height    = doui.fixed(16),
@@ -770,7 +787,7 @@ color_swatch :: proc(color: Color, target: Picker_Target, id, prop, title: strin
 	if enabled && result.pressed && ctx.pointer.pressed[.Left] {
 		anchor: Rect
 		if previous, ok := ctx.previous[inspector_state.color_bar]; ok {
-			anchor = dui_rect(previous.rect)
+			anchor = doui_rect(previous.rect)
 		}
 		color_picker_toggle(target, id, prop, title, color, anchor)
 	}
@@ -790,6 +807,11 @@ color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := 
 		shown = "Gradient"
 	case design.Image_Fill:
 		shown = "Image"
+	}
+
+	if app_theme() != nil && !hidden {
+		token_color_bar(id, prop, title, token_shown(id, prop, shown, solid, swatch))
+		return
 	}
 
 	if color_bar(picker_targets(.Css, id, prop)) {
@@ -813,6 +835,188 @@ color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := 
 		if new_alpha, ok := alpha_input(tprintf("insp-alpha-%s", prop), swatch.a); ok {
 			set_css(id, prop, css_color({swatch.r, swatch.g, swatch.b, new_alpha}))
 		}
+	}
+}
+
+@(private = "file")
+Token_Shown :: struct {
+	kind:  enum u8 {
+		Empty,
+		Token,
+		Solid,
+	},
+	text:  string,
+	color: Color,
+}
+
+@(private = "file")
+token_shown :: proc(id, prop, shown: string, solid: bool, swatch: Color) -> Token_Shown {
+	if token := current_token(id, prop); token != "" {
+		return {.Token, token, swatch}
+	}
+	if solid {
+		return {.Solid, hex_text(swatch), swatch}
+	}
+	return {.Empty, shown, {}}
+}
+
+@(private = "file")
+token_color_bar :: proc(id, prop, title: string, shown: Token_Shown) {
+	ctx := &doui_host.ctx
+	bar_id := doui.make_id(ctx, #location(), hash.fnv64a(transmute([]u8)prop))
+	result := doui.interact(ctx, bar_id)
+	box := doui.Box {
+		dir = .Row,
+		width = doui.grow(),
+		height = doui.fixed(ROW_H),
+		padding = {left = 6, right = 8},
+		gap = 8,
+		align = .Center,
+		radius = theme.RADIUS_MD,
+		fill = theme.SURFACE_RAISED,
+		clickable = true,
+		cursor = .Pointer,
+		role = .Button,
+		label = tprintf("Pick %s color", strings.to_lower(title, tick_alloc())),
+	}
+	if picker_targets(.Css, id, prop) {
+		box.border = theme.ACCENT
+		box.border_width = 1
+	} else if result.hovered {
+		box.border = theme.LINE
+		box.border_width = 1
+	}
+	doui.enter_node(ctx, bar_id, box)
+	switch shown.kind {
+	case .Token:
+		token_swatch(shown.color, 16)
+		dk_label(shown.text, {variant = .Compact, width = doui.grow()})
+	case .Solid:
+		token_swatch(shown.color, 16)
+		dk_label(shown.text, {variant = .Compact, width = doui.grow()})
+		dk_label(alpha_text(shown.color.a), {variant = .Compact})
+	case .Empty:
+		dk_icon(.Square_Dashed, theme.MUTED, 16)
+		dk_label(shown.text, {variant = .Compact, tone = .Muted, width = doui.grow()})
+	}
+	dk_icon(.Chevron_Down, theme.MUTED, 12)
+	doui.leave(ctx)
+
+	if dk_press(result) {
+		anchor: Rect
+		if previous, ok := ctx.previous[bar_id]; ok {
+			anchor = doui_rect(previous.rect)
+		}
+		color_picker_toggle(.Css, id, prop, title, shown.kind == .Empty ? Color{} : shown.color, anchor)
+	}
+}
+
+RADIUS_TOKENS := [?][2]string {
+	{"radius-sm", "var(--radius-sm)"},
+	{"radius-md", "var(--radius-md)"},
+	{"radius-lg", "var(--radius-lg)"},
+	{"radius-xl", "var(--radius-xl)"},
+}
+
+radius_token_px :: proc(vars: ^design.Theme, index: int, dark: bool) -> f64 {
+	base: f64 = 0
+	if value, ok := design.theme_value(vars, "radius", dark); ok {
+		resolved, _, _ := design.substitute_vars(value, vars, dark)
+		base, _ = design.lengths_px({font_size = 16}, resolved)
+	}
+	offsets := [4]f64{-4, -2, 0, 4}
+	return max(base + offsets[index], 0)
+}
+
+@(private = "file")
+radius_field :: proc(frame: ^Design, id: string, radius: f64) {
+	ctx := &doui_host.ctx
+	vars := app_theme()
+	if vars == nil || "radius" not_in vars.vars {
+		radius_number(id, radius)
+		return
+	}
+
+	declared, _ := strings.replace_all(design.style_declared(frame.doc, id, "border-radius"), " ", "", tick_alloc())
+	token := -1
+	for entry, i in RADIUS_TOKENS {
+		wanted, _ := strings.replace_all(entry[1], " ", "", tick_alloc())
+		derived, _ := strings.replace_all(design.DERIVED_RADII[i][1], " ", "", tick_alloc())
+		if declared == wanted || declared == derived {
+			token = i
+		}
+	}
+
+	anchor := doui.make_id(ctx, #location())
+	menu_id := doui.sub_id(anchor, 1)
+	if token >= 0 {
+		result := doui.interact(ctx, anchor)
+		box := doui.Box {
+			dir       = .Row,
+			width     = doui.grow(),
+			height    = doui.fixed(ROW_H),
+			padding   = doui.pad(8, 0),
+			gap       = 8,
+			align     = .Center,
+			radius    = theme.RADIUS_MD,
+			fill      = theme.SURFACE_RAISED,
+			clickable = true,
+			cursor    = .Pointer,
+			role      = .Button,
+			label     = "Corner radius",
+		}
+		if result.hovered || doui.menu_open(ctx, menu_id) {
+			box.border = theme.LINE
+			box.border_width = 1
+		}
+		doui.enter_node(ctx, anchor, box)
+		dk_label(RADIUS_TOKENS[token][0], {variant = .Compact, width = doui.grow()})
+		dk_icon(.Chevron_Down, theme.MUTED, 12)
+		doui.leave(ctx)
+		if dk_press(result) {
+			doui.toggle_menu(ctx, menu_id)
+		}
+	} else {
+		doui.enter_node(ctx, anchor, {dir = .Row, width = doui.grow(), gap = 4, align = .Center})
+		radius_number(id, radius)
+		if dk_icon_button(.Chevron_Down, "Theme corners", on = doui.menu_open(ctx, menu_id), size = 20) {
+			doui.toggle_menu(ctx, menu_id)
+		}
+		doui.leave(ctx)
+	}
+
+	if doui.menu(ctx, {}, {id = menu_id, anchor = anchor, width = 200}) {
+		dark := frame.doc.dark
+		for entry, i in RADIUS_TOKENS {
+			shortcut := tprintf("%spx", format_num(radius_token_px(vars, i, dark)))
+			if doui.menu_item(ctx, entry[0], {checked = i == token, shortcut = shortcut, key = u64(i)}) {
+				set_css(id, "border-radius", entry[1])
+			}
+		}
+		if token >= 0 {
+			doui.menu_separator(ctx)
+			if doui.menu_item(ctx, "Custom") {
+				set_css(id, "border-radius", design.css_px(radius, tick_alloc()))
+			}
+		}
+	}
+}
+
+@(private = "file")
+radius_number :: proc(id: string, radius: f64) {
+	typed, done := dk_field(
+		format_num(radius),
+		{
+			name = "insp-radius",
+			prefix_icon = .Radius,
+			style = .Filled,
+			variant = .Compact,
+			label = "Corner radius",
+			height = doui.fixed(ROW_H),
+		},
+	)
+	if new_radius, ok := number_of(typed, done, radius); ok {
+		set_css(id, "border-radius", design.css_px(max(new_radius, 0), tick_alloc()))
 	}
 }
 

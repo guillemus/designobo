@@ -22,6 +22,12 @@ Picker_Target :: enum u8 {
 	None,
 	Page,
 	Css,
+	Theme_Var,
+}
+
+Picker_Tab :: enum u8 {
+	Theme,
+	Custom,
 }
 
 Picker_Drag :: enum u8 {
@@ -42,6 +48,7 @@ Picker :: struct {
 	value:       f32,
 	alpha:       f32,
 	drag:        Picker_Drag,
+	tab:         Picker_Tab,
 	eyedropping: bool,
 	page_colors: [PICKER_PAGE_COLORS]Color,
 	page_count:  int,
@@ -66,8 +73,16 @@ color_picker_toggle :: proc(target: Picker_Target, id, prop, title: string, colo
 	picker.drag = .None
 	picker.eyedropping = false
 	picker.opened_tick = clock.ticks
+	picker.tab = .Custom
+	if picker_themed() && (current_token(id, prop) != "" || color.a == 0) {
+		picker.tab = .Theme
+	}
 	picker_set(color)
 	picker_collect_page_colors()
+}
+
+picker_themed :: proc() -> bool {
+	return picker.target == .Css && app_theme() != nil
 }
 
 picker_targets :: proc(target: Picker_Target, id, prop: string) -> bool {
@@ -101,13 +116,23 @@ picker_apply :: proc() {
 	case .Page:
 		set_canvas_color(color, true)
 	case .Css:
-		set_css(picker.id, picker.prop, css_color({color.r, color.g, color.b, color.a}))
+		value := css_color({color.r, color.g, color.b, color.a})
+		if picker.prop == "border-color" && !node_has_stroke(picker.id) {
+			set_css(picker.id, "border", tprintf("1px solid %s", value))
+		} else {
+			set_css(picker.id, picker.prop, value)
+		}
+	case .Theme_Var:
+		theme_editor_set(picker.prop, css_color({color.r, color.g, color.b, color.a}))
 	}
 }
 
 @(private = "file")
 picker_still_valid :: proc() -> bool {
-	if picker.page != app.page || app.focus {
+	if picker.target == .Theme_Var {
+		return theme_editor.open
+	}
+	if picker.page != app.page || app.focus || theme_editor.open {
 		return false
 	}
 
@@ -118,6 +143,7 @@ picker_still_valid :: proc() -> bool {
 		return len(app.selection) == 0
 	case .Css:
 		return len(app.selection) == 1 && app.selection[0] == picker.id
+	case .Theme_Var:
 	}
 	return false
 }
@@ -143,7 +169,7 @@ color_picker :: proc() {
 		return
 	}
 
-	if picker_escape() {
+	if picker.target != .Theme_Var && picker_escape() {
 		if picker.eyedropping {
 			picker.eyedropping = false
 		} else {
@@ -152,7 +178,7 @@ color_picker :: proc() {
 		}
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	id := doui.make_id(ctx, #location(), 0)
 	previous, has_rect := ctx.previous[id]
 	mouse := ctx.pointer.pos
@@ -160,7 +186,7 @@ color_picker :: proc() {
 		ctx.pointer.pressed[.Left] &&
 		has_rect &&
 		!doui.rect_contains(previous.rect, mouse) &&
-		!contains(inspector_state.panel, mouse) &&
+		(picker.target == .Theme_Var || !contains(inspector_state.panel, mouse)) &&
 		!picker.eyedropping &&
 		clock.ticks != picker.opened_tick
 	if pressed_outside {
@@ -172,8 +198,20 @@ color_picker :: proc() {
 	if picker.page_count == 0 {
 		picker_h -= 56
 	}
+	if picker_themed() {
+		picker_h += 44
+	}
+	if has_rect {
+		picker_h = previous.rect.h
+	}
 	picker_x := inspector_rect().x - INSET - PICKER_W
 	picker_y := clamp(picker.anchor.y, TITLE_H, max(platform.state.h - picker_h - INSET, TITLE_H))
+	if picker.target == .Theme_Var {
+		picker_x = picker.anchor.x + picker.anchor.w + 8
+		if picker_x + PICKER_W > platform.state.w - INSET {
+			picker_x = picker.anchor.x - PICKER_W - 8
+		}
+	}
 
 	panel := doui.Box {
 		width = doui.fixed(PICKER_W),
@@ -198,21 +236,46 @@ color_picker :: proc() {
 		gap    = 4,
 		align  = .Center,
 	}
+	custom := !picker_themed() || picker.tab == .Custom
 	if doui.row(ctx, title_row) {
 		dk_label(picker.title, {variant = .Label, weight = .Semibold, tone = .Secondary, width = doui.grow()})
-		if dk_icon_button(.Eyedropper, "Pick a color from the canvas", on = picker.eyedropping, size = 20) {
-			picker.eyedropping = !picker.eyedropping
-		}
-		if dk_icon_button(.Close, "Close", size = 20) {
-			color_picker_close()
+		if picker.target == .Theme_Var {
+			dk_label(
+				tprintf("--%s · %s", picker.prop, theme_editor.dark ? "dark" : "light"),
+				{variant = .Label, tone = .Muted},
+			)
+		} else {
+			if custom &&
+			   dk_icon_button(.Eyedropper, "Pick a color from the canvas", on = picker.eyedropping, size = 20) {
+				picker.eyedropping = !picker.eyedropping
+			}
+			if dk_icon_button(.Close, "Close", size = 20) {
+				color_picker_close()
+			}
 		}
 	}
 
-	picker_area()
-	picker_hue_bar()
-	picker_alpha_bar()
-	picker_value_row()
-	picker_page_row()
+	if picker_themed() {
+		picked := Picker_Tab(dk_segmented({"Theme", "Custom"}, int(picker.tab)))
+		if picked != picker.tab {
+			picker.tab = picked
+			picker.eyedropping = false
+		}
+	}
+
+	if custom {
+		picker_area()
+		picker_hue_bar()
+		if picker.target != .Theme_Var {
+			picker_alpha_bar()
+		}
+		picker_value_row()
+		if picker.target != .Theme_Var {
+			picker_page_row()
+		}
+	} else {
+		picker_theme_list()
+	}
 	doui.layer_end(ctx)
 
 	if picker.drag != .None && !platform.state.down {
@@ -233,7 +296,7 @@ picker_slider :: proc(
 	Rect,
 	bool,
 ) {
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	box := doui.Box {
 		width     = doui.fixed(PICKER_AREA_W),
 		height    = doui.fixed(height),
@@ -245,7 +308,7 @@ picker_slider :: proc(
 	if result.pressed && ctx.pointer.pressed[.Left] {
 		picker.drag = drag
 	}
-	rect := dui_rect(result.rect)
+	rect := doui_rect(result.rect)
 	return rect, picker.drag == drag && platform.state.down && rect.w > 0
 }
 
@@ -375,7 +438,7 @@ picker_value_row :: proc() {
 		radius = theme.RADIUS_MD,
 		fill = theme.SURFACE_RAISED,
 	}
-	if doui.row(&dui.ctx, row) {
+	if doui.row(&doui_host.ctx, row) {
 		dk_host({width = doui.fixed(16), height = doui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
 
 		if new_color, ok := hex_input("picker-hex", color, "Hex"); ok {
@@ -396,7 +459,7 @@ picker_page_row :: proc() {
 		return
 	}
 
-	ctx := &dui.ctx
+	ctx := &doui_host.ctx
 	current := picker_color()
 	if doui.column(ctx, {width = doui.grow(), gap = 6}) {
 		dk_label("On this page", {variant = .Meta, weight = .Medium, tone = .Muted})
