@@ -41,15 +41,9 @@ FP_UI :: theme.TYPE_BODY
 FP_NAME :: theme.TYPE_EMPHASIS
 FP_SAMPLE_TYPE :: theme.TYPE_HEADING
 
-when ODIN_OS == .Darwin {
-	FP_THIS_COMPUTER :: "this Mac"
-	FP_ON_THIS_COMPUTER :: "on this Mac"
-	FP_INSTALLED_TITLE :: "Installed on this Mac"
-} else {
-	FP_THIS_COMPUTER :: "this computer"
-	FP_ON_THIS_COMPUTER :: "on this computer"
-	FP_INSTALLED_TITLE :: "Installed on this computer"
-}
+FP_THIS_COMPUTER :: "this Mac"
+FP_ON_THIS_COMPUTER :: "on this Mac"
+FP_INSTALLED_TITLE :: "Installed on this Mac"
 
 Font_Pick_Category :: enum u8 {
 	All,

@@ -1,5 +1,17 @@
 package prof
 
+import "base:intrinsics"
+import "base:runtime"
+import "core:c"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sys/darwin"
+import CF "core:sys/darwin/CoreFoundation"
+import "core:sys/posix"
+
+VIDEO_ENCODER :: "h264_videotoolbox"
+
 MAX_THREADS :: 48
 
 Thread_Cpu :: struct {
@@ -10,4 +22,210 @@ Thread_Cpu :: struct {
 Gpu_Sample :: struct {
 	utilization: [3]i32,
 	mem:         u64,
+}
+
+foreign import system "system:System"
+foreign import metal "system:Metal.framework"
+foreign import iokit "system:IOKit.framework"
+foreign import corefoundation "system:CoreFoundation.framework"
+
+@(private = "file")
+foreign system {
+	pthread_setname_np :: proc(name: cstring) -> i32 ---
+	mach_task_self_: u32
+	task_threads :: proc(task: u32, list: ^[^]u32, count: ^u32) -> i32 ---
+	thread_info :: proc(th: u32, flavor: u32, info: rawptr, count: ^u32) -> i32 ---
+	mach_port_deallocate :: proc(task: u32, name: u32) -> i32 ---
+	vm_deallocate :: proc(task: u32, addr: uintptr, size: uintptr) -> i32 ---
+}
+
+@(objc_class = "NSObject")
+@(private = "file")
+Mtl_Device :: struct {
+	using _: intrinsics.objc_object,
+}
+
+@(private = "file")
+foreign metal {
+	MTLCreateSystemDefaultDevice :: proc() -> ^Mtl_Device ---
+}
+
+@(private = "file")
+foreign iokit {
+	IOServiceMatching :: proc(name: cstring) -> rawptr ---
+	IOServiceGetMatchingService :: proc(port: u32, matching: rawptr) -> u32 ---
+	IORegistryEntryCreateCFProperty :: proc(entry: u32, key: rawptr, allocator: rawptr, options: u32) -> rawptr ---
+}
+
+@(private = "file")
+foreign corefoundation {
+	CFDictionaryGetValue :: proc(d: rawptr, key: rawptr) -> rawptr ---
+	CFRelease :: proc(o: rawptr) ---
+	CFNumberGetValue :: proc(num: rawptr, type: c.long, value: rawptr) -> b8 ---
+}
+
+set_thread_name :: proc(name: string) {
+	pthread_setname_np(strings.clone_to_cstring(name, runtime.heap_allocator()))
+}
+
+footprint :: proc() -> u64 {
+	info: darwin.rusage_info_v0
+	pid := posix.getpid()
+	if darwin.proc_pid_rusage(pid, .V0, &info) != 0 {
+		return 0
+	}
+
+	return info.ri_phys_footprint
+}
+
+gpu_allocated :: proc() -> int {
+	device := MTLCreateSystemDefaultDevice()
+	if device == nil {
+		return 0
+	}
+	defer intrinsics.objc_send(nil, device, "release")
+
+	allocated := intrinsics.objc_send(uint, device, "currentAllocatedSize")
+	return int(allocated)
+}
+
+Gpu_Stats :: struct {
+	service:  u32,
+	perf_key: rawptr,
+	keys:     [4]rawptr,
+}
+
+gpu_stats_open :: proc() -> Gpu_Stats {
+	stats: Gpu_Stats
+	UTF8 :: 0x08000100
+
+	matching := IOServiceMatching("IOAccelerator")
+	stats.service = IOServiceGetMatchingService(0, matching)
+	stats.perf_key = cf_string("PerformanceStatistics", UTF8)
+	stats.keys = {
+		cf_string("Device Utilization %", UTF8),
+		cf_string("Renderer Utilization %", UTF8),
+		cf_string("Tiler Utilization %", UTF8),
+		cf_string("In use system memory", UTF8),
+	}
+
+	return stats
+}
+
+gpu_stats_read :: proc(stats: ^Gpu_Stats) -> Gpu_Sample {
+	sample: Gpu_Sample
+	if stats.service == 0 {
+		return sample
+	}
+
+	perf_stats := IORegistryEntryCreateCFProperty(stats.service, stats.perf_key, nil, 0)
+	if perf_stats == nil {
+		return sample
+	}
+	defer CFRelease(perf_stats)
+
+	SINT64 :: 4
+	for key, i in stats.keys {
+		value: i64
+		number := CFDictionaryGetValue(perf_stats, key)
+		if number == nil || !CFNumberGetValue(number, SINT64, &value) {
+			continue
+		}
+
+		if i < len(sample.utilization) {
+			sample.utilization[i] = i32(value)
+		} else {
+			sample.mem = u64(value)
+		}
+	}
+
+	return sample
+}
+
+@(private = "file")
+Thread_Identifier_Info :: struct {
+	thread_id:      u64,
+	thread_handle:  u64,
+	dispatch_qaddr: u64,
+}
+
+@(private = "file")
+Thread_Extended_Info :: struct {
+	user_time:   u64,
+	system_time: u64,
+	cpu_usage:   i32,
+	policy:      i32,
+	run_state:   i32,
+	flags:       i32,
+	sleep_time:  i32,
+	curpri:      i32,
+	priority:    i32,
+	maxpriority: i32,
+	name:        [64]u8,
+}
+
+threads :: proc(out: []Thread_Cpu, names: ^map[u64]string) -> int {
+	THREAD_IDENTIFIER_INFO :: 4
+	THREAD_EXTENDED_INFO :: 5
+
+	thread_list: [^]u32
+	count: u32
+	task := mach_task_self_
+	if task_threads(task, &thread_list, &count) != 0 {
+		return 0
+	}
+
+	found := 0
+	for i in 0 ..< int(count) {
+		thread := thread_list[i]
+		defer mach_port_deallocate(task, thread)
+
+		if found >= len(out) {
+			continue
+		}
+
+		identifier_info: Thread_Identifier_Info
+		info_count := u32(size_of(identifier_info) / size_of(u32))
+		if thread_info(thread, THREAD_IDENTIFIER_INFO, &identifier_info, &info_count) != 0 {
+			continue
+		}
+
+		extended_info: Thread_Extended_Info
+		info_count = u32(size_of(extended_info) / size_of(u32))
+		if thread_info(thread, THREAD_EXTENDED_INFO, &extended_info, &info_count) != 0 {
+			continue
+		}
+
+		thread_cpu := Thread_Cpu {
+			id     = identifier_info.thread_id,
+			cpu_ns = extended_info.user_time + extended_info.system_time,
+		}
+		out[found] = thread_cpu
+		found += 1
+
+		if identifier_info.thread_id not_in names {
+			thread_name := cstring(raw_data(extended_info.name[:]))
+			names[identifier_info.thread_id] = strings.clone(string(thread_name))
+		}
+	}
+
+	vm_deallocate(task, uintptr(thread_list), uintptr(count) * size_of(u32))
+
+	return found
+}
+
+cpu_sampler_start :: proc(out_path: string) -> (os.Process, bool) {
+	SAMPLE_SECONDS :: "3600"
+	SAMPLE_INTERVAL_MS :: "1"
+
+	pid := fmt.tprint(posix.getpid())
+	command := []string{"/usr/bin/sample", pid, SAMPLE_SECONDS, SAMPLE_INTERVAL_MS, "-mayDie", "-file", out_path}
+	process, err := os.process_start({command = command})
+
+	return process, err == nil
+}
+
+@(private = "file")
+cf_string :: proc(s: cstring, encoding: u32) -> rawptr {
+	return rawptr(CF.StringCreateWithCString(nil, s, CF.StringEncoding(encoding)))
 }

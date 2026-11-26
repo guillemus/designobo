@@ -25,7 +25,7 @@ Blob :: distinct []u8
 BUSY_TIMEOUT_MS :: 2000
 
 // $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else main.db in
-// Application Support (~/.local/share/designobo on Linux). ":memory:" keeps nothing.
+// Application Support. ":memory:" keeps nothing.
 path :: proc() -> string {
 	if env_path := os.get_env("DESIGNOBO_DB", context.temp_allocator); env_path != "" {
 		return env_path
@@ -36,15 +36,7 @@ path :: proc() -> string {
 	}
 
 	home := os.get_env("HOME", context.temp_allocator)
-	when ODIN_OS == .Darwin {
-		return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
-	} else {
-		if xdg_data_home := os.get_env("XDG_DATA_HOME", context.temp_allocator); xdg_data_home != "" {
-			return fmt.tprintf("%s/designobo/main.db", xdg_data_home)
-		}
-
-		return fmt.tprintf("%s/.local/share/designobo/main.db", home)
-	}
+	return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
 }
 
 open :: proc(busy_ms := 0) -> bool {

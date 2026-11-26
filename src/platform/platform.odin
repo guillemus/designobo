@@ -263,16 +263,10 @@ mods_of :: proc(keymod: sdl.Keymod) -> Mods {
 		mods += {.Alt}
 	}
 
-	ctrl := .LCTRL in keymod || .RCTRL in keymod
-	gui := .LGUI in keymod || .RGUI in keymod
-	when ODIN_OS != .Darwin {
-		ctrl, gui = gui, ctrl
-	}
-
-	if ctrl {
+	if .LCTRL in keymod || .RCTRL in keymod {
 		mods += {.Ctrl}
 	}
-	if gui {
+	if .LGUI in keymod || .RGUI in keymod {
 		mods += {.Cmd}
 	}
 

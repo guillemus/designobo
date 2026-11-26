@@ -103,9 +103,6 @@ doui_init :: proc() {
 		clipboard_set = doui_clipboard_set,
 		image         = doui_image,
 	}
-	when ODIN_OS != .Darwin {
-		host.platform = .Linux
-	}
 	doui.context_init(&doui_host.ctx, host)
 	doui_host.ctx.styles = doui_styles()
 	doui_host.ctx.fonts = doui.Font_Set {

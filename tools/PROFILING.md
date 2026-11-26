@@ -157,11 +157,10 @@ stack. Beside it:
   stacks at the first Odin function; the dev build has whole stacks.
 
 Zones are `prof.zone("name")` (`src/prof`) at the top of a scope; add one wherever a frame needs
-splitting. Off, a zone costs a thread-local store. The macOS-only measurements (footprint, Metal,
-IOKit GPU stats, mach threads, `sample`) live in `src/prof/process_darwin.odin`; other systems
-get the no-op fallbacks in `process_other.odin`. While recording the main thread spends about 0.3 ms per
-captured frame on the video (shown as `video capture` and `video copy`); encoding and sampling run
-on their own threads and in ffmpeg and `sample`.
+splitting. Off, a zone costs a thread-local store. The process measurements (footprint, Metal,
+IOKit GPU stats, mach threads, `sample`) live in `src/prof/process.odin`. While recording the main
+thread spends about 0.3 ms per captured frame on the video (shown as `video capture` and
+`video copy`); encoding and sampling run on their own threads and in ffmpeg and `sample`.
 
 Gotchas: xctrace's Allocations template hangs at launch on this
 app; use `mem`. Short scenarios with one action make the whole trace about it.

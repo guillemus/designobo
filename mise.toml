@@ -35,11 +35,11 @@ run = [
 
 # The renderer's WGSL shader, translated to Metal for the SDL GPU API.
 [tasks."build:shader"]
-description = "Translate src/render/gpu.wgsl into src/render/gpu.metal and gpu.spv"
-sources = ["src/render/gpu.wgsl", "src/render/msl.nu", "src/render/spv.nu"]
-outputs = ["src/render/gpu.metal", "src/render/gpu.spv"]
+description = "Translate src/render/gpu.wgsl into src/render/gpu.metal"
+sources = ["src/render/gpu.wgsl", "src/render/msl.nu"]
+outputs = ["src/render/gpu.metal"]
 dir = "src/render"
-run = ["./msl.nu", "./spv.nu"]
+run = "./msl.nu"
 
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
@@ -97,7 +97,7 @@ run = [
   "odin check src -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion -vet-unused -vet-using-stmt -strict-style",
-  "src/render/msl.nu --check && src/render/spv.nu --check",
+  "src/render/msl.nu --check",
   "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
 ]
 
@@ -139,12 +139,6 @@ run = "tools/doui-sync.nu"
 description = "Package the optimized app and the licenses into build/Designobo.app"
 depends = ["build"]
 run = "tools/bundle.nu"
-
-[tasks."build:linux"]
-description = "Build the Linux AppImage into build/linux/ARCH (x86_64, or aarch64)"
-depends = ["build:shader"]
-usage = 'arg "[arch]" default="x86_64"'
-run = "tools/linux/build.nu $usage_arch"
 
 [tasks."app:install"]
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"

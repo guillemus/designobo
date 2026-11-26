@@ -16,7 +16,6 @@ credit_libraries := [?]Credit {
 	{"SDL", "Zlib", "https://libsdl.org"},
 	{"SQLite", "Public domain", "https://sqlite.org"},
 	{"curl", "curl", "https://curl.se"},
-	{"stb_image", "MIT / Public domain", "https://github.com/nothings/stb"},
 	{"Odin core", "Zlib", "https://odin-lang.org"},
 }
 

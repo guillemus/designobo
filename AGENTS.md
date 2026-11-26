@@ -17,8 +17,6 @@ There are two designobos:
 - Scripted runs (`DESIGNOBO_DO`) of the dev build need `DESIGNOBO_HZ=60`. On a 120 Hz display it has no
   frame time left for text and pictures, so they never draw and `idle` gives up after 60 s.
 
-- Linux: `mise build:linux` builds an AppImage in Docker (`tools/linux`). `odin check src -target:linux_amd64` type-checks it from macOS. Code only macOS has goes in `*_darwin.odin`, with a `*_other.odin` beside it.
-
 - Don't edit `vendor/` without asking first. doui changes go in the doui repo (`~/projects/doui`); then run `mise doui:sync` to copy it into `vendor/doui`.
 
 - When you add or remove a library or font that ships in the app, update `src/credits.odin` and put its license text in `licenses/` (fonts: `assets/fonts/`).

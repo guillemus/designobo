@@ -47,19 +47,10 @@ installed_scan: Installed_Scan
 
 installed_dirs :: proc() -> []string {
 	home := os.get_env("HOME", context.temp_allocator)
-	when ODIN_OS == .Darwin {
-		dirs := []string {
-			"/System/Library/Fonts",
-			"/Library/Fonts",
-			strings.concatenate({home, "/Library/Fonts"}, context.temp_allocator),
-		}
-	} else {
-		dirs := []string {
-			"/usr/share/fonts",
-			"/usr/local/share/fonts",
-			strings.concatenate({home, "/.local/share/fonts"}, context.temp_allocator),
-			strings.concatenate({home, "/.fonts"}, context.temp_allocator),
-		}
+	dirs := []string {
+		"/System/Library/Fonts",
+		"/Library/Fonts",
+		strings.concatenate({home, "/Library/Fonts"}, context.temp_allocator),
 	}
 	return slice.clone(dirs, context.temp_allocator)
 }

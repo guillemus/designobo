@@ -36,7 +36,8 @@ path :: proc() -> string {
 		return fmt.tprintf("%s/tmp/designobo.log", checkout)
 	}
 
-	return platform_path()
+	home := os.get_env("HOME", context.temp_allocator)
+	return fmt.tprintf("%s/Library/Logs/Designobo/designobo.log", home)
 }
 
 old_path :: proc() -> string {
