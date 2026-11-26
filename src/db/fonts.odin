@@ -52,6 +52,14 @@ put_font :: proc(key: string, bytes: []u8) {
 	exec(query, key, Blob(bytes))
 }
 
+delete_font :: proc(key: string) {
+	query :: `
+		DELETE FROM fonts
+		WHERE key = ?`
+
+	exec(query, key)
+}
+
 starred_fonts :: proc(allocator := context.allocator) -> [dynamic]string {
 	query :: `
 		SELECT family

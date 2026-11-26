@@ -122,6 +122,21 @@ register_font :: proc(font: Font) {
 	sync.atomic_store_explicit(&custom_fonts, next_fonts, .Release)
 }
 
+unregister_font :: proc(family: string) {
+	context.allocator = runtime.heap_allocator()
+	next_fonts := new(map[string]Font)
+	next_fonts^ = make(map[string]Font)
+	if old_fonts := sync.atomic_load_explicit(&custom_fonts, .Acquire); old_fonts != nil {
+		for family_key, old_font in old_fonts {
+			if family_key != lower(family) {
+				next_fonts[family_key] = old_font
+			}
+		}
+	}
+
+	sync.atomic_store_explicit(&custom_fonts, next_fonts, .Release)
+}
+
 google_font_list :: proc() -> []Font {
 	load_fonts()
 	return google_fonts[:]

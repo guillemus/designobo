@@ -237,6 +237,20 @@ font_family_arrived :: proc(family: string) {
 	scene_changed()
 }
 
+font_family_gone :: proc(family: string) {
+	for &style, style_idx in state.styles {
+		if strings.equal_fold(style.family, family) {
+			style.state = .Failed
+			style.retrying = true
+			style.failed_at = host_now()
+			host_font_load(i32(style_idx), style.family, style.weight, b32(style.italic))
+		}
+	}
+
+	font_invalidate()
+	scene_changed()
+}
+
 @(private = "file")
 parse_style :: proc(words: []u32) -> (faces: []u16, ok: bool) {
 	if len(words) < 3 {

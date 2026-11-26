@@ -166,6 +166,56 @@ install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 	return strings.clone(info.family), ""
 }
 
+remove_custom_font :: proc(family: string) {
+	keys := db.custom_font_keys(context.temp_allocator)
+	db.begin()
+	for key in keys {
+		parts := strings.split(key, "/", context.temp_allocator)
+		if len(parts) == 4 && strings.equal_fold(parts[1], family) {
+			db.delete_font(key)
+		}
+	}
+	db.set_font_starred(family, false)
+	db.commit()
+
+	design.unregister_font(family)
+	load_custom_fonts()
+	render.font_family_gone(family)
+}
+
+font_uses :: proc(project: i64, family: string) -> int {
+	wanted := strings.to_lower(family, context.temp_allocator)
+	uses := 0
+	for frame_id in db.frames_placing(project, family, context.temp_allocator) {
+		html, ok := db.frame_html(frame_id, context.temp_allocator)
+		if !ok {
+			continue
+		}
+
+		rest := strings.to_lower(html, context.temp_allocator)
+		for {
+			at := strings.index(rest, "font")
+			if at < 0 {
+				break
+			}
+			rest = rest[at + len("font"):]
+			if !strings.has_prefix(rest, ":") && !strings.has_prefix(rest, "-family:") {
+				continue
+			}
+
+			value_end := strings.index_any(rest, ";\"}")
+			if value_end < 0 {
+				value_end = len(rest)
+			}
+			if strings.contains(rest[:value_end], wanted) {
+				uses += 1
+			}
+		}
+	}
+
+	return uses
+}
+
 nearest_weight :: proc(available: []int, want: int) -> int {
 	if len(available) == 0 {
 		return want
