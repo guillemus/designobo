@@ -1269,17 +1269,6 @@ draw_labels :: proc(view: Rect) {
 	}
 }
 
-frame_selected :: proc(frame: ^Frame) -> bool {
-	id := frame_id(frame)
-	selection := string(state.selection[:])
-	for line in strings.split_lines_iterator(&selection) {
-		if line == id {
-			return true
-		}
-	}
-	return false
-}
-
 // The frame's name above its top-left corner, cut with an ellipsis at the frame's width
 // and hidden when it has no room (label_band).
 draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
@@ -1289,7 +1278,7 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 	if outline_pad(frame) > 0 {
 		color = OUTLINE_COLOR
 	}
-	if frame_selected(frame) {
+	if frame_id(frame) in state.selected {
 		color = SELECT_COLOR
 	}
 
@@ -1387,6 +1376,13 @@ set_highlight_ids :: proc(kind: int, ids: string) {
 
 	clear(list)
 	append(list, ids)
+	if list == &state.selection {
+		clear(&state.selected)
+		selection := string(state.selection[:])
+		for id in strings.split_lines_iterator(&selection) {
+			state.selected[id] = {}
+		}
+	}
 	if list == &state.presence {
 		scene_moved()
 	} else {
@@ -1422,6 +1418,14 @@ draw_highlights :: proc() {
 
 			defer state.batch.space = DEVICE_SPACE
 			stroke_w := width * state.pixel_ratio
+			if state.batch.space.xform == MAT2_IDENTITY {
+				pad := stroke_w + 1
+				view_w := f32(state.css_w * state.pixel_ratio)
+				view_h := f32(state.css_h * state.pixel_ratio)
+				if box.x - pad > view_w || box.y - pad > view_h || box.x + box.w + pad < 0 || box.y + box.h + pad < 0 {
+					continue
+				}
+			}
 
 			outline := Instance {
 				rect   = {box.x, box.y, box.w, box.h},

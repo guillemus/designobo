@@ -449,10 +449,7 @@ sidebar_head :: proc() {
 		}
 		ui.spacer()
 
-		switch panels.tab {
-		case .Layers:
-			current_page_button()
-		case .Pages:
+		if panels.tab == .Pages {
 			new_page_button()
 		}
 	}
@@ -491,44 +488,6 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 			tone = .Secondary
 		}
 		ui.label(name, {variant = .Compact, weight = .Semibold, tone = tone})
-	}
-}
-
-@(private = "file")
-current_page_button :: proc() {
-	page_name := ""
-	for listed_page in app.pages {
-		if listed_page.id == app.page {
-			page_name = listed_page.name
-		}
-	}
-
-	if ui.open(
-		{
-			dir = .Row,
-			width = ui.fit(0, 150),
-			height = ui.fixed(ROW_H),
-			padding = {left = 6, right = 6},
-			gap = 6,
-			align = .Center,
-			radius = theme.RADIUS_MD,
-			role = "button",
-			label = "Pages",
-		},
-	) {
-		if ui.pressed() {
-			panels.tab = .Pages
-		}
-		ui.clickable()
-
-		color := theme.MUTED
-		if ui.is_hot() {
-			ui.fill(theme.SURFACE_RAISED)
-			color = theme.INK_SECONDARY
-		}
-		ui.icon(.Folder, color, 14)
-		ui.label(page_name, {variant = .Compact, color = color})
-		ui.tooltip("Pages")
 	}
 }
 

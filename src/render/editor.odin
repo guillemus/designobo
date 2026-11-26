@@ -936,18 +936,7 @@ snap_rect :: proc(id: string, rect: [4]f64, edges: Snap_Edges, threshold: f64) -
 // move, the raised frames, children included).
 snap_skips :: proc(frame: ^Frame, id: string) -> bool {
 	own_id := frame_id(frame)
-	if own_id == id || frame.raised {
-		return true
-	}
-
-	selection := string(state.selection[:])
-	for selected_id in strings.split_lines_iterator(&selection) {
-		if selected_id == own_id {
-			return true
-		}
-	}
-
-	return false
+	return own_id == id || frame.raised || own_id in state.selected
 }
 
 // Moves and resizes a frame's root box live, while its handles are dragged.
