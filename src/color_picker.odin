@@ -63,6 +63,7 @@ color_picker_toggle :: proc(target: Picker_Target, id, prop, title: string, colo
 		return
 	}
 
+	font_picker_close()
 	picker_alloc := swap(&picker.mem)
 	picker.target = target
 	picker.id = strings.clone(id, picker_alloc)

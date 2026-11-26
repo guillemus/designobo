@@ -614,6 +614,7 @@ canvas_keys :: proc() {
 		text_edit_keys()
 		return
 	}
+	if font_picker.open do return
 
 	for &event in platform.state.events {
 		if event.used || event.kind != .Key {
