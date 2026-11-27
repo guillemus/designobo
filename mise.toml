@@ -130,10 +130,9 @@ description = "Open the animation viewer, or render a scene's frames"
 depends = ["build:shader"]
 run = "tools/motion/run.nu"
 
-# pending to refactor this out into proper github repository
-[tasks."dui:sync"]
-description = "Build dui (DUI_DIR, default ~/projects/dui) and copy it into vendor/dui"
-run = "tools/dui-sync.nu"
+[tasks."vendor:sync"]
+description = "Build local checkouts of dependencies (all, or the ones named) and copy them into vendor/"
+run = "tools/vendor-sync.nu {{arg(name='names', var=true, default='')}}"
 
 [tasks."build:app"]
 description = "Package the optimized app and the licenses into build/Designobo.app"
