@@ -1,7 +1,7 @@
 package motion
 
-import "../render"
-import "../theme"
+import "app:render"
+import "app:theme"
 import "core:math"
 
 Color :: render.Color

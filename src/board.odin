@@ -1,15 +1,15 @@
 package designobo
 
+import "app:db"
+import "app:design"
+import "app:platform"
+import "app:render"
 import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "design"
-import "platform"
-import "render"
 
 with_children :: proc(ids: []string) -> []string {
 	result := make([dynamic]string, tick_alloc())

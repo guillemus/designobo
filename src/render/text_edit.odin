@@ -1,7 +1,6 @@
 package renderer
 
-import "../../vendor/dui/vendor/unibreak"
-import "../arena"
+import "app:arena"
 import "base:runtime"
 import "core:c"
 import "core:mem/virtual"
@@ -9,6 +8,7 @@ import "core:strconv"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
+import "libs:dui/libs/unibreak"
 
 // Editing a text node in place, like Figma: the text, caret, selection and IME composition are
 // drawn here, while the host (internal/views/scripts/design_text.ts) feeds keys and input from a

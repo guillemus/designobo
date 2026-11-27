@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:strings"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 when ODIN_OS != .Darwin {
 	#panic("dui: the native host supports macOS only for now")

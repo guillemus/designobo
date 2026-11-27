@@ -2,7 +2,7 @@
 #+private
 package dui
 
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 Unit_Kind :: distinct u8
 

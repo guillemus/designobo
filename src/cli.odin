@@ -1,13 +1,13 @@
 package designobo
 
+import "app:db"
+import "app:design"
 import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "design"
 
 // The agent CLI: `designobo ls 3` and friends read and edit the database the open app keeps, and
 // exit before any window opens. The app notices the writes and reloads.

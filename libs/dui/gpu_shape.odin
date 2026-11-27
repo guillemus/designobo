@@ -5,9 +5,9 @@ package dui
 import "core:c"
 import "core:slice"
 import "core:unicode/utf8"
-import harfbuzz "vendor/harfbuzz"
-import sheenbidi "vendor/sheenbidi"
-import unibreak "vendor/unibreak"
+import harfbuzz "libs/harfbuzz"
+import sheenbidi "libs/sheenbidi"
+import unibreak "libs/unibreak"
 
 Text_Glyph :: struct {
 	id:       u32,

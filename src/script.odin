@@ -1,8 +1,10 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "arena"
+import "app:arena"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:c/libc"
 import "core:fmt"
 import "core:hash"
@@ -14,10 +16,8 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 // Driving the app without a person, for checking it end to end: $DESIGNOBO_DO holds steps,
 // ; apart, or `designobo ctl` sends them to a running app. Each step takes at least a frame, and

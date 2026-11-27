@@ -1,8 +1,8 @@
 package designobo
 
-import sdl "../vendor/dui/vendor/sdl3"
-import "look"
-import "platform"
+import "app:look"
+import "app:platform"
+import sdl "libs:dui/libs/sdl3"
 
 Mods :: platform.Mods
 Input_Event :: platform.Input_Event

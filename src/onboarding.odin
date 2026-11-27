@@ -1,14 +1,14 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "arena"
+import "app:arena"
+import "app:db"
+import "app:look"
+import "app:motion"
+import "app:platform"
+import "app:theme"
 import "core:mem/virtual"
-import "db"
-import "look"
-import "motion"
-import "platform"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 WELCOME_FADE_S :: f32(0.6)
 SETUP_HOLD_S :: f32(0.5)

@@ -1,5 +1,8 @@
 package designobo
 
+import "app:platform"
+import "app:prof"
+import "app:render"
 import "base:runtime"
 import "core:c/libc"
 import "core:fmt"
@@ -8,9 +11,6 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
-import "platform"
-import "prof"
-import "render"
 
 @(private = "file")
 trace_file: ^libc.FILE

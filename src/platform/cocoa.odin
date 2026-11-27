@@ -1,9 +1,9 @@
 package platform
 
-import sdl "../../vendor/dui/vendor/sdl3"
 import "base:intrinsics"
 import "base:runtime"
 import objc "core:sys/darwin/ObjectiveC"
+import sdl "libs:dui/libs/sdl3"
 
 native_cursors :: proc() -> [Cursor]rawptr {
 	return {

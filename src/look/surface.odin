@@ -1,6 +1,6 @@
 package look
 
-import "../theme"
+import "app:theme"
 
 Surface :: enum u8 {
 	None,

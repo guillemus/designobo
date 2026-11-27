@@ -1,7 +1,7 @@
 package renderer
 
-import "../applog"
-import "../prof"
+import "app:applog"
+import "app:prof"
 import "base:runtime"
 import "core:sync"
 import "core:thread"

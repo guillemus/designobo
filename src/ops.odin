@@ -1,11 +1,11 @@
 #+feature dynamic-literals
 package designobo
 
+import "app:design"
+import "app:render"
 import "core:math"
 import "core:strconv"
 import "core:strings"
-import "design"
-import "render"
 
 // The edits the canvas and panels make, each as one undoable change of the frames' designs,
 // through the same operations the CLI uses.

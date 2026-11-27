@@ -6,7 +6,7 @@ import "base:runtime"
 import "core:c"
 import "core:math"
 import "core:slice"
-import freetype "vendor/freetype"
+import freetype "libs/freetype"
 
 VECTOR_MIN_EM :: 40
 CURVE_BUDGET :: 1 << 20

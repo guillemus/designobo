@@ -2,7 +2,7 @@ package db
 
 import "core:c"
 
-// Built from vendor/sqlite by `mise build:sqlite`, which the builds depend on.
+// Built from libs/sqlite by `mise build:sqlite`, which the builds depend on.
 foreign import sqlite "../../build/lib/libsqlite3.a"
 
 Sqlite :: struct {}

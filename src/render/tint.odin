@@ -1,9 +1,9 @@
 package renderer
 
-import sdl "../../vendor/dui/vendor/sdl3"
-import "../prof"
+import "app:prof"
 import "base:runtime"
 import "core:strings"
+import sdl "libs:dui/libs/sdl3"
 
 TINT_SLOTS :: 3
 TINT_SLOT_BYTES :: 1 << 20

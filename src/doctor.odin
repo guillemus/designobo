@@ -1,10 +1,10 @@
 package designobo
 
+import "app:db"
+import "app:design"
 import "core:fmt"
 import "core:math"
 import "core:strings"
-import "db"
-import "design"
 
 cli_doctor :: proc(raw: []string) -> int {
 	if err := cli_open(); err != "" {

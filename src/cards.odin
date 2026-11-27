@@ -1,14 +1,14 @@
 package designobo
 
+import "app:db"
+import "app:design"
+import "app:render"
 import "base:runtime"
 import "core:math"
 import "core:mem/virtual"
 import "core:slice"
 import "core:sync"
 import "core:time"
-import "db"
-import "design"
-import "render"
 
 Card :: struct {
 	geometry: render.Card_Geometry,

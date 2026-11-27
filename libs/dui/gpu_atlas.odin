@@ -4,8 +4,8 @@ package dui
 
 import "core:c"
 import "core:math"
-import freetype "vendor/freetype"
-import harfbuzz "vendor/harfbuzz"
+import freetype "libs/freetype"
+import harfbuzz "libs/harfbuzz"
 
 ATLAS_SIZE :: 2048
 MAX_PAGES :: 8

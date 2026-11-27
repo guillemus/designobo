@@ -5,7 +5,7 @@ package dui
 import "base:runtime"
 import "core:c"
 import "core:math"
-import harfbuzz "vendor/harfbuzz"
+import harfbuzz "libs/harfbuzz"
 
 EMOJI_PAGES :: 2
 EMOJI_MAX_PX :: 256

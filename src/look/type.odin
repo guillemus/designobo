@@ -1,8 +1,8 @@
 package look
 
-import "../platform"
-import "../render"
-import "../theme"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:strings"
 import "core:unicode/utf8"
 

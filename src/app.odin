@@ -1,18 +1,18 @@
 package designobo
 
-import "arena"
+import "app:arena"
+import "app:db"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:prof"
+import "app:render"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "design"
-import "look"
-import "platform"
-import "prof"
-import "render"
 
 Screen :: enum u8 {
 	Dashboard,

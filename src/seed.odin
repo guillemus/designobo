@@ -1,10 +1,10 @@
 package designobo
 
+import "app:db"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
-import "db"
 
 // Fills the database with the test designs in tests/fixtures: seed.sql, ten projects exported
 // from the web app's dev database as the database stores them, and the images they show, in

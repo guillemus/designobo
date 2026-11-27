@@ -4,8 +4,8 @@ package dui
 
 import "core:c"
 import "core:math"
-import freetype "vendor/freetype"
-import harfbuzz "vendor/harfbuzz"
+import freetype "libs/freetype"
+import harfbuzz "libs/harfbuzz"
 
 COLR_OP_LAYER :: 0
 COLR_OP_PUSH :: 1

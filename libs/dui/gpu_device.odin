@@ -4,7 +4,7 @@ package dui
 
 import "core:fmt"
 import "core:mem"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 Gpu_Texture :: struct {
 	texture: ^sdl.GPUTexture,

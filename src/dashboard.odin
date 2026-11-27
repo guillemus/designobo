@@ -1,14 +1,14 @@
 package designobo
 
-import "../vendor/dui"
+import "app:db"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:math"
 import "core:slice"
-import "db"
-import "design"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
 
 // The home page, laid out like the web app's: the top bar with the logo and search; Projects and
 // Themes tabs with sort; favorites (starred, dragged into order) above all projects; cards that

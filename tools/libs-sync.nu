@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
-# Builds local checkouts of our dependencies and copies them into vendor/.
+# Builds local checkouts of our dependencies and copies them into libs/.
 # To add one, add an entry to `deps`: where its checkout lives (an env var overrides it),
-# how to build it, and which of its folders becomes vendor/<name>.
+# how to build it, and which of its folders becomes libs/<name>.
 use lib.nu repo
 
 const deps = {
@@ -17,10 +17,10 @@ def sync [name: string] {
     let dirty = ^git status --porcelain | str trim | is-not-empty
     let version = if $dirty { $"($rev)-dirty" } else { $rev }
 
-    let target = $repo | path join vendor $name
+    let target = $repo | path join libs $name
     ^rsync -a --delete $"($src | path join $dep.out)/" $"($target)/"
     $"($version)\n" | save -f ($target | path join VERSION)
-    print $"synced ($name) ($version) into vendor/($name)"
+    print $"synced ($name) ($version) into libs/($name)"
 }
 
 # Sync the named dependencies, or all of them.

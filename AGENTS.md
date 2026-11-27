@@ -17,6 +17,7 @@ There are two designobos:
 - Scripted runs (`DESIGNOBO_DO`) of the dev build need `DESIGNOBO_HZ=60`. On a 120 Hz display it has no
   frame time left for text and pictures, so they never draw and `idle` gives up after 60 s.
 
-- Don't edit `vendor/` without asking first. dui changes go in the dui repo (`~/projects/dui`); then run `mise vendor:sync dui` to copy it into `vendor/dui`. Dependencies are listed in `tools/vendor-sync.nu`.
+- Don't edit `libs/` without asking first. dui changes go in the dui repo (`~/projects/dui`); then run `mise libs:sync dui` to copy it into `libs/dui`. Dependencies are listed in `tools/libs-sync.nu`.
+- Import with collections, never relative paths: `libs:` is `libs/`, `app:` is `src/` (`import "libs:dui"`, `import "app:render"`).
 
 - When you add or remove a library or font that ships in the app, update `src/credits.odin` and put its license text in `licenses/` (fonts: `assets/fonts/`).

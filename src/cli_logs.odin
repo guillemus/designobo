@@ -1,6 +1,6 @@
 package designobo
 
-import "applog"
+import "app:applog"
 import "core:fmt"
 import "core:os"
 import "core:strconv"

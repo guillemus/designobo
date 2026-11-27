@@ -1,16 +1,16 @@
 package designobo
 
-import "../vendor/dui"
+import "app:db"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:fmt"
 import "core:math"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "design"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
 
 EDITOR_MAX_W :: f32(1240)
 EDITOR_HEADER_H :: f32(56)
@@ -810,10 +810,7 @@ sidebar_preview :: proc(width: f32) {
 		border_width = 1,
 	}
 	if dui.column(ctx, panel) {
-		if dui.row(
-			ctx,
-			{width = dui.grow(), gap = 8, align = .Center, padding = {left = 4, right = 4, bottom = 10}},
-		) {
+		if dui.row(ctx, {width = dui.grow(), gap = 8, align = .Center, padding = {left = 4, right = 4, bottom = 10}}) {
 			logo := dui.Box {
 				width   = dui.fixed(20),
 				height  = dui.fixed(20),
@@ -893,10 +890,7 @@ fonts_section :: proc() {
 				sample := row[2]
 				if !has_var(var_name) do continue
 
-				_ = dui.leaf(
-					ctx,
-					{width = dui.grow(), height = dui.fixed(1), fill = border, key = u64(row_idx + 1)},
-				)
+				_ = dui.leaf(ctx, {width = dui.grow(), height = dui.fixed(1), fill = border, key = u64(row_idx + 1)})
 
 				line := dui.Box {
 					dir     = .Row,

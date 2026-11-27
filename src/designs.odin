@@ -1,13 +1,13 @@
 package designobo
 
+import "app:db"
+import "app:design"
 import "base:runtime"
 import "core:fmt"
 import "core:hash"
 import "core:log"
 import "core:slice"
 import "core:strings"
-import "db"
-import "design"
 
 // A project's frames as designs: each frame's row and stored HTML, read into a document when
 // first needed. The CLI edits them, and the app turns its canvas edits into the same operations.

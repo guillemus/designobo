@@ -1,6 +1,6 @@
 package renderer
 
-import "../design"
+import "app:design"
 
 // The renderer draws a frame from its design document, expanded: this flattens the tree into
 // the frame's pre-order nodes and pools. Values round as the stored HTML does, to hundredths.

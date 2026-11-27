@@ -1,7 +1,7 @@
 package renderer
 
-import sdl "../../vendor/dui/vendor/sdl3"
-import "../prof"
+import "app:prof"
+import sdl "libs:dui/libs/sdl3"
 
 VIDEO_PERIOD_NS :: 1_000_000_000 / 30
 

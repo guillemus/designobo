@@ -1,17 +1,17 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
+import "app:db"
+import "app:look"
+import "app:platform"
+import "app:prof"
+import "app:render"
+import "app:theme"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
-import "db"
-import "look"
-import "platform"
-import "prof"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 PERF_HISTORY :: 120
 PERF_REFRESH :: 0.25

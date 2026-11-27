@@ -1,8 +1,12 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "arena"
+import "app:arena"
+import "app:db"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:crypto/hash"
 import "core:encoding/base64"
 import "core:encoding/hex"
@@ -13,12 +17,8 @@ import "core:net"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
-import "db"
-import "design"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 IMAGE_MAX_SIDE :: 1600.0
 IMAGE_GAP :: 40.0

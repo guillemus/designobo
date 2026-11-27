@@ -1,11 +1,11 @@
 package renderer
 
-import ft "../../vendor/dui/vendor/freetype"
-import "../prof"
+import "app:prof"
 import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:slice"
+import ft "libs:dui/libs/freetype"
 
 State :: struct {
 	allocator:                 runtime.Allocator, // what the caches allocate from

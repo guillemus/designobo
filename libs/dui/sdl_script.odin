@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 @(private)
 Pending :: struct {

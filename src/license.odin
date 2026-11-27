@@ -1,5 +1,6 @@
 package designobo
 
+import "app:db"
 import "core:encoding/json"
 import "core:fmt"
 @(require) import "core:os"
@@ -7,7 +8,6 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
-import "db"
 
 LICENSE_SANDBOX :: #config(LICENSE_SANDBOX, false)
 

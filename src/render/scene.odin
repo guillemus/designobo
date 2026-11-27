@@ -1,7 +1,7 @@
 package renderer
 
-import design "../design"
-import "../prof"
+import design "app:design"
+import "app:prof"
 import "base:runtime"
 import "core:mem"
 import "core:mem/virtual"

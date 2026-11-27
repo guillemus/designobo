@@ -1,11 +1,11 @@
 package renderer
 
-import "../../vendor/dui/vendor/resvg"
-import "../prof"
+import "app:prof"
 import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:strings"
+import "libs:dui/libs/resvg"
 
 // SVG nodes are parsed once by resvg and rasterised at the size they cover on
 // screen. Small rasters share RGBA atlas pages so a screen full of icons stays one draw

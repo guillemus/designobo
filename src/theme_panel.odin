@@ -1,13 +1,13 @@
 package designobo
 
-import "../vendor/dui"
+import "app:db"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:theme"
 import "core:slice"
 import "core:strings"
-import "db"
-import "design"
-import "look"
-import "platform"
-import "theme"
+import "libs:dui"
 
 Inspector_Tab :: enum u8 {
 	Design,

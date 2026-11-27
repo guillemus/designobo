@@ -1,8 +1,11 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "applog"
+import "app:applog"
+import "app:look"
+import "app:platform"
+import "app:prof"
+import "app:render"
+import "app:theme"
 import "base:intrinsics"
 import "base:runtime"
 import "core:c/libc"
@@ -15,11 +18,8 @@ import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
-import "look"
-import "platform"
-import "prof"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 REC_ROOT :: "/tmp/designobo/perf-traces"
 REC_FPS :: 30

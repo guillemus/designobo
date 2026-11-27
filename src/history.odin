@@ -1,11 +1,11 @@
 package designobo
 
-import sdl "../vendor/dui/vendor/sdl3"
+import "app:db"
+import "app:platform"
+import "app:render"
 import "base:runtime"
 import "core:strings"
-import "db"
-import "platform"
-import "render"
+import sdl "libs:dui/libs/sdl3"
 
 // Back and forward between places, like a browser: the mouse's side buttons, or ⌘[ and ⌘].
 // A place is the dashboard, or a page of a project with its camera and selection. Jumps add

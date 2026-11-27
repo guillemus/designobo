@@ -1,9 +1,9 @@
 package renderer
 
-import ft "../../vendor/dui/vendor/freetype"
-import hb "../../vendor/dui/vendor/harfbuzz"
 import "core:c"
 import "core:strings"
+import ft "libs:dui/libs/freetype"
+import hb "libs:dui/libs/harfbuzz"
 
 Font_Info :: struct {
 	family:   string,

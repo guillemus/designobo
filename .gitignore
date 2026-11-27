@@ -2,4 +2,4 @@ build/
 __pycache__/
 animations/
 tmp/
-vendor/dui/libdui.a
+libs/dui/libdui.a

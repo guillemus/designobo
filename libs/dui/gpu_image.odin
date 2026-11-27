@@ -4,7 +4,7 @@ package dui
 
 import "base:runtime"
 import "core:strings"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 Gpu_Image_State :: enum u8 {
 	Idle,

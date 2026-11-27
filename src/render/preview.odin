@@ -1,6 +1,6 @@
 package renderer
 
-import "../prof"
+import "app:prof"
 import "base:runtime"
 import "core:math"
 import "core:slice"

@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:sys/posix"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 FRAME_BUDGET_MS :: 8.33
 MISSED_FRAME_MS :: FRAME_BUDGET_MS * 1.5

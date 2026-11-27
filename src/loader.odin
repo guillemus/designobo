@@ -1,16 +1,16 @@
 package designobo
 
-import "applog"
-import "arena"
+import "app:applog"
+import "app:arena"
+import "app:db"
+import "app:design"
+import "app:prof"
+import "app:render"
 import "base:runtime"
 import "core:mem/virtual"
 import "core:os"
 import "core:sync"
 import "core:thread"
-import "db"
-import "design"
-import "prof"
-import "render"
 
 LOAD_THREADS_MAX :: 8
 LOAD_REQUEST_MAX :: 512

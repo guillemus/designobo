@@ -1,11 +1,11 @@
 package designobo
 
-import "../vendor/dui"
+import "app:look"
+import "app:platform"
+import "app:theme"
 import "core:hash"
 import "core:strings"
-import "look"
-import "platform"
-import "theme"
+import "libs:dui"
 
 // Designobo's look on dui widgets: text in its type scale, its buttons and its surfaces.
 

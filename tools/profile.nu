@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-use lib.nu [repo stamp alive detach]
+use lib.nu [repo stamp alive detach collections]
 
 const usage = "tools/profile.nu build                     optimized build with frame pointers and symbols
 tools/profile.nu run STEP...               per-step report: frame times, CPU, footprint and a screenshot per group of steps
@@ -35,7 +35,7 @@ def build [] {
     let key = [
         (^odin version)
         $"(opt) (link)"
-        (try { open --raw vendor/dui/libdui.a | hash sha256 } catch { "" })
+        (try { open --raw libs/dui/libdui.a | hash sha256 } catch { "" })
         (view source build)
         ...$files
     ] | str join "\n" | hash sha256 | str substring 0..15
@@ -49,8 +49,8 @@ def build [] {
     let tmp = ^mktemp -d $"(root)/bin/.build.XXXXXX" | str trim
     let jobs = ^sysctl -n hw.ncpu | into int
     let link = [
-        {|| ^odin build src $"-out:($tmp)/ld" -o:none -print-linker-flags -define:DESIGNOBO_TRACE=true (link) | complete | get stdout }
-        {|| ^odin build src $"-out:($tmp)" $"-o:(opt)" -debug -build-mode:llvm -use-single-module -define:DESIGNOBO_TRACE=true; "" }
+        {|| ^odin build src ...(collections) $"-out:($tmp)/ld" -o:none -print-linker-flags -define:DESIGNOBO_TRACE=true (link) | complete | get stdout }
+        {|| ^odin build src ...(collections) $"-out:($tmp)" $"-o:(opt)" -debug -build-mode:llvm -use-single-module -define:DESIGNOBO_TRACE=true; "" }
     ] | par-each --keep-order {|job| do $job } | first
     ^$"($llvm)/llvm-split" -j $jobs -o $"($tmp)/part" $"($tmp)/designobo.ll"
     let level = if (opt) == none { 0 } else { 2 }

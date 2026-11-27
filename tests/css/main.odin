@@ -1,8 +1,7 @@
 package css
 
-import "../../src/design"
-import "../../src/render"
-import sdl "../../vendor/dui/vendor/sdl3"
+import "app:design"
+import "app:render"
 import "core:encoding/json"
 import "core:fmt"
 import "core:image"
@@ -14,6 +13,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import sdl "libs:dui/libs/sdl3"
 
 // The CSS test: every fixture (layout/, paint/, text/, elements/: HTML as an agent writes it into
 // a frame, starting with the frame's size as <!-- 360x160 -->) drawn two ways and compared:

@@ -3,7 +3,7 @@ package dui
 
 import "core:mem"
 import "core:strings"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 // dui's side of an SDL window: input, focus, cursor, IME, VoiceOver and native menus, without
 // drawing or a loop. dui.run uses it; apps with their own loop and renderer can too.

@@ -1,12 +1,12 @@
 package renderer
 
-import hb "../../vendor/dui/vendor/harfbuzz"
-import sb "../../vendor/dui/vendor/sheenbidi"
-import "../../vendor/dui/vendor/unibreak"
 import "core:c"
 import "core:strconv"
 import "core:strings"
 import "core:unicode/utf8"
+import hb "libs:dui/libs/harfbuzz"
+import sb "libs:dui/libs/sheenbidi"
+import "libs:dui/libs/unibreak"
 
 // Shaping one paragraph (text between hard breaks) at a time: libunibreak finds line break
 // opportunities (UAX #14) and grapheme clusters (UAX #29), SheenBidi the bidi levels (UAX #9) and

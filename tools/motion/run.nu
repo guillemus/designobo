@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
-use ../lib.nu [repo exit-code]
+use ../lib.nu [repo exit-code collections]
 
-def build [] { (exit-code odin build tools/motion -out:build/motion -o:none -debug -vet-unused $env.LINK) == 0 }
+def build [] { (exit-code odin build tools/motion ...(collections) -out:build/motion -o:none -debug -vet-unused $env.LINK) == 0 }
 
 def --wrapped main [...args: string] {
     cd $repo

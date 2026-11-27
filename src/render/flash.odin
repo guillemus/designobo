@@ -1,6 +1,6 @@
 package renderer
 
-import "../arena"
+import "app:arena"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"

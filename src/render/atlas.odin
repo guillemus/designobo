@@ -1,6 +1,6 @@
 package renderer
 
-import "../prof"
+import "app:prof"
 import "core:math"
 import "core:mem"
 

@@ -1,12 +1,12 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:strings"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 // dui draws Designobo's UI: its Window takes the window's events (platform.on_event) and gives
 // macOS the IME area, VoiceOver's tree and native menus; dui shapes with the renderer's shaper and

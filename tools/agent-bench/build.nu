@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-use ../lib.nu repo
+use ../lib.nu [repo collections]
 
 def main [ref: string, name?: string] {
     let out = $"($repo)/build/agent-bench/($name | default $ref)"
@@ -25,10 +25,13 @@ def build [ref: string, tree: string, out: string] {
     }
     mkdir $"($tree)/build" $out
     ^ln -s $"($repo)/build/lib" $"($tree)/build/lib"
-    if ($"($tree)/vendor/dui" | path exists) and not ($"($tree)/vendor/dui/libdui.a" | path exists) {
-        ^ln -s $"($repo)/vendor/dui/libdui.a" $"($tree)/vendor/dui/libdui.a"
+    # Commits before the libs/ rename keep dui in vendor/ and import it by relative path.
+    let libs = if ($"($tree)/libs" | path exists) { "libs" } else { "vendor" }
+    if ($"($tree)/($libs)/dui" | path exists) and not ($"($tree)/($libs)/dui/libdui.a" | path exists) {
+        ^ln -s $"($repo)/libs/dui/libdui.a" $"($tree)/($libs)/dui/libdui.a"
     }
-    ^odin build $"($tree)/src" $"-out:($out)/designobo" -o:none "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
+    let flags = if $libs == "libs" { collections $tree } else { [] }
+    ^odin build $"($tree)/src" ...$flags $"-out:($out)/designobo" -o:none "-extra-linker-flags:-L/opt/homebrew/opt/sdl3/lib -Wl,-rpath,/opt/homebrew/opt/sdl3/lib"
     if $is_dir {
         $diff | save --force $"($out)/diff"
     } else {

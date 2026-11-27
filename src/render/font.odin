@@ -1,11 +1,11 @@
 package renderer
 
-import ft "../../vendor/dui/vendor/freetype"
-import hb "../../vendor/dui/vendor/harfbuzz"
 import "base:runtime"
 import "core:c"
 import "core:slice"
 import "core:strings"
+import ft "libs:dui/libs/freetype"
+import hb "libs:dui/libs/harfbuzz"
 
 // Fonts load like Chrome loads Google Fonts. A node or span asks for a style (family, weight,
 // italic); the host answers with the family's @font-face match for it: WOFF2 slices, each a file

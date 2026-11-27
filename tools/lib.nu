@@ -31,3 +31,5 @@ export def stop-previous [pidfile: string] {
 export def --wrapped exit-code [...cmd: string] {
     try { ^($cmd.0) ...($cmd | skip 1); 0 } catch {|e| $e.exit_code? | default 1 }
 }
+
+export def collections [root: string = $repo] { [$"-collection:libs=($root)/libs" $"-collection:app=($root)/src"] }

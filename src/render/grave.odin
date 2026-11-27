@@ -1,8 +1,8 @@
 package renderer
 
-import "../applog"
-import "../arena"
-import "../prof"
+import "app:applog"
+import "app:arena"
+import "app:prof"
 import "base:runtime"
 import "core:mem/virtual"
 import "core:sync"

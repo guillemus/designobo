@@ -1,9 +1,9 @@
 package renderer
 
-import ft "../../vendor/dui/vendor/freetype"
-import hb "../../vendor/dui/vendor/harfbuzz"
 import "core:c"
 import "core:math"
+import ft "libs:dui/libs/freetype"
+import hb "libs:dui/libs/harfbuzz"
 
 // Glyph rasterisation: FreeType loads the outline unhinted in font units (one load serves the
 // bitmaps and the vector store) and its gray rasteriser computes exact area coverage straight

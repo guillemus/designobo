@@ -1,6 +1,6 @@
 package designobo
 
-import "platform"
+import "app:platform"
 
 Clock :: struct {
 	time:       f64,

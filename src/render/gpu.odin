@@ -1,6 +1,6 @@
 package renderer
 
-import sdl "../../vendor/dui/vendor/sdl3"
+import sdl "libs:dui/libs/sdl3"
 
 TEX_R8 :: 0
 TEX_RGBA8 :: 1

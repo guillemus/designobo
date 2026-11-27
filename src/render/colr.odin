@@ -1,11 +1,11 @@
 package renderer
 
-import ft "../../vendor/dui/vendor/freetype"
-import hb "../../vendor/dui/vendor/harfbuzz"
-import "../prof"
+import "app:prof"
 import "core:c"
 import "core:math"
 import "core:mem"
+import ft "libs:dui/libs/freetype"
+import hb "libs:dui/libs/harfbuzz"
 
 // Color glyphs (COLR v1, e.g. Noto Color Emoji): FreeType reads the glyph's paint graph, which is
 // flattened here once per (font, glyph) into a small paint program appended to the glyph store's

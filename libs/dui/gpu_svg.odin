@@ -4,7 +4,7 @@ package dui
 
 import "core:math"
 import "core:strings"
-import resvg "vendor/resvg"
+import resvg "libs/resvg"
 
 SVG_ATLAS_MAX :: 256
 SVG_EXACT_MAX :: 128

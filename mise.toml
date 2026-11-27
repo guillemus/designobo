@@ -18,16 +18,17 @@ odin = "dev-2026-11a"
 # Build flags (-define): DESIGNOBO_DEV (⌘R rebuilds and reopens, ⌃⌘R records a perf trace) is on in
 # build:dev and build:fast; DESIGNOBO_TRACE (writes the DESIGNOBO_TRACE file) is on in build:trace.
 [env]
+COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src"
 LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
 DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
 
 [tasks."build:sqlite"]
-description = "Compile the vendored SQLite into build/lib/libsqlite3.a"
-sources = ["vendor/sqlite/sqlite3.c", "vendor/sqlite/sqlite3.h", "mise.toml"]
+description = "Compile SQLite from libs/sqlite into build/lib/libsqlite3.a"
+sources = ["libs/sqlite/sqlite3.c", "libs/sqlite/sqlite3.h", "mise.toml"]
 outputs = ["build/lib/libsqlite3.a"]
 run = [
   "mkdir -p build/lib",
-  "clang -O2 -mmacosx-version-min=13.0 -c vendor/sqlite/sqlite3.c -o build/sqlite3.o -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE",
+  "clang -O2 -mmacosx-version-min=13.0 -c libs/sqlite/sqlite3.c -o build/sqlite3.o -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE",
   "rm -f build/lib/libsqlite3.a",
   "ar rcs build/lib/libsqlite3.a build/sqlite3.o",
   "rm build/sqlite3.o",
@@ -44,22 +45,22 @@ run = "./msl.nu"
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
+run = "odin build src $COLLECTIONS -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true -define:DESIGNOBO_DEV=true \"$LINK\""
+run = "odin build src $COLLECTIONS -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true -define:DESIGNOBO_DEV=true \"$LINK\""
 
 [tasks."build:fast"]
 description = "Build optimized, with the dev keys, into build/designobo-fast"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo-fast -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_DEV=true \"$LINK\""
+run = "odin build src $COLLECTIONS -out:build/designobo-fast -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_DEV=true \"$LINK\""
 
 [tasks."build:trace"]
 description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src -out:build/designobo-trace -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_TRACE=true \"$LINK\""
+run = "odin build src $COLLECTIONS -out:build/designobo-trace -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_TRACE=true \"$LINK\""
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
@@ -94,9 +95,9 @@ run = "tools/dev.nu"
 description = "Type-check the app, the CSS test, tools/motion and the Nu scripts, and check the shader is current"
 depends = ["build:sqlite"]
 run = [
-  "odin check src -vet-unused -vet-using-stmt -strict-style",
-  "odin check tests/css -vet-unused -vet-using-stmt -strict-style",
-  "odin check tools/motion -vet-unused -vet-using-stmt -strict-style",
+  "odin check src $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
+  "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
+  "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "src/render/msl.nu --check",
   "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
 ]
@@ -105,11 +106,11 @@ run = [
 description = "Run the design engine's, the database's and the renderer's tests"
 depends = ["build:sqlite"]
 run = [
-  "odin build src/design -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
+  "odin build src/design $COLLECTIONS -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/design-test",
-  "odin build src/db -build-mode:test -out:build/db-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false",
+  "odin build src/db $COLLECTIONS -build-mode:test -out:build/db-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false",
   "./build/db-test",
-  "odin build src/render -build-mode:test -out:build/render-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \"$LINK\"",
+  "odin build src/render $COLLECTIONS -build-mode:test -out:build/render-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \"$LINK\"",
   "./build/render-test",
 ]
 
@@ -120,7 +121,7 @@ run = [
 description = "Compare the renderer with Chrome on the CSS fixtures"
 depends = ["build:sqlite"]
 run = [
-  "odin build tests/css -out:build/css-test \"$LINK\"",
+  "odin build tests/css $COLLECTIONS -out:build/css-test \"$LINK\"",
   "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
   "./build/css-test {{arg(name='args', var=true, default='')}}",
 ]
@@ -130,9 +131,9 @@ description = "Open the animation viewer, or render a scene's frames"
 depends = ["build:shader"]
 run = "tools/motion/run.nu"
 
-[tasks."vendor:sync"]
-description = "Build local checkouts of dependencies (all, or the ones named) and copy them into vendor/"
-run = "tools/vendor-sync.nu {{arg(name='names', var=true, default='')}}"
+[tasks."libs:sync"]
+description = "Build local checkouts of dependencies (all, or the ones named) and copy them into libs/"
+run = "tools/libs-sync.nu {{arg(name='names', var=true, default='')}}"
 
 [tasks."build:app"]
 description = "Package the optimized app and the licenses into build/Designobo.app"
@@ -226,7 +227,7 @@ run = "tests/board.nu"
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
 depends = ["build:sqlite", "build:shader"]
-run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
+run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src $COLLECTIONS -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
 
 [tasks."test:e2e-asan"]
 description = "Run the end-to-end session on the sanitizer build; fails on any report"

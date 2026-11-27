@@ -1,13 +1,13 @@
 package designobo
 
+import "app:db"
+import "app:design"
 import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "design"
 
 Box :: [4]f64
 

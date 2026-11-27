@@ -1,7 +1,10 @@
 package designobo
 
-import sdl "../vendor/dui/vendor/sdl3"
-import "applog"
+import "app:applog"
+import "app:db"
+import "app:design"
+import "app:prof"
+import "app:render"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
@@ -14,10 +17,7 @@ import "core:strings"
 import "core:sync"
 import "core:sys/posix"
 import "core:thread"
-import "db"
-import "design"
-import "prof"
-import "render"
+import sdl "libs:dui/libs/sdl3"
 
 // Fonts installed on this computer. The list is kept in prefs so a start knows them at once; a
 // background scan of the font folders refreshes it.

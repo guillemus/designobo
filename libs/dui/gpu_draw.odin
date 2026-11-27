@@ -2,7 +2,7 @@
 package dui
 
 import "core:math"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 Draw_Host :: proc(renderer: ^Renderer, rect_px: Rect, density: f32, user: rawptr)
 

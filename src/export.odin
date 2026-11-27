@@ -1,6 +1,9 @@
 package designobo
 
-import "applog"
+import "app:applog"
+import "app:db"
+import "app:look"
+import "app:render"
 import "base:runtime"
 import "core:fmt"
 import "core:math"
@@ -8,9 +11,6 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:thread"
-import "db"
-import "look"
-import "render"
 
 EXPORT_WINDOW_MAX :: [2]f32{1600, 1200}
 

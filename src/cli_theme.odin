@@ -1,11 +1,11 @@
 package designobo
 
+import "app:db"
+import "app:design"
 import "core:fmt"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "design"
 
 Preset :: struct {
 	name, css: string,

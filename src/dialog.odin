@@ -1,8 +1,8 @@
 package designobo
 
-import "../vendor/dui"
+import "app:db"
 import "core:strings"
-import "db"
+import "libs:dui"
 
 // The web app's modal dialogs for renaming and deleting a project or a theme, drawn over everything.
 

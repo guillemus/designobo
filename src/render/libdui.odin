@@ -1,3 +1,3 @@
 package renderer
 
-@(require) foreign import libdui "../../vendor/dui/libdui.a"
+@(require) foreign import libdui "../../libs/dui/libdui.a"

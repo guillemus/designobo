@@ -1,7 +1,10 @@
 package designobo
 
-import sdl "../vendor/dui/vendor/sdl3"
-import "applog"
+import "app:applog"
+import "app:db"
+import "app:design"
+import "app:prof"
+import "app:render"
 import "base:runtime"
 import "core:fmt"
 import "core:hash"
@@ -12,10 +15,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync/chan"
 import "core:thread"
-import "db"
-import "design"
-import "prof"
-import "render"
+import sdl "libs:dui/libs/sdl3"
 import curl "vendor:curl"
 
 FONT_RETRY_S :: 30.0

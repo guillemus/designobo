@@ -1,13 +1,13 @@
 package platform
 
-import sdl "../../vendor/dui/vendor/sdl3"
-import "../arena"
-import "../render"
+import "app:arena"
+import "app:render"
 import "base:runtime"
 import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
+import sdl "libs:dui/libs/sdl3"
 
 // The window and the real keyboard, mouse and trackpad, through SDL3. Input is gathered once a
 // tick into a still picture plus an ordered queue of key and text events.

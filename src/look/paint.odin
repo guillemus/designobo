@@ -1,8 +1,8 @@
 package look
 
-import "../platform"
-import "../render"
-import "../theme"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:math"
 
 Rect :: platform.Rect

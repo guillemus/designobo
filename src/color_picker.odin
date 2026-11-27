@@ -1,15 +1,15 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:math"
 import "core:slice"
 import "core:strings"
-import "design"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 PICKER_W :: f32(300)
 PICKER_AREA_W :: f32(276)

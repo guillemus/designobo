@@ -1,6 +1,6 @@
 package db
 
-import "../applog"
+import "app:applog"
 import "base:runtime"
 import "core:c"
 import "core:fmt"

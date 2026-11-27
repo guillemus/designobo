@@ -1,7 +1,11 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
+import "app:db"
+import "app:design"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "base:runtime"
 import "core:c"
 import "core:math"
@@ -10,12 +14,8 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strings"
 import "core:sync"
-import "db"
-import "design"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 FP_W :: f32(780)
 FP_H :: f32(560)

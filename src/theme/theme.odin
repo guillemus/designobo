@@ -1,6 +1,6 @@
 package theme
 
-import "../render"
+import "app:render"
 
 Color :: render.Color
 

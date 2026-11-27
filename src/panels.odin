@@ -1,15 +1,15 @@
 package designobo
 
-import "../vendor/dui"
+import "app:db"
+import "app:look"
+import "app:platform"
+import "app:render"
+import "app:theme"
 import "core:math"
 import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "look"
-import "platform"
-import "render"
-import "theme"
+import "libs:dui"
 
 // The editor's chrome, floating over the canvas: the top bar with the window's buttons, the
 // project and Focus/Full; the sidebar with its Layers and Pages tabs and the export card under it;

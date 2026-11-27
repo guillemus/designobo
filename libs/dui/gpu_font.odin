@@ -4,8 +4,8 @@ package dui
 
 import "core:c"
 import "core:strings"
-import freetype "vendor/freetype"
-import harfbuzz "vendor/harfbuzz"
+import freetype "libs/freetype"
+import harfbuzz "libs/harfbuzz"
 
 SYNTHETIC_SKEW :: 0.25
 SYNTHETIC_BOLD :: 1.0 / 24

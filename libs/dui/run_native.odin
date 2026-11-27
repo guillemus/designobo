@@ -2,7 +2,7 @@
 package dui
 
 import "core:mem"
-import sdl "vendor/sdl3"
+import sdl "libs/sdl3"
 
 App_Proc :: proc(ui: ^Context, data: rawptr)
 

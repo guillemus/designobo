@@ -1,15 +1,15 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "arena"
+import "app:arena"
+import "app:db"
+import "app:look"
+import "app:platform"
+import "app:theme"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
-import "db"
-import "look"
-import "platform"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 // ⌘K, from anywhere: one box to jump to any project, page or frame of the database by typing a
 // few letters of it, and to run the main commands. Frames open on their page, selected and zoomed

@@ -6,8 +6,8 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
-import ak "vendor/accesskit"
-import sdl "vendor/sdl3"
+import ak "libs/accesskit"
+import sdl "libs/sdl3"
 
 @(private = "file")
 ROOT :: ak.Node_Id(0xd0e1_0000_0000_0001)

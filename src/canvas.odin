@@ -1,16 +1,16 @@
 package designobo
 
-import sdl "../vendor/dui/vendor/sdl3"
-import "arena"
+import "app:arena"
+import "app:design"
+import "app:platform"
+import "app:render"
 import "base:runtime"
 import "core:math"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
-import "design"
-import "platform"
-import "render"
+import sdl "libs:dui/libs/sdl3"
 
 // The infinite canvas: the gestures of Figma on the renderer's editing geometry. Screen points
 // here are the renderer's CSS px, as the canvas covers the whole window under the panels.

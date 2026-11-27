@@ -1,17 +1,17 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "applog"
+import "app:applog"
+import "app:db"
+import "app:platform"
+import "app:prof"
+import "app:render"
 import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "db"
-import "platform"
-import "prof"
-import "render"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
 // web app, kept in one SQLite file.

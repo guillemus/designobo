@@ -1,6 +1,6 @@
 package platform
 
-import "../arena"
+import "app:arena"
 import "base:runtime"
 import "core:mem/virtual"
 import "core:strings"

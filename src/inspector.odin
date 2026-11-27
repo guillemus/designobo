@@ -1,16 +1,16 @@
 package designobo
 
-import "../vendor/dui"
+import "app:design"
+import "app:look"
+import "app:render"
+import "app:theme"
 import "core:fmt"
 import "core:hash"
 import "core:math"
 import "core:mem/virtual"
 import "core:strconv"
 import "core:strings"
-import "design"
-import "look"
-import "render"
-import "theme"
+import "libs:dui"
 
 // The inspector, a floating panel on the right in Full mode, as tall as what it shows: the page's
 // color with nothing selected, else the selected layer's sections of fields.

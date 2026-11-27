@@ -1,16 +1,16 @@
 package designobo
 
-import "../vendor/dui"
-import sdl "../vendor/dui/vendor/sdl3"
-import "applog"
+import "app:applog"
+import "app:db"
+import "app:look"
+import "app:theme"
 import "base:runtime"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:thread"
-import "db"
-import "look"
-import "theme"
+import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 APP_VERSION :: #config(APP_VERSION, "0.1.0")
 

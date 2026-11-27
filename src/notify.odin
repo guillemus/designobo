@@ -1,7 +1,8 @@
 package designobo
 
-import sdl "../vendor/dui/vendor/sdl3"
-import "applog"
+import "app:applog"
+import "app:db"
+import "app:prof"
 import "base:runtime"
 import "core:net"
 import "core:os"
@@ -9,8 +10,7 @@ import "core:strings"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
-import "db"
-import "prof"
+import sdl "libs:dui/libs/sdl3"
 
 NOTIFY_PORT :: 47432
 NOTIFY_BUFFER_SIZE :: 4096

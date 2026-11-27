@@ -1,7 +1,7 @@
 package motion_viewer
 
-import "../../src/motion"
-import "../../src/render"
+import "app:motion"
+import "app:render"
 import "core:fmt"
 import "core:image"
 import "core:image/png"
@@ -12,7 +12,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import sdl "../../vendor/dui/vendor/sdl3"
+import sdl "libs:dui/libs/sdl3"
 
 HERE :: #directory
 ROOT :: HERE + "/../.."
