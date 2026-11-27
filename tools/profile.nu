@@ -35,7 +35,7 @@ def build [] {
     let key = [
         (^odin version)
         $"(opt) (link)"
-        (try { open --raw vendor/doui/libdoui.a | hash sha256 } catch { "" })
+        (try { open --raw vendor/dui/libdui.a | hash sha256 } catch { "" })
         (view source build)
         ...$files
     ] | str join "\n" | hash sha256 | str substring 0..15

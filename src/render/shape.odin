@@ -1,8 +1,8 @@
 package renderer
 
-import hb "../../vendor/doui/vendor/harfbuzz"
-import sb "../../vendor/doui/vendor/sheenbidi"
-import "../../vendor/doui/vendor/unibreak"
+import hb "../../vendor/dui/vendor/harfbuzz"
+import sb "../../vendor/dui/vendor/sheenbidi"
+import "../../vendor/dui/vendor/unibreak"
 import "core:c"
 import "core:strconv"
 import "core:strings"

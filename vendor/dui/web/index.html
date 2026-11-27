@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<title>dui</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; background: #0b0b0c; }
+canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+textarea { position: fixed; left: 0; top: 0; width: 1px; height: 1px; font-size: 16px; padding: 0; border: 0; margin: 0; opacity: 0; resize: none; overflow: hidden; pointer-events: none; color: transparent; background: transparent; caret-color: transparent; }
+</style>
+</head>
+<body>
+<canvas id="app"></canvas>
+<textarea id="input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
+<script src="odin.js"></script>
+<script src="dui.js"></script>
+<script>
+dui.start({ wasm: "app.wasm", canvas: document.getElementById("app"), input: document.getElementById("input") });
+</script>
+</body>
+</html>

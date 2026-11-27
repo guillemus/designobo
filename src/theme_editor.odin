@@ -1,6 +1,6 @@
 package designobo
 
-import "../vendor/doui"
+import "../vendor/dui"
 import "core:fmt"
 import "core:math"
 import "core:strconv"
@@ -378,7 +378,7 @@ theme_editor_ui :: proc() {
 		return
 	}
 
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	if !platform.state.down {
 		theme_editor.dragging = .None
 	}
@@ -391,7 +391,7 @@ theme_editor_ui :: proc() {
 	style.gap = 0
 
 	open := true
-	if doui.dialog(ctx, &open, {width = width, no_close = true, clip = true, style = style}) {
+	if dui.dialog(ctx, &open, {width = width, no_close = true, clip = true, style = style}) {
 		theme_editor_body(width, body_h, style.panel.radius)
 		editor_popover()
 		color_picker()
@@ -417,23 +417,23 @@ theme_editor_ui :: proc() {
 }
 
 theme_editor_body :: proc(width, body_h, radius: f32) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	editor_header()
 
-	body := doui.Box {
-		width  = doui.grow(),
-		height = doui.fixed(body_h),
+	body := dui.Box {
+		width  = dui.grow(),
+		height = dui.fixed(body_h),
 	}
-	if doui.scroll(ctx, body, keys = .None, smooth = doui_host.smooth) {
+	if dui.scroll(ctx, body, keys = .None, smooth = dui_host.smooth) {
 		background_paint := new_clone(Top_Paint{theme_editor_color("background"), radius}, tick_alloc())
-		dk_background(doui.current_node(ctx), bottom_paint, background_paint)
+		dk_background(dui.current_node(ctx), bottom_paint, background_paint)
 
-		content := doui.Box {
-			width = doui.grow(),
+		content := dui.Box {
+			width = dui.grow(),
 			padding = {left = EDITOR_PAD_X, right = EDITOR_PAD_X, top = 40, bottom = 56},
 			gap = 44,
 		}
-		if doui.column(ctx, content) {
+		if dui.column(ctx, content) {
 			content_w := width - 2 * EDITOR_PAD_X
 			colours_section(content_w)
 			charts_section(content_w)
@@ -449,19 +449,19 @@ theme_editor_body :: proc(width, body_h, radius: f32) {
 }
 
 editor_header :: proc() {
-	ctx := &doui_host.ctx
-	header := doui.Box {
+	ctx := &dui_host.ctx
+	header := dui.Box {
 		dir = .Row,
-		width = doui.grow(),
-		height = doui.fixed(EDITOR_HEADER_H),
-		padding = doui.pad(16, 0),
+		width = dui.grow(),
+		height = dui.fixed(EDITOR_HEADER_H),
+		padding = dui.pad(16, 0),
 		gap = 10,
 		align = .Center,
 		fill = theme.SURFACE,
 		border = theme.LINE,
 		border_sides = {bottom = hairline()},
 	}
-	if doui.row(ctx, header) {
+	if dui.row(ctx, header) {
 		typed, done := dk_field(
 			theme_editor.name,
 			{
@@ -471,17 +471,17 @@ editor_header :: proc() {
 				weight = .Semibold,
 				label = "Theme name",
 				autofocus = theme_editor.creating,
-				width = doui.fixed(240),
-				height = doui.fixed(32),
+				width = dui.fixed(240),
+				height = dui.fixed(32),
 			},
 		)
 		if done && typed != theme_editor.name {
 			theme_editor.name = strings.clone(typed, swap_alloc(&theme_editor.mem))
 		}
 
-		_ = doui.leaf(ctx, {width = doui.grow()})
+		_ = dui.leaf(ctx, {width = dui.grow()})
 
-		if doui.row(ctx, {width = doui.fixed(140)}) {
+		if dui.row(ctx, {width = dui.fixed(140)}) {
 			selected_mode := 0
 			if theme_editor.dark {
 				selected_mode = 1
@@ -530,7 +530,7 @@ editor_sans :: proc() -> string {
 
 @(deferred_out = theme_end)
 editor_section :: proc(title: string, loc := #caller_location) -> bool {
-	doui.enter(&doui_host.ctx, {width = doui.grow(), gap = 14}, loc)
+	dui.enter(&dui_host.ctx, {width = dui.grow(), gap = 14}, loc)
 	dk_label(strings.to_upper(title, tick_alloc()), {family = editor_mono(), size = 12, color = editor_muted()})
 	return true
 }
@@ -560,13 +560,13 @@ colours_section :: proc(content_w: f32) {
 }
 
 card_grid :: proc(names: []string, per_row: int, content_w: f32, top_h: f32, show_aa: bool) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	card_w := (content_w - EDITOR_GAP * f32(per_row - 1)) / f32(per_row)
 
-	if doui.column(ctx, {width = doui.grow(), gap = EDITOR_GAP}) {
+	if dui.column(ctx, {width = dui.grow(), gap = EDITOR_GAP}) {
 		for row_start := 0; row_start < len(names); row_start += per_row {
 			row_end := min(row_start + per_row, len(names))
-			if doui.row(ctx, {width = doui.grow(), gap = EDITOR_GAP, key = u64(row_start + 1)}) {
+			if dui.row(ctx, {width = dui.grow(), gap = EDITOR_GAP, key = u64(row_start + 1)}) {
 				for name in names[row_start:row_end] {
 					colour_card(name, card_w, top_h, show_aa)
 				}
@@ -604,7 +604,7 @@ color_over :: proc(top, bottom: Color) -> Color {
 }
 
 colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	fill := theme_editor_color(name)
 	background := theme_editor_color("background")
 	ink := editor_ink()
@@ -628,8 +628,8 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 		card_border_width = 2
 	}
 
-	card := doui.Box {
-		width        = doui.fixed(width),
+	card := dui.Box {
+		width        = dui.fixed(width),
 		radius       = EDITOR_CARD_RADIUS,
 		fill         = card_fill,
 		border       = card_border,
@@ -638,19 +638,19 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 		clip         = true,
 		key          = card_key,
 	}
-	card_id := doui.enter(ctx, card)
+	card_id := dui.enter(ctx, card)
 
 	anchor: Rect
 	if previous, ok := ctx.previous[card_id]; ok {
-		anchor = doui_rect(previous.rect)
+		anchor = dui_rect(previous.rect)
 	}
 
-	top_id := doui.make_id(ctx, #location(), card_key)
-	top_interaction := doui.interact(ctx, top_id)
-	top_box := doui.Box {
+	top_id := dui.make_id(ctx, #location(), card_key)
+	top_interaction := dui.interact(ctx, top_id)
+	top_box := dui.Box {
 		dir = .Row,
-		width = doui.grow(),
-		height = doui.fixed(top_h),
+		width = dui.grow(),
+		height = dui.fixed(top_h),
 		padding = {left = 16, right = 16, bottom = 10},
 		align = .End,
 		clickable = true,
@@ -658,35 +658,35 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 		role = .Button,
 		label = tprintf("Change %s", name),
 	}
-	doui.enter_node(ctx, top_id, top_box)
+	dui.enter_node(ctx, top_id, top_box)
 
 	top_fill := color_over(fill, card_fill)
 	top_background := new_clone(Top_Paint{top_fill, EDITOR_CARD_RADIUS - 1}, tick_alloc())
-	dk_background(doui.current_node(ctx), top_paint, top_background)
+	dk_background(dui.current_node(ctx), top_paint, top_background)
 
 	aa_pressed := false
 	if show_aa {
-		aa_cursor: doui.Cursor = .Default
+		aa_cursor: dui.Cursor = .Default
 		if has_pair {
 			aa_cursor = .Pointer
 		}
 
-		aa_id := doui.make_id(ctx, #location(), card_key)
-		aa_interaction := doui.interact(ctx, aa_id)
-		aa_box := doui.Box {
+		aa_id := dui.make_id(ctx, #location(), card_key)
+		aa_interaction := dui.interact(ctx, aa_id)
+		aa_box := dui.Box {
 			padding = {left = 2, right = 2},
 			clickable = has_pair,
 			cursor = aa_cursor,
 			role = .Button,
 			label = tprintf("Change %s", pair),
 		}
-		doui.enter_node(ctx, aa_id, aa_box)
+		dui.enter_node(ctx, aa_id, aa_box)
 		dk_label("Aa", {family = editor_sans(), size = 15, weight = .Semibold, color = on_fill})
-		doui.leave(ctx)
+		dui.leave(ctx)
 
 		aa_pressed = has_pair && dk_press(aa_interaction)
 	}
-	doui.leave(ctx)
+	dui.leave(ctx)
 
 	if aa_pressed {
 		color_picker_toggle(.Theme_Var, "", pair, title_case(pair), on_fill, anchor)
@@ -694,16 +694,16 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 		color_picker_toggle(.Theme_Var, "", name, title_case(name), fill, anchor)
 	}
 
-	footer := doui.Box {
+	footer := dui.Box {
 		dir = .Row,
-		width = doui.grow(),
-		padding = doui.pad(16, 12),
+		width = dui.grow(),
+		padding = dui.pad(16, 12),
 		gap = 8,
 		align = .Center,
 		border = border,
 		border_sides = {top = 1},
 	}
-	if doui.row(ctx, footer) {
+	if dui.row(ctx, footer) {
 		dk_label(
 			title_case(name),
 			{
@@ -711,12 +711,12 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 				size = 14,
 				weight = .Medium,
 				color = theme_editor_color("card-foreground"),
-				width = doui.grow(),
+				width = dui.grow(),
 			},
 		)
 		dk_label(color_text(fill), {family = editor_mono(), size = 12, color = editor_muted()})
 	}
-	doui.leave(ctx)
+	dui.leave(ctx)
 }
 
 hash_name :: proc(name: string) -> u32 {
@@ -744,11 +744,11 @@ charts_section :: proc(content_w: f32) {
 }
 
 chart_card :: proc(names: []string) {
-	ctx := &doui_host.ctx
-	card := doui.Box {
+	ctx := &dui_host.ctx
+	card := dui.Box {
 		dir = .Row,
-		width = doui.grow(),
-		height = doui.fixed(132),
+		width = dui.grow(),
+		height = dui.fixed(132),
 		padding = {left = 24, right = 24, top = 20},
 		align = .End,
 		justify = .Between,
@@ -758,20 +758,20 @@ chart_card :: proc(names: []string) {
 		border_width = 1,
 		clip = true,
 	}
-	if doui.row(ctx, card) {
+	if dui.row(ctx, card) {
 		for bar_group, group_idx in CHART_BARS {
-			if doui.row(ctx, {gap = 4, align = .End, key = u64(group_idx + 1)}) {
+			if dui.row(ctx, {gap = 4, align = .End, key = u64(group_idx + 1)}) {
 				for share, bar_idx in bar_group {
 					if bar_idx >= len(names) do continue
 
-					bar := doui.Box {
-						width  = doui.fixed(16),
-						height = doui.fixed(share * CHART_BAR_MAX_H),
+					bar := dui.Box {
+						width  = dui.fixed(16),
+						height = dui.fixed(share * CHART_BAR_MAX_H),
 						radius = 3,
 						fill   = theme_editor_color(names[bar_idx]),
 						key    = u64(bar_idx),
 					}
-					_ = doui.leaf(ctx, bar)
+					_ = dui.leaf(ctx, bar)
 				}
 			}
 		}
@@ -790,7 +790,7 @@ sidebar_section :: proc(content_w: f32) {
 	preview_w := f32(196)
 	cards_w := content_w - preview_w - EDITOR_GAP
 	if editor_section("Sidebar") {
-		if doui.row(&doui_host.ctx, {width = doui.grow(), gap = EDITOR_GAP, align = .Start}) {
+		if dui.row(&dui_host.ctx, {width = dui.grow(), gap = EDITOR_GAP, align = .Start}) {
 			sidebar_preview(preview_w)
 			card_grid(names[:], 3, cards_w, 60, true)
 		}
@@ -798,31 +798,31 @@ sidebar_section :: proc(content_w: f32) {
 }
 
 sidebar_preview :: proc(width: f32) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	ink := theme_editor_color("sidebar-foreground")
-	panel := doui.Box {
-		width        = doui.fixed(width),
-		padding      = doui.all(12),
+	panel := dui.Box {
+		width        = dui.fixed(width),
+		padding      = dui.all(12),
 		gap          = 4,
 		radius       = EDITOR_CARD_RADIUS,
 		fill         = theme_editor_color("sidebar"),
 		border       = theme_editor_color("sidebar-border"),
 		border_width = 1,
 	}
-	if doui.column(ctx, panel) {
-		if doui.row(
+	if dui.column(ctx, panel) {
+		if dui.row(
 			ctx,
-			{width = doui.grow(), gap = 8, align = .Center, padding = {left = 4, right = 4, bottom = 10}},
+			{width = dui.grow(), gap = 8, align = .Center, padding = {left = 4, right = 4, bottom = 10}},
 		) {
-			logo := doui.Box {
-				width   = doui.fixed(20),
-				height  = doui.fixed(20),
+			logo := dui.Box {
+				width   = dui.fixed(20),
+				height  = dui.fixed(20),
 				radius  = 5,
 				align   = .Center,
 				justify = .Center,
 				fill    = theme_editor_color("sidebar-primary"),
 			}
-			if doui.column(ctx, logo) {
+			if dui.column(ctx, logo) {
 				dk_label(
 					"A",
 					{
@@ -836,7 +836,7 @@ sidebar_preview :: proc(width: f32) {
 			dk_label("Acme", {family = editor_sans(), size = 14, weight = .Semibold, color = ink})
 		}
 
-		_ = doui.leaf(ctx, {width = doui.grow(), height = doui.fixed(1), fill = theme_editor_color("sidebar-border")})
+		_ = dui.leaf(ctx, {width = dui.grow(), height = dui.fixed(1), fill = theme_editor_color("sidebar-border")})
 
 		items := [4]string{"Overview", "Invoices", "Customers", "Settings"}
 		for item, item_idx in items {
@@ -856,10 +856,10 @@ sidebar_preview :: proc(width: f32) {
 				item_line_width = 1.5
 			}
 
-			entry := doui.Box {
-				width        = doui.grow(),
-				height       = doui.fixed(28),
-				padding      = doui.pad(10, 0),
+			entry := dui.Box {
+				width        = dui.grow(),
+				height       = dui.fixed(28),
+				padding      = dui.pad(10, 0),
 				justify      = .Center,
 				radius       = 6,
 				fill         = item_fill,
@@ -867,7 +867,7 @@ sidebar_preview :: proc(width: f32) {
 				border_width = item_line_width,
 				key          = u64(item_idx + 1),
 			}
-			if doui.column(ctx, entry) {
+			if dui.column(ctx, entry) {
 				dk_label(item, {family = editor_sans(), size = 13, color = item_ink})
 			}
 		}
@@ -875,7 +875,7 @@ sidebar_preview :: proc(width: f32) {
 }
 
 fonts_section :: proc() {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	present := false
 	for row in FONT_ROWS {
 		if has_var(row[0]) {
@@ -886,31 +886,31 @@ fonts_section :: proc() {
 
 	border := theme_editor_color("border")
 	if editor_section("Fonts") {
-		if doui.column(ctx, {width = doui.grow(), gap = 4}) {
+		if dui.column(ctx, {width = dui.grow(), gap = 4}) {
 			for row, row_idx in FONT_ROWS {
 				var_name := row[0]
 				label := row[1]
 				sample := row[2]
 				if !has_var(var_name) do continue
 
-				_ = doui.leaf(
+				_ = dui.leaf(
 					ctx,
-					{width = doui.grow(), height = doui.fixed(1), fill = border, key = u64(row_idx + 1)},
+					{width = dui.grow(), height = dui.fixed(1), fill = border, key = u64(row_idx + 1)},
 				)
 
-				line := doui.Box {
+				line := dui.Box {
 					dir     = .Row,
-					width   = doui.grow(),
-					padding = doui.pad(12, 12),
+					width   = dui.grow(),
+					padding = dui.pad(12, 12),
 					gap     = 16,
 					align   = .Center,
 					radius  = 10,
 					key     = u64(row_idx + 1),
 				}
 				editor_target(label, .Font, line, var_name)
-				if doui.column(ctx, {width = doui.fixed(180), gap = 2}) {
+				if dui.column(ctx, {width = dui.fixed(180), gap = 2}) {
 					dk_label(label, {family = editor_sans(), size = 13, weight = .Medium, color = editor_ink()})
-					if doui.row(ctx, {gap = 4, align = .Center}) {
+					if dui.row(ctx, {gap = 4, align = .Center}) {
 						dk_label(editor_family(var_name), {family = editor_sans(), size = 12, color = editor_muted()})
 						dk_icon(.Chevron_Down, editor_muted(), 12)
 					}
@@ -933,10 +933,10 @@ fonts_section :: proc() {
 						size = sample_size,
 						weight = sample_weight,
 						color = editor_ink(),
-						width = doui.grow(),
+						width = dui.grow(),
 					},
 				)
-				doui.leave(ctx)
+				dui.leave(ctx)
 			}
 		}
 	}
@@ -965,16 +965,16 @@ font_stack :: proc(family, name: string) -> string {
 }
 
 context_section :: proc(content_w: f32) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	card_w := (content_w - 2 * 16) / 3
 	if editor_section("In context") {
-		if doui.row(ctx, {width = doui.grow(), gap = 16, align = .Start}) {
+		if dui.row(ctx, {width = dui.grow(), gap = 16, align = .Start}) {
 			if context_card(card_w, "Create your account", 1) {
 				dk_text(
 					"Start a 14-day trial. No card needed.",
-					{family = editor_sans(), size = 13, color = editor_muted(), width = doui.grow()},
+					{family = editor_sans(), size = 13, color = editor_muted(), width = dui.grow()},
 				)
-				doui.gap(ctx, 4)
+				dui.gap(ctx, 4)
 
 				dk_label("Email", {family = editor_sans(), size = 13, weight = .Medium, color = editor_ink()})
 				typed, _ := dk_field(
@@ -983,32 +983,32 @@ context_section :: proc(content_w: f32) {
 						name = "theme-preview-email",
 						label = "Email",
 						placeholder = "you@company.com",
-						height = doui.fixed(34),
+						height = dui.fixed(34),
 						look = preview_input_look(),
 					},
 				)
 				if typed != theme_editor.email {
 					theme_editor.email = strings.clone(typed, swap_alloc(&theme_editor.mem))
 				}
-				doui.gap(ctx, 6)
+				dui.gap(ctx, 6)
 
-				if doui.row(ctx, {gap = 8}) {
+				if dui.row(ctx, {gap = 8}) {
 					sample_button("Get started", "primary")
 					sample_button("Sign in", "")
 				}
 			}
 
 			if context_card(card_w, "Actions and labels", 2) {
-				if doui.row(ctx, {gap = 8, align = .Center}) {
+				if dui.row(ctx, {gap = 8, align = .Center}) {
 					sample_button("Primary", "primary")
 					sample_button("Secondary", "secondary")
 					sample_button("Ghost", "ghost")
 				}
-				if doui.row(ctx, {gap = 8, align = .Center}) {
+				if dui.row(ctx, {gap = 8, align = .Center}) {
 					sample_button("Outline", "")
 					sample_button("Delete", "destructive")
 				}
-				if doui.row(ctx, {gap = 6, align = .Center}) {
+				if dui.row(ctx, {gap = 6, align = .Center}) {
 					sample_badge("New", "primary")
 					sample_badge("Draft", "secondary")
 					sample_badge("For you", "accent")
@@ -1025,23 +1025,23 @@ context_section :: proc(content_w: f32) {
 				for invoice, invoice_idx in invoices {
 					customer := invoice[0]
 					amount := invoice[1]
-					line := doui.Box {
+					line := dui.Box {
 						dir = .Row,
-						width = doui.grow(),
-						padding = doui.pad(0, 8),
+						width = dui.grow(),
+						padding = dui.pad(0, 8),
 						align = .Center,
 						border = theme_editor_color("border"),
 						border_sides = {bottom = 1},
 						key = u64(invoice_idx + 1),
 					}
-					if doui.row(ctx, line) {
+					if dui.row(ctx, line) {
 						dk_label(
 							customer,
 							{
 								family = editor_sans(),
 								size = 13,
 								color = theme_editor_color("card-foreground"),
-								width = doui.grow(),
+								width = dui.grow(),
 							},
 						)
 						dk_label(
@@ -1062,15 +1062,15 @@ context_card :: proc(width: f32, title: string, key: int, loc := #caller_locatio
 	shadow.line = theme_editor_color("border")
 	shadow.radius = f32(editor_px("radius-xl", 14))
 
-	box := doui.Box {
-		width   = doui.fixed(width),
-		padding = doui.all(20),
+	box := dui.Box {
+		width   = dui.fixed(width),
+		padding = dui.all(20),
 		gap     = 10,
 		key     = u64(key),
 	}
-	ctx := &doui_host.ctx
-	doui.enter(ctx, box, loc)
-	dk_background(doui.current_node(ctx), shadow_paint, new_clone(shadow, tick_alloc()))
+	ctx := &dui_host.ctx
+	dui.enter(ctx, box, loc)
+	dk_background(dui.current_node(ctx), shadow_paint, new_clone(shadow, tick_alloc()))
 
 	dk_label(
 		title,
@@ -1080,9 +1080,9 @@ context_card :: proc(width: f32, title: string, key: int, loc := #caller_locatio
 }
 
 sample_button :: proc(text, kind: string, loc := #caller_location) {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, loc)
-	hovered := doui.interact(ctx, id).hovered
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, loc)
+	hovered := dui.interact(ctx, id).hovered
 	card := theme_editor_color("card")
 
 	fill: Color
@@ -1109,9 +1109,9 @@ sample_button :: proc(text, kind: string, loc := #caller_location) {
 		line_width = 1
 	}
 
-	button := doui.Box {
-		height = doui.fixed(34),
-		padding = doui.pad(14, 0),
+	button := dui.Box {
+		height = dui.fixed(34),
+		padding = dui.pad(14, 0),
 		justify = .Center,
 		radius = f32(editor_px("radius-md", 8)),
 		fill = fill,
@@ -1124,9 +1124,9 @@ sample_button :: proc(text, kind: string, loc := #caller_location) {
 	if hovered {
 		color = hover_color
 	}
-	doui.enter_node(ctx, id, button)
+	dui.enter_node(ctx, id, button)
 	dk_label(text, {family = editor_sans(), size = 13, weight = .Medium, color = color})
-	doui.leave(ctx)
+	dui.leave(ctx)
 }
 
 sample_badge :: proc(text, kind: string, loc := #caller_location) {
@@ -1146,16 +1146,16 @@ sample_badge :: proc(text, kind: string, loc := #caller_location) {
 		line_width = 1
 	}
 
-	badge := doui.Box {
-		height       = doui.fixed(22),
-		padding      = doui.pad(9, 0),
+	badge := dui.Box {
+		height       = dui.fixed(22),
+		padding      = dui.pad(9, 0),
 		justify      = .Center,
 		radius       = 11,
 		fill         = fill,
 		border       = line,
 		border_width = line_width,
 	}
-	if doui.column(&doui_host.ctx, badge, loc) {
+	if dui.column(&dui_host.ctx, badge, loc) {
 		dk_label(text, {family = editor_sans(), size = 11, weight = .Semibold, color = color})
 	}
 }
@@ -1181,15 +1181,15 @@ theme_font_pick :: proc(slot: string, anchor: Rect) {
 	font_picker_toggle(slot, editor_family(slot), 400, anchor, .Theme_Var)
 }
 
-editor_target :: proc(name: string, pop: Editor_Pop, box: doui.Box, slot := "", loc := #caller_location) {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, loc, box.key)
-	interaction := doui.interact(ctx, id)
+editor_target :: proc(name: string, pop: Editor_Pop, box: dui.Box, slot := "", loc := #caller_location) {
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, loc, box.key)
+	interaction := dui.interact(ctx, id)
 
 	if dk_press(interaction) {
 		anchor: Rect
 		if previous, ok := ctx.previous[id]; ok {
-			anchor = doui_rect(previous.rect)
+			anchor = dui_rect(previous.rect)
 		}
 		if pop == .Font {
 			theme_font_pick(slot, anchor)
@@ -1217,15 +1217,15 @@ editor_target :: proc(name: string, pop: Editor_Pop, box: doui.Box, slot := "", 
 			border = editor_muted(),
 		}
 	}
-	doui.enter_node(ctx, id, target)
+	dui.enter_node(ctx, id, target)
 }
 
 @(deferred_out = theme_end)
 clickable_group :: proc(name: string, pop: Editor_Pop, loc := #caller_location) -> bool {
-	box := doui.Box {
+	box := dui.Box {
 		dir          = .Row,
-		width        = doui.grow(),
-		padding      = doui.all(10),
+		width        = dui.grow(),
+		padding      = dui.all(10),
 		gap          = EDITOR_GAP,
 		radius       = EDITOR_CARD_RADIUS + 4,
 		border_width = 2,
@@ -1235,16 +1235,16 @@ clickable_group :: proc(name: string, pop: Editor_Pop, loc := #caller_location) 
 }
 
 pop_chip :: proc(value: string) {
-	chip := doui.Box {
+	chip := dui.Box {
 		dir     = .Row,
-		height  = doui.fixed(24),
-		padding = doui.pad(8, 0),
+		height  = dui.fixed(24),
+		padding = dui.pad(8, 0),
 		gap     = 4,
 		align   = .Center,
 		radius  = 6,
 		fill    = theme_editor_color("muted"),
 	}
-	if doui.row(&doui_host.ctx, chip) {
+	if dui.row(&dui_host.ctx, chip) {
 		dk_label(value, {family = editor_mono(), size = 12, color = editor_ink()})
 		dk_icon(.Chevron_Down, editor_muted(), 12)
 	}
@@ -1261,9 +1261,9 @@ corners_section :: proc() {
 				var_name := row[0]
 				label := row[1]
 				radius_px := editor_px(var_name, 8)
-				tile := doui.Box {
-					width        = doui.fixed(150),
-					height       = doui.fixed(88),
+				tile := dui.Box {
+					width        = dui.fixed(150),
+					height       = dui.fixed(88),
 					gap          = 2,
 					align        = .Center,
 					justify      = .Center,
@@ -1273,7 +1273,7 @@ corners_section :: proc() {
 					border_width = 1.5,
 					key          = u64(row_idx + 1),
 				}
-				if doui.column(&doui_host.ctx, tile) {
+				if dui.column(&dui_host.ctx, tile) {
 					dk_label(label, {family = editor_sans(), size = 12, color = editor_muted()})
 					dk_label(
 						tprintf("%spx", format_num(math.round(radius_px))),
@@ -1298,9 +1298,9 @@ shadows_section :: proc(content_w: f32) {
 				shadow.line.a /= 2
 				shadow.radius = 10
 
-				cell := doui.Box {
-					width   = doui.fixed(cell_w),
-					height  = doui.fixed(88),
+				cell := dui.Box {
+					width   = dui.fixed(cell_w),
+					height  = dui.fixed(88),
 					align   = .Center,
 					justify = .Center,
 					key     = u64(level_idx + 1),
@@ -1314,13 +1314,13 @@ shadows_section :: proc(content_w: f32) {
 }
 
 spacing_section :: proc(content_w: f32) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	if !has_var("spacing") && !has_var("tracking-normal") do return
 
 	card_w := (content_w - 16) / 2
-	card := doui.Box {
-		width        = doui.fixed(card_w),
-		padding      = doui.all(20),
+	card := dui.Box {
+		width        = dui.fixed(card_w),
+		padding      = dui.all(20),
 		gap          = 16,
 		radius       = EDITOR_CARD_RADIUS,
 		fill         = theme_editor_color("card"),
@@ -1328,7 +1328,7 @@ spacing_section :: proc(content_w: f32) {
 		border_width = 1,
 	}
 	if editor_section("Spacing and letters") {
-		if doui.row(ctx, {width = doui.grow(), gap = 16, align = .Start}) {
+		if dui.row(ctx, {width = dui.grow(), gap = 16, align = .Start}) {
 			if has_var("spacing") {
 				card.key = 1
 				editor_target("Spacing", .Spacing, card)
@@ -1339,20 +1339,20 @@ spacing_section :: proc(content_w: f32) {
 				soft := primary
 				soft.a = 40
 
-				if doui.row(ctx, {gap = 14, align = .End}) {
+				if dui.row(ctx, {gap = 14, align = .End}) {
 					steps := [7]f32{1, 2, 3, 4, 6, 8, 12}
 					for step, step_idx in steps {
-						if doui.column(ctx, {gap = 6, align = .Center, key = u64(step_idx + 1)}) {
+						if dui.column(ctx, {gap = 6, align = .Center, key = u64(step_idx + 1)}) {
 							size := max(step * unit, 2)
-							square := doui.Box {
-								width        = doui.fixed(size),
-								height       = doui.fixed(size),
+							square := dui.Box {
+								width        = dui.fixed(size),
+								height       = dui.fixed(size),
 								radius       = 2,
 								fill         = soft,
 								border       = primary,
 								border_width = 1,
 							}
-							_ = doui.leaf(ctx, square)
+							_ = dui.leaf(ctx, square)
 
 							dk_label(
 								format_num(f64(step)),
@@ -1361,7 +1361,7 @@ spacing_section :: proc(content_w: f32) {
 						}
 					}
 				}
-				doui.leave(ctx)
+				dui.leave(ctx)
 			}
 
 			if has_var("tracking-normal") {
@@ -1369,7 +1369,7 @@ spacing_section :: proc(content_w: f32) {
 				editor_target("Letter spacing", .Tracking, card)
 				value_header("Letter spacing", "tracking-normal")
 				tracking_sample("Ship the prototype before lunch", 22)
-				doui.leave(ctx)
+				dui.leave(ctx)
 			}
 		}
 	}
@@ -1392,9 +1392,9 @@ tracking_sample :: proc(text: string, size: f32) {
 		spacing = f32(em) * size,
 		color   = editor_ink(),
 	}
-	box := doui.Box {
-		width  = doui.grow(),
-		height = doui.fixed(size * 1.4),
+	box := dui.Box {
+		width  = dui.grow(),
+		height = dui.fixed(size * 1.4),
 		role   = .Static_Text,
 		label  = text,
 	}
@@ -1420,10 +1420,10 @@ tracked_paint :: proc(box: Rect, raw: rawptr) {
 }
 
 value_header :: proc(title, name: string) {
-	if doui.row(&doui_host.ctx, {width = doui.grow(), align = .Center}) {
+	if dui.row(&dui_host.ctx, {width = dui.grow(), align = .Center}) {
 		dk_label(
 			title,
-			{family = editor_sans(), size = 14, weight = .Medium, color = editor_ink(), width = doui.grow()},
+			{family = editor_sans(), size = 14, weight = .Medium, color = editor_ink(), width = dui.grow()},
 		)
 		pop_chip(editor_value(name))
 	}
@@ -1453,13 +1453,13 @@ guidelines_section :: proc() {
 	}
 }
 
-editor_field_look :: proc(size: f32) -> ^doui.Field_Style {
-	style := new_clone(doui_host.ctx.styles.field, tick_alloc())
+editor_field_look :: proc(size: f32) -> ^dui.Field_Style {
+	style := new_clone(dui_host.ctx.styles.field, tick_alloc())
 	ink := editor_ink()
 	line := editor_muted()
 	line.a = 110
 
-	style.padding = doui.pad(14, 10)
+	style.padding = dui.pad(14, 10)
 	style.radius = 8
 	style.border_width = 1
 	style.fill = theme_editor_color("background")
@@ -1468,27 +1468,27 @@ editor_field_look :: proc(size: f32) -> ^doui.Field_Style {
 	style.border = line
 	style.hover_border = editor_muted()
 	style.focus_border = theme.ACCENT
-	style.ring = doui.with_alpha(theme.ACCENT, 70)
+	style.ring = dui.with_alpha(theme.ACCENT, 70)
 	style.ring_spread = 3
-	style.text = doui_text_style({size = size})
-	style.text.font = doui_family_font(editor_sans(), .Regular)
+	style.text = dui_text_style({size = size})
+	style.text.font = dui_family_font(editor_sans(), .Regular)
 	style.text.color = ink
 	style.placeholder = editor_muted()
 	style.caret = ink
 	style.caret_width = 1.5
-	style.selection = doui.with_alpha(theme.ACCENT, 70)
-	style.selection_unfocused = doui.with_alpha(theme.ACCENT, 35)
+	style.selection = dui.with_alpha(theme.ACCENT, 70)
+	style.selection_unfocused = dui.with_alpha(theme.ACCENT, 35)
 	return style
 }
 
-preview_input_look :: proc() -> ^doui.Field_Style {
-	style := new_clone(doui_host.ctx.styles.field, tick_alloc())
+preview_input_look :: proc() -> ^dui.Field_Style {
+	style := new_clone(dui_host.ctx.styles.field, tick_alloc())
 	ink := editor_ink()
 	ring := theme_editor_color("ring")
 	primary := theme_editor_color("primary")
 
 	style.height = 34
-	style.padding = doui.pad(12, 0)
+	style.padding = dui.pad(12, 0)
 	style.radius = f32(editor_px("radius-md", 8))
 	style.border_width = 1
 	style.fill = theme_editor_color("background")
@@ -1497,30 +1497,30 @@ preview_input_look :: proc() -> ^doui.Field_Style {
 	style.border = theme_editor_color("input")
 	style.hover_border = {}
 	style.focus_border = ring
-	style.ring = doui.with_alpha(ring, 128)
+	style.ring = dui.with_alpha(ring, 128)
 	style.ring_spread = 3
-	style.text = doui_text_style({size = 13})
-	style.text.font = doui_family_font(editor_sans(), .Regular)
+	style.text = dui_text_style({size = 13})
+	style.text.font = dui_family_font(editor_sans(), .Regular)
 	style.text.color = ink
 	style.placeholder = editor_muted()
 	style.caret = ink
 	style.caret_width = 1.5
-	style.selection = doui.with_alpha(primary, 70)
-	style.selection_unfocused = doui.with_alpha(primary, 35)
+	style.selection = dui.with_alpha(primary, 70)
+	style.selection_unfocused = dui.with_alpha(primary, 35)
 	return style
 }
 
 editor_popover :: proc() {
 	if theme_editor.pop == .None do return
 
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, #location())
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, #location())
 	previous, has_rect := ctx.previous[id]
 
 	pressed_outside :=
 		ctx.pointer.pressed[.Left] &&
 		has_rect &&
-		!doui.rect_contains(previous.rect, ctx.pointer.pos) &&
+		!dui.rect_contains(previous.rect, ctx.pointer.pos) &&
 		!color_picker_contains(ctx.pointer.pos)
 	just_opened := clock.ticks == theme_editor.pop_tick
 	if pressed_outside && !just_opened && theme_editor.dragging == .None {
@@ -1543,9 +1543,9 @@ editor_popover :: proc() {
 		y = max(anchor.y - height - EDITOR_POP_GAP, EDITOR_POP_MARGIN)
 	}
 
-	panel := doui.Box {
-		width = doui.fixed(EDITOR_POP_W),
-		padding = doui.all(16),
+	panel := dui.Box {
+		width = dui.fixed(EDITOR_POP_W),
+		padding = dui.all(16),
 		gap = 12,
 		fill = theme.SURFACE,
 		border = theme.LINE,
@@ -1554,12 +1554,12 @@ editor_popover :: proc() {
 		shadow = {offset = {0, 12}, blur = 32, color = {0, 0, 0, 90}},
 		block_pointer = true,
 	}
-	layer_anchor := doui.Anchor {
+	layer_anchor := dui.Anchor {
 		mode = .Rect,
 		rect = {x + EDITOR_POP_W, y, 0, 0},
 		side = .Left,
 	}
-	doui.layer_begin(ctx, id, {anchor = layer_anchor, keep_focus = true, box = panel})
+	dui.layer_begin(ctx, id, {anchor = layer_anchor, keep_focus = true, box = panel})
 
 	title: string
 	switch theme_editor.pop {
@@ -1573,8 +1573,8 @@ editor_popover :: proc() {
 	case .Tracking:
 		title = "Letter spacing"
 	}
-	if doui.row(ctx, {width = doui.grow(), height = doui.fixed(20), align = .Center}) {
-		dk_label(title, {variant = .Label, weight = .Semibold, tone = .Ink, width = doui.grow()})
+	if dui.row(ctx, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
+		dk_label(title, {variant = .Label, weight = .Semibold, tone = .Ink, width = dui.grow()})
 		if dk_icon_button(.Close, "Close", size = 20) {
 			theme_editor.pop = .None
 		}
@@ -1620,19 +1620,19 @@ editor_popover :: proc() {
 		dk_label("Colour", {variant = .Meta, weight = .Medium, tone = .Secondary})
 		editor_color_bar("shadow-color", "Shadow colour", shadow_base_color(), x)
 	}
-	doui.layer_end(ctx)
+	dui.layer_end(ctx)
 }
 
 editor_color_bar :: proc(name, title: string, color: Color, pop_x: f32) {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, #location(), u64(hash_name(name)))
-	interaction := doui.interact(ctx, id)
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, #location(), u64(hash_name(name)))
+	interaction := dui.interact(ctx, id)
 	picking := picker_targets(.Theme_Var, "", name)
 
-	bar := doui.Box {
+	bar := dui.Box {
 		dir = .Row,
-		width = doui.grow(),
-		height = doui.fixed(ROW_H),
+		width = dui.grow(),
+		height = dui.fixed(ROW_H),
 		padding = {left = 6, right = 8},
 		gap = 8,
 		align = .Center,
@@ -1652,11 +1652,11 @@ editor_color_bar :: proc(name, title: string, color: Color, pop_x: f32) {
 			border = theme.MUTED,
 		}
 	}
-	doui.enter_node(ctx, id, bar)
+	dui.enter_node(ctx, id, bar)
 	token_swatch(color, 16)
-	dk_label(color_text(color), {variant = .Compact, width = doui.grow()})
+	dk_label(color_text(color), {variant = .Compact, width = dui.grow()})
 	dk_icon(.Chevron_Down, theme.MUTED, 12)
-	doui.leave(ctx)
+	dui.leave(ctx)
 
 	if dk_press(interaction) {
 		anchor: Rect
@@ -1724,7 +1724,7 @@ editor_slider :: proc(
 	f64,
 	bool,
 ) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	snap :: proc(number, step: f64) -> f64 {
 		return math.round(number / step) * step
 	}
@@ -1732,13 +1732,13 @@ editor_slider :: proc(
 	changed := false
 
 	dk_label(label, {variant = .Meta, weight = .Medium, tone = .Secondary})
-	if doui.row(ctx, {width = doui.grow(), gap = 12, align = .Center, key = u64(which)}) {
-		id := doui.make_id(ctx, #location(), u64(which))
-		interaction := doui.interact(ctx, id)
+	if dui.row(ctx, {width = dui.grow(), gap = 12, align = .Center, key = u64(which)}) {
+		id := dui.make_id(ctx, #location(), u64(which))
+		interaction := dui.interact(ctx, id)
 
 		track: Rect
 		if previous, ok := ctx.previous[id]; ok {
-			track = doui_rect(previous.rect)
+			track = dui_rect(previous.rect)
 		}
 
 		if dk_press(interaction) {
@@ -1752,18 +1752,18 @@ editor_slider :: proc(
 			changed = new_value != snap(value, step)
 		}
 
-		box := doui.Box {
-			width     = doui.grow(),
-			height    = doui.fixed(20),
+		box := dui.Box {
+			width     = dui.grow(),
+			height    = dui.fixed(20),
 			clickable = true,
 			cursor    = .Pointer,
 			role      = .Slider,
 			label     = label,
 		}
-		doui.enter_node(ctx, id, box)
+		dui.enter_node(ctx, id, box)
 		filled := f32(clamp((new_value - low) / (high - low), 0, 1))
-		dk_background(doui.current_node(ctx), slider_paint, new_clone(Slider_Paint{filled}, tick_alloc()))
-		doui.leave(ctx)
+		dk_background(dui.current_node(ctx), slider_paint, new_clone(Slider_Paint{filled}, tick_alloc()))
+		dui.leave(ctx)
 
 		typed, done := dk_field(
 			trim_num(new_value),
@@ -1773,8 +1773,8 @@ editor_slider :: proc(
 				variant = .Compact,
 				prefix = unit,
 				label = label,
-				width = doui.fixed(92),
-				height = doui.fixed(ROW_H),
+				width = dui.fixed(92),
+				height = dui.fixed(ROW_H),
 			},
 		)
 		number_text := strings.trim_suffix(strings.trim_space(typed), unit)

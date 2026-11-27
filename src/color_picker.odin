@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -185,14 +185,14 @@ color_picker :: proc() {
 		}
 	}
 
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, #location(), 0)
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, #location(), 0)
 	previous, has_rect := ctx.previous[id]
 	mouse := ctx.pointer.pos
 	pressed_outside :=
 		ctx.pointer.pressed[.Left] &&
 		has_rect &&
-		!doui.rect_contains(previous.rect, mouse) &&
+		!dui.rect_contains(previous.rect, mouse) &&
 		(picker.target == .Theme_Var || !contains(inspector_state.panel, mouse)) &&
 		!picker.eyedropping &&
 		clock.ticks != picker.opened_tick
@@ -210,7 +210,7 @@ color_picker :: proc() {
 	}
 	if has_rect {
 		picker_h = previous.rect.h
-		picker.rect = doui_rect(previous.rect)
+		picker.rect = dui_rect(previous.rect)
 	}
 	picker_x := inspector_rect().x - INSET - PICKER_W
 	picker_y := clamp(picker.anchor.y, TITLE_H, max(platform.state.h - picker_h - INSET, TITLE_H))
@@ -221,9 +221,9 @@ color_picker :: proc() {
 		}
 	}
 
-	panel := doui.Box {
-		width = doui.fixed(PICKER_W),
-		padding = doui.pad(12, 12),
+	panel := dui.Box {
+		width = dui.fixed(PICKER_W),
+		padding = dui.pad(12, 12),
 		gap = 12,
 		fill = theme.SURFACE,
 		border = theme.LINE,
@@ -232,21 +232,21 @@ color_picker :: proc() {
 		shadow = {offset = {0, 12}, blur = 32, color = {0, 0, 0, 90}},
 		block_pointer = true,
 	}
-	anchor := doui.Anchor {
+	anchor := dui.Anchor {
 		mode = .Rect,
 		rect = {picker_x + PICKER_W, picker_y, 0, 0},
 		side = .Left,
 	}
-	doui.layer_begin(ctx, id, {anchor = anchor, keep_focus = true, box = panel})
-	title_row := doui.Box {
-		width  = doui.grow(),
-		height = doui.fixed(20),
+	dui.layer_begin(ctx, id, {anchor = anchor, keep_focus = true, box = panel})
+	title_row := dui.Box {
+		width  = dui.grow(),
+		height = dui.fixed(20),
 		gap    = 4,
 		align  = .Center,
 	}
 	custom := !picker_themed() || picker.tab == .Custom
-	if doui.row(ctx, title_row) {
-		dk_label(picker.title, {variant = .Label, weight = .Semibold, tone = .Secondary, width = doui.grow()})
+	if dui.row(ctx, title_row) {
+		dk_label(picker.title, {variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()})
 		if picker.target == .Theme_Var {
 			dk_label(
 				tprintf("--%s · %s", picker.prop, theme_editor.dark ? "dark" : "light"),
@@ -284,7 +284,7 @@ color_picker :: proc() {
 	} else {
 		picker_theme_list()
 	}
-	doui.layer_end(ctx)
+	dui.layer_end(ctx)
 
 	if picker.drag != .None && !platform.state.down {
 		picker.drag = .None
@@ -304,10 +304,10 @@ picker_slider :: proc(
 	Rect,
 	bool,
 ) {
-	ctx := &doui_host.ctx
-	box := doui.Box {
-		width     = doui.fixed(PICKER_AREA_W),
-		height    = doui.fixed(height),
+	ctx := &dui_host.ctx
+	box := dui.Box {
+		width     = dui.fixed(PICKER_AREA_W),
+		height    = dui.fixed(height),
 		clickable = true,
 		role      = .Slider,
 		label     = label,
@@ -316,7 +316,7 @@ picker_slider :: proc(
 	if result.pressed && ctx.pointer.pressed[.Left] {
 		picker.drag = drag
 	}
-	rect := doui_rect(result.rect)
+	rect := dui_rect(result.rect)
 	return rect, picker.drag == drag && platform.state.down && rect.w > 0
 }
 
@@ -437,17 +437,17 @@ picker_alpha_bar :: proc() {
 @(private = "file")
 picker_value_row :: proc() {
 	color := picker_color()
-	row := doui.Box {
-		width = doui.grow(),
-		height = doui.fixed(ROW_H),
+	row := dui.Box {
+		width = dui.grow(),
+		height = dui.fixed(ROW_H),
 		padding = {left = 6, right = 8},
 		gap = 8,
 		align = .Center,
 		radius = theme.RADIUS_MD,
 		fill = theme.SURFACE_RAISED,
 	}
-	if doui.row(&doui_host.ctx, row) {
-		dk_host({width = doui.fixed(16), height = doui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
+	if dui.row(&dui_host.ctx, row) {
+		dk_host({width = dui.fixed(16), height = dui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
 
 		if new_color, ok := hex_input("picker-hex", color, "Hex"); ok {
 			picker_set(new_color)
@@ -469,22 +469,22 @@ picker_page_row :: proc() {
 		return
 	}
 
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	current := picker_color()
-	if doui.column(ctx, {width = doui.grow(), gap = 6}) {
+	if dui.column(ctx, {width = dui.grow(), gap = 6}) {
 		dk_label("On this page", {variant = .Meta, weight = .Medium, tone = .Muted})
-		if doui.row(ctx, {gap = 4}) {
+		if dui.row(ctx, {gap = 4}) {
 			for color, i in picker.page_colors[:picker.page_count] {
 				hex := hex_text(color)
-				id := doui.make_id(ctx, #location(), u64(i))
-				result := doui.interact(ctx, id)
+				id := dui.make_id(ctx, #location(), u64(i))
+				result := dui.interact(ctx, id)
 				if result.pressed && ctx.pointer.pressed[.Left] {
 					picker_set(color)
 					picker_apply()
 				}
-				box := doui.Box {
-					width     = doui.fixed(22),
-					height    = doui.fixed(22),
+				box := dui.Box {
+					width     = dui.fixed(22),
+					height    = dui.fixed(22),
 					align     = .Center,
 					justify   = .Center,
 					radius    = theme.RADIUS_MD,
@@ -500,9 +500,9 @@ picker_page_row :: proc() {
 					box.border = theme.LINE
 					box.border_width = 1
 				}
-				doui.enter_node(ctx, id, box)
-				dk_host({width = doui.fixed(16), height = doui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
-				doui.leave(ctx)
+				dui.enter_node(ctx, id, box)
+				dk_host({width = dui.fixed(16), height = dui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
+				dui.leave(ctx)
 				dk_tooltip(hex, id)
 			}
 		}

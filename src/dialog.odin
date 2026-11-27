@@ -1,6 +1,6 @@
 package designobo
 
-import "../vendor/doui"
+import "../vendor/dui"
 import "core:strings"
 import "db"
 
@@ -46,7 +46,7 @@ dialog :: proc() {
 		return
 	}
 
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	open := true
 	cancel: bool
 	confirm: bool
@@ -63,14 +63,14 @@ dialog :: proc() {
 		title = tprintf("Rename %s", noun)
 	}
 
-	if doui.dialog(ctx, &open, {no_close = true, width = DIALOG_WIDTH}) {
-		if doui.row(ctx, {height = doui.fixed(24), align = .Center}) {
+	if dui.dialog(ctx, &open, {no_close = true, width = DIALOG_WIDTH}) {
+		if dui.row(ctx, {height = dui.fixed(24), align = .Center}) {
 			dk_label(title, {weight = .Semibold})
 		}
 
 		if renaming {
-			doui.gap(ctx, 16)
-			if doui.row(ctx, {height = doui.fixed(20), align = .Center}) {
+			dui.gap(ctx, 16)
+			if dui.row(ctx, {height = dui.fixed(20), align = .Center}) {
 				field_title := "Project name"
 				if noun == "theme" {
 					field_title = "Theme name"
@@ -78,17 +78,17 @@ dialog :: proc() {
 				dk_label(field_title, {weight = .Medium, tone = .Secondary})
 			}
 
-			doui.gap(ctx, 8)
-			field_options := doui.Field {
+			dui.gap(ctx, 8)
+			field_options := dui.Field {
 				label = "Name",
-				width = doui.grow(),
+				width = dui.grow(),
 				style = dk_field_style(40, 12),
 			}
-			if doui.field(ctx, &dialog_state.field, field_options).submitted {
+			if dui.field(ctx, &dialog_state.field, field_options).submitted {
 				confirm = true
 			}
 		} else {
-			doui.gap(ctx, 8)
+			dui.gap(ctx, 8)
 			message := tprintf(
 				"Are you sure you want to delete “%s”? This action cannot be undone.",
 				dialog_state.name,
@@ -104,11 +104,11 @@ dialog :: proc() {
 					used_in,
 				)
 			}
-			dk_text(message, {tone = .Muted, width = doui.grow()})
+			dk_text(message, {tone = .Muted, width = dui.grow()})
 		}
 
-		doui.gap(ctx, 24)
-		if doui.row(ctx, {width = doui.grow(), gap = 8, justify = .End}) {
+		dui.gap(ctx, 24)
+		if dui.row(ctx, {width = dui.grow(), gap = 8, justify = .End}) {
 			if dk_button("Cancel", pad = 16) {
 				cancel = true
 			}
@@ -117,7 +117,7 @@ dialog :: proc() {
 				if dk_button(tprintf("Delete %s", noun), .Danger, pad = 16) {
 					confirm = true
 				}
-				if doui.key_pressed(ctx, .Enter) {
+				if dui.key_pressed(ctx, .Enter) {
 					confirm = true
 				}
 			} else if dk_button("Save name", .Primary, pad = 16) {

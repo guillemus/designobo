@@ -95,7 +95,7 @@ _Avoid_: Version
 ## Code words
 
 **Tick**:
-One pass of the app's main loop: read input, build the UI, draw. doui rebuilds its whole tree
+One pass of the app's main loop: read input, build the UI, draw. dui rebuilds its whole tree
 every tick.
 _Avoid_: Frame (that's a frame on the canvas)
 

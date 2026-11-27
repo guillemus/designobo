@@ -2,7 +2,7 @@ package css
 
 import "../../src/design"
 import "../../src/render"
-import sdl "../../vendor/doui/vendor/sdl3"
+import sdl "../../vendor/dui/vendor/sdl3"
 import "core:encoding/json"
 import "core:fmt"
 import "core:image"

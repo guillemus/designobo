@@ -1,6 +1,6 @@
 package renderer
 
-import "../../vendor/doui/vendor/unibreak"
+import "../../vendor/dui/vendor/unibreak"
 import "../arena"
 import "base:runtime"
 import "core:c"

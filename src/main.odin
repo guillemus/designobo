@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "applog"
 import "core:log"
 import "core:mem/virtual"
@@ -342,7 +342,7 @@ tick :: proc() {
 	platform.state.drag = {}
 	platform.state.no_drag = {}
 	dev_keys()
-	doui_begin()
+	dui_begin()
 	platform.state.cursor_want = .Default
 	license_tick()
 	global_keys()
@@ -366,7 +366,7 @@ tick :: proc() {
 		}
 
 		cam_glide_step()
-		if !doui.menu_open(&doui_host.ctx) &&
+		if !dui.menu_open(&dui_host.ctx) &&
 		   dialog_state.kind == .None &&
 		   !theme_editor.open &&
 		   !palette_state.open &&
@@ -405,7 +405,7 @@ tick :: proc() {
 	rec_overlay()
 	{
 		prof.zone("ui end")
-		doui_end()
+		dui_end()
 	}
 	apply_cursor()
 
@@ -487,16 +487,16 @@ draw_toast :: proc() {
 
 	wake_in(TOAST_DURATION_S - age + 0.01)
 
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	toast_box := dk_surface(.Toast)
 	toast_box.position = .Absolute
 	toast_box.anchor = {0.5, 1}
 	toast_box.pivot = {0.5, 1}
 	toast_box.offset = {0, -(120 - 36)}
-	toast_box.height = doui.fixed(36)
-	toast_box.padding = doui.pad(16, 0)
+	toast_box.height = dui.fixed(36)
+	toast_box.padding = dui.pad(16, 0)
 	toast_box.justify = .Center
-	if doui.column(ctx, toast_box) {
+	if dui.column(ctx, toast_box) {
 		dk_label(app.toast)
 	}
 }

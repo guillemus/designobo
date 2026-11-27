@@ -1,6 +1,6 @@
 package platform
 
-import sdl "../../vendor/doui/vendor/sdl3"
+import sdl "../../vendor/dui/vendor/sdl3"
 import "../arena"
 import "../render"
 import "base:runtime"

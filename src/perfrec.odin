@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "applog"
 import "base:intrinsics"
 import "base:runtime"
@@ -498,14 +498,14 @@ rec_overlay :: proc() {
 		dot_color = theme.PRESENCE_RED
 	}
 
-	ctx := &doui_host.ctx
-	pill := doui.Box {
+	ctx := &dui_host.ctx
+	pill := dui.Box {
 		dir = .Row,
 		position = .Absolute,
 		anchor = {1, 0},
 		pivot = {1, 0},
 		offset = {-12, 10},
-		height = doui.fixed(24),
+		height = dui.fixed(24),
 		padding = {left = 11, right = 12},
 		gap = 6,
 		align = .Center,
@@ -515,8 +515,8 @@ rec_overlay :: proc() {
 		border_width = 1,
 		shadow = {color = look.shade(theme.BLACK, 80), offset = {0, 4}, blur = 12},
 	}
-	if doui.row(ctx, pill) {
-		_ = doui.leaf(ctx, {width = doui.fixed(8), height = doui.fixed(8), radius = 4, fill = dot_color})
+	if dui.row(ctx, pill) {
+		_ = dui.leaf(ctx, {width = dui.fixed(8), height = dui.fixed(8), radius = 4, fill = dot_color})
 		_ = dk_label(label, {variant = .Label, weight = .Medium})
 	}
 }

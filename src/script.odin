@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "arena"
 import "core:c/libc"
 import "core:fmt"
@@ -967,8 +967,8 @@ Target :: struct {
 // layers of the frames holding the selection, where no chrome covers them.
 screen_targets :: proc() -> [dynamic]Target {
 	out := make([dynamic]Target, tick_alloc())
-	doui_targets(&out)
-	if doui_modal() {
+	dui_targets(&out)
+	if dui_modal() {
 		return out
 	}
 
@@ -1057,7 +1057,7 @@ on_canvas :: proc(view: Rect, id: string) -> (Rect, bool) {
 	visible := Rect{left, top, right - left, bottom - top}
 
 	too_small := visible.w < 2 || visible.h < 2
-	if too_small || doui_covers(visible) {
+	if too_small || dui_covers(visible) {
 		return {}, false
 	}
 
@@ -1251,7 +1251,7 @@ say_snapshot :: proc() {
 		}
 
 		focused := ""
-		if doui.Id(target.id) == doui_host.ctx.focus {
+		if dui.Id(target.id) == dui_host.ctx.focus {
 			focused = " (typing)"
 		}
 
@@ -1578,15 +1578,15 @@ script_overlay :: proc() {
 		return
 	}
 
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	if script.caption != "" {
-		pill := doui.Box {
+		pill := dui.Box {
 			position = .Absolute,
 			anchor = {0.5, 0},
 			pivot = {0.5, 0},
 			offset = {0, 24},
-			height = doui.fixed(44),
-			padding = doui.pad(20, 0),
+			height = dui.fixed(44),
+			padding = dui.pad(20, 0),
 			justify = .Center,
 			radius = 22,
 			fill = look.shade(theme.HUD, 235),
@@ -1594,20 +1594,20 @@ script_overlay :: proc() {
 			border_width = 1,
 			shadow = {color = look.shade(theme.BLACK, 120), offset = {0, 8}, blur = 24},
 		}
-		if doui.column(ctx, pill) {
+		if dui.column(ctx, pill) {
 			_ = dk_label(script.caption, {weight = .Medium})
 		}
 	}
 
 	if !script.no_ticker {
-		ticker := doui.Box {
+		ticker := dui.Box {
 			position = .Absolute,
 			anchor   = {0, 1},
 			pivot    = {0, 1},
 			offset   = {16, -16},
 			gap      = 4,
 		}
-		if doui.column(ctx, ticker) {
+		if dui.column(ctx, ticker) {
 			for ticker_step, i in script.ticker {
 				if ticker_step == "" {
 					continue
@@ -1621,18 +1621,18 @@ script_overlay :: proc() {
 					tone = .Warning
 				}
 
-				step_box := doui.Box {
-					height  = doui.fixed(24),
-					padding = doui.pad(8, 0),
+				step_box := dui.Box {
+					height  = dui.fixed(24),
+					padding = dui.pad(8, 0),
 					justify = .Center,
 					radius  = 6,
 					fill    = look.shade(theme.BLACK, fill_alpha),
 					key     = u64(i),
 				}
-				if doui.column(ctx, step_box) {
+				if dui.column(ctx, step_box) {
 					_ = dk_label(
 						ticker_step,
-						{variant = .Label, tone = tone, width = doui.fit(0, platform.state.w / 2)},
+						{variant = .Label, tone = tone, width = dui.fit(0, platform.state.w / 2)},
 					)
 				}
 			}
@@ -1647,17 +1647,17 @@ script_overlay :: proc() {
 	}
 
 	mouse := platform.state.mouse
-	dot := doui.Box {
+	dot := dui.Box {
 		position     = .Absolute,
 		offset       = {mouse.x - dot_size / 2, mouse.y - dot_size / 2},
-		width        = doui.fixed(dot_size),
-		height       = doui.fixed(dot_size),
+		width        = dui.fixed(dot_size),
+		height       = dui.fixed(dot_size),
 		radius       = dot_size / 2,
 		fill         = look.shade(theme.WHITE, dot_alpha),
 		border       = look.shade(theme.BLACK, 140),
 		border_width = 2,
 	}
-	_ = doui.leaf(ctx, dot)
+	_ = dui.leaf(ctx, dot)
 }
 
 find_named :: proc(items: []$T, wanted: string) -> int {

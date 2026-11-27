@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
@@ -208,11 +208,11 @@ perf_overlay :: proc() {
 		area = canvas_rect()
 	}
 
-	ctx := &doui_host.ctx
-	panel := doui.Box {
+	ctx := &dui_host.ctx
+	panel := dui.Box {
 		position = .Absolute,
 		offset = {area.x + area.w - 12 - PERF_PANEL_W, area.y + 64},
-		width = doui.fixed(PERF_PANEL_W),
+		width = dui.fixed(PERF_PANEL_W),
 		padding = {left = 12, right = 12, top = 10, bottom = 10},
 		gap = 4,
 		radius = 8,
@@ -221,15 +221,15 @@ perf_overlay :: proc() {
 		border_width = 1,
 		shadow = {color = look.shade(theme.BLACK, 90), offset = {0, 6}, blur = 18},
 	}
-	if doui.column(ctx, panel) {
-		if doui.row(ctx, {width = doui.grow(), gap = 5, align = .End}) {
+	if dui.column(ctx, panel) {
+		if dui.row(ctx, {width = dui.grow(), gap = 5, align = .End}) {
 			fps := string(perf.fps[:perf.fps_len])
 			_ = dk_label(fps, {variant = .Title, weight = .Semibold, size = 22})
 			if fps != "idle" {
 				_ = dk_label("fps", {variant = .Label, tone = .Muted})
 			}
 
-			_ = doui.leaf(ctx, {width = doui.grow()})
+			_ = dui.leaf(ctx, {width = dui.grow()})
 			_ = dk_label(string(perf.cpu[:perf.cpu_len]), {variant = .Label, tone = .Secondary})
 		}
 
@@ -264,7 +264,7 @@ perf_overlay :: proc() {
 				look.paint_rect(bar, color)
 			}
 		}
-		_ = dk_host({width = doui.grow(), height = doui.fixed(44)}, draw_graph)
+		_ = dk_host({width = dui.grow(), height = dui.fixed(44)}, draw_graph)
 
 		_ = dk_label(string(perf.ram[:perf.ram_len]), {variant = .Label, tone = .Secondary})
 		_ = dk_label(string(perf.scene[:perf.scene_len]), {variant = .Label, tone = .Muted})

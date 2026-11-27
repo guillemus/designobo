@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "base:runtime"
 import "core:c"
 import "core:math"
@@ -654,11 +654,11 @@ fp_use :: proc(family: string, weight: int) {
 }
 
 @(private = "file")
-fp_font :: proc(family: string, weight: int) -> doui.Font {
+fp_font :: proc(family: string, weight: int) -> dui.Font {
 	if family == "" {
-		return doui_font(.Regular)
+		return dui_font(.Regular)
 	}
-	return doui.Font(render.font_intern(family, i32(weight), false) + 1)
+	return dui.Font(render.font_intern(family, i32(weight), false) + 1)
 }
 
 @(private = "file")
@@ -669,11 +669,11 @@ fp_text :: proc(
 	family := "",
 	weight := 400,
 	wrap := false,
-	width := doui.Size{},
+	width := dui.Size{},
 	key := 0,
 	loc := #caller_location,
 ) {
-	options := doui.Text_Options {
+	options := dui.Text_Options {
 		font        = fp_font(family, weight),
 		size        = type.size,
 		line_height = type.line_height,
@@ -690,9 +690,9 @@ fp_text :: proc(
 		} else if weight >= 500 {
 			ui_weight = .Medium
 		}
-		options.font = doui_font(ui_weight)
+		options.font = dui_font(ui_weight)
 	}
-	_ = doui.text(&doui_host.ctx, content, options, loc)
+	_ = dui.text(&dui_host.ctx, content, options, loc)
 }
 
 font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
@@ -714,14 +714,14 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 		}
 	}
 
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, #location(), 0)
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, #location(), 0)
 	previous, has_rect := ctx.previous[id]
 	mouse := ctx.pointer.pos
 	pressed_outside :=
 		ctx.pointer.pressed[.Left] &&
 		has_rect &&
-		!doui.rect_contains(previous.rect, mouse) &&
+		!dui.rect_contains(previous.rect, mouse) &&
 		!(target == .Layer && contains(inspector_state.panel, mouse)) &&
 		clock.ticks != font_picker.opened_tick
 	if pressed_outside {
@@ -738,10 +738,10 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 		panel_y = clamp(below, TITLE_H, max(platform.state.h - FP_H - INSET, TITLE_H))
 	}
 
-	panel := doui.Box {
+	panel := dui.Box {
 		dir = .Column,
-		width = doui.fixed(FP_W),
-		height = doui.fixed(FP_H),
+		width = dui.fixed(FP_W),
+		height = dui.fixed(FP_H),
 		fill = theme.SURFACE,
 		border = theme.LINE,
 		border_width = hairline(),
@@ -750,19 +750,19 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 		clip = true,
 		block_pointer = true,
 	}
-	anchor := doui.Anchor {
+	anchor := dui.Anchor {
 		mode = .Rect,
 		rect = {panel_x + FP_W, panel_y, 0, 0},
 		side = .Left,
 	}
-	doui.layer_begin(ctx, id, {anchor = anchor, keep_focus = true, box = panel})
+	dui.layer_begin(ctx, id, {anchor = anchor, keep_focus = true, box = panel})
 	fp_head()
-	body := doui.Box {
+	body := dui.Box {
 		dir    = .Row,
-		width  = doui.grow(),
-		height = doui.grow(),
+		width  = dui.grow(),
+		height = dui.grow(),
 	}
-	if doui.row(ctx, body) {
+	if dui.row(ctx, body) {
 		fp_sidebar()
 
 		query := strings.trim_space(strings.to_string(font_picker.query))
@@ -780,23 +780,23 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 		fp_list(items, query)
 		fp_specimen()
 	}
-	doui.layer_end(ctx)
+	dui.layer_end(ctx)
 }
 
 @(private = "file")
 fp_head :: proc() {
-	ctx := &doui_host.ctx
-	head := doui.Box {
-		width = doui.grow(),
-		height = doui.fixed(FP_HEAD_H),
-		padding = doui.all(10),
+	ctx := &dui_host.ctx
+	head := dui.Box {
+		width = dui.grow(),
+		height = dui.fixed(FP_HEAD_H),
+		padding = dui.all(10),
 		gap = 10,
 		align = .Center,
 		border = theme.LINE_SUBTLE,
 		border_width = hairline(),
 		border_sides = {bottom = 1},
 	}
-	if doui.row(ctx, head) {
+	if dui.row(ctx, head) {
 		field_style := new_clone(ctx.styles.field, tick_alloc())
 		field_style.height = 32
 		field_style.padding = {
@@ -808,19 +808,19 @@ fp_head :: proc() {
 		field_style.border = {}
 		field_style.border_width = 1
 		field_style.focus_border = theme.ACCENT
-		field_style.text = doui_text_style({variant = .Body})
-		field := doui.Field {
-			width            = doui.grow(),
+		field_style.text = dui_text_style({variant = .Body})
+		field := dui.Field {
+			width            = dui.grow(),
 			label            = "Search fonts",
 			placeholder      = "Search fonts",
 			autofocus        = true,
 			style            = field_style,
 			revert_on_escape = true,
 		}
-		result := doui.field_begin(ctx, &font_picker.query, field)
+		result := dui.field_begin(ctx, &font_picker.query, field)
 		dk_icon(.Search, theme.MUTED, 14)
-		doui.field_text(ctx)
-		doui.field_end(ctx)
+		dui.field_text(ctx)
+		dui.field_end(ctx)
 		if result.changed {
 			font_picker.reveal = true
 			font_picker.preview_top = true
@@ -845,22 +845,22 @@ fp_head :: proc() {
 
 @(private = "file")
 fp_sidebar :: proc() {
-	ctx := &doui_host.ctx
-	side := doui.Box {
+	ctx := &dui_host.ctx
+	side := dui.Box {
 		dir = .Column,
-		width = doui.fixed(FP_SIDE_W),
-		height = doui.grow(),
-		padding = doui.all(8),
+		width = dui.fixed(FP_SIDE_W),
+		height = dui.grow(),
+		padding = dui.all(8),
 		gap = 1,
 		border = theme.LINE_SUBTLE,
 		border_width = hairline(),
 		border_sides = {right = 1},
 	}
-	if doui.column(ctx, side) {
+	if dui.column(ctx, side) {
 		fp_category(.Starred, .Star)
 		fp_category(.Yours, .Upload)
 		fp_category(.Installed, .Laptop)
-		if doui.row(ctx, {width = doui.grow(), height = doui.fixed(36), padding = {left = 8, top = 14}}) {
+		if dui.row(ctx, {width = dui.grow(), height = dui.fixed(36), padding = {left = 8, top = 14}}) {
 			fp_text("Google Fonts", FP_META, theme.MUTED, weight = 500)
 		}
 		fp_category(.All, .Grid)
@@ -880,15 +880,15 @@ fp_category :: proc(
 	glyph_weight := 400,
 	loc := #caller_location,
 ) {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, loc)
-	result := doui.interact(ctx, id)
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, loc)
+	result := dui.interact(ctx, id)
 	picked := font_picker.category == category
-	box := doui.Box {
+	box := dui.Box {
 		dir       = .Row,
-		width     = doui.grow(),
-		height    = doui.fixed(30),
-		padding   = doui.pad(8, 0),
+		width     = dui.grow(),
+		height    = dui.fixed(30),
+		padding   = dui.pad(8, 0),
 		gap       = 8,
 		align     = .Center,
 		radius    = theme.RADIUS_MD,
@@ -902,9 +902,9 @@ fp_category :: proc(
 	} else if result.hovered {
 		box.fill = theme.FILL
 	}
-	doui.enter_node(ctx, id, box)
+	dui.enter_node(ctx, id, box)
 	ink := picked ? theme.INK : theme.INK_SECONDARY
-	if doui.row(ctx, {width = doui.fixed(22), justify = .Center, align = .Center}) {
+	if dui.row(ctx, {width = dui.fixed(22), justify = .Center, align = .Center}) {
 		if icon != .None {
 			dk_icon(icon, picked ? theme.INK : theme.MUTED, 14)
 		} else {
@@ -912,7 +912,7 @@ fp_category :: proc(
 		}
 	}
 	fp_text(FP_CATEGORIES[category], FP_UI, ink, weight = picked ? 500 : 400)
-	doui.leave(ctx)
+	dui.leave(ctx)
 
 	if result.clicked {
 		font_picker.category = category
@@ -923,17 +923,17 @@ fp_category :: proc(
 
 @(private = "file")
 fp_list :: proc(items: []Fp_Item, query: string) {
-	ctx := &doui_host.ctx
-	column := doui.Box {
+	ctx := &dui_host.ctx
+	column := dui.Box {
 		dir = .Column,
-		width = doui.fixed(FP_LIST_W),
-		height = doui.grow(),
+		width = dui.fixed(FP_LIST_W),
+		height = dui.grow(),
 		border = theme.LINE_SUBTLE,
 		border_width = hairline(),
 		border_sides = {right = 1},
 	}
-	doui.enter(ctx, column)
-	defer doui.leave(ctx)
+	dui.enter(ctx, column)
+	defer dui.leave(ctx)
 
 	if font_picker.error != "" {
 		fp_error_banner()
@@ -944,12 +944,12 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 		return
 	}
 
-	scroll_box := doui.Box {
-		width   = doui.grow(),
-		height  = doui.grow(),
-		padding = doui.pad(7, 4),
+	scroll_box := dui.Box {
+		width   = dui.grow(),
+		height  = dui.grow(),
+		padding = dui.pad(7, 4),
 	}
-	if doui.scroll(ctx, scroll_box, keys = .None, smooth = doui_host.smooth) {
+	if dui.scroll(ctx, scroll_box, keys = .None, smooth = dui_host.smooth) {
 		scroll_id, offset, view := dk_scroll_at()
 		view_h := view.h > 0 ? view.h : FP_H - FP_HEAD_H
 
@@ -964,7 +964,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 				}
 				y += fp_item_h(item)
 			}
-			if state := doui.scroll_state(ctx, scroll_id); state != nil {
+			if state := dui.scroll_state(ctx, scroll_id); state != nil {
 				if target < 0 || target < view_h - FP_ROW_H * 2 {
 					state.offset.y = 0
 				} else {
@@ -976,7 +976,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 		}
 
 		fp_previews_pending = previews_pending()
-		doui.enter(ctx, {dir = .Column, width = doui.grow()})
+		dui.enter(ctx, {dir = .Column, width = dui.grow()})
 		top := f32(0)
 		first := len(items)
 		for item, i in items {
@@ -988,7 +988,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 			top += h
 		}
 		if top > 0 {
-			_ = doui.leaf(ctx, {width = doui.grow(), height = doui.fixed(top)})
+			_ = dui.leaf(ctx, {width = dui.grow(), height = dui.fixed(top)})
 		}
 
 		y := top
@@ -1026,9 +1026,9 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 			rest += fp_item_h(items[i])
 		}
 		if rest > 0 {
-			_ = doui.leaf(ctx, {width = doui.grow(), height = doui.fixed(rest)})
+			_ = dui.leaf(ctx, {width = dui.grow(), height = dui.fixed(rest)})
 		}
-		doui.leave(ctx)
+		dui.leave(ctx)
 	}
 }
 
@@ -1045,33 +1045,33 @@ fp_preload :: proc(item: Fp_Item) {
 
 @(private = "file")
 fp_section_row :: proc(title: string, key: int) {
-	ctx := &doui_host.ctx
-	box := doui.Box {
-		width = doui.grow(),
-		height = doui.fixed(FP_SECTION_H),
+	ctx := &dui_host.ctx
+	box := dui.Box {
+		width = dui.grow(),
+		height = dui.fixed(FP_SECTION_H),
 		padding = {left = 10, top = 10},
 		key = u64(key),
 	}
-	if doui.row(ctx, box) {
+	if dui.row(ctx, box) {
 		fp_text(title, FP_META, theme.MUTED, weight = 500, key = key)
 	}
 }
 
 @(private = "file")
 fp_row :: proc(item: Fp_Item, key: int) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	font := item.font
-	id := doui.make_id(ctx, #location(), u64(key))
-	result := doui.interact(ctx, id)
+	id := dui.make_id(ctx, #location(), u64(key))
+	result := dui.interact(ctx, id)
 	picked := strings.equal_fold(font_picker.family, font.family)
 	starred := fp_is_starred(font.family)
 	cached := fp_cached(font)
 
-	box := doui.Box {
+	box := dui.Box {
 		dir       = .Row,
-		width     = doui.grow(),
-		height    = doui.fixed(FP_ROW_H - FP_ROW_GAP),
-		padding   = doui.pad(10, 0),
+		width     = dui.grow(),
+		height    = dui.fixed(FP_ROW_H - FP_ROW_GAP),
+		padding   = dui.pad(10, 0),
 		gap       = 8,
 		align     = .Center,
 		radius    = theme.RADIUS_MD,
@@ -1085,15 +1085,15 @@ fp_row :: proc(item: Fp_Item, key: int) {
 	} else if result.hovered {
 		box.fill = theme.SURFACE_RAISED
 	}
-	doui.enter_node(ctx, id, box)
-	if doui.column(ctx, {width = doui.grow(), gap = 0, key = u64(key)}) {
+	dui.enter_node(ctx, id, box)
+	if dui.column(ctx, {width = dui.grow(), gap = 0, key = u64(key)}) {
 		family := fp_row_family(font)
 		ink := theme.INK
 		if family != "" && !render.font_drawable(render.font_intern(family, 400, false)) {
 			family = ""
 			ink = theme.INK_SECONDARY
 		}
-		fp_text(font.family, FP_NAME, ink, family, 400, width = doui.grow(), key = key)
+		fp_text(font.family, FP_NAME, ink, family, 400, width = dui.grow(), key = key)
 		if label := fp_font_label(font); label != "" {
 			fp_text(label, FP_META, theme.INK_SECONDARY, key = key)
 		}
@@ -1120,12 +1120,12 @@ fp_row :: proc(item: Fp_Item, key: int) {
 	case status == .Failed:
 		fp_icon_slot(.Alert, FP_ERROR, key)
 	case status == .Loading:
-		if doui.row(ctx, {width = doui.fixed(16), justify = .Center, align = .Center, key = u64(key)}) {
+		if dui.row(ctx, {width = dui.fixed(16), justify = .Center, align = .Center, key = u64(key)}) {
 			fp_spinner(14, theme.ACCENT, key)
 		}
 	}
-	doui.leave(ctx)
-	_ = doui.leaf(ctx, {width = doui.grow(), height = doui.fixed(FP_ROW_GAP), key = u64(key)})
+	dui.leave(ctx)
+	_ = dui.leaf(ctx, {width = dui.grow(), height = dui.fixed(FP_ROW_GAP), key = u64(key)})
 
 	if result.clicked {
 		fp_preview(font.family, fp_nearest(font, font_picker.weight))
@@ -1137,7 +1137,7 @@ fp_row :: proc(item: Fp_Item, key: int) {
 
 @(private = "file")
 fp_icon_slot :: proc(icon: look.Icon, color: Color, key: int) {
-	if doui.row(&doui_host.ctx, {width = doui.fixed(16), justify = .Center, align = .Center, key = u64(key)}) {
+	if dui.row(&dui_host.ctx, {width = dui.fixed(16), justify = .Center, align = .Center, key = u64(key)}) {
 		dk_icon(icon, color, 14)
 	}
 }
@@ -1157,45 +1157,45 @@ fp_row_family :: proc(font: design.Font) -> string {
 // A ring of strokes that fade behind a turning head.
 @(private = "file")
 fp_spinner :: proc(size: f32, color: Color, key := 0, loc := #caller_location) {
-	draw :: proc(ui: ^doui.Context, rect: doui.Rect, data: rawptr) {
+	draw :: proc(ui: ^dui.Context, rect: dui.Rect, data: rawptr) {
 		STROKES :: 12
 		TURNS_PER_SECOND :: 1.0
 		color := (^Color)(data)^
-		center := doui.Vec2{rect.x + rect.w / 2, rect.y + rect.h / 2}
+		center := dui.Vec2{rect.x + rect.w / 2, rect.y + rect.h / 2}
 		radius := min(rect.w, rect.h) / 2
 		head := f32(math.mod(ui.time * TURNS_PER_SECOND, 1))
 		for stroke in 0 ..< STROKES {
 			along := f32(stroke) / STROKES
 			angle := along * 2 * math.PI - math.PI / 2
-			direction := doui.Vec2{math.cos(angle), math.sin(angle)}
+			direction := dui.Vec2{math.cos(angle), math.sin(angle)}
 			behind := head - along
 			if behind < 0 {
 				behind += 1
 			}
 			faded := color
 			faded.a = u8(f32(color.a) * (1 - behind * 0.8))
-			doui.draw_line(ui, center + direction * radius * 0.5, center + direction * radius, radius * 0.2, faded)
+			dui.draw_line(ui, center + direction * radius * 0.5, center + direction * radius, radius * 0.2, faded)
 		}
 	}
 
 	data := new_clone(color, tick_alloc())
-	box := doui.Box {
-		width  = doui.fixed(size),
-		height = doui.fixed(size),
+	box := dui.Box {
+		width  = dui.fixed(size),
+		height = dui.fixed(size),
 		key    = u64(key),
 	}
-	_ = doui.custom_raw(&doui_host.ctx, box, draw, data, loc)
+	_ = dui.custom_raw(&dui_host.ctx, box, draw, data, loc)
 	clock.busy = true
 }
 
 @(private = "file")
 fp_star_button :: proc(icon: look.Icon, color: Color, key: int, loc := #caller_location) -> bool {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, loc, u64(key))
-	result := doui.interact(ctx, id)
-	box := doui.Box {
-		width     = doui.fixed(24),
-		height    = doui.fixed(24),
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, loc, u64(key))
+	result := dui.interact(ctx, id)
+	box := dui.Box {
+		width     = dui.fixed(24),
+		height    = dui.fixed(24),
 		align     = .Center,
 		justify   = .Center,
 		radius    = theme.RADIUS_SM,
@@ -1207,30 +1207,30 @@ fp_star_button :: proc(icon: look.Icon, color: Color, key: int, loc := #caller_l
 	if result.hovered {
 		box.fill = theme.FILL
 	}
-	doui.enter_node(ctx, id, box)
+	dui.enter_node(ctx, id, box)
 	dk_icon(icon, result.hovered && icon == .Star ? theme.INK : color, 15)
-	doui.leave(ctx)
+	dui.leave(ctx)
 	return result.clicked
 }
 
 @(private = "file")
 fp_confirm :: proc(item: Fp_Item, key: int) {
-	ctx := &doui_host.ctx
-	box := doui.Box {
+	ctx := &dui_host.ctx
+	box := dui.Box {
 		dir     = .Column,
-		width   = doui.grow(),
-		height  = doui.fixed(FP_CONFIRM_H - 6),
-		padding = doui.all(10),
+		width   = dui.grow(),
+		height  = dui.fixed(FP_CONFIRM_H - 6),
+		padding = dui.all(10),
 		gap     = 4,
 		radius  = theme.RADIUS_MD,
 		fill    = theme.SURFACE_RAISED,
 		key     = u64(key),
 	}
-	doui.enter(ctx, box)
-	defer doui.leave(ctx)
+	dui.enter(ctx, box)
+	defer dui.leave(ctx)
 
 	family := item.font.family
-	fp_text(tprintf("Remove %s?", family), FP_UI, theme.INK, weight = 600, width = doui.grow())
+	fp_text(tprintf("Remove %s?", family), FP_UI, theme.INK, weight = 600, width = dui.grow())
 	message := "No layers in this project use it."
 	switch font_picker.uses {
 	case 0:
@@ -1242,9 +1242,9 @@ fp_confirm :: proc(item: Fp_Item, key: int) {
 			font_picker.uses,
 		)
 	}
-	fp_text(message, FP_UI, theme.INK_SECONDARY, wrap = true, width = doui.grow())
-	doui.spacer(ctx)
-	if doui.row(ctx, {width = doui.grow(), gap = 8, justify = .End}) {
+	fp_text(message, FP_UI, theme.INK_SECONDARY, wrap = true, width = dui.grow())
+	dui.spacer(ctx)
+	if dui.row(ctx, {width = dui.grow(), gap = 8, justify = .End}) {
 		if dk_button("Cancel", pad = 12, height = 30) {
 			fp_set(&font_picker.removing, "")
 		}
@@ -1264,11 +1264,11 @@ fp_confirm :: proc(item: Fp_Item, key: int) {
 
 @(private = "file")
 fp_error_banner :: proc() {
-	ctx := &doui_host.ctx
-	box := doui.Box {
+	ctx := &dui_host.ctx
+	box := dui.Box {
 		dir          = .Row,
-		width        = doui.grow(),
-		padding      = doui.all(10),
+		width        = dui.grow(),
+		padding      = dui.all(10),
 		gap          = 10,
 		align        = .Start,
 		radius       = theme.RADIUS_LG,
@@ -1276,10 +1276,10 @@ fp_error_banner :: proc() {
 		border       = FP_ERROR_LINE,
 		border_width = 1,
 	}
-	if doui.row(ctx, {width = doui.grow(), padding = {left = 10, right = 10, top = 10}}) {
-		if doui.row(ctx, box) {
+	if dui.row(ctx, {width = dui.grow(), padding = {left = 10, right = 10, top = 10}}) {
+		if dui.row(ctx, box) {
 			dk_icon(.Alert, FP_ERROR, 16)
-			fp_text(font_picker.error, FP_UI, theme.INK, wrap = true, width = doui.grow())
+			fp_text(font_picker.error, FP_UI, theme.INK, wrap = true, width = dui.grow())
 			if dk_icon_button(.Close, "Dismiss", size = 20) {
 				fp_set(&font_picker.error, "")
 			}
@@ -1330,28 +1330,28 @@ fp_empty :: proc(query: string) {
 		}
 	}
 
-	ctx := &doui_host.ctx
-	box := doui.Box {
+	ctx := &dui_host.ctx
+	box := dui.Box {
 		dir     = .Column,
-		width   = doui.grow(),
-		padding = doui.all(20),
+		width   = dui.grow(),
+		padding = dui.all(20),
 		gap     = 8,
 	}
-	if doui.column(ctx, box) {
+	if dui.column(ctx, box) {
 		dk_icon(icon, theme.MUTED, 20)
-		fp_text(title, FP_UI, theme.INK, weight = 600, wrap = true, width = doui.grow())
+		fp_text(title, FP_UI, theme.INK, weight = 600, wrap = true, width = dui.grow())
 		if text != "" {
-			fp_text(text, FP_UI, theme.INK_SECONDARY, wrap = true, width = doui.grow())
+			fp_text(text, FP_UI, theme.INK_SECONDARY, wrap = true, width = dui.grow())
 		}
 		if action {
-			if doui.row(ctx, {padding = {top = 6}}) {
+			if dui.row(ctx, {padding = {top = 6}}) {
 				if dk_button("Add font file…", .Primary, pad = 12, height = 30) {
 					fp_open_dialog()
 				}
 			}
 		}
 		if show_all {
-			if doui.row(ctx, {padding = {top = 6}}) {
+			if dui.row(ctx, {padding = {top = 6}}) {
 				if dk_button("Show in All", .Primary, pad = 12, height = 30) {
 					font_picker.category = .All
 					font_picker.reveal = true
@@ -1364,29 +1364,29 @@ fp_empty :: proc(query: string) {
 
 @(private = "file")
 fp_specimen :: proc() {
-	ctx := &doui_host.ctx
-	pane := doui.Box {
+	ctx := &dui_host.ctx
+	pane := dui.Box {
 		dir    = .Column,
-		width  = doui.grow(),
-		height = doui.grow(),
+		width  = dui.grow(),
+		height = dui.grow(),
 		fill   = FP_SPECIMEN_FILL,
 	}
-	doui.enter(ctx, pane)
-	defer doui.leave(ctx)
+	dui.enter(ctx, pane)
+	defer dui.leave(ctx)
 
 	family := font_picker.family
 	font, known := design.lookup_font(family)
 	status, reason := fp_status(family, font_picker.weight)
 
-	body := doui.Box {
+	body := dui.Box {
 		dir     = .Column,
-		width   = doui.grow(),
-		height  = doui.grow(),
-		padding = doui.all(16),
+		width   = dui.grow(),
+		height  = dui.grow(),
+		padding = dui.all(16),
 		gap     = 0,
 	}
-	if doui.column(ctx, body) {
-		fp_text(family, FP_NAME, theme.INK, weight = 600, width = doui.grow())
+	if dui.column(ctx, body) {
+		fp_text(family, FP_NAME, theme.INK, weight = 600, width = dui.grow())
 		category := known ? fp_font_label(font) : ""
 		if known && font.category == "installed" {
 			category = tprintf("Only %s", FP_ON_THIS_COMPUTER)
@@ -1403,10 +1403,10 @@ fp_specimen :: proc() {
 		}
 	}
 
-	foot := doui.Box {
-		width = doui.grow(),
-		height = doui.fixed(52),
-		padding = doui.pad(12, 0),
+	foot := dui.Box {
+		width = dui.grow(),
+		height = dui.fixed(52),
+		padding = dui.pad(12, 0),
 		gap = 8,
 		align = .Center,
 		justify = .End,
@@ -1414,7 +1414,7 @@ fp_specimen :: proc() {
 		border_width = hairline(),
 		border_sides = {top = 1},
 	}
-	if doui.row(ctx, foot) {
+	if dui.row(ctx, foot) {
 		starred := fp_is_starred(family)
 		star_icon := starred ? look.Icon.Star_Filled : look.Icon.Star
 		if fp_foot_star(star_icon, starred) {
@@ -1428,12 +1428,12 @@ fp_specimen :: proc() {
 
 @(private = "file")
 fp_foot_star :: proc(icon: look.Icon, starred: bool, loc := #caller_location) -> bool {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, loc)
-	result := doui.interact(ctx, id)
-	box := doui.Box {
-		width     = doui.fixed(30),
-		height    = doui.fixed(30),
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, loc)
+	result := dui.interact(ctx, id)
+	box := dui.Box {
+		width     = dui.fixed(30),
+		height    = dui.fixed(30),
 		align     = .Center,
 		justify   = .Center,
 		radius    = theme.RADIUS_MD,
@@ -1443,9 +1443,9 @@ fp_foot_star :: proc(icon: look.Icon, starred: bool, loc := #caller_location) ->
 		role      = .Button,
 		label     = starred ? "Unstar" : "Star",
 	}
-	doui.enter_node(ctx, id, box)
+	dui.enter_node(ctx, id, box)
 	dk_icon(icon, starred ? FP_STAR : theme.INK_SECONDARY, 15)
-	doui.leave(ctx)
+	dui.leave(ctx)
 	dk_tooltip(starred ? "Unstar" : "Star", id, true)
 	return result.clicked
 }
@@ -1456,33 +1456,33 @@ fp_use_button :: proc(enabled: bool, loc := #caller_location) -> bool {
 		return dk_button("Use font", .Primary, pad = 12, height = 30, loc = loc)
 	}
 
-	ctx := &doui_host.ctx
-	box := doui.Box {
-		width   = doui.fit(),
-		height  = doui.fixed(30),
-		padding = doui.pad(12, 0),
+	ctx := &dui_host.ctx
+	box := dui.Box {
+		width   = dui.fit(),
+		height  = dui.fixed(30),
+		padding = dui.pad(12, 0),
 		align   = .Center,
 		radius  = theme.RADIUS_MD,
-		fill    = doui.with_alpha(theme.ACCENT, 50),
+		fill    = dui.with_alpha(theme.ACCENT, 50),
 		role    = .Button,
 		label   = "Use font",
 	}
-	if doui.row(ctx, box, loc) {
-		fp_text("Use font", FP_UI, doui.with_alpha(theme.WHITE, 90), weight = 600)
+	if dui.row(ctx, box, loc) {
+		fp_text("Use font", FP_UI, dui.with_alpha(theme.WHITE, 90), weight = 600)
 	}
 	return false
 }
 
 @(private = "file")
 fp_ready :: proc(family: string, font: design.Font, known: bool) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	weight := font_picker.weight
 	shown := fp_shown_family(family, weight)
-	if doui.column(ctx, {width = doui.grow(), padding = {top = 16}, gap = 12}) {
-		fp_text(FP_SAMPLE, FP_SAMPLE_TYPE, theme.INK, shown, weight, wrap = true, width = doui.grow())
-		if doui.column(ctx, {width = doui.grow(), gap = 0}) {
-			fp_text(FP_UPPER, FP_UI, theme.INK_SECONDARY, shown, weight, wrap = true, width = doui.grow())
-			fp_text(FP_LOWER, FP_UI, theme.INK_SECONDARY, shown, weight, wrap = true, width = doui.grow())
+	if dui.column(ctx, {width = dui.grow(), padding = {top = 16}, gap = 12}) {
+		fp_text(FP_SAMPLE, FP_SAMPLE_TYPE, theme.INK, shown, weight, wrap = true, width = dui.grow())
+		if dui.column(ctx, {width = dui.grow(), gap = 0}) {
+			fp_text(FP_UPPER, FP_UI, theme.INK_SECONDARY, shown, weight, wrap = true, width = dui.grow())
+			fp_text(FP_LOWER, FP_UI, theme.INK_SECONDARY, shown, weight, wrap = true, width = dui.grow())
 		}
 	}
 
@@ -1491,14 +1491,14 @@ fp_ready :: proc(family: string, font: design.Font, known: bool) {
 		return
 	}
 
-	grid := doui.Box {
-		width = doui.grow(),
+	grid := dui.Box {
+		width = dui.grow(),
 		padding = {top = 16},
 		gap = 6,
 		wrap = true,
 		row_gap = 6,
 	}
-	if doui.row(ctx, grid) {
+	if dui.row(ctx, grid) {
 		for tile_weight in weights {
 			fp_weight_tile(family, tile_weight)
 		}
@@ -1507,16 +1507,16 @@ fp_ready :: proc(family: string, font: design.Font, known: bool) {
 
 @(private = "file")
 fp_weight_tile :: proc(family: string, weight: int) {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, #location(), u64(weight))
-	result := doui.interact(ctx, id)
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, #location(), u64(weight))
+	result := dui.interact(ctx, id)
 	picked := font_picker.weight == weight
 	name := FP_WEIGHT_NAMES[clamp(weight / 100, 1, 9) - 1]
-	box := doui.Box {
+	box := dui.Box {
 		dir       = .Column,
-		width     = doui.fixed(80),
-		height    = doui.fixed(56),
-		padding   = doui.pad(10, 6),
+		width     = dui.fixed(80),
+		height    = dui.fixed(56),
+		padding   = dui.pad(10, 6),
 		gap       = 0,
 		radius    = theme.RADIUS_MD,
 		fill      = theme.SURFACE_RAISED,
@@ -1532,10 +1532,10 @@ fp_weight_tile :: proc(family: string, weight: int) {
 	} else if result.hovered {
 		box.fill = theme.SURFACE_PRESSED
 	}
-	doui.enter_node(ctx, id, box)
+	dui.enter_node(ctx, id, box)
 	fp_text("Aa", FP_NAME, theme.INK, fp_shown_family(family, weight), weight, key = weight)
 	fp_text(name, FP_META, theme.MUTED, key = weight)
-	doui.leave(ctx)
+	dui.leave(ctx)
 
 	if result.clicked {
 		font_picker.weight = weight
@@ -1547,25 +1547,25 @@ fp_weight_tile :: proc(family: string, weight: int) {
 
 @(private = "file")
 fp_loading :: proc() {
-	ctx := &doui_host.ctx
-	if doui.column(ctx, {width = doui.grow(), padding = {top = 16}, gap = 8}) {
-		_ = doui.leaf(
+	ctx := &dui_host.ctx
+	if dui.column(ctx, {width = dui.grow(), padding = {top = 16}, gap = 8}) {
+		_ = dui.leaf(
 			ctx,
-			{width = doui.fixed(250), height = doui.fixed(26), radius = theme.RADIUS_MD, fill = theme.SURFACE_RAISED},
+			{width = dui.fixed(250), height = dui.fixed(26), radius = theme.RADIUS_MD, fill = theme.SURFACE_RAISED},
 		)
-		_ = doui.leaf(
+		_ = dui.leaf(
 			ctx,
-			{width = doui.fixed(180), height = doui.fixed(26), radius = theme.RADIUS_MD, fill = theme.SURFACE_RAISED},
+			{width = dui.fixed(180), height = dui.fixed(26), radius = theme.RADIUS_MD, fill = theme.SURFACE_RAISED},
 		)
-		_ = doui.leaf(
+		_ = dui.leaf(
 			ctx,
-			{width = doui.grow(), height = doui.fixed(10), radius = theme.RADIUS_SM, fill = theme.SURFACE_RAISED},
+			{width = dui.grow(), height = dui.fixed(10), radius = theme.RADIUS_SM, fill = theme.SURFACE_RAISED},
 		)
-		_ = doui.leaf(
+		_ = dui.leaf(
 			ctx,
-			{width = doui.fixed(220), height = doui.fixed(10), radius = theme.RADIUS_SM, fill = theme.SURFACE_RAISED},
+			{width = dui.fixed(220), height = dui.fixed(10), radius = theme.RADIUS_SM, fill = theme.SURFACE_RAISED},
 		)
-		if doui.row(ctx, {padding = {top = 12}, gap = 8, align = .Center}) {
+		if dui.row(ctx, {padding = {top = 12}, gap = 8, align = .Center}) {
 			fp_spinner(14, theme.ACCENT)
 			fp_text("Loading…", FP_UI, theme.INK_SECONDARY)
 		}
@@ -1575,24 +1575,24 @@ fp_loading :: proc() {
 
 @(private = "file")
 fp_failed :: proc(family, reason: string) {
-	ctx := &doui_host.ctx
-	box := doui.Box {
+	ctx := &dui_host.ctx
+	box := dui.Box {
 		dir          = .Column,
-		width        = doui.grow(),
-		padding      = doui.all(14),
+		width        = dui.grow(),
+		padding      = dui.all(14),
 		gap          = 8,
 		radius       = theme.RADIUS_LG,
 		fill         = FP_ERROR_FILL,
 		border       = FP_ERROR_LINE,
 		border_width = 1,
 	}
-	if doui.column(ctx, {width = doui.grow(), padding = {top = 24}}) {
-		if doui.column(ctx, box) {
+	if dui.column(ctx, {width = dui.grow(), padding = {top = 24}}) {
+		if dui.column(ctx, box) {
 			dk_icon(.Alert, FP_ERROR, 18)
 			fp_text("Couldn't download it", FP_UI, theme.INK, weight = 600)
-			fp_text(reason, FP_UI, theme.INK_SECONDARY, wrap = true, width = doui.grow())
+			fp_text(reason, FP_UI, theme.INK_SECONDARY, wrap = true, width = dui.grow())
 			if !fonts.offline {
-				if doui.row(ctx, {padding = {top = 4}}) {
+				if dui.row(ctx, {padding = {top = 4}}) {
 					if dk_button("Try again", pad = 12, height = 30) {
 						fp_retry(family, font_picker.weight)
 					}

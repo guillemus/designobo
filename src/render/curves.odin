@@ -1,6 +1,6 @@
 package renderer
 
-import ft "../../vendor/doui/vendor/freetype"
+import ft "../../vendor/dui/vendor/freetype"
 import "../prof"
 import "base:runtime"
 import "core:c"

@@ -131,9 +131,9 @@ depends = ["build:shader"]
 run = "tools/motion/run.nu"
 
 # pending to refactor this out into proper github repository
-[tasks."doui:sync"]
-description = "Build doui (DOUI_DIR, default ~/projects/doui) and copy it into vendor/doui"
-run = "tools/doui-sync.nu"
+[tasks."dui:sync"]
+description = "Build dui (DUI_DIR, default ~/projects/dui) and copy it into vendor/dui"
+run = "tools/dui-sync.nu"
 
 [tasks."build:app"]
 description = "Package the optimized app and the licenses into build/Designobo.app"

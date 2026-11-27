@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "arena"
 import "core:mem/virtual"
 import "db"
@@ -125,13 +125,13 @@ welcome_screen :: proc() {
 	}
 
 	cover := 1 - abs(2 * onboarding.fade - 1)
-	cover_box := doui.Box {
+	cover_box := dui.Box {
 		position = .Absolute,
-		width    = doui.fixed(screen_rect.w),
-		height   = doui.fixed(screen_rect.h),
+		width    = dui.fixed(screen_rect.w),
+		height   = dui.fixed(screen_rect.h),
 		fill     = look.shade(theme.SURFACE, u8(cover * 255)),
 	}
-	_ = doui.leaf(&doui_host.ctx, cover_box)
+	_ = dui.leaf(&dui_host.ctx, cover_box)
 	clock.busy = true
 }
 
@@ -263,62 +263,62 @@ setup_panel :: proc() {
 		secondary = "Continue anyway"
 	}
 
-	ctx := &doui_host.ctx
-	confirm := doui.key_pressed(ctx, .Enter)
-	skip := doui.key_pressed(ctx, .Escape)
+	ctx := &dui_host.ctx
+	confirm := dui.key_pressed(ctx, .Enter)
+	skip := dui.key_pressed(ctx, .Escape)
 
-	panel := doui.Box {
+	panel := dui.Box {
 		position = .Absolute,
 		offset   = {panel_x, panel_y + 56},
-		width    = doui.fixed(panel_w),
+		width    = dui.fixed(panel_w),
 		align    = .Center,
 	}
-	if doui.column(ctx, panel) {
+	if dui.column(ctx, panel) {
 		_ = dk_text(SETUP_TITLE + "Designobo", {variant = .Heading, weight = .Heading})
-		skill_box := doui.Box {
-			height    = doui.fixed(24),
+		skill_box := dui.Box {
+			height    = dui.fixed(24),
 			justify   = .Center,
 			translate = {0, setup_lift(shown[0])},
 		}
-		if doui.column(ctx, skill_box) {
+		if dui.column(ctx, skill_box) {
 			skill_text := "Installs the Designobo skill for your agents"
 			if report.skill.ok {
 				skill_text = "Designobo skill installed"
 			}
 			_ = dk_text(skill_text, {tone = .Muted})
 		}
-		doui.gap(&doui_host.ctx, 16, 0)
+		dui.gap(&dui_host.ctx, 16, 0)
 
-		card := doui.Box {
-			width        = doui.grow(),
-			padding      = doui.pad(8, 8),
+		card := dui.Box {
+			width        = dui.grow(),
+			padding      = dui.pad(8, 8),
 			radius       = 10,
 			fill         = theme.CANVAS,
 			border       = theme.LINE,
 			border_width = 1,
 			translate    = {0, setup_lift(shown[1])},
 		}
-		if doui.column(ctx, card) {
+		if dui.column(ctx, card) {
 			setup_shared()
-			if doui.row(ctx, {width = doui.grow(), wrap = true}) {
+			if dui.row(ctx, {width = dui.grow(), wrap = true}) {
 				for _, i in SETUP_AGENTS {
 					setup_agent(i)
 				}
 			}
 		}
-		doui.gap(&doui_host.ctx, 16, 0)
+		dui.gap(&dui_host.ctx, 16, 0)
 
-		actions := doui.Box {
-			width     = doui.grow(),
+		actions := dui.Box {
+			width     = dui.grow(),
 			gap       = 8,
 			align     = .Center,
 			translate = {0, setup_lift(shown[2])},
 		}
-		if doui.row(ctx, actions) {
+		if dui.row(ctx, actions) {
 			note, note_color := setup_note(report^, installed)
-			if doui.column(ctx, {width = doui.grow(), padding = {right = 8}}) {
+			if dui.column(ctx, {width = dui.grow(), padding = {right = 8}}) {
 				if note != "" {
-					_ = dk_text(note, {variant = .Label, color = note_color, width = doui.grow()})
+					_ = dk_text(note, {variant = .Label, color = note_color, width = dui.grow()})
 				}
 			}
 			if secondary != "" {
@@ -332,7 +332,7 @@ setup_panel :: proc() {
 		rise_draw := new(Setup_Rise, tick_alloc())
 		rise_draw^ = {rise, shown, {panel_x - 8, panel_y + 56, panel_w + 16, 0}, card_h}
 		dk_host(
-			{position = .Absolute, width = doui.fixed(platform.state.w), height = doui.fixed(platform.state.h)},
+			{position = .Absolute, width = dui.fixed(platform.state.w), height = dui.fixed(platform.state.h)},
 			proc(_: Rect, data: rawptr) {
 				rise := (^Setup_Rise)(data)
 				setup_rise(rise.rise, rise.shown, rise.area, rise.card_h)
@@ -431,39 +431,39 @@ setup_rise :: proc(rise: f32, shown: [3]f32, area: Rect, card_h: f32) {
 }
 
 setup_shared :: proc() {
-	row := doui.Box {
+	row := dui.Box {
 		dir = .Row,
-		width = doui.grow(),
-		height = doui.fixed(SETUP_AGENT_H),
+		width = dui.grow(),
+		height = dui.fixed(SETUP_AGENT_H),
 		padding = {left = 10, right = 10},
 		gap = 10,
 		align = .Center,
 	}
-	if doui.row(&doui_host.ctx, row) {
+	if dui.row(&dui_host.ctx, row) {
 		shared := true
-		_ = doui.checkbox(&doui_host.ctx, "", &shared, {indicator = true, disabled = true})
-		if doui.column(&doui_host.ctx, {width = doui.grow()}) {
+		_ = dui.checkbox(&dui_host.ctx, "", &shared, {indicator = true, disabled = true})
+		if dui.column(&dui_host.ctx, {width = dui.grow()}) {
 			skills_path := tprintf("~/%s", SETUP_SKILLS_DIR)
-			_ = dk_label(SETUP_SHARED_NAME, {width = doui.grow()})
-			_ = dk_label(skills_path, {variant = .Label, tone = .Muted, width = doui.grow()})
+			_ = dk_label(SETUP_SHARED_NAME, {width = dui.grow()})
+			_ = dk_label(skills_path, {variant = .Label, tone = .Muted, width = dui.grow()})
 		}
 	}
 }
 
 setup_agent :: proc(agent_index: int) {
-	ctx := &doui_host.ctx
+	ctx := &dui_host.ctx
 	agent := SETUP_AGENTS[agent_index]
 	agent_state := onboarding.report.agents[agent_index]
-	id := doui.make_id(ctx, #location(), u64(agent_index))
-	result := doui.interact(ctx, id)
+	id := dui.make_id(ctx, #location(), u64(agent_index))
+	result := dui.interact(ctx, id)
 	if result.clicked && onboarding.rise <= 0 {
 		onboarding.picked[agent_index] = !onboarding.picked[agent_index]
 	}
 
-	row := doui.Box {
+	row := dui.Box {
 		dir = .Row,
-		width = doui.percent(50),
-		height = doui.fixed(SETUP_AGENT_H),
+		width = dui.percent(50),
+		height = dui.fixed(SETUP_AGENT_H),
 		padding = {left = 10, right = 10},
 		gap = 10,
 		align = .Center,
@@ -475,14 +475,14 @@ setup_agent :: proc(agent_index: int) {
 		label = agent.name,
 		hover = {fill = theme.FILL},
 	}
-	row_idx := doui.enter_node(ctx, id, row)
+	row_idx := dui.enter_node(ctx, id, row)
 	if onboarding.picked[agent_index] {
 		ctx.nodes[row_idx].a11y.states += {.Checked}
 	}
 
-	_ = doui.checkbox(ctx, "", &onboarding.picked[agent_index], {indicator = true, key = u64(agent_index)})
-	if doui.column(ctx, {width = doui.grow()}) {
-		if doui.row(ctx, {gap = 8, align = .Center}) {
+	_ = dui.checkbox(ctx, "", &onboarding.picked[agent_index], {indicator = true, key = u64(agent_index)})
+	if dui.column(ctx, {width = dui.grow()}) {
+		if dui.row(ctx, {gap = 8, align = .Center}) {
 			_ = dk_label(agent.name)
 			if agent_state.found {
 				_ = dk_label("Detected", {variant = .Label, tone = .Muted})
@@ -495,9 +495,9 @@ setup_agent :: proc(agent_index: int) {
 			detail = tprintf("~/%s", agent.skills)
 			detail_tone = .Muted
 		}
-		_ = dk_label(detail, {variant = .Label, tone = detail_tone, width = doui.grow()})
+		_ = dk_label(detail, {variant = .Label, tone = detail_tone, width = dui.grow()})
 	}
-	doui.leave(ctx)
+	dui.leave(ctx)
 }
 
 back_to_work :: proc() -> bool {
@@ -552,39 +552,39 @@ empty_canvas :: proc() {
 
 @(private = "file")
 empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
-	ctx := &doui_host.ctx
-	card := doui.Box {
+	ctx := &dui_host.ctx
+	card := dui.Box {
 		position      = .Absolute,
 		offset        = center,
 		pivot         = {0.5, 0.5},
 		block_pointer = true,
-		width         = doui.fixed(card_w),
-		padding       = doui.all(20),
+		width         = dui.fixed(card_w),
+		padding       = dui.all(20),
 		fill          = theme.SURFACE,
 		border        = theme.LINE,
 		border_width  = hairline(),
 		radius        = theme.RADIUS_XL,
 	}
-	doui.enter_node(ctx, doui.make_id(ctx, #location()), card)
-	defer doui.leave(ctx)
+	dui.enter_node(ctx, dui.make_id(ctx, #location()), card)
+	defer dui.leave(ctx)
 
 	_ = dk_text("Start with your agent", {variant = .Emphasis, weight = .Semibold, size = 18})
-	doui.gap(&doui_host.ctx, 6, 0)
+	dui.gap(&dui_host.ctx, 6, 0)
 	_ = dk_text(
 		"Copy this into Claude Code, Codex or any agent that can run commands, then say what you want.",
-		{variant = .Compact, tone = .Secondary, width = doui.grow()},
+		{variant = .Compact, tone = .Secondary, width = dui.grow()},
 	)
-	doui.gap(&doui_host.ctx, 14, 0)
-	prompt_box := doui.Box {
-		width   = doui.grow(),
-		padding = doui.pad(12, 10),
+	dui.gap(&dui_host.ctx, 14, 0)
+	prompt_box := dui.Box {
+		width   = dui.grow(),
+		padding = dui.pad(12, 10),
 		radius  = theme.RADIUS_MD,
 		fill    = theme.SURFACE_RAISED,
 	}
-	if doui.column(ctx, prompt_box) {
-		_ = dk_text(prompt, {variant = .Label, tone = .Secondary, width = doui.grow()})
+	if dui.column(ctx, prompt_box) {
+		_ = dk_text(prompt, {variant = .Label, tone = .Secondary, width = dui.grow()})
 	}
-	doui.gap(&doui_host.ctx, 16, 0)
+	dui.gap(&dui_host.ctx, 16, 0)
 
 	age := clock.time - onboarding.copied_shown_at
 	copied := onboarding.copied_shown_at > 0 && age < EMPTY_COPIED_S
@@ -592,7 +592,7 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 		wake_in(EMPTY_COPIED_S - age + 0.01)
 	}
 
-	if doui.row(ctx, {width = doui.grow(), gap = 8, justify = .End}) {
+	if dui.row(ctx, {width = dui.grow(), gap = 8, justify = .End}) {
 		if !setup_skill_installed() {
 			if empty_button("Set up agents", .None, theme.SURFACE_RAISED, theme.INK) {
 				open_onboarding(.Setup)
@@ -614,13 +614,13 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 
 @(private = "file")
 empty_button :: proc(text: string, icon: look.Icon, background, foreground: Color, loc := #caller_location) -> bool {
-	ctx := &doui_host.ctx
-	id := doui.make_id(ctx, loc)
-	result := doui.interact(ctx, id)
-	box := doui.Box {
+	ctx := &dui_host.ctx
+	id := dui.make_id(ctx, loc)
+	result := dui.interact(ctx, id)
+	box := dui.Box {
 		dir = .Row,
-		height = doui.fixed(ROW_H),
-		padding = doui.pad(12, 0),
+		height = dui.fixed(ROW_H),
+		padding = dui.pad(12, 0),
 		gap = 6,
 		align = .Center,
 		radius = theme.RADIUS_MD,
@@ -630,11 +630,11 @@ empty_button :: proc(text: string, icon: look.Icon, background, foreground: Colo
 		role = .Button,
 		label = text,
 	}
-	doui.enter_node(ctx, id, box)
+	dui.enter_node(ctx, id, box)
 	if icon != .None {
 		dk_icon(icon, foreground, 14)
 	}
 	_ = dk_label(text, {variant = .Compact, weight = .Semibold, color = foreground})
-	doui.leave(ctx)
+	dui.leave(ctx)
 	return result.clicked
 }

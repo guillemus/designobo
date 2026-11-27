@@ -1,7 +1,7 @@
 package renderer
 
-import ft "../../vendor/doui/vendor/freetype"
-import hb "../../vendor/doui/vendor/harfbuzz"
+import ft "../../vendor/dui/vendor/freetype"
+import hb "../../vendor/dui/vendor/harfbuzz"
 import "core:c"
 import "core:strings"
 

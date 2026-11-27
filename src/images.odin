@@ -1,7 +1,7 @@
 package designobo
 
-import "../vendor/doui"
-import sdl "../vendor/doui/vendor/sdl3"
+import "../vendor/dui"
+import sdl "../vendor/dui/vendor/sdl3"
 import "arena"
 import "core:crypto/hash"
 import "core:encoding/base64"
@@ -546,7 +546,7 @@ copied_badge_at: [2]f32
 copied_shown_at: f64 = -1
 
 show_copied :: proc() {
-	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !doui_hovered()
+	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !dui_hovered()
 	if mouse_on_canvas {
 		copied_badge_at = platform.state.mouse
 	} else if len(app.selection) > 0 {
@@ -576,12 +576,12 @@ draw_copied :: proc() {
 	wake_in(0.016)
 	opacity := f32(clamp((COPIED_BADGE_SECONDS - age) / COPIED_FADE_SECONDS, 0, 1))
 
-	ctx := &doui_host.ctx
-	badge := doui.Box {
+	ctx := &dui_host.ctx
+	badge := dui.Box {
 		dir = .Row,
 		position = .Absolute,
 		offset = {copied_badge_at.x + 12, copied_badge_at.y + 12},
-		height = doui.fixed(28),
+		height = dui.fixed(28),
 		padding = {left = 8, right = 10},
 		gap = 6,
 		align = .Center,
@@ -592,7 +592,7 @@ draw_copied :: proc() {
 		shadow = {color = look.shade(theme.BLACK, 90), offset = {0, 6}, blur = 16},
 		opacity = max(opacity, 0.01),
 	}
-	if doui.row(ctx, badge) {
+	if dui.row(ctx, badge) {
 		dk_icon(.Check, theme.INK, 14)
 		dk_label("Copied", {variant = .Label})
 	}

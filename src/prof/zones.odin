@@ -1,6 +1,6 @@
 package prof
 
-import sdl "../../vendor/doui/vendor/sdl3"
+import sdl "../../vendor/dui/vendor/sdl3"
 import "base:intrinsics"
 import "base:runtime"
 import "core:sync"

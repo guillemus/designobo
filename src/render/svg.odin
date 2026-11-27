@@ -1,6 +1,6 @@
 package renderer
 
-import "../../vendor/doui/vendor/resvg"
+import "../../vendor/dui/vendor/resvg"
 import "../prof"
 import "base:runtime"
 import "core:math"

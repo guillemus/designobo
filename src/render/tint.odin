@@ -1,6 +1,6 @@
 package renderer
 
-import sdl "../../vendor/doui/vendor/sdl3"
+import sdl "../../vendor/dui/vendor/sdl3"
 import "../prof"
 import "base:runtime"
 import "core:strings"
