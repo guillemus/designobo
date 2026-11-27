@@ -1,10 +1,10 @@
 package resvg
 
-Svgr_Doc :: distinct rawptr
+Doc :: distinct rawptr
 
-@(default_calling_convention = "c")
+@(default_calling_convention = "c", link_prefix = "resvg_ffi_")
 foreign _ {
-	svgr_parse :: proc(data: [^]u8, len: uint, color: u32) -> Svgr_Doc ---
-	svgr_render :: proc(doc: Svgr_Doc, w, h, y0, rows: u32, out: [^]u8) -> bool ---
-	svgr_free :: proc(doc: Svgr_Doc) ---
+	parse :: proc(data: [^]u8, len: uint, color: u32) -> Doc ---
+	render :: proc(doc: Doc, w, h, y0, rows: u32, out: [^]u8) -> bool ---
+	free :: proc(doc: Doc) ---
 }

@@ -29,7 +29,7 @@ Svg_Source :: struct {
 Svg :: struct {
 	source:     int,
 	color:      Color,
-	doc:        resvg.Svgr_Doc,
+	doc:        resvg.Doc,
 	failed:     bool,
 	live:       bool,
 	latest:     u64,
@@ -65,7 +65,7 @@ svgs_destroy :: proc(renderer: ^Renderer) {
 	svgs := &renderer.svgs
 	for svg in svgs.list {
 		if svg.doc != nil {
-			resvg.svgr_free(svg.doc)
+			resvg.free(svg.doc)
 		}
 	}
 	for _, raster in svgs.rasters {
@@ -244,7 +244,7 @@ svg_release :: proc(renderer: ^Renderer, id: int) {
 	svgs := &renderer.svgs
 	svg := &svgs.list[id]
 	if svg.doc != nil {
-		resvg.svgr_free(svg.doc)
+		resvg.free(svg.doc)
 	}
 
 	delete_key(&svgs.ids, u64(svg.source) << 32 | u64(svg_color_u32(svg.color)))
@@ -427,7 +427,7 @@ svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_R
 
 	pixel_count := int(raster.w) * int(row_count)
 	resize(&svgs.pixels, pixel_count * 4)
-	drawn := resvg.svgr_render(
+	drawn := resvg.render(
 		svg.doc,
 		u32(raster.w),
 		u32(raster.h),
@@ -575,7 +575,7 @@ gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
 		if !mask {
 			current_color = svg_color_u32(svg.color)
 		}
-		svg.doc = resvg.svgr_parse(raw_data(markup), uint(len(markup)), current_color)
+		svg.doc = resvg.parse(raw_data(markup), uint(len(markup)), current_color)
 		svg.failed = svg.doc == nil
 	}
 	if svg.failed do return

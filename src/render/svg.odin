@@ -30,7 +30,7 @@ SVG_KEY_TAIL :: 5
 Svg :: struct {
 	key:     string, // owned: markup + '\x00' + color, also the intern key
 	color:   Color, // currentColor
-	doc:     resvg.Svgr_Doc, // parsed on first draw; nil before and when the markup failed
+	doc:     resvg.Doc, // parsed on first draw; nil before and when the markup failed
 	failed:  bool,
 	used:    bool, // sweep mark
 	latest:  u64, // newest raster, drawn scaled while over the raster budget
@@ -104,7 +104,7 @@ svg_release :: proc(id: int) {
 	svg_forget_rasters(u64(id))
 
 	if svg.doc != nil {
-		resvg.svgr_free(svg.doc)
+		resvg.free(svg.doc)
 	}
 
 	delete_key(&state.svg_ids, svg.key)
@@ -317,7 +317,7 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 	pixels := make([]u8, int(raster.w * row_count * 4), context.temp_allocator)
 	{
 		prof.zone("svg raster")
-		drawn := resvg.svgr_render(
+		drawn := resvg.render(
 			svg.doc,
 			u32(raster.w),
 			u32(raster.h),
@@ -449,7 +449,7 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 
 	if svg.doc == nil && !svg.failed {
 		markup := svg_markup(svg)
-		svg.doc = resvg.svgr_parse(raw_data(markup), len(markup), color_u32(svg.color))
+		svg.doc = resvg.parse(raw_data(markup), len(markup), color_u32(svg.color))
 		svg.failed = svg.doc == nil
 	}
 
