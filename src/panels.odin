@@ -195,7 +195,7 @@ home_button :: proc(size: f32) {
 	ctx := &dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		open_dashboard()
 	}
 
@@ -266,7 +266,7 @@ view_toggle :: proc() {
 			is_focus_mode := i == 0
 			id := dui.make_id(ctx, #location(), u64(i))
 			result := dui.interact(ctx, id)
-			if result.pressed && ctx.pointer.pressed[.Left] {
+			if dk_press(result) {
 				set_focus(is_focus_mode)
 			}
 
@@ -393,7 +393,7 @@ project_name :: proc(max_w: f32) {
 	dk_icon(.Chevron_Down, hot ? theme.INK : theme.MUTED, 14)
 	dui.leave(ctx)
 
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		dui.toggle_menu(ctx, project_menu)
 	}
 	if dui.menu(ctx, {}, {id = project_menu, anchor = id, width = 240}) {
@@ -477,7 +477,7 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 
 	id := dui.make_id(ctx, #location(), u64(tab))
 	result := dui.interact(ctx, id)
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		panels.tab = tab
 	}
 
@@ -646,7 +646,7 @@ export_select :: proc(text, label: string, key := 0) -> bool {
 	_ = dk_label(text, {variant = .Label, weight = .Medium, tone = .Secondary})
 	dk_icon(.Chevron_Down, theme.MUTED, 14)
 	dui.leave(ctx)
-	return result.pressed && ctx.pointer.pressed[.Left]
+	return dk_press(result)
 }
 
 pages_list :: proc() {
@@ -751,7 +751,7 @@ page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
 	if hot || menu_open {
 		options_id := dui.make_id(ctx, #location())
 		options := dui.interact(ctx, options_id)
-		if options.pressed && ctx.pointer.pressed[.Left] {
+		if dk_press(options) {
 			dui.toggle_menu(ctx, options_menu)
 		}
 
@@ -1127,7 +1127,7 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 	ctx := &dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		if .Shift in platform.state.mods {
 			toggle_selected(row.id)
 		} else {
@@ -1177,7 +1177,7 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 
 		toggle_id := dui.make_id(ctx, #location())
 		toggle := dui.interact(ctx, toggle_id)
-		if toggle.pressed && ctx.pointer.pressed[.Left] {
+		if dk_press(toggle) {
 			set_expanded(row.id, !expanded)
 		}
 
@@ -1370,7 +1370,7 @@ zoom_control :: proc() {
 	}
 	dui.leave(ctx)
 
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		dui.toggle_menu(ctx, zoom_menu)
 	}
 	if dui.menu(ctx, {}, {id = zoom_menu, anchor = zoom_bar, width = 180, side = .Top, align = .End}) {

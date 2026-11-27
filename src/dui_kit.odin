@@ -157,7 +157,7 @@ dk_button :: proc(
 		result := dui.interact(ctx, id)
 		hit = result.clicked
 		if press {
-			hit = result.pressed && ctx.pointer.pressed[.Left]
+			hit = dk_press(result)
 		}
 		if icon != .None {
 			dk_icon(icon, foreground)
@@ -214,7 +214,7 @@ dk_icon_button :: proc(
 	}
 	ctx.last_id = result.id
 	if press {
-		return result.pressed && ctx.pointer.pressed[.Left]
+		return dk_press(result)
 	}
 	return result.clicked
 }
@@ -508,7 +508,7 @@ dk_segmented :: proc(labels: []string, selected: int, loc := #caller_location) -
 		for text, i in labels {
 			id := dui.make_id(ctx, #location(), u64(i))
 			result := dui.interact(ctx, id)
-			if result.pressed && ctx.pointer.pressed[.Left] {
+			if dk_press(result) {
 				picked = i
 			}
 			segment := dui.Box {

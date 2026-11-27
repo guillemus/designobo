@@ -478,7 +478,7 @@ picker_page_row :: proc() {
 				hex := hex_text(color)
 				id := dui.make_id(ctx, #location(), u64(i))
 				result := dui.interact(ctx, id)
-				if result.pressed && ctx.pointer.pressed[.Left] {
+				if dk_press(result) {
 					picker_set(color)
 					picker_apply()
 				}

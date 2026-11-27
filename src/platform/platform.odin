@@ -68,12 +68,8 @@ Platform :: struct {
 	wheel_step:       bool, // the wheel came in a mouse's notches, not a trackpad's smooth deltas
 	pinch:            f32, // scale factor this tick, 1 for none
 	display_changed:  bool,
-	prefs_changed:    bool,
 	mods:             Mods,
-	space:            bool, // held
 	events:           [dynamic]Input_Event,
-	ime:              string,
-	ime_mem:          Swap,
 	cursors:          [Cursor]rawptr,
 	sdl_cursors:      [Cursor]^sdl.Cursor,
 	cursor:           Cursor,
@@ -94,6 +90,9 @@ Platform :: struct {
 }
 
 state: Platform
+
+// Gets every event after platform_event took it in: the OS's, and the script driver's.
+on_event: proc(event: ^sdl.Event)
 
 MIN_WINDOW_W :: 900
 MIN_WINDOW_H :: 560
@@ -139,7 +138,6 @@ platform_init :: proc(w, h: i32, hidden: bool, maximize := false) {
 	state.maximize = maximize
 	window_chrome()
 	wheel_monitor()
-	_ = sdl.StartTextInput(state.window)
 
 	state.cursors = native_cursors()
 	system_cursors := [Cursor]sdl.SystemCursor {
@@ -284,10 +282,6 @@ platform_event :: proc(event: ^sdl.Event) {
 		state.notified = true
 
 	case .KEY_DOWN:
-		if event.key.key == sdl.K_SPACE {
-			state.space = true
-		}
-
 		key_event := Input_Event {
 			kind   = .Key,
 			key    = event.key.key,
@@ -296,11 +290,6 @@ platform_event :: proc(event: ^sdl.Event) {
 		}
 		append(&state.events, key_event)
 
-	case .KEY_UP:
-		if event.key.key == sdl.K_SPACE {
-			state.space = false
-		}
-
 	case .TEXT_INPUT:
 		text := strings.clone(string(event.text.text), tick_alloc())
 		text_event := Input_Event {
@@ -308,9 +297,6 @@ platform_event :: proc(event: ^sdl.Event) {
 			text = text,
 		}
 		append(&state.events, text_event)
-		state.ime = ""
-	case .TEXT_EDITING:
-		state.ime = swap_clone(&state.ime_mem, string(event.edit.text))
 	case .MOUSE_MOTION:
 		state.mouse = {event.motion.x, event.motion.y}
 		state.moved = true
@@ -374,14 +360,14 @@ platform_event :: proc(event: ^sdl.Event) {
 			append(&state.drops, dropped_path)
 		}
 		state.drop_at = {event.drop.x, event.drop.y}
-	case .WINDOW_FOCUS_GAINED, .SYSTEM_THEME_CHANGED:
-		state.prefs_changed = true
 	case .WINDOW_FOCUS_LOST:
 		state.down = false
-		state.space = false
 		state.middle_down = false
 	case .WINDOW_DISPLAY_CHANGED, .DISPLAY_CURRENT_MODE_CHANGED, .DISPLAY_ADDED, .DISPLAY_REMOVED:
 		state.display_changed = true
+	}
+	if on_event != nil {
+		on_event(event)
 	}
 }
 

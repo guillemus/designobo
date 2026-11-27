@@ -483,7 +483,7 @@ family_button :: proc(id: string, text: ^design.Text) {
 	dk_icon(.Chevron_Down, theme.MUTED, 14)
 	dui.leave(ctx)
 
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		font_picker_toggle(id, text.font_family, text.font_weight, dui_rect(result.rect))
 	}
 }
@@ -521,7 +521,7 @@ typography_section :: proc(id: string, text: ^design.Text) {
 			dk_icon(.Chevron_Down, theme.MUTED, 14)
 			dui.leave(ctx)
 
-			if weight.pressed && ctx.pointer.pressed[.Left] {
+			if dk_press(weight) {
 				dui.toggle_menu(ctx, weight_menu)
 			}
 			if dui.menu(ctx, {}, {id = weight_menu, anchor = weight_id, width = 160}) {
@@ -816,7 +816,7 @@ color_swatch :: proc(color: Color, target: Picker_Target, id, prop, title: strin
 		label     = tprintf("Pick %s color", strings.to_lower(title, tick_alloc())),
 	}
 	result := dk_host(box, swatch_draw, new_clone(color, tick_alloc()))
-	if enabled && result.pressed && ctx.pointer.pressed[.Left] {
+	if enabled && dk_press(result) {
 		anchor: Rect
 		if previous, ok := ctx.previous[inspector_state.color_bar]; ok {
 			anchor = dui_rect(previous.rect)

@@ -365,6 +365,8 @@ Context :: struct {
 	reorder:                ^Reorder_State,
 	menu_mode:              bool,
 	mods:                   Mods,
+	keys_down:              Keys,
+	keys_changed:           bool,
 	menus:                  [dynamic]^Menu_State,
 	menu_item:              ^Menu_Item_Open,
 	lists:                  [dynamic]List_Ctx,

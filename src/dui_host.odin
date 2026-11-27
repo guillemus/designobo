@@ -2,27 +2,23 @@ package designobo
 
 import "../vendor/dui"
 import sdl "../vendor/dui/vendor/sdl3"
-import "core:mem"
 import "core:strings"
 import "look"
 import "platform"
 import "render"
 import "theme"
 
-// dui draws Designobo's UI: it reads the platform's input each tick, shapes with the renderer's
-// shaper and draws its commands into the renderer's batch.
+// dui draws Designobo's UI: its Window takes the window's events (platform.on_event) and gives
+// macOS the IME area, VoiceOver's tree and native menus; dui shapes with the renderer's shaper and
+// draws its commands into the renderer's batch.
 
 Dui :: struct {
-	ctx:      dui.Context,
-	inited:   bool,
-	out:      ^dui.Output,
-	pointer:  [2]f32,
-	down:     bool,
-	ime_on:   bool,
-	ime_rect: dui.Rect,
-	composed: string,
-	alpha:    [dynamic]f32,
-	smooth:   f32,
+	ctx:    dui.Context,
+	win:    dui.Window,
+	inited: bool,
+	out:    ^dui.Output,
+	alpha:  [dynamic]f32,
+	smooth: f32,
 }
 
 dui_host: Dui
@@ -81,16 +77,6 @@ dui_shape :: proc(user: rawptr, font: dui.Font, size: f32, text: string, rtl: bo
 }
 
 @(private = "file")
-dui_clipboard_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
-	return platform.clipboard_get(allocator)
-}
-
-@(private = "file")
-dui_clipboard_set :: proc(user: rawptr, text: string) {
-	platform.clipboard_set(text)
-}
-
-@(private = "file")
 dui_image :: proc(user: rawptr, src: string) -> dui.Image_Info {
 	return {state = .Failed}
 }
@@ -99,9 +85,11 @@ dui_init :: proc() {
 	host := dui.Host {
 		platform      = .Mac,
 		shape         = dui_shape,
-		clipboard_get = dui_clipboard_get,
-		clipboard_set = dui_clipboard_set,
+		clipboard_get = dui.window_clipboard_get,
+		clipboard_set = dui.window_clipboard_set,
 		image         = dui_image,
+		// A native menu blocks until it closes, which a scripted or controlled run can't do.
+		native_menus  = !script.running && !control_wanted(),
 	}
 	dui.context_init(&dui_host.ctx, host)
 	dui_host.ctx.styles = dui_styles()
@@ -111,13 +99,17 @@ dui_init :: proc() {
 		bold    = dui_font(.Bold),
 	}
 	dui_host.alpha = make([dynamic]f32, 0, 8)
+	dui.window_attach(&dui_host.win, platform.state.window, &dui_host.ctx)
+	platform.on_event = dui_event
 	dui_host.inited = true
-	dui_read_prefs()
 }
 
-dui_read_prefs :: proc() {
-	dui_host.ctx.prefers_dark = dui.system_prefers_dark()
-	dui_host.ctx.prefers_reduced_motion = dui.system_prefers_reduced_motion()
+// The wheel stays with dui_begin: in Designobo's units, and not while ⌘ zooms the canvas.
+@(private = "file")
+dui_event :: proc(event: ^sdl.Event) {
+	if event.type != .MOUSE_WHEEL {
+		_ = dui.window_event(&dui_host.win, event)
+	}
 }
 
 dui_styles :: proc() -> dui.Styles {
@@ -394,79 +386,6 @@ dui_text_style :: proc(text_style: look.Text) -> dui.Text_Style {
 	return {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color}
 }
 
-@(private = "file")
-dui_key :: proc(keycode: sdl.Keycode) -> dui.Key {
-	switch keycode {
-	case sdl.K_A ..= sdl.K_Z:
-		return dui.Key(int(dui.Key.A) + int(keycode - sdl.K_A))
-	case sdl.K_0 ..= sdl.K_9:
-		return dui.Key(int(dui.Key.N0) + int(keycode - sdl.K_0))
-	case sdl.K_RETURN, sdl.K_KP_ENTER:
-		return .Enter
-	case sdl.K_ESCAPE:
-		return .Escape
-	case sdl.K_TAB:
-		return .Tab
-	case sdl.K_BACKSPACE:
-		return .Backspace
-	case sdl.K_DELETE:
-		return .Delete
-	case sdl.K_SPACE:
-		return .Space
-	case sdl.K_LEFT:
-		return .Left
-	case sdl.K_RIGHT:
-		return .Right
-	case sdl.K_UP:
-		return .Up
-	case sdl.K_DOWN:
-		return .Down
-	case sdl.K_HOME:
-		return .Home
-	case sdl.K_END:
-		return .End
-	case sdl.K_PAGEUP:
-		return .Page_Up
-	case sdl.K_PAGEDOWN:
-		return .Page_Down
-	case sdl.K_F10:
-		return .F10
-	case sdl.K_COMMA:
-		return .Comma
-	case sdl.K_PERIOD:
-		return .Period
-	case sdl.K_SLASH:
-		return .Slash
-	case sdl.K_MINUS:
-		return .Minus
-	case sdl.K_EQUALS:
-		return .Equals
-	case sdl.K_APPLICATION:
-		return .Menu
-	case sdl.K_INSERT:
-		return .Insert
-	}
-	return .None
-}
-
-@(private = "file")
-dui_mods :: proc(mods: platform.Mods) -> dui.Mods {
-	out: dui.Mods
-	if .Shift in mods {
-		out += {.Shift}
-	}
-	if .Ctrl in mods {
-		out += {.Ctrl}
-	}
-	if .Alt in mods {
-		out += {.Alt}
-	}
-	if .Cmd in mods {
-		out += {.Cmd}
-	}
-	return out
-}
-
 // Whether dui takes the keyboard this tick: a dui field or control has focus, or a dui overlay
 // without keep_focus is open. Its events are then hidden from the app's own shortcuts.
 dui_owns_keys :: proc() -> bool {
@@ -478,13 +397,19 @@ dui_typing :: proc() -> bool {
 		return false
 	}
 	focused, ok := dui_host.ctx.previous[dui_host.ctx.focus]
-	return dui_host.ime_on || (ok && .Text_Input in focused.flags)
+	composing := dui_host.out != nil && dui_host.out.ime.active
+	return composing || (ok && .Text_Input in focused.flags)
 }
 
 // Whether the pointer is over something dui drew last tick, or an overlay without keep_focus is
 // open, so the canvas must not see it.
 dui_owns_pointer :: proc() -> bool {
 	return dui_host.inited && dui.layer_takes_pointer(&dui_host.ctx)
+}
+
+// Space held, which pans the canvas. dui lets go of it when the window loses focus.
+dui_space_held :: proc() -> bool {
+	return dui_host.inited && dui.key_down(&dui_host.ctx, .Space)
 }
 
 dui_hovered :: proc() -> bool {
@@ -498,26 +423,7 @@ dui_begin :: proc() {
 	ctx := &dui_host.ctx
 	state := &platform.state
 	ctx.density = look.pixel_ratio()
-	if state.prefs_changed {
-		state.prefs_changed = false
-		dui_read_prefs()
-	}
 
-	pointer := dui.Vec2(state.mouse)
-	if pointer != dui_host.pointer {
-		dui.input_pointer_move(ctx, pointer)
-		dui_host.pointer = pointer
-	}
-	if state.pressed {
-		dui.input_pointer_button(ctx, .Left, true, pointer)
-	}
-	if state.released || (!state.down && ctx.pointer.down[.Left]) {
-		dui.input_pointer_button(ctx, .Left, false, pointer)
-	}
-	if state.right_pressed {
-		dui.input_pointer_button(ctx, .Right, true, pointer)
-		dui.input_pointer_button(ctx, .Right, false, pointer)
-	}
 	if state.wheel != {} && .Cmd not_in state.wheel_mods {
 		wheel := state.wheel
 		dui_host.smooth = 0
@@ -525,32 +431,14 @@ dui_begin :: proc() {
 			wheel *= DUI_WHEEL_NOTCH
 			dui_host.smooth = DUI_WHEEL_SMOOTH
 		}
-		dui.input_wheel(ctx, {-wheel.x, wheel.y}, pointer)
+		dui.input_wheel(ctx, {-wheel.x, wheel.y}, dui.Vec2(state.mouse))
 	}
 
-	owns_keys := dui_owns_keys()
-	for &event in state.events {
-		if event.used {
-			continue
-		}
-		switch event.kind {
-		case .Key:
-			key := dui_key(event.key)
-			if key != .None {
-				dui.input_key(ctx, key, dui_mods(event.mods), true, event.repeat)
-			}
-		case .Text:
-			dui.input_text(ctx, event.text)
-		}
-		if owns_keys {
+	if dui_owns_keys() {
+		for &event in state.events {
 			event.used = true
 		}
 	}
-	if state.ime != dui_host.composed {
-		dui_host.composed = strings.clone(state.ime)
-		dui.input_compose(ctx, dui_host.composed, len(dui_host.composed))
-	}
-
 	if dui_owns_pointer() {
 		state.pressed = false
 		state.right_pressed = false
@@ -563,7 +451,10 @@ dui_begin :: proc() {
 dui_end :: proc() {
 	out := dui.frame_end(&dui_host.ctx)
 	dui_host.out = out
-	if out.rerun {
+	// apply_cursor sets the cursor, with the hand cursors SDL lacks: marking dui's as set keeps
+	// window_apply from setting it too.
+	dui_host.win.cursor = out.cursor
+	if dui.window_apply(&dui_host.win, out) || out.rerun {
 		clock.busy = true
 	}
 	if out.wake_at > 0 {
@@ -571,16 +462,6 @@ dui_end :: proc() {
 	}
 	if out.cursor != .Default {
 		platform.state.cursor_want = dui_cursor(out.cursor)
-	}
-
-	if out.ime.active != dui_host.ime_on || out.ime.rect != dui_host.ime_rect {
-		dui_host.ime_on = out.ime.active
-		dui_host.ime_rect = out.ime.rect
-		if out.ime.active {
-			r := out.ime.rect
-			area := sdl.Rect{i32(r.x), i32(r.y), i32(max(r.w, 1)), i32(r.h)}
-			_ = sdl.SetTextInputArea(platform.state.window, &area, 0)
-		}
 	}
 
 	dui_no_drag()

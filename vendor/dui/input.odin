@@ -17,6 +17,14 @@ A11y_Action :: enum u8 {
 
 input_key :: proc(ui: ^Context, key: Key, mods: Mods, down := true, repeat := false) {
 	ui.mods = mods
+	if key != .None && (key in ui.keys_down) != down {
+		if down {
+			ui.keys_down += {key}
+		} else {
+			ui.keys_down -= {key}
+		}
+		ui.keys_changed = true
+	}
 	if !down do return
 
 	ui.keyboard_mode = true
@@ -113,6 +121,10 @@ input_zoom :: proc(ui: ^Context, scale: f32, pos: Vec2) {
 input_window_focus :: proc(ui: ^Context, focused: bool) {
 	ui.window_focused = focused
 	if !focused {
+		if ui.keys_down != {} {
+			ui.keys_down = {}
+			ui.keys_changed = true
+		}
 		for button in Mouse_Button {
 			if ui.pointer.down[button] {
 				ui.pointer.down[button] = false
@@ -147,6 +159,7 @@ has_input :: proc(ui: ^Context) -> bool {
 	pointer := ui.pointer
 	return(
 		len(ui.pending) > 0 ||
+		ui.keys_changed ||
 		pointer.moved ||
 		pointer.wheel != {} ||
 		pointer_zoomed(pointer) ||
@@ -179,6 +192,10 @@ take_events :: proc(ui: ^Context) {
 	}
 	clear(&ui.pending)
 	clear(&ui.pending_text)
+}
+
+key_down :: proc(ui: ^Context, key: Key) -> bool {
+	return key in ui.keys_down
 }
 
 key_pressed :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {

@@ -15,16 +15,13 @@ when ODIN_OS != .Darwin {
 Sdl_Host :: struct {
 	stats:       Stats,
 	window:      ^sdl.Window,
+	win:         Window,
 	gpu_device:  ^sdl.GPUDevice,
 	gpu:         Renderer,
 	ui:          Context,
 	out:         ^Output,
-	cursors:     [Cursor]^sdl.Cursor,
-	cursor:      Cursor,
 	clip:        [dynamic]u8,
 	use_fake:    bool,
-	ime_on:      bool,
-	ime_rect:    Rect,
 	quit:        bool,
 	start:       u64,
 	painted:     bool,
@@ -32,16 +29,12 @@ Sdl_Host :: struct {
 	script:      Script,
 	frames:      int,
 	paints:      int,
-	wake_user:   u32,
-	a11y:        rawptr,
-	announce:    [dynamic]string,
 	app:         App_Proc,
 	data:        rawptr,
 	trace:       Trace,
 }
 
 DEFAULT_WINDOW_SIZE :: [2]i32{1100, 760}
-WHEEL_STEP :: 24
 SDL_MAX_RERUNS :: 5
 NS_PER_SECOND :: 1e9
 NS_PER_MS :: 1e6
@@ -56,14 +49,7 @@ clip_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
 	if host.use_fake {
 		return strings.clone(string(host.clip[:]), allocator)
 	}
-
-	clipboard_text := sdl.GetClipboardText()
-	if clipboard_text == nil {
-		return ""
-	}
-	defer sdl.free(clipboard_text)
-
-	return strings.clone(string(cstring(clipboard_text)), allocator)
+	return window_clipboard_get(nil, allocator)
 }
 
 @(private)
@@ -74,9 +60,7 @@ clip_set :: proc(user: rawptr, text: string) {
 		append(&host.clip, text)
 		return
 	}
-
-	ctext := strings.clone_to_cstring(text, context.temp_allocator)
-	_ = sdl.SetClipboardText(ctext)
+	window_clipboard_set(nil, text)
 }
 
 @(private)
@@ -213,18 +197,9 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		bold_italic = bold_italic_font,
 	}
 
-	for cursor in Cursor {
-		host.cursors[cursor] = sdl.CreateSystemCursor(sdl_cursor(cursor))
-	}
-
-	host.wake_user = sdl.RegisterEvents(1)
-	_ = sdl.StartTextInput(host.window)
-	host.ime_on = true
-
-	host.ui.prefers_reduced_motion = system_prefers_reduced_motion()
-	host.ui.prefers_dark = !host.script.active && system_prefers_dark()
+	host.win.fixed_prefs = host.script.active
+	window_attach(&host.win, host.window, &host.ui)
 	host.ui.density = host.gpu.density
-	a11y_attach(host)
 	trace_open(host)
 	return true
 }
@@ -270,18 +245,11 @@ first_font :: proc(paths: []cstring) -> cstring {
 
 host_close :: proc(host: ^Sdl_Host) {
 	trace_close(host)
-	a11y_detach(host)
+	window_detach(&host.win)
 	context_destroy(&host.ui)
 	renderer_destroy(&host.gpu)
 
-	for cursor in host.cursors {
-		if cursor != nil {
-			sdl.DestroyCursor(cursor)
-		}
-	}
-
 	delete(host.clip)
-	delete(host.announce)
 	script_free(&host.script)
 
 	if host.gpu_device != nil {
@@ -292,203 +260,20 @@ host_close :: proc(host: ^Sdl_Host) {
 	sdl.Quit()
 }
 
-@(private)
-sdl_cursor :: proc(cursor: Cursor) -> sdl.SystemCursor {
-	switch cursor {
-	case .Default:
-		return .DEFAULT
-	case .Pointer:
-		return .POINTER
-	case .Text:
-		return .TEXT
-	case .Grab:
-		return .POINTER
-	case .Grabbing, .Move:
-		return .MOVE
-	case .Resize_EW:
-		return .EW_RESIZE
-	case .Resize_NS:
-		return .NS_RESIZE
-	case .Not_Allowed:
-		return .NOT_ALLOWED
-	}
-	return .DEFAULT
-}
-
-mods_of :: proc(keymod: sdl.Keymod) -> Mods {
-	mods: Mods
-	if keymod & {.LSHIFT, .RSHIFT} != {} {
-		mods += {.Shift}
-	}
-	if keymod & {.LCTRL, .RCTRL} != {} {
-		mods += {.Ctrl}
-	}
-	if keymod & {.LALT, .RALT} != {} {
-		mods += {.Alt}
-	}
-	if keymod & {.LGUI, .RGUI} != {} {
-		mods += {.Cmd}
-	}
-	return mods
-}
-
-key_of :: proc(keycode: sdl.Keycode) -> Key {
-	switch keycode {
-	case 'a' ..= 'z':
-		return Key(int(Key.A) + int(keycode - 'a'))
-	case '0' ..= '9':
-		return Key(int(Key.N0) + int(keycode - '0'))
-	case sdl.K_RETURN, sdl.K_KP_ENTER:
-		return .Enter
-	case sdl.K_ESCAPE:
-		return .Escape
-	case sdl.K_TAB:
-		return .Tab
-	case sdl.K_BACKSPACE:
-		return .Backspace
-	case sdl.K_DELETE:
-		return .Delete
-	case sdl.K_SPACE:
-		return .Space
-	case sdl.K_LEFT:
-		return .Left
-	case sdl.K_RIGHT:
-		return .Right
-	case sdl.K_UP:
-		return .Up
-	case sdl.K_DOWN:
-		return .Down
-	case sdl.K_HOME:
-		return .Home
-	case sdl.K_END:
-		return .End
-	case sdl.K_PAGEUP:
-		return .Page_Up
-	case sdl.K_PAGEDOWN:
-		return .Page_Down
-	case sdl.K_F10:
-		return .F10
-	case sdl.K_COMMA:
-		return .Comma
-	case sdl.K_PERIOD:
-		return .Period
-	case sdl.K_SLASH:
-		return .Slash
-	case sdl.K_MINUS:
-		return .Minus
-	case sdl.K_EQUALS:
-		return .Equals
-	case sdl.K_APPLICATION, sdl.K_MENU:
-		return .Menu
-	case sdl.K_INSERT:
-		return .Insert
-	}
-	return .None
-}
-
-@(private)
-char_to_byte :: proc(text: string, chars: int) -> int {
-	char_count := 0
-	for _, byte_offset in text {
-		if char_count == chars {
-			return byte_offset
-		}
-		char_count += 1
-	}
-	return len(text)
-}
-
 handle :: proc(host: ^Sdl_Host, event: ^sdl.Event) {
-	ui := &host.ui
-	#partial switch event.type {
-	case .QUIT, .WINDOW_CLOSE_REQUESTED:
+	changes := window_event(&host.win, event)
+	if .Quit in changes {
 		host.quit = true
-
-	case .MOUSE_MOTION:
-		input_pointer_move(ui, {event.motion.x, event.motion.y})
-
-	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
-		button: Mouse_Button
-		switch event.button.button {
-		case sdl.BUTTON_LEFT:
-			button = .Left
-		case sdl.BUTTON_RIGHT:
-			button = .Right
-		case sdl.BUTTON_MIDDLE:
-			button = .Middle
-		case:
-			return
-		}
-
-		ui.mods = mods_of(sdl.GetModState())
-		is_down := event.type == .MOUSE_BUTTON_DOWN
-		input_pointer_button(ui, button, is_down, {event.button.x, event.button.y})
-
-	case .MOUSE_WHEEL:
-		delta_x := -event.wheel.x
-		delta_y := event.wheel.y
-		if event.wheel.direction == .FLIPPED {
-			delta_x = -delta_x
-			delta_y = -delta_y
-		}
-
-		delta := Vec2{delta_x * WHEEL_STEP, delta_y * WHEEL_STEP}
-		input_wheel(ui, delta, {event.wheel.mouse_x, event.wheel.mouse_y})
-
-	case .PINCH_UPDATE:
-		ui.mods = mods_of(sdl.GetModState())
-		input_zoom(ui, event.pinch.scale, ui.pointer.pos)
-
-	case .WINDOW_MOUSE_LEAVE:
-		ui.pointer.inside = false
-		ui.pointer.moved = true
-
-	case .SYSTEM_THEME_CHANGED:
-		if !host.script.active {
-			ui.prefers_dark = system_prefers_dark()
-		}
-		ui.dirty = true
-
-	case .WINDOW_FOCUS_GAINED:
-		ui.prefers_reduced_motion = system_prefers_reduced_motion()
-		input_window_focus(ui, true)
-		a11y_window_focus(host, true)
-
-	case .WINDOW_FOCUS_LOST:
-		input_window_focus(ui, false)
-		a11y_window_focus(host, false)
-
-	case .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
-		set_density(&host.gpu, sdl.GetWindowPixelDensity(host.window))
-		ui.density = host.gpu.density
-		clear(&ui.shapes)
+	}
+	if .Density in changes {
+		set_density(&host.gpu, host.ui.density)
+		host.ui.density = host.gpu.density
+	}
+	if .Repaint in changes {
 		host.painted = false
-		a11y_update(host)
-
-	case .WINDOW_RESIZED, .WINDOW_EXPOSED:
-		host.painted = false
-
-	case .WINDOW_DISPLAY_CHANGED:
+	}
+	if .Display in changes {
 		refresh_rate(&host.gpu)
-
-	case .KEY_DOWN, .KEY_UP:
-		key := key_of(event.key.key)
-		mods := mods_of(event.key.mod)
-		ui.mods = mods
-		if key == .None do return
-
-		input_key(ui, key, mods, event.type == .KEY_DOWN, event.key.repeat)
-
-	case .TEXT_INPUT:
-		input_text(ui, string(event.text.text))
-
-	case .TEXT_EDITING:
-		composition := string(event.edit.text)
-		cursor := len(composition)
-		if event.edit.start >= 0 {
-			cursor = char_to_byte(composition, int(event.edit.start))
-		}
-		input_compose(ui, composition, cursor)
 	}
 }
 
@@ -514,9 +299,6 @@ frame :: proc(host: ^Sdl_Host) {
 	_ = sdl.GetWindowSize(host.window, &window_width, &window_height)
 	window_size := Vec2{f32(window_width), f32(window_height)}
 
-	a11y_dirty := false
-	clear(&host.announce)
-
 	build_ns, end_ns: u64
 	for _ in 0 ..< SDL_MAX_RERUNS {
 		frame_begin(&host.ui, window_size, now(host))
@@ -530,10 +312,7 @@ frame :: proc(host: ^Sdl_Host) {
 
 		host.frames += 1
 		host.stats.builds += 1
-		a11y_dirty ||= host.out.a11y_changed
-		for message in host.out.announce {
-			append(&host.announce, strings.clone(message, context.temp_allocator))
-		}
+		window_collect(&host.win, host.out)
 
 		if !host.out.rerun do break
 	}
@@ -573,37 +352,11 @@ frame :: proc(host: ^Sdl_Host) {
 		host.painted = false
 	}
 
-	if out.cursor != host.cursor {
-		host.cursor = out.cursor
-		_ = sdl.SetCursor(host.cursors[out.cursor])
-	}
-
-	if out.ime.active {
-		ime_rect := out.ime.rect
-		if ime_rect != host.ime_rect {
-			host.ime_rect = ime_rect
-			input_area := sdl.Rect{i32(ime_rect.x), i32(ime_rect.y), i32(max(ime_rect.w, 1)), i32(ime_rect.h)}
-			_ = sdl.SetTextInputArea(host.window, &input_area, 0)
-		}
-	}
-
-	if a11y_dirty || len(host.announce) > 0 {
-		zone(.A11y_Update)
-		a11y_update(host)
-	}
-
-	if out.menu != nil {
-		pick := menu_popup(host, out.menu)
-		input_menu_result(&host.ui, pick)
-		if host.ui.pointer.down[.Right] {
-			input_pointer_button(&host.ui, .Right, false, host.ui.pointer.pos)
-		}
+	if window_flush(&host.win) {
 		host.more_frames = true
 	}
 }
 
 wake_frame :: proc(host: ^Sdl_Host) {
-	event: sdl.Event
-	event.type = sdl.EventType(host.wake_user)
-	_ = sdl.PushEvent(&event)
+	window_wake(&host.win)
 }

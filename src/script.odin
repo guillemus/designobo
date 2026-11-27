@@ -180,6 +180,53 @@ parse_numbers :: proc(text: string) -> [dynamic]f32 {
 	return out
 }
 
+// Scripted input goes the way the OS's does, through platform_event, so dui's Window takes it too.
+feed_move :: proc(at: [2]f32) {
+	event: sdl.Event
+	event.type = .MOUSE_MOTION
+	event.motion.x = at.x
+	event.motion.y = at.y
+	platform.platform_event(&event)
+}
+
+feed_button :: proc(button: u8, down: bool, at: [2]f32, clicks := 1) {
+	event: sdl.Event
+	event.type = down ? .MOUSE_BUTTON_DOWN : .MOUSE_BUTTON_UP
+	event.button.button = button
+	event.button.down = down
+	event.button.clicks = u8(clicks)
+	event.button.x = at.x
+	event.button.y = at.y
+	platform.platform_event(&event)
+}
+
+// A key goes down and up in the same tick, as a tap.
+feed_key :: proc(key: sdl.Keycode, mods: Mods) {
+	keymod: sdl.Keymod
+	if .Shift in mods {
+		keymod += {.LSHIFT}
+	}
+	if .Ctrl in mods {
+		keymod += {.LCTRL}
+	}
+	if .Alt in mods {
+		keymod += {.LALT}
+	}
+	if .Cmd in mods {
+		keymod += {.LGUI}
+	}
+
+	event: sdl.Event
+	event.type = .KEY_DOWN
+	event.key.key = key
+	event.key.mod = keymod
+	event.key.down = true
+	platform.platform_event(&event)
+	event.type = .KEY_UP
+	event.key.down = false
+	platform.platform_event(&event)
+}
+
 key_named :: proc(spec: string) -> (sdl.Keycode, Mods) {
 	mods: Mods
 	name := spec
@@ -573,7 +620,7 @@ run :: proc(step: string) {
 		if command == "hover" && record_demo() {
 			later("glide:%v,%v", positions[0].x, positions[0].y)
 		} else {
-			platform.state.mouse = positions[0]
+			feed_move(positions[0])
 		}
 
 	case "glide":
@@ -607,22 +654,14 @@ run :: proc(step: string) {
 			break
 		}
 
-		platform.state.mouse = positions[0]
-		if command == "down" {
-			platform.state.down = true
-			platform.state.pressed = true
-			platform.state.clicks = 1
-		} else {
-			platform.state.down = false
-			platform.state.released = true
-		}
+		feed_move(positions[0])
+		feed_button(sdl.BUTTON_LEFT, command == "down", positions[0])
 
 	case "press":
 		numbers := parse_numbers(arg)
-		platform.state.mouse = {numbers[0], numbers[1]}
-		platform.state.down = true
-		platform.state.pressed = true
-		platform.state.clicks = int(numbers[2])
+		at := [2]f32{numbers[0], numbers[1]}
+		feed_move(at)
+		feed_button(sdl.BUTTON_LEFT, true, at, int(numbers[2]))
 
 	case "click", "dbl":
 		positions, _ := points(arg, 1) or_break
@@ -631,7 +670,7 @@ run :: proc(step: string) {
 			break
 		}
 
-		platform.state.mouse = point
+		feed_move(point)
 
 		times := 2
 		if command == "click" {
@@ -653,8 +692,9 @@ run :: proc(step: string) {
 			break
 		}
 
-		platform.state.mouse = positions[0]
-		platform.state.right_pressed = true
+		feed_move(positions[0])
+		feed_button(sdl.BUTTON_RIGHT, true, positions[0])
+		feed_button(sdl.BUTTON_RIGHT, false, positions[0])
 
 	case "drag":
 		positions, rest := points(arg, 2) or_break
@@ -695,11 +735,10 @@ run :: proc(step: string) {
 			break
 		}
 
-		text_event := Input_Event {
-			kind = .Text,
-			text = strings.clone(arg, tick_alloc()),
-		}
-		append(&platform.state.events, text_event)
+		event: sdl.Event
+		event.type = .TEXT_INPUT
+		event.text.text = strings.clone_to_cstring(arg, tick_alloc())
+		platform.platform_event(&event)
 
 	case "drop":
 		parts := strings.split_n(arg, ",", 3, tick_alloc())
@@ -708,17 +747,12 @@ run :: proc(step: string) {
 			y, _ := strconv.parse_f32(parts[1])
 			append(&platform.state.drops, strings.clone(parts[2]))
 			platform.state.drop_at = {x, y}
-			platform.state.mouse = {x, y}
+			feed_move({x, y})
 		}
 
 	case "key":
 		key, mods := key_named(arg)
-		key_event := Input_Event {
-			kind = .Key,
-			key  = key,
-			mods = mods,
-		}
-		append(&platform.state.events, key_event)
+		feed_key(key, mods)
 		platform.state.mods = mods
 
 	case "wheel":
@@ -732,7 +766,7 @@ run :: proc(step: string) {
 		platform.state.wheel_px = {f64(platform.state.wheel.x), f64(platform.state.wheel.y)}
 		platform.state.wheel_mods = {}
 		if len(numbers) >= 4 {
-			platform.state.mouse = {numbers[2], numbers[3]}
+			feed_move({numbers[2], numbers[3]})
 		}
 
 	case "notch":
@@ -748,7 +782,7 @@ run :: proc(step: string) {
 		platform.state.wheel_mods = notch_mods
 
 		if len(numbers) >= 3 {
-			platform.state.mouse = {numbers[1], numbers[2]}
+			feed_move({numbers[1], numbers[2]})
 		}
 
 	case "zoom":
@@ -757,14 +791,14 @@ run :: proc(step: string) {
 		platform.state.wheel_px = {0, f64(numbers[0])}
 		platform.state.wheel_mods = {.Cmd}
 		if len(numbers) >= 3 {
-			platform.state.mouse = {numbers[1], numbers[2]}
+			feed_move({numbers[1], numbers[2]})
 		}
 
 	case "pinch":
 		numbers := parse_numbers(arg)
 		platform.state.pinch = numbers[0]
 		if len(numbers) >= 3 {
-			platform.state.mouse = {numbers[1], numbers[2]}
+			feed_move({numbers[1], numbers[2]})
 		}
 
 	case "pan":

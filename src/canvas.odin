@@ -301,7 +301,7 @@ is_selected_in :: proc(list: []string, id: string) -> bool {
 }
 
 hover_at :: proc(mouse: [2]f32) {
-	if platform.state.space || app.tool == .Hand {
+	if dui_space_held() || app.tool == .Hand {
 		platform.state.cursor_want = .Grab
 		render.set_highlight_ids(0, "")
 		return
@@ -329,7 +329,7 @@ hover_at :: proc(mouse: [2]f32) {
 canvas_press :: proc() {
 	mouse := platform.state.mouse
 
-	hand_press := platform.state.pressed && (platform.state.space || app.tool == .Hand)
+	hand_press := platform.state.pressed && (dui_space_held() || app.tool == .Hand)
 	if platform.state.middle_pressed || hand_press {
 		gesture.kind = .Pan
 		gesture.start = mouse

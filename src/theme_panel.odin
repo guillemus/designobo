@@ -76,8 +76,14 @@ theme_end :: proc(ok: bool) {
 	}
 }
 
+// Designobo's controls act as the left button goes down on them, or on dui's click from the
+// keyboard or VoiceOver; a pointer's click comes with the release, after the press acted.
 dk_press :: proc(result: dui.Result) -> bool {
-	return result.pressed && dui_host.ctx.pointer.pressed[.Left]
+	pointer := &dui_host.ctx.pointer
+	if result.pressed && pointer.pressed[.Left] {
+		return true
+	}
+	return result.clicked && !pointer.released[.Left]
 }
 
 dk_rule :: proc(color := theme.LINE, loc := #caller_location) {

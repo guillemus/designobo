@@ -83,6 +83,8 @@ Key :: enum u8 {
 	Insert,
 }
 
+Keys :: bit_set[Key;u128]
+
 Platform :: enum u8 {
 	Mac,
 	Windows,

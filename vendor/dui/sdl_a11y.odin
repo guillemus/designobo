@@ -17,7 +17,7 @@ LIVE :: ak.Node_Id(0xd0e1_0000_0000_0002)
 
 @(private = "file")
 Adapter :: struct {
-	host:     ^Sdl_Host,
+	win:      ^Window,
 	ctx:      runtime.Context,
 	mac:      ^ak.Macos_Subclassing_Adapter,
 	ids:      map[ak.Node_Id]Id,
@@ -310,8 +310,8 @@ build_node :: proc(
 @(private = "file")
 build_tree :: proc(adapter: ^Adapter) -> ^ak.Tree_Update {
 	nodes: []A11y_Node
-	if adapter.host.out != nil {
-		nodes = adapter.host.out.a11y
+	if adapter.win.out != nil {
+		nodes = adapter.win.out.a11y
 	}
 
 	keys := make([]ak.Node_Id, len(nodes), context.temp_allocator)
@@ -357,7 +357,7 @@ build_tree :: proc(adapter: ^Adapter) -> ^ak.Tree_Update {
 	ak.tree_info_set_toolkit_name_with_length(info, raw_data(toolkit_name), len(toolkit_name))
 	ak.tree_update_set_tree_info(update, info)
 
-	display_scale := f64(sdl.GetWindowDisplayScale(adapter.host.window))
+	display_scale := f64(sdl.GetWindowDisplayScale(adapter.win.window))
 	root := ak.node_new(.Window)
 	ak.node_set_transform(root, ak.affine_scale(display_scale))
 	ak.node_set_children(root, len(roots), raw_data(roots))
@@ -394,7 +394,7 @@ on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 	id, ok := adapter.ids[request.target_node]
 	if !ok do return
 
-	ui := &adapter.host.ui
+	ui := adapter.win.ui
 	#partial switch request.action {
 	case .Click, .Expand, .Collapse:
 		input_a11y(ui, id, .Press)
@@ -421,7 +421,7 @@ on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 	case:
 		return
 	}
-	wake_frame(adapter.host)
+	window_wake(adapter.win)
 }
 
 @(private = "file")
@@ -431,26 +431,26 @@ push :: proc(adapter: ^Adapter) {
 	}
 }
 
-a11y_attach :: proc(host: ^Sdl_Host) {
-	props := sdl.GetWindowProperties(host.window)
+a11y_attach :: proc(win: ^Window) {
+	props := sdl.GetWindowProperties(win.window)
 	window := sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
 	if window == nil do return
 
 	adapter := new(Adapter)
-	adapter.host = host
+	adapter.win = win
 	adapter.ctx = context
-	host.a11y = adapter
+	win.a11y = adapter
 
 	ak.macos_add_focus_forwarder_to_window_class("SDL3Window")
 	adapter.mac = ak.macos_subclassing_adapter_for_window(window, tree_factory, adapter, on_action, adapter)
 
-	if .INPUT_FOCUS in sdl.GetWindowFlags(host.window) {
-		a11y_window_focus(host, true)
+	if .INPUT_FOCUS in sdl.GetWindowFlags(win.window) {
+		a11y_window_focus(win, true)
 	}
 }
 
-a11y_detach :: proc(host: ^Sdl_Host) {
-	adapter := (^Adapter)(host.a11y)
+a11y_detach :: proc(win: ^Window) {
+	adapter := (^Adapter)(win.a11y)
 	if adapter == nil do return
 
 	if adapter.mac != nil {
@@ -459,11 +459,11 @@ a11y_detach :: proc(host: ^Sdl_Host) {
 	delete(adapter.ids)
 	delete(adapter.live)
 	free(adapter)
-	host.a11y = nil
+	win.a11y = nil
 }
 
-a11y_window_focus :: proc(host: ^Sdl_Host, focused: bool) {
-	adapter := (^Adapter)(host.a11y)
+a11y_window_focus :: proc(win: ^Window, focused: bool) {
+	adapter := (^Adapter)(win.a11y)
 	if adapter == nil || adapter.mac == nil do return
 
 	if events := ak.macos_subclassing_adapter_update_view_focus_state(adapter.mac, focused); events != nil {
@@ -471,11 +471,11 @@ a11y_window_focus :: proc(host: ^Sdl_Host, focused: bool) {
 	}
 }
 
-a11y_update :: proc(host: ^Sdl_Host) {
-	adapter := (^Adapter)(host.a11y)
-	if adapter == nil || adapter.mac == nil || host.out == nil do return
+a11y_update :: proc(win: ^Window) {
+	adapter := (^Adapter)(win.a11y)
+	if adapter == nil || adapter.mac == nil || win.out == nil do return
 
-	for message in host.announce {
+	for message in win.announce {
 		if message == adapter.live {
 			adapter.live_off = true
 			push(adapter)
@@ -487,7 +487,7 @@ a11y_update :: proc(host: ^Sdl_Host) {
 		push(adapter)
 	}
 
-	if len(host.announce) == 0 {
+	if len(win.announce) == 0 {
 		push(adapter)
 	}
 }

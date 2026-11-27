@@ -72,8 +72,8 @@ new_menu :: proc() -> ^AK.Menu {
 	return ns_menu
 }
 
-menu_popup :: proc(host: ^Sdl_Host, menu: ^Native_Menu) -> Id {
-	props := sdl.GetWindowProperties(host.window)
+menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
+	props := sdl.GetWindowProperties(win.window)
 	window_pointer := sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
 	window := (^AK.Window)(window_pointer)
 	if window == nil || len(menu.items) == 0 {

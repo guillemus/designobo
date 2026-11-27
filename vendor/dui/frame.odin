@@ -42,7 +42,8 @@ frame_begin :: proc(ui: ^Context, size: Vec2, time: f64) {
 	pointer := &ui.pointer
 	pointer_changed :=
 		pointer.pressed != {} || pointer.released != {} || pointer.wheel != {} || pointer_zoomed(pointer^)
-	ui.dirty = len(ui.events) > 0 || pointer_changed
+	ui.dirty = len(ui.events) > 0 || pointer_changed || ui.keys_changed
+	ui.keys_changed = false
 	if ui.dirty || pointer.moved {
 		ui.reruns = 0
 	}

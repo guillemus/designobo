@@ -394,7 +394,7 @@ search_button :: proc(width: f32 = 240) {
 	ctx := &dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
-	if result.pressed && ctx.pointer.pressed[.Left] {
+	if dk_press(result) {
 		palette_open()
 	}
 
@@ -1084,7 +1084,7 @@ card_button :: proc(icon: look.Icon, label: string, on: bool, press := false) ->
 	result := dui.interact(ctx, id)
 	hit := result.clicked
 	if press {
-		hit = result.pressed && ctx.pointer.pressed[.Left]
+		hit = dk_press(result)
 	}
 
 	hot := result.hovered || on
