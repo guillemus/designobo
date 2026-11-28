@@ -132,8 +132,8 @@ depends = ["build:shader"]
 run = "tools/motion/run.nu"
 
 [tasks."libs:sync"]
-description = "Build local checkouts of dependencies (all, or the ones named) and copy them into libs/"
-run = "tools/libs-sync.nu {{arg(name='names', var=true, default='')}}"
+description = "Build the local dui checkout and copy it into libs/dui"
+run = "tools/libs-sync.nu"
 
 [tasks."build:app"]
 description = "Package the optimized app and the licenses into build/Designobo.app"

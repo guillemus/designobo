@@ -70,6 +70,13 @@ run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
 	frame(host)
 	trace_work_end(host)
 
+	// Activating before the app has pumped events can leave it half active on recent macOS:
+	// the window opens behind the terminal or ignores clicks until you switch away and back.
+	if !host.script.active {
+		sdl.PumpEvents()
+		_ = sdl.RaiseWindow(host.window)
+	}
+
 	event: sdl.Event
 	for !host.quit {
 		timeout: i32 = -1

@@ -110,10 +110,6 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		fmt.eprintln("SDL_CreateWindow:", sdl.GetError())
 		return false
 	}
-	if !host.script.active {
-		_ = sdl.RaiseWindow(host.window)
-	}
-
 	density := sdl.GetWindowPixelDensity(host.window)
 	if !open_gpu(host, density) {
 		return false

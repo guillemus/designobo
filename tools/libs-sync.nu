@@ -1,43 +1,16 @@
 #!/usr/bin/env nu
-# Builds local checkouts of our dependencies and copies them into libs/.
-# To add one, add an entry to `deps`: where its checkout lives (an env var overrides it),
-# how to build it, and which of its folders becomes libs/<name>.
+# Builds the local dui checkout (DUI_DIR, or ~/projects/dui) and copies it into libs/dui.
 use lib.nu repo
 
-const deps = {
-    dui: { env: DUI_DIR, dir: "projects/dui", build: [mise run dist], out: "build/dist/dui" }
-}
-
-def sync [name: string] {
-    let dep = $deps | get $name
-    let src = $env | get -o $dep.env | default ($env.HOME | path join $dep.dir)
+def main [] {
+    let src = $env.DUI_DIR? | default ($env.HOME | path join projects/dui)
     cd $src
-    run-external ...$dep.build
+    ^mise run dist
     let rev = ^git rev-parse --short HEAD | str trim
-    let dirty = ^git status --porcelain | str trim | is-not-empty
-    let version = if $dirty { $"($rev)-dirty" } else { $rev }
+    let dirty = if (^git status --porcelain | is-not-empty) { "-dirty" } else { "" }
 
-    let target = $repo | path join libs $name
-    ^rsync -a --delete $"($src | path join $dep.out)/" $"($target)/"
-    $"($version)\n" | save -f ($target | path join VERSION)
-    print $"synced ($name) ($version) into libs/($name)"
-}
-
-# Sync the named dependencies, or all of them.
-def main [...names: string] {
-    let known = $deps | columns
-    let names = if ($names | is-empty) {
-        $known
-    } else {
-        $names
-    }
-
-    let unknown = $names | where $it not-in $known
-    if ($unknown | is-not-empty) {
-        error make { msg: $"unknown: ($unknown | str join ', '). Known: ($known | str join ', ')" }
-    }
-
-    for name in $names {
-        sync $name
-    }
+    let target = $repo | path join libs dui
+    ^rsync -a --delete $"($src)/build/dist/dui/" $"($target)/"
+    $"($rev)($dirty)\n" | save -f ($target | path join VERSION)
+    print $"synced dui ($rev)($dirty) into libs/dui"
 }
