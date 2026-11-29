@@ -40,7 +40,8 @@ Build screens from components. Every frame is one: another frame places it by na
 3. Make the screen with new-frame and write it from tags, adding plain HTML only for what
    appears once. Never write the same HTML twice: make it a component instead.
 4. Check it: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
-5. End with a Markdown link to the frames you changed, which opens them in the app:
+5. Close your reply with a Markdown link to the frames you changed, which opens them in the
+   app. It goes last, after any summary or next steps:
    [Open in Designobo](https://designobo.com/app/open?project=PROJECT&frames=ID,ID)
 
 Make a component as a frame of its own, sized to one copy, and mark what changes between
@@ -95,8 +96,8 @@ Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.
 4. caption VIEW 'Its idea in one line', or point VIEW-N 'Why it matters' for one layer. N is
    the number after the dash in the ids tree prints for the frame the view shows.
 5. arrange for rows, grids and flows, then new-section PAGE NAME IDS with an optional line of context.
-6. board PAGE -o FILE.png: look at the PNG and fix every issue until it says no issues. Give
-   the user the link it prints.
+6. board PAGE -o FILE.png: look at the PNG and fix every issue until it says no issues. Close
+   your reply with the link it prints, after any summary or next steps.
 
 The commands space things for you: place with -right-of and -below, not x and y. move and delete
 take anything on a page, and what's attached to it comes along.
@@ -545,7 +546,7 @@ example:
 		"picture a whole page and list what's wrong with it",
 		`Draws the page zoomed to fit, as a reader first sees it, saves a PNG and prints its path, then
 what a reader would trip on, each with how to fix it. Run it again until it prints no issues.
-Last it prints the Markdown link that opens the board in the app: give the user that one.
+Last it prints the Markdown link that opens the board in the app: close your reply with it.
 
   -only ID,ID   picture these frames (a section, say) up close, and list their issues`,
 	},
