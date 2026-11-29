@@ -116,6 +116,19 @@ run_plain_tramp :: proc(ui: ^Context, data: rawptr) {
 }
 
 run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
+	when DUI_TEST && ODIN_OS == .Darwin {
+		if serve.on {
+			// The code goes to the batch, so an app that exits with it doesn't end the batch.
+			serve.code = run_host(config, app, data)
+			return 0
+		}
+		if batch := serve_batch(); batch != "" do return serve_run(batch)
+	}
+	return run_host(config, app, data)
+}
+
+@(private)
+run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 	host := new(Sdl_Host)
 	defer free(host)
 
@@ -173,7 +186,17 @@ run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
 		}
 
 		timeout = extra_timeout(host, timeout)
-		got_event := sdl.WaitEventTimeout(&event, timeout)
+		got_event: bool
+		when DUI_TEST {
+			if skip := script_skip_ms(host, timeout); skip > 0 {
+				got_event = sdl.PollEvent(&event)
+				if !got_event do script_skip(host, skip)
+			} else {
+				got_event = sdl.WaitEventTimeout(&event, timeout)
+			}
+		} else {
+			got_event = sdl.WaitEventTimeout(&event, timeout)
+		}
 		when DUI_TRACE do trace_work_start(host)
 		if got_event {
 			dispatch(host, &event)

@@ -753,3 +753,13 @@ momentum_stop :: proc() {
 	momentum.running = false
 	sdl.UnlockMutex(momentum.lock)
 }
+
+@(private)
+momentum_running :: proc() -> bool {
+	momentum := &pointer_momentum
+	if momentum.lock == nil do return false
+
+	sdl.LockMutex(momentum.lock)
+	defer sdl.UnlockMutex(momentum.lock)
+	return momentum.running
+}

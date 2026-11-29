@@ -161,3 +161,7 @@ selector_allowed :: proc "c" (self: ^NS.Object, cmd, sel: objc.SEL) -> bool {
 	}
 	return table_attrs.allowed(self, cmd, sel)
 }
+
+table_attrs_reset :: proc() {
+	clear(&table_attrs.places)
+}

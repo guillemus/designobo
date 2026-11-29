@@ -52,7 +52,7 @@ defer_step :: proc(host: ^Sdl_Host, seconds: f64) -> bool {
 	}
 	access.deferred = step_idx
 	host.script.at -= 1
-	host.script.wait_until = now(host) + seconds
+	script_settle(host, seconds)
 	wake_frame(host)
 	return true
 }
@@ -1622,4 +1622,9 @@ check_state_shape :: proc(host: ^Sdl_Host, step, arg: string) {
 		ok := unmatched >= 8 && f32(unmatched) >= 0.05 * f32(max(total, 1))
 		report(host, ok, step, fmt.tprintf("%d of %d edge pixels differ in grayscale", unmatched, total))
 	}
+}
+
+access_reset :: proc() {
+	access = {}
+	a11y_described = 0
 }

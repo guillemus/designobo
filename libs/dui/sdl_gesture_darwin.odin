@@ -113,3 +113,7 @@ script_magnify :: proc(host: ^Sdl_Host, phase: i64, magnification: f64 = 0) -> b
 	intrinsics.objc_send(nil, listener, "magnifyWithEvent:", event)
 	return true
 }
+
+pinch_reset :: proc() {
+	clear(&pinch_watch.ends)
+}

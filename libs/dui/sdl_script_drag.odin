@@ -218,3 +218,7 @@ script_drop_cursor :: proc(host: ^Sdl_Host, want: string) {
 
 	report(host, got == want, step, got)
 }
+
+drag_reset :: proc() {
+	fake = {}
+}

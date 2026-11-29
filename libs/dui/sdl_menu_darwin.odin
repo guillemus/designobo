@@ -148,3 +148,7 @@ menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
 	}
 	return menu.items[picked].id
 }
+
+menu_popup_reset :: proc() {
+	picked = -1
+}

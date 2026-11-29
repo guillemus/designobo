@@ -219,3 +219,7 @@ script_permission :: proc(host: ^Sdl_Host, arg: string) {
 		report(host, false, step, fmt.tprintf("dui has no %s permission", name))
 	}
 }
+
+panel_reset :: proc() {
+	pick = {}
+}

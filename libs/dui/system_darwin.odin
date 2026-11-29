@@ -425,3 +425,7 @@ shell_sync :: proc(win: ^Window) {
 	}
 }
 
+@(private)
+reopen_reset :: proc() {
+	reopen_window = nil
+}

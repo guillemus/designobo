@@ -382,3 +382,8 @@ event_monitor_install :: proc() {
 		&monitor_block,
 	)
 }
+
+@(private)
+windows_attached :: proc() -> int {
+	return len(attached)
+}

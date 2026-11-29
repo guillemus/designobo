@@ -104,7 +104,7 @@ when ODIN_OS == .Darwin {
 			return
 		}
 
-		current := now(host)
+		current := real_now(host)
 		if secure_lock.since == 0 do secure_lock.since = current
 
 		got := flock(i32(secure_lock.fd), LOCK_EX | LOCK_NB) == 0
@@ -119,7 +119,7 @@ when ODIN_OS == .Darwin {
 
 		if !got && current - secure_lock.since < 20 {
 			host.script.at -= 1
-			host.script.wait_until = current + 0.02
+			script_settle(host, 0.02)
 			return
 		}
 

@@ -35,6 +35,8 @@ Script :: struct {
 	activates:    bool,
 	insert_at:    int,
 	real_until:   u64,
+	// Before this (SDL ticks) the virtual clock doesn't skip: a step waits on the OS.
+	hold_until:   u64,
 	record:       Record,
 	// The steps ran out and Script_Hooks.done was called; script_run adds more.
 	ended:        bool,
@@ -58,7 +60,7 @@ DUI_TEST :: #config(DUI_TEST, false)
 // The harness setup from the command line: --dui-do=STEPS (or @file, steps a line each or ; apart),
 // --dui-size=WxH, --dui-pasteboard=NAME
 // (a named pasteboard that outlives the app), --dui-state=DIR (the saved state folder), --dui-show,
-// --dui-hz=N (frames per second, as Config.hz).
+// --dui-hz=N (frames per second, as Config.hz), --dui-clock=virtual (see script_skip_ms).
 Script_Args :: struct {
 	steps:      string,
 	size:       string,
@@ -66,6 +68,7 @@ Script_Args :: struct {
 	state:      string,
 	show:       bool,
 	hz:         f64,
+	virtual:    bool,
 }
 
 script_args: Script_Args
@@ -86,6 +89,8 @@ script_load :: proc(script: ^Script) {
 			script_args.show = true
 		case "--dui-hz":
 			script_args.hz, _ = strconv.parse_f64(value)
+		case "--dui-clock":
+			script_args.virtual = value == "virtual"
 		}
 	}
 	source := script_args.steps
@@ -220,9 +225,55 @@ script_timeout :: proc(host: ^Sdl_Host) -> i32 {
 		until_wait := i32((script.wait_until - current) * 1000) + 1
 		return clamp(until_wait, 0, 1000)
 	}
-	if script.idle do return 20
+	if script.idle {
+		// Waiting out the app's timers can skip to them; a poll for a step about to run can't.
+		if !script_args.virtual || !script_busy(host) || script_hooks_busy(host) do return 20
+
+		return clamp(i32((script.idle_until - current) * 1000) + 1, 1, 1000)
+	}
 
 	return 0
+}
+
+// With --dui-clock=virtual the app's clock skips what the loop would sleep for instead of sleeping:
+// step gaps, wait:, idle, the app's timers and animations, so a run takes as long as its frames.
+// Waits on the OS, other processes, threads, a recording or the app's busy hook stay real. The
+// milliseconds to skip, or 0 to wait as usual.
+script_skip_ms :: proc(host: ^Sdl_Host, timeout: i32) -> i32 {
+	script := &host.script
+	if !script_args.virtual || !script.active do return 0
+	if script.ended && script.at >= len(script.steps) do return 0
+	if script.record.on || script.real_until > 0 || sdl.GetTicksNS() < script.hold_until do return 0
+	if host.out.rerun || host.more_frames || host.win.gpu.held || len(host.windows) > 0 do return 0
+	if momentum_running() || script_hooks_busy(host) do return 0
+	if timeout != 0 do return max(timeout, 0)
+
+	// An animation's next frame comes a display frame later on the app's clock.
+	if !host.out.next_frame do return 0
+	skip := i32(host.win.gpu.sched.period)
+	if skip <= 0 do skip = 16
+	if script_wait := script_timeout(host); script_wait >= 0 do skip = min(skip, script_wait)
+	if host.out.wake_at > 0 do skip = min(skip, i32((host.out.wake_at - now(host)) * 1000) + 1)
+	return max(skip, 0)
+}
+
+script_skip :: proc(host: ^Sdl_Host, ms: i32) {
+	host.script.record.shift += f64(ms) / 1000
+}
+
+// Waits before the next step for the OS or another process to catch up, in real time.
+script_settle :: proc(host: ^Sdl_Host, seconds: f64) {
+	host.script.wait_until = now(host) + seconds
+	host.script.hold_until = sdl.GetTicksNS() + u64(seconds * NS_PER_SECOND)
+}
+
+// Seconds since the app started on the real clock, for deadlines on the OS.
+real_now :: proc(host: ^Sdl_Host) -> f64 {
+	return f64(sdl.GetTicksNS() - host.start) / NS_PER_SECOND
+}
+
+script_hooks_busy :: proc(host: ^Sdl_Host) -> bool {
+	return script_hooks.busy != nil && script_hooks.busy(&host.ui, host.data)
 }
 
 @(private)
@@ -827,7 +878,7 @@ script_step :: proc(host: ^Sdl_Host) {
 			width, _ := strconv.parse_int(parts[0])
 			height, _ := strconv.parse_int(parts[1])
 			_ = sdl.SetWindowSize(host.window, i32(width), i32(height))
-			script.wait_until = current + RESIZE_SETTLE_SECONDS
+			script_settle(host, RESIZE_SETTLE_SECONDS)
 		}
 
 	case "a11y":
@@ -1099,8 +1150,10 @@ check_sel :: proc(host: ^Sdl_Host, arg: string) {
 }
 
 @(private)
+settled_step: int
+
+@(private)
 check_visible :: proc(host: ^Sdl_Host, spec: string, want_visible: bool) {
-	@(static) settled_step: int
 	visible := view_state(host, spec) != "hidden"
 	// A scroll still gliding hasn't reached what the step checks, so it is checked once settled.
 	if visible != want_visible && host.out.wake_at > 0 && settled_step != host.script.at {

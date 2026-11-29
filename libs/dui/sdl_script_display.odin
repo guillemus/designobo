@@ -1530,3 +1530,7 @@ expect_focus_ring :: proc(host: ^Sdl_Host, arg, step: string) {
 
 	report(host, passed, step, strings.to_string(builder))
 }
+
+display_reset :: proc() {
+	display_script = {}
+}

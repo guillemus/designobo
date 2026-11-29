@@ -78,7 +78,7 @@ saved_enter_fullscreen :: proc(host: ^Sdl_Host) {
 	if !saved.on || !saved.fullscreen do return
 
 	flags := sdl.GetWindowFlags(host.window)
-	current_time := now(host)
+	current_time := f64(sdl.GetTicksNS() - host.start) / NS_PER_SECOND
 	if .FULLSCREEN in flags || current_time > FULLSCREEN_RETRY_FOR {
 		saved.fullscreen = false
 		return
@@ -89,8 +89,9 @@ saved_enter_fullscreen :: proc(host: ^Sdl_Host) {
 		_ = sdl.SetWindowFullscreen(host.window, true)
 		host.fullscreen_at = current_time + FULLSCREEN_RETRY_EVERY
 	}
-	if host.out != nil && (host.out.wake_at == 0 || host.out.wake_at > host.fullscreen_at) {
-		host.out.wake_at = host.fullscreen_at
+	retry_at := now(host) + host.fullscreen_at - current_time
+	if host.out != nil && (host.out.wake_at == 0 || host.out.wake_at > retry_at) {
+		host.out.wake_at = retry_at
 	}
 }
 

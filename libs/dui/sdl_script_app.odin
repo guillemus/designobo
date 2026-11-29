@@ -216,7 +216,7 @@ window_focus_wait :: proc(host: ^Sdl_Host, focus: bool) -> (done: bool, timed_ou
 		send(nil, blur_window, "setAccessibilityElement:", NS.BOOL(false))
 	}
 
-	current := now(host)
+	current := real_now(host)
 	key := (^NS.Object)(blur_window)
 	if focus do key = ns_window(host)
 	if focus_until == 0 do focus_until = current + 5
@@ -235,17 +235,18 @@ window_focus_wait :: proc(host: ^Sdl_Host, focus: bool) -> (done: bool, timed_ou
 		ax_make_frontmost(key, second_window)
 	}
 
-	host.script.wait_until = current + 0.05
+	script_settle(host, 0.05)
 	return false, false
 }
 
+focus_ready: bool
+
 // A test about window focus starts once the window really has it.
 script_app_focused :: proc(host: ^Sdl_Host) -> bool {
-	@(static) ready: bool
-	if ready || !host.script.activates do return true
+	if focus_ready || !host.script.activates do return true
 
-	ready, _ = window_focus_wait(host, true)
-	return ready
+	focus_ready, _ = window_focus_wait(host, true)
+	return focus_ready
 }
 
 @(private = "file")
@@ -330,7 +331,7 @@ app_window :: proc(host: ^Sdl_Host, arg: string) {
 	}
 
 	_ = sdl.SyncWindow(window)
-	host.script.wait_until = now(host) + RESIZE_SETTLE_SECONDS
+	script_settle(host, RESIZE_SETTLE_SECONDS)
 }
 
 // Applies what AppKit applies during a user's live resize: increments, min and max sizes, and the
@@ -380,7 +381,7 @@ app_resize_live :: proc(host: ^Sdl_Host, arg: string) {
 	}
 
 	_ = sdl.SyncWindow(host.window)
-	host.script.wait_until = now(host) + RESIZE_SETTLE_SECONDS
+	script_settle(host, RESIZE_SETTLE_SECONDS)
 }
 
 @(private = "file")
@@ -478,9 +479,9 @@ state_wait: struct {
 @(private = "file")
 wait_window_state :: proc(host: ^Sdl_Host) -> bool {
 	if state_wait.step != host.script.at {
-		state_wait = {host.script.at, now(host) + WINDOW_STATE_WAIT}
+		state_wait = {host.script.at, real_now(host) + WINDOW_STATE_WAIT}
 	}
-	if now(host) >= state_wait.until do return false
+	if real_now(host) >= state_wait.until do return false
 
 	rerun_step(host)
 	return true
@@ -489,7 +490,7 @@ wait_window_state :: proc(host: ^Sdl_Host) -> bool {
 @(private = "file")
 rerun_step :: proc(host: ^Sdl_Host) {
 	host.script.at -= 1
-	host.script.wait_until = now(host) + 0.05
+	script_settle(host, 0.05)
 	wake_frame(host)
 }
 
@@ -517,14 +518,14 @@ foreign libc {
 @(private = "file")
 script_new_window :: proc(host: ^Sdl_Host, step: string) {
 	if new_window.step != host.script.at {
-		new_window = {host.script.at, len(host.windows), now(host) + 2, sdl.GetWindowID(key_host(host).window)}
+		new_window = {host.script.at, len(host.windows), real_now(host) + 2, sdl.GetWindowID(key_host(host).window)}
 		host.want_windows += 1
 		rerun_step(host)
 		return
 	}
 
 	if len(host.windows) <= new_window.count {
-		if now(host) < new_window.until {
+		if real_now(host) < new_window.until {
 			rerun_step(host)
 		} else {
 			report(host, false, step, "no window opened")
@@ -560,7 +561,7 @@ window_transition :: proc(host, target: ^Sdl_Host, action: string) {
 	LOCK_UN :: 8
 
 	if transition.step != host.script.at || transition.action != action {
-		transition = {host.script.at, action, 0, now(host) + WINDOW_TRANSITION_WAIT, -1}
+		transition = {host.script.at, action, 0, real_now(host) + WINDOW_TRANSITION_WAIT, -1}
 	}
 
 	if transition.sent == 0 {
@@ -568,22 +569,22 @@ window_transition :: proc(host, target: ^Sdl_Host, action: string) {
 			transition.lock = posix.open("/tmp/dui-window-transition.lock", {.CREAT, .RDWR}, {.IRUSR, .IWUSR})
 		}
 		locked := transition.lock >= 0 && flock(transition.lock, LOCK_EX | LOCK_NB) == 0
-		if !locked && now(host) < transition.until {
+		if !locked && real_now(host) < transition.until {
 			rerun_step(host)
 			return
 		}
 
 		window_send(target, action)
-		transition.sent = now(host)
-		transition.until = now(host) + WINDOW_TRANSITION_WAIT
+		transition.sent = real_now(host)
+		transition.until = real_now(host) + WINDOW_TRANSITION_WAIT
 		rerun_step(host)
 		return
 	}
 
-	if !window_reached(target, action) && now(host) < transition.until {
-		if now(host) - transition.sent > WINDOW_RESEND && !window_began(target, action) {
+	if !window_reached(target, action) && real_now(host) < transition.until {
+		if real_now(host) - transition.sent > WINDOW_RESEND && !window_began(target, action) {
 			window_send(target, action, again = true)
-			transition.sent = now(host)
+			transition.sent = real_now(host)
 		}
 		rerun_step(host)
 		return
@@ -595,7 +596,7 @@ window_transition :: proc(host, target: ^Sdl_Host, action: string) {
 	}
 
 	transition = {}
-	host.script.wait_until = now(host) + RESIZE_SETTLE_SECONDS
+	script_settle(host, RESIZE_SETTLE_SECONDS)
 }
 
 @(private = "file")
@@ -787,7 +788,7 @@ send_apple_event :: proc(host: ^Sdl_Host, event: ^NS.Object, step: string) {
 	}
 
 	wake_frame(host)
-	host.script.wait_until = now(host) + APPLE_EVENT_SETTLE_SECONDS
+	script_settle(host, APPLE_EVENT_SETTLE_SECONDS)
 }
 
 APPLE_EVENT_SETTLE_SECONDS :: 0.8
@@ -889,7 +890,7 @@ app_hide :: proc(host: ^Sdl_Host, arg: string) {
 		return
 	}
 
-	host.script.wait_until = now(host) + RESIZE_SETTLE_SECONDS
+	script_settle(host, RESIZE_SETTLE_SECONDS)
 }
 
 @(private = "file")
@@ -1163,7 +1164,9 @@ native_menu_open :: proc(host: ^Sdl_Host, title: string) {
 
 	if send(^NS.Object, ns_app(), "keyWindow") == nil {
 		send(nil, ns_window(host), "makeKeyWindow")
-		if send(^NS.Object, ns_app(), "keyWindow") == nil && wait_window_state(host) {
+		// An app that isn't active has no key window, however long it waits.
+		active := send(bool, ns_app(), "isActive")
+		if active && send(^NS.Object, ns_app(), "keyWindow") == nil && wait_window_state(host) {
 			return
 		}
 	}
@@ -1276,7 +1279,7 @@ app_panel :: proc(host: ^Sdl_Host, command, arg: string) {
 		path := strings.split(arg, "|", context.temp_allocator)[0]
 		full, _ := filepath.abs(path, context.temp_allocator)
 		dir, _ := os.split_path(full)
-		host.script.pick_until = now(host) + PANEL_PICK_SECONDS
+		host.script.pick_until = real_now(host) + PANEL_PICK_SECONDS
 		dir_url := send(^NS.Object, ns_class("NSURL"), "fileURLWithPath:", ns_string(dir))
 		send(nil, panel, "setDirectoryURL:", dir_url)
 		panel_pick_poll(host, arg, step)
@@ -1315,7 +1318,7 @@ panel_pick_poll :: proc(host: ^Sdl_Host, arg, step: string) {
 	running, error := panel_pick_file(file)
 	if running {
 		script.at -= 1
-		script.wait_until = now(host) + 0.1
+		script_settle(host, 0.1)
 		return
 	}
 
@@ -1424,4 +1427,16 @@ app_expect_open_with :: proc(host: ^Sdl_Host, command, ext: string) {
 		strings.join(shown, ", ", context.temp_allocator),
 	)
 	report(host, found, step, got)
+}
+
+script_app_reset :: proc() {
+	if transition.lock > 0 do posix.close(transition.lock)
+	transition = {}
+	state_wait = {}
+	new_window = {}
+	relaunching = false
+	blur_window = nil
+	focus_until, focus_asked = 0, 0
+	focus_ready = false
+	palette.asked = false
 }

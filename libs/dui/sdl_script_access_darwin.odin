@@ -698,3 +698,8 @@ ax_make_frontmost :: proc(key, hide: ^NS.Object) {
 		}
 	})
 }
+
+// An AX observer outlives the run that made it, and calls back into its host.
+ax_watched :: proc() -> bool {
+	return watch.observer != nil
+}

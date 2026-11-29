@@ -5,14 +5,7 @@ import "core:mem"
 Host :: struct {
 	user:                rawptr,
 	platform:            Platform,
-	shape:               proc(
-		user: rawptr,
-		font: Font,
-		size: f32,
-		text: string,
-		rtl: bool,
-		out: ^Shaped,
-	),
+	shape:               proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool, out: ^Shaped),
 	clipboard_get:       proc(user: rawptr, allocator: mem.Allocator) -> string,
 	clipboard_set:       proc(user: rawptr, text: string),
 	// The X11/Wayland PRIMARY selection, used on linux.
@@ -22,13 +15,7 @@ Host :: struct {
 	clipboard_files:     proc(user: rawptr, allocator: mem.Allocator) -> []string,
 	clipboard_count:     proc(user: rawptr) -> int,
 	// Images as encoded bytes with their MIME type ("image/png", "image/tiff"...).
-	clipboard_image:     proc(
-		user: rawptr,
-		allocator: mem.Allocator,
-	) -> (
-		bytes: []u8,
-		mime: string,
-	),
+	clipboard_image:     proc(user: rawptr, allocator: mem.Allocator) -> (bytes: []u8, mime: string),
 	clipboard_set_image: proc(user: rawptr, bytes: []u8, mime: string),
 	file_panel:          proc(user: rawptr, panel: File_Panel),
 	image:               proc(user: rawptr, src: string) -> Image_Info,
