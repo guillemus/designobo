@@ -79,7 +79,12 @@ paint_stroke :: proc(area: Rect, color: Color, radius: f32 = 0, width: f32 = 1) 
 		clip   = device_clip(),
 		color1 = color,
 		params = {1, width * ratio, 0, 1},
-		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, u8(render.Stroke_Align.Inside)},
+		meta   = {
+			u8(render.Instance_Kind.Rect),
+			u8(render.Instance_Fill.None),
+			0,
+			u8(render.Stroke_Align.Inside),
+		},
 	}
 	render.batch_push(&render.state.batch, instance)
 }
@@ -96,7 +101,12 @@ paint_dashed :: proc(area: Rect, color: Color, radius: f32 = 8, width: f32 = 1.5
 		clip   = device_clip(),
 		color1 = color,
 		params = {1, width * ratio, 0, 1},
-		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, u8(render.Stroke_Align.Inside)},
+		meta   = {
+			u8(render.Instance_Kind.Rect),
+			u8(render.Instance_Fill.None),
+			0,
+			u8(render.Stroke_Align.Inside),
+		},
 		extra  = {0, u16(render.Stroke_Style.Dashed) | render.STROKE_THIN},
 	}
 	render.batch_push(&render.state.batch, instance)
@@ -179,7 +189,16 @@ paint_glyphs :: proc(
 		if .Hidden not_in glyph.flags && .Space not_in glyph.flags {
 			glyph_x := pen + glyph.offset_x * size_px
 			glyph_y := baseline_px - glyph.offset_y * size_px
-			render.push_glyph(int(glyph.font), glyph.id, size_px, glyph_x, glyph_y, color, &clip_frame, 1)
+			render.push_glyph(
+				int(glyph.font),
+				glyph.id,
+				size_px,
+				glyph_x,
+				glyph_y,
+				color,
+				&clip_frame,
+				1,
+			)
 		}
 		pen += glyph.advance * size_px + spacing * ratio
 	}
@@ -187,7 +206,14 @@ paint_glyphs :: proc(
 	return (pen - pen_start) / ratio
 }
 
-paint_text :: proc(x, center_y: f32, content: string, text_style := Text{}) -> (width: f32, ready: bool) {
+paint_text :: proc(
+	x, center_y: f32,
+	content: string,
+	text_style := Text{},
+) -> (
+	width: f32,
+	ready: bool,
+) {
 	if content == "" {
 		return 0, true
 	}
@@ -240,7 +266,12 @@ checker :: proc(area: Rect, cell: f32 = 5) {
 	rows := int(area.h / cell + 0.5)
 	ratio := pixel_ratio()
 	visible := intersect(area, paint_clip)
-	checker_clip := [4]f32{visible.x * ratio, visible.y * ratio, visible.w * ratio, visible.h * ratio}
+	checker_clip := [4]f32 {
+		visible.x * ratio,
+		visible.y * ratio,
+		visible.w * ratio,
+		visible.h * ratio,
+	}
 
 	for column in 0 ..< columns {
 		for row in 0 ..< rows {
@@ -250,7 +281,12 @@ checker :: proc(area: Rect, cell: f32 = 5) {
 
 			cell_rect := Rect{area.x + f32(column) * cell, area.y + f32(row) * cell, cell, cell}
 			instance := render.Instance {
-				rect       = {cell_rect.x * ratio, cell_rect.y * ratio, cell_rect.w * ratio, cell_rect.h * ratio},
+				rect       = {
+					cell_rect.x * ratio,
+					cell_rect.y * ratio,
+					cell_rect.w * ratio,
+					cell_rect.h * ratio,
+				},
 				clip       = checker_clip,
 				clip_radii = theme.RADIUS_SM * ratio,
 				color0     = theme.CHECKER,

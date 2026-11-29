@@ -107,7 +107,13 @@ local :: proc(ids: ^[dynamic]i32, id: i32) -> i32 {
 
 // frame_encode saves the frame with its layout when the layout is settled: every font it asks for
 // arrived and no text waits for one. laid_out says which.
-frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> (bytes: []u8, laid_out: bool) {
+frame_encode :: proc(
+	frame_idx: int,
+	allocator := context.allocator,
+) -> (
+	bytes: []u8,
+	laid_out: bool,
+) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	frame := &state.frames[frame_idx]
 	temp_allocator := context.temp_allocator
@@ -232,7 +238,7 @@ frame_encode :: proc(frame_idx: int, allocator := context.allocator) -> (bytes: 
 	}
 
 	for id in images {
-		put_str(&out, state.images[id].url)
+		put_str(&out, state.images.list[id].src)
 	}
 
 	for id in svgs {
@@ -492,7 +498,9 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		for &node in frame.nodes {
 			assets_in_range := int(node.image) < len(images) && int(node.svg) < len(svgs)
 			ok &&= assets_in_range
-			ok &&= int(node.text_index) <= len(frame.texts) && int(node.grid_index) <= len(frame.grids)
+			ok &&=
+				int(node.text_index) <= len(frame.texts) &&
+				int(node.grid_index) <= len(frame.grids)
 			if !ok {
 				break
 			}
@@ -590,7 +598,8 @@ layout_in_range :: proc(frame: ^Frame) -> bool {
 	for text in frame.texts {
 		glyphs_fit := int(text.glyph_first) + int(text.glyph_count) <= len(frame.glyphs)
 		lines_fit := int(text.line_first) + int(text.line_count) <= len(frame.lines)
-		decorations_fit := int(text.decoration_first) + int(text.decoration_count) <= len(frame.decorations)
+		decorations_fit :=
+			int(text.decoration_first) + int(text.decoration_count) <= len(frame.decorations)
 		if !glyphs_fit || !lines_fit || !decorations_fit {
 			return false
 		}

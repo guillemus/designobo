@@ -5,7 +5,6 @@ import "app:platform"
 import "app:render"
 import "base:runtime"
 import "core:strings"
-import sdl "libs:dui/libs/sdl3"
 
 // Back and forward between places, like a browser: the mouse's side buttons, or ⌘[ and ⌘].
 // A place is the dashboard, or a page of a project with its camera and selection. Jumps add
@@ -157,10 +156,10 @@ nav_keys :: proc() {
 		return
 	}
 
-	if take_key(sdl.K_LEFTBRACKET, {.Cmd}) {
+	if take_key(.Left_Bracket, {.Cmd}) {
 		nav_go(-1)
 	}
-	if take_key(sdl.K_RIGHTBRACKET, {.Cmd}) {
+	if take_key(.Right_Bracket, {.Cmd}) {
 		nav_go(1)
 	}
 }

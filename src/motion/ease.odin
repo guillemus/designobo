@@ -76,7 +76,8 @@ spring :: proc(t, start: f32, duration: f32 = 0.5, bounce: f32 = 0) -> f32 {
 		damped_speed := angular_speed * math.sqrt(1 - damping * damping)
 		decay := math.exp(-damping * angular_speed * elapsed)
 		sine_weight := damping * angular_speed / damped_speed
-		oscillation := math.cos(damped_speed * elapsed) + sine_weight * math.sin(damped_speed * elapsed)
+		oscillation :=
+			math.cos(damped_speed * elapsed) + sine_weight * math.sin(damped_speed * elapsed)
 		return 1 - decay * oscillation
 	}
 	if damping == 1 {
@@ -88,7 +89,11 @@ spring :: proc(t, start: f32, duration: f32 = 0.5, bounce: f32 = 0) -> f32 {
 	slow_root := -angular_speed * (damping + spread)
 	fast_weight := slow_root / (slow_root - fast_root)
 	slow_weight := -fast_root / (slow_root - fast_root)
-	return 1 - (fast_weight * math.exp(fast_root * elapsed) + slow_weight * math.exp(slow_root * elapsed))
+	return(
+		1 -
+		(fast_weight * math.exp(fast_root * elapsed) +
+				slow_weight * math.exp(slow_root * elapsed)) \
+	)
 }
 
 pulse :: proc(t, start, duration: f32) -> f32 {

@@ -11,6 +11,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:sync"
 import "core:thread"
+import "libs:dui"
 
 LOAD_THREADS_MAX :: 8
 LOAD_REQUEST_MAX :: 512
@@ -271,7 +272,7 @@ parsed_weight :: proc(parsed: ^Parsed) -> int {
 }
 
 @(private = "file")
-parsed_unit_kind :: proc(parsed: ^Parsed) -> render.Unit_Kind {
+parsed_unit_kind :: proc(parsed: ^Parsed) -> dui.Unit_Kind {
 	if parsed.view != nil {
 		return render.unit_view
 	}
@@ -300,7 +301,7 @@ loader_install :: proc(designs: ^Designs) {
 		}
 
 		parsed := loader.done[best]
-		if !render.sched_room(parsed_unit_kind(parsed), parsed_weight(parsed)) {
+		if !dui.sched_room(render.sched, parsed_unit_kind(parsed), parsed_weight(parsed)) {
 			sync.unlock(&loader.mutex)
 			return
 		}
@@ -310,9 +311,9 @@ loader_install :: proc(designs: ^Designs) {
 		sync.cond_broadcast(&loader.work)
 		sync.unlock(&loader.mutex)
 
-		render.sched_unit_begin(parsed_unit_kind(parsed))
+		dui.sched_unit_begin(render.sched, parsed_unit_kind(parsed))
 		install_parsed(designs, parsed)
-		render.sched_unit_end(parsed_weight(parsed))
+		dui.sched_unit_end(render.sched, parsed_weight(parsed))
 		parsed_free(parsed)
 	}
 }
@@ -644,7 +645,8 @@ read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
 	view, ok := db.get_view(job.id, context.allocator)
 	defer db.view_done()
 
-	view_is_current := view.version == render.VIEW_VERSION && view.fonts == job.fonts && len(view.bytes) > 0
+	view_is_current :=
+		view.version == render.VIEW_VERSION && view.fonts == job.fonts && len(view.bytes) > 0
 	if !ok || !view_is_current {
 		return false
 	}

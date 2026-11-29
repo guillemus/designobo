@@ -2,51 +2,116 @@ package dui
 
 MAX_CHAIN_DEPTH :: 512
 
+Press_Keys :: enum u8 {
+	Enter_Space,
+	Space,
+	Enter,
+}
+
+MIN_TARGET :: 24
+
+// Hover as the user sees it: never on disabled elements or in an inactive window, and held on the
+// pressed element and its ancestors while a button is down.
 is_hovered :: proc(ui: ^Context, id: Id) -> bool {
-	if id == 0 {
-		return false
+	if id == 0 || !ui.window_focused do return false
+
+	previous, ok := ui.previous[id]
+	if ok && .Disabled in previous.flags do return false
+
+	if ui.active != 0 && ui.pointer.down[ui.active_button] {
+		return is_inside(ui, ui.active, id)
 	}
+	if ui.time < ui.scroll_busy_until do return false
+
+	return pointer_over(ui, id)
+}
+
+// Whether id is on the hit chain under the pointer, ignoring press capture.
+pointer_over :: proc(ui: ^Context, id: Id) -> bool {
+	if id == 0 do return false
 
 	for chain_id in ui.chain {
-		if chain_id == id {
-			return true
-		}
+		if chain_id == id do return true
 	}
 	return false
 }
 
+// The pressed look: held by the pointer while over it, or by Space.
+press_shown :: proc(ui: ^Context, id: Id) -> bool {
+	if id == 0 do return false
+	if ui.key_press == id do return true
+
+	return is_held(ui, id)
+}
+
+// Whether id is pressed and the pointer is still over it.
+is_held :: proc(ui: ^Context, id: Id) -> bool {
+	return id != 0 && ui.active == id && ui.pointer.down[ui.active_button] && pointer_over(ui, id)
+}
+
+// A long press on the last element: fires once after LONG_PRESS_TIME of holding still, and the
+// release after it is no click.
+long_press :: proc(ui: ^Context, id: Id = 0) -> bool {
+	id := id
+	if id == 0 do id = ui.last_id
+
+	pointer := &ui.pointer
+	if id == 0 || ui.active != id || ui.active_button != .Left || !pointer.down[.Left] {
+		return false
+	}
+	if pointer.long_fired || ui.drag.active do return false
+
+	delta := pointer.pos - pointer.press_pos
+	if abs(delta.x) > DOUBLE_CLICK_DISTANCE || abs(delta.y) > DOUBLE_CLICK_DISTANCE {
+		return false
+	}
+
+	long_press_at := pointer.last_press_time + LONG_PRESS_TIME
+	if ui.time < long_press_at {
+		wake(ui, long_press_at)
+		return false
+	}
+
+	pointer.long_fired = true
+	ui.dirty = true
+	return true
+}
+
 interact :: proc(ui: ^Context, id: Id) -> Result {
+	return interact_keys(ui, id, .Enter_Space)
+}
+
+interact_keys :: proc(ui: ^Context, id: Id, keys: Press_Keys) -> Result {
 	result: Result
 	result.id = id
-	if previous, ok := ui.previous[id]; ok {
-		result.rect = previous.rect
-	}
-	result.hovered = is_hovered(ui, id)
+	previous, has_previous := ui.previous[id]
+	if has_previous do result.rect = previous.rect
+	disabled := has_previous && .Disabled in previous.flags
+	result.hovered = is_hovered(ui, id) && !disabled
 
 	if ui.active == id && ui.active_button == .Left {
-		result.pressed = ui.pointer.down[.Left]
+		over := pointer_over(ui, id)
+		result.pressed = ui.pointer.down[.Left] && over
 
 		no_drag := !ui.drag.active && !ui.drag.cancelled
-		if ui.pointer.released[.Left] && result.hovered && no_drag {
+		if ui.pointer.released[.Left] && over && no_drag && !ui.pointer.cancelled && !ui.pointer.long_fired {
 			result.clicked = true
 			result.double_clicked = ui.pointer.clicks == 2
 		}
 	}
 
-	if ui.right_click == id {
-		result.right_clicked = true
-	}
+	if ui.right_click == id do result.right_clicked = true
 
 	result.focused = ui.focus == id
-	result.focus_visible = result.focused && ui.focus_visible
+	result.focus_visible = result.focused && ui.focus_visible && ui.window_focused
 
 	if ui.a11y_press == id && id != 0 {
 		result.clicked = true
 		ui.a11y_press = 0
 
-		previous, has_previous := ui.previous[id]
-		can_focus := has_previous && .Focusable in previous.flags && .Disabled not_in previous.flags
-		if can_focus && ui.focus != id {
+		no_focus := previous.flags & {.No_Tab, .No_Click_Focus} == {.No_Tab, .No_Click_Focus}
+		can_focus := has_previous && .Focusable in previous.flags && .Disabled not_in previous.flags && !no_focus
+		if can_focus && ui.focus != id && !ui.a11y_press_quiet {
 			set_focus(ui, id, true)
 			result.focused = true
 			result.focus_visible = true
@@ -54,17 +119,64 @@ interact :: proc(ui: ^Context, id: Id) -> Result {
 	}
 
 	if result.focused && id != 0 {
-		previous := ui.previous[id]
 		is_button := .Clickable in previous.flags && .Focusable in previous.flags
-		takes_keys := previous.flags & {.Text_Input, .Selectable, .Disabled} != {}
+		takes_keys := previous.flags & {.Text_Input, .Selectable, .Disabled, .Region} != {}
 		if is_button && !takes_keys {
-			if key_pressed(ui, .Enter) || key_pressed(ui, .Space) {
+			button_keys(ui, id, keys, &result)
+		}
+	}
+
+	if ui.key_press == id do result.pressed = true
+	if disabled {
+		result.clicked = false
+		result.double_clicked = false
+		result.pressed = false
+	}
+
+	return result
+}
+
+// Enter clicks on key-down, never on repeats. Space presses on key-down and clicks on
+// key-up; focus moving or the window deactivating in between cancels it.
+@(private)
+button_keys :: proc(ui: ^Context, id: Id, keys: Press_Keys, result: ^Result) {
+	for &event in ui.events {
+		if event.kind != .Key || event.handled || event.mods != {} {
+			continue
+		}
+
+		#partial switch event.key {
+		case .Enter:
+			if keys == .Space do continue
+
+			event.handled = true
+			if !event.repeat {
 				result.clicked = true
 				result.by_key = true
 			}
+		case .Space:
+			if keys == .Enter do continue
+
+			event.handled = true
+			if !event.repeat do ui.key_press = id
+		case .Escape:
+			if ui.key_press != id do continue
+
+			event.handled = true
+			ui.key_press = 0
+			ui.dirty = true
 		}
 	}
-	return result
+
+	if ui.key_press != id do return
+
+	result.pressed = true
+	if !key_down(ui, .Space) {
+		ui.key_press = 0
+		result.clicked = true
+		result.by_key = true
+		ui.dirty = true
+	}
 }
 
 @(private)
@@ -74,12 +186,37 @@ compute_chain :: proc(ui: ^Context) {
 	if !ui.pointer.inside do return
 
 	pointer_pos := ui.pointer.pos
+	exact := -1
 	for hit_idx := len(ui.prev_hits) - 1; hit_idx >= 0; hit_idx -= 1 {
 		hit := ui.prev_hits[hit_idx]
-		if rect_contains(hit.rect, pointer_pos) {
-			ui.hot = hit.id
+		if rect_contains(hit.rect, pointer_pos) && in_rounded(hit, pointer_pos) {
+			exact = hit_idx
 			break
 		}
+	}
+
+	// Targets smaller than MIN_TARGET reach out to that size where nothing clickable is hit.
+	target_hit := exact >= 0 && ui.prev_hits[exact].flags & {.Clickable, .Focusable} != {}
+	if !target_hit {
+		for hit_idx := len(ui.prev_hits) - 1; hit_idx > exact; hit_idx -= 1 {
+			hit := ui.prev_hits[hit_idx]
+			if .Clickable not_in hit.flags || .Disabled in hit.flags {
+				continue
+			}
+			if hit.rect.w >= MIN_TARGET && hit.rect.h >= MIN_TARGET {
+				continue
+			}
+
+			grow := Vec2{max(0, MIN_TARGET - hit.rect.w) / 2, max(0, MIN_TARGET - hit.rect.h) / 2}
+			reach := Rect{hit.rect.x - grow.x, hit.rect.y - grow.y, hit.rect.w + grow.x * 2, hit.rect.h + grow.y * 2}
+			if rect_contains(reach, pointer_pos) {
+				exact = hit_idx
+				break
+			}
+		}
+	}
+	if exact >= 0 {
+		ui.hot = ui.prev_hits[exact].id
 	}
 
 	id := ui.hot
@@ -88,6 +225,18 @@ compute_chain :: proc(ui: ^Context) {
 		previous := ui.previous[id] or_break
 		id = previous.parent
 	}
+}
+
+@(private)
+in_rounded :: proc(hit: Hit, pos: Vec2) -> bool {
+	radius := min(hit.radius, hit.rect.w / 2, hit.rect.h / 2)
+	if radius <= 0 do return true
+
+	nearest_x := clamp(pos.x, hit.rect.x + radius, hit.rect.x + hit.rect.w - radius)
+	nearest_y := clamp(pos.y, hit.rect.y + radius, hit.rect.y + hit.rect.h - radius)
+	dx := pos.x - nearest_x
+	dy := pos.y - nearest_y
+	return dx * dx + dy * dy <= radius * radius
 }
 
 @(private)
@@ -103,24 +252,19 @@ chain_first :: proc(ui: ^Context, want: Node_Flags) -> Id {
 }
 
 in_chain_or_inside :: proc(ui: ^Context, id: Id) -> bool {
-	return is_hovered(ui, id)
+	return pointer_over(ui, id)
 }
 
 is_inside :: proc(ui: ^Context, id: Id, ancestor: Id) -> bool {
-	if ancestor == 0 || id == 0 {
-		return false
-	}
+	if ancestor == 0 || id == 0 do return false
 
 	current := id
 	for depth := 0; current != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
-		if current == ancestor {
-			return true
-		}
+		if current == ancestor do return true
 
 		previous, ok := ui.previous[current]
-		if !ok {
-			return false
-		}
+		if !ok do return false
+
 		current = previous.parent
 	}
 	return false
@@ -132,10 +276,43 @@ process_pointer :: proc(ui: ^Context) {
 	if pointer.pressed[.Left] || pointer.pressed[.Right] {
 		dismiss_outside(ui)
 	}
+	// Menus also close when the window deactivates or the pointer scrolls outside them.
+	if !ui.window_focused || (pointer.wheel != {} && !inside_any_open_layer(ui)) {
+		for layer in ui.open_layers {
+			if layer.menu && layer.dismissable {
+				append(&ui.dismissed, layer.id)
+			}
+		}
+	}
+	if pointer.pressed != {} {
+		if pointer.clicks > 1 && ui.hot != pointer.last_press_hot {
+			pointer.clicks = 1
+		}
+		pointer.last_press_hot = ui.hot
+	}
 
 	if pointer.pressed[.Left] {
 		click_target := chain_first(ui, {.Clickable})
 		focus_target := chain_first(ui, {.Focusable})
+		keep_focus := false
+		tab_start: Id
+		if focus_target != 0 && .No_Click_Focus in ui.previous[focus_target].flags {
+			keep_focus = .Clickable in ui.previous[focus_target].flags
+			tab_start = focus_target
+			focus_target = 0
+		}
+		for id in ui.chain {
+			if .Scroll_Y not_in ui.previous[id].flags do continue
+
+			if click_target == sub_id(id, SCROLLBAR_TAG) || click_target == sub_id(id, SCROLLBAR_TAG + 0x100) {
+				focus_target = 0
+				keep_focus = true
+			}
+			break
+		}
+		// A scroll area focusable only for keyboard reach takes no focus from a click.
+		area := scroll_state(ui, focus_target)
+		if area != nil && area.self_focus do focus_target = 0
 		if ui.menu_mode && len(ui.dismissed) > 0 && !inside_any_open_layer(ui) {
 			click_target = 0
 			focus_target = 0
@@ -146,12 +323,12 @@ process_pointer :: proc(ui: ^Context) {
 
 		ui.scroll_click = 0
 		on_control := false
+		on_bar := false
 		for id in ui.chain {
 			flags := ui.previous[id].flags
 			if .Scroll_Y in flags {
-				if !on_control || click_target == sub_id(id, SCROLLBAR_TAG) || click_target == sub_id(id, SCROLLBAR_TAG + 0x100) {
-					ui.scroll_click = id
-				}
+				on_bar = click_target == sub_id(id, SCROLLBAR_TAG) || click_target == sub_id(id, SCROLLBAR_TAG + 0x100)
+				if !on_control || on_bar do ui.scroll_click = id
 				break
 			}
 			if .Clickable in flags || .Focusable in flags {
@@ -159,15 +336,14 @@ process_pointer :: proc(ui: ^Context) {
 			}
 		}
 
+		ui.tab_start = tab_start
 		if focus_target != 0 {
 			set_focus(ui, focus_target, false)
-		} else if ui.focus != 0 && !is_hovered(ui, ui.focus) && !chain_has(ui, .No_Blur) {
+		} else if ui.focus != 0 && !keep_focus && !pointer_over(ui, ui.focus) && !chain_has(ui, .No_Blur) {
 			set_focus(ui, 0, false)
 		}
 
-		if ui.focus != 0 {
-			ui.focus_visible = false
-		}
+		if ui.focus != 0 do ui.focus_visible = false
 	}
 
 	if pointer.pressed[.Right] {
@@ -179,9 +355,7 @@ process_pointer :: proc(ui: ^Context) {
 @(private)
 inside_any_open_layer :: proc(ui: ^Context) -> bool {
 	for layer in ui.open_layers {
-		if is_hovered(ui, layer.id) {
-			return true
-		}
+		if pointer_over(ui, layer.id) do return true
 	}
 	return false
 }
@@ -189,9 +363,40 @@ inside_any_open_layer :: proc(ui: ^Context) -> bool {
 @(private)
 chain_has :: proc(ui: ^Context, flag: Node_Flag) -> bool {
 	for id in ui.chain {
-		if flag in ui.previous[id].flags {
-			return true
-		}
+		if flag in ui.previous[id].flags do return true
 	}
 	return false
+}
+
+// A scroll of the container under a pressed button cancels the press.
+@(private)
+cancel_scrolled_press :: proc(ui: ^Context) {
+	if ui.wheel_target == 0 || ui.active == 0 || ui.active == ui.wheel_target {
+		return
+	}
+
+	flags := ui.previous[ui.active].flags
+	if .Clickable not_in flags || flags & {.Text_Input, .Selectable, .Scroll_Y, .Scroll_X} != {} {
+		return
+	}
+
+	if is_inside(ui, ui.active, ui.wheel_target) {
+		ui.active = 0
+	}
+}
+
+// A submit or an unhandled Return that came before the default button was built reaches it next frame.
+@(private)
+default_frame_end :: proc(ui: ^Context) {
+	defer ui.default_button = false
+	if !ui.default_button || ui.submit_carried {
+		return
+	}
+
+	if ui.submit_from != 0 {
+		ui.submit_next = ui.submit_from
+	} else if ui.focus != 0 && .Clickable not_in ui.previous[ui.focus].flags && key_pressed(ui, .Enter) {
+		ui.submit_next = ui.focus
+	}
+	if ui.submit_next != 0 do ui.dirty = true
 }

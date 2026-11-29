@@ -81,7 +81,20 @@ HERO_COUNT :: 12
 SMALL_KINDS :: 12
 
 @(private = "file")
-HERO_TINTS := [HERO_COUNT]Color{BLUE, GREEN, CORAL, INK, AMBER, BLUE, BLUE, ROSE, INK, AGENT, SKY, INK}
+HERO_TINTS := [HERO_COUNT]Color {
+	BLUE,
+	GREEN,
+	CORAL,
+	INK,
+	AMBER,
+	BLUE,
+	BLUE,
+	ROSE,
+	INK,
+	AGENT,
+	SKY,
+	INK,
+}
 
 @(private = "file")
 HOME :: [2]f32{480, 300}
@@ -407,8 +420,18 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 	if ring_progress > 0 && ring_progress < 1 {
 		ring_ease := bezier(EASE_OUT, ring_progress)
 		ring_radius := lerp(50, 210, ring_ease)
-		ring_rect := Rect{mark_x - ring_radius, home.y - ring_radius, ring_radius * 2, ring_radius * 2}
-		stroke(ring_rect, corner(ring_radius, ring_ease), 1.5, fade(WHITE, 0.3 * (1 - ring_progress)))
+		ring_rect := Rect {
+			mark_x - ring_radius,
+			home.y - ring_radius,
+			ring_radius * 2,
+			ring_radius * 2,
+		}
+		stroke(
+			ring_rect,
+			corner(ring_radius, ring_ease),
+			1.5,
+			fade(WHITE, 0.3 * (1 - ring_progress)),
+		)
 		glow(mark_x, home.y, 160, 160, 120, fade(WHITE, 0.14 * pulse(t, ring_at, 0.5)))
 	}
 
@@ -456,7 +479,12 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 		logo(mark_center.x, mark_center.y, mark_size * MARK_LOGO)
 		pop_camera()
 
-		tile_rect := Rect{mark_center.x - tile_half.x, mark_center.y - tile_half.y, tile_half.x * 2, tile_half.y * 2}
+		tile_rect := Rect {
+			mark_center.x - tile_half.x,
+			mark_center.y - tile_half.y,
+			tile_half.x * 2,
+			tile_half.y * 2,
+		}
 		tile_radius := min(tile_half.x, tile_half.y) * 2 * MARK_ROUND
 		rrect(tile_rect, tile_radius, fade(WHITE, 0.08 * flash))
 		pop_alpha()
@@ -466,7 +494,14 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 	if reveal > 0 {
 		word_x := mark_x + LOCK_MARK / 2 + LOCK_GAP
 		push_clip({word_x - 4, 0, (word_width + 12) * reveal, page.size.y})
-		text(word_x - 12 * (1 - reveal), home.y + WORD_BASELINE, WORD, TEXT_HEADING, INK, weight = HEADING_WEIGHT)
+		text(
+			word_x - 12 * (1 - reveal),
+			home.y + WORD_BASELINE,
+			WORD,
+			TEXT_HEADING,
+			INK,
+			weight = HEADING_WEIGHT,
+		)
 		pop_clip()
 	}
 }
@@ -498,11 +533,23 @@ seed :: proc(t, clock, hover, wave, reach: f32) {
 	if t >= 0 && t < wave {
 		wave_progress := t / wave
 		ring_radius := reach * (1 - (1 - wave_progress) * (1 - wave_progress))
-		ring_rect := Rect{home.x - ring_radius, home.y - ring_radius, ring_radius * 2, ring_radius * 2}
+		ring_rect := Rect {
+			home.x - ring_radius,
+			home.y - ring_radius,
+			ring_radius * 2,
+			ring_radius * 2,
+		}
 		stroke(ring_rect, ring_radius, 1.5, fade(BLUE, 0.4 * (1 - wave_progress)))
 
 		glow_size := lerp(40, 260, bezier(EASE_OUT, wave_progress))
-		glow(home.x, home.y, glow_size, glow_size, glow_size * 0.6, fade(BLUE, 0.22 * pulse(t, 0, 0.7)))
+		glow(
+			home.x,
+			home.y,
+			glow_size,
+			glow_size,
+			glow_size * 0.6,
+			fade(BLUE, 0.22 * pulse(t, 0, 0.7)),
+		)
 	}
 
 	if t >= 0.2 {
@@ -533,7 +580,14 @@ orb :: proc(center: [2]f32, r, t, breathe: f32) {
 	highlight := center + [2]f32{-0.3 + 0.08 * math.cos(spin), -0.36 + 0.08 * math.sin(spin)} * r
 	glow(center.x + r * 0.1, center.y + r * 0.15, r * 2.4, r * 2.4, r * 0.9, fade(BLUE, 0.9))
 	glow(highlight.x, highlight.y, r * 1.5, r * 1.5, r * 0.9, fade(light, 0.85))
-	glow(center.x + r * 0.45, center.y + r * 0.55, r * 1.2, r * 1.2, r * 0.7, fade(color_mix(BLUE, WHITE, 0.3), 0.35))
+	glow(
+		center.x + r * 0.45,
+		center.y + r * 0.55,
+		r * 1.2,
+		r * 1.2,
+		r * 0.7,
+		fade(color_mix(BLUE, WHITE, 0.3), 0.35),
+	)
 	glow(highlight.x, highlight.y, r * 0.6, r * 0.6, r * 0.35, fade(WHITE, 0.75))
 	pop_clip()
 
@@ -573,7 +627,10 @@ norm :: proc(v: [2]f32) -> [2]f32 {
 @(private = "file")
 flight_dir :: proc(piece_index: int, t, flown, turns: f32) -> (direction: [2]f32, distance: f32) {
 	wobble_seed := f32(piece_index)
-	bob := [2]f32{math.sin(t * 1.3 + wobble_seed * 1.7) * 6, math.cos(t * 1.1 + wobble_seed * 2.3) * 6}
+	bob := [2]f32 {
+		math.sin(t * 1.3 + wobble_seed * 1.7) * 6,
+		math.cos(t * 1.1 + wobble_seed * 2.3) * 6,
+	}
 	spot := page.spots[piece_index] + bob
 	offset := [2]f32{spot.x - page.home.x, (spot.y - page.home.y) * SPIRAL_SQUASH}
 	angle := math.atan2(offset.y, offset.x) + turns * math.TAU * math.pow(flown, 1.55)
@@ -792,7 +849,12 @@ mote :: proc(piece_index: int, t: f32, position: [2]f32, amount, start, arrive, 
 		trail_flown := ease(trail_time, start, arrive - start, FLIGHT)
 		trail_point := flight_at(piece_index, trail_time, trail_flown, rim, turns)
 		fall := 1 - f32(step) / (TRAIL + 1)
-		circle(trail_point.x, trail_point.y, core_radius * lerp(0.15, 0.8, fall), fade(tint, 0.12 * amount * fall))
+		circle(
+			trail_point.x,
+			trail_point.y,
+			core_radius * lerp(0.15, 0.8, fall),
+			fade(tint, 0.12 * amount * fall),
+		)
 	}
 
 	glow_size := lerp(10, 28, bite_size) * amount
@@ -915,11 +977,23 @@ draw_gulp :: proc(piece_index: int, gulped, shown, turns: f32) {
 	tint := piece_tint(piece_index)
 	fading := (1 - gulped) * (1 - gulped)
 	glow_size := bite_radius * 2.2
-	glow(bite_center.x, bite_center.y, glow_size, glow_size, bite_radius * 1.8, fade(tint, 0.55 * fading))
+	glow(
+		bite_center.x,
+		bite_center.y,
+		glow_size,
+		glow_size,
+		bite_radius * 1.8,
+		fade(tint, 0.55 * fading),
+	)
 	circle(bite_center.x, bite_center.y, bite_radius * 0.3, fade(tint, 0.85 * fading))
 
 	ring_half := shown + RING_SPREAD * bezier(EASE_OUT, gulped)
-	ring_rect := Rect{page.home.x - ring_half, page.home.y - ring_half, ring_half * 2, ring_half * 2}
+	ring_rect := Rect {
+		page.home.x - ring_half,
+		page.home.y - ring_half,
+		ring_half * 2,
+		ring_half * 2,
+	}
 	stroke(ring_rect, ring_half * 2 * MARK_ROUND, 1.5, fade(tint, 0.5 * (1 - gulped)))
 }
 
@@ -951,7 +1025,8 @@ draw_absorbing :: proc(piece_index: int, flight: Flight, mark_half: f32) {
 	edge_gap := box_distance - mark_half
 	piece_size_half := piece_half(piece_index) * flight.scale
 	collapse := smooth((melt - 0.45) / 0.55)
-	blob := min(min(piece_size_half.x, piece_size_half.y), 11) * (1 - 0.5 * smooth((melt - 0.7) / 0.3))
+	blob :=
+		min(min(piece_size_half.x, piece_size_half.y), 11) * (1 - 0.5 * smooth((melt - 0.7) / 0.3))
 	half_width := lerp(piece_size_half.x, blob, collapse)
 	half_height := lerp(piece_size_half.y, blob, collapse)
 	push_alpha(flight.alpha * smooth(melt / 0.4) * smooth((edge_gap + 6) / 10))

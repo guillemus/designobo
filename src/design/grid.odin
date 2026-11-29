@@ -101,7 +101,9 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 					computer.scope,
 					decl.prop,
 					decl.value,
-					strings.concatenate({"repeat(", count, ") only repeats columns; the rows were written once"}),
+					strings.concatenate(
+						{"repeat(", count, ") only repeats columns; the rows were written once"},
+					),
 					"write the rows, or use grid-auto-rows",
 				)
 
@@ -110,7 +112,13 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 					computer.scope,
 					decl.prop,
 					decl.value,
-					strings.concatenate({"only one repeat(", count, ") is supported; the others were written once"}),
+					strings.concatenate(
+						{
+							"only one repeat(",
+							count,
+							") is supported; the others were written once",
+						},
+					),
 					"",
 				)
 
@@ -120,7 +128,9 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 						computer.scope,
 						decl.prop,
 						decl.value,
-						strings.concatenate({"repeat(", count, ") repeats one track here; the first was used"}),
+						strings.concatenate(
+							{"repeat(", count, ") repeats one track here; the first was used"},
+						),
 						strings.concatenate({"write repeat(", count, ", minmax(200px, 1fr))"}),
 					)
 					resize(&repeated, 1)
@@ -187,7 +197,13 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 	}
 
 	if len(tracks) > MAX_TRACKS {
-		warn(computer.scope, decl.prop, decl.value, fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS), "")
+		warn(
+			computer.scope,
+			decl.prop,
+			decl.value,
+			fmt.aprintf("grids go up to %d tracks, ignored", MAX_TRACKS),
+			"",
+		)
 		return nil, false
 	}
 
@@ -220,7 +236,13 @@ computer_track :: proc(computer: ^Computer, decl: Decl, token: string) -> (Track
 		return Track{min = min_size, max = max_size}, true
 
 	case is_function && name == "fit-content":
-		warn(computer.scope, decl.prop, decl.value, "fit-content() tracks are sized as auto", "use auto or a px size")
+		warn(
+			computer.scope,
+			decl.prop,
+			decl.value,
+			"fit-content() tracks are sized as auto",
+			"use auto or a px size",
+		)
 		return {}, true
 	}
 
@@ -324,7 +346,8 @@ grid_line :: proc(computer: ^Computer, decl: Decl, place: ^Grid_Place) -> bool {
 
 	line_number, ok := css_int(words[0])
 	out_of_range := line_number > MAX_TRACKS || line_number < -MAX_TRACKS
-	invalid := len(words) != 1 || !ok || line_number == 0 || span && line_number < 1 || out_of_range
+	invalid :=
+		len(words) != 1 || !ok || line_number == 0 || span && line_number < 1 || out_of_range
 	if invalid {
 		if !ok && len(words) == 1 {
 			warn(

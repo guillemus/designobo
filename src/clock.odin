@@ -1,20 +1,20 @@
 package designobo
 
-import "app:platform"
+import "libs:dui"
 
 Clock :: struct {
 	time:       f64,
 	dt:         f64,
-	wake_at:    f64,
 	caret_time: f64,
 	ticks:      u64,
+	// Something wants another frame soon (dui.next_frame).
 	busy:       bool,
 }
 
 clock: Clock
 
 clock_tick :: proc() {
-	t := platform.now()
+	t := dui_host.ctx.time
 	clock.ticks += 1
 	clock.dt = clamp(t - clock.time, 0, 0.1)
 	clock.time = t
@@ -22,8 +22,5 @@ clock_tick :: proc() {
 }
 
 wake_in :: proc(seconds: f64) {
-	wake_time := clock.time + seconds
-	if clock.wake_at == 0 || wake_time < clock.wake_at {
-		clock.wake_at = wake_time
-	}
+	dui.wake(dui_host.ctx, clock.time + seconds)
 }

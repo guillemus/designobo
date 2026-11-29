@@ -8,9 +8,8 @@ import "core:sys/posix"
 @(private)
 font_file_read :: proc(path: cstring) -> (data: []u8, mapped: bool) {
 	fd := posix.open(path, {})
-	if fd < 0 {
-		return nil, false
-	}
+	if fd < 0 do return nil, false
+
 	defer posix.close(fd)
 
 	info: posix.stat_t
@@ -20,9 +19,8 @@ font_file_read :: proc(path: cstring) -> (data: []u8, mapped: bool) {
 
 	size := int(info.st_size)
 	address := posix.mmap(nil, c.size_t(size), {.READ}, {.PRIVATE}, fd, 0)
-	if address == posix.MAP_FAILED {
-		return nil, false
-	}
+	if address == posix.MAP_FAILED do return nil, false
+
 	return ([^]u8)(address)[:size], true
 }
 

@@ -8,7 +8,6 @@ import "app:platform"
 import "app:theme"
 import "core:mem/virtual"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
 WELCOME_FADE_S :: f32(0.6)
 SETUP_HOLD_S :: f32(0.5)
@@ -41,12 +40,16 @@ Onboarding :: struct {
 	picked:          [len(SETUP_AGENTS)]bool,
 	arena:           virtual.Arena,
 	copied_shown_at: f64,
+	// What the animation draws this frame, when dui paints: since the tap, time, hover.
+	drawn:           [3]f32,
+	mark_y:          f32,
 }
 
 onboarding: Onboarding
+empty_card_id: dui.Id
 
 onboarding_due :: proc() -> bool {
-	return !control_wanted() && !script.running && !onboarding_seen()
+	return !control_wanted() && !dui.scripted(dui_host.ctx) && !onboarding_seen()
 }
 
 onboarding_seen :: proc() -> bool {
@@ -92,15 +95,19 @@ onboarding_finish :: proc() {
 
 welcome_screen :: proc() {
 	screen_rect := Rect{0, 0, platform.state.w, platform.state.h}
-	look.paint_rect(screen_rect, theme.SURFACE)
-	dk_drag_window({0, 0, platform.state.w, 40})
+	backdrop := dui.Box {
+		position = .Absolute,
+		width    = dui.fixed(screen_rect.w),
+		height   = dui.fixed(screen_rect.h),
+	}
+	_ = dk_host(backdrop, welcome_paint, new_clone(onboarding.step, tick_alloc()))
+	dui.window_drag_area(dui_host.ctx, {0, 0, platform.state.w, 40})
 	motion.set_view(0, 0, 1, look.pixel_ratio(), platform.state.w, platform.state.h)
 
 	switch onboarding.step {
 	case .Animation:
 		welcome_animation()
 	case .Setup:
-		motion.backdrop(platform.state.w, platform.state.h, 1.2)
 		setup_panel()
 		if onboarding.rise > 0 {
 			onboarding.rise += f32(clock.dt)
@@ -131,8 +138,25 @@ welcome_screen :: proc() {
 		height   = dui.fixed(screen_rect.h),
 		fill     = look.shade(theme.SURFACE, u8(cover * 255)),
 	}
-	_ = dui.leaf(&dui_host.ctx, cover_box)
+	_ = dui.leaf(dui_host.ctx, cover_box)
 	clock.busy = true
+}
+
+@(private = "file")
+welcome_paint :: proc(rect: Rect, data: rawptr) {
+	look.paint_rect(rect, theme.SURFACE)
+	motion.set_view(0, 0, 1, look.pixel_ratio(), rect.w, rect.h)
+	switch (^Onboard_Step)(data)^ {
+	case .Animation:
+		drawn := onboarding.drawn
+		motion.waiting = false
+		motion.welcome_tap(drawn[0], drawn[1], drawn[2])
+	case .Setup:
+		motion.backdrop(rect.w, rect.h, 1.2)
+		if onboarding.rise <= 0 {
+			motion.mark(rect.w / 2, onboarding.mark_y, 44)
+		}
+	}
 }
 
 welcome_animation :: proc() {
@@ -143,8 +167,8 @@ welcome_animation :: proc() {
 		since_tap = elapsed - onboarding.tapped_at
 	}
 
-	motion.waiting = false
-	motion.welcome_tap(since_tap, elapsed, onboarding.hover)
+	// The animation draws when dui paints; motion.waiting is from the frame before.
+	onboarding.drawn = {since_tap, elapsed, onboarding.hover}
 	clock.busy = true
 	if motion.waiting {
 		return
@@ -161,23 +185,23 @@ welcome_animation :: proc() {
 		hover_step := f32(clock.dt) / motion.HOVER_S
 		if over_orb {
 			onboarding.hover = min(onboarding.hover + hover_step, 1)
-			platform.state.cursor_want = .Pointer
+			set_cursor(.Pointer)
 		} else {
 			onboarding.hover = max(onboarding.hover - hover_step * 1.4, 0)
 		}
 
-		if platform.state.pressed || take_key(sdl.K_RETURN) || take_key(sdl.K_SPACE) {
+		if platform.state.pressed || take_key(.Enter) || take_key(.Space) {
 			onboarding.tapped_at = elapsed
-		} else if take_key(sdl.K_ESCAPE) {
+		} else if take_key(.Escape) {
 			onboarding.fade = ONBOARD_TIMER_START
 		}
 		return
 	}
 
 	skip :=
-		take_key(sdl.K_RETURN) ||
-		take_key(sdl.K_SPACE) ||
-		take_key(sdl.K_ESCAPE) ||
+		take_key(.Enter) ||
+		take_key(.Space) ||
+		take_key(.Escape) ||
 		(platform.state.pressed && since_tap > 0.4)
 	if since_tap >= motion.WELCOME_LENGTH - SETUP_HOLD_S {
 		onboarding.step = .Setup
@@ -238,9 +262,7 @@ setup_panel :: proc() {
 	}
 
 	motion.set_view(0, 0, 1, look.pixel_ratio(), platform.state.w, platform.state.h)
-	if onboarding.rise <= 0 {
-		motion.mark(platform.state.w / 2, panel_y + 22, 44)
-	}
+	onboarding.mark_y = panel_y + 22
 
 	finish_label := "Start designing"
 	if back_to_work() {
@@ -263,7 +285,7 @@ setup_panel :: proc() {
 		secondary = "Continue anyway"
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	confirm := dui.key_pressed(ctx, .Enter)
 	skip := dui.key_pressed(ctx, .Escape)
 
@@ -287,7 +309,7 @@ setup_panel :: proc() {
 			}
 			_ = dk_text(skill_text, {tone = .Muted})
 		}
-		dui.gap(&dui_host.ctx, 16, 0)
+		dui.gap(dui_host.ctx, 16, 0)
 
 		card := dui.Box {
 			width        = dui.grow(),
@@ -306,7 +328,7 @@ setup_panel :: proc() {
 				}
 			}
 		}
-		dui.gap(&dui_host.ctx, 16, 0)
+		dui.gap(dui_host.ctx, 16, 0)
 
 		actions := dui.Box {
 			width     = dui.grow(),
@@ -332,7 +354,11 @@ setup_panel :: proc() {
 		rise_draw := new(Setup_Rise, tick_alloc())
 		rise_draw^ = {rise, shown, {panel_x - 8, panel_y + 56, panel_w + 16, 0}, card_h}
 		dk_host(
-			{position = .Absolute, width = dui.fixed(platform.state.w), height = dui.fixed(platform.state.h)},
+			{
+				position = .Absolute,
+				width = dui.fixed(platform.state.w),
+				height = dui.fixed(platform.state.h),
+			},
 			proc(_: Rect, data: rawptr) {
 				rise := (^Setup_Rise)(data)
 				setup_rise(rise.rise, rise.shown, rise.area, rise.card_h)
@@ -421,9 +447,23 @@ setup_rise :: proc(rise: f32, shown: [3]f32, area: Rect, card_h: f32) {
 	motion.push_alpha(lead_alpha)
 	title_w := motion.measure(SETUP_TITLE, word_size, weight = motion.HEADING_WEIGHT)
 	lead_x := word_at.x - title_w - 10 * (1 - lead_alpha)
-	motion.text(lead_x, word_at.y, SETUP_TITLE, word_size, theme.INK, weight = motion.HEADING_WEIGHT)
+	motion.text(
+		lead_x,
+		word_at.y,
+		SETUP_TITLE,
+		word_size,
+		theme.INK,
+		weight = motion.HEADING_WEIGHT,
+	)
 	motion.pop_alpha()
-	motion.text(word_at.x, word_at.y, "Designobo", word_size, theme.INK, weight = motion.HEADING_WEIGHT)
+	motion.text(
+		word_at.x,
+		word_at.y,
+		"Designobo",
+		word_size,
+		theme.INK,
+		weight = motion.HEADING_WEIGHT,
+	)
 
 	mark_at := glide(lockup.mark, mark_target, move_t)
 	mark_size := motion.lerp(lockup.mark_size, 44, eased_t)
@@ -439,10 +479,10 @@ setup_shared :: proc() {
 		gap = 10,
 		align = .Center,
 	}
-	if dui.row(&dui_host.ctx, row) {
+	if dui.row(dui_host.ctx, row) {
 		shared := true
-		_ = dui.checkbox(&dui_host.ctx, "", &shared, {indicator = true, disabled = true})
-		if dui.column(&dui_host.ctx, {width = dui.grow()}) {
+		_ = dui.checkbox(dui_host.ctx, "", &shared, {indicator = true, disabled = true})
+		if dui.column(dui_host.ctx, {width = dui.grow()}) {
 			skills_path := tprintf("~/%s", SETUP_SKILLS_DIR)
 			_ = dk_label(SETUP_SHARED_NAME, {width = dui.grow()})
 			_ = dk_label(skills_path, {variant = .Label, tone = .Muted, width = dui.grow()})
@@ -451,7 +491,7 @@ setup_shared :: proc() {
 }
 
 setup_agent :: proc(agent_index: int) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	agent := SETUP_AGENTS[agent_index]
 	agent_state := onboarding.report.agents[agent_index]
 	id := dui.make_id(ctx, #location(), u64(agent_index))
@@ -480,7 +520,12 @@ setup_agent :: proc(agent_index: int) {
 		ctx.nodes[row_idx].a11y.states += {.Checked}
 	}
 
-	_ = dui.checkbox(ctx, "", &onboarding.picked[agent_index], {indicator = true, key = u64(agent_index)})
+	_ = dui.checkbox(
+		ctx,
+		"",
+		&onboarding.picked[agent_index],
+		{indicator = true, key = u64(agent_index)},
+	)
 	if dui.column(ctx, {width = dui.grow()}) {
 		if dui.row(ctx, {gap = 8, align = .Center}) {
 			_ = dk_label(agent.name)
@@ -552,7 +597,7 @@ empty_canvas :: proc() {
 
 @(private = "file")
 empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	card := dui.Box {
 		position      = .Absolute,
 		offset        = center,
@@ -565,16 +610,17 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 		border_width  = hairline(),
 		radius        = theme.RADIUS_XL,
 	}
-	dui.enter_node(ctx, dui.make_id(ctx, #location()), card)
+	empty_card_id = dui.make_id(ctx, #location())
+	dui.enter_node(ctx, empty_card_id, card)
 	defer dui.leave(ctx)
 
 	_ = dk_text("Start with your agent", {variant = .Emphasis, weight = .Semibold, size = 18})
-	dui.gap(&dui_host.ctx, 6, 0)
+	dui.gap(dui_host.ctx, 6, 0)
 	_ = dk_text(
 		"Copy this into Claude Code, Codex or any agent that can run commands, then say what you want.",
 		{variant = .Compact, tone = .Secondary, width = dui.grow()},
 	)
-	dui.gap(&dui_host.ctx, 14, 0)
+	dui.gap(dui_host.ctx, 14, 0)
 	prompt_box := dui.Box {
 		width   = dui.grow(),
 		padding = dui.pad(12, 10),
@@ -584,7 +630,7 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 	if dui.column(ctx, prompt_box) {
 		_ = dk_text(prompt, {variant = .Label, tone = .Secondary, width = dui.grow()})
 	}
-	dui.gap(&dui_host.ctx, 16, 0)
+	dui.gap(dui_host.ctx, 16, 0)
 
 	age := clock.time - onboarding.copied_shown_at
 	copied := onboarding.copied_shown_at > 0 && age < EMPTY_COPIED_S
@@ -613,8 +659,13 @@ empty_card :: proc(card_w: f32, center: [2]f32, prompt: string) {
 }
 
 @(private = "file")
-empty_button :: proc(text: string, icon: look.Icon, background, foreground: Color, loc := #caller_location) -> bool {
-	ctx := &dui_host.ctx
+empty_button :: proc(
+	text: string,
+	icon: look.Icon,
+	background, foreground: Color,
+	loc := #caller_location,
+) -> bool {
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, loc)
 	result := dui.interact(ctx, id)
 	box := dui.Box {

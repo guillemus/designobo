@@ -15,6 +15,9 @@ RASTER_CAP :: 1024
 SUBPIXEL_MAX :: 48
 SUBPIXEL_BINS :: 4
 NO_CELL :: max(u16)
+// While zooming, a cached raster within this scale of the wanted size is drawn scaled instead of
+// rasterising a new one; the exact size follows once the zoom settles.
+ZOOM_REUSE :: 1.5
 
 Shelf :: struct {
 	y, h, x: i32,
@@ -44,6 +47,7 @@ Glyph_Entry :: struct {
 Atlas :: struct {
 	pages:     [dynamic]Shelf_Page,
 	entries:   map[u64]Glyph_Entry,
+	latest:    map[u64]u64,
 	format:    i32,
 	max_pages: int,
 }
@@ -61,10 +65,13 @@ atlas_init :: proc(atlas: ^Atlas, format: i32 = TEX_R8, max_pages := MAX_PAGES) 
 	atlas.max_pages = max_pages
 	atlas.pages = make([dynamic]Shelf_Page, 0, max_pages)
 	atlas.entries = make(map[u64]Glyph_Entry, 4096)
+	atlas.latest = make(map[u64]u64, 1024)
 }
 
 atlas_pixel_bytes :: #force_inline proc(atlas: ^Atlas) -> i32 {
-	return 4 if atlas.format == TEX_RGBA8 else 1
+	if atlas.format == TEX_RGBA8 do return 4
+
+	return 1
 }
 
 atlas_destroy :: proc(atlas: ^Atlas) {
@@ -74,26 +81,29 @@ atlas_destroy :: proc(atlas: ^Atlas) {
 	}
 	delete(atlas.pages)
 	delete(atlas.entries)
+	delete(atlas.latest)
 }
 
-atlas_reset :: proc(atlas: ^Atlas) {
+atlas_reset :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 	clear(&atlas.entries)
+	clear(&atlas.latest)
 	for &page in atlas.pages {
-		page_reset(&page)
+		page_reset(renderer, &page)
 	}
 }
 
-atlas_begin_frame :: proc(atlas: ^Atlas) {
+atlas_begin_frame :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 	if len(atlas.entries) > MAX_ENTRIES {
-		atlas_reset(atlas)
+		atlas_reset(renderer, atlas)
 	}
 }
 
 @(private)
-page_reset :: proc(page: ^Shelf_Page) {
+page_reset :: proc(renderer: ^Renderer, page: ^Shelf_Page) {
 	clear(&page.shelves)
 	page.shelf_y = 0
 	page.gen += 1
+	gpu_texture_bump(renderer, page.texture)
 }
 
 @(private)
@@ -109,9 +119,7 @@ page_alloc :: proc(page: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
 	}
 
 	shelf_h := (h + 7) &~ 7
-	if page.shelf_y + shelf_h > page.size {
-		return 0, 0, false
-	}
+	if page.shelf_y + shelf_h > page.size do return 0, 0, false
 
 	append(&page.shelves, Shelf{y = page.shelf_y, h = shelf_h, x = w + 1})
 	cell_y := page.shelf_y
@@ -129,9 +137,7 @@ shelf_alloc :: proc(renderer: ^Renderer, atlas: ^Atlas, w, h: i32) -> (page: int
 
 	if len(atlas.pages) < atlas.max_pages {
 		texture := gpu_create_texture(renderer, ATLAS_SIZE, ATLAS_SIZE, atlas.format)
-		if texture == 0 {
-			return 0, 0, 0, false
-		}
+		if texture == 0 do return 0, 0, 0, false
 
 		new_page := Shelf_Page {
 			texture  = texture,
@@ -154,11 +160,9 @@ shelf_alloc :: proc(renderer: ^Renderer, atlas: ^Atlas, w, h: i32) -> (page: int
 			oldest = page_idx
 		}
 	}
-	if oldest < 0 {
-		return 0, 0, 0, false
-	}
+	if oldest < 0 do return 0, 0, 0, false
 
-	page_reset(&atlas.pages[oldest])
+	page_reset(renderer, &atlas.pages[oldest])
 	x, y, ok = page_alloc(&atlas.pages[oldest], w, h)
 	return oldest, x, y, ok
 }
@@ -190,9 +194,7 @@ atlas_glyph :: proc(
 	key := u64(face_idx) << 48 | u64(glyph) << 32 | u64(bucket) << 2 | u64(bin)
 
 	if cached, found := atlas.entries[key]; found {
-		if cached.page == NO_CELL {
-			return {}, false
-		}
+		if cached.page == NO_CELL do return {}, false
 
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
@@ -201,8 +203,28 @@ atlas_glyph :: proc(
 		}
 	}
 
+	// The newest raster of the glyph at any size stands in, scaled, while zooming or over budget.
+	glyph_key := u64(face_idx) << 32 | u64(glyph)
+	latest: Glyph_Entry
+	has_latest := false
+	if latest_key, found := atlas.latest[glyph_key]; found {
+		cached, has_cached := atlas.entries[latest_key]
+		if has_cached && cached.page != NO_CELL && atlas.pages[cached.page].gen == cached.gen {
+			latest = cached
+			has_latest = true
+		}
+	}
+
+	zoom_reuse := renderer.zooming && size <= latest.size * ZOOM_REUSE && latest.size <= size * ZOOM_REUSE
+	if has_latest && zoom_reuse {
+		atlas.pages[latest.page].last_frame = renderer.frame
+		renderer.partial = true
+		return latest, true
+	}
+
 	if raster_budget_spent(renderer) {
-		return {}, false
+		if has_latest do atlas.pages[latest.page].last_frame = renderer.frame
+		return latest, has_latest
 	}
 
 	sched_unit_begin(&renderer.sched, UNIT_GLYPH)
@@ -247,13 +269,12 @@ atlas_glyph :: proc(
 		size     = size,
 	}
 	atlas.entries[key] = entry
+	atlas.latest[glyph_key] = key
 	return entry, true
 }
 
 raster_budget_spent :: proc(renderer: ^Renderer) -> bool {
-	if sched_room(&renderer.sched, UNIT_GLYPH) {
-		return false
-	}
+	if sched_room(&renderer.sched, UNIT_GLYPH) do return false
 
 	renderer.partial = true
 	return true
@@ -264,7 +285,8 @@ atlas_upload :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 		if page.dirty_y0 >= page.dirty_y1 do continue
 
 		rows := page.dirty_y1 - page.dirty_y0
-		first_dirty_pixel := &page.data[int(page.dirty_y0 * page.size * atlas_pixel_bytes(atlas))]
+		first_dirty_byte := int(page.dirty_y0 * page.size * atlas_pixel_bytes(atlas))
+		first_dirty_pixel := &page.data[first_dirty_byte]
 		gpu_texture_upload(renderer, page.texture, 0, page.dirty_y0, page.size, rows, atlas.format, first_dirty_pixel)
 		page.dirty_y0 = max(i32)
 		page.dirty_y1 = 0

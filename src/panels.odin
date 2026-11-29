@@ -192,7 +192,7 @@ set_sidebar_hidden :: proc(hidden: bool) {
 // --- The top bar: the window's buttons, the logo, the sidebar toggle and the project.
 
 home_button :: proc(size: f32) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
 	if dk_press(result) {
@@ -214,8 +214,8 @@ home_button :: proc(size: f32) {
 }
 
 top_bar :: proc() {
-	ctx := &dui_host.ctx
-	dk_drag_window({0, 0, platform.state.w, TITLE_H})
+	ctx := dui_host.ctx
+	dui.window_drag_area(ctx, {0, 0, platform.state.w, TITLE_H})
 
 	bar := dui.Box {
 		dir = .Row,
@@ -226,7 +226,7 @@ top_bar :: proc() {
 	}
 	if dui.row(ctx, bar) {
 		home_button(LOGO_SIZE)
-		dui.gap(&dui_host.ctx, 8, 0)
+		dui.gap(dui_host.ctx, 8, 0)
 
 		icon := look.Icon.Sidebar_Hide
 		tooltip := "Hide sidebar  ⌘B"
@@ -238,14 +238,14 @@ top_bar :: proc() {
 			toggle_sidebar()
 		}
 
-		dui.gap(&dui_host.ctx, 4, 0)
+		dui.gap(dui_host.ctx, 4, 0)
 		project_name(360)
 	}
 }
 
 // Focus/Full, at the top bar's right end.
 view_toggle :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	toggle_x := platform.state.w - INSET - TOGGLE_W
 	toggle_y := (TITLE_H - ROW_H) / 2
 	track := dui.Box {
@@ -320,7 +320,7 @@ set_focus :: proc(on: bool) {
 // The project's name, a button that opens the project's menu, and turns into a field in place
 // to rename it.
 project_name :: proc(max_w: f32) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	name := app.project.name
 	if name == "" {
 		name = "Untitled project"
@@ -333,9 +333,17 @@ project_name :: proc(max_w: f32) {
 		}
 
 		style := look.resolve({variant = .Compact, weight = .Semibold})
-		width := max(look.measure(app.project.name, {variant = .Compact, weight = .Semibold}) + 40, 160)
+		width := max(
+			look.measure(app.project.name, {variant = .Compact, weight = .Semibold}) + 40,
+			160,
+		)
 		holder := dui.Box {
-			text = {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
+			text = {
+				font = dui_font(style.weight),
+				size = style.size,
+				line_height = style.line,
+				color = style.color,
+			},
 		}
 		cancel := dui.key_pressed(ctx, .Escape)
 		result: dui.Result
@@ -397,24 +405,28 @@ project_name :: proc(max_w: f32) {
 		dui.toggle_menu(ctx, project_menu)
 	}
 	if dui.menu(ctx, {}, {id = project_menu, anchor = id, width = 240}) {
-		if dui.menu_item(&dui_host.ctx, "Rename project", {icon_svg = look.ICON_SVG[.Pencil]}) {
+		if dui.menu_item(dui_host.ctx, "Rename project", {icon_svg = look.ICON_SVG[.Pencil]}) {
 			panels.renaming = true
 		}
 
-		if dui.menu_item(&dui_host.ctx, "Duplicate project", {icon_svg = look.ICON_SVG[.Copy]}) {
+		if dui.menu_item(dui_host.ctx, "Duplicate project", {icon_svg = look.ICON_SVG[.Copy]}) {
 			duplicate_project(app.project.id)
 			toast("Duplicated: it's on the projects page")
 		}
 
-		dui.menu_separator(&dui_host.ctx)
-		if dui.menu_item(&dui_host.ctx, "Delete project", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
+		dui.menu_separator(dui_host.ctx)
+		if dui.menu_item(
+			dui_host.ctx,
+			"Delete project",
+			{icon_svg = look.ICON_SVG[.Trash], danger = true},
+		) {
 			open_dialog(.Delete, app.project.id, app.project.name)
 		}
 	}
 }
 
 left_panel :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	panel := floating_box(sidebar_rect())
 	panel.dir = .Column
 	panel.block_pointer = true
@@ -427,8 +439,14 @@ left_panel :: proc() {
 	switch panels.tab {
 	case .Layers:
 		if len(app.frames) == 0 {
-			if dui.column(ctx, {width = dui.grow(), height = dui.grow(), padding = dui.all(LIST_PAD)}) {
-				if dui.column(ctx, {height = dui.fixed(ROW_H), padding = dui.pad(8, 0), align = .Center}) {
+			if dui.column(
+				ctx,
+				{width = dui.grow(), height = dui.grow(), padding = dui.all(LIST_PAD)},
+			) {
+				if dui.column(
+					ctx,
+					{height = dui.fixed(ROW_H), padding = dui.pad(8, 0), align = .Center},
+				) {
 					_ = dk_label("No layers yet", {variant = .Compact, tone = .Muted})
 				}
 			}
@@ -444,7 +462,7 @@ left_panel :: proc() {
 
 @(private = "file")
 sidebar_head :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	head := dui.Box {
 		dir = .Row,
 		width = dui.grow(),
@@ -469,7 +487,7 @@ sidebar_head :: proc() {
 
 @(private = "file")
 sidebar_tab :: proc(tab: Sidebar_Tab) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	name := "Layers"
 	if tab == .Pages {
 		name = "Pages"
@@ -518,7 +536,7 @@ new_page_button :: proc() {
 EXPORT_SCALES :: [3]int{1, 2, 3}
 
 export_card :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if panels.export_scale == 0 {
 		panels.export_scale = 2
 	}
@@ -548,8 +566,14 @@ export_card :: proc() {
 	card.block_pointer = true
 	dui.enter_node(ctx, dui.make_id(ctx, #location()), card)
 	if dui.row(ctx, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
-		_ = dk_label("Export", {variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()})
-		_ = dk_label(tprintf("%s · %d %s", what, len(frames), noun), {variant = .Label, tone = .Muted})
+		_ = dk_label(
+			"Export",
+			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
+		)
+		_ = dk_label(
+			tprintf("%s · %d %s", what, len(frames), noun),
+			{variant = .Label, tone = .Muted},
+		)
 	}
 
 	format_bar := dui.make_id(ctx, #location())
@@ -572,7 +596,11 @@ export_card :: proc() {
 
 	if dui.menu(ctx, {}, {id = scale_menu, anchor = format_bar, width = 120}) {
 		for scale in EXPORT_SCALES {
-			if dui.menu_item(ctx, tprintf("%dx", scale), {checked = scale == panels.export_scale, key = u64(scale)}) {
+			if dui.menu_item(
+				ctx,
+				tprintf("%dx", scale),
+				{checked = scale == panels.export_scale, key = u64(scale)},
+			) {
 				panels.export_scale = scale
 			}
 		}
@@ -623,7 +651,7 @@ export_card :: proc() {
 
 @(private = "file")
 export_select :: proc(text, label: string, key := 0) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), u64(key))
 	result := dui.interact(ctx, id)
 	box := dui.Box {
@@ -650,8 +678,8 @@ export_select :: proc(text, label: string, key := 0) -> bool {
 }
 
 pages_list :: proc() {
-	ctx := &dui_host.ctx
-	if dui.scroll(ctx, {width = dui.grow(), height = dui.grow()}, keys = .None, smooth = dui_host.smooth) {
+	ctx := dui_host.ctx
+	if dui.scroll(ctx, {width = dui.grow(), height = dui.grow()}, keys = .None) {
 		list := dui.Box {
 			width   = dui.grow(),
 			height  = dui.grow(),
@@ -676,13 +704,13 @@ pages_list :: proc() {
 
 @(private = "file")
 page_dragging :: proc() -> bool {
-	_, dragging := dui.dragging(&dui_host.ctx, dui.Reorder_Drag)
+	_, dragging := dui.dragging(dui_host.ctx, dui.Reorder_Drag)
 	return dragging
 }
 
 @(private = "file")
 page_item :: proc(listed_page: db.Page, index: int) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	dui.scope(ctx, int(listed_page.id))
 
 	if panels.page_renaming == listed_page.id {
@@ -706,7 +734,11 @@ page_item :: proc(listed_page: db.Page, index: int) {
 		role = .Group,
 		label = listed_page.name,
 		role_name = "page",
-		transition = {duration = PAGE_SETTLE, ease = dui.Ease_Proc(page_settle_ease), properties = {.Position}},
+		transition = {
+			duration = PAGE_SETTLE,
+			ease = dui.Ease_Proc(page_settle_ease),
+			properties = {.Position},
+		},
 	}
 	if listed_page.id == app.page {
 		row.fill = theme.SELECTED
@@ -729,7 +761,7 @@ page_item :: proc(listed_page: db.Page, index: int) {
 
 @(private = "file")
 page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	row_idx := ctx.stack[len(ctx.stack) - 1]
 	id := ctx.nodes[row_idx].id
 	result := dui.interact(ctx, id)
@@ -776,20 +808,24 @@ page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
 			page_menu_items(listed_page)
 		}
 	} else {
-		dui.gap(&dui_host.ctx, 24, 0)
+		dui.gap(dui_host.ctx, 24, 0)
 	}
 	return row_idx
 }
 
 @(private = "file")
 page_menu_items :: proc(listed_page: db.Page) {
-	if dui.menu_item(&dui_host.ctx, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
+	if dui.menu_item(dui_host.ctx, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
 		panels.page_renaming = listed_page.id
 		panels.page_rename_started = false
 	}
 
-	dui.menu_separator(&dui_host.ctx)
-	if dui.menu_item(&dui_host.ctx, "Delete page", {icon_svg = look.ICON_SVG[.Trash], danger = true}) {
+	dui.menu_separator(dui_host.ctx)
+	if dui.menu_item(
+		dui_host.ctx,
+		"Delete page",
+		{icon_svg = look.ICON_SVG[.Trash], danger = true},
+	) {
 		if len(app.pages) <= 1 {
 			toast("A project keeps at least one page")
 		} else {
@@ -807,7 +843,7 @@ page_menu_items :: proc(listed_page: db.Page) {
 
 @(private = "file")
 page_rename_field :: proc(listed_page: db.Page) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if !panels.page_rename_started {
 		strings.builder_reset(&panels.page_field)
 		strings.write_string(&panels.page_field, listed_page.name)
@@ -816,7 +852,12 @@ page_rename_field :: proc(listed_page: db.Page) {
 	style := look.resolve({variant = .Compact})
 	holder := dui.Box {
 		width = dui.grow(),
-		text = {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color},
+		text = {
+			font = dui_font(style.weight),
+			size = style.size,
+			line_height = style.line,
+			color = style.color,
+		},
 	}
 	cancel := dui.key_pressed(ctx, .Escape)
 	result: dui.Result
@@ -855,7 +896,7 @@ page_rename_field :: proc(listed_page: db.Page) {
 
 @(private = "file")
 page_ghost :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	drag, dragging := dui.dragging(ctx, dui.Reorder_Drag)
 	if !dragging || drag.index >= len(app.pages) {
 		return
@@ -875,7 +916,7 @@ page_ghost :: proc() {
 	if dui.drag_preview(ctx, ghost) {
 		_ = dk_label(app.pages[drag.index].name, {variant = .Compact, width = dui.grow()})
 	}
-	platform.state.cursor_want = .Grabbing
+	set_cursor(.Grabbing)
 }
 
 @(private = "file")
@@ -889,7 +930,7 @@ page_lift_ease :: proc(progress: f32) -> f32 {
 }
 
 editor_menus :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if dui.menu(ctx, {}, {id = dui.id(ctx, CANVAS_MENU), width = 176}) {
 		if dui.menu_item(ctx, "Make preview", {icon_svg = look.ICON_SVG[.Image]}) {
 			make_preview()
@@ -915,7 +956,7 @@ frame_key_buf :: proc(buf: []u8, id: i64) -> string {
 }
 
 layers_list :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	selection_key := strings.join(app.selection[:], "\n", tick_alloc())
 	if selection_key != panels.selection_seen {
 		all_expanded := true
@@ -945,7 +986,7 @@ layers_list :: proc() {
 		height  = dui.grow(),
 		padding = dui.all(LIST_PAD),
 	}
-	if dui.scroll(ctx, list, keys = .None, smooth = dui_host.smooth) {
+	if dui.scroll(ctx, list, keys = .None) {
 		_, scroll_y, view := dk_scroll_at()
 		view_h := view.h
 		if view_h == 0 {
@@ -1115,7 +1156,7 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 }
 
 layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	dui.scope(ctx, row.id)
 	if dui.column(ctx, {width = dui.grow(), height = dui.fixed(step)}) {
 		layer_row_body(row, hovered)
@@ -1124,7 +1165,7 @@ layer_row :: proc(row: Layer_Row, step: f32, hovered: ^string) {
 
 @(private = "file")
 layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
 	if dk_press(result) {
@@ -1195,12 +1236,12 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 		dk_icon(chevron, chevron_color, 14)
 		dui.leave(ctx)
 	} else {
-		dui.gap(&dui_host.ctx, 14, 0)
+		dui.gap(dui_host.ctx, 14, 0)
 	}
 
 	icon, icon_color := layer_icon(row)
 	dk_icon(icon, icon_color, 16)
-	dui.gap(&dui_host.ctx, 2, 0)
+	dui.gap(dui_host.ctx, 2, 0)
 
 	tone := look.Tone.Ink
 	if strings.contains_rune(row.id, '/') && !selected {
@@ -1282,8 +1323,8 @@ tool_rail :: proc() {
 	rail.align = .Center
 	rail.justify = .Center
 	rail.clip = false
-	if dui.column(&dui_host.ctx, rail) {
-		if dui.column(&dui_host.ctx, {gap = 2}) {
+	if dui.column(dui_host.ctx, rail) {
+		if dui.column(dui_host.ctx, {gap = 2}) {
 			for button, i in tools {
 				pressed := dk_icon_button(
 					button.icon,
@@ -1322,7 +1363,7 @@ DEFAULT_CANVAS :: u32(0x191a1d)
 ZOOM_W :: 2 * (ROW_H - 4) + 44 + 4
 
 zoom_control :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	bar := dui.Box {
 		dir          = .Row,
 		position     = .Absolute,
@@ -1361,7 +1402,10 @@ zoom_control :: proc() {
 	}
 	dui.enter_node(ctx, id, zoom_box)
 	zoom_percent := int(render.state.camera.zoom * 100 + 0.5)
-	_ = dk_label(tprintf("%d%%", zoom_percent), {variant = .Label, weight = .Medium, tone = .Secondary})
+	_ = dk_label(
+		tprintf("%d%%", zoom_percent),
+		{variant = .Label, weight = .Medium, tone = .Secondary},
+	)
 	dui.leave(ctx)
 	dk_tooltip("Zoom", id, true)
 
@@ -1373,7 +1417,11 @@ zoom_control :: proc() {
 	if dk_press(result) {
 		dui.toggle_menu(ctx, zoom_menu)
 	}
-	if dui.menu(ctx, {}, {id = zoom_menu, anchor = zoom_bar, width = 180, side = .Top, align = .End}) {
+	if dui.menu(
+		ctx,
+		{},
+		{id = zoom_menu, anchor = zoom_bar, width = 180, side = .Top, align = .End},
+	) {
 		if dui.menu_item(ctx, "Zoom to fit") {
 			fit_view()
 		}
@@ -1381,7 +1429,7 @@ zoom_control :: proc() {
 			zoom_to_selection()
 		}
 
-		dui.menu_separator(&dui_host.ctx)
+		dui.menu_separator(dui_host.ctx)
 		if dui.menu_item(ctx, "50%") {
 			zoom_center(0.5 / render.state.camera.zoom)
 		}
@@ -1400,17 +1448,13 @@ CANVAS_MENU :: "canvas menu"
 
 canvas_menu :: proc(point: [2]f32) {
 	menu_frame = 0
-	if dui_owns_pointer() {
-		return
-	}
-
 	zone, _, picked_id := render.pick(f64(point.x), f64(point.y), "", {})
 	if zone == .Node || zone == .Label {
 		menu_frame = frame_of_node(picked_id)
 	}
 
 	if menu_frame != 0 {
-		dui.open_menu_at(&dui_host.ctx, dui.id(&dui_host.ctx, CANVAS_MENU), point)
+		dui.open_menu_at(dui_host.ctx, dui.id(dui_host.ctx, CANVAS_MENU), point)
 	}
 }
 

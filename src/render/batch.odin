@@ -126,7 +126,10 @@ batch_close :: proc(batch: ^Batch) {
 
 batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}) {
 	batch_close(batch)
-	append(&batch.commands, Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect})
+	append(
+		&batch.commands,
+		Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect},
+	)
 }
 
 batch_flush :: proc(batch: ^Batch, w, h: f32, ramp: u32) {

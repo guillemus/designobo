@@ -24,7 +24,7 @@ def light-edge [file: string] {
     ^magick $file -crop $region +repage -crop $edge +repage -fx 'max(r,max(g,b))>0.215?1:0' -format '%[fx:round(mean*w*h)]' info:
 }
 
-steps focus:off move:500,880
+steps focus-mode:off move:500,880
 for zoom in [0.11 0.17 0.2 0.25 0.34 0.5] {
     let shot = $"(out)/($zoom).png"
     steps $"camon:($index),($zoom)" wait:100 idle $"shot:($shot)"

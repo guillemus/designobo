@@ -2,10 +2,13 @@ package renderer
 
 import "app:prof"
 import "base:runtime"
+import "core:hash"
 import "core:math"
 import "core:mem"
 import "core:slice"
+import "libs:dui"
 import ft "libs:dui/libs/freetype"
+import sdl "libs:dui/libs/sdl3"
 
 State :: struct {
 	allocator:                 runtime.Allocator, // what the caches allocate from
@@ -20,12 +23,9 @@ State :: struct {
 	fonts:                     [dynamic]Font,
 	files:                     [dynamic]Font_File,
 	ui_font:                   int,
-	images:                    [dynamic]Image,
-	image_ids:                 map[string]int,
-	image_free:                [dynamic]int,
-	image_ticket:              u32,
-	image_bytes:               int,
-	image_budget:              int,
+	images:                    dui.Image_Cache,
+	decoder:                   dui.Decoder,
+	image_used:                [dynamic]bool, // sweep mark, by image id
 	svgs:                      [dynamic]Svg,
 	svg_ids:                   map[string]int,
 	svg_free:                  [dynamic]int,
@@ -106,6 +106,7 @@ Scene_Cache :: struct {
 	uploaded:                  bool,
 	pending:                   bool,
 	refs:                      [dynamic]Live_Ref,
+	builds:                    u64,
 }
 
 SCENE_MARGIN :: 0.25
@@ -143,10 +144,7 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	state.style_ids = make(map[string]int, 32, allocator)
 	state.fonts = make([dynamic]Font, 0, 64, allocator)
 	state.files = make([dynamic]Font_File, 0, 64, allocator)
-	state.images = make([dynamic]Image, 0, 64, allocator)
-	state.image_ids = make(map[string]int, 64, allocator)
-	state.image_free = make([dynamic]int, 0, 16, allocator)
-	state.image_budget = IMAGE_BUDGET_DEFAULT
+	images_init(allocator)
 	state.svgs = make([dynamic]Svg, 0, 64, allocator)
 	state.svg_ids = make(map[string]int, 64, allocator)
 	state.svg_free = make([dynamic]int, 0, 16, allocator)
@@ -214,15 +212,38 @@ resources_changed :: proc "contextless" () {
 	state.resource_gen += 1
 }
 
+// Alone (tests, tools): a frame into the offscreen target, with the scene when asked.
 render_begin :: proc(scene: bool) {
-	prof.zone("render begin")
+	frame_begin()
+	device_w := i32(state.css_w * state.pixel_ratio + 0.5)
+	device_h := i32(state.css_h * state.pixel_ratio + 0.5)
+	background := state.background
+	gpu_begin_frame(
+		device_w,
+		device_h,
+		f32(background.r) / 255,
+		f32(background.g) / 255,
+		f32(background.b) / 255,
+		f32(background.a) / 255,
+	)
+	if scene {
+		scene_push()
+	}
+}
+
+// Once a frame before anything draws: budgets, caches and layout.
+frame_begin :: proc() {
+	prof.zone("frame begin")
 	state.frame_start = host_now()
 	state.frame_index += 1
+	state.images.frame = state.frame_index
 	state.glyph_budget_hit = false
 	state.more_frames = false
 
 	target_zoom := state.camera_target.zoom
-	state.zooming = state.camera.zoom != state.zoom_seen || (target_zoom > 0 && target_zoom != state.camera.zoom)
+	state.zooming =
+		state.camera.zoom != state.zoom_seen ||
+		(target_zoom > 0 && target_zoom != state.camera.zoom)
 	state.zoom_seen = state.camera.zoom
 
 	state.stats.instances = 0
@@ -261,18 +282,6 @@ render_begin :: proc(scene: bool) {
 	state.moving = state.camera != state.camera_seen || state.zooming
 	state.camera_seen = state.camera
 
-	device_w := i32(state.css_w * state.pixel_ratio + 0.5)
-	device_h := i32(state.css_h * state.pixel_ratio + 0.5)
-	background := state.background
-	gpu_begin_frame(
-		device_w,
-		device_h,
-		f32(background.r) / 255,
-		f32(background.g) / 255,
-		f32(background.b) / 255,
-		f32(background.a) / 255,
-	)
-
 	batch_begin(&state.batch)
 	svg_cache_begin_frame()
 	atlas_begin_frame(&state.atlas)
@@ -280,21 +289,90 @@ render_begin :: proc(scene: bool) {
 	color_atlas_begin_frame(&state.color_atlas)
 	previews_begin_frame(&state.preview)
 	state.cache.pending = false
+}
 
-	if scene {
-		if !scene_reuse() {
-			scene_build()
-		}
+// The scene with its labels and highlights, drawn at the next flush.
+scene_push :: proc() {
+	if !scene_reuse() {
+		scene_build()
+	}
 
-		state.cache.pending = true
-		draw_labels({0, 0, f32(device_w), f32(device_h)})
+	state.cache.pending = true
+	lives_update()
+	device_w := f32(i32(state.css_w * state.pixel_ratio + 0.5))
+	device_h := f32(i32(state.css_h * state.pixel_ratio + 0.5))
+	draw_labels({0, 0, device_w, device_h})
 
-		if .Hide_Highlights not_in state.options {
-			draw_highlights()
-		}
+	if .Hide_Highlights not_in state.options {
+		draw_highlights()
 	}
 
 	state.previous_camera = state.camera
+}
+
+// In the app, from a dui region's prepare or draw_host: what follows draws with dui's command
+// buffer into texture, whose top left is at origin (device px) in the window.
+draw_begin :: proc(
+	command_buffer: ^sdl.GPUCommandBuffer,
+	texture: ^sdl.GPUTexture,
+	size: [2]u32,
+	origin: [2]f32,
+	clear: Maybe(Color) = nil,
+) {
+	gpu_target_begin(command_buffer, texture, size, origin, clear)
+	batch_begin(&state.batch)
+}
+
+draw_end :: proc() {
+	frame_flush()
+	gpu_target_end()
+}
+
+// Ends a draw without drawing what was batched, leaving the texture as it was.
+draw_skip :: proc() {
+	batch_begin(&state.batch)
+	state.cache.pending = false
+	host.cleared = true
+	gpu_target_end()
+}
+
+// What the scene and the batch would draw: an equal mark draws the same pixels. Not settled when
+// something is still coming (rasters to upload, pictures to render, a better frame wanted).
+draw_mark :: proc() -> (mark: u64, settled: bool) {
+	settled =
+		len(host.uploads) == 0 && len(state.preview.batch.instances) == 0 && !state.more_frames
+	batch := &state.batch
+	mark = hash.fnv64a(slice.to_bytes(batch.instances[:]))
+	mark = hash.fnv64a(slice.to_bytes(batch.commands[:]), mark)
+	mark = hash.fnv64a(mem.ptr_to_bytes(&batch.current), mark)
+
+	cache := &state.cache
+	mark = hash.fnv64a(slice.to_bytes(cache.refs[:]), mark)
+	for ref in cache.refs {
+		if ref.entry < 0 {
+			continue
+		}
+		entry := &state.lives.entries[ref.entry]
+		words := [5]u64 {
+			u64(entry.gen),
+			entry.version,
+			u64(entry.edits),
+			u64(entry.count),
+			u64(entry.buffer),
+		}
+		mark = hash.fnv64a(mem.ptr_to_bytes(&words), mark)
+	}
+	words := [7]u64 {
+		cache.builds,
+		u64(transmute(u32)cache.reuse_transform[0]),
+		u64(transmute(u32)cache.reuse_transform[1]),
+		u64(transmute(u32)cache.reuse_transform[2]),
+		state.resource_gen,
+		state.base_gen,
+		u64(state.cache.pending),
+	}
+	mark = hash.fnv64a(mem.ptr_to_bytes(&words), mark)
+	return
 }
 
 scene_margin :: proc() -> f32 {
@@ -320,7 +398,12 @@ scene_build :: proc() {
 	device_w := state.css_w * state.pixel_ratio
 	device_h := state.css_h * state.pixel_ratio
 	margin := scene_margin()
-	view := Rect{-device_w * margin, -device_h * margin, device_w * (1 + 2 * margin), device_h * (1 + 2 * margin)}
+	view := Rect {
+		-device_w * margin,
+		-device_h * margin,
+		device_w * (1 + 2 * margin),
+		device_h * (1 + 2 * margin),
+	}
 
 	had_more_frames := state.more_frames
 	state.more_frames = false
@@ -357,6 +440,7 @@ scene_build :: proc() {
 	cache.final = !state.more_frames
 	cache.valid = state.flushes == flushes_before && !state.scene_live && !state.partial
 	cache.uploaded = false
+	cache.builds += 1
 
 	clear(&cache.textures)
 	for &command in cache.batch.commands {
@@ -372,11 +456,16 @@ scene_build :: proc() {
 
 scene_reuse :: proc() -> bool {
 	cache := &state.cache
-	if !cache.valid || cache.scene_gen != state.scene_gen || cache.resource_gen != state.resource_gen {
+	if !cache.valid ||
+	   cache.scene_gen != state.scene_gen ||
+	   cache.resource_gen != state.resource_gen {
 		return false
 	}
 
-	same_size := cache.css_w == state.css_w && cache.css_h == state.css_h && cache.pixel_ratio == state.pixel_ratio
+	same_size :=
+		cache.css_w == state.css_w &&
+		cache.css_h == state.css_h &&
+		cache.pixel_ratio == state.pixel_ratio
 	if !same_size || cache.options != state.options {
 		return false
 	}
@@ -462,7 +551,7 @@ touch_textures :: proc(textures: []u32) {
 	touch_pages(&state.color_atlas.shelf, textures)
 	touch_pages(&state.svg_cache.shelf, textures)
 
-	for &image in state.images {
+	for &image in state.images.list {
 		if image.texture != 0 && slice.contains(textures, image.texture) {
 			image.last_frame = state.frame_index
 		}
@@ -533,18 +622,20 @@ scene_draw :: proc(w, h: f32) {
 }
 
 render_end :: proc() -> bool {
-	prof.zone("render end")
-	if state.cache.pending {
-		lives_update()
-	}
-
 	frame_flush()
+	gpu_end_frame()
+	return frame_end()
+}
+
+// After the frame's command buffer was submitted. Returns whether something was drawn below
+// final quality and wants another frame.
+frame_end :: proc() -> bool {
+	prof.zone("frame end")
 	{
 		prof.zone("images")
-		images_retune()
-		images_enforce_budget()
+		dui.image_cache_end_frame(&state.images)
 	}
-	gpu_end_frame()
+	gpu_release_doomed()
 	tints_download()
 
 	state.dirty = false
@@ -553,7 +644,8 @@ render_end :: proc() -> bool {
 	state.stats.frame_ms = f32(host_now() - state.frame_start)
 	state.stats.atlas_pages = u32(len(state.atlas.pages))
 	state.stats.svg_pages = u32(len(state.svg_cache.pages))
-	state.stats.image_bytes = u32(state.image_bytes)
+	state.stats.image_bytes = u32(state.images.bytes)
+	state.stats.images_evicted = u32(state.images.evicted)
 	state.stats.cache_bytes = u32(cache_bytes())
 
 	// Image and font loads re-request frames from the host, so only pending rasters keep us going.
@@ -563,7 +655,7 @@ render_end :: proc() -> bool {
 // A scene change is a chance for resources that failed before (a network blip) to load: images
 // retry the next time they are drawn, fonts right away.
 retry_failed_resources :: proc() {
-	for &image in state.images {
+	for &image in state.images.list {
 		if image.state == .Failed {
 			image.state = .Idle
 		}
@@ -577,16 +669,16 @@ retry_failed_resources :: proc() {
 frame_flush :: proc() {
 	prof.zone("flush")
 	flush_start := host_now()
-	sched_unit_begin(UNIT_UPLOAD)
+	dui.sched_unit_begin(sched, dui.UNIT_UPLOAD)
 	atlas_upload(&state.atlas)
 	glyph_store_upload(&state.glyph_store)
 	color_atlas_render(&state.color_atlas)
-	sched_unit_end()
+	dui.sched_unit_end(sched)
 
 	if preview_count := len(state.preview.batch.instances); preview_count > 0 {
-		sched_unit_begin(unit_pics)
+		dui.sched_unit_begin(sched, unit_pics)
 		previews_flush()
-		sched_unit_end(preview_count >> 6)
+		dui.sched_unit_end(sched, preview_count >> 6)
 	} else {
 		previews_flush()
 	}
@@ -625,9 +717,8 @@ pending_loads :: proc() -> int {
 		}
 	}
 
-	for &image in state.images {
-		loading := image.state == .Loading || image.upgrading
-		if loading && !image.orphan {
+	for &image in state.images.list {
+		if image.state == .Loading || image.upgrading {
 			pending += 1
 		}
 	}
@@ -644,9 +735,7 @@ sweep_start :: proc() {
 	state.sweep = false
 	state.sweep_index = 0
 
-	for &image in state.images {
-		image.used = false
-	}
+	slice.fill(state.image_used[:], false)
 
 	for &svg in state.svgs {
 		svg.used = false
@@ -669,7 +758,7 @@ sweep_mark :: proc(frame: ^Frame) {
 
 	for &node in frame.nodes {
 		if node.image >= 0 {
-			state.images[node.image].used = true
+			state.image_used[node.image] = true
 		}
 
 		if node.svg >= 0 {
@@ -682,22 +771,22 @@ sweep_mark :: proc(frame: ^Frame) {
 sweep_step :: proc() {
 	for state.sweep_index < len(state.frames) {
 		frame := &state.frames[state.sweep_index]
-		sweep_spent := scheduler.spent_by[unit_sweep] > SWEEP_FRAME_MS
-		if sweep_spent || !sched_room(unit_sweep, len(frame.nodes)) {
+		sweep_spent := sched.spent_by[unit_sweep] > SWEEP_FRAME_MS
+		if sweep_spent || !dui.sched_room(sched, unit_sweep, len(frame.nodes)) {
 			state.more_frames = true
 			return
 		}
 
-		sched_unit_begin(unit_sweep)
+		dui.sched_unit_begin(sched, unit_sweep)
 		sweep_mark(frame)
-		sched_unit_end(len(frame.nodes))
+		dui.sched_unit_end(sched, len(frame.nodes))
 		state.sweep_index += 1
 	}
 
 	state.sweep_index = -1
 
-	for &image, image_index in state.images {
-		if !image.used && image.url != "" && !image.orphan {
+	for &image, image_index in state.images.list {
+		if !state.image_used[image_index] && image.src != "" {
 			image_release(image_index)
 		}
 	}

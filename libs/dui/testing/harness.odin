@@ -43,6 +43,7 @@ fake_shape :: proc(user: rawptr, font: dui.Font, size: f32, text: string, rtl: b
 		append(&out.clusters, cluster)
 		pen_x += glyph_width
 	}
+
 	if rtl {
 		for &cluster in out.clusters {
 			cluster.x = pen_x - cluster.x - glyph_width
@@ -71,9 +72,8 @@ fake_clip_set :: proc(user: rawptr, text: string) {
 fake_image :: proc(user: rawptr, src: string) -> dui.Image_Info {
 	harness := (^Harness)(user)
 	size, ok := harness.images[src]
-	if !ok {
-		return {state = .Loading}
-	}
+	if !ok do return {state = .Loading}
+
 	return {state = .Ready, size = size}
 }
 
@@ -118,6 +118,7 @@ frame :: proc(harness: ^Harness) {
 
 		if !harness.out.rerun do break
 	}
+
 	harness.frames += 1
 }
 
@@ -206,6 +207,7 @@ zoom :: proc(harness: ^Harness, pos: dui.Vec2, scale: f32) {
 key :: proc(harness: ^Harness, key: dui.Key, mods: dui.Mods = {}) {
 	tick(harness)
 	dui.input_key(&harness.ui, key, mods)
+	dui.input_key(&harness.ui, key, mods, down = false)
 	frame(harness)
 }
 
@@ -247,6 +249,7 @@ find_role :: proc(harness: ^Harness, role: dui.Role, label: string, loc := #call
 		fmt.eprintfln("%v: no %v %q in tree:\n%s", loc, role, label, dump(harness))
 		panic("dui_testing: node not found", loc)
 	}
+
 	return node
 }
 
@@ -256,6 +259,7 @@ find_named :: proc(harness: ^Harness, role: string, label: string, loc := #calle
 		fmt.eprintfln("%v: no %s %q in tree:\n%s", loc, role, label, dump(harness))
 		panic("dui_testing: node not found", loc)
 	}
+
 	return node
 }
 
@@ -274,6 +278,26 @@ has_named :: proc(harness: ^Harness, role: string, label: string) -> bool {
 	return ok
 }
 
+// A drawn node of the role whose text is the label, whether or not AT can see it.
+drawn :: proc(harness: ^Harness, role: dui.Role, label: string) -> (dui.Rect, bool) {
+	nodes := harness.ui.nodes[:]
+	for node in nodes {
+		if node.a11y.role != role do continue
+
+		if node.a11y.label == label {
+			return {node.x, node.y, node.w, node.h}, true
+		}
+		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
+			child := nodes[child_idx]
+			if child.kind == .Text && child.text == label {
+				return {node.x, node.y, node.w, node.h}, true
+			}
+		}
+	}
+
+	return {}, false
+}
+
 center :: proc(node: dui.A11y_Node) -> dui.Vec2 {
 	return {node.rect.x + node.rect.w / 2, node.rect.y + node.rect.h / 2}
 }
@@ -284,11 +308,13 @@ click_on :: proc {
 }
 
 click_on_role :: proc(harness: ^Harness, role: dui.Role, label: string, loc := #caller_location) {
-	click(harness, center(find(harness, role, label, loc)))
+	node := find(harness, role, label, loc)
+	click(harness, center(node))
 }
 
 click_on_named :: proc(harness: ^Harness, role: string, label: string, loc := #caller_location) {
-	click(harness, center(find(harness, role, label, loc)))
+	node := find(harness, role, label, loc)
+	click(harness, center(node))
 }
 
 hover_on :: proc {
@@ -297,19 +323,20 @@ hover_on :: proc {
 }
 
 hover_on_role :: proc(harness: ^Harness, role: dui.Role, label: string, loc := #caller_location) {
-	move(harness, center(find(harness, role, label, loc)))
+	node := find(harness, role, label, loc)
+	move(harness, center(node))
 }
 
 hover_on_named :: proc(harness: ^Harness, role: string, label: string, loc := #caller_location) {
-	move(harness, center(find(harness, role, label, loc)))
+	node := find(harness, role, label, loc)
+	move(harness, center(node))
 }
 
 focused :: proc(harness: ^Harness) -> dui.A11y_Node {
 	for node in harness.out.a11y {
-		if .Focused in node.states {
-			return node
-		}
+		if .Focused in node.states do return node
 	}
+
 	return {}
 }
 
@@ -329,10 +356,9 @@ set_clipboard :: proc(harness: ^Harness, text: string) {
 @(private)
 index_of :: proc(harness: ^Harness, id: dui.Id) -> int {
 	for node, node_idx in harness.out.a11y {
-		if node.id == id {
-			return node_idx
-		}
+		if node.id == id do return node_idx
 	}
+
 	return -1
 }
 
@@ -340,11 +366,11 @@ index_of :: proc(harness: ^Harness, id: dui.Id) -> int {
 under :: proc(harness: ^Harness, node_idx, root_idx: int) -> bool {
 	ancestor_idx := node_idx
 	for ancestor_idx >= 0 {
-		if ancestor_idx == root_idx {
-			return true
-		}
+		if ancestor_idx == root_idx do return true
+
 		ancestor_idx = int(harness.out.a11y[ancestor_idx].parent)
 	}
+
 	return false
 }
 
@@ -360,22 +386,13 @@ find_in :: proc(
 		fmt.eprintfln("%v: no %v %q under %q in tree:\n%s", loc, role, label, within.label, dump(harness))
 		panic("dui_testing: node not found", loc)
 	}
+
 	return node
 }
 
-lookup_in :: proc(
-	harness: ^Harness,
-	within: dui.A11y_Node,
-	role: dui.Role,
-	label: string,
-) -> (
-	dui.A11y_Node,
-	bool,
-) {
+lookup_in :: proc(harness: ^Harness, within: dui.A11y_Node, role: dui.Role, label: string) -> (dui.A11y_Node, bool) {
 	root_idx := index_of(harness, within.id)
-	if root_idx < 0 {
-		return {}, false
-	}
+	if root_idx < 0 do return {}, false
 
 	for node, node_idx in harness.out.a11y {
 		matches := node.role == role && node.label == label
@@ -383,20 +400,13 @@ lookup_in :: proc(
 			return node, true
 		}
 	}
+
 	return {}, false
 }
 
-has_in :: proc(
-	harness: ^Harness,
-	within_role: dui.Role,
-	within_label: string,
-	role: dui.Role,
-	label: string,
-) -> bool {
+has_in :: proc(harness: ^Harness, within_role: dui.Role, within_label: string, role: dui.Role, label: string) -> bool {
 	within, within_found := dui.a11y_find(harness.out.a11y, within_role, within_label)
-	if !within_found {
-		return false
-	}
+	if !within_found do return false
 
 	_, found := lookup_in(harness, within, role, label)
 	return found
@@ -431,5 +441,6 @@ h_press_drag :: proc(harness: ^Harness, from, to: dui.Vec2, check: proc(harness:
 	}
 
 	release(harness, to)
+
 	return seen
 }

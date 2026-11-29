@@ -3,6 +3,7 @@ package designobo
 import "app:arena"
 import "app:design"
 import "app:platform"
+import "app:prof"
 import "app:render"
 import "base:runtime"
 import "core:math"
@@ -10,7 +11,7 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
-import sdl "libs:dui/libs/sdl3"
+import "libs:dui"
 
 // The infinite canvas: the gestures of Figma on the renderer's editing geometry. Screen points
 // here are the renderer's CSS px, as the canvas covers the whole window under the panels.
@@ -128,40 +129,103 @@ first_selected :: proc() -> string {
 	return ""
 }
 
+// The canvas's input this frame: a dui region under the title bar, below every panel.
+canvas: dui.Region
+
+@(private = "file")
+Canvas_Paint :: struct {
+	mark: u64,
+}
+
+@(private = "file")
+canvas_paint: Canvas_Paint
+
+canvas_region :: proc() {
+	ctx := dui_host.ctx
+	top: f32 = app.bare ? 0 : TITLE_H
+	box := dui.Box {
+		position = .Absolute,
+		offset = {0, top},
+		width = dui.fixed(platform.state.w),
+		height = dui.fixed(max(platform.state.h - top, 1)),
+		focusable = true,
+		// A focus look of its own keeps the focus ring off the canvas.
+		focus = {opacity = 1},
+		label = "Canvas",
+	}
+	// The canvas draws under the title bar too, which keeps moving the window, so the drawing
+	// takes no pointer.
+	drawn := dui.Box {
+		position = .Absolute,
+		width    = dui.fixed(platform.state.w),
+		height   = dui.fixed(platform.state.h),
+	}
+	dui.gpu_box(ctx, drawn, canvas_prepare, &canvas_paint)
+	canvas = dui.region(ctx, box)
+
+	// Keys go to the canvas whenever no dui control has them.
+	if ctx.focus == 0 && !dui_layer_open() {
+		dui.focus(ctx, canvas.id, prevent_scroll = true)
+		canvas.focused = ctx.focus == canvas.id
+	}
+}
+
+// Designobo's renderer draws the scene, its labels, highlights and arrows into the region's
+// texture, unless that would draw what the texture already holds.
+@(private = "file")
+canvas_prepare :: proc(gpu: ^dui.Gpu_Region, paint: ^Canvas_Paint) -> (again: bool) {
+	prof.zone("canvas")
+	origin := [2]f32{gpu.rect_px.x, gpu.rect_px.y}
+	render.draw_begin(gpu.command_buffer, gpu.texture, gpu.size, origin, render.state.background)
+	render.scene_push()
+	if app.board {
+		draw_board_arrows()
+	}
+
+	mark, settled := render.draw_mark()
+	if settled && !gpu.fresh && mark == paint.mark {
+		render.draw_skip()
+		return false
+	}
+	paint.mark = mark
+	render.draw_end()
+	return render.state.more_frames
+}
+
+canvas_mouse :: proc() -> [2]f32 {
+	return canvas.pointer + {canvas.rect.x, canvas.rect.y}
+}
+
+canvas_down :: proc(button: dui.Mouse_Button) -> bool {
+	return canvas.held[button] && !canvas.went_up[button]
+}
+
 canvas_input :: proc() {
-	mouse := platform.state.mouse
-	inside := contains(Rect{0, 0, platform.state.w, platform.state.h}, mouse) && !dui_hovered()
-	if color_picker_eyedrop(inside) {
+	mouse := canvas_mouse()
+	inside := canvas.hovered
+	if color_picker_eyedrop(canvas.went_down[.Left], mouse) {
 		return
 	}
-	render.state.editor.measure = inside && platform.state.mods == {.Alt} && !render.state.text_edit.active
+	render.state.editor.measure = inside && canvas.mods == {.Alt} && !render.state.text_edit.active
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
-	if inside || gesture.kind != .None {
-		if platform.state.wheel != {} || platform.state.wheel_px != {} {
-			if .Cmd in platform.state.wheel_mods || .Ctrl in platform.state.wheel_mods {
-				wheel_zoom(-platform.state.wheel_px.y, mouse)
-			} else {
-				camera_smooth = {}
-				camera_glide.active = false
-				render.camera_pan_by(platform.state.wheel_px.x, platform.state.wheel_px.y)
-				app.camera_moved_at = now()
-			}
-
-			platform.state.wheel = {}
-			platform.state.wheel_px = {}
+	if canvas.wheel != {} {
+		if .Cmd in canvas.mods || .Ctrl in canvas.mods {
+			wheel_zoom(-f64(canvas.wheel.y), mouse)
+		} else {
+			camera_smooth = {}
+			camera_glide.active = false
+			render.camera_pan_by(f64(canvas.wheel.x), f64(canvas.wheel.y))
+			app.camera_moved_at = now()
 		}
-
-		pinching := platform.state.pinch > 0 && platform.state.pinch != 1
-		if pinching {
-			pinch_delta := -PINCH_WHEEL_PX * math.ln(f64(platform.state.pinch))
-			wheel_zoom(pinch_delta, mouse)
-		}
+	}
+	if canvas.zoom > 0 && canvas.zoom != 1 {
+		wheel_zoom(-PINCH_WHEEL_PX * math.ln(f64(canvas.zoom)), mouse)
 	}
 
 	switch gesture.kind {
 	case .None:
-		if platform.state.right_pressed && inside && app.tool == .Move {
+		if canvas.went_down[.Right] && app.tool == .Move {
 			canvas_menu(mouse)
 		}
 		if inside {
@@ -169,14 +233,16 @@ canvas_input :: proc() {
 		}
 
 	case .Pan:
-		render.state.camera.x = gesture.camera.x - f64(mouse.x - gesture.start.x) / render.state.camera.zoom
-		render.state.camera.y = gesture.camera.y - f64(mouse.y - gesture.start.y) / render.state.camera.zoom
+		render.state.camera.x =
+			gesture.camera.x - f64(mouse.x - gesture.start.x) / render.state.camera.zoom
+		render.state.camera.y =
+			gesture.camera.y - f64(mouse.y - gesture.start.y) / render.state.camera.zoom
 		render.state.dirty = true
 		app.camera_moved_at = now()
-		platform.state.cursor_want = .Grabbing
+		set_cursor(.Grabbing)
 		pan_sample(mouse)
 
-		if !platform.state.down && !platform.state.middle_down {
+		if !canvas_down(.Left) && !canvas_down(.Middle) {
 			gesture_reset()
 			coast_start()
 		}
@@ -184,7 +250,7 @@ canvas_input :: proc() {
 	case .Press:
 		if dist(mouse, gesture.start) > DRAG_SLOP {
 			start_drag()
-		} else if platform.state.released {
+		} else if canvas.went_up[.Left] {
 			if gesture.select_on_click != "" {
 				select_only(gesture.select_on_click)
 			} else if gesture.deselect {
@@ -201,21 +267,24 @@ canvas_input :: proc() {
 		wanted_rect := [4]f64{start_rect[0] + dx, start_rect[1] + dy, start_rect[2], start_rect[3]}
 
 		snapped_rect := wanted_rect
-		if .Cmd in platform.state.mods {
+		if .Cmd in canvas.mods {
 			_ = render.snap_rect(gesture.node, {}, {}, 0)
 		} else {
 			snapped_rect = render.snap_rect(gesture.node, wanted_rect, {.Move}, SNAP_PX)
 		}
-		gesture.offset = {math.round(snapped_rect[0] - start_rect[0]), math.round(snapped_rect[1] - start_rect[1])}
+		gesture.offset = {
+			math.round(snapped_rect[0] - start_rect[0]),
+			math.round(snapped_rect[1] - start_rect[1]),
+		}
 
 		for id, i in gesture.ids {
 			origin := gesture.origins[i]
 			render.move_frame(id, origin.x + gesture.offset.x, origin.y + gesture.offset.y)
 		}
-		platform.state.cursor_want = .Move
+		set_cursor(.Default)
 
-		cancel := take_key(sdl.K_ESCAPE)
-		if platform.state.released || cancel {
+		cancel := dui.key_pressed(dui_host.ctx, .Escape)
+		if canvas.went_up[.Left] || cancel {
 			for id, i in gesture.ids {
 				origin := gesture.origins[i]
 				render.move_frame(id, origin.x, origin.y)
@@ -233,9 +302,9 @@ canvas_input :: proc() {
 
 	case .Resize:
 		resize_to(mouse)
-		platform.state.cursor_want = handle_cursor(gesture.handle)
+		set_cursor(handle_cursor(gesture.handle))
 
-		if platform.state.released {
+		if canvas.went_up[.Left] {
 			resize_end()
 			gesture_reset()
 		}
@@ -263,14 +332,14 @@ canvas_input :: proc() {
 
 		select_only(..ids[:])
 
-		if platform.state.released {
+		if canvas.went_up[.Left] {
 			render.marquee_set(0, 0, 0, 0)
 			gesture_reset()
 		}
 
 	case .Text_Select:
 		render.text_edit_pointer(mouse.x, mouse.y, 0, true)
-		if platform.state.released {
+		if canvas.went_up[.Left] {
 			gesture_reset()
 		}
 	}
@@ -281,7 +350,11 @@ canvas_input :: proc() {
 		render.set_highlight_ids(0, "")
 	}
 
-	canvas_keys()
+	if render.state.text_edit.active {
+		text_edit_keys()
+	} else if canvas.focused && !dui_layer_open() && !font_picker.open {
+		canvas_keys()
+	}
 }
 
 dist :: proc(a, b: [2]f32) -> f32 {
@@ -302,35 +375,37 @@ is_selected_in :: proc(list: []string, id: string) -> bool {
 
 hover_at :: proc(mouse: [2]f32) {
 	if dui_space_held() || app.tool == .Hand {
-		platform.state.cursor_want = .Grab
+		set_cursor(.Grab)
 		render.set_highlight_ids(0, "")
 		return
 	}
 
 	pick_flags: render.Pick_Flags = {}
-	if .Cmd in platform.state.mods {
+	if .Cmd in canvas.mods {
 		pick_flags = {.Deep}
 	}
 
 	zone, handle, id := render.pick(f64(mouse.x), f64(mouse.y), first_selected(), pick_flags)
 	switch zone {
 	case .Handle:
-		platform.state.cursor_want = handle_cursor(handle)
+		set_cursor(handle_cursor(handle))
 		render.set_highlight_ids(0, "")
 	case .Node, .Label:
-		platform.state.cursor_want = .Default
+		set_cursor(.Default)
 		render.set_highlight_ids(0, id)
 	case .Body, .None:
-		platform.state.cursor_want = .Default
+		set_cursor(.Default)
 		render.set_highlight_ids(0, "")
 	}
 }
 
 canvas_press :: proc() {
-	mouse := platform.state.mouse
+	mouse := canvas_mouse()
+	mods := canvas.mods
+	pressed := canvas.went_down[.Left]
 
-	hand_press := platform.state.pressed && (dui_space_held() || app.tool == .Hand)
-	if platform.state.middle_pressed || hand_press {
+	hand_press := pressed && (dui_space_held() || app.tool == .Hand)
+	if canvas.went_down[.Middle] || hand_press {
 		gesture.kind = .Pan
 		gesture.start = mouse
 		gesture.camera = render.state.camera
@@ -340,14 +415,14 @@ canvas_press :: proc() {
 		pan_sample(mouse)
 		return
 	}
-	if !platform.state.pressed {
+	if !pressed {
 		return
 	}
 
 	// Clicks in the edited text move its caret; elsewhere they end editing.
 	if render.state.text_edit.active {
 		if render.text_edit_contains(f64(mouse.x), f64(mouse.y)) {
-			render.text_edit_pointer(mouse.x, mouse.y, i32(platform.state.clicks), .Shift in platform.state.mods)
+			render.text_edit_pointer(mouse.x, mouse.y, i32(platform.state.clicks), .Shift in mods)
 			gesture.kind = .Text_Select
 			clock.caret_time = clock.time
 			return
@@ -379,14 +454,19 @@ canvas_press :: proc() {
 	}
 
 	pick_flags: render.Pick_Flags = {}
-	if .Cmd in platform.state.mods {
+	if .Cmd in mods {
 		pick_flags = {.Deep}
 	}
 
-	zone, handle, picked_id := render.pick(f64(mouse.x), f64(mouse.y), first_selected(), pick_flags)
+	zone, handle, picked_id := render.pick(
+		f64(mouse.x),
+		f64(mouse.y),
+		first_selected(),
+		pick_flags,
+	)
 	gesture.start = mouse
 
-	plain_press := zone != .Handle && .Shift not_in platform.state.mods
+	plain_press := zone != .Handle && .Shift not_in mods
 	picked_selected := (zone == .Node || zone == .Label) && is_selected(picked_id)
 	if plain_press && !picked_selected && in_selection_box(mouse) {
 		if zone == .Body || zone == .None {
@@ -412,7 +492,7 @@ canvas_press :: proc() {
 		gesture.start_rect, _ = render.node_world_rect(picked_id)
 
 	case .Label, .Node:
-		if .Shift in platform.state.mods {
+		if .Shift in mods {
 			toggle_selected(picked_id)
 			if !is_selected(picked_id) {
 				return
@@ -431,7 +511,7 @@ canvas_press :: proc() {
 		}
 
 	case .Body, .None:
-		if .Shift not_in platform.state.mods {
+		if .Shift not_in mods {
 			clear_selection()
 		}
 		for selected_id in app.selection {
@@ -576,7 +656,13 @@ resize_end :: proc() {
 		resized_rect := gesture.resized_rect
 		if resized_rect[2] > 0 {
 			frame_id := frame_of_node(gesture.node)
-			commit_frame_box(frame_id, resized_rect[0], resized_rect[1], resized_rect[2], resized_rect[3])
+			commit_frame_box(
+				frame_id,
+				resized_rect[0],
+				resized_rect[1],
+				resized_rect[2],
+				resized_rect[3],
+			)
 		}
 		return
 	}
@@ -606,132 +692,129 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 	if select_all {
 		render.text_edit_select_all()
 	}
+	// Typed and composed text reaches the canvas while it has focus.
+	if canvas.id != 0 {
+		dui.focus(dui_host.ctx, canvas.id, prevent_scroll = true)
+	}
 }
 
 // Keys for the canvas, unless a text field or the edited text takes them.
 canvas_keys :: proc() {
-	if render.state.text_edit.active {
-		text_edit_keys()
+	event := canvas_key()
+	if event == nil {
 		return
 	}
-	if font_picker.open do return
 
-	for &event in platform.state.events {
-		if event.used || event.kind != .Key {
-			continue
-		}
+	event.handled = true
+	key := event.key
+	mods := event.mods
+	is_arrow := key == .Left || key == .Right || key == .Up || key == .Down
+	plain_or_shift := mods == {} || mods == {.Shift}
 
-		event.used = true
-		key := event.key
-		mods := event.mods
-		is_arrow := key == sdl.K_LEFT || key == sdl.K_RIGHT || key == sdl.K_UP || key == sdl.K_DOWN
-		plain_or_shift := mods == {} || mods == {.Shift}
+	switch {
+	case (key == .Backspace || key == .Delete) && mods == {}:
+		delete_selection()
 
-		switch {
-		case (key == sdl.K_BACKSPACE || key == sdl.K_DELETE) && mods == {}:
-			delete_selection()
-
-		case key == sdl.K_ESCAPE && mods == {}:
-			if app.tool != .Move {
-				app.tool = .Move
-			} else if len(app.selection) == 1 && !is_root(app.selection[0]) {
-				ref, _ := render.node_ref(app.selection[0])
-				drawn_frame := &render.state.frames[ref.frame]
-				selected_node := drawn_frame.nodes[ref.node]
-				parent_node := drawn_frame.nodes[selected_node.parent]
-				parent_id := render.str_get(drawn_frame, parent_node.id)
-				select_only(strings.clone(parent_id, tick_alloc()))
-			} else {
-				clear_selection()
-			}
-
-		case key == sdl.K_RETURN && mods == {}:
-			if len(app.selection) == 1 {
-				id := app.selection[0]
-				if is_text(id) {
-					begin_text_edit(id, true)
-				} else if render.node_children(id) > 0 {
-					children_text := strings.clone(string(render.state.editor.out[:]), tick_alloc())
-					child_ids := strings.split(children_text, "\n", tick_alloc())
-					select_only(..child_ids)
-				}
-			}
-		case key == sdl.K_Z && mods == {.Cmd}:
-			undo()
-		case key == sdl.K_Z && mods == {.Cmd, .Shift}:
-			redo()
-		case key == sdl.K_D && mods == {.Cmd}:
-			duplicate_selection()
-		case key == sdl.K_C && mods == {.Cmd}:
-			copy_selection()
-			show_copied()
-		case key == sdl.K_X && mods == {.Cmd}:
-			cut_selection()
-		case key == sdl.K_V && mods == {.Cmd}:
-			paste()
-
-		case key == sdl.K_A && mods == {.Cmd}:
-			ids := make([dynamic]string, tick_alloc())
-			for frame in app.frames {
-				append(&ids, frame_key(frame.id))
-			}
-			select_only(..ids[:])
-		case (key == sdl.K_1 && mods == {.Shift}) || (key == sdl.K_0 && mods == {.Cmd}):
-			fit_view()
-		case key == sdl.K_0 && mods == {.Shift}:
-			zoom_center(1 / render.state.camera.zoom)
-		case key == sdl.K_2 && mods == {.Shift}:
-			zoom_to_selection()
-		case (key == sdl.K_EQUALS || key == sdl.K_PLUS) && (mods == {.Cmd} || mods == {.Cmd, .Shift}):
-			zoom_center(ZOOM_STEP)
-		case key == sdl.K_MINUS && mods == {.Cmd}:
-			zoom_center(1 / ZOOM_STEP)
-		case key == sdl.K_V && mods == {}:
+	case key == .Escape && mods == {}:
+		if app.tool != .Move {
 			app.tool = .Move
-		case key == sdl.K_F && mods == {}:
-			set_focus(!app.focus)
-		case key == sdl.K_B && mods == {.Cmd}:
-			toggle_sidebar()
-		case key == sdl.K_H && mods == {}:
-			app.tool = .Hand
-
-		case key == sdl.K_TAB && plain_or_shift:
-			if len(app.selection) == 1 {
-				direction := render.Nav.Prev
-				if mods == {} {
-					direction = .Next
-				}
-
-				next_id := render.node_nav(app.selection[0], direction)
-				if next_id != "" {
-					select_only(strings.clone(next_id, tick_alloc()))
-				}
-			}
-
-		case is_arrow && plain_or_shift:
-			step: f64 = 1
-			if mods == {.Shift} {
-				step = 10
-			}
-
-			dx: f64 = 0
-			if key == sdl.K_LEFT {
-				dx = -step
-			} else if key == sdl.K_RIGHT {
-				dx = step
-			}
-
-			dy: f64 = 0
-			if key == sdl.K_UP {
-				dy = -step
-			} else if key == sdl.K_DOWN {
-				dy = step
-			}
-
-			nudge(dx, dy)
-		case:
-			event.used = false
+		} else if len(app.selection) == 1 && !is_root(app.selection[0]) {
+			ref, _ := render.node_ref(app.selection[0])
+			drawn_frame := &render.state.frames[ref.frame]
+			selected_node := drawn_frame.nodes[ref.node]
+			parent_node := drawn_frame.nodes[selected_node.parent]
+			parent_id := render.str_get(drawn_frame, parent_node.id)
+			select_only(strings.clone(parent_id, tick_alloc()))
+		} else {
+			clear_selection()
 		}
+
+	case key == .Enter && mods == {}:
+		if len(app.selection) == 1 {
+			id := app.selection[0]
+			if is_text(id) {
+				begin_text_edit(id, true)
+			} else if render.node_children(id) > 0 {
+				children_text := strings.clone(string(render.state.editor.out[:]), tick_alloc())
+				child_ids := strings.split(children_text, "\n", tick_alloc())
+				select_only(..child_ids)
+			}
+		}
+	case key == .Z && mods == {.Cmd}:
+		undo()
+	case key == .Z && mods == {.Cmd, .Shift}:
+		redo()
+	case key == .D && mods == {.Cmd}:
+		duplicate_selection()
+	case key == .C && mods == {.Cmd}:
+		copy_selection()
+		show_copied()
+	case key == .X && mods == {.Cmd}:
+		cut_selection()
+	case key == .V && mods == {.Cmd}:
+		paste()
+
+	case key == .A && mods == {.Cmd}:
+		ids := make([dynamic]string, tick_alloc())
+		for frame in app.frames {
+			append(&ids, frame_key(frame.id))
+		}
+		select_only(..ids[:])
+	case (key == .N1 && mods == {.Shift}) || (key == .N0 && mods == {.Cmd}):
+		fit_view()
+	case key == .N0 && mods == {.Shift}:
+		zoom_center(1 / render.state.camera.zoom)
+	case key == .N2 && mods == {.Shift}:
+		zoom_to_selection()
+	case key == .Equals && (mods == {.Cmd} || mods == {.Cmd, .Shift}):
+		zoom_center(ZOOM_STEP)
+	case key == .Minus && mods == {.Cmd}:
+		zoom_center(1 / ZOOM_STEP)
+	case key == .V && mods == {}:
+		app.tool = .Move
+	case key == .F && mods == {}:
+		set_focus(!app.focus)
+	case key == .B && mods == {.Cmd}:
+		toggle_sidebar()
+	case key == .H && mods == {}:
+		app.tool = .Hand
+
+	case key == .Tab && plain_or_shift:
+		if len(app.selection) == 1 {
+			direction := render.Nav.Prev
+			if mods == {} {
+				direction = .Next
+			}
+
+			next_id := render.node_nav(app.selection[0], direction)
+			if next_id != "" {
+				select_only(strings.clone(next_id, tick_alloc()))
+			}
+		}
+
+	case is_arrow && plain_or_shift:
+		step: f64 = 1
+		if mods == {.Shift} {
+			step = 10
+		}
+
+		dx: f64 = 0
+		if key == .Left {
+			dx = -step
+		} else if key == .Right {
+			dx = step
+		}
+
+		dy: f64 = 0
+		if key == .Up {
+			dy = -step
+		} else if key == .Down {
+			dy = step
+		}
+
+		nudge(dx, dy)
+	case:
+		event.handled = false
 	}
 }
 
@@ -939,7 +1022,11 @@ cam_glide_step :: proc() {
 		pan_fraction = (1 / zoom - 1 / from.z) / (1 / to.z - 1 / from.z)
 	}
 
-	next_camera := [3]f64{from.x + (to.x - from.x) * pan_fraction, from.y + (to.y - from.y) * pan_fraction, zoom}
+	next_camera := [3]f64 {
+		from.x + (to.x - from.x) * pan_fraction,
+		from.y + (to.y - from.y) * pan_fraction,
+		zoom,
+	}
 	render.camera_set_view(next_camera.x, next_camera.y, next_camera.z)
 	glide.last_camera = cam_now()
 
@@ -1112,6 +1199,7 @@ CARET_WAKE_S :: 0.25
 
 // Puts text at the caret, as much of it as a text node has room for.
 type_text :: proc(text: string) {
+	text := dui.clean_text(text, tick_alloc())
 	edit := &render.state.text_edit
 	room := design.MAX_TEXT_BYTES - len(edit.text) + abs(edit.caret - edit.anchor)
 	fits := len(text)
@@ -1129,106 +1217,139 @@ type_text :: proc(text: string) {
 }
 
 text_edit_keys :: proc() {
-	for &event in platform.state.events {
-		if event.used {
-			continue
-		}
-
-		event.used = true
-
-		if event.kind == .Text {
-			type_text(event.text)
-			continue
-		}
-
-		key := event.key
-		mods := event.mods
-		shift := b32(.Shift in mods)
-		move_mods := mods - {.Shift}
-		switch {
-		case key == sdl.K_ESCAPE:
-			id := strings.clone(string(render.state.text_edit.id[:]), tick_alloc())
-			end_text_edit()
-			select_only(id)
-		case key == sdl.K_RETURN && mods == {}:
-			type_text("\n")
-		case key == sdl.K_RETURN && mods == {.Cmd}:
-			end_text_edit()
-		case key == sdl.K_BACKSPACE:
-			deletion := render.Te_Delete.Back
-			if move_mods == {.Alt} {
-				deletion = .Word_Back
-			} else if move_mods == {.Cmd} {
-				deletion = .Line_Back
-			}
-			render.text_edit_delete(deletion)
-		case key == sdl.K_DELETE:
-			deletion := render.Te_Delete.Forward
-			if move_mods == {.Alt} {
-				deletion = .Word_Forward
-			}
-			render.text_edit_delete(deletion)
-		case key == sdl.K_LEFT:
-			movement := render.Te_Move.Left
-			if move_mods == {.Alt} {
-				movement = .Word_Left
-			} else if move_mods == {.Cmd} {
-				movement = .Line_Start
-			}
-			render.text_edit_move(movement, shift)
-		case key == sdl.K_RIGHT:
-			movement := render.Te_Move.Right
-			if move_mods == {.Alt} {
-				movement = .Word_Right
-			} else if move_mods == {.Cmd} {
-				movement = .Line_End
-			}
-			render.text_edit_move(movement, shift)
-		case key == sdl.K_UP:
-			movement := render.Te_Move.Up
-			if move_mods == {.Cmd} {
-				movement = .Text_Start
-			}
-			render.text_edit_move(movement, shift)
-		case key == sdl.K_DOWN:
-			movement := render.Te_Move.Down
-			if move_mods == {.Cmd} {
-				movement = .Text_End
-			}
-			render.text_edit_move(movement, shift)
-		case key == sdl.K_A && mods == {.Cmd}:
-			render.text_edit_select_all()
-
-		case key == sdl.K_C && mods == {.Cmd}:
-			selection_len := render.text_edit_selection()
-			clipboard_set(string(render.state.editor.out[:selection_len]))
-
-		case key == sdl.K_X && mods == {.Cmd}:
-			selection_len := render.text_edit_selection()
-			clipboard_set(string(render.state.editor.out[:selection_len]))
-			render.text_edit_delete(.Back)
-
-		case key == sdl.K_V && mods == {.Cmd}:
-			pasted := clipboard_get(tick_alloc())
-			type_text(pasted)
-
-		case key == sdl.K_Z && mods == {.Cmd}:
-			end_text_edit()
-			undo()
-		case:
-			event.used = false
-		}
-
-		if event.used {
+	ctx := dui_host.ctx
+	text, selection, marked, caret := render.text_edit_ime()
+	composing := marked[0] != marked[1]
+	if canvas.focused && !dui_layer_open() && !composing {
+		if event := canvas_key(); event != nil && text_edit_key(event) {
+			event.handled = true
 			clock.caret_time = clock.time
+			text, selection, marked, caret = render.text_edit_ime()
 		}
+	}
+
+	// Typed, composed and committed text from the IME, which shows its window at the caret.
+	input := dui.Text_Input {
+		text      = text,
+		selection = selection,
+		marked    = marked,
+		caret     = {caret.x - canvas.rect.x, caret.y - canvas.rect.y, caret.w, caret.h},
+	}
+	for edit in dui.region_text_input(ctx, canvas, input) {
+		switch edit.kind {
+		case .Insert:
+			render.text_edit_select(edit.range[0], edit.range[1])
+			type_text(edit.text)
+		case .Mark:
+			_ = render.text_edit_mark(edit)
+		case .Unmark:
+			render.text_edit_unmark()
+		}
+		clock.caret_time = clock.time
 	}
 
 	if gesture.kind == .Text_Select {
 		clock.caret_time = clock.time
 	}
 
+	// Scripted runs keep the caret on, so idle settles and shots are the same each time.
+	if ctx.system.caret_blink == 0 || dui.scripted(ctx) {
+		render.text_edit_blink(true)
+		return
+	}
 	blink_phase := math.mod(clock.time - clock.caret_time, CARET_BLINK_S)
 	render.text_edit_blink(blink_phase < CARET_ON_S)
 	wake_in(CARET_WAKE_S)
+}
+
+// A key for the edited text; false when it isn't one.
+text_edit_key :: proc(event: ^dui.Event) -> bool {
+	key := event.key
+	mods := event.mods
+	shift := b32(.Shift in mods)
+	move_mods := mods - {.Shift}
+	switch {
+	case key == .Escape:
+		id := strings.clone(string(render.state.text_edit.id[:]), tick_alloc())
+		end_text_edit()
+		select_only(id)
+	case key == .Enter && mods == {}:
+		type_text("\n")
+	case key == .Enter && mods == {.Cmd}:
+		end_text_edit()
+	case key == .Backspace:
+		deletion := render.Te_Delete.Back
+		if move_mods == {.Alt} {
+			deletion = .Word_Back
+		} else if move_mods == {.Cmd} {
+			deletion = .Line_Back
+		}
+		render.text_edit_delete(deletion)
+	case key == .Delete:
+		deletion := render.Te_Delete.Forward
+		if move_mods == {.Alt} {
+			deletion = .Word_Forward
+		}
+		render.text_edit_delete(deletion)
+	case key == .Left:
+		movement := render.Te_Move.Left
+		if move_mods == {.Alt} {
+			movement = .Word_Left
+		} else if move_mods == {.Cmd} {
+			movement = .Line_Start
+		}
+		render.text_edit_move(movement, shift)
+	case key == .Right:
+		movement := render.Te_Move.Right
+		if move_mods == {.Alt} {
+			movement = .Word_Right
+		} else if move_mods == {.Cmd} {
+			movement = .Line_End
+		}
+		render.text_edit_move(movement, shift)
+	case key == .Up:
+		movement := render.Te_Move.Up
+		if move_mods == {.Cmd} {
+			movement = .Text_Start
+		}
+		render.text_edit_move(movement, shift)
+	case key == .Down:
+		movement := render.Te_Move.Down
+		if move_mods == {.Cmd} {
+			movement = .Text_End
+		}
+		render.text_edit_move(movement, shift)
+	case key == .A && mods == {.Cmd}:
+		render.text_edit_select_all()
+
+	case key == .C && mods == {.Cmd}:
+		selection_len := render.text_edit_selection()
+		clipboard_set(string(render.state.editor.out[:selection_len]))
+
+	case key == .X && mods == {.Cmd}:
+		selection_len := render.text_edit_selection()
+		clipboard_set(string(render.state.editor.out[:selection_len]))
+		render.text_edit_delete(.Back)
+
+	case key == .V && mods == {.Cmd}:
+		pasted := clipboard_get(tick_alloc())
+		type_text(pasted)
+
+	case key == .Z && mods == {.Cmd}:
+		end_text_edit()
+		undo()
+	case:
+		return false
+	}
+	return true
+}
+
+// The key pressed this frame that nothing took yet.
+canvas_key :: proc() -> ^dui.Event {
+	for &event in dui_host.ctx.events {
+		if event.kind == .Key && !event.handled {
+			return &event
+		}
+	}
+	return nil
 }

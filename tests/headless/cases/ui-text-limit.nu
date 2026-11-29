@@ -8,7 +8,7 @@ cli text $id $"($id)-2" ("Lorem ipsum " | repeat 1350)
 open-project Fz
 steps dbl:576,209 dbl:576,209 dbl:576,209 wait:300 $"type:('x' | repeat 200)" wait:300 click:360,450 idle fit idle $"shot:(out)/edited.png"
 expect (cli html $id) ("x" | repeat 189) "the typed text that fits in the text limit was not saved"
-expect (steps state) 'toast "A text holds at most 16 KB"' "typing past the text limit was not refused visibly"
+expect (steps status) 'toast "A text holds at most 16 KB"' "typing past the text limit was not refused visibly"
 steps home open:Fz fit idle $"shot:(out)/reopened.png"
 let diff = differing-px $"(out)/edited.png" $"(out)/reopened.png" "[1450x1450+800+240]"
 if $diff != "0" { fail $"the canvas changed on reopen \(($diff) pixels): the typed text was shown but not saved" }

@@ -52,7 +52,12 @@ set_view :: proc(x, y, scale, pixel_ratio, w, h: f32) {
 		h           = h,
 		camera      = {0, 0, 1},
 		alpha       = 1,
-		clip        = {x * pixel_ratio, y * pixel_ratio, w * scale * pixel_ratio, h * scale * pixel_ratio},
+		clip        = {
+			x * pixel_ratio,
+			y * pixel_ratio,
+			w * scale * pixel_ratio,
+			h * scale * pixel_ratio,
+		},
 	}
 	clear(&camera_stack)
 	clear(&alpha_stack)
@@ -303,7 +308,12 @@ stroke :: proc(area: Rect, radius, width: f32, color: Color) {
 		clip_radii = view.round,
 		color1     = color,
 		params     = {1, width * pixels_per_unit, 0, 1},
-		meta       = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, u8(render.Stroke_Align.Inside)},
+		meta       = {
+			u8(render.Instance_Kind.Rect),
+			u8(render.Instance_Fill.None),
+			0,
+			u8(render.Stroke_Align.Inside),
+		},
 	}
 	render.batch_push(&render.state.batch, instance)
 }
@@ -396,7 +406,12 @@ font :: proc(family: Family, weight: Weight) -> int {
 	return render.font_intern(font_name, i32(weight), false)
 }
 
-measure :: proc(content: string, size: f32, family := Family.Display, weight := Weight.Regular) -> f32 {
+measure :: proc(
+	content: string,
+	size: f32,
+	family := Family.Display,
+	weight := Weight.Regular,
+) -> f32 {
 	if content == "" {
 		return 0
 	}
@@ -448,7 +463,16 @@ text :: proc(
 		if glyph_shows {
 			glyph_x := pen_x + glyph.offset_x * pixel_size
 			glyph_y := origin.y - glyph.offset_y * pixel_size
-			render.push_glyph(int(glyph.font), glyph.id, pixel_size, glyph_x, glyph_y, color, &clip_frame, 1)
+			render.push_glyph(
+				int(glyph.font),
+				glyph.id,
+				pixel_size,
+				glyph_x,
+				glyph_y,
+				color,
+				&clip_frame,
+				1,
+			)
 		}
 		pen_x += glyph.advance * pixel_size
 	}

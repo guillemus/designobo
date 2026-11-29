@@ -208,7 +208,7 @@ license_pill :: proc() {
 		return
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	if dui.interact(ctx, id).clicked {
 		open_settings(.License)
@@ -247,7 +247,7 @@ work_banner :: proc() {
 		return
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	banner := dui.Box {
 		dir = .Row,
 		width = dui.grow(),
@@ -277,7 +277,10 @@ work_banner :: proc() {
 		title.ellipsis = true
 		title.role = .Banner
 		_ = dui.text(ctx, "Using Designobo at work?", title)
-		_ = dk_label("A license is $89 a year. Personal use stays free.", {tone = .Muted, width = dui.grow()})
+		_ = dk_label(
+			"A license is $89 a year. Personal use stays free.",
+			{tone = .Muted, width = dui.grow()},
+		)
 		if dk_button("Not now", .Ghost, height = 32) {
 			pref_set("license_snoozed", tprintf("%d", unix_now()))
 		}
@@ -292,7 +295,7 @@ settings :: proc() {
 		return
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	open := true
 	close := false
 	style := new_clone(ctx.styles.dialog, tick_alloc())
@@ -306,7 +309,7 @@ settings :: proc() {
 				height = dui.grow(),
 				padding = {left = 32, right = 32, top = 22, bottom = 32},
 			}
-			if dui.scroll(ctx, content, smooth = dui_host.smooth) {
+			if dui.scroll(ctx, content) {
 				if dui.row(ctx, {width = dui.grow(), height = dui.fixed(32), align = .Center}) {
 					title := "License"
 					if license_ui.section == .About {
@@ -318,7 +321,7 @@ settings :: proc() {
 					}
 				}
 
-				dui.gap(&dui_host.ctx, 16, 0)
+				dui.gap(dui_host.ctx, 16, 0)
 				switch license_ui.section {
 				case .License:
 					if license_licensed() {
@@ -340,7 +343,7 @@ settings :: proc() {
 
 @(private = "file")
 settings_nav :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	nav := dui.Box {
 		width = dui.fixed(SETTINGS_NAV_W + hairline()),
 		height = dui.grow(),
@@ -354,7 +357,7 @@ settings_nav :: proc() {
 		if dui.column(ctx, {height = dui.fixed(24), padding = {left = 10}, justify = .Center}) {
 			dk_label("Settings", {variant = .Label, tone = .Muted})
 		}
-		dui.gap(&dui_host.ctx, 4, 0)
+		dui.gap(dui_host.ctx, 4, 0)
 		settings_nav_item(.License, .Key, "License")
 		settings_nav_item(.About, .Info, "About")
 	}
@@ -362,7 +365,7 @@ settings_nav :: proc() {
 
 @(private = "file")
 settings_nav_item :: proc(section: Settings_Section, icon: look.Icon, text: string) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), u64(section))
 	result := dui.interact(ctx, id)
 	if result.clicked {
@@ -396,7 +399,7 @@ settings_nav_item :: proc(section: Settings_Section, icon: look.Icon, text: stri
 
 @(private = "file")
 license_personal_pane :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	license := license_ui.license
 	status := license_status(license)
 
@@ -404,7 +407,10 @@ license_personal_pane :: proc() {
 	case .Offline:
 		status_line(
 			theme.WARNING,
-			tprintf("Not checked for %d days · connect to the internet to check it", LICENSE_OFFLINE_DAYS),
+			tprintf(
+				"Not checked for %d days · connect to the internet to check it",
+				LICENSE_OFFLINE_DAYS,
+			),
 		)
 	case .Ended:
 		status_line(theme.WARNING, "Your subscription isn't active")
@@ -418,17 +424,20 @@ license_personal_pane :: proc() {
 		body = "Your license ended. Designobo keeps working; renew in Manage subscription when you use it for work."
 	}
 	dk_text(heading, {variant = .Title, weight = .Heading})
-	dui.gap(&dui_host.ctx, 6, 0)
+	dui.gap(dui_host.ctx, 6, 0)
 	dk_text(body, {tone = .Muted, width = dui.grow()})
 	if status == .Personal {
 		days := trial_days_left()
 		if days > 0 {
-			dui.gap(&dui_host.ctx, 4, 0)
-			dk_text(tprintf("%d days left in your free work trial.", days), {tone = .Muted, width = dui.grow()})
+			dui.gap(dui_host.ctx, 4, 0)
+			dk_text(
+				tprintf("%d days left in your free work trial.", days),
+				{tone = .Muted, width = dui.grow()},
+			)
 		}
 	}
 
-	dui.gap(&dui_host.ctx, 24, 0)
+	dui.gap(dui_host.ctx, 24, 0)
 	if status == .Ended {
 		if dui.row(ctx, {width = dui.grow(), gap = 12}) {
 			if dk_button("Manage subscription") {
@@ -446,9 +455,9 @@ license_personal_pane :: proc() {
 		return
 	}
 
-	dui.gap(&dui_host.ctx, 28, 0)
+	dui.gap(dui_host.ctx, 28, 0)
 	dk_label("Have a license key?", {variant = .Label, weight = .Medium, tone = .Secondary})
-	dui.gap(&dui_host.ctx, 8, 0)
+	dui.gap(dui_host.ctx, 8, 0)
 	busy := license_ui.job != nil
 	activate := false
 	if dui.row(ctx, {width = dui.grow(), gap = 8}) {
@@ -481,17 +490,20 @@ license_personal_pane :: proc() {
 		}
 	}
 
-	dui.gap(&dui_host.ctx, 8, 0)
+	dui.gap(dui_host.ctx, 8, 0)
 	if license_ui.error != "" {
 		dk_text(license_ui.error, {variant = .Label, tone = .Danger, width = dui.grow()})
 	} else {
-		dk_text("From your agent: designobo license KEY", {variant = .Label, tone = .Muted, width = dui.grow()})
+		dk_text(
+			"From your agent: designobo license KEY",
+			{variant = .Label, tone = .Muted, width = dui.grow()},
+		)
 	}
 }
 
 @(private = "file")
 price_card :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	card := dui.Box {
 		width        = dui.grow(),
 		padding      = dui.all(16),
@@ -508,14 +520,14 @@ price_card :: proc() {
 				dk_label("per year", {tone = .Muted})
 			}
 		}
-		dui.gap(&dui_host.ctx, 4, 0)
+		dui.gap(dui_host.ctx, 4, 0)
 		for line, i in ([]string{"Commercial use, for you", "Up to 3 Macs", "Email support"}) {
 			if dui.row(ctx, {gap = 10, align = .Center, key = u64(i)}) {
 				dk_icon(.Check, theme.SUCCESS, 14)
 				dk_label(line)
 			}
 		}
-		dui.gap(&dui_host.ctx, 8, 0)
+		dui.gap(dui_host.ctx, 8, 0)
 		if dk_button("Buy license", .Inverse, width = dui.grow()) {
 			open_url(BUY_URL)
 		}
@@ -524,7 +536,7 @@ price_card :: proc() {
 
 @(private = "file")
 license_active_pane :: proc() -> (done: bool) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	license := license_ui.license
 	who := license.name if license.name != "" else license.email
 	status_text := "Active"
@@ -533,10 +545,13 @@ license_active_pane :: proc() -> (done: bool) {
 	}
 	status_line(theme.SUCCESS, status_text)
 	dk_text("Designobo license", {variant = .Title, weight = .Heading})
-	dui.gap(&dui_host.ctx, 6, 0)
-	dk_text("Commercial use on up to 3 Macs. Thanks for supporting Designobo.", {tone = .Muted, width = dui.grow()})
+	dui.gap(dui_host.ctx, 6, 0)
+	dk_text(
+		"Commercial use on up to 3 Macs. Thanks for supporting Designobo.",
+		{tone = .Muted, width = dui.grow()},
+	)
 
-	dui.gap(&dui_host.ctx, 24, 0)
+	dui.gap(dui_host.ctx, 24, 0)
 	busy := license_ui.job != nil
 	card := dui.Box {
 		width        = dui.grow(),
@@ -567,11 +582,11 @@ license_active_pane :: proc() -> (done: bool) {
 	}
 
 	if license_ui.error != "" {
-		dui.gap(&dui_host.ctx, 8, 0)
+		dui.gap(dui_host.ctx, 8, 0)
 		dk_text(license_ui.error, {variant = .Label, tone = .Danger, width = dui.grow()})
 	}
 
-	dui.gap(&dui_host.ctx, 16, 0)
+	dui.gap(dui_host.ctx, 16, 0)
 	if dui.row(ctx, {width = dui.grow(), gap = 12}) {
 		if dk_button("Manage subscription") {
 			open_url(MANAGE_URL)
@@ -585,7 +600,7 @@ license_active_pane :: proc() -> (done: bool) {
 
 @(private = "file")
 about_pane :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if dui.row(ctx, {gap = 14, align = .Center}) {
 		dk_icon(.Logo, theme.WHITE, 40)
 		if dui.column(ctx, {gap = 2}) {
@@ -594,9 +609,9 @@ about_pane :: proc() {
 		}
 	}
 
-	dui.gap(&dui_host.ctx, 28, 0)
+	dui.gap(dui_host.ctx, 28, 0)
 	dk_label("Open-source software", {variant = .Label, weight = .Medium, tone = .Secondary})
-	dui.gap(&dui_host.ctx, 8, 0)
+	dui.gap(dui_host.ctx, 8, 0)
 	list := dui.Box {
 		width        = dui.grow(),
 		radius       = 8,
@@ -615,7 +630,7 @@ about_pane :: proc() {
 
 @(private = "file")
 credit_row :: proc(credit: Credit, index: int) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	row := dui.Box {
 		width   = dui.grow(),
 		height  = dui.fixed(36),
@@ -639,7 +654,7 @@ credit_row :: proc(credit: Credit, index: int) {
 
 @(private = "file")
 status_line :: proc(color: Color, text: string) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if dui.row(ctx, {gap = 8, align = .Center, height = dui.fixed(20)}) {
 		dot(color)
 		options := dk_text_options({variant = .Label, weight = .Semibold, color = color})
@@ -647,10 +662,13 @@ status_line :: proc(color: Color, text: string) {
 		options.role = .Status
 		_ = dui.text(ctx, text, options)
 	}
-	dui.gap(&dui_host.ctx, 8, 0)
+	dui.gap(dui_host.ctx, 8, 0)
 }
 
 @(private = "file")
 dot :: proc(color: Color) {
-	_ = dui.leaf(&dui_host.ctx, {width = dui.fixed(8), height = dui.fixed(8), radius = 4, fill = color})
+	_ = dui.leaf(
+		dui_host.ctx,
+		{width = dui.fixed(8), height = dui.fixed(8), radius = 4, fill = color},
+	)
 }

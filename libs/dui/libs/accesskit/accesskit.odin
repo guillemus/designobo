@@ -15,36 +15,77 @@ Macos_Queued_Events :: struct {}
 Role :: enum u8 {
 	Unknown              = 0,
 	Text_Run             = 1,
+	Cell                 = 2,
 	Label                = 3,
 	Image                = 4,
 	Link                 = 5,
+	Row                  = 6,
+	Tree_Item            = 9,
 	List_Box_Option      = 10,
 	Menu_Item            = 11,
+	Paragraph            = 13,
 	Generic_Container    = 14,
 	Check_Box            = 15,
 	Radio_Button         = 16,
 	Text_Input           = 17,
 	Button               = 18,
+	Row_Header           = 21,
+	Column_Header        = 22,
+	Table                = 25,
 	Switch               = 29,
 	Menu                 = 30,
 	Multiline_Text_Input = 31,
+	Search_Input         = 32,
 	Password_Input       = 40,
+	Alert                = 44,
+	Article              = 47,
+	Banner               = 49,
 	Combo_Box            = 56,
+	Editable_Combo_Box   = 57,
+	Complementary        = 58,
+	Content_Deletion     = 60,
+	Content_Insertion    = 61,
+	Content_Info         = 62,
 	Dialog               = 66,
+	Form                 = 75,
+	Grid                 = 76,
+	Grid_Cell            = 77,
 	Group                = 78,
 	Heading              = 80,
 	List_Box             = 87,
+	Log                  = 88,
+	Main                 = 89,
 	Menu_Bar             = 93,
+	Navigation           = 98,
+	Menu_Item_Radio      = 95,
+	Meter                = 97,
+	Progress_Indicator   = 101,
 	Radio_Group          = 102,
+	Region               = 103,
+	Scroll_Bar           = 107,
 	Scroll_View          = 108,
+	Search               = 109,
 	Slider               = 113,
+	Spin_Button          = 114,
 	Splitter             = 115,
+	Status               = 116,
 	Tab                  = 120,
 	Tab_List             = 121,
 	Tab_Panel            = 122,
+	Timer                = 125,
 	Toolbar              = 127,
 	Tooltip              = 128,
+	Tree                 = 129,
+	Tree_Grid            = 130,
+	Web_View             = 132,
 	Window               = 133,
+}
+
+Text_Direction :: enum u8 {
+	Left_To_Right,
+	Right_To_Left,
+	Top_To_Bottom,
+	Bottom_To_Top,
 }
 
 Action :: enum u8 {
@@ -78,10 +119,21 @@ Toggled :: enum u8 {
 	Mixed,
 }
 
+Orientation :: enum u8 {
+	Horizontal,
+	Vertical,
+}
+
 Invalid :: enum u8 {
 	True,
 	Grammar,
 	Spelling,
+}
+
+Sort_Direction :: enum u8 {
+	Ascending,
+	Descending,
+	Other,
 }
 
 Live :: enum u8 {
@@ -89,6 +141,24 @@ Live :: enum u8 {
 	Polite,
 	Assertive,
 }
+
+Aria_Current :: enum u8 {
+	False,
+	True,
+	Page,
+	Step,
+	Location,
+	Date,
+	Time,
+}
+
+Auto_Complete :: enum u8 {
+	Inline,
+	List,
+	Both,
+}
+
+Custom_Action :: struct {}
 
 Has_Popup :: enum u8 {
 	Menu,
@@ -175,6 +245,8 @@ foreign lib {
 	node_set_read_only :: proc(node: ^Node) ---
 	node_set_invalid :: proc(node: ^Node, value: Invalid) ---
 	node_set_disabled :: proc(node: ^Node) ---
+	node_set_busy :: proc(node: ^Node) ---
+	node_set_orientation :: proc(node: ^Node, value: Orientation) ---
 	node_set_children :: proc(node: ^Node, length: c.size_t, values: [^]Node_Id) ---
 	node_push_child :: proc(node: ^Node, child: Node_Id) ---
 	node_set_active_descendant :: proc(node: ^Node, value: Node_Id) ---
@@ -185,13 +257,24 @@ foreign lib {
 	node_set_placeholder_with_length :: proc(node: ^Node, value: [^]u8, length: c.size_t) ---
 	node_set_keyboard_shortcut_with_length :: proc(node: ^Node, value: [^]u8, length: c.size_t) ---
 	node_set_numeric_value :: proc(node: ^Node, value: f64) ---
+	node_set_author_id_with_length :: proc(node: ^Node, value: [^]u8, length: c.size_t) ---
 	node_set_min_numeric_value :: proc(node: ^Node, value: f64) ---
 	node_set_max_numeric_value :: proc(node: ^Node, value: f64) ---
 	node_set_numeric_value_step :: proc(node: ^Node, value: f64) ---
 	node_set_level :: proc(node: ^Node, value: c.size_t) ---
+	node_set_position_in_set :: proc(node: ^Node, value: c.size_t) ---
+	node_set_size_of_set :: proc(node: ^Node, value: c.size_t) ---
+	node_set_row_count :: proc(node: ^Node, value: c.size_t) ---
+	node_set_column_count :: proc(node: ^Node, value: c.size_t) ---
+	node_set_row_index :: proc(node: ^Node, value: c.size_t) ---
+	node_set_column_index :: proc(node: ^Node, value: c.size_t) ---
+	node_set_row_span :: proc(node: ^Node, value: c.size_t) ---
+	node_set_column_span :: proc(node: ^Node, value: c.size_t) ---
+	node_set_sort_direction :: proc(node: ^Node, value: Sort_Direction) ---
 	node_set_character_lengths :: proc(node: ^Node, length: c.size_t, values: [^]u8) ---
 	node_set_word_starts :: proc(node: ^Node, length: c.size_t, values: [^]u8) ---
 	node_set_expanded :: proc(node: ^Node, value: bool) ---
+	node_set_multiselectable :: proc(node: ^Node) ---
 	node_set_selected :: proc(node: ^Node, value: bool) ---
 	node_set_toggled :: proc(node: ^Node, value: Toggled) ---
 	node_set_live :: proc(node: ^Node, value: Live) ---
@@ -199,6 +282,27 @@ foreign lib {
 	node_set_transform :: proc(node: ^Node, value: Affine) ---
 	node_set_bounds :: proc(node: ^Node, value: Rect) ---
 	node_set_text_selection :: proc(node: ^Node, value: Text_Selection) ---
+	node_set_required :: proc(node: ^Node) ---
+	node_push_labelled_by :: proc(node: ^Node, item: Node_Id) ---
+	node_push_described_by :: proc(node: ^Node, item: Node_Id) ---
+	node_push_controlled :: proc(node: ^Node, item: Node_Id) ---
+	node_push_owned :: proc(node: ^Node, item: Node_Id) ---
+	node_set_error_message :: proc(node: ^Node, value: Node_Id) ---
+	node_set_aria_current :: proc(node: ^Node, value: Aria_Current) ---
+	node_set_auto_complete :: proc(node: ^Node, value: Auto_Complete) ---
+	node_set_character_positions :: proc(node: ^Node, length: c.size_t, values: [^]f32) ---
+	node_set_character_widths :: proc(node: ^Node, length: c.size_t, values: [^]f32) ---
+	node_set_text_direction :: proc(node: ^Node, value: Text_Direction) ---
+	node_set_scroll_y :: proc(node: ^Node, value: f64) ---
+	node_set_scroll_y_min :: proc(node: ^Node, value: f64) ---
+	node_set_scroll_y_max :: proc(node: ^Node, value: f64) ---
+	node_set_state_description_with_length :: proc(node: ^Node, value: [^]u8, length: c.size_t) ---
+	node_set_tooltip_with_length :: proc(node: ^Node, value: [^]u8, length: c.size_t) ---
+	node_set_font_weight :: proc(node: ^Node, value: f32) ---
+	node_set_live_atomic :: proc(node: ^Node) ---
+	custom_action_new :: proc(id: i32) -> ^Custom_Action ---
+	custom_action_set_description_with_length :: proc(action: ^Custom_Action, description: [^]u8, length: c.size_t) ---
+	node_push_custom_action :: proc(node: ^Node, action: ^Custom_Action) ---
 
 	tree_info_new :: proc(root: Node_Id) -> ^Tree_Info ---
 	tree_info_set_toolkit_name_with_length :: proc(tree: ^Tree_Info, name: [^]u8, length: c.size_t) ---
@@ -256,8 +360,18 @@ set_placeholder :: proc(node: ^Node, text: string) {
 	}
 }
 
+set_author_id :: proc(node: ^Node, text: string) {
+	node_set_author_id_with_length(node, raw_data(text), len(text))
+}
+
 set_keyboard_shortcut :: proc(node: ^Node, text: string) {
 	if len(text) > 0 {
 		node_set_keyboard_shortcut_with_length(node, raw_data(text), len(text))
+	}
+}
+
+set_state_description :: proc(node: ^Node, text: string) {
+	if len(text) > 0 {
+		node_set_state_description_with_length(node, raw_data(text), len(text))
 	}
 }

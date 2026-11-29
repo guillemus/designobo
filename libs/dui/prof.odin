@@ -35,9 +35,8 @@ profile: Profile
 
 @(deferred_in_out = zone_end)
 zone :: proc(which: Zone) -> time.Tick {
-	if !profile.enabled {
-		return {}
-	}
+	if !profile.enabled do return {}
+
 	return time.tick_now()
 }
 

@@ -36,25 +36,26 @@ Bidi_Run :: struct {
 }
 
 has_rtl :: proc(text: string) -> bool {
-	n := len(text)
-	for i := 0; i < n; i += 1 {
-		b := text[i]
-		if b < 0xD6 do continue
+	text_len := len(text)
+	for i := 0; i < text_len; i += 1 {
+		lead := text[i]
+		if lead < 0xD6 do continue
 
-		switch b {
+		switch lead {
 		case 0xD6:
-			if i + 1 < n && text[i + 1] >= 0x90 {
+			if i + 1 < text_len && text[i + 1] >= 0x90 {
 				return true
 			}
 		case 0xD7 ..= 0xDF:
 			return true
 		case 0xE0:
-			if i + 1 < n && text[i + 1] >= 0xA0 && text[i + 1] <= 0xA3 {
+			if i + 1 < text_len && text[i + 1] >= 0xA0 && text[i + 1] <= 0xA3 {
 				return true
 			}
 		case 0xE2:
-			if i + 2 < n {
-				b1, b2 := text[i + 1], text[i + 2]
+			if i + 2 < text_len {
+				b1 := text[i + 1]
+				b2 := text[i + 2]
 				if b1 == 0x80 && (b2 == 0x8F || b2 == 0xAB || b2 == 0xAE) {
 					return true
 				}
@@ -63,8 +64,9 @@ has_rtl :: proc(text: string) -> bool {
 				}
 			}
 		case 0xEF:
-			if i + 2 < n {
-				b1, b2 := text[i + 1], text[i + 2]
+			if i + 2 < text_len {
+				b1 := text[i + 1]
+				b2 := text[i + 2]
 				switch {
 				case b1 == 0xAC && b2 >= 0x9D, b1 >= 0xAD && b1 <= 0xB7, b1 == 0xB9 && b2 >= 0xB0, b1 == 0xBA:
 					return true
@@ -73,14 +75,16 @@ has_rtl :: proc(text: string) -> bool {
 				}
 			}
 		case 0xF0:
-			if i + 2 < n {
-				b1, b2 := text[i + 1], text[i + 2]
+			if i + 2 < text_len {
+				b1 := text[i + 1]
+				b2 := text[i + 2]
 				if (b1 == 0x90 && b2 >= 0xA0) || (b1 == 0x9E && b2 >= 0xA0 && b2 <= 0xBB) {
 					return true
 				}
 			}
 		}
 	}
+
 	return false
 }
 
@@ -114,6 +118,7 @@ bidi_class :: proc(r: rune) -> Bidi_Class {
 			return range.class
 		}
 	}
+
 	return .L
 }
 
@@ -259,10 +264,10 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 	classes := make([]Bidi_Class, count, allocator)
 	defer delete(classes, allocator)
 
-	idx := 0
+	rune_idx := 0
 	for r in text {
-		classes[idx] = bidi_class(r)
-		idx += 1
+		classes[rune_idx] = bidi_class(r)
+		rune_idx += 1
 	}
 
 	base: u8 = 0
@@ -280,10 +285,9 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 			}
 		}
 	}
+
 	sos := Bidi_Class.L
-	if base == 1 {
-		sos = .R
-	}
+	if base == 1 do sos = .R
 
 	previous := sos
 	for &class in classes {
@@ -307,13 +311,12 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 	}
 
 	for &class in classes {
-		if class == .AL {
-			class = .R
-		}
+		if class == .AL do class = .R
 	}
 
 	for i in 1 ..< max(count - 1, 1) {
-		before, after := classes[i - 1], classes[i + 1]
+		before := classes[i - 1]
+		after := classes[i + 1]
 		#partial switch classes[i] {
 		case .ES:
 			if before == .EN && after == .EN {
@@ -331,10 +334,12 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 			i += 1
 			continue
 		}
+
 		j := i
 		for j < count && classes[j] == .ET {
 			j += 1
 		}
+
 		touches_en := (i > 0 && classes[i - 1] == .EN) || (j < count && classes[j] == .EN)
 		if touches_en {
 			for k in i ..< j {
@@ -368,10 +373,12 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 			i += 1
 			continue
 		}
+
 		j := i
 		for j < count && strong_of(classes[j]) == .ON {
 			j += 1
 		}
+
 		leading := sos
 		if i > 0 {
 			leading = strong_of(classes[i - 1])
@@ -381,19 +388,18 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 			trailing = strong_of(classes[j])
 		}
 		resolved := embedding
-		if leading == trailing {
-			resolved = leading
-		}
+		if leading == trailing do resolved = leading
+
 		for k in i ..< j {
 			classes[k] = resolved
 		}
 		i = j
 	}
 
-	idx = 0
+	rune_idx = 0
 	for r, offset in text {
 		level := base
-		class := classes[idx]
+		class := classes[rune_idx]
 		if base == 0 {
 			#partial switch class {
 			case .R:
@@ -404,12 +410,14 @@ bidi_levels :: proc(text: string, dir: Text_Dir, levels: []u8, allocator := cont
 		} else if class == .L || class == .EN || class == .AN {
 			level = 2
 		}
+
 		size := utf8.rune_size(r)
 		for byte_idx in offset ..< min(offset + size, len(levels)) {
 			levels[byte_idx] = level
 		}
-		idx += 1
+		rune_idx += 1
 	}
+
 	return base
 }
 
@@ -432,6 +440,7 @@ bidi_reorder :: proc(runs: []$T) {
 				i += 1
 				continue
 			}
+
 			j := i
 			for j < len(runs) && runs[j].level >= level {
 				j += 1
@@ -452,37 +461,38 @@ shape_bidi :: proc(ui: ^Context, font: Font, size: f32, text: string, dir: Text_
 	}
 
 	entry := new(Shape_Entry, ui.allocator)
-	bidi := &entry.shaped
-	bidi.bidi = true
-	bidi.clusters = make([dynamic]Cluster, 0, len(text), ui.allocator)
-	bidi.levels = make([dynamic]u8, len(text), ui.allocator)
-	bidi.level = bidi_levels(text, dir, bidi.levels[:], ui.temp)
+	shaped := &entry.shaped
+	shaped.bidi = true
+	shaped.clusters = make([dynamic]Cluster, 0, len(text), ui.allocator)
+	shaped.levels = make([dynamic]u8, len(text), ui.allocator)
+	shaped.level = bidi_levels(text, dir, shaped.levels[:], ui.temp)
 
 	pen: f32
-	at := 0
-	for at < len(text) {
-		level := bidi.levels[at]
-		next := at + 1
-		for next < len(text) && bidi.levels[next] == level {
-			next += 1
+	run_start := 0
+	for run_start < len(text) {
+		level := shaped.levels[run_start]
+		run_end := run_start + 1
+		for run_end < len(text) && shaped.levels[run_end] == level {
+			run_end += 1
 		}
 
-		run := shape(ui, font, size, text[at:next], level & 1 == 1)
+		run := shape(ui, font, size, text[run_start:run_end], level & 1 == 1)
 		for cluster in run.clusters {
-			append(&bidi.clusters, Cluster{offset = i32(at) + cluster.offset, x = pen, w = cluster.w})
+			append(&shaped.clusters, Cluster{offset = i32(run_start) + cluster.offset, x = pen, w = cluster.w})
 			pen += cluster.w
 		}
-		at = next
+		run_start = run_end
 	}
 
 	plain := shape(ui, font, size, text)
-	bidi.width = pen
-	bidi.ascent = plain.ascent
-	bidi.descent = plain.descent
+	shaped.width = pen
+	shaped.ascent = plain.ascent
+	shaped.descent = plain.descent
 
 	entry.frame = ui.frame
 	ui.shapes[key] = entry
-	return bidi
+
+	return shaped
 }
 
 @(private)
@@ -520,6 +530,7 @@ bidi_line :: proc(
 	for i in trail - start ..< end - start {
 		levels[i] = base
 	}
+
 	for i in 0 ..< trail - start {
 		if para[start + i] != '\t' do continue
 
@@ -530,15 +541,16 @@ bidi_line :: proc(
 	}
 
 	runs := make([dynamic]Bidi_Run, 0, 4, allocator)
-	at := start
-	for at < end {
-		level := levels[at - start]
-		next := at + 1
-		for next < end && next != trail && levels[next - start] == level {
-			next += 1
+	run_start := start
+	for run_start < end {
+		level := levels[run_start - start]
+		run_end := run_start + 1
+		for run_end < end && run_end != trail && levels[run_end - start] == level {
+			run_end += 1
 		}
-		append(&runs, Bidi_Run{start = line.para_start + at, end = line.para_start + next, level = level})
-		at = next
+
+		append(&runs, Bidi_Run{start = line.para_start + run_start, end = line.para_start + run_end, level = level})
+		run_start = run_end
 	}
 
 	bidi_reorder(runs[:])
@@ -561,6 +573,7 @@ bidi_line :: proc(
 			run.x -= trail_w
 		}
 	}
+
 	line.width = pen - trail_w
 	line.runs = runs[:]
 }

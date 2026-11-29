@@ -13,6 +13,7 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "libs:dui"
 
 Screen :: enum u8 {
 	Dashboard,
@@ -69,6 +70,8 @@ App :: struct {
 	unsettled_loads:     u64,
 	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
 	bare:                bool,
+	// dui ran the first frame, which opens the first screen.
+	started:             bool,
 	bare_frame:          i64,
 }
 
@@ -295,7 +298,14 @@ frame_root :: proc(frame: ^Design, key: string) -> render.Frame_Root {
 	return root
 }
 
-frame_drawn :: proc(designs: ^Designs, frame: ^Design, key: string, slot: int, deps: [][2]i64, uses_names: bool) {
+frame_drawn :: proc(
+	designs: ^Designs,
+	frame: ^Design,
+	key: string,
+	slot: int,
+	deps: [][2]i64,
+	uses_names: bool,
+) {
 	frame.drawn_deps = make([]i64, len(deps), design_alloc())
 	for dep, i in deps {
 		frame.drawn_deps[i] = dep[0]
@@ -436,10 +446,10 @@ load_frames :: proc() {
 		if loader_can_parse(frame) {
 			append(&parse_ids, frame.id)
 			fresh = true
-		} else if render.sched_room(render.unit_full, FULL_DRAW_WEIGHT) {
-			render.sched_unit_begin(render.unit_full)
+		} else if dui.sched_room(render.sched, render.unit_full, FULL_DRAW_WEIGHT) {
+			dui.sched_unit_begin(render.sched, render.unit_full)
 			draw_in_full(strings.clone(key, tick_alloc()), false)
-			render.sched_unit_end(FULL_DRAW_WEIGHT)
+			dui.sched_unit_end(render.sched, FULL_DRAW_WEIGHT)
 		}
 	}
 
@@ -464,10 +474,10 @@ load_frames :: proc() {
 
 			if loader_can_parse(frame) {
 				append(&parse_ids, frame.id)
-			} else if render.sched_room(render.unit_full, FULL_DRAW_WEIGHT) {
-				render.sched_unit_begin(render.unit_full)
+			} else if dui.sched_room(render.sched, render.unit_full, FULL_DRAW_WEIGHT) {
+				dui.sched_unit_begin(render.sched, render.unit_full)
 				draw_in_full(key, true)
-				render.sched_unit_end(FULL_DRAW_WEIGHT)
+				dui.sched_unit_end(render.sched, FULL_DRAW_WEIGHT)
 			}
 		}
 	}
@@ -725,7 +735,10 @@ open_dashboard :: proc() {
 	clear_selection()
 	license_reload()
 
-	app.projects = db.list_projects(sort = dashboard_state.sort, allocator = swap(&dashboard_state.projects_mem))
+	app.projects = db.list_projects(
+		sort = dashboard_state.sort,
+		allocator = swap(&dashboard_state.projects_mem),
+	)
 	dashboard_reload()
 	clear_scene()
 	load_project_designs(0)
@@ -1132,7 +1145,10 @@ snap_of :: proc(change: ^Change, id: i64) -> Snap {
 	return snap
 }
 
-clone_stored :: proc(src: design.Stored_Frame, allocator := context.allocator) -> design.Stored_Frame {
+clone_stored :: proc(
+	src: design.Stored_Frame,
+	allocator := context.allocator,
+) -> design.Stored_Frame {
 	cloned := src
 	cloned.html = strings.clone(src.html, allocator)
 	return cloned
@@ -1429,7 +1445,8 @@ OUTSIDE_POLL_MS :: 50
 
 outside_changes :: proc() -> bool {
 	now_ms := render.real_ms()
-	checked_recently := now_ms - app.outside_checked_at < OUTSIDE_POLL_MS && now_ms >= app.outside_checked_at
+	checked_recently :=
+		now_ms - app.outside_checked_at < OUTSIDE_POLL_MS && now_ms >= app.outside_checked_at
 	if !platform.state.notified && checked_recently {
 		return false
 	}
@@ -1446,7 +1463,8 @@ outside_changes :: proc() -> bool {
 	}
 
 	editing_text := dui_typing() || render.state.text_edit.active
-	user_busy := editing_text || app.change_depth > 0 || platform.state.down || dialog_state.kind != .None
+	user_busy :=
+		editing_text || app.change_depth > 0 || platform.state.down || dialog_state.kind != .None
 	if user_busy {
 		return false
 	}
@@ -1519,7 +1537,8 @@ reload_page :: proc() {
 
 	load_project_designs(app.project.id)
 
-	if app.designs.theme_rev != theme_before || (app.designs.library.theme != nil) != themed_before {
+	if app.designs.theme_rev != theme_before ||
+	   (app.designs.library.theme != nil) != themed_before {
 		for frame in app.frames {
 			diff.content[frame.id] = true
 		}

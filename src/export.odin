@@ -56,7 +56,9 @@ export_finish :: proc() {
 	case exported == 0:
 		toast("Couldn't export the frames")
 	case job.failed > 0:
-		toast(tprintf("Exported %d of %d frames to Downloads/Designobo", exported, len(job.frames)))
+		toast(
+			tprintf("Exported %d of %d frames to Downloads/Designobo", exported, len(job.frames)),
+		)
 	case exported == 1:
 		toast("Exported 1 frame to Downloads/Designobo")
 	case:
@@ -156,11 +158,17 @@ export_start :: proc(frames: []^Design, scale: int) {
 			name = fmt.tprintf("%s %d", name, used[name])
 		}
 		box, _ := render.node_world_rect(frame_key(frame.id))
-		pixels := [2]int{max(int(math.round(box[2] * f64(scale))), 1), max(int(math.round(box[3] * f64(scale))), 1)}
+		pixels := [2]int {
+			max(int(math.round(box[2] * f64(scale))), 1),
+			max(int(math.round(box[3] * f64(scale))), 1),
+		}
 		ratio := look.pixel_ratio()
 		window := [2]f32{f32(pixels.x) / ratio, f32(pixels.y) / ratio}
 		fit := min(1, EXPORT_WINDOW_MAX.x / window.x, EXPORT_WINDOW_MAX.y / window.y)
-		window_size := [2]int{max(int(math.ceil(window.x * fit)), 1), max(int(math.ceil(window.y * fit)), 1)}
+		window_size := [2]int {
+			max(int(math.ceil(window.x * fit)), 1),
+			max(int(math.ceil(window.y * fit)), 1),
+		}
 		job.frames[i] = {frame.id, fmt.aprintf("%s/%s.png", folder, name), pixels, window_size}
 	}
 

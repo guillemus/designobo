@@ -109,7 +109,13 @@ validate :: proc(doc: Document) -> string {
 	return ""
 }
 
-validate_node :: proc(node: Node, depth: int, file_id: i64, next_id: int, seen: ^map[string]bool) -> string {
+validate_node :: proc(
+	node: Node,
+	depth: int,
+	file_id: i64,
+	next_id: int,
+	seen: ^map[string]bool,
+) -> string {
 	base := base_of(node)
 	node_file, node_number, err := parse_node_id(base.id)
 	if err != "" {

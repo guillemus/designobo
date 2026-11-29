@@ -170,7 +170,15 @@ style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string)
 }
 
 // reload reads source as doc's frame. Warnings are the ones doc did not have.
-reload :: proc(doc: Document, source: string, next_id: int) -> (Document, [dynamic]Warning, string) {
+reload :: proc(
+	doc: Document,
+	source: string,
+	next_id: int,
+) -> (
+	Document,
+	[dynamic]Warning,
+	string,
+) {
 	next_doc, warnings, err := load_source(source, next_id, doc.lib)
 	if err != "" {
 		return {}, nil, err
@@ -258,7 +266,11 @@ tag_attr :: proc(tag, name: string) -> (Tag_Attr, bool) {
 		attr := Tag_Attr {
 			start = i,
 		}
-		for i < len(tag) && !is_html_space(tag[i]) && tag[i] != '=' && tag[i] != '>' && tag[i] != '/' {
+		for i < len(tag) &&
+		    !is_html_space(tag[i]) &&
+		    tag[i] != '=' &&
+		    tag[i] != '>' &&
+		    tag[i] != '/' {
 			i += 1
 		}
 		key := tag[attr.start:i]
@@ -413,7 +425,9 @@ restyle :: proc(style: string, updates: []Style_Update) -> string {
 			if restyled != "" {
 				restyled = strings.concatenate({restyled, " "})
 			}
-			restyled = strings.concatenate({restyled, update.prop, ": ", escape_attr(update.value)})
+			restyled = strings.concatenate(
+				{restyled, update.prop, ": ", escape_attr(update.value)},
+			)
 		}
 		style = restyled
 	}
@@ -458,7 +472,12 @@ insert_among :: proc(source: string, parent: ^Box, index: int, html: string) -> 
 	if spans_before < len(element_spans) {
 		next_span := element_spans[spans_before]
 		spacing := source[space_before(source, next_span.start):next_span.start]
-		return splice(source, next_span.start, next_span.start, strings.concatenate({html, spacing}))
+		return splice(
+			source,
+			next_span.start,
+			next_span.start,
+			strings.concatenate({html, spacing}),
+		)
 	}
 	if len(element_spans) > 0 {
 		last_span := element_spans[len(element_spans) - 1]
@@ -480,7 +499,12 @@ insert_among :: proc(source: string, parent: ^Box, index: int, html: string) -> 
 // with_ids is html with each element of nodes, which were parsed from it, carrying its node's
 // id, or what ids renames it to, and an instance's of naming its component. named sets the
 // data-name of kept nodes, "" dropping it.
-with_ids :: proc(html: string, nodes: []Node, ids: map[string]string = nil, named: map[string]string = nil) -> string {
+with_ids :: proc(
+	html: string,
+	nodes: []Node,
+	ids: map[string]string = nil,
+	named: map[string]string = nil,
+) -> string {
 	collect :: proc(elements: ^[dynamic]Node, node: Node) {
 		if base_of(node).at != {} {
 			append(elements, node)
@@ -501,7 +525,10 @@ with_ids :: proc(html: string, nodes: []Node, ids: map[string]string = nil, name
 	for node in nodes {
 		collect(&elements, node)
 	}
-	slice.sort_by(elements[:], proc(a, b: Node) -> bool {return base_of(a).at.start > base_of(b).at.start})
+	slice.sort_by(
+		elements[:],
+		proc(a, b: Node) -> bool {return base_of(a).at.start > base_of(b).at.start},
+	)
 
 	out := html
 	for node in elements {
@@ -555,7 +582,8 @@ move_ids :: proc(html: string, file_id: i64, components: map[i64]i64 = nil) -> s
 				quote = 0
 			}
 		case !in_tag:
-			opens_tag := char == '<' && i + 1 < len(html) && html[i + 1] != '/' && html[i + 1] != '!'
+			opens_tag :=
+				char == '<' && i + 1 < len(html) && html[i + 1] != '/' && html[i + 1] != '!'
 			if opens_tag {
 				in_tag = true
 			}
@@ -654,7 +682,10 @@ merge_warnings :: proc(first, second: [dynamic]Warning) -> [dynamic]Warning {
 	merged := first
 	outer: for warning in second {
 		for kept in first {
-			same := kept.property == warning.property && kept.value == warning.value && kept.problem == warning.problem
+			same :=
+				kept.property == warning.property &&
+				kept.value == warning.value &&
+				kept.problem == warning.problem
 			if same {
 				continue outer
 			}
@@ -666,7 +697,15 @@ merge_warnings :: proc(first, second: [dynamic]Warning) -> [dynamic]Warning {
 
 // update_styles sets CSS properties on nodes' elements; an empty value removes the property. On
 // the frame root, width and height resize the frame.
-update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Document, Style_Result, string) {
+update_styles :: proc(
+	doc: Document,
+	node_ids: []string,
+	styles: Styles,
+) -> (
+	Document,
+	Style_Result,
+	string,
+) {
 	updates, updates_err := style_updates(styles)
 	if updates_err != "" {
 		return {}, {}, updates_err
@@ -728,7 +767,10 @@ update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Doc
 
 			is_side := update.prop == "width" || update.prop == "height"
 			root_side_not_in_px :=
-				edit.root && is_side && !strings.has_suffix(update.value, "px") && update.value != ""
+				edit.root &&
+				is_side &&
+				!strings.has_suffix(update.value, "px") &&
+				update.value != ""
 			if root_side_not_in_px {
 				side := doc.root.h.px
 				if update.prop == "width" {
@@ -767,7 +809,15 @@ update_styles :: proc(doc: Document, node_ids: []string, styles: Styles) -> (Doc
 }
 
 // source_content replaces what the element of a text holds, a box around one text included.
-source_content :: proc(doc: Document, node_id, html: string, pre_wrap: bool) -> (Document, [dynamic]Warning, string) {
+source_content :: proc(
+	doc: Document,
+	node_id, html: string,
+	pre_wrap: bool,
+) -> (
+	Document,
+	[dynamic]Warning,
+	string,
+) {
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
@@ -813,7 +863,12 @@ source_content :: proc(doc: Document, node_id, html: string, pre_wrap: bool) -> 
 		style, _ := tag_value(tag, "style")
 		if !strings.contains(style, "white-space") {
 			wrapped_style := restyle(style, {{"white-space", "pre-wrap"}})
-			source = splice(source, span.start, span.open_end, tag_set(tag, "style", wrapped_style))
+			source = splice(
+				source,
+				span.start,
+				span.open_end,
+				tag_set(tag, "style", wrapped_style),
+			)
 		}
 	}
 
@@ -854,7 +909,14 @@ rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
 }
 
 // cut_ranges are the source ranges deleting nodes removes, each with the white space before it.
-cut_ranges :: proc(doc: ^Document, node_ids: []string) -> ([dynamic][2]int, [dynamic]string, string) {
+cut_ranges :: proc(
+	doc: ^Document,
+	node_ids: []string,
+) -> (
+	[dynamic][2]int,
+	[dynamic]string,
+	string,
+) {
 	tree := index_tree(doc)
 	ranges: [dynamic][2]int
 	removed: [dynamic]string
@@ -942,7 +1004,15 @@ delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]s
 
 // duplicate_to copies a node of source_doc into dest_doc at target, with ids of dest_doc.
 // source_doc and dest_doc may be the same frame; dest_doc is returned.
-duplicate_to :: proc(source_doc, dest_doc: Document, node_id: string, target: Target) -> (Document, Copied, string) {
+duplicate_to :: proc(
+	source_doc, dest_doc: Document,
+	node_id: string,
+	target: Target,
+) -> (
+	Document,
+	Copied,
+	string,
+) {
 	source_doc := source_doc
 	dest_doc := dest_doc
 	source_tree := index_tree(&source_doc)

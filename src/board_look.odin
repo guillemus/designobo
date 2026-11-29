@@ -85,7 +85,8 @@ look_at :: proc(picture: ^image.Image, frame: Pictured) -> Look {
 			here := raw(pixels, picture, channels, frame.x + x, frame.y + y)
 			right := raw(pixels, picture, channels, frame.x + x + 1, frame.y + y)
 			below := raw(pixels, picture, channels, frame.x + x, frame.y + y + 1)
-			look.edges[y * frame.w + x] = far(here, right, LOOK_EDGE_DIFF) || far(here, below, LOOK_EDGE_DIFF)
+			look.edges[y * frame.w + x] =
+				far(here, right, LOOK_EDGE_DIFF) || far(here, below, LOOK_EDGE_DIFF)
 		}
 	}
 
@@ -108,7 +109,10 @@ look_alike_issues :: proc(png_path, rects_path: string) -> []string {
 	looks := make([]Look, len(frames))
 	for frame, i in frames {
 		on_screen :=
-			frame.x >= 0 && frame.y >= 0 && frame.x + frame.w <= picture.width && frame.y + frame.h <= picture.height
+			frame.x >= 0 &&
+			frame.y >= 0 &&
+			frame.x + frame.w <= picture.width &&
+			frame.y + frame.h <= picture.height
 		big_enough := frame.w >= LOOK_MIN_W && frame.h >= LOOK_MIN_H
 		if on_screen && big_enough && picture.channels >= 3 {
 			looks[i] = look_at(picture, frame)
@@ -120,7 +124,9 @@ look_alike_issues :: proc(png_path, rects_path: string) -> []string {
 			if j <= i || looks[i].w == 0 || looks[j].w == 0 {
 				continue
 			}
-			same_size := abs(first.w - second.w) <= LOOK_SIZE_SLACK && abs(first.h - second.h) <= LOOK_SIZE_SLACK
+			same_size :=
+				abs(first.w - second.w) <= LOOK_SIZE_SLACK &&
+				abs(first.h - second.h) <= LOOK_SIZE_SLACK
 			if !same_size {
 				continue
 			}
@@ -173,7 +179,13 @@ look_alike_issues :: proc(png_path, rects_path: string) -> []string {
 				crop_y := int(f64(min_y) * scale_y)
 				crop_w := int(f64(max_x - min_x + 1) * scale_x)
 				crop_h := int(f64(max_y - min_y + 1) * scale_y)
-				what = fmt.aprintf("only %d,%d,%d,%d of them differs", crop_x, crop_y, crop_w, crop_h)
+				what = fmt.aprintf(
+					"only %d,%d,%d,%d of them differs",
+					crop_x,
+					crop_y,
+					crop_w,
+					crop_h,
+				)
 			}
 
 			append(

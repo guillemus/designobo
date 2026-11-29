@@ -1,97 +1,58 @@
 package designobo
 
-import "app:arena"
-import "app:look"
 import "app:platform"
 import "app:render"
-import "app:theme"
 import "core:c/libc"
 import "core:fmt"
 import "core:hash"
 import "core:image"
 import "core:image/png"
-import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
-// Driving the app without a person, for checking it end to end: $DESIGNOBO_DO holds steps,
-// ; apart, or `designobo ctl` sends them to a running app. Each step takes at least a frame, and
-// input arrives as real input would (a click is a press one frame and a release the next).
+// Designobo's own steps for dui's script harness: $DESIGNOBO_DO holds steps, ; apart, or
+// `designobo ctl` sends them to a running app. dui's steps (click, drag:A>B, type, key, wheel,
+// notch, cmdwheel, zoom, glide, wait, idle, wait-real, record, caption...) work too; a point is
+// x,y or @T. Designobo's steps:
 //
 //   snapshot                 list what's on screen to aim at: e1 button "Focus" 1392,28
+//   see:@T  see:!@T          fail unless T is on screen (or isn't)
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
-//   record:path.mp4  stop    record a video, and a contact sheet beside it (see record_start)
-//   record:path.mp4,real     every frame as it happened, in real time, each one in path.log
-//   caption:text             show text over the recording (caption: clears it)
-//   note:text  log:text      put a line in the recording's log; a note shows on the video too
-//   ticker:off|on            the last steps, shown small at the bottom of recordings (on)
-//   size:WxH                 resize the window
-//   home  open:name  page:name  select:id,id  tool:move|hand  fit
-//   click:P  dbl:P  rclick:P  hover:P  move:P  glide:P[,ms]  down:P  up:P
-//   drag:P,P[,ms]            press, move there over ms (default 300), release
-//   back  forward            the mouse's side buttons
-//   drop:x,y,path            drop a file on the window, as from Finder
-//   type:text  key:cmd+z|shift+1|enter|esc|backspace|delete|tab|left|...|a-z|0-9|=|-
-//   notch:n[,x,y[,1]]        a mouse wheel's n notches (down when negative); 1: with cmd, to zoom
-//   wheel:dx,dy[,x,y]  zoom:dy,x,y (cmd+wheel)  pinch:scale,x,y  pan:dx,dy,ms (a glide)
-//   expect:@T  expect:!@T    fail unless T is on screen (or isn't)
-//   wait[:ms]  idle[:max_s] (until images and fonts are in and nothing moves)
-//   hold:ms                  wait real time, frames keep running, the app's clock untouched
-//   visit:name               page:name without waiting for it to settle
+//   shotsize:WxH             the next shot resampled to that size
+//   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
+//   record-real-stop
+//   home  open:name  page:name  visit:name  select:id,id  tool:move|hand  frame:name  fit
+//   pan:dx,dy[,ms]           glide the canvas by wheeling at the pointer
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
 //   camfit:u,v,k             the same at k times the zoom that fits the page
 //   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom
-//   board:PAGE  boardfit[:IDS]  boxes:path  issues:path   the page alone, fitted, for the CLI
-//   state  layers  quit
+//   focus-mode:on|off  status  layers  memory  quit
+//   bare:ID[,X,Y,W,H]  board:PAGE  boardfit[:IDS]  boxes:path  issues:path  rects:path
 //
-// A point P is x,y or @T, a target from the snapshot: @e12 (its ref), @Focus (a label, exact,
-// then its start, then anywhere in it), @layer:Headline (a role too), @Nav item#2 (the second).
-// A step aiming at a target waits for the screen to settle first, and fails when nothing matches:
-// it says "error: ..." and drops the steps after it. While recording, the pointer travels to a
-// target before clicking and text is typed a key at a time, as a person would; and every step
-// and what it said goes to path.log beside the video, at its time in the video.
+// T is a target from the snapshot: @e12 (its ref), @Focus (a label, exact, then its start, then
+// anywhere in it), @layer:Headline (a role too), @Nav item#2 (the second). A step aiming at a
+// target waits for the screen to settle first; a failed step drops the steps after it.
 
 Script :: struct {
-	steps:             [dynamic]string,
-	steps_arena:       virtual.Arena,
-	next_step:         int,
-	pending:           [dynamic]string,
-	running:           bool,
-	wait_until:        f64,
-	idle_since:        f64,
-	hold_until:        f64,
 	shot:              string,
 	shot_mem:          Swap,
 	shot_size:         [2]u32,
+	snapshot_refs:     [dynamic]Ref, // the last snapshot's, e1 first
+	snapshot_refs_mem: Swap,
 	record:            ^libc.FILE,
 	record_w:          u32,
 	record_h:          u32,
 	record_frames:     int,
-	record_real:       bool,
 	record_sunk:       int,
 	record_start_ms:   f64,
 	record_wall_ms:    f64,
-	record_last_ms:    f64, // real ms when the last frame was taken
 	record_path:       string,
 	record_mem:        Swap,
-	tail_frames:       int, // frames still to record after the last thing that happened
-	caption:           string, // shown over recordings
-	caption_mem:       Swap,
-	added_steps:       [dynamic]string, // steps the running step adds, to run next
-	snapshot_refs:     [dynamic]Ref, // the last snapshot's, e1 first
-	snapshot_refs_mem: Swap,
-	settled:           bool, // the screen settled for the step about to aim at a target
-	idle_max:          f64,
-	failed:            bool,
-	record_log:        ^libc.FILE, // the recording's
-	ticker:            [3]string, // the last steps, newest last
-	ticker_mem:        Swap,
-	no_ticker:         bool,
+	record_log:        ^libc.FILE,
 }
 
 script: Script
@@ -102,71 +63,100 @@ Ref :: struct {
 	label: string,
 }
 
-RECORD_FPS :: 30
-RECORD_TAIL :: 15
-
 @(private = "file")
-RECORD_FRAME_MS :: 1000.0 / RECORD_FPS
-
-@(private = "file")
-SETTLE_MAX_S :: 15
-
-@(private = "file")
-OPEN_SETTLE_MAX_S :: 60
-
-@(private = "file")
-NOTCH_WHEEL :: 10
-
-@(private = "file")
-NOTCH_PX :: 40
-
-@(private = "file")
-GLIDE_MIN_MS :: 250
-
-@(private = "file")
-GLIDE_MAX_MS :: 800
-
-@(private = "file")
-GLIDE_MS_PER_POINT :: 0.45
-
-@(private = "file")
-TRAVEL_MIN_DISTANCE :: 3
+OPEN_IDLE_MAX_S :: 60
 
 @(private = "file")
 SNAPSHOT_LABEL_MAX :: 60
 
-script_load :: proc(steps_text: string) {
-	allocator := arena.reset(&script.steps_arena)
-	clear(&script.steps)
-	clear(&script.pending)
-	clear(&script.added_steps)
-
-	for part in strings.split(steps_text, ";", context.temp_allocator) {
-		step := strings.trim_space(part)
-		if step != "" {
-			append(&script.steps, strings.clone(step, allocator))
-		}
-	}
-
-	script.next_step = 0
-	script.running = true
-	script.failed = false
-}
+@(private = "file")
+PAN_FPS :: 30
 
 script_init :: proc() {
-	steps_text := os.get_env("DESIGNOBO_DO", context.temp_allocator)
-	if strings.has_prefix(steps_text, "@") {
-		file_bytes, err := os.read_entire_file(steps_text[1:], context.temp_allocator)
-		if err != nil {
-			die("DESIGNOBO_DO file")
-		}
-
-		steps_text = string(file_bytes)
+	@(static) steps := [?]dui.Script_Step {
+		{"shot", step_shot},
+		{"shotsize", step_shotsize},
+		{"snapshot", step_snapshot},
+		{"see", step_see},
+		{"status", step_status},
+		{"focus-mode", step_focus_mode},
+		{"memory", step_memory},
+		{"layers", step_layers},
+		{"home", step_home},
+		{"open", step_open},
+		{"page", step_page},
+		{"visit", step_visit},
+		{"select", step_select},
+		{"tool", step_tool},
+		{"frame", step_frame},
+		{"fit", step_fit},
+		{"cam", step_cam},
+		{"camfit", step_camfit},
+		{"camon", step_camon},
+		{"pan", step_pan},
+		{"bare", step_bare},
+		{"board", step_board},
+		{"boardfit", step_boardfit},
+		{"boxes", step_boxes},
+		{"issues", step_issues},
+		{"rects", step_rects},
+		{"record-real", step_record_real},
+		{"record-real-stop", step_record_real_stop},
+		{"quit", step_quit},
 	}
-
-	if steps_text != "" {
-		script_load(steps_text)
+	hooks := dui.Script_Hooks {
+		steps     = steps[:],
+		busy      = script_busy,
+		find      = script_find,
+		on_step   = script_on_step,
+		print     = script_print,
+		fail_fast = true,
+		aim_wait  = 2,
+		idle_max  = 15,
 	}
+	if control_wanted() {
+		hooks.done = control_done
+	}
+	dui.script_extend(hooks)
+}
+
+// Prints a line: to a script's output in a scripted run, else stdout.
+say :: proc(format: string, args: ..any) {
+	if dui_host.ctx != nil && dui.scripted(dui_host.ctx) {
+		dui.script_say(dui_host.ctx, format, ..args)
+	} else {
+		fmt.printfln(format, ..args)
+	}
+	log_line(format, ..args)
+}
+
+// Fails the step: a FAIL line, and the steps after it are dropped.
+fail :: proc(format: string, args: ..any) {
+	dui.script_fail(dui_host.ctx, format, ..args)
+}
+
+@(private = "file")
+script_busy :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
+	return(
+		render.pending_loads() > 0 ||
+		render.state.more_frames ||
+		clock.busy ||
+		len(render.host.font_requests) > 0 ||
+		fonts_pending() \
+	)
+}
+
+// Each step goes to the trace and the real-time recording's log.
+@(private = "file")
+script_on_step :: proc(_: ^dui.Context, _: rawptr, index: int, step: string) {
+	trace_step(index + 1, step)
+	log_line("> %s", step)
+}
+
+@(private = "file")
+script_find :: proc(_: ^dui.Context, _: rawptr, spec: string) -> (dui.Rect, bool) {
+	found, ok := find_target(spec)
+	return {found.rect.x, found.rect.y, found.rect.w, found.rect.h}, ok
 }
 
 @(private = "file")
@@ -180,682 +170,375 @@ parse_numbers :: proc(text: string) -> [dynamic]f32 {
 	return out
 }
 
-// Scripted input goes the way the OS's does, through platform_event, so dui's Window takes it too.
-feed_move :: proc(at: [2]f32) {
-	event: sdl.Event
-	event.type = .MOUSE_MOTION
-	event.motion.x = at.x
-	event.motion.y = at.y
-	platform.platform_event(&event)
-}
-
-feed_button :: proc(button: u8, down: bool, at: [2]f32, clicks := 1) {
-	event: sdl.Event
-	event.type = down ? .MOUSE_BUTTON_DOWN : .MOUSE_BUTTON_UP
-	event.button.button = button
-	event.button.down = down
-	event.button.clicks = u8(clicks)
-	event.button.x = at.x
-	event.button.y = at.y
-	platform.platform_event(&event)
-}
-
-// A key goes down and up in the same tick, as a tap.
-feed_key :: proc(key: sdl.Keycode, mods: Mods) {
-	keymod: sdl.Keymod
-	if .Shift in mods {
-		keymod += {.LSHIFT}
+// Asks for the next frame's pixels, then saves them once they're back a frame or two later.
+@(private = "file")
+step_shot :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	if script.shot == "" {
+		script.shot = swap_clone(&script.shot_mem, arg)
+		render.host.pixels = nil
+		render.host.capture = true
+		ctx.repaint = true
+		return .Again
 	}
-	if .Ctrl in mods {
-		keymod += {.LCTRL}
-	}
-	if .Alt in mods {
-		keymod += {.LALT}
-	}
-	if .Cmd in mods {
-		keymod += {.LGUI}
+	if render.host.pixels == nil {
+		ctx.repaint = true
+		return .Again
 	}
 
-	event: sdl.Event
-	event.type = .KEY_DOWN
-	event.key.key = key
-	event.key.mod = keymod
-	event.key.down = true
-	platform.platform_event(&event)
-	event.type = .KEY_UP
-	event.key.down = false
-	platform.platform_event(&event)
-}
-
-key_named :: proc(spec: string) -> (sdl.Keycode, Mods) {
-	mods: Mods
-	name := spec
-	for {
-		plus_at := strings.index_byte(name, '+')
-		if plus_at <= 0 {
-			break
-		}
-
-		switch name[:plus_at] {
-		case "cmd":
-			mods += {.Cmd}
-		case "shift":
-			mods += {.Shift}
-		case "alt":
-			mods += {.Alt}
-		case "ctrl":
-			mods += {.Ctrl}
-		}
-
-		name = name[plus_at + 1:]
+	pixels := render.host.pixels
+	w := render.host.pixels_w
+	h := render.host.pixels_h
+	if script.shot_size != {} && script.shot_size != {w, h} {
+		pixels = resample(pixels, w, h, script.shot_size.x, script.shot_size.y)
+		w, h = script.shot_size.x, script.shot_size.y
 	}
+	script.shot_size = {}
 
-	switch name {
-	case "enter":
-		return sdl.K_RETURN, mods
-	case "esc":
-		return sdl.K_ESCAPE, mods
-	case "tab":
-		return sdl.K_TAB, mods
-	case "backspace":
-		return sdl.K_BACKSPACE, mods
-	case "delete":
-		return sdl.K_DELETE, mods
-	case "left":
-		return sdl.K_LEFT, mods
-	case "right":
-		return sdl.K_RIGHT, mods
-	case "up":
-		return sdl.K_UP, mods
-	case "down":
-		return sdl.K_DOWN, mods
-	case "space":
-		return sdl.K_SPACE, mods
-	}
-
-	if len(name) == 1 {
-		key_char := name[0]
-		if key_char >= 'A' && key_char <= 'Z' {
-			key_char += 'a' - 'A'
-		}
-
-		return sdl.Keycode(key_char), mods
-	}
-
-	return 0, mods
-}
-
-// Feeds this frame's part of the current step.
-script_step :: proc() {
-	if !script.running {
-		return
-	}
-
-	if script.wait_until > 0 {
-		if now() < script.wait_until {
-			// A wait passes a frame at a time on the app's clock instead of sleeping.
-			if !render.clock.virtual {
-				render.clock.offset += RECORD_FRAME_MS
-			}
-			return
-		}
-
-		script.wait_until = 0
-	}
-
-	if script.hold_until > 0 {
-		if render.real_ms() < script.hold_until {
-			return
-		}
-
-		script.hold_until = 0
-	}
-
-	if script.idle_since > 0 {
-		settled :=
-			render.pending_loads() == 0 &&
-			!render.state.more_frames &&
-			!clock.busy &&
-			len(render.host.image_requests) == 0 &&
-			len(render.host.font_requests) == 0 &&
-			!fonts_pending()
-		if !settled && now() - script.idle_since < script.idle_max {
-			return
-		}
-
-		if !settled && script.idle_max >= SETTLE_MAX_S {
-			say(
-				"idle: gave up after %.0f s: %d loads pending, more frames %v, ui busy %v, %d images and %d fonts asked",
-				script.idle_max,
-				render.pending_loads(),
-				render.state.more_frames,
-				clock.busy,
-				len(render.host.image_requests),
-				len(render.host.font_requests),
-			)
-		}
-
-		script.idle_since = 0
-	}
-
-	if len(script.pending) > 0 {
-		run(pop_front(&script.pending))
-	} else if script.next_step >= len(script.steps) {
-		if control.enabled {
-			control_done()
-		} else {
-			platform.state.quit = true
-		}
-		return
+	if strings.has_suffix(script.shot, ".tif") {
+		save_tiff(script.shot, pixels, w, h)
 	} else {
-		step := script.steps[script.next_step]
-		script.next_step += 1
-		trace_step(script.next_step, step)
-		log_step(step)
-		run(step)
+		save_png(script.shot, pixels, w, h)
 	}
 
-	inject_at(&script.pending, 0, ..script.added_steps[:])
-	clear(&script.added_steps)
+	say("shot %s (%dx%d)", script.shot, w, h)
+	script.shot = ""
+	render.host.pixels = nil
+	return .Next
 }
 
-// Queues a step to run right after the current one, before anything already queued.
-later :: proc(format: string, args: ..any) {
-	allocator := virtual.arena_allocator(&script.steps_arena)
-	append(&script.added_steps, fmt.aprintf(format, ..args, allocator = allocator))
+@(private = "file")
+step_shotsize :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	width, _, height := strings.partition(arg, "x")
+	w, _ := strconv.parse_int(width)
+	h, _ := strconv.parse_int(height)
+	if height != "" {
+		script.shot_size = {u32(max(w, 1)), u32(max(h, 1))}
+	}
+	return .Next
 }
 
-// Writes a line to the recording's log, stamped with its time in the video.
+@(private = "file")
+step_snapshot :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	say_snapshot()
+	return .Next
+}
+
+@(private = "file")
+step_see :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	absent := strings.has_prefix(arg, "!")
+	spec := strings.trim_prefix(strings.trim_prefix(arg, "!"), "@")
+	found, ok := find_target(spec)
+	if absent && ok {
+		fail("%s %q is on screen", found.role, found.label)
+	} else if !absent && !ok {
+		fail("nothing on screen matches %q", spec)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_status :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	say_state()
+	return .Next
+}
+
+@(private = "file")
+step_focus_mode :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	set_focus(arg != "off")
+	return .Next
+}
+
+@(private = "file")
+step_memory :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	say_memory()
+	return .Next
+}
+
+@(private = "file")
+step_layers :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	for listed_frame in app.frames {
+		key := frame_key(listed_frame.id)
+		say("%s %q at %.0f,%.0f", key, listed_frame.name, listed_frame.x, listed_frame.y)
+
+		if row_count := render.layer_rows(key); row_count > 0 {
+			rows := strings.clone(string(render.state.editor.out[:]), tick_alloc())
+			for line in strings.split_lines(rows, tick_alloc()) {
+				parts := strings.split(line, "\t", tick_alloc())
+				depth, _ := strconv.parse_int(parts[3])
+				indent := strings.repeat("  ", depth, tick_alloc())
+				say("%s%s %q (%s)", indent, parts[0], parts[1], parts[2])
+			}
+		}
+	}
+	return .Next
+}
+
+@(private = "file")
+step_home :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	open_dashboard()
+	return .Next
+}
+
+@(private = "file")
+step_open :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	index := find_named(app.projects[:], arg)
+	if index < 0 {
+		if app.screen != .Dashboard {
+			open_dashboard()
+		}
+		index = find_named(app.projects[:], arg)
+	}
+
+	if index < 0 {
+		say("no project %q", arg)
+	} else {
+		open_project(app.projects[index].id)
+		dui.script_later(ctx, tprintf("idle:%d", OPEN_IDLE_MAX_S))
+	}
+	return .Next
+}
+
+@(private = "file")
+step_page :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	if visit_page(arg) {
+		dui.script_later(ctx, tprintf("idle:%d", OPEN_IDLE_MAX_S))
+	}
+	return .Next
+}
+
+// visit:name opens a page without waiting for it to settle.
+@(private = "file")
+step_visit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	visit_page(arg)
+	return .Next
+}
+
+@(private = "file")
+visit_page :: proc(name: string) -> bool {
+	index := find_named(app.pages[:], name)
+	if index < 0 {
+		say("no page %q", name)
+		return false
+	}
+
+	open_page(app.pages[index].id)
+	return true
+}
+
+@(private = "file")
+step_select :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	select_only(..strings.split(arg, ",", tick_alloc()))
+	return .Next
+}
+
+@(private = "file")
+step_tool :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	switch arg {
+	case "move":
+		app.tool = .Move
+	case "hand":
+		app.tool = .Hand
+	}
+	return .Next
+}
+
+// Selects the page's first frame whose name contains arg.
+@(private = "file")
+step_frame :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	index := find_named(app.frames[:], arg)
+	if index < 0 {
+		say("no frame %q", arg)
+	} else {
+		select_only(frame_key(app.frames[index].id))
+	}
+	return .Next
+}
+
+@(private = "file")
+step_fit :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	fit_view()
+	return .Next
+}
+
+@(private = "file")
+step_cam :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	numbers := parse_numbers(arg)
+	if len(numbers) == 3 {
+		camera_on_page(numbers[0], numbers[1], numbers[2], false)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_camfit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	numbers := parse_numbers(arg)
+	if len(numbers) == 3 {
+		camera_on_page(numbers[0], numbers[1], numbers[2], true)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_camon :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	numbers := parse_numbers(arg)
+	if len(numbers) != 2 || len(app.frames) == 0 {
+		return .Next
+	}
+
+	screen_index := clamp(int(numbers[0]), 0, len(app.frames) - 1)
+	screen_frame := app.frames[screen_index]
+	frame_box, ok := render.node_world_rect(frame_key(screen_frame.id))
+	if !ok {
+		return .Next
+	}
+
+	canvas := canvas_rect()
+	zoom := f64(numbers[1])
+	center_x := frame_box[0] + frame_box[2] / 2 - f64(canvas.x + canvas.w / 2) / zoom
+	center_y := frame_box[1] + frame_box[3] / 2 - f64(canvas.y + canvas.h / 2) / zoom
+	render.camera_set_view(center_x, center_y, zoom)
+
+	camera_glide.active = false
+	camera_smooth = {}
+	return .Next
+}
+
+// pan:dx,dy[,ms] wheels at the pointer a frame at a time, as a trackpad glides.
+@(private = "file")
+step_pan :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	numbers := parse_numbers(arg)
+	if len(numbers) < 2 {
+		fail("pan:%s wants dx,dy[,ms]", arg)
+		return .Next
+	}
+	ms: f32 = 400
+	if len(numbers) > 2 {
+		ms = numbers[2]
+	}
+
+	at := platform_mouse()
+	steps := max(int(ms / 1000 * PAN_FPS), 1)
+	for _ in 0 ..< steps {
+		if numbers[0] != 0 {
+			dui.script_later(ctx, tprintf("hwheel:%v,%v|%v", at.x, at.y, numbers[0] / f32(steps)))
+		}
+		if numbers[1] != 0 {
+			dui.script_later(ctx, tprintf("wheel:%v,%v|%v", at.x, at.y, numbers[1] / f32(steps)))
+		}
+	}
+	return .Next
+}
+
+// bare:ID[,X,Y,W,H] draws frame ID alone, or that part of it, filling the window, for
+// `designobo screenshot`.
+@(private = "file")
+step_bare :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	parts := strings.split(arg, ",", tick_alloc())
+	id, _ := strconv.parse_i64(parts[0])
+	crop: Maybe([4]f64)
+	if len(parts) == 5 {
+		box: [4]f64
+		for i in 0 ..< 4 {
+			box[i], _ = strconv.parse_f64(parts[i + 1])
+		}
+		crop = box
+	}
+	if !open_bare(id, crop) {
+		say("no frame %q", arg)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_board :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	id, _ := strconv.parse_i64(arg)
+	if !open_board(id) {
+		say("no page %q", arg)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_boardfit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	board_fit(arg)
+	return .Next
+}
+
+@(private = "file")
+step_boxes :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	if !board_boxes(arg) {
+		say("can't write %s", arg)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_issues :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	if !board_issues(arg) {
+		say("can't write %s", arg)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_rects :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	if !board_rects(arg) {
+		say("can't write %s", arg)
+	}
+	return .Next
+}
+
+@(private = "file")
+step_record_real :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+	record_start(arg)
+	return .Next
+}
+
+@(private = "file")
+step_record_real_stop :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	record_stop()
+	return .Next
+}
+
+// Ends the script, and in a controlled run quits once the reply is sent.
+@(private = "file")
+step_quit :: proc(ctx: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+	control.quit = true
+	record_stop()
+	dui.script_stop(ctx)
+	return .Next
+}
+
+@(private = "file")
+platform_mouse :: proc() -> [2]f32 {
+	return dui_host.ctx.pointer.pos
+}
+
+// After each frame: a real-time recording takes the frame video_blit copied.
+script_after_frame :: proc() {
+	if script.record == nil {
+		return
+	}
+	if dui_frame_size() != {script.record_w, script.record_h} {
+		say("recording stopped: the window changed size")
+		record_stop()
+	} else if render.video_frame() {
+		script.record_frames += 1
+	}
+}
+
+// Writes a line to the real-time recording's log, stamped with its time in the video.
 log_line :: proc(format: string, args: ..any) {
 	if script.record_log == nil {
 		return
 	}
 
 	line := fmt.tprintf(format, ..args)
-	stamp: string
-	if script.record_real {
-		seconds := record_seconds()
-		minutes := int(seconds) / 60
-		stamp = fmt.tprintf("[%02d:%06.3f] %s\n", minutes, seconds - f64(minutes * 60), line)
-	} else {
-		seconds := f64(script.record_frames) / RECORD_FPS
-		minutes := int(seconds) / 60
-		stamp = fmt.tprintf("[%02d:%04.1f] %s\n", minutes, seconds - f64(minutes * 60), line)
-	}
-
+	seconds := record_seconds()
+	minutes := int(seconds) / 60
+	stamp := fmt.tprintf("[%02d:%06.3f] %s\n", minutes, seconds - f64(minutes * 60), line)
 	libc.fwrite(raw_data(stamp), 1, uint(len(stamp)), script.record_log)
 	libc.fflush(script.record_log)
-}
-
-@(private = "file")
-log_step :: proc(step: string) {
-	log_line("> %s", step)
-
-	command := step
-	if colon_at := strings.index_byte(step, ':'); colon_at >= 0 {
-		command = step[:colon_at]
-	}
-
-	switch command {
-	case "wait",
-	     "idle",
-	     "caption",
-	     "ticker",
-	     "record",
-	     "stop",
-	     "log",
-	     "snapshot",
-	     "state",
-	     "memory",
-	     "layers",
-	     "shot",
-	     "shotsize":
-		return
-	}
-
-	text := step
-	if strings.has_prefix(step, "note:") {
-		text = step[5:]
-	}
-
-	allocator := swap(&script.ticker_mem)
-	ticker := &script.ticker
-	ticker[0] = strings.clone(ticker[1], allocator)
-	ticker[1] = strings.clone(ticker[2], allocator)
-	ticker[2] = strings.clone(text, allocator)
-}
-
-// Stops the script: the steps after this one don't run.
-fail :: proc(format: string, args: ..any) {
-	say("error: %s", fmt.tprintf(format, ..args))
-	script.failed = true
-	clear(&script.pending)
-	clear(&script.added_steps)
-	script.next_step = len(script.steps)
-}
-
-settle :: proc(max_s: f64 = SETTLE_MAX_S) {
-	script.idle_since = now()
-	script.idle_max = max_s
-}
-
-@(private = "file")
-run :: proc(step: string) {
-	colon_at := strings.index_byte(step, ':')
-	command := step
-	arg := ""
-	if colon_at >= 0 {
-		command = step[:colon_at]
-		arg = step[colon_at + 1:]
-	}
-
-	platform.state.got_input = true
-
-	switch command {
-	case "click", "dbl", "rclick", "hover", "move", "glide", "drag", "down", "up", "expect":
-		// Aim at what the screen shows once it has settled after the step before.
-		if strings.contains(arg, "@") && !script.settled {
-			script.settled = true
-			later("%s", step)
-			settle(2)
-			return
-		}
-
-		script.settled = false
-	}
-
-	switch command {
-	case "shot":
-		script.shot = swap_clone(&script.shot_mem, arg)
-	case "shotsize":
-		parts := strings.split(arg, "x", tick_alloc())
-		if len(parts) == 2 {
-			w, _ := strconv.parse_int(parts[0])
-			h, _ := strconv.parse_int(parts[1])
-			script.shot_size = {u32(max(w, 1)), u32(max(h, 1))}
-		}
-	case "record":
-		path, real := arg, false
-		if strings.has_suffix(arg, ",real") {
-			path, real = strings.trim_suffix(arg, ",real"), true
-		}
-		record_start(path, real)
-	case "stop":
-		record_stop()
-
-	case "size":
-		parts := strings.split(arg, "x", tick_alloc())
-		if len(parts) == 2 {
-			w, _ := strconv.parse_int(parts[0])
-			h, _ := strconv.parse_int(parts[1])
-			_ = sdl.SetWindowSize(platform.state.window, i32(w), i32(h))
-			_ = sdl.SyncWindow(platform.state.window)
-		}
-
-	case "bare":
-		// bare:ID[,X,Y,W,H] draws frame ID alone, or that part of it, filling the window, for
-		// `designobo screenshot`.
-		parts := strings.split(arg, ",", tick_alloc())
-		id, _ := strconv.parse_i64(parts[0])
-		crop: Maybe([4]f64)
-		if len(parts) == 5 {
-			box: [4]f64
-			for i in 0 ..< 4 {
-				box[i], _ = strconv.parse_f64(parts[i + 1])
-			}
-			crop = box
-		}
-		if !open_bare(id, crop) {
-			say("no frame %q", arg)
-		}
-	case "board":
-		id, _ := strconv.parse_i64(arg)
-		if !open_board(id) {
-			say("no page %q", arg)
-		}
-	case "boardfit":
-		board_fit(arg)
-	case "boxes":
-		if !board_boxes(arg) {
-			say("can't write %s", arg)
-		}
-	case "issues":
-		if !board_issues(arg) {
-			say("can't write %s", arg)
-		}
-	case "rects":
-		if !board_rects(arg) {
-			say("can't write %s", arg)
-		}
-	case "home":
-		open_dashboard()
-
-	case "open":
-		index := find_named(app.projects[:], arg)
-		if index < 0 {
-			if app.screen != .Dashboard {
-				open_dashboard()
-			}
-			index = find_named(app.projects[:], arg)
-		}
-
-		if index < 0 {
-			say("no project %q", arg)
-		} else {
-			open_project(app.projects[index].id)
-			settle(OPEN_SETTLE_MAX_S)
-		}
-
-	case "page", "visit":
-		index := find_named(app.pages[:], arg)
-		if index < 0 {
-			say("no page %q", arg)
-		} else {
-			open_page(app.pages[index].id)
-			if command == "page" {
-				settle(OPEN_SETTLE_MAX_S)
-			}
-		}
-	case "cam", "camfit":
-		numbers := parse_numbers(arg)
-		if len(numbers) == 3 {
-			camera_on_page(numbers[0], numbers[1], numbers[2], command == "camfit")
-		}
-	case "camon":
-		numbers := parse_numbers(arg)
-		if len(numbers) != 2 || len(app.frames) == 0 {
-			break
-		}
-
-		screen_index := clamp(int(numbers[0]), 0, len(app.frames) - 1)
-		screen_frame := app.frames[screen_index]
-		frame_box := render.node_world_rect(frame_key(screen_frame.id)) or_break
-
-		canvas := canvas_rect()
-		zoom := f64(numbers[1])
-		center_x := frame_box[0] + frame_box[2] / 2 - f64(canvas.x + canvas.w / 2) / zoom
-		center_y := frame_box[1] + frame_box[3] / 2 - f64(canvas.y + canvas.h / 2) / zoom
-		render.camera_set_view(center_x, center_y, zoom)
-
-		camera_glide.active = false
-		camera_smooth = {}
-	case "select":
-		select_only(..strings.split(arg, ",", tick_alloc()))
-
-	case "tool":
-		switch arg {
-		case "move":
-			app.tool = .Move
-		case "hand":
-			app.tool = .Hand
-		}
-	case "focus":
-		set_focus(arg != "off")
-
-	case "frame":
-		// Selects the page's first frame whose name contains arg.
-		index := find_named(app.frames[:], arg)
-		if index < 0 {
-			say("no frame %q", arg)
-		} else {
-			select_only(frame_key(app.frames[index].id))
-		}
-	case "fit":
-		fit_view()
-	case "snapshot":
-		say_snapshot()
-
-	case "expect":
-		absent := strings.has_prefix(arg, "!")
-		spec := strings.trim_prefix(strings.trim_prefix(arg, "!"), "@")
-		target, found := find_target(spec)
-		if absent && found {
-			fail("%s %q is on screen", target.role, target.label)
-		} else if !absent && !found {
-			fail("nothing on screen matches %q", spec)
-		}
-
-	case "move", "hover":
-		positions, _ := points(arg, 1) or_break
-		if command == "hover" && record_demo() {
-			later("glide:%v,%v", positions[0].x, positions[0].y)
-		} else {
-			feed_move(positions[0])
-		}
-
-	case "glide":
-		// glide:P[,ms] moves the pointer there smoothly, as a person would.
-		positions, rest := points(arg, 1) or_break
-		to := positions[0]
-		from := platform.state.mouse
-		ms := travel_ms(from, to)
-		if len(rest) > 0 {
-			ms = rest[0]
-		}
-
-		steps := max(int(ms / 1000 * RECORD_FPS), 1)
-
-		for k in 1 ..= steps {
-			t := f32(k) / f32(steps)
-			eased := t * t * (3 - 2 * t)
-			later("move:%v,%v", from.x + (to.x - from.x) * eased, from.y + (to.y - from.y) * eased)
-		}
-	case "note", "log":
-	// Logged as steps (log_step).
-	case "ticker":
-		script.no_ticker = arg == "off"
-	case "caption":
-		script.caption = swap_clone(&script.caption_mem, arg)
-
-	case "down", "up":
-		// down:P, glides, then up:P drag by hand, looking at the screen between the steps.
-		positions, _ := points(arg, 1) or_break
-		if travel(command, positions[0]) {
-			break
-		}
-
-		feed_move(positions[0])
-		feed_button(sdl.BUTTON_LEFT, command == "down", positions[0])
-
-	case "press":
-		numbers := parse_numbers(arg)
-		at := [2]f32{numbers[0], numbers[1]}
-		feed_move(at)
-		feed_button(sdl.BUTTON_LEFT, true, at, int(numbers[2]))
-
-	case "click", "dbl":
-		positions, _ := points(arg, 1) or_break
-		point := positions[0]
-		if travel(command, point) {
-			break
-		}
-
-		feed_move(point)
-
-		times := 2
-		if command == "click" {
-			times = 1
-		}
-
-		for k in 1 ..= times {
-			later("press:%v,%v,%d", point.x, point.y, k)
-			later("up:%v,%v", point.x, point.y)
-		}
-	case "back":
-		platform.state.nav_button = -1
-	case "forward":
-		platform.state.nav_button = 1
-
-	case "rclick":
-		positions, _ := points(arg, 1) or_break
-		if travel(command, positions[0]) {
-			break
-		}
-
-		feed_move(positions[0])
-		feed_button(sdl.BUTTON_RIGHT, true, positions[0])
-		feed_button(sdl.BUTTON_RIGHT, false, positions[0])
-
-	case "drag":
-		positions, rest := points(arg, 2) or_break
-		from := positions[0]
-		to := positions[1]
-
-		duration_arg := ""
-		if len(rest) > 0 {
-			duration_arg = tprintf(",%v", rest[0])
-		}
-		travel_rest := tprintf(",%v,%v%s", to.x, to.y, duration_arg)
-		if travel("drag", from, travel_rest) {
-			break
-		}
-
-		ms: f32 = 300
-		if len(rest) > 0 {
-			ms = rest[0]
-		}
-
-		steps := max(int(ms / 1000 * RECORD_FPS), 2)
-		later("down:%v,%v", from.x, from.y)
-
-		for k in 1 ..= steps {
-			t := f32(k) / f32(steps)
-			eased := t * t * (3 - 2 * t)
-			later("move:%v,%v", from.x + (to.x - from.x) * eased, from.y + (to.y - from.y) * eased)
-		}
-
-		later("up:%v,%v", to.x, to.y)
-
-	case "type":
-		if record_demo() && strings.rune_count(arg) > 1 {
-			for typed_char in arg {
-				later("type:%c", typed_char)
-				later("wait:45")
-			}
-			break
-		}
-
-		event: sdl.Event
-		event.type = .TEXT_INPUT
-		event.text.text = strings.clone_to_cstring(arg, tick_alloc())
-		platform.platform_event(&event)
-
-	case "drop":
-		parts := strings.split_n(arg, ",", 3, tick_alloc())
-		if len(parts) == 3 {
-			x, _ := strconv.parse_f32(parts[0])
-			y, _ := strconv.parse_f32(parts[1])
-			append(&platform.state.drops, strings.clone(parts[2]))
-			platform.state.drop_at = {x, y}
-			feed_move({x, y})
-		}
-
-	case "key":
-		key, mods := key_named(arg)
-		feed_key(key, mods)
-		platform.state.mods = mods
-
-	case "wheel":
-		numbers := parse_numbers(arg)
-		wheel_y: f32 = 0
-		if len(numbers) > 1 {
-			wheel_y = numbers[1]
-		}
-
-		platform.state.wheel = {numbers[0], wheel_y}
-		platform.state.wheel_px = {f64(platform.state.wheel.x), f64(platform.state.wheel.y)}
-		platform.state.wheel_mods = {}
-		if len(numbers) >= 4 {
-			feed_move({numbers[2], numbers[3]})
-		}
-
-	case "notch":
-		numbers := parse_numbers(arg)
-		platform.state.wheel = {0, numbers[0] * NOTCH_WHEEL}
-		platform.state.wheel_px = {0, f64(numbers[0]) * NOTCH_PX}
-		platform.state.wheel_step = true
-
-		notch_mods: Mods
-		if len(numbers) > 3 && numbers[3] != 0 {
-			notch_mods = {.Cmd}
-		}
-		platform.state.wheel_mods = notch_mods
-
-		if len(numbers) >= 3 {
-			feed_move({numbers[1], numbers[2]})
-		}
-
-	case "zoom":
-		numbers := parse_numbers(arg)
-		platform.state.wheel = {0, numbers[0]}
-		platform.state.wheel_px = {0, f64(numbers[0])}
-		platform.state.wheel_mods = {.Cmd}
-		if len(numbers) >= 3 {
-			feed_move({numbers[1], numbers[2]})
-		}
-
-	case "pinch":
-		numbers := parse_numbers(arg)
-		platform.state.pinch = numbers[0]
-		if len(numbers) >= 3 {
-			feed_move({numbers[1], numbers[2]})
-		}
-
-	case "pan":
-		numbers := parse_numbers(arg)
-		ms: f32 = 400
-		if len(numbers) > 2 {
-			ms = numbers[2]
-		}
-
-		steps := max(int(ms / 1000 * RECORD_FPS), 1)
-		for _ in 0 ..< steps {
-			later("wheel:%v,%v", numbers[0] / f32(steps), numbers[1] / f32(steps))
-		}
-
-	case "wait":
-		if arg != "" {
-			ms, _ := strconv.parse_f64(arg)
-			script.wait_until = now() + ms / 1000
-		}
-	case "idle":
-		if arg == "" {
-			settle()
-		} else {
-			max_s, _ := strconv.parse_f64(arg)
-			settle(max_s)
-		}
-	case "hold":
-		ms, _ := strconv.parse_f64(arg)
-		script.hold_until = render.real_ms() + ms
-	case "state":
-		say_state()
-	case "memory":
-		say_memory()
-	case "layers":
-		for listed_frame in app.frames {
-			key := frame_key(listed_frame.id)
-			say("%s %q at %.0f,%.0f", key, listed_frame.name, listed_frame.x, listed_frame.y)
-
-			if row_count := render.layer_rows(key); row_count > 0 {
-				rows := strings.clone(string(render.state.editor.out[:]), tick_alloc())
-				for line in strings.split_lines(rows, tick_alloc()) {
-					parts := strings.split(line, "\t", tick_alloc())
-					depth, _ := strconv.parse_int(parts[3])
-					indent := strings.repeat("  ", depth, tick_alloc())
-					say("%s%s %q (%s)", indent, parts[0], parts[1], parts[2])
-				}
-			}
-		}
-
-	case "quit":
-		control.quit = true
-		if !control.enabled {
-			platform.state.quit = true
-		}
-	case:
-		say("unknown step %q", step)
-	}
 }
 
 @(private = "file")
@@ -900,7 +583,13 @@ say_memory :: proc() {
 
 	say("memory %-9s %-24s %10s %9s", "area", "what", "MB", "count")
 	for line in lines {
-		say("memory %-9s %-24s %10.1f %9d", line.area, line.name, f64(line.bytes) / (1 << 20), line.count)
+		say(
+			"memory %-9s %-24s %10.1f %9d",
+			line.area,
+			line.name,
+			f64(line.bytes) / (1 << 20),
+			line.count,
+		)
 	}
 }
 
@@ -917,7 +606,7 @@ open_page_name :: proc() -> string {
 }
 
 say_state :: proc() {
-	say("cursor %v", platform.state.cursor)
+	say("cursor %v", dui_host.ctx.out.cursor)
 	license := license_ui.license
 	say("license %v, machine %q, name %q", license_status(license), license.machine, license.name)
 
@@ -953,7 +642,12 @@ say_state :: proc() {
 			app.tool,
 		)
 
-		say("camera %.1f,%.1f zoom %.3f", render.state.camera.x, render.state.camera.y, render.state.camera.zoom)
+		say(
+			"camera %.1f,%.1f zoom %.3f",
+			render.state.camera.x,
+			render.state.camera.y,
+			render.state.camera.zoom,
+		)
 		say("selection: %s", strings.join(app.selection[:], ", ", tick_alloc()))
 		for id in app.selection {
 			box := render.node_world_rect(id) or_continue
@@ -964,7 +658,11 @@ say_state :: proc() {
 			text_len := render.text_edit_state()
 			edited_text := string(render.state.editor.out[:text_len])
 			last_line_start := strings.last_index_byte(edited_text, '\n') + 1
-			say("editing text of %s: %q", string(render.state.text_edit.id[:]), edited_text[last_line_start:])
+			say(
+				"editing text of %s: %q",
+				string(render.state.text_edit.id[:]),
+				edited_text[last_line_start:],
+			)
 		}
 
 		say("undo %d, redo %d", len(app.undo), len(app.redo))
@@ -1182,78 +880,6 @@ find_target :: proc(spec: string) -> (Target, bool) {
 	return {}, false
 }
 
-// Reads count points (x,y or @target) from text, then any numbers after them.
-@(private = "file")
-points :: proc(text: string, count: int) -> ([dynamic][2]f32, [dynamic]f32, bool) {
-	positions := make([dynamic][2]f32, tick_alloc())
-	rest := make([dynamic]f32, tick_alloc())
-	parts := strings.split(text, ",", tick_alloc())
-	part_index := 0
-
-	for len(positions) < count {
-		if part_index >= len(parts) {
-			fail("%q needs %d points", text, count)
-			return positions, rest, false
-		}
-
-		part := strings.trim_space(parts[part_index])
-
-		if strings.has_prefix(part, "@") {
-			target, found := find_target(part[1:])
-			if !found {
-				fail("nothing on screen matches %q", part)
-				return positions, rest, false
-			}
-
-			append(&positions, center(target.rect))
-			part_index += 1
-		} else {
-			if part_index + 1 >= len(parts) {
-				fail("%q needs %d points", text, count)
-				return positions, rest, false
-			}
-
-			x, _ := strconv.parse_f32(part)
-			y, _ := strconv.parse_f32(strings.trim_space(parts[part_index + 1]))
-			append(&positions, [2]f32{x, y})
-			part_index += 2
-		}
-	}
-
-	for ; part_index < len(parts); part_index += 1 {
-		number, _ := strconv.parse_f32(strings.trim_space(parts[part_index]))
-		append(&rest, number)
-	}
-
-	return positions, rest, true
-}
-
-@(private = "file")
-travel_ms :: proc(from, to: [2]f32) -> f32 {
-	delta := to - from
-	distance := f32(abs(delta.x) + abs(delta.y))
-	return clamp(GLIDE_MIN_MS + GLIDE_MS_PER_POINT * distance, GLIDE_MIN_MS, GLIDE_MAX_MS)
-}
-
-// While recording, the pointer first travels to point and rests a moment; then the step runs
-// again with coordinates. False when it's there already, or not recording.
-@(private = "file")
-travel :: proc(command: string, point: [2]f32, rest := "") -> bool {
-	if !record_demo() {
-		return false
-	}
-
-	delta := point - platform.state.mouse
-	if abs(delta.x) + abs(delta.y) < TRAVEL_MIN_DISTANCE {
-		return false
-	}
-
-	later("glide:%v,%v", point.x, point.y)
-	later("wait:140")
-	later("%s:%v,%v%s", command, point.x, point.y, rest)
-	return true
-}
-
 say_snapshot :: proc() {
 	switch app.screen {
 	case .Dashboard:
@@ -1275,7 +901,11 @@ say_snapshot :: proc() {
 
 	allocator := swap(&script.snapshot_refs_mem)
 	for target in targets {
-		ref := Ref{target.id, strings.clone(target.role, allocator), strings.clone(target.label, allocator)}
+		ref := Ref {
+			target.id,
+			strings.clone(target.role, allocator),
+			strings.clone(target.label, allocator),
+		}
 		append(&script.snapshot_refs, ref)
 
 		target_center := center(target.rect)
@@ -1290,70 +920,16 @@ say_snapshot :: proc() {
 		}
 
 		ref_number := len(script.snapshot_refs)
-		say("e%d %s %q %.0f,%.0f%s", ref_number, target.role, label, target_center.x, target_center.y, focused)
+		say(
+			"e%d %s %q %.0f,%.0f%s",
+			ref_number,
+			target.role,
+			label,
+			target_center.x,
+			target_center.y,
+			focused,
+		)
 	}
-}
-
-// Before a frame: ask the host for its pixels when a shot wants them.
-script_before_tick :: proc() {
-	if script.shot != "" {
-		render.host.capture = true
-	}
-}
-
-script_after_tick :: proc() {
-	if script.record != nil {
-		size_changed := render.host.frame_w != script.record_w || render.host.frame_h != script.record_h
-		if size_changed {
-			say("recording stopped: the window changed size")
-			record_stop()
-		} else if script.record_real {
-			if render.video_frame() {
-				script.record_frames += 1
-			}
-		} else if render.video_frame() {
-			script.record_frames += 1
-			render.clock.ms += RECORD_FRAME_MS
-
-			// Loads run in real time: while a step waits for them, frames keep the video's pace.
-			if script.idle_since > 0 {
-				wait_ms := script.record_last_ms + RECORD_FRAME_MS - render.real_ms()
-				if wait_ms > 0 {
-					sdl.Delay(u32(wait_ms))
-					render.sched_waited(wait_ms)
-				}
-			}
-
-			script.record_last_ms = render.real_ms()
-		}
-	}
-
-	if render.host.pixels == nil {
-		return
-	}
-
-	w := render.host.pixels_w
-	h := render.host.pixels_h
-
-	if script.shot != "" {
-		pixels := render.host.pixels
-		if script.shot_size != {} && script.shot_size != {w, h} {
-			pixels = resample(pixels, w, h, script.shot_size.x, script.shot_size.y)
-			w, h = script.shot_size.x, script.shot_size.y
-		}
-		script.shot_size = {}
-
-		if strings.has_suffix(script.shot, ".tif") {
-			save_tiff(script.shot, pixels, w, h)
-		} else {
-			save_png(script.shot, pixels, w, h)
-		}
-
-		say("shot %s (%dx%d)", script.shot, w, h)
-		script.shot = ""
-	}
-
-	render.host.pixels = nil
 }
 
 @(private = "file")
@@ -1363,14 +939,8 @@ record_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
 	}
 
 	libc.fwrite(raw_data(pixels), 1, uint(len(pixels)), script.record)
-	if script.record_real {
-		log_line("frame %d at %.3f", script.record_sunk, f64(at) / 1e6 + script.record_wall_ms)
-		script.record_sunk += 1
-	}
-}
-
-record_demo :: proc() -> bool {
-	return script.record != nil && !script.record_real
+	log_line("frame %d at %.3f", script.record_sunk, f64(at) / 1e6 + script.record_wall_ms)
+	script.record_sunk += 1
 }
 
 resample :: proc(pixels: []u8, from_w, from_h, w, h: u32) -> []u8 {
@@ -1407,7 +977,9 @@ resample :: proc(pixels: []u8, from_w, from_h, w, h: u32) -> []u8 {
 
 			taps := f32(taps_x * taps_y)
 			for channel in 0 ..< 4 {
-				scaled[(y * int(w) + x) * 4 + channel] = u8(clamp(sum[channel] / taps + 0.5, 0, 255))
+				scaled[(y * int(w) + x) * 4 + channel] = u8(
+					clamp(sum[channel] / taps + 0.5, 0, 255),
+				)
 			}
 		}
 	}
@@ -1493,7 +1065,7 @@ save_tiff :: proc(path: string, pixels: []u8, w, h: u32) {
 	}
 }
 
-record_start :: proc(path: string, real := false) {
+record_start :: proc(path: string) {
 	if script.record != nil {
 		record_stop()
 	}
@@ -1507,16 +1079,12 @@ record_start :: proc(path: string, real := false) {
 		_ = os.make_directory_all(dir)
 	}
 
-	script.record_real = real
 	script.record_sunk = 0
 	script.record_start_ms = render.real_ms()
 	script.record_wall_ms = f64(time.to_unix_nanoseconds(time.now())) / 1e6 - render.real_ms()
-	fps := RECORD_FPS
-	if real {
-		fps = int(1000 / render.scheduler.period + 0.5)
-	}
+	fps := int(1000 / render.sched.period + 0.5)
 
-	video_w, video_h, bgra := render.video_start(max(u32), record_sink)
+	video_w, video_h, bgra := render.video_start(dui_frame_size(), max(u32), record_sink)
 
 	pixel_format := "rgba"
 	if bgra {
@@ -1535,8 +1103,7 @@ record_start :: proc(path: string, real := false) {
 	// A failed ffmpeg must stop the recording, not kill the app on the next write.
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	script.record = (^libc.FILE)(posix.popen(ffmpeg_command, "w"))
-	script.record_w = render.host.frame_w
-	script.record_h = render.host.frame_h
+	script.record_w, script.record_h = dui_frame_size().x, dui_frame_size().y
 	script.record_frames = 0
 
 	if script.record == nil {
@@ -1548,10 +1115,6 @@ record_start :: proc(path: string, real := false) {
 	script.record_path = swap_clone(&script.record_mem, path)
 	log_path := fmt.ctprintf("%s.log", strings.trim_suffix(path, ".mp4"))
 	script.record_log = libc.fopen(log_path, "w")
-	script.ticker = {}
-	if !real {
-		render.clock_start()
-	}
 	say("recording %s", path)
 }
 
@@ -1565,12 +1128,7 @@ record_stop :: proc() {
 	render.video_stop()
 	posix.pclose((^posix.FILE)(script.record))
 	script.record = nil
-	render.clock_stop()
-	seconds := f64(script.record_frames) / RECORD_FPS
-	if script.record_real {
-		seconds = record_seconds()
-	}
-	say("recorded %d frames (%.1f s)", script.record_frames, seconds)
+	say("recorded %d frames (%.1f s)", script.record_frames, record_seconds())
 
 	if script.record_log != nil {
 		libc.fclose(script.record_log)
@@ -1604,94 +1162,6 @@ record_seconds :: proc() -> f64 {
 sh_quote :: proc(text: string) -> string {
 	escaped, _ := strings.replace_all(text, "'", `'\''`, context.temp_allocator)
 	return strings.concatenate({"'", escaped, "'"}, context.temp_allocator)
-}
-
-// Recordings show where the pointer is (a touch-style dot, bigger while pressed) and a caption.
-script_overlay :: proc() {
-	if !record_demo() {
-		return
-	}
-
-	ctx := &dui_host.ctx
-	if script.caption != "" {
-		pill := dui.Box {
-			position = .Absolute,
-			anchor = {0.5, 0},
-			pivot = {0.5, 0},
-			offset = {0, 24},
-			height = dui.fixed(44),
-			padding = dui.pad(20, 0),
-			justify = .Center,
-			radius = 22,
-			fill = look.shade(theme.HUD, 235),
-			border = theme.LINE,
-			border_width = 1,
-			shadow = {color = look.shade(theme.BLACK, 120), offset = {0, 8}, blur = 24},
-		}
-		if dui.column(ctx, pill) {
-			_ = dk_label(script.caption, {weight = .Medium})
-		}
-	}
-
-	if !script.no_ticker {
-		ticker := dui.Box {
-			position = .Absolute,
-			anchor   = {0, 1},
-			pivot    = {0, 1},
-			offset   = {16, -16},
-			gap      = 4,
-		}
-		if dui.column(ctx, ticker) {
-			for ticker_step, i in script.ticker {
-				if ticker_step == "" {
-					continue
-				}
-
-				is_newest := i == len(script.ticker) - 1
-				fill_alpha: u8 = 120
-				tone := look.Tone.Secondary
-				if is_newest {
-					fill_alpha = 200
-					tone = .Warning
-				}
-
-				step_box := dui.Box {
-					height  = dui.fixed(24),
-					padding = dui.pad(8, 0),
-					justify = .Center,
-					radius  = 6,
-					fill    = look.shade(theme.BLACK, fill_alpha),
-					key     = u64(i),
-				}
-				if dui.column(ctx, step_box) {
-					_ = dk_label(
-						ticker_step,
-						{variant = .Label, tone = tone, width = dui.fit(0, platform.state.w / 2)},
-					)
-				}
-			}
-		}
-	}
-
-	dot_size: f32 = 22
-	dot_alpha: u8 = 110
-	if platform.state.down {
-		dot_size = 30
-		dot_alpha = 150
-	}
-
-	mouse := platform.state.mouse
-	dot := dui.Box {
-		position     = .Absolute,
-		offset       = {mouse.x - dot_size / 2, mouse.y - dot_size / 2},
-		width        = dui.fixed(dot_size),
-		height       = dui.fixed(dot_size),
-		radius       = dot_size / 2,
-		fill         = look.shade(theme.WHITE, dot_alpha),
-		border       = look.shade(theme.BLACK, 140),
-		border_width = 2,
-	}
-	_ = dui.leaf(ctx, dot)
 }
 
 find_named :: proc(items: []$T, wanted: string) -> int {

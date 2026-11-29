@@ -14,7 +14,7 @@ tools/profile.nu spikes DIR [MS [FUNC]]    CPU of frames whose work is over MS (
 tools/profile.nu smooth [OPTIONS]          the smoothness gate, see tools/PROFILING.md (--help for options)
 tools/profile.nu smooth-fixture [DB]       build the gate's fixture databases from DB (tmp/dev.db)
 
-STEP xN repeats the step before it N times in all: wheel:3,2,900,500 x60"
+STEP xN repeats the step before it N times in all: wheel:900,500|2|3 x60"
 
 const llvm = "/opt/homebrew/opt/llvm@21/bin"
 
@@ -269,8 +269,8 @@ def --wrapped "main mem" [...steps: string] {
     setup
     locked {
         let p = prepare mem $steps
-        let states = ($p.steps | split row "state" | length) - 1
-        let pid = with-env {MallocStackLogging: 1, DESIGNOBO_DO: $"($p.steps);memory;state;wait:600000;quit"} {
+        let states = ($p.steps | split row "status" | length) - 1
+        let pid = with-env {MallocStackLogging: 1, DESIGNOBO_DO: $"($p.steps);memory;status;wait:600000;quit"} {
             detach $"($p.dir)/app.log" $p.bin
         }
         while (open --raw $"($p.dir)/app.log" | lines | where { str contains "last frame" } | length) <= $states {

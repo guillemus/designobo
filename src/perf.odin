@@ -11,7 +11,6 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:strings"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
 PERF_HISTORY :: 120
 PERF_REFRESH :: 0.25
@@ -65,7 +64,7 @@ perf_load :: proc() {
 }
 
 perf_keys :: proc() {
-	if !take_key(sdl.K_F, {.Ctrl}) {
+	if !take_key(.F, {.Ctrl}) {
 		return
 	}
 
@@ -102,7 +101,11 @@ memory_lines :: proc(lines: ^[dynamic]render.Mem_Line, allocator: runtime.Alloca
 	lines^ = make([dynamic]render.Mem_Line, allocator)
 	render.memory_report(lines)
 
-	add_arena_line :: proc(lines: ^[dynamic]render.Mem_Line, name: string, used_arena: ^virtual.Arena) {
+	add_arena_line :: proc(
+		lines: ^[dynamic]render.Mem_Line,
+		name: string,
+		used_arena: ^virtual.Arena,
+	) {
 		append(lines, render.Mem_Line{"app", name, int(used_arena.total_used), 0})
 	}
 
@@ -168,14 +171,21 @@ perf_refresh :: proc() {
 
 	if recent_count > 0 {
 		cpu_average := cpu_sum / f32(recent_count)
-		perf.cpu_len = len(fmt.bprintf(perf.cpu[:], "cpu %.1f ms · max %.1f", cpu_average, cpu_max))
+		perf.cpu_len = len(
+			fmt.bprintf(perf.cpu[:], "cpu %.1f ms · max %.1f", cpu_average, cpu_max),
+		)
 	} else {
 		perf.cpu_len = len(fmt.bprintf(perf.cpu[:], "cpu —"))
 	}
 
 	footprint_mb := megabytes(prof.footprint())
 	designs_mb := megabytes(u64(app.designs_arena.total_used))
-	ram_text := fmt.bprintf(perf.ram[:], "RAM %.0f MB · designs %.0f MB", footprint_mb, designs_mb)
+	ram_text := fmt.bprintf(
+		perf.ram[:],
+		"RAM %.0f MB · designs %.0f MB",
+		footprint_mb,
+		designs_mb,
+	)
 	perf.ram_len = len(ram_text)
 
 	nodes_buffer: [16]u8
@@ -201,14 +211,17 @@ perf_overlay :: proc() {
 		perf_refresh()
 		perf.shown_at = clock.time
 	}
-	wake_in(PERF_REFRESH)
+	// Scripted runs refresh it only on frames they make, so idle settles.
+	if !dui.scripted(dui_host.ctx) {
+		wake_in(PERF_REFRESH)
+	}
 
 	area := Rect{0, 0, platform.state.w, platform.state.h}
 	if app.screen == .Editor {
 		area = canvas_rect()
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	panel := dui.Box {
 		position = .Absolute,
 		offset = {area.x + area.w - 12 - PERF_PANEL_W, area.y + 64},

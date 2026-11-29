@@ -451,7 +451,8 @@ read_start_tag :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 	attr_count := len(tokenizer.attr)
 	slash_at := tokenizer.raw.end - 2
 	ends_with_slash := !tokenizer.err && tokenizer.input[slash_at] == '/'
-	slash_is_in_last_value := attr_count > 0 && slash_at == tokenizer.attr[attr_count - 1][1].end - 1
+	slash_is_in_last_value :=
+		attr_count > 0 && slash_at == tokenizer.attr[attr_count - 1][1].end - 1
 	if ends_with_slash && !slash_is_in_last_value {
 		return .Self_Closing
 	}
@@ -884,7 +885,8 @@ unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
 		char := text[cursor]
 		cursor += 1
 
-		is_alphanumeric := 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || '0' <= char && char <= '9'
+		is_alphanumeric :=
+			'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || '0' <= char && char <= '9'
 		if is_alphanumeric {
 			continue
 		}
@@ -1110,7 +1112,18 @@ pop :: proc(parser: ^Parser) -> ^Html_Node {
 
 @(private = "file")
 generate_implied_end_tags :: proc(parser: ^Parser, exceptions: ..string) {
-	implied_end_tags := []string{"dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"}
+	implied_end_tags := []string {
+		"dd",
+		"dt",
+		"li",
+		"optgroup",
+		"option",
+		"p",
+		"rb",
+		"rp",
+		"rt",
+		"rtc",
+	}
 
 	index := len(parser.open_elements) - 1
 	loop: for ; index >= 0; index -= 1 {
@@ -1353,7 +1366,10 @@ is_special :: proc(node: ^Html_Node) -> bool {
 			}
 		}
 	case "math":
-		return slice.contains([]string{"mi", "mo", "mn", "ms", "mtext", "annotation-xml"}, node.data)
+		return slice.contains(
+			[]string{"mi", "mo", "mn", "ms", "mtext", "annotation-xml"},
+			node.data,
+		)
 	case "svg":
 		return slice.contains([]string{"foreignObject", "desc", "title"}, node.data)
 	}
@@ -1387,7 +1403,10 @@ html_integration_point :: proc(node: ^Html_Node) -> bool {
 
 @(private = "file")
 mathml_text_integration_point :: proc(node: ^Html_Node) -> bool {
-	return node.namespace == "math" && slice.contains([]string{"mi", "mo", "mn", "ms", "mtext"}, node.data)
+	return(
+		node.namespace == "math" &&
+		slice.contains([]string{"mi", "mo", "mn", "ms", "mtext"}, node.data) \
+	)
 }
 
 @(private = "file")
@@ -1598,7 +1617,8 @@ in_foreign_content :: proc(parser: ^Parser) -> bool {
 	token_data := parser.token.data
 
 	if mathml_text_integration_point(current) {
-		is_html_start_tag := token_type == .Start_Tag && token_data != "mglyph" && token_data != "malignmark"
+		is_html_start_tag :=
+			token_type == .Start_Tag && token_data != "mglyph" && token_data != "malignmark"
 		if is_html_start_tag {
 			return false
 		}
@@ -1798,7 +1818,10 @@ in_body :: proc(parser: ^Parser) -> bool {
 		     "th",
 		     "thead",
 		     "tr":
-			is_table_part := !slice.contains([]string{"html", "body", "frameset", "head", "frame"}, tag)
+			is_table_part := !slice.contains(
+				[]string{"html", "body", "frameset", "head", "frame"},
+				tag,
+			)
 			if is_table_part && in_scope(parser, .Table, "table") {
 				table_start_tag(parser)
 			}
@@ -1844,7 +1867,8 @@ in_body :: proc(parser: ^Parser) -> bool {
 			pop_until(parser, .Button, "p")
 			current := top(parser)
 			is_heading :=
-				slice.contains([]string{"h1", "h2", "h3", "h4", "h5", "h6"}, current.data) && current.namespace == ""
+				slice.contains([]string{"h1", "h2", "h3", "h4", "h5", "h6"}, current.data) &&
+				current.namespace == ""
 			if is_heading {
 				pop(parser)
 			}
@@ -1870,7 +1894,8 @@ in_body :: proc(parser: ^Parser) -> bool {
 
 				if same_item {
 					resize(&parser.open_elements, i)
-				} else if slice.contains([]string{"address", "div", "p"}, element.data) || !is_special(element) {
+				} else if slice.contains([]string{"address", "div", "p"}, element.data) ||
+				   !is_special(element) {
 					continue
 				}
 				break
@@ -2068,7 +2093,20 @@ in_body :: proc(parser: ^Parser) -> bool {
 			pop_until(parser, .Default, tag)
 		case "h1", "h2", "h3", "h4", "h5", "h6":
 			pop_until(parser, .Default, "h1", "h2", "h3", "h4", "h5", "h6")
-		case "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u":
+		case "a",
+		     "b",
+		     "big",
+		     "code",
+		     "em",
+		     "font",
+		     "i",
+		     "nobr",
+		     "s",
+		     "small",
+		     "strike",
+		     "strong",
+		     "tt",
+		     "u":
 			end_tag_formatting(parser, tag)
 		case "applet", "marquee", "object", "template":
 			if pop_until(parser, .Default, tag) {
@@ -2343,7 +2381,10 @@ html_parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 			break
 		}
 		if len(parser.open_elements) > MAX_OPEN_ELEMENTS {
-			return nil, limit_error("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
+			return nil, limit_error(
+				"elements nest more than %d levels deep; flatten the structure",
+				MAX_DEPTH,
+			)
 		}
 	}
 
@@ -2377,7 +2418,12 @@ Written_Element :: struct {
 }
 
 @(private = "file")
-check_token :: proc(check: ^Html_Check, current_token: Token, at, end: int, duplicate_attr: string) {
+check_token :: proc(
+	check: ^Html_Check,
+	current_token: Token,
+	at, end: int,
+	duplicate_attr: string,
+) {
 	if check.problem != "" {
 		return
 	}
@@ -2531,7 +2577,9 @@ check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
 
 	for written, i in check.written {
 		built_matches :=
-			i < len(built) && strings.equal_fold(built[i].node.data, written.tag) && built[i].depth == written.depth
+			i < len(built) &&
+			strings.equal_fold(built[i].node.data, written.tag) &&
+			built[i].depth == written.depth
 		if built_matches {
 			built[i].node.at = written.at
 			continue
@@ -2547,7 +2595,10 @@ check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
 
 	if len(built) > len(check.written) {
 		added := built[len(check.written)].node
-		return fmt.aprintf("the HTML parser added <%s>, which is not written; write the full structure", added.data)
+		return fmt.aprintf(
+			"the HTML parser added <%s>, which is not written; write the full structure",
+			added.data,
+		)
 	}
 
 	return ""
@@ -2649,7 +2700,16 @@ child_text_literal :: proc(node: ^Html_Node) -> bool {
 		return false
 	}
 
-	raw_text_tags := []string{"iframe", "noembed", "noframes", "noscript", "plaintext", "script", "style", "xmp"}
+	raw_text_tags := []string {
+		"iframe",
+		"noembed",
+		"noframes",
+		"noscript",
+		"plaintext",
+		"script",
+		"style",
+		"xmp",
+	}
 	if !slice.contains(raw_text_tags, node.data) {
 		return false
 	}
@@ -2724,7 +2784,9 @@ render_node :: proc(builder: ^strings.Builder, node: ^Html_Node, stop: ^bool) ->
 
 	first_child := node.first_child
 	starts_with_newline :=
-		first_child != nil && first_child.type == .Text && strings.has_prefix(first_child.data, "\n")
+		first_child != nil &&
+		first_child.type == .Text &&
+		strings.has_prefix(first_child.data, "\n")
 	if starts_with_newline && slice.contains([]string{"pre", "listing", "textarea"}, node.data) {
 		strings.write_byte(builder, '\n')
 	}

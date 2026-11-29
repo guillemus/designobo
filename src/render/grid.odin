@@ -251,7 +251,9 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 		cursor_row := 0
 		cursor_column := 0
 
-		for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := grid_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			if !in_flow(grid_node, child) {
 				continue
@@ -279,7 +281,14 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 				}
 
 				cursor_column = column
-				for !cells_free(column_count, row_count, cursor_row, column, row_span, column_span) {
+				for !cells_free(
+					    column_count,
+					    row_count,
+					    cursor_row,
+					    column,
+					    row_span,
+					    column_span,
+				    ) {
 					cursor_row += 1
 				}
 
@@ -288,7 +297,14 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 			case pass == 2 && !row_set:
 				for {
 					for cursor_column + column_span <= column_count &&
-					    !cells_free(column_count, row_count, cursor_row, cursor_column, row_span, column_span) {
+					    !cells_free(
+							    column_count,
+							    row_count,
+							    cursor_row,
+							    cursor_column,
+							    row_span,
+							    column_span,
+						    ) {
 						cursor_column += 1
 					}
 
@@ -335,7 +351,9 @@ grid_arrange :: proc(frame: ^Frame, grid_idx: int, available: f32, definite: boo
 	}
 
 	used := 0
-	for child_idx := grid_idx + 1; child_idx < int(grid_node.end); child_idx = int(frame.nodes[child_idx].end) {
+	for child_idx := grid_idx + 1;
+	    child_idx < int(grid_node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		if !in_flow(grid_node, child) {
 			continue
@@ -357,7 +375,12 @@ grid_arrange :: proc(frame: ^Frame, grid_idx: int, available: f32, definite: boo
 // What an item asks of its tracks on an axis: its min-content and max-content contributions and
 // its minimum contribution (CSS min-width: auto of a grid item), margins included.
 @(private = "file")
-contributions :: proc(item: ^Node, horizontal: bool) -> (min_content_size, max_content_size, minimum: f32) {
+contributions :: proc(
+	item: ^Node,
+	horizontal: bool,
+) -> (
+	min_content_size, max_content_size, minimum: f32,
+) {
 	if !horizontal {
 		height := preferred_h(item) + margin_y(item)
 		return height, height, height
@@ -374,7 +397,9 @@ contributions :: proc(item: ^Node, horizontal: bool) -> (min_content_size, max_c
 		minimum = 0
 	}
 
-	return min_contribution(item) + margins, preferred_w(item) + margins, clamp_w(item, minimum) + margins
+	return min_contribution(item) + margins,
+		preferred_w(item) + margins,
+		clamp_w(item, minimum) + margins
 }
 
 // Sizes `count` tracks of grid `grid_idx` on one axis into out. `available` is the content box
@@ -489,7 +514,13 @@ grid_size_tracks :: proc(
 		track_sizing := &sizing[first_track]
 		#partial switch track_sizing.min.unit {
 		case .Auto:
-			item_minimum := auto_min(min_content_size, max_content_size, minimum, definite, min_content)
+			item_minimum := auto_min(
+				min_content_size,
+				max_content_size,
+				minimum,
+				definite,
+				min_content,
+			)
 			track_sizing.base = max(track_sizing.base, item_minimum)
 		case .Min_Content:
 			track_sizing.base = max(track_sizing.base, min_content_size)
@@ -508,7 +539,9 @@ grid_size_tracks :: proc(
 	// Items spanning several tracks, fewest first: what their tracks lack is shared equally
 	// between the ones sized by content, or by fr weight when they cross fr tracks.
 	for span in 2 ..= widest_span {
-		for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := grid_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			first_track, child_span := cell_range(grid_of(frame, child).cell, horizontal)
 			if !in_flow(grid_node, child) || child_span != span || first_track + span > count {
@@ -692,7 +725,9 @@ grid_size_tracks :: proc(
 			fr_size = max(fr_size, share)
 		}
 
-		for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := grid_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			first_track, span := cell_range(grid_of(frame, child).cell, horizontal)
 			if !in_flow(grid_node, child) || first_track + span > count {
@@ -930,7 +965,14 @@ grid_offsets :: proc(frame: ^Frame, grid_idx: int, horizontal: bool, available: 
 
 // Where an item's cells start on an axis, from the content box, and how long they are.
 @(private = "file")
-grid_area :: proc(frame: ^Frame, grid_node: ^Node, horizontal: bool, child: ^Node) -> (start, size: f32) {
+grid_area :: proc(
+	frame: ^Frame,
+	grid_node: ^Node,
+	horizontal: bool,
+	child: ^Node,
+) -> (
+	start, size: f32,
+) {
 	grid_info := grid_of(frame, grid_node)
 	column_count := int(grid_info.grid_columns)
 	row_count := int(grid_info.grid_rows)

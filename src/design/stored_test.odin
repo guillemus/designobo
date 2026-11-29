@@ -40,7 +40,12 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 		stored.html,
 	)
 
-	read_after :: proc(t: ^testing.T, stored: Stored_Frame, test_lib: ^Test_Lib, change: string) -> Document {
+	read_after :: proc(
+		t: ^testing.T,
+		stored: Stored_Frame,
+		test_lib: ^Test_Lib,
+		change: string,
+	) -> Document {
 		doc, err := load_stored(stored, &test_lib.lib)
 		testing.expectf(t, err == "", "after %s the frame can't be read: %s", change, err)
 		return doc
@@ -54,7 +59,11 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 	lib_frame(t, test_lib, 80, "Primary action", nil, `<p>other</p>`)
 	read_after(t, stored, test_lib, "naming another frame like its component")
 
-	bare_doc, _, _ := new_document(60, "Primary action", styles_of("width", "100px", "height", "40px"))
+	bare_doc, _, _ := new_document(
+		60,
+		"Primary action",
+		styles_of("width", "100px", "height", "40px"),
+	)
 	test_lib.frames[60] = Component {
 		file = 60,
 		name = "Primary action",
@@ -67,8 +76,14 @@ test_stored_frame_outlives_its_components :: proc(t: ^testing.T) {
 	stored_again, store_err := store_frame(doc, &test_lib.lib)
 	ok_or_fail(t, store_err)
 
-	kept_what_it_set := stored_again.html == stored.html || strings.contains(stored_again.html, `label="Save"`)
-	testing.expectf(t, kept_what_it_set, "a dangling instance lost what it set:\n%s", stored_again.html)
+	kept_what_it_set :=
+		stored_again.html == stored.html || strings.contains(stored_again.html, `label="Save"`)
+	testing.expectf(
+		t,
+		kept_what_it_set,
+		"a dangling instance lost what it set:\n%s",
+		stored_again.html,
+	)
 }
 
 @(test)

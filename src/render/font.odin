@@ -385,13 +385,25 @@ face_open :: proc(id: int) -> bool {
 	data := state.files[font.file].data
 	face: ft.FT_Face
 
-	open_error := ft.FT_New_Memory_Face(state.freetype, raw_data(data), c.long(len(data)), 0, &face)
+	open_error := ft.FT_New_Memory_Face(
+		state.freetype,
+		raw_data(data),
+		c.long(len(data)),
+		0,
+		&face,
+	)
 	if open_error != 0 || face.units_per_em == 0 {
 		font.state = .Failed
 		return false
 	}
 
-	blob := hb.hb_blob_create(raw_data(data), c.uint(len(data)), hb.HB_MEMORY_MODE_READONLY, nil, nil)
+	blob := hb.hb_blob_create(
+		raw_data(data),
+		c.uint(len(data)),
+		hb.HB_MEMORY_MODE_READONLY,
+		nil,
+		nil,
+	)
 	hb_face := hb.hb_face_create(blob, 0)
 	harfbuzz_font := hb.hb_font_create(hb_face)
 	hb.hb_face_destroy(hb_face)
@@ -412,7 +424,8 @@ face_open :: proc(id: int) -> bool {
 
 	space_glyph: u32
 	_ = hb.hb_font_get_nominal_glyph(harfbuzz_font, ' ', &space_glyph)
-	font.space_advance = f32(hb.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) * font.em_per_unit
+	font.space_advance =
+		f32(hb.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) * font.em_per_unit
 	font.colr = font_has_colr(font)
 	font.state = .Ready
 
@@ -563,6 +576,20 @@ font_primary :: proc(id: int) -> int {
 	}
 
 	return font_intern(DEFAULT_FAMILY, style.weight, style.italic)
+}
+
+// The file and 'wght' (0: as designed) of the face a style's text is set in, for drawing it with
+// another renderer. done is false while it loads; then data is nil if the style has no face.
+font_face_bytes :: proc(id: int) -> (file: int, data: []u8, wght: f32, done: bool) {
+	if !font_drawable(id) {
+		return -1, nil, 0, false
+	}
+	style := &state.styles[font_primary(id)]
+	if style.metrics < 0 || state.fonts[style.metrics].state != .Ready {
+		return -1, nil, 0, true
+	}
+	font := &state.fonts[style.metrics]
+	return font.file, state.files[font.file].data, font.wght, true
 }
 
 // Whether the style's text is laid out for good: its metrics face arrived, or it failed and the

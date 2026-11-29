@@ -112,7 +112,10 @@ installed_walk :: proc(dir: string, lines: ^[dynamic]string, depth: int) {
 		}
 
 		extension := strings.to_lower(filepath.ext(entry.name), context.temp_allocator)
-		if extension != ".ttf" && extension != ".otf" && extension != ".ttc" && extension != ".otc" {
+		if extension != ".ttf" &&
+		   extension != ".otf" &&
+		   extension != ".ttc" &&
+		   extension != ".otc" {
 			continue
 		}
 
@@ -124,7 +127,9 @@ installed_walk :: proc(dir: string, lines: ^[dynamic]string, depth: int) {
 		posix.munmap(raw_data(bytes), c.size_t(len(bytes)))
 
 		for face in faces {
-			if face.family == "" || strings.has_prefix(face.family, ".") || strings.contains_any(face.family, "\t\n") {
+			if face.family == "" ||
+			   strings.has_prefix(face.family, ".") ||
+			   strings.contains_any(face.family, "\t\n") {
 				continue
 			}
 			line := fmt.aprintf(
@@ -294,7 +299,10 @@ installed_apply :: proc(text: string) {
 		wght: []f64
 		for face in faces {
 			if face.variable && face.wght[1] > face.wght[0] {
-				wght = slice.clone([]f64{f64(face.wght[0]), f64(face.wght[1])}, context.temp_allocator)
+				wght = slice.clone(
+					[]f64{f64(face.wght[0]), f64(face.wght[1])},
+					context.temp_allocator,
+				)
 				for step := 100; step <= 900; step += 100 {
 					if f32(step) >= face.wght[0] && f32(step) <= face.wght[1] {
 						append(face.italic ? &italics : &weights, step)
@@ -321,7 +329,15 @@ installed_apply :: proc(text: string) {
 	fonts.hash = fonts.custom_hash ~ fonts.installed_hash
 }
 
-installed_source :: proc(family: string, weight: i32, italic: bool) -> (key: string, synth: bool, ok: bool) {
+installed_source :: proc(
+	family: string,
+	weight: i32,
+	italic: bool,
+) -> (
+	key: string,
+	synth: bool,
+	ok: bool,
+) {
 	faces, found := fonts.installed[strings.to_lower(family, context.temp_allocator)]
 	if !found || len(faces) == 0 {
 		return "", false, false

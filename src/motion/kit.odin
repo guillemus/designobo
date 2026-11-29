@@ -58,7 +58,12 @@ logo :: proc(cx, cy, size: f32, alpha: f32 = 1) {
 		opacity = 1,
 	}
 	logo_size := size * pixels_per_unit
-	render.draw_svg_id(svg_id, {top_left.x, top_left.y, logo_size, logo_size}, &clip_frame, opacity)
+	render.draw_svg_id(
+		svg_id,
+		{top_left.x, top_left.y, logo_size, logo_size},
+		&clip_frame,
+		opacity,
+	)
 }
 
 MARK_ROUND :: f32(0.225)

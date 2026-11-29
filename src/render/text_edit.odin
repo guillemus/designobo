@@ -8,6 +8,7 @@ import "core:strconv"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
+import "libs:dui"
 import "libs:dui/libs/unibreak"
 
 // Editing a text node in place, like Figma: the text, caret, selection and IME composition are
@@ -270,7 +271,8 @@ case_map :: proc(dst: ^[dynamic]u8, text: string, text_case: Text_Case) {
 			mapped = unicode.to_lower(char)
 		case .Capitalize:
 			follows_word :=
-				previous >= 0 && (unicode.is_letter(previous) || is_decimal_digit(previous) || previous == '\'')
+				previous >= 0 &&
+				(unicode.is_letter(previous) || is_decimal_digit(previous) || previous == '\'')
 			if !follows_word {
 				mapped = unicode.to_title(char)
 			}
@@ -395,10 +397,24 @@ format_at :: proc(from, to: int) -> int {
 @(private = "file")
 replace :: proc(from, to: int, text: string, format: int) {
 	edit := &state.text_edit
+	replace_runs(from, to, len(text), format)
+	dui.buf_replace(&edit.text, from, to, text)
+
+	edit.caret = from + len(text)
+	edit.anchor = edit.caret
+	edit.has_goal = false
+	edit.upstream = false
+	commit()
+}
+
+// The runs after text[from:to] is replaced by `inserted` bytes in `format`.
+@(private = "file")
+replace_runs :: proc(from, to, inserted: int, format: int) {
+	edit := &state.text_edit
 	pieces := make([dynamic]Edit_Run, 0, len(edit.runs) + 2, context.temp_allocator)
 
 	start := 0
-	inserted := false
+	placed := false
 	last_run := len(edit.runs) - 1
 
 	for run, i in edit.runs {
@@ -411,9 +427,9 @@ replace :: proc(from, to: int, text: string, format: int) {
 			append(&pieces, Edit_Run{keep_before, run.format})
 		}
 
-		if !inserted && (from < run_end || i == last_run) {
-			append(&pieces, Edit_Run{len(text), format})
-			inserted = true
+		if !placed && (from < run_end || i == last_run) {
+			append(&pieces, Edit_Run{inserted, format})
+			placed = true
 		}
 
 		keep_after := run_end - max(run_start, to)
@@ -422,12 +438,9 @@ replace :: proc(from, to: int, text: string, format: int) {
 		}
 	}
 
-	if !inserted {
-		append(&pieces, Edit_Run{len(text), format})
+	if !placed {
+		append(&pieces, Edit_Run{inserted, format})
 	}
-
-	remove_range(&edit.text, from, to)
-	inject_at(&edit.text, from, ..transmute([]u8)text)
 
 	// Typed text joins the run it took its format from, so typing never splits a run.
 	clear(&edit.runs)
@@ -449,22 +462,6 @@ replace :: proc(from, to: int, text: string, format: int) {
 	if len(edit.runs) == 0 {
 		append(&edit.runs, Edit_Run{0, format})
 	}
-
-	edit.caret = from + len(text)
-	edit.anchor = edit.caret
-	edit.has_goal = false
-	edit.upstream = false
-	commit()
-}
-
-@(private = "file")
-remove_range :: proc(text: ^[dynamic]u8, from, to: int) {
-	if to <= from {
-		return
-	}
-
-	copy(text[from:], text[to:])
-	resize(text, len(text) - (to - from))
 }
 
 // UAX #29 grapheme or word boundaries of the source text: break_flags[i] is the break after byte i.
@@ -478,7 +475,12 @@ breaks :: proc(words: bool) -> []u8 {
 		if words {
 			unibreak.set_wordbreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
 		} else {
-			unibreak.set_graphemebreaks_utf8(raw_data(edit.text), text_len, nil, raw_data(edit.breaks))
+			unibreak.set_graphemebreaks_utf8(
+				raw_data(edit.text),
+				text_len,
+				nil,
+				raw_data(edit.breaks),
+			)
 		}
 	}
 
@@ -578,17 +580,8 @@ word_right :: proc(offset: int) -> int {
 
 @(private = "file")
 para_bounds :: proc(offset: int) -> (int, int) {
-	edit := &state.text_edit
-	text := string(edit.text[:])
-	from := strings.last_index_byte(text[:offset], '\n') + 1
-
-	to := len(text)
-	newline := strings.index_byte(text[offset:], '\n')
-	if newline >= 0 {
-		to = offset + newline
-	}
-
-	return from, to
+	text := string(state.text_edit.text[:])
+	return dui.para_start(text, offset), dui.para_end(text, offset)
 }
 
 // The line a source offset's caret is on.
@@ -1246,6 +1239,76 @@ text_edit_pointer :: proc "c" (css_x, css_y: f32, clicks: i32, extend: b32) -> i
 	return moved()
 }
 
+// What the IME needs of the edited text: the source text, the selection (anchor, caret) and the
+// composed range in its bytes, and the caret's rect in CSS px.
+text_edit_ime :: proc() -> (text: string, selection, marked: [2]int, caret: Rect) {
+	edit := &state.text_edit
+	text = string(edit.text[:])
+	selection = {edit.anchor, edit.caret}
+	if edit.compose_from >= 0 && edit.compose_to > edit.compose_from {
+		marked = {edit.compose_from, edit.compose_to}
+	}
+
+	frame, node, ok := text_edit_node()
+	if !ok || len(edit.lines) == 0 {
+		return
+	}
+
+	box, scale := node_overlay(frame, node)
+	state.batch.space = DEVICE_SPACE
+	line := edit.lines[line_of(edit.caret)]
+	x := caret_x(line, to_display(edit.caret))
+	ratio := state.pixel_ratio
+	caret = {
+		(box.x + x * scale) / ratio,
+		(box.y + line.y * scale) / ratio,
+		1,
+		line.h * scale / ratio,
+	}
+	return
+}
+
+// Selects text[from:to] of the source text, the caret at to.
+text_edit_select :: proc(from, to: int) {
+	edit := &state.text_edit
+	edit.anchor = clamp(from, 0, len(edit.text))
+	edit.caret = clamp(to, 0, len(edit.text))
+	edit.has_goal = false
+	edit.upstream = false
+}
+
+// Applies the IME's composing edit: its text in place of its range, marked, with its selected
+// part selected. Empty text removes what was marked.
+text_edit_mark :: proc(ime_edit: dui.Text_Edit) -> i32 {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	edit := &state.text_edit
+	if !edit.active {
+		return 0
+	}
+
+	from := clamp(min(ime_edit.range[0], ime_edit.range[1]), 0, len(edit.text))
+	to := clamp(max(ime_edit.range[0], ime_edit.range[1]), from, len(edit.text))
+	replace_runs(from, to, len(ime_edit.text), format_at(from, to))
+
+	input := dui.Text_Input{}
+	dui.text_edit_apply(&edit.text, &input, ime_edit)
+	edit.anchor, edit.caret = input.selection[0], input.selection[1]
+	edit.compose_from, edit.compose_to = -1, -1
+	if input.marked[1] > input.marked[0] {
+		edit.compose_from, edit.compose_to = input.marked[0], input.marked[1]
+	}
+	edit.has_goal = false
+	edit.upstream = false
+	commit()
+	return changed()
+}
+
+// Keeps the composed text as typed.
+text_edit_unmark :: proc() {
+	end_compose()
+	scene_moved()
+}
+
 text_edit_blink :: proc "c" (on: b32) {
 	state.text_edit.caret_on = bool(on)
 	scene_moved()
@@ -1292,7 +1355,12 @@ draw_text_edit :: proc() {
 				}
 
 				sliver_w := font_size * 0.3
-				sliver := Rect{box.x + line_end_x * scale, box.y + line.y * scale, sliver_w * scale, line.h * scale}
+				sliver := Rect {
+					box.x + line_end_x * scale,
+					box.y + line.y * scale,
+					sliver_w * scale,
+					line.h * scale,
+				}
 				fill_rect(sliver, selection_color)
 			}
 		}

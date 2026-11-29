@@ -251,7 +251,8 @@ Calc_Parser :: struct {
 CALC_MAX_DEPTH :: 32
 
 calc_space :: proc(parser: ^Calc_Parser) {
-	for parser.position < len(parser.source) && css_is_space(rune(parser.source[parser.position])) {
+	for parser.position < len(parser.source) &&
+	    css_is_space(rune(parser.source[parser.position])) {
 		parser.position += 1
 	}
 }

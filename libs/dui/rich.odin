@@ -143,9 +143,8 @@ rich_next_rune :: proc(spans: []Span, span_idx: int, at: int, segment_end: int) 
 		r, _ := utf8.decode_rune_in_string(text[at:])
 		return r
 	}
-	if segment_end < len(text) {
-		return 0
-	}
+	if segment_end < len(text) do return 0
+
 	for next_span in spans[span_idx + 1:] {
 		if len(next_span.text) > 0 {
 			r, _ := utf8.decode_rune_in_string(next_span.text)
@@ -206,9 +205,7 @@ layout_rich :: proc(
 			newline := strings.index_byte(text[segment_start:], '\n')
 
 			segment_end := len(text)
-			if newline >= 0 {
-				segment_end = segment_start + newline
-			}
+			if newline >= 0 do segment_end = segment_start + newline
 
 			if segment_end > segment_start {
 				shaped := shape(ui, run.font, run.size, text[segment_start:segment_end])
@@ -344,7 +341,9 @@ layout_rich :: proc(
 draw_rich :: proc(ui: ^Context, rich_layout: ^Rich_Layout, x, y, w: f32, align: Align, clip: Rect) {
 	for line in rich_layout.lines {
 		top := y + line.y
-		if top + line.h < clip.y || top > clip.y + clip.h do continue
+		if top + line.h < clip.y || top > clip.y + clip.h {
+			continue
+		}
 
 		line_x := x + rich_line_x(rich_layout, line, w, align)
 
@@ -374,9 +373,7 @@ draw_rich :: proc(ui: ^Context, rich_layout: ^Rich_Layout, x, y, w: f32, align: 
 
 rich_text :: proc(ui: ^Context, spans: []Span, options: Text_Options = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
-	if try_cull(ui, id, {width = options.width}) {
-		return {id = id}
-	}
+	if try_cull(ui, id, {width = options.width}) do return {id = id}
 
 	box := Box {
 		width = options.width,
@@ -447,9 +444,8 @@ rich_bidi :: proc(
 	for {
 		newline := strings.index_byte(text[para_start:], '\n')
 		para_end := total
-		if newline >= 0 {
-			para_end = para_start + newline
-		}
+		if newline >= 0 do para_end = para_start + newline
+
 		para_level := bidi_levels(text[para_start:para_end], dir, levels[para_start:para_end], ui.temp)
 		append(&paras, [2]int{para_start, int(para_level)})
 		if newline < 0 do break
@@ -472,9 +468,7 @@ rich_bidi :: proc(
 
 		para_level: u8 = 0
 		for para in paras {
-			if para[0] <= line_start {
-				para_level = u8(para[1])
-			}
+			if para[0] <= line_start do para_level = u8(para[1])
 		}
 		line.rtl = para_level & 1 == 1
 
@@ -499,15 +493,29 @@ rich_bidi :: proc(
 			span_base := int(rich_layout.base[frag.span])
 			at := int(frag.start)
 			for at < int(frag.end) {
-				level := span_base + at >= trail ? para_level : levels[span_base + at]
+				level := para_level
+				if span_base + at < trail {
+					level = levels[span_base + at]
+				}
+
 				next := at + 1
 				for next < int(frag.end) && span_base + next != trail {
-					next_level := span_base + next >= trail ? para_level : levels[span_base + next]
+					next_level := para_level
+					if span_base + next < trail {
+						next_level = levels[span_base + next]
+					}
 					if next_level != level do break
 
 					next += 1
 				}
-				append(&frags, Rich_Frag{span = frag.span, start = i32(at), end = i32(next), level = level})
+
+				piece := Rich_Frag {
+					span  = frag.span,
+					start = i32(at),
+					end   = i32(next),
+					level = level,
+				}
+				append(&frags, piece)
 				at = next
 			}
 		}
@@ -527,6 +535,7 @@ rich_bidi :: proc(
 				trail_w += piece.w
 			}
 		}
+
 		if line.rtl {
 			for &piece in pieces {
 				piece.x -= trail_w

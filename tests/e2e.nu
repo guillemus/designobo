@@ -39,20 +39,20 @@ def section [log: string, name: string] {
 # 1100,450 and its headline under 1075,278. The add-page button is at 297,77.
 def --env editor [] {
     let log = $"($out)/run.log"
-    drive $log $"idle;shot:($out)/dashboard.png;state;
-	open:Fidelity loop;focus:off;fit;idle;shot:($out)/editor.png;
-	click:1100,450;wait:200;state;
-	dbl:1075,278;dbl:1075,278;dbl:1075,278;wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;state;
+    drive $log $"idle;shot:($out)/dashboard.png;status;
+	open:Fidelity loop;focus-mode:off;fit;idle;shot:($out)/editor.png;
+	click:1100,450;wait:200;status;
+	dbl:1075,278;dbl:1075,278;dbl:1075,278;wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;status;
 	key:esc;key:esc;key:esc;click:1100,450;wait:200;
-	drag:1100,450,950,350,600;wait:200;state;
-	key:cmd+z;wait:200;state;
+	drag:1100,450>950,350;wait:200;status;
+	key:cmd+z;wait:200;status;
 	key:shift+cmd+z;wait:200;
 	key:esc;
-	key:f;wait:200;state;key:f;
-	pan:0,-200,500;zoom:-120,900,450;wait:300;
+	key:f;wait:200;status;key:f;
+	pan:0,-200,500;cmdwheel:900,450|-120;wait:300;
 	shot:($out)/edited.png;
-	click:297,77;wait:200;state;
-	home;wait:200;key:cmd+n;wait:200;state"
+	click:297,77;wait:200;status;
+	home;wait:200;key:cmd+n;wait:200;status"
     expect $log 'at dashboard, 10 projects' "dashboard lists the seeded projects"
     expect $log 'selection: 103-0' "clicking a frame selects it"
     expect $log '103-0 at -1280,-846 size 1440x2092' "dragging moves it"
@@ -64,8 +64,8 @@ def --env editor [] {
 
     # Reopened: the app comes back to the last project, and the edits are in the file.
     let log = $"($out)/reopen.log"
-    drive $log $"idle;state;home;state;open:Fidelity loop;page:Main;idle;select:103-0;state;layers;
-	open:Astryx;frame:Button;idle;state;shot:($out)/state.png"
+    drive $log $"idle;status;home;status;open:Fidelity loop;page:Main;idle;select:103-0;status;layers;
+	open:Astryx;frame:Button;idle;status;shot:($out)/state.png"
     expect $log 'at project "Untitled project"' "the app reopens the last project"
     expect $log 'at dashboard, 11 projects' "the new project was saved"
     expect $log '103-0 at -1280,-846' "the move was saved"
@@ -84,14 +84,14 @@ def --env editor [] {
     expect $log 'wrote ' "the CLI writes HTML into a new frame"
     expect $log $"($out)/agent.png" "the CLI draws the frame"
     let log = $"($out)/agent.log"
-    drive $log "open:Fidelity loop;page:Main;idle;state;frame:Agent card;key:shift+2;idle;layers"
+    drive $log "open:Fidelity loop;page:Main;idle;status;frame:Agent card;key:shift+2;idle;layers"
     expect $log '5 frames' "the app shows the agent's frame"
     expect $log '"Made by an agent" (text)' "with what the agent wrote"
 
     let image = $"($repo)/($out)/Reference.jpg"
     cp tests/fixtures/images/49f3dfde67c85afddf600b9f09713f7953d6d3738592c111bf4840ba8728f3e1 $image
     let log = $"($out)/image.log"
-    drive $log $"open:Untitled project;fit;idle;drop:900,450,($image);idle;layers;shot:($out)/image.png"
+    drive $log $"open:Untitled project;fit;idle;drop-file:($image)@window;idle;layers;shot:($out)/image.png"
     cli $log add-image 6 $image -w 400 -name "Agent reference"
     cli $log ls 3
     expect $log '"Reference" at ' "a dropped image lands on the canvas as its own frame"
@@ -107,18 +107,18 @@ def --env session [] {
     $env.SESSION_DB = "tmp/e2e-session.db"
     let log = $"($out)/session-run.log"
     s $log start e2e
-    s $log do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@layer:Landing" state
+    s $log do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@layer:Landing" status
     s $log cli ls 3
     let missed = if (s $log do "click:@nothing like this") == 0 { "missing target passed" } else { "missing target failed the command" }
     $"($missed)\n" | save --append $log
-    s $log do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle state
-    s $log do "down:@project:Astryx" "glide:500,300" "glide:150,288" "up:150,288" wait:300 home idle state
-    s $log do key:cmd+k "type:astryx button" wait:100 key:enter idle state
+    s $log do home idle "hover:@project:Lumen design" "click:@button:Star Lumen design" "hover:@project:Astryx" "click:@button:Star Astryx" idle status
+    s $log do "press:@project:Astryx" "glide:500,300" "glide:150,288" "release" wait:300 home idle status
+    s $log do key:cmd+k "type:astryx button" wait:100 key:enter idle status
     "-- back\n" | save --append $log
-    s $log do home idle back idle state
+    s $log do home idle "bclick:4|@window" idle status
     "-- forward\n" | save --append $log
-    s $log do "key:cmd+]" idle state
-    s $log do "rclick:@project:Northwind" idle "click:@menuitem:Delete project" idle "click:@button:Delete project" idle state
+    s $log do "key:cmd+]" idle status
+    s $log do "rclick:@project:Northwind" idle "click:@menuitem:Delete project" idle "click:@button:Delete project" idle status
     s $log stop
     expect $log 'project "Fidelity loop"' "a snapshot names what's on screen"
     expect $log 'selection: 103-0' "clicks aim at layers by name"
@@ -138,9 +138,9 @@ def --env live [] {
     $env.SESSION_DB = "tmp/e2e-live.db"
     let log = $"($out)/live.log"
     s $log start live
-    s $log do "open:Notes v2 — components" page:Components fit idle select:157-0 key:right state
+    s $log do "open:Notes v2 — components" page:Components fit idle select:157-0 key:right status
     s $log cli text 160 160-3 "Live from an agent"
-    s $log do wait:150 "frame:Task card" layers state
+    s $log do wait:150 "frame:Task card" layers status
     [A B C] | par-each {|a|
         for i in 1..8 {
             let r = with-env {DESIGNOBO_DB: $env.SESSION_DB} { ^(app) write 160 $"<i>($a)($i)</i>" | complete }
@@ -149,7 +149,7 @@ def --env live [] {
     } | ignore
     let html = with-env {DESIGNOBO_DB: $env.SESSION_DB} { ^(app) html 160 }
     $"parallel writes: (($html | split row '<i id=' | length) - 1)\n" | save --append $log
-    s $log do key:cmd+z wait:100 state
+    s $log do key:cmd+z wait:100 status
     s $log stop
     expect $log '"Live from an agent" (text)' "the open app draws an agent's write right away"
     expect $log 'undo 1, redo 0' "and keeps the undo of frames the agent left alone"
@@ -163,23 +163,23 @@ def --env pages [] {
     $env.SESSION_DB = "tmp/e2e-pages.db"
     let log = $"($out)/pages.log"
     s $log start pages
-    s $log do "open:Notes v2 — components" page:Screens fit idle state
+    s $log do "open:Notes v2 — components" page:Screens fit idle status
     s $log cli pages new 8 Flows -at 1
     s $log cli pages rename 12 Parts
-    s $log do wait:100 state snapshot
+    s $log do wait:100 status snapshot
     s $log cli pages move 12 3
     s $log do wait:100 snapshot
     s $log cli move 161 -page 12
     s $log cli move 156 -page 13 -x 0 -y 1200
-    s $log do wait:100 state layers
-    s $log do click:1136,454 wait:100 down:1136,454 glide:1000,400
+    s $log do wait:100 status layers
+    s $log do click:1136,454 wait:100 press:1136,454 glide:1000,400
     s $log cli pages delete 13 -force
-    s $log do glide:900,350 wait:100 up:900,350
-    s $log do wait:100 state
+    s $log do glide:900,350 wait:100 release
+    s $log do wait:100 status
     s $log cli html 162
-    s $"($out)/pages-quick.log" do click:160,113 press:160,149,2 up:160,149 wait:100 snapshot
+    s $"($out)/pages-quick.log" do click:160,113 click:160,149 wait:100 snapshot
     s $"($out)/pages-dbl.log" do dbl:160,113 wait:100 snapshot
-    s $"($out)/pages-away.log" do press:160,149,2 up:160,149 wait:100 snapshot
+    s $"($out)/pages-away.log" do click:160,149 wait:100 snapshot
     s $log stop
     expect $log 'page "Screens" (3 pages)' "the open app lists a page the CLI adds"
     expect $log 'page "Parts" 160,149' "and its name, renamed"
@@ -213,7 +213,7 @@ def --env license [] {
         if $sql != "" { ^sqlite3 $db $sql }
         let log = $"($out)/license-($name).log"
         let vars = {DESIGNOBO_DB: $db, DESIGNOBO_FAKE_POLAR: $polar}
-        with-env ($vars | insert DESIGNOBO_DO $"wait:200;idle;($steps);state;shot:($out)/license-($name).png") { to-log $log $dev }
+        with-env ($vars | insert DESIGNOBO_DO $"wait:200;idle;($steps);status;shot:($out)/license-($name).png") { to-log $log $dev }
         "-- saved\n" | save --append $log
         with-env $vars { to-log $log $dev license }
         $log
@@ -222,48 +222,48 @@ def --env license [] {
     let open = "click:@Get a work license;idle"
     let activate = "click:@License key;type:DESIGNOBO-FAKE;click:@Activate;wait:300;idle"
 
-    let log = do $attempt personal ok "" $"expect:!@banner:Using Designobo at work?;($open);expect:@Free for personal use;expect:@30 days left"
+    let log = do $attempt personal ok "" $"see:!@banner:Using Designobo at work?;($open);see:@Free for personal use;see:@30 days left"
     expect $log 'license Personal' "a new install is personal use"
     expect $log 'Work trial: 30 days left' "with a 30-day work trial"
     expect $log $"shot ($out)/license-personal.png" "the pill opens License, with no banner during the trial"
 
-    let log = do $attempt trial-over ok $"INSERT INTO prefs VALUES \('first_seen', '(do $days 31)')" "expect:@banner:Using Designobo at work?;click:@Not now;idle;expect:!@banner:Using Designobo at work?"
+    let log = do $attempt trial-over ok $"INSERT INTO prefs VALUES \('first_seen', '(do $days 31)')" "see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"
     expect $log $"shot ($out)/license-trial-over.png" "after the trial the work banner shows, and Not now hides it"
     is ((do $pref tmp/e2e-license-trial-over.db license_snoozed) >= $now) "Not now is remembered"
 
-    let log = do $attempt activate ok "" $"($open);($activate);expect:@status:Active · licensed to Jane Doe;click:@Done;idle;expect:!@Get a work license"
+    let log = do $attempt activate ok "" $"($open);($activate);see:@status:Active · licensed to Jane Doe;click:@Done;idle;see:!@Get a work license"
     expect $log 'license Active' "a key activates"
     expect $log 'Licensed to Jane Doe' "and is saved with who it's for"
     expect $log $"shot ($out)/license-activate.png" "the pill goes away once licensed"
 
-    let log = do $attempt wrong-key wrong-key "" $"($open);($activate);expect:@That key isn't valid"
+    let log = do $attempt wrong-key wrong-key "" $"($open);($activate);see:@That key isn't valid"
     expect $log 'license Personal' "a wrong key stays personal use"
     expect $log $"shot ($out)/license-wrong-key.png" "and says so"
 
-    let log = do $attempt full full "" $"($open);($activate);expect:@This key is already on 3 Macs"
+    let log = do $attempt full full "" $"($open);($activate);see:@This key is already on 3 Macs"
     expect $log $"shot ($out)/license-full.png" "a key on 3 Macs says so"
 
-    let log = do $attempt busy busy "" $"($open);($activate);expect:@Polar is busy"
+    let log = do $attempt busy busy "" $"($open);($activate);see:@Polar is busy"
     expect $log $"shot ($out)/license-busy.png" "a rate-limited activation asks to try again"
 
-    let log = do $attempt no-network offline "" $"($open);($activate);expect:@Couldn't reach Polar"
+    let log = do $attempt no-network offline "" $"($open);($activate);see:@Couldn't reach Polar"
     expect $log $"shot ($out)/license-no-network.png" "activating offline says so"
 
-    let log = do $attempt still-active ok (do $saved (do $days 2)) "expect:!@Get a work license;key:cmd+,;idle;expect:@status:Active · licensed to Jane Doe"
+    let log = do $attempt still-active ok (do $saved (do $days 2)) "see:!@Get a work license;key:cmd+,;idle;see:@status:Active · licensed to Jane Doe"
     expect $log 'license Active' "a license checked 2 days ago is checked again at launch"
     is ((do $pref tmp/e2e-license-still-active.db license_checked) >= $now) "and the check is saved"
 
-    let log = do $attempt ended ended (do $saved (do $days 2)) "expect:@Get a work license;key:cmd+,;idle;expect:@Renew to keep using it for work"
+    let log = do $attempt ended ended (do $saved (do $days 2)) "see:@Get a work license;key:cmd+,;idle;see:@Renew to keep using it for work"
     expect $log 'license Ended' "a subscription that ended is noticed at launch"
     expect $log 'Ended: the subscription' "and saved"
 
-    let log = do $attempt offline-15 offline (do $saved (do $days 15)) "expect:@Get a work license;key:cmd+,;idle;expect:@status:Not checked for 14 days"
+    let log = do $attempt offline-15 offline (do $saved (do $days 15)) "see:@Get a work license;key:cmd+,;idle;see:@status:Not checked for 14 days"
     expect $log 'license Offline' "a license not checked for 15 days counts as personal use"
 
-    let log = do $attempt offline-3 offline (do $saved (do $days 3)) "expect:!@Get a work license"
+    let log = do $attempt offline-3 offline (do $saved (do $days 3)) "see:!@Get a work license"
     expect $log 'license Active' "offline for 3 days stays licensed"
 
-    let log = do $attempt remove ok (do $saved $now) "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;expect:@Free for personal use;key:esc;idle;expect:@Get a work license"
+    let log = do $attempt remove ok (do $saved $now) "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;see:@Free for personal use;key:esc;idle;see:@Get a work license"
     expect $log 'license Personal' "Remove from this Mac takes the license off"
     expect $log 'Personal use. Work trial' "and forgets it"
 }

@@ -18,13 +18,13 @@ import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
 IMAGE_MAX_SIDE :: 1600.0
 IMAGE_GAP :: 40.0
 
 store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
-	pixel_width, pixel_height, density := render.image_size(bytes) or_return
+	size, density := dui.image_probe(bytes) or_return
+	pixel_width, pixel_height := size.x, size.y
 
 	digest := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(digest, context.temp_allocator))
@@ -295,15 +295,15 @@ install_font_files :: proc(paths: []string) -> [dynamic]string {
 	return other_paths
 }
 
+// Files dropped on the window or opened from the Finder or the Dock, and designobo:// links. Images
+// go where they were dropped on the canvas.
 take_drops :: proc() {
-	defer {
-		for dropped_path in platform.state.drops {
-			delete(dropped_path)
-		}
-		clear(&platform.state.drops)
-	}
-
-	if len(platform.state.drops) == 0 {
+	ctx := dui_host.ctx
+	dropped, dropped_at := dui.dropped_files(ctx)
+	canvas_paths, canvas_at := dui.region_dropped_files(ctx, canvas)
+	opened := dui.opened_files(ctx)
+	links := dui.opened_urls(ctx)
+	if len(dropped) + len(opened) + len(links) == 0 {
 		return
 	}
 
@@ -313,12 +313,18 @@ take_drops :: proc() {
 	}
 
 	paths := make([dynamic]string, tick_alloc())
-	for dropped_path in platform.state.drops {
+	for dropped_path in dropped {
 		if strings.has_prefix(dropped_path, "designobo://") {
 			open_link(dropped_path)
 			continue
 		}
 		append(&paths, dropped_path)
+	}
+	append(&paths, ..opened)
+	for link in links {
+		if strings.has_prefix(link, "designobo://") {
+			open_link(link)
+		}
 	}
 
 	if font_picker.open {
@@ -327,11 +333,20 @@ take_drops :: proc() {
 	}
 
 	image_paths := install_font_files(paths[:])
-	if len(image_paths) > 0 && app.screen == .Editor {
-		images := read_image_files(image_paths[:])
-		drop_point := world_at(platform.state.drop_at)
-		place_images(images[:], drop_point)
+	if len(image_paths) == 0 || app.screen != .Editor {
+		return
 	}
+
+	// Dropped on a panel or opened from the Dock: the middle of the canvas.
+	drop_point := canvas_center()
+	card, has_card := ctx.previous[empty_card_id]
+	if len(canvas_paths) > 0 {
+		drop_point = world_at(canvas_at + {canvas.rect.x, canvas.rect.y})
+	} else if has_card && len(dropped) > 0 && dui.rect_contains(card.rect, dropped_at) {
+		drop_point = world_at(dropped_at)
+	}
+	images := read_image_files(image_paths[:])
+	place_images(images[:], drop_point)
 }
 
 canvas_center :: proc() -> [2]f64 {
@@ -350,31 +365,6 @@ paste_point :: proc() -> (at: [2]f64, at_pointer: bool) {
 	}
 
 	return canvas_center(), false
-}
-
-IMAGE_MIMES :: [?]cstring{"image/png", "image/tiff", "image/jpeg", "image/gif", "image/webp", "image/heic"}
-
-clipboard_image :: proc() -> []u8 {
-	for mime in IMAGE_MIMES {
-		if !sdl.HasClipboardData(mime) {
-			continue
-		}
-
-		data_size: uint
-		data := sdl.GetClipboardData(mime, &data_size)
-		if data == nil {
-			continue
-		}
-
-		bytes := make([]u8, int(data_size), tick_alloc())
-		copy(bytes, ([^]u8)(data)[:data_size])
-		sdl.free(data)
-		if len(bytes) > 0 {
-			return bytes
-		}
-	}
-
-	return nil
 }
 
 Clip_Frame :: struct {
@@ -501,7 +491,13 @@ design_reference :: proc(selection: []string) -> string {
 		fmt.sbprintf(&builder, "frame: %s\nframe id: %d", frame.name, frame.id)
 		if !is_root(id) {
 			layer_name, layer_kind := layer_ref(frame, id)
-			fmt.sbprintf(&builder, "\nnode id: %s\nlayer: %s\ntype: %s", id, layer_name, layer_kind)
+			fmt.sbprintf(
+				&builder,
+				"\nnode id: %s\nlayer: %s\ntype: %s",
+				id,
+				layer_name,
+				layer_kind,
+			)
 		}
 
 		return strings.to_string(builder)
@@ -515,7 +511,14 @@ design_reference :: proc(selection: []string) -> string {
 			fmt.sbprintf(&builder, "\n- %s (frame, id %d)", frame.name, frame.id)
 		} else {
 			layer_name, layer_kind := layer_ref(frame, id)
-			fmt.sbprintf(&builder, "\n- %s (%s, id %s, in frame %s)", layer_name, layer_kind, id, frame.name)
+			fmt.sbprintf(
+				&builder,
+				"\n- %s (%s, id %s, in frame %s)",
+				layer_name,
+				layer_kind,
+				id,
+				frame.name,
+			)
 		}
 	}
 
@@ -546,7 +549,7 @@ copied_badge_at: [2]f32
 copied_shown_at: f64 = -1
 
 show_copied :: proc() {
-	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && !dui_hovered()
+	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && canvas.hovered
 	if mouse_on_canvas {
 		copied_badge_at = platform.state.mouse
 	} else if len(app.selection) > 0 {
@@ -576,7 +579,7 @@ draw_copied :: proc() {
 	wake_in(0.016)
 	opacity := f32(clamp((COPIED_BADGE_SECONDS - age) / COPIED_FADE_SECONDS, 0, 1))
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	badge := dui.Box {
 		dir = .Row,
 		position = .Absolute,
@@ -612,7 +615,7 @@ paste :: proc() {
 		return
 	}
 
-	if files := clipboard_files(); len(files) > 0 {
+	if files := dui.clipboard_files(dui_host.ctx); len(files) > 0 {
 		image_paths := install_font_files(files[:])
 		images := read_image_files(image_paths[:])
 		paste_images(images[:])
@@ -625,7 +628,7 @@ paste :: proc() {
 		return
 	}
 
-	if bytes := clipboard_image(); bytes != nil {
+	if bytes, _ := dui.clipboard_image(dui_host.ctx); bytes != nil {
 		image := Image_In {
 			name  = "Image",
 			bytes = bytes,
@@ -705,7 +708,10 @@ paste_frames :: proc() {
 		doc: Maybe(design.Document)
 		original := find_design(app.designs, clip_frame.id)
 		original_unchanged :=
-			original != nil && original.rev == clip_frame.rev && original.read == .Read && !original.edited
+			original != nil &&
+			original.rev == clip_frame.rev &&
+			original.read == .Read &&
+			!original.edited
 		if original_unchanged {
 			doc = original.doc
 		}

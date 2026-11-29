@@ -60,7 +60,10 @@ expander_frame :: proc(expander: ^Expander, doc: Document, stack: []i64, depth: 
 	root := clone_node(doc.root).(^Box)
 	expander.nodes += count_nodes(root)
 
-	inherited := inherited_with(root_inherited(expander_theme(expander), doc.dark), root.text_style)
+	inherited := inherited_with(
+		root_inherited(expander_theme(expander), doc.dark),
+		root.text_style,
+	)
 	instances_in(expander, root, inherited, stack, depth)
 
 	return root
@@ -121,7 +124,13 @@ expander_component :: proc(
 // Layers keep their inherited text styles resolved, so each part is moved from what it was
 // resolved against to where it is drawn, as CSS inheritance would: the component, written as a
 // frame of its own, to the instance's place; slot content, written in the host, to its slot box.
-expander_instance :: proc(expander: ^Expander, instance: ^Instance, in_: Inherited, stack: []i64, depth: int) -> ^Box {
+expander_instance :: proc(
+	expander: ^Expander,
+	instance: ^Instance,
+	in_: Inherited,
+	stack: []i64,
+	depth: int,
+) -> ^Box {
 	in_stack := false
 	for file in stack {
 		if file == instance.component {

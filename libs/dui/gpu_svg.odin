@@ -101,9 +101,7 @@ svg_name_char :: proc(c: u8) -> bool {
 svg_paint_value :: proc(markup: string, at: int) -> (value: string, found: bool) {
 	rest := markup[at:]
 	trimmed := strings.trim_left(rest, " \t\r\n")
-	if len(trimmed) == 0 {
-		return "", false
-	}
+	if len(trimmed) == 0 do return "", false
 
 	switch trimmed[0] {
 	case '=':
@@ -111,17 +109,16 @@ svg_paint_value :: proc(markup: string, at: int) -> (value: string, found: bool)
 		if len(quoted) == 0 || (quoted[0] != '"' && quoted[0] != '\'') {
 			return "", false
 		}
-		close := strings.index_byte(quoted[1:], quoted[0])
-		if close < 0 {
-			return quoted[1:], true
-		}
-		return quoted[1:][:close], true
+
+		close_idx := strings.index_byte(quoted[1:], quoted[0])
+		if close_idx < 0 do return quoted[1:], true
+
+		return quoted[1:][:close_idx], true
 	case ':':
 		declared := trimmed[1:]
 		end := strings.index_any(declared, ";\"'}<")
-		if end < 0 {
-			end = len(declared)
-		}
+		if end < 0 do end = len(declared)
+
 		return declared[:end], true
 	}
 	return "", false
@@ -133,9 +130,7 @@ svg_plain_paint :: proc(value: string) -> bool {
 	paint = strings.trim_space(strings.trim_suffix(paint, "!important"))
 	plain := [?]string{"currentColor", "none", "inherit", "transparent"}
 	for allowed in plain {
-		if strings.equal_fold(paint, allowed) {
-			return true
-		}
+		if strings.equal_fold(paint, allowed) do return true
 	}
 	return false
 }
@@ -145,31 +140,27 @@ svg_is_mask :: proc(markup: string) -> bool {
 	BANNED :: [?]string{"<image", "<foreignObject", "<mask", "<filter", "<feImage", "<pattern"}
 
 	for banned in BANNED {
-		if strings.contains(markup, banned) {
-			return false
-		}
+		if strings.contains(markup, banned) do return false
 	}
 
-	root := strings.index(markup, "<svg")
-	if root < 0 {
-		return false
-	}
-	root_end := strings.index_byte(markup[root:], '>')
-	if root_end < 0 {
-		return false
-	}
-	root_tag := markup[root:][:root_end]
+	root_start := strings.index(markup, "<svg")
+	if root_start < 0 do return false
+
+	root_end := strings.index_byte(markup[root_start:], '>')
+	if root_end < 0 do return false
+
+	root_tag := markup[root_start:][:root_end]
 	root_fill := false
 
 	for name in PAINTS {
-		search := 0
-		for search < len(markup) {
-			at := strings.index(markup[search:], name)
-			if at < 0 do break
+		search_start := 0
+		for search_start < len(markup) {
+			match_idx := strings.index(markup[search_start:], name)
+			if match_idx < 0 do break
 
-			start := search + at
+			start := search_start + match_idx
 			end := start + len(name)
-			search = end
+			search_start = end
 
 			bounded_before := start == 0 || !svg_name_char(markup[start - 1])
 			bounded_after := end >= len(markup) || !svg_name_char(markup[end])
@@ -178,10 +169,9 @@ svg_is_mask :: proc(markup: string) -> bool {
 			value, found := svg_paint_value(markup, end)
 			if !found do continue
 
-			if !svg_plain_paint(value) {
-				return false
-			}
-			if name == "fill" && start > root && start < root + len(root_tag) {
+			if !svg_plain_paint(value) do return false
+
+			if name == "fill" && start > root_start && start < root_start + len(root_tag) {
 				root_fill = true
 			}
 		}
@@ -210,9 +200,7 @@ svg_intern :: proc(renderer: ^Renderer, markup: string, color: Color) -> int {
 
 	source := &svgs.sources[source_idx]
 	variant := color
-	if source.mask {
-		variant = {}
-	}
+	if source.mask do variant = {}
 
 	key := u64(source_idx) << 32 | u64(svg_color_u32(variant))
 	if id, found := svgs.ids[key]; found {
@@ -247,7 +235,8 @@ svg_release :: proc(renderer: ^Renderer, id: int) {
 		resvg.free(svg.doc)
 	}
 
-	delete_key(&svgs.ids, u64(svg.source) << 32 | u64(svg_color_u32(svg.color)))
+	svg_key := u64(svg.source) << 32 | u64(svg_color_u32(svg.color))
+	delete_key(&svgs.ids, svg_key)
 	source := &svgs.sources[svg.source]
 	source.uses -= 1
 	if source.uses <= 0 {
@@ -262,28 +251,30 @@ svg_release :: proc(renderer: ^Renderer, id: int) {
 svg_raster_size :: proc(box_w, box_h: f32) -> (raster_w, raster_h: i32, exact: bool) {
 	longest_side := max(box_w, box_h)
 	if longest_side <= SVG_EXACT_MAX {
-		return max(i32(math.round(box_w)), 1), max(i32(math.round(box_h)), 1), true
+		exact_w := max(i32(math.round(box_w)), 1)
+		exact_h := max(i32(math.round(box_h)), 1)
+		return exact_w, exact_h, true
 	}
 
 	steps := math.ceil(math.log2(longest_side / SVG_EXACT_MAX) * 8)
 	target := min(SVG_EXACT_MAX * math.pow(2, steps / 8), SVG_RASTER_CAP)
 	scale := target / longest_side
-	return max(i32(math.round(box_w * scale)), 1), max(i32(math.round(box_h * scale)), 1), false
+	scaled_w := max(i32(math.round(box_w * scale)), 1)
+	scaled_h := max(i32(math.round(box_h * scale)), 1)
+	return scaled_w, scaled_h, false
 }
 
 @(private)
 svg_atlas :: proc(renderer: ^Renderer, mask: bool) -> ^Atlas {
-	if mask {
-		return &renderer.atlas
-	}
+	if mask do return &renderer.atlas
+
 	return &renderer.emoji
 }
 
 @(private)
 svg_raster_valid :: proc(renderer: ^Renderer, raster: Svg_Raster, mask: bool) -> bool {
-	if raster.page < 0 {
-		return true
-	}
+	if raster.page < 0 do return true
+
 	atlas := svg_atlas(renderer, mask)
 	return int(raster.page) < len(atlas.pages) && atlas.pages[raster.page].gen == raster.gen
 }
@@ -292,16 +283,15 @@ svg_raster_valid :: proc(renderer: ^Renderer, raster: Svg_Raster, mask: bool) ->
 svg_touch :: proc(renderer: ^Renderer, raster: ^Svg_Raster, mask: bool) {
 	raster.last_frame = renderer.frame
 	if raster.page >= 0 {
-		svg_atlas(renderer, mask).pages[raster.page].last_frame = renderer.frame
+		atlas := svg_atlas(renderer, mask)
+		atlas.pages[raster.page].last_frame = renderer.frame
 	}
 }
 
 @(private)
 svg_fallback :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool) -> (Svg_Raster, bool) {
 	renderer.partial = true
-	if svg.latest == 0 {
-		return {}, false
-	}
+	if svg.latest == 0 do return {}, false
 
 	latest, found := &renderer.svgs.rasters[svg.latest]
 	if !found || !svg_raster_valid(renderer, latest^, mask) || latest.rows < latest.h {
@@ -318,11 +308,11 @@ svg_raster :: proc(renderer: ^Renderer, id: int, mask: bool, raster_w, raster_h:
 	svg := &svgs.list[id]
 	key := u64(id) << 40 | u64(raster_w) << 20 | u64(raster_h)
 
-	if cached, found := &svgs.rasters[key]; found && svg_raster_valid(renderer, cached^, mask) {
+	cached, found := &svgs.rasters[key]
+	if found && svg_raster_valid(renderer, cached^, mask) {
 		svg_touch(renderer, cached, mask)
-		if cached.rows == cached.h {
-			return cached^, true
-		}
+		if cached.rows == cached.h do return cached^, true
+
 		return svg_draw_bands(renderer, svg, mask, key, cached)
 	}
 
@@ -341,13 +331,14 @@ svg_raster :: proc(renderer: ^Renderer, id: int, mask: bool, raster_w, raster_h:
 			return svg_fallback(renderer, svg, mask)
 		}
 
-		svgs.rasters[key] = Svg_Raster {
+		big_raster := Svg_Raster {
 			texture    = texture,
 			page       = -1,
 			w          = raster_w,
 			h          = raster_h,
 			last_frame = renderer.frame,
 		}
+		svgs.rasters[key] = big_raster
 		svgs.big_bytes += raster_bytes
 		return svg_draw_bands(renderer, svg, mask, key, &svgs.rasters[key])
 	}
@@ -395,9 +386,7 @@ svg_draw_bands :: proc(
 	band_rows := max(SVG_BAND_PX / raster.w, 1)
 	for raster.rows < raster.h {
 		estimated_ms := svg.band_ms
-		if raster.band_ms > 0 {
-			estimated_ms = raster.band_ms
-		}
+		if raster.band_ms > 0 do estimated_ms = raster.band_ms
 
 		has_room: bool
 		if estimated_ms > 0 {
@@ -414,6 +403,7 @@ svg_draw_bands :: proc(
 		svg.latest = key
 		return raster^, true
 	}
+
 	return svg_fallback(renderer, svg, mask)
 }
 
@@ -451,12 +441,13 @@ svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_R
 	}
 
 	if raster.page >= 0 {
-		page := &svg_atlas(renderer, mask).pages[raster.page]
+		atlas := svg_atlas(renderer, mask)
+		page := &atlas.pages[raster.page]
 		row_bytes := int(raster.w) * bytes_per_pixel
 		for row in 0 ..< int(row_count) {
 			page_row := int(raster.y + raster.rows) + row
-			at := (page_row * int(page.size) + int(raster.x)) * bytes_per_pixel
-			copy(page.data[at:][:row_bytes], source[row * row_bytes:][:row_bytes])
+			row_start := (page_row * int(page.size) + int(raster.x)) * bytes_per_pixel
+			copy(page.data[row_start:][:row_bytes], source[row * row_bytes:][:row_bytes])
 		}
 		page.dirty_y0 = min(page.dirty_y0, raster.y + raster.rows)
 		page.dirty_y1 = max(page.dirty_y1, raster.y + raster.rows + row_count)
@@ -474,7 +465,9 @@ svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_R
 
 @(private)
 svg_big_bytes :: proc(raster: Svg_Raster, mask: bool) -> int {
-	bytes_per_pixel := 1 if mask else 4
+	bytes_per_pixel := 4
+	if mask do bytes_per_pixel = 1
+
 	return int(raster.w) * int(raster.h) * bytes_per_pixel
 }
 
@@ -500,17 +493,17 @@ svg_drop_raster :: proc(renderer: ^Renderer, key: u64, mask: bool) {
 svg_evict_big :: proc(renderer: ^Renderer, need: int) {
 	svgs := &renderer.svgs
 	for svgs.big_bytes + need > SVG_BIG_BUDGET {
-		oldest: u64
+		oldest_key: u64
 		oldest_frame := renderer.frame
 		for key, raster in svgs.rasters {
 			if raster.page < 0 && raster.last_frame < oldest_frame {
-				oldest = key
+				oldest_key = key
 				oldest_frame = raster.last_frame
 			}
 		}
-		if oldest == 0 do return
+		if oldest_key == 0 do return
 
-		svg_drop_raster(renderer, oldest, svg_key_mask(renderer, oldest))
+		svg_drop_raster(renderer, oldest_key, svg_key_mask(renderer, oldest_key))
 	}
 }
 
@@ -541,9 +534,8 @@ svgs_end_frame :: proc(renderer: ^Renderer) {
 
 	for key in dead {
 		svg := &svgs.list[int(key >> 40)]
-		if svg.latest == key {
-			svg.latest = 0
-		}
+		if svg.latest == key do svg.latest = 0
+
 		svg_drop_raster(renderer, key, svg_key_mask(renderer, key))
 	}
 
@@ -555,13 +547,17 @@ svgs_end_frame :: proc(renderer: ^Renderer) {
 
 @(private)
 gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
-	if command.opacity <= 0 || len(command.text) == 0 do return
+	if command.opacity <= 0 || len(command.text) == 0 {
+		return
+	}
 
 	rect := scale_rect(command.rect, renderer.density)
 	clip := renderer.clip
 	outside :=
 		rect.x > clip.x + clip.z || rect.y > clip.y + clip.w || rect.x + rect.w < clip.x || rect.y + rect.h < clip.y
-	if rect.w <= 0 || rect.h <= 0 || outside do return
+	if rect.w <= 0 || rect.h <= 0 || outside {
+		return
+	}
 
 	svgs := &renderer.svgs
 	id := svg_intern(renderer, command.text, command.color)
@@ -589,11 +585,14 @@ gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
 		draw_rect = {math.round(rect.x), math.round(rect.y), f32(raster_w), f32(raster_h)}
 	}
 
-	texture_w, texture_h := f32(ATLAS_SIZE), f32(ATLAS_SIZE)
+	texture_w := f32(ATLAS_SIZE)
+	texture_h := f32(ATLAS_SIZE)
 	if raster.page < 0 {
-		texture_w, texture_h = f32(raster.w), f32(raster.h)
+		texture_w = f32(raster.w)
+		texture_h = f32(raster.h)
 	}
 
+	slot := batch_slot(&renderer.batch, raster.texture)
 	instance := Instance {
 		rect   = {draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h},
 		clip   = clip,
@@ -605,7 +604,7 @@ gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
 		},
 		color0 = {255, 255, 255, 255},
 		params = {0, 0, 0, command.opacity},
-		meta   = {u8(Instance_Kind.Color_Cell), 0, batch_slot(&renderer.batch, raster.texture), 0},
+		meta   = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
 	}
 	if mask {
 		instance.color0 = command.color

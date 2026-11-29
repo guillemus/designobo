@@ -11,7 +11,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
 // web app, kept in one SQLite file.
@@ -56,28 +55,27 @@ main :: proc() {
 		os.exit(exit_code)
 	}
 
-	window_width: i32 = 1440
-	window_height: i32 = 900
-	size := os.get_env("DESIGNOBO_SIZE", context.temp_allocator)
-	if size != "" {
-		separator := strings.index_byte(size, 'x')
-		if separator > 0 {
-			parsed_width, _ := strconv.parse_int(size[:separator])
-			parsed_height, _ := strconv.parse_int(size[separator + 1:])
-			window_width = i32(parsed_width)
-			window_height = i32(parsed_height)
-		}
+	size := [2]i32{1440, 900}
+	size_setting := os.get_env("DESIGNOBO_SIZE", context.temp_allocator)
+	if width, _, height := strings.partition(size_setting, "x"); height != "" {
+		parsed_width, _ := strconv.parse_int(width)
+		parsed_height, _ := strconv.parse_int(height)
+		size = {i32(parsed_width), i32(parsed_height)}
 	}
 
 	prof.thread_label("main")
-	script_init()
+	platform.platform_init()
 	trace_init()
 
-	automated := script.running || control_wanted()
-	hidden := automated && os.get_env("DESIGNOBO_SHOW", context.temp_allocator) == ""
-	// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
-	maximize := size == "" && !script.running && !control_wanted()
-	platform_init(window_width, window_height, hidden, maximize = maximize)
+	// A controlled run is a script that waits for `designobo ctl` to give it steps.
+	steps := os.get_env("DESIGNOBO_DO", context.temp_allocator)
+	scripted := steps != "" || control_wanted()
+	if steps == "" && control_wanted() {
+		steps = "idle"
+	}
+	app.bare = strings.has_prefix(steps, "bare:")
+	dui.script_start(steps, show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != "")
+	script_init()
 
 	if !db.open(busy_ms = 2000) {
 		os.exit(1)
@@ -86,250 +84,209 @@ main :: proc() {
 	load_custom_fonts()
 	installed_load()
 	installed_scan_start()
-
-	gpu_device := sdl.CreateGPUDevice(render.SHADER_FORMAT, false, nil)
-	if gpu_device == nil {
-		die("SDL_CreateGPUDevice")
-	}
-	if !sdl.ClaimWindowForGPUDevice(gpu_device, platform.state.window) {
-		die("SDL_ClaimWindowForGPUDevice")
-	}
-
-	_ = sdl.SetGPUSwapchainParameters(gpu_device, platform.state.window, .SDR, .VSYNC)
-	swapchain_format := sdl.GetGPUSwapchainTextureFormat(gpu_device, platform.state.window)
-	bundled_fonts := FONTS
-	render.host_init(gpu_device, platform.state.window, swapchain_format, bundled_fonts[:])
-	render.host.font_resolve = render.families_resolve
-	render.host.hidden = platform.state.hidden
-	render.host.image_source = proc(url: string) -> []u8 {
-		if strings.has_prefix(url, "data:") {
-			return data_url_bytes(url)
-		}
-		if !db.reader_ready() {
-			return nil
-		}
-		return db.image_bytes(url)
-	}
-
 	fonts_init()
-	if !render.renderer_init(platform.state.w, platform.state.h, platform.state.density) {
-		log.error("the renderer failed to start")
-		os.exit(1)
-	}
-
 	control_init()
-	prefs_load()
 	license_start()
 
-	do_command := os.get_env("DESIGNOBO_DO", context.temp_allocator)
-	app.bare = strings.has_prefix(do_command, "bare:")
 	if !app.bare {
 		db.reclaim()
 		notify_listen()
-		if !control_wanted() && !script.running {
+		if !scripted {
 			setup_refresh()
 		}
 	}
 
-	if app.bare {
-		// Screenshots are the frame's size, however small.
-		_ = sdl.SetWindowMinimumSize(platform.state.window, 1, 1)
-		_ = sdl.SetWindowSize(platform.state.window, window_width, window_height)
-		_ = sdl.SyncWindow(platform.state.window)
-	} else if onboarding_due() {
-		open_onboarding()
-	} else {
-		last_project_pref := db.pref_get("project", tick_alloc())
-		last_project, ok := strconv.parse_i64(last_project_pref)
-		if ok && last_project > 0 && !control_wanted() {
-			projects_allocator := swap(&dashboard_state.projects_mem)
-			app.projects = db.list_projects(sort = dashboard_state.sort, allocator = projects_allocator)
-			open_project(last_project)
-		} else {
-			open_dashboard()
-		}
-	}
-
-	refresh_rate()
-	settle_ticks := 0
-	for !platform.state.quit {
-		pending :=
-			len(render.host.image_requests) > 0 ||
-			render.decode_pending() > 0 ||
-			len(render.host.font_requests) > 0 ||
-			len(render.host.file_requests) > 0 ||
-			loader_pending()
-		can_sleep := !clock.busy && settle_ticks == 0 && !render.state.dirty && !pending && script.tail_frames == 0
-		wait := can_sleep && !script.running
-		if settle_ticks > 0 {
-			settle_ticks -= 1
-		}
-
-		timeout: f64 = -1
-		if clock.wake_at > 0 {
-			timeout = max(clock.wake_at - now(), 0)
-		}
+	hz, _ := strconv.parse_f64(os.get_env("DESIGNOBO_HZ", context.temp_allocator))
+	config := dui.Config {
+		title           = "Designobo",
+		size            = size,
+		// Scripted and controlled runs keep a fixed size so their screenshots are repeatable;
+		// screenshots are the frame's size, however small.
+		min_size        = app.bare ? {1, 1} : {MIN_WINDOW_W, MIN_WINDOW_H},
+		maximize        = size_setting == "" && !scripted,
+		custom_titlebar = true,
+		quit_on_close   = true,
+		hz              = hz,
+		styles          = dui_styles(),
+		draw_host       = dui_draw_host,
+		gpu_setup       = dui_gpu_setup,
+		busy            = frame_busy,
+		poll            = outside_poll,
 		// The CLI, run by an agent, may write the database meanwhile: look twice a second.
-		if timeout < 0 || timeout > 0.5 {
-			timeout = 0.5
-		}
-		record_timeout := rec_timeout()
-		if record_timeout >= 0 {
-			timeout = min(timeout, record_timeout)
-		}
-
-		polled_at := render.real_ms()
-		{
-			prof.zone("wait for events")
-			platform_poll(wait, timeout)
-		}
-		// While recording, time spent waiting for something to happen passes as it does.
-		if render.clock.virtual && wait {
-			render.clock.ms += render.real_ms() - polled_at
-		}
-
-		if platform.state.got_input {
-			settle_ticks = 2
-		}
-
-		changed: bool
-		{
-			prof.zone("outside changes")
-			changed = outside_changes()
-			if take_fonts() {
-				changed = true
-			}
-			if take_installed() {
-				changed = true
-			}
-		}
-
-		quiet :=
-			can_sleep &&
-			!platform.state.got_input &&
-			!platform.state.resized &&
-			!changed &&
-			(clock.wake_at == 0 || now() < clock.wake_at)
-		if quiet && !script.running {
-			rec_idle()
-			free_all(context.temp_allocator)
-			continue
-		}
-
-		if clock.wake_at > 0 && now() >= clock.wake_at {
-			clock.wake_at = 0
-		}
-		if platform.state.display_changed {
-			platform.state.display_changed = false
-			refresh_rate()
-		}
-
-		if !app.bare {
-			camera_moving := render.state.moving || render.state.zooming || camera_glide.active
-			pointer_active := platform.state.down || platform.state.wheel != {} || platform.state.pinch != 1
-
-			schedule_start := polled_at
-			if wait {
-				schedule_start = -1
-			}
-			render.sched_begin(camera_moving || pointer_active, schedule_start)
-		}
-
-		step_start := render.real_ms()
-		{
-			prof.zone("step")
-			script_step()
-			if render.host_poll() {
-				render.scene_moved()
-			}
-		}
-
-		tick_start := render.real_ms()
-		rec_inputs(step_start)
-		script_before_tick()
-		tick()
-		tick_end := render.real_ms()
-
-		trace_probe()
-		trace_frame(step_start, tick_start - step_start, tick_end - tick_start)
-		perf_frame(render.real_ms() - tick_start)
-		rec_frame(step_start, tick_start - step_start, render.real_ms() - tick_start)
-		script_after_tick()
-		control_frame(render.real_ms() - tick_start)
-
-		load_start := render.real_ms()
-		{
-			prof.zone("load frames")
-			load_frames()
-		}
-		{
-			prof.zone("views flush")
-			tints_apply()
-			views_flush()
-		}
-		load_end := render.real_ms()
-		_ = rec_timeout()
-
-		if app.camera_moved_at > 0 {
-			if now() - app.camera_moved_at > CAMERA_SAVE_DELAY_S {
-				save_camera_now()
-				app.camera_moved_at = 0
-			} else {
-				wake_in(CAMERA_SAVE_DELAY_S + 0.05)
-			}
-		}
-
-		if script.record != nil {
-			// Recordings keep a short beat after anything happens and cut the idle time between,
-			// such as an agent thinking between two `designobo ctl` calls.
-			if script.running || platform.state.got_input || changed || clock.busy {
-				script.tail_frames = RECORD_TAIL
-			} else if script.tail_frames > 0 {
-				script.tail_frames -= 1
-			}
-		} else {
-			script.tail_frames = 0
-		}
-
-		if render.sched_end() {
-			settle_ticks = max(settle_ticks, 1)
-		}
-		free_all(context.temp_allocator)
-		trace_tick(polled_at, tick_start - step_start, tick_end - tick_start, load_end - load_start, quiet)
+		poll_every      = 0.5,
+		on_event        = dui_event,
+		on_rendered     = dui_rendered,
+		after_frame     = after_frame,
 	}
+	exit_code := dui.run(config, frame, &app)
 
-	rec_quit()
-	record_stop()
 	save_camera_now()
 	end_text_edit()
 	views_flush(final = true)
 	loader_stop()
 	db.close()
 
-	if script.failed {
-		os.exit(1)
-	}
 	if restarting {
 		os.exit(RESTART_EXIT)
 	}
+	os.exit(exit_code)
 }
 
-refresh_rate :: proc() {
-	refresh_hz: f32
+MIN_WINDOW_W :: 900
+MIN_WINDOW_H :: 560
 
-	display := sdl.GetDisplayForWindow(platform.state.window)
-	mode := sdl.GetCurrentDisplayMode(display)
-	if mode != nil {
-		refresh_hz = mode.refresh_rate
+// Before dui's first frame: what the app opens on.
+@(private = "file")
+first_screen :: proc() {
+	if app.bare {
+		return
+	}
+	if onboarding_due() {
+		open_onboarding()
+		return
 	}
 
-	hz_override := os.get_env("DESIGNOBO_HZ", context.temp_allocator)
-	override_hz, ok := strconv.parse_f32(hz_override)
-	if ok && override_hz > 0 {
-		refresh_hz = override_hz
+	last_project_pref := db.pref_get("project", tick_alloc())
+	last_project, ok := strconv.parse_i64(last_project_pref)
+	if ok && last_project > 0 && !control_wanted() {
+		projects_allocator := swap(&dashboard_state.projects_mem)
+		app.projects = db.list_projects(
+			sort = dashboard_state.sort,
+			allocator = projects_allocator,
+		)
+		open_project(last_project)
+	} else {
+		open_dashboard()
+	}
+}
+
+// Between frames, each time the loop wakes: what other processes and threads changed.
+@(private = "file")
+outside_poll :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
+	if !app.started {
+		return false
 	}
 
-	render.sched_set_rate(f64(refresh_hz))
+	prof.zone("outside changes")
+	changed := outside_changes()
+	changed |= take_fonts()
+	changed |= take_installed()
+	changed |= control_poll()
+	rec_idle()
+	return changed
+}
+
+// The scheduler gives background work less of a frame while the camera or the pointer moves.
+@(private = "file")
+frame_busy :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
+	camera_moving := render.state.moving || render.state.zooming || camera_glide.active
+	pointer := ctx.pointer
+	pinching := pointer.zoom != 0 && pointer.zoom != 1
+	return camera_moving || platform.state.down || pointer.wheel != {} || pinching
+}
+
+// A beat after input keeps frames coming.
+@(private = "file")
+settle_frames: int
+
+@(private = "file")
+frame_timing: struct {
+	start, tick_start, tick_end: f64,
+}
+
+frame :: proc(ctx: ^dui.Context, _: ^App) {
+	dui_host.ctx = ctx
+	platform.frame_begin(ctx.size, ctx.density, transmute(u8)ctx.mods)
+	// dui counts a double click by time and distance, as for its own controls.
+	if platform.state.pressed {
+		platform.state.clicks = ctx.pointer.clicks
+	}
+	render.clock_set(ctx.time * 1000)
+	if !app.started {
+		app.started = true
+		// After the renderer started, in dui's GPU setup, which resets the canvas colour.
+		prefs_load()
+		first_screen()
+	}
+
+	frame_start := render.real_ms()
+	if render.host_poll() {
+		render.scene_moved()
+	}
+	if platform.state.got_input {
+		settle_frames = 2
+	}
+
+	rec_inputs(frame_start)
+	tick_start := render.real_ms()
+	tick()
+	tick_end := render.real_ms()
+	// The canvas paints every frame; it skips its own work when nothing changed.
+	ctx.repaint = true
+	frame_timing = {frame_start, tick_start, tick_end}
+	platform.frame_end()
+}
+
+// After dui painted the frame: what the paint asked for, and whether to come back.
+after_frame :: proc(ctx: ^dui.Context, _: rawptr) {
+	busy := render.frame_end() || render.pending_loads() > 0
+
+	start, tick_start, tick_end :=
+		frame_timing.start, frame_timing.tick_start, frame_timing.tick_end
+	work_ms := render.real_ms() - tick_start
+	trace_probe()
+	trace_frame(start, tick_start - start, tick_end - tick_start)
+	perf_frame(work_ms)
+	rec_frame(start, tick_start - start, work_ms)
+	control_frame(work_ms)
+	script_after_frame()
+
+	load_start := render.real_ms()
+	{
+		prof.zone("load frames")
+		load_frames()
+	}
+	{
+		prof.zone("views flush")
+		tints_apply()
+		views_flush()
+	}
+	load_end := render.real_ms()
+	if wait := rec_timeout(); wait >= 0 {
+		wake_in(wait)
+	}
+
+	if app.camera_moved_at > 0 {
+		if now() - app.camera_moved_at > CAMERA_SAVE_DELAY_S {
+			save_camera_now()
+			app.camera_moved_at = 0
+		} else {
+			wake_in(CAMERA_SAVE_DELAY_S + 0.05)
+		}
+	}
+
+	pending :=
+		dui.decode_pending(&render.state.decoder) > 0 ||
+		len(render.host.font_requests) > 0 ||
+		len(render.host.file_requests) > 0 ||
+		loader_pending() ||
+		render.state.dirty
+	if settle_frames > 0 {
+		settle_frames -= 1
+		busy = true
+	}
+	if busy || clock.busy || pending {
+		dui.next_frame(ctx)
+	}
+	trace_tick(start, tick_start - start, tick_end - tick_start, load_end - load_start, false)
+}
+
+// Quits once the frame is done, after the perf recorder and a recording stop: they need the GPU.
+app_quit :: proc() {
+	log.info("app_quit")
+	rec_quit()
+	record_stop()
+	dui.quit(dui_host.ctx)
 }
 
 tick :: proc() {
@@ -339,11 +296,7 @@ tick :: proc() {
 	render.state.pixel_ratio = platform.state.density
 
 	clock_tick()
-	platform.state.drag = {}
-	platform.state.no_drag = {}
 	dev_keys()
-	dui_begin()
-	platform.state.cursor_want = .Default
 	license_tick()
 	global_keys()
 	nav_keys()
@@ -352,21 +305,20 @@ tick :: proc() {
 	render.state.page_screens = len(app.frames)
 	switch app.screen {
 	case .Dashboard:
-		render.render_begin(false)
+		render.frame_begin()
 		prof.zone("dashboard")
 		dashboard()
 
 	case .Editor:
 		if app.bare {
-			render.render_begin(true)
-			if app.board {
-				draw_board_arrows()
-			}
+			render.frame_begin()
+			canvas_region()
 			break
 		}
 
 		cam_glide_step()
-		if !dui.menu_open(&dui_host.ctx) &&
+		canvas_region()
+		if !dui.menu_open(dui_host.ctx) &&
 		   dialog_state.kind == .None &&
 		   !theme_editor.open &&
 		   !palette_state.open &&
@@ -376,8 +328,7 @@ tick :: proc() {
 		}
 
 		render.state.camera_target = cam_headed()
-		render.render_begin(true)
-		draw_board_arrows()
+		render.frame_begin()
 		prof.zone("editor ui")
 		{
 			prof.zone("editor chrome")
@@ -389,7 +340,7 @@ tick :: proc() {
 		}
 
 	case .Welcome:
-		render.render_begin(false)
+		render.frame_begin()
 		prof.zone("welcome")
 		welcome_screen()
 	}
@@ -400,25 +351,10 @@ tick :: proc() {
 	palette()
 	draw_toast()
 	draw_copied()
-	script_overlay()
 	perf_overlay()
 	rec_overlay()
-	{
-		prof.zone("ui end")
-		dui_end()
-	}
-	apply_cursor()
-
-	{
-		prof.zone("platform show")
-		platform_show()
-	}
-	if render.render_end() {
-		clock.busy = true
-	}
-	if render.pending_loads() > 0 {
-		clock.busy = true
-	}
+	// ⌘W goes back to the dashboard rather than closing the window.
+	dui_host.ctx.closes_tab = true
 }
 
 DESIGNOBO_DEV :: #config(DESIGNOBO_DEV, false)
@@ -432,9 +368,9 @@ CAMERA_SAVE_DELAY_S :: 1.0
 
 dev_keys :: proc() {
 	when DESIGNOBO_DEV {
-		if take_key(sdl.K_R, {.Cmd}) {
+		if take_key(.R, {.Cmd}) {
 			restarting = true
-			platform.state.quit = true
+			app_quit()
 		}
 		rec_update()
 	}
@@ -446,31 +382,28 @@ global_keys :: proc() {
 	}
 
 	if license_ui.settings {
-		if take_key(sdl.K_W, {.Cmd}) {
+		if take_key(.W, {.Cmd}) {
 			close_settings()
 		}
 		return
 	}
 
-	if !app.bare && app.screen != .Welcome && take_key(sdl.K_COMMA, {.Cmd}) {
+	if !app.bare && app.screen != .Welcome && take_key(.Comma, {.Cmd}) {
 		open_settings()
 	}
 
 	perf_keys()
-	if take_key(sdl.K_W, {.Cmd}) {
+	if take_key(.W, {.Cmd}) {
 		if app.screen == .Editor {
 			open_dashboard()
 		} else if app.screen == .Welcome && onboarding_seen() {
 			onboarding_finish()
 		} else {
-			platform.state.quit = true
+			app_quit()
 		}
 	}
 
-	if take_key(sdl.K_Q, {.Cmd}) {
-		platform.state.quit = true
-	}
-	if app.screen == .Editor && take_key(sdl.K_ESCAPE, {.Cmd}) {
+	if app.screen == .Editor && take_key(.Escape, {.Cmd}) {
 		open_dashboard()
 	}
 }
@@ -487,7 +420,7 @@ draw_toast :: proc() {
 
 	wake_in(TOAST_DURATION_S - age + 0.01)
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	toast_box := dk_surface(.Toast)
 	toast_box.position = .Absolute
 	toast_box.anchor = {0.5, 1}

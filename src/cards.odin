@@ -9,6 +9,7 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:sync"
 import "core:time"
+import "libs:dui"
 
 Card :: struct {
 	geometry: render.Card_Geometry,
@@ -166,7 +167,8 @@ cards_snapshot :: proc() {
 
 		card := &frame.card
 		card_src := frame.card_src
-		same_deps := raw_data(card.deps) == raw_data(card_src.deps) && len(card.deps) == len(card_src.deps)
+		same_deps :=
+			raw_data(card.deps) == raw_data(card_src.deps) && len(card.deps) == len(card_src.deps)
 		same_source := card.fonts == card_src.fonts && card.names == card_src.names && same_deps
 		card_is_current := card.ok && card.has_view && same_source
 		if card_is_current {
@@ -367,11 +369,11 @@ cards_install :: proc(designs: ^Designs) {
 	defer order_scene()
 
 	installed := 0
-	for ; installed < len(arrived) && render.sched_room(render.unit_card); installed += 1 {
+	for ; installed < len(arrived) && dui.sched_room(render.sched, render.unit_card); installed += 1 {
 		got := arrived[installed]
-		render.sched_unit_begin(render.unit_card)
+		dui.sched_unit_begin(render.sched, render.unit_card)
 		card_arrived(designs, got, true)
-		render.sched_unit_end()
+		dui.sched_unit_end(render.sched)
 		delete(got.row.deps, runtime.heap_allocator())
 		delete(got.row.card, runtime.heap_allocator())
 	}

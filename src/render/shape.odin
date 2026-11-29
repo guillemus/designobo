@@ -170,7 +170,12 @@ fnv_mix :: #force_inline proc(hash: u64, value: u64) -> u64 {
 	return (hash ~ value) * FNV64_PRIME
 }
 
-shape_key :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, direction: Text_Dir) -> u64 {
+shape_key :: proc(
+	text: string,
+	runs: []Shape_Run,
+	no_ligatures: bool,
+	direction: Text_Dir,
+) -> u64 {
 	hash: u64 = FNV64_OFFSET_BASIS
 
 	text_bytes := transmute([]u8)text
@@ -187,7 +192,12 @@ shape_key :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, direction
 }
 
 // Shapes one paragraph. `runs` cover `text` from byte 0 to its end without gaps.
-shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, direction: Text_Dir) -> Shaped {
+shape_paragraph :: proc(
+	text: string,
+	runs: []Shape_Run,
+	no_ligatures: bool,
+	direction: Text_Dir,
+) -> Shaped {
 	shaper := &state.shaper
 	key := shape_key(text, runs, no_ligatures, direction)
 	if cached, ok := shaper.cache[key]; ok {
@@ -228,7 +238,8 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 		}
 
 		break_after := shaper.breaks[offset - 1]
-		if break_after == unibreak.LINEBREAK_ALLOWBREAK || break_after == unibreak.LINEBREAK_MUSTBREAK {
+		if break_after == unibreak.LINEBREAK_ALLOWBREAK ||
+		   break_after == unibreak.LINEBREAK_MUSTBREAK {
 			shaper.char_flags[offset] |= BF_SOFT
 		}
 	}
@@ -255,7 +266,12 @@ shape_paragraph :: proc(text: string, runs: []Shape_Run, no_ligatures: bool, dir
 	}
 
 	for offset := 0; offset < text_len; {
-		paragraph := sb.SBAlgorithmCreateParagraph(algorithm, uint(offset), uint(text_len - offset), base_level)
+		paragraph := sb.SBAlgorithmCreateParagraph(
+			algorithm,
+			uint(offset),
+			uint(text_len - offset),
+			base_level,
+		)
 		if paragraph == nil {
 			fallback_level := base_level
 			if base_level == sb.SB_LEVEL_DEFAULT_LTR {
@@ -470,7 +486,15 @@ serves_any :: proc(file: ^Font_File, grapheme: string) -> bool {
 // span lacks, then the emoji fonts (VS15 puts the monochrome one first). `hidden` while a face
 // that comes first is still loading.
 @(private = "file")
-pick_face :: proc(grapheme: string, primary: int, han: Han_Pref, pending: ^bool) -> (font: int, hidden: bool) {
+pick_face :: proc(
+	grapheme: string,
+	primary: int,
+	han: Han_Pref,
+	pending: ^bool,
+) -> (
+	font: int,
+	hidden: bool,
+) {
 	shaper := &state.shaper
 	weight := state.styles[primary].weight
 	italic := state.styles[primary].italic
@@ -663,7 +687,13 @@ shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result
 	if font != nil && font.state == .Ready {
 		buffer := shaper.buffer
 		hb.hb_buffer_clear_contents(buffer)
-		hb.hb_buffer_add_utf8(buffer, raw_data(text), c.int(len(text)), c.uint(from), c.int(to - from))
+		hb.hb_buffer_add_utf8(
+			buffer,
+			raw_data(text),
+			c.int(len(text)),
+			c.uint(from),
+			c.int(to - from),
+		)
 
 		direction: c.int = hb.HB_DIRECTION_LTR
 		if rtl {
@@ -802,7 +832,9 @@ visual_order :: proc(levels: []u8, order: []int) {
 				run_end += 1
 			}
 
-			for left, right := run_start, run_end - 1; left < right; left, right = left + 1, right - 1 {
+			for left, right := run_start, run_end - 1;
+			    left < right;
+			    left, right = left + 1, right - 1 {
 				order[left], order[right] = order[right], order[left]
 			}
 

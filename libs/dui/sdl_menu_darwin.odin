@@ -22,9 +22,7 @@ on_pick :: proc "c" (self: NS.id, cmd: NS.SEL, sender: ^AK.MenuItem) {
 
 @(private = "file")
 target_class :: proc() -> objc.Class {
-	if target_cls != nil {
-		return target_cls
-	}
+	if target_cls != nil do return target_cls
 
 	ns_object := objc.objc_lookUpClass("NSObject")
 	class := objc.objc_allocateClassPair(ns_object, "DuiMenuTarget", 0)
@@ -55,9 +53,8 @@ key_equivalent :: proc(shortcut: string) -> (key: string, mods: AK.EventModifier
 		case '⌃':
 			mods += {.Control}
 		case:
-			if utf8.rune_count(rest) != 1 {
-				return "", {}, false
-			}
+			if utf8.rune_count(rest) != 1 do return "", {}, false
+
 			return strings.to_lower(rest, context.temp_allocator), mods, mods != {}
 		}
 		rest = rest[rune_size:]
@@ -109,9 +106,8 @@ menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
 				key_text = key
 			}
 
-			ns_item := AK.MenuItem.alloc()->initWithTitle(ns_str(menu_item.label), nil, ns_str(key_text))->autorelease(
-				
-			)
+			title := ns_str(menu_item.label)
+			ns_item := AK.MenuItem.alloc()->initWithTitle(title, nil, ns_str(key_text))->autorelease()
 			if has_key {
 				ns_item->setKeyEquivalentModifierMask(mods)
 			}

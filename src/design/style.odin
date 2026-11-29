@@ -97,9 +97,24 @@ LONGHANDS := map[string][]string {
 	"border-right"         = {"border-right-width", "border-right-style", "border-right-color"},
 	"border-bottom"        = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
 	"border-left"          = {"border-left-width", "border-left-style", "border-left-color"},
-	"border-width"         = {"border-top-width", "border-right-width", "border-bottom-width", "border-left-width"},
-	"border-style"         = {"border-top-style", "border-right-style", "border-bottom-style", "border-left-style"},
-	"border-color"         = {"border-top-color", "border-right-color", "border-bottom-color", "border-left-color"},
+	"border-width"         = {
+		"border-top-width",
+		"border-right-width",
+		"border-bottom-width",
+		"border-left-width",
+	},
+	"border-style"         = {
+		"border-top-style",
+		"border-right-style",
+		"border-bottom-style",
+		"border-left-style",
+	},
+	"border-color"         = {
+		"border-top-color",
+		"border-right-color",
+		"border-bottom-color",
+		"border-left-color",
+	},
 	"border-radius"        = {
 		"border-top-left-radius",
 		"border-top-right-radius",
@@ -113,7 +128,13 @@ LONGHANDS := map[string][]string {
 		"background-position",
 		"background-repeat",
 	},
-	"font"                 = {"font-style", "font-weight", "font-size", "line-height", "font-family"},
+	"font"                 = {
+		"font-style",
+		"font-weight",
+		"font-size",
+		"line-height",
+		"font-family",
+	},
 	"flex"                 = {"flex-grow", "flex-shrink", "flex-basis"},
 	"flex-flow"            = {"flex-direction", "flex-wrap"},
 	"gap"                  = {"row-gap", "column-gap"},
@@ -131,7 +152,12 @@ LONGHANDS := map[string][]string {
 	"place-self"           = {"align-self", "justify-self"},
 	"grid-column"          = {"grid-column-start", "grid-column-end"},
 	"grid-row"             = {"grid-row-start", "grid-row-end"},
-	"grid-area"            = {"grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end"},
+	"grid-area"            = {
+		"grid-row-start",
+		"grid-column-start",
+		"grid-row-end",
+		"grid-column-end",
+	},
 	"grid-gap"             = {"row-gap", "column-gap"},
 	"grid-row-gap"         = {"row-gap"},
 	"grid-column-gap"      = {"column-gap"},
@@ -253,7 +279,11 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 	case "border", "border-top", "border-right", "border-bottom", "border-left":
 		width, style, color, ok := border_parts(value)
 		if !ok {
-			return warn_invalid(decl, scope, "write it as width style colour, such as 1px solid #e5e7eb")
+			return warn_invalid(
+				decl,
+				scope,
+				"write it as width style colour, such as 1px solid #e5e7eb",
+			)
 		}
 
 		parts := [3]string{width, style, color}
@@ -522,7 +552,13 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	repeat_ := "repeat"
 
 	if len(layers) > 1 {
-		warn(scope, decl.prop, decl.value, "nodes have one fill, so only the top background layer is kept", "")
+		warn(
+			scope,
+			decl.prop,
+			decl.value,
+			"nodes have one fill, so only the top background layer is kept",
+			"",
+		)
 	}
 
 	for layer, i in layers {
@@ -566,7 +602,13 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 					}
 					continue
 				}
-				warn(scope, decl.prop, decl.value, fmt.aprintf("%q is not supported in background", part), "")
+				warn(
+					scope,
+					decl.prop,
+					decl.value,
+					fmt.aprintf("%q is not supported in background", part),
+					"",
+				)
 			}
 		}
 
@@ -613,7 +655,10 @@ expand_font :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 		     lowered == "small-caps" ||
 		     strings.has_suffix(lowered, "condensed") ||
 		     strings.has_suffix(lowered, "expanded"):
-		case lowered == "bold" || lowered == "bolder" || lowered == "lighter" || is_weight(lowered):
+		case lowered == "bold" ||
+		     lowered == "bolder" ||
+		     lowered == "lighter" ||
+		     is_weight(lowered):
 			weight = lowered
 		case:
 			size, line_height, has_line_height := cut(part, "/")
@@ -623,7 +668,13 @@ expand_font :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 
 			family := strings.join(parts[i + 1:], " ")
 			if family == "" {
-				warn(scope, decl.prop, decl.value, "font needs a size and a family", "such as 600 16px/1.5 Inter")
+				warn(
+					scope,
+					decl.prop,
+					decl.value,
+					"font needs a size and a family",
+					"such as 600 16px/1.5 Inter",
+				)
 				return nil
 			}
 
@@ -640,7 +691,13 @@ expand_font :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 		}
 	}
 
-	warn(scope, decl.prop, decl.value, "font needs a size and a family", "such as 600 16px/1.5 Inter")
+	warn(
+		scope,
+		decl.prop,
+		decl.value,
+		"font needs a size and a family",
+		"such as 600 16px/1.5 Inter",
+	)
 	return nil
 }
 
@@ -672,7 +729,14 @@ generic_font :: proc(family: string) -> (string, bool) {
 		return "Inter", true
 	case "serif", "ui-serif", "georgia", "times", "times new roman":
 		return "Noto Serif", true
-	case "monospace", "ui-monospace", "sfmono-regular", "menlo", "monaco", "consolas", "courier", "courier new":
+	case "monospace",
+	     "ui-monospace",
+	     "sfmono-regular",
+	     "menlo",
+	     "monaco",
+	     "consolas",
+	     "courier",
+	     "courier new":
 		return "Roboto Mono", true
 	case "cursive":
 		return "Caveat", true
@@ -741,7 +805,9 @@ pick_family :: proc(value: string, scope: Scope) -> (string, bool) {
 	}
 
 	if len(missing) > 0 {
-		suggestion := strings.concatenate({"using ", fallback, "; pick a family from Google Fonts"})
+		suggestion := strings.concatenate(
+			{"using ", fallback, "; pick a family from Google Fonts"},
+		)
 		if nearest := nearest_fonts(missing[0], 3); len(nearest) > 0 {
 			nearest_names := strings.join(nearest[:], ", ")
 			suggestion = strings.concatenate({suggestion, ", such as ", nearest_names})

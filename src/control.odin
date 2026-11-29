@@ -1,7 +1,6 @@
 package designobo
 
 import "app:applog"
-import "app:platform"
 import "app:render"
 import "core:fmt"
 import "core:log"
@@ -13,6 +12,7 @@ import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
+import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
 // DESIGNOBO_CONTROL=1 (or a port) lets another program drive the app as it runs:
@@ -142,27 +142,19 @@ control_serve :: proc(socket: net.TCP_Socket) {
 	}
 }
 
-say :: proc(format: string, args: ..any) {
-	if control.enabled {
-		fmt.sbprintfln(&control.reply, format, ..args)
+// The harness's output: the reply while a ctl call runs, else stdout.
+script_print :: proc(text: string) {
+	if control.running {
+		strings.write_string(&control.reply, text)
 	} else {
-		fmt.printfln(format, ..args)
+		_, _ = os.write_string(os.stdout, text)
 	}
-
-	log_line(format, ..args)
 }
 
-// Runs after each frame: takes up steps that came in, notes how frames went.
-control_frame :: proc(work_ms: f64) {
-	if !control.enabled {
-		return
-	}
-
-	if control.running {
-		control.ticks += 1
-		control.work_ms += work_ms
-		control.slowest = max(control.slowest, work_ms)
-		return
+// Between frames: takes up steps that came in.
+control_poll :: proc() -> bool {
+	if !control.enabled || control.running {
+		return false
 	}
 
 	sync.mutex_lock(&control.lock)
@@ -171,37 +163,49 @@ control_frame :: proc(work_ms: f64) {
 	sync.mutex_unlock(&control.lock)
 
 	if asked == "" {
-		return
+		return false
 	}
 
-	script_load(asked)
 	strings.builder_reset(&control.reply)
 	control.started = render.real_ms()
 	control.ticks = 0
 	control.work_ms = 0
 	control.slowest = 0
 	control.running = true
+	dui.script_run(dui_host.ctx, asked)
+	return true
 }
 
-control_done :: proc() {
-	script.running = false
-	control.running = false
+// After each frame: notes how frames went.
+control_frame :: proc(work_ms: f64) {
+	if !control.running {
+		return
+	}
 
-	tick_count := max(control.ticks, 1)
-	elapsed_ms := render.real_ms() - control.started
-	average_work_ms := control.work_ms / f64(tick_count)
-	fmt.sbprintfln(
-		&control.reply,
-		"done in %.0f ms: %d frames, %.2f ms of work a frame on average, slowest %.2f ms",
-		elapsed_ms,
-		control.ticks,
-		average_work_ms,
-		control.slowest,
-	)
+	control.ticks += 1
+	control.work_ms += work_ms
+	control.slowest = max(control.slowest, work_ms)
+}
 
-	sync.sema_post(&control.answered)
+// The steps ran out: the reply goes back, and the app waits for more.
+control_done :: proc(_: ^dui.Context, _: rawptr) {
+	if control.running {
+		control.running = false
+		tick_count := max(control.ticks, 1)
+		elapsed_ms := render.real_ms() - control.started
+		average_work_ms := control.work_ms / f64(tick_count)
+		fmt.sbprintfln(
+			&control.reply,
+			"done in %.0f ms: %d frames, %.2f ms of work a frame on average, slowest %.2f ms",
+			elapsed_ms,
+			control.ticks,
+			average_work_ms,
+			control.slowest,
+		)
+		sync.sema_post(&control.answered)
+	}
 	if control.quit {
-		platform.state.quit = true
+		app_quit()
 	}
 }
 
@@ -247,9 +251,11 @@ ctl_main :: proc() -> int {
 		strings.write_bytes(&reply, reply_buf[:received])
 	}
 
-	// A step that failed (script.odin's fail) fails the command, so a shell script stops there.
-	if strings.contains(strings.to_string(reply), "error: ") {
-		return 1
+	// A step that failed fails the command, so a shell script stops there.
+	for line in strings.split_lines(strings.to_string(reply), context.temp_allocator) {
+		if strings.has_prefix(line, "FAIL") {
+			return 1
+		}
 	}
 
 	return 0

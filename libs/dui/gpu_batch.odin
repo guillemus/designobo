@@ -1,5 +1,4 @@
 #+build !js
-#+private
 package dui
 
 import "core:mem"
@@ -11,6 +10,7 @@ Instance_Kind :: enum u8 {
 	Vector     = 3,
 	Color      = 4,
 	Color_Cell = 5,
+	Layer      = 6,
 }
 
 Instance_Fill :: enum u8 {
@@ -60,6 +60,8 @@ Draw_Command :: struct {
 	first, count: int,
 	textures:     [TEX_SLOTS]u32,
 	used:         int,
+	layer:        i32,
+	layer_rect:   [4]f32,
 }
 
 Batch :: struct {
@@ -126,6 +128,18 @@ batch_close :: proc(batch: ^Batch) {
 	}
 }
 
+// Rotated content: the bitmap atlases are axis-aligned, so text draws from glyph curves.
+batch_rotated :: #force_inline proc(batch: ^Batch) -> bool {
+	return batch.space.xform != MAT2_IDENTITY
+}
+
+// Marks where a layer opens (depth + 1, its device rect) or closes (-1) between draws.
+batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}) {
+	batch_close(batch)
+	append(&batch.commands, Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect})
+}
+
+@(private)
 batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 	batch := &renderer.batch
 	batch_close(batch)
@@ -137,14 +151,9 @@ batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 	}
 
 	instance_bytes := len(batch.instances) * size_of(Instance)
-	gpu_pass_begin(renderer, target, raw_data(batch.instances), instance_bytes)
-	batch_draw(renderer)
-	batch_begin(batch)
-}
-
-batch_draw :: proc(renderer: ^Renderer) {
-	for &command in renderer.batch.commands {
-		gpu_draw(renderer, i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+	if gpu_pass_begin(renderer, target, raw_data(batch.instances), instance_bytes) {
+		gpu_commands(renderer, batch.commands[:])
+		gpu_pass_end(renderer)
 	}
-	gpu_pass_end(renderer)
+	batch_begin(batch)
 }

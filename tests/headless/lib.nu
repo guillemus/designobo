@@ -94,7 +94,7 @@ def do-steps [args: list<string>] {
     if $r.code == 124 { fail $"steps took over (step-timeout)s: ($said)" }
     log $"$ steps ($said)"
     log $r.said
-    let error = $r.said | first-match '^error: '
+    let error = $r.said | first-match '^FAIL '
     if $error != "" { fail $"a step failed: ($error | str substring 0..<200)" }
     $r
 }
@@ -224,7 +224,7 @@ export def finish [] {
         fail $"the app died: ($why | str substring 0..<200)"
     } else {
         if (steps idle:5 | took) >= 4500 { fail "the app didn't settle within 5s" }
-        let shown = steps state | parse -r 'at project "(?<project>[^"]*)", page "(?<page>[^"]*)" \(\d+ pages\), (?<frames>\d+) frames'
+        let shown = steps status | parse -r 'at project "(?<project>[^"]*)", page "(?<page>[^"]*)" \(\d+ pages\), (?<frames>\d+) frames'
         if ($shown | is-not-empty) {
             let s = $shown.0
             let sql = "SELECT count(*) AS n FROM frames f JOIN pages g ON g.id = f.page JOIN projects p ON p.id = g.project WHERE p.name = ? AND g.name = ?"
@@ -233,7 +233,7 @@ export def finish [] {
                 fail $"the app shows ($s.frames) frames on page \"($s.page)\", the database has ($counted)"
             }
         }
-        if (recording) { steps stop | ignore }
+        if (recording) { steps record-stop | ignore }
         steps quit | ignore
         gone
     }

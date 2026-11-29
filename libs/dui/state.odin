@@ -13,15 +13,14 @@ State_Entry :: struct {
 state_path :: proc(ui: ^Context, entry: ^State_Entry) {
 	entry.depth = min(len(ui.stack), len(entry.path))
 	for depth_idx in 0 ..< entry.depth {
-		entry.path[depth_idx] = ui.nodes[ui.stack[depth_idx]].id
+		node_idx := ui.stack[depth_idx]
+		entry.path[depth_idx] = ui.nodes[node_idx].id
 	}
 }
 
 @(private)
 state_hidden :: proc(ui: ^Context, entry: ^State_Entry) -> bool {
-	if len(ui.culled) == 0 {
-		return false
-	}
+	if len(ui.culled) == 0 do return false
 
 	for depth_idx in 0 ..< entry.depth {
 		if entry.path[depth_idx] in ui.culled {
@@ -75,6 +74,7 @@ peek_state :: proc(ui: ^Context, id: Id, $T: typeid) -> ^T {
 	if entry, ok := ui.states[id]; ok && entry.type == T {
 		return (^T)(entry.data)
 	}
+
 	return nil
 }
 
@@ -99,9 +99,7 @@ gc_states :: proc(ui: ^Context) {
 	dead_ids := make([dynamic]Id, 0, 8, ui.temp)
 	for id, &entry in ui.states {
 		is_dead := entry.frame < ui.frame && !state_hidden(ui, &entry)
-		if is_dead {
-			append(&dead_ids, id)
-		}
+		if is_dead do append(&dead_ids, id)
 	}
 
 	for id in dead_ids {

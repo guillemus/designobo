@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
+import "libs:dui"
 
 PREVIEW_MAX_PX :: 512
 PICTURES_FROM :: 500
@@ -286,7 +287,8 @@ previews_build_end :: proc() {
 preview_plan :: proc() {
 	previews := &state.preview
 	previews.plan_dirty = false
-	budget := f64(PREVIEW_BASE_PAGES) * f64(PREVIEW_PAGE_SIZE * PREVIEW_PAGE_SIZE) * PREVIEW_BASE_FILL
+	budget :=
+		f64(PREVIEW_BASE_PAGES) * f64(PREVIEW_PAGE_SIZE * PREVIEW_PAGE_SIZE) * PREVIEW_BASE_FILL
 
 	for base_size in PREVIEW_BASE_SIZES {
 		previews.base_px = base_size
@@ -336,9 +338,10 @@ preview_room :: proc(previews: ^Previews, frame: ^Frame) -> bool {
 	}
 
 	instance_count := len(previews.batch.instances)
-	flush_ms := sched_pics_ms(instance_count + 2 * len(frame.nodes)) - sched_pics_ms(instance_count)
-	estimate_ms := max(sched_estimate(unit_picture, len(frame.nodes)), screen_cost(frame, false))
-	return sched_room_ms(unit_picture, estimate_ms + flush_ms)
+	flush_ms :=
+		sched_pics_ms(instance_count + 2 * len(frame.nodes)) - sched_pics_ms(instance_count)
+	estimate_ms := max(dui.sched_estimate(sched, unit_picture, len(frame.nodes)), screen_cost(frame, false))
+	return dui.sched_room_ms(sched, unit_picture, estimate_ms + flush_ms)
 }
 
 screen_cost :: proc(frame: ^Frame, live: bool) -> f64 {
@@ -658,7 +661,8 @@ stub_draw :: proc(frame: ^Frame, rect: Rect) {
 	pic, tier := pic_best(screen, frame, need)
 	sharp := pic_sharp(pic, frame, need) && long_side <= PREVIEW_MAX_PX
 
-	wants_render := pic.page < 0 || long_side > PREVIEW_MAX_PX || !sharp || !base_ok(screen, frame, need)
+	wants_render :=
+		pic.page < 0 || long_side > PREVIEW_MAX_PX || !sharp || !base_ok(screen, frame, need)
 	wants_render ||= grows(frame, need)
 	if wants_render {
 		want_frame(frame, rect)
@@ -666,7 +670,8 @@ stub_draw :: proc(frame: ^Frame, rect: Rect) {
 
 	if pic.page >= 0 {
 		probe.kind = .Soft
-		if sharp || (pic_sharp(pic, frame, preview_bucket(long_side)) && long_side <= PREVIEW_MAX_PX) {
+		if sharp ||
+		   (pic_sharp(pic, frame, preview_bucket(long_side)) && long_side <= PREVIEW_MAX_PX) {
 			probe.kind = .Sharp
 		}
 
@@ -805,7 +810,13 @@ frame_has_kids :: proc(slot: int) -> bool {
 }
 
 @(private = "file")
-stub_make :: proc(root_node: Node, kids: bool, id, name: string, x, y: f64, version: u64) -> Frame {
+stub_make :: proc(
+	root_node: Node,
+	kids: bool,
+	id, name: string,
+	x, y: f64,
+	version: u64,
+) -> Frame {
 	allocator := runtime.heap_allocator()
 	frame: Frame
 	frame.heap = true
@@ -875,7 +886,7 @@ previews_strip :: proc() {
 			continue
 		}
 
-		if !sched_room(unit_strip) {
+		if !dui.sched_room(sched, unit_strip) {
 			state.more_frames = true
 			return
 		}
@@ -885,7 +896,7 @@ previews_strip :: proc() {
 			continue
 		}
 
-		sched_unit_begin(unit_strip)
+		dui.sched_unit_begin(sched, unit_strip)
 		prof.zone("strip frame")
 		has_kids := len(frame.nodes) > 1
 		root_id := frame_id(frame)
@@ -898,7 +909,7 @@ previews_strip :: proc() {
 		stub.raised = frame.raised
 		stub.pic = frame.pic
 		swap_frame(slot, stub)
-		sched_unit_end()
+		dui.sched_unit_end(sched)
 	}
 }
 
@@ -928,10 +939,10 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 		return
 	}
 
-	sched_unit_begin(unit_picture)
-	defer sched_unit_end(len(frame.nodes))
-	mark := sched_mark()
-	defer previews.screens[id].pic_ms = sched_own_ms(mark)
+	dui.sched_unit_begin(sched, unit_picture)
+	defer dui.sched_unit_end(sched, len(frame.nodes))
+	mark := dui.sched_mark(sched)
+	defer previews.screens[id].pic_ms = dui.sched_own_ms(sched, mark)
 	slot_w := slot_dim(pic_w + 2)
 	slot_h := slot_dim(pic_h + 2)
 
@@ -1189,7 +1200,14 @@ tier_candidates :: proc(tier: Tier, slot_w, slot_h: i32) {
 }
 
 @(private = "file")
-tier_take :: proc(pic_tier: ^Pic_Tier, slot_w, slot_h: i32, owner: i32) -> (page, x, y: i32, ok: bool) {
+tier_take :: proc(
+	pic_tier: ^Pic_Tier,
+	slot_w, slot_h: i32,
+	owner: i32,
+) -> (
+	page, x, y: i32,
+	ok: bool,
+) {
 	best: ^Pic_Shelf
 	best_page: int
 

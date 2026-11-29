@@ -6,6 +6,7 @@ import "core:math"
 import "core:mem"
 import "core:strings"
 import "libs:dui/libs/resvg"
+import "libs:dui"
 
 // SVG nodes are parsed once by resvg and rasterised at the size they cover on
 // screen. Small rasters share RGBA atlas pages so a screen full of icons stays one draw
@@ -197,7 +198,7 @@ svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
 		return latest^, true
 	}
 
-	if raster_budget_spent(UNIT_SVG) {
+	if raster_budget_spent(dui.UNIT_SVG) {
 		if has_latest {
 			svg_touch(latest)
 			return latest^, true
@@ -274,9 +275,9 @@ svg_draw_bands :: proc(svg: ^Svg, key: u64, raster, latest: ^Svg_Raster) -> (Svg
 
 		has_room := false
 		if estimated_ms > 0 {
-			has_room = sched_room_ms(UNIT_SVG, f64(estimated_ms) * ESTIMATE_MARGIN)
+			has_room = dui.sched_room_ms(sched, dui.UNIT_SVG, f64(estimated_ms) * ESTIMATE_MARGIN)
 		} else {
-			has_room = sched_room(UNIT_SVG, int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT)
+			has_room = dui.sched_room(sched, dui.UNIT_SVG, int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT)
 		}
 
 		if !has_room {
@@ -310,8 +311,8 @@ svg_draw_rows :: proc(svg: ^Svg, raster: ^Svg_Raster, rows: i32) {
 
 	row_count := min(rows, raster.h - raster.rows)
 	start_time := real_ms()
-	sched_unit_begin(UNIT_SVG)
-	defer sched_unit_end(int(row_count * raster.w) / SVG_PIXELS_PER_WEIGHT)
+	dui.sched_unit_begin(sched, dui.UNIT_SVG)
+	defer dui.sched_unit_end(sched, int(row_count * raster.w) / SVG_PIXELS_PER_WEIGHT)
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	pixels := make([]u8, int(raster.w * row_count * 4), context.temp_allocator)

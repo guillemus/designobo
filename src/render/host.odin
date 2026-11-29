@@ -7,12 +7,13 @@ import "core:log"
 import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
+import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
 // The native host: GPU, fonts and images for the renderer, on SDL3's GPU API (Metal), with
-// fonts embedded in the binary and images decoded by ImageIO. A frame records into one command
-// buffer and draws into an offscreen target that is then copied to the window, so a hidden window
-// or a capture sees the very pixels a person would.
+// fonts embedded in the binary and images decoded by ImageIO. In the app it draws on dui's device,
+// into textures of dui's frame (draw_begin); alone (tests, tools) it records its own command
+// buffer into an offscreen target it can read back.
 
 Host_Texture :: struct {
 	texture: ^sdl.GPUTexture,
@@ -41,13 +42,6 @@ Font_Request :: struct {
 	italic: bool,
 }
 
-Image_Request :: struct {
-	image:  i32,
-	ticket: u32,
-	url:    string,
-	max_px: i32,
-}
-
 Host_Pass :: struct {
 	texture:  ^sdl.GPUTexture,
 	pipeline: ^sdl.GPUGraphicsPipeline,
@@ -60,7 +54,6 @@ LAYER_MAX :: 8192
 
 Host :: struct {
 	device:            ^sdl.GPUDevice,
-	window:            ^sdl.Window,
 	format:            sdl.GPUTextureFormat,
 	pipeline:          ^sdl.GPUGraphicsPipeline,
 	atlas_pipeline:    ^sdl.GPUGraphicsPipeline, // into RGBA atlas pages, replacing what it covers
@@ -104,18 +97,18 @@ Host :: struct {
 	target:            ^sdl.GPUTexture,
 	target_w:          u32,
 	target_h:          u32,
+	own_target:        ^sdl.GPUTexture, // the offscreen target when drawing alone
 	frame_w:           u32,
-	swap_w:            u32,
-	swap_h:            u32,
 	frame_h:           u32,
+	// Where the target's top left is in the frame, in device pixels.
+	origin:            [2]f32,
+	// The command buffer is dui's: recorded into, not submitted.
+	borrowed:          bool,
 	clear:             sdl.FColor,
 	cleared:           bool,
 	ramp:              u32,
-	// What the next frame does besides drawing: read its pixels back (into pixels), and show it
-	// in the window (off for exports and hidden runs).
+	// Read the next frame's pixels back (into pixels).
 	capture:           bool,
-	present:           bool,
-	hidden:            bool,
 	pixels:            []u8, // RGBA, straight from the last capture
 	pixels_arena:      virtual.Arena,
 	pixels_w:          u32,
@@ -129,7 +122,6 @@ Host :: struct {
 	font_bytes:        proc(key: string) -> []u8,
 	font_requests:     [dynamic]Font_Request,
 	file_requests:     [dynamic]i32,
-	image_requests:    [dynamic]Image_Request,
 	requests_mem:      [2]virtual.Arena,
 	requests_at:       int,
 	// The app finds an image's bytes by its url (its library of images).
@@ -138,15 +130,13 @@ Host :: struct {
 
 host: Host
 
-host_init :: proc(device: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTextureFormat, fonts: [][]u8) {
+host_init :: proc(device: ^sdl.GPUDevice, format: sdl.GPUTextureFormat, fonts: [][]u8) {
 	host.device = device
-	host.window = window
 	host.format = format
 	for font_file in fonts {
 		append(&host.files, font_file)
 	}
 
-	host.present = true
 	host.textures = make([dynamic]Host_Texture, 1, 256)
 	host.texture_gens = make([dynamic]u32, 1, 256)
 
@@ -177,40 +167,30 @@ host_init :: proc(device: ^sdl.GPUDevice, window: ^sdl.Window, format: sdl.GPUTe
 	host.empty_storage = sdl.CreateGPUBuffer(device, {usage = {.GRAPHICS_STORAGE_READ}, size = 16})
 }
 
-// Recordings run on a clock of their own (the app's script.odin): frames come as fast as they
-// draw, each 1/30 s after the last, so a video takes less time to make than to watch.
+// The app's clock: dui's, which runs on a video's clock while it records, set as each frame
+// starts; real time within the frame. Real time alone (tests, tools).
 Clock :: struct {
-	virtual: bool,
-	ms:      f64,
-	offset:  f64, // keeps time from going back once a recording ends
+	base:    f64,
+	real_at: f64,
 }
 
 clock: Clock
 
 host_now :: proc() -> f64 {
-	if clock.virtual {
-		return clock.ms
+	if clock.real_at == 0 {
+		return real_ms()
 	}
 
-	return real_ms() + clock.offset
+	return clock.base + real_ms() - clock.real_at
 }
 
 real_ms :: proc() -> f64 {
 	return f64(sdl.GetTicksNS()) / 1e6
 }
 
-clock_start :: proc() {
-	clock.ms = host_now()
-	clock.virtual = true
-}
-
-clock_stop :: proc() {
-	if !clock.virtual {
-		return
-	}
-
-	clock.offset = clock.ms - real_ms()
-	clock.virtual = false
+clock_set :: proc(ms: f64) {
+	clock.base = ms
+	clock.real_at = real_ms()
 }
 
 @(private = "file")
@@ -225,7 +205,7 @@ ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
 		_ = sdl.WaitForGPUFences(host.device, true, &host.fence, 1)
 		state.stats.wait_us += u32((real_ms() - wait_start) * 1000)
 		probe.wait_us += u64((real_ms() - wait_start) * 1000)
-		sched_waited(real_ms() - wait_start)
+		sched.waited += real_ms() - wait_start
 		sdl.ReleaseGPUFence(host.device, host.fence)
 		host.fence = nil
 	}
@@ -299,15 +279,18 @@ flush_uploads :: proc() {
 		}
 
 		host.transfer_cap = max(need, host.transfer_cap * 2, 4 << 20)
-		host.transfer = sdl.CreateGPUTransferBuffer(host.device, {usage = .UPLOAD, size = u32(host.transfer_cap)})
+		host.transfer = sdl.CreateGPUTransferBuffer(
+			host.device,
+			{usage = .UPLOAD, size = u32(host.transfer_cap)},
+		)
 	}
 
 	if need > 0 {
-		sched_unit_begin(UNIT_STAGE)
+		dui.sched_unit_begin(sched, dui.UNIT_STAGE)
 		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.transfer, true))
 		mem.copy(mapped, raw_data(host.staging), need)
 		sdl.UnmapGPUTransferBuffer(host.device, host.transfer)
-		sched_unit_end(need >> 16)
+		dui.sched_unit_end(sched, need >> 16)
 	}
 
 	copy_pass := sdl.BeginGPUCopyPass(command_buffer)
@@ -350,7 +333,12 @@ flush_uploads :: proc() {
 }
 
 @(private = "file")
-grow_buffer :: proc(buffer: ^^sdl.GPUBuffer, capacity: ^int, size: int, usage: sdl.GPUBufferUsageFlags) {
+grow_buffer :: proc(
+	buffer: ^^sdl.GPUBuffer,
+	capacity: ^int,
+	size: int,
+	usage: sdl.GPUBufferUsageFlags,
+) {
 	if buffer^ != nil && capacity^ >= size {
 		return
 	}
@@ -463,9 +451,27 @@ gpu_create_pipeline :: proc(code: string, stride: i32, slots: i32) -> bool {
 		return sdl.CreateGPUGraphicsPipeline(host.device, pipeline_info)
 	}
 
-	host.pipeline = make_pipeline(vertex_shader, fragment_shader, &vertex_buffer, host.format, true)
-	host.atlas_pipeline = make_pipeline(vertex_shader, fragment_shader, &vertex_buffer, .R8G8B8A8_UNORM, false)
-	host.preview_pipeline = make_pipeline(vertex_shader, fragment_shader, &vertex_buffer, .R8G8B8A8_UNORM, true)
+	host.pipeline = make_pipeline(
+		vertex_shader,
+		fragment_shader,
+		&vertex_buffer,
+		host.format,
+		true,
+	)
+	host.atlas_pipeline = make_pipeline(
+		vertex_shader,
+		fragment_shader,
+		&vertex_buffer,
+		.R8G8B8A8_UNORM,
+		false,
+	)
+	host.preview_pipeline = make_pipeline(
+		vertex_shader,
+		fragment_shader,
+		&vertex_buffer,
+		.R8G8B8A8_UNORM,
+		true,
+	)
 
 	clear(&host.attribs)
 
@@ -557,7 +563,10 @@ direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 			}
 
 			host.direct_cap = max(size, host.direct_cap, DIRECT_MIN)
-			host.direct = sdl.CreateGPUTransferBuffer(host.device, {usage = .UPLOAD, size = u32(host.direct_cap)})
+			host.direct = sdl.CreateGPUTransferBuffer(
+				host.device,
+				{usage = .UPLOAD, size = u32(host.direct_cap)},
+			)
 		}
 
 		host.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.direct, true))
@@ -619,6 +628,10 @@ gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
 		return
 	}
 
+	camera := camera
+	if len(host.pass_stack) == 0 {
+		camera = at_origin(camera)
+	}
 	saved := host.pass_info
 	host.pass_info.vertex = host.buffers[handle]
 	host.pass_info.view[4] = camera[0]
@@ -643,7 +656,12 @@ gpu_commands :: proc(commands: []Draw_Command) {
 		case command.layer < 0:
 			gpu_layer_end()
 		case:
-			gpu_draw(i32(command.first), i32(command.count), &command.textures[0], i32(command.used))
+			gpu_draw(
+				i32(command.first),
+				i32(command.count),
+				&command.textures[0],
+				i32(command.used),
+			)
 		}
 	}
 }
@@ -667,7 +685,12 @@ pass_open :: proc(info: Host_Pass, load_op: sdl.GPULoadOp) {
 	host.pass_info = info
 	host.pass = sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil)
 	sdl.BindGPUGraphicsPipeline(host.pass, info.pipeline)
-	bind_common(host.pass, info.view[0], info.view[1], {info.view[4], info.view[5], info.view[6], info.view[7]})
+	bind_common(
+		host.pass,
+		info.view[0],
+		info.view[1],
+		{info.view[4], info.view[5], info.view[6], info.view[7]},
+	)
 	pass_bind(info)
 }
 
@@ -705,11 +728,18 @@ gpu_layer_texture :: proc(depth: int, w, h: i32) -> u32 {
 	}
 
 	if handle == 0 {
-		handle = new_handle(Host_Texture{texture, texture_info.width, texture_info.height, TEX_RGBA8})
+		handle = new_handle(
+			Host_Texture{texture, texture_info.width, texture_info.height, TEX_RGBA8},
+		)
 		host.layers[depth] = handle
 	} else {
 		append(&host.doomed, host.textures[handle].texture)
-		host.textures[handle] = Host_Texture{texture, texture_info.width, texture_info.height, TEX_RGBA8}
+		host.textures[handle] = Host_Texture {
+			texture,
+			texture_info.width,
+			texture_info.height,
+			TEX_RGBA8,
+		}
 	}
 
 	return handle
@@ -766,7 +796,7 @@ gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
 	return new_handle(host_texture)
 }
 
-host_image_texture :: proc(decoded: Decoded) -> u32 {
+host_image_texture :: proc(decoded: dui.Decoded) -> u32 {
 	texture_info := sdl.GPUTextureCreateInfo {
 		type                 = .D2,
 		format               = .R8G8B8A8_UNORM,
@@ -835,33 +865,86 @@ texture_of :: proc(handle: u32) -> ^sdl.GPUTexture {
 	return host.textures[handle].texture
 }
 
+// Alone: the frame draws into an offscreen target of its own.
 gpu_begin_frame :: proc(w, h: i32, r, g, b, a: f32) {
 	ensure_cmd()
 	host.frame_w = u32(max(w, 1))
 	host.frame_h = u32(max(h, 1))
 	host.clear = {r, g, b, a}
 	host.cleared = false
+	host.origin = {}
 
 	size_changed := host.target_w != host.frame_w || host.target_h != host.frame_h
-	if host.target == nil || size_changed {
-		if host.target != nil {
-			append(&host.doomed, host.target)
+	if host.own_target == nil || size_changed {
+		if host.own_target != nil {
+			append(&host.doomed, host.own_target)
 		}
-
-		host.target_w = host.frame_w
-		host.target_h = host.frame_h
 
 		target_info := sdl.GPUTextureCreateInfo {
 			type                 = .D2,
 			format               = host.format,
 			usage                = {.COLOR_TARGET, .SAMPLER},
-			width                = host.target_w,
-			height               = host.target_h,
+			width                = host.frame_w,
+			height               = host.frame_h,
 			layer_count_or_depth = 1,
 			num_levels           = 1,
 		}
-		host.target = sdl.CreateGPUTexture(host.device, target_info)
+		host.own_target = sdl.CreateGPUTexture(host.device, target_info)
 	}
+	host.target = host.own_target
+	host.target_w = host.frame_w
+	host.target_h = host.frame_h
+}
+
+// In the app: what follows draws into texture with dui's command buffer, its top left at
+// origin in the frame. Without a clear color it draws over what the texture holds.
+gpu_target_begin :: proc(
+	command_buffer: ^sdl.GPUCommandBuffer,
+	texture: ^sdl.GPUTexture,
+	size: [2]u32,
+	origin: [2]f32,
+	clear: Maybe(Color),
+) {
+	host.command_buffer = command_buffer
+	host.borrowed = true
+	host.target = texture
+	host.target_w = size.x
+	host.target_h = size.y
+	host.origin = origin
+	host.cleared = true
+	if color, ok := clear.?; ok {
+		host.cleared = false
+		host.clear = {
+			f32(color.r) / 255,
+			f32(color.g) / 255,
+			f32(color.b) / 255,
+			f32(color.a) / 255,
+		}
+	}
+}
+
+gpu_target_end :: proc() {
+	flush_uploads()
+	if !host.cleared {
+		color_target := sdl.GPUColorTargetInfo {
+			texture     = host.target,
+			load_op     = .CLEAR,
+			store_op    = .STORE,
+			clear_color = host.clear,
+		}
+		sdl.EndGPURenderPass(sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil))
+		host.cleared = true
+	}
+	host.command_buffer = nil
+	host.borrowed = false
+	host.target = nil
+	host.origin = {}
+}
+
+// The camera (scale, x, y, unused) moved so the target's top left is the origin.
+@(private = "file")
+at_origin :: proc(camera: [4]f32) -> [4]f32 {
+	return {camera[0], camera[1] - host.origin.x, camera[2] - host.origin.y, camera[3]}
 }
 
 @(private = "file")
@@ -888,7 +971,13 @@ bind_common :: proc(pass: ^sdl.GPURenderPass, w, h: f32, camera := [4]f32{1, 0, 
 	sdl.BindGPUFragmentStorageBuffers(pass, 0, &storage[0], 2)
 }
 
-gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, camera := [4]f32{1, 0, 0, 0}) {
+gpu_pass_begin :: proc(
+	w, h: f32,
+	ramp: u32,
+	instances: rawptr,
+	size: int,
+	camera := [4]f32{1, 0, 0, 0},
+) {
 	if host.pipeline == nil || host.target == nil {
 		return
 	}
@@ -929,7 +1018,7 @@ gpu_pass_begin :: proc(w, h: f32, ramp: u32, instances: rawptr, size: int, camer
 
 	viewport_w := min(w, f32(host.target_w))
 	viewport_h := min(h, f32(host.target_h))
-	bind_common(host.pass, viewport_w, viewport_h, camera)
+	bind_common(host.pass, viewport_w, viewport_h, at_origin(camera))
 	host.pass_info = {host.target, host.pipeline, vertex_buffer, host.view}
 	resize(&host.pass_stack, 0)
 	host.ramp = ramp
@@ -967,7 +1056,12 @@ gpu_preview_begin :: proc(texture: u32, clear: bool) {
 	buffer_binding := sdl.GPUBufferBinding{host.preview_instances, 0}
 	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
 	bind_common(host.pass, f32(page_texture.w), f32(page_texture.h))
-	host.pass_info = {page_texture.texture, host.preview_pipeline, host.preview_instances, host.view}
+	host.pass_info = {
+		page_texture.texture,
+		host.preview_pipeline,
+		host.preview_instances,
+		host.view,
+	}
 	resize(&host.pass_stack, 0)
 	host.ramp = state.ramps.texture
 }
@@ -1069,7 +1163,10 @@ gpu_storage_upload :: proc(which: i32, offset: int, data: rawptr, size: int, cap
 		}
 
 		aligned_size := u32((capacity + 3) / 4 * 4)
-		buffer^ = sdl.CreateGPUBuffer(host.device, {usage = {.GRAPHICS_STORAGE_READ}, size = aligned_size})
+		buffer^ = sdl.CreateGPUBuffer(
+			host.device,
+			{usage = {.GRAPHICS_STORAGE_READ}, size = aligned_size},
+		)
 		host.storage_cap[which] = capacity
 	}
 
@@ -1077,6 +1174,7 @@ gpu_storage_upload :: proc(which: i32, offset: int, data: rawptr, size: int, cap
 	stage_buffer(buffer^, u32(offset), bytes, false)
 }
 
+// Alone: submits the frame, reading it back when capture is set.
 gpu_end_frame :: proc() {
 	prof.zone("gpu end frame")
 	command_buffer := ensure_cmd()
@@ -1116,47 +1214,6 @@ gpu_end_frame :: proc() {
 		sdl.EndGPUCopyPass(copy_pass)
 	}
 
-	if host.present && !host.hidden && host.target != nil {
-		swapchain: ^sdl.GPUTexture
-		swapchain_w, swapchain_h: u32
-		wait_start := real_ms()
-		acquired: bool
-		{
-			prof.zone("swapchain wait")
-			acquired = sdl.WaitAndAcquireGPUSwapchainTexture(
-				command_buffer,
-				host.window,
-				&swapchain,
-				&swapchain_w,
-				&swapchain_h,
-			)
-		}
-
-		state.stats.wait_us += u32((real_ms() - wait_start) * 1000)
-		probe.wait_us += u64((real_ms() - wait_start) * 1000)
-		sched_waited(real_ms() - wait_start)
-
-		if acquired && swapchain != nil {
-			prof.zone("blit")
-			host.swap_w = swapchain_w
-			host.swap_h = swapchain_h
-			blit_w := min(swapchain_w, w)
-			blit_h := min(swapchain_h, h)
-			blit := sdl.GPUBlitInfo {
-				source = {texture = host.target, w = blit_w, h = blit_h},
-				destination = {texture = swapchain, w = blit_w, h = blit_h},
-				load_op = .CLEAR,
-				clear_color = host.clear,
-			}
-			sdl.BlitGPUTexture(command_buffer, blit)
-		}
-	}
-
-	{
-		prof.zone("video blit")
-		video_blit(command_buffer)
-	}
-
 	host.command_buffer = nil
 	if download != nil {
 		fence := sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
@@ -1191,16 +1248,16 @@ gpu_end_frame :: proc() {
 		}
 
 		host.capture = false
-	} else if host.hidden || !host.present {
-		// With no swapchain to wait on, a frame waits for the one before.
-		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
 	} else {
-		prof.zone("submit")
-		submit_start := real_ms()
-		_ = sdl.SubmitGPUCommandBuffer(command_buffer)
-		sched_waited(real_ms() - submit_start)
+		// A frame waits for the one before.
+		host.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
 	}
 
+	gpu_release_doomed()
+}
+
+// Once the command buffer that used them is submitted.
+gpu_release_doomed :: proc() {
 	prof.zone("release")
 	for doomed_texture in host.doomed {
 		sdl.ReleaseGPUTexture(host.device, doomed_texture)
@@ -1213,7 +1270,7 @@ gpu_end_frame :: proc() {
 	clear(&host.doomed_buffers)
 }
 
-// Font and image requests are answered between frames, as the browser answered them later.
+// Font requests are answered between frames, as the browser answered them later.
 host_font_load :: proc(style: i32, family: string, weight: i32, italic: b32) {
 	request := Font_Request {
 		style  = style,
@@ -1226,16 +1283,6 @@ host_font_load :: proc(style: i32, family: string, weight: i32, italic: b32) {
 
 host_font_file :: proc(file: i32) {
 	append(&host.file_requests, file)
-}
-
-host_image_load :: proc(image: i32, ticket: u32, url: string, max_px: i32) {
-	request := Image_Request {
-		image  = image,
-		ticket = ticket,
-		url    = strings.clone(url, requests_alloc()),
-		max_px = max_px,
-	}
-	append(&host.image_requests, request)
 }
 
 host_font_id :: proc(key: string) -> i32 {
@@ -1301,33 +1348,19 @@ host_poll :: proc() -> bool {
 		clear(&host.file_requests)
 	}
 
-	for i := 0; i < len(host.image_requests); i += 1 {
-		request := host.image_requests[i]
-		arrived = true
-		url := strings.clone(request.url, runtime.heap_allocator())
-		decode_submit(request.image, request.ticket, url, request.max_px)
-	}
+	if images_poll() do arrived = true
 
-	for sched_room(UNIT_IMAGE, decode_next_weight()) {
-		decoded := decode_take_one() or_break
-
-		arrived = true
-		sched_unit_begin(UNIT_IMAGE)
-
-		texture: u32
-		if decoded.pixels != nil {
-			texture = host_image_texture(decoded)
-			delete(decoded.pixels, runtime.heap_allocator())
-		}
-
-		on_image_loaded(int(decoded.image), decoded.ticket, texture, decoded.w, decoded.h, decoded.natural)
-		sched_unit_end(decoded_weight(decoded))
-	}
-
-	clear(&host.image_requests)
 	if arrived {
 		layout_dirty_frames()
 	}
 
 	return arrived
+}
+
+// Keeps a frame read back elsewhere (dui's) as the capture: straight RGBA, w*h.
+capture_keep :: proc(pixels: []u8, w, h: u32) {
+	host.pixels = make([]u8, len(pixels), arena.reset(&host.pixels_arena))
+	copy(host.pixels, pixels)
+	host.pixels_w = w
+	host.pixels_h = h
 }

@@ -4,7 +4,7 @@ The quick way, about 10 s once built (a build after a change in `src` adds about
 
 ```sh
 tools/profile.nu run idle "open:Port: Logs workspace" "page:medium frames stress test" fit idle x4 \
-  wheel:3,2,900,500 x60 idle x2 zoom:3,860,560 x25 idle x2
+  wheel:900,500|2|3 x60 idle x2 cmdwheel:860,560|3 x25 idle x2
 ```
 
 Then read `report.md`. Pass each step as its own argument: `STEP xN` repeats a step N times in
@@ -35,8 +35,8 @@ when `DESIGNOBO_TRACE` is set in a build with `-define:DESIGNOBO_TRACE=true` (`m
 `profile.nu` builds its own), and the report lines it up with the CPU samples.
 
 ```sh
-tools/profile.nu run idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
-tools/profile.nu cpu idle "open:Port: Logs workspace" page:Workspace fit idle wheel:3,2,900,500 ...
+tools/profile.nu run idle "open:Port: Logs workspace" page:Workspace fit idle wheel:900,500|2|3 ...
+tools/profile.nu cpu idle "open:Port: Logs workspace" page:Workspace fit idle wheel:900,500|2|3 ...
 tools/profile.nu mem idle "open:Port: Logs workspace" page:Workspace fit idle
 tools/profile.nu live                                              # use the app by hand, quit to get the report
 tools/profile.nu live-mem                                          # use the app, press Enter for the memory report
@@ -135,7 +135,7 @@ It zooms in fast from 2% on the big stress page and prints, per case, how long s
 (stretched pictures) after the wheel stops. PASS is 50 ms or less. It shows a window, so ask first.
 A run whose frames weren't paced by the display (the window was covered) is INVALID.
 
-`record:path.mp4,real` in any script records every frame on the real clock; `path.log` gets each
+`record-real:path.mp4` in any script records every frame on the real clock; `path.log` gets each
 frame's wall-clock time, which lines up with `DESIGNOBO_TRACE`.
 
 ## Recording what happens by hand

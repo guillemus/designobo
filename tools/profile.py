@@ -259,7 +259,7 @@ def expand(args):
         if len(joined) > 1:
             sys.exit(f'one argument holds {len(joined)} steps: {a[:80]}…\n'
                      'pass each step as its own argument (zsh does not split $var: use an array or ${=var}), '
-                     'or repeat one step with xN, as in wheel:3,2,900,500 x60')
+                     'or repeat one step with xN, as in wheel:900,500|2|3 x60')
         out.append(a)
     print(';'.join(out))
 
@@ -428,7 +428,7 @@ def smooth_budget(hz):
 def smooth_first_steps(key):
     settle = 25 if key == 'big' else 12
     return [f'open:{SMOOTH_PROJECT}', 'log:scn=first/visit', f'visit:{SMOOTH_PAGES[key]}', f'idle:{settle}',
-            'hold:200', 'log:scn=end', 'quit']
+            'wait-real:200', 'log:scn=end', 'quit']
 
 
 def smooth_geometry(db):
@@ -463,7 +463,7 @@ def smooth_pan(g, zoom, speed, frames, start):
             vy = -vy
         x += vx / zoom / w
         y += vy / zoom / h
-        out.append(f'wheel:{-vx:.2f},{-vy:.2f},864,540')
+        out.append(f'wheel:864,540|{-vy:.2f}|{-vx:.2f}')
     return out, (x, y)
 
 
@@ -473,47 +473,47 @@ def smooth_steps(key, g, scenarios):
     settle = 25 if key == 'big' else 12
     seg = lambda name: f'log:scn={name}'
     s = [f'open:{SMOOTH_PROJECT}', 'idle:20', seg('boot')]
-    s += [seg('open/visit'), f'visit:{page}', f'idle:{settle}', 'hold:200']
-    s += [seg('open/fit'), 'fit', 'idle:6', 'hold:200']
+    s += [seg('open/visit'), f'visit:{page}', f'idle:{settle}', 'wait-real:200']
+    s += [seg('open/fit'), 'fit', 'idle:6', 'wait-real:200']
     if 'idle' in scenarios:
-        s += [seg('idle/hold'), 'hold:3000']
+        s += [seg('idle/hold'), 'wait-real:3000']
     if 'pan' in scenarios:
         at = (0.15, 0.2)
         s += [seg('pan/start'), f'cam:{at[0]},{at[1]},{pan_zoom:.5f}', 'idle:4']
         for name, speed, frames in (('slow', 3, 240), ('medium', 16, 240), ('fast', 64, 240), ('fling', 200, 180)):
             steps, at = smooth_pan(g, pan_zoom, speed, frames, at)
             s += [seg(f'pan/{name}')] + steps
-        s += [seg('pan/settle'), 'idle:4', 'hold:200']
+        s += [seg('pan/settle'), 'idle:4', 'wait-real:200']
     if 'zoom' in scenarios:
         n = max(int(math.log(max(1 / fit, 1.5)) / 0.06), 8)
         s += [seg('zoom/start'), 'camfit:0.5,0.5,1', 'idle:4']
         points = ((864, 540, 'wheel'), (420, 300, 'wheel'), (1300, 760, 'pinch'), (640, 820, 'pinch'))
         for i, (x, y, kind) in enumerate(points):
-            step_in = f'zoom:30,{x},{y}' if kind == 'wheel' else f'pinch:1.35,{x},{y}'
-            step_out = f'zoom:-30,{x},{y}' if kind == 'wheel' else f'pinch:0.7408,{x},{y}'
-            s += [seg(f'zoom/in{i}')] + [step_in] * n + ['idle:3', 'hold:150']
-            s += [seg(f'zoom/out{i}')] + [step_out] * n + ['idle:3', 'hold:150']
+            step_in = f'cmdwheel:{x},{y}|30' if kind == 'wheel' else f'zoom:{x},{y}|1.35'
+            step_out = f'cmdwheel:{x},{y}|-30' if kind == 'wheel' else f'zoom:{x},{y}|0.7408'
+            s += [seg(f'zoom/in{i}')] + [step_in] * n + ['idle:3', 'wait-real:150']
+            s += [seg(f'zoom/out{i}')] + [step_out] * n + ['idle:3', 'wait-real:150']
     if 'revisit' in scenarios:
         s += [seg('revisit/leave'), f'visit:{SMOOTH_LANDING}', 'idle:4']
-        s += [seg('revisit/back'), f'visit:{page}', f'idle:{settle}', 'hold:200']
+        s += [seg('revisit/back'), f'visit:{page}', f'idle:{settle}', 'wait-real:200']
         s += [seg('revisit/near'), f'cam:0.2,0.25,{pan_zoom:.5f}', 'idle:3']
         steps, _ = smooth_pan(g, pan_zoom, 90, 200, (0.2, 0.25))
         s += [seg('revisit/away')] + steps + ['idle:3']
-        s += [seg('revisit/return'), f'cam:0.2,0.25,{pan_zoom:.5f}', 'idle:3', 'hold:150']
+        s += [seg('revisit/return'), f'cam:0.2,0.25,{pan_zoom:.5f}', 'idle:3', 'wait-real:150']
     if 'session' in scenarios:
         project, other, other2 = SMOOTH_OTHER
-        s += [seg('session/landing'), f'visit:{SMOOTH_LANDING}', 'idle:10', 'hold:200']
+        s += [seg('session/landing'), f'visit:{SMOOTH_LANDING}', 'idle:10', 'wait-real:200']
         for name in SMOOTH_PAGES.values():
             s += [f'visit:{name}', 'idle:4']
-        s += [seg('session/other'), f'open:{project}', f'page:{other}', 'idle:20', 'hold:200', f'visit:{other2}',
+        s += [seg('session/other'), f'open:{project}', f'page:{other}', 'idle:20', 'wait-real:200', f'visit:{other2}',
               'idle:10', f'visit:{other}', 'camfit:0.5,0.5,1', 'idle:10']
         for z in SMOOTH_SESSION_ZOOMS:
-            s += [f'cam:0.5,0.5,{z}', 'idle:10', 'hold:200']
-        s += [seg('session/back'), f'open:{SMOOTH_PROJECT}', f'visit:{page}', f'idle:{settle}', 'hold:200']
+            s += [f'cam:0.5,0.5,{z}', 'idle:10', 'wait-real:200']
+        s += [seg('session/back'), f'open:{SMOOTH_PROJECT}', f'visit:{page}', f'idle:{settle}', 'wait-real:200']
         for z in SMOOTH_SESSION_ZOOMS:
-            s += [seg(f'session/z{round(z * 100)}'), f'cam:0.5,0.5,{z}', f'idle:{settle}', 'hold:200']
-        s += [seg('session/selall'), 'camfit:0.5,0.5,1', 'idle:10', 'key:cmd+a', f'idle:{settle}', 'hold:200']
-        s += [seg('session/deselect'), 'key:esc', f'idle:{settle}', 'hold:200']
+            s += [seg(f'session/z{round(z * 100)}'), f'cam:0.5,0.5,{z}', f'idle:{settle}', 'wait-real:200']
+        s += [seg('session/selall'), 'camfit:0.5,0.5,1', 'idle:10', 'key:cmd+a', f'idle:{settle}', 'wait-real:200']
+        s += [seg('session/deselect'), 'key:esc', f'idle:{settle}', 'wait-real:200']
     s += [seg('end'), 'quit']
     return s
 
@@ -1041,7 +1041,7 @@ def smooth_shots(cfg, d, pages, views):
         mid = geo[SMOOTH_PAGES[key]]['n'] // 2
         for name, cam in SMOOTH_SHOTS:
             path = f'{d}/shots/{key}-{name}.png'
-            steps += [cam.format(mid=mid), 'idle:15', 'hold:300', f'shot:{path}', 'hold:60']
+            steps += [cam.format(mid=mid), 'idle:15', 'wait-real:300', f'shot:{path}', 'wait-real:60']
             names.append(f'{key}-{name}')
     steps.append('quit')
     code = smooth_app(cfg, d, steps, views, 900)

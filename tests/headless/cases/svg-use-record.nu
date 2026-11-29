@@ -7,6 +7,6 @@ cli write $id '<svg width="100" height="100"><defs><rect id="l0" width="10" heig
 if not (recording) { steps $"record:(out)/use.mp4" }
 open-project Fuzz
 steps $"shot:(out)/x.png"
-if not (recording) { steps stop }
+if not (recording) { steps record-stop }
 let red = count-px $"(out)/x.png" 'r>0.95 && g<0.05 && b<0.05'
 if $red < 100000 { fail $"the svg of 10,000 <use> clones wasn't drawn while recording \(($red) red pixels)" }

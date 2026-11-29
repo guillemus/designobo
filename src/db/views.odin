@@ -267,7 +267,16 @@ put_views :: proc(views: []View, cards: []Card_Row) {
 		view_deps := Blob(slice.to_bytes(view.deps))
 
 		sqlite3_reset(view_insert)
-		bind(view_insert, view.frame, view.version, view.fonts, view.names, view_deps, Blob(view.bytes), view.frame)
+		bind(
+			view_insert,
+			view.frame,
+			view.version,
+			view.fonts,
+			view.names,
+			view_deps,
+			Blob(view.bytes),
+			view.frame,
+		)
 		sqlite3_step(view_insert)
 
 		if view.card == nil {
@@ -275,7 +284,17 @@ put_views :: proc(views: []View, cards: []Card_Row) {
 		}
 
 		sqlite3_reset(card_insert)
-		bind(card_insert, view.frame, view.version, view.fonts, view.names, view_deps, 0, Blob(view.card), view.frame)
+		bind(
+			card_insert,
+			view.frame,
+			view.version,
+			view.fonts,
+			view.names,
+			view_deps,
+			0,
+			Blob(view.card),
+			view.frame,
+		)
 		sqlite3_step(card_insert)
 	}
 

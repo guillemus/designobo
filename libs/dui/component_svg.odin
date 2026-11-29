@@ -7,9 +7,7 @@ SVG_DEFAULT_SIZE :: 100
 
 svg_size :: proc(markup: string) -> (Vec2, bool) {
 	tag, found := svg_root_tag(markup)
-	if !found {
-		return {}, false
-	}
+	if !found do return {}, false
 
 	width, has_width := svg_length(svg_attribute(tag, "width"))
 	height, has_height := svg_length(svg_attribute(tag, "height"))
@@ -29,6 +27,7 @@ svg_size :: proc(markup: string) -> (Vec2, bool) {
 	case has_height:
 		return {SVG_DEFAULT_SIZE, height}, true
 	}
+
 	return {SVG_DEFAULT_SIZE, SVG_DEFAULT_SIZE}, true
 }
 
@@ -37,40 +36,36 @@ svg_root_tag :: proc(markup: string) -> (string, bool) {
 	rest := markup
 	for {
 		open := strings.index_byte(rest, '<')
-		if open < 0 {
-			return "", false
-		}
+		if open < 0 do return "", false
+
 		rest = rest[open:]
 
 		switch {
 		case strings.has_prefix(rest, "<!--"):
 			close := strings.index(rest, "-->")
-			if close < 0 {
-				return "", false
-			}
+			if close < 0 do return "", false
+
 			rest = rest[close + 3:]
 		case strings.has_prefix(rest, "<?") || strings.has_prefix(rest, "<!"):
 			close := strings.index_byte(rest, '>')
-			if close < 0 {
-				return "", false
-			}
+			if close < 0 do return "", false
+
 			rest = rest[close + 1:]
 		case:
 			name_end := 1
 			for name_end < len(rest) && !svg_space(rest[name_end]) && rest[name_end] != '>' && rest[name_end] != '/' {
 				name_end += 1
 			}
+
 			name := rest[1:name_end]
 			if colon := strings.last_index_byte(name, ':'); colon >= 0 {
 				name = name[colon + 1:]
 			}
-			if name != "svg" {
-				return "", false
-			}
+			if name != "svg" do return "", false
+
 			close := strings.index_byte(rest, '>')
-			if close < 0 {
-				return "", false
-			}
+			if close < 0 do return "", false
+
 			return rest[name_end:close], true
 		}
 	}
@@ -85,26 +80,27 @@ svg_space :: proc(c: u8) -> bool {
 svg_attribute :: proc(tag: string, name: string) -> string {
 	rest := tag
 	for len(rest) > 0 {
-		at := strings.index(rest, name)
-		if at < 0 {
-			return ""
-		}
+		name_idx := strings.index(rest, name)
+		if name_idx < 0 do return ""
 
-		starts_word := at == 0 || svg_space(rest[at - 1])
-		after := strings.trim_left(rest[at + len(name):], " \t\r\n")
-		rest = rest[at + len(name):]
+		starts_word := name_idx == 0 || svg_space(rest[name_idx - 1])
+		after_name := rest[name_idx + len(name):]
+		after := strings.trim_left(after_name, " \t\r\n")
+		rest = after_name
 		if !starts_word || len(after) == 0 || after[0] != '=' do continue
 
 		value := strings.trim_left(after[1:], " \t\r\n")
 		if len(value) == 0 || (value[0] != '"' && value[0] != '\'') {
 			return ""
 		}
-		close := strings.index_byte(value[1:], value[0])
-		if close < 0 {
-			return ""
-		}
-		return value[1:][:close]
+
+		quoted := value[1:]
+		close := strings.index_byte(quoted, value[0])
+		if close < 0 do return ""
+
+		return quoted[:close]
 	}
+
 	return ""
 }
 
@@ -113,9 +109,8 @@ svg_length :: proc(value: string) -> (f32, bool) {
 	text := strings.trim_space(value)
 	text = strings.trim_suffix(text, "px")
 	number, ok := strconv.parse_f32(strings.trim_space(text))
-	if !ok || number <= 0 {
-		return 0, false
-	}
+	if !ok || number <= 0 do return 0, false
+
 	return number, true
 }
 
@@ -132,10 +127,10 @@ svg_view_box :: proc(value: string) -> (Vec2, bool) {
 		for end < len(rest) && !svg_space(rest[end]) && rest[end] != ',' {
 			end += 1
 		}
+
 		number, ok := strconv.parse_f32(rest[:end])
-		if !ok {
-			return {}, false
-		}
+		if !ok do return {}, false
+
 		numbers[count] = number
 		count += 1
 		rest = rest[end:]
@@ -144,6 +139,7 @@ svg_view_box :: proc(value: string) -> (Vec2, bool) {
 	if count < 4 || numbers[2] <= 0 || numbers[3] <= 0 {
 		return {}, false
 	}
+
 	return {numbers[2], numbers[3]}, true
 }
 
@@ -152,6 +148,7 @@ fit_svg :: proc(rect: Rect, size: Vec2) -> Rect {
 	if size.x <= 0 || size.y <= 0 || rect.w <= 0 || rect.h <= 0 {
 		return rect
 	}
+
 	dest, _ := fit_image(rect, size, .Contain)
 	return dest
 }

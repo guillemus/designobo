@@ -1,7 +1,6 @@
 package designobo
 
 import "app:look"
-import "app:platform"
 import "app:theme"
 import "core:hash"
 import "core:strings"
@@ -92,11 +91,11 @@ dk_label :: proc(content: string, text_style := Dk_Text{}, loc := #caller_locati
 	options.nowrap = true
 	options.ellipsis = true
 	options.role_name = DK_LABEL
-	return dui.text(&dui_host.ctx, content, options, loc)
+	return dui.text(dui_host.ctx, content, options, loc)
 }
 
 dk_text :: proc(content: string, text_style := Dk_Text{}, loc := #caller_location) -> dui.Result {
-	return dui.text(&dui_host.ctx, content, dk_text_options(text_style), loc)
+	return dui.text(dui_host.ctx, content, dk_text_options(text_style), loc)
 }
 
 dk_button :: proc(
@@ -111,7 +110,7 @@ dk_button :: proc(
 	press := false,
 	loc := #caller_location,
 ) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	style := new_clone(ctx.styles.button, tick_alloc())
 	style.sizes[.Medium] = {height, pad}
 	style.radius = theme.RADIUS_MD
@@ -120,7 +119,12 @@ dk_button :: proc(
 	style.variants = {
 		.Default = {fill = theme.INK, hover = theme.WHITE},
 		.Primary = {fill = theme.ACCENT, hover = theme.ACCENT_HOVER},
-		.Secondary = {fill = theme.SURFACE, hover = theme.SURFACE_RAISED, border = theme.LINE, border_width = 1},
+		.Secondary = {
+			fill = theme.SURFACE,
+			hover = theme.SURFACE_RAISED,
+			border = theme.LINE,
+			border_width = 1,
+		},
 		.Outline = {},
 		.Ghost = {hover = theme.SURFACE_RAISED},
 		.Danger = {fill = theme.DANGER_FILL, hover = theme.DANGER_FILL_HOVER},
@@ -183,7 +187,7 @@ dk_icon_button :: proc(
 	key := 0,
 	loc := #caller_location,
 ) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	name := tip
 	if shortcut_at := strings.index(tip, "  "); shortcut_at >= 0 {
 		name = tip[:shortcut_at]
@@ -246,7 +250,7 @@ dk_field_style :: proc(height, pad: f32, fill := theme.CANVAS, bare := false) ->
 
 dk_icon :: proc(icon: look.Icon, color := theme.MUTED, size: f32 = 16, loc := #caller_location) {
 	_ = dui.svg(
-		&dui_host.ctx,
+		dui_host.ctx,
 		look.ICON_SVG[icon],
 		{width = dui.fixed(size), height = dui.fixed(size), color = color},
 		loc,
@@ -262,13 +266,13 @@ dk_kbd :: proc(text: string, loc := #caller_location) {
 		align   = .Center,
 		justify = .Center,
 	}
-	if dui.row(&dui_host.ctx, key_box, loc) {
+	if dui.row(dui_host.ctx, key_box, loc) {
 		dk_label(text, {variant = .Label, tone = .Secondary})
 	}
 }
 
 dk_tooltip :: proc(tip: string, target: dui.Id, above := false, loc := #caller_location) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if target != 0 {
 		ctx.last_id = target
 	}
@@ -283,7 +287,7 @@ dk_host :: proc(
 ) -> dui.Result {
 	host := new(Dui_Host_Draw, tick_alloc())
 	host^ = {draw, data}
-	return dui.custom_raw(&dui_host.ctx, box, dk_host_draw, host, loc)
+	return dui.custom_raw(dui_host.ctx, box, dk_host_draw, host, loc)
 }
 
 @(private = "file")
@@ -303,23 +307,14 @@ dk_background_draw :: proc(ctx: ^dui.Context, node: ^dui.Node) {
 	dui.draw_host(ctx, {node.x, node.y, node.w, node.h}, node.draw_data)
 }
 
-dk_drag_window :: proc(rect: Rect) {
-	for &drag_rect in platform.state.drag {
-		if drag_rect.w == 0 {
-			drag_rect = rect
-			return
-		}
-	}
-}
-
 dk_scroll_at :: proc() -> (id: dui.Id, y: f32, view: Rect) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id = dui.current_node(ctx).id
 	return id, dk_scroll_y(id), dk_scroll_view(id)
 }
 
 dk_scroll_y :: proc(id: dui.Id) -> f32 {
-	if state := dui.scroll_state(&dui_host.ctx, id); state != nil {
+	if state := dui.scroll_state(dui_host.ctx, id); state != nil {
 		return state.offset.y
 	}
 	return 0
@@ -345,7 +340,7 @@ Dk_Edit :: struct {
 dk_field_state: Dk_Field
 
 dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (string, bool) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	state := &dk_field_state
 	id := dui.make_id(ctx, loc, hash.fnv64a(transmute([]u8)options.name) ~ state.scope)
 
@@ -451,7 +446,9 @@ dk_field_look :: proc(options: Field) -> ^dui.Field_Style {
 		style.padding.left = 8
 	}
 	style.gap = 8
-	style.text = dui_text_style({variant = options.variant, weight = options.weight, size = options.size})
+	style.text = dui_text_style(
+		{variant = options.variant, weight = options.weight, size = options.size},
+	)
 	style.text.font = dui_family_font(options.family, options.weight)
 	if options.color.a > 0 {
 		style.text.color = options.color
@@ -491,42 +488,25 @@ dk_field_look :: proc(options: Field) -> ^dui.Field_Style {
 	return style
 }
 
-dk_segmented :: proc(labels: []string, selected: int, loc := #caller_location) -> int {
-	ctx := &dui_host.ctx
-	picked := selected
-	track := dui.Box {
-		dir          = .Row,
-		width        = dui.grow(),
-		height       = dui.fixed(32),
-		padding      = dui.all(3),
-		radius       = 7,
+// dui.segmented's look in panels: a full-width track with the picked segment filled.
+dk_segments :: proc() -> dui.Segmented {
+	style := new_clone(dui_host.ctx.styles.tabs, tick_alloc())
+	style.list = {
 		fill         = theme.SURFACE,
 		border       = theme.LINE,
 		border_width = 1,
+		radius       = 7,
+		padding      = dui.all(3),
 	}
-	if dui.row(ctx, track, loc) {
-		for text, i in labels {
-			id := dui.make_id(ctx, #location(), u64(i))
-			result := dui.interact(ctx, id)
-			if dk_press(result) {
-				picked = i
-			}
-			segment := dui.Box {
-				width     = dui.grow(),
-				height    = dui.grow(),
-				radius    = 5,
-				align     = .Center,
-				justify   = .Center,
-				fill      = i == selected ? theme.SELECTED : {},
-				clickable = true,
-				cursor    = .Pointer,
-				role      = .Tab,
-				label     = text,
-			}
-			dui.enter_node(ctx, id, segment)
-			dk_label(text, {variant = .Label, tone = i == selected ? .Ink : .Secondary})
-			dui.leave(ctx)
-		}
-	}
-	return picked
+	style.list_gap = 0
+	style.tab_padding = dui.pad(8, 4)
+	style.tab_radius = 5
+	style.text = dui_text_style({variant = .Label, tone = .Secondary})
+	style.hover_text = style.text.color
+	style.selected_text = look.resolve({variant = .Label, tone = .Ink}).color
+	style.selected_fill = theme.SELECTED
+	style.selected_border = {}
+	style.selected_shadow = {}
+	style.segment_border = {}
+	return {width = dui.grow(), style = style}
 }

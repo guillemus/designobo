@@ -84,7 +84,14 @@ new_document :: proc(
 
 // with_file_id moves a document to another frame file, as when the file is duplicated: every
 // id keeps its number with the new file id. Instances of components moved too follow them.
-with_file_id :: proc(doc: Document, file_id: i64, components: map[i64]i64 = nil) -> (Document, string) {
+with_file_id :: proc(
+	doc: Document,
+	file_id: i64,
+	components: map[i64]i64 = nil,
+) -> (
+	Document,
+	string,
+) {
 	if file_id <= 0 {
 		return {}, fmt.aprintf("%s: file id %d", ERR_INVALID_NODE_ID, file_id)
 	}
@@ -220,7 +227,15 @@ ids_of :: proc(nodes: []Node) -> []string {
 
 // replace_html puts the nodes parsed from HTML where node_id is. Elements whose id is in the
 // replaced subtree keep it, and a single new root keeps the replaced node's id.
-replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Document, Write_Result, string) {
+replace_html :: proc(
+	doc: Document,
+	node_id, src: string,
+	lib: ^Library,
+) -> (
+	Document,
+	Write_Result,
+	string,
+) {
 	edited := clone_document(doc)
 	tree := index_tree(&edited)
 	found, err := tree_find(tree, node_id)
@@ -271,7 +286,8 @@ replace_html :: proc(doc: Document, node_id, src: string, lib: ^Library) -> (Doc
 		box, is_box := node.(^Box)
 		if is_box && len(box.children) == 1 {
 			child_text, child_is_text := box.children[0].(^Text)
-			child_is_derived_text := child_is_text && has_derived_name(child_text) && box.name == child_text.name
+			child_is_derived_text :=
+				child_is_text && has_derived_name(child_text) && box.name == child_text.name
 			if child_is_derived_text {
 				parser.derived[box.id] = true
 			}
@@ -386,7 +402,12 @@ removed_by :: proc(prop: string) -> [dynamic]string {
 	return removed
 }
 
-merge_decls :: proc(current: []Decl, updates: []Style_Update, hidden: bool, scope: Scope) -> [dynamic]Decl {
+merge_decls :: proc(
+	current: []Decl,
+	updates: []Style_Update,
+	hidden: bool,
+	scope: Scope,
+) -> [dynamic]Decl {
 	// Every box's current CSS says display: flex, with flex-direction: column for a column.
 	// Setting display starts the box over as CSS reads it: a flex row unless the update gives a
 	// direction. On a hidden node display only shows it again, as it was.
@@ -438,7 +459,10 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 
 	for style_update in updates {
 		value := style_update.value
-		fits_content := strings.has_suffix(value, "fit-content") || value == "max-content" || value == "min-content"
+		fits_content :=
+			strings.has_suffix(value, "fit-content") ||
+			value == "max-content" ||
+			value == "min-content"
 
 		switch {
 		case value == "":
@@ -458,7 +482,13 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 rebuild_root :: proc(old, root: ^Box, scope: Scope, hug_w, hug_h: bool) -> (^Box, bool) {
 	positioned := root.absolute || root.x != nil || root.y != nil
 	if positioned {
-		warn(scope, "position", "", "a frame's position is its place on the canvas", "move frames on the canvas")
+		warn(
+			scope,
+			"position",
+			"",
+			"a frame's position is its place on the canvas",
+			"move frames on the canvas",
+		)
 		root.absolute = false
 		root.x = nil
 		root.y = nil
@@ -493,7 +523,13 @@ rebuild_root :: proc(old, root: ^Box, scope: Scope, hug_w, hug_h: bool) -> (^Box
 
 		out_of_range := side.size.px < 1 || side.size.px > MAX_FRAME_SIDE
 		if out_of_range {
-			warn(scope, side.name, css_px(side.size.px), fmt.aprintf("frames are 1 to %dpx", MAX_FRAME_SIDE), "")
+			warn(
+				scope,
+				side.name,
+				css_px(side.size.px),
+				fmt.aprintf("frames are 1 to %dpx", MAX_FRAME_SIDE),
+				"",
+			)
 			side.size^ = side.old_size^
 			continue
 		}
@@ -638,7 +674,15 @@ set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic
 // text was it started from. Spans, when given, are the whole text with each run's formatting;
 // runs of the same formatting merge, and one left folds into the node. Without spans (has_spans
 // false) the text keeps the node's formatting. White space is kept.
-edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, has_spans: bool) -> (Document, string) {
+edit_text :: proc(
+	doc: Document,
+	node_id, was, content: string,
+	spans: []Span,
+	has_spans: bool,
+) -> (
+	Document,
+	string,
+) {
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
@@ -690,7 +734,15 @@ edit_text :: proc(doc: Document, node_id, was, content: string, spans: []Span, h
 
 // instance_text is the text prop an instance of the frame sets on node_id, a text drawn from its
 // component; texts that aren't a text prop of the instance's own component have none.
-instance_text :: proc(doc: Document, lib: ^Library, node_id: string) -> (instance: ^Instance, param: Param, ok: bool) {
+instance_text :: proc(
+	doc: Document,
+	lib: ^Library,
+	node_id: string,
+) -> (
+	instance: ^Instance,
+	param: Param,
+	ok: bool,
+) {
 	instance_id, _, inner := strings.partition(node_id, "/")
 	if inner == "" || strings.contains(inner, "/") {
 		return
@@ -714,7 +766,14 @@ instance_text :: proc(doc: Document, lib: ^Library, node_id: string) -> (instanc
 }
 
 // set_instance_text sets the text prop an instance shows in node_id, a text drawn from its component.
-set_instance_text :: proc(doc: Document, lib: ^Library, node_id, content: string) -> (Document, string) {
+set_instance_text :: proc(
+	doc: Document,
+	lib: ^Library,
+	node_id, content: string,
+) -> (
+	Document,
+	string,
+) {
 	instance, param, ok := instance_text(doc, lib, node_id)
 	if !ok {
 		return {}, fmt.aprintf("%s: %s is not a text prop of an instance", ERR_NOT_TEXT, node_id)
@@ -734,7 +793,15 @@ has_derived_name :: proc(text: ^Text) -> bool {
 
 
 // duplicate copies a node with new ids to target, or right after the node without one.
-duplicate :: proc(doc: Document, node_id: string, target: Maybe(Target)) -> (Document, Copied, string) {
+duplicate :: proc(
+	doc: Document,
+	node_id: string,
+	target: Maybe(Target),
+) -> (
+	Document,
+	Copied,
+	string,
+) {
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
@@ -782,7 +849,16 @@ check_fits :: proc(tree: ^Tree, parent_location: ^Located, node: Node) -> string
 
 // move_to moves a node from src to target in another frame, where it gets new ids. It returns
 // both changed documents.
-move_to :: proc(src, dst: Document, node_id: string, target: Target) -> (Document, Document, Copied, string) {
+move_to :: proc(
+	src, dst: Document,
+	node_id: string,
+	target: Target,
+) -> (
+	Document,
+	Document,
+	Copied,
+	string,
+) {
 	src := src
 	if doc_file_id(src) == doc_file_id(dst) {
 		return {}, {}, {}, fmt.aprintf("%s: both nodes are in frame %d; use a move within it", ERR_INVALID_MOVE, doc_file_id(src))

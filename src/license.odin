@@ -120,7 +120,11 @@ license_status :: proc(license: License) -> License_Status {
 }
 
 license_due :: proc(license: License) -> bool {
-	return license.key != "" && !license.ended && unix_now() - license.checked > LICENSE_CHECK_HOURS * 3600
+	return(
+		license.key != "" &&
+		!license.ended &&
+		unix_now() - license.checked > LICENSE_CHECK_HOURS * 3600 \
+	)
 }
 
 trial_days_left :: proc() -> int {
@@ -153,7 +157,13 @@ machine_name :: proc(allocator := context.allocator) -> string {
 	return strings.clone(name, allocator)
 }
 
-license_activate :: proc(key: string, allocator := context.allocator) -> (License, License_Result) {
+license_activate :: proc(
+	key: string,
+	allocator := context.allocator,
+) -> (
+	License,
+	License_Result,
+) {
 	key := strings.trim_space(key)
 	machine := machine_name(allocator)
 	body := fmt.tprintf(
@@ -181,7 +191,8 @@ license_activate :: proc(key: string, allocator := context.allocator) -> (Licens
 	}
 
 	activation: Polar_Activation
-	if json.unmarshal(response, &activation, allocator = context.temp_allocator) != nil || activation.id == "" {
+	if json.unmarshal(response, &activation, allocator = context.temp_allocator) != nil ||
+	   activation.id == "" {
 		return {}, .Failed
 	}
 
@@ -349,7 +360,11 @@ cli_license_print :: proc(license: License) {
 	case .Personal:
 		days := trial_days_left()
 		if days > 0 {
-			fmt.printfln("Personal use. Work trial: %d days left. Buy a license at %s", days, BUY_URL)
+			fmt.printfln(
+				"Personal use. Work trial: %d days left. Buy a license at %s",
+				days,
+				BUY_URL,
+			)
 		} else {
 			fmt.printfln("Personal use. Using it for work? Buy a license at %s", BUY_URL)
 		}
@@ -357,7 +372,10 @@ cli_license_print :: proc(license: License) {
 	case .Active:
 		fmt.println("Active")
 	case .Offline:
-		fmt.printfln("Not checked for %d days: connect to the internet to check it again", LICENSE_OFFLINE_DAYS)
+		fmt.printfln(
+			"Not checked for %d days: connect to the internet to check it again",
+			LICENSE_OFFLINE_DAYS,
+		)
 	case .Ended:
 		fmt.printfln("Ended: the subscription isn't active. Manage it at %s", MANAGE_URL)
 	}

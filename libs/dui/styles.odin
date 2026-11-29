@@ -31,6 +31,8 @@ Styles :: struct {
 	dialog:     Dialog_Style,
 	tooltip:    Tooltip_Style,
 	listbox:    Listbox_Style,
+	tree:       Tree_Style,
+	table:      Table_Style,
 	select:     Select_Style,
 	combobox:   Combobox_Style,
 	tabs:       Tabs_Style,
@@ -303,8 +305,10 @@ Option_Style :: struct {
 }
 
 Listbox_Style :: struct {
-	surface: Surface,
-	option:  Option_Style,
+	surface:      Surface,
+	option:       Option_Style,
+	section:      Text_Style,
+	section_fill: Color,
 }
 
 Select_Style :: struct {
@@ -343,7 +347,10 @@ Tabs_Style :: struct {
 	hover_text:      Color,
 	selected_text:   Color,
 	selected_fill:   Color,
+	selected_border: Color,
 	selected_shadow: Shadow,
+	// Outlines each segment of a segmented control, as Increase Contrast does; zero for none.
+	segment_border:  Color,
 }
 
 Field_Style :: struct {
@@ -404,12 +411,12 @@ surface_box :: proc(box: ^Box, surface: Surface) {
 }
 
 default_styles :: proc() -> Styles {
-	bg := rgb(0xffffff)
-	fg := rgb(0x09090b)
+	background := rgb(0xffffff)
+	foreground := rgb(0x09090b)
 	muted := rgb(0xf4f4f5)
-	muted_fg := rgb(0x71717a)
+	muted_fg := rgb(0x68686f)
 	border := rgb(0xe4e4e7)
-	input := rgb(0xd4d4d8)
+	input := rgb(0x8a8a94)
 	ring := rgb(0x3b82f6)
 	primary := rgb(0x18181b)
 	primary_fg := rgb(0xfafafa)
@@ -432,13 +439,20 @@ default_styles :: proc() -> Styles {
 	text_size: f32 = 14
 	small_size: f32 = 12
 
-	s: Styles
-	s.background = bg
-	s.text = {size = text_size, color = fg, weight = .Regular}
-	s.motion = 1
-	s.transition = {duration = 0.15, ease = EASE_OUT}
+	styles: Styles
+	styles.background = background
+	styles.text = {
+		size   = text_size,
+		color  = foreground,
+		weight = .Regular,
+	}
+	styles.motion = 1
+	styles.transition = {
+		duration = 0.15,
+		ease     = EASE_OUT,
+	}
 
-	s.focus_ring = {
+	styles.focus_ring = {
 		color  = ring,
 		width  = 2,
 		offset = 3,
@@ -446,7 +460,7 @@ default_styles :: proc() -> Styles {
 
 	variants: [Variant]Variant_Look
 	variants[.Default] = {
-		fill         = bg,
+		fill         = background,
 		border       = input,
 		border_width = 1,
 		hover        = hover,
@@ -475,7 +489,7 @@ default_styles :: proc() -> Styles {
 		text = ring,
 	}
 
-	s.button = {
+	styles.button = {
 		variants = variants,
 		sizes = {.Medium = {control_h, 14}, .Small = {28, 10}, .Large = {40, 20}, .Icon = {control_h, 0}},
 		selected = secondary_hover,
@@ -489,19 +503,19 @@ default_styles :: proc() -> Styles {
 		color  = ring,
 		spread = 2,
 	}
-	s.checkbox = {
+	styles.checkbox = {
 		size         = 16,
 		radius       = 4,
 		gap          = 8,
 		border_width = 1,
-		fill         = bg,
+		fill         = background,
 		border       = input,
 		on_fill      = primary,
 		on_border    = primary,
 		mark         = primary_fg,
 		ring         = control_ring,
 	}
-	s.toggle = {
+	styles.toggle = {
 		width = 36,
 		height = 20,
 		radius = 10,
@@ -510,11 +524,11 @@ default_styles :: proc() -> Styles {
 		knob_radius = 8,
 		off = input,
 		on = primary,
-		knob = bg,
+		knob = background,
 		knob_shadow = {color = shadow, offset = {0, 1}, blur = 3},
 		ring = control_ring,
 	}
-	s.radio = {
+	styles.radio = {
 		size         = 16,
 		radius       = 8,
 		gap          = 8,
@@ -523,13 +537,13 @@ default_styles :: proc() -> Styles {
 		dot_radius   = 4,
 		column_gap   = 10,
 		row_gap      = 16,
-		fill         = bg,
+		fill         = background,
 		border       = input,
 		on_border    = primary,
 		dot          = primary,
 		ring         = control_ring,
 	}
-	s.slider = {
+	styles.slider = {
 		height = 20,
 		track_height = 6,
 		track_radius = 3,
@@ -539,31 +553,31 @@ default_styles :: proc() -> Styles {
 		ring_spread = 4,
 		track = secondary_hover,
 		fill = primary,
-		thumb = bg,
+		thumb = background,
 		thumb_border = primary,
 		ring = with_alpha(ring, 70),
 		thumb_shadow = {color = shadow, offset = {0, 1}, blur = 3},
 	}
-	s.progress = {
+	styles.progress = {
 		height = 8,
 		radius = 4,
 		track  = secondary_hover,
 		fill   = primary,
 	}
-	s.badge = {
+	styles.badge = {
 		variants = variants,
 		padding = {8, 2, 8, 2},
 		radius = 999,
 		text = {size = small_size, weight = .Medium},
 	}
-	s.kbd = {
+	styles.kbd = {
 		surface = {padding = {6, 1, 6, 1}, radius = 4, fill = muted, border = border, border_width = 1},
 		text = {size = small_size, mono = true, color = muted_fg},
 	}
-	s.card = {
+	styles.card = {
 		surface = {
 			padding = all(20),
-			fill = bg,
+			fill = background,
 			border = border,
 			border_width = 1,
 			radius = radius_lg,
@@ -571,12 +585,12 @@ default_styles :: proc() -> Styles {
 		},
 		gap = 12,
 	}
-	s.link = {
-		color     = ring,
+	styles.link = {
+		color     = rgb(0x2563eb),
 		hover     = primary_hover,
 		underline = 1,
 	}
-	s.disclosure = {
+	styles.disclosure = {
 		padding = {4, 6, 4, 6},
 		radius = radius_sm,
 		gap = 6,
@@ -596,7 +610,7 @@ default_styles :: proc() -> Styles {
 		shadow = {color = shadow, offset = {0, 4}, blur = 16},
 		padding = all(4),
 	}
-	s.menu = {
+	styles.menu = {
 		panel = popup,
 		min_width = 180,
 		offset = 4,
@@ -618,7 +632,7 @@ default_styles :: proc() -> Styles {
 		label_padding = {8, 6, 8, 4},
 		label = {size = small_size, weight = .Medium, color = muted_fg},
 	}
-	s.menubar = {
+	styles.menubar = {
 		bar = {padding = all(4), border = border, border_width = 1, radius = radius},
 		gap = 2,
 		trigger_padding = {10, 4, 10, 4},
@@ -630,19 +644,19 @@ default_styles :: proc() -> Styles {
 
 	popover_surface := popup
 	popover_surface.padding = all(16)
-	s.popover = {
+	styles.popover = {
 		surface = popover_surface,
 		gap     = 8,
 		offset  = 6,
 	}
-	s.dialog = {
+	styles.dialog = {
 		scrim = overlay,
 		scrim_padding = 16,
 		slide = 24,
 		width = 440,
 		panel = {
 			padding = all(24),
-			fill = bg,
+			fill = background,
 			border = border,
 			border_width = 1,
 			radius = radius_lg,
@@ -659,7 +673,7 @@ default_styles :: proc() -> Styles {
 		close_hover = hover,
 		close_icon = muted_fg,
 	}
-	s.tooltip = {
+	styles.tooltip = {
 		surface = {padding = {8, 5, 8, 5}, fill = primary, radius = radius_sm},
 		text = {color = primary_fg, size = small_size},
 		max_width = 280,
@@ -679,11 +693,15 @@ default_styles :: proc() -> Styles {
 		hover = hover,
 		hint = {color = muted_fg, size = small_size},
 	}
-	s.listbox = {
+	styles.listbox = {
 		surface = {padding = all(4), border = border, border_width = 1, radius = radius},
 		option = option,
+		section = {color = muted_fg, size = small_size, weight = .Medium},
+		section_fill = background,
 	}
-	s.select = {
+	styles.tree = tree_style(styles.listbox, muted_fg, ring)
+	styles.table = table_style(styles.listbox, muted_fg, border, background, ring)
+	styles.select = {
 		trigger      = variants[.Outline],
 		width        = 200,
 		height       = control_h,
@@ -698,7 +716,7 @@ default_styles :: proc() -> Styles {
 		max_height   = 280,
 		option       = option,
 	}
-	s.combobox = {
+	styles.combobox = {
 		width         = 240,
 		popup         = popup,
 		offset        = 4,
@@ -707,24 +725,26 @@ default_styles :: proc() -> Styles {
 		empty_padding = all(8),
 		option        = option,
 	}
-	s.tabs = {
+	styles.tabs = {
 		list = {padding = all(4), fill = muted, radius = radius},
 		list_gap = 4,
 		panel_gap = 12,
 		tab_padding = {12, 5, 12, 5},
 		tab_radius = radius_sm,
 		text = {weight = .Medium, color = muted_fg},
-		hover_text = fg,
-		selected_text = fg,
-		selected_fill = bg,
+		hover_text = foreground,
+		selected_text = foreground,
+		selected_fill = background,
+		selected_border = input,
+		segment_border = input,
 		selected_shadow = {color = with_alpha(shadow, shadow.a / 2), offset = {0, 1}, blur = 2},
 	}
-	s.field = {
+	styles.field = {
 		height = control_h,
 		padding = {10, 6, 10, 6},
 		radius = radius,
 		border_width = 1,
-		fill = bg,
+		fill = background,
 		border = input,
 		focus_border = ring,
 		invalid_border = danger,
@@ -735,14 +755,15 @@ default_styles :: proc() -> Styles {
 		gap = 6,
 		adornment = muted_fg,
 		placeholder = muted_fg,
-		caret = fg,
+		caret = foreground,
 		caret_width = 1.5,
 		selection = selection,
 		selection_unfocused = with_alpha(selection, 120),
 	}
-	s.scrollbar = {
+	thumb_hover_alpha := u8(min(255, int(scrollbar_thumb.a) * 2))
+	styles.scrollbar = {
 		thumb              = scrollbar_thumb,
-		thumb_hover        = with_alpha(scrollbar_thumb, u8(min(255, int(scrollbar_thumb.a) * 2))),
+		thumb_hover        = with_alpha(scrollbar_thumb, thumb_hover_alpha),
 		band               = with_alpha(scrollbar_thumb, scrollbar_thumb.a / 4),
 		width              = 6,
 		active_width       = 10,
@@ -757,89 +778,86 @@ default_styles :: proc() -> Styles {
 		rounded            = true,
 		smooth             = 0.045,
 	}
-	s.label = {weight = .Medium, size = text_size}
-	s.muted = {color = muted_fg, size = small_size + 1}
-	s.heading = {size = 20, weight = .Bold}
-	s.selection = selection
-	s.divider = {
+	styles.label = {
+		weight = .Medium,
+		size   = text_size,
+	}
+	styles.muted = {
+		color = muted_fg,
+		size  = small_size + 1,
+	}
+	styles.heading = {
+		size   = 20,
+		weight = .Bold,
+	}
+	styles.selection = selection
+	styles.divider = {
 		color = border,
 		width = 1,
 	}
-	s.icon_size = 16
-	s.drag = {
+	styles.icon_size = 16
+	styles.drag = {
 		fade = 0.75,
 		lift = {shadow = {color = shadow, offset = {0, 8}, blur = 24}},
 	}
-	return s
+
+	return styles
 }
 
 resolve_font :: proc(ui: ^Context, style: Text_Style) -> Font {
-	if style.font != 0 {
-		return style.font
-	}
+	if style.font != 0 do return style.font
 
 	fonts := &ui.fonts
 	if style.mono && fonts.mono != 0 {
 		return fonts.mono
 	}
 
+	weight := style.weight
+	if ui.system.bold_text {
+		#partial switch weight {
+		case .Medium, .Bold:
+			weight = .Bold
+		case:
+			weight = .Medium
+		}
+	}
+
 	if style.italic {
-		if style.weight == .Bold && fonts.bold_italic != 0 {
+		if weight == .Bold && fonts.bold_italic != 0 {
 			return fonts.bold_italic
 		}
-		if style.weight != .Bold && fonts.italic != 0 {
+
+		if weight != .Bold && fonts.italic != 0 {
 			return fonts.italic
 		}
 	}
 
-	#partial switch style.weight {
+	#partial switch weight {
 	case .Medium:
-		if fonts.medium != 0 {
-			return fonts.medium
-		}
+		if fonts.medium != 0 do return fonts.medium
 	case .Bold:
-		if fonts.bold != 0 {
-			return fonts.bold
-		}
-		if fonts.medium != 0 {
-			return fonts.medium
-		}
+		if fonts.bold != 0 do return fonts.bold
+		if fonts.medium != 0 do return fonts.medium
 	}
+
 	return fonts.regular
 }
 
 line_height_of :: proc(style: Text_Style) -> f32 {
-	if style.line_height > 0 {
-		return style.line_height
-	}
+	if style.line_height > 0 do return style.line_height
+
 	return f32(int(style.size * 1.43 + 0.5))
 }
 
 merge_style :: proc(parent, child: Text_Style) -> Text_Style {
 	merged := parent
-	if child.font != 0 {
-		merged.font = child.font
-	}
-	if child.size != 0 {
-		merged.size = child.size
-	}
-	if child.color.a != 0 {
-		merged.color = child.color
-	}
-	if child.weight != .Inherit {
-		merged.weight = child.weight
-	}
-	if child.line_height != 0 {
-		merged.line_height = child.line_height
-	}
-	if child.mono {
-		merged.mono = true
-	}
-	if child.italic {
-		merged.italic = true
-	}
-	if child.dir != .Auto {
-		merged.dir = child.dir
-	}
+	if child.font != 0 do merged.font = child.font
+	if child.size != 0 do merged.size = child.size
+	if child.color.a != 0 do merged.color = child.color
+	if child.weight != .Inherit do merged.weight = child.weight
+	if child.line_height != 0 do merged.line_height = child.line_height
+	if child.mono do merged.mono = true
+	if child.italic do merged.italic = true
+	if child.dir != .Auto do merged.dir = child.dir
 	return merged
 }

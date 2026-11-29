@@ -1,20 +1,16 @@
 package designobo
 
 import "app:design"
-import "app:look"
 import "app:platform"
 import "app:render"
 import "app:theme"
-import "core:math"
 import "core:slice"
 import "core:strings"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
 PICKER_W :: f32(300)
 PICKER_AREA_W :: f32(276)
 PICKER_AREA_H :: f32(150)
-PICKER_BAR_H :: f32(10)
 PICKER_PAGE_COLORS :: 8
 PICKER_WALK_MAX :: 20_000
 
@@ -30,13 +26,6 @@ Picker_Tab :: enum u8 {
 	Custom,
 }
 
-Picker_Drag :: enum u8 {
-	None,
-	Area,
-	Hue,
-	Alpha,
-}
-
 Picker :: struct {
 	target:      Picker_Target,
 	id, prop:    string,
@@ -44,10 +33,8 @@ Picker :: struct {
 	mem:         Swap,
 	anchor:      Rect,
 	page:        i64,
-	hue, sat:    f32,
-	value:       f32,
-	alpha:       f32,
-	drag:        Picker_Drag,
+	color:       Color,
+	dragging:    bool,
 	tab:         Picker_Tab,
 	eyedropping: bool,
 	page_colors: [PICKER_PAGE_COLORS]Color,
@@ -58,7 +45,12 @@ Picker :: struct {
 
 picker: Picker
 
-color_picker_toggle :: proc(target: Picker_Target, id, prop, title: string, color: Color, anchor: Rect) {
+color_picker_toggle :: proc(
+	target: Picker_Target,
+	id, prop, title: string,
+	color: Color,
+	anchor: Rect,
+) {
 	if picker.target == target && picker.id == id && picker.prop == prop {
 		color_picker_close()
 		return
@@ -72,14 +64,14 @@ color_picker_toggle :: proc(target: Picker_Target, id, prop, title: string, colo
 	picker.title = strings.clone(title, picker_alloc)
 	picker.anchor = anchor
 	picker.page = app.page
-	picker.drag = .None
+	picker.dragging = false
 	picker.eyedropping = false
 	picker.opened_tick = clock.ticks
 	picker.tab = .Custom
 	if picker_themed() && (current_token(id, prop) != "" || color.a == 0) {
 		picker.tab = .Theme
 	}
-	picker_set(color)
+	picker.color = color
 	picker_collect_page_colors()
 }
 
@@ -98,26 +90,13 @@ color_picker_contains :: proc(point: [2]f32) -> bool {
 color_picker_close :: proc() {
 	picker.target = .None
 	picker.rect = {}
-	picker.drag = .None
+	picker.dragging = false
 	picker.eyedropping = false
 }
 
 @(private = "file")
-picker_set :: proc(color: Color) {
-	picker.hue, picker.sat, picker.value = rgb_to_hsv(color)
-	picker.alpha = f32(color.a) / 255
-}
-
-@(private = "file")
-picker_color :: proc() -> Color {
-	color := hsv_to_rgb(picker.hue, picker.sat, picker.value)
-	color.a = u8(math.round(clamp(picker.alpha, 0, 1) * 255))
-	return color
-}
-
-@(private = "file")
 picker_apply :: proc() {
-	color := picker_color()
+	color := picker.color
 	switch picker.target {
 	case .None:
 	case .Page:
@@ -155,17 +134,6 @@ picker_still_valid :: proc() -> bool {
 	return false
 }
 
-@(private = "file")
-picker_escape :: proc() -> bool {
-	for &event in platform.state.events {
-		if event.kind == .Key && !event.used && event.key == sdl.K_ESCAPE && event.mods == {} {
-			event.used = true
-			return true
-		}
-	}
-	return false
-}
-
 color_picker :: proc() {
 	if picker.target == .None {
 		return
@@ -176,7 +144,7 @@ color_picker :: proc() {
 		return
 	}
 
-	if picker.target != .Theme_Var && picker_escape() {
+	if picker.target != .Theme_Var && !dui_typing() && take_key(.Escape) {
 		if picker.eyedropping {
 			picker.eyedropping = false
 		} else {
@@ -185,25 +153,18 @@ color_picker :: proc() {
 		}
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), 0)
 	previous, has_rect := ctx.previous[id]
-	mouse := ctx.pointer.pos
-	pressed_outside :=
-		ctx.pointer.pressed[.Left] &&
-		has_rect &&
-		!dui.rect_contains(previous.rect, mouse) &&
-		(picker.target == .Theme_Var || !contains(inspector_state.panel, mouse)) &&
-		!picker.eyedropping &&
-		clock.ticks != picker.opened_tick
-	if pressed_outside {
+	keep := picker.target == .Theme_Var ? Rect{} : inspector_state.panel
+	if !picker.eyedropping && panel_pressed_outside(id, picker.opened_tick, keep) {
 		color_picker_close()
 		return
 	}
 
-	picker_h := f32(346)
+	picker_h := f32(326)
 	if picker.page_count == 0 {
-		picker_h -= 56
+		picker_h -= 34
 	}
 	if picker_themed() {
 		picker_h += 44
@@ -246,7 +207,10 @@ color_picker :: proc() {
 	}
 	custom := !picker_themed() || picker.tab == .Custom
 	if dui.row(ctx, title_row) {
-		dk_label(picker.title, {variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()})
+		dk_label(
+			picker.title,
+			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
+		)
 		if picker.target == .Theme_Var {
 			dk_label(
 				tprintf("--%s · %s", picker.prop, theme_editor.dark ? "dark" : "light"),
@@ -254,7 +218,12 @@ color_picker :: proc() {
 			)
 		} else {
 			if custom &&
-			   dk_icon_button(.Eyedropper, "Pick a color from the canvas", on = picker.eyedropping, size = 20) {
+			   dk_icon_button(
+				   .Eyedropper,
+				   "Pick a color from the canvas",
+				   on = picker.eyedropping,
+				   size = 20,
+			   ) {
 				picker.eyedropping = !picker.eyedropping
 			}
 			if dk_icon_button(.Close, "Close", size = 20) {
@@ -264,179 +233,74 @@ color_picker :: proc() {
 	}
 
 	if picker_themed() {
-		picked := Picker_Tab(dk_segmented({"Theme", "Custom"}, int(picker.tab)))
-		if picked != picker.tab {
-			picker.tab = picked
+		tab := int(picker.tab)
+		if dui.segmented(ctx, &tab, {"Theme", "Custom"}, dk_segments()).changed {
+			picker.tab = Picker_Tab(tab)
 			picker.eyedropping = false
 		}
 	}
 
 	if custom {
-		picker_area()
-		picker_hue_bar()
-		if picker.target != .Theme_Var {
-			picker_alpha_bar()
-		}
+		picker_editor()
 		picker_value_row()
-		if picker.target != .Theme_Var {
-			picker_page_row()
-		}
 	} else {
 		picker_theme_list()
 	}
 	dui.layer_end(ctx)
 
-	if picker.drag != .None && !platform.state.down {
-		picker.drag = .None
+	if picker.dragging && !ctx.pointer.down[.Left] {
+		picker.dragging = false
+		picker_apply()
+	}
+}
+
+// A press outside the floating panel `id` this frame, outside `keep` too, and not the press
+// that opened it.
+panel_pressed_outside :: proc(id: dui.Id, opened_tick: u64, keep: Rect = {}) -> bool {
+	ctx := dui_host.ctx
+	previous, has_rect := ctx.previous[id]
+	mouse := ctx.pointer.pos
+	return(
+		ctx.pointer.pressed[.Left] &&
+		has_rect &&
+		!dui.rect_contains(previous.rect, mouse) &&
+		!(keep.w > 0 && contains(keep, mouse)) &&
+		clock.ticks != opened_tick \
+	)
+}
+
+// Area, hue and alpha bars and the page's colours. Drags show live and apply when they end.
+@(private = "file")
+picker_editor :: proc() {
+	ctx := dui_host.ctx
+	layer_target := picker.target != .Theme_Var
+	swatches: []dui.Swatch
+	if layer_target && picker.page_count > 0 {
+		swatches = make([]dui.Swatch, picker.page_count, tick_alloc())
+		for color, i in picker.page_colors[:picker.page_count] {
+			swatches[i] = {hex_text(color), color}
+		}
+	}
+	editor := dui.Color_Editor {
+		no_alpha    = !layer_target,
+		swatches    = swatches,
+		width       = PICKER_AREA_W,
+		height      = PICKER_AREA_H,
+		alpha_label = "Opacity",
+	}
+	if !dui.color_editor(ctx, &picker.color, editor).changed do return
+
+	if ctx.pointer.down[.Left] {
+		picker.dragging = true
+		picker_live()
+	} else {
 		picker_apply()
 	}
 }
 
 @(private = "file")
-picker_slider :: proc(
-	label: string,
-	height: f32,
-	drag: Picker_Drag,
-	draw: proc(rect: Rect, data: rawptr),
-	data: rawptr,
-	loc := #caller_location,
-) -> (
-	Rect,
-	bool,
-) {
-	ctx := &dui_host.ctx
-	box := dui.Box {
-		width     = dui.fixed(PICKER_AREA_W),
-		height    = dui.fixed(height),
-		clickable = true,
-		role      = .Slider,
-		label     = label,
-	}
-	result := dk_host(box, draw, data, loc)
-	if result.pressed && ctx.pointer.pressed[.Left] {
-		picker.drag = drag
-	}
-	rect := dui_rect(result.rect)
-	return rect, picker.drag == drag && platform.state.down && rect.w > 0
-}
-
-@(private = "file")
-Area_Paint :: struct {
-	hue, sat, value: f32,
-}
-
-@(private = "file")
-area_draw :: proc(box: Rect, raw: rawptr) {
-	data := (^Area_Paint)(raw)
-	base := hsv_to_rgb(data.hue, 1, 1)
-	look.paint_rect(box, base, 6)
-	look.paint_gradient(box, theme.WHITE, {255, 255, 255, 0}, 6, 90)
-	look.paint_gradient(box, {0, 0, 0, 0}, theme.BLACK, 6, 180)
-
-	handle_x := box.x + data.sat * box.w
-	handle_y := box.y + (1 - data.value) * box.h
-	handle := Rect{handle_x - 6, handle_y - 6, 12, 12}
-	look.paint_shadow(handle, {{0, 1}, 3, {0, 0, 0, 128}}, 6)
-	look.paint_stroke(handle, theme.WHITE, 6, 2)
-}
-
-@(private = "file")
-picker_area :: proc() {
-	paint := new_clone(Area_Paint{picker.hue, picker.sat, picker.value}, tick_alloc())
-	area, dragging := picker_slider("Saturation and brightness", PICKER_AREA_H, .Area, area_draw, paint)
-	if dragging {
-		mouse := platform.state.mouse
-		picker.sat = clamp((mouse.x - area.x) / area.w, 0, 1)
-		picker.value = 1 - clamp((mouse.y - area.y) / area.h, 0, 1)
-		picker_live()
-	}
-}
-
-@(private = "file")
-HUE_STOPS := [7]Color {
-	{255, 0, 0, 255},
-	{255, 255, 0, 255},
-	{0, 255, 0, 255},
-	{0, 255, 255, 255},
-	{0, 0, 255, 255},
-	{255, 0, 255, 255},
-	{255, 0, 0, 255},
-}
-
-@(private = "file")
-hue_draw :: proc(box: Rect, raw: rawptr) {
-	hue := (^f32)(raw)^
-	radius := box.h / 2
-	look.paint_rect({box.x, box.y, box.h, box.h}, HUE_STOPS[0], radius)
-	look.paint_rect({box.x + box.w - box.h, box.y, box.h, box.h}, HUE_STOPS[6], radius)
-
-	inner_x := box.x + radius
-	inner_w := box.w - box.h
-	segment_w := inner_w / 6
-	for i in 0 ..< 6 {
-		segment := Rect{inner_x + f32(i) * segment_w, box.y, segment_w + 0.5, box.h}
-		look.paint_gradient(segment, HUE_STOPS[i], HUE_STOPS[i + 1])
-	}
-
-	handle_x := inner_x + hue / 360 * inner_w
-	handle := Rect{handle_x - 7, box.y + box.h / 2 - 7, 14, 14}
-	look.paint_shadow(handle, {{0, 1}, 3, {0, 0, 0, 128}}, 7)
-	look.paint_rect(handle, hsv_to_rgb(hue, 1, 1), 7)
-	look.paint_stroke(handle, theme.WHITE, 7, 2)
-}
-
-@(private = "file")
-picker_hue_bar :: proc() {
-	bar, dragging := picker_slider("Hue", PICKER_BAR_H, .Hue, hue_draw, new_clone(picker.hue, tick_alloc()))
-	if dragging {
-		inner_w := bar.w - PICKER_BAR_H
-		picker.hue = clamp((platform.state.mouse.x - bar.x - PICKER_BAR_H / 2) / inner_w, 0, 1) * 360
-		picker_live()
-	}
-}
-
-@(private = "file")
-Alpha_Paint :: struct {
-	color: Color,
-	alpha: f32,
-}
-
-@(private = "file")
-alpha_draw :: proc(box: Rect, raw: rawptr) {
-	data := (^Alpha_Paint)(raw)
-	radius := box.h / 2
-	look.paint_rect(box, theme.SURFACE, radius)
-	clear_color := data.color
-	clear_color.a = 0
-	solid := data.color
-	solid.a = 255
-	look.paint_gradient(box, clear_color, solid, radius)
-	look.paint_stroke(box, theme.LINE, radius)
-
-	handle_x := box.x + radius + data.alpha * (box.w - box.h)
-	handle := Rect{handle_x - 7, box.y + box.h / 2 - 7, 14, 14}
-	shown := solid
-	shown.a = u8(data.alpha * 255)
-	look.paint_shadow(handle, {{0, 1}, 3, {0, 0, 0, 128}}, 7)
-	look.paint_rect(handle, theme.SURFACE, 7)
-	look.paint_rect(handle, shown, 7)
-	look.paint_stroke(handle, theme.WHITE, 7, 2)
-}
-
-@(private = "file")
-picker_alpha_bar :: proc() {
-	paint := new_clone(Alpha_Paint{picker_color(), picker.alpha}, tick_alloc())
-	bar, dragging := picker_slider("Opacity", PICKER_BAR_H, .Alpha, alpha_draw, paint)
-	if dragging {
-		inner_w := bar.w - PICKER_BAR_H
-		picker.alpha = clamp((platform.state.mouse.x - bar.x - PICKER_BAR_H / 2) / inner_w, 0, 1)
-		picker_live()
-	}
-}
-
-@(private = "file")
 picker_value_row :: proc() {
-	color := picker_color()
+	color := picker.color
 	row := dui.Box {
 		width = dui.grow(),
 		height = dui.fixed(ROW_H),
@@ -446,17 +310,21 @@ picker_value_row :: proc() {
 		radius = theme.RADIUS_MD,
 		fill = theme.SURFACE_RAISED,
 	}
-	if dui.row(&dui_host.ctx, row) {
-		dk_host({width = dui.fixed(16), height = dui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
+	if dui.row(dui_host.ctx, row) {
+		dk_host(
+			{width = dui.fixed(16), height = dui.fixed(16)},
+			swatch_draw,
+			new_clone(color, tick_alloc()),
+		)
 
 		if new_color, ok := hex_input("picker-hex", color, "Hex"); ok {
-			picker_set(new_color)
+			picker.color = new_color
 			picker_apply()
 		}
 
 		if !(picker.target == .Theme_Var && picker.prop == "shadow-color") {
 			if new_alpha, ok := alpha_input("picker-alpha", color.a); ok {
-				picker.alpha = f32(new_alpha) / 255
+				picker.color.a = u8(new_alpha)
 				picker_apply()
 			}
 		}
@@ -464,72 +332,20 @@ picker_value_row :: proc() {
 }
 
 @(private = "file")
-picker_page_row :: proc() {
-	if picker.page_count == 0 {
-		return
-	}
-
-	ctx := &dui_host.ctx
-	current := picker_color()
-	if dui.column(ctx, {width = dui.grow(), gap = 6}) {
-		dk_label("On this page", {variant = .Meta, weight = .Medium, tone = .Muted})
-		if dui.row(ctx, {gap = 4}) {
-			for color, i in picker.page_colors[:picker.page_count] {
-				hex := hex_text(color)
-				id := dui.make_id(ctx, #location(), u64(i))
-				result := dui.interact(ctx, id)
-				if dk_press(result) {
-					picker_set(color)
-					picker_apply()
-				}
-				box := dui.Box {
-					width     = dui.fixed(22),
-					height    = dui.fixed(22),
-					align     = .Center,
-					justify   = .Center,
-					radius    = theme.RADIUS_MD,
-					clickable = true,
-					cursor    = .Pointer,
-					role      = .Button,
-					label     = hex,
-				}
-				if color == current {
-					box.border = theme.ACCENT
-					box.border_width = 1.5
-				} else if result.hovered {
-					box.border = theme.LINE
-					box.border_width = 1
-				}
-				dui.enter_node(ctx, id, box)
-				dk_host({width = dui.fixed(16), height = dui.fixed(16)}, swatch_draw, new_clone(color, tick_alloc()))
-				dui.leave(ctx)
-				dk_tooltip(hex, id)
-			}
-		}
-	}
-}
-
-
-@(private = "file")
 picker_live :: proc() {
 	#partial switch picker.target {
 	case .Page:
-		set_canvas_color(picker_color(), false)
+		set_canvas_color(picker.color, false)
 	case .Theme_Var:
 		picker_apply()
 	}
 }
 
-color_picker_eyedrop :: proc(inside: bool) -> bool {
-	if picker.target == .None || !picker.eyedropping {
+color_picker_eyedrop :: proc(pressed: bool, mouse: [2]f32) -> bool {
+	if picker.target == .None || !picker.eyedropping || !pressed {
 		return false
 	}
 
-	if !platform.state.pressed || !inside {
-		return false
-	}
-
-	mouse := platform.state.mouse
 	picked := render.state.background
 	_, _, picked_id := render.pick(f64(mouse.x), f64(mouse.y), "", {.Deep})
 	if ref, ok := render.node_ref(picked_id); ok {
@@ -552,7 +368,7 @@ color_picker_eyedrop :: proc(inside: bool) -> bool {
 	}
 
 	picker.eyedropping = false
-	picker_set(picked)
+	picker.color = picked
 	picker_apply()
 	return true
 }
@@ -626,57 +442,4 @@ picker_collect_page_colors :: proc() {
 	for i in 0 ..< picker.page_count {
 		picker.page_colors[i] = ranked[i].color
 	}
-}
-
-rgb_to_hsv :: proc(color: Color) -> (hue, sat, value: f32) {
-	r := f32(color.r) / 255
-	g := f32(color.g) / 255
-	b := f32(color.b) / 255
-	high := max(r, g, b)
-	low := min(r, g, b)
-	delta := high - low
-
-	value = high
-	if high > 0 {
-		sat = delta / high
-	}
-	if delta == 0 {
-		return picker.hue, sat, value
-	}
-
-	switch high {
-	case r:
-		hue = 60 * math.mod((g - b) / delta, 6)
-	case g:
-		hue = 60 * ((b - r) / delta + 2)
-	case:
-		hue = 60 * ((r - g) / delta + 4)
-	}
-	if hue < 0 {
-		hue += 360
-	}
-	return
-}
-
-hsv_to_rgb :: proc(hue, sat, value: f32) -> Color {
-	h := math.mod(hue, 360) / 60
-	chroma := value * sat
-	x := chroma * (1 - abs(math.mod(h, 2) - 1))
-	r, g, b: f32
-	switch {
-	case h < 1:
-		r, g, b = chroma, x, 0
-	case h < 2:
-		r, g, b = x, chroma, 0
-	case h < 3:
-		r, g, b = 0, chroma, x
-	case h < 4:
-		r, g, b = 0, x, chroma
-	case h < 5:
-		r, g, b = x, 0, chroma
-	case:
-		r, g, b = chroma, 0, x
-	}
-	m := value - chroma
-	return {u8(math.round((r + m) * 255)), u8(math.round((g + m) * 255)), u8(math.round((b + m) * 255)), 255}
 }

@@ -81,7 +81,8 @@ cli_parse :: proc(raw: []string, bools: ..string) -> (Cli_Args, string) {
 		is_flag := len(word) >= 2 && word[0] == '-'
 		if is_flag {
 			second := word[1]
-			is_flag = second == '-' || second >= 'a' && second <= 'z' || second >= 'A' && second <= 'Z'
+			is_flag =
+				second == '-' || second >= 'a' && second <= 'z' || second >= 'A' && second <= 'Z'
 		}
 
 		if !is_flag || cli_spaced(word) {
@@ -321,7 +322,10 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "theme delete",
 	     "theme use":
 	case:
-		return fmt.aprintf("unknown command %q (designobo help design and help present list them)", command)
+		return fmt.aprintf(
+			"unknown command %q (designobo help design and help present list them)",
+			command,
+		)
 	}
 
 	if err = cli_open(); err != "" {
@@ -1000,7 +1004,11 @@ cli_create_frame :: proc(
 	}
 
 	if len(styles) > 0 {
-		styled_doc, result, style_err := design.update_styles(frame.doc, {frame.doc.root.id}, styles)
+		styled_doc, result, style_err := design.update_styles(
+			frame.doc,
+			{frame.doc.root.id},
+			styles,
+		)
 		if style_err == "" && reject_warnings {
 			style_err = design.rejected(result.warnings[:])
 		}
@@ -1018,7 +1026,15 @@ cli_create_frame :: proc(
 	return frame, cli_place_new(page, frame, args)
 }
 
-cli_new_design :: proc(page: i64, name: string, placement: Placement) -> (^Designs, ^Design, string) {
+cli_new_design :: proc(
+	page: i64,
+	name: string,
+	placement: Placement,
+) -> (
+	^Designs,
+	^Design,
+	string,
+) {
 	project_id, err := cli_page_project(page)
 	if err != "" {
 		return nil, nil, err
@@ -1076,7 +1092,10 @@ cli_delete :: proc(args: Cli_Args) -> string {
 		head, dash, _ := strings.partition(id, "-")
 		frame_id, ok := strconv.parse_i64_of_base(head, 10)
 		if !ok {
-			return fmt.aprintf("%q is not an id: give a frame, note, view or section (412), or a layer (412-5)", id)
+			return fmt.aprintf(
+				"%q is not an id: give a frame, note, view or section (412), or a layer (412-5)",
+				id,
+			)
 		}
 
 		if dash == "" {
@@ -1229,7 +1248,9 @@ cli_move :: proc(args: Cli_Args) -> string {
 	}
 
 	if frame.kind == "title" {
-		return "the title stays above everything on its page by itself; title PAGE TEXT changes its words"
+		return(
+			"the title stays above everything on its page by itself; title PAGE TEXT changes its words" \
+		)
 	}
 
 	if len(args.positional) > 1 {
@@ -1414,7 +1435,12 @@ Frame_Edit :: struct {
 	name:    string,
 }
 
-cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: Cli_Args) -> string {
+cli_frame_cmd :: proc(
+	command: string,
+	designs: ^Designs,
+	frame: ^Design,
+	args: Cli_Args,
+) -> string {
 	edit := Frame_Edit {
 		command = command,
 		args    = args,
@@ -1482,7 +1508,11 @@ cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: 
 		}
 
 		fmt.println("wrote", strings.join(edit.ids, " "))
-		cli_warn_fixed_colours(design.style_attrs(edit.source, context.temp_allocator), designs, frame)
+		cli_warn_fixed_colours(
+			design.style_attrs(edit.source, context.temp_allocator),
+			designs,
+			frame,
+		)
 		return ""
 
 	case "styles":
@@ -1540,7 +1570,13 @@ cli_frame_cmd :: proc(command: string, designs: ^Designs, frame: ^Design, args: 
 		for placer in placing(edit.designs, frame.id, context.allocator) {
 			doc, changed, err := design.retag_instances(placer.doc, frame.id, frame.name)
 			if err != "" {
-				return fmt.aprintf("frame %d %q places %s: %s", placer.id, short_name(placer.name), frame.name, err)
+				return fmt.aprintf(
+					"frame %d %q places %s: %s",
+					placer.id,
+					short_name(placer.name),
+					frame.name,
+					err,
+				)
 			}
 			if changed {
 				placer.doc = doc
@@ -1584,7 +1620,12 @@ apply_edit :: proc(doc: design.Document, edit: ^Frame_Edit) -> (design.Document,
 		err: string
 
 		if replace_id := args.flags["replace"]; replace_id != "" {
-			out, result, err = design.replace_html(doc, replace_id, edit.source, &edit.designs.library)
+			out, result, err = design.replace_html(
+				doc,
+				replace_id,
+				edit.source,
+				&edit.designs.library,
+			)
 		} else {
 			target := write_target(doc, args)
 			out, result, err = design.insert_html(doc, target, edit.source, &edit.designs.library)
@@ -1607,7 +1648,11 @@ apply_edit :: proc(doc: design.Document, edit: ^Frame_Edit) -> (design.Document,
 		return out, err
 
 	case "text":
-		out, warnings, err := design.set_text(doc, args.positional[1], cli_join(args.positional[2:]))
+		out, warnings, err := design.set_text(
+			doc,
+			args.positional[1],
+			cli_join(args.positional[2:]),
+		)
 		if err == "" {
 			err = design.rejected(warnings[:])
 		}
@@ -1689,7 +1734,8 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 		png_path = fmt.aprintf("%s/designobo-frame-%d.png", strings.trim_right(temp_dir, "/"), id)
 	}
 
-	if absolute_path, path_err := os.get_absolute_path(png_path, context.allocator); path_err == nil {
+	if absolute_path, path_err := os.get_absolute_path(png_path, context.allocator);
+	   path_err == nil {
 		png_path = absolute_path
 	}
 
@@ -1700,7 +1746,8 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 
 	width := 1440.0
 	height := 900.0
-	if summary, summary_err := design.tree_summary(frame.doc, frame.doc.root.id, 0, nil); summary_err == "" {
+	if summary, summary_err := design.tree_summary(frame.doc, frame.doc.root.id, 0, nil);
+	   summary_err == "" {
 		if w, ok := summary.w.?; ok {
 			width = w
 		}
@@ -1761,7 +1808,10 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 
 	exit_state, wait_err := os.process_wait(app_process)
 	if wait_err != nil || !exit_state.success {
-		return fmt.aprintf("the app failed drawing the frame: exit status %d", exit_state.exit_code)
+		return fmt.aprintf(
+			"the app failed drawing the frame: exit status %d",
+			exit_state.exit_code,
+		)
 	}
 
 	if !os.exists(png_path) {
@@ -1813,7 +1863,9 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 	env, _ := os.environ(context.allocator)
 	env_list := make([dynamic]string)
 	for entry in env {
-		is_ours := strings.has_prefix(entry, "DESIGNOBO_DB=") || strings.has_prefix(entry, "DESIGNOBO_DO=")
+		is_ours :=
+			strings.has_prefix(entry, "DESIGNOBO_DB=") ||
+			strings.has_prefix(entry, "DESIGNOBO_DO=")
 		if is_ours {
 			continue
 		}

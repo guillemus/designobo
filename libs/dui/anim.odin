@@ -75,12 +75,8 @@ Motion :: struct {
 }
 
 cubic_bezier :: proc(curve: Cubic_Bezier, progress: f32) -> f32 {
-	if progress <= 0 {
-		return 0
-	}
-	if progress >= 1 {
-		return 1
-	}
+	if progress <= 0 do return 0
+	if progress >= 1 do return 1
 
 	x1 := clamp(curve.x1, 0, 1)
 	x2 := clamp(curve.x2, 0, 1)
@@ -98,6 +94,7 @@ cubic_bezier :: proc(curve: Cubic_Bezier, progress: f32) -> f32 {
 		if abs(error) < 1e-5 {
 			return ((ay * s + by) * s + cy) * s
 		}
+
 		slope := (3 * ax * s + 2 * bx) * s + cx
 		if abs(slope) < 1e-6 do break
 
@@ -118,6 +115,7 @@ cubic_bezier :: proc(curve: Cubic_Bezier, progress: f32) -> f32 {
 		}
 		s = (low + high) / 2
 	}
+
 	return ((ay * s + by) * s + cy) * s
 }
 
@@ -139,38 +137,30 @@ transition_timing :: proc(ui: ^Context, transition: Transition, property: Transi
 	case .Position:
 		specific = transition.position
 	}
+
 	return merge_timing(merge_timing(specific, transition.timing), ui.styles.transition.timing)
 }
 
 transition_properties :: proc(transition: Transition) -> Transition_Properties {
-	if transition.off {
-		return {}
-	}
-	if transition.properties == {} {
-		return DEFAULT_TRANSITION_PROPERTIES
-	}
+	if transition.off do return {}
+	if transition.properties == {} do return DEFAULT_TRANSITION_PROPERTIES
+
 	return transition.properties
 }
 
 motion_speed :: proc(ui: ^Context) -> f32 {
-	if ui.prefers_reduced_motion {
-		return 0
-	}
+	if ui.prefers_reduced_motion || ui.look_snap do return 0
+
 	return max(ui.styles.motion, 0)
 }
 
 @(private)
 merge_timing :: proc(primary, fallback: Timing) -> Timing {
 	result := primary
-	if result.duration <= 0 {
-		result.duration = fallback.duration
-	}
-	if result.ease == nil {
-		result.ease = fallback.ease
-	}
-	if result.delay <= 0 {
-		result.delay = fallback.delay
-	}
+	if result.duration <= 0 do result.duration = fallback.duration
+	if result.ease == nil do result.ease = fallback.ease
+	if result.delay <= 0 do result.delay = fallback.delay
+
 	return result
 }
 
@@ -184,15 +174,14 @@ ease_progress :: proc(ease: Ease, progress: f32) -> f32 {
 	case Spring:
 		return progress
 	}
+
 	return cubic_bezier(EASE_OUT, progress)
 }
 
 @(private)
 motion_retarget :: proc(ui: ^Context, motion: ^Motion, from, to, shown, target: []f32, timing: Timing) {
 	old_velocity := motion.velocity
-	if !motion.moving {
-		old_velocity = 0
-	}
+	if !motion.moving do old_velocity = 0
 
 	dot: f32 = 0
 	length_squared: f32 = 0
@@ -207,9 +196,8 @@ motion_retarget :: proc(ui: ^Context, motion: ^Motion, from, to, shown, target: 
 	copy(to, target)
 
 	motion.velocity = 0
-	if length_squared > 0 {
-		motion.velocity = dot / length_squared
-	}
+	if length_squared > 0 do motion.velocity = dot / length_squared
+
 	motion.progress = 0
 	lead := clamp(ui.time - ui.previous_time, 0, RETARGET_LEAD)
 	motion.started = ui.time + f64(timing.delay * motion_speed(ui)) - lead
@@ -219,9 +207,7 @@ motion_retarget :: proc(ui: ^Context, motion: ^Motion, from, to, shown, target: 
 
 @(private)
 motion_step :: proc(ui: ^Context, motion: ^Motion, timing: Timing) -> f32 {
-	if !motion.moving {
-		return 1
-	}
+	if !motion.moving do return 1
 
 	speed := motion_speed(ui)
 	if speed <= 0 {
@@ -237,17 +223,13 @@ motion_step :: proc(ui: ^Context, motion: ^Motion, timing: Timing) -> f32 {
 	eased: f32 = 1
 	if spring, is_spring := timing.ease.(Spring); is_spring {
 		stiffness := spring.stiffness
-		if stiffness <= 0 {
-			stiffness = SPRING_STIFFNESS
-		}
+		if stiffness <= 0 do stiffness = SPRING_STIFFNESS
+
 		damping := spring.damping
-		if damping <= 0 {
-			damping = SPRING_DAMPING
-		}
+		if damping <= 0 do damping = SPRING_DAMPING
+
 		mass := spring.mass
-		if mass <= 0 {
-			mass = 1
-		}
+		if mass <= 0 do mass = 1
 
 		elapsed := min(f32(ui.time - motion.updated) / speed, 0.1)
 		motion.updated = ui.time
@@ -267,6 +249,7 @@ motion_step :: proc(ui: ^Context, motion: ^Motion, timing: Timing) -> f32 {
 			motion.velocity = 0
 			motion.moving = false
 		}
+
 		eased = motion.progress
 	} else {
 		duration := timing.duration
@@ -274,6 +257,7 @@ motion_step :: proc(ui: ^Context, motion: ^Motion, timing: Timing) -> f32 {
 		if duration > 0 {
 			progress = clamp(f32(ui.time - motion.started) / (duration * speed), 0, 1)
 		}
+
 		motion.progress = progress
 		eased = ease_progress(timing.ease, progress)
 		if progress >= 1 {
@@ -282,9 +266,8 @@ motion_step :: proc(ui: ^Context, motion: ^Motion, timing: Timing) -> f32 {
 		}
 	}
 
-	if motion.moving {
-		wake(ui, ui.time + FRAME_WAKE)
-	}
+	if motion.moving do wake(ui, ui.time + FRAME_WAKE)
+
 	return eased
 }
 
@@ -297,9 +280,11 @@ tween_values :: proc(ui: ^Context, motion: ^Motion, from, to, shown, target: []f
 			break
 		}
 	}
+
 	if changed {
 		motion_retarget(ui, motion, from, to, shown, target, timing)
 	}
+
 	if !motion.moving {
 		copy(shown, to)
 		return
@@ -310,6 +295,7 @@ tween_values :: proc(ui: ^Context, motion: ^Motion, from, to, shown, target: []f
 		copy(shown, to)
 		return
 	}
+
 	for value_idx in 0 ..< len(target) {
 		shown[value_idx] = from[value_idx] + (to[value_idx] - from[value_idx]) * eased
 	}
@@ -342,19 +328,23 @@ tween_slice :: proc(ui: ^Context, id: Id, target: []f32, timing: Timing) -> []f3
 		snap_values(&tween_state.motion, from, to, shown, target)
 		return shown
 	}
+
 	tween_values(ui, &tween_state.motion, from, to, shown, target, merge_timing(timing, ui.styles.transition.timing))
+
 	return shown
 }
 
 tween_f32 :: proc(ui: ^Context, target: f32, timing: Timing = {}, key: u64 = 0, loc := #caller_location) -> f32 {
 	values := [1]f32{target}
 	shown := tween_slice(ui, sub_id(make_id(ui, loc, key), 0x7ee1), values[:], timing)
+
 	return shown[0]
 }
 
 tween_vec2 :: proc(ui: ^Context, target: Vec2, timing: Timing = {}, key: u64 = 0, loc := #caller_location) -> Vec2 {
 	values := [2]f32{target.x, target.y}
 	shown := tween_slice(ui, sub_id(make_id(ui, loc, key), 0x7ee2), values[:], timing)
+
 	return {shown[0], shown[1]}
 }
 
@@ -364,7 +354,9 @@ tween_color :: proc(ui: ^Context, target: Color, timing: Timing = {}, key: u64 =
 	if previous := peek_state(ui, id, Tween_State); previous != nil {
 		match_hidden_rgb(values[:], previous.to[:])
 	}
+
 	shown := tween_slice(ui, id, values[:], timing)
+
 	return values_color(shown)
 }
 
@@ -385,16 +377,13 @@ presence_value :: proc(ui: ^Context, id: Id, open: bool, timing: Timing = {}) ->
 	state_id := sub_id(id, 0x9e5)
 	if !open {
 		existing := peek_state(ui, state_id, Presence_State)
-		if existing == nil || existing.shown[0] <= 0 {
-			return 0
-		}
+		if existing == nil || existing.shown[0] <= 0 do return 0
 	}
 
 	presence_state, _ := get_state(ui, state_id, Presence_State)
 	target := [1]f32{0}
-	if open {
-		target[0] = 1
-	}
+	if open do target[0] = 1
+
 	tween_values(
 		ui,
 		&presence_state.motion,
@@ -404,6 +393,7 @@ presence_value :: proc(ui: ^Context, id: Id, open: bool, timing: Timing = {}) ->
 		target[:],
 		merge_timing(timing, ui.styles.transition.timing),
 	)
+
 	return presence_state.shown[0]
 }
 
@@ -417,9 +407,7 @@ Presence :: struct {
 presence_end :: proc(ui: ^Context, open: bool, options: Presence, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
-	if !open {
-		ui.inert -= 1
-	}
+	if !open do ui.inert -= 1
 	leave(ui)
 }
 
@@ -427,9 +415,7 @@ presence_end :: proc(ui: ^Context, open: bool, options: Presence, loc: runtime.S
 presence :: proc(ui: ^Context, open: bool, options: Presence = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	amount := presence_value(ui, id, open, options.timing)
-	if !open && amount <= 0 {
-		return false
-	}
+	if !open && amount <= 0 do return false
 
 	box := options.box
 	box.transition = {}
@@ -444,10 +430,9 @@ presence :: proc(ui: ^Context, open: bool, options: Presence = {}, loc := #calle
 	shown := mix_visual(start, settled, amount)
 	visual_to_box(&box, shown)
 
-	if !open {
-		ui.inert += 1
-	}
+	if !open do ui.inert += 1
 	enter_node(ui, id, box)
+
 	return true
 }
 
@@ -474,6 +459,7 @@ visual_group :: proc(visual: ^Visual, property: Transition_Property) -> []f32 {
 	case .Translate:
 		return visual.translate[:]
 	}
+
 	return nil
 }
 
@@ -519,9 +505,7 @@ visual_from_box :: proc(box: Box) -> Visual {
 	put_color(visual.colors[:], 2, box.text.color)
 
 	visual.opacity[0] = box.opacity
-	if box.opacity <= 0 {
-		visual.opacity[0] = 1
-	}
+	if box.opacity <= 0 do visual.opacity[0] = 1
 
 	put_color(visual.shadow[:], 0, box.shadow.color)
 	visual.shadow[4] = box.shadow.offset.x
@@ -533,6 +517,7 @@ visual_from_box :: proc(box: Box) -> Visual {
 	visual.shape[1] = box.border_width
 	visual.translate[0] = box.translate.x
 	visual.translate[1] = box.translate.y
+
 	return visual
 }
 
@@ -543,18 +528,12 @@ apply_look :: proc(visual: ^Visual, look: Look) {
 	} else if look.fill.a > 0 {
 		put_color(visual.colors[:], 3, look.fill)
 	}
-	if look.border.a > 0 {
-		put_color(visual.colors[:], 1, look.border)
-	}
-	if look.text.a > 0 {
-		put_color(visual.colors[:], 2, look.text)
-	}
-	if look.tint.a > 0 {
-		put_color(visual.colors[:], 3, look.tint)
-	}
-	if look.opacity > 0 {
-		visual.opacity[0] = look.opacity
-	}
+
+	if look.border.a > 0 do put_color(visual.colors[:], 1, look.border)
+	if look.text.a > 0 do put_color(visual.colors[:], 2, look.text)
+	if look.tint.a > 0 do put_color(visual.colors[:], 3, look.tint)
+	if look.opacity > 0 do visual.opacity[0] = look.opacity
+
 	if look.shadow != {} {
 		put_color(visual.shadow[:], 0, look.shadow.color)
 		visual.shadow[4] = look.shadow.offset.x
@@ -562,12 +541,10 @@ apply_look :: proc(visual: ^Visual, look: Look) {
 		visual.shadow[6] = look.shadow.blur
 		visual.shadow[7] = look.shadow.spread
 	}
-	if look.radius > 0 {
-		visual.shape[0] = look.radius
-	}
-	if look.border_width > 0 {
-		visual.shape[1] = look.border_width
-	}
+
+	if look.radius > 0 do visual.shape[0] = look.radius
+	if look.border_width > 0 do visual.shape[1] = look.border_width
+
 	if look.translate != {} {
 		visual.translate[0] = look.translate.x
 		visual.translate[1] = look.translate.y
@@ -600,6 +577,7 @@ mix_visual :: proc(a, b: Visual, amount: f32) -> Visual {
 			into[value_idx] = from[value_idx] + (to[value_idx] - from[value_idx]) * amount
 		}
 	}
+
 	return result
 }
 
@@ -646,14 +624,12 @@ resolve_look :: proc(ui: ^Context, node: ^Node, id: Id, box: Box) {
 	tracks_text := box.text.color.a > 0 || box.hover.text.a > 0 || box.pressed.text.a > 0 || box.focus.text.a > 0
 
 	target := visual_from_box(box)
-	if tracks_text {
-		put_color(target.colors[:], 2, node.style.color)
-	}
+	if tracks_text do put_color(target.colors[:], 2, node.style.color)
 
 	gradient := box.gradient
 	if .Disabled not_in node.flags {
 		hovered := is_hovered(ui, id) && ui.inert == 0
-		pressed := hovered && ui.active == id && ui.pointer.down[.Left]
+		pressed := ui.inert == 0 && press_shown(ui, id)
 		if hovered {
 			apply_look(&target, box.hover)
 			look_gradient(&gradient, box.hover)
@@ -677,6 +653,7 @@ resolve_look :: proc(ui: ^Context, node: ^Node, id: Id, box: Box) {
 	if .Position in properties {
 		keep_state(ui, sub_id(id, POSITION_TAG))
 	}
+
 	for property in VISUAL_PROPERTIES {
 		target_values := visual_group(&target, property)
 		from := visual_group(&box_motion.from, property)
@@ -697,6 +674,7 @@ resolve_look :: proc(ui: ^Context, node: ^Node, id: Id, box: Box) {
 			match_hidden_rgb(target_values[:4], to[:4])
 			match_hidden_rgb(shown[:4], target_values[:4])
 		}
+
 		tween_values(ui, motion, from, to, shown, target_values, transition_timing(ui, box.transition, property))
 	}
 
@@ -712,9 +690,8 @@ resolve_look :: proc(ui: ^Context, node: ^Node, id: Id, box: Box) {
 	}
 
 	node.box.opacity = max(shown.opacity[0], MIN_OPACITY)
-	if node.box.opacity >= 1 {
-		node.box.opacity = 0
-	}
+	if node.box.opacity >= 1 do node.box.opacity = 0
+
 	node.box.shadow = {
 		color  = values_color(shown.shadow[0:4]),
 		offset = {shown.shadow[4], shown.shadow[5]},
@@ -756,6 +733,7 @@ layout_tween :: proc(ui: ^Context, node: ^Node, tag: u64, target: []f32, propert
 			target[value_idx] = to[value_idx]
 		}
 	}
+
 	tween_values(
 		ui,
 		&layout_motion.motion,
@@ -765,16 +743,14 @@ layout_tween :: proc(ui: ^Context, node: ^Node, tag: u64, target: []f32, propert
 		target,
 		transition_timing(ui, node.box.transition, property),
 	)
+
 	return shown
 }
 
 mix_color :: proc(a, b: Color, t: f32) -> Color {
 	a, b := a, b
-	if a.a == 0 {
-		a = {b.r, b.g, b.b, 0}
-	}
-	if b.a == 0 {
-		b = {a.r, a.g, a.b, 0}
-	}
+	if a.a == 0 do a = {b.r, b.g, b.b, 0}
+	if b.a == 0 do b = {a.r, a.g, a.b, 0}
+
 	return blend(a, b, t)
 }

@@ -89,7 +89,11 @@ test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
 
 @(private = "file")
 has_column :: proc(table, column: string) -> bool {
-	matches, _ := one_int(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column)
+	matches, _ := one_int(
+		`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`,
+		table,
+		column,
+	)
 	return matches == 1
 }
 
@@ -118,7 +122,9 @@ test_old_database_runs_the_steps_it_missed :: proc(t: ^testing.T) {
 	testing.expect(t, open_at(":memory:"))
 	defer close()
 
-	exec(`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (7, 'kept', 0, 0, 0)`)
+	exec(
+		`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (7, 'kept', 0, 0, 0)`,
+	)
 	exec(`PRAGMA user_version = 0`)
 	shipped := with_steps({`ALTER TABLE projects ADD COLUMN later TEXT`})
 	defer steps = shipped
@@ -197,6 +203,8 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 	fill()
 	delete_project(1)
 	testing.expect_value(t, rows_left(), 0)
-	remaining, _ := one_int(`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`)
+	remaining, _ := one_int(
+		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`,
+	)
 	testing.expect_value(t, remaining, 0)
 }

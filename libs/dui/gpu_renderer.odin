@@ -3,11 +3,8 @@
 package dui
 
 import "core:math"
-import "core:mem"
 import "core:strings"
 import sdl "libs/sdl3"
-
-Image_Source :: proc(src: string, allocator: mem.Allocator) -> ([]u8, bool)
 
 @(private)
 Group :: struct {
@@ -30,10 +27,9 @@ renderer_init :: proc(
 ) -> bool {
 	renderer.density = density
 	renderer.clip = NO_CLIP
+	if renderer.generation == 0 do renderer.generation = 1
 	gpu_device_init(renderer, device, window, format)
-	if !gpu_init(renderer) {
-		return false
-	}
+	if !gpu_init(renderer) do return false
 
 	ramps_init(renderer, &renderer.ramps, ramps_reset, context.allocator)
 	batch_init(&renderer.batch, context.allocator)
@@ -44,24 +40,33 @@ renderer_init :: proc(
 }
 
 refresh_rate :: proc(renderer: ^Renderer) {
-	hz: f32
-	if mode := sdl.GetCurrentDisplayMode(sdl.GetDisplayForWindow(renderer.window)); mode != nil {
-		hz = mode.refresh_rate
+	hz := renderer.hz
+	if hz <= 0 {
+		mode := sdl.GetCurrentDisplayMode(sdl.GetDisplayForWindow(renderer.window))
+		if mode != nil do hz = f64(mode.refresh_rate)
 	}
-	sched_set_rate(&renderer.sched, f64(hz))
+	sched_set_rate(&renderer.sched, hz)
 }
 
-renderer_frame_begin :: proc(renderer: ^Renderer) -> (arrived: bool) {
-	sched_begin(&renderer.sched, false)
+renderer_frame_begin :: proc(renderer: ^Renderer, busy := false, start := -1.0) -> (arrived: bool) {
+	sched_begin(&renderer.sched, busy, start)
+	texture_read_poll(renderer)
 	return images_poll(renderer)
 }
 
 renderer_frame_end :: proc(renderer: ^Renderer) -> (more: bool) {
 	refused := sched_end(&renderer.sched)
-	return refused || renderer.partial || images_waiting(renderer)
+	renderer.oom = false
+	waiting := renderer.gpu_again || len(renderer.readbacks) > 0 || images_waiting(renderer)
+	return refused || renderer.partial || waiting
 }
 
 renderer_destroy :: proc(renderer: ^Renderer) {
+	readbacks_finish(renderer)
+	delete(renderer.scratch_buffer.commands)
+	delete(renderer.scratch_buffer.textures)
+	delete(renderer.layer_stack)
+	delete(renderer.gpu_regions)
 	images_destroy(renderer)
 	svgs_destroy(renderer)
 	gpu_device_destroy(renderer)
@@ -70,25 +75,6 @@ renderer_destroy :: proc(renderer: ^Renderer) {
 	ramps_destroy(&renderer.ramps)
 	delete(renderer.groups)
 	delete(renderer.group_textures)
-}
-
-push_instance :: proc(renderer: ^Renderer, instance: Instance) {
-	batch_push(&renderer.batch, instance)
-}
-
-push_texture :: proc(renderer: ^Renderer, texture: u32, rect: Rect, uv: [4]f32, radius, opacity: f32, clip: [4]f32) {
-	if texture == 0 || opacity <= 0 || rect.w <= 0 || rect.h <= 0 do return
-
-	slot := batch_slot(&renderer.batch, texture)
-	instance := Instance {
-		rect   = {rect.x, rect.y, rect.w, rect.h},
-		radii  = radius,
-		clip   = clip,
-		uv     = uv,
-		params = {QUAD_PAD, 0, 0, opacity},
-		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
-	}
-	batch_push(&renderer.batch, instance)
 }
 
 @(private)
@@ -135,7 +121,8 @@ group_texture :: proc(renderer: ^Renderer, depth: int) -> u32 {
 
 	texture := renderer.group_textures[depth]
 	existing := renderer.textures[texture]
-	if texture != 0 && (existing.w != renderer.frame_w || existing.h != renderer.frame_h) {
+	size_changed := existing.w != renderer.frame_w || existing.h != renderer.frame_h
+	if texture != 0 && size_changed {
 		gpu_delete_texture(renderer, texture)
 		texture = 0
 	}
@@ -150,7 +137,11 @@ group_texture :: proc(renderer: ^Renderer, depth: int) -> u32 {
 begin_group :: proc(renderer: ^Renderer, opacity: f32) {
 	flush(renderer)
 	texture := group_texture(renderer, len(renderer.groups))
-	append(&renderer.groups, Group{target = {texture = texture}, opacity = opacity})
+	group := Group {
+		target = {texture = texture},
+		opacity = opacity,
+	}
+	append(&renderer.groups, group)
 }
 
 @(private)
@@ -180,29 +171,42 @@ stroke_style :: proc(command: Command) -> u16 {
 	case .Dotted:
 		style = 2
 	}
+
 	sides := command.border_sides
 	width := command.border_width
 	if sides != {} {
 		width = max(sides.left, sides.top, sides.right, sides.bottom)
 	}
-	if width < 3 {
-		style += 4
-	}
+
+	if width < 3 do style += 4
+
 	return style
 }
 
-render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color) {
+render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color, size := [2]i32{}) {
 	zone(.Render)
 
 	density := renderer.density
-	width, height: i32
-	_ = sdl.GetWindowSizeInPixels(renderer.window, &width, &height)
-	background := sdl.FColor{f32(clear_color.r) / 255, f32(clear_color.g) / 255, f32(clear_color.b) / 255, 1}
+	width, height := size.x, size.y
+	if renderer.window != nil do _ = sdl.GetWindowSizeInPixels(renderer.window, &width, &height)
+	if renderer.window != nil && renderer.scale > 0 {
+		_ = sdl.GetWindowSize(renderer.window, &width, &height)
+		width = i32(math.round(f32(width) * renderer.scale))
+		height = i32(math.round(f32(height) * renderer.scale))
+	}
+	background := sdl.FColor {
+		f32(clear_color.r) / 255,
+		f32(clear_color.g) / 255,
+		f32(clear_color.b) / 255,
+		f32(clear_color.a) / 255,
+	}
 	gpu_begin_frame(renderer, width, height, background)
 	batch_begin(&renderer.batch)
 	renderer.clip = NO_CLIP
 	renderer.partial = false
 	text_begin_frame(renderer)
+	renderer.images.frame = renderer.frame
+	gpu_regions_prepare(renderer, commands)
 
 	for command in commands {
 		switch command.kind {
@@ -244,12 +248,13 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color) {
 			begin_group(renderer, command.opacity)
 
 		case .Group_End:
-			if len(renderer.groups) > 0 {
-				end_group(renderer)
-			}
+			if len(renderer.groups) > 0 do end_group(renderer)
 
 		case .Host:
 			gpu_draw_host(renderer, command)
+
+		case .Gpu:
+			gpu_region_draw(renderer, command)
 		}
 	}
 
@@ -258,6 +263,7 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color) {
 	}
 	flush(renderer)
 	text_end_frame(renderer)
+	gpu_regions_end_frame(renderer)
 	images_end_frame(renderer)
 	svgs_end_frame(renderer)
 
@@ -280,14 +286,11 @@ present :: proc(renderer: ^Renderer) {
 
 screenshot :: proc(renderer: ^Renderer, path: string) -> bool {
 	pixels, width, height, ok := gpu_capture(renderer)
-	if !ok {
-		return false
-	}
+	if !ok do return false
 
 	surface := sdl.CreateSurfaceFrom(i32(width), i32(height), .RGBA32, raw_data(pixels), i32(width * 4))
-	if surface == nil {
-		return false
-	}
+	if surface == nil do return false
+
 	defer sdl.DestroySurface(surface)
 
 	cpath := strings.clone_to_cstring(path, context.temp_allocator)

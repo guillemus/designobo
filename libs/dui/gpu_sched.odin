@@ -1,5 +1,4 @@
 #+build !js
-#+private
 package dui
 
 import sdl "libs/sdl3"
@@ -51,6 +50,7 @@ SCHED_PAD_MS :: 0.2
 SCHED_BUSY_PAD_MS :: 0.5
 SCHED_NESTED_MS :: 0.5
 SCHED_RATE_SAFETY :: 1.25
+SCHED_FLOOR :: 0.125
 
 Unit_Rate :: struct {
 	ms_per_weight: f64,
@@ -78,6 +78,7 @@ Scheduler :: struct {
 	ran:            bool,
 	refused:        bool,
 	forced:         bool,
+	force_granted:  bool,
 	stalled:        bool,
 	nested_refused: bool,
 	starved:        bool,
@@ -97,21 +98,21 @@ Scheduler :: struct {
 	queued_ms:      proc() -> f64,
 }
 
+@(private)
 real_ms :: proc() -> f64 {
 	return f64(sdl.GetTicksNS()) / 1e6
 }
 
 sched_set_rate :: proc(sched: ^Scheduler, hz: f64) {
-	hz := hz if hz > 1 else SCHED_DEFAULT_HZ
+	rate_hz: f64 = SCHED_DEFAULT_HZ
+	if hz > 1 do rate_hz = hz
 
-	sched.period = 1000 / hz
+	sched.period = 1000 / rate_hz
 	sched.margin = max(0.8, sched.period * 0.1)
 }
 
 sched_begin :: proc(sched: ^Scheduler, busy: bool, start := -1.0) {
-	if sched.period == 0 {
-		sched_set_rate(sched, 0)
-	}
+	if sched.period == 0 do sched_set_rate(sched, 0)
 
 	sched.on = true
 	if start >= 0 {
@@ -127,6 +128,7 @@ sched_begin :: proc(sched: ^Scheduler, busy: bool, start := -1.0) {
 	sched.ran = false
 	sched.refused = false
 	sched.forced = false
+	sched.force_granted = false
 	sched.starved = sched.nested_refused
 	sched.nested_refused = false
 	sched.extra = 0
@@ -139,16 +141,13 @@ sched_begin :: proc(sched: ^Scheduler, busy: bool, start := -1.0) {
 	}
 
 	pad := SCHED_PAD_MS
-	if busy {
-		pad = SCHED_BUSY_PAD_MS
-	}
+	if busy do pad = SCHED_BUSY_PAD_MS
+
 	sched.fixed = slowest * 1.1 + pad
 }
 
 sched_end :: proc(sched: ^Scheduler) -> (refused: bool) {
-	if !sched.on {
-		return false
-	}
+	if !sched.on do return false
 
 	sched.on = false
 	work := real_ms() - sched.start - sched.waited
@@ -176,10 +175,12 @@ sched_left :: proc(sched: ^Scheduler) -> f64 {
 	now_fixed := now - sched.start - sched.waited - sched.spent - open_ms
 	fixed_ms := max(sched.fixed, now_fixed + SCHED_TAIL_MS)
 	upload_ms := sched.upload_ratio * sched.raster
+
 	stage_ms: f64 = 0
 	if sched.staging != nil {
 		stage_ms = sched_stage_ms(sched, len(sched.staging^))
 	}
+
 	queued_ms: f64 = 0
 	if sched.queued_ms != nil {
 		queued_ms = sched.queued_ms()
@@ -198,6 +199,18 @@ sched_left :: proc(sched: ^Scheduler) -> f64 {
 	)
 }
 
+// However long the frame's own work takes, a frame that isn't busy gets a slice for units, so
+// text, images and rasters keep arriving on a loaded machine.
+sched_floor_left :: proc(sched: ^Scheduler) -> f64 {
+	if sched.busy do return 0
+
+	open_ms: f64 = 0
+	if sched.depth > 0 {
+		open_ms = real_ms() - sched.stack[0].started_at
+	}
+	return sched.period * SCHED_FLOOR - sched.spent - open_ms
+}
+
 sched_stage_ms :: proc(sched: ^Scheduler, bytes: int) -> f64 {
 	if bytes > 0 {
 		return sched_estimate(sched, UNIT_STAGE, bytes >> 16)
@@ -214,9 +227,7 @@ sched_estimate :: proc(sched: ^Scheduler, kind: Unit_Kind, weight: int) -> f64 {
 		upload_factor = 1 + sched.upload_ratio
 	}
 
-	if rate.seen == 0 {
-		return 0.05 * upload_factor
-	}
+	if rate.seen == 0 do return 0.05 * upload_factor
 
 	return (rate.ms_per_weight * SCHED_RATE_SAFETY * f64(max(weight, 1)) + rate.tail) * upload_factor
 }
@@ -229,12 +240,14 @@ sched_room_ms :: proc(sched: ^Scheduler, kind: Unit_Kind, estimate_ms: f64) -> b
 	if !sched.on || sched_left(sched) >= estimate_ms {
 		return true
 	}
+	if sched_floor_left(sched) >= estimate_ms do return true
 
 	can_force := !sched.busy && !sched.forced
 	first_or_nested := !sched.ran || sched.depth > 0
 	stuck_or_too_big := sched.stalled || estimate_ms > sched_budget(sched)
 	if can_force && first_or_nested && stuck_or_too_big {
-		sched.forced = true
+		// Spent by the unit that runs on it: asking without running one leaves it for the next.
+		sched.force_granted = true
 		return true
 	}
 
@@ -246,14 +259,16 @@ sched_room_ms :: proc(sched: ^Scheduler, kind: Unit_Kind, estimate_ms: f64) -> b
 	}
 
 	sched.refused = true
-	if sched.depth > 0 {
-		sched.nested_refused = true
-	}
+	if sched.depth > 0 do sched.nested_refused = true
 
 	return false
 }
 
 sched_unit_begin :: proc(sched: ^Scheduler, kind: Unit_Kind) {
+	if sched.force_granted && .Reserved not_in unit_kinds[kind].flags {
+		sched.forced = true
+		sched.force_granted = false
+	}
 	if sched.depth < len(sched.stack) {
 		sched.stack[sched.depth] = {kind, real_ms(), sched.nested}
 	}
@@ -271,17 +286,13 @@ sched_unit_end :: proc(sched: ^Scheduler, weight := 1) {
 	ms := real_ms() - unit.started_at
 	own_ms := max(ms - (sched.nested - unit.nested), 0)
 	flags := unit_kinds[unit.kind].flags
-	if .Raster in flags {
-		sched.raster += own_ms
-	}
+	if .Raster in flags do sched.raster += own_ms
 
 	if sched.depth > 0 {
 		sched.nested += own_ms
 	} else {
 		sched.spent += ms
-		if .Reserved not_in flags {
-			sched.ran = true
-		}
+		if .Reserved not_in flags do sched.ran = true
 
 		if unit.kind == UNIT_UPLOAD {
 			if sched.raster > 0.05 {
@@ -293,9 +304,7 @@ sched_unit_end :: proc(sched: ^Scheduler, weight := 1) {
 	}
 
 	noted_ms := ms
-	if .Own_Time in flags {
-		noted_ms = own_ms
-	}
+	if .Own_Time in flags do noted_ms = own_ms
 
 	sched_note(sched, unit.kind, noted_ms, weight)
 }

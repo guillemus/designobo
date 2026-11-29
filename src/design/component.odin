@@ -125,7 +125,15 @@ component_tag :: proc(name: string) -> string {
 
 // retag_instances writes doc's instances of file with the tag of name, file's new name; changed
 // is false when doc places none under another tag.
-retag_instances :: proc(doc: Document, file: i64, name: string) -> (out: Document, changed: bool, err: string) {
+retag_instances :: proc(
+	doc: Document,
+	file: i64,
+	name: string,
+) -> (
+	out: Document,
+	changed: bool,
+	err: string,
+) {
 	tag := component_tag(name)
 	if doc.root == nil || doc.source == "" || tag == "" {
 		return doc, false, ""
@@ -365,7 +373,12 @@ uses_file :: proc(library: ^Library, file, target: i64, depth: int) -> bool {
 	return uses_file_seen(library, file, target, depth, &seen)
 }
 
-uses_file_seen :: proc(library: ^Library, file, target: i64, depth: int, seen: ^map[[2]i64]bool) -> bool {
+uses_file_seen :: proc(
+	library: ^Library,
+	file, target: i64,
+	depth: int,
+	seen: ^map[[2]i64]bool,
+) -> bool {
 	if file == target {
 		return true
 	}
@@ -396,7 +409,12 @@ nesting_depth :: proc(library: ^Library, file: i64, depth: int) -> int {
 	return nesting_depth_of(library, file, depth, &depths)
 }
 
-nesting_depth_of :: proc(library: ^Library, file: i64, depth: int, depths: ^map[[2]i64]int) -> int {
+nesting_depth_of :: proc(
+	library: ^Library,
+	file: i64,
+	depth: int,
+	depths: ^map[[2]i64]int,
+) -> int {
 	key := [2]i64{file, i64(depth)}
 	if known, ok := depths[key]; ok {
 		return known
@@ -465,7 +483,12 @@ validate_instance :: proc(instance: ^Instance, file_id: i64) -> string {
 
 		slot_name := box.slot.?
 		if slot_name in filled_slots {
-			return fmt.aprintf("%s: instance %s fills slot %q twice", ERR_INVALID, instance.id, slot_name)
+			return fmt.aprintf(
+				"%s: instance %s fills slot %q twice",
+				ERR_INVALID,
+				instance.id,
+				slot_name,
+			)
 		}
 
 		filled_slots[slot_name] = true
@@ -580,7 +603,15 @@ describe :: proc(instance: ^Instance, library: ^Library) -> string {
 }
 
 // slot_layer finds a slot an instance of component fills, and its box in tree, the component's.
-slot_layer :: proc(component: Component, signature: Signature, tree: ^Tree, name: string) -> (^Box, string) {
+slot_layer :: proc(
+	component: Component,
+	signature: Signature,
+	tree: ^Tree,
+	name: string,
+) -> (
+	^Box,
+	string,
+) {
 	layer, ok := signature.slot_layers[name]
 	if !ok {
 		return nil, unknown_slot(component.name, signature, name)

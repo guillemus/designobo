@@ -153,7 +153,15 @@ svg_warn :: proc(svg_copy: ^Svg_Copy, tag, problem, suggestion: string) {
 
 // svg_markup renders the svg standalone at its node size: only the allowed elements and
 // attributes, styles as attributes, colours as hex, and the svg's own paint properties on the root.
-svg_markup :: proc(svg_element: ^Html_Node, decls: []Decl, width, height: f64, scope: Scope) -> (string, string) {
+svg_markup :: proc(
+	svg_element: ^Html_Node,
+	decls: []Decl,
+	width, height: f64,
+	scope: Scope,
+) -> (
+	string,
+	string,
+) {
 	root := new(Html_Node)
 	root.type = .Element
 	root.data = "svg"
@@ -165,7 +173,10 @@ svg_markup :: proc(svg_element: ^Html_Node, decls: []Decl, width, height: f64, s
 	append(&root.attrs, xmlns_attr)
 
 	for attr in svg_element.attrs {
-		is_root_attr := attr.key == "viewBox" || attr.key == "preserveAspectRatio" || SVG_PRESENTATION[attr.key]
+		is_root_attr :=
+			attr.key == "viewBox" ||
+			attr.key == "preserveAspectRatio" ||
+			SVG_PRESENTATION[attr.key]
 		if attr.namespace == "" && is_root_attr && attr.key != "color" {
 			set_svg_attr(&root.attrs, attr.key, attr.value)
 		}
@@ -275,9 +286,19 @@ warn_svg_element :: proc(svg_copy: ^Svg_Copy, tag: string) {
 		)
 
 	case tag == "image":
-		svg_warn(svg_copy, tag, "<image> is not supported inside an svg", "use an <img> next to the svg")
+		svg_warn(
+			svg_copy,
+			tag,
+			"<image> is not supported inside an svg",
+			"use an <img> next to the svg",
+		)
 	case tag == "foreignObject":
-		svg_warn(svg_copy, tag, "<foreignObject> is not supported inside an svg", "draw it with svg shapes")
+		svg_warn(
+			svg_copy,
+			tag,
+			"<foreignObject> is not supported inside an svg",
+			"draw it with svg shapes",
+		)
 	case tag == "filter" || strings.has_prefix(tag, "fe"):
 		svg_warn(
 			svg_copy,

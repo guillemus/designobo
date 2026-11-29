@@ -41,7 +41,10 @@ group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 			}
 		}
 		if group == nil {
-			append(&groups, Frame_Nodes{frame = frame_id, nodes = make([dynamic]string, tick_alloc())})
+			append(
+				&groups,
+				Frame_Nodes{frame = frame_id, nodes = make([dynamic]string, tick_alloc())},
+			)
 			group = &groups[len(groups) - 1]
 		}
 

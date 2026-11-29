@@ -14,10 +14,12 @@ Layer_Options :: struct {
 	extra:       Node_Flags,
 	closing:     bool,
 	enter:       bool,
+	focus_last:  bool,
 }
 
 Layer_State :: struct {
 	restore: Id,
+	opened:  u64,
 }
 
 LAYER_TAG :: 0x1a7e
@@ -34,20 +36,25 @@ layer_state_destroy :: proc(ui: ^Context, data: rawptr) {
 			return
 		}
 	}
+
+	// A restore target that is gone only counts if no closing layer has a live one.
+	if ui.focus_restore == 0 {
+		ui.focus_restore = layer_state.restore
+	}
 }
 
 layer_dismissed :: proc(ui: ^Context, id: Id) -> bool {
 	for dismissed_id in ui.dismissed {
-		if dismissed_id == id {
-			return true
-		}
+		if dismissed_id == id do return true
 	}
+
 	return false
 }
 
 layer_begin :: proc(ui: ^Context, id: Id, options: Layer_Options) -> i32 {
 	options := options
 	fresh := false
+	opened: u64
 	if options.closing {
 		options.modal = false
 		options.dismissable = false
@@ -58,8 +65,22 @@ layer_begin :: proc(ui: ^Context, id: Id, options: Layer_Options) -> i32 {
 		layer_state: ^Layer_State
 		layer_state, fresh = get_state(ui, sub_id(id, LAYER_TAG), Layer_State, layer_state_destroy)
 		if fresh && !options.keep_focus {
-			layer_state.restore = ui.focus
+			layer_state.restore = ui.tab_start
+			if ui.focus != 0 {
+				layer_state.restore = ui.focus
+			}
 		}
+
+		if fresh {
+			ui.layer_serial += 1
+			layer_state.opened = ui.layer_serial
+			if options.modal {
+				ui.active = 0
+				ui.drag.cancelled = ui.drag.cancelled || ui.drag.active
+			}
+		}
+
+		opened = layer_state.opened
 
 		if options.enter {
 			amount := presence_value(ui, sub_id(id, 0xe7e2), true)
@@ -73,25 +94,15 @@ layer_begin :: proc(ui: ^Context, id: Id, options: Layer_Options) -> i32 {
 		}
 	}
 
-	if options.modal {
-		append(&ui.traps, id)
-	}
+	if options.modal do append(&ui.traps, id)
 
 	flags: Node_Flags = {.Layer} + options.extra
-	if !options.passthrough {
-		flags += {.Hit}
-	}
-	if options.modal {
-		flags += {.Modal}
-	}
-	if options.keep_focus {
-		flags += {.No_Blur}
-	}
+	if !options.passthrough do flags += {.Hit}
+	if options.modal do flags += {.Modal}
+	if options.keep_focus do flags += {.No_Blur}
 
 	layer_idx := enter_node(ui, id, options.box, flags)
-	if options.closing {
-		ui.inert += 1
-	}
+	if options.closing do ui.inert += 1
 
 	ui.layer_order += 1
 	layer := Layer {
@@ -104,31 +115,32 @@ layer_begin :: proc(ui: ^Context, id: Id, options: Layer_Options) -> i32 {
 		autofocus   = fresh && options.autofocus,
 		keep_focus  = options.keep_focus,
 		order       = ui.layer_order,
+		opened      = opened,
+		focus_last  = options.focus_last,
 	}
 	append(&ui.layers, layer)
 
 	if options.modal {
 		ui.nodes[layer_idx].a11y.states += {.Modal}
 	}
+
 	return layer_idx
 }
 
 layer_end :: proc(ui: ^Context) {
 	layer_idx := ui.stack[len(ui.stack) - 1]
-	if .Modal in ui.nodes[layer_idx].flags && len(ui.traps) > 0 {
+	layer_flags := ui.nodes[layer_idx].flags
+	if .Modal in layer_flags && len(ui.traps) > 0 {
 		pop(&ui.traps)
 	}
-	if .Inert in ui.nodes[layer_idx].flags {
-		ui.inert -= 1
-	}
+	if .Inert in layer_flags do ui.inert -= 1
+
 	leave(ui)
 }
 
 @(private)
 layer_close :: proc(ui: ^Context, options: Layer_Options, key: u64, loc: runtime.Source_Code_Location, ok: bool) {
-	if ok {
-		layer_end(ui)
-	}
+	if ok do layer_end(ui)
 }
 
 @(require_results, deferred_in_out = layer_close)
@@ -139,63 +151,130 @@ layer :: proc(ui: ^Context, options: Layer_Options, key: u64 = 0, loc := #caller
 
 layer_forget_restore :: proc(ui: ^Context, id: Id) {
 	layer_state := peek_state(ui, sub_id(id, LAYER_TAG), Layer_State)
-	if layer_state != nil {
-		layer_state.restore = 0
-	}
+	if layer_state != nil do layer_state.restore = 0
 }
 
 layer_takes_keys :: proc(ui: ^Context) -> bool {
-	if ui.focus != 0 {
-		return true
-	}
+	if ui.focus != 0 do return true
+
 	for layer in ui.open_layers {
-		if !layer.keep_focus {
-			return true
-		}
+		if !layer.keep_focus do return true
 	}
+
 	return false
 }
 
 layer_takes_pointer :: proc(ui: ^Context) -> bool {
-	if len(ui.chain) > 0 {
-		return true
-	}
+	if len(ui.chain) > 0 do return true
+
 	for layer in ui.open_layers {
-		if !layer.keep_focus {
-			return true
-		}
+		if !layer.keep_focus do return true
 	}
+
 	return false
 }
 
 @(private)
 layer_escape :: proc(ui: ^Context, id: Id) -> bool {
-	return key_pressed(ui, .Escape)
+	if a11y_cancelled(ui) do return true
+	if top_layer(ui) != id do return false
+	if key_pressed(ui, .Escape) do return true
+
+	return ui.host.platform == .Mac && key_pressed(ui, .Period, {.Cmd})
+}
+
+// The open layer that gets Escape: the last opened dialog, popover or menu.
+top_layer :: proc(ui: ^Context) -> Id {
+	top: Id
+	top_opened: u64
+	for layer in ui.open_layers {
+		if !layer.modal && !layer.dismissable do continue
+
+		if top == 0 || layer.opened >= top_opened {
+			top = layer.id
+			top_opened = layer.opened
+		}
+	}
+
+	return top
+}
+
+// Whether an AT asked to cancel this layer, the innermost one around the cancelled node.
+@(private)
+a11y_cancelled :: proc(ui: ^Context) -> bool {
+	if ui.a11y_cancel == 0 do return false
+
+	layer_idx := ui.stack[len(ui.stack) - 1]
+	for node_idx in layer_idx ..< i32(len(ui.nodes)) {
+		if ui.nodes[node_idx].id != ui.a11y_cancel do continue
+
+		for ancestor_idx := node_idx; ancestor_idx >= 0; ancestor_idx = ui.nodes[ancestor_idx].parent {
+			if .Layer in ui.nodes[ancestor_idx].flags {
+				return ancestor_idx == layer_idx
+			}
+		}
+	}
+
+	return false
 }
 
 dismiss_outside :: proc(ui: ^Context) {
 	for layer in ui.open_layers {
 		if !layer.dismissable do continue
-		if is_hovered(ui, layer.id) do continue
-		if layer.anchor != 0 && is_hovered(ui, layer.anchor) do continue
+		if pointer_over(ui, layer.id) do continue
+		if layer.anchor != 0 && pointer_over(ui, layer.anchor) do continue
 
 		append(&ui.dismissed, layer.id)
-		if layer.menu {
-			ui.menu_mode = true
+		if layer.menu do ui.menu_mode = true
+	}
+}
+
+// Closes popovers and menus when the window deactivates, and keeps them exclusive: any open
+// one that isn't an ancestor of the newest closes.
+@(private)
+light_dismiss :: proc(ui: ^Context) {
+	if ui.deactivated {
+		ui.deactivated = false
+		tip_suppress(ui, ui.tooltip.target)
+		for layer in ui.open_layers {
+			if layer.dismissable && !layer.modal {
+				append(&ui.dismissed, layer.id)
+			}
 		}
+
+		ui.dirty = true
+		return
+	}
+
+	newest: Layer_Prev
+	for layer in ui.open_layers {
+		if layer.dismissable && !layer.modal && layer.opened > newest.opened {
+			newest = layer
+		}
+	}
+	if newest.id == 0 do return
+
+	for layer in ui.open_layers {
+		if !layer.dismissable || layer.modal || layer.id == newest.id do continue
+		if is_inside(ui, newest.id, layer.id) do continue
+
+		append(&ui.dismissed, layer.id)
+		ui.dirty = true
 	}
 }
 
 Popover :: struct {
-	side:       Side,
-	align:      Align,
-	width:      Size,
-	anchor:     Id,
-	label:      string,
-	modal:      bool,
-	keep_focus: bool,
-	placement:  Placement,
-	style:      ^Popover_Style,
+	side:        Side,
+	align:       Align,
+	width:       Size,
+	anchor:      Id,
+	// Anchors to this rect, in window coordinates, instead of an id.
+	anchor_rect: Rect,
+	label:       string,
+	modal:       bool,
+	keep_focus:  bool,
+	placement:   Placement,
+	style:       ^Popover_Style,
 }
 
 @(private)
@@ -206,6 +285,7 @@ surface_layer_box :: proc(surface: Surface, width: Size, role: Role, label: stri
 		label = label,
 	}
 	surface_box(&box, surface)
+
 	return box
 }
 
@@ -213,11 +293,13 @@ surface_layer_box :: proc(surface: Surface, width: Size, role: Role, label: stri
 popover_end :: proc(ui: ^Context, open: ^bool, options: Popover, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
-	id := ui.nodes[ui.stack[len(ui.stack) - 1]].id
+	popover_idx := ui.stack[len(ui.stack) - 1]
+	id := ui.nodes[popover_idx].id
 	if !options.keep_focus && layer_escape(ui, id) {
 		open^ = false
 		ui.dirty = true
 	}
+
 	layer_end(ui)
 }
 
@@ -226,24 +308,23 @@ popover :: proc(ui: ^Context, open: ^bool, options: Popover = {}, loc := #caller
 	id := make_id(ui, loc)
 
 	anchor := ui.last_id
-	if options.anchor != 0 {
-		anchor = options.anchor
-	}
+	if options.anchor != 0 do anchor = options.anchor
+	if options.anchor_rect != {} do anchor = 0
 
 	if open^ && layer_dismissed(ui, id) {
 		open^ = false
 		ui.dirty = true
 	}
+	if open^ && anchor_gone(ui, anchor) {
+		open^ = false
+		ui.dirty = true
+	}
 
 	shown := presence_value(ui, id, open^)
-	if !open^ && shown <= 0 {
-		return false
-	}
+	if !open^ && shown <= 0 do return false
 
 	width := options.width
-	if width == {} {
-		width = fit()
-	}
+	if width == {} do width = fit()
 
 	style := options.style
 	if style == nil {
@@ -255,13 +336,12 @@ popover :: proc(ui: ^Context, open: ^bool, options: Popover = {}, loc := #caller
 	popover.opacity = max(shown, 0.01)
 
 	placement := options.placement
-	if placement == .Default {
-		placement = style.placement
-	}
+	if placement == .Default do placement = style.placement
 
 	layer_options := Layer_Options {
 		anchor = {
 			to = anchor,
+			rect = options.anchor_rect,
 			side = options.side,
 			align = options.align,
 			offset = style.offset - style.offset * (1 - shown),
@@ -275,7 +355,17 @@ popover :: proc(ui: ^Context, open: ^bool, options: Popover = {}, loc := #caller
 		closing = !open^,
 	}
 	layer_begin(ui, id, layer_options)
+
 	return true
+}
+
+@(private)
+anchor_gone :: proc(ui: ^Context, anchor: Id) -> bool {
+	if anchor == 0 do return false
+	if find_node_back(ui, anchor) >= 0 do return false
+
+	previous, ok := ui.previous[anchor]
+	return !ok || previous.rect.w <= 0 || previous.rect.h <= 0
 }
 
 Dialog :: struct {
@@ -292,12 +382,15 @@ Dialog :: struct {
 dialog_end :: proc(ui: ^Context, open: ^bool, options: Dialog, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
-	leave(ui)
-	id := ui.nodes[ui.stack[len(ui.stack) - 1]].id
+	scroll_finish(ui)
+
+	dialog_idx := ui.stack[len(ui.stack) - 1]
+	id := ui.nodes[dialog_idx].id
 	if layer_escape(ui, id) {
 		open^ = false
 		ui.dirty = true
 	}
+
 	layer_end(ui)
 }
 
@@ -307,16 +400,19 @@ dialog :: proc(ui: ^Context, open: ^bool, options: Dialog = {}, loc := #caller_l
 	if style == nil {
 		style = &ui.styles.dialog
 	}
+
 	id := make_id(ui, loc)
-	if open^ && !options.alert && ui.pointer.pressed[.Left] && ui.hot == id {
-		open^ = false
-		ui.dirty = true
+	// On the web a click on the backdrop closes a dialog; on macOS a dialog is a sheet, which
+	// keeps the window blocked until it is answered.
+	when ODIN_OS == .JS {
+		if open^ && !options.alert && ui.pointer.pressed[.Left] && ui.hot == id {
+			open^ = false
+			ui.dirty = true
+		}
 	}
 
 	shown := presence_value(ui, id, open^)
-	if !open^ && shown <= 0 {
-		return false
-	}
+	if !open^ && shown <= 0 do return false
 
 	padding := all(style.scrim_padding)
 	padding.top += style.slide * (1 - shown)
@@ -325,21 +421,26 @@ dialog :: proc(ui: ^Context, open: ^bool, options: Dialog = {}, loc := #caller_l
 		anchor = {mode = .Fill},
 		modal = true,
 		autofocus = true,
+		focus_last = options.alert,
 		box = {fill = style.scrim, align = .Center, justify = .Center, padding = padding, opacity = max(shown, 0.01)},
 		closing = !open^,
 	}
 	layer_begin(ui, id, layer_options)
 
 	width := style.width
-	if options.width > 0 {
-		width = options.width
-	}
+	if options.width > 0 do width = options.width
 
 	panel := surface_layer_box(style.panel, {kind = .Grow, value = 1, max = width}, .Dialog, options.title)
 	panel.gap = style.gap
 	panel.clip = options.clip
-	enter_node(ui, sub_id(id, 0xd1a), panel, {.Hit})
-	ui.nodes[len(ui.nodes) - 1].a11y.states += {.Modal}
+	panel.height = fit(max = max(ui.size.y - 2 * style.scrim_padding, 0))
+
+	panel_idx := scroll_begin(ui, sub_id(id, 0xd1a), panel, false, .None)
+	if ui.inert == 0 {
+		ui.nodes[panel_idx].flags += {.Focusable, .No_Tab}
+		register_focus(ui, panel_idx)
+	}
+	ui.nodes[panel_idx].a11y.states += {.Modal}
 
 	has_title := len(options.title) > 0
 	has_description := len(options.description) > 0
@@ -351,6 +452,7 @@ dialog :: proc(ui: ^Context, open: ^bool, options: Dialog = {}, loc := #caller_l
 			if has_title {
 				title_idx := add_node(ui, sub_id(id, 0x7173), .Text, {text = style.title, role = .Heading})
 				set_text(ui, title_idx, options.title)
+				ui.nodes[title_idx].a11y.place.level = 2
 			}
 			if has_description {
 				description_idx := add_node(ui, sub_id(id, 0x7174), .Text, {text = style.description})
@@ -379,15 +481,20 @@ dialog :: proc(ui: ^Context, open: ^bool, options: Dialog = {}, loc := #caller_l
 				},
 				{.No_Tab},
 			)
-			ui.nodes[len(ui.nodes) - 1].draw = close_draw
-			ui.nodes[len(ui.nodes) - 1].draw_data = new_clone(Close_Draw{style.close_inset, style.close_icon}, ui.temp)
+
+			close_node := &ui.nodes[len(ui.nodes) - 1]
+			close_node.draw = close_draw
+			close_node.draw_data = new_clone(Close_Draw{style.close_inset, style.close_icon}, ui.temp)
+
 			if result.clicked {
 				open^ = false
 				ui.dirty = true
 			}
 		}
+
 		leave(ui)
 	}
+
 	return true
 }
 
@@ -400,7 +507,8 @@ Close_Draw :: struct {
 @(private)
 close_draw :: proc(ui: ^Context, node: ^Node) {
 	close := (^Close_Draw)(node.draw_data)
-	draw_icon(ui, .Close, rect_inset(node_rect(node), close.inset), close.color)
+	icon_rect := rect_inset(node_rect(node), close.inset)
+	draw_icon(ui, .Close, icon_rect, close.color)
 }
 
 @(private)
@@ -412,11 +520,66 @@ set_text :: proc(ui: ^Context, node_idx: i32, content: string) {
 }
 
 Tooltip_State :: struct {
-	target:     Id,
-	since:      f64,
-	claimed:    bool,
-	last_shown: f64,
-	suppressed: Id,
+	target:      Id,
+	since:       f64,
+	claimed:     bool,
+	last_shown:  f64,
+	// Targets whose tip stays hidden until pointer and focus leave; a press in one can also
+	// open a menu whose item tips hide, so it holds a few.
+	suppressed:  [4]Id,
+	suppress_at: int,
+	layer:       Id,
+	by_pointer:  bool,
+	kept_until:  f64,
+	escaped:     u64,
+}
+
+@(private)
+tip_suppress :: proc(ui: ^Context, target: Id) {
+	tooltip_state := &ui.tooltip
+	if tip_suppressed(ui, target) || target == 0 do return
+
+	tooltip_state.suppressed[tooltip_state.suppress_at] = target
+	tooltip_state.suppress_at = (tooltip_state.suppress_at + 1) % len(tooltip_state.suppressed)
+}
+
+@(private)
+tip_suppressed :: proc(ui: ^Context, target: Id) -> bool {
+	for id in ui.tooltip.suppressed {
+		if id == target do return true
+	}
+
+	return false
+}
+
+@(private)
+tip_unsuppress :: proc(ui: ^Context, target: Id) {
+	for &id in ui.tooltip.suppressed {
+		if id == target do id = 0
+	}
+}
+
+// A tooltip the pointer brought up stays while the pointer moves onto it, across the gap.
+@(private)
+over_tooltip :: proc(ui: ^Context, target: Id) -> bool {
+	tooltip_state := &ui.tooltip
+	if tooltip_state.target != target || tooltip_state.layer == 0 || !tooltip_state.by_pointer || !ui.pointer.inside {
+		return false
+	}
+
+	tip_rect := ui.previous[tooltip_state.layer].rect
+	target_rect := ui.previous[target].rect
+	if tip_rect.w <= 0 do return false
+	if rect_contains(tip_rect, ui.pointer.pos) do return true
+
+	tip_bottom := tip_rect.y + tip_rect.h
+	gap := Rect{target_rect.x, tip_bottom, target_rect.w, target_rect.y - tip_bottom}
+	if tip_rect.y > target_rect.y {
+		target_bottom := target_rect.y + target_rect.h
+		gap = {target_rect.x, target_bottom, target_rect.w, tip_rect.y - target_bottom}
+	}
+
+	return gap.h > 0 && rect_contains(gap, ui.pointer.pos)
 }
 
 Tooltip :: struct {
@@ -426,9 +589,51 @@ Tooltip :: struct {
 	style: ^Tooltip_Style,
 }
 
+// How long an interactive tip stays after the pointer leaves it or its target.
+TOOLTIP_KEEP :: 0.3
+
 tooltip :: proc(ui: ^Context, content: string, options: Tooltip = {}, loc := #caller_location) {
+	if tooltip_begin(ui, content, options, false, loc) {
+		layer_end(ui)
+	}
+}
+
+@(private)
+interactive_tooltip_end :: proc(
+	ui: ^Context,
+	content: string,
+	options: Tooltip,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
+	if ok do layer_end(ui)
+}
+
+// A tip the pointer can move onto, for content such as links; the block adds below the text.
+@(require_results, deferred_in_out = interactive_tooltip_end)
+interactive_tooltip :: proc(ui: ^Context, content: string, options: Tooltip = {}, loc := #caller_location) -> bool {
+	return tooltip_begin(ui, content, options, true, loc)
+}
+
+@(private)
+tooltip_begin :: proc(
+	ui: ^Context,
+	content: string,
+	options: Tooltip,
+	interactive: bool,
+	loc: runtime.Source_Code_Location,
+) -> bool {
 	target := ui.last_id
-	if target == 0 do return
+	if target == 0 do return false
+
+	target_flags := ui.previous[target].flags
+	if ui.last_node >= 0 && int(ui.last_node) < len(ui.nodes) && ui.nodes[ui.last_node].id == target {
+		target_flags = ui.nodes[ui.last_node].flags
+		info := &ui.nodes[ui.last_node].a11y
+		if len(info.description) == 0 {
+			info.description = tclone(ui, content)
+		}
+	}
 
 	tooltip_state := &ui.tooltip
 	style := options.style
@@ -439,66 +644,258 @@ tooltip :: proc(ui: ^Context, content: string, options: Tooltip = {}, loc := #ca
 	delay := style.delay
 	if options.delay > 0 {
 		delay = options.delay
+	} else if options.delay < 0 {
+		delay = 0
 	}
 
-	hovered := is_hovered(ui, target) && !ui.drag.active
+	id := make_id(ui, loc, options.key)
+
+	// Disabled elements keep their tip, as AppKit shows it, to explain why they don't act.
+	disabled := .Disabled in target_flags
+	on_tip := interactive && pointer_over(ui, id)
+	explained := disabled && pointer_over(ui, target)
+	hovered := !ui.drag.active && (is_hovered(ui, target) || on_tip || over_tooltip(ui, target) || explained)
 	keyboard := ui.focus == target && ui.focus_visible
-	if hovered && (ui.pointer.pressed[.Left] || ui.pointer.down[.Left]) {
-		tooltip_state.suppressed = target
+	if hovered && !disabled && !on_tip && ui.pointer.pressed[.Left] {
+		tip_suppress(ui, target)
 	}
-
-	if tooltip_state.suppressed == target {
-		if !hovered && !keyboard {
-			tooltip_state.suppressed = 0
+	if hovered || keyboard {
+		for event in ui.events {
+			if event.kind == .Key && event.key != .None && event.key != .Escape {
+				tip_suppress(ui, target)
+			}
 		}
-		return
+	}
+	if ui.wheel_target != 0 && is_inside(ui, target, ui.wheel_target) {
+		tip_suppress(ui, target)
 	}
 
-	if !hovered && !keyboard do return
-	if tooltip_state.claimed && tooltip_state.target != target do return
+	// A menu, popover or dialog the target opens hides its tip until pointer and focus leave.
+	target_rect := ui.previous[target].rect
+	inside := ui.pointer.inside && rect_contains(target_rect, ui.pointer.pos)
+	if tooltip_covered(ui, target) && (inside || ui.focus == target || tooltip_state.target == target) {
+		tip_suppress(ui, target)
+	}
+
+	if tip_suppressed(ui, target) {
+		if !inside && !hovered && !keyboard {
+			tip_unsuppress(ui, target)
+		}
+		return false
+	}
+
+	// The pointer crossing from the target to an interactive tip keeps it for a moment.
+	kept := interactive && tooltip_state.target == target && ui.time < tooltip_state.kept_until
+	if kept {
+		tip_rect := ui.previous[id].rect
+		left := min(target_rect.x, tip_rect.x)
+		top := min(target_rect.y, tip_rect.y)
+		right := max(target_rect.x + target_rect.w, tip_rect.x + tip_rect.w)
+		bottom := max(target_rect.y + target_rect.h, tip_rect.y + tip_rect.h)
+		kept = ui.pointer.inside && rect_contains({left, top, right - left, bottom - top}, ui.pointer.pos)
+	}
+
+	if !hovered && !keyboard && !kept do return false
+	if !ui.window_focused do return false
+	if hovered && !keyboard && ui.pointer.down != {} && !explained && !on_tip {
+		return false
+	}
+	if tooltip_state.claimed && tooltip_state.target != target {
+		return false
+	}
 
 	tooltip_state.claimed = true
 
 	if tooltip_state.target != target {
 		tooltip_state.target = target
 		tooltip_state.since = ui.time
-		if keyboard || ui.time - tooltip_state.last_shown < style.grace {
+		in_grace := options.delay <= 0 && ui.time - tooltip_state.last_shown < style.grace
+		if keyboard || in_grace {
 			tooltip_state.since = ui.time - delay
 		}
 	}
 
 	if ui.time - tooltip_state.since < delay {
 		wake(ui, tooltip_state.since + delay)
-		return
+		return false
 	}
 
-	if key_pressed(ui, .Escape) {
-		tooltip_state.suppressed = target
+	if hover_escape(ui) {
+		tip_suppress(ui, target)
 		ui.dirty = true
-		return
+		return false
 	}
 
 	tooltip_state.last_shown = ui.time
-	id := make_id(ui, loc, options.key)
+	tooltip_state.layer = id
+	tooltip_state.by_pointer = hovered
+	if interactive {
+		if hovered || keyboard {
+			tooltip_state.kept_until = ui.time + TOOLTIP_KEEP
+		}
+		wake(ui, tooltip_state.kept_until)
+	}
 
 	side: Side = .Top
-	if options.below {
-		side = .Bottom
-	}
+	if options.below do side = .Bottom
 
 	tooltip_box := surface_layer_box(style.surface, {kind = .Fit, max = style.max_width}, .Tooltip, "")
 	tooltip_box.text = style.text
+	if interactive {
+		tooltip_box.role = .None
+		tooltip_box.gap = 4
+	}
+
 	layer_options := Layer_Options {
 		anchor = {to = target, side = side, align = .Center, offset = style.offset},
-		passthrough = true,
+		passthrough = !interactive,
 		enter = true,
 		box = tooltip_box,
 	}
 	layer_begin(ui, id, layer_options)
 
-	label_idx := add_node(ui, sub_id(id, 1), .Text, {})
+	label_role := Role.None
+	if interactive do label_role = .Tooltip
+
+	label_idx := add_node(ui, sub_id(id, 1), .Text, {role = label_role})
 	set_text(ui, label_idx, content)
-	layer_end(ui)
+
+	return true
+}
+
+@(private)
+tooltip_covered :: proc(ui: ^Context, target: Id) -> bool {
+	own: Id
+	current := target
+	for depth := 0; current != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
+		previous := ui.previous[current] or_break
+		if .Layer in previous.flags {
+			own = current
+			break
+		}
+
+		current = previous.parent
+	}
+
+	above := own == 0
+	for layer in ui.open_layers {
+		if !above {
+			above = layer.id == own
+			continue
+		}
+		if layer.id == ui.tooltip.layer do continue
+
+		if (layer.anchor == target && layer.dismissable) || layer.menu || .Modal in ui.previous[layer.id].flags {
+			return true
+		}
+	}
+
+	return false
+}
+
+Hover_Card :: struct {
+	anchor:      Id,
+	label:       string,
+	side:        Side,
+	align:       Align,
+	width:       Size,
+	open_delay:  f64,
+	close_delay: f64,
+	style:       ^Popover_Style,
+}
+
+@(private)
+Hover_Card_State :: struct {
+	since:   f64,
+	left:    f64,
+	engaged: bool,
+	open:    bool,
+	escaped: bool,
+}
+
+HOVER_CARD_OPEN :: 0.6
+HOVER_CARD_CLOSE :: 0.3
+
+@(private)
+hover_card_end :: proc(ui: ^Context, options: Hover_Card, loc: runtime.Source_Code_Location, ok: bool) {
+	if ok do layer_end(ui)
+}
+
+// A card that opens while the pointer rests on its anchor (the last element by default) and stays
+// while the pointer is on the anchor or the card. Escape closes it until the pointer leaves.
+@(require_results, deferred_in_out = hover_card_end)
+hover_card :: proc(ui: ^Context, options: Hover_Card = {}, loc := #caller_location) -> bool {
+	anchor := options.anchor
+	if anchor == 0 do anchor = ui.last_id
+	if anchor == 0 do return false
+
+	id := make_id(ui, loc)
+	card, _ := get_state(ui, id, Hover_Card_State)
+
+	open_delay: f64 = HOVER_CARD_OPEN
+	if options.open_delay > 0 do open_delay = options.open_delay
+
+	close_delay: f64 = HOVER_CARD_CLOSE
+	if options.close_delay > 0 do close_delay = options.close_delay
+
+	over := !ui.drag.active && (is_hovered(ui, anchor) || (card.open && pointer_over(ui, id)))
+	if over {
+		if !card.engaged {
+			card.engaged = true
+			card.since = ui.time
+		}
+		card.left = ui.time
+	} else if card.engaged && (!card.open || ui.time - card.left >= close_delay) {
+		card^ = {}
+		ui.dirty = true
+	}
+
+	if card.engaged && !card.open && !card.escaped {
+		if ui.time - card.since >= open_delay {
+			card.open = true
+			ui.dirty = true
+		} else {
+			wake(ui, card.since + open_delay)
+		}
+	}
+	if card.open && hover_escape(ui) {
+		card.open = false
+		card.escaped = true
+		ui.dirty = true
+	}
+	if !card.open do return false
+
+	if !over do wake(ui, card.left + close_delay)
+
+	style := options.style
+	if style == nil {
+		style = &ui.styles.popover
+	}
+
+	width := options.width
+	if width == {} do width = fit()
+
+	box := surface_layer_box(style.surface, width, .Popover, options.label)
+	box.gap = style.gap
+	layer_options := Layer_Options {
+		anchor = {to = anchor, side = options.side, align = options.align, offset = style.offset},
+		keep_focus = true,
+		enter = true,
+		box = box,
+	}
+	layer_begin(ui, id, layer_options)
+
+	return true
+}
+
+// Escape closes every tip and hover card showing, not just the first to look.
+@(private)
+hover_escape :: proc(ui: ^Context) -> bool {
+	if ui.tooltip.escaped == ui.frame + 1 do return true
+	if !key_pressed(ui, .Escape) do return false
+
+	ui.tooltip.escaped = ui.frame + 1
+	return true
 }
 
 @(private)
@@ -506,6 +903,8 @@ tooltip_frame_end :: proc(ui: ^Context) {
 	tooltip_state := &ui.tooltip
 	if !tooltip_state.claimed {
 		tooltip_state.target = 0
+		tooltip_state.layer = 0
 	}
+
 	tooltip_state.claimed = false
 }

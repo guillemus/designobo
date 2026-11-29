@@ -136,7 +136,10 @@ installed_font_list :: proc(allocator := context.allocator) -> [dynamic]Font {
 	}
 
 	slice.sort_by(list[:], proc(a, b: Font) -> bool {
-		return strings.to_lower(a.family, context.temp_allocator) < strings.to_lower(b.family, context.temp_allocator)
+		return(
+			strings.to_lower(a.family, context.temp_allocator) <
+			strings.to_lower(b.family, context.temp_allocator) \
+		)
 	})
 	return list
 }
@@ -348,7 +351,11 @@ edit_distance :: proc(a, b: string) -> int {
 				cost = 0
 			}
 
-			current_row[j] = min(previous_row[j] + 1, current_row[j - 1] + 1, previous_row[j - 1] + cost)
+			current_row[j] = min(
+				previous_row[j] + 1,
+				current_row[j - 1] + 1,
+				previous_row[j - 1] + cost,
+			)
 		}
 
 		previous_row = current_row

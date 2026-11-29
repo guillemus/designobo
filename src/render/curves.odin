@@ -7,6 +7,7 @@ import "core:math"
 import "core:mem"
 import "core:slice"
 import ft "libs:dui/libs/freetype"
+import "libs:dui"
 
 // Vector glyphs (Slug-style): each glyph's outline as quadratic Béziers in em units plus
 // horizontal and vertical bands listing the curves that cross them, appended lazily per used
@@ -101,7 +102,13 @@ glyph_store_upload :: proc(store: ^Glyph_Store) {
 		unsent_offset := sent^ * elem_size
 		unsent_data := rawptr(uintptr(data) + uintptr(unsent_offset))
 		unsent_bytes := (count - sent^) * elem_size
-		gpu_storage_upload(which, unsent_offset, unsent_data, unsent_bytes, buffer_cap^ * elem_size)
+		gpu_storage_upload(
+			which,
+			unsent_offset,
+			unsent_data,
+			unsent_bytes,
+			buffer_cap^ * elem_size,
+		)
 		sent^ = count
 	}
 
@@ -113,12 +120,26 @@ glyph_store_upload :: proc(store: ^Glyph_Store) {
 		&store.curves_sent,
 		&store.curves_cap,
 	)
-	upload(STORE_BANDS, raw_data(store.bands), size_of(u32), len(store.bands), &store.bands_sent, &store.bands_cap)
+	upload(
+		STORE_BANDS,
+		raw_data(store.bands),
+		size_of(u32),
+		len(store.bands),
+		&store.bands_sent,
+		&store.bands_cap,
+	)
 }
 
 // Returns the glyph's curves, building them on first use. `ok` is false for blank glyphs;
 // `pending` while the frame's raster budget is spent (the caller draws a bitmap meanwhile).
-vector_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (vector: Vector_Glyph, ok, pending: bool) {
+vector_glyph :: proc(
+	store: ^Glyph_Store,
+	font: int,
+	glyph: u32,
+) -> (
+	vector: Vector_Glyph,
+	ok, pending: bool,
+) {
 	key := u64(font) << 48 | u64(glyph)
 	if cached, found := store.glyphs[key]; found {
 		return cached, cached.base != NO_VECTOR, false
@@ -128,15 +149,15 @@ vector_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (vector: Vec
 	if glyph_font.state != .Ready {
 		return {}, false, false
 	}
-	if raster_budget_spent(UNIT_GLYPH) {
+	if raster_budget_spent(dui.UNIT_GLYPH) {
 		return {}, false, true
 	}
 
 	prof.zone("glyph curves")
 	start_time := host_now()
 	defer state.stats.raster_us += u32((host_now() - start_time) * 1000)
-	sched_unit_begin(UNIT_GLYPH)
-	defer sched_unit_end()
+	dui.sched_unit_begin(sched, dui.UNIT_GLYPH)
+	defer dui.sched_unit_end(sched)
 
 	vector = vector_glyph_build(store, font, glyph)
 
@@ -365,7 +386,9 @@ emit :: proc(store: ^Glyph_Store, p1, p2, p3: [2]f32) {
 @(private = "file")
 cubic_to_quads :: proc(store: ^Glyph_Store, p0, p1, p2, p3: [2]f32) {
 	third_difference := p3 - 3 * p2 + 3 * p1 - p0
-	difference_length := math.sqrt(third_difference.x * third_difference.x + third_difference.y * third_difference.y)
+	difference_length := math.sqrt(
+		third_difference.x * third_difference.x + third_difference.y * third_difference.y,
+	)
 	error_bound := difference_length * (math.SQRT_THREE / 36)
 	pieces_needed := int(math.ceil(math.cbrt(error_bound / CUBIC_TOLERANCE)))
 	piece_count := clamp(pieces_needed, 1, MAX_CUBIC_SPLIT)

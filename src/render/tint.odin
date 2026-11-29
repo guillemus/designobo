@@ -86,7 +86,10 @@ tints_download :: proc() {
 	}
 
 	if slot.buffer == nil {
-		slot.buffer = sdl.CreateGPUTransferBuffer(host.device, {usage = .DOWNLOAD, size = TINT_SLOT_BYTES})
+		slot.buffer = sdl.CreateGPUTransferBuffer(
+			host.device,
+			{usage = .DOWNLOAD, size = TINT_SLOT_BYTES},
+		)
 		if slot.buffer == nil {
 			return
 		}

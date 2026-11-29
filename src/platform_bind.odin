@@ -2,11 +2,11 @@ package designobo
 
 import "app:look"
 import "app:platform"
-import sdl "libs:dui/libs/sdl3"
+import "core:mem"
+import "libs:dui"
 
 Mods :: platform.Mods
-Input_Event :: platform.Input_Event
-Cursor :: platform.Cursor
+Cursor :: dui.Cursor
 Platform :: platform.Platform
 Swap :: platform.Swap
 Rect :: platform.Rect
@@ -14,27 +14,28 @@ Rect :: platform.Rect
 contains :: platform.contains
 tick_alloc :: platform.tick_alloc
 die :: platform.die
-platform_init :: platform.platform_init
-platform_show :: platform.platform_show
-platform_sizes :: platform.platform_sizes
 now :: platform.now
-platform_poll :: platform.platform_poll
 mods_of :: platform.mods_of
-apply_cursor :: platform.apply_cursor
-clipboard_set :: platform.clipboard_set
-clipboard_get :: platform.clipboard_get
 swap :: platform.swap
 swap_alloc :: platform.swap_alloc
 swap_clone :: platform.swap_clone
 
 Color :: look.Color
 
-take_key :: proc(keycode: sdl.Keycode, mods: Mods = {}) -> bool {
-	for &event in platform.state.events {
-		if event.kind == .Key && !event.used && event.key == keycode && event.mods == mods {
-			event.used = true
-			return true
-		}
-	}
-	return false
+// An app shortcut: a focused field keeps the keys it takes, and nothing behind a modal fires.
+take_key :: proc(key: dui.Key, mods: dui.Mods = {}) -> bool {
+	return dui.shortcut(dui_host.ctx, mods, key)
+}
+
+// The cursor over the canvas and Designobo's own drawing; dui's controls set their own over it.
+set_cursor :: proc(cursor: Cursor) {
+	dui_host.ctx.cursor = cursor
+}
+
+clipboard_set :: proc(text: string) {
+	dui.window_clipboard_set(nil, text)
+}
+
+clipboard_get :: proc(allocator: mem.Allocator) -> string {
+	return dui.window_clipboard_get(nil, allocator)
 }

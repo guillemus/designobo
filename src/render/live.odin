@@ -3,6 +3,7 @@ package renderer
 import "app:prof"
 import "core:math"
 import "core:slice"
+import "libs:dui"
 
 LIVE_BUDGET :: 96 << 20
 LIVE_LEFT_BUDGET :: 16 << 20
@@ -126,7 +127,14 @@ lives_clear :: proc() {
 	}
 }
 
-live_transform :: proc(entry: ^Live_Entry, frame: ^Frame) -> (transform: [4]f32, scale: f64, offset_x, offset_y: f64) {
+live_transform :: proc(
+	entry: ^Live_Entry,
+	frame: ^Frame,
+) -> (
+	transform: [4]f32,
+	scale: f64,
+	offset_x, offset_y: f64,
+) {
 	device_zoom := state.camera.zoom * f64(state.pixel_ratio)
 	scale = state.camera.zoom / entry.camera.zoom
 	offset_x = ((entry.camera.x - entry.x) - (state.camera.x - frame.x)) * device_zoom
@@ -161,7 +169,8 @@ live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
 		return .Missing, {}
 	}
 
-	edited := entry.version != frame.version || entry.gen != frame.gen || entry.edits != frame.edits
+	edited :=
+		entry.version != frame.version || entry.gen != frame.gen || entry.edits != frame.edits
 	if edited {
 		return .Edited, {}
 	}
@@ -206,8 +215,12 @@ live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
 
 		near_left := cover.x > whole.x + 1 && inner.x - edge_x < cover.x
 		near_top := cover.y > whole.y + 1 && inner.y - edge_y < cover.y
-		near_right := cover.x + cover.w < whole.x + whole.w - 1 && inner.x + inner.w + edge_x > cover.x + cover.w
-		near_bottom := cover.y + cover.h < whole.y + whole.h - 1 && inner.y + inner.h + edge_y > cover.y + cover.h
+		near_right :=
+			cover.x + cover.w < whole.x + whole.w - 1 &&
+			inner.x + inner.w + edge_x > cover.x + cover.w
+		near_bottom :=
+			cover.y + cover.h < whole.y + whole.h - 1 &&
+			inner.y + inner.h + edge_y > cover.y + cover.h
 		near_edge = near_left || near_top || near_right || near_bottom
 	}
 
@@ -303,10 +316,10 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 		new_entry.textures = make([dynamic][2]u32, 0, 8, state.allocator)
 	}
 
-	sched_unit_begin(unit_live)
-	defer sched_unit_end(len(frame.nodes))
-	mark := sched_mark()
-	defer state.preview.screens[frame.pic].live_ms = sched_own_ms(mark)
+	dui.sched_unit_begin(sched, unit_live)
+	defer dui.sched_unit_end(sched, len(frame.nodes))
+	mark := dui.sched_mark(sched)
+	defer state.preview.screens[frame.pic].live_ms = dui.sched_own_ms(sched, mark)
 
 	previous := &lives.entries[entry_id - 1]
 	had_camera := previous.camera.zoom > 0
@@ -335,7 +348,12 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 		view_w * (1 + 2 * LIVE_MARGIN),
 		view_h * (1 + 2 * LIVE_MARGIN),
 	}
-	padded_frame_rect := Rect{frame_rect.x - 2, frame_rect.y - 2, frame_rect.w + 4, frame_rect.h + 4}
+	padded_frame_rect := Rect {
+		frame_rect.x - 2,
+		frame_rect.y - 2,
+		frame_rect.w + 4,
+		frame_rect.h + 4,
+	}
 	cover := rect_intersect(padded_frame_rect, view)
 
 	saved_batch := state.batch
@@ -486,9 +504,14 @@ lives_update :: proc() {
 
 		distance_x := frame_rect.x + frame_rect.w / 2 - center_x
 		distance_y := frame_rect.y + frame_rect.h / 2 - center_y
-		draw_cost := sched_estimate(unit_live, len(frame.nodes))
+		draw_cost := dui.sched_estimate(sched, unit_live, len(frame.nodes))
 		estimate := max(draw_cost, screen_cost(frame, true), screen_cost(frame, false))
-		want := Live_Want{i32(ref_idx), class, distance_x * distance_x + distance_y * distance_y, estimate}
+		want := Live_Want {
+			i32(ref_idx),
+			class,
+			distance_x * distance_x + distance_y * distance_y,
+			estimate,
+		}
 		append(&lives.wants, want)
 	}
 
@@ -527,18 +550,18 @@ lives_update :: proc() {
 		direct_full := bytes > host.direct_cap - host.direct_used
 		if direct_busy || direct_full {
 			staged_bytes := len(host.staging)
-			staging_ms = sched_stage_ms(staged_bytes + bytes) - sched_stage_ms(staged_bytes)
+			staging_ms = dui.sched_stage_ms(sched, staged_bytes + bytes) - dui.sched_stage_ms(sched, staged_bytes)
 		}
 
 		estimate := want.estimate + staging_ms
-		if want.class > 0 && !sched_room_ms(unit_live, estimate) {
+		if want.class > 0 && !dui.sched_room_ms(sched, unit_live, estimate) {
 			out_of_time = true
 			break
 		}
 
-		scheduler.reserve = clamp(reserved_ms, 0, sched_budget() * LIVE_RESERVE)
+		sched.reserve = clamp(reserved_ms, 0, dui.sched_budget(sched) * LIVE_RESERVE)
 		ref.entry = live_emit(frame, want.class == 2)
-		scheduler.reserve = 0
+		sched.reserve = 0
 
 		entry := &lives.entries[ref.entry]
 		ref.transform, _, _, _ = live_transform(entry, frame)

@@ -95,7 +95,9 @@ shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 
 			last_run := len(runs) - 1
 			same_style :=
-				last_run >= 0 && runs[last_run].font == int(span.font) && runs[last_run].features == span.features
+				last_run >= 0 &&
+				runs[last_run].font == int(span.font) &&
+				runs[last_run].features == span.features
 			if same_style {
 				runs[last_run].to = run_to
 			} else {
@@ -119,7 +121,11 @@ shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 }
 
 // Advance of glyph glyph_idx in px: letter spacing goes after the last glyph of each character.
-glyph_adv :: #force_inline proc(glyphs: []Shaped_Glyph, glyph_idx: int, size, letter_spacing: f32) -> f32 {
+glyph_adv :: #force_inline proc(
+	glyphs: []Shaped_Glyph,
+	glyph_idx: int,
+	size, letter_spacing: f32,
+) -> f32 {
 	advance := glyphs[glyph_idx].advance * size
 	if letter_spacing != 0 {
 		is_last_glyph := glyph_idx + 1 == len(glyphs)
@@ -213,7 +219,14 @@ line_extent :: proc(ascent, descent, gap, size, line_height: f32) -> (above, bel
 // The line box of items: with line-height normal it fits the font of the text and of each span
 // on the line, as Chrome's inline boxes do. Fallback faces stand in for OS fonts whose metrics
 // differ (Noto Sans Symbols is twice Inter's height), so they do not count.
-line_box :: proc(text_info: ^Text_Info, spans: []Span, items: []Line_Item, line_height: f32) -> (above, below: f32) {
+line_box :: proc(
+	text_info: ^Text_Info,
+	spans: []Span,
+	items: []Line_Item,
+	line_height: f32,
+) -> (
+	above, below: f32,
+) {
 	ascent, descent, gap := font_metrics(int(text_info.font))
 	above, below = line_extent(ascent, descent, gap, text_info.font_size, line_height)
 
@@ -260,7 +273,8 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 
 	// Like an empty element in CSS, an empty text has no line box, unless it is being typed in.
 	if len(text) == 0 {
-		typed_in := state.text_edit.active && str_get(frame, node.id) == string(state.text_edit.id[:])
+		typed_in :=
+			state.text_edit.active && str_get(frame, node.id) == string(state.text_edit.id[:])
 		if !typed_in {
 			text_info.glyph_count = 0
 			text_info.line_count = 0
@@ -837,7 +851,12 @@ decoration_close :: proc(frame: ^Frame, node: ^Node, run: ^Decoration_Run, ink, 
 		color = decoration.color
 	}
 
-	push_line :: proc(frame: ^Frame, x, y, w, thickness: f32, color: Color, style: Decoration_Style) {
+	push_line :: proc(
+		frame: ^Frame,
+		x, y, w, thickness: f32,
+		color: Color,
+		style: Decoration_Style,
+	) {
 		if style == .Double {
 			second_y := y + thickness * DOUBLE_GAP + thickness
 			append(&frame.decorations, Decoration_Rect{x, y, w, thickness, color, .Solid})

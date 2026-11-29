@@ -31,7 +31,8 @@ notify_db_file :: proc(allocator := context.allocator) -> string {
 		return strings.clone_from_cstring(real_path, allocator)
 	}
 
-	absolute_path := os.get_absolute_path(db_path, allocator) or_else strings.clone(db_path, allocator)
+	absolute_path :=
+		os.get_absolute_path(db_path, allocator) or_else strings.clone(db_path, allocator)
 	return absolute_path
 }
 

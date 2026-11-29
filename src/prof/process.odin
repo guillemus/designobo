@@ -219,7 +219,15 @@ cpu_sampler_start :: proc(out_path: string) -> (os.Process, bool) {
 	SAMPLE_INTERVAL_MS :: "1"
 
 	pid := fmt.tprint(posix.getpid())
-	command := []string{"/usr/bin/sample", pid, SAMPLE_SECONDS, SAMPLE_INTERVAL_MS, "-mayDie", "-file", out_path}
+	command := []string {
+		"/usr/bin/sample",
+		pid,
+		SAMPLE_SECONDS,
+		SAMPLE_INTERVAL_MS,
+		"-mayDie",
+		"-file",
+		out_path,
+	}
 	process, err := os.process_start({command = command})
 
 	return process, err == nil

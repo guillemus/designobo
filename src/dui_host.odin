@@ -1,115 +1,177 @@
 package designobo
 
+import "app:db"
 import "app:look"
 import "app:platform"
 import "app:render"
 import "app:theme"
+import "base:runtime"
+import "core:fmt"
+import "core:log"
+import "core:os"
 import "core:strings"
 import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
-// dui draws Designobo's UI: its Window takes the window's events (platform.on_event) and gives
-// macOS the IME area, VoiceOver's tree and native menus; dui shapes with the renderer's shaper and
-// draws its commands into the renderer's batch.
+// dui runs Designobo (dui.run in main.odin): it owns the window, the GPU device and the loop,
+// and gives macOS the IME area, VoiceOver's tree and native menus. Designobo's own renderer draws
+// on dui's device: the canvas into a gpu_box (canvas.odin), and the UI's custom parts
+// (Dui_Host_Draw) in place through draw_host.
 
 Dui :: struct {
-	ctx:    dui.Context,
-	win:    dui.Window,
-	inited: bool,
-	out:    ^dui.Output,
-	alpha:  [dynamic]f32,
-	smooth: f32,
+	ctx:          ^dui.Context,
+	renderer:     ^dui.Renderer,
+	fonts:        [look.Weight]dui.Font,
+	// dui's font for a style of Designobo's renderer, by style.
+	family_fonts: map[int]dui.Font,
 }
 
 dui_host: Dui
 
-DUI_ASCENT :: 0.96
-DUI_DESCENT :: 0.24
-
-DUI_WHEEL_NOTCH :: 4
-DUI_WHEEL_SMOOTH :: 0.04
-
+// What Designobo's renderer draws in a dui node, in place. A draw of nil draws nothing.
 Dui_Host_Draw :: struct {
 	draw: proc(rect: Rect, data: rawptr),
 	data: rawptr,
 }
 
 dui_font :: proc(weight: look.Weight) -> dui.Font {
-	return dui.Font(look.font_of(weight) + 1)
+	return dui_host.fonts[weight]
 }
 
 dui_family_font :: proc(family: string, weight: look.Weight) -> dui.Font {
 	if family == "" {
 		return dui_font(weight)
 	}
-	return dui.Font(render.font_intern(family, look.WEIGHTS[weight], false) + 1)
+	return dui_weight_font(family, look.WEIGHTS[weight])
 }
 
-@(private = "file")
-dui_shape :: proc(user: rawptr, font: dui.Font, size: f32, text: string, rtl: bool, out: ^dui.Shaped) {
-	font_idx := int(font) - 1
-	shaped := render.shape_plain(font_idx, text)
-	if shaped.pending || !render.font_drawable(font_idx) {
+// The family's face in dui once Designobo's renderer has it; the UI font until then.
+dui_weight_font :: proc(family: string, weight: i32) -> dui.Font {
+	if family == "" {
+		return dui_font(.Regular)
+	}
+	style := render.font_intern(family, weight, false)
+	if font, ok := dui_host.family_fonts[style]; ok {
+		return font
+	}
+
+	file, data, wght, done := render.font_face_bytes(style)
+	if !done {
 		clock.busy = true
-		out.pending = true
+		return dui_font(.Regular)
 	}
-
-	out.ascent = DUI_ASCENT * size
-	out.descent = DUI_DESCENT * size
-	pen: f32
-	current: i32 = -1
-	for glyph in render.shaped_glyphs(shaped) {
-		if i32(glyph.cluster) > current {
-			current = i32(glyph.cluster)
-			append(&out.clusters, dui.Cluster{offset = current, x = pen * size})
-		}
-		pen += glyph.advance
+	font := dui_font(.Regular)
+	if len(data) > 0 {
+		key := fmt.tprintf("designobo:%d", file)
+		font = dui.font_load_bytes(dui_host.renderer, key, data, int(wght))
 	}
-	out.width = pen * size
-
-	for &cluster, i in out.clusters {
-		cluster_end := out.width
-		if i + 1 < len(out.clusters) {
-			cluster_end = out.clusters[i + 1].x
-		}
-		cluster.w = max(cluster_end - cluster.x, 0)
-	}
+	dui_host.family_fonts[style] = font
+	return font
 }
 
-@(private = "file")
-dui_image :: proc(user: rawptr, src: string) -> dui.Image_Info {
-	return {state = .Failed}
-}
-
-dui_init :: proc() {
-	host := dui.Host {
-		platform      = .Mac,
-		shape         = dui_shape,
-		clipboard_get = dui.window_clipboard_get,
-		clipboard_set = dui.window_clipboard_set,
-		image         = dui_image,
-		// A native menu blocks until it closes, which a scripted or controlled run can't do.
-		native_menus  = !script.running && !control_wanted(),
+// After dui opens the GPU device, and again when it recreates a lost one: the UI's fonts, in the
+// same order each time, and Designobo's renderer on the device.
+dui_gpu_setup :: proc(ctx: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
+	dui_host.ctx = ctx
+	dui_host.renderer = renderer
+	render.sched = &renderer.sched
+	bundled := FONTS
+	for weight in look.Weight {
+		dui_host.fonts[weight] = dui.font_load_bytes(
+			renderer,
+			"designobo:funnel",
+			bundled[3],
+			int(look.WEIGHTS[weight]),
+		)
 	}
-	dui.context_init(&dui_host.ctx, host)
-	dui_host.ctx.styles = dui_styles()
-	dui_host.ctx.fonts = dui.Font_Set {
+	dui.font_fallback_bytes(renderer, "designobo:inter", bundled[0])
+	dui.font_fallback_bytes(renderer, "designobo:emoji", bundled[2])
+	ctx.fonts = dui.Font_Set {
 		regular = dui_font(.Regular),
 		medium  = dui_font(.Semibold),
 		bold    = dui_font(.Bold),
 	}
-	dui_host.alpha = make([dynamic]f32, 0, 8)
-	dui.window_attach(&dui_host.win, platform.state.window, &dui_host.ctx)
-	platform.on_event = dui_event
-	dui_host.inited = true
+	if dui_host.family_fonts == nil {
+		dui_host.family_fonts = make(map[int]dui.Font, 64, runtime.heap_allocator())
+	}
+	clear(&dui_host.family_fonts)
+
+	if render.host.device == nil {
+		render.host_init(renderer.device, renderer.format, bundled[:])
+		render.host.font_resolve = render.families_resolve
+		render.host.image_source = proc(url: string) -> []u8 {
+			if strings.has_prefix(url, "data:") {
+				return data_url_bytes(url)
+			}
+			if !db.reader_ready() {
+				return nil
+			}
+			return db.image_bytes(url)
+		}
+		if !render.renderer_init(ctx.size.x, ctx.size.y, ctx.density) {
+			log.error("the renderer failed to start")
+			os.exit(1)
+		}
+	} else if render.host.device != renderer.device {
+		die("the GPU device, after it was lost")
+	}
 }
 
-// The wheel stays with dui_begin: in Designobo's units, and not while ⌘ zooms the canvas.
-@(private = "file")
-dui_event :: proc(event: ^sdl.Event) {
-	if event.type != .MOUSE_WHEEL {
-		_ = dui.window_event(&dui_host.win, event)
+// A Dui_Host_Draw: Designobo's renderer draws in the target dui is painting, in paint order.
+dui_draw_host :: proc(renderer: ^dui.Renderer, rect_px: dui.Rect, density: f32, user: rawptr) {
+	host_draw := (^Dui_Host_Draw)(user)
+	if host_draw == nil || host_draw.draw == nil {
+		return
 	}
+
+	target := dui.draw_target(renderer)
+	texture := renderer.textures[target.texture].texture
+	render.draw_begin(renderer.command_buffer, texture, target.size, {})
+	saved_clip := look.paint_clip
+	look.paint_clip = look.NO_CLIP
+	if target.clip.z < 1e8 {
+		clip := target.clip / density
+		look.paint_clip = Rect{clip.x, clip.y, clip.z, clip.w}
+	}
+	rect := Rect {
+		rect_px.x / density,
+		rect_px.y / density,
+		rect_px.w / density,
+		rect_px.h / density,
+	}
+	host_draw.draw(rect, host_draw.data)
+	look.paint_clip = saved_clip
+	render.draw_end()
+}
+
+// Between drawing and presenting: the frame goes to a recording and a shot.
+dui_rendered :: proc(_: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
+	frame := renderer.textures[renderer.main.texture].texture
+	render.video_blit(renderer.command_buffer, frame, dui_frame_size())
+	if render.host.capture {
+		render.host.capture = !dui.texture_read_later(
+			renderer,
+			renderer.main.texture,
+			dui_captured,
+		)
+	}
+}
+
+@(private = "file")
+dui_captured :: proc(pixels: []u8, w, h: int, _: rawptr) {
+	if pixels != nil {
+		render.capture_keep(pixels, u32(w), u32(h))
+	}
+}
+
+// The size in device pixels of the frame dui paints.
+dui_frame_size :: proc() -> [2]u32 {
+	return {dui_host.renderer.frame_w, dui_host.renderer.frame_h}
+}
+
+dui_event :: proc(_: ^dui.Context, event: ^sdl.Event, _: rawptr) {
+	platform.platform_event(event)
+	rec_event(event)
 }
 
 dui_styles :: proc() -> dui.Styles {
@@ -366,7 +428,7 @@ dui_styles :: proc() -> dui.Styles {
 	s.scrollbar.visible_for = 0.8
 	s.scrollbar.fade = 0
 	s.scrollbar.on_hover = false
-	s.scrollbar.smooth = 0
+	s.scrollbar.smooth = 0.04
 	return s
 }
 
@@ -377,368 +439,50 @@ dui_surface :: proc(surface: look.Surface) -> dui.Surface {
 		border = style.line,
 		border_width = style.line.a > 0 ? 1 : 0,
 		radius = style.radius,
-		shadow = {color = style.shadow.color, offset = style.shadow.offset, blur = style.shadow.blur},
+		shadow = {
+			color = style.shadow.color,
+			offset = style.shadow.offset,
+			blur = style.shadow.blur,
+		},
 	}
 }
 
 dui_text_style :: proc(text_style: look.Text) -> dui.Text_Style {
 	style := look.resolve(text_style)
-	return {font = dui_font(style.weight), size = style.size, line_height = style.line, color = style.color}
-}
-
-// Whether dui takes the keyboard this tick: a dui field or control has focus, or a dui overlay
-// without keep_focus is open. Its events are then hidden from the app's own shortcuts.
-dui_owns_keys :: proc() -> bool {
-	return dui_host.inited && dui.layer_takes_keys(&dui_host.ctx)
+	return {
+		font = dui_font(style.weight),
+		size = style.size,
+		line_height = style.line,
+		color = style.color,
+	}
 }
 
 dui_typing :: proc() -> bool {
-	if !dui_host.inited {
+	if dui_host.ctx == nil {
 		return false
 	}
 	focused, ok := dui_host.ctx.previous[dui_host.ctx.focus]
-	composing := dui_host.out != nil && dui_host.out.ime.active
+	composing := dui_host.ctx.out.ime.active
 	return composing || (ok && .Text_Input in focused.flags)
-}
-
-// Whether the pointer is over something dui drew last tick, or an overlay without keep_focus is
-// open, so the canvas must not see it.
-dui_owns_pointer :: proc() -> bool {
-	return dui_host.inited && dui.layer_takes_pointer(&dui_host.ctx)
 }
 
 // Space held, which pans the canvas. dui lets go of it when the window loses focus.
 dui_space_held :: proc() -> bool {
-	return dui_host.inited && dui.key_down(&dui_host.ctx, .Space)
+	return dui_host.ctx != nil && dui.key_down(dui_host.ctx, .Space)
 }
 
-dui_hovered :: proc() -> bool {
-	return dui_host.inited && len(dui_host.ctx.chain) > 0
-}
-
-dui_begin :: proc() {
-	if !dui_host.inited {
-		dui_init()
-	}
-	ctx := &dui_host.ctx
-	state := &platform.state
-	ctx.density = look.pixel_ratio()
-
-	if state.wheel != {} && .Cmd not_in state.wheel_mods {
-		wheel := state.wheel
-		dui_host.smooth = 0
-		if state.wheel_step {
-			wheel *= DUI_WHEEL_NOTCH
-			dui_host.smooth = DUI_WHEEL_SMOOTH
-		}
-		dui.input_wheel(ctx, {-wheel.x, wheel.y}, dui.Vec2(state.mouse))
-	}
-
-	if dui_owns_keys() {
-		for &event in state.events {
-			event.used = true
+// A dui overlay without keep_focus is open, which takes the keys from the canvas.
+dui_layer_open :: proc() -> bool {
+	for layer in dui_host.ctx.open_layers {
+		if !layer.keep_focus {
+			return true
 		}
 	}
-	if dui_owns_pointer() {
-		state.pressed = false
-		state.right_pressed = false
-		state.wheel = {}
-	}
-
-	dui.frame_begin(ctx, {state.w, state.h}, clock.time)
-}
-
-dui_end :: proc() {
-	out := dui.frame_end(&dui_host.ctx)
-	dui_host.out = out
-	// apply_cursor sets the cursor, with the hand cursors SDL lacks: marking dui's as set keeps
-	// window_apply from setting it too.
-	dui_host.win.cursor = out.cursor
-	if dui.window_apply(&dui_host.win, out) || out.rerun {
-		clock.busy = true
-	}
-	if out.wake_at > 0 {
-		wake_in(out.wake_at - clock.time)
-	}
-	if out.cursor != .Default {
-		platform.state.cursor_want = dui_cursor(out.cursor)
-	}
-
-	dui_no_drag()
-	dui_paint(out.commands)
-}
-
-@(private = "file")
-dui_no_drag :: proc() {
-	slot := 0
-	for slot < len(platform.state.no_drag) && platform.state.no_drag[slot].w > 0 {
-		slot += 1
-	}
-	for hit in dui_host.ctx.hits {
-		if .Clickable not_in hit.flags || slot >= len(platform.state.no_drag) {
-			continue
-		}
-		rect := dui_rect(hit.rect)
-		for drag_rect in platform.state.drag {
-			overlap := look.intersect(drag_rect, rect)
-			if drag_rect.w > 0 && overlap.w > 0 && overlap.h > 0 {
-				platform.state.no_drag[slot] = rect
-				slot += 1
-				break
-			}
-		}
-	}
-}
-
-@(private = "file")
-dui_cursor :: proc(cursor: dui.Cursor) -> platform.Cursor {
-	switch cursor {
-	case .Default, .Not_Allowed:
-		return .Default
-	case .Pointer:
-		return .Pointer
-	case .Text:
-		return .Text
-	case .Grab:
-		return .Grab
-	case .Grabbing:
-		return .Grabbing
-	case .Move:
-		return .Move
-	case .Resize_EW:
-		return .Resize_EW
-	case .Resize_NS:
-		return .Resize_NS
-	}
-	return .Default
-}
-
-@(private = "file")
-dui_fade :: proc(color: dui.Color) -> dui.Color {
-	if len(dui_host.alpha) == 0 {
-		return color
-	}
-	return look.fade(color, dui_host.alpha[len(dui_host.alpha) - 1])
+	return false
 }
 
 dui_rect :: proc(r: dui.Rect) -> Rect {
 	return {r.x, r.y, r.w, r.h}
-}
-
-dui_paint :: proc(commands: []dui.Command) {
-	saved_clip := look.paint_clip
-	defer look.paint_clip = saved_clip
-	look.paint_clip = look.NO_CLIP
-	clear(&dui_host.alpha)
-
-	for command in commands {
-		switch command.kind {
-		case .Rect:
-			area := dui_rect(command.rect)
-			if command.gradient != nil && command.gradient.count > 0 {
-				dui_gradient(area, command.gradient^, command.radius)
-			} else {
-				look.paint_rect(area, dui_fade(command.color), command.radius)
-			}
-			sides := command.border_sides
-			if command.border_style != .Solid && (sides != {} || command.border_width > 0) {
-				dui_dashed(command)
-			} else if sides != {} {
-				border := dui_fade(command.border)
-				edges := [4]Rect {
-					{area.x, area.y, area.w, sides.top},
-					{area.x, area.y + area.h - sides.bottom, area.w, sides.bottom},
-					{area.x, area.y, sides.left, area.h},
-					{area.x + area.w - sides.right, area.y, sides.right, area.h},
-				}
-				for edge in edges {
-					if edge.w > 0 && edge.h > 0 {
-						look.paint_rect(edge, border)
-					}
-				}
-			} else if command.border_width > 0 {
-				look.paint_stroke(area, dui_fade(command.border), command.radius, command.border_width)
-			}
-		case .Shadow:
-			dui_shadow(command)
-		case .Line:
-			dui_line(command)
-		case .Text:
-			dui_text(command)
-		case .Clip:
-			if command.rect.w < 0 {
-				look.paint_clip = look.NO_CLIP
-			} else {
-				look.paint_clip = dui_rect(command.rect)
-			}
-		case .Group_Begin:
-			parent: f32 = 1
-			if len(dui_host.alpha) > 0 {
-				parent = dui_host.alpha[len(dui_host.alpha) - 1]
-			}
-			append(&dui_host.alpha, parent * command.opacity)
-		case .Group_End:
-			if len(dui_host.alpha) > 0 {
-				pop(&dui_host.alpha)
-			}
-		case .Svg:
-			color := dui_fade(command.color)
-			color.a = u8(f32(color.a) * max(command.opacity, 0))
-			svg_id := render.svg_intern(command.text, color)
-			render.state.svgs[svg_id].pinned = true
-			ratio := look.pixel_ratio()
-			clip_frame := render.Clip_Frame {
-				clip    = look.device_clip(),
-				opacity = 1,
-			}
-			r := command.rect
-			render.draw_svg_id(svg_id, {r.x * ratio, r.y * ratio, r.w * ratio, r.h * ratio}, &clip_frame, 1)
-		case .Image:
-		case .Host:
-			if command.user != nil {
-				host_draw := (^Dui_Host_Draw)(command.user)
-				host_draw.draw(dui_rect(command.rect), host_draw.data)
-			}
-		}
-	}
-}
-
-@(private = "file")
-dui_gradient :: proc(area: Rect, source: dui.Gradient, radius: f32) {
-	ratio := look.pixel_ratio()
-	gradient := render.Gradient {
-		angle = source.angle,
-		count = source.count,
-	}
-	for stop_idx in 0 ..< int(source.count) {
-		stop := source.stops[stop_idx]
-		gradient.stops[stop_idx] = {stop.pos, dui_fade(stop.color)}
-	}
-	w := area.w * ratio
-	h := area.h * ratio
-	instance := render.Instance {
-		rect   = {area.x * ratio, area.y * ratio, w, h},
-		radii  = radius * ratio,
-		clip   = look.device_clip(),
-		params = {1, 0, 0, 1},
-		uv     = render.gradient_line(source.angle, w, h),
-		extra  = {render.ramp_row(&render.state.ramps, &gradient), 0},
-		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.Gradient), 0, 0},
-	}
-	render.batch_push(&render.state.batch, instance)
-}
-
-@(private = "file")
-dui_dashed :: proc(command: dui.Command) {
-	color := dui_fade(command.border)
-	if color.a == 0 {
-		return
-	}
-	ratio := look.pixel_ratio()
-	r := command.rect
-	sides := command.border_sides
-	width := command.border_width
-	align := u8(render.Stroke_Align.Inside)
-	uv: [4]f32
-	if sides != {} {
-		width = max(sides.left, sides.top, sides.right, sides.bottom)
-		align = render.STROKE_SIDES
-		uv = {sides.top, sides.right, sides.bottom, sides.left} * ratio
-	}
-	style := u16(render.Stroke_Style.Dashed)
-	if command.border_style == .Dotted {
-		style = u16(render.Stroke_Style.Dotted)
-	}
-	if width < 3 {
-		style |= render.STROKE_THIN
-	}
-	instance := render.Instance {
-		rect   = {r.x * ratio, r.y * ratio, r.w * ratio, r.h * ratio},
-		radii  = command.radius * ratio,
-		clip   = look.device_clip(),
-		color1 = color,
-		params = {1, width * ratio, 0, 1},
-		uv     = uv,
-		meta   = {u8(render.Instance_Kind.Rect), u8(render.Instance_Fill.None), 0, align},
-		extra  = {0, style},
-	}
-	render.batch_push(&render.state.batch, instance)
-}
-
-@(private = "file")
-dui_shadow :: proc(command: dui.Command) {
-	ratio := look.pixel_ratio()
-	sigma := command.width * 0.5 * ratio
-	r := command.rect
-	box := command.uv
-	if box == {} {
-		box = r
-	}
-	instance := render.Instance {
-		rect   = {r.x * ratio, r.y * ratio, r.w * ratio, r.h * ratio},
-		radii  = command.radius * ratio,
-		clip   = look.device_clip(),
-		uv     = {box.x * ratio, box.y * ratio, box.w * ratio, box.h * ratio},
-		color0 = dui_fade(command.color),
-		params = {3 * sigma + 1, 0, sigma, 1},
-		meta   = {u8(render.Instance_Kind.Shadow), 0, 0, 0},
-	}
-	render.batch_push(&render.state.batch, instance)
-}
-
-@(private = "file")
-dui_line :: proc(command: dui.Command) {
-	a := command.a
-	b := command.b
-	color := dui_fade(command.color)
-	if a.x == b.x || a.y == b.y {
-		x0 := min(a.x, b.x)
-		y0 := min(a.y, b.y)
-		w := max(abs(b.x - a.x), command.width)
-		h := max(abs(b.y - a.y), command.width)
-		if a.x == b.x {
-			x0 -= command.width / 2
-		} else {
-			y0 -= command.width / 2
-		}
-		look.paint_rect({x0, y0, w, h}, color)
-		return
-	}
-
-	steps := int(max(abs(b.x - a.x), abs(b.y - a.y)))
-	steps = max(steps, 1)
-	for i in 0 ..= steps {
-		t := f32(i) / f32(steps)
-		p := a + (b - a) * t
-		half := command.width / 2
-		look.paint_rect({p.x - half, p.y - half, command.width, command.width}, color, half)
-	}
-}
-
-@(private = "file")
-dui_text :: proc(command: dui.Command) {
-	font_idx := int(command.font) - 1
-	if font_idx < 0 || !render.font_drawable(font_idx) {
-		clock.busy = true
-		return
-	}
-	shaped := render.shape_plain(font_idx, command.text)
-	if shaped.pending {
-		clock.busy = true
-	}
-	baseline := command.rect.y + DUI_ASCENT * command.size
-	render.state.ui_text = true
-	defer render.state.ui_text = false
-	_ = look.paint_glyphs(
-		font_idx,
-		shaped,
-		0,
-		int(shaped.count),
-		command.rect.x,
-		baseline,
-		command.size,
-		dui_fade(command.color),
-	)
 }
 
 dui_modal :: proc() -> bool {
@@ -750,11 +494,11 @@ dui_modal :: proc() -> bool {
 	return false
 }
 
-// Whether anything dui drew last tick covers the rect's center.
+// Whether anything dui drew last tick over the canvas covers the rect's center.
 dui_covers :: proc(rect: Rect) -> bool {
 	center := dui.Vec2{rect.x + rect.w / 2, rect.y + rect.h / 2}
 	for hit in dui_host.ctx.prev_hits {
-		if dui.rect_contains(hit.rect, center) {
+		if hit.id != canvas.id && dui.rect_contains(hit.rect, center) {
 			return true
 		}
 	}
@@ -804,15 +548,16 @@ dui_role :: proc(role: dui.Role) -> string {
 
 // dui's accessibility tree as the script driver's targets, topmost first.
 dui_targets :: proc(out: ^[dynamic]Target) {
-	if dui_host.out == nil {
-		return
-	}
-	for node in dui_host.out.a11y {
+	for node in dui_host.ctx.out.a11y {
 		role := dui_role(node.role)
 		if node.role_name != "" {
 			role = node.role_name
 		}
-		if role == "" || role == DK_LABEL || node.label == "" || node.rect.w <= 0 || node.rect.h <= 0 {
+		if role == "" ||
+		   role == DK_LABEL ||
+		   node.label == "" ||
+		   node.rect.w <= 0 ||
+		   node.rect.h <= 0 {
 			continue
 		}
 		target := Target {

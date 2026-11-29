@@ -5,7 +5,15 @@ import "core:strings"
 
 // write_html is get_html; pinned writes instances by their component's id as well as its tag,
 // as a stored frame keeps them, so renaming frames leaves it readable.
-write_html :: proc(doc: Document, node_id: string, library: ^Library, pinned: bool) -> (string, string) {
+write_html :: proc(
+	doc: Document,
+	node_id: string,
+	library: ^Library,
+	pinned: bool,
+) -> (
+	string,
+	string,
+) {
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
@@ -60,7 +68,13 @@ tag_of :: proc(node: Node) -> string {
 }
 
 // writer_node writes node; extra are attributes its parent gives it, such as the slot it fills.
-writer_node :: proc(writer: ^Html_Writer, node: Node, parent: Parent_Context, indent: int, extra: string) {
+writer_node :: proc(
+	writer: ^Html_Writer,
+	node: Node,
+	parent: Parent_Context,
+	indent: int,
+	extra: string,
+) {
 	builder := &writer.builder
 	base := base_of(node)
 	indentation := strings.repeat("  ", indent)
@@ -74,7 +88,9 @@ writer_node :: proc(writer: ^Html_Writer, node: Node, parent: Parent_Context, in
 	escaped_id := escape_attr(base.id)
 	escaped_name := escape_attr(base.name)
 	marks := mark_attrs(node)
-	attrs := strings.concatenate({` id="`, escaped_id, `" data-name="`, escaped_name, `"`, extra, marks})
+	attrs := strings.concatenate(
+		{` id="`, escaped_id, `" data-name="`, escaped_name, `"`, extra, marks},
+	)
 	decls := css_of(node, parent)
 
 	box, is_box := node.(^Box)
@@ -127,7 +143,10 @@ writer_node :: proc(writer: ^Html_Writer, node: Node, parent: Parent_Context, in
 		strings.write_string(builder, image_tag)
 
 	case ^SVG:
-		markup := cut_prefix(layer.markup, "<svg") or_else strings.concatenate({">", layer.markup, "</svg>"})
+		markup :=
+			cut_prefix(layer.markup, "<svg") or_else strings.concatenate(
+				{">", layer.markup, "</svg>"},
+			)
 
 		strings.write_string(builder, strings.concatenate({"<svg", attrs, markup, "\n"}))
 
@@ -157,7 +176,10 @@ mark_attrs :: proc(node: Node) -> string {
 	builder := strings.builder_make()
 
 	if base.prop != "" {
-		strings.write_string(&builder, strings.concatenate({` data-prop="`, escape_attr(base.prop), `"`}))
+		strings.write_string(
+			&builder,
+			strings.concatenate({` data-prop="`, escape_attr(base.prop), `"`}),
+		)
 	}
 
 	if box, ok := node.(^Box); ok {
@@ -165,7 +187,10 @@ mark_attrs :: proc(node: Node) -> string {
 		if has_slot && slot_name == "" {
 			strings.write_string(&builder, " data-slot")
 		} else if has_slot {
-			strings.write_string(&builder, strings.concatenate({` data-slot="`, escape_attr(slot_name), `"`}))
+			strings.write_string(
+				&builder,
+				strings.concatenate({` data-slot="`, escape_attr(slot_name), `"`}),
+			)
 		}
 	}
 
@@ -173,7 +198,10 @@ mark_attrs :: proc(node: Node) -> string {
 		strings.write_string(&builder, " hidden")
 	}
 	if base.to != "" {
-		strings.write_string(&builder, strings.concatenate({` data-to="`, escape_attr(base.to), `"`}))
+		strings.write_string(
+			&builder,
+			strings.concatenate({` data-to="`, escape_attr(base.to), `"`}),
+		)
 	}
 
 	return strings.to_string(builder)
@@ -205,7 +233,10 @@ writer_instance :: proc(
 	attrs := strings.builder_make()
 	strings.write_string(&attrs, strings.concatenate({` id="`, escape_attr(instance.id), `"`}))
 	if !named_like_component {
-		strings.write_string(&attrs, strings.concatenate({` data-name="`, escape_attr(instance.name), `"`}))
+		strings.write_string(
+			&attrs,
+			strings.concatenate({` data-name="`, escape_attr(instance.name), `"`}),
+		)
 	}
 
 	strings.write_string(&attrs, extra)
@@ -301,7 +332,9 @@ rich_text :: proc(text: ^Text) -> string {
 		}
 
 		style := escape_attr(style_attr(decls[:]))
-		span_html := strings.concatenate({`<span style="`, style, `">`, escape_text(span.text), "</span>"})
+		span_html := strings.concatenate(
+			{`<span style="`, style, `">`, escape_text(span.text), "</span>"},
+		)
 		strings.write_string(&builder, span_html)
 	}
 
@@ -889,7 +922,15 @@ radius_value :: proc(corners: Corners) -> string {
 	}
 
 	return strings.concatenate(
-		{css_px(corners[0]), " ", css_px(corners[1]), " ", css_px(corners[2]), " ", css_px(corners[3])},
+		{
+			css_px(corners[0]),
+			" ",
+			css_px(corners[1]),
+			" ",
+			css_px(corners[2]),
+			" ",
+			css_px(corners[3]),
+		},
 	)
 }
 
@@ -900,7 +941,9 @@ gradient_css :: proc(gradient: Linear_Gradient) -> string {
 	for stop in gradient.stops {
 		part := color_css(stop.color)
 		if position, ok := stop.pos.?; ok {
-			part = strings.concatenate({part, " ", css_percent(position * 100, context.temp_allocator)})
+			part = strings.concatenate(
+				{part, " ", css_percent(position * 100, context.temp_allocator)},
+			)
 		}
 
 		append(&parts, part)
@@ -972,7 +1015,11 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 }
 
 // typography_css is what a text declares: what differs from what it inherits, and what it owns.
-typography_css :: proc(typography: Typography, own: Text_Props, inherited: Inherited) -> [dynamic]Decl {
+typography_css :: proc(
+	typography: Typography,
+	own: Text_Props,
+	inherited: Inherited,
+) -> [dynamic]Decl {
 	decls: [dynamic]Decl
 
 	parent := inherited.typo

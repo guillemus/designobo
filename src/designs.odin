@@ -122,7 +122,8 @@ new_designs :: proc(project: i64) -> ^Designs {
 			record_use(designs, file)
 
 			frame := find_design(designs, file)
-			if frame == nil || (frame.read == .Unread && len(designs.reading) >= design.MAX_READ_DEPTH) {
+			if frame == nil ||
+			   (frame.read == .Unread && len(designs.reading) >= design.MAX_READ_DEPTH) {
 				return {}, false
 			}
 			if !read_design(designs, frame) {
@@ -301,7 +302,14 @@ read_design :: proc(designs: ^Designs, frame: ^Design) -> bool {
 
 // peek_design is frame's document read into allocator for one use and not kept, unless frame was
 // read already; the components it places are read and kept.
-peek_design :: proc(designs: ^Designs, frame: ^Design, allocator: runtime.Allocator) -> (design.Document, bool) {
+peek_design :: proc(
+	designs: ^Designs,
+	frame: ^Design,
+	allocator: runtime.Allocator,
+) -> (
+	design.Document,
+	bool,
+) {
 	if frame.read != .Unread {
 		ok := read_design(designs, frame)
 		return frame.doc, ok
@@ -636,7 +644,14 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 
 	for original in originals.frames {
 		copy_page := pages[original.page]
-		copied, err := new_design(copies, copy_page, original.name, original.x, original.y, kind = original.kind)
+		copied, err := new_design(
+			copies,
+			copy_page,
+			original.name,
+			original.x,
+			original.y,
+			kind = original.kind,
+		)
 		if err != "" {
 			return err
 		}
@@ -678,7 +693,11 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 				continue
 			}
 
-			copied_arrow.to_node = renumber_node(arrow.to_node, arrow.to_frame, copied_arrow.to_frame)
+			copied_arrow.to_node = renumber_node(
+				arrow.to_node,
+				arrow.to_frame,
+				copied_arrow.to_frame,
+			)
 			db.insert_arrow(copied_arrow)
 		}
 	}

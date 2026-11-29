@@ -14,7 +14,7 @@
 		["NumpadEnter", KEY_INDEX.get("Enter")],
 	]);
 	const KEY_V = KEY_INDEX.get("v");
-	const CURSORS = ["default", "pointer", "text", "grab", "grabbing", "move", "ew-resize", "ns-resize", "not-allowed"];
+	const CURSORS = ["default", "pointer", "text", "grab", "grabbing", "move", "ew-resize", "ns-resize", "not-allowed", "crosshair", "nwse-resize", "nesw-resize"];
 	const MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4, MOD_CMD = 8;
 	const SHADOW_OFFSET = 100000;
 	const RUN_LIMIT = 24;

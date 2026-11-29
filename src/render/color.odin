@@ -181,13 +181,27 @@ ramp_row :: proc(ramps: ^Ramps, gradient: ^Gradient) -> u16 {
 		}
 	}
 
-	gpu_texture_upload(ramps.texture, 0, i32(row), RAMP_WIDTH, 1, TEX_RGBA8, &ramps.pixels[0], len(ramps.pixels))
+	gpu_texture_upload(
+		ramps.texture,
+		0,
+		i32(row),
+		RAMP_WIDTH,
+		1,
+		TEX_RGBA8,
+		&ramps.pixels[0],
+		len(ramps.pixels),
+	)
 	return row
 }
 
 premultiplied :: proc(color: Color) -> [4]f32 {
 	alpha := f32(color.a) / 255
-	return {f32(color.r) / 255 * alpha, f32(color.g) / 255 * alpha, f32(color.b) / 255 * alpha, alpha}
+	return {
+		f32(color.r) / 255 * alpha,
+		f32(color.g) / 255 * alpha,
+		f32(color.b) / 255 * alpha,
+		alpha,
+	}
 }
 
 // Gradient line for a CSS angle across a w*h box, as start and end points relative to the box.

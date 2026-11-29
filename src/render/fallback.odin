@@ -180,7 +180,16 @@ may_be_emoji :: proc(codepoint: rune) -> bool {
 
 is_emoji :: proc(codepoint: rune) -> bool {
 	switch codepoint {
-	case 0x1F300 ..= 0x1F64F, 0x1F680 ..= 0x1F6FF, 0x1F900 ..= 0x1F9FF, 0x1FA70 ..= 0x1FAFF, 0x1F1E6 ..= 0x1F1FF:
+	case 0x1F300 ..=
+	     0x1F64F,
+	     0x1F680 ..=
+	     0x1F6FF,
+	     0x1F900 ..=
+	     0x1F9FF,
+	     0x1FA70 ..=
+	     0x1FAFF,
+	     0x1F1E6 ..=
+	     0x1F1FF:
 		return true
 	case 0x231A ..=
 	     0x231B,

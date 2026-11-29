@@ -6,7 +6,7 @@ frame $page A
 let b = frame $page B
 open-project Fz
 steps $"select:($b)-0" idle click:@X key:cmd+a type:nan key:enter idle fit idle
-let state = steps state
+let state = steps status
 let listed = cli ls Fz
 for bad in ["NaN" "Inf"] {
     expect-not $state $bad $"the app shows ($bad) after typing nan in X"

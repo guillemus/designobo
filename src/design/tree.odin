@@ -158,7 +158,12 @@ children_of :: proc(node: Node) -> []Node {
 }
 
 // walk visits node and its descendants depth first; returning false skips a node's children.
-walk :: proc(node: Node, data: rawptr, visit: proc(n: Node, depth: int, data: rawptr) -> bool, depth := 0) {
+walk :: proc(
+	node: Node,
+	data: rawptr,
+	visit: proc(n: Node, depth: int, data: rawptr) -> bool,
+	depth := 0,
+) {
 	if !visit(node, depth, data) {
 		return
 	}
@@ -213,7 +218,14 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 	tree.doc = doc
 	tree.nodes = make(map[string]^Located)
 
-	index_node :: proc(tree: ^Tree, node: Node, parent: ^Box, holder: ^Instance, index: int, path: []^Box) {
+	index_node :: proc(
+		tree: ^Tree,
+		node: Node,
+		parent: ^Box,
+		holder: ^Instance,
+		index: int,
+		path: []^Box,
+	) {
 		located := new(Located)
 		located^ = Located {
 			node   = node,
@@ -481,9 +493,16 @@ rejected :: proc(warnings: []Warning) -> string {
 
 	builder := strings.builder_make()
 	if len(warnings) == 1 {
-		strings.write_string(&builder, "rejected, nothing was written: 1 problem. Fix it and write again:")
+		strings.write_string(
+			&builder,
+			"rejected, nothing was written: 1 problem. Fix it and write again:",
+		)
 	} else {
-		fmt.sbprintf(&builder, "rejected, nothing was written: %d problems. Fix them and write again:", len(warnings))
+		fmt.sbprintf(
+			&builder,
+			"rejected, nothing was written: %d problems. Fix them and write again:",
+			len(warnings),
+		)
 	}
 
 	for warning in warnings {

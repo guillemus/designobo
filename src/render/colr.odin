@@ -6,6 +6,7 @@ import "core:math"
 import "core:mem"
 import ft "libs:dui/libs/freetype"
 import hb "libs:dui/libs/harfbuzz"
+import "libs:dui"
 
 // Color glyphs (COLR v1, e.g. Noto Color Emoji): FreeType reads the glyph's paint graph, which is
 // flattened here once per (font, glyph) into a small paint program appended to the glyph store's
@@ -159,7 +160,14 @@ font_has_colr :: proc(font: ^Font) -> bool {
 
 // Returns the glyph's paint program, building it on first use. `ok` is false when the glyph has
 // no COLR paint (its outline is drawn instead); `pending` while the frame's raster budget is spent.
-color_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (program: Vector_Glyph, ok, pending: bool) {
+color_glyph :: proc(
+	store: ^Glyph_Store,
+	font: int,
+	glyph: u32,
+) -> (
+	program: Vector_Glyph,
+	ok, pending: bool,
+) {
 	key := u64(font) << 48 | u64(glyph)
 	if cached, found := store.colors[key]; found {
 		return cached, cached.base != NO_VECTOR, false
@@ -170,15 +178,15 @@ color_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (program: Vec
 		return {}, false, false
 	}
 
-	if raster_budget_spent(UNIT_GLYPH) {
+	if raster_budget_spent(dui.UNIT_GLYPH) {
 		return {}, false, true
 	}
 
 	prof.zone("color glyph raster")
 	raster_start := host_now()
 	defer state.stats.raster_us += u32((host_now() - raster_start) * 1000)
-	sched_unit_begin(UNIT_GLYPH)
-	defer sched_unit_end()
+	dui.sched_unit_begin(sched, dui.UNIT_GLYPH)
+	defer dui.sched_unit_end(sched)
 
 	program = build_color(store, font, loaded_font, glyph)
 	store.colors[key] = program
@@ -187,9 +195,19 @@ color_glyph :: proc(store: ^Glyph_Store, font: int, glyph: u32) -> (program: Vec
 }
 
 @(private = "file")
-build_color :: proc(store: ^Glyph_Store, font_index: int, font: ^Font, glyph: u32) -> Vector_Glyph {
+build_color :: proc(
+	store: ^Glyph_Store,
+	font_index: int,
+	font: ^Font,
+	glyph: u32,
+) -> Vector_Glyph {
 	root: ft.FT_Opaque_Paint
-	if !ft.FT_Get_Color_Glyph_Paint(font.face, c.uint(glyph), ft.FT_COLOR_NO_ROOT_TRANSFORM, &root) {
+	if !ft.FT_Get_Color_Glyph_Paint(
+		font.face,
+		c.uint(glyph),
+		ft.FT_COLOR_NO_ROOT_TRANSFORM,
+		&root,
+	) {
 		return {base = NO_VECTOR}
 	}
 
@@ -455,7 +473,12 @@ emit :: proc(builder: ^Builder, op: ft.FT_Opaque_Paint, to_em: Xform) -> [4]f32 
 
 	case ft.FT_COLR_PAINTFORMAT_COLR_GLYPH:
 		child: ft.FT_Opaque_Paint
-		if !ft.FT_Get_Color_Glyph_Paint(builder.font.face, paint.colr_glyph, ft.FT_COLOR_NO_ROOT_TRANSFORM, &child) {
+		if !ft.FT_Get_Color_Glyph_Paint(
+			builder.font.face,
+			paint.colr_glyph,
+			ft.FT_COLOR_NO_ROOT_TRANSFORM,
+			&child,
+		) {
 			return EMPTY_BOX
 		}
 
@@ -574,7 +597,15 @@ paint_transform :: proc(paint: ^ft.FT_COLR_Paint) -> (ft.FT_Opaque_Paint, Xform)
 
 // Follows transforms below a glyph down to a fill; the returned affine maps the fill's space to em.
 @(private = "file")
-follow_transforms :: proc(builder: ^Builder, op: ft.FT_Opaque_Paint, to_em: Xform) -> (ft.FT_COLR_Paint, Xform, bool) {
+follow_transforms :: proc(
+	builder: ^Builder,
+	op: ft.FT_Opaque_Paint,
+	to_em: Xform,
+) -> (
+	ft.FT_COLR_Paint,
+	Xform,
+	bool,
+) {
 	fill: ft.FT_COLR_Paint
 	fill_to_em := to_em
 	current := op
@@ -624,7 +655,12 @@ glyph_box :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform) -> [4]
 	box := EMPTY_BOX
 
 	bbox := outline.bbox
-	corners := [4][2]f32{{bbox[0], bbox[1]}, {bbox[2], bbox[1]}, {bbox[0], bbox[3]}, {bbox[2], bbox[3]}}
+	corners := [4][2]f32 {
+		{bbox[0], bbox[1]},
+		{bbox[2], bbox[1]},
+		{bbox[0], bbox[3]},
+		{bbox[2], bbox[3]},
+	}
 	for corner in corners {
 		mapped := xform_point(outline_to_em, corner.x, corner.y)
 		box = box_union(box, {mapped.x, mapped.y, mapped.x, mapped.y})
@@ -660,8 +696,12 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform, box: [
 	put_f32(builder, outline.bbox[3] - outline.bbox[1])
 
 	// Device px per glyph em along the glyph's axes, per device px per em.
-	scale_x := math.sqrt(outline_to_em.scale * outline_to_em.scale + outline_to_em.yx * outline_to_em.yx)
-	scale_y := math.sqrt(outline_to_em.xy * outline_to_em.xy + outline_to_em.scale_y * outline_to_em.scale_y)
+	scale_x := math.sqrt(
+		outline_to_em.scale * outline_to_em.scale + outline_to_em.yx * outline_to_em.yx,
+	)
+	scale_y := math.sqrt(
+		outline_to_em.xy * outline_to_em.xy + outline_to_em.scale_y * outline_to_em.scale_y,
+	)
 	put_f32(builder, scale_x)
 	put_f32(builder, scale_y)
 }
@@ -698,7 +738,13 @@ end_group :: proc(builder: ^Builder, group_at: int, box: [4]f32, pops: int) {
 }
 
 @(private = "file")
-palette_color :: proc(builder: ^Builder, color_index: ft.FT_Color_Index) -> (rgba: u32, foreground: bool) {
+palette_color :: proc(
+	builder: ^Builder,
+	color_index: ft.FT_Color_Index,
+) -> (
+	rgba: u32,
+	foreground: bool,
+) {
 	alpha := clamp(f32(color_index.alpha) / 16384, 0, 1)
 
 	is_foreground := color_index.palette_index == COLR_FOREGROUND_INDEX
@@ -774,7 +820,8 @@ emit_layer :: proc(
 		p0_to_p2_length_sq := p0_to_p2.x * p0_to_p2.x + p0_to_p2.y * p0_to_p2.y
 		if p0_to_p2_length_sq > 1e-6 {
 			normal := [2]f32{-p0_to_p2.y, p0_to_p2.x}
-			direction = normal * (direction.x * normal.x + direction.y * normal.y) / p0_to_p2_length_sq
+			direction =
+				normal * (direction.x * normal.x + direction.y * normal.y) / p0_to_p2_length_sq
 		}
 
 		direction_length_sq := direction.x * direction.x + direction.y * direction.y
@@ -782,7 +829,14 @@ emit_layer :: proc(
 			return EMPTY_BOX
 		}
 
-		geometry = {p0.x, p0.y, direction.x / direction_length_sq, direction.y / direction_length_sq, 0, 0}
+		geometry = {
+			p0.x,
+			p0.y,
+			direction.x / direction_length_sq,
+			direction.y / direction_length_sq,
+			0,
+			0,
+		}
 
 	case ft.FT_COLR_PAINTFORMAT_RADIAL_GRADIENT:
 		gradient := fill.radial
@@ -820,7 +874,8 @@ emit_layer :: proc(
 	color_stop: ft.FT_Color_Stop
 	stop_iterator := line.stops
 
-	for stop_count < COLR_MAX_STOPS && ft.FT_Get_Colorline_Stops(builder.font.face, &color_stop, &stop_iterator) {
+	for stop_count < COLR_MAX_STOPS &&
+	    ft.FT_Get_Colorline_Stops(builder.font.face, &color_stop, &stop_iterator) {
 		rgba, _ := palette_color(builder, color_stop.color)
 		new_stop := Stop{fixed(color_stop.stop_offset), rgba}
 
@@ -931,7 +986,8 @@ color_cell :: proc(
 
 	if program.uses_text_color {
 		// Foreground layers bake the text color in.
-		key ~= u64(text_color.r) << 40 ~ u64(text_color.g) << 32 ~ u64(text_color.b) << 24 ~ 1 << 63
+		key ~=
+			u64(text_color.r) << 40 ~ u64(text_color.g) << 32 ~ u64(text_color.b) << 24 ~ 1 << 63
 	}
 
 	cached, cached_found := atlas.entries[key]
@@ -944,19 +1000,21 @@ color_cell :: proc(
 	latest_key, has_latest := atlas.latest[font_glyph_key]
 	if has_latest && state.zooming {
 		latest, latest_found := atlas.entries[latest_key]
-		if latest_found && atlas.pages[latest.page].gen == latest.gen && zoom_reuse(size, latest.size) {
+		if latest_found &&
+		   atlas.pages[latest.page].gen == latest.gen &&
+		   zoom_reuse(size, latest.size) {
 			atlas.pages[latest.page].last_frame = state.frame_index
 			state.more_frames = true
 			return latest, true
 		}
 	}
 
-	if raster_budget_spent(UNIT_COLOR) {
+	if raster_budget_spent(dui.UNIT_COLOR) {
 		return {}, false
 	}
 
-	sched_unit_begin(UNIT_COLOR)
-	defer sched_unit_end()
+	dui.sched_unit_begin(sched, dui.UNIT_COLOR)
+	defer dui.sched_unit_end(sched)
 
 	bbox := program.bbox
 	x0 := i32(math.floor(bbox[0] * size)) - 1
@@ -1016,7 +1074,12 @@ color_atlas_render :: proc(atlas: ^Color_Atlas) {
 
 		pass_count := len(atlas.pass)
 		if pass_count > 0 {
-			gpu_texture_pass(atlas_page.texture, raw_data(atlas.pass), pass_count * size_of(Instance), i32(pass_count))
+			gpu_texture_pass(
+				atlas_page.texture,
+				raw_data(atlas.pass),
+				pass_count * size_of(Instance),
+				i32(pass_count),
+			)
 		}
 	}
 

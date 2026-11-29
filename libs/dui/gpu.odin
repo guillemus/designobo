@@ -10,6 +10,7 @@ when ODIN_OS != .Darwin {
 
 TEX_R8 :: 0
 TEX_RGBA8 :: 1
+TEX_TARGET :: 2
 
 TEX_SLOTS :: 15
 

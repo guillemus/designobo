@@ -26,7 +26,13 @@ cli_doctor :: proc(raw: []string) -> int {
 		for page in pages {
 			for value in page.camera {
 				if !finite(value) {
-					problem(&problems, "page %d %q: camera %v isn't finite", page.id, page.name, page.camera)
+					problem(
+						&problems,
+						"page %d %q: camera %v isn't finite",
+						page.id,
+						page.name,
+						page.camera,
+					)
 					break
 				}
 			}
@@ -35,21 +41,48 @@ cli_doctor :: proc(raw: []string) -> int {
 		for frame in designs.frames {
 			frame_count += 1
 			if !finite(frame.x) || !finite(frame.y) {
-				problem(&problems, "frame %d %q: at %v,%v", frame.id, short_name(frame.name), frame.x, frame.y)
+				problem(
+					&problems,
+					"frame %d %q: at %v,%v",
+					frame.id,
+					short_name(frame.name),
+					frame.x,
+					frame.y,
+				)
 			}
 
 			if !read_design(designs, frame) {
-				problem(&problems, "frame %d %q can't be read: %s", frame.id, short_name(frame.name), frame.err)
+				problem(
+					&problems,
+					"frame %d %q can't be read: %s",
+					frame.id,
+					short_name(frame.name),
+					frame.err,
+				)
 				continue
 			}
 
 			size := design.frame_size(frame.doc)
 			if !finite(size.w) || !finite(size.h) || size.w < 0 || size.h < 0 {
-				problem(&problems, "frame %d %q: size %vx%v", frame.id, short_name(frame.name), size.w, size.h)
+				problem(
+					&problems,
+					"frame %d %q: size %vx%v",
+					frame.id,
+					short_name(frame.name),
+					size.w,
+					size.h,
+				)
 			}
 
-			if parent := find_design(designs, frame.parent); parent != nil && is_section(frame) && is_section(parent) {
-				problem(&problems, "section %d %q is inside section %d", frame.id, short_name(frame.name), parent.id)
+			if parent := find_design(designs, frame.parent);
+			   parent != nil && is_section(frame) && is_section(parent) {
+				problem(
+					&problems,
+					"section %d %q is inside section %d",
+					frame.id,
+					short_name(frame.name),
+					parent.id,
+				)
 			}
 
 			at := frame
@@ -59,7 +92,12 @@ cli_doctor :: proc(raw: []string) -> int {
 					break
 				}
 				if at.id == frame.id {
-					problem(&problems, "frame %d %q is its own ancestor", frame.id, short_name(frame.name))
+					problem(
+						&problems,
+						"frame %d %q is its own ancestor",
+						frame.id,
+						short_name(frame.name),
+					)
 					break
 				}
 			}
@@ -69,7 +107,12 @@ cli_doctor :: proc(raw: []string) -> int {
 			for arrow in db.list_arrows(page.id) {
 				arrow_count += 1
 				if arrow.from_frame == arrow.to_frame {
-					problem(&problems, "arrow %d goes from frame %d to itself", arrow.id, arrow.from_frame)
+					problem(
+						&problems,
+						"arrow %d goes from frame %d to itself",
+						arrow.id,
+						arrow.from_frame,
+					)
 				}
 
 				for end in ([2]i64{arrow.from_frame, arrow.to_frame}) {

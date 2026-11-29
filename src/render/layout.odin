@@ -514,7 +514,9 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 			first = last
 		}
 
-		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			child_w := child.box.w
 			if !in_flow(node, child) {
@@ -537,7 +539,9 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 			child_w = absolute_w(child, node_w)
 		case child.w_mode == .Fill:
 			child_w = inner
-		case self_align(node, child) == .Stretch && child.w_mode != .Fixed && auto_margins_x(child) == 0:
+		case self_align(node, child) == .Stretch &&
+		     child.w_mode != .Fixed &&
+		     auto_margins_x(child) == 0:
 			child_w = max(inner - margin_x(child), 0)
 		case child.w_mode == .Hug:
 			child_w = min(preferred_w(child), max(inner - margin_x(child), 0))
@@ -554,7 +558,15 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 // weights. A child whose min/max clamps its part is frozen at the clamped size (kept in its box)
 // and the rest is shared again, like CSS flex's freezing loop. Returns the space per unit of
 // weight the unfrozen children get on top of their padding, and the space left.
-distribute_fill :: proc(frame: ^Frame, node_idx: int, free: f32, fills: int, horizontal: bool) -> (share, left: f32) {
+distribute_fill :: proc(
+	frame: ^Frame,
+	node_idx: int,
+	free: f32,
+	fills: int,
+	horizontal: bool,
+) -> (
+	share, left: f32,
+) {
 	if fills == 0 {
 		return 0, max(free, 0)
 	}
@@ -589,7 +601,9 @@ distribute_fill :: proc(frame: ^Frame, node_idx: int, free: f32, fills: int, hor
 		// CSS: a positive total violation freezes the min-clamped items, a negative one the
 		// max-clamped items, zero freezes both.
 		violation: f32
-		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			if is_fill(node, child, horizontal) && !child.frozen {
 				part := fill_base(child, horizontal) + share * grow_of(child)
@@ -606,7 +620,9 @@ distribute_fill :: proc(frame: ^Frame, node_idx: int, free: f32, fills: int, hor
 		}
 
 		changed := false
-		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			if !is_fill(node, child, horizontal) || child.frozen {
 				continue
@@ -821,7 +837,9 @@ resolve_pct_h :: proc(frame: ^Frame, node_idx: int, h: f32, known: bool) {
 	node := &frame.nodes[node_idx]
 	inner := max(h - node.padding[0] - node.padding[2], 0)
 
-	for child_idx := node_idx + 1; child_idx < int(node.end); child_idx = int(frame.nodes[child_idx].end) {
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		if child.percent_h == 0 {
 			continue
@@ -885,7 +903,9 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 		count := 0
 		autos := 0
 
-		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			if !in_flow(node, child) {
 				continue
@@ -908,7 +928,9 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 		share, rest := auto_share(left, autos)
 		cursor, spacing := main_start(node.justify, rest, count, node.gap)
 
-		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
 			if !in_flow(node, child) {
 				continue
@@ -941,7 +963,9 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 			count := 0
 			autos := 0
 
-			for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+			for child_idx := node_idx + 1;
+			    child_idx < end;
+			    child_idx = int(frame.nodes[child_idx].end) {
 				child := &frame.nodes[child_idx]
 				if !in_flow(node, child) {
 					continue
@@ -956,7 +980,9 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 			share, rest := auto_share(free, autos)
 			cursor, spacing := main_start(node.justify, rest, count, node.gap)
 
-			for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+			for child_idx := node_idx + 1;
+			    child_idx < end;
+			    child_idx = int(frame.nodes[child_idx].end) {
 				child := &frame.nodes[child_idx]
 				if !in_flow(node, child) {
 					continue
@@ -992,7 +1018,10 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 		case .Right in child.anchors && .Left not_in child.anchors:
 			child_x = x + node.box.w - child.right - child.margin[1] - child.box.w
 		case .Right in child.anchors:
-			child_x = x + child.x + align_in(child, true, .Start, node.box.w - child.x - child.right, child.box.w)
+			child_x =
+				x +
+				child.x +
+				align_in(child, true, .Start, node.box.w - child.x - child.right, child.box.w)
 		}
 
 		child_y := y + child.y + child.margin[0]
@@ -1000,7 +1029,8 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 		case .Bottom in child.anchors && .Top not_in child.anchors:
 			child_y = y + h - child.bottom - child.margin[2] - child_h
 		case .Bottom in child.anchors:
-			child_y = y + child.y + align_in(child, false, .Start, h - child.y - child.bottom, child_h)
+			child_y =
+				y + child.y + align_in(child, false, .Start, h - child.y - child.bottom, child_h)
 		}
 
 		place(frame, child_idx, child_x, child_y, child_h)
@@ -1103,7 +1133,9 @@ place_wrapped :: proc(frame: ^Frame, node_idx: int, content_x, content_y, inner_
 		start, spacing := main_start(node.justify, rest, items, gap)
 		item_x := content_x + start
 
-		for item_idx := line_start; item_idx < line_end; item_idx = int(frame.nodes[item_idx].end) {
+		for item_idx := line_start;
+		    item_idx < line_end;
+		    item_idx = int(frame.nodes[item_idx].end) {
 			child := &frame.nodes[item_idx]
 			if child.absolute {
 				continue
@@ -1170,7 +1202,9 @@ baseline_child :: proc(frame: ^Frame, node_idx: int) -> int {
 	}
 
 	first := -1
-	for child_idx := node_idx + 1; child_idx < int(node.end); child_idx = int(frame.nodes[child_idx].end) {
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
 		if !in_flow(node, child) {
 			continue
@@ -1216,7 +1250,9 @@ item_ascent :: proc(frame: ^Frame, node_idx: int) -> f32 {
 		count := 0
 		free := preferred_h(node) - node.content_h
 
-		for item_idx := node_idx + 1; item_idx < int(node.end); item_idx = int(frame.nodes[item_idx].end) {
+		for item_idx := node_idx + 1;
+		    item_idx < int(node.end);
+		    item_idx = int(frame.nodes[item_idx].end) {
 			item := &frame.nodes[item_idx]
 			if in_flow(node, item) {
 				count += 1
@@ -1234,7 +1270,9 @@ item_ascent :: proc(frame: ^Frame, node_idx: int) -> f32 {
 	if child_align == .Baseline {
 		// The row's tallest ascent among its baseline items, which share one baseline.
 		baseline: f32
-		for item_idx := node_idx + 1; item_idx < int(node.end); item_idx = int(frame.nodes[item_idx].end) {
+		for item_idx := node_idx + 1;
+		    item_idx < int(node.end);
+		    item_idx = int(frame.nodes[item_idx].end) {
 			item := &frame.nodes[item_idx]
 			if in_flow(node, item) && self_align(node, item) == .Baseline {
 				baseline = max(baseline, item.margin[0] + item_ascent(frame, item_idx))
@@ -1453,7 +1491,12 @@ rect_union :: proc(a, b: Rect) -> Rect {
 }
 
 rect_contains :: #force_inline proc(rect: Rect, point: [2]f32) -> bool {
-	return point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.w && point.y < rect.y + rect.h
+	return(
+		point.x >= rect.x &&
+		point.y >= rect.y &&
+		point.x < rect.x + rect.w &&
+		point.y < rect.y + rect.h \
+	)
 }
 
 // CSS paint order: a stacking context paints its box, its negative z-index members, its in-flow
@@ -1495,7 +1538,13 @@ paint_order :: proc(frame: ^Frame) {
 
 stacking_context :: proc(frame: ^Frame, node_idx: int) -> bool {
 	node := &frame.nodes[node_idx]
-	return node_idx == 0 || node.z_set || node.isolate || node.opacity < 0.999 || node.transform_count > 0
+	return(
+		node_idx == 0 ||
+		node.z_set ||
+		node.isolate ||
+		node.opacity < 0.999 ||
+		node.transform_count > 0 \
+	)
 }
 
 z_member :: #force_inline proc(node: ^Node) -> bool {
@@ -1526,7 +1575,9 @@ paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
 	if stacking_context(frame, node_idx) {
 		stacking_members(frame, node_idx, &members)
 		for i in 1 ..< len(members) {
-			for j := i; j > 0 && frame.nodes[members[j - 1]].z > frame.nodes[members[j]].z; j -= 1 {
+			for j := i;
+			    j > 0 && frame.nodes[members[j - 1]].z > frame.nodes[members[j]].z;
+			    j -= 1 {
 				members[j - 1], members[j] = members[j], members[j - 1]
 			}
 		}
@@ -1540,8 +1591,11 @@ paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
 
 	positioned_passes := [2]bool{false, true}
 	for positioned in positioned_passes {
-		for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-			if z_member(&frame.nodes[child_idx]) || paint_positioned(frame, child_idx) != positioned {
+		for child_idx := node_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
+			if z_member(&frame.nodes[child_idx]) ||
+			   paint_positioned(frame, child_idx) != positioned {
 				continue
 			}
 
@@ -1565,7 +1619,9 @@ paint_positioned :: proc(frame: ^Frame, node_idx: int) -> bool {
 		return true
 	}
 
-	for child_idx := node_idx + 1; child_idx < int(node.end); child_idx = int(frame.nodes[child_idx].end) {
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
 		if frame.nodes[child_idx].absolute {
 			return true
 		}
@@ -1615,7 +1671,12 @@ stroke_inset :: proc(node: ^Node) -> [4]f32 {
 }
 
 inset_rect :: proc(box: Rect, inset: [4]f32) -> Rect {
-	return {box.x + inset[3], box.y + inset[0], box.w - inset[1] - inset[3], box.h - inset[0] - inset[2]}
+	return {
+		box.x + inset[3],
+		box.y + inset[0],
+		box.w - inset[1] - inset[3],
+		box.h - inset[0] - inset[2],
+	}
 }
 
 inset_radii_y :: proc(radii_y: [4]f32, inset: [4]f32) -> [4]f32 {

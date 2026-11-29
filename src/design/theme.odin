@@ -74,7 +74,13 @@ theme_names :: proc(theme: ^Theme, allocator := context.allocator) -> []string {
 	return names[:]
 }
 
-theme_from_css :: proc(css: string, allocator := context.allocator) -> (map[string]Theme_Var, string) {
+theme_from_css :: proc(
+	css: string,
+	allocator := context.allocator,
+) -> (
+	map[string]Theme_Var,
+	string,
+) {
 	context.allocator = allocator
 	vars := make(map[string]Theme_Var)
 	rest := strip_comments(css)
@@ -270,7 +276,8 @@ colour_literals :: proc(style: string, allocator := context.allocator) -> []stri
 		}
 		matched := false
 		for function in COLOUR_FUNCTIONS {
-			if strings.has_prefix(lowered[i:], function) && (i == 0 || !is_name_char(lowered[i - 1])) {
+			if strings.has_prefix(lowered[i:], function) &&
+			   (i == 0 || !is_name_char(lowered[i - 1])) {
 				close := strings.index_byte(lowered[i:], ')')
 				if close < 0 {
 					break

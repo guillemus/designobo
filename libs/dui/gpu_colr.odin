@@ -136,9 +136,7 @@ color_glyph :: proc(renderer: ^Renderer, font: int, glyph: u32) -> (program: Vec
 		return cached, cached.base != NO_VECTOR, false
 	}
 
-	if raster_budget_spent(renderer) {
-		return {}, false, true
-	}
+	if raster_budget_spent(renderer) do return {}, false, true
 
 	sched_unit_begin(&renderer.sched, UNIT_GLYPH)
 	defer sched_unit_end(&renderer.sched)
@@ -332,14 +330,14 @@ build_grid :: proc(box: [4]f32, base: u32) {
 
 	for tile_y in 0 ..< i32(COLR_GRID) {
 		for tile_x in 0 ..< i32(COLR_GRID) {
-			cell := cells_start + 2 * int(tile_y * COLR_GRID + tile_x)
-			words[cell] = base + u32(len(words))
+			cell_idx := cells_start + 2 * int(tile_y * COLR_GRID + tile_x)
+			words[cell_idx] = base + u32(len(words))
 			count: u32
-			op_index := 0
+			op_idx := 0
 
 			for at := 2; at < ops_end; at += op_size(words[at]) {
-				op_tiles := scratch_tiles[op_index]
-				op_index += 1
+				op_tiles := scratch_tiles[op_idx]
+				op_idx += 1
 
 				in_x := op_tiles[0] <= tile_x && tile_x <= op_tiles[2]
 				in_y := op_tiles[1] <= tile_y && tile_y <= op_tiles[3]
@@ -349,7 +347,7 @@ build_grid :: proc(box: [4]f32, base: u32) {
 				}
 			}
 
-			words[cell + 1] = count
+			words[cell_idx + 1] = count
 		}
 	}
 }
@@ -399,17 +397,13 @@ emit :: proc(builder: ^Builder, op: freetype.FT_Opaque_Paint, to_em: Xform) -> [
 	     freetype.FT_COLR_PAINTFORMAT_LINEAR_GRADIENT,
 	     freetype.FT_COLR_PAINTFORMAT_RADIAL_GRADIENT,
 	     freetype.FT_COLR_PAINTFORMAT_SWEEP_GRADIENT:
-		if box_empty(builder.clip) {
-			return EMPTY_BOX
-		}
+		if box_empty(builder.clip) do return EMPTY_BOX
 
 		return emit_layer(builder, {base = NO_VECTOR}, to_em, &paint, to_em)
 
 	case freetype.FT_COLR_PAINTFORMAT_GLYPH:
 		outline := vector_glyph_build(builder.store, builder.font_index, builder.font, u32(paint.glyph.id))
-		if outline.base == NO_VECTOR {
-			return EMPTY_BOX
-		}
+		if outline.base == NO_VECTOR do return EMPTY_BOX
 
 		fill, fill_to_em, is_fill := follow_transforms(builder, paint.glyph.paint, to_em)
 		if is_fill {
@@ -652,9 +646,7 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform, box: [
 
 	outline_to_em := glyph_to_em(builder, to_em)
 	em_to_outline, ok := xform_inverse(outline_to_em)
-	if !ok {
-		builder.failed = true
-	}
+	if !ok do builder.failed = true
 
 	put_affine(builder, em_to_outline)
 	put_f32(builder, outline.bbox[0])
@@ -730,18 +722,14 @@ emit_layer :: proc(
 		box = box_intersect(box, builder.clip)
 	}
 
-	if box_empty(box) {
-		return EMPTY_BOX
-	}
+	if box_empty(box) do return EMPTY_BOX
 
 	if fill.format == freetype.FT_COLR_PAINTFORMAT_SOLID {
 		rgba, is_foreground := palette_color(builder, fill.solid)
 		builder.uses_text_color = builder.uses_text_color || is_foreground
 
 		layer_kind: u32 = COLR_SOLID
-		if is_foreground {
-			layer_kind = COLR_FOREGROUND
-		}
+		if is_foreground do layer_kind = COLR_FOREGROUND
 
 		put(builder, COLR_OP_LAYER | layer_kind << 4)
 		put_glyph(builder, outline, to_em, box)
@@ -775,9 +763,7 @@ emit_layer :: proc(
 		}
 
 		direction_length_sq := direction.x * direction.x + direction.y * direction.y
-		if direction_length_sq < 1e-9 {
-			return EMPTY_BOX
-		}
+		if direction_length_sq < 1e-9 do return EMPTY_BOX
 
 		geometry = {p0.x, p0.y, direction.x / direction_length_sq, direction.y / direction_length_sq, 0, 0}
 
@@ -832,14 +818,10 @@ emit_layer :: proc(
 		stop_count += 1
 	}
 
-	if stop_count == 0 {
-		return EMPTY_BOX
-	}
+	if stop_count == 0 do return EMPTY_BOX
 
 	em_to_fill, ok := xform_inverse(fill_to_em)
-	if !ok {
-		return EMPTY_BOX
-	}
+	if !ok do return EMPTY_BOX
 
 	extend := u32(clamp(line.extend, 0, 2))
 	header := COLR_OP_LAYER | kind << 4 | extend << 8 | u32(stop_count) << 16
@@ -882,9 +864,7 @@ xform_mul :: #force_inline proc(a, b: Xform) -> Xform {
 
 xform_inverse :: proc(t: Xform) -> (inv: Xform, ok: bool) {
 	det := t.scale * t.scale_y - t.xy * t.yx
-	if abs(det) < 1e-12 {
-		return {}, false
-	}
+	if abs(det) < 1e-12 do return {}, false
 
 	inv = {
 		scale   = t.scale_y / det,

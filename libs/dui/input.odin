@@ -1,9 +1,11 @@
 package dui
 
-import "core:math/linalg"
+import "core:math"
 
-DOUBLE_CLICK_TIME :: 0.45
+DOUBLE_CLICK_TIME :: 0.5
 DOUBLE_CLICK_DISTANCE :: 5
+LONG_PRESS_TIME :: 0.5
+CTRL_WHEEL_ZOOM :: 300
 
 A11y_Action :: enum u8 {
 	None,
@@ -13,9 +15,29 @@ A11y_Action :: enum u8 {
 	Decrement,
 	Set_Value,
 	Show_Menu,
+	Select,
+	Insert,
+	Scroll_Into_View,
+	Expand,
+	Collapse,
+	Cancel,
+	Confirm,
+	Custom,
 }
 
-input_key :: proc(ui: ^Context, key: Key, mods: Mods, down := true, repeat := false) {
+A11y_Actions :: bit_set[A11y_Action]
+
+// code is the key at the same place on a US keyboard, whatever the layout; it defaults to key.
+input_key :: proc(
+	ui: ^Context,
+	key: Key,
+	mods: Mods,
+	down := true,
+	repeat := false,
+	code := Key.None,
+	location := Key_Location.Standard,
+	shifted := Key.None,
+) {
 	ui.mods = mods
 	if key != .None && (key in ui.keys_down) != down {
 		if down {
@@ -26,19 +48,39 @@ input_key :: proc(ui: ^Context, key: Key, mods: Mods, down := true, repeat := fa
 		ui.keys_changed = true
 	}
 	if !down do return
+	if repeat && !ui.system.key_repeat do return
 
+	ui.last_key = key
+	ui.last_code = key
+	if code != .None do ui.last_code = code
+	ui.last_location = location
+	ui.last_key_text_len = 0
 	ui.keyboard_mode = true
+	key, mods := key, mods
+	cmd_period := ui.host.platform == .Mac && key == .Period && mods == {.Cmd}
+	if cmd_period {
+		key = .Escape
+		mods = {}
+	}
 	key_event := Event {
-		kind   = .Key,
-		key    = key,
-		mods   = mods,
-		repeat = repeat,
+		kind       = .Key,
+		key        = key,
+		mods       = mods,
+		repeat     = repeat,
+		cmd_period = cmd_period,
+		code       = ui.last_code,
+		shifted    = shifted,
 	}
 	append(&ui.pending, key_event)
 }
 
 input_text :: proc(ui: ^Context, text: string) {
 	if len(text) == 0 do return
+
+	if len(text) <= len(ui.last_key_text) {
+		copy(ui.last_key_text[:], text)
+		ui.last_key_text_len = len(text)
+	}
 
 	text_start := len(ui.pending_text)
 	append(&ui.pending_text, text)
@@ -51,15 +93,39 @@ input_text :: proc(ui: ^Context, text: string) {
 	append(&ui.pending, text_event)
 }
 
-input_compose :: proc(ui: ^Context, text: string, cursor: int) {
+// Text dropped on the window from another app, at pos.
+input_drop_text :: proc(ui: ^Context, text: string, pos: Vec2) {
+	if len(text) == 0 do return
+
+	text_start := len(ui.pending_text)
+	append(&ui.pending_text, text)
+
+	drop_event := Event {
+		kind   = .Drop_Text,
+		cursor = text_start,
+		value  = f64(len(text)),
+		pos    = pos,
+	}
+	append(&ui.pending, drop_event)
+}
+
+// An OS drag is over the window at pos, or has left or dropped when over is false.
+input_drag_over :: proc(ui: ^Context, over: bool, pos: Vec2) {
+	ui.drag_over = over
+	if over && pos != {} do ui.drag_over_pos = pos
+}
+
+// The IME's marked text, with the caret at byte cursor and selected bytes after it highlighted.
+input_compose :: proc(ui: ^Context, text: string, cursor: int, selected := 0) {
 	text_start := len(ui.pending_text)
 	append(&ui.pending_text, text)
 
 	compose_event := Event {
-		kind   = .Compose,
-		cursor = cursor,
-		value  = f64(len(text)),
-		target = Id(text_start),
+		kind     = .Compose,
+		cursor   = cursor,
+		value    = f64(len(text)),
+		target   = Id(text_start),
+		selected = selected,
 	}
 	append(&ui.pending, compose_event)
 }
@@ -67,6 +133,7 @@ input_compose :: proc(ui: ^Context, text: string, cursor: int) {
 input_pointer_move :: proc(ui: ^Context, pos: Vec2) {
 	if pos != ui.pointer.pos {
 		ui.pointer.moved = true
+		ui.pointer.typing = false
 	}
 
 	ui.pointer.pos = pos
@@ -74,38 +141,86 @@ input_pointer_move :: proc(ui: ^Context, pos: Vec2) {
 }
 
 input_pointer_button :: proc(ui: ^Context, button: Mouse_Button, down: bool, pos: Vec2) {
+	button := button
 	input_pointer_move(ui, pos)
+	pointer := &ui.pointer
+	// Ctrl+click on a Mac is a right-click, down to its release.
+	if ui.host.platform == .Mac && button == .Left {
+		if down && !pointer.down[.Left] && !pointer.down[.Right] && .Ctrl in ui.mods {
+			pointer.ctrl_click = true
+		}
+		if pointer.ctrl_click {
+			button = .Right
+			if !down do pointer.ctrl_click = false
+		}
+	}
 	if down {
-		pointer := &ui.pointer
+		// A press on an inactive window activates it; the press still clicks but selects no text.
+		pointer.first_mouse = !ui.window_focused
+		if !ui.window_focused do input_window_focus(ui, true)
 		if !pointer.down[button] {
 			pointer.pressed[button] = true
 			pointer.press_pos = pos
+			pointer.cancelled = false
+			pointer.long_fired = false
 
-			if button == .Left {
-				quick := ui.time - pointer.last_press_time < DOUBLE_CLICK_TIME
-				if quick && linalg.length(pos - pointer.last_press_pos) < DOUBLE_CLICK_DISTANCE {
-					pointer.clicks += 1
-				} else {
-					pointer.clicks = 1
-				}
-				pointer.last_press_time = ui.time
-				pointer.last_press_pos = pos
+			delta := pos - pointer.last_press_pos
+			near := abs(delta.x) <= DOUBLE_CLICK_DISTANCE && abs(delta.y) <= DOUBLE_CLICK_DISTANCE
+			quick := ui.time - pointer.last_press_time < double_click_time(ui)
+			if quick && near && button == pointer.last_press_button {
+				pointer.clicks += 1
+			} else {
+				pointer.clicks = 1
 			}
+			pointer.last_press_time = ui.time
+			pointer.last_press_pos = pos
+			pointer.last_press_button = button
 		}
 
 		pointer.down[button] = true
 		ui.keyboard_mode = false
 	} else {
-		if ui.pointer.down[button] {
-			ui.pointer.released[button] = true
+		if pointer.down[button] {
+			pointer.released[button] = true
 		}
-		ui.pointer.down[button] = false
+		pointer.down[button] = false
 	}
 }
 
-input_wheel :: proc(ui: ^Context, delta: Vec2, pos: Vec2) {
+// The system took the pointer away mid-press: buttons go up with no click and a drag ends without dropping.
+input_pointer_cancel :: proc(ui: ^Context) {
+	pointer := &ui.pointer
+	for button in Mouse_Button {
+		if pointer.down[button] {
+			pointer.down[button] = false
+			pointer.released[button] = true
+			pointer.cancelled = true
+		}
+	}
+	pointer.ctrl_click = false
+	if ui.drag.active {
+		// the system took the gesture: cancel, as Escape does, rather than drop
+		ui.drag.active = false
+		ui.drag.cancelled = true
+		ui.dirty = true
+	}
+	ui.drag.pending = {}
+}
+
+// precise: delta is in pixels from a trackpad or Magic Mouse, which scroll areas follow as is;
+// otherwise it comes from mouse notches, which they glide through.
+input_wheel :: proc(ui: ^Context, delta: Vec2, pos: Vec2, precise := false) {
 	input_pointer_move(ui, pos)
+	delta := delta
+	if ui.host.platform != .Mac && .Ctrl in ui.mods {
+		input_zoom(ui, math.exp(delta.y / CTRL_WHEEL_ZOOM), pos)
+		return
+	}
+	if ui.host.platform != .Mac && .Shift in ui.mods && delta.x == 0 {
+		delta = {delta.y, 0}
+	}
 	ui.pointer.wheel += delta
+	ui.pointer.wheel_precise = precise
 }
 
 input_zoom :: proc(ui: ^Context, scale: f32, pos: Vec2) {
@@ -116,21 +231,43 @@ input_zoom :: proc(ui: ^Context, scale: f32, pos: Vec2) {
 		ui.pointer.zoom = 1
 	}
 	ui.pointer.zoom *= scale
+	if ui.pointer.pinch_scale > 0 {
+		ui.pointer.pinch_scale *= scale
+		if ui.pointer.pinch == .None {
+			ui.pointer.pinch = .Changed
+		}
+	}
+}
+
+Pinch_Phase :: enum u8 {
+	None,
+	Began,
+	Changed,
+	Ended,
+	Cancelled,
+}
+
+// A cancelled pinch zooms back by all it zoomed since it began, so what it changed returns.
+input_pinch :: proc(ui: ^Context, phase: Pinch_Phase) {
+	pointer := &ui.pointer
+	undo := pointer.pinch_scale
+	pointer.pinch_scale = 0
+	if phase == .Began do pointer.pinch_scale = 1
+	if phase == .Cancelled && undo > 0 && undo != 1 {
+		input_zoom(ui, 1 / undo, pointer.pos)
+	}
+	pointer.pinch = phase
 }
 
 input_window_focus :: proc(ui: ^Context, focused: bool) {
 	ui.window_focused = focused
 	if !focused {
-		if ui.keys_down != {} {
-			ui.keys_down = {}
-			ui.keys_changed = true
-		}
-		for button in Mouse_Button {
-			if ui.pointer.down[button] {
-				ui.pointer.down[button] = false
-				ui.pointer.released[button] = true
-			}
-		}
+		ui.key_press = 0
+		ui.deactivated = true
+		ui.keys_changed = true
+		ui.keys_down = {}
+		ui.active = 0
+		input_pointer_cancel(ui)
 	}
 }
 
@@ -163,21 +300,52 @@ has_input :: proc(ui: ^Context) -> bool {
 		pointer.moved ||
 		pointer.wheel != {} ||
 		pointer_zoomed(pointer) ||
-		pointer.pressed[.Left] ||
-		pointer.pressed[.Right] ||
-		pointer.released[.Left] ||
-		pointer.released[.Right] \
+		pointer.pressed != {} ||
+		pointer.released != {} \
 	)
 }
 
+// Takes the pending events up to the second key event; the rest wait for the next frame, so
+// each key acts on the state the previous one left.
 @(private)
 take_events :: proc(ui: ^Context) {
 	clear(&ui.events)
 	text := tclone(ui, string(ui.pending_text[:]))
-	for pending_event in ui.pending {
+
+	// At most one key per frame, and never after text, so an editor that reads keys before text
+	// sees them in order.
+	split := len(ui.pending)
+	seen_key, seen_text := false, false
+	for pending_event, pending_idx in ui.pending {
+		#partial switch pending_event.kind {
+		case .Key:
+			if seen_key || seen_text {
+				split = pending_idx
+				break
+			}
+			seen_key = true
+		case .Text, .Compose:
+			seen_text = true
+		}
+		if split != len(ui.pending) do break
+	}
+
+	rest := make([dynamic]Event, 0, len(ui.pending) - split, ui.temp)
+	for pending_event in ui.pending[split:] {
+		event := pending_event
+		#partial switch pending_event.kind {
+		case .Text, .Drop_Text, .A11y:
+			event.text = text[pending_event.cursor:][:int(pending_event.value)]
+		case .Compose:
+			event.text = text[int(pending_event.target):][:int(pending_event.value)]
+		}
+		append(&rest, event)
+	}
+
+	for pending_event in ui.pending[:split] {
 		event := pending_event
 		switch pending_event.kind {
-		case .Text:
+		case .Text, .Drop_Text:
 			event.text = text[pending_event.cursor:][:int(pending_event.value)]
 			event.cursor = 0
 		case .Compose:
@@ -190,12 +358,40 @@ take_events :: proc(ui: ^Context) {
 		}
 		append(&ui.events, event)
 	}
+
 	clear(&ui.pending)
 	clear(&ui.pending_text)
+	for event in rest {
+		kept := event
+		#partial switch event.kind {
+		case .Text, .Drop_Text, .A11y:
+			kept.cursor = len(ui.pending_text)
+			append(&ui.pending_text, event.text)
+		case .Compose:
+			kept.target = Id(len(ui.pending_text))
+			append(&ui.pending_text, event.text)
+		}
+		kept.text = ""
+		append(&ui.pending, kept)
+	}
 }
 
 key_down :: proc(ui: ^Context, key: Key) -> bool {
 	return key in ui.keys_down
+}
+
+// Swaps Left and Right in a right-to-left layout, for keys that move through mirrored rows.
+// Text carets keep the visual keys.
+key_mirrored :: proc(ui: ^Context, key: Key) -> Key {
+	if !ui.rtl do return key
+
+	#partial switch key {
+	case .Left:
+		return .Right
+	case .Right:
+		return .Left
+	}
+	return key
 }
 
 key_pressed :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
@@ -208,6 +404,30 @@ key_pressed :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
 	return false
 }
 
+// Like key_pressed, but for the key at that place on a US keyboard, for positional controls
+// such as WASD that should work on any layout.
+key_code_pressed :: proc(ui: ^Context, code: Key, mods: Mods = {}) -> bool {
+	for &event in ui.events {
+		if event.kind == .Key && !event.handled && event.code == code && event.mods == mods {
+			event.handled = true
+			return true
+		}
+	}
+	return false
+}
+
+Key_Info :: struct {
+	key:      Key,
+	code:     Key,
+	location: Key_Location,
+	text:     string,
+}
+
+// The last key pressed: its key on the current layout, its place, and the text it typed.
+last_key_info :: proc(ui: ^Context) -> Key_Info {
+	return {ui.last_key, ui.last_code, ui.last_location, string(ui.last_key_text[:ui.last_key_text_len])}
+}
+
 key_peek :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
 	for event in ui.events {
 		if event.kind == .Key && !event.handled && event.key == key && event.mods == mods {
@@ -218,49 +438,110 @@ key_peek :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
 }
 
 primary_mod :: proc(ui: ^Context) -> Mod {
-	if ui.host.platform == .Mac {
-		return .Cmd
-	}
+	if ui.host.platform == .Mac do return .Cmd
+
 	return .Ctrl
 }
 
 word_mod :: proc(ui: ^Context) -> Mod {
-	if ui.host.platform == .Mac {
-		return .Alt
-	}
+	if ui.host.platform == .Mac do return .Alt
+
 	return .Ctrl
 }
 
+// Code built now sits behind the modal that was on top last frame.
+behind_modal :: proc(ui: ^Context) -> bool {
+	top_modal: Id
+	top_opened: u64
+	for layer in ui.open_layers {
+		if layer.modal && (top_modal == 0 || layer.opened >= top_opened) {
+			top_modal = layer.id
+			top_opened = layer.opened
+		}
+	}
+	if top_modal == 0 do return false
+
+	for node_idx in ui.stack {
+		if ui.nodes[node_idx].id == top_modal do return false
+	}
+	return true
+}
+
+// Keys a focused text field owns, so app shortcuts never see them. Keys without text (F-keys,
+// Escape, Tab, Insert, Menu) and Cmd shortcuts the field doesn't use stay with the app.
 text_input_keys :: proc(ui: ^Context, event: Event) -> bool {
-	if event.mods == {} || event.mods == {.Shift} {
-		return true
+	primary := primary_mod(ui)
+	word := word_mod(ui)
+	is_mac := ui.host.platform == .Mac
+	base := event.mods - {.Shift}
+
+	#partial switch event.key {
+	case .F10, .Escape, .Tab, .Menu, .Insert:
+		return false
+	case .Enter:
+		return base == {} || (is_mac && (base == {.Ctrl} || base == {.Alt}))
+	case .Left, .Right, .Up, .Down, .Home, .End, .Page_Up, .Page_Down, .Backspace, .Delete:
+		if base == {} || base == {word} do return true
+
+		if is_mac {
+			return base == {.Cmd} || base == {.Ctrl} || base == {.Alt} || base == {.Ctrl, .Alt}
+		}
+		return event.key == .Backspace && base == {.Alt}
 	}
 
-	primary := primary_mod(ui)
-	is_mac := ui.host.platform == .Mac
-
-	mac_ctrl := is_mac && (event.mods == {.Ctrl} || event.mods == {.Ctrl, .Shift})
-	#partial switch event.key {
-	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Insert:
+	if base == {} || (is_mac && base == {.Alt}) {
 		return true
+	}
+	#partial switch event.key {
 	case .A, .C, .X, .V, .Z, .Y:
-		return event.mods == {primary} || event.mods == {primary, .Shift} || mac_ctrl
-	case .E, .K, .H, .D, .B, .F, .N, .P:
-		return mac_ctrl
+		if base == {primary} || (event.key == .V && base == {primary, .Alt}) {
+			return true
+		}
+	}
+	if is_mac && (base == {.Ctrl} || base == {.Ctrl, .Alt}) {
+		#partial switch event.key {
+		case .A, .B, .D, .E, .F, .H, .K, .L, .N, .O, .P, .T, .V, .Y:
+			return true
+		}
 	}
 	return false
 }
 
-shortcut :: proc(ui: ^Context, mods: Mods, key: Key) -> bool {
+// Window-level shortcut. Keys the focused element takes go to it first, shortcuts built behind
+// an open modal don't fire, and primary+W and primary+Q never fire on key repeat.
+shortcut :: proc(ui: ^Context, mods: Mods, key: Key, repeat := true) -> bool {
 	in_text := false
-	if previous, ok := ui.previous[ui.focus]; ok && .Text_Input in previous.flags {
-		in_text = true
+	on_button := false
+	type_select := false
+	if previous, ok := ui.previous[ui.focus]; ok {
+		in_text = .Text_Input in previous.flags || (ui.focus == ui.text_region || ui.focus == ui.text_region_last)
+		on_button =
+			.Clickable in previous.flags && previous.flags & {.Text_Input, .Selectable, .Disabled, .Region} == {}
+		type_select = .Roving_Item in previous.flags
 	}
+	if behind_modal(ui) do return false
 
+	primary := primary_mod(ui)
 	for &event in ui.events {
 		is_match := event.kind == .Key && !event.handled && event.key == key && event.mods == mods
+		is_key := event.kind == .Key && !event.handled
+		is_cmd_period := event.cmd_period && key == .Period && mods == {.Cmd}
+		is_shifted := event.shifted == key && key != .None && .Shift not_in mods && event.mods == mods + {.Shift}
+		is_match ||= is_key && (is_cmd_period || is_shifted)
 		if !is_match do continue
-		if in_text && text_input_keys(ui, event) do continue
+
+		if in_text && (text_input_keys(ui, event) || composing(ui)) {
+			continue
+		}
+		if on_button && mods == {} && (key == .Enter || key == .Space) {
+			continue
+		}
+		if type_select && (mods == {} || mods == {.Shift}) && key >= .A && key <= .Z {
+			continue
+		}
+		if event.repeat && (!repeat || (mods == {primary} && (key == .W || key == .Q))) {
+			continue
+		}
 
 		event.handled = true
 		return true

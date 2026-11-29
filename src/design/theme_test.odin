@@ -46,7 +46,12 @@ test_theme_vars :: proc(t: ^testing.T) {
 	a := box_named(t, doc, "A")
 	testing.expectf(t, fill_of(t, doc, "A") == VIOLET, "fill %v", a.fill)
 	testing.expectf(t, a.radius[0] == 6, "radius %v", a.radius)
-	testing.expectf(t, len(a.shadows) == 1 && a.shadows[0].color == VIOLET, "shadows %v", a.shadows)
+	testing.expectf(
+		t,
+		len(a.shadows) == 1 && a.shadows[0].color == VIOLET,
+		"shadows %v",
+		a.shadows,
+	)
 
 	b := box_named(t, doc, "B")
 	stroke, has_stroke := b.stroke.?
@@ -82,7 +87,12 @@ test_theme_warnings :: proc(t: ^testing.T) {
 	)
 	expect_warnings(t, fallback.warnings[:], {})
 
-	_, themeless := write_into(t, new_doc(t), "5-0", `<div style="background: var(--primary)"><p>x</p></div>`)
+	_, themeless := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div style="background: var(--primary)"><p>x</p></div>`,
+	)
 	expect_warnings(t, themeless.warnings[:], {"this project has no theme"})
 }
 
@@ -114,7 +124,12 @@ test_theme_component_takes_host_mode :: proc(t: ^testing.T) {
 	expect_warnings(t, warnings[:], {})
 
 	expanded := expand_lib(host, test_lib)
-	testing.expectf(t, fill_of(t, expanded, "Dot") == LILAC, "instance fill %v", box_named(t, expanded, "Dot").fill)
+	testing.expectf(
+		t,
+		fill_of(t, expanded, "Dot") == LILAC,
+		"instance fill %v",
+		box_named(t, expanded, "Dot").fill,
+	)
 }
 
 @(test)
@@ -172,12 +187,23 @@ test_set_mode :: proc(t: ^testing.T) {
 	)
 	dark, err := set_mode(doc, true)
 	ok_or_fail(t, err)
-	testing.expectf(t, dark.dark && fill_of(t, dark, "A") == LILAC, "dark %v", box_named(t, dark, "A").fill)
+	testing.expectf(
+		t,
+		dark.dark && fill_of(t, dark, "A") == LILAC,
+		"dark %v",
+		box_named(t, dark, "A").fill,
+	)
 
 	light, light_err := set_mode(dark, false)
 	ok_or_fail(t, light_err)
 	testing.expectf(t, !light.dark && fill_of(t, light, "A") == VIOLET, "light")
-	testing.expectf(t, light.source == doc.source, "light source\n%s\n%s", light.source, doc.source)
+	testing.expectf(
+		t,
+		light.source == doc.source,
+		"light source\n%s\n%s",
+		light.source,
+		doc.source,
+	)
 }
 
 @(test)
@@ -208,8 +234,18 @@ test_theme_derived_radii :: proc(t: ^testing.T) {
 		&test_lib.lib,
 	)
 	expect_warnings(t, result.warnings[:], {})
-	testing.expectf(t, box_named(t, doc, "A").radius[0] == 8, "md %v", box_named(t, doc, "A").radius)
-	testing.expectf(t, box_named(t, doc, "B").radius[0] == 14, "xl %v", box_named(t, doc, "B").radius)
+	testing.expectf(
+		t,
+		box_named(t, doc, "A").radius[0] == 8,
+		"md %v",
+		box_named(t, doc, "A").radius,
+	)
+	testing.expectf(
+		t,
+		box_named(t, doc, "B").radius[0] == 14,
+		"xl %v",
+		box_named(t, doc, "B").radius,
+	)
 }
 
 @(test)
@@ -238,5 +274,10 @@ test_colour_literals :: proc(t: ^testing.T) {
 	}
 
 	styles := style_attrs(`<div style="a: 1"><p style='b: 2'>x</p></div>`, context.temp_allocator)
-	testing.expectf(t, len(styles) == 2 && styles[0] == "a: 1" && styles[1] == "b: 2", "styles %v", styles)
+	testing.expectf(
+		t,
+		len(styles) == 2 && styles[0] == "a: 1" && styles[1] == "b: 2",
+		"styles %v",
+		styles,
+	)
 }

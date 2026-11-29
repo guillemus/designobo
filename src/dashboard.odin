@@ -163,7 +163,7 @@ dashboard :: proc() {
 		all_projects_top_padding = 12
 	}
 
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	screen := dui.Box {
 		width  = dui.fixed(platform.state.w),
 		height = dui.fixed(platform.state.h),
@@ -177,7 +177,7 @@ dashboard :: proc() {
 			align = .Center,
 			padding = {top = 32, bottom = 80},
 		}
-		if dui.scroll(ctx, scroll_box, smooth = dui_host.smooth) {
+		if dui.scroll(ctx, scroll_box) {
 			if dui.column(ctx, {width = dui.fixed(content_w), gap = 24}) {
 				dashboard_header()
 				work_banner()
@@ -234,8 +234,8 @@ dashboard :: proc() {
 
 @(private = "file")
 dashboard_top_bar :: proc() {
-	ctx := &dui_host.ctx
-	dk_drag_window({0, 0, platform.state.w, TOP_BAR_H})
+	ctx := dui_host.ctx
+	dui.window_drag_area(dui_host.ctx, {0, 0, platform.state.w, TOP_BAR_H})
 	top_bar := dui.Box {
 		width = dui.grow(),
 		height = dui.fixed(TOP_BAR_H),
@@ -260,7 +260,10 @@ dashboard_top_bar :: proc() {
 
 			search_button(TOP_BAR_SEARCH_W)
 
-			if dui.row(ctx, {width = dui.fixed(side_w), gap = 10, align = .Center, justify = .End}) {
+			if dui.row(
+				ctx,
+				{width = dui.fixed(side_w), gap = 10, align = .Center, justify = .End},
+			) {
 				license_pill()
 			}
 		}
@@ -269,7 +272,7 @@ dashboard_top_bar :: proc() {
 
 @(private = "file")
 section_title :: proc(title: string) {
-	if dui.column(&dui_host.ctx, {height = dui.fixed(24), justify = .Center}) {
+	if dui.column(dui_host.ctx, {height = dui.fixed(24), justify = .Center}) {
 		_ = dk_text(title, {weight = .Semibold})
 	}
 }
@@ -281,7 +284,7 @@ card_grid_box :: proc() -> dui.Box {
 
 @(private = "file")
 themes_view :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	has_favorites := len(dashboard_state.theme_favorites) > 0
 	your_themes := dui.Box {
 		width = dui.grow(),
@@ -331,7 +334,7 @@ new_theme :: proc() {
 
 @(private = "file")
 view_tab :: proc(view: Dashboard_View, text: string) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), u64(view))
 	result := dui.interact(ctx, id)
 	selected := dashboard_state.view == view
@@ -366,7 +369,7 @@ view_tab :: proc(view: Dashboard_View, text: string) {
 
 @(private = "file")
 dashboard_header :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if dui.row(ctx, {width = dui.grow(), align = .Center, gap = 8}) {
 		if dui.row(ctx, {width = dui.grow(), gap = 24}) {
 			view_tab(.Projects, "Projects")
@@ -391,7 +394,7 @@ dashboard_header :: proc() {
 
 // Opens the ⌘K palette (palette.odin), which finds projects, pages and frames alike.
 search_button :: proc(width: f32 = 240) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
 	if dk_press(result) {
@@ -423,7 +426,7 @@ search_button :: proc(width: f32 = 240) {
 }
 
 favorites_grid :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	grid := dui.Box {
 		dir     = .Row,
 		wrap    = true,
@@ -496,7 +499,7 @@ favorite_slot_draw :: proc(ctx: ^dui.Context, grid: ^dui.Node) {
 }
 
 favorite_ghost :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	drag, dragging := dui.dragging(ctx, dui.Reorder_Drag)
 	if !dragging || drag.list != dashboard_state.fav_grid || drag.index >= favorite_count() {
 		dashboard_state.dragged = 0
@@ -623,12 +626,19 @@ paint_theme_cover :: proc(item: Theme_Item, area: Rect, scale, radius: f32) {
 	button_radius := min(f32(theme_px(&vars, "radius", false, 6)), 13) * scale
 	row_y := area.y + area.h - padding - button_h
 	x := area.x + padding
-	buttons := [2][3]string{{"Save", "primary", "primary-foreground"}, {"Cancel", "secondary", "secondary-foreground"}}
+	buttons := [2][3]string {
+		{"Save", "primary", "primary-foreground"},
+		{"Cancel", "secondary", "secondary-foreground"},
+	}
 	for button in buttons {
 		text_size := 12 * scale
 		text_w := family_text_width(family, .Medium, button[0], text_size)
 		button_w := text_w + 20 * scale
-		look.paint_rect({x, row_y, button_w, button_h}, theme_tone(&vars, button[1], false), button_radius)
+		look.paint_rect(
+			{x, row_y, button_w, button_h},
+			theme_tone(&vars, button[1], false),
+			button_radius,
+		)
 		paint_family_text(
 			family,
 			.Medium,
@@ -671,7 +681,13 @@ family_text_width :: proc(family: string, weight: look.Weight, content: string, 
 }
 
 @(private = "file")
-paint_family_text :: proc(family: string, weight: look.Weight, content: string, x, center_y, size: f32, color: Color) {
+paint_family_text :: proc(
+	family: string,
+	weight: look.Weight,
+	content: string,
+	x, center_y, size: f32,
+	color: Color,
+) {
 	font := family_font(family, weight)
 	shaped := render.shape_plain(font, content)
 	if !render.font_drawable(font) || shaped.pending {
@@ -716,11 +732,12 @@ LOGO_SIZE :: f32(32)
 
 // Where the logo sits on every screen, so it stays put when going between them.
 logo_x :: proc() -> f32 {
-	return platform.state.traffic_lights_x + 16
+	leading, _ := dui.titlebar_inset(dui_host.ctx)
+	return leading + 16
 }
 
 new_card :: proc(title, meta: string, loc := #caller_location) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, loc)
 	result := dui.interact(ctx, id)
 
@@ -764,7 +781,7 @@ new_card :: proc(title, meta: string, loc := #caller_location) -> bool {
 
 @(private = "file")
 card_caption :: proc(name, meta: string) {
-	if dui.column(&dui_host.ctx, {width = dui.grow(), padding = {top = 10}}) {
+	if dui.column(dui_host.ctx, {width = dui.grow(), padding = {top = 10}}) {
 		_ = dk_label(name, {weight = .Semibold, width = dui.grow()})
 		_ = dk_label(meta, {variant = .Label, tone = .Muted, width = dui.grow()})
 	}
@@ -812,7 +829,7 @@ card_meta :: proc(item: Card_Item) -> string {
 
 // One card; fav_index places it among favorites, where it drags into order.
 dashboard_card :: proc(item: Card_Item, fav_index := -1) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	name := card_name(item)
 
 	role_name := "project"
@@ -856,7 +873,7 @@ dashboard_card :: proc(item: Card_Item, fav_index := -1) {
 
 @(private = "file")
 card_body :: proc(item: Card_Item, name: string, dragging: bool) -> i32 {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	card_idx := ctx.stack[len(ctx.stack) - 1]
 	id := ctx.nodes[card_idx].id
 	result := dui.interact(ctx, id)
@@ -909,7 +926,11 @@ card_body :: proc(item: Card_Item, name: string, dragging: bool) -> i32 {
 			if card_button(.More, options_label, menu_open, press = true) {
 				dui.toggle_menu(ctx, options_menu)
 			}
-			if dui.menu(ctx, {}, {id = options_menu, anchor = ctx.last_id, width = 176, align = .End}) {
+			if dui.menu(
+				ctx,
+				{},
+				{id = options_menu, anchor = ctx.last_id, width = 176, align = .End},
+			) {
 				card_menu_items(item)
 			}
 		}
@@ -936,7 +957,7 @@ card_open :: proc(item: Card_Item) {
 
 @(private = "file")
 theme_cover :: proc(item: Theme_Item, line: Color) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	vars := item.vars
 	background := theme_tone(&vars, "background", false)
 	cover := new_clone(Theme_Cover{background, line}, tick_alloc())
@@ -962,7 +983,12 @@ theme_cover :: proc(item: Theme_Item, line: Color) {
 	if dui.column(ctx, preview) {
 		_ = dk_label(
 			"Aa",
-			{family = family, size = 44, weight = .Medium, color = theme_tone(&vars, "foreground", false)},
+			{
+				family = family,
+				size = 44,
+				weight = .Medium,
+				color = theme_tone(&vars, "foreground", false),
+			},
 		)
 		dui.spacer(ctx)
 		if dui.row(ctx, {width = dui.grow(), gap = 6, align = .Center}) {
@@ -1011,7 +1037,7 @@ theme_cover :: proc(item: Theme_Item, line: Color) {
 
 @(private = "file")
 star_button :: proc(item: Card_Item) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	favorite := false
 	switch card in item {
 	case db.Project:
@@ -1079,7 +1105,7 @@ star_button :: proc(item: Card_Item) {
 
 @(private = "file")
 card_button :: proc(icon: look.Icon, label: string, on: bool, press := false) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
 	hit := result.clicked
@@ -1126,7 +1152,7 @@ card_menu_items :: proc(item: Card_Item) {
 
 @(private = "file")
 theme_menu_items :: proc(item: Theme_Item) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if item.preset < 0 && dui.menu_item(ctx, "Edit theme") {
 		theme_editor_open(item.id)
 	}
@@ -1163,7 +1189,7 @@ duplicate_theme :: proc(item: Theme_Item) {
 
 @(private = "file")
 project_menu_items :: proc(project: db.Project) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if dui.menu_item(ctx, "Rename project") {
 		open_dialog(.Rename, project.id, project.name)
 	}
@@ -1181,7 +1207,11 @@ project_menu_items :: proc(project: db.Project) {
 @(private = "file")
 sort_menu_items :: proc() {
 	for label, i in ([2]string{"Last edited", "Name"}) {
-		if dui.menu_item(&dui_host.ctx, label, {checked = int(dashboard_state.sort) == i, key = u64(i)}) {
+		if dui.menu_item(
+			dui_host.ctx,
+			label,
+			{checked = int(dashboard_state.sort) == i, key = u64(i)},
+		) {
 			dashboard_state.sort = db.Project_Sort(i)
 
 			sort_pref := ""
@@ -1248,7 +1278,12 @@ draw_cover :: proc(
 		scale_y  = scale * pixel_ratio,
 	}
 
-	view := render.Rect{box.x * pixel_ratio, box.y * pixel_ratio, box.w * pixel_ratio, box.h * pixel_ratio}
+	view := render.Rect {
+		box.x * pixel_ratio,
+		box.y * pixel_ratio,
+		box.w * pixel_ratio,
+		box.h * pixel_ratio,
+	}
 	outer := look.device_clip()
 	bounds := render.rect_intersect(view, {outer.x, outer.y, outer.z, outer.w})
 	clip := [4]f32{bounds.x, bounds.y, bounds.w, bounds.h}
@@ -1313,7 +1348,10 @@ relative_date :: proc(unix_time: i64) -> string {
 
 new_project :: proc() {
 	id, _ := db.create_project("Untitled project")
-	app.projects = db.list_projects(sort = dashboard_state.sort, allocator = swap(&dashboard_state.projects_mem))
+	app.projects = db.list_projects(
+		sort = dashboard_state.sort,
+		allocator = swap(&dashboard_state.projects_mem),
+	)
 	open_project(id)
 }
 

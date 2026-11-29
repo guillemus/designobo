@@ -129,7 +129,15 @@ main :: proc() {
 		}
 
 		elapsed := time.duration_seconds(time.since(start))
-		fmt.printfln("[%2d/%d %4.1fs] %-4s %-34s %s", i + 1, len(fixtures), elapsed, status, name, detail)
+		fmt.printfln(
+			"[%2d/%d %4.1fs] %-4s %-34s %s",
+			i + 1,
+			len(fixtures),
+			elapsed,
+			status,
+			name,
+			detail,
+		)
 
 		if status == "FAIL" {
 			for problem in problems {
@@ -209,25 +217,14 @@ gpu_init :: proc() {
 		die("SDL_Init")
 	}
 
-	window := sdl.CreateWindow("css", 64, 64, {.HIDDEN, .HIGH_PIXEL_DENSITY})
-	if window == nil {
-		die("SDL_CreateWindow")
-	}
-
 	device := sdl.CreateGPUDevice({.MSL}, false, nil)
 	if device == nil {
 		die("SDL_CreateGPUDevice")
 	}
-	if !sdl.ClaimWindowForGPUDevice(device, window) {
-		die("SDL_ClaimWindowForGPUDevice")
-	}
-
-	swapchain_format := sdl.GetGPUSwapchainTextureFormat(device, window)
 
 	fonts := FONTS
-	render.host_init(device, window, swapchain_format, fonts[:])
+	render.host_init(device, .B8G8R8A8_UNORM, fonts[:])
 	render.host.font_resolve = render.families_resolve
-	render.host.hidden = true
 	render.host.image_source = proc(url: string) -> []u8 {
 		if !strings.has_prefix(url, "/assets/") {
 			return nil
@@ -341,7 +338,11 @@ draw_fixture :: proc(
 
 	html := string(source)
 	if !strings.has_prefix(html, COMMENT_OPEN) {
-		return result, report, images, 0, "start the fixture with its frame size, as <!-- 360x160 -->"
+		return result,
+			report,
+			images,
+			0,
+			"start the fixture with its frame size, as <!-- 360x160 -->"
 	}
 
 	comment_end := strings.index(html, COMMENT_CLOSE)
@@ -369,7 +370,10 @@ draw_fixture :: proc(
 	chrome_png_path := fmt.tprintf("%s%s.png", CHROME_DIR, name)
 	chrome, chrome_err := load_png(chrome_png_path)
 	if chrome_err != "" {
-		return result, report, images, 0, fmt.aprintf("%s (run node tests/css/chrome.mjs)", chrome_err)
+		return result, report, images, 0, fmt.aprintf(
+			"%s (run node tests/css/chrome.mjs)",
+			chrome_err,
+		)
 	}
 
 	chrome_boxes_path := fmt.tprintf("%s%s.json", CHROME_DIR, name)
@@ -456,7 +460,10 @@ draw_fixture :: proc(
 		}
 		if delta > BOX_SLACK {
 			result.boxes[label] = math.round(delta * 10) / 10
-			append(&report, fmt.aprintf("box %s: chrome %s, canvas %s", label, fmt_box(want), fmt_box(got)))
+			append(
+				&report,
+				fmt.aprintf("box %s: chrome %s, canvas %s", label, fmt_box(want), fmt_box(got)),
+			)
 		}
 	}
 
@@ -520,8 +527,7 @@ shoot :: proc(w, h: int) -> (^Image, bool) {
 			more ||
 			render.pending_loads() > 0 ||
 			len(render.host.font_requests) > 0 ||
-			len(render.host.file_requests) > 0 ||
-			len(render.host.image_requests) > 0
+			len(render.host.file_requests) > 0
 		if frames >= 1 && !busy && !render.state.zooming {
 			settled = true
 			break
@@ -665,9 +671,15 @@ worse :: proc(result, was: Known) -> [dynamic]string {
 		case !ok:
 			append(&problems, fmt.aprintf("box %s: newly %s", name, box_off(off)))
 		case off < 0 && off != before:
-			append(&problems, fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)))
+			append(
+				&problems,
+				fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)),
+			)
 		case off >= 0 && before >= 0 && off > before + BOX_SLACK:
-			append(&problems, fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)))
+			append(
+				&problems,
+				fmt.aprintf("box %s: %s, baseline %s", name, box_off(off), box_off(before)),
+			)
 		}
 	}
 

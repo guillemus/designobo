@@ -5,7 +5,7 @@ let page = project Fuzz
 let id = frame $page A 600 400
 cli write $id '<div data-name="Card" style="display:flex;flex-direction:column;gap:12px;padding:24px;background:#eef"><p data-name="T1" style="margin:0;font:600 20px Inter,sans-serif">Hello world</p><p data-name="T2" style="margin:0;font:14px Inter,sans-serif">Second line</p></div>'
 open-project Fuzz
-steps drag:880,700,880,750 wait:100 idle
+steps drag:880,700>880,750 wait:100 idle
 steps dbl:480,246 dbl:480,246 wait:100
 cli text $id $"($id)-3" "AGENT EDIT"
 cli styles $id $"($id)-1" "background:#fcc"

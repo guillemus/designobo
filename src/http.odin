@@ -33,7 +33,14 @@ http_handle :: proc() -> ^curl.CURL {
 }
 
 // A GET on a handle kept between calls, so it reuses the open connection to the same host.
-http_get_on :: proc(handle: ^curl.CURL, url: string, allocator := context.allocator) -> ([]u8, bool) {
+http_get_on :: proc(
+	handle: ^curl.CURL,
+	url: string,
+	allocator := context.allocator,
+) -> (
+	[]u8,
+	bool,
+) {
 	curl.easy_reset(handle)
 
 	body := make([dynamic]u8, allocator)
@@ -64,7 +71,14 @@ http_get_on :: proc(handle: ^curl.CURL, url: string, allocator := context.alloca
 	return body[:], true
 }
 
-http_post_json :: proc(url, body: string, allocator := context.allocator) -> (status: int, response: []u8, ok: bool) {
+http_post_json :: proc(
+	url, body: string,
+	allocator := context.allocator,
+) -> (
+	status: int,
+	response: []u8,
+	ok: bool,
+) {
 	sync.once_do(&http_once, proc() {
 		curl.global_init(curl.GLOBAL_DEFAULT)
 	})

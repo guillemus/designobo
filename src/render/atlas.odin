@@ -3,6 +3,7 @@ package renderer
 import "app:prof"
 import "core:math"
 import "core:mem"
+import "libs:dui"
 
 ATLAS_SIZE :: 2048
 MAX_PAGES :: 8 // 8 R8 pages = 32 MiB of GPU memory at most
@@ -123,7 +124,16 @@ page_reset :: proc(page: ^Shelf_Page) {
 
 // Finds room for a w*h cell, growing to max_pages and then evicting the least recently used
 // page that the current frame has not touched.
-shelf_alloc :: proc(shelf_pages: ^Shelf_Pages, w, h: i32, lo := 0, hi := -1) -> (page: int, x, y: i32, ok: bool) {
+shelf_alloc :: proc(
+	shelf_pages: ^Shelf_Pages,
+	w, h: i32,
+	lo := 0,
+	hi := -1,
+) -> (
+	page: int,
+	x, y: i32,
+	ok: bool,
+) {
 	hi := hi
 	if hi < 0 {
 		hi = shelf_pages.max_pages
@@ -226,7 +236,12 @@ zoom_reuse :: proc(want, have: f32) -> bool {
 		max_magnify = LIVE_MAGNIFY
 	}
 
-	return state.zooming && !state.picturing && want <= have * max_magnify && have <= want * ZOOM_REUSE
+	return(
+		state.zooming &&
+		!state.picturing &&
+		want <= have * max_magnify &&
+		have <= want * ZOOM_REUSE \
+	)
 }
 
 atlas_begin_frame :: proc(atlas: ^Atlas) {
@@ -242,7 +257,16 @@ NO_CELL :: max(u16) // cached marker: the glyph has no outline (blanks), nothing
 // Returns the cell for a glyph at `em` device px, rasterising it if needed. While over the
 // per-frame budget it returns the newest cell of any size (the caller scales it) and asks for
 // another frame, so zooming stays smooth and sharpens progressively.
-atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> (entry: Glyph_Entry, ok: bool) {
+atlas_glyph :: proc(
+	atlas: ^Atlas,
+	font: int,
+	glyph: u32,
+	em: f32,
+	bin: u32,
+) -> (
+	entry: Glyph_Entry,
+	ok: bool,
+) {
 	size, bucket := glyph_bucket(em)
 	key := u64(font) << 48 | u64(glyph) << 32 | u64(bucket) << 2 | u64(bin)
 
@@ -263,7 +287,9 @@ atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> 
 	has_latest := false
 	if latest_key, found := atlas.latest[font_glyph_key]; found {
 		latest_cached, has_cached := atlas.entries[latest_key]
-		if has_cached && latest_cached.page != NO_CELL && atlas.pages[latest_cached.page].gen == latest_cached.gen {
+		if has_cached &&
+		   latest_cached.page != NO_CELL &&
+		   atlas.pages[latest_cached.page].gen == latest_cached.gen {
 			latest = latest_cached
 			has_latest = true
 		}
@@ -275,7 +301,7 @@ atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> 
 		return latest, true
 	}
 
-	if !state.ui_text && raster_budget_spent(UNIT_GLYPH) {
+	if !state.ui_text && raster_budget_spent(dui.UNIT_GLYPH) {
 		if has_latest {
 			atlas.pages[latest.page].last_frame = state.frame_index
 		}
@@ -287,8 +313,8 @@ atlas_glyph :: proc(atlas: ^Atlas, font: int, glyph: u32, em: f32, bin: u32) -> 
 	prof.zone("glyph raster")
 	raster_start := host_now()
 	defer state.stats.raster_us += u32((host_now() - raster_start) * 1000)
-	sched_unit_begin(UNIT_GLYPH)
-	defer sched_unit_end()
+	dui.sched_unit_begin(sched, dui.UNIT_GLYPH)
+	defer dui.sched_unit_end(sched)
 
 	font_face := &state.fonts[font]
 	if font_face.state != .Ready {
@@ -369,8 +395,8 @@ atlas_upload :: proc(atlas: ^Atlas) {
 
 // Rasters are deferrable: without room in the frame, callers draw what they already have and a
 // frame is asked.
-raster_budget_spent :: proc(kind: Unit_Kind) -> bool {
-	if sched_room(kind) {
+raster_budget_spent :: proc(kind: dui.Unit_Kind) -> bool {
+	if dui.sched_room(sched, kind) {
 		return false
 	}
 
@@ -381,7 +407,9 @@ raster_budget_spent :: proc(kind: Unit_Kind) -> bool {
 }
 
 cache_bytes :: proc() -> int {
-	total := len(state.atlas.entries) * (size_of(u64) + size_of(Glyph_Entry)) + len(state.atlas.latest) * 16
+	total :=
+		len(state.atlas.entries) * (size_of(u64) + size_of(Glyph_Entry)) +
+		len(state.atlas.latest) * 16
 	for &file in state.files {
 		total += len(file.data)
 	}
@@ -393,8 +421,12 @@ cache_bytes :: proc() -> int {
 
 	total += cap(state.batch.instances) * size_of(Instance)
 	total += len(state.svg_cache.entries) * (size_of(u64) + size_of(Svg_Raster))
-	total += cap(state.glyph_store.curves) * size_of([4]f32) + cap(state.glyph_store.bands) * size_of(u32)
-	total += (len(state.glyph_store.glyphs) + len(state.glyph_store.colors)) * (size_of(u64) + size_of(Vector_Glyph))
+	total +=
+		cap(state.glyph_store.curves) * size_of([4]f32) +
+		cap(state.glyph_store.bands) * size_of(u32)
+	total +=
+		(len(state.glyph_store.glyphs) + len(state.glyph_store.colors)) *
+		(size_of(u64) + size_of(Vector_Glyph))
 
 	return total
 }

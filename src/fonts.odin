@@ -72,7 +72,12 @@ fonts_init :: proc() {
 	}
 }
 
-font_key :: proc(kind, family: string, weight: int, italic: bool, allocator := context.temp_allocator) -> string {
+font_key :: proc(
+	kind, family: string,
+	weight: int,
+	italic: bool,
+	allocator := context.temp_allocator,
+) -> string {
 	style := "n"
 	if italic {
 		style = "i"
@@ -281,7 +286,15 @@ nearest_weight :: proc(available: []int, want: int) -> int {
 	return below
 }
 
-font_source :: proc(family: string, weight: i32, italic: bool) -> (key: string, synth: bool, ok: bool) {
+font_source :: proc(
+	family: string,
+	weight: i32,
+	italic: bool,
+) -> (
+	key: string,
+	synth: bool,
+	ok: bool,
+) {
 	if strings.has_prefix(family, FONT_PREVIEW) {
 		return preview_source(family[len(FONT_PREVIEW):])
 	}
@@ -378,7 +391,11 @@ preview_source :: proc(name: string) -> (key: string, synth: bool, ok: bool) {
 	}
 
 	family_query, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
-	url := fmt.tprintf("https://fonts.googleapis.com/css2?family=%s&text=%s", family_query, url_escape(font.family))
+	url := fmt.tprintf(
+		"https://fonts.googleapis.com/css2?family=%s&text=%s",
+		family_query,
+		url_escape(font.family),
+	)
 	font_fetch(key, key, url)
 	return "", false, false
 }
@@ -469,11 +486,19 @@ font_fetch :: proc(key, family, url: string) {
 	if !fonts.started {
 		fonts.started = true
 		fonts.jobs, _ = chan.create(chan.Chan(Font_Job), FONT_JOBS_CAPACITY, context.allocator)
-		fonts.preview_jobs, _ = chan.create(chan.Chan(Font_Job), FONT_JOBS_CAPACITY, context.allocator)
+		fonts.preview_jobs, _ = chan.create(
+			chan.Chan(Font_Job),
+			FONT_JOBS_CAPACITY,
+			context.allocator,
+		)
 		fonts.done, _ = chan.create(chan.Chan(Font_Done), FONT_DONE_CAPACITY, context.allocator)
 		for &worker, i in fonts.workers {
 			jobs := i < FONT_WORKERS ? fonts.jobs : fonts.preview_jobs
-			worker = thread.create_and_start_with_poly_data(jobs, font_worker, applog.thread_context())
+			worker = thread.create_and_start_with_poly_data(
+				jobs,
+				font_worker,
+				applog.thread_context(),
+			)
 		}
 	}
 
@@ -617,5 +642,10 @@ take_fonts :: proc() -> bool {
 
 is_font_path :: proc(path: string) -> bool {
 	extension := strings.to_lower(filepath.ext(path), context.temp_allocator)
-	return extension == ".ttf" || extension == ".otf" || extension == ".woff2" || extension == ".woff"
+	return(
+		extension == ".ttf" ||
+		extension == ".otf" ||
+		extension == ".woff2" ||
+		extension == ".woff" \
+	)
 }

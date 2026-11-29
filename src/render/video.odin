@@ -31,9 +31,16 @@ Video :: struct {
 
 video: Video
 
-video_start :: proc(max_w: u32, sink: proc(px: []u8, at: u64, mouse: [3]f32)) -> (w, h: u32, bgra: bool) {
-	frame_w := max(host.frame_w, 1)
-	frame_h := max(host.frame_h, 1)
+video_start :: proc(
+	frame: [2]u32,
+	max_w: u32,
+	sink: proc(px: []u8, at: u64, mouse: [3]f32),
+) -> (
+	w, h: u32,
+	bgra: bool,
+) {
+	frame_w := max(frame.x, 1)
+	frame_h := max(frame.y, 1)
 	scale := 1 / max(state.pixel_ratio, 1)
 	scale = min(scale, f32(max_w) / f32(frame_w))
 	w = max(u32(f32(frame_w) * scale) &~ 1, 2)
@@ -60,7 +67,10 @@ video_start :: proc(max_w: u32, sink: proc(px: []u8, at: u64, mouse: [3]f32)) ->
 	video.texture = sdl.CreateGPUTexture(host.device, texture_info)
 
 	for &slot in video.slots {
-		slot.buffer = sdl.CreateGPUTransferBuffer(host.device, {usage = .DOWNLOAD, size = w * h * 4})
+		slot.buffer = sdl.CreateGPUTransferBuffer(
+			host.device,
+			{usage = .DOWNLOAD, size = w * h * 4},
+		)
 		slot.fence = nil
 	}
 
@@ -85,22 +95,23 @@ video_stop :: proc() {
 	video.texture = nil
 }
 
-video_blit :: proc(cmd: ^sdl.GPUCommandBuffer) {
-	if !video.on || host.target == nil {
+// Scales the frame just drawn, source's top left frame_w x frame_h, into the video's texture.
+video_blit :: proc(cmd: ^sdl.GPUCommandBuffer, source: ^sdl.GPUTexture, frame: [2]u32) {
+	if !video.on || source == nil {
 		return
 	}
 
 	scale := video.scale
-	dst_w := min(video.w, u32(f32(host.frame_w) * scale))
-	dst_h := min(video.h, u32(f32(host.frame_h) * scale))
+	dst_w := min(video.w, u32(f32(frame.x) * scale))
+	dst_h := min(video.h, u32(f32(frame.y) * scale))
 	if dst_w == 0 || dst_h == 0 {
 		return
 	}
 
-	src_w := min(host.frame_w, u32(f32(dst_w) / scale + 0.5))
-	src_h := min(host.frame_h, u32(f32(dst_h) / scale + 0.5))
+	src_w := min(frame.x, u32(f32(dst_w) / scale + 0.5))
+	src_h := min(frame.y, u32(f32(dst_h) / scale + 0.5))
 	blit_info := sdl.GPUBlitInfo {
-		source = {texture = host.target, w = src_w, h = src_h},
+		source = {texture = source, w = src_w, h = src_h},
 		destination = {texture = video.texture, w = dst_w, h = dst_h},
 		load_op = .CLEAR,
 		clear_color = {0, 0, 0, 1},

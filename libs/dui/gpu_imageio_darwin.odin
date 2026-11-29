@@ -83,31 +83,26 @@ BASE_DPI :: 72
 DENSITY_TOLERANCE :: 0.02
 
 image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
-	if len(bytes) == 0 {
-		return 0, 0, 0, false
-	}
+	if len(bytes) == 0 do return 0, 0, 0, false
 
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
-	if data == nil {
-		return 0, 0, 0, false
-	}
+	if data == nil do return 0, 0, 0, false
+
 	defer CFRelease(data)
 
 	source := CGImageSourceCreateWithData(data, nil)
-	if source == nil {
-		return 0, 0, 0, false
-	}
+	if source == nil do return 0, 0, 0, false
+
 	defer CFRelease(source)
 
-	props := CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
-	if props == nil {
-		return 0, 0, 0, false
-	}
-	defer CFRelease(props)
+	properties := CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
+	if properties == nil do return 0, 0, 0, false
 
-	number :: proc(props, key: CFTypeRef) -> f64 {
+	defer CFRelease(properties)
+
+	number :: proc(dictionary, key: CFTypeRef) -> f64 {
 		value: f64
-		number_ref := CFDictionaryGetValue(props, key)
+		number_ref := CFDictionaryGetValue(dictionary, key)
 		if number_ref != nil && CFNumberGetValue(number_ref, K_CF_NUMBER_DOUBLE, &value) {
 			return value
 		}
@@ -115,19 +110,17 @@ image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
 		return 0
 	}
 
-	w = int(number(props, kCGImagePropertyPixelWidth))
-	h = int(number(props, kCGImagePropertyPixelHeight))
-	if w <= 0 || h <= 0 {
-		return 0, 0, 0, false
-	}
+	w = int(number(properties, kCGImagePropertyPixelWidth))
+	h = int(number(properties, kCGImagePropertyPixelHeight))
+	if w <= 0 || h <= 0 do return 0, 0, 0, false
 
-	orientation := int(number(props, kCGImagePropertyOrientation))
+	orientation := int(number(properties, kCGImagePropertyOrientation))
 	if orientation >= ORIENTATION_ROTATED_FIRST && orientation <= ORIENTATION_ROTATED_LAST {
 		w, h = h, w
 	}
 
 	density = 1
-	ratio := number(props, kCGImagePropertyDPIWidth) / BASE_DPI
+	ratio := number(properties, kCGImagePropertyDPIWidth) / BASE_DPI
 	for candidate in 2 ..= 3 {
 		if abs(ratio - f64(candidate)) < DENSITY_TOLERANCE {
 			density = candidate
@@ -138,20 +131,16 @@ image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
 }
 
 decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
-	if len(bytes) == 0 {
-		return nil, 0, 0, false
-	}
+	if len(bytes) == 0 do return nil, 0, 0, false
 
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))
-	if data == nil {
-		return nil, 0, 0, false
-	}
+	if data == nil do return nil, 0, 0, false
+
 	defer CFRelease(data)
 
 	source := CGImageSourceCreateWithData(data, nil)
-	if source == nil {
-		return nil, 0, 0, false
-	}
+	if source == nil do return nil, 0, 0, false
+
 	defer CFRelease(source)
 
 	image: CGImageRef
@@ -181,16 +170,13 @@ decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -
 		image = CGImageSourceCreateImageAtIndex(source, 0, nil)
 	}
 
-	if image == nil {
-		return nil, 0, 0, false
-	}
+	if image == nil do return nil, 0, 0, false
+
 	defer CGImageRelease(image)
 
 	w = int(CGImageGetWidth(image))
 	h = int(CGImageGetHeight(image))
-	if w <= 0 || h <= 0 {
-		return nil, w, h, false
-	}
+	if w <= 0 || h <= 0 do return nil, w, h, false
 
 	pixels = make([]u8, w * h * 4, allocator)
 	color_space := CGColorSpaceCreateWithName(kCGColorSpaceSRGB)

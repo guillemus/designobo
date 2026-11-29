@@ -43,7 +43,11 @@ project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic
 }
 
 // frames_placing lists the frames of project whose stored HTML holds text, such as of="12-0".
-frames_placing :: proc(project: i64, text: string, allocator := context.allocator) -> [dynamic]i64 {
+frames_placing :: proc(
+	project: i64,
+	text: string,
+	allocator := context.allocator,
+) -> [dynamic]i64 {
 	query :: `
 		SELECT f.id
 		FROM frames f
@@ -129,7 +133,13 @@ frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
 	return col_int(stmt, 0), col_int(stmt, 1), true
 }
 
-insert_frame :: proc(page: i64, name: string, x, y: f64, kind := "design", parent: i64 = 0) -> Frame {
+insert_frame :: proc(
+	page: i64,
+	name: string,
+	x, y: f64,
+	kind := "design",
+	parent: i64 = 0,
+) -> Frame {
 	query :: `
 		INSERT INTO frames (page, name, x, y, position, html, next_id, updated_at, rev, kind, parent)
 		VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), -1) + 1 FROM frames WHERE page = ?), '', 1, ?, ?, ?, nullif(?, 0))
@@ -178,7 +188,16 @@ write_frame :: proc(frame: Frame, html: string) -> i64 {
 		kind = frame.kind
 	}
 
-	rev := one_int(same, frame.id, html, frame.name, frame.next_id, kind, frame.parent) or_else next_rev()
+	rev :=
+		one_int(
+			same,
+			frame.id,
+			html,
+			frame.name,
+			frame.next_id,
+			kind,
+			frame.parent,
+		) or_else next_rev()
 
 	exec(
 		upsert,

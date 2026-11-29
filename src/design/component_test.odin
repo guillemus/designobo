@@ -53,7 +53,14 @@ must_style :: proc(
 test_instance_prop_shows_instance :: proc(t: ^testing.T) {
 	test_lib := new_lib()
 	lib_frame(t, test_lib, 40, "Badge", nil, `<span data-prop="label">New</span>`)
-	lib_frame(t, test_lib, 41, "Project card", nil, `<p>Title</p><Badge data-prop="private" hidden label="Private"/>`)
+	lib_frame(
+		t,
+		test_lib,
+		41,
+		"Project card",
+		nil,
+		`<p>Title</p><Badge data-prop="private" hidden label="Private"/>`,
+	)
 	screen := lib_frame(t, test_lib, 42, "Screen", nil, `<ProjectCard private/>`)
 
 	expanded := expand_lib(screen, test_lib)
@@ -70,13 +77,30 @@ test_instance_prop_shows_instance :: proc(t: ^testing.T) {
 @(test)
 test_no_background_is_transparent :: proc(t: ^testing.T) {
 	test_lib := new_lib()
-	part := lib_frame(t, test_lib, 72, "Empty note", nil, `<span data-name="label">Nothing yet</span>`)
-	testing.expectf(t, part.root.fill == nil, "a frame with no background has fill %v", part.root.fill)
+	part := lib_frame(
+		t,
+		test_lib,
+		72,
+		"Empty note",
+		nil,
+		`<span data-name="label">Nothing yet</span>`,
+	)
+	testing.expectf(
+		t,
+		part.root.fill == nil,
+		"a frame with no background has fill %v",
+		part.root.fill,
+	)
 
 	screen := lib_frame(t, test_lib, 73, "Screen", nil, `<EmptyNote data-name="note"/>`)
 	expanded := expand_lib(screen, test_lib)
 	note := box_named(t, expanded, "note")
-	testing.expectf(t, note.fill == nil, "an instance of a component with no background has fill %v", note.fill)
+	testing.expectf(
+		t,
+		note.fill == nil,
+		"an instance of a component with no background has fill %v",
+		note.fill,
+	)
 }
 
 @(test)
@@ -118,7 +142,12 @@ test_instance_tag_styles_its_root :: proc(t: ^testing.T) {
 		strings.contains(html, "background: #ff0000") &&
 		strings.contains(html, "border-bottom: 0") &&
 		strings.count(html, "#ff0000") == 1
-	testing.expectf(t, root_styles_on_tag, "get_html doesn't write the root styles on the tag:\n%s", html)
+	testing.expectf(
+		t,
+		root_styles_on_tag,
+		"get_html doesn't write the root styles on the tag:\n%s",
+		html,
+	)
 
 	row_id := id_named(t, screen, "row")
 	replacement := fmt.tprintf(`<SettingsRow id="%s" data-name="row"/>`, row_id)
@@ -129,10 +158,21 @@ test_instance_tag_styles_its_root :: proc(t: ^testing.T) {
 	expanded = expand_lib(screen, test_lib)
 	replaced_row := box_named(t, expanded, "row")
 	fill, _ = solid_color(replaced_row.fill)
-	testing.expectf(t, fill == WHITE, "a style removed from the tag still styles the root: %v", fill)
+	testing.expectf(
+		t,
+		fill == WHITE,
+		"a style removed from the tag still styles the root: %v",
+		fill,
+	)
 }
 
-plain_frame :: proc(t: ^testing.T, test_lib: ^Test_Lib, file: i64, name: string, src: string) -> Document {
+plain_frame :: proc(
+	t: ^testing.T,
+	test_lib: ^Test_Lib,
+	file: i64,
+	name: string,
+	src: string,
+) -> Document {
 	doc, _, err := new_document(file, name, styles_of("width", "400px", "height", "100px"))
 	ok_or_fail(t, err)
 
@@ -187,7 +227,13 @@ test_slot_content_inherits_from_the_slot :: proc(t: ^testing.T) {
 	testing.expectf(t, text.color == want, "text in the slot is %v, want %v", text.color, want)
 
 	plain_frame(t, test_lib, 83, "Badge", `<span>New</span>`)
-	placed := plain_frame(t, test_lib, 84, "Placed", `<div style="color: #00ff00; font-size: 12px"><Badge/></div>`)
+	placed := plain_frame(
+		t,
+		test_lib,
+		84,
+		"Placed",
+		`<div style="color: #00ff00; font-size: 12px"><Badge/></div>`,
+	)
 	expanded_placed := expand_lib(placed, test_lib)
 	text = text_with(t, expanded_placed, "New")
 
@@ -238,7 +284,12 @@ test_text_prop_true_warns :: proc(t: ^testing.T) {
 	warned := slice.any_of_proc(result.warnings[:], proc(warning: Warning) -> bool {
 		return strings.contains(warning.problem, "the word true")
 	})
-	testing.expectf(t, warned, "no warning for label=\"true\":\n%s", warning_lines(result.warnings[:]))
+	testing.expectf(
+		t,
+		warned,
+		"no warning for label=\"true\":\n%s",
+		warning_lines(result.warnings[:]),
+	)
 }
 
 // A border with a style and colour but no width yet keeps them, so a later style can give it a
@@ -252,7 +303,12 @@ test_border_width_widens_zero_border :: proc(t: ^testing.T) {
 	stroke, has_stroke := doc.root.stroke.?
 	width_is_2px := stroke.width == (Sides{2, 2, 2, 2})
 	color_is_red := stroke.color == (Color{0xef, 0x44, 0x44, 255})
-	testing.expectf(t, has_stroke && width_is_2px && color_is_red, "the border is %v, want 2px solid #ef4444", stroke)
+	testing.expectf(
+		t,
+		has_stroke && width_is_2px && color_is_red,
+		"the border is %v, want 2px solid #ef4444",
+		stroke,
+	)
 }
 
 // display: none writes a hidden layer, as CSS lays it out without it, and another display shows
@@ -291,7 +347,12 @@ test_display_none_hides :: proc(t: ^testing.T) {
 	)
 
 	layout := box_named(t, shown, "Menu").layout
-	testing.expectf(t, layout == .Column, "showing the menu made it layout %v, want the column it was", layout)
+	testing.expectf(
+		t,
+		layout == .Column,
+		"showing the menu made it layout %v, want the column it was",
+		layout,
+	)
 
 	html := must_html(t, shown, menu.id)
 	menu_is_flex := strings.contains(html, "display: flex") && !strings.contains(html, "hidden")
@@ -358,13 +419,25 @@ test_component_root_clips_only_when_written :: proc(t: ^testing.T) {
 		clipped_html,
 	)
 
-	testing.expect(t, !stored_again(t, field).root.clip, "a root without overflow clips after storage")
-	testing.expect(t, stored_again(t, clipped).root.clip, "overflow: hidden did not survive storage")
+	testing.expect(
+		t,
+		!stored_again(t, field).root.clip,
+		"a root without overflow clips after storage",
+	)
+	testing.expect(
+		t,
+		stored_again(t, clipped).root.clip,
+		"overflow: hidden did not survive storage",
+	)
 
 	expanded := expand_lib(screen, test_lib)
 	testing.expect(t, !box_named(t, expanded, "a").clip, "the field's instance clips its ring")
 	testing.expect(t, !box_named(t, expanded, "b").clip, "an overflow: visible instance clips")
-	testing.expect(t, box_named(t, expanded, "c").clip, "an overflow: hidden instance stopped clipping")
+	testing.expect(
+		t,
+		box_named(t, expanded, "c").clip,
+		"an overflow: hidden instance stopped clipping",
+	)
 }
 
 @(test)
@@ -388,14 +461,22 @@ test_instance_overflow_visible_unclips :: proc(t: ^testing.T) {
 	)
 
 	expanded := expand_lib(screen, test_lib)
-	testing.expect(t, !box_named(t, expanded, "open").clip, "overflow: visible on the instance still clips")
+	testing.expect(
+		t,
+		!box_named(t, expanded, "open").clip,
+		"overflow: visible on the instance still clips",
+	)
 	testing.expect(
 		t,
 		!box_named(t, expanded, "both").clip,
 		"overflow-x and overflow-y visible on the instance still clip",
 	)
 	testing.expect(t, box_named(t, expanded, "half").clip, "overflow-x: hidden stopped clipping")
-	testing.expect(t, !box_named(t, expanded, "plain").clip, "a later overflow: visible still clips")
+	testing.expect(
+		t,
+		!box_named(t, expanded, "plain").clip,
+		"a later overflow: visible still clips",
+	)
 }
 
 // A text with padding is a box around a text; colour and size set on that box reach its text,
@@ -459,10 +540,20 @@ test_hug_component :: proc(t: ^testing.T) {
 
 	expanded := expand_lib(screen, test_lib)
 	hugs := base_of(node_named(t, expanded, "hugs"))
-	testing.expectf(t, hugs.w.mode == .Hug, "an instance of a fit-content frame has width %v, want hug", hugs.w)
+	testing.expectf(
+		t,
+		hugs.w.mode == .Hug,
+		"an instance of a fit-content frame has width %v, want hug",
+		hugs.w,
+	)
 
 	sized_width := base_of(node_named(t, expanded, "sized")).w
-	testing.expectf(t, sized_width == fixed(200), "an instance that sets its width has %v, want 200px", sized_width)
+	testing.expectf(
+		t,
+		sized_width == fixed(200),
+		"an instance that sets its width has %v, want 200px",
+		sized_width,
+	)
 	testing.expectf(t, hugs.h == fixed(300), "height = %v, want the frame's 300px", hugs.h)
 
 	html := must_html(t, badge, badge.root.id, &test_lib.lib)

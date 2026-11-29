@@ -18,12 +18,12 @@ def steps [out: string, names: list<string>, video: bool] {
     let y = $size.1 // 2
     let body = $names | each {|name|
         let s = $scenarios | get $name
-        [cam:0.5,0.5,0.02 idle:30 hold:1500]
-        | append (if $video { [$"record:($out)/($name).mp4,real"] } else { [] })
-        | append [hold:100 $"log:scn=($name)/zoom"]
-        | append (1..$s.1 | each { $"zoom:($s.0),($x),($y)" })
-        | append [$"log:scn=($name)/after" hold:900]
-        | append (if $video { [stop] } else { [] })
+        [cam:0.5,0.5,0.02 idle:30 wait-real:1500]
+        | append (if $video { [$"record-real:($out)/($name).mp4"] } else { [] })
+        | append [wait-real:100 $"log:scn=($name)/zoom"]
+        | append (1..$s.1 | each { $"cmdwheel:($x),($y)|($s.0)" })
+        | append [$"log:scn=($name)/after" wait-real:900]
+        | append (if $video { [record-real-stop] } else { [] })
     } | flatten
     [$"open:($project)" $"page:($page)"] | append $body | append quit | str join ";"
 }
@@ -37,14 +37,14 @@ def read-trace [path: string] {
             let m = $f.4 | parse -r '^log:scn=(?<name>\w+)/(?<kind>zoom|after)'
             if ($m | is-not-empty) {
                 $marks = $marks | upsert $"($m.0.name)/($m.0.kind)" ($f.1 | into float)
-            } else if ($f.4 | str starts-with "hold:") {
+            } else if ($f.4 | str starts-with "wait-real:") {
                 for k in ($marks | columns | where { str ends-with "/after" }) {
                     let name = $k | str replace "/after" ""
                     if $"($name)/end" not-in $marks {
-                        $marks = $marks | insert $"($name)/end" (($f.1 | into float) + ($f.4 | str substring 5.. | into float))
+                        $marks = $marks | insert $"($name)/end" (($f.1 | into float) + ($f.4 | str substring 10.. | into float))
                     }
                 }
-            } else if ($f.4 | str starts-with "zoom:") {
+            } else if ($f.4 | str starts-with "cmdwheel:") {
                 for k in ($marks | columns | where { str ends-with "/zoom" }) {
                     let name = $k | str replace "/zoom" ""
                     if $"($name)/after" not-in $marks {

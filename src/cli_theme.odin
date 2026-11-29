@@ -83,7 +83,11 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		if err != "" {
 			return err
 		}
-		return cli_theme_create(cli_join(args.positional[1:]), vars, cli_theme_guidelines(args.positional[0]))
+		return cli_theme_create(
+			cli_join(args.positional[1:]),
+			vars,
+			cli_theme_guidelines(args.positional[0]),
+		)
 
 	case "theme import":
 		if err := cli_need(args, 1, command); err != "" {
@@ -279,7 +283,11 @@ clean_guidelines :: proc(text: string, allocator := context.temp_allocator) -> s
 	return strings.join(lines[:], "\n", allocator)
 }
 
-cli_theme_create :: proc(name: string, vars: map[string]design.Theme_Var, guidelines := "") -> string {
+cli_theme_create :: proc(
+	name: string,
+	vars: map[string]design.Theme_Var,
+	guidelines := "",
+) -> string {
 	name := strings.trim_space(name)
 	if err := cli_theme_name_free(name, 0); err != "" {
 		return err
@@ -357,7 +365,13 @@ cli_warn_fixed_colours :: proc(styles: []string, designs: ^Designs, frame: ^Desi
 		return
 	}
 	noun := len(found) == 1 ? "fixed colour" : "fixed colours"
-	fmt.printfln("warning: %d %s, %s: use %s", len(found), noun, cli_and(found[:]), cli_and(tokens[:]))
+	fmt.printfln(
+		"warning: %d %s, %s: use %s",
+		len(found),
+		noun,
+		cli_and(found[:]),
+		cli_and(tokens[:]),
+	)
 }
 
 cli_and :: proc(items: []string) -> string {

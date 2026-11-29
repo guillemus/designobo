@@ -75,7 +75,11 @@ camera_fit_box :: proc(x0, y0, x1, y1, margin: f64) {
 
 	center_x := (x0 + x1) * 0.5
 	center_y := (y0 + y1) * 0.5
-	camera := Camera{center_x - f64(state.css_w) * 0.5 / zoom, center_y - f64(state.css_h) * 0.5 / zoom, zoom}
+	camera := Camera {
+		center_x - f64(state.css_w) * 0.5 / zoom,
+		center_y - f64(state.css_h) * 0.5 / zoom,
+		zoom,
+	}
 	if !finite(camera.x, camera.y) {
 		return
 	}
@@ -130,7 +134,12 @@ xform_point :: #force_inline proc(t: Xform, x, y: f32) -> [2]f32 {
 // The bounding box of r mapped by t.
 xform_rect :: proc(t: Xform, r: Rect) -> Rect {
 	if xform_plain(t) {
-		return {t.offset_x + r.x * t.scale, t.offset_y + r.y * t.scale_y, r.w * t.scale, r.h * t.scale_y}
+		return {
+			t.offset_x + r.x * t.scale,
+			t.offset_y + r.y * t.scale_y,
+			r.w * t.scale,
+			r.h * t.scale_y,
+		}
 	}
 
 	top_left := xform_point(t, r.x, r.y)

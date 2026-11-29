@@ -514,7 +514,15 @@ boxes :: proc(values: []string) -> ([4]string, bool) {
 
 // parse_gradient reads linear-gradient(); box is the node's size when it is fixed, to resolve
 // corner directions and px stop positions like CSS does.
-parse_gradient :: proc(value: string, box: Maybe(Dimensions), current: Color) -> (Linear_Gradient, string, bool) {
+parse_gradient :: proc(
+	value: string,
+	box: Maybe(Dimensions),
+	current: Color,
+) -> (
+	Linear_Gradient,
+	string,
+	bool,
+) {
 	name, args, ok := css_function(value)
 	if !ok || name != "linear-gradient" {
 		return {}, "", false
@@ -678,7 +686,15 @@ direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) 
 }
 
 // parse_shadows reads a box-shadow list.
-parse_shadows :: proc(value: string, lengths: Lengths, current: Color) -> ([dynamic]Shadow, string, bool) {
+parse_shadows :: proc(
+	value: string,
+	lengths: Lengths,
+	current: Color,
+) -> (
+	[dynamic]Shadow,
+	string,
+	bool,
+) {
 	trimmed := strings.trim_space(value)
 	if strings.equal_fold(trimmed, "none") {
 		return nil, "", true

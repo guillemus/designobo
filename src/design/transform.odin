@@ -64,7 +64,11 @@ transform_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	case "transform-origin":
 		origin, ok := transform_origin(computer, value)
 		if !ok {
-			warn_unsupported(computer, decl, "use keywords, lengths or percentages, such as top left or 0 50%")
+			warn_unsupported(
+				computer,
+				decl,
+				"use keywords, lengths or percentages, such as top left or 0 50%",
+			)
 			return false
 		}
 		style.origin = origin
@@ -156,7 +160,13 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 			if strings.has_prefix(name, "rotate") || name == "perspective" {
 				problem = "3D transforms are not supported"
 			}
-			warn(computer.scope, decl.prop, part, problem, "use translate(), rotate(), scale() and skew()")
+			warn(
+				computer.scope,
+				decl.prop,
+				part,
+				problem,
+				"use translate(), rotate(), scale() and skew()",
+			)
 			continue
 		}
 

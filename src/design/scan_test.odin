@@ -15,7 +15,13 @@ top_parts :: proc(value: string, separator: rune) -> []string {
 	return parts[:]
 }
 
-expect_parts :: proc(t: ^testing.T, value: string, separator: rune, want: ..string, loc := #caller_location) {
+expect_parts :: proc(
+	t: ^testing.T,
+	value: string,
+	separator: rune,
+	want: ..string,
+	loc := #caller_location,
+) {
 	got := top_parts(value, separator)
 	testing.expectf(
 		t,
@@ -42,7 +48,17 @@ test_next_top :: proc(t: ^testing.T) {
 	expect_parts(t, `a: "x; b: 2`, ';', `a: "x; b: 2`)
 	expect_parts(t, "a(; b", ';', "a(; b")
 	expect_parts(t, "rgb(1, 2, 3), red", ',', "rgb(1, 2, 3)", "red")
-	expect_parts(t, "1px\tsolid\nred\fblue\rgreen  x", ' ', "1px", "solid", "red", "blue", "green", "x")
+	expect_parts(
+		t,
+		"1px\tsolid\nred\fblue\rgreen  x",
+		' ',
+		"1px",
+		"solid",
+		"red",
+		"blue",
+		"green",
+		"x",
+	)
 	expect_parts(t, "a\vb c", ' ', "a\vb", "c")
 	expect_parts(t, "url(a b) 'c d' e", ' ', "url(a b)", "'c d'", "e")
 	expect_parts(t, `font-family: "Ünï; x"; a: ü`, ';', `font-family: "Ünï; x"`, "a: ü")

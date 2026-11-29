@@ -9,7 +9,6 @@ import "core:mem/virtual"
 import "core:slice"
 import "core:strings"
 import "libs:dui"
-import sdl "libs:dui/libs/sdl3"
 
 // ⌘K, from anywhere: one box to jump to any project, page or frame of the database by typing a
 // few letters of it, and to run the main commands. Frames open on their page, selected and zoomed
@@ -170,7 +169,10 @@ palette_load :: proc(allocator := context.allocator) {
 	for found_frame in db.find_frames(allocator) {
 		detail := found_frame.project_name
 		if found_frame.pages > 1 {
-			detail = strings.concatenate({found_frame.project_name, " · ", found_frame.page_name}, allocator)
+			detail = strings.concatenate(
+				{found_frame.project_name, " · ", found_frame.page_name},
+				allocator,
+			)
 		}
 
 		frame_item := Palette_Item {
@@ -270,7 +272,8 @@ palette_filter :: proc(query: string) {
 		// Nothing typed: what's at hand. This project's frames, the recent projects, the commands.
 		shown_count := 0
 		for item, i in palette_state.items {
-			is_open_page_frame := item.kind == .Frame && app.screen == .Editor && item.page == app.page
+			is_open_page_frame :=
+				item.kind == .Frame && app.screen == .Editor && item.page == app.page
 			if !is_open_page_frame {
 				continue
 			}
@@ -391,10 +394,11 @@ palette_go :: proc(item: Palette_Item) {
 }
 
 palette :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if !palette_state.open {
-		can_open := ctx.focus == 0 && dialog_state.kind == .None && app.screen != .Welcome
-		if !can_open || !take_key(sdl.K_K, {.Cmd}) {
+		focus_free := ctx.focus == 0 || ctx.focus == canvas.id
+		can_open := focus_free && dialog_state.kind == .None && app.screen != .Welcome
+		if !can_open || !take_key(.K, {.Cmd}) {
 			return
 		}
 		// Built this tick too, so its field has focus by the next one.
@@ -493,7 +497,10 @@ palette :: proc() {
 
 		typed := strings.to_string(palette_state.query)
 		if typed != palette_state.last_query {
-			palette_state.last_query = strings.clone(typed, virtual.arena_allocator(&palette_state.arena))
+			palette_state.last_query = strings.clone(
+				typed,
+				virtual.arena_allocator(&palette_state.arena),
+			)
 			palette_filter(typed)
 			shown_count = len(palette_state.shown)
 		}
@@ -506,9 +513,12 @@ palette :: proc() {
 			height  = dui.fixed(list_h - 1),
 			padding = dui.all(6),
 		}
-		if dui.scroll(ctx, list, smooth = dui_host.smooth) {
+		if dui.scroll(ctx, list) {
 			if shown_count == 0 {
-				if dui.column(ctx, {height = dui.fixed(40), padding = {left = 14}, justify = .Center}) {
+				if dui.column(
+					ctx,
+					{height = dui.fixed(40), padding = {left = 14}, justify = .Center},
+				) {
 					dk_text("Nothing matches.", {tone = .Muted})
 				}
 			}
@@ -569,7 +579,10 @@ palette :: proc() {
 				dk_icon(icon, icon_color)
 				dk_label(item.label, {weight = .Medium, tone = label_tone})
 				if item.detail != "" {
-					dk_label(item.detail, {variant = .Label, tone = .Muted, width = dui.fit(0, palette_w * 0.45)})
+					dk_label(
+						item.detail,
+						{variant = .Label, tone = .Muted, width = dui.fit(0, palette_w * 0.45)},
+					)
 				}
 
 				dui.spacer(ctx)

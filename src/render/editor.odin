@@ -172,7 +172,9 @@ leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
 }
 
 ancestor_clips_out :: proc(frame: ^Frame, node_idx: int, x, y: f32) -> bool {
-	for ancestor := int(frame.nodes[node_idx].parent); ancestor > 0; ancestor = int(frame.nodes[ancestor].parent) {
+	for ancestor := int(frame.nodes[node_idx].parent);
+	    ancestor > 0;
+	    ancestor = int(frame.nodes[ancestor].parent) {
 		ancestor_node := &frame.nodes[ancestor]
 		if ancestor_node.clip && !node_contains(ancestor_node, x, y) {
 			return true
@@ -206,7 +208,16 @@ handle_points :: proc(span: Span4) -> [8][2]f64 {
 	mid_x := (x0 + x1) * 0.5
 	mid_y := (y0 + y1) * 0.5
 
-	return {{x0, y0}, {mid_x, y0}, {x1, y0}, {x1, mid_y}, {x1, y1}, {mid_x, y1}, {x0, y1}, {x0, mid_y}}
+	return {
+		{x0, y0},
+		{mid_x, y0},
+		{x1, y0},
+		{x1, mid_y},
+		{x1, y1},
+		{mid_x, y1},
+		{x0, y1},
+		{x0, mid_y},
+	}
 }
 
 // Edge zones are off on nodes too small on screen to tell them from the corners.
@@ -227,7 +238,15 @@ handle_shown :: proc(span: Span4, handle: int) -> bool {
 // frame's layers selects the frame itself, and inside them stays at the depth reached: the child,
 // toward the deepest node under the point, of the deepest container of `from` that holds that
 // node. So it picks siblings of `from` and of its containers, and keeps `from` for a point inside it.
-pick :: proc(screen_x, screen_y: f64, from: string, flags: Pick_Flags) -> (zone: Pick_Zone, handle: int, id: string) {
+pick :: proc(
+	screen_x, screen_y: f64,
+	from: string,
+	flags: Pick_Flags,
+) -> (
+	zone: Pick_Zone,
+	handle: int,
+	id: string,
+) {
 	layout_dirty_frames()
 
 	selected_ref, has_selected := selected_one()
@@ -375,7 +394,12 @@ label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 
 	root_span := node_span(frame, 0)
 	padding := f64(outline_pad(frame))
-	outlined := Span4{root_span.x0 - padding, root_span.y0 - padding, root_span.x1 + padding, root_span.y1 + padding}
+	outlined := Span4 {
+		root_span.x0 - padding,
+		root_span.y0 - padding,
+		root_span.x1 + padding,
+		root_span.y1 + padding,
+	}
 
 	zoom := state.camera.zoom
 	screen_w := (outlined.x1 - outlined.x0) * zoom
@@ -386,7 +410,12 @@ label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 	label_text := frame_label(frame)
 	text_w := f64(ui_text_width(label_text, LABEL_PX))
 	label_w := min(text_w, screen_w)
-	label := Span4{outlined.x0, outlined.y0 - LABEL_ZONE_PX / zoom, outlined.x0 + label_w / zoom, outlined.y0}
+	label := Span4 {
+		outlined.x0,
+		outlined.y0 - LABEL_ZONE_PX / zoom,
+		outlined.x0 + label_w / zoom,
+		outlined.y0,
+	}
 
 	return label, true
 }
@@ -408,7 +437,8 @@ label_clear :: proc(frame_idx: int, band: Span4) -> bool {
 }
 
 frame_spans :: proc() -> []Span4 {
-	stale := state.label_spans_at != state.frame_index || len(state.label_spans) != len(state.frames)
+	stale :=
+		state.label_spans_at != state.frame_index || len(state.label_spans) != len(state.frames)
 	if stale {
 		resize(&state.label_spans, len(state.frames))
 		for &frame, i in state.frames {
@@ -588,7 +618,9 @@ painted_children :: proc(frame: ^Frame, parent_idx: int) -> []int {
 	}
 
 	for i in 1 ..< len(children) {
-		for j := i; j > 0 && paint_index(frame, children[j - 1]) > paint_index(frame, children[j]); j -= 1 {
+		for j := i;
+		    j > 0 && paint_index(frame, children[j - 1]) > paint_index(frame, children[j]);
+		    j -= 1 {
 			children[j - 1], children[j] = children[j], children[j - 1]
 		}
 	}
@@ -918,10 +950,20 @@ snap_rect :: proc(id: string, rect: [4]f64, edges: Snap_Edges, threshold: f64) -
 					}
 
 					if axis == 0 {
-						guide := [4]f64{line, min(result.y0, other.y0), line, max(result.y1, other.y1)}
+						guide := [4]f64 {
+							line,
+							min(result.y0, other.y0),
+							line,
+							max(result.y1, other.y1),
+						}
 						append(&state.editor.guides, guide)
 					} else {
-						guide := [4]f64{min(result.x0, other.x0), line, max(result.x1, other.x1), line}
+						guide := [4]f64 {
+							min(result.x0, other.x0),
+							line,
+							max(result.x1, other.x1),
+							line,
+						}
 						append(&state.editor.guides, guide)
 					}
 				}
@@ -1097,7 +1139,16 @@ draw_pill :: proc(text: string, center_x, center_y: f32, background: Color) {
 		if drawn {
 			glyph_x := pen_x + glyph.offset_x * font_px
 			glyph_y := baseline - glyph.offset_y * font_px
-			push_glyph(int(glyph.font), glyph.id, font_px, glyph_x, glyph_y, BADGE_TEXT, &clip_frame, 1)
+			push_glyph(
+				int(glyph.font),
+				glyph.id,
+				font_px,
+				glyph_x,
+				glyph_y,
+				BADGE_TEXT,
+				&clip_frame,
+				1,
+			)
 		}
 
 		pen_x += glyph.advance * font_px
@@ -1176,7 +1227,12 @@ draw_editor :: proc() {
 					color0 = {255, 255, 255, 255},
 					color1 = SELECT_COLOR,
 					params = {pixel_ratio + 1, pixel_ratio, 0, 1},
-					meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, u8(Stroke_Align.Inside)},
+					meta   = {
+						u8(Instance_Kind.Rect),
+						u8(Instance_Fill.Solid),
+						0,
+						u8(Stroke_Align.Inside),
+					},
 				}
 				batch_push(&state.batch, handle_square)
 			}

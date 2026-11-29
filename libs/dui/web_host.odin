@@ -67,25 +67,37 @@ rgba :: proc(color: Color) -> u32 {
 
 @(private)
 shape_tramp :: proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool, out: ^Shaped) {
-	h := (^Web_Host)(user)
+	web_host := (^Web_Host)(user)
 	resize(&out.clusters, len(text) + 1)
-	count := web_shape(i32(font), size, raw_data(text), len(text), rtl, raw_data(out.clusters), &h.metrics)
-	resize(&out.clusters, int(count))
+
+	cluster_count := web_shape(
+		i32(font),
+		size,
+		raw_data(text),
+		len(text),
+		rtl,
+		raw_data(out.clusters),
+		&web_host.metrics,
+	)
+	resize(&out.clusters, int(cluster_count))
+
 	if rtl {
 		for &cluster in out.clusters {
-			cluster.x = h.metrics[0] - cluster.x - cluster.w
+			cluster.x = web_host.metrics[0] - cluster.x - cluster.w
 		}
 	}
-	out.width = h.metrics[0]
-	out.ascent = h.metrics[1]
-	out.descent = h.metrics[2]
+
+	out.width = web_host.metrics[0]
+	out.ascent = web_host.metrics[1]
+	out.descent = web_host.metrics[2]
 }
 
 @(private)
 image_tramp :: proc(user: rawptr, src: string) -> Image_Info {
-	h := (^Web_Host)(user)
-	web_image_info(raw_data(src), len(src), &h.metrics)
-	return {state = Image_State(h.metrics[0]), size = {h.metrics[1], h.metrics[2]}}
+	web_host := (^Web_Host)(user)
+	web_image_info(raw_data(src), len(src), &web_host.metrics)
+
+	return {state = Image_State(web_host.metrics[0]), size = {web_host.metrics[1], web_host.metrics[2]}}
 }
 
 @(private)
@@ -95,8 +107,8 @@ wake_tramp :: proc(user: rawptr) {
 
 @(private)
 clip_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
-	n := web_clipboard_get(&input_buffer, INPUT_CAP)
-	return strings.clone(string(input_buffer[:n]), allocator)
+	byte_count := web_clipboard_get(&input_buffer, INPUT_CAP)
+	return strings.clone(string(input_buffer[:byte_count]), allocator)
 }
 
 @(private)
@@ -106,9 +118,10 @@ clip_set :: proc(user: rawptr, text: string) {
 
 @(private)
 add_font :: proc(index: ^i32, url: cstring, family: string, weight: i32, italic := false) -> Font {
-	u := string(url)
-	web_add_font(index^, raw_data(u), len(u), raw_data(family), len(family), weight, italic)
+	url_text := string(url)
+	web_add_font(index^, raw_data(url_text), len(url_text), raw_data(family), len(family), weight, italic)
 	index^ += 1
+
 	return Font(index^ - 1)
 }
 
@@ -129,25 +142,37 @@ render :: proc(out: ^Output) {
 	for command in out.commands {
 		switch command.kind {
 		case .Rect:
-			r := command.rect
+			rect := command.rect
 			fill := command.color
 			if command.gradient != nil && command.gradient.count > 0 {
 				fill = command.gradient.stops[0].color
 			}
+
 			sides := command.border_sides
 			if sides == {} {
-				web_rect(r.x, r.y, r.w, r.h, command.radius, rgba(fill), rgba(command.border), command.border_width)
+				web_rect(
+					rect.x,
+					rect.y,
+					rect.w,
+					rect.h,
+					command.radius,
+					rgba(fill),
+					rgba(command.border),
+					command.border_width,
+				)
 				continue
 			}
-			web_rect(r.x, r.y, r.w, r.h, command.radius, rgba(fill), 0, 0)
+
+			web_rect(rect.x, rect.y, rect.w, rect.h, command.radius, rgba(fill), 0, 0)
+
 			border := rgba(command.border)
-			web_rect(r.x, r.y, r.w, sides.top, 0, border, 0, 0)
-			web_rect(r.x, r.y + r.h - sides.bottom, r.w, sides.bottom, 0, border, 0, 0)
-			web_rect(r.x, r.y, sides.left, r.h, 0, border, 0, 0)
-			web_rect(r.x + r.w - sides.right, r.y, sides.right, r.h, 0, border, 0, 0)
+			web_rect(rect.x, rect.y, rect.w, sides.top, 0, border, 0, 0)
+			web_rect(rect.x, rect.y + rect.h - sides.bottom, rect.w, sides.bottom, 0, border, 0, 0)
+			web_rect(rect.x, rect.y, sides.left, rect.h, 0, border, 0, 0)
+			web_rect(rect.x + rect.w - sides.right, rect.y, sides.right, rect.h, 0, border, 0, 0)
 		case .Shadow:
-			r := command.rect
-			web_shadow(r.x, r.y, r.w, r.h, command.radius, command.width, rgba(command.color))
+			rect := command.rect
+			web_shadow(rect.x, rect.y, rect.w, rect.h, command.radius, command.width, rgba(command.color))
 		case .Line:
 			web_line(command.a.x, command.a.y, command.b.x, command.b.y, command.width, rgba(command.color))
 		case .Text:
@@ -162,22 +187,22 @@ render :: proc(out: ^Output) {
 				command.rtl,
 			)
 		case .Clip:
-			r := command.rect
-			web_clip(r.x, r.y, r.w, r.h)
+			rect := command.rect
+			web_clip(rect.x, rect.y, rect.w, rect.h)
 		case .Group_Begin:
 			web_group_begin(command.opacity)
 		case .Group_End:
 			web_group_end()
 		case .Image:
-			r := command.rect
+			rect := command.rect
 			uv := command.uv
 			web_image(
 				raw_data(command.image),
 				len(command.image),
-				r.x,
-				r.y,
-				r.w,
-				r.h,
+				rect.x,
+				rect.y,
+				rect.w,
+				rect.h,
 				uv.x,
 				uv.y,
 				uv.w,
@@ -186,20 +211,21 @@ render :: proc(out: ^Output) {
 				command.opacity,
 			)
 		case .Svg:
-			r := command.rect
+			rect := command.rect
 			web_svg(
 				raw_data(command.text),
 				len(command.text),
-				r.x,
-				r.y,
-				r.w,
-				r.h,
+				rect.x,
+				rect.y,
+				rect.w,
+				rect.h,
 				rgba(command.color),
 				command.opacity,
 			)
-		case .Host:
+		case .Host, .Gpu:
 		}
 	}
+
 	web_end()
 }
 
@@ -207,10 +233,12 @@ render :: proc(out: ^Output) {
 dui_resize :: proc "c" (w, h: f32, density: f32) {
 	context = host.ctx
 	host.size = {w, h}
+
 	if density != host.ui.density {
 		host.ui.density = density
 		clear(&host.ui.shapes)
 	}
+
 	host.painted = false
 }
 
@@ -237,6 +265,7 @@ dui_frame :: proc "c" () -> f64 {
 		host.app(&host.ui, host.data)
 		built := web_now()
 		host.out = frame_end(&host.ui)
+
 		build_ms += built - start
 		end_ms += web_now() - built
 		host.stats.builds += 1
@@ -265,16 +294,17 @@ dui_frame :: proc "c" () -> f64 {
 	if out.ime.active != host.ime_on || (out.ime.active && out.ime.rect != host.ime_rect) {
 		host.ime_on = out.ime.active
 		host.ime_rect = out.ime.rect
-		r := out.ime.rect
-		web_ime(out.ime.active, r.x, r.y, r.w, r.h)
+
+		ime_rect := out.ime.rect
+		web_ime(out.ime.active, ime_rect.x, ime_rect.y, ime_rect.w, ime_rect.h)
 	}
 
-	if out.rerun {
-		return 0
-	}
+	if out.rerun do return 0
+
 	if out.wake_at > 0 {
 		return max(out.wake_at * 1000 - web_now(), 0)
 	}
+
 	return -1
 }
 
@@ -330,15 +360,15 @@ dui_key :: proc "c" (key: u8, mods: u8, down, repeat: bool) {
 }
 
 @(export, link_name = "dui_text")
-dui_text :: proc "c" (n: int) {
+dui_text :: proc "c" (byte_count: int) {
 	context = host.ctx
-	input_text(&host.ui, string(input_buffer[:n]))
+	input_text(&host.ui, string(input_buffer[:byte_count]))
 }
 
 @(export, link_name = "dui_compose")
-dui_compose :: proc "c" (n: int, cursor: int) {
+dui_compose :: proc "c" (byte_count: int, cursor: int) {
 	context = host.ctx
-	input_compose(&host.ui, string(input_buffer[:n]), cursor)
+	input_compose(&host.ui, string(input_buffer[:byte_count]), cursor)
 }
 
 @(export, link_name = "dui_window_focus")

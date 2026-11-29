@@ -11,17 +11,12 @@ focus_within :: proc(ui: ^Context, id: Id) -> bool {
 within :: proc(ui: ^Context, node_id, id: Id) -> bool {
 	ancestor_id := node_id
 	for _ in 0 ..< 256 {
-		if ancestor_id == 0 {
-			return false
-		}
-		if ancestor_id == id {
-			return true
-		}
+		if ancestor_id == 0 do return false
+		if ancestor_id == id do return true
 
 		previous, ok := ui.previous[ancestor_id]
-		if !ok {
-			return false
-		}
+		if !ok do return false
+
 		ancestor_id = previous.parent
 	}
 	return false
@@ -29,33 +24,25 @@ within :: proc(ui: ^Context, node_id, id: Id) -> bool {
 
 @(private)
 try_cull :: proc(ui: ^Context, id: Id, box: Box) -> bool {
-	if ui.cull_disabled || ui.no_cull || box.position == .Absolute {
+	if ui.cull_disabled || ui.no_cull || box.position == .Absolute || box.position == .Sticky {
 		return false
 	}
 
 	if previous, ok := ui.previous[id]; ok && .Layer in previous.flags {
 		return false
 	}
-	if id in ui.uncull {
-		return false
-	}
+	if id in ui.uncull do return false
 
 	remembered, remembered_ok := ui.remembered[id]
-	if !remembered_ok {
-		return false
-	}
+	if !remembered_ok do return false
 
 	parent_idx := ui.stack[len(ui.stack) - 1]
 	parent_id := ui.nodes[parent_idx].id
 	parent_remembered, parent_ok := ui.remembered[parent_id]
-	if !parent_ok {
-		return false
-	}
+	if !parent_ok do return false
 
 	parent_resized := abs(parent_remembered.rect.w - remembered.parent_width) > 0.5
-	if parent_resized {
-		return false
-	}
+	if parent_resized do return false
 
 	scroller, scroll_offset := current_scroller(ui)
 	rect := remembered.rect
@@ -68,18 +55,14 @@ try_cull :: proc(ui: ^Context, id: Id, box: Box) -> bool {
 	margin := max(clip.h, 200)
 	near_y := rect.y + rect.h >= clip.y - margin && rect.y <= clip.y + clip.h + margin
 	near_x := rect.x + rect.w >= clip.x - margin && rect.x <= clip.x + clip.w + margin
-	if near_y && near_x {
-		return false
-	}
+	if near_y && near_x do return false
 
 	if ui.focus != 0 && focus_within(ui, id) {
 		return false
 	}
 
 	for pin in ui.sel_pins {
-		if within(ui, pin, id) {
-			return false
-		}
+		if within(ui, pin, id) do return false
 	}
 
 	width := box.width
@@ -130,9 +113,8 @@ try_cull :: proc(ui: ^Context, id: Id, box: Box) -> bool {
 
 @(private)
 grid_column_count :: proc(node: ^Node) -> i32 {
-	if .Grid not_in node.flags {
-		return 0
-	}
+	if .Grid not_in node.flags do return 0
+
 	return i32(len(node.box.columns))
 }
 
@@ -170,9 +152,7 @@ merge_grid_cell :: proc(
 	extends_run := spacer_idx >= 0 && ui.nodes[spacer_idx].grid_run > 0
 	if !extends_run {
 		starts_row := ui.nodes[parent_idx].grid_column == 0
-		if !starts_row {
-			return -1, false
-		}
+		if !starts_row do return -1, false
 
 		spacer_box := Box {
 			width  = grow(),
@@ -221,7 +201,9 @@ merge_grid_cell :: proc(
 @(private)
 split_grid_run :: proc(ui: ^Context, parent_idx: i32) {
 	spacer_idx := ui.nodes[parent_idx].last
-	if spacer_idx < 0 || ui.nodes[spacer_idx].grid_run == 0 do return
+	if spacer_idx < 0 || ui.nodes[spacer_idx].grid_run == 0 {
+		return
+	}
 
 	spacer := &ui.nodes[spacer_idx]
 	run := &ui.grid_runs[spacer.grid_run - 1]
@@ -272,7 +254,9 @@ split_grid_run :: proc(ui: ^Context, parent_idx: i32) {
 advance_grid_column :: proc(ui: ^Context, parent_idx: i32, child_idx: i32) {
 	parent_node := &ui.nodes[parent_idx]
 	column_count := grid_column_count(parent_node)
-	if column_count == 0 || !in_flow(&ui.nodes[child_idx]) do return
+	if column_count == 0 || !in_flow(&ui.nodes[child_idx]) {
+		return
+	}
 
 	span := clamp(i32(ui.nodes[child_idx].box.span), 1, column_count)
 	if parent_node.grid_column + span > column_count {
@@ -292,9 +276,7 @@ merge_culled :: proc(ui: ^Context, parent_idx: i32, width: Size, rect: Rect) -> 
 
 	spacer_idx := parent_node.last
 	spacer := &ui.nodes[spacer_idx]
-	if .Culled not_in spacer.flags {
-		return -1, false
-	}
+	if .Culled not_in spacer.flags do return -1, false
 
 	if spacer.box.width != width {
 		spacer_width, _ := apply_size(spacer.box.width, 0, 0)
@@ -309,10 +291,9 @@ merge_culled :: proc(ui: ^Context, parent_idx: i32, width: Size, rect: Rect) -> 
 @(private)
 current_scroller :: proc(ui: ^Context) -> (Id, Vec2) {
 	for stack_pos := len(ui.stack) - 1; stack_pos >= 0; stack_pos -= 1 {
-		node := &ui.nodes[ui.stack[stack_pos]]
-		if .Scroll_Y in node.flags {
-			return node.id, node.scroll
-		}
+		node_idx := ui.stack[stack_pos]
+		node := &ui.nodes[node_idx]
+		if .Scroll_Y in node.flags do return node.id, node.scroll
 	}
 	return 0, {}
 }
@@ -320,9 +301,7 @@ current_scroller :: proc(ui: ^Context) -> (Id, Vec2) {
 @(private)
 enter_or_cull :: proc(ui: ^Context, box: Box, loc: runtime.Source_Code_Location) -> bool {
 	id := make_id(ui, loc, box.key)
-	if try_cull(ui, id, box) {
-		return false
-	}
+	if try_cull(ui, id, box) do return false
 
 	if box.select_text {
 		region_begin(ui, id, box)

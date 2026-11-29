@@ -1,0 +1,215 @@
+#+build !js
+package dui
+
+import "core:fmt"
+import sdl "libs/sdl3"
+
+// The GPU side of a Window: a device on it and the renderer that paints dui's commands, calling
+// the draw_host callbacks of regions in place. dui.run paints this way; an app with its own loop
+// calls window_gpu_open once after window_attach, then each frame:
+//
+//	window_frame_begin(win)                // before building the UI
+//	... frame_begin, the app, frame_end ...
+//	window_apply(win, out)
+//	window_paint(win, out)
+//	more := window_frame_end(win)          // true: run another frame soon
+
+// Loads the app's fonts into the renderer. It runs again when the device is recreated, so it
+// must load them in the same order each time to keep the Font handles valid.
+Gpu_Setup :: proc(renderer: ^Renderer, user: rawptr)
+
+// Opens the GPU device and the renderer. When the app gives dui no shaper (Host.shape), text is
+// shaped and images are loaded by this renderer, and Host.user becomes the Window if it was nil.
+window_gpu_open :: proc(win: ^Window, setup: Gpu_Setup = nil, user: rawptr = nil) -> bool {
+	win.gpu_setup = setup
+	win.gpu_user = user
+	if !window_gpu_create(win) do return false
+
+	ui := win.ui
+	if ui.host.shape == nil {
+		if ui.host.user == nil do ui.host.user = win
+		ui.host.shape = window_shape
+		ui.host.image = window_image
+		if ui.host.wake == nil do ui.host.wake = window_wake_tramp
+	}
+	ui.density = win.gpu.density
+	win.painted = false
+	return true
+}
+
+// The renderer painting the window, for draw_host callbacks and offscreen work.
+window_renderer :: proc(win: ^Window) -> ^Renderer {
+	if win.gpu_device == nil do return nil
+
+	return &win.gpu
+}
+
+// Before the frame's UI is built: starts the frame's time budget and takes the fonts and images
+// that arrived. `busy`: the app is animating or following the pointer, so background work
+// (rasters, uploads) gets less of the frame. `start`: when the frame began (real_ms), if not now.
+window_frame_begin :: proc(win: ^Window, busy := false, start := -1.0) {
+	if win.gpu_device == nil do return
+
+	if renderer_frame_begin(&win.gpu, busy, start) {
+		win.painted = false
+	}
+}
+
+// Paints the frame's commands (out.commands unless given) and presents them, when they changed,
+// the window needs it, or the last paint was left incomplete. Returns whether it painted.
+window_paint :: proc(win: ^Window, out: ^Output, commands: []Command = nil) -> bool {
+	if win.gpu_device == nil || win.headless do return false
+	if !out.changed && win.painted do return false
+
+	commands := commands
+	if commands == nil do commands = out.commands
+	render(&win.gpu, commands, out.clear_color)
+	if win.on_rendered != nil do win.on_rendered(win)
+	present(&win.gpu)
+	win.painted = true
+	return true
+}
+
+// After painting: true when the renderer wants another frame (rasters or images still coming, or a
+// paint left for later). Recreates the device if it was lost; false when that failed.
+window_frame_end :: proc(win: ^Window) -> (more: bool, ok: bool) {
+	if win.gpu_device == nil do return false, true
+
+	more = renderer_frame_end(&win.gpu)
+	if more do win.painted = false
+
+	if win.gpu.lost {
+		if !window_gpu_recover(win) {
+			fmt.eprintln("dui: could not recreate the GPU device:", sdl.GetError())
+			return false, false
+		}
+		more = true
+	}
+	return more, true
+}
+
+// With Window.hz set, the milliseconds to wait before starting the next frame so frames come at
+// that rate; 0 otherwise.
+window_frame_wait :: proc(win: ^Window) -> i32 {
+	if win.hz <= 0 || win.gpu_device == nil do return 0
+
+	sched := &win.gpu.sched
+	return i32(max(sched.start + sched.period - real_ms(), 0))
+}
+
+// Ask for the next window_paint to paint even if nothing changed.
+window_repaint :: proc(win: ^Window) {
+	win.painted = false
+}
+
+@(private)
+window_gpu_create :: proc(win: ^Window) -> bool {
+	win.gpu_device = sdl.CreateGPUDevice(SHADER_FORMAT, false, nil)
+	if win.gpu_device == nil {
+		fmt.eprintln("SDL_CreateGPUDevice:", sdl.GetError())
+		return false
+	}
+	if !sdl.ClaimWindowForGPUDevice(win.gpu_device, win.window) {
+		fmt.eprintln("SDL_ClaimWindowForGPUDevice:", sdl.GetError())
+		sdl.DestroyGPUDevice(win.gpu_device)
+		win.gpu_device = nil
+		return false
+	}
+
+	_ = sdl.SetGPUSwapchainParameters(win.gpu_device, win.window, .SDR, .VSYNC)
+	format := sdl.GetGPUSwapchainTextureFormat(win.gpu_device, win.window)
+	win.gpu.scale = win.scale
+	win.gpu.hz = win.hz
+	if !renderer_init(&win.gpu, win.gpu_device, win.window, format, window_density(win)) {
+		return false
+	}
+
+	win.gpu.images.decoder.wake = window_wake_tramp
+	win.gpu.images.decoder.wake_user = win
+	if win.gpu_setup != nil do win.gpu_setup(&win.gpu, win.gpu_user)
+	return true
+}
+
+@(private)
+window_gpu_close :: proc(win: ^Window) {
+	if win.gpu_device == nil do return
+
+	renderer_destroy(&win.gpu)
+	win.gpu = {}
+	sdl.ReleaseWindowFromGPUDevice(win.gpu_device, win.window)
+	sdl.DestroyGPUDevice(win.gpu_device)
+	win.gpu_device = nil
+}
+
+// After the GPU device is lost (a GPU switch, eGPU removal, a driver reset) this recreates the
+// device and every resource on it. The UI state lives in the Context, so it carries over.
+@(private)
+window_gpu_recover :: proc(win: ^Window) -> bool {
+	image_source := win.gpu.image_source
+	draw_host := win.gpu.draw_host
+	sched_trace := win.gpu.sched.trace
+	generation := win.gpu.generation
+	window_gpu_close(win)
+	win.gpu.generation = generation + 1
+	if !window_gpu_create(win) do return false
+
+	win.gpu.image_source = image_source
+	win.gpu.draw_host = draw_host
+	win.gpu.sched.trace = sched_trace
+	clear(&win.ui.shapes)
+	win.ui.dirty = true
+	win.painted = false
+	return true
+}
+
+// What the window's events change for the renderer: the density, a repaint, the displays.
+@(private)
+window_gpu_changes :: proc(win: ^Window, changes: Window_Changes) {
+	if win.gpu_device == nil do return
+
+	if .Density in changes {
+		set_density(&win.gpu, win.ui.density)
+		win.ui.density = win.gpu.density
+	}
+	if .Repaint in changes {
+		win.painted = false
+	}
+	if .Display in changes {
+		window_displays_changed(win)
+	}
+}
+
+@(private)
+window_displays_changed :: proc(win: ^Window) {
+	count: i32
+	if !win.detached {
+		displays := sdl.GetDisplays(&count)
+		sdl.free(displays)
+	}
+	was_headless := win.headless
+	win.headless = count == 0
+	if win.headless do return
+
+	refresh_rate(&win.gpu)
+	if was_headless {
+		window_reattach(win)
+		win.painted = false
+	}
+}
+
+@(private)
+window_shape :: proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool, out: ^Shaped) {
+	win := (^Window)(user)
+	gpu_shape(&win.gpu, font, size, text, rtl, out)
+}
+
+@(private)
+window_image :: proc(user: rawptr, src: string) -> Image_Info {
+	win := (^Window)(user)
+	return gpu_image_info(&win.gpu, src)
+}
+
+@(private)
+window_wake_tramp :: proc(user: rawptr) {
+	window_wake((^Window)(user))
+}

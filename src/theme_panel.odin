@@ -3,7 +3,6 @@ package designobo
 import "app:db"
 import "app:design"
 import "app:look"
-import "app:platform"
 import "app:theme"
 import "core:slice"
 import "core:strings"
@@ -20,7 +19,17 @@ Token_Group :: struct {
 }
 
 TOKEN_GROUPS := [?]Token_Group {
-	{"Brand", {"primary", "primary-foreground", "secondary", "secondary-foreground", "accent", "accent-foreground"}},
+	{
+		"Brand",
+		{
+			"primary",
+			"primary-foreground",
+			"secondary",
+			"secondary-foreground",
+			"accent",
+			"accent-foreground",
+		},
+	},
 	{
 		"Surfaces",
 		{
@@ -72,14 +81,14 @@ Theme_Panel :: struct {
 
 theme_end :: proc(ok: bool) {
 	if ok {
-		dui.leave(&dui_host.ctx)
+		dui.leave(dui_host.ctx)
 	}
 }
 
 // Designobo's controls act as the left button goes down on them, or on dui's click from the
 // keyboard or VoiceOver; a pointer's click comes with the release, after the press acted.
 dk_press :: proc(result: dui.Result) -> bool {
-	pointer := &dui_host.ctx.pointer
+	pointer := dui_host.ctx.pointer
 	if result.pressed && pointer.pressed[.Left] {
 		return true
 	}
@@ -87,7 +96,11 @@ dk_press :: proc(result: dui.Result) -> bool {
 }
 
 dk_rule :: proc(color := theme.LINE, loc := #caller_location) {
-	_ = dui.leaf(&dui_host.ctx, {width = dui.grow(), height = dui.fixed(hairline()), fill = color}, loc)
+	_ = dui.leaf(
+		dui_host.ctx,
+		{width = dui.grow(), height = dui.fixed(hairline()), fill = color},
+		loc,
+	)
 }
 
 theme_panel: Theme_Panel
@@ -135,7 +148,7 @@ theme_dots :: proc(vars: ^design.Theme, dark: bool) -> [4]Color {
 }
 
 draw_dots :: proc(dots: [4]Color) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	if dui.row(ctx, {gap = 2, align = .Center}) {
 		for dot, dot_idx in dots {
 			dot_box := dui.Box {
@@ -241,7 +254,10 @@ use_theme_choice :: proc(choice: Theme_Choice) {
 	theme_reload()
 }
 
-theme_db_vars :: proc(vars: map[string]design.Theme_Var, allocator := context.allocator) -> []db.Theme_Var {
+theme_db_vars :: proc(
+	vars: map[string]design.Theme_Var,
+	allocator := context.allocator,
+) -> []db.Theme_Var {
 	db_vars := make([dynamic]db.Theme_Var, 0, len(vars), allocator)
 	for name, value in vars {
 		append(&db_vars, db.Theme_Var{name, value.light, value.dark})
@@ -260,7 +276,7 @@ current_theme_id :: proc() -> i64 {
 }
 
 inspector_tabs :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	bar := dui.Box {
 		width = dui.grow(),
 		height = dui.fixed(48),
@@ -317,7 +333,7 @@ inspector_tabs :: proc() {
 }
 
 theme_tab :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	vars := app_theme()
 	if dui.column(ctx, {width = dui.grow(), padding = dui.all(12), gap = 8}) {
 		picker_id := dui.make_id(ctx, #location())
@@ -361,12 +377,9 @@ theme_tab :: proc() {
 		if vars != nil {
 			if dui.row(ctx, {width = dui.grow(), gap = 8, align = .Center}) {
 				if dui.row(ctx, {width = dui.grow()}) {
-					mode_idx := 0
-					if theme_panel.dark {
-						mode_idx = 1
-					}
-					picked := dk_segmented({"Light", "Dark"}, mode_idx)
-					theme_panel.dark = picked == 1
+					mode_idx := int(theme_panel.dark)
+					dui.segmented(ctx, &mode_idx, {"Light", "Dark"}, dk_segments())
+					theme_panel.dark = mode_idx == 1
 				}
 				if dk_button("Edit theme", .Inverse, icon = .Pencil, height = 32) {
 					theme_editor_open(current_theme_id())
@@ -501,7 +514,7 @@ shadow_paint :: proc(box: Rect, raw: rawptr) {
 
 @(deferred_out = theme_end)
 shadow_box :: proc(box: dui.Box, paint: Shadow_Paint, loc := #caller_location) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	dui.enter(ctx, box, loc)
 
 	paint_copy := new_clone(paint, tick_alloc())
@@ -518,7 +531,7 @@ theme_tone :: proc(vars: ^design.Theme, name: string, dark: bool) -> Color {
 CHART_COUNT :: 5
 
 chart_strip :: proc(vars: ^design.Theme, dark: bool) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	strip := dui.Box {
 		width = dui.grow(),
 		padding = {left = 4, right = 4, top = 4, bottom = 2},
@@ -527,7 +540,10 @@ chart_strip :: proc(vars: ^design.Theme, dark: bool) {
 	if dui.row(ctx, strip) {
 		for chart_number in 1 ..= CHART_COUNT {
 			name := tprintf("chart-%d", chart_number)
-			if dui.column(ctx, {width = dui.grow(), gap = 4, align = .Center, key = u64(chart_number)}) {
+			if dui.column(
+				ctx,
+				{width = dui.grow(), gap = 4, align = .Center, key = u64(chart_number)},
+			) {
 				bar := dui.Box {
 					width  = dui.grow(),
 					height = dui.fixed(22),
@@ -535,14 +551,17 @@ chart_strip :: proc(vars: ^design.Theme, dark: bool) {
 					fill   = theme_tone(vars, name, dark),
 				}
 				_ = dui.leaf(ctx, bar)
-				dk_label(tprintf("%d", chart_number), {family = MONO_FONT, variant = .Label, tone = .Muted})
+				dk_label(
+					tprintf("%d", chart_number),
+					{family = MONO_FONT, variant = .Label, tone = .Muted},
+				)
 			}
 		}
 	}
 }
 
 shadow_strip :: proc(vars: ^design.Theme, dark: bool) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	backdrop := theme_tone(vars, "muted", dark)
 	card := theme_tone(vars, "card", dark)
 
@@ -555,13 +574,19 @@ shadow_strip :: proc(vars: ^design.Theme, dark: bool) {
 	}
 	if dui.row(ctx, strip) {
 		for level, level_idx in SHADOW_LEVELS {
-			if dui.column(ctx, {width = dui.grow(), gap = 6, align = .Center, key = u64(level_idx)}) {
+			if dui.column(
+				ctx,
+				{width = dui.grow(), gap = 6, align = .Center, key = u64(level_idx)},
+			) {
 				paint := theme_shadow(vars, level[0], dark)
 				paint.fill = card
 				paint.radius = 4
 
 				if shadow_box({width = dui.fixed(22), height = dui.fixed(18)}, paint) {}
-				dk_label(level[1], {family = MONO_FONT, size = 10, variant = .Label, tone = .Muted})
+				dk_label(
+					level[1],
+					{family = MONO_FONT, size = 10, variant = .Label, tone = .Muted},
+				)
 			}
 		}
 	}
@@ -578,7 +603,7 @@ font_family_of :: proc(value: string) -> string {
 }
 
 theme_tab_value_row :: proc(vars: ^design.Theme, name: string, key: u64) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	value, _ := design.theme_value(vars, name, theme_panel.dark)
 	shown := value
 	if strings.has_prefix(name, "font-") {
@@ -635,7 +660,7 @@ theme_tab_value_row :: proc(vars: ^design.Theme, name: string, key: u64) {
 
 @(deferred_out = theme_end)
 token_section :: proc(label: string, key: u64, loc := #caller_location) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	box := dui.Box {
 		width = dui.grow(),
 		padding = {left = 12, right = 12, top = 10, bottom = 10},
@@ -671,7 +696,7 @@ theme_tab_color_row :: proc(vars: ^design.Theme, name: string, key: u64) {
 		align   = .Center,
 		key     = key,
 	}
-	if dui.row(&dui_host.ctx, row) {
+	if dui.row(dui_host.ctx, row) {
 		token_swatch(shown)
 		dk_label(name, {variant = .Compact, width = dui.grow()})
 		dk_label(color_text(shown), {family = MONO_FONT, variant = .Label, tone = .Muted})
@@ -679,7 +704,7 @@ theme_tab_color_row :: proc(vars: ^design.Theme, name: string, key: u64) {
 }
 
 theme_menu :: proc(menu_id, anchor: dui.Id) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	picked: Maybe(Theme_Choice)
 	if dui.menu(ctx, {}, {id = menu_id, anchor = anchor, width = 268}) {
 		current := current_theme_id()
@@ -737,13 +762,13 @@ menu_heading :: proc(text: string, loc := #caller_location) {
 		width = dui.grow(),
 		padding = {left = 8, right = 8, top = 8, bottom = 2},
 	}
-	if dui.row(&dui_host.ctx, heading, loc) {
+	if dui.row(dui_host.ctx, heading, loc) {
 		dk_label(text, {variant = .Label, tone = .Muted})
 	}
 }
 
 theme_choice_row :: proc(choice: Theme_Choice, checked: bool) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	key := u64(choice.id) * 16 + u64(choice.preset + 1)
 
 	pressed := dui.menu_item_begin(ctx, choice.name, {checked = checked, key = key})
@@ -755,7 +780,7 @@ theme_choice_row :: proc(choice: Theme_Choice, checked: bool) -> bool {
 }
 
 frame_theme_section :: proc(frame: ^Design) {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	vars := app_theme()
 	if vars == nil do return
 
@@ -778,13 +803,10 @@ frame_theme_section :: proc(frame: ^Design) {
 		if dui.row(ctx, {width = dui.grow(), gap = 8, align = .Center}) {
 			dk_label("Mode", {variant = .Label, tone = .Muted, width = dui.fixed(56)})
 
-			mode_idx := 0
-			if frame.doc.dark {
-				mode_idx = 1
-			}
-			picked := dk_segmented({"Light", "Dark"}, mode_idx)
+			mode_idx := int(frame.doc.dark)
+			dui.segmented(ctx, &mode_idx, {"Light", "Dark"}, dk_segments())
 
-			picked_dark := picked == 1
+			picked_dark := mode_idx == 1
 			if picked_dark != frame.doc.dark {
 				set_frame_mode(frame.id, picked_dark)
 			}
@@ -846,7 +868,15 @@ STROKE_TOKENS := [?]Token_List {
 
 TEXT_TOKENS := [?]Token_List {
 	{"Text", {"foreground", "muted-foreground", "card-foreground", "popover-foreground"}},
-	{"On colour", {"primary-foreground", "secondary-foreground", "accent-foreground", "destructive-foreground"}},
+	{
+		"On colour",
+		{
+			"primary-foreground",
+			"secondary-foreground",
+			"accent-foreground",
+			"destructive-foreground",
+		},
+	},
 	{"Brand", {"primary", "destructive"}},
 }
 
@@ -892,7 +922,7 @@ set_token :: proc(id, prop, name: string) {
 }
 
 picker_theme_list :: proc() {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	vars := app_theme()
 	if vars == nil do return
 
@@ -945,7 +975,7 @@ picker_theme_list :: proc() {
 }
 
 edit_theme_row :: proc() -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	row_id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, row_id)
 
@@ -977,7 +1007,7 @@ edit_theme_row :: proc() -> bool {
 }
 
 token_row :: proc(name: string, color: Color, selected, none: bool, key: u64) -> bool {
-	ctx := &dui_host.ctx
+	ctx := dui_host.ctx
 	row_id := dui.make_id(ctx, #location(), key)
 	result := dui.interact(ctx, row_id)
 
@@ -1051,7 +1081,7 @@ current_color :: proc(id, prop: string) -> (Color, bool) {
 }
 
 platform_clipboard :: proc() -> string {
-	return platform.clipboard_get(tick_alloc())
+	return clipboard_get(tick_alloc())
 }
 
 color_text :: proc(color: Color) -> string {

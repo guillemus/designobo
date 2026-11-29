@@ -176,15 +176,30 @@ CLI_CMDS := [?]Cli_Cmd {
 		`With a key, activates it on this Mac. With no argument, shows the license. check asks Polar
 again now; remove takes the license off this Mac so another Mac can use it.`,
 	},
-	{"projects", "", "list projects", "Prints each project's id, name, frame count and last edit."},
-	{"new-project", "NAME", "create a project", "Creates a project with one page and prints both ids."},
+	{
+		"projects",
+		"",
+		"list projects",
+		"Prints each project's id, name, frame count and last edit.",
+	},
+	{
+		"new-project",
+		"NAME",
+		"create a project",
+		"Creates a project with one page and prints both ids.",
+	},
 	{
 		"ls",
 		"PROJECT",
 		"a project's pages and frames",
 		`Each frame line has its id, name, size, position and the tag other frames place it with.`,
 	},
-	{"pages", "PROJECT", "a project's pages in order; pages new, rename, move and delete change them", ""},
+	{
+		"pages",
+		"PROJECT",
+		"a project's pages in order; pages new, rename, move and delete change them",
+		"",
+	},
 	{
 		"pages new",
 		"PROJECT NAME [-at N]",
@@ -240,7 +255,12 @@ example:
 		"A preset is copied into a theme of that name first. Every frame of the project draws with it.",
 	},
 	{"mode", "FRAME light|dark", "draw a frame with the theme's light or dark values", ""},
-	{"pages move", "PAGE N", "put a page Nth in its project", "1 is first. Prints the pages in their new order."},
+	{
+		"pages move",
+		"PAGE N",
+		"put a page Nth in its project",
+		"1 is first. Prints the pages in their new order.",
+	},
 	{
 		"pages delete",
 		"PAGE [-force]",

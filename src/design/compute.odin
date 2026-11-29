@@ -160,7 +160,8 @@ known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
 
 		cell_width := cells_width(cells, base.grid_column)
 		justify_self := base.justify_self.? or_else cells.justify
-		stretches_in_cell := justify_self == .Stretch && !base.margin.auto[1] && !base.margin.auto[3]
+		stretches_in_cell :=
+			justify_self == .Stretch && !base.margin.auto[1] && !base.margin.auto[3]
 		switch {
 		case base.w.mode == .Fill:
 			width = cell_width
@@ -371,12 +372,18 @@ IGNORED_PROPS := map[string]bool {
 
 UNSUPPORTED_PROPS := map[string][2]string {
 	"transform-style" = {"3D transforms are not supported", ""},
-	"transform-box"   = {"transform-box is not supported", "transform-origin is relative to the border box"},
+	"transform-box"   = {
+		"transform-box is not supported",
+		"transform-origin is relative to the border box",
+	},
 	"float"           = {"floats are not supported", "use display: flex"},
 	"filter"          = {"filters are not supported", ""},
 	"backdrop-filter" = {"backdrop filters are not supported", ""},
 	"mix-blend-mode"  = {"blend modes are not supported", ""},
-	"clip-path"       = {"clip paths are not supported", "use border-radius with overflow: hidden, or an svg"},
+	"clip-path"       = {
+		"clip paths are not supported",
+		"use border-radius with overflow: hidden, or an svg",
+	},
 	"mask"            = {"masks are not supported", "use an svg"},
 	"text-shadow"     = {"text shadows are not supported", ""},
 	"word-break"      = {"word breaking options are not supported; long words overflow", ""},
@@ -439,7 +446,13 @@ is_discard :: proc(scope: Scope) -> bool {
 }
 
 // resolve_vars works out var() from the theme, then calc(), min(), max() and clamp().
-resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, viewport: Dimensions, inherit: Inherited, scope: Scope) {
+resolve_vars :: proc(
+	out: ^[dynamic]Decl,
+	decls: []Decl,
+	viewport: Dimensions,
+	inherit: Inherited,
+	scope: Scope,
+) {
 	for decl in decls {
 		if !strings.contains(decl.value, "var(") {
 			append_math(out, decl, viewport)
@@ -455,7 +468,13 @@ resolve_vars :: proc(out: ^[dynamic]Decl, decls: []Decl, viewport: Dimensions, i
 
 		switch {
 		case missing == "":
-			warn(scope, decl.prop, decl.value, "var() needs a variable, such as var(--primary)", "")
+			warn(
+				scope,
+				decl.prop,
+				decl.value,
+				"var() needs a variable, such as var(--primary)",
+				"",
+			)
 		case inherit.theme == nil:
 			warn(
 				scope,
@@ -485,7 +504,16 @@ FONT_SIZE_STEP :: 1.2
 
 // substitute_vars replaces every var() with its theme value, or else its fallback. missing is the
 // first variable with neither.
-substitute_vars :: proc(value: string, theme: ^Theme, dark: bool, nesting := 0) -> (string, string, bool) {
+substitute_vars :: proc(
+	value: string,
+	theme: ^Theme,
+	dark: bool,
+	nesting := 0,
+) -> (
+	string,
+	string,
+	bool,
+) {
 	if nesting > MAX_VAR_NESTING {
 		return "", "", false
 	}
@@ -583,7 +611,13 @@ compute_style :: proc(
 	kept := 0
 	for decl in all_decls {
 		if too_big(decl.value) {
-			warn(scope, decl.prop, decl.value, "number out of range, ignored", "lengths go up to 1,000,000px")
+			warn(
+				scope,
+				decl.prop,
+				decl.value,
+				"number out of range, ignored",
+				"lengths go up to 1,000,000px",
+			)
 			continue
 		}
 
@@ -688,7 +722,13 @@ keyword :: proc(decl: Decl) -> string {
 }
 
 is_global :: proc(value: string) -> bool {
-	return value == "inherit" || value == "initial" || value == "unset" || value == "revert" || value == "revert-layer"
+	return(
+		value == "inherit" ||
+		value == "initial" ||
+		value == "unset" ||
+		value == "revert" ||
+		value == "revert-layer" \
+	)
 }
 
 _ :: slice
@@ -736,7 +776,9 @@ computer_font_size :: proc(computer: ^Computer, decl: Decl, parent_font_size: f6
 	}
 
 	if size > MAX_FONT_SIZE {
-		message := strings.concatenate({"font sizes go up to ", css_px(MAX_FONT_SIZE), ", ignored"})
+		message := strings.concatenate(
+			{"font sizes go up to ", css_px(MAX_FONT_SIZE), ", ignored"},
+		)
 		warn(computer.scope, decl.prop, decl.value, message, "")
 		return 0, false
 	}
@@ -915,12 +957,21 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 			text.text_align = .Right
 		case "justify":
 			text.text_align = .Left
-			warn(computer.scope, decl.prop, decl.value, "justified text is not supported; it is left aligned", "")
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"justified text is not supported; it is left aligned",
+				"",
+			)
 		case:
 			warn_unsupported(computer, decl, "use left, center or right")
 		}
 
-	case "text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness":
+	case "text-decoration-line",
+	     "text-decoration-style",
+	     "text-decoration-color",
+	     "text-decoration-thickness":
 		computer_decoration(computer, decl, value)
 
 	case "text-transform":
@@ -1098,7 +1149,14 @@ default_display :: proc(tag: string) -> string {
 	return "block"
 }
 
-computer_size :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> (Maybe(Size_Spec), bool) {
+computer_size :: proc(
+	computer: ^Computer,
+	decl: Decl,
+	base: Maybe(f64),
+) -> (
+	Maybe(Size_Spec),
+	bool,
+) {
 	value := keyword(decl)
 	switch value {
 	case "auto", "none", "initial", "unset":
@@ -1108,7 +1166,13 @@ computer_size :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> (May
 	case "fit-content", "max-content", "-webkit-fit-content", "-moz-fit-content":
 		return Size_Spec{size = SIZE_HUG, fit_content = true}, true
 	case "min-content":
-		warn(computer.scope, decl.prop, decl.value, "min-content is not supported; fit-content was used", "")
+		warn(
+			computer.scope,
+			decl.prop,
+			decl.value,
+			"min-content is not supported; fit-content was used",
+			"",
+		)
 		return Size_Spec{size = SIZE_HUG, fit_content = true}, true
 	}
 
@@ -1521,7 +1585,15 @@ box_prop_init :: proc "contextless" () {
 	}
 }
 
-box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) -> (used: bool, known: bool) {
+box_prop :: proc(
+	computer: ^Computer,
+	style: ^Style,
+	decl: Decl,
+	value: string,
+) -> (
+	used: bool,
+	known: bool,
+) {
 	known = true
 
 	#partial switch box_prop_of(decl.prop) {
@@ -1540,7 +1612,12 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		     "grid",
 		     "inline-grid":
 			style.display = value
-		case "table", "table-row", "table-cell", "table-row-group", "table-header-group", "inline-table":
+		case "table",
+		     "table-row",
+		     "table-cell",
+		     "table-row-group",
+		     "table-header-group",
+		     "inline-table":
 			style.display = "block"
 		case:
 			warn_unsupported(computer, decl, "use flex or block")
@@ -1579,7 +1656,13 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 			style.wrap = false
 		case "wrap-reverse":
 			style.wrap = true
-			warn(computer.scope, decl.prop, decl.value, "wrap-reverse is not supported; wrap was used", "")
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"wrap-reverse is not supported; wrap was used",
+				"",
+			)
 		case:
 			warn_unsupported(computer, decl, "use wrap or nowrap")
 		}
@@ -1622,7 +1705,11 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		}
 
 		if !ok {
-			warn_unsupported(computer, decl, "use flex-start, center, flex-end, stretch or baseline")
+			warn_unsupported(
+				computer,
+				decl,
+				"use flex-start, center, flex-end, stretch or baseline",
+			)
 			return false, known
 		}
 
@@ -1664,7 +1751,13 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		}
 
 		if len(tracks) > 1 {
-			warn(computer.scope, decl.prop, decl.value, "grid-auto-rows takes one size here; the first was used", "")
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"grid-auto-rows takes one size here; the first was used",
+				"",
+			)
 		}
 
 		style.auto_rows = tracks[0]
@@ -1865,7 +1958,13 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 		}
 
 		if ratio < MIN_ASPECT_RATIO || ratio > 1 / MIN_ASPECT_RATIO {
-			warn(computer.scope, decl.prop, decl.value, "aspect ratios go from 1 / 1000 to 1000 / 1, ignored", "")
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"aspect ratios go from 1 / 1000 to 1000 / 1, ignored",
+				"",
+			)
 			return false, known
 		}
 
@@ -1878,7 +1977,13 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 			style.position = value
 		case "fixed":
 			style.position = "absolute"
-			warn(computer.scope, decl.prop, decl.value, "fixed positioning is treated as absolute", "")
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"fixed positioning is treated as absolute",
+				"",
+			)
 		case "sticky":
 			style.position = "static"
 			warn(computer.scope, decl.prop, decl.value, "sticky positioning is not supported", "")
@@ -1992,7 +2097,13 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 
 	case .Background_Clip, .Webkit_Background_Clip:
 		if value == "text" {
-			warn(computer.scope, decl.prop, decl.value, "text fills are not supported", "use a solid color")
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"text fills are not supported",
+				"use a solid color",
+			)
 		}
 		return true, known
 
@@ -2060,7 +2171,11 @@ box_prop :: proc(computer: ^Computer, style: ^Style, decl: Decl, value: string) 
 	case .Object_Position:
 		position, ok := parse_position(value)
 		if !ok {
-			warn_unsupported(computer, decl, "use keywords or percentages, such as center, top or 50% 20%")
+			warn_unsupported(
+				computer,
+				decl,
+				"use keywords or percentages, such as center, top or 50% 20%",
+			)
 			return false, known
 		}
 

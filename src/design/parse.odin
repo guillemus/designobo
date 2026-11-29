@@ -114,7 +114,14 @@ parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 }
 
 // parse converts a fragment into the children of a box whose context is parent.
-parse_html :: proc(parser: ^Document_Parser, src: string, parent: Parent_Context) -> ([dynamic]Node, string) {
+parse_html :: proc(
+	parser: ^Document_Parser,
+	src: string,
+	parent: Parent_Context,
+) -> (
+	[dynamic]Node,
+	string,
+) {
 	fragment, err := parse_source(src, parser.lib)
 	if err != "" {
 		return nil, err
@@ -275,7 +282,11 @@ parse_content :: proc(
 				"",
 				"",
 				strings.concatenate(
-					{"the text \"", text_preview, "\" sits beside elements, so it has no layer of its own"},
+					{
+						"the text \"",
+						text_preview,
+						"\" sits beside elements, so it has no layer of its own",
+					},
 				),
 				"put it in its own element, such as a <span> or a <p>",
 			)
@@ -288,7 +299,12 @@ parse_content :: proc(
 
 // warn_inline_boxes reports inline boxes that CSS would place on a line with their neighbours: a
 // block container stacks every box.
-warn_inline_boxes :: proc(parser: ^Document_Parser, nodes: []^Html_Node, parent: Parent_Context, scope: Scope) {
+warn_inline_boxes :: proc(
+	parser: ^Document_Parser,
+	nodes: []^Html_Node,
+	parent: Parent_Context,
+	scope: Scope,
+) {
 	boxes := 0
 	inline_text := false
 
@@ -353,7 +369,11 @@ META_TAGS := map[string]bool {
 
 // is_inline_content reports an element that flows as part of a text: inline, without a box,
 // holding only text and other inline content.
-is_inline_content :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context) -> bool {
+is_inline_content :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+) -> bool {
 	if el.data == "br" {
 		return true
 	}
@@ -429,7 +449,12 @@ is_empty_text :: proc(el: ^Html_Node, style: ^Style) -> bool {
 }
 
 // is_text_only reports an element whose content is a text: some text, and only inline content.
-is_text_only :: proc(parser: ^Document_Parser, el: ^Html_Node, style: ^Style, parent: Parent_Context) -> bool {
+is_text_only :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	style: ^Style,
+	parent: Parent_Context,
+) -> bool {
 	has_text := strings.trim(text_content(el), CSS_SPACE) != ""
 	if !has_text && !is_empty_text(el, style) {
 		return false
@@ -449,16 +474,30 @@ is_text_only :: proc(parser: ^Document_Parser, el: ^Html_Node, style: ^Style, pa
 
 @(private = "file")
 too_deep :: proc(parser: ^Document_Parser) {
-	parser.err = limit_error("elements nest more than %d levels deep; flatten the structure", MAX_DEPTH)
+	parser.err = limit_error(
+		"elements nest more than %d levels deep; flatten the structure",
+		MAX_DEPTH,
+	)
 }
 
-parse_element :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context, depth: int) -> []Node {
+parse_element :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+	depth: int,
+) -> []Node {
 	parent := parent
 	scope := scope_for(parser, el)
 	tag := el.data
 
 	if META_TAGS[tag] {
-		warn(scope, "", "", strings.concatenate({"<", tag, "> was ignored"}), "write only the visible elements")
+		warn(
+			scope,
+			"",
+			"",
+			strings.concatenate({"<", tag, "> was ignored"}),
+			"write only the visible elements",
+		)
 		return nil
 	}
 
@@ -485,7 +524,13 @@ parse_element :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_C
 	}
 
 	if _, ok := html_attr(el, "class"); ok {
-		warn(scope, "class", "", "classes are not supported", "write every style inline in style=\"…\"")
+		warn(
+			scope,
+			"class",
+			"",
+			"classes are not supported",
+			"write every style inline in style=\"…\"",
+		)
 	}
 
 	decls := decls_of(parser, el)
@@ -955,7 +1000,12 @@ text_element :: proc(
 	return box
 }
 
-anonymous_text :: proc(parser: ^Document_Parser, nodes: []^Html_Node, parent: Parent_Context, depth: int) -> Node {
+anonymous_text :: proc(
+	parser: ^Document_Parser,
+	nodes: []^Html_Node,
+	parent: Parent_Context,
+	depth: int,
+) -> Node {
 	has_text := strings.trim_space(text_of(nodes)) != ""
 	if !has_text && !has_preserved_space(nodes, parent.inherit) {
 		return nil
@@ -1074,7 +1124,13 @@ preserves_space :: proc(white_space: string) -> bool {
 
 // fill_text sets text's content from inline nodes, collapsing white space like CSS and turning
 // formatting that differs from text's own style into spans.
-fill_text :: proc(parser: ^Document_Parser, text: ^Text, nodes: []^Html_Node, parent: Parent_Context, scope: Scope) {
+fill_text :: proc(
+	parser: ^Document_Parser,
+	text: ^Text,
+	nodes: []^Html_Node,
+	parent: Parent_Context,
+	scope: Scope,
+) {
 	buffers := &run_buffers
 	reused := !buffers.busy
 	runs: [dynamic]Run
@@ -1429,7 +1485,8 @@ apply_transform :: proc(text: string, transform: Text_Transform) -> string {
 			starts_word := i == 0
 			if i > 0 {
 				previous := runes[i - 1]
-				starts_word = !unicode.is_letter(previous) && !unicode.is_digit(previous) && previous != '\''
+				starts_word =
+					!unicode.is_letter(previous) && !unicode.is_digit(previous) && previous != '\''
 			}
 			if starts_word {
 				titled[i] = unicode.to_title(character)
@@ -1472,7 +1529,13 @@ parse_image :: proc(
 	check_image_url(src, "src", scope)
 
 	if image.fill != nil {
-		warn(scope, "background", "", "images have no background", "put the background on a box around the image")
+		warn(
+			scope,
+			"background",
+			"",
+			"images have no background",
+			"put the background on a box around the image",
+		)
 		image.fill = nil
 	}
 
@@ -1522,7 +1585,13 @@ parse_svg :: proc(
 	leaf_percent(style, &svg_node.base, scope)
 
 	if svg_node.w.mode == .Fill || svg_node.h.mode == .Fill {
-		warn(scope, "width/height", "100%", "an svg needs a size in px", "set width and height in px")
+		warn(
+			scope,
+			"width/height",
+			"100%",
+			"an svg needs a size in px",
+			"set width and height in px",
+		)
 		if svg_node.w.mode == .Fill {
 			svg_node.w = SIZE_HUG
 		}
@@ -1577,7 +1646,13 @@ view_box :: proc(el: ^Html_Node) -> (Dimensions, bool) {
 
 	width, width_ok := css_number(parts[2])
 	height, height_ok := css_number(parts[3])
-	invalid := !width_ok || !height_ok || width <= 0 || height <= 0 || !in_range(width) || !in_range(height)
+	invalid :=
+		!width_ok ||
+		!height_ok ||
+		width <= 0 ||
+		height <= 0 ||
+		!in_range(width) ||
+		!in_range(height)
 	if invalid {
 		return {}, false
 	}
@@ -1694,7 +1769,11 @@ is_component_tag :: proc(name: string, lib: ^Library) -> bool {
 
 // rewrite_component_tags marks component tags in src for the HTML parser; quotes, comments and
 // svg content pass through as they are.
-rewrite_component_tags :: proc(src: string, lib: ^Library, shifts: ^[dynamic]Tag_Shift = nil) -> string {
+rewrite_component_tags :: proc(
+	src: string,
+	lib: ^Library,
+	shifts: ^[dynamic]Tag_Shift = nil,
+) -> string {
 	if !strings.contains(src, "<") {
 		return src
 	}
@@ -1878,7 +1957,13 @@ parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string
 }
 
 is_tag_char :: proc(c: byte) -> bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == ':'
+	return(
+		c >= 'a' && c <= 'z' ||
+		c >= 'A' && c <= 'Z' ||
+		c >= '0' && c <= '9' ||
+		c == '-' ||
+		c == ':' \
+	)
 }
 
 // tag_close is the index of the > that ends a tag whose attributes start at attrs_start, skipping
@@ -1924,7 +2009,12 @@ INSTANCE_ATTRS := map[string]bool {
 }
 
 // parse_instance turns an instance element into an instance of its component.
-parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context, depth: int) -> Node {
+parse_instance :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+	depth: int,
+) -> Node {
 	tag, _ := html_attr(el, INSTANCE_TAG_ATTR)
 	of, _ := html_attr(el, "of")
 	scope := scope_for(parser, el)
@@ -1962,7 +2052,9 @@ parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_
 		return nil
 	}
 
-	if !dangling && !parser.stored && nesting_depth(parser.lib, component.file, 1) > MAX_INSTANCE_DEPTH {
+	if !dangling &&
+	   !parser.stored &&
+	   nesting_depth(parser.lib, component.file, 1) > MAX_INSTANCE_DEPTH {
 		parser.err = fmt.aprintf(
 			"%s: <%s> places instances more than %d deep",
 			ERR_INSTANCE_DEPTH,
@@ -2019,7 +2111,9 @@ parse_instance :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_
 				scope,
 				attr.key,
 				value,
-				strings.concatenate({param.name, " is a text, so the instance shows the word ", word}),
+				strings.concatenate(
+					{param.name, " is a text, so the instance shows the word ", word},
+				),
 				"pass the text to show; hide its layer with a show/hide prop of the component",
 			)
 		}
@@ -2145,7 +2239,13 @@ slot_content :: proc(
 			warnings = parser.warnings,
 			element  = component_element,
 		}
-		holder.children = parse_content(parser, groups[name][:], child_context, depth + 1, component_scope)
+		holder.children = parse_content(
+			parser,
+			groups[name][:],
+			child_context,
+			depth + 1,
+			component_scope,
+		)
 
 		if parser.err != "" {
 			return nil, parser.err

@@ -209,15 +209,18 @@ icon_node_draw :: proc(ui: ^Context, node: ^Node) {
 	if color.a == 0 {
 		color = node.style.color
 	}
+
 	draw_icon(ui, icon_draw.icon, node_rect(node), color)
 }
 
 icon :: proc(ui: ^Context, icon: Icon, size: f32 = 0, color: Color = {}, loc := #caller_location) {
 	id := make_id(ui, loc)
+
 	size := size
 	if size <= 0 {
 		size = ui.styles.icon_size
 	}
+
 	icon_box := Box {
 		width  = fixed(size),
 		height = fixed(size),
@@ -278,5 +281,6 @@ icon_source :: proc(
 	case:
 		return false
 	}
+
 	return true
 }

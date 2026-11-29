@@ -128,35 +128,31 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 		die("SDL_Init")
 	}
 
-	flags: sdl.WindowFlags = {.HIGH_PIXEL_DENSITY, .RESIZABLE}
-	if hidden {
-		flags += {.HIDDEN}
-	}
-	window := sdl.CreateWindow("Motion", w, h, flags)
-	if window == nil {
-		die("SDL_CreateWindow")
-	}
-
 	device := sdl.CreateGPUDevice({.MSL}, false, nil)
 	if device == nil {
 		die("SDL_CreateGPUDevice")
 	}
-	if !sdl.ClaimWindowForGPUDevice(device, window) {
-		die("SDL_ClaimWindowForGPUDevice")
-	}
-	if !hidden {
-		_ = sdl.SetGPUSwapchainParameters(device, window, .SDR, .VSYNC)
-	}
 
-	swapchain_format := sdl.GetGPUSwapchainTextureFormat(device, window)
+	window: ^sdl.Window
+	format := sdl.GPUTextureFormat.B8G8R8A8_UNORM
+	if !hidden {
+		window = sdl.CreateWindow("Motion", w, h, {.HIGH_PIXEL_DENSITY, .RESIZABLE})
+		if window == nil {
+			die("SDL_CreateWindow")
+		}
+		if !sdl.ClaimWindowForGPUDevice(device, window) {
+			die("SDL_ClaimWindowForGPUDevice")
+		}
+		_ = sdl.SetGPUSwapchainParameters(device, window, .SDR, .VSYNC)
+		format = sdl.GetGPUSwapchainTextureFormat(device, window)
+	}
 	bundled_fonts := FONTS
-	render.host_init(device, window, swapchain_format, bundled_fonts[:])
+	render.host_init(device, format, bundled_fonts[:])
 	render.host.font_resolve = render.families_resolve
-	render.host.hidden = hidden
 
 	density := pixel_ratio
 	if density <= 0 {
-		density = max(sdl.GetWindowPixelDensity(window), 1)
+		density = window != nil ? max(sdl.GetWindowPixelDensity(window), 1) : 1
 	}
 	if !render.renderer_init(f32(w), f32(h), density) {
 		fmt.eprintln("motion: the renderer failed to start")
@@ -687,13 +683,22 @@ frame :: proc() {
 	viewer.t = min(viewer.t, total() + HOLD)
 
 	render.host_poll()
-	render.render_begin(false)
-	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
-	timeline()
-	knobs()
-	tabs()
-	stage()
-	render.render_end()
+	render.frame_begin()
+	command_buffer := sdl.AcquireGPUCommandBuffer(render.host.device)
+	swapchain: ^sdl.GPUTexture
+	swap_w, swap_h: u32
+	_ = sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, viewer.window, &swapchain, &swap_w, &swap_h)
+	if swapchain != nil {
+		render.draw_begin(command_buffer, swapchain, {swap_w, swap_h}, {}, render.state.background)
+		motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+		timeline()
+		knobs()
+		tabs()
+		stage()
+		render.draw_end()
+	}
+	_ = sdl.SubmitGPUCommandBuffer(command_buffer)
+	render.frame_end()
 
 	if viewer.released {
 		if viewer.drag == .Knob {

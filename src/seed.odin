@@ -41,7 +41,12 @@ seed :: proc() -> bool {
 	db.commit()
 
 	project_count := strings.count(string(sql), "INSERT INTO projects")
-	fmt.printfln("designobo: seeded %d projects with %d images from %s", project_count, len(images), fixtures_dir)
+	fmt.printfln(
+		"designobo: seeded %d projects with %d images from %s",
+		project_count,
+		len(images),
+		fixtures_dir,
+	)
 
 	return true
 }

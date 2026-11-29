@@ -22,7 +22,15 @@ Summary :: struct {
 
 // tree_summary describes a subtree to depth levels below the node (0 is the node alone).
 // Instances are listed expanded, their layers with derived ids. Hidden layers are listed, marked.
-tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) -> (Summary, string) {
+tree_summary :: proc(
+	doc: Document,
+	node_id: string,
+	depth: int,
+	lib: ^Library,
+) -> (
+	Summary,
+	string,
+) {
 	instances_by_id := make(map[string]^Instance)
 	for visited in all_nodes(doc.root) {
 		if instance, ok := visited.node.(^Instance); ok {
@@ -68,7 +76,12 @@ tree_summary :: proc(doc: Document, node_id: string, depth: int, lib: ^Library) 
 	return summary, ""
 }
 
-summarize :: proc(node: Node, depth: int, data: rawptr, annotate: proc(summary: ^Summary, data: rawptr)) -> Summary {
+summarize :: proc(
+	node: Node,
+	depth: int,
+	data: rawptr,
+	annotate: proc(summary: ^Summary, data: rawptr),
+) -> Summary {
 	TEXT_PREVIEW_LENGTH :: 40
 
 	base := base_of(node)
@@ -123,10 +136,19 @@ summarize :: proc(node: Node, depth: int, data: rawptr, annotate: proc(summary: 
 // summary_string is the summary as indented lines, one node each.
 summary_string :: proc(summary: Summary) -> string {
 	write_summary :: proc(out: ^strings.Builder, summary: Summary, indent: int) {
-		fmt.sbprintf(out, "%s%s %s %q", strings.repeat("  ", indent), summary.type, summary.id, summary.name)
+		fmt.sbprintf(
+			out,
+			"%s%s %s %q",
+			strings.repeat("  ", indent),
+			summary.type,
+			summary.id,
+			summary.name,
+		)
 
 		if summary.w != nil || summary.h != nil {
-			size := strings.concatenate({" ", summary_size(summary.w), "×", summary_size(summary.h)})
+			size := strings.concatenate(
+				{" ", summary_size(summary.w), "×", summary_size(summary.h)},
+			)
 			strings.write_string(out, size)
 		}
 		if summary.text != "" && summary.text != summary.name {

@@ -76,7 +76,11 @@ draw_arrow :: proc(arrow: Arrow_Draw) {
 	head := ARROW_HEAD_PX * pixel_ratio
 	last := len(device_points) - 1
 	if arrow.head_end {
-		device_points[last] = pull_back(device_points[last - 1], device_points[last], head * ARROW_HEAD_PULL)
+		device_points[last] = pull_back(
+			device_points[last - 1],
+			device_points[last],
+			head * ARROW_HEAD_PULL,
+		)
 	}
 	if arrow.head_start {
 		device_points[0] = pull_back(device_points[1], device_points[0], head * ARROW_HEAD_PULL)
@@ -84,7 +88,14 @@ draw_arrow :: proc(arrow: Arrow_Draw) {
 
 	carry: f32
 	for i in 0 ..< len(device_points) - 1 {
-		carry = arrow_segment(device_points[i], device_points[i + 1], line_width, arrow.color, arrow.dashed, carry)
+		carry = arrow_segment(
+			device_points[i],
+			device_points[i + 1],
+			line_width,
+			arrow.color,
+			arrow.dashed,
+			carry,
+		)
 	}
 
 	first_point := arrow.points[0]
@@ -221,14 +232,24 @@ fill_gapped :: proc(rect: Rect, horizontal: bool, color: Color, first_gap := 0) 
 				fill_gapped({rect.x, rect.y, gap.x - rect.x, rect.h}, true, color, next_gap)
 			}
 			if gap_right := gap.x + gap.w; gap_right < rect.x + rect.w {
-				fill_gapped({gap_right, rect.y, rect.x + rect.w - gap_right, rect.h}, true, color, next_gap)
+				fill_gapped(
+					{gap_right, rect.y, rect.x + rect.w - gap_right, rect.h},
+					true,
+					color,
+					next_gap,
+				)
 			}
 		} else {
 			if gap.y > rect.y {
 				fill_gapped({rect.x, rect.y, rect.w, gap.y - rect.y}, false, color, next_gap)
 			}
 			if gap_bottom := gap.y + gap.h; gap_bottom < rect.y + rect.h {
-				fill_gapped({rect.x, gap_bottom, rect.w, rect.y + rect.h - gap_bottom}, false, color, next_gap)
+				fill_gapped(
+					{rect.x, gap_bottom, rect.w, rect.y + rect.h - gap_bottom},
+					false,
+					color,
+					next_gap,
+				)
 			}
 		}
 

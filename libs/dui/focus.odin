@@ -14,23 +14,53 @@ register_focus :: proc(ui: ^Context, node_idx: i32) {
 		tab  = .No_Tab not_in node.flags,
 	}
 
-	if .Roving_Item in node.flags && len(ui.groups) > 0 {
-		entry.group = ui.groups[len(ui.groups) - 1]
-		node.group = entry.group
+	if len(ui.groups) > 0 {
+		group := ui.groups[len(ui.groups) - 1]
+		joins := .Roving_Item in node.flags || (ui.roving_every != 0 && group == ui.roving_every)
+		if !joins && ui.toolbar != nil && ui.toolbar.group == group {
+			joins = .Text_Input not_in node.flags
+		}
+		if joins {
+			entry.group = group
+			node.group = group
+		}
 	}
 	append(&ui.focus_order, entry)
+	if ui.label_focus {
+		ui.label_focus = false
+		if entry.tab && .Disabled not_in node.flags {
+			set_focus(ui, node.id, false)
+		}
+	}
 }
 
 set_focus :: proc(ui: ^Context, id: Id, keyboard: bool) {
+	ui.tab_start = 0
+	ui.focus_orphan = 0
 	if ui.focus != id {
 		ui.focus = id
+		ui.key_press = 0
 		ui.dirty = true
 	}
 	ui.focus_visible = keyboard && id != 0
 	ui.focus_by_key = keyboard
 }
 
-focus :: proc(ui: ^Context, id: Id) {
+// Applied at frame end, and only if id is a live, enabled, focusable element.
+focus :: proc(ui: ^Context, id: Id, prevent_scroll := false) {
+	previous, known := ui.previous[id]
+	if !known {
+		ui.pending_focus = id
+		ui.pending_scroll = !prevent_scroll
+		return
+	}
+	if .Focusable not_in previous.flags || .Disabled in previous.flags || focus_hidden(ui, id) {
+		return
+	}
+
+	if ui.focus != id && !prevent_scroll {
+		ui.reveal = id
+	}
 	set_focus(ui, id, ui.keyboard_mode)
 }
 
@@ -40,8 +70,9 @@ blur :: proc(ui: ^Context) {
 
 mark_stop :: proc(ui: ^Context, id: Id) {
 	for entry_idx := len(ui.focus_order) - 1; entry_idx >= 0; entry_idx -= 1 {
-		if ui.focus_order[entry_idx].id == id {
-			ui.focus_order[entry_idx].stop = true
+		entry := &ui.focus_order[entry_idx]
+		if entry.id == id {
+			entry.stop = true
 			return
 		}
 	}
@@ -50,11 +81,11 @@ mark_stop :: proc(ui: ^Context, id: Id) {
 @(private)
 active_trap :: proc(ui: ^Context) -> Id {
 	best: Id
-	best_order: u64
+	best_opened: u64
 	for layer in ui.layers {
-		if layer.modal && layer.order >= best_order {
+		if layer.modal && (best == 0 || layer.opened >= best_opened) {
 			best = layer.id
-			best_order = layer.order
+			best_opened = layer.opened
 		}
 	}
 	return best
@@ -67,7 +98,10 @@ tab_candidates :: proc(ui: ^Context) -> [dynamic]Focus_Entry {
 
 	for entry in ui.focus_order {
 		if !entry.tab do continue
-		if trap != 0 && !node_inside_layer(ui, entry.node, trap) do continue
+		if trap != 0 && !node_inside_layer(ui, entry.node, trap) {
+			continue
+		}
+		if focus_hidden(ui, entry.id) do continue
 
 		if entry.group != 0 {
 			stop := group_stop(ui, entry.group)
@@ -75,16 +109,102 @@ tab_candidates :: proc(ui: ^Context) -> [dynamic]Focus_Entry {
 		}
 		append(&candidates, entry)
 	}
+
+	// Without Full Keyboard Access, Tab moves only between text fields and lists, as on macOS.
+	if !ui.system.full_keyboard_access {
+		typed := make([dynamic]Focus_Entry, 0, len(candidates), ui.temp)
+		for entry in candidates {
+			node := &ui.nodes[entry.node]
+			#partial switch node.a11y.role {
+			case .Text_Field, .Text_Area, .Password_Field, .Combobox, .Listbox:
+				append(&typed, entry)
+			case:
+				if .Text_Input in node.flags {
+					append(&typed, entry)
+				}
+			}
+		}
+		if len(typed) > 0 do return typed
+	}
 	return candidates
+}
+
+// Zero-size, or inside a zero-size ancestor, as of the last layout.
+focus_hidden :: proc(ui: ^Context, id: Id, rects: ^map[Id]Prev = nil) -> bool {
+	rects := rects
+	if rects == nil {
+		rects = &ui.previous
+	}
+	current := id
+	for depth := 0; current != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
+		entry := rects[current] or_return
+		if entry.rect.w <= 0 || entry.rect.h <= 0 {
+			return true
+		}
+		if .Layer in entry.flags do return false
+
+		current = entry.parent
+	}
+	return false
+}
+
+// The tab stop nearest to a focused element that is gone: walking up its old ancestors,
+// the closest stop before it in the first one that still has any, else the closest after.
+@(private)
+nearest_stop :: proc(ui: ^Context, gone: Id) -> Id {
+	gone_order := -1
+	for id, order_idx in ui.prev_order {
+		if id == gone {
+			gone_order = order_idx
+			break
+		}
+	}
+	if gone_order < 0 do return 0
+
+	candidates := tab_candidates(ui)
+	ancestor := ui.previous[gone].parent
+	for depth := 0; ancestor != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
+		ancestor_idx := find_node(ui, ancestor)
+		if ancestor_idx >= 0 {
+			before, after: Id
+			before_at := -1
+			after_at := len(ui.prev_order)
+			for entry in candidates {
+				if entry.id == gone || !node_inside(ui, entry.node, ancestor_idx) {
+					continue
+				}
+
+				for id, order_idx in ui.prev_order {
+					if id != entry.id do continue
+
+					if order_idx < gone_order && order_idx > before_at {
+						before = id
+						before_at = order_idx
+					}
+					if order_idx > gone_order && order_idx < after_at {
+						after = id
+						after_at = order_idx
+					}
+					break
+				}
+			}
+			if before != 0 do return before
+			if after != 0 do return after
+		}
+		previous := ui.previous[ancestor] or_break
+		if .Layer in previous.flags do break
+
+		ancestor = previous.parent
+	}
+	return 0
 }
 
 @(private)
 node_inside_layer :: proc(ui: ^Context, node: i32, layer: Id) -> bool {
 	node_idx := node
 	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
-		if ui.nodes[node_idx].id == layer {
-			return true
-		}
+		if ui.nodes[node_idx].id == layer do return true
+
 		node_idx = ui.nodes[node_idx].parent
 	}
 	return false
@@ -93,9 +213,8 @@ node_inside_layer :: proc(ui: ^Context, node: i32, layer: Id) -> bool {
 node_inside :: proc(ui: ^Context, node: i32, ancestor: i32) -> bool {
 	node_idx := node
 	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
-		if node_idx == ancestor {
-			return true
-		}
+		if node_idx == ancestor do return true
+
 		node_idx = ui.nodes[node_idx].parent
 	}
 	return false
@@ -108,9 +227,8 @@ group_stop :: proc(ui: ^Context, group: Id) -> Id {
 	for entry in ui.focus_order {
 		if entry.group != group do continue
 
-		if entry.id == ui.focus {
-			return entry.id
-		}
+		if entry.id == ui.focus do return entry.id
+
 		if first == 0 {
 			first = entry.id
 		}
@@ -119,9 +237,8 @@ group_stop :: proc(ui: ^Context, group: Id) -> Id {
 		}
 	}
 
-	if stop != 0 {
-		return stop
-	}
+	if stop != 0 do return stop
+
 	return first
 }
 
@@ -129,18 +246,22 @@ focus_next :: proc(ui: ^Context, backwards: bool) {
 	candidates := tab_candidates(ui)
 	if len(candidates) == 0 do return
 
-	at := -1
+	from := ui.focus
+	if ui.tab_start != 0 {
+		from = ui.tab_start
+	}
+	from_idx := -1
 	for entry, candidate_idx in candidates {
-		if entry.id == ui.focus {
-			at = candidate_idx
+		if entry.id == from {
+			from_idx = candidate_idx
 			break
 		}
 	}
 
-	if at < 0 {
+	if from_idx < 0 {
 		focused_node := -1
 		for entry in ui.focus_order {
-			if entry.id == ui.focus {
+			if entry.id == from {
 				focused_node = int(entry.node)
 			}
 		}
@@ -148,35 +269,91 @@ focus_next :: proc(ui: ^Context, backwards: bool) {
 		if focused_node >= 0 {
 			for entry, candidate_idx in candidates {
 				if int(entry.node) > focused_node {
-					at = candidate_idx - 1
+					from_idx = candidate_idx - 1
 					if backwards {
-						at = candidate_idx
+						from_idx = candidate_idx
 					}
 					break
 				}
 			}
 
-			if at < 0 {
-				at = len(candidates) - 1
+			if from_idx < 0 {
+				from_idx = len(candidates) - 1
 				if backwards {
-					at = 0
+					from_idx = 0
 				}
 			}
 		}
 	}
 
 	next: int
-	if at < 0 {
+	if from_idx < 0 {
 		next = 0
 		if backwards {
 			next = len(candidates) - 1
 		}
 	} else if backwards {
-		next = (at - 1 + len(candidates)) % len(candidates)
+		next = (from_idx - 1 + len(candidates)) % len(candidates)
 	} else {
-		next = (at + 1) % len(candidates)
+		next = (from_idx + 1) % len(candidates)
 	}
 	set_focus(ui, candidates[next].id, true)
+}
+
+@(private)
+pane_of :: proc(ui: ^Context, node: i32) -> i32 {
+	node_idx := ui.nodes[node].parent
+	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
+		parent := &ui.nodes[node_idx]
+		if .Layer in parent.flags do break
+
+		is_pane_role := parent.a11y.role == .Group || parent.a11y.role == .Toolbar
+		if is_pane_role && parent.a11y.label != "" {
+			return node_idx
+		}
+		node_idx = parent.parent
+	}
+	return -1
+}
+
+// F6 on Windows and Linux: focus the first stop of the next labelled group or toolbar.
+focus_pane :: proc(ui: ^Context, backwards: bool) {
+	candidates := tab_candidates(ui)
+	panes := make([dynamic]i32, 0, 8, ui.temp)
+	firsts := make([dynamic]Id, 0, 8, ui.temp)
+	current := -1
+	for entry in candidates {
+		pane := pane_of(ui, entry.node)
+		if pane < 0 do continue
+
+		pane_idx := -1
+		for known, known_idx in panes {
+			if known == pane {
+				pane_idx = known_idx
+			}
+		}
+		if pane_idx < 0 {
+			pane_idx = len(panes)
+			append(&panes, pane)
+			append(&firsts, entry.id)
+		}
+		if entry.id == ui.focus {
+			current = pane_idx
+		}
+	}
+	if len(panes) == 0 do return
+
+	next := 0
+	if current >= 0 {
+		step := 1
+		if backwards {
+			step = len(panes) - 1
+		}
+		next = (current + step) % len(panes)
+	} else if backwards {
+		next = len(panes) - 1
+	}
+	set_focus(ui, firsts[next], true)
 }
 
 Roving :: struct {
@@ -187,26 +364,36 @@ Roving :: struct {
 	home_end:   bool,
 }
 
-roving_begin :: proc(ui: ^Context, group: Id) {
+// With every set, each focusable inside joins the group, as in a toolbar.
+roving_begin :: proc(ui: ^Context, group: Id, every := false) {
 	append(&ui.groups, group)
+	if every {
+		ui.roving_every = group
+	}
 }
 
 roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 	pop(&ui.groups)
+	if ui.roving_every == group {
+		ui.roving_every = 0
+	}
 
 	members := make([dynamic]Focus_Entry, 0, 16, ui.temp)
-	at := -1
+	focus_idx := -1
 	for entry in ui.focus_order {
 		if entry.group != group do continue
 
 		if entry.id == ui.focus {
-			at = len(members)
+			focus_idx = len(members)
 		}
 		append(&members, entry)
 	}
 
-	if at < 0 || len(members) == 0 {
+	if focus_idx < 0 || len(members) == 0 {
 		return 0
+	}
+	if options.typeahead {
+		ui.ime.text = true
 	}
 
 	target := -1
@@ -215,7 +402,7 @@ roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 
 		if event.kind == .Key && event.mods == {} {
 			step := 0
-			#partial switch event.key {
+			#partial switch key_mirrored(ui, event.key) {
 			case .Down:
 				if options.vertical {
 					step = 1
@@ -248,7 +435,7 @@ roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 
 			if step == 0 do continue
 
-			current := at
+			current := focus_idx
 			if target >= 0 {
 				current = target
 			}
@@ -270,7 +457,7 @@ roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 			target = next
 			event.handled = true
 		} else if event.kind == .Text && options.typeahead {
-			current := at
+			current := focus_idx
 			if target >= 0 {
 				current = target
 			}
@@ -283,7 +470,7 @@ roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 		}
 	}
 
-	if target < 0 || target == at {
+	if target < 0 || target == focus_idx {
 		return 0
 	}
 
@@ -292,6 +479,15 @@ roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 }
 
 typeahead_match :: proc(ui: ^Context, members: []Focus_Entry, current: int, typed: string) -> int {
+	labels := make([]string, len(members), ui.temp)
+	for member, member_idx in members {
+		labels[member_idx] = ui.nodes[member.node].a11y.label
+	}
+	return typeahead_index(ui, labels, current, typed)
+}
+
+@(private)
+typeahead_index :: proc(ui: ^Context, labels: []string, current: int, typed: string) -> int {
 	if ui.time - ui.typeahead_time > TYPEAHEAD_RESET {
 		clear(&ui.typeahead)
 	}
@@ -308,7 +504,7 @@ typeahead_match :: proc(ui: ^Context, members: []Focus_Entry, current: int, type
 		}
 	}
 
-	member_count := len(members)
+	member_count := len(labels)
 
 	start := current
 	if same_rune && len(query) > 1 {
@@ -325,11 +521,8 @@ typeahead_match :: proc(ui: ^Context, members: []Focus_Entry, current: int, type
 
 	for k in 0 ..< member_count {
 		member_idx := (start + k) % member_count
-		member_node := ui.nodes[members[member_idx].node]
-		label := strings.to_lower(member_node.a11y.label, ui.temp)
-		if strings.has_prefix(label, key) {
-			return member_idx
-		}
+		label := strings.to_lower(labels[member_idx], ui.temp)
+		if strings.has_prefix(label, key) do return member_idx
 	}
 	return -1
 }

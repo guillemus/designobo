@@ -10,7 +10,15 @@ FONT_EMOJI :: 2
 FONT_FUNNEL :: 3
 
 // The app's answer for other families (Google Fonts, installed fonts).
-family_source: proc(family: string, weight: i32, italic: bool) -> (key: string, synth_italic: bool, ok: bool)
+family_source: proc(
+	family: string,
+	weight: i32,
+	italic: bool,
+) -> (
+	key: string,
+	synth_italic: bool,
+	ok: bool,
+)
 
 families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) {
 	italic_flag: u32 = 0
@@ -45,7 +53,18 @@ families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) {
 				synth_flag = 1
 			}
 
-			append(words, synth_flag, weight_word, 3, u32(file), 0, upright_or_italic, 0, FONT_EMOJI, 0)
+			append(
+				words,
+				synth_flag,
+				weight_word,
+				3,
+				u32(file),
+				0,
+				upright_or_italic,
+				0,
+				FONT_EMOJI,
+				0,
+			)
 		}
 	} else {
 		weight_word := transmute(u32)f32(clamp(request.weight, 100, 900))

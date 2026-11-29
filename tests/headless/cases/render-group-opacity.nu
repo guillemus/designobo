@@ -16,7 +16,7 @@ def near [file: string, r: int, g: int, b: int] {
     count-px $file $"abs\(r*255-($r))<10 && abs\(g*255-($g))<10 && abs\(b*255-($b))<10"
 }
 
-steps focus:off
+steps focus-mode:off
 for zoom in [0.1 0.25 1] {
     let shot = $"(out)/($zoom).png"
     steps $"camon:($index),($zoom)" wait:100 idle $"shot:($shot)"

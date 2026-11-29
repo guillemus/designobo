@@ -42,7 +42,14 @@ font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (Font_Inf
 }
 
 @(private = "file")
-face_info :: proc(library: ft.FT_Library, face: ft.FT_Face, allocator := context.allocator) -> (Font_Info, bool) {
+face_info :: proc(
+	library: ft.FT_Library,
+	face: ft.FT_Face,
+	allocator := context.allocator,
+) -> (
+	Font_Info,
+	bool,
+) {
 	FT_FIXED_ONE :: 65536
 
 	info: Font_Info
@@ -64,7 +71,13 @@ face_info :: proc(library: ft.FT_Library, face: ft.FT_Face, allocator := context
 
 	os2_head: [8]u8
 	os2_read_size := c.ulong(len(os2_head))
-	os2_status := ft.FT_Load_Sfnt_Table(face, c.ulong(hb.hb_tag("OS/2")), 0, raw_data(os2_head[:]), &os2_read_size)
+	os2_status := ft.FT_Load_Sfnt_Table(
+		face,
+		c.ulong(hb.hb_tag("OS/2")),
+		0,
+		raw_data(os2_head[:]),
+		&os2_read_size,
+	)
 	if os2_status == 0 && os2_read_size >= 6 {
 		weight_class := int(os2_head[4]) << 8 | int(os2_head[5])
 		if weight_class >= 1 && weight_class <= 1000 {
@@ -83,7 +96,10 @@ face_info :: proc(library: ft.FT_Library, face: ft.FT_Face, allocator := context
 				axis := &variation.axis[i]
 				if axis.tag == c.ulong(hb.hb_tag("wght")) {
 					info.variable = true
-					info.wght = {f32(axis.minimum) / FT_FIXED_ONE, f32(axis.maximum) / FT_FIXED_ONE}
+					info.wght = {
+						f32(axis.minimum) / FT_FIXED_ONE,
+						f32(axis.maximum) / FT_FIXED_ONE,
+					}
 					info.weight = int(f32(axis.def) / FT_FIXED_ONE)
 				}
 			}
@@ -107,7 +123,14 @@ font_faces :: proc(bytes: []u8, allocator := context.allocator) -> [dynamic]Font
 	count := 1
 	for index := 0; index < count; index += 1 {
 		face: ft.FT_Face
-		if ft.FT_New_Memory_Face(library, raw_data(bytes), c.long(len(bytes)), c.long(index), &face) != 0 {
+		if ft.FT_New_Memory_Face(
+			   library,
+			   raw_data(bytes),
+			   c.long(len(bytes)),
+			   c.long(index),
+			   &face,
+		   ) !=
+		   0 {
 			break
 		}
 		count = int(face.num_faces)
@@ -128,7 +151,12 @@ collection_font :: proc(bytes: []u8, index: int, allocator := context.allocator)
 		if at + 4 > len(bytes) {
 			return -1
 		}
-		return int(bytes[at]) << 24 | int(bytes[at + 1]) << 16 | int(bytes[at + 2]) << 8 | int(bytes[at + 3])
+		return(
+			int(bytes[at]) << 24 |
+			int(bytes[at + 1]) << 16 |
+			int(bytes[at + 2]) << 8 |
+			int(bytes[at + 3]) \
+		)
 	}
 	write_u32 :: proc(out: []u8, at: int, value: int) {
 		out[at] = u8(value >> 24)

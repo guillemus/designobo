@@ -86,7 +86,11 @@ write :: proc(level: runtime.Logger_Level, text: string, to_stderr := true) {
 		return
 	}
 
-	stamp, _ := time.time_to_rfc3339(time.now(), include_nanos = false, allocator = context.temp_allocator)
+	stamp, _ := time.time_to_rfc3339(
+		time.now(),
+		include_nanos = false,
+		allocator = context.temp_allocator,
+	)
 	line := fmt.tprintf("%s %s %s\n", stamp, level_name(level), text)
 	_, _ = os.write_string(state.file, line)
 }
@@ -113,7 +117,8 @@ open_file :: proc() {
 		_ = os.make_directory_all(dir)
 	}
 
-	if info, err := os.stat(file_path, context.temp_allocator); err == nil && info.size > MAX_BYTES {
+	if info, err := os.stat(file_path, context.temp_allocator);
+	   err == nil && info.size > MAX_BYTES {
 		_ = os.rename(file_path, old_path())
 	}
 

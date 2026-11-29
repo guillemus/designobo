@@ -21,6 +21,14 @@ Mod :: enum u8 {
 
 Mods :: bit_set[Mod;u8]
 
+// Where a key sits: the numeric keypad, or the left or right copy of a modifier.
+Key_Location :: enum u8 {
+	Standard,
+	Left,
+	Right,
+	Numpad,
+}
+
 Key :: enum u8 {
 	None,
 	A,
@@ -73,6 +81,7 @@ Key :: enum u8 {
 	End,
 	Page_Up,
 	Page_Down,
+	F2,
 	F10,
 	Comma,
 	Period,
@@ -81,6 +90,10 @@ Key :: enum u8 {
 	Equals,
 	Menu,
 	Insert,
+	F6,
+	Alt,
+	Left_Bracket,
+	Right_Bracket,
 }
 
 Keys :: bit_set[Key;u128]
@@ -95,6 +108,8 @@ Mouse_Button :: enum u8 {
 	Left,
 	Right,
 	Middle,
+	Back,
+	Forward,
 }
 
 Cursor :: enum u8 {
@@ -107,6 +122,9 @@ Cursor :: enum u8 {
 	Resize_EW,
 	Resize_NS,
 	Not_Allowed,
+	Crosshair,
+	Resize_NWSE,
+	Resize_NESW,
 }
 
 Fit :: enum u8 {
@@ -190,6 +208,8 @@ pad :: proc(x, y: f32) -> Pad {
 Position :: enum u8 {
 	Flow,
 	Absolute,
+	// In flow, but held at the top of the nearest scroll area until its parent's end pushes it out.
+	Sticky,
 }
 
 Side :: enum u8 {
@@ -256,6 +276,11 @@ Text_Style :: struct {
 	dir:         Text_Dir,
 }
 
+Material :: enum u8 {
+	None,
+	Sidebar,
+}
+
 Box :: struct {
 	dir:           Dir,
 	width:         Size,
@@ -274,6 +299,8 @@ Box :: struct {
 	row_gap:       f32,
 	fill_min:      f32,
 	fill:          Color,
+	// Shows the system material instead of fill where the host offers it (Config.vibrancy).
+	material:      Material,
 	gradient:      Gradient,
 	image:         string,
 	fit:           Fit,
@@ -302,6 +329,8 @@ Box :: struct {
 	focusable:     bool,
 	select_text:   bool,
 	disabled:      bool,
+	// Painted but hidden from AT, with everything inside it.
+	hidden:        bool,
 	cursor:        Cursor,
 	key:           u64,
 }
@@ -323,6 +352,7 @@ Result :: struct {
 	selected:       bool,
 	open:           bool,
 	by_key:         bool,
+	long_pressed:   bool,
 }
 
 Region :: struct {
@@ -333,7 +363,11 @@ Region :: struct {
 	went_down:    [Mouse_Button]bool,
 	went_up:      [Mouse_Button]bool,
 	wheel:        Vec2,
+	// The wheel came from a trackpad or Magic Mouse in pixels, not mouse notches: pan by it as is.
+	precise:      bool,
 	zoom:         f32,
+	// The pinch gesture's phase this frame; a cancelled one's zoom undoes it.
+	pinch:        Pinch_Phase,
 	mods:         Mods,
 }
 
@@ -350,13 +384,16 @@ linear_gradient :: proc(angle: f32, colors: ..Color) -> Gradient {
 		angle = angle,
 		count = u32(min(len(colors), MAX_GRADIENT_STOPS)),
 	}
+
 	for stop_idx in 0 ..< int(gradient.count) {
 		pos: f32 = 0
 		if gradient.count > 1 {
 			pos = f32(stop_idx) / f32(gradient.count - 1)
 		}
+
 		gradient.stops[stop_idx] = {pos, colors[stop_idx]}
 	}
+
 	return gradient
 }
 
@@ -366,6 +403,7 @@ gradient_stops :: proc(angle: f32, stops: ..Gradient_Stop) -> Gradient {
 		count = u32(min(len(stops), MAX_GRADIENT_STOPS)),
 	}
 	copy(gradient.stops[:gradient.count], stops)
+
 	return gradient
 }
 
@@ -378,6 +416,7 @@ rect_intersect :: proc(a, b: Rect) -> Rect {
 	y0 := max(a.y, b.y)
 	x1 := min(a.x + a.w, b.x + b.w)
 	y1 := min(a.y + a.h, b.y + b.h)
+
 	return {x0, y0, max(0, x1 - x0), max(0, y1 - y0)}
 }
 

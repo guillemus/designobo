@@ -95,7 +95,7 @@ def "main stop" [] {
 
 def stop [--quiet] {
     let d = dir
-    let said = ^$app ctl caption: stop quit | complete | get stdout | without-done
+    let said = ^$app ctl caption: record-stop quit | complete | get stdout | without-done
     if not $quiet { say $said }
     let pid = open --raw $"($d)/pid" | str trim | into int
     for _ in 1..500 {
@@ -105,7 +105,7 @@ def stop [--quiet] {
     rm -f (current) $"($d)/pid"
     if $quiet { return }
     if ($"($d)/video.mp4" | path exists) {
-        let errors = open --raw $"($d)/video.log" | lines | where { str contains "error: " } | length
+        let errors = open --raw $"($d)/video.log" | lines | where { str contains "FAIL " } | length
         print $"video  ($d)/video.mp4"
         print $"sheet  ($d)/video-sheet.png"
         print $"log    ($d)/video.log \(($errors) errors)"

@@ -15,6 +15,7 @@ Ramps :: struct {
 	full:    proc(ramps: ^Ramps),
 	rows:    map[u64]u16,
 	next:    int,
+	gen:     u64,
 	pixels:  [RAMP_WIDTH * 4]u8,
 }
 
@@ -31,6 +32,7 @@ ramps_destroy :: proc(ramps: ^Ramps) {
 ramps_reset :: proc(ramps: ^Ramps) {
 	clear(&ramps.rows)
 	ramps.next = 0
+	ramps.gen += 1
 }
 
 ramp_row :: proc(renderer: ^Renderer, ramps: ^Ramps, gradient: ^Gradient) -> u16 {

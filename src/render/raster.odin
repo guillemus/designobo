@@ -29,7 +29,11 @@ scratch: struct {
 }
 
 glyph_outline :: proc(font: ^Font, glyph: u32) -> (Outline, bool) {
-	load_flags: i32 = ft.FT_LOAD_NO_SCALE | ft.FT_LOAD_NO_HINTING | ft.FT_LOAD_NO_BITMAP | ft.FT_LOAD_IGNORE_TRANSFORM
+	load_flags: i32 =
+		ft.FT_LOAD_NO_SCALE |
+		ft.FT_LOAD_NO_HINTING |
+		ft.FT_LOAD_NO_BITMAP |
+		ft.FT_LOAD_IGNORE_TRANSFORM
 	load_error := ft.FT_Load_Glyph(font.face, c.uint(glyph), load_flags)
 	if load_error != 0 {
 		return {}, false
@@ -74,7 +78,12 @@ outline_box :: proc(glyph: Outline, scale, shift_x: f32) -> Cell_Box {
 
 // Rasterises into the w*h cell at (x, y) of the page; (x0, y0) is the cell's top-left relative to
 // the pen.
-raster_outline :: proc(page: ^Shelf_Page, glyph: Outline, scale, shift_x: f32, x0, y0, x, y, w, h: i32) {
+raster_outline :: proc(
+	page: ^Shelf_Page,
+	glyph: Outline,
+	scale, shift_x: f32,
+	x0, y0, x, y, w, h: i32,
+) {
 	source := glyph.outline
 	point_count := int(source.n_points)
 	if scratch.points.allocator.procedure == nil {

@@ -45,22 +45,22 @@ run = "./msl.nu"
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
+run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true -define:DESIGNOBO_DEV=true \"$LINK\""
+run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true -define:DESIGNOBO_DEV=true \"$LINK\""
 
 [tasks."build:fast"]
 description = "Build optimized, with the dev keys, into build/designobo-fast"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -out:build/designobo-fast -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_DEV=true \"$LINK\""
+run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-fast -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_DEV=true \"$LINK\""
 
 [tasks."build:trace"]
 description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -out:build/designobo-trace -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_TRACE=true \"$LINK\""
+run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-trace -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_TRACE=true \"$LINK\""
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
@@ -95,7 +95,7 @@ run = "tools/dev.nu"
 description = "Type-check the app, the CSS test, tools/motion and the Nu scripts, and check the shader is current"
 depends = ["build:sqlite"]
 run = [
-  "odin check src $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
+  "odin check src $COLLECTIONS -define:DUI_TEST=true -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "src/render/msl.nu --check",
@@ -227,7 +227,7 @@ run = "tests/board.nu"
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
 depends = ["build:sqlite", "build:shader"]
-run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src $COLLECTIONS -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
+run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
 
 [tasks."test:e2e-asan"]
 description = "Run the end-to-end session on the sanitizer build; fails on any report"

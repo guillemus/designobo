@@ -11,6 +11,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
+import "libs:dui"
 
 @(private = "file")
 trace_file: ^libc.FILE
@@ -58,7 +59,7 @@ trace: struct {
 }
 
 Trace_Unit :: struct {
-	kind:   render.Unit_Kind,
+	kind:   dui.Unit_Kind,
 	ms:     f32,
 	weight: i32,
 }
@@ -88,7 +89,7 @@ trace_init :: proc() {
 	render.probe_start()
 	prof.start()
 	trace.units = make([dynamic]Trace_Unit, 0, 4096, runtime.heap_allocator())
-	render.scheduler.trace = proc(kind: render.Unit_Kind, ms: f64, weight: int) {
+	render.sched.trace = proc(kind: dui.Unit_Kind, ms: f64, weight: int) {
 		append(&trace.units, Trace_Unit{kind, f32(ms), i32(weight)})
 	}
 }
@@ -142,7 +143,9 @@ trace_visit :: proc(page: i64) {
 
 	started_ms := render.real_ms()
 	trace.visit += 1
-	trace_write(fmt.tprintf("visit\t%.3f\t%d\t%d\t%d\n", wall_ms(), trace.visit, page, len(app.frames)))
+	trace_write(
+		fmt.tprintf("visit\t%.3f\t%d\t%d\t%d\n", wall_ms(), trace.visit, page, len(app.frames)),
+	)
 	trace.spent += render.real_ms() - started_ms
 }
 
@@ -231,7 +234,8 @@ trace_probe :: proc() {
 		y := probed.rect.y * reuse_transform[0] + reuse_transform[2]
 		w := probed.rect.w * reuse_transform[0]
 		h := probed.rect.h * reuse_transform[0]
-		outside_view := x >= view_x + view_w || y >= view_y + view_h || x + w <= view_x || y + h <= view_y
+		outside_view :=
+			x >= view_x + view_w || y >= view_y + view_h || x + w <= view_x || y + h <= view_y
 		if outside_view {
 			continue
 		}
@@ -268,7 +272,15 @@ trace_probe :: proc() {
 			if traced_screen.ever {
 				counts.regressed += 1
 				if !traced_screen.flat {
-					trace_write(fmt.tprintf("lost\t%.3f\t%d\t%d\t%.1f\n", wall_ms(), trace.visit, id, distance))
+					trace_write(
+						fmt.tprintf(
+							"lost\t%.3f\t%d\t%d\t%.1f\n",
+							wall_ms(),
+							trace.visit,
+							id,
+							distance,
+						),
+					)
 				}
 			} else {
 				counts.never += 1
@@ -358,7 +370,9 @@ trace_firsts :: proc() {
 	now_ms := wall_ms()
 	waiting := len(trace.flat_distances) + len(trace.newly_drawn)
 	for drawn in trace.newly_drawn {
-		rank := count_below(trace.flat_distances[:], drawn.distance) + count_below(new_distances, drawn.distance)
+		rank :=
+			count_below(trace.flat_distances[:], drawn.distance) +
+			count_below(new_distances, drawn.distance)
 		closer := count_below(trace.flat_distances[:], drawn.distance * TRACE_CLOSER)
 		trace_write(
 			fmt.tprintf(
@@ -406,7 +420,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 		trace_write(
 			fmt.tprintf(
 				"meta\t%.3f\t%.0f\t%.0f\t%.2f\n",
-				1000 / render.scheduler.period,
+				1000 / render.sched.period,
 				platform.state.w,
 				platform.state.h,
 				platform.state.density,
@@ -458,8 +472,8 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 			builds,
 			render.state.stats.instances,
 			prof.footprint(),
-			render.scheduler.last_spent,
-			bit(render.scheduler.last_busy),
+			render.sched.last_spent,
+			bit(render.sched.last_busy),
 		),
 	)
 
@@ -498,7 +512,13 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 	if len(trace.units) > 0 {
 		unit_lines := strings.builder_make(0, len(trace.units) * 32, context.temp_allocator)
 		for unit in trace.units {
-			fmt.sbprintf(&unit_lines, "unit\t%s\t%.4f\t%d\n", render.unit_kinds[unit.kind].name, unit.ms, unit.weight)
+			fmt.sbprintf(
+				&unit_lines,
+				"unit\t%s\t%.4f\t%d\n",
+				dui.unit_kinds[unit.kind].name,
+				unit.ms,
+				unit.weight,
+			)
 		}
 
 		trace_write(strings.to_string(unit_lines))

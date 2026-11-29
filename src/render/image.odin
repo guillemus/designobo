@@ -1,97 +1,64 @@
 package renderer
 
+import "app:applog"
+import "app:prof"
+import "base:runtime"
 import "core:math"
-import "core:strings"
+import "libs:dui"
 
-Image_State :: enum u8 {
-	Idle,
-	Loading,
-	Ready,
-	Failed,
+Image :: dui.Cached_Image
+
+images_init :: proc(allocator: runtime.Allocator) {
+	cache := &state.images
+	dui.image_cache_init(cache, image_upload, image_release_texture, nil, &state.decoder)
+	cache.list = make([dynamic]dui.Cached_Image, 0, 64, allocator)
+	cache.ids = make(map[string]int, 64, allocator)
+	cache.free = make([dynamic]int, 0, 16, allocator)
+	cache.shrink = 8
+	cache.source = image_source
+	state.decoder.thread_context = applog.thread_context()
+	state.image_used = make([dynamic]bool, 0, 64, allocator)
 }
 
-IMAGE_BUDGET_DEFAULT :: 256 << 20
-IMAGE_MIN_PX :: 128
-IMAGE_MAX_PX :: 8192
+@(private = "file")
+image_upload :: proc(_: rawptr, decoded: ^dui.Decoded) -> u32 {
+	return host_image_texture(decoded^)
+}
 
-Image :: struct {
-	url:        string,
-	texture:    u32,
-	w, h:       i32,
-	natural_w:  i32,
-	natural_h:  i32,
-	state:      Image_State,
-	used:       bool, // sweep mark
-	orphan:     bool, // released while loading; freed when the load answers
-	limit:      i32, // longest side the host was asked to decode to
-	upgrading:  bool, // reloading at another size; the current texture keeps being drawn
-	last_frame: u64,
-	// The largest size it's drawn at this frame and the last: an image drawn at two sizes
-	// would otherwise reload at one, then the other, every frame.
-	need:       f32,
-	need_last:  f32,
-	need_frame: u64,
-	ticket:     u32,
+@(private = "file")
+image_release_texture :: proc(_: rawptr, texture: u32) {
+	gpu_delete_texture(texture)
+}
+
+@(private = "file")
+image_source :: proc(url: string, allocator: runtime.Allocator) -> ([]u8, bool) {
+	@(thread_local)
+	labelled: bool
+	if !labelled {
+		prof.thread_label("decode")
+		labelled = true
+	}
+	if host.image_source == nil do return nil, false
+
+	context.allocator = allocator
+	bytes := host.image_source(url)
+	return bytes, bytes != nil
 }
 
 image_intern :: proc(url: string) -> int {
-	if existing_id, ok := state.image_ids[url]; ok {
-		state.images[existing_id].orphan = false
-		state.images[existing_id].used = true
-		return existing_id
-	}
-
-	owned_url := strings.clone(url, state.allocator)
-	new_image := Image {
-		url  = owned_url,
-		used = true,
-	}
-
-	id: int
-	if free_count := len(state.image_free); free_count > 0 {
-		id = state.image_free[free_count - 1]
-		pop(&state.image_free)
-		state.images[id] = new_image
-	} else {
-		id = len(state.images)
-		append(&state.images, new_image)
-	}
-
-	state.image_ids[owned_url] = id
+	context.allocator = state.allocator
+	id := dui.image_cache_intern(&state.images, url)
+	if id >= len(state.image_used) do resize(&state.image_used, id + 1)
+	state.image_used[id] = true
 	return id
 }
 
 // Images load lazily the first time they are drawn, so off-screen frames fetch nothing.
 // box_w/box_h is the box the image is drawn into in device px, which sizes the decode.
 image_request :: proc(id: int, box_w, box_h: f32, fit: Image_Fit) -> ^Image {
-	image := &state.images[id]
-	image.last_frame = state.frame_index
-
-	switch image.state {
-	case .Idle:
-		image.state = .Loading
-		image.limit = image_limit(max(box_w, box_h))
-		image_load(id, image)
-	case .Ready:
-		if image.need_frame != state.frame_index {
-			image.need_last = image.need
-			image.need = 0
-			image.need_frame = state.frame_index
-		}
-		drawn_px := image_drawn_px(image, box_w, box_h, fit)
-		image.need = max(image.need, drawn_px)
-	case .Loading, .Failed:
-	}
-
+	image := &state.images.list[id]
+	dui.image_cache_draw(&state.images, id, image_drawn_px(image, box_w, box_h, fit))
 	return image
-}
-
-image_limit :: proc(px: f32) -> i32 {
-	limit := i32(IMAGE_MIN_PX)
-	for limit < IMAGE_MAX_PX && f32(limit) < px * 2 {
-		limit *= 2
-	}
-	return limit
 }
 
 // Longest side of the whole image as drawn in a box_w*box_h box, in device px.
@@ -115,151 +82,31 @@ image_drawn_px :: proc(image: ^Image, box_w, box_h: f32, fit: Image_Fit) -> f32 
 	return max(box_w, box_h)
 }
 
-images_retune :: proc() {
-	for &image, id in state.images {
-		needed_this_frame := image.need_frame == state.frame_index
-		if image.state == .Ready && !image.upgrading && needed_this_frame {
-			image_retune(id, &image)
-		}
-	}
-}
+// Uploads finished decodes as the frame's image budget allows.
+images_poll :: proc() -> (arrived: bool) {
+	for dui.sched_room(sched, dui.UNIT_IMAGE, dui.decode_next_weight(&state.decoder)) {
+		decoded := dui.decode_take_one(&state.decoder) or_break
 
-image_retune :: proc(id: int, image: ^Image) {
-	have := f32(max(image.w, image.h))
-	need := max(image.need, image.need_last)
-	limit := image_limit(need)
-	capped := i32(have) + 1 >= image.limit
-	grow := capped && limit > image.limit
-	shrink := have >= IMAGE_MIN_PX * 4 && have >= need * 8 && limit < image.limit
-
-	if !grow && !shrink {
-		return
-	}
-
-	image.upgrading = true
-	image.limit = limit
-	image_load(id, image)
-}
-
-image_load :: proc(id: int, image: ^Image) {
-	state.image_ticket += 1
-	image.ticket = state.image_ticket
-	host_image_load(i32(id), image.ticket, image.url, image.limit)
-}
-
-on_image_loaded :: proc(id: int, ticket: u32, texture: u32, w, h: i32, natural: [2]i32) {
-	state.loads += 1
-
-	is_stale := id < 0 || id >= len(state.images) || state.images[id].ticket != ticket
-	if is_stale {
-		if texture != 0 {
-			gpu_delete_texture(texture)
-		}
-		return
-	}
-
-	image := &state.images[id]
-	if natural.x > 0 && natural.y > 0 {
-		image.natural_w = natural.x
-		image.natural_h = natural.y
-	}
-	if image.upgrading && image.state == .Ready {
-		image.upgrading = false
-		if texture != 0 {
-			gpu_delete_texture(image.texture)
-			state.image_bytes -= image_bytes(image)
-			image.texture = texture
-			image.w = w
-			image.h = h
-			state.image_bytes += image_bytes(image)
+		arrived = true
+		state.loads += 1
+		weight := dui.decoded_weight(decoded)
+		id := int(decoded.image)
+		if id >= 0 &&
+		   id < len(state.images.list) &&
+		   state.images.list[id].ticket == decoded.ticket {
+			scene_moved()
 		}
 
-		if image.orphan {
-			image_release(id)
-		}
-
-		scene_moved()
-		return
+		dui.sched_unit_begin(sched, dui.UNIT_IMAGE)
+		dui.image_cache_arrive(&state.images, &decoded)
+		dui.sched_unit_end(sched, weight)
 	}
-
-	if image.state != .Loading {
-		if texture != 0 {
-			gpu_delete_texture(texture)
-		}
-		return
-	}
-
-	if texture == 0 {
-		image.state = .Failed
-	} else {
-		image.texture = texture
-		image.w = w
-		image.h = h
-		image.state = .Ready
-		state.image_bytes += image_bytes(image)
-	}
-
-	if image.orphan {
-		image_release(id)
-	}
-
-	scene_moved()
-}
-
-// Texture bytes including the mip chain.
-image_bytes :: #force_inline proc(image: ^Image) -> int {
-	return int(image.w) * int(image.h) * 4 * 4 / 3
-}
-
-image_unload :: proc(image: ^Image) {
-	if image.state == .Ready {
-		gpu_delete_texture(image.texture)
-		state.image_bytes -= image_bytes(image)
-	}
-
-	image.texture = 0
-	image.w = 0
-	image.h = 0
-	image.state = .Idle
-	image.upgrading = false
+	return arrived
 }
 
 image_release :: proc(id: int) {
-	image := &state.images[id]
-	if image.state == .Loading || image.upgrading {
-		image.orphan = true
-		return
-	}
-
-	image_unload(image)
-	delete_key(&state.image_ids, image.url)
-	delete(image.url, state.allocator)
-	image^ = {}
-	append(&state.image_free, id)
-}
-
-// Least recently drawn images give their textures back until the budget holds again; they
-// reload (from the HTTP cache, usually) when they become visible. Images drawn in the last two
-// frames are kept so a frame never loses what it shows.
-images_enforce_budget :: proc() {
-	for state.image_bytes > state.image_budget {
-		oldest := -1
-
-		for &image, i in state.images {
-			drawn_recently := image.last_frame + 2 > state.frame_index
-			older_than_oldest := oldest < 0 || image.last_frame < state.images[oldest].last_frame
-			if image.state == .Ready && !drawn_recently && older_than_oldest {
-				oldest = i
-			}
-		}
-
-		if oldest < 0 {
-			return
-		}
-
-		image_unload(&state.images[oldest])
-		state.stats.images_evicted += 1
-	}
+	context.allocator = state.allocator
+	dui.image_cache_forget(&state.images, id)
 }
 
 // UV rect mapping the node box onto the image. Contain yields coordinates outside [0, 1],
@@ -307,7 +154,7 @@ fit_uv :: proc(fit: Image_Fit, pos: [2]f32, box_w, box_h: f32, image_w, image_h:
 }
 
 bg_tile :: proc(node: ^Node, image: ^Image) -> [2]f32 {
-	natural := [2]f32{f32(image.natural_w), f32(image.natural_h)}
+	natural := [2]f32{f32(image.size.x), f32(image.size.y)}
 	if natural.x <= 0 || natural.y <= 0 {
 		natural = {f32(image.w), f32(image.h)}
 	}
@@ -336,7 +183,12 @@ bg_tile :: proc(node: ^Node, image: ^Image) -> [2]f32 {
 
 tile_uv :: proc(node: ^Node, tile: [2]f32) -> [4]f32 {
 	offset := ([2]f32{node.box.w, node.box.h} - tile) * node.image_pos
-	return {-offset.x / tile.x, -offset.y / tile.y, (node.box.w - offset.x) / tile.x, (node.box.h - offset.y) / tile.y}
+	return {
+		-offset.x / tile.x,
+		-offset.y / tile.y,
+		(node.box.w - offset.x) / tile.x,
+		(node.box.h - offset.y) / tile.y,
+	}
 }
 
 snap_image :: proc(instance: ^Instance, image_w, image_h: i32) {

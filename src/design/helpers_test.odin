@@ -92,7 +92,12 @@ id_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_loca
 	return base_of(node).id
 }
 
-text_with :: proc(t: ^testing.T, doc: Document, content: string, loc := #caller_location) -> ^Text {
+text_with :: proc(
+	t: ^testing.T,
+	doc: Document,
+	content: string,
+	loc := #caller_location,
+) -> ^Text {
 	found: ^Text
 
 	for visited in all_nodes(doc.root) {
@@ -120,7 +125,15 @@ warning_lines :: proc(warnings: []Warning) -> string {
 
 expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #caller_location) {
 	if len(got) != len(want) {
-		testing.expectf(t, false, "got %d warnings, want %d:\n%s", len(got), len(want), warning_lines(got), loc = loc)
+		testing.expectf(
+			t,
+			false,
+			"got %d warnings, want %d:\n%s",
+			len(got),
+			len(want),
+			warning_lines(got),
+			loc = loc,
+		)
 		return
 	}
 
@@ -139,13 +152,23 @@ expect_warnings :: proc(t: ^testing.T, got: []Warning, want: []string, loc := #c
 }
 
 // must_store is a document as the database keeps it; stored_again is it read back.
-must_store :: proc(t: ^testing.T, doc: Document, library: ^Library = nil, loc := #caller_location) -> string {
+must_store :: proc(
+	t: ^testing.T,
+	doc: Document,
+	library: ^Library = nil,
+	loc := #caller_location,
+) -> string {
 	stored, err := store_frame(doc, library)
 	ok_or_fail(t, err, loc)
 	return fmt.tprintf("%s\nnext %d", stored.html, stored.next_id)
 }
 
-stored_again :: proc(t: ^testing.T, doc: Document, library: ^Library = nil, loc := #caller_location) -> Document {
+stored_again :: proc(
+	t: ^testing.T,
+	doc: Document,
+	library: ^Library = nil,
+	loc := #caller_location,
+) -> Document {
 	stored, err := store_frame(doc, library)
 	ok_or_fail(t, err, loc)
 

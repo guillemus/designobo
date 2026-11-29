@@ -19,13 +19,18 @@ IMAGE_FALLBACK_SIZE :: 100
 
 group_of :: proc(prop, value: string) -> Prop_Group {
 	switch {
-	case prop == "gap" || prop == "flex-flow" || strings.has_prefix(prop, "place-") && prop != "place-self":
+	case prop == "gap" ||
+	     prop == "flex-flow" ||
+	     strings.has_prefix(prop, "place-") && prop != "place-self":
 		return .Layout
 	case TEXT_PROPS[prop] || prop == "line-clamp" || prop == "text-overflow":
 		return .Text
 	case prop == "display":
 		display := lower(value)
-		if display == "flex" || display == "inline-flex" || display == "grid" || display == "inline-grid" {
+		if display == "flex" ||
+		   display == "inline-flex" ||
+		   display == "grid" ||
+		   display == "inline-grid" {
 			return .Layout
 		}
 
@@ -139,7 +144,10 @@ border_has_style :: proc(border: Border_Side) -> bool {
 // style_has_box reports paint or spacing that a text node cannot carry.
 style_has_box :: proc(style: ^Style) -> bool {
 	has_spacing_or_paint :=
-		style.padding != {} || len(style.shadows) > 0 || style.bg_image != "" || border_visible(style.outline)
+		style.padding != {} ||
+		len(style.shadows) > 0 ||
+		style.bg_image != "" ||
+		border_visible(style.outline)
 	if has_spacing_or_paint {
 		return true
 	}
@@ -169,7 +177,8 @@ offset :: proc(value: Maybe(f64), border: f64) -> Maybe(f64) {
 
 apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Scope) {
 	base.absolute = style.position == "absolute"
-	has_offsets := style.left != nil || style.top != nil || style.right != nil || style.bottom != nil
+	has_offsets :=
+		style.left != nil || style.top != nil || style.right != nil || style.bottom != nil
 	if !base.absolute && has_offsets {
 		warn(
 			scope,
@@ -184,7 +193,13 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.z = style.z_index
 	base.isolate = style.isolate
 	if parent.layout == .None && !base.absolute && base.margin != {} {
-		warn(scope, "margin", "", "margins have no effect on the frame itself", "use padding inside it")
+		warn(
+			scope,
+			"margin",
+			"",
+			"margins have no effect on the frame itself",
+			"use padding inside it",
+		)
 		base.margin = {}
 	}
 	if parent.inline {
@@ -199,7 +214,13 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		base.origin = nil
 	}
 	if parent.layout == .None && !base.absolute && len(base.transforms) > 0 {
-		warn(scope, "transform", "", "transforms have no effect on the frame itself", "move or resize the frame")
+		warn(
+			scope,
+			"transform",
+			"",
+			"transforms have no effect on the frame itself",
+			"move or resize the frame",
+		)
 		base.transforms = nil
 		base.origin = nil
 	}
@@ -316,7 +337,8 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		}
 	}
 
-	inline_in_column := parent.inline && !base.absolute && parent.layout == .Column && base.w.mode != .Fixed
+	inline_in_column :=
+		parent.inline && !base.absolute && parent.layout == .Column && base.w.mode != .Fixed
 	if !align_set && inline_in_column {
 		switch parent.inherit.typo.text_align {
 		case .Left:
@@ -433,7 +455,8 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 		case "100% 100%":
 			fill.fit = .Fill
 		case:
-			if size, pct, size_ok := background_size(style.bg_size, style.inherit.typo.font_size); size_ok {
+			if size, pct, size_ok := background_size(style.bg_size, style.inherit.typo.font_size);
+			   size_ok {
 				fill.sized = true
 				fill.size = size
 				fill.size_pct = pct
@@ -534,7 +557,13 @@ check_image_url :: proc(src, prop: string, scope: Scope) {
 		}
 	}
 
-	warn(scope, prop, src, "images need an absolute URL", "upload the image with upload_file and use its URL")
+	warn(
+		scope,
+		prop,
+		src,
+		"images need an absolute URL",
+		"upload the image with upload_file and use its URL",
+	)
 }
 
 style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Stroke) {
@@ -575,13 +604,25 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 	if visible {
 		for side_style in styles[1:] {
 			if side_style != styles[0] {
-				warn(scope, "border-style", "", "borders have one style; the first side's style was used", "")
+				warn(
+					scope,
+					"border-style",
+					"",
+					"borders have one style; the first side's style was used",
+					"",
+				)
 				break
 			}
 		}
 
 		if border_visible(style.outline) {
-			warn(scope, "outline", "", "a node with a border cannot also have an outline; the outline was dropped", "")
+			warn(
+				scope,
+				"outline",
+				"",
+				"a node with a border cannot also have an outline; the outline was dropped",
+				"",
+			)
 		}
 
 		stroke := Stroke {
@@ -655,11 +696,24 @@ stroke_style :: proc(style, prop: string, scope: Scope) -> Stroke_Style {
 		return .Dotted
 	}
 
-	warn(scope, prop, style, "only solid, dashed and dotted borders are supported; drawn solid", "")
+	warn(
+		scope,
+		prop,
+		style,
+		"only solid, dashed and dotted borders are supported; drawn solid",
+		"",
+	)
 	return .Solid
 }
 
-style_corners :: proc(style: ^Style, size: Maybe(Dimensions), scope: Scope) -> (radius: Corners, radius_y: Corners) {
+style_corners :: proc(
+	style: ^Style,
+	size: Maybe(Dimensions),
+	scope: Scope,
+) -> (
+	radius: Corners,
+	radius_y: Corners,
+) {
 	elliptical := false
 	for raw, i in style.radius {
 		if raw == "" {
@@ -732,7 +786,16 @@ is_percent_value :: proc(value: string) -> bool {
 	return ok
 }
 
-corner_px :: proc(style: ^Style, raw: string, size: Maybe(Dimensions), vertical: bool, scope: Scope) -> (f64, bool) {
+corner_px :: proc(
+	style: ^Style,
+	raw: string,
+	size: Maybe(Dimensions),
+	vertical: bool,
+	scope: Scope,
+) -> (
+	f64,
+	bool,
+) {
 	if percent, ok := is_percent(raw); ok {
 		if box_size, known := size.?; known {
 			side := box_size.h if vertical else box_size.w
@@ -776,12 +839,24 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 		box.layout = .Grid
 		apply_grid(style, box)
 	} else if has_align_content && style.wrap && align_content != .Start {
-		warn(scope, "align-content", "", "align-content is not supported on wrapping rows", "use align-items and gap")
+		warn(
+			scope,
+			"align-content",
+			"",
+			"align-content is not supported on wrapping rows",
+			"use align-items and gap",
+		)
 	}
 
 	box.wrap = style.wrap && box.layout == .Row
 	if style.wrap && box.layout == .Column {
-		warn(scope, "flex-wrap", "wrap", "only rows wrap", "use flex-direction: row with flex-wrap: wrap")
+		warn(
+			scope,
+			"flex-wrap",
+			"wrap",
+			"only rows wrap",
+			"use flex-direction: row with flex-wrap: wrap",
+		)
 	}
 
 	row_gap, has_row := style.row_gap.?
@@ -944,7 +1019,13 @@ check_ellipsis :: proc(style: ^Style, is_text: bool, scope: Scope) {
 	}
 }
 
-apply_image :: proc(style: ^Style, image: ^Image, parent: Parent_Context, intrinsic: [2]Maybe(f64), scope: Scope) {
+apply_image :: proc(
+	style: ^Style,
+	image: ^Image,
+	parent: Parent_Context,
+	intrinsic: [2]Maybe(f64),
+	scope: Scope,
+) {
 	apply_base(style, &image.base, parent, scope)
 	leaf_percent(style, &image.base, scope)
 
@@ -1030,7 +1111,9 @@ fix_leaf_size :: proc(
 			scope,
 			"width/height",
 			"",
-			strings.concatenate({"the size could not be determined; ", css_format_number(fallback), "px was used"}),
+			strings.concatenate(
+				{"the size could not be determined; ", css_format_number(fallback), "px was used"},
+			),
 			"set width and height in px, or width: 100% with aspect-ratio inside a parent of known width",
 		)
 

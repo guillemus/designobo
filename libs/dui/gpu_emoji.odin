@@ -23,9 +23,7 @@ emoji_glyph :: proc(
 	size, bucket := glyph_bucket(min(em, EMOJI_MAX_PX))
 	key := u64(face_idx) << 48 | u64(glyph) << 32 | u64(bucket)
 	if cached, found := atlas.entries[key]; found {
-		if cached.page == NO_CELL {
-			return {}, false, false
-		}
+		if cached.page == NO_CELL do return {}, false, false
 
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
@@ -52,8 +50,10 @@ emoji_glyph :: proc(
 	scale := size * face.em_per_unit
 	left := i32(math.round(f32(extents.x_bearing) * scale))
 	top := i32(math.round(f32(extents.y_bearing) * scale))
-	w := min(i32(math.round(f32(extents.width) * scale)), ATLAS_SIZE)
-	h := min(i32(math.round(f32(-extents.height) * scale)), ATLAS_SIZE)
+	full_w := i32(math.round(f32(extents.width) * scale))
+	full_h := i32(math.round(f32(-extents.height) * scale))
+	w := min(full_w, ATLAS_SIZE)
+	h := min(full_h, ATLAS_SIZE)
 	if w <= 0 || h <= 0 {
 		atlas.entries[key] = Glyph_Entry {
 			page = NO_CELL,
@@ -91,9 +91,7 @@ emoji_glyph :: proc(
 	defer delete(pixels, heap)
 
 	page_idx, x, y, allocated := shelf_alloc(renderer, atlas, w, h)
-	if !allocated {
-		return {}, false, false
-	}
+	if !allocated do return {}, false, false
 
 	cell_pixels := pixels
 	if png_w != int(w) || png_h != int(h) {
@@ -107,8 +105,8 @@ emoji_glyph :: proc(
 	page := &atlas.pages[page_idx]
 	row_bytes := int(w) * 4
 	for row in 0 ..< int(h) {
-		at := ((int(y) + row) * int(page.size) + int(x)) * 4
-		copy(page.data[at:][:row_bytes], cell_pixels[row * row_bytes:][:row_bytes])
+		row_start := ((int(y) + row) * int(page.size) + int(x)) * 4
+		copy(page.data[row_start:][:row_bytes], cell_pixels[row * row_bytes:][:row_bytes])
 	}
 	page.dirty_y0 = min(page.dirty_y0, y)
 	page.dirty_y1 = max(page.dirty_y1, y + h)

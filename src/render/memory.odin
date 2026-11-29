@@ -41,7 +41,12 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	}
 
 	seen := make(map[u32]bool, context.temp_allocator)
-	report_shelf :: proc(out: ^[dynamic]Mem_Line, seen: ^map[u32]bool, name: string, shelf: ^Shelf_Pages) {
+	report_shelf :: proc(
+		out: ^[dynamic]Mem_Line,
+		seen: ^map[u32]bool,
+		name: string,
+		shelf: ^Shelf_Pages,
+	) {
 		shelf_bytes := 0
 		for page in shelf.pages {
 			shelf_bytes += texture_bytes(page.texture)
@@ -106,7 +111,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 
 	image_bytes := 0
 	image_count := 0
-	for image in state.images {
+	for image in state.images.list {
 		if image.texture == 0 || seen[image.texture] {
 			continue
 		}
@@ -182,7 +187,10 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 
 	append(out, Mem_Line{"frames", "stub frames", 0, stub_count})
 	append(out, Mem_Line{"frames", "lazy frames in full", 0, lazy_count})
-	append(out, Mem_Line{"frames", "other frames in full", 0, frame_count - stub_count - lazy_count})
+	append(
+		out,
+		Mem_Line{"frames", "other frames in full", 0, frame_count - stub_count - lazy_count},
+	)
 	append(out, Mem_Line{"frames", "nodes (cap)", fields[0], fields[13]})
 	append(out, Mem_Line{"frames", "nodes (len)", fields[11], fields[13]})
 	append(out, Mem_Line{"frames", "texts", fields[14], fields[15]})
@@ -210,19 +218,35 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"frames", "arena reserved", arena_reserved, frame_count})
 
 	batch_instance_bytes := cap(state.batch.instances) * size_of(Instance)
-	append(out, Mem_Line{"renderer", "batch instances", batch_instance_bytes, len(state.batch.instances)})
+	append(
+		out,
+		Mem_Line{"renderer", "batch instances", batch_instance_bytes, len(state.batch.instances)},
+	)
 
 	cached_instance_bytes := cap(state.cache.batch.instances) * size_of(Instance)
 	append(
 		out,
-		Mem_Line{"renderer", "cached scene instances", cached_instance_bytes, len(state.cache.batch.instances)},
+		Mem_Line {
+			"renderer",
+			"cached scene instances",
+			cached_instance_bytes,
+			len(state.cache.batch.instances),
+		},
 	)
 
 	append(out, Mem_Line{"renderer", "upload staging", cap(host.staging), 0})
 
 	curve_bytes := cap(state.glyph_store.curves) * size_of([4]f32)
 	band_bytes := cap(state.glyph_store.bands) * size_of(u32)
-	append(out, Mem_Line{"renderer", "glyph curves + bands", curve_bytes + band_bytes, len(state.glyph_store.glyphs)})
+	append(
+		out,
+		Mem_Line {
+			"renderer",
+			"glyph curves + bands",
+			curve_bytes + band_bytes,
+			len(state.glyph_store.glyphs),
+		},
+	)
 
 	mirror_bytes := 0
 	for page in state.atlas.pages {
@@ -237,7 +261,10 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"renderer", "atlas cpu mirrors", mirror_bytes, 0})
 
 	shaped_pool_bytes := cap(state.shaper.pool) * size_of(Shaped_Glyph)
-	append(out, Mem_Line{"renderer", "shaped glyph pool", shaped_pool_bytes, len(state.shaper.cache)})
+	append(
+		out,
+		Mem_Line{"renderer", "shaped glyph pool", shaped_pool_bytes, len(state.shaper.cache)},
+	)
 
 	node_id_entry_size := size_of(string) + size_of(Node_Ref) + 8
 	node_id_bytes := ids_cap(&state.node_ids) * node_id_entry_size

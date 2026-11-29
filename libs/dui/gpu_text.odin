@@ -6,9 +6,8 @@ import "core:math"
 import sdl "libs/sdl3"
 
 text_init :: proc(renderer: ^Renderer) -> bool {
-	if !fonts_init(&renderer.fonts) {
-		return false
-	}
+	if !fonts_init(&renderer.fonts) do return false
+
 	shaper_init(&renderer.shaper)
 	atlas_init(&renderer.atlas)
 	atlas_init(&renderer.emoji, TEX_RGBA8, EMOJI_PAGES)
@@ -27,13 +26,13 @@ text_destroy :: proc(renderer: ^Renderer) {
 
 text_begin_frame :: proc(renderer: ^Renderer) {
 	renderer.frame += 1
-	atlas_begin_frame(&renderer.atlas)
-	atlas_begin_frame(&renderer.emoji)
+	shape_cache_trim(&renderer.shaper)
+	atlas_begin_frame(renderer, &renderer.atlas)
+	atlas_begin_frame(renderer, &renderer.emoji)
 	glyph_store_begin_frame(&renderer.store)
 }
 
 text_end_frame :: proc(renderer: ^Renderer) {
-	shaper_evict(&renderer.shaper, renderer.frame)
 }
 
 text_upload :: proc(renderer: ^Renderer) {
@@ -46,8 +45,8 @@ set_density :: proc(renderer: ^Renderer, density: f32) {
 	if density == renderer.density do return
 
 	renderer.density = density
-	atlas_reset(&renderer.atlas)
-	atlas_reset(&renderer.emoji)
+	atlas_reset(renderer, &renderer.atlas)
+	atlas_reset(renderer, &renderer.emoji)
 }
 
 gpu_storage_upload :: proc(renderer: ^Renderer, which: i32, offset: int, data: rawptr, size: int, capacity: int) {
@@ -72,26 +71,35 @@ gpu_storage_upload :: proc(renderer: ^Renderer, which: i32, offset: int, data: r
 gpu_draw_text :: proc(renderer: ^Renderer, command: Command) {
 	zone(.Render_Text)
 
-	if command.color.a == 0 || len(command.text) == 0 do return
+	if command.color.a == 0 || len(command.text) == 0 {
+		return
+	}
 
-	shaped := shape_text(renderer, command.font, command.text, command.rtl)
-	if shaped == nil do return
+	fonts := &renderer.fonts
+	if primary_face(fonts, command.font) == NO_FACE do return
+
+	shaped := shape_line(renderer, command.font, command.text, command.rtl)
+	glyphs := pool_glyphs(&renderer.shaper, shaped)
+	ascent, _, _ := font_metrics(fonts, command.font)
 
 	density := renderer.density
 	em := command.size * density
 	if em <= 0 do return
 
 	clip := renderer.clip
-	baseline := (command.rect.y + shaped.ascent * command.size) * density
-	if baseline + em < clip.y || baseline - 2 * em > clip.y + clip.w do return
+	baseline := (command.rect.y + ascent * command.size) * density
+	if baseline + em < clip.y || baseline - 2 * em > clip.y + clip.w {
+		return
+	}
 
 	pen_x := command.rect.x * density
 	clip_right := clip.x + clip.z
-	for glyph in shaped.glyphs {
+	for visual_idx in 0 ..< len(glyphs) {
+		glyph := glyphs[len(glyphs) - 1 - visual_idx] if command.rtl else glyphs[visual_idx]
 		glyph_x := pen_x
 		pen_x += glyph.advance * em
 
-		if glyph.hidden do continue
+		if .Hidden in glyph.flags do continue
 		if glyph_x > clip_right do break
 		if glyph_x + em * 1.5 < clip.x do continue
 
@@ -141,9 +149,7 @@ push_glyph :: proc(renderer: ^Renderer, face_idx: int, glyph: u32, em, pen_x, ba
 
 		bbox := vector.bbox
 		y := baseline
-		if em <= SUBPIXEL_MAX {
-			y = math.round(baseline)
-		}
+		if em <= SUBPIXEL_MAX do y = math.round(baseline)
 
 		vector_instance := Instance {
 			rect   = {pen_x + bbox[0] * em, y - bbox[3] * em, (bbox[2] - bbox[0]) * em, (bbox[3] - bbox[1]) * em},
@@ -183,9 +189,7 @@ push_glyph :: proc(renderer: ^Renderer, face_idx: int, glyph: u32, em, pen_x, ba
 	texel: f32 = 1.0 / ATLAS_SIZE
 
 	magnify: f32 = 0
-	if ratio > 1.05 {
-		magnify = ratio
-	}
+	if ratio > 1.05 do magnify = ratio
 
 	glyph_instance := Instance {
 		rect   = {

@@ -7,4 +7,4 @@ let b = frame $page B
 cli arrange $page grid $"($a),($b)" -per-row 100000000000000
 cli arrange $page grid $"($a),($b)" -per-row 9223372036854775807
 open-project Fuzz
-steps state
+steps status
