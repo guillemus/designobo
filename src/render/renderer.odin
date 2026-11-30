@@ -51,6 +51,7 @@ State :: struct {
 	editor:                    Editor,
 	text_edit:                 Text_Edit,
 	clip_stack:                [dynamic]Clip_Frame,
+	alone:                     Frame, // the picture being drawn (picture.odin)
 
 	// Holds JSON parse temporaries; reset after every load so a scene update never leaks.
 	parse_arena:               mem.Dynamic_Arena,
@@ -756,6 +757,7 @@ sweep_step :: proc() {
 		state.sweep_index += 1
 	}
 
+	sweep_mark(&state.alone)
 	state.sweep_index = -1
 
 	for &image, i in state.images.list {

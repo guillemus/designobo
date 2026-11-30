@@ -40,7 +40,6 @@ App :: struct {
 	designs_arena:       virtual.Arena,
 	frames:              [dynamic]^Design,
 	arrows:              [dynamic]db.Arrow,
-	board:               bool,
 	selection:           [dynamic]string, // renderer node ids
 	selection_mem:       Swap,
 	tool:                Tool,
@@ -68,11 +67,8 @@ App :: struct {
 	// Views written before their layout settled, saved again with it once it does.
 	unsettled_views:     [dynamic]Unsettled_View,
 	unsettled_loads:     u64,
-	// Drawing one frame alone for `designobo screenshot`: no chrome, and nothing remembered.
-	bare:                bool,
 	// dui ran the first frame, which opens the first screen.
 	started:             bool,
-	bare_frame:          i64,
 }
 
 app: App
@@ -172,7 +168,7 @@ page_frames :: proc() {
 	if app.designs == nil do return
 
 	for frame in app.designs.frames {
-		if frame.page == app.page && (app.bare_frame == 0 || frame.id == app.bare_frame) {
+		if frame.page == app.page {
 			append(&app.frames, frame)
 		}
 	}
@@ -214,7 +210,7 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	designs := app.designs
 	root := frame_root(frame, key)
 
-	may_place_card := own_key && !detail && !app.bare
+	may_place_card := own_key && !detail
 	if may_place_card && !drawn_in_full(key) && card_place(designs, frame, root) {
 		return
 	}
@@ -295,7 +291,7 @@ frame_drawn :: proc(
 		frame.drawn_deps[i] = dep[0]
 	}
 
-	if app.bare || deps_edited(designs, deps) {
+	if deps_edited(designs, deps) {
 		card_forget(frame)
 		return
 	}
@@ -370,12 +366,9 @@ deps_edited :: proc(designs: ^Designs, deps: [][2]i64) -> bool {
 }
 
 place_frame :: proc(frame: ^Design) {
-	if !app.bare {
-		root := frame_root(frame, frame_key(frame.id))
-		if card_place(app.designs, frame, root) {
-			return
-		}
-		if loader_can_parse(frame) do return
+	root := frame_root(frame, frame_key(frame.id))
+	if card_place(app.designs, frame, root) || loader_can_parse(frame) {
+		return
 	}
 
 	draw_frame(frame)
@@ -673,16 +666,15 @@ prefs_load :: proc() {
 	if sort_pref == "name" do dashboard_state.sort = .Name
 
 	perf_load()
+	canvas_color_load()
+}
 
+canvas_color_load :: proc() {
 	render.state.background = look.rgb(DEFAULT_CANVAS)
 	canvas_color_pref := db.pref_get("canvas_color", tick_alloc())
 	if canvas_color, ok := strconv.parse_u64(canvas_color_pref, 16); ok {
 		render.state.background = look.rgb(u32(canvas_color))
 	}
-}
-
-pref_set :: proc(key, value: string) {
-	if !app.bare do db.pref_set(key, value)
 }
 
 open_dashboard :: proc() {
@@ -717,7 +709,7 @@ open_dashboard :: proc() {
 	}
 
 	app.designs = nil
-	pref_set("project", "")
+	db.pref_set("project", "")
 	nav.ready = true
 }
 
@@ -759,7 +751,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 
 	clear_history()
 	load_project_designs(id)
-	pref_set("project", tprintf("%d", id))
+	db.pref_set("project", tprintf("%d", id))
 	open_page(target_page)
 }
 
@@ -777,9 +769,7 @@ open_page :: proc(page: i64) {
 
 	app.page = page
 	app.project.page = page
-	if !app.bare {
-		db.set_project_page(app.project.id, page)
-	}
+	db.set_project_page(app.project.id, page)
 
 	{
 		prof.zone("clear scene")
@@ -928,7 +918,7 @@ fit_view :: proc(glide := true) {
 	render.state.css_h = platform.state.h
 	render.state.dirty = true
 
-	if glide && !app.bare do glide_from(before, FIT_GLIDE_S)
+	if glide do glide_from(before, FIT_GLIDE_S)
 }
 
 canvas_size :: proc() -> (f32, f32) {
@@ -937,7 +927,7 @@ canvas_size :: proc() -> (f32, f32) {
 }
 
 save_camera_now :: proc() {
-	if app.screen != .Editor || app.page == 0 || app.bare {
+	if app.screen != .Editor || app.page == 0 {
 		return
 	}
 
@@ -1368,9 +1358,7 @@ outside_changes :: proc() -> bool {
 	if app.db_version == 0 {
 		app.db_version = data_version
 	}
-	if data_version == app.db_version || app.bare {
-		return false
-	}
+	if data_version == app.db_version do return false
 
 	editing_text := dui_typing() || render.state.text_edit.active
 	user_busy :=
@@ -1583,7 +1571,7 @@ outside_clear :: proc() {
 }
 
 outside_refresh :: proc() {
-	if app.bare || app.screen != .Editor || app.designs == nil {
+	if app.screen != .Editor || app.designs == nil {
 		return
 	}
 
@@ -1772,55 +1760,4 @@ go_to_component :: proc(component: i64, node: string) {
 	select_only(frame_key(component))
 	zoom_to_selection(max_zoom = 2)
 	select_only(node)
-}
-
-BARE_DEFAULT_W :: 1440
-BARE_DEFAULT_H :: 900
-
-// Shows frame id alone, or the X,Y,W,H part of it, filling the window.
-open_bare :: proc(id: i64, crop: Maybe([4]f64) = nil) -> bool {
-	project, page := db.frame_place(id) or_return
-
-	app.bare = true
-	app.bare_frame = id
-	open_project(project, page)
-	app.focus = true
-
-	index := frame_index(id)
-	if index < 0 do return false
-
-	frame := app.frames[index]
-	if !read_design(app.designs, frame) do return false
-
-	// A frame that fits its content keeps the size it last had (data-width) only unexpanded.
-	expanded_doc := design.expand_frame(frame.doc, &app.designs.library)
-	size := design.frame_size(expanded_doc)
-	stored_size := design.frame_size(frame.doc)
-
-	width: f64 = BARE_DEFAULT_W
-	if size.w > 0 {
-		width = size.w
-	} else if stored_size.w > 0 {
-		width = stored_size.w
-	}
-
-	height: f64 = BARE_DEFAULT_H
-	if size.h > 0 {
-		height = size.h
-	} else if stored_size.h > 0 {
-		height = stored_size.h
-	}
-
-	if box, cropped := crop.?; cropped {
-		zoom := min(f64(platform.state.w) / box[2], f64(platform.state.h) / box[3])
-		render.camera_set_view(frame.x + box[0], frame.y + box[1], zoom)
-		clear_selection()
-		return true
-	}
-
-	zoom := min(f64(platform.state.w) / width, f64(platform.state.h) / height)
-	render.camera_set_view(frame.x, frame.y, zoom)
-
-	clear_selection()
-	return true
 }

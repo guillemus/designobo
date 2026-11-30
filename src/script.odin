@@ -5,8 +5,6 @@ import "app:render"
 import "core:c/libc"
 import "core:fmt"
 import "core:hash"
-import "core:image"
-import "core:image/png"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -14,7 +12,7 @@ import "core:sys/posix"
 import "core:time"
 import "libs:dui"
 
-// Designobo's own steps for dui's script harness: $DESIGNOBO_DO holds steps, ; apart, or
+// Designobo's own steps for dui's script harness, in test builds (DUI_TEST): $DESIGNOBO_DO holds steps, ; apart, or
 // `designobo ctl` sends them to a running app. dui's steps (click, drag:A>B, type, key, wheel,
 // notch, cmdwheel, zoom, glide, wait, idle, wait-real, record, caption...) work too; a point is
 // x,y or @T. Designobo's steps:
@@ -22,7 +20,6 @@ import "libs:dui"
 //   snapshot                 list what's on screen to aim at: e1 button "Focus" 1392,28
 //   see:@T  see:!@T          fail unless T is on screen (or isn't)
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
-//   shotsize:WxH             the next shot resampled to that size
 //   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
 //   record-real-stop
 //   home  open:name  page:name  visit:name  select:id,id  tool:move|hand  frame:name  fit
@@ -31,7 +28,6 @@ import "libs:dui"
 //   camfit:u,v,k             the same at k times the zoom that fits the page
 //   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom
 //   focus-mode:on|off  status  layers  memory  quit
-//   bare:ID[,X,Y,W,H]  board:PAGE  boardfit[:IDS]  boxes:path  issues:path  rects:path
 //
 // T is a target from the snapshot: @e12 (its ref), @Focus (a label, exact, then its start, then
 // anywhere in it), @layer:Headline (a role too), @Nav item#2 (the second). A step aiming at a
@@ -40,7 +36,6 @@ import "libs:dui"
 Script :: struct {
 	shot:              string,
 	shot_mem:          Swap,
-	shot_size:         [2]u32,
 	snapshot_refs:     [dynamic]Ref, // the last snapshot's, e1 first
 	snapshot_refs_mem: Swap,
 	record:            ^libc.FILE,
@@ -75,7 +70,6 @@ PAN_FPS :: 30
 script_init :: proc() {
 	@(static) steps := [?]dui.Script_Step {
 		{"shot", step_shot},
-		{"shotsize", step_shotsize},
 		{"snapshot", step_snapshot},
 		{"see", step_see},
 		{"status", step_status},
@@ -94,12 +88,6 @@ script_init :: proc() {
 		{"camfit", step_camfit},
 		{"camon", step_camon},
 		{"pan", step_pan},
-		{"bare", step_bare},
-		{"board", step_board},
-		{"boardfit", step_boardfit},
-		{"boxes", step_boxes},
-		{"issues", step_issues},
-		{"rects", step_rects},
 		{"record-real", step_record_real},
 		{"record-real-stop", step_record_real_stop},
 		{"quit", step_quit},
@@ -186,33 +174,15 @@ step_shot :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Resul
 	pixels := render.host.pixels
 	w := render.host.pixels_w
 	h := render.host.pixels_h
-	if script.shot_size != {} && script.shot_size != {w, h} {
-		pixels = resample(pixels, w, h, script.shot_size.x, script.shot_size.y)
-		w = script.shot_size.x
-		h = script.shot_size.y
-	}
-	script.shot_size = {}
-
 	if strings.has_suffix(script.shot, ".tif") {
 		save_tiff(script.shot, pixels, w, h)
-	} else {
-		save_png(script.shot, pixels, w, h)
+	} else if !save_png(script.shot, pixels, int(w), int(h)) {
+		say("can't save %s", script.shot)
 	}
 
 	say("shot %s (%dx%d)", script.shot, w, h)
 	script.shot = ""
 	render.host.pixels = nil
-	return .Next
-}
-
-@(private = "file")
-step_shotsize :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	width, _, height := strings.partition(arg, "x")
-	w, _ := strconv.parse_int(width)
-	h, _ := strconv.parse_int(height)
-	if height != "" {
-		script.shot_size = {u32(max(w, 1)), u32(max(h, 1))}
-	}
 	return .Next
 }
 
@@ -419,55 +389,6 @@ step_pan :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result
 			dui.script_later(ctx, tprintf("wheel:%v,%v|%v", at.x, at.y, numbers[1] / f32(steps)))
 		}
 	}
-	return .Next
-}
-
-// bare:ID[,X,Y,W,H] draws frame ID alone, or that part of it, filling the window, for
-// `designobo screenshot`.
-@(private = "file")
-step_bare :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	parts := strings.split(arg, ",", tick_alloc())
-	id, _ := strconv.parse_i64(parts[0])
-	crop: Maybe([4]f64)
-	if len(parts) == 5 {
-		box: [4]f64
-		for i in 0 ..< 4 {
-			box[i], _ = strconv.parse_f64(parts[i + 1])
-		}
-		crop = box
-	}
-	if !open_bare(id, crop) do say("no frame %q", arg)
-	return .Next
-}
-
-@(private = "file")
-step_board :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	id, _ := strconv.parse_i64(arg)
-	if !open_board(id) do say("no page %q", arg)
-	return .Next
-}
-
-@(private = "file")
-step_boardfit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	board_fit(arg)
-	return .Next
-}
-
-@(private = "file")
-step_boxes :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	if !board_boxes(arg) do say("can't write %s", arg)
-	return .Next
-}
-
-@(private = "file")
-step_issues :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	if !board_issues(arg) do say("can't write %s", arg)
-	return .Next
-}
-
-@(private = "file")
-step_rects :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	if !board_rects(arg) do say("can't write %s", arg)
 	return .Next
 }
 
@@ -682,7 +603,7 @@ screen_targets :: proc() -> [dynamic]Target {
 	dui_targets(&out)
 	if dui_modal() do return out
 
-	if app.screen != .Editor || app.bare {
+	if app.screen != .Editor {
 		return out
 	}
 
@@ -905,74 +826,6 @@ record_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
 	libc.fwrite(raw_data(pixels), 1, uint(len(pixels)), script.record)
 	log_line("frame %d at %.3f", script.record_sunk, f64(at) / 1e6 + script.record_wall_ms)
 	script.record_sunk += 1
-}
-
-resample :: proc(pixels: []u8, from_w, from_h, w, h: u32) -> []u8 {
-	scaled := make([]u8, int(w) * int(h) * 4, tick_alloc())
-	step_x := f32(from_w) / f32(w)
-	step_y := f32(from_h) / f32(h)
-	taps_x := max(int(step_x), 1)
-	taps_y := max(int(step_y), 1)
-
-	for y in 0 ..< int(h) {
-		for x in 0 ..< int(w) {
-			sum: [4]f32
-			for tap_y in 0 ..< taps_y {
-				for tap_x in 0 ..< taps_x {
-					source_x := (f32(x) + (f32(tap_x) + 0.5) / f32(taps_x)) * step_x - 0.5
-					source_y := (f32(y) + (f32(tap_y) + 0.5) / f32(taps_y)) * step_y - 0.5
-					x0 := clamp(int(source_x), 0, int(from_w) - 1)
-					y0 := clamp(int(source_y), 0, int(from_h) - 1)
-					x1 := min(x0 + 1, int(from_w) - 1)
-					y1 := min(y0 + 1, int(from_h) - 1)
-					fx := clamp(source_x - f32(x0), 0, 1)
-					fy := clamp(source_y - f32(y0), 0, 1)
-					for channel in 0 ..< 4 {
-						top_left := f32(pixels[(y0 * int(from_w) + x0) * 4 + channel])
-						top_right := f32(pixels[(y0 * int(from_w) + x1) * 4 + channel])
-						bottom_left := f32(pixels[(y1 * int(from_w) + x0) * 4 + channel])
-						bottom_right := f32(pixels[(y1 * int(from_w) + x1) * 4 + channel])
-						top := top_left + (top_right - top_left) * fx
-						bottom := bottom_left + (bottom_right - bottom_left) * fx
-						sum[channel] += top + (bottom - top) * fy
-					}
-				}
-			}
-
-			taps := f32(taps_x * taps_y)
-			for channel in 0 ..< 4 {
-				scaled[(y * int(w) + x) * 4 + channel] = u8(
-					clamp(sum[channel] / taps + 0.5, 0, 255),
-				)
-			}
-		}
-	}
-
-	return scaled
-}
-
-save_png :: proc(path: string, pixels: []u8, w, h: u32) {
-	if dir, _ := os.split_path(path); dir != "" {
-		_ = os.make_directory_all(dir)
-	}
-
-	png_image := image.Image {
-		width    = int(w),
-		height   = int(h),
-		channels = 4,
-		depth    = 8,
-	}
-
-	png_image.pixels = make([dynamic]u8, len(pixels), tick_alloc())
-	copy(png_image.pixels[:], pixels)
-
-	for alpha_at := 3; alpha_at < len(pixels); alpha_at += 4 {
-		png_image.pixels[alpha_at] = 255
-	}
-
-	if err := png.save_to_file(path, &png_image, level = .Fastest); err != nil {
-		say("can't save %s: %v", path, err)
-	}
 }
 
 save_tiff :: proc(path: string, pixels: []u8, w, h: u32) {

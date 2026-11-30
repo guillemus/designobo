@@ -49,8 +49,8 @@ def build [] {
     let tmp = ^mktemp -d $"(root)/bin/.build.XXXXXX" | str trim
     let jobs = ^sysctl -n hw.ncpu | into int
     let link = [
-        {|| ^odin build src ...(collections) $"-out:($tmp)/ld" -o:none -print-linker-flags -define:DESIGNOBO_TRACE=true (link) | complete | get stdout }
-        {|| ^odin build src ...(collections) $"-out:($tmp)" $"-o:(opt)" -debug -build-mode:llvm -use-single-module -define:DESIGNOBO_TRACE=true; "" }
+        {|| ^odin build src ...(collections) $"-out:($tmp)/ld" -o:none -print-linker-flags -define:DUI_TEST=true -define:DESIGNOBO_TRACE=true (link) | complete | get stdout }
+        {|| ^odin build src ...(collections) $"-out:($tmp)" $"-o:(opt)" -debug -build-mode:llvm -use-single-module -define:DUI_TEST=true -define:DESIGNOBO_TRACE=true; "" }
     ] | par-each --keep-order {|job| do $job } | first
     ^$"($llvm)/llvm-split" -j $jobs -o $"($tmp)/part" $"($tmp)/designobo.ll"
     let level = if (opt) == none { 0 } else { 2 }

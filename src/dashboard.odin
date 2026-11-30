@@ -1183,7 +1183,7 @@ sort_menu_items :: proc() {
 
 			sort_pref := ""
 			if i == 1 do sort_pref = "name"
-			pref_set("sort", sort_pref)
+			db.pref_set("sort", sort_pref)
 
 			open_dashboard()
 		}

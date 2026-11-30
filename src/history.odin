@@ -69,7 +69,7 @@ same_place :: proc(a, b: Place) -> bool {
 
 // Called before any jump: remembers where we were, and drops the way forward.
 nav_leave :: proc() {
-	if !nav.ready || nav.inside > 0 || app.bare {
+	if !nav.ready || nav.inside > 0 {
 		return
 	}
 
@@ -135,7 +135,7 @@ place_exists :: proc(place: Place) -> bool {
 
 nav_keys :: proc() {
 	overlay_open := dialog_state.kind != .None || palette_state.open || theme_editor.open
-	if overlay_open || app.bare || app.screen == .Welcome {
+	if overlay_open || app.screen == .Welcome {
 		return
 	}
 

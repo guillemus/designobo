@@ -2,6 +2,7 @@ package designobo
 
 import "app:db"
 import "app:design"
+import "app:render"
 import "core:fmt"
 import "core:math"
 import "core:os"
@@ -38,9 +39,6 @@ SECTION_PAD :: 160.0
 SECTION_HEAD_GAP :: 240.0
 CAPTION_GAP :: 72.0
 
-MEASURE_APP_W :: 1600
-MEASURE_APP_H :: 1000
-
 board_open :: proc(page: i64) -> (Board, string) {
 	board: Board
 	project_id, err := cli_page_project(page)
@@ -69,7 +67,8 @@ board_measure :: proc(board: ^Board) -> string {
 	board.section_heads = make(map[i64]f64)
 	board.nodes = make(map[string]Box)
 
-	needs_app := board.want_nodes || len(board.want_keys) > 0
+	// Frames that fit their content, and the ones holding the layers asked for, are laid out.
+	measured := make([dynamic]^Design)
 	for frame in board_frames(board) {
 		if !read_design(board.designs, frame) do continue
 
@@ -79,95 +78,42 @@ board_measure :: proc(board: ^Board) -> string {
 		unsized := err != "" || !has_width || !has_height
 		hugs := !is_design(frame) || frame.doc.hug_w || frame.doc.hug_h
 		if unsized || hugs {
-			needs_app = true
+			append(&measured, frame)
 			continue
 		}
 
 		board.size[frame.id] = {width, height}
 	}
 
-	if !needs_app do return ""
-
-	for frame in board.changed {
-		write_design(frame)
-	}
-	db.commit()
-	defer db.begin()
-
-	temp_dir, _ := os.temp_directory(context.allocator)
-	temp_dir = strings.trim_right(temp_dir, "/")
-	out_path := fmt.aprintf("%s/designobo-boxes-%d-%d.txt", temp_dir, board.page, os.get_pid())
-	defer os.remove(out_path)
-
-	extra_keys := ""
-	if len(board.want_keys) > 0 {
-		extra_keys = fmt.aprintf("@%s", strings.join(board.want_keys[:], ","))
-	}
-
-	steps := fmt.aprintf("board:%d;idle;boxes:%s%s;quit", board.page, out_path, extra_keys)
-	if err := run_app(steps, MEASURE_APP_W, MEASURE_APP_H); err != "" {
-		return err
-	}
-
-	data, read_err := os.read_entire_file(out_path, context.allocator)
-	if read_err != nil do return "the app measured nothing"
-
-	for line in strings.split_lines(string(data)) {
-		parts := strings.fields(line)
-		if len(parts) == 6 && parts[0] == "node" {
-			node_box: Box
-			for i in 0 ..< 4 {
-				node_box[i], _ = strconv.parse_f64(parts[2 + i])
-			}
-			board.nodes[parts[1]] = node_box
-			continue
-		}
-
-		if len(parts) < 7 do continue
-
-		id, _ := strconv.parse_i64(parts[0])
-		width, _ := strconv.parse_f64(parts[4])
-		height, _ := strconv.parse_f64(parts[5])
-		head_height, _ := strconv.parse_f64(parts[6])
-		board.size[id] = {width, height}
-		if parts[1] == "section" {
-			board.section_heads[id] = head_height
+	nodes := slice.clone_to_dynamic(board.want_keys[:])
+	if board.want_nodes {
+		for arrow in db.list_arrows(board.page) {
+			if arrow.to_node != "" do append(&nodes, arrow.to_node)
 		}
 	}
-
-	return ""
-}
-
-run_app :: proc(steps: string, w, h: int) -> string {
-	self_path, self_err := os.get_executable_path(context.allocator)
-	if self_err != nil do return fmt.aprint("can't find this binary:", self_err)
-
-	environment, _ := os.environ(context.allocator)
-	child_env := make([dynamic]string)
-	for entry in environment {
-		is_db := strings.has_prefix(entry, "DESIGNOBO_DB=")
-		is_size := strings.has_prefix(entry, "DESIGNOBO_SIZE=")
-		is_do := strings.has_prefix(entry, "DESIGNOBO_DO=")
-		if !is_db && !is_size && !is_do {
-			append(&child_env, entry)
+	for node in nodes {
+		frame := find_design(board.designs, key_frame(node))
+		if frame != nil && !slice.contains(measured[:], frame) {
+			append(&measured, frame)
 		}
 	}
-	append(&child_env, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
-	append(&child_env, fmt.aprintf("DESIGNOBO_SIZE=%dx%d", w, h))
-	append(&child_env, fmt.aprintf("DESIGNOBO_DO=%s", steps))
+	if len(measured) == 0 do return ""
 
-	process_desc := os.Process_Desc {
-		command = {self_path},
-		env     = child_env[:],
-		stdout  = os.stderr,
-		stderr  = os.stderr,
+	if err := cli_renderer_open(); err != "" do return err
+	for frame in measured {
+		scene_put(board.designs, frame)
 	}
-	process, start_err := os.process_start(process_desc)
-	if start_err != nil do return fmt.aprint("the app failed to start:", start_err)
+	scene_lay_out()
 
-	state, wait_err := os.process_wait(process)
-	if wait_err != nil || !state.success {
-		return fmt.aprintf("the app failed: exit status %d", state.exit_code)
+	for frame in measured {
+		box := frame_rect(frame.id) or_continue
+		board.size[frame.id] = {box[2], box[3]}
+		if is_section(frame) {
+			board.section_heads[frame.id] = section_head_height(frame, box)
+		}
+	}
+	for node in nodes {
+		board.nodes[node] = render.node_world_rect(node) or_continue
 	}
 
 	return ""
@@ -2551,12 +2497,6 @@ cli_board :: proc(args: Cli_Args) -> string {
 	absolute_path, absolute_err := os.get_absolute_path(out_path, context.allocator)
 	if absolute_err == nil do out_path = absolute_path
 
-	issues_path := fmt.aprintf("%s.issues.txt", out_path)
-	rects_path := fmt.aprintf("%s.rects.txt", out_path)
-	_ = os.remove(out_path)
-	defer os.remove(issues_path)
-	defer os.remove(rects_path)
-
 	width := BOARD_SHOT_W
 	height := BOARD_SHOT_H
 	if size_flag, ok := args.flags["size"]; ok {
@@ -2567,43 +2507,32 @@ cli_board :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	fit_step := ""
-	if only := args.flags["only"]; only != "" {
+	only := args.flags["only"]
+	if only != "" {
 		if _, ids_err := cli_ids(only); ids_err != "" {
 			return ids_err
 		}
-
-		fit_step = fmt.aprintf("boardfit:%s;idle;", only)
 	}
 
-	scope := ""
-	if only := args.flags["only"]; only != "" {
-		scope = fmt.aprintf("@%s", only)
-	}
-	steps := fmt.aprintf(
-		"board:%d;idle;boardfit;idle;%sissues:%s%s;rects:%s%s;shot:%s;quit",
-		page,
-		fit_step,
-		issues_path,
-		scope,
-		rects_path,
-		scope,
-		out_path,
-	)
-	if err = run_app(steps, width, height); err != "" {
+	project, _ := db.page_project(page)
+	if err = page_open(load_designs(project), page, only, width, height); err != "" {
 		return err
 	}
-	if !os.exists(out_path) do return "the app drew nothing"
+
+	pixels, pixels_w, pixels_h := page_picture()
+	if pixels == nil do return "can't draw the page"
+	if !save_png(out_path, pixels, pixels_w, pixels_h) {
+		return fmt.aprintf("can't save %s", out_path)
+	}
 
 	fmt.println(out_path)
-	look_alikes := look_alike_issues(out_path, rects_path)
-	if data, read_err := os.read_entire_file(issues_path, context.allocator); read_err == nil {
-		report := string(data)
-		if len(look_alikes) > 0 {
-			report, _ = strings.replace_all(report, "no issues\n", "")
-		}
-		fmt.print(report)
+	picture := picture_image(pixels, pixels_w, pixels_h)
+	look_alikes := look_alike_issues(&picture, board_rects(only))
+	report := board_issues(only)
+	if len(look_alikes) > 0 {
+		report, _ = strings.replace_all(report, "no issues\n", "")
 	}
+	fmt.print(report)
 	for look_alike in look_alikes {
 		fmt.printf("issue: %s\n", look_alike)
 	}

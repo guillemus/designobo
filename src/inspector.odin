@@ -1,5 +1,6 @@
 package designobo
 
+import "app:db"
 import "app:design"
 import "app:look"
 import "app:render"
@@ -1090,5 +1091,5 @@ set_canvas_color :: proc(color: Color, save: bool) {
 	pref_value := ""
 	hex := u32(opaque.r) << 16 | u32(opaque.g) << 8 | u32(opaque.b)
 	if hex != DEFAULT_CANVAS do pref_value = fmt.tprintf("%06x", hex)
-	pref_set("canvas_color", pref_value)
+	db.pref_set("canvas_color", pref_value)
 }

@@ -562,7 +562,8 @@ is_sfnt :: proc(data: []u8) -> bool {
 	return tag == "\x00\x01\x00\x00" || tag == "OTTO" || tag == "true"
 }
 
-take_fonts :: proc() -> bool {
+// A CLI command takes them inside its transaction.
+take_fonts :: proc(transaction := true) -> bool {
 	if !fonts.started do return false
 
 	done := make([dynamic]Font_Done, context.temp_allocator)
@@ -573,13 +574,13 @@ take_fonts :: proc() -> bool {
 
 	context.allocator = runtime.heap_allocator()
 
-	db.begin()
+	if transaction do db.begin()
 	for result in done {
 		if result.ok {
 			db.put_font(result.key, result.bytes)
 		}
 	}
-	db.commit()
+	if transaction do db.commit()
 
 	for result in done {
 		if queued_key, _ := delete_key(&fonts.queued, result.key); queued_key != "" {

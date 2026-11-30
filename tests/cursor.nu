@@ -14,7 +14,7 @@ mkdir $out tmp
 $env.DESIGNOBO_DB = "tmp/test-cursor.db"
 $env.DESIGNOBO_FONTS = "offline"
 $env.DESIGNOBO_CONTROL = $env.CURSOR_PORT? | default "47811"
-let app = $env.DESIGNOBO_BIN? | default ./build/designobo
+let app = $env.DESIGNOBO_BIN? | default ./build/designobo-fast
 ^$app seed | ignore
 ^swiftc -O tests/cursor/drag.swift -o build/cursor-drag
 ^swiftc -O tests/cursor/hover.swift -o build/cursor-hover

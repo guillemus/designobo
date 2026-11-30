@@ -295,7 +295,7 @@ take_drops :: proc() {
 		return
 	}
 
-	busy := app.bare || dialog_state.kind != .None || app.screen == .Welcome
+	busy := dialog_state.kind != .None || app.screen == .Welcome
 	if busy do return
 
 	paths := make([dynamic]string, tick_alloc())

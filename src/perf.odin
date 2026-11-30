@@ -73,7 +73,7 @@ perf_keys :: proc() {
 
 	visible_pref := ""
 	if perf.visible do visible_pref = "1"
-	pref_set("perf", visible_pref)
+	db.pref_set("perf", visible_pref)
 }
 
 perf_frame :: proc(ms: f64) {
@@ -201,9 +201,7 @@ perf_refresh :: proc() {
 }
 
 perf_overlay :: proc() {
-	if !perf.visible || app.bare {
-		return
-	}
+	if !perf.visible do return
 
 	if clock.time - perf.shown_at >= PERF_REFRESH || perf.shown_at == 0 {
 		perf_refresh()

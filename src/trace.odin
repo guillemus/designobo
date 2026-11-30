@@ -180,9 +180,7 @@ trace_probe :: proc() {
 	trace.tick = {}
 	clear(&trace.flat_distances)
 	clear(&trace.newly_drawn)
-	if app.screen != .Editor || app.bare {
-		return
-	}
+	if app.screen != .Editor do return
 
 	counts := &trace.tick
 	reuse_transform := render.state.cache.reuse_transform

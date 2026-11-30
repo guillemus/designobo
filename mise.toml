@@ -8,19 +8,24 @@ odin = "dev-2026-11a"
 #
 #   DESIGNOBO_DB       the database; without it, tmp/dev.db for a binary in a checkout's build/,
 #                      else ~/Library/Application Support/Designobo/main.db
-#   DESIGNOBO_DO       script steps to run (src/script.odin); "bare:" renders one frame for screenshot
-#   DESIGNOBO_CONTROL  1 or a port: `designobo ctl` drives the app, which starts on the dashboard
+#   DESIGNOBO_DO       script steps to run (src/script.odin), in test builds (DUI_TEST)
+#   DESIGNOBO_CONTROL  1 or a port: `designobo ctl` drives the app, which starts on the dashboard; in
+#                      test builds
 #   DESIGNOBO_SHOW     show the window of a scripted or controlled run, hidden otherwise
 #   DESIGNOBO_SIZE     fixed window size, WxH
 #   DESIGNOBO_FONTS    "offline": no Google Fonts downloads
 #   DESIGNOBO_TRACE    file for the per-step and per-frame trace, in a build:trace build (tools/PROFILING.md)
 #
 # Build flags (-define): DESIGNOBO_DEV (⌘R rebuilds and reopens, ⌃⌘R records a perf trace) is on in
-# build:dev and build:fast; DESIGNOBO_TRACE (writes the DESIGNOBO_TRACE file) is on in build:trace.
+# build:dev and build:fast; DUI_TEST (script steps and `designobo ctl`, for the tests) is on in
+# every build but the shipped one; DESIGNOBO_TRACE (writes the DESIGNOBO_TRACE file) is on in build:trace.
 [env]
 COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src"
 LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
 DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
+
+[vars]
+test_bin = "{{ get_env(name='DESIGNOBO_BIN', default=config_root ~ '/build/designobo-fast') }}"
 
 [tasks."build:sqlite"]
 description = "Compile SQLite from libs/sqlite into build/lib/libsqlite3.a"
@@ -56,9 +61,8 @@ description = "Build the optimized app, which is also the agent CLI, into build/
 depends = ["build:sqlite", "build:shader"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo \
-  -o:speed -use-separate-modules \
+  -o:speed \
   -minimum-os-version:15.0 \
-  -define:DUI_TEST=true \
   "$LINK"
 '''
 
@@ -141,6 +145,7 @@ run = [
     -vet-unused -vet-using-stmt -strict-style \
     -define:DUI_TEST=true
   ''',
+  "odin check src $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "src/render/msl.nu --check",
@@ -231,17 +236,17 @@ run = [
   "prettier --log-level warn --no-semi --single-quote --print-width 120 --write $(git ls-files '*.mjs')",
 ]
 
-# Drive a running app step by step: `build/designobo ctl STEP...` (see src/script.odin).
+# Drive a running app step by step: `build/designobo-fast ctl STEP...` (see src/script.odin).
 # Hidden, on a copy of the dev database; DESIGNOBO_SHOW=1 shows the window.
 [tasks."drive:ctl"]
-description = "Run the app hidden for `build/designobo ctl` to drive"
-depends = ["build"]
+description = "Run the app hidden for `build/designobo-fast ctl` to drive"
+depends = ["build:fast"]
 env = { DESIGNOBO_DB = "{{config_root}}/tmp/control.db", DESIGNOBO_CONTROL = "1" }
 run = """
 mkdir -p tmp
 rm -f "$DESIGNOBO_DB" "$DESIGNOBO_DB-wal" "$DESIGNOBO_DB-shm" "$DESIGNOBO_DB".views*
-cp -c tmp/dev.db "$DESIGNOBO_DB" 2>/dev/null || ./build/designobo seed
-exec ./build/designobo
+cp -c tmp/dev.db "$DESIGNOBO_DB" 2>/dev/null || ./build/designobo-fast seed
+exec ./build/designobo-fast
 """
 
 # A recorded session to drive and watch afterwards: `mise drive:session start`, then `do STEP...`,
@@ -258,24 +263,28 @@ run = "tools/profile.nu"
 # build/test, with what each step said.
 [tasks."test:e2e"]
 description = "Run the scripted end-to-end session into build/test"
-depends = ["build", "build:dev"]
+depends = ["build:fast", "build:dev"]
+env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/e2e.nu"
 
 # Moves the real pointer for about 3 s, so it isn't part of test:e2e.
 [tasks."test:cursor"]
 description = "Check the grabbing cursor stays on while dragging the canvas (macOS, moves the pointer)"
-depends = ["build"]
+depends = ["build:fast"]
+env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/cursor.nu"
 
 [tasks."test:headless"]
 description = "Run the headless tests in parallel"
-depends = ["build"]
+depends = ["build:fast"]
+env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/headless/run.nu {{arg(name='cases', var=true, default='')}}"
 
 # The board commands on a fresh database: flows, notes, pointers, findings and board's checks.
 [tasks."test:board"]
 description = "Run the board commands' tests on a fresh database"
-depends = ["build"]
+depends = ["build:fast"]
+env = { DESIGNOBO_BIN = "{{ vars.test_bin }}" }
 run = "tests/board.nu"
 
 # The end-to-end session on a debug build with AddressSanitizer, which also makes reset arenas

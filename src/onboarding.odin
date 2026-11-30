@@ -82,7 +82,7 @@ open_onboarding :: proc(step := Onboard_Step.Animation) {
 }
 
 onboarding_finish :: proc() {
-	pref_set("onboarded", "1")
+	db.pref_set("onboarded", "1")
 	return_project := onboarding.return_project
 	open_dashboard()
 

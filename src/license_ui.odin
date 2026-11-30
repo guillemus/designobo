@@ -62,14 +62,10 @@ license_ui: struct {
 }
 
 license_reload :: proc() {
-	if app.bare do return
-
 	license_ui.license = license_load(swap(&license_ui.mem))
 }
 
 license_start :: proc() {
-	if app.bare do return
-
 	license_reload()
 	trial_days_left()
 	if license_due(license_ui.license) do license_run(.Validate, license_ui.license)
@@ -222,7 +218,7 @@ license_pill :: proc() {
 }
 
 work_banner_due :: proc() -> bool {
-	if app.bare || license_licensed() || trial_days_left() > 0 {
+	if license_licensed() || trial_days_left() > 0 {
 		return false
 	}
 
@@ -268,7 +264,7 @@ work_banner :: proc() {
 			{tone = .Muted, width = dui.grow()},
 		)
 		if dk_button("Not now", .Ghost, height = 32) {
-			pref_set("license_snoozed", tprintf("%d", unix_now()))
+			db.pref_set("license_snoozed", tprintf("%d", unix_now()))
 		}
 		if dk_button("Buy license", .Inverse, height = 32) {
 			open_url(BUY_URL)

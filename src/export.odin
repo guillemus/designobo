@@ -1,47 +1,113 @@
 package designobo
 
 import "app:applog"
-import "app:db"
-import "app:look"
+import "app:prof"
 import "app:render"
 import "base:runtime"
 import "core:fmt"
-import "core:math"
+import "core:mem/virtual"
 import "core:os"
 import "core:strings"
-import "core:sync"
 import "core:thread"
 
-EXPORT_WINDOW_MAX :: [2]f32{1600, 1200}
+// Export: a PNG per frame, drawn off screen a tile a frame, saved by a thread.
 
 Export_Job :: struct {
-	binary, db_path, folder: string,
-	frames:                  []Export_Frame,
-	scale:                   int,
-	done:                    int,
-	failed:                  int,
-	finished:                bool,
+	folder:  string,
+	project: i64,
+	frames:  []Export_Frame,
+	scale:   int,
+	at:      int,
+	failed:  int,
+	// The project as saved, read in mem as the job starts.
+	designs: ^Designs,
+	mem:     virtual.Arena,
+	picture: Picture,
+	saver:   ^thread.Thread,
+	saved:   bool,
 }
 
 Export_Frame :: struct {
-	id:     i64,
-	path:   string,
-	pixels: [2]int,
-	window: [2]int,
+	id:   i64,
+	path: string,
 }
 
 export_job: ^Export_Job
 
 export_running :: proc() -> bool {
-	if export_job == nil do return false
+	return export_job != nil
+}
 
-	if !sync.atomic_load(&export_job.finished) {
-		wake_in(0.25)
-		return true
+// Draws what fits of the export in this frame, before anything else draws.
+export_step :: proc() {
+	job := export_job
+	if job == nil do return
+
+	clock.busy = true
+	if job.saver != nil {
+		if !thread.is_done(job.saver) do return
+
+		export_next(job, job.saved)
 	}
 
-	export_finish()
-	return false
+	if job.at >= len(job.frames) {
+		export_finish()
+		return
+	}
+
+	if job.picture.late == 0 && !export_open(job) {
+		export_next(job, false)
+		return
+	}
+
+	if !picture_step(&job.picture) do return
+
+	render.picture_stop()
+	if job.picture.pixels == nil {
+		export_next(job, false)
+		return
+	}
+
+	job.saver = thread.create_and_start_with_poly_data(
+		job,
+		export_save,
+		init_context = applog.thread_context(),
+	)
+}
+
+@(private = "file")
+export_open :: proc(job: ^Export_Job) -> bool {
+	context.allocator = virtual.arena_allocator(&job.mem)
+	if job.designs == nil do job.designs = load_designs(job.project)
+
+	frame := find_design(job.designs, job.frames[job.at].id)
+	if frame == nil || !read_design(job.designs, frame) {
+		return false
+	}
+
+	job.picture.scale = f64(job.scale)
+	picture_open(job.designs, frame, &job.picture)
+	return true
+}
+
+@(private = "file")
+export_save :: proc(job: ^Export_Job) {
+	prof.thread_label("export")
+	context.allocator = runtime.heap_allocator()
+	picture := &job.picture
+	job.saved = save_png(job.frames[job.at].path, picture.pixels, picture.w, picture.h)
+}
+
+@(private = "file")
+export_next :: proc(job: ^Export_Job, ok: bool) {
+	if job.saver != nil {
+		thread.destroy(job.saver)
+		job.saver = nil
+	}
+	delete(job.picture.pixels, runtime.heap_allocator())
+	job.picture = {}
+	if !ok do job.failed += 1
+	job.at += 1
 }
 
 @(private = "file")
@@ -72,9 +138,8 @@ export_finish :: proc() {
 		delete(frame.path)
 	}
 	delete(job.frames)
-	delete(job.binary)
-	delete(job.db_path)
 	delete(job.folder)
+	virtual.arena_destroy(&job.mem)
 	free(job)
 }
 
@@ -108,12 +173,6 @@ export_start :: proc(frames: []^Design, scale: int) {
 
 	context.allocator = runtime.heap_allocator()
 
-	binary, binary_err := os.get_executable_path(context.allocator)
-	if binary_err != nil {
-		toast("Can't find the app to export with")
-		return
-	}
-
 	home := os.get_env("HOME", context.temp_allocator)
 	page_name := ""
 	for listed_page in app.pages {
@@ -131,14 +190,12 @@ export_start :: proc(frames: []^Design, scale: int) {
 	if make_err := os.make_directory_all(folder); make_err != nil {
 		toast(tprintf("Can't make %s", folder))
 		delete(folder)
-		delete(binary)
 		return
 	}
 
 	job := new(Export_Job)
-	job.binary = binary
-	job.db_path = strings.clone(db.path())
 	job.folder = folder
+	job.project = app.project.id
 	job.scale = scale
 	job.frames = make([]Export_Frame, len(frames))
 
@@ -149,76 +206,10 @@ export_start :: proc(frames: []^Design, scale: int) {
 		if used[name] > 1 {
 			name = fmt.tprintf("%s %d", name, used[name])
 		}
-		box, _ := render.node_world_rect(frame_key(frame.id))
-		pixels := [2]int {
-			max(int(math.round(box[2] * f64(scale))), 1),
-			max(int(math.round(box[3] * f64(scale))), 1),
-		}
-		ratio := look.pixel_ratio()
-		window := [2]f32{f32(pixels.x) / ratio, f32(pixels.y) / ratio}
-		fit := min(1, EXPORT_WINDOW_MAX.x / window.x, EXPORT_WINDOW_MAX.y / window.y)
-		window_size := [2]int {
-			max(int(math.ceil(window.x * fit)), 1),
-			max(int(math.ceil(window.y * fit)), 1),
-		}
-		job.frames[i] = {frame.id, fmt.aprintf("%s/%s.png", folder, name), pixels, window_size}
+		job.frames[i] = {frame.id, fmt.aprintf("%s/%s.png", folder, name)}
 	}
 
 	export_job = job
-	thread.create_and_start_with_poly_data(
-		job,
-		export_run,
-		init_context = applog.thread_context(),
-		self_cleanup = true,
-	)
-	wake_in(0.25)
-}
-
-@(private = "file")
-export_run :: proc(job: ^Export_Job) {
-	env, _ := os.environ(context.temp_allocator)
-	env_list := make([dynamic]string, context.temp_allocator)
-	for entry in env {
-		if strings.has_prefix(entry, "DESIGNOBO_") do continue
-
-		append(&env_list, entry)
-	}
-	append(&env_list, fmt.tprintf("DESIGNOBO_DB=%s", job.db_path))
-	append(&env_list, "DESIGNOBO_HZ=60")
-
-	for frame in job.frames {
-		_ = os.remove(frame.path)
-		steps := fmt.tprintf(
-			"bare:%d;idle;shotsize:%dx%d;shot:%s;quit",
-			frame.id,
-			frame.pixels.x,
-			frame.pixels.y,
-			frame.path,
-		)
-		frame_env := make([dynamic]string, context.temp_allocator)
-		append(&frame_env, ..env_list[:])
-		append(&frame_env, fmt.tprintf("DESIGNOBO_SIZE=%dx%d", frame.window.x, frame.window.y))
-		append(&frame_env, fmt.tprintf("DESIGNOBO_DO=%s", steps))
-
-		description := os.Process_Desc {
-			command = {job.binary},
-			env     = frame_env[:],
-		}
-
-		process, start_err := os.process_start(description)
-		if start_err != nil {
-			sync.atomic_add(&job.failed, 1)
-			continue
-		}
-
-		state, wait_err := os.process_wait(process)
-		if wait_err != nil || !state.success || !os.exists(frame.path) {
-			sync.atomic_add(&job.failed, 1)
-		}
-		sync.atomic_add(&job.done, 1)
-	}
-
-	sync.atomic_store(&job.finished, true)
 }
 
 file_safe :: proc(name: string, allocator: runtime.Allocator) -> string {

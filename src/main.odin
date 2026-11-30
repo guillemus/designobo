@@ -15,6 +15,9 @@ import "libs:dui"
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
 // web app, kept in one SQLite file.
 
+// The test harness and what drives the app through it (script.odin, control.odin).
+DUI_TEST :: #config(DUI_TEST, false)
+
 FONTS :: [4][]u8 {
 	#load("../assets/fonts/InterVariable.ttf"),
 	#load("../assets/fonts/InterVariable-Italic.ttf"),
@@ -38,7 +41,9 @@ main :: proc() {
 		context.allocator = virtual.arena_allocator(&arena)
 
 		command := os.args[1]
-		if command == "ctl" do os.exit(ctl_main())
+		when DUI_TEST {
+			if command == "ctl" do os.exit(ctl_main())
+		}
 		if command != "seed" do os.exit(cli_main())
 
 		if !db.open() do os.exit(1)
@@ -62,13 +67,16 @@ main :: proc() {
 	platform.platform_init()
 	trace_init()
 
-	// A controlled run is a script that waits for `designobo ctl` to give it steps.
-	steps := os.get_env("DESIGNOBO_DO", context.temp_allocator)
-	scripted := steps != "" || control_wanted()
-	if steps == "" && control_wanted() do steps = "idle"
-	app.bare = strings.has_prefix(steps, "bare:")
-	dui.script_start(steps, show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != "")
-	script_init()
+	// Test builds only: steps to run. A controlled run is a script that waits for `designobo ctl`
+	// to give it steps.
+	scripted := false
+	when DUI_TEST {
+		steps := os.get_env("DESIGNOBO_DO", context.temp_allocator)
+		scripted = steps != "" || control_wanted()
+		if steps == "" && control_wanted() do steps = "idle"
+		dui.script_start(steps, show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != "")
+		script_init()
+	}
 
 	if !db.open(busy_ms = 2000) do os.exit(1)
 	log.info("started, pid", os.get_pid(), "on", db.path())
@@ -79,23 +87,17 @@ main :: proc() {
 	control_init()
 	license_start()
 
-	if !app.bare {
-		db.reclaim()
-		notify_listen()
-		if !scripted do setup_refresh()
-	}
+	db.reclaim()
+	notify_listen()
+	if !scripted do setup_refresh()
 
 	hz, _ := strconv.parse_f64(os.get_env("DESIGNOBO_HZ", context.temp_allocator))
-
-	min_size := [2]i32{MIN_WINDOW_W, MIN_WINDOW_H}
-	if app.bare do min_size = {1, 1}
 
 	config := dui.Config {
 		title           = "Designobo",
 		size            = size,
-		// Scripted and controlled runs keep a fixed size so their screenshots are repeatable;
-		// screenshots are the frame's size, however small.
-		min_size        = min_size,
+		min_size        = {MIN_WINDOW_W, MIN_WINDOW_H},
+		// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
 		maximize        = size_setting == "" && !scripted,
 		custom_titlebar = true,
 		quit_on_close   = true,
@@ -129,8 +131,6 @@ MIN_WINDOW_H :: 560
 // Before dui's first frame: what the app opens on.
 @(private = "file")
 first_screen :: proc() {
-	if app.bare do return
-
 	if onboarding_due() {
 		open_onboarding()
 		return
@@ -294,12 +294,6 @@ tick :: proc() {
 		dashboard()
 
 	case .Editor:
-		if app.bare {
-			render.frame_begin()
-			canvas_region()
-			break
-		}
-
 		cam_glide_step()
 		canvas_region()
 		if !dui.menu_open(dui_host.ctx) &&
@@ -335,6 +329,7 @@ tick :: proc() {
 	draw_copied()
 	perf_overlay()
 	rec_overlay()
+	export_step()
 	// ⌘W goes back to the dashboard rather than closing the window.
 	dui_host.ctx.closes_tab = true
 }
@@ -370,7 +365,7 @@ global_keys :: proc() {
 		return
 	}
 
-	if !app.bare && app.screen != .Welcome && take_key(.Comma, {.Cmd}) {
+	if app.screen != .Welcome && take_key(.Comma, {.Cmd}) {
 		open_settings()
 	}
 

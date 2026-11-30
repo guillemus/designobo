@@ -141,7 +141,6 @@ canvas_paint: Canvas_Paint
 canvas_region :: proc() {
 	ctx := dui_host.ctx
 	top: f32 = TITLE_H
-	if app.bare do top = 0
 
 	box := dui.Box {
 		position = .Absolute,
@@ -178,7 +177,6 @@ canvas_prepare :: proc(gpu: ^dui.Gpu_Region, paint: ^Canvas_Paint) -> (again: bo
 	origin := [2]f32{gpu.rect_px.x, gpu.rect_px.y}
 	render.draw_begin(gpu.command_buffer, gpu.texture, gpu.size, origin, render.state.background)
 	render.scene_push()
-	if app.board do draw_board_arrows()
 
 	mark, settled := render.draw_mark()
 	if settled && !gpu.fresh && mark == paint.mark {

@@ -182,7 +182,7 @@ set_sidebar_hidden :: proc(hidden: bool) {
 
 	pref_value := ""
 	if hidden do pref_value = "1"
-	pref_set("sidebar_hidden", pref_value)
+	db.pref_set("sidebar_hidden", pref_value)
 }
 
 // --- The top bar: the window's buttons, the logo, the sidebar toggle and the project.
@@ -300,7 +300,7 @@ set_focus :: proc(on: bool) {
 
 	pref_value := ""
 	if on do pref_value = "1"
-	pref_set("focus", pref_value)
+	db.pref_set("focus", pref_value)
 }
 
 // The project's name, a button that opens the project's menu, and turns into a field in place

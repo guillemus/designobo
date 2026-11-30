@@ -16,10 +16,10 @@ import "core:strings"
 NEW_FRAME_GAP :: 80
 
 @(private = "file")
-SCREENSHOT_MAX_W :: 1600
+SCREENSHOT_MAX_W :: 1600.0
 
 @(private = "file")
-SCREENSHOT_MAX_H :: 1200
+SCREENSHOT_MAX_H :: 1200.0
 
 @(private = "file")
 SECONDS_PER_MINUTE :: 60
@@ -1595,13 +1595,12 @@ write_target :: proc(doc: design.Document, args: Cli_Args) -> design.Target {
 	return into
 }
 
-// cli_screenshot runs this binary again as the app, hidden, to draw the frame alone as the
-// canvas does.
+// cli_screenshot draws the frame alone, as the canvas does.
 cli_screenshot :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 1, "screenshot")
 	if err != "" do return err
 
-	_, frame, frame_err := designs_of_frame(id)
+	designs, frame, frame_err := designs_of_frame(id)
 	if frame_err != "" do return frame_err
 
 	png_path := args.flags["o"]
@@ -1613,76 +1612,16 @@ cli_screenshot :: proc(args: Cli_Args) -> string {
 	absolute_path, path_err := os.get_absolute_path(png_path, context.allocator)
 	if path_err == nil do png_path = absolute_path
 
-	binary_path, binary_err := os.get_executable_path(context.allocator)
-	if binary_err != nil do return fmt.aprint("can't find this binary:", binary_err)
-
-	width := 1440.0
-	height := 900.0
-	summary, summary_err := design.tree_summary(frame.doc, frame.doc.root.id, 0, nil)
-	if summary_err == "" {
-		if w, ok := summary.w.?; ok {
-			width = w
-		}
-		if h, ok := summary.h.?; ok {
-			height = h
-		}
-	}
-
 	crop, zoom, crop_err := cli_crop(args)
 	if crop_err != "" do return crop_err
 
-	frame_ref := fmt.aprintf("%d", id)
-	if box, cropped := crop.?; cropped {
-		width = box[2] * zoom
-		height = box[3] * zoom
-		frame_ref = fmt.aprintf("%d,%v,%v,%v,%v", id, box[0], box[1], box[2], box[3])
-	} else {
-		width *= zoom
-		height *= zoom
+	max_size := [2]f64{SCREENSHOT_MAX_W, SCREENSHOT_MAX_H} * PICTURE_DENSITY
+	picture, picture_err := frame_picture(designs, frame, crop, zoom * PICTURE_DENSITY, max_size)
+	if picture_err != "" do return fmt.aprintf("can't draw the frame: %s", picture_err)
+
+	if !save_png(png_path, picture.pixels, picture.w, picture.h) {
+		return fmt.aprintf("can't save %s", png_path)
 	}
-
-	// The window fits the shot, up to what a screen holds; bigger shots are drawn scaled down.
-	scale := min(1, SCREENSHOT_MAX_W / width, SCREENSHOT_MAX_H / height)
-	_ = os.remove(png_path)
-
-	env, _ := os.environ(context.allocator)
-	env_list := make([dynamic]string)
-	for entry in env {
-		is_ours :=
-			strings.has_prefix(entry, "DESIGNOBO_DB=") ||
-			strings.has_prefix(entry, "DESIGNOBO_SIZE=") ||
-			strings.has_prefix(entry, "DESIGNOBO_DO=")
-		if is_ours do continue
-
-		append(&env_list, entry)
-	}
-
-	window_w := int(max(width * scale, 1))
-	window_h := int(max(height * scale, 1))
-	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
-	append(&env_list, fmt.aprintf("DESIGNOBO_SIZE=%dx%d", window_w, window_h))
-	append(&env_list, fmt.aprintf("DESIGNOBO_DO=bare:%s;idle;shot:%s;quit", frame_ref, png_path))
-
-	description := os.Process_Desc {
-		command = {binary_path},
-		env     = env_list[:],
-		stdout  = os.stderr,
-		stderr  = os.stderr,
-	}
-	app_process, start_err := os.process_start(description)
-	if start_err != nil {
-		return fmt.aprint("the app failed drawing the frame:", start_err)
-	}
-
-	exit_state, wait_err := os.process_wait(app_process)
-	if wait_err != nil || !exit_state.success {
-		return fmt.aprintf(
-			"the app failed drawing the frame: exit status %d",
-			exit_state.exit_code,
-		)
-	}
-
-	if !os.exists(png_path) do return "the app drew nothing"
 
 	fmt.println(png_path)
 	return ""
@@ -1721,10 +1660,7 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 	env, _ := os.environ(context.allocator)
 	env_list := make([dynamic]string)
 	for entry in env {
-		is_ours :=
-			strings.has_prefix(entry, "DESIGNOBO_DB=") ||
-			strings.has_prefix(entry, "DESIGNOBO_DO=")
-		if is_ours do continue
+		if strings.has_prefix(entry, "DESIGNOBO_DB=") do continue
 
 		append(&env_list, entry)
 	}

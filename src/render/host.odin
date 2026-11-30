@@ -859,6 +859,14 @@ gpu_begin_frame :: proc(w, h: i32, r, g, b, a: f32) {
 	host.target_h = host.frame_h
 }
 
+gpu_own_target_free :: proc() {
+	if host.own_target != nil {
+		append(&host.doomed, host.own_target)
+	}
+	host.own_target = nil
+	host.target = nil
+}
+
 // In the app: what follows draws into texture with dui's command buffer, its top left at
 // origin in the frame. Without a clear color it draws over what the texture holds.
 gpu_target_begin :: proc(

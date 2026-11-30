@@ -1,5 +1,6 @@
 #!/usr/bin/env nu
 use lib.nu run-case
+use ../../tools/lib.nu ensure-built
 
 const repo = path self ../..
 
@@ -10,13 +11,12 @@ def main [...prefixes: string] {
     let jobs = $env.HEADLESS_JOBS? | default 8 | into int
     mkdir $dir tmp
 
-    if not ("build/designobo" | path exists) or (ls src/**/*.odin | any { $in.modified > (ls build/designobo).0.modified }) {
-        ^mise run build | ignore
-    }
+    if $env.DESIGNOBO_BIN? == null { ensure-built }
+    let app = $env.DESIGNOBO_BIN? | default build/designobo-fast | path expand
 
     let base = $"($dir)/base.db"
     rm -f $base $"($base)-wal" $"($base)-shm"
-    with-env {DESIGNOBO_DB: $base} { ^./build/designobo seed | ignore }
+    with-env {DESIGNOBO_DB: $base} { ^$app seed | ignore }
     ^sqlite3 $base 'PRAGMA wal_checkpoint(TRUNCATE)' | ignore
 
     let cases = glob tests/headless/cases/*.nu | sort

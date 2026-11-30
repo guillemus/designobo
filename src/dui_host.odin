@@ -95,21 +95,32 @@ dui_gpu_setup :: proc(ctx: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
 	clear(&dui_host.family_fonts)
 
 	if render.host.device == nil {
-		render.host_init(renderer.device, renderer.format, bundled[:])
-		render.host.font_resolve = render.families_resolve
-		render.host.image_source = proc(url: string) -> []u8 {
-			if strings.has_prefix(url, "data:") do return data_url_bytes(url)
-			if !db.reader_ready() do return nil
-
-			return db.image_bytes(url)
-		}
-		if !render.renderer_init(ctx.size.x, ctx.size.y, ctx.density) {
+		if !renderer_start(renderer.device, renderer.format, ctx.size, ctx.density) {
 			log.error("the renderer failed to start")
 			os.exit(1)
 		}
 	} else if render.host.device != renderer.device {
 		die("the GPU device, after it was lost")
 	}
+}
+
+// Designobo's renderer on a GPU device: dui's in the app, its own in a CLI command.
+renderer_start :: proc(
+	device: ^sdl.GPUDevice,
+	format: sdl.GPUTextureFormat,
+	size: [2]f32,
+	density: f32,
+) -> bool {
+	bundled := FONTS
+	render.host_init(device, format, bundled[:])
+	render.host.font_resolve = render.families_resolve
+	render.host.image_source = proc(url: string) -> []u8 {
+		if strings.has_prefix(url, "data:") do return data_url_bytes(url)
+		if !db.reader_ready() do return nil
+
+		return db.image_bytes(url)
+	}
+	return render.renderer_init(size.x, size.y, density)
 }
 
 // A Dui_Host_Draw: Designobo's renderer draws in the target dui is painting, in paint order.

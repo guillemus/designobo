@@ -11,9 +11,9 @@ export def rm-db [file: string] {
     glob $"($file).views*" | each { rm -rf $in } | ignore
 }
 
-export def ensure-built [app: string = "build/designobo"] {
+export def ensure-built [app: string = "build/designobo-fast"] {
     let fresh = ($app | path exists) and not (ls $"($repo)/src/**/*.odin" | any { $in.modified > (ls $app).0.modified })
-    if not $fresh { cd $repo; ^mise run build | ignore }
+    if not $fresh { cd $repo; ^mise run build:fast | ignore }
 }
 
 export def --wrapped detach [log: string, ...cmd: string] {

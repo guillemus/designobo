@@ -109,7 +109,7 @@ _Avoid_: View
 
 **Headless test**:
 A test that runs the real app with no visible window: it draws, takes screenshots and is driven
-through `DESIGNOBO_DO` or `designobo ctl`. `wait:` steps don't sleep: each frame moves
+through `DESIGNOBO_DO` or `designobo ctl`, which only test builds have. `wait:` steps don't sleep: each frame moves
 the app's own clock forward, so waits cost milliseconds. Only `idle` waits in real time, for
 images and fonts. Many run at once, each on its own database and control port.
 _Avoid_: Headful

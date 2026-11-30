@@ -148,7 +148,7 @@ loader_stop :: proc() {
 
 loader_can_parse :: proc(frame: ^Design) -> bool {
 	already_handled := frame.load_in_place || frame.loaded || frame.edited || frame.read != .Unread
-	if app.bare || already_handled do return false
+	if already_handled do return false
 
 	return loader_ready()
 }

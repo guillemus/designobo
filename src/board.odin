@@ -2,11 +2,9 @@ package designobo
 
 import "app:db"
 import "app:design"
-import "app:platform"
 import "app:render"
 import "core:fmt"
 import "core:math"
-import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -669,26 +667,10 @@ draw_board_arrows :: proc() {
 	}
 }
 
-open_board :: proc(page: i64) -> bool {
-	project := db.page_project(page) or_return
-
-	app.bare = true
-	app.board = true
-	open_project(project, page)
-	app.focus = true
-	clear_selection()
-	board_fit()
-
-	return true
-}
-
 BOARD_FIT_MARGIN :: 48
 BOARD_NAME_ROOM :: 24
 
 board_fit :: proc(only := "") {
-	render.state.css_w = platform.state.w
-	render.state.css_h = platform.state.h
-	render.state.dirty = true
 	if only == "" {
 		render.camera_fit_all(BOARD_FIT_MARGIN)
 		return
@@ -722,70 +704,34 @@ board_fit :: proc(only := "") {
 	render.camera_fit_box(min_x, min_y, max_x, max_y, BOARD_FIT_MARGIN)
 }
 
-board_boxes :: proc(arg: string) -> bool {
-	out_path, _, extra_keys := strings.partition(arg, "@")
-	builder := strings.builder_make(tick_alloc())
+// How far below a section's top its head reaches.
+section_head_height :: proc(section: ^Design, box: [4]f64) -> f64 {
+	if render.node_children(frame_key(section.id)) == 0 do return 0
 
-	for frame in app.frames {
-		box := frame_rect(frame.id) or_continue
-
-		head_height := 0.0
-		if is_section(frame) && render.node_children(frame_key(frame.id)) > 0 {
-			children_text := strings.clone(string(render.state.editor.out[:]), tick_alloc())
-			child_keys := strings.split(children_text, "\n", tick_alloc())
-			for child_key in child_keys {
-				child_box := render.node_world_rect(child_key) or_continue
-				head_height = max(head_height, child_box[1] + child_box[3] - box[1])
-			}
-		}
-
-		kind := frame.kind
-		if kind == "" do kind = "design"
-		fmt.sbprintf(
-			&builder,
-			"%d %s %.2f %.2f %.2f %.2f %.2f\n",
-			frame.id,
-			kind,
-			box[0],
-			box[1],
-			box[2],
-			box[3],
-			head_height,
-		)
+	height := 0.0
+	children := strings.clone(string(render.state.editor.out[:]), tick_alloc())
+	for child in strings.split(children, "\n", tick_alloc()) {
+		child_box := render.node_world_rect(child) or_continue
+		height = max(height, child_box[1] + child_box[3] - box[1])
 	}
+	return height
+}
 
-	for key in strings.split(extra_keys, ",", tick_alloc()) {
-		if key == "" do continue
+// The frames of only, ids with commas between, and what's in them.
+@(private = "file")
+pictured_frames :: proc(only: string) -> map[i64]bool {
+	pictured := make(map[i64]bool, allocator = tick_alloc())
+	if only == "" do return pictured
 
-		node_box := render.node_world_rect(key) or_continue
-		fmt.sbprintf(
-			&builder,
-			"node %s %.2f %.2f %.2f %.2f\n",
-			key,
-			node_box[0],
-			node_box[1],
-			node_box[2],
-			node_box[3],
-		)
+	keys := make([dynamic]string, tick_alloc())
+	for part in strings.split(only, ",", tick_alloc()) {
+		id := strconv.parse_i64(strings.trim_space(part)) or_continue
+		append(&keys, frame_key(id))
 	}
-
-	for arrow in app.arrows {
-		if arrow.to_node == "" do continue
-
-		node_box := render.node_world_rect(arrow.to_node) or_continue
-		fmt.sbprintf(
-			&builder,
-			"node %s %.2f %.2f %.2f %.2f\n",
-			arrow.to_node,
-			node_box[0],
-			node_box[1],
-			node_box[2],
-			node_box[3],
-		)
+	for key in with_children(keys[:]) {
+		pictured[key_frame(key)] = true
 	}
-
-	report := strings.to_string(builder)
-	return os.write_entire_file(out_path, transmute([]u8)report) == nil
+	return pictured
 }
 
 Board_Item :: struct {
@@ -914,22 +860,10 @@ side_by_side :: proc(path_a, path_b: [][2]f64, near, long: f64) -> bool {
 	return false
 }
 
-board_issues :: proc(arg: string) -> bool {
-	out_path, _, only := strings.partition(arg, "@")
+board_issues :: proc(only: string) -> string {
 	builder := strings.builder_make(tick_alloc())
 	zoom := render.state.camera.zoom
-
-	pictured := make(map[i64]bool, allocator = tick_alloc())
-	if only != "" {
-		keys := make([dynamic]string, tick_alloc())
-		for part in strings.split(only, ",", tick_alloc()) {
-			id := strconv.parse_i64(strings.trim_space(part)) or_continue
-			append(&keys, frame_key(id))
-		}
-		for key in with_children(keys[:]) {
-			pictured[key_frame(key)] = true
-		}
-	}
+	pictured := pictured_frames(only)
 
 	items := make([dynamic]Board_Item, tick_alloc())
 	for frame in app.frames {
@@ -1384,8 +1318,7 @@ board_issues :: proc(arg: string) -> bool {
 
 	if issue_count == 0 do strings.write_string(&builder, "no issues\n")
 
-	report := strings.to_string(builder)
-	return os.write_entire_file(out_path, transmute([]u8)report) == nil
+	return strings.to_string(builder)
 }
 
 @(private = "file")
@@ -1411,45 +1344,31 @@ view_scale :: proc(frame: ^Design) -> (f64, bool) {
 	return 1, true
 }
 
-board_rects :: proc(arg: string) -> bool {
-	out_path, _, only := strings.partition(arg, "@")
-	pictured := make(map[i64]bool, allocator = tick_alloc())
-	if only != "" {
-		keys := make([dynamic]string, tick_alloc())
-		for part in strings.split(only, ",", tick_alloc()) {
-			id := strconv.parse_i64(strings.trim_space(part)) or_continue
-			append(&keys, frame_key(id))
-		}
-		for key in with_children(keys[:]) {
-			pictured[key_frame(key)] = true
-		}
-	}
-
-	builder := strings.builder_make(tick_alloc())
+// Where the page's designs are in its picture, in pixels.
+board_rects :: proc(only: string) -> []Pictured {
+	pictured := pictured_frames(only)
+	rects := make([dynamic]Pictured)
 	for frame in app.frames {
 		if !is_design(frame) || (only != "" && !pictured[frame.id]) {
 			continue
 		}
 
 		box := frame_rect(frame.id) or_continue
-		x0 := render.device_x(box[0])
-		y0 := render.device_y(box[1])
-		x1 := render.device_x(box[0] + box[2])
-		y1 := render.device_y(box[1] + box[3])
-		fmt.sbprintf(
-			&builder,
-			"%d %.0f %.0f %.0f %.0f %.0f %.0f %s\n",
-			frame.id,
-			x0,
-			y0,
-			x1 - x0,
-			y1 - y0,
-			box[2],
-			box[3],
-			frame.name,
-		)
+		x0 := math.round(render.device_x(box[0]))
+		y0 := math.round(render.device_y(box[1]))
+		w := math.round(render.device_x(box[0] + box[2]) - render.device_x(box[0]))
+		h := math.round(render.device_y(box[1] + box[3]) - render.device_y(box[1]))
+		rect := Pictured {
+			id      = frame.id,
+			x       = int(x0),
+			y       = int(y0),
+			w       = int(w),
+			h       = int(h),
+			world_w = box[2],
+			world_h = box[3],
+			name    = frame.name,
+		}
+		append(&rects, rect)
 	}
-
-	report := strings.to_string(builder)
-	return os.write_entire_file(out_path, transmute([]u8)report) == nil
+	return rects[:]
 }

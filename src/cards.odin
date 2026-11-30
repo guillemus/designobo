@@ -138,7 +138,7 @@ card_place :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -
 }
 
 cards_load :: proc(designs: ^Designs) {
-	if designs == nil || app.bare || !loader_ready() {
+	if designs == nil || !loader_ready() {
 		return
 	}
 
@@ -156,9 +156,7 @@ cards_load :: proc(designs: ^Designs) {
 }
 
 cards_snapshot :: proc() {
-	if app.designs == nil || app.bare {
-		return
-	}
+	if app.designs == nil do return
 
 	for frame in app.frames {
 		if !frame.card_src.ok || frame.edited {
@@ -191,7 +189,7 @@ cards_snapshot :: proc() {
 }
 
 cards_request :: proc(designs: ^Designs) {
-	if designs == nil || app.bare || !loader_ready() {
+	if designs == nil || !loader_ready() {
 		return
 	}
 
@@ -276,7 +274,7 @@ CARDS_WAIT_MS :: 3.0
 CARDS_REVISIT_MS :: 0.5
 
 cards_wait :: proc(designs: ^Designs, timeout_ms: f64) -> bool {
-	if designs == nil || app.bare || !loader_ready() {
+	if designs == nil || !loader_ready() {
 		return true
 	}
 
@@ -465,7 +463,7 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 
 tints_apply :: proc() {
 	tints := render.take_tints(tick_alloc())
-	if len(tints) == 0 || app.designs == nil || app.bare {
+	if len(tints) == 0 || app.designs == nil {
 		return
 	}
 

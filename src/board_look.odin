@@ -2,10 +2,6 @@ package designobo
 
 import "core:fmt"
 import "core:image"
-import "core:image/png"
-import "core:os"
-import "core:strconv"
-import "core:strings"
 
 LOOK_MIN_W :: 40
 LOOK_MIN_H :: 24
@@ -20,31 +16,6 @@ Pictured :: struct {
 	world_w:    f64,
 	world_h:    f64,
 	name:       string,
-}
-
-read_pictured :: proc(rects_path: string) -> []Pictured {
-	pictured := make([dynamic]Pictured)
-	data, err := os.read_entire_file(rects_path, context.allocator)
-	if err != nil do return pictured[:]
-
-	for line in strings.split_lines(string(data)) {
-		fields := strings.fields(line)
-		if len(fields) < 8 do continue
-
-		frame := Pictured {
-			name = strings.join(fields[7:], " "),
-		}
-		frame.id, _ = strconv.parse_i64(fields[0])
-		frame.x, _ = strconv.parse_int(fields[1])
-		frame.y, _ = strconv.parse_int(fields[2])
-		frame.w, _ = strconv.parse_int(fields[3])
-		frame.h, _ = strconv.parse_int(fields[4])
-		frame.world_w, _ = strconv.parse_f64(fields[5])
-		frame.world_h, _ = strconv.parse_f64(fields[6])
-		append(&pictured, frame)
-	}
-
-	return pictured[:]
 }
 
 Look :: struct {
@@ -93,14 +64,8 @@ far :: proc(a, b: [3]i32, limit: i32) -> bool {
 	return abs(a[0] - b[0]) > limit || abs(a[1] - b[1]) > limit || abs(a[2] - b[2]) > limit
 }
 
-look_alike_issues :: proc(png_path, rects_path: string) -> []string {
+look_alike_issues :: proc(picture: ^image.Image, frames: []Pictured) -> []string {
 	issues := make([dynamic]string)
-	picture, err := png.load_from_file(png_path)
-	if err != nil do return issues[:]
-
-	defer image.destroy(picture)
-
-	frames := read_pictured(rects_path)
 	looks := make([]Look, len(frames))
 	for frame, i in frames {
 		on_screen :=

@@ -1,6 +1,6 @@
 const repo = path self ../..
 
-def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo" }
+def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast" }
 export def out [] { $env.HL_OUT }
 export def db [] { $env.HL_DB }
 export def recording [] { ($env.HEADLESS_RECORD? | default "0") == "1" }

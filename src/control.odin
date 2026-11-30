@@ -15,7 +15,7 @@ import "core:time"
 import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
-// DESIGNOBO_CONTROL=1 (or a port) lets another program drive the app as it runs:
+// In test builds (DUI_TEST), DESIGNOBO_CONTROL=1 (or a port) lets another program drive the app as it runs:
 // `designobo ctl STEP...` sends script steps (script.odin) and prints what they said once
 // they're done. Between calls the app idles as it does for a person.
 
@@ -46,7 +46,7 @@ control_port :: proc() -> int {
 }
 
 control_wanted :: proc() -> bool {
-	return os.get_env("DESIGNOBO_CONTROL", context.temp_allocator) != ""
+	return DUI_TEST && os.get_env("DESIGNOBO_CONTROL", context.temp_allocator) != ""
 }
 
 @(private = "file")

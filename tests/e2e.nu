@@ -8,7 +8,7 @@ use lib.nu [is fails]
 const script = path self
 const out = "build/test/e2e"
 
-def app [] { $env.DESIGNOBO_BIN? | default ./build/designobo }
+def app [] { $env.DESIGNOBO_BIN? | default ./build/designobo-fast }
 def port [] { $env.E2E_PORT? | default 47440 | into int }
 
 def --env expect [file: string, needle: string, what: string] {
