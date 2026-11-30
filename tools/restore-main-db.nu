@@ -13,7 +13,10 @@ if not ($parked | path exists) {
 ^osascript -e 'quit app "Designobo"' | complete | ignore
 while (^pgrep -fq "Designobo.app/Contents/MacOS/designobo" | complete).exit_code == 0 { sleep 200ms }
 
-if ($data | path exists) { mv $data $"($env.HOME)/.Trash/(trash-name 'Designobo database')" }
+if ($data | path exists) {
+    let trashed = trash-name 'Designobo database'
+    mv $data $"($env.HOME)/.Trash/($trashed)"
+}
 mv $parked $data
 
 print "restored the main database"

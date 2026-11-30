@@ -5,6 +5,7 @@ use lib.nu *
 
 const repo = path self ..
 cd $repo
+
 let out = "build/test/source"
 rm -rf $out
 rm-db tmp/test-source.db

@@ -3,6 +3,7 @@ use lib.nu *
 
 const repo = path self ..
 cd $repo
+
 let out = "build/test/pages"
 rm -rf $out
 rm-db tmp/test-pages.db
@@ -11,7 +12,13 @@ $env.DESIGNOBO_DB = "tmp/test-pages.db"
 $env.DESIGNOBO_FONTS = "offline"
 cli seed
 
-def names [project: string] { cli pages $project | lines | parse -r '^page \d+ "(?<name>[^"]*)"' | get name | str join , }
+def names [project: string] {
+    cli pages $project
+        | lines
+        | parse -r '^page \d+ "(?<name>[^"]*)"'
+        | get name
+        | str join ,
+}
 
 check (cli pages 8) 'page 12 "Components" 7 frames
 page 13 "Screens" 2 frames' "pages lists a project's pages with their frames"

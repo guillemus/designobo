@@ -14,13 +14,14 @@ if $index == null or $dark == "" {
 }
 
 def light-edge [file: string] {
-    let s = (width $file) // 1440
-    let region = $"(1120 * $s)x(600 * $s)+(320 * $s)+(200 * $s)"
-    let box = ^magick $file -crop $region +repage -fill black +opaque 'rgb(30,31,34)' -format '%@' info:
-    | parse -r '^(?<w>\d+)x(?<h>\d+)\+(?<x>\d+)\+(?<y>\d+)$'
-    if ($box | is-empty) { return none }
-    let b = $box.0 | into int w h x y
-    let edge = $"($b.w + 6)x($b.h + 6)+($b.x - 3)+($b.y - 3)"
+    let scale = (width $file) // 1440
+    let region = $"(1120 * $scale)x(600 * $scale)+(320 * $scale)+(200 * $scale)"
+    let dark = ^magick $file -crop $region +repage -fill black +opaque 'rgb(30,31,34)' -format '%@' info:
+        | parse -r '^(?<w>\d+)x(?<h>\d+)\+(?<x>\d+)\+(?<y>\d+)$'
+    if ($dark | is-empty) { return none }
+
+    let box = $dark.0 | into int w h x y
+    let edge = $"($box.w + 6)x($box.h + 6)+($box.x - 3)+($box.y - 3)"
     ^magick $file -crop $region +repage -crop $edge +repage -fx 'max(r,max(g,b))>0.215?1:0' -format '%[fx:round(mean*w*h)]' info:
 }
 
@@ -29,5 +30,7 @@ for zoom in [0.11 0.17 0.2 0.25 0.34 0.5] {
     let shot = $"(out)/($zoom).png"
     steps $"camon:($index),($zoom)" wait:100 idle $"shot:($shot)"
     let count = light-edge $shot
-    if $count != "0" { fail $"at zoom ($zoom) the frame's edge has ($count) light pixels" }
+    if $count != "0" {
+        fail $"at zoom ($zoom) the frame's edge has ($count) light pixels"
+    }
 }

@@ -1,22 +1,26 @@
 use ../lib.nu *
 
 def name-of [i: int] {
-    mut n = $i
-    mut s = ""
+    mut left = $i
+    mut letters = ""
     loop {
-        $s = (char -i (97 + $n mod 26)) + $s
-        $n = $n // 26
-        if $n == 0 { break }
+        $letters = (char -i (97 + $left mod 26)) + $letters
+        $left = $left // 26
+        if $left == 0 { break }
     }
-    $"Chain($s)"
+    $"Chain($letters)"
 }
 
 fixture deep-chain {
-    let n = 500
+    let count = 500
     let page = project Fuzz
-    let ids = 0..<$n | each {|i| frame $page (name-of $i) 100 40 }
-    for i in 0..<$n {
-        let inside = if $i == $n - 1 { '<p style="margin:0">leaf</p>' } else { $"<(name-of ($i + 1))/>" }
+    let ids = 0..<$count | each {|i| frame $page (name-of $i) 100 40 }
+    for i in 0..<$count {
+        let inside = if $i == $count - 1 {
+            '<p style="margin:0">leaf</p>'
+        } else {
+            $"<(name-of ($i + 1))/>"
+        }
         cli write ($ids | get $i) $'<div style="padding:1px">($inside)</div>'
     }
 }

@@ -22,5 +22,7 @@ for zoom in [0.1 0.25 1] {
     steps $"camon:($index),($zoom)" wait:100 idle $"shot:($shot)"
     let faded = near $shot 146 177 245
     let purple = near $shot 142 130 198
-    if $faded == 0 or $purple != 0 { fail $"at zoom ($zoom): ($faded) faded blue px, ($purple) purple px" }
+    if $faded == 0 or $purple != 0 {
+        fail $"at zoom ($zoom): ($faded) faded blue px, ($purple) purple px"
+    }
 }

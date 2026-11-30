@@ -24,28 +24,46 @@ const scenes = {
     rise: "idle;key:cmd+k;wait:100;type:welcome;wait:100;key:enter;wait:500;key:enter;wait:8300;shot:OUT/rise.png;wait:400;shot:OUT/rise-2.png"
 }
 
+const run_env = {DESIGNOBO_HZ: "60", DESIGNOBO_SIZE: "1440x900", DESIGNOBO_FONTS: "offline"}
+
+def shoot [bin: string, out: string, db_dir: string, name: string] {
+    let db = $"($db_dir)/($name).db"
+    rm -f $db $"($db)-wal" $"($db)-shm" $"($db).views"
+    cp $"($db_dir)/base.db" $db
+
+    let steps = $scenes | get $name | str replace --all OUT $out
+    let vars = $run_env | merge {DESIGNOBO_DB: $db, DESIGNOBO_DO: $steps}
+    let log = $"($out)/($name).log"
+    with-env $vars { ^$bin o+e> $log } | ignore
+
+    if ($"($out)/($name).png" | path exists) {
+        $"ok   ($name)"
+    } else {
+        let last_words = open --raw $log | lines | last 2 | str join ' '
+        $"FAIL ($name): ($last_words)"
+    }
+}
+
 def main [bin: string, out: string, ...names: string] {
     let bin = $bin | path expand
     let out = $out | path expand
+    let db_dir = $"($out)/db"
     mkdir $out
-    let db = $"($out)/db"
-    mkdir $db
-    let base = $"($db)/base.db"
+    mkdir $db_dir
+
+    let base = $"($db_dir)/base.db"
     if not ($base | path exists) {
         with-env {DESIGNOBO_DB: $base} { ^$bin seed | ignore }
         ^sqlite3 $base 'PRAGMA wal_checkpoint(TRUNCATE)' | ignore
     }
-    let env_base = {DESIGNOBO_HZ: "60", DESIGNOBO_SIZE: "1440x900", DESIGNOBO_FONTS: "offline"}
-    let wanted = if ($names | is-empty) { $scenes | columns } else { $names }
 
-    $wanted | par-each --threads 6 {|name|
-        let file = $"($db)/($name).db"
-        rm -f $file $"($file)-wal" $"($file)-shm" $"($file).views"
-        cp $base $file
-        let steps = $scenes | get $name | str replace --all OUT $out
-        with-env ($env_base | merge {DESIGNOBO_DB: $file, DESIGNOBO_DO: $steps}) { ^$bin o+e> $"($out)/($name).log" } | ignore
-        let shot = $"($out)/($name).png"
-        if ($shot | path exists) { $"ok   ($name)" } else { $"FAIL ($name): (open --raw $"($out)/($name).log" | lines | last 2 | str join ' ')" }
-    } | sort | each { print $in } | ignore
-    rm -rf $db
+    let wanted = if ($names | is-empty) {
+        $scenes | columns
+    } else {
+        $names
+    }
+    let results = $wanted | par-each --threads 6 {|name| shoot $bin $out $db_dir $name }
+    $results | sort | each {|result| print $result } | ignore
+
+    rm -rf $db_dir
 }

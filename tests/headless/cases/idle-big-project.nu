@@ -13,7 +13,14 @@ start idle-big-project
 open-project Big
 let took = steps idle:10 | took
 if $took >= 5000 { fail $"a big page with the perf overlay never settled \(($took) ms)" }
-let frames = {|| steps status | parse -r '(?<n>\d+) frames' | get n.0? | default "0" | into int }
+
+let frames = {||
+    steps status
+        | parse -r '(?<n>\d+) frames'
+        | get n.0?
+        | default "0"
+        | into int
+}
 let before = do $frames
 sleep 2sec
 let after = do $frames

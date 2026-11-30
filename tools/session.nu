@@ -16,19 +16,28 @@ faster than it plays. SESSION_VIDEO=0 drives it without recording."
 
 def app [] { $env.DESIGNOBO_BIN? | default ./build/designobo-fast }
 
-def current [] { $"($env.SESSION_ROOT? | default build/sessions)/current" }
+def sessions-root [] { $env.SESSION_ROOT? | default build/sessions }
+
+def current [] { $"(sessions-root)/current" }
 
 def dir [] {
     if not (current | path exists) {
         print -e "no session: tools/session.nu start"
         exit 1
     }
+
     open --raw (current) | str trim
 }
 
-def without-done [] { lines | where { $in != "" and not ($in | str starts-with "done in") } | str join "\n" }
+def without-done [] {
+    lines
+        | where { $in != "" and not ($in | str starts-with "done in") }
+        | str join "\n"
+}
 
-def say [text: string] { if $text != "" { print $text } }
+def say [text: string] {
+    if $text != "" { print $text }
+}
 
 def main [] {
     print -e $usage
@@ -37,55 +46,70 @@ def main [] {
 
 def "main start" [name?: string] {
     cd $repo
-    if (current | path exists) { try { stop --quiet } }
+    if (current | path exists) {
+        try { stop --quiet }
+    }
     if $env.DESIGNOBO_BIN? == null { ensure-built }
+
     let name = $name | default (stamp)
-    let d = $"($env.SESSION_ROOT? | default build/sessions)/($name)"
+    let session_dir = $"(sessions-root)/($name)"
     let db = $env.SESSION_DB? | default $"tmp/session-($name).db"
-    rm -rf $d
+    rm -rf $session_dir
     rm-db $db
-    mkdir $d ($db | path dirname)
-    $db | save --force $"($d)/db"
+    mkdir $session_dir ($db | path dirname)
+    $db | save --force $"($session_dir)/db"
     with-env {DESIGNOBO_DB: $db} { ^(app) seed | ignore }
+
     let vars = {
         DESIGNOBO_DB: $db
         DESIGNOBO_SIZE: ($env.DESIGNOBO_SIZE? | default 1440x900)
         DESIGNOBO_CONTROL: ($env.DESIGNOBO_CONTROL? | default 1)
     }
-    with-env $vars { detach $"($d)/app.log" (app) } | save --force $"($d)/pid"
-    $d | save --force (current)
-    if ($env.SESSION_VIDEO? | default "1") == "0" {
+    let pid = with-env $vars { detach $"($session_dir)/app.log" (app) }
+    $pid | save --force $"($session_dir)/pid"
+    $session_dir | save --force (current)
+
+    let video = $env.SESSION_VIDEO? | default "1"
+    if $video == "0" {
         ^(app) ctl idle | ignore
     } else {
-        say (^(app) ctl idle $"record:($d)/video.mp4" | without-done)
+        say (^(app) ctl idle $"record:($session_dir)/video.mp4" | without-done)
     }
 }
 
 def --wrapped "main do" [...steps: string] {
     cd $repo
-    let r = ^(app) ctl ...$steps | complete
-    print --no-newline $r.stdout
-    print --no-newline --stderr $r.stderr
-    exit $r.exit_code
+    let result = ^(app) ctl ...$steps | complete
+    print --no-newline $result.stdout
+    print --no-newline --stderr $result.stderr
+    exit $result.exit_code
 }
 
 def --wrapped "main cli" [...args: string] {
     cd $repo
-    let d = dir
+    let session_dir = dir
     ^(app) ctl $"note:$ designobo ($args | str join ' ')" | ignore
-    let r = with-env {DESIGNOBO_DB: (open --raw $"($d)/db" | str trim)} { ^(app) ...$args o+e>| complete }
-    print --no-newline $r.stdout
-    for line in ($r.stdout | lines | first 20 | where { $in != "" }) { ^(app) ctl $"log:  ($line)" | ignore }
-    exit $r.exit_code
+
+    let db = open --raw $"($session_dir)/db" | str trim
+    let result = with-env {DESIGNOBO_DB: $db} { ^(app) ...$args o+e>| complete }
+    print --no-newline $result.stdout
+
+    let shown_lines = $result.stdout | lines | first 20 | where { $in != "" }
+    for line in $shown_lines {
+        ^(app) ctl $"log:  ($line)" | ignore
+    }
+    exit $result.exit_code
 }
 
 def "main shot" [] {
     cd $repo
-    let d = dir
-    let n = ls $d | where { ($in.name | path basename) starts-with "shot-" } | length
-    let p = $"($d)/shot-($n + 1).png"
-    ^(app) ctl idle $"shot:($p)" | ignore
-    print $p
+    let session_dir = dir
+    let shots = ls $session_dir | where { ($in.name | path basename) starts-with "shot-" }
+    let next = ($shots | length) + 1
+    let png = $"($session_dir)/shot-($next).png"
+
+    ^(app) ctl idle $"shot:($png)" | ignore
+    print $png
 }
 
 def "main stop" [] {
@@ -94,21 +118,26 @@ def "main stop" [] {
 }
 
 def stop [--quiet] {
-    let d = dir
-    let said = ^(app) ctl caption: record-stop quit | complete | get stdout | without-done
+    let session_dir = dir
+    let stopped = ^(app) ctl caption: record-stop quit | complete
+    let said = $stopped.stdout | without-done
     if not $quiet { say $said }
-    let pid = open --raw $"($d)/pid" | str trim | into int
+
+    let pid = open --raw $"($session_dir)/pid" | str trim | into int
     for _ in 1..500 {
         if not (alive $pid) { break }
+
         sleep 10ms
     }
-    rm -f (current) $"($d)/pid"
+    rm -f (current) $"($session_dir)/pid"
     if $quiet { return }
-    if ($"($d)/video.mp4" | path exists) {
-        let errors = open --raw $"($d)/video.log" | lines | where { str contains "FAIL " } | length
-        print $"video  ($d)/video.mp4"
-        print $"sheet  ($d)/video-sheet.png"
-        print $"log    ($d)/video.log \(($errors) errors)"
+
+    if ($"($session_dir)/video.mp4" | path exists) {
+        let log = $"($session_dir)/video.log"
+        let errors = open --raw $log | lines | where { str contains "FAIL " } | length
+        print $"video  ($session_dir)/video.mp4"
+        print $"sheet  ($session_dir)/video-sheet.png"
+        print $"log    ($log) \(($errors) errors)"
     }
-    print $"app    ($d)/app.log"
+    print $"app    ($session_dir)/app.log"
 }

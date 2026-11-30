@@ -10,10 +10,11 @@ cli write $screen '<div style="display: flex; gap: 100px; padding: 20px"><Clippe
 <div style="padding: 20px"><Clipped/></div>'
 let png = $"(out)/screen.png"
 cli screenshot $screen -o $png
-let s = (width $png) // 400
+let scale = (width $png) // 400
 
 let red = {|w, h, x, y|
-    count-px $png 'r>0.9 && g<0.1 && b<0.1' --crop $"($w * $s)x($h * $s)+($x * $s)+($y * $s)" --per ($s * $s)
+    let crop = $"($w * $scale)x($h * $scale)+($x * $scale)+($y * $scale)"
+    count-px $png 'r>0.9 && g<0.1 && b<0.1' --crop $crop --per ($scale * $scale)
 }
 for x in [120 340] {
     let count = do $red 60 40 $x 40

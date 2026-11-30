@@ -3,14 +3,22 @@ use ../lib.nu [repo rm-db]
 def --env fresh [out: string, name: string] {
     let db = $"($out)/($name).db"
     rm-db $db
-    let migrations = open --raw $"($repo)/src/db/migrate.odin" | parse -r 'migrations := \[\?\]string\{(?<list>[^}]*)\}' | get list.0
+
+    let migrations = open --raw $"($repo)/src/db/migrate.odin"
+        | parse -r 'migrations := \[\?\]string\{(?<list>[^}]*)\}'
+        | get list.0
     let version = $migrations | split row ',' | length
-    $"(open --raw $"($repo)/src/db/schema.sql")\nPRAGMA user_version = ($version);\n" | ^sqlite3 $db
+    let schema = open --raw $"($repo)/src/db/schema.sql"
+    $"($schema)\nPRAGMA user_version = ($version);\n" | ^sqlite3 $db
+
     $env.DESIGNOBO_DB = $db
 }
 
 def --wrapped id-of [kind: string, ...args: string] {
-    ^$env.BENCH_BIN ...$args | parse -r $"\(?m)^($kind) \(?<id>\\d+)" | get id.0? | default ""
+    ^$env.BENCH_BIN ...$args
+        | parse -r $"\(?m)^($kind) \(?<id>\\d+)"
+        | get id.0?
+        | default ""
 }
 
 def --wrapped frame [...args: string] { id-of frame new-frame ...$args }
@@ -54,7 +62,7 @@ export def --env main [bin: string, out: string] {
     let toggle = frame 1 "Toggle row" -w 560 -h 56 -styles 'display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 16px; background: #ffffff; border-bottom: 1px solid #eceef2'
     ^$bin write $toggle '<p data-prop="label" style="margin: 0; font: 500 14px/20px Inter, sans-serif; color: #1f2330">Email</p><div data-name="Switch" style="position: relative; width: 36px; height: 20px; border-radius: 10px; background: #d5d8de"><div data-name="On" data-prop="on" hidden style="position: absolute; left: 0; top: 0; width: 36px; height: 20px; border-radius: 10px; background: #16a34a"></div><div data-name="Knob" style="position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: #ffffff"></div></div>' | ignore
     let section = id-of section new-section 1 Components $toggle
-    let notif = frame 1 Notifications -right-of $section -w 640 -h 520 -styles 'display: flex; flex-direction: column; gap: 16px; padding: 40px; background: #f6f7f9'
+    let notifications = frame 1 Notifications -right-of $section -w 640 -h 520 -styles 'display: flex; flex-direction: column; gap: 16px; padding: 40px; background: #f6f7f9'
     r#'<p style="margin: 0; font: 700 24px/32px Inter, sans-serif; color: #111318">Notifications</p>
 <div data-name="List" style="display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; border: 1px solid #eceef2">
   <ToggleRow label="Email" on/>
@@ -64,7 +72,7 @@ export def --env main [bin: string, out: string] {
   <ToggleRow label="Product news"/>
   <ToggleRow label="Mentions" on/>
 </div>
-'# | ^$bin write $notif | ignore
+'# | ^$bin write $notifications | ignore
 
     fresh $out messy
     ^$bin new-project Pulse | ignore
@@ -90,6 +98,6 @@ export def --env main [bin: string, out: string] {
 
     for db in [empty acme notify messy] {
         ^sqlite3 $"($out)/($db).db" 'PRAGMA wal_checkpoint(TRUNCATE);' | ignore
-        glob $"($out)/($db).db.views*" | each { rm -rf $in } | ignore
+        glob $"($out)/($db).db.views*" | each {|view| rm -rf $view } | ignore
     }
 }

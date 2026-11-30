@@ -10,9 +10,11 @@ mkdir $apps $bin
 let target = $"($apps)/Designobo.app"
 let staged = $"($apps)/.Designobo.app.new"
 let old = $"($apps)/.Designobo.app.old"
+
 rm -rf $staged $old
 ^ditto build/Designobo.app $staged
 if ($target | path exists) { mv $target $old }
+
 mv $staged $target
 rm -rf $old
 
