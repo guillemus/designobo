@@ -28,7 +28,16 @@ sources = ["libs/sqlite/sqlite3.c", "libs/sqlite/sqlite3.h", "mise.toml"]
 outputs = ["build/lib/libsqlite3.a"]
 run = [
   "mkdir -p build/lib",
-  "clang -O2 -mmacosx-version-min=13.0 -c libs/sqlite/sqlite3.c -o build/sqlite3.o -DSQLITE_THREADSAFE=2 -DSQLITE_DQS=0 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE",
+  '''
+  clang -c libs/sqlite/sqlite3.c -o build/sqlite3.o \
+    -O2 -mmacosx-version-min=13.0 \
+    -DSQLITE_THREADSAFE=2 \
+    -DSQLITE_DQS=0 \
+    -DSQLITE_DEFAULT_MEMSTATUS=0 \
+    -DSQLITE_OMIT_LOAD_EXTENSION \
+    -DSQLITE_OMIT_DEPRECATED \
+    -DSQLITE_OMIT_SHARED_CACHE
+  ''',
   "rm -f build/lib/libsqlite3.a",
   "ar rcs build/lib/libsqlite3.a build/sqlite3.o",
   "rm build/sqlite3.o",
@@ -45,22 +54,50 @@ run = "./msl.nu"
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo -o:speed -use-separate-modules -minimum-os-version:15.0 \"$LINK\""
+run = '''
+odin build src $COLLECTIONS -out:build/designobo \
+  -o:speed -use-separate-modules \
+  -minimum-os-version:15.0 \
+  -define:DUI_TEST=true \
+  "$LINK"
+'''
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-dev -o:none -debug -minimum-os-version:15.0 -define:LICENSE_SANDBOX=true -define:DESIGNOBO_DEV=true \"$LINK\""
+run = '''
+odin build src $COLLECTIONS -out:build/designobo-dev \
+  -o:none -debug \
+  -minimum-os-version:15.0 \
+  -define:DUI_TEST=true \
+  -define:LICENSE_SANDBOX=true \
+  -define:DESIGNOBO_DEV=true \
+  "$LINK"
+'''
 
 [tasks."build:fast"]
 description = "Build optimized, with the dev keys, into build/designobo-fast"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-fast -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_DEV=true \"$LINK\""
+run = '''
+odin build src $COLLECTIONS -out:build/designobo-fast \
+  -o:speed -use-separate-modules \
+  -minimum-os-version:15.0 \
+  -define:DUI_TEST=true \
+  -define:DESIGNOBO_DEV=true \
+  "$LINK"
+'''
 
 [tasks."build:trace"]
 description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
 depends = ["build:sqlite", "build:shader"]
-run = "odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-trace -o:speed -use-separate-modules -minimum-os-version:15.0 -define:DESIGNOBO_TRACE=true \"$LINK\""
+run = '''
+odin build src $COLLECTIONS -out:build/designobo-trace \
+  -o:speed -use-separate-modules \
+  -minimum-os-version:15.0 \
+  -define:DUI_TEST=true \
+  -define:DESIGNOBO_TRACE=true \
+  "$LINK"
+'''
 
 # Development runs on tmp/dev.db, filled with the test designs the first time. A second run
 # replaces the dev app already open, and ⌘R in the app rebuilds and reopens it.
@@ -72,7 +109,11 @@ run = "tools/dev.nu"
 [tasks."db:seed"]
 description = "Refill the dev database with the test designs"
 depends = ["build"]
-run = "rm -f tmp/dev.db tmp/dev.db-wal tmp/dev.db-shm tmp/dev.db.views tmp/dev.db.views-wal tmp/dev.db.views-shm && ./build/designobo seed"
+run = '''
+rm -f tmp/dev.db tmp/dev.db-wal tmp/dev.db-shm \
+  tmp/dev.db.views tmp/dev.db.views-wal tmp/dev.db.views-shm &&
+  ./build/designobo seed
+'''
 
 [tasks."open:main"]
 description = "Build and open the app on the main database"
@@ -95,7 +136,11 @@ run = "tools/dev.nu"
 description = "Type-check the app, the CSS test, tools/motion and the Nu scripts, and check the shader is current"
 depends = ["build:sqlite"]
 run = [
-  "odin check src $COLLECTIONS -define:DUI_TEST=true -vet-unused -vet-using-stmt -strict-style",
+  '''
+  odin check src $COLLECTIONS \
+    -vet-unused -vet-using-stmt -strict-style \
+    -define:DUI_TEST=true
+  ''',
   "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "src/render/msl.nu --check",
@@ -106,11 +151,23 @@ run = [
 description = "Run the design engine's, the database's and the renderer's tests"
 depends = ["build:sqlite"]
 run = [
-  "odin build src/design $COLLECTIONS -build-mode:test -out:build/design-test -define:ODIN_TEST_TRACK_MEMORY=false",
+  '''
+  odin build src/design $COLLECTIONS -build-mode:test -out:build/design-test \
+    -define:ODIN_TEST_TRACK_MEMORY=false
+  ''',
   "./build/design-test",
-  "odin build src/db $COLLECTIONS -build-mode:test -out:build/db-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false",
+  '''
+  odin build src/db $COLLECTIONS -build-mode:test -out:build/db-test \
+    -define:ODIN_TEST_THREADS=1 \
+    -define:ODIN_TEST_TRACK_MEMORY=false
+  ''',
   "./build/db-test",
-  "odin build src/render $COLLECTIONS -build-mode:test -out:build/render-test -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_TRACK_MEMORY=false \"$LINK\"",
+  '''
+  odin build src/render $COLLECTIONS -build-mode:test -out:build/render-test \
+    -define:ODIN_TEST_THREADS=1 \
+    -define:ODIN_TEST_TRACK_MEMORY=false \
+    "$LINK"
+  ''',
   "./build/render-test",
 ]
 
@@ -227,7 +284,14 @@ run = "tests/board.nu"
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
 depends = ["build:sqlite", "build:shader"]
-run = "PATH=/opt/homebrew/opt/llvm@21/bin:$PATH odin build src $COLLECTIONS -define:DUI_TEST=true -out:build/designobo-asan -o:none -debug -minimum-os-version:15.0 -sanitize:address \"$LINK\""
+run = '''
+PATH=/opt/homebrew/opt/llvm@21/bin:$PATH \
+  odin build src $COLLECTIONS -out:build/designobo-asan \
+  -o:none -debug -sanitize:address \
+  -minimum-os-version:15.0 \
+  -define:DUI_TEST=true \
+  "$LINK"
+'''
 
 [tasks."test:e2e-asan"]
 description = "Run the end-to-end session on the sanitizer build; fails on any report"

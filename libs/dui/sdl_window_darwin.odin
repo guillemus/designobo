@@ -107,7 +107,8 @@ native_cursor_slipped :: proc(cursor: rawptr) -> bool {
 	return send(rawptr, cursor_class(), "currentCursor") != cursor
 }
 
-// The cursor rects SDL uses for its cursors are off, so hiding goes to NSCursor too.
+// The view's cursor rect is dui's cursor, not the empty one SDL hides with, so hiding goes to
+// NSCursor too.
 @(private)
 native_pointer_hide :: proc(hide: bool) {
 	if hide {
@@ -127,12 +128,41 @@ window_platform_attach :: proc(win: ^Window) {
 
 	append(&attached, win)
 	win.native_cursors = native_cursors()
-	// SDL's cursor rects put its arrow back on every move into the view; dui sets the cursor itself.
-	send(nil, nswindow, "disableCursorRects")
+	cursor_rects_install()
 	if win.custom_titlebar do titlebar_hide(nswindow)
 	if win.maximize do fill_visible_frame(win.window, nswindow)
 	event_monitor_install()
 	window_titlebar_measure(win)
+}
+
+// SDL has AppKit put its own cursor back on every move that finds another one up, so the view's
+// cursor rect is dui's cursor instead of SDL's arrow.
+@(private = "file")
+cursor_rects_install :: proc() {
+	@(static) done: bool
+	if done do return
+
+	done = true
+	view_class := objc.objc_getClass("SDL3View")
+	if view_class == nil do return
+
+	reset :: proc "c" (view: ^NS.Object, cmd: objc.SEL) {
+		context = runtime.default_context()
+		win := attached_of(send(^NS.Object, view, "window"))
+		if win == nil do return
+
+		native := win.native_cursors[win.cursor]
+		if native == nil do return
+		send(nil, view, "addCursorRect:cursor:", send(NS.Rect, view, "bounds"), (^NS.Object)(native))
+	}
+	objc.class_replaceMethod(view_class, objc.sel_registerName("resetCursorRects"), objc.IMP(rawptr(reset)), "v16@0:8")
+}
+
+@(private)
+native_cursor_rects_changed :: proc(window: ^sdl.Window) {
+	nswindow := cocoa_window(window)
+	if nswindow == nil do return
+	send(nil, nswindow, "invalidateCursorRectsForView:", send(^NS.Object, nswindow, "contentView"))
 }
 
 @(private)

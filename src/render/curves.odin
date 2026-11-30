@@ -6,8 +6,8 @@ import "core:c"
 import "core:math"
 import "core:mem"
 import "core:slice"
-import ft "libs:dui/libs/freetype"
 import "libs:dui"
+import ft "libs:dui/libs/freetype"
 
 // Vector glyphs (Slug-style): each glyph's outline as quadratic Béziers in em units plus
 // horizontal and vertical bands listing the curves that cross them, appended lazily per used

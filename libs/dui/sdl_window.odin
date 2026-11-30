@@ -598,6 +598,7 @@ window_sync_cursor :: proc(win: ^Window, cursor: Cursor) {
 	if changed || (cursor != .Default && native_cursor_slipped(native)) {
 		win.cursor = cursor
 		native_cursor_set(native)
+		if changed do native_cursor_rects_changed(win.window)
 	}
 }
 

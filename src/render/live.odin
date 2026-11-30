@@ -550,7 +550,9 @@ lives_update :: proc() {
 		direct_full := bytes > host.direct_cap - host.direct_used
 		if direct_busy || direct_full {
 			staged_bytes := len(host.staging)
-			staging_ms = dui.sched_stage_ms(sched, staged_bytes + bytes) - dui.sched_stage_ms(sched, staged_bytes)
+			staging_ms =
+				dui.sched_stage_ms(sched, staged_bytes + bytes) -
+				dui.sched_stage_ms(sched, staged_bytes)
 		}
 
 		estimate := want.estimate + staging_ms

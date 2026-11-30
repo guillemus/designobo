@@ -32,7 +32,10 @@ units_init :: proc() {
 
 // What the renderer has queued for the GPU: pictures to draw and bytes to upload.
 sched_queued_ms :: proc() -> f64 {
-	return sched_pics_ms(len(state.preview.batch.instances)) + dui.sched_stage_ms(sched, len(host.staging))
+	return(
+		sched_pics_ms(len(state.preview.batch.instances)) +
+		dui.sched_stage_ms(sched, len(host.staging)) \
+	)
 }
 
 sched_pics_ms :: proc(instance_count: int) -> f64 {

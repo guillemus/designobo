@@ -5,8 +5,8 @@ import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:strings"
-import "libs:dui/libs/resvg"
 import "libs:dui"
+import "libs:dui/libs/resvg"
 
 // SVG nodes are parsed once by resvg and rasterised at the size they cover on
 // screen. Small rasters share RGBA atlas pages so a screen full of icons stays one draw
@@ -277,7 +277,11 @@ svg_draw_bands :: proc(svg: ^Svg, key: u64, raster, latest: ^Svg_Raster) -> (Svg
 		if estimated_ms > 0 {
 			has_room = dui.sched_room_ms(sched, dui.UNIT_SVG, f64(estimated_ms) * ESTIMATE_MARGIN)
 		} else {
-			has_room = dui.sched_room(sched, dui.UNIT_SVG, int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT)
+			has_room = dui.sched_room(
+				sched,
+				dui.UNIT_SVG,
+				int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT,
+			)
 		}
 
 		if !has_room {

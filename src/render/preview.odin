@@ -340,7 +340,10 @@ preview_room :: proc(previews: ^Previews, frame: ^Frame) -> bool {
 	instance_count := len(previews.batch.instances)
 	flush_ms :=
 		sched_pics_ms(instance_count + 2 * len(frame.nodes)) - sched_pics_ms(instance_count)
-	estimate_ms := max(dui.sched_estimate(sched, unit_picture, len(frame.nodes)), screen_cost(frame, false))
+	estimate_ms := max(
+		dui.sched_estimate(sched, unit_picture, len(frame.nodes)),
+		screen_cost(frame, false),
+	)
 	return dui.sched_room_ms(sched, unit_picture, estimate_ms + flush_ms)
 }
 

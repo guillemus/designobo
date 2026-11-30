@@ -369,7 +369,8 @@ cards_install :: proc(designs: ^Designs) {
 	defer order_scene()
 
 	installed := 0
-	for ; installed < len(arrived) && dui.sched_room(render.sched, render.unit_card); installed += 1 {
+	for ; installed < len(arrived) && dui.sched_room(render.sched, render.unit_card);
+	    installed += 1 {
 		got := arrived[installed]
 		dui.sched_unit_begin(render.sched, render.unit_card)
 		card_arrived(designs, got, true)

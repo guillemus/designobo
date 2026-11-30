@@ -38,20 +38,14 @@ main :: proc() {
 		context.allocator = virtual.arena_allocator(&arena)
 
 		command := os.args[1]
-		if command == "ctl" {
-			os.exit(ctl_main())
-		}
-		if command != "seed" {
-			os.exit(cli_main())
-		}
-		if !db.open() {
-			os.exit(1)
-		}
+		if command == "ctl" do os.exit(ctl_main())
+		if command != "seed" do os.exit(cli_main())
+
+		if !db.open() do os.exit(1)
 
 		exit_code := 1
-		if seed() {
-			exit_code = 0
-		}
+		if seed() do exit_code = 0
+
 		os.exit(exit_code)
 	}
 
