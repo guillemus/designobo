@@ -91,6 +91,16 @@ odin build src $COLLECTIONS -out:build/designobo-fast \
   "$LINK"
 '''
 
+[tasks."build:unoptimized"]
+description = "Build what ships, but unoptimized, into build/designobo-unoptimized"
+depends = ["build:sqlite", "build:shader"]
+run = '''
+odin build src $COLLECTIONS -out:build/designobo-unoptimized \
+  -o:none \
+  -minimum-os-version:15.0 \
+  "$LINK"
+'''
+
 [tasks."build:trace"]
 description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
 depends = ["build:sqlite", "build:shader"]
@@ -206,6 +216,11 @@ run = "tools/bundle.nu"
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"
 depends = ["build:app"]
 run = "tools/install.nu"
+
+[tasks."app:install:fast"]
+description = "Like app:install, with an unoptimized build: quick to build, slower to run"
+depends = ["build:unoptimized"]
+run = ["tools/bundle.nu build/designobo-unoptimized", "tools/install.nu"]
 
 # Try the published installer as a new user. The main database waits in
 # ~/Library/Application Support/Designobo.parked until app:unfresh puts it back.
