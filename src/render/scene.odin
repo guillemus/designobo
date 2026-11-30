@@ -325,17 +325,13 @@ NO_TEXT := Text_Info{}
 NO_GRID := Grid_Info{}
 
 text_of :: #force_inline proc(frame: ^Frame, node: ^Node) -> ^Text_Info {
-	if node.text_index == 0 {
-		return &NO_TEXT
-	}
+	if node.text_index == 0 do return &NO_TEXT
 
 	return &frame.texts[node.text_index - 1]
 }
 
 grid_of :: #force_inline proc(frame: ^Frame, node: ^Node) -> ^Grid_Info {
-	if node.grid_index == 0 {
-		return &NO_GRID
-	}
+	if node.grid_index == 0 do return &NO_GRID
 
 	return &frame.grids[node.grid_index - 1]
 }
@@ -523,9 +519,7 @@ frame_destroy :: proc(frame: ^Frame) {
 		return
 	}
 
-	if frame.arena == nil {
-		return
-	}
+	if frame.arena == nil do return
 
 	bury(frame.arena)
 	frame.arena = nil
@@ -608,9 +602,7 @@ install_frame :: proc(new_frame: Frame) -> int {
 		frame.uid = state.next_uid
 	}
 
-	if frame.version == 0 {
-		frame.version = fresh_version()
-	}
+	if frame.version == 0 do frame.version = fresh_version()
 
 	root_id := frame_id(&frame)
 	frame.pic = screen_attach(root_id)
@@ -639,9 +631,7 @@ install_frame :: proc(new_frame: Frame) -> int {
 
 	index_frame(slot)
 	sweep_mark(&state.frames[slot])
-	if !frame.stub {
-		retry_failed_resources()
-	}
+	if !frame.stub do retry_failed_resources()
 
 	scene_moved()
 	return slot
@@ -691,9 +681,7 @@ order_frames :: proc(ids: []string) {
 		}
 	}
 
-	if slice.is_sorted(from_slots[:]) {
-		return
-	}
+	if slice.is_sorted(from_slots[:]) do return
 
 	to_slots := slice.clone(from_slots[:], context.temp_allocator)
 	slice.sort(to_slots)
@@ -714,9 +702,7 @@ order_frames :: proc(ids: []string) {
 
 move_frame :: proc(id: string, x, y: f64) -> bool {
 	slot := find_frame(id)
-	if slot < 0 {
-		return false
-	}
+	if slot < 0 do return false
 
 	state.frames[slot].x = x
 	state.frames[slot].y = y
@@ -739,9 +725,7 @@ remove_frames :: proc(ids: string) -> int {
 		}
 	}
 
-	if len(gone) == 0 {
-		return 0
-	}
+	if len(gone) == 0 do return 0
 
 	if len(gone) == len(state.frames) {
 		for &frame in state.frames {
@@ -887,9 +871,7 @@ copy_into :: proc(src: [dynamic]$T, allocator: mem.Allocator) -> [dynamic]T {
 }
 
 move_tracks :: proc(dst: ^[dynamic]Track, from: ^Frame, range: Track_Range) -> Track_Range {
-	if range.count == 0 {
-		return {}
-	}
+	if range.count == 0 do return {}
 
 	first := len(dst)
 	append(dst, ..from.tracks[range.first:][:range.count])
@@ -922,9 +904,7 @@ index_frame :: proc(slot: int) {
 	text_count := 0
 
 	for &node in frame.nodes {
-		if node.kind == .Text {
-			text_count += 1
-		}
+		if node.kind == .Text do text_count += 1
 	}
 
 	ids_add(slot, 0, ids_indexed(frame))
@@ -942,9 +922,7 @@ unindex_frame :: proc(slot: int) {
 	text_count := 0
 
 	for &node in frame.nodes {
-		if node.kind == .Text {
-			text_count += 1
-		}
+		if node.kind == .Text do text_count += 1
 	}
 
 	ids_drop(slot, 0, ids_indexed(frame))
@@ -966,9 +944,7 @@ layout_dirty_frames :: proc() {
 			layout_frame(&frame)
 			link_parents(&frame)
 			frame.dirty = false
-			if frame.gen > 0 {
-				frame.version = fresh_version()
-			}
+			if frame.gen > 0 do frame.version = fresh_version()
 
 			frame.gen += 1
 			any_dirty = true
@@ -990,21 +966,15 @@ layout_one :: proc(slot: int) {
 	}
 
 	frame := &state.frames[slot]
-	if !frame.dirty {
-		return
-	}
+	if !frame.dirty do return
 
 	frame.dirty = false
-	if frame.stub {
-		return
-	}
+	if frame.stub do return
 
 	prof.zone("layout one")
 	layout_frame(frame)
 	link_parents(frame)
-	if frame.gen > 0 {
-		frame.version = fresh_version()
-	}
+	if frame.gen > 0 do frame.version = fresh_version()
 
 	frame.gen += 1
 	state.scene_gen += 1
@@ -1031,9 +1001,7 @@ ids_add :: proc(slot, first, end: int) {
 	frame := &state.frames[slot]
 	for node_idx in first ..< end {
 		id := str_get(frame, frame.nodes[node_idx].id)
-		if id == "" {
-			continue
-		}
+		if id == "" do continue
 
 		key, ref, inserted := ids_entry(&state.node_ids, id)
 		if inserted {
@@ -1048,8 +1016,8 @@ ids_add :: proc(slot, first, end: int) {
 @(private = "file")
 ids_drop :: proc(slot, first, end: int) {
 	frame := &state.frames[slot]
-	for node_idx in first ..< end {
-		id := str_get(frame, frame.nodes[node_idx].id)
+	for i in first ..< end {
+		id := str_get(frame, frame.nodes[i].id)
 		ref, ok := node_ref(id)
 		if ok && ref.frame == u32(slot) {
 			key := ids_delete(&state.node_ids, id)
@@ -1067,9 +1035,7 @@ frame_set_lazy :: proc(slot: int, lazy: bool) {
 
 	frame := &state.frames[slot]
 	frame.strip = false
-	if frame.lazy == lazy {
-		return
-	}
+	if frame.lazy == lazy do return
 
 	if lazy {
 		ids_drop(slot, 1, len(frame.nodes))

@@ -80,9 +80,8 @@ footprint :: proc() -> u64 {
 
 gpu_allocated :: proc() -> int {
 	device := MTLCreateSystemDefaultDevice()
-	if device == nil {
-		return 0
-	}
+	if device == nil do return 0
+
 	defer intrinsics.objc_send(nil, device, "release")
 
 	allocated := intrinsics.objc_send(uint, device, "currentAllocatedSize")
@@ -114,14 +113,11 @@ gpu_stats_open :: proc() -> Gpu_Stats {
 
 gpu_stats_read :: proc(stats: ^Gpu_Stats) -> Gpu_Sample {
 	sample: Gpu_Sample
-	if stats.service == 0 {
-		return sample
-	}
+	if stats.service == 0 do return sample
 
 	perf_stats := IORegistryEntryCreateCFProperty(stats.service, stats.perf_key, nil, 0)
-	if perf_stats == nil {
-		return sample
-	}
+	if perf_stats == nil do return sample
+
 	defer CFRelease(perf_stats)
 
 	SINT64 :: 4
@@ -180,9 +176,7 @@ threads :: proc(out: []Thread_Cpu, names: ^map[u64]string) -> int {
 		thread := thread_list[i]
 		defer mach_port_deallocate(task, thread)
 
-		if found >= len(out) {
-			continue
-		}
+		if found >= len(out) do continue
 
 		identifier_info: Thread_Identifier_Info
 		info_count := u32(size_of(identifier_info) / size_of(u32))

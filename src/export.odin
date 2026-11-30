@@ -33,9 +33,7 @@ Export_Frame :: struct {
 export_job: ^Export_Job
 
 export_running :: proc() -> bool {
-	if export_job == nil {
-		return false
-	}
+	if export_job == nil do return false
 
 	if !sync.atomic_load(&export_job.finished) {
 		wake_in(0.25)
@@ -92,19 +90,13 @@ export_frames :: proc() -> (frames: [dynamic]^Design, selected: bool) {
 		for listed in frames {
 			already ||= listed.id == frame.id
 		}
-		if !already {
-			append(&frames, frame)
-		}
+		if !already do append(&frames, frame)
 	}
 
-	if len(frames) > 0 {
-		return frames, true
-	}
+	if len(frames) > 0 do return frames, true
 
 	for frame in app.frames {
-		if is_design(frame) {
-			append(&frames, frame)
-		}
+		if is_design(frame) do append(&frames, frame)
 	}
 	return frames, false
 }
@@ -187,9 +179,8 @@ export_run :: proc(job: ^Export_Job) {
 	env, _ := os.environ(context.temp_allocator)
 	env_list := make([dynamic]string, context.temp_allocator)
 	for entry in env {
-		if strings.has_prefix(entry, "DESIGNOBO_") {
-			continue
-		}
+		if strings.has_prefix(entry, "DESIGNOBO_") do continue
+
 		append(&env_list, entry)
 	}
 	append(&env_list, fmt.tprintf("DESIGNOBO_DB=%s", job.db_path))
@@ -232,9 +223,7 @@ export_run :: proc(job: ^Export_Job) {
 
 file_safe :: proc(name: string, allocator: runtime.Allocator) -> string {
 	trimmed := strings.trim_space(name)
-	if trimmed == "" {
-		return "Untitled"
-	}
+	if trimmed == "" do return "Untitled"
 
 	builder := strings.builder_make(allocator)
 	for character in trimmed {

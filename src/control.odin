@@ -40,9 +40,7 @@ control: Control
 control_port :: proc() -> int {
 	port_setting := os.get_env("DESIGNOBO_CONTROL", context.temp_allocator)
 	port, ok := strconv.parse_int(port_setting)
-	if ok && port > 1 {
-		return port
-	}
+	if ok && port > 1 do return port
 
 	return CONTROL_PORT
 }
@@ -64,9 +62,7 @@ CTL_DIAL_TRIES :: 3000
 CTL_REPLY_TIMEOUT :: 600 * time.Second
 
 control_init :: proc() {
-	if !control_wanted() {
-		return
-	}
+	if !control_wanted() do return
 
 	control.enabled = true
 	port := control_port()
@@ -162,9 +158,7 @@ control_poll :: proc() -> bool {
 	control.asked = ""
 	sync.mutex_unlock(&control.lock)
 
-	if asked == "" {
-		return false
-	}
+	if asked == "" do return false
 
 	strings.builder_reset(&control.reply)
 	control.started = render.real_ms()
@@ -178,9 +172,7 @@ control_poll :: proc() -> bool {
 
 // After each frame: notes how frames went.
 control_frame :: proc(work_ms: f64) {
-	if !control.running {
-		return
-	}
+	if !control.running do return
 
 	control.ticks += 1
 	control.work_ms += work_ms
@@ -204,9 +196,7 @@ control_done :: proc(_: ^dui.Context, _: rawptr) {
 		)
 		sync.sema_post(&control.answered)
 	}
-	if control.quit {
-		app_quit()
-	}
+	if control.quit do app_quit()
 }
 
 // `designobo ctl STEP...`: sends the steps to the app listening and prints its reply.
@@ -253,9 +243,7 @@ ctl_main :: proc() -> int {
 
 	// A step that failed fails the command, so a shell script stops there.
 	for line in strings.split_lines(strings.to_string(reply), context.temp_allocator) {
-		if strings.has_prefix(line, "FAIL") {
-			return 1
-		}
+		if strings.has_prefix(line, "FAIL") do return 1
 	}
 
 	return 0

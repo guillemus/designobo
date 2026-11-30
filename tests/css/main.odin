@@ -95,27 +95,17 @@ main :: proc() {
 			if was, ok := baseline[name]; ok {
 				problems = worse(result, was)
 				improvements := improved(result, was)
-				if len(improvements) > 0 {
-					status = "ok+"
-				}
+				if len(improvements) > 0 do status = "ok+"
 			} else {
 				append(&problems, "not in baseline.json: run with -update to record it")
 			}
 		}
 
 		has_problems := len(problems) > 0
-		if has_problems && update {
-			status = "new"
-		}
-		if has_problems && !update {
-			status = "FAIL"
-		}
-		if status == "FAIL" {
-			failed += 1
-		}
-		if status == "new" {
-			fresh += 1
-		}
+		if has_problems && update do status = "new"
+		if has_problems && !update do status = "FAIL"
+		if status == "FAIL" do failed += 1
+		if status == "new" do fresh += 1
 
 		detail := ""
 		if total > 0 {
@@ -151,9 +141,7 @@ main :: proc() {
 		save_images := status == "FAIL" || keep
 		if save_images && images[0] != nil {
 			path := save_sheet(name, images[:])
-			if status == "FAIL" {
-				fmt.printfln("      images: %s", path)
-			}
+			if status == "FAIL" do fmt.printfln("      images: %s", path)
 		}
 	}
 
@@ -174,9 +162,7 @@ main :: proc() {
 	fmt.printfln("%d fixtures in %.1fs, %d failed", len(fixtures), elapsed, failed)
 
 	exit_code := 0
-	if failed > 0 {
-		exit_code = 1
-	}
+	if failed > 0 do exit_code = 1
 	os.exit(exit_code)
 }
 
@@ -187,9 +173,7 @@ list_fixtures :: proc(prefixes: []string) -> []string {
 		files := os.read_all_directory_by_path(group_dir, context.allocator) or_continue
 
 		for file in files {
-			if !strings.has_suffix(file.name, ".html") {
-				continue
-			}
+			if !strings.has_suffix(file.name, ".html") do continue
 
 			file_stem := strings.trim_suffix(file.name, ".html")
 			name := fmt.aprintf("%s/%s", group, file_stem)
@@ -200,9 +184,7 @@ list_fixtures :: proc(prefixes: []string) -> []string {
 					picked = true
 				}
 			}
-			if picked {
-				append(&fixtures, name)
-			}
+			if picked do append(&fixtures, name)
 		}
 	}
 
@@ -218,23 +200,17 @@ gpu_init :: proc() {
 	}
 
 	device := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if device == nil {
-		die("SDL_CreateGPUDevice")
-	}
+	if device == nil do die("SDL_CreateGPUDevice")
 
 	fonts := FONTS
 	render.host_init(device, .B8G8R8A8_UNORM, fonts[:])
 	render.host.font_resolve = render.families_resolve
 	render.host.image_source = proc(url: string) -> []u8 {
-		if !strings.has_prefix(url, "/assets/") {
-			return nil
-		}
+		if !strings.has_prefix(url, "/assets/") do return nil
 
 		asset_path := fmt.tprintf("%s%s", HERE, url)
 		data, err := os.read_entire_file(asset_path, context.allocator)
-		if err != nil {
-			return nil
-		}
+		if err != nil do return nil
 
 		return data
 	}
@@ -270,9 +246,7 @@ canvas_frame :: proc(html: string, w, h: int) -> (frame: Canvas_Frame, err: stri
 
 	doc: design.Document
 	doc, _, err = design.new_document(1, "Frame", styles)
-	if err != "" {
-		return frame, err
-	}
+	if err != "" do return frame, err
 
 	result: design.Write_Result
 	into_root := design.Into {
@@ -286,14 +260,10 @@ canvas_frame :: proc(html: string, w, h: int) -> (frame: Canvas_Frame, err: stri
 	// Through the library's form, as the app draws it.
 	stored: design.Stored_Frame
 	stored, err = design.store_frame(doc, nil)
-	if err != "" {
-		return frame, err
-	}
+	if err != "" do return frame, err
 
 	loaded, load_err := design.load_stored(stored, nil)
-	if load_err != "" {
-		return frame, load_err
-	}
+	if load_err != "" do return frame, load_err
 
 	frame.doc = design.expand_frame(loaded, nil)
 	frame.root = loaded.root.id
@@ -363,9 +333,7 @@ draw_fixture :: proc(
 	}
 	render.put_frame(frame.doc, frame_root)
 	canvas, settled := shoot(w, h)
-	if !settled {
-		append(&report, "the canvas never went idle")
-	}
+	if !settled do append(&report, "the canvas never went idle")
 
 	chrome_png_path := fmt.tprintf("%s%s.png", CHROME_DIR, name)
 	chrome, chrome_err := load_png(chrome_png_path)
@@ -476,9 +444,7 @@ draw_fixture :: proc(
 
 box_of :: proc(value: json.Value) -> (box: [4]f64, ok: bool) {
 	values := value.(json.Array) or_return
-	if len(values) != 4 {
-		return box, false
-	}
+	if len(values) != 4 do return box, false
 
 	for entry, i in values {
 		#partial switch number in entry {
@@ -687,6 +653,7 @@ worse :: proc(result, was: Known) -> [dynamic]string {
 		if slice.contains(was.warnings[:], warning) {
 			continue
 		}
+
 		append(&problems, fmt.aprintf("new write_html warning: %s", warning))
 	}
 
@@ -698,14 +665,10 @@ improved :: proc(result, was: Known) -> [dynamic]string {
 	improvements := make([dynamic]string)
 
 	pixel_floor := was.pixels - pixel_slack(was)
-	if result.pixels < pixel_floor {
-		append(&improvements, "fewer px off")
-	}
+	if result.pixels < pixel_floor do append(&improvements, "fewer px off")
 
 	for name in was.boxes {
-		if name not_in result.boxes {
-			append(&improvements, name)
-		}
+		if name not_in result.boxes do append(&improvements, name)
 	}
 
 	for warning in was.warnings {
@@ -736,9 +699,7 @@ box_off :: proc(off: f64) -> string {
 read_baseline :: proc() -> map[string]Known {
 	baseline := make(map[string]Known)
 	data, err := os.read_entire_file(BASELINE, context.allocator)
-	if err != nil {
-		return baseline
-	}
+	if err != nil do return baseline
 
 	parsed, parse_err := json.parse(data)
 	if parse_err != nil {
@@ -762,9 +723,7 @@ read_baseline :: proc() -> map[string]Known {
 				#partial switch value in off {
 				case json.String:
 					missing: f64 = NOT_HIDDEN
-					if value == "not drawn" {
-						missing = NOT_DRAWN
-					}
+					if value == "not drawn" do missing = NOT_DRAWN
 					known.boxes[box] = missing
 				case json.Integer:
 					known.boxes[box] = f64(value)

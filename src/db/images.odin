@@ -33,9 +33,7 @@ image_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 	}
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) == SQLITE_ROW {
-		return col_blob(stmt, 0, allocator)
-	}
+	if sqlite3_step(stmt) == SQLITE_ROW do return col_blob(stmt, 0, allocator)
 
 	return nil
 }

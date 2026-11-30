@@ -135,9 +135,7 @@ picker_still_valid :: proc() -> bool {
 }
 
 color_picker :: proc() {
-	if picker.target == .None {
-		return
-	}
+	if picker.target == .None do return
 
 	if !picker_still_valid() {
 		color_picker_close()
@@ -156,19 +154,17 @@ color_picker :: proc() {
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), 0)
 	previous, has_rect := ctx.previous[id]
-	keep := picker.target == .Theme_Var ? Rect{} : inspector_state.panel
+	keep := inspector_state.panel
+	if picker.target == .Theme_Var do keep = {}
+
 	if !picker.eyedropping && panel_pressed_outside(id, picker.opened_tick, keep) {
 		color_picker_close()
 		return
 	}
 
 	picker_h := f32(326)
-	if picker.page_count == 0 {
-		picker_h -= 34
-	}
-	if picker_themed() {
-		picker_h += 44
-	}
+	if picker.page_count == 0 do picker_h -= 34
+	if picker_themed() do picker_h += 44
 	if has_rect {
 		picker_h = previous.rect.h
 		picker.rect = dui_rect(previous.rect)
@@ -212,23 +208,21 @@ color_picker :: proc() {
 			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
 		)
 		if picker.target == .Theme_Var {
-			dk_label(
-				tprintf("--%s · %s", picker.prop, theme_editor.dark ? "dark" : "light"),
-				{variant = .Label, tone = .Muted},
-			)
+			mode := "light"
+			if theme_editor.dark do mode = "dark"
+
+			dk_label(tprintf("--%s · %s", picker.prop, mode), {variant = .Label, tone = .Muted})
 		} else {
-			if custom &&
-			   dk_icon_button(
-				   .Eyedropper,
-				   "Pick a color from the canvas",
-				   on = picker.eyedropping,
-				   size = 20,
-			   ) {
-				picker.eyedropping = !picker.eyedropping
+			if custom {
+				clicked := dk_icon_button(
+					.Eyedropper,
+					"Pick a color from the canvas",
+					on = picker.eyedropping,
+					size = 20,
+				)
+				if clicked do picker.eyedropping = !picker.eyedropping
 			}
-			if dk_icon_button(.Close, "Close", size = 20) {
-				color_picker_close()
-			}
+			if dk_icon_button(.Close, "Close", size = 20) do color_picker_close()
 		}
 	}
 
@@ -288,7 +282,9 @@ picker_editor :: proc() {
 		height      = PICKER_AREA_H,
 		alpha_label = "Opacity",
 	}
-	if !dui.color_editor(ctx, &picker.color, editor).changed do return
+	if !dui.color_editor(ctx, &picker.color, editor).changed {
+		return
+	}
 
 	if ctx.pointer.down[.Left] {
 		picker.dragging = true
@@ -360,9 +356,8 @@ color_picker_eyedrop :: proc(pressed: bool, mouse: [2]f32) -> bool {
 				picked = node.stroke
 				break
 			}
-			if node_index == 0 {
-				break
-			}
+			if node_index == 0 do break
+
 			node_index = int(node.parent)
 		}
 	}
@@ -384,9 +379,8 @@ picker_collect_page_colors :: proc() {
 	walked := 0
 
 	count_color :: proc(counts: ^map[Color]int, color: design.Color) {
-		if color.a == 0 {
-			return
-		}
+		if color.a == 0 do return
+
 		counts[Color{color.r, color.g, color.b, color.a}] += 1
 	}
 
@@ -401,9 +395,7 @@ picker_collect_page_colors :: proc() {
 
 	walk :: proc(counts: ^map[Color]int, node: design.Node, walked: ^int) {
 		walked^ += 1
-		if walked^ > PICKER_WALK_MAX {
-			return
-		}
+		if walked^ > PICKER_WALK_MAX do return
 
 		#partial switch layer in node {
 		case ^design.Box:
@@ -424,6 +416,7 @@ picker_collect_page_colors :: proc() {
 		if frame.read != .Read || frame.doc.root == nil {
 			continue
 		}
+
 		walk(&counts, frame.doc.root, &walked)
 	}
 
@@ -435,6 +428,7 @@ picker_collect_page_colors :: proc() {
 		if a.count != b.count {
 			return a.count > b.count
 		}
+
 		return transmute(u32)a.color < transmute(u32)b.color
 	})
 

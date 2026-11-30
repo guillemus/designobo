@@ -20,9 +20,7 @@ parse_style_attr :: proc(style: string) -> [dynamic]Decl {
 	for _ in next_top(&rest, ';') {
 		decl_count += 1
 	}
-	if decl_count == 0 {
-		return nil
-	}
+	if decl_count == 0 do return nil
 
 	decls := make([dynamic]Decl, 0, decl_count)
 	rest = style
@@ -38,9 +36,7 @@ parse_style_attr :: proc(style: string) -> [dynamic]Decl {
 			value = strings.trim_space(value[:important_start])
 		}
 
-		if prop == "" {
-			continue
-		}
+		if prop == "" do continue
 
 		append(&decls, Decl{prop, value})
 	}
@@ -52,9 +48,7 @@ parse_style_attr :: proc(style: string) -> [dynamic]Decl {
 IMPORTANT :: "!important"
 
 strip_comments :: proc(s: string) -> string {
-	if !strings.contains(s, "/*") {
-		return s
-	}
+	if !strings.contains(s, "/*") do return s
 
 	remaining := s
 	out := strings.builder_make()
@@ -85,9 +79,7 @@ split_top :: proc(s: string, sep: rune) -> [dynamic]string {
 	for _ in next_top(&rest, sep) {
 		part_count += 1
 	}
-	if part_count == 0 {
-		return nil
-	}
+	if part_count == 0 do return nil
 
 	parts := make([dynamic]string, 0, part_count)
 	rest = s
@@ -113,9 +105,7 @@ next_top :: proc(rest: ^string, sep: rune) -> (string, bool) {
 		cursor := 0
 		for {
 			cursor = top_skip(text, cursor, sep_byte, split_on_space)
-			if cursor >= len(text) {
-				break
-			}
+			if cursor >= len(text) do break
 
 			char := text[cursor]
 			if char == '"' || char == '\'' {
@@ -235,9 +225,7 @@ tag_skip :: #force_inline proc(s: string, i: int) -> int {
 		char := s[i]
 		is_quote := char == '"' || char == '\''
 		is_angle := char == '<' || char == '>'
-		if is_quote || is_angle {
-			break
-		}
+		if is_quote || is_angle do break
 	}
 
 	return i
@@ -250,9 +238,7 @@ cut_top :: proc(s: string, sep: rune) -> (before, after: string, found: bool) {
 	for char, i in s {
 		switch {
 		case quote != 0:
-			if char == quote {
-				quote = 0
-			}
+			if char == quote do quote = 0
 		case char == '"' || char == '\'':
 			quote = char
 		case char == '(':
@@ -275,9 +261,7 @@ css_function :: proc(value: string) -> (name, args: string, ok: bool) {
 	}
 
 	words := split_top(value, ' ')
-	if len(words) != 1 {
-		return "", "", false
-	}
+	if len(words) != 1 do return "", "", false
 
 	trimmed_name := strings.trim_space(value[:open_paren])
 	name = lower(trimmed_name)
@@ -323,17 +307,13 @@ too_big :: proc(value: string) -> bool {
 		for number_end > 0 {
 			last := token[number_end - 1]
 			is_unit_char := (last >= 'a' && last <= 'z') || last == '%'
-			if !is_unit_char {
-				break
-			}
+			if !is_unit_char do break
 
 			number_end -= 1
 		}
 
 		number, ok := css_number(token[:number_end])
-		if ok && !in_range(number) {
-			return true
-		}
+		if ok && !in_range(number) do return true
 	}
 
 	return false
@@ -373,9 +353,7 @@ lengths_raw_px :: proc(lengths: Lengths, value: string) -> (f64, bool) {
 		number := cut_suffix(value, unit.suffix) or_continue
 
 		amount, is_number := css_number(number)
-		if !is_number {
-			return 0, false
-		}
+		if !is_number do return 0, false
 
 		return round2(amount * unit.scale), true
 	}
@@ -383,9 +361,7 @@ lengths_raw_px :: proc(lengths: Lengths, value: string) -> (f64, bool) {
 	if number, ok := cut_suffix(value, "%"); ok {
 		base, known := lengths.percent.?
 		amount, is_number := css_number(number)
-		if !known || !is_number {
-			return 0, false
-		}
+		if !known || !is_number do return 0, false
 
 		return round2(amount / 100 * base), true
 	}
@@ -432,9 +408,7 @@ parse_position :: proc(value: string) -> (Position, bool) {
 	}
 
 	first, first_ok := read_word(words[0])
-	if !first_ok {
-		return {}, false
-	}
+	if !first_ok do return {}, false
 
 	if len(words) == 1 {
 		if first.axis == 1 {
@@ -446,9 +420,7 @@ parse_position :: proc(value: string) -> (Position, bool) {
 
 	second, second_ok := read_word(words[1])
 	same_axis := first.axis >= 0 && first.axis == second.axis
-	if !second_ok || same_axis {
-		return {}, false
-	}
+	if !second_ok || same_axis do return {}, false
 
 	// Keywords may come in either order ("top left"); other values are x then y.
 	if first.axis == 1 || second.axis == 0 {
@@ -477,9 +449,7 @@ position_css :: proc(position: Position) -> string {
 		return css_percent(fraction * 100)
 	}
 
-	if position == POSITION_CENTER {
-		return "center"
-	}
+	if position == POSITION_CENTER do return "center"
 
 	x_word := axis_word(position[0], "left", "right")
 	y_word := axis_word(position[1], "top", "bottom")
@@ -489,9 +459,7 @@ position_css :: proc(position: Position) -> string {
 is_percent :: proc(value: string) -> (f64, bool) {
 	trimmed := strings.trim_space(value)
 	number, ok := cut_suffix(trimmed, "%")
-	if !ok {
-		return 0, false
-	}
+	if !ok do return 0, false
 
 	return css_number(number)
 }
@@ -524,14 +492,10 @@ parse_gradient :: proc(
 	bool,
 ) {
 	name, args, ok := css_function(value)
-	if !ok || name != "linear-gradient" {
-		return {}, "", false
-	}
+	if !ok || name != "linear-gradient" do return {}, "", false
 
 	parts := split_top(args, ',')[:]
-	if len(parts) == 0 {
-		return {}, "", false
-	}
+	if len(parts) == 0 do return {}, "", false
 
 	gradient := Linear_Gradient {
 		angle = 180,
@@ -540,9 +504,7 @@ parse_gradient :: proc(
 	if direction, is_direction := cut_prefix(first_part, "to "); is_direction {
 		direction_words := strings.fields(direction)
 		direction_degrees, direction_ok := direction_angle(direction_words[:], box)
-		if !direction_ok {
-			return {}, "", false
-		}
+		if !direction_ok do return {}, "", false
 
 		gradient.angle = direction_degrees
 		parts = parts[1:]
@@ -582,10 +544,8 @@ parse_gradient :: proc(
 		}
 
 		positions: [dynamic]string
-		for token, token_index in tokens {
-			if token_index != color_at {
-				append(&positions, token)
-			}
+		for token, i in tokens {
+			if i != color_at do append(&positions, token)
 		}
 
 		if len(positions) == 0 {
@@ -605,9 +565,7 @@ parse_gradient :: proc(
 		}
 	}
 
-	if len(gradient.stops) == 0 {
-		return {}, "", false
-	}
+	if len(gradient.stops) == 0 do return {}, "", false
 
 	if len(gradient.stops) > MAX_GRADIENT_STOPS {
 		last := gradient.stops[len(gradient.stops) - 1]
@@ -625,17 +583,13 @@ stop_position :: proc(value: string, length: Maybe(f64)) -> (f64, bool) {
 	}
 
 	line_length, known := length.?
-	if !known || line_length == 0 {
-		return 0, false
-	}
+	if !known || line_length == 0 do return 0, false
 
 	stop_lengths := Lengths {
 		font_size = 16,
 	}
 	stop_px, is_length := lengths_px(stop_lengths, value)
-	if !is_length {
-		return 0, false
-	}
+	if !is_length do return 0, false
 
 	return round4(stop_px / line_length), true
 }
@@ -655,14 +609,12 @@ direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) 
 
 	switch {
 	case horizontal == "":
-		if vertical == "top" {
-			return 0, true
-		}
+		if vertical == "top" do return 0, true
+
 		return 180, true
 	case vertical == "":
-		if horizontal == "right" {
-			return 90, true
-		}
+		if horizontal == "right" do return 90, true
+
 		return 270, true
 	}
 
@@ -696,9 +648,7 @@ parse_shadows :: proc(
 	bool,
 ) {
 	trimmed := strings.trim_space(value)
-	if strings.equal_fold(trimmed, "none") {
-		return nil, "", true
-	}
+	if strings.equal_fold(trimmed, "none") do return nil, "", true
 
 	shadows: [dynamic]Shadow
 	note: string
@@ -743,9 +693,7 @@ parse_shadows :: proc(
 		}
 
 		shadow.inset = inset
-		if !color_set {
-			shadow.color = current
-		}
+		if !color_set do shadow.color = current
 
 		shadow.x = numbers[0]
 		shadow.y = numbers[1]
@@ -770,9 +718,7 @@ parse_shadows :: proc(
 // css_url reads url(...) and returns its unquoted target.
 css_url :: proc(value: string) -> (string, bool) {
 	name, args, ok := css_function(value)
-	if !ok || name != "url" {
-		return "", false
-	}
+	if !ok || name != "url" do return "", false
 
 	return strings.trim(args, `"' `), true
 }

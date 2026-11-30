@@ -79,9 +79,7 @@ video_start :: proc(
 }
 
 video_stop :: proc() {
-	if !video.on {
-		return
-	}
+	if !video.on do return
 
 	video_drain(true)
 	video.on = false
@@ -128,9 +126,7 @@ video_blit :: proc(cmd: ^sdl.GPUCommandBuffer, source: ^sdl.GPUTexture, frame: [
 video_oldest :: proc() -> ^Video_Slot {
 	oldest: ^Video_Slot
 	for &slot in video.slots {
-		if slot.fence == nil {
-			continue
-		}
+		if slot.fence == nil do continue
 
 		if oldest == nil || slot.seq < oldest.seq {
 			oldest = &slot
@@ -144,14 +140,11 @@ video_oldest :: proc() -> ^Video_Slot {
 video_drain :: proc(wait: bool) -> bool {
 	for {
 		slot := video_oldest()
-		if slot == nil {
-			return false
-		}
+		if slot == nil do return false
 
 		if !sdl.QueryGPUFence(host.device, slot.fence) {
-			if !wait {
-				return true
-			}
+			if !wait do return true
+
 			_ = sdl.WaitForGPUFences(host.device, true, &slot.fence, 1)
 		}
 
@@ -220,9 +213,7 @@ video_frame :: proc() -> bool {
 }
 
 video_tick :: proc(idle: bool) -> f64 {
-	if !video.on {
-		return -1
-	}
+	if !video.on do return -1
 
 	prof.zone("video capture")
 	pending := video_drain(idle)
@@ -239,9 +230,7 @@ video_tick :: proc(idle: bool) -> f64 {
 		}
 	}
 
-	if pending {
-		return 0.002
-	}
+	if pending do return 0.002
 
 	if video.dirty {
 		since_last := min(now - video.last, VIDEO_PERIOD_NS)

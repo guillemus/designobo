@@ -17,9 +17,7 @@ set_plain :: proc(keys: []string) {
 		}
 	}
 
-	if same {
-		return
-	}
+	if same do return
 
 	for key in plain_frames {
 		delete(key, runtime.default_allocator())
@@ -61,9 +59,7 @@ ARROW_LABEL_H :: 18.0
 ARROW_LABEL_PAD_PX :: 6.0
 
 draw_arrow :: proc(arrow: Arrow_Draw) {
-	if len(arrow.points) < 2 {
-		return
-	}
+	if len(arrow.points) < 2 do return
 
 	pixel_ratio := state.pixel_ratio
 	line_width := max(ARROW_PX * pixel_ratio, 1)
@@ -74,11 +70,11 @@ draw_arrow :: proc(arrow: Arrow_Draw) {
 	}
 
 	head := ARROW_HEAD_PX * pixel_ratio
-	last := len(device_points) - 1
+	last_idx := len(device_points) - 1
 	if arrow.head_end {
-		device_points[last] = pull_back(
-			device_points[last - 1],
-			device_points[last],
+		device_points[last_idx] = pull_back(
+			device_points[last_idx - 1],
+			device_points[last_idx],
 			head * ARROW_HEAD_PULL,
 		)
 	}
@@ -126,9 +122,7 @@ pull_back :: proc(from, to: [2]f32, by: f32) -> [2]f32 {
 	dx := to.x - from.x
 	dy := to.y - from.y
 	distance := math.sqrt(dx * dx + dy * dy)
-	if distance <= by {
-		return from
-	}
+	if distance <= by do return from
 
 	return {to.x - dx / distance * by, to.y - dy / distance * by}
 }
@@ -205,13 +199,9 @@ arrow_gaps_begin :: proc() {
 		bottom := device_y(band.y1) - 6 * pixel_ratio
 		top := bottom - (LABEL_PX + 6) * pixel_ratio
 		off_screen := x1 < 0 || x0 > screen_w || bottom < 0 || top > screen_h
-		if off_screen {
-			continue
-		}
+		if off_screen do continue
 
-		if !label_clear(frame_idx, band) {
-			continue
-		}
+		if !label_clear(frame_idx, band) do continue
 
 		append(&label_gaps, Rect{x0, top, x1 - x0, bottom - top})
 	}
@@ -222,9 +212,7 @@ fill_gapped :: proc(rect: Rect, horizontal: bool, color: Color, first_gap := 0) 
 		gap := label_gaps[gap_idx]
 		apart_x := gap.x >= rect.x + rect.w || rect.x >= gap.x + gap.w
 		apart_y := gap.y >= rect.y + rect.h || rect.y >= gap.y + gap.h
-		if apart_x || apart_y {
-			continue
-		}
+		if apart_x || apart_y do continue
 
 		next_gap := gap_idx + 1
 		if horizontal {
@@ -271,9 +259,7 @@ arrow_head :: proc(from, to: [2]f64, color: Color) {
 
 	if abs(dx) >= abs(dy) {
 		dir: f32 = -1
-		if dx >= 0 {
-			dir = 1
-		}
+		if dx >= 0 do dir = 1
 
 		for t: f32 = 0; t < head_length; t += step {
 			half_width := half * t / head_length
@@ -282,9 +268,7 @@ arrow_head :: proc(from, to: [2]f64, color: Color) {
 		}
 	} else {
 		dir: f32 = -1
-		if dy >= 0 {
-			dir = 1
-		}
+		if dy >= 0 do dir = 1
 
 		for t: f32 = 0; t < head_length; t += step {
 			half_width := half * t / head_length
@@ -314,19 +298,17 @@ label_lines :: proc(text: string) -> []string {
 		}
 	}
 
-	if line != "" {
-		append(&lines, line)
-	}
+	if line != "" do append(&lines, line)
 
 	return lines[:]
 }
 
 arrow_label_rect :: proc(text: string, cx, cy: f32) -> Rect {
 	pixel_ratio := state.pixel_ratio
-	px := ARROW_LABEL_PX * pixel_ratio
+	font_px := ARROW_LABEL_PX * pixel_ratio
 	text_width: f32
 	for line in label_lines(text) {
-		text_width = max(text_width, ui_text_width(line, px))
+		text_width = max(text_width, ui_text_width(line, font_px))
 	}
 
 	line_step := f32(ARROW_LABEL_LINE) * pixel_ratio
@@ -336,17 +318,13 @@ arrow_label_rect :: proc(text: string, cx, cy: f32) -> Rect {
 }
 
 arrow_label_gap :: proc(text: string, cx, cy: f32) {
-	if !font_drawable(state.ui_font) {
-		return
-	}
+	if !font_drawable(state.ui_font) do return
 
 	append(&label_gaps, arrow_label_rect(text, cx, cy))
 }
 
 arrow_label :: proc(text: string, cx, cy: f32, color: Color) {
-	if !font_drawable(state.ui_font) {
-		return
-	}
+	if !font_drawable(state.ui_font) do return
 
 	pixel_ratio := state.pixel_ratio
 	px := ARROW_LABEL_PX * pixel_ratio
@@ -403,14 +381,10 @@ canvas_light :: proc() -> bool {
 
 frame_text_px :: proc(key: string) -> (lo, hi: f32) {
 	frame_idx := frame_slot(key)
-	if frame_idx < 0 {
-		return 0, 0
-	}
+	if frame_idx < 0 do return 0, 0
 
 	for text in state.frames[frame_idx].texts {
-		if text.font_size <= 0 {
-			continue
-		}
+		if text.font_size <= 0 do continue
 
 		if lo == 0 {
 			lo = text.font_size
@@ -425,9 +399,7 @@ frame_text_px :: proc(key: string) -> (lo, hi: f32) {
 
 frame_label_shown :: proc(key: string) -> bool {
 	frame_idx := frame_slot(key)
-	if frame_idx < 0 {
-		return false
-	}
+	if frame_idx < 0 do return false
 
 	_, shown := label_band(frame_idx)
 	return shown
@@ -435,24 +407,18 @@ frame_label_shown :: proc(key: string) -> bool {
 
 frame_label_span :: proc(key: string) -> (Span4, bool) {
 	frame_idx := frame_slot(key)
-	if frame_idx < 0 {
-		return {}, false
-	}
+	if frame_idx < 0 do return {}, false
 
 	return label_box(frame_idx)
 }
 
 frame_content_extent :: proc(key: string) -> (top, bottom, height: f64, cropped, ok: bool) {
 	frame_idx := frame_slot(key)
-	if frame_idx < 0 {
-		return 0, 0, 0, false, false
-	}
+	if frame_idx < 0 do return 0, 0, 0, false, false
 
 	layout_dirty_frames()
 	frame := &state.frames[frame_idx]
-	if len(frame.nodes) < 2 {
-		return 0, 0, 0, false, false
-	}
+	if len(frame.nodes) < 2 do return 0, 0, 0, false, false
 
 	cropped = frame.nodes[0].written_clip
 	root_end := int(frame.nodes[0].end)

@@ -114,9 +114,7 @@ script_init :: proc() {
 		aim_wait  = 2,
 		idle_max  = 15,
 	}
-	if control_wanted() {
-		hooks.done = control_done
-	}
+	if control_wanted() do hooks.done = control_done
 	dui.script_extend(hooks)
 }
 
@@ -190,7 +188,8 @@ step_shot :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Resul
 	h := render.host.pixels_h
 	if script.shot_size != {} && script.shot_size != {w, h} {
 		pixels = resample(pixels, w, h, script.shot_size.x, script.shot_size.y)
-		w, h = script.shot_size.x, script.shot_size.y
+		w = script.shot_size.x
+		h = script.shot_size.y
 	}
 	script.shot_size = {}
 
@@ -283,9 +282,7 @@ step_home :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
 step_open :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
 	index := find_named(app.projects[:], arg)
 	if index < 0 {
-		if app.screen != .Dashboard {
-			open_dashboard()
-		}
+		if app.screen != .Dashboard do open_dashboard()
 		index = find_named(app.projects[:], arg)
 	}
 
@@ -388,9 +385,7 @@ step_camon :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result
 	screen_index := clamp(int(numbers[0]), 0, len(app.frames) - 1)
 	screen_frame := app.frames[screen_index]
 	frame_box, ok := render.node_world_rect(frame_key(screen_frame.id))
-	if !ok {
-		return .Next
-	}
+	if !ok do return .Next
 
 	canvas := canvas_rect()
 	zoom := f64(numbers[1])
@@ -412,9 +407,7 @@ step_pan :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result
 		return .Next
 	}
 	ms: f32 = 400
-	if len(numbers) > 2 {
-		ms = numbers[2]
-	}
+	if len(numbers) > 2 do ms = numbers[2]
 
 	at := platform_mouse()
 	steps := max(int(ms / 1000 * PAN_FPS), 1)
@@ -443,18 +436,14 @@ step_bare :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result 
 		}
 		crop = box
 	}
-	if !open_bare(id, crop) {
-		say("no frame %q", arg)
-	}
+	if !open_bare(id, crop) do say("no frame %q", arg)
 	return .Next
 }
 
 @(private = "file")
 step_board :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
 	id, _ := strconv.parse_i64(arg)
-	if !open_board(id) {
-		say("no page %q", arg)
-	}
+	if !open_board(id) do say("no page %q", arg)
 	return .Next
 }
 
@@ -466,25 +455,19 @@ step_boardfit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Res
 
 @(private = "file")
 step_boxes :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	if !board_boxes(arg) {
-		say("can't write %s", arg)
-	}
+	if !board_boxes(arg) do say("can't write %s", arg)
 	return .Next
 }
 
 @(private = "file")
 step_issues :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	if !board_issues(arg) {
-		say("can't write %s", arg)
-	}
+	if !board_issues(arg) do say("can't write %s", arg)
 	return .Next
 }
 
 @(private = "file")
 step_rects :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
-	if !board_rects(arg) {
-		say("can't write %s", arg)
-	}
+	if !board_rects(arg) do say("can't write %s", arg)
 	return .Next
 }
 
@@ -516,9 +499,8 @@ platform_mouse :: proc() -> [2]f32 {
 
 // After each frame: a real-time recording takes the frame video_blit copied.
 script_after_frame :: proc() {
-	if script.record == nil {
-		return
-	}
+	if script.record == nil do return
+
 	if dui_frame_size() != {script.record_w, script.record_h} {
 		say("recording stopped: the window changed size")
 		record_stop()
@@ -529,9 +511,7 @@ script_after_frame :: proc() {
 
 // Writes a line to the real-time recording's log, stamped with its time in the video.
 log_line :: proc(format: string, args: ..any) {
-	if script.record_log == nil {
-		return
-	}
+	if script.record_log == nil do return
 
 	line := fmt.tprintf(format, ..args)
 	seconds := record_seconds()
@@ -700,9 +680,7 @@ Target :: struct {
 screen_targets :: proc() -> [dynamic]Target {
 	out := make([dynamic]Target, tick_alloc())
 	dui_targets(&out)
-	if dui_modal() {
-		return out
-	}
+	if dui_modal() do return out
 
 	if app.screen != .Editor || app.bare {
 		return out
@@ -731,9 +709,7 @@ screen_targets :: proc() -> [dynamic]Target {
 
 		seen[frame_id] = true
 		key := frame_key(frame_id)
-		if render.layer_rows(key) == 0 {
-			continue
-		}
+		if render.layer_rows(key) == 0 do continue
 
 		rows := strings.clone(string(render.state.editor.out[:]), tick_alloc())
 		for line in strings.split_lines(rows, tick_alloc()) {
@@ -743,9 +719,7 @@ screen_targets :: proc() -> [dynamic]Target {
 			}
 
 			label := parts[2]
-			if parts[1] != "" {
-				label = parts[1]
-			}
+			if parts[1] != "" do label = parts[1]
 
 			visible := on_canvas(view, parts[0]) or_continue
 			node_target := Target {
@@ -775,9 +749,7 @@ center :: proc(rect: Rect) -> [2]f32 {
 @(private = "file")
 on_canvas :: proc(view: Rect, id: string) -> (Rect, bool) {
 	world_box, ok := render.node_world_rect(id)
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	top_left := screen_of(world_box[0], world_box[1])
 	zoom := f32(render.state.camera.zoom)
@@ -789,9 +761,7 @@ on_canvas :: proc(view: Rect, id: string) -> (Rect, bool) {
 	visible := Rect{left, top, right - left, bottom - top}
 
 	too_small := visible.w < 2 || visible.h < 2
-	if too_small || dui_covers(visible) {
-		return {}, false
-	}
+	if too_small || dui_covers(visible) do return {}, false
 
 	return visible, true
 }
@@ -866,14 +836,10 @@ find_target :: proc(spec: string) -> (Target, bool) {
 				hit = strings.contains(lower_label, want)
 			}
 
-			if !hit {
-				continue
-			}
+			if !hit do continue
 
 			match_count += 1
-			if match_count == nth {
-				return target, true
-			}
+			if match_count == nth do return target, true
 		}
 	}
 
@@ -934,9 +900,7 @@ say_snapshot :: proc() {
 
 @(private = "file")
 record_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
-	if script.record == nil {
-		return
-	}
+	if script.record == nil do return
 
 	libc.fwrite(raw_data(pixels), 1, uint(len(pixels)), script.record)
 	log_line("frame %d at %.3f", script.record_sunk, f64(at) / 1e6 + script.record_wall_ms)
@@ -1066,9 +1030,7 @@ save_tiff :: proc(path: string, pixels: []u8, w, h: u32) {
 }
 
 record_start :: proc(path: string) {
-	if script.record != nil {
-		record_stop()
-	}
+	if script.record != nil do record_stop()
 
 	if render.video.on {
 		say("can't record: the perf recorder is on")
@@ -1087,9 +1049,7 @@ record_start :: proc(path: string) {
 	video_w, video_h, bgra := render.video_start(dui_frame_size(), max(u32), record_sink)
 
 	pixel_format := "rgba"
-	if bgra {
-		pixel_format = "bgra"
-	}
+	if bgra do pixel_format = "bgra"
 
 	ffmpeg_command := fmt.ctprintf(
 		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v libx264 -preset ultrafast -pix_fmt yuv420p %s",
@@ -1103,7 +1063,10 @@ record_start :: proc(path: string) {
 	// A failed ffmpeg must stop the recording, not kill the app on the next write.
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	script.record = (^libc.FILE)(posix.popen(ffmpeg_command, "w"))
-	script.record_w, script.record_h = dui_frame_size().x, dui_frame_size().y
+
+	frame_size := dui_frame_size()
+	script.record_w = frame_size.x
+	script.record_h = frame_size.y
 	script.record_frames = 0
 
 	if script.record == nil {
@@ -1121,9 +1084,7 @@ record_start :: proc(path: string) {
 // Ends the video, and saves a contact sheet of 12 frames from it beside it (path-sheet.png), to
 // look the video over without watching it.
 record_stop :: proc() {
-	if script.record == nil {
-		return
-	}
+	if script.record == nil do return
 
 	render.video_stop()
 	posix.pclose((^posix.FILE)(script.record))
@@ -1135,9 +1096,7 @@ record_stop :: proc() {
 		script.record_log = nil
 	}
 
-	if script.record_frames == 0 {
-		return
-	}
+	if script.record_frames == 0 do return
 
 	base := strings.trim_suffix(script.record_path, ".mp4")
 	sheet := tprintf("%s-sheet.png", base)
@@ -1149,9 +1108,7 @@ record_stop :: proc() {
 		sh_quote(sheet),
 	)
 
-	if libc.system(sheet_command) == 0 {
-		say("sheet %s", sheet)
-	}
+	if libc.system(sheet_command) == 0 do say("sheet %s", sheet)
 }
 
 @(private = "file")

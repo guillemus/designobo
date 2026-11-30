@@ -32,17 +32,13 @@ MAX_FEATURE_VALUE :: 99
 
 numeric_tag :: proc(word: string) -> (string, bool) {
 	for keyword in NUMERIC_KEYWORDS {
-		if keyword[0] == word {
-			return keyword[1], true
-		}
+		if keyword[0] == word do return keyword[1], true
 	}
 	return "", false
 }
 
 feature_numeric :: proc(feature: Font_Feature) -> bool {
-	if feature.value != 1 {
-		return false
-	}
+	if feature.value != 1 do return false
 
 	for keyword in NUMERIC_KEYWORDS {
 		if keyword[1] == feature.tag {
@@ -108,16 +104,12 @@ features_split :: proc(features: Font_Features) -> ([dynamic]Font_Feature, [dyna
 }
 
 valid_tag :: proc(tag: string) -> bool {
-	if len(tag) != 4 {
-		return false
-	}
+	if len(tag) != 4 do return false
 
 	for r in tag {
 		printable := r >= 0x20 && r <= 0x7e
 		reserved := r == ' ' || r == '=' || r == '"' || r == '\''
-		if !printable || reserved {
-			return false
-		}
+		if !printable || reserved do return false
 	}
 	return true
 }
@@ -129,9 +121,8 @@ features_with_numeric :: proc(features: Font_Features, value: string) -> (Font_F
 	if value != "normal" {
 		for word in strings.fields(value) {
 			tag, ok := numeric_tag(word)
-			if !ok {
-				return "", false
-			}
+			if !ok do return "", false
+
 			append(&set, Font_Feature{tag, 1})
 		}
 	}
@@ -146,9 +137,7 @@ features_with_numeric :: proc(features: Font_Features, value: string) -> (Font_F
 // "ss01" on, "cv11" 2 or "liga" 0.
 features_with_settings :: proc(features: Font_Features, value: string) -> (Font_Features, bool) {
 	numeric, _ := features_split(features)
-	if strings.equal_fold(value, "normal") {
-		return features_of(numeric[:]), true
-	}
+	if strings.equal_fold(value, "normal") do return features_of(numeric[:]), true
 
 	set: [dynamic]Font_Feature
 	for part in split_top(value, ',') {
@@ -158,9 +147,7 @@ features_with_settings :: proc(features: Font_Features, value: string) -> (Font_
 		}
 
 		tag := strings.trim(words[0], `"'`)
-		if !valid_tag(tag) {
-			return "", false
-		}
+		if !valid_tag(tag) do return "", false
 
 		feature := Font_Feature{tag, 1}
 		if len(words) == 2 {
@@ -173,6 +160,7 @@ features_with_settings :: proc(features: Font_Features, value: string) -> (Font_
 				if !ok || number < 0 || number > MAX_FEATURE_VALUE {
 					return "", false
 				}
+
 				feature.value = number
 			}
 		}
@@ -180,9 +168,7 @@ features_with_settings :: proc(features: Font_Features, value: string) -> (Font_
 		append(&set, feature)
 	}
 
-	if len(set) > MAX_FONT_FEATURES {
-		return "", false
-	}
+	if len(set) > MAX_FONT_FEATURES do return "", false
 
 	// The last of a tag wins; settings win over the variant.
 	slice.reverse(set[:])
@@ -208,9 +194,7 @@ features_css :: proc(features, parent: Font_Features) -> [dynamic]Decl {
 		}
 
 		value := strings.join(words[:], " ")
-		if value == "" {
-			value = "normal"
-		}
+		if value == "" do value = "normal"
 		append(&decls, Decl{"font-variant-numeric", value})
 	}
 
@@ -225,9 +209,7 @@ features_css :: proc(features, parent: Font_Features) -> [dynamic]Decl {
 		}
 
 		value := strings.join(parts[:], ", ")
-		if value == "" {
-			value = "normal"
-		}
+		if value == "" do value = "normal"
 		append(&decls, Decl{"font-feature-settings", value})
 	}
 

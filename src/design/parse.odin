@@ -106,9 +106,7 @@ parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
 			MAX_HTML_BYTES >> 10,
 		)
 	}
-	if !utf8.valid_string(src) {
-		return nil, "the HTML is not valid UTF-8"
-	}
+	if !utf8.valid_string(src) do return nil, "the HTML is not valid UTF-8"
 
 	return html_parse_fragment(src)
 }
@@ -123,9 +121,8 @@ parse_html :: proc(
 	string,
 ) {
 	fragment, err := parse_source(src, parser.lib)
-	if err != "" {
-		return nil, err
-	}
+	if err != "" do return nil, err
+
 	if len(parser.by_name) > 0 {
 		parser.written = written_names(fragment[:])
 	}
@@ -138,9 +135,8 @@ parse_html :: proc(
 		element  = "html",
 	}
 	nodes := parse_content(parser, fragment[:], parent, 1, html_scope)
-	if parser.err != "" {
-		return nil, parser.err
-	}
+	if parser.err != "" do return nil, parser.err
+
 	if len(nodes) == 0 {
 		return nil, strings.concatenate(
 			{ERR_NO_NODES, `: write at least one element, such as <div style="...">…</div>`},
@@ -187,9 +183,7 @@ child_nodes :: proc(node: ^Html_Node) -> []^Html_Node {
 	for child := node.first_child; child != nil; child = child.next_sibling {
 		count += 1
 	}
-	if count == 0 {
-		return nil
-	}
+	if count == 0 do return nil
 
 	children := make([]^Html_Node, count)
 	i := 0
@@ -218,13 +212,11 @@ parse_content :: proc(
 		parent: Parent_Context,
 		depth: int,
 	) {
-		if len(pending) == 0 {
-			return
-		}
+		if len(pending) == 0 do return
 
-		if text := anonymous_text(parser, pending[:], parent, depth); text != nil {
-			append(out, text)
-		}
+		text := anonymous_text(parser, pending[:], parent, depth)
+		if text != nil do append(out, text)
+
 		pending^ = nil
 	}
 
@@ -236,9 +228,7 @@ parse_content :: proc(
 	}
 
 	for html_node in nodes {
-		if parser.err != "" {
-			return nil
-		}
+		if parser.err != "" do return nil
 
 		#partial switch html_node.type {
 		case .Text:
@@ -250,9 +240,9 @@ parse_content :: proc(
 			if strings.trim_space(html_node.data) == "" {
 				continue
 			}
-			if text := anonymous_text(parser, {html_node}, parent, depth); text != nil {
-				append(&out, text)
-			}
+
+			text := anonymous_text(parser, {html_node}, parent, depth)
+			if text != nil do append(&out, text)
 
 		case .Element:
 			if parent.flow && is_inline_content(parser, html_node, parent) {
@@ -320,7 +310,7 @@ warn_inline_boxes :: proc(
 		}
 	}
 
-	if boxes >= 2 || boxes == 1 && inline_text {
+	if boxes >= 2 || (boxes == 1 && inline_text) {
 		warn(
 			scope,
 			"display",
@@ -374,9 +364,8 @@ is_inline_content :: proc(
 	el: ^Html_Node,
 	parent: Parent_Context,
 ) -> bool {
-	if el.data == "br" {
-		return true
-	}
+	if el.data == "br" do return true
+
 	if el.data in SKIPPED_TAGS || META_TAGS[el.data] {
 		return false
 	}
@@ -440,9 +429,7 @@ is_empty_text :: proc(el: ^Html_Node, style: ^Style) -> bool {
 	}
 
 	for child := el.first_child; child != nil; child = child.next_sibling {
-		if child.type == .Element {
-			return false
-		}
+		if child.type == .Element do return false
 	}
 
 	return true
@@ -506,9 +493,8 @@ parse_element :: proc(
 		return nil
 	}
 
-	if tag == "br" {
-		return nil
-	}
+	if tag == "br" do return nil
+
 	if tag == INSTANCE_TAG {
 		if parser.depth + depth > MAX_DEPTH {
 			too_deep(parser)
@@ -537,9 +523,7 @@ parse_element :: proc(
 	if tag == "svg" {
 		kept: [dynamic]Decl
 		for decl in decls {
-			if !SVG_PAINT_PROPS[decl.prop] {
-				append(&kept, decl)
-			}
+			if !SVG_PAINT_PROPS[decl.prop] do append(&kept, decl)
 		}
 		decls = kept[:]
 	}
@@ -561,9 +545,7 @@ parse_element :: proc(
 	if hide {
 		kept: [dynamic]Decl
 		for decl in decls {
-			if decl.prop != "display" {
-				append(&kept, decl)
-			}
+			if decl.prop != "display" do append(&kept, decl)
 		}
 		decls = kept[:]
 		style = compute_style(tag, decls, parent, discard_scope())
@@ -597,9 +579,7 @@ parse_element :: proc(
 		tag != "hr" &&
 		is_text_only(parser, el, &style, parent)
 
-	if style.ellipsis && !textual {
-		check_ellipsis(&style, false, scope)
-	}
+	if style.ellipsis && !textual do check_ellipsis(&style, false, scope)
 
 	node: Node
 	switch {
@@ -642,9 +622,7 @@ parse_element :: proc(
 		return nil
 	}
 
-	if hide {
-		base_of(node).hidden = true
-	}
+	if hide do base_of(node).hidden = true
 
 	warn_inert(node, decls, scope, false)
 
@@ -668,9 +646,7 @@ parser_base :: proc(parser: ^Document_Parser, el: ^Html_Node, fallback_name: str
 	id := id_for(parser, el)
 
 	name := ""
-	if el != nil {
-		name = name_for(el, "")
-	}
+	if el != nil do name = name_for(el, "")
 
 	old_name, has_old_name := parser.names[id]
 	if has_old_name && parser.reusable[id] {
@@ -687,9 +663,7 @@ parser_base :: proc(parser: ^Document_Parser, el: ^Html_Node, fallback_name: str
 	}
 
 	layer_name := fallback_name
-	if name != "" {
-		layer_name = name
-	}
+	if name != "" do layer_name = name
 
 	base := Base {
 		id   = id,
@@ -698,9 +672,7 @@ parser_base :: proc(parser: ^Document_Parser, el: ^Html_Node, fallback_name: str
 		h    = SIZE_HUG,
 	}
 
-	if el == nil {
-		return base
-	}
+	if el == nil do return base
 
 	base.at = el.at
 	if prop, ok := html_attr(el, "data-prop"); ok {
@@ -734,9 +706,8 @@ parser_base :: proc(parser: ^Document_Parser, el: ^Html_Node, fallback_name: str
 // inner_id is the id of a node that a node holds without an element of its own: the holder's
 // id, a dot and what it is, such as 12-3.text.
 inner_id :: proc(parser: ^Document_Parser, holder, part: string) -> string {
-	if holder == "" {
-		return id_for(parser, nil)
-	}
+	if holder == "" do return id_for(parser, nil)
+
 	if parser.budget <= 0 {
 		parser.err = limit_error(
 			"the frame would have more than %d nodes; split the design into more frames",
@@ -762,9 +733,7 @@ id_for :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
 
 	if el != nil {
 		id, _ := html_attr(el, "id")
-		if id == "" {
-			id = id_by_name(parser, el)
-		}
+		if id == "" do id = id_by_name(parser, el)
 
 		if parser.reusable[id] && !parser.used[id] {
 			parser.used[id] = true
@@ -788,9 +757,7 @@ id_for :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
 // id_by_name is the id of the replaced node an element without id takes by its data-name.
 id_by_name :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
 	name, ok := html_attr(el, "data-name")
-	if !ok {
-		return ""
-	}
+	if !ok do return ""
 
 	name = clean_name(name)
 	old_nodes := parser.by_name[name]
@@ -800,9 +767,7 @@ id_by_name :: proc(parser: ^Document_Parser, el: ^Html_Node) -> string {
 
 	_, was_instance := old_nodes[0].(^Instance)
 	is_instance := el.data == INSTANCE_TAG
-	if was_instance != is_instance {
-		return ""
-	}
+	if was_instance != is_instance do return ""
 
 	return base_of(old_nodes[0]).id
 }
@@ -812,9 +777,7 @@ written_names :: proc(fragment: []^Html_Node) -> map[string]int {
 		if node.type == .Element {
 			name, named := html_attr(node, "data-name")
 			_, has_id := html_attr(node, "id")
-			if named && !has_id {
-				counts[clean_name(name)] += 1
-			}
+			if named && !has_id do counts[clean_name(name)] += 1
 		}
 
 		for child := node.first_child; child != nil; child = child.next_sibling {
@@ -860,9 +823,8 @@ clean_name :: proc(name: string) -> string {
 cap_name :: proc(name: string) -> string {
 	count := 0
 	for _, i in name {
-		if count == MAX_NAME_RUNES {
-			return name[:i]
-		}
+		if count == MAX_NAME_RUNES do return name[:i]
+
 		count += 1
 	}
 
@@ -879,9 +841,8 @@ is_clean :: proc(name: string) -> bool {
 			continue
 		}
 
-		if character != ' ' || after_space {
-			return false
-		}
+		if character != ' ' || after_space do return false
+
 		after_space = true
 	}
 
@@ -918,18 +879,14 @@ SEMANTIC_TAGS := map[string]bool {
 }
 
 box_name :: proc(tag: string) -> string {
-	if SEMANTIC_TAGS[tag] {
-		return tag
-	}
+	if SEMANTIC_TAGS[tag] do return tag
 
 	return "Box"
 }
 
 text_name :: proc(text: string) -> string {
 	name := preview(text, 40)
-	if name == "" {
-		return "Text"
-	}
+	if name == "" do return "Text"
 
 	return name
 }
@@ -986,15 +943,11 @@ text_element :: proc(
 	text := new_text(parser, style.inherit, box.id)
 	text.max_lines = style_max_lines(style)
 	text.no_wrap = style.nowrap && text.max_lines == 0
-	if style.ellipsis {
-		check_ellipsis(style, true, scope)
-	}
+	if style.ellipsis do check_ellipsis(style, true, scope)
 
 	fill_text(parser, text, child_nodes(el), child_context, scope)
 	text.name = text_name(plain_text(text))
-	if box.name == "" {
-		box.name = text.name
-	}
+	if box.name == "" do box.name = text.name
 	append(&box.children, text)
 
 	return box
@@ -1022,9 +975,7 @@ anonymous_text :: proc(
 		element  = "text",
 	}
 	fill_text(parser, text, nodes, parent, text_scope)
-	if plain_text(text) == "" {
-		return nil
-	}
+	if plain_text(text) == "" do return nil
 
 	text.name = text_name(plain_text(text))
 
@@ -1107,9 +1058,7 @@ collect_runs :: proc(
 				}
 			}
 
-			if style.display == "none" {
-				continue
-			}
+			if style.display == "none" do continue
 
 			child_context := parent
 			child_context.inherit = style.inherit
@@ -1223,9 +1172,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 			}
 		}
 
-		if len(content) == start {
-			continue
-		}
+		if len(content) == start do continue
 
 		run_typography := inherited_typography(run.inherited)
 		span := span_for("", run_typography, text.typography)
@@ -1262,9 +1209,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 
 	text.text = ""
 	text.spans = nil
-	if len(spans) == 0 {
-		return
-	}
+	if len(spans) == 0 do return
 
 	all_text := strings.clone(string(content[:]))
 
@@ -1289,21 +1234,17 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 // trim_last_span drops the spaces that end the text, which belong to its last span.
 @(private = "file")
 trim_last_span :: proc(text: ^[dynamic]u8, ranges: [][2]int) {
-	if len(ranges) == 0 {
-		return
-	}
+	if len(ranges) == 0 do return
 
-	last := len(ranges) - 1
-	for len(text) > ranges[last][0] && text[len(text) - 1] == ' ' {
+	last_idx := len(ranges) - 1
+	for len(text) > ranges[last_idx][0] && text[len(text) - 1] == ' ' {
 		pop(text)
 	}
-	ranges[last][1] = len(text)
+	ranges[last_idx][1] = len(text)
 }
 
 last_white_space :: proc(runs: []Run) -> string {
-	if len(runs) == 0 {
-		return "normal"
-	}
+	if len(runs) == 0 do return "normal"
 
 	return runs[len(runs) - 1].inherited.white_space
 }
@@ -1424,9 +1365,7 @@ collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space
 		rest := text
 		for {
 			crlf := strings.index(rest, "\r\n")
-			if crlf < 0 {
-				break
-			}
+			if crlf < 0 do break
 
 			append(out, rest[:crlf])
 			append(out, '\n')
@@ -1434,9 +1373,7 @@ collapse_space :: proc(out: ^[dynamic]u8, text, white_space: string, after_space
 		}
 		append(out, rest)
 
-		if text != "" {
-			after_space^ = strings.has_suffix(text, "\n")
-		}
+		if text != "" do after_space^ = strings.has_suffix(text, "\n")
 
 		return
 	}
@@ -1545,9 +1482,7 @@ parse_image :: proc(
 // attr_length reads a width or height attribute in px.
 attr_length :: proc(el: ^Html_Node, name: string) -> Maybe(f64) {
 	value, ok := html_attr(el, name)
-	if !ok {
-		return nil
-	}
+	if !ok do return nil
 
 	trimmed := strings.trim_space(value)
 	trimmed = strings.trim_suffix(trimmed, "px")
@@ -1635,14 +1570,10 @@ view_box :: proc(el: ^Html_Node) -> (Dimensions, bool) {
 	}
 
 	value, ok := html_attr(el, "viewBox")
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	parts := strings.fields_proc(value, is_separator)
-	if len(parts) != 4 {
-		return {}, false
-	}
+	if len(parts) != 4 do return {}, false
 
 	width, width_ok := css_number(parts[2])
 	height, height_ok := css_number(parts[3])
@@ -1653,9 +1584,7 @@ view_box :: proc(el: ^Html_Node) -> (Dimensions, bool) {
 		height <= 0 ||
 		!in_range(width) ||
 		!in_range(height)
-	if invalid {
-		return {}, false
-	}
+	if invalid do return {}, false
 
 	return Dimensions{width, height}, true
 }
@@ -1664,9 +1593,7 @@ view_box :: proc(el: ^Html_Node) -> (Dimensions, bool) {
 // preserved as in Paper's set_text_content.
 parse_rich_text :: proc(src: string, text: ^Text, inherited: Inherited, scope: Scope) -> string {
 	fragment, err := parse_fragment(src)
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	inherited := inherited
 	inherited.white_space = "pre-wrap"
@@ -1732,14 +1659,10 @@ quote_family :: proc(family: string) -> string {
 position_of :: proc(decls: []Decl) -> string {
 	position := ""
 	for decl in decls {
-		if decl.prop == "position" {
-			position = trim_lower(decl.value)
-		}
+		if decl.prop == "position" do position = trim_lower(decl.value)
 	}
 
-	if position == "fixed" {
-		return "absolute"
-	}
+	if position == "fixed" do return "absolute"
 
 	return position
 }
@@ -1774,9 +1697,7 @@ rewrite_component_tags :: proc(
 	lib: ^Library,
 	shifts: ^[dynamic]Tag_Shift = nil,
 ) -> string {
-	if !strings.contains(src, "<") {
-		return src
-	}
+	if !strings.contains(src, "<") do return src
 
 	out: strings.Builder
 	started := false
@@ -1787,16 +1708,13 @@ rewrite_component_tags :: proc(
 
 	for cursor < len(src) {
 		next_open := strings.index_byte(src[cursor:], '<')
-		if next_open < 0 {
-			break
-		}
+		if next_open < 0 do break
+
 		cursor += next_open
 
 		if strings.has_prefix(src[cursor:], "<!--") {
 			comment_end := strings.index(src[cursor + 4:], "-->")
-			if comment_end < 0 {
-				break
-			}
+			if comment_end < 0 do break
 
 			cursor += 4 + comment_end + 3
 			continue
@@ -1804,9 +1722,7 @@ rewrite_component_tags :: proc(
 
 		closing := strings.has_prefix(src[cursor:], "</")
 		start := cursor + 1
-		if closing {
-			start += 1
-		}
+		if closing do start += 1
 
 		name_end := start
 		for name_end < len(src) && is_tag_char(src[name_end]) {
@@ -1883,9 +1799,7 @@ rewrite_component_tags :: proc(
 		kept = cursor
 	}
 
-	if !started {
-		return src
-	}
+	if !started do return src
 
 	strings.write_string(&out, src[kept:])
 
@@ -1903,14 +1817,11 @@ parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string
 	written_offset :: proc(shifts: []Tag_Shift, offset: int) -> int {
 		last_before := -1
 		for shift, i in shifts {
-			if shift.from > offset {
-				break
-			}
+			if shift.from > offset do break
+
 			last_before = i
 		}
-		if last_before < 0 {
-			return offset
-		}
+		if last_before < 0 do return offset
 
 		shift := shifts[last_before]
 		switch {
@@ -1938,9 +1849,7 @@ parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string
 		}
 	}
 
-	if len(src) > MAX_HTML_BYTES {
-		return parse_fragment(src)
-	}
+	if len(src) > MAX_HTML_BYTES do return parse_fragment(src)
 
 	shifts: [dynamic]Tag_Shift
 	rewritten := rewrite_component_tags(src, lib, &shifts)
@@ -1957,13 +1866,9 @@ parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string
 }
 
 is_tag_char :: proc(c: byte) -> bool {
-	return(
-		c >= 'a' && c <= 'z' ||
-		c >= 'A' && c <= 'Z' ||
-		c >= '0' && c <= '9' ||
-		c == '-' ||
-		c == ':' \
-	)
+	is_letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	is_digit := c >= '0' && c <= '9'
+	return is_letter || is_digit || c == '-' || c == ':'
 }
 
 // tag_close is the index of the > that ends a tag whose attributes start at attrs_start, skipping
@@ -1972,9 +1877,7 @@ tag_close :: proc(src: string, attrs_start: int) -> int {
 	cursor := attrs_start
 	for {
 		cursor = tag_skip(src, cursor)
-		if cursor >= len(src) {
-			return -1
-		}
+		if cursor >= len(src) do return -1
 
 		stop := src[cursor]
 		switch stop {
@@ -1984,9 +1887,7 @@ tag_close :: proc(src: string, attrs_start: int) -> int {
 			return -1
 		case:
 			quote_end := strings.index_byte(src[cursor + 1:], stop)
-			if quote_end < 0 {
-				return -1
-			}
+			if quote_end < 0 do return -1
 
 			cursor += quote_end + 2
 		}
@@ -2076,9 +1977,7 @@ parse_instance :: proc(
 			INSTANCE_ATTRS[attr.key] ||
 			strings.has_prefix(attr.key, "data-") ||
 			strings.has_prefix(attr.key, "aria-")
-		if not_a_prop {
-			continue
-		}
+		if not_a_prop do continue
 
 		param, ok := signature_param(signature, attr.key)
 		if !ok && parser.stored {
@@ -2175,17 +2074,13 @@ slot_content :: proc(
 			name = strings.trim_space(name)
 		}
 
-		if name not_in groups {
-			append(&order, name)
-		}
+		if name not_in groups do append(&order, name)
 		group := groups[name]
 		append(&group, child)
 		groups[name] = group
 	}
 
-	if len(order) == 0 {
-		return nil, ""
-	}
+	if len(order) == 0 do return nil, ""
 
 	component := component
 	tree := index_tree(&component.doc)
@@ -2198,9 +2093,7 @@ slot_content :: proc(
 			slot = new(Box)
 			err = ""
 		}
-		if err != "" {
-			return nil, err
-		}
+		if err != "" do return nil, err
 
 		holder := new(Box)
 		part := "slot"
@@ -2247,9 +2140,8 @@ slot_content :: proc(
 			component_scope,
 		)
 
-		if parser.err != "" {
-			return nil, parser.err
-		}
+		if parser.err != "" do return nil, parser.err
+
 		append(&holders, holder)
 	}
 
@@ -2257,9 +2149,7 @@ slot_content :: proc(
 }
 
 slot_name :: proc(name: string) -> string {
-	if name == "" {
-		return "slot"
-	}
+	if name == "" do return "slot"
 
 	return strings.concatenate({"slot ", name})
 }
@@ -2301,9 +2191,7 @@ unknown_slot :: proc(name: string, signature: Signature, slot: string) -> string
 	named: [dynamic]string
 	for signature_slot in signature.slots {
 		label := signature_slot
-		if label == "" {
-			label = "the default slot (children without slot)"
-		}
+		if label == "" do label = "the default slot (children without slot)"
 		append(&named, label)
 	}
 

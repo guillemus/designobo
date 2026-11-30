@@ -17,9 +17,7 @@ write_html :: proc(
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return "", err
-	}
+	if err != "" do return "", err
 
 	if doc.source != "" {
 		if element, element_err := element_of(tree, found); element_err == "" {
@@ -162,9 +160,7 @@ hug_decls :: proc(decls: []Decl, doc: Document) -> [dynamic]Decl {
 	for &decl in hugged {
 		hugs_width := decl.prop == "width" && doc.hug_w
 		hugs_height := decl.prop == "height" && doc.hug_h
-		if hugs_width || hugs_height {
-			decl.value = "fit-content"
-		}
+		if hugs_width || hugs_height do decl.value = "fit-content"
 	}
 
 	return hugged
@@ -194,9 +190,7 @@ mark_attrs :: proc(node: Node) -> string {
 		}
 	}
 
-	if base.hidden {
-		strings.write_string(&builder, " hidden")
-	}
+	if base.hidden do strings.write_string(&builder, " hidden")
 	if base.to != "" {
 		strings.write_string(
 			&builder,
@@ -294,9 +288,7 @@ writer_instance :: proc(
 
 // rich_text is a text's content as inline HTML.
 rich_text :: proc(text: ^Text) -> string {
-	if len(text.spans) == 0 {
-		return escape_text(text.text)
-	}
+	if len(text.spans) == 0 do return escape_text(text.text)
 
 	builder := strings.builder_make()
 	for span in text.spans {
@@ -309,9 +301,7 @@ rich_text :: proc(text: ^Text) -> string {
 		}
 		if italic, ok := span.italic.?; ok {
 			font_style := "normal"
-			if italic {
-				font_style = "italic"
-			}
+			if italic do font_style = "italic"
 			append(&decls, Decl{"font-style", font_style})
 		}
 		if color, ok := span.color.?; ok {
@@ -398,13 +388,12 @@ style_attr :: proc(decls: []Decl) -> string {
 flex_css :: proc(base: Base, grow: f64) -> string {
 	shrink := base.shrink.? or_else 1
 	basis, has_basis := base.basis.?
-	if !has_basis && shrink == 1 {
-		return css_format_number(grow)
-	}
+	if !has_basis && shrink == 1 do return css_format_number(grow)
 
 	basis_css := "0"
 	if has_basis {
-		basis_css = "auto" if basis.mode == .Hug else css_px(basis.px)
+		basis_css = "auto"
+		if basis.mode != .Hug do basis_css = css_px(basis.px)
 	}
 
 	return strings.join({css_format_number(grow), css_format_number(shrink), basis_css}, " ")
@@ -434,12 +423,8 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		add_decl(&decls, "display", "grid")
 	case is_box:
 		add_decl(&decls, "display", "flex")
-		if box.layout != .Row {
-			add_decl(&decls, "flex-direction", "column")
-		}
-		if box.wrap {
-			add_decl(&decls, "flex-wrap", "wrap")
-		}
+		if box.layout != .Row do add_decl(&decls, "flex-direction", "column")
+		if box.wrap do add_decl(&decls, "flex-wrap", "wrap")
 	}
 
 	for decl in base_css(node, parent) {
@@ -490,9 +475,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			}
 		}
 
-		if layer.clip {
-			add_decl(&decls, "overflow", "hidden")
-		}
+		if layer.clip do add_decl(&decls, "overflow", "hidden")
 
 		for decl in text_style_css(layer.text_style, parent.inherit.typo.font_features) {
 			append(&decls, decl)
@@ -566,9 +549,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 		for prop in sorted_keys(layer.css) {
 			value := layer.css[prop]
-			if value != "" {
-				add_decl(&decls, prop, value)
-			}
+			if value != "" do add_decl(&decls, prop, value)
 		}
 	}
 
@@ -577,9 +558,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 root_id_of :: proc(id: string) -> string {
 	file_id, _, err := parse_node_id(id)
-	if err != "" {
-		return ""
-	}
+	if err != "" do return ""
 
 	return root_id(file_id)
 }
@@ -702,7 +681,8 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 	// The frame's root is the page, a stacking context in the renderer: say so to browsers when
 	// it matters, as it does under negative z-index children.
-	if base.isolate || base.id == root_id_of(base.id) && under_content(node) {
+	is_frame_root := base.id == root_id_of(base.id)
+	if base.isolate || (is_frame_root && under_content(node)) {
 		add_decl(&decls, "isolation", "isolate")
 	}
 	if len(base.transforms) > 0 {
@@ -917,9 +897,7 @@ shadows_css :: proc(shadows: []Shadow) -> string {
 
 radius_value :: proc(corners: Corners) -> string {
 	uniform := corners[0] == corners[1] && corners[1] == corners[2] && corners[2] == corners[3]
-	if uniform {
-		return css_px(corners[0])
-	}
+	if uniform do return css_px(corners[0])
 
 	return strings.concatenate(
 		{
@@ -970,9 +948,7 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	}
 	if italic, ok := text_style.italic.?; ok {
 		font_style := "normal"
-		if italic {
-			font_style = "italic"
-		}
+		if italic do font_style = "italic"
 		add_decl(&decls, "font-style", font_style)
 	}
 
@@ -1002,9 +978,7 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 
 	if font_features, ok := text_style.font_features.?; ok {
 		features := features_css(font_features, parent_features)
-		if len(features) == 0 {
-			features = features_css(font_features, "")
-		}
+		if len(features) == 0 do features = features_css(font_features, "")
 
 		for decl in features {
 			append(&decls, decl)
@@ -1037,9 +1011,7 @@ typography_css :: proc(
 	}
 	if typography.italic != parent.italic || .Italic in own {
 		font_style := "normal"
-		if typography.italic {
-			font_style = "italic"
-		}
+		if typography.italic do font_style = "italic"
 		add_decl(&decls, "font-style", font_style)
 	}
 
@@ -1078,7 +1050,7 @@ under_content :: proc(node: Node) -> bool {
 
 	for child in box.children {
 		z_index, has_z_index := base_of(child).z.?
-		if has_z_index && z_index < 0 || under_content(child) {
+		if (has_z_index && z_index < 0) || under_content(child) {
 			return true
 		}
 	}
@@ -1087,9 +1059,7 @@ under_content :: proc(node: Node) -> bool {
 }
 
 line_height_css :: proc(multiple: f64) -> string {
-	if multiple == 0 {
-		return "normal"
-	}
+	if multiple == 0 do return "normal"
 
 	return css_format_float(round4(multiple))
 }

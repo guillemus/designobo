@@ -62,23 +62,17 @@ license_ui: struct {
 }
 
 license_reload :: proc() {
-	if app.bare {
-		return
-	}
+	if app.bare do return
 
 	license_ui.license = license_load(swap(&license_ui.mem))
 }
 
 license_start :: proc() {
-	if app.bare {
-		return
-	}
+	if app.bare do return
 
 	license_reload()
 	trial_days_left()
-	if license_due(license_ui.license) {
-		license_run(.Validate, license_ui.license)
-	}
+	if license_due(license_ui.license) do license_run(.Validate, license_ui.license)
 }
 
 license_licensed :: proc() -> bool {
@@ -87,9 +81,7 @@ license_licensed :: proc() -> bool {
 
 @(private = "file")
 license_run :: proc(kind: License_Job_Kind, license: License, key := "") {
-	if license_ui.job != nil {
-		return
-	}
+	if license_ui.job != nil do return
 
 	job := new(License_Job, runtime.heap_allocator())
 	job.kind = kind
@@ -136,9 +128,7 @@ license_work :: proc(job: ^License_Job) {
 
 license_tick :: proc() {
 	job := license_ui.job
-	if job == nil {
-		return
-	}
+	if job == nil do return
 
 	if !sync.atomic_load(&job.done) {
 		wake_in(0.1)
@@ -204,9 +194,7 @@ open_url :: proc(url: string) {
 }
 
 license_pill :: proc() {
-	if license_licensed() {
-		return
-	}
+	if license_licensed() do return
 
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
@@ -243,9 +231,7 @@ work_banner_due :: proc() -> bool {
 }
 
 work_banner :: proc() {
-	if !work_banner_due() {
-		return
-	}
+	if !work_banner_due() do return
 
 	ctx := dui_host.ctx
 	banner := dui.Box {
@@ -291,9 +277,7 @@ work_banner :: proc() {
 }
 
 settings :: proc() {
-	if !license_ui.settings {
-		return
-	}
+	if !license_ui.settings do return
 
 	ctx := dui_host.ctx
 	open := true
@@ -316,9 +300,7 @@ settings :: proc() {
 						title = "About"
 					}
 					dk_label(title, {weight = .Semibold, width = dui.grow()})
-					if dk_icon_button(.Close, "Close") {
-						close = true
-					}
+					if dk_icon_button(.Close, "Close") do close = true
 				}
 
 				dui.gap(dui_host.ctx, 16, 0)
@@ -336,9 +318,7 @@ settings :: proc() {
 		}
 	}
 
-	if close || !open {
-		close_settings()
-	}
+	if close || !open do close_settings()
 }
 
 @(private = "file")
@@ -368,9 +348,7 @@ settings_nav_item :: proc(section: Settings_Section, icon: look.Icon, text: stri
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), u64(section))
 	result := dui.interact(ctx, id)
-	if result.clicked {
-		license_ui.section = section
-	}
+	if result.clicked do license_ui.section = section
 
 	on := license_ui.section == section
 	item := dui.Box {
@@ -392,8 +370,16 @@ settings_nav_item :: proc(section: Settings_Section, icon: look.Icon, text: stri
 		item.hover.fill = theme.SURFACE
 	}
 	dui.enter_node(ctx, id, item)
-	dk_icon(icon, theme.INK if on else theme.MUTED)
-	dk_label(text, {weight = .Medium, tone = .Ink if on else .Secondary})
+
+	ink := theme.MUTED
+	tone := look.Tone.Secondary
+	if on {
+		ink = theme.INK
+		tone = .Ink
+	}
+
+	dk_icon(icon, ink)
+	dk_label(text, {weight = .Medium, tone = tone})
 	dui.leave(ctx)
 }
 
@@ -451,9 +437,7 @@ license_personal_pane :: proc() {
 		price_card()
 	}
 
-	if status == .Ended {
-		return
-	}
+	if status == .Ended do return
 
 	dui.gap(dui_host.ctx, 28, 0)
 	dk_label("Have a license key?", {variant = .Label, weight = .Medium, tone = .Secondary})
@@ -472,12 +456,8 @@ license_personal_pane :: proc() {
 		}
 
 		button_text := "Activate"
-		if busy {
-			button_text = "Activating…"
-		}
-		if dk_button(button_text) && !busy {
-			activate = true
-		}
+		if busy do button_text = "Activating…"
+		if dk_button(button_text) && !busy do activate = true
 	}
 
 	if activate && !busy {
@@ -538,11 +518,12 @@ price_card :: proc() {
 license_active_pane :: proc() -> (done: bool) {
 	ctx := dui_host.ctx
 	license := license_ui.license
-	who := license.name if license.name != "" else license.email
+
+	who := license.name
+	if who == "" do who = license.email
+
 	status_text := "Active"
-	if who != "" {
-		status_text = tprintf("Active · licensed to %s", who)
-	}
+	if who != "" do status_text = tprintf("Active · licensed to %s", who)
 	status_line(theme.SUCCESS, status_text)
 	dk_text("Designobo license", {variant = .Title, weight = .Heading})
 	dui.gap(dui_host.ctx, 6, 0)
@@ -595,7 +576,8 @@ license_active_pane :: proc() -> (done: bool) {
 			done = true
 		}
 	}
-	return
+
+	return done
 }
 
 @(private = "file")

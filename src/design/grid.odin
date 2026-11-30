@@ -63,9 +63,7 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 		name, args, is_function := css_function(token)
 		if !is_function || name != "repeat" {
 			track, ok := computer_track(computer, decl, token)
-			if !ok {
-				return nil, false
-			}
+			if !ok do return nil, false
 
 			append(&tracks, track)
 			continue
@@ -80,9 +78,7 @@ track_list :: proc(computer: ^Computer, decl: Decl, columns: bool) -> ([dynamic]
 			}
 
 			track, ok := computer_track(computer, decl, part)
-			if !ok {
-				return nil, false
-			}
+			if !ok do return nil, false
 
 			append(&repeated, track)
 		}
@@ -293,20 +289,19 @@ track_limit :: proc(computer: ^Computer, name, args: string) -> (Track_Size, boo
 	percent := false
 
 	for part in split_top(args, ',') {
-		if _, ok := is_percent(strings.trim_space(part)); ok {
+		_, is_pct := is_percent(strings.trim_space(part))
+		if is_pct {
 			percent = true
 			continue
 		}
 
 		length, ok := lengths_px(computer.font, part)
-		if !ok {
-			return {}, false
-		}
+		if !ok do return {}, false
 
 		append(&values, length)
 	}
 
-	if len(values) == 0 || name == "max" && percent {
+	if len(values) == 0 || (name == "max" && percent) {
 		return {}, false
 	}
 
@@ -337,17 +332,13 @@ grid_line :: proc(computer: ^Computer, decl: Decl, place: ^Grid_Place) -> bool {
 
 	words := strings.fields(line_text)[:]
 	span := len(words) == 2 && words[0] == "span"
-	if span {
-		words = words[1:]
-	}
-	if len(words) == 0 {
-		return false
-	}
+	if span do words = words[1:]
+	if len(words) == 0 do return false
 
 	line_number, ok := css_int(words[0])
 	out_of_range := line_number > MAX_TRACKS || line_number < -MAX_TRACKS
-	invalid :=
-		len(words) != 1 || !ok || line_number == 0 || span && line_number < 1 || out_of_range
+	bad_number := line_number == 0 || (span && line_number < 1) || out_of_range
+	invalid := len(words) != 1 || !ok || bad_number
 	if invalid {
 		if !ok && len(words) == 1 {
 			warn(
@@ -469,9 +460,7 @@ cells_of :: proc(box: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 
 	column := box.grid.columns[0]
 	for other in box.grid.columns[1:] {
-		if other != column {
-			return nil
-		}
+		if other != column do return nil
 	}
 
 	column_count := len(box.grid.columns)
@@ -520,9 +509,7 @@ cells_of :: proc(box: ^Box, inner_w: Maybe(f64)) -> Maybe(Grid_Cells) {
 // cells_width is the width of an item's cells, as the renderer places it (grid.odin line_range).
 cells_width :: proc(cells: Grid_Cells, grid_place: Grid_Place) -> f64 {
 	line_index :: proc(cells: Grid_Cells, line: int) -> int {
-		if line > 0 {
-			return line - 1
-		}
+		if line > 0 do return line - 1
 
 		return max(cells.count + 1 + line, 0)
 	}
@@ -552,9 +539,7 @@ apply_grid :: proc(style: ^Style, box: ^Box) {
 	row_gap := style.row_gap.? or_else 0
 	column_gap := style.column_gap.? or_else 0
 	box.gap = column_gap
-	if row_gap != column_gap {
-		box.grid.row_gap = row_gap
-	}
+	if row_gap != column_gap do box.grid.row_gap = row_gap
 }
 
 // grid_css is a grid box's declarations besides the flex ones it shares.
@@ -682,9 +667,7 @@ grid_place_css :: proc(grid_place: Grid_Place) -> string {
 	}
 
 	if end == "auto" {
-		if start == "auto" {
-			return ""
-		}
+		if start == "auto" do return ""
 
 		return start
 	}

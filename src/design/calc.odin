@@ -22,9 +22,7 @@ append_math :: proc(out: ^[dynamic]Decl, decl: Decl, viewport: Dimensions) {
 }
 
 math_decl :: proc(decl: Decl, viewport: Dimensions) -> Decl {
-	if next_math(decl.value) < 0 {
-		return decl
-	}
+	if next_math(decl.value) < 0 do return decl
 
 	value := decl.value
 	out := strings.builder_make()
@@ -38,14 +36,10 @@ math_decl :: proc(decl: Decl, viewport: Dimensions) -> Decl {
 
 		open_paren := strings.index_byte(value[start:], '(') + start
 		end := closing_paren(value, open_paren)
-		if end < 0 {
-			return decl
-		}
+		if end < 0 do return decl
 
 		result, ok := eval_math(value[start:end + 1], viewport)
-		if !ok {
-			return decl
-		}
+		if !ok do return decl
 
 		strings.write_string(&out, value[:start])
 		strings.write_string(&out, calc_css(result))
@@ -63,21 +57,15 @@ next_math :: proc(value: string) -> int {
 		// Not the end of another name, such as minmax( or a vendor -webkit-calc(.
 		if i > 0 {
 			previous := ascii_lower(value[i - 1])
-			if is_name_byte(previous) {
-				continue
-			}
+			if is_name_byte(previous) do continue
 		}
 
 		for name in MATH_FUNCTIONS {
 			fits := len(value) - i >= len(name)
-			if !fits {
-				continue
-			}
+			if !fits do continue
 
 			candidate := value[i:][:len(name)]
-			if strings.equal_fold(candidate, name) {
-				return i
-			}
+			if strings.equal_fold(candidate, name) do return i
 		}
 	}
 	return -1
@@ -87,6 +75,7 @@ ascii_lower :: proc(b: u8) -> u8 {
 	if b >= 'A' && b <= 'Z' {
 		return b + 32
 	}
+
 	return b
 }
 
@@ -127,9 +116,7 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 
 	name, args, ok := css_function(strings.trim_space(decl.value))
 	is_limit_function := name == "min" || name == "max" || name == "clamp"
-	if !ok || !is_limit_function {
-		return nil, false
-	}
+	if !ok || !is_limit_function do return nil, false
 
 	parts := split_top(args, ',')
 	bad_clamp := name == "clamp" && len(parts) != 3
@@ -150,15 +137,12 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 
 		length, length_ok := eval_math(strings.concatenate({"calc(", part, ")"}), viewport)
 		is_length := length.px || length.value == 0
-		if !length_ok || !is_length {
-			return nil, false
-		}
+		if !length_ok || !is_length do return nil, false
+
 		append(&lengths, length.value)
 	}
 
-	if percent_index < 0 {
-		return nil, false
-	}
+	if percent_index < 0 do return nil, false
 
 	limit_decl :: proc(prefix, axis: string, value: f64) -> Decl {
 		return Decl{strings.concatenate({prefix, axis}), css_px(round2(value))}
@@ -169,6 +153,7 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 		if name != "min" || percent != "100%" {
 			return nil, false
 		}
+
 		append(&out, limit_decl("max-", axis, min_of(lengths[:])))
 		return out, true
 	}
@@ -184,9 +169,7 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 		return out, true
 	}
 
-	if percent_index != 1 {
-		return nil, false
-	}
+	if percent_index != 1 do return nil, false
 
 	lower_limit := limit_decl("min-", axis, lengths[0])
 	upper_limit := limit_decl("max-", axis, lengths[1])
@@ -220,9 +203,7 @@ closing_paren :: proc(text: string, open: int) -> int {
 			depth += 1
 		case ')':
 			depth -= 1
-			if depth == 0 {
-				return i
-			}
+			if depth == 0 do return i
 		}
 	}
 
@@ -238,6 +219,7 @@ calc_css :: proc(calc_value: Calc_Value) -> string {
 	if calc_value.px {
 		return css_px(round2(calc_value.value))
 	}
+
 	return css_format_number(round4(calc_value.value))
 }
 
@@ -270,18 +252,15 @@ calc_sum :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 		if operator != '+' && operator != '-' {
 			return sum, true
 		}
+
 		parser.position += 1
 
 		term: Calc_Value
 		term, ok = calc_product(parser)
-		if !ok {
-			return sum, false
-		}
+		if !ok do return sum, false
 
 		sum, ok = units_match(sum, term)
-		if !ok {
-			return sum, false
-		}
+		if !ok do return sum, false
 
 		if operator == '+' {
 			sum.value += term.value
@@ -298,9 +277,7 @@ calc_sum :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 units_match :: proc(a, b: Calc_Value) -> (Calc_Value, bool) {
 	a := a
 	kinds_clash := a.px != b.px && a.value != 0 && b.value != 0
-	if kinds_clash {
-		return a, false
-	}
+	if kinds_clash do return a, false
 
 	a.px = a.px || b.px
 	return a, true
@@ -319,13 +296,12 @@ calc_product :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 		if operator != '*' && operator != '/' {
 			return product, true
 		}
+
 		parser.position += 1
 
 		factor: Calc_Value
 		factor, ok = calc_factor(parser)
-		if !ok {
-			return product, false
-		}
+		if !ok do return product, false
 
 		switch {
 		case operator == '*' && (!product.px || !factor.px):
@@ -341,9 +317,8 @@ calc_product :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 }
 
 calc_factor :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
-	if parser.depth >= CALC_MAX_DEPTH {
-		return {}, false
-	}
+	if parser.depth >= CALC_MAX_DEPTH do return {}, false
+
 	parser.depth += 1
 	defer parser.depth -= 1
 
@@ -351,9 +326,8 @@ calc_factor :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 	rest := parser.source[parser.position:]
 
 	for name in MATH_FUNCTIONS {
-		if !strings.has_prefix(rest, name) {
-			continue
-		}
+		if !strings.has_prefix(rest, name) do continue
+
 		parser.position += len(name)
 
 		if name == "calc(" {
@@ -388,21 +362,19 @@ calc_factor :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 		if c != '.' && !is_digit && !is_sign {
 			break
 		}
+
 		number_end += 1
 	}
 
 	number, ok := css_number(rest[:number_end])
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	unit_end := number_end
 	for unit_end < len(rest) {
 		c := rest[unit_end]
-		is_unit_byte := c >= 'a' && c <= 'z' || c == '%'
-		if !is_unit_byte {
-			break
-		}
+		is_unit_byte := (c >= 'a' && c <= 'z') || c == '%'
+		if !is_unit_byte do break
+
 		unit_end += 1
 	}
 	parser.position += unit_end
@@ -443,15 +415,12 @@ calc_compare :: proc(parser: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 
 	for {
 		arg, ok := calc_sum(parser)
-		if !ok {
-			return arg, false
-		}
+		if !ok do return arg, false
 
 		if len(args) > 0 {
 			arg, ok = units_match(arg, args[0])
-			if !ok {
-				return arg, false
-			}
+			if !ok do return arg, false
+
 			args[0], _ = units_match(args[0], arg)
 		}
 
@@ -469,6 +438,7 @@ calc_compare :: proc(parser: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 		if parser.source[parser.position] != ',' {
 			return arg, false
 		}
+
 		parser.position += 1
 	}
 

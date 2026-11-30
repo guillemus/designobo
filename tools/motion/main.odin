@@ -129,9 +129,7 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 	}
 
 	device := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if device == nil {
-		die("SDL_CreateGPUDevice")
-	}
+	if device == nil do die("SDL_CreateGPUDevice")
 
 	window: ^sdl.Window
 	format := sdl.GPUTextureFormat.B8G8R8A8_UNORM
@@ -152,7 +150,10 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 
 	density := pixel_ratio
 	if density <= 0 {
-		density = window != nil ? max(sdl.GetWindowPixelDensity(window), 1) : 1
+		density = 1
+		if window != nil {
+			density = max(sdl.GetWindowPixelDensity(window), 1)
+		}
 	}
 	if !render.renderer_init(f32(w), f32(h), density) {
 		fmt.eprintln("motion: the renderer failed to start")
@@ -187,18 +188,14 @@ group :: proc(allocator := context.temp_allocator) -> []int {
 	current_group := scene().group
 	members := make([dynamic]int, allocator)
 	for other, i in motion.scenes {
-		if other.group == current_group {
-			append(&members, i)
-		}
+		if other.group == current_group do append(&members, i)
 	}
 
 	return members[:]
 }
 
 total :: proc() -> f32 {
-	if !viewer.compare {
-		return duration(viewer.scene)
-	}
+	if !viewer.compare do return duration(viewer.scene)
 
 	longest: f32
 	for scene_index in group() {
@@ -345,9 +342,7 @@ key :: proc(keycode: sdl.Keycode, keymod: sdl.Keymod) {
 					direction = -1
 				}
 				steps: f32 = 1
-				if shift {
-					steps = SHIFT_KNOB_STEPS
-				}
+				if shift do steps = SHIFT_KNOB_STEPS
 
 				value, _ := motion.tune_value(&doc().tunes, selected.name)
 				nudged := value + direction * knob_step(selected) * steps
@@ -371,9 +366,7 @@ key :: proc(keycode: sdl.Keycode, keymod: sdl.Keymod) {
 	}
 
 	frame_step: f32 = 1.0 / 60
-	if shift {
-		frame_step = 0.5
-	}
+	if shift do frame_step = 0.5
 
 	switch keycode {
 	case sdl.K_SPACE:
@@ -409,9 +402,7 @@ key :: proc(keycode: sdl.Keycode, keymod: sdl.Keymod) {
 		viewer.compare = !viewer.compare
 	case sdl.K_K:
 		viewer.knobs_open = !viewer.knobs_open
-		if !viewer.knobs_open {
-			viewer.knob = -1
-		}
+		if !viewer.knobs_open do viewer.knob = -1
 	case sdl.K_ESCAPE:
 		viewer.compare = false
 	}
@@ -424,9 +415,7 @@ step :: proc(dt: f32) {
 
 	end := total()
 	viewer.t += dt * viewer.speed
-	if viewer.t < end {
-		return
-	}
+	if viewer.t < end do return
 
 	if !viewer.looping {
 		viewer.t = end
@@ -459,9 +448,7 @@ tune_read :: proc(scene_index: int) -> time.Time {
 	data, err := os.read_entire_file(path, context.temp_allocator)
 
 	text := ""
-	if err == nil {
-		text = string(data)
-	}
+	if err == nil do text = string(data)
 	motion.tune_parse(&viewer.docs[scene_index].tunes, text)
 
 	modified, _ := os.modification_time_by_path(path)
@@ -478,9 +465,7 @@ tune_header :: proc(scene_index: int) -> string {
 
 tune_write_missing :: proc(scene_index: int) {
 	missing := motion.tune_missing(&viewer.docs[scene_index].tunes)
-	if missing == "" {
-		return
-	}
+	if missing == "" do return
 
 	path := scene_file(scene_index, "tune.txt")
 	old, err := os.read_entire_file(path, context.temp_allocator)
@@ -504,9 +489,7 @@ tune_write :: proc(scene_index: int, text: string) {
 	_ = os.make_directory_all(scene_dir)
 
 	write_err := os.write_entire_file(scene_file(scene_index, "tune.txt"), text)
-	if write_err != nil {
-		return
-	}
+	if write_err != nil do return
 
 	viewer.docs[scene_index].tune_seen = tune_read(scene_index)
 }
@@ -524,9 +507,7 @@ tune_store :: proc(scene_index: int, name: string, value: f32) {
 	}
 
 	rest := ""
-	if err == nil {
-		rest = string(old)
-	}
+	if err == nil do rest = string(old)
 	for line in strings.split_lines_iterator(&rest) {
 		trimmed := strings.trim_space(line)
 		name_end := strings.index_any(trimmed, "= \t#")
@@ -539,9 +520,7 @@ tune_store :: proc(scene_index: int, name: string, value: f32) {
 		strings.write_byte(&builder, '\n')
 	}
 
-	if !found {
-		fmt.sbprintln(&builder, tuned_line)
-	}
+	if !found do fmt.sbprintln(&builder, tuned_line)
 	tune_write(scene_index, strings.to_string(builder))
 }
 
@@ -568,9 +547,7 @@ snap :: proc(knob: motion.Knob, value: f32) -> f32 {
 }
 
 knob_commit :: proc(scene_index: int, name: string, before, after: f32) {
-	if before == after {
-		return
-	}
+	if before == after do return
 
 	change := Change {
 		scene  = scene_index,
@@ -585,18 +562,14 @@ knob_commit :: proc(scene_index: int, name: string, before, after: f32) {
 
 change_apply :: proc(change: Change, back: bool) {
 	value := change.after
-	if back {
-		value = change.before
-	}
+	if back do value = change.before
 
 	tune_store(change.scene, change.name, value)
 	open_scene(change.scene, true)
 }
 
 undo :: proc() {
-	if len(viewer.undo) == 0 {
-		return
-	}
+	if len(viewer.undo) == 0 do return
 
 	change := pop(&viewer.undo)
 	change_apply(change, true)
@@ -604,9 +577,7 @@ undo :: proc() {
 }
 
 redo :: proc() {
-	if len(viewer.redo) == 0 {
-		return
-	}
+	if len(viewer.redo) == 0 do return
 
 	change := pop(&viewer.redo)
 	change_apply(change, false)
@@ -615,19 +586,13 @@ redo :: proc() {
 
 state_load :: proc() {
 	data, err := os.read_entire_file(STATE, context.temp_allocator)
-	if err != nil {
-		return
-	}
+	if err != nil do return
 
 	fields := strings.fields(string(data), context.temp_allocator)
-	if len(fields) < 2 {
-		return
-	}
+	if len(fields) < 2 do return
 
 	scene_index := motion.find_scene(fields[0])
-	if scene_index < 0 {
-		return
-	}
+	if scene_index < 0 do return
 
 	viewer.scene = scene_index
 	viewer.t, _ = strconv.parse_f32(fields[1])
@@ -649,13 +614,9 @@ state_save :: proc() {
 	_ = os.make_directory_all(OUT)
 
 	compare_word := "single"
-	if viewer.compare {
-		compare_word = "compare"
-	}
+	if viewer.compare do compare_word = "compare"
 	knobs_word := "noknobs"
-	if viewer.knobs_open {
-		knobs_word = "knobs"
-	}
+	if viewer.knobs_open do knobs_word = "knobs"
 
 	saved := fmt.tprintf("%s %.3f %.2f %s %s\n", scene().name, viewer.t, viewer.speed, compare_word, knobs_word)
 	_ = os.write_entire_file(STATE, saved)
@@ -728,9 +689,7 @@ frame :: proc() {
 }
 
 shown :: proc() -> []int {
-	if viewer.compare {
-		return group()
-	}
+	if viewer.compare do return group()
 
 	only_current := make([]int, 1, context.temp_allocator)
 	only_current[0] = viewer.scene
@@ -740,9 +699,7 @@ shown :: proc() -> []int {
 
 stage_area :: proc() -> motion.Rect {
 	knobs_w: f32 = 0
-	if viewer.knobs_open {
-		knobs_w = KNOBS
-	}
+	if viewer.knobs_open do knobs_w = KNOBS
 
 	return {0, TOP, viewer.w - knobs_w, viewer.h - BAR - TOP}
 }
@@ -767,9 +724,7 @@ stage :: proc() {
 
 	scene_ids := group()
 	cols := 2
-	if len(scene_ids) <= 1 {
-		cols = 1
-	}
+	if len(scene_ids) <= 1 do cols = 1
 	rows := (len(scene_ids) + cols - 1) / cols
 	cell_w := (area.w - PAD * f32(cols + 1)) / f32(cols)
 	cell_h := (area.h - PAD * f32(rows + 1)) / f32(rows)
@@ -788,9 +743,7 @@ stage :: proc() {
 		is_current := scene_index == viewer.scene
 
 		title_color: u32 = MUTED
-		if is_current {
-			title_color = TEXT
-		}
+		if is_current do title_color = TEXT
 		motion.text(x, y - 10, tile_scene.title, 13, motion.rgb(title_color), .Sans, .Medium)
 		draw_tile(scene_index, x, y, scale, duration(scene_index))
 
@@ -802,9 +755,7 @@ stage :: proc() {
 			motion.stroke(outline, 12, 1.5, motion.rgb(0x4a4f59))
 		}
 
-		if hover {
-			viewer.pointer = .POINTER
-		}
+		if hover do viewer.pointer = .POINTER
 		if take_click(box) {
 			if is_current {
 				viewer.compare = false
@@ -832,9 +783,7 @@ tabs :: proc() {
 	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
 
 	x: f32 = 20
-	if tab(&x, "All", viewer.compare) {
-		viewer.compare = true
-	}
+	if tab(&x, "All", viewer.compare) do viewer.compare = true
 
 	for tab_scene, i in motion.scenes {
 		picked := !viewer.compare && i == viewer.scene
@@ -858,14 +807,10 @@ tab :: proc(x: ^f32, label: string, picked: bool) -> bool {
 	}
 
 	label_color: u32 = MUTED
-	if picked || hover {
-		label_color = TEXT
-	}
+	if picked || hover do label_color = TEXT
 	motion.text(tab_rect.x + 12, tab_rect.y + 20, label, 13, motion.rgb(label_color), .Sans, .Medium)
 
-	if hover {
-		viewer.pointer = .POINTER
-	}
+	if hover do viewer.pointer = .POINTER
 
 	return take_click(tab_rect)
 }
@@ -875,9 +820,7 @@ knobs :: proc() {
 	CHANGED_EPSILON :: 1e-4
 	DRAG_THRESHOLD :: 3
 
-	if !viewer.knobs_open {
-		return
-	}
+	if !viewer.knobs_open do return
 
 	panel_x := viewer.w - KNOBS
 	bottom := viewer.h - BAR
@@ -926,9 +869,7 @@ knobs :: proc() {
 			motion.circle(panel_x + 18, y + ROW / 2 - 1, 3, motion.rgb(ACCENT))
 		}
 		name_color: u32 = 0xb9bec8
-		if changed {
-			name_color = TEXT
-		}
+		if changed do name_color = TEXT
 		motion.text(panel_x + 28, y + 19, knob.name, 13, motion.rgb(name_color))
 
 		value_text := motion.number(value)
@@ -940,9 +881,7 @@ knobs :: proc() {
 
 			reset_hover := inside(reset) && inside(list)
 			reset_color: u32 = MUTED
-			if reset_hover {
-				reset_color = TEXT
-			}
+			if reset_hover do reset_color = TEXT
 			motion.text_mid(reset.x + 11, reset.y + 15, "↺", 13, motion.rgb(reset_color))
 			if reset_hover {
 				viewer.pointer = .POINTER
@@ -953,14 +892,10 @@ knobs :: proc() {
 		}
 
 		value_color: u32 = MUTED
-		if changed {
-			value_color = TEXT
-		}
+		if changed do value_color = TEXT
 		motion.text(value_x, y + 19, value_text, 13, motion.rgb(value_color), .Sans, .Medium)
 
-		if hover {
-			viewer.pointer = .EW_RESIZE
-		}
+		if hover do viewer.pointer = .EW_RESIZE
 		if hover && take_click(row) {
 			viewer.drag = .Knob
 			viewer.drag_index = i
@@ -974,9 +909,7 @@ knobs :: proc() {
 	if viewer.drag == .Knob && viewer.held && viewer.drag_index < len(scene_doc.tunes.order) {
 		dragged := scene_doc.tunes.order[viewer.drag_index]
 		drag_dx := viewer.mouse.x - viewer.drag_from.x
-		if abs(drag_dx) > DRAG_THRESHOLD {
-			viewer.drag_moved = true
-		}
+		if abs(drag_dx) > DRAG_THRESHOLD do viewer.drag_moved = true
 
 		if viewer.drag_moved {
 			per_point: f32 = 0.005
@@ -1003,9 +936,7 @@ timeline :: proc() {
 
 	track := motion.Rect{20, bar_y + BAR / 2 - 2, viewer.w - 56 - clock_w, 4}
 	progress: f32 = 0
-	if end > 0 {
-		progress = shown_t / end
-	}
+	if end > 0 do progress = shown_t / end
 
 	motion.rrect(track, 2, motion.rgb(LINE))
 	if viewer.compare {
@@ -1021,9 +952,7 @@ timeline :: proc() {
 	motion.circle(track.x + track.w * progress, track.y + 2, 7, motion.rgb(0xffffff))
 
 	hit := motion.Rect{track.x - 8, track.y - 10, track.w + 16, 24}
-	if take_click(hit) {
-		viewer.drag = .Scrub
-	}
+	if take_click(hit) do viewer.drag = .Scrub
 	if viewer.drag == .Scrub && viewer.held {
 		scrub_fraction := clamp((viewer.mouse.x - track.x) / track.w, 0, 1)
 		viewer.t = scrub_fraction * end
@@ -1067,9 +996,7 @@ render_main :: proc(args: []string) -> int {
 	}
 
 	picked := pick_scenes(args[0])
-	if len(picked) == 0 {
-		return 2
-	}
+	if len(picked) == 0 do return 2
 
 	every: f32 = 0.25
 	at: f32 = -1
@@ -1125,9 +1052,7 @@ render_main :: proc(args: []string) -> int {
 			append(&times, min(at, end))
 		} else {
 			last := end
-			if to >= 0 {
-				last = min(to, end)
-			}
+			if to >= 0 do last = min(to, end)
 			for t := from; t < last + END_SLACK; t += every {
 				append(&times, min(t, last))
 			}
@@ -1197,9 +1122,8 @@ shoot :: proc(scene_index: int, t, scale: f32) -> Shot {
 			render.pending_loads() > 0 ||
 			len(render.host.font_requests) > 0 ||
 			len(render.host.file_requests) > 0
-		if i >= 1 && !busy {
-			break
-		}
+		if i >= 1 && !busy do break
+
 		time.sleep(SETTLE_WAIT)
 	}
 

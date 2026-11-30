@@ -177,9 +177,7 @@ Clock :: struct {
 clock: Clock
 
 host_now :: proc() -> f64 {
-	if clock.real_at == 0 {
-		return real_ms()
-	}
+	if clock.real_at == 0 do return real_ms()
 
 	return clock.base + real_ms() - clock.real_at
 }
@@ -195,9 +193,7 @@ clock_set :: proc(ms: f64) {
 
 @(private = "file")
 ensure_cmd :: proc() -> ^sdl.GPUCommandBuffer {
-	if host.command_buffer != nil {
-		return host.command_buffer
-	}
+	if host.command_buffer != nil do return host.command_buffer
 
 	if host.fence != nil {
 		prof.zone("gpu fence wait")
@@ -265,9 +261,7 @@ stage_buffer :: proc(buffer: ^sdl.GPUBuffer, offset: u32, data: []u8, cycle: boo
 @(private = "file")
 flush_uploads :: proc() {
 	prof.zone("uploads")
-	if len(host.uploads) == 0 {
-		return
-	}
+	if len(host.uploads) == 0 do return
 
 	command_buffer := ensure_cmd()
 	need := len(host.staging)
@@ -315,9 +309,7 @@ flush_uploads :: proc() {
 			sdl.UploadToGPUTexture(copy_pass, source, destination, false)
 		} else {
 			transfer_buffer := host.transfer
-			if upload.direct {
-				transfer_buffer = host.direct
-			}
+			if upload.direct do transfer_buffer = host.direct
 
 			source := sdl.GPUTransferBufferLocation{transfer_buffer, upload.at}
 			destination := sdl.GPUBufferRegion{upload.buffer, upload.buffer_offset, upload.size}
@@ -343,9 +335,7 @@ grow_buffer :: proc(
 		return
 	}
 
-	if buffer^ != nil {
-		append(&host.doomed_buffers, buffer^)
-	}
+	if buffer^ != nil do append(&host.doomed_buffers, buffer^)
 
 	capacity^ = max(size, capacity^ * 3 / 2, 1 << 16)
 	buffer^ = sdl.CreateGPUBuffer(host.device, {usage = usage, size = u32(capacity^)})
@@ -514,18 +504,14 @@ gpu_texture_bump :: proc(texture: u32) {
 }
 
 gpu_buffer_upload :: proc(handle: ^u32, capacity: ^int, data: rawptr, size: int) {
-	if size <= 0 {
-		return
-	}
+	if size <= 0 do return
 
 	if handle^ == 0 {
 		if free_count := len(host.free_buffers); free_count > 0 {
 			handle^ = host.free_buffers[free_count - 1]
 			pop(&host.free_buffers)
 		} else {
-			if len(host.buffers) == 0 {
-				append(&host.buffers, nil)
-			}
+			if len(host.buffers) == 0 do append(&host.buffers, nil)
 
 			append(&host.buffers, nil)
 			handle^ = u32(len(host.buffers) - 1)
@@ -536,9 +522,7 @@ gpu_buffer_upload :: proc(handle: ^u32, capacity: ^int, data: rawptr, size: int)
 
 	buffer := &host.buffers[handle^]
 	if buffer^ == nil || capacity^ < size {
-		if buffer^ != nil {
-			append(&host.doomed_buffers, buffer^)
-		}
+		if buffer^ != nil do append(&host.doomed_buffers, buffer^)
 
 		capacity^ = max(size, capacity^ * 5 / 4, 16 << 10)
 		buffer^ = sdl.CreateGPUBuffer(host.device, {usage = {.VERTEX}, size = u32(capacity^)})
@@ -553,9 +537,7 @@ gpu_buffer_upload :: proc(handle: ^u32, capacity: ^int, data: rawptr, size: int)
 @(private = "file")
 direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 	if host.direct_map == nil {
-		if host.direct_used > 0 {
-			return false
-		}
+		if host.direct_used > 0 do return false
 
 		if host.direct == nil || host.direct_cap < size {
 			if host.direct != nil {
@@ -571,9 +553,7 @@ direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 
 		host.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.direct, true))
 		host.direct_used = 0
-		if host.direct_map == nil {
-			return false
-		}
+		if host.direct_map == nil do return false
 	}
 
 	at := (host.direct_used + 3) &~ 3
@@ -597,9 +577,7 @@ direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 }
 
 gpu_direct_end :: proc() {
-	if host.direct_map == nil {
-		return
-	}
+	if host.direct_map == nil do return
 
 	sdl.UnmapGPUTransferBuffer(host.device, host.direct)
 	host.direct_map = nil
@@ -619,9 +597,7 @@ gpu_buffer_free :: proc(handle: u32) {
 }
 
 gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
-	if host.pass == nil {
-		return
-	}
+	if host.pass == nil do return
 
 	handle_in_range := handle != 0 && int(handle) < len(host.buffers)
 	if !handle_in_range || host.buffers[handle] == nil {
@@ -629,9 +605,7 @@ gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
 	}
 
 	camera := camera
-	if len(host.pass_stack) == 0 {
-		camera = at_origin(camera)
-	}
+	if len(host.pass_stack) == 0 do camera = at_origin(camera)
 	saved := host.pass_info
 	host.pass_info.vertex = host.buffers[handle]
 	host.pass_info.view[4] = camera[0]
@@ -643,9 +617,7 @@ gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
 	gpu_commands(commands)
 
 	host.pass_info = saved
-	if host.pass != nil {
-		pass_bind(host.pass_info)
-	}
+	if host.pass != nil do pass_bind(host.pass_info)
 }
 
 gpu_commands :: proc(commands: []Draw_Command) {
@@ -710,7 +682,8 @@ gpu_layer_texture :: proc(depth: int, w, h: i32) -> u32 {
 
 	have_w, have_h: u32
 	if handle != 0 {
-		have_w, have_h = host.textures[handle].w, host.textures[handle].h
+		have_w = host.textures[handle].w
+		have_h = host.textures[handle].h
 	}
 
 	texture_info := sdl.GPUTextureCreateInfo {
@@ -723,9 +696,7 @@ gpu_layer_texture :: proc(depth: int, w, h: i32) -> u32 {
 		num_levels           = 1,
 	}
 	texture := sdl.CreateGPUTexture(host.device, texture_info)
-	if texture == nil {
-		return 0
-	}
+	if texture == nil do return 0
 
 	if handle == 0 {
 		handle = new_handle(
@@ -772,9 +743,7 @@ gpu_layer_end :: proc() {
 
 gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
 	texture_format := sdl.GPUTextureFormat.R8_UNORM
-	if format == TEX_RGBA8 {
-		texture_format = .R8G8B8A8_UNORM
-	}
+	if format == TEX_RGBA8 do texture_format = .R8G8B8A8_UNORM
 
 	texture_info := sdl.GPUTextureCreateInfo {
 		type                 = .D2,
@@ -787,9 +756,7 @@ gpu_create_texture :: proc(w, h: i32, format: i32) -> u32 {
 	}
 	texture := sdl.CreateGPUTexture(host.device, texture_info)
 
-	if texture == nil {
-		return 0
-	}
+	if texture == nil do return 0
 
 	host_texture := Host_Texture{texture, u32(w), u32(h), format}
 
@@ -808,9 +775,7 @@ host_image_texture :: proc(decoded: dui.Decoded) -> u32 {
 	}
 	texture := sdl.CreateGPUTexture(host.device, texture_info)
 
-	if texture == nil {
-		return 0
-	}
+	if texture == nil do return 0
 
 	at := 0
 	for level in 0 ..< u32(decoded.levels) {
@@ -833,9 +798,7 @@ gpu_texture_upload :: proc(texture: u32, x, y, w, h: i32, format: i32, data: raw
 	}
 
 	bytes_per_pixel := 1
-	if format == TEX_RGBA8 {
-		bytes_per_pixel = 4
-	}
+	if format == TEX_RGBA8 do bytes_per_pixel = 4
 
 	byte_count := int(w) * int(h) * bytes_per_pixel
 	bytes := ([^]u8)(data)[:byte_count]
@@ -991,16 +954,12 @@ gpu_pass_begin :: proc(
 	}
 
 	flush_uploads()
-	if vertex_buffer == nil {
-		return
-	}
+	if vertex_buffer == nil do return
 
 	prof.zone("pass begin")
 
 	load_op := sdl.GPULoadOp.CLEAR
-	if host.cleared {
-		load_op = .LOAD
-	}
+	if host.cleared do load_op = .LOAD
 
 	color_target := sdl.GPUColorTargetInfo {
 		texture     = host.target,
@@ -1039,9 +998,7 @@ gpu_preview_begin :: proc(texture: u32, clear: bool) {
 
 	page_texture := host.textures[texture]
 	load_op := sdl.GPULoadOp.LOAD
-	if clear {
-		load_op = .CLEAR
-	}
+	if clear do load_op = .CLEAR
 
 	color_target := sdl.GPUColorTargetInfo {
 		texture  = page_texture.texture,
@@ -1067,9 +1024,7 @@ gpu_preview_begin :: proc(texture: u32, clear: bool) {
 }
 
 gpu_preview_fill :: proc(first, count: i32) {
-	if host.pass == nil {
-		return
-	}
+	if host.pass == nil do return
 
 	sdl.BindGPUGraphicsPipeline(host.pass, host.atlas_pipeline)
 	gpu_draw(first, count, nil, 0)
@@ -1088,9 +1043,7 @@ gpu_scene_upload :: proc(instances: rawptr, size: int) {
 }
 
 gpu_draw :: proc(first, count: i32, textures: [^]u32, texture_count: i32) {
-	if host.pass == nil {
-		return
-	}
+	if host.pass == nil do return
 
 	bindings: [TEX_SLOTS + 1]sdl.GPUTextureSamplerBinding
 	bindings[0] = {texture_of(host.ramp), host.sampler}
@@ -1158,9 +1111,7 @@ gpu_storage_upload :: proc(which: i32, offset: int, data: rawptr, size: int, cap
 
 	buffer := &host.storage[which]
 	if buffer^ == nil || host.storage_cap[which] < capacity {
-		if buffer^ != nil {
-			append(&host.doomed_buffers, buffer^)
-		}
+		if buffer^ != nil do append(&host.doomed_buffers, buffer^)
 
 		aligned_size := u32((capacity + 3) / 4 * 4)
 		buffer^ = sdl.CreateGPUBuffer(
@@ -1290,14 +1241,10 @@ host_font_id :: proc(key: string) -> i32 {
 		return known_id
 	}
 
-	if host.font_bytes == nil {
-		return -1
-	}
+	if host.font_bytes == nil do return -1
 
 	bytes := host.font_bytes(key)
-	if len(bytes) == 0 {
-		return -1
-	}
+	if len(bytes) == 0 do return -1
 
 	file_id := i32(len(host.files))
 	append(&host.files, bytes)
@@ -1325,9 +1272,7 @@ host_poll :: proc() -> bool {
 			request := host.font_requests[i]
 			arrived = true
 			words := make([dynamic]u32, context.temp_allocator)
-			if host.font_resolve != nil {
-				host.font_resolve(request, &words)
-			}
+			if host.font_resolve != nil do host.font_resolve(request, &words)
 
 			on_font_style(int(request.style), words[:])
 		}
@@ -1350,9 +1295,7 @@ host_poll :: proc() -> bool {
 
 	if images_poll() do arrived = true
 
-	if arrived {
-		layout_dirty_frames()
-	}
+	if arrived do layout_dirty_frames()
 
 	return arrived
 }

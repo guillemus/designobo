@@ -24,7 +24,8 @@ IMAGE_GAP :: 40.0
 
 store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 	size, density := dui.image_probe(bytes) or_return
-	pixel_width, pixel_height := size.x, size.y
+	pixel_width := size.x
+	pixel_height := size.y
 
 	digest := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(digest, context.temp_allocator))
@@ -34,9 +35,7 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 	w = f64(pixel_width) / f64(density)
 	h = f64(pixel_height) / f64(density)
 	longest_side := max(w, h)
-	if longest_side <= IMAGE_MAX_SIDE {
-		return url, w, h, true
-	}
+	if longest_side <= IMAGE_MAX_SIDE do return url, w, h, true
 
 	scale := IMAGE_MAX_SIDE / longest_side
 	scaled_w := max(1, math.round(w * scale))
@@ -46,18 +45,21 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 
 data_url_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
 	comma := strings.index_byte(url, ',')
-	if comma < 0 {
-		return nil
-	}
+	if comma < 0 do return nil
 
-	header, payload := url[:comma], url[comma + 1:]
+	header := url[:comma]
+	payload := url[comma + 1:]
 	if strings.has_suffix(header, ";base64") {
 		bytes, err := base64.decode(payload, allocator = allocator)
-		return bytes if err == nil else nil
+		if err != nil do return nil
+
+		return bytes
 	}
 
 	text, ok := net.percent_decode(payload, allocator)
-	return transmute([]u8)text if ok else nil
+	if !ok do return nil
+
+	return transmute([]u8)text
 }
 
 image_frame_styles :: proc(url: string, w, h: f64) -> design.Styles {
@@ -73,9 +75,7 @@ image_frame_styles :: proc(url: string, w, h: f64) -> design.Styles {
 
 image_name :: proc(path: string) -> string {
 	name := filepath.stem(filepath.base(path))
-	if name == "" {
-		return "Image"
-	}
+	if name == "" do return "Image"
 
 	return name
 }
@@ -133,9 +133,7 @@ place_images :: proc(items: []Image_In, at: [2]f64, at_pointer := true) {
 
 	end_text_edit()
 	images := store_images(items)
-	if len(images) == 0 {
-		return
-	}
+	if len(images) == 0 do return
 
 	total_width := -IMAGE_GAP
 	for image in images {
@@ -174,17 +172,13 @@ place_images :: proc(items: []Image_In, at: [2]f64, at_pointer := true) {
 	}
 
 	tx_commit()
-	if len(picked) > 0 {
-		select_only(..picked[:])
-	}
+	if len(picked) > 0 do select_only(..picked[:])
 }
 
 place_images_in_frame :: proc(frame: ^Design, items: []Image_In) {
 	end_text_edit()
 	images := store_images(items)
-	if len(images) == 0 {
-		return
-	}
+	if len(images) == 0 do return
 
 	frame_size := design.frame_size(frame.doc)
 	frame_w := frame_size.w
@@ -219,9 +213,7 @@ place_images_in_frame :: proc(frame: ^Design, items: []Image_In) {
 				parent_id = frame.doc.root.id,
 			}
 			doc, inserted, err := design.insert_html(frame.doc, into, html, &app.designs.library)
-			if !edited(frame, doc, err) {
-				break
-			}
+			if !edited(frame, doc, err) do break
 
 			for id in inserted.ids {
 				append(&picked, strings.clone(id, tick_alloc()))
@@ -230,9 +222,7 @@ place_images_in_frame :: proc(frame: ^Design, items: []Image_In) {
 	}
 
 	tx_commit()
-	if len(picked) > 0 {
-		select_only(..picked[:])
-	}
+	if len(picked) > 0 do select_only(..picked[:])
 }
 
 read_image_files :: proc(paths: []string) -> [dynamic]Image_In {
@@ -287,9 +277,7 @@ install_font_files :: proc(paths: []string) -> [dynamic]string {
 
 		family_list := strings.join(installed_families[:], ", ", tick_alloc())
 		toast(tprintf("Installed %s", family_list))
-		if app.screen == .Editor {
-			reload_page()
-		}
+		if app.screen == .Editor do reload_page()
 	}
 
 	return other_paths
@@ -308,9 +296,7 @@ take_drops :: proc() {
 	}
 
 	busy := app.bare || dialog_state.kind != .None || app.screen == .Welcome
-	if busy {
-		return
-	}
+	if busy do return
 
 	paths := make([dynamic]string, tick_alloc())
 	for dropped_path in dropped {
@@ -360,9 +346,7 @@ paste_point :: proc() -> (at: [2]f64, at_pointer: bool) {
 	mouse := platform.state.mouse
 	inside_x := mouse.x >= canvas.x && mouse.x < canvas.x + canvas.w
 	inside_y := mouse.y >= canvas.y && mouse.y < canvas.y + canvas.h
-	if inside_x && inside_y {
-		return world_at(mouse), true
-	}
+	if inside_x && inside_y do return world_at(mouse), true
 
 	return canvas_center(), false
 }
@@ -388,9 +372,7 @@ clipboard: Clip
 
 copy_selection :: proc() -> [dynamic]i64 {
 	ids := make([dynamic]i64, tick_alloc())
-	if app.designs == nil {
-		return ids
-	}
+	if app.designs == nil do return ids
 
 	end_text_edit()
 
@@ -400,17 +382,13 @@ copy_selection :: proc() -> [dynamic]i64 {
 	}
 
 	reference := design_reference(app.selection[:])
-	if reference == "" {
-		return ids
-	}
+	if reference == "" do return ids
 
 	groups := group_by_frame(app.selection[:])
 	for group in groups {
 		whole_frame := false
 		for id in group.nodes {
-			if is_root(id) {
-				whole_frame = true
-			}
+			if is_root(id) do whole_frame = true
 		}
 
 		frame := find_design(app.designs, group.frame)
@@ -448,9 +426,7 @@ copy_selection :: proc() -> [dynamic]i64 {
 }
 
 copy_page_reference :: proc() {
-	if app.page == 0 {
-		return
-	}
+	if app.page == 0 do return
 
 	builder := strings.builder_make(tick_alloc())
 	fmt.sbprintf(&builder, "designobo project: %d", app.project.id)
@@ -472,9 +448,7 @@ design_reference :: proc(selection: []string) -> string {
 		}
 	}
 
-	if len(ids) == 0 {
-		return ""
-	}
+	if len(ids) == 0 do return ""
 
 	builder := strings.builder_make(tick_alloc())
 	fmt.sbprintf(&builder, "designobo project: %d\n", app.project.id)
@@ -528,18 +502,14 @@ design_reference :: proc(selection: []string) -> string {
 layer_ref :: proc(frame: ^Design, id: string) -> (name, kind: string) {
 	name = id
 	kind = "layer"
-	if !read_design(app.designs, frame) {
-		return name, kind
-	}
+	if !read_design(app.designs, frame) do return name, kind
 
 	node := node_of(frame, id)
-	if node == nil {
-		return name, kind
-	}
+	if node == nil do return name, kind
 
-	if base_name := design.base_of(node).name; base_name != "" {
-		name = base_name
-	}
+	base_name := design.base_of(node).name
+	if base_name != "" do name = base_name
+
 	kind = design.type_of(node)
 
 	return name, kind
@@ -567,14 +537,10 @@ COPIED_BADGE_SECONDS :: 0.7
 COPIED_FADE_SECONDS :: 0.1
 
 draw_copied :: proc() {
-	if copied_shown_at < 0 {
-		return
-	}
+	if copied_shown_at < 0 do return
 
 	age := clock.time - copied_shown_at
-	if age > COPIED_BADGE_SECONDS {
-		return
-	}
+	if age > COPIED_BADGE_SECONDS do return
 
 	wake_in(0.016)
 	opacity := f32(clamp((COPIED_BADGE_SECONDS - age) / COPIED_FADE_SECONDS, 0, 1))
@@ -602,9 +568,7 @@ draw_copied :: proc() {
 }
 
 cut_selection :: proc() {
-	if len(app.selection) == 0 {
-		return
-	}
+	if len(app.selection) == 0 do return
 
 	copy_selection()
 	delete_selection()
@@ -638,9 +602,7 @@ paste :: proc() {
 }
 
 paste_images :: proc(items: []Image_In) {
-	if len(items) == 0 {
-		return
-	}
+	if len(items) == 0 do return
 
 	if len(app.selection) == 1 {
 		selected_frame_id := frame_of_node(app.selection[0])
@@ -712,9 +674,7 @@ paste_frames :: proc() {
 			original.rev == clip_frame.rev &&
 			original.read == .Read &&
 			!original.edited
-		if original_unchanged {
-			doc = original.doc
-		}
+		if original_unchanged do doc = original.doc
 
 		name := strings.clone(clip_frame.name)
 		frame, err := new_design(
@@ -736,7 +696,5 @@ paste_frames :: proc() {
 	}
 
 	tx_commit()
-	if len(picked) > 0 {
-		select_only(..picked[:])
-	}
+	if len(picked) > 0 do select_only(..picked[:])
 }

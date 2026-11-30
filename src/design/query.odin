@@ -52,9 +52,7 @@ tree_summary :: proc(
 
 	tree := index_tree(&expanded)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, err
-	}
+	if err != "" do return {}, err
 
 	Annotate :: struct {
 		instances_by_id: map[string]^Instance,
@@ -122,9 +120,7 @@ summarize :: proc(
 
 	children := children_of(node)
 	summary.child_count = len(children)
-	if depth == 0 {
-		return summary
-	}
+	if depth == 0 do return summary
 
 	for child in children {
 		append(&summary.children, summarize(child, depth - 1, data, annotate))
@@ -210,9 +206,7 @@ locate :: proc(doc: Document, node_id: string) -> (Location, string) {
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, err
-	}
+	if err != "" do return {}, err
 
 	location := Location {
 		node  = found.node,
@@ -241,15 +235,13 @@ fonts :: proc(doc: Document) -> [dynamic]Font_Face {
 		text_node := visited.node.(^Text) or_continue
 
 		base := Font_Face{text_node.font_family, text_node.font_weight, text_node.italic}
-		if len(text_node.spans) == 0 {
-			seen[base] = true
-		}
+		if len(text_node.spans) == 0 do seen[base] = true
 
 		for span in text_node.spans {
 			face := base
-			face.family = span.font_family.? or_else face.family
-			face.weight = span.font_weight.? or_else face.weight
-			face.italic = span.italic.? or_else face.italic
+			if family, ok := span.font_family.?; ok do face.family = family
+			if weight, ok := span.font_weight.?; ok do face.weight = weight
+			if italic, ok := span.italic.?; ok do face.italic = italic
 			seen[face] = true
 		}
 	}

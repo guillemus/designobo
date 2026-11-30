@@ -154,9 +154,7 @@ known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
 
 	case parent.layout == .Grid && !base.absolute:
 		cells, ok := parent.grid.?
-		if !ok {
-			return nil
-		}
+		if !ok do return nil
 
 		cell_width := cells_width(cells, base.grid_column)
 		justify_self := base.justify_self.? or_else cells.justify
@@ -186,17 +184,13 @@ known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
 
 	case base.w.mode == .Fill:
 		inner_width, ok := parent.inner_w.?
-		if !ok {
-			return nil
-		}
+		if !ok do return nil
 
 		width = inner_width
 
 	case alignment == .Stretch && !base.margin.auto[1] && !base.margin.auto[3]:
 		inner_width, ok := parent.inner_w.?
-		if !ok {
-			return nil
-		}
+		if !ok do return nil
 
 		width = max(inner_width - base.margin.px[1] - base.margin.px[3], 0)
 
@@ -402,14 +396,10 @@ unsupported_for :: proc(prop: string) -> ([2]string, bool) {
 	}
 
 	for prefix in ([]string{"grid", "mask", "text-underline"}) {
-		if !strings.has_prefix(prop, prefix) {
-			continue
-		}
+		if !strings.has_prefix(prop, prefix) do continue
 
 		if prefix == "grid" {
-			if GRID_PROPS[prop] {
-				return {}, false
-			}
+			if GRID_PROPS[prop] do return {}, false
 
 			if prop == "grid-template-areas" {
 				return {
@@ -514,9 +504,7 @@ substitute_vars :: proc(
 	string,
 	bool,
 ) {
-	if nesting > MAX_VAR_NESTING {
-		return "", "", false
-	}
+	if nesting > MAX_VAR_NESTING do return "", "", false
 
 	value := value
 	substituted := strings.builder_make()
@@ -531,9 +519,7 @@ substitute_vars :: proc(
 		depth := 0
 		var_end := -1
 		for i := var_start + 3; i < len(value); i += 1 {
-			if value[i] == '(' {
-				depth += 1
-			}
+			if value[i] == '(' do depth += 1
 
 			if value[i] == ')' {
 				depth -= 1
@@ -544,29 +530,23 @@ substitute_vars :: proc(
 			}
 		}
 
-		if var_end < 0 {
-			return "", "", false
-		}
+		if var_end < 0 do return "", "", false
 
 		var_args := value[var_start + 4:var_end]
 		name, fallback, has_fallback := cut(var_args, ",")
 		name = strings.trim_space(name)
 		fallback = strings.trim_space(fallback)
-		if !strings.has_prefix(name, "--") {
-			return "", "", false
-		}
+		if !strings.has_prefix(name, "--") do return "", "", false
+
 		replacement, themed := theme_value(theme, name, dark)
 		if !themed {
-			if !has_fallback || fallback == "" {
-				return "", name, false
-			}
+			if !has_fallback || fallback == "" do return "", name, false
+
 			replacement = fallback
 		}
 
 		resolved, missing, ok := substitute_vars(replacement, theme, dark, nesting + 1)
-		if !ok {
-			return "", missing, false
-		}
+		if !ok do return "", missing, false
 
 		strings.write_string(&substituted, value[:var_start])
 		strings.write_string(&substituted, resolved)
@@ -637,9 +617,7 @@ compute_style :: proc(
 
 	font_size := parent.inherit.typo.font_size
 	for decl in all_decls {
-		if decl.prop != "font-size" {
-			continue
-		}
+		if decl.prop != "font-size" do continue
 
 		if size, ok := computer_font_size(&computer, decl, font_size); ok {
 			font_size = size
@@ -654,9 +632,7 @@ compute_style :: proc(
 
 	for decl in all_decls {
 		if decl.prop == "font-size" {
-			if set != nil {
-				set[decl.prop] = true
-			}
+			if set != nil do set[decl.prop] = true
 			continue
 		}
 
@@ -676,9 +652,7 @@ compute_style :: proc(
 	}
 
 	for decl in all_decls {
-		if TEXT_PROPS[decl.prop] {
-			continue
-		}
+		if TEXT_PROPS[decl.prop] do continue
 
 		if box_decl(&computer, decl) && set != nil {
 			set[decl.prop] = true
@@ -760,9 +734,7 @@ computer_font_size :: proc(computer: ^Computer, decl: Decl, parent_font_size: f6
 		return DEFAULT_TYPOGRAPHY.font_size, true
 	}
 
-	if is_global(value) {
-		return 0, false
-	}
+	if is_global(value) do return 0, false
 
 	lengths := Lengths {
 		font_size = parent_font_size,
@@ -858,9 +830,7 @@ computer_decoration :: proc(computer: ^Computer, decl: Decl, value: string) {
 		decoration.thickness = 0
 		if value != "auto" && value != "from-font" {
 			thickness, ok := computer_length(computer, decl, computer.font.font_size)
-			if !ok {
-				return
-			}
+			if !ok do return
 
 			decoration.thickness = max(thickness, 0)
 		}
@@ -871,26 +841,20 @@ computer_decoration :: proc(computer: ^Computer, decl: Decl, value: string) {
 
 // text_decl applies an inherited text property; it reports whether prop is one.
 text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
-	if !TEXT_PROPS[decl.prop] {
-		return false
-	}
+	if !TEXT_PROPS[decl.prop] do return false
 
 	value := keyword(decl)
 	if value == "initial" {
 		text_initial(computer, decl.prop)
 		return true
 	}
-	if is_global(value) {
-		return true
-	}
+	if is_global(value) do return true
 
 	parent := computer.parent.inherit
 	text := &computer.style.text
 	switch decl.prop {
 	case "color":
-		if value == "currentcolor" {
-			return true
-		}
+		if value == "currentcolor" do return true
 
 		color, ok := parse_color(value)
 		if !ok {
@@ -1078,17 +1042,13 @@ font_weight :: proc(value: string, parent_weight: int) -> (int, bool) {
 
 	weight, ok := css_int(value)
 	in_range := weight >= 1 && weight <= 1000
-	if !ok || !in_range {
-		return 0, false
-	}
+	if !ok || !in_range do return 0, false
 
 	return weight, true
 }
 
 computer_line_height :: proc(computer: ^Computer, value: string) -> (Line_Height, bool) {
-	if value == "normal" {
-		return {}, true
-	}
+	if value == "normal" do return {}, true
 
 	if number, ok := css_number(value); ok {
 		line_height := Line_Height {
@@ -1101,9 +1061,7 @@ computer_line_height :: proc(computer: ^Computer, value: string) -> (Line_Height
 	lengths := computer.font
 	lengths.percent = computer.font.font_size
 	length, ok := lengths_px(lengths, value)
-	if !ok || length <= 0 {
-		return {}, false
-	}
+	if !ok || length <= 0 do return {}, false
 
 	return Line_Height{length, true}, true
 }
@@ -1226,9 +1184,7 @@ optional_length :: proc(computer: ^Computer, decl: Decl, base: Maybe(f64)) -> Ma
 	}
 
 	length, ok := computer_length(computer, decl, base)
-	if !ok {
-		return nil
-	}
+	if !ok do return nil
 
 	return length
 }
@@ -1274,15 +1230,11 @@ box_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	style := computer.style
 	value := keyword(decl)
 
-	if IGNORED_PROPS[decl.prop] {
-		return false
-	}
+	if IGNORED_PROPS[decl.prop] do return false
 
 	if unsupported, ok := unsupported_for(decl.prop); ok {
 		is_neutral := value == "none" || value == "auto" || value == "normal" || value == "0"
-		if is_neutral {
-			return false
-		}
+		if is_neutral do return false
 
 		warn(computer.scope, decl.prop, decl.value, unsupported[0], unsupported[1])
 		return false
@@ -1557,9 +1509,7 @@ box_prop_slots: [256]Box_Prop
 @(private = "file")
 box_prop_hash :: #force_inline proc "contextless" (name: string) -> u32 {
 	length := len(name)
-	if length == 0 {
-		return 0
-	}
+	if length == 0 do return 0
 
 	hash :=
 		u32(length) * 0x9E3779B1 ~
@@ -1572,9 +1522,7 @@ box_prop_hash :: #force_inline proc "contextless" (name: string) -> u32 {
 @(init, private = "file")
 box_prop_init :: proc "contextless" () {
 	for name, prop in BOX_PROP_NAMES {
-		if prop == .None {
-			continue
-		}
+		if prop == .None do continue
 
 		slot := box_prop_hash(name)
 		for box_prop_slots[slot] != .None {
@@ -1632,9 +1580,7 @@ box_prop :: proc(
 			style.direction = .Column
 		case "row-reverse", "column-reverse":
 			style.direction = .Row
-			if value == "column-reverse" {
-				style.direction = .Column
-			}
+			if value == "column-reverse" do style.direction = .Column
 
 			warn(
 				computer.scope,
@@ -1669,14 +1615,10 @@ box_prop :: proc(
 		return true, known
 
 	case .Row_Gap, .Column_Gap:
-		if value == "normal" {
-			return true, known
-		}
+		if value == "normal" do return true, known
 
 		gap, ok := computer_length(computer, decl, nil)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		if decl.prop == "row-gap" {
 			style.row_gap = gap
@@ -1733,9 +1675,7 @@ box_prop :: proc(
 	case .Grid_Template_Columns, .Grid_Template_Rows:
 		is_columns := decl.prop == "grid-template-columns"
 		tracks, ok := track_list(computer, decl, is_columns)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		if is_columns {
 			style.columns = tracks
@@ -1932,9 +1872,7 @@ box_prop :: proc(
 		}
 
 		spec, ok := computer_size(computer, decl, base)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		if decl.prop == "width" {
 			style.width = spec
@@ -2012,9 +1950,7 @@ box_prop :: proc(
 
 	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
 		padding, ok := computer_length(computer, decl, computer.parent.inner_w)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		side_name := strings.trim_prefix(decl.prop, "padding-")
 		side, _ := slice.linear_search(SIDES[:], side_name)
@@ -2031,9 +1967,7 @@ box_prop :: proc(
 		}
 
 		margin, ok := computer_length(computer, decl, computer.parent.inner_w)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		style.margin.px[side] = margin
 		style.margin.auto[side] = false
@@ -2069,18 +2003,14 @@ box_prop :: proc(
 
 	case .Background_Color:
 		color, ok := computer_color(computer, decl)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		style.bg_color = color
 		return true, known
 
 	case .Background_Image:
 		style.bg_image = decl.value
-		if value == "none" {
-			style.bg_image = ""
-		}
+		if value == "none" do style.bg_image = ""
 		return true, known
 
 	case .Background_Size:
@@ -2141,7 +2071,9 @@ box_prop :: proc(
 		return true, known
 
 	case .Overflow_X, .Overflow_Y:
-		axis := 0 if decl.prop == "overflow-x" else 1
+		axis := 1
+		if decl.prop == "overflow-x" do axis = 0
+
 		switch value {
 		case "hidden", "clip", "auto", "scroll":
 			style.clip[axis] = true
@@ -2229,9 +2161,7 @@ box_prop :: proc(
 
 	case .Outline_Offset:
 		offset, ok := computer_length(computer, decl, nil)
-		if !ok {
-			return false, known
-		}
+		if !ok do return false, known
 
 		style.outline_offset = offset
 		return true, known
@@ -2244,9 +2174,7 @@ is_zero :: proc(value: string) -> bool {
 	for part in strings.fields(value) {
 		number_text := strings.trim_right(part, "pxremvwh%")
 		number, ok := css_number(number_text)
-		if !ok || number != 0 {
-			return false
-		}
+		if !ok || number != 0 do return false
 	}
 
 	return true
@@ -2272,9 +2200,7 @@ CORNERS := [4]string{"top-left", "top-right", "bottom-right", "bottom-left"}
 
 border_prop :: proc(prop: string) -> (int, string, bool) {
 	rest, ok := cut_prefix(prop, "border-")
-	if !ok {
-		return 0, "", false
-	}
+	if !ok do return 0, "", false
 
 	for side, side_index in SIDES {
 		part, has_side := cut_prefix(rest, side)
@@ -2293,19 +2219,13 @@ border_prop :: proc(prop: string) -> (int, string, bool) {
 
 radius_prop :: proc(prop: string) -> (int, bool) {
 	rest, ok := cut_prefix(prop, "border-")
-	if !ok {
-		return 0, false
-	}
+	if !ok do return 0, false
 
 	rest, ok = cut_suffix(rest, "-radius")
-	if !ok {
-		return 0, false
-	}
+	if !ok do return 0, false
 
 	for corner, corner_index in CORNERS {
-		if rest == corner {
-			return corner_index, true
-		}
+		if rest == corner do return corner_index, true
 	}
 
 	return 0, false

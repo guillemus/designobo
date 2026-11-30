@@ -21,20 +21,14 @@ normalize_prop :: proc(key: string) -> string {
 
 	has_upper := false
 	for r in key {
-		if unicode.is_upper(r) {
-			has_upper = true
-		}
+		if unicode.is_upper(r) do has_upper = true
 	}
-	if !has_upper {
-		return lower(key)
-	}
+	if !has_upper do return lower(key)
 
 	builder := strings.builder_make()
 	for r, i in key {
 		if unicode.is_upper(r) {
-			if i > 0 {
-				strings.write_byte(&builder, '-')
-			}
+			if i > 0 do strings.write_byte(&builder, '-')
 			strings.write_rune(&builder, unicode.to_lower(r))
 			continue
 		}
@@ -176,9 +170,7 @@ expand :: proc(decls: []Decl, scope: Scope) -> [dynamic]Decl {
 expand_into :: proc(out: ^[dynamic]Decl, decls: []Decl, scope: Scope) {
 	for decl in decls {
 		keep := expand_one(out, decl, scope)
-		if keep {
-			append(out, decl)
-		}
+		if keep do append(out, decl)
 	}
 }
 
@@ -203,9 +195,7 @@ top_parts :: proc(value: string, out: []string) -> (int, bool) {
 	count := 0
 	rest := value
 	for part in next_top(&rest, ' ') {
-		if count == len(out) {
-			return count, false
-		}
+		if count == len(out) do return count, false
 
 		out[count] = part
 		count += 1
@@ -218,13 +208,9 @@ top_parts :: proc(value: string, out: []string) -> (int, bool) {
 pair :: proc(value: string) -> ([2]string, bool) {
 	parts: [2]string
 	count, ok := top_parts(value, parts[:])
-	if !ok || count == 0 {
-		return {}, false
-	}
+	if !ok || count == 0 do return {}, false
 
-	if count == 1 {
-		parts[1] = parts[0]
-	}
+	if count == 1 do parts[1] = parts[0]
 	return parts, true
 }
 
@@ -233,9 +219,8 @@ pair :: proc(value: string) -> ([2]string, bool) {
 box_values :: proc(value: string) -> ([4]string, bool) {
 	parts: [4]string
 	count, ok := top_parts(value, parts[:])
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
+
 	return boxes(parts[:count])
 }
 
@@ -251,17 +236,15 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 	switch decl.prop {
 	case "padding", "margin", "border-width", "border-style", "border-color", "inset":
 		values, ok := box_values(value)
-		if !ok {
-			return warn_invalid(decl, scope, "use 1 to 4 values")
-		}
+		if !ok do return warn_invalid(decl, scope, "use 1 to 4 values")
+
 		set_decls(out, longhands_of(decl.prop), values[:])
 		return false
 
 	case "padding-inline", "padding-block", "margin-inline", "margin-block":
 		parts, ok := pair(value)
-		if !ok {
-			return warn_invalid(decl, scope, "use 1 or 2 values")
-		}
+		if !ok do return warn_invalid(decl, scope, "use 1 or 2 values")
+
 		set_decls(out, longhands_of(decl.prop), parts[:])
 		return false
 
@@ -294,23 +277,22 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 
 	case "outline":
 		width, style, color, ok := border_parts(value)
-		if !ok {
-			return warn_invalid(decl, scope, "write it as width style colour")
-		}
+		if !ok do return warn_invalid(decl, scope, "write it as width style colour")
+
 		set_decls(out, longhands_of(decl.prop), []string{width, style, color})
 		return false
 
 	case "border-radius":
 		horizontal, vertical, elliptical := cut_top(value, '/')
 		values, ok := box_values(strings.trim_space(horizontal))
-		if !ok {
-			return warn_invalid(decl, scope, "use 1 to 4 values")
-		}
+		if !ok do return warn_invalid(decl, scope, "use 1 to 4 values")
+
 		if elliptical {
 			vertical_values, vertical_ok := box_values(strings.trim_space(vertical))
 			if !vertical_ok {
 				return warn_invalid(decl, scope, "use 1 to 4 values on each side of /")
 			}
+
 			for i in 0 ..< 4 {
 				values[i] = strings.concatenate({values[i], " ", vertical_values[i]})
 			}
@@ -329,6 +311,7 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		if !ok {
 			return warn_invalid(decl, scope, "use flex: 1 to fill the free space")
 		}
+
 		set_decls(out, longhands_of(decl.prop), []string{grow, shrink, basis})
 		return false
 
@@ -346,17 +329,15 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 
 	case "gap", "grid-gap":
 		parts, ok := pair(value)
-		if !ok {
-			return warn_invalid(decl, scope, "use 1 or 2 lengths")
-		}
+		if !ok do return warn_invalid(decl, scope, "use 1 or 2 lengths")
+
 		set_decls(out, longhands_of("gap"), parts[:])
 		return false
 
 	case "overflow":
 		parts, ok := pair(value)
-		if !ok {
-			return warn_invalid(decl, scope, "use hidden")
-		}
+		if !ok do return warn_invalid(decl, scope, "use hidden")
+
 		set_decls(out, longhands_of(decl.prop), parts[:])
 		return false
 
@@ -373,16 +354,12 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 
 			is_line := word == "none"
 			for name in DECORATION_LINE_NAMES {
-				if name == word {
-					is_line = true
-				}
+				if name == word do is_line = true
 			}
 
 			is_style := false
 			for name in DECORATION_STYLE_NAMES {
-				if name == word {
-					is_style = true
-				}
+				if name == word do is_style = true
 			}
 
 			switch {
@@ -397,9 +374,7 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 			}
 		}
 
-		if len(lines) == 0 {
-			append(&lines, "none")
-		}
+		if len(lines) == 0 do append(&lines, "none")
 
 		append(
 			out,
@@ -416,6 +391,7 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		if !ok {
 			return warn_invalid(decl, scope, "use 1 or 2 values, such as center")
 		}
+
 		set_decls(out, longhands_of(decl.prop), parts[:])
 		return false
 	case "grid-column", "grid-row":
@@ -470,6 +446,7 @@ border_parts :: proc(value: string) -> (width, style, color: string, ok: bool) {
 			if !is_color && lowered != "currentcolor" && !is_var {
 				return "", "", "", false
 			}
+
 			color = part
 		}
 	}
@@ -527,23 +504,21 @@ flex_parts :: proc(value: string) -> (grow, shrink, basis: string, ok: bool) {
 			numbers += 1
 			continue
 		}
-		if is_number && part != "0" {
-			return "", "", "", false
-		}
+		if is_number && part != "0" do return "", "", "", false
+
 		basis = part
 	}
 
 	if len(parts) == 0 || len(parts) > 3 {
 		return "", "", "", false
 	}
+
 	return grow, shrink, basis, true
 }
 
 expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	layers := split_top(decl.value, ',')
-	if len(layers) == 0 {
-		return nil
-	}
+	if len(layers) == 0 do return nil
 
 	color := "transparent"
 	image := "none"
@@ -564,9 +539,7 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	for layer, i in layers {
 		is_top := i == 0
 		is_last := i == len(layers) - 1
-		if !is_top && !is_last {
-			continue
-		}
+		if !is_top && !is_last do continue
 
 		before, after, has_size := cut_top(layer, '/')
 		position_words: [dynamic]string
@@ -575,15 +548,11 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 			lowered := lower(part)
 			switch {
 			case strings.has_prefix(lowered, "url(") || strings.contains(lowered, "gradient("):
-				if is_top {
-					image = part
-				}
+				if is_top do image = part
 			case lowered == "none":
 
 			case strings.contains(lowered, "repeat") || lowered == "space" || lowered == "round":
-				if is_top {
-					repeat_ = lowered
-				}
+				if is_top do repeat_ = lowered
 
 			case lowered == "center" ||
 			     lowered == "left" ||
@@ -597,9 +566,7 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 				_, is_color := parse_color(lowered)
 				is_var := strings.has_prefix(lowered, "var(")
 				if is_color || lowered == "currentcolor" || is_var {
-					if is_last {
-						color = part
-					}
+					if is_last do color = part
 					continue
 				}
 				warn(
@@ -662,9 +629,7 @@ expand_font :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 			weight = lowered
 		case:
 			size, line_height, has_line_height := cut(part, "/")
-			if !has_line_height {
-				line_height = "normal"
-			}
+			if !has_line_height do line_height = "normal"
 
 			family := strings.join(parts[i + 1:], " ")
 			if family == "" {
@@ -799,16 +764,15 @@ pick_family :: proc(value: string, scope: Scope) -> (string, bool) {
 
 	if fallback == "" {
 		fallback = "Inter"
-		if len(missing) == 0 {
-			return "", false
-		}
+		if len(missing) == 0 do return "", false
 	}
 
 	if len(missing) > 0 {
 		suggestion := strings.concatenate(
 			{"using ", fallback, "; pick a family from Google Fonts"},
 		)
-		if nearest := nearest_fonts(missing[0], 3); len(nearest) > 0 {
+		nearest := nearest_fonts(missing[0], 3)
+		if len(nearest) > 0 {
 			nearest_names := strings.join(nearest[:], ", ")
 			suggestion = strings.concatenate({suggestion, ", such as ", nearest_names})
 		}
@@ -824,14 +788,10 @@ pick_family :: proc(value: string, scope: Scope) -> (string, bool) {
 // check_font_face reports a weight or italic the family does not ship.
 check_font_face :: proc(typography: Typography, scope: Scope) {
 	font, ok := lookup_font(typography.font_family)
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	available := font.weights
-	if typography.italic {
-		available = font.italics
-	}
+	if typography.italic do available = font.italics
 
 	if len(font.wght) == 2 {
 		min_weight := int(font.wght[0])
@@ -842,9 +802,7 @@ check_font_face :: proc(typography: Typography, scope: Scope) {
 	}
 
 	for available_weight in available {
-		if available_weight == typography.font_weight {
-			return
-		}
+		if available_weight == typography.font_weight do return
 	}
 
 	weight_names := make([]string, len(available))

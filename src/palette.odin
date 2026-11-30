@@ -73,9 +73,7 @@ PALETTE_RECENT_PROJECTS :: 6
 PALETTE_FADE_S :: 0.12
 
 palette_open :: proc() {
-	if palette_state.open {
-		return
-	}
+	if palette_state.open do return
 
 	arena.reset(&palette_state.arena)
 	query := palette_state.query
@@ -135,9 +133,7 @@ palette_load :: proc(allocator := context.allocator) {
 
 	for project in db.list_projects(allocator = allocator) {
 		label := project.name
-		if label == "" {
-			label = "Untitled project"
-		}
+		if label == "" do label = "Untitled project"
 
 		project_item := Palette_Item {
 			kind    = .Project,
@@ -151,9 +147,7 @@ palette_load :: proc(allocator := context.allocator) {
 
 	for found_page in db.find_pages(allocator) {
 		// A project's only page is the project itself.
-		if found_page.pages < 2 {
-			continue
-		}
+		if found_page.pages < 2 do continue
 
 		page_item := Palette_Item {
 			kind    = .Page,
@@ -203,8 +197,11 @@ palette_score :: proc(item: Palette_Item, query: string) -> int {
 
 			if label_at == 0 {
 				word_score += 500
-			} else if label[label_at - 1] == ' ' || label[label_at - 1] == '-' {
-				word_score += 300
+			} else {
+				before := label[label_at - 1]
+				if before == ' ' || before == '-' {
+					word_score += 300
+				}
 			}
 
 			if len(word) == len(label) {
@@ -216,9 +213,7 @@ palette_score :: proc(item: Palette_Item, query: string) -> int {
 			word_score = letters_score
 		}
 
-		if word_score < 0 {
-			return -1
-		}
+		if word_score < 0 do return -1
 
 		total += word_score
 	}
@@ -242,9 +237,7 @@ subsequence :: proc(text, word: string) -> int {
 			}
 		}
 
-		if found < 0 {
-			return -1
-		}
+		if found < 0 do return -1
 
 		score += 10
 		if found == previous_found + 1 {
@@ -274,15 +267,11 @@ palette_filter :: proc(query: string) {
 		for item, i in palette_state.items {
 			is_open_page_frame :=
 				item.kind == .Frame && app.screen == .Editor && item.page == app.page
-			if !is_open_page_frame {
-				continue
-			}
+			if !is_open_page_frame do continue
 
 			append(&palette_state.shown, i)
 			shown_count += 1
-			if shown_count == PALETTE_RECENT_FRAMES {
-				break
-			}
+			if shown_count == PALETTE_RECENT_FRAMES do break
 		}
 
 		shown_count = 0
@@ -294,9 +283,7 @@ palette_filter :: proc(query: string) {
 
 			append(&palette_state.shown, i)
 			shown_count += 1
-			if shown_count == PALETTE_RECENT_PROJECTS {
-				break
-			}
+			if shown_count == PALETTE_RECENT_PROJECTS do break
 		}
 
 		for item, i in palette_state.items {
@@ -310,9 +297,7 @@ palette_filter :: proc(query: string) {
 
 	for &item, i in palette_state.items {
 		item.score = palette_score(item, lower_query)
-		if item.score < 0 {
-			continue
-		}
+		if item.score < 0 do continue
 
 		// Projects first among equals, then what's in the open project.
 		if item.kind == .Project {
@@ -363,9 +348,7 @@ palette_go :: proc(item: Palette_Item) {
 
 	case .Project:
 		is_open_project := app.screen == .Editor && app.project.id == item.project
-		if !is_open_project {
-			open_project(item.project)
-		}
+		if !is_open_project do open_project(item.project)
 
 	case .Page:
 		if app.screen == .Editor && app.project.id == item.project {
@@ -401,6 +384,7 @@ palette :: proc() {
 		if !can_open || !take_key(.K, {.Cmd}) {
 			return
 		}
+
 		// Built this tick too, so its field has focus by the next one.
 		palette_open()
 		_ = dui.key_pressed(ctx, .K, {.Cmd})
@@ -429,9 +413,7 @@ palette :: proc() {
 	}
 
 	appear := f32(min((clock.time - palette_state.opened_at) / PALETTE_FADE_S, 1))
-	if appear < 1 {
-		clock.busy = true
-	}
+	if appear < 1 do clock.busy = true
 
 	layer_id := dui.make_id(ctx, #location())
 	clicked_outside := ctx.pointer.pressed[.Left] && ctx.hot == layer_id
@@ -529,9 +511,7 @@ palette :: proc() {
 
 				row_id := dui.make_id(ctx, #location(), u64(row))
 				result := dui.interact(ctx, row_id)
-				if result.clicked {
-					chosen_row = row
-				}
+				if result.clicked do chosen_row = row
 				if result.hovered && moved {
 					palette_state.selected = row
 					is_selected = true

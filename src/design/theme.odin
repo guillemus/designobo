@@ -21,9 +21,7 @@ DERIVED_RADII := [?][2]string {
 }
 
 theme_value :: proc(theme: ^Theme, name: string, dark: bool) -> (string, bool) {
-	if theme == nil {
-		return "", false
-	}
+	if theme == nil do return "", false
 
 	bare := strings.trim_prefix(name, "--")
 	value, ok := theme.vars[bare]
@@ -44,13 +42,11 @@ theme_value :: proc(theme: ^Theme, name: string, dark: bool) -> (string, bool) {
 
 theme_font :: proc(theme: ^Theme, name: string, dark: bool) -> (string, bool) {
 	value, found := theme_value(theme, name, dark)
-	if !found {
-		return "", false
-	}
+	if !found do return "", false
+
 	resolved, _, ok := substitute_vars(value, theme, dark)
-	if !ok {
-		return "", false
-	}
+	if !ok do return "", false
+
 	for part in split_top(resolved, ',') {
 		family := strings.trim(strings.trim_space(part), `"'`)
 		if font, known := lookup_font(family); known {
@@ -61,9 +57,7 @@ theme_font :: proc(theme: ^Theme, name: string, dark: bool) -> (string, bool) {
 }
 
 theme_names :: proc(theme: ^Theme, allocator := context.allocator) -> []string {
-	if theme == nil {
-		return nil
-	}
+	if theme == nil do return nil
 
 	names := make([dynamic]string, 0, len(theme.vars), allocator)
 	for name in theme.vars {
@@ -87,9 +81,8 @@ theme_from_css :: proc(
 
 	for {
 		open := strings.index_byte(rest, '{')
-		if open < 0 {
-			break
-		}
+		if open < 0 do break
+
 		selector := strings.trim_space(rest[:open])
 		if at := strings.last_index_any(selector, "};"); at >= 0 {
 			selector = strings.trim_space(selector[at + 1:])
@@ -102,6 +95,7 @@ theme_from_css :: proc(
 		if close < 0 {
 			return vars, "a { has no }"
 		}
+
 		body := rest[open + 1:open + close]
 		rest = rest[open + close + 1:]
 
@@ -118,6 +112,7 @@ theme_from_css :: proc(
 			if !strings.has_prefix(decl.prop, "--") || decl.value == "" {
 				continue
 			}
+
 			name := strings.clone(decl.prop[2:])
 			value := vars[name]
 			if dark {
@@ -129,9 +124,8 @@ theme_from_css :: proc(
 		}
 	}
 
-	if len(vars) == 0 {
-		return vars, "no --variables in :root or .dark"
-	}
+	if len(vars) == 0 do return vars, "no --variables in :root or .dark"
+
 	for name, value in vars {
 		if value.light == "" {
 			return vars, fmt.aprintf("--%s has a dark value but no light one", name)
@@ -161,16 +155,12 @@ theme_css :: proc(theme: ^Theme, allocator := context.allocator) -> string {
 }
 
 set_mode :: proc(doc: Document, dark: bool) -> (Document, string) {
-	if doc.source == "" {
-		return {}, "the frame has no source"
-	}
+	if doc.source == "" do return {}, "the frame has no source"
 
 	span := doc.root.at
 	tag := doc.source[span.start:span.open_end]
 	moded := tag_remove(tag, "data-mode")
-	if dark {
-		moded = tag_set(moded, "data-mode", "dark")
-	}
+	if dark do moded = tag_set(moded, "data-mode", "dark")
 	source := splice(doc.source, span.start, span.open_end, moded)
 
 	return reloaded(doc, source, doc.next_id)
@@ -180,18 +170,17 @@ style_declared :: proc(doc: Document, id: string, props: ..string) -> string {
 	if doc.source == "" || doc.root == nil {
 		return ""
 	}
+
 	node := find_node(doc.root, id)
-	if node == nil {
-		return ""
-	}
+	if node == nil do return ""
+
 	span := base_of(node).at
 	if span.open_end <= span.start || span.open_end > len(doc.source) {
 		return ""
 	}
+
 	style, ok := tag_value(doc.source[span.start:span.open_end], "style")
-	if !ok {
-		return ""
-	}
+	if !ok do return ""
 
 	decls := parse_style_attr(style)
 	for i := len(decls) - 1; i >= 0; i -= 1 {
@@ -208,26 +197,22 @@ style_declared :: proc(doc: Document, id: string, props: ..string) -> string {
 style_token :: proc(doc: Document, id: string, props: ..string) -> string {
 	value := style_declared(doc, id, ..props)
 	start := strings.index(value, "var(--")
-	if start < 0 {
-		return ""
-	}
+	if start < 0 do return ""
+
 	name := value[start + 6:]
 	end := strings.index_any(name, ",) ")
-	if end < 0 {
-		return ""
-	}
+	if end < 0 do return ""
+
 	return name[:end]
 }
 
 theme_color :: proc(theme: ^Theme, name: string, dark: bool) -> (Color, bool) {
 	value, found := theme_value(theme, name, dark)
-	if !found {
-		return {}, false
-	}
+	if !found do return {}, false
+
 	resolved, _, ok := substitute_vars(value, theme, dark)
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
+
 	return parse_color(strings.trim_space(resolved))
 }
 
@@ -239,15 +224,16 @@ style_attrs :: proc(html: string, allocator := context.allocator) -> []string {
 		if at < 0 || at + 7 > len(rest) {
 			break
 		}
+
 		quote := rest[at + 6]
 		rest = rest[at + 7:]
 		if quote != '"' && quote != '\'' {
 			continue
 		}
+
 		end := strings.index_byte(rest, quote)
-		if end < 0 {
-			break
-		}
+		if end < 0 do break
+
 		append(&out, rest[:end])
 		rest = rest[end + 1:]
 	}
@@ -279,9 +265,8 @@ colour_literals :: proc(style: string, allocator := context.allocator) -> []stri
 			if strings.has_prefix(lowered[i:], function) &&
 			   (i == 0 || !is_name_char(lowered[i - 1])) {
 				close := strings.index_byte(lowered[i:], ')')
-				if close < 0 {
-					break
-				}
+				if close < 0 do break
+
 				inner := lowered[i + len(function):i + close]
 				if !strings.contains(inner, "var(") {
 					append(&out, style[i:i + close + 1])
@@ -291,9 +276,7 @@ colour_literals :: proc(style: string, allocator := context.allocator) -> []stri
 				break
 			}
 		}
-		if !matched {
-			i += 1
-		}
+		if !matched do i += 1
 	}
 	return out[:]
 }

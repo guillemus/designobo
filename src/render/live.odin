@@ -89,17 +89,13 @@ live_entry_of :: proc(frame: ^Frame) -> ^Live_Entry {
 	}
 
 	entry_id := state.preview.screens[frame.pic].entry
-	if entry_id <= 0 {
-		return nil
-	}
+	if entry_id <= 0 do return nil
 
 	return &state.lives.entries[entry_id - 1]
 }
 
 live_free :: proc(id: i32) {
-	if id <= 0 {
-		return
-	}
+	if id <= 0 do return
 
 	lives := &state.lives
 	entry := &lives.entries[id - 1]
@@ -200,9 +196,7 @@ live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
 			inner.y < cover.y - 1 ||
 			inner.x + inner.w > cover.x + cover.w + 1 ||
 			inner.y + inner.h > cover.y + cover.h + 1
-		if outside_cover {
-			return .Invalid, transform
-		}
+		if outside_cover do return .Invalid, transform
 
 		edge_x := screen_w * LIVE_EDGE / scale_f
 		edge_y := screen_h * LIVE_EDGE / scale_f
@@ -225,13 +219,9 @@ live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
 	}
 
 	magnified := entry.gap || scale * f64(entry.magnification) > LIVE_MAGNIFY
-	if magnified {
-		return .Magnified, transform
-	}
+	if magnified do return .Magnified, transform
 
-	if near_edge {
-		return .Stale, transform
-	}
+	if near_edge do return .Stale, transform
 
 	if entry.content != state.content_gen {
 		return .Stale, transform
@@ -280,9 +270,7 @@ live_ref :: proc(frame: ^Frame, slot: int, frame_rect: Rect, fallback: bool) {
 	}
 
 	command := i32(len(state.batch.commands))
-	if fallback {
-		command -= 1
-	}
+	if fallback do command -= 1
 
 	new_ref := Live_Ref {
 		command   = command,
@@ -324,15 +312,11 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	previous := &lives.entries[entry_id - 1]
 	had_camera := previous.camera.zoom > 0
 	zoom_ahead := live_ahead()
-	if !had_camera {
-		zoom_ahead = min(zoom_ahead, LIVE_AHEAD)
-	}
+	if !had_camera do zoom_ahead = min(zoom_ahead, LIVE_AHEAD)
 
 	live_camera := state.camera
 	live_camera.zoom = min(live_camera.zoom * zoom_ahead, MAX_ZOOM)
-	if keep && state.zooming {
-		live_camera = previous.camera
-	}
+	if keep && state.zooming do live_camera = previous.camera
 
 	zoom_ratio := f32(live_camera.zoom / state.camera.zoom)
 	device_zoom := live_camera.zoom * f64(state.pixel_ratio)
@@ -432,9 +416,7 @@ lives_update :: proc() {
 	prof.zone("lives")
 	cache := &state.cache
 	lives := &state.lives
-	if len(cache.refs) == 0 {
-		return
-	}
+	if len(cache.refs) == 0 do return
 
 	clear(&lives.wants)
 	screen_w := state.css_w * state.pixel_ratio
@@ -470,16 +452,12 @@ lives_update :: proc() {
 			continue
 		case .Inexact:
 			waiting = true
-			if !settled {
-				continue
-			}
+			if !settled do continue
 
 			class = 4
 		case .Retry:
 			waiting = true
-			if state.zooming {
-				continue
-			}
+			if state.zooming do continue
 
 			class = 3
 		case .Stale:
@@ -488,15 +466,11 @@ lives_update :: proc() {
 		case .Magnified:
 			waiting = true
 			class = 2
-			if transform[0] > LIVE_MAGNIFY {
-				class = 1
-			}
+			if transform[0] > LIVE_MAGNIFY do class = 1
 		case .Invalid, .Missing:
 			waiting = true
 			class = 0
-			if ref.fallback {
-				class = 1
-			}
+			if ref.fallback do class = 1
 		case .Edited:
 			waiting = true
 			class = 0
@@ -526,16 +500,12 @@ lives_update :: proc() {
 
 	reserved_ms: f64
 	for want in lives.wants {
-		if want.class == 1 {
-			reserved_ms += want.estimate
-		}
+		if want.class == 1 do reserved_ms += want.estimate
 	}
 
 	out_of_time := false
 	for want in lives.wants {
-		if want.class == 1 {
-			reserved_ms -= want.estimate
-		}
+		if want.class == 1 do reserved_ms -= want.estimate
 
 		ref := &cache.refs[want.ref]
 		frame := &state.frames[ref.slot]
@@ -570,9 +540,7 @@ lives_update :: proc() {
 	}
 
 	gpu_direct_end()
-	if out_of_time || waiting {
-		state.more_frames = true
-	}
+	if out_of_time || waiting do state.more_frames = true
 
 	lives.waiting = out_of_time || waiting
 	lives_touch()
@@ -583,9 +551,7 @@ lives_update :: proc() {
 lives_touch :: proc() {
 	textures := make([dynamic]u32, 0, 32, context.temp_allocator)
 	for ref in state.cache.refs {
-		if ref.entry < 0 {
-			continue
-		}
+		if ref.entry < 0 do continue
 
 		entry := &state.lives.entries[ref.entry]
 		for texture in entry.textures {
@@ -593,9 +559,7 @@ lives_touch :: proc() {
 		}
 	}
 
-	if len(textures) > 0 {
-		touch_textures(textures[:])
-	}
+	if len(textures) > 0 do touch_textures(textures[:])
 }
 
 @(private = "file")
@@ -637,9 +601,7 @@ lives_trim :: proc() {
 live_memory :: proc() -> (bytes, entries: int) {
 	entry_count := 0
 	for &entry in state.lives.entries {
-		if entry.screen >= 0 {
-			entry_count += 1
-		}
+		if entry.screen >= 0 do entry_count += 1
 	}
 
 	return state.lives.bytes, entry_count
@@ -658,9 +620,7 @@ live_mag_stats :: proc() -> (max_scale, max_magnification: f32, drawn, over: int
 		}
 
 		frame_rect := xform_rect(frame_xform(frame), frame.nodes[0].bounds)
-		if !rect_overlaps(frame_rect, screen_rect) {
-			continue
-		}
+		if !rect_overlaps(frame_rect, screen_rect) do continue
 
 		entry := &state.lives.entries[ref.entry]
 		scale := ref.transform[0]

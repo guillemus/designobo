@@ -90,14 +90,10 @@ FALLBACK_RANGES := [?]Fallback_Range {
 // Families that can show `codepoint`, best first. Han and CJK punctuation follow the paragraph's
 // preference (kana makes it Japanese, Hangul Korean).
 fallback_families :: proc(codepoint: rune, han: Han_Pref) -> []string {
-	if is_emoji(codepoint) {
-		return EMOJI_LIST[:]
-	}
+	if is_emoji(codepoint) do return EMOJI_LIST[:]
 
 	for fallback_range in FALLBACK_RANGES {
-		if codepoint < fallback_range.lo {
-			break
-		}
+		if codepoint < fallback_range.lo do break
 
 		if codepoint <= fallback_range.hi {
 			is_han_family := fallback_range.families[0] == "Noto Sans SC"
@@ -105,6 +101,7 @@ fallback_families :: proc(codepoint: rune, han: Han_Pref) -> []string {
 				if han == .Japanese {
 					return JAPANESE_LIST[:]
 				}
+
 				return KOREAN_LIST[:]
 			}
 

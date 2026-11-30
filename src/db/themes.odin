@@ -35,9 +35,7 @@ list_themes :: proc(
 	}
 
 	favorites_join := "LEFT"
-	if favorites_only {
-		favorites_join = ""
-	}
+	if favorites_only do favorites_join = ""
 
 	themes := make([dynamic]Theme, allocator)
 	stmt := prepare(fmt.tprintf(query, favorites_join, order))
@@ -62,9 +60,7 @@ get_theme :: proc(id: i64, allocator := context.allocator) -> (Theme, bool) {
 	stmt := prepare(query, id)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) == SQLITE_ROW {
-		return theme_row(stmt, allocator), true
-	}
+	if sqlite3_step(stmt) == SQLITE_ROW do return theme_row(stmt, allocator), true
 
 	return {}, false
 }
@@ -80,9 +76,7 @@ theme_named :: proc(name: string, allocator := context.allocator) -> (Theme, boo
 	stmt := prepare(query, name)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) == SQLITE_ROW {
-		return theme_row(stmt, allocator), true
-	}
+	if sqlite3_step(stmt) == SQLITE_ROW do return theme_row(stmt, allocator), true
 
 	return {}, false
 }

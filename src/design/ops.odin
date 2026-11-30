@@ -62,22 +62,14 @@ new_document :: proc(
 	}
 
 	name := clean_name(name)
-	if name == "" {
-		name = "Frame"
-	}
+	if name == "" do name = "Frame"
 
 	doc, _, load_err := load_source(new_source(file_id, name), 1, lib)
-	if load_err != "" {
-		return {}, nil, load_err
-	}
-	if len(styles) == 0 {
-		return doc, nil, ""
-	}
+	if load_err != "" do return {}, nil, load_err
+	if len(styles) == 0 do return doc, nil, ""
 
 	updated, result, err := update_styles(doc, {doc.root.id}, styles)
-	if err != "" {
-		return {}, nil, err
-	}
+	if err != "" do return {}, nil, err
 
 	return updated, result.warnings, ""
 }
@@ -109,7 +101,10 @@ frame_size :: proc(doc: Document) -> Dimensions {
 }
 
 root_parent_context :: proc(doc: ^Document) -> Parent_Context {
-	inherit := root_inherited(doc.lib.theme if doc.lib != nil else nil, doc.dark)
+	theme: ^Theme
+	if doc.lib != nil do theme = doc.lib.theme
+
+	inherit := root_inherited(theme, doc.dark)
 
 	return Parent_Context{inherit = inherit, layout = .None, viewport = frame_size(doc^)}
 }
@@ -143,14 +138,10 @@ tree_resolve :: proc(tree: ^Tree, target: Target) -> (^Box, ^Located, int, strin
 	switch destination in target {
 	case Into:
 		parent, location, err := tree_box(tree, destination.parent_id)
-		if err != "" {
-			return nil, nil, 0, err
-		}
+		if err != "" do return nil, nil, 0, err
 
-		index := len(parent.children)
-		if wanted_index, ok := destination.index.?; ok {
-			index = min(max(wanted_index, 0), len(parent.children))
-		}
+		wanted_index := destination.index.? or_else len(parent.children)
+		index := min(max(wanted_index, 0), len(parent.children))
 
 		return parent, location, index, ""
 
@@ -167,9 +158,7 @@ tree_resolve :: proc(tree: ^Tree, target: Target) -> (^Box, ^Located, int, strin
 // tree_besides points next to a sibling: offset 0 is before it, 1 after it.
 tree_besides :: proc(tree: ^Tree, id: string, offset: int) -> (^Box, ^Located, int, string) {
 	sibling, err := tree_find(tree, id)
-	if err != "" {
-		return nil, nil, 0, err
-	}
+	if err != "" do return nil, nil, 0, err
 
 	if sibling.holder != nil {
 		return nil, nil, 0, fmt.aprintf(
@@ -239,9 +228,7 @@ replace_html :: proc(
 	edited := clone_document(doc)
 	tree := index_tree(&edited)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, {}, err
-	}
+	if err != "" do return {}, {}, err
 
 	if found.holder != nil {
 		return {}, {}, fmt.aprintf("%s: %s holds what instance %s puts in a slot; replace its children, or the instance", ERR_INVALID_MOVE, node_id, found.holder.id)
@@ -257,9 +244,7 @@ replace_html :: proc(
 	parser := new_parser(&edited, tree, parse_warnings, replaced_count, parent_depth)
 	defer parser_free(parser)
 
-	if lib != nil {
-		edited.lib = lib
-	}
+	if lib != nil do edited.lib = lib
 	parser.lib = edited.lib
 	parser.holder = found.parent.id
 
@@ -309,9 +294,7 @@ replace_html :: proc(
 	source: string
 	if replaced_span == {} {
 		holder, holder_err := element_of(tree, found)
-		if holder_err != "" {
-			return {}, {}, holder_err
-		}
+		if holder_err != "" do return {}, {}, holder_err
 
 		holder_span := base_of(holder.node).at
 		source = splice(edited.source, holder_span.open_end, holder_span.close_start, html)
@@ -343,9 +326,7 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 
 	for key, raw in styles {
 		prop := normalize_prop(key)
-		if prop == "" {
-			return nil, "style names cannot be empty"
-		}
+		if prop == "" do return nil, "style names cannot be empty"
 
 		value := strings.trim_space(raw)
 		append(&updates, Style_Update{prop, value})
@@ -362,21 +343,15 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 
 		a_is_removal := a.value == ""
 		b_is_removal := b.value == ""
-		if a_is_removal != b_is_removal {
-			return a_is_removal
-		}
+		if a_is_removal != b_is_removal do return a_is_removal
 
 		a_sets_count := len(removed_by(a.prop))
 		b_sets_count := len(removed_by(b.prop))
-		if a_sets_count != b_sets_count {
-			return a_sets_count > b_sets_count
-		}
+		if a_sets_count != b_sets_count do return a_sets_count > b_sets_count
 
 		a_is_shorthand := is_shorthand(a.prop)
 		b_is_shorthand := is_shorthand(b.prop)
-		if a_is_shorthand != b_is_shorthand {
-			return a_is_shorthand
-		}
+		if a_is_shorthand != b_is_shorthand do return a_is_shorthand
 
 		return a.prop < b.prop
 	})
@@ -455,7 +430,8 @@ node_scope :: proc(warnings: ^Warnings, node: Node) -> Scope {
 // root_hug is whether a frame's instances hug their content after updates to its root: width
 // or height fit-content makes them, a size in px stops it.
 root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
-	w, h := w, h
+	w := w
+	h := h
 
 	for style_update in updates {
 		value := style_update.value
@@ -656,16 +632,12 @@ set_text :: proc(doc: Document, node_id, content: string) -> (Document, [dynamic
 	}
 	themed := doc
 	parse_err := parse_rich_text(content, probe, root_parent_context(&themed).inherit, scope)
-	if parse_err != "" {
-		return {}, nil, parse_err
-	}
+	if parse_err != "" do return {}, nil, parse_err
 
 	plain := plain_text(probe)
 	pre_wrap := needs_pre_wrap(plain) || strings.contains(plain, "\n")
 	edited, fresh, err := source_content(doc, node_id, content, pre_wrap)
-	if err != "" {
-		return {}, nil, err
-	}
+	if err != "" do return {}, nil, err
 
 	return edited, merge_warnings(warnings_result(parse_warnings), fresh), ""
 }
@@ -686,9 +658,7 @@ edit_text :: proc(
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, err
-	}
+	if err != "" do return {}, err
 
 	text, ok := found.node.(^Text)
 	if !ok {
@@ -722,12 +692,8 @@ edit_text :: proc(
 	edited_html := rich_text(edited)
 	pre_wrap := needs_pre_wrap(plain_text(edited))
 	next, fresh, source_err := source_content(doc, node_id, edited_html, pre_wrap)
-	if source_err != "" {
-		return {}, source_err
-	}
-	if len(fresh) > 0 {
-		return {}, rejected(fresh[:])
-	}
+	if source_err != "" do return {}, source_err
+	if len(fresh) > 0 do return {}, rejected(fresh[:])
 
 	return next, ""
 }
@@ -745,16 +711,14 @@ instance_text :: proc(
 ) {
 	instance_id, _, inner := strings.partition(node_id, "/")
 	if inner == "" || strings.contains(inner, "/") {
-		return
+		return nil, {}, false
 	}
 
 	instance = instance_of(doc, instance_id) or_return
 	component := lookup(lib, instance.component) or_return
 
 	for marked in signature_of(component.doc).params {
-		if marked.type != PARAM_TEXT {
-			continue
-		}
+		if marked.type != PARAM_TEXT do continue
 
 		text, is_text := text_of_layer(find_node(component.doc.root, marked.layer))
 		if is_text && text.id == inner {
@@ -805,9 +769,7 @@ duplicate :: proc(
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, {}, err
-	}
+	if err != "" do return {}, {}, err
 
 	destination, ok := target.?
 	if !ok {
@@ -827,7 +789,8 @@ duplicate :: proc(
 
 
 check_fits :: proc(tree: ^Tree, parent_location: ^Located, node: Node) -> string {
-	if total := len(tree.nodes) + count_nodes(node); total > MAX_NODES {
+	total := len(tree.nodes) + count_nodes(node)
+	if total > MAX_NODES {
 		return limit_error(
 			"the frame would have %d nodes, over the limit of %d; split it into more frames",
 			total,
@@ -835,7 +798,8 @@ check_fits :: proc(tree: ^Tree, parent_location: ^Located, node: Node) -> string
 		)
 	}
 
-	if depth := len(parent_location.path) + 1 + subtree_depth(node); depth > MAX_DEPTH {
+	depth := len(parent_location.path) + 1 + subtree_depth(node)
+	if depth > MAX_DEPTH {
 		return limit_error(
 			"nodes would nest %d levels deep, over the limit of %d; flatten the structure",
 			depth,
@@ -866,22 +830,17 @@ move_to :: proc(
 
 	tree := index_tree(&src)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, {}, {}, err
-	}
+	if err != "" do return {}, {}, {}, err
+
 	if found.parent == nil {
 		return {}, {}, {}, fmt.aprintf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
 	}
 
 	new_dst, copied, duplicate_err := duplicate_to(src, dst, node_id, target)
-	if duplicate_err != "" {
-		return {}, {}, {}, duplicate_err
-	}
+	if duplicate_err != "" do return {}, {}, {}, duplicate_err
 
 	new_src, _, delete_err := delete_nodes(src, {node_id})
-	if delete_err != "" {
-		return {}, {}, {}, delete_err
-	}
+	if delete_err != "" do return {}, {}, {}, delete_err
 
 	return new_src, new_dst, copied, ""
 }

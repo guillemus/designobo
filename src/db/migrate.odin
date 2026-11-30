@@ -243,9 +243,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 	defer exec(`PRAGMA foreign_keys = ON`)
 
 	for {
-		if !begin() {
-			return false
-		}
+		if !begin() do return false
 
 		current_version := version()
 		if current_version > len(steps) {
@@ -263,9 +261,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 			set_latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
 			created := exec(SCHEMA) && exec(set_latest_version) && commit()
 			if !created {
-				if sqlite3_get_autocommit(conn) == 0 {
-					rollback()
-				}
+				if sqlite3_get_autocommit(conn) == 0 do rollback()
 
 				log.errorf("%s: can't create the database", file_path)
 				return false
@@ -283,9 +279,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 		set_next_version := fmt.tprintf("PRAGMA user_version = %d", current_version + 1)
 		migrated := exec(next_step) && keys_hold() && exec(set_next_version) && commit()
 		if !migrated {
-			if sqlite3_get_autocommit(conn) == 0 {
-				rollback()
-			}
+			if sqlite3_get_autocommit(conn) == 0 do rollback()
 
 			log.errorf(
 				"%s: migration %d failed, the database is left at version %d",

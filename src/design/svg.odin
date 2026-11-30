@@ -143,9 +143,7 @@ Svg_Copy :: struct {
 
 @(private = "file")
 svg_warn :: proc(svg_copy: ^Svg_Copy, tag, problem, suggestion: string) {
-	if svg_copy.warned[tag] {
-		return
-	}
+	if svg_copy.warned[tag] do return
 
 	svg_copy.warned[tag] = true
 	warn(svg_copy.scope, "", "", problem, suggestion)
@@ -244,9 +242,7 @@ copy_children :: proc(svg_copy: ^Svg_Copy, src, dst: ^Html_Node) {
 
 			if key == "href" {
 				href := strings.trim_space(attr.value)
-				if !strings.has_prefix(href, "#") {
-					continue
-				}
+				if !strings.has_prefix(href, "#") do continue
 			}
 
 			set_svg_attr(&clone.attrs, key, attr.value)
@@ -338,16 +334,12 @@ set_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 set_svg_attr :: proc(attrs: ^[dynamic]Html_Attr, key, value: string) {
 	value := strings.trim_space(value)
 	lower_value := lower(value)
-	if strings.contains(lower_value, "var(") {
-		return
-	}
+	if strings.contains(lower_value, "var(") do return
 
 	if SVG_COLOR_PROPS[key] {
 		allows_url := key == "fill" || key == "stroke"
 		paint, ok := svg_paint(value, allows_url)
-		if !ok {
-			return
-		}
+		if !ok do return
 
 		value = paint
 	}
@@ -376,22 +368,16 @@ svg_paint :: proc(value: string, allow_url: bool) -> (string, bool) {
 
 		ref := value[:close_paren + 1]
 		rest := strings.trim_space(value[close_paren + 1:])
-		if rest == "" {
-			return ref, true
-		}
+		if rest == "" do return ref, true
 
 		fallback, ok := svg_paint(rest, false)
-		if !ok {
-			return ref, true
-		}
+		if !ok do return ref, true
 
 		return strings.concatenate({ref, " ", fallback}), true
 	}
 
 	color, ok := parse_color(value)
-	if !ok {
-		return "", false
-	}
+	if !ok do return "", false
 
 	return color_hex(color), true
 }

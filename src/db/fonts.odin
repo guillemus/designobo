@@ -9,9 +9,7 @@ font_bytes :: proc(key: string, allocator := context.allocator) -> []u8 {
 	stmt := prepare(query, key)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) == SQLITE_ROW {
-		return col_blob(stmt, 0, allocator)
-	}
+	if sqlite3_step(stmt) == SQLITE_ROW do return col_blob(stmt, 0, allocator)
 
 	return nil
 }
@@ -87,9 +85,7 @@ set_font_starred :: proc(family: string, on: bool) {
 		WHERE family = ?`
 
 	query := remove
-	if on {
-		query = add
-	}
+	if on do query = add
 
 	exec(query, family)
 }

@@ -42,16 +42,12 @@ families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) {
 	} else if has_own_file {
 		key, synth_italic, ok := family_source(request.family, request.weight, request.italic)
 		file: i32 = -1
-		if ok {
-			file = host_font_id(key)
-		}
+		if ok do file = host_font_id(key)
 
 		if file >= 0 {
 			weight_word := transmute(u32)f32(clamp(request.weight, 1, 1000))
 			synth_flag: u32 = 0
-			if synth_italic {
-				synth_flag = 1
-			}
+			if synth_italic do synth_flag = 1
 
 			append(
 				words,

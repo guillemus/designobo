@@ -42,9 +42,7 @@ close_dialog :: proc() {
 }
 
 dialog :: proc() {
-	if dialog_state.kind == .None {
-		return
-	}
+	if dialog_state.kind == .None do return
 
 	ctx := dui_host.ctx
 	open := true
@@ -59,9 +57,7 @@ dialog :: proc() {
 	}
 
 	title := tprintf("Delete %s?", noun)
-	if renaming {
-		title = tprintf("Rename %s", noun)
-	}
+	if renaming do title = tprintf("Rename %s", noun)
 
 	if dui.dialog(ctx, &open, {no_close = true, width = DIALOG_WIDTH}) {
 		if dui.row(ctx, {height = dui.fixed(24), align = .Center}) {
@@ -72,9 +68,7 @@ dialog :: proc() {
 			dui.gap(ctx, 16)
 			if dui.row(ctx, {height = dui.fixed(20), align = .Center}) {
 				field_title := "Project name"
-				if noun == "theme" {
-					field_title = "Theme name"
-				}
+				if noun == "theme" do field_title = "Theme name"
 				dk_label(field_title, {weight = .Medium, tone = .Secondary})
 			}
 
@@ -109,9 +103,7 @@ dialog :: proc() {
 
 		dui.gap(ctx, 24)
 		if dui.row(ctx, {width = dui.grow(), gap = 8, justify = .End}) {
-			if dk_button("Cancel", pad = 16) {
-				cancel = true
-			}
+			if dk_button("Cancel", pad = 16) do cancel = true
 
 			if deleting {
 				if dk_button(tprintf("Delete %s", noun), .Danger, pad = 16) {
@@ -156,9 +148,7 @@ dialog_confirm :: proc() {
 		}
 
 		close_dialog()
-		if app.screen == .Dashboard {
-			open_dashboard()
-		}
+		if app.screen == .Dashboard do open_dashboard()
 
 	case .Delete:
 		close_dialog()

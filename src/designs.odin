@@ -92,9 +92,7 @@ record_use :: proc(designs: ^Designs, file: i64) {
 }
 
 record_named :: proc(designs: ^Designs, key: string) {
-	if designs.deps_recorder != nil {
-		designs.deps_recorder.named = true
-	}
+	if designs.deps_recorder != nil do designs.deps_recorder.named = true
 
 	reading_count := len(designs.reading)
 	if reading_count > 0 {
@@ -122,13 +120,13 @@ new_designs :: proc(project: i64) -> ^Designs {
 			record_use(designs, file)
 
 			frame := find_design(designs, file)
-			if frame == nil ||
-			   (frame.read == .Unread && len(designs.reading) >= design.MAX_READ_DEPTH) {
+			if frame == nil do return {}, false
+
+			too_deep := len(designs.reading) >= design.MAX_READ_DEPTH
+			if frame.read == .Unread && too_deep {
 				return {}, false
 			}
-			if !read_design(designs, frame) {
-				return {}, false
-			}
+			if !read_design(designs, frame) do return {}, false
 
 			component := design.Component {
 				file = file,
@@ -147,9 +145,7 @@ new_designs :: proc(project: i64) -> ^Designs {
 					match_count += 1
 				}
 			}
-			if match_count == 0 {
-				return nil
-			}
+			if match_count == 0 do return nil
 
 			matches := make([]i64, match_count)
 			match_count = 0
@@ -185,12 +181,14 @@ is_component :: proc(frame: ^Design) -> bool {
 // placing lists the designs that place frame file, read, for a rename of file to retag.
 placing :: proc(designs: ^Designs, file: i64, allocator: runtime.Allocator) -> [dynamic]^Design {
 	found := make([dynamic]^Design, allocator)
-	of := fmt.tprintf(`of="%s"`, design.root_id(file))
-	for id in db.frames_placing(designs.project, of, context.temp_allocator) {
+	of_query := fmt.tprintf(`of="%s"`, design.root_id(file))
+	for id in db.frames_placing(designs.project, of_query, context.temp_allocator) {
 		frame := find_design(designs, id)
-		if frame != nil && id != file && is_design(frame) && read_design(designs, frame) {
-			append(&found, frame)
+		if frame == nil || id == file || !is_design(frame) {
+			continue
 		}
+
+		if read_design(designs, frame) do append(&found, frame)
 	}
 
 	return found
@@ -250,9 +248,7 @@ load_theme :: proc(designs: ^Designs) {
 
 	id := db.project_theme(designs.project)
 	row, found := db.get_theme(id, designs.allocator)
-	if !found {
-		return
-	}
+	if !found do return
 
 	designs.theme = design.Theme {
 		name = row.name,
@@ -353,18 +349,14 @@ peek_design :: proc(
 }
 
 load_stored :: proc(frame: ^Design) {
-	if frame.loaded {
-		return
-	}
+	if frame.loaded do return
 
 	frame.loaded = true
 	frame.stored.html, _ = db.frame_html(frame.id)
 }
 
 find_design :: proc(designs: ^Designs, id: i64) -> ^Design {
-	if designs == nil {
-		return nil
-	}
+	if designs == nil do return nil
 
 	return designs.by_id[id]
 }
@@ -396,9 +388,7 @@ designs_of_frame :: proc(id: i64) -> (^Designs, ^Design, string) {
 	frame := find_design(designs, id)
 	if frame == nil || !read_design(designs, frame) {
 		reason := "gone"
-		if frame != nil {
-			reason = frame.err
-		}
+		if frame != nil do reason = frame.err
 		return nil, nil, fmt.aprintf("frame %d can't be read as a design: %s", id, reason)
 	}
 
@@ -424,9 +414,7 @@ new_design :: proc(
 	name := design.cap_name(name)
 	row := db.insert_frame(page, name, x, y, kind, parent)
 	id := row.id
-	if id == 0 {
-		return nil, fmt.aprintf("no page %d", page)
-	}
+	if id == 0 do return nil, fmt.aprintf("no page %d", page)
 
 	frame := new(Design)
 	frame.id = id
@@ -482,9 +470,7 @@ new_design :: proc(
 save_designs :: proc(designs: ^Designs, changed: []^Design, gone: []i64 = nil) -> string {
 	for frame in changed {
 		frame.name = design.cap_name(frame.name)
-		if !frame.edited {
-			continue
-		}
+		if !frame.edited do continue
 
 		frame.doc.root.name = frame.name
 		stored, err := design.store_frame(frame.doc, &designs.library)
@@ -528,9 +514,7 @@ write_design :: proc(frame: ^Design) {
 }
 
 hold_names :: proc(designs: ^Designs, held: bool) {
-	if designs == nil {
-		return
-	}
+	if designs == nil do return
 
 	designs.names_held = held
 	designs.held_names_hash = 0
@@ -557,9 +541,7 @@ names_hash :: proc(designs: ^Designs) -> i64 {
 	}
 
 	hash_value := i64(names_sum | 1)
-	if designs.names_held {
-		designs.held_names_hash = hash_value
-	}
+	if designs.names_held do designs.held_names_hash = hash_value
 
 	return hash_value
 }
@@ -582,9 +564,7 @@ view_deps :: proc(
 
 	for i := 0; i < len(files); i += 1 {
 		dependency := find_design(designs, files[i])
-		if dependency == nil {
-			continue
-		}
+		if dependency == nil do continue
 
 		named ||= dependency.named
 		for id in dependency.uses {
@@ -597,9 +577,7 @@ view_deps :: proc(
 		dependency := find_design(designs, id)
 
 		rev: i64 = -1
-		if dependency != nil {
-			rev = dependency.rev
-		}
+		if dependency != nil do rev = dependency.rev
 		deps[i] = {id, rev}
 	}
 	if designs.library.theme != nil {
@@ -618,18 +596,15 @@ deps_current :: proc(designs: ^Designs, deps: [][2]i64) -> bool {
 			if designs.library.theme == nil || designs.theme_rev != dep[1] {
 				return false
 			}
+
 			continue
 		}
 
 		dependency := find_design(designs, dep[0])
 
 		rev: i64 = -1
-		if dependency != nil {
-			rev = dependency.rev
-		}
-		if rev != dep[1] {
-			return false
-		}
+		if dependency != nil do rev = dependency.rev
+		if rev != dep[1] do return false
 	}
 
 	return true
@@ -652,9 +627,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 			original.y,
 			kind = original.kind,
 		)
-		if err != "" {
-			return err
-		}
+		if err != "" do return err
 
 		copied.position = original.position
 		copied_ids[original.id] = copied.id
@@ -676,9 +649,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 		}
 
 		doc, err := design.with_file_id(original.doc, copied.id, copied_ids)
-		if err != "" {
-			return err
-		}
+		if err != "" do return err
 
 		copied.doc = doc
 	}
@@ -707,9 +678,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 
 renumber_node :: proc(node: string, from, to: i64) -> string {
 	prefix := fmt.tprintf("%d-", from)
-	if !strings.has_prefix(node, prefix) {
-		return node
-	}
+	if !strings.has_prefix(node, prefix) do return node
 
 	return fmt.aprintf("%d-%s", to, node[len(prefix):])
 }

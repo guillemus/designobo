@@ -80,9 +80,7 @@ Theme_Panel :: struct {
 }
 
 theme_end :: proc(ok: bool) {
-	if ok {
-		dui.leave(dui_host.ctx)
-	}
+	if ok do dui.leave(dui_host.ctx)
 }
 
 // Designobo's controls act as the left button goes down on them, or on dui's click from the
@@ -92,6 +90,7 @@ dk_press :: proc(result: dui.Result) -> bool {
 	if result.pressed && pointer.pressed[.Left] {
 		return true
 	}
+
 	return result.clicked && !pointer.released[.Left]
 }
 
@@ -106,9 +105,8 @@ dk_rule :: proc(color := theme.LINE, loc := #caller_location) {
 theme_panel: Theme_Panel
 
 app_theme :: proc() -> ^design.Theme {
-	if app.designs == nil {
-		return nil
-	}
+	if app.designs == nil do return nil
+
 	return app.designs.library.theme
 }
 
@@ -137,10 +135,10 @@ is_color_token :: proc(name: string) -> bool {
 
 theme_dots :: proc(vars: ^design.Theme, dark: bool) -> [4]Color {
 	dots: [4]Color
-	for name, dot_idx in ([4]string{"background", "primary", "foreground", "accent"}) {
+	for name, i in ([4]string{"background", "primary", "foreground", "accent"}) {
 		color, ok := design.theme_color(vars, name, dark)
 		if ok {
-			dots[dot_idx] = {color.r, color.g, color.b, color.a}
+			dots[i] = {color.r, color.g, color.b, color.a}
 		}
 	}
 
@@ -228,6 +226,7 @@ free_theme_name :: proc(base: string) -> string {
 		if _, taken := db.theme_named(name, tick_alloc()); !taken {
 			return name
 		}
+
 		name = tprintf("%s %d", base, copy_number)
 	}
 }
@@ -289,15 +288,11 @@ inspector_tabs :: proc() {
 	if dui.row(ctx, bar) {
 		for tab in Inspector_Tab {
 			text := "Theme"
-			if tab == .Design {
-				text = "Design"
-			}
+			if tab == .Design do text = "Design"
 
 			tab_id := dui.make_id(ctx, #location(), u64(tab))
 			result := dui.interact(ctx, tab_id)
-			if dk_press(result) {
-				theme_panel.tab = tab
-			}
+			if dk_press(result) do theme_panel.tab = tab
 
 			selected := theme_panel.tab == tab
 			tab_fill: Color
@@ -393,9 +388,7 @@ theme_tab :: proc() {
 	for group, group_idx in TOKEN_GROUPS {
 		present := false
 		for name in group.names {
-			if name in vars.vars {
-				present = true
-			}
+			if name in vars.vars do present = true
 		}
 		if !present do continue
 
@@ -450,9 +443,7 @@ SHADOW_SETTINGS :: [?]string{"shadow-color", "shadow-strength", "shadow-softness
 
 is_shadow_setting :: proc(name: string) -> bool {
 	for setting in SHADOW_SETTINGS {
-		if name == setting {
-			return true
-		}
+		if name == setting do return true
 	}
 	return false
 }
@@ -468,20 +459,14 @@ Shadow_Paint :: struct {
 theme_shadow :: proc(vars: ^design.Theme, name: string, dark: bool) -> Shadow_Paint {
 	paint: Shadow_Paint
 	value, found := design.theme_value(vars, name, dark)
-	if !found {
-		return paint
-	}
+	if !found do return paint
 
 	resolved, _, ok := design.substitute_vars(value, vars, dark)
-	if !ok {
-		return paint
-	}
+	if !ok do return paint
 
 	context.allocator = tick_alloc()
 	shadows, _, parsed := design.parse_shadows(resolved, {font_size = 16}, {a = 255})
-	if !parsed {
-		return paint
-	}
+	if !parsed do return paint
 
 	for shadow in shadows {
 		if paint.count == len(paint.layers) do break
@@ -892,9 +877,7 @@ token_lists :: proc(prop: string) -> []Token_List {
 
 node_has_stroke :: proc(id: string) -> bool {
 	frame := find_design(app.designs, frame_of_node(id))
-	if frame == nil {
-		return false
-	}
+	if frame == nil do return false
 
 	#partial switch layer in node_of(frame, id) {
 	case ^design.Box:
@@ -935,9 +918,7 @@ picker_theme_list :: proc() {
 		if picker.prop != "color" && has_value {
 			if token_row("None", {}, false, true, 0) {
 				cleared_prop := "border"
-				if picker.prop == "background" {
-					cleared_prop = "background"
-				}
+				if picker.prop == "background" do cleared_prop = "background"
 				set_css(picker.id, cleared_prop, "")
 				color_picker_close()
 			}
@@ -980,9 +961,7 @@ edit_theme_row :: proc() -> bool {
 	result := dui.interact(ctx, row_id)
 
 	row_fill: Color
-	if result.hovered {
-		row_fill = theme.FILL_STRONG
-	}
+	if result.hovered do row_fill = theme.FILL_STRONG
 
 	row := dui.Box {
 		dir       = .Row,
@@ -1046,14 +1025,10 @@ token_row :: proc(name: string, color: Color, selected, none: bool, key: u64) ->
 
 current_color :: proc(id, prop: string) -> (Color, bool) {
 	frame := find_design(app.designs, frame_of_node(id))
-	if frame == nil {
-		return {}, false
-	}
+	if frame == nil do return {}, false
 
 	node := node_of(frame, id)
-	if node == nil {
-		return {}, false
-	}
+	if node == nil do return {}, false
 
 	switch prop {
 	case "color":
@@ -1088,6 +1063,7 @@ color_text :: proc(color: Color) -> string {
 	if color.a == 255 {
 		return tprintf("#%s", hex_text(color))
 	}
+
 	return tprintf("#%s %s", hex_text(color), alpha_text(color.a))
 }
 
@@ -1101,9 +1077,7 @@ readable_on :: proc(fill, backdrop, first, second: Color) -> Color {
 
 	first_contrast := abs(luminance(first) - seen)
 	second_contrast := abs(luminance(second) - seen)
-	if first_contrast >= second_contrast {
-		return first
-	}
+	if first_contrast >= second_contrast do return first
 
 	return second
 }

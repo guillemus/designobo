@@ -72,9 +72,7 @@ perf_keys :: proc() {
 	perf.shown_at = 0
 
 	visible_pref := ""
-	if perf.visible {
-		visible_pref = "1"
-	}
+	if perf.visible do visible_pref = "1"
 	pref_set("perf", visible_pref)
 }
 
@@ -212,14 +210,10 @@ perf_overlay :: proc() {
 		perf.shown_at = clock.time
 	}
 	// Scripted runs refresh it only on frames they make, so idle settles.
-	if !dui.scripted(dui_host.ctx) {
-		wake_in(PERF_REFRESH)
-	}
+	if !dui.scripted(dui_host.ctx) do wake_in(PERF_REFRESH)
 
 	area := Rect{0, 0, platform.state.w, platform.state.h}
-	if app.screen == .Editor {
-		area = canvas_rect()
-	}
+	if app.screen == .Editor do area = canvas_rect()
 
 	ctx := dui_host.ctx
 	panel := dui.Box {

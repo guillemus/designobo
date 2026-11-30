@@ -48,9 +48,7 @@ VIEW_HEAD :: size_of(View_Header) + size_of(Node)
 VIEW_CARD :: VIEW_HEAD + size_of(Node)
 
 stub_from_view :: proc(head: []u8, root: Frame_Root) -> bool {
-	if len(head) < VIEW_HEAD {
-		return false
-	}
+	if len(head) < VIEW_HEAD do return false
 
 	header: View_Header
 	mem.copy(&header, raw_data(head), size_of(header))
@@ -66,9 +64,7 @@ stub_from_view :: proc(head: []u8, root: Frame_Root) -> bool {
 }
 
 view_has_root :: proc(bytes: []u8) -> bool {
-	if len(bytes) < VIEW_HEAD {
-		return false
-	}
+	if len(bytes) < VIEW_HEAD do return false
 
 	root_node: Node
 	mem.copy(&root_node, &bytes[size_of(View_Header)], size_of(root_node))
@@ -90,14 +86,10 @@ put_str :: proc(out: ^[dynamic]u8, text: string) {
 
 @(private = "file")
 local :: proc(ids: ^[dynamic]i32, id: i32) -> i32 {
-	if id < 0 {
-		return -1
-	}
+	if id < 0 do return -1
 
 	for existing_id, i in ids {
-		if existing_id == id {
-			return i32(i)
-		}
+		if existing_id == id do return i32(i)
 	}
 
 	append(ids, id)
@@ -273,9 +265,7 @@ face_place :: proc(face_id: int) -> (Face_Place, bool) {
 	}
 
 	for &style, style_id in state.styles {
-		if style.state != .Ready {
-			continue
-		}
+		if style.state != .Ready do continue
 
 		for style_face, position in style.faces {
 			if int(style_face) == face_id {
@@ -303,9 +293,7 @@ layout_state :: proc(slot: int) -> Layout_State {
 
 @(private = "file")
 frame_layout_state :: proc(frame: ^Frame) -> Layout_State {
-	if frame.stub {
-		return .Unsure
-	}
+	if frame.stub do return .Unsure
 
 	style_states: bit_set[Font_State]
 	for text in frame.texts {
@@ -316,9 +304,7 @@ frame_layout_state :: proc(frame: ^Frame) -> Layout_State {
 		style_states += {state.styles[span.font].state}
 	}
 
-	if .Failed in style_states {
-		return .Unsure
-	}
+	if .Failed in style_states do return .Unsure
 
 	waiting := frame.dirty || frame.text_pending || frame.gen == 0
 	if waiting || style_states - {.Ready} != {} {
@@ -351,9 +337,7 @@ take :: proc(reader: ^Reader, count: int) -> []u8 {
 @(private = "file")
 take_into :: proc(reader: ^Reader, dst: ^[dynamic]$T, count: u32) {
 	bytes := take(reader, int(count) * size_of(T))
-	if reader.bad {
-		return
-	}
+	if reader.bad do return
 
 	resize(dst, int(count))
 	if count > 0 {
@@ -431,27 +415,21 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 
 		italic := take(&reader, 1)
 		family := take_str(&reader)
-		if reader.bad {
-			break
-		}
+		if reader.bad do break
 
 		font_id = u16(font_intern(family, weight, italic[0] != 0))
 	}
 
 	for &feature_id in features {
 		feature_name := take_str(&reader)
-		if reader.bad {
-			break
-		}
+		if reader.bad do break
 
 		feature_id = feature_intern(feature_name)
 	}
 
 	for &image_id in images {
 		url := take_str(&reader)
-		if reader.bad {
-			break
-		}
+		if reader.bad do break
 
 		image_id = i32(image_intern(url))
 	}
@@ -478,9 +456,7 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		italic := take(&reader, 1)
 		family := take_str(&reader)
 		position := take_u32(&reader)
-		if reader.bad {
-			break
-		}
+		if reader.bad do break
 
 		style_id := font_intern_lazy(family, weight, italic[0] != 0)
 		style := &state.styles[style_id]
@@ -501,9 +477,7 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 			ok &&=
 				int(node.text_index) <= len(frame.texts) &&
 				int(node.grid_index) <= len(frame.grids)
-			if !ok {
-				break
-			}
+			if !ok do break
 
 			if node.image >= 0 {
 				node.image = images[node.image]
@@ -516,9 +490,7 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 
 		for &text in frame.texts {
 			ok &&= int(text.font) < len(fonts) && int(text.features) < len(features)
-			if !ok {
-				break
-			}
+			if !ok do break
 
 			text.font = fonts[text.font]
 			text.features = features[text.features]
@@ -526,23 +498,17 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 
 		for &span in frame.spans {
 			ok &&= int(span.font) < len(fonts) && int(span.features) < len(features)
-			if !ok {
-				break
-			}
+			if !ok do break
 
 			span.font = fonts[span.font]
 			span.features = features[span.features]
 		}
 
 		for &glyph in frame.glyphs {
-			if !faces_found {
-				break
-			}
+			if !faces_found do break
 
 			ok &&= int(glyph.font) < len(faces)
-			if !ok {
-				break
-			}
+			if !ok do break
 
 			glyph.font = faces[glyph.font]
 		}
@@ -560,13 +526,18 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		clear(&frame.paint)
 		clear(&frame.paint_pos)
 		for &text in frame.texts {
-			text.glyph_first, text.glyph_count = 0, 0
-			text.line_first, text.line_count = 0, 0
-			text.decoration_first, text.decoration_count = 0, 0
+			text.glyph_first = 0
+			text.glyph_count = 0
+			text.line_first = 0
+			text.line_count = 0
+			text.decoration_first = 0
+			text.decoration_count = 0
 		}
 
 		for &grid in frame.grids {
-			grid.grid_first, grid.grid_columns, grid.grid_rows = 0, 0, 0
+			grid.grid_first = 0
+			grid.grid_columns = 0
+			grid.grid_rows = 0
 		}
 	}
 

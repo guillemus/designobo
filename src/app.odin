@@ -120,9 +120,7 @@ frame_key :: proc(id: i64) -> string {
 // The frame id a renderer node id belongs to, 0 if none.
 frame_of_node :: proc(node: string) -> i64 {
 	ref, ok := render.node_ref(node)
-	if !ok {
-		return 0
-	}
+	if !ok do return 0
 
 	drawn_frame := &render.state.frames[ref.frame]
 	key := render.frame_id(drawn_frame)
@@ -137,9 +135,7 @@ is_root :: proc(node: string) -> bool {
 
 frame_index :: proc(id: i64) -> int {
 	for frame, i in app.frames {
-		if frame.id == id {
-			return i
-		}
+		if frame.id == id do return i
 	}
 
 	return -1
@@ -163,9 +159,7 @@ load_project_designs :: proc(project: i64) {
 	context.allocator = arena.reset(&app.designs_arena)
 
 	designs: ^Designs = nil
-	if project != 0 {
-		designs = load_designs(project)
-	}
+	if project != 0 do designs = load_designs(project)
 	app.designs = designs
 
 	cards_load(app.designs)
@@ -175,9 +169,7 @@ load_project_designs :: proc(project: i64) {
 page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
 	app.arrows = db.list_arrows(app.page, design_alloc())
-	if app.designs == nil {
-		return
-	}
+	if app.designs == nil do return
 
 	for frame in app.designs.frames {
 		if frame.page == app.page && (app.bare_frame == 0 || frame.id == app.bare_frame) {
@@ -187,12 +179,10 @@ page_frames :: proc() {
 
 	slice.sort_by(app.frames[:], proc(a, b: ^Design) -> bool {
 		a_is_section := is_section(a)
-		if a_is_section != is_section(b) {
-			return a_is_section
-		}
+		if a_is_section != is_section(b) do return a_is_section
 
 		same_position := a.position == b.position
-		return a.position < b.position || same_position && a.id < b.id
+		return a.position < b.position || (same_position && a.id < b.id)
 	})
 
 	plain_keys := make([dynamic]string, tick_alloc())
@@ -219,9 +209,7 @@ order_scene :: proc() {
 draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	own_key := key == ""
 	key := key
-	if own_key {
-		key = frame_key(frame.id)
-	}
+	if own_key do key = frame_key(frame.id)
 
 	designs := app.designs
 	root := frame_root(frame, key)
@@ -230,9 +218,7 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	if may_place_card && !drawn_in_full(key) && card_place(designs, frame, root) {
 		return
 	}
-	if draw_view(designs, frame, root) {
-		return
-	}
+	if draw_view(designs, frame, root) do return
 
 	recorded_deps := Deps {
 		files = make([dynamic]i64, tick_alloc()),
@@ -254,9 +240,7 @@ draw_frame :: proc(frame: ^Design, key := "", detail := false) {
 	deps, uses_names := view_deps(designs, frame, &recorded_deps, tick_alloc())
 	if !deps_edited(designs, deps) {
 		names_version: i64 = 0
-		if uses_names {
-			names_version = names_hash(designs)
-		}
+		if uses_names do names_version = names_hash(designs)
 		root.version = view_version(deps, fonts.hash, names_version)
 	}
 
@@ -317,9 +301,7 @@ frame_drawn :: proc(
 	}
 
 	names_version: i64 = 0
-	if uses_names {
-		names_version = names_hash(designs)
-	}
+	if uses_names do names_version = names_hash(designs)
 	card_drawn(frame, deps, fonts.hash, names_version)
 
 	views_allocator := views_mem()
@@ -393,9 +375,7 @@ place_frame :: proc(frame: ^Design) {
 		if card_place(app.designs, frame, root) {
 			return
 		}
-		if loader_can_parse(frame) {
-			return
-		}
+		if loader_can_parse(frame) do return
 	}
 
 	draw_frame(frame)
@@ -409,9 +389,7 @@ FULL_DRAW_WEIGHT :: 64
 // frame has room. Frames the threads can't read are drawn here. Selected ones in view and big
 // enough to work in load first and stay in full.
 load_frames :: proc() {
-	if app.designs == nil {
-		return
-	}
+	if app.designs == nil do return
 
 	hold_names(app.designs, true)
 	defer hold_names(app.designs, false)
@@ -425,17 +403,13 @@ load_frames :: proc() {
 		if !found {
 			slot = render.frame_slot(frame_key(key_frame(id)))
 		}
-		if slot < 0 {
-			continue
-		}
+		if slot < 0 do continue
 
 		if !render.frame_is_stub(slot) {
 			render.frame_set_lazy(slot, false)
 			continue
 		}
-		if !frame_in_reach(slot) {
-			continue
-		}
+		if !frame_in_reach(slot) do continue
 
 		key := render.frame_id(&render.state.frames[slot])
 		frame := find_design(designs, key_frame(key))
@@ -458,14 +432,10 @@ load_frames :: proc() {
 		wanted, built := render.take_wanted(tick_alloc())
 		fresh ||= built
 		for key in wanted {
-			if len(parse_ids) >= LOAD_REQUEST_MAX {
-				break
-			}
+			if len(parse_ids) >= LOAD_REQUEST_MAX do break
 
 			slot := render.frame_slot(key)
-			if !render.frame_is_stub(slot) {
-				continue
-			}
+			if !render.frame_is_stub(slot) do continue
 
 			frame := find_design(designs, key_frame(key))
 			if frame == nil || frame.page != app.page {
@@ -555,9 +525,7 @@ views_flush :: proc(final := false) {
 		return
 	}
 
-	if has_views {
-		render.layout_dirty_frames()
-	}
+	if has_views do render.layout_dirty_frames()
 
 	views_allocator := views_mem()
 	views := make([dynamic]db.View, 0, len(app.pending_views), views_allocator)
@@ -588,9 +556,7 @@ views_flush :: proc(final := false) {
 	for &view, i in app.pending_views {
 		view_of := app.pending_view_frames[i]
 		slot := view_slot(view_of)
-		if slot < 0 {
-			continue
-		}
+		if slot < 0 do continue
 
 		laid_out := view_encode(&view, slot, views_allocator)
 		append(&views, view)
@@ -637,9 +603,7 @@ views_flush :: proc(final := false) {
 @(private = "file")
 view_slot :: proc(view_of: View_Of) -> int {
 	slot := render.frame_slot(view_of.key)
-	if slot < 0 {
-		return -1
-	}
+	if slot < 0 do return -1
 
 	drawn_frame := &render.state.frames[slot]
 	if drawn_frame.uid != view_of.uid || drawn_frame.dirty || drawn_frame.stub {
@@ -691,9 +655,7 @@ redraw :: proc(files: map[i64]bool) {
 			uses ||= files[id]
 		}
 
-		if uses {
-			draw_frame(frame)
-		}
+		if uses do draw_frame(frame)
 	}
 }
 
@@ -708,9 +670,7 @@ clear_scene :: proc() {
 prefs_load :: proc() {
 	sort_pref := db.pref_get("sort", tick_alloc())
 	dashboard_state.sort = .Edited
-	if sort_pref == "name" {
-		dashboard_state.sort = .Name
-	}
+	if sort_pref == "name" do dashboard_state.sort = .Name
 
 	perf_load()
 
@@ -722,9 +682,7 @@ prefs_load :: proc() {
 }
 
 pref_set :: proc(key, value: string) {
-	if !app.bare {
-		db.pref_set(key, value)
-	}
+	if !app.bare do db.pref_set(key, value)
 }
 
 open_dashboard :: proc() {
@@ -745,9 +703,7 @@ open_dashboard :: proc() {
 
 	// Each project's card draws its first frame, live.
 	for project in app.projects {
-		if project.cover == 0 {
-			continue
-		}
+		if project.cover == 0 do continue
 
 		{
 			context.allocator = design_alloc()
@@ -790,15 +746,11 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	wanted_page := app.project.page
-	if page != 0 {
-		wanted_page = page
-	}
+	if page != 0 do wanted_page = page
 
 	target_page := app.pages[0].id
 	for existing_page in app.pages {
-		if existing_page.id == wanted_page {
-			target_page = existing_page.id
-		}
+		if existing_page.id == wanted_page do target_page = existing_page.id
 	}
 
 	app.screen = .Editor
@@ -848,9 +800,7 @@ open_page :: proc(page: i64) {
 
 	hold_names(app.designs, true)
 	wait_ms := CARDS_WAIT_MS
-	if seen {
-		wait_ms = CARDS_REVISIT_MS
-	}
+	if seen do wait_ms = CARDS_REVISIT_MS
 
 	ready: bool
 	{
@@ -868,9 +818,7 @@ open_page :: proc(page: i64) {
 
 	camera: [3]f64
 	for existing_page in app.pages {
-		if existing_page.id == page {
-			camera = existing_page.camera
-		}
+		if existing_page.id == page do camera = existing_page.camera
 	}
 
 	if camera.z > 0 {
@@ -909,9 +857,7 @@ FIT_PADDING :: 64
 fit_guess :: proc() {
 	size := [2]f64{FIT_GUESS_W, FIT_GUESS_H}
 	for frame in app.frames {
-		if !frame.card.ok {
-			continue
-		}
+		if !frame.card.ok do continue
 
 		card_box := frame.card.geometry.box
 		size = {f64(card_box.w), f64(card_box.h)}
@@ -954,20 +900,14 @@ fit_guess :: proc() {
 }
 
 fit_settle :: proc() {
-	if !app.fit_pending {
-		return
-	}
+	if !app.fit_pending do return
 
 	for frame in app.frames {
-		if frame.card_wait {
-			return
-		}
+		if frame.card_wait do return
 	}
 
 	app.fit_pending = false
-	if cam_now() == app.camera_before_fit {
-		fit_view()
-	}
+	if cam_now() == app.camera_before_fit do fit_view()
 }
 
 fit_view :: proc(glide := true) {
@@ -988,9 +928,7 @@ fit_view :: proc(glide := true) {
 	render.state.css_h = platform.state.h
 	render.state.dirty = true
 
-	if glide && !app.bare {
-		glide_from(before, FIT_GLIDE_S)
-	}
+	if glide && !app.bare do glide_from(before, FIT_GLIDE_S)
 }
 
 canvas_size :: proc() -> (f32, f32) {
@@ -1004,9 +942,7 @@ save_camera_now :: proc() {
 	}
 
 	camera := [3]f64{render.state.camera.x, render.state.camera.y, render.state.camera.zoom}
-	if camera == app.saved_camera {
-		return
-	}
+	if camera == app.saved_camera do return
 
 	db.save_camera(app.page, camera)
 	for &page in app.pages {
@@ -1054,9 +990,7 @@ toggle_selected :: proc(id: string) {
 
 is_selected :: proc(id: string) -> bool {
 	for selected_id in app.selection {
-		if selected_id == id {
-			return true
-		}
+		if selected_id == id do return true
 	}
 
 	return false
@@ -1082,9 +1016,7 @@ prune_selection :: proc() {
 // Changes nest: the outermost commit saves them all as one undo step.
 tx_begin :: proc() {
 	app.change_depth += 1
-	if app.change_depth > 1 {
-		return
-	}
+	if app.change_depth > 1 do return
 
 	outside_refresh()
 
@@ -1107,9 +1039,7 @@ tx_begin :: proc() {
 // Remembers frame id as it is before the change touches it.
 tx_touch :: proc(id: i64) {
 	for snap in app.open_change.before {
-		if snap.id == id {
-			return
-		}
+		if snap.id == id do return
 	}
 
 	append(&app.open_change.before, snap_of(&app.open_change, id))
@@ -1155,14 +1085,10 @@ clone_stored :: proc(
 }
 
 tx_commit :: proc() {
-	if app.change_depth == 0 {
-		return
-	}
+	if app.change_depth == 0 do return
 
 	app.change_depth -= 1
-	if app.change_depth > 0 {
-		return
-	}
+	if app.change_depth > 0 do return
 
 	// Edits run with the designs' allocator; the history and app state must not.
 	context.allocator = runtime.default_allocator()
@@ -1210,9 +1136,7 @@ tx_commit :: proc() {
 	db.begin()
 
 	for snap in app.open_change.before {
-		if !snap.exists {
-			continue
-		}
+		if !snap.exists do continue
 
 		rev, ok := db.frame_rev(snap.id)
 		if ok && rev == snap.rev {
@@ -1283,9 +1207,7 @@ after_change :: proc(files: map[i64]bool) {
 }
 
 change_free :: proc(change: ^Change) {
-	if change.arena != nil {
-		arena.destroy(change.arena)
-	}
+	if change.arena != nil do arena.destroy(change.arena)
 
 	change^ = {}
 }
@@ -1323,18 +1245,14 @@ apply_snaps :: proc(snaps: []Snap, current: []Snap = nil) -> bool {
 		frame := find_design(designs, snap.id)
 
 		if !snap.exists {
-			if frame != nil {
-				drop_design(designs, snap.id)
-			}
+			if frame != nil do drop_design(designs, snap.id)
 
 			db.delete_frame(snap.id)
 			continue
 		}
 
 		fresh := frame == nil
-		if fresh {
-			frame = new(Design)
-		}
+		if fresh do frame = new(Design)
 
 		frame^ = {
 			id       = snap.id,
@@ -1346,9 +1264,7 @@ apply_snaps :: proc(snaps: []Snap, current: []Snap = nil) -> bool {
 			kind     = strings.clone(snap.kind),
 			parent   = snap.parent,
 		}
-		if fresh {
-			add_design(designs, frame)
-		}
+		if fresh do add_design(designs, frame)
 
 		frame.loaded = true
 		frame.stored.html = strings.clone(snap.stored.html)
@@ -1366,9 +1282,7 @@ apply_snaps :: proc(snaps: []Snap, current: []Snap = nil) -> bool {
 undo :: proc() {
 	end_text_edit()
 	outside_refresh()
-	if len(app.undo) == 0 {
-		return
-	}
+	if len(app.undo) == 0 do return
 
 	change := pop(&app.undo)
 	page_project, _ := db.page_project(change.page)
@@ -1395,9 +1309,7 @@ undo :: proc() {
 redo :: proc() {
 	end_text_edit()
 	outside_refresh()
-	if len(app.redo) == 0 {
-		return
-	}
+	if len(app.redo) == 0 do return
 
 	change := pop(&app.redo)
 	page_project, _ := db.page_project(change.page)
@@ -1430,9 +1342,7 @@ history_clash :: proc(change: ^Change, verb: string) {
 }
 
 end_text_edit :: proc() {
-	if !render.state.text_edit.active {
-		return
-	}
+	if !render.state.text_edit.active do return
 
 	commit_text_edit()
 	render.text_edit_stop()
@@ -1465,9 +1375,7 @@ outside_changes :: proc() -> bool {
 	editing_text := dui_typing() || render.state.text_edit.active
 	user_busy :=
 		editing_text || app.change_depth > 0 || platform.state.down || dialog_state.kind != .None
-	if user_busy {
-		return false
-	}
+	if user_busy do return false
 
 	app.db_version = data_version
 	defer outside_clear()
@@ -1532,13 +1440,19 @@ reload_page :: proc() {
 		drawn_deps_before[frame.id] = slice.clone(frame.drawn_deps, tick_alloc())
 	}
 	was_empty := len(app.frames) == 0
-	theme_before := app.designs.theme_rev if app.designs != nil else -1
-	themed_before := app.designs.library.theme != nil if app.designs != nil else false
+
+	theme_before: i64 = -1
+	had_theme := false
+	if app.designs != nil {
+		theme_before = app.designs.theme_rev
+		had_theme = app.designs.library.theme != nil
+	}
 
 	load_project_designs(app.project.id)
 
-	if app.designs.theme_rev != theme_before ||
-	   (app.designs.library.theme != nil) != themed_before {
+	has_theme := app.designs.library.theme != nil
+	theme_changed := app.designs.theme_rev != theme_before || has_theme != had_theme
+	if theme_changed {
 		for frame in app.frames {
 			diff.content[frame.id] = true
 		}
@@ -1564,21 +1478,21 @@ reload_page :: proc() {
 	} else if diff.names {
 		hold_names(app.designs, true)
 		for frame in app.frames {
-			old_deps, had := drawn_deps_before[frame.id]
-			render.flash_armed = had && (diff.files[frame.id] || content_of(diff, old_deps))
+			old_deps, had_before := drawn_deps_before[frame.id]
+			render.flash_armed = had_before && (diff.files[frame.id] || content_of(diff, old_deps))
 			draw_frame(frame)
 		}
 		hold_names(app.designs, false)
 		render.flash_armed = false
 	} else {
 		for frame in app.frames {
-			old_deps, had := drawn_deps_before[frame.id]
-			if had && !diff.files[frame.id] && !content_of(diff, old_deps) {
+			old_deps, had_before := drawn_deps_before[frame.id]
+			if had_before && !diff.files[frame.id] && !content_of(diff, old_deps) {
 				frame.drawn_deps = slice.clone(old_deps, design_alloc())
 				continue
 			}
 
-			render.flash_armed = had
+			render.flash_armed = had_before
 			draw_frame(frame)
 			render.flash_armed = false
 		}
@@ -1600,9 +1514,7 @@ Outside_Diff :: struct {
 
 content_of :: proc(diff: Outside_Diff, ids: []i64) -> bool {
 	for id in ids {
-		if diff.content[id] {
-			return true
-		}
+		if diff.content[id] do return true
 	}
 
 	return false
@@ -1639,16 +1551,12 @@ outside_diff :: proc(rows: []db.Frame) -> Outside_Diff {
 		}
 
 		reordered := frame.position != row.position || frame.page != row.page
-		if reordered {
-			diff.order = true
-		}
+		if reordered do diff.order = true
 	}
 
 	if app.designs != nil {
 		for frame in app.designs.frames {
-			if seen[frame.id] {
-				continue
-			}
+			if seen[frame.id] do continue
 
 			diff.files[frame.id] = true
 			diff.content[frame.id] = true
@@ -1683,13 +1591,12 @@ outside_refresh :: proc() {
 	if data_version == app.db_version || data_version == app.outside_version {
 		return
 	}
+
 	app.outside_version = data_version
 
 	rows := db.project_frames(app.project.id, tick_alloc())
 	diff := outside_diff(rows[:])
-	if len(diff.files) == 0 {
-		return
-	}
+	if len(diff.files) == 0 do return
 
 	designs := app.designs
 	context.allocator = design_alloc()
@@ -1717,9 +1624,7 @@ outside_refresh :: proc() {
 		frame.position = row.position
 		frame.kind = strings.clone(row.kind)
 		frame.parent = row.parent
-		if !content_changed {
-			continue
-		}
+		if !content_changed do continue
 
 		frame.name = strings.clone(design.cap_name(row.name))
 		frame.rev = row.rev
@@ -1740,9 +1645,7 @@ outside_refresh :: proc() {
 
 	for i := len(designs.frames) - 1; i >= 0; i -= 1 {
 		id := designs.frames[i].id
-		if seen[id] {
-			continue
-		}
+		if seen[id] do continue
 
 		outside_note(id, true)
 		drop_design(designs, id)
@@ -1756,14 +1659,10 @@ outside_refresh :: proc() {
 	for spreading := true; spreading; {
 		spreading = false
 		for frame in designs.frames {
-			if stale[frame.id] {
-				continue
-			}
+			if stale[frame.id] do continue
 
 			for id in frame.uses {
-				if !stale[id] {
-					continue
-				}
+				if !stale[id] do continue
 
 				stale[frame.id] = true
 				spreading = true
@@ -1783,14 +1682,10 @@ outside_refresh :: proc() {
 prune_history :: proc(files: map[i64]bool) {
 	touches :: proc(change: Change, files: map[i64]bool) -> bool {
 		for snap in change.before {
-			if files[snap.id] {
-				return true
-			}
+			if files[snap.id] do return true
 		}
 		for snap in change.after {
-			if files[snap.id] {
-				return true
-			}
+			if files[snap.id] do return true
 		}
 
 		return false
@@ -1831,9 +1726,7 @@ open_link :: proc(url: string) {
 	params := strings.split(query, "&", tick_alloc())
 	for param in params {
 		key, _, value := strings.partition(param, "=")
-		if key != "frames" {
-			continue
-		}
+		if key != "frames" do continue
 
 		id_texts := strings.split(value, ",", tick_alloc())
 		for id_text in id_texts {
@@ -1857,9 +1750,7 @@ open_link :: proc(url: string) {
 		open_page(page)
 	}
 
-	if len(frame_keys) == 0 {
-		return
-	}
+	if len(frame_keys) == 0 do return
 
 	nav_leave()
 	select_only(..frame_keys[:])
@@ -1876,9 +1767,7 @@ go_to_component :: proc(component: i64, node: string) {
 	}
 
 	nav_leave()
-	if app.page != page {
-		open_page(page)
-	}
+	if app.page != page do open_page(page)
 
 	select_only(frame_key(component))
 	zoom_to_selection(max_zoom = 2)
@@ -1898,32 +1787,28 @@ open_bare :: proc(id: i64, crop: Maybe([4]f64) = nil) -> bool {
 	app.focus = true
 
 	index := frame_index(id)
-	if index < 0 {
-		return false
-	}
+	if index < 0 do return false
 
 	frame := app.frames[index]
-	if !read_design(app.designs, frame) {
-		return false
-	}
+	if !read_design(app.designs, frame) do return false
 
 	// A frame that fits its content keeps the size it last had (data-width) only unexpanded.
 	expanded_doc := design.expand_frame(frame.doc, &app.designs.library)
 	size := design.frame_size(expanded_doc)
-	last := design.frame_size(frame.doc)
+	stored_size := design.frame_size(frame.doc)
 
 	width: f64 = BARE_DEFAULT_W
 	if size.w > 0 {
 		width = size.w
-	} else if last.w > 0 {
-		width = last.w
+	} else if stored_size.w > 0 {
+		width = stored_size.w
 	}
 
 	height: f64 = BARE_DEFAULT_H
 	if size.h > 0 {
 		height = size.h
-	} else if last.h > 0 {
-		height = last.h
+	} else if stored_size.h > 0 {
+		height = stored_size.h
 	}
 
 	if box, cropped := crop.?; cropped {

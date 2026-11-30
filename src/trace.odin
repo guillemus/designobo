@@ -77,14 +77,10 @@ trace_init :: proc() {
 		return
 	}
 	path := os.get_env("DESIGNOBO_TRACE", context.temp_allocator)
-	if path == "" {
-		return
-	}
+	if path == "" do return
 
 	trace_file = libc.fopen(strings.clone_to_cstring(path, context.temp_allocator), "w")
-	if trace_file == nil {
-		return
-	}
+	if trace_file == nil do return
 
 	render.probe_start()
 	prof.start()
@@ -98,9 +94,7 @@ trace_step :: proc(index: int, step: string) {
 	when !DESIGNOBO_TRACE {
 		return
 	}
-	if trace_file == nil {
-		return
-	}
+	if trace_file == nil do return
 
 	started_ms := render.real_ms()
 	trace_write(fmt.tprintf("step\t%.3f\t%d\t%d\t%s\n", wall_ms(), index, prof.footprint(), step))
@@ -111,9 +105,7 @@ trace_frame :: proc(start: f64, step_ms, frame_ms: f64) {
 	when !DESIGNOBO_TRACE {
 		return
 	}
-	if trace_file == nil {
-		return
-	}
+	if trace_file == nil do return
 
 	started_ms := render.real_ms()
 	stats := render.state.stats
@@ -137,9 +129,7 @@ trace_visit :: proc(page: i64) {
 	when !DESIGNOBO_TRACE {
 		return
 	}
-	if trace_file == nil {
-		return
-	}
+	if trace_file == nil do return
 
 	started_ms := render.real_ms()
 	trace.visit += 1
@@ -182,9 +172,7 @@ trace_probe :: proc() {
 	when !DESIGNOBO_TRACE {
 		return
 	}
-	if trace_file == nil {
-		return
-	}
+	if trace_file == nil do return
 
 	started_ms := render.real_ms()
 	defer trace.spent += render.real_ms() - started_ms
@@ -210,9 +198,7 @@ trace_probe :: proc() {
 
 	live := make(map[i32]bool, len(render.state.cache.refs), context.temp_allocator)
 	for ref in render.state.cache.refs {
-		if ref.entry >= 0 {
-			live[ref.slot] = true
-		}
+		if ref.entry >= 0 do live[ref.slot] = true
 	}
 
 	for note in render.probe.notes {
@@ -226,9 +212,7 @@ trace_probe :: proc() {
 		}
 
 		probed := note
-		if live[probed.slot] {
-			probed.kind = .Live
-		}
+		if live[probed.slot] do probed.kind = .Live
 
 		x := probed.rect.x * reuse_transform[0] + reuse_transform[1]
 		y := probed.rect.y * reuse_transform[0] + reuse_transform[2]
@@ -236,15 +220,11 @@ trace_probe :: proc() {
 		h := probed.rect.h * reuse_transform[0]
 		outside_view :=
 			x >= view_x + view_w || y >= view_y + view_h || x + w <= view_x || y + h <= view_y
-		if outside_view {
-			continue
-		}
+		if outside_view do continue
 
 		id := trace_id(render.frame_id(drawn_frame))
 		traced_screen := trace_screen(id)
-		if traced_screen == nil {
-			continue
-		}
+		if traced_screen == nil do continue
 
 		offset_x := x + w / 2 - center_x
 		offset_y := y + h / 2 - center_y
@@ -311,9 +291,7 @@ trace_probe :: proc() {
 		trace_gaps(view_x, view_y, view_w, view_h, pixel_ratio)
 	}
 
-	if len(trace.newly_drawn) > 0 {
-		trace_firsts()
-	}
+	if len(trace.newly_drawn) > 0 do trace_firsts()
 }
 
 @(private = "file")
@@ -392,9 +370,7 @@ trace_firsts :: proc() {
 
 @(private = "file")
 bit :: proc(on: bool) -> int {
-	if on {
-		return 1
-	}
+	if on do return 1
 
 	return 0
 }
@@ -403,9 +379,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 	when !DESIGNOBO_TRACE {
 		return
 	}
-	if trace_file == nil {
-		return
-	}
+	if trace_file == nil do return
 
 	end := render.real_ms()
 	wait := f64(render.probe.wait_us - trace.wait_us) / 1000
@@ -430,9 +404,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 
 	if trace.ticks % TRACE_PICTURE_EVERY == 0 {
 		pictured := 0
-		if app.screen == .Editor {
-			pictured = render.probe_pictured()
-		}
+		if app.screen == .Editor do pictured = render.probe_pictured()
 		trace.pictured = pictured
 	}
 

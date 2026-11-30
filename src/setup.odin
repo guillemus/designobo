@@ -62,9 +62,7 @@ setup_real :: proc(path: string) -> string {
 	resolved_buf: [SETUP_PATH_MAX]u8
 	path_cstring := strings.clone_to_cstring(path, context.temp_allocator)
 	resolved := posix.realpath(path_cstring, raw_data(resolved_buf[:]))
-	if resolved == nil {
-		return ""
-	}
+	if resolved == nil do return ""
 
 	return strings.clone_from_cstring(resolved)
 }
@@ -79,9 +77,7 @@ setup_exe :: proc() -> string {
 		}
 
 		cached = setup_real(path)
-		if cached == "" {
-			cached = path
-		}
+		if cached == "" do cached = path
 	}
 
 	return cached
@@ -235,9 +231,7 @@ setup_agent_path :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
 
 setup_agent_linked :: proc(paths: Setup_Paths, agent: Setup_Agent) -> bool {
 	path := setup_agent_path(paths, agent)
-	if !setup_is_link(path) {
-		return false
-	}
+	if !setup_is_link(path) do return false
 
 	target := setup_real(path)
 	return target != "" && target == setup_real(paths.skill_dir)
@@ -253,15 +247,11 @@ setup_agent_state :: proc(paths: Setup_Paths, agent: Setup_Agent) -> Setup_Agent
 }
 
 setup_link_agent :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
-	if setup_agent_linked(paths, agent) {
-		return ""
-	}
+	if setup_agent_linked(paths, agent) do return ""
 
 	path := setup_agent_path(paths, agent)
 	shown := setup_tilde(paths, path)
-	if os.exists(path) {
-		return fmt.aprintf("%s already exists", shown)
-	}
+	if os.exists(path) do return fmt.aprintf("%s already exists", shown)
 
 	dir, _ := os.split_path(path)
 	if !setup_dir(dir) || !setup_symlink(paths.skill_dir, path) {
@@ -272,9 +262,7 @@ setup_link_agent :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
 }
 
 setup_unlink_agent :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
-	if !setup_agent_linked(paths, agent) {
-		return ""
-	}
+	if !setup_agent_linked(paths, agent) do return ""
 
 	path := setup_agent_path(paths, agent)
 	path_cstring := strings.clone_to_cstring(path, context.temp_allocator)
@@ -288,9 +276,7 @@ setup_unlink_agent :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
 setup_on_path :: proc(paths: Setup_Paths) -> bool {
 	path_variable := os.get_env("PATH", context.allocator)
 	for part in strings.split(path_variable, ":") {
-		if part == paths.bin_dir {
-			return true
-		}
+		if part == paths.bin_dir do return true
 	}
 
 	configs := [?]string {

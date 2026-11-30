@@ -78,9 +78,7 @@ zone_end :: proc(name: string) {
 }
 
 zone_add :: proc(name: string, start_ns, end_ns: u64) {
-	if !on() {
-		return
-	}
+	if !on() do return
 
 	track := my_track
 	if track == nil {

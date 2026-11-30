@@ -50,9 +50,7 @@ resize_node :: proc(id: string, x, y, w, h: f64, edges: Snap_Edges) -> bool {
 // A veil of the canvas background that breathes over each node in state.saving, which reads as the
 // node fading while the server works.
 draw_saving :: proc() {
-	if len(state.saving) == 0 {
-		return
-	}
+	if len(state.saving) == 0 do return
 
 	phase := f32(math.sin(host_now() / SAVING_PERIOD_MS * 2 * math.PI))
 	veil := with_alpha(state.background, 0.32 + 0.14 * phase)

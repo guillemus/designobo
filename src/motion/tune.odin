@@ -22,9 +22,7 @@ current_tunes: ^Tunes = &fallback_tunes
 
 use_tunes :: proc(tunes: ^Tunes) {
 	current_tunes = &fallback_tunes
-	if tunes != nil {
-		current_tunes = tunes
-	}
+	if tunes != nil do current_tunes = tunes
 }
 
 tune :: proc(name: string, default: f32) -> f32 {
@@ -74,9 +72,7 @@ tune_parse :: proc(tunes: ^Tunes, source: string) {
 		setting = strings.trim_space(setting)
 
 		name_end := strings.index_any(setting, "= \t")
-		if name_end <= 0 {
-			continue
-		}
+		if name_end <= 0 do continue
 
 		value_text := strings.trim_left(setting[name_end:], "= \t")
 		value := strconv.parse_f32(value_text) or_continue
@@ -91,6 +87,7 @@ tune_missing :: proc(tunes: ^Tunes, allocator := context.temp_allocator) -> stri
 		if knob.name in tunes.values {
 			continue
 		}
+
 		fmt.sbprintf(&builder, "%-20s = %s\n", knob.name, number(knob.default))
 	}
 

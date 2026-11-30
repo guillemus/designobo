@@ -22,20 +22,18 @@ font_file_info :: proc(bytes: []u8, allocator := context.allocator) -> (Font_Inf
 	SFNT_HEADER_SIZE :: 12
 
 	info: Font_Info
-	if len(bytes) < SFNT_HEADER_SIZE {
-		return info, false
-	}
+	if len(bytes) < SFNT_HEADER_SIZE do return info, false
 
 	library: ft.FT_Library
-	if ft.FT_Init_FreeType(&library) != 0 {
-		return info, false
-	}
+	if ft.FT_Init_FreeType(&library) != 0 do return info, false
+
 	defer ft.FT_Done_FreeType(library)
 
 	face: ft.FT_Face
 	if ft.FT_New_Memory_Face(library, raw_data(bytes), c.long(len(bytes)), 0, &face) != 0 {
 		return info, false
 	}
+
 	defer ft.FT_Done_Face(face)
 
 	return face_info(library, face, allocator)
@@ -59,9 +57,7 @@ face_info :: proc(
 
 	family := strings.trim_space(string(face.family_name))
 	info.family = strings.clone(family, allocator)
-	if info.family == "" {
-		return info, false
-	}
+	if info.family == "" do return info, false
 
 	info.italic = face.style_flags & FT_STYLE_FLAG_ITALIC != 0
 	info.weight = 400
@@ -115,24 +111,22 @@ font_faces :: proc(bytes: []u8, allocator := context.allocator) -> [dynamic]Font
 	faces := make([dynamic]Font_Info, allocator)
 
 	library: ft.FT_Library
-	if ft.FT_Init_FreeType(&library) != 0 {
-		return faces
-	}
+	if ft.FT_Init_FreeType(&library) != 0 do return faces
+
 	defer ft.FT_Done_FreeType(library)
 
 	count := 1
 	for index := 0; index < count; index += 1 {
 		face: ft.FT_Face
-		if ft.FT_New_Memory_Face(
-			   library,
-			   raw_data(bytes),
-			   c.long(len(bytes)),
-			   c.long(index),
-			   &face,
-		   ) !=
-		   0 {
-			break
-		}
+		status := ft.FT_New_Memory_Face(
+			library,
+			raw_data(bytes),
+			c.long(len(bytes)),
+			c.long(index),
+			&face,
+		)
+		if status != 0 do break
+
 		count = int(face.num_faces)
 		info, ok := face_info(library, face, allocator)
 		ft.FT_Done_Face(face)
@@ -151,6 +145,7 @@ collection_font :: proc(bytes: []u8, index: int, allocator := context.allocator)
 		if at + 4 > len(bytes) {
 			return -1
 		}
+
 		return(
 			int(bytes[at]) << 24 |
 			int(bytes[at + 1]) << 16 |
@@ -168,6 +163,7 @@ collection_font :: proc(bytes: []u8, index: int, allocator := context.allocator)
 	if len(bytes) < 12 || string(bytes[:4]) != "ttcf" {
 		return nil
 	}
+
 	font_count := read_u32(bytes, 8)
 	if index < 0 || index >= font_count {
 		return nil
@@ -177,6 +173,7 @@ collection_font :: proc(bytes: []u8, index: int, allocator := context.allocator)
 	if start < 0 || start + 12 > len(bytes) {
 		return nil
 	}
+
 	table_count := int(bytes[start + 4]) << 8 | int(bytes[start + 5])
 	header_size := 12 + table_count * 16
 	if start + header_size > len(bytes) {
@@ -191,6 +188,7 @@ collection_font :: proc(bytes: []u8, index: int, allocator := context.allocator)
 		if offset < 0 || length < 0 || offset + length > len(bytes) {
 			return nil
 		}
+
 		total += (length + 3) & ~int(3)
 	}
 

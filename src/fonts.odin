@@ -65,9 +65,8 @@ fonts_init :: proc() {
 	fonts.cached = make(map[string]bool, runtime.heap_allocator())
 
 	render.host.font_bytes = proc(key: string) -> []u8 {
-		if strings.has_prefix(key, INSTALLED_KEY) {
-			return installed_bytes(key)
-		}
+		if strings.has_prefix(key, INSTALLED_KEY) do return installed_bytes(key)
+
 		return db.font_bytes(key, runtime.heap_allocator())
 	}
 }
@@ -79,9 +78,7 @@ font_key :: proc(
 	allocator := context.temp_allocator,
 ) -> string {
 	style := "n"
-	if italic {
-		style = "i"
-	}
+	if italic do style = "i"
 
 	return fmt.aprintf("%s/%s/%d/%s", kind, family, weight, style, allocator = allocator)
 }
@@ -171,9 +168,8 @@ custom_wght :: proc(faces: []Custom_Face) -> []f64 {
 
 install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 	info, ok := render.font_file_info(bytes, context.temp_allocator)
-	if !ok {
-		return "", "isn't a font file (TTF or OTF)"
-	}
+	if !ok do return "", "isn't a font file (TTF or OTF)"
+
 	if strings.contains(info.family, "/") {
 		return "", "has a family name with a slash"
 	}
@@ -206,17 +202,13 @@ font_uses :: proc(project: i64, family: string) -> int {
 	wanted := strings.to_lower(family, context.temp_allocator)
 	uses := 0
 	for frame_id in db.frames_placing(project, family, context.temp_allocator) {
-		html, ok := db.frame_html(frame_id, context.temp_allocator)
-		if !ok {
-			continue
-		}
+		html := db.frame_html(frame_id, context.temp_allocator) or_continue
 
 		rest := strings.to_lower(html, context.temp_allocator)
 		for {
 			at := strings.index(rest, "font")
-			if at < 0 {
-				break
-			}
+			if at < 0 do break
+
 			rest = rest[at + len("font"):]
 			if !strings.has_prefix(rest, ":") && !strings.has_prefix(rest, "-family:") {
 				continue
@@ -240,12 +232,8 @@ google_face_key :: proc(font: design.Font, weight: int) -> string {
 }
 
 nearest_weight :: proc(available: []int, want: int) -> int {
-	if len(available) == 0 {
-		return want
-	}
-	if slice.contains(available, want) {
-		return want
-	}
+	if len(available) == 0 do return want
+	if slice.contains(available, want) do return want
 
 	sorted := slice.clone(available, context.temp_allocator)
 	slice.sort(sorted)
@@ -267,22 +255,19 @@ nearest_weight :: proc(available: []int, want: int) -> int {
 				return weight
 			}
 		}
-		if below >= 0 {
-			return below
-		}
+		if below >= 0 do return below
+
 		return above
 	}
 
 	if want < 400 {
-		if below >= 0 {
-			return below
-		}
+		if below >= 0 do return below
+
 		return above
 	}
 
-	if above >= 0 {
-		return above
-	}
+	if above >= 0 do return above
+
 	return below
 }
 
@@ -353,9 +338,7 @@ font_source :: proc(
 	use_italic := italic && len(font.italics) > 0
 
 	available := font.weights
-	if use_italic {
-		available = font.italics
-	}
+	if use_italic do available = font.italics
 
 	chosen_weight := nearest_weight(available, int(weight))
 	key = font_key("google", font.family, chosen_weight, use_italic)
@@ -366,9 +349,7 @@ font_source :: proc(
 	family_query, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
 
 	italic_axis := 0
-	if use_italic {
-		italic_axis = 1
-	}
+	if use_italic do italic_axis = 1
 
 	url := fmt.tprintf(
 		"https://fonts.googleapis.com/css2?family=%s:ital,wght@%d,%d",
@@ -386,9 +367,7 @@ FONT_PREVIEW :: "preview/"
 preview_source :: proc(name: string) -> (key: string, synth: bool, ok: bool) {
 	font := design.lookup_google_font(name) or_return
 	key = strings.concatenate({FONT_PREVIEW, font.family}, context.temp_allocator)
-	if font_cached(key) {
-		return key, false, true
-	}
+	if font_cached(key) do return key, false, true
 
 	family_query, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
 	url := fmt.tprintf(
@@ -411,9 +390,7 @@ sample_key :: proc(font: design.Font, weight: int) -> string {
 sample_source :: proc(name: string, weight: i32) -> (key: string, synth: bool, ok: bool) {
 	font := design.lookup_google_font(name) or_return
 	key = sample_key(font, int(weight))
-	if font_cached(key) {
-		return key, false, true
-	}
+	if font_cached(key) do return key, false, true
 
 	family_query, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
 	text := strings.concatenate({font.family, FONT_SAMPLE_TEXT}, context.temp_allocator)
@@ -430,9 +407,7 @@ sample_source :: proc(name: string, weight: i32) -> (key: string, synth: bool, o
 previews_pending :: proc() -> int {
 	pending := 0
 	for key in fonts.queued {
-		if strings.has_prefix(key, FONT_PREVIEW) {
-			pending += 1
-		}
+		if strings.has_prefix(key, FONT_PREVIEW) do pending += 1
 	}
 	return pending
 }
@@ -461,12 +436,9 @@ url_escape :: proc(text: string) -> string {
 }
 
 font_cached :: proc(key: string) -> bool {
-	if key in fonts.cached {
-		return true
-	}
-	if !db.font_exists(key) {
-		return false
-	}
+	if key in fonts.cached do return true
+	if !db.font_exists(key) do return false
+
 	fonts.cached[strings.clone(key, runtime.heap_allocator())] = true
 	return true
 }
@@ -493,7 +465,9 @@ font_fetch :: proc(key, family, url: string) {
 		)
 		fonts.done, _ = chan.create(chan.Chan(Font_Done), FONT_DONE_CAPACITY, context.allocator)
 		for &worker, i in fonts.workers {
-			jobs := i < FONT_WORKERS ? fonts.jobs : fonts.preview_jobs
+			jobs := fonts.preview_jobs
+			if i < FONT_WORKERS do jobs = fonts.jobs
+
 			worker = thread.create_and_start_with_poly_data(
 				jobs,
 				font_worker,
@@ -507,7 +481,10 @@ font_fetch :: proc(key, family, url: string) {
 		family = strings.clone(family),
 		url    = strings.clone(url),
 	}
-	jobs := strings.has_prefix(key, FONT_PREVIEW) ? fonts.preview_jobs : fonts.jobs
+
+	jobs := fonts.jobs
+	if strings.has_prefix(key, FONT_PREVIEW) do jobs = fonts.preview_jobs
+
 	if !chan.try_send(jobs, job) {
 		delete(job.key)
 		delete(job.family)
@@ -551,33 +528,24 @@ font_worker :: proc(jobs: chan.Chan(Font_Job)) {
 }
 
 fetch_google_face :: proc(handle: ^curl.CURL, css_url: string) -> ([]u8, bool) {
-	if handle == nil {
-		return nil, false
-	}
+	if handle == nil do return nil, false
 
 	css, ok := http_get_on(handle, css_url)
-	if !ok {
-		return nil, false
-	}
+	if !ok do return nil, false
+
 	defer delete(css)
 
 	text := string(css)
 	url_start := strings.index(text, "url(")
-	if url_start < 0 {
-		return nil, false
-	}
+	if url_start < 0 do return nil, false
 
 	url_length := strings.index_byte(text[url_start:], ')')
-	if url_length < 0 {
-		return nil, false
-	}
+	if url_length < 0 do return nil, false
 
 	quoted_url := text[url_start + len("url("):url_start + url_length]
 	face_url := strings.trim(quoted_url, `"'`)
 	bytes, got := http_get_on(handle, face_url)
-	if !got {
-		return nil, false
-	}
+	if !got do return nil, false
 
 	if !is_sfnt(bytes) {
 		delete(bytes)
@@ -588,26 +556,20 @@ fetch_google_face :: proc(handle: ^curl.CURL, css_url: string) -> ([]u8, bool) {
 }
 
 is_sfnt :: proc(data: []u8) -> bool {
-	if len(data) < 12 {
-		return false
-	}
+	if len(data) < 12 do return false
 
 	tag := string(data[:4])
 	return tag == "\x00\x01\x00\x00" || tag == "OTTO" || tag == "true"
 }
 
 take_fonts :: proc() -> bool {
-	if !fonts.started {
-		return false
-	}
+	if !fonts.started do return false
 
 	done := make([dynamic]Font_Done, context.temp_allocator)
 	for result in chan.try_recv(fonts.done) {
 		append(&done, result)
 	}
-	if len(done) == 0 {
-		return false
-	}
+	if len(done) == 0 do return false
 
 	context.allocator = runtime.heap_allocator()
 

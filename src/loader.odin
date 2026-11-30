@@ -103,14 +103,10 @@ Loader :: struct {
 loader: Loader
 
 loader_ready :: proc() -> bool {
-	if loader.tried {
-		return loader.running
-	}
+	if loader.tried do return loader.running
 
 	loader.tried = true
-	if !db.can_share() {
-		return false
-	}
+	if !db.can_share() do return false
 
 	context.allocator = runtime.heap_allocator()
 	loader.pending = make([dynamic]i64)
@@ -135,9 +131,7 @@ loader_ready :: proc() -> bool {
 }
 
 loader_stop :: proc() {
-	if !loader.running {
-		return
-	}
+	if !loader.running do return
 
 	sync.lock(&loader.mutex)
 	loader.stop = true
@@ -154,17 +148,13 @@ loader_stop :: proc() {
 
 loader_can_parse :: proc(frame: ^Design) -> bool {
 	already_handled := frame.load_in_place || frame.loaded || frame.edited || frame.read != .Unread
-	if app.bare || already_handled {
-		return false
-	}
+	if app.bare || already_handled do return false
 
 	return loader_ready()
 }
 
 loader_reset :: proc() {
-	if !loader.running {
-		return
-	}
+	if !loader.running do return
 
 	sync.lock(&loader.mutex)
 	loader.generation += 1
@@ -188,9 +178,7 @@ loader_reset :: proc() {
 }
 
 loader_pending :: proc() -> bool {
-	if !loader.running {
-		return false
-	}
+	if !loader.running do return false
 
 	sync.lock(&loader.mutex)
 	defer sync.unlock(&loader.mutex)
@@ -204,9 +192,7 @@ loader_pending :: proc() -> bool {
 }
 
 loader_request :: proc(designs: ^Designs, ids: []i64) {
-	if !loader.running {
-		return
-	}
+	if !loader.running do return
 
 	new_index: ^Frame_Index
 	current_names_hash: i64
@@ -273,17 +259,13 @@ parsed_weight :: proc(parsed: ^Parsed) -> int {
 
 @(private = "file")
 parsed_unit_kind :: proc(parsed: ^Parsed) -> dui.Unit_Kind {
-	if parsed.view != nil {
-		return render.unit_view
-	}
+	if parsed.view != nil do return render.unit_view
 
 	return render.unit_install
 }
 
 loader_install :: proc(designs: ^Designs) {
-	if !loader.running {
-		return
-	}
+	if !loader.running do return
 
 	for {
 		sync.lock(&loader.mutex)
@@ -327,9 +309,7 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 
 	key := frame_key(frame.id)
 	slot := render.frame_slot(key)
-	if !render.frame_is_stub(slot) {
-		return
-	}
+	if !render.frame_is_stub(slot) do return
 
 	if parsed.view != nil {
 		if install_view(designs, frame, key, parsed) {
@@ -354,9 +334,7 @@ install_parsed :: proc(designs: ^Designs, parsed: ^Parsed) {
 	}
 
 	names_version: i64 = 0
-	if parsed.named {
-		names_version = parsed.names
-	}
+	if parsed.named do names_version = parsed.names
 
 	root := frame_root(frame, key)
 	root.version = view_version(parsed.deps[:], parsed.fonts, names_version)
@@ -452,9 +430,7 @@ index_build :: proc(designs: ^Designs, hash: i64) -> ^Frame_Index {
 		}
 		append(&index.by_key[entry.key], i)
 
-		if !entry.broken {
-			append(&names, entry.name)
-		}
+		if !entry.broken do append(&names, entry.name)
 	}
 
 	index.names = names[:]
@@ -481,14 +457,10 @@ clone :: proc(text: string) -> string {
 
 @(private = "file")
 index_release :: proc(index: ^Frame_Index) {
-	if index == nil {
-		return
-	}
+	if index == nil do return
 
 	index.ref_count -= 1
-	if index.ref_count > 0 {
-		return
-	}
+	if index.ref_count > 0 do return
 
 	render.bury_call(proc(data: rawptr) {
 			index := (^Frame_Index)(data)
@@ -517,9 +489,7 @@ parse_worker :: proc() {
 		for {
 			nothing_to_parse := len(loader.pending) == 0 || len(loader.done) >= LOAD_DONE_MAX
 			idle := !loader.stop && len(loader.cards) == 0 && nothing_to_parse
-			if !idle {
-				break
-			}
+			if !idle do break
 
 			sync.cond_wait(&loader.work, &loader.mutex)
 		}
@@ -538,9 +508,7 @@ parse_worker :: proc() {
 				generation = card_job.generation,
 				row = {frame = card_job.id},
 			}
-			if reader_open {
-				card_got = card_work(card_job)
-			}
+			if reader_open do card_got = card_work(card_job)
 
 			sync.lock(&loader.mutex)
 			loader.cards_busy -= 1
@@ -565,9 +533,7 @@ parse_worker :: proc() {
 		}
 		job.no_view = job.id in loader.no_view
 		loader.busy[job.id] = true
-		if job.index != nil {
-			job.index.ref_count += 1
-		}
+		if job.index != nil do job.index.ref_count += 1
 		sync.unlock(&loader.mutex)
 
 		parsed := parse_frame(job, reader_open && job.index != nil)
@@ -591,9 +557,7 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 	parsed.generation = job.generation
 	parsed.id = job.id
 	parsed.fonts = job.fonts
-	if !can_read {
-		return parsed
-	}
+	if !can_read do return parsed
 
 	parsed_allocator := virtual.arena_allocator(&parsed.arena)
 	context.allocator = parsed_allocator
@@ -628,9 +592,7 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 	ctx.reading[job.id] = true
 	stored_doc, ok := parse_stored(ctx, job.id)
 	delete_key(&ctx.reading, job.id)
-	if !ok {
-		return parsed
-	}
+	if !ok do return parsed
 
 	ctx.docs[job.id] = stored_doc
 	parsed.doc = design.expand_frame(stored_doc, &ctx.library)
@@ -647,9 +609,7 @@ read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
 
 	view_is_current :=
 		view.version == render.VIEW_VERSION && view.fonts == job.fonts && len(view.bytes) > 0
-	if !ok || !view_is_current {
-		return false
-	}
+	if !ok || !view_is_current do return false
 
 	parsed.view = make([]u8, len(view.bytes))
 	copy(parsed.view, view.bytes)
@@ -675,9 +635,7 @@ parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (design.Document, bool) {
 		next_id = row.next_id,
 	}
 	doc, err := design.load_stored(stored, &ctx.library)
-	if err != "" {
-		return {}, false
-	}
+	if err != "" do return {}, false
 
 	doc.root.name = design.cap_name(row.name)
 	return doc, true
@@ -686,9 +644,7 @@ parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (design.Document, bool) {
 @(private = "file")
 dep_add :: proc(ctx: ^Parse_Ctx, id, rev: i64) {
 	for dep in ctx.parsed.deps {
-		if dep[0] == id {
-			return
-		}
+		if dep[0] == id do return
 	}
 
 	append(&ctx.parsed.deps, [2]i64{id, rev})
@@ -742,17 +698,13 @@ lib_named :: proc(data: rawptr, key: string) -> []i64 {
 	ctx.parsed.named = true
 
 	frame_indices, ok := ctx.index.by_key[key]
-	if !ok {
-		return nil
-	}
+	if !ok do return nil
 
 	ids := make([dynamic]i64, 0, len(frame_indices))
-	for frame_idx in frame_indices {
-		entry := ctx.index.frames[frame_idx]
+	for i in frame_indices {
+		entry := ctx.index.frames[i]
 		dep_add(ctx, entry.id, entry.rev)
-		if !entry.broken {
-			append(&ids, entry.id)
-		}
+		if !entry.broken do append(&ids, entry.id)
 	}
 
 	return ids[:]

@@ -89,9 +89,7 @@ glyph_store_begin_frame :: proc(store: ^Glyph_Store) {
 
 glyph_store_upload :: proc(store: ^Glyph_Store) {
 	upload :: proc(which: i32, data: rawptr, elem_size, count: int, sent, buffer_cap: ^int) {
-		if count == sent^ {
-			return
-		}
+		if count == sent^ do return
 
 		if count > buffer_cap^ {
 			// A bigger buffer starts empty: send everything.
@@ -146,12 +144,8 @@ vector_glyph :: proc(
 	}
 
 	glyph_font := &state.fonts[font]
-	if glyph_font.state != .Ready {
-		return {}, false, false
-	}
-	if raster_budget_spent(dui.UNIT_GLYPH) {
-		return {}, false, true
-	}
+	if glyph_font.state != .Ready do return {}, false, false
+	if raster_budget_spent(dui.UNIT_GLYPH) do return {}, false, true
 
 	prof.zone("glyph curves")
 	start_time := host_now()
@@ -209,9 +203,7 @@ OUTLINE_FUNCS := ft.FT_Outline_Funcs {
 		decompose := (^Decompose)(user)
 		context = decompose.ctx
 
-		if decompose.open {
-			close_contour(decompose)
-		}
+		if decompose.open do close_contour(decompose)
 
 		point := [2]f32{f32(to.x), f32(to.y)} * decompose.scale
 		decompose.start = point
@@ -273,9 +265,7 @@ build_vector :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> Vecto
 		return {base = NO_VECTOR}
 	}
 
-	if decompose.open {
-		close_contour(&decompose)
-	}
+	if decompose.open do close_contour(&decompose)
 
 	if len(curves) == 0 {
 		resize(&store.curves, curves_start)
@@ -297,7 +287,8 @@ build_vector :: proc(store: ^Glyph_Store, outline: Outline, scale: f32) -> Vecto
 	}
 
 	MIN_EXTENT :: 1e-6
-	if bbox_max.x - bbox_min.x < MIN_EXTENT || bbox_max.y - bbox_min.y < MIN_EXTENT {
+	extent := bbox_max - bbox_min
+	if extent.x < MIN_EXTENT || extent.y < MIN_EXTENT {
 		resize(&store.curves, curves_start)
 		return {base = NO_VECTOR}
 	}
@@ -445,8 +436,6 @@ delete_font_keys :: proc(keyed: ^map[u64]$V, shift: u64, font: int) {
 			delete_key(keyed, key)
 		}
 
-		if key_count < len(keys) {
-			return
-		}
+		if key_count < len(keys) do return
 	}
 }

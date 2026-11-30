@@ -50,9 +50,7 @@ flash_changed :: proc(before: map[string]u64, next: ^Frame) {
 		}
 	}
 
-	if len(changed) == 0 {
-		return
-	}
+	if len(changed) == 0 do return
 
 	if len(changed) > FLASH_MAX_NODES {
 		clear(&changed)
@@ -166,9 +164,7 @@ node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
 
 // A fading tint and ring on each changed node; asks for frames until they are gone.
 draw_flashes :: proc() {
-	if len(flashes) == 0 {
-		return
-	}
+	if len(flashes) == 0 do return
 
 	now := host_now()
 	pixel_ratio := state.pixel_ratio
@@ -176,9 +172,7 @@ draw_flashes :: proc() {
 
 	for flash in flashes {
 		progress := (now - flash.start) / FLASH_MS
-		if progress >= 1 {
-			continue
-		}
+		if progress >= 1 do continue
 
 		flashes[kept] = flash
 		kept += 1
@@ -205,9 +199,7 @@ draw_flashes :: proc() {
 	state.batch.space = DEVICE_SPACE
 	resize(&flashes, kept)
 
-	if kept == 0 {
-		arena.reset(&flash_arena)
-	}
+	if kept == 0 do arena.reset(&flash_arena)
 
 	state.more_frames = true
 }

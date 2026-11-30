@@ -113,9 +113,7 @@ test_tag_close :: proc(t: ^testing.T) {
 @(test)
 test_box_prop_of :: proc(t: ^testing.T) {
 	for name, prop in BOX_PROP_NAMES {
-		if prop == .None {
-			continue
-		}
+		if prop == .None do continue
 
 		testing.expect_value(t, box_prop_of(name), prop)
 	}

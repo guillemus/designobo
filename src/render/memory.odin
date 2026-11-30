@@ -28,14 +28,10 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 
 		host_texture := host.textures[handle]
 		bytes_per_pixel := 1
-		if host_texture.format == TEX_RGBA8 {
-			bytes_per_pixel = 4
-		}
+		if host_texture.format == TEX_RGBA8 do bytes_per_pixel = 4
 
 		size := int(host_texture.w) * int(host_texture.h) * bytes_per_pixel
-		if with_mips {
-			return size * 4 / 3
-		}
+		if with_mips do return size * 4 / 3
 
 		return size
 	}
@@ -89,9 +85,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		}
 
 		tier_name := "frame previews detail"
-		if tier == .Base {
-			tier_name = "frame previews base"
-		}
+		if tier == .Base do tier_name = "frame previews base"
 		append(out, Mem_Line{"gpu", tier_name, tier_bytes, len(tier_pages)})
 	}
 	append(out, Mem_Line{"gpu", "preview instances", host.preview_cap, 1})

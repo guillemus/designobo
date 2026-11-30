@@ -21,9 +21,7 @@ store_frame :: proc(doc: Document, lib: ^Library) -> (Stored_Frame, string) {
 	if html == "" {
 		err: string
 		html, err = write_html(doc, doc.root.id, lib, true)
-		if err != "" {
-			return {}, err
-		}
+		if err != "" do return {}, err
 	} else {
 		root_span := doc.root.at
 		root_tag := html[root_span.start:root_span.open_end]
@@ -68,14 +66,10 @@ frame_card :: proc(head: string) -> (f64, f64, string) {
 	background: string
 
 	start := strings.index_byte(head, '<')
-	if start < 0 {
-		return width, height, background
-	}
+	if start < 0 do return width, height, background
 
 	end := tag_close(head, start + 1)
-	if end < 0 {
-		return width, height, background
-	}
+	if end < 0 do return width, height, background
 
 	tag := head[start:end + 1]
 
@@ -85,6 +79,7 @@ frame_card :: proc(head: string) -> (f64, f64, string) {
 		if ok && side >= 1 && side <= MAX_FRAME_SIDE {
 			return side
 		}
+
 		return fallback
 	}
 
@@ -116,6 +111,7 @@ card_side :: proc(el: ^Html_Node, attr: string, fallback: f64) -> f64 {
 	if ok && side >= 1 && side <= MAX_FRAME_SIDE {
 		return side
 	}
+
 	return fallback
 }
 
@@ -127,9 +123,7 @@ decls_of_attr :: proc(el: ^Html_Node) -> [dynamic]Decl {
 // keep_ids lets every element in el keep the id it is written with.
 keep_ids :: proc(parser: ^Document_Parser, el: ^Html_Node) {
 	for child := el.first_child; child != nil; child = child.next_sibling {
-		if child.type != .Element {
-			continue
-		}
+		if child.type != .Element do continue
 
 		if id, ok := html_attr(child, "id"); ok {
 			parser.reusable[id] = true

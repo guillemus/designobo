@@ -27,9 +27,7 @@ Grave_Call :: struct {
 grave: Grave
 
 bury :: proc(dead_arena: ^virtual.Arena) {
-	if dead_arena == nil {
-		return
-	}
+	if dead_arena == nil do return
 
 	grave_start()
 	sync.mutex_lock(&grave.mutex)
@@ -39,9 +37,7 @@ bury :: proc(dead_arena: ^virtual.Arena) {
 }
 
 bury_all :: proc(arenas: []^virtual.Arena) {
-	if len(arenas) == 0 {
-		return
-	}
+	if len(arenas) == 0 do return
 
 	grave_start()
 	sync.mutex_lock(&grave.mutex)
@@ -74,9 +70,7 @@ bury_ids :: proc(ids: map[string]Node_Ref) {
 
 @(private = "file")
 grave_start :: proc() {
-	if grave.started {
-		return
-	}
+	if grave.started do return
 
 	grave.started = true
 	grave.list = make([dynamic]^virtual.Arena, runtime.heap_allocator())

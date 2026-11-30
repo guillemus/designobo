@@ -32,9 +32,7 @@ NAV_MAX :: 50
 NAV_ARENA_LIMIT :: 64 << 10
 
 here :: proc() -> Place {
-	if app.screen == .Dashboard {
-		return {}
-	}
+	if app.screen == .Dashboard do return {}
 
 	camera := render.state.camera
 	place := Place {
@@ -98,9 +96,7 @@ nav_go :: proc(direction: int) {
 
 	for len(from_places) > 0 {
 		place := pop(from_places)
-		if !place_exists(place) {
-			continue
-		}
+		if !place_exists(place) do continue
 
 		append(to_places, here())
 		nav.inside += 1
@@ -122,9 +118,7 @@ nav_go :: proc(direction: int) {
 		render.camera_set_view(place.camera.x, place.camera.y, place.camera.z)
 
 		selected_ids := strings.split(place.selection, "\n", tick_alloc())
-		if place.selection == "" {
-			selected_ids = nil
-		}
+		if place.selection == "" do selected_ids = nil
 		select_only(..selected_ids)
 		prune_selection()
 
@@ -133,9 +127,7 @@ nav_go :: proc(direction: int) {
 }
 
 place_exists :: proc(place: Place) -> bool {
-	if place.project == 0 {
-		return true
-	}
+	if place.project == 0 do return true
 
 	project, ok := db.page_project(place.page)
 	return ok && project == place.project
@@ -152,9 +144,7 @@ nav_keys :: proc() {
 		return
 	}
 
-	if render.state.text_edit.active {
-		return
-	}
+	if render.state.text_edit.active do return
 
 	if take_key(.Left_Bracket, {.Cmd}) {
 		nav_go(-1)

@@ -162,9 +162,7 @@ editor_chrome :: proc() {
 
 	tool_rail()
 
-	if inspector_shown() {
-		right_panel()
-	}
+	if inspector_shown() do right_panel()
 
 	zoom_control()
 }
@@ -183,9 +181,7 @@ set_sidebar_hidden :: proc(hidden: bool) {
 	app.sidebar_hidden = hidden
 
 	pref_value := ""
-	if hidden {
-		pref_value = "1"
-	}
+	if hidden do pref_value = "1"
 	pref_set("sidebar_hidden", pref_value)
 }
 
@@ -195,9 +191,7 @@ home_button :: proc(size: f32) {
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
-	if dk_press(result) {
-		open_dashboard()
-	}
+	if dk_press(result) do open_dashboard()
 
 	box := dui.Box {
 		width     = dui.fixed(size),
@@ -266,9 +260,7 @@ view_toggle :: proc() {
 			is_focus_mode := i == 0
 			id := dui.make_id(ctx, #location(), u64(i))
 			result := dui.interact(ctx, id)
-			if dk_press(result) {
-				set_focus(is_focus_mode)
-			}
+			if dk_press(result) do set_focus(is_focus_mode)
 
 			active := app.focus == is_focus_mode
 			segment := dui.Box {
@@ -282,9 +274,7 @@ view_toggle :: proc() {
 				role      = .Button,
 				label     = mode,
 			}
-			if active {
-				segment.fill = theme.SELECTED
-			}
+			if active do segment.fill = theme.SELECTED
 
 			tone := look.Tone.Muted
 			weight := look.Weight.Medium
@@ -299,9 +289,7 @@ view_toggle :: proc() {
 			dui.leave(ctx)
 
 			tooltip := "Show the panels  F"
-			if is_focus_mode {
-				tooltip = "Hide the panels  F"
-			}
+			if is_focus_mode do tooltip = "Hide the panels  F"
 			dk_tooltip(tooltip, id)
 		}
 	}
@@ -311,9 +299,7 @@ set_focus :: proc(on: bool) {
 	app.focus = on
 
 	pref_value := ""
-	if on {
-		pref_value = "1"
-	}
+	if on do pref_value = "1"
 	pref_set("focus", pref_value)
 }
 
@@ -322,9 +308,7 @@ set_focus :: proc(on: bool) {
 project_name :: proc(max_w: f32) {
 	ctx := dui_host.ctx
 	name := app.project.name
-	if name == "" {
-		name = "Untitled project"
-	}
+	if name == "" do name = "Untitled project"
 
 	if panels.renaming {
 		if !panels.rename_started {
@@ -358,9 +342,7 @@ project_name :: proc(max_w: f32) {
 		}
 
 		blurred := panels.rename_started && !result.focused
-		if result.focused {
-			panels.rename_started = true
-		}
+		if result.focused do panels.rename_started = true
 		if result.submitted || blurred || cancel {
 			typed_name := strings.trim_space(strings.to_string(panels.rename_field))
 			if !cancel && typed_name != "" && typed_name != app.project.name {
@@ -393,17 +375,17 @@ project_name :: proc(max_w: f32) {
 		role      = .Button,
 		label     = "Project options",
 	}
-	if hot {
-		button.fill = theme.SURFACE_RAISED
-	}
+	if hot do button.fill = theme.SURFACE_RAISED
 	dui.enter_node(ctx, id, button)
 	_ = dk_label(name, {variant = .Compact, weight = .Semibold})
-	dk_icon(.Chevron_Down, hot ? theme.INK : theme.MUTED, 14)
+
+	chevron_ink := theme.MUTED
+	if hot do chevron_ink = theme.INK
+
+	dk_icon(.Chevron_Down, chevron_ink, 14)
 	dui.leave(ctx)
 
-	if dk_press(result) {
-		dui.toggle_menu(ctx, project_menu)
-	}
+	if dk_press(result) do dui.toggle_menu(ctx, project_menu)
 	if dui.menu(ctx, {}, {id = project_menu, anchor = id, width = 240}) {
 		if dui.menu_item(dui_host.ctx, "Rename project", {icon_svg = look.ICON_SVG[.Pencil]}) {
 			panels.renaming = true
@@ -430,9 +412,7 @@ left_panel :: proc() {
 	panel := floating_box(sidebar_rect())
 	panel.dir = .Column
 	panel.block_pointer = true
-	if page_dragging() {
-		panel.cursor = .Grabbing
-	}
+	if page_dragging() do panel.cursor = .Grabbing
 	dui.enter_node(ctx, dui.make_id(ctx, #location()), panel)
 	sidebar_head()
 
@@ -479,9 +459,7 @@ sidebar_head :: proc() {
 		}
 		_ = dui.leaf(ctx, {width = dui.grow()})
 
-		if panels.tab == .Pages {
-			new_page_button()
-		}
+		if panels.tab == .Pages do new_page_button()
 	}
 }
 
@@ -489,15 +467,11 @@ sidebar_head :: proc() {
 sidebar_tab :: proc(tab: Sidebar_Tab) {
 	ctx := dui_host.ctx
 	name := "Layers"
-	if tab == .Pages {
-		name = "Pages"
-	}
+	if tab == .Pages do name = "Pages"
 
 	id := dui.make_id(ctx, #location(), u64(tab))
 	result := dui.interact(ctx, id)
-	if dk_press(result) {
-		panels.tab = tab
-	}
+	if dk_press(result) do panels.tab = tab
 
 	active := panels.tab == tab
 	box := dui.Box {
@@ -537,26 +511,18 @@ EXPORT_SCALES :: [3]int{1, 2, 3}
 
 export_card :: proc() {
 	ctx := dui_host.ctx
-	if panels.export_scale == 0 {
-		panels.export_scale = 2
-	}
+	if panels.export_scale == 0 do panels.export_scale = 2
 
 	frames, selected := export_frames()
 	what := "Page"
-	if selected {
-		what = "Selection"
-	}
+	if selected do what = "Selection"
 	components := len(frames) > 0
 	for frame in frames {
 		components &&= panels.placed[frame.id]
 	}
 	noun := "frame"
-	if components {
-		noun = "component"
-	}
-	if len(frames) != 1 {
-		noun = tprintf("%ss", noun)
-	}
+	if components do noun = "component"
+	if len(frames) != 1 do noun = tprintf("%ss", noun)
 
 	sidebar := sidebar_rect()
 	card := floating_box({INSET, sidebar.y + sidebar.h + INSET, PANEL_W, EXPORT_H})
@@ -609,9 +575,7 @@ export_card :: proc() {
 	busy := export_running()
 	enabled := len(frames) > 0 && !busy
 	button_text := "Export"
-	if busy {
-		button_text = "Exporting…"
-	}
+	if busy do button_text = "Exporting…"
 
 	id := dui.make_id(ctx, #location())
 	result := dui.interact(ctx, id)
@@ -667,9 +631,7 @@ export_select :: proc(text, label: string, key := 0) -> bool {
 		role = .Button,
 		label = label,
 	}
-	if result.hovered {
-		box.fill = theme.SURFACE_PRESSED
-	}
+	if result.hovered do box.fill = theme.SURFACE_PRESSED
 	dui.enter_node(ctx, id, box)
 	_ = dk_label(text, {variant = .Label, weight = .Medium, tone = .Secondary})
 	dk_icon(.Chevron_Down, theme.MUTED, 14)
@@ -721,6 +683,9 @@ page_item :: proc(listed_page: db.Page, index: int) {
 	}
 
 	dragging := page_dragging()
+	cursor := dui.Cursor.Pointer
+	if dragging do cursor = .Grabbing
+
 	row := dui.Box {
 		dir = .Row,
 		width = dui.grow(),
@@ -730,7 +695,7 @@ page_item :: proc(listed_page: db.Page, index: int) {
 		align = .Center,
 		radius = theme.RADIUS_MD,
 		clickable = true,
-		cursor = dragging ? .Grabbing : .Pointer,
+		cursor = cursor,
 		role = .Group,
 		label = listed_page.name,
 		role_name = "page",
@@ -776,16 +741,15 @@ page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
 		open_page(listed_page.id)
 	}
 	options_menu := dui.sub_id(id, 1)
-	menu_open := dui.menu_open(ctx, options_menu) || dui.menu_open(ctx, dui.sub_id(id, 2))
+	context_menu := dui.sub_id(id, 2)
+	menu_open := dui.menu_open(ctx, options_menu) || dui.menu_open(ctx, context_menu)
 	hot := result.hovered && !dragging
 	_ = dk_label(listed_page.name, {variant = .Compact, width = dui.grow()})
 
 	if hot || menu_open {
 		options_id := dui.make_id(ctx, #location())
 		options := dui.interact(ctx, options_id)
-		if dk_press(options) {
-			dui.toggle_menu(ctx, options_menu)
-		}
+		if dk_press(options) do dui.toggle_menu(ctx, options_menu)
 
 		options_box := dui.Box {
 			width     = dui.fixed(24),
@@ -802,7 +766,11 @@ page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
 			options_box.fill = theme.FILL_STRONG
 		}
 		dui.enter_node(ctx, options_id, options_box)
-		dk_icon(.More, options.hovered ? theme.INK : theme.INK_SECONDARY)
+
+		more_ink := theme.INK_SECONDARY
+		if options.hovered do more_ink = theme.INK
+
+		dk_icon(.More, more_ink)
 		dui.leave(ctx)
 		if dui.menu(ctx, {}, {id = options_menu, anchor = options_id, width = 200}) {
 			page_menu_items(listed_page)
@@ -882,9 +850,7 @@ page_rename_field :: proc(listed_page: db.Page) {
 	panels.page_renaming = 0
 	panels.page_rename_started = false
 	new_name := strings.trim_space(strings.to_string(panels.page_field))
-	if cancel || new_name == "" {
-		return
-	}
+	if cancel || new_name == "" do return
 
 	db.rename_page(listed_page.id, new_name)
 	for &stored_page in app.pages {
@@ -901,6 +867,7 @@ page_ghost :: proc() {
 	if !dragging || drag.index >= len(app.pages) {
 		return
 	}
+
 	ghost := dui.Drag_Preview {
 		lift = {shadow = {offset = {0, 10}, blur = 24, color = look.shade(theme.BLACK, 120)}},
 		timing = {duration = PAGE_LIFT, ease = dui.Ease_Proc(page_lift_ease)},
@@ -989,9 +956,7 @@ layers_list :: proc() {
 	if dui.scroll(ctx, list, keys = .None) {
 		_, scroll_y, view := dk_scroll_at()
 		view_h := view.h
-		if view_h == 0 {
-			view_h = platform.state.h
-		}
+		if view_h == 0 do view_h = platform.state.h
 
 		first_visible := 0
 		search_end := len(panels.rows)
@@ -1040,9 +1005,7 @@ layers_list :: proc() {
 		}
 	}
 
-	if hovered_id != "" {
-		render.set_highlight_ids(0, hovered_id)
-	}
+	if hovered_id != "" do render.set_highlight_ids(0, hovered_id)
 }
 
 build_layer_rows :: proc() {
@@ -1057,7 +1020,7 @@ build_layer_rows :: proc() {
 	}
 
 	y: f32 = 0
-	buf: [32]u8
+	key_buffer: [32]u8
 
 	walk :: proc(frame_idx, slot, parent, depth: int, y: ^f32) {
 		drawn_frame := &render.state.frames[slot]
@@ -1074,9 +1037,7 @@ build_layer_rows :: proc() {
 
 			child_node := &drawn_frame.nodes[child]
 			has_children := child_node.end > u32(child) + 1
-			if !has_children {
-				continue
-			}
+			if !has_children do continue
 
 			child_id := render.str_get(drawn_frame, child_node.id)
 			if panels.expanded[child_id] {
@@ -1096,10 +1057,8 @@ build_layer_rows :: proc() {
 		append(&panels.rows, frame_ref)
 		y += FRAME_ROW_STEP
 
-		frame_key := frame_key_buf(buf[:], frame.id)
-		if !panels.expanded[frame_key] {
-			continue
-		}
+		frame_key := frame_key_buf(key_buffer[:], frame.id)
+		if !panels.expanded[frame_key] do continue
 
 		ref, ok := render.node_ref(frame_key)
 		if !ok || ref.node != 0 {
@@ -1119,8 +1078,8 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 
 	frame := app.frames[ref.frame]
 	if ref.node < 0 {
-		buf: [32]u8
-		frame_id := strings.clone(frame_key_buf(buf[:], frame.id), tick_alloc())
+		key_buffer: [32]u8
+		frame_id := strings.clone(frame_key_buf(key_buffer[:], frame.id), tick_alloc())
 		frame_icon := "frame"
 		if panels.placed[frame.id] {
 			frame_icon = "component"
@@ -1176,9 +1135,7 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 			center_frame(frame_of_node(row.id))
 		}
 
-		if render.state.text_edit.active {
-			end_text_edit()
-		}
+		if render.state.text_edit.active do end_text_edit()
 	}
 
 	box := dui.Box {
@@ -1218,9 +1175,7 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 
 		toggle_id := dui.make_id(ctx, #location())
 		toggle := dui.interact(ctx, toggle_id)
-		if dk_press(toggle) {
-			set_expanded(row.id, !expanded)
-		}
+		if dk_press(toggle) do set_expanded(row.id, !expanded)
 
 		toggle_box := dui.Box {
 			width     = dui.fixed(14),
@@ -1295,9 +1250,7 @@ expand_to :: proc(id: string) -> bool {
 	for {
 		ancestor_node := &drawn_frame.nodes[ancestor]
 		set_expanded(render.str_get(drawn_frame, ancestor_node.id), true)
-		if ancestor == 0 {
-			break
-		}
+		if ancestor == 0 do break
 
 		ancestor = int(ancestor_node.parent)
 	}
@@ -1414,20 +1367,14 @@ zoom_control :: proc() {
 	}
 	dui.leave(ctx)
 
-	if dk_press(result) {
-		dui.toggle_menu(ctx, zoom_menu)
-	}
+	if dk_press(result) do dui.toggle_menu(ctx, zoom_menu)
 	if dui.menu(
 		ctx,
 		{},
 		{id = zoom_menu, anchor = zoom_bar, width = 180, side = .Top, align = .End},
 	) {
-		if dui.menu_item(ctx, "Zoom to fit") {
-			fit_view()
-		}
-		if dui.menu_item(ctx, "Zoom to selection") {
-			zoom_to_selection()
-		}
+		if dui.menu_item(ctx, "Zoom to fit") do fit_view()
+		if dui.menu_item(ctx, "Zoom to selection") do zoom_to_selection()
 
 		dui.menu_separator(dui_host.ctx)
 		if dui.menu_item(ctx, "50%") {

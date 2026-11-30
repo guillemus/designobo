@@ -104,9 +104,7 @@ svg_release :: proc(id: int) {
 	svg := &state.svgs[id]
 	svg_forget_rasters(u64(id))
 
-	if svg.doc != nil {
-		resvg.free(svg.doc)
-	}
+	if svg.doc != nil do resvg.free(svg.doc)
 
 	delete_key(&state.svg_ids, svg.key)
 	delete(svg.key, state.allocator)
@@ -141,9 +139,7 @@ svg_forget_rasters :: proc(id: u64) {
 			delete_key(&cache.entries, key)
 		}
 
-		if key_count < len(keys) {
-			return
-		}
+		if key_count < len(keys) do return
 	}
 }
 
@@ -185,9 +181,7 @@ svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
 		}
 
 		fallback: ^Svg_Raster = nil
-		if has_latest {
-			fallback = latest
-		}
+		if has_latest do fallback = latest
 
 		return svg_draw_bands(svg, key, cached, fallback)
 	}
@@ -234,9 +228,7 @@ svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
 	}
 
 	page, x, y, allocated := shelf_alloc(&cache.shelf, raster_w, raster_h)
-	if !allocated {
-		return {}, false
-	}
+	if !allocated do return {}, false
 
 	shelf_page := &cache.pages[page]
 	shelf_page.last_frame = state.frame_index
@@ -269,9 +261,7 @@ svg_draw_bands :: proc(svg: ^Svg, key: u64, raster, latest: ^Svg_Raster) -> (Svg
 
 	for raster.rows < raster.h {
 		estimated_ms := svg.band_ms
-		if raster.band_ms > 0 {
-			estimated_ms = raster.band_ms
-		}
+		if raster.band_ms > 0 do estimated_ms = raster.band_ms
 
 		has_room := false
 		if estimated_ms > 0 {
@@ -284,9 +274,7 @@ svg_draw_bands :: proc(svg: ^Svg, key: u64, raster, latest: ^Svg_Raster) -> (Svg
 			)
 		}
 
-		if !has_room {
-			break
-		}
+		if !has_room do break
 
 		svg_draw_rows(svg, raster, band_rows)
 	}
@@ -387,9 +375,7 @@ svg_evict_big :: proc(need: int) {
 			}
 		}
 
-		if !found {
-			return
-		}
+		if !found do return
 
 		oldest_raster := cache.entries[oldest]
 		gpu_delete_texture(oldest_raster.texture)
@@ -406,9 +392,7 @@ svg_cache_begin_frame :: proc() {
 	cache := &state.svg_cache
 	if len(cache.entries) > MAX_ENTRIES {
 		for _, raster in cache.entries {
-			if raster.page < 0 {
-				gpu_delete_texture(raster.texture)
-			}
+			if raster.page < 0 do gpu_delete_texture(raster.texture)
 		}
 
 		clear(&cache.entries)
@@ -428,9 +412,7 @@ svg_cache_begin_frame :: proc() {
 	idle := make([dynamic]u64, 0, 64, context.temp_allocator)
 	for key, raster in cache.entries {
 		is_idle := raster.page < 0 && raster.last_frame + SVG_BIG_IDLE < state.frame_index
-		if is_idle {
-			append(&idle, key)
-		}
+		if is_idle do append(&idle, key)
 	}
 
 	for key in idle {
@@ -442,9 +424,7 @@ svg_cache_begin_frame :: proc() {
 }
 
 draw_svg :: proc(node: ^Node, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
-	if node.svg < 0 {
-		return
-	}
+	if node.svg < 0 do return
 
 	draw_svg_id(int(node.svg), box, clip_frame, opacity)
 }
@@ -465,9 +445,7 @@ draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {
 	raster_w, raster_h, exact := svg_raster_size(box.w, box.h)
 	raster, ok := svg_raster(id, raster_w, raster_h)
 
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	draw_rect := box
 	if state.recording && raster.w > 0 {

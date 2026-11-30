@@ -34,9 +34,7 @@ camera_zoom :: proc(factor, screen_x, screen_y: f64) {
 
 camera_fit_all :: proc(margin: f64) {
 	layout_dirty_frames()
-	if len(state.frames) == 0 {
-		return
-	}
+	if len(state.frames) == 0 do return
 
 	x0 := math.F64_MAX
 	y0 := math.F64_MAX
@@ -171,9 +169,7 @@ xform_mul :: #force_inline proc(a, b: Xform) -> Xform {
 xform_inverse :: proc(t: Xform) -> (inv: Xform, ok: bool) {
 	det := t.scale * t.scale_y - t.xy * t.yx
 
-	if abs(det) < 1e-12 {
-		return {}, false
-	}
+	if abs(det) < 1e-12 do return {}, false
 
 	inv = {
 		scale   = t.scale_y / det,
@@ -197,14 +193,10 @@ MAT2_IDENTITY :: Mat2{1, 0, 0, 1}
 // on the GPU, and local, a plain transform with one scale into that space. Drawing then works as
 // on a plain transform, with radii, strokes and text at their usual size.
 xform_split :: proc(t: Xform) -> (local: Xform, m: Mat2) {
-	if xform_plain(t) {
-		return t, MAT2_IDENTITY
-	}
+	if xform_plain(t) do return t, MAT2_IDENTITY
 
 	scale := math.sqrt(abs(t.scale * t.scale_y - t.xy * t.yx))
-	if scale < 1e-6 {
-		return {}, MAT2_IDENTITY
-	}
+	if scale < 1e-6 do return {}, MAT2_IDENTITY
 
 	m = {t.scale / scale, t.yx / scale, t.xy / scale, t.scale_y / scale}
 	inv, _ := xform_inverse(mat2_xform(m))

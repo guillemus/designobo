@@ -25,15 +25,11 @@ Pictured :: struct {
 read_pictured :: proc(rects_path: string) -> []Pictured {
 	pictured := make([dynamic]Pictured)
 	data, err := os.read_entire_file(rects_path, context.allocator)
-	if err != nil {
-		return pictured[:]
-	}
+	if err != nil do return pictured[:]
 
 	for line in strings.split_lines(string(data)) {
 		fields := strings.fields(line)
-		if len(fields) < 8 {
-			continue
-		}
+		if len(fields) < 8 do continue
 
 		frame := Pictured {
 			name = strings.join(fields[7:], " "),
@@ -100,9 +96,8 @@ far :: proc(a, b: [3]i32, limit: i32) -> bool {
 look_alike_issues :: proc(png_path, rects_path: string) -> []string {
 	issues := make([dynamic]string)
 	picture, err := png.load_from_file(png_path)
-	if err != nil {
-		return issues[:]
-	}
+	if err != nil do return issues[:]
+
 	defer image.destroy(picture)
 
 	frames := read_pictured(rects_path)
@@ -124,32 +119,36 @@ look_alike_issues :: proc(png_path, rects_path: string) -> []string {
 			if j <= i || looks[i].w == 0 || looks[j].w == 0 {
 				continue
 			}
+
 			same_size :=
 				abs(first.w - second.w) <= LOOK_SIZE_SLACK &&
 				abs(first.h - second.h) <= LOOK_SIZE_SLACK
-			if !same_size {
-				continue
-			}
+			if !same_size do continue
 
-			a := looks[i]
-			b := looks[j]
-			w := min(a.w, b.w)
-			h := min(a.h, b.h)
+			first_look := looks[i]
+			second_look := looks[j]
+			w := min(first_look.w, second_look.w)
+			h := min(first_look.h, second_look.h)
 			differing := 0
 			detail := 0
-			min_x, min_y := w, h
-			max_x, max_y := -1, -1
+			min_x := w
+			min_y := h
+			max_x := -1
+			max_y := -1
 			for y in 2 ..< h - 2 {
 				for x in 2 ..< w - 2 {
-					if a.edges[y * a.w + x] || b.edges[y * b.w + x] {
+					first_idx := y * first_look.w + x
+					second_idx := y * second_look.w + x
+					if first_look.edges[first_idx] || second_look.edges[second_idx] {
 						detail += 1
 					}
 
 					close := false
-					here := a.blur[y * a.w + x]
+					here := first_look.blur[first_idx]
 					near: for dy in -1 ..= 1 {
 						for dx in -1 ..= 1 {
-							if !far(here, b.blur[(y + dy) * b.w + x + dx], LOOK_PIXEL_DIFF) {
+							near_idx := (y + dy) * second_look.w + x + dx
+							if !far(here, second_look.blur[near_idx], LOOK_PIXEL_DIFF) {
 								close = true
 								break near
 							}
@@ -167,9 +166,7 @@ look_alike_issues :: proc(png_path, rects_path: string) -> []string {
 			}
 
 			share := f64(differing) / f64(max(detail, 1))
-			if share >= LOOK_SAME_SHARE {
-				continue
-			}
+			if share >= LOOK_SAME_SHARE do continue
 
 			what := "nothing differs"
 			if max_x >= 0 {

@@ -22,9 +22,8 @@ lerp :: proc(a, b, k: f32) -> f32 {
 
 progress :: proc(t, start, duration: f32) -> f32 {
 	if duration <= 0 {
-		if t >= start {
-			return 1
-		}
+		if t >= start do return 1
+
 		return 0
 	}
 
@@ -32,12 +31,8 @@ progress :: proc(t, start, duration: f32) -> f32 {
 }
 
 bezier :: proc(curve: Bezier, x: f32) -> f32 {
-	if x <= 0 {
-		return 0
-	}
-	if x >= 1 {
-		return 1
-	}
+	if x <= 0 do return 0
+	if x >= 1 do return 1
 
 	low: f32 = 0
 	high: f32 = 1
@@ -66,9 +61,7 @@ ease :: proc(t, start, duration: f32, curve := EASE_OUT) -> f32 {
 
 spring :: proc(t, start: f32, duration: f32 = 0.5, bounce: f32 = 0) -> f32 {
 	elapsed := t - start
-	if elapsed <= 0 {
-		return 0
-	}
+	if elapsed <= 0 do return 0
 
 	angular_speed := 2 * math.PI / max(duration, 0.01)
 	damping := 1 - clamp(bounce, -4, 0.95)
@@ -104,9 +97,8 @@ typed :: proc(full_text: string, t, start, per_second: f32) -> string {
 	shown_count := int(max(t - start, 0) * per_second)
 	rune_count := 0
 	for _, byte_offset in full_text {
-		if rune_count == shown_count {
-			return full_text[:byte_offset]
-		}
+		if rune_count == shown_count do return full_text[:byte_offset]
+
 		rune_count += 1
 	}
 
@@ -133,9 +125,8 @@ Key :: struct {
 }
 
 path :: proc(keys: []Key, t: f32, curve := EASE_IN_OUT) -> [2]f32 {
-	if len(keys) == 0 {
-		return {}
-	}
+	if len(keys) == 0 do return {}
+
 	if t <= keys[0].time {
 		return keys[0].point
 	}

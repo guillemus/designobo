@@ -143,15 +143,11 @@ read_byte :: proc(tokenizer: ^Tokenizer) -> byte {
 
 @(private = "file")
 skip_white_space :: proc(tokenizer: ^Tokenizer) {
-	if tokenizer.err {
-		return
-	}
+	if tokenizer.err do return
 
 	for {
 		char := read_byte(tokenizer)
-		if tokenizer.err {
-			return
-		}
+		if tokenizer.err do return
 
 		switch char {
 		case ' ', '\n', '\r', '\t', '\f':
@@ -166,17 +162,12 @@ skip_white_space :: proc(tokenizer: ^Tokenizer) {
 read_raw_or_rcdata :: proc(tokenizer: ^Tokenizer) {
 	loop: for {
 		char := read_byte(tokenizer)
-		if tokenizer.err {
-			break
-		}
-		if char != '<' {
-			continue
-		}
+		if tokenizer.err do break
+		if char != '<' do continue
 
 		char = read_byte(tokenizer)
-		if tokenizer.err {
-			break
-		}
+		if tokenizer.err do break
+
 		if char != '/' {
 			tokenizer.raw.end -= 1
 			continue
@@ -197,9 +188,7 @@ read_raw_or_rcdata :: proc(tokenizer: ^Tokenizer) {
 read_raw_end_tag :: proc(tokenizer: ^Tokenizer) -> bool {
 	for i in 0 ..< len(tokenizer.raw_tag) {
 		char := read_byte(tokenizer)
-		if tokenizer.err {
-			return false
-		}
+		if tokenizer.err do return false
 
 		tag_byte := tokenizer.raw_tag[i]
 		upper_tag_byte := tag_byte - ('a' - 'A')
@@ -210,9 +199,7 @@ read_raw_end_tag :: proc(tokenizer: ^Tokenizer) -> bool {
 	}
 
 	char := read_byte(tokenizer)
-	if tokenizer.err {
-		return false
-	}
+	if tokenizer.err do return false
 
 	switch char {
 	case ' ', '\n', '\r', '\t', '\f', '/', '>':
@@ -333,9 +320,8 @@ read_markup_declaration :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 	}
 
 	tokenizer.raw.end -= 2
-	if read_doctype(tokenizer) {
-		return .Doctype
-	}
+	if read_doctype(tokenizer) do return .Doctype
+
 	if tokenizer.allow_cdata && read_cdata(tokenizer) {
 		tokenizer.convert_nul = true
 		return .Text
@@ -437,15 +423,11 @@ RAW_TAGS := [?]string {
 @(private = "file")
 read_start_tag :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 	read_tag(tokenizer, true)
-	if tokenizer.err {
-		return .Error
-	}
+	if tokenizer.err do return .Error
 
 	name := lower(tokenizer.input[tokenizer.data.start:tokenizer.data.end])
 	for raw_tag in RAW_TAGS {
-		if name == raw_tag {
-			tokenizer.raw_tag = raw_tag
-		}
+		if name == raw_tag do tokenizer.raw_tag = raw_tag
 	}
 
 	attr_count := len(tokenizer.attr)
@@ -453,9 +435,7 @@ read_start_tag :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 	ends_with_slash := !tokenizer.err && tokenizer.input[slash_at] == '/'
 	slash_is_in_last_value :=
 		attr_count > 0 && slash_at == tokenizer.attr[attr_count - 1][1].end - 1
-	if ends_with_slash && !slash_is_in_last_value {
-		return .Self_Closing
-	}
+	if ends_with_slash && !slash_is_in_last_value do return .Self_Closing
 
 	return .Start_Tag
 }
@@ -467,9 +447,7 @@ read_tag :: proc(tokenizer: ^Tokenizer, save_attr: bool) {
 	tokenizer.duplicate_attr = ""
 	read_tag_name(tokenizer)
 	skip_white_space(tokenizer)
-	if tokenizer.err {
-		return
-	}
+	if tokenizer.err do return
 
 	for {
 		char := read_byte(tokenizer)
@@ -495,9 +473,7 @@ read_tag :: proc(tokenizer: ^Tokenizer, save_attr: bool) {
 		}
 
 		skip_white_space(tokenizer)
-		if tokenizer.err {
-			break
-		}
+		if tokenizer.err do break
 	}
 }
 
@@ -538,6 +514,7 @@ read_tag_attr_key :: proc(tokenizer: ^Tokenizer) {
 			if tokenizer.pending[0].start + 1 == tokenizer.raw.end {
 				continue
 			}
+
 			fallthrough
 		case ' ', '\n', '\r', '\t', '\f', '/', '>':
 			tokenizer.raw.end -= 1
@@ -551,17 +528,11 @@ read_tag_attr_key :: proc(tokenizer: ^Tokenizer) {
 read_tag_attr_val :: proc(tokenizer: ^Tokenizer) {
 	tokenizer.pending[1] = {tokenizer.raw.end, tokenizer.raw.end}
 	skip_white_space(tokenizer)
-	if tokenizer.err {
-		return
-	}
+	if tokenizer.err do return
 
 	char := read_byte(tokenizer)
-	if tokenizer.err {
-		return
-	}
-	if char == '/' {
-		return
-	}
+	if tokenizer.err do return
+	if char == '/' do return
 
 	if char != '=' {
 		tokenizer.raw.end -= 1
@@ -569,14 +540,10 @@ read_tag_attr_val :: proc(tokenizer: ^Tokenizer) {
 	}
 
 	skip_white_space(tokenizer)
-	if tokenizer.err {
-		return
-	}
+	if tokenizer.err do return
 
 	quote := read_byte(tokenizer)
-	if tokenizer.err {
-		return
-	}
+	if tokenizer.err do return
 
 	switch quote {
 	case '>':
@@ -621,7 +588,7 @@ read_tag_attr_val :: proc(tokenizer: ^Tokenizer) {
 @(private = "file")
 next :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 	is_letter :: proc(char: byte) -> bool {
-		return 'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z'
+		return ('a' <= char && char <= 'z') || ('A' <= char && char <= 'Z')
 	}
 
 	tokenizer.raw.start = tokenizer.raw.end
@@ -655,17 +622,11 @@ next :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 
 	loop: for {
 		char := read_byte(tokenizer)
-		if tokenizer.err {
-			break
-		}
-		if char != '<' {
-			continue
-		}
+		if tokenizer.err do break
+		if char != '<' do continue
 
 		char = read_byte(tokenizer)
-		if tokenizer.err {
-			break
-		}
+		if tokenizer.err do break
 
 		token_type: Token_Type
 		switch {
@@ -695,9 +656,8 @@ next :: proc(tokenizer: ^Tokenizer) -> Token_Type {
 
 		case .End_Tag:
 			char = read_byte(tokenizer)
-			if tokenizer.err {
-				break loop
-			}
+			if tokenizer.err do break loop
+
 			if char == '>' {
 				tokenizer.token_type = .Comment
 				return tokenizer.token_type
@@ -780,9 +740,7 @@ token :: proc(tokenizer: ^Tokenizer) -> Token {
 
 @(private = "file")
 convert_newlines :: proc(text: string) -> string {
-	if strings.index_byte(text, '\r') < 0 {
-		return text
-	}
+	if strings.index_byte(text, '\r') < 0 do return text
 
 	builder := strings.builder_make()
 	for i := 0; i < len(text); i += 1 {
@@ -810,9 +768,7 @@ lookup_entity :: proc(name: string) -> (Html_Entity, bool) {
 	}
 
 	index, found := slice.binary_search_by(HTML_ENTITIES[:], name, compare_name)
-	if !found {
-		return {}, false
-	}
+	if !found do return {}, false
 
 	return HTML_ENTITIES[index], true
 }
@@ -820,14 +776,10 @@ lookup_entity :: proc(name: string) -> (Html_Entity, bool) {
 @(private = "file")
 unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
 	cursor := 1
-	if len(text) <= 1 {
-		return '&', 0, 1
-	}
+	if len(text) <= 1 do return '&', 0, 1
 
 	if text[cursor] == '#' {
-		if len(text) <= 2 {
-			return '&', 0, 1
-		}
+		if len(text) <= 2 do return '&', 0, 1
 
 		cursor += 1
 		char := text[cursor]
@@ -864,9 +816,8 @@ unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
 			cursor += 1
 		}
 
-		if cursor == digits_start {
-			return '&', 0, 1
-		}
+		if cursor == digits_start do return '&', 0, 1
+
 		if cursor < len(text) && text[cursor] == ';' {
 			cursor += 1
 		}
@@ -885,11 +836,9 @@ unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
 		char := text[cursor]
 		cursor += 1
 
-		is_alphanumeric :=
-			'a' <= char && char <= 'z' || 'A' <= char && char <= 'Z' || '0' <= char && char <= '9'
-		if is_alphanumeric {
-			continue
-		}
+		is_letter := ('a' <= char && char <= 'z') || ('A' <= char && char <= 'Z')
+		is_digit := '0' <= char && char <= '9'
+		if is_letter || is_digit do continue
 
 		if char != ';' {
 			cursor -= 1
@@ -898,9 +847,7 @@ unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
 	}
 
 	name := text[1:cursor]
-	if name == "" {
-		return '&', 0, 1
-	}
+	if name == "" do return '&', 0, 1
 
 	ends_with_semicolon := name[len(name) - 1] == ';'
 	followed_by_equals := len(text) > cursor && text[cursor] == '='
@@ -927,9 +874,7 @@ unescape_entity :: proc(text: string, attribute: bool) -> (rune, rune, int) {
 
 html_unescape :: proc(text: string, attribute: bool) -> string {
 	first_ampersand := strings.index_byte(text, '&')
-	if first_ampersand < 0 {
-		return text
-	}
+	if first_ampersand < 0 do return text
 
 	builder := strings.builder_make()
 	strings.write_string(&builder, text[:first_ampersand])
@@ -944,9 +889,7 @@ html_unescape :: proc(text: string, attribute: bool) -> string {
 
 		first_rune, second_rune, consumed := unescape_entity(text[position:], attribute)
 		strings.write_rune(&builder, first_rune)
-		if second_rune != 0 {
-			strings.write_rune(&builder, second_rune)
-		}
+		if second_rune != 0 do strings.write_rune(&builder, second_rune)
 		position += consumed
 	}
 
@@ -998,9 +941,7 @@ top :: proc(parser: ^Parser) -> ^Html_Node {
 @(private = "file")
 stack_index :: proc(stack: [dynamic]^Html_Node, node: ^Html_Node) -> int {
 	#reverse for element, i in stack {
-		if element == node {
-			return i
-		}
+		if element == node do return i
 	}
 
 	return -1
@@ -1043,9 +984,7 @@ index_in_scope :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> int {
 		tag := element.data
 		if element.namespace == "" {
 			for wanted in tags {
-				if wanted == tag {
-					return i
-				}
+				if wanted == tag do return i
 			}
 
 			switch scope {
@@ -1055,9 +994,7 @@ index_in_scope :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> int {
 					return -1
 				}
 			case .Button:
-				if tag == "button" {
-					return -1
-				}
+				if tag == "button" do return -1
 			case .Table:
 				if tag == "html" || tag == "table" || tag == "template" {
 					return -1
@@ -1077,9 +1014,7 @@ index_in_scope :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> int {
 			}
 
 			for stop in stops {
-				if stop == tag {
-					return -1
-				}
+				if stop == tag do return -1
 			}
 		}
 	}
@@ -1095,9 +1030,7 @@ in_scope :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> bool {
 @(private = "file")
 pop_until :: proc(parser: ^Parser, scope: Scope, tags: ..string) -> bool {
 	index := index_in_scope(parser, scope, ..tags)
-	if index == -1 {
-		return false
-	}
+	if index == -1 do return false
 
 	resize(&parser.open_elements, index)
 	return true
@@ -1128,9 +1061,7 @@ generate_implied_end_tags :: proc(parser: ^Parser, exceptions: ..string) {
 	index := len(parser.open_elements) - 1
 	loop: for ; index >= 0; index -= 1 {
 		element := parser.open_elements[index]
-		if element.type != .Element {
-			break
-		}
+		if element.type != .Element do break
 
 		if slice.contains(implied_end_tags, element.data) {
 			for exception in exceptions {
@@ -1157,9 +1088,7 @@ add_child :: proc(parser: ^Parser, node: ^Html_Node) {
 
 @(private = "file")
 add_text :: proc(parser: ^Parser, text: string) {
-	if text == "" {
-		return
-	}
+	if text == "" do return
 
 	current := top(parser)
 	last := current.last_child
@@ -1205,22 +1134,17 @@ add_formatting_element :: proc(parser: ^Parser) {
 	// The Noah's Ark clause, with three per family instead of two.
 	identical := 0
 	#reverse for entry in parser.active_formatting {
-		if entry.type == .Marker {
-			break
-		}
+		if entry.type == .Marker do break
 
 		same_tag := entry.type == .Element && entry.namespace == "" && entry.data == tag
-		if !same_tag {
-			continue
-		}
+		if !same_tag do continue
+
 		if !slice.equal(entry.attrs[:], added.attrs[:]) {
 			continue
 		}
 
 		identical += 1
-		if identical >= 3 {
-			stack_remove(&parser.active_formatting, entry)
-		}
+		if identical >= 3 do stack_remove(&parser.active_formatting, entry)
 	}
 
 	append(&parser.active_formatting, added)
@@ -1239,9 +1163,7 @@ clear_active_formatting :: proc(parser: ^Parser) {
 @(private = "file")
 reconstruct_active_formatting :: proc(parser: ^Parser) {
 	formatting_count := len(parser.active_formatting)
-	if formatting_count == 0 {
-		return
-	}
+	if formatting_count == 0 do return
 
 	entry := parser.active_formatting[formatting_count - 1]
 	if entry.type == .Marker || stack_index(parser.open_elements, entry) != -1 {
@@ -1361,9 +1283,7 @@ is_special :: proc(node: ^Html_Node) -> bool {
 	switch node.namespace {
 	case "", "html":
 		for special in SPECIAL {
-			if special == node.data {
-				return true
-			}
+			if special == node.data do return true
 		}
 	case "math":
 		return slice.contains(
@@ -1378,9 +1298,7 @@ is_special :: proc(node: ^Html_Node) -> bool {
 }
 
 html_integration_point :: proc(node: ^Html_Node) -> bool {
-	if node.type != .Element {
-		return false
-	}
+	if node.type != .Element do return false
 
 	switch node.namespace {
 	case "math":
@@ -1563,9 +1481,7 @@ SVG_ATTR_NAMES := map[string]string {
 adjust_attribute_names :: proc(attrs: []Html_Attr, math: bool) {
 	for &attr in attrs {
 		if math {
-			if attr.key == "definitionurl" {
-				attr.key = "definitionURL"
-			}
+			if attr.key == "definitionurl" do attr.key = "definitionURL"
 		} else if name, ok := SVG_ATTR_NAMES[attr.key]; ok {
 			attr.key = name
 		}
@@ -1604,14 +1520,10 @@ adjust_foreign_attributes :: proc(attrs: []Html_Attr) {
 // in_foreign_content: the fragment's context is <body>, so the bottom of the stack is HTML.
 @(private = "file")
 in_foreign_content :: proc(parser: ^Parser) -> bool {
-	if len(parser.open_elements) <= 1 {
-		return false
-	}
+	if len(parser.open_elements) <= 1 do return false
 
 	current := top(parser)
-	if current.namespace == "" {
-		return false
-	}
+	if current.namespace == "" do return false
 
 	token_type := parser.token.type
 	token_data := parser.token.data
@@ -1619,12 +1531,8 @@ in_foreign_content :: proc(parser: ^Parser) -> bool {
 	if mathml_text_integration_point(current) {
 		is_html_start_tag :=
 			token_type == .Start_Tag && token_data != "mglyph" && token_data != "malignmark"
-		if is_html_start_tag {
-			return false
-		}
-		if token_type == .Text {
-			return false
-		}
+		if is_html_start_tag do return false
+		if token_type == .Text do return false
 	}
 
 	in_annotation_xml := current.namespace == "math" && current.data == "annotation-xml"
@@ -1633,9 +1541,7 @@ in_foreign_content :: proc(parser: ^Parser) -> bool {
 	}
 
 	is_start_or_text := token_type == .Start_Tag || token_type == .Text
-	if html_integration_point(current) && is_start_or_text {
-		return false
-	}
+	if html_integration_point(current) && is_start_or_text do return false
 
 	return token_type != .Error
 }
@@ -1750,9 +1656,7 @@ text_mode :: proc(parser: ^Parser) -> bool {
 			text = strings.trim_prefix(text, "\r")
 			text = strings.trim_prefix(text, "\n")
 		}
-		if text != "" {
-			add_text(parser, text)
-		}
+		if text != "" do add_text(parser, text)
 
 		return true
 
@@ -1795,9 +1699,7 @@ in_body :: proc(parser: ^Parser) -> bool {
 		}
 
 		text, _ = strings.remove_all(text, "\x00")
-		if text == "" {
-			return true
-		}
+		if text == "" do return true
 
 		reconstruct_active_formatting(parser)
 		add_text(parser, text)
@@ -1869,18 +1771,15 @@ in_body :: proc(parser: ^Parser) -> bool {
 			is_heading :=
 				slice.contains([]string{"h1", "h2", "h3", "h4", "h5", "h6"}, current.data) &&
 				current.namespace == ""
-			if is_heading {
-				pop(parser)
-			}
+			if is_heading do pop(parser)
 			add_element(parser)
 
 		case "pre", "listing", "plaintext":
 			pop_until(parser, .Button, "p")
 			add_element(parser)
 		case "form":
-			if parser.form != nil {
-				return true
-			}
+			if parser.form != nil do return true
+
 			pop_until(parser, .Button, "p")
 			add_element(parser)
 			parser.form = top(parser)
@@ -1949,9 +1848,7 @@ in_body :: proc(parser: ^Parser) -> bool {
 			pop_until(parser, .Button, "p")
 			add_element(parser)
 		case "area", "br", "embed", "img", "keygen", "wbr", "input":
-			if tag == "input" {
-				pop_until(parser, .Default, "select")
-			}
+			if tag == "input" do pop_until(parser, .Default, "select")
 			reconstruct_active_formatting(parser)
 			add_element(parser)
 			pop(parser)
@@ -1988,9 +1885,8 @@ in_body :: proc(parser: ^Parser) -> bool {
 		case "iframe", "noembed", "noscript":
 			parse_raw_text_element(parser)
 		case "select":
-			if pop_until(parser, .Default, "select") {
-				return true
-			}
+			if pop_until(parser, .Default, "select") do return true
+
 			reconstruct_active_formatting(parser)
 			add_element(parser)
 
@@ -2066,9 +1962,8 @@ in_body :: proc(parser: ^Parser) -> bool {
 		     "select",
 		     "summary",
 		     "ul":
-			if !in_scope(parser, .Default, tag) {
-				return true
-			}
+			if !in_scope(parser, .Default, tag) do return true
+
 			generate_implied_end_tags(parser)
 			pop_until(parser, .Default, tag)
 
@@ -2076,9 +1971,12 @@ in_body :: proc(parser: ^Parser) -> bool {
 			form := parser.form
 			parser.form = nil
 			form_index := index_in_scope(parser, .Default, "form")
-			if form == nil || form_index == -1 || parser.open_elements[form_index] != form {
+			if form == nil || form_index == -1 {
 				return true
 			}
+			if parser.open_elements[form_index] != form do return true
+
+
 			generate_implied_end_tags(parser)
 			stack_remove(&parser.open_elements, form)
 
@@ -2109,18 +2007,14 @@ in_body :: proc(parser: ^Parser) -> bool {
 		     "u":
 			end_tag_formatting(parser, tag)
 		case "applet", "marquee", "object", "template":
-			if pop_until(parser, .Default, tag) {
-				clear_active_formatting(parser)
-			}
+			if pop_until(parser, .Default, tag) do clear_active_formatting(parser)
 		case "br":
 			parser.token.type = .Start_Tag
 			return false
 		case "table", "caption", "tbody", "tfoot", "thead", "tr":
 			pop_until(parser, .Table, tag)
 		case "td", "th":
-			if pop_until(parser, .Table, tag) {
-				clear_active_formatting(parser)
-			}
+			if pop_until(parser, .Table, tag) do clear_active_formatting(parser)
 		case:
 			end_tag_other(parser, tag)
 		}
@@ -2157,34 +2051,20 @@ table_start_tag :: proc(parser: ^Parser) {
 	case "caption", "colgroup", "col", "tbody", "tfoot", "thead":
 		clear_to(parser, "table")
 		add_element(parser)
-		if tag == "col" {
-			pop(parser)
-		}
-		if tag == "caption" {
-			append(&parser.active_formatting, &scope_marker)
-		}
+		if tag == "col" do pop(parser)
+		if tag == "caption" do append(&parser.active_formatting, &scope_marker)
 
 	case "tr":
-		if pop_until(parser, .Table, "td", "th") {
-			clear_active_formatting(parser)
-		}
+		if pop_until(parser, .Table, "td", "th") do clear_active_formatting(parser)
 		clear_to(parser, "tbody", "tfoot", "thead", "table")
-		if top(parser).data == "table" {
-			add_implied(parser, "tbody")
-		}
+		if top(parser).data == "table" do add_implied(parser, "tbody")
 		add_element(parser)
 
 	case "td", "th":
-		if pop_until(parser, .Table, "td", "th") {
-			clear_active_formatting(parser)
-		}
+		if pop_until(parser, .Table, "td", "th") do clear_active_formatting(parser)
 		clear_to(parser, "tr", "tbody", "tfoot", "thead", "table")
-		if top(parser).data == "table" {
-			add_implied(parser, "tbody")
-		}
-		if top(parser).data != "tr" {
-			add_implied(parser, "tr")
-		}
+		if top(parser).data == "table" do add_implied(parser, "tbody")
+		if top(parser).data != "tr" do add_implied(parser, "tr")
 		add_element(parser)
 		append(&parser.active_formatting, &scope_marker)
 	}
@@ -2197,9 +2077,7 @@ end_tag_other :: proc(parser: ^Parser, tag: string) {
 			resize(&parser.open_elements, i)
 			break
 		}
-		if is_special(element) {
-			break
-		}
+		if is_special(element) do break
 	}
 }
 
@@ -2218,9 +2096,8 @@ end_tag_formatting :: proc(parser: ^Parser, tag: string) {
 	for _ in 0 ..< OUTER_LOOP_LIMIT {
 		formatting: ^Html_Node
 		#reverse for entry in parser.active_formatting {
-			if entry.type == .Marker {
-				break
-			}
+			if entry.type == .Marker do break
+
 			if entry.data == tag {
 				formatting = entry
 				break
@@ -2237,9 +2114,7 @@ end_tag_formatting :: proc(parser: ^Parser, tag: string) {
 			stack_remove(&parser.active_formatting, formatting)
 			return
 		}
-		if !in_scope(parser, .Default, tag) {
-			return
-		}
+		if !in_scope(parser, .Default, tag) do return
 
 		furthest: ^Html_Node
 		for element in parser.open_elements[formatting_index:] {
@@ -2268,16 +2143,12 @@ end_tag_formatting :: proc(parser: ^Parser, tag: string) {
 			inner_count += 1
 			node_index -= 1
 			node = parser.open_elements[node_index]
-			if node == formatting {
-				break
-			}
+			if node == formatting do break
 
 			node_formatting_index := stack_index(parser.active_formatting, node)
 			if inner_count > INNER_LOOP_LIMIT && node_formatting_index > -1 {
 				stack_remove(&parser.active_formatting, node)
-				if node_formatting_index <= bookmark {
-					bookmark -= 1
-				}
+				if node_formatting_index <= bookmark do bookmark -= 1
 				continue
 			}
 
@@ -2303,9 +2174,7 @@ end_tag_formatting :: proc(parser: ^Parser, tag: string) {
 			last = node
 		}
 
-		if last.parent != nil {
-			html_remove_child(last.parent, last)
-		}
+		if last.parent != nil do html_remove_child(last.parent, last)
 		html_append_child(common, last)
 
 		formatting_clone := html_clone(formatting)
@@ -2424,9 +2293,7 @@ check_token :: proc(
 	at, end: int,
 	duplicate_attr: string,
 ) {
-	if check.problem != "" {
-		return
-	}
+	if check.problem != "" do return
 
 	in_foreign := check.foreign_open > 0
 	tag := current_token.data
@@ -2457,9 +2324,7 @@ check_token :: proc(
 		}
 		append(&check.written, written)
 
-		if html_is_void(tag) {
-			return
-		}
+		if html_is_void(tag) do return
 
 		is_self_closing := current_token.type == .Self_Closing
 		may_close_itself := in_foreign || tag == "svg" || tag == "math"
@@ -2473,9 +2338,7 @@ check_token :: proc(
 			)
 			return
 		}
-		if is_self_closing {
-			return
-		}
+		if is_self_closing do return
 
 		append(&check.open, len(check.written) - 1)
 		if tag == "svg" || tag == "math" {
@@ -2539,9 +2402,7 @@ check_token :: proc(
 
 @(private = "file")
 check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
-	if check.problem != "" {
-		return check.problem
-	}
+	if check.problem != "" do return check.problem
 
 	if len(check.open) > 0 {
 		unclosed_index := check.open[len(check.open) - 1]
@@ -2560,9 +2421,7 @@ check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
 	}
 
 	collect_elements :: proc(built: ^[dynamic]Built, node: ^Html_Node, depth: int) {
-		if node.type != .Element {
-			return
-		}
+		if node.type != .Element do return
 
 		append(built, Built{node, depth})
 		for child := node.first_child; child != nil; child = child.next_sibling {
@@ -2576,10 +2435,12 @@ check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
 	}
 
 	for written, i in check.written {
-		built_matches :=
-			i < len(built) &&
-			strings.equal_fold(built[i].node.data, written.tag) &&
-			built[i].depth == written.depth
+		built_matches := false
+		if i < len(built) {
+			same_tag := strings.equal_fold(built[i].node.data, written.tag)
+			built_matches = same_tag && built[i].depth == written.depth
+		}
+
 		if built_matches {
 			built[i].node.at = written.at
 			continue
@@ -2609,9 +2470,7 @@ html_where :: proc(src: string, at: int) -> string {
 	line := 1
 	column := 1
 	for char, i in src {
-		if i >= at {
-			break
-		}
+		if i >= at do break
 
 		if char == '\n' {
 			line += 1
@@ -2646,9 +2505,7 @@ HTML_VOID := [?]string {
 
 html_is_void :: proc(tag: string) -> bool {
 	for void_tag in HTML_VOID {
-		if void_tag == tag {
-			return true
-		}
+		if void_tag == tag do return true
 	}
 
 	return false
@@ -2696,9 +2553,7 @@ escape_comment :: proc(builder: ^strings.Builder, text: string) {
 
 @(private = "file")
 child_text_literal :: proc(node: ^Html_Node) -> bool {
-	if node.namespace != "" {
-		return false
-	}
+	if node.namespace != "" do return false
 
 	raw_text_tags := []string {
 		"iframe",
@@ -2716,9 +2571,8 @@ child_text_literal :: proc(node: ^Html_Node) -> bool {
 
 	for ancestor := node.parent; ancestor != nil; ancestor = ancestor.parent {
 		if ancestor.namespace != "" {
-			if !html_integration_point(ancestor) {
-				return false
-			}
+			if !html_integration_point(ancestor) do return false
+
 			break
 		}
 	}
@@ -2787,7 +2641,8 @@ render_node :: proc(builder: ^strings.Builder, node: ^Html_Node, stop: ^bool) ->
 		first_child != nil &&
 		first_child.type == .Text &&
 		strings.has_prefix(first_child.data, "\n")
-	if starts_with_newline && slice.contains([]string{"pre", "listing", "textarea"}, node.data) {
+	drops_newline := slice.contains([]string{"pre", "listing", "textarea"}, node.data)
+	if starts_with_newline && drops_newline {
 		strings.write_byte(builder, '\n')
 	}
 
@@ -2800,9 +2655,7 @@ render_node :: proc(builder: ^strings.Builder, node: ^Html_Node, stop: ^bool) ->
 			if err := render_node(builder, child, stop); err != "" {
 				return err
 			}
-			if stop^ {
-				return ""
-			}
+			if stop^ do return ""
 		}
 	}
 

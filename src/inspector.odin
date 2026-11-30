@@ -60,9 +60,7 @@ right_panel :: proc() {
 
 @(private = "file")
 insp_end :: proc(ok: bool) {
-	if ok {
-		dui.leave(dui_host.ctx)
-	}
+	if ok do dui.leave(dui_host.ctx)
 }
 
 @(private = "file")
@@ -247,12 +245,13 @@ inspector :: proc() {
 						set_css(id, "gap", design.css_px(max(new_gap, 0), tick_alloc()))
 					}
 
-					if new_padding, ok := num_field(
+					new_padding, padding_ok := num_field(
 						"Padding",
 						"insp-pad",
 						box.padding[0],
 						"Padding",
-					); ok {
+					)
+					if padding_ok {
 						set_css(id, "padding", design.css_px(max(new_padding, 0), tick_alloc()))
 					}
 				}
@@ -260,9 +259,7 @@ inspector :: proc() {
 		}
 	}
 
-	if root {
-		frame_theme_section(frame)
-	}
+	if root do frame_theme_section(frame)
 
 	paint: ^design.Paint
 	#partial switch layer in node {
@@ -310,14 +307,10 @@ inspector :: proc() {
 		}
 	}
 
-	if paint == nil {
-		return
-	}
+	if paint == nil do return
 
 	if app_theme() != nil {
-		if section("Fill") {
-			color_row(id, "background", paint.fill, "Fill")
-		}
+		if section("Fill") do color_row(id, "background", paint.fill, "Fill")
 		stroke, has_stroke := paint.stroke.?
 		if section("Stroke") {
 			if !has_stroke {
@@ -341,20 +334,14 @@ inspector :: proc() {
 			fill_row(id, paint.fill, false)
 		}
 	}
-	if fill_added {
-		set_css(id, "background", "#ffffff")
-	}
+	if fill_added do set_css(id, "background", "#ffffff")
 
 	stroke, has_stroke := paint.stroke.?
 	stroke_added := false
 	if section("Stroke", add = !has_stroke, added = &stroke_added) {
-		if has_stroke {
-			stroke_row(id, stroke)
-		}
+		if has_stroke do stroke_row(id, stroke)
 	}
-	if stroke_added {
-		set_css(id, "border", "1px solid #000000")
-	}
+	if stroke_added do set_css(id, "border", "1px solid #000000")
 }
 
 @(private = "file")
@@ -391,9 +378,7 @@ stroke_row :: proc(id: string, stroke: design.Stroke) {
 		color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
 		stroke_width_field(id, stroke)
 
-		if row_action(.Minus, "Remove stroke") {
-			set_css(id, "border", "")
-		}
+		if row_action(.Minus, "Remove stroke") do set_css(id, "border", "")
 	}
 }
 
@@ -439,11 +424,13 @@ row_action :: proc(
 		label     = tip,
 	}
 	dui.enter_node(ctx, id, box)
-	dk_icon(icon, result.hovered ? theme.INK : theme.MUTED, 16)
+
+	ink := theme.MUTED
+	if result.hovered do ink = theme.INK
+
+	dk_icon(icon, ink, 16)
 	dui.leave(ctx)
-	if tooltip {
-		dk_tooltip(tip, id)
-	}
+	if tooltip do dk_tooltip(tip, id)
 	return result.clicked
 }
 
@@ -535,9 +522,7 @@ typography_section :: proc(id: string, text: ^design.Text) {
 			dk_icon(.Chevron_Down, theme.MUTED, 14)
 			dui.leave(ctx)
 
-			if dk_press(weight) {
-				dui.toggle_menu(ctx, weight_menu)
-			}
+			if dk_press(weight) do dui.toggle_menu(ctx, weight_menu)
 			if dui.menu(ctx, {}, {id = weight_menu, anchor = weight_id, width = 160}) {
 				for name, i in FONT_WEIGHTS {
 					if dui.menu_item(
@@ -574,10 +559,10 @@ typography_section :: proc(id: string, text: ^design.Text) {
 				)
 				if done {
 					trimmed := strings.trim_space(typed)
+					number, ok := design.css_number(trimmed)
 					if strings.to_lower(trimmed, tick_alloc()) == "auto" {
 						set_css(id, "line-height", "")
-					} else if number, ok := design.css_number(trimmed);
-					   ok && number > 0 && number != text.line_height {
+					} else if ok && number > 0 && number != text.line_height {
 						set_css(id, "line-height", design.css_format_number(number))
 					}
 				}
@@ -609,9 +594,7 @@ typography_section :: proc(id: string, text: ^design.Text) {
 @(private = "file")
 drawn_layer :: proc(id: string) {
 	ref, ok := render.node_ref(id)
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	drawn_frame := &render.state.frames[ref.frame]
 	icon_name := render.layer_icon(drawn_frame, int(ref.node))
@@ -677,8 +660,11 @@ section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_
 
 @(deferred_out = insp_end)
 group :: proc(label: string, width: f32 = 0, loc := #caller_location) -> bool {
+	box_width := dui.grow()
+	if width > 0 do box_width = dui.fixed(width)
+
 	box := dui.Box {
-		width = width > 0 ? dui.fixed(width) : dui.grow(),
+		width = box_width,
 		gap   = 6,
 	}
 	dui.enter(dui_host.ctx, box, loc)
@@ -720,23 +706,17 @@ num_field :: proc(prefix, name: string, value: f64, label := "") -> (f64, bool) 
 }
 
 number_of :: proc(typed: string, done: bool, value: f64) -> (f64, bool) {
-	if !done {
-		return 0, false
-	}
+	if !done do return 0, false
 
 	number, ok := design.css_number(strings.trim_space(typed))
-	if !ok {
-		return 0, false
-	}
+	if !ok do return 0, false
 
 	number = clamp(number, -NUM_FIELD_MAX, NUM_FIELD_MAX)
 	return number, number != value
 }
 
 percent_of :: proc(typed: string, done: bool) -> (f64, bool) {
-	if !done {
-		return 0, false
-	}
+	if !done do return 0, false
 
 	trimmed := strings.trim_space(strings.trim_right(strings.trim_space(typed), "%"))
 	number, ok := design.css_number(trimmed)
@@ -768,22 +748,14 @@ alpha_text :: proc(alpha: u8) -> string {
 }
 
 hex_parse :: proc(typed: string, done: bool, color: Color) -> (Color, bool) {
-	if !done {
-		return {}, false
-	}
+	if !done do return {}, false
 
 	text := strings.trim_space(typed)
-	if text == "" {
-		return {}, false
-	}
-	if text[0] != '#' {
-		text = tprintf("#%s", text)
-	}
+	if text == "" do return {}, false
+	if text[0] != '#' do text = tprintf("#%s", text)
 
 	parsed, valid := design.parse_color(text)
-	if !valid {
-		return {}, false
-	}
+	if !valid do return {}, false
 
 	new_color := Color{parsed.r, parsed.g, parsed.b, parsed.a}
 	if len(text) == 7 || len(text) == 4 {
@@ -794,9 +766,7 @@ hex_parse :: proc(typed: string, done: bool, color: Color) -> (Color, bool) {
 
 alpha_parse :: proc(typed: string, done: bool, alpha: u8) -> (u8, bool) {
 	percent, ok := percent_of(typed, done)
-	if !ok {
-		return 0, false
-	}
+	if !ok do return 0, false
 
 	new_alpha := u8(math.round(clamp(percent, 0, 100) / 100 * 255))
 	return new_alpha, new_alpha != alpha
@@ -846,12 +816,16 @@ color_swatch :: proc(
 	enabled := true,
 ) {
 	ctx := dui_host.ctx
+
+	cursor := dui.Cursor.Default
+	if enabled do cursor = .Pointer
+
 	box := dui.Box {
 		width     = dui.fixed(16),
 		height    = dui.fixed(16),
 		radius    = theme.RADIUS_SM,
 		clickable = enabled,
-		cursor    = enabled ? .Pointer : .Default,
+		cursor    = cursor,
 		role      = .Button,
 		label     = tprintf("Pick %s color", strings.to_lower(title, tick_alloc())),
 	}
@@ -890,9 +864,7 @@ color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := 
 		color_swatch(swatch, .Css, id, prop, title, solid && !hidden)
 		if !solid || hidden {
 			label := shown
-			if hidden {
-				label = hex_text(swatch)
-			}
+			if hidden do label = hex_text(swatch)
 			dk_label(label, {variant = .Compact, tone = .Muted, width = dui.grow()})
 			if hidden {
 				dk_label(alpha_text(swatch.a), {variant = .Compact, tone = .Muted})
@@ -929,6 +901,7 @@ token_shown :: proc(id, prop, shown: string, solid: bool, swatch: Color) -> Toke
 	if solid {
 		return {.Solid, hex_text(swatch), swatch}
 	}
+
 	return {.Empty, shown, {}}
 }
 
@@ -979,14 +952,11 @@ token_color_bar :: proc(id, prop, title: string, shown: Token_Shown) {
 		if previous, ok := ctx.previous[bar_id]; ok {
 			anchor = dui_rect(previous.rect)
 		}
-		color_picker_toggle(
-			.Css,
-			id,
-			prop,
-			title,
-			shown.kind == .Empty ? Color{} : shown.color,
-			anchor,
-		)
+
+		color := shown.color
+		if shown.kind == .Empty do color = {}
+
+		color_picker_toggle(.Css, id, prop, title, color, anchor)
 	}
 }
 
@@ -1057,9 +1027,7 @@ radius_field :: proc(frame: ^Design, id: string, radius: f64) {
 		dk_label(RADIUS_TOKENS[token][0], {variant = .Compact, width = dui.grow()})
 		dk_icon(.Chevron_Down, theme.MUTED, 12)
 		dui.leave(ctx)
-		if dk_press(result) {
-			dui.toggle_menu(ctx, menu_id)
-		}
+		if dk_press(result) do dui.toggle_menu(ctx, menu_id)
 	} else {
 		dui.enter_node(ctx, anchor, {dir = .Row, width = dui.grow(), gap = 4, align = .Center})
 		radius_number(id, radius)
@@ -1117,14 +1085,10 @@ set_canvas_color :: proc(color: Color, save: bool) {
 	opaque := Color{color.r, color.g, color.b, 255}
 	render.state.background = opaque
 	render.state.dirty = true
-	if !save {
-		return
-	}
+	if !save do return
 
 	pref_value := ""
 	hex := u32(opaque.r) << 16 | u32(opaque.g) << 8 | u32(opaque.b)
-	if hex != DEFAULT_CANVAS {
-		pref_value = fmt.tprintf("%06x", hex)
-	}
+	if hex != DEFAULT_CANVAS do pref_value = fmt.tprintf("%06x", hex)
 	pref_set("canvas_color", pref_value)
 }

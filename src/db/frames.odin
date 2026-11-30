@@ -74,9 +74,7 @@ frame_html :: proc(id: i64, allocator := context.allocator) -> (string, bool) {
 	stmt := prepare(query, id)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return "", false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return "", false
 
 	return col_text(stmt, 0, allocator), true
 }
@@ -97,9 +95,7 @@ frame_stored :: proc(id: i64, allocator := context.allocator) -> (Frame_Stored, 
 	stmt := prepare(query, id)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return {}, false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
 
 	stored := Frame_Stored {
 		html    = col_text(stmt, 0, allocator),
@@ -126,9 +122,7 @@ frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
 	stmt := prepare(query, id)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return 0, 0, false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return 0, 0, false
 
 	return col_int(stmt, 0), col_int(stmt, 1), true
 }
@@ -149,9 +143,7 @@ insert_frame :: proc(
 	stmt := prepare(query, page, name, x, y, page, now_unix(), rev, kind, parent)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return {}
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return {}
 
 	frame := Frame {
 		id       = col_int(stmt, 0),
@@ -184,9 +176,7 @@ write_frame :: proc(frame: Frame, html: string) -> i64 {
 			parent = excluded.parent`
 
 	kind := "design"
-	if frame.kind != "" {
-		kind = frame.kind
-	}
+	if frame.kind != "" do kind = frame.kind
 
 	rev :=
 		one_int(

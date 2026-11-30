@@ -33,7 +33,8 @@ cli_logs :: proc(raw: []string) -> int {
 		return 0
 	}
 
-	lines := strings.split_lines(strings.trim_right(string(data), "\n"))
+	trimmed := strings.trim_right(string(data), "\n")
+	lines := strings.split_lines(trimmed)
 	first := max(len(lines) - line_count, 0)
 	for line in lines[first:] {
 		fmt.println(line)

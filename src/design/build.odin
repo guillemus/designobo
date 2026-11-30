@@ -74,18 +74,14 @@ warn_inert :: proc(node: Node, decls: []Decl, scope: Scope, direct: bool) {
 			value == "auto" ||
 			value == "initial" ||
 			value == "transparent"
-		if is_empty_value {
-			continue
-		}
+		if is_empty_value do continue
 
 		group := group_of(decl.prop, decl.value)
 		problem, suggestion: string
 
 		switch _ in node {
 		case ^Box:
-			if group == .Image {
-				problem = "only applies to images"
-			}
+			if group == .Image do problem = "only applies to images"
 		case ^Rect:
 			if group == .Layout || (group == .Text && direct) || group == .Image {
 				problem = "has no effect on a rect"
@@ -148,9 +144,7 @@ style_has_box :: proc(style: ^Style) -> bool {
 		len(style.shadows) > 0 ||
 		style.bg_image != "" ||
 		border_visible(style.outline)
-	if has_spacing_or_paint {
-		return true
-	}
+	if has_spacing_or_paint do return true
 
 	bg_color, has_bg_color := style.bg_color.?
 	if has_bg_color && bg_color.a > 0 {
@@ -158,9 +152,7 @@ style_has_box :: proc(style: ^Style) -> bool {
 	}
 
 	for side in style.border {
-		if border_visible(side) {
-			return true
-		}
+		if border_visible(side) do return true
 	}
 
 	return false
@@ -210,9 +202,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	// back.
 	base.transforms = style_transforms(style)
 	base.origin = style.origin
-	if len(base.transforms) == 0 {
-		base.origin = nil
-	}
+	if len(base.transforms) == 0 do base.origin = nil
 	if parent.layout == .None && !base.absolute && len(base.transforms) > 0 {
 		warn(
 			scope,
@@ -268,9 +258,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	}
 
 	main_size := &base.w
-	if parent.layout == .Column {
-		main_size = &base.h
-	}
+	if parent.layout == .Column do main_size = &base.h
 	grow, growing := style.grow.?
 	base.grow = 0
 	base.basis = nil
@@ -283,9 +271,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		case growing && grow > 0:
 			base.basis = grow_basis(main_size^, basis, has_basis)
 			main_size^ = SIZE_FILL
-			if grow != 1 {
-				base.grow = grow
-			}
+			if grow != 1 do base.grow = grow
 		case has_basis && basis.mode == .Fixed && basis.px == 0:
 		case has_basis:
 			main_size^ = basis
@@ -326,9 +312,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 
 	if !align_set && !base.absolute && parent.align == .Stretch {
 		cross := style.width
-		if parent.layout == .Row {
-			cross = style.height
-		}
+		if parent.layout == .Row do cross = style.height
 
 		cross_size, has_cross := cross.?
 		if has_cross && cross_size.fit_content {
@@ -387,9 +371,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.min_h = style.min_h
 	base.max_h = style.max_h
 	min_h, has_min_h := style.min_h.?
-	if has_min_h && min_h == 0 {
-		base.min_h = nil
-	}
+	if has_min_h && min_h == 0 do base.min_h = nil
 
 	opacity, has_opacity := style.opacity.?
 	if has_opacity && opacity < 1 {
@@ -404,8 +386,8 @@ instance_sized :: proc(style: ^Style, parent: Parent_Context) -> (bool, bool) {
 	grows := style.position != "absolute" && parent.layout != .None && sets_flex_size
 	main_is_width := parent.layout != .Column
 
-	sized_w := style.width != nil || grows && main_is_width
-	sized_h := style.height != nil || grows && !main_is_width
+	sized_w := style.width != nil || (grows && main_is_width)
+	sized_h := style.height != nil || (grows && !main_is_width)
 
 	return sized_w, sized_h
 }
@@ -455,8 +437,9 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 		case "100% 100%":
 			fill.fit = .Fill
 		case:
-			if size, pct, size_ok := background_size(style.bg_size, style.inherit.typo.font_size);
-			   size_ok {
+			font_size := style.inherit.typo.font_size
+			size, pct, size_ok := background_size(style.bg_size, font_size)
+			if size_ok {
 				fill.sized = true
 				fill.size = size
 				fill.size_pct = pct
@@ -514,9 +497,7 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 
 	gradient, note, ok := parse_gradient(value, size, style.inherit.typo.color)
 	if ok {
-		if note != "" {
-			warn(scope, "background-image", value, note, "")
-		}
+		if note != "" do warn(scope, "background-image", value, note, "")
 
 		return gradient
 	}
@@ -552,9 +533,7 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 check_image_url :: proc(src, prop: string, scope: Scope) {
 	lower_src := lower(src)
 	for prefix in ([]string{"https://", "http://", "data:image/", "image:", "/"}) {
-		if strings.has_prefix(lower_src, prefix) {
-			return
-		}
+		if strings.has_prefix(lower_src, prefix) do return
 	}
 
 	warn(
@@ -589,13 +568,9 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 		if side.width <= 0 && border_has_style(side) {
 			styled = true
 		}
-		if !border_visible(side) {
-			continue
-		}
+		if !border_visible(side) do continue
 
-		if first_visible < 0 {
-			first_visible = i
-		}
+		if first_visible < 0 do first_visible = i
 		visible = true
 		widths[i] = side.width
 		append(&styles, stroke_style(side.style, "border-style", scope))
@@ -654,9 +629,7 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 		}
 	}
 
-	if !border_visible(style.outline) {
-		return nil
-	}
+	if !border_visible(style.outline) do return nil
 
 	outline_width := style.outline.width
 	stroke := Stroke {
@@ -716,9 +689,7 @@ style_corners :: proc(
 ) {
 	elliptical := false
 	for raw, i in style.radius {
-		if raw == "" {
-			continue
-		}
+		if raw == "" do continue
 
 		parts := strings.fields(raw, context.temp_allocator)
 		if len(parts) > 2 {
@@ -727,13 +698,12 @@ style_corners :: proc(
 		}
 
 		x, x_ok := corner_px(style, parts[0], size, false, scope)
-		y, y_ok := x, x_ok
+		y := x
+		y_ok := x_ok
 		if len(parts) == 2 || (x_ok && is_percent_value(parts[0]) && size != nil) {
 			y, y_ok = corner_px(style, parts[len(parts) - 1], size, true, scope)
 		}
-		if !x_ok || !y_ok {
-			continue
-		}
+		if !x_ok || !y_ok do continue
 
 		if x <= 0 || y <= 0 {
 			continue
@@ -798,13 +768,13 @@ corner_px :: proc(
 ) {
 	if percent, ok := is_percent(raw); ok {
 		if box_size, known := size.?; known {
-			side := box_size.h if vertical else box_size.w
+			side := box_size.w
+			if vertical do side = box_size.h
+
 			return round2(percent / 100 * side), true
 		}
 
-		if percent >= 50 {
-			return FULLY_ROUND_RADIUS, true
-		}
+		if percent >= 50 do return FULLY_ROUND_RADIUS, true
 
 		warn(scope, "border-radius", raw, "percentages need a fixed width and height", "use px")
 		return 0, false
@@ -825,9 +795,7 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	box.layout = .Column
 	if style_is_flex(style) {
 		box.layout = .Row
-		if style.direction == .Column {
-			box.layout = .Column
-		}
+		if style.direction == .Column do box.layout = .Column
 	}
 
 	box.align = style.align.? or_else Align.Stretch
@@ -908,23 +876,19 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 
 background_size :: proc(value: string, font_size: f64) -> (size: [2]f64, pct: [2]bool, ok: bool) {
 	words := strings.fields(value, context.temp_allocator)
-	if len(words) > 2 {
-		return {}, {}, false
-	}
+	if len(words) > 2 do return {}, {}, false
 
 	for word, axis in words {
-		if word == "auto" {
-			continue
-		}
+		if word == "auto" do continue
+
 		if percent, is_percent_value := is_percent(word); is_percent_value && percent >= 0 {
 			size[axis] = percent / 100
 			pct[axis] = true
 			continue
 		}
 		px, px_ok := lengths_px(Lengths{font_size = font_size}, word)
-		if !px_ok || px < 0 {
-			return {}, {}, false
-		}
+		if !px_ok || px < 0 do return {}, {}, false
+
 		size[axis] = px
 	}
 
@@ -933,19 +897,13 @@ background_size :: proc(value: string, font_size: f64) -> (size: [2]f64, pct: [2
 
 grow_basis :: proc(main_size: Size, basis: Size, has_basis: bool) -> Maybe(Size) {
 	size := main_size
-	if has_basis {
-		size = basis
-	}
+	if has_basis do size = basis
 
 	switch size.mode {
 	case .Fixed:
-		if size.px > 0 {
-			return fixed(size.px)
-		}
+		if size.px > 0 do return fixed(size.px)
 	case .Percent:
-		if size.px > 0 {
-			return fixed(size.px)
-		}
+		if size.px > 0 do return fixed(size.px)
 	case .Hug:
 		return SIZE_HUG
 	case .Fill:
@@ -977,18 +935,15 @@ apply_text :: proc(style: ^Style, text: ^Text, parent: Parent_Context, scope: Sc
 	text.max_lines = style_max_lines(style)
 	text.no_wrap = style.nowrap && text.max_lines == 0
 
-	if style.ellipsis {
-		check_ellipsis(style, true, scope)
-	}
+	if style.ellipsis do check_ellipsis(style, true, scope)
 	check_font_face(text.typography, scope)
 }
 
 // style_max_lines is the line limit the CSS asks for. As in browsers, text-overflow: ellipsis
 // only truncates a text that does not wrap and clips its overflow.
 style_max_lines :: proc(style: ^Style) -> int {
-	if style.line_clamp > 0 {
-		return style.line_clamp
-	}
+	if style.line_clamp > 0 do return style.line_clamp
+
 	if style.ellipsis && style.nowrap && style_clips(style^) {
 		return 1
 	}
@@ -1157,9 +1112,7 @@ preview :: proc(text: string, limit: int) -> string {
 	text := strings.join(strings.fields(text)[:], " ")
 	runes := utf8_runes(text)
 
-	if len(runes) <= limit {
-		return text
-	}
+	if len(runes) <= limit do return text
 
 	truncated := utf8.runes_to_string(runes[:limit - 1])
 	return strings.concatenate({truncated, "…"})

@@ -135,9 +135,7 @@ shelf_alloc :: proc(
 	ok: bool,
 ) {
 	hi := hi
-	if hi < 0 {
-		hi = shelf_pages.max_pages
-	}
+	if hi < 0 do hi = shelf_pages.max_pages
 
 	for i in lo ..< min(hi, len(shelf_pages.pages)) {
 		if x, y, ok = page_alloc(&shelf_pages.pages[i], w, h); ok {
@@ -181,9 +179,7 @@ shelf_alloc :: proc(
 		}
 	}
 
-	if oldest < 0 {
-		return 0, 0, 0, false
-	}
+	if oldest < 0 do return 0, 0, 0, false
 
 	oldest_page := &shelf_pages.pages[oldest]
 	page_reset(oldest_page)
@@ -232,9 +228,7 @@ note_cell :: proc(em, size: f32) {
 
 zoom_reuse :: proc(want, have: f32) -> bool {
 	max_magnify: f32 = ZOOM_REUSE
-	if state.recording {
-		max_magnify = LIVE_MAGNIFY
-	}
+	if state.recording do max_magnify = LIVE_MAGNIFY
 
 	return(
 		state.zooming &&
@@ -271,9 +265,7 @@ atlas_glyph :: proc(
 	key := u64(font) << 48 | u64(glyph) << 32 | u64(bucket) << 2 | u64(bin)
 
 	if cached, found := atlas.entries[key]; found {
-		if cached.page == NO_CELL {
-			return {}, false
-		}
+		if cached.page == NO_CELL do return {}, false
 
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
@@ -317,9 +309,7 @@ atlas_glyph :: proc(
 	defer dui.sched_unit_end(sched)
 
 	font_face := &state.fonts[font]
-	if font_face.state != .Ready {
-		return {}, false
-	}
+	if font_face.state != .Ready do return {}, false
 
 	outline, has_outline := glyph_outline(font_face, glyph)
 	if !has_outline {
@@ -396,9 +386,7 @@ atlas_upload :: proc(atlas: ^Atlas) {
 // Rasters are deferrable: without room in the frame, callers draw what they already have and a
 // frame is asked.
 raster_budget_spent :: proc(kind: dui.Unit_Kind) -> bool {
-	if dui.sched_room(sched, kind) {
-		return false
-	}
+	if dui.sched_room(sched, kind) do return false
 
 	state.glyph_budget_hit = true
 	state.more_frames = true

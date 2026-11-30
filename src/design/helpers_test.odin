@@ -54,9 +54,7 @@ write_into :: proc(
 }
 
 node_named :: proc(t: ^testing.T, doc: Document, name: string, loc := #caller_location) -> Node {
-	if doc.root == nil {
-		testing.fail_now(t, "no root", loc)
-	}
+	if doc.root == nil do testing.fail_now(t, "no root", loc)
 
 	for visited in all_nodes(doc.root) {
 		if base_of(visited.node).name == name {

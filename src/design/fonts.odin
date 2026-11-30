@@ -57,9 +57,7 @@ read_fonts :: proc() {
 		}
 
 		columns := strings.split(line, "	")
-		if len(columns) < 5 {
-			continue
-		}
+		if len(columns) < 5 do continue
 
 		font := Font {
 			family   = columns[0],
@@ -147,9 +145,7 @@ installed_font_list :: proc(allocator := context.allocator) -> [dynamic]Font {
 lookup_google_font :: proc(family: string) -> (Font, bool) {
 	load_fonts()
 	index, ok := font_indexes[lower(family)]
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	return google_fonts[index], true
 }
@@ -283,9 +279,7 @@ nearest_fonts :: proc(name: string, max_count: int) -> [dynamic]string {
 	max_distance := max(2, len(query) / 3)
 
 	for font, index in google_fonts {
-		if len(query) > MAX_FONT_QUERY {
-			break
-		}
+		if len(query) > MAX_FONT_QUERY do break
 
 		distance := edit_distance(query, lower(font.family))
 		if distance <= max_distance {

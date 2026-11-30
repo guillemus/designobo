@@ -160,16 +160,10 @@ dk_button :: proc(
 		id = ctx.nodes[ctx.stack[len(ctx.stack) - 1]].id
 		result := dui.interact(ctx, id)
 		hit = result.clicked
-		if press {
-			hit = dk_press(result)
-		}
-		if icon != .None {
-			dk_icon(icon, foreground)
-		}
+		if press do hit = dk_press(result)
+		if icon != .None do dk_icon(icon, foreground)
 		dk_label(text, {weight = .Semibold, color = foreground})
-		if chevron {
-			dk_icon(.Chevron_Down, foreground)
-		}
+		if chevron do dk_icon(.Chevron_Down, foreground)
 	}
 	ctx.last_id = id
 	return hit
@@ -189,9 +183,11 @@ dk_icon_button :: proc(
 ) -> bool {
 	ctx := dui_host.ctx
 	name := tip
-	if shortcut_at := strings.index(tip, "  "); shortcut_at >= 0 {
-		name = tip[:shortcut_at]
-	}
+	shortcut_at := strings.index(tip, "  ")
+	if shortcut_at >= 0 do name = tip[:shortcut_at]
+
+	selected_fill := theme.SURFACE_RAISED
+	if raised do selected_fill = theme.SELECTED
 
 	style := new_clone(ctx.styles.button, tick_alloc())
 	style.sizes[.Icon] = {size, 0}
@@ -201,7 +197,7 @@ dk_icon_button :: proc(
 		text          = theme.MUTED,
 		hover         = theme.SURFACE_RAISED,
 		hover_text    = theme.INK,
-		selected      = raised ? theme.SELECTED : theme.SURFACE_RAISED,
+		selected      = selected_fill,
 		selected_text = theme.INK,
 	}
 	options := dui.Button {
@@ -217,9 +213,8 @@ dk_icon_button :: proc(
 		dk_tooltip(tip, result.id, tip_above)
 	}
 	ctx.last_id = result.id
-	if press {
-		return dk_press(result)
-	}
+	if press do return dk_press(result)
+
 	return result.clicked
 }
 
@@ -273,9 +268,7 @@ dk_kbd :: proc(text: string, loc := #caller_location) {
 
 dk_tooltip :: proc(tip: string, target: dui.Id, above := false, loc := #caller_location) {
 	ctx := dui_host.ctx
-	if target != 0 {
-		ctx.last_id = target
-	}
+	if target != 0 do ctx.last_id = target
 	dui.tooltip(ctx, tip, {below = !above}, loc)
 }
 
@@ -317,6 +310,7 @@ dk_scroll_y :: proc(id: dui.Id) -> f32 {
 	if state := dui.scroll_state(dui_host.ctx, id); state != nil {
 		return state.offset.y
 	}
+
 	return 0
 }
 
@@ -324,6 +318,7 @@ dk_scroll_view :: proc(id: dui.Id) -> Rect {
 	if previous, ok := dui_host.ctx.previous[id]; ok {
 		return dui_rect(previous.rect)
 	}
+
 	return {}
 }
 
@@ -381,9 +376,11 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 		width = dui.grow()
 	}
 	field_look := options.look
-	if field_look == nil {
-		field_look = dk_field_look(options)
-	}
+	if field_look == nil do field_look = dk_field_look(options)
+
+	align := dui.Align.Start
+	if options.align_right do align = .End
+
 	field := dui.Field {
 		id               = id,
 		width            = width,
@@ -391,7 +388,7 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 		placeholder      = options.placeholder,
 		autofocus        = options.autofocus,
 		style            = field_look,
-		align            = options.align_right ? .End : .Start,
+		align            = align,
 		select_on_focus  = !options.multiline,
 		revert_on_escape = !options.multiline,
 		blur_on_enter    = !options.multiline,
@@ -434,7 +431,12 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 dk_field_look :: proc(options: Field) -> ^dui.Field_Style {
 	style := new_clone(dui_host.ctx.styles.field, tick_alloc())
 	pad := options.pad.? or_else 8
-	style.height = options.height.kind == .Fixed ? options.height.value : 32
+
+	style.height = 32
+	if options.height.kind == .Fixed {
+		style.height = options.height.value
+	}
+
 	style.padding = {
 		left  = pad,
 		right = pad,

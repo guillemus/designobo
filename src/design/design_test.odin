@@ -875,9 +875,8 @@ test_ids_stable_under_edits :: proc(t: ^testing.T) {
 	doc, result = write_into(t, doc, ids["List"], `<p>New</p>`)
 
 	for name, id in ids {
-		if name == "Box" {
-			continue
-		}
+		if name == "Box" do continue
+
 		_, locate_err := locate(doc, id)
 		testing.expectf(t, locate_err == "", "%s lost its id %s: %s", name, id, locate_err)
 	}

@@ -81,18 +81,14 @@ tints_download :: proc() {
 		}
 	}
 
-	if slot == nil {
-		return
-	}
+	if slot == nil do return
 
 	if slot.buffer == nil {
 		slot.buffer = sdl.CreateGPUTransferBuffer(
 			host.device,
 			{usage = .DOWNLOAD, size = TINT_SLOT_BYTES},
 		)
-		if slot.buffer == nil {
-			return
-		}
+		if slot.buffer == nil do return
 	}
 
 	command_buffer := sdl.AcquireGPUCommandBuffer(host.device)
@@ -224,9 +220,7 @@ tint_found :: proc(ask: Tint_Ask, pixels: []u8) {
 }
 
 take_tints :: proc(allocator := context.allocator) -> []Tint {
-	if len(tints.done) == 0 {
-		return nil
-	}
+	if len(tints.done) == 0 do return nil
 
 	out := make([]Tint, len(tints.done), allocator)
 	for tint, i in tints.done {

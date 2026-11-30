@@ -22,9 +22,7 @@ with_children :: proc(ids: []string) -> []string {
 			append(&result, id)
 			continue
 		}
-		if seen[frame_id] {
-			continue
-		}
+		if seen[frame_id] do continue
 
 		seen[frame_id] = true
 		append(&result, id)
@@ -84,9 +82,7 @@ adopt_into_sections :: proc(ids: []string) {
 			section_box := frame_rect(section_frame.id) or_continue
 			inside_x := centre_x >= section_box[0] && centre_x <= section_box[0] + section_box[2]
 			inside_y := centre_y >= section_box[1] && centre_y <= section_box[1] + section_box[3]
-			if inside_x && inside_y {
-				into_section = section_frame.id
-			}
+			if inside_x && inside_y do into_section = section_frame.id
 		}
 
 		if into_section != frame.parent {
@@ -115,17 +111,20 @@ arrow_ink :: proc(name: string) -> Arrow_Ink {
 		if light {
 			return {{0xd1, 0x36, 0x36, 255}, {0xc0, 0x2a, 0x2a, 255}}
 		}
+
 		return {{0xe5, 0x5b, 0x5b, 255}, {0xff, 0x7b, 0x7b, 255}}
 	case "yellow":
 		if light {
 			return {{0xd4, 0x9a, 0x00, 255}, {0xa6, 0x76, 0x00, 255}}
 		}
+
 		return {{0xd9, 0xa7, 0x2b, 255}, {0xf2, 0xc2, 0x4b, 255}}
 	}
 
 	if light {
 		return {{0x7d, 0x82, 0x8b, 255}, {0x2b, 0x2e, 0x34, 255}}
 	}
+
 	return {{0x8a, 0x90, 0x9a, 255}, {0xe4, 0xe6, 0xea, 255}}
 }
 
@@ -191,13 +190,11 @@ rail_nest :: proc(arrow: db.Arrow, from_box, to_box: [4]f64, side: string) -> (n
 		same_column :=
 			other_box[0] < from_box[0] + from_box[2] && from_box[0] < other_box[0] + other_box[2]
 		same_way := (other_box[1] > from_box[1]) == goes_down
-		if !same_column || !same_way {
-			continue
-		}
+		if !same_column || !same_way do continue
 
 		count += 1
 		other_reach := abs(other_box[1] - from_box[1])
-		if other_reach < reach || other_reach == reach && other.id < arrow.id {
+		if other_reach < reach || (other_reach == reach && other.id < arrow.id) {
 			nest += 1
 		}
 	}
@@ -210,9 +207,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 
 	from_box, from_ok := frame_rect(arrow.from_frame)
 	to_box, to_ok := frame_rect(arrow.to_frame)
-	if !from_ok || !to_ok {
-		return route
-	}
+	if !from_ok || !to_ok do return route
 
 	is_pointer := arrow.heads == "dot"
 	from_anchor := from_box
@@ -255,12 +250,8 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 			auto_to = "right"
 		}
 
-		if from_side == "" {
-			from_side = auto_from
-		}
-		if to_side == "" {
-			to_side = auto_to
-		}
+		if from_side == "" do from_side = auto_from
+		if to_side == "" do to_side = auto_to
 	}
 
 	zoom := render.state.camera.zoom
@@ -292,9 +283,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		shared_hi = min(from_anchor[0] + from_anchor[2], to_anchor[0] + to_anchor[2])
 
 		lower_frame := arrow.from_frame
-		if from_side == "bottom" {
-			lower_frame = arrow.to_frame
-		}
+		if from_side == "bottom" do lower_frame = arrow.to_frame
 		lower_key := frame_key(lower_frame)
 		label_span, label_ok := render.frame_label_span(lower_key)
 		label_end := label_span.x1 + 24 / zoom
@@ -312,9 +301,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 	for other in app.arrows {
 		same_way := other.from_frame == arrow.from_frame && other.to_frame == arrow.to_frame
 		other_way := other.from_frame == arrow.to_frame && other.to_frame == arrow.from_frame
-		if !same_way && !other_way {
-			continue
-		}
+		if !same_way && !other_way do continue
 
 		sibling_count += 1
 		if other.id < arrow.id {
@@ -329,9 +316,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 			spread = min(spread, (shared_hi - shared_lo) / f64(sibling_count))
 		} else {
 			side_length := from_anchor[2]
-			if horizontal_side(from_side) {
-				side_length = from_anchor[3]
-			}
+			if horizontal_side(from_side) do side_length = from_anchor[3]
 			spread = min(spread, side_length / 4 / f64(sibling_count))
 		}
 
@@ -359,9 +344,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 		to_along = to_anchor[0] + to_anchor[2] / 2
 		from_along_within :=
 			from_along >= to_anchor[0] && from_along <= to_anchor[0] + to_anchor[2]
-		if !horizontal_side(from_side) && from_along_within {
-			to_along = from_along
-		}
+		if !horizontal_side(from_side) && from_along_within do to_along = from_along
 	}
 
 	rail := max(ARROW_RAIL_MIN, ARROW_RAIL_PX / zoom)
@@ -377,9 +360,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 			from_along = from_anchor[1] + from_anchor[3] / 2 + direction * from_anchor[3] * share
 			rail += f64(nest) * max(ARROW_RAIL_MIN, ARROW_NEST_PX / zoom)
 			beside = -1
-			if from_side == "left" {
-				beside = 1
-			}
+			if from_side == "left" do beside = 1
 		}
 	}
 
@@ -417,9 +398,7 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 					comes_before :=
 						other_box[1] < from_box[1] ||
 						other_box[1] == from_box[1] && other.id < arrow.id
-					if ok && comes_before {
-						pointer_index += 1
-					}
+					if ok && comes_before do pointer_index += 1
 				}
 
 				share := f64(pointer_index + 1) / f64(pointer_count + 1)
@@ -490,15 +469,14 @@ route_arrows :: proc() -> map[i64]Route {
 	blockers := make([dynamic][4]f64, tick_alloc())
 	for arrow in app.arrows {
 		route := routes[arrow.id] or_continue
-		if arrow.label == "" {
-			continue
-		}
+		if arrow.label == "" do continue
 
 		clear(&blockers)
 		for other in app.arrows {
 			if other.id == arrow.id {
 				continue
 			}
+
 			other_route := routes[other.id] or_continue
 			for i in 0 ..< len(other_route.points) - 1 {
 				a := other_route.points[i]
@@ -532,9 +510,7 @@ ARROW_LABEL_TIE :: 0.5
 label_blockers :: proc() -> [][4]f64 {
 	blockers := make([dynamic][4]f64, tick_alloc())
 	for frame in app.frames {
-		if is_section(frame) {
-			continue
-		}
+		if is_section(frame) do continue
 
 		box := frame_rect(frame.id) or_continue
 		append(&blockers, box)
@@ -588,9 +564,8 @@ label_spot :: proc(
 		spans := make([dynamic][2]f64, tick_alloc())
 		lo := min(segment_start[axis], segment_end[axis]) + along_size / 2 + line_room
 		hi := max(segment_start[axis], segment_end[axis]) - along_size / 2 - line_room
-		if hi < lo {
-			continue
-		}
+		if hi < lo do continue
+
 		append(&spans, [2]f64{lo, hi})
 
 		line_at := segment_start[cross]
@@ -685,9 +660,7 @@ draw_board_arrows :: proc() {
 	}
 
 	for item in drawn {
-		if !item.route.label_ok {
-			continue
-		}
+		if !item.route.label_ok do continue
 
 		ink := arrow_ink(item.arrow.color)
 		label_x := render.device_x(item.route.label_at.x)
@@ -767,9 +740,7 @@ board_boxes :: proc(arg: string) -> bool {
 		}
 
 		kind := frame.kind
-		if kind == "" {
-			kind = "design"
-		}
+		if kind == "" do kind = "design"
 		fmt.sbprintf(
 			&builder,
 			"%d %s %.2f %.2f %.2f %.2f %.2f\n",
@@ -784,9 +755,7 @@ board_boxes :: proc(arg: string) -> bool {
 	}
 
 	for key in strings.split(extra_keys, ",", tick_alloc()) {
-		if key == "" {
-			continue
-		}
+		if key == "" do continue
 
 		node_box := render.node_world_rect(key) or_continue
 		fmt.sbprintf(
@@ -801,9 +770,7 @@ board_boxes :: proc(arg: string) -> bool {
 	}
 
 	for arrow in app.arrows {
-		if arrow.to_node == "" {
-			continue
-		}
+		if arrow.to_node == "" do continue
 
 		node_box := render.node_world_rect(arrow.to_node) or_continue
 		fmt.sbprintf(
@@ -894,16 +861,16 @@ BOARD_GAP :: 120.0
 move_hint :: proc(a, c: Board_Item, vertical: bool) -> string {
 	first := a
 	second := c
-	c_comes_first := vertical && c.box[1] < a.box[1] || !vertical && c.box[0] < a.box[0]
+	c_comes_first := c.box[0] < a.box[0]
+	if vertical do c_comes_first = c.box[1] < a.box[1]
+
 	if c_comes_first {
 		first = c
 		second = a
 	}
 
 	direction := "-right-of"
-	if vertical {
-		direction = "-below"
-	}
+	if vertical do direction = "-below"
 
 	return tprintf("move %d %s %d", second.frame.id, direction, first.frame.id)
 }
@@ -969,6 +936,7 @@ board_issues :: proc(arg: string) -> bool {
 		if only != "" && !pictured[frame.id] {
 			continue
 		}
+
 		box := frame_rect(frame.id) or_continue
 		append(&items, Board_Item{frame, box})
 	}
@@ -1085,9 +1053,7 @@ board_issues :: proc(arg: string) -> bool {
 				first.frame.kind == "disc" && first.frame.parent == second.frame.id
 			second_is_disc_on_first :=
 				second.frame.kind == "disc" && second.frame.parent == first.frame.id
-			if first_is_disc_on_second || second_is_disc_on_first {
-				continue
-			}
+			if first_is_disc_on_second || second_is_disc_on_first do continue
 
 			overlap_w, overlap_h := overlap(first.box, second.box)
 			if overlap_w > 0 && overlap_h > 0 {
@@ -1214,9 +1180,7 @@ board_issues :: proc(arg: string) -> bool {
 	}
 
 	for group, group_scales in scales {
-		if len(group_scales) < 2 {
-			continue
-		}
+		if len(group_scales) < 2 do continue
 
 		slice.sort(group_scales[:])
 		scale_names := make([dynamic]string, tick_alloc())
@@ -1252,6 +1216,7 @@ board_issues :: proc(arg: string) -> bool {
 		if only != "" && (!pictured[arrow.from_frame] || !pictured[arrow.to_frame]) {
 			continue
 		}
+
 		from_frame := find_design(app.designs, arrow.from_frame)
 		to_frame := find_design(app.designs, arrow.to_frame)
 		if from_frame == nil || to_frame == nil {
@@ -1350,9 +1315,7 @@ board_issues :: proc(arg: string) -> bool {
 			}
 		}
 
-		if arrow.label == "" {
-			continue
-		}
+		if arrow.label == "" do continue
 
 		if !route.label_ok {
 			issue(
@@ -1419,9 +1382,7 @@ board_issues :: proc(arg: string) -> bool {
 		)
 	}
 
-	if issue_count == 0 {
-		strings.write_string(&builder, "no issues\n")
-	}
+	if issue_count == 0 do strings.write_string(&builder, "no issues\n")
 
 	report := strings.to_string(builder)
 	return os.write_entire_file(out_path, transmute([]u8)report) == nil
@@ -1439,9 +1400,7 @@ view_scale :: proc(frame: ^Design) -> (f64, bool) {
 	}
 
 	instance, ok := root.children[0].(^design.Instance)
-	if !ok {
-		return 0, false
-	}
+	if !ok do return 0, false
 
 	for transform in instance.base.transforms {
 		if transform.kind == .Scale {
@@ -1468,7 +1427,7 @@ board_rects :: proc(arg: string) -> bool {
 
 	builder := strings.builder_make(tick_alloc())
 	for frame in app.frames {
-		if !is_design(frame) || only != "" && !pictured[frame.id] {
+		if !is_design(frame) || (only != "" && !pictured[frame.id]) {
 			continue
 		}
 

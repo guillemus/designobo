@@ -30,15 +30,11 @@ group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 	groups := make([dynamic]Frame_Nodes, tick_alloc())
 	for id in ids {
 		frame_id := frame_of_node(id)
-		if frame_id == 0 {
-			continue
-		}
+		if frame_id == 0 do continue
 
 		group: ^Frame_Nodes
 		for &existing in groups {
-			if existing.frame == frame_id {
-				group = &existing
-			}
+			if existing.frame == frame_id do group = &existing
 		}
 		if group == nil {
 			append(
@@ -58,9 +54,7 @@ group_by_frame :: proc(ids: []string) -> [dynamic]Frame_Nodes {
 // editing is frame frame_id's design, read and remembered by the open change, or nil.
 editing :: proc(frame_id: i64) -> ^Design {
 	frame := find_design(app.designs, frame_id)
-	if frame == nil {
-		return nil
-	}
+	if frame == nil do return nil
 
 	if !read_design(app.designs, frame) {
 		toast(tprintf("Can't edit %s: %s", frame.name, frame.err))
@@ -86,9 +80,7 @@ edited :: proc(frame: ^Design, doc: design.Document, err: string) -> bool {
 // The node of frame's document a renderer id names; layers drawn from components aren't the frame's
 // own and are nil.
 node_of :: proc(frame: ^Design, id: string) -> design.Node {
-	if frame.doc.root == nil {
-		return nil
-	}
+	if frame.doc.root == nil do return nil
 
 	return design.find_node(frame.doc.root, id)
 }
@@ -120,9 +112,7 @@ move_frames_by :: proc(ids: []string, dx, dy: f64) {
 	tx_begin()
 	for id in with_children(ids) {
 		frame := find_design(app.designs, frame_of_node(id))
-		if frame == nil {
-			continue
-		}
+		if frame == nil do continue
 
 		tx_touch(frame.id)
 		frame.x = math.round(frame.x + dx)
@@ -136,9 +126,7 @@ move_frames_by :: proc(ids: []string, dx, dy: f64) {
 bring_to_front :: proc(ids: []string) {
 	picked := make(map[i64]bool, allocator = tick_alloc())
 	for id in ids {
-		if is_root(id) {
-			picked[frame_of_node(id)] = true
-		}
+		if is_root(id) do picked[frame_of_node(id)] = true
 	}
 
 	top := i64(-1)
@@ -157,9 +145,7 @@ bring_to_front :: proc(ids: []string) {
 
 	tx_begin()
 	for frame in app.frames {
-		if !picked[frame.id] {
-			continue
-		}
+		if !picked[frame.id] do continue
 
 		tx_touch(frame.id)
 		top += 1
@@ -176,15 +162,11 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 
 	for group in group_by_frame(ids) {
 		frame := editing(group.frame)
-		if frame == nil {
-			continue
-		}
+		if frame == nil do continue
 
 		for id in group.nodes {
 			node := node_of(frame, id)
-			if node == nil {
-				continue
-			}
+			if node == nil do continue
 
 			base := design.base_of(node)
 			styles := make(design.Styles)
@@ -209,9 +191,7 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 			shift_edge(&styles, base.y, base.bottom, "top", "bottom", dy)
 
 			doc, _, err := design.update_styles(frame.doc, {id}, styles)
-			if !edited(frame, doc, err) {
-				break
-			}
+			if !edited(frame, doc, err) do break
 		}
 	}
 
@@ -221,9 +201,7 @@ move_nodes_by :: proc(ids: []string, dx, dy: f64) {
 // Saves the size (and place, if absolute) the renderer's copy of a layer has after a resize.
 commit_node_box :: proc(id: string, edges: render.Snap_Edges) {
 	ref, ok := render.node_ref(id)
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	drawn_frame := &render.state.frames[ref.frame]
 	drawn_node := drawn_frame.nodes[ref.node]
@@ -286,9 +264,7 @@ remove_design :: proc(frame_id: i64) {
 }
 
 delete_selection :: proc() {
-	if len(app.selection) == 0 {
-		return
-	}
+	if len(app.selection) == 0 do return
 
 	tx_begin()
 
@@ -310,9 +286,7 @@ delete_selection :: proc() {
 		}
 
 		frame := editing(group.frame)
-		if frame == nil {
-			continue
-		}
+		if frame == nil do continue
 
 		context.allocator = design_alloc()
 		doc, _, err := design.delete_nodes(frame.doc, group.nodes[:])
@@ -349,9 +323,7 @@ rename_node :: proc(node, name: string) {
 
 // Duplicates the selection beside itself: frames to the right, layers just after themselves.
 duplicate_selection :: proc() {
-	if len(app.selection) == 0 {
-		return
-	}
+	if len(app.selection) == 0 do return
 
 	end_text_edit()
 	tx_begin()
@@ -359,9 +331,7 @@ duplicate_selection :: proc() {
 
 	for group in group_by_frame(app.selection[:]) {
 		frame := editing(group.frame)
-		if frame == nil {
-			continue
-		}
+		if frame == nil do continue
 
 		context.allocator = design_alloc()
 		if group.whole {
@@ -393,9 +363,7 @@ duplicate_selection :: proc() {
 
 		for id in group.nodes {
 			doc, copied, err := design.duplicate(frame.doc, id, nil)
-			if !edited(frame, doc, err) {
-				break
-			}
+			if !edited(frame, doc, err) do break
 
 			// A copy placed by coordinates lands beside the original, not on it.
 			copied_node := node_of(frame, copied.id)
@@ -434,9 +402,7 @@ frame_width :: proc(key: string) -> f64 {
 // What text editing leaves: the node's text, and its spans when it has runs in several formats.
 commit_text_edit :: proc() {
 	text_edit := &render.state.text_edit
-	if !text_edit.active {
-		return
-	}
+	if !text_edit.active do return
 
 	id := string(text_edit.id[:])
 	state_length := render.text_edit_state()
@@ -460,9 +426,7 @@ commit_text_edit :: proc() {
 	}
 
 	old_text := design.plain_text(text_node)
-	if old_text == content {
-		return
-	}
+	if old_text == content do return
 
 	// Runs are "end\tformat" with formats indexing the spans as they were.
 	spans := make([dynamic]design.Span, tick_alloc())
@@ -473,9 +437,7 @@ commit_text_edit :: proc() {
 			end, _ := strconv.parse_int(end_text)
 			format, _ := strconv.parse_int(format_text)
 			end = clamp(end, from, len(content))
-			if end == from {
-				continue
-			}
+			if end == from do continue
 
 			format_index := clamp(format, 0, len(text_node.spans) - 1)
 			span := text_node.spans[format_index]
@@ -490,9 +452,7 @@ commit_text_edit :: proc() {
 		context.allocator = design_alloc()
 		has_spans := len(text_node.spans) > 0
 		doc, err := design.edit_text(frame.doc, id, old_text, content, spans[:], has_spans)
-		if !edited(frame, doc, err) {
-			draw_frame(frame)
-		}
+		if !edited(frame, doc, err) do draw_frame(frame)
 	}
 
 	tx_commit()
@@ -508,20 +468,14 @@ commit_instance_text :: proc(frame: ^Design, id, content: string) {
 	}
 
 	shown, has := instance.props[param.name]
-	if !has {
-		shown = param.default
-	}
-	if shown == content {
-		return
-	}
+	if !has do shown = param.default
+	if shown == content do return
 
 	tx_begin()
 	if editing(frame.id) != nil {
 		context.allocator = design_alloc()
 		doc, err := design.set_instance_text(frame.doc, library, id, content)
-		if !edited(frame, doc, err) {
-			draw_frame(frame)
-		}
+		if !edited(frame, doc, err) do draw_frame(frame)
 	}
 
 	tx_commit()

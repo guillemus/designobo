@@ -54,16 +54,12 @@ text_scratch_init :: proc(scratch: ^Text_Scratch) {
 
 // Paragraphs are separated by '\n'; the text after a final '\n' is an empty paragraph.
 next_para :: proc(text: string, pos: ^int) -> (from, to: int, ok: bool) {
-	if pos^ > len(text) {
-		return 0, 0, false
-	}
+	if pos^ > len(text) do return 0, 0, false
 
 	from = pos^
 	newline := strings.index_byte(text[from:], '\n')
 	to = len(text)
-	if newline >= 0 {
-		to = from + newline
-	}
+	if newline >= 0 do to = from + newline
 
 	pos^ = to + 1
 	return from, to, true
@@ -72,9 +68,7 @@ next_para :: proc(text: string, pos: ^int) -> (from, to: int, ok: bool) {
 // Shapes text[from:to] of a node with the font of each span (or the node's font).
 shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 	text_info := text_of(frame, node)
-	if from == to {
-		return {}
-	}
+	if from == to do return {}
 
 	node_text := str_get(frame, text_info.text)
 	text := node_text[from:to]
@@ -89,9 +83,7 @@ shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 		for span in node_spans {
 			run_from := max(int(span.start), from) - from
 			run_to := min(int(span.end), to) - from
-			if run_to <= run_from {
-				continue
-			}
+			if run_to <= run_from do continue
 
 			last_run := len(runs) - 1
 			same_style :=
@@ -151,9 +143,7 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 
 		for glyph, glyph_idx in glyphs {
 			pen_x += glyph_adv(glyphs, glyph_idx, text_info.font_size, text_info.letter_spacing)
-			if .Space not_in glyph.flags {
-				ink = pen_x
-			}
+			if .Space not_in glyph.flags do ink = pen_x
 		}
 
 		widest = max(widest, ink)
@@ -188,9 +178,7 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 
 			pen_x += glyph_adv(glyphs, glyph_idx, text_info.font_size, text_info.letter_spacing)
 
-			if .Space not_in glyph.flags {
-				ink = pen_x
-			}
+			if .Space not_in glyph.flags do ink = pen_x
 		}
 
 		widest = max(widest, ink)
@@ -207,9 +195,7 @@ line_extent :: proc(ascent, descent, gap, size, line_height: f32) -> (above, bel
 	descent_px := math.round(descent * size)
 
 	height := ascent_px + descent_px + math.round(gap * size)
-	if line_height > 0 {
-		height = line_height
-	}
+	if line_height > 0 do height = line_height
 
 	above = math.floor((height - (ascent_px + descent_px)) * 0.5) + ascent_px
 	below = height - above
@@ -237,9 +223,7 @@ line_box :: proc(
 	last_font := -1
 	for item in items {
 		font := int(spans[item.span].font)
-		if font == last_font {
-			continue
-		}
+		if font == last_font do continue
 
 		last_font = font
 		ascent, descent, gap = font_metrics(font)
@@ -261,9 +245,7 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 	line_height := text_info.line_height * text_info.font_size // 0: normal
 
 	max_lines := max(int)
-	if node.max_lines > 0 {
-		max_lines = int(node.max_lines)
-	}
+	if node.max_lines > 0 do max_lines = int(node.max_lines)
 
 	wrap := wrap && node.max_lines != 1 && !node.nowrap
 
@@ -287,9 +269,7 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ellipses := make([dynamic]Ellipsis, context.temp_allocator)
 
-	if node.max_lines > 0 {
-		ellipsis_shape(frame, node, &ellipses)
-	}
+	if node.max_lines > 0 do ellipsis_shape(frame, node, &ellipses)
 
 	text_edit_capture_begin(frame, node)
 	defer state.text_edit.capturing = false
@@ -313,18 +293,14 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 			more_text,
 			ellipses[:],
 		)
-		if limit_reached {
-			break
-		}
+		if limit_reached do break
 	}
 
 	text_info.glyph_count = u32(len(frame.glyphs)) - text_info.glyph_first
 	text_info.line_count = u32(len(frame.lines)) - text_info.line_first
 	text_info.decoration_count = u32(len(frame.decorations)) - text_info.decoration_first
 
-	if text_info.line_count == 0 {
-		return 0
-	}
+	if text_info.line_count == 0 do return 0
 
 	last_line := frame.lines[len(frame.lines) - 1]
 	return last_line.y + last_line.h
@@ -340,9 +316,7 @@ ellipsis_shape :: proc(frame: ^Frame, node: ^Node, out: ^[dynamic]Ellipsis) {
 
 	add_ellipsis :: proc(frame: ^Frame, out: ^[dynamic]Ellipsis, font: int) {
 		for existing in out {
-			if existing.font == font {
-				return
-			}
+			if existing.font == font do return
 		}
 
 		shaped := shape_plain(font, ELLIPSIS)
@@ -378,15 +352,13 @@ layout_para :: proc(
 
 	resize(&scratch.glyph_x, len(glyphs) + 1)
 	scratch.glyph_x[0] = 0
-	for _, glyph_idx in glyphs {
-		advance := glyph_adv(glyphs, glyph_idx, size, letter_spacing)
-		scratch.glyph_x[glyph_idx + 1] = scratch.glyph_x[glyph_idx] + advance
+	for _, i in glyphs {
+		advance := glyph_adv(glyphs, i, size, letter_spacing)
+		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + advance
 	}
 
 	max_w := max(f32)
-	if wrap {
-		max_w = box_w + WIDTH_TOLERANCE
-	}
+	if wrap do max_w = box_w + WIDTH_TOLERANCE
 
 	line_start := 0
 	break_at := -1
@@ -400,9 +372,7 @@ layout_para :: proc(
 
 		line_width := scratch.glyph_x[glyph_idx + 1] - scratch.glyph_x[line_start]
 		stays_on_line := .Space in glyph.flags || line_width <= max_w || break_at <= line_start
-		if stays_on_line {
-			continue
-		}
+		if stays_on_line do continue
 
 		if line_count + 1 == max_lines {
 			emit_line(
@@ -530,14 +500,10 @@ emit_line :: proc(
 	span_cursor := 0
 
 	span_of :: proc(spans: []Span, cursor: ^int, offset: int) -> int {
-		if len(spans) == 0 {
-			return 0
-		}
+		if len(spans) == 0 do return 0
 
 		must_restart := cursor^ >= len(spans) || u32(offset) < spans[cursor^].start
-		if must_restart {
-			cursor^ = 0
-		}
+		if must_restart do cursor^ = 0
 
 		for cursor^ + 1 < len(spans) && u32(offset) >= spans[cursor^].end {
 			cursor^ += 1
@@ -560,13 +526,13 @@ emit_line :: proc(
 		limit := box_w - ellipsis_w
 
 		cut := line_from
-		for glyph_idx in line_from ..< end {
-			width_through := glyph_x[glyph_idx + 1] - glyph_x[line_from]
+		for i in line_from ..< end {
+			width_through := glyph_x[i + 1] - glyph_x[line_from]
 			if width_through > limit + WIDTH_TOLERANCE {
 				break
 			}
 
-			cut = glyph_idx + 1
+			cut = i + 1
 		}
 
 		// Cut between characters, never inside one.
@@ -652,9 +618,7 @@ emit_line :: proc(
 		if !item.decorated {
 			decoration_close(frame, node, &run, ink, baseline)
 		} else {
-			if !item.hidden {
-				ink = pen_x - letter_spacing
-			}
+			if !item.hidden do ink = pen_x - letter_spacing
 			decoration_step(frame, node, spans, &run, int(item.span), item_x, pen_x, baseline, ink)
 		}
 
@@ -675,9 +639,7 @@ emit_line :: proc(
 	decoration_close(frame, node, &run, ink, baseline)
 
 	line_w := width
-	if ellipsis {
-		line_w = pen_x
-	}
+	if ellipsis do line_w = pen_x
 
 	shift_x: f32
 
@@ -685,9 +647,7 @@ emit_line :: proc(
 	overflowed := ellipsis && width > box_w + WIDTH_TOLERANCE
 
 	align := node.text_align
-	if overflowed {
-		align = .Left
-	}
+	if overflowed do align = .Left
 
 	switch align {
 	case .Left:
@@ -711,9 +671,7 @@ emit_line :: proc(
 
 	if state.text_edit.capturing {
 		capture_to := line_to
-		if ellipsis {
-			capture_to = end
-		}
+		if ellipsis do capture_to = end
 
 		text_edit_capture_line(
 			scratch.items[:],
@@ -762,14 +720,10 @@ emit_line :: proc(
 
 ellipsis_glyph :: proc(ellipses: []Ellipsis, font: int) -> Shaped_Glyph {
 	for ellipsis in ellipses {
-		if ellipsis.font != font {
-			continue
-		}
+		if ellipsis.font != font do continue
 
 		glyphs := shaped_glyphs(ellipsis.shape)
-		if len(glyphs) > 0 {
-			return glyphs[0]
-		}
+		if len(glyphs) > 0 do return glyphs[0]
 	}
 
 	return {}
@@ -825,16 +779,12 @@ decoration_step :: proc(
 
 @(private = "file")
 decoration_close :: proc(frame: ^Frame, node: ^Node, run: ^Decoration_Run, ink, baseline: f32) {
-	if !run.active {
-		return
-	}
+	if !run.active do return
 
 	run.active = false
 	x1 := min(run.x1, ink)
 
-	if x1 <= run.x0 {
-		return
-	}
+	if x1 <= run.x0 do return
 
 	text_info := text_of(frame, node)
 	size := text_info.font_size
@@ -842,14 +792,10 @@ decoration_close :: proc(frame: ^Frame, node: ^Node, run: ^Decoration_Run, ink, 
 
 	// Chrome rounds the font's thickness to whole px.
 	thickness := max(1, math.round(size * DECO_THICKNESS))
-	if decoration.thickness > 0 {
-		thickness = decoration.thickness
-	}
+	if decoration.thickness > 0 do thickness = decoration.thickness
 
 	color := run.color
-	if decoration.has_color {
-		color = decoration.color
-	}
+	if decoration.has_color do color = decoration.color
 
 	push_line :: proc(
 		frame: ^Frame,

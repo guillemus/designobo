@@ -100,17 +100,17 @@ license_save :: proc(license: License) {
 	db.pref_set("license_email", license.email)
 	db.pref_set("license_machine", license.machine)
 	db.pref_set("license_checked", fmt.tprint(license.checked))
-	db.pref_set("license_ended", "1" if license.ended else "")
+
+	ended := ""
+	if license.ended do ended = "1"
+
+	db.pref_set("license_ended", ended)
 }
 
 license_status :: proc(license: License) -> License_Status {
-	if license.key == "" {
-		return .Personal
-	}
+	if license.key == "" do return .Personal
 
-	if license.ended {
-		return .Ended
-	}
+	if license.ended do return .Ended
 
 	if unix_now() - license.checked > LICENSE_OFFLINE_DAYS * SECONDS_PER_DAY {
 		return .Offline
@@ -144,15 +144,11 @@ unix_now :: proc() -> i64 {
 
 machine_name :: proc(allocator := context.allocator) -> string {
 	names: posix.utsname
-	if posix.uname(&names) != 0 {
-		return strings.clone("This Mac", allocator)
-	}
+	if posix.uname(&names) != 0 do return strings.clone("This Mac", allocator)
 
 	name := strings.trim_suffix(string(cstring(&names.nodename[0])), ".local")
 	name, _ = strings.replace_all(name, "-", " ", context.temp_allocator)
-	if name == "" {
-		return strings.clone("This Mac", allocator)
-	}
+	if name == "" do return strings.clone("This Mac", allocator)
 
 	return strings.clone(name, allocator)
 }
@@ -174,9 +170,7 @@ license_activate :: proc(
 	)
 
 	status, response, ok := polar_post("activate", body)
-	if !ok {
-		return {}, .No_Network
-	}
+	if !ok do return {}, .No_Network
 
 	switch status {
 	case 200, 201:
@@ -191,12 +185,13 @@ license_activate :: proc(
 	}
 
 	activation: Polar_Activation
-	if json.unmarshal(response, &activation, allocator = context.temp_allocator) != nil ||
-	   activation.id == "" {
+	unmarshal_err := json.unmarshal(response, &activation, allocator = context.temp_allocator)
+	if unmarshal_err != nil || activation.id == "" {
 		return {}, .Failed
 	}
 
-	if activation.license_key.status != "" && activation.license_key.status != "granted" {
+	key_status := activation.license_key.status
+	if key_status != "" && key_status != "granted" {
 		return {}, .Not_Found
 	}
 
@@ -220,9 +215,7 @@ license_validate :: proc(license: ^License, allocator := context.allocator) -> L
 	)
 
 	status, response, ok := polar_post("validate", body)
-	if !ok {
-		return .No_Network
-	}
+	if !ok do return .No_Network
 
 	switch status {
 	case 200:
@@ -247,7 +240,9 @@ license_validate :: proc(license: ^License, allocator := context.allocator) -> L
 		license.email = strings.clone(validated.customer.email, allocator)
 	}
 
-	return .Not_Found if license.ended else .Ok
+	if license.ended do return .Not_Found
+
+	return .Ok
 }
 
 license_deactivate :: proc(license: License) -> License_Result {
@@ -259,9 +254,7 @@ license_deactivate :: proc(license: License) -> License_Result {
 	)
 
 	status, _, ok := polar_post("deactivate", body)
-	if !ok {
-		return .No_Network
-	}
+	if !ok do return .No_Network
 
 	switch status {
 	case 200, 204, 404:
@@ -298,7 +291,8 @@ cli_license :: proc(raw: []string) -> int {
 	defer db.close()
 
 	license := license_load()
-	arg := raw[0] if len(raw) > 0 else ""
+	arg := ""
+	if len(raw) > 0 do arg = raw[0]
 
 	switch arg {
 	case "":
@@ -380,18 +374,15 @@ cli_license_print :: proc(license: License) {
 		fmt.printfln("Ended: the subscription isn't active. Manage it at %s", MANAGE_URL)
 	}
 
-	who := license.name if license.name != "" else license.email
-	if who != "" {
-		fmt.println("Licensed to", who)
-	}
+	who := license.name
+	if who == "" do who = license.email
+	if who != "" do fmt.println("Licensed to", who)
 	fmt.println("This Mac:", license.machine)
 	fmt.println("Key:", license_masked(license.key))
 }
 
 license_masked :: proc(key: string) -> string {
-	if len(key) <= 6 {
-		return key
-	}
+	if len(key) <= 6 do return key
 
 	return fmt.tprintf("****-%s", key[len(key) - 6:])
 }
@@ -456,9 +447,7 @@ when LICENSE_SANDBOX {
 		case "wrong-key", "ended":
 			return reply(404, FAKE_NOT_FOUND)
 		case "full":
-			if action == "activate" {
-				return reply(403, FAKE_LIMIT)
-			}
+			if action == "activate" do return reply(403, FAKE_LIMIT)
 		}
 
 		switch action {

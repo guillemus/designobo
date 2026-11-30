@@ -37,14 +37,10 @@ notify_db_file :: proc(allocator := context.allocator) -> string {
 }
 
 notify_listen :: proc() {
-	if db.path() == ":memory:" {
-		return
-	}
+	if db.path() == ":memory:" do return
 
 	listen_socket, err := net.listen_tcp({net.IP4_Loopback, NOTIFY_PORT})
-	if err != nil {
-		return
-	}
+	if err != nil do return
 
 	posix.fcntl(posix.FD(listen_socket), .SETFD, i32(posix.FD_CLOEXEC))
 	notify.db_file = notify_db_file(runtime.heap_allocator())
@@ -87,9 +83,7 @@ notify_serve :: proc(listen_socket: net.TCP_Socket) {
 		net.close(client)
 
 		message := strings.trim_space(string(buffer[:received]))
-		if message != notify.db_file {
-			continue
-		}
+		if message != notify.db_file do continue
 
 		wake := sdl.Event {
 			type = .USER,
@@ -100,9 +94,8 @@ notify_serve :: proc(listen_socket: net.TCP_Socket) {
 
 notify_post :: proc() {
 	connection, err := net.dial_tcp_from_endpoint({net.IP4_Loopback, NOTIFY_PORT})
-	if err != nil {
-		return
-	}
+	if err != nil do return
+
 	defer net.close(connection)
 
 	db_file := notify_db_file(context.temp_allocator)

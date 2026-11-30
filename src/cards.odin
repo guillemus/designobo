@@ -171,9 +171,7 @@ cards_snapshot :: proc() {
 			raw_data(card.deps) == raw_data(card_src.deps) && len(card.deps) == len(card_src.deps)
 		same_source := card.fonts == card_src.fonts && card.names == card_src.names && same_deps
 		card_is_current := card.ok && card.has_view && same_source
-		if card_is_current {
-			continue
-		}
+		if card_is_current do continue
 
 		slot := render.frame_slot(frame_key(frame.id))
 		geometry, version, ok := render.card_of_frame(slot)
@@ -303,9 +301,7 @@ cards_wait :: proc(designs: ^Designs, timeout_ms: f64) -> bool {
 	deadline := render.real_ms() + timeout_ms
 	for waiting > 0 {
 		time_left := deadline - render.real_ms()
-		if time_left <= 0 {
-			return false
-		}
+		if time_left <= 0 do return false
 
 		sync.lock(&loader.mutex)
 		if len(loader.cards_done) == 0 && loader.running {
@@ -323,15 +319,11 @@ cards_wait :: proc(designs: ^Designs, timeout_ms: f64) -> bool {
 		}
 		delete(arrived)
 
-		if !loader.running {
-			return true
-		}
+		if !loader.running do return true
 
 		waiting = 0
 		for frame in app.frames {
-			if frame.card_wait {
-				waiting += 1
-			}
+			if frame.card_wait do waiting += 1
 		}
 	}
 
@@ -343,9 +335,7 @@ view_centre :: proc() -> (f64, f64) {
 	camera := render.state.camera
 
 	zoom: f64 = 1
-	if camera.zoom > 0 {
-		zoom = f64(camera.zoom)
-	}
+	if camera.zoom > 0 do zoom = f64(camera.zoom)
 
 	centre_x := camera.x + f64(canvas.x + canvas.w / 2) / zoom
 	centre_y := camera.y + f64(canvas.y + canvas.h / 2) / zoom
@@ -353,9 +343,7 @@ view_centre :: proc() -> (f64, f64) {
 }
 
 cards_install :: proc(designs: ^Designs) {
-	if !loader.running {
-		return
-	}
+	if !loader.running do return
 
 	sync.lock(&loader.mutex)
 	if len(loader.cards_done) == 0 {
@@ -379,9 +367,7 @@ cards_install :: proc(designs: ^Designs) {
 		delete(got.row.card, runtime.heap_allocator())
 	}
 
-	if installed == len(arrived) {
-		return
-	}
+	if installed == len(arrived) do return
 
 	sync.lock(&loader.mutex)
 	arrived_since := loader.cards_done
@@ -410,9 +396,7 @@ card_arrived :: proc(designs: ^Designs, got: Card_Got, should_place: bool) {
 		return
 	}
 
-	if !card_set(frame, got.row) {
-		return
-	}
+	if !card_set(frame, got.row) do return
 
 	if _, ok := card_version(designs, frame); !ok {
 		if frame.card.has_view {
@@ -464,16 +448,12 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 	}
 
 	head := db.frame_head(job.id, FRAME_HEAD, context.temp_allocator)
-	if head == "" {
-		return result
-	}
+	if head == "" do return result
 
 	width, height, background := design.frame_card(head)
 	fill := render.Color{255, 255, 255, 255}
 	background_color, color_ok := render.parse_color(background)
-	if color_ok && background != "" {
-		fill = background_color
-	}
+	if color_ok && background != "" do fill = background_color
 
 	card_geometry := render.card_from_html(f32(width), f32(height), fill)
 	result.row.rev = job.rev

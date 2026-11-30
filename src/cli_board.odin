@@ -44,9 +44,7 @@ MEASURE_APP_H :: 1000
 board_open :: proc(page: i64) -> (Board, string) {
 	board: Board
 	project_id, err := cli_page_project(page)
-	if err != "" {
-		return board, err
-	}
+	if err != "" do return board, err
 
 	board.designs = load_designs(project_id)
 	board.page = page
@@ -73,9 +71,7 @@ board_measure :: proc(board: ^Board) -> string {
 
 	needs_app := board.want_nodes || len(board.want_keys) > 0
 	for frame in board_frames(board) {
-		if !read_design(board.designs, frame) {
-			continue
-		}
+		if !read_design(board.designs, frame) do continue
 
 		summary, err := design.tree_summary(frame.doc, frame.doc.root.id, 0, nil)
 		width, has_width := summary.w.?
@@ -90,9 +86,7 @@ board_measure :: proc(board: ^Board) -> string {
 		board.size[frame.id] = {width, height}
 	}
 
-	if !needs_app {
-		return ""
-	}
+	if !needs_app do return ""
 
 	for frame in board.changed {
 		write_design(frame)
@@ -116,9 +110,7 @@ board_measure :: proc(board: ^Board) -> string {
 	}
 
 	data, read_err := os.read_entire_file(out_path, context.allocator)
-	if read_err != nil {
-		return "the app measured nothing"
-	}
+	if read_err != nil do return "the app measured nothing"
 
 	for line in strings.split_lines(string(data)) {
 		parts := strings.fields(line)
@@ -131,9 +123,7 @@ board_measure :: proc(board: ^Board) -> string {
 			continue
 		}
 
-		if len(parts) < 7 {
-			continue
-		}
+		if len(parts) < 7 do continue
 
 		id, _ := strconv.parse_i64(parts[0])
 		width, _ := strconv.parse_f64(parts[4])
@@ -150,9 +140,7 @@ board_measure :: proc(board: ^Board) -> string {
 
 run_app :: proc(steps: string, w, h: int) -> string {
 	self_path, self_err := os.get_executable_path(context.allocator)
-	if self_err != nil {
-		return fmt.aprint("can't find this binary:", self_err)
-	}
+	if self_err != nil do return fmt.aprint("can't find this binary:", self_err)
 
 	environment, _ := os.environ(context.allocator)
 	child_env := make([dynamic]string)
@@ -175,9 +163,7 @@ run_app :: proc(steps: string, w, h: int) -> string {
 		stderr  = os.stderr,
 	}
 	process, start_err := os.process_start(process_desc)
-	if start_err != nil {
-		return fmt.aprint("the app failed to start:", start_err)
-	}
+	if start_err != nil do return fmt.aprint("the app failed to start:", start_err)
 
 	state, wait_err := os.process_wait(process)
 	if wait_err != nil || !state.success {
@@ -256,6 +242,7 @@ section_of :: proc(board: ^Board, frame: ^Design) -> ^Design {
 	if parent != nil && is_section(parent) {
 		return parent
 	}
+
 	return nil
 }
 
@@ -284,9 +271,7 @@ move_to :: proc(board: ^Board, frame: ^Design, x, y: f64) {
 }
 
 board_save :: proc(board: ^Board) -> string {
-	if len(board.changed) == 0 {
-		return ""
-	}
+	if len(board.changed) == 0 do return ""
 
 	pin_title(board)
 	err := save_designs(board.designs, board.changed[:])
@@ -329,9 +314,8 @@ cli_placement :: proc(args: Cli_Args) -> (Placement, string) {
 	}
 
 	err: string
-	if placement.x, placement.y, err = cli_xy(args); err != "" {
-		return placement, err
-	}
+	placement.x, placement.y, err = cli_xy(args)
+	if err != "" do return placement, err
 
 	placement.align = args.flags["align"]
 	switch placement.align {
@@ -345,6 +329,7 @@ cli_placement :: proc(args: Cli_Args) -> (Placement, string) {
 		if !is_number {
 			return placement, fmt.aprintf("-in %q is not a section id", value)
 		}
+
 		placement.section = id
 	}
 
@@ -401,9 +386,7 @@ place :: proc(board: ^Board, frame: ^Design, placement: Placement) -> string {
 		horizontal := placement.side == "right-of" || placement.side == "left-of"
 		anchor_box := box_of(board, anchor)
 		anchor_group := anchor_box
-		if !horizontal {
-			anchor_group = group_of(board, anchor)
-		}
+		if !horizontal do anchor_group = group_of(board, anchor)
 
 		own_box := box_of(board, frame)
 		own_group := group_of(board, frame)
@@ -413,9 +396,7 @@ place :: proc(board: ^Board, frame: ^Design, placement: Placement) -> string {
 		group_h := own_group[3]
 
 		gap := PLACE_GAP_STACKED
-		if horizontal {
-			gap = PLACE_GAP_BESIDE
-		}
+		if horizontal do gap = PLACE_GAP_BESIDE
 
 		group_x: f64
 		group_y: f64
@@ -485,9 +466,7 @@ place :: proc(board: ^Board, frame: ^Design, placement: Placement) -> string {
 				}
 			}
 
-			if hit == nil {
-				break
-			}
+			if hit == nil do break
 
 			hit_box: Box
 			if is_section(hit) || (horizontal && hit == anchor) {
@@ -533,17 +512,14 @@ place :: proc(board: ^Board, frame: ^Design, placement: Placement) -> string {
 
 cli_place_new :: proc(page: i64, frame: ^Design, args: Cli_Args) -> string {
 	placement, err := cli_placement(args)
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
+
 	if placement.side == "" && placement.section == 0 {
 		return ""
 	}
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	board_frame := find_design(board.designs, frame.id)
 	if board_frame == nil {
@@ -569,18 +545,14 @@ TITLE_GAP :: 400.0
 
 title_of :: proc(board: ^Board) -> ^Design {
 	for frame in board_frames(board) {
-		if frame.kind == "title" {
-			return frame
-		}
+		if frame.kind == "title" do return frame
 	}
 	return nil
 }
 
 pin_title :: proc(board: ^Board) {
 	title := title_of(board)
-	if title == nil {
-		return
-	}
+	if title == nil do return
 
 	content: Box
 	has_content := false
@@ -598,9 +570,7 @@ pin_title :: proc(board: ^Board) {
 		has_content = true
 	}
 
-	if !has_content {
-		return
-	}
+	if !has_content do return
 
 	title_size := board.size[title.id]
 	move_to(board, title, content[0], content[1] - TITLE_GAP - title_size[1])
@@ -608,30 +578,21 @@ pin_title :: proc(board: ^Board) {
 
 cli_title :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 2, "title")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	text, text_err := cli_text_arg(args, 1)
-	if text_err != "" {
-		return text_err
-	}
+	if text_err != "" do return text_err
 
 	text = strings.trim_left(text, " \n")
-	if !strings.has_prefix(text, "# ") {
-		text = fmt.aprintf("# %s", text)
-	}
+	if !strings.has_prefix(text, "# ") do text = fmt.aprintf("# %s", text)
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	title := title_of(&board)
 	if title == nil {
-		if title, err = new_board_frame(&board, "Title", "title"); err != "" {
-			return err
-		}
+		title, err = new_board_frame(&board, "Title", "title")
+		if err != "" do return err
 	}
 
 	if err = fill_note(&board, title, text, TITLE_W); err != "" {
@@ -658,9 +619,7 @@ cli_title :: proc(args: Cli_Args) -> string {
 
 repin_title :: proc(page: i64) -> string {
 	project_id, found := db.page_project(page)
-	if !found {
-		return ""
-	}
+	if !found do return ""
 
 	has_title := false
 	project_designs := load_designs(project_id)
@@ -669,20 +628,14 @@ repin_title :: proc(page: i64) -> string {
 			has_title = true
 		}
 	}
-	if !has_title {
-		return ""
-	}
+	if !has_title do return ""
 
 	board, err := board_open(page)
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	pin_title(&board)
 	title := title_of(&board)
-	if title != nil {
-		touch(&board, title)
-	}
+	if title != nil do touch(&board, title)
 
 	return board_save(&board)
 }
@@ -709,14 +662,10 @@ note_numeral :: proc(body: string) -> string {
 		numeral_end < len(body) &&
 		body[numeral_end] >= 'a' &&
 		body[numeral_end] <= 'z'
-	if has_letter {
-		numeral_end += 1
-	}
+	if has_letter do numeral_end += 1
 
 	has_numeral := numeral_end > 0 && numeral_end < len(body) && body[numeral_end] == ' '
-	if !has_numeral {
-		return html_escape(body)
-	}
+	if !has_numeral do return html_escape(body)
 
 	rest := strings.trim_left(body[numeral_end:], " ·")
 	return fmt.aprintf(
@@ -745,9 +694,7 @@ note_html :: proc(text: string) -> (string, string) {
 	lines := make([dynamic]string)
 	for raw_line in strings.split_lines(note_text) {
 		line := strings.trim_space(raw_line)
-		if line != "" {
-			append(&lines, line)
-		}
+		if line != "" do append(&lines, line)
 	}
 
 	for i := 0; i < len(lines); i += 1 {
@@ -785,9 +732,7 @@ note_html :: proc(text: string) -> (string, string) {
 				}
 				strings.write_string(&builder, `</div>`)
 
-				if name == "" {
-					name = value
-				}
+				if name == "" do name = value
 			}
 			i -= 1
 			strings.write_string(&builder, `</div>`)
@@ -808,9 +753,7 @@ note_html :: proc(text: string) -> (string, string) {
 				}
 
 				row_name := "Row"
-				if is_head {
-					row_name = "Head"
-				}
+				if is_head do row_name = "Head"
 				fmt.sbprintf(
 					&builder,
 					`<div data-name="%s" style="display: flex; gap: 48px; padding: 20px 0; border-bottom: 2px solid %s">`,
@@ -853,9 +796,7 @@ note_html :: proc(text: string) -> (string, string) {
 				NOTE_INK,
 				html_escape(marker),
 			)
-			if name == "" {
-				name = marker
-			}
+			if name == "" do name = marker
 			continue
 		}
 
@@ -946,9 +887,8 @@ SECTION_MIN_H :: 400.0
 
 fill_note :: proc(board: ^Board, frame: ^Design, text: string, width: f64) -> string {
 	html, name := note_html(text)
-	if html == "" {
-		return "a note needs some text"
-	}
+	if html == "" do return "a note needs some text"
+
 	if err := fill_html(board, frame, html, width); err != "" {
 		return err
 	}
@@ -965,9 +905,8 @@ fill_html :: proc(board: ^Board, frame: ^Design, html: string, width: f64) -> st
 	}
 	if len(child_ids) > 0 {
 		cleared, _, err := design.delete_nodes(doc, child_ids[:])
-		if err != "" {
-			return err
-		}
+		if err != "" do return err
+
 		doc = cleared
 	}
 
@@ -977,9 +916,7 @@ fill_html :: proc(board: ^Board, frame: ^Design, html: string, width: f64) -> st
 	if err == "" {
 		err = design.rejected(style_result.warnings[:])
 	}
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	into := design.Into {
 		parent_id = styled.root.id,
@@ -993,9 +930,7 @@ fill_html :: proc(board: ^Board, frame: ^Design, html: string, width: f64) -> st
 	if insert_err == "" {
 		insert_err = design.rejected(insert_result.warnings[:])
 	}
-	if insert_err != "" {
-		return insert_err
-	}
+	if insert_err != "" do return insert_err
 
 	frame.doc = written
 	frame.edited = true
@@ -1008,9 +943,7 @@ new_board_frame :: proc(board: ^Board, name, kind: string, parent: i64 = 0) -> (
 	x := 0.0
 	y := 0.0
 	for other in board_frames(board) {
-		if other.kind == "title" {
-			continue
-		}
+		if other.kind == "title" do continue
 
 		other_box := box_of(board, other)
 		x = max(x, other_box[0] + other_box[2] + NEW_FRAME_GAP)
@@ -1018,9 +951,7 @@ new_board_frame :: proc(board: ^Board, name, kind: string, parent: i64 = 0) -> (
 	}
 
 	frame, err := new_design(board.designs, board.page, name, x, y, kind = kind, parent = parent)
-	if err != "" {
-		return nil, err
-	}
+	if err != "" do return nil, err
 
 	touch(board, frame)
 	return frame, ""
@@ -1030,45 +961,34 @@ cli_text_arg :: proc(args: Cli_Args, from: int) -> (string, string) {
 	text := cli_join(args.positional[from:])
 	if text == "" || text == "-" {
 		data, err := os.read_entire_file(os.stdin, context.allocator)
-		if err != nil {
-			return "", fmt.aprint(err)
-		}
+		if err != nil do return "", fmt.aprint(err)
+
 		text = string(data)
 	}
 
-	if strings.trim_space(text) == "" {
-		return "", "no text"
-	}
+	if strings.trim_space(text) == "" do return "", "no text"
 
 	return text, ""
 }
 
 cli_note :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 2, "note")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	text, text_err := cli_text_arg(args, 1)
-	if text_err != "" {
-		return text_err
-	}
+	if text_err != "" do return text_err
 
 	placement, placement_err := cli_placement(args)
-	if placement_err != "" {
-		return placement_err
-	}
+	if placement_err != "" do return placement_err
 
 	width_flag, width_err := cli_num(args, "w")
-	if width_err != "" {
-		return width_err
-	}
+	if width_err != "" do return width_err
+
 	width := width_flag.? or_else NOTE_W
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
+
 	if err = placement_check(board.designs, page, placement); err != "" {
 		return err
 	}
@@ -1104,24 +1024,16 @@ cli_note :: proc(args: Cli_Args) -> string {
 
 cli_edit_note :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 2, "edit-note")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	text, text_err := cli_text_arg(args, 1)
-	if text_err != "" {
-		return text_err
-	}
+	if text_err != "" do return text_err
 
 	_, page, found := db.frame_place(id)
-	if !found {
-		return fmt.aprintf("no note %d", id)
-	}
+	if !found do return fmt.aprintf("no note %d", id)
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	note := find_design(board.designs, id)
 	if note == nil || !is_note(note) {
@@ -1129,9 +1041,8 @@ cli_edit_note :: proc(args: Cli_Args) -> string {
 	}
 
 	width_flag, width_err := cli_num(args, "w")
-	if width_err != "" {
-		return width_err
-	}
+	if width_err != "" do return width_err
+
 	width := width_flag.? or_else board.size[note.id][0]
 
 	if err = fill_note(&board, note, text, width); err != "" {
@@ -1155,37 +1066,23 @@ cli_edit_note :: proc(args: Cli_Args) -> string {
 
 cli_caption :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 2, "caption")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	text, text_err := cli_text_arg(args, 1)
-	if text_err != "" {
-		return text_err
-	}
+	if text_err != "" do return text_err
 
 	_, page, found := db.frame_place(id)
-	if !found {
-		return fmt.aprintf("no frame %d", id)
-	}
+	if !found do return fmt.aprintf("no frame %d", id)
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	frame := find_design(board.designs, id)
-	if frame == nil {
-		return fmt.aprintf("no frame %d", id)
-	}
-	if is_note(frame) {
-		return "a note can't have a caption"
-	}
+	if frame == nil do return fmt.aprintf("no frame %d", id)
+	if is_note(frame) do return "a note can't have a caption"
 
 	caption, caption_err := set_caption(&board, frame, text)
-	if caption_err != "" {
-		return caption_err
-	}
+	if caption_err != "" do return caption_err
 
 	fmt.printf("caption %d under frame %d %q\n", caption.id, frame.id, frame.name)
 	return ""
@@ -1199,9 +1096,8 @@ set_caption :: proc(board: ^Board, frame: ^Design, text: string, w := 0.0) -> (^
 
 	err: string
 	if caption == nil {
-		if caption, err = new_board_frame(board, "Caption", "note", frame.id); err != "" {
-			return caption, err
-		}
+		caption, err = new_board_frame(board, "Caption", "note", frame.id)
+		if err != "" do return caption, err
 	}
 
 	frame_box := box_of(board, frame)
@@ -1226,6 +1122,7 @@ set_caption :: proc(board: ^Board, frame: ^Design, text: string, w := 0.0) -> (^
 		if err = fit_section(board, own_section); err != "" {
 			return caption, err
 		}
+
 		err = board_save(board)
 	}
 
@@ -1270,9 +1167,8 @@ fill_section :: proc(
 	}
 	if len(child_ids) > 0 {
 		cleared, _, err := design.delete_nodes(doc, child_ids[:])
-		if err != "" {
-			return err
-		}
+		if err != "" do return err
+
 		doc = cleared
 	}
 
@@ -1283,9 +1179,7 @@ fill_section :: proc(
 	if err == "" {
 		err = design.rejected(style_result.warnings[:])
 	}
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	into := design.Into {
 		parent_id = styled.root.id,
@@ -1300,9 +1194,7 @@ fill_section :: proc(
 	if insert_err == "" {
 		insert_err = design.rejected(insert_result.warnings[:])
 	}
-	if insert_err != "" {
-		return insert_err
-	}
+	if insert_err != "" do return insert_err
 
 	section_frame.doc = written
 	section_frame.edited = true
@@ -1316,9 +1208,7 @@ section_texts :: proc(section_frame: ^Design) -> (string, string) {
 	description := ""
 	for child in section_frame.doc.root.children {
 		text_node := child.(^design.Text) or_continue
-		if text_node.name == "Description" {
-			description = text_node.text
-		}
+		if text_node.name == "Description" do description = text_node.text
 	}
 
 	return section_frame.name, description
@@ -1341,9 +1231,7 @@ fit_section :: proc(board: ^Board, section_frame: ^Design) -> string {
 		has_content = true
 	}
 
-	if !has_content {
-		return ""
-	}
+	if !has_content do return ""
 
 	width := content[2] + 2 * SECTION_PAD
 	x := content[0] - SECTION_PAD
@@ -1420,14 +1308,11 @@ cli_ids :: proc(text: string) -> ([]i64, string) {
 	ids := make([dynamic]i64)
 	for part in strings.split(text, ",") {
 		trimmed := strings.trim_space(part)
-		if trimmed == "" {
-			continue
-		}
+		if trimmed == "" do continue
 
 		id, ok := strconv.parse_i64(trimmed)
-		if !ok {
-			return nil, fmt.aprintf("%q is not a frame id", trimmed)
-		}
+		if !ok do return nil, fmt.aprintf("%q is not a frame id", trimmed)
+
 		append(&ids, id)
 	}
 	if len(ids) == 0 {
@@ -1444,6 +1329,7 @@ board_items :: proc(board: ^Board, ids: []i64) -> ([]^Design, string) {
 		if frame == nil || frame.page != board.page {
 			return nil, fmt.aprintf("no frame %d on page %d", id, board.page)
 		}
+
 		append(&items, frame)
 	}
 
@@ -1455,28 +1341,22 @@ NEW_SECTION_H :: 1000
 
 cli_new_section :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 3, "new-section")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	name := strings.trim_space(args.positional[1])
 	if len(args.positional) < 3 {
 		return "a section needs frames: new-section PAGE NAME ID,ID"
 	}
+
 	ids, ids_err := cli_ids(cli_join(args.positional[2:]))
-	if ids_err != "" {
-		return ids_err
-	}
+	if ids_err != "" do return ids_err
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	items, items_err := board_items(&board, ids)
-	if items_err != "" {
-		return items_err
-	}
+	if items_err != "" do return items_err
+
 	for item in items {
 		if is_section(item) {
 			return fmt.aprintf("frame %d is a section; sections don't nest", item.id)
@@ -1490,9 +1370,7 @@ cli_new_section :: proc(args: Cli_Args) -> string {
 			for other in items[i + 1:] {
 				item_group := group_of(&board, item)
 				other_group := group_of(&board, other)
-				if boxes_hit(item_group, other_group) {
-					layout = "row"
-				}
+				if boxes_hit(item_group, other_group) do layout = "row"
 			}
 		}
 	}
@@ -1505,9 +1383,7 @@ cli_new_section :: proc(args: Cli_Args) -> string {
 	}
 
 	section_frame, section_err := new_board_frame(&board, name, "section")
-	if section_err != "" {
-		return section_err
-	}
+	if section_err != "" do return section_err
 
 	for item in items {
 		item.parent = section_frame.id
@@ -1515,10 +1391,9 @@ cli_new_section :: proc(args: Cli_Args) -> string {
 	}
 
 	description := args.flags["text"]
-	if err = fill_section(&board, section_frame, name, description, NEW_SECTION_W, NEW_SECTION_H);
-	   err != "" {
-		return err
-	}
+	err = fill_section(&board, section_frame, name, description, NEW_SECTION_W, NEW_SECTION_H)
+	if err != "" do return err
+
 	if err = board_save(&board); err != "" {
 		return err
 	}
@@ -1548,19 +1423,13 @@ cli_new_section :: proc(args: Cli_Args) -> string {
 
 cli_section :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 1, "section")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	_, page, found := db.frame_place(id)
-	if !found {
-		return fmt.aprintf("no section %d", id)
-	}
+	if !found do return fmt.aprintf("no section %d", id)
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	section_frame := find_design(board.designs, id)
 	if section_frame == nil || !is_section(section_frame) {
@@ -1573,19 +1442,16 @@ cli_section :: proc(args: Cli_Args) -> string {
 
 	if value, ok := args.flags["add"]; ok {
 		ids, ids_err := cli_ids(value)
-		if ids_err != "" {
-			return ids_err
-		}
+		if ids_err != "" do return ids_err
 
 		items, items_err := board_items(&board, ids)
-		if items_err != "" {
-			return items_err
-		}
+		if items_err != "" do return items_err
 
 		for item in items {
 			if is_section(item) {
 				return fmt.aprintf("frame %d is a section; sections don't nest", item.id)
 			}
+
 			item.parent = section_frame.id
 			touch(&board, item)
 		}
@@ -1593,15 +1459,14 @@ cli_section :: proc(args: Cli_Args) -> string {
 
 	if value, ok := args.flags["remove"]; ok {
 		ids, ids_err := cli_ids(value)
-		if ids_err != "" {
-			return ids_err
-		}
+		if ids_err != "" do return ids_err
 
 		for removed_id in ids {
 			member := find_design(board.designs, removed_id)
 			if member == nil || member.parent != section_frame.id {
 				return fmt.aprintf("frame %d isn't in section %d", removed_id, section_frame.id)
 			}
+
 			member.parent = 0
 			touch(&board, member)
 		}
@@ -1616,7 +1481,7 @@ cli_section :: proc(args: Cli_Args) -> string {
 		}
 
 		top_left_first :: proc(a, b: ^Design) -> bool {
-			return a.y < b.y || a.y == b.y && a.x < b.x
+			return a.y < b.y || (a.y == b.y && a.x < b.x)
 		}
 		slice.sort_by(members[:], top_left_first)
 
@@ -1629,10 +1494,9 @@ cli_section :: proc(args: Cli_Args) -> string {
 	}
 
 	section_box := box_of(&board, section_frame)
-	if err = fill_section(&board, section_frame, name, text, section_box[2], section_box[3]);
-	   err != "" {
-		return err
-	}
+	err = fill_section(&board, section_frame, name, text, section_box[2], section_box[3])
+	if err != "" do return err
+
 	if err = board_save(&board); err != "" {
 		return err
 	}
@@ -1648,33 +1512,24 @@ cli_section :: proc(args: Cli_Args) -> string {
 
 cli_arrange :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 2, "arrange")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	layout := args.positional[1]
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	items: []^Design
 	if len(args.positional) > 2 {
 		ids, ids_err := cli_ids(cli_join(args.positional[2:]))
-		if ids_err != "" {
-			return ids_err
-		}
+		if ids_err != "" do return ids_err
 
 		items_err: string
-		if items, items_err = board_items(&board, ids); items_err != "" {
-			return items_err
-		}
+		items, items_err = board_items(&board, ids)
+		if items_err != "" do return items_err
 	} else if layout == "flow" {
 		root := args.flags["root"]
-		if root == "" {
-			return "arrange PAGE flow needs -root FRAME, or the frames"
-		}
+		if root == "" do return "arrange PAGE flow needs -root FRAME, or the frames"
 	} else {
 		return fmt.aprintf(
 			"arrange %d %s needs the frames to lay out: arrange PAGE %s ID,ID",
@@ -1697,9 +1552,7 @@ cli_arrange :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	if len(items) == 0 {
-		return "nothing to arrange"
-	}
+	if len(items) == 0 do return "nothing to arrange"
 
 	first := items[0]
 	start := box_of(&board, first)
@@ -1713,20 +1566,12 @@ cli_arrange :: proc(args: Cli_Args) -> string {
 	}
 
 	x_flag, y_flag, xy_err := cli_xy(args)
-	if xy_err != "" {
-		return xy_err
-	}
+	if xy_err != "" do return xy_err
 
-	if err = arrange(
-		&board,
-		items,
-		layout,
-		args,
-		x_flag.? or_else start[0],
-		y_flag.? or_else start[1],
-	); err != "" {
-		return err
-	}
+	x := x_flag.? or_else start[0]
+	y := y_flag.? or_else start[1]
+	err = arrange(&board, items, layout, args, x, y)
+	if err != "" do return err
 
 	sections := make([dynamic]^Design)
 	for item in items {
@@ -1757,12 +1602,9 @@ cli_arrange :: proc(args: Cli_Args) -> string {
 }
 
 kind_word :: proc(frame: ^Design) -> string {
-	if is_note(frame) {
-		return "note"
-	}
-	if is_section(frame) {
-		return "section"
-	}
+	if is_note(frame) do return "note"
+	if is_section(frame) do return "section"
+
 	return "frame"
 }
 
@@ -1772,15 +1614,15 @@ flow_reach :: proc(board: ^Board, root: i64) -> []i64 {
 
 	arrows := db.list_arrows(board.page)
 	for i := 0; i < len(reached); i += 1 {
-		at := reached[i]
+		current_id := reached[i]
 		for arrow in arrows {
 			if arrow.heads == "dot" {
 				continue
 			}
-			if arrow.from_frame == at && !slice.contains(reached[:], arrow.to_frame) {
+			if arrow.from_frame == current_id && !slice.contains(reached[:], arrow.to_frame) {
 				append(&reached, arrow.to_frame)
 			}
-			if arrow.to_frame == at && !slice.contains(reached[:], arrow.from_frame) {
+			if arrow.to_frame == current_id && !slice.contains(reached[:], arrow.from_frame) {
 				append(&reached, arrow.from_frame)
 			}
 		}
@@ -1825,6 +1667,7 @@ arrange :: proc(
 			if !ok || count < 1 {
 				return fmt.aprintf("-per-row %q is not a count", per_row_flag)
 			}
+
 			per_row = min(count, len(items))
 		}
 
@@ -1889,9 +1732,7 @@ drop_frame :: proc(board: ^Board, frame: ^Design) {
 markers_of :: proc(board: ^Board, items: []^Design) -> []^Design {
 	markers := make([dynamic]^Design)
 	for frame in board.designs.frames {
-		if frame.kind != "marker" {
-			continue
-		}
+		if frame.kind != "marker" do continue
 
 		for item in items {
 			if frame.parent == item.id {
@@ -1919,9 +1760,8 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 	above := make(map[i64]bool)
 	if above_flag := args.flags["above"]; above_flag != "" {
 		ids, err := cli_ids(above_flag)
-		if err != "" {
-			return err
-		}
+		if err != "" do return err
+
 		for id in ids {
 			above[id] = true
 		}
@@ -1929,9 +1769,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 
 	in_items :: proc(items: []^Design, id: i64) -> bool {
 		for item in items {
-			if item.id == id {
-				return true
-			}
+			if item.id == id do return true
 		}
 		return false
 	}
@@ -2016,9 +1854,8 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 		feeder: i64
 		fed: Flow_Cell
 		for item in items {
-			if item.id in cells {
-				continue
-			}
+			if item.id in cells do continue
+
 			for arrow in flow_arrows {
 				if arrow.from_frame == item.id && arrow.to_frame in cells {
 					feeder = item.id
@@ -2026,13 +1863,9 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 					break
 				}
 			}
-			if feeder != 0 {
-				break
-			}
+			if feeder != 0 do break
 		}
-		if feeder == 0 {
-			break
-		}
+		if feeder == 0 do break
 
 		cell := fed
 		if cell.heading == 0 || cell.column == 0 {
@@ -2139,9 +1972,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 		}
 	}
 	shift_y := top - row_tops[0]
-	if first_row == 0 {
-		shift_y = y
-	}
+	if first_row == 0 do shift_y = y
 
 	for item in items {
 		cell := cells[item.id]
@@ -2189,9 +2020,8 @@ view_layer :: proc(frame: ^Design, node: string) -> string {
 
 cli_frame_end :: proc(text: string) -> (i64, string) {
 	id, node, err := cli_end(text)
-	if err != "" {
-		return 0, err
-	}
+	if err != "" do return 0, err
+
 	if node != "" {
 		return 0, fmt.aprintf(
 			"%s is a layer: arrows join whole frames, edge to edge; say which button in -label and the caption",
@@ -2210,9 +2040,8 @@ cli_end :: proc(text: string) -> (i64, string, string) {
 	}
 
 	id, ok := strconv.parse_i64(head)
-	if !ok {
-		return 0, "", fmt.aprintf("%q is not a frame or layer id", text)
-	}
+	if !ok do return 0, "", fmt.aprintf("%q is not a frame or layer id", text)
+
 	if node == fmt.tprintf("%d-0", id) {
 		node = ""
 	}
@@ -2233,6 +2062,7 @@ arrow_flags :: proc(args: Cli_Args, arrow: ^db.Arrow) -> string {
 		if !slice.contains(ARROW_COLORS[:], value) {
 			return fmt.aprintf("-color %q: ink, red for a failure or yellow for waiting", value)
 		}
+
 		arrow.color = value
 	}
 
@@ -2240,6 +2070,7 @@ arrow_flags :: proc(args: Cli_Args, arrow: ^db.Arrow) -> string {
 		if !slice.contains(ARROW_HEADS[:], value) {
 			return fmt.aprintf("-heads %q: end, start, both, none or dot", value)
 		}
+
 		arrow.heads = value
 	}
 
@@ -2247,9 +2078,7 @@ arrow_flags :: proc(args: Cli_Args, arrow: ^db.Arrow) -> string {
 		arrow.dashed = value == "1"
 	}
 
-	if args.flags["solid"] == "1" {
-		arrow.dashed = false
-	}
+	if args.flags["solid"] == "1" do arrow.dashed = false
 
 	for flag in ([]string{"from-side", "to-side"}) {
 		side := args.flags[flag] or_continue
@@ -2289,6 +2118,7 @@ arrow_ends :: proc(arrow: ^db.Arrow) -> string {
 	if arrow.from_frame == arrow.to_frame {
 		return "an arrow needs two different frames"
 	}
+
 	arrow.page = from_page
 	return ""
 }
@@ -2303,12 +2133,11 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 		heads = "end",
 	}
 	err: string
-	if arrow.from_frame, err = cli_frame_end(args.positional[0]); err != "" {
-		return err
-	}
-	if arrow.to_frame, err = cli_frame_end(args.positional[1]); err != "" {
-		return err
-	}
+	arrow.from_frame, err = cli_frame_end(args.positional[0])
+	if err != "" do return err
+
+	arrow.to_frame, err = cli_frame_end(args.positional[1])
+	if err != "" do return err
 
 	if err = arrow_ends(&arrow); err != "" {
 		return err
@@ -2333,14 +2162,10 @@ project_of_page :: proc(page: i64) -> i64 {
 
 cli_edit_arrow :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 1, "edit-arrow")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	arrow, found := db.get_arrow(id)
-	if !found {
-		return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
-	}
+	if !found do return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
 
 	if value, ok := args.flags["from"]; ok {
 		if arrow.from_frame, err = cli_frame_end(value); err != "" {
@@ -2351,6 +2176,7 @@ cli_edit_arrow :: proc(args: Cli_Args) -> string {
 		if arrow.to_frame, err = cli_frame_end(value); err != "" {
 			return err
 		}
+
 		arrow.to_node = ""
 	}
 	if "from" in args.flags || "to" in args.flags {
@@ -2380,15 +2206,11 @@ cli_delete_arrow :: proc(args: Cli_Args) -> string {
 	}
 
 	ids, err := cli_ids(args.positional[0])
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	for id in ids {
 		arrow, found := db.get_arrow(id)
-		if !found {
-			return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
-		}
+		if !found do return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
 
 		db.delete_arrow(id)
 		project_id := project_of_page(arrow.page)
@@ -2429,13 +2251,9 @@ arrow_line :: proc(arrow: db.Arrow) -> string {
 
 	if arrow.from_side != "" || arrow.to_side != "" {
 		from_side := arrow.from_side
-		if from_side == "" {
-			from_side = "auto"
-		}
+		if from_side == "" do from_side = "auto"
 		to_side := arrow.to_side
-		if to_side == "" {
-			to_side = "auto"
-		}
+		if to_side == "" do to_side = "auto"
 		fmt.sbprintf(&builder, " sides:%s/%s", from_side, to_side)
 	}
 
@@ -2444,17 +2262,14 @@ arrow_line :: proc(arrow: db.Arrow) -> string {
 
 cli_arrows :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 1, "arrows")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
+
 	if _, page_err := cli_page_project(page); page_err != "" {
 		return page_err
 	}
 
 	arrows := db.list_arrows(page)
-	if len(arrows) == 0 {
-		fmt.println("no arrows")
-	}
+	if len(arrows) == 0 do fmt.println("no arrows")
 	for arrow in arrows {
 		fmt.println(arrow_line(arrow))
 	}
@@ -2484,17 +2299,13 @@ make_view :: proc(board: ^Board, view: View) -> (^Design, string) {
 
 	crop := view.crop.? or_else Box{0, 0, full_size[0], full_size[1]}
 	scale: f64 = 1
-	if view.scale > 0 {
-		scale = view.scale
-	}
+	if view.scale > 0 do scale = view.scale
 	width := math.round(crop[2] * scale)
 	height := math.round(crop[3] * scale)
 
 	view_name := unique_name(board, view.name)
 	frame, err := new_board_frame(board, view_name, "design")
-	if err != "" {
-		return nil, err
-	}
+	if err != "" do return nil, err
 
 	styles := parse_styles("overflow: hidden; position: relative")
 	styles["width"] = fmt.aprintf("%dpx", int(width))
@@ -2503,9 +2314,7 @@ make_view :: proc(board: ^Board, view: View) -> (^Design, string) {
 	if style_err == "" {
 		style_err = design.rejected(style_result.warnings[:])
 	}
-	if style_err != "" {
-		return nil, style_err
-	}
+	if style_err != "" do return nil, style_err
 
 	tag := design.component_tag(view.source.name)
 	left := design.css_format_float(-crop[0] * scale)
@@ -2538,9 +2347,7 @@ make_view :: proc(board: ^Board, view: View) -> (^Design, string) {
 	if insert_err == "" {
 		insert_err = design.rejected(insert_result.warnings[:])
 	}
-	if insert_err != "" {
-		return nil, insert_err
-	}
+	if insert_err != "" do return nil, insert_err
 
 	frame.doc = written
 	frame.edited = true
@@ -2553,9 +2360,8 @@ unique_name :: proc(board: ^Board, name: string) -> string {
 	taken :: proc(board: ^Board, name: string) -> bool {
 		key := design.component_key(name, context.temp_allocator)
 		for frame in board.designs.frames {
-			if !is_design(frame) {
-				continue
-			}
+			if !is_design(frame) do continue
+
 			if design.component_key(frame.name, context.temp_allocator) == key {
 				return true
 			}
@@ -2563,9 +2369,7 @@ unique_name :: proc(board: ^Board, name: string) -> string {
 		return false
 	}
 
-	if !taken(board, name) {
-		return name
-	}
+	if !taken(board, name) do return name
 
 	candidate := fmt.aprintf("%s · view", name)
 	for i := 2; taken(board, candidate); i += 1 {
@@ -2577,9 +2381,7 @@ unique_name :: proc(board: ^Board, name: string) -> string {
 
 view_source :: proc(board: ^Board, text: string) -> (^Design, string) {
 	id, ok := strconv.parse_i64(text)
-	if !ok {
-		return nil, fmt.aprintf("%q is not a frame id", text)
-	}
+	if !ok do return nil, fmt.aprintf("%q is not a frame id", text)
 
 	source := find_design(board.designs, id)
 	if source == nil || !is_design(source) || !read_design(board.designs, source) {
@@ -2592,31 +2394,24 @@ view_source :: proc(board: ^Board, text: string) -> (^Design, string) {
 cli_crop :: proc(args: Cli_Args) -> (Maybe(Box), f64, string) {
 	scale := 1.0
 	scale_flag, scale_err := cli_num(args, "scale")
-	if scale_err != "" {
-		return nil, 0, scale_err
-	}
+	if scale_err != "" do return nil, 0, scale_err
 
 	scale_value := scale_flag.? or_else 0
-	if scale_value > 0 {
-		scale = scale_value
-	}
+	if scale_value > 0 do scale = scale_value
 
 	crop_flag, given := args.flags["crop"]
-	if !given {
-		return nil, scale, ""
-	}
+	if !given do return nil, scale, ""
 
 	parts := strings.split(crop_flag, ",")
 	crop: Box
-	if len(parts) != 4 {
-		return nil, 0, "-crop takes X,Y,W,H in the frame's px"
-	}
+	if len(parts) != 4 do return nil, 0, "-crop takes X,Y,W,H in the frame's px"
 
 	for part, i in parts {
 		number, ok := strconv.parse_f64(strings.trim_space(part))
 		if !ok || math.is_nan(number) || math.is_inf(number) {
 			return nil, 0, fmt.aprintf("-crop %q: X,Y,W,H in the frame's px", crop_flag)
 		}
+
 		crop[i] = number
 	}
 
@@ -2644,31 +2439,22 @@ view_line :: proc(frame: ^Design, board: ^Board) {
 
 cli_new_view :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 2, "new-view")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	views := make([dynamic]View)
 	for source_id in strings.split(args.positional[1], ",") {
-		if source_id == "" {
-			continue
-		}
+		if source_id == "" do continue
 
 		source, source_err := view_source(&board, source_id)
-		if source_err != "" {
-			return source_err
-		}
+		if source_err != "" do return source_err
+
 		append(&views, View{source = source})
 	}
 
-	if len(views) == 0 {
-		return "name what to show: frame ids split by commas"
-	}
+	if len(views) == 0 do return "name what to show: frame ids split by commas"
 
 	names: []string
 	if names_flag := args.flags["name"]; names_flag != "" {
@@ -2683,14 +2469,11 @@ cli_new_view :: proc(args: Cli_Args) -> string {
 	}
 
 	crop, scale, crop_err := cli_crop(args)
-	if crop_err != "" {
-		return crop_err
-	}
+	if crop_err != "" do return crop_err
 
 	placement, placement_err := cli_placement(args)
-	if placement_err != "" {
-		return placement_err
-	}
+	if placement_err != "" do return placement_err
+
 	if err = placement_check(board.designs, page, placement); err != "" {
 		return err
 	}
@@ -2706,9 +2489,7 @@ cli_new_view :: proc(args: Cli_Args) -> string {
 		}
 
 		frame, frame_err := make_view(&board, view)
-		if frame_err != "" {
-			return frame_err
-		}
+		if frame_err != "" do return frame_err
 
 		if i == 0 {
 			if placement.set {
@@ -2755,9 +2536,8 @@ BOARD_SHOT_H :: 1000
 
 cli_board :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 1, "board")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
+
 	if _, page_err := cli_page_project(page); page_err != "" {
 		return page_err
 	}
@@ -2768,10 +2548,8 @@ cli_board :: proc(args: Cli_Args) -> string {
 		temp_dir = strings.trim_right(temp_dir, "/")
 		out_path = fmt.aprintf("%s/designobo-board-%d.png", temp_dir, page)
 	}
-	if absolute_path, absolute_err := os.get_absolute_path(out_path, context.allocator);
-	   absolute_err == nil {
-		out_path = absolute_path
-	}
+	absolute_path, absolute_err := os.get_absolute_path(out_path, context.allocator)
+	if absolute_err == nil do out_path = absolute_path
 
 	issues_path := fmt.aprintf("%s.issues.txt", out_path)
 	rects_path := fmt.aprintf("%s.rects.txt", out_path)
@@ -2794,6 +2572,7 @@ cli_board :: proc(args: Cli_Args) -> string {
 		if _, ids_err := cli_ids(only); ids_err != "" {
 			return ids_err
 		}
+
 		fit_step = fmt.aprintf("boardfit:%s;idle;", only)
 	}
 
@@ -2814,9 +2593,7 @@ cli_board :: proc(args: Cli_Args) -> string {
 	if err = run_app(steps, width, height); err != "" {
 		return err
 	}
-	if !os.exists(out_path) {
-		return "the app drew nothing"
-	}
+	if !os.exists(out_path) do return "the app drew nothing"
 
 	fmt.println(out_path)
 	look_alikes := look_alike_issues(out_path, rects_path)
@@ -2864,17 +2641,11 @@ cli_point :: proc(args: Cli_Args) -> string {
 	}
 
 	frame_id, node, err := cli_end(args.positional[0])
-	if err != "" {
-		return err
-	}
-	if node == "" {
-		return "point at a layer: FRAME-LAYER, as tree prints it"
-	}
+	if err != "" do return err
+	if node == "" do return "point at a layer: FRAME-LAYER, as tree prints it"
 
 	text, text_err := cli_text_arg(args, 1)
-	if text_err != "" {
-		return text_err
-	}
+	if text_err != "" do return text_err
 
 	side := args.flags["side"]
 	if side == "" {
@@ -2886,20 +2657,15 @@ cli_point :: proc(args: Cli_Args) -> string {
 
 	gap := POINTER_GAP
 	width_flag, width_err := cli_num(args, "w")
-	if width_err != "" {
-		return width_err
-	}
+	if width_err != "" do return width_err
+
 	width := width_flag.? or_else POINTER_W
 
 	_, page, found := db.frame_place(frame_id)
-	if !found {
-		return fmt.aprintf("no frame %d", frame_id)
-	}
+	if !found do return fmt.aprintf("no frame %d", frame_id)
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	target := find_design(board.designs, frame_id)
 	if target == nil || !is_design(target) {
@@ -2928,9 +2694,7 @@ cli_point :: proc(args: Cli_Args) -> string {
 	}
 
 	pointer_side := "right"
-	if side == "right" {
-		pointer_side = "left"
-	}
+	if side == "right" do pointer_side = "left"
 	arrow := db.Arrow {
 		page       = page,
 		from_frame = pointer.id,
@@ -2987,9 +2751,7 @@ cli_point :: proc(args: Cli_Args) -> string {
 			}
 		}
 
-		if hit == nil {
-			break
-		}
+		if hit == nil do break
 
 		owner := hit
 		if is_note(hit) {
@@ -3037,9 +2799,7 @@ cli_fit :: proc(args: Cli_Args) -> string {
 	}
 
 	ids, err := cli_ids(args.positional[0])
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	_, page, found := db.frame_place(ids[0])
 	if !found {
@@ -3047,14 +2807,10 @@ cli_fit :: proc(args: Cli_Args) -> string {
 	}
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
 
 	items, items_err := board_items(&board, ids)
-	if items_err != "" {
-		return items_err
-	}
+	if items_err != "" do return items_err
 
 	for item in items {
 		if !is_design(item) {
@@ -3073,9 +2829,7 @@ cli_fit :: proc(args: Cli_Args) -> string {
 		if style_err == "" {
 			style_err = design.rejected(style_result.warnings[:])
 		}
-		if style_err != "" {
-			return style_err
-		}
+		if style_err != "" do return style_err
 
 		item.doc = fitted
 		item.edited = true
@@ -3104,9 +2858,7 @@ cli_fit :: proc(args: Cli_Args) -> string {
 		if style_err == "" {
 			style_err = design.rejected(style_result.warnings[:])
 		}
-		if style_err != "" {
-			return style_err
-		}
+		if style_err != "" do return style_err
 
 		item.doc = fixed
 		item.edited = true
@@ -3116,9 +2868,7 @@ cli_fit :: proc(args: Cli_Args) -> string {
 
 	for item in items {
 		own_section := section_of(&board, item)
-		if own_section == nil {
-			continue
-		}
+		if own_section == nil do continue
 
 		if err = board_save(&board); err != "" {
 			return err
@@ -3150,9 +2900,7 @@ Finding :: struct {
 
 cli_new_findings :: proc(args: Cli_Args) -> string {
 	page, err := cli_need_id(args, 2, "new-findings")
-	if err != "" {
-		return err
-	}
+	if err != "" do return err
 
 	source_path := args.positional[1]
 	data: []u8
@@ -3182,16 +2930,14 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 		}
 
 		finding: Finding
-		if finding.frame, finding.node, err = cli_end(cells[0]); err != "" {
+		finding.frame, finding.node, err = cli_end(cells[0])
+		if err != "" {
 			return fmt.aprintf("line %d: %s", i + 1, err)
 		}
+
 		finding.words = cells[1]
-		if len(cells) > 2 {
-			finding.text = cells[2]
-		}
-		if len(cells) > 3 {
-			finding.fix = cells[3]
-		}
+		if len(cells) > 2 do finding.text = cells[2]
+		if len(cells) > 3 do finding.fix = cells[3]
 		append(&findings, finding)
 	}
 
@@ -3200,14 +2946,11 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 	}
 
 	placement, placement_err := cli_placement(args)
-	if placement_err != "" {
-		return placement_err
-	}
+	if placement_err != "" do return placement_err
 
 	board, board_err := board_open(page)
-	if board_err != "" {
-		return board_err
-	}
+	if board_err != "" do return board_err
+
 	if err := placement_check(board.designs, page, placement); err != "" {
 		return err
 	}
@@ -3249,9 +2992,7 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 
 		disc_name := fmt.aprintf("%d · %s", finding_number, resolved.words)
 		disc, disc_err := new_board_frame(&board, disc_name, "disc", frame.id)
-		if disc_err != "" {
-			return disc_err
-		}
+		if disc_err != "" do return disc_err
 
 		html := fmt.aprintf(
 			`<div data-name="Disc" style="display: flex; align-items: center; justify-content: center; width: %dpx; height: %dpx; border-radius: %dpx; background: %s"><p style="margin: 0; %s; font-weight: 700; color: #ffffff">%d</p></div>`,
@@ -3291,12 +3032,12 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 	}
 
 	note, note_err := new_board_frame(&board, "Findings", "note")
-	if note_err != "" {
-		return note_err
-	}
+	if note_err != "" do return note_err
+
 	if err = fill_note(&board, note, strings.to_string(list_builder), FINDINGS_W); err != "" {
 		return err
 	}
+
 	note.name = "Findings"
 
 	if err = board_save(&board); err != "" {
@@ -3338,9 +3079,7 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 					hit = true
 				}
 			}
-			if !hit {
-				break
-			}
+			if !hit do break
 		}
 
 		append(&placed, Box{x, y, DISC_SIZE, DISC_SIZE})

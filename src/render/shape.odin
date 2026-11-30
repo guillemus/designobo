@@ -106,9 +106,7 @@ shaper_init :: proc(shaper: ^Shaper) {
 // Span.features. Sets are few and never freed, so their ids can key the shape cache.
 feature_intern :: proc(text: string) -> u16 {
 	shaper := &state.shaper
-	if text == "" {
-		return 0
-	}
+	if text == "" do return 0
 
 	if id, ok := shaper.feature_ids[text]; ok {
 		return id
@@ -123,9 +121,7 @@ feature_intern :: proc(text: string) -> u16 {
 
 	for part in strings.fields_iterator(&rest) {
 		tag, _, value := strings.partition(part, "=")
-		if len(tag) != 4 {
-			continue
-		}
+		if len(tag) != 4 do continue
 
 		feature_value: u32 = 1
 		if value != "" {
@@ -233,9 +229,7 @@ shape_paragraph :: proc(
 	}
 
 	for _, offset in text {
-		if offset == 0 {
-			continue
-		}
+		if offset == 0 do continue
 
 		break_after := shaper.breaks[offset - 1]
 		if break_after == unibreak.LINEBREAK_ALLOWBREAK ||
@@ -274,9 +268,7 @@ shape_paragraph :: proc(
 		)
 		if paragraph == nil {
 			fallback_level := base_level
-			if base_level == sb.SB_LEVEL_DEFAULT_LTR {
-				fallback_level = 0
-			}
+			if base_level == sb.SB_LEVEL_DEFAULT_LTR do fallback_level = 0
 
 			for &level in shaper.levels[offset:text_len] {
 				level = fallback_level
@@ -428,9 +420,7 @@ Pick :: struct {
 @(private = "file")
 pick_in :: proc(pick: ^Pick, style: int) -> (face: int, found: bool) {
 	font_style := &state.styles[style]
-	if font_style.state == .Idle {
-		style_request(style)
-	}
+	if font_style.state == .Idle do style_request(style)
 
 	switch font_style.state {
 	case .Idle, .Loading:
@@ -444,9 +434,7 @@ pick_in :: proc(pick: ^Pick, style: int) -> (face: int, found: bool) {
 	for font_id in font_style.faces {
 		font := &state.fonts[font_id]
 		font_file := &state.files[font.file]
-		if !serves_any(font_file, pick.grapheme) {
-			continue
-		}
+		if !serves_any(font_file, pick.grapheme) do continue
 
 		if font.state == .Idle && !pick.blocked {
 			face_request(int(font_id))
@@ -457,9 +445,7 @@ pick_in :: proc(pick: ^Pick, style: int) -> (face: int, found: bool) {
 			pick.blocked = true
 		case .Failed:
 		case .Ready:
-			if font_covers(font, pick.grapheme) {
-				return int(font_id), true
-			}
+			if font_covers(font, pick.grapheme) do return int(font_id), true
 
 			if pick.base < 0 && font_has(font, pick.first) {
 				pick.base = int(font_id)
@@ -512,9 +498,7 @@ pick_face :: proc(
 		}
 	}
 
-	if pick.first < 0 {
-		return notdef_face(primary), false
-	}
+	if pick.first < 0 do return notdef_face(primary), false
 
 	presentation := grapheme_presentation(grapheme)
 
@@ -524,9 +508,7 @@ pick_face :: proc(
 
 	clear(&shaper.families)
 
-	if presentation == .Emoji {
-		append(&shaper.families, color_emoji)
-	}
+	if presentation == .Emoji do append(&shaper.families, color_emoji)
 
 	append(&shaper.families, primary)
 
@@ -572,9 +554,7 @@ pick_face :: proc(
 
 	// Past a loading face the walk goes on only to ask for manifests.
 	already_tried := 1
-	if presentation == .Emoji {
-		already_tried = 2
-	}
+	if presentation == .Emoji do already_tried = 2
 
 	for style in shaper.families[already_tried:] {
 		if face, found := pick_in(&pick, style); found {
@@ -592,13 +572,9 @@ settle :: proc(pick: Pick, face: int, found: bool, primary: int, pending: ^bool)
 		return NO_FACE, true
 	}
 
-	if found {
-		return face, false
-	}
+	if found do return face, false
 
-	if pick.base >= 0 {
-		return pick.base, false
-	}
+	if pick.base >= 0 do return pick.base, false
 
 	return notdef_face(primary), false
 }
@@ -631,9 +607,7 @@ style_has :: proc(style: int, codepoint: rune) -> bool {
 @(private = "file")
 contains_int :: proc(list: []int, value: int) -> bool {
 	for item in list {
-		if item == value {
-			return true
-		}
+		if item == value do return true
 	}
 
 	return false
@@ -696,21 +670,15 @@ shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result
 		)
 
 		direction: c.int = hb.HB_DIRECTION_LTR
-		if rtl {
-			direction = hb.HB_DIRECTION_RTL
-		}
+		if rtl do direction = hb.HB_DIRECTION_RTL
 
 		hb.hb_buffer_set_direction(buffer, direction)
 		hb.hb_buffer_set_script(buffer, shaper.script[from])
 
 		flags: u32
-		if from == 0 {
-			flags |= hb.HB_BUFFER_FLAG_BOT
-		}
+		if from == 0 do flags |= hb.HB_BUFFER_FLAG_BOT
 
-		if to == len(text) {
-			flags |= hb.HB_BUFFER_FLAG_EOT
-		}
+		if to == len(text) do flags |= hb.HB_BUFFER_FLAG_EOT
 
 		hb.hb_buffer_set_flags(buffer, flags)
 		hb.hb_shape(font.harfbuzz_font, buffer, raw_data(features), c.uint(len(features)))
@@ -779,9 +747,7 @@ shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result
 		case codepoint == '\t':
 			glyph.flags += {.Space, .Hidden}
 			glyph.advance = 0
-			if font != nil {
-				glyph.advance = font.space_advance
-			}
+			if font != nil do glyph.advance = font.space_advance
 		case is_invisible(codepoint) || codepoint < 0x20:
 			glyph.flags += {.Hidden}
 			glyph.advance = 0
@@ -810,14 +776,10 @@ visual_order :: proc(levels: []u8, order: []int) {
 	for level, i in levels {
 		order[i] = i
 		highest = max(highest, level)
-		if level & 1 == 1 {
-			lowest_odd = min(lowest_odd, level)
-		}
+		if level & 1 == 1 do lowest_odd = min(lowest_odd, level)
 	}
 
-	if highest == 0 {
-		return
-	}
+	if highest == 0 do return
 
 	for level := highest; level >= lowest_odd && level > 0; level -= 1 {
 		run_start := 0
@@ -832,10 +794,12 @@ visual_order :: proc(levels: []u8, order: []int) {
 				run_end += 1
 			}
 
-			for left, right := run_start, run_end - 1;
-			    left < right;
-			    left, right = left + 1, right - 1 {
+			left := run_start
+			right := run_end - 1
+			for left < right {
 				order[left], order[right] = order[right], order[left]
+				left += 1
+				right -= 1
 			}
 
 			run_start = run_end

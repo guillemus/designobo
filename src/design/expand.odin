@@ -4,9 +4,7 @@ import "core:fmt"
 import "core:strings"
 
 expand_frame :: proc(doc: Document, lib: ^Library) -> Document {
-	if !needs_expansion(doc) {
-		return doc
-	}
+	if !needs_expansion(doc) do return doc
 
 	expander := Expander {
 		lib = lib,
@@ -15,12 +13,8 @@ expand_frame :: proc(doc: Document, lib: ^Library) -> Document {
 	// A frame that fits its content keeps doing so, so the renderer lays it out instead of
 	// drawing the stored size.
 	root := expander_frame(&expander, doc, {doc_file_id(doc)}, 0)
-	if doc.hug_w {
-		root.w = SIZE_HUG
-	}
-	if doc.hug_h {
-		root.h = SIZE_HUG
-	}
+	if doc.hug_w do root.w = SIZE_HUG
+	if doc.hug_h do root.h = SIZE_HUG
 
 	drop_hidden(root)
 
@@ -45,9 +39,8 @@ Expander :: struct {
 }
 
 expander_theme :: proc(expander: ^Expander) -> ^Theme {
-	if expander.lib == nil {
-		return nil
-	}
+	if expander.lib == nil do return nil
+
 	return expander.lib.theme
 }
 
@@ -101,15 +94,15 @@ expander_component :: proc(
 ) -> ^Box {
 	doc := component.doc
 	if doc.dark != dark && doc.source != "" && strings.contains(doc.source, "var(") {
-		if moded, _, err := load_source(doc.source, doc.next_id, doc.lib, dark); err == "" {
+		moded, _, err := load_source(doc.source, doc.next_id, doc.lib, dark)
+		if err == "" {
 			moded.root.name = doc.root.name
 			doc = moded
 		}
 	}
 	if len(instance.css) > 0 && doc.source != "" {
-		if styled, _, err := update_styles(doc, {doc.root.id}, instance.css); err == "" {
-			doc = styled
-		}
+		styled, _, err := update_styles(doc, {doc.root.id}, instance.css)
+		if err == "" do doc = styled
 	}
 
 	component_stack := with_stack(stack, component.file)
@@ -133,9 +126,7 @@ expander_instance :: proc(
 ) -> ^Box {
 	in_stack := false
 	for file in stack {
-		if file == instance.component {
-			in_stack = true
-		}
+		if file == instance.component do in_stack = true
 	}
 
 	component, ok := instance_component(expander.lib, instance)
@@ -266,18 +257,10 @@ place :: proc(root: ^Box, instance: ^Instance) {
 		base.transforms = instance.transforms
 		base.origin = instance.origin
 	}
-	if instance.to != "" {
-		base.to = instance.to
-	}
-	if instance.opacity != nil {
-		base.opacity = instance.opacity
-	}
-	if instance.sized_w {
-		base.w = instance.w
-	}
-	if instance.sized_h {
-		base.h = instance.h
-	}
+	if instance.to != "" do base.to = instance.to
+	if instance.opacity != nil do base.opacity = instance.opacity
+	if instance.sized_w do base.w = instance.w
+	if instance.sized_h do base.h = instance.h
 }
 
 // placeholder draws an instance that can't be expanded.
@@ -298,12 +281,8 @@ placeholder :: proc(instance: ^Instance, reason: string) -> ^Box {
 	box.justify = .Center
 	box.padding = Sides{8, 12, 8, 12}
 	box.name = strings.concatenate({instance.name, " (", reason, ")"})
-	if !instance.sized_w {
-		box.w = fixed(160)
-	}
-	if !instance.sized_h {
-		box.h = fixed(40)
-	}
+	if !instance.sized_w do box.w = fixed(160)
+	if !instance.sized_h do box.h = fixed(40)
 
 	typography := DEFAULT_TYPOGRAPHY
 	typography.font_size = 12
@@ -327,9 +306,7 @@ placeholder :: proc(instance: ^Instance, reason: string) -> ^Box {
 // id. Whether a prop is a text comes from the signature: a nested instance marked with
 // data-prop has expanded into a box by now, which may look like a text.
 apply_props :: proc(root: ^Box, props: map[string]string, signature: Signature) -> ^Box {
-	if len(props) == 0 {
-		return root
-	}
+	if len(props) == 0 do return root
 
 	for visited in all_nodes(root) {
 		node := visited.node
@@ -392,15 +369,11 @@ prefix_ids :: proc(root: ^Box, instance_id: string) {
 
 drop_hidden :: proc(node: Node) {
 	box, ok := node.(^Box)
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	kept := make([dynamic]Node, 0, len(box.children))
 	for child in box.children {
-		if !base_of(child).hidden {
-			append(&kept, child)
-		}
+		if !base_of(child).hidden do append(&kept, child)
 	}
 	box.children = kept
 
@@ -411,9 +384,7 @@ drop_hidden :: proc(node: Node) {
 
 tree_instance :: proc(tree: ^Tree, id: string) -> (^Instance, ^Located, string) {
 	found, err := tree_find(tree, id)
-	if err != "" {
-		return nil, nil, err
-	}
+	if err != "" do return nil, nil, err
 
 	instance, ok := found.node.(^Instance)
 	if !ok {
@@ -439,9 +410,7 @@ merge_css :: proc(old, add: map[string]string) -> map[string]string {
 	for prop, value in add {
 		prop := normalize_prop(prop)
 		for longhand in removed_by(prop) {
-			if longhand != prop {
-				delete_key(&css, longhand)
-			}
+			if longhand != prop do delete_key(&css, longhand)
 		}
 
 		css[prop] = value

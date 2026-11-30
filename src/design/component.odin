@@ -42,18 +42,15 @@ Library :: struct {
 }
 
 lookup :: proc(library: ^Library, file: i64) -> (Component, bool) {
-	if library == nil {
-		return {}, false
-	}
+	if library == nil do return {}, false
 
 	return library.component(library.data, file)
 }
 
 instance_component :: proc(library: ^Library, instance: ^Instance) -> (Component, bool) {
 	component, ok := lookup(library, instance.component)
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
+
 	if instance.tag != "" && component_key(instance.tag) != component_key(component.name) {
 		return {}, false
 	}
@@ -62,17 +59,13 @@ instance_component :: proc(library: ^Library, instance: ^Instance) -> (Component
 }
 
 lib_named :: proc(library: ^Library, key: string) -> []i64 {
-	if library == nil {
-		return nil
-	}
+	if library == nil do return nil
 
 	return library.named(library.data, key)
 }
 
 lib_names :: proc(library: ^Library) -> []string {
-	if library == nil {
-		return nil
-	}
+	if library == nil do return nil
 
 	return library.names(library.data)
 }
@@ -90,9 +83,7 @@ component_key :: proc(name: string, allocator := context.allocator) -> string {
 	if len(key) > 1 {
 		second := key[1]
 		starts_with_n_digit := key[0] == 'n' && second >= '0' && second <= '9'
-		if starts_with_n_digit {
-			return key[1:]
-		}
+		if starts_with_n_digit do return key[1:]
 	}
 
 	return key
@@ -166,9 +157,7 @@ retag_instances :: proc(
 		}
 	}
 
-	if len(cuts) == 0 {
-		return doc, false, ""
-	}
+	if len(cuts) == 0 do return doc, false, ""
 
 	slice.sort_by(cuts[:], proc(a, b: Cut) -> bool {return a.start > b.start})
 	for cut in cuts {
@@ -286,15 +275,11 @@ param_of :: proc(node: Node) -> Param {
 
 	text, is_text := text_of_layer(node)
 	param.type = PARAM_BOOLEAN
-	if is_text {
-		param.type = PARAM_TEXT
-	}
+	if is_text do param.type = PARAM_TEXT
 
 	if param.type == PARAM_BOOLEAN {
 		param.default = "true"
-		if base.hidden {
-			param.default = "false"
-		}
+		if base.hidden do param.default = "false"
 	} else {
 		param.default = plain_text(text)
 	}
@@ -314,9 +299,7 @@ param_expects :: proc(param: Param) -> string {
 // param_value checks a value given for the param and writes it as instances keep it: true or
 // false, or the text itself.
 param_value :: proc(param: Param, raw: string) -> (string, bool) {
-	if param.type != PARAM_BOOLEAN {
-		return raw, true
-	}
+	if param.type != PARAM_BOOLEAN do return raw, true
 
 	trimmed := strings.trim_space(raw)
 	switch lower(trimmed) {
@@ -332,9 +315,7 @@ param_value :: proc(param: Param, raw: string) -> (string, bool) {
 // uses lists the components a document places directly, in order, without repeats.
 uses :: proc(doc: Document) -> [dynamic]i64 {
 	files: [dynamic]i64
-	if doc.root == nil {
-		return nil
-	}
+	if doc.root == nil do return nil
 
 	walk(doc.root, &files, proc(node: Node, _: int, data: rawptr) -> bool {
 		files := (^[dynamic]i64)(data)
@@ -351,9 +332,7 @@ uses :: proc(doc: Document) -> [dynamic]i64 {
 
 // instances lists the ids of a document's instances of component file.
 instances :: proc(doc: Document, file: i64) -> [dynamic]string {
-	if doc.root == nil {
-		return nil
-	}
+	if doc.root == nil do return nil
 
 	out: [dynamic]string
 
@@ -379,17 +358,12 @@ uses_file_seen :: proc(
 	depth: int,
 	seen: ^map[[2]i64]bool,
 ) -> bool {
-	if file == target {
-		return true
-	}
-	if depth > MAX_INSTANCE_DEPTH {
-		return false
-	}
+	if file == target do return true
+	if depth > MAX_INSTANCE_DEPTH do return false
 
 	key := [2]i64{file, i64(depth)}
-	if key in seen {
-		return false
-	}
+	if key in seen do return false
+
 	seen[key] = true
 
 	component := lookup(library, file) or_return
@@ -445,9 +419,7 @@ valid_name :: proc(name: string) -> bool {
 		is_letter := unicode.is_letter(char)
 		is_name_char := unicode.is_digit(char) || char == '-' || char == '_'
 		allowed := is_letter || (rune_index > 0 && is_name_char)
-		if !allowed {
-			return false
-		}
+		if !allowed do return false
 
 		rune_index += 1
 	}
@@ -528,9 +500,7 @@ resolve_component :: proc(library: ^Library, tag, of: string) -> (Component, str
 		return {}, unknown_component(library, tag)
 	case 1:
 		component, ok := lookup(library, files[0])
-		if !ok {
-			return {}, unknown_component(library, tag)
-		}
+		if !ok do return {}, unknown_component(library, tag)
 
 		return component, ""
 	}

@@ -87,16 +87,12 @@ validate :: proc(doc: Document) -> string {
 
 	walk(doc.root, &state, proc(node: Node, depth: int, data: rawptr) -> bool {
 		state := (^Walk_State)(data)
-		if state.problem != "" {
-			return false
-		}
+		if state.problem != "" do return false
 
 		state.problem = validate_node(node, depth, state.file_id, state.next_id, &state.seen)
 		return state.problem == ""
 	})
-	if state.problem != "" {
-		return state.problem
-	}
+	if state.problem != "" do return state.problem
 
 	if len(state.seen) > MAX_NODES {
 		return limit_error(
@@ -135,6 +131,7 @@ validate_node :: proc(
 	if seen[base.id] {
 		return fmt.aprintf("%s: node id %s is used twice", ERR_INVALID, base.id)
 	}
+
 	seen[base.id] = true
 
 	if depth > MAX_DEPTH {
@@ -194,9 +191,7 @@ validate_node :: proc(
 }
 
 plain_text :: proc(text: ^Text) -> string {
-	if len(text.spans) == 0 {
-		return text.text
-	}
+	if len(text.spans) == 0 do return text.text
 
 	builder := strings.builder_make()
 	for span in text.spans {

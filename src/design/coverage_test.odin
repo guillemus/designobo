@@ -40,9 +40,7 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 		}
 
 		for file in files {
-			if !strings.has_suffix(file.name, ".html") {
-				continue
-			}
+			if !strings.has_suffix(file.name, ".html") do continue
 
 			html, read_err := os.read_entire_file(file.fullpath, context.allocator)
 			if read_err != nil {
@@ -52,15 +50,11 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 			rest := string(html)
 			for {
 				style_start := strings.index(rest, `style="`)
-				if style_start < 0 {
-					break
-				}
+				if style_start < 0 do break
 
 				rest = rest[style_start + len(`style="`):]
 				style_end := strings.index_byte(rest, '"')
-				if style_end < 0 {
-					break
-				}
+				if style_end < 0 do break
 
 				value, _ := strings.replace_all(rest[:style_end], "&quot;", `"`)
 				style_decls := parse_style_attr(value)
@@ -75,9 +69,7 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 
 	missing := make([dynamic]string)
 	for prop in supported {
-		if !used[prop] {
-			append(&missing, prop)
-		}
+		if !used[prop] do append(&missing, prop)
 	}
 	slice.sort(missing[:])
 

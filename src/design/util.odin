@@ -9,17 +9,13 @@ import "core:strings"
 // strconv.parse_f64 it rejects digit separators ("1_000"), inf and nan.
 css_number :: proc(s: string) -> (f64, bool) {
 	trimmed := strings.trim_space(s)
-	if strings.contains_rune(trimmed, '_') {
-		return 0, false
-	}
+	if strings.contains_rune(trimmed, '_') do return 0, false
 
 	parsed_len: int
 	value, ok := strconv.parse_f64(trimmed, &parsed_len)
 	read_whole := ok && parsed_len == len(trimmed)
 	is_finite := !math.is_nan(value) && !math.is_inf(value)
-	if !read_whole || !is_finite {
-		return 0, false
-	}
+	if !read_whole || !is_finite do return 0, false
 
 	return value, true
 }
@@ -30,9 +26,7 @@ css_int :: proc(s: string) -> (int, bool) {
 	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
 		digits = digits[1:]
 	}
-	if digits == "" {
-		return 0, false
-	}
+	if digits == "" do return 0, false
 
 	for i in 0 ..< len(digits) {
 		if digits[i] < '0' || digits[i] > '9' {
@@ -64,9 +58,7 @@ css_format_number :: proc(v: f64, allocator := context.allocator) -> string {
 }
 
 css_px :: proc(v: f64, allocator := context.allocator) -> string {
-	if v == 0 {
-		return "0"
-	}
+	if v == 0 do return "0"
 
 	number := css_format_number(v, context.temp_allocator)
 	return strings.concatenate({number, "px"}, allocator)
@@ -129,9 +121,7 @@ sorted_keys :: proc(m: map[string]$T) -> []string {
 }
 
 clone_map :: proc(m: map[string]$T) -> map[string]T {
-	if m == nil {
-		return nil
-	}
+	if m == nil do return nil
 
 	out := make(map[string]T, len(m))
 	for key, value in m {

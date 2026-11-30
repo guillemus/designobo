@@ -59,9 +59,7 @@ scenes := [?]Scene {
 
 find_scene :: proc(name: string) -> int {
 	for scene, i in scenes {
-		if scene.name == name {
-			return i
-		}
+		if scene.name == name do return i
 	}
 
 	return -1

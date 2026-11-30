@@ -51,7 +51,8 @@ main :: proc() {
 
 	size := [2]i32{1440, 900}
 	size_setting := os.get_env("DESIGNOBO_SIZE", context.temp_allocator)
-	if width, _, height := strings.partition(size_setting, "x"); height != "" {
+	width, _, height := strings.partition(size_setting, "x")
+	if height != "" {
 		parsed_width, _ := strconv.parse_int(width)
 		parsed_height, _ := strconv.parse_int(height)
 		size = {i32(parsed_width), i32(parsed_height)}
@@ -64,16 +65,12 @@ main :: proc() {
 	// A controlled run is a script that waits for `designobo ctl` to give it steps.
 	steps := os.get_env("DESIGNOBO_DO", context.temp_allocator)
 	scripted := steps != "" || control_wanted()
-	if steps == "" && control_wanted() {
-		steps = "idle"
-	}
+	if steps == "" && control_wanted() do steps = "idle"
 	app.bare = strings.has_prefix(steps, "bare:")
 	dui.script_start(steps, show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != "")
 	script_init()
 
-	if !db.open(busy_ms = 2000) {
-		os.exit(1)
-	}
+	if !db.open(busy_ms = 2000) do os.exit(1)
 	log.info("started, pid", os.get_pid(), "on", db.path())
 	load_custom_fonts()
 	installed_load()
@@ -85,18 +82,20 @@ main :: proc() {
 	if !app.bare {
 		db.reclaim()
 		notify_listen()
-		if !scripted {
-			setup_refresh()
-		}
+		if !scripted do setup_refresh()
 	}
 
 	hz, _ := strconv.parse_f64(os.get_env("DESIGNOBO_HZ", context.temp_allocator))
+
+	min_size := [2]i32{MIN_WINDOW_W, MIN_WINDOW_H}
+	if app.bare do min_size = {1, 1}
+
 	config := dui.Config {
 		title           = "Designobo",
 		size            = size,
 		// Scripted and controlled runs keep a fixed size so their screenshots are repeatable;
 		// screenshots are the frame's size, however small.
-		min_size        = app.bare ? {1, 1} : {MIN_WINDOW_W, MIN_WINDOW_H},
+		min_size        = min_size,
 		maximize        = size_setting == "" && !scripted,
 		custom_titlebar = true,
 		quit_on_close   = true,
@@ -120,9 +119,7 @@ main :: proc() {
 	loader_stop()
 	db.close()
 
-	if restarting {
-		os.exit(RESTART_EXIT)
-	}
+	if restarting do os.exit(RESTART_EXIT)
 	os.exit(exit_code)
 }
 
@@ -132,9 +129,8 @@ MIN_WINDOW_H :: 560
 // Before dui's first frame: what the app opens on.
 @(private = "file")
 first_screen :: proc() {
-	if app.bare {
-		return
-	}
+	if app.bare do return
+
 	if onboarding_due() {
 		open_onboarding()
 		return
@@ -157,9 +153,7 @@ first_screen :: proc() {
 // Between frames, each time the loop wakes: what other processes and threads changed.
 @(private = "file")
 outside_poll :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
-	if !app.started {
-		return false
-	}
+	if !app.started do return false
 
 	prof.zone("outside changes")
 	changed := outside_changes()
@@ -204,12 +198,8 @@ frame :: proc(ctx: ^dui.Context, _: ^App) {
 	}
 
 	frame_start := render.real_ms()
-	if render.host_poll() {
-		render.scene_moved()
-	}
-	if platform.state.got_input {
-		settle_frames = 2
-	}
+	if render.host_poll() do render.scene_moved()
+	if platform.state.got_input do settle_frames = 2
 
 	rec_inputs(frame_start)
 	tick_start := render.real_ms()
@@ -329,9 +319,7 @@ tick :: proc() {
 			editor_chrome()
 		}
 		editor_menus()
-		if render.state.zooming {
-			clock.busy = true
-		}
+		if render.state.zooming do clock.busy = true
 
 	case .Welcome:
 		render.frame_begin()
@@ -403,14 +391,10 @@ global_keys :: proc() {
 }
 
 draw_toast :: proc() {
-	if app.toast == "" {
-		return
-	}
+	if app.toast == "" do return
 
 	age := clock.time - app.toast_shown_at
-	if age > TOAST_DURATION_S {
-		return
-	}
+	if age > TOAST_DURATION_S do return
 
 	wake_in(TOAST_DURATION_S - age + 0.01)
 
@@ -423,7 +407,5 @@ draw_toast :: proc() {
 	toast_box.height = dui.fixed(36)
 	toast_box.padding = dui.pad(16, 0)
 	toast_box.justify = .Center
-	if dui.column(ctx, toast_box) {
-		dk_label(app.toast)
-	}
+	if dui.column(ctx, toast_box) do dk_label(app.toast)
 }

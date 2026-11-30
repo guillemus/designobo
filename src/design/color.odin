@@ -15,9 +15,7 @@ color_hex :: proc(color: Color) -> string {
 
 // color_css is how the HTML format writes the colour: hex when opaque, rgba() otherwise.
 color_css :: proc(color: Color) -> string {
-	if color.a == 255 {
-		return color_hex(color)
-	}
+	if color.a == 255 do return color_hex(color)
 
 	rounded_alpha := math.round(f64(color.a) / 255 * 1000) / 1000
 	alpha := css_format_float(rounded_alpha)
@@ -28,9 +26,7 @@ color_css :: proc(color: Color) -> string {
 // oklab() and oklch(), in legacy comma and modern space syntax.
 parse_color :: proc(value: string) -> (Color, bool) {
 	value := trim_lower(value)
-	if value == "" {
-		return {}, false
-	}
+	if value == "" do return {}, false
 
 	if hex, ok := cut_prefix(value, "#"); ok {
 		return parse_hex(hex)
@@ -41,9 +37,7 @@ parse_color :: proc(value: string) -> (Color, bool) {
 	}
 
 	function_name, args, is_function := css_function(value)
-	if !is_function {
-		return {}, false
-	}
+	if !is_function do return {}, false
 
 	channels, alpha, args_ok := color_args(args)
 	if !args_ok || len(channels) != 3 {
@@ -56,9 +50,7 @@ parse_color :: proc(value: string) -> (Color, bool) {
 		rgb: [3]f64
 		for part, i in channels {
 			number, number_ok := color_number(part, 255)
-			if !number_ok {
-				return {}, false
-			}
+			if !number_ok do return {}, false
 
 			rgb[i] = number / 255
 		}
@@ -118,9 +110,7 @@ parse_color :: proc(value: string) -> (Color, bool) {
 }
 
 channel :: proc(value: f64) -> u8 {
-	if math.is_nan(value) {
-		return 0
-	}
+	if math.is_nan(value) do return 0
 
 	clamped := min(max(value, 0), 1)
 	return u8(math.round(clamped * 255))
@@ -190,30 +180,22 @@ color_args :: proc(args: string) -> ([dynamic]string, f64, bool) {
 	} else {
 		channels_text, after_slash, has_alpha := cut(args, "/")
 		append(&parts, ..strings.fields(channels_text, context.temp_allocator))
-		if has_alpha {
-			alpha_text = strings.trim_space(after_slash)
-		}
+		if has_alpha do alpha_text = strings.trim_space(after_slash)
 	}
 
 	alpha, alpha_ok := color_number(alpha_text, 1)
-	if !alpha_ok {
-		return nil, 0, false
-	}
+	if !alpha_ok do return nil, 0, false
 
 	return parts, alpha, true
 }
 
 // color_number reads a number or a percentage of full; "none" is 0.
 color_number :: proc(text: string, full: f64) -> (f64, bool) {
-	if text == "none" {
-		return 0, true
-	}
+	if text == "none" do return 0, true
 
 	if percent_text, ok := cut_suffix(text, "%"); ok {
 		percent, percent_ok := css_number(percent_text)
-		if !percent_ok {
-			return 0, false
-		}
+		if !percent_ok do return 0, false
 
 		return percent / 100 * full, true
 	}
@@ -226,16 +208,12 @@ go_mod :: proc(x, y: f64) -> f64 {
 }
 
 hue :: proc(text: string) -> (f64, bool) {
-	if text == "none" {
-		return 0, true
-	}
+	if text == "none" do return 0, true
 
 	hue_degrees, is_angle := angle(text)
 	if !is_angle {
 		number, is_number := css_number(text)
-		if !is_number {
-			return 0, false
-		}
+		if !is_number do return 0, false
 
 		hue_degrees = number
 	}
@@ -263,9 +241,7 @@ angle :: proc(text: string) -> (f64, bool) {
 		}
 	}
 
-	if text == "0" {
-		return 0, true
-	}
+	if text == "0" do return 0, true
 
 	return 0, false
 }
@@ -311,22 +287,16 @@ oklab_to_rgb :: proc(l, a, b: f64) -> (f64, f64, f64) {
 }
 
 gamma :: proc(v: f64) -> f64 {
-	if v <= 0.0031308 {
-		return 12.92 * v
-	}
+	if v <= 0.0031308 do return 12.92 * v
 
 	return 1.055 * math.pow(v, 1 / 2.4) - 0.055
 }
 
 named_color :: proc(name: string) -> (Color, bool) {
-	if name == "transparent" {
-		return {}, true
-	}
+	if name == "transparent" do return {}, true
 
 	hex, ok := NAMED_COLORS[name]
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	return parse_hex(hex)
 }

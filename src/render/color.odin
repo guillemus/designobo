@@ -17,9 +17,7 @@ parse_color :: proc(text: string) -> (color: Color, ok: bool) {
 		return {0, 0, 0, 255}, true
 	}
 
-	if strings.has_prefix(text, "#") {
-		return parse_hex(text[1:])
-	}
+	if strings.has_prefix(text, "#") do return parse_hex(text[1:])
 
 	if strings.has_prefix(text, "rgb") {
 		open := strings.index_byte(text, '(')
@@ -33,9 +31,7 @@ parse_color :: proc(text: string) -> (color: Color, ok: bool) {
 		rest := text[open + 1:close]
 
 		for part in strings.split_iterator(&rest, ",") {
-			if part_count == 4 {
-				return {}, false
-			}
+			if part_count == 4 do return {}, false
 
 			number := strings.trim_space(part)
 			is_percent := strings.has_suffix(number, "%")
@@ -46,9 +42,7 @@ parse_color :: proc(text: string) -> (color: Color, ok: bool) {
 			value := strconv.parse_f64(number) or_return
 			if is_percent {
 				percent_scale: f64 = 1
-				if part_count < 3 {
-					percent_scale = 255
-				}
+				if part_count < 3 do percent_scale = 255
 				value = value / 100 * percent_scale
 			}
 
@@ -56,9 +50,7 @@ parse_color :: proc(text: string) -> (color: Color, ok: bool) {
 			part_count += 1
 		}
 
-		if part_count < 3 {
-			return {}, false
-		}
+		if part_count < 3 do return {}, false
 
 		parsed := Color {
 			u8(math.clamp(parts[0], 0, 255)),
@@ -142,9 +134,7 @@ ramp_row :: proc(ramps: ^Ramps, gradient: ^Gradient) -> u16 {
 		return row
 	}
 
-	if ramps.next == RAMP_ROWS {
-		ramps.full()
-	}
+	if ramps.next == RAMP_ROWS do ramps.full()
 
 	row := u16(ramps.next)
 	ramps.next += 1
@@ -166,8 +156,9 @@ ramp_row :: proc(ramps: ^Ramps, gradient: ^Gradient) -> u16 {
 		}
 
 		progress: f32 = 0
+		span := to_stop.pos - from_stop.pos
 		if to_stop.pos > from_stop.pos {
-			progress = math.clamp((t - from_stop.pos) / (to_stop.pos - from_stop.pos), 0, 1)
+			progress = math.clamp((t - from_stop.pos) / span, 0, 1)
 		} else if t > from_stop.pos {
 			progress = 1
 		}

@@ -62,9 +62,7 @@ draw_scene :: proc(view: Rect) {
 		}
 	}
 
-	if solo_frame < 0 {
-		previews_centre_first(view)
-	}
+	if solo_frame < 0 do previews_centre_first(view)
 
 	for pass in 0 ..< 2 {
 		raised_pass := pass == 1
@@ -80,17 +78,13 @@ draw_scene :: proc(view: Rect) {
 }
 
 draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
-	if len(frame.nodes) == 0 {
-		return
-	}
+	if len(frame.nodes) == 0 do return
 
 	transform := frame_xform(frame)
 	root := &frame.nodes[0]
 
 	root_bounds := xform_rect(transform, root.bounds)
-	if !rect_overlaps(root_bounds, view) {
-		return
-	}
+	if !rect_overlaps(root_bounds, view) do return
 
 	if root_bounds.w < 3 && root_bounds.h < 3 {
 		dot := Instance {
@@ -122,23 +116,17 @@ draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
 		live_ref(frame, frame_idx, root_bounds, fallback)
 
 		newest_ref := state.cache.refs[len(state.cache.refs) - 1]
-		if newest_ref.entry >= 0 {
-			probe.kind = .Live
-		}
+		if newest_ref.entry >= 0 do probe.kind = .Live
 
 		if probe.on {
 			probe_note(frame, frame_idx, root_bounds, probe.kind)
 		}
 	} else {
-		if live {
-			draw_frame(frame, transform, view)
-		}
+		if live do draw_frame(frame, transform, view)
 
 		if probe.on {
 			probe_kind := probe.kind
-			if live {
-				probe_kind = .Live
-			}
+			if live do probe_kind = .Live
 			probe_note(frame, frame_idx, root_bounds, probe_kind)
 		}
 	}
@@ -163,9 +151,7 @@ outline_pad :: proc(frame: ^Frame) -> f32 {
 
 	root := &frame.nodes[0]
 	unfilled := root.fill_kind == .None || (root.fill_kind == .Solid && root.fill.a == 0)
-	if unfilled {
-		return OUTLINE_PAD
-	}
+	if unfilled do return OUTLINE_PAD
 
 	return 0
 }
@@ -182,9 +168,7 @@ outline_rect :: proc(transform: Xform, box: Rect, pad: f32) -> Rect {
 }
 
 draw_outline :: proc(rect: Rect, scale: f32, view: Rect) {
-	if !rect_overlaps(rect, view) {
-		return
-	}
+	if !rect_overlaps(rect, view) do return
 
 	radius := OUTLINE_RADIUS * scale
 	outline := Instance {
@@ -280,17 +264,17 @@ draw_frame :: proc(
 		has_children := int(node.end) > node_idx + 1
 		late_stroke := has_children && node.kind == .Box && node.late_stroke
 		part := Box_Part.All
-		if late_stroke {
-			part = .Fill
-		}
+		if late_stroke do part = .Fill
 
 		layer: u32
 		layer_rect: [4]f32
 		layer_fade := node_opacity
 		if has_children && node.opacity < 0.999 && !group_flat(frame, node_idx) {
 			area := rect_intersect(bounds, cull)
-			x0, y0 := math.floor(area.x), math.floor(area.y)
-			x1, y1 := math.ceil(area.x + area.w), math.ceil(area.y + area.h)
+			x0 := math.floor(area.x)
+			y0 := math.floor(area.y)
+			x1 := math.ceil(area.x + area.w)
+			y1 := math.ceil(area.y + area.h)
 			layer_rect = {x0, y0, x1 - x0, y1 - y0}
 			if layer_rect[2] > 0 && layer_rect[3] > 0 {
 				layer = gpu_layer_texture(
@@ -306,7 +290,8 @@ draw_frame :: proc(
 			}
 		}
 
-		if !(has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0) {
+		covered := has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0
+		if !covered {
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
 		}
 
@@ -324,9 +309,7 @@ draw_frame :: proc(
 				child_clip.layer_rect = layer_rect
 				child_clip.layer_fade = layer_fade
 			}
-			if late_stroke {
-				child_clip.stroke = i32(node_idx)
-			}
+			if late_stroke do child_clip.stroke = i32(node_idx)
 
 			if node.clip {
 				inset := stroke_inset(node) * node_transform.scale
@@ -350,9 +333,7 @@ draw_frame :: proc(
 	}
 
 	for {
-		if len(state.clip_stack) == 0 {
-			break
-		}
+		if len(state.clip_stack) == 0 do break
 
 		clip_frame = end_subtree(frame, transform, clip_frame)
 	}
@@ -374,17 +355,14 @@ escape_clip :: proc(
 	chain := make([dynamic]int, 0, 8, context.temp_allocator)
 	for ancestor := int(frame.nodes[node_idx].parent); i32(ancestor) != parent.owner; {
 		append(&chain, ancestor)
-		if ancestor == 0 {
-			break
-		}
+		if ancestor == 0 do break
+
 		ancestor = int(frame.nodes[ancestor].parent)
 	}
 
 	#reverse for ancestor_idx in chain {
 		ancestor := &frame.nodes[ancestor_idx]
-		if !ancestor.clip {
-			continue
-		}
+		if !ancestor.clip do continue
 
 		ancestor_transform, rotation := xform_split(xform_mul(transform, ancestor.xform))
 		box := xform_rect(ancestor_transform, ancestor.box)
@@ -422,12 +400,11 @@ covers :: proc(node, child: ^Node) -> bool {
 		child.fill_kind == .Solid &&
 		child.fill.a == 255 &&
 		child.opacity >= 1
-	if !opaque {
-		return false
-	}
+	if !opaque do return false
 
 	same_space := child.xform == node.xform
-	if !same_space && !(xform_plain(node.xform) && xform_plain(child.xform)) {
+	both_plain := xform_plain(node.xform) && xform_plain(child.xform)
+	if !same_space && !both_plain {
 		return false
 	}
 
@@ -509,9 +486,7 @@ group_flat :: proc(frame: ^Frame, node_idx: int) -> bool {
 	for child_idx := node_idx + 1;
 	    child_idx < int(node.end);
 	    child_idx = int(frame.nodes[child_idx].end) {
-		if !group_flat(frame, child_idx) {
-			return false
-		}
+		if !group_flat(frame, child_idx) do return false
 
 		for other_idx := node_idx + 1;
 		    other_idx < child_idx;
@@ -666,9 +641,7 @@ intersect_clip :: proc(
 }
 
 radius_y_of :: #force_inline proc(radii, radii_y: [4]f32, corner: int) -> f32 {
-	if radii_y[corner] > 0 {
-		return radii_y[corner]
-	}
+	if radii_y[corner] > 0 do return radii_y[corner]
 
 	return radii[corner]
 }
@@ -689,9 +662,7 @@ draw_node :: proc(
 	// CSS paints the first shadow on top.
 	node_shadows := frame.shadows[node.shadow_first:][:node.shadow_count]
 	#reverse for shadow in node_shadows {
-		if shadow.inset {
-			continue
-		}
+		if shadow.inset do continue
 
 		spread := shadow.spread * scale
 		sigma := shadow.blur * 0.5 * scale
@@ -765,6 +736,7 @@ draw_inset_shadows :: proc(
 	if padding.w <= 0 || padding.h <= 0 {
 		return
 	}
+
 	padding_radii_y := node.radius_y * scale
 	if node.stroke_width > 0 && node.stroke_align == .Inside {
 		padding_radii_y = inset_radii_y(padding_radii_y, node.stroke_widths * scale)
@@ -772,9 +744,7 @@ draw_inset_shadows :: proc(
 
 	node_shadows := frame.shadows[node.shadow_first:][:node.shadow_count]
 	#reverse for shadow in node_shadows {
-		if !shadow.inset {
-			continue
-		}
+		if !shadow.inset do continue
 
 		spread := shadow.spread * scale
 		sigma := shadow.blur * 0.5 * scale
@@ -863,9 +833,7 @@ push_box :: proc(
 
 	if node.stroke_style != .Solid {
 		style_flags := u16(node.stroke_style)
-		if node.stroke_width < 3 {
-			style_flags |= STROKE_THIN
-		}
+		if node.stroke_width < 3 do style_flags |= STROKE_THIN
 		instance.extra[1] = style_flags
 	}
 
@@ -874,12 +842,16 @@ push_box :: proc(
 	} else if node.kind == .Image || node.fill_kind == .Image {
 		ready := false
 		if node.image >= 0 {
-			request_w, request_h, request_fit := box.w, box.h, node.fit
+			request_w := box.w
+			request_h := box.h
+			request_fit := node.fit
 			tile: [2]f32
 			if node.bg_sized && node.box.w > 0 {
 				tile = bg_tile(node, &state.images.list[node.image])
 				device := box.w / node.box.w
-				request_w, request_h, request_fit = tile.x * device, tile.y * device, .Fill
+				request_w = tile.x * device
+				request_h = tile.y * device
+				request_fit = .Fill
 			}
 			image := image_request(int(node.image), request_w, request_h, request_fit)
 			if image.state == .Ready {
@@ -1022,9 +994,7 @@ draw_text :: proc(
 		bar_h := max(exact_h, 0.5)
 		bar_color := with_alpha(node.fill, 0.45 * exact_h / bar_h)
 		for line in lines {
-			if line.w <= 0 {
-				continue
-			}
+			if line.w <= 0 do continue
 
 			bar := Instance {
 				rect         = {
@@ -1054,9 +1024,7 @@ draw_text :: proc(
 		baseline := box.y + line.baseline * scale_y
 		above_cull := baseline + em * 0.6 < cull.y
 		below_cull := baseline - em * 1.3 > cull.y + cull.h
-		if above_cull || below_cull {
-			continue
-		}
+		if above_cull || below_cull do continue
 
 		line_glyphs := frame.glyphs[line.glyph_first:][:line.glyph_count]
 		for glyph in line_glyphs {
@@ -1075,9 +1043,7 @@ draw_text :: proc(
 		}
 	}
 
-	if !node_ready {
-		return
-	}
+	if !node_ready do return
 
 	push_bar :: proc(
 		rect: [4]f32,
@@ -1103,9 +1069,7 @@ draw_text :: proc(
 	for decoration in decorations {
 		h := max(decoration.h * scale_y, 1)
 		y := box.y + decoration.y * scale_y
-		if h < 3 {
-			y = math.round(y)
-		}
+		if h < 3 do y = math.round(y)
 
 		x := box.x + decoration.x * scale
 		w := decoration.w * scale
@@ -1116,13 +1080,11 @@ draw_text :: proc(
 
 		case .Dotted, .Dashed:
 			dash := 2 * h
-			if decoration.style == .Dotted {
-				dash = h
-			}
+			if decoration.style == .Dotted do dash = h
 
-			for at: f32 = 0; at < w; at += dash + h {
+			for along: f32 = 0; along < w; along += dash + h {
 				push_bar(
-					{x + at, y, min(dash, w - at), h},
+					{x + along, y, min(dash, w - along), h},
 					0,
 					decoration.color,
 					clip_frame,
@@ -1137,10 +1099,10 @@ draw_text :: proc(
 			step := max(h * 0.3, 0.5, w / 4000)
 			mid := y + h * 0.5 + amplitude
 
-			for at: f32 = 0; at <= w; at += step {
-				dot_y := mid + amplitude * math.sin(at / wave_length * math.TAU)
+			for along: f32 = 0; along <= w; along += step {
+				dot_y := mid + amplitude * math.sin(along / wave_length * math.TAU)
 				push_bar(
-					{x + at - h * 0.5, dot_y - h * 0.5, h, h},
+					{x + along - h * 0.5, dot_y - h * 0.5, h, h},
 					h * 0.5,
 					decoration.color,
 					clip_frame,
@@ -1179,14 +1141,8 @@ push_glyph :: proc(
 			y := math.round(baseline)
 
 			if em < COLOR_CELL_MAX_EM && !rotated {
-				if cell, has := color_cell(
-					&state.color_atlas,
-					font,
-					glyph,
-					paint_program,
-					em,
-					color,
-				); has {
+				cell, has := color_cell(&state.color_atlas, font, glyph, paint_program, em, color)
+				if has {
 					ratio := em / cell.size
 					if state.recording {
 						note_cell(em, cell.size)
@@ -1277,9 +1233,7 @@ push_glyph :: proc(
 			return
 		}
 
-		if !pending {
-			return
-		}
+		if !pending do return
 	}
 
 	bin: u32
@@ -1301,14 +1255,10 @@ push_glyph :: proc(
 	}
 
 	entry, ok := atlas_glyph(&state.atlas, font, glyph, em, bin)
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	ratio := em / entry.size
-	if state.recording {
-		note_cell(em, entry.size)
-	}
+	if state.recording do note_cell(em, entry.size)
 
 	page := &state.atlas.pages[entry.page]
 	slot := batch_slot(&state.batch, page.texture)
@@ -1316,9 +1266,7 @@ push_glyph :: proc(
 	state.stats.glyphs_drawn += 1
 
 	magnify: f32 = 0
-	if ratio > 1.05 {
-		magnify = ratio
-	}
+	if ratio > 1.05 do magnify = ratio
 
 	glyph_instance := Instance {
 		rect         = {
@@ -1344,9 +1292,7 @@ push_glyph :: proc(
 }
 
 draw_labels :: proc(view: Rect) {
-	if .Hide_Labels in state.options {
-		return
-	}
+	if .Hide_Labels in state.options do return
 
 	solo_frame := -1
 	if len(state.solo) > 0 {
@@ -1384,9 +1330,7 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 		gap = 16 // clear of the presence ring and halo
 	}
 
-	if !font_drawable(state.ui_font) {
-		return
-	}
+	if !font_drawable(state.ui_font) do return
 
 	outline := outline_rect(transform, frame.nodes[0].box, outline_pad(frame))
 	label_px := LABEL_PX * state.pixel_ratio
@@ -1509,9 +1453,7 @@ presence_color :: proc(id: string) -> (Color, bool) {
 	lines := string(state.presence[:])
 	for line in strings.split_lines_iterator(&lines) {
 		line_id, _, color_text := strings.partition(line, "\t")
-		if line_id != id {
-			continue
-		}
+		if line_id != id do continue
 
 		color := parse_color(color_text) or_else PRESENCE_COLOR
 		return color, true
@@ -1536,10 +1478,9 @@ draw_highlights :: proc() {
 				pad := stroke_w + 1
 				view_w := f32(state.css_w * state.pixel_ratio)
 				view_h := f32(state.css_h * state.pixel_ratio)
-				if box.x - pad > view_w ||
-				   box.y - pad > view_h ||
-				   box.x + box.w + pad < 0 ||
-				   box.y + box.h + pad < 0 {
+				past_view := box.x - pad > view_w || box.y - pad > view_h
+				before_view := box.x + box.w + pad < 0 || box.y + box.h + pad < 0
+				if past_view || before_view {
 					continue
 				}
 			}

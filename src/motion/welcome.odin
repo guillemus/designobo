@@ -227,9 +227,7 @@ welcome_tap :: proc(since, clock, hover: f32) {
 }
 
 welcome_orb_hit :: proc(x, y: f32) -> bool {
-	if page.zoom <= 0 {
-		return false
-	}
+	if page.zoom <= 0 do return false
 
 	offset := [2]f32{x, y} / page.zoom - page.home
 	return offset.x * offset.x + offset.y * offset.y <= ORB_REACH * ORB_REACH
@@ -309,9 +307,7 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 	}
 
 	tap_glow: f32 = 0
-	if tapped {
-		tap_glow = 0.6 * pulse(t, 0, 1.2)
-	}
+	if tapped do tap_glow = 0.6 * pulse(t, 0, 1.2)
 	aura := 0.4 + 0.8 * clamp01(grown) + tap_glow
 	backdrop(page.size.x, page.size.y, aura)
 
@@ -329,9 +325,7 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 	mark_scale := max(grown, 0) * lerp(full_scale, 1, settle)
 	mark_half := MARK_SIZE / 2 * mark_scale
 	rim := mark_half
-	if style == .Goo {
-		rim = 0
-	}
+	if style == .Goo do rim = 0
 
 	flights: [len(SPOTS)]Flight
 	for _, i in SPOTS {
@@ -342,14 +336,10 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 		}
 
 		appear := spring(t, appear_at, 0.6, 0.2)
-		if appear <= 0 {
-			continue
-		}
+		if appear <= 0 do continue
 
 		flown := ease(t, starts[i], arrivals[i] - starts[i], FLIGHT)
-		if flown >= 1 {
-			continue
-		}
+		if flown >= 1 do continue
 
 		start_scale := lerp(0.8, 1, appear)
 		flights[i] = Flight {
@@ -519,9 +509,7 @@ seed :: proc(t, clock, hover, wave, reach: f32) {
 		idle := (1 - smooth(t / 0.15)) * (1 + 0.4 * hover)
 		for ring_index in 0 ..< 2 {
 			phase := (clock - PULSE_AT) / PERIOD - f32(ring_index) * 0.5
-			if phase < 0 {
-				continue
-			}
+			if phase < 0 do continue
 
 			cycle := phase - math.floor(phase)
 			diameter := lerp(ORB_RADIUS * 2, ORB_RADIUS * 24, bezier(EASE_OUT, cycle))
@@ -552,15 +540,11 @@ seed :: proc(t, clock, hover, wave, reach: f32) {
 		)
 	}
 
-	if t >= 0.2 {
-		return
-	}
+	if t >= 0.2 do return
 
 	breathe := 0.5 + 0.5 * math.sin(clock * math.TAU / PERIOD)
 	press := 1 + 0.5 * pulse(t, 0, 0.12) - smooth(t / 0.2)
-	if t < 0 {
-		press = 1 + 0.05 * breathe
-	}
+	if t < 0 do press = 1 + 0.05 * breathe
 
 	if press > 0 {
 		orb_radius := ORB_RADIUS * press * lerp(1, 1.4, hover)
@@ -617,9 +601,7 @@ page_layout :: proc(zoom_max: f32) -> f32 {
 @(private = "file")
 norm :: proc(v: [2]f32) -> [2]f32 {
 	length := math.sqrt(v.x * v.x + v.y * v.y)
-	if length > 0 {
-		return v / length
-	}
+	if length > 0 do return v / length
 
 	return {}
 }
@@ -663,9 +645,7 @@ contact :: proc(piece_index: int, t, rim, turns: f32) -> (at, inward: [2]f32) {
 
 @(private = "file")
 rim_at :: proc(dir: [2]f32, rim: f32) -> f32 {
-	if page.round {
-		return rim
-	}
+	if page.round do return rim
 
 	return rim / max(abs(dir.x), abs(dir.y))
 }
@@ -684,9 +664,7 @@ corner :: proc(radius, roundness: f32) -> f32 {
 end_scale :: proc(piece_index: int, style: Absorb, mark_half: f32) -> f32 {
 	MAX_END_SCALE :: 0.2
 
-	if style != .Tuck {
-		return MAX_END_SCALE
-	}
+	if style != .Tuck do return MAX_END_SCALE
 
 	half := piece_half(piece_index)
 	return min(MAX_END_SCALE, 0.8 * max(mark_half, 8) / max(half.x, half.y))
@@ -754,9 +732,7 @@ impacts :: proc(t: f32, arrivals: []f32, center, half: [2]f32, turns, ring_time,
 goo_pieces :: proc(flights: []Flight, mark_half, grown, reach: f32) -> f32 {
 	kick: f32
 	for &flight, i in flights {
-		if !flight.visible {
-			continue
-		}
+		if !flight.visible do continue
 
 		half := piece_half(i) * flight.scale
 		offset := flight.position - page.home
@@ -806,9 +782,7 @@ light_pieces :: proc(t: f32, flights: []Flight, starts, arrivals: []f32, rim, tu
 	FADE :: 0.2
 
 	for flight, i in flights {
-		if !flight.visible {
-			continue
-		}
+		if !flight.visible do continue
 
 		lit := smooth((t - arrivals[i] + lead) / lead)
 		if lit < 1 {
@@ -868,9 +842,7 @@ bead_pieces :: proc(t: f32, flights: []Flight, arrivals: []f32, rim, turns, lead
 	SINK :: 0.16
 
 	for flight, i in flights {
-		if !flight.visible {
-			continue
-		}
+		if !flight.visible do continue
 
 		beaded := smooth((t - arrivals[i] + lead) / lead)
 		if beaded < 1 {
@@ -902,9 +874,7 @@ bead_radius :: proc(piece_index: int) -> f32 {
 
 @(private = "file")
 bead :: proc(piece_index: int, position: [2]f32, amount: f32) {
-	if amount <= 0 {
-		return
-	}
+	if amount <= 0 do return
 
 	tint := piece_tint(piece_index)
 	r := bead_radius(piece_index) * amount
@@ -916,9 +886,7 @@ bead :: proc(piece_index: int, position: [2]f32, amount: f32) {
 
 @(private = "file")
 piece_half :: proc(piece_index: int) -> [2]f32 {
-	if piece_index < HERO_COUNT {
-		return HERO_HALF[piece_index]
-	}
+	if piece_index < HERO_COUNT do return HERO_HALF[piece_index]
 
 	return SMALL_HALF[(piece_index - HERO_COUNT) % SMALL_KINDS]
 }
@@ -938,18 +906,14 @@ piece_bite :: proc(piece_index: int) -> f32 {
 
 @(private = "file")
 piece_tint :: proc(piece_index: int) -> Color {
-	if piece_index < HERO_COUNT {
-		return HERO_TINTS[piece_index]
-	}
+	if piece_index < HERO_COUNT do return HERO_TINTS[piece_index]
 
 	return TINTS[piece_index % len(TINTS)]
 }
 
 @(private = "file")
 piece_glow :: proc(piece_index: int) -> f32 {
-	if piece_tint(piece_index) == INK {
-		return 0.4
-	}
+	if piece_tint(piece_index) == INK do return 0.4
 
 	return 1
 }
@@ -970,9 +934,7 @@ draw_gulp :: proc(piece_index: int, gulped, shown, turns: f32) {
 	circle(bite_center.x, bite_center.y, bite_radius, LOGO_BG)
 	pop_alpha()
 
-	if bite < 0.45 {
-		return
-	}
+	if bite < 0.45 do return
 
 	tint := piece_tint(piece_index)
 	fading := (1 - gulped) * (1 - gulped)
@@ -999,9 +961,7 @@ draw_gulp :: proc(piece_index: int, gulped, shown, turns: f32) {
 
 @(private = "file")
 draw_flight :: proc(piece_index: int, flight: Flight, alpha: f32) {
-	if alpha <= 0 {
-		return
-	}
+	if alpha <= 0 do return
 
 	push_alpha(alpha)
 	push_camera(flight.position.x, flight.position.y, flight.scale)
@@ -1016,9 +976,7 @@ draw_absorbing :: proc(piece_index: int, flight: Flight, mark_half: f32) {
 
 	melt := flight.melt
 	solid := flight.alpha * (1 - smooth((melt - 0.2) / 0.4))
-	if solid > 0 {
-		draw_flight(piece_index, flight, solid)
-	}
+	if solid > 0 do draw_flight(piece_index, flight, solid)
 
 	offset := flight.position - page.home
 	box_distance := max(abs(offset.x), abs(offset.y))
@@ -1038,9 +996,7 @@ draw_absorbing :: proc(piece_index: int, flight: Flight, mark_half: f32) {
 			along := f32(step) / NECK_BEADS
 			bead_center := flight.position - offset * (along * neck_reach)
 			taper := lerp(0.4, 0.85, (along - 0.6) / 0.4)
-			if along < 0.6 {
-				taper = lerp(1, 0.4, along / 0.6)
-			}
+			if along < 0.6 do taper = lerp(1, 0.4, along / 0.6)
 			circle(bead_center.x, bead_center.y, blob * taper * neck, LOGO_BG)
 		}
 	}
@@ -1071,9 +1027,7 @@ spiral_waves :: proc() -> [len(SPOTS)]f32 {
 	for value, i in order {
 		rank: f32
 		for other in order {
-			if other < value {
-				rank += 1
-			}
+			if other < value do rank += 1
 		}
 		waves[i] = math.pow(rank / f32(len(SPOTS) - 1), 0.75)
 	}

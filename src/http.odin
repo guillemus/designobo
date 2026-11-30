@@ -17,9 +17,8 @@ HTTP_TIMEOUT_SECONDS :: 60
 
 http_get :: proc(url: string, allocator := context.allocator) -> ([]u8, bool) {
 	handle := http_handle()
-	if handle == nil {
-		return nil, false
-	}
+	if handle == nil do return nil, false
+
 	defer curl.easy_cleanup(handle)
 
 	return http_get_on(handle, url, allocator)
@@ -84,9 +83,8 @@ http_post_json :: proc(
 	})
 
 	handle := curl.easy_init()
-	if handle == nil {
-		return 0, nil, false
-	}
+	if handle == nil do return 0, nil, false
+
 	defer curl.easy_cleanup(handle)
 
 	headers := curl.slist_append(nil, "Content-Type: application/json")

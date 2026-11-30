@@ -42,18 +42,14 @@ intersect :: render.rect_intersect
 
 device_clip :: proc() -> [4]f32 {
 	clip := paint_clip
-	if clip.w >= UNCLIPPED_MIN_W {
-		return render.NO_CLIP
-	}
+	if clip.w >= UNCLIPPED_MIN_W do return render.NO_CLIP
 
 	ratio := pixel_ratio()
 	return {clip.x * ratio, clip.y * ratio, clip.w * ratio, clip.h * ratio}
 }
 
 paint_rect :: proc(area: Rect, color: Color, radius: f32 = 0) {
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	ratio := pixel_ratio()
 	instance := render.Instance {
@@ -68,9 +64,7 @@ paint_rect :: proc(area: Rect, color: Color, radius: f32 = 0) {
 }
 
 paint_stroke :: proc(area: Rect, color: Color, radius: f32 = 0, width: f32 = 1) {
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	ratio := pixel_ratio()
 	instance := render.Instance {
@@ -90,9 +84,7 @@ paint_stroke :: proc(area: Rect, color: Color, radius: f32 = 0, width: f32 = 1) 
 }
 
 paint_dashed :: proc(area: Rect, color: Color, radius: f32 = 8, width: f32 = 1.5) {
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	ratio := pixel_ratio()
 	instance := render.Instance {
@@ -144,9 +136,7 @@ paint_hline :: proc(x0, x1, y: f32, color: Color) {
 }
 
 paint_icon :: proc(icon_kind: Icon, area: Rect, color: Color) {
-	if icon_kind == .None {
-		return
-	}
+	if icon_kind == .None do return
 
 	svg_id := render.svg_intern(ICON_SVG[icon_kind], color)
 	render.state.svgs[svg_id].pinned = true
@@ -214,16 +204,12 @@ paint_text :: proc(
 	width: f32,
 	ready: bool,
 ) {
-	if content == "" {
-		return 0, true
-	}
+	if content == "" do return 0, true
 
 	style := resolve(text_style)
 	font := font_of(style.weight)
 	shaped := render.shape_plain(font, content)
-	if !render.font_drawable(font) {
-		return measure(content, text_style), false
-	}
+	if !render.font_drawable(font) do return measure(content, text_style), false
 
 	baseline := center_y + style.size * BASELINE_OFFSET
 	width = paint_glyphs(font, shaped, 0, int(shaped.count), x, baseline, style.size, style.color)

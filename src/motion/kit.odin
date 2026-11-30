@@ -43,9 +43,7 @@ dots :: proc(x0, y0, x1, y1, gap: f32, color: Color, radius: f32 = 1) {
 
 logo :: proc(cx, cy, size: f32, alpha: f32 = 1) {
 	opacity := clamp01(alpha) * view.alpha
-	if opacity <= 0 {
-		return
-	}
+	if opacity <= 0 do return
 
 	svg_id := render.svg_intern(theme.LOGO_SVG, theme.LOGO_INK)
 	render.state.svgs[svg_id].pinned = true
@@ -86,9 +84,7 @@ TEXT_HEADING :: theme.TEXT_HEADING
 HEADING_WEIGHT :: Weight(theme.WEIGHT_HEADING)
 
 cursor :: proc(x, y: f32, label: string, color: Color, alpha: f32 = 1) {
-	if alpha <= 0 {
-		return
-	}
+	if alpha <= 0 do return
 
 	push_alpha(alpha)
 	glow(x, y + 2, 16, 16, 10, fade(BLACK, 0.4))

@@ -114,9 +114,7 @@ node_span :: proc(frame: ^Frame, node_idx: int) -> Span4 {
 
 id_span :: proc(id: string) -> (Span4, bool) {
 	ref, ok := node_ref(id)
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	frame := &state.frames[ref.frame]
 
@@ -161,9 +159,7 @@ leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
 			continue
 		}
 
-		if inside {
-			hit = node_idx
-		}
+		if inside do hit = node_idx
 
 		paint_pos += 1
 	}
@@ -222,9 +218,7 @@ handle_points :: proc(span: Span4) -> [8][2]f64 {
 
 // Edge zones are off on nodes too small on screen to tell them from the corners.
 handle_shown :: proc(span: Span4, handle: int) -> bool {
-	if handle % 2 == 0 {
-		return true
-	}
+	if handle % 2 == 0 do return true
 
 	zoom := state.camera.zoom
 	wide_enough := (span.x1 - span.x0) * zoom >= 4 * HANDLE_PX
@@ -260,9 +254,7 @@ pick :: proc(
 		for corner := 0; corner < 8; corner += 2 {
 			near_x := abs(screen_x - points[corner].x) <= grab_radius
 			near_y := abs(screen_y - points[corner].y) <= grab_radius
-			if near_x && near_y {
-				return .Handle, corner, selected_id
-			}
+			if near_x && near_y do return .Handle, corner, selected_id
 		}
 
 		x0 := points[0].x
@@ -291,9 +283,7 @@ pick :: proc(
 	from_ref, has_from := node_ref(from)
 
 	#reverse for &frame, frame_idx in state.frames {
-		if len(frame.nodes) == 0 {
-			continue
-		}
+		if len(frame.nodes) == 0 do continue
 
 		if .Descend not_in flags {
 			band, has_band := label_box(frame_idx)
@@ -305,9 +295,7 @@ pick :: proc(
 		}
 
 		leaf := leaf_at(&frame, f32(world_x - frame.x), f32(world_y - frame.y))
-		if leaf < 0 {
-			continue
-		}
+		if leaf < 0 do continue
 
 		inside :: proc(frame: ^Frame, outer, node_idx: int) -> bool {
 			return outer < node_idx && u32(node_idx) < frame.nodes[outer].end
@@ -403,9 +391,7 @@ label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 
 	zoom := state.camera.zoom
 	screen_w := (outlined.x1 - outlined.x0) * zoom
-	if screen_w < LABEL_MIN_PX {
-		return {}, false
-	}
+	if screen_w < LABEL_MIN_PX do return {}, false
 
 	label_text := frame_label(frame)
 	text_w := f64(ui_text_width(label_text, LABEL_PX))
@@ -421,16 +407,12 @@ label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 }
 
 label_clear :: proc(frame_idx: int, band: Span4) -> bool {
-	for other, other_idx in frame_spans() {
-		if other_idx == frame_idx {
-			continue
-		}
+	for other, i in frame_spans() {
+		if i == frame_idx do continue
 
 		overlaps_x := other.x0 < band.x1 && band.x0 < other.x1
 		overlaps_y := other.y0 < band.y1 && band.y0 < other.y1
-		if overlaps_x && overlaps_y {
-			return false
-		}
+		if overlaps_x && overlaps_y do return false
 	}
 
 	return true
@@ -458,9 +440,7 @@ frame_spans :: proc() -> []Span4 {
 
 frame_label :: proc(frame: ^Frame) -> string {
 	name := str_get(frame, frame.name)
-	if name != "" {
-		return name
-	}
+	if name != "" do return name
 
 	return frame_id(frame)
 }
@@ -470,9 +450,7 @@ frame_label :: proc(frame: ^Frame) -> string {
 node_children :: proc(id: string) -> int {
 	clear(&state.editor.out)
 	ref, ok := node_ref(id)
-	if !ok {
-		return 0
-	}
+	if !ok do return 0
 
 	layout_dirty_frames()
 	frame := &state.frames[ref.frame]
@@ -496,9 +474,7 @@ out_line :: proc(parts: ..string) {
 	}
 
 	for part, i in parts {
-		if i > 0 {
-			append(&state.editor.out, '\t')
-		}
+		if i > 0 do append(&state.editor.out, '\t')
 
 		for character in transmute([]u8)part {
 			out_character := character
@@ -523,9 +499,7 @@ layer_icon :: proc(frame: ^Frame, node_idx: int) -> string {
 		return "instance"
 	}
 
-	if node.layout == .Row {
-		return "row"
-	}
+	if node.layout == .Row do return "row"
 
 	return "column"
 }
@@ -544,9 +518,7 @@ is_instance :: proc(frame: ^Frame, node_idx: int) -> bool {
 
 layer_name :: proc(frame: ^Frame, node: ^Node) -> string {
 	name := str_get(frame, node.name)
-	if name != "" {
-		return name
-	}
+	if name != "" do return name
 
 	return NODE_KIND_NAMES[node.kind]
 }
@@ -579,9 +551,7 @@ layer_rows_of :: proc(frame: ^Frame, parent_idx, depth: int) -> int {
 		}
 
 		visible := "0"
-		if child.opacity > VISIBLE_OPACITY {
-			visible = "1"
-		}
+		if child.opacity > VISIBLE_OPACITY do visible = "1"
 
 		depth_buf: [16]u8
 		child_id := str_get(frame, child.id)
@@ -657,16 +627,12 @@ layers_under :: proc(frame: ^Frame, node_idx, depth: int, x, y: f32) -> int {
 	}
 
 	child_depth := depth
-	if inside {
-		child_depth = depth + 1
-	}
+	if inside do child_depth = depth + 1
 
 	children := painted_children(frame, node_idx)
 
 	#reverse for child_idx in children {
-		if count >= MAX_STACK_LAYERS {
-			break
-		}
+		if count >= MAX_STACK_LAYERS do break
 
 		count += layers_under(frame, child_idx, child_depth, x, y)
 	}
@@ -680,9 +646,7 @@ node_nav :: proc(id: string, op: Nav) -> string {
 	PASSED_SELF :: -2
 
 	ref, ok := node_ref(id)
-	if !ok {
-		return ""
-	}
+	if !ok do return ""
 
 	layout_dirty_frames()
 	frame := &state.frames[ref.frame]
@@ -690,26 +654,20 @@ node_nav :: proc(id: string, op: Nav) -> string {
 
 	switch op {
 	case .Parent:
-		if node_idx == 0 {
-			return ""
-		}
+		if node_idx == 0 do return ""
 
 		parent_idx := frame.nodes[node_idx].parent
 		return str_get(frame, frame.nodes[parent_idx].id)
 
 	case .First_Child:
 		has_children := int(frame.nodes[node_idx].end) > node_idx + 1
-		if !has_children {
-			return ""
-		}
+		if !has_children do return ""
 
 		return str_get(frame, frame.nodes[node_idx + 1].id)
 
 	case .Next, .Prev:
 		step := -1
-		if op == .Next {
-			step = 1
-		}
+		if op == .Next do step = 1
 
 		if node_idx == 0 {
 			frame_count := len(state.frames)
@@ -732,9 +690,7 @@ node_nav :: proc(id: string, op: Nav) -> string {
 				after = child_idx
 			}
 
-			if child_idx < node_idx {
-				prev = child_idx
-			}
+			if child_idx < node_idx do prev = child_idx
 
 			last = child_idx
 		}
@@ -742,14 +698,10 @@ node_nav :: proc(id: string, op: Nav) -> string {
 		target := node_idx
 		if op == .Next {
 			target = first
-			if after >= 0 {
-				target = after
-			}
+			if after >= 0 do target = after
 		} else {
 			target = last
-			if prev >= 0 {
-				target = prev
-			}
+			if prev >= 0 do target = prev
 		}
 
 		return str_get(frame, frame.nodes[target].id)
@@ -795,9 +747,7 @@ marquee_pick :: proc(scope: string) -> int {
 	count := 0
 	if scope == "" {
 		for &frame in state.frames {
-			if len(frame.nodes) == 0 {
-				continue
-			}
+			if len(frame.nodes) == 0 do continue
 
 			root_span := node_span(&frame, 0)
 			if touches(root_span, area) {
@@ -810,9 +760,7 @@ marquee_pick :: proc(scope: string) -> int {
 	}
 
 	ref, ok := node_ref(scope)
-	if !ok {
-		return 0
-	}
+	if !ok do return 0
 
 	frame := &state.frames[ref.frame]
 	scope_idx := int(ref.node)
@@ -821,9 +769,7 @@ marquee_pick :: proc(scope: string) -> int {
 	    child_idx < int(frame.nodes[scope_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
-		if child.opacity <= VISIBLE_OPACITY {
-			continue
-		}
+		if child.opacity <= VISIBLE_OPACITY do continue
 
 		child_span := node_span(frame, child_idx)
 		if touches(child_span, area) {
@@ -905,9 +851,7 @@ snap_rect :: proc(id: string, rect: [4]f64, edges: Snap_Edges, threshold: f64) -
 			}
 		}
 
-		if !found {
-			continue
-		}
+		if !found do continue
 
 		switch {
 		case move:
@@ -940,9 +884,7 @@ snap_rect :: proc(id: string, rect: [4]f64, edges: Snap_Edges, threshold: f64) -
 		for axis in 0 ..< 2 {
 			for line_idx in 0 ..< 3 {
 				is_center := line_idx == 1
-				if is_center && !move {
-					continue
-				}
+				if is_center && !move do continue
 
 				for line in other_lines[axis] {
 					if abs(line - result_lines[axis][line_idx]) > SAME_POSITION {
@@ -984,9 +926,7 @@ snap_skips :: proc(frame: ^Frame, id: string) -> bool {
 // Moves and resizes a frame's root box live, while its handles are dragged.
 resize_frame :: proc(id: string, x, y, w, h: f64) -> bool {
 	frame_idx := find_frame(id)
-	if frame_idx < 0 {
-		return false
-	}
+	if frame_idx < 0 do return false
 
 	frame := &state.frames[frame_idx]
 	root := &frame.nodes[0]
@@ -1019,9 +959,7 @@ format_px :: proc(buf: []u8, value: f64) -> string {
 		digits[digit_count] = u8('0' + whole % 10)
 		digit_count += 1
 		whole /= 10
-		if whole == 0 {
-			break
-		}
+		if whole == 0 do break
 	}
 
 	written := 0
@@ -1109,9 +1047,7 @@ draw_pill :: proc(text: string, center_x, center_y: f32, background: Color) {
 	RADIUS :: 2
 	BASELINE_DROP :: 0.36
 
-	if !font_drawable(state.ui_font) {
-		return
-	}
+	if !font_drawable(state.ui_font) do return
 
 	pixel_ratio := state.pixel_ratio
 	font_px := LABEL_PX * pixel_ratio
@@ -1177,9 +1113,7 @@ draw_editor :: proc() {
 
 	if count > 0 {
 		selection_rect := device_rect(box)
-		if count > 1 {
-			stroke_rect(selection_rect, pixel_ratio, SELECT_COLOR)
-		}
+		if count > 1 do stroke_rect(selection_rect, pixel_ratio, SELECT_COLOR)
 
 		// The selection's parent, dashed.
 		parent_span, has_parent := id_span(node_nav(first, .Parent))
@@ -1214,9 +1148,7 @@ draw_editor :: proc() {
 			side := HANDLE_PX * pixel_ratio
 
 			for point, handle in points {
-				if handle % 2 == 1 {
-					continue
-				}
+				if handle % 2 == 1 do continue
 
 				x := math.round(f32(point.x) * pixel_ratio - side * 0.5)
 				y := math.round(f32(point.y) * pixel_ratio - side * 0.5)
@@ -1238,9 +1170,7 @@ draw_editor :: proc() {
 			}
 		}
 
-		if state.editor.measure {
-			draw_measure(box, first)
-		}
+		if state.editor.measure do draw_measure(box, first)
 	}
 
 	for guide in state.editor.guides {
@@ -1275,20 +1205,14 @@ draw_measure :: proc(selected: Span4, first: string) {
 		selection := string(state.selection[:])
 
 		for id in strings.split_lines_iterator(&selection) {
-			if id == hovered {
-				target = ""
-			}
+			if id == hovered do target = ""
 		}
 	}
 
-	if target == "" {
-		target = node_nav(first, .Parent)
-	}
+	if target == "" do target = node_nav(first, .Parent)
 
 	target_span, ok := id_span(target)
-	if target == "" || !ok {
-		return
-	}
+	if target == "" || !ok do return
 
 	stroke_rect(device_rect(target_span), state.pixel_ratio, MEASURE_COLOR)
 
@@ -1339,7 +1263,9 @@ gap_x :: proc(x0, x1, y: f64, target: Span4) {
 
 	// The target does not reach the line: a dashed extension of its edge does.
 	edge := x1
-	if abs(x0 - target.x1) < SAME_POSITION || abs(x0 - target.x0) < SAME_POSITION {
+	starts_at_end := abs(x0 - target.x1) < SAME_POSITION
+	starts_at_start := abs(x0 - target.x0) < SAME_POSITION
+	if starts_at_end || starts_at_start {
 		edge = x0
 	}
 
@@ -1364,7 +1290,9 @@ gap_y :: proc(y0, y1, x: f64, target: Span4) {
 	vline(line_x, device_y(y0), device_y(y1), MEASURE_COLOR)
 
 	edge := y1
-	if abs(y0 - target.y1) < SAME_POSITION || abs(y0 - target.y0) < SAME_POSITION {
+	starts_at_end := abs(y0 - target.y1) < SAME_POSITION
+	starts_at_start := abs(y0 - target.y0) < SAME_POSITION
+	if starts_at_end || starts_at_start {
 		edge = y0
 	}
 

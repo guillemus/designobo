@@ -42,9 +42,7 @@ list_projects :: proc(
 	}
 
 	favorites_join := "LEFT"
-	if favorites_only {
-		favorites_join = ""
-	}
+	if favorites_only do favorites_join = ""
 
 	projects := make([dynamic]Project, allocator)
 	stmt := prepare(fmt.tprintf(query, favorites_join, order))
@@ -75,9 +73,7 @@ get_project :: proc(id: i64, allocator := context.allocator) -> (Project, bool) 
 	stmt := prepare(query, id)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return {}, false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
 
 	project := Project {
 		id   = id,
@@ -217,9 +213,7 @@ set_in_order :: proc(table, column: string, id: i64, on: bool) {
 		WHERE %[1]s = ?`
 
 	query := remove
-	if on {
-		query = add
-	}
+	if on do query = add
 
 	exec(fmt.tprintf(query, table, column), id)
 }

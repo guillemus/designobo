@@ -118,9 +118,7 @@ welcome_screen :: proc() {
 		}
 	}
 
-	if onboarding.fade <= 0 {
-		return
-	}
+	if onboarding.fade <= 0 do return
 
 	onboarding.fade += f32(clock.dt) / WELCOME_FADE_S
 	if onboarding.step == .Animation && onboarding.fade >= 0.5 {
@@ -170,14 +168,10 @@ welcome_animation :: proc() {
 	// The animation draws when dui paints; motion.waiting is from the frame before.
 	onboarding.drawn = {since_tap, elapsed, onboarding.hover}
 	clock.busy = true
-	if motion.waiting {
-		return
-	}
+	if motion.waiting do return
 
 	onboarding.clock += f32(clock.dt)
-	if onboarding.fade > 0 {
-		return
-	}
+	if onboarding.fade > 0 do return
 
 	if !tapped {
 		mouse := platform.state.mouse
@@ -232,9 +226,7 @@ setup_failed :: proc() -> bool {
 	}
 
 	for agent_state in report.agents {
-		if agent_state.err != "" {
-			return true
-		}
+		if agent_state.err != "" do return true
 	}
 	return false
 }
@@ -265,9 +257,7 @@ setup_panel :: proc() {
 	onboarding.mark_y = panel_y + 22
 
 	finish_label := "Start designing"
-	if back_to_work() {
-		finish_label = "Done"
-	}
+	if back_to_work() do finish_label = "Done"
 
 	primary := "Install"
 	if done {
@@ -304,9 +294,7 @@ setup_panel :: proc() {
 		}
 		if dui.column(ctx, skill_box) {
 			skill_text := "Installs the Designobo skill for your agents"
-			if report.skill.ok {
-				skill_text = "Designobo skill installed"
-			}
+			if report.skill.ok do skill_text = "Designobo skill installed"
 			_ = dk_text(skill_text, {tone = .Muted})
 		}
 		dui.gap(dui_host.ctx, 16, 0)
@@ -378,9 +366,7 @@ setup_panel :: proc() {
 			setup_install()
 			finish = onboarding.report.link.ok && onboarding.report.skill.ok && !setup_failed()
 		}
-		if finish {
-			onboarding_finish()
-		}
+		if finish do onboarding_finish()
 	} else if skip {
 		onboarding_finish()
 	}
@@ -559,6 +545,7 @@ setup_note :: proc(report: Setup_Report, installed: bool) -> (string, Color) {
 	if !installed {
 		return "Also adds the designobo command to your terminal.", theme.MUTED
 	}
+
 	return "", theme.MUTED
 }
 
@@ -668,6 +655,10 @@ empty_button :: proc(
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, loc)
 	result := dui.interact(ctx, id)
+
+	hover_fill := theme.SURFACE_PRESSED
+	if background == theme.INK do hover_fill = theme.WHITE
+
 	box := dui.Box {
 		dir = .Row,
 		height = dui.fixed(ROW_H),
@@ -676,15 +667,13 @@ empty_button :: proc(
 		align = .Center,
 		radius = theme.RADIUS_MD,
 		fill = background,
-		hover = {fill = background == theme.INK ? theme.WHITE : theme.SURFACE_PRESSED},
+		hover = {fill = hover_fill},
 		clickable = true,
 		role = .Button,
 		label = text,
 	}
 	dui.enter_node(ctx, id, box)
-	if icon != .None {
-		dk_icon(icon, foreground, 14)
-	}
+	if icon != .None do dk_icon(icon, foreground, 14)
 	_ = dk_label(text, {variant = .Compact, weight = .Semibold, color = foreground})
 	dui.leave(ctx)
 	return result.clicked

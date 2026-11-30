@@ -13,12 +13,8 @@ frame_from_document :: proc(doc: design.Document, frame: ^Frame) {
 	root := &frame.nodes[0]
 	root.written_clip = root.clip
 	root.clip = true
-	if doc.hug_w {
-		root.w_mode = .Hug
-	}
-	if doc.hug_h {
-		root.h_mode = .Hug
-	}
+	if doc.hug_w do root.w_mode = .Hug
+	if doc.hug_h do root.h_mode = .Hug
 }
 
 @(private = "file")
@@ -113,9 +109,7 @@ tracks :: proc(frame: ^Frame, design_tracks: []design.Track) -> Track_Range {
 @(private = "file")
 place :: proc(grid_place: design.Grid_Place) -> [3]i16 {
 	span := grid_place.span
-	if span == 1 {
-		span = 0
-	}
+	if span == 1 do span = 0
 
 	start := i16(clamp(grid_place.start, -GRID_LINE_LIMIT, GRID_LINE_LIMIT))
 	end := i16(clamp(grid_place.end, -GRID_LINE_LIMIT, GRID_LINE_LIMIT))
@@ -131,9 +125,7 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.fill_kind = .Solid
 
 	case design.Linear_Gradient:
-		if len(fill.stops) == 0 {
-			break
-		}
+		if len(fill.stops) == 0 do break
 
 		gradient := Gradient {
 			angle = round2_f32(fill.angle),
@@ -157,9 +149,7 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.gradient = u32(len(frame.gradients) - 1)
 
 	case design.Image_Fill:
-		if fill.src == "" {
-			break
-		}
+		if fill.src == "" do break
 
 		node.fill_kind = .Image
 		node.image = i32(image_intern(fill.src))
@@ -194,9 +184,7 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		uneven_widths := widths[0] != widths[1] || widths[1] != widths[2] || widths[2] != widths[3]
 		node.stroke_sides = node.stroke_multi || uneven_widths
 		node.stroke_align = Stroke_Align(stroke.align)
-		if node.stroke_sides {
-			node.stroke_align = .Inside
-		}
+		if node.stroke_sides do node.stroke_align = .Inside
 
 		node.stroke_style = Stroke_Style(stroke.style)
 	}
@@ -433,14 +421,10 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	typography := text.typography
 
 	family := "Inter"
-	if typography.font_family != "" {
-		family = typography.font_family
-	}
+	if typography.font_family != "" do family = typography.font_family
 
 	weight: i32 = 400
-	if typography.font_weight != 0 {
-		weight = i32(typography.font_weight)
-	}
+	if typography.font_weight != 0 do weight = i32(typography.font_weight)
 
 	text_info := text_add(frame, node)
 	text_info.font = u16(font_intern(family, weight, typography.italic))

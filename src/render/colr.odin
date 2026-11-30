@@ -174,13 +174,9 @@ color_glyph :: proc(
 	}
 
 	loaded_font := &state.fonts[font]
-	if loaded_font.state != .Ready {
-		return {}, false, false
-	}
+	if loaded_font.state != .Ready do return {}, false, false
 
-	if raster_budget_spent(dui.UNIT_GLYPH) {
-		return {}, false, true
-	}
+	if raster_budget_spent(dui.UNIT_GLYPH) do return {}, false, true
 
 	prof.zone("color glyph raster")
 	raster_start := host_now()
@@ -264,10 +260,10 @@ build_color :: proc(
 	// Relative jumps and the end become absolute indices in `bands`.
 	base := u32(len(store.bands))
 	scratch_words[0] = u32(len(scratch_words)) + base
-	for at := 2; at < len(scratch_words); at += op_size(scratch_words[at]) {
-		is_push := scratch_words[at] & 15 == COLR_OP_PUSH
-		if is_push && scratch_words[at + 1] != 0 {
-			scratch_words[at + 1] += base
+	for op_idx := 2; op_idx < len(scratch_words); op_idx += op_size(scratch_words[op_idx]) {
+		is_push := scratch_words[op_idx] & 15 == COLR_OP_PUSH
+		if is_push && scratch_words[op_idx + 1] != 0 {
+			scratch_words[op_idx + 1] += base
 		}
 	}
 
@@ -334,20 +330,20 @@ build_grid :: proc(box: [4]f32, base: u32) {
 	groups: [16][4]i32
 	depth := 0
 	all_tiles := [4]i32{0, 0, COLR_GRID - 1, COLR_GRID - 1}
-	for at := 2; at < ops_end; at += op_size(words[at]) {
+	for op_idx := 2; op_idx < ops_end; op_idx += op_size(words[op_idx]) {
 		parent_tiles := all_tiles
 		if depth > 0 {
 			parent_tiles = groups[depth - 1]
 		}
 
 		op_tiles: [4]i32
-		switch words[at] & 15 {
+		switch words[op_idx] & 15 {
 		case COLR_OP_LAYER:
-			op_box := word_box(words[:], at + 2)
+			op_box := word_box(words[:], op_idx + 2)
 			op_tiles = clip_tiles(parent_tiles, tiles_of(op_box, box, tile_size))
 
 		case COLR_OP_PUSH:
-			op_box := word_box(words[:], at + 2)
+			op_box := word_box(words[:], op_idx + 2)
 			op_tiles = clip_tiles(parent_tiles, tiles_of(op_box, box, tile_size))
 			groups[min(depth, 15)] = op_tiles
 			depth += 1
@@ -379,14 +375,14 @@ build_grid :: proc(box: [4]f32, base: u32) {
 			count: u32
 			op_index := 0
 
-			for at := 2; at < ops_end; at += op_size(words[at]) {
+			for op_idx := 2; op_idx < ops_end; op_idx += op_size(words[op_idx]) {
 				op_tiles := scratch_tiles[op_index]
 				op_index += 1
 
 				in_x := op_tiles[0] <= tile_x && tile_x <= op_tiles[2]
 				in_y := op_tiles[1] <= tile_y && tile_y <= op_tiles[3]
 				if in_x && in_y {
-					append(words, base + u32(at))
+					append(words, base + u32(op_idx))
 					count += 1
 				}
 			}
@@ -443,17 +439,13 @@ emit :: proc(builder: ^Builder, op: ft.FT_Opaque_Paint, to_em: Xform) -> [4]f32 
 	     ft.FT_COLR_PAINTFORMAT_RADIAL_GRADIENT,
 	     ft.FT_COLR_PAINTFORMAT_SWEEP_GRADIENT:
 		// A fill outside any glyph covers the clip box.
-		if box_empty(builder.clip) {
-			return EMPTY_BOX
-		}
+		if box_empty(builder.clip) do return EMPTY_BOX
 
 		return emit_layer(builder, {base = NO_VECTOR}, to_em, &paint, to_em)
 
 	case ft.FT_COLR_PAINTFORMAT_GLYPH:
 		outline := vector_glyph_build(builder.store, builder.font_index, u32(paint.glyph.id))
-		if outline.base == NO_VECTOR {
-			return EMPTY_BOX
-		}
+		if outline.base == NO_VECTOR do return EMPTY_BOX
 
 		// Transforms down to a fill make one layer; anything else is a group masked by the glyph.
 		fill, fill_to_em, is_fill := follow_transforms(builder, paint.glyph.paint, to_em)
@@ -685,9 +677,7 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform, box: [
 
 	outline_to_em := glyph_to_em(builder, to_em)
 	em_to_outline, ok := xform_inverse(outline_to_em)
-	if !ok {
-		builder.failed = true
-	}
+	if !ok do builder.failed = true
 
 	put_affine(builder, em_to_outline)
 	put_f32(builder, outline.bbox[0])
@@ -709,9 +699,7 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform, box: [
 @(private = "file")
 begin_group :: proc(builder: ^Builder) -> int {
 	builder.stack += 1
-	if builder.stack > COLR_LAYER_STACK {
-		builder.failed = true
-	}
+	if builder.stack > COLR_LAYER_STACK do builder.failed = true
 
 	group_at := len(builder.words)
 	put(builder, COLR_OP_PUSH)
@@ -726,9 +714,7 @@ begin_group :: proc(builder: ^Builder) -> int {
 @(private = "file")
 end_group :: proc(builder: ^Builder, group_at: int, box: [4]f32, pops: int) {
 	builder.stack -= pops
-	if box_empty(box) {
-		return
-	}
+	if box_empty(box) do return
 
 	builder.words[group_at + 1] = u32(len(builder.words))
 
@@ -778,18 +764,14 @@ emit_layer :: proc(
 		box = box_intersect(box, builder.clip)
 	}
 
-	if box_empty(box) {
-		return EMPTY_BOX
-	}
+	if box_empty(box) do return EMPTY_BOX
 
 	if fill.format == ft.FT_COLR_PAINTFORMAT_SOLID {
 		rgba, is_foreground := palette_color(builder, fill.solid)
 		builder.uses_text_color = builder.uses_text_color || is_foreground
 
 		layer_kind: u32 = COLR_SOLID
-		if is_foreground {
-			layer_kind = COLR_FOREGROUND
-		}
+		if is_foreground do layer_kind = COLR_FOREGROUND
 
 		put(builder, COLR_OP_LAYER | layer_kind << 4)
 		put_glyph(builder, outline, to_em, box)
@@ -825,9 +807,7 @@ emit_layer :: proc(
 		}
 
 		direction_length_sq := direction.x * direction.x + direction.y * direction.y
-		if direction_length_sq < 1e-9 {
-			return EMPTY_BOX
-		}
+		if direction_length_sq < 1e-9 do return EMPTY_BOX
 
 		geometry = {
 			p0.x,
@@ -890,14 +870,10 @@ emit_layer :: proc(
 		stop_count += 1
 	}
 
-	if stop_count == 0 {
-		return EMPTY_BOX
-	}
+	if stop_count == 0 do return EMPTY_BOX
 
 	em_to_fill, ok := xform_inverse(fill_to_em)
-	if !ok {
-		return EMPTY_BOX
-	}
+	if !ok do return EMPTY_BOX
 
 	extend := u32(clamp(line.extend, 0, 2))
 	header := COLR_OP_LAYER | kind << 4 | extend << 8 | u32(stop_count) << 16
@@ -1009,9 +985,7 @@ color_cell :: proc(
 		}
 	}
 
-	if raster_budget_spent(dui.UNIT_COLOR) {
-		return {}, false
-	}
+	if raster_budget_spent(dui.UNIT_COLOR) do return {}, false
 
 	dui.sched_unit_begin(sched, dui.UNIT_COLOR)
 	defer dui.sched_unit_end(sched)

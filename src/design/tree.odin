@@ -24,12 +24,10 @@ parse_node_id :: proc(id: string) -> (file_id: i64, node_number: int, err: strin
 
 	head, inner_part, has_inner := cut(id, ".")
 	if has_inner {
-		if inner_part == "" {
-			return invalid_id(id)
-		}
+		if inner_part == "" do return invalid_id(id)
 
 		for c in inner_part {
-			is_letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+			is_letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 			is_digit := c >= '0' && c <= '9'
 			is_symbol := c == '-' || c == '_' || c == '.'
 			if !is_letter && !is_digit && !is_symbol {
@@ -39,22 +37,18 @@ parse_node_id :: proc(id: string) -> (file_id: i64, node_number: int, err: strin
 	}
 
 	file_text, number_text, ok := cut(head, "-")
-	if !ok {
-		return invalid_id(id)
-	}
+	if !ok do return invalid_id(id)
 
 	parsed_file_id, file_ok := strconv.parse_i64_of_base(file_text, 10)
-	if !file_ok || parsed_file_id <= 0 {
-		return invalid_id(id)
-	}
+	if !file_ok || parsed_file_id <= 0 do return invalid_id(id)
+
 	if fmt.aprintf("%d", parsed_file_id) != file_text {
 		return invalid_id(id)
 	}
 
 	parsed_number, number_ok := strconv.parse_int(number_text, 10)
-	if !number_ok || parsed_number < 0 {
-		return invalid_id(id)
-	}
+	if !number_ok || parsed_number < 0 do return invalid_id(id)
+
 	if fmt.aprintf("%d", parsed_number) != number_text {
 		return invalid_id(id)
 	}
@@ -79,6 +73,7 @@ file_id_of :: proc(node_id: string) -> (i64, string) {
 	if err != "" {
 		return 0, fmt.aprintf("%s %q: node ids look like 12-3", ERR_INVALID_NODE_ID, node_id)
 	}
+
 	return file_id, ""
 }
 
@@ -164,9 +159,7 @@ walk :: proc(
 	visit: proc(n: Node, depth: int, data: rawptr) -> bool,
 	depth := 0,
 ) {
-	if !visit(node, depth, data) {
-		return
-	}
+	if !visit(node, depth, data) do return
 
 	for child in children_of(node) {
 		walk(child, data, visit, depth + 1)
@@ -256,9 +249,7 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 }
 
 find_node :: proc(node: Node, id: string) -> Node {
-	if node == nil {
-		return nil
-	}
+	if node == nil do return nil
 
 	if base_of(node).id == id {
 		return node
@@ -284,9 +275,7 @@ find_node :: proc(node: Node, id: string) -> Node {
 
 tree_find :: proc(tree: ^Tree, id: string) -> (^Located, string) {
 	file_id, err := file_id_of(id)
-	if err != "" {
-		return nil, err
-	}
+	if err != "" do return nil, err
 
 	own_file_id := doc_file_id(tree.doc^)
 	if file_id != own_file_id {
@@ -314,9 +303,7 @@ tree_find :: proc(tree: ^Tree, id: string) -> (^Located, string) {
 
 tree_box :: proc(tree: ^Tree, id: string) -> (^Box, ^Located, string) {
 	found, err := tree_find(tree, id)
-	if err != "" {
-		return nil, nil, err
-	}
+	if err != "" do return nil, nil, err
 
 	box, ok := found.node.(^Box)
 	if !ok {
@@ -475,7 +462,9 @@ warning_string :: proc(warning: Warning) -> string {
 }
 
 problem_key :: proc(warning: Warning) -> string {
-	place := warning.node_id if warning.node_id != "" else warning.element
+	place := warning.node_id
+	if place == "" do place = warning.element
+
 	return fmt.aprintf(
 		"%s\x00%s\x00%s\x00%s\x00%d",
 		place,
@@ -487,9 +476,7 @@ problem_key :: proc(warning: Warning) -> string {
 }
 
 rejected :: proc(warnings: []Warning) -> string {
-	if len(warnings) == 0 {
-		return ""
-	}
+	if len(warnings) == 0 do return ""
 
 	builder := strings.builder_make()
 	if len(warnings) == 1 {
@@ -543,9 +530,7 @@ warnings_add :: proc(warnings: ^Warnings, warning: Warning) {
 }
 
 warnings_result :: proc(warnings: ^Warnings) -> [dynamic]Warning {
-	if warnings.dropped == 0 {
-		return warnings.list
-	}
+	if warnings.dropped == 0 do return warnings.list
 
 	dropped_note := Warning {
 		element = "html",
@@ -565,9 +550,7 @@ Scope :: struct {
 }
 
 warn :: proc(scope: Scope, property, value, problem, suggestion: string) {
-	if is_discard(scope) {
-		return
-	}
+	if is_discard(scope) do return
 
 	element := scope.element
 	if element == "" && scope.node != nil {

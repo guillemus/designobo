@@ -61,12 +61,16 @@ window :: proc() -> ^sdl.Window {
 	count: i32
 	windows := sdl.GetWindows(&count)
 	defer sdl.free(windows)
-	return count > 0 ? windows[0] : nil
+
+	if count <= 0 do return nil
+
+	return windows[0]
 }
 
 // Each frame starts with the window's size, dui's modifiers and nothing pressed yet.
 frame_begin :: proc(size: [2]f32, density: f32, mods: u8) {
-	state.resized = state.w != 0 && (state.w != size.x || state.h != size.y)
+	size_changed := state.w != size.x || state.h != size.y
+	state.resized = state.w != 0 && size_changed
 	state.w = size.x
 	state.h = size.y
 	state.density = density
@@ -127,21 +131,13 @@ platform_event :: proc(event: ^sdl.Event) {
 			}
 
 		case 2:
-			if event.button.down {
-				state.middle_pressed = true
-			}
+			if event.button.down do state.middle_pressed = true
 		case 3:
-			if event.button.down {
-				state.right_pressed = true
-			}
+			if event.button.down do state.right_pressed = true
 		case 4:
-			if event.button.down {
-				state.nav_button = -1
-			}
+			if event.button.down do state.nav_button = -1
 		case 5:
-			if event.button.down {
-				state.nav_button = 1
-			}
+			if event.button.down do state.nav_button = 1
 		}
 
 	case .MOUSE_WHEEL:

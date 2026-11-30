@@ -99,9 +99,7 @@ tone_color :: proc(tone: Tone) -> Color {
 resolve :: proc(text_style: Text) -> Style {
 	variant_type := TYPE[text_style.variant]
 	color := tone_color(text_style.tone)
-	if text_style.color.a > 0 {
-		color = text_style.color
-	}
+	if text_style.color.a > 0 do color = text_style.color
 
 	style := Style {
 		size   = variant_type.size,
@@ -122,9 +120,7 @@ font_of :: proc(weight: Weight) -> int {
 }
 
 measure :: proc(content: string, text_style := Text{}) -> f32 {
-	if content == "" {
-		return 0
-	}
+	if content == "" do return 0
 
 	style := resolve(text_style)
 	shaped := render.shape_plain(font_of(style.weight), content)

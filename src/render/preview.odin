@@ -166,9 +166,7 @@ screen_attach :: proc(key: string) -> i32 {
 	previews := &state.preview
 	if existing_id, ok := previews.screen_ids[key]; ok {
 		screen := &previews.screens[existing_id]
-		if !screen.live {
-			previews.plan_dirty = true
-		}
+		if !screen.live do previews.plan_dirty = true
 
 		screen.live = true
 		return existing_id
@@ -201,18 +199,14 @@ screen_detach :: proc(id: i32) {
 	}
 
 	screen := &previews.screens[id]
-	if !screen.live {
-		return
-	}
+	if !screen.live do return
 
 	screen.live = false
 	screen.left = state.frame_index
 	previews.plan_dirty = true
 
 	has_no_pics := screen.pics[.Base].page < 0 && screen.pics[.Detail].page < 0
-	if has_no_pics {
-		screen_forget(id)
-	}
+	if has_no_pics do screen_forget(id)
 }
 
 @(private = "file")
@@ -239,9 +233,7 @@ previews_begin_frame :: proc(previews: ^Previews) {
 
 	previews_strip()
 
-	if previews.plan_dirty {
-		preview_plan()
-	}
+	if previews.plan_dirty do preview_plan()
 }
 
 previews_build_begin :: proc() {
@@ -257,17 +249,13 @@ previews_build_begin :: proc() {
 
 previews_build_end :: proc() {
 	previews := &state.preview
-	if !previews.room_short {
-		return
-	}
+	if !previews.room_short do return
 
 	detail_tier := &previews.tiers[.Detail]
 	for &pic_page, page_idx in detail_tier.pages {
 		for &shelf in pic_page.shelves {
 			for owner in shelf.owners {
-				if owner < 0 {
-					continue
-				}
+				if owner < 0 do continue
 
 				screen := &previews.screens[owner]
 				pic := &screen.pics[.Detail]
@@ -306,9 +294,7 @@ preview_plan :: proc() {
 			area += f64(slot_w) * f64(slot_h)
 		}
 
-		if area <= budget {
-			break
-		}
+		if area <= budget do break
 	}
 }
 
@@ -354,18 +340,14 @@ screen_cost :: proc(frame: ^Frame, live: bool) -> f64 {
 
 	screen := &state.preview.screens[frame.pic]
 	cost_ms := screen.pic_ms
-	if live {
-		cost_ms = screen.live_ms
-	}
+	if live do cost_ms = screen.live_ms
 
 	return f64(cost_ms) * 1.1
 }
 
 preview_bucket :: proc(px: f32) -> f32 {
 	for bucket in PREVIEW_BUCKETS {
-		if px <= bucket {
-			return bucket
-		}
+		if px <= bucket do return bucket
 	}
 
 	return PREVIEW_MAX_PX
@@ -389,19 +371,13 @@ pic_sharp :: proc(pic: Pic, frame: ^Frame, need: f32) -> bool {
 
 @(private = "file")
 pic_better :: proc(a, b: Pic, frame: ^Frame, need: f32) -> bool {
-	if b.page < 0 {
-		return a.page >= 0
-	}
+	if b.page < 0 do return a.page >= 0
 
-	if a.page < 0 {
-		return false
-	}
+	if a.page < 0 do return false
 
 	a_current := a.version == frame.version
 	b_current := b.version == frame.version
-	if a_current != b_current {
-		return a_current
-	}
+	if a_current != b_current do return a_current
 
 	a_fits := pic_fits(a, need)
 	if a_fits != pic_fits(b, need) {
@@ -442,9 +418,7 @@ base_ok :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> bool {
 			good_enough = pic_fits(pic, need)
 		}
 
-		if good_enough {
-			return true
-		}
+		if good_enough do return true
 	}
 
 	fail := screen.fail[.Base]
@@ -480,9 +454,7 @@ detail_ok :: proc(screen: ^Screen_Pics, frame: ^Frame, need: f32) -> bool {
 push_placeholder :: proc(frame: ^Frame, rect: Rect) {
 	probe.kind = .Flat
 	color := shown_fill(frame)
-	if tint_known(frame) {
-		color = frame.tint
-	}
+	if tint_known(frame) do color = frame.tint
 
 	placeholder := Instance {
 		rect   = {rect.x, rect.y, rect.w, rect.h},
@@ -578,9 +550,7 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 	pic, tier := pic_best(screen, frame, need)
 
 	if pic.page < 0 {
-		if screen.shown {
-			return false
-		}
+		if screen.shown do return false
 
 		push_placeholder(frame, rect)
 		return true
@@ -609,9 +579,7 @@ target_px :: proc(frame: ^Frame) -> f32 {
 
 	rect := xform_rect(frame_xform(frame, target), frame.nodes[0].bounds)
 	view := Rect{0, 0, state.css_w * state.pixel_ratio, state.css_h * state.pixel_ratio}
-	if !rect_overlaps(rect, view) {
-		return 0
-	}
+	if !rect_overlaps(rect, view) do return 0
 
 	return max(rect.w, rect.h)
 }
@@ -667,9 +635,7 @@ stub_draw :: proc(frame: ^Frame, rect: Rect) {
 	wants_render :=
 		pic.page < 0 || long_side > PREVIEW_MAX_PX || !sharp || !base_ok(screen, frame, need)
 	wants_render ||= grows(frame, need)
-	if wants_render {
-		want_frame(frame, rect)
-	}
+	if wants_render do want_frame(frame, rect)
 
 	if pic.page >= 0 {
 		probe.kind = .Soft
@@ -735,9 +701,7 @@ previews_centre_first :: proc(view: Rect) {
 			pic_render(frame, .Detail, need)
 		}
 
-		if previews.denied > 0 {
-			return
-		}
+		if previews.denied > 0 do return
 	}
 }
 
@@ -805,9 +769,7 @@ frame_has_kids :: proc(slot: int) -> bool {
 	}
 
 	frame := &state.frames[slot]
-	if frame.stub {
-		return frame.stub_kids
-	}
+	if frame.stub do return frame.stub_kids
 
 	return len(frame.nodes) > 1
 }
@@ -885,9 +847,7 @@ put_card :: proc(w, h: f32, fill: Color, root: Frame_Root) -> bool {
 previews_strip :: proc() {
 	for slot in 0 ..< len(state.frames) {
 		frame := &state.frames[slot]
-		if !frame.strip {
-			continue
-		}
+		if !frame.strip do continue
 
 		if !dui.sched_room(sched, unit_strip) {
 			state.more_frames = true
@@ -936,9 +896,7 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 			kind  = .Room,
 			freed = previews.tiers[tier].freed,
 		}
-		if tier == .Detail {
-			previews.room_short = true
-		}
+		if tier == .Detail do previews.room_short = true
 		return
 	}
 
@@ -1043,9 +1001,7 @@ pic_render :: proc(frame: ^Frame, tier: Tier, bucket: f32) {
 
 	screen.pics[tier] = pic
 	screen.fail[tier] = {}
-	if tier == .Base {
-		tint_ask(frame, pic)
-	}
+	if tier == .Base do tint_ask(frame, pic)
 }
 
 @(private = "file")
@@ -1055,13 +1011,9 @@ tier_alloc :: proc(tier: Tier, w, h: i32, owner: i32) -> (page, x, y: i32, ok: b
 	slot_h := slot_dim(h)
 
 	page, x, y, ok = tier_take(pic_tier, slot_w, slot_h, owner)
-	if ok {
-		return page, x, y, true
-	}
+	if ok do return page, x, y, true
 
-	if pic_tier.exhausted {
-		return 0, 0, 0, false
-	}
+	if pic_tier.exhausted do return 0, 0, 0, false
 
 	tier_candidates(tier, slot_w, slot_h)
 	for candidate in pic_tier.candidates {
@@ -1077,9 +1029,7 @@ tier_alloc :: proc(tier: Tier, w, h: i32, owner: i32) -> (page, x, y: i32, ok: b
 		}
 
 		page, x, y, ok = tier_take(pic_tier, slot_w, slot_h, owner)
-		if ok {
-			return page, x, y, true
-		}
+		if ok do return page, x, y, true
 	}
 
 	pic_tier.exhausted = true
@@ -1094,9 +1044,7 @@ pic_evict :: proc(tier: Tier, id: i32) {
 	tier_free(tier, pic.page, pic.x - 1, pic.y - 1)
 
 	has_no_pics := screen.pics[.Base].page < 0 && screen.pics[.Detail].page < 0
-	if !screen.live && has_no_pics {
-		screen_forget(id)
-	}
+	if !screen.live && has_no_pics do screen_forget(id)
 }
 
 @(private = "file")
@@ -1109,9 +1057,7 @@ shelf_evict :: proc(tier: Tier, page, y: i32) {
 
 		owners := slice.clone(shelf.owners[:], context.temp_allocator)
 		for owner in owners {
-			if owner >= 0 {
-				pic_evict(tier, owner)
-			}
+			if owner >= 0 do pic_evict(tier, owner)
 		}
 		return
 	}
@@ -1119,13 +1065,9 @@ shelf_evict :: proc(tier: Tier, page, y: i32) {
 
 @(private = "file")
 pic_evictable :: proc(screen: ^Screen_Pics, tier: Tier) -> bool {
-	if !screen.live {
-		return true
-	}
+	if !screen.live do return true
 
-	if tier == .Base {
-		return false
-	}
+	if tier == .Base do return false
 
 	has_base := screen.pics[.Base].page >= 0
 	detail := screen.pics[.Detail]
@@ -1150,9 +1092,7 @@ tier_candidates :: proc(tier: Tier, slot_w, slot_h: i32) {
 
 	for &pic_page, page_idx in pic_tier.pages {
 		for &shelf in pic_page.shelves {
-			if shelf.slot_w == 0 {
-				continue
-			}
+			if shelf.slot_w == 0 do continue
 
 			shelf_area := f32(shelf.slot_w * shelf.h)
 			max_area := f32(slot_w * slot_h) * PREVIEW_SLOT_WASTE
@@ -1161,9 +1101,7 @@ tier_candidates :: proc(tier: Tier, slot_w, slot_h: i32) {
 			top_rank: u64
 
 			for owner in shelf.owners {
-				if owner < 0 {
-					continue
-				}
+				if owner < 0 do continue
 
 				screen := &previews.screens[owner]
 				if !pic_evictable(screen, tier) {
@@ -1218,14 +1156,10 @@ tier_take :: proc(
 		for &shelf in pic_page.shelves {
 			too_small := shelf.slot_w < slot_w || shelf.h < slot_h
 			full := shelf.used >= i32(len(shelf.owners))
-			if too_small || full {
-				continue
-			}
+			if too_small || full do continue
 
 			wasteful := f32(shelf.slot_w * shelf.h) > f32(slot_w * slot_h) * PREVIEW_SLOT_WASTE
-			if wasteful {
-				continue
-			}
+			if wasteful do continue
 
 			smaller := best == nil || shelf.slot_w * shelf.h < best.slot_w * best.h
 			if smaller {
@@ -1237,9 +1171,7 @@ tier_take :: proc(
 
 	if best != nil {
 		for &slot_owner, slot_idx in best.owners {
-			if slot_owner >= 0 {
-				continue
-			}
+			if slot_owner >= 0 do continue
 
 			slot_owner = owner
 			best.used += 1
@@ -1353,9 +1285,7 @@ tier_free :: proc(tier: Tier, page, x, y: i32) {
 
 		shelf.owners[slot_idx] = -1
 		shelf.used -= 1
-		if shelf.used == 0 {
-			shelf_release(pic_page, shelf_idx)
-		}
+		if shelf.used == 0 do shelf_release(pic_page, shelf_idx)
 		return
 	}
 }
@@ -1390,9 +1320,7 @@ shelf_release :: proc(pic_page: ^Pic_Page, shelf_idx: int) {
 previews_flush :: proc() {
 	prof.zone("previews flush")
 	previews := &state.preview
-	if len(previews.draws) == 0 {
-		return
-	}
+	if len(previews.draws) == 0 do return
 
 	instance_bytes := len(previews.batch.instances) * size_of(Instance)
 	gpu_preview_upload(raw_data(previews.batch.instances), instance_bytes)
@@ -1422,9 +1350,7 @@ previews_flush :: proc() {
 				}
 			}
 
-			if started {
-				gpu_pass_end()
-			}
+			if started do gpu_pass_end()
 		}
 	}
 

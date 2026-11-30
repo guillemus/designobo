@@ -82,9 +82,7 @@ write :: proc(level: runtime.Logger_Level, text: string, to_stderr := true) {
 	if state.file == nil && !state.failed {
 		open_file()
 	}
-	if state.file == nil {
-		return
-	}
+	if state.file == nil do return
 
 	stamp, _ := time.time_to_rfc3339(
 		time.now(),
@@ -117,8 +115,8 @@ open_file :: proc() {
 		_ = os.make_directory_all(dir)
 	}
 
-	if info, err := os.stat(file_path, context.temp_allocator);
-	   err == nil && info.size > MAX_BYTES {
+	info, stat_err := os.stat(file_path, context.temp_allocator)
+	if stat_err == nil && info.size > MAX_BYTES {
 		_ = os.rename(file_path, old_path())
 	}
 

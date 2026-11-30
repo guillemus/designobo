@@ -152,9 +152,7 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 			continue
 
 		case:
-			if identity_fn(values) {
-				continue
-			}
+			if identity_fn(values) do continue
 
 			problem := strings.concatenate({name, "() is not supported"})
 			if strings.has_prefix(name, "rotate") || name == "perspective" {
@@ -195,9 +193,7 @@ identity_fn :: proc(args: []string) -> bool {
 		}
 
 		number, ok := css_number(unitless)
-		if !ok || number != 0 {
-			return false
-		}
+		if !ok || number != 0 do return false
 	}
 
 	return len(args) > 0
@@ -216,9 +212,7 @@ translate_fn :: proc(computer: ^Computer, values: []string, arity: int) -> (Tran
 	axis_count := min(len(values), 2)
 	for value, i in values[:axis_count] {
 		length, ok := translate_length(computer, value)
-		if !ok {
-			return {}, false
-		}
+		if !ok do return {}, false
 
 		if i == 0 {
 			translate.x = length
@@ -247,6 +241,7 @@ scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
 	if len(values) == 0 || len(values) > arity {
 		return {}, false
 	}
+
 	factors: [2]f64
 
 	axis_count := min(len(values), 2)
@@ -258,15 +253,12 @@ scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
 		}
 
 		out_of_range := factor < 0 || factor > MAX_SCALE_FACTOR
-		if !ok || out_of_range {
-			return {}, false
-		}
+		if !ok || out_of_range do return {}, false
+
 		factors[i] = round4(factor)
 	}
 
-	if len(values) == 1 {
-		factors[1] = factors[0]
-	}
+	if len(values) == 1 do factors[1] = factors[0]
 
 	scale := Transform_Fn{.Scale, Length{value = factors[0]}, Length{value = factors[1]}}
 	return scale, true
@@ -291,6 +283,7 @@ skew_fn :: proc(values: []string, name: string) -> (Transform_Fn, bool) {
 	if no_values || too_many_values || one_axis_needs_one_value {
 		return {}, false
 	}
+
 	skew_degrees: [2]f64
 
 	for value, i in values {
@@ -298,6 +291,7 @@ skew_fn :: proc(values: []string, name: string) -> (Transform_Fn, bool) {
 		if !ok || abs(math.remainder(skew, 180)) > MAX_SKEW_DEGREES {
 			return {}, false
 		}
+
 		skew_degrees[i] = skew
 	}
 
@@ -316,6 +310,7 @@ transform_origin :: proc(computer: ^Computer, value: string) -> (Origin, bool) {
 	if len(words) == 0 || len(words) > 3 {
 		return {}, false
 	}
+
 	words = words[:min(len(words), 2)]
 
 	center := Length{50, true}
@@ -340,9 +335,7 @@ transform_origin :: proc(computer: ^Computer, value: string) -> (Origin, bool) {
 	}
 
 	first, first_axis, first_ok := read_origin_word(computer, words[0])
-	if !first_ok {
-		return {}, false
-	}
+	if !first_ok do return {}, false
 
 	if len(words) == 1 {
 		first_index := max(first_axis, 0)
@@ -352,9 +345,7 @@ transform_origin :: proc(computer: ^Computer, value: string) -> (Origin, bool) {
 
 	second, second_axis, second_ok := read_origin_word(computer, words[1])
 	same_axis := first_axis >= 0 && first_axis == second_axis
-	if !second_ok || same_axis {
-		return {}, false
-	}
+	if !second_ok || same_axis do return {}, false
 
 	if first_axis == 1 || second_axis == 0 {
 		return Origin{second, first}, true
@@ -427,9 +418,7 @@ origin_css :: proc(origin: Origin) -> string {
 }
 
 length_css :: proc(length: Length) -> string {
-	if length.percent {
-		return css_percent(length.value)
-	}
+	if length.percent do return css_percent(length.value)
 
 	return css_px(length.value)
 }

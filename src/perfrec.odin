@@ -168,9 +168,7 @@ rec_update :: proc() {
 		recorder.state == .Saving &&
 		recorder.session != nil &&
 		intrinsics.atomic_load(&recorder.session.finished)
-	if saved {
-		rec_done()
-	}
+	if saved do rec_done()
 
 	if take_key(.R, {.Ctrl, .Cmd}) {
 		switch recorder.state {
@@ -188,9 +186,7 @@ rec_quit :: proc() {
 	when !DESIGNOBO_DEV {
 		return
 	}
-	if recorder.state == .On {
-		rec_stop()
-	}
+	if recorder.state == .On do rec_stop()
 
 	if recorder.state == .Saving && recorder.session != nil {
 		fmt.println("designobo: saving the perf trace…")
@@ -287,9 +283,7 @@ rec_start :: proc() {
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 
 	pixel_format := "rgba"
-	if bgra {
-		pixel_format = "bgra"
-	}
+	if bgra do pixel_format = "bgra"
 
 	command := fmt.ctprintf(
 		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v %s -b:v 10M -g %d -pix_fmt yuv420p '%s/video.mp4'",
@@ -435,9 +429,7 @@ rec_inputs :: proc(step_start: f64) {
 	}
 	if platform.state.nav_button != 0 {
 		direction := "forward"
-		if platform.state.nav_button < 0 {
-			direction = "back"
-		}
+		if platform.state.nav_button < 0 do direction = "back"
 		add_input(session, since_start, .Nav, direction)
 	}
 	pointer := dui_host.ctx.pointer
@@ -466,18 +458,10 @@ rec_inputs :: proc(step_start: f64) {
 @(private = "file")
 key_label :: proc(keycode: sdl.Keycode, mods: Mods) -> string {
 	label := strings.builder_make(context.temp_allocator)
-	if .Ctrl in mods {
-		strings.write_string(&label, "Ctrl+")
-	}
-	if .Alt in mods {
-		strings.write_string(&label, "Alt+")
-	}
-	if .Shift in mods {
-		strings.write_string(&label, "Shift+")
-	}
-	if .Cmd in mods {
-		strings.write_string(&label, "Cmd+")
-	}
+	if .Ctrl in mods do strings.write_string(&label, "Ctrl+")
+	if .Alt in mods do strings.write_string(&label, "Alt+")
+	if .Shift in mods do strings.write_string(&label, "Shift+")
+	if .Cmd in mods do strings.write_string(&label, "Cmd+")
 
 	strings.write_string(&label, string(sdl.GetKeyName(keycode)))
 	return strings.to_string(label)
@@ -487,9 +471,7 @@ rec_timeout :: proc() -> f64 {
 	when !DESIGNOBO_DEV {
 		return -1
 	}
-	if recorder.state != .On {
-		return -1
-	}
+	if recorder.state != .On do return -1
 
 	return render.video_tick(false)
 }
@@ -498,23 +480,17 @@ rec_idle :: proc() {
 	when !DESIGNOBO_DEV {
 		return
 	}
-	if recorder.state == .On {
-		_ = render.video_tick(true)
-	}
+	if recorder.state == .On do _ = render.video_tick(true)
 }
 
 rec_overlay :: proc() {
 	when !DESIGNOBO_DEV {
 		return
 	}
-	if recorder.state == .Off {
-		return
-	}
+	if recorder.state == .Off do return
 
 	pressed: f32 = 0
-	if platform.state.down {
-		pressed = 1
-	}
+	if platform.state.down do pressed = 1
 	render.video.mouse = {platform.state.mouse.x, platform.state.mouse.y, pressed}
 
 	label := "Saving perf trace…"
@@ -553,9 +529,7 @@ rec_overlay :: proc() {
 @(private = "file")
 rec_sink :: proc(pixels: []u8, at: u64, mouse: [3]f32) {
 	session := recorder.session
-	if session == nil {
-		return
-	}
+	if session == nil do return
 
 	prof.zone("video copy")
 	copy(session.video_buffers[session.back], pixels)
@@ -592,9 +566,7 @@ rec_video :: proc(worker: ^thread.Thread) {
 	}
 
 	write_frame :: proc(session: ^Session, times: int) {
-		if session.ffmpeg == nil {
-			return
-		}
+		if session.ffmpeg == nil do return
 
 		frame_pixels := session.video_buffers[session.front]
 		for _ in 0 ..< times {
@@ -784,7 +756,8 @@ rec_finish :: proc(worker: ^thread.Thread) {
 	}
 
 	if session.cpu_sampling {
-		if _, err := os.process_wait(session.cpu_sampler, 120 * time.Second); err != nil {
+		_, err := os.process_wait(session.cpu_sampler, 120 * time.Second)
+		if err != nil {
 			_ = os.process_kill(session.cpu_sampler)
 			_, _ = os.process_wait(session.cpu_sampler)
 		}
@@ -946,9 +919,7 @@ thread_totals :: proc(session: ^Session) -> []Thread_Total {
 
 	find_total :: proc(totals: ^[dynamic]Thread_Total, id: u64) -> int {
 		for total, i in totals {
-			if total.id == id {
-				return i
-			}
+			if total.id == id do return i
 		}
 
 		return -1
@@ -972,8 +943,10 @@ thread_totals :: proc(session: ^Session) -> []Thread_Total {
 			total.last = thread_cpu.cpu_ns
 
 			window_start := sample_idx
-			for window_start > 0 &&
-			    sample.time - session.samples[window_start - 1].time <= PEAK_WINDOW_MS {
+			for window_start > 0 {
+				earlier := session.samples[window_start - 1].time
+				if sample.time - earlier > PEAK_WINDOW_MS do break
+
 				window_start -= 1
 			}
 
@@ -1054,9 +1027,7 @@ write_resources :: proc(session: ^Session) {
 	strings.write_byte(&table, '\n')
 
 	for &sample, i in session.samples {
-		if i == 0 {
-			continue
-		}
+		if i == 0 do continue
 
 		previous := &session.samples[i - 1]
 		fmt.sbprintf(&table, "%.1f", sample.time)
@@ -1113,9 +1084,7 @@ write_trace :: proc(session: ^Session, zones: []prof.Zones) {
 	first_event := true
 
 	separate :: proc(trace: ^strings.Builder, first_event: ^bool) {
-		if !first_event^ {
-			strings.write_string(trace, ",\n")
-		}
+		if !first_event^ do strings.write_string(trace, ",\n")
 
 		first_event^ = false
 	}
@@ -1241,9 +1210,7 @@ write_memory :: proc(session: ^Session) {
 		}
 
 		delta_sign: f64 = 1
-		if end_line.bytes < start_bytes {
-			delta_sign = -1
-		}
+		if end_line.bytes < start_bytes do delta_sign = -1
 		delta_mb := megabytes(u64(abs(end_line.bytes - start_bytes))) * delta_sign
 
 		fmt.sbprintfln(
@@ -1273,9 +1240,7 @@ Zone_Total :: struct {
 
 @(private = "file")
 percentile :: proc(sorted_values: []f32, fraction: f64) -> f32 {
-	if len(sorted_values) == 0 {
-		return 0
-	}
+	if len(sorted_values) == 0 do return 0
 
 	last := len(sorted_values) - 1
 	rank := int(f64(last) * fraction + 0.5)
@@ -1294,9 +1259,7 @@ write_report :: proc(
 	duration_s := session.end_time / 1000
 
 	build_kind := "optimized"
-	if ODIN_DEBUG {
-		build_kind = "debug"
-	}
+	if ODIN_DEBUG do build_kind = "debug"
 
 	fmt.sbprintfln(&report, "# Perf trace %s\n", session.stamp)
 	fmt.sbprintfln(
@@ -1377,12 +1340,8 @@ write_report :: proc(
 	over_60_fps_budget: int
 	over_30_fps_budget: int
 	for work in works {
-		if work > FRAME_BUDGET_60_FPS_MS {
-			over_60_fps_budget += 1
-		}
-		if work > FRAME_BUDGET_30_FPS_MS {
-			over_30_fps_budget += 1
-		}
+		if work > FRAME_BUDGET_60_FPS_MS do over_60_fps_budget += 1
+		if work > FRAME_BUDGET_30_FPS_MS do over_30_fps_budget += 1
 	}
 
 	busy_fps: f64 = 0
@@ -1463,10 +1422,8 @@ write_report :: proc(
 
 		biggest_zones := strings.builder_make()
 		shown_count := min(len(frame_events), BIGGEST_ZONES_SHOWN)
-		for event, k in frame_events[:shown_count] {
-			if k > 0 {
-				strings.write_string(&biggest_zones, ", ")
-			}
+		for event, i in frame_events[:shown_count] {
+			if i > 0 do strings.write_string(&biggest_zones, ", ")
 			fmt.sbprintf(&biggest_zones, "%s %.1f", event.name, f64(event.duration) / 1e6)
 		}
 
@@ -1548,8 +1505,8 @@ write_report :: proc(
 	for &zone_total in zone_totals {
 		slice.sort(zone_total.durations[:])
 
-		last_duration := len(zone_total.durations) - 1
-		p95_index := min(int(f64(last_duration) * 0.95 + 0.5), last_duration)
+		last_idx := len(zone_total.durations) - 1
+		p95_idx := min(int(f64(last_idx) * 0.95 + 0.5), last_idx)
 		total_ms := f64(zone_total.total) / 1e6
 		fmt.sbprintfln(
 			&report,
@@ -1560,7 +1517,7 @@ write_report :: proc(
 			total_ms,
 			total_ms / max(session.end_time, 1) * 100,
 			total_ms / f64(zone_total.count),
-			f64(zone_total.durations[p95_index]) / 1e6,
+			f64(zone_total.durations[p95_idx]) / 1e6,
 			f64(zone_total.max) / 1e6,
 		)
 	}
@@ -1583,8 +1540,10 @@ write_report :: proc(
 			gpu_sum += f64(sample.gpu[0])
 
 			window_start := i
-			for window_start > 0 &&
-			    sample.time - session.samples[window_start - 1].time <= PEAK_WINDOW_MS {
+			for window_start > 0 {
+				earlier := session.samples[window_start - 1].time
+				if sample.time - earlier > PEAK_WINDOW_MS do break
+
 				window_start -= 1
 			}
 
@@ -1634,9 +1593,7 @@ write_report :: proc(
 		fmt.sbprintln(&report, "|---|---|---|---|")
 		for total in thread_totals(session) {
 			cpu_ms := f64(total.last - total.first) / 1e6
-			if cpu_ms < 1 {
-				continue
-			}
+			if cpu_ms < 1 do continue
 
 			average_percent := cpu_ms / recorded_ms * 100
 			fmt.sbprintfln(
@@ -1678,9 +1635,7 @@ write_report :: proc(
 	fmt.sbprintln(&report)
 
 	fmt.sbprintln(&report, "## Inputs\n")
-	if len(session.inputs) == 0 {
-		fmt.sbprintln(&report, "None.")
-	}
+	if len(session.inputs) == 0 do fmt.sbprintln(&report, "None.")
 
 	shown := 0
 	for input in session.inputs {
@@ -1708,12 +1663,8 @@ write_report :: proc(
 	wheels: int
 	pinches: int
 	for input in session.inputs {
-		if input.kind == .Wheel {
-			wheels += 1
-		}
-		if input.kind == .Pinch {
-			pinches += 1
-		}
+		if input.kind == .Wheel do wheels += 1
+		if input.kind == .Pinch do pinches += 1
 	}
 
 	if wheels + pinches > 0 {

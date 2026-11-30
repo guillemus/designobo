@@ -197,9 +197,7 @@ guideline_lines :: proc(text: string) -> string {
 	lines := make([dynamic]string, tick_alloc())
 	for line in strings.split_lines(text, tick_alloc()) {
 		trimmed := strings.trim_space(line)
-		if trimmed != "" {
-			append(&lines, trimmed)
-		}
+		if trimmed != "" do append(&lines, trimmed)
 	}
 	return strings.join(lines[:], "\n", tick_alloc())
 }
@@ -244,14 +242,11 @@ editor_px :: proc(name: string, fallback: f64 = 0) -> f64 {
 
 theme_px :: proc(vars: ^design.Theme, name: string, dark: bool, fallback: f64 = 0) -> f64 {
 	value, found := design.theme_value(vars, name, dark)
-	if !found {
-		return fallback
-	}
+	if !found do return fallback
 
 	resolved, _, resolved_ok := design.substitute_vars(value, vars, dark)
-	if !resolved_ok {
-		return fallback
-	}
+	if !resolved_ok do return fallback
+
 	resolved = strings.trim_space(resolved)
 
 	px: f64
@@ -261,9 +256,8 @@ theme_px :: proc(vars: ^design.Theme, name: string, dark: bool, fallback: f64 = 
 	} else {
 		px, px_ok = design.lengths_px({font_size = EDITOR_FONT_SIZE}, resolved)
 	}
-	if !px_ok {
-		return fallback
-	}
+	if !px_ok do return fallback
+
 	return px
 }
 
@@ -290,13 +284,10 @@ calc_px :: proc(expression: string) -> (f64, bool) {
 	right_text := strings.trim_space(inner[operator_idx + 1:])
 	left, left_ok := design.lengths_px({font_size = EDITOR_FONT_SIZE}, left_text)
 	right, right_ok := design.lengths_px({font_size = EDITOR_FONT_SIZE}, right_text)
-	if !left_ok || !right_ok {
-		return 0, false
-	}
+	if !left_ok || !right_ok do return 0, false
 
-	if operator == '+' {
-		return left + right, true
-	}
+	if operator == '+' do return left + right, true
+
 	return left - right, true
 }
 
@@ -306,9 +297,8 @@ editor_percent :: proc(name: string, fallback: f64) -> f64 {
 	number_text := strings.trim_space(without_percent)
 
 	number, ok := strconv.parse_f64(number_text)
-	if !ok {
-		return fallback
-	}
+	if !ok do return fallback
+
 	return number
 }
 
@@ -318,9 +308,7 @@ editor_family :: proc(name: string) -> string {
 
 title_case :: proc(name: string) -> string {
 	spaced, _ := strings.replace_all(name, "-", " ", tick_alloc())
-	if spaced == "" {
-		return spaced
-	}
+	if spaced == "" do return spaced
 
 	first_letter := strings.to_upper(spaced[:1], tick_alloc())
 	return strings.concatenate({first_letter, spaced[1:]}, tick_alloc())
@@ -354,9 +342,7 @@ theme_editor_save :: proc() {
 		for value in vars {
 			changed := true
 			for old_value in old_vars {
-				if old_value == value {
-					changed = false
-				}
+				if old_value == value do changed = false
 			}
 			if changed {
 				db.set_theme_var(theme_editor.theme_id, value)
@@ -387,16 +373,12 @@ theme_editor_save :: proc() {
 
 theme_editor_ui :: proc() {
 	if !theme_editor.open {
-		if font_picker_targets_any(.Theme_Var) {
-			font_picker_close()
-		}
+		if font_picker_targets_any(.Theme_Var) do font_picker_close()
 		return
 	}
 
 	ctx := dui_host.ctx
-	if !platform.state.down {
-		theme_editor.dragging = .None
-	}
+	if !platform.state.down do theme_editor.dragging = .None
 
 	width := min(EDITOR_MAX_W, platform.state.w - EDITOR_SCREEN_MARGIN_X)
 	body_h := max(platform.state.h - EDITOR_SCREEN_MARGIN_Y - EDITOR_HEADER_H, EDITOR_MIN_BODY_H)
@@ -509,17 +491,11 @@ editor_header :: proc() {
 			}
 		}
 
-		if dk_button("Cancel", height = 32) {
-			theme_editor.open = false
-		}
+		if dk_button("Cancel", height = 32) do theme_editor.open = false
 
 		save_label := "Save"
-		if theme_editor.creating {
-			save_label = "Create theme"
-		}
-		if dk_button(save_label, .Inverse, height = 32) {
-			theme_editor_save()
-		}
+		if theme_editor.creating do save_label = "Create theme"
+		if dk_button(save_label, .Inverse, height = 32) do theme_editor_save()
 	}
 }
 
@@ -535,6 +511,7 @@ editor_mono :: proc() -> string {
 	if family := editor_family("font-mono"); family != "" {
 		return family
 	}
+
 	return MONO_FONT
 }
 
@@ -565,15 +542,11 @@ pair_of :: proc(name: string) -> (string, bool) {
 colours_section :: proc(content_w: f32) {
 	names := make([dynamic]string, tick_alloc())
 	for name in COLOUR_CARDS {
-		if has_var(name) {
-			append(&names, name)
-		}
+		if has_var(name) do append(&names, name)
 	}
 	if len(names) == 0 do return
 
-	if editor_section("Colours") {
-		card_grid(names[:], 4, content_w, 72, true)
-	}
+	if editor_section("Colours") do card_grid(names[:], 4, content_w, 72, true)
 }
 
 card_grid :: proc(names: []string, per_row: int, content_w: f32, top_h: f32, show_aa: bool) {
@@ -630,9 +603,7 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 
 	pair, has_pair := pair_of(name)
 	on_fill := readable_on(fill, background, ink, background)
-	if has_pair {
-		on_fill = theme_editor_color(pair)
-	}
+	if has_pair do on_fill = theme_editor_color(pair)
 
 	picking_this := picker.prop == name || picker.prop == pair
 	picking := picker.target == .Theme_Var && picking_this
@@ -684,9 +655,7 @@ colour_card :: proc(name: string, width, top_h: f32, show_aa: bool) {
 	aa_pressed := false
 	if show_aa {
 		aa_cursor: dui.Cursor = .Default
-		if has_pair {
-			aa_cursor = .Pointer
-		}
+		if has_pair do aa_cursor = .Pointer
 
 		aa_id := dui.make_id(ctx, #location(), card_key)
 		aa_interaction := dui.interact(ctx, aa_id)
@@ -748,9 +717,7 @@ charts_section :: proc(content_w: f32) {
 	names := make([dynamic]string, tick_alloc())
 	for chart_number in 1 ..= 5 {
 		name := tprintf("chart-%d", chart_number)
-		if has_var(name) {
-			append(&names, name)
-		}
+		if has_var(name) do append(&names, name)
 	}
 	if len(names) == 0 do return
 
@@ -798,9 +765,7 @@ chart_card :: proc(names: []string) {
 sidebar_section :: proc(content_w: f32) {
 	names := make([dynamic]string, tick_alloc())
 	for name in SIDEBAR_CARDS {
-		if has_var(name) {
-			append(&names, name)
-		}
+		if has_var(name) do append(&names, name)
 	}
 	if len(names) == 0 do return
 
@@ -881,9 +846,7 @@ sidebar_preview :: proc(width: f32) {
 			}
 
 			item_line_width: f32 = 0
-			if item_line.a > 0 {
-				item_line_width = 1.5
-			}
+			if item_line.a > 0 do item_line_width = 1.5
 
 			entry := dui.Box {
 				width        = dui.grow(),
@@ -907,9 +870,7 @@ fonts_section :: proc() {
 	ctx := dui_host.ctx
 	present := false
 	for row in FONT_ROWS {
-		if has_var(row[0]) {
-			present = true
-		}
+		if has_var(row[0]) do present = true
 	}
 	if !present do return
 
@@ -962,14 +923,10 @@ fonts_section :: proc() {
 				}
 
 				sample_size := f32(22)
-				if var_name == "font-mono" {
-					sample_size = 16
-				}
+				if var_name == "font-mono" do sample_size = 16
 
 				sample_weight := look.Weight.Regular
-				if var_name == "font-sans" {
-					sample_weight = .Semibold
-				}
+				if var_name == "font-sans" do sample_weight = .Semibold
 
 				dk_label(
 					sample,
@@ -1000,12 +957,9 @@ font_stack :: proc(family, name: string) -> string {
 		fallback = "monospace"
 	}
 
-	if strings.contains_any(family, ",'\"") {
-		return family
-	}
-	if strings.contains(family, " ") {
-		return tprintf("'%s', %s", family, fallback)
-	}
+	if strings.contains_any(family, ",'\"") do return family
+	if strings.contains(family, " ") do return tprintf("'%s', %s", family, fallback)
+
 	return tprintf("%s, %s", family, fallback)
 }
 
@@ -1156,8 +1110,12 @@ sample_button :: proc(text, kind: string, loc := #caller_location) {
 	case "primary", "secondary", "destructive":
 		fill = theme_editor_color(kind)
 		color = theme_editor_color(tprintf("%s-foreground", kind))
+
+		opacity: f32 = 0.9
+		if kind == "secondary" do opacity = 0.8
+
 		faded := fill
-		faded.a = u8(f32(fill.a) * (kind == "secondary" ? 0.8 : 0.9))
+		faded.a = u8(f32(fill.a) * opacity)
 		hover_fill = color_over(faded, card)
 		hover_color = color
 	case "ghost":
@@ -1167,9 +1125,7 @@ sample_button :: proc(text, kind: string, loc := #caller_location) {
 	}
 
 	line_width: f32 = 0
-	if line.a > 0 {
-		line_width = 1
-	}
+	if line.a > 0 do line_width = 1
 
 	button := dui.Box {
 		height = dui.fixed(34),
@@ -1183,9 +1139,7 @@ sample_button :: proc(text, kind: string, loc := #caller_location) {
 		role = .Button,
 		label = text,
 	}
-	if hovered {
-		color = hover_color
-	}
+	if hovered do color = hover_color
 	dui.enter_node(ctx, id, button)
 	dk_label(text, {family = editor_sans(), size = 13, weight = .Medium, color = color})
 	dui.leave(ctx)
@@ -1204,9 +1158,7 @@ sample_badge :: proc(text, kind: string, loc := #caller_location) {
 	}
 
 	line_width: f32 = 0
-	if line.a > 0 {
-		line_width = 1
-	}
+	if line.a > 0 do line_width = 1
 
 	badge := dui.Box {
 		height       = dui.fixed(22),
@@ -1274,9 +1226,7 @@ editor_target :: proc(
 	target.border_above = true
 	target.border_width = max(target.border_width, 1)
 	selected := editor_pop_is(pop)
-	if pop == .Font {
-		selected = font_picker_targets(slot, .Theme_Var)
-	}
+	if pop == .Font do selected = font_picker_targets(slot, .Theme_Var)
 	if selected {
 		target.border = theme.ACCENT
 		target.border_width = 2
@@ -1626,9 +1576,7 @@ editor_popover :: proc() {
 
 	anchor := theme_editor.pop_anchor
 	height := EDITOR_POP_DEFAULT_H
-	if has_rect {
-		height = previous.rect.h
-	}
+	if has_rect do height = previous.rect.h
 
 	centered_x := anchor.x + anchor.w / 2 - EDITOR_POP_W / 2
 	max_x := platform.state.w - EDITOR_POP_W - EDITOR_POP_MARGIN
@@ -1671,9 +1619,7 @@ editor_popover :: proc() {
 	}
 	if dui.row(ctx, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
 		dk_label(title, {variant = .Label, weight = .Semibold, tone = .Ink, width = dui.grow()})
-		if dk_icon_button(.Close, "Close", size = 20) {
-			theme_editor.pop = .None
-		}
+		if dk_icon_button(.Close, "Close", size = 20) do theme_editor.pop = .None
 	}
 
 	switch theme_editor.pop {
@@ -1685,7 +1631,7 @@ editor_popover :: proc() {
 		}
 	case .Spacing:
 		rem := editor_px("spacing", 4) / EDITOR_FONT_SIZE
-		if value, changed := editor_slider(
+		value, changed := editor_slider(
 			"Base unit",
 			.Spacing,
 			rem,
@@ -1693,13 +1639,14 @@ editor_popover :: proc() {
 			SPACING_MAX_REM,
 			"rem",
 			0.005,
-		); changed {
+		)
+		if changed {
 			theme_editor_set("spacing", tprintf("%srem", trim_num(value)))
 		}
 		dk_label("Gaps and padding are multiples of this.", {variant = .Meta, tone = .Muted})
 	case .Tracking:
 		em := editor_px("tracking-normal", 0) / EDITOR_FONT_SIZE
-		if value, changed := editor_slider(
+		value, changed := editor_slider(
 			"Space between letters",
 			.Tracking,
 			em,
@@ -1707,7 +1654,8 @@ editor_popover :: proc() {
 			TRACKING_MAX_EM,
 			"em",
 			0.005,
-		); changed {
+		)
+		if changed {
 			theme_editor_set("tracking-normal", tprintf("%sem", trim_num(value)))
 		}
 	case .Shadows:
@@ -1773,6 +1721,7 @@ editor_color_bar :: proc(name, title: string, color: Color, pop_x: f32) {
 theme_editor_pick :: proc(name: string, color: Color) {
 	if name == "shadow-color" {
 		if color.rgb == shadow_base_color().rgb do return
+
 		softness := editor_percent("shadow-softness", 50)
 		strength := editor_percent("shadow-strength", 100)
 		shadows_set(softness, strength, color)
@@ -1781,13 +1730,13 @@ theme_editor_pick :: proc(name: string, color: Color) {
 
 	value := css_color({color.r, color.g, color.b, color.a})
 	if value == editor_value(name) do return
+
 	theme_editor_set(name, value)
 }
 
 shadow_base_color :: proc() -> Color {
-	if has_var("shadow-color") {
-		return theme_editor_color("shadow-color")
-	}
+	if has_var("shadow-color") do return theme_editor_color("shadow-color")
+
 	return {0, 0, 0, 255}
 }
 
@@ -1799,9 +1748,7 @@ shadows_set :: proc(softness, strength: f64, color: Color) {
 	for level, level_idx in SHADOW_LEVELS {
 		builder := strings.builder_make(tick_alloc())
 		for layer, layer_idx in SHADOW_LADDER[level_idx] {
-			if layer_idx > 0 {
-				strings.write_string(&builder, ", ")
-			}
+			if layer_idx > 0 do strings.write_string(&builder, ", ")
 
 			alpha := min(layer.alpha * strength / 100, 1)
 			rounded_alpha := math.round(alpha * 1000) / 1000
@@ -1851,9 +1798,7 @@ editor_slider :: proc(
 			track = dui_rect(previous.rect)
 		}
 
-		if dk_press(interaction) {
-			theme_editor.dragging = which
-		}
+		if dk_press(interaction) do theme_editor.dragging = which
 
 		dragging_this := theme_editor.dragging == which && platform.state.down && track.w > 0
 		if dragging_this {
@@ -1904,9 +1849,8 @@ trim_num :: proc(value: f64) -> string {
 	text := tprintf("%.3f", value)
 	text = strings.trim_right(text, "0")
 	text = strings.trim_suffix(text, ".")
-	if text == "-0" {
-		return "0"
-	}
+	if text == "-0" do return "0"
+
 	return text
 }
 

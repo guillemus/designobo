@@ -32,6 +32,7 @@ load_source :: proc(
 			if root_el != nil {
 				return {}, nil, fmt.aprintf("%s: a frame is one root element", ERR_INVALID)
 			}
+
 			root_el = html_node
 		} else if html_node.type == .Text && strings.trim_space(html_node.data) != "" {
 			return {}, nil, fmt.aprintf("%s: text outside the frame's root", ERR_INVALID)
@@ -46,26 +47,27 @@ load_source :: proc(
 	if id_err != "" || node_number != 0 {
 		return {}, nil, fmt.aprintf("%s: the root id %q must be <file id>-0", ERR_INVALID, written_id)
 	}
+
 	name, _ := html_attr(root_el, "data-name")
 
 	root := new(Box)
 	root.id = written_id
 	root.name = clean_name(name)
 	root.align = .Stretch
-	if root.name == "" {
-		root.name = "Frame"
-	}
+	if root.name == "" do root.name = "Frame"
 	frame_width := card_side(root_el, "data-width", DEFAULT_FRAME_W)
 	frame_height := card_side(root_el, "data-height", DEFAULT_FRAME_H)
 	root.w = fixed(frame_width)
 	root.h = fixed(frame_height)
 
 	mode, _ := html_attr(root_el, "data-mode")
+	mode_dark := mode == "dark"
+	doc_dark := dark.? or_else mode_dark
 	doc := Document {
 		root    = root,
 		next_id = max(1, next_id),
 		lib     = lib,
-		dark    = dark.? or_else (mode == "dark"),
+		dark    = doc_dark,
 	}
 
 	warnings: [dynamic]Warning
@@ -76,9 +78,8 @@ load_source :: proc(
 	}
 	if len(styles) > 0 {
 		root_warnings, style_err := style_root(&doc, styles)
-		if style_err != "" {
-			return {}, nil, style_err
-		}
+		if style_err != "" do return {}, nil, style_err
+
 		append(&warnings, ..root_warnings[:])
 	}
 	doc.root.at = root_el.at
@@ -100,9 +101,8 @@ load_source :: proc(
 		element  = "html",
 	}
 	nodes := parse_content(parser, child_nodes(root_el), child_context, 1, html_scope)
-	if parser.err != "" {
-		return {}, nil, parser.err
-	}
+	if parser.err != "" do return {}, nil, parser.err
+
 	append(&doc.root.children, ..nodes[:])
 	append(&warnings, ..warnings_result(parse_warnings)[:])
 
@@ -121,9 +121,7 @@ load_source :: proc(
 // style_root gives a frame's root the styles its element writes, by the rules a frame keeps.
 style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string) {
 	updates, err := style_updates(styles)
-	if err != "" {
-		return nil, err
-	}
+	if err != "" do return nil, err
 
 	old_root := doc.root
 	warnings := new(Warnings)
@@ -142,9 +140,7 @@ style_root :: proc(doc: ^Document, styles: Styles) -> ([dynamic]Warning, string)
 	old_decls := expand(css_of(old_root, parent_context)[:], discard_scope())
 	merged := merge_decls(old_decls[:], kept[:], false, scope)
 	style := compute_style("div", merged[:], parent_context, scope)
-	if style.ellipsis {
-		check_ellipsis(&style, false, scope)
-	}
+	if style.ellipsis do check_ellipsis(&style, false, scope)
 
 	root := new(Box)
 	root.base = Base {
@@ -180,9 +176,8 @@ reload :: proc(
 	string,
 ) {
 	next_doc, warnings, err := load_source(source, next_id, doc.lib)
-	if err != "" {
-		return {}, nil, err
-	}
+	if err != "" do return {}, nil, err
+
 	next_doc.root.name = doc.root.name
 
 	fresh: [dynamic]Warning
@@ -198,12 +193,8 @@ reload :: proc(
 // reloaded is reload for edits that report no warnings: a new one rejects the edit.
 reloaded :: proc(doc: Document, source: string, next_id: int) -> (Document, string) {
 	next_doc, fresh, err := reload(doc, source, next_id)
-	if err != "" {
-		return {}, err
-	}
-	if len(fresh) > 0 {
-		return {}, rejected(fresh[:])
-	}
+	if err != "" do return {}, err
+	if len(fresh) > 0 do return {}, rejected(fresh[:])
 
 	return next_doc, ""
 }
@@ -233,6 +224,7 @@ line_indent :: proc(source: string, index: int) -> string {
 		if previous != ' ' && previous != '\t' {
 			return ""
 		}
+
 		start -= 1
 	}
 	return source[start:index]
@@ -254,29 +246,29 @@ tag_name_end :: proc(tag: string) -> int {
 }
 
 tag_attr :: proc(tag, name: string) -> (Tag_Attr, bool) {
-	i := tag_name_end(tag)
+	pos := tag_name_end(tag)
 	for {
-		for i < len(tag) && (is_html_space(tag[i]) || tag[i] == '/') {
-			i += 1
+		for pos < len(tag) && (is_html_space(tag[pos]) || tag[pos] == '/') {
+			pos += 1
 		}
-		if i >= len(tag) || tag[i] == '>' {
+		if pos >= len(tag) || tag[pos] == '>' {
 			return {}, false
 		}
 
 		attr := Tag_Attr {
-			start = i,
+			start = pos,
 		}
-		for i < len(tag) &&
-		    !is_html_space(tag[i]) &&
-		    tag[i] != '=' &&
-		    tag[i] != '>' &&
-		    tag[i] != '/' {
-			i += 1
+		for pos < len(tag) &&
+		    !is_html_space(tag[pos]) &&
+		    tag[pos] != '=' &&
+		    tag[pos] != '>' &&
+		    tag[pos] != '/' {
+			pos += 1
 		}
-		key := tag[attr.start:i]
-		attr.end = i
+		key := tag[attr.start:pos]
+		attr.end = pos
 
-		cursor := i
+		cursor := pos
 		for cursor < len(tag) && is_html_space(tag[cursor]) {
 			cursor += 1
 		}
@@ -295,32 +287,29 @@ tag_attr :: proc(tag, name: string) -> (Tag_Attr, bool) {
 					attr.value_end = cursor + 1 + close_offset
 				}
 				attr.quoted = true
-				i = min(attr.value_end + 1, len(tag))
+				pos = min(attr.value_end + 1, len(tag))
 			} else {
 				attr.value_start = cursor
 				for cursor < len(tag) && !is_html_space(tag[cursor]) && tag[cursor] != '>' {
 					cursor += 1
 				}
 				attr.value_end = cursor
-				i = cursor
+				pos = cursor
 			}
 
 			attr.has_value = true
-			attr.end = i
+			attr.end = pos
 		}
 
-		if strings.equal_fold(key, name) {
-			return attr, true
-		}
+		if strings.equal_fold(key, name) do return attr, true
 	}
 }
 
 // tag_value is an attribute's value as written, entities and all.
 tag_value :: proc(tag, name: string) -> (string, bool) {
 	attr, ok := tag_attr(tag, name)
-	if !ok {
-		return "", false
-	}
+	if !ok do return "", false
+
 	return tag[attr.value_start:attr.value_end], true
 }
 
@@ -331,11 +320,13 @@ tag_set :: proc(tag, name, raw: string, boolean := false) -> string {
 			if attr.has_value {
 				return strings.concatenate({tag[:attr.start], name, tag[attr.end:]})
 			}
+
 			return tag
 		}
 		if attr.quoted {
 			return splice(tag, attr.value_start, attr.value_end, raw)
 		}
+
 		return strings.concatenate({tag[:attr.start], name, `="`, raw, `"`, tag[attr.end:]})
 	}
 
@@ -343,14 +334,13 @@ tag_set :: proc(tag, name, raw: string, boolean := false) -> string {
 	if boolean {
 		return strings.concatenate({tag[:name_end], " ", name, tag[name_end:]})
 	}
+
 	return strings.concatenate({tag[:name_end], " ", name, `="`, raw, `"`, tag[name_end:]})
 }
 
 tag_remove :: proc(tag, name: string) -> string {
 	attr, ok := tag_attr(tag, name)
-	if !ok {
-		return tag
-	}
+	if !ok do return tag
 
 	cut_start := space_before(tag, attr.start)
 	return strings.concatenate({tag[:cut_start], tag[attr.end:]})
@@ -378,9 +368,7 @@ restyle :: proc(style: string, updates: []Style_Update) -> string {
 			char := style[i]
 			switch {
 			case quote != 0:
-				if char == quote {
-					quote = 0
-				}
+				if char == quote do quote = 0
 			case char == '"' || char == '\'':
 				quote = char
 			case char == '(':
@@ -578,15 +566,11 @@ move_ids :: proc(html: string, file_id: i64, components: map[i64]i64 = nil) -> s
 		char := html[i]
 		switch {
 		case quote != 0:
-			if char == quote {
-				quote = 0
-			}
+			if char == quote do quote = 0
 		case !in_tag:
 			opens_tag :=
 				char == '<' && i + 1 < len(html) && html[i + 1] != '/' && html[i + 1] != '!'
-			if opens_tag {
-				in_tag = true
-			}
+			if opens_tag do in_tag = true
 		case char == '>':
 			in_tag = false
 		case char == '"' || char == '\'':
@@ -599,9 +583,7 @@ move_ids :: proc(html: string, file_id: i64, components: map[i64]i64 = nil) -> s
 
 				value_start := i + len(attr)
 				value_length := strings.index_byte(html[value_start:], '"')
-				if value_length < 0 {
-					break
-				}
+				if value_length < 0 do break
 
 				value := html[value_start:value_start + value_length]
 				if attr == ` id="` {
@@ -640,14 +622,11 @@ insert_html :: proc(
 	string,
 ) {
 	edited := clone_document(doc)
-	if lib != nil {
-		edited.lib = lib
-	}
+	if lib != nil do edited.lib = lib
 	tree := index_tree(&edited)
 	parent, located, index, err := tree_resolve(tree, target)
-	if err != "" {
-		return {}, {}, err
-	}
+	if err != "" do return {}, {}, err
+
 	if parent.at == {} {
 		return {}, {}, fmt.aprintf("%s: %s holds what an instance puts in a slot; write into the instance instead", ERR_INVALID_MOVE, parent.id)
 	}
@@ -686,9 +665,7 @@ merge_warnings :: proc(first, second: [dynamic]Warning) -> [dynamic]Warning {
 				kept.property == warning.property &&
 				kept.value == warning.value &&
 				kept.problem == warning.problem
-			if same {
-				continue outer
-			}
+			if same do continue outer
 		}
 		append(&merged, warning)
 	}
@@ -707,9 +684,8 @@ update_styles :: proc(
 	string,
 ) {
 	updates, updates_err := style_updates(styles)
-	if updates_err != "" {
-		return {}, {}, updates_err
-	}
+	if updates_err != "" do return {}, {}, updates_err
+
 	if len(node_ids) == 0 {
 		return {}, {}, strings.concatenate({ERR_UNKNOWN_NODE, ": no node ids given"})
 	}
@@ -724,17 +700,14 @@ update_styles :: proc(
 	edits: [dynamic]Tag_Edit
 	ids: for id in node_ids {
 		found, err := tree_find(tree, id)
-		if err != "" {
-			return {}, {}, err
-		}
+		if err != "" do return {}, {}, err
+
 		if found.holder != nil {
 			return {}, {}, fmt.aprintf("%s: %s holds what instance %s puts in a slot and takes no styles; style the component's slot", ERR_INVALID_MOVE, id, found.holder.id)
 		}
 
 		element, element_err := element_of(tree, found)
-		if element_err != "" {
-			return {}, {}, element_err
-		}
+		if element_err != "" do return {}, {}, element_err
 
 		span := base_of(element.node).at
 		for edit in edits {
@@ -795,9 +768,7 @@ update_styles :: proc(
 	}
 
 	next_doc, fresh, err := reload(doc, source, doc.next_id)
-	if err != "" {
-		return {}, {}, err
-	}
+	if err != "" do return {}, {}, err
 
 	result := Style_Result {
 		warnings = fresh,
@@ -821,13 +792,10 @@ source_content :: proc(
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, nil, err
-	}
+	if err != "" do return {}, nil, err
+
 	element, element_err := element_of(tree, found)
-	if element_err != "" {
-		return {}, nil, element_err
-	}
+	if element_err != "" do return {}, nil, element_err
 
 	if box, ok := element.node.(^Box); ok {
 		alone := false
@@ -885,25 +853,18 @@ rename :: proc(doc: Document, node_id, name: string) -> (Document, string) {
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, err
-	}
+	if err != "" do return {}, err
+
 	element, element_err := element_of(tree, found)
-	if element_err != "" {
-		return {}, element_err
-	}
+	if element_err != "" do return {}, element_err
 
 	span := base_of(element.node).at
 	tag := doc.source[span.start:span.open_end]
 	named_tag := tag_set(tag, "data-name", escape_attr(name))
 	source := splice(doc.source, span.start, span.open_end, named_tag)
 	renamed, reload_err := reloaded(doc, source, doc.next_id)
-	if reload_err != "" {
-		return {}, reload_err
-	}
-	if located_is_root(element) {
-		renamed.root.name = name
-	}
+	if reload_err != "" do return {}, reload_err
+	if located_is_root(element) do renamed.root.name = name
 
 	return renamed, ""
 }
@@ -923,9 +884,8 @@ cut_ranges :: proc(
 
 	for id in node_ids {
 		found, err := tree_find(tree, id)
-		if err != "" {
-			return nil, nil, err
-		}
+		if err != "" do return nil, nil, err
+
 		if found.holder != nil {
 			return nil, nil, fmt.aprintf(
 				"%s: %s holds what instance %s puts in a slot; delete its children",
@@ -941,9 +901,8 @@ cut_ranges :: proc(
 		}
 
 		element, element_err := element_of(tree, found)
-		if element_err != "" {
-			return nil, nil, element_err
-		}
+		if element_err != "" do return nil, nil, element_err
+
 		if located_is_root(element) {
 			return nil, nil, strings.concatenate(
 				{ERR_ROOT, ": the frame root cannot be deleted; delete the frame itself"},
@@ -958,16 +917,12 @@ cut_ranges :: proc(
 				inside = true
 			}
 		}
-		if inside {
-			continue
-		}
+		if inside do continue
 
 		kept: [dynamic][2]int
 		for other in ranges {
 			covered := other[0] >= new_range[0] && other[1] <= new_range[1]
-			if !covered {
-				append(&kept, other)
-			}
+			if !covered do append(&kept, other)
 		}
 		ranges = kept
 		append(&ranges, new_range)
@@ -985,9 +940,7 @@ cut_ranges :: proc(
 delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]string, string) {
 	doc := doc
 	ranges, removed, err := cut_ranges(&doc, node_ids)
-	if err != "" {
-		return {}, nil, err
-	}
+	if err != "" do return {}, nil, err
 
 	source := doc.source
 	for cut_range in ranges {
@@ -995,9 +948,7 @@ delete_nodes :: proc(doc: Document, node_ids: []string) -> (Document, [dynamic]s
 	}
 
 	next_doc, reload_err := reloaded(doc, source, doc.next_id)
-	if reload_err != "" {
-		return {}, nil, reload_err
-	}
+	if reload_err != "" do return {}, nil, reload_err
 
 	return next_doc, removed, ""
 }
@@ -1017,24 +968,21 @@ duplicate_to :: proc(
 	dest_doc := dest_doc
 	source_tree := index_tree(&source_doc)
 	found, err := tree_find(source_tree, node_id)
-	if err != "" {
-		return {}, {}, err
-	}
+	if err != "" do return {}, {}, err
+
 	if found.holder != nil {
 		return {}, {}, fmt.aprintf("%s: %s holds what an instance puts in a slot", ERR_INVALID_MOVE, node_id)
 	}
+
 	element, element_err := element_of(source_tree, found)
-	if element_err != "" {
-		return {}, {}, element_err
-	}
+	if element_err != "" do return {}, {}, element_err
+
 	if located_is_root(element) {
 		return {}, {}, strings.concatenate({ERR_ROOT, ": to copy a whole frame duplicate its file; to copy its content give a parent"})
 	}
 
 	same_frame := doc_file_id(source_doc) == doc_file_id(dest_doc)
-	if same_frame {
-		dest_doc = source_doc
-	}
+	if same_frame do dest_doc = source_doc
 
 	edited := clone_document(dest_doc)
 	tree := index_tree(&edited)
@@ -1067,9 +1015,7 @@ duplicate_to :: proc(
 	source := insert_among(edited.source, parent, index, html)
 
 	next_doc, reload_err := reloaded(dest_doc, source, edited.next_id)
-	if reload_err != "" {
-		return {}, {}, reload_err
-	}
+	if reload_err != "" do return {}, {}, reload_err
 
 	copied := Copied {
 		id  = ids[base_of(element.node).id],
@@ -1083,16 +1029,14 @@ move :: proc(doc: Document, node_id: string, target: Target) -> (Document, strin
 	doc := doc
 	tree := index_tree(&doc)
 	found, err := tree_find(tree, node_id)
-	if err != "" {
-		return {}, err
-	}
+	if err != "" do return {}, err
+
 	if found.parent == nil {
 		return {}, fmt.aprintf("%s: %s cannot be moved: it is the frame root, or holds an instance's slot", ERR_ROOT, node_id)
 	}
+
 	element, element_err := element_of(tree, found)
-	if element_err != "" {
-		return {}, element_err
-	}
+	if element_err != "" do return {}, element_err
 
 	target_id := target_node_id(target)
 	element_id := base_of(element.node).id
@@ -1101,13 +1045,13 @@ move :: proc(doc: Document, node_id: string, target: Target) -> (Document, strin
 	}
 
 	parent, located, _, resolve_err := tree_resolve(tree, target)
-	if resolve_err != "" {
-		return {}, resolve_err
-	}
+	if resolve_err != "" do return {}, resolve_err
+
 	box, is_box := element.node.(^Box)
 	if is_box && (parent == box || slice.contains(located.path, box)) {
 		return {}, fmt.aprintf("%s: %s cannot be moved into its own descendant %s", ERR_INVALID_MOVE, node_id, target_id)
 	}
+
 	depth := len(located.path) + 1 + subtree_depth(element.node)
 	if depth > MAX_DEPTH {
 		return {}, limit_error("nodes would nest %d levels deep, over the limit of %d", depth, MAX_DEPTH)
@@ -1118,15 +1062,12 @@ move :: proc(doc: Document, node_id: string, target: Target) -> (Document, strin
 	cut_start := space_before(doc.source, span.start)
 	without := splice(doc.source, cut_start, span.end, "")
 	cut_doc, _, cut_err := reload(doc, without, doc.next_id)
-	if cut_err != "" {
-		return {}, cut_err
-	}
+	if cut_err != "" do return {}, cut_err
 
 	cut_tree := index_tree(&cut_doc)
 	into, _, index, into_err := tree_resolve(cut_tree, target)
-	if into_err != "" {
-		return {}, into_err
-	}
+	if into_err != "" do return {}, into_err
+
 	if into.at == {} {
 		return {}, fmt.aprintf("%s: %s holds what an instance puts in a slot", ERR_INVALID_MOVE, into.id)
 	}

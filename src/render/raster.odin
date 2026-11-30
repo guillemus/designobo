@@ -35,16 +35,12 @@ glyph_outline :: proc(font: ^Font, glyph: u32) -> (Outline, bool) {
 		ft.FT_LOAD_NO_BITMAP |
 		ft.FT_LOAD_IGNORE_TRANSFORM
 	load_error := ft.FT_Load_Glyph(font.face, c.uint(glyph), load_flags)
-	if load_error != 0 {
-		return {}, false
-	}
+	if load_error != 0 do return {}, false
 
 	slot := font.face.glyph
 	is_outline := slot.format == hb.hb_tag("outl")
 	is_empty := slot.outline.n_points == 0 || slot.outline.n_contours == 0
-	if !is_outline || is_empty {
-		return {}, false
-	}
+	if !is_outline || is_empty do return {}, false
 
 	outline := Outline {
 		outline = &slot.outline,

@@ -15,9 +15,7 @@ card_geometry_ok :: proc(geometry: Card_Geometry) -> bool {
 }
 
 card_from_view :: proc(head: []u8) -> (Card_Geometry, bool) {
-	if len(head) < VIEW_HEAD {
-		return {}, false
-	}
+	if len(head) < VIEW_HEAD do return {}, false
 
 	header: View_Header
 	root_node: Node
@@ -30,15 +28,11 @@ card_from_view :: proc(head: []u8) -> (Card_Geometry, bool) {
 
 	is_solid := root_node.fill_kind == .Solid
 	fill: Color
-	if is_solid {
-		fill = root_node.fill
-	}
+	if is_solid do fill = root_node.fill
 	if is_solid && header.nodes > 1 && len(head) >= VIEW_CARD {
 		first_child: Node
 		mem.copy(&first_child, &head[VIEW_HEAD], size_of(first_child))
-		if covers(&root_node, &first_child) {
-			fill = first_child.fill
-		}
+		if covers(&root_node, &first_child) do fill = first_child.fill
 	}
 
 	geometry := Card_Geometry {
@@ -76,14 +70,10 @@ card_of_frame :: proc(frame_idx: int) -> (Card_Geometry, u64, bool) {
 
 	is_solid := root_node.fill_kind == .Solid
 	fill: Color
-	if is_solid {
-		fill = shown_fill(frame)
-	}
+	if is_solid do fill = shown_fill(frame)
 
 	has_kids := len(frame.nodes) > 1
-	if frame.stub {
-		has_kids = frame.stub_kids
-	}
+	if frame.stub do has_kids = frame.stub_kids
 
 	geometry := Card_Geometry {
 		box    = root_node.box,
@@ -92,9 +82,7 @@ card_of_frame :: proc(frame_idx: int) -> (Card_Geometry, u64, bool) {
 		solid  = is_solid,
 		kids   = has_kids,
 	}
-	if tint_known(frame) {
-		geometry.tint = frame.tint
-	}
+	if tint_known(frame) do geometry.tint = frame.tint
 	return geometry, frame.version, card_geometry_ok(geometry)
 }
 
@@ -121,9 +109,7 @@ put_card_geometry :: proc(geometry: Card_Geometry, root: Frame_Root) -> bool {
 	stub_node.bounds = geometry.bounds
 	stub_node.fill = geometry.fill
 	stub_node.fill_kind = .None
-	if geometry.solid {
-		stub_node.fill_kind = .Solid
-	}
+	if geometry.solid do stub_node.fill_kind = .Solid
 
 	if !put_stub(stub_node, geometry.kids, root) {
 		return false

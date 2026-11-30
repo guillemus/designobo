@@ -93,9 +93,7 @@ EDIT_HIT_SLOP_PX :: 4
 @(private = "file")
 text_edit_init :: proc() {
 	edit := &state.text_edit
-	if cap(edit.text) > 0 {
-		return
-	}
+	if cap(edit.text) > 0 do return
 
 	allocator := state.allocator
 	edit.id = make([dynamic]u8, 0, 32, allocator)
@@ -109,14 +107,10 @@ text_edit_init :: proc() {
 }
 
 text_edit_node :: proc() -> (^Frame, ^Node, bool) {
-	if !state.text_edit.active {
-		return nil, nil, false
-	}
+	if !state.text_edit.active do return nil, nil, false
 
 	ref, ok := node_ref(string(state.text_edit.id[:]))
-	if !ok {
-		return nil, nil, false
-	}
+	if !ok do return nil, nil, false
 
 	frame := &state.frames[ref.frame]
 	node := &frame.nodes[ref.node]
@@ -162,17 +156,17 @@ text_edit_capture_line :: proc(
 
 	if rtl {
 		hang_x: f32
-		for glyph_idx in trimmed_to ..< line_to {
-			advance := glyph_adv(glyphs, glyph_idx, size, letter_spacing)
+		for i in trimmed_to ..< line_to {
+			advance := glyph_adv(glyphs, i, size, letter_spacing)
 			hang_x -= advance
-			offset := para_from + int(glyphs[glyph_idx].cluster)
+			offset := para_from + int(glyphs[i].cluster)
 			stop := Edit_Stop{offset, hang_x + shift_x, hang_x + advance + shift_x, true}
 			append(&edit.stops, stop)
 		}
 	} else {
-		for glyph_idx in trimmed_to ..< line_to {
-			advance := glyph_adv(glyphs, glyph_idx, size, letter_spacing)
-			offset := para_from + int(glyphs[glyph_idx].cluster)
+		for i in trimmed_to ..< line_to {
+			advance := glyph_adv(glyphs, i, size, letter_spacing)
+			offset := para_from + int(glyphs[i].cluster)
 			stop := Edit_Stop{offset, x + shift_x, x + advance + shift_x, false}
 			append(&edit.stops, stop)
 			x += advance
@@ -207,9 +201,7 @@ text_edit_capture_line :: proc(
 @(private = "file")
 to_display :: proc(source_offset: int) -> int {
 	edit := &state.text_edit
-	if edit.text_case == .None {
-		return source_offset
-	}
+	if edit.text_case == .None do return source_offset
 
 	runes_before := utf8.rune_count(string(edit.text[:source_offset]))
 	display := string(edit.display[:])
@@ -217,9 +209,7 @@ to_display :: proc(source_offset: int) -> int {
 	runes_seen := 0
 	for i in 0 ..< len(display) {
 		if utf8.rune_start(display[i]) {
-			if runes_seen == runes_before {
-				return i
-			}
+			if runes_seen == runes_before do return i
 
 			runes_seen += 1
 		}
@@ -231,9 +221,7 @@ to_display :: proc(source_offset: int) -> int {
 @(private = "file")
 to_source :: proc(display_offset: int) -> int {
 	edit := &state.text_edit
-	if edit.text_case == .None {
-		return display_offset
-	}
+	if edit.text_case == .None do return display_offset
 
 	display_before := edit.display[:min(display_offset, len(edit.display))]
 	runes_before := utf8.rune_count(string(display_before))
@@ -242,9 +230,7 @@ to_source :: proc(display_offset: int) -> int {
 	runes_seen := 0
 	for i in 0 ..< len(source) {
 		if utf8.rune_start(source[i]) {
-			if runes_seen == runes_before {
-				return i
-			}
+			if runes_seen == runes_before do return i
 
 			runes_seen += 1
 		}
@@ -273,9 +259,7 @@ case_map :: proc(dst: ^[dynamic]u8, text: string, text_case: Text_Case) {
 			follows_word :=
 				previous >= 0 &&
 				(unicode.is_letter(previous) || is_decimal_digit(previous) || previous == '\'')
-			if !follows_word {
-				mapped = unicode.to_title(char)
-			}
+			if !follows_word do mapped = unicode.to_title(char)
 		case .None:
 		}
 
@@ -299,9 +283,7 @@ is_decimal_digit :: proc(char: rune) -> bool {
 commit :: proc() {
 	edit := &state.text_edit
 	frame, node, ok := text_edit_node()
-	if !ok {
-		return
-	}
+	if !ok do return
 
 	text_info := text_of(frame, node)
 
@@ -377,9 +359,7 @@ selection_range :: proc() -> (int, int) {
 format_at :: proc(from, to: int) -> int {
 	edit := &state.text_edit
 	at := from - 1
-	if from < to {
-		at = from
-	}
+	if from < to do at = from
 
 	at = max(at, 0)
 
@@ -497,9 +477,7 @@ next_grapheme :: proc(offset: int) -> int {
 	break_flags := breaks(false)
 
 	for i := offset + 1; i <= len(break_flags); i += 1 {
-		if is_boundary(break_flags, i) {
-			return i
-		}
+		if is_boundary(break_flags, i) do return i
 	}
 
 	return len(break_flags)
@@ -510,9 +488,7 @@ prev_grapheme :: proc(offset: int) -> int {
 	break_flags := breaks(false)
 
 	for i := offset - 1; i > 0; i -= 1 {
-		if is_boundary(break_flags, i) {
-			return i
-		}
+		if is_boundary(break_flags, i) do return i
 	}
 
 	return 0
@@ -551,9 +527,7 @@ word_left :: proc(offset: int) -> int {
 
 	for at > 0 {
 		from, _, word := segment_at(at - 1)
-		if word {
-			return from
-		}
+		if word do return from
 
 		at = from
 	}
@@ -568,9 +542,7 @@ word_right :: proc(offset: int) -> int {
 
 	for at < len(edit.text) {
 		_, to, word := segment_at(at)
-		if word {
-			return to
-		}
+		if word do return to
 
 		at = to
 	}
@@ -588,17 +560,13 @@ para_bounds :: proc(offset: int) -> (int, int) {
 @(private = "file")
 line_of :: proc(offset: int) -> int {
 	edit := &state.text_edit
-	if len(edit.lines) == 0 {
-		return -1
-	}
+	if len(edit.lines) == 0 do return -1
 
 	display_offset := to_display(offset)
 	found := 0
 
 	for line, i in edit.lines {
-		if line.start <= display_offset {
-			found = i
-		}
+		if line.start <= display_offset do found = i
 	}
 
 	if edit.upstream && found > 0 {
@@ -614,18 +582,14 @@ line_of :: proc(offset: int) -> int {
 // Where a caret before the stop's character goes: its left edge, or its right one when RTL.
 @(private = "file")
 stop_leading_x :: proc(stop: Edit_Stop) -> f32 {
-	if stop.rtl {
-		return stop.x1
-	}
+	if stop.rtl do return stop.x1
 
 	return stop.x0
 }
 
 @(private = "file")
 stop_trailing_x :: proc(stop: Edit_Stop) -> f32 {
-	if stop.rtl {
-		return stop.x0
-	}
+	if stop.rtl do return stop.x0
 
 	return stop.x1
 }
@@ -636,15 +600,11 @@ caret_x :: proc(line: Edit_Line, display_offset: int) -> f32 {
 	edit := &state.text_edit
 	stops := edit.stops[line.first:][:line.count]
 
-	if len(stops) == 0 {
-		return line.x
-	}
+	if len(stops) == 0 do return line.x
 
 	best_idx := -1
 	for stop, i in stops {
-		if stop.offset == display_offset {
-			return stop_leading_x(stop)
-		}
+		if stop.offset == display_offset do return stop_leading_x(stop)
 
 		if stop.offset < display_offset && (best_idx < 0 || stop.offset > stops[best_idx].offset) {
 			best_idx = i
@@ -688,9 +648,7 @@ caret_x :: proc(line: Edit_Line, display_offset: int) -> f32 {
 offset_on_line :: proc(line: Edit_Line, x: f32) -> (offset: int, upstream: bool) {
 	edit := &state.text_edit
 	stops := edit.stops[line.first:][:line.count]
-	if len(stops) == 0 {
-		return to_source(line.start), false
-	}
+	if len(stops) == 0 do return to_source(line.start), false
 
 	next_offset :: proc(stops: []Edit_Stop, stop: Edit_Stop, end: int) -> int {
 		next := end
@@ -749,9 +707,7 @@ offset_on_line :: proc(line: Edit_Line, x: f32) -> (offset: int, upstream: bool)
 @(private = "file")
 offset_at :: proc(x, y: f32) -> (int, bool) {
 	edit := &state.text_edit
-	if len(edit.lines) == 0 {
-		return 0, false
-	}
+	if len(edit.lines) == 0 do return 0, false
 
 	line_idx := len(edit.lines) - 1
 	for line, i in edit.lines {
@@ -767,16 +723,12 @@ offset_at :: proc(x, y: f32) -> (int, bool) {
 @(private = "file")
 local_point :: proc(css_x, css_y: f64) -> (f32, f32, bool) {
 	frame, node, ok := text_edit_node()
-	if !ok {
-		return 0, 0, false
-	}
+	if !ok do return 0, 0, false
 
 	world_x := state.camera.x + css_x / state.camera.zoom
 	world_y := state.camera.y + css_y / state.camera.zoom
 	inverse, invertible := xform_inverse(node.xform)
-	if !invertible {
-		return 0, 0, false
-	}
+	if !invertible do return 0, 0, false
 
 	frame_point := xform_point(inverse, f32(world_x - frame.x), f32(world_y - frame.y))
 	return frame_point.x - node.box.x, frame_point.y - node.box.y, true
@@ -838,9 +790,7 @@ move_target :: proc(op: Te_Move, from: int) -> (to: int, upstream: bool) {
 		return para_end, false
 
 	case .Line_Start, .Line_End, .Up, .Down:
-		if !prepare_geometry() {
-			return from, false
-		}
+		if !prepare_geometry() do return from, false
 
 		line_idx := line_of(from)
 		line := edit.lines[line_idx]
@@ -858,13 +808,9 @@ move_target :: proc(op: Te_Move, from: int) -> (to: int, upstream: bool) {
 		}
 
 		target := line_idx + 1
-		if op == .Up {
-			target = line_idx - 1
-		}
+		if op == .Up do target = line_idx - 1
 
-		if target < 0 {
-			return 0, false
-		}
+		if target < 0 do return 0, false
 
 		if target >= len(edit.lines) {
 			return len(edit.text), false
@@ -1003,9 +949,7 @@ text_edit_begin :: proc "c" (id: [^]u8, id_len: i32, desc: [^]u8, desc_len: i32)
 
 text_edit_stop :: proc() {
 	edit := &state.text_edit
-	if !edit.active {
-		return
-	}
+	if !edit.active do return
 
 	edit.active = false
 	arena.reset(&edit.families)
@@ -1025,9 +969,7 @@ text_edit_state :: proc "c" () -> i32 {
 	number_buffer: [32]u8
 
 	for run, i in edit.runs {
-		if i > 0 {
-			append(out, ',')
-		}
+		if i > 0 do append(out, ',')
 
 		append(out, strconv.write_int(number_buffer[:], i64(run.end), 10))
 		append(out, '\t')
@@ -1054,9 +996,7 @@ text_edit_insert :: proc "c" (text_ptr: [^]u8, text_len: i32) -> i32 {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	edit := &state.text_edit
-	if !edit.active {
-		return 0
-	}
+	if !edit.active do return 0
 
 	text := string(text_ptr[:text_len])
 	from, to := selection_range()
@@ -1083,9 +1023,7 @@ text_edit_delete :: proc "c" (op: Te_Delete) -> i32 {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	edit := &state.text_edit
-	if !edit.active {
-		return 0
-	}
+	if !edit.active do return 0
 
 	from, to := selection_range()
 	if from == to {
@@ -1101,21 +1039,15 @@ text_edit_delete :: proc "c" (op: Te_Delete) -> i32 {
 
 		case .Line_Back:
 			from, _ = move_target(.Line_Start, to)
-			if from == to {
-				from = prev_grapheme(to)
-			}
+			if from == to do from = prev_grapheme(to)
 
 		case .Line_Forward:
 			to, _ = move_target(.Line_End, from)
-			if from == to {
-				to = next_grapheme(from)
-			}
+			if from == to do to = next_grapheme(from)
 		}
 	}
 
-	if from == to {
-		return 0
-	}
+	if from == to do return 0
 
 	end_compose()
 	replace(from, to, "", format_at(from, to))
@@ -1127,22 +1059,16 @@ text_edit_move :: proc "c" (op: Te_Move, extend: b32) -> i32 {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	edit := &state.text_edit
-	if !edit.active {
-		return 0
-	}
+	if !edit.active do return 0
 
 	from, to := selection_range()
 	vertical := op == .Up || op == .Down
-	if !vertical {
-		edit.has_goal = false
-	}
+	if !vertical do edit.has_goal = false
 
 	horizontal := op == .Left || op == .Right
 	if !extend && from != to && horizontal {
 		edit.caret = to
-		if op == .Left {
-			edit.caret = from
-		}
+		if op == .Left do edit.caret = from
 
 		edit.anchor = edit.caret
 		edit.upstream = false
@@ -1152,9 +1078,7 @@ text_edit_move :: proc "c" (op: Te_Move, extend: b32) -> i32 {
 	target, upstream := move_target(op, edit.caret)
 	edit.caret = target
 	edit.upstream = upstream
-	if !extend {
-		edit.anchor = target
-	}
+	if !extend do edit.anchor = target
 
 	return moved()
 }
@@ -1162,9 +1086,7 @@ text_edit_move :: proc "c" (op: Te_Move, extend: b32) -> i32 {
 text_edit_select_all :: proc "c" () -> i32 {
 	context = runtime.default_context()
 	edit := &state.text_edit
-	if !edit.active {
-		return 0
-	}
+	if !edit.active do return 0
 
 	edit.anchor = 0
 	edit.caret = len(edit.text)
@@ -1180,9 +1102,7 @@ text_edit_pointer :: proc "c" (css_x, css_y: f32, clicks: i32, extend: b32) -> i
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 
 	edit := &state.text_edit
-	if !prepare_geometry() {
-		return 0
-	}
+	if !prepare_geometry() do return 0
 
 	x, y, _ := local_point(f64(css_x), f64(css_y))
 	offset, upstream := offset_at(x, y)
@@ -1191,9 +1111,7 @@ text_edit_pointer :: proc "c" (css_x, css_y: f32, clicks: i32, extend: b32) -> i
 
 	click_count := int(clicks)
 	unit := edit.press_unit
-	if click_count > 0 {
-		unit = click_count
-	}
+	if click_count > 0 do unit = click_count
 
 	from := offset
 	to := offset
@@ -1251,7 +1169,7 @@ text_edit_ime :: proc() -> (text: string, selection, marked: [2]int, caret: Rect
 
 	frame, node, ok := text_edit_node()
 	if !ok || len(edit.lines) == 0 {
-		return
+		return text, selection, marked, caret
 	}
 
 	box, scale := node_overlay(frame, node)
@@ -1265,7 +1183,8 @@ text_edit_ime :: proc() -> (text: string, selection, marked: [2]int, caret: Rect
 		1,
 		line.h * scale / ratio,
 	}
-	return
+
+	return text, selection, marked, caret
 }
 
 // Selects text[from:to] of the source text, the caret at to.
@@ -1282,9 +1201,7 @@ text_edit_select :: proc(from, to: int) {
 text_edit_mark :: proc(ime_edit: dui.Text_Edit) -> i32 {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	edit := &state.text_edit
-	if !edit.active {
-		return 0
-	}
+	if !edit.active do return 0
 
 	from := clamp(min(ime_edit.range[0], ime_edit.range[1]), 0, len(edit.text))
 	to := clamp(max(ime_edit.range[0], ime_edit.range[1]), from, len(edit.text))
@@ -1292,10 +1209,13 @@ text_edit_mark :: proc(ime_edit: dui.Text_Edit) -> i32 {
 
 	input := dui.Text_Input{}
 	dui.text_edit_apply(&edit.text, &input, ime_edit)
-	edit.anchor, edit.caret = input.selection[0], input.selection[1]
-	edit.compose_from, edit.compose_to = -1, -1
+	edit.anchor = input.selection[0]
+	edit.caret = input.selection[1]
+	edit.compose_from = -1
+	edit.compose_to = -1
 	if input.marked[1] > input.marked[0] {
-		edit.compose_from, edit.compose_to = input.marked[0], input.marked[1]
+		edit.compose_from = input.marked[0]
+		edit.compose_to = input.marked[1]
 	}
 	edit.has_goal = false
 	edit.upstream = false

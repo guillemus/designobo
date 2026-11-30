@@ -122,9 +122,7 @@ gesture_alloc :: proc() -> runtime.Allocator {
 }
 
 first_selected :: proc() -> string {
-	if len(app.selection) > 0 {
-		return app.selection[0]
-	}
+	if len(app.selection) > 0 do return app.selection[0]
 
 	return ""
 }
@@ -142,7 +140,9 @@ canvas_paint: Canvas_Paint
 
 canvas_region :: proc() {
 	ctx := dui_host.ctx
-	top: f32 = app.bare ? 0 : TITLE_H
+	top: f32 = TITLE_H
+	if app.bare do top = 0
+
 	box := dui.Box {
 		position = .Absolute,
 		offset = {0, top},
@@ -178,9 +178,7 @@ canvas_prepare :: proc(gpu: ^dui.Gpu_Region, paint: ^Canvas_Paint) -> (again: bo
 	origin := [2]f32{gpu.rect_px.x, gpu.rect_px.y}
 	render.draw_begin(gpu.command_buffer, gpu.texture, gpu.size, origin, render.state.background)
 	render.scene_push()
-	if app.board {
-		draw_board_arrows()
-	}
+	if app.board do draw_board_arrows()
 
 	mark, settled := render.draw_mark()
 	if settled && !gpu.fresh && mark == paint.mark {
@@ -206,6 +204,7 @@ canvas_input :: proc() {
 	if color_picker_eyedrop(canvas.went_down[.Left], mouse) {
 		return
 	}
+
 	render.state.editor.measure = inside && canvas.mods == {.Alt} && !render.state.text_edit.active
 
 	// Wheel pans, cmd/ctrl+wheel and pinch zoom at the pointer.
@@ -339,9 +338,7 @@ canvas_input :: proc() {
 
 	case .Text_Select:
 		render.text_edit_pointer(mouse.x, mouse.y, 0, true)
-		if canvas.went_up[.Left] {
-			gesture_reset()
-		}
+		if canvas.went_up[.Left] do gesture_reset()
 	}
 
 	if gesture.kind == .None && inside {
@@ -365,9 +362,7 @@ dist :: proc(a, b: [2]f32) -> f32 {
 
 is_selected_in :: proc(list: []string, id: string) -> bool {
 	for listed_id in list {
-		if listed_id == id {
-			return true
-		}
+		if listed_id == id do return true
 	}
 
 	return false
@@ -415,9 +410,7 @@ canvas_press :: proc() {
 		pan_sample(mouse)
 		return
 	}
-	if !pressed {
-		return
-	}
+	if !pressed do return
 
 	// Clicks in the edited text move its caret; elsewhere they end editing.
 	if render.state.text_edit.active {
@@ -436,9 +429,7 @@ canvas_press :: proc() {
 		picked_node := zone == .Node && picked_id != ""
 
 		target := first_selected()
-		if picked_node {
-			target = picked_id
-		}
+		if picked_node do target = picked_id
 
 		if is_text(target) {
 			select_only(target)
@@ -494,9 +485,7 @@ canvas_press :: proc() {
 	case .Label, .Node:
 		if .Shift in mods {
 			toggle_selected(picked_id)
-			if !is_selected(picked_id) {
-				return
-			}
+			if !is_selected(picked_id) do return
 		} else if !is_selected(picked_id) {
 			select_only(picked_id)
 		} else if len(app.selection) > 1 {
@@ -511,9 +500,7 @@ canvas_press :: proc() {
 		}
 
 	case .Body, .None:
-		if .Shift not_in mods {
-			clear_selection()
-		}
+		if .Shift not_in mods do clear_selection()
 		for selected_id in app.selection {
 			append(&gesture.base_selection, strings.clone(selected_id, gesture_alloc()))
 		}
@@ -522,9 +509,7 @@ canvas_press :: proc() {
 }
 
 in_selection_box :: proc(mouse: [2]f32) -> bool {
-	if len(app.selection) < 2 {
-		return false
-	}
+	if len(app.selection) < 2 do return false
 
 	world := world_at(mouse)
 	min_x := max(f64)
@@ -547,9 +532,7 @@ in_selection_box :: proc(mouse: [2]f32) -> bool {
 start_drag :: proc() {
 	all_roots := true
 	for id in gesture.ids {
-		if !is_root(id) {
-			all_roots = false
-		}
+		if !is_root(id) do all_roots = false
 	}
 
 	if all_roots {
@@ -619,14 +602,10 @@ resize_to :: proc(mouse: [2]f32) {
 		h := max(snapped_bottom - snapped_top, 1)
 
 		x := snapped_left
-		if .Left in edges {
-			x = snapped_right - w
-		}
+		if .Left in edges do x = snapped_right - w
 
 		y := snapped_top
-		if .Top in edges {
-			y = snapped_bottom - h
-		}
+		if .Top in edges do y = snapped_bottom - h
 
 		render.resize_frame(gesture.node, x, y, w, h)
 		gesture.offset = {w, h}
@@ -689,9 +668,7 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 	}
 
 	clock.caret_time = clock.time
-	if select_all {
-		render.text_edit_select_all()
-	}
+	if select_all do render.text_edit_select_all()
 	// Typed and composed text reaches the canvas while it has focus.
 	if canvas.id != 0 {
 		dui.focus(dui_host.ctx, canvas.id, prevent_scroll = true)
@@ -701,9 +678,7 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 // Keys for the canvas, unless a text field or the edited text takes them.
 canvas_keys :: proc() {
 	event := canvas_key()
-	if event == nil {
-		return
-	}
+	if event == nil do return
 
 	event.handled = true
 	key := event.key
@@ -819,9 +794,7 @@ canvas_keys :: proc() {
 }
 
 nudge :: proc(dx, dy: f64) {
-	if len(app.selection) == 0 {
-		return
-	}
+	if len(app.selection) == 0 do return
 
 	frame_ids := make([dynamic]string, tick_alloc())
 	node_ids := make([dynamic]string, tick_alloc())
@@ -874,9 +847,7 @@ center_frame :: proc(frame_id: i64) {
 	fit_w := f64(canvas.w - ZOOM_FIT_MARGIN) / rect[2]
 	fit_h := f64(canvas.h - ZOOM_FIT_MARGIN) / rect[3]
 	fit_zoom := clamp(min(fit_w, fit_h), render.MIN_ZOOM, render.MAX_ZOOM)
-	if fit_zoom < zoom {
-		zoom = fit_zoom
-	}
+	if fit_zoom < zoom do zoom = fit_zoom
 
 	before := cam_now()
 	view_x := rect[0] + rect[2] / 2 - f64(canvas.x + canvas.w / 2) / zoom
@@ -907,9 +878,7 @@ zoom_to_selection :: proc(max_zoom: f64 = render.MAX_ZOOM) {
 		max_y = max(max_y, rect[1] + rect[3])
 	}
 
-	if max_x <= min_x {
-		return
-	}
+	if max_x <= min_x do return
 
 	canvas := canvas_rect()
 	fit_w := f64(canvas.w - ZOOM_FIT_MARGIN) / (max_x - min_x)
@@ -966,9 +935,7 @@ cam_headed :: proc() -> render.Camera {
 
 // Where the camera is headed: moves made during a glide add to its end.
 cam_target :: proc() -> [3]f64 {
-	if camera_glide.active {
-		return camera_glide.to
-	}
+	if camera_glide.active do return camera_glide.to
 
 	return cam_now()
 }
@@ -977,9 +944,7 @@ cam_target :: proc() -> [3]f64 {
 glide_from :: proc(before: [3]f64, duration: f64 = CAM_GLIDE_S) {
 	camera_smooth = {}
 	target := cam_now()
-	if target == before {
-		return
-	}
+	if target == before do return
 
 	render.camera_set_view(before.x, before.y, before.z)
 	camera_glide = {
@@ -999,9 +964,7 @@ cam_glide_step :: proc() {
 	cam_smooth_step()
 
 	glide := &camera_glide
-	if !glide.active {
-		return
-	}
+	if !glide.active do return
 
 	if cam_now() != glide.last_camera || app.screen != .Editor {
 		glide.active = false
@@ -1110,9 +1073,7 @@ cam_smooth_step :: proc() {
 		smooth.velocity *= decay
 
 		speed := math.hypot(smooth.velocity.x, smooth.velocity.y)
-		if speed < COAST_STOP_SPEED {
-			smooth.coasting = false
-		}
+		if speed < COAST_STOP_SPEED do smooth.coasting = false
 	}
 
 	smooth.last_camera = cam_now()
@@ -1164,9 +1125,7 @@ pan_sample :: proc(point: [2]f32) {
 coast_start :: proc() {
 	count := pan.count
 	pan.count = 0
-	if count < 2 {
-		return
-	}
+	if count < 2 do return
 
 	first := pan.samples[0]
 	last := pan.samples[count - 1]
@@ -1179,9 +1138,8 @@ coast_start :: proc() {
 	moved := [2]f64{f64(last.point.x - first.point.x), f64(last.point.y - first.point.y)}
 	velocity := moved / (last.time - first.time)
 	speed := math.hypot(velocity.x, velocity.y)
-	if speed < COAST_START_SPEED {
-		return
-	}
+	if speed < COAST_START_SPEED do return
+
 	velocity *= min(1, COAST_MAX_SPEED / speed)
 
 	camera_smooth = {
@@ -1221,7 +1179,8 @@ text_edit_keys :: proc() {
 	text, selection, marked, caret := render.text_edit_ime()
 	composing := marked[0] != marked[1]
 	if canvas.focused && !dui_layer_open() && !composing {
-		if event := canvas_key(); event != nil && text_edit_key(event) {
+		event := canvas_key()
+		if event != nil && text_edit_key(event) {
 			event.handled = true
 			clock.caret_time = clock.time
 			text, selection, marked, caret = render.text_edit_ime()

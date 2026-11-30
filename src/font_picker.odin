@@ -186,9 +186,8 @@ font_picker_close :: proc() {
 
 @(private = "file")
 fp_set :: proc(field: ^string, value: string) {
-	if field^ == value {
-		return
-	}
+	if field^ == value do return
+
 	old := field^
 	field^ = strings.clone(value, runtime.heap_allocator())
 	delete(old, runtime.heap_allocator())
@@ -215,9 +214,7 @@ fp_load_starred :: proc() {
 @(private = "file")
 fp_is_starred :: proc(family: string) -> bool {
 	for starred in font_picker.starred {
-		if strings.equal_fold(starred, family) {
-			return true
-		}
+		if strings.equal_fold(starred, family) do return true
 	}
 	return false
 }
@@ -231,28 +228,25 @@ fp_toggle_star :: proc(family: string) {
 @(private = "file")
 fp_preview :: proc(family: string, weight := 0) {
 	fp_set(&font_picker.family, family)
-	if weight > 0 {
-		font_picker.weight = weight
-	}
+	if weight > 0 do font_picker.weight = weight
 	fp_set(&font_picker.removing, "")
 }
 
 @(private = "file")
 fp_nearest :: proc(font: design.Font, weight: int) -> int {
-	if len(font.weights) == 0 {
-		return weight
-	}
+	if len(font.weights) == 0 do return weight
+
 	return nearest_weight(font.weights, weight)
 }
 
 @(private = "file")
 fp_still_valid :: proc() -> bool {
-	if font_picker.target == .Theme_Var {
-		return theme_editor.open
-	}
+	if font_picker.target == .Theme_Var do return theme_editor.open
+
 	if font_picker.page != app.page || app.focus || theme_editor.open {
 		return false
 	}
+
 	return len(app.selection) == 1 && app.selection[0] == font_picker.id
 }
 
@@ -275,9 +269,8 @@ fp_category_label :: proc(category: string) -> string {
 
 @(private = "file")
 fp_font_label :: proc(font: design.Font) -> string {
-	if font.symbols {
-		return "Symbols"
-	}
+	if font.symbols do return "Symbols"
+
 	return fp_category_label(font.category)
 }
 
@@ -294,17 +287,14 @@ fp_previews_pending: int
 @(private = "file")
 fp_preview_family :: proc(family: string) -> string {
 	preview := strings.concatenate({FONT_PREVIEW, family}, tick_alloc())
-	if font_cached(preview) {
-		return preview
-	}
+	if font_cached(preview) do return preview
+
 	if fonts.offline ||
 	   fp_previews_pending >= FP_PREVIEWS_AT_ONCE ||
 	   strings.contains(family, "Emoji") {
 		return ""
 	}
-	if !(preview in fonts.queued) {
-		fp_previews_pending += 1
-	}
+	if !(preview in fonts.queued) do fp_previews_pending += 1
 	return preview
 }
 
@@ -313,14 +303,13 @@ fp_cached :: proc(font: design.Font) -> bool {
 	if fp_custom(font.family) || installed_family(font.family) {
 		return true
 	}
+
 	return font_cached(google_face_key(font, 400))
 }
 
 @(private = "file")
 fp_status :: proc(family: string, weight: int) -> (Font_Pick_Status, string) {
-	if fp_custom(family) {
-		return .Ready, ""
-	}
+	if fp_custom(family) do return .Ready, ""
 
 	font, found := design.lookup_google_font(family)
 	if !found || font_cached(google_face_key(font, weight)) {
@@ -349,15 +338,14 @@ fp_shown_family :: proc(family: string, weight: int) -> string {
 	if !is_google || fp_custom(family) || font_cached(google_face_key(font, weight)) {
 		return family
 	}
+
 	return strings.concatenate({FONT_SAMPLE, font.family}, tick_alloc())
 }
 
 @(private = "file")
 fp_retry :: proc(family: string, weight: int) {
 	font, found := design.lookup_google_font(family)
-	if !found {
-		return
-	}
+	if !found do return
 
 	key := sample_key(font, weight)
 	if failed_key, _ := delete_key(&fonts.failed, key); failed_key != "" {
@@ -368,9 +356,7 @@ fp_retry :: proc(family: string, weight: int) {
 
 @(private = "file")
 fp_rank :: proc(family, query: string) -> int {
-	if query == "" {
-		return 0
-	}
+	if query == "" do return 0
 
 	name := strings.to_lower(family, context.temp_allocator)
 	at := strings.index(name, query)
@@ -383,6 +369,7 @@ fp_rank :: proc(family, query: string) -> int {
 	if name[at - 1] == ' ' {
 		return 1
 	}
+
 	return 2
 }
 
@@ -394,9 +381,7 @@ Fp_Ranked :: struct {
 
 @(private = "file")
 fp_section :: proc(items: ^[dynamic]Fp_Item, title: string, fonts_in: []Fp_Ranked, yours: bool) {
-	if len(fonts_in) == 0 {
-		return
-	}
+	if len(fonts_in) == 0 do return
 
 	slice.stable_sort_by(fonts_in, proc(a, b: Fp_Ranked) -> bool {
 		return a.rank < b.rank
@@ -444,14 +429,14 @@ fp_items :: proc(query: string) -> []Fp_Item {
 fp_count_matches :: proc(query: string) -> int {
 	count := 0
 	for font in design.google_font_list() {
-		count += fp_rank(font.family, query) >= 0 ? 1 : 0
+		if fp_rank(font.family, query) >= 0 do count += 1
 	}
 	for font in design.custom_font_list(tick_alloc()) {
-		count += fp_rank(font.family, query) >= 0 ? 1 : 0
+		if fp_rank(font.family, query) >= 0 do count += 1
 	}
 	for font in design.installed_font_list(tick_alloc()) {
 		if _, is_google := design.lookup_google_font(font.family); !is_google {
-			count += fp_rank(font.family, query) >= 0 ? 1 : 0
+			if fp_rank(font.family, query) >= 0 do count += 1
 		}
 	}
 	return count
@@ -491,10 +476,10 @@ fp_build_items :: proc(query: string, items: ^[dynamic]Fp_Item) {
 			if wanted != "" && font.category != wanted {
 				continue
 			}
+
 			rank := fp_rank(font.family, query)
-			if rank < 0 {
-				continue
-			}
+			if rank < 0 do continue
+
 			append(&google, Fp_Ranked{font, rank})
 		}
 	}
@@ -558,9 +543,7 @@ font_picker_add :: proc(paths: []string) {
 		installed = family
 	}
 
-	if installed == "" {
-		return
-	}
+	if installed == "" do return
 
 	fp_set(&font_picker.error, "")
 	font_picker.category = .Yours
@@ -571,9 +554,7 @@ font_picker_add :: proc(paths: []string) {
 		fp_preview(installed, 400)
 	}
 	font_picker.reveal = true
-	if app.screen == .Editor {
-		reload_page()
-	}
+	if app.screen == .Editor do reload_page()
 }
 
 @(private = "file")
@@ -614,9 +595,8 @@ fp_use :: proc(family: string, weight: int) {
 
 @(private = "file")
 fp_font :: proc(family: string, weight: int) -> dui.Font {
-	if family == "" {
-		return dui_font(.Regular)
-	}
+	if family == "" do return dui_font(.Regular)
+
 	return dui_weight_font(family, i32(weight))
 }
 
@@ -675,7 +655,9 @@ font_picker_ui :: proc(target := Font_Pick_Target.Layer) {
 
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, #location(), 0)
-	keep := target == .Layer ? inspector_state.panel : Rect{}
+	keep: Rect
+	if target == .Layer do keep = inspector_state.panel
+
 	if panel_pressed_outside(id, font_picker.opened_tick, keep) {
 		font_picker_close()
 		return
@@ -781,9 +763,7 @@ fp_head :: proc() {
 			font_picker.reveal = true
 			font_picker.preview_top = true
 		}
-		if result.cancelled {
-			font_picker_close()
-		}
+		if result.cancelled do font_picker_close()
 		if result.submitted {
 			if font_picker.family != "" {
 				fp_use(font_picker.family, font_picker.weight)
@@ -862,15 +842,24 @@ fp_category :: proc(
 		box.fill = theme.FILL
 	}
 	dui.enter_node(ctx, id, box)
-	ink := picked ? theme.INK : theme.INK_SECONDARY
+
+	ink := theme.INK_SECONDARY
+	glyph_ink := theme.MUTED
+	weight := 400
+	if picked {
+		ink = theme.INK
+		glyph_ink = theme.INK
+		weight = 500
+	}
+
 	if dui.row(ctx, {width = dui.fixed(22), justify = .Center, align = .Center}) {
 		if icon != .None {
-			dk_icon(icon, picked ? theme.INK : theme.MUTED, 14)
+			dk_icon(icon, glyph_ink, 14)
 		} else {
-			fp_text("Ag", FP_UI, picked ? theme.INK : theme.MUTED, glyph_family, glyph_weight)
+			fp_text("Ag", FP_UI, glyph_ink, glyph_family, glyph_weight)
 		}
 	}
-	fp_text(FP_CATEGORIES[category], FP_UI, ink, weight = picked ? 500 : 400)
+	fp_text(FP_CATEGORIES[category], FP_UI, ink, weight = weight)
 	dui.leave(ctx)
 
 	if result.clicked {
@@ -898,9 +887,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 	dui.enter(ctx, column)
 	defer dui.leave(ctx)
 
-	if font_picker.error != "" {
-		fp_error_banner()
-	}
+	if font_picker.error != "" do fp_error_banner()
 
 	if len(items) == 0 {
 		fp_empty(query)
@@ -912,6 +899,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 	option_count := 0
 	for item in items {
 		if item.kind != .Font do continue
+
 		if picked^ < 0 && strings.equal_fold(item.font.family, font_picker.family) {
 			picked^ = option_count
 		}
@@ -940,7 +928,8 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 	}
 	if dui.listbox(ctx, picked, listbox) {
 		scroll_id, offset, view := dk_scroll_at()
-		view_h := view.h > 0 ? view.h : FP_H - FP_HEAD_H
+		view_h: f32 = FP_H - FP_HEAD_H
+		if view.h > 0 do view_h = view.h
 
 		if font_picker.reveal && view.h > 0 {
 			font_picker.reveal = false
@@ -970,9 +959,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 			h := fp_item_h(item)
 			near := y + h >= offset - view_h * 2 && y <= offset + view_h * 3
 			shown := y + h >= offset - FP_ROW_H && y <= offset + view_h + FP_ROW_H
-			if near && !shown {
-				fp_preload(item)
-			}
+			if near && !shown do fp_preload(item)
 			switch item.kind {
 			case .Section:
 				fp_section_row(item.title, i)
@@ -989,6 +976,7 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 		option_index := 0
 		for item in items {
 			if item.kind != .Font do continue
+
 			if option_index == picked^ {
 				fp_preview(item.font.family, fp_nearest(item.font, font_picker.weight))
 				break
@@ -1001,9 +989,8 @@ fp_list :: proc(items: []Fp_Item, query: string) {
 // Asks for a row's font before it scrolls into view, so it's there when it does.
 @(private = "file")
 fp_preload :: proc(item: Fp_Item) {
-	if item.kind != .Font {
-		return
-	}
+	if item.kind != .Font do return
+
 	if family := fp_row_family(item.font); family != "" {
 		_ = render.font_intern(family, 400, false)
 	}
@@ -1077,9 +1064,7 @@ fp_row :: proc(item: Fp_Item, key: int, shown: bool) {
 		}
 	}
 	if starred || result.hovered {
-		if fp_star_button(starred, 24, key = key) {
-			fp_toggle_star(font.family)
-		}
+		if fp_star_button(starred, 24, key = key) do fp_toggle_star(font.family)
 	}
 
 	status := Font_Pick_Status.Ready
@@ -1117,12 +1102,9 @@ fp_icon_slot :: proc(icon: look.Icon, color: Color, key: int) {
 // The family a row draws its name in: its own, a few-glyph preview of it, or "" for the UI font.
 @(private = "file")
 fp_row_family :: proc(font: design.Font) -> string {
-	if font.symbols {
-		return ""
-	}
-	if fp_cached(font) {
-		return font.family
-	}
+	if font.symbols do return ""
+	if fp_cached(font) do return font.family
+
 	return fp_preview_family(font.family)
 }
 
@@ -1138,32 +1120,42 @@ fp_star_button :: proc(
 	ctx := dui_host.ctx
 	id := dui.make_id(ctx, loc, u64(key))
 	result := dui.interact(ctx, id)
-	label := starred ? "Unstar" : "Star"
+
+	label := "Star"
+	icon := look.Icon.Star
+	ink := theme.MUTED
+	if starred {
+		label = "Unstar"
+		icon = .Star_Filled
+		ink = FP_STAR
+	}
+
+	radius: f32 = theme.RADIUS_SM
+	if raised do radius = theme.RADIUS_MD
+
 	box := dui.Box {
 		width     = dui.fixed(size),
 		height    = dui.fixed(size),
 		align     = .Center,
 		justify   = .Center,
-		radius    = raised ? theme.RADIUS_MD : theme.RADIUS_SM,
+		radius    = radius,
 		clickable = true,
 		cursor    = .Pointer,
 		role      = .Button,
 		label     = label,
 	}
-	ink := starred ? FP_STAR : theme.MUTED
 	if raised {
-		box.fill = result.hovered ? theme.SURFACE_PRESSED : theme.SURFACE_RAISED
+		box.fill = theme.SURFACE_RAISED
+		if result.hovered do box.fill = theme.SURFACE_PRESSED
 		if !starred do ink = theme.INK_SECONDARY
 	} else if result.hovered {
 		box.fill = theme.FILL
 		if !starred do ink = theme.INK
 	}
 	dui.enter_node(ctx, id, box)
-	dk_icon(starred ? .Star_Filled : .Star, ink, 15)
+	dk_icon(icon, ink, 15)
 	dui.leave(ctx)
-	if raised {
-		dk_tooltip(label, id, true)
-	}
+	if raised do dk_tooltip(label, id, true)
 	return result.clicked
 }
 
@@ -1253,8 +1245,10 @@ fp_empty :: proc(query: string) {
 	show_all := false
 	if query != "" && fp_list_cache.elsewhere > 0 {
 		title = tprintf("No matches in %s", FP_CATEGORIES[font_picker.category])
-		matches :=
-			fp_list_cache.elsewhere == 1 ? "1 font" : tprintf("%d fonts", fp_list_cache.elsewhere)
+		matches := "1 font"
+		if fp_list_cache.elsewhere != 1 {
+			matches = tprintf("%d fonts", fp_list_cache.elsewhere)
+		}
 		text = tprintf("“%s” matches %s in All.", query, matches)
 		action = false
 		show_all = true
@@ -1345,7 +1339,8 @@ fp_specimen :: proc() {
 	}
 	if dui.column(ctx, body) {
 		fp_text(family, FP_NAME, theme.INK, weight = 600, width = dui.grow())
-		category := known ? fp_font_label(font) : ""
+		category := ""
+		if known do category = fp_font_label(font)
 		if known && font.category == "installed" {
 			category = tprintf("Only %s", FP_ON_THIS_COMPUTER)
 		}
@@ -1442,7 +1437,9 @@ fp_ready :: proc(family: string, font: design.Font, known: bool) {
 		}
 	}
 
-	weights := known ? font.weights : nil
+	weights: []int
+	if known do weights = font.weights
+
 	if len(weights) == 0 || font_picker.target == .Theme_Var {
 		return
 	}
@@ -1493,12 +1490,8 @@ fp_weight_tile :: proc(family: string, weight: int) {
 	fp_text(name, FP_META, theme.MUTED, key = weight)
 	dui.leave(ctx)
 
-	if result.clicked {
-		font_picker.weight = weight
-	}
-	if result.double_clicked {
-		fp_use(family, weight)
-	}
+	if result.clicked do font_picker.weight = weight
+	if result.double_clicked do fp_use(family, weight)
 }
 
 @(private = "file")

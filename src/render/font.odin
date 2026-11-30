@@ -85,9 +85,7 @@ generic_family :: proc(family: string) -> string {
 	for generic in generics {
 		generic_name := generic[0]
 		noto_family := generic[1]
-		if strings.equal_fold(family, generic_name) {
-			return noto_family
-		}
+		if strings.equal_fold(family, generic_name) do return noto_family
 	}
 
 	return family
@@ -113,9 +111,7 @@ font_intern :: proc(family: string, weight: i32, italic: bool) -> int {
 		}
 	}
 
-	if style.state == .Idle {
-		style_request(id)
-	}
+	if style.state == .Idle do style_request(id)
 
 	return id
 }
@@ -125,9 +121,7 @@ font_intern_lazy :: proc(family: string, weight: i32, italic := false) -> int {
 	family := generic_family(family)
 
 	slant: u8 = 'n'
-	if italic {
-		slant = 'i'
-	}
+	if italic do slant = 'i'
 
 	buf: [256]u8
 	key_builder := strings.builder_from_bytes(buf[:])
@@ -161,9 +155,7 @@ style_request :: proc(id: int) {
 
 face_request :: proc(id: int) {
 	font := &state.fonts[id]
-	if font.state != .Idle {
-		return
-	}
+	if font.state != .Idle do return
 
 	font.state = .Loading
 	file := &state.files[font.file]
@@ -253,28 +245,26 @@ font_family_gone :: proc(family: string) {
 
 @(private = "file")
 parse_style :: proc(words: []u32) -> (faces: []u16, ok: bool) {
-	if len(words) < 3 {
-		return nil, false
-	}
+	if len(words) < 3 do return nil, false
 
 	synth_italic := words[0] & 1 != 0
 	wght := transmute(f32)words[1]
 	slice_count := int(words[2])
 	face_ids := make([dynamic]u16, 0, slice_count)
-	at := 3
+	word_idx := 3
 
 	for _ in 0 ..< slice_count {
-		if at + 2 > len(words) {
+		if word_idx + 2 > len(words) {
 			delete(face_ids)
 			return nil, false
 		}
 
-		file_id := int(words[at])
-		range_count := int(words[at + 1])
-		at += 2
+		file_id := int(words[word_idx])
+		range_count := int(words[word_idx + 1])
+		word_idx += 2
 
 		file_id_valid := file_id >= 0 && file_id <= MAX_FONT_FILE_ID
-		ranges_fit := at + 2 * range_count <= len(words)
+		ranges_fit := word_idx + 2 * range_count <= len(words)
 		if !file_id_valid || !ranges_fit {
 			delete(face_ids)
 			return nil, false
@@ -289,7 +279,7 @@ parse_style :: proc(words: []u32) -> (faces: []u16, ok: bool) {
 			ranges := make([]Codepoint_Range, max(range_count, 1))
 			ranges[0] = {0, 0x10FFFF}
 			for i in 0 ..< range_count {
-				ranges[i] = {rune(words[at + 2 * i]), rune(words[at + 2 * i + 1])}
+				ranges[i] = {rune(words[word_idx + 2 * i]), rune(words[word_idx + 2 * i + 1])}
 			}
 
 			slice.sort_by(ranges, proc(a, b: Codepoint_Range) -> bool {
@@ -298,7 +288,7 @@ parse_style :: proc(words: []u32) -> (faces: []u16, ok: bool) {
 			file.ranges = ranges
 		}
 
-		at += 2 * range_count
+		word_idx += 2 * range_count
 		face_id := face_intern(file_id, wght, synth_italic)
 		append(&face_ids, u16(face_id))
 	}
@@ -344,9 +334,7 @@ on_font_file :: proc(id: int, data: [^]byte, size: int) -> bool {
 	file.retrying = false
 
 	bytes: []byte
-	if data != nil {
-		bytes = data[:size]
-	}
+	if data != nil do bytes = data[:size]
 
 	ok := bytes != nil
 	if ok {
@@ -460,9 +448,7 @@ face_set_weight :: proc(face: ft.FT_Face, harfbuzz_font: hb.Hb_Font, wght: f32) 
 		}
 	}
 
-	if !found {
-		return
-	}
+	if !found do return
 
 	_ = ft.FT_Set_Var_Design_Coordinates(face, c.uint(axis_count), raw_data(coords[:]))
 	variation := hb.Hb_Variation{hb.hb_tag("wght"), wght}
@@ -507,9 +493,7 @@ fonts_changed :: proc() {
 	stale := make([dynamic]u64, 0, 16, context.temp_allocator)
 
 	for key, shaped in shaper.cache {
-		if shaped.pending {
-			append(&stale, key)
-		}
+		if shaped.pending do append(&stale, key)
 	}
 
 	for key in stale {
@@ -517,9 +501,7 @@ fonts_changed :: proc() {
 	}
 
 	for &frame in state.frames {
-		if frame.text_pending {
-			frame.dirty = true
-		}
+		if frame.text_pending do frame.dirty = true
 	}
 
 	scene_changed()
@@ -571,9 +553,7 @@ font_primary :: proc(id: int) -> int {
 		return id
 	}
 
-	if style.family == DEFAULT_FAMILY {
-		return id
-	}
+	if style.family == DEFAULT_FAMILY do return id
 
 	return font_intern(DEFAULT_FAMILY, style.weight, style.italic)
 }
@@ -581,13 +561,13 @@ font_primary :: proc(id: int) -> int {
 // The file and 'wght' (0: as designed) of the face a style's text is set in, for drawing it with
 // another renderer. done is false while it loads; then data is nil if the style has no face.
 font_face_bytes :: proc(id: int) -> (file: int, data: []u8, wght: f32, done: bool) {
-	if !font_drawable(id) {
-		return -1, nil, 0, false
-	}
+	if !font_drawable(id) do return -1, nil, 0, false
+
 	style := &state.styles[font_primary(id)]
 	if style.metrics < 0 || state.fonts[style.metrics].state != .Ready {
 		return -1, nil, 0, true
 	}
+
 	font := &state.fonts[style.metrics]
 	return font.file, state.files[font.file].data, font.wght, true
 }

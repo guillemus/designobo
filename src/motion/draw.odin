@@ -81,9 +81,7 @@ push_offset :: proc(dx, dy: f32) {
 }
 
 pop_camera :: proc() {
-	if len(camera_stack) > 0 {
-		view.camera = pop(&camera_stack)
-	}
+	if len(camera_stack) > 0 do view.camera = pop(&camera_stack)
 }
 
 push_alpha :: proc(alpha: f32) {
@@ -92,9 +90,7 @@ push_alpha :: proc(alpha: f32) {
 }
 
 pop_alpha :: proc() {
-	if len(alpha_stack) > 0 {
-		view.alpha = pop(&alpha_stack)
-	}
+	if len(alpha_stack) > 0 do view.alpha = pop(&alpha_stack)
 }
 
 push_clip :: proc(area: Rect, radius: f32 = 0) {
@@ -144,12 +140,8 @@ fade :: proc(color: Color, alpha: f32) -> Color {
 
 color_mix :: proc(from, to: Color, amount: f32) -> Color {
 	amount := clamp01(amount)
-	if amount == 0 {
-		return from
-	}
-	if amount == 1 {
-		return to
-	}
+	if amount == 0 do return from
+	if amount == 1 do return to
 
 	from_lab := oklab(from)
 	to_lab := oklab(to)
@@ -161,9 +153,7 @@ color_mix :: proc(from, to: Color, amount: f32) -> Color {
 @(private = "file")
 linear :: proc(channel: u8) -> f32 {
 	x := f32(channel) / 255
-	if x <= 0.04045 {
-		return x / 12.92
-	}
+	if x <= 0.04045 do return x / 12.92
 
 	return math.pow((x + 0.055) / 1.055, 2.4)
 }
@@ -219,9 +209,7 @@ from_oklab :: proc(lab: [3]f32, alpha: f32) -> Color {
 
 rrect :: proc(area: Rect, radius: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	top_left := device_point(area.x, area.y)
 	pixels_per_unit := unit()
@@ -242,9 +230,7 @@ circle :: proc(cx, cy, radius: f32, color: Color) {
 }
 
 pen_line :: proc(points: [][2]f32, width: f32, color: Color) {
-	if len(points) == 0 {
-		return
-	}
+	if len(points) == 0 do return
 
 	radius := width / 2
 	last := points[len(points) - 1]
@@ -252,9 +238,7 @@ pen_line :: proc(points: [][2]f32, width: f32, color: Color) {
 		from := points[i]
 		to := points[i + 1]
 		length := pen_length(to - from)
-		if length == 0 {
-			continue
-		}
+		if length == 0 do continue
 
 		before := points[max(i - 1, 0)]
 		after := points[min(i + 2, len(points) - 1)]
@@ -286,18 +270,14 @@ pen_length :: proc(delta: [2]f32) -> f32 {
 @(private = "file")
 pen_tangent :: proc(direction: [2]f32, length: f32) -> [2]f32 {
 	direction_length := pen_length(direction)
-	if direction_length == 0 {
-		return {}
-	}
+	if direction_length == 0 do return {}
 
 	return direction / direction_length * length
 }
 
 stroke :: proc(area: Rect, radius, width: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	top_left := device_point(area.x, area.y)
 	pixels_per_unit := unit()
@@ -320,9 +300,7 @@ stroke :: proc(area: Rect, radius, width: f32, color: Color) {
 
 shadow :: proc(area: Rect, radius: f32, offset: [2]f32, blur: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	top_left := device_point(area.x, area.y)
 	pixels_per_unit := unit()
@@ -346,9 +324,7 @@ shadow :: proc(area: Rect, radius: f32, offset: [2]f32, blur: f32, color: Color)
 
 glow :: proc(cx, cy, w, h, blur: f32, color: Color) {
 	color := fade(color, view.alpha)
-	if color.a == 0 {
-		return
-	}
+	if color.a == 0 do return
 
 	top_left := device_point(cx - w / 2, cy - h / 2)
 	pixels_per_unit := unit()
@@ -368,9 +344,7 @@ glow :: proc(cx, cy, w, h, blur: f32, color: Color) {
 
 gradient :: proc(area: Rect, radius, angle: f32, from, to: Color, alpha: f32 = 1) {
 	opacity := clamp01(alpha) * view.alpha
-	if opacity <= 0 {
-		return
-	}
+	if opacity <= 0 do return
 
 	top_left := device_point(area.x, area.y)
 	pixels_per_unit := unit()
@@ -399,9 +373,7 @@ gradient :: proc(area: Rect, radius, angle: f32, from, to: Color, alpha: f32 = 1
 
 font :: proc(family: Family, weight: Weight) -> int {
 	font_name := "Inter"
-	if family == .Display {
-		font_name = theme.FONT
-	}
+	if family == .Display do font_name = theme.FONT
 
 	return render.font_intern(font_name, i32(weight), false)
 }
@@ -412,9 +384,7 @@ measure :: proc(
 	family := Family.Display,
 	weight := Weight.Regular,
 ) -> f32 {
-	if content == "" {
-		return 0
-	}
+	if content == "" do return 0
 
 	shaped := render.shape_plain(font(family, weight), content)
 	width: f32
@@ -433,9 +403,7 @@ text :: proc(
 	family := Family.Display,
 	weight := Weight.Regular,
 ) -> f32 {
-	if content == "" {
-		return 0
-	}
+	if content == "" do return 0
 
 	font_id := font(family, weight)
 	color := fade(color, view.alpha)

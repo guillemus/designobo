@@ -127,9 +127,7 @@ reclaim :: proc() {
 	free_pages, _ := one_int(`PRAGMA freelist_count`)
 	total_pages, _ := one_int(`PRAGMA page_count`)
 	under_a_quarter_free := free_pages * 4 < total_pages
-	if free_pages == 0 || under_a_quarter_free {
-		return
-	}
+	if free_pages == 0 || under_a_quarter_free do return
 
 	stmt := prepare(`PRAGMA incremental_vacuum(1000)`)
 	defer sqlite3_finalize(stmt)
@@ -139,9 +137,7 @@ reclaim :: proc() {
 
 close :: proc() {
 	views_close()
-	if conn != nil {
-		sqlite3_close(conn)
-	}
+	if conn != nil do sqlite3_close(conn)
 
 	conn = nil
 }
@@ -206,16 +202,12 @@ bind :: proc(stmt: ^Stmt, args: ..any) {
 		case string:
 			// An empty string's data is nil, which SQLite takes for NULL.
 			text := raw_data(string(" "))
-			if len(value) > 0 {
-				text = raw_data(value)
-			}
+			if len(value) > 0 do text = raw_data(value)
 
 			sqlite3_bind_text(stmt, param_index, text, c.int(len(value)), SQLITE_TRANSIENT)
 		case Blob:
 			data := raw_data(string(" "))
-			if len(value) > 0 {
-				data = raw_data(value)
-			}
+			if len(value) > 0 do data = raw_data(value)
 
 			sqlite3_bind_blob(stmt, param_index, data, c.int(len(value)), SQLITE_TRANSIENT)
 		case int:
@@ -228,9 +220,7 @@ bind :: proc(stmt: ^Stmt, args: ..any) {
 			sqlite3_bind_double(stmt, param_index, f64(value))
 		case bool:
 			flag: i64 = 0
-			if value {
-				flag = 1
-			}
+			if value do flag = 1
 
 			sqlite3_bind_int64(stmt, param_index, flag)
 		case nil:
@@ -262,9 +252,8 @@ exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
 	}
 
 	stmt := prepare_on(connection, sql, ..args)
-	if stmt == nil {
-		return false
-	}
+	if stmt == nil do return false
+
 	defer sqlite3_finalize(stmt)
 
 	step_result := sqlite3_step(stmt)
@@ -278,9 +267,7 @@ exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
 
 @(private)
 insert :: proc(sql: string, args: ..any) -> i64 {
-	if !exec(sql, ..args) {
-		return 0
-	}
+	if !exec(sql, ..args) do return 0
 
 	return sqlite3_last_insert_rowid(conn)
 }
@@ -322,9 +309,7 @@ one_int :: proc(sql: string, args: ..any) -> (i64, bool) {
 	stmt := prepare(sql, ..args)
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return 0, false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return 0, false
 
 	return col_int(stmt, 0), true
 }
@@ -334,9 +319,7 @@ col_text :: proc(stmt: ^Stmt, column: int, allocator := context.allocator) -> st
 	text := sqlite3_column_text(stmt, c.int(column))
 	byte_count := sqlite3_column_bytes(stmt, c.int(column))
 
-	if text == nil {
-		return ""
-	}
+	if text == nil do return ""
 
 	return strings.clone(string(text[:byte_count]), allocator)
 }
@@ -344,9 +327,7 @@ col_text :: proc(stmt: ^Stmt, column: int, allocator := context.allocator) -> st
 @(private)
 col_blob :: proc(stmt: ^Stmt, column: int, allocator := context.allocator) -> []u8 {
 	bytes := col_bytes(stmt, column)
-	if bytes == nil {
-		return nil
-	}
+	if bytes == nil do return nil
 
 	copied := make([]u8, len(bytes), allocator)
 	copy(copied, bytes)
@@ -358,9 +339,7 @@ col_bytes :: proc(stmt: ^Stmt, column: int) -> []u8 {
 	data := ([^]u8)(sqlite3_column_blob(stmt, c.int(column)))
 	byte_count := sqlite3_column_bytes(stmt, c.int(column))
 
-	if data == nil {
-		return nil
-	}
+	if data == nil do return nil
 
 	return data[:byte_count]
 }

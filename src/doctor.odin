@@ -74,8 +74,8 @@ cli_doctor :: proc(raw: []string) -> int {
 				)
 			}
 
-			if parent := find_design(designs, frame.parent);
-			   parent != nil && is_section(frame) && is_section(parent) {
+			parent := find_design(designs, frame.parent)
+			if parent != nil && is_section(frame) && is_section(parent) {
 				problem(
 					&problems,
 					"section %d %q is inside section %d",
@@ -88,9 +88,8 @@ cli_doctor :: proc(raw: []string) -> int {
 			at := frame
 			for _ in 0 ..= len(designs.frames) {
 				at = find_design(designs, at.parent)
-				if at == nil {
-					break
-				}
+				if at == nil do break
+
 				if at.id == frame.id {
 					problem(
 						&problems,
@@ -132,9 +131,7 @@ cli_doctor :: proc(raw: []string) -> int {
 		}
 	}
 
-	if problems > 0 {
-		return 1
-	}
+	if problems > 0 do return 1
 
 	fmt.printfln("ok: %d frames, %d arrows", frame_count, arrow_count)
 	return 0
@@ -146,9 +143,7 @@ finite :: proc(value: f64) -> bool {
 }
 
 short_name :: proc(name: string) -> string {
-	if strings.rune_count(name) <= 60 {
-		return name
-	}
+	if strings.rune_count(name) <= 60 do return name
 
 	return strings.concatenate({strings.cut(name, 0, 60), "…"})
 }

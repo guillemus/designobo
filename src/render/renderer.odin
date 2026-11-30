@@ -159,9 +159,7 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	editor_init()
 	mem.dynamic_arena_init(&state.parse_arena, allocator, allocator, block_size = 1 << 20)
 
-	if !gpu_init() {
-		return false
-	}
+	if !gpu_init() do return false
 
 	batch_init(&state.batch, allocator)
 	batch_init(&state.cache.batch, allocator)
@@ -226,9 +224,7 @@ render_begin :: proc(scene: bool) {
 		f32(background.b) / 255,
 		f32(background.a) / 255,
 	)
-	if scene {
-		scene_push()
-	}
+	if scene do scene_push()
 }
 
 // Once a frame before anything draws: budgets, caches and layout.
@@ -266,9 +262,7 @@ frame_begin :: proc() {
 		sweep_start()
 	}
 
-	if state.sweep_index >= 0 {
-		sweep_step()
-	}
+	if state.sweep_index >= 0 do sweep_step()
 
 	{
 		prof.zone("shape cache trim")
@@ -293,9 +287,7 @@ frame_begin :: proc() {
 
 // The scene with its labels and highlights, drawn at the next flush.
 scene_push :: proc() {
-	if !scene_reuse() {
-		scene_build()
-	}
+	if !scene_reuse() do scene_build()
 
 	state.cache.pending = true
 	lives_update()
@@ -303,9 +295,7 @@ scene_push :: proc() {
 	device_h := f32(i32(state.css_h * state.pixel_ratio + 0.5))
 	draw_labels({0, 0, device_w, device_h})
 
-	if .Hide_Highlights not_in state.options {
-		draw_highlights()
-	}
+	if .Hide_Highlights not_in state.options do draw_highlights()
 
 	state.previous_camera = state.camera
 }
@@ -349,9 +339,8 @@ draw_mark :: proc() -> (mark: u64, settled: bool) {
 	cache := &state.cache
 	mark = hash.fnv64a(slice.to_bytes(cache.refs[:]), mark)
 	for ref in cache.refs {
-		if ref.entry < 0 {
-			continue
-		}
+		if ref.entry < 0 do continue
+
 		entry := &state.lives.entries[ref.entry]
 		words := [5]u64 {
 			u64(entry.gen),
@@ -372,7 +361,8 @@ draw_mark :: proc() -> (mark: u64, settled: bool) {
 		u64(state.cache.pending),
 	}
 	mark = hash.fnv64a(mem.ptr_to_bytes(&words), mark)
-	return
+
+	return mark, settled
 }
 
 scene_margin :: proc() -> f32 {
@@ -385,9 +375,7 @@ scene_margin :: proc() -> f32 {
 	moved_y := abs(state.camera.y - state.previous_camera.y) * device_scale
 	too_far_x := moved_x * 4 > f64(state.css_w * state.pixel_ratio * SCENE_MARGIN)
 	too_far_y := moved_y * 4 > f64(state.css_h * state.pixel_ratio * SCENE_MARGIN)
-	if too_far_x || too_far_y {
-		return 0
-	}
+	if too_far_x || too_far_y do return 0
 
 	return SCENE_MARGIN
 }
@@ -474,15 +462,11 @@ scene_reuse :: proc() -> bool {
 		return false
 	}
 
-	if !cache.final {
-		return false
-	}
+	if !cache.final do return false
 
 	reuse_transform := [4]f32{1, 0, 0, 0}
 	if state.camera != cache.camera {
-		if !state.moving {
-			return false
-		}
+		if !state.moving do return false
 
 		if state.camera.zoom != cache.camera.zoom {
 			return false
@@ -533,9 +517,7 @@ scene_touch :: proc() {
 		}
 	}
 
-	if len(live_textures) > 0 {
-		touch_textures(live_textures[:])
-	}
+	if len(live_textures) > 0 do touch_textures(live_textures[:])
 }
 
 touch_textures :: proc(textures: []u32) {
@@ -597,18 +579,14 @@ scene_draw :: proc(w, h: f32) {
 			ref_index += 1
 		}
 
-		if skip {
-			continue
-		}
+		if skip do continue
 
 		gpu_commands({command})
 	}
 
 	for ; ref_index < len(cache.refs); ref_index += 1 {
 		ref := &cache.refs[ref_index]
-		if ref.entry < 0 {
-			continue
-		}
+		if ref.entry < 0 do continue
 
 		live_entry := &state.lives.entries[ref.entry]
 		gpu_draw_buffer(live_entry.buffer, ref.transform, live_entry.commands[:])
@@ -656,9 +634,7 @@ frame_end :: proc() -> bool {
 // retry the next time they are drawn, fonts right away.
 retry_failed_resources :: proc() {
 	for &image in state.images.list {
-		if image.state == .Failed {
-			image.state = .Idle
-		}
+		if image.state == .Failed do image.state = .Idle
 	}
 
 	fonts_retry_failed()
@@ -675,7 +651,8 @@ frame_flush :: proc() {
 	color_atlas_render(&state.color_atlas)
 	dui.sched_unit_end(sched)
 
-	if preview_count := len(state.preview.batch.instances); preview_count > 0 {
+	preview_count := len(state.preview.batch.instances)
+	if preview_count > 0 {
 		dui.sched_unit_begin(sched, unit_pics)
 		previews_flush()
 		dui.sched_unit_end(sched, preview_count >> 6)
@@ -743,18 +720,14 @@ sweep_start :: proc() {
 }
 
 sweep_restart :: proc() {
-	if state.sweep_index < 0 {
-		return
-	}
+	if state.sweep_index < 0 do return
 
 	state.sweep_index = -1
 	state.sweep = true
 }
 
 sweep_mark :: proc(frame: ^Frame) {
-	if state.sweep_index < 0 {
-		return
-	}
+	if state.sweep_index < 0 do return
 
 	for &node in frame.nodes {
 		if node.image >= 0 {
@@ -785,9 +758,9 @@ sweep_step :: proc() {
 
 	state.sweep_index = -1
 
-	for &image, image_index in state.images.list {
-		if !state.image_used[image_index] && image.src != "" {
-			image_release(image_index)
+	for &image, i in state.images.list {
+		if !state.image_used[i] && image.src != "" {
+			image_release(i)
 		}
 	}
 

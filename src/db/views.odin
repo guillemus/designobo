@@ -43,9 +43,7 @@ head_stmt: ^Stmt
 
 @(private)
 views_open :: proc() -> bool {
-	if views_tried {
-		return views_conn != nil
-	}
+	if views_tried do return views_conn != nil
 
 	views_tried = true
 	if db_file == "" || db_file == ":memory:" {
@@ -93,19 +91,13 @@ views_open :: proc() -> bool {
 
 @(private)
 views_close :: proc() {
-	if view_stmt != nil {
-		sqlite3_finalize(view_stmt)
-	}
+	if view_stmt != nil do sqlite3_finalize(view_stmt)
 	view_stmt = nil
 
-	if head_stmt != nil {
-		sqlite3_finalize(head_stmt)
-	}
+	if head_stmt != nil do sqlite3_finalize(head_stmt)
 	head_stmt = nil
 
-	if views_conn != nil {
-		sqlite3_close(views_conn)
-	}
+	if views_conn != nil do sqlite3_close(views_conn)
 	views_conn = nil
 
 	views_tried = false
@@ -114,13 +106,9 @@ views_close :: proc() {
 
 @(private = "file")
 views_link :: proc() -> bool {
-	if !views_open() {
-		return false
-	}
+	if !views_open() do return false
 
-	if views_linked {
-		return true
-	}
+	if views_linked do return true
 
 	prune :: `
 		DELETE FROM frame_views
@@ -143,24 +131,16 @@ get_view :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
 		FROM frame_views
 		WHERE frame = ?`
 
-	if !views_open() {
-		return {}, false
-	}
+	if !views_open() do return {}, false
 
-	if view_stmt == nil {
-		view_stmt = prepare_on(views_conn, query)
-	}
+	if view_stmt == nil do view_stmt = prepare_on(views_conn, query)
 
 	stmt := view_stmt
-	if stmt == nil {
-		return {}, false
-	}
+	if stmt == nil do return {}, false
 
 	sqlite3_reset(stmt)
 	bind(stmt, frame)
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return {}, false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
 
 	deps := deps_of(col_bytes(stmt, 3), allocator)
 
@@ -183,25 +163,17 @@ get_view_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator
 		FROM frame_views
 		WHERE frame = ?`
 
-	if !views_open() {
-		return {}, false
-	}
+	if !views_open() do return {}, false
 
-	if head_stmt == nil {
-		head_stmt = prepare_on(views_conn, query)
-	}
+	if head_stmt == nil do head_stmt = prepare_on(views_conn, query)
 
 	stmt := head_stmt
-	if stmt == nil {
-		return {}, false
-	}
+	if stmt == nil do return {}, false
 
 	sqlite3_reset(stmt)
 	defer sqlite3_reset(stmt)
 	bind(stmt, frame)
-	if sqlite3_step(stmt) != SQLITE_ROW {
-		return {}, false
-	}
+	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
 
 	view := View {
 		frame   = frame,
@@ -212,9 +184,7 @@ get_view_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator
 	}
 
 	bytes, ok := blob_head(views_conn, "frame_views", "bytes", frame, max_bytes, allocator)
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	view.bytes = bytes
 	return view, true
@@ -229,9 +199,7 @@ deps_of :: proc(raw: []u8, allocator := context.allocator) -> [][2]i64 {
 }
 
 view_done :: proc() {
-	if view_stmt != nil {
-		sqlite3_reset(view_stmt)
-	}
+	if view_stmt != nil do sqlite3_reset(view_stmt)
 }
 
 put_views :: proc(views: []View, cards: []Card_Row) {
@@ -245,20 +213,16 @@ put_views :: proc(views: []View, cards: []Card_Row) {
 		WHERE EXISTS (SELECT 1 FROM lib.frames WHERE id = ?)`
 
 	nothing_to_put := len(views) == 0 && len(cards) == 0
-	if nothing_to_put || !views_link() {
-		return
-	}
+	if nothing_to_put || !views_link() do return
 
 	view_insert := prepare_on(views_conn, query)
-	if view_insert == nil {
-		return
-	}
+	if view_insert == nil do return
+
 	defer sqlite3_finalize(view_insert)
 
 	card_insert := prepare_on(views_conn, card_query)
-	if card_insert == nil {
-		return
-	}
+	if card_insert == nil do return
+
 	defer sqlite3_finalize(card_insert)
 
 	exec_on(views_conn, `BEGIN`)
@@ -279,9 +243,7 @@ put_views :: proc(views: []View, cards: []Card_Row) {
 		)
 		sqlite3_step(view_insert)
 
-		if view.card == nil {
-			continue
-		}
+		if view.card == nil do continue
 
 		sqlite3_reset(card_insert)
 		bind(
@@ -335,18 +297,15 @@ get_cards :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Car
 	frame_ids_json := strings.builder_make(0, len(frames) * 8, context.temp_allocator)
 	strings.write_byte(&frame_ids_json, '[')
 	for frame_id, i in frames {
-		if i > 0 {
-			strings.write_byte(&frame_ids_json, ',')
-		}
+		if i > 0 do strings.write_byte(&frame_ids_json, ',')
 
 		strings.write_i64(&frame_ids_json, frame_id)
 	}
 	strings.write_byte(&frame_ids_json, ']')
 
 	stmt := prepare_on(views_conn, query)
-	if stmt == nil {
-		return cards
-	}
+	if stmt == nil do return cards
+
 	defer sqlite3_finalize(stmt)
 
 	bind(stmt, strings.to_string(frame_ids_json))

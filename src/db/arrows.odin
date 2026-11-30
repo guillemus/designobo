@@ -47,14 +47,10 @@ get_arrow :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
 		WHERE id = ?`
 
 	page, ok := one_int(query, id)
-	if !ok {
-		return {}, false
-	}
+	if !ok do return {}, false
 
 	for arrow in list_arrows(page, allocator) {
-		if arrow.id == id {
-			return arrow, true
-		}
+		if arrow.id == id do return arrow, true
 	}
 
 	return {}, false
