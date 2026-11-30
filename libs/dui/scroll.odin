@@ -1,7 +1,6 @@
 package dui
 
 import "base:runtime"
-import "core:math"
 
 Scroll_State :: struct {
 	offset:       Vec2,
@@ -28,13 +27,8 @@ Scroll_State :: struct {
 	page_axis:    int,
 	page_at:      f64,
 	self_focus:   bool,
-	stretch:      Vec2,
-	stretch_t:    f64,
 	arrows:       bool,
 	arrow_at:     f64,
-	spring_t:     f64,
-	let_go:       Vec2,
-	let_go_at:    u64,
 }
 
 Scroll_Keys :: enum u8 {
@@ -142,10 +136,6 @@ scroll_begin :: proc(
 			scroll_state.step_t = ui.time - SMOOTH_SCROLL_FIRST_STEP
 		}
 
-		if ui.host.platform == .Mac {
-			wheel = elastic_wheel(ui, scroll_state, wheel, horizontal)
-		}
-
 		if horizontal {
 			// A mirrored view starts at the right, so its offset grows leftwards.
 			wheel_x := wheel.x
@@ -170,107 +160,16 @@ scroll_begin :: proc(
 	scroll_step(ui, scroll_state)
 	auto_scroll(ui, id, scroll_state)
 	drag_thumb(ui, id, scroll_state)
-	elastic_spring(ui, scroll_state)
 	if !horizontal {
 		scroll_state.offset.x = 0
 		scroll_state.pending.x = 0
-		scroll_state.stretch.x = 0
 	}
 
-	ui.nodes[new_node_idx].scroll = scroll_state.offset + elastic_shown(scroll_state)
+	ui.nodes[new_node_idx].scroll = scroll_state.offset
 	if max_y := max_offset(scroll_state).y; max_y > 0 {
 		ui.nodes[new_node_idx].a11y.num = f64(clamp(scroll_state.offset.y / max_y, 0, 1) * 100)
 	}
 	return new_node_idx
-}
-
-// macOS rubber band: a wheel past either end stretches the content, ever less the farther it goes,
-// and it springs back once the gesture lets go.
-ELASTIC_RELEASE :: 0.12
-ELASTIC_TAU :: 0.09
-ELASTIC_PULL :: 0.55
-ELASTIC_MAX_JUMP :: 1.5
-
-@(private)
-elastic_wheel :: proc(ui: ^Context, scroll_state: ^Scroll_State, wheel: Vec2, horizontal: bool) -> Vec2 {
-	wheel := wheel
-	max_scroll := max_offset(scroll_state)
-	for axis in 0 ..= 1 {
-		if axis == 0 && !horizontal do continue
-
-		move := -wheel[axis]
-		stretch := &scroll_state.stretch[axis]
-		if stretch^ != 0 && (move > 0) != (stretch^ > 0) {
-			back := math.sign(move) * min(abs(move), abs(stretch^))
-			stretch^ += back
-			move -= back
-		}
-
-		target := scroll_state.offset[axis] + scroll_state.pending[axis] + move
-		past: f32
-		if target < 0 {
-			past = target
-		} else if target > max_scroll[axis] {
-			past = target - max_scroll[axis]
-		}
-		// A step far past the end at once is a wheel flood or a jump, not a finger: it just stops.
-		if abs(past) <= ELASTIC_MAX_JUMP * scroll_state.view[axis] {
-			stretch^ += past
-		}
-		move -= past
-		wheel[axis] = -move
-	}
-	scroll_state.stretch_t = ui.time
-	return wheel
-}
-
-@(private)
-elastic_spring :: proc(ui: ^Context, scroll_state: ^Scroll_State) {
-	if scroll_state.stretch == {} do return
-
-	release := scroll_state.stretch_t + ELASTIC_RELEASE
-	if ui.time < release {
-		wake(ui, release)
-		return
-	}
-
-	if scroll_state.spring_t < release {
-		scroll_state.spring_t = release
-		scroll_state.let_go = elastic_shown(scroll_state)
-		scroll_state.let_go_at = ui.frame
-	}
-
-	dt := ui.time - scroll_state.spring_t
-	scroll_state.spring_t = ui.time
-	if motion_speed(ui) <= 0 {
-		scroll_state.stretch = {}
-	} else {
-		scroll_state.stretch *= f32(math.exp(-dt / ELASTIC_TAU))
-		if abs(scroll_state.stretch.x) < 0.5 && abs(scroll_state.stretch.y) < 0.5 {
-			scroll_state.stretch = {}
-		}
-	}
-	ui.dirty = true
-}
-
-@(private)
-elastic_shown :: proc(scroll_state: ^Scroll_State) -> Vec2 {
-	shown: Vec2
-	for axis in 0 ..= 1 {
-		stretch := scroll_state.stretch[axis]
-		view := max(scroll_state.view[axis], 1)
-		shown[axis] = math.sign(stretch) * (1 - 1 / (abs(stretch) * ELASTIC_PULL / view + 1)) * view
-	}
-	return shown
-}
-
-// True in the frame a pull past the top of scroll area id is let go farther than threshold, as
-// pull-to-refresh wants.
-pulled :: proc(ui: ^Context, id: Id, threshold: f32 = 60) -> bool {
-	scroll_state := scroll_state(ui, id)
-	if scroll_state == nil do return false
-
-	return scroll_state.let_go_at == ui.frame && -scroll_state.let_go.y >= threshold
 }
 
 // Scrolls the scroll area id to offset, gliding unless reduced motion; it takes over from a glide
