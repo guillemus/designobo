@@ -435,6 +435,7 @@ dui_styles :: proc() -> dui.Styles {
 	styles.scrollbar.fade = 0
 	styles.scrollbar.on_hover = false
 	styles.scrollbar.smooth = 0.04
+	styles.scrollbar.gutter = .Overlay
 	return styles
 }
 

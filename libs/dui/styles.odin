@@ -398,6 +398,7 @@ Scrollbar_Style :: struct {
 	on_hover:           bool,
 	rounded:            bool,
 	smooth:             f32,
+	gutter:             Scrollbar_Gutter,
 }
 
 @(private)
