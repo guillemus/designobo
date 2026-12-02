@@ -118,7 +118,10 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	}
 
 	if config.hidden do flags += {.HIDDEN}
-	host.window = sdl.CreateWindow(config.title, size.x, size.y, flags)
+	// Set up hidden and shown at the end: SDL marks a window maximized when it resizes while
+	// visible and zoomed, then un-zooms it on the next hide and show (its zoom: toggles).
+	shown := .HIDDEN not_in flags
+	host.window = sdl.CreateWindow(config.title, size.x, size.y, flags + {.HIDDEN})
 	if host.window == nil {
 		fmt.eprintln("SDL_CreateWindow:", sdl.GetError())
 		return false
@@ -154,6 +157,7 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	when DUI_TEST do if script_args.hz > 0 do host.win.hz = script_args.hz
 	window_attach(&host.win, host.window, &host.ui)
 	if !window_gpu_open(&host.win, host_gpu_setup, host) do return false
+	if shown do _ = sdl.ShowWindow(host.window)
 
 	when DUI_TRACE do trace_open(host)
 	return true
