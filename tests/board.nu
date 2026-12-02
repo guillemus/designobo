@@ -179,7 +179,7 @@ has (cli board $page -o $"($out)/close.png") "apart: leave 120 or more" "board f
 cli move $near2 -right-of $near1
 let shown = cli board $page -o $"($out)/apart.png"
 lacks $shown "apart: leave" "and stops when move gives them room"
-has $shown $"share: [Open in Designobo]\(https://designobo.com/app/open?project=($project)&frames=" "board ends with the link to share"
+has $shown $"share: [Open in Designobo]\(designobo://projects/($project)?frames=" "board ends with the link to share"
 cli delete $"($near1),($near2)"
 
 let row2 = cli new-view $page $"($sign_in),($welcome)" -name "Left|Right" -caption "A caption as wide as the row" -x 100000 -y 0

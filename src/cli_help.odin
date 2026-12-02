@@ -42,7 +42,7 @@ Build screens from components. Every frame is one: another frame places it by na
 4. Check it: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
 5. Close your reply with a Markdown link to the frames you changed, which opens them in the
    app. It goes last, after any summary or next steps:
-   [Open in Designobo](https://designobo.com/app/open?project=PROJECT&frames=ID,ID)
+   [Open in Designobo](designobo://projects/PROJECT?frames=ID,ID)
 
 Make a component as a frame of its own, sized to one copy, and mark what changes between
 copies with data-prop. On a text it's text (label="Pay rent"); on any other layer it's a
