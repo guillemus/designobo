@@ -12,7 +12,7 @@ import "core:strings"
 import "libs:dui"
 
 // The editor's chrome, floating over the canvas: the top bar with the window's buttons, the
-// project and Focus/Full; the sidebar with its Layers and Pages tabs and the export card under it;
+// project and Focus/Full; the sidebar with its Pages and Layers tabs and the export card under it;
 // the tool rail beside the sidebar; the inspector on the right; the zoom in the bottom-right
 // corner. Hiding the sidebar moves the rail to the window's edge, and Focus leaves the top bar and
 // the zoom.
@@ -78,8 +78,8 @@ Rows_Key :: struct {
 }
 
 Sidebar_Tab :: enum u8 {
-	Layers,
 	Pages,
+	Layers,
 }
 
 Panels :: struct {
@@ -466,8 +466,8 @@ sidebar_head :: proc() {
 @(private = "file")
 sidebar_tab :: proc(tab: Sidebar_Tab) {
 	ctx := dui_host.ctx
-	name := "Layers"
-	if tab == .Pages do name = "Pages"
+	name := "Pages"
+	if tab == .Layers do name = "Layers"
 
 	id := dui.make_id(ctx, #location(), u64(tab))
 	result := dui.interact(ctx, id)

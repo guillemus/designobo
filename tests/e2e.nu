@@ -112,7 +112,7 @@ def --env session [] {
     $env.SESSION_DB = "tmp/e2e-session.db"
     let log = $"($out)/session-run.log"
     session-tool $log start e2e
-    session-tool $log do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@layer:Landing" status
+    session-tool $log do snapshot "hover:@Fidelity loop" "click:@Star Fidelity" "click:@project:Fidelity loop#1" idle "click:@tab:Layers" "click:@layer:Landing" status
     session-tool $log cli ls 3
     let missed_code = session-tool $log do "click:@nothing like this"
     let missed = if $missed_code == 0 {

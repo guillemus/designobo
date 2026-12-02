@@ -7,7 +7,7 @@ frame $page A 600 400
 let b = frame $page B 600 400
 cli write $b '<div data-name="Card" style="padding:24px;background:#eef"><p data-name="T1" style="margin:0;font:600 20px Inter,sans-serif">Hello</p></div>'
 open-project Fuzz
-steps "page:Page 1" fit click:@layer:B wait:100 key:cmd+c wait:100
+steps "page:Page 1" fit click:@tab:Layers click:@layer:B wait:100 key:cmd+c wait:100
 steps press:300,100 wait:100
 cli pages delete $page -force
 steps wait:600 key:cmd+v wait:500

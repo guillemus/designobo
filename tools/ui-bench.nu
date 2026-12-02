@@ -52,7 +52,7 @@ def main [bin: string, runs: int = 3] {
 
     let scenes = {
         dashboard: $"idle;(moves 120 100 800 700)"
-        editor: $"open:Fidelity loop;idle;click:@layer:Landing;wait:200;idle;(moves 120 100 600 200);(moves 120 100 700 1300)"
+        editor: $"open:Fidelity loop;idle;click:@tab:Layers;click:@layer:Landing;wait:200;idle;(moves 120 100 600 200);(moves 120 100 700 1300)"
         palette: $"idle;key:cmd+k;wait:200;type:fidelity;(moves 60 200 500 700)"
     }
     $scenes | columns | each {|name|
