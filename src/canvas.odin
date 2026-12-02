@@ -139,7 +139,7 @@ Canvas_Paint :: struct {
 canvas_paint: Canvas_Paint
 
 canvas_region :: proc() {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	top: f32 = TITLE_H
 
 	box := dui.Box {
@@ -159,13 +159,13 @@ canvas_region :: proc() {
 		width    = dui.fixed(platform.state.w),
 		height   = dui.fixed(platform.state.h),
 	}
-	dui.gpu_box(ctx, drawn, canvas_prepare, &canvas_paint)
-	canvas = dui.region(ctx, box)
+	dui.gpu_box(ui, drawn, canvas_prepare, &canvas_paint)
+	canvas = dui.region(ui, box)
 
 	// Keys go to the canvas whenever no dui control has them.
-	if ctx.focus == 0 && !dui_layer_open() {
-		dui.focus(ctx, canvas.id, prevent_scroll = true)
-		canvas.focused = ctx.focus == canvas.id
+	if ui.focus == 0 && !dui_layer_open() {
+		dui.focus(ui, canvas.id, prevent_scroll = true)
+		canvas.focused = ui.focus == canvas.id
 	}
 }
 
@@ -189,7 +189,8 @@ canvas_prepare :: proc(gpu: ^dui.Gpu_Region, paint: ^Canvas_Paint) -> (again: bo
 }
 
 canvas_mouse :: proc() -> [2]f32 {
-	return canvas.pointer + {canvas.rect.x, canvas.rect.y}
+	// Through dui, so every pointer move runs a frame: the canvas's hover follows the pointer.
+	return dui.pointer_pos(dui_host.ui)
 }
 
 canvas_down :: proc(button: dui.Mouse_Button) -> bool {
@@ -280,7 +281,7 @@ canvas_input :: proc() {
 		}
 		set_cursor(.Default)
 
-		cancel := dui.key_pressed(dui_host.ctx, .Escape)
+		cancel := dui.key_pressed(dui_host.ui, .Escape)
 		if canvas.went_up[.Left] || cancel {
 			for id, i in gesture.ids {
 				origin := gesture.origins[i]
@@ -669,7 +670,7 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 	if select_all do render.text_edit_select_all()
 	// Typed and composed text reaches the canvas while it has focus.
 	if canvas.id != 0 {
-		dui.focus(dui_host.ctx, canvas.id, prevent_scroll = true)
+		dui.focus(dui_host.ui, canvas.id, prevent_scroll = true)
 	}
 }
 
@@ -1173,7 +1174,7 @@ type_text :: proc(text: string) {
 }
 
 text_edit_keys :: proc() {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	text, selection, marked, caret := render.text_edit_ime()
 	composing := marked[0] != marked[1]
 	if canvas.focused && !dui_layer_open() && !composing {
@@ -1192,7 +1193,7 @@ text_edit_keys :: proc() {
 		marked    = marked,
 		caret     = {caret.x - canvas.rect.x, caret.y - canvas.rect.y, caret.w, caret.h},
 	}
-	for edit in dui.region_text_input(ctx, canvas, input) {
+	for edit in dui.region_text_input(ui, canvas, input) {
 		switch edit.kind {
 		case .Insert:
 			render.text_edit_select(edit.range[0], edit.range[1])
@@ -1210,7 +1211,7 @@ text_edit_keys :: proc() {
 	}
 
 	// Scripted runs keep the caret on, so idle settles and shots are the same each time.
-	if ctx.system.caret_blink == 0 || dui.scripted(ctx) {
+	if ui.system.caret_blink == 0 || dui.scripted(ui) {
 		render.text_edit_blink(true)
 		return
 	}
@@ -1303,7 +1304,7 @@ text_edit_key :: proc(event: ^dui.Event) -> bool {
 
 // The key pressed this frame that nothing took yet.
 canvas_key :: proc() -> ^dui.Event {
-	for &event in dui_host.ctx.events {
+	for &event in dui_host.ui.events {
 		if event.kind == .Key && !event.handled {
 			return &event
 		}

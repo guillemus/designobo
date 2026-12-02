@@ -13,7 +13,7 @@ Segmented :: struct {
 
 @(private)
 segments :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	labels: []string,
 	options: Segmented,
 	multi: bool,
@@ -140,13 +140,7 @@ segments :: proc(
 	return id, picked, moved
 }
 
-segmented :: proc(
-	ui: ^Context,
-	value: ^int,
-	labels: []string,
-	options: Segmented = {},
-	loc := #caller_location,
-) -> Result {
+segmented :: proc(ui: ^UI, value: ^int, labels: []string, options: Segmented = {}, loc := #caller_location) -> Result {
 	is_on :: proc(data: rawptr, idx: int) -> bool {
 		return (^int)(data)^ == idx
 	}
@@ -167,7 +161,7 @@ segmented :: proc(
 }
 
 segmented_multi :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	values: []bool,
 	labels: []string,
 	options: Segmented = {},

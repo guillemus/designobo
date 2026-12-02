@@ -153,7 +153,7 @@ fit_svg :: proc(rect: Rect, size: Vec2) -> Rect {
 	return dest
 }
 
-draw_svg :: proc(ui: ^Context, rect: Rect, markup: string, color: Color) {
+draw_svg :: proc(ui: ^UI, rect: Rect, markup: string, color: Color) {
 	size, ok := svg_size(markup)
 	if !ok do return
 
@@ -174,7 +174,7 @@ Svg_Options :: struct {
 	key:           u64,
 }
 
-svg :: proc(ui: ^Context, markup: string, options: Svg_Options = {}, loc := #caller_location) -> Result {
+svg :: proc(ui: ^UI, markup: string, options: Svg_Options = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	box := Box {
 		width  = options.width,

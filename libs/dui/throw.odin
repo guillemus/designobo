@@ -31,7 +31,7 @@ Throw_State :: struct {
 // release it glides on with the release velocity to a snap point, clamped to the first and last
 // (with paging, at most one snap from where it was caught). A press while it glides catches it where
 // it is. Returns true while it moves.
-throwable :: proc(ui: ^Context, id: Id, value: ^f32, options: Throw) -> bool {
+throwable :: proc(ui: ^UI, id: Id, value: ^f32, options: Throw) -> bool {
 	if len(options.snaps) == 0 do return false
 
 	throw, _ := get_state(ui, sub_id(id, THROW_TAG), Throw_State)
@@ -39,11 +39,12 @@ throwable :: proc(ui: ^Context, id: Id, value: ^f32, options: Throw) -> bool {
 	axis := 0
 	if options.vertical do axis = 1
 
-	pointer := ui.pointer.pos[axis]
 	low := options.snaps[0]
 	high := options.snaps[len(options.snaps) - 1]
 
 	held := ui.active == id && ui.pointer.down[.Left]
+	pointer: f32
+	if held || throw.held do pointer = pointer_pos(ui)[axis]
 	if held && !throw.held {
 		throw.held = true
 		throw.gliding = false
@@ -57,7 +58,7 @@ throwable :: proc(ui: ^Context, id: Id, value: ^f32, options: Throw) -> bool {
 		value^ = clamp(throw.from + pointer - throw.grab, low, high)
 
 		sample_idx := throw.count % len(throw.samples)
-		throw.samples[sample_idx] = {ui.pointer.pos, ui.time}
+		throw.samples[sample_idx] = {pointer_pos(ui), ui.time}
 		throw.count += 1
 	}
 

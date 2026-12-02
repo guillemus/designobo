@@ -31,7 +31,7 @@ Range_Draw :: struct {
 }
 
 @(private)
-range_draw :: proc(ui: ^Context, node: ^Node) {
+range_draw :: proc(ui: ^UI, node: ^Node) {
 	data := (^Range_Draw)(node.draw_data)
 	style := &data.style
 	rect := node_rect(node)
@@ -78,7 +78,7 @@ range_draw :: proc(ui: ^Context, node: ^Node) {
 
 // A slider with two thumbs that can't cross. Each thumb is its own Tab stop.
 range_slider :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	low, high: ^f32,
 	options: Range_Slider = {min = 0, max = 100, step = 1},
 	loc := #caller_location,
@@ -115,7 +115,8 @@ range_slider :: proc(
 	}
 
 	if !options.disabled {
-		pointer_x := ui.pointer.pos.x - result.rect.x - size / 2
+		pointer_x: f32
+		if ui.pointer.down[.Left] do pointer_x = pointer_pos(ui).x - result.rect.x - size / 2
 		if ui.pointer.pressed[.Left] {
 			for thumb_id, idx in thumb_ids {
 				if ui.active == thumb_id {

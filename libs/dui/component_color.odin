@@ -64,7 +64,7 @@ Color_Well_State :: struct {
 }
 
 @(private = "file")
-color_well_destroy :: proc(ui: ^Context, data: rawptr) {
+color_well_destroy :: proc(ui: ^UI, data: rawptr) {
 	well_state := (^Color_Well_State)(data)
 	strings.builder_destroy(&well_state.hex)
 }
@@ -199,7 +199,7 @@ percent_text :: proc(value: f32) -> string {
 
 // Normal slider keys: arrows step, Shift+arrows and Page keys jump, Home and End go to the ends.
 @(private = "file")
-bar_keys :: proc(ui: ^Context, channel: ^f32, step, page, lo, hi: f32) -> bool {
+bar_keys :: proc(ui: ^UI, channel: ^f32, step, page, lo, hi: f32) -> bool {
 	keys := struct {
 		step, page, lo, hi: f32,
 	}{step, page, lo, hi}
@@ -236,7 +236,7 @@ bar_keys :: proc(ui: ^Context, channel: ^f32, step, page, lo, hi: f32) -> bool {
 }
 
 @(private = "file")
-value_tip :: proc(ui: ^Context, id, target: Id, content: string) {
+value_tip :: proc(ui: ^UI, id, target: Id, content: string) {
 	style := &ui.styles.tooltip
 	tip_box := surface_layer_box(style.surface, fit(), .Tooltip, "")
 	tip_box.text = style.text
@@ -267,7 +267,7 @@ Bar :: struct {
 }
 
 @(private = "file")
-bar :: proc(ui: ^Context, id: Id, options: Bar) -> Result {
+bar :: proc(ui: ^UI, id: Id, options: Bar) -> Result {
 	result := interact(ui, id)
 	bar_idx := enter_node(
 		ui,
@@ -336,10 +336,10 @@ bar :: proc(ui: ^Context, id: Id, options: Bar) -> Result {
 }
 
 @(private = "file")
-pointer_fraction :: proc(ui: ^Context, rect: Rect, grab: Vec2 = {}) -> Vec2 {
+pointer_fraction :: proc(ui: ^UI, rect: Rect, grab: Vec2 = {}) -> Vec2 {
 	if rect.w <= 0 || rect.h <= 0 do return {}
 
-	pos := ui.pointer.pos - grab
+	pos := pointer_pos(ui) - grab
 
 	return {clamp((pos.x - rect.x) / rect.w, 0, 1), clamp((pos.y - rect.y) / rect.h, 0, 1)}
 }
@@ -359,7 +359,7 @@ editor_sync :: proc(state: ^Color_Editor_State, color: Color) {
 
 // The colour's area, hue and alpha bars and swatch row, for apps that build their own picker
 // panel. `changed` is set while editing, `committed` when a drag ends or a swatch is picked.
-color_editor :: proc(ui: ^Context, value: ^Color, options: Color_Editor = {}, loc := #caller_location) -> Result {
+color_editor :: proc(ui: ^UI, value: ^Color, options: Color_Editor = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	editor_state, _ := get_state(ui, sub_id(id, 0xc01), Color_Editor_State)
 
@@ -378,7 +378,7 @@ color_editor :: proc(ui: ^Context, value: ^Color, options: Color_Editor = {}, lo
 
 @(private = "file")
 color_editor_parts :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	id: Id,
 	state: ^Color_Editor_State,
 	value: ^Color,
@@ -410,7 +410,7 @@ color_editor_parts :: proc(
 					area_rect.x + state.saturation * area_rect.w,
 					area_rect.y + (1 - state.brightness) * area_rect.h,
 				}
-				state.grab = ui.pointer.pos - thumb
+				state.grab = pointer_pos(ui) - thumb
 			}
 		}
 		pointer_at := pointer_fraction(ui, area_rect, state.grab)
@@ -470,15 +470,7 @@ color_editor_parts :: proc(
 		},
 	)
 	// Both axes sit on the thumb, so a click on it keeps the colour.
-	channel :: proc(
-		ui: ^Context,
-		id: Id,
-		label: string,
-		amount: f32,
-		thumb_pos: Vec2,
-		fill: Color,
-		extra: Node_Flags,
-	) {
+	channel :: proc(ui: ^UI, id: Id, label: string, amount: f32, thumb_pos: Vec2, fill: Color, extra: Node_Flags) {
 		channel_idx := add_node(
 			ui,
 			id,
@@ -604,7 +596,7 @@ color_editor_parts :: proc(
 
 @(private = "file")
 swatch_row :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	id: Id,
 	state: ^Color_Editor_State,
 	value: ^Color,
@@ -665,7 +657,7 @@ swatch_row :: proc(
 
 // A button showing a colour; it opens a panel with a saturation and brightness area,
 // hue and alpha sliders, a hex field and swatches.
-color_well :: proc(ui: ^Context, value: ^Color, options: Color_Well = {}, loc := #caller_location) -> Result {
+color_well :: proc(ui: ^UI, value: ^Color, options: Color_Well = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	result := interact(ui, id)
 	well_state, _ := get_state(ui, sub_id(id, 0xc01), Color_Well_State, color_well_destroy)

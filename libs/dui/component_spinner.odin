@@ -17,7 +17,7 @@ SPINNER_STROKES :: 12
 
 // An indeterminate progress indicator like macOS's: twelve strokes fading behind a head that
 // steps around once a second. Screen readers get a busy progress bar.
-spinner :: proc(ui: ^Context, options: Spinner = {}, loc := #caller_location) -> Result {
+spinner :: proc(ui: ^UI, options: Spinner = {}, loc := #caller_location) -> Result {
 	size := options.size > 0 ? options.size : 16
 	color := options.color
 	if color == {} do color = ui.styles.muted.color
@@ -31,7 +31,7 @@ spinner :: proc(ui: ^Context, options: Spinner = {}, loc := #caller_location) ->
 		color: Color,
 		head:  f32,
 	}
-	draw :: proc(ui: ^Context, rect: Rect, paint: ^Paint) {
+	draw :: proc(ui: ^UI, rect: Rect, paint: ^Paint) {
 		center := Vec2{rect.x + rect.w / 2, rect.y + rect.h / 2}
 		radius := min(rect.w, rect.h) / 2
 		for stroke in 0 ..< SPINNER_STROKES {

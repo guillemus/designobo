@@ -102,7 +102,7 @@ List_State :: struct {
 }
 
 @(private)
-list_state_destroy :: proc(ui: ^Context, data: rawptr) {
+list_state_destroy :: proc(ui: ^UI, data: rawptr) {
 	state := (^List_State)(data)
 	delete(state.base)
 	strings.builder_destroy(&state.rename_buf)
@@ -117,7 +117,7 @@ list_index_of :: proc(list: ^List_Ctx, key: u64) -> int {
 }
 
 @(private)
-list_cursor :: proc(ui: ^Context, list: ^List_Ctx) -> int {
+list_cursor :: proc(ui: ^UI, list: ^List_Ctx) -> int {
 	for id, idx in list.ids {
 		if id == ui.focus do return idx
 	}
@@ -182,7 +182,7 @@ list_select_only :: proc(list: ^List_Ctx, idx: int) {
 }
 
 @(private)
-list_focus_row :: proc(ui: ^Context, list: ^List_Ctx, idx: int, keyboard: bool) {
+list_focus_row :: proc(ui: ^UI, list: ^List_Ctx, idx: int, keyboard: bool) {
 	set_focus(ui, list.ids[idx], keyboard)
 	ui.reveal = list.ids[idx]
 	ui.dirty = true
@@ -190,7 +190,7 @@ list_focus_row :: proc(ui: ^Context, list: ^List_Ctx, idx: int, keyboard: bool) 
 
 // Arrow, Home/End and typeahead moves for lists with unbuilt rows, which roving focus can't reach.
 @(private)
-list_nav :: proc(ui: ^Context, list: ^List_Ctx, cursor: int) -> Id {
+list_nav :: proc(ui: ^UI, list: ^List_Ctx, cursor: int) -> Id {
 	enabled := proc(list: ^List_Ctx, from, step: int) -> int {
 		idx := from
 		for idx >= 0 && idx < len(list.ids) {
@@ -246,9 +246,9 @@ list_nav :: proc(ui: ^Context, list: ^List_Ctx, cursor: int) -> Id {
 }
 
 @(private)
-list_page_target :: proc(ui: ^Context, list: ^List_Ctx, from, step: int) -> int {
-	view, has_view := ui.previous[list.id]
-	start, has_start := ui.previous[list.ids[from]]
+list_page_target :: proc(ui: ^UI, list: ^List_Ctx, from, step: int) -> int {
+	view, has_view := prev_get(ui, list.id)
+	start, has_start := prev_get(ui, list.ids[from])
 	if !has_view || !has_start {
 		return clamp(from + step * 10, 0, len(list.ids) - 1)
 	}
@@ -257,7 +257,7 @@ list_page_target :: proc(ui: ^Context, list: ^List_Ctx, from, step: int) -> int 
 	target := from
 	if step > 0 {
 		for idx in from + 1 ..< len(list.ids) {
-			row, ok := ui.previous[list.ids[idx]]
+			row, ok := prev_get(ui, list.ids[idx])
 			if !ok || row.rect.y - start.rect.y > page + 0.5 {
 				break
 			}
@@ -269,7 +269,7 @@ list_page_target :: proc(ui: ^Context, list: ^List_Ctx, from, step: int) -> int 
 		}
 	} else {
 		for idx := from - 1; idx >= 0; idx -= 1 {
-			row, ok := ui.previous[list.ids[idx]]
+			row, ok := prev_get(ui, list.ids[idx])
 			if !ok || start.rect.y - row.rect.y > page + 0.5 {
 				break
 			}
@@ -284,16 +284,16 @@ list_page_target :: proc(ui: ^Context, list: ^List_Ctx, from, step: int) -> int 
 }
 
 @(private)
-list_row_at :: proc(ui: ^Context, list: ^List_Ctx) -> int {
-	view, has_view := ui.previous[list.id]
+list_row_at :: proc(ui: ^UI, list: ^List_Ctx) -> int {
+	view, has_view := prev_get(ui, list.id)
 	if !has_view || len(list.ids) == 0 {
 		return -1
 	}
 
-	y := clamp(ui.pointer.pos.y, view.rect.y + 1, view.rect.y + view.rect.h - 1)
+	y := clamp(pointer_pos(ui).y, view.rect.y + 1, view.rect.y + view.rect.h - 1)
 	best := -1
 	for id, idx in list.ids {
-		row, ok := ui.previous[id]
+		row, ok := prev_get(ui, id)
 		if !ok do continue
 
 		if row.rect.y <= y {
@@ -306,12 +306,12 @@ list_row_at :: proc(ui: ^Context, list: ^List_Ctx) -> int {
 }
 
 @(private)
-list_on_scrollbar :: proc(ui: ^Context, list_id: Id) -> bool {
+list_on_scrollbar :: proc(ui: ^UI, list_id: Id) -> bool {
 	return pointer_over(ui, sub_id(list_id, SCROLLBAR_TAG)) || pointer_over(ui, sub_id(list_id, SCROLLBAR_TAG + 0x100))
 }
 
 @(private)
-list_keys :: proc(ui: ^Context, list: ^List_Ctx, cursor_at: int) {
+list_keys :: proc(ui: ^UI, list: ^List_Ctx, cursor_at: int) {
 	cursor := cursor_at
 	multi := list.multi
 	state := list.state
@@ -424,7 +424,7 @@ list_keys :: proc(ui: ^Context, list: ^List_Ctx, cursor_at: int) {
 }
 
 @(private)
-list_pointer :: proc(ui: ^Context, list: ^List_Ctx, cursor_before: int) {
+list_pointer :: proc(ui: ^UI, list: ^List_Ctx, cursor_before: int) {
 	multi := list.multi
 	state := list.state
 	press := &state.press
@@ -520,7 +520,7 @@ list_pointer :: proc(ui: ^Context, list: ^List_Ctx, cursor_before: int) {
 }
 
 @(private)
-list_track_single :: proc(ui: ^Context, list: ^List_Ctx) {
+list_track_single :: proc(ui: ^UI, list: ^List_Ctx) {
 	state := list.state
 	keyed := false
 	for key, idx in list.keys {
@@ -547,7 +547,7 @@ list_track_single :: proc(ui: ^Context, list: ^List_Ctx) {
 }
 
 @(private)
-list_after_delete :: proc(ui: ^Context, list: ^List_Ctx) {
+list_after_delete :: proc(ui: ^UI, list: ^List_Ctx) {
 	state := list.state
 	if !state.delete_pending do return
 
@@ -591,7 +591,7 @@ same_keys :: proc(first_keys, second_keys: []u64) -> bool {
 }
 
 @(private)
-list_rename_begin :: proc(ui: ^Context, list: ^List_Ctx, idx: int) {
+list_rename_begin :: proc(ui: ^UI, list: ^List_Ctx, idx: int) {
 	state := list.state
 	state.rename = true
 	state.rename_key = list.keys[idx]
@@ -604,7 +604,7 @@ list_rename_begin :: proc(ui: ^Context, list: ^List_Ctx, idx: int) {
 }
 
 @(private)
-list_rename_end :: proc(ui: ^Context, list: ^List_Ctx, commit, refocus: bool) {
+list_rename_end :: proc(ui: ^UI, list: ^List_Ctx, commit, refocus: bool) {
 	state := list.state
 	if !state.rename do return
 
@@ -624,7 +624,7 @@ list_rename_end :: proc(ui: ^Context, list: ^List_Ctx, commit, refocus: bool) {
 }
 
 @(private)
-list_rename_keys :: proc(ui: ^Context, list: ^List_Ctx, cursor: int) {
+list_rename_keys :: proc(ui: ^UI, list: ^List_Ctx, cursor: int) {
 	state := list.state
 	multi := list.multi
 	if !list.renamable || cursor < 0 || state.rename {

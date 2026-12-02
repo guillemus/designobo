@@ -189,7 +189,7 @@ Table_Ctx :: struct {
 }
 
 @(private)
-table_memory_destroy :: proc(ui: ^Context, data: rawptr) {
+table_memory_destroy :: proc(ui: ^UI, data: rawptr) {
 	memory := (^Table_Memory)(data)
 	strings.builder_destroy(&memory.edit)
 }
@@ -257,7 +257,7 @@ table_state_destroy :: proc(state: ^Table_State) {
 }
 
 @(private)
-table_sync_columns :: proc(ui: ^Context, state: ^Table_State, columns: []Column) {
+table_sync_columns :: proc(ui: ^UI, state: ^Table_State, columns: []Column) {
 	if len(state.order) == len(columns) && len(state.widths) == len(columns) {
 		return
 	}
@@ -382,13 +382,7 @@ table_set_cursor :: proc(table_ctx: ^Table_Ctx, row, column: int, extend: bool) 
 }
 
 @(require_results, deferred_in = table_end)
-table :: proc(
-	ui: ^Context,
-	state: ^Table_State,
-	columns: []Column,
-	options: Table = {},
-	loc := #caller_location,
-) -> bool {
+table :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Table = {}, loc := #caller_location) -> bool {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.table
@@ -434,7 +428,7 @@ table :: proc(
 
 	body_id := sub_id(id, TABLE_BODY_TAG)
 	table_ctx.view_w = table_ctx.total
-	previous, ok := ui.previous[id]
+	previous, ok := prev_get(ui, id)
 	if ok && previous.rect.w > 0 {
 		table_ctx.view_w = previous.rect.w
 	}
@@ -502,7 +496,7 @@ table :: proc(
 }
 
 // Iterates the rows to build: those in view, then the cursor row.
-table_rows :: proc(ui: ^Context) -> (int, bool) {
+table_rows :: proc(ui: ^UI) -> (int, bool) {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	count := len(table_ctx.options.keys)
 	if table_ctx.next_row <= min(table_ctx.last, count - 1) {
@@ -523,7 +517,7 @@ table_rows :: proc(ui: ^Context) -> (int, bool) {
 }
 
 // Iterates the columns of the current row to build, in display order.
-table_columns :: proc(ui: ^Context) -> (int, bool) {
+table_columns :: proc(ui: ^UI) -> (int, bool) {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	if table_ctx.next_col < len(table_ctx.visible) {
 		column := table_ctx.visible[table_ctx.next_col]
@@ -535,7 +529,7 @@ table_columns :: proc(ui: ^Context) -> (int, bool) {
 }
 
 @(private)
-table_header :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
+table_header :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	style := table_ctx.style
 	state := table_ctx.state
 	memory := table_ctx.memory
@@ -656,7 +650,7 @@ table_header :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
 
 	if memory.resize >= 0 {
 		if ui.pointer.down[.Left] {
-			width := max(column_min(table_ctx, memory.resize), memory.resize_w + ui.pointer.pos.x - memory.resize_x)
+			width := max(column_min(table_ctx, memory.resize), memory.resize_w + pointer_pos(ui).x - memory.resize_x)
 			if width != state.widths[memory.resize] {
 				state.widths[memory.resize] = width
 				ui.dirty = true
@@ -670,13 +664,13 @@ table_header :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
 
 	if memory.move >= 0 {
 		if ui.pointer.down[.Left] {
-			if abs(ui.pointer.pos.x - memory.move_x) >= TABLE_DRAG_THRESHOLD {
+			if abs(pointer_pos(ui).x - memory.move_x) >= TABLE_DRAG_THRESHOLD {
 				memory.moving = true
 				ui.cursor = .Grabbing
 			}
 		} else {
 			if memory.moving {
-				table_drop_column(ui, table_ctx, memory.move, ui.pointer.pos.x)
+				table_drop_column(ui, table_ctx, memory.move, pointer_pos(ui).x)
 			}
 
 			memory.move = -1
@@ -687,7 +681,7 @@ table_header :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
 }
 
 @(private)
-table_patch_control :: proc(ui: ^Context, id: Id, label: string) {
+table_patch_control :: proc(ui: ^UI, id: Id, label: string) {
 	node_idx := find_node_back(ui, id)
 	if node_idx >= 0 {
 		ui.nodes[node_idx].a11y.label = tclone(ui, label)
@@ -699,7 +693,7 @@ table_patch_control :: proc(ui: ^Context, id: Id, label: string) {
 }
 
 @(private)
-table_header_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, cell_x: f32) {
+table_header_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, cell_x: f32) {
 	style := table_ctx.style
 	state := table_ctx.state
 	memory := table_ctx.memory
@@ -715,7 +709,7 @@ table_header_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, cell
 
 	if handle.hovered && ui.pointer.pressed[.Left] && !spec.fixed {
 		memory.resize = column
-		memory.resize_x = ui.pointer.pos.x
+		memory.resize_x = pointer_pos(ui).x
 		memory.resize_w = state.widths[column]
 	}
 	if handle.double_clicked && !spec.fixed {
@@ -727,7 +721,7 @@ table_header_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, cell
 	if result.pressed && ui.pointer.pressed[.Left] && !handle.hovered {
 		if movable {
 			memory.move = column
-			memory.move_x = ui.pointer.pos.x
+			memory.move_x = pointer_pos(ui).x
 			memory.moving = false
 		}
 		if table_ctx.options.mode == .Rows {
@@ -763,7 +757,7 @@ table_header_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, cell
 		focus = {border = {1, 1, 1, 0}},
 	}
 	if moving {
-		cell_box.translate = {ui.pointer.pos.x - memory.move_x, 0}
+		cell_box.translate = {pointer_pos(ui).x - memory.move_x, 0}
 		cell_box.opacity = 0.8
 	}
 
@@ -847,7 +841,7 @@ table_header_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, cell
 }
 
 @(private)
-table_sort_set :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, descending: bool) {
+table_sort_set :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, descending: bool) {
 	clear(&table_ctx.state.sort)
 	append(&table_ctx.state.sort, Table_Sort{column, descending})
 	table_ctx.memory.reveal = true
@@ -855,7 +849,7 @@ table_sort_set :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, descend
 }
 
 @(private)
-table_sort_click :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, add: bool) {
+table_sort_click :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, add: bool) {
 	state := table_ctx.state
 	if add {
 		for &sort, sort_idx in state.sort {
@@ -884,7 +878,7 @@ table_sort_click :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, add: 
 }
 
 @(private)
-table_drop_column :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, pointer_x: f32) {
+table_drop_column :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, pointer_x: f32) {
 	state := table_ctx.state
 	from_pos := table_ctx.pos[column]
 	pinned_count := 0
@@ -897,7 +891,7 @@ table_drop_column :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, poin
 
 	to_pos := len(state.order)
 	for each, display in state.order {
-		previous := ui.previous[table_ctx.headers[each]] or_continue
+		previous := prev_get(ui, table_ctx.headers[each]) or_continue
 		if pointer_x < previous.rect.x + previous.rect.w / 2 {
 			to_pos = display
 			break
@@ -921,7 +915,7 @@ table_drop_column :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, poin
 }
 
 @(require_results, deferred_in_out = table_row_end)
-table_row :: proc(ui: ^Context, row: int, options: Table_Row = {}) -> bool {
+table_row :: proc(ui: ^UI, row: int, options: Table_Row = {}) -> bool {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	style := table_ctx.style
 	state := table_ctx.state
@@ -1100,14 +1094,14 @@ table_row :: proc(ui: ^Context, row: int, options: Table_Row = {}) -> bool {
 }
 
 @(private)
-table_row_end :: proc(ui: ^Context, row: int, options: Table_Row, ok: bool) {
+table_row_end :: proc(ui: ^UI, row: int, options: Table_Row, ok: bool) {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	if table_ctx.row_clip do leave(ui)
 	leave(ui)
 }
 
 @(private)
-table_toggle :: proc(ui: ^Context, table_ctx: ^Table_Ctx, key: u64, open: bool) {
+table_toggle :: proc(ui: ^UI, table_ctx: ^Table_Ctx, key: u64, open: bool) {
 	toggle_key(&table_ctx.state.expanded, key, open)
 	ui.dirty = true
 }
@@ -1127,7 +1121,7 @@ table_span_width :: proc(table_ctx: ^Table_Ctx, column, span: int) -> f32 {
 }
 
 @(require_results, deferred_in_out = table_cell_end)
-table_cell :: proc(ui: ^Context, column: int, text: string, options: Table_Cell = {}) -> bool {
+table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {}) -> bool {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	style := table_ctx.style
 	state := table_ctx.state
@@ -1301,7 +1295,7 @@ table_cell :: proc(ui: ^Context, column: int, text: string, options: Table_Cell 
 }
 
 @(private)
-table_cell_end :: proc(ui: ^Context, column: int, text: string, options: Table_Cell, ok: bool) {
+table_cell_end :: proc(ui: ^UI, column: int, text: string, options: Table_Cell, ok: bool) {
 	cell_idx := ui.stack[len(ui.stack) - 1]
 	leave(ui)
 	ui.last_id = ui.nodes[cell_idx].id
@@ -1309,7 +1303,7 @@ table_cell_end :: proc(ui: ^Context, column: int, text: string, options: Table_C
 }
 
 @(private)
-table_edit_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, text, label: string) {
+table_edit_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, text, label: string) {
 	memory := table_ctx.memory
 	state := table_ctx.state
 	if memory.edit_fresh {
@@ -1329,7 +1323,7 @@ table_edit_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, text, 
 	if !result.focused && ui.focus != result.id do return
 
 	row := table_ctx.row
-	commit :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int) {
+	commit :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int) {
 		state := table_ctx.state
 		edited := tclone(ui, strings.to_string(table_ctx.memory.edit))
 		state.edit = {state.cursor.row, column, edited}
@@ -1355,7 +1349,7 @@ table_edit_cell :: proc(ui: ^Context, table_ctx: ^Table_Ctx, column: int, text, 
 }
 
 @(private)
-table_row_click :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
+table_row_click :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	state := table_ctx.state
 	keys := table_ctx.options.keys
 	key := keys[table_ctx.click]
@@ -1388,7 +1382,7 @@ table_page :: proc(table_ctx: ^Table_Ctx) -> int {
 }
 
 @(private)
-table_row_keys :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
+table_row_keys :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	state := table_ctx.state
 	keys := table_ctx.options.keys
 	if len(keys) == 0 do return
@@ -1482,7 +1476,7 @@ table_row_keys :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
 }
 
 @(private)
-table_reveal_row :: proc(ui: ^Context, table_ctx: ^Table_Ctx, row: int) {
+table_reveal_row :: proc(ui: ^UI, table_ctx: ^Table_Ctx, row: int) {
 	scroll := scroll_state(ui, sub_id(table_ctx.id, TABLE_BODY_TAG))
 	if scroll == nil do return
 
@@ -1498,7 +1492,7 @@ table_reveal_row :: proc(ui: ^Context, table_ctx: ^Table_Ctx, row: int) {
 }
 
 @(private)
-table_cell_keys :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
+table_cell_keys :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	state := table_ctx.state
 	memory := table_ctx.memory
 	keys := table_ctx.options.keys
@@ -1646,15 +1640,15 @@ table_cell_keys :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
 // A drag past the body's edge extends the block to where the pointer would be had the content
 // not scrolled since the press, and scrolls that cell into view.
 @(private)
-table_drag_edge :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
+table_drag_edge :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	body_id := sub_id(table_ctx.id, TABLE_BODY_TAG)
-	body, found := ui.previous[body_id]
+	body, found := prev_get(ui, body_id)
 	scroll := scroll_state(ui, body_id)
 	keys := table_ctx.options.keys
 	if !found || scroll == nil || table_ctx.cursor_row < 0 || len(keys) == 0 do return
 
 	view := body.rect
-	pointer := ui.pointer.pos
+	pointer := pointer_pos(ui)
 	press := table_ctx.memory.press_scroll
 	row := table_ctx.cursor_row
 	column := table_ctx.state.cursor.column
@@ -1699,13 +1693,7 @@ table_drag_edge :: proc(ui: ^Context, table_ctx: ^Table_Ctx) {
 }
 
 @(private)
-table_end :: proc(
-	ui: ^Context,
-	state: ^Table_State,
-	columns: []Column,
-	options: Table,
-	loc: runtime.Source_Code_Location,
-) {
+table_end :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Table, loc: runtime.Source_Code_Location) {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	memory := table_ctx.memory
 	if options.mode == .Cells do pop(&ui.groups)

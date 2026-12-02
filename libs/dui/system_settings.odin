@@ -116,7 +116,7 @@ MORE_CONTRAST_TEXT :: 7
 @(private)
 MORE_CONTRAST_RING :: 4.8
 
-accent_color :: proc(ui: ^Context, dark: bool) -> (Color, bool) {
+accent_color :: proc(ui: ^UI, dark: bool) -> (Color, bool) {
 	if ui.system.accent == .App do return {}, false
 
 	accent_shade := ACCENT_LIGHT[ui.system.accent]
@@ -128,7 +128,7 @@ accent_color :: proc(ui: ^Context, dark: bool) -> (Color, bool) {
 }
 
 @(private)
-highlight_color :: proc(ui: ^Context, dark: bool, background: Color) -> (Color, bool) {
+highlight_color :: proc(ui: ^UI, dark: bool, background: Color) -> (Color, bool) {
 	pick := ui.system.highlight
 	if pick == .App do pick = ui.system.accent
 	if pick == .App do return {}, false
@@ -191,7 +191,7 @@ ensure_contrast :: proc(color, background: Color, ratio: f32) -> Color {
 }
 
 @(private)
-system_look_active :: proc(ui: ^Context) -> bool {
+system_look_active :: proc(ui: ^UI) -> bool {
 	system := ui.system
 	return system.accent != .App || system.highlight != .App || system.more_contrast || !ui.window_focused
 }
@@ -206,7 +206,7 @@ Look_Key :: struct {
 // Swaps the app's styles for ones adjusted to the OS settings for the frame; frame_end puts the
 // app's back unless the app replaced them meanwhile.
 @(private)
-system_look_begin :: proc(ui: ^Context) {
+system_look_begin :: proc(ui: ^UI) {
 	key := Look_Key{ui.system, ui.window_focused, ui.prefers_dark}
 	ui.look_snap = ui.frame > 1 && key != ui.look_key
 
@@ -222,7 +222,7 @@ system_look_begin :: proc(ui: ^Context) {
 
 // Before layout: an app that replaced its styles during the frame gets a rerun with them adapted.
 @(private)
-system_look_check :: proc(ui: ^Context) {
+system_look_check :: proc(ui: ^UI) {
 	if !ui.look_applied do return
 
 	if mem.compare_ptrs(&ui.styles, &ui.look_adapted, size_of(Styles)) != 0 {
@@ -232,7 +232,7 @@ system_look_check :: proc(ui: ^Context) {
 }
 
 @(private)
-system_look_end :: proc(ui: ^Context) {
+system_look_end :: proc(ui: ^UI) {
 	if !ui.look_applied do return
 
 	ui.look_applied = false
@@ -240,7 +240,7 @@ system_look_end :: proc(ui: ^Context) {
 }
 
 @(private)
-system_look :: proc(ui: ^Context, styles: ^Styles) {
+system_look :: proc(ui: ^UI, styles: ^Styles) {
 	background := styles.background
 	dark := color_luminance(background) < 0.2
 	focused := ui.window_focused
@@ -397,7 +397,7 @@ FORCED_DISTINCT :: 1.2
 
 // Fills that stood out from the window become outlined, so controls keep their shape.
 @(private)
-forced_colors_commands :: proc(ui: ^Context) {
+forced_colors_commands :: proc(ui: ^UI) {
 	background := ui.styles.background
 
 	for &command in ui.commands {
@@ -432,7 +432,7 @@ forced_colors_commands :: proc(ui: ^Context) {
 }
 
 // The OS double-click interval, or dui's default when the OS gives none.
-double_click_time :: proc(ui: ^Context) -> f64 {
+double_click_time :: proc(ui: ^UI) -> f64 {
 	if ui.system.double_click > 0 {
 		return ui.system.double_click
 	}
@@ -441,7 +441,7 @@ double_click_time :: proc(ui: ^Context) -> f64 {
 
 // Automatic means legacy, always-shown bars while a mouse is connected and the style's own
 // overlay behaviour otherwise.
-scrollbar_mode :: proc(ui: ^Context) -> Scrollbar_Mode {
+scrollbar_mode :: proc(ui: ^UI) -> Scrollbar_Mode {
 	if ui.system.scrollbars == .Automatic && ui.system.mouse {
 		return .Always
 	}

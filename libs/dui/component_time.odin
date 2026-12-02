@@ -32,7 +32,7 @@ TIME_SEGMENT_NAMES := [Time_Segment]string {
 
 // Hour and minute segments, plus AM/PM on a 12 hour clock, following the system's hour cycle.
 // Left and Right move between them, Up and Down step with wrap, digits fill a segment.
-time_field :: proc(ui: ^Context, value: ^Time_Of_Day, options: Time_Field = {}, loc := #caller_location) -> Result {
+time_field :: proc(ui: ^UI, value: ^Time_Of_Day, options: Time_Field = {}, loc := #caller_location) -> Result {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.field

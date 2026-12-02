@@ -254,7 +254,7 @@ find_node :: proc(host: ^Sdl_Host, spec: string) -> (A11y_Node, bool) {
 }
 
 @(private = "file")
-ui_index :: proc(ui: ^Context, id: Id) -> i32 {
+ui_index :: proc(ui: ^UI, id: Id) -> i32 {
 	if id == 0 do return -1
 
 	for node, node_idx in ui.nodes {
@@ -305,7 +305,7 @@ state_word :: proc(host: ^Sdl_Host, node: A11y_Node, word: string) -> (on: bool,
 		return node.orientation == .Vertical, true
 	case "hovered":
 		disabled := node_idx >= 0 && .Disabled in ui.nodes[node_idx].flags
-		return is_hovered(ui, node.id) && !disabled, true
+		return hover_shown(ui, node.id) && !disabled, true
 	case "held":
 		if press_shown(ui, node.id) do return true, true
 
@@ -1078,7 +1078,7 @@ has_ancestor :: proc(nodes: []A11y_Node, node: A11y_Node, roles: bit_set[Role]) 
 }
 
 @(private = "file")
-tab_reachable :: proc(ui: ^Context, id: Id) -> bool {
+tab_reachable :: proc(ui: ^UI, id: Id) -> bool {
 	candidates := tab_candidates(ui)
 	for entry in ui.focus_order {
 		if entry.id != id do continue

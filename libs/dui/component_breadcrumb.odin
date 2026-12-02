@@ -6,7 +6,7 @@ Breadcrumb :: struct {
 }
 
 // Draws a navigation trail whose last item is the current page. Returns the index of the link used, or -1.
-breadcrumb :: proc(ui: ^Context, items: []string, options: Breadcrumb = {}, loc := #caller_location) -> int {
+breadcrumb :: proc(ui: ^UI, items: []string, options: Breadcrumb = {}, loc := #caller_location) -> int {
 	id := make_id(ui, loc, options.key)
 	used := -1
 	if len(items) == 0 do return used
@@ -22,7 +22,7 @@ breadcrumb :: proc(ui: ^Context, items: []string, options: Breadcrumb = {}, loc 
 	}
 
 	collapse := false
-	previous, ok := ui.previous[id]
+	previous, ok := prev_get(ui, id)
 	if ok && len(items) > 2 {
 		rect := previous.rect
 		visible := min(rect.x + rect.w, previous.clip.x + previous.clip.w) - rect.x
@@ -33,7 +33,7 @@ breadcrumb :: proc(ui: ^Context, items: []string, options: Breadcrumb = {}, loc 
 	if options.label != "" do label = options.label
 	enter_node(ui, id, {dir = .Row, align = .Center, gap = gap, width = grow(), role = .Navigation, label = label})
 
-	slash :: proc(ui: ^Context, id: Id, item_idx: int) {
+	slash :: proc(ui: ^UI, id: Id, item_idx: int) {
 		slash_idx := add_node(ui, sub_id(id, u64(item_idx) + 0x5000), .Text, {text = ui.styles.muted}, {.Hidden_A11y})
 		set_text(ui, slash_idx, "/")
 	}

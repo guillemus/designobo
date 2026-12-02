@@ -151,9 +151,9 @@ color_picker :: proc() {
 		}
 	}
 
-	ctx := dui_host.ctx
-	id := dui.make_id(ctx, #location(), 0)
-	previous, has_rect := ctx.previous[id]
+	ui := dui_host.ui
+	id := dui.make_id(ui, #location(), 0)
+	previous, has_rect := dui.prev_get(ui, id)
 	keep := inspector_state.panel
 	if picker.target == .Theme_Var do keep = {}
 
@@ -194,7 +194,7 @@ color_picker :: proc() {
 		rect = {picker_x + PICKER_W, picker_y, 0, 0},
 		side = .Left,
 	}
-	dui.layer_begin(ctx, id, {anchor = anchor, keep_focus = true, box = panel})
+	dui.layer_begin(ui, id, {anchor = anchor, keep_focus = true, box = panel})
 	title_row := dui.Box {
 		width  = dui.grow(),
 		height = dui.fixed(20),
@@ -202,7 +202,7 @@ color_picker :: proc() {
 		align  = .Center,
 	}
 	custom := !picker_themed() || picker.tab == .Custom
-	if dui.row(ctx, title_row) {
+	if dui.row(ui, title_row) {
 		dk_label(
 			picker.title,
 			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
@@ -228,7 +228,7 @@ color_picker :: proc() {
 
 	if picker_themed() {
 		tab := int(picker.tab)
-		if dui.segmented(ctx, &tab, {"Theme", "Custom"}, dk_segments()).changed {
+		if dui.segmented(ui, &tab, {"Theme", "Custom"}, dk_segments()).changed {
 			picker.tab = Picker_Tab(tab)
 			picker.eyedropping = false
 		}
@@ -240,9 +240,9 @@ color_picker :: proc() {
 	} else {
 		picker_theme_list()
 	}
-	dui.layer_end(ctx)
+	dui.layer_end(ui)
 
-	if picker.dragging && !ctx.pointer.down[.Left] {
+	if picker.dragging && !ui.pointer.down[.Left] {
 		picker.dragging = false
 		picker_apply()
 	}
@@ -251,11 +251,11 @@ color_picker :: proc() {
 // A press outside the floating panel `id` this frame, outside `keep` too, and not the press
 // that opened it.
 panel_pressed_outside :: proc(id: dui.Id, opened_tick: u64, keep: Rect = {}) -> bool {
-	ctx := dui_host.ctx
-	previous, has_rect := ctx.previous[id]
-	mouse := ctx.pointer.pos
+	ui := dui_host.ui
+	previous, has_rect := dui.prev_get(ui, id)
+	mouse := dui.pointer_pos(ui)
 	return(
-		ctx.pointer.pressed[.Left] &&
+		ui.pointer.pressed[.Left] &&
 		has_rect &&
 		!dui.rect_contains(previous.rect, mouse) &&
 		!(keep.w > 0 && contains(keep, mouse)) &&
@@ -266,7 +266,7 @@ panel_pressed_outside :: proc(id: dui.Id, opened_tick: u64, keep: Rect = {}) -> 
 // Area, hue and alpha bars and the page's colours. Drags show live and apply when they end.
 @(private = "file")
 picker_editor :: proc() {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	layer_target := picker.target != .Theme_Var
 	swatches: []dui.Swatch
 	if layer_target && picker.page_count > 0 {
@@ -282,11 +282,11 @@ picker_editor :: proc() {
 		height      = PICKER_AREA_H,
 		alpha_label = "Opacity",
 	}
-	if !dui.color_editor(ctx, &picker.color, editor).changed {
+	if !dui.color_editor(ui, &picker.color, editor).changed {
 		return
 	}
 
-	if ctx.pointer.down[.Left] {
+	if ui.pointer.down[.Left] {
 		picker.dragging = true
 		picker_live()
 	} else {
@@ -306,7 +306,7 @@ picker_value_row :: proc() {
 		radius = theme.RADIUS_MD,
 		fill = theme.SURFACE_RAISED,
 	}
-	if dui.row(dui_host.ctx, row) {
+	if dui.row(dui_host.ui, row) {
 		dk_host(
 			{width = dui.fixed(16), height = dui.fixed(16)},
 			swatch_draw,

@@ -155,7 +155,7 @@ rich_next_rune :: proc(spans: []Span, span_idx: int, at: int, segment_end: int) 
 }
 
 layout_rich :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	spans: []Span,
 	base: Text_Style,
 	max_w: f32,
@@ -338,7 +338,7 @@ layout_rich :: proc(
 	return rich_layout
 }
 
-draw_rich :: proc(ui: ^Context, rich_layout: ^Rich_Layout, x, y, w: f32, align: Align, clip: Rect) {
+draw_rich :: proc(ui: ^UI, rich_layout: ^Rich_Layout, x, y, w: f32, align: Align, clip: Rect) {
 	for line in rich_layout.lines {
 		top := y + line.y
 		if top + line.h < clip.y || top > clip.y + clip.h {
@@ -371,7 +371,7 @@ draw_rich :: proc(ui: ^Context, rich_layout: ^Rich_Layout, x, y, w: f32, align: 
 	}
 }
 
-rich_text :: proc(ui: ^Context, spans: []Span, options: Text_Options = {}, loc := #caller_location) -> Result {
+rich_text :: proc(ui: ^UI, spans: []Span, options: Text_Options = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	if try_cull(ui, id, {width = options.width}) do return {id = id}
 
@@ -420,7 +420,7 @@ rich_text :: proc(ui: ^Context, spans: []Span, options: Text_Options = {}, loc :
 
 @(private)
 rich_bidi :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	rich_layout: ^Rich_Layout,
 	builder: ^Rich_Builder,
 	dir: Text_Dir,

@@ -46,7 +46,7 @@ script_pointer :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 		push_at(host, ev_button(host, pos, sdl.BUTTON_LEFT, true), STEP_GAP)
 
 	case "release":
-		pos := host.ui.pointer.pos
+		pos := host.ui.pointer.raw_pos
 		push_at(host, ev_button(host, pos, sdl.BUTTON_LEFT, false), STEP_GAP)
 
 	case "hold":
@@ -109,7 +109,7 @@ script_pointer :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 
 			ms, ms_ok := strconv.parse_f64(ms_text)
 			if !ms_ok do ms = 400
-			glide_eased(host, host.ui.pointer.pos, to_pos, ms)
+			glide_eased(host, host.ui.pointer.raw_pos, to_pos, ms)
 			break
 		}
 
@@ -220,7 +220,7 @@ script_pointer :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 		steps := max(int(ms / 1000 * RECORD_FPS), 1)
 		gap := STEP_GAP if steps == 1 else 1.0 / RECORD_FPS
 		for _ in 0 ..< steps {
-			push_at(host, ev_wheel(host, host.ui.pointer.pos, delta / f32(steps)), gap)
+			push_at(host, ev_wheel(host, host.ui.pointer.raw_pos, delta / f32(steps)), gap)
 		}
 
 	case "pan-end":
@@ -734,7 +734,7 @@ momentum_start :: proc(host: ^Sdl_Host, velocity: [2]f32) {
 	sdl.LockMutex(momentum.lock)
 	momentum.gen += 1
 	momentum.velocity = velocity
-	momentum.pos = host.ui.pointer.pos
+	momentum.pos = host.ui.pointer.raw_pos
 	momentum.window = sdl.GetWindowID(host.window)
 	momentum.running = true
 	gen := momentum.gen

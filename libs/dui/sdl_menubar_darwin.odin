@@ -468,7 +468,7 @@ menubar_forget :: proc(win: ^Window) {
 }
 
 @(private = "file")
-press :: proc(ui: ^Context, key: Key, mods: Mods = {.Cmd}) {
+press :: proc(ui: ^UI, key: Key, mods: Mods = {.Cmd}) {
 	input_key(ui, key, mods, true)
 	input_key(ui, key, mods, false)
 }

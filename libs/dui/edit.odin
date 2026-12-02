@@ -235,7 +235,7 @@ visual_line_bounds :: proc(text_layout: ^Text_Layout, head: int, upstream := fal
 
 MASK_CHAR :: "•"
 
-mask_text :: proc(ui: ^Context, text: string) -> string {
+mask_text :: proc(ui: ^UI, text: string) -> string {
 	builder := strings.builder_make(ui.temp)
 	for offset := 0; offset < len(text); offset = next_grapheme(text, offset) {
 		strings.write_string(&builder, MASK_CHAR)

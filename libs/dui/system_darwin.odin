@@ -429,3 +429,15 @@ shell_sync :: proc(win: ^Window) {
 reopen_reset :: proc() {
 	reopen_window = nil
 }
+
+// dui runs its own event loop, so nothing else drains what AppKit and AccessKit autorelease
+// while it handles events and draws a frame.
+@(private, deferred_out = frame_pool_drain)
+frame_pool :: proc() -> ^NS.AutoreleasePool {
+	return NS.AutoreleasePool.alloc()->init()
+}
+
+@(private)
+frame_pool_drain :: proc(pool: ^NS.AutoreleasePool) {
+	pool->drain()
+}

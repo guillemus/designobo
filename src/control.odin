@@ -166,7 +166,7 @@ control_poll :: proc() -> bool {
 	control.work_ms = 0
 	control.slowest = 0
 	control.running = true
-	dui.script_run(dui_host.ctx, asked)
+	dui.script_run(dui_host.ui, asked)
 	return true
 }
 
@@ -180,7 +180,7 @@ control_frame :: proc(work_ms: f64) {
 }
 
 // The steps ran out: the reply goes back, and the app waits for more.
-control_done :: proc(_: ^dui.Context, _: rawptr) {
+control_done :: proc(_: ^dui.UI, _: rawptr) {
 	if control.running {
 		control.running = false
 		tick_count := max(control.ticks, 1)

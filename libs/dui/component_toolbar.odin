@@ -56,7 +56,7 @@ Toolbar_Open :: struct {
 }
 
 @(private)
-toolbar_end :: proc(ui: ^Context, options: Toolbar, loc: runtime.Source_Code_Location) {
+toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location) {
 	open := ui.toolbar
 	state := open.state
 
@@ -116,7 +116,7 @@ toolbar_end :: proc(ui: ^Context, options: Toolbar, loc: runtime.Source_Code_Loc
 		}
 
 		if !is_item && len(open.overflow) == 0 {
-			fixed += ui.previous[child_id].rect.w + open.gap
+			fixed += prev_get(ui, child_id).rect.w + open.gap
 		}
 	}
 
@@ -128,7 +128,7 @@ toolbar_end :: proc(ui: ^Context, options: Toolbar, loc: runtime.Source_Code_Loc
 }
 
 @(require_results, deferred_in = toolbar_end)
-toolbar :: proc(ui: ^Context, options: Toolbar = {}, loc := #caller_location) -> bool {
+toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	state, _ := get_state(ui, sub_id(id, TOOLBAR_TAG), Toolbar_State)
 	style := &ui.styles.button
@@ -178,7 +178,7 @@ toolbar :: proc(ui: ^Context, options: Toolbar = {}, loc := #caller_location) ->
 		box.role = .Group
 	}
 
-	previous, ok := ui.previous[id]
+	previous, ok := prev_get(ui, id)
 	if ok && ui.toolbar == nil && !options.vertical && open.limit >= 0 {
 		right := min(previous.rect.x + previous.rect.w, previous.clip.x + previous.clip.w)
 		available := right - previous.rect.x - box.padding.left - box.padding.right - state.fixed
@@ -211,12 +211,12 @@ toolbar :: proc(ui: ^Context, options: Toolbar = {}, loc := #caller_location) ->
 }
 
 @(private)
-toolbar_native :: proc(ui: ^Context, options: Toolbar) -> bool {
+toolbar_native :: proc(ui: ^UI, options: Toolbar) -> bool {
 	return options.window && ui.app_menu.native_toolbar
 }
 
 @(private)
-toolbar_fits :: proc(ui: ^Context, id: Id, label: string) -> (int, bool) {
+toolbar_fits :: proc(ui: ^UI, id: Id, label: string) -> (int, bool) {
 	open := ui.toolbar
 	if open == nil do return -1, true
 
@@ -228,7 +228,7 @@ toolbar_fits :: proc(ui: ^Context, id: Id, label: string) -> (int, bool) {
 	}
 
 	width := state.widths[min(index, TOOLBAR_ITEMS - 1)]
-	previous, ok := ui.previous[id]
+	previous, ok := prev_get(ui, id)
 	if ok && previous.rect.w > 0 {
 		width = previous.rect.w
 	} else if width == 0 {
@@ -271,7 +271,7 @@ toolbar_sync :: proc(open: ^Toolbar_Open) {
 }
 
 @(private)
-toolbar_spill :: proc(ui: ^Context, item: Overflow_Item) {
+toolbar_spill :: proc(ui: ^UI, item: Overflow_Item) {
 	root := toolbar_root(ui.toolbar)
 	spilled := item
 	spilled.label = tclone(ui, item.label)
@@ -279,7 +279,7 @@ toolbar_spill :: proc(ui: ^Context, item: Overflow_Item) {
 }
 
 @(private)
-toolbar_picked :: proc(ui: ^Context, index: int) -> bool {
+toolbar_picked :: proc(ui: ^UI, index: int) -> bool {
 	root := toolbar_root(ui.toolbar)
 	if root.state.picked == index + 1 {
 		root.state.picked = 0
@@ -289,7 +289,7 @@ toolbar_picked :: proc(ui: ^Context, index: int) -> bool {
 	return false
 }
 
-toolbar_button :: proc(ui: ^Context, label: string, options: Toolbar_Item = {}, loc := #caller_location) -> bool {
+toolbar_button :: proc(ui: ^UI, label: string, options: Toolbar_Item = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	index, fits := toolbar_fits(ui, id, label)
 	if !fits {
@@ -308,7 +308,7 @@ toolbar_button :: proc(ui: ^Context, label: string, options: Toolbar_Item = {}, 
 }
 
 toolbar_toggle :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	label: string,
 	value: ^bool,
 	options: Toolbar_Item = {},
@@ -343,7 +343,7 @@ toolbar_toggle :: proc(
 	return false
 }
 
-toolbar_separator :: proc(ui: ^Context, loc := #caller_location) {
+toolbar_separator :: proc(ui: ^UI, loc := #caller_location) {
 	open := ui.toolbar
 	vertical := open != nil && toolbar_root(open).options.vertical
 	separator_width := fixed(1)
@@ -362,6 +362,6 @@ toolbar_separator :: proc(ui: ^Context, loc := #caller_location) {
 }
 
 @(private)
-measure_text :: proc(ui: ^Context, content: string, style: Text_Style) -> f32 {
+measure_text :: proc(ui: ^UI, content: string, style: Text_Style) -> f32 {
 	return layout_text(ui, content, merge_style(ui.styles.text, style), 0, ui.temp).width
 }

@@ -26,7 +26,7 @@ Icon_Draw :: struct {
 	color: Color,
 }
 
-draw_icon :: proc(ui: ^Context, icon: Icon, rect: Rect, color: Color) {
+draw_icon :: proc(ui: ^UI, icon: Icon, rect: Rect, color: Color) {
 	size := min(rect.w, rect.h)
 	origin_x := rect.x + (rect.w - size) / 2
 	origin_y := rect.y + (rect.h - size) / 2
@@ -202,7 +202,7 @@ draw_icon :: proc(ui: ^Context, icon: Icon, rect: Rect, color: Color) {
 }
 
 @(private)
-icon_node_draw :: proc(ui: ^Context, node: ^Node) {
+icon_node_draw :: proc(ui: ^UI, node: ^Node) {
 	icon_draw := (^Icon_Draw)(node.draw_data)
 
 	color := icon_draw.color
@@ -213,7 +213,7 @@ icon_node_draw :: proc(ui: ^Context, node: ^Node) {
 	draw_icon(ui, icon_draw.icon, node_rect(node), color)
 }
 
-icon :: proc(ui: ^Context, icon: Icon, size: f32 = 0, color: Color = {}, loc := #caller_location) {
+icon :: proc(ui: ^UI, icon: Icon, size: f32 = 0, color: Color = {}, loc := #caller_location) {
 	id := make_id(ui, loc)
 
 	size := size
@@ -235,7 +235,7 @@ icon :: proc(ui: ^Context, icon: Icon, size: f32 = 0, color: Color = {}, loc := 
 }
 
 @(private)
-icon_child :: proc(ui: ^Context, parent: Id, tag: u64, icon: Icon, size: f32, color: Color = {}) {
+icon_child :: proc(ui: ^UI, parent: Id, tag: u64, icon: Icon, size: f32, color: Color = {}) {
 	icon_box := Box {
 		width  = fixed(size),
 		height = fixed(size),
@@ -251,7 +251,7 @@ icon_child :: proc(ui: ^Context, parent: Id, tag: u64, icon: Icon, size: f32, co
 
 @(private)
 icon_source :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	parent: Id,
 	tag: u64,
 	icon: Icon,

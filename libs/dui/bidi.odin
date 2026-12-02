@@ -452,7 +452,7 @@ bidi_reorder :: proc(runs: []$T) {
 }
 
 @(private)
-shape_bidi :: proc(ui: ^Context, font: Font, size: f32, text: string, dir: Text_Dir) -> ^Shaped {
+shape_bidi :: proc(ui: ^UI, font: Font, size: f32, text: string, dir: Text_Dir) -> ^Shaped {
 	font_size_hash := mix(u64(font) + 7, u64(transmute(u32)size))
 	key := mix(mix(font_size_hash, hash_string(text)), 0xb1d1 + u64(dir)) ~ u64(len(text))
 	if cached, ok := ui.shapes[key]; ok {
@@ -497,7 +497,7 @@ shape_bidi :: proc(ui: ^Context, font: Font, size: f32, text: string, dir: Text_
 
 @(private)
 bidi_line :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	text_layout: ^Text_Layout,
 	line: ^Line,
 	para: string,

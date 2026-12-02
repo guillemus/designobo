@@ -32,7 +32,7 @@ Splitter_Draw :: struct {
 }
 
 @(private)
-splitter_draw :: proc(ui: ^Context, node: ^Node) {
+splitter_draw :: proc(ui: ^UI, node: ^Node) {
 	data := (^Splitter_Draw)(node.draw_data)
 	rect := node_rect(node)
 
@@ -50,7 +50,7 @@ splitter_draw :: proc(ui: ^Context, node: ^Node) {
 	}
 }
 
-splitter :: proc(ui: ^Context, size: ^f32, options: Splitter, loc := #caller_location) -> Result {
+splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	entered := ui.focus == id && options.collapsed != nil && key_pressed(ui, .Enter)
 	result := interact(ui, id)
@@ -96,15 +96,15 @@ splitter :: proc(ui: ^Context, size: ^f32, options: Splitter, loc := #caller_loc
 		if key_pressed(ui, .Escape) {
 			changed = set_size(size, options.collapsed, split.from, split.from_shut, min_size, max_size)
 			split.cancelled = true
-		} else if ui.pointer.moved {
-			delta := ui.pointer.pos - ui.pointer.press_pos
+		} else if pointer_moved(ui) {
+			delta := pointer_pos(ui) - ui.pointer.press_pos
 			moved := delta.x
 			if options.horizontal do moved = delta.y
 
 			if options.percent {
 				span: f32 = 0
 				if parent := current_node(ui); parent != nil {
-					previous := ui.previous[parent.id]
+					previous := prev_get(ui, parent.id)
 					span = previous.rect.w
 					if options.horizontal {
 						span = previous.rect.h

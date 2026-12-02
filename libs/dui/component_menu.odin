@@ -93,7 +93,7 @@ Native_Build :: struct {
 }
 
 @(private)
-native_add :: proc(ui: ^Context, item: Native_Item) {
+native_add :: proc(ui: ^UI, item: Native_Item) {
 	if !ui.native.request do return
 
 	allocator := arena_allocator(&ui.native_arena)
@@ -104,7 +104,7 @@ native_add :: proc(ui: ^Context, item: Native_Item) {
 }
 
 @(private)
-native_menu_begin :: proc(ui: ^Context, id, target: Id, by_key: bool) -> bool {
+native_menu_begin :: proc(ui: ^UI, id, target: Id, by_key: bool) -> bool {
 	if ui.native_pick[0] == id {
 		ui.native = {
 			menu = id,
@@ -117,7 +117,7 @@ native_menu_begin :: proc(ui: ^Context, id, target: Id, by_key: bool) -> bool {
 
 	point: Vec2
 	if ui.right_target == target {
-		point = ui.pointer.pos
+		point = pointer_pos(ui)
 	} else if by_key {
 		point = rect_center(rect_of(ui, target))
 	} else {
@@ -139,13 +139,13 @@ native_menu_begin :: proc(ui: ^Context, id, target: Id, by_key: bool) -> bool {
 }
 
 @(private)
-menu_state :: proc(ui: ^Context, id: Id) -> ^Menu_State {
+menu_state :: proc(ui: ^UI, id: Id) -> ^Menu_State {
 	menu_state, _ := get_state(ui, sub_id(id, MENU_TAG), Menu_State)
 	return menu_state
 }
 
 @(private)
-top_menu :: proc(ui: ^Context) -> ^Menu_State {
+top_menu :: proc(ui: ^UI) -> ^Menu_State {
 	if len(ui.menus) == 0 do return nil
 
 	return ui.menus[len(ui.menus) - 1]
@@ -153,7 +153,7 @@ top_menu :: proc(ui: ^Context) -> ^Menu_State {
 
 @(private)
 menu_layer_begin :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	menu_state: ^Menu_State,
 	layer_id: Id,
 	anchor: Anchor,
@@ -243,7 +243,7 @@ Menu_Exit :: enum u8 {
 }
 
 @(private)
-menu_layer_end :: proc(ui: ^Context, menu_state: ^Menu_State) -> Menu_Exit {
+menu_layer_end :: proc(ui: ^UI, menu_state: ^Menu_State) -> Menu_Exit {
 	layer_id := menu_state.layer
 
 	if ui.focus == layer_id {
@@ -321,7 +321,7 @@ menu_layer_end :: proc(ui: ^Context, menu_state: ^Menu_State) -> Menu_Exit {
 
 // Windows and Linux: the letter after & in an item label picks it, or cycles when several share it.
 @(private)
-menu_mnemonic_keys :: proc(ui: ^Context, menu_state: ^Menu_State) {
+menu_mnemonic_keys :: proc(ui: ^UI, menu_state: ^Menu_State) {
 	if ui.host.platform == .Mac || len(menu_state.mnemonics) == 0 {
 		return
 	}
@@ -367,7 +367,7 @@ menu_mnemonic_keys :: proc(ui: ^Context, menu_state: ^Menu_State) {
 }
 
 @(private)
-menu_mnemonic :: proc(ui: ^Context, label: string) -> (string, Key) {
+menu_mnemonic :: proc(ui: ^UI, label: string) -> (string, Key) {
 	if strings.index_byte(label, '&') < 0 do return label, .None
 
 	builder := strings.builder_make(ui.temp)
@@ -398,7 +398,7 @@ menu_mnemonic :: proc(ui: ^Context, label: string) -> (string, Key) {
 }
 
 @(private)
-menu_typeahead :: proc(ui: ^Context, layer_id: Id) {
+menu_typeahead :: proc(ui: ^UI, layer_id: Id) {
 	members := make([dynamic]Focus_Entry, 0, 16, ui.temp)
 	for entry in ui.focus_order {
 		if entry.group == layer_id do append(&members, entry)
@@ -436,7 +436,7 @@ in_triangle :: proc(p, a, b, c: Vec2) -> bool {
 }
 
 @(private)
-in_safe_triangle :: proc(ui: ^Context, menu_state: ^Menu_State) -> bool {
+in_safe_triangle :: proc(ui: ^UI, menu_state: ^Menu_State) -> bool {
 	if menu_state.sub == 0 || ui.time - menu_state.triangle_time > SAFE_TRIANGLE_TIME {
 		return false
 	}
@@ -452,17 +452,17 @@ in_safe_triangle :: proc(ui: ^Context, menu_state: ^Menu_State) -> bool {
 	top := Vec2{edge_x, submenu_rect.y - 8}
 	bottom := Vec2{edge_x, submenu_rect.y + submenu_rect.h + 8}
 
-	return in_triangle(ui.pointer.pos, menu_state.triangle_from, top, bottom)
+	return in_triangle(pointer_pos(ui), menu_state.triangle_from, top, bottom)
 }
 
 @(private)
-menu_hover :: proc(ui: ^Context, menu_state: ^Menu_State, id: Id, result: Result) -> bool {
+menu_hover :: proc(ui: ^UI, menu_state: ^Menu_State, id: Id, result: Result) -> bool {
 	if !result.hovered {
 		if menu_state.pending == id do menu_state.pending = 0
 		return false
 	}
 
-	if !ui.pointer.moved && menu_state.pending != id {
+	if !pointer_moved(ui) && menu_state.pending != id {
 		return false
 	}
 
@@ -527,7 +527,7 @@ Menu_Item_Open :: struct {
 
 @(private)
 menu_item_open :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	id: Id,
 	label: string,
 	options: Menu_Item,
@@ -614,7 +614,7 @@ Menu_Tick_Draw :: struct {
 }
 
 @(private)
-menu_tick_draw :: proc(ui: ^Context, node: ^Node) {
+menu_tick_draw :: proc(ui: ^UI, node: ^Node) {
 	tick := (^Menu_Tick_Draw)(node.draw_data)
 	color := tick.color
 	if color.a == 0 {
@@ -625,7 +625,7 @@ menu_tick_draw :: proc(ui: ^Context, node: ^Node) {
 }
 
 @(private)
-menu_tick :: proc(ui: ^Context, parent: Id, tag: u64, style: ^Menu_Style, color: Color) {
+menu_tick :: proc(ui: ^UI, parent: Id, tag: u64, style: ^Menu_Style, color: Color) {
 	if style.tick_svg == "" {
 		icon_child(ui, parent, tag, .Check, style.icon_size, color)
 		return
@@ -646,7 +646,7 @@ menu_tick :: proc(ui: ^Context, parent: Id, tag: u64, style: ^Menu_Style, color:
 }
 
 @(private)
-menu_item_label :: proc(ui: ^Context, item: ^Menu_Item_Open) {
+menu_item_label :: proc(ui: ^UI, item: ^Menu_Item_Open) {
 	if item.placed do return
 
 	item.placed = true
@@ -656,7 +656,7 @@ menu_item_label :: proc(ui: ^Context, item: ^Menu_Item_Open) {
 }
 
 @(private)
-menu_item_close :: proc(ui: ^Context, item: ^Menu_Item_Open) {
+menu_item_close :: proc(ui: ^UI, item: ^Menu_Item_Open) {
 	style := top_menu(ui).style
 	menu_item_label(ui, item)
 
@@ -685,7 +685,7 @@ menu_item_close :: proc(ui: ^Context, item: ^Menu_Item_Open) {
 
 @(private)
 menu_item_node :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	id: Id,
 	label: string,
 	options: Menu_Item,
@@ -706,7 +706,7 @@ menu_item_node :: proc(
 }
 
 @(private)
-menu_item_native :: proc(ui: ^Context, id: Id, label: string, options: Menu_Item) -> bool {
+menu_item_native :: proc(ui: ^UI, id: Id, label: string, options: Menu_Item) -> bool {
 	checked, has_checked := options.checked.?
 	native_item := Native_Item {
 		kind     = .Item,
@@ -727,7 +727,7 @@ menu_item_native :: proc(ui: ^Context, id: Id, label: string, options: Menu_Item
 }
 
 @(private)
-menu_item_pick :: proc(ui: ^Context, id: Id, options: Menu_Item, mnemonic := Key.None) -> (Result, bool) {
+menu_item_pick :: proc(ui: ^UI, id: Id, options: Menu_Item, mnemonic := Key.None) -> (Result, bool) {
 	menu_state := top_menu(ui)
 	assert(menu_state != nil, "dui: menu_item outside a menu")
 	if mnemonic != .None && !options.disabled && !options.unavailable {
@@ -744,7 +744,7 @@ menu_item_pick :: proc(ui: ^Context, id: Id, options: Menu_Item, mnemonic := Key
 
 	root := ui.menus[0]
 	if root.press && ui.pointer.released[.Left] && pointer_over(ui, id) && ui.active != id {
-		quick := ui.time - root.opened_at < MENU_RELEASE_GRACE && vlen(ui.pointer.pos - root.press_pos) < 4
+		quick := ui.time - root.opened_at < MENU_RELEASE_GRACE && vlen(pointer_pos(ui) - root.press_pos) < 4
 		result.clicked = !quick
 	}
 
@@ -766,7 +766,7 @@ menu_item_pick :: proc(ui: ^Context, id: Id, options: Menu_Item, mnemonic := Key
 	return result, false
 }
 
-menu_item :: proc(ui: ^Context, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
+menu_item :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	shown, mnemonic := menu_mnemonic(ui, label)
 	if ui.native.menu != 0 {
@@ -781,13 +781,13 @@ menu_item :: proc(ui: ^Context, label: string, options: Menu_Item = {}, loc := #
 }
 
 @(private)
-menu_item_tip :: proc(ui: ^Context, id: Id, options: Menu_Item) {
+menu_item_tip :: proc(ui: ^UI, id: Id, options: Menu_Item) {
 	if len(options.tip) > 0 {
 		tooltip(ui, options.tip, {key = u64(id)})
 	}
 }
 
-menu_item_begin :: proc(ui: ^Context, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
+menu_item_begin :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	shown, mnemonic := menu_mnemonic(ui, label)
 	item := new(Menu_Item_Open, ui.temp)
@@ -813,13 +813,13 @@ menu_item_begin :: proc(ui: ^Context, label: string, options: Menu_Item = {}, lo
 	return clicked
 }
 
-menu_item_text :: proc(ui: ^Context) {
+menu_item_text :: proc(ui: ^UI) {
 	item := ui.menu_item
 	assert(item != nil, "dui: menu_item_text outside menu_item_begin")
 	menu_item_label(ui, item)
 }
 
-menu_item_end :: proc(ui: ^Context) {
+menu_item_end :: proc(ui: ^UI) {
 	item := ui.menu_item
 	assert(item != nil, "dui: menu_item_end without menu_item_begin")
 	ui.menu_item = item.outer
@@ -834,13 +834,7 @@ menu_item_end :: proc(ui: ^Context) {
 	menu_item_tip(ui, item.id, item.options)
 }
 
-menu_check :: proc(
-	ui: ^Context,
-	label: string,
-	value: ^bool,
-	options: Menu_Item = {},
-	loc := #caller_location,
-) -> bool {
+menu_check :: proc(ui: ^UI, label: string, value: ^bool, options: Menu_Item = {}, loc := #caller_location) -> bool {
 	check_options := options
 	check_options.checked = value^
 	if menu_item(ui, label, check_options, loc) {
@@ -852,7 +846,7 @@ menu_check :: proc(
 }
 
 // Separators wait for the next item, so leading, trailing and repeated ones drop out.
-menu_separator :: proc(ui: ^Context, loc := #caller_location) {
+menu_separator :: proc(ui: ^UI, loc := #caller_location) {
 	id := make_id(ui, loc)
 	if ui.native.menu != 0 {
 		native_add(ui, {kind = .Separator})
@@ -864,7 +858,7 @@ menu_separator :: proc(ui: ^Context, loc := #caller_location) {
 }
 
 @(private)
-menu_flush_separator :: proc(ui: ^Context, menu_state: ^Menu_State) {
+menu_flush_separator :: proc(ui: ^UI, menu_state: ^Menu_State) {
 	menu_state.has_items = true
 	id := menu_state.separator
 	if id == 0 do return
@@ -895,7 +889,7 @@ menu_flush_separator :: proc(ui: ^Context, menu_state: ^Menu_State) {
 	leave(ui)
 }
 
-menu_label :: proc(ui: ^Context, label: string, loc := #caller_location) {
+menu_label :: proc(ui: ^UI, label: string, loc := #caller_location) {
 	id := make_id(ui, loc)
 	if ui.native.menu != 0 {
 		native_add(ui, {kind = .Label, label = label})
@@ -917,7 +911,7 @@ menu_label :: proc(ui: ^Context, label: string, loc := #caller_location) {
 }
 
 @(private)
-submenu_end :: proc(ui: ^Context, label: string, options: Menu_Item, loc: runtime.Source_Code_Location, ok: bool) {
+submenu_end :: proc(ui: ^UI, label: string, options: Menu_Item, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
 	if ui.native.menu != 0 {
@@ -946,7 +940,7 @@ submenu_end :: proc(ui: ^Context, label: string, options: Menu_Item, loc: runtim
 }
 
 @(require_results, deferred_in_out = submenu_end)
-submenu :: proc(ui: ^Context, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
+submenu :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
 	shown, _ := menu_mnemonic(ui, label)
 	if ui.native.menu != 0 {
 		id := make_id(ui, loc, options.key)
@@ -964,7 +958,7 @@ submenu :: proc(ui: ^Context, label: string, options: Menu_Item = {}, loc := #ca
 
 	if !options.disabled {
 		if result.hovered {
-			parent_menu.triangle_from = ui.pointer.pos
+			parent_menu.triangle_from = pointer_pos(ui)
 			parent_menu.triangle_time = ui.time
 		}
 
@@ -1028,7 +1022,7 @@ submenu :: proc(ui: ^Context, label: string, options: Menu_Item = {}, loc := #ca
 
 // Menus close when the window resizes or loses focus, or the content under them scrolls.
 @(private)
-dismiss_menus :: proc(ui: ^Context) {
+dismiss_menus :: proc(ui: ^UI) {
 	resized := ui.dismiss_size != {} && ui.dismiss_size != ui.size
 	blurred := ui.dismiss_focused && !ui.window_focused
 	ui.dismiss_size = ui.size
@@ -1043,14 +1037,14 @@ dismiss_menus :: proc(ui: ^Context) {
 }
 
 @(private)
-menu_style :: proc(ui: ^Context, options: Menu) -> ^Menu_Style {
+menu_style :: proc(ui: ^UI, options: Menu) -> ^Menu_Style {
 	if options.style != nil do return options.style
 
 	return &ui.styles.menu
 }
 
 @(private)
-find_node_back :: proc(ui: ^Context, id: Id) -> i32 {
+find_node_back :: proc(ui: ^UI, id: Id) -> i32 {
 	for node_idx := len(ui.nodes) - 1; node_idx >= 0; node_idx -= 1 {
 		if ui.nodes[node_idx].id == id do return i32(node_idx)
 	}
@@ -1059,7 +1053,7 @@ find_node_back :: proc(ui: ^Context, id: Id) -> i32 {
 }
 
 @(private)
-root_menu_end :: proc(ui: ^Context, menu_state: ^Menu_State) {
+root_menu_end :: proc(ui: ^UI, menu_state: ^Menu_State) {
 	exit := menu_layer_end(ui, menu_state)
 	if exit == .Close || exit == .Tab || ui.close_menus {
 		menu_state.open = false
@@ -1076,7 +1070,7 @@ root_menu_end :: proc(ui: ^Context, menu_state: ^Menu_State) {
 
 // Tab out of a menu moves on from the control that opened it, once the whole frame is known.
 @(private)
-menu_tab_out :: proc(ui: ^Context, menu_state: ^Menu_State) {
+menu_tab_out :: proc(ui: ^UI, menu_state: ^Menu_State) {
 	if ui.menu_tab == 0 do return
 
 	ui.menu_tab_from = ui.focus
@@ -1090,7 +1084,7 @@ menu_tab_out :: proc(ui: ^Context, menu_state: ^Menu_State) {
 }
 
 @(private)
-menu_tab_frame_end :: proc(ui: ^Context) {
+menu_tab_frame_end :: proc(ui: ^UI) {
 	step := ui.menu_tab
 	ui.menu_tab = 0
 	if step == 0 do return
@@ -1127,14 +1121,14 @@ menu_tab_frame_end :: proc(ui: ^Context) {
 }
 
 @(private)
-menu_end :: proc(ui: ^Context, trigger: Result, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
+menu_end :: proc(ui: ^UI, trigger: Result, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
 	root_menu_end(ui, top_menu(ui))
 }
 
 @(require_results, deferred_in_out = menu_end)
-menu :: proc(ui: ^Context, trigger: Result, options: Menu = {}, loc := #caller_location) -> bool {
+menu :: proc(ui: ^UI, trigger: Result, options: Menu = {}, loc := #caller_location) -> bool {
 	id := options.id
 	if id == 0 do id = make_id(ui, loc, options.key)
 
@@ -1153,7 +1147,7 @@ menu :: proc(ui: ^Context, trigger: Result, options: Menu = {}, loc := #caller_l
 		menu_state.from_end = false
 		menu_state.press = pointer_press && menu_state.open
 		menu_state.opened_at = ui.time
-		menu_state.press_pos = ui.pointer.pos
+		menu_state.press_pos = pointer_pos(ui)
 		ui.dirty = true
 	}
 
@@ -1215,7 +1209,7 @@ menu :: proc(ui: ^Context, trigger: Result, options: Menu = {}, loc := #caller_l
 }
 
 @(private)
-menu_show :: proc(ui: ^Context, id: Id) -> ^Menu_State {
+menu_show :: proc(ui: ^UI, id: Id) -> ^Menu_State {
 	menu_state := menu_state(ui, id)
 	if !menu_state.open {
 		menu_state.by_key = false
@@ -1231,21 +1225,21 @@ menu_show :: proc(ui: ^Context, id: Id) -> ^Menu_State {
 	return menu_state
 }
 
-open_menu :: proc(ui: ^Context, id: Id, anchor: Id = 0) {
+open_menu :: proc(ui: ^UI, id: Id, anchor: Id = 0) {
 	menu_show(ui, id).to = anchor
 }
 
-open_menu_at :: proc(ui: ^Context, id: Id, point: Vec2) {
+open_menu_at :: proc(ui: ^UI, id: Id, point: Vec2) {
 	menu_state := menu_show(ui, id)
 	menu_state.at_point = true
 	menu_state.point = point
 }
 
-open_menu_rect :: proc(ui: ^Context, id: Id, rect: Rect) {
+open_menu_rect :: proc(ui: ^UI, id: Id, rect: Rect) {
 	menu_show(ui, id).rect = rect
 }
 
-close_menu :: proc(ui: ^Context, id: Id) {
+close_menu :: proc(ui: ^UI, id: Id) {
 	menu_state := peek_state(ui, sub_id(id, MENU_TAG), Menu_State)
 	if menu_state != nil && menu_state.open {
 		menu_state.open = false
@@ -1254,7 +1248,7 @@ close_menu :: proc(ui: ^Context, id: Id) {
 	}
 }
 
-toggle_menu :: proc(ui: ^Context, id: Id, anchor: Id = 0) {
+toggle_menu :: proc(ui: ^UI, id: Id, anchor: Id = 0) {
 	if menu_open(ui, id) {
 		close_menu(ui, id)
 	} else {
@@ -1262,7 +1256,7 @@ toggle_menu :: proc(ui: ^Context, id: Id, anchor: Id = 0) {
 	}
 }
 
-menu_open :: proc(ui: ^Context, id: Id = 0) -> bool {
+menu_open :: proc(ui: ^UI, id: Id = 0) -> bool {
 	if id != 0 {
 		menu_state := peek_state(ui, sub_id(id, MENU_TAG), Menu_State)
 		if menu_state != nil && menu_state.open {
@@ -1279,7 +1273,7 @@ menu_open :: proc(ui: ^Context, id: Id = 0) -> bool {
 	return false
 }
 
-menu_button :: proc(ui: ^Context, label: string, options: Button = {}, loc := #caller_location) -> Result {
+menu_button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_location) -> Result {
 	button_options := options
 	if button_options.icon_right == .None && button_options.size != .Icon {
 		button_options.icon_right = .Chevron_Down
@@ -1289,7 +1283,7 @@ menu_button :: proc(ui: ^Context, label: string, options: Button = {}, loc := #c
 }
 
 @(private)
-context_menu_end :: proc(ui: ^Context, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
+context_menu_end :: proc(ui: ^UI, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
 	if ui.native.menu != 0 {
@@ -1305,7 +1299,7 @@ context_menu_end :: proc(ui: ^Context, options: Menu, loc: runtime.Source_Code_L
 }
 
 @(require_results, deferred_in_out = context_menu_end)
-context_menu :: proc(ui: ^Context, options: Menu = {}, loc := #caller_location) -> bool {
+context_menu :: proc(ui: ^UI, options: Menu = {}, loc := #caller_location) -> bool {
 	target := ui.last_id
 	id := options.id
 	if id == 0 do id = make_id(ui, loc, options.key)
@@ -1346,7 +1340,7 @@ context_menu :: proc(ui: ^Context, options: Menu = {}, loc := #caller_location) 
 	if target != 0 && ui.right_target == target {
 		menu_state.open = true
 		menu_state.by_key = false
-		menu_state.point = ui.pointer.pos
+		menu_state.point = pointer_pos(ui)
 		menu_state.sub = 0
 		ui.dirty = true
 	}
@@ -1389,7 +1383,7 @@ Menubar_State :: struct {
 }
 
 @(private)
-menubar_destroy :: proc(ui: ^Context, data: rawptr) {
+menubar_destroy :: proc(ui: ^UI, data: rawptr) {
 	menubar_state := (^Menubar_State)(data)
 	delete(menubar_state.triggers)
 	delete(menubar_state.current)
@@ -1397,7 +1391,7 @@ menubar_destroy :: proc(ui: ^Context, data: rawptr) {
 
 @(private)
 menubar_end_proc :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	box: Box,
 	style: ^Menubar_Style,
 	auto_hide: bool,
@@ -1450,7 +1444,7 @@ menubar_end_proc :: proc(
 // auto_hide: on Windows and Linux the bar stays hidden until Alt, F10 or an Alt+letter
 // mnemonic shows it with a menu open, and hides again when the menu closes.
 menubar :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	box: Box = {},
 	style: ^Menubar_Style = nil,
 	auto_hide := false,
@@ -1529,7 +1523,7 @@ menubar :: proc(
 }
 
 @(private)
-menubar_menu_end :: proc(ui: ^Context, label: string, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
+menubar_menu_end :: proc(ui: ^UI, label: string, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
 	if ui.native.keys {
@@ -1572,7 +1566,7 @@ menubar_menu_end :: proc(ui: ^Context, label: string, options: Menu, loc: runtim
 }
 
 @(require_results, deferred_in_out = menubar_menu_end)
-menubar_menu :: proc(ui: ^Context, label: string, options: Menu = {}, loc := #caller_location) -> bool {
+menubar_menu :: proc(ui: ^UI, label: string, options: Menu = {}, loc := #caller_location) -> bool {
 	bar := ui.menubar
 	assert(bar != nil, "dui: menubar_menu outside a menubar")
 
@@ -1604,7 +1598,7 @@ menubar_menu :: proc(ui: ^Context, label: string, options: Menu = {}, loc := #ca
 		ui.dirty = true
 	}
 
-	if result.hovered && ui.pointer.moved && bar.open != 0 && bar.open != id && !options.disabled {
+	if result.hovered && pointer_moved(ui) && bar.open != 0 && bar.open != id && !options.disabled {
 		bar.open = id
 		bar.by_key = false
 		set_focus(ui, id, false)
@@ -1707,7 +1701,7 @@ SHORTCUT_KEY_GLYPHS := [?][2]string {
 
 // A shortcut as macOS menus show it: modifiers in Control, Option, Shift, Command order, then
 // the key, with glyphs for named keys. Other platforms keep the app's text.
-shortcut_glyphs :: proc(ui: ^Context, shortcut: string) -> string {
+shortcut_glyphs :: proc(ui: ^UI, shortcut: string) -> string {
 	if ui.host.platform != .Mac do return shortcut
 
 	mods: Mods
@@ -1751,7 +1745,7 @@ shortcut_glyphs :: proc(ui: ^Context, shortcut: string) -> string {
 
 // A key press with a modifier or a function key that no widget took yet.
 @(private)
-menu_shortcut_pending :: proc(ui: ^Context) -> bool {
+menu_shortcut_pending :: proc(ui: ^UI) -> bool {
 	for event in ui.events {
 		if event.kind != .Key || event.handled {
 			continue
@@ -1768,7 +1762,7 @@ menu_shortcut_pending :: proc(ui: ^Context) -> bool {
 // Consumes a pending key press matching shortcut ("⌘N", "⇧⌘Z", "Ctrl+S", "F5"). While a text
 // field has focus its editing keys stay with it, as the Edit menu sends them to it.
 @(private)
-menu_shortcut_pressed :: proc(ui: ^Context, shortcut: string) -> bool {
+menu_shortcut_pressed :: proc(ui: ^UI, shortcut: string) -> bool {
 	mods, key, ok := parse_shortcut(shortcut)
 	if !ok do return false
 

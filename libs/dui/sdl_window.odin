@@ -11,7 +11,7 @@ import sdl "libs/sdl3"
 // drawing or a loop. dui.run uses it; apps with their own loop and renderer can too.
 Window :: struct {
 	window:          ^sdl.Window,
-	ui:              ^Context,
+	ui:              ^UI,
 	out:             ^Output,
 	fixed_prefs:     bool,
 	scale:           f32,
@@ -69,7 +69,7 @@ Window_Change :: enum u8 {
 
 Window_Changes :: bit_set[Window_Change;u8]
 
-window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^Context) {
+window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^UI) {
 	win.window = window
 	win.ui = ui
 	// Trackpad momentum comes as wheel events, and a click on an inactive window acts at once.
@@ -228,7 +228,7 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 
 	case .PINCH_UPDATE:
 		ui.mods = mods_of(sdl.GetModState())
-		input_zoom(ui, event.pinch.scale, ui.pointer.pos)
+		input_zoom(ui, event.pinch.scale, ui.pointer.raw_pos)
 
 	case .PINCH_END:
 		pinch_phase := Pinch_Phase.Ended
@@ -257,7 +257,7 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 
 	case .WINDOW_MOUSE_LEAVE:
 		ui.pointer.inside = false
-		ui.pointer.moved = true
+		ui.pointer.raw_moved = true
 
 	case .SYSTEM_THEME_CHANGED:
 		if !win.fixed_prefs do ui.prefers_dark = system_prefers_dark()
@@ -570,7 +570,7 @@ window_flush :: proc(win: ^Window) -> (again: bool) {
 		pick := menu_popup(win, out.menu)
 		input_menu_result(win.ui, pick)
 		if win.ui.pointer.down[.Right] {
-			input_pointer_button(win.ui, .Right, false, win.ui.pointer.pos)
+			input_pointer_button(win.ui, .Right, false, win.ui.pointer.raw_pos)
 		}
 		again = true
 	}
@@ -650,7 +650,7 @@ window_sync_secure :: proc(win: ^Window, out: ^Output) {
 
 // Fills the host's clipboard procs with the system clipboard (on macOS the general pasteboard):
 // text, HTML, file URLs, images and the change count. dui.run does this; apps with their own loop
-// call it before context_init.
+// call it before ui_init.
 window_clipboard :: proc(host: ^Host) {
 	host.clipboard_get = window_clipboard_get
 	host.clipboard_set = window_clipboard_set

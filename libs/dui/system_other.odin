@@ -100,3 +100,11 @@ Wheel_Note :: struct {
 wheel_note_take :: proc() -> (note: Wheel_Note, ok: bool) {
 	return
 }
+
+@(private, deferred_out = frame_pool_drain)
+frame_pool :: proc() -> rawptr {
+	return nil
+}
+
+@(private)
+frame_pool_drain :: proc(pool: rawptr) {}

@@ -357,6 +357,8 @@ Result :: struct {
 
 Region :: struct {
 	using result: Result,
+	// The pointer in the region's own coordinates. It follows the pointer while the region is
+	// hovered or holds a button.
 	pointer:      Vec2,
 	delta:        Vec2,
 	held:         [Mouse_Button]bool,

@@ -29,7 +29,7 @@ A11y_Actions :: bit_set[A11y_Action]
 
 // code is the key at the same place on a US keyboard, whatever the layout; it defaults to key.
 input_key :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	key: Key,
 	mods: Mods,
 	down := true,
@@ -74,7 +74,7 @@ input_key :: proc(
 	append(&ui.pending, key_event)
 }
 
-input_text :: proc(ui: ^Context, text: string) {
+input_text :: proc(ui: ^UI, text: string) {
 	if len(text) == 0 do return
 
 	if len(text) <= len(ui.last_key_text) {
@@ -94,7 +94,7 @@ input_text :: proc(ui: ^Context, text: string) {
 }
 
 // Text dropped on the window from another app, at pos.
-input_drop_text :: proc(ui: ^Context, text: string, pos: Vec2) {
+input_drop_text :: proc(ui: ^UI, text: string, pos: Vec2) {
 	if len(text) == 0 do return
 
 	text_start := len(ui.pending_text)
@@ -110,13 +110,13 @@ input_drop_text :: proc(ui: ^Context, text: string, pos: Vec2) {
 }
 
 // An OS drag is over the window at pos, or has left or dropped when over is false.
-input_drag_over :: proc(ui: ^Context, over: bool, pos: Vec2) {
+input_drag_over :: proc(ui: ^UI, over: bool, pos: Vec2) {
 	ui.drag_over = over
 	if over && pos != {} do ui.drag_over_pos = pos
 }
 
 // The IME's marked text, with the caret at byte cursor and selected bytes after it highlighted.
-input_compose :: proc(ui: ^Context, text: string, cursor: int, selected := 0) {
+input_compose :: proc(ui: ^UI, text: string, cursor: int, selected := 0) {
 	text_start := len(ui.pending_text)
 	append(&ui.pending_text, text)
 
@@ -130,17 +130,17 @@ input_compose :: proc(ui: ^Context, text: string, cursor: int, selected := 0) {
 	append(&ui.pending, compose_event)
 }
 
-input_pointer_move :: proc(ui: ^Context, pos: Vec2) {
-	if pos != ui.pointer.pos {
-		ui.pointer.moved = true
+input_pointer_move :: proc(ui: ^UI, pos: Vec2) {
+	if pos != ui.pointer.raw_pos {
+		ui.pointer.raw_moved = true
 		ui.pointer.typing = false
 	}
 
-	ui.pointer.pos = pos
+	ui.pointer.raw_pos = pos
 	ui.pointer.inside = true
 }
 
-input_pointer_button :: proc(ui: ^Context, button: Mouse_Button, down: bool, pos: Vec2) {
+input_pointer_button :: proc(ui: ^UI, button: Mouse_Button, down: bool, pos: Vec2) {
 	button := button
 	input_pointer_move(ui, pos)
 	pointer := &ui.pointer
@@ -188,7 +188,7 @@ input_pointer_button :: proc(ui: ^Context, button: Mouse_Button, down: bool, pos
 }
 
 // The system took the pointer away mid-press: buttons go up with no click and a drag ends without dropping.
-input_pointer_cancel :: proc(ui: ^Context) {
+input_pointer_cancel :: proc(ui: ^UI) {
 	pointer := &ui.pointer
 	for button in Mouse_Button {
 		if pointer.down[button] {
@@ -209,7 +209,7 @@ input_pointer_cancel :: proc(ui: ^Context) {
 
 // precise: delta is in pixels from a trackpad or Magic Mouse, which scroll areas follow as is;
 // otherwise it comes from mouse notches, which they glide through.
-input_wheel :: proc(ui: ^Context, delta: Vec2, pos: Vec2, precise := false) {
+input_wheel :: proc(ui: ^UI, delta: Vec2, pos: Vec2, precise := false) {
 	input_pointer_move(ui, pos)
 	delta := delta
 	if ui.host.platform != .Mac && .Ctrl in ui.mods {
@@ -223,7 +223,7 @@ input_wheel :: proc(ui: ^Context, delta: Vec2, pos: Vec2, precise := false) {
 	ui.pointer.wheel_precise = precise
 }
 
-input_zoom :: proc(ui: ^Context, scale: f32, pos: Vec2) {
+input_zoom :: proc(ui: ^UI, scale: f32, pos: Vec2) {
 	if scale <= 0 do return
 
 	input_pointer_move(ui, pos)
@@ -248,18 +248,18 @@ Pinch_Phase :: enum u8 {
 }
 
 // A cancelled pinch zooms back by all it zoomed since it began, so what it changed returns.
-input_pinch :: proc(ui: ^Context, phase: Pinch_Phase) {
+input_pinch :: proc(ui: ^UI, phase: Pinch_Phase) {
 	pointer := &ui.pointer
 	undo := pointer.pinch_scale
 	pointer.pinch_scale = 0
 	if phase == .Began do pointer.pinch_scale = 1
 	if phase == .Cancelled && undo > 0 && undo != 1 {
-		input_zoom(ui, 1 / undo, pointer.pos)
+		input_zoom(ui, 1 / undo, pointer.raw_pos)
 	}
 	pointer.pinch = phase
 }
 
-input_window_focus :: proc(ui: ^Context, focused: bool) {
+input_window_focus :: proc(ui: ^UI, focused: bool) {
 	ui.window_focused = focused
 	if !focused {
 		ui.key_press = 0
@@ -271,14 +271,14 @@ input_window_focus :: proc(ui: ^Context, focused: bool) {
 	}
 }
 
-input_menu_result :: proc(ui: ^Context, item: Id) {
+input_menu_result :: proc(ui: ^UI, item: Id) {
 	if item != 0 {
 		ui.native_pick = {ui.native_request.menu, item}
 	}
 	ui.native_request = {}
 }
 
-input_a11y :: proc(ui: ^Context, target: Id, action: A11y_Action, text: string = "", value: f64 = 0) {
+input_a11y :: proc(ui: ^UI, target: Id, action: A11y_Action, text: string = "", value: f64 = 0) {
 	text_start := len(ui.pending_text)
 	append(&ui.pending_text, text)
 
@@ -292,12 +292,12 @@ input_a11y :: proc(ui: ^Context, target: Id, action: A11y_Action, text: string =
 	append(&ui.pending, a11y_event)
 }
 
-has_input :: proc(ui: ^Context) -> bool {
+has_input :: proc(ui: ^UI) -> bool {
 	pointer := ui.pointer
 	return(
 		len(ui.pending) > 0 ||
 		ui.keys_changed ||
-		pointer.moved ||
+		pointer.raw_moved ||
 		pointer.wheel != {} ||
 		pointer_zoomed(pointer) ||
 		pointer.pressed != {} ||
@@ -308,7 +308,7 @@ has_input :: proc(ui: ^Context) -> bool {
 // Takes the pending events up to the second key event; the rest wait for the next frame, so
 // each key acts on the state the previous one left.
 @(private)
-take_events :: proc(ui: ^Context) {
+take_events :: proc(ui: ^UI) {
 	clear(&ui.events)
 	text := tclone(ui, string(ui.pending_text[:]))
 
@@ -376,13 +376,13 @@ take_events :: proc(ui: ^Context) {
 	}
 }
 
-key_down :: proc(ui: ^Context, key: Key) -> bool {
+key_down :: proc(ui: ^UI, key: Key) -> bool {
 	return key in ui.keys_down
 }
 
 // Swaps Left and Right in a right-to-left layout, for keys that move through mirrored rows.
 // Text carets keep the visual keys.
-key_mirrored :: proc(ui: ^Context, key: Key) -> Key {
+key_mirrored :: proc(ui: ^UI, key: Key) -> Key {
 	if !ui.rtl do return key
 
 	#partial switch key {
@@ -394,7 +394,7 @@ key_mirrored :: proc(ui: ^Context, key: Key) -> Key {
 	return key
 }
 
-key_pressed :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
+key_pressed :: proc(ui: ^UI, key: Key, mods: Mods = {}) -> bool {
 	for &event in ui.events {
 		if event.kind == .Key && !event.handled && event.key == key && event.mods == mods {
 			event.handled = true
@@ -406,7 +406,7 @@ key_pressed :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
 
 // Like key_pressed, but for the key at that place on a US keyboard, for positional controls
 // such as WASD that should work on any layout.
-key_code_pressed :: proc(ui: ^Context, code: Key, mods: Mods = {}) -> bool {
+key_code_pressed :: proc(ui: ^UI, code: Key, mods: Mods = {}) -> bool {
 	for &event in ui.events {
 		if event.kind == .Key && !event.handled && event.code == code && event.mods == mods {
 			event.handled = true
@@ -424,11 +424,11 @@ Key_Info :: struct {
 }
 
 // The last key pressed: its key on the current layout, its place, and the text it typed.
-last_key_info :: proc(ui: ^Context) -> Key_Info {
+last_key_info :: proc(ui: ^UI) -> Key_Info {
 	return {ui.last_key, ui.last_code, ui.last_location, string(ui.last_key_text[:ui.last_key_text_len])}
 }
 
-key_peek :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
+key_peek :: proc(ui: ^UI, key: Key, mods: Mods = {}) -> bool {
 	for event in ui.events {
 		if event.kind == .Key && !event.handled && event.key == key && event.mods == mods {
 			return true
@@ -437,20 +437,20 @@ key_peek :: proc(ui: ^Context, key: Key, mods: Mods = {}) -> bool {
 	return false
 }
 
-primary_mod :: proc(ui: ^Context) -> Mod {
+primary_mod :: proc(ui: ^UI) -> Mod {
 	if ui.host.platform == .Mac do return .Cmd
 
 	return .Ctrl
 }
 
-word_mod :: proc(ui: ^Context) -> Mod {
+word_mod :: proc(ui: ^UI) -> Mod {
 	if ui.host.platform == .Mac do return .Alt
 
 	return .Ctrl
 }
 
 // Code built now sits behind the modal that was on top last frame.
-behind_modal :: proc(ui: ^Context) -> bool {
+behind_modal :: proc(ui: ^UI) -> bool {
 	top_modal: Id
 	top_opened: u64
 	for layer in ui.open_layers {
@@ -469,7 +469,7 @@ behind_modal :: proc(ui: ^Context) -> bool {
 
 // Keys a focused text field owns, so app shortcuts never see them. Keys without text (F-keys,
 // Escape, Tab, Insert, Menu) and Cmd shortcuts the field doesn't use stay with the app.
-text_input_keys :: proc(ui: ^Context, event: Event) -> bool {
+text_input_keys :: proc(ui: ^UI, event: Event) -> bool {
 	primary := primary_mod(ui)
 	word := word_mod(ui)
 	is_mac := ui.host.platform == .Mac
@@ -509,11 +509,11 @@ text_input_keys :: proc(ui: ^Context, event: Event) -> bool {
 
 // Window-level shortcut. Keys the focused element takes go to it first, shortcuts built behind
 // an open modal don't fire, and primary+W and primary+Q never fire on key repeat.
-shortcut :: proc(ui: ^Context, mods: Mods, key: Key, repeat := true) -> bool {
+shortcut :: proc(ui: ^UI, mods: Mods, key: Key, repeat := true) -> bool {
 	in_text := false
 	on_button := false
 	type_select := false
-	if previous, ok := ui.previous[ui.focus]; ok {
+	if previous, ok := prev_get(ui, ui.focus); ok {
 		in_text = .Text_Input in previous.flags || (ui.focus == ui.text_region || ui.focus == ui.text_region_last)
 		on_button =
 			.Clickable in previous.flags && previous.flags & {.Text_Input, .Selectable, .Disabled, .Region} == {}

@@ -62,7 +62,7 @@ Camera :: struct {
 CAMERA_NONE :: Camera{1, {0, 0}}
 
 // The renderer of the window the UI draws in; nil outside the native host.
-renderer_of :: proc(ui: ^Context) -> ^Renderer {
+renderer_of :: proc(ui: ^UI) -> ^Renderer {
 	if ui.host.shape == shape_tramp do return window_renderer(&(^Sdl_Host)(ui.host.user).win)
 	if ui.host.shape == window_shape do return window_renderer((^Window)(ui.host.user))
 	return nil

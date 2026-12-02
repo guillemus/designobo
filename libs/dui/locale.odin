@@ -195,7 +195,7 @@ format_date :: proc(loc: Locale, date: Date, allocator := context.temp_allocator
 }
 
 // A number with a fixed count of decimals in the locale's decimal and grouping signs.
-format_fixed :: proc(ui: ^Context, value: f64, decimals: int, allocator := context.temp_allocator) -> string {
+format_fixed :: proc(ui: ^UI, value: f64, decimals: int, allocator := context.temp_allocator) -> string {
 	number_settings := number_format(ui)
 	digits := fmt.tprintf("%.*f", max(decimals, 0), abs(value))
 	whole := digits
@@ -225,7 +225,7 @@ format_fixed :: proc(ui: ^Context, value: f64, decimals: int, allocator := conte
 KM_PER_MILE :: 1.609344
 
 // A distance in the locale's measurement system: kilometres, or miles where those are used.
-format_distance :: proc(ui: ^Context, km: f64, allocator := context.temp_allocator) -> string {
+format_distance :: proc(ui: ^UI, km: f64, allocator := context.temp_allocator) -> string {
 	if ui.locale.metric {
 		return fmt.aprintf("%s km", format_fixed(ui, km, 1), allocator = allocator)
 	}
@@ -233,7 +233,7 @@ format_distance :: proc(ui: ^Context, km: f64, allocator := context.temp_allocat
 }
 
 // An amount in the given currency sign, placed and separated the locale's way.
-format_currency :: proc(ui: ^Context, amount: f64, sign: string, allocator := context.temp_allocator) -> string {
+format_currency :: proc(ui: ^UI, amount: f64, sign: string, allocator := context.temp_allocator) -> string {
 	number := format_fixed(ui, amount, 2)
 	if ui.locale.currency_last {
 		return fmt.aprintf("%s\u00a0%s", number, sign, allocator = allocator)

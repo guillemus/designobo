@@ -11,7 +11,7 @@ Shape_Entry :: struct {
 	frame:  u64,
 }
 
-shape :: proc(ui: ^Context, font: Font, size: f32, text: string, rtl := false) -> ^Shaped {
+shape :: proc(ui: ^UI, font: Font, size: f32, text: string, rtl := false) -> ^Shaped {
 	font_size_hash := mix(u64(font) + 7, u64(transmute(u32)size))
 	key := mix(font_size_hash, hash_string(text)) ~ u64(len(text))
 	if rtl do key = mix(key, 0x7a1)
@@ -21,6 +21,7 @@ shape :: proc(ui: ^Context, font: Font, size: f32, text: string, rtl := false) -
 			clear(&cached.shaped.clusters)
 			cached.shaped.width = 0
 			cached.shaped.pending = false
+			cached.shaped.measured = false
 			ui.host.shape(ui.host.user, font, size, text, rtl, &cached.shaped)
 			cached.shaped.rtl = rtl
 		}
@@ -70,7 +71,7 @@ fallback_shape :: proc(size: f32, text: string, out: ^Shaped, rtl := false) {
 }
 
 @(private)
-evict_shapes :: proc(ui: ^Context) {
+evict_shapes :: proc(ui: ^UI) {
 	if len(ui.shapes) < SHAPE_CACHE_LIMIT || ui.frame % SHAPE_EVICT_EVERY != 0 do return
 
 	dead_keys := make([dynamic]u64, 0, 64, ui.temp)
@@ -217,7 +218,7 @@ can_break_between :: proc(before, after: rune) -> bool {
 }
 
 layout_text :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	text: string,
 	style: Text_Style,
 	max_w: f32,
@@ -329,31 +330,13 @@ wrap_para :: proc(
 		return
 	}
 
-	word_start := 0
-	for cluster_idx in 0 ..< len(clusters) {
-		cluster := clusters[cluster_idx]
-		if is_break_space(para[cluster.offset]) {
-			word_width := cluster.x - clusters[word_start].x
-			text_layout.max_word = max(text_layout.max_word, word_width)
-			word_start = cluster_idx + 1
-			continue
-		}
+	if !shaped.measured do measure_para(shaped, para)
+	text_layout.max_word = max(text_layout.max_word, shaped.max_word)
 
-		if cluster_idx > word_start {
-			previous := clusters[cluster_idx - 1]
-			before, _ := utf8.decode_rune_in_string(para[previous.offset:])
-			after, _ := utf8.decode_rune_in_string(para[cluster.offset:])
-			if can_break_between(before, after) {
-				word_width := cluster.x - clusters[word_start].x
-				text_layout.max_word = max(text_layout.max_word, word_width)
-				word_start = cluster_idx
-			}
-		}
-
-		if cluster_idx == len(clusters) - 1 {
-			word_width := cluster.x + cluster.w - clusters[word_start].x
-			text_layout.max_word = max(text_layout.max_word, word_width)
-		}
+	// Wraps only where a cluster would end past max_w, so text that fits stays one line.
+	if max_w <= 0 || shaped.extent <= max_w + 0.01 {
+		emit_line(lines, para, para_start, shaped, 0, len(clusters), false)
+		return
 	}
 
 	line_start := 0
@@ -390,6 +373,45 @@ wrap_para :: proc(
 	}
 
 	emit_line(lines, para, para_start, shaped, line_start, len(clusters), false)
+}
+
+// The shaped text's widest word and the width it takes on one line, kept with it in the shape
+// cache: the same for every layout of it.
+@(private)
+measure_para :: proc(shaped: ^Shaped, para: string) {
+	clusters := shaped.clusters[:]
+	max_word, extent: f32
+	word_start := 0
+	for cluster_idx in 0 ..< len(clusters) {
+		cluster := clusters[cluster_idx]
+		if is_break_space(para[cluster.offset]) {
+			word_width := cluster.x - clusters[word_start].x
+			max_word = max(max_word, word_width)
+			word_start = cluster_idx + 1
+			continue
+		}
+
+		extent = max(extent, cluster.x + cluster.w - clusters[0].x)
+		if cluster_idx > word_start {
+			previous := clusters[cluster_idx - 1]
+			before, _ := utf8.decode_rune_in_string(para[previous.offset:])
+			after, _ := utf8.decode_rune_in_string(para[cluster.offset:])
+			if can_break_between(before, after) {
+				word_width := cluster.x - clusters[word_start].x
+				max_word = max(max_word, word_width)
+				word_start = cluster_idx
+			}
+		}
+
+		if cluster_idx == len(clusters) - 1 {
+			word_width := cluster.x + cluster.w - clusters[word_start].x
+			max_word = max(max_word, word_width)
+		}
+	}
+
+	shaped.max_word = max_word
+	shaped.extent = extent
+	shaped.measured = true
 }
 
 @(private)

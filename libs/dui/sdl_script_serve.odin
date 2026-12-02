@@ -55,7 +55,8 @@ serve_run :: proc(batch: string) -> int {
 		serve_redirect(2, fmt.tprintf("%s.err", log))
 		start := time.tick_now()
 		posix.alarm(SERVE_CHECK_SECONDS)
-		intrinsics.__entry_point()
+		// odin test builds have no main to call.
+		when !ODIN_TEST do intrinsics.__entry_point()
 		posix.alarm(0)
 		ms := int(time.duration_milliseconds(time.tick_since(start)))
 		posix.dup2(stdout_fd, 1)
@@ -67,7 +68,11 @@ serve_run :: proc(batch: string) -> int {
 }
 
 serve_redirect :: proc(fd: posix.FD, path: string) {
-	file := posix.open(strings.clone_to_cstring(path, context.temp_allocator), {.CREAT, .WRONLY, .TRUNC}, {.IRUSR, .IWUSR, .IRGRP, .IROTH})
+	file := posix.open(
+		strings.clone_to_cstring(path, context.temp_allocator),
+		{.CREAT, .WRONLY, .TRUNC},
+		{.IRUSR, .IWUSR, .IRGRP, .IROTH},
+	)
 	posix.dup2(file, fd)
 	posix.close(file)
 }

@@ -26,7 +26,7 @@ Inspector :: struct {
 inspector_state: Inspector
 
 right_panel :: proc() {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	rect := inspector_rect()
 
 	scope := u64(app.page)
@@ -38,9 +38,9 @@ right_panel :: proc() {
 
 	panel := floating_box(rect)
 	panel.height = dui.fit(0, rect.h)
-	if dui.scroll(ctx, panel, keys = .None) {
+	if dui.scroll(ui, panel, keys = .None) {
 		_, _, inspector_state.panel = dk_scroll_at()
-		_ = dui.enter(ctx, {width = dui.grow()})
+		_ = dui.enter(ui, {width = dui.grow()})
 		inspector_tabs()
 		if theme_panel.tab == .Theme {
 			theme_tab()
@@ -49,7 +49,7 @@ right_panel :: proc() {
 		} else {
 			inspector()
 		}
-		dui.leave(ctx)
+		dui.leave(ui)
 	}
 
 	theme_editor_ui()
@@ -61,7 +61,7 @@ right_panel :: proc() {
 
 @(private = "file")
 insp_end :: proc(ok: bool) {
-	if ok do dui.leave(dui_host.ctx)
+	if ok do dui.leave(dui_host.ui)
 }
 
 @(private = "file")
@@ -102,7 +102,7 @@ color_bar :: proc(open_picker := false, loc := #caller_location) -> bool {
 		box.border = theme.ACCENT
 		box.border_width = 1
 	}
-	inspector_state.color_bar = dui.enter(dui_host.ctx, box, loc)
+	inspector_state.color_bar = dui.enter(dui_host.ui, box, loc)
 	return true
 }
 
@@ -115,7 +115,7 @@ title_row :: proc(icon: look.Icon, icon_color: Color, name, kind: string, editab
 		gap     = 8,
 		align   = .Center,
 	}
-	if dui.row(dui_host.ctx, row) {
+	if dui.row(dui_host.ui, row) {
 		dk_icon(icon, icon_color, 16)
 
 		if editable_id == "" {
@@ -303,7 +303,7 @@ inspector :: proc() {
 					radius_field(frame, id, paint.radius[0])
 				}
 			} else {
-				_ = dui.leaf(dui_host.ctx, {width = dui.grow()})
+				_ = dui.leaf(dui_host.ui, {width = dui.grow()})
 			}
 		}
 	}
@@ -347,7 +347,7 @@ inspector :: proc() {
 
 @(private = "file")
 fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
-	if dui.row(dui_host.ctx, {width = dui.grow(), gap = 8, align = .Center}) {
+	if dui.row(dui_host.ui, {width = dui.grow(), gap = 8, align = .Center}) {
 		color_row(id, "background", fill, "Fill", hidden)
 
 		eye_icon := look.Icon.Eye
@@ -375,7 +375,7 @@ fill_row :: proc(id: string, fill: design.Fill, hidden: bool) {
 
 @(private = "file")
 stroke_row :: proc(id: string, stroke: design.Stroke) {
-	if dui.row(dui_host.ctx, {width = dui.grow(), gap = 8, align = .Center}) {
+	if dui.row(dui_host.ui, {width = dui.grow(), gap = 8, align = .Center}) {
 		color_row(id, "border-color", design.Solid{stroke.color}, "Stroke")
 		stroke_width_field(id, stroke)
 
@@ -410,9 +410,9 @@ row_action :: proc(
 	tooltip := true,
 	loc := #caller_location,
 ) -> bool {
-	ctx := dui_host.ctx
-	id := dui.make_id(ctx, loc)
-	result := dui.interact(ctx, id)
+	ui := dui_host.ui
+	id := dui.make_id(ui, loc)
+	result := dui.interact(ui, id)
 	box := dui.Box {
 		dir       = .Row,
 		width     = dui.fixed(20),
@@ -424,13 +424,13 @@ row_action :: proc(
 		role      = .Button,
 		label     = tip,
 	}
-	dui.enter_node(ctx, id, box)
+	dui.enter_node(ui, id, box)
 
 	ink := theme.MUTED
 	if result.hovered do ink = theme.INK
 
 	dk_icon(icon, ink, 16)
-	dui.leave(ctx)
+	dui.leave(ui)
 	if tooltip do dk_tooltip(tip, id)
 	return result.clicked
 }
@@ -454,9 +454,9 @@ weight_name :: proc(weight: int) -> string {
 
 @(private = "file")
 family_button :: proc(id: string, text: ^design.Text) {
-	ctx := dui_host.ctx
-	button_id := dui.make_id(ctx, #location())
-	result := dui.interact(ctx, button_id)
+	ui := dui_host.ui
+	button_id := dui.make_id(ui, #location())
+	result := dui.interact(ui, button_id)
 	open := font_picker_targets(id)
 	box := dui.Box {
 		dir       = .Row,
@@ -480,10 +480,10 @@ family_button :: proc(id: string, text: ^design.Text) {
 		box.border_width = 1
 	}
 
-	dui.enter_node(ctx, button_id, box)
+	dui.enter_node(ui, button_id, box)
 	dk_label(text.font_family, {family = text.font_family, variant = .Compact, width = dui.grow()})
 	dk_icon(.Chevron_Down, theme.MUTED, 14)
-	dui.leave(ctx)
+	dui.leave(ui)
 
 	if dk_press(result) {
 		font_picker_toggle(id, text.font_family, text.font_weight, dui_rect(result.rect))
@@ -492,13 +492,13 @@ family_button :: proc(id: string, text: ^design.Text) {
 
 @(private = "file")
 typography_section :: proc(id: string, text: ^design.Text) {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	if section("Typography") {
 		family_button(id, text)
 
 		if pair() {
-			weight_id := dui.make_id(ctx, #location())
-			weight := dui.interact(ctx, weight_id)
+			weight_id := dui.make_id(ui, #location())
+			weight := dui.interact(ui, weight_id)
 			weight_box := dui.Box {
 				dir       = .Row,
 				width     = dui.fixed(HALF_W),
@@ -514,20 +514,20 @@ typography_section :: proc(id: string, text: ^design.Text) {
 				label     = "Font weight",
 			}
 			weight_menu := dui.sub_id(weight_id, 1)
-			if weight.hovered || dui.menu_open(ctx, weight_menu) {
+			if weight.hovered || dui.menu_open(ui, weight_menu) {
 				weight_box.border = theme.LINE
 				weight_box.border_width = 1
 			}
-			dui.enter_node(ctx, weight_id, weight_box)
+			dui.enter_node(ui, weight_id, weight_box)
 			dk_label(weight_name(text.font_weight), {variant = .Compact, width = dui.grow()})
 			dk_icon(.Chevron_Down, theme.MUTED, 14)
-			dui.leave(ctx)
+			dui.leave(ui)
 
-			if dk_press(weight) do dui.toggle_menu(ctx, weight_menu)
-			if dui.menu(ctx, {}, {id = weight_menu, anchor = weight_id, width = 160}) {
+			if dk_press(weight) do dui.toggle_menu(ui, weight_menu)
+			if dui.menu(ui, {}, {id = weight_menu, anchor = weight_id, width = 160}) {
 				for name, i in FONT_WEIGHTS {
 					if dui.menu_item(
-						ctx,
+						ui,
 						name,
 						{checked = weight_name(text.font_weight) == name, key = u64(i)},
 					) {
@@ -621,7 +621,7 @@ component_link :: proc(component: i64, node: string, note := "") {
 		border = theme.LINE_SUBTLE,
 		border_sides = {top = hairline()},
 	}
-	if dui.column(dui_host.ctx, box) {
+	if dui.column(dui_host.ui, box) {
 		if note != "" {
 			dk_text(note, {variant = .Compact, tone = .Muted, width = dui.grow()})
 		}
@@ -633,7 +633,7 @@ component_link :: proc(component: i64, node: string, note := "") {
 
 @(deferred_out = insp_end)
 section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_location) -> bool {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	box := dui.Box {
 		width = dui.grow(),
 		padding = {left = 12, right = 12, top = 12, bottom = 14},
@@ -641,9 +641,9 @@ section :: proc(label: string, add := false, added: ^bool = nil, loc := #caller_
 		border = theme.LINE_SUBTLE,
 		border_sides = {top = hairline()},
 	}
-	dui.enter(ctx, box, loc)
+	dui.enter(ui, box, loc)
 
-	if dui.row(ctx, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
+	if dui.row(ui, {width = dui.grow(), height = dui.fixed(20), align = .Center}) {
 		dk_label(
 			label,
 			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
@@ -668,14 +668,14 @@ group :: proc(label: string, width: f32 = 0, loc := #caller_location) -> bool {
 		width = box_width,
 		gap   = 6,
 	}
-	dui.enter(dui_host.ctx, box, loc)
+	dui.enter(dui_host.ui, box, loc)
 	dk_label(label, {variant = .Meta, weight = .Medium, tone = .Muted})
 	return true
 }
 
 @(deferred_out = insp_end)
 pair :: proc(loc := #caller_location) -> bool {
-	dui.enter(dui_host.ctx, {dir = .Row, width = dui.grow(), gap = 8}, loc)
+	dui.enter(dui_host.ui, {dir = .Row, width = dui.grow(), gap = 8}, loc)
 	return true
 }
 
@@ -816,7 +816,7 @@ color_swatch :: proc(
 	id, prop, title: string,
 	enabled := true,
 ) {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 
 	cursor := dui.Cursor.Default
 	if enabled do cursor = .Pointer
@@ -833,7 +833,7 @@ color_swatch :: proc(
 	result := dk_host(box, swatch_draw, new_clone(color, tick_alloc()))
 	if enabled && dk_press(result) {
 		anchor: Rect
-		if previous, ok := ctx.previous[inspector_state.color_bar]; ok {
+		if previous, ok := dui.prev_get(ui, inspector_state.color_bar); ok {
 			anchor = dui_rect(previous.rect)
 		}
 		color_picker_toggle(target, id, prop, title, color, anchor)
@@ -908,9 +908,9 @@ token_shown :: proc(id, prop, shown: string, solid: bool, swatch: Color) -> Toke
 
 @(private = "file")
 token_color_bar :: proc(id, prop, title: string, shown: Token_Shown) {
-	ctx := dui_host.ctx
-	bar_id := dui.make_id(ctx, #location(), hash.fnv64a(transmute([]u8)prop))
-	result := dui.interact(ctx, bar_id)
+	ui := dui_host.ui
+	bar_id := dui.make_id(ui, #location(), hash.fnv64a(transmute([]u8)prop))
+	result := dui.interact(ui, bar_id)
 	box := dui.Box {
 		dir = .Row,
 		width = dui.grow(),
@@ -932,7 +932,7 @@ token_color_bar :: proc(id, prop, title: string, shown: Token_Shown) {
 		box.border = theme.LINE
 		box.border_width = 1
 	}
-	dui.enter_node(ctx, bar_id, box)
+	dui.enter_node(ui, bar_id, box)
 	switch shown.kind {
 	case .Token:
 		token_swatch(shown.color, 16)
@@ -946,11 +946,11 @@ token_color_bar :: proc(id, prop, title: string, shown: Token_Shown) {
 		dk_label(shown.text, {variant = .Compact, tone = .Muted, width = dui.grow()})
 	}
 	dk_icon(.Chevron_Down, theme.MUTED, 12)
-	dui.leave(ctx)
+	dui.leave(ui)
 
 	if dk_press(result) {
 		anchor: Rect
-		if previous, ok := ctx.previous[bar_id]; ok {
+		if previous, ok := dui.prev_get(ui, bar_id); ok {
 			anchor = dui_rect(previous.rect)
 		}
 
@@ -980,7 +980,7 @@ radius_token_px :: proc(vars: ^design.Theme, index: int, dark: bool) -> f64 {
 
 @(private = "file")
 radius_field :: proc(frame: ^Design, id: string, radius: f64) {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	vars := app_theme()
 	if vars == nil || "radius" not_in vars.vars {
 		radius_number(id, radius)
@@ -1002,10 +1002,10 @@ radius_field :: proc(frame: ^Design, id: string, radius: f64) {
 		}
 	}
 
-	anchor := dui.make_id(ctx, #location())
+	anchor := dui.make_id(ui, #location())
 	menu_id := dui.sub_id(anchor, 1)
 	if token >= 0 {
-		result := dui.interact(ctx, anchor)
+		result := dui.interact(ui, anchor)
 		box := dui.Box {
 			dir       = .Row,
 			width     = dui.grow(),
@@ -1020,35 +1020,35 @@ radius_field :: proc(frame: ^Design, id: string, radius: f64) {
 			role      = .Button,
 			label     = "Corner radius",
 		}
-		if result.hovered || dui.menu_open(ctx, menu_id) {
+		if result.hovered || dui.menu_open(ui, menu_id) {
 			box.border = theme.LINE
 			box.border_width = 1
 		}
-		dui.enter_node(ctx, anchor, box)
+		dui.enter_node(ui, anchor, box)
 		dk_label(RADIUS_TOKENS[token][0], {variant = .Compact, width = dui.grow()})
 		dk_icon(.Chevron_Down, theme.MUTED, 12)
-		dui.leave(ctx)
-		if dk_press(result) do dui.toggle_menu(ctx, menu_id)
+		dui.leave(ui)
+		if dk_press(result) do dui.toggle_menu(ui, menu_id)
 	} else {
-		dui.enter_node(ctx, anchor, {dir = .Row, width = dui.grow(), gap = 4, align = .Center})
+		dui.enter_node(ui, anchor, {dir = .Row, width = dui.grow(), gap = 4, align = .Center})
 		radius_number(id, radius)
 		if dk_icon_button(
 			.Chevron_Down,
 			"Theme corners",
-			on = dui.menu_open(ctx, menu_id),
+			on = dui.menu_open(ui, menu_id),
 			size = 20,
 		) {
-			dui.toggle_menu(ctx, menu_id)
+			dui.toggle_menu(ui, menu_id)
 		}
-		dui.leave(ctx)
+		dui.leave(ui)
 	}
 
-	if dui.menu(ctx, {}, {id = menu_id, anchor = anchor, width = 200}) {
+	if dui.menu(ui, {}, {id = menu_id, anchor = anchor, width = 200}) {
 		dark := frame.doc.dark
 		for entry, i in RADIUS_TOKENS {
 			shortcut := tprintf("%spx", format_num(radius_token_px(vars, i, dark)))
 			if dui.menu_item(
-				ctx,
+				ui,
 				entry[0],
 				{checked = i == token, shortcut = shortcut, key = u64(i)},
 			) {
@@ -1056,8 +1056,8 @@ radius_field :: proc(frame: ^Design, id: string, radius: f64) {
 			}
 		}
 		if token >= 0 {
-			dui.menu_separator(ctx)
-			if dui.menu_item(ctx, "Custom") {
+			dui.menu_separator(ui)
+			if dui.menu_item(ui, "Custom") {
 				set_css(id, "border-radius", design.css_px(radius, tick_alloc()))
 			}
 		}

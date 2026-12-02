@@ -304,7 +304,7 @@ interactive_node :: proc(node: ^Node) -> bool {
 }
 
 @(private)
-collect_text :: proc(ui: ^Context, node_idx: i32, builder: ^strings.Builder) {
+collect_text :: proc(ui: ^UI, node_idx: i32, builder: ^strings.Builder) {
 	node := &ui.nodes[node_idx]
 	if node.kind == .Text {
 		if strings.builder_len(builder^) > 0 do strings.write_byte(builder, ' ')
@@ -321,7 +321,7 @@ collect_text :: proc(ui: ^Context, node_idx: i32, builder: ^strings.Builder) {
 
 // The text of the nodes that describe another, hidden ones included; missing ones are skipped.
 @(private)
-described_text :: proc(ui: ^Context, ids: []Id) -> string {
+described_text :: proc(ui: ^UI, ids: []Id) -> string {
 	builder := strings.builder_make(ui.temp)
 	for id in ids {
 		for node, node_idx in ui.nodes {
@@ -339,7 +339,7 @@ described_text :: proc(ui: ^Context, ids: []Id) -> string {
 SET_ROLES :: bit_set[Role]{.Option, .Tab, .Radio, .Menu_Item, .Menu_Item_Radio}
 
 @(private)
-set_places :: proc(ui: ^Context) {
+set_places :: proc(ui: ^UI) {
 	counts := make(map[u64]i32, 64, ui.temp)
 	for node in ui.a11y {
 		if node.role not_in SET_ROLES do continue
@@ -365,7 +365,7 @@ set_places :: proc(ui: ^Context) {
 }
 
 @(private)
-a11y_walk :: proc(ui: ^Context, node_idx: i32, parent: i32, folded: bool, inherit_disabled: bool, hosted := false) {
+a11y_walk :: proc(ui: ^UI, node_idx: i32, parent: i32, folded: bool, inherit_disabled: bool, hosted := false) {
 	node := &ui.nodes[node_idx]
 	if .Hidden_A11y in node.flags do return
 	if !hosted && node_idx in ui.a11y_menus do return
@@ -495,7 +495,7 @@ a11y_walk :: proc(ui: ^Context, node_idx: i32, parent: i32, folded: bool, inheri
 	}
 }
 
-build_a11y :: proc(ui: ^Context) -> bool {
+build_a11y :: proc(ui: ^UI) -> bool {
 	zone(.A11y)
 
 	clear(&ui.a11y)
@@ -584,7 +584,7 @@ live_level :: proc(node: A11y_Node) -> Live {
 
 // The text a live region reads: its text nodes outside busy parts, else its name.
 @(private)
-live_text :: proc(ui: ^Context, root: int, inside: []bool) -> string {
+live_text :: proc(ui: ^UI, root: int, inside: []bool) -> string {
 	builder := strings.builder_make(ui.temp)
 	busy := make([]bool, len(ui.a11y), ui.temp)
 	for node_idx in root + 1 ..< len(ui.a11y) {
@@ -606,7 +606,7 @@ live_text :: proc(ui: ^Context, root: int, inside: []bool) -> string {
 // region's whole text when it changes, nothing when it first appears (an alert reads at once),
 // nothing while busy, and for a log only rows it has not shown before.
 @(private)
-live_regions :: proc(ui: ^Context) {
+live_regions :: proc(ui: ^UI) {
 	present := make(map[Id]bool, 8, ui.temp)
 	inside := make([]bool, len(ui.a11y), ui.temp)
 	for root_idx := 0; root_idx < len(ui.a11y); root_idx += 1 {
@@ -688,7 +688,7 @@ Announcement :: struct {
 	assertive: bool,
 }
 
-announce :: proc(ui: ^Context, message: string, assertive := false) {
+announce :: proc(ui: ^UI, message: string, assertive := false) {
 	append(&ui.announce, Announcement{tclone(ui, message), assertive})
 }
 
@@ -981,7 +981,7 @@ state_name :: proc(state: A11y_State) -> string {
 }
 
 // Sets the window title; it is also the name of the window node in the accessibility tree.
-set_title :: proc(ui: ^Context, title: string) {
+set_title :: proc(ui: ^UI, title: string) {
 	if title != ui.title {
 		delete(ui.title)
 		ui.title = strings.clone(title)
@@ -994,7 +994,7 @@ set_title :: proc(ui: ^Context, title: string) {
 }
 
 // The value AT set on a widget this frame, for widgets that keep their own text or number.
-a11y_value_set :: proc(ui: ^Context, id: Id) -> (string, bool) {
+a11y_value_set :: proc(ui: ^UI, id: Id) -> (string, bool) {
 	if id == 0 || ui.a11y_value_id != id do return "", false
 
 	ui.a11y_value_id = 0
@@ -1005,7 +1005,7 @@ a11y_value_set :: proc(ui: ^Context, id: Id) -> (string, bool) {
 
 // The accessibility properties of a node built this frame, for the ones its options don't cover.
 // With no id, the innermost open node.
-a11y_info :: proc(ui: ^Context, id: Id = 0) -> ^A11y_Info {
+a11y_info :: proc(ui: ^UI, id: Id = 0) -> ^A11y_Info {
 	if id == 0 && len(ui.stack) > 0 {
 		open_idx := ui.stack[len(ui.stack) - 1]
 		return &ui.nodes[open_idx].a11y
@@ -1022,7 +1022,7 @@ a11y_info :: proc(ui: ^Context, id: Id = 0) -> ^A11y_Info {
 }
 
 @(private)
-a11y_seen :: proc(ui: ^Context, id: Id) -> (A11y_Node, bool) {
+a11y_seen :: proc(ui: ^UI, id: Id) -> (A11y_Node, bool) {
 	if id == 0 do return {}, false
 
 	for node in ui.a11y {
@@ -1034,7 +1034,7 @@ a11y_seen :: proc(ui: ^Context, id: Id) -> (A11y_Node, bool) {
 
 // The button Return would press in a dialog: its last enabled button.
 @(private)
-a11y_default_button :: proc(ui: ^Context, dialog: Id) -> Id {
+a11y_default_button :: proc(ui: ^UI, dialog: Id) -> Id {
 	dialog_idx := -1
 	for node, node_idx in ui.a11y {
 		if node.id == dialog {
@@ -1065,7 +1065,7 @@ a11y_default_button :: proc(ui: ^Context, dialog: Id) -> Id {
 }
 
 // Offers a named action to AT on the innermost open node, or the one given; true when AT runs it.
-action :: proc(ui: ^Context, name: string, id: Id = 0) -> bool {
+action :: proc(ui: ^UI, name: string, id: Id = 0) -> bool {
 	target := id
 	node_idx: i32 = -1
 	if len(ui.stack) > 0 {
@@ -1100,7 +1100,7 @@ action :: proc(ui: ^Context, name: string, id: Id = 0) -> bool {
 }
 
 // Marks the nodes whose text describes the node; AT reads it after the name.
-describe :: proc(ui: ^Context, id: Id, targets: ..Id) {
+describe :: proc(ui: ^UI, id: Id, targets: ..Id) {
 	info := a11y_info(ui, id)
 	ids := make([]Id, len(targets), ui.temp)
 	copy(ids, targets)

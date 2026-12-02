@@ -23,7 +23,7 @@ Drag_Out :: struct {
 }
 
 @(private)
-drag_out_start :: proc(ui: ^Context) {
+drag_out_start :: proc(ui: ^UI) {
 	drag := &ui.shell.drag_out
 	drag.started += 1
 	drag.active = true
@@ -34,7 +34,7 @@ drag_out_start :: proc(ui: ^Context) {
 
 // The drag left the window: from here the OS moves the text, to another app or back.
 @(private)
-drag_out_leave :: proc(ui: ^Context, text: string, rect: Rect) {
+drag_out_leave :: proc(ui: ^UI, text: string, rect: Rect) {
 	drag := &ui.shell.drag_out
 	delete(drag.text, ui.allocator)
 	drag.text = strings.clone(text, ui.allocator)
@@ -43,7 +43,7 @@ drag_out_leave :: proc(ui: ^Context, text: string, rect: Rect) {
 }
 
 @(private)
-drag_out_end :: proc(ui: ^Context, operation: Drag_Operation) {
+drag_out_end :: proc(ui: ^UI, operation: Drag_Operation) {
 	drag := &ui.shell.drag_out
 	drag.active = false
 	drag.ended = true
@@ -52,7 +52,7 @@ drag_out_end :: proc(ui: ^Context, operation: Drag_Operation) {
 }
 
 @(private)
-drag_out_destroy :: proc(ui: ^Context) {
+drag_out_destroy :: proc(ui: ^UI) {
 	delete(ui.shell.drag_out.text, ui.allocator)
 }
 
@@ -77,7 +77,7 @@ Drop_State :: struct {
 
 // A field takes text dragged over it and refuses files.
 @(private)
-drop_offer :: proc(ui: ^Context, id: Id, takes_text: bool) {
+drop_offer :: proc(ui: ^UI, id: Id, takes_text: bool) {
 	drop := &ui.shell.drop
 	if takes_text && drop.kind != .Files {
 		drop.next_hover = id
@@ -87,7 +87,7 @@ drop_offer :: proc(ui: ^Context, id: Id, takes_text: bool) {
 }
 
 @(private)
-drop_frame_end :: proc(ui: ^Context) {
+drop_frame_end :: proc(ui: ^UI) {
 	drop := &ui.shell.drop
 	drop.hover = 0
 	if ui.drag_over {

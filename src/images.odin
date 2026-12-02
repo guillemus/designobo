@@ -286,11 +286,11 @@ install_font_files :: proc(paths: []string) -> [dynamic]string {
 // Files dropped on the window or opened from the Finder or the Dock, and designobo:// links. Images
 // go where they were dropped on the canvas.
 take_drops :: proc() {
-	ctx := dui_host.ctx
-	dropped, dropped_at := dui.dropped_files(ctx)
-	canvas_paths, canvas_at := dui.region_dropped_files(ctx, canvas)
-	opened := dui.opened_files(ctx)
-	links := dui.opened_urls(ctx)
+	ui := dui_host.ui
+	dropped, dropped_at := dui.dropped_files(ui)
+	canvas_paths, canvas_at := dui.region_dropped_files(ui, canvas)
+	opened := dui.opened_files(ui)
+	links := dui.opened_urls(ui)
 	if len(dropped) + len(opened) + len(links) == 0 {
 		return
 	}
@@ -325,7 +325,7 @@ take_drops :: proc() {
 
 	// Dropped on a panel or opened from the Dock: the middle of the canvas.
 	drop_point := canvas_center()
-	card, has_card := ctx.previous[empty_card_id]
+	card, has_card := dui.prev_get(ui, empty_card_id)
 	if len(canvas_paths) > 0 {
 		drop_point = world_at(canvas_at + {canvas.rect.x, canvas.rect.y})
 	} else if has_card && len(dropped) > 0 && dui.rect_contains(card.rect, dropped_at) {
@@ -545,7 +545,7 @@ draw_copied :: proc() {
 	wake_in(0.016)
 	opacity := f32(clamp((COPIED_BADGE_SECONDS - age) / COPIED_FADE_SECONDS, 0, 1))
 
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	badge := dui.Box {
 		dir = .Row,
 		position = .Absolute,
@@ -561,7 +561,7 @@ draw_copied :: proc() {
 		shadow = {color = look.shade(theme.BLACK, 90), offset = {0, 6}, blur = 16},
 		opacity = max(opacity, 0.01),
 	}
-	if dui.row(ctx, badge) {
+	if dui.row(ui, badge) {
 		dk_icon(.Check, theme.INK, 14)
 		dk_label("Copied", {variant = .Label})
 	}
@@ -579,7 +579,7 @@ paste :: proc() {
 		return
 	}
 
-	if files := dui.clipboard_files(dui_host.ctx); len(files) > 0 {
+	if files := dui.clipboard_files(dui_host.ui); len(files) > 0 {
 		image_paths := install_font_files(files[:])
 		images := read_image_files(image_paths[:])
 		paste_images(images[:])
@@ -592,7 +592,7 @@ paste :: proc() {
 		return
 	}
 
-	if bytes, _ := dui.clipboard_image(dui_host.ctx); bytes != nil {
+	if bytes, _ := dui.clipboard_image(dui_host.ui); bytes != nil {
 		image := Image_In {
 			name  = "Image",
 			bytes = bytes,

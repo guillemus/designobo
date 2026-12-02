@@ -1,7 +1,7 @@
 #+build js
 package dui
 
-App_Proc :: proc(ui: ^Context, data: rawptr)
+App_Proc :: proc(ui: ^UI, data: rawptr)
 
 Config :: struct {
 	title:            cstring,
@@ -28,13 +28,13 @@ Stats :: struct {
 }
 
 // The web has one window per page.
-open_window :: proc(ui: ^Context) {}
+open_window :: proc(ui: ^UI) {}
 
-window_index :: proc(ui: ^Context) -> int {
+window_index :: proc(ui: ^UI) -> int {
 	return 0
 }
 
-stats :: proc(ui: ^Context) -> Stats {
+stats :: proc(ui: ^UI) -> Stats {
 	return (^Web_Host)(ui.host.user).stats
 }
 
@@ -43,17 +43,17 @@ run :: proc {
 	run_plain,
 }
 
-run_typed :: proc(config: Config, app: proc(ui: ^Context, data: ^$T), data: ^T) -> int {
+run_typed :: proc(config: Config, app: proc(ui: ^UI, data: ^$T), data: ^T) -> int {
 	return run_raw(config, transmute(App_Proc)app, data)
 }
 
-run_plain :: proc(config: Config, app: proc(ui: ^Context)) -> int {
+run_plain :: proc(config: Config, app: proc(ui: ^UI)) -> int {
 	return run_raw(config, run_plain_tramp, rawptr(app))
 }
 
 @(private)
-run_plain_tramp :: proc(ui: ^Context, data: rawptr) {
-	(proc(ui: ^Context))(data)(ui)
+run_plain_tramp :: proc(ui: ^UI, data: rawptr) {
+	(proc(ui: ^UI))(data)(ui)
 }
 
 run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
@@ -76,7 +76,7 @@ run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
 		image         = image_tramp,
 		wake          = wake_tramp,
 	}
-	context_init(&host.ui, web_host)
+	ui_init(&host.ui, web_host)
 	if styles, ok := config.styles.?; ok {
 		host.ui.styles = styles
 	}

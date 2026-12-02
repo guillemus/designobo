@@ -14,15 +14,23 @@ Saved :: struct {
 	fullscreen: bool,
 	maximized:  bool,
 	scrolls:    map[Id]Vec2,
+	rows:       map[Id]Saved_Row,
 	texts:      map[string]string,
 	applied:    map[string]bool,
 	dirty:      bool,
 	forgotten:  bool,
 }
 
+// Where a rows list was: its first row in view and how far into it, keyed as its scroll.
+@(private)
+Saved_Row :: struct {
+	row:   int,
+	inset: f64,
+}
+
 // Text that survives a relaunch or crash: the first call puts the saved text in the builder,
 // and later changes are saved as they happen. Needs Config.restore.
-keep_text :: proc(ui: ^Context, key: string, text: ^strings.Builder) {
+keep_text :: proc(ui: ^UI, key: string, text: ^strings.Builder) {
 	saved := &ui.saved
 	if !saved.on do return
 
@@ -53,7 +61,7 @@ keep_text :: proc(ui: ^Context, key: string, text: ^strings.Builder) {
 }
 
 // Drops the text keep_text saved under key, for when it was saved to its document.
-forget_text :: proc(ui: ^Context, key: string) {
+forget_text :: proc(ui: ^UI, key: string) {
 	saved := &ui.saved
 	if _, ok := saved.texts[key]; ok {
 		removed_key, removed_text := delete_key(&saved.texts, key)
@@ -65,14 +73,14 @@ forget_text :: proc(ui: ^Context, key: string) {
 
 // Deletes the saved state and stops saving until the next launch, which then starts from the
 // defaults.
-forget_saved_state :: proc(ui: ^Context) {
+forget_saved_state :: proc(ui: ^UI) {
 	ui.saved.forgotten = true
 	ui.saved.dirty = true
 }
 
 // Puts a scroll area back where it was once its content is long enough again.
 @(private)
-saved_scroll_apply :: proc(ui: ^Context, key: Id, scroll_state: ^Scroll_State, max_scroll: Vec2) {
+saved_scroll_apply :: proc(ui: ^UI, key: Id, scroll_state: ^Scroll_State, max_scroll: Vec2) {
 	offset, ok := ui.saved.scrolls[key]
 	if !ok do return
 
@@ -83,10 +91,11 @@ saved_scroll_apply :: proc(ui: ^Context, key: Id, scroll_state: ^Scroll_State, m
 }
 
 @(private)
-saved_parse :: proc(ui: ^Context, data: string) {
+saved_parse :: proc(ui: ^UI, data: string) {
 	saved := &ui.saved
 	saved.on = true
 	saved.scrolls = make(map[Id]Vec2, 16)
+	saved.rows = make(map[Id]Saved_Row, 4)
 	saved.texts = make(map[string]string, 4)
 	saved.applied = make(map[string]bool, 4)
 	text := data
@@ -118,6 +127,16 @@ saved_parse :: proc(ui: ^Context, data: string) {
 			if id_ok {
 				saved.scrolls[Id(id)] = {x, y}
 			}
+		case "rows":
+			if len(fields) < 3 do continue
+
+			id, id_ok := strconv.parse_u64(fields[1], 16)
+			row_text, _, inset_text := strings.partition(fields[2], ",")
+			row, row_ok := strconv.parse_int(row_text)
+			inset, _ := strconv.parse_f64(inset_text)
+			if id_ok && row_ok {
+				saved.rows[Id(id)] = {row, inset}
+			}
 		case "text":
 			if len(fields) < 3 do continue
 
@@ -128,7 +147,7 @@ saved_parse :: proc(ui: ^Context, data: string) {
 
 // The state file's text; frame is the windowed frame, kept while full screen or maximized.
 @(private)
-saved_format :: proc(ui: ^Context, frame: [4]i32, fullscreen, maximized: bool) -> string {
+saved_format :: proc(ui: ^UI, frame: [4]i32, fullscreen, maximized: bool) -> string {
 	saved := &ui.saved
 	builder := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&builder, "window\t%d,%d,%d,%d\n", frame[0], frame[1], frame[2], frame[3])
@@ -136,6 +155,12 @@ saved_format :: proc(ui: ^Context, frame: [4]i32, fullscreen, maximized: bool) -
 	if maximized do strings.write_string(&builder, "maximized\n")
 
 	for key, entry in ui.states {
+		if entry.type == Rows_State {
+			list := (^Rows_State)(entry.data)
+			if list.anchor != 0 || list.inset != 0 {
+				fmt.sbprintf(&builder, "rows\t%x\t%d,%v\n", u64(sub_id(list.id, SCROLL_TAG)), list.anchor, list.inset)
+			}
+		}
 		if entry.type != Scroll_State do continue
 
 		offset := (^Scroll_State)(entry.data).offset
@@ -150,7 +175,7 @@ saved_format :: proc(ui: ^Context, frame: [4]i32, fullscreen, maximized: bool) -
 }
 
 @(private)
-saved_destroy :: proc(ui: ^Context) {
+saved_destroy :: proc(ui: ^UI) {
 	saved := &ui.saved
 	for key, value in saved.texts {
 		delete(key, ui.allocator)
@@ -160,6 +185,7 @@ saved_destroy :: proc(ui: ^Context) {
 		delete(key, ui.allocator)
 	}
 	delete(saved.scrolls)
+	delete(saved.rows)
 	delete(saved.texts)
 	delete(saved.applied)
 }

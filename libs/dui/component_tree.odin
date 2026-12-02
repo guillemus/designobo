@@ -136,7 +136,7 @@ tree_state_destroy :: proc(state: ^Tree_State) {
 }
 
 @(private)
-tree_memory_destroy :: proc(ui: ^Context, data: rawptr) {
+tree_memory_destroy :: proc(ui: ^UI, data: rawptr) {
 	memory := (^Tree_Memory)(data)
 	delete(memory.parents)
 	delete(memory.sprung)
@@ -180,7 +180,7 @@ tree_inside_deep :: proc(tree_ctx: ^Tree_Ctx) -> bool {
 }
 
 @(private)
-tree_collapse :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, key: u64, id: Id, deep: bool) {
+tree_collapse :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, key: u64, id: Id, deep: bool) {
 	state := tree_ctx.state
 	tree_set_expanded(state, key, false)
 	if deep {
@@ -207,7 +207,7 @@ tree_collapse :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, key: u64, id: Id, deep:
 }
 
 @(private)
-tree_expand :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, key: u64, deep: bool) {
+tree_expand :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, key: u64, deep: bool) {
 	tree_set_expanded(tree_ctx.state, key, true)
 	if deep {
 		tree_ctx.memory.deep = key
@@ -218,7 +218,7 @@ tree_expand :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, key: u64, deep: bool) {
 }
 
 @(require_results, deferred_in = tree_end)
-tree :: proc(ui: ^Context, state: ^Tree_State, options: Tree = {}, loc := #caller_location) -> bool {
+tree :: proc(ui: ^UI, state: ^Tree_State, options: Tree = {}, loc := #caller_location) -> bool {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.tree
@@ -267,7 +267,7 @@ tree :: proc(ui: ^Context, state: ^Tree_State, options: Tree = {}, loc := #calle
 // A row of the innermost tree. Returns true when the row is an expanded branch: emit its children
 // inside the if block.
 @(deferred_in_out = tree_item_end)
-tree_item :: proc(ui: ^Context, label: string, options: Tree_Item = {}) -> bool {
+tree_item :: proc(ui: ^UI, label: string, options: Tree_Item = {}) -> bool {
 	tree_ctx := &ui.trees[len(ui.trees) - 1]
 	state := tree_ctx.state
 
@@ -359,7 +359,7 @@ tree_item :: proc(ui: ^Context, label: string, options: Tree_Item = {}) -> bool 
 }
 
 @(private)
-tree_item_end :: proc(ui: ^Context, label: string, options: Tree_Item, open: bool) {
+tree_item_end :: proc(ui: ^UI, label: string, options: Tree_Item, open: bool) {
 	if !open do return
 
 	tree_ctx := &ui.trees[len(ui.trees) - 1]
@@ -367,7 +367,7 @@ tree_item_end :: proc(ui: ^Context, label: string, options: Tree_Item, open: boo
 }
 
 @(private)
-tree_build_row :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, row_idx: int) {
+tree_build_row :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, row_idx: int) {
 	row := &tree_ctx.rows[row_idx]
 	if row.node >= 0 do return
 
@@ -467,7 +467,7 @@ tree_drop_ok :: proc(tree_ctx: ^Tree_Ctx, onto: u64) -> bool {
 }
 
 @(private)
-tree_move_to :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, row_idx: int, extend: bool) {
+tree_move_to :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, row_idx: int, extend: bool) {
 	state := tree_ctx.state
 	row := &tree_ctx.rows[row_idx]
 	state.cursor = row.key
@@ -513,7 +513,7 @@ tree_select_range :: proc(tree_ctx: ^Tree_Ctx, to: int) {
 }
 
 @(private)
-tree_click :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx) {
+tree_click :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx) {
 	state := tree_ctx.state
 	row := tree_ctx.rows[tree_ctx.click]
 	state.cursor = row.key
@@ -534,7 +534,7 @@ tree_click :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx) {
 }
 
 @(private)
-tree_typeahead :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, current: int, typed: string) -> int {
+tree_typeahead :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, current: int, typed: string) -> int {
 	if ui.time - ui.typeahead_time > TYPEAHEAD_RESET {
 		clear(&ui.typeahead)
 	}
@@ -568,7 +568,7 @@ tree_typeahead :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, current: int, typed: s
 }
 
 @(private)
-tree_keys :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, cursor: int) {
+tree_keys :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, cursor: int) {
 	focus_idx := cursor
 	state := tree_ctx.state
 	style := tree_ctx.style
@@ -691,7 +691,7 @@ tree_keys :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx, cursor: int) {
 }
 
 @(private)
-tree_drag :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx) {
+tree_drag :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx) {
 	memory := tree_ctx.memory
 	state := tree_ctx.state
 	pointer := ui.pointer
@@ -702,13 +702,13 @@ tree_drag :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx) {
 		for row in tree_ctx.rows {
 			if ui.active == row.id {
 				memory.drag = row.key
-				memory.drag_from = pointer.pos
+				memory.drag_from = pointer_pos(ui)
 			}
 		}
 	}
 	if memory.drag == 0 do return
 
-	if !memory.dragging && pointer.down[.Left] && vlen(pointer.pos - memory.drag_from) >= TREE_DRAG_THRESHOLD {
+	if !memory.dragging && pointer.down[.Left] && vlen(pointer_pos(ui) - memory.drag_from) >= TREE_DRAG_THRESHOLD {
 		memory.dragging = true
 		ui.dirty = true
 	}
@@ -722,8 +722,8 @@ tree_drag :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx) {
 	for row in tree_ctx.rows {
 		if row.node < 0 do continue
 
-		previous := ui.previous[row.id] or_continue
-		if rect_contains(previous.rect, pointer.pos) do over = row.key
+		previous := prev_get(ui, row.id) or_continue
+		if rect_contains(previous.rect, pointer_pos(ui)) do over = row.key
 	}
 
 	if over != memory.over {
@@ -767,7 +767,7 @@ tree_drag :: proc(ui: ^Context, tree_ctx: ^Tree_Ctx) {
 }
 
 @(private)
-tree_end :: proc(ui: ^Context, state: ^Tree_State, options: Tree, loc: runtime.Source_Code_Location) {
+tree_end :: proc(ui: ^UI, state: ^Tree_State, options: Tree, loc: runtime.Source_Code_Location) {
 	tree_ctx := &ui.trees[len(ui.trees) - 1]
 	pop(&ui.groups)
 

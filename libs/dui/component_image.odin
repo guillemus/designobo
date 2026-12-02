@@ -1,6 +1,6 @@
 package dui
 
-image_info :: proc(ui: ^Context, src: string) -> Image_Info {
+image_info :: proc(ui: ^UI, src: string) -> Image_Info {
 	if len(src) == 0 || ui.host.image == nil {
 		return {state = .Failed}
 	}
@@ -8,7 +8,7 @@ image_info :: proc(ui: ^Context, src: string) -> Image_Info {
 	return ui.host.image(ui.host.user, src)
 }
 
-wake_from_thread :: proc(ui: ^Context) {
+wake_from_thread :: proc(ui: ^UI) {
 	if ui.host.wake != nil {
 		ui.host.wake(ui.host.user)
 	}
@@ -47,7 +47,7 @@ fit_image :: proc(rect: Rect, size: Vec2, fit: Fit) -> (Rect, Rect) {
 	return rect, full
 }
 
-draw_image :: proc(ui: ^Context, rect: Rect, src: string, fit: Fit = .Cover, radius: f32 = 0) {
+draw_image :: proc(ui: ^UI, rect: Rect, src: string, fit: Fit = .Cover, radius: f32 = 0) {
 	info := image_info(ui, src)
 	if info.state != .Ready || info.size.x <= 0 || info.size.y <= 0 {
 		return
@@ -74,7 +74,7 @@ Image_Options :: struct {
 	key:           u64,
 }
 
-image :: proc(ui: ^Context, src: string, options: Image_Options = {}, loc := #caller_location) -> Result {
+image :: proc(ui: ^UI, src: string, options: Image_Options = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	box := Box {
 		width  = options.width,
@@ -97,7 +97,7 @@ image :: proc(ui: ^Context, src: string, options: Image_Options = {}, loc := #ca
 }
 
 @(private)
-intrinsic_size :: proc(ui: ^Context, node: ^Node) -> (Vec2, bool) {
+intrinsic_size :: proc(ui: ^UI, node: ^Node) -> (Vec2, bool) {
 	if .Intrinsic not_in node.flags do return {}, false
 
 	if node.box.svg != "" {

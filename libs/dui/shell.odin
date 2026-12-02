@@ -47,29 +47,29 @@ Shell_Kind :: enum u8 {
 }
 
 // Files the OS asked the app to open this frame: Finder double-clicks, Dock drops, `open`.
-opened_files :: proc(ui: ^Context) -> []string {
+opened_files :: proc(ui: ^UI) -> []string {
 	return ui.shell.opened[:]
 }
 
 // URLs of the app's schemes the OS asked it to open this frame.
-opened_urls :: proc(ui: ^Context) -> []string {
+opened_urls :: proc(ui: ^UI) -> []string {
 	return ui.shell.urls[:]
 }
 
 // Files dropped on the window this frame, and where they landed.
-dropped_files :: proc(ui: ^Context) -> (paths: []string, at: Vec2) {
+dropped_files :: proc(ui: ^UI) -> (paths: []string, at: Vec2) {
 	ui.shell.drop.files_read = true
 	return ui.shell.dropped[:], ui.shell.drop_at
 }
 
 // Files dropped on the window at pos, as one drop, for hosts without SDL's drop events.
-input_drop_files :: proc(ui: ^Context, paths: []string, pos: Vec2) {
+input_drop_files :: proc(ui: ^UI, paths: []string, pos: Vec2) {
 	for path in paths do shell_receive(ui, path, true, pos)
 	shell_complete(ui)
 }
 
 // Files the OS asked the app to open (the Finder, the Dock), for hosts without SDL's events.
-input_open_files :: proc(ui: ^Context, paths: []string) {
+input_open_files :: proc(ui: ^UI, paths: []string) {
 	for path in paths do shell_receive(ui, path, false, {})
 	shell_complete(ui)
 }
@@ -101,7 +101,7 @@ is_url :: proc(text: string) -> bool {
 // The host calls this for each file, URL or drop the OS delivered, then shell_complete once the
 // batch is over; `window` is false for app-level requests.
 @(private)
-shell_receive :: proc(ui: ^Context, text: string, window: bool, at: Vec2) {
+shell_receive :: proc(ui: ^UI, text: string, window: bool, at: Vec2) {
 	item := Shell_Item {
 		text = strings.clone(text, ui.allocator),
 		at   = at,
@@ -118,14 +118,14 @@ shell_receive :: proc(ui: ^Context, text: string, window: bool, at: Vec2) {
 }
 
 @(private)
-shell_complete :: proc(ui: ^Context) {
+shell_complete :: proc(ui: ^UI) {
 	append(&ui.shell.incoming, ..ui.shell.pending[:])
 	clear(&ui.shell.pending)
 	ui.dirty = true
 }
 
 @(private)
-shell_frame_begin :: proc(ui: ^Context) {
+shell_frame_begin :: proc(ui: ^UI) {
 	shell := &ui.shell
 	clear(&shell.opened)
 	clear(&shell.urls)
@@ -163,7 +163,7 @@ shell_frame_begin :: proc(ui: ^Context) {
 }
 
 @(private)
-shell_destroy :: proc(ui: ^Context) {
+shell_destroy :: proc(ui: ^UI) {
 	shell := &ui.shell
 	for item in shell.incoming {
 		delete(item.text, ui.allocator)
@@ -189,7 +189,7 @@ shell_destroy :: proc(ui: ^Context) {
 }
 
 @(private)
-has_modal_layer :: proc(ui: ^Context) -> bool {
+has_modal_layer :: proc(ui: ^UI) -> bool {
 	for layer in ui.open_layers {
 		if layer.modal do return true
 	}
@@ -197,6 +197,6 @@ has_modal_layer :: proc(ui: ^Context) -> bool {
 }
 
 @(private)
-shell_frame_end :: proc(ui: ^Context) {
+shell_frame_end :: proc(ui: ^UI) {
 	drop_frame_end(ui)
 }

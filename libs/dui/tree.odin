@@ -22,20 +22,20 @@ Text_Options :: struct {
 }
 
 @(private)
-parent_index :: proc(ui: ^Context) -> i32 {
+parent_index :: proc(ui: ^UI) -> i32 {
 	if len(ui.stack) == 0 do return -1
 
 	return ui.stack[len(ui.stack) - 1]
 }
 
-current_node :: proc(ui: ^Context) -> ^Node {
+current_node :: proc(ui: ^UI) -> ^Node {
 	node_idx := parent_index(ui)
 	if node_idx < 0 do return nil
 
 	return &ui.nodes[node_idx]
 }
 
-current_id :: proc(ui: ^Context) -> Id {
+current_id :: proc(ui: ^UI) -> Id {
 	node := current_node(ui)
 	if node == nil do return 0
 
@@ -43,7 +43,7 @@ current_id :: proc(ui: ^Context) -> Id {
 }
 
 @(private)
-link_node :: proc(ui: ^Context, node: Node, parent: i32) -> i32 {
+link_node :: proc(ui: ^UI, node: Node, parent: i32) -> i32 {
 	if parent >= 0 do split_grid_run(ui, parent)
 
 	new_node_idx := append_child(ui, node, parent)
@@ -53,7 +53,7 @@ link_node :: proc(ui: ^Context, node: Node, parent: i32) -> i32 {
 }
 
 @(private)
-append_child :: proc(ui: ^Context, node: Node, parent: i32) -> i32 {
+append_child :: proc(ui: ^UI, node: Node, parent: i32) -> i32 {
 	new_node_idx := i32(len(ui.nodes))
 	append(&ui.nodes, node)
 
@@ -77,7 +77,7 @@ append_child :: proc(ui: ^Context, node: Node, parent: i32) -> i32 {
 	return new_node_idx
 }
 
-add_node :: proc(ui: ^Context, id: Id, kind: Node_Kind, box: Box, extra: Node_Flags = {}) -> i32 {
+add_node :: proc(ui: ^UI, id: Id, kind: Node_Kind, box: Box, extra: Node_Flags = {}) -> i32 {
 	assert(ui.in_frame, "dui: add nodes between begin and end")
 	parent := parent_index(ui)
 
@@ -172,7 +172,7 @@ disabled_box :: proc(box: ^Box) {
 	box.focus = {}
 }
 
-enter_node :: proc(ui: ^Context, id: Id, box: Box, extra: Node_Flags = {}) -> i32 {
+enter_node :: proc(ui: ^UI, id: Id, box: Box, extra: Node_Flags = {}) -> i32 {
 	new_node_idx := add_node(ui, id, .Box, box, extra)
 	append(&ui.stack, new_node_idx)
 	append(&ui.scopes, id)
@@ -180,13 +180,13 @@ enter_node :: proc(ui: ^Context, id: Id, box: Box, extra: Node_Flags = {}) -> i3
 	return new_node_idx
 }
 
-enter :: proc(ui: ^Context, box: Box, loc := #caller_location) -> Id {
+enter :: proc(ui: ^UI, box: Box, loc := #caller_location) -> Id {
 	id := make_id(ui, loc, box.key)
 	enter_node(ui, id, box)
 	return id
 }
 
-leave :: proc(ui: ^Context) {
+leave :: proc(ui: ^UI) {
 	assert(len(ui.stack) > 1, "dui: leave without enter")
 
 	node_idx := pop(&ui.stack)
@@ -198,32 +198,32 @@ leave :: proc(ui: ^Context) {
 }
 
 @(private)
-box_end :: proc(ui: ^Context, box: Box, loc: runtime.Source_Code_Location, ok: bool) {
+box_end :: proc(ui: ^UI, box: Box, loc: runtime.Source_Code_Location, ok: bool) {
 	if ok && box.select_text do region_end(ui)
 	if ok do leave(ui)
 }
 
 @(require_results, deferred_in_out = box_end)
-box :: proc(ui: ^Context, box: Box, loc := #caller_location) -> bool {
+box :: proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	return enter_or_cull(ui, box, loc)
 }
 
 @(require_results, deferred_in_out = box_end)
-row :: proc(ui: ^Context, box: Box, loc := #caller_location) -> bool {
+row :: proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	row_box := box
 	row_box.dir = .Row
 	return enter_or_cull(ui, row_box, loc)
 }
 
 @(require_results, deferred_in_out = box_end)
-column :: proc(ui: ^Context, box: Box, loc := #caller_location) -> bool {
+column :: proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	column_box := box
 	column_box.dir = .Column
 	return enter_or_cull(ui, column_box, loc)
 }
 
 @(require_results, deferred_in_out = box_end)
-grid :: proc(ui: ^Context, box: Box, loc := #caller_location) -> bool {
+grid :: proc(ui: ^UI, box: Box, loc := #caller_location) -> bool {
 	grid_box := box
 	if len(grid_box.columns) == 0 && grid_box.fill_min == 0 {
 		grid_box.fill_min = 200
@@ -232,7 +232,7 @@ grid :: proc(ui: ^Context, box: Box, loc := #caller_location) -> bool {
 	return enter_or_cull(ui, grid_box, loc)
 }
 
-leaf :: proc(ui: ^Context, box: Box, loc := #caller_location) -> Result {
+leaf :: proc(ui: ^UI, box: Box, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, box.key)
 	new_node_idx := add_node(ui, id, .Box, box)
 	ui.last_id = id
@@ -241,7 +241,7 @@ leaf :: proc(ui: ^Context, box: Box, loc := #caller_location) -> Result {
 	return interact(ui, id)
 }
 
-text :: proc(ui: ^Context, content: string, options: Text_Options = {}, loc := #caller_location) -> Result {
+text :: proc(ui: ^UI, content: string, options: Text_Options = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	if !options.selectable && try_cull(ui, id, {width = options.width}) {
 		return {id = id}
@@ -278,7 +278,7 @@ text :: proc(ui: ^Context, content: string, options: Text_Options = {}, loc := #
 	node.selectable = options.selectable
 
 	// Truncated text shows its full content as a tip.
-	truncated := options.ellipsis && .Truncated in ui.previous[id].flags
+	truncated := options.ellipsis && .Truncated in prev_get(ui, id).flags
 	if options.ellipsis {
 		node.box.clip = true
 		node.flags += {.Clip}
@@ -304,7 +304,7 @@ text :: proc(ui: ^Context, content: string, options: Text_Options = {}, loc := #
 	return result
 }
 
-heading :: proc(ui: ^Context, content: string, size: f32 = 0, level := 1, loc := #caller_location) -> Result {
+heading :: proc(ui: ^UI, content: string, size: f32 = 0, level := 1, loc := #caller_location) -> Result {
 	style := ui.styles.heading
 	if size > 0 do style.size = size
 
@@ -332,7 +332,7 @@ style_options :: proc(style: Text_Style) -> Text_Options {
 	}
 }
 
-spacer :: proc(ui: ^Context, loc := #caller_location) {
+spacer :: proc(ui: ^UI, loc := #caller_location) {
 	parent := current_node(ui)
 
 	spacer_box: Box
@@ -345,7 +345,7 @@ spacer :: proc(ui: ^Context, loc := #caller_location) {
 	_ = leaf(ui, spacer_box, loc)
 }
 
-gap :: proc(ui: ^Context, size: f32, cross: f32 = -1, loc := #caller_location) {
+gap :: proc(ui: ^UI, size: f32, cross: f32 = -1, loc := #caller_location) {
 	across := cross
 	if cross < 0 do across = size
 
@@ -357,13 +357,13 @@ gap :: proc(ui: ^Context, size: f32, cross: f32 = -1, loc := #caller_location) {
 	}
 }
 
-pixels :: proc(ui: ^Context, count: f32) -> f32 {
+pixels :: proc(ui: ^UI, count: f32) -> f32 {
 	if ui.density <= 0 do return count
 
 	return count / ui.density
 }
 
-divider :: proc(ui: ^Context, loc := #caller_location) {
+divider :: proc(ui: ^UI, loc := #caller_location) {
 	parent := current_node(ui)
 
 	style := ui.styles.divider
@@ -382,10 +382,10 @@ divider :: proc(ui: ^Context, loc := #caller_location) {
 	_ = leaf(ui, divider_box, loc)
 }
 
-Draw_Proc :: proc(ui: ^Context, rect: Rect, data: rawptr)
+Draw_Proc :: proc(ui: ^UI, rect: Rect, data: rawptr)
 
 @(private)
-custom_trampoline :: proc(ui: ^Context, node: ^Node) {
+custom_trampoline :: proc(ui: ^UI, node: ^Node) {
 	draw := (^Draw_Proc)(node.draw_data)
 	if draw == nil do return
 
@@ -400,26 +400,26 @@ custom :: proc {
 }
 
 custom_typed :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	box: Box,
-	draw: proc(ui: ^Context, rect: Rect, data: ^$T),
+	draw: proc(ui: ^UI, rect: Rect, data: ^$T),
 	data: ^T,
 	loc := #caller_location,
 ) -> Result {
 	return custom_raw(ui, box, transmute(Draw_Proc)draw, data, loc)
 }
 
-custom_plain :: proc(ui: ^Context, box: Box, draw: proc(ui: ^Context, rect: Rect), loc := #caller_location) -> Result {
+custom_plain :: proc(ui: ^UI, box: Box, draw: proc(ui: ^UI, rect: Rect), loc := #caller_location) -> Result {
 	return custom_raw(ui, box, draw_plain_tramp, rawptr(draw), loc)
 }
 
 @(private)
-draw_plain_tramp :: proc(ui: ^Context, rect: Rect, data: rawptr) {
-	draw := (proc(ui: ^Context, rect: Rect))(data)
+draw_plain_tramp :: proc(ui: ^UI, rect: Rect, data: rawptr) {
+	draw := (proc(ui: ^UI, rect: Rect))(data)
 	draw(ui, rect)
 }
 
-custom_raw :: proc(ui: ^Context, box: Box, draw: Draw_Proc, data: rawptr = nil, loc := #caller_location) -> Result {
+custom_raw :: proc(ui: ^UI, box: Box, draw: Draw_Proc, data: rawptr = nil, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, box.key)
 	new_node_idx := add_node(ui, id, .Box, box)
 
@@ -437,23 +437,23 @@ custom_raw :: proc(ui: ^Context, box: Box, draw: Draw_Proc, data: rawptr = nil, 
 	return interact(ui, id)
 }
 
-here :: proc(ui: ^Context) -> Result {
+here :: proc(ui: ^UI) -> Result {
 	return interact(ui, current_id(ui))
 }
 
-rect_of :: proc(ui: ^Context, id: Id) -> Rect {
-	if previous, ok := ui.previous[id]; ok {
+rect_of :: proc(ui: ^UI, id: Id) -> Rect {
+	if previous, ok := prev_get(ui, id); ok {
 		return previous.rect
 	}
 
 	return {}
 }
 
-width :: proc(ui: ^Context) -> f32 {
+width :: proc(ui: ^UI) -> f32 {
 	node := current_node(ui)
 	if node == nil do return ui.size.x
 
-	if previous, ok := ui.previous[node.id]; ok {
+	if previous, ok := prev_get(ui, node.id); ok {
 		return previous.rect.w - node.box.padding.left - node.box.padding.right
 	}
 

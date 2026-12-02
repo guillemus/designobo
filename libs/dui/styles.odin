@@ -805,7 +805,7 @@ default_styles :: proc() -> Styles {
 	return styles
 }
 
-resolve_font :: proc(ui: ^Context, style: Text_Style) -> Font {
+resolve_font :: proc(ui: ^UI, style: Text_Style) -> Font {
 	if style.font != 0 do return style.font
 
 	fonts := &ui.fonts

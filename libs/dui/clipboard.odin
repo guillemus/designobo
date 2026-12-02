@@ -14,21 +14,21 @@ Clip_Watch :: struct {
 }
 
 // Files on the clipboard, as the Finder puts them there when you copy files.
-clipboard_files :: proc(ui: ^Context) -> []string {
+clipboard_files :: proc(ui: ^UI) -> []string {
 	if ui.host.clipboard_files == nil do return nil
 
 	return ui.host.clipboard_files(ui.host.user, ui.temp)
 }
 
 // The image on the clipboard as encoded bytes, PNG first, with its MIME type; nil when none.
-clipboard_image :: proc(ui: ^Context) -> (bytes: []u8, mime: string) {
+clipboard_image :: proc(ui: ^UI) -> (bytes: []u8, mime: string) {
 	if ui.host.clipboard_image == nil do return nil, ""
 
 	return ui.host.clipboard_image(ui.host.user, ui.temp)
 }
 
 // Puts an encoded image on the clipboard; mime names its format, such as "image/png".
-set_clipboard_image :: proc(ui: ^Context, bytes: []u8, mime: string) {
+set_clipboard_image :: proc(ui: ^UI, bytes: []u8, mime: string) {
 	host := ui.host
 	if host.clipboard_set_image == nil do return
 
@@ -40,7 +40,7 @@ set_clipboard_image :: proc(ui: ^Context, bytes: []u8, mime: string) {
 
 // Watches the clipboard: true in the frame after another app put something new on it, with its
 // text. The text is read once per change, and the app's own copies are not reported.
-clipboard_changed :: proc(ui: ^Context) -> (text: string, changed: bool) {
+clipboard_changed :: proc(ui: ^UI) -> (text: string, changed: bool) {
 	watch := &ui.clip_watch
 	if !watch.watching {
 		watch.watching = true
@@ -54,7 +54,7 @@ clipboard_changed :: proc(ui: ^Context) -> (text: string, changed: bool) {
 
 // Writes the clipboard for a copy, with HTML when the copied text has styles.
 @(private)
-set_clipboard :: proc(ui: ^Context, text: string, html := "") {
+set_clipboard :: proc(ui: ^UI, text: string, html := "") {
 	host := ui.host
 	if html != "" && host.clipboard_set_html != nil {
 		host.clipboard_set_html(host.user, text, html)
@@ -70,7 +70,7 @@ set_clipboard :: proc(ui: ^Context, text: string, html := "") {
 }
 
 @(private)
-clip_watch_frame :: proc(ui: ^Context) {
+clip_watch_frame :: proc(ui: ^UI) {
 	watch := &ui.clip_watch
 	watch.fresh = false
 	if !watch.watching || ui.host.clipboard_count == nil do return
@@ -97,7 +97,7 @@ clip_watch_frame :: proc(ui: ^Context) {
 
 // HTML for the styled spans covering text[range_start:range_end], or "" when none is styled.
 @(private)
-spans_html :: proc(ui: ^Context, spans: []Span, range_start, range_end: int) -> string {
+spans_html :: proc(ui: ^UI, spans: []Span, range_start, range_end: int) -> string {
 	if len(spans) == 0 do return ""
 
 	styled := false

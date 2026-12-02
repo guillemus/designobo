@@ -44,7 +44,7 @@ close_dialog :: proc() {
 dialog :: proc() {
 	if dialog_state.kind == .None do return
 
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	open := true
 	cancel: bool
 	confirm: bool
@@ -59,30 +59,30 @@ dialog :: proc() {
 	title := tprintf("Delete %s?", noun)
 	if renaming do title = tprintf("Rename %s", noun)
 
-	if dui.dialog(ctx, &open, {no_close = true, width = DIALOG_WIDTH}) {
-		if dui.row(ctx, {height = dui.fixed(24), align = .Center}) {
+	if dui.dialog(ui, &open, {no_close = true, width = DIALOG_WIDTH}) {
+		if dui.row(ui, {height = dui.fixed(24), align = .Center}) {
 			dk_label(title, {weight = .Semibold})
 		}
 
 		if renaming {
-			dui.gap(ctx, 16)
-			if dui.row(ctx, {height = dui.fixed(20), align = .Center}) {
+			dui.gap(ui, 16)
+			if dui.row(ui, {height = dui.fixed(20), align = .Center}) {
 				field_title := "Project name"
 				if noun == "theme" do field_title = "Theme name"
 				dk_label(field_title, {weight = .Medium, tone = .Secondary})
 			}
 
-			dui.gap(ctx, 8)
+			dui.gap(ui, 8)
 			field_options := dui.Field {
 				label = "Name",
 				width = dui.grow(),
 				style = dk_field_style(40, 12),
 			}
-			if dui.field(ctx, &dialog_state.field, field_options).submitted {
+			if dui.field(ui, &dialog_state.field, field_options).submitted {
 				confirm = true
 			}
 		} else {
-			dui.gap(ctx, 8)
+			dui.gap(ui, 8)
 			message := tprintf(
 				"Are you sure you want to delete “%s”? This action cannot be undone.",
 				dialog_state.name,
@@ -101,15 +101,15 @@ dialog :: proc() {
 			dk_text(message, {tone = .Muted, width = dui.grow()})
 		}
 
-		dui.gap(ctx, 24)
-		if dui.row(ctx, {width = dui.grow(), gap = 8, justify = .End}) {
+		dui.gap(ui, 24)
+		if dui.row(ui, {width = dui.grow(), gap = 8, justify = .End}) {
 			if dk_button("Cancel", pad = 16) do cancel = true
 
 			if deleting {
 				if dk_button(tprintf("Delete %s", noun), .Danger, pad = 16) {
 					confirm = true
 				}
-				if dui.key_pressed(ctx, .Enter) {
+				if dui.key_pressed(ui, .Enter) {
 					confirm = true
 				}
 			} else if dk_button("Save name", .Primary, pad = 16) {

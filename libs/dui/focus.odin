@@ -5,7 +5,7 @@ import "core:unicode/utf8"
 
 TYPEAHEAD_RESET :: 0.7
 
-register_focus :: proc(ui: ^Context, node_idx: i32) {
+register_focus :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
 	entry := Focus_Entry {
 		id   = node.id,
@@ -34,7 +34,7 @@ register_focus :: proc(ui: ^Context, node_idx: i32) {
 	}
 }
 
-set_focus :: proc(ui: ^Context, id: Id, keyboard: bool) {
+set_focus :: proc(ui: ^UI, id: Id, keyboard: bool) {
 	ui.tab_start = 0
 	ui.focus_orphan = 0
 	if ui.focus != id {
@@ -47,8 +47,8 @@ set_focus :: proc(ui: ^Context, id: Id, keyboard: bool) {
 }
 
 // Applied at frame end, and only if id is a live, enabled, focusable element.
-focus :: proc(ui: ^Context, id: Id, prevent_scroll := false) {
-	previous, known := ui.previous[id]
+focus :: proc(ui: ^UI, id: Id, prevent_scroll := false) {
+	previous, known := prev_get(ui, id)
 	if !known {
 		ui.pending_focus = id
 		ui.pending_scroll = !prevent_scroll
@@ -64,11 +64,11 @@ focus :: proc(ui: ^Context, id: Id, prevent_scroll := false) {
 	set_focus(ui, id, ui.keyboard_mode)
 }
 
-blur :: proc(ui: ^Context) {
+blur :: proc(ui: ^UI) {
 	set_focus(ui, 0, false)
 }
 
-mark_stop :: proc(ui: ^Context, id: Id) {
+mark_stop :: proc(ui: ^UI, id: Id) {
 	for entry_idx := len(ui.focus_order) - 1; entry_idx >= 0; entry_idx -= 1 {
 		entry := &ui.focus_order[entry_idx]
 		if entry.id == id {
@@ -79,7 +79,7 @@ mark_stop :: proc(ui: ^Context, id: Id) {
 }
 
 @(private)
-active_trap :: proc(ui: ^Context) -> Id {
+active_trap :: proc(ui: ^UI) -> Id {
 	best: Id
 	best_opened: u64
 	for layer in ui.layers {
@@ -92,7 +92,7 @@ active_trap :: proc(ui: ^Context) -> Id {
 }
 
 @(private)
-tab_candidates :: proc(ui: ^Context) -> [dynamic]Focus_Entry {
+tab_candidates :: proc(ui: ^UI) -> [dynamic]Focus_Entry {
 	trap := active_trap(ui)
 	candidates := make([dynamic]Focus_Entry, 0, len(ui.focus_order), ui.temp)
 
@@ -130,14 +130,10 @@ tab_candidates :: proc(ui: ^Context) -> [dynamic]Focus_Entry {
 }
 
 // Zero-size, or inside a zero-size ancestor, as of the last layout.
-focus_hidden :: proc(ui: ^Context, id: Id, rects: ^map[Id]Prev = nil) -> bool {
-	rects := rects
-	if rects == nil {
-		rects = &ui.previous
-	}
+focus_hidden :: proc(ui: ^UI, id: Id) -> bool {
 	current := id
 	for depth := 0; current != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
-		entry := rects[current] or_return
+		entry := prev_get(ui, current) or_return
 		if entry.rect.w <= 0 || entry.rect.h <= 0 {
 			return true
 		}
@@ -151,7 +147,7 @@ focus_hidden :: proc(ui: ^Context, id: Id, rects: ^map[Id]Prev = nil) -> bool {
 // The tab stop nearest to a focused element that is gone: walking up its old ancestors,
 // the closest stop before it in the first one that still has any, else the closest after.
 @(private)
-nearest_stop :: proc(ui: ^Context, gone: Id) -> Id {
+nearest_stop :: proc(ui: ^UI, gone: Id) -> Id {
 	gone_order := -1
 	for id, order_idx in ui.prev_order {
 		if id == gone {
@@ -162,7 +158,7 @@ nearest_stop :: proc(ui: ^Context, gone: Id) -> Id {
 	if gone_order < 0 do return 0
 
 	candidates := tab_candidates(ui)
-	ancestor := ui.previous[gone].parent
+	ancestor := prev_get(ui, gone).parent
 	for depth := 0; ancestor != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
 		ancestor_idx := find_node(ui, ancestor)
 		if ancestor_idx >= 0 {
@@ -191,7 +187,7 @@ nearest_stop :: proc(ui: ^Context, gone: Id) -> Id {
 			if before != 0 do return before
 			if after != 0 do return after
 		}
-		previous := ui.previous[ancestor] or_break
+		previous := prev_get(ui, ancestor) or_break
 		if .Layer in previous.flags do break
 
 		ancestor = previous.parent
@@ -200,7 +196,7 @@ nearest_stop :: proc(ui: ^Context, gone: Id) -> Id {
 }
 
 @(private)
-node_inside_layer :: proc(ui: ^Context, node: i32, layer: Id) -> bool {
+node_inside_layer :: proc(ui: ^UI, node: i32, layer: Id) -> bool {
 	node_idx := node
 	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
 		if ui.nodes[node_idx].id == layer do return true
@@ -210,7 +206,7 @@ node_inside_layer :: proc(ui: ^Context, node: i32, layer: Id) -> bool {
 	return false
 }
 
-node_inside :: proc(ui: ^Context, node: i32, ancestor: i32) -> bool {
+node_inside :: proc(ui: ^UI, node: i32, ancestor: i32) -> bool {
 	node_idx := node
 	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
 		if node_idx == ancestor do return true
@@ -221,7 +217,7 @@ node_inside :: proc(ui: ^Context, node: i32, ancestor: i32) -> bool {
 }
 
 @(private)
-group_stop :: proc(ui: ^Context, group: Id) -> Id {
+group_stop :: proc(ui: ^UI, group: Id) -> Id {
 	first: Id
 	stop: Id
 	for entry in ui.focus_order {
@@ -242,7 +238,7 @@ group_stop :: proc(ui: ^Context, group: Id) -> Id {
 	return first
 }
 
-focus_next :: proc(ui: ^Context, backwards: bool) {
+focus_next :: proc(ui: ^UI, backwards: bool) {
 	candidates := tab_candidates(ui)
 	if len(candidates) == 0 do return
 
@@ -301,7 +297,7 @@ focus_next :: proc(ui: ^Context, backwards: bool) {
 }
 
 @(private)
-pane_of :: proc(ui: ^Context, node: i32) -> i32 {
+pane_of :: proc(ui: ^UI, node: i32) -> i32 {
 	node_idx := ui.nodes[node].parent
 	for depth := 0; node_idx >= 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
 		parent := &ui.nodes[node_idx]
@@ -317,7 +313,7 @@ pane_of :: proc(ui: ^Context, node: i32) -> i32 {
 }
 
 // F6 on Windows and Linux: focus the first stop of the next labelled group or toolbar.
-focus_pane :: proc(ui: ^Context, backwards: bool) {
+focus_pane :: proc(ui: ^UI, backwards: bool) {
 	candidates := tab_candidates(ui)
 	panes := make([dynamic]i32, 0, 8, ui.temp)
 	firsts := make([dynamic]Id, 0, 8, ui.temp)
@@ -365,14 +361,14 @@ Roving :: struct {
 }
 
 // With every set, each focusable inside joins the group, as in a toolbar.
-roving_begin :: proc(ui: ^Context, group: Id, every := false) {
+roving_begin :: proc(ui: ^UI, group: Id, every := false) {
 	append(&ui.groups, group)
 	if every {
 		ui.roving_every = group
 	}
 }
 
-roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
+roving_end :: proc(ui: ^UI, group: Id, options: Roving) -> Id {
 	pop(&ui.groups)
 	if ui.roving_every == group {
 		ui.roving_every = 0
@@ -478,7 +474,7 @@ roving_end :: proc(ui: ^Context, group: Id, options: Roving) -> Id {
 	return members[target].id
 }
 
-typeahead_match :: proc(ui: ^Context, members: []Focus_Entry, current: int, typed: string) -> int {
+typeahead_match :: proc(ui: ^UI, members: []Focus_Entry, current: int, typed: string) -> int {
 	labels := make([]string, len(members), ui.temp)
 	for member, member_idx in members {
 		labels[member_idx] = ui.nodes[member.node].a11y.label
@@ -487,7 +483,7 @@ typeahead_match :: proc(ui: ^Context, members: []Focus_Entry, current: int, type
 }
 
 @(private)
-typeahead_index :: proc(ui: ^Context, labels: []string, current: int, typed: string) -> int {
+typeahead_index :: proc(ui: ^UI, labels: []string, current: int, typed: string) -> int {
 	if ui.time - ui.typeahead_time > TYPEAHEAD_RESET {
 		clear(&ui.typeahead)
 	}

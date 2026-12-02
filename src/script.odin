@@ -108,8 +108,8 @@ script_init :: proc() {
 
 // Prints a line: to a script's output in a scripted run, else stdout.
 say :: proc(format: string, args: ..any) {
-	if dui_host.ctx != nil && dui.scripted(dui_host.ctx) {
-		dui.script_say(dui_host.ctx, format, ..args)
+	if dui_host.ui != nil && dui.scripted(dui_host.ui) {
+		dui.script_say(dui_host.ui, format, ..args)
 	} else {
 		fmt.printfln(format, ..args)
 	}
@@ -118,11 +118,11 @@ say :: proc(format: string, args: ..any) {
 
 // Fails the step: a FAIL line, and the steps after it are dropped.
 fail :: proc(format: string, args: ..any) {
-	dui.script_fail(dui_host.ctx, format, ..args)
+	dui.script_fail(dui_host.ui, format, ..args)
 }
 
 @(private = "file")
-script_busy :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
+script_busy :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 	return(
 		render.pending_loads() > 0 ||
 		render.state.more_frames ||
@@ -134,13 +134,13 @@ script_busy :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
 
 // Each step goes to the trace and the real-time recording's log.
 @(private = "file")
-script_on_step :: proc(_: ^dui.Context, _: rawptr, index: int, step: string) {
+script_on_step :: proc(_: ^dui.UI, _: rawptr, index: int, step: string) {
 	trace_step(index + 1, step)
 	log_line("> %s", step)
 }
 
 @(private = "file")
-script_find :: proc(_: ^dui.Context, _: rawptr, spec: string) -> (dui.Rect, bool) {
+script_find :: proc(_: ^dui.UI, _: rawptr, spec: string) -> (dui.Rect, bool) {
 	found, ok := find_target(spec)
 	return {found.rect.x, found.rect.y, found.rect.w, found.rect.h}, ok
 }
@@ -158,16 +158,16 @@ parse_numbers :: proc(text: string) -> [dynamic]f32 {
 
 // Asks for the next frame's pixels, then saves them once they're back a frame or two later.
 @(private = "file")
-step_shot :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_shot :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	if script.shot == "" {
 		script.shot = swap_clone(&script.shot_mem, arg)
 		render.host.pixels = nil
 		render.host.capture = true
-		ctx.repaint = true
+		ui.repaint = true
 		return .Again
 	}
 	if render.host.pixels == nil {
-		ctx.repaint = true
+		ui.repaint = true
 		return .Again
 	}
 
@@ -187,13 +187,13 @@ step_shot :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Resul
 }
 
 @(private = "file")
-step_snapshot :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_snapshot :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	say_snapshot()
 	return .Next
 }
 
 @(private = "file")
-step_see :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_see :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	absent := strings.has_prefix(arg, "!")
 	spec := strings.trim_prefix(strings.trim_prefix(arg, "!"), "@")
 	found, ok := find_target(spec)
@@ -206,25 +206,25 @@ step_see :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
 }
 
 @(private = "file")
-step_status :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_status :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	say_state()
 	return .Next
 }
 
 @(private = "file")
-step_focus_mode :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_focus_mode :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	set_focus(arg != "off")
 	return .Next
 }
 
 @(private = "file")
-step_memory :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_memory :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	say_memory()
 	return .Next
 }
 
 @(private = "file")
-step_layers :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_layers :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	for listed_frame in app.frames {
 		key := frame_key(listed_frame.id)
 		say("%s %q at %.0f,%.0f", key, listed_frame.name, listed_frame.x, listed_frame.y)
@@ -243,13 +243,13 @@ step_layers :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result 
 }
 
 @(private = "file")
-step_home :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_home :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	open_dashboard()
 	return .Next
 }
 
 @(private = "file")
-step_open :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_open :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	index := find_named(app.projects[:], arg)
 	if index < 0 {
 		if app.screen != .Dashboard do open_dashboard()
@@ -260,22 +260,22 @@ step_open :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Resul
 		say("no project %q", arg)
 	} else {
 		open_project(app.projects[index].id)
-		dui.script_later(ctx, tprintf("idle:%d", OPEN_IDLE_MAX_S))
+		dui.script_later(ui, tprintf("idle:%d", OPEN_IDLE_MAX_S))
 	}
 	return .Next
 }
 
 @(private = "file")
-step_page :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_page :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	if visit_page(arg) {
-		dui.script_later(ctx, tprintf("idle:%d", OPEN_IDLE_MAX_S))
+		dui.script_later(ui, tprintf("idle:%d", OPEN_IDLE_MAX_S))
 	}
 	return .Next
 }
 
 // visit:name opens a page without waiting for it to settle.
 @(private = "file")
-step_visit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_visit :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	visit_page(arg)
 	return .Next
 }
@@ -293,13 +293,13 @@ visit_page :: proc(name: string) -> bool {
 }
 
 @(private = "file")
-step_select :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_select :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	select_only(..strings.split(arg, ",", tick_alloc()))
 	return .Next
 }
 
 @(private = "file")
-step_tool :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_tool :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	switch arg {
 	case "move":
 		app.tool = .Move
@@ -311,7 +311,7 @@ step_tool :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result 
 
 // Selects the page's first frame whose name contains arg.
 @(private = "file")
-step_frame :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_frame :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	index := find_named(app.frames[:], arg)
 	if index < 0 {
 		say("no frame %q", arg)
@@ -322,13 +322,13 @@ step_frame :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result
 }
 
 @(private = "file")
-step_fit :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_fit :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	fit_view()
 	return .Next
 }
 
 @(private = "file")
-step_cam :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_cam :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	numbers := parse_numbers(arg)
 	if len(numbers) == 3 {
 		camera_on_page(numbers[0], numbers[1], numbers[2], false)
@@ -337,7 +337,7 @@ step_cam :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
 }
 
 @(private = "file")
-step_camfit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_camfit :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	numbers := parse_numbers(arg)
 	if len(numbers) == 3 {
 		camera_on_page(numbers[0], numbers[1], numbers[2], true)
@@ -346,7 +346,7 @@ step_camfit :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Resul
 }
 
 @(private = "file")
-step_camon :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_camon :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	numbers := parse_numbers(arg)
 	if len(numbers) != 2 || len(app.frames) == 0 {
 		return .Next
@@ -370,7 +370,7 @@ step_camon :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result
 
 // pan:dx,dy[,ms] wheels at the pointer a frame at a time, as a trackpad glides.
 @(private = "file")
-step_pan :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_pan :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	numbers := parse_numbers(arg)
 	if len(numbers) < 2 {
 		fail("pan:%s wants dx,dy[,ms]", arg)
@@ -383,39 +383,39 @@ step_pan :: proc(ctx: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result
 	steps := max(int(ms / 1000 * PAN_FPS), 1)
 	for _ in 0 ..< steps {
 		if numbers[0] != 0 {
-			dui.script_later(ctx, tprintf("hwheel:%v,%v|%v", at.x, at.y, numbers[0] / f32(steps)))
+			dui.script_later(ui, tprintf("hwheel:%v,%v|%v", at.x, at.y, numbers[0] / f32(steps)))
 		}
 		if numbers[1] != 0 {
-			dui.script_later(ctx, tprintf("wheel:%v,%v|%v", at.x, at.y, numbers[1] / f32(steps)))
+			dui.script_later(ui, tprintf("wheel:%v,%v|%v", at.x, at.y, numbers[1] / f32(steps)))
 		}
 	}
 	return .Next
 }
 
 @(private = "file")
-step_record_real :: proc(_: ^dui.Context, arg: string, _: rawptr) -> dui.Script_Result {
+step_record_real :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	record_start(arg)
 	return .Next
 }
 
 @(private = "file")
-step_record_real_stop :: proc(_: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_record_real_stop :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	record_stop()
 	return .Next
 }
 
 // Ends the script, and in a controlled run quits once the reply is sent.
 @(private = "file")
-step_quit :: proc(ctx: ^dui.Context, _: string, _: rawptr) -> dui.Script_Result {
+step_quit :: proc(ui: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
 	control.quit = true
 	record_stop()
-	dui.script_stop(ctx)
+	dui.script_stop(ui)
 	return .Next
 }
 
 @(private = "file")
 platform_mouse :: proc() -> [2]f32 {
-	return dui_host.ctx.pointer.pos
+	return dui.pointer_pos(dui_host.ui)
 }
 
 // After each frame: a real-time recording takes the frame video_blit copied.
@@ -507,7 +507,7 @@ open_page_name :: proc() -> string {
 }
 
 say_state :: proc() {
-	say("cursor %v", dui_host.ctx.out.cursor)
+	say("cursor %v", dui_host.ui.out.cursor)
 	license := license_ui.license
 	say("license %v, machine %q, name %q", license_status(license), license.machine, license.name)
 
@@ -802,7 +802,7 @@ say_snapshot :: proc() {
 		}
 
 		focused := ""
-		if dui.Id(target.id) == dui_host.ctx.focus {
+		if dui.Id(target.id) == dui_host.ui.focus {
 			focused = " (typing)"
 		}
 

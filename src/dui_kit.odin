@@ -91,11 +91,11 @@ dk_label :: proc(content: string, text_style := Dk_Text{}, loc := #caller_locati
 	options.nowrap = true
 	options.ellipsis = true
 	options.role_name = DK_LABEL
-	return dui.text(dui_host.ctx, content, options, loc)
+	return dui.text(dui_host.ui, content, options, loc)
 }
 
 dk_text :: proc(content: string, text_style := Dk_Text{}, loc := #caller_location) -> dui.Result {
-	return dui.text(dui_host.ctx, content, dk_text_options(text_style), loc)
+	return dui.text(dui_host.ui, content, dk_text_options(text_style), loc)
 }
 
 dk_button :: proc(
@@ -110,8 +110,8 @@ dk_button :: proc(
 	press := false,
 	loc := #caller_location,
 ) -> bool {
-	ctx := dui_host.ctx
-	style := new_clone(ctx.styles.button, tick_alloc())
+	ui := dui_host.ui
+	style := new_clone(ui.styles.button, tick_alloc())
 	style.sizes[.Medium] = {height, pad}
 	style.radius = theme.RADIUS_MD
 	style.gap = 8
@@ -156,16 +156,16 @@ dk_button :: proc(
 	}
 	id: dui.Id
 	hit := false
-	if dui.button_box_begin(ctx, options, loc) {
-		id = ctx.nodes[ctx.stack[len(ctx.stack) - 1]].id
-		result := dui.interact(ctx, id)
+	if dui.button_box_begin(ui, options, loc) {
+		id = ui.nodes[ui.stack[len(ui.stack) - 1]].id
+		result := dui.interact(ui, id)
 		hit = result.clicked
 		if press do hit = dk_press(result)
 		if icon != .None do dk_icon(icon, foreground)
 		dk_label(text, {weight = .Semibold, color = foreground})
 		if chevron do dk_icon(.Chevron_Down, foreground)
 	}
-	ctx.last_id = id
+	ui.last_id = id
 	return hit
 }
 
@@ -181,7 +181,7 @@ dk_icon_button :: proc(
 	key := 0,
 	loc := #caller_location,
 ) -> bool {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	name := tip
 	shortcut_at := strings.index(tip, "  ")
 	if shortcut_at >= 0 do name = tip[:shortcut_at]
@@ -189,7 +189,7 @@ dk_icon_button :: proc(
 	selected_fill := theme.SURFACE_RAISED
 	if raised do selected_fill = theme.SELECTED
 
-	style := new_clone(ctx.styles.button, tick_alloc())
+	style := new_clone(ui.styles.button, tick_alloc())
 	style.sizes[.Icon] = {size, 0}
 	style.radius = radius
 	style.text = {}
@@ -208,11 +208,11 @@ dk_icon_button :: proc(
 		key       = u64(key),
 		style     = style,
 	}
-	result := dui.icon_button(ctx, .None, name, options, loc)
+	result := dui.icon_button(ui, .None, name, options, loc)
 	if tip != "" {
 		dk_tooltip(tip, result.id, tip_above)
 	}
-	ctx.last_id = result.id
+	ui.last_id = result.id
 	if press do return dk_press(result)
 
 	return result.clicked
@@ -230,7 +230,7 @@ dk_surface :: proc(surface: look.Surface) -> dui.Box {
 }
 
 dk_field_style :: proc(height, pad: f32, fill := theme.CANVAS, bare := false) -> ^dui.Field_Style {
-	style := new_clone(dui_host.ctx.styles.field, tick_alloc())
+	style := new_clone(dui_host.ui.styles.field, tick_alloc())
 	style.height = height
 	style.padding = dui.pad(pad, 0)
 	style.fill = fill
@@ -245,7 +245,7 @@ dk_field_style :: proc(height, pad: f32, fill := theme.CANVAS, bare := false) ->
 
 dk_icon :: proc(icon: look.Icon, color := theme.MUTED, size: f32 = 16, loc := #caller_location) {
 	_ = dui.svg(
-		dui_host.ctx,
+		dui_host.ui,
 		look.ICON_SVG[icon],
 		{width = dui.fixed(size), height = dui.fixed(size), color = color},
 		loc,
@@ -261,15 +261,15 @@ dk_kbd :: proc(text: string, loc := #caller_location) {
 		align   = .Center,
 		justify = .Center,
 	}
-	if dui.row(dui_host.ctx, key_box, loc) {
+	if dui.row(dui_host.ui, key_box, loc) {
 		dk_label(text, {variant = .Label, tone = .Secondary})
 	}
 }
 
 dk_tooltip :: proc(tip: string, target: dui.Id, above := false, loc := #caller_location) {
-	ctx := dui_host.ctx
-	if target != 0 do ctx.last_id = target
-	dui.tooltip(ctx, tip, {below = !above}, loc)
+	ui := dui_host.ui
+	if target != 0 do ui.last_id = target
+	dui.tooltip(ui, tip, {below = !above}, loc)
 }
 
 dk_host :: proc(
@@ -280,12 +280,12 @@ dk_host :: proc(
 ) -> dui.Result {
 	host := new(Dui_Host_Draw, tick_alloc())
 	host^ = {draw, data}
-	return dui.custom_raw(dui_host.ctx, box, dk_host_draw, host, loc)
+	return dui.custom_raw(dui_host.ui, box, dk_host_draw, host, loc)
 }
 
 @(private = "file")
-dk_host_draw :: proc(ctx: ^dui.Context, rect: dui.Rect, data: rawptr) {
-	dui.draw_host(ctx, rect, data)
+dk_host_draw :: proc(ui: ^dui.UI, rect: dui.Rect, data: rawptr) {
+	dui.draw_host(ui, rect, data)
 }
 
 dk_background :: proc(node: ^dui.Node, draw: proc(rect: Rect, data: rawptr), data: rawptr = nil) {
@@ -296,18 +296,18 @@ dk_background :: proc(node: ^dui.Node, draw: proc(rect: Rect, data: rawptr), dat
 }
 
 @(private = "file")
-dk_background_draw :: proc(ctx: ^dui.Context, node: ^dui.Node) {
-	dui.draw_host(ctx, {node.x, node.y, node.w, node.h}, node.draw_data)
+dk_background_draw :: proc(ui: ^dui.UI, node: ^dui.Node) {
+	dui.draw_host(ui, {node.x, node.y, node.w, node.h}, node.draw_data)
 }
 
 dk_scroll_at :: proc() -> (id: dui.Id, y: f32, view: Rect) {
-	ctx := dui_host.ctx
-	id = dui.current_node(ctx).id
+	ui := dui_host.ui
+	id = dui.current_node(ui).id
 	return id, dk_scroll_y(id), dk_scroll_view(id)
 }
 
 dk_scroll_y :: proc(id: dui.Id) -> f32 {
-	if state := dui.scroll_state(dui_host.ctx, id); state != nil {
+	if state := dui.scroll_state(dui_host.ui, id); state != nil {
 		return state.offset.y
 	}
 
@@ -315,7 +315,7 @@ dk_scroll_y :: proc(id: dui.Id) -> f32 {
 }
 
 dk_scroll_view :: proc(id: dui.Id) -> Rect {
-	if previous, ok := dui_host.ctx.previous[id]; ok {
+	if previous, ok := dui.prev_get(dui_host.ui, id); ok {
 		return dui_rect(previous.rect)
 	}
 
@@ -335,9 +335,9 @@ Dk_Edit :: struct {
 dk_field_state: Dk_Field
 
 dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (string, bool) {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	state := &dk_field_state
-	id := dui.make_id(ctx, loc, hash.fnv64a(transmute([]u8)options.name) ~ state.scope)
+	id := dui.make_id(ui, loc, hash.fnv64a(transmute([]u8)options.name) ~ state.scope)
 
 	for edit_id, &edit in state.editing {
 		if edit.seen + 1 < clock.ticks {
@@ -345,7 +345,7 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 			delete_key(&state.editing, edit_id)
 		}
 	}
-	if ctx.focus == id && id not_in state.editing {
+	if ui.focus == id && id not_in state.editing {
 		edit := Dk_Edit {
 			text = strings.builder_make(),
 		}
@@ -398,21 +398,21 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 
 	result: dui.Result
 	if options.multiline {
-		result = dui.text_area(ctx, buffer, field)
+		result = dui.text_area(ui, buffer, field)
 	} else if options.prefix == "" && options.prefix_icon == .None {
-		result = dui.field(ctx, buffer, field)
+		result = dui.field(ui, buffer, field)
 	} else {
-		result = dui.field_begin(ctx, buffer, field)
+		result = dui.field_begin(ui, buffer, field)
 		if options.prefix != "" {
-			if dui.column(ctx, {width = dui.fit(12), justify = .Center, align = .Center}) {
+			if dui.column(ui, {width = dui.fit(12), justify = .Center, align = .Center}) {
 				dk_label(options.prefix, {variant = .Label, weight = .Medium, tone = .Muted})
 			}
 		}
 		if options.prefix_icon != .None {
 			dk_icon(options.prefix_icon, theme.MUTED, 14)
 		}
-		dui.field_text(ctx)
-		dui.field_end(ctx)
+		dui.field_text(ui)
+		dui.field_end(ui)
 	}
 
 	text := strings.to_string(buffer^)
@@ -429,7 +429,7 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 
 @(private = "file")
 dk_field_look :: proc(options: Field) -> ^dui.Field_Style {
-	style := new_clone(dui_host.ctx.styles.field, tick_alloc())
+	style := new_clone(dui_host.ui.styles.field, tick_alloc())
 	pad := options.pad.? or_else 8
 
 	style.height = 32
@@ -492,7 +492,7 @@ dk_field_look :: proc(options: Field) -> ^dui.Field_Style {
 
 // dui.segmented's look in panels: a full-width track with the picked segment filled.
 dk_segments :: proc() -> dui.Segmented {
-	style := new_clone(dui_host.ctx.styles.tabs, tick_alloc())
+	style := new_clone(dui_host.ui.styles.tabs, tick_alloc())
 	style.list = {
 		fill         = theme.SURFACE,
 		border       = theme.LINE,

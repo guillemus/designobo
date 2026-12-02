@@ -152,7 +152,7 @@ first_screen :: proc() {
 
 // Between frames, each time the loop wakes: what other processes and threads changed.
 @(private = "file")
-outside_poll :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
+outside_poll :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 	if !app.started do return false
 
 	prof.zone("outside changes")
@@ -166,9 +166,9 @@ outside_poll :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
 
 // The scheduler gives background work less of a frame while the camera or the pointer moves.
 @(private = "file")
-frame_busy :: proc(ctx: ^dui.Context, _: rawptr) -> bool {
+frame_busy :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 	camera_moving := render.state.moving || render.state.zooming || camera_glide.active
-	pointer := ctx.pointer
+	pointer := ui.pointer
 	pinching := pointer.zoom != 0 && pointer.zoom != 1
 	return camera_moving || platform.state.down || pointer.wheel != {} || pinching
 }
@@ -182,14 +182,14 @@ frame_timing: struct {
 	start, tick_start, tick_end: f64,
 }
 
-frame :: proc(ctx: ^dui.Context, _: ^App) {
-	dui_host.ctx = ctx
-	platform.frame_begin(ctx.size, ctx.density, transmute(u8)ctx.mods)
+frame :: proc(ui: ^dui.UI, _: ^App) {
+	dui_host.ui = ui
+	platform.frame_begin(ui.size, ui.density, transmute(u8)ui.mods)
 	// dui counts a double click by time and distance, as for its own controls.
 	if platform.state.pressed {
-		platform.state.clicks = ctx.pointer.clicks
+		platform.state.clicks = ui.pointer.clicks
 	}
-	render.clock_set(ctx.time * 1000)
+	render.clock_set(ui.time * 1000)
 	if !app.started {
 		app.started = true
 		// After the renderer started, in dui's GPU setup, which resets the canvas colour.
@@ -206,13 +206,13 @@ frame :: proc(ctx: ^dui.Context, _: ^App) {
 	tick()
 	tick_end := render.real_ms()
 	// The canvas paints every frame; it skips its own work when nothing changed.
-	ctx.repaint = true
+	ui.repaint = true
 	frame_timing = {frame_start, tick_start, tick_end}
 	platform.frame_end()
 }
 
 // After dui painted the frame: what the paint asked for, and whether to come back.
-after_frame :: proc(ctx: ^dui.Context, _: rawptr) {
+after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 	busy := render.frame_end() || render.pending_loads() > 0
 
 	start, tick_start, tick_end :=
@@ -260,7 +260,7 @@ after_frame :: proc(ctx: ^dui.Context, _: rawptr) {
 		busy = true
 	}
 	if busy || clock.busy || pending {
-		dui.next_frame(ctx)
+		dui.next_frame(ui)
 	}
 	trace_tick(start, tick_start - start, tick_end - tick_start, load_end - load_start, false)
 }
@@ -270,7 +270,7 @@ app_quit :: proc() {
 	log.info("app_quit")
 	rec_quit()
 	record_stop()
-	dui.quit(dui_host.ctx)
+	dui.quit(dui_host.ui)
 }
 
 tick :: proc() {
@@ -296,7 +296,7 @@ tick :: proc() {
 	case .Editor:
 		cam_glide_step()
 		canvas_region()
-		if !dui.menu_open(dui_host.ctx) &&
+		if !dui.menu_open(dui_host.ui) &&
 		   dialog_state.kind == .None &&
 		   !theme_editor.open &&
 		   !palette_state.open &&
@@ -331,7 +331,7 @@ tick :: proc() {
 	rec_overlay()
 	export_step()
 	// ⌘W goes back to the dashboard rather than closing the window.
-	dui_host.ctx.closes_tab = true
+	dui_host.ui.closes_tab = true
 }
 
 DESIGNOBO_DEV :: #config(DESIGNOBO_DEV, false)
@@ -393,7 +393,7 @@ draw_toast :: proc() {
 
 	wake_in(TOAST_DURATION_S - age + 0.01)
 
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	toast_box := dk_surface(.Toast)
 	toast_box.position = .Absolute
 	toast_box.anchor = {0.5, 1}
@@ -402,5 +402,5 @@ draw_toast :: proc() {
 	toast_box.height = dui.fixed(36)
 	toast_box.padding = dui.pad(16, 0)
 	toast_box.justify = .Center
-	if dui.column(ctx, toast_box) do dk_label(app.toast)
+	if dui.column(ui, toast_box) do dk_label(app.toast)
 }

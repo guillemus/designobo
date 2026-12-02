@@ -24,12 +24,12 @@ Color :: look.Color
 
 // An app shortcut: a focused field keeps the keys it takes, and nothing behind a modal fires.
 take_key :: proc(key: dui.Key, mods: dui.Mods = {}) -> bool {
-	return dui.shortcut(dui_host.ctx, mods, key)
+	return dui.shortcut(dui_host.ui, mods, key)
 }
 
 // The cursor over the canvas and Designobo's own drawing; dui's controls set their own over it.
 set_cursor :: proc(cursor: Cursor) {
-	dui_host.ctx.cursor = cursor
+	dui_host.ui.cursor = cursor
 }
 
 clipboard_set :: proc(text: string) {

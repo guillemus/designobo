@@ -546,33 +546,22 @@ can_expand :: proc(node: A11y_Node) -> bool {
 @(private = "file")
 selector_allowed :: proc "c" (self: ^NS.Object, cmd: objc.SEL, selector: objc.SEL) -> bool {
 	context = ext.ctx
-	if _, node, ok := lookup(self); ok {
-		switch string(objc.sel_getName(selector)) {
-		case "accessibilityPerformShowMenu":
-			return can_show_menu(node)
-		case "setAccessibilityExpanded:":
-			return can_expand(node)
-		case "accessibilityTitleUIElement":
-			if node.labelled_by != 0 {
-				return true
-			}
-		case "accessibilityLinkedUIElements":
-			if node.controls != 0 {
-				return true
-			}
-		case "accessibilityValueDescription":
-			if node.value_text != "" {
-				return true
-			}
-		case "accessibilityAttributedStringForRange:":
-			if len(node.runs) > 0 {
-				return true
-			}
-		case "accessibilityCustomActions":
-			if len(node.actions) > 0 {
-				return true
-			}
-		}
+	// AppKit asks this for each notification AccessKit posts: only these selectors need the node.
+	switch string(objc.sel_getName(selector)) {
+	case "accessibilityPerformShowMenu":
+		if _, node, ok := lookup(self); ok do return can_show_menu(node)
+	case "setAccessibilityExpanded:":
+		if _, node, ok := lookup(self); ok do return can_expand(node)
+	case "accessibilityTitleUIElement":
+		if _, node, ok := lookup(self); ok && node.labelled_by != 0 do return true
+	case "accessibilityLinkedUIElements":
+		if _, node, ok := lookup(self); ok && node.controls != 0 do return true
+	case "accessibilityValueDescription":
+		if _, node, ok := lookup(self); ok && node.value_text != "" do return true
+	case "accessibilityAttributedStringForRange:":
+		if _, node, ok := lookup(self); ok && len(node.runs) > 0 do return true
+	case "accessibilityCustomActions":
+		if _, node, ok := lookup(self); ok && len(node.actions) > 0 do return true
 	}
 	if ext.allowed == nil do return true
 

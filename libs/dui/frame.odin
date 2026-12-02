@@ -8,7 +8,7 @@ MAX_RERUNS :: 4
 MAX_UNCULL_RERUNS :: 16
 MAX_EVENT_CARRIES :: 2
 
-frame_begin :: proc(ui: ^Context, size: Vec2, time: f64) {
+frame_begin :: proc(ui: ^UI, size: Vec2, time: f64) {
 	assert(!ui.in_frame, "dui: begin called twice")
 	ui.frame += 1
 	ui.previous_time = ui.time
@@ -20,7 +20,7 @@ frame_begin :: proc(ui: ^Context, size: Vec2, time: f64) {
 	clear(&ui.nodes)
 	clear(&ui.stack)
 	clear(&ui.scopes)
-	clear(&ui.seen)
+	seen_reset(ui)
 	clear(&ui.traps)
 	clear(&ui.groups)
 	ui.roving_every = 0
@@ -31,6 +31,8 @@ frame_begin :: proc(ui: ^Context, size: Vec2, time: f64) {
 	clear(&ui.dismissed)
 	ui.dirty = false
 	ui.wake_at = 0
+	// Hover comes back when the scroll settles, with or without a pointer move.
+	if time < ui.scroll_busy_until do ui.wake_at = ui.scroll_busy_until
 	ui.next_frame = false
 	clear(&ui.culled)
 	clear(&ui.cull_items)
@@ -52,20 +54,19 @@ frame_begin :: proc(ui: ^Context, size: Vec2, time: f64) {
 	ui.submit_carried = ui.submit_next != 0
 	ui.submit_next = 0
 	ui.label_focus = false
+	// A rerun adds to what the pass before it asked.
+	if !ui.out.rerun do watch_begin(ui)
 	take_events(ui)
 	touch_frame(ui)
 
 	pointer := &ui.pointer
-	pointer_changed :=
-		pointer.pressed != {} ||
-		pointer.released != {} ||
-		pointer.wheel != {} ||
-		pointer_zoomed(pointer^) ||
-		pointer.pinch != .None
-	ui.dirty = len(ui.events) > 0 || pointer_changed || ui.keys_changed
+	// A wheel over a scroll area takes effect before the build: pick_wheel_target decides.
+	acted := pointer^
+	acted.wheel = {}
+	ui.dirty = len(ui.events) > 0 || pointer_acted(acted) || ui.keys_changed
 	ui.keys_changed = false
 	shell_frame_begin(ui)
-	if ui.dirty || pointer.moved {
+	if ui.dirty || pointer.raw_moved {
 		ui.reruns = 0
 	}
 
@@ -179,7 +180,7 @@ frame_begin :: proc(ui: ^Context, size: Vec2, time: f64) {
 	evict_shapes(ui)
 }
 
-frame_end :: proc(ui: ^Context) -> ^Output {
+frame_end :: proc(ui: ^UI) -> ^Output {
 	if len(ui.stack) != 1 {
 		open_count := len(ui.stack) - 1
 		innermost_idx := ui.stack[open_count]
@@ -229,10 +230,10 @@ frame_end :: proc(ui: ^Context) -> ^Output {
 		forced_colors_commands(ui)
 	}
 	check_culled(ui)
-	if ui.focus != 0 && focus_hidden(ui, ui.focus, &ui.current) {
+	prev_swap(ui)
+	if ui.focus != 0 && focus_hidden(ui, ui.focus) {
 		ui.dirty = true
 	}
-	ui.previous, ui.current = ui.current, ui.previous
 	ui.prev_hits, ui.hits = ui.hits, ui.prev_hits
 
 	clear(&ui.prev_order)
@@ -315,7 +316,8 @@ frame_end :: proc(ui: ^Context) -> ^Output {
 	pointer.wheel_precise = false
 	pointer.zoom = 0
 	pointer.pinch = .None
-	pointer.moved = false
+	pointer.raw_moved = false
+	ui.watch.inside = pointer.inside
 	if ui.active != 0 && !pointer.down[ui.active_button] {
 		ui.active = 0
 	}
@@ -342,7 +344,7 @@ frame_end :: proc(ui: ^Context) -> ^Output {
 }
 
 @(private)
-in_focus_order :: proc(ui: ^Context, id: Id) -> bool {
+in_focus_order :: proc(ui: ^UI, id: Id) -> bool {
 	for entry in ui.focus_order {
 		if entry.id == id do return !focus_hidden(ui, id)
 	}
@@ -350,7 +352,7 @@ in_focus_order :: proc(ui: ^Context, id: Id) -> bool {
 }
 
 @(private)
-fix_focus :: proc(ui: ^Context) {
+fix_focus :: proc(ui: ^UI) {
 	lost := false
 	defer remember_neighbors(ui)
 	// A focused node gone for a frame or two and back gets focus back from the neighbour that held it.
@@ -503,7 +505,7 @@ fix_focus :: proc(ui: ^Context) {
 
 // A modal with no focusable content focuses its dialog panel.
 @(private)
-layer_panel_focus :: proc(ui: ^Context, layer: Layer) -> Id {
+layer_panel_focus :: proc(ui: ^UI, layer: Layer) -> Id {
 	for entry in ui.focus_order {
 		layer_end := ui.nodes[layer.node].end
 		in_layer := entry.node > layer.node && entry.node <= layer_end
@@ -514,7 +516,7 @@ layer_panel_focus :: proc(ui: ^Context, layer: Layer) -> Id {
 }
 
 @(private)
-carry_events :: proc(ui: ^Context) {
+carry_events :: proc(ui: ^UI) {
 	if ui.focus == ui.focus_before {
 		clear(&ui.held)
 		clear(&ui.held_text)
@@ -575,7 +577,7 @@ move_event :: proc(event: Event, events: ^[dynamic]Event, text: ^[dynamic]u8) {
 }
 
 @(private)
-node_in_subtree :: proc(ui: ^Context, id: Id, root: i32) -> bool {
+node_in_subtree :: proc(ui: ^UI, id: Id, root: i32) -> bool {
 	root_node := &ui.nodes[root]
 	for node_idx in root ..= root_node.end {
 		if ui.nodes[node_idx].id == id do return true
@@ -584,24 +586,24 @@ node_in_subtree :: proc(ui: ^Context, id: Id, root: i32) -> bool {
 }
 
 @(private)
-pick_cursor :: proc(ui: ^Context) -> Cursor {
+pick_cursor :: proc(ui: ^UI) -> Cursor {
 	if ui.drag_over do return ui.drag_over_cursor
 
 	if ui.drag.active {
 		for id in ui.chain {
-			if ui.previous[id].cursor == .Not_Allowed do return .Not_Allowed
+			if prev_get(ui, id).cursor == .Not_Allowed do return .Not_Allowed
 		}
 		return .Grabbing
 	}
 
 	if ui.active != 0 {
-		if previous, ok := ui.previous[ui.active]; ok && previous.cursor != .Default {
+		if previous, ok := prev_get(ui, ui.active); ok && previous.cursor != .Default {
 			return previous.cursor
 		}
 	}
 
 	for id in ui.chain {
-		previous := ui.previous[id]
+		previous := prev_get(ui, id)
 		if .Disabled in previous.flags do return .Default
 		if previous.cursor != .Default do return previous.cursor
 	}
@@ -610,7 +612,7 @@ pick_cursor :: proc(ui: ^Context) -> Cursor {
 
 // The tab stops around the focus, where focus goes if the focused node goes away.
 @(private)
-remember_neighbors :: proc(ui: ^Context) {
+remember_neighbors :: proc(ui: ^UI) {
 	if ui.focus == 0 && ui.focus_orphan > 0 {
 		return
 	}

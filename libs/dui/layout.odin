@@ -68,7 +68,7 @@ grid_count :: proc(node: ^Node, inner: f32) -> int {
 }
 
 @(private)
-measure_w :: proc(ui: ^Context, node_idx: i32) {
+measure_w :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
 	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
 		if .Layer in ui.nodes[child_idx].flags do continue
@@ -231,7 +231,7 @@ main_size :: proc(size: Size, pref, min_size, inner: f32) -> f32 {
 }
 
 @(private)
-flex_distribute :: proc(ui: ^Context, sizes: []f32, kinds: []Size, prefs, mins: []f32, inner: f32) {
+flex_distribute :: proc(ui: ^UI, sizes: []f32, kinds: []Size, prefs, mins: []f32, inner: f32) {
 	used: f32
 	for size in sizes {
 		used += size
@@ -290,7 +290,7 @@ flex_distribute :: proc(ui: ^Context, sizes: []f32, kinds: []Size, prefs, mins: 
 }
 
 @(private)
-add_culled_columns :: proc(ui: ^Context, child: ^Node, column_prefs: []f32, column_mins: []f32) {
+add_culled_columns :: proc(ui: ^UI, child: ^Node, column_prefs: []f32, column_mins: []f32) {
 	if child.grid_run == 0 do return
 
 	run_columns := ui.grid_runs[child.grid_run - 1].columns
@@ -301,7 +301,7 @@ add_culled_columns :: proc(ui: ^Context, child: ^Node, column_prefs: []f32, colu
 }
 
 @(private)
-grid_tracks :: proc(ui: ^Context, node: ^Node, inner: f32) -> []f32 {
+grid_tracks :: proc(ui: ^UI, node: ^Node, inner: f32) -> []f32 {
 	column_count := grid_count(node, inner)
 	tracks := make([]f32, column_count, ui.temp)
 	gap := node.box.gap
@@ -361,7 +361,7 @@ cross_size :: proc(child: ^Node, size: Size, pref, min_size, inner: f32, stretch
 }
 
 @(private)
-relayout_text :: proc(ui: ^Context, node: ^Node) {
+relayout_text :: proc(ui: ^UI, node: ^Node) {
 	if node.kind != .Text do return
 
 	padding := node.box.padding.left + node.box.padding.right
@@ -388,7 +388,7 @@ relayout_text :: proc(ui: ^Context, node: ^Node) {
 }
 
 @(private)
-ellipsize :: proc(ui: ^Context, node: ^Node, available: f32) -> ^Text_Layout {
+ellipsize :: proc(ui: ^UI, node: ^Node, available: f32) -> ^Text_Layout {
 	text_layout := node.layout
 	if len(text_layout.lines) == 0 do return text_layout
 
@@ -412,7 +412,7 @@ ellipsize :: proc(ui: ^Context, node: ^Node, available: f32) -> ^Text_Layout {
 	return layout_text(ui, shortened, node.style, 0, ui.temp)
 }
 
-concat2 :: proc(ui: ^Context, a, b: string) -> string {
+concat2 :: proc(ui: ^UI, a, b: string) -> string {
 	buffer := make([]u8, len(a) + len(b), ui.temp)
 	copy(buffer, a)
 	copy(buffer[len(a):], b)
@@ -420,7 +420,7 @@ concat2 :: proc(ui: ^Context, a, b: string) -> string {
 }
 
 @(private)
-distribute_w :: proc(ui: ^Context, node_idx: i32) {
+distribute_w :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
 	if node.kind == .Text {
 		relayout_text(ui, node)
@@ -534,7 +534,7 @@ distribute_w :: proc(ui: ^Context, node_idx: i32) {
 }
 
 @(private)
-wrap_grow :: proc(ui: ^Context, node: ^Node, inner: f32) {
+wrap_grow :: proc(ui: ^UI, node: ^Node, inner: f32) {
 	child_idx := node.first
 	for child_idx >= 0 {
 		for child_idx >= 0 && !in_flow(&ui.nodes[child_idx]) {
@@ -592,7 +592,7 @@ wrap_grow :: proc(ui: ^Context, node: ^Node, inner: f32) {
 }
 
 @(private)
-measure_h :: proc(ui: ^Context, node_idx: i32) {
+measure_h :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
 	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
 		if .Layer in ui.nodes[child_idx].flags do continue
@@ -688,7 +688,7 @@ measure_h :: proc(ui: ^Context, node_idx: i32) {
 }
 
 @(private)
-grid_rows :: proc(ui: ^Context, node: ^Node) -> []f32 {
+grid_rows :: proc(ui: ^UI, node: ^Node) -> []f32 {
 	column_count := max(1, len(node.tracks))
 	rows := make([dynamic]f32, 0, 8, ui.temp)
 
@@ -717,7 +717,7 @@ grid_rows :: proc(ui: ^Context, node: ^Node) -> []f32 {
 }
 
 @(private)
-wrap_height :: proc(ui: ^Context, node: ^Node, inner: f32, place_children: bool) -> f32 {
+wrap_height :: proc(ui: ^UI, node: ^Node, inner: f32, place_children: bool) -> f32 {
 	total: f32
 	line_total := 0
 	row_gap := row_gap_of(node)
@@ -827,7 +827,7 @@ align_off :: proc(align: Align, space, size: f32) -> f32 {
 }
 
 @(private)
-distribute_h :: proc(ui: ^Context, node_idx: i32) {
+distribute_h :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
 	if node.kind == .Text do return
 
@@ -934,9 +934,10 @@ distribute_h :: proc(ui: ^Context, node_idx: i32) {
 }
 
 @(private)
-place :: proc(ui: ^Context, node_idx: i32) {
+place :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
 	if node.kind == .Text do return
+	if .Rows in node.flags && rows_place(ui, node_idx) do return
 
 	padding_left := node.box.padding.left
 	padding_top := node.box.padding.top
@@ -1083,7 +1084,7 @@ place :: proc(ui: ^Context, node_idx: i32) {
 }
 
 @(private)
-move_child :: proc(ui: ^Context, node, child: ^Node) {
+move_child :: proc(ui: ^UI, node, child: ^Node) {
 	if .Position in transition_properties(child.box.transition) {
 		values := [2]f32{child.x - node.x, child.y - node.y}
 		shown := layout_tween(ui, child, POSITION_TAG, values[:], .Position)
@@ -1097,7 +1098,7 @@ move_child :: proc(ui: ^Context, node, child: ^Node) {
 // Holds a sticky child at the top of the nearest scroll area until its parent's end, or the next
 // sticky sibling, pushes it out.
 @(private)
-stick :: proc(ui: ^Context, parent_idx: i32, child: ^Node) {
+stick :: proc(ui: ^UI, parent_idx: i32, child: ^Node) {
 	scroller := parent_idx
 	for scroller >= 0 && !(.Scroll_Y in ui.nodes[scroller].flags) {
 		scroller = ui.nodes[scroller].parent
@@ -1122,12 +1123,12 @@ stick :: proc(ui: ^Context, parent_idx: i32, child: ^Node) {
 }
 
 @(private)
-shift_tree :: proc(ui: ^Context, node_idx: i32, delta: Vec2) {
+shift_tree :: proc(ui: ^UI, node_idx: i32, delta: Vec2) {
 	ui.nodes[node_idx].x += delta.x
 	ui.nodes[node_idx].y += delta.y
 }
 
-layout :: proc(ui: ^Context) {
+layout :: proc(ui: ^UI) {
 	zone(.Layout)
 
 	if len(ui.nodes) == 0 do return
@@ -1157,7 +1158,7 @@ layout :: proc(ui: ^Context) {
 // Flips a placed subtree around its root's vertical centre line, leaving text inside each box as is.
 // Layers inside it are skipped: they get their own pass once placed.
 @(private)
-mirror_tree :: proc(ui: ^Context, root_idx: i32) {
+mirror_tree :: proc(ui: ^UI, root_idx: i32) {
 	mirror_sides :: proc(node: ^Node) {
 		node.box.padding.left, node.box.padding.right = node.box.padding.right, node.box.padding.left
 		sides := &node.box.border_sides
@@ -1182,7 +1183,7 @@ mirror_tree :: proc(ui: ^Context, root_idx: i32) {
 // Moves every edge onto a device pixel, so 1 px borders and lines stay crisp and text starts on
 // a pixel at any scale. Both edges round on their own, so neighbours that touch keep touching.
 @(private)
-snap_to_pixels :: proc(ui: ^Context) {
+snap_to_pixels :: proc(ui: ^UI) {
 	density: f32 = 1
 	if ui.density > 0 do density = ui.density
 	for &node in ui.nodes {
@@ -1205,7 +1206,7 @@ snap_to_pixels :: proc(ui: ^Context) {
 }
 
 @(private)
-find_node :: proc(ui: ^Context, id: Id) -> i32 {
+find_node :: proc(ui: ^UI, id: Id) -> i32 {
 	for node, node_idx in ui.nodes {
 		if node.id == id do return i32(node_idx)
 	}
@@ -1220,7 +1221,7 @@ LAYER_MARGIN :: 8
 LAYER_MIN_HEIGHT :: 40
 
 @(private)
-layout_layer :: proc(ui: ^Context, layer: Layer) {
+layout_layer :: proc(ui: ^UI, layer: Layer) {
 	node_idx := layer.node
 	margin: f32 = LAYER_MARGIN
 	view_w := ui.size.x
@@ -1234,7 +1235,7 @@ layout_layer :: proc(ui: ^Context, layer: Layer) {
 	if anchor.to != 0 {
 		if anchor_idx := find_node(ui, anchor.to); anchor_idx >= 0 {
 			anchor_rect = node_rect(&ui.nodes[anchor_idx])
-		} else if previous, ok := ui.previous[anchor.to]; ok {
+		} else if previous, ok := prev_get(ui, anchor.to); ok {
 			anchor_rect = previous.rect
 		}
 	}

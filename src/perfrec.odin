@@ -432,7 +432,7 @@ rec_inputs :: proc(step_start: f64) {
 		if platform.state.nav_button < 0 do direction = "back"
 		add_input(session, since_start, .Nav, direction)
 	}
-	pointer := dui_host.ctx.pointer
+	pointer := dui_host.ui.pointer
 	if pointer.wheel != {} {
 		add_input(session, since_start, .Wheel, "", pointer.wheel)
 	}
@@ -500,7 +500,7 @@ rec_overlay :: proc() {
 		dot_color = theme.PRESENCE_RED
 	}
 
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	pill := dui.Box {
 		dir = .Row,
 		position = .Absolute,
@@ -517,9 +517,9 @@ rec_overlay :: proc() {
 		border_width = 1,
 		shadow = {color = look.shade(theme.BLACK, 80), offset = {0, 4}, blur = 12},
 	}
-	if dui.row(ctx, pill) {
+	if dui.row(ui, pill) {
 		_ = dui.leaf(
-			ctx,
+			ui,
 			{width = dui.fixed(8), height = dui.fixed(8), radius = 4, fill = dot_color},
 		)
 		_ = dk_label(label, {variant = .Label, weight = .Medium})

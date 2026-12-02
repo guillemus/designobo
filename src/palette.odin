@@ -377,9 +377,9 @@ palette_go :: proc(item: Palette_Item) {
 }
 
 palette :: proc() {
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	if !palette_state.open {
-		focus_free := ctx.focus == 0 || ctx.focus == canvas.id
+		focus_free := ui.focus == 0 || ui.focus == canvas.id
 		can_open := focus_free && dialog_state.kind == .None && app.screen != .Welcome
 		if !can_open || !take_key(.K, {.Cmd}) {
 			return
@@ -387,26 +387,26 @@ palette :: proc() {
 
 		// Built this tick too, so its field has focus by the next one.
 		palette_open()
-		_ = dui.key_pressed(ctx, .K, {.Cmd})
+		_ = dui.key_pressed(ui, .K, {.Cmd})
 	}
 
 	// Keys before the field, which takes every plain key typed into it.
-	if dui.key_pressed(ctx, .Escape) || dui.key_pressed(ctx, .K, {.Cmd}) {
+	if dui.key_pressed(ui, .Escape) || dui.key_pressed(ui, .K, {.Cmd}) {
 		palette_close()
 		return
 	}
 
 	shown_count := len(palette_state.shown)
-	if dui.key_pressed(ctx, .Down) && shown_count > 0 {
+	if dui.key_pressed(ui, .Down) && shown_count > 0 {
 		palette_state.selected = (palette_state.selected + 1) % shown_count
 		palette_state.reveal = true
 	}
-	if dui.key_pressed(ctx, .Up) && shown_count > 0 {
+	if dui.key_pressed(ui, .Up) && shown_count > 0 {
 		palette_state.selected = (palette_state.selected + shown_count - 1) % shown_count
 		palette_state.reveal = true
 	}
 
-	if dui.key_pressed(ctx, .Enter) && shown_count > 0 {
+	if dui.key_pressed(ui, .Enter) && shown_count > 0 {
 		selected_item_index := palette_state.shown[palette_state.selected]
 		palette_go(palette_state.items[selected_item_index])
 		return
@@ -415,8 +415,8 @@ palette :: proc() {
 	appear := f32(min((clock.time - palette_state.opened_at) / PALETTE_FADE_S, 1))
 	if appear < 1 do clock.busy = true
 
-	layer_id := dui.make_id(ctx, #location())
-	clicked_outside := ctx.pointer.pressed[.Left] && ctx.hot == layer_id
+	layer_id := dui.make_id(ui, #location())
+	clicked_outside := ui.pointer.pressed[.Left] && ui.hot == layer_id
 	if clicked_outside && clock.time > palette_state.opened_at {
 		palette_close()
 		return
@@ -437,8 +437,8 @@ palette :: proc() {
 			padding = {top = platform.state.h * 0.14 - (1 - appear) * 8},
 		},
 	}
-	dui.layer_begin(ctx, layer_id, backdrop)
-	defer dui.layer_end(ctx)
+	dui.layer_begin(ui, layer_id, backdrop)
+	defer dui.layer_end(ui)
 
 	panel := dui.Box {
 		width = dui.fixed(palette_w),
@@ -450,7 +450,7 @@ palette :: proc() {
 		clip = true,
 	}
 	hairline := 1 / look.pixel_ratio()
-	if dui.column(ctx, panel) {
+	if dui.column(ui, panel) {
 		header := dui.Box {
 			width = dui.grow(),
 			height = dui.fixed(56 + hairline),
@@ -465,7 +465,7 @@ palette :: proc() {
 				line_height = theme.TYPE_EMPHASIS.line_height,
 			},
 		}
-		if dui.row(ctx, header) {
+		if dui.row(ui, header) {
 			dk_icon(.Search)
 			field_options := dui.Field {
 				label       = "Palette",
@@ -474,7 +474,7 @@ palette :: proc() {
 				style       = dk_field_style(36, 10, bare = true),
 				autofocus   = true,
 			}
-			_ = dui.field(ctx, &palette_state.query, field_options)
+			_ = dui.field(ui, &palette_state.query, field_options)
 		}
 
 		typed := strings.to_string(palette_state.query)
@@ -495,10 +495,10 @@ palette :: proc() {
 			height  = dui.fixed(list_h - 1),
 			padding = dui.all(6),
 		}
-		if dui.scroll(ctx, list) {
+		if dui.scroll(ui, list) {
 			if shown_count == 0 {
 				if dui.column(
-					ctx,
+					ui,
 					{height = dui.fixed(40), padding = {left = 14}, justify = .Center},
 				) {
 					dk_text("Nothing matches.", {tone = .Muted})
@@ -509,15 +509,15 @@ palette :: proc() {
 				item := palette_state.items[item_index]
 				is_selected := row == palette_state.selected
 
-				row_id := dui.make_id(ctx, #location(), u64(row))
-				result := dui.interact(ctx, row_id)
+				row_id := dui.make_id(ui, #location(), u64(row))
+				result := dui.interact(ui, row_id)
 				if result.clicked do chosen_row = row
 				if result.hovered && moved {
 					palette_state.selected = row
 					is_selected = true
 				}
 				if is_selected && palette_state.reveal {
-					ctx.reveal = row_id
+					ui.reveal = row_id
 					palette_state.reveal = false
 				}
 
@@ -536,7 +536,7 @@ palette :: proc() {
 				if is_selected {
 					row_box.fill = theme.ACCENT_SOFT
 				}
-				dui.enter_node(ctx, row_id, row_box)
+				dui.enter_node(ui, row_id, row_box)
 
 				icon := look.Icon.Frame
 				switch item.kind {
@@ -565,11 +565,11 @@ palette :: proc() {
 					)
 				}
 
-				dui.spacer(ctx)
+				dui.spacer(ui)
 				if item.keys != "" {
 					dk_kbd(item.keys)
 				}
-				dui.leave(ctx)
+				dui.leave(ui)
 			}
 		}
 
@@ -581,7 +581,7 @@ palette :: proc() {
 			border = theme.LINE,
 			border_sides = {top = hairline},
 		}
-		if dui.row(ctx, footer) {
+		if dui.row(ui, footer) {
 			dk_label(
 				"↑↓ to move   ↵ to open   esc to close",
 				{variant = .Label, tone = .Muted, width = dui.grow()},

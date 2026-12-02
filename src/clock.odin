@@ -14,7 +14,7 @@ Clock :: struct {
 clock: Clock
 
 clock_tick :: proc() {
-	t := dui_host.ctx.time
+	t := dui_host.ui.time
 	clock.ticks += 1
 	clock.dt = clamp(t - clock.time, 0, 0.1)
 	clock.time = t
@@ -22,5 +22,5 @@ clock_tick :: proc() {
 }
 
 wake_in :: proc(seconds: f64) {
-	dui.wake(dui_host.ctx, clock.time + seconds)
+	dui.wake(dui_host.ui, clock.time + seconds)
 }

@@ -6,7 +6,7 @@ import "core:math"
 SPRING_LOAD_TIME :: 0.8
 
 @(private)
-drag_frame_begin :: proc(ui: ^Context) {
+drag_frame_begin :: proc(ui: ^UI) {
 	drag := &ui.drag
 	drag.over = 0
 	drag.dropped = false
@@ -17,7 +17,7 @@ drag_frame_begin :: proc(ui: ^Context) {
 	if pending.source != 0 && !drag.active {
 		if !ui.pointer.down[.Left] || drag.cancelled {
 			pending^ = {}
-		} else if vlen(ui.pointer.pos - pending.press) > pending.threshold {
+		} else if vlen(pointer_pos(ui) - pending.press) > pending.threshold {
 			drag_start(ui)
 		}
 	}
@@ -35,7 +35,7 @@ drag_frame_begin :: proc(ui: ^Context) {
 }
 
 @(private)
-drag_start :: proc(ui: ^Context) {
+drag_start :: proc(ui: ^UI) {
 	drag := &ui.drag
 	pending := drag.pending
 	drag^ = {}
@@ -50,18 +50,18 @@ drag_start :: proc(ui: ^Context) {
 }
 
 @(private)
-drag_frame_end :: proc(ui: ^Context) {
+drag_frame_end :: proc(ui: ^UI) {
 	drag := &ui.drag
 	pointer_idle := !ui.pointer.down[.Left] && !ui.pointer.released[.Left]
 
 	if drag.active {
-		ui.dirty = ui.dirty || ui.pointer.moved
+		ui.dirty = ui.dirty || pointer_moved(ui)
 		if drag.dropped {
 			if drag.over == 0 {
 				ui.drag_miss = {
 					type    = drag.type,
 					payload = drag.payload,
-					at      = ui.pointer.pos,
+					at      = pointer_pos(ui),
 					frame   = ui.frame,
 					live    = true,
 				}
@@ -77,7 +77,7 @@ drag_frame_end :: proc(ui: ^Context) {
 }
 
 @(private)
-paint_drag_preview :: proc(ui: ^Context) {
+paint_drag_preview :: proc(ui: ^UI) {
 	drag := &ui.drag
 	has_commands := ui.drag_command_start >= 0 && ui.drag_command_end > ui.drag_command_start
 	if !drag.active || drag.custom || !has_commands {
@@ -114,12 +114,12 @@ paint_drag_preview :: proc(ui: ^Context) {
 	}
 }
 
-drag_preview_rect :: proc(ui: ^Context) -> Rect {
+drag_preview_rect :: proc(ui: ^UI) -> Rect {
 	drag := &ui.drag
 	if !drag.active do return {}
 
 	rect := drag.rect
-	delta := ui.pointer.pos - ui.pointer.press_pos
+	delta := pointer_pos(ui) - ui.pointer.press_pos
 	for axis in 0 ..< 2 {
 		if drag.lock[axis] do continue
 
@@ -149,7 +149,7 @@ Drag_Preview :: struct {
 }
 
 @(private)
-drag_preview_end :: proc(ui: ^Context, options: Drag_Preview, loc: runtime.Source_Code_Location, ok: bool) {
+drag_preview_end :: proc(ui: ^UI, options: Drag_Preview, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
 	leave(ui)
@@ -157,7 +157,7 @@ drag_preview_end :: proc(ui: ^Context, options: Drag_Preview, loc: runtime.Sourc
 }
 
 @(require_results, deferred_in_out = drag_preview_end)
-drag_preview :: proc(ui: ^Context, options: Drag_Preview = {}, loc := #caller_location) -> bool {
+drag_preview :: proc(ui: ^UI, options: Drag_Preview = {}, loc := #caller_location) -> bool {
 	drag := &ui.drag
 	if !drag.active do return false
 
@@ -200,7 +200,7 @@ drag_preview :: proc(ui: ^Context, options: Drag_Preview = {}, loc := #caller_lo
 	return true
 }
 
-drag_source :: proc(ui: ^Context, payload: $T, threshold: f32 = 4) -> bool {
+drag_source :: proc(ui: ^UI, payload: $T, threshold: f32 = 4) -> bool {
 	#assert(size_of(T) <= 64, "dui: drag payload must be 64 bytes or less")
 
 	id := ui.last_id
@@ -251,17 +251,17 @@ drag_source :: proc(ui: ^Context, payload: $T, threshold: f32 = 4) -> bool {
 // Whether a press under the pointer may drag id: on id itself, or on a control inside it that
 // only takes clicks. Text, selectable text, sliders and regions keep their moves.
 @(private)
-drag_arms :: proc(ui: ^Context, id: Id) -> bool {
+drag_arms :: proc(ui: ^UI, id: Id) -> bool {
 	if ui.active == 0 || ui.active_button != .Left {
 		return false
 	}
 	if ui.active == id do return true
 	if !drag_handle_inside(ui, id) do return false
 
-	for chain_id in ui.chain {
+	for chain_id in hit_chain(ui) {
 		if chain_id == id do return true
 
-		if ui.previous[chain_id].flags & {.Text_Input, .Selectable, .Drags, .Region} != {} {
+		if prev_get(ui, chain_id).flags & {.Text_Input, .Selectable, .Drags, .Region} != {} {
 			return false
 		}
 	}
@@ -270,12 +270,12 @@ drag_arms :: proc(ui: ^Context, id: Id) -> bool {
 
 // A press on a button-like control inside a drag source drags the source once the pointer moves.
 @(private)
-drag_handle_inside :: proc(ui: ^Context, id: Id) -> bool {
+drag_handle_inside :: proc(ui: ^UI, id: Id) -> bool {
 	if ui.active == 0 || ui.active_button != .Left || !is_inside(ui, ui.active, id) {
 		return false
 	}
 
-	previous, ok := ui.previous[ui.active]
+	previous, ok := prev_get(ui, ui.active)
 	if !ok || previous.flags & {.Text_Input, .Selectable, .Hidden_A11y, .Scroll_X, .Scroll_Y} != {} {
 		return false
 	}
@@ -297,7 +297,7 @@ drag_handle_inside :: proc(ui: ^Context, id: Id) -> bool {
 	return false
 }
 
-dragging :: proc(ui: ^Context, $T: typeid) -> (T, bool) {
+dragging :: proc(ui: ^UI, $T: typeid) -> (T, bool) {
 	drag := &ui.drag
 	if !drag.active || drag.type != T {
 		return {}, false
@@ -306,16 +306,16 @@ dragging :: proc(ui: ^Context, $T: typeid) -> (T, bool) {
 }
 
 @(private)
-mark_drop_hit :: proc(ui: ^Context, id: Id) {
+mark_drop_hit :: proc(ui: ^UI, id: Id) {
 	if ui.last_node >= 0 && int(ui.last_node) < len(ui.nodes) && ui.nodes[ui.last_node].id == id {
 		ui.nodes[ui.last_node].flags += {.Hit}
 	}
 }
 
-drag_over :: proc(ui: ^Context, id: Id, $T: typeid) -> bool {
+drag_over :: proc(ui: ^UI, id: Id, $T: typeid) -> bool {
 	mark_drop_hit(ui, id)
 	drag := &ui.drag
-	previous, ok := ui.previous[id]
+	previous, ok := prev_get(ui, id)
 	if ok && .Disabled in previous.flags {
 		return false
 	}
@@ -323,13 +323,13 @@ drag_over :: proc(ui: ^Context, id: Id, $T: typeid) -> bool {
 }
 
 @(private)
-inner_target_took :: proc(ui: ^Context, id: Id) -> bool {
+inner_target_took :: proc(ui: ^UI, id: Id) -> bool {
 	over := ui.drag.over
 	return over != 0 && over != id && is_inside(ui, over, id)
 }
 
 // Whether a drop now copies rather than moves: Option held on macOS, Ctrl elsewhere.
-drag_copy :: proc(ui: ^Context) -> bool {
+drag_copy :: proc(ui: ^UI) -> bool {
 	use_copy := .Ctrl in ui.mods
 	if ui.host.platform == .Mac {
 		use_copy = .Alt in ui.mods
@@ -338,7 +338,7 @@ drag_copy :: proc(ui: ^Context) -> bool {
 }
 
 // A drag of T let go outside every drop target, reported once on the frame after; Escape is no miss.
-drag_missed :: proc(ui: ^Context, $T: typeid) -> (T, Vec2, bool) {
+drag_missed :: proc(ui: ^UI, $T: typeid) -> (T, Vec2, bool) {
 	miss := &ui.drag_miss
 	if !miss.live || miss.type != T || miss.frame + 1 != ui.frame {
 		return {}, {}, false
@@ -346,7 +346,7 @@ drag_missed :: proc(ui: ^Context, $T: typeid) -> (T, Vec2, bool) {
 	return (^T)(&miss.payload[0])^, miss.at, true
 }
 
-drop_target :: proc(ui: ^Context, $T: typeid) -> (T, bool) {
+drop_target :: proc(ui: ^UI, $T: typeid) -> (T, bool) {
 	id := ui.last_id
 	mark_drop_hit(ui, id)
 	drag := &ui.drag
@@ -370,7 +370,7 @@ drop_target :: proc(ui: ^Context, $T: typeid) -> (T, bool) {
 
 // Spring-loading: true once a drag has rested over id for SPRING_LOAD_TIME, so tabs and folders
 // open under a drag. A drag passing through or moving away resets it.
-spring_load :: proc(ui: ^Context, id: Id) -> bool {
+spring_load :: proc(ui: ^UI, id: Id) -> bool {
 	drag := &ui.drag
 	if !drag.active || id == 0 {
 		return false
@@ -448,7 +448,7 @@ REORDER_TAG :: 0x7e0d
 
 @(private)
 reorder_end :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	result: ^Reorder,
 	box: Box,
 	options: Reorder_Options,
@@ -493,7 +493,7 @@ reorder_end :: proc(
 	}
 	if dragged < 0 do return
 
-	list_rect, has_rect := ui.previous[state.id]
+	list_rect, has_rect := prev_get(ui, state.id)
 	if !has_rect do return
 
 	list := &ui.nodes[state.node]
@@ -507,7 +507,7 @@ reorder_end :: proc(
 	laid_out_2d := list.box.wrap || .Grid in list.flags
 
 	insert := 0
-	if state.options.cancel_outside && !rect_contains(list_rect.rect, ui.pointer.pos) {
+	if state.options.cancel_outside && !rect_contains(list_rect.rect, pointer_pos(ui)) {
 		insert = dragged
 	} else if laid_out_2d {
 		insert = reorder_insert_2d(ui, state, dragged, payload.index, list_rect.rect)
@@ -516,7 +516,7 @@ reorder_end :: proc(
 		if list.box.dir == .Row do axis = 0
 
 		drag.lock[1 - axis] = !state.options.free
-		pointer := ui.pointer.pos[axis]
+		pointer := pointer_pos(ui)[axis]
 		gap := dragged
 		if state.last_frame + 1 == ui.frame && state.last_index == payload.index {
 			gap = state.last_insert
@@ -529,7 +529,7 @@ reorder_end :: proc(
 
 			// rows slide away from the pointer, so their shown midpoints keep the choice stable;
 			// a pointer right on a midpoint moves the gap across that row, under the pointer
-			if previous, found := ui.previous[item.id]; found {
+			if previous, found := prev_get(ui, item.id); found {
 				rect := previous.rect
 				mid := rect.y + rect.h / 2
 				if axis == 0 {
@@ -549,7 +549,7 @@ reorder_end :: proc(
 	result.dragging = payload.index
 	result.insert = insert
 	if reorder_in_group(state, -1, dragged) && !laid_out_2d {
-		outside := state.options.cancel_outside && !rect_contains(list_rect.rect, ui.pointer.pos)
+		outside := state.options.cancel_outside && !rect_contains(list_rect.rect, pointer_pos(ui))
 		if !outside {
 			reorder_drop_group(ui, state, result, dragged, insert)
 		}
@@ -584,7 +584,7 @@ reorder_in_group :: proc(state: ^Reorder_State, k, dragged: int) -> bool {
 }
 
 @(private)
-reorder_drop_group :: proc(ui: ^Context, state: ^Reorder_State, result: ^Reorder, dragged, insert: int) {
+reorder_drop_group :: proc(ui: ^UI, state: ^Reorder_State, result: ^Reorder, dragged, insert: int) {
 	selection := state.options.selection
 	order := make([dynamic]int, 0, len(state.items), ui.temp)
 	group := make([dynamic]int, 0, len(selection.keys), ui.temp)
@@ -690,7 +690,7 @@ reorder_apply :: proc(list: ^[dynamic]$T, result: Reorder) {
 
 // Click selects one item, Cmd+click toggles, Shift+click selects the range from the anchor.
 @(private)
-reorder_select :: proc(ui: ^Context, state: ^Reorder_State, selection: ^Selection) {
+reorder_select :: proc(ui: ^UI, state: ^Reorder_State, selection: ^Selection) {
 	index_of := proc(state: ^Reorder_State, key: u64) -> int {
 		for item, item_idx in state.items {
 			if item.key == key do return item_idx
@@ -747,7 +747,7 @@ reorder_select :: proc(ui: ^Context, state: ^Reorder_State, selection: ^Selectio
 
 // Alt+Up/Down (Left/Right in a row) moves the item holding focus one place, without wrapping.
 @(private)
-reorder_keys :: proc(ui: ^Context, state: ^Reorder_State, result: ^Reorder) {
+reorder_keys :: proc(ui: ^UI, state: ^Reorder_State, result: ^Reorder) {
 	if ui.focus == 0 do return
 
 	list := &ui.nodes[state.node]
@@ -788,7 +788,7 @@ reorder_keys :: proc(ui: ^Context, state: ^Reorder_State, result: ^Reorder) {
 }
 
 @(private)
-reorder_insert_2d :: proc(ui: ^Context, state: ^Reorder_State, dragged, index: int, list_rect: Rect) -> int {
+reorder_insert_2d :: proc(ui: ^UI, state: ^Reorder_State, dragged, index: int, list_rect: Rect) -> int {
 	count := len(state.items)
 	shown := dragged
 	if state.last_frame + 1 == ui.frame && state.last_index == index {
@@ -797,7 +797,7 @@ reorder_insert_2d :: proc(ui: ^Context, state: ^Reorder_State, dragged, index: i
 
 	pick := Reorder_Pick {
 		slot     = dragged,
-		pointer  = ui.pointer.pos,
+		pointer  = pointer_pos(ui),
 		list     = list_rect,
 		distance = max(f32),
 		center   = max(f32),
@@ -829,8 +829,8 @@ Reorder_Pick :: struct {
 }
 
 @(private)
-reorder_slot_pick :: proc(ui: ^Context, pick: ^Reorder_Pick, id: Id, slot: int) {
-	previous, found := ui.previous[id]
+reorder_slot_pick :: proc(ui: ^UI, pick: ^Reorder_Pick, id: Id, slot: int) {
+	previous, found := prev_get(ui, id)
 	if !found do return
 
 	rect := previous.rect
@@ -852,7 +852,7 @@ reorder_slot_pick :: proc(ui: ^Context, pick: ^Reorder_Pick, id: Id, slot: int) 
 }
 
 @(private)
-reorder_relink :: proc(ui: ^Context, state: ^Reorder_State, dragged, insert: int) {
+reorder_relink :: proc(ui: ^UI, state: ^Reorder_State, dragged, insert: int) {
 	list := &ui.nodes[state.node]
 	moving := state.items[dragged].node
 	if ui.nodes[moving].parent != state.node do return
@@ -912,7 +912,7 @@ reorder_relink :: proc(ui: ^Context, state: ^Reorder_State, dragged, insert: int
 
 @(require_results, deferred_in_out = reorder_end)
 reorder :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	result: ^Reorder,
 	box: Box = {},
 	options: Reorder_Options = {},
@@ -938,7 +938,7 @@ reorder :: proc(
 }
 
 @(private)
-reorder_item_end :: proc(ui: ^Context, index: int, box: Box, loc: runtime.Source_Code_Location, ok: bool) {
+reorder_item_end :: proc(ui: ^UI, index: int, box: Box, loc: runtime.Source_Code_Location, ok: bool) {
 	if !ok do return
 
 	leave(ui)
@@ -953,7 +953,7 @@ reorder_item_end :: proc(ui: ^Context, index: int, box: Box, loc: runtime.Source
 }
 
 @(require_results, deferred_in_out = reorder_item_end)
-reorder_item :: proc(ui: ^Context, index: int, box: Box = {}, loc := #caller_location) -> bool {
+reorder_item :: proc(ui: ^UI, index: int, box: Box = {}, loc := #caller_location) -> bool {
 	assert(ui.reorder != nil, "dui: reorder_item outside reorder")
 	id := make_id(ui, loc, box.key)
 	item_box := box

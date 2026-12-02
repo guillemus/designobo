@@ -144,7 +144,7 @@ date_between :: proc(date, a, b: Date) -> bool {
 
 // The first pick anchors a range and the second completes it, in either order.
 @(private = "file")
-calendar_range_pick :: proc(ui: ^Context, cal_state: ^Calendar_State, range: ^Date_Range, date: Date) -> bool {
+calendar_range_pick :: proc(ui: ^UI, cal_state: ^Calendar_State, range: ^Date_Range, date: Date) -> bool {
 	ui.dirty = true
 	if !cal_state.pending {
 		cal_state.anchor = date
@@ -172,19 +172,19 @@ date_unavailable :: proc(options: Calendar, date: Date) -> bool {
 }
 
 // A month grid. Arrows move by day and week, Home and End to the week's ends, Page keys by month (Shift by year).
-calendar :: proc(ui: ^Context, value: ^Date, options: Calendar = {}, loc := #caller_location) -> Result {
+calendar :: proc(ui: ^UI, value: ^Date, options: Calendar = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	return calendar_id(ui, id, value, options)
 }
 
 // A month grid that selects a span of days. Escape drops a pending start.
-range_calendar :: proc(ui: ^Context, value: ^Date_Range, options: Calendar = {}, loc := #caller_location) -> Result {
+range_calendar :: proc(ui: ^UI, value: ^Date_Range, options: Calendar = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	return calendar_id(ui, id, &value.start, options, value)
 }
 
 @(private)
-calendar_id :: proc(ui: ^Context, id: Id, value: ^Date, options: Calendar, range: ^Date_Range = nil) -> Result {
+calendar_id :: proc(ui: ^UI, id: Id, value: ^Date, options: Calendar, range: ^Date_Range = nil) -> Result {
 	result := Result {
 		id = id,
 	}
@@ -435,7 +435,7 @@ Calendar_Popup :: struct {
 
 // The calendar in a non-modal dialog under its anchor. Picking a day or Escape closes it.
 @(private)
-calendar_popup :: proc(ui: ^Context, id: Id, popup: Calendar_Popup) -> Result {
+calendar_popup :: proc(ui: ^UI, id: Id, popup: Calendar_Popup) -> Result {
 	result: Result
 	layer_id := sub_id(id, CALENDAR_LAYER_TAG)
 	if popup.open^ && layer_dismissed(ui, layer_id) {
@@ -593,7 +593,7 @@ segment_range :: proc(date: Date, segment: Segment) -> (int, int) {
 
 // Day, month and year segments in locale order. Left and Right move between them,
 // Up and Down step with wrap, digits fill a segment and move on once it is complete.
-date_field :: proc(ui: ^Context, value: ^Date, options: Date_Field = {}, loc := #caller_location) -> Result {
+date_field :: proc(ui: ^UI, value: ^Date, options: Date_Field = {}, loc := #caller_location) -> Result {
 	style := options.style
 	if style == nil do style = &ui.styles.field
 
@@ -911,7 +911,7 @@ Date_Picker_State :: struct {
 }
 
 // A button showing the date in the locale's format; it opens a calendar dialog.
-date_picker :: proc(ui: ^Context, value: ^Date, options: Date_Picker = {}, loc := #caller_location) -> Result {
+date_picker :: proc(ui: ^UI, value: ^Date, options: Date_Picker = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	picker_state, _ := get_state(ui, sub_id(id, 0xda7e), Date_Picker_State)
 
@@ -968,12 +968,7 @@ date_picker :: proc(ui: ^Context, value: ^Date, options: Date_Picker = {}, loc :
 }
 
 // A button showing a span of dates; its calendar dialog picks the start, then the end.
-date_range_picker :: proc(
-	ui: ^Context,
-	value: ^Date_Range,
-	options: Date_Picker = {},
-	loc := #caller_location,
-) -> Result {
+date_range_picker :: proc(ui: ^UI, value: ^Date_Range, options: Date_Picker = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	picker_state, _ := get_state(ui, sub_id(id, 0xda7e), Date_Picker_State)
 

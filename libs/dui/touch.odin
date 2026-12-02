@@ -43,7 +43,7 @@ Touch_State :: struct {
 }
 
 // time is the event's own clock in seconds, used only to measure the fling velocity.
-input_touch :: proc(ui: ^Context, phase: Touch_Phase, pos: Vec2, time: f64) {
+input_touch :: proc(ui: ^UI, phase: Touch_Phase, pos: Vec2, time: f64) {
 	touch := &ui.touch
 	switch phase {
 	case .Down:
@@ -129,7 +129,7 @@ touch_velocity :: proc(touch: ^Touch_State) -> Vec2 {
 }
 
 @(private)
-touch_frame :: proc(ui: ^Context) {
+touch_frame :: proc(ui: ^UI) {
 	touch := &ui.touch
 	if touch.leave {
 		touch.leave = false

@@ -35,7 +35,7 @@ Gpu_Region_Proc :: proc(gpu: ^Gpu_Region, user: rawptr) -> (again: bool)
 // Inside a region's draw: hands the region to `prepare` when the frame is painted. Redraw
 // whenever `fresh` is set or your content changed; otherwise the texture still holds the last
 // frame. When `gpu.generation` changes (a lost device was recreated), recreate your pipelines.
-region_gpu :: proc(ui: ^Context, prepare: proc(gpu: ^Gpu_Region, data: ^$T) -> bool, data: ^T) {
+region_gpu :: proc(ui: ^UI, prepare: proc(gpu: ^Gpu_Region, data: ^$T) -> bool, data: ^T) {
 	if ui.drawing_region == 0 do return
 
 	gpu_command(ui, ui.drawing_region, ui.drawing_region_rect, rawptr(prepare), data)
@@ -44,7 +44,7 @@ region_gpu :: proc(ui: ^Context, prepare: proc(gpu: ^Gpu_Region, data: ^$T) -> b
 // A box drawn by `prepare` like region_gpu, that takes no pointer input: the pointer reaches
 // what is under it, e.g. a custom title bar's drag area.
 gpu_box :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	box: Box,
 	prepare: proc(gpu: ^Gpu_Region, data: ^$T) -> bool,
 	data: ^T,
@@ -62,13 +62,13 @@ gpu_box :: proc(
 }
 
 @(private)
-gpu_box_draw :: proc(ui: ^Context, node: ^Node) {
+gpu_box_draw :: proc(ui: ^UI, node: ^Node) {
 	slots := ([^]rawptr)(node.draw_data)
 	gpu_command(ui, node.id, {node.x, node.y, node.w, node.h}, slots[0], slots[1])
 }
 
 @(private)
-gpu_command :: proc(ui: ^Context, id: Id, rect: Rect, prepare, data: rawptr) {
+gpu_command :: proc(ui: ^UI, id: Id, rect: Rect, prepare, data: rawptr) {
 	command := Command {
 		kind     = .Gpu,
 		rect     = rect,

@@ -20,6 +20,7 @@ Toast_Entry :: struct {
 	alert:   bool,
 	key:     u64,
 	left:    f64,
+	paused:  bool,
 }
 
 @(private)
@@ -31,7 +32,7 @@ Toaster :: struct {
 }
 
 @(private)
-toaster_destroy :: proc(ui: ^Context, data: rawptr) {
+toaster_destroy :: proc(ui: ^UI, data: rawptr) {
 	toaster := (^Toaster)(data)
 	for entry in toaster.entries {
 		toast_free(ui, entry)
@@ -41,13 +42,13 @@ toaster_destroy :: proc(ui: ^Context, data: rawptr) {
 }
 
 @(private)
-toast_free :: proc(ui: ^Context, entry: Toast_Entry) {
+toast_free :: proc(ui: ^UI, entry: Toast_Entry) {
 	delete(entry.message, ui.allocator)
 	delete(entry.action, ui.allocator)
 }
 
 @(private)
-toaster :: proc(ui: ^Context) -> ^Toaster {
+toaster :: proc(ui: ^UI) -> ^Toaster {
 	toaster, fresh := get_state(ui, TOAST_TAG, Toaster, toaster_destroy)
 	if fresh {
 		toaster.entries = make([dynamic]Toast_Entry, ui.allocator)
@@ -58,7 +59,7 @@ toaster :: proc(ui: ^Context) -> ^Toaster {
 }
 
 // Queues a toast; it shows in the next toasts() call and is announced politely, or assertively with alert.
-toast :: proc(ui: ^Context, message: string, options: Toast = {}) {
+toast :: proc(ui: ^UI, message: string, options: Toast = {}) {
 	toaster := toaster(ui)
 	toaster.serial += 1
 
@@ -80,7 +81,7 @@ toast :: proc(ui: ^Context, message: string, options: Toast = {}) {
 }
 
 // Draws the toast stack in the bottom corner. Returns the key of a toast whose action was used.
-toasts :: proc(ui: ^Context) -> (key: u64, acted: bool) {
+toasts :: proc(ui: ^UI) -> (key: u64, acted: bool) {
 	toaster := toaster(ui)
 	elapsed := max(0, ui.time - toaster.last)
 	toaster.last = ui.time
@@ -130,8 +131,11 @@ toasts :: proc(ui: ^Context) -> (key: u64, acted: bool) {
 			remove_idx = entry_idx
 		}
 
+		// The time since the last frame passed as that frame left it: no frame runs while the
+		// pointer moves inside a card.
+		if !entry.paused do entry.left -= elapsed
+		entry.paused = paused
 		if !paused {
-			entry.left -= elapsed
 			if entry.left <= 0 && remove_idx < 0 {
 				remove_idx = entry_idx
 			}

@@ -8,7 +8,7 @@ import "core:strings"
 
 Web_Host :: struct {
 	ctx:      runtime.Context,
-	ui:       Context,
+	ui:       UI,
 	out:      ^Output,
 	app:      App_Proc,
 	data:     rawptr,
@@ -335,7 +335,7 @@ dui_pointer_button :: proc "c" (button: u8, down: bool, x, y: f32, mods: u8) {
 dui_pointer_leave :: proc "c" () {
 	context = host.ctx
 	host.ui.pointer.inside = false
-	host.ui.pointer.moved = true
+	host.ui.pointer.raw_moved = true
 }
 
 @(export, link_name = "dui_wheel")

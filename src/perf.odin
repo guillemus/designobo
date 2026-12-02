@@ -208,12 +208,12 @@ perf_overlay :: proc() {
 		perf.shown_at = clock.time
 	}
 	// Scripted runs refresh it only on frames they make, so idle settles.
-	if !dui.scripted(dui_host.ctx) do wake_in(PERF_REFRESH)
+	if !dui.scripted(dui_host.ui) do wake_in(PERF_REFRESH)
 
 	area := Rect{0, 0, platform.state.w, platform.state.h}
 	if app.screen == .Editor do area = canvas_rect()
 
-	ctx := dui_host.ctx
+	ui := dui_host.ui
 	panel := dui.Box {
 		position = .Absolute,
 		offset = {area.x + area.w - 12 - PERF_PANEL_W, area.y + 64},
@@ -226,15 +226,15 @@ perf_overlay :: proc() {
 		border_width = 1,
 		shadow = {color = look.shade(theme.BLACK, 90), offset = {0, 6}, blur = 18},
 	}
-	if dui.column(ctx, panel) {
-		if dui.row(ctx, {width = dui.grow(), gap = 5, align = .End}) {
+	if dui.column(ui, panel) {
+		if dui.row(ui, {width = dui.grow(), gap = 5, align = .End}) {
 			fps := string(perf.fps[:perf.fps_len])
 			_ = dk_label(fps, {variant = .Title, weight = .Semibold, size = 22})
 			if fps != "idle" {
 				_ = dk_label("fps", {variant = .Label, tone = .Muted})
 			}
 
-			_ = dui.leaf(ctx, {width = dui.grow()})
+			_ = dui.leaf(ui, {width = dui.grow()})
 			_ = dk_label(string(perf.cpu[:perf.cpu_len]), {variant = .Label, tone = .Secondary})
 		}
 

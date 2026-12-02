@@ -20,7 +20,7 @@ Script_Result :: enum u8 {
 Script_Step :: struct {
 	name: string,
 	// data is the pointer given to run.
-	run:  proc(ui: ^Context, arg: string, data: rawptr) -> Script_Result,
+	run:  proc(ui: ^UI, arg: string, data: rawptr) -> Script_Result,
 }
 
 // Something on screen a step can aim at as @role:label or @label, for what the accessibility tree
@@ -35,18 +35,18 @@ Script_Hooks :: struct {
 	// Looked up before dui's own steps, so an app step shadows a dui step of the same name.
 	steps:   []Script_Step,
 	// Appends the app's targets on screen now; asked after the accessibility tree has no match.
-	targets: proc(ui: ^Context, data: rawptr, out: ^[dynamic]Script_Target),
+	targets: proc(ui: ^UI, data: rawptr, out: ^[dynamic]Script_Target),
 	// True while the app has work the screen waits on (loads on threads), so idle waits too.
-	busy:      proc(ui: ^Context, data: rawptr) -> bool,
+	busy:      proc(ui: ^UI, data: rawptr) -> bool,
 	// Finds an @target the app's own way, asked before dui looks; rect is in window points.
-	find:      proc(ui: ^Context, data: rawptr, spec: string) -> (Rect, bool),
+	find:      proc(ui: ^UI, data: rawptr, spec: string) -> (Rect, bool),
 	// Gets the harness's output, a line or more at a time, instead of stdout.
 	print:     proc(text: string),
 	// Called when the steps run out, instead of quitting: the app keeps running, and script_run
 	// gives it more, e.g. from a remote control.
-	done:      proc(ui: ^Context, data: rawptr),
+	done:      proc(ui: ^UI, data: rawptr),
 	// Sees each step as it starts, e.g. for a trace.
-	on_step:   proc(ui: ^Context, data: rawptr, index: int, step: string),
+	on_step:   proc(ui: ^UI, data: rawptr, index: int, step: string),
 	// A failed step drops the steps after it.
 	fail_fast: bool,
 	// A step aiming at an @target first waits up to this many seconds for the window to settle,
@@ -75,7 +75,7 @@ script_start :: proc(steps: string, show := false) {
 }
 
 // Adds steps to run after those waiting, in a scripted run (see Script_Hooks.done).
-script_run :: proc(ui: ^Context, steps: string) {
+script_run :: proc(ui: ^UI, steps: string) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			script_add(&script_host(ui).script, steps)
@@ -85,7 +85,7 @@ script_run :: proc(ui: ^Context, steps: string) {
 }
 
 // True when a --dui-do script drives this run.
-scripted :: proc(ui: ^Context) -> bool {
+scripted :: proc(ui: ^UI) -> bool {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			return script_host(ui).script.active
@@ -95,7 +95,7 @@ scripted :: proc(ui: ^Context) -> bool {
 }
 
 // Fails the script: prints a FAIL line and the run exits with 1. The steps after it still run.
-script_fail :: proc(ui: ^Context, format: string, args: ..any) {
+script_fail :: proc(ui: ^UI, format: string, args: ..any) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			host := script_host(ui)
@@ -108,7 +108,7 @@ script_fail :: proc(ui: ^Context, format: string, args: ..any) {
 }
 
 // Counts a passed check, printed as an ok line.
-script_pass :: proc(ui: ^Context, format: string, args: ..any) {
+script_pass :: proc(ui: ^UI, format: string, args: ..any) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			host := script_host(ui)
@@ -119,7 +119,7 @@ script_pass :: proc(ui: ^Context, format: string, args: ..any) {
 }
 
 // Prints a line of output, and puts it in the recording's log.
-script_say :: proc(ui: ^Context, format: string, args: ..any) {
+script_say :: proc(ui: ^UI, format: string, args: ..any) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			line := fmt.tprintf(format, ..args)
@@ -130,7 +130,7 @@ script_say :: proc(ui: ^Context, format: string, args: ..any) {
 }
 
 // Drops the steps not run yet; the script ends after this one.
-script_stop :: proc(ui: ^Context) {
+script_stop :: proc(ui: ^UI) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			host := script_host(ui)
@@ -140,7 +140,7 @@ script_stop :: proc(ui: ^Context) {
 }
 
 // Runs step next, before the steps already waiting; steps queued in one call run in order.
-script_later :: proc(ui: ^Context, step: string) {
+script_later :: proc(ui: ^UI, step: string) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			script := &script_host(ui).script
@@ -151,7 +151,7 @@ script_later :: proc(ui: ^Context, step: string) {
 }
 
 // Holds the next step back for ms, on the script's clock (the video's while recording).
-script_wait :: proc(ui: ^Context, ms: f64) {
+script_wait :: proc(ui: ^UI, ms: f64) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			host := script_host(ui)
@@ -161,7 +161,7 @@ script_wait :: proc(ui: ^Context, ms: f64) {
 }
 
 // Where a step argument aims: x,y or @target, as dui's own steps read them.
-script_point :: proc(ui: ^Context, spec: string) -> ([2]f32, bool) {
+script_point :: proc(ui: ^UI, spec: string) -> ([2]f32, bool) {
 	when ODIN_OS != .JS {
 		when DUI_TEST {
 			return target(script_host(ui), spec)

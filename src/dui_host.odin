@@ -19,7 +19,7 @@ import sdl "libs:dui/libs/sdl3"
 // (Dui_Host_Draw) in place through draw_host.
 
 Dui :: struct {
-	ctx:          ^dui.Context,
+	ui:           ^dui.UI,
 	renderer:     ^dui.Renderer,
 	fonts:        [look.Weight]dui.Font,
 	// dui's font for a style of Designobo's renderer, by style.
@@ -69,8 +69,8 @@ dui_weight_font :: proc(family: string, weight: i32) -> dui.Font {
 
 // After dui opens the GPU device, and again when it recreates a lost one: the UI's fonts, in the
 // same order each time, and Designobo's renderer on the device.
-dui_gpu_setup :: proc(ctx: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
-	dui_host.ctx = ctx
+dui_gpu_setup :: proc(ui: ^dui.UI, renderer: ^dui.Renderer, _: rawptr) {
+	dui_host.ui = ui
 	dui_host.renderer = renderer
 	render.sched = &renderer.sched
 	bundled := FONTS
@@ -84,7 +84,7 @@ dui_gpu_setup :: proc(ctx: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
 	}
 	dui.font_fallback_bytes(renderer, "designobo:inter", bundled[0])
 	dui.font_fallback_bytes(renderer, "designobo:emoji", bundled[2])
-	ctx.fonts = dui.Font_Set {
+	ui.fonts = dui.Font_Set {
 		regular = dui_font(.Regular),
 		medium  = dui_font(.Semibold),
 		bold    = dui_font(.Bold),
@@ -95,7 +95,7 @@ dui_gpu_setup :: proc(ctx: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
 	clear(&dui_host.family_fonts)
 
 	if render.host.device == nil {
-		if !renderer_start(renderer.device, renderer.format, ctx.size, ctx.density) {
+		if !renderer_start(renderer.device, renderer.format, ui.size, ui.density) {
 			log.error("the renderer failed to start")
 			os.exit(1)
 		}
@@ -151,7 +151,7 @@ dui_draw_host :: proc(renderer: ^dui.Renderer, rect_px: dui.Rect, density: f32, 
 }
 
 // Between drawing and presenting: the frame goes to a recording and a shot.
-dui_rendered :: proc(_: ^dui.Context, renderer: ^dui.Renderer, _: rawptr) {
+dui_rendered :: proc(_: ^dui.UI, renderer: ^dui.Renderer, _: rawptr) {
 	frame := renderer.textures[renderer.main.texture].texture
 	render.video_blit(renderer.command_buffer, frame, dui_frame_size())
 	if render.host.capture {
@@ -175,7 +175,7 @@ dui_frame_size :: proc() -> [2]u32 {
 	return {dui_host.renderer.frame_w, dui_host.renderer.frame_h}
 }
 
-dui_event :: proc(_: ^dui.Context, event: ^sdl.Event, _: rawptr) {
+dui_event :: proc(_: ^dui.UI, event: ^sdl.Event, _: rawptr) {
 	platform.platform_event(event)
 	rec_event(event)
 }
@@ -469,21 +469,21 @@ dui_text_style :: proc(text_style: look.Text) -> dui.Text_Style {
 }
 
 dui_typing :: proc() -> bool {
-	if dui_host.ctx == nil do return false
+	if dui_host.ui == nil do return false
 
-	focused, ok := dui_host.ctx.previous[dui_host.ctx.focus]
-	composing := dui_host.ctx.out.ime.active
+	focused, ok := dui.prev_get(dui_host.ui, dui_host.ui.focus)
+	composing := dui_host.ui.out.ime.active
 	return composing || (ok && .Text_Input in focused.flags)
 }
 
 // Space held, which pans the canvas. dui lets go of it when the window loses focus.
 dui_space_held :: proc() -> bool {
-	return dui_host.ctx != nil && dui.key_down(dui_host.ctx, .Space)
+	return dui_host.ui != nil && dui.key_down(dui_host.ui, .Space)
 }
 
 // A dui overlay without keep_focus is open, which takes the keys from the canvas.
 dui_layer_open :: proc() -> bool {
-	for layer in dui_host.ctx.open_layers {
+	for layer in dui_host.ui.open_layers {
 		if !layer.keep_focus do return true
 	}
 	return false
@@ -494,7 +494,7 @@ dui_rect :: proc(r: dui.Rect) -> Rect {
 }
 
 dui_modal :: proc() -> bool {
-	for layer in dui_host.ctx.layers {
+	for layer in dui_host.ui.layers {
 		if layer.modal do return true
 	}
 	return false
@@ -503,7 +503,7 @@ dui_modal :: proc() -> bool {
 // Whether anything dui drew last tick over the canvas covers the rect's center.
 dui_covers :: proc(rect: Rect) -> bool {
 	center := dui.Vec2{rect.x + rect.w / 2, rect.y + rect.h / 2}
-	for hit in dui_host.ctx.prev_hits {
+	for hit in dui_host.ui.prev_hits {
 		if hit.id != canvas.id && dui.rect_contains(hit.rect, center) {
 			return true
 		}
@@ -554,7 +554,7 @@ dui_role :: proc(role: dui.Role) -> string {
 
 // dui's accessibility tree as the script driver's targets, topmost first.
 dui_targets :: proc(out: ^[dynamic]Target) {
-	for node in dui_host.ctx.out.a11y {
+	for node in dui_host.ui.out.a11y {
 		role := dui_role(node.role)
 		if node.role_name != "" do role = node.role_name
 		if role == "" ||

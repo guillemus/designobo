@@ -16,7 +16,7 @@ pointer_zoomed :: proc(pointer: Pointer) -> bool {
 }
 
 @(private)
-region_trampoline :: proc(ui: ^Context, node: ^Node) {
+region_trampoline :: proc(ui: ^UI, node: ^Node) {
 	slots := ([^]rawptr)(node.draw_data)
 	draw := (^Draw_Proc)(&slots[0])^
 	data := slots[1]
@@ -37,25 +37,25 @@ region :: proc {
 }
 
 region_typed :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	box: Box,
-	draw: proc(ui: ^Context, rect: Rect, data: ^$T),
+	draw: proc(ui: ^UI, rect: Rect, data: ^$T),
 	data: ^T,
 	loc := #caller_location,
 ) -> Region {
 	return region_raw(ui, box, transmute(Draw_Proc)draw, data, loc)
 }
 
-region_plain :: proc(ui: ^Context, box: Box, draw: proc(ui: ^Context, rect: Rect), loc := #caller_location) -> Region {
+region_plain :: proc(ui: ^UI, box: Box, draw: proc(ui: ^UI, rect: Rect), loc := #caller_location) -> Region {
 	return region_raw(ui, box, draw_plain_tramp, rawptr(draw), loc)
 }
 
-region_bare :: proc(ui: ^Context, box: Box, loc := #caller_location) -> Region {
+region_bare :: proc(ui: ^UI, box: Box, loc := #caller_location) -> Region {
 	return region_raw(ui, box, nil, nil, loc)
 }
 
 // Hands this frame's wheel, which region r took and left unused, to the scroll area around it.
-pass_wheel :: proc(ui: ^Context, r: Region) {
+pass_wheel :: proc(ui: ^UI, r: Region) {
 	if r.wheel == {} do return
 
 	ui.wheel_passed += r.wheel
@@ -64,13 +64,7 @@ pass_wheel :: proc(ui: ^Context, r: Region) {
 	ui.dirty = true
 }
 
-region_raw :: proc(
-	ui: ^Context,
-	box: Box,
-	draw: Draw_Proc = nil,
-	data: rawptr = nil,
-	loc := #caller_location,
-) -> Region {
+region_raw :: proc(ui: ^UI, box: Box, draw: Draw_Proc = nil, data: rawptr = nil, loc := #caller_location) -> Region {
 	id := make_id(ui, loc, box.key)
 	region_box := box
 	region_box.clip = true
@@ -95,7 +89,7 @@ region_raw :: proc(
 	region_state, _ := get_state(ui, sub_id(id, REGION_STATE_TAG), Region_State)
 	if ui.text_region_last != id do region_state.marked = false
 	pointer := &ui.pointer
-	pos := pointer.pos
+	pos := pointer.raw_pos
 	out.pointer = pos - {out.rect.x, out.rect.y}
 
 	captured := false
@@ -116,6 +110,7 @@ region_raw :: proc(
 
 	tracking := out.hovered || captured || out.went_up != {}
 	if tracking {
+		ui.watch.position = true
 		if region_state.tracking {
 			out.delta = pos - region_state.last
 		}
@@ -182,7 +177,7 @@ Text_Edit :: struct {
 // calling it: a frame holds at most one key, and never one typed after the text. While r is
 // focused, app shortcuts leave it the keys a text field takes. When r loses focus with text
 // marked, the edits hold an Unmark.
-region_text_input :: proc(ui: ^Context, r: Region, input: Text_Input) -> []Text_Edit {
+region_text_input :: proc(ui: ^UI, r: Region, input: Text_Input) -> []Text_Edit {
 	edits := make([dynamic]Text_Edit, 0, 4, ui.temp)
 	if r.id == 0 do return edits[:]
 
@@ -291,7 +286,7 @@ byte_range :: proc(range: [2]int, length: int) -> [2]int {
 
 // Files dropped on region r this frame, and where they landed in r. Calling it each frame tells
 // the OS that r takes file drops, so a file dragged over it shows the copy cursor.
-region_dropped_files :: proc(ui: ^Context, r: Region) -> (paths: []string, at: Vec2) {
+region_dropped_files :: proc(ui: ^UI, r: Region) -> (paths: []string, at: Vec2) {
 	if r.id == 0 do return nil, {}
 
 	if ui.drag_over && top_hit(ui, ui.drag_over_pos) == r.id {
@@ -307,7 +302,7 @@ region_dropped_files :: proc(ui: ^Context, r: Region) -> (paths: []string, at: V
 
 // The topmost element last frame drew at pos.
 @(private)
-top_hit :: proc(ui: ^Context, pos: Vec2) -> Id {
+top_hit :: proc(ui: ^UI, pos: Vec2) -> Id {
 	for hit_idx := len(ui.prev_hits) - 1; hit_idx >= 0; hit_idx -= 1 {
 		hit := ui.prev_hits[hit_idx]
 		if rect_contains(hit.rect, pos) && in_rounded(hit, pos) do return hit.id

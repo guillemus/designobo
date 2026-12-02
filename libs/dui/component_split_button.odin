@@ -15,7 +15,7 @@ Split_Button :: struct {
 
 // Returns the action part's result and the arrow part's result; pass the second to menu.
 split_button :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	label: string,
 	options: Split_Button = {},
 	loc := #caller_location,

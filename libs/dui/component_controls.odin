@@ -67,14 +67,14 @@ variant_box :: proc(look: Variant_Look) -> Box {
 }
 
 @(private)
-button_style :: proc(ui: ^Context, options: Button) -> ^Button_Style {
+button_style :: proc(ui: ^UI, options: Button) -> ^Button_Style {
 	if options.style != nil do return options.style
 
 	return &ui.styles.button
 }
 
 @(private)
-button_box :: proc(ui: ^Context, options: Button) -> Box {
+button_box :: proc(ui: ^UI, options: Button) -> Box {
 	style := button_style(ui, options)
 	variant := options.variant
 	if options.default && variant == .Default do variant = .Primary
@@ -123,7 +123,7 @@ button_box :: proc(ui: ^Context, options: Button) -> Box {
 // On a Mac without Full Keyboard Access, clicking a push button, checkbox, radio or switch
 // leaves the keyboard focus where it was.
 @(private)
-click_focus_flags :: proc(ui: ^Context) -> Node_Flags {
+click_focus_flags :: proc(ui: ^UI) -> Node_Flags {
 	flags: Node_Flags
 	if ui.host.platform == .Mac && !ui.system.full_keyboard_access {
 		flags = {.No_Click_Focus}
@@ -133,14 +133,14 @@ click_focus_flags :: proc(ui: ^Context) -> Node_Flags {
 }
 
 @(private)
-button_flags :: proc(ui: ^Context, options: Button) -> Node_Flags {
+button_flags :: proc(ui: ^UI, options: Button) -> Node_Flags {
 	flags := click_focus_flags(ui)
 	if options.disabled && options.focusable == true do flags += {.Focus_Disabled}
 
 	return flags
 }
 
-button :: proc(ui: ^Context, label: string, options: Button = {}, loc := #caller_location) -> Result {
+button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_location) -> Result {
 	id := make_id(ui, loc, options.key)
 	result := interact(ui, id)
 	if options.disabled || options.busy {
@@ -196,7 +196,7 @@ button :: proc(ui: ^Context, label: string, options: Button = {}, loc := #caller
 }
 
 @(private)
-scope_layer :: proc(ui: ^Context) -> i32 {
+scope_layer :: proc(ui: ^UI) -> i32 {
 	for stack_idx := len(ui.stack) - 1; stack_idx >= 0; stack_idx -= 1 {
 		open_idx := ui.stack[stack_idx]
 		if .Layer in ui.nodes[open_idx].flags do return open_idx
@@ -206,17 +206,17 @@ scope_layer :: proc(ui: ^Context) -> i32 {
 }
 
 @(private)
-in_modal :: proc(ui: ^Context) -> bool {
+in_modal :: proc(ui: ^UI) -> bool {
 	return .Modal in ui.nodes[scope_layer(ui)].flags
 }
 
 // The default button takes Enter from a single-line field in its layer, or an Enter nothing
 // else handled while focus is in its layer and not on another button.
 @(private)
-default_enter :: proc(ui: ^Context) -> bool {
+default_enter :: proc(ui: ^UI) -> bool {
 	scope := scope_layer(ui)
 
-	inside :: proc(ui: ^Context, id: Id, scope: i32) -> bool {
+	inside :: proc(ui: ^UI, id: Id, scope: i32) -> bool {
 		node_idx := find_node_back(ui, id)
 		if node_idx < 0 || !node_inside(ui, node_idx, scope) do return false
 
@@ -235,13 +235,13 @@ default_enter :: proc(ui: ^Context) -> bool {
 		return false
 	}
 
-	previous, ok := ui.previous[ui.focus]
+	previous, ok := prev_get(ui, ui.focus)
 	if ok && .Clickable in previous.flags do return false
 
 	return key_pressed(ui, .Enter)
 }
 
-icon_button :: proc(ui: ^Context, icon: Icon, label: string, options: Button = {}, loc := #caller_location) -> Result {
+icon_button :: proc(ui: ^UI, icon: Icon, label: string, options: Button = {}, loc := #caller_location) -> Result {
 	icon_options := options
 	icon_options.icon = icon
 	icon_options.size = .Icon
@@ -252,12 +252,12 @@ icon_button :: proc(ui: ^Context, icon: Icon, label: string, options: Button = {
 }
 
 @(private)
-button_custom_end :: proc(ui: ^Context, options: Button, loc: runtime.Source_Code_Location) {
+button_custom_end :: proc(ui: ^UI, options: Button, loc: runtime.Source_Code_Location) {
 	leave(ui)
 }
 
 @(require_results, deferred_in = button_custom_end)
-button_box_begin :: proc(ui: ^Context, options: Button, loc := #caller_location) -> bool {
+button_box_begin :: proc(ui: ^UI, options: Button, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
 	button_idx := enter_node(ui, id, button_box(ui, options), button_flags(ui, options))
 	button_a11y(ui, button_idx, options)
@@ -266,7 +266,7 @@ button_box_begin :: proc(ui: ^Context, options: Button, loc := #caller_location)
 }
 
 @(private)
-button_a11y :: proc(ui: ^Context, node_idx: i32, options: Button) {
+button_a11y :: proc(ui: ^UI, node_idx: i32, options: Button) {
 	info := &ui.nodes[node_idx].a11y
 	if options.pressed == true do info.states += {.Pressed}
 	if options.busy do info.states += {.Busy}
@@ -308,7 +308,7 @@ Check_Draw :: struct {
 }
 
 @(private)
-check_draw :: proc(ui: ^Context, node: ^Node) {
+check_draw :: proc(ui: ^UI, node: ^Node) {
 	check := (^Check_Draw)(node.draw_data)
 	rect := node_rect(node)
 	if check.mixed {
@@ -320,7 +320,7 @@ check_draw :: proc(ui: ^Context, node: ^Node) {
 	}
 }
 
-checkbox :: proc(ui: ^Context, label: string, value: ^bool, options: Check = {}, loc := #caller_location) -> Result {
+checkbox :: proc(ui: ^UI, label: string, value: ^bool, options: Check = {}, loc := #caller_location) -> Result {
 	style := options.style
 	if style == nil do style = &ui.styles.checkbox
 
@@ -421,12 +421,12 @@ checkbox :: proc(ui: ^Context, label: string, value: ^bool, options: Check = {},
 }
 
 @(private)
-ring_on :: proc(ui: ^Context, node_idx: i32, ring: Shadow) {
+ring_on :: proc(ui: ^UI, node_idx: i32, ring: Shadow) {
 	ui.nodes[node_idx].box.shadow = ring
 }
 
 @(private)
-label_text :: proc(ui: ^Context, id: Id, label: string) {
+label_text :: proc(ui: ^UI, id: Id, label: string) {
 	label_idx := add_node(ui, sub_id(id, 2), .Text, {})
 	set_text(ui, label_idx, label)
 	ui.nodes[label_idx].wrap = false
@@ -439,7 +439,7 @@ Switch_Draw :: struct {
 }
 
 @(private)
-switch_draw :: proc(ui: ^Context, node: ^Node) {
+switch_draw :: proc(ui: ^UI, node: ^Node) {
 	switch_data := (^Switch_Draw)(node.draw_data)
 	style := &switch_data.style
 	rect := node_rect(node)
@@ -455,13 +455,7 @@ switch_draw :: proc(ui: ^Context, node: ^Node) {
 	draw_rect(ui, knob_rect, style.knob, style.knob_radius)
 }
 
-toggle_switch :: proc(
-	ui: ^Context,
-	label: string,
-	value: ^bool,
-	options: Switch = {},
-	loc := #caller_location,
-) -> Result {
+toggle_switch :: proc(ui: ^UI, label: string, value: ^bool, options: Switch = {}, loc := #caller_location) -> Result {
 	style := options.style
 	if style == nil do style = &ui.styles.toggle
 
@@ -473,7 +467,7 @@ toggle_switch :: proc(
 	if ui.active == id && !locked {
 		track := rect_of(ui, sub_id(id, 1))
 		travel := max(1, track.w - track.h)
-		dx := ui.pointer.pos.x - ui.pointer.press_pos.x
+		dx := pointer_pos(ui).x - ui.pointer.press_pos.x
 		if ui.pointer.down[.Left] && abs(dx) > SWITCH_SLOP {
 			drag.moved = true
 		}
@@ -579,7 +573,7 @@ Radio_Group :: struct {
 }
 
 @(private)
-radio_dot_draw :: proc(ui: ^Context, node: ^Node) {
+radio_dot_draw :: proc(ui: ^UI, node: ^Node) {
 	style := (^Radio_Style)(node.draw_data)
 	rect := node_rect(node)
 	dot := rect.w * style.dot_scale
@@ -588,7 +582,7 @@ radio_dot_draw :: proc(ui: ^Context, node: ^Node) {
 }
 
 radio_group :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	value: ^int,
 	options: []string,
 	group: Radio_Group = {},
@@ -752,7 +746,7 @@ slider_thumb :: proc(rect: Rect, t: f32, thumb: f32, vertical: bool) -> Rect {
 }
 
 @(private)
-slider_draw :: proc(ui: ^Context, node: ^Node) {
+slider_draw :: proc(ui: ^UI, node: ^Node) {
 	slider_data := (^Slider_Draw)(node.draw_data)
 	style := &slider_data.style
 	rect := node_rect(node)
@@ -788,7 +782,7 @@ slider_draw :: proc(ui: ^Context, node: ^Node) {
 SLIDER_GRAB_TAG :: 0x96ab
 
 slider :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	value: ^f32,
 	options: Slider = {min = 0, max = 100, step = 1},
 	loc := #caller_location,
@@ -836,7 +830,8 @@ slider :: proc(
 	}
 
 	if !options.disabled && rect.w > 0 {
-		pointer := ui.pointer.pos
+		pointer: Vec2
+		if ui.active == id do pointer = pointer_pos(ui)
 		if ui.active == id && ui.pointer.pressed[.Left] {
 			thumb_t := (new_value - lo) / (hi - lo)
 			thumb_rect := slider_thumb(rect, thumb_t, thumb, vertical)
@@ -883,7 +878,7 @@ slider :: proc(
 
 		if drag.reset && result.clicked {
 			drag.reset = false
-			moved := ui.pointer.pos - ui.pointer.press_pos
+			moved := pointer_pos(ui) - ui.pointer.press_pos
 			reset, has_default := options.default.?
 			if has_default && abs(moved.x) + abs(moved.y) < 3 {
 				new_value = reset
@@ -985,7 +980,7 @@ slider :: proc(
 }
 
 @(private)
-slider_tip :: proc(ui: ^Context, id: Id, thumb: Rect, content: string) {
+slider_tip :: proc(ui: ^UI, id: Id, thumb: Rect, content: string) {
 	style := &ui.styles.tooltip
 	tip_box := surface_layer_box(style.surface, fit(), .Tooltip, "")
 	tip_box.text = style.text
@@ -1003,13 +998,7 @@ slider_tip :: proc(ui: ^Context, id: Id, thumb: Rect, content: string) {
 }
 
 // A negative fraction draws an indeterminate bar with no value.
-progress :: proc(
-	ui: ^Context,
-	fraction: f32,
-	label: string = "",
-	style: ^Progress_Style = nil,
-	loc := #caller_location,
-) {
+progress :: proc(ui: ^UI, fraction: f32, label: string = "", style: ^Progress_Style = nil, loc := #caller_location) {
 	id := make_id(ui, loc)
 	if fraction < 0 {
 		bar_idx := progress_track(ui, id, .Progress_Bar, label, style)
@@ -1039,7 +1028,7 @@ progress :: proc(
 }
 
 meter :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	value: f32,
 	min: f32 = 0,
 	max: f32 = 100,
@@ -1063,14 +1052,14 @@ meter :: proc(
 }
 
 @(private)
-progress_style :: proc(ui: ^Context, style: ^Progress_Style) -> ^Progress_Style {
+progress_style :: proc(ui: ^UI, style: ^Progress_Style) -> ^Progress_Style {
 	if style != nil do return style
 
 	return &ui.styles.progress
 }
 
 @(private)
-progress_track :: proc(ui: ^Context, id: Id, role: Role, label: string, custom: ^Progress_Style) -> i32 {
+progress_track :: proc(ui: ^UI, id: Id, role: Role, label: string, custom: ^Progress_Style) -> i32 {
 	style := progress_style(ui, custom)
 	bar_box := Box {
 		dir    = .Row,
@@ -1087,7 +1076,7 @@ progress_track :: proc(ui: ^Context, id: Id, role: Role, label: string, custom: 
 }
 
 @(private)
-progress_fill :: proc(ui: ^Context, id: Id, fraction: f32, fill: Color, custom: ^Progress_Style) {
+progress_fill :: proc(ui: ^UI, id: Id, fraction: f32, fill: Color, custom: ^Progress_Style) {
 	style := progress_style(ui, custom)
 	add_node(
 		ui,
@@ -1098,7 +1087,7 @@ progress_fill :: proc(ui: ^Context, id: Id, fraction: f32, fill: Color, custom: 
 }
 
 badge :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	content: string,
 	variant: Variant = .Secondary,
 	style: ^Badge_Style = nil,
@@ -1122,7 +1111,7 @@ badge :: proc(
 	leave(ui)
 }
 
-kbd :: proc(ui: ^Context, content: string, style: ^Kbd_Style = nil, loc := #caller_location) {
+kbd :: proc(ui: ^UI, content: string, style: ^Kbd_Style = nil, loc := #caller_location) {
 	style := style
 	if style == nil do style = &ui.styles.kbd
 
@@ -1141,28 +1130,28 @@ kbd :: proc(ui: ^Context, content: string, style: ^Kbd_Style = nil, loc := #call
 }
 
 // A press on a label focuses the control that follows it.
-label :: proc(ui: ^Context, content: string, loc := #caller_location) -> Result {
+label :: proc(ui: ^UI, content: string, loc := #caller_location) -> Result {
 	result := text(ui, content, style_options(ui.styles.label), loc)
 	node_idx := len(ui.nodes) - 1
 	if node_idx > 0 && ui.nodes[node_idx].id == result.id {
 		ui.nodes[node_idx].flags += {.Hit}
-		ui.label_focus = ui.pointer.pressed[.Left] && ui.hot == result.id
+		ui.label_focus = ui.pointer.pressed[.Left] && hot_node(ui) == result.id
 	}
 
 	return result
 }
 
-muted :: proc(ui: ^Context, content: string, loc := #caller_location) -> Result {
+muted :: proc(ui: ^UI, content: string, loc := #caller_location) -> Result {
 	return text(ui, content, style_options(ui.styles.muted), loc)
 }
 
 @(private)
-card_end :: proc(ui: ^Context, box: Box, style: ^Card_Style, loc: runtime.Source_Code_Location) {
+card_end :: proc(ui: ^UI, box: Box, style: ^Card_Style, loc: runtime.Source_Code_Location) {
 	leave(ui)
 }
 
 @(require_results, deferred_in = card_end)
-card :: proc(ui: ^Context, box: Box = {}, style: ^Card_Style = nil, loc := #caller_location) -> bool {
+card :: proc(ui: ^UI, box: Box = {}, style: ^Card_Style = nil, loc := #caller_location) -> bool {
 	style := style
 	if style == nil do style = &ui.styles.card
 
@@ -1183,7 +1172,7 @@ card :: proc(ui: ^Context, box: Box = {}, style: ^Card_Style = nil, loc := #call
 
 // Enter activates a link, Space doesn't. With a url, right click offers Open and Copy Link Address.
 link :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	content: string,
 	key: u64 = 0,
 	style: ^Link_Style = nil,
@@ -1244,7 +1233,7 @@ link :: proc(
 }
 
 @(private)
-underline_draw :: proc(ui: ^Context, node: ^Node) {
+underline_draw :: proc(ui: ^UI, node: ^Node) {
 	if node.layout == nil do return
 
 	style := (^Link_Style)(node.draw_data)
@@ -1258,7 +1247,7 @@ Disclosure :: struct {
 
 @(private)
 disclosure_end :: proc(
-	ui: ^Context,
+	ui: ^UI,
 	title: string,
 	open: ^bool,
 	options: Disclosure,
@@ -1273,13 +1262,7 @@ disclosure_end :: proc(
 }
 
 @(require_results, deferred_in_out = disclosure_end)
-disclosure :: proc(
-	ui: ^Context,
-	title: string,
-	open: ^bool,
-	options: Disclosure = {},
-	loc := #caller_location,
-) -> bool {
+disclosure :: proc(ui: ^UI, title: string, open: ^bool, options: Disclosure = {}, loc := #caller_location) -> bool {
 	style := options.style
 	if style == nil do style = &ui.styles.disclosure
 

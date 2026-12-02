@@ -76,7 +76,7 @@ Edit_Caps :: struct {
 }
 
 // True in the frame the user picks the command from the menu bar or presses its shortcut.
-app_command :: proc(ui: ^Context, command: App_Command) -> bool {
+app_command :: proc(ui: ^UI, command: App_Command) -> bool {
 	menu := &ui.app_menu
 
 	// A modal dialog blocks the window's commands, as a sheet does.
@@ -98,7 +98,7 @@ app_command :: proc(ui: ^Context, command: App_Command) -> bool {
 }
 
 // An item the app adds to the Help menu; true in the frame it is picked.
-help_item :: proc(ui: ^Context, label: string) -> bool {
+help_item :: proc(ui: ^UI, label: string) -> bool {
 	menu := &ui.app_menu
 
 	if len(menu.help_next) < MAX_HELP_ITEMS {
@@ -115,7 +115,7 @@ help_item :: proc(ui: ^Context, label: string) -> bool {
 }
 
 @(private)
-app_menu_begin :: proc(ui: ^Context) {
+app_menu_begin :: proc(ui: ^UI) {
 	menu := &ui.app_menu
 	menu.picked_now = menu.picked
 	menu.picked = {}
@@ -141,7 +141,7 @@ app_menu_begin :: proc(ui: ^Context) {
 }
 
 @(private)
-app_menu_end :: proc(ui: ^Context) {
+app_menu_end :: proc(ui: ^UI) {
 	menu := &ui.app_menu
 	menu.handled = menu.next
 	menu.edit = menu.edit_next
@@ -167,7 +167,7 @@ app_menu_end :: proc(ui: ^Context) {
 }
 
 @(private)
-app_menu_end_toolbar :: proc(ui: ^Context) {
+app_menu_end_toolbar :: proc(ui: ^UI) {
 	menu := &ui.app_menu
 	same := len(menu.toolbar) == len(menu.toolbar_next)
 	for item, item_idx in menu.toolbar_next {
@@ -197,7 +197,7 @@ app_menu_end_toolbar :: proc(ui: ^Context) {
 }
 
 @(private)
-app_menu_destroy :: proc(ui: ^Context) {
+app_menu_destroy :: proc(ui: ^UI) {
 	menu := &ui.app_menu
 	for item in menu.toolbar {
 		delete(item.label, ui.allocator)
@@ -215,13 +215,13 @@ app_menu_destroy :: proc(ui: ^Context) {
 
 // Called by the host when the user picks an item of the native menu bar.
 @(private)
-app_menu_pick :: proc(ui: ^Context, command: App_Command) {
+app_menu_pick :: proc(ui: ^UI, command: App_Command) {
 	ui.app_menu.picked += {command}
 	ui.dirty = true
 }
 
 @(private)
-app_menu_pick_help :: proc(ui: ^Context, label: string) {
+app_menu_pick_help :: proc(ui: ^UI, label: string) {
 	delete(ui.app_menu.help_picked, ui.allocator)
 	ui.app_menu.help_picked = strings.clone(label, ui.allocator)
 	ui.dirty = true

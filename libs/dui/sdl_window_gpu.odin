@@ -142,7 +142,7 @@ window_gpu_close :: proc(win: ^Window) {
 }
 
 // After the GPU device is lost (a GPU switch, eGPU removal, a driver reset) this recreates the
-// device and every resource on it. The UI state lives in the Context, so it carries over.
+// device and every resource on it. The state lives in the UI, so it carries over.
 @(private)
 window_gpu_recover :: proc(win: ^Window) -> bool {
 	image_source := win.gpu.image_source
