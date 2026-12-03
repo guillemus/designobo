@@ -989,6 +989,28 @@ is_selected :: proc(id: string) -> bool {
 
 sync_selection :: proc() {
 	render.set_highlight_ids(1, strings.join(app.selection[:], "\n", tick_alloc()))
+	sync_around()
+}
+
+// The sections holding the selection stay outlined. Hovering doesn't outline sections: it
+// blinked on and off as the pointer crossed a section's frames and the gaps between them.
+sync_around :: proc() {
+	sections := make([dynamic]string, tick_alloc())
+	for id in app.selection {
+		frame := find_design(app.designs, frame_of_node(id))
+		// Through what a caption, marker or pointer is attached to, up to its section.
+		for depth := 0;
+		    frame != nil && frame.parent != 0 && frame.parent != frame.id && depth < 16;
+		    depth += 1 {
+			frame = find_design(app.designs, frame.parent)
+			if frame == nil || !is_section(frame) do continue
+			key := frame_key(frame.id)
+			if !slice.contains(sections[:], key) do append(&sections, key)
+		}
+	}
+
+	ids := strings.join(sections[:], "\n", tick_alloc())
+	if ids != string(render.state.around[:]) do render.set_highlight_ids(4, ids)
 }
 
 // Drops selected ids the scene no longer has.

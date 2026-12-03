@@ -43,6 +43,7 @@ State :: struct {
 	hover:                     [dynamic]u8, // '\n' separated ids, owned copies
 	selection:                 [dynamic]u8,
 	selected:                  map[string]struct{},
+	around:                    [dynamic]u8, // '\n' separated ids outlined like a hover: what holds the selection
 	presence:                  [dynamic]u8, // '\n' separated "id" or "id\tcolor" lines
 	saving:                    [dynamic]u8, // '\n' separated ids with a change the server hasn't answered
 	options:                   Options,
@@ -151,6 +152,7 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	state.hover = make([dynamic]u8, 0, 256, allocator)
 	state.selection = make([dynamic]u8, 0, 1024, allocator)
 	state.selected = make(map[string]struct{}, 64, allocator)
+	state.around = make([dynamic]u8, 0, 256, allocator)
 	state.presence = make([dynamic]u8, 0, 256, allocator)
 	state.saving = make([dynamic]u8, 0, 256, allocator)
 	state.solo = make([dynamic]u8, 0, 64, allocator)

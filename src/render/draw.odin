@@ -1428,6 +1428,8 @@ set_highlight_ids :: proc(kind: int, ids: string) {
 		list = &state.selection
 	case 3:
 		list = &state.saving
+	case 4:
+		list = &state.around
 	case:
 		list = &state.presence
 	}
@@ -1547,6 +1549,7 @@ draw_highlights :: proc() {
 	draw_saving()
 	presence_rings()
 
+	outline_nodes(string(state.around[:]), 1, HOVER_COLOR)
 	if !state.editor.measure || len(state.selection) == 0 {
 		outline_nodes(string(state.hover[:]), 1, HOVER_COLOR)
 	}
