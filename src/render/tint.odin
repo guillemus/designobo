@@ -69,7 +69,7 @@ tints_download :: proc() {
 	prof.zone("tints download")
 	tints_poll()
 
-	if len(tints.asks) == 0 || host.device == nil {
+	if len(tints.asks) == 0 || host.gpu.device == nil {
 		return
 	}
 
@@ -85,13 +85,13 @@ tints_download :: proc() {
 
 	if slot.buffer == nil {
 		slot.buffer = sdl.CreateGPUTransferBuffer(
-			host.device,
+			host.gpu.device,
 			{usage = .DOWNLOAD, size = TINT_SLOT_BYTES},
 		)
 		if slot.buffer == nil do return
 	}
 
-	command_buffer := sdl.AcquireGPUCommandBuffer(host.device)
+	command_buffer := sdl.AcquireGPUCommandBuffer(host.gpu.device)
 	copy_pass := sdl.BeginGPUCopyPass(command_buffer)
 	offset: u32 = 0
 	taken := 0
@@ -157,14 +157,14 @@ tint_pic_current :: proc(ask: Tint_Ask) -> bool {
 @(private = "file")
 tints_poll :: proc() {
 	for &slot in tints.slots {
-		if slot.fence == nil || !sdl.QueryGPUFence(host.device, slot.fence) {
+		if slot.fence == nil || !sdl.QueryGPUFence(host.gpu.device, slot.fence) {
 			continue
 		}
 
-		sdl.ReleaseGPUFence(host.device, slot.fence)
+		sdl.ReleaseGPUFence(host.gpu.device, slot.fence)
 		slot.fence = nil
 
-		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, slot.buffer, false))
+		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.gpu.device, slot.buffer, false))
 		for ask in slot.asks {
 			if mapped != nil {
 				pixels := mapped[ask.offset:][:ask.w * ask.h * 4]
@@ -174,7 +174,7 @@ tints_poll :: proc() {
 		}
 
 		if mapped != nil {
-			sdl.UnmapGPUTransferBuffer(host.device, slot.buffer)
+			sdl.UnmapGPUTransferBuffer(host.gpu.device, slot.buffer)
 		}
 		clear(&slot.asks)
 	}
@@ -194,6 +194,9 @@ tint_found :: proc(ask: Tint_Ask, pixels: []u8) {
 	if pixel_count == 0 || sum[3] == 0 {
 		return
 	}
+
+	// Picture pages are dui targets, in the window's byte order.
+	if host.gpu.format == .B8G8R8A8_UNORM do sum[0], sum[2] = sum[2], sum[0]
 
 	color := Color {
 		u8(min(sum[0] * 255 / sum[3], 255)),

@@ -21,16 +21,13 @@ arena_committed :: proc(virtual_arena: ^virtual.Arena) -> int {
 
 memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	texture_bytes :: proc(handle: u32, with_mips := false) -> int {
-		handle_in_range := handle != 0 && int(handle) < len(host.textures)
-		if !handle_in_range || host.textures[handle].texture == nil {
-			return 0
-		}
+		if texture_of(handle) == nil do return 0
 
-		host_texture := host.textures[handle]
-		bytes_per_pixel := 1
-		if host_texture.format == TEX_RGBA8 do bytes_per_pixel = 4
+		gpu_texture := host.gpu.textures[handle]
+		bytes_per_pixel := 4
+		if gpu_texture.format == TEX_R8 do bytes_per_pixel = 1
 
-		size := int(host_texture.w) * int(host_texture.h) * bytes_per_pixel
+		size := int(gpu_texture.w) * int(gpu_texture.h) * bytes_per_pixel
 		if with_mips do return size * 4 / 3
 
 		return size
@@ -53,18 +50,19 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	}
 
 	gpu_first_line := len(out)
-	render_target_bytes := int(host.target_w) * int(host.target_h) * 4
-	append(out, Mem_Line{"gpu", "render target", render_target_bytes, 1})
-	append(out, Mem_Line{"gpu", "scene instances", host.scene_cap, 1})
-	append(out, Mem_Line{"gpu", "pass instances", host.instances_cap, 1})
-	append(out, Mem_Line{"gpu", "atlas pass instances", host.atlas_cap, 1})
-	append(out, Mem_Line{"gpu", "curve storage", host.storage_cap[0] + host.storage_cap[1], 2})
-	append(out, Mem_Line{"gpu", "upload transfer", host.transfer_cap, 1})
+	gpu := host.gpu
+	append(out, Mem_Line{"gpu", "render target", texture_bytes(host.own_target), 1})
+	seen[host.own_target] = true
+	append(out, Mem_Line{"gpu", "scene instances", host.scene.capacity, 1})
+	append(out, Mem_Line{"gpu", "pass instances", gpu.instances_cap, 1})
+	storage_bytes := host.storage[0].capacity + host.storage[1].capacity
+	append(out, Mem_Line{"gpu", "curve storage", storage_bytes, 2})
+	append(out, Mem_Line{"gpu", "upload transfer", gpu.transfer_cap, 1})
 
 	direct_bytes := 0
 	direct_count := 0
-	if host.direct != nil {
-		direct_bytes = host.direct_cap
+	if gpu.direct != nil {
+		direct_bytes = gpu.direct_cap
 		direct_count = 1
 	}
 	append(out, Mem_Line{"gpu", "direct upload transfer", direct_bytes, direct_count})
@@ -88,7 +86,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		if tier == .Base do tier_name = "frame previews base"
 		append(out, Mem_Line{"gpu", tier_name, tier_bytes, len(tier_pages)})
 	}
-	append(out, Mem_Line{"gpu", "preview instances", host.preview_cap, 1})
+	append(out, Mem_Line{"gpu", "preview instances", host.previews.capacity, 1})
 
 	svg_bytes := 0
 	svg_count := 0
@@ -121,8 +119,8 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 
 	other_bytes := 0
 	other_count := 0
-	for host_texture, handle in host.textures {
-		if host_texture.texture == nil || seen[u32(handle)] {
+	for gpu_texture, handle in gpu.textures {
+		if gpu_texture.texture == nil || seen[u32(handle)] {
 			continue
 		}
 
@@ -228,7 +226,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		},
 	)
 
-	append(out, Mem_Line{"renderer", "upload staging", cap(host.staging), 0})
+	append(out, Mem_Line{"renderer", "upload staging", cap(gpu.staging), 0})
 
 	curve_bytes := cap(state.glyph_store.curves) * size_of([4]f32)
 	band_bytes := cap(state.glyph_store.bands) * size_of(u32)

@@ -110,7 +110,14 @@ glyph_store_upload :: proc(renderer: ^Renderer, store: ^Glyph_Store) {
 		unsent_offset := sent^ * elem_size
 		unsent_data := rawptr(uintptr(data) + uintptr(unsent_offset))
 		unsent_bytes := (count - sent^) * elem_size
-		gpu_storage_upload(renderer, which, unsent_offset, unsent_data, unsent_bytes, buffer_cap^ * elem_size)
+		gpu_storage_upload(
+			renderer,
+			&renderer.storage[which],
+			unsent_offset,
+			unsent_data,
+			unsent_bytes,
+			buffer_cap^ * elem_size,
+		)
 		sent^ = count
 	}
 

@@ -199,11 +199,8 @@ gpu_init :: proc() {
 		die("SDL_Init")
 	}
 
-	device := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if device == nil do die("SDL_CreateGPUDevice")
-
 	fonts := FONTS
-	render.host_init(device, .B8G8R8A8_UNORM, fonts[:])
+	if !render.host_open(fonts[:]) do die("the GPU device")
 	render.host.font_resolve = render.families_resolve
 	render.host.image_source = proc(url: string) -> []u8 {
 		if !strings.has_prefix(url, "/assets/") do return nil

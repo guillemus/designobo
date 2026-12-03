@@ -63,8 +63,6 @@ renderer_frame_end :: proc(renderer: ^Renderer) -> (more: bool) {
 
 renderer_destroy :: proc(renderer: ^Renderer) {
 	readbacks_finish(renderer)
-	delete(renderer.scratch_buffer.commands)
-	delete(renderer.scratch_buffer.textures)
 	delete(renderer.layer_stack)
 	delete(renderer.gpu_regions)
 	images_destroy(renderer)

@@ -155,6 +155,23 @@ texture_gen :: proc(renderer: ^Renderer, texture: Texture) -> u32 {
 	return gpu_texture_gen(renderer, texture)
 }
 
+// Says the texture's cells were reused, for an atlas of your own: texture_gen changes.
+texture_bump :: proc(renderer: ^Renderer, texture: Texture) {
+	gpu_texture_bump(renderer, texture)
+}
+
+// A texture of a decoded image with its mip levels.
+texture_create_image :: proc(renderer: ^Renderer, decoded: ^Decoded) -> Texture {
+	return renderer_image_upload(renderer, decoded)
+}
+
+// The texture of opacity layer `depth` (0 is the outermost), at least w*h, for layers in a batch
+// of your own: batch_layer opens it, and an instance of kind Layer composites it. 0 when it can't
+// be made.
+layer_texture :: proc(renderer: ^Renderer, depth: int, w, h: int) -> Texture {
+	return gpu_layer_texture(renderer, depth, i32(w), i32(h))
+}
+
 // Recording
 
 // Pushes go into `batch` until record_end, e.g. to keep them in a Gpu_Buffer.
@@ -269,15 +286,43 @@ push_glyphs :: proc(renderer: ^Renderer, glyphs: []Shaped_Glyph, pen: [2]f32, em
 
 // Passes
 
-// Opens a pass on target (0: the one the UI draws in) after sending what was uploaded; with
-// `clear` it starts from that color, else from what the target holds. On the UI's target, what
-// was pushed so far is drawn first, so a draw_host callback's own draws keep their place. Not
-// while recording or inside an opacity layer.
-pass_begin :: proc(
+// A buffer the shader reads glyph curves or bands from.
+Storage :: struct {
+	buffer:   ^sdl.GPUBuffer,
+	capacity: int,
+}
+
+// For an app that builds instances with its own gradients and glyph curves instead of pushing
+// them through dui: what its passes read in place of dui's ramp and glyph store. Zero takes dui's.
+Pass_Own :: struct {
+	ramp:   Texture,
+	curves: Storage,
+	bands:  Storage,
+}
+
+// Writes data at offset in a storage of `capacity` bytes, making or growing the buffer first.
+storage_upload :: proc(renderer: ^Renderer, storage: ^Storage, offset: int, data: []u8, capacity: int) {
+	if len(data) == 0 do return
+
+	gpu_storage_upload(renderer, storage, offset, raw_data(data), len(data), capacity)
+}
+
+storage_destroy :: proc(renderer: ^Renderer, storage: ^Storage) {
+	if storage.buffer != nil do append(&renderer.doomed_buffers, storage.buffer)
+	storage^ = {}
+}
+
+@(private = "file")
+pass_open_on :: proc(
 	renderer: ^Renderer,
-	target: Texture = 0,
-	camera := CAMERA_NONE,
-	clear: Maybe(Color) = nil,
+	target: Texture,
+	camera: Camera,
+	clear: Maybe(Color),
+	own: Pass_Own,
+	replace: bool,
+	instances: rawptr,
+	size: int,
+	buffer: ^Gpu_Buffer = nil,
 ) -> bool {
 	if renderer.recording > 0 || len(renderer.layer_stack) > 0 do return false
 
@@ -299,7 +344,43 @@ pass_begin :: proc(
 		target_ptr.cleared = false
 		target_ptr.clear = {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255}
 	}
-	return gpu_pass_begin(renderer, target_ptr, nil, 0, camera_words(camera))
+	if !gpu_pass_begin(renderer, target_ptr, instances, size, camera_words(camera), own, replace) do return false
+
+	if buffer != nil && buffer.handle != 0 && int(buffer.handle) < len(renderer.buffers) {
+		renderer.pass_info.vertex = renderer.buffers[buffer.handle]
+		renderer.pass_info.offset = 0
+		pass_bind(renderer, renderer.pass_info)
+	}
+	return true
+}
+
+// Opens a pass on target (0: the one the UI draws in) after sending what was uploaded; with
+// `clear` it starts from that color, else from what the target holds. On the UI's target, what
+// was pushed so far is drawn first, so a draw_host callback's own draws keep their place. Not
+// while recording or inside an opacity layer. With `replace`, what is drawn replaces what it
+// covers instead of blending over it. With `buffer`, draw_commands draws from its instances.
+pass_begin :: proc(
+	renderer: ^Renderer,
+	target: Texture = 0,
+	camera := CAMERA_NONE,
+	clear: Maybe(Color) = nil,
+	own := Pass_Own{},
+	replace := false,
+	buffer: ^Gpu_Buffer = nil,
+) -> bool {
+	return pass_open_on(renderer, target, camera, clear, own, replace, nil, 0, buffer)
+}
+
+// In a pass opened with a buffer: draw commands over its instances, opacity layer markers
+// included, so a pass can interleave them with draw_buffer.
+draw_commands :: proc(renderer: ^Renderer, commands: []Draw_Command) {
+	gpu_commands(renderer, commands)
+}
+
+// In an open pass: switches between blending and replacing, e.g. to empty cells of an atlas page
+// before drawing into them.
+pass_replace :: proc(renderer: ^Renderer, replace: bool) {
+	gpu_pass_replace(renderer, replace)
 }
 
 pass_end :: proc(renderer: ^Renderer) {
@@ -313,15 +394,15 @@ draw_batch :: proc(
 	target: Texture = 0,
 	camera := CAMERA_NONE,
 	clear: Maybe(Color) = nil,
+	own := Pass_Own{},
+	replace := false,
 ) {
 	batch_close(batch)
 	if len(batch.instances) == 0 && clear == nil do return
 
-	scratch := &renderer.scratch_buffer
-	instance_bytes := len(batch.instances) * size_of(Instance)
-	gpu_buffer_upload(renderer, &scratch.handle, &scratch.capacity, raw_data(batch.instances), instance_bytes)
-	if pass_begin(renderer, target, CAMERA_NONE, clear) {
-		gpu_draw_buffer(renderer, renderer.scratch_buffer.handle, camera_words(camera), batch.commands[:])
+	size := len(batch.instances) * size_of(Instance)
+	if pass_open_on(renderer, target, camera, clear, own, replace, raw_data(batch.instances), size) {
+		gpu_commands(renderer, batch.commands[:])
 		pass_end(renderer)
 	}
 }
@@ -359,6 +440,19 @@ buffer_upload :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer, batch: ^Batch) {
 	)
 }
 
+// Uploads only instances, for a buffer whose draw commands you keep yourself and hand to
+// draw_buffer: buffer_valid and buffer_touch know nothing of what it draws from.
+buffer_write :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer, instances: []Instance) {
+	buffer.count = len(instances)
+	gpu_buffer_upload(
+		renderer,
+		&buffer.handle,
+		&buffer.capacity,
+		raw_data(instances),
+		len(instances) * size_of(Instance),
+	)
+}
+
 // Whether what the buffer draws from is still there: no texture replaced, no atlas page reused.
 buffer_valid :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer) -> bool {
 	if buffer.handle == 0 || buffer.gens != {renderer.store.gen, renderer.ramps.gen} do return false
@@ -388,9 +482,10 @@ buffer_touch :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer) {
 	}
 }
 
-// In an open pass.
-draw_buffer :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer, camera := CAMERA_NONE) {
-	gpu_draw_buffer(renderer, buffer.handle, camera_words(camera), buffer.commands[:])
+// In an open pass: the buffer's own draw commands, or the ones given.
+draw_buffer :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer, camera := CAMERA_NONE, commands: []Draw_Command = nil) {
+	drawn := commands if commands != nil else buffer.commands[:]
+	gpu_draw_buffer(renderer, buffer.handle, camera_words(camera), drawn)
 }
 
 buffer_destroy :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer) {
@@ -509,6 +604,33 @@ offscreen_render :: proc(renderer: ^Renderer, commands: []Command, w, h: int, cl
 	render(renderer, commands, clear, {i32(w), i32(h)})
 	if !renderer.main.cleared do gpu_clear_target(renderer, &renderer.main)
 	return renderer.main.texture
+}
+
+// Starts a frame you draw yourself on an offscreen renderer, with passes and draw_batch instead of
+// offscreen_render; end it with texture_read or offscreen_submit.
+offscreen_frame :: proc(renderer: ^Renderer) {
+	text_begin_frame(renderer)
+	renderer.images.frame = renderer.frame
+}
+
+// Sends the frame to the GPU without reading anything back. The next frame waits for it.
+offscreen_submit :: proc(renderer: ^Renderer) {
+	if renderer.device == nil do return
+
+	text_upload(renderer)
+	command_buffer := ensure_cmd(renderer)
+	flush_uploads(renderer)
+	renderer.command_buffer = nil
+	if command_buffer != nil {
+		renderer.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
+	}
+	release_doomed(renderer)
+}
+
+// Gives back the buffers uploads and batches go through, which a heavy frame grew; they grow
+// again as needed. Between frames.
+renderer_trim :: proc(renderer: ^Renderer) {
+	gpu_trim(renderer)
 }
 
 offscreen_destroy :: proc(renderer: ^Renderer) {

@@ -33,9 +33,9 @@ Script_Target :: struct {
 
 Script_Hooks :: struct {
 	// Looked up before dui's own steps, so an app step shadows a dui step of the same name.
-	steps:   []Script_Step,
+	steps:     []Script_Step,
 	// Appends the app's targets on screen now; asked after the accessibility tree has no match.
-	targets: proc(ui: ^UI, data: rawptr, out: ^[dynamic]Script_Target),
+	targets:   proc(ui: ^UI, data: rawptr, out: ^[dynamic]Script_Target),
 	// True while the app has work the screen waits on (loads on threads), so idle waits too.
 	busy:      proc(ui: ^UI, data: rawptr) -> bool,
 	// Finds an @target the app's own way, asked before dui looks; rect is in window points.

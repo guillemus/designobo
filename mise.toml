@@ -48,17 +48,9 @@ run = [
   "rm build/sqlite3.o",
 ]
 
-# The renderer's WGSL shader, translated to Metal for the SDL GPU API.
-[tasks."build:shader"]
-description = "Translate src/render/gpu.wgsl into src/render/gpu.metal"
-sources = ["src/render/gpu.wgsl", "src/render/msl.nu"]
-outputs = ["src/render/gpu.metal"]
-dir = "src/render"
-run = "./msl.nu"
-
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
-depends = ["build:sqlite", "build:shader"]
+depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo \
   -o:speed \
@@ -68,7 +60,7 @@ odin build src $COLLECTIONS -out:build/designobo \
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
-depends = ["build:sqlite", "build:shader"]
+depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-dev \
   -o:none -debug \
@@ -81,7 +73,7 @@ odin build src $COLLECTIONS -out:build/designobo-dev \
 
 [tasks."build:fast"]
 description = "Build optimized, with the dev keys, into build/designobo-fast"
-depends = ["build:sqlite", "build:shader"]
+depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-fast \
   -o:speed -use-separate-modules \
@@ -93,7 +85,7 @@ odin build src $COLLECTIONS -out:build/designobo-fast \
 
 [tasks."build:unoptimized"]
 description = "Build what ships, but unoptimized, into build/designobo-unoptimized"
-depends = ["build:sqlite", "build:shader"]
+depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-unoptimized \
   -o:none \
@@ -103,7 +95,7 @@ odin build src $COLLECTIONS -out:build/designobo-unoptimized \
 
 [tasks."build:trace"]
 description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
-depends = ["build:sqlite", "build:shader"]
+depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-trace \
   -o:speed -use-separate-modules \
@@ -147,7 +139,7 @@ env = { DEV_BIN = "./build/designobo-fast", DEV_BUILD = "build:fast" }
 run = "tools/dev.nu"
 
 [tasks.check]
-description = "Type-check the app, the CSS test, tools/motion and the Nu scripts, and check the shader is current"
+description = "Type-check the app, the CSS test, tools/motion and the Nu scripts"
 depends = ["build:sqlite"]
 run = [
   '''
@@ -158,7 +150,6 @@ run = [
   "odin check src $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tests/css $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
   "odin check tools/motion $COLLECTIONS -vet-unused -vet-using-stmt -strict-style",
-  "src/render/msl.nu --check",
   "nu --no-config-file -c 'for f in (glob **/*.nu --exclude [**/target/** build/** tmp/**]) { nu-check --debug $f | ignore }'",
 ]
 
@@ -200,7 +191,6 @@ run = [
 
 [tasks.motion]
 description = "Open the animation viewer, or render a scene's frames"
-depends = ["build:shader"]
 run = "tools/motion/run.nu"
 
 [tasks."libs:sync"]
@@ -307,7 +297,7 @@ run = "tests/board.nu"
 # Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
-depends = ["build:sqlite", "build:shader"]
+depends = ["build:sqlite"]
 run = '''
 PATH=/opt/homebrew/opt/llvm@21/bin:$PATH \
   odin build src $COLLECTIONS -out:build/designobo-asan \

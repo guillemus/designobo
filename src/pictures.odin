@@ -9,6 +9,7 @@ import "core:image/png"
 import "core:os"
 import "core:slice"
 import "core:time"
+import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
 // Pictures of designs, drawn off screen: `designobo screenshot` and Export draw a frame alone,
@@ -26,18 +27,17 @@ POLL_WAIT :: 2 * time.Millisecond
 
 // The renderer of a CLI command, opened once.
 cli_renderer_open :: proc() -> string {
-	if render.host.device != nil do return ""
+	if render.host.gpu != nil do return ""
 
 	context.allocator = runtime.heap_allocator()
 	sdl.SetHint(sdl.HINT_MAC_BACKGROUND_APP, "1")
 	if !sdl.Init({.VIDEO}) do return "can't reach the display"
 
-	device := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if device == nil do return "can't open the GPU"
+	if !dui.offscreen_init(&render.own_gpu) do return "can't open the GPU"
 
 	platform.platform_init()
 	fonts_init()
-	if !renderer_start(device, .B8G8R8A8_UNORM, {1, 1}, PICTURE_DENSITY) {
+	if !renderer_start(&render.own_gpu, {1, 1}, PICTURE_DENSITY, alone = true) {
 		return "the renderer failed to start"
 	}
 	canvas_color_load()

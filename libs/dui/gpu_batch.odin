@@ -28,22 +28,25 @@ Stroke_Align :: enum u8 {
 }
 
 Instance :: struct {
-	rect:       [4]f32,
-	radii:      [4]f32,
-	clip:       [4]f32,
-	clip_radii: [4]f32,
-	uv:         [4]f32,
-	color0:     Color,
-	color1:     Color,
-	params:     [4]f32,
-	meta:       [4]u8,
-	extra:      [2]u16,
-	xform:      Mat2,
-	clip_xform: Mat2,
-	outer:      [4]f32,
+	rect:         [4]f32,
+	radii:        [4]f32,
+	clip:         [4]f32,
+	clip_radii:   [4]f32,
+	uv:           [4]f32,
+	color0:       Color,
+	color1:       Color,
+	params:       [4]f32,
+	meta:         [4]u8,
+	extra:        [2]u16,
+	xform:        Mat2,
+	clip_xform:   Mat2,
+	outer:        [4]f32,
+	// Vertical corner radii for elliptical corners; 0 takes the radius from radii.
+	radii_y:      [4]f32,
+	clip_radii_y: [4]f32,
 }
 
-#assert(size_of(Instance) == 160)
+#assert(size_of(Instance) == 192)
 
 Mat2 :: [4]f32
 

@@ -8,7 +8,6 @@ import "core:mem"
 import "core:slice"
 import "libs:dui"
 import ft "libs:dui/libs/freetype"
-import sdl "libs:dui/libs/sdl3"
 
 State :: struct {
 	allocator:                 runtime.Allocator, // what the caches allocate from
@@ -160,8 +159,6 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	editor_init()
 	mem.dynamic_arena_init(&state.parse_arena, allocator, allocator, block_size = 1 << 20)
 
-	if !gpu_init() do return false
-
 	batch_init(&state.batch, allocator)
 	batch_init(&state.cache.batch, allocator)
 	state.cache.textures = make([dynamic]u32, 0, 64, allocator)
@@ -216,15 +213,7 @@ render_begin :: proc(scene: bool) {
 	frame_begin()
 	device_w := i32(state.css_w * state.pixel_ratio + 0.5)
 	device_h := i32(state.css_h * state.pixel_ratio + 0.5)
-	background := state.background
-	gpu_begin_frame(
-		device_w,
-		device_h,
-		f32(background.r) / 255,
-		f32(background.g) / 255,
-		f32(background.b) / 255,
-		f32(background.a) / 255,
-	)
+	gpu_begin_frame(device_w, device_h, state.background)
 	if scene do scene_push()
 }
 
@@ -301,16 +290,10 @@ scene_push :: proc() {
 	state.previous_camera = state.camera
 }
 
-// In the app, from a dui region's prepare or draw_host: what follows draws with dui's command
-// buffer into texture, whose top left is at origin (device px) in the window.
-draw_begin :: proc(
-	command_buffer: ^sdl.GPUCommandBuffer,
-	texture: ^sdl.GPUTexture,
-	size: [2]u32,
-	origin: [2]f32,
-	clear: Maybe(Color) = nil,
-) {
-	gpu_target_begin(command_buffer, texture, size, origin, clear)
+// In the app, from a dui region's prepare or draw_host: what follows draws on dui's frame into
+// target, whose top left is at origin (device px) in the window.
+draw_begin :: proc(target: dui.Texture, origin: [2]f32, clear: Maybe(Color) = nil) {
+	gpu_target_begin(target, origin, clear)
 	batch_begin(&state.batch)
 }
 
@@ -323,7 +306,7 @@ draw_end :: proc() {
 draw_skip :: proc() {
 	batch_begin(&state.batch)
 	state.cache.pending = false
-	host.cleared = true
+	host.clear = nil
 	gpu_target_end()
 }
 
@@ -331,7 +314,7 @@ draw_skip :: proc() {
 // something is still coming (rasters to upload, pictures to render, a better frame wanted).
 draw_mark :: proc() -> (mark: u64, settled: bool) {
 	settled =
-		len(host.uploads) == 0 && len(state.preview.batch.instances) == 0 && !state.more_frames
+		len(host.gpu.uploads) == 0 && len(state.preview.batch.instances) == 0 && !state.more_frames
 	batch := &state.batch
 	mark = hash.fnv64a(slice.to_bytes(batch.instances[:]))
 	mark = hash.fnv64a(slice.to_bytes(batch.commands[:]), mark)
@@ -348,7 +331,7 @@ draw_mark :: proc() -> (mark: u64, settled: bool) {
 			entry.version,
 			u64(entry.edits),
 			u64(entry.count),
-			u64(entry.buffer),
+			u64(entry.buffer.handle),
 		}
 		mark = hash.fnv64a(mem.ptr_to_bytes(&words), mark)
 	}
@@ -547,20 +530,25 @@ touch_textures :: proc(textures: []u32) {
 	}
 }
 
-scene_draw :: proc(w, h: f32) {
+scene_draw :: proc() {
 	prof.zone("scene draw")
 	cache := &state.cache
 	batch := &cache.batch
-	if len(batch.instances) == 0 && len(cache.refs) == 0 {
+	if len(batch.instances) == 0 && len(cache.refs) == 0 || host.target == 0 {
 		return
 	}
 
 	if !cache.uploaded {
-		gpu_scene_upload(raw_data(batch.instances), len(batch.instances) * size_of(Instance))
+		dui.buffer_write(host.gpu, &host.scene, batch.instances[:])
 		cache.uploaded = true
 	}
 
-	gpu_pass_begin(w, h, state.ramps.texture, nil, 0, cache.reuse_transform)
+	camera := host_camera(cache.reuse_transform)
+	clear_color := host_clear_take()
+	own := host_own()
+	if !dui.pass_begin(host.gpu, host.target, camera, clear_color, own, buffer = &host.scene) {
+		return
+	}
 
 	ref_index := 0
 	for &command, command_index in batch.commands {
@@ -569,9 +557,7 @@ scene_draw :: proc(w, h: f32) {
 			ref := &cache.refs[ref_index]
 			if ref.entry >= 0 {
 				live_entry := &state.lives.entries[ref.entry]
-				gpu_draw_buffer(live_entry.buffer, ref.transform, live_entry.commands[:])
-				state.stats.instances += u32(live_entry.count)
-				state.stats.draw_calls += u32(len(live_entry.commands))
+				live_draw(live_entry, ref.transform)
 				if ref.fallback && int(ref.command) == command_index {
 					skip = true
 				}
@@ -582,20 +568,17 @@ scene_draw :: proc(w, h: f32) {
 
 		if skip do continue
 
-		gpu_commands({command})
+		dui.draw_commands(host.gpu, {command})
 	}
 
 	for ; ref_index < len(cache.refs); ref_index += 1 {
 		ref := &cache.refs[ref_index]
 		if ref.entry < 0 do continue
 
-		live_entry := &state.lives.entries[ref.entry]
-		gpu_draw_buffer(live_entry.buffer, ref.transform, live_entry.commands[:])
-		state.stats.instances += u32(live_entry.count)
-		state.stats.draw_calls += u32(len(live_entry.commands))
+		live_draw(&state.lives.entries[ref.entry], ref.transform)
 	}
 
-	gpu_pass_end()
+	dui.pass_end(host.gpu)
 	state.stats.instances += u32(len(batch.instances))
 	state.stats.draw_calls += u32(len(batch.commands))
 }
@@ -614,7 +597,6 @@ frame_end :: proc() -> bool {
 		prof.zone("images")
 		dui.image_cache_end_frame(&state.images)
 	}
-	gpu_release_doomed()
 	tints_download()
 
 	state.dirty = false
@@ -664,14 +646,12 @@ frame_flush :: proc() {
 	state.stats.flush_us += u32((host_now() - flush_start) * 1000)
 	state.flushes += 1
 
-	device_w := f32(i32(state.css_w * state.pixel_ratio + 0.5))
-	device_h := f32(i32(state.css_h * state.pixel_ratio + 0.5))
 	if state.cache.pending {
 		state.cache.pending = false
-		scene_draw(device_w, device_h)
+		scene_draw()
 	}
 
-	batch_flush(&state.batch, device_w, device_h, state.ramps.texture)
+	batch_flush(&state.batch)
 	state.stats.instances += u32(len(state.batch.instances))
 	state.stats.draw_calls += u32(len(state.batch.commands))
 

@@ -3,8 +3,8 @@ package dui
 
 import "base:intrinsics"
 import "base:runtime"
-import NS "core:sys/darwin/Foundation"
 import "core:strings"
+import NS "core:sys/darwin/Foundation"
 import objc "core:sys/darwin/ObjectiveC"
 import sdl "libs/sdl3"
 
@@ -74,15 +74,24 @@ hidden_cursor :: proc(name: string) -> rawptr {
 	defer pool->drain()
 
 	dir := strings.concatenate({HISERVICES, name, "/"}, context.temp_allocator)
-	pdf := NS.String.alloc()->initWithOdinString(strings.concatenate({dir, "cursor.pdf"}, context.temp_allocator))->autorelease()
-	plist := NS.String.alloc()->initWithOdinString(strings.concatenate({dir, "info.plist"}, context.temp_allocator))->autorelease()
+	pdf := NS.String.alloc()->initWithOdinString(strings.concatenate({dir, "cursor.pdf"}, context.temp_allocator))->autorelease(
+		
+	)
+	plist := NS.String.alloc()->initWithOdinString(strings.concatenate({dir, "info.plist"}, context.temp_allocator))->autorelease(
+		
+	)
 
 	image := send(^NS.Object, (^NS.Object)(objc.objc_lookUpClass("NSImage")), "alloc")
 	image = send(^NS.Object, image, "initWithContentsOfFile:", pdf)
 	if image == nil do return nil
 	defer send(nil, image, "release")
 
-	info := send(^NS.Object, (^NS.Object)(objc.objc_lookUpClass("NSDictionary")), "dictionaryWithContentsOfFile:", plist)
+	info := send(
+		^NS.Object,
+		(^NS.Object)(objc.objc_lookUpClass("NSDictionary")),
+		"dictionaryWithContentsOfFile:",
+		plist,
+	)
 	if info == nil do return nil
 
 	hot := NS.Point{}

@@ -49,22 +49,26 @@ set_density :: proc(renderer: ^Renderer, density: f32) {
 	atlas_reset(renderer, &renderer.emoji)
 }
 
-gpu_storage_upload :: proc(renderer: ^Renderer, which: i32, offset: int, data: rawptr, size: int, capacity: int) {
-	if which < 0 || which > 1 do return
-
-	buffer := &renderer.storage[which]
-	if buffer^ == nil || renderer.storage_cap[which] < capacity {
-		if buffer^ != nil {
-			append(&renderer.doomed_buffers, buffer^)
+gpu_storage_upload :: proc(
+	renderer: ^Renderer,
+	storage: ^Storage,
+	offset: int,
+	data: rawptr,
+	size: int,
+	capacity: int,
+) {
+	if storage.buffer == nil || storage.capacity < capacity {
+		if storage.buffer != nil {
+			append(&renderer.doomed_buffers, storage.buffer)
 		}
 
 		aligned_size := u32((capacity + 3) / 4 * 4)
-		buffer^ = sdl.CreateGPUBuffer(renderer.device, {usage = {.GRAPHICS_STORAGE_READ}, size = aligned_size})
-		renderer.storage_cap[which] = capacity
+		storage.buffer = sdl.CreateGPUBuffer(renderer.device, {usage = {.GRAPHICS_STORAGE_READ}, size = aligned_size})
+		storage.capacity = capacity
 	}
 
 	bytes := ([^]u8)(data)[:size]
-	stage_buffer(renderer, buffer^, u32(offset), bytes, offset == 0)
+	stage_buffer(renderer, storage.buffer, u32(offset), bytes, offset == 0)
 }
 
 @(private)

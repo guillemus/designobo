@@ -1188,7 +1188,7 @@ tier_take :: proc(
 
 	if len(pic_tier.pages) < pic_tier.max_pages {
 		new_page := Pic_Page {
-			texture = gpu_create_texture(PREVIEW_PAGE_SIZE, PREVIEW_PAGE_SIZE, TEX_RGBA8),
+			texture = gpu_create_texture(PREVIEW_PAGE_SIZE, PREVIEW_PAGE_SIZE, TEX_TARGET),
 			shelves = make([dynamic]Pic_Shelf, 0, 32, state.allocator),
 			fresh   = true,
 		}
@@ -1322,8 +1322,7 @@ previews_flush :: proc() {
 	previews := &state.preview
 	if len(previews.draws) == 0 do return
 
-	instance_bytes := len(previews.batch.instances) * size_of(Instance)
-	gpu_preview_upload(raw_data(previews.batch.instances), instance_bytes)
+	dui.buffer_write(host.gpu, &host.previews, previews.batch.instances[:])
 
 	for tier in Tier {
 		for &pic_page, page_idx in previews.tiers[tier].pages {
@@ -1335,22 +1334,31 @@ previews_flush :: proc() {
 				}
 
 				if !started {
-					gpu_preview_begin(pic_page.texture, pic_page.fresh)
+					clear_color: Maybe(Color)
+					if pic_page.fresh do clear_color = Color{}
+					own := host_own()
+					started = dui.pass_begin(
+						host.gpu,
+						pic_page.texture,
+						clear = clear_color,
+						own = own,
+						buffer = &host.previews,
+					)
+					if !started do break
 					pic_page.fresh = false
-					started = true
 				}
 
-				draw_commands := previews.batch.commands[draw.first:][:draw.count]
-				for &command in draw_commands {
-					if draw.fill {
-						gpu_preview_fill(i32(command.first), i32(command.count))
-					} else {
-						gpu_commands({command})
-					}
+				// A fill empties the picture's cell before it is drawn again.
+				if draw.fill do dui.pass_replace(host.gpu, true)
+				for command in previews.batch.commands[draw.first:][:draw.count] {
+					drawn := command
+					if draw.fill do drawn.used = 0
+					dui.draw_commands(host.gpu, {drawn})
 				}
+				if draw.fill do dui.pass_replace(host.gpu, false)
 			}
 
-			if started do gpu_pass_end()
+			if started do dui.pass_end(host.gpu)
 		}
 	}
 

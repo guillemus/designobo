@@ -30,10 +30,14 @@ LAYER_DEPTH :: 8
 LAYER_MAX :: 8192
 
 Pass_Info :: struct {
-	texture: ^sdl.GPUTexture,
-	vertex:  ^sdl.GPUBuffer,
-	offset:  u32, // of this pass's instances in vertex
-	view:    [8]f32,
+	texture:  ^sdl.GPUTexture,
+	pipeline: ^sdl.GPUGraphicsPipeline,
+	vertex:   ^sdl.GPUBuffer,
+	offset:   u32, // of this pass's instances in vertex
+	view:     [8]f32,
+	// What the pass's instances read: dui's gradient ramp and glyph curves, or the app's (Pass_Own).
+	ramp:     u32,
+	storage:  [2]^sdl.GPUBuffer,
 }
 
 CAMERA_IDENTITY :: [4]f32{1, 0, 0, 0}
@@ -109,9 +113,9 @@ gpu_device_destroy :: proc(renderer: ^Renderer) {
 	if renderer.empty_storage != nil {
 		sdl.ReleaseGPUBuffer(device, renderer.empty_storage)
 	}
-	for buffer in renderer.storage {
-		if buffer != nil {
-			sdl.ReleaseGPUBuffer(device, buffer)
+	for storage in renderer.storage {
+		if storage.buffer != nil {
+			sdl.ReleaseGPUBuffer(device, storage.buffer)
 		}
 	}
 
@@ -127,6 +131,7 @@ gpu_device_destroy :: proc(renderer: ^Renderer) {
 	}
 	if renderer.sampler != nil do sdl.ReleaseGPUSampler(device, renderer.sampler)
 	if renderer.pipeline != nil do sdl.ReleaseGPUGraphicsPipeline(device, renderer.pipeline)
+	if renderer.pipeline_replace != nil do sdl.ReleaseGPUGraphicsPipeline(device, renderer.pipeline_replace)
 
 	delete(renderer.textures)
 	delete(renderer.texture_gens)
@@ -373,7 +378,7 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, code: string, stride: i32, slot
 		input_rate = .INSTANCE,
 	}
 
-	color_target := sdl.GPUColorTargetDescription {
+	blend := sdl.GPUColorTargetDescription {
 		format = renderer.format,
 		blend_state = {
 			src_color_blendfactor = .ONE,
@@ -384,6 +389,9 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, code: string, stride: i32, slot
 			alpha_blend_op = .ADD,
 			enable_blend = true,
 		},
+	}
+	replace := sdl.GPUColorTargetDescription {
+		format = renderer.format,
 	}
 
 	vertex_input := sdl.GPUVertexInputState {
@@ -397,13 +405,15 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, code: string, stride: i32, slot
 		fragment_shader = fragment_shader,
 		vertex_input_state = vertex_input,
 		primitive_type = .TRIANGLESTRIP,
-		target_info = {color_target_descriptions = &color_target, num_color_targets = 1},
+		target_info = {color_target_descriptions = &blend, num_color_targets = 1},
 	}
 
 	renderer.pipeline = sdl.CreateGPUGraphicsPipeline(renderer.device, pipeline_info)
+	pipeline_info.target_info.color_target_descriptions = &replace
+	renderer.pipeline_replace = sdl.CreateGPUGraphicsPipeline(renderer.device, pipeline_info)
 	clear(&renderer.attribs)
 
-	if renderer.pipeline == nil {
+	if renderer.pipeline == nil || renderer.pipeline_replace == nil {
 		fmt.eprintln("pipeline:", sdl.GetError())
 		return false
 	}
@@ -609,7 +619,13 @@ gpu_begin_frame :: proc(renderer: ^Renderer, w, h: i32, clear_color: sdl.FColor)
 }
 
 @(private)
-bind_common :: proc(renderer: ^Renderer, pass: ^sdl.GPURenderPass, w, h: f32, camera := CAMERA_IDENTITY) {
+bind_common :: proc(
+	renderer: ^Renderer,
+	pass: ^sdl.GPURenderPass,
+	w, h: f32,
+	camera: [4]f32,
+	storage: [2]^sdl.GPUBuffer,
+) {
 	command_buffer := renderer.command_buffer
 	renderer.view = [8]f32{w, h, 0, 0, camera[0], camera[1], camera[2], camera[3]}
 	sdl.PushGPUVertexUniformData(command_buffer, 0, &renderer.view, size_of(renderer.view))
@@ -618,11 +634,11 @@ bind_common :: proc(renderer: ^Renderer, pass: ^sdl.GPURenderPass, w, h: f32, ca
 	sdl.PushGPUFragmentUniformData(command_buffer, 0, &sizes, size_of(sizes))
 	sdl.SetGPUViewport(pass, {0, 0, w, h, 0, 1})
 
-	storage := [2]^sdl.GPUBuffer{renderer.empty_storage, renderer.empty_storage}
-	for buffer, which in renderer.storage {
-		if buffer != nil do storage[which] = buffer
+	bound := [2]^sdl.GPUBuffer{renderer.empty_storage, renderer.empty_storage}
+	for buffer, which in storage {
+		if buffer != nil do bound[which] = buffer
 	}
-	sdl.BindGPUFragmentStorageBuffers(pass, 0, &storage[0], 2)
+	sdl.BindGPUFragmentStorageBuffers(pass, 0, &bound[0], 2)
 }
 
 @(private)
@@ -646,13 +662,14 @@ pass_open :: proc(renderer: ^Renderer, info: Pass_Info, load_op: sdl.GPULoadOp, 
 
 	renderer.pass_info = info
 	renderer.pass = sdl.BeginGPURenderPass(renderer.command_buffer, &color_target, 1, nil)
-	sdl.BindGPUGraphicsPipeline(renderer.pass, renderer.pipeline)
+	sdl.BindGPUGraphicsPipeline(renderer.pass, info.pipeline)
 	bind_common(
 		renderer,
 		renderer.pass,
 		info.view[0],
 		info.view[1],
 		{info.view[4], info.view[5], info.view[6], info.view[7]},
+		info.storage,
 	)
 	pass_bind(renderer, info)
 }
@@ -681,6 +698,8 @@ gpu_pass_begin :: proc(
 	instances: rawptr,
 	size: int,
 	camera := CAMERA_IDENTITY,
+	own := Pass_Own{},
+	replace := false,
 ) -> bool {
 	if renderer.pipeline == nil || target.texture == 0 do return false
 
@@ -711,10 +730,16 @@ gpu_pass_begin :: proc(
 
 	target_texture := renderer.textures[target.texture]
 	info := Pass_Info {
-		texture = target_texture.texture,
-		vertex  = vertex,
-		offset  = u32(offset),
-		view    = {f32(target_texture.w), f32(target_texture.h), 0, 0, camera[0], camera[1], camera[2], camera[3]},
+		texture  = target_texture.texture,
+		pipeline = renderer.pipeline_replace if replace else renderer.pipeline,
+		vertex   = vertex,
+		offset   = u32(offset),
+		view     = {f32(target_texture.w), f32(target_texture.h), 0, 0, camera[0], camera[1], camera[2], camera[3]},
+		ramp     = own.ramp if own.ramp != 0 else renderer.ramps.texture,
+		storage  = {renderer.storage[0].buffer, renderer.storage[1].buffer},
+	}
+	if own.curves.buffer != nil || own.bands.buffer != nil {
+		info.storage = {own.curves.buffer, own.bands.buffer}
 	}
 	resize(&renderer.pass_stack, 0)
 	pass_open(renderer, info, load_op, target.clear)
@@ -815,6 +840,7 @@ gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 
 	info := renderer.pass_info
 	info.texture = layer.texture
+	info.pipeline = renderer.pipeline
 	info.view = {f32(layer.w), f32(layer.h), 0, 0, 1, -rect[0], -rect[1], 0}
 	pass_open(renderer, info, .CLEAR)
 }
@@ -830,7 +856,7 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 	if renderer.pass == nil do return
 
 	bindings: [TEX_SLOTS + 1]sdl.GPUTextureSamplerBinding
-	bindings[0] = {texture_of(renderer, renderer.ramps.texture), renderer.sampler}
+	bindings[0] = {texture_of(renderer, renderer.pass_info.ramp), renderer.sampler}
 
 	for slot_idx in 0 ..< TEX_SLOTS {
 		slot_texture := renderer.empty
@@ -845,6 +871,14 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 	sdl.DrawGPUPrimitives(renderer.pass, 4, u32(count), 0, u32(first))
 }
 
+// In an open pass: whether what is drawn next replaces what it covers instead of blending over it.
+gpu_pass_replace :: proc(renderer: ^Renderer, replace: bool) {
+	if renderer.pass == nil do return
+
+	renderer.pass_info.pipeline = renderer.pipeline_replace if replace else renderer.pipeline
+	sdl.BindGPUGraphicsPipeline(renderer.pass, renderer.pass_info.pipeline)
+}
+
 gpu_pass_end :: proc(renderer: ^Renderer) {
 	for renderer.pass != nil && len(renderer.pass_stack) > 0 {
 		gpu_layer_end(renderer)
@@ -853,6 +887,31 @@ gpu_pass_end :: proc(renderer: ^Renderer) {
 		sdl.EndGPURenderPass(renderer.pass)
 		renderer.pass = nil
 	}
+}
+
+// Gives back the buffers uploads and batches go through, which a heavy frame grew.
+gpu_trim :: proc(renderer: ^Renderer) {
+	if len(renderer.uploads) > 0 || renderer.direct_map != nil || renderer.pass != nil do return
+
+	if renderer.transfer != nil {
+		sdl.ReleaseGPUTransferBuffer(renderer.device, renderer.transfer)
+		renderer.transfer = nil
+		renderer.transfer_cap = 0
+		renderer.transfer_used = 0
+	}
+	if renderer.direct != nil {
+		sdl.ReleaseGPUTransferBuffer(renderer.device, renderer.direct)
+		renderer.direct = nil
+		renderer.direct_cap = 0
+		renderer.direct_used = 0
+	}
+	if renderer.instances != nil {
+		append(&renderer.doomed_buffers, renderer.instances)
+		renderer.instances = nil
+		renderer.instances_cap = 0
+		renderer.instances_used = 0
+	}
+	shrink(&renderer.staging)
 }
 
 gpu_capture :: proc(renderer: ^Renderer) -> (pixels: []u8, w, h: u32, ok: bool) {

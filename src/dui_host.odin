@@ -94,25 +94,20 @@ dui_gpu_setup :: proc(ui: ^dui.UI, renderer: ^dui.Renderer, _: rawptr) {
 	}
 	clear(&dui_host.family_fonts)
 
-	if render.host.device == nil {
-		if !renderer_start(renderer.device, renderer.format, ui.size, ui.density) {
+	if render.host.gpu == nil {
+		if !renderer_start(renderer, ui.size, ui.density) {
 			log.error("the renderer failed to start")
 			os.exit(1)
 		}
-	} else if render.host.device != renderer.device {
+	} else if render.host.gpu != renderer {
 		die("the GPU device, after it was lost")
 	}
 }
 
-// Designobo's renderer on a GPU device: dui's in the app, its own in a CLI command.
-renderer_start :: proc(
-	device: ^sdl.GPUDevice,
-	format: sdl.GPUTextureFormat,
-	size: [2]f32,
-	density: f32,
-) -> bool {
+// Designobo's renderer on dui's: the window's in the app, an offscreen one in a CLI command.
+renderer_start :: proc(gpu: ^dui.Renderer, size: [2]f32, density: f32, alone := false) -> bool {
 	bundled := FONTS
-	render.host_init(device, format, bundled[:])
+	render.host_init(gpu, bundled[:], alone)
 	render.host.font_resolve = render.families_resolve
 	render.host.image_source = proc(url: string) -> []u8 {
 		if strings.has_prefix(url, "data:") do return data_url_bytes(url)
@@ -131,8 +126,7 @@ dui_draw_host :: proc(renderer: ^dui.Renderer, rect_px: dui.Rect, density: f32, 
 	}
 
 	target := dui.draw_target(renderer)
-	texture := renderer.textures[target.texture].texture
-	render.draw_begin(renderer.command_buffer, texture, target.size, {})
+	render.draw_begin(target.texture, {})
 	saved_clip := look.paint_clip
 	look.paint_clip = look.NO_CLIP
 	if target.clip.z < 1e8 {

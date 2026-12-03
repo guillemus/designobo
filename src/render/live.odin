@@ -29,8 +29,7 @@ Live_Entry :: struct {
 	loads:         u64,
 	incomplete:    bool,
 	retry:         bool,
-	buffer:        u32,
-	capacity:      int,
+	buffer:        dui.Gpu_Buffer, // its own draw commands are in commands
 	count:         int,
 	commands:      [dynamic]Draw_Command,
 	textures:      [dynamic][2]u32,
@@ -99,8 +98,8 @@ live_free :: proc(id: i32) {
 
 	lives := &state.lives
 	entry := &lives.entries[id - 1]
-	gpu_buffer_free(entry.buffer)
-	lives.bytes -= entry.capacity
+	lives.bytes -= entry.buffer.capacity
+	dui.buffer_destroy(host.gpu, &entry.buffer)
 	delete(entry.commands)
 	delete(entry.textures)
 
@@ -117,7 +116,7 @@ live_free :: proc(id: i32) {
 
 lives_clear :: proc() {
 	for &entry, i in state.lives.entries {
-		if entry.screen >= 0 || entry.buffer != 0 {
+		if entry.screen >= 0 || entry.buffer.handle != 0 {
 			live_free(i32(i + 1))
 		}
 	}
@@ -366,10 +365,9 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 
 	entry := &lives.entries[entry_id - 1]
 	recorded := &lives.scratch
-	size := len(recorded.instances) * size_of(Instance)
-	old_capacity := entry.capacity
-	gpu_buffer_upload(&entry.buffer, &entry.capacity, raw_data(recorded.instances), size)
-	lives.bytes += entry.capacity - old_capacity
+	old_capacity := entry.buffer.capacity
+	dui.buffer_write(host.gpu, &entry.buffer, recorded.instances[:])
+	lives.bytes += entry.buffer.capacity - old_capacity
 
 	clear(&entry.commands)
 	append(&entry.commands, ..recorded.commands[:])
@@ -516,10 +514,11 @@ lives_update :: proc() {
 		}
 
 		staging_ms: f64 = 0
-		direct_busy := host.direct_map == nil && host.direct_pending
-		direct_full := bytes > host.direct_cap - host.direct_used
+		gpu := host.gpu
+		direct_busy := gpu.direct_map == nil && gpu.direct_pending
+		direct_full := bytes > gpu.direct_cap - gpu.direct_used
 		if direct_busy || direct_full {
-			staged_bytes := len(host.staging)
+			staged_bytes := len(gpu.staging)
 			staging_ms =
 				dui.sched_stage_ms(sched, staged_bytes + bytes) -
 				dui.sched_stage_ms(sched, staged_bytes)
@@ -539,7 +538,6 @@ lives_update :: proc() {
 		ref.transform, _, _, _ = live_transform(entry, frame)
 	}
 
-	gpu_direct_end()
 	if out_of_time || waiting do state.more_frames = true
 
 	lives.waiting = out_of_time || waiting
@@ -582,7 +580,7 @@ lives_trim :: proc() {
 				continue
 			}
 
-			left_bytes += entry.capacity
+			left_bytes += entry.buffer.capacity
 			if oldest_left < 0 || entry.used < lives.entries[oldest_left].used {
 				oldest_left = i
 			}
@@ -634,4 +632,11 @@ live_mag_stats :: proc() -> (max_scale, max_magnification: f32, drawn, over: int
 	}
 
 	return max_scale, max_magnification, drawn, over
+}
+
+// Draws a live screen's instances in the open scene pass.
+live_draw :: proc(entry: ^Live_Entry, transform: [4]f32) {
+	dui.draw_buffer(host.gpu, &entry.buffer, host_camera(transform), entry.commands[:])
+	state.stats.instances += u32(entry.count)
+	state.stats.draw_calls += u32(len(entry.commands))
 }

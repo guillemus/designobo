@@ -56,7 +56,6 @@ renderer_image_release :: proc(user: rawptr, texture: u32) {
 	gpu_delete_texture((^Renderer)(user), texture)
 }
 
-@(private = "file")
 renderer_image_upload :: proc(user: rawptr, decoded: ^Decoded) -> u32 {
 	renderer := (^Renderer)(user)
 	texture_info := sdl.GPUTextureCreateInfo {

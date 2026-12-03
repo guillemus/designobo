@@ -893,7 +893,7 @@ emit_layer :: proc(
 }
 
 // Small color glyphs are drawn once into RGBA atlas cells by the same shader (an offscreen pass
-// per page, `gpu_texture_pass`) and then drawn as textured quads: a flag's coat of arms is ~1,000
+// per page, `color_atlas_render`) and then drawn as textured quads: a flag's coat of arms is ~1,000
 // tiny layers, which per pixel and per frame would cost milliseconds of GPU. Cells are keyed by
 // (font, glyph, size bucket) like the glyph atlas; from COLOR_CELL_MAX_EM up, and while a frame has no
 // room left for deferrable work, the program runs on screen directly (the same pixels). Color glyphs sit
@@ -908,7 +908,7 @@ Color_Atlas :: struct {
 	entries:     map[u64]Glyph_Entry,
 	latest:      map[u64]u64, // (font, glyph) -> key of the newest cell, reused while zooming
 	jobs:        [dynamic]Color_Job,
-	pass:        [dynamic]Instance,
+	pass:        Batch,
 }
 
 Color_Job :: struct {
@@ -917,11 +917,11 @@ Color_Job :: struct {
 }
 
 color_atlas_init :: proc(atlas: ^Color_Atlas, allocator: mem.Allocator) {
-	shelf_pages_init(&atlas.shelf, COLOR_MAX_PAGES, COLOR_PAGE_SIZE, TEX_RGBA8, false, allocator)
+	shelf_pages_init(&atlas.shelf, COLOR_MAX_PAGES, COLOR_PAGE_SIZE, TEX_TARGET, false, allocator)
 	atlas.entries = make(map[u64]Glyph_Entry, 256, allocator)
 	atlas.latest = make(map[u64]u64, 256, allocator)
 	atlas.jobs = make([dynamic]Color_Job, 0, 64, allocator)
-	atlas.pass = make([dynamic]Instance, 0, 64, allocator)
+	batch_init(&atlas.pass, allocator)
 }
 
 color_atlas_drop :: proc(atlas: ^Color_Atlas) {
@@ -1039,21 +1039,17 @@ color_cell :: proc(
 // Draws the cells queued this frame into their pages, before the pass that samples them.
 color_atlas_render :: proc(atlas: ^Color_Atlas) {
 	for &atlas_page, page_index in atlas.pages {
-		clear(&atlas.pass)
+		pass := &atlas.pass
+		batch_begin(pass)
 		for job in atlas.jobs {
 			if job.page == page_index {
-				append(&atlas.pass, job.instance)
+				append(&pass.instances, job.instance)
 			}
 		}
 
-		pass_count := len(atlas.pass)
-		if pass_count > 0 {
-			gpu_texture_pass(
-				atlas_page.texture,
-				raw_data(atlas.pass),
-				pass_count * size_of(Instance),
-				i32(pass_count),
-			)
+		if len(pass.instances) > 0 {
+			own := host_own()
+			dui.draw_batch(host.gpu, pass, atlas_page.texture, own = own, replace = true)
 		}
 	}
 

@@ -71,15 +71,7 @@ picture_draw :: proc(scale: f64, x, y, w, h: int, force := false) -> (pixels: []
 	// Off, so nothing is put off to a later frame.
 	sched = &own_sched
 
-	background := state.background
-	gpu_begin_frame(
-		i32(w),
-		i32(h),
-		f32(background.r) / 255,
-		f32(background.g) / 255,
-		f32(background.b) / 255,
-		f32(background.a) / 255,
-	)
+	gpu_begin_frame(i32(w), i32(h), state.background)
 	defer gpu_own_target_free()
 
 	frame := &state.alone

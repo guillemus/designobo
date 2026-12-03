@@ -99,4 +99,3 @@ panel_closed_free :: proc(closed: ^Panel_Closed) {
 }
 @(private)
 shell_wake_event: u32
-

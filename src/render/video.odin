@@ -49,7 +49,7 @@ video_start :: proc(
 	video.w = w
 	video.h = h
 	video.scale = scale
-	video.bgra = host.format == .B8G8R8A8_UNORM
+	video.bgra = host.gpu.format == .B8G8R8A8_UNORM
 	video.sink = sink
 	video.seq = 0
 	video.dirty = false
@@ -57,18 +57,18 @@ video_start :: proc(
 
 	texture_info := sdl.GPUTextureCreateInfo {
 		type                 = .D2,
-		format               = host.format,
+		format               = host.gpu.format,
 		usage                = {.COLOR_TARGET, .SAMPLER},
 		width                = w,
 		height               = h,
 		layer_count_or_depth = 1,
 		num_levels           = 1,
 	}
-	video.texture = sdl.CreateGPUTexture(host.device, texture_info)
+	video.texture = sdl.CreateGPUTexture(host.gpu.device, texture_info)
 
 	for &slot in video.slots {
 		slot.buffer = sdl.CreateGPUTransferBuffer(
-			host.device,
+			host.gpu.device,
 			{usage = .DOWNLOAD, size = w * h * 4},
 		)
 		slot.fence = nil
@@ -85,11 +85,11 @@ video_stop :: proc() {
 	video.on = false
 
 	for &slot in video.slots {
-		sdl.ReleaseGPUTransferBuffer(host.device, slot.buffer)
+		sdl.ReleaseGPUTransferBuffer(host.gpu.device, slot.buffer)
 		slot = {}
 	}
 
-	sdl.ReleaseGPUTexture(host.device, video.texture)
+	sdl.ReleaseGPUTexture(host.gpu.device, video.texture)
 	video.texture = nil
 }
 
@@ -142,28 +142,28 @@ video_drain :: proc(wait: bool) -> bool {
 		slot := video_oldest()
 		if slot == nil do return false
 
-		if !sdl.QueryGPUFence(host.device, slot.fence) {
+		if !sdl.QueryGPUFence(host.gpu.device, slot.fence) {
 			if !wait do return true
 
-			_ = sdl.WaitForGPUFences(host.device, true, &slot.fence, 1)
+			_ = sdl.WaitForGPUFences(host.gpu.device, true, &slot.fence, 1)
 		}
 
-		sdl.ReleaseGPUFence(host.device, slot.fence)
+		sdl.ReleaseGPUFence(host.gpu.device, slot.fence)
 		slot.fence = nil
 
-		pixels := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, slot.buffer, false))
+		pixels := ([^]u8)(sdl.MapGPUTransferBuffer(host.gpu.device, slot.buffer, false))
 		if pixels != nil {
 			if video.sink != nil {
 				video.sink(pixels[:video.w * video.h * 4], slot.at, slot.mouse)
 			}
-			sdl.UnmapGPUTransferBuffer(host.device, slot.buffer)
+			sdl.UnmapGPUTransferBuffer(host.gpu.device, slot.buffer)
 		}
 	}
 }
 
 @(private = "file")
 video_download :: proc(slot: ^Video_Slot) {
-	cmd := sdl.AcquireGPUCommandBuffer(host.device)
+	cmd := sdl.AcquireGPUCommandBuffer(host.gpu.device)
 	copy_pass := sdl.BeginGPUCopyPass(cmd)
 
 	source := sdl.GPUTextureRegion {
@@ -207,7 +207,7 @@ video_frame :: proc() -> bool {
 		}
 
 		oldest := video_oldest()
-		_ = sdl.WaitForGPUFences(host.device, true, &oldest.fence, 1)
+		_ = sdl.WaitForGPUFences(host.gpu.device, true, &oldest.fence, 1)
 		_ = video_drain(false)
 	}
 }

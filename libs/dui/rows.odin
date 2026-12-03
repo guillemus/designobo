@@ -275,7 +275,11 @@ rows_place_from :: proc(state: ^Rows_State, pad: Pad, view, gap: f64) -> (anchor
 		case .End:
 			y = view - f64(pad.bottom) - height
 		case .Nearest:
-			y = f64(pad.top) - state.inset + heights_top(heights, anchor, gap) - heights_top(heights, state.anchor, gap)
+			y =
+				f64(pad.top) -
+				state.inset +
+				heights_top(heights, anchor, gap) -
+				heights_top(heights, state.anchor, gap)
 			if y < 0 || height > view {
 				y = f64(pad.top)
 			} else if y + height > view {
@@ -408,14 +412,7 @@ rows_plan :: proc(state: ^Rows_State, pad: Pad, view, gap: f64, all: bool) {
 }
 
 @(private)
-rows_end :: proc(
-	ui: ^UI,
-	count: int,
-	options: Rows,
-	loc: runtime.Source_Code_Location,
-	list: Rows_List,
-	ok: bool,
-) {
+rows_end :: proc(ui: ^UI, count: int, options: Rows, loc: runtime.Source_Code_Location, list: Rows_List, ok: bool) {
 	if !ok do return
 
 	state := list.state
@@ -459,7 +456,18 @@ rows :: proc(ui: ^UI, count: int, options: Rows = {}, loc := #caller_location) -
 	if box.width == {} do box.width = grow()
 	if box.height == {} do box.height = grow()
 
-	node_idx := scroll_begin(ui, id, box, false, options.keys, options.smooth, false, false, options.bars, options.gutter)
+	node_idx := scroll_begin(
+		ui,
+		id,
+		box,
+		false,
+		options.keys,
+		options.smooth,
+		false,
+		false,
+		options.bars,
+		options.gutter,
+	)
 	ui.nodes[node_idx].flags += {.Rows}
 	scroll_state := scroll_state(ui, id)
 	state.id = id

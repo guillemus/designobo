@@ -128,12 +128,13 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 		die("SDL_Init")
 	}
 
-	device := sdl.CreateGPUDevice({.MSL}, false, nil)
-	if device == nil do die("SDL_CreateGPUDevice")
+	bundled_fonts := FONTS
+	if !render.host_open(bundled_fonts[:]) do die("SDL_CreateGPUDevice")
+	render.host.font_resolve = render.families_resolve
 
 	window: ^sdl.Window
-	format := sdl.GPUTextureFormat.B8G8R8A8_UNORM
 	if !hidden {
+		device := render.host.gpu.device
 		window = sdl.CreateWindow("Motion", w, h, {.HIGH_PIXEL_DENSITY, .RESIZABLE})
 		if window == nil {
 			die("SDL_CreateWindow")
@@ -142,12 +143,7 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 			die("SDL_ClaimWindowForGPUDevice")
 		}
 		_ = sdl.SetGPUSwapchainParameters(device, window, .SDR, .VSYNC)
-		format = sdl.GetGPUSwapchainTextureFormat(device, window)
 	}
-	bundled_fonts := FONTS
-	render.host_init(device, format, bundled_fonts[:])
-	render.host.font_resolve = render.families_resolve
-
 	density := pixel_ratio
 	if density <= 0 {
 		density = 1
@@ -644,21 +640,14 @@ frame :: proc() {
 	viewer.t = min(viewer.t, total() + HOLD)
 
 	render.host_poll()
-	render.frame_begin()
-	command_buffer := sdl.AcquireGPUCommandBuffer(render.host.device)
-	swapchain: ^sdl.GPUTexture
-	swap_w, swap_h: u32
-	_ = sdl.WaitAndAcquireGPUSwapchainTexture(command_buffer, viewer.window, &swapchain, &swap_w, &swap_h)
-	if swapchain != nil {
-		render.draw_begin(command_buffer, swapchain, {swap_w, swap_h}, {}, render.state.background)
-		motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
-		timeline()
-		knobs()
-		tabs()
-		stage()
-		render.draw_end()
-	}
-	_ = sdl.SubmitGPUCommandBuffer(command_buffer)
+	render.render_begin(false)
+	motion.set_view(0, 0, 1, viewer.pixel_ratio, viewer.w, viewer.h)
+	timeline()
+	knobs()
+	tabs()
+	stage()
+	render.frame_flush()
+	render.gpu_present(viewer.window)
 	render.frame_end()
 
 	if viewer.released {

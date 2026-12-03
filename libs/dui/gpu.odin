@@ -35,6 +35,8 @@ gpu_init :: proc(renderer: ^Renderer) -> bool {
 	gpu_attrib(renderer, 10, .Float32x4, offset_of(Instance, xform))
 	gpu_attrib(renderer, 11, .Float32x4, offset_of(Instance, clip_xform))
 	gpu_attrib(renderer, 12, .Float32x4, offset_of(Instance, outer))
+	gpu_attrib(renderer, 13, .Float32x4, offset_of(Instance, radii_y))
+	gpu_attrib(renderer, 14, .Float32x4, offset_of(Instance, clip_radii_y))
 
 	return gpu_create_pipeline(renderer, SHADER, size_of(Instance), TEX_SLOTS)
 }

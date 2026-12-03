@@ -175,7 +175,7 @@ canvas_region :: proc() {
 canvas_prepare :: proc(gpu: ^dui.Gpu_Region, paint: ^Canvas_Paint) -> (again: bool) {
 	prof.zone("canvas")
 	origin := [2]f32{gpu.rect_px.x, gpu.rect_px.y}
-	render.draw_begin(gpu.command_buffer, gpu.texture, gpu.size, origin, render.state.background)
+	render.draw_begin(gpu.handle, origin, render.state.background)
 	render.scene_push()
 
 	mark, settled := render.draw_mark()
