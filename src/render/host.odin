@@ -311,6 +311,15 @@ requests_alloc :: proc() -> mem.Allocator {
 	return virtual.arena_allocator(&host.requests_mem[host.requests_at])
 }
 
+// The frame's waits on the GPU and the swapchain, which dui times, so frame times can leave them out.
+host_take_wait :: proc() {
+	if host.gpu == nil do return
+
+	wait_us := dui.frame_timing(host.gpu).waited_ms * 1000
+	state.stats.wait_us = u32(wait_us)
+	probe.wait_us += u64(wait_us)
+}
+
 // Answers what the renderer asked for since the last call. Returns whether anything arrived.
 host_poll :: proc() -> bool {
 	// Answering a request can make more, which go to the other arena.

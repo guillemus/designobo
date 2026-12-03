@@ -218,6 +218,7 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 	start, tick_start, tick_end :=
 		frame_timing.start, frame_timing.tick_start, frame_timing.tick_end
 	work_ms := render.real_ms() - tick_start
+	render.host_take_wait()
 	trace_probe()
 	trace_frame(start, tick_start - start, tick_end - tick_start)
 	perf_frame(work_ms)
