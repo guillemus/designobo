@@ -40,27 +40,33 @@ def section [log: string, name: string] {
     $rest | take until { str starts-with "--" } | str join "\n"
 }
 
-# Landing sits at world -720,-478 in "Fidelity loop"; at the fitted zoom its body is under
-# 1100,450 and its headline under 1075,278. The add-page button is at 297,77.
+# Landing (103) sits at world -720,-478 in "Fidelity loop"; its headline is 103-21.
 def --env editor [] {
     let log = $"($out)/run.log"
+    let headline = "@node:Grow a garden"
     drive $log $"idle;shot:($out)/dashboard.png;status;
 	open:Fidelity loop;focus-mode:off;fit;idle;shot:($out)/editor.png;
-	click:1100,450;wait:200;status;
-	dbl:1075,278;dbl:1075,278;dbl:1075,278;wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;status;
-	key:esc;key:esc;key:esc;click:1100,450;wait:200;
-	drag:1100,450>950,350;wait:200;status;
+	click:@frame:Landing;wait:200;status;
+	dbl:($headline);dbl:($headline);dbl:($headline);wait:200;key:cmd+a;type:Hello from the desktop;key:esc;wait:200;status;
+	deselect;wait:200;
+	drag:@frame:Landing>@frame:Landing^;wait:200;status;
 	key:cmd+z;wait:200;status;
 	key:shift+cmd+z;wait:200;
 	key:esc;
 	key:f;wait:200;status;key:f;
 	pan:0,-200,500;cmdwheel:900,450|-120;wait:300;
 	shot:($out)/edited.png;
-	click:297,77;wait:200;status;
+	click:@button:New page;wait:200;status;
 	home;wait:200;key:cmd+n;wait:200;status"
+    let moved = open --raw $log
+        | parse -r '103-0 at (?<at>-?\d+,-?\d+) size'
+        | get at
+        | where { $in != "-720,-478" }
+        | get 0?
+        | default ""
     expect $log 'at dashboard, 10 projects' "dashboard lists the seeded projects"
     expect $log 'selection: 103-0' "clicking a frame selects it"
-    expect $log '103-0 at -1280,-846 size 1440x2092' "dragging moves it"
+    is ($moved != "") "dragging moves it"
     expect $log 'redo 1' "undo takes the move back"
     expect $log 'selection: 103-21' "double clicks descend to the headline"
     expect $log 'page "Page 2" (2 pages), 0 frames' "a new page opens empty"
@@ -73,7 +79,7 @@ def --env editor [] {
 	open:Astryx;frame:Button;idle;status;shot:($out)/state.png"
     expect $log 'at project "Untitled project"' "the app reopens the last project"
     expect $log 'at dashboard, 11 projects' "the new project was saved"
-    expect $log '103-0 at -1280,-846' "the move was saved"
+    is ($moved != "" and (open --raw $log | str contains $"103-0 at ($moved)")) "the move was saved"
     expect $log '"Hello from the desktop" (text)' "the text edit was saved"
 
     # An agent's turn through the CLI: add a frame and draw it; the app then shows it.
@@ -185,33 +191,47 @@ def --env pages [] {
     session-tool $log do "open:Notes v2 — components" page:Screens fit idle status
     session-tool $log cli pages new 8 Flows -at 1
     session-tool $log cli pages rename 12 Parts
-    session-tool $log do wait:100 status snapshot
+    session-tool $log do wait:100 status
+    session-tool $"($out)/pages-renamed.log" do snapshot
     session-tool $log cli pages move 12 3
-    session-tool $log do wait:100 snapshot
+    session-tool $"($out)/pages-moved.log" do wait:100 snapshot
     session-tool $log cli move 161 -page 12
     session-tool $log cli move 156 -page 13 -x 0 -y 1200
     session-tool $log do wait:100 status layers
-    session-tool $log do click:1136,454 wait:100 press:1136,454 glide:1000,400
+    session-tool $log do click:@frame:Board wait:100 press:@frame:Board glide:1000,400
     session-tool $log cli pages delete 13 -force
     session-tool $log do glide:900,350 wait:100 release
     session-tool $log do wait:100 status
     session-tool $log cli html 162
-    session-tool $"($out)/pages-quick.log" do click:160,113 click:160,149 wait:100 snapshot
-    session-tool $"($out)/pages-dbl.log" do dbl:160,113 wait:100 snapshot
-    session-tool $"($out)/pages-away.log" do click:160,149 wait:100 snapshot
+    session-tool $"($out)/pages-quick.log" do click:@page:Flows click:@page:Parts wait:100 snapshot
+    session-tool $"($out)/pages-dbl.log" do dbl:@page:Flows wait:100 snapshot
+    session-tool $"($out)/pages-away.log" do click:@page:Parts wait:100 snapshot
     session-tool $log stop
 
+    # The page rows a snapshot lists, top to bottom; a row being renamed is a field there.
+    let rows = {|file|
+        let found = open --raw $"($out)/($file).log"
+            | parse -r '(?<kind>page|field) "(?<name>[^"]+)" (?<x>\d+),(?<y>\d+)(?<typing> \(typing\))?'
+        let column = $found | where kind == "page" | get x.0? | default ""
+        $found
+            | where x == $column
+            | sort-by { $in.y | into int }
+            | each { if $in.kind == "field" { $"($in.name)($in.typing? | default '')" } else { $in.name } }
+    }
+
     expect $log 'page "Screens" (3 pages)' "the open app lists a page the CLI adds"
-    expect $log 'page "Parts" 160,149' "and its name, renamed"
-    expect $log 'page "Parts" 160,185' "and its place, moved"
+    is ((do $rows pages-renamed) == [Flows Parts Screens]) "and its name, renamed"
+    is ((do $rows pages-moved) == [Flows Screens Parts]) "and its place, moved"
     expect $log 'page "Screens" (3 pages), 2 frames' "a frame moved away leaves the page and one moved in joins it"
     expect $log '156-0 "Nav item" at 0,1200' "where the CLI put it"
     expect $log 'page "Parts" (2 pages), 7 frames' "deleting the page on screen opens another"
     expect $log 'no frame 162' "and a drag under way doesn't bring its frame back"
-    expect $"($out)/pages-quick.log" 'page "Parts" 160,149' "a quick click on the next page opens it without renaming it"
-    expect $"($out)/pages-dbl.log" 'field "Flows" 160,113 (typing)' "a double click on a page renames it"
-    expect $"($out)/pages-away.log" 'page "Flows" 160,113' "clicking another page ends the rename"
-    expect $"($out)/pages-away.log" 'page "Parts" 160,149' "and doesn't start one there"
+    let opened = open --raw $"($out)/pages-quick.log" | str contains 'page "Parts", tool'
+    is ($opened and (do $rows pages-quick) == [Flows Parts]) "a quick click on the next page opens it without renaming it"
+    is ((do $rows pages-dbl) == ["Flows (typing)" Parts]) "a double click on a page renames it"
+    let away = do $rows pages-away
+    is ($away.0? == "Flows") "clicking another page ends the rename"
+    is ($away.1? == "Parts") "and doesn't start one there"
 }
 
 def --env license [] {

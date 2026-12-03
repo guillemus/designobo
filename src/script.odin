@@ -22,7 +22,7 @@ import "libs:dui"
 //   shot:path.png            save the next frame (path.tif: uncompressed RGBA, much quicker)
 //   record-real:path.mp4     every frame as it happened, in real time, each one in path.log
 //   record-real-stop
-//   home  open:name  page:name  visit:name  select:id,id  tool:move|hand  frame:name  fit
+//   home  open:name  page:name  visit:name  select:id,id  deselect  tool:move|hand  frame:name  fit
 //   pan:dx,dy[,ms]           glide the canvas by wheeling at the pointer
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
 //   camfit:u,v,k             the same at k times the zoom that fits the page
@@ -81,6 +81,7 @@ script_init :: proc() {
 		{"page", step_page},
 		{"visit", step_visit},
 		{"select", step_select},
+		{"deselect", step_deselect},
 		{"tool", step_tool},
 		{"frame", step_frame},
 		{"fit", step_fit},
@@ -295,6 +296,12 @@ visit_page :: proc(name: string) -> bool {
 @(private = "file")
 step_select :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	select_only(..strings.split(arg, ",", tick_alloc()))
+	return .Next
+}
+
+@(private = "file")
+step_deselect :: proc(_: ^dui.UI, _: string, _: rawptr) -> dui.Script_Result {
+	clear_selection()
 	return .Next
 }
 

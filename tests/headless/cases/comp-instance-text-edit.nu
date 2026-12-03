@@ -7,7 +7,7 @@ let host = frame $page Host 400 200
 cli write $nav '<div style="display:flex;padding:8px 12px;background:#f4f4f4;width:276px"><p data-prop="label" style="margin:0;font:14px Inter">Label</p></div>'
 cli write $host '<div style="display:flex;padding:20px;background:#ddd"><NavRow label="One"/></div>'
 open-project Fz
-steps dbl:925,385 dbl:925,385 dbl:925,385 dbl:925,385 wait:300 key:enter wait:300 type:Hello wait:300 click:600,750 idle fit idle $"shot:(out)/edited.png"
+steps frame:Host idle dbl:@node:One dbl:@node:One dbl:@node:One wait:300 type:Hello wait:300 key:escape deselect idle fit idle $"shot:(out)/edited.png"
 let html = cli html $host | str replace --all "\n" " "
 if not ($html =~ '<NavRow[^>]* label="[^"]*Hello') {
     let tag = $html | parse -r '(?<tag><NavRow[^>]*>)' | get tag.0? | default ""

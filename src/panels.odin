@@ -330,13 +330,17 @@ project_name :: proc(max_w: f32) {
 			},
 		}
 		cancel := dui.key_pressed(ui, .Escape)
+		// autofocus won't take focus from the canvas, so ask for it until the field has it.
+		field_id := dui.make_id(ui, #location())
+		if !panels.rename_started do dui.focus(ui, field_id, prevent_scroll = true)
+
 		result: dui.Result
 		if dui.column(ui, holder) {
 			field := dui.Field {
-				width     = dui.fixed(width),
-				autofocus = !panels.rename_started,
-				style     = dk_field_style(ROW_H, 8, theme.SURFACE_RAISED),
-				label     = "Project name",
+				id    = field_id,
+				width = dui.fixed(width),
+				style = dk_field_style(ROW_H, 8, theme.SURFACE_RAISED),
+				label = "Project name",
 			}
 			result = dui.field(ui, &panels.rename_field, field)
 		}
@@ -828,13 +832,16 @@ page_rename_field :: proc(listed_page: db.Page) {
 		},
 	}
 	cancel := dui.key_pressed(ui, .Escape)
+	field_id := dui.make_id(ui, #location())
+	if !panels.page_rename_started do dui.focus(ui, field_id, prevent_scroll = true)
+
 	result: dui.Result
 	if dui.column(ui, holder) {
 		field := dui.Field {
-			width     = dui.grow(),
-			autofocus = !panels.page_rename_started,
-			style     = dk_field_style(PAGE_ROW_H, 8, theme.SURFACE_RAISED),
-			label     = listed_page.name,
+			id    = field_id,
+			width = dui.grow(),
+			style = dk_field_style(PAGE_ROW_H, 8, theme.SURFACE_RAISED),
+			label = listed_page.name,
 		}
 		result = dui.field(ui, &panels.page_field, field)
 	}

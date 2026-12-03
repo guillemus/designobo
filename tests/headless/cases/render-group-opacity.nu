@@ -4,7 +4,7 @@ use ../lib.nu *
 
 start
 let page = project Fade
-let id = frame $page Card 400 200
+let id = cli new-frame $page Card -w 400 -h 200 -styles 'background: #fff' | id frame
 cli write $id '<div style="margin: 20px; padding: 20px; background: #ef4444; opacity: 0.5"><div style="height: 120px; background: #2563eb"></div></div>'
 open-project Fade
 let index = layer-index $id
