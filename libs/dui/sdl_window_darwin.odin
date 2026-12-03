@@ -127,6 +127,20 @@ native_pointer_hide :: proc(hide: bool) {
 	}
 }
 
+// Cmd+H hides the whole app, which a closed or minimized window check misses. Script runs show
+// windows without activating, so parallel tests don't take focus.
+@(private)
+native_app_unhide :: proc() {
+	app := send(^NS.Object, (^NS.Object)(objc.objc_lookUpClass("NSApplication")), "sharedApplication")
+	if !send(bool, app, "isHidden") do return
+
+	if sdl.GetHintBoolean(sdl.HINT_WINDOW_ACTIVATE_WHEN_SHOWN, true) {
+		send(nil, app, "unhide:", app)
+	} else {
+		send(nil, app, "unhideWithoutActivation")
+	}
+}
+
 @(private = "file")
 attached: [dynamic]^Window
 

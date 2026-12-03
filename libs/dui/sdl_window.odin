@@ -442,9 +442,10 @@ window_reattach :: proc(win: ^Window) {
 	_ = sdl.SetWindowPosition(win.window, sdl.WINDOWPOS_CENTERED, sdl.WINDOWPOS_CENTERED)
 }
 
-// Opening a file or URL shows the window again if it was closed or minimized.
+// Opening a file or URL shows the window again if it was closed, minimized or the app hidden.
 @(private)
 window_bring_back :: proc(win: ^Window) {
+	native_app_unhide()
 	flags := sdl.GetWindowFlags(win.window)
 	if .HIDDEN in flags do _ = sdl.ShowWindow(win.window)
 	if .MINIMIZED in flags do _ = sdl.RestoreWindow(win.window)

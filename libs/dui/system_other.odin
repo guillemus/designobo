@@ -79,6 +79,9 @@ native_cursor_slipped :: proc(cursor: rawptr) -> bool {
 native_pointer_hide :: proc(hide: bool) {}
 
 @(private)
+native_app_unhide :: proc() {}
+
+@(private)
 window_platform_attach :: proc(win: ^Window) {}
 
 @(private)
