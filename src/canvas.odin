@@ -386,11 +386,25 @@ hover_at :: proc(mouse: [2]f32) {
 		render.set_highlight_ids(0, "")
 	case .Node, .Label:
 		set_cursor(.Default)
-		render.set_highlight_ids(0, id)
+		render.set_highlight_ids(0, with_sections(id))
 	case .Body, .None:
 		set_cursor(.Default)
 		render.set_highlight_ids(0, "")
 	}
+}
+
+// A frame in a section keeps the section outlined, so the outline doesn't blink as the pointer
+// crosses its frames and the gaps between them.
+with_sections :: proc(id: string) -> string {
+	ids := id
+	frame := find_design(app.designs, frame_of_node(id))
+	for frame != nil && frame.parent != 0 && frame.parent != frame.id {
+		frame = find_design(app.designs, frame.parent)
+		if frame == nil || !is_section(frame) do break
+		ids = tprintf("%s\n%s", ids, frame_key(frame.id))
+	}
+
+	return ids
 }
 
 canvas_press :: proc() {

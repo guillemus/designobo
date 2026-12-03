@@ -1198,9 +1198,9 @@ draw_editor :: proc() {
 // selection's parent when nothing else is hovered.
 draw_measure :: proc(selected: Span4, first: string) {
 	target := ""
-	hovered := string(state.hover[:])
+	hovered := strings.truncate_to_byte(string(state.hover[:]), '\n')
 
-	if hovered != "" && !strings.contains_rune(hovered, '\n') {
+	if hovered != "" {
 		target = hovered
 		selection := string(state.selection[:])
 
