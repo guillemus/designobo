@@ -32,7 +32,8 @@ CLI_TOPICS := [?]Cli_Topic {
 Build screens from components. Every frame is one: another frame places it by name, as in
 <NavRow label="Billing" active/>, and changing the component changes every screen using it.
 
-1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you. ls
+1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you. Work
+   on that page, beside what's there; make a new page only when the user asks for one. ls
    lists each frame's tag; html FRAME shows what a component takes (its data-prop layers).
 2. List the pieces the screen needs. Use the project's components for what they cover. Make
    anything that shows up more than once (rows, list items, cards, buttons, tabs) a
@@ -87,9 +88,11 @@ When the user asks to see, compare, walk through or review screens, build a boar
 read zoomed out, without you explaining it. Answer in chat too; the board is the deliverable.
 Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.png.
 
-1. pages new PROJECT "Sign-in review". Leave the user's pages as they are.
-2. title PAGE 'Sign-in\n= The answer in one line.' Lead with the answer when they asked a
-   question; when they ask which to pick, say which you recommend and why.
+1. Build it on the page the screens are on, beside them. Make a page of its own (pages new
+   PROJECT "Sign-in review") only when the user asks for one.
+2. Lead with the answer when they asked a question; when they ask which to pick, say which you
+   recommend and why. On a page of its own: title PAGE 'Sign-in\n= The answer in one line.'
+   On the user's page, keep their title and put it in a note.
 3. new-view PAGE FRAME,... shows screens from any page and follows them as they change:
    14,12 -crop X,Y,W,H -name "Before|After" for a before and after.
    Show every screen on a board at one -scale, so their text reads the same size.
