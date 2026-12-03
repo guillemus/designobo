@@ -24,14 +24,22 @@ Renderer :: struct {
 	empty_storage:  ^sdl.GPUBuffer,
 	instances:      ^sdl.GPUBuffer,
 	instances_cap:  int,
+	instances_used:  int,
+	instances_frame: u64,
 	staging:        [dynamic]u8,
 	uploads:        [dynamic]Upload,
+	// Each flush of a frame writes after the last one in the same transfer buffer and cycles it
+	// only on a new frame: SDL keeps every copy a cycle makes for good.
 	transfer:       ^sdl.GPUTransferBuffer,
 	transfer_cap:   int,
+	transfer_used:  int,
+	transfer_frame: u64,
 	direct:         ^sdl.GPUTransferBuffer,
 	direct_cap:     int,
 	direct_map:     [^]u8,
 	direct_used:    int,
+	direct_frame:   u64,
+	direct_pending: bool, // staged in direct and not yet flushed
 	command_buffer: ^sdl.GPUCommandBuffer,
 	pass:           ^sdl.GPURenderPass,
 	pass_info:      Pass_Info,

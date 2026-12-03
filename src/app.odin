@@ -691,6 +691,7 @@ open_dashboard :: proc() {
 	)
 	dashboard_reload()
 	clear_scene()
+	render.canvas_closed()
 	load_project_designs(0)
 
 	// Each project's card draws its first frame, live.

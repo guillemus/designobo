@@ -516,7 +516,7 @@ lives_update :: proc() {
 		}
 
 		staging_ms: f64 = 0
-		direct_busy := host.direct_map == nil && host.direct_used > 0
+		direct_busy := host.direct_map == nil && host.direct_pending
 		direct_full := bytes > host.direct_cap - host.direct_used
 		if direct_busy || direct_full {
 			staged_bytes := len(host.staging)

@@ -670,6 +670,13 @@ clear_frames :: proc() {
 	scene_moved()
 }
 
+// The canvas closed: what was kept to come back to a page fast goes. After clear_frames.
+canvas_closed :: proc() {
+	previews_forget()
+	lives_clear()
+	gpu_trim()
+}
+
 // Puts the frames with these root ids in this paint order, in the slots they hold; others stay.
 order_frames :: proc(ids: []string) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()

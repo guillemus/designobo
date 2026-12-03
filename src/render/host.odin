@@ -46,6 +46,7 @@ Host_Pass :: struct {
 	texture:  ^sdl.GPUTexture,
 	pipeline: ^sdl.GPUGraphicsPipeline,
 	vertex:   ^sdl.GPUBuffer,
+	offset:   u32, // of this pass's instances in vertex
 	view:     [8]f32,
 }
 
@@ -75,20 +76,30 @@ Host :: struct {
 	empty_storage:     ^sdl.GPUBuffer,
 	instances:         ^sdl.GPUBuffer,
 	instances_cap:     int,
+	instances_used:    int,
+	instances_frame:   u64,
 	atlas_instances:   ^sdl.GPUBuffer,
 	atlas_cap:         int,
+	atlas_used:        int,
+	atlas_frame:       u64,
 	preview_instances: ^sdl.GPUBuffer,
 	preview_cap:       int,
 	scene:             ^sdl.GPUBuffer,
 	scene_cap:         int,
 	staging:           [dynamic]u8,
 	uploads:           [dynamic]Upload,
+	// Each flush of a frame writes after the last one in the same transfer buffer and cycles it
+	// only on a new frame: SDL keeps every copy a cycle makes for good.
 	transfer:          ^sdl.GPUTransferBuffer,
 	transfer_cap:      int,
+	transfer_used:     int,
+	transfer_frame:    u64,
 	direct:            ^sdl.GPUTransferBuffer,
 	direct_cap:        int,
 	direct_map:        [^]u8,
 	direct_used:       int,
+	direct_frame:      u64,
+	direct_pending:    bool, // staged in direct and not yet flushed
 	command_buffer:    ^sdl.GPUCommandBuffer,
 	pass:              ^sdl.GPURenderPass,
 	pass_info:         Host_Pass,
@@ -277,14 +288,23 @@ flush_uploads :: proc() {
 			host.device,
 			{usage = .UPLOAD, size = u32(host.transfer_cap)},
 		)
+		host.transfer_used = 0
+	}
+
+	base := (host.transfer_used + 3) &~ 3
+	if host.transfer_frame != state.frame_index || base + need > host.transfer_cap {
+		base = 0
 	}
 
 	if need > 0 {
 		dui.sched_unit_begin(sched, dui.UNIT_STAGE)
-		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.transfer, true))
-		mem.copy(mapped, raw_data(host.staging), need)
+		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.transfer, base == 0))
+		mem.copy(mapped[base:], raw_data(host.staging), need)
 		sdl.UnmapGPUTransferBuffer(host.device, host.transfer)
 		dui.sched_unit_end(sched, need >> 16)
+
+		host.transfer_used = base + need
+		host.transfer_frame = state.frame_index
 	}
 
 	copy_pass := sdl.BeginGPUCopyPass(command_buffer)
@@ -293,7 +313,7 @@ flush_uploads :: proc() {
 		if upload.texture != nil {
 			source := sdl.GPUTextureTransferInfo {
 				transfer_buffer = host.transfer,
-				offset          = upload.at,
+				offset          = upload.at + u32(base),
 				pixels_per_row  = upload.w,
 				rows_per_layer  = upload.h,
 			}
@@ -308,10 +328,8 @@ flush_uploads :: proc() {
 			}
 			sdl.UploadToGPUTexture(copy_pass, source, destination, false)
 		} else {
-			transfer_buffer := host.transfer
-			if upload.direct do transfer_buffer = host.direct
-
-			source := sdl.GPUTransferBufferLocation{transfer_buffer, upload.at}
+			source := sdl.GPUTransferBufferLocation{host.transfer, upload.at + u32(base)}
+			if upload.direct do source = {host.direct, upload.at}
 			destination := sdl.GPUBufferRegion{upload.buffer, upload.buffer_offset, upload.size}
 			sdl.UploadToGPUBuffer(copy_pass, source, destination, upload.cycle)
 		}
@@ -319,9 +337,31 @@ flush_uploads :: proc() {
 
 	sdl.EndGPUCopyPass(copy_pass)
 
-	host.direct_used = 0
+	host.direct_pending = false
 	clear(&host.uploads)
 	clear(&host.staging)
+}
+
+// Stages a pass's instances after those the frame already put in the buffer and returns where
+// they start. The buffer cycles once a frame, not once a pass: SDL keeps every copy a cycle makes
+// for good, and a frame's passes all hold the copy they drew from until it is submitted.
+@(private = "file")
+stage_instances :: proc(
+	buffer: ^^sdl.GPUBuffer,
+	capacity, used: ^int,
+	frame: ^u64,
+	data: []u8,
+) -> u32 {
+	at := (used^ + 15) &~ 15
+	if frame^ != state.frame_index || at + len(data) > capacity^ {
+		at = 0
+	}
+
+	grow_buffer(buffer, capacity, len(data), {.VERTEX})
+	stage_buffer(buffer^, u32(at), data, at == 0)
+	used^ = at + len(data)
+	frame^ = state.frame_index
+	return u32(at)
 }
 
 @(private = "file")
@@ -537,7 +577,12 @@ gpu_buffer_upload :: proc(handle: ^u32, capacity: ^int, data: rawptr, size: int)
 @(private = "file")
 direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 	if host.direct_map == nil {
-		if host.direct_used > 0 do return false
+		if host.direct_pending do return false
+
+		fits := (host.direct_used + 3) &~ 3 + size <= host.direct_cap
+		if host.direct_frame != state.frame_index || !fits {
+			host.direct_used = 0
+		}
 
 		if host.direct == nil || host.direct_cap < size {
 			if host.direct != nil {
@@ -549,10 +594,12 @@ direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 				host.device,
 				{usage = .UPLOAD, size = u32(host.direct_cap)},
 			)
+			host.direct_used = 0
 		}
 
-		host.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.direct, true))
-		host.direct_used = 0
+		cycle := host.direct_used == 0
+		host.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(host.device, host.direct, cycle))
+		host.direct_frame = state.frame_index
 		if host.direct_map == nil do return false
 	}
 
@@ -572,6 +619,7 @@ direct_stage :: proc(buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 		direct = true,
 	}
 	append(&host.uploads, upload)
+	host.direct_pending = true
 
 	return true
 }
@@ -608,6 +656,7 @@ gpu_draw_buffer :: proc(handle: u32, camera: [4]f32, commands: []Draw_Command) {
 	if len(host.pass_stack) == 0 do camera = at_origin(camera)
 	saved := host.pass_info
 	host.pass_info.vertex = host.buffers[handle]
+	host.pass_info.offset = 0
 	host.pass_info.view[4] = camera[0]
 	host.pass_info.view[5] = camera[1]
 	host.pass_info.view[6] = camera[2]
@@ -640,7 +689,7 @@ gpu_commands :: proc(commands: []Draw_Command) {
 
 @(private = "file")
 pass_bind :: proc(info: Host_Pass) {
-	buffer_binding := sdl.GPUBufferBinding{info.vertex, 0}
+	buffer_binding := sdl.GPUBufferBinding{info.vertex, info.offset}
 	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
 	host.view = info.view
 	sdl.PushGPUVertexUniformData(host.command_buffer, 0, &host.view, size_of(host.view))
@@ -954,10 +1003,15 @@ gpu_pass_begin :: proc(
 	}
 
 	vertex_buffer := host.scene
+	vertex_offset: u32
 	if instances != nil {
-		grow_buffer(&host.instances, &host.instances_cap, size, {.VERTEX})
-		instance_bytes := ([^]u8)(instances)[:size]
-		stage_buffer(host.instances, 0, instance_bytes, true)
+		vertex_offset = stage_instances(
+			&host.instances,
+			&host.instances_cap,
+			&host.instances_used,
+			&host.instances_frame,
+			([^]u8)(instances)[:size],
+		)
 		vertex_buffer = host.instances
 	}
 
@@ -980,13 +1034,13 @@ gpu_pass_begin :: proc(
 	host.pass = sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil)
 	sdl.BindGPUGraphicsPipeline(host.pass, host.pipeline)
 
-	buffer_binding := sdl.GPUBufferBinding{vertex_buffer, 0}
+	buffer_binding := sdl.GPUBufferBinding{vertex_buffer, vertex_offset}
 	sdl.BindGPUVertexBuffers(host.pass, 0, &buffer_binding, 1)
 
 	viewport_w := min(w, f32(host.target_w))
 	viewport_h := min(h, f32(host.target_h))
 	bind_common(host.pass, viewport_w, viewport_h, at_origin(camera))
-	host.pass_info = {host.target, host.pipeline, vertex_buffer, host.view}
+	host.pass_info = {host.target, host.pipeline, vertex_buffer, vertex_offset, host.view}
 	resize(&host.pass_stack, 0)
 	host.ramp = ramp
 }
@@ -1025,6 +1079,7 @@ gpu_preview_begin :: proc(texture: u32, clear: bool) {
 		page_texture.texture,
 		host.preview_pipeline,
 		host.preview_instances,
+		0,
 		host.view,
 	}
 	resize(&host.pass_stack, 0)
@@ -1084,9 +1139,13 @@ gpu_texture_pass :: proc(texture: u32, instances: rawptr, size: int, count: i32)
 	}
 
 	target_texture := host.textures[texture]
-	grow_buffer(&host.atlas_instances, &host.atlas_cap, size, {.VERTEX})
-	instance_bytes := ([^]u8)(instances)[:size]
-	stage_buffer(host.atlas_instances, 0, instance_bytes, true)
+	atlas_offset := stage_instances(
+		&host.atlas_instances,
+		&host.atlas_cap,
+		&host.atlas_used,
+		&host.atlas_frame,
+		([^]u8)(instances)[:size],
+	)
 	flush_uploads()
 
 	color_target := sdl.GPUColorTargetInfo {
@@ -1098,7 +1157,7 @@ gpu_texture_pass :: proc(texture: u32, instances: rawptr, size: int, count: i32)
 	pass := sdl.BeginGPURenderPass(host.command_buffer, &color_target, 1, nil)
 	sdl.BindGPUGraphicsPipeline(pass, host.atlas_pipeline)
 
-	buffer_binding := sdl.GPUBufferBinding{host.atlas_instances, 0}
+	buffer_binding := sdl.GPUBufferBinding{host.atlas_instances, atlas_offset}
 	sdl.BindGPUVertexBuffers(pass, 0, &buffer_binding, 1)
 	bind_common(pass, f32(target_texture.w), f32(target_texture.h))
 
@@ -1213,6 +1272,41 @@ gpu_end_frame :: proc() {
 	}
 
 	gpu_release_doomed()
+}
+
+// Gives back the buffers uploads go through, which a heavy page grew; they grow again as needed.
+gpu_trim :: proc() {
+	if len(host.uploads) > 0 || host.direct_map != nil || host.pass != nil {
+		return
+	}
+
+	if host.transfer != nil {
+		sdl.ReleaseGPUTransferBuffer(host.device, host.transfer)
+		host.transfer = nil
+		host.transfer_cap = 0
+		host.transfer_used = 0
+	}
+
+	if host.direct != nil {
+		sdl.ReleaseGPUTransferBuffer(host.device, host.direct)
+		host.direct = nil
+		host.direct_cap = 0
+		host.direct_used = 0
+	}
+
+	buffers := [3]^^sdl.GPUBuffer{&host.instances, &host.atlas_instances, &host.preview_instances}
+	capacities := [3]^int{&host.instances_cap, &host.atlas_cap, &host.preview_cap}
+	for buffer, i in buffers {
+		if buffer^ == nil do continue
+
+		append(&host.doomed_buffers, buffer^)
+		buffer^ = nil
+		capacities[i]^ = 0
+	}
+	host.instances_used = 0
+	host.atlas_used = 0
+
+	shrink(&host.staging)
 }
 
 // Once the command buffer that used them is submitted.

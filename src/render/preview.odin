@@ -1359,6 +1359,44 @@ previews_flush :: proc() {
 	clear(&previews.draws)
 }
 
+// Drops the pictures and live recordings of screens no frame shows, and the page textures that
+// leaves empty. A page's pictures are kept when it closes, to come back to it fast: this is for
+// when the canvas closes.
+previews_forget :: proc() {
+	previews := &state.preview
+	if len(previews.draws) > 0 do return
+
+	for id in 0 ..< i32(len(previews.screens)) {
+		for tier in Tier {
+			// Evicting a screen's last picture forgets it, which zeroes the record.
+			screen := previews.screens[id]
+			gone := screen.live || screen.key == ""
+			if !gone && screen.pics[tier].page >= 0 do pic_evict(tier, id)
+		}
+	}
+
+	for &pic_tier in previews.tiers {
+		for len(pic_tier.pages) > 0 {
+			last := &pic_tier.pages[len(pic_tier.pages) - 1]
+			in_use := false
+			for shelf in last.shelves {
+				if shelf.used > 0 do in_use = true
+			}
+			if in_use do break
+
+			gpu_delete_texture(last.texture)
+			for shelf in last.shelves {
+				delete(shelf.owners)
+			}
+			delete(last.shelves)
+			pop(&pic_tier.pages)
+		}
+		pic_tier.exhausted = false
+	}
+
+	previews.plan_dirty = true
+}
+
 preview_memory :: proc() -> (base, detail: int, base_pages, detail_pages: int) {
 	previews := &state.preview
 	page_bytes := PREVIEW_PAGE_SIZE * PREVIEW_PAGE_SIZE * 4

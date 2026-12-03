@@ -32,6 +32,7 @@ LAYER_MAX :: 8192
 Pass_Info :: struct {
 	texture: ^sdl.GPUTexture,
 	vertex:  ^sdl.GPUBuffer,
+	offset:  u32, // of this pass's instances in vertex
 	view:    [8]f32,
 }
 
@@ -238,16 +239,24 @@ flush_uploads :: proc(renderer: ^Renderer) {
 			size  = u32(renderer.transfer_cap),
 		}
 		renderer.transfer = sdl.CreateGPUTransferBuffer(renderer.device, transfer_info)
+		renderer.transfer_used = 0
+	}
+
+	base := (renderer.transfer_used + 3) &~ 3
+	if renderer.transfer_frame != renderer.frame || base + need > renderer.transfer_cap {
+		base = 0
 	}
 
 	if need > 0 {
 		sched_unit_begin(&renderer.sched, UNIT_STAGE)
 
-		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(renderer.device, renderer.transfer, true))
-		mem.copy(mapped, raw_data(renderer.staging), need)
+		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(renderer.device, renderer.transfer, base == 0))
+		mem.copy(mapped[base:], raw_data(renderer.staging), need)
 		sdl.UnmapGPUTransferBuffer(renderer.device, renderer.transfer)
 
 		sched_unit_end(&renderer.sched, need >> 16)
+		renderer.transfer_used = base + need
+		renderer.transfer_frame = renderer.frame
 	}
 
 	copy_pass := sdl.BeginGPUCopyPass(command_buffer)
@@ -256,7 +265,7 @@ flush_uploads :: proc(renderer: ^Renderer) {
 		if upload.texture != nil {
 			source := sdl.GPUTextureTransferInfo {
 				transfer_buffer = renderer.transfer,
-				offset          = upload.at,
+				offset          = upload.at + u32(base),
 				pixels_per_row  = upload.w,
 				rows_per_layer  = upload.h,
 			}
@@ -271,9 +280,8 @@ flush_uploads :: proc(renderer: ^Renderer) {
 			}
 			sdl.UploadToGPUTexture(copy_pass, source, destination, false)
 		} else {
-			transfer_buffer := renderer.transfer
-			if upload.direct do transfer_buffer = renderer.direct
-			source := sdl.GPUTransferBufferLocation{transfer_buffer, upload.at}
+			source := sdl.GPUTransferBufferLocation{renderer.transfer, upload.at + u32(base)}
+			if upload.direct do source = {renderer.direct, upload.at}
 			destination := sdl.GPUBufferRegion{upload.buffer, upload.buffer_offset, upload.size}
 			sdl.UploadToGPUBuffer(copy_pass, source, destination, upload.cycle)
 		}
@@ -281,7 +289,7 @@ flush_uploads :: proc(renderer: ^Renderer) {
 
 	sdl.EndGPUCopyPass(copy_pass)
 
-	renderer.direct_used = 0
+	renderer.direct_pending = false
 	clear(&renderer.uploads)
 	clear(&renderer.staging)
 }
@@ -468,7 +476,10 @@ gpu_buffer_free :: proc(renderer: ^Renderer, handle: u32) {
 @(private = "file")
 direct_stage :: proc(renderer: ^Renderer, buffer: ^sdl.GPUBuffer, data: rawptr, size: int) -> bool {
 	if renderer.direct_map == nil {
-		if renderer.direct_used > 0 do return false
+		if renderer.direct_pending do return false
+
+		fits := (renderer.direct_used + 3) &~ 3 + size <= renderer.direct_cap
+		if renderer.direct_frame != renderer.frame || !fits do renderer.direct_used = 0
 
 		if renderer.direct == nil || renderer.direct_cap < size {
 			if renderer.direct != nil do sdl.ReleaseGPUTransferBuffer(renderer.device, renderer.direct)
@@ -479,10 +490,12 @@ direct_stage :: proc(renderer: ^Renderer, buffer: ^sdl.GPUBuffer, data: rawptr, 
 				size  = u32(renderer.direct_cap),
 			}
 			renderer.direct = sdl.CreateGPUTransferBuffer(renderer.device, transfer_info)
+			renderer.direct_used = 0
 		}
 
-		renderer.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(renderer.device, renderer.direct, true))
-		renderer.direct_used = 0
+		cycle := renderer.direct_used == 0
+		renderer.direct_map = ([^]u8)(sdl.MapGPUTransferBuffer(renderer.device, renderer.direct, cycle))
+		renderer.direct_frame = renderer.frame
 		if renderer.direct_map == nil do return false
 	}
 
@@ -499,6 +512,7 @@ direct_stage :: proc(renderer: ^Renderer, buffer: ^sdl.GPUBuffer, data: rawptr, 
 		direct = true,
 	}
 	append(&renderer.uploads, upload)
+	renderer.direct_pending = true
 	return true
 }
 
@@ -614,7 +628,7 @@ bind_common :: proc(renderer: ^Renderer, pass: ^sdl.GPURenderPass, w, h: f32, ca
 @(private)
 pass_bind :: proc(renderer: ^Renderer, info: Pass_Info) {
 	if info.vertex != nil {
-		buffer_binding := sdl.GPUBufferBinding{info.vertex, 0}
+		buffer_binding := sdl.GPUBufferBinding{info.vertex, info.offset}
 		sdl.BindGPUVertexBuffers(renderer.pass, 0, &buffer_binding, 1)
 	}
 	renderer.view = info.view
@@ -670,11 +684,22 @@ gpu_pass_begin :: proc(
 ) -> bool {
 	if renderer.pipeline == nil || target.texture == 0 do return false
 
+	// The batch's instances go after those the frame's earlier passes put in the buffer, which
+	// cycles once a frame, not once a pass: SDL keeps every copy a cycle makes for good, and a
+	// frame's passes all hold the copy they drew from until it is submitted.
 	vertex: ^sdl.GPUBuffer
+	offset := 0
 	if instances != nil && size > 0 {
+		offset = (renderer.instances_used + 15) &~ 15
+		if renderer.instances_frame != renderer.frame || offset + size > renderer.instances_cap {
+			offset = 0
+		}
+
 		grow_buffer(renderer, &renderer.instances, &renderer.instances_cap, size, {.VERTEX})
 		instance_bytes := ([^]u8)(instances)[:size]
-		stage_buffer(renderer, renderer.instances, 0, instance_bytes, true)
+		stage_buffer(renderer, renderer.instances, u32(offset), instance_bytes, offset == 0)
+		renderer.instances_used = offset + size
+		renderer.instances_frame = renderer.frame
 		vertex = renderer.instances
 	}
 	flush_uploads(renderer)
@@ -688,6 +713,7 @@ gpu_pass_begin :: proc(
 	info := Pass_Info {
 		texture = target_texture.texture,
 		vertex  = vertex,
+		offset  = u32(offset),
 		view    = {f32(target_texture.w), f32(target_texture.h), 0, 0, camera[0], camera[1], camera[2], camera[3]},
 	}
 	resize(&renderer.pass_stack, 0)
@@ -719,6 +745,7 @@ gpu_draw_buffer :: proc(renderer: ^Renderer, handle: u32, camera: [4]f32, comman
 
 	saved := renderer.pass_info
 	renderer.pass_info.vertex = renderer.buffers[handle]
+	renderer.pass_info.offset = 0
 	renderer.pass_info.view[4] = camera[0]
 	renderer.pass_info.view[5] = camera[1]
 	renderer.pass_info.view[6] = camera[2]
