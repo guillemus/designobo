@@ -115,13 +115,13 @@ create_project :: proc(name: string) -> (project, page: i64) {
 
 copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 	insert_project :: `
-		INSERT INTO projects (name, created_at, updated_at, page)
-		SELECT name || ' copy', ?, ?, 0
+		INSERT INTO projects (name, created_at, updated_at, page, rules)
+		SELECT name || ' copy', ?, ?, 0, rules
 		FROM projects
 		WHERE id = ?`
 	insert_page :: `
-		INSERT INTO pages (project, name, position, cam_x, cam_y, zoom)
-		SELECT ?, name, position, cam_x, cam_y, zoom
+		INSERT INTO pages (project, name, position, cam_x, cam_y, zoom, rules)
+		SELECT ?, name, position, cam_x, cam_y, zoom, rules
 		FROM pages
 		WHERE id = ?`
 

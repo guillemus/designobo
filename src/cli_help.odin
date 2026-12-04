@@ -35,6 +35,8 @@ Build screens from components. Every frame is one: another frame places it by na
 1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you. Work
    on that page, beside what's there; make a new page only when the user asks for one. ls
    lists each frame's tag; html FRAME shows what a component takes (its data-prop layers).
+   Follow the rules ls shows for the project and your page. When the user tells you where
+   something goes or how it's always done, save it as a rule (rules add).
 2. List the pieces the screen needs. Use the project's components for what they cover. Make
    anything that shows up more than once (rows, list items, cards, buttons, tabs) a
    component first, before the screen.
@@ -63,6 +65,8 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 			"new-project",
 			"ls",
 			"pages",
+			"rules",
+			"rules add",
 			"new-frame",
 			"tree",
 			"html",
@@ -211,6 +215,28 @@ again now; remove takes the license off this Mac so another Mac can use it.`,
 		"Adds the page last, or Nth with -at (1 is first), and prints its id.",
 	},
 	{"pages rename", "PAGE NAME", "rename a page", ""},
+	{
+		"rules",
+		"PROJECT",
+		"the rules agents follow in a project and on each of its pages",
+		"ls shows them too, above what they apply to.",
+	},
+	{
+		"rules add",
+		"PROJECT RULE | -page PAGE RULE",
+		"add a rule to a project, or to one page",
+		`Use it when the user tells you where something goes or how it's always done. A rule for
+every page goes on the project; one about a single page's layout goes on that page.
+
+  designobo rules add 3 'Components go on the Main page.'
+  designobo rules add -page 67 'Empty states go last in each row.'`,
+	},
+	{
+		"rules set",
+		"PROJECT [RULES|-] | -page PAGE [RULES|-]",
+		"replace a project's or page's rules",
+		"One rule per line; with - or no RULES it reads stdin. An empty stdin clears them.",
+	},
 	{"theme", "", "list themes and presets; theme show, new, set and use change them", ""},
 	{
 		"theme show",

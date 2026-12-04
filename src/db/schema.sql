@@ -12,7 +12,8 @@ CREATE TABLE projects (
     updated_at INTEGER NOT NULL,
     page INTEGER NOT NULL,
     cover_frame INTEGER,
-    theme INTEGER REFERENCES themes(id)
+    theme INTEGER REFERENCES themes(id),
+    rules TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE pages (
@@ -22,7 +23,8 @@ CREATE TABLE pages (
     position INTEGER NOT NULL,
     cam_x REAL,
     cam_y REAL,
-    zoom REAL
+    zoom REAL,
+    rules TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX pages_project

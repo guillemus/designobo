@@ -1385,7 +1385,11 @@ outside_changes :: proc() -> bool {
 
 	editing_text := dui_typing() || render.state.text_edit.active
 	user_busy :=
-		editing_text || app.change_depth > 0 || platform.state.down || dialog_state.kind != .None
+		editing_text ||
+		app.change_depth > 0 ||
+		platform.state.down ||
+		dialog_state.kind != .None ||
+		rules.editing
 	if user_busy do return false
 
 	app.db_version = data_version

@@ -380,7 +380,8 @@ palette :: proc() {
 	ui := dui_host.ui
 	if !palette_state.open {
 		focus_free := ui.focus == 0 || ui.focus == canvas.id
-		can_open := focus_free && dialog_state.kind == .None && app.screen != .Welcome
+		can_open :=
+			focus_free && dialog_state.kind == .None && !rules.editing && app.screen != .Welcome
 		if !can_open || !take_key(.K, {.Cmd}) {
 			return
 		}

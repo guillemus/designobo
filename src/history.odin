@@ -134,7 +134,8 @@ place_exists :: proc(place: Place) -> bool {
 }
 
 nav_keys :: proc() {
-	overlay_open := dialog_state.kind != .None || palette_state.open || theme_editor.open
+	overlay_open :=
+		dialog_state.kind != .None || palette_state.open || theme_editor.open || rules.editing
 	if overlay_open || app.screen == .Welcome {
 		return
 	}

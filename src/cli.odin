@@ -241,6 +241,10 @@ cli_run :: proc(command: string, raw: []string) -> string {
 			raw = raw[1:]
 		}
 	}
+	if command == "rules" && len(raw) > 0 && (raw[0] == "add" || raw[0] == "set") {
+		command = strings.concatenate({"rules ", raw[0]})
+		raw = raw[1:]
+	}
 	if command == "pages" && len(raw) > 0 {
 		switch raw[0] {
 		case "new", "rename", "move", "delete":
@@ -265,6 +269,9 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "pages rename",
 	     "pages move",
 	     "pages delete",
+	     "rules",
+	     "rules add",
+	     "rules set",
 	     "move",
 	     "new-frame",
 	     "add-image",
@@ -325,6 +332,8 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "pages rename",
 	     "pages move",
 	     "pages delete",
+	     "rules add",
+	     "rules set",
 	     "move",
 	     "resolve",
 	     "new-frame",
@@ -422,6 +431,9 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 		db.rename_page(page.id, name)
 		db.project_touch(project_id)
 		return ""
+
+	case "rules", "rules add", "rules set":
+		return cli_rules(command, args)
 
 	case "pages move":
 		return cli_move_page(args)
@@ -728,8 +740,10 @@ cli_ls :: proc(id: i64) -> string {
 	designs := load_designs(id)
 
 	fmt.printf("project %d %q\n", id, name)
+	cli_ls_rules(db.project_rules(id))
 	for page in db.list_pages(id) {
 		fmt.printf("page %d %q\n", page.id, page.name)
+		cli_ls_rules(db.page_rules(page.id))
 
 		for frame in designs.frames {
 			if frame.page != page.id || !read_design(designs, frame) {

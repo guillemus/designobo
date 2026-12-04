@@ -80,6 +80,7 @@ Rows_Key :: struct {
 Sidebar_Tab :: enum u8 {
 	Pages,
 	Layers,
+	Rules,
 }
 
 Panels :: struct {
@@ -439,6 +440,8 @@ left_panel :: proc() {
 		}
 	case .Pages:
 		pages_list()
+	case .Rules:
+		rules_list()
 	}
 	dui.leave(ui)
 	page_ghost()
@@ -470,8 +473,15 @@ sidebar_head :: proc() {
 @(private = "file")
 sidebar_tab :: proc(tab: Sidebar_Tab) {
 	ui := dui_host.ui
-	name := "Pages"
-	if tab == .Layers do name = "Layers"
+	name: string
+	switch tab {
+	case .Pages:
+		name = "Pages"
+	case .Layers:
+		name = "Layers"
+	case .Rules:
+		name = "Rules"
+	}
 
 	id := dui.make_id(ui, #location(), u64(tab))
 	result := dui.interact(ui, id)

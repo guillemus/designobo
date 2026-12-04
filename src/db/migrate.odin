@@ -20,6 +20,7 @@ migrations := [?]string {
 	THEME_GUIDELINES,
 	STARRED_FONTS,
 	THEME_FAVORITES,
+	RULES,
 }
 
 @(private)
@@ -216,6 +217,12 @@ THEME_FAVORITES :: `
 		theme INTEGER PRIMARY KEY REFERENCES themes(id),
 		position INTEGER NOT NULL
 	);
+`
+
+@(private)
+RULES :: `
+	ALTER TABLE projects ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+	ALTER TABLE pages ADD COLUMN rules TEXT NOT NULL DEFAULT '';
 `
 
 @(private)

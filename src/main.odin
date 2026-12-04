@@ -301,6 +301,7 @@ tick :: proc() {
 		   dialog_state.kind == .None &&
 		   !theme_editor.open &&
 		   !palette_state.open &&
+		   !rules.editing &&
 		   !license_ui.settings {
 			prof.zone("canvas input")
 			canvas_input()
@@ -324,6 +325,7 @@ tick :: proc() {
 
 	take_drops()
 	dialog()
+	rules_editor()
 	settings()
 	palette()
 	draw_toast()
@@ -355,7 +357,10 @@ dev_keys :: proc() {
 }
 
 global_keys :: proc() {
-	if render.state.text_edit.active || dialog_state.kind != .None || theme_editor.open {
+	if render.state.text_edit.active ||
+	   dialog_state.kind != .None ||
+	   theme_editor.open ||
+	   rules.editing {
 		return
 	}
 
