@@ -143,10 +143,22 @@ menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
 
 	picked = -1
 	root->popUpMenuPositioningItem(nil, {NS.Float(point.x), NS.Float(point.y)}, view)
+	resync_modifiers(window)
 	if picked < 0 || picked >= len(menu.items) {
 		return 0
 	}
 	return menu.items[picked].id
+}
+
+// The menu's loop eats modifier releases (the ctrl of a ctrl+click), so SDL would keep ctrl held
+// and turn every later click into a right-click. A flagsChanged with the real state makes SDL
+// release whatever went up.
+@(private = "file")
+resync_modifiers :: proc(window: ^AK.Window) {
+	empty := ns_str("")
+	flags := AK.Event.modifierFlagsStatic()
+	event := AK.Event.keyEventWithType(.FlagsChanged, {}, flags, 0, window->windowNumber(), nil, empty, empty, false, 0)
+	if event != nil do AK.Application_sharedApplication()->postEvent(event, true)
 }
 
 menu_popup_reset :: proc() {
