@@ -176,7 +176,7 @@ inspector :: proc() {
 	title_row(icon, icon_color, name, kind, id)
 
 	if instance, is_instance := node.(^design.Instance); is_instance {
-		component_link(instance.component, frame_key(instance.component))
+		component_link(instance.component, frame_key(instance.component), detach = id)
 	}
 
 	world_box, _ := render.node_world_rect(id)
@@ -613,7 +613,8 @@ drawn_layer :: proc(id: string) {
 
 // A button that opens the component on its page and selects node there, under note if any.
 @(private = "file")
-component_link :: proc(component: i64, node: string, note := "") {
+// component_link goes to a component; detach, an instance's id, adds a button that detaches it.
+component_link :: proc(component: i64, node: string, note := "", detach := "") {
 	box := dui.Box {
 		width = dui.grow(),
 		padding = {left = 12, right = 12, top = 12, bottom = 14},
@@ -625,8 +626,20 @@ component_link :: proc(component: i64, node: string, note := "") {
 		if note != "" {
 			dk_text(note, {variant = .Compact, tone = .Muted, width = dui.grow()})
 		}
-		if dk_button("Go to component", icon = .Component, width = dui.grow(), height = ROW_H) {
-			go_to_component(component, node)
+		if dui.row(dui_host.ui, {width = dui.grow(), gap = 8}) {
+			if dk_button(
+				"Go to component",
+				icon = .Component,
+				width = dui.grow(),
+				height = ROW_H,
+			) {
+				go_to_component(component, node)
+			}
+			if detach != "" && dk_button("Detach", width = dui.grow(), height = ROW_H) {
+				detach_instance(detach)
+				// The button goes with the instance; ⌘Z and the other keys go back to the canvas.
+				dui.focus(dui_host.ui, canvas.id, prevent_scroll = true)
+			}
 		}
 	}
 }

@@ -285,6 +285,7 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "text",
 	     "rename",
 	     "delete",
+	     "detach",
 	     "note",
 	     "title",
 	     "edit-note",
@@ -356,6 +357,7 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "text",
 	     "rename",
 	     "delete",
+	     "detach",
 	     "note",
 	     "title",
 	     "edit-note",
@@ -535,6 +537,8 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 
 	case "delete":
 		return cli_delete(args)
+	case "detach":
+		return cli_detach(args)
 
 	case "theme list",
 	     "theme show",
@@ -721,12 +725,15 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 		)
 	}
 
+	designs := load_designs(project)
+	gone := make([dynamic]i64)
 	frame_list := strings.builder_make()
 	frame_count := 0
-	for frame in load_designs(project).frames {
+	for frame in designs.frames {
 		if frame.page != page.id {
 			continue
 		}
+		append(&gone, frame.id)
 
 		separator := ""
 		if frame_count > 0 do separator = ", "
@@ -737,7 +744,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 
 	if frame_count > 0 && args.flags["force"] != "1" {
 		return fmt.aprintf(
-			"page %d %q has %d frames: %s. pages delete %d -force deletes them with it, and frames on other pages that place them draw without them; move FRAME -page PAGE keeps one",
+			"page %d %q has %d frames: %s. pages delete %d -force deletes them with it, and frames on other pages that place them get their layers instead; move FRAME -page PAGE keeps one",
 			page.id,
 			page.name,
 			frame_count,
@@ -745,6 +752,11 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 			page.id,
 		)
 	}
+
+	detaching: Detaching
+	if err = detach_users(designs, gone[:], &detaching); err != "" do return err
+	move_detached_arrows(detaching)
+	if err = save_designs(designs, detached_frames(detaching), gone[:]); err != "" do return err
 
 	db.delete_page(page.id)
 	db.project_touch(project)
@@ -760,6 +772,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 			strings.to_string(frame_list),
 		)
 	}
+	print_detached(detaching)
 
 	return ""
 }
@@ -1100,11 +1113,13 @@ cli_delete :: proc(args: Cli_Args) -> string {
 		}
 	}
 
+	// What happened is printed once all of it has, so a failure prints only its error.
+	out := strings.builder_make()
 	touched_pages := make([dynamic]i64)
 	for id in frame_ids {
 		_, page := db.frame_place(id) or_continue
 
-		if err := cli_delete_frame(id); err != "" {
+		if err := cli_delete_frame(id, frame_ids[:], &out); err != "" {
 			return err
 		}
 
@@ -1119,10 +1134,13 @@ cli_delete :: proc(args: Cli_Args) -> string {
 		}
 	}
 
+	fmt.print(strings.to_string(out))
 	return ""
 }
 
-cli_delete_frame :: proc(id: i64) -> string {
+// cli_delete_frame deletes frame id and the notes on it, detached in the frames that place it
+// but aren't deleted with it, together. What it did goes to out, or is printed.
+cli_delete_frame :: proc(id: i64, together: []i64 = nil, out: ^strings.Builder = nil) -> string {
 	project_id, _, found := db.frame_place(id)
 	if !found do return fmt.aprintf("no frame %d", id)
 
@@ -1144,6 +1162,18 @@ cli_delete_frame :: proc(id: i64) -> string {
 		}
 	}
 
+	gone := make([dynamic]i64)
+	append(&gone, ..deleted_ids[:])
+	for other in together {
+		if !slice.contains(gone[:], other) do append(&gone, other)
+	}
+
+	detaching: Detaching
+	if err := detach_users(designs, gone[:], &detaching); err != "" {
+		return err
+	}
+	move_detached_arrows(detaching)
+
 	for deleted_id in deleted_ids {
 		db.delete_frame_arrows(deleted_id)
 	}
@@ -1159,18 +1189,29 @@ cli_delete_frame :: proc(id: i64) -> string {
 	name := ""
 	if deleted_frame != nil do name = deleted_frame.name
 
-	if err := save_designs(designs, reparented[:], deleted_ids[:]); err != "" {
+	changed := make([dynamic]^Design)
+	append(&changed, ..reparented[:])
+	append(&changed, ..detached_frames(detaching))
+	if err := save_designs(designs, changed[:], deleted_ids[:], together); err != "" {
 		return err
 	}
 
 	kind := "frame"
 	if deleted_frame != nil do kind = kind_word(deleted_frame)
 
-	fmt.printf("deleted %s %d %q", kind, id, name)
+	printed := strings.builder_make()
+	fmt.sbprintf(&printed, "deleted %s %d %q", kind, id, name)
 	if len(deleted_ids) > 1 {
-		fmt.printf(" and %d notes on it", len(deleted_ids) - 1)
+		fmt.sbprintf(&printed, " and %d notes on it", len(deleted_ids) - 1)
 	}
-	fmt.println()
+	fmt.sbprintln(&printed)
+	strings.write_string(&printed, detached_lines(detaching))
+
+	if out != nil {
+		strings.write_string(out, strings.to_string(printed))
+	} else {
+		fmt.print(strings.to_string(printed))
+	}
 
 	if section_id == 0 do return ""
 
@@ -1184,6 +1225,71 @@ cli_delete_frame :: proc(id: i64) -> string {
 	}
 
 	return board_save(&board)
+}
+
+// cli_detach detaches instances (412-5) into the layers they draw, or a frame (412) wherever it
+// is placed.
+cli_detach :: proc(args: Cli_Args) -> string {
+	if err := cli_need(args, 1, "detach"); err != "" {
+		return err
+	}
+
+	out := strings.builder_make()
+	for part in strings.split(cli_join(args.positional[:]), ",") {
+		id := strings.trim_space(part)
+		if id == "" do continue
+
+		head, dash, _ := strings.partition(id, "-")
+		frame_id, ok := strconv.parse_i64_of_base(head, 10)
+		if !ok {
+			return fmt.aprintf("%q is not an id: give an instance (412-5) or a frame (412)", id)
+		}
+
+		designs, frame, err := designs_of_frame(frame_id)
+		if err != "" do return err
+
+		detaching: Detaching
+		if dash == "" {
+			err = detach_users(designs, {frame_id}, &detaching)
+		} else {
+			instance, found := design.instance_of(frame.doc, id)
+			if !found {
+				return fmt.aprintf(
+					"%s is not an instance in frame %d (tree %d lists its layers)",
+					id,
+					frame_id,
+					frame_id,
+				)
+			}
+			fmt.sbprintf(
+				&out,
+				"detached %s <%s> in frame %d %q\n",
+				id,
+				instance.tag,
+				frame.id,
+				short_name(frame.name),
+			)
+			err = detach_in(designs, frame, id, &detaching)
+		}
+		if err != "" do return err
+
+		if dash == "" {
+			if len(detaching.frames) == 0 {
+				return fmt.aprintf(
+					"frame %d %q isn't placed anywhere",
+					frame.id,
+					short_name(frame.name),
+				)
+			}
+			strings.write_string(&out, detached_lines(detaching))
+		}
+
+		move_detached_arrows(detaching)
+		if err = save_designs(designs, detached_frames(detaching)); err != "" do return err
+	}
+
+	fmt.print(strings.to_string(out))
+	return ""
 }
 
 cli_move :: proc(args: Cli_Args) -> string {

@@ -33,11 +33,12 @@ CREATE INDEX pages_project
     ON pages (project, position);
 
 -- html is the frame's design, its layer ids "<frame id>-<n>"; new layers are numbered from
--- next_id, so ids are never reused. kind is design, note (text on the board, not a component)
--- or section (a heading over a group, drawn behind it); parent is the frame it moves with: a
--- caption's frame, or a frame's section.
+-- next_id, so ids are never reused, nor frame ids, which instances (of="<frame id>-0"), arrows
+-- and undo name. kind is design, note (text on the board, not a component) or section (a
+-- heading over a group, drawn behind it); parent is the frame it moves with: a caption's frame,
+-- or a frame's section.
 CREATE TABLE frames (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     page INTEGER NOT NULL REFERENCES pages(id),
     name TEXT NOT NULL,
     x REAL NOT NULL,
@@ -77,10 +78,10 @@ CREATE TABLE prefs (
 
 -- Arrows between frames on a page, edge to edge. to_node is '' but for a pointer, which ends on
 -- that layer. A side is '' to route on its own. color is ink, red (a failure) or yellow
--- (waiting); heads end, start, both, none or dot. They outlive a deleted frame, for undo, and
--- draw only while both ends do.
+-- (waiting); heads end, start, both, none or dot. Deleting a frame deletes its arrows; they
+-- draw only while both ends exist. Ids are never reused: undo puts arrows back by id.
 CREATE TABLE arrows (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     page INTEGER NOT NULL REFERENCES pages(id),
     from_frame INTEGER NOT NULL,
     from_side TEXT NOT NULL,

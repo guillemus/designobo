@@ -22,6 +22,8 @@ migrations := [?]string {
 	THEME_FAVORITES,
 	RULES,
 	DESCRIPTIONS,
+	FRAME_IDS_KEPT,
+	ARROW_IDS_KEPT,
 }
 
 @(private)
@@ -230,6 +232,58 @@ RULES :: `
 DESCRIPTIONS :: `
 	ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT '';
 	ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT '';
+`
+
+// Frame ids are never reused: a deleted frame's id would make the instances, arrows and undo
+// that name it point at another frame.
+@(private)
+FRAME_IDS_KEPT :: `
+	CREATE TABLE frames_new (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		page INTEGER NOT NULL REFERENCES pages(id),
+		name TEXT NOT NULL,
+		x REAL NOT NULL,
+		y REAL NOT NULL,
+		position INTEGER NOT NULL,
+		html TEXT NOT NULL,
+		next_id INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		rev INTEGER NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'design',
+		parent INTEGER
+	);
+	INSERT INTO frames_new (id, page, name, x, y, position, html, next_id, updated_at, rev, kind, parent)
+	SELECT id, page, name, x, y, position, html, next_id, updated_at, rev, kind, parent
+	FROM frames;
+	DROP TABLE frames;
+	ALTER TABLE frames_new RENAME TO frames;
+	CREATE INDEX frames_list
+		ON frames (page, position, id, name, x, y, rev, next_id, kind, parent);
+`
+
+// Arrow ids are never reused either: undo puts arrows back by id, over any that took it.
+@(private)
+ARROW_IDS_KEPT :: `
+	CREATE TABLE arrows_new (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		page INTEGER NOT NULL REFERENCES pages(id),
+		from_frame INTEGER NOT NULL,
+		from_side TEXT NOT NULL,
+		to_frame INTEGER NOT NULL,
+		to_node TEXT NOT NULL,
+		to_side TEXT NOT NULL,
+		label TEXT NOT NULL,
+		color TEXT NOT NULL,
+		dashed INTEGER NOT NULL,
+		heads TEXT NOT NULL
+	);
+	INSERT INTO arrows_new (id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
+	SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
+	FROM arrows;
+	DROP TABLE arrows;
+	ALTER TABLE arrows_new RENAME TO arrows;
+	CREATE INDEX arrows_page
+		ON arrows (page);
 `
 
 @(private)

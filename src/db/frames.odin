@@ -65,6 +65,32 @@ frames_placing :: proc(
 	return ids
 }
 
+// each_frame_html calls visit with the id and stored HTML of each frame of project that holds
+// text, the HTML only valid during the call: one pass over the project, however much it holds.
+each_frame_html :: proc(
+	project: i64,
+	text: string,
+	data: rawptr,
+	visit: proc(data: rawptr, id: i64, html: string),
+) {
+	query :: `
+		SELECT f.id, f.html
+		FROM frames f
+		JOIN pages g ON g.id = f.page
+		WHERE g.project = ? AND instr(f.html, ?) > 0`
+
+	stmt := prepare(query, project, text)
+	defer sqlite3_finalize(stmt)
+
+	for sqlite3_step(stmt) == SQLITE_ROW {
+		html := sqlite3_column_text(stmt, 1)
+		byte_count := sqlite3_column_bytes(stmt, 1)
+		if html == nil do continue
+
+		visit(data, col_int(stmt, 0), string(html[:byte_count]))
+	}
+}
+
 frame_html :: proc(id: i64, allocator := context.allocator) -> (string, bool) {
 	query :: `
 		SELECT html

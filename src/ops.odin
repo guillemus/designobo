@@ -268,7 +268,22 @@ delete_selection :: proc() {
 
 	tx_begin()
 
-	for &group in group_by_frame(app.selection[:]) {
+	groups := group_by_frame(app.selection[:])
+	gone := make([dynamic]i64, tick_alloc())
+	for group in groups {
+		if !group.whole do continue
+
+		append(&gone, group.frame)
+		for other in app.frames {
+			if is_note(other) && other.parent == group.frame do append(&gone, other.id)
+		}
+	}
+	if !detach_deleted(gone[:]) {
+		tx_commit()
+		return
+	}
+
+	for &group in groups {
 		if group.whole {
 			captions := make([dynamic]i64, tick_alloc())
 			for other in app.frames {
@@ -294,6 +309,46 @@ delete_selection :: proc() {
 	}
 
 	clear_selection()
+	tx_commit()
+}
+
+// detach_deleted detaches the frames the open change deletes in the frames that place them and
+// stay, as part of it.
+detach_deleted :: proc(gone: []i64) -> bool {
+	if len(gone) == 0 do return true
+
+	context.allocator = design_alloc()
+	detaching: Detaching
+	if err := detach_users(app.designs, gone, &detaching); err != "" {
+		toast(tprintf("Can't delete: %s", err))
+		return false
+	}
+
+	for frame in detaching.frames {
+		tx_touch(frame.id)
+	}
+	detached_frames(detaching)
+
+	tx_detached(detaching.moved)
+
+	return true
+}
+
+// detach_instance puts the layers an instance draws in its place, as one undoable change.
+detach_instance :: proc(instance_id: string) {
+	tx_begin()
+
+	if frame := editing(frame_of_node(instance_id)); frame != nil {
+		context.allocator = design_alloc()
+		detaching: Detaching
+		if err := detach_in(app.designs, frame, instance_id, &detaching); err != "" {
+			toast(err)
+		} else {
+			detached_frames(detaching)
+			tx_detached(detaching.moved)
+		}
+	}
+
 	tx_commit()
 }
 

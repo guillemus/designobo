@@ -76,6 +76,28 @@ insert_arrow :: proc(arrow: Arrow) -> i64 {
 	)
 }
 
+// put_arrow writes arrow with its id, as it was before a change undone.
+put_arrow :: proc(arrow: Arrow) {
+	query :: `
+		INSERT OR REPLACE INTO arrows (id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	exec(
+		query,
+		arrow.id,
+		arrow.page,
+		arrow.from_frame,
+		arrow.from_side,
+		arrow.to_frame,
+		arrow.to_node,
+		arrow.to_side,
+		arrow.label,
+		arrow.color,
+		arrow.dashed,
+		arrow.heads,
+	)
+}
+
 update_arrow :: proc(arrow: Arrow) {
 	query :: `
 		UPDATE arrows

@@ -13,4 +13,4 @@ cli write $other '<div style="background:#f0f;padding:10px"><p style="margin:0">
 steps idle
 let layers = steps layers | between '^\d+-0 "Host"' '^\d+-0 "Other"'
 expect-not $layers "I am Other" "an instance of a deleted component draws the unrelated frame that took its id"
-expect-not $layers "I am Fresh" "an instance of a deleted component still draws its old layers"
+expect $layers "I am Fresh" "deleting a component didn't leave its layers where it was placed"

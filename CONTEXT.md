@@ -36,8 +36,16 @@ _Avoid_: Symbol, widget
 
 **Instance**:
 A layer that places a component. **Expanding** a design replaces each instance with the
-component's layers, for drawing only; expanded designs are never stored.
+component's layers, for drawing only; expanded designs are never stored. An instance never
+points at nothing: deleting a component, or moving it to another project, **detaches** it
+wherever it's placed.
 _Avoid_: Copy, reference
+
+**Detach**:
+Writing an instance's component layers into the design in its place, with its props and slot
+content, so it draws the same but no longer follows the component. Instances inside stay
+instances.
+_Avoid_: Inline, unlink, flatten
 
 **Board**:
 A page laid out to show screens to someone: designs plus notes, sections and arrows. The agent
@@ -56,7 +64,8 @@ Frames that aren't designs and only explain them:
 
 **Arrow**:
 A connector between two frames on the same page, edge to edge. Has a label, a color (ink, red
-for a failure, yellow for waiting), dash and heads. Outlives a deleted frame for undo, but draws only while both ends exist.
+for a failure, yellow for waiting), dash and heads. Deleting a frame deletes its arrows (undo
+brings them back); they draw only while both ends exist.
 _Avoid_: Link, connector
 
 **Mirror**:

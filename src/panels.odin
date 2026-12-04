@@ -802,6 +802,57 @@ page_row :: proc(listed_page: db.Page, dragging: bool) -> i32 {
 }
 
 @(private = "file")
+page_frame_ids :: proc(page_id: i64) -> []i64 {
+	ids := make([dynamic]i64, tick_alloc())
+	if app.designs == nil do return ids[:]
+
+	for frame in app.designs.frames {
+		if frame.page == page_id do append(&ids, frame.id)
+	}
+
+	return ids[:]
+}
+
+// delete_page deletes a page and its frames, detached in the frames on other pages that place
+// them. It can't be undone.
+delete_page :: proc(page_id: i64) {
+	end_text_edit()
+	outside_refresh()
+
+	gone := page_frame_ids(page_id)
+	detaching: Detaching
+	{
+		context.allocator = design_alloc()
+		if err := detach_users(app.designs, gone, &detaching); err != "" {
+			toast(tprintf("Can't delete the page: %s", err))
+			return
+		}
+	}
+
+	db.begin()
+	save_err: string
+	{
+		context.allocator = design_alloc()
+		move_detached_arrows(detaching)
+		save_err = save_designs(app.designs, detached_frames(detaching), gone)
+	}
+	if save_err != "" {
+		db.rollback()
+		toast(tprintf("Can't delete the page: %s", save_err))
+		load_project_designs(app.project.id)
+		return
+	}
+
+	db.delete_page(page_id)
+	db.project_touch(app.project.id)
+	db.commit()
+
+	reload_pages(app.project.id)
+	clear_history()
+	load_project_designs(app.project.id)
+	open_page(app.pages[0].id)
+}
+
 page_menu_items :: proc(listed_page: db.Page) {
 	if dui.menu_item(dui_host.ui, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
 		panels.page_renaming = listed_page.id
@@ -817,14 +868,8 @@ page_menu_items :: proc(listed_page: db.Page) {
 		if len(app.pages) <= 1 {
 			toast("A project keeps at least one page")
 		} else {
-			db.begin()
-			db.delete_page(listed_page.id)
-			db.project_touch(app.project.id)
-			db.commit()
-			reload_pages(app.project.id)
-			clear_history()
-			load_project_designs(app.project.id)
-			open_page(app.pages[0].id)
+			users := len(users_of(app.designs, page_frame_ids(listed_page.id)))
+			open_dialog(.Delete_Page, listed_page.id, listed_page.name, users)
 		}
 	}
 }

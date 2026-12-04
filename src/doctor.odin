@@ -62,6 +62,21 @@ cli_doctor :: proc(raw: []string) -> int {
 				continue
 			}
 
+			for visited in design.all_nodes(frame.doc.root) {
+				instance := visited.node.(^design.Instance) or_continue
+				if instance.at == {} || find_design(designs, instance.component) != nil do continue
+
+				problem(
+					&problems,
+					"frame %d %q: instance %s <%s> places frame %d, which isn't in the project; delete it, or write the layers it should draw",
+					frame.id,
+					short_name(frame.name),
+					instance.id,
+					instance.tag,
+					instance.component,
+				)
+			}
+
 			size := design.frame_size(frame.doc)
 			if !finite(size.w) || !finite(size.h) || size.w < 0 || size.h < 0 {
 				problem(

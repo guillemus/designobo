@@ -16,6 +16,7 @@ import "core:mem/virtual"
 import "core:net"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import "libs:dui"
 
@@ -361,11 +362,15 @@ Clip_Frame :: struct {
 }
 
 Clip :: struct {
-	arena:  virtual.Arena,
-	text:   string,
-	page:   i64,
-	frames: [dynamic]Clip_Frame,
-	pastes: int,
+	arena:   virtual.Arena,
+	text:    string,
+	project: i64,
+	page:    i64,
+	frames:  [dynamic]Clip_Frame,
+	// cut are frames cut while other frames place them, left where they are until a paste
+	// moves them, so what places them keeps doing so.
+	cut:     [dynamic]i64,
+	pastes:  int,
 }
 
 clipboard: Clip
@@ -399,6 +404,8 @@ copy_selection :: proc() -> [dynamic]i64 {
 
 	clip_alloc := arena.reset(&clipboard.arena)
 	clipboard.frames = make([dynamic]Clip_Frame, clip_alloc)
+	clipboard.cut = make([dynamic]i64, clip_alloc)
+	clipboard.project = app.project.id
 	clipboard.page = app.page
 	clipboard.pastes = 0
 
@@ -567,11 +574,42 @@ draw_copied :: proc() {
 	}
 }
 
+// cut_selection copies the selection and deletes it, but for frames other frames place: those
+// stay until a paste moves them.
 cut_selection :: proc() {
 	if len(app.selection) == 0 do return
 
-	copy_selection()
-	delete_selection()
+	cut := copy_selection()
+	users := users_of(app.designs, cut[:])
+	for id in cut {
+		for user in users {
+			if slice.contains(placed_files(user), id) {
+				append(&clipboard.cut, id)
+				break
+			}
+		}
+	}
+
+	if len(clipboard.cut) > 0 {
+		kept := make([dynamic]string, tick_alloc())
+		for id in app.selection {
+			if !slice.contains(clipboard.cut[:], frame_of_node(id)) do append(&kept, id)
+		}
+		select_only(..kept[:])
+
+		frame := find_design(app.designs, clipboard.cut[0])
+		toast(tprintf("%s is placed in other frames, so it moves when you paste", frame.name))
+	}
+
+	if len(app.selection) > 0 do delete_selection()
+}
+
+// placed_files are the frames frame id places.
+placed_files :: proc(id: i64) -> []i64 {
+	frame := find_design(app.designs, id)
+	if frame == nil || !read_design(app.designs, frame) do return nil
+
+	return design.uses(frame.doc)[:]
 }
 
 paste :: proc() {
@@ -617,7 +655,43 @@ paste_images :: proc(items: []Image_In) {
 	place_images(items, at, at_pointer)
 }
 
+// paste_frames pastes the copied frames as new frames, placing each other as the originals did.
+// A frame cut while placed moves instead, keeping its id. From another project, instances of
+// frames left there are detached; moving a frame out of one asks first, as it detaches it there.
 paste_frames :: proc() {
+	elsewhere := clipboard.project != app.project.id
+	if elsewhere && len(cut_frames()) > 0 {
+		moving := cut_frames()
+		source := new_designs(clipboard.project)
+		names := make([dynamic]string, tick_alloc())
+		for clip_frame in clipboard.frames {
+			if slice.contains(moving, clip_frame.id) do append(&names, clip_frame.name)
+		}
+		users := len(users_of(source, moving))
+		open_dialog(
+			.Move_Frames,
+			clipboard.project,
+			strings.join(names[:], ", ", tick_alloc()),
+			users,
+		)
+		return
+	}
+
+	paste_clip()
+}
+
+// cut_frames are the frames cut while placed that still exist, to move.
+cut_frames :: proc() -> []i64 {
+	ids := make([dynamic]i64, tick_alloc())
+	for id in clipboard.cut {
+		project, _, found := db.frame_place(id)
+		if found && project == clipboard.project do append(&ids, id)
+	}
+
+	return ids[:]
+}
+
+paste_clip :: proc() {
 	min_x := max(f64)
 	min_y := max(f64)
 	max_x := -max(f64)
@@ -661,11 +735,30 @@ paste_frames :: proc() {
 
 	end_text_edit()
 
+	elsewhere := clipboard.project != app.project.id
+	moving := cut_frames()
+	clear(&clipboard.cut)
+	if elsewhere && len(moving) > 0 {
+		if err := move_from_project(clipboard.project, moving, offset_x, offset_y); err != "" {
+			toast(tprintf("Can't move: %s", err))
+			return
+		}
+	}
+
 	picked := make([dynamic]string, tick_alloc())
+	copies := make(map[i64]i64, allocator = tick_alloc())
+	made := make([dynamic]^Design, tick_alloc())
 	tx_begin()
 
 	for clip_frame in clipboard.frames {
 		context.allocator = design_alloc()
+
+		if slice.contains(moving, clip_frame.id) {
+			if !elsewhere do move_to_page(clip_frame.id, app.page, clip_frame.x + offset_x, clip_frame.y + offset_y)
+			copies[clip_frame.id] = clip_frame.id
+			append(&picked, frame_key(clip_frame.id))
+			continue
+		}
 
 		doc: Maybe(design.Document)
 		original := find_design(app.designs, clip_frame.id)
@@ -692,9 +785,164 @@ paste_frames :: proc() {
 		}
 
 		tx_made(frame.id)
+		copies[clip_frame.id] = frame.id
+		append(&made, frame)
 		append(&picked, frame_key(frame.id))
+	}
+
+	if err := place_copies(made[:], copies, elsewhere); err != "" {
+		toast(err)
 	}
 
 	tx_commit()
 	if len(picked) > 0 do select_only(..picked[:])
+}
+
+// place_copies makes pasted frames place the copies pasted with them, as the originals placed
+// each other. Pasted from another project, they get the layers of the frames left there.
+place_copies :: proc(made: []^Design, copies: map[i64]i64, elsewhere: bool) -> string {
+	context.allocator = design_alloc()
+
+	for frame in made {
+		if !read_design(app.designs, frame) do continue
+
+		renumbered := false
+		for file in design.uses(frame.doc) {
+			if new_file, ok := copies[file]; ok && new_file != file do renumbered = true
+		}
+		if !renumbered do continue
+
+		doc, err := design.with_file_id(frame.doc, frame.id, copies)
+		if err != "" do return err
+
+		frame.doc = doc
+		frame.edited = true
+	}
+
+	if !elsewhere do return ""
+
+	source := load_designs(clipboard.project)
+	for frame in made {
+		if !read_design(app.designs, frame) do continue
+
+		for _ in 0 ..< design.MAX_NODES {
+			instance_id, found := foreign_instance(app.designs, frame.doc)
+			if !found do break
+
+			detached, err := design.detach(frame.doc, instance_id, &source.library)
+			if err != "" {
+				return fmt.aprintf("frame %q: detaching %s: %s", frame.name, instance_id, err)
+			}
+			frame.doc = detached.doc
+			frame.edited = true
+		}
+	}
+
+	return ""
+}
+
+// foreign_instance is an instance in doc of a frame that isn't in designs' project.
+foreign_instance :: proc(designs: ^Designs, doc: design.Document) -> (string, bool) {
+	for visited in design.all_nodes(doc.root) {
+		instance, ok := visited.node.(^design.Instance)
+		if ok && instance.at != {} && find_design(designs, instance.component) == nil {
+			return instance.id, true
+		}
+	}
+
+	return "", false
+}
+
+// move_to_page moves frame id and the notes on it to page, at x,y, in the open change.
+move_to_page :: proc(id: i64, page: i64, x, y: f64) {
+	frame := find_design(app.designs, id)
+	if frame == nil do return
+
+	position: i64 = 0
+	for other in app.designs.frames {
+		if other.page == page && other.id != id do position = max(position, other.position + 1)
+	}
+
+	dx := x - frame.x
+	dy := y - frame.y
+	for other in app.designs.frames {
+		if other.id != id && other.parent != id do continue
+
+		tx_touch(other.id)
+		other.x += dx
+		other.y += dy
+		if other.page != page {
+			other.page = page
+			other.position = position
+			position += 1
+		}
+	}
+}
+
+// move_from_project moves frames ids of project from, and the notes on them, to the page open
+// at an offset. The frames there that place them, and their own instances of frames left
+// there, are detached. It can't be undone.
+move_from_project :: proc(from: i64, ids: []i64, offset_x, offset_y: f64) -> string {
+	context.allocator = design_alloc()
+	source := load_designs(from)
+
+	moving := make([dynamic]^Design, tick_alloc())
+	for frame in source.frames {
+		if slice.contains(ids, frame.id) || slice.contains(ids, frame.parent) {
+			append(&moving, frame)
+		}
+	}
+
+	staying := make([dynamic]i64, tick_alloc())
+	for frame in source.frames {
+		if !slice.contains(moving[:], frame) do append(&staying, frame.id)
+	}
+
+	detaching: Detaching
+	if err := detach_users(source, ids, &detaching); err != "" do return err
+	for frame in moving {
+		if !read_design(source, frame) do continue
+
+		for _ in 0 ..< design.MAX_NODES {
+			doc := detaching.docs[frame.id] or_else frame.doc
+			instance_id, found := placed_instance(doc, staying[:])
+			if !found do break
+
+			if err := detach_in(source, frame, instance_id, &detaching); err != "" do return err
+		}
+	}
+
+	position: i64 = 0
+	for frame in app.designs.frames {
+		if frame.page == app.page do position = max(position, frame.position + 1)
+	}
+
+	db.begin()
+	move_detached_arrows(detaching)
+
+	changed := make([dynamic]^Design, tick_alloc())
+	append(&changed, ..detached_frames(detaching))
+	moving_ids := make([dynamic]i64, tick_alloc())
+	for frame in moving {
+		db.delete_frame_arrows(frame.id)
+		frame.page = app.page
+		frame.x += offset_x
+		frame.y += offset_y
+		frame.position = position
+		position += 1
+		append(&moving_ids, frame.id)
+		if !slice.contains(changed[:], frame) do append(&changed, frame)
+	}
+
+	if err := save_designs(source, changed[:], deleted_next = moving_ids[:]); err != "" {
+		db.rollback()
+		load_project_designs(app.project.id)
+		return err
+	}
+	db.project_touch(app.project.id)
+	db.commit()
+
+	load_project_designs(app.project.id)
+	page_frames()
+	return ""
 }

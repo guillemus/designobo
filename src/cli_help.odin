@@ -84,6 +84,7 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 			"fit",
 			"move",
 			"delete",
+			"detach",
 			"screenshot",
 			"theme",
 			"mode",
@@ -320,7 +321,8 @@ example:
 		"PAGE [-force]",
 		"delete a page",
 		`A page with frames is only deleted with -force, and its frames go with it: move FRAME -page
-PAGE first keeps one. A project keeps at least one page.`,
+PAGE first keeps one. Frames on other pages that place them get their layers instead
+(detach). A project keeps at least one page.`,
 	},
 	{
 		"new-frame",
@@ -388,12 +390,23 @@ example:
 		"ID[,ID...]",
 		"delete anything: a frame, view, note, section, finding, or a layer",
 		`A plain id (412) deletes that thing from the page; a layer id (412-5) deletes the layer from
-its frame. Frames that place a deleted frame as a component draw without it.
-Its caption, markers and arrows go with it; a section's frames stay.
+its frame. Frames that place a deleted frame get its layers instead (detach), and it prints
+each one. Its caption, markers and arrows go with it; a section's frames stay.
 Arrows have their own numbers: delete them with delete-arrow.
 
 example:
   designobo delete 412,415,388-7`,
+	},
+	{
+		"detach",
+		"ID[,ID...]",
+		"turn instances into the layers they draw",
+		`An instance id (412-5) puts its component's layers in its place, with its props and slot
+content, drawing as before; the root keeps the id. A frame id (412) does it to every instance
+of that frame in the project. Instances inside stay instances.
+
+example:
+  designobo detach 412-5`,
 	},
 	{
 		"move",

@@ -467,7 +467,18 @@ new_design :: proc(
 }
 
 // save_designs stores the changed designs and rows, and deletes the frames gone.
-save_designs :: proc(designs: ^Designs, changed: []^Design, gone: []i64 = nil) -> string {
+// deleted_next are frames the same command deletes after, which may still place gone.
+save_designs :: proc(
+	designs: ^Designs,
+	changed: []^Design,
+	gone: []i64 = nil,
+	deleted_next: []i64 = nil,
+) -> string {
+	all_gone := make([dynamic]i64, context.temp_allocator)
+	append(&all_gone, ..gone)
+	append(&all_gone, ..deleted_next)
+	if err := dangling(designs, changed, all_gone[:]); err != "" do return err
+
 	for frame in changed {
 		frame.name = design.cap_name(frame.name)
 		if !frame.edited do continue
@@ -643,7 +654,10 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 		copied := copies.frames[i]
 		if !read_design(originals, original) {
 			load_stored(original)
-			copied.stored = original.stored
+			copied.stored = {
+				html    = design.move_ids(original.stored.html, copied.id, copied_ids),
+				next_id = original.stored.next_id,
+			}
 			copied.edited = false
 			continue
 		}

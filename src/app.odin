@@ -97,11 +97,16 @@ Snap :: struct {
 }
 
 Change :: struct {
-	page:      i64,
-	before:    [dynamic]Snap,
-	after:     [dynamic]Snap,
-	selection: [dynamic]string,
-	arena:     ^virtual.Arena,
+	page:          i64,
+	before:        [dynamic]Snap,
+	after:         [dynamic]Snap,
+	// The arrows the change deleted or moved, as they were and became; one deleted isn't after.
+	arrows_before: [dynamic]db.Arrow,
+	arrows_after:  [dynamic]db.Arrow,
+	// detached are the layer ids detaching gave, by frame, for the arrows into them.
+	detached:      map[i64][dynamic]map[string]string,
+	selection:     [dynamic]string,
+	arena:         ^virtual.Arena,
 }
 
 tprintf :: proc(format: string, args: ..any) -> string {
@@ -1058,6 +1063,25 @@ tx_touch :: proc(id: i64) {
 	append(&app.open_change.before, snap_of(&app.open_change, id))
 }
 
+// Remembers the layer ids detaching gave in the open change, for the arrows into them.
+tx_detached :: proc(moved: map[i64][dynamic]map[string]string) {
+	change := &app.open_change
+	context.allocator = virtual.arena_allocator(change.arena)
+
+	if change.detached == nil do change.detached = make(map[i64][dynamic]map[string]string)
+	for frame_id, moves in moved {
+		kept := make([dynamic]map[string]string)
+		for ids in moves {
+			copied := make(map[string]string)
+			for old, new_id in ids {
+				copied[strings.clone(old)] = strings.clone(new_id)
+			}
+			append(&kept, copied)
+		}
+		change.detached[frame_id] = kept
+	}
+}
+
 // Remembers that the open change made frame id.
 tx_made :: proc(id: i64) {
 	append(&app.open_change.before, Snap{id = id})
@@ -1122,6 +1146,7 @@ tx_commit :: proc() {
 				frame.x != snap.x ||
 				frame.y != snap.y ||
 				frame.position != snap.position ||
+				frame.page != snap.page ||
 				frame.parent != snap.parent
 			differs = frame.edited || !snap.exists || frame.name != snap.name || moved
 		}
@@ -1171,6 +1196,7 @@ tx_commit :: proc() {
 		context.allocator = design_alloc()
 		save_err = save_designs(designs, changed[:], gone[:])
 	}
+	if save_err == "" do change_arrows(&app.open_change, gone[:])
 	db.commit()
 
 	if save_err != "" {
@@ -1237,8 +1263,60 @@ clear_history :: proc() {
 	clear(&app.redo)
 }
 
-// Puts the frames of snaps back as they were.
-apply_snaps :: proc(snaps: []Snap, current: []Snap = nil) -> bool {
+// change_arrows deletes the arrows of the frames gone and points the ones into detached layers
+// at the layers they became, keeping them as they were and became for undo.
+change_arrows :: proc(change: ^Change, gone: []i64) {
+	if len(gone) == 0 && len(change.detached) == 0 do return
+
+	context.allocator = virtual.arena_allocator(change.arena)
+
+	pages := make([dynamic]i64, tick_alloc())
+	for snap in change.before {
+		if snap.exists && !slice.contains(pages[:], snap.page) do append(&pages, snap.page)
+	}
+
+	for page in pages {
+		for arrow in db.list_arrows(page) {
+			if slice.contains(gone, arrow.from_frame) || slice.contains(gone, arrow.to_frame) {
+				append(&change.arrows_before, arrow)
+				db.delete_arrow(arrow.id)
+				continue
+			}
+
+			moved := arrow
+			for ids in change.detached[arrow.to_frame] {
+				moved.to_node, _ = design.detached_id(ids, moved.to_node)
+			}
+			if moved.to_node != arrow.to_node {
+				append(&change.arrows_before, arrow)
+				append(&change.arrows_after, moved)
+				db.update_arrow(moved)
+			}
+		}
+	}
+}
+
+// put_arrows makes the arrows of current what they are in arrows.
+put_arrows :: proc(arrows, current: []db.Arrow) {
+	outer: for arrow in current {
+		for kept in arrows {
+			if kept.id == arrow.id do continue outer
+		}
+		db.delete_arrow(arrow.id)
+	}
+
+	for arrow in arrows {
+		db.put_arrow(arrow)
+	}
+}
+
+// Puts the frames of snaps back as they were, and arrows.
+apply_snaps :: proc(
+	snaps: []Snap,
+	current: []Snap = nil,
+	arrows: []db.Arrow = nil,
+	current_arrows: []db.Arrow = nil,
+) -> bool {
 	context.allocator = design_alloc()
 	designs := app.designs
 	files := make(map[i64]bool, allocator = tick_alloc())
@@ -1286,6 +1364,8 @@ apply_snaps :: proc(snaps: []Snap, current: []Snap = nil) -> bool {
 		snap.rev = frame.rev
 	}
 
+	put_arrows(arrows, current_arrows)
+
 	db.project_touch(app.project.id)
 	db.commit()
 	after_change(files)
@@ -1308,7 +1388,12 @@ undo :: proc() {
 		open_page(change.page)
 	}
 
-	if !apply_snaps(change.before[:], change.after[:]) {
+	if !apply_snaps(
+		change.before[:],
+		change.after[:],
+		change.arrows_before[:],
+		change.arrows_after[:],
+	) {
 		history_clash(&change, "undone")
 		return
 	}
@@ -1335,7 +1420,12 @@ redo :: proc() {
 		open_page(change.page)
 	}
 
-	if !apply_snaps(change.after[:], change.before[:]) {
+	if !apply_snaps(
+		change.after[:],
+		change.before[:],
+		change.arrows_after[:],
+		change.arrows_before[:],
+	) {
 		history_clash(&change, "redone")
 		return
 	}
