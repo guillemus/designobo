@@ -199,11 +199,23 @@ rules_editor :: proc() {
 		}
 
 		if dui.column(ui, {width = dui.grow(), padding = {left = 10}}) {
-			dui.gap(ui, 10)
-			_ = dk_text(RULES_HELP[rules.tab], {size = 13, tone = .Secondary, width = dui.grow()})
-
-			dui.gap(ui, 16)
 			scope := rules.tab
+			dui.gap(ui, 16)
+			about, about_done := dk_field(
+				rules.about[scope],
+				{
+					name = tprintf("about-%v", scope),
+					label = tprintf("%s description", RULES_TITLE[scope]),
+					placeholder = ABOUT_HINT[scope],
+					look = about_field_look(),
+				},
+			)
+			if about_done do about_save(scope, about)
+
+			dui.gap(ui, 20)
+			_ = dk_text(RULES_HELP[scope], {size = 13, tone = .Secondary, width = dui.grow()})
+
+			dui.gap(ui, 12)
 			typed, done := dk_field(
 				rules.text[scope],
 				{
