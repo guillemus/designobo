@@ -4,6 +4,7 @@ import "app:db"
 import "app:look"
 import "app:theme"
 import "core:strings"
+import "core:unicode/utf8"
 import "libs:dui"
 
 // The Rules tab: what agents follow in this project and on this page, edited in a modal.
@@ -18,6 +19,8 @@ Rules :: struct {
 	version:       i64,
 	text:          [Rules_Scope]string,
 	text_mem:      [Rules_Scope]Swap,
+	about:         [Rules_Scope]string,
+	about_mem:     [Rules_Scope]Swap,
 	editing:       bool,
 	tab:           Rules_Scope,
 	opened:        u64,
@@ -47,6 +50,12 @@ RULES_HELP := [Rules_Scope]string {
 }
 
 @(private = "file")
+ABOUT_HINT := [Rules_Scope]string {
+	.Project = "What goes in this project, in one line",
+	.Page    = "What goes on this page, in one line",
+}
+
+@(private = "file")
 RULES_TITLE := [Rules_Scope]string {
 	.Project = "Project",
 	.Page    = "This page",
@@ -66,6 +75,11 @@ rules_load :: proc() {
 	rules.version = app.db_version
 	rules.text[.Project] = db.project_rules(app.project.id, swap(&rules.text_mem[.Project]))
 	rules.text[.Page] = db.page_rules(app.page, swap(&rules.text_mem[.Page]))
+	rules.about[.Project] = db.project_description(
+		app.project.id,
+		swap(&rules.about_mem[.Project]),
+	)
+	rules.about[.Page] = db.page_description(app.page, swap(&rules.about_mem[.Page]))
 }
 
 rules_list :: proc() {
@@ -236,6 +250,15 @@ rules_field_look :: proc() -> ^dui.Field_Style {
 }
 
 @(private = "file")
+about_field_look :: proc() -> ^dui.Field_Style {
+	style := rules_field_look()
+	style.height = 40
+	style.padding.top = 0
+	style.padding.bottom = 0
+	return style
+}
+
+@(private = "file")
 rules_tab :: proc(scope: Rules_Scope) {
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location(), u64(scope))
@@ -277,4 +300,25 @@ rules_save :: proc(scope: Rules_Scope, typed: string) {
 	}
 	db.project_touch(rules.project)
 	rules.text[scope] = swap_clone(&rules.text_mem[scope], text)
+}
+
+// One line, cut at DESCRIPTION_MAX like the CLI refuses past it.
+@(private = "file")
+about_save :: proc(scope: Rules_Scope, typed: string) {
+	text := strings.join(strings.fields(typed, tick_alloc()), " ", tick_alloc())
+	if len(text) > DESCRIPTION_MAX {
+		end := DESCRIPTION_MAX
+		for end > 0 && !utf8.rune_start(text[end]) do end -= 1
+		text = text[:end]
+	}
+	if text == rules.about[scope] do return
+
+	switch scope {
+	case .Project:
+		db.set_project_description(rules.project, text)
+	case .Page:
+		db.set_page_description(rules.page, text)
+	}
+	db.project_touch(rules.project)
+	rules.about[scope] = swap_clone(&rules.about_mem[scope], text)
 }

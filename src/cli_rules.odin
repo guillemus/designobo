@@ -5,7 +5,7 @@ import "core:fmt"
 import "core:strconv"
 import "core:strings"
 
-@(private = "file")
+// What a description holds, in bytes: one line, so the list of every project and page stays short.
 DESCRIPTION_MAX :: 160
 
 cli_rules :: proc(command: string, args: Cli_Args) -> string {

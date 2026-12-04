@@ -15,16 +15,9 @@ import "core:sys/posix"
 MAP_BUDGET :: 40_000
 
 @(private = "file")
-MAP_HEAD :: `Designobo: projects and their pages, with what goes on each. Pick where the request
-belongs, then designobo PROJECT shows that project in full: its rules, pages and frames.
+MAP_HEAD :: `designobo PROJECT_ID shows a project's rules and frames.
+help design makes or changes screens; help present shows work on a board.
 
-`
-
-@(private = "file")
-MAP_FOOT :: `
-Not clear where it goes? Ask the user in one line, naming the likeliest page, then save the
-answer so next time it is: describe PROJECT 'What goes here.' or describe -page PAGE '...'.
-How to do it: help design to make or change screens, help present to show work on a board.
 `
 
 // Finder and the Dock start the app through launchd, so its parent is pid 1; a shell or an agent
@@ -91,11 +84,10 @@ cli_map :: proc() -> int {
 	if cut > 0 {
 		fmt.sbprintf(
 			&out,
-			"\n%d projects are listed without their pages: designobo PROJECT shows them.\n",
+			"\n%d projects are listed without their pages: designobo PROJECT_ID shows them.\n",
 			cut,
 		)
 	}
-	strings.write_string(&out, MAP_FOOT)
 	fmt.print(strings.to_string(out))
 	return 0
 }
