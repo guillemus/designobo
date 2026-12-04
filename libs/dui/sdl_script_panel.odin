@@ -18,6 +18,7 @@ foreign import panel_ax "system:ApplicationServices.framework"
 
 @(private = "file", default_calling_convention = "c")
 foreign panel_ax {
+	AXIsProcessTrusted :: proc() -> bool ---
 	AXUIElementCreateApplication :: proc(pid: posix.pid_t) -> ^NS.Object ---
 	AXUIElementCopyAttributeValue :: proc(element: ^NS.Object, attribute: ^NS.String, value: ^^NS.Object) -> i32 ---
 	AXUIElementSetAttributeValue :: proc(element: ^NS.Object, attribute: ^NS.String, value: ^NS.Object) -> i32 ---
@@ -151,6 +152,10 @@ pick_run :: proc() {
 	defer {
 		pick.error = error
 		sync.atomic_store(&pick.state, PICK_DONE)
+	}
+	if !AXIsProcessTrusted() {
+		error = "this process is not trusted for accessibility, so it cannot drive the panel"
+		return
 	}
 
 	deadline := time.tick_now()

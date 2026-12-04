@@ -670,7 +670,7 @@ window_clipboard_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
 		if clip_scripted do return script_clip_read(true, allocator)
 	}
 
-	return board_text(clip_board(), allocator)
+	return clip_read_text(allocator)
 }
 
 // Promises the text; the pasteboard asks for it only when something pastes.
@@ -683,19 +683,19 @@ window_clipboard_set_html :: proc(user: rawptr, text, html: string) {
 		if clip_scripted && script_clip.fail do return
 	}
 
-	board_write(clip_board(), text, html)
+	clip_write(text, html)
 }
 
 window_clipboard_files :: proc(user: rawptr, allocator: mem.Allocator) -> []string {
-	return board_files(clip_board(), allocator)
+	return clip_read_files(allocator)
 }
 
 window_clipboard_count :: proc(user: rawptr) -> int {
-	return int(clip_board()->changeCount())
+	return clip_count()
 }
 
 window_clipboard_image :: proc(user: rawptr, allocator: mem.Allocator) -> (bytes: []u8, mime: string) {
-	return board_image(clip_board(), allocator)
+	return clip_read_image(allocator)
 }
 
 window_clipboard_set_image :: proc(user: rawptr, bytes: []u8, mime: string) {
@@ -703,7 +703,7 @@ window_clipboard_set_image :: proc(user: rawptr, bytes: []u8, mime: string) {
 		if clip_scripted && script_clip.fail do return
 	}
 
-	board_write_image(clip_board(), bytes, mime)
+	clip_write_image_data(bytes, mime)
 }
 
 window_primary_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {

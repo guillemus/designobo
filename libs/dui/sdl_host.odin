@@ -7,10 +7,6 @@ import "core:os"
 import "core:strings"
 import sdl "libs/sdl3"
 
-when ODIN_OS != .Darwin {
-	#panic("dui: the native host supports macOS only for now")
-}
-
 Sdl_Host :: struct {
 	stats:         Stats,
 	window:        ^sdl.Window,
@@ -138,7 +134,7 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		image               = image_tramp,
 		wake                = wake_tramp,
 		substitutions_panel = substitutions_panel_tramp,
-		native_menus        = !host.script.active,
+		native_menus        = ODIN_OS == .Darwin && !host.script.active,
 	}
 	window_clipboard(&dui_host)
 	ui_init(&host.ui, dui_host)
@@ -247,15 +243,34 @@ host_gpu_setup :: proc(renderer: ^Renderer, user: rawptr) {
 
 MEDIUM_WEIGHT :: 500
 
-default_fonts := [?]cstring{"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc"}
-default_mono_fonts := [?]cstring{"/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc"}
-default_fallbacks := [?]cstring {
-	"/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
-	"/System/Library/Fonts/GeezaPro.ttc",
-	"/System/Library/Fonts/SFHebrew.ttf",
-	"/System/Library/Fonts/Apple Symbols.ttf",
+when ODIN_OS == .Darwin {
+	default_fonts := [?]cstring{"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc"}
+	default_mono_fonts := [?]cstring{"/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc"}
+	default_fallbacks := [?]cstring {
+		"/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+		"/System/Library/Fonts/GeezaPro.ttc",
+		"/System/Library/Fonts/SFHebrew.ttf",
+		"/System/Library/Fonts/Apple Symbols.ttf",
+	}
+	DEFAULT_EMOJI_FONT :: cstring("/System/Library/Fonts/Apple Color Emoji.ttc")
+} else {
+	// Debian's paths; the Linux test image (tests/linux) installs these.
+	default_fonts := [?]cstring {
+		"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+	}
+	default_mono_fonts := [?]cstring {
+		"/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+	}
+	default_fallbacks := [?]cstring {
+		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+		"/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+		"/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
+		"/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+	}
+	DEFAULT_EMOJI_FONT :: cstring("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
 }
-DEFAULT_EMOJI_FONT :: cstring("/System/Library/Fonts/Apple Color Emoji.ttc")
 
 @(private)
 first_font :: proc(paths: []cstring) -> cstring {
@@ -547,6 +562,9 @@ frame :: proc(host: ^Sdl_Host) {
 	if check_skip {
 		cursor_before = host.out.cursor
 		wake_before = host.out.wake_at
+		// An animation's next frame was due soon anyway, so this frame shows it further along:
+		// what changed is time, not the move, and skipping the move was right.
+		if wake_before > 0 && wake_before - host.ui.time <= FRAME_WAKE + 1e-6 do check_skip = false
 	}
 
 	build_ns, end_ns: u64

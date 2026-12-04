@@ -3,25 +3,18 @@
 package dui
 
 import "core:fmt"
-import "core:os"
 import "core:path/filepath"
 import "core:strconv"
 import "core:strings"
-import NS "core:sys/darwin/Foundation"
-import AK "vendor:darwin/AppKit"
 
-// The script clipboard is a private named pasteboard, so parallel test runs don't share the system one.
+// The script's clipboard: on macOS a private pasteboard per run, elsewhere the system one (each
+// Linux test run has its own X display). The OS files (sdl_clipboard_*.odin) read and write it.
 Script_Clip :: struct {
-	board:     ^AK.Pasteboard,
-	owned:     bool,
 	app_reads: int,
 	fail:      bool,
 }
 
 script_clip: Script_Clip
-
-CONCEALED_TYPE :: "org.nspasteboard.ConcealedType"
-UTF8_TYPE :: "public.utf8-plain-text"
 
 @(private)
 script_text :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
@@ -43,7 +36,7 @@ script_text :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 		clip_write_string(unescape(arg))
 
 	case "clip-html":
-		clip_write_data(transmute([]u8)unescape(arg), "public.html")
+		clip_write_data(transmute([]u8)unescape(arg), HTML_TYPE)
 
 	case "clip-hex":
 		bytes, ok := parse_hex(arg)
@@ -139,155 +132,6 @@ script_text :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 }
 
 @(private)
-script_clip_board :: proc() -> ^AK.Pasteboard {
-	if script_clip.board != nil do return script_clip.board
-
-	name := script_args.pasteboard
-	if name != "" {
-		script_clip.board = AK.Pasteboard.pasteboardWithName(pb_str(name))
-	} else {
-		script_clip.board = AK.Pasteboard.pasteboardWithUniqueName()
-		script_clip.owned = true
-	}
-
-	script_clip.board->retain()
-	return script_clip.board
-}
-
-// A pasteboard named by --dui-pasteboard outlives the app so the runner can check it after exit.
-@(private)
-script_clip_close :: proc() {
-	if script_clip.board == nil do return
-
-	if script_clip.owned {
-		script_clip.board->releaseGlobally()
-	}
-	script_clip.board->release()
-	script_clip = {}
-}
-
-@(private)
-script_clip_read :: proc(app: bool, allocator := context.allocator) -> string {
-	if app do script_clip.app_reads += 1
-
-	return board_text(script_clip_board(), allocator)
-}
-
-@(private)
-clip_write_string :: proc(text: string) {
-	pool := NS.AutoreleasePool.alloc()->init()
-	defer pool->drain()
-
-	board := script_clip_board()
-	board->clearContents()
-	board->setString(pb_str(text), AK.PasteboardTypeString)
-}
-
-@(private)
-clip_write_data :: proc(bytes: []u8, type: string) {
-	pool := NS.AutoreleasePool.alloc()->init()
-	defer pool->drain()
-
-	board := script_clip_board()
-	board->clearContents()
-	data := NS.Data.dataWithBytes(raw_data(bytes), NS.UInteger(len(bytes)))
-	board->setData(data, pb_str(type))
-}
-
-@(private)
-clip_write_files :: proc(host: ^Sdl_Host, step: string, paths: []string) {
-	pool := NS.AutoreleasePool.alloc()->init()
-	defer pool->drain()
-
-	urls := make([]NS.id, len(paths), context.temp_allocator)
-	for path, path_idx in paths {
-		if !os.exists(path) {
-			report(host, false, step, fmt.tprintf("no file %s", path))
-			return
-		}
-
-		full, _ := filepath.abs(path, context.temp_allocator)
-		urls[path_idx] = NS.URL.fileURLWithPath(pb_str(full))
-	}
-
-	board := script_clip_board()
-	board->clearContents()
-	url_array := NS.Array.arrayWithObjects(raw_data(urls), NS.UInteger(len(urls)))
-	if !board->writeObjects(url_array) {
-		report(host, false, step, "pasteboard refused the files")
-	}
-}
-
-@(private)
-clip_write_image :: proc(host: ^Sdl_Host, step: string, path: string) {
-	pool := NS.AutoreleasePool.alloc()->init()
-	defer pool->drain()
-
-	png := NS.Data.dataWithContentsOfFile(pb_str(path))
-	if png == nil {
-		report(host, false, step, "no such image")
-		return
-	}
-
-	image := AK.Image.alloc()->initWithData(png)
-	if image == nil {
-		report(host, false, step, "not an image")
-		return
-	}
-
-	defer image->release()
-
-	board := script_clip_board()
-	board->clearContents()
-	board->setData(png, AK.PasteboardTypePNG)
-	board->setData(image->TIFFRepresentation(), AK.PasteboardTypeTIFF)
-}
-
-@(private)
-clip_types :: proc() -> []string {
-	pool := NS.AutoreleasePool.alloc()->init()
-	defer pool->drain()
-
-	types := script_clip_board()->types()
-	if types == nil do return {}
-
-	names := make([]string, types->count(), context.temp_allocator)
-	for &name, type_idx in names {
-		ns_name := (^NS.String)(types->objectAtIndex(NS.UInteger(type_idx)))
-		name = strings.clone(ns_name->odinString(), context.temp_allocator)
-	}
-	return names
-}
-
-@(private)
-clip_has_type :: proc(type: string) -> bool {
-	for name in clip_types() {
-		if name == type do return true
-	}
-	return false
-}
-
-@(private)
-pasteboard_type :: proc(name: string) -> string {
-	switch strings.to_lower(name, context.temp_allocator) {
-	case "text/plain", "cf_unicodetext", "utf8_string":
-		return UTF8_TYPE
-	case "text/html", "html format":
-		return "public.html"
-	case "text/rtf", "rich text format":
-		return "public.rtf"
-	case "image/png", "png":
-		return "public.png"
-	case "image/tiff", "cf_dib":
-		return "public.tiff"
-	case "text/uri-list", "cf_hdrop":
-		return "public.file-url"
-	}
-
-	return name
-}
-
-@(private)
 parse_hex :: proc(text: string) -> ([]u8, bool) {
 	if len(text) % 2 != 0 do return nil, false
 
@@ -337,6 +181,36 @@ find_field :: proc(host: ^Sdl_Host, spec: string) -> (Field_View, bool) {
 	}
 
 	return {}, false
+}
+
+// The target @field^cN[+dx]: where the caret sits at text offset N (bytes, as in expect-sel), moved
+// dx across, so a step can point at a character whatever the font. ^aN places it by the text after
+// N, which differs where a bidi run starts or ends.
+@(private)
+text_offset_point :: proc(host: ^Sdl_Host, label, arg: string, after: bool, spec: string) -> ([2]f32, bool) {
+	offset_text, dx_text := arg, ""
+	if sign_idx := strings.index_any(arg, "+-"); sign_idx > 0 {
+		offset_text, dx_text = arg[:sign_idx], arg[sign_idx:]
+	}
+	offset, offset_ok := strconv.parse_int(offset_text)
+	dx, dx_ok := strconv.parse_f32(dx_text)
+	view, found := find_field(host, label)
+	if !offset_ok || (dx_text != "" && !dx_ok) || !found {
+		out_println("FAIL target", spec, "not found")
+		host.script.fails += 1
+		return {}, false
+	}
+
+	field_draw := view.draw
+	text_layout := field_draw.text_layout
+	offset = clamp(offset, 0, len(text_layout.text))
+	caret := caret_pos(text_layout, offset, after = after)
+	x := view.inner.x - field_draw.scroll.x + caret.x + dx
+	y := view.inner.y - field_draw.scroll.y + caret.y + text_layout.line_h / 2
+	if !field_draw.multiline {
+		y = view.inner.y + view.inner.h / 2
+	}
+	return {x, y}, true
 }
 
 @(private)
@@ -415,11 +289,6 @@ check_field :: proc(host: ^Sdl_Host, command, spec, want: string, step: string) 
 		}
 		report(host, got == want, step, got)
 	}
-}
-
-@(private)
-pb_str :: proc(text: string) -> ^NS.String {
-	return NS.String.alloc()->initWithOdinString(text)->autorelease()
 }
 
 // The files a paste in the app gets: N|name|name, the names in order.

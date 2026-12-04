@@ -2,7 +2,12 @@ package accesskit
 
 import "core:c"
 
-foreign import lib {"system:AppKit.framework", "system:Foundation.framework"}
+// The library itself is in dui's libdui; these are what it needs from the system.
+when ODIN_OS == .Darwin {
+	foreign import lib {"system:AppKit.framework", "system:Foundation.framework"}
+} else {
+	foreign import lib "system:c"
+}
 
 Node_Id :: u64
 
@@ -323,6 +328,19 @@ foreign lib {
 	macos_subclassing_adapter_update_if_active :: proc(adapter: ^Macos_Subclassing_Adapter, factory: Tree_Update_Factory, data: rawptr) -> ^Macos_Queued_Events ---
 	macos_subclassing_adapter_update_view_focus_state :: proc(adapter: ^Macos_Subclassing_Adapter, focused: bool) -> ^Macos_Queued_Events ---
 	macos_add_focus_forwarder_to_window_class :: proc(class_name: cstring) ---
+}
+
+// The Linux (AT-SPI) adapter. It calls its handlers from its own thread.
+Unix_Adapter :: struct {}
+Deactivation_Handler :: #type proc "c" (userdata: rawptr)
+
+@(default_calling_convention = "c", link_prefix = "accesskit_")
+foreign lib {
+	unix_adapter_new :: proc(activation: Activation_Handler, activation_data: rawptr, action: Action_Handler, action_data: rawptr, deactivation: Deactivation_Handler, deactivation_data: rawptr) -> ^Unix_Adapter ---
+	unix_adapter_free :: proc(adapter: ^Unix_Adapter) ---
+	unix_adapter_set_root_window_bounds :: proc(adapter: ^Unix_Adapter, outer, inner: Rect) ---
+	unix_adapter_update_if_active :: proc(adapter: ^Unix_Adapter, factory: Tree_Update_Factory, data: rawptr) ---
+	unix_adapter_update_window_focus_state :: proc(adapter: ^Unix_Adapter, focused: bool) ---
 }
 
 set_label :: proc(node: ^Node, text: string) {

@@ -339,7 +339,7 @@ gpu_attrib :: proc(renderer: ^Renderer, location: u32, format: Attrib_Format, of
 	append(&renderer.attribs, attribute)
 }
 
-gpu_create_pipeline :: proc(renderer: ^Renderer, code: string, stride: i32, slots: i32) -> bool {
+gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> bool {
 	shader :: proc(
 		device: ^sdl.GPUDevice,
 		code: string,
@@ -361,8 +361,8 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, code: string, stride: i32, slot
 		return sdl.CreateGPUShader(device, shader_info)
 	}
 
-	vertex_shader := shader(renderer.device, code, "vs", .VERTEX, 0, 1, 0)
-	fragment_shader := shader(renderer.device, code, "fs", .FRAGMENT, u32(slots) + 1, 1, 2)
+	vertex_shader := shader(renderer.device, SHADER_VERTEX, SHADER_ENTRIES[0], .VERTEX, 0, 1, 0)
+	fragment_shader := shader(renderer.device, SHADER_FRAGMENT, SHADER_ENTRIES[1], .FRAGMENT, u32(slots) + 1, 1, 2)
 
 	if vertex_shader == nil || fragment_shader == nil {
 		fmt.eprintln("shader:", sdl.GetError())

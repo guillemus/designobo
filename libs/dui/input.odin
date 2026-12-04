@@ -144,6 +144,8 @@ input_pointer_button :: proc(ui: ^UI, button: Mouse_Button, down: bool, pos: Vec
 	button := button
 	input_pointer_move(ui, pos)
 	pointer := &ui.pointer
+	// A native menu eats the left release of a ctrl+click; the host then releases Right instead.
+	if button == .Right && !down do pointer.ctrl_click = false
 	// Ctrl+click on a Mac is a right-click, down to its release.
 	if ui.host.platform == .Mac && button == .Left {
 		if down && !pointer.down[.Left] && !pointer.down[.Right] && .Ctrl in ui.mods {

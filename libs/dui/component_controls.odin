@@ -660,6 +660,10 @@ radio_group :: proc(
 
 		border := style.border
 		if selected do border = style.on_border
+		// A 1 px circle on a 1x screen is all partly covered pixels and reads lighter than its
+		// colour, below 3:1 (AX-208); there it gets 1.5 device px. 2x screens keep the style's width.
+		border_width := style.border_width
+		if border_width > 0 && ui.density > 0 do border_width = max(border_width, 1.5 / ui.density)
 
 		circle_idx := add_node(
 			ui,
@@ -671,7 +675,7 @@ radio_group :: proc(
 				radius = style.radius,
 				fill = style.fill,
 				border = border,
-				border_width = style.border_width,
+				border_width = border_width,
 			},
 		)
 		if selected {

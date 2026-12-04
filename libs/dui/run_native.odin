@@ -120,7 +120,7 @@ run_plain_tramp :: proc(ui: ^UI, data: rawptr) {
 }
 
 run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
-	when DUI_TEST && ODIN_OS == .Darwin {
+	when DUI_TEST && (ODIN_OS == .Darwin || ODIN_OS == .Linux) {
 		if serve.on {
 			// The code goes to the batch, so an app that exits with it doesn't end the batch.
 			serve.code = run_host(config, app, data)

@@ -5,6 +5,7 @@ package dui
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
+import "core:sync"
 import ak "libs/accesskit"
 import sdl "libs/sdl3"
 
@@ -19,6 +20,10 @@ Adapter :: struct {
 	win:       ^Window,
 	ctx:       runtime.Context,
 	mac:       ^ak.Macos_Subclassing_Adapter,
+	unix:      ^ak.Unix_Adapter,
+	// Actions the Linux adapter asked for from its thread, applied on the main one.
+	pending:   [dynamic]^ak.Action_Request,
+	lock:      sync.Mutex,
 	ids:       map[ak.Node_Id]Id,
 	live:      string,
 	live_off:  bool,
@@ -669,6 +674,44 @@ tree_factory :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 	adapter := (^Adapter)(data)
 	context = adapter.ctx
+	when ODIN_OS == .Darwin {
+		apply_action(adapter, request)
+	} else {
+		sync.mutex_lock(&adapter.lock)
+		append(&adapter.pending, request)
+		sync.mutex_unlock(&adapter.lock)
+		adapter.win.a11y_dirty = true
+		window_wake(adapter.win)
+	}
+}
+
+// The Linux adapter asks for its first tree from its thread; it gets it from the main one.
+@(private = "file")
+on_activate :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
+	adapter := (^Adapter)(data)
+	context = adapter.ctx
+	adapter.win.a11y_dirty = true
+	window_wake(adapter.win)
+	return nil
+}
+
+@(private = "file")
+on_deactivate :: proc "c" (data: rawptr) {}
+
+@(private = "file")
+apply_pending :: proc(adapter: ^Adapter) {
+	sync.mutex_lock(&adapter.lock)
+	pending := adapter.pending[:]
+	adapter.pending = {}
+	sync.mutex_unlock(&adapter.lock)
+	for request in pending {
+		apply_action(adapter, request)
+	}
+	delete(pending)
+}
+
+@(private = "file")
+apply_action :: proc(adapter: ^Adapter, request: ^ak.Action_Request) {
 	defer ak.action_request_free(request)
 
 	id, ok := adapter.ids[request.target_node]
@@ -723,16 +766,22 @@ on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 
 @(private = "file")
 push :: proc(adapter: ^Adapter) {
-	events := ak.macos_subclassing_adapter_update_if_active(adapter.mac, tree_factory, adapter)
-	if events != nil {
-		ak.macos_queued_events_raise(events)
+	when ODIN_OS == .Darwin {
+		events := ak.macos_subclassing_adapter_update_if_active(adapter.mac, tree_factory, adapter)
+		if events != nil {
+			ak.macos_queued_events_raise(events)
+		}
+	} else {
+		ak.unix_adapter_update_if_active(adapter.unix, tree_factory, adapter)
 	}
 }
 
 a11y_attach :: proc(win: ^Window) {
-	props := sdl.GetWindowProperties(win.window)
-	window := sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
-	if window == nil do return
+	when ODIN_OS == .Darwin {
+		props := sdl.GetWindowProperties(win.window)
+		window := sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
+		if window == nil do return
+	}
 
 	adapter := new(Adapter)
 	adapter.win = win
@@ -741,14 +790,14 @@ a11y_attach :: proc(win: ^Window) {
 
 	when ODIN_OS == .Darwin {
 		a11y_extend_watch(win)
-	}
-	// AccessKit adds the forwarder to the class, which takes it once for every window.
-	@(static) forwarding: bool
-	if !forwarding do ak.macos_add_focus_forwarder_to_window_class("SDL3Window")
-	forwarding = true
-	adapter.mac = ak.macos_subclassing_adapter_for_window(window, tree_factory, adapter, on_action, adapter)
-	when ODIN_OS == .Darwin {
+		// AccessKit adds the forwarder to the class, which takes it once for every window.
+		@(static) forwarding: bool
+		if !forwarding do ak.macos_add_focus_forwarder_to_window_class("SDL3Window")
+		forwarding = true
+		adapter.mac = ak.macos_subclassing_adapter_for_window(window, tree_factory, adapter, on_action, adapter)
 		a11y_table_attrs_hook(window)
+	} else {
+		adapter.unix = ak.unix_adapter_new(on_activate, adapter, on_action, adapter, on_deactivate, adapter)
 	}
 
 	if .INPUT_FOCUS in sdl.GetWindowFlags(win.window) {
@@ -762,9 +811,17 @@ a11y_detach :: proc(win: ^Window) {
 
 	when ODIN_OS == .Darwin {
 		a11y_extend_forget(win)
-	}
-	if adapter.mac != nil {
-		ak.macos_subclassing_adapter_free(adapter.mac)
+		if adapter.mac != nil {
+			ak.macos_subclassing_adapter_free(adapter.mac)
+		}
+	} else {
+		if adapter.unix != nil {
+			ak.unix_adapter_free(adapter.unix)
+		}
+		for request in adapter.pending {
+			ak.action_request_free(request)
+		}
+		delete(adapter.pending)
 	}
 	delete(adapter.ids)
 	delete(adapter.live)
@@ -774,20 +831,29 @@ a11y_detach :: proc(win: ^Window) {
 
 a11y_window_focus :: proc(win: ^Window, focused: bool) {
 	adapter := (^Adapter)(win.a11y)
-	if adapter == nil || adapter.mac == nil do return
+	if adapter == nil do return
 
-	events := ak.macos_subclassing_adapter_update_view_focus_state(adapter.mac, focused)
-	if events != nil {
-		ak.macos_queued_events_raise(events)
+	when ODIN_OS == .Darwin {
+		if adapter.mac == nil do return
+		events := ak.macos_subclassing_adapter_update_view_focus_state(adapter.mac, focused)
+		if events != nil {
+			ak.macos_queued_events_raise(events)
+		}
+	} else {
+		ak.unix_adapter_update_window_focus_state(adapter.unix, focused)
 	}
 }
 
 a11y_update :: proc(win: ^Window) {
 	adapter := (^Adapter)(win.a11y)
-	if adapter == nil || adapter.mac == nil || win.out == nil do return
+	if adapter == nil || win.out == nil do return
 
 	when ODIN_OS == .Darwin {
+		if adapter.mac == nil do return
 		a11y_extend()
+	} else {
+		apply_pending(adapter)
+		window_bounds(adapter)
 	}
 
 	for message in win.announce {
@@ -857,4 +923,16 @@ node_orientation :: proc(node: A11y_Node) -> Orientation {
 		return .Vertical
 	}
 	return .None
+}
+
+// Screen readers on X11 place the window's nodes from its bounds; Wayland has none to give.
+@(private = "file")
+window_bounds :: proc(adapter: ^Adapter) {
+	x, y, w, h, top, left, bottom, right: i32
+	_ = sdl.GetWindowPosition(adapter.win.window, &x, &y)
+	_ = sdl.GetWindowSize(adapter.win.window, &w, &h)
+	_ = sdl.GetWindowBordersSize(adapter.win.window, &top, &left, &bottom, &right)
+	inner := ak.Rect{f64(x), f64(y), f64(x + w), f64(y + h)}
+	outer := ak.Rect{f64(x - left), f64(y - top), f64(x + w + right), f64(y + h + bottom)}
+	ak.unix_adapter_set_root_window_bounds(adapter.unix, outer, inner)
 }

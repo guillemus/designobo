@@ -423,6 +423,10 @@ target :: proc(host: ^Sdl_Host, spec: string) -> ([2]f32, bool) {
 		edge: u8
 		dx: f32
 		if edge_idx := strings.last_index_any(label, "^~"); edge_idx >= 0 {
+			rest := label[edge_idx + 1:]
+			if label[edge_idx] == '^' && len(rest) > 1 && (rest[0] == 'c' || rest[0] == 'a') {
+				return text_offset_point(host, label[:edge_idx], rest[1:], rest[0] == 'a', spec)
+			}
 			edge = label[edge_idx]
 			dx, _ = strconv.parse_f32(label[edge_idx + 1:])
 			label = label[:edge_idx]
@@ -1136,6 +1140,15 @@ check_sel :: proc(host: ^Sdl_Host, arg: string) {
 		ok = lo == hi
 	case "+":
 		ok = hi > lo
+	case "row-start", "row-end":
+		// A caret at the start or end of its visual row, wherever the font wraps it.
+		view, is_field := find_field(host, parts[0])
+		if !is_field || lo != hi || len(view.draw.text_layout.lines) == 0 do break
+		text_layout := view.draw.text_layout
+		line := text_layout.lines[line_of_affine(text_layout, view.draw.head, view.draw.upstream)]
+		row_lo, row_hi := line.start, line.end
+		got = fmt.tprintf("%d,%d in row %d..%d", lo, hi, row_lo, row_hi)
+		ok = lo == (parts[1] == "row-start" ? row_lo : row_hi)
 	case:
 		want := strings.split(parts[1], ",", context.temp_allocator)
 		if len(want) == 2 {

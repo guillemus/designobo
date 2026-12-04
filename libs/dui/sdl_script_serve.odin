@@ -1,4 +1,4 @@
-#+build darwin
+#+build darwin, linux
 #+private
 package dui
 
@@ -41,7 +41,7 @@ serve_run :: proc(batch: string) -> int {
 	for line in strings.split_lines(string(bytes)) {
 		if line == "" do continue
 		// What a run leaves that serve_reset can't put back ends the batch; the rest run alone.
-		if ax_watched() || windows_attached() > 0 do break
+		if os_serve_stuck() do break
 
 		fields := strings.split(line, "\t")
 		log := fields[0]
@@ -94,14 +94,8 @@ serve_reset :: proc() {
 	os_drag = {}
 	pointer_held = {}
 	momentum_stop()
-	clear(&wheel_notes)
 	script_app_reset()
 	access_reset()
 	display_reset()
-	drag_reset()
-	panel_reset()
-	menu_popup_reset()
-	pinch_reset()
-	table_attrs_reset()
-	reopen_reset()
+	os_serve_reset()
 }

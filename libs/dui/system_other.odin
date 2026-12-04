@@ -10,6 +10,9 @@ system_prefers_reduced_motion :: proc() -> bool {
 
 system_secure_input :: proc(on: bool) {}
 
+@(private)
+system_substitutions_panel :: proc() {}
+
 system_settings_read :: proc() -> System_Settings {
 	return default_system_settings()
 }
@@ -62,6 +65,15 @@ shell_sync :: proc(win: ^Window) {}
 @(private)
 drop_forget :: proc(win: ^Window) {}
 
+// Drags out to other apps go through AppKit; elsewhere they stay in the app.
+@(private)
+Os_Drag :: struct {
+	scripted: bool,
+}
+
+@(private)
+os_drag: Os_Drag
+
 @(private)
 native_cursors :: proc() -> (cursors: [Cursor]rawptr) {
 	return
@@ -80,6 +92,15 @@ native_pointer_hide :: proc(hide: bool) {}
 
 @(private)
 native_app_unhide :: proc() {}
+
+@(private)
+native_cursor_rects_changed :: proc(window: ^sdl.Window) {}
+
+// Native context menus are AppKit's; elsewhere dui draws its own, so none is ever asked for.
+@(private)
+menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
+	return 0
+}
 
 @(private)
 window_platform_attach :: proc(win: ^Window) {}

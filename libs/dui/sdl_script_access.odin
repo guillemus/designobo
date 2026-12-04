@@ -1478,7 +1478,8 @@ gray_at :: proc(pixels: []u8, width: int, x, y: int) -> f32 {
 	return 0.299 * f32(pixels[at]) + 0.587 * f32(pixels[at + 1]) + 0.114 * f32(pixels[at + 2])
 }
 
-// Edge map of the node area in grayscale, so a change of hue alone leaves it the same.
+// Edge map of the node area in grayscale, so a change of hue alone leaves it the same: bit 0 is
+// an edge, the bits above the gray level halved.
 @(private = "file")
 capture_edges :: proc(host: ^Sdl_Host, rect: Rect) -> (edges: []u8, w, h: int, ok: bool) {
 	pixels, frame_w, frame_h, captured := gpu_capture(&host.win.gpu)
@@ -1500,9 +1501,8 @@ capture_edges :: proc(host: ^Sdl_Host, rect: Rect) -> (edges: []u8, w, h: int, o
 			py := y0 + y
 			dx := gray_at(pixels, int(frame_w), px + 1, py) - gray_at(pixels, int(frame_w), px - 1, py)
 			dy := gray_at(pixels, int(frame_w), px, py + 1) - gray_at(pixels, int(frame_w), px, py - 1)
-			if abs(dx) + abs(dy) > 40 {
-				edges[y * w + x] = 1
-			}
+			gray := u8(clamp(gray_at(pixels, int(frame_w), px, py), 0, 255)) >> 1
+			edges[y * w + x] = gray << 1 | u8(abs(dx) + abs(dy) > 40)
 		}
 	}
 	return edges, w, h, true
@@ -1515,7 +1515,7 @@ edge_difference :: proc(a, b: []u8, w, h: int) -> (unmatched, total: int) {
 			for dx in -1 ..= 1 {
 				nx := x + dx
 				ny := y + dy
-				if nx >= 0 && ny >= 0 && nx < w && ny < h && edges[ny * w + nx] == 1 {
+				if nx >= 0 && ny >= 0 && nx < w && ny < h && edges[ny * w + nx] & 1 == 1 {
 					return true
 				}
 			}
@@ -1523,13 +1523,17 @@ edge_difference :: proc(a, b: []u8, w, h: int) -> (unmatched, total: int) {
 		return false
 	}
 
+	// Only where the state changed the pixels, so text and frames that stay the same, which are
+	// many more edges on a 1x screen or with a wider font, don't dilute the change.
 	for y in 0 ..< h {
 		for x in 0 ..< w {
-			if a[y * w + x] == 1 {
+			at := y * w + x
+			if abs(int(a[at] >> 1) - int(b[at] >> 1)) <= 4 do continue
+			if a[at] & 1 == 1 {
 				total += 1
 				if !near(b, w, h, x, y) do unmatched += 1
 			}
-			if b[y * w + x] == 1 {
+			if b[at] & 1 == 1 {
 				total += 1
 				if !near(a, w, h, x, y) do unmatched += 1
 			}
@@ -1620,7 +1624,12 @@ check_state_shape :: proc(host: ^Sdl_Host, step, arg: string) {
 		shape^ = {}
 
 		ok := unmatched >= 8 && f32(unmatched) >= 0.05 * f32(max(total, 1))
-		report(host, ok, step, fmt.tprintf("%d of %d edge pixels differ in grayscale", unmatched, total))
+		report(
+			host,
+			ok,
+			step,
+			fmt.tprintf("%d of %d edge pixels where the state changed differ in grayscale", unmatched, total),
+		)
 	}
 }
 
