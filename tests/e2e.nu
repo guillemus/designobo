@@ -28,7 +28,7 @@ def --wrapped to-log [log: string, ...cmd: string] {
 }
 
 def drive [log: string, steps: string] {
-    with-env {DESIGNOBO_DO: $steps} { to-log $log (app) }
+    with-env {DESIGNOBO_DO: $steps} { to-log $log (app) app }
 }
 
 def --wrapped session-tool [log: string, ...args: string] { to-log $log tools/session.nu ...$args }
@@ -256,7 +256,7 @@ def --env license [] {
         let log = $"($out)/license-($name).log"
         let vars = {DESIGNOBO_DB: $db, DESIGNOBO_FAKE_POLAR: $polar}
         let all_steps = $"wait:200;idle;($steps);status;shot:($out)/license-($name).png"
-        with-env ($vars | insert DESIGNOBO_DO $all_steps) { to-log $log $dev }
+        with-env ($vars | insert DESIGNOBO_DO $all_steps) { to-log $log $dev app }
 
         "-- saved\n" | save --append $log
         with-env $vars { to-log $log $dev license }

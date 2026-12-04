@@ -52,6 +52,10 @@ main :: proc() {
 		if seed() do exit_code = 0
 
 		os.exit(exit_code)
+	} else if len(os.args) == 1 && !launched_as_app() {
+		arena: virtual.Arena
+		context.allocator = virtual.arena_allocator(&arena)
+		os.exit(cli_map())
 	}
 
 	size := [2]i32{1440, 900}

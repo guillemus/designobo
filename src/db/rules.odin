@@ -36,6 +36,42 @@ set_page_rules :: proc(page: i64, rules: string) {
 	exec(query, rules, page)
 }
 
+project_description :: proc(project: i64, allocator := context.allocator) -> string {
+	query :: `
+		SELECT description
+		FROM projects
+		WHERE id = ?`
+
+	return one_text(query, project, allocator)
+}
+
+page_description :: proc(page: i64, allocator := context.allocator) -> string {
+	query :: `
+		SELECT description
+		FROM pages
+		WHERE id = ?`
+
+	return one_text(query, page, allocator)
+}
+
+set_project_description :: proc(project: i64, description: string) {
+	query :: `
+		UPDATE projects
+		SET description = ?
+		WHERE id = ?`
+
+	exec(query, description, project)
+}
+
+set_page_description :: proc(page: i64, description: string) {
+	query :: `
+		UPDATE pages
+		SET description = ?
+		WHERE id = ?`
+
+	exec(query, description, page)
+}
+
 @(private = "file")
 one_text :: proc(query: string, id: i64, allocator := context.allocator) -> string {
 	stmt := prepare(query, id)

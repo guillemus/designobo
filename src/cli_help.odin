@@ -15,6 +15,7 @@ Cli_Topic :: struct {
 CLI_INTRO :: `designobo edits the Designobo canvas the user has open; they see changes live.
 Projects hold pages, pages hold frames: HTML designs. A project can be named instead of its id.
 Screens are built from components, frames other frames place by name.
+designobo on its own lists the projects and pages, with what goes on each.
 
 `
 
@@ -32,11 +33,11 @@ CLI_TOPICS := [?]Cli_Topic {
 Build screens from components. Every frame is one: another frame places it by name, as in
 <NavRow label="Billing" active/>, and changing the component changes every screen using it.
 
-1. Find the project and page (projects, ls PROJECT), or use the ones the user gave you. Work
-   on that page, beside what's there; make a new page only when the user asks for one. ls
-   lists each frame's tag; html FRAME shows what a component takes (its data-prop layers).
-   Follow the rules ls shows for the project and your page. When the user tells you where
-   something goes or how it's always done, save it as a rule (rules add).
+1. Pick the project and page from what designobo lists, or use the ones the user gave you.
+   designobo PROJECT shows it in full: follow its rules and your page's. Work on that page,
+   beside what's there; make a new page only when the user asks for one. Frames are listed
+   with their tags; html FRAME shows what a component takes (its data-prop layers). When the
+   user says how something is always done, save it as a rule (rules add).
 2. List the pieces the screen needs. Use the project's components for what they cover. Make
    anything that shows up more than once (rows, list items, cards, buttons, tabs) a
    component first, before the screen.
@@ -67,6 +68,7 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 			"pages",
 			"rules",
 			"rules add",
+			"describe",
 			"new-frame",
 			"tree",
 			"html",
@@ -90,7 +92,8 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 
 When the user asks to see, compare, walk through or review screens, build a board: a page they
 read zoomed out, without you explaining it. Answer in chat too; the board is the deliverable.
-Find the screens with ls PROJECT, and look at one with screenshot FRAME -o FILE.png.
+Find the screens with designobo PROJECT, which also shows the rules to follow, and look at one
+with screenshot FRAME -o FILE.png.
 
 1. Build it on the page the screens are on, beside them. Make a page of its own (pages new
    PROJECT "Sign-in review") only when the user asks for one.
@@ -146,7 +149,8 @@ note PAGE '$ 5/8 | pasted the code\n$ 3/8 | came back to an expired code'.`,
 	{
 		"app",
 		"for people: install, open the app, add fonts",
-		`designobo with no command opens the app; designobo app PATH opens the app on PATH.
+		`designobo app opens the app; designobo app PATH opens it on the database at PATH. In a
+terminal, designobo with no command lists the projects instead.
 Changes land in the database the app has open. For development, $DESIGNOBO_DB, or tmp/dev.db
 next to a checkout's build/, points it elsewhere.`,
 		{"setup", "open", "add-font", "logs", "license"},
@@ -236,6 +240,17 @@ every page goes on the project; one about a single page's layout goes on that pa
 		"PROJECT [RULES|-] | -page PAGE [RULES|-]",
 		"replace a project's or page's rules",
 		"One rule per line; with - or no RULES it reads stdin. An empty stdin clears them.",
+	},
+	{
+		"describe",
+		"PROJECT [TEXT|-] | -page PAGE [TEXT|-]",
+		"say in one line what goes in a project or on a page",
+		`designobo lists it beside the name, so the next agent knows where things go. Use it when
+the user tells you where something belongs, or when you make a page. With - or no TEXT it reads
+stdin; an empty one clears it. Longer guidance goes in rules.
+
+  designobo describe 3 'The Designobo app and its marketing site.'
+  designobo describe -page 28 'Components and the app screens.'`,
 	},
 	{"theme", "", "list themes and presets; theme show, new, set and use change them", ""},
 	{

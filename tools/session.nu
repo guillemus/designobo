@@ -65,7 +65,7 @@ def "main start" [name?: string] {
         DESIGNOBO_SIZE: ($env.DESIGNOBO_SIZE? | default 1440x900)
         DESIGNOBO_CONTROL: ($env.DESIGNOBO_CONTROL? | default 1)
     }
-    let pid = with-env $vars { detach $"($session_dir)/app.log" (app) }
+    let pid = with-env $vars { detach $"($session_dir)/app.log" (app) app }
     $pid | save --force $"($session_dir)/pid"
     $session_dir | save --force (current)
 

@@ -55,7 +55,7 @@ def launch [] {
         DESIGNOBO_HZ: 60
     }
     let bin = app
-    let job = job spawn { with-env $vars { ^$bin o+e>> $log } }
+    let job = job spawn { with-env $vars { ^$bin app o+e>> $log } }
 
     mut pids = []
     for _ in 1..200 {

@@ -32,7 +32,7 @@ def at [snapshot: string, target: string] {
 }
 
 let pid = with-env {DESIGNOBO_SHOW: "1", DESIGNOBO_SIZE: "1200x760"} {
-    detach $"($out)/app.log" $app
+    detach $"($out)/app.log" $app app
 }
 let said = try {
     ^$app ctl idle "open:Designobo app — frames" fit idle | ignore

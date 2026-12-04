@@ -12,7 +12,7 @@ rm-db $db
 mkdir $home tmp
 
 $nu.pid | save --force $pidfile
-let code = with-env {HOME: $home, DESIGNOBO_DB: $db} { exit-code ./build/designobo }
+let code = with-env {HOME: $home, DESIGNOBO_DB: $db} { exit-code ./build/designobo app }
 
 let saved_pid = open --raw $pidfile | str trim
 if $saved_pid == ($nu.pid | into string) { rm -f $pidfile }

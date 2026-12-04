@@ -5,6 +5,9 @@ import "core:fmt"
 import "core:strconv"
 import "core:strings"
 
+@(private = "file")
+DESCRIPTION_MAX :: 160
+
 cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	if command == "rules" {
 		if err := cli_need(args, 1, command); err != "" {
@@ -24,38 +27,28 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 		return ""
 	}
 
-	project, page: i64
-	text_from := 1
-	if page_text, on_page := args.flags["page"]; on_page {
-		id, ok := strconv.parse_i64_of_base(page_text, 10)
-		if !ok do return fmt.aprintf("-page %q is not an id", page_text)
+	project, page, text, err := cli_target_text(command, args)
+	if err != "" do return err
 
-		err: string
-		project, err = cli_page_project(id)
-		if err != "" do return err
-
-		page = id
-		text_from = 0
-	} else {
-		if err := cli_need(args, 1, command); err != "" {
-			return err
+	if command == "describe" {
+		text = strings.join(strings.fields(text, context.temp_allocator), " ")
+		if len(text) > DESCRIPTION_MAX {
+			return fmt.aprintf(
+				"a description is one line of what goes there, under %d characters; put the rest in rules",
+				DESCRIPTION_MAX,
+			)
 		}
 
-		err: string
-		project, err = cli_project(args, 0)
-		if err != "" do return err
-		if err = cli_has_project(project); err != "" do return err
+		if page != 0 {
+			db.set_page_description(page, text)
+		} else {
+			db.set_project_description(project, text)
+		}
+		db.project_touch(project)
+		return ""
 	}
 
-	text := cli_join(args.positional[text_from:])
-	if text == "" || text == "-" {
-		stdin_text, read_err := read_stdin()
-		if read_err != nil do return fmt.aprintf("reading stdin: %v", read_err)
-
-		text = stdin_text
-	}
 	text = clean_guidelines(text)
-
 	if command == "rules add" {
 		if text == "" do return "rules add needs a rule"
 
@@ -73,9 +66,49 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	return ""
 }
 
-// ls shows the rules above what they apply to, so agents read them before they design.
-cli_ls_rules :: proc(text: string) {
-	text := strings.trim_space(text)
+// PROJECT TEXT or -page PAGE TEXT; TEXT from stdin when it's - or missing.
+@(private = "file")
+cli_target_text :: proc(
+	command: string,
+	args: Cli_Args,
+) -> (
+	project, page: i64,
+	text: string,
+	err: string,
+) {
+	text_from := 1
+	if page_text, on_page := args.flags["page"]; on_page {
+		id, ok := strconv.parse_i64_of_base(page_text, 10)
+		if !ok do return 0, 0, "", fmt.aprintf("-page %q is not an id", page_text)
+
+		project, err = cli_page_project(id)
+		if err != "" do return
+
+		page = id
+		text_from = 0
+	} else {
+		if err = cli_need(args, 1, command); err != "" do return
+
+		project, err = cli_project(args, 0)
+		if err != "" do return
+		if err = cli_has_project(project); err != "" do return
+	}
+
+	text = cli_join(args.positional[text_from:])
+	if text == "" || text == "-" {
+		stdin_text, read_err := read_stdin()
+		if read_err != nil do return 0, 0, "", fmt.aprintf("reading stdin: %v", read_err)
+
+		text = stdin_text
+	}
+	return
+}
+
+// ls shows the description and rules above what they apply to, so agents read them first.
+cli_ls_about :: proc(description, rules: string) {
+	if description != "" do fmt.printf("  description: %s\n", description)
+
+	text := strings.trim_space(rules)
 	for line in strings.split_lines_iterator(&text) {
 		fmt.printf("  rule: %s\n", line)
 	}

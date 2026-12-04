@@ -18,7 +18,7 @@ $nu.pid | save --force $pidfile
 
 mut code = 0
 loop {
-    $code = exit-code $bin
+    $code = exit-code $bin app
     if $code != $restart_exit { break }
 
     print "designobo: rebuilding"

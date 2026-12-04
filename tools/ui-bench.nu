@@ -25,7 +25,7 @@ def run-scene [bin: string, dir: string, name: string, run: int, steps: string] 
     cp $"($dir)/base.db" $db
 
     let vars = $run_env | merge {DESIGNOBO_DB: $db, DESIGNOBO_TRACE: $trace, DESIGNOBO_DO: $steps}
-    with-env $vars { ^$bin o+e>| ignore }
+    with-env $vars { ^$bin app o+e>| ignore }
     frame-times $trace
 }
 

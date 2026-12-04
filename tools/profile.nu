@@ -379,7 +379,7 @@ def "main live" [] {
     setup
     let run = live-dir live
     print "use the app, then quit it (⌘Q) to write the report"
-    let pid = detach $"($run.dir)/app.log" $run.bin
+    let pid = detach $"($run.dir)/app.log" $run.bin app
 
     (
         ^xcrun xctrace record
@@ -400,7 +400,7 @@ def "main live-mem" [] {
     setup
     let run = live-dir live-mem
     let pid = with-env {MallocStackLogging: 1} {
-        detach $"($run.dir)/app.log" $run.bin
+        detach $"($run.dir)/app.log" $run.bin app
     }
     input "use the app, then press Enter here to take the snapshot " | ignore
 
@@ -480,7 +480,7 @@ def --wrapped "main mem" [...steps: string] {
         let status_steps = ($run.steps | split row "status" | length) - 1
         let app_steps = $"($run.steps);memory;status;wait:600000;quit"
         let pid = with-env {MallocStackLogging: 1, DESIGNOBO_DO: $app_steps} {
-            detach $log $run.bin
+            detach $log $run.bin app
         }
 
         while (status-count $log) <= $status_steps {

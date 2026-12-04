@@ -125,7 +125,7 @@ rm -f tmp/dev.db tmp/dev.db-wal tmp/dev.db-shm \
 description = "Build and open the app on the main database"
 depends = ["build"]
 env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/main.db" }
-run = "./build/designobo"
+run = "./build/designobo app"
 
 [tasks."open:onboarding"]
 description = "Build and open the app as a brand-new user, on an empty home folder and database"

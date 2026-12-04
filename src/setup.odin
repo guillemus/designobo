@@ -116,8 +116,10 @@ setup_tilde :: proc(paths: Setup_Paths, path: string) -> string {
 	return path
 }
 
-setup_skill_text :: proc(exe: string) -> string {
-	text, _ := strings.replace_all(SKILL_TEMPLATE, "{{designobo}}", exe)
+setup_skill_text :: proc(paths: Setup_Paths, exe: string) -> string {
+	command := exe
+	if setup_real(paths.link) == exe && setup_on_path(paths) do command = "designobo"
+	text, _ := strings.replace_all(SKILL_TEMPLATE, "{{designobo}}", command)
 	return text
 }
 
@@ -198,7 +200,7 @@ setup_link :: proc(paths: Setup_Paths, exe: string) -> Setup_Item {
 setup_write_skill :: proc(paths: Setup_Paths, exe: string) -> Setup_Item {
 	item: Setup_Item
 	shown := setup_tilde(paths, paths.skill_dir)
-	text := setup_skill_text(exe)
+	text := setup_skill_text(paths, exe)
 	current, read_err := os.read_entire_file(paths.skill_file, context.allocator)
 
 	if read_err == nil {

@@ -272,6 +272,7 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "rules",
 	     "rules add",
 	     "rules set",
+	     "describe",
 	     "move",
 	     "new-frame",
 	     "add-image",
@@ -314,8 +315,17 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "theme delete",
 	     "theme use":
 	case:
+		// designobo PROJECT: the project in full.
+		if len(raw) == 0 && cli_open() == "" {
+			defer db.close()
+			named: Cli_Args
+			append(&named.positional, command)
+			project, project_err := cli_project(named, 0)
+			if project_err == "" && cli_has_project(project) == "" do return cli_ls(project)
+		}
+
 		return fmt.aprintf(
-			"unknown command %q (designobo help design and help present list them)",
+			"unknown command %q (designobo lists the projects; help design and help present list the commands)",
 			command,
 		)
 	}
@@ -334,6 +344,7 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "pages delete",
 	     "rules add",
 	     "rules set",
+	     "describe",
 	     "move",
 	     "resolve",
 	     "new-frame",
@@ -432,7 +443,7 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 		db.project_touch(project_id)
 		return ""
 
-	case "rules", "rules add", "rules set":
+	case "rules", "rules add", "rules set", "describe":
 		return cli_rules(command, args)
 
 	case "pages move":
@@ -740,10 +751,10 @@ cli_ls :: proc(id: i64) -> string {
 	designs := load_designs(id)
 
 	fmt.printf("project %d %q\n", id, name)
-	cli_ls_rules(db.project_rules(id))
+	cli_ls_about(db.project_description(id), db.project_rules(id))
 	for page in db.list_pages(id) {
 		fmt.printf("page %d %q\n", page.id, page.name)
-		cli_ls_rules(db.page_rules(page.id))
+		cli_ls_about(db.page_description(page.id), db.page_rules(page.id))
 
 		for frame in designs.frames {
 			if frame.page != page.id || !read_design(designs, frame) {
@@ -1682,7 +1693,7 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 	append(&env_list, fmt.aprintf("DESIGNOBO_DB=%s", db.path()))
 
 	description := os.Process_Desc {
-		command = {binary_path},
+		command = {binary_path, "app"},
 		env     = env_list[:],
 	}
 	if _, start_err := os.process_start(description); start_err != nil {

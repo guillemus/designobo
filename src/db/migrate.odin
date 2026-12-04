@@ -21,6 +21,7 @@ migrations := [?]string {
 	STARRED_FONTS,
 	THEME_FAVORITES,
 	RULES,
+	DESCRIPTIONS,
 }
 
 @(private)
@@ -223,6 +224,12 @@ THEME_FAVORITES :: `
 RULES :: `
 	ALTER TABLE projects ADD COLUMN rules TEXT NOT NULL DEFAULT '';
 	ALTER TABLE pages ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+`
+
+@(private)
+DESCRIPTIONS :: `
+	ALTER TABLE projects ADD COLUMN description TEXT NOT NULL DEFAULT '';
+	ALTER TABLE pages ADD COLUMN description TEXT NOT NULL DEFAULT '';
 `
 
 @(private)

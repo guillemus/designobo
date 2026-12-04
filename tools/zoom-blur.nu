@@ -306,7 +306,7 @@ def main [
             DESIGNOBO_FONTS: offline
         }
         with-env $vars {
-            try { ^./build/designobo-trace o+e> $"($out)/app.log" }
+            try { ^./build/designobo-trace app o+e> $"($out)/app.log" }
         }
         null
     } catch {|err|
