@@ -315,13 +315,15 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "theme delete",
 	     "theme use":
 	case:
-		// designobo PROJECT: the project in full.
+		// designobo PROJECT: its pages and rules.
 		if len(raw) == 0 && cli_open() == "" {
 			defer db.close()
 			named: Cli_Args
 			append(&named.positional, command)
 			project, project_err := cli_project(named, 0)
-			if project_err == "" && cli_has_project(project) == "" do return cli_ls(project)
+			if project_err == "" && cli_has_project(project) == "" {
+				return cli_project_view(project)
+			}
 		}
 
 		return fmt.aprintf(
@@ -406,6 +408,16 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 		return cli_new_project(cli_join(args.positional[:]))
 
 	case "ls":
+		if page_text, on_page := args.flags["page"]; on_page {
+			page, ok := strconv.parse_i64_of_base(page_text, 10)
+			if !ok do return fmt.aprintf("-page %q is not a page id", page_text)
+
+			project, err := cli_page_project(page)
+			if err != "" do return err
+
+			return cli_ls(project, page)
+		}
+
 		if err := cli_need(args, 1, "ls"); err != "" {
 			return err
 		}
@@ -752,7 +764,8 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 	return ""
 }
 
-cli_ls :: proc(id: i64) -> string {
+// Every page of the project, or only page `only`.
+cli_ls :: proc(id: i64, only: i64 = 0) -> string {
 	project, found := db.get_project(id)
 	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
 
@@ -762,6 +775,7 @@ cli_ls :: proc(id: i64) -> string {
 	fmt.printf("project %d %q\n", id, name)
 	cli_ls_about(db.project_description(id), db.project_rules(id))
 	for page in db.list_pages(id) {
+		if only != 0 && page.id != only do continue
 		fmt.printf("page %d %q\n", page.id, page.name)
 		cli_ls_about(db.page_description(page.id), db.page_rules(page.id))
 

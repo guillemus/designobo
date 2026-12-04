@@ -15,7 +15,7 @@ Cli_Topic :: struct {
 CLI_INTRO :: `designobo edits the Designobo canvas the user has open; they see changes live.
 Projects hold pages, pages hold frames: HTML designs. A project can be named instead of its id.
 Screens are built from components, frames other frames place by name.
-designobo on its own lists the projects and pages, with what goes on each.
+designobo on its own lists the projects, with what goes in each.
 
 `
 
@@ -34,24 +34,27 @@ Build screens from components. Every frame is one: another frame places it by na
 <NavRow label="Billing" active/>, and changing the component changes every screen using it.
 
 1. Pick the project and page from what designobo lists, or use the ones the user gave you.
-   designobo PROJECT shows it in full: follow its rules and your page's. Work on that page,
-   beside what's there; make a new page only when the user asks for one. Frames are listed
-   with their tags; html FRAME shows what a component takes (its data-prop layers). When the
-   user says how something is always done, save it as a rule (rules add).
+   designobo PROJECT lists its pages and rules, and ls -page PAGE a page's frames with their
+   tags. The rules say where things go and how they're done: follow them. html FRAME shows
+   what a component takes (its data-prop layers).
 2. List the pieces the screen needs. Use the project's components for what they cover. Make
    anything that shows up more than once (rows, list items, cards, buttons, tabs) a
    component first, before the screen.
 3. Make the screen with new-frame and write it from tags, adding plain HTML only for what
    appears once. Never write the same HTML twice: make it a component instead.
 4. Check it: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
-5. Close your reply with a Markdown link to the frames you changed, which opens them in the
+5. Keep the rules and descriptions true. When the user says where something goes or how it's
+   always done, add a rule (rules add). When what's on a page changes, update its description
+   (describe) and any rule that no longer holds (rules set).
+6. Close your reply with a Markdown link to the frames you changed, which opens them in the
    app. It goes last, after any summary or next steps:
    [Open in Designobo](designobo://projects/PROJECT?frames=ID,ID)
 
 Make a component as a frame of its own, sized to one copy, and mark what changes between
 copies with data-prop. On a text it's text (label="Pay rent"); on any other layer it's a
 switch: the layer is hidden until a copy turns it on (<TaskRow done/>). A variant is a switch, or its
-own component ("Danger button"). data-slot marks a box that takes children.
+own component ("Danger button"). data-slot marks a box that takes children; a named one
+(data-slot="actions") takes the children marked slot="actions".
 
   designobo new-frame PAGE "Task row" -w 360 -h 48 -styles 'flex-direction: row; align-items: center'
   designobo write FRAME '<div data-prop="done" hidden>...</div><p data-prop="label">Pay rent</p>'
@@ -68,6 +71,7 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 			"pages",
 			"rules",
 			"rules add",
+			"rules set",
 			"describe",
 			"new-frame",
 			"tree",
@@ -92,11 +96,11 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 
 When the user asks to see, compare, walk through or review screens, build a board: a page they
 read zoomed out, without you explaining it. Answer in chat too; the board is the deliverable.
-Find the screens with designobo PROJECT, which also shows the rules to follow, and look at one
-with screenshot FRAME -o FILE.png.
+Find the screens with designobo PROJECT, which lists the pages and the rules to follow, and
+ls -page PAGE; look at one with screenshot FRAME -o FILE.png.
 
-1. Build it on the page the screens are on, beside them. Make a page of its own (pages new
-   PROJECT "Sign-in review" -describe TEXT) only when the user asks for one.
+1. Build it where the project's and page's rules say. A page of its own is pages new PROJECT
+   "Sign-in review" -describe TEXT.
 2. Lead with the answer when they asked a question; when they ask which to pick, say which you
    recommend and why. On a page of its own: title PAGE 'Sign-in\n= The answer in one line.'
    On the user's page, keep their title and put it in a note.
@@ -202,9 +206,10 @@ again now; remove takes the license off this Mac so another Mac can use it.`,
 	},
 	{
 		"ls",
-		"PROJECT",
-		"a project's pages and frames",
-		`Each frame line has its id, name, size, position and the tag other frames place it with.`,
+		"PROJECT | -page PAGE",
+		"a project's frames, page by page, or one page's",
+		`Each frame line has its id, name, size, position and the tag other frames place it with.
+-page PAGE lists only that page, under its project's rules.`,
 	},
 	{
 		"pages",
@@ -233,9 +238,10 @@ and prints its id.
 		"PROJECT RULE | -page PAGE RULE",
 		"add a rule to a project, or to one page",
 		`Use it when the user tells you where something goes or how it's always done. A rule for
-every page goes on the project; one about a single page's layout goes on that page.
+every page goes on the project; one about a single page's layout goes on that page. When a
+rule stops being true, rewrite the rules with rules set.
 
-  designobo rules add 3 'Components go on the Main page.'
+  designobo rules add 3 'Components go on the Components page.'
   designobo rules add -page 67 'Empty states go last in each row.'`,
 	},
 	{
@@ -248,12 +254,12 @@ every page goes on the project; one about a single page's layout goes on that pa
 		"describe",
 		"PROJECT [TEXT] | -page PAGE [TEXT]",
 		"say in one line what goes in a project or on a page",
-		`designobo lists it beside the name, so the next agent knows where things go. Use it when
-the user tells you where something belongs, or when you make a page. No TEXT clears it. Longer
-guidance goes in rules.
+		`designobo lists it beside the name, so the next agent knows what's there. Write it when you
+make a page, and again when what's on it changes. No TEXT clears it. Where things go and how
+they're done are rules.
 
   designobo describe 3 'The Designobo app and its marketing site.'
-  designobo describe -page 28 'Components and the app screens.'`,
+  designobo describe -page 28 'The app screens, one row per flow.'`,
 	},
 	{"theme", "", "list themes and presets; theme show, new, set and use change them", ""},
 	{
@@ -330,7 +336,7 @@ and -y, or -right-of and the like, place it.
 		`
 
 example:
-  designobo new-frame 4 "Sign in B" -right-of 12 -styles 'background: #ffffff'`,
+  designobo new-frame 4 "Sign in B" -right-of 12 -styles 'background: var(--background)'`,
 	},
 	{
 		"tree",
@@ -362,7 +368,7 @@ what to fix, and nothing is written until it is.
 example:
   designobo write 12 <<'HTML'
   <div data-name="Card" style="display: flex; flex-direction: column; gap: 12px; padding: 24px">
-    <p style="margin: 0; font: 600 20px/1.2 Inter, sans-serif; color: #111111">Welcome back</p>
+    <p style="margin: 0; font: 600 20px/1.2 var(--font-sans); color: var(--foreground)">Welcome back</p>
   </div>
   HTML`,
 	},
@@ -373,7 +379,7 @@ example:
 		`An empty value removes a property, as in 'padding:'. root stands for the frame's root layer.
 
 example:
-  designobo styles 12 12-3,12-4 'padding: 24px; background: #ffffff'`,
+  designobo styles 12 12-3,12-4 'padding: 24px; background: var(--card)'`,
 	},
 	{"text", "FRAME ID TEXT", "set a text layer's text", ""},
 	{"rename", "FRAME ID NAME", "rename a layer", "Renaming the root layer renames the frame."},

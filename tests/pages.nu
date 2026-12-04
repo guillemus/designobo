@@ -23,6 +23,10 @@ def names [project: string] {
 check (cli pages 8) 'page 12 "Components" 7 frames
 page 13 "Screens" 2 frames' "pages lists a project's pages with their frames"
 has (cli-all pages 999) "no project 999" "pages of a missing project says so"
+has (cli 8) "12  Components" "designobo PROJECT lists its pages"
+lacks (cli 8) "<TaskCard/>" "but not their frames"
+has (cli ls -page 13) 'page 13 "Screens"' "ls -page lists one page"
+lacks (cli ls -page 13) 'page 12 "Components"' "and only that one"
 
 let flows = cli pages new 8 Flows -describe "Flows." | field
 check (names 8) "Components,Screens,Flows" "a new page goes last"

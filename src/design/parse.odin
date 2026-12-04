@@ -2195,7 +2195,7 @@ unknown_slot :: proc(name: string, signature: Signature, slot: string) -> string
 		append(&named, label)
 	}
 
-	what := "the default slot"
+	what := "default slot"
 	if slot != "" {
 		what = strings.concatenate({"slot ", slot})
 	}
