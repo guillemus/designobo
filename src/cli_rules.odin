@@ -6,7 +6,7 @@ import "core:strconv"
 import "core:strings"
 
 // What a description holds, in bytes: one line, so the list of every project and page stays short.
-DESCRIPTION_MAX :: 160
+DESCRIPTION_MAX :: 100
 
 cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	if command == "rules" {
@@ -66,7 +66,7 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	return ""
 }
 
-// PROJECT TEXT or -page PAGE TEXT; TEXT from stdin when it's - or missing.
+// PROJECT TEXT or -page PAGE TEXT; for rules, TEXT from stdin when it's - or missing.
 @(private = "file")
 cli_target_text :: proc(
 	command: string,
@@ -95,7 +95,7 @@ cli_target_text :: proc(
 	}
 
 	text = cli_join(args.positional[text_from:])
-	if text == "" || text == "-" {
+	if command != "describe" && (text == "" || text == "-") {
 		stdin_text, read_err := read_stdin()
 		if read_err != nil do return 0, 0, "", fmt.aprintf("reading stdin: %v", read_err)
 

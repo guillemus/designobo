@@ -2,7 +2,7 @@ use ../lib.nu *
 
 start
 let page = project Fuzz
-cli pages new Fuzz Other
+cli pages new Fuzz Other -describe "Other."
 frame $page A 600 400
 let b = frame $page B 600 400
 cli write $b '<div data-name="Card" style="padding:24px;background:#eef"><p data-name="T1" style="margin:0;font:600 20px Inter,sans-serif">Hello</p></div>'

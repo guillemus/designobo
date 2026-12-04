@@ -60,8 +60,8 @@ let check_email = screen $page "2 · Check email" '<div style="padding: 40px"><p
 let welcome = screen $page "3 · Welcome" '<div style="padding: 40px"><p>Welcome</p></div>'
 let wrong_code = screen $page "2a · Wrong code" `<div style="padding: 40px"><p data-name="Title">That code didn't match</p></div>`
 
-let board = cli pages new $project Board | field
-check (cli pages new $project Spare) $'page (($board | into int) + 1) "Spare"' "pages new prints just the page"
+let board = cli pages new $project Board -describe "The board." | field
+check (cli pages new $project Spare -describe "Spare.") $'page (($board | into int) + 1) "Spare"' "pages new prints just the page"
 let row = cli new-view $board $"($sign_in),($check_email),($welcome)"
 check ($row | lines | length) 3 "new-view makes a view per frame"
 let view1 = $row | field 2 1
@@ -220,7 +220,7 @@ cli delete $step1
 lacks (cli arrows $page) "Email me a code" "deleting a frame deletes its arrows"
 lacks (cli ls $project) $"pointer ($pointer)" "and its pointers"
 
-let r4 = cli pages new $project R4 | field
+let r4 = cli pages new $project R4 -describe "R4." | field
 cli title $r4 'Round four'
 let row = cli new-view $r4 $"($sign_in),($check_email),($welcome)" -name "A|B|C" -caption Three
 let view_a = $row | field 2 1
@@ -267,11 +267,11 @@ has (cli board $r4 -o $"($out)/r4.png") "runs alongside" "board flags arrows tha
 cli edit-arrow (arrow-of $r4 '"Right"') -from-side left -to-side right
 has (cli board $r4 -o $"($out)/r4-own.png") "runs over its own frame" "board flags an arrow that runs over its own frame"
 
-let r6 = cli pages new $project "Look alike" | field
+let r6 = cli pages new $project "Look alike" -describe "Look alike." | field
 cli new-view $r6 $"($check_email),($check_email)" -name "Same A|Same B"
 has (cli board $r6 -o $"($out)/r6.png") "look the same with the whole page on screen" "board flags frames that look the same"
 
-let r5 = cli pages new $project Scales | field
+let r5 = cli pages new $project Scales -describe "Scales." | field
 cli new-view $r5 $sign_in
 cli new-view $r5 $check_email -scale 2
 has (cli board $r5 -o $"($out)/r5.png") "show their screens at 1×, 2×" "board flags views shown at different scales"

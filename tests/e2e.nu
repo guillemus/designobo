@@ -189,7 +189,7 @@ def --env pages [] {
     let log = $"($out)/pages.log"
     session-tool $log start pages
     session-tool $log do "open:Notes v2 — components" page:Screens fit idle status
-    session-tool $log cli pages new 8 Flows -at 1
+    session-tool $log cli pages new 8 Flows -at 1 -describe "Flows."
     session-tool $log cli pages rename 12 Parts
     session-tool $log do wait:100 status
     session-tool $"($out)/pages-renamed.log" do snapshot

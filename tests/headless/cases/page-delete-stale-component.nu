@@ -2,8 +2,8 @@ use ../lib.nu *
 
 start
 project Fuzz
-let comps = cli pages new Fuzz Comps | id page
-let users = cli pages new Fuzz Users | id page
+let comps = cli pages new Fuzz Comps -describe "Comps." | id page
+let users = cli pages new Fuzz Users -describe "Users." | id page
 let chip = frame $comps Chip 200 60
 cli write $chip '<div data-name="ChipBox" style="padding:12px;background:#fc0"><p style="margin:0;font:14px Inter,sans-serif">CHIP</p></div>'
 let user = frame $users Use 600 300

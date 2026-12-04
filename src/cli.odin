@@ -651,6 +651,14 @@ cli_new_page :: proc(args: Cli_Args) -> string {
 	name := strings.trim_space(cli_join(args.positional[1:]))
 	if name == "" do return "a page needs a name"
 
+	about := strings.join(strings.fields(args.flags["describe"], context.temp_allocator), " ")
+	if about == "" {
+		return "a page needs -describe 'what goes on it', in one line"
+	}
+	if len(about) > DESCRIPTION_MAX {
+		return fmt.aprintf("-describe is one line under %d characters", DESCRIPTION_MAX)
+	}
+
 	page_index := -1
 	if at_text, ok := args.flags["at"]; ok {
 		page_index, err = cli_place(at_text, "-at ")
@@ -658,6 +666,7 @@ cli_new_page :: proc(args: Cli_Args) -> string {
 	}
 
 	page := db.create_page(project, name)
+	db.set_page_description(page, about)
 	if page_index >= 0 {
 		db.move_page(project, page, page_index)
 	}
@@ -694,7 +703,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 
 	if len(db.list_pages(project)) <= 1 {
 		return fmt.aprintf(
-			"page %d is the only page of project %d, and a project keeps at least one (pages new PROJECT NAME adds another)",
+			"page %d is the only page of project %d, and a project keeps at least one (pages new PROJECT NAME -describe TEXT adds another)",
 			page.id,
 			project,
 		)

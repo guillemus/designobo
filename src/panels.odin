@@ -421,7 +421,8 @@ left_panel :: proc() {
 	dui.enter_node(ui, dui.make_id(ui, #location()), panel)
 	sidebar_head()
 
-	switch panels.tab {
+	// Rules opens a modal; the sidebar keeps showing Pages or Layers under it.
+	#partial switch panels.tab {
 	case .Layers:
 		if len(app.frames) == 0 {
 			if dui.column(
@@ -440,8 +441,6 @@ left_panel :: proc() {
 		}
 	case .Pages:
 		pages_list()
-	case .Rules:
-		rules_list()
 	}
 	dui.leave(ui)
 	page_ghost()
@@ -485,9 +484,16 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 
 	id := dui.make_id(ui, #location(), u64(tab))
 	result := dui.interact(ui, id)
-	if dk_press(result) do panels.tab = tab
+	if dk_press(result) {
+		if tab == .Rules {
+			rules_open(rules.tab)
+		} else {
+			panels.tab = tab
+		}
+	}
 
-	active := panels.tab == tab
+	active := panels.tab == tab && !rules.editing
+	if tab == .Rules do active = rules.editing
 	box := dui.Box {
 		height    = dui.fixed(ROW_H),
 		padding   = dui.pad(10, 0),

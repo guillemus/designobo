@@ -96,7 +96,7 @@ Find the screens with designobo PROJECT, which also shows the rules to follow, a
 with screenshot FRAME -o FILE.png.
 
 1. Build it on the page the screens are on, beside them. Make a page of its own (pages new
-   PROJECT "Sign-in review") only when the user asks for one.
+   PROJECT "Sign-in review" -describe TEXT) only when the user asks for one.
 2. Lead with the answer when they asked a question; when they ask which to pick, say which you
    recommend and why. On a page of its own: title PAGE 'Sign-in\n= The answer in one line.'
    On the user's page, keep their title and put it in a note.
@@ -214,9 +214,12 @@ again now; remove takes the license off this Mac so another Mac can use it.`,
 	},
 	{
 		"pages new",
-		"PROJECT NAME [-at N]",
+		"PROJECT NAME -describe TEXT [-at N]",
 		"add a page",
-		"Adds the page last, or Nth with -at (1 is first), and prints its id.",
+		`TEXT says in one line what goes on it. Adds the page last, or Nth with -at (1 is first),
+and prints its id.
+
+  designobo pages new 3 'Sign-in review' -describe 'Review of the sign-in screens.'`,
 	},
 	{"pages rename", "PAGE NAME", "rename a page", ""},
 	{
@@ -243,11 +246,11 @@ every page goes on the project; one about a single page's layout goes on that pa
 	},
 	{
 		"describe",
-		"PROJECT [TEXT|-] | -page PAGE [TEXT|-]",
+		"PROJECT [TEXT] | -page PAGE [TEXT]",
 		"say in one line what goes in a project or on a page",
 		`designobo lists it beside the name, so the next agent knows where things go. Use it when
-the user tells you where something belongs, or when you make a page. With - or no TEXT it reads
-stdin; an empty one clears it. Longer guidance goes in rules.
+the user tells you where something belongs, or when you make a page. No TEXT clears it. Longer
+guidance goes in rules.
 
   designobo describe 3 'The Designobo app and its marketing site.'
   designobo describe -page 28 'Components and the app screens.'`,

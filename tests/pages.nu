@@ -24,12 +24,16 @@ check (cli pages 8) 'page 12 "Components" 7 frames
 page 13 "Screens" 2 frames' "pages lists a project's pages with their frames"
 has (cli-all pages 999) "no project 999" "pages of a missing project says so"
 
-let flows = cli pages new 8 Flows | field
+let flows = cli pages new 8 Flows -describe "Flows." | field
 check (names 8) "Components,Screens,Flows" "a new page goes last"
-let drafts = cli pages new 8 Drafts -at 1 | field
+let drafts = cli pages new 8 Drafts -at 1 -describe "Drafts." | field
 check (names 8) "Drafts,Components,Screens,Flows" "-at 1 puts it first"
-has (cli-all pages new 8 X -at 0) '-at "0" is not a place among the pages: 1 is first' "-at counts from 1"
-has (cli-all pages new 8 '  ') "a page needs a name" "a page needs a name"
+has (cli-all pages new 8 X -at 0 -describe "X.") '-at "0" is not a place among the pages: 1 is first' "-at counts from 1"
+has (cli-all pages new 8 '  ' -describe "X.") "a page needs a name" "a page needs a name"
+has (cli-all pages new 8 X) "a page needs -describe" "a page needs a description"
+has (cli ls 8) "description: Flows." "pages new saves the description"
+cli describe -page $flows
+lacks (cli ls 8) "description: Flows." "describe with no text clears it"
 
 cli pages rename $drafts "  Old drafts "
 check (names 8) "Old drafts,Components,Screens,Flows" "pages rename renames, trimmed"
