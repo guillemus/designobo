@@ -337,6 +337,7 @@ canvas_input :: proc() {
 		}
 
 	case .Text_Select:
+		set_cursor(.Text)
 		render.text_edit_pointer(mouse.x, mouse.y, 0, true)
 		if canvas.went_up[.Left] do gesture_reset()
 	}
@@ -380,7 +381,15 @@ hover_at :: proc(mouse: [2]f32) {
 		pick_flags = {.Deep}
 	}
 
+	editing := render.state.text_edit.active
+	if editing && render.text_edit_contains(f64(mouse.x), f64(mouse.y)) {
+		set_cursor(.Text)
+		render.set_highlight_ids(0, "")
+		return
+	}
+
 	zone, handle, id := render.pick(f64(mouse.x), f64(mouse.y), first_selected(), pick_flags)
+	if editing && zone != .Handle do zone = .None
 	switch zone {
 	case .Handle:
 		set_cursor(handle_cursor(handle))
