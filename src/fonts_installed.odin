@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:db"
 import "app:design"
 import "app:prof"
@@ -46,7 +47,7 @@ Installed_Scan :: struct {
 installed_scan: Installed_Scan
 
 installed_dirs :: proc() -> []string {
-	home := os.get_env("HOME", context.temp_allocator)
+	home := config.env.home
 	dirs := []string {
 		"/System/Library/Fonts",
 		"/Library/Fonts",

@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:render"
 import "core:fmt"
 import "core:log"
@@ -38,7 +39,7 @@ Control :: struct {
 control: Control
 
 control_port :: proc() -> int {
-	port_setting := os.get_env("DESIGNOBO_CONTROL", context.temp_allocator)
+	port_setting := config.env.control
 	port, ok := strconv.parse_int(port_setting)
 	if ok && port > 1 do return port
 
@@ -46,7 +47,7 @@ control_port :: proc() -> int {
 }
 
 control_wanted :: proc() -> bool {
-	return DUI_TEST && os.get_env("DESIGNOBO_CONTROL", context.temp_allocator) != ""
+	return DUI_TEST && config.env.control != ""
 }
 
 @(private = "file")

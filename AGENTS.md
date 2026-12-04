@@ -4,7 +4,6 @@
 - Assume no backward compatibility, this project is very very new.
 - To find what's slow or what uses memory, see `tools/PROFILING.md`.
 - run `mise format` to format code.
-- Scripts (`tools/`, `tests/`) are Nushell; the heavy analysis (`tools/profile.py`, `tools/agent-bench/score.py`) is Python. Write new scripts in Nu. Nushell is installed globally (`brew install nushell`), not through mise.
 
 There are two designobos:
 

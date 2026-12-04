@@ -1,5 +1,6 @@
 package applog
 
+import "app:config"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
@@ -36,7 +37,7 @@ path :: proc() -> string {
 		return fmt.tprintf("%s/tmp/designobo.log", checkout)
 	}
 
-	home := os.get_env("HOME", context.temp_allocator)
+	home := config.env.home
 	return fmt.tprintf("%s/Library/Logs/Designobo/designobo.log", home)
 }
 

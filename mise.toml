@@ -207,10 +207,10 @@ description = "Install Designobo.app into /Applications and designobo into ~/.lo
 depends = ["build:app"]
 run = "tools/install.nu"
 
-[tasks."app:install:fast"]
-description = "Like app:install, with an unoptimized build: quick to build, slower to run"
-depends = ["build:unoptimized"]
-run = ["tools/bundle.nu build/designobo-unoptimized", "tools/install.nu"]
+[tasks."dev:install"]
+description = "Like app:install, with the dev keys build (build:fast), so ⌃⌘R records a perf trace"
+depends = ["build:fast"]
+run = ["tools/bundle.nu build/designobo-fast", "tools/install.nu"]
 
 # Try the published installer as a new user. The main database waits in
 # ~/Library/Application Support/Designobo.parked until app:unfresh puts it back.

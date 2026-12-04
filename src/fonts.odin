@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:db"
 import "app:design"
 import "app:prof"
@@ -8,7 +9,6 @@ import "app:render"
 import "base:runtime"
 import "core:fmt"
 import "core:hash"
-import "core:os"
 import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
@@ -60,7 +60,7 @@ Font_Store :: struct {
 fonts: Font_Store
 
 fonts_init :: proc() {
-	fonts.offline = os.get_env("DESIGNOBO_FONTS", context.temp_allocator) == "offline"
+	fonts.offline = config.env.fonts_offline
 	render.family_source = font_source
 	fonts.cached = make(map[string]bool, runtime.heap_allocator())
 

@@ -1,8 +1,8 @@
 package designobo
 
+import "app:config"
 import "app:db"
 import "core:fmt"
-import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
@@ -15,7 +15,7 @@ import "core:sys/posix"
 // running designobo wants the map. Scripted test runs want the app too.
 launched_as_app :: proc() -> bool {
 	if posix.getppid() == 1 do return true
-	if os.get_env("DESIGNOBO_DO", context.temp_allocator) != "" do return true
+	if config.env.steps != "" do return true
 	return control_wanted()
 }
 

@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:prof"
 import "app:render"
 import "base:runtime"
@@ -173,7 +174,7 @@ export_start :: proc(frames: []^Design, scale: int) {
 
 	context.allocator = runtime.heap_allocator()
 
-	home := os.get_env("HOME", context.temp_allocator)
+	home := config.env.home
 	page_name := ""
 	for listed_page in app.pages {
 		if listed_page.id == app.page {

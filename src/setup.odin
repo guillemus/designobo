@@ -1,5 +1,6 @@
 package designobo
 
+import "app:config"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -47,7 +48,7 @@ Setup_Paths :: struct {
 
 setup_paths :: proc() -> Setup_Paths {
 	paths: Setup_Paths
-	paths.home = os.get_env("HOME", context.allocator)
+	paths.home = config.env.home
 	paths.bin_dir = fmt.aprintf("%s/.local/bin", paths.home)
 	paths.link = fmt.aprintf("%s/designobo", paths.bin_dir)
 	paths.skill_dir = fmt.aprintf("%s/%s/designobo", paths.home, SETUP_SKILLS_DIR)
@@ -72,7 +73,7 @@ setup_exe :: proc() -> string {
 	if cached == "" {
 		context.allocator = os.heap_allocator()
 		path, _ := os.get_executable_path(context.allocator)
-		if image := os.get_env("APPIMAGE", context.allocator); image != "" {
+		if image := config.env.appimage; image != "" {
 			path = image
 		}
 
@@ -276,7 +277,7 @@ setup_unlink_agent :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
 }
 
 setup_on_path :: proc(paths: Setup_Paths) -> bool {
-	path_variable := os.get_env("PATH", context.allocator)
+	path_variable := config.env.path
 	for part in strings.split(path_variable, ":") {
 		if part == paths.bin_dir do return true
 	}

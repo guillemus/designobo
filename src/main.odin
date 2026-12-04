@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:db"
 import "app:platform"
 import "app:prof"
@@ -9,7 +10,6 @@ import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
-import "core:strings"
 import "libs:dui"
 
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
@@ -31,10 +31,11 @@ main :: proc() {
 
 	if len(os.args) > 2 && os.args[1] == "app" {
 		path, err := os.get_absolute_path(os.args[2], context.allocator)
-		if err != nil || os.set_env("DESIGNOBO_DB", path) != nil {
+		if err != nil {
 			log.error("can't use the database at", os.args[2])
 			os.exit(1)
 		}
+		config.env.db = path
 	} else if len(os.args) > 1 && os.args[1] != "app" {
 		// A command exits right after, so nothing it makes needs freeing.
 		arena: virtual.Arena
@@ -58,14 +59,8 @@ main :: proc() {
 		os.exit(cli_map())
 	}
 
-	size := [2]i32{1440, 900}
-	size_setting := os.get_env("DESIGNOBO_SIZE", context.temp_allocator)
-	width, _, height := strings.partition(size_setting, "x")
-	if height != "" {
-		parsed_width, _ := strconv.parse_int(width)
-		parsed_height, _ := strconv.parse_int(height)
-		size = {i32(parsed_width), i32(parsed_height)}
-	}
+	size := config.env.size
+	if size == {} do size = {1440, 900}
 
 	prof.thread_label("main")
 	platform.platform_init()
@@ -75,10 +70,10 @@ main :: proc() {
 	// to give it steps.
 	scripted := false
 	when DUI_TEST {
-		steps := os.get_env("DESIGNOBO_DO", context.temp_allocator)
+		steps := config.env.steps
 		scripted = steps != "" || control_wanted()
 		if steps == "" && control_wanted() do steps = "idle"
-		dui.script_start(steps, show = os.get_env("DESIGNOBO_SHOW", context.temp_allocator) != "")
+		dui.script_start(steps, show = config.env.show)
 		script_init()
 	}
 
@@ -95,17 +90,15 @@ main :: proc() {
 	notify_listen()
 	if !scripted do setup_refresh()
 
-	hz, _ := strconv.parse_f64(os.get_env("DESIGNOBO_HZ", context.temp_allocator))
-
-	config := dui.Config {
+	window := dui.Config {
 		title           = "Designobo",
 		size            = size,
 		min_size        = {MIN_WINDOW_W, MIN_WINDOW_H},
 		// Scripted and controlled runs keep a fixed size so their screenshots are repeatable.
-		maximize        = size_setting == "" && !scripted,
+		maximize        = config.env.size == {} && !scripted,
 		custom_titlebar = true,
 		quit_on_close   = true,
-		hz              = hz,
+		hz              = config.env.hz,
 		styles          = dui_styles(),
 		draw_host       = dui_draw_host,
 		gpu_setup       = dui_gpu_setup,
@@ -117,7 +110,7 @@ main :: proc() {
 		on_rendered     = dui_rendered,
 		after_frame     = after_frame,
 	}
-	exit_code := dui.run(config, frame, &app)
+	exit_code := dui.run(window, frame, &app)
 
 	save_camera_now()
 	end_text_edit()
@@ -352,7 +345,8 @@ CAMERA_SAVE_DELAY_S :: 1.0
 
 dev_keys :: proc() {
 	when DESIGNOBO_DEV {
-		if take_key(.R, {.Cmd}) {
+		// Only tools/dev.nu reopens the app; an installed dev build would just quit.
+		if config.env.dev_runner && take_key(.R, {.Cmd}) {
 			restarting = true
 			app_quit()
 		}

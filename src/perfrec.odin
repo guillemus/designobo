@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:config"
 import "app:look"
 import "app:platform"
 import "app:prof"
@@ -131,6 +132,7 @@ Session :: struct {
 	sampler:          ^thread.Thread,
 	samples:          [dynamic]Rec_Sample,
 	names:            map[u64]string,
+	ffmpeg_path:      string,
 	ffmpeg:           ^libc.FILE,
 	video_w, video_h: u32,
 	video_scale:      f32,
@@ -268,6 +270,43 @@ rec_start :: proc() {
 
 	prof.start()
 
+	session.ffmpeg_path = find_ffmpeg()
+	if session.ffmpeg_path != "" {
+		rec_video_start(session)
+	} else {
+		toast("No ffmpeg found, recording the perf trace without video")
+	}
+
+	session.sampling = true
+	session.sampler = thread.create(rec_sampler)
+	session.sampler.data = session
+	session.sampler.init_context = applog.thread_context()
+	thread.start(session.sampler)
+
+	sample_path := fmt.tprintf("%s/sample.txt", session.dir)
+	session.cpu_sampler, session.cpu_sampling = prof.cpu_sampler_start(sample_path)
+
+	fmt.printfln("designobo: recording a perf trace into %s", session.dir)
+}
+
+// Homebrew's folders come first: an app opened from the Dock or Finder has a PATH without them.
+@(private = "file")
+find_ffmpeg :: proc() -> string {
+	path_variable := config.env.path
+	dirs := strings.concatenate(
+		{"/opt/homebrew/bin:/usr/local/bin:", path_variable},
+		context.temp_allocator,
+	)
+	for dir in strings.split_iterator(&dirs, ":") {
+		if dir == "" do continue
+		path := fmt.tprintf("%s/ffmpeg", dir)
+		if os.exists(path) do return strings.clone(path)
+	}
+	return ""
+}
+
+@(private = "file")
+rec_video_start :: proc(session: ^Session) {
 	video_w, video_h, bgra := render.video_start(dui_frame_size(), REC_MAX_W, rec_sink)
 	session.video_w = video_w
 	session.video_h = video_h
@@ -286,7 +325,8 @@ rec_start :: proc() {
 	if bgra do pixel_format = "bgra"
 
 	command := fmt.ctprintf(
-		"ffmpeg -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v %s -b:v 10M -g %d -pix_fmt yuv420p '%s/video.mp4'",
+		"'%s' -loglevel error -y -f rawvideo -pix_fmt %s -s %dx%d -framerate %d -i - -c:v %s -b:v 10M -g %d -pix_fmt yuv420p '%s/video.mp4'",
+		session.ffmpeg_path,
 		pixel_format,
 		video_w,
 		video_h,
@@ -301,17 +341,6 @@ rec_start :: proc() {
 	session.video_thread.data = session
 	session.video_thread.init_context = applog.thread_context()
 	thread.start(session.video_thread)
-
-	session.sampling = true
-	session.sampler = thread.create(rec_sampler)
-	session.sampler.data = session
-	session.sampler.init_context = applog.thread_context()
-	thread.start(session.sampler)
-
-	sample_path := fmt.tprintf("%s/sample.txt", session.dir)
-	session.cpu_sampler, session.cpu_sampling = prof.cpu_sampler_start(sample_path)
-
-	fmt.printfln("designobo: recording a perf trace into %s", session.dir)
 }
 
 @(private = "file")
@@ -707,8 +736,10 @@ rec_finish :: proc(worker: ^thread.Thread) {
 	context.allocator = virtual.arena_allocator(&session.arena)
 	context.temp_allocator = context.allocator
 
-	thread.join(session.video_thread)
-	thread.destroy(session.video_thread)
+	if session.video_thread != nil {
+		thread.join(session.video_thread)
+		thread.destroy(session.video_thread)
+	}
 	thread.join(session.sampler)
 	thread.destroy(session.sampler)
 	if session.ffmpeg != nil {
@@ -730,7 +761,8 @@ rec_finish :: proc(worker: ^thread.Thread) {
 	if has_video {
 		sheet_every := max(session.video_frames / SHEET_FRAMES, 1)
 		sheet_command := fmt.ctprintf(
-			"ffmpeg -loglevel error -y -i '%s' -vf \"select=not(mod(n\\,%d)),scale=640:-2,tile=4x3\" -frames:v 1 -fps_mode vfr '%s/sheet.png'",
+			"'%s' -loglevel error -y -i '%s' -vf \"select=not(mod(n\\,%d)),scale=640:-2,tile=4x3\" -frames:v 1 -fps_mode vfr '%s/sheet.png'",
+			session.ffmpeg_path,
 			video_path,
 			sheet_every,
 			session.dir,
@@ -744,7 +776,8 @@ rec_finish :: proc(worker: ^thread.Thread) {
 
 			last_frame_at := max(f64(session.video_frames) / REC_FPS - 0.04, 0)
 			still_command := fmt.ctprintf(
-				"ffmpeg -loglevel error -y -ss %.3f -i '%s' -frames:v 1 '%s/%s'",
+				"'%s' -loglevel error -y -ss %.3f -i '%s' -frames:v 1 '%s/%s'",
+				session.ffmpeg_path,
 				min(video_at, last_frame_at),
 				video_path,
 				session.dir,
@@ -1290,7 +1323,7 @@ write_report :: proc(
 			"  A frame at a time: `ffmpeg -ss 12.34 -i video.mp4 -frames:v 1 out.png`.",
 		)
 	} else {
-		fmt.sbprintln(&report, "- No video: ffmpeg did not run (is it on PATH?).")
+		fmt.sbprintln(&report, "- No video: ffmpeg was not found, or did not run.")
 	}
 	fmt.sbprintln(
 		&report,

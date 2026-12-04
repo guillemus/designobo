@@ -1,5 +1,6 @@
 package designobo
 
+import "app:config"
 import "app:platform"
 import "app:prof"
 import "app:render"
@@ -7,7 +8,6 @@ import "base:runtime"
 import "core:c/libc"
 import "core:fmt"
 import "core:math"
-import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:time"
@@ -76,7 +76,7 @@ trace_init :: proc() {
 	when !DESIGNOBO_TRACE {
 		return
 	}
-	path := os.get_env("DESIGNOBO_TRACE", context.temp_allocator)
+	path := config.env.trace
 	if path == "" do return
 
 	trace_file = libc.fopen(strings.clone_to_cstring(path, context.temp_allocator), "w")

@@ -1,9 +1,9 @@
 package designobo
 
+@(require) import "app:config"
 import "app:db"
 import "core:encoding/json"
 import "core:fmt"
-@(require) import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
@@ -390,7 +390,7 @@ license_masked :: proc(key: string) -> string {
 @(private = "file")
 polar_post :: proc(action, body: string) -> (status: int, response: []u8, ok: bool) {
 	when LICENSE_SANDBOX {
-		if scenario := os.get_env("DESIGNOBO_FAKE_POLAR", context.temp_allocator); scenario != "" {
+		if scenario := config.env.fake_polar; scenario != "" {
 			return polar_fake(scenario, action)
 		}
 	}

@@ -1,6 +1,7 @@
 package db
 
 import "app:applog"
+import "app:config"
 import "base:runtime"
 import "core:c"
 import "core:fmt"
@@ -27,15 +28,15 @@ BUSY_TIMEOUT_MS :: 2000
 // $DESIGNOBO_DB; else tmp/dev.db for a binary run from a checkout's build/; else main.db in
 // Application Support. ":memory:" keeps nothing.
 path :: proc() -> string {
-	if env_path := os.get_env("DESIGNOBO_DB", context.temp_allocator); env_path != "" {
-		return env_path
+	if config.env.db != "" {
+		return config.env.db
 	}
 
 	if checkout, ok := applog.checkout_dir(); ok {
 		return fmt.tprintf("%s/tmp/dev.db", checkout)
 	}
 
-	home := os.get_env("HOME", context.temp_allocator)
+	home := config.env.home
 	return fmt.tprintf("%s/Library/Application Support/Designobo/main.db", home)
 }
 

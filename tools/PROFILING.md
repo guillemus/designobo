@@ -140,9 +140,10 @@ frame's wall-clock time, which lines up with `DESIGNOBO_TRACE`.
 
 ## Recording what happens by hand
 
-In `mise dev` and `mise dev:fast` (builds with `-define:DESIGNOBO_DEV=true`), ⌃⌘R starts a perf
-trace and a red "Recording perf" pill shows top right; ⌃⌘R again saves it into
-`/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the newest). Start with its
+In `mise dev`, `mise dev:fast` and an app installed with `mise dev:install` (builds with
+`-define:DESIGNOBO_DEV=true`), ⌃⌘R starts a perf trace and a red "Recording perf" pill shows top
+right; ⌃⌘R again saves it into `/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the
+newest). Start with its
 `report.md`: frame times, the slowest frames with the zones inside each and a still of each, zones by
 total time, CPU per thread, memory, GPU, the inputs, and the functions `sample` caught on top of the
 stack. Beside it:
