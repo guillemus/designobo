@@ -280,6 +280,7 @@ tick :: proc() {
 	clock_tick()
 	dev_keys()
 	license_tick()
+	update_tick()
 	global_keys()
 	nav_keys()
 

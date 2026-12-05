@@ -12,7 +12,7 @@ import "core:thread"
 import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
-APP_VERSION :: #config(APP_VERSION, "0.1.0")
+APP_VERSION :: #config(APP_VERSION, "dev")
 
 BANNER_SNOOZE_DAYS :: 7
 
@@ -582,10 +582,13 @@ about_pane :: proc() {
 	if dui.row(ui, {gap = 14, align = .Center}) {
 		dk_icon(.Logo, theme.WHITE, 40)
 		if dui.column(ui, {gap = 2}) {
-			dk_label("Designobo", {variant = .Title, weight = .Heading})
-			dk_label(tprintf("Version %s", APP_VERSION), {tone = .Muted})
+			dk_label(tprintf("Designobo %s", APP_VERSION), {variant = .Title, weight = .Heading})
+			dk_label("A design canvas for your coding agent.", {tone = .Muted})
 		}
 	}
+
+	dui.gap(dui_host.ui, 20, 0)
+	update_card()
 
 	dui.gap(dui_host.ui, 28, 0)
 	dk_label("Open-source software", {variant = .Label, weight = .Medium, tone = .Secondary})

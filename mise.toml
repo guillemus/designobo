@@ -19,6 +19,7 @@ odin = "dev-2026-11a"
 # Build flags (-define): DESIGNOBO_DEV (⌘R rebuilds and reopens, ⌃⌘R records a perf trace) is on in
 # build:dev and build:fast; DUI_TEST (script steps and `designobo ctl`, for the tests) is on in
 # every build but the shipped one; DESIGNOBO_TRACE (writes the DESIGNOBO_TRACE file) is on in build:trace.
+# APP_VERSION, from assets/Info.plist, is set in build only; other builds are "dev" and don't update.
 [env]
 COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src"
 LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
@@ -55,6 +56,7 @@ run = '''
 odin build src $COLLECTIONS -out:build/designobo \
   -o:speed \
   -minimum-os-version:15.0 \
+  -define:APP_VERSION=$(plutil -extract CFBundleShortVersionString raw assets/Info.plist) \
   "$LINK"
 '''
 
@@ -196,6 +198,10 @@ run = "tools/motion/run.nu"
 [tasks."libs:sync"]
 description = "Build the local dui checkout and copy it into libs/dui"
 run = "tools/libs-sync.nu"
+
+[tasks.release]
+description = "Bump the version, build, sign, notarize and publish Designobo.dmg as a GitHub release: mise run release 0.0.1"
+run = "tools/release.nu"
 
 [tasks."build:app"]
 description = "Package the optimized app and the licenses into build/Designobo.app"

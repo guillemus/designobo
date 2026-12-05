@@ -1,7 +1,10 @@
 #!/usr/bin/env nu
 use lib.nu repo
 
-def main [binary = "build/designobo"] {
+const identity = "Developer ID Application: Guillem Garcia Sans (4M58KVWA8M)"
+
+# --release signs with Developer ID and the hardened runtime, for notarizing; else ad-hoc.
+def main [binary = "build/designobo", --release] {
   cd $repo
   let bundle = "build/Designobo.app"
   let contents = $"($bundle)/Contents"
@@ -13,7 +16,11 @@ def main [binary = "build/designobo"] {
   cp -r licenses $"($contents)/Resources/licenses"
   cp $binary $"($contents)/MacOS/designobo"
 
-  ^codesign --force --sign - $bundle
+  if $release {
+    ^codesign --force --options runtime --timestamp --sign $identity $bundle
+  } else {
+    ^codesign --force --sign - $bundle
+  }
   ^codesign --verify --strict $bundle
 
   print $"bundled ($bundle)"

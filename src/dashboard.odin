@@ -260,6 +260,7 @@ dashboard_top_bar :: proc() {
 				ui,
 				{width = dui.fixed(side_w), gap = 10, align = .Center, justify = .End},
 			) {
+				update_button()
 				license_pill()
 			}
 		}
