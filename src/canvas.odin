@@ -177,6 +177,7 @@ canvas_prepare :: proc(gpu: ^dui.Gpu_Region, paint: ^Canvas_Paint) -> (again: bo
 	origin := [2]f32{gpu.rect_px.x, gpu.rect_px.y}
 	render.draw_begin(gpu.handle, origin, render.state.background)
 	render.scene_push()
+	draw_board_arrows()
 
 	mark, settled := render.draw_mark()
 	if settled && !gpu.fresh && mark == paint.mark {
