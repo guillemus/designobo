@@ -6,7 +6,7 @@ Page :: struct {
 	camera: [3]f64, // x, y, zoom; zoom 0 when never opened
 }
 
-list_pages :: proc(project: i64, allocator := context.allocator) -> [dynamic]Page {
+page_list :: proc(project: i64, allocator := context.allocator) -> [dynamic]Page {
 	query :: `
 		SELECT id, name, coalesce(cam_x, 0), coalesce(cam_y, 0), coalesce(zoom, 0)
 		FROM pages
@@ -36,7 +36,7 @@ page_project :: proc(page: i64) -> (i64, bool) {
 	return one_int(query, page)
 }
 
-create_page :: proc(project: i64, name: string) -> i64 {
+page_create :: proc(project: i64, name: string) -> i64 {
 	position :: `
 		SELECT coalesce(max(position), -1) + 1
 		FROM pages
@@ -49,7 +49,7 @@ create_page :: proc(project: i64, name: string) -> i64 {
 	return insert(query, project, name, next_position)
 }
 
-rename_page :: proc(page: i64, name: string) {
+page_rename :: proc(page: i64, name: string) {
 	query :: `
 		UPDATE pages
 		SET name = ?
@@ -58,23 +58,23 @@ rename_page :: proc(page: i64, name: string) {
 	exec(query, name, page)
 }
 
-delete_page :: proc(page: i64) {
+page_delete :: proc(page: i64) {
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page = ?`
 	delete_arrows :: `
 		DELETE FROM arrows
 		WHERE page = ?`
-	delete_page :: `
+	page_delete :: `
 		DELETE FROM pages
 		WHERE id = ?`
 
 	exec(delete_arrows, page)
 	exec(delete_frames, page)
-	exec(delete_page, page)
+	exec(page_delete, page)
 }
 
-move_page :: proc(project, page: i64, to_index: int) {
+page_move :: proc(project, page: i64, to_index: int) {
 	others :: `
 		SELECT id
 		FROM pages
@@ -100,7 +100,7 @@ move_page :: proc(project, page: i64, to_index: int) {
 	}
 }
 
-save_camera :: proc(page: i64, camera: [3]f64) {
+page_save_camera :: proc(page: i64, camera: [3]f64) {
 	query :: `
 		UPDATE pages
 		SET cam_x = ?, cam_y = ?, zoom = ?
@@ -116,7 +116,7 @@ Page_Find :: struct {
 	pages:              int,
 }
 
-find_pages :: proc(allocator := context.allocator) -> [dynamic]Page_Find {
+page_find :: proc(allocator := context.allocator) -> [dynamic]Page_Find {
 	query :: `
 		SELECT g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
 			(SELECT count(*) FROM pages h WHERE h.project = p.id)

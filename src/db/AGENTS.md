@@ -1,7 +1,8 @@
 ## db
 
 All SQL lives here; the app calls typed procs. Queries: one file per area, SQL as a local constant,
-uppercase keywords, one clause per line, explicit columns, read into a typed struct.
+uppercase keywords, one clause per line, explicit columns, read into a typed struct. Name procs
+noun first, after the table they touch: `frame_delete`, `project_set_theme`, `arrow_delete_by_frame`.
 
 ## Schema
 
@@ -9,7 +10,7 @@ uppercase keywords, one clause per line, explicit columns, read into a typed str
 from it.
 
 - No triggers or `ON DELETE CASCADE`. Delete children explicitly, before the parent; a new child
-  table means updating its parent's `delete_*` proc.
+  table means updating its parent's `*_delete` proc.
 - Keep foreign keys, `UNIQUE`, `NOT NULL`, primary keys.
 - Transactions only when atomicity is needed.
 
@@ -25,10 +26,10 @@ like step 1.
 ## Revisions and views
 
 `frames.rev` comes from the database-wide `counters` row `rev`, so a reused frame id never gets an
-old rev. `write_frame` bumps it when HTML, name, next id, kind or parent change.
+old rev. `frame_write` bumps it when HTML, name, next id, kind or parent change.
 
 `frame_views` caches each frame's drawn scene with the revs it was drawn from; it's used only
-while they all match, else redrawn. Its root node holds the frame's box, so `get_view_head`
+while they all match, else redrawn. Its root node holds the frame's box, so `view_get_head`
 places a frame without loading the rest. It lives in its own file, `<database>.views`, so a
 background thread can write it without taking the database's write lock or changing its
 `data_version`, which is how the app notices writes from the CLI. Rows of deleted frames go the

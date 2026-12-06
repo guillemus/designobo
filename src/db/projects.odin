@@ -18,7 +18,7 @@ Project_Sort :: enum {
 }
 
 // Projects by sort; favorites_only gives the starred ones in their dragged order.
-list_projects :: proc(
+project_list :: proc(
 	sort := Project_Sort.Edited,
 	favorites_only := false,
 	allocator := context.allocator,
@@ -64,7 +64,7 @@ list_projects :: proc(
 	return projects
 }
 
-get_project :: proc(id: i64, allocator := context.allocator) -> (Project, bool) {
+project_get :: proc(id: i64, allocator := context.allocator) -> (Project, bool) {
 	query :: `
 		SELECT name, page
 		FROM projects
@@ -93,7 +93,7 @@ project_count :: proc() -> int {
 	return int(count)
 }
 
-create_project :: proc(name: string) -> (project, page: i64) {
+project_create :: proc(name: string) -> (project, page: i64) {
 	insert_project :: `
 		INSERT INTO projects (name, created_at, updated_at, page)
 		VALUES (?, ?, ?, 0)`
@@ -113,7 +113,7 @@ create_project :: proc(name: string) -> (project, page: i64) {
 	return project, page
 }
 
-copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
+project_copy :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 	insert_project :: `
 		INSERT INTO projects (name, created_at, updated_at, page, rules, description)
 		SELECT name || ' copy', ?, ?, 0, rules, description
@@ -129,14 +129,14 @@ copy_project :: proc(id: i64) -> (project: i64, pages: map[i64]i64) {
 	project = insert(insert_project, now, now, id)
 
 	pages = make(map[i64]i64)
-	for source_page in list_pages(id, context.temp_allocator) {
+	for source_page in page_list(id, context.temp_allocator) {
 		pages[source_page.id] = insert(insert_page, project, source_page.id)
 	}
 
 	return project, pages
 }
 
-set_cover :: proc(project, frame: i64) {
+project_set_cover :: proc(project, frame: i64) {
 	query :: `
 		UPDATE projects
 		SET cover_frame = ?
@@ -145,7 +145,7 @@ set_cover :: proc(project, frame: i64) {
 	exec(query, frame, project)
 }
 
-delete_project :: proc(id: i64) {
+project_delete :: proc(id: i64) {
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page IN (SELECT id FROM pages WHERE project = ?)`
@@ -158,7 +158,7 @@ delete_project :: proc(id: i64) {
 	delete_favorite :: `
 		DELETE FROM favorites
 		WHERE project = ?`
-	delete_project :: `
+	project_delete :: `
 		DELETE FROM projects
 		WHERE id = ?`
 
@@ -167,11 +167,11 @@ delete_project :: proc(id: i64) {
 	exec(delete_arrows, id)
 	exec(delete_pages, id)
 	exec(delete_favorite, id)
-	exec(delete_project, id)
+	exec(project_delete, id)
 	commit()
 }
 
-rename_project :: proc(id: i64, name: string) {
+project_rename :: proc(id: i64, name: string) {
 	query :: `
 		UPDATE projects
 		SET name = ?
@@ -180,7 +180,7 @@ rename_project :: proc(id: i64, name: string) {
 	exec(query, name, id)
 }
 
-set_project_page :: proc(project, page: i64) {
+project_set_page :: proc(project, page: i64) {
 	query :: `
 		UPDATE projects
 		SET page = ?
@@ -198,7 +198,7 @@ project_touch :: proc(project: i64) {
 	exec(query, now_unix(), project)
 }
 
-set_favorite :: proc(project: i64, on: bool) {
+project_set_favorite :: proc(project: i64, on: bool) {
 	set_in_order("favorites", "project", project, on)
 }
 
@@ -219,7 +219,7 @@ set_in_order :: proc(table, column: string, id: i64, on: bool) {
 }
 
 // Puts favorite project at index to_index among the favorites.
-move_favorite :: proc(project: i64, to_index: int) {
+project_move_favorite :: proc(project: i64, to_index: int) {
 	move_in_order("favorites", "project", project, to_index)
 }
 

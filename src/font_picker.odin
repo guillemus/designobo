@@ -207,7 +207,7 @@ fp_load_starred :: proc() {
 		delete(family, runtime.heap_allocator())
 	}
 	delete(font_picker.starred)
-	font_picker.starred = db.starred_fonts(runtime.heap_allocator())
+	font_picker.starred = db.font_list_starred(runtime.heap_allocator())
 	font_picker.starred_gen += 1
 }
 
@@ -221,7 +221,7 @@ fp_is_starred :: proc(family: string) -> bool {
 
 @(private = "file")
 fp_toggle_star :: proc(family: string) {
-	db.set_font_starred(family, !fp_is_starred(family))
+	db.font_set_starred(family, !fp_is_starred(family))
 	fp_load_starred()
 }
 

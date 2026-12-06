@@ -33,10 +33,10 @@ seed :: proc() -> bool {
 	images, _ := os.read_all_directory_by_path(images_dir, context.allocator)
 	for image_file in images {
 		bytes := os.read_entire_file(image_file.fullpath, context.allocator) or_continue
-		db.put_image(image_file.name, bytes)
+		db.image_put(image_file.name, bytes)
 	}
 
-	db.seed(string(sql))
+	db.exec_script(string(sql))
 	db.pref_set("onboarded", "1")
 	db.commit()
 

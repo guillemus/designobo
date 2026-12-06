@@ -181,7 +181,7 @@ theme_choices_load :: proc() {
 	choice_allocator := swap(&theme_panel.choice_mem)
 	theme_panel.choices = make([dynamic]Theme_Choice, choice_allocator)
 
-	for row in db.list_themes(allocator = choice_allocator) {
+	for row in db.theme_list(allocator = choice_allocator) {
 		vars := stored_theme(row, choice_allocator)
 
 		choice := Theme_Choice {
@@ -243,11 +243,11 @@ use_theme_choice :: proc(choice: Theme_Choice) {
 		} else {
 			vars, _ := design.theme_from_css(preset.css, tick_alloc())
 			db_vars := theme_db_vars(vars, tick_alloc())
-			theme_id = db.create_theme(preset.name, db_vars, PRESET_GUIDELINES)
+			theme_id = db.theme_create(preset.name, db_vars, PRESET_GUIDELINES)
 		}
 	}
 
-	db.set_project_theme(app.project.id, theme_id)
+	db.project_set_theme(app.project.id, theme_id)
 	db.project_touch(app.project.id)
 	db.commit()
 	theme_reload()
@@ -266,7 +266,7 @@ theme_db_vars :: proc(
 }
 
 current_guidelines :: proc() -> string {
-	row, _ := db.get_theme(current_theme_id(), tick_alloc())
+	row, _ := db.theme_get(current_theme_id(), tick_alloc())
 	return row.guidelines
 }
 

@@ -83,7 +83,7 @@ test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
 		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM favorites)`,
 	)
 	testing.expect_value(t, kept_rows, 4)
-	testing.expect_value(t, version(), len(steps))
+	testing.expect_value(t, schema_version(), len(steps))
 	testing.expect_value(t, describe(), want)
 }
 
@@ -112,7 +112,7 @@ test_new_database_is_the_schema_at_the_latest_version :: proc(t: ^testing.T) {
 	testing.expect(t, open_at(":memory:"))
 	defer close()
 
-	testing.expect_value(t, version(), 1)
+	testing.expect_value(t, schema_version(), 1)
 	testing.expect(t, has_column("frames", "html"))
 	testing.expect(t, !has_column("projects", "later"))
 }
@@ -130,7 +130,7 @@ test_old_database_runs_the_steps_it_missed :: proc(t: ^testing.T) {
 	defer steps = shipped
 
 	testing.expect(t, migrate(":memory:", 0))
-	testing.expect_value(t, version(), 1)
+	testing.expect_value(t, schema_version(), 1)
 	testing.expect(t, has_column("projects", "later"))
 	kept_rows, _ := one_int(`SELECT count(*) FROM projects WHERE id = 7`)
 	testing.expect_value(t, kept_rows, 1)
@@ -144,7 +144,7 @@ test_newer_database_is_refused :: proc(t: ^testing.T) {
 
 	exec(`PRAGMA user_version = 99`)
 	testing.expect(t, !migrate(":memory:", 0))
-	testing.expect_value(t, version(), 99)
+	testing.expect_value(t, schema_version(), 99)
 }
 
 @(test)
@@ -158,7 +158,7 @@ test_failed_step_changes_nothing :: proc(t: ^testing.T) {
 	defer steps = shipped
 
 	testing.expect(t, !migrate(":memory:", 0))
-	testing.expect_value(t, version(), 0)
+	testing.expect_value(t, schema_version(), 0)
 	testing.expect(t, !has_column("projects", "half"))
 }
 
@@ -170,7 +170,7 @@ fill :: proc() {
 		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev) VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1)`,
 	)
 	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
-	insert_arrow({page = 2, from_frame = 3, to_frame = 3, color = "ink", heads = "end"})
+	arrow_insert({page = 2, from_frame = 3, to_frame = 3, color = "ink", heads = "end"})
 }
 
 @(private = "file")
@@ -187,21 +187,21 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 	defer close()
 
 	fill()
-	delete_frame(3)
-	delete_frame_arrows(3)
+	frame_delete(3)
+	arrow_delete_by_frame(3)
 	testing.expect_value(t, rows_left(), 1)
 
 	exec(`DELETE FROM pages`)
 	exec(`DELETE FROM favorites`)
 	exec(`DELETE FROM projects`)
 	fill()
-	delete_page(2)
+	page_delete(2)
 	testing.expect_value(t, rows_left(), 0)
 
 	exec(`DELETE FROM favorites`)
 	exec(`DELETE FROM projects`)
 	fill()
-	delete_project(1)
+	project_delete(1)
 	testing.expect_value(t, rows_left(), 0)
 	remaining, _ := one_int(
 		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`,

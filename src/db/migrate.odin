@@ -290,7 +290,7 @@ ARROW_IDS_KEPT :: `
 steps: []string = migrations[:]
 
 @(private)
-version :: proc() -> int {
+schema_version :: proc() -> int {
 	user_version, _ := one_int(`PRAGMA user_version`)
 	return int(user_version)
 }
@@ -300,7 +300,7 @@ MIGRATE_BUSY_TIMEOUT_MS :: 10_000
 
 @(private)
 migrate :: proc(file_path: string, busy_ms: int) -> bool {
-	if version() == len(steps) && !empty() {
+	if schema_version() == len(steps) && !schema_empty() {
 		return true
 	}
 
@@ -313,7 +313,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 	for {
 		if !begin() do return false
 
-		current_version := version()
+		current_version := schema_version()
 		if current_version > len(steps) {
 			rollback()
 			log.errorf(
@@ -325,7 +325,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 			return false
 		}
 
-		if empty() {
+		if schema_empty() {
 			set_latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
 			created := exec(SCHEMA) && exec(set_latest_version) && commit()
 			if !created {
@@ -361,7 +361,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 }
 
 @(private)
-empty :: proc() -> bool {
+schema_empty :: proc() -> bool {
 	table_count, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
 	return table_count == 0
 }

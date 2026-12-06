@@ -11,7 +11,7 @@ Frame :: struct {
 	parent:        i64,
 }
 
-project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic]Frame {
+frame_list :: proc(project: i64, allocator := context.allocator) -> [dynamic]Frame {
 	query :: `
 		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind, coalesce(f.parent, 0)
 		FROM frames f
@@ -42,8 +42,8 @@ project_frames :: proc(project: i64, allocator := context.allocator) -> [dynamic
 	return frames
 }
 
-// frames_placing lists the frames of project whose stored HTML holds text, such as of="12-0".
-frames_placing :: proc(
+// frame_list_placing lists the frames of project whose stored HTML holds text, such as of="12-0".
+frame_list_placing :: proc(
 	project: i64,
 	text: string,
 	allocator := context.allocator,
@@ -65,9 +65,9 @@ frames_placing :: proc(
 	return ids
 }
 
-// each_frame_html calls visit with the id and stored HTML of each frame of project that holds
+// frame_each_html calls visit with the id and stored HTML of each frame of project that holds
 // text, the HTML only valid during the call: one pass over the project, however much it holds.
-each_frame_html :: proc(
+frame_each_html :: proc(
 	project: i64,
 	text: string,
 	data: rawptr,
@@ -153,7 +153,7 @@ frame_place :: proc(id: i64) -> (project, page: i64, ok: bool) {
 	return col_int(stmt, 0), col_int(stmt, 1), true
 }
 
-insert_frame :: proc(
+frame_insert :: proc(
 	page: i64,
 	name: string,
 	x, y: f64,
@@ -187,7 +187,7 @@ insert_frame :: proc(
 	return frame
 }
 
-write_frame :: proc(frame: Frame, html: string) -> i64 {
+frame_write :: proc(frame: Frame, html: string) -> i64 {
 	same :: `
 		SELECT rev
 		FROM frames
@@ -243,7 +243,7 @@ frame_rev :: proc(id: i64) -> (i64, bool) {
 	return one_int(query, id)
 }
 
-delete_frame :: proc(id: i64) {
+frame_delete :: proc(id: i64) {
 	query :: `
 		DELETE FROM frames
 		WHERE id = ?`
@@ -258,7 +258,7 @@ Frame_Find :: struct {
 	pages:                         int,
 }
 
-find_frames :: proc(allocator := context.allocator) -> [dynamic]Frame_Find {
+frame_find :: proc(allocator := context.allocator) -> [dynamic]Frame_Find {
 	query :: `
 		SELECT f.id, f.name, g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
 			(SELECT count(*) FROM pages h WHERE h.project = p.id)

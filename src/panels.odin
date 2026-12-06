@@ -351,7 +351,7 @@ project_name :: proc(max_w: f32) {
 		if result.submitted || blurred || cancel {
 			typed_name := strings.trim_space(strings.to_string(panels.rename_field))
 			if !cancel && typed_name != "" && typed_name != app.project.name {
-				db.rename_project(app.project.id, typed_name)
+				db.project_rename(app.project.id, typed_name)
 				app.project.name = swap_clone(&app.project_name, typed_name)
 			}
 
@@ -521,7 +521,7 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 new_page_button :: proc() {
 	if dk_icon_button(.Plus, "New page", size = ROW_H) {
 		new_page_name := tprintf("Page %d", len(app.pages) + 1)
-		new_page_id := db.create_page(app.project.id, new_page_name)
+		new_page_id := db.page_create(app.project.id, new_page_name)
 		reload_pages(app.project.id)
 		open_page(new_page_id)
 	}
@@ -676,7 +676,7 @@ pages_list :: proc() {
 		}
 		if order.moved {
 			db.begin()
-			db.move_page(app.project.id, app.pages[order.from].id, order.to)
+			db.page_move(app.project.id, app.pages[order.from].id, order.to)
 			db.project_touch(app.project.id)
 			db.commit()
 			reload_pages(app.project.id)
@@ -843,7 +843,7 @@ delete_page :: proc(page_id: i64) {
 		return
 	}
 
-	db.delete_page(page_id)
+	db.page_delete(page_id)
 	db.project_touch(app.project.id)
 	db.commit()
 
@@ -920,7 +920,7 @@ page_rename_field :: proc(listed_page: db.Page) {
 	new_name := strings.trim_space(strings.to_string(panels.page_field))
 	if cancel || new_name == "" do return
 
-	db.rename_page(listed_page.id, new_name)
+	db.page_rename(listed_page.id, new_name)
 	for &stored_page in app.pages {
 		if stored_page.id == listed_page.id {
 			stored_page.name = strings.clone(new_name, swap_alloc(&app.pages_mem))
@@ -1474,6 +1474,6 @@ canvas_menu :: proc(point: [2]f32) {
 }
 
 make_preview :: proc() {
-	db.set_cover(app.project.id, menu_frame)
+	db.project_set_cover(app.project.id, menu_frame)
 	toast("This is now the project's preview")
 }

@@ -238,6 +238,10 @@ exec :: proc(sql: string, args: ..any) -> bool {
 	return exec_on(conn, sql, ..args)
 }
 
+exec_script :: proc(script: string) {
+	exec(script)
+}
+
 @(private)
 exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
 	is_script := len(args) == 0 && strings.count(sql, ";") > 1

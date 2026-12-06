@@ -137,10 +137,7 @@ first_screen :: proc() {
 	last_project, ok := strconv.parse_i64(last_project_pref)
 	if ok && last_project > 0 && !control_wanted() {
 		projects_allocator := swap(&dashboard_state.projects_mem)
-		app.projects = db.list_projects(
-			sort = dashboard_state.sort,
-			allocator = projects_allocator,
-		)
+		app.projects = db.project_list(sort = dashboard_state.sort, allocator = projects_allocator)
 		open_project(last_project)
 	} else {
 		open_dashboard()

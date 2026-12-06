@@ -30,7 +30,7 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 
 	digest := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(digest, context.temp_allocator))
-	db.put_image(sha, bytes)
+	db.image_put(sha, bytes)
 
 	url = strings.concatenate({"image:", sha}, context.temp_allocator)
 	w = f64(pixel_width) / f64(density)
@@ -924,7 +924,7 @@ move_from_project :: proc(from: i64, ids: []i64, offset_x, offset_y: f64) -> str
 	append(&changed, ..detached_frames(detaching))
 	moving_ids := make([dynamic]i64, tick_alloc())
 	for frame in moving {
-		db.delete_frame_arrows(frame.id)
+		db.arrow_delete_by_frame(frame.id)
 		frame.page = app.page
 		frame.x += offset_x
 		frame.y += offset_y

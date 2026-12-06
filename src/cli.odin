@@ -156,7 +156,7 @@ cli_page_project :: proc(page: i64) -> (i64, string) {
 }
 
 cli_has_project :: proc(project: i64) -> string {
-	if _, found := db.get_project(project); !found {
+	if _, found := db.project_get(project); !found {
 		return fmt.aprintf("no project %d (projects lists them)", project)
 	}
 
@@ -169,7 +169,7 @@ cli_project :: proc(args: Cli_Args, index: int) -> (i64, string) {
 
 	wanted_name := strings.to_lower(strings.trim_space(args.positional[index]))
 	found: i64
-	for project in db.list_projects() {
+	for project in db.project_list() {
 		if strings.to_lower(project.name) != wanted_name {
 			continue
 		}
@@ -458,7 +458,7 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 		name := strings.trim_space(cli_join(args.positional[1:]))
 		if name == "" do return "a page needs a name"
 
-		db.rename_page(page.id, name)
+		db.page_rename(page.id, name)
 		db.project_touch(project_id)
 		return ""
 
@@ -592,7 +592,7 @@ cli_open :: proc() -> string {
 }
 
 cli_projects :: proc() -> string {
-	for project in db.list_projects() {
+	for project in db.project_list() {
 		fmt.printf(
 			"%d\t%s\t%d frames\tedited %s\n",
 			project.id,
@@ -606,7 +606,7 @@ cli_projects :: proc() -> string {
 }
 
 cli_new_project :: proc(name: string) -> string {
-	project, page := db.create_project(name)
+	project, page := db.project_create(name)
 	fmt.printf("project %d, page %d\n", project, page)
 	return ""
 }
@@ -617,7 +617,7 @@ cli_pages :: proc(project: i64) -> string {
 	}
 
 	designs := load_designs(project)
-	for page in db.list_pages(project) {
+	for page in db.page_list(project) {
 		frame_count := 0
 		for frame in designs.frames {
 			if frame.page == page.id {
@@ -641,7 +641,7 @@ cli_page :: proc(args: Cli_Args, index: int) -> (db.Page, i64, string) {
 	}
 
 	page: db.Page
-	for listed in db.list_pages(project) {
+	for listed in db.page_list(project) {
 		if listed.id == id do page = listed
 	}
 
@@ -686,10 +686,10 @@ cli_new_page :: proc(args: Cli_Args) -> string {
 		if err != "" do return err
 	}
 
-	page := db.create_page(project, name)
-	db.set_page_description(page, about)
+	page := db.page_create(project, name)
+	db.page_set_description(page, about)
 	if page_index >= 0 {
-		db.move_page(project, page, page_index)
+		db.page_move(project, page, page_index)
 	}
 	db.project_touch(project)
 
@@ -709,7 +709,7 @@ cli_move_page :: proc(args: Cli_Args) -> string {
 	new_index, err = cli_place(args.positional[1], "")
 	if err != "" do return err
 
-	db.move_page(project, page.id, new_index)
+	db.page_move(project, page.id, new_index)
 	db.project_touch(project)
 	return cli_pages(project)
 }
@@ -722,7 +722,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 	page, project, err := cli_page(args, 0)
 	if err != "" do return err
 
-	if len(db.list_pages(project)) <= 1 {
+	if len(db.page_list(project)) <= 1 {
 		return fmt.aprintf(
 			"page %d is the only page of project %d, and a project keeps at least one (pages new PROJECT NAME -describe TEXT adds another)",
 			page.id,
@@ -763,7 +763,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 	move_detached_arrows(detaching)
 	if err = save_designs(designs, detached_frames(detaching), gone[:]); err != "" do return err
 
-	db.delete_page(page.id)
+	db.page_delete(page.id)
 	db.project_touch(project)
 
 	if frame_count == 0 {
@@ -784,7 +784,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 
 // Every page of the project, or only page `only`.
 cli_ls :: proc(id: i64, only: i64 = 0) -> string {
-	project, found := db.get_project(id)
+	project, found := db.project_get(id)
 	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
 
 	name := project.name
@@ -792,7 +792,7 @@ cli_ls :: proc(id: i64, only: i64 = 0) -> string {
 
 	fmt.printf("project %d %q\n", id, name)
 	cli_ls_about(db.project_description(id), db.project_rules(id))
-	for page in db.list_pages(id) {
+	for page in db.page_list(id) {
 		if only != 0 && page.id != only do continue
 		fmt.printf("page %d %q\n", page.id, page.name)
 		cli_ls_about(db.page_description(page.id), db.page_rules(page.id))
@@ -855,7 +855,7 @@ cli_ls :: proc(id: i64, only: i64 = 0) -> string {
 			fmt.println(strings.to_string(line))
 		}
 
-		for arrow in db.list_arrows(page.id) {
+		for arrow in db.arrow_list(page.id) {
 			fmt.printf("  %s\n", arrow_line(arrow))
 		}
 	}
@@ -1180,7 +1180,7 @@ cli_delete_frame :: proc(id: i64, together: []i64 = nil, out: ^strings.Builder =
 	move_detached_arrows(detaching)
 
 	for deleted_id in deleted_ids {
-		db.delete_frame_arrows(deleted_id)
+		db.arrow_delete_by_frame(deleted_id)
 	}
 
 	section_id: i64
@@ -1328,7 +1328,7 @@ cli_move :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	for listed in db.list_pages(project) {
+	for listed in db.page_list(project) {
 		if listed.id == page do page_info = listed
 	}
 
@@ -1417,7 +1417,7 @@ cli_move :: proc(args: Cli_Args) -> string {
 
 		moved_frame.page = page
 		if from_page != page {
-			db.move_frame_arrows(moved_frame.id, page)
+			db.arrow_move_by_frame(moved_frame.id, page)
 		}
 	}
 
@@ -1807,7 +1807,7 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 			return fmt.aprintf("no page %d in project %d", page, project)
 		}
 
-		db.set_project_page(project, page)
+		db.project_set_page(project, page)
 	}
 
 	db.pref_set("project", fmt.aprintf("%d", project))

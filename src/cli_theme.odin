@@ -37,7 +37,7 @@ PRESET_GUIDELINES :: "One primary button per screen. Everything else is secondar
 cli_theme :: proc(command: string, args: Cli_Args) -> string {
 	switch command {
 	case "theme list":
-		for theme in db.list_themes() {
+		for theme in db.theme_list() {
 			fmt.printfln("theme %d %q", theme.id, theme.name)
 		}
 		for preset in PRESETS {
@@ -130,7 +130,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			return err
 		}
 
-		db.set_theme_var(theme.id, value)
+		db.theme_set_var(theme.id, value)
 		return ""
 
 	case "theme remove":
@@ -141,7 +141,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		theme, err := cli_theme_of(args.positional[0])
 		if err != "" do return err
 
-		db.delete_theme_var(theme.id, strings.trim_prefix(args.positional[1], "--"))
+		db.theme_delete_var(theme.id, strings.trim_prefix(args.positional[1], "--"))
 		return ""
 
 	case "theme rename":
@@ -157,7 +157,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			return err
 		}
 
-		db.rename_theme(theme.id, name)
+		db.theme_rename(theme.id, name)
 		return ""
 
 	case "theme guidelines":
@@ -175,7 +175,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 
 			text = stdin_text
 		}
-		db.set_theme_guidelines(theme.id, clean_guidelines(text))
+		db.theme_set_guidelines(theme.id, clean_guidelines(text))
 		return ""
 
 	case "theme delete":
@@ -186,7 +186,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		theme, err := cli_theme_of(args.positional[0])
 		if err != "" do return err
 
-		db.delete_theme(theme.id)
+		db.theme_delete(theme.id)
 		return ""
 
 	case "theme use":
@@ -199,7 +199,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 
 		wanted := cli_join(args.positional[1:])
 		if strings.equal_fold(wanted, "none") {
-			db.set_project_theme(project, 0)
+			db.project_set_theme(project, 0)
 			db.project_touch(project)
 			return ""
 		}
@@ -212,10 +212,10 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			}
 
 			vars, _ := design.theme_from_css(preset.css)
-			theme.id = db.create_theme(preset.name, cli_db_vars(vars), PRESET_GUIDELINES)
+			theme.id = db.theme_create(preset.name, cli_db_vars(vars), PRESET_GUIDELINES)
 			fmt.printfln("theme %d %q", theme.id, preset.name)
 		}
-		db.set_project_theme(project, theme.id)
+		db.project_set_theme(project, theme.id)
 		db.project_touch(project)
 		return ""
 	}
@@ -226,7 +226,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 cli_find_theme :: proc(wanted: string) -> (db.Theme, bool) {
 	wanted := strings.trim_space(wanted)
 	if id, ok := strconv.parse_i64_of_base(wanted, 10); ok {
-		return db.get_theme(id)
+		return db.theme_get(id)
 	}
 
 	return db.theme_named(wanted)
@@ -304,7 +304,7 @@ cli_theme_create :: proc(
 		}
 	}
 
-	id := db.create_theme(name, cli_db_vars(vars), guidelines)
+	id := db.theme_create(name, cli_db_vars(vars), guidelines)
 	fmt.printfln("theme %d %q", id, name)
 	return ""
 }

@@ -182,7 +182,7 @@ is_component :: proc(frame: ^Design) -> bool {
 placing :: proc(designs: ^Designs, file: i64, allocator: runtime.Allocator) -> [dynamic]^Design {
 	found := make([dynamic]^Design, allocator)
 	of_query := fmt.tprintf(`of="%s"`, design.root_id(file))
-	for id in db.frames_placing(designs.project, of_query, context.temp_allocator) {
+	for id in db.frame_list_placing(designs.project, of_query, context.temp_allocator) {
 		frame := find_design(designs, id)
 		if frame == nil || id == file || !is_design(frame) {
 			continue
@@ -223,7 +223,7 @@ design_key :: proc(designs: ^Designs, frame: ^Design) -> string {
 load_designs :: proc(project: i64) -> ^Designs {
 	designs := new_designs(project)
 
-	for row in db.project_frames(project) {
+	for row in db.frame_list(project) {
 		frame := new(Design)
 		frame.id = row.id
 		frame.page = row.page
@@ -247,7 +247,7 @@ load_theme :: proc(designs: ^Designs) {
 	designs.theme_rev = 0
 
 	id := db.project_theme(designs.project)
-	row, found := db.get_theme(id, designs.allocator)
+	row, found := db.theme_get(id, designs.allocator)
 	if !found do return
 
 	designs.theme = design.Theme {
@@ -412,7 +412,7 @@ new_design :: proc(
 	string,
 ) {
 	name := design.cap_name(name)
-	row := db.insert_frame(page, name, x, y, kind, parent)
+	row := db.frame_insert(page, name, x, y, kind, parent)
 	id := row.id
 	if id == 0 do return nil, fmt.aprintf("no page %d", page)
 
@@ -440,7 +440,7 @@ new_design :: proc(
 		}
 
 		if err != "" {
-			db.delete_frame(id)
+			db.frame_delete(id)
 			return nil, err
 		}
 
@@ -455,7 +455,7 @@ new_design :: proc(
 	}
 
 	if err != "" {
-		db.delete_frame(id)
+		db.frame_delete(id)
 		return nil, err
 	}
 
@@ -493,7 +493,7 @@ save_designs :: proc(
 	}
 
 	for id in gone {
-		db.delete_frame(id)
+		db.frame_delete(id)
 	}
 
 	for frame in changed {
@@ -521,7 +521,7 @@ write_design :: proc(frame: ^Design) {
 		kind     = frame.kind,
 		parent   = frame.parent,
 	}
-	frame.rev = db.write_frame(row, frame.stored.html)
+	frame.rev = db.frame_write(row, frame.stored.html)
 }
 
 hold_names :: proc(designs: ^Designs, held: bool) {
@@ -669,7 +669,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 	}
 
 	for old_page, new_page in pages {
-		for arrow in db.list_arrows(old_page) {
+		for arrow in db.arrow_list(old_page) {
 			copied_arrow := arrow
 			copied_arrow.page = new_page
 			copied_arrow.from_frame = copied_ids[arrow.from_frame]
@@ -683,7 +683,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 				arrow.to_frame,
 				copied_arrow.to_frame,
 			)
-			db.insert_arrow(copied_arrow)
+			db.arrow_insert(copied_arrow)
 		}
 	}
 

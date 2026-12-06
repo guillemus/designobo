@@ -9,7 +9,7 @@ Arrow :: struct {
 	dashed:               bool,
 }
 
-list_arrows :: proc(page: i64, allocator := context.allocator) -> [dynamic]Arrow {
+arrow_list :: proc(page: i64, allocator := context.allocator) -> [dynamic]Arrow {
 	query :: `
 		SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
 		FROM arrows
@@ -40,7 +40,7 @@ list_arrows :: proc(page: i64, allocator := context.allocator) -> [dynamic]Arrow
 	return arrows
 }
 
-get_arrow :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
+arrow_get :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
 	query :: `
 		SELECT page
 		FROM arrows
@@ -49,14 +49,14 @@ get_arrow :: proc(id: i64, allocator := context.allocator) -> (Arrow, bool) {
 	page, ok := one_int(query, id)
 	if !ok do return {}, false
 
-	for arrow in list_arrows(page, allocator) {
+	for arrow in arrow_list(page, allocator) {
 		if arrow.id == id do return arrow, true
 	}
 
 	return {}, false
 }
 
-insert_arrow :: proc(arrow: Arrow) -> i64 {
+arrow_insert :: proc(arrow: Arrow) -> i64 {
 	query :: `
 		INSERT INTO arrows (page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -76,8 +76,8 @@ insert_arrow :: proc(arrow: Arrow) -> i64 {
 	)
 }
 
-// put_arrow writes arrow with its id, as it was before a change undone.
-put_arrow :: proc(arrow: Arrow) {
+// arrow_put writes arrow with its id, as it was before a change undone.
+arrow_put :: proc(arrow: Arrow) {
 	query :: `
 		INSERT OR REPLACE INTO arrows (id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -98,7 +98,7 @@ put_arrow :: proc(arrow: Arrow) {
 	)
 }
 
-update_arrow :: proc(arrow: Arrow) {
+arrow_update :: proc(arrow: Arrow) {
 	query :: `
 		UPDATE arrows
 		SET from_frame = ?, from_side = ?, to_frame = ?, to_node = ?, to_side = ?,
@@ -120,7 +120,7 @@ update_arrow :: proc(arrow: Arrow) {
 	)
 }
 
-delete_arrow :: proc(id: i64) -> bool {
+arrow_delete :: proc(id: i64) -> bool {
 	query :: `
 		DELETE FROM arrows
 		WHERE id = ?`
@@ -129,7 +129,7 @@ delete_arrow :: proc(id: i64) -> bool {
 	return changes() > 0
 }
 
-delete_frame_arrows :: proc(frame: i64) {
+arrow_delete_by_frame :: proc(frame: i64) {
 	query :: `
 		DELETE FROM arrows
 		WHERE from_frame = ? OR to_frame = ?`
@@ -137,7 +137,7 @@ delete_frame_arrows :: proc(frame: i64) {
 	exec(query, frame, frame)
 }
 
-move_frame_arrows :: proc(frame, page: i64) {
+arrow_move_by_frame :: proc(frame, page: i64) {
 	query :: `
 		UPDATE arrows
 		SET page = ?

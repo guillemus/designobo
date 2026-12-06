@@ -141,7 +141,7 @@ CHART_BARS := [6][5]f32 {
 }
 
 theme_editor_open :: proc(theme_id: i64) {
-	row, found := db.get_theme(theme_id)
+	row, found := db.theme_get(theme_id)
 	if !found do return
 
 	allocator := swap(&theme_editor.mem)
@@ -333,9 +333,9 @@ theme_editor_save :: proc() {
 	on_dashboard := app.screen == .Dashboard
 	db.begin()
 	if theme_editor.creating {
-		new_theme_id := db.create_theme(name, vars, guidelines)
+		new_theme_id := db.theme_create(name, vars, guidelines)
 		if !on_dashboard {
-			db.set_project_theme(app.project.id, new_theme_id)
+			db.project_set_theme(app.project.id, new_theme_id)
 		}
 	} else {
 		old_vars := db.theme_vars(theme_editor.theme_id, tick_alloc())
@@ -345,16 +345,16 @@ theme_editor_save :: proc() {
 				if old_value == value do changed = false
 			}
 			if changed {
-				db.set_theme_var(theme_editor.theme_id, value)
+				db.theme_set_var(theme_editor.theme_id, value)
 			}
 		}
 
-		if row, found := db.get_theme(theme_editor.theme_id, tick_alloc()); found {
+		if row, found := db.theme_get(theme_editor.theme_id, tick_alloc()); found {
 			if row.name != name {
-				db.rename_theme(theme_editor.theme_id, name)
+				db.theme_rename(theme_editor.theme_id, name)
 			}
 			if row.guidelines != guidelines {
-				db.set_theme_guidelines(theme_editor.theme_id, guidelines)
+				db.theme_set_guidelines(theme_editor.theme_id, guidelines)
 			}
 		}
 	}

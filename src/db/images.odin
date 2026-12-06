@@ -2,7 +2,7 @@ package db
 
 import "core:strings"
 
-put_image :: proc(sha: string, bytes: []u8) {
+image_put :: proc(sha: string, bytes: []u8) {
 	query :: `
 		INSERT OR IGNORE INTO images (sha, bytes)
 		VALUES (?, ?)`

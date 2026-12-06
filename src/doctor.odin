@@ -19,9 +19,9 @@ cli_doctor :: proc(raw: []string) -> int {
 		problems^ += 1
 	}
 
-	for project in db.list_projects() {
+	for project in db.project_list() {
 		designs := load_designs(project.id)
-		pages := db.list_pages(project.id)
+		pages := db.page_list(project.id)
 
 		for page in pages {
 			for value in page.camera {
@@ -118,7 +118,7 @@ cli_doctor :: proc(raw: []string) -> int {
 		}
 
 		for page in pages {
-			for arrow in db.list_arrows(page.id) {
+			for arrow in db.arrow_list(page.id) {
 				arrow_count += 1
 				if arrow.from_frame == arrow.to_frame {
 					problem(

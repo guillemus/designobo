@@ -169,7 +169,7 @@ load_project_designs :: proc(project: i64) {
 
 page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
-	app.arrows = db.list_arrows(app.page, design_alloc())
+	app.arrows = db.arrow_list(app.page, design_alloc())
 	if app.designs == nil do return
 
 	for frame in app.designs.frames {
@@ -323,7 +323,7 @@ frame_drawn :: proc(
 }
 
 draw_view :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -> bool {
-	view, ok := db.get_view(frame.id, tick_alloc())
+	view, ok := db.view_get(frame.id, tick_alloc())
 	defer db.view_done()
 
 	if !ok || view.version != render.VIEW_VERSION || view.fonts != fonts.hash {
@@ -593,7 +593,7 @@ views_flush :: proc(final := false) {
 	if loader_ready() {
 		views_send(batch)
 	} else {
-		db.put_views(batch.views, batch.cards)
+		db.view_put(batch.views, batch.cards)
 		batch_free(batch)
 	}
 }
@@ -690,7 +690,7 @@ open_dashboard :: proc() {
 	clear_selection()
 	license_reload()
 
-	app.projects = db.list_projects(
+	app.projects = db.project_list(
 		sort = dashboard_state.sort,
 		allocator = swap(&dashboard_state.projects_mem),
 	)
@@ -732,14 +732,14 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	if app.project.id != id {
-		if project, ok := db.get_project(id, swap(&app.project_name)); ok {
+		if project, ok := db.project_get(id, swap(&app.project_name)); ok {
 			app.project = project
 		}
 	}
 
 	reload_pages(id)
 	if len(app.pages) == 0 {
-		db.create_page(id, "Page 1")
+		db.page_create(id, "Page 1")
 		reload_pages(id)
 	}
 
@@ -775,7 +775,7 @@ open_page :: proc(page: i64) {
 
 	app.page = page
 	app.project.page = page
-	db.set_project_page(app.project.id, page)
+	db.project_set_page(app.project.id, page)
 
 	{
 		prof.zone("clear scene")
@@ -940,7 +940,7 @@ save_camera_now :: proc() {
 	camera := [3]f64{render.state.camera.x, render.state.camera.y, render.state.camera.zoom}
 	if camera == app.saved_camera do return
 
-	db.save_camera(app.page, camera)
+	db.page_save_camera(app.page, camera)
 	for &page in app.pages {
 		if page.id == app.page {
 			page.camera = camera
@@ -951,7 +951,7 @@ save_camera_now :: proc() {
 }
 
 reload_pages :: proc(project: i64) {
-	app.pages = db.list_pages(project, swap(&app.pages_mem))
+	app.pages = db.page_list(project, swap(&app.pages_mem))
 }
 
 // --- Selection.
@@ -1276,10 +1276,10 @@ change_arrows :: proc(change: ^Change, gone: []i64) {
 	}
 
 	for page in pages {
-		for arrow in db.list_arrows(page) {
+		for arrow in db.arrow_list(page) {
 			if slice.contains(gone, arrow.from_frame) || slice.contains(gone, arrow.to_frame) {
 				append(&change.arrows_before, arrow)
-				db.delete_arrow(arrow.id)
+				db.arrow_delete(arrow.id)
 				continue
 			}
 
@@ -1290,7 +1290,7 @@ change_arrows :: proc(change: ^Change, gone: []i64) {
 			if moved.to_node != arrow.to_node {
 				append(&change.arrows_before, arrow)
 				append(&change.arrows_after, moved)
-				db.update_arrow(moved)
+				db.arrow_update(moved)
 			}
 		}
 	}
@@ -1302,11 +1302,11 @@ put_arrows :: proc(arrows, current: []db.Arrow) {
 		for kept in arrows {
 			if kept.id == arrow.id do continue outer
 		}
-		db.delete_arrow(arrow.id)
+		db.arrow_delete(arrow.id)
 	}
 
 	for arrow in arrows {
-		db.put_arrow(arrow)
+		db.arrow_put(arrow)
 	}
 }
 
@@ -1338,7 +1338,7 @@ apply_snaps :: proc(
 		if !snap.exists {
 			if frame != nil do drop_design(designs, snap.id)
 
-			db.delete_frame(snap.id)
+			db.frame_delete(snap.id)
 			continue
 		}
 
@@ -1509,7 +1509,7 @@ shown_page_gone :: proc() -> bool {
 }
 
 reload_page :: proc() {
-	project, exists := db.get_project(app.project.id, swap(&app.project_name))
+	project, exists := db.project_get(app.project.id, swap(&app.project_name))
 	if exists {
 		app.project.name = project.name
 	}
@@ -1528,7 +1528,7 @@ reload_page :: proc() {
 	}
 
 	reload_pages(app.project.id)
-	rows := db.project_frames(app.project.id, tick_alloc())
+	rows := db.frame_list(app.project.id, tick_alloc())
 	diff := outside_diff(rows[:])
 
 	for id in app.outside.files {
@@ -1699,7 +1699,7 @@ outside_refresh :: proc() {
 
 	app.outside_version = data_version
 
-	rows := db.project_frames(app.project.id, tick_alloc())
+	rows := db.frame_list(app.project.id, tick_alloc())
 	diff := outside_diff(rows[:])
 	if len(diff.files) == 0 do return
 
@@ -1821,7 +1821,7 @@ open_link :: proc(url: string) {
 		return
 	}
 
-	if _, found := db.get_project(project, tick_alloc()); !found {
+	if _, found := db.project_get(project, tick_alloc()); !found {
 		toast("That project isn't here")
 		return
 	}

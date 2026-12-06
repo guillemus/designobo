@@ -14,7 +14,7 @@ Theme_Var :: struct {
 	name, light, dark: string,
 }
 
-list_themes :: proc(
+theme_list :: proc(
 	sort := Project_Sort.Name,
 	favorites_only := false,
 	allocator := context.allocator,
@@ -51,7 +51,7 @@ list_themes :: proc(
 	return themes
 }
 
-get_theme :: proc(id: i64, allocator := context.allocator) -> (Theme, bool) {
+theme_get :: proc(id: i64, allocator := context.allocator) -> (Theme, bool) {
 	query :: `
 		SELECT id, name, rev, updated_at, guidelines
 		FROM themes
@@ -115,54 +115,54 @@ theme_vars :: proc(theme: i64, allocator := context.allocator) -> [dynamic]Theme
 	return vars
 }
 
-create_theme :: proc(name: string, vars: []Theme_Var, guidelines := "") -> i64 {
+theme_create :: proc(name: string, vars: []Theme_Var, guidelines := "") -> i64 {
 	query :: `
 		INSERT INTO themes (name, rev, updated_at, guidelines)
 		VALUES (?, ?, ?, ?)`
 
 	id := insert(query, name, next_rev(), now_unix(), guidelines)
 	for value in vars {
-		put_theme_var(id, value)
+		theme_put_var(id, value)
 	}
 
 	return id
 }
 
-rename_theme :: proc(id: i64, name: string) {
+theme_rename :: proc(id: i64, name: string) {
 	query :: `
 		UPDATE themes
 		SET name = ?
 		WHERE id = ?`
 
 	exec(query, name, id)
-	touch_theme(id)
+	theme_touch(id)
 }
 
-set_theme_guidelines :: proc(id: i64, guidelines: string) {
+theme_set_guidelines :: proc(id: i64, guidelines: string) {
 	query :: `
 		UPDATE themes
 		SET guidelines = ?
 		WHERE id = ?`
 
 	exec(query, guidelines, id)
-	touch_theme(id)
+	theme_touch(id)
 }
 
-set_theme_var :: proc(theme: i64, value: Theme_Var) {
-	put_theme_var(theme, value)
-	touch_theme(theme)
+theme_set_var :: proc(theme: i64, value: Theme_Var) {
+	theme_put_var(theme, value)
+	theme_touch(theme)
 }
 
-delete_theme_var :: proc(theme: i64, name: string) {
+theme_delete_var :: proc(theme: i64, name: string) {
 	query :: `
 		DELETE FROM theme_vars
 		WHERE theme = ? AND name = ?`
 
 	exec(query, theme, name)
-	touch_theme(theme)
+	theme_touch(theme)
 }
 
-delete_theme :: proc(id: i64) {
+theme_delete :: proc(id: i64) {
 	unset_projects :: `
 		UPDATE projects
 		SET theme = NULL
@@ -173,21 +173,21 @@ delete_theme :: proc(id: i64) {
 	delete_favorite :: `
 		DELETE FROM theme_favorites
 		WHERE theme = ?`
-	delete_theme :: `
+	theme_delete :: `
 		DELETE FROM themes
 		WHERE id = ?`
 
 	exec(unset_projects, id)
 	exec(delete_vars, id)
 	exec(delete_favorite, id)
-	exec(delete_theme, id)
+	exec(theme_delete, id)
 }
 
-set_theme_favorite :: proc(theme: i64, on: bool) {
+theme_set_favorite :: proc(theme: i64, on: bool) {
 	set_in_order("theme_favorites", "theme", theme, on)
 }
 
-move_theme_favorite :: proc(theme: i64, to_index: int) {
+theme_move_favorite :: proc(theme: i64, to_index: int) {
 	move_in_order("theme_favorites", "theme", theme, to_index)
 }
 
@@ -201,7 +201,7 @@ project_theme :: proc(project: i64) -> i64 {
 	return theme
 }
 
-set_project_theme :: proc(project, theme: i64) {
+project_set_theme :: proc(project, theme: i64) {
 	query :: `
 		UPDATE projects
 		SET theme = ?
@@ -215,7 +215,7 @@ set_project_theme :: proc(project, theme: i64) {
 }
 
 @(private = "file")
-put_theme_var :: proc(theme: i64, value: Theme_Var) {
+theme_put_var :: proc(theme: i64, value: Theme_Var) {
 	query :: `
 		INSERT OR REPLACE INTO theme_vars (theme, name, light, dark)
 		VALUES (?, ?, ?, ?)`
@@ -224,7 +224,7 @@ put_theme_var :: proc(theme: i64, value: Theme_Var) {
 }
 
 @(private = "file")
-touch_theme :: proc(id: i64) {
+theme_touch :: proc(id: i64) {
 	query :: `
 		UPDATE themes
 		SET rev = ?, updated_at = ?

@@ -94,7 +94,7 @@ load_custom_fonts :: proc() {
 	}
 	clear(&fonts.custom)
 
-	keys := db.custom_font_keys()
+	keys := db.font_custom_keys()
 	defer delete(keys)
 
 	keys_hash: u64
@@ -175,22 +175,22 @@ install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 	}
 
 	key := font_key("custom", info.family, info.weight, info.italic)
-	db.put_font(key, bytes)
+	db.font_put(key, bytes)
 	load_custom_fonts()
 
 	return strings.clone(info.family), ""
 }
 
 remove_custom_font :: proc(family: string) {
-	keys := db.custom_font_keys(context.temp_allocator)
+	keys := db.font_custom_keys(context.temp_allocator)
 	db.begin()
 	for key in keys {
 		parts := strings.split(key, "/", context.temp_allocator)
 		if len(parts) == 4 && strings.equal_fold(parts[1], family) {
-			db.delete_font(key)
+			db.font_delete(key)
 		}
 	}
-	db.set_font_starred(family, false)
+	db.font_set_starred(family, false)
 	db.commit()
 
 	design.unregister_font(family)
@@ -201,7 +201,7 @@ remove_custom_font :: proc(family: string) {
 font_uses :: proc(project: i64, family: string) -> int {
 	wanted := strings.to_lower(family, context.temp_allocator)
 	uses := 0
-	for frame_id in db.frames_placing(project, family, context.temp_allocator) {
+	for frame_id in db.frame_list_placing(project, family, context.temp_allocator) {
 		html := db.frame_html(frame_id, context.temp_allocator) or_continue
 
 		rest := strings.to_lower(html, context.temp_allocator)
@@ -577,7 +577,7 @@ take_fonts :: proc(transaction := true) -> bool {
 	if transaction do db.begin()
 	for result in done {
 		if result.ok {
-			db.put_font(result.key, result.bytes)
+			db.font_put(result.key, result.bytes)
 		}
 	}
 	if transaction do db.commit()

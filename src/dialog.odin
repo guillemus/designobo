@@ -163,7 +163,7 @@ dialog_confirm :: proc() {
 	case .Rename:
 		name := strings.trim_space(dialog_state.name)
 		if name != "" {
-			db.rename_project(project_id, name)
+			db.project_rename(project_id, name)
 			if app.screen == .Editor && app.project.id == project_id {
 				app.project.name = swap_clone(&app.project_name, name)
 			}
@@ -174,7 +174,7 @@ dialog_confirm :: proc() {
 
 	case .Delete:
 		close_dialog()
-		db.delete_project(project_id)
+		db.project_delete(project_id)
 		toast("Project deleted")
 		open_dashboard()
 
@@ -190,7 +190,7 @@ dialog_confirm :: proc() {
 			return
 		}
 
-		db.rename_theme(dialog_state.id, name)
+		db.theme_rename(dialog_state.id, name)
 		close_dialog()
 		open_dashboard()
 
@@ -207,7 +207,7 @@ dialog_confirm :: proc() {
 		theme_id := dialog_state.id
 		close_dialog()
 		db.begin()
-		db.delete_theme(theme_id)
+		db.theme_delete(theme_id)
 		db.commit()
 		toast("Theme deleted")
 		open_dashboard()
@@ -254,7 +254,7 @@ page_delete_message :: proc(page_id: i64, name: string, users: int) -> string {
 // that place them get their layers instead.
 move_frames_message :: proc(from: i64, names: string, users: int) -> string {
 	project_name := "the project they come from"
-	for project in db.list_projects() {
+	for project in db.project_list() {
 		if project.id == from do project_name = tprintf("“%s”", project.name)
 	}
 

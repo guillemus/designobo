@@ -20,7 +20,7 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 
 		fmt.printf("project %d rules:\n", project)
 		cli_print_rules(db.project_rules(project), "  ")
-		for page in db.list_pages(project) {
+		for page in db.page_list(project) {
 			fmt.printf("page %d %q rules:\n", page.id, page.name)
 			cli_print_rules(db.page_rules(page.id), "  ")
 		}
@@ -40,9 +40,9 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 		}
 
 		if page != 0 {
-			db.set_page_description(page, text)
+			db.page_set_description(page, text)
 		} else {
-			db.set_project_description(project, text)
+			db.project_set_description(project, text)
 		}
 		db.project_touch(project)
 		return ""
@@ -58,9 +58,9 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	}
 
 	if page != 0 {
-		db.set_page_rules(page, text)
+		db.page_set_rules(page, text)
 	} else {
-		db.set_project_rules(project, text)
+		db.project_set_rules(project, text)
 	}
 	db.project_touch(project)
 	return ""

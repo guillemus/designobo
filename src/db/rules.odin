@@ -18,7 +18,7 @@ page_rules :: proc(page: i64, allocator := context.allocator) -> string {
 	return one_text(query, page, allocator)
 }
 
-set_project_rules :: proc(project: i64, rules: string) {
+project_set_rules :: proc(project: i64, rules: string) {
 	query :: `
 		UPDATE projects
 		SET rules = ?
@@ -27,7 +27,7 @@ set_project_rules :: proc(project: i64, rules: string) {
 	exec(query, rules, project)
 }
 
-set_page_rules :: proc(page: i64, rules: string) {
+page_set_rules :: proc(page: i64, rules: string) {
 	query :: `
 		UPDATE pages
 		SET rules = ?
@@ -54,7 +54,7 @@ page_description :: proc(page: i64, allocator := context.allocator) -> string {
 	return one_text(query, page, allocator)
 }
 
-set_project_description :: proc(project: i64, description: string) {
+project_set_description :: proc(project: i64, description: string) {
 	query :: `
 		UPDATE projects
 		SET description = ?
@@ -63,7 +63,7 @@ set_project_description :: proc(project: i64, description: string) {
 	exec(query, description, project)
 }
 
-set_page_description :: proc(page: i64, description: string) {
+page_set_description :: proc(page: i64, description: string) {
 	query :: `
 		UPDATE pages
 		SET description = ?

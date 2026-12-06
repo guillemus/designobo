@@ -125,7 +125,7 @@ views_link :: proc() -> bool {
 	return true
 }
 
-get_view :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
+view_get :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
 	query :: `
 		SELECT version, fonts, names, deps, bytes
 		FROM frame_views
@@ -142,7 +142,7 @@ get_view :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
 	bind(stmt, frame)
 	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
 
-	deps := deps_of(col_bytes(stmt, 3), allocator)
+	deps := view_deps(col_bytes(stmt, 3), allocator)
 
 	view := View {
 		frame   = frame,
@@ -156,8 +156,8 @@ get_view :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
 	return view, true
 }
 
-// get_view_head is frame's view with only the first max_bytes bytes of its scene, read without the rest.
-get_view_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator) -> (View, bool) {
+// view_get_head is frame's view with only the first max_bytes bytes of its scene, read without the rest.
+view_get_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator) -> (View, bool) {
 	query :: `
 		SELECT version, fonts, names, deps
 		FROM frame_views
@@ -180,7 +180,7 @@ get_view_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator
 		version = col_int(stmt, 0),
 		fonts   = col_int(stmt, 1),
 		names   = col_int(stmt, 2),
-		deps    = deps_of(col_bytes(stmt, 3), allocator),
+		deps    = view_deps(col_bytes(stmt, 3), allocator),
 	}
 
 	bytes, ok := blob_head(views_conn, "frame_views", "bytes", frame, max_bytes, allocator)
@@ -191,7 +191,7 @@ get_view_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator
 }
 
 @(private)
-deps_of :: proc(raw: []u8, allocator := context.allocator) -> [][2]i64 {
+view_deps :: proc(raw: []u8, allocator := context.allocator) -> [][2]i64 {
 	dep_count := len(raw) / size_of([2]i64)
 	deps := make([][2]i64, dep_count, allocator)
 	mem.copy(raw_data(deps), raw_data(raw), len(deps) * size_of([2]i64))
@@ -202,7 +202,7 @@ view_done :: proc() {
 	if view_stmt != nil do sqlite3_reset(view_stmt)
 }
 
-put_views :: proc(views: []View, cards: []Card_Row) {
+view_put :: proc(views: []View, cards: []Card_Row) {
 	query :: `
 		INSERT OR REPLACE INTO frame_views (frame, version, fonts, names, deps, bytes)
 		SELECT ?, ?, ?, ?, ?, ?
@@ -283,7 +283,7 @@ put_views :: proc(views: []View, cards: []Card_Row) {
 	exec_on(views_conn, `COMMIT`)
 }
 
-get_cards :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Card_Row {
+card_list :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Card_Row {
 	query :: `
 		SELECT frame, version, fonts, names, deps, rev, card
 		FROM frame_cards
@@ -315,7 +315,7 @@ get_cards :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Car
 			version = col_int(stmt, 1),
 			fonts   = col_int(stmt, 2),
 			names   = col_int(stmt, 3),
-			deps    = deps_of(col_bytes(stmt, 4), allocator),
+			deps    = view_deps(col_bytes(stmt, 4), allocator),
 			rev     = col_int(stmt, 5),
 			card    = col_blob(stmt, 6, allocator),
 		}

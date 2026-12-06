@@ -21,7 +21,3 @@ pref_set :: proc(key, value: string) {
 
 	exec(query, key, value)
 }
-
-seed :: proc(script: string) {
-	exec(script)
-}

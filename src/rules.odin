@@ -220,9 +220,9 @@ rules_save :: proc(scope: Rules_Scope, typed: string) {
 	text := strings.trim_space(typed)
 	switch scope {
 	case .Project:
-		db.set_project_rules(rules.project, text)
+		db.project_set_rules(rules.project, text)
 	case .Page:
-		db.set_page_rules(rules.page, text)
+		db.page_set_rules(rules.page, text)
 	}
 	db.project_touch(rules.project)
 	rules.text[scope] = swap_clone(&rules.text_mem[scope], text)
@@ -241,9 +241,9 @@ about_save :: proc(scope: Rules_Scope, typed: string) {
 
 	switch scope {
 	case .Project:
-		db.set_project_description(rules.project, text)
+		db.project_set_description(rules.project, text)
 	case .Page:
-		db.set_page_description(rules.page, text)
+		db.page_set_description(rules.page, text)
 	}
 	db.project_touch(rules.project)
 	rules.about[scope] = swap_clone(&rules.about_mem[scope], text)

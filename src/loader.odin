@@ -604,7 +604,7 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 
 @(private = "file")
 read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
-	view, ok := db.get_view(job.id, context.allocator)
+	view, ok := db.view_get(job.id, context.allocator)
 	defer db.view_done()
 
 	view_is_current :=
@@ -735,7 +735,7 @@ views_worker :: proc() {
 		ordered_remove(&loader.batches, 0)
 		sync.unlock(&loader.mutex)
 
-		db.put_views(batch.views, batch.cards)
+		db.view_put(batch.views, batch.cards)
 		batch_bytes := batch.bytes
 		batch_free(batch)
 

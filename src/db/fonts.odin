@@ -24,7 +24,7 @@ font_exists :: proc(key: string) -> bool {
 	return ok
 }
 
-custom_font_keys :: proc(allocator := context.allocator) -> [dynamic]string {
+font_custom_keys :: proc(allocator := context.allocator) -> [dynamic]string {
 	query :: `
 		SELECT key
 		FROM fonts
@@ -42,7 +42,7 @@ custom_font_keys :: proc(allocator := context.allocator) -> [dynamic]string {
 	return keys
 }
 
-put_font :: proc(key: string, bytes: []u8) {
+font_put :: proc(key: string, bytes: []u8) {
 	query :: `
 		INSERT OR REPLACE INTO fonts (key, bytes)
 		VALUES (?, ?)`
@@ -50,7 +50,7 @@ put_font :: proc(key: string, bytes: []u8) {
 	exec(query, key, Blob(bytes))
 }
 
-delete_font :: proc(key: string) {
+font_delete :: proc(key: string) {
 	query :: `
 		DELETE FROM fonts
 		WHERE key = ?`
@@ -58,7 +58,7 @@ delete_font :: proc(key: string) {
 	exec(query, key)
 }
 
-starred_fonts :: proc(allocator := context.allocator) -> [dynamic]string {
+font_list_starred :: proc(allocator := context.allocator) -> [dynamic]string {
 	query :: `
 		SELECT family
 		FROM starred_fonts
@@ -75,7 +75,7 @@ starred_fonts :: proc(allocator := context.allocator) -> [dynamic]string {
 	return families
 }
 
-set_font_starred :: proc(family: string, on: bool) {
+font_set_starred :: proc(family: string, on: bool) {
 	add :: `
 		INSERT OR IGNORE INTO starred_fonts (family, position)
 		SELECT ?, coalesce(max(position) + 1, 0)

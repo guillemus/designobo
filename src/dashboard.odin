@@ -95,7 +95,7 @@ DAYS_PER_MONTH :: 30
 DAYS_PER_YEAR :: 365
 
 dashboard_reload :: proc() {
-	dashboard_state.favorites = db.list_projects(
+	dashboard_state.favorites = db.project_list(
 		favorites_only = true,
 		allocator = swap(&dashboard_state.favorites_mem),
 	)
@@ -107,13 +107,13 @@ dashboard_themes_load :: proc() {
 	allocator := swap(&dashboard_state.themes_mem)
 	dashboard_state.themes = make([dynamic]Theme_Item, allocator)
 
-	for row in db.list_themes(dashboard_state.sort, allocator = allocator) {
+	for row in db.theme_list(dashboard_state.sort, allocator = allocator) {
 		append(&dashboard_state.themes, theme_item(row, allocator))
 	}
 
 	fav_allocator := swap(&dashboard_state.theme_fav_mem)
 	dashboard_state.theme_favorites = make([dynamic]Theme_Item, fav_allocator)
-	for row in db.list_themes(favorites_only = true, allocator = fav_allocator) {
+	for row in db.theme_list(favorites_only = true, allocator = fav_allocator) {
 		append(&dashboard_state.theme_favorites, theme_item(row, fav_allocator))
 	}
 
@@ -436,9 +436,9 @@ favorites_grid :: proc() {
 	if order.moved {
 		switch item in favorite_at(order.from) {
 		case db.Project:
-			db.move_favorite(item.id, order.to)
+			db.project_move_favorite(item.id, order.to)
 		case Theme_Item:
-			db.move_theme_favorite(item.id, order.to)
+			db.theme_move_favorite(item.id, order.to)
 		}
 		dashboard_reload()
 	}
@@ -1036,14 +1036,14 @@ star_button :: proc(item: Card_Item) {
 	if result.clicked {
 		switch card in item {
 		case db.Project:
-			db.set_favorite(card.id, !favorite)
+			db.project_set_favorite(card.id, !favorite)
 			for &listed in app.projects {
 				if listed.id == card.id {
 					listed.favorite = !favorite
 				}
 			}
 		case Theme_Item:
-			db.set_theme_favorite(card.id, !favorite)
+			db.theme_set_favorite(card.id, !favorite)
 		}
 		dashboard_reload()
 	}
@@ -1146,12 +1146,12 @@ theme_menu_items :: proc(item: Theme_Item) {
 duplicate_theme :: proc(item: Theme_Item) {
 	guidelines := PRESET_GUIDELINES
 	if item.preset < 0 {
-		row, _ := db.get_theme(item.id, tick_alloc())
+		row, _ := db.theme_get(item.id, tick_alloc())
 		guidelines = row.guidelines
 	}
 
 	name := free_theme_name(tprintf("%s copy", item.name))
-	db.create_theme(name, theme_db_vars(item.vars.vars, tick_alloc()), guidelines)
+	db.theme_create(name, theme_db_vars(item.vars.vars, tick_alloc()), guidelines)
 	open_dashboard()
 }
 
@@ -1305,8 +1305,8 @@ relative_date :: proc(unix_time: i64) -> string {
 }
 
 new_project :: proc() {
-	id, _ := db.create_project("Untitled project")
-	app.projects = db.list_projects(
+	id, _ := db.project_create("Untitled project")
+	app.projects = db.project_list(
 		sort = dashboard_state.sort,
 		allocator = swap(&dashboard_state.projects_mem),
 	)
@@ -1316,7 +1316,7 @@ new_project :: proc() {
 duplicate_project :: proc(id: i64) {
 	context.allocator = tick_alloc()
 	db.begin()
-	new_project_id, pages := db.copy_project(id)
+	new_project_id, pages := db.project_copy(id)
 
 	if err := copy_designs(id, new_project_id, pages); err != "" {
 		db.rollback()

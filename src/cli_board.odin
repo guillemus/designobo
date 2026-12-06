@@ -87,7 +87,7 @@ board_measure :: proc(board: ^Board) -> string {
 
 	nodes := slice.clone_to_dynamic(board.want_keys[:])
 	if board.want_nodes {
-		for arrow in db.list_arrows(board.page) {
+		for arrow in db.arrow_list(board.page) {
 			if arrow.to_node != "" do append(&nodes, arrow.to_node)
 		}
 	}
@@ -1558,7 +1558,7 @@ flow_reach :: proc(board: ^Board, root: i64) -> []i64 {
 	reached := make([dynamic]i64)
 	append(&reached, root)
 
-	arrows := db.list_arrows(board.page)
+	arrows := db.arrow_list(board.page)
 	for i := 0; i < len(reached); i += 1 {
 		current_id := reached[i]
 		for arrow in arrows {
@@ -1657,8 +1657,8 @@ FLOW_ROW_LABEL_GAP :: 640.0
 FLOW_BRANCH_ROOM :: 200.0
 
 drop_frame :: proc(board: ^Board, frame: ^Design) {
-	db.delete_frame_arrows(frame.id)
-	db.delete_frame(frame.id)
+	db.arrow_delete_by_frame(frame.id)
+	db.frame_delete(frame.id)
 
 	for other, i in board.designs.frames {
 		if other == frame {
@@ -1729,7 +1729,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 		return false
 	}
 
-	arrows := db.list_arrows(board.page)
+	arrows := db.arrow_list(board.page)
 	flow_arrows := make([dynamic]db.Arrow)
 	for arrow in arrows {
 		is_pointer := arrow.heads == "dot"
@@ -1944,7 +1944,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 			arrow.from_side = "left"
 			arrow.to_side = "left"
 		}
-		db.update_arrow(arrow)
+		db.arrow_update(arrow)
 	}
 
 	return ""
@@ -2093,7 +2093,7 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	id := db.insert_arrow(arrow)
+	id := db.arrow_insert(arrow)
 	project_id := project_of_page(arrow.page)
 	db.project_touch(project_id)
 	fmt.printf("arrow %d from %s to %s\n", id, args.positional[0], args.positional[1])
@@ -2110,7 +2110,7 @@ cli_edit_arrow :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 1, "edit-arrow")
 	if err != "" do return err
 
-	arrow, found := db.get_arrow(id)
+	arrow, found := db.arrow_get(id)
 	if !found do return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
 
 	if value, ok := args.flags["from"]; ok {
@@ -2138,7 +2138,7 @@ cli_edit_arrow :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	db.update_arrow(arrow)
+	db.arrow_update(arrow)
 	project_id := project_of_page(arrow.page)
 	db.project_touch(project_id)
 	fmt.println(arrow_line(arrow))
@@ -2155,10 +2155,10 @@ cli_delete_arrow :: proc(args: Cli_Args) -> string {
 	if err != "" do return err
 
 	for id in ids {
-		arrow, found := db.get_arrow(id)
+		arrow, found := db.arrow_get(id)
 		if !found do return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
 
-		db.delete_arrow(id)
+		db.arrow_delete(id)
 		project_id := project_of_page(arrow.page)
 		db.project_touch(project_id)
 
@@ -2214,7 +2214,7 @@ cli_arrows :: proc(args: Cli_Args) -> string {
 		return page_err
 	}
 
-	arrows := db.list_arrows(page)
+	arrows := db.arrow_list(page)
 	if len(arrows) == 0 do fmt.println("no arrows")
 	for arrow in arrows {
 		fmt.println(arrow_line(arrow))
@@ -2634,7 +2634,7 @@ cli_point :: proc(args: Cli_Args) -> string {
 		color      = "ink",
 		heads      = "dot",
 	}
-	db.insert_arrow(arrow)
+	db.arrow_insert(arrow)
 
 	board.want_nodes = true
 	if err = board_measure(&board); err != "" {
