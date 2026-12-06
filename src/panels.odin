@@ -521,7 +521,7 @@ sidebar_tab :: proc(tab: Sidebar_Tab) {
 new_page_button :: proc() {
 	if dk_icon_button(.Plus, "New page", size = ROW_H) {
 		new_page_name := tprintf("Page %d", len(app.pages) + 1)
-		new_page_id := db.page_create(app.project.id, new_page_name)
+		new_page_id, _ := db.page_create(app.project.id, new_page_name)
 		reload_pages(app.project.id)
 		open_page(new_page_id)
 	}

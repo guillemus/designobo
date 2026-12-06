@@ -124,16 +124,17 @@ read_end :: proc() {
 	exec(`COMMIT`)
 }
 
-reclaim :: proc() {
-	free_pages, _ := one_int(`PRAGMA freelist_count`)
-	total_pages, _ := one_int(`PRAGMA page_count`)
+reclaim :: proc() -> (err: Error) {
+	free_pages := one_int(`PRAGMA freelist_count`) or_return
+	total_pages := one_int(`PRAGMA page_count`) or_return
 	under_a_quarter_free := free_pages * 4 < total_pages
 	if free_pages == 0 || under_a_quarter_free do return
 
-	stmt := prepare(`PRAGMA incremental_vacuum(1000)`)
+	stmt := prepare(`PRAGMA incremental_vacuum(1000)`) or_return
 	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(stmt) == SQLITE_ROW {}
+	for row(stmt, &err) {}
+	return
 }
 
 close :: proc() {
@@ -149,16 +150,16 @@ data_version :: proc() -> i64 {
 	return version
 }
 
-begin :: proc() -> bool {
-	return exec(`BEGIN IMMEDIATE`)
+begin :: proc(loc := #caller_location) -> Error {
+	return exec(`BEGIN IMMEDIATE`, loc = loc)
 }
 
-commit :: proc() -> bool {
-	return exec(`COMMIT`)
+commit :: proc(loc := #caller_location) -> Error {
+	return exec(`COMMIT`, loc = loc)
 }
 
-rollback :: proc() -> bool {
-	return exec(`ROLLBACK`)
+rollback :: proc(loc := #caller_location) -> Error {
+	return exec(`ROLLBACK`, loc = loc)
 }
 
 now_unix :: proc() -> i64 {
@@ -166,115 +167,245 @@ now_unix :: proc() -> i64 {
 }
 
 @(private)
-next_rev :: proc() -> i64 {
+next_rev :: proc(loc := #caller_location) -> (i64, Error) {
 	query :: `
 		UPDATE counters
 		SET value = value + 1
 		WHERE name = 'rev'
 		RETURNING value`
 
-	rev, _ := one_int(query)
-	return rev
+	return one_int(query, loc = loc)
+}
+
+// What a db call can fail with. A plain enum with None as zero, so or_return and `err != nil`
+// work; a union holding it must be #shared_nil, or a passed-up None reads as an error.
+Error :: enum {
+	None,
+	No_Rows, // a get found no row; lists return empty instead
+	Unique, // a primary key or UNIQUE value already taken
+	Foreign_Key, // a parent that's gone, or a parent deleted before its children
+	Constraint, // NOT NULL, CHECK and the rest
+	Busy, // another connection held the lock past the busy timeout
+	Machine, // read-only, disk full, I/O, a damaged file: out of the code's hands
+	Bug, // bad SQL or arguments: any run of the query finds it
+}
+
+@(private, thread_local)
+error_buffer: [2048]u8
+
+@(private, thread_local)
+error_length: int
+
+// This thread's last error in detail: what failed, the SQL, and the db proc that ran it.
+error_message :: proc() -> string {
+	return string(error_buffer[:error_length])
+}
+
+// Keeps the details of err for error_message, logs them unless it's No_Rows, and returns err.
+@(private)
+fail :: proc(err: Error, message, sql: string, loc: runtime.Source_Code_Location) -> Error {
+	words := strings.fields(sql, context.temp_allocator)
+	query := strings.join(words, " ", context.temp_allocator)
+	text := fmt.bprintf(
+		error_buffer[:],
+		"db: %s\n\t%s\n\tat %v %s",
+		message,
+		query,
+		loc,
+		loc.procedure,
+	)
+	error_length = len(text)
+
+	if err != .No_Rows do log.error(text)
+	return err
 }
 
 @(private)
-prepare :: proc(sql: string, args: ..any) -> ^Stmt {
-	return prepare_on(conn, sql, ..args)
+fail_on :: proc(connection: ^Sqlite, sql: string, loc: runtime.Source_Code_Location) -> Error {
+	return fail(
+		error_of(sqlite3_extended_errcode(connection)),
+		string(sqlite3_errmsg(connection)),
+		sql,
+		loc,
+	)
 }
 
 @(private)
-prepare_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> ^Stmt {
-	stmt: ^Stmt
-
-	if sqlite3_prepare_v2(connection, raw_data(sql), c.int(len(sql)), &stmt, nil) != SQLITE_OK {
-		log.errorf("sql %q: %s", sql, sqlite3_errmsg(connection))
-		return nil
+error_of :: proc(code: c.int) -> Error {
+	switch code {
+	case SQLITE_CONSTRAINT_UNIQUE, SQLITE_CONSTRAINT_PRIMARYKEY:
+		return .Unique
+	case SQLITE_CONSTRAINT_FOREIGNKEY:
+		return .Foreign_Key
 	}
 
-	bind(stmt, ..args)
-	return stmt
+	switch code & 0xff {
+	case SQLITE_OK:
+		return .None
+	case SQLITE_CONSTRAINT:
+		return .Constraint
+	case SQLITE_BUSY, SQLITE_LOCKED:
+		return .Busy
+	case SQLITE_READONLY,
+	     SQLITE_IOERR,
+	     SQLITE_CORRUPT,
+	     SQLITE_FULL,
+	     SQLITE_CANTOPEN,
+	     SQLITE_NOTADB:
+		return .Machine
+	}
+
+	return .Bug
 }
 
 @(private)
-bind :: proc(stmt: ^Stmt, args: ..any) {
+prepare :: proc(sql: string, args: ..any, loc := #caller_location) -> (^Stmt, Error) {
+	return prepare_on(conn, sql, ..args, loc = loc)
+}
+
+// Prepares sql and binds args. Without args it binds nothing, for a statement bound later.
+@(private)
+prepare_on :: proc(
+	connection: ^Sqlite,
+	sql: string,
+	args: ..any,
+	loc := #caller_location,
+) -> (
+	^Stmt,
+	Error,
+) {
+	stmt: ^Stmt
+	if sqlite3_prepare_v2(connection, raw_data(sql), c.int(len(sql)), &stmt, nil) != SQLITE_OK {
+		return nil, fail_on(connection, sql, loc)
+	}
+
+	if len(args) == 0 do return stmt, nil
+
+	if err := bind(stmt, ..args, loc = loc); err != nil {
+		sqlite3_finalize(stmt)
+		return nil, err
+	}
+
+	return stmt, nil
+}
+
+@(private)
+bind :: proc(stmt: ^Stmt, args: ..any, loc := #caller_location) -> Error {
+	sql := string(sqlite3_sql(stmt))
+	if want := int(sqlite3_bind_parameter_count(stmt)); want != len(args) {
+		return fail(.Bug, fmt.tprintf("%d arguments for %d parameters", len(args), want), sql, loc)
+	}
+
 	for arg, i in args {
 		param_index := c.int(i + 1)
+		result: c.int
 		switch value in arg {
 		case string:
 			// An empty string's data is nil, which SQLite takes for NULL.
 			text := raw_data(string(" "))
 			if len(value) > 0 do text = raw_data(value)
 
-			sqlite3_bind_text(stmt, param_index, text, c.int(len(value)), SQLITE_TRANSIENT)
+			result = sqlite3_bind_text(
+				stmt,
+				param_index,
+				text,
+				c.int(len(value)),
+				SQLITE_TRANSIENT,
+			)
 		case Blob:
 			data := raw_data(string(" "))
 			if len(value) > 0 do data = raw_data(value)
 
-			sqlite3_bind_blob(stmt, param_index, data, c.int(len(value)), SQLITE_TRANSIENT)
+			result = sqlite3_bind_blob(
+				stmt,
+				param_index,
+				data,
+				c.int(len(value)),
+				SQLITE_TRANSIENT,
+			)
 		case int:
-			sqlite3_bind_int64(stmt, param_index, i64(value))
+			result = sqlite3_bind_int64(stmt, param_index, i64(value))
 		case i64:
-			sqlite3_bind_int64(stmt, param_index, value)
+			result = sqlite3_bind_int64(stmt, param_index, value)
 		case f64:
-			sqlite3_bind_double(stmt, param_index, value)
+			result = sqlite3_bind_double(stmt, param_index, value)
 		case f32:
-			sqlite3_bind_double(stmt, param_index, f64(value))
+			result = sqlite3_bind_double(stmt, param_index, f64(value))
 		case bool:
 			flag: i64 = 0
 			if value do flag = 1
 
-			sqlite3_bind_int64(stmt, param_index, flag)
+			result = sqlite3_bind_int64(stmt, param_index, flag)
 		case nil:
-			sqlite3_bind_null(stmt, param_index)
+			result = sqlite3_bind_null(stmt, param_index)
 		case:
-			fmt.panicf("db: can't bind %v", arg.id)
+			return fail(.Bug, fmt.tprintf("can't bind argument %d, a %v", i + 1, arg.id), sql, loc)
 		}
+
+		if result != SQLITE_OK do return fail_on(sqlite3_db_handle(stmt), sql, loc)
 	}
+
+	return nil
+}
+
+// Steps stmt to its next row: false once done, or on an error, which goes in err.
+@(private)
+row :: proc(stmt: ^Stmt, err: ^Error, loc := #caller_location) -> bool {
+	switch sqlite3_step(stmt) {
+	case SQLITE_ROW:
+		return true
+	case SQLITE_DONE:
+		return false
+	}
+
+	err^ = fail_on(sqlite3_db_handle(stmt), string(sqlite3_sql(stmt)), loc)
+	return false
+}
+
+// Steps stmt to its first row: No_Rows when it has none.
+@(private)
+first_row :: proc(stmt: ^Stmt, loc := #caller_location) -> Error {
+	err: Error
+	if row(stmt, &err, loc) do return nil
+	if err != nil do return err
+
+	return fail(.No_Rows, "no row", string(sqlite3_sql(stmt)), loc)
 }
 
 // Runs one statement (or, without args, a script of them).
 @(private)
-exec :: proc(sql: string, args: ..any) -> bool {
-	return exec_on(conn, sql, ..args)
+exec :: proc(sql: string, args: ..any, loc := #caller_location) -> Error {
+	return exec_on(conn, sql, ..args, loc = loc)
 }
 
-exec_script :: proc(script: string) {
-	exec(script)
+exec_script :: proc(script: string, loc := #caller_location) -> Error {
+	return exec(script, loc = loc)
 }
 
 @(private)
-exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any) -> bool {
+exec_on :: proc(connection: ^Sqlite, sql: string, args: ..any, loc := #caller_location) -> Error {
 	is_script := len(args) == 0 && strings.count(sql, ";") > 1
 	if is_script {
-		err: cstring
 		script := strings.clone_to_cstring(sql, context.temp_allocator)
-		if sqlite3_exec(connection, script, nil, nil, &err) != SQLITE_OK {
-			log.error("sql:", err)
-			return false
+		if sqlite3_exec(connection, script, nil, nil, nil) != SQLITE_OK {
+			return fail_on(connection, sql, loc)
 		}
 
-		return true
+		return nil
 	}
 
-	stmt := prepare_on(connection, sql, ..args)
-	if stmt == nil do return false
-
+	stmt := prepare_on(connection, sql, ..args, loc = loc) or_return
 	defer sqlite3_finalize(stmt)
 
-	step_result := sqlite3_step(stmt)
-	if step_result != SQLITE_DONE && step_result != SQLITE_ROW {
-		log.errorf("sql %q: %s", sql, sqlite3_errmsg(connection))
-		return false
-	}
-
-	return true
+	err: Error
+	row(stmt, &err, loc)
+	return err
 }
 
 @(private)
-insert :: proc(sql: string, args: ..any) -> i64 {
-	if !exec(sql, ..args) do return 0
-
-	return sqlite3_last_insert_rowid(conn)
+insert :: proc(sql: string, args: ..any, loc := #caller_location) -> (id: i64, err: Error) {
+	exec(sql, ..args, loc = loc) or_return
+	return sqlite3_last_insert_rowid(conn), nil
 }
 
 @(private)
@@ -310,13 +441,29 @@ changes :: proc() -> int {
 }
 
 @(private)
-one_int :: proc(sql: string, args: ..any) -> (i64, bool) {
-	stmt := prepare(sql, ..args)
+one_int :: proc(sql: string, args: ..any, loc := #caller_location) -> (value: i64, err: Error) {
+	stmt := prepare(sql, ..args, loc = loc) or_return
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) != SQLITE_ROW do return 0, false
+	first_row(stmt, loc) or_return
+	return col_int(stmt, 0), nil
+}
 
-	return col_int(stmt, 0), true
+@(private)
+one_text :: proc(
+	sql: string,
+	args: ..any,
+	allocator := context.allocator,
+	loc := #caller_location,
+) -> (
+	text: string,
+	err: Error,
+) {
+	stmt := prepare(sql, ..args, loc = loc) or_return
+	defer sqlite3_finalize(stmt)
+
+	first_row(stmt, loc) or_return
+	return col_text(stmt, 0, allocator), nil
 }
 
 @(private)

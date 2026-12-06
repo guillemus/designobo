@@ -169,7 +169,7 @@ load_project_designs :: proc(project: i64) {
 
 page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
-	app.arrows = db.arrow_list(app.page, design_alloc())
+	app.arrows, _ = db.arrow_list(app.page, design_alloc())
 	if app.designs == nil do return
 
 	for frame in app.designs.frames {
@@ -690,7 +690,7 @@ open_dashboard :: proc() {
 	clear_selection()
 	license_reload()
 
-	app.projects = db.project_list(
+	app.projects, _ = db.project_list(
 		sort = dashboard_state.sort,
 		allocator = swap(&dashboard_state.projects_mem),
 	)
@@ -732,7 +732,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	if app.project.id != id {
-		if project, ok := db.project_get(id, swap(&app.project_name)); ok {
+		if project, err := db.project_get(id, swap(&app.project_name)); err == nil {
 			app.project = project
 		}
 	}
@@ -951,7 +951,7 @@ save_camera_now :: proc() {
 }
 
 reload_pages :: proc(project: i64) {
-	app.pages = db.page_list(project, swap(&app.pages_mem))
+	app.pages, _ = db.page_list(project, swap(&app.pages_mem))
 }
 
 // --- Selection.
@@ -1176,8 +1176,8 @@ tx_commit :: proc() {
 	for snap in app.open_change.before {
 		if !snap.exists do continue
 
-		rev, ok := db.frame_rev(snap.id)
-		if ok && rev == snap.rev {
+		rev, err := db.frame_rev(snap.id)
+		if err == nil && rev == snap.rev {
 			continue
 		}
 
@@ -1276,7 +1276,7 @@ change_arrows :: proc(change: ^Change, gone: []i64) {
 	}
 
 	for page in pages {
-		for arrow in db.arrow_list(page) {
+		for arrow in db.arrow_list(page) or_else nil {
 			if slice.contains(gone, arrow.from_frame) || slice.contains(gone, arrow.to_frame) {
 				append(&change.arrows_before, arrow)
 				db.arrow_delete(arrow.id)
@@ -1324,8 +1324,9 @@ apply_snaps :: proc(
 	db.begin()
 
 	for snap in current {
-		rev, ok := db.frame_rev(snap.id)
-		if ok != snap.exists || (ok && rev != snap.rev) {
+		rev, err := db.frame_rev(snap.id)
+		exists := err == nil
+		if exists != snap.exists || (exists && rev != snap.rev) {
 			db.rollback()
 			return false
 		}
@@ -1509,26 +1510,26 @@ shown_page_gone :: proc() -> bool {
 }
 
 reload_page :: proc() {
-	project, exists := db.project_get(app.project.id, swap(&app.project_name))
-	if exists {
-		app.project.name = project.name
-	}
-
-	page_project_id, _ := db.page_project(app.page)
-	page_exists := exists && page_project_id == app.project.id
-
-	if !exists {
+	project, project_err := db.project_get(app.project.id, swap(&app.project_name))
+	if project_err == .No_Rows {
 		open_dashboard()
 		return
 	}
 
-	if !page_exists {
+	page_project_id, page_err := db.page_project(app.page)
+	if page_err == .No_Rows || (page_err == nil && page_project_id != app.project.id) {
 		open_project(app.project.id)
 		return
 	}
 
+	rows, rows_err := db.frame_list(app.project.id, tick_alloc())
+	if project_err != nil || page_err != nil || rows_err != nil {
+		toast("Can't read the database; try again")
+		return
+	}
+
+	app.project.name = project.name
 	reload_pages(app.project.id)
-	rows := db.frame_list(app.project.id, tick_alloc())
 	diff := outside_diff(rows[:])
 
 	for id in app.outside.files {
@@ -1697,9 +1698,11 @@ outside_refresh :: proc() {
 		return
 	}
 
-	app.outside_version = data_version
+	// A failed read would look like every frame deleted; try again next time instead.
+	rows, err := db.frame_list(app.project.id, tick_alloc())
+	if err != nil do return
 
-	rows := db.frame_list(app.project.id, tick_alloc())
+	app.outside_version = data_version
 	diff := outside_diff(rows[:])
 	if len(diff.files) == 0 do return
 
@@ -1821,7 +1824,7 @@ open_link :: proc(url: string) {
 		return
 	}
 
-	if _, found := db.project_get(project, tick_alloc()); !found {
+	if _, err := db.project_get(project, tick_alloc()); err != nil {
 		toast("That project isn't here")
 		return
 	}
@@ -1865,8 +1868,8 @@ open_link :: proc(url: string) {
 // Opens component's page, fits the view to it and selects node, one of its layers or its root.
 go_to_component :: proc(component: i64, node: string) {
 	node := strings.clone(node, tick_alloc())
-	project, page, found := db.frame_place(component)
-	if !found || project != app.project.id {
+	project, page, err := db.frame_place(component)
+	if err != nil || project != app.project.id {
 		toast("That component isn't here")
 		return
 	}

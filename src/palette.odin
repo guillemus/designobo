@@ -131,7 +131,7 @@ palette_load :: proc(allocator := context.allocator) {
 		append(&palette_state.items, action_item)
 	}
 
-	for project in db.project_list(allocator = allocator) {
+	for project in db.project_list(allocator = allocator) or_else nil {
 		label := project.name
 		if label == "" do label = "Untitled project"
 
@@ -145,7 +145,7 @@ palette_load :: proc(allocator := context.allocator) {
 		append(&palette_state.items, project_item)
 	}
 
-	for found_page in db.page_find(allocator) {
+	for found_page in db.page_find(allocator) or_else nil {
 		// A project's only page is the project itself.
 		if found_page.pages < 2 do continue
 
@@ -160,7 +160,7 @@ palette_load :: proc(allocator := context.allocator) {
 		append(&palette_state.items, page_item)
 	}
 
-	for found_frame in db.frame_find(allocator) {
+	for found_frame in db.frame_find(allocator) or_else nil {
 		detail := found_frame.project_name
 		if found_frame.pages > 1 {
 			detail = strings.concatenate(

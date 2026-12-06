@@ -184,8 +184,8 @@ dialog_confirm :: proc() {
 			close_dialog()
 			return
 		}
-		other, taken := db.theme_named(name, tick_alloc())
-		if taken && other.id != dialog_state.id {
+		other, err := db.theme_named(name, tick_alloc())
+		if err == nil && other.id != dialog_state.id {
 			toast(tprintf("There's already a theme called %s", other.name))
 			return
 		}
@@ -254,7 +254,7 @@ page_delete_message :: proc(page_id: i64, name: string, users: int) -> string {
 // that place them get their layers instead.
 move_frames_message :: proc(from: i64, names: string, users: int) -> string {
 	project_name := "the project they come from"
-	for project in db.project_list() {
+	for project in db.project_list() or_else nil {
 		if project.id == from do project_name = tprintf("“%s”", project.name)
 	}
 

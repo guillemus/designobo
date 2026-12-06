@@ -4,6 +4,14 @@ All SQL lives here; the app calls typed procs. Queries: one file per area, SQL a
 uppercase keywords, one clause per line, explicit columns, read into a typed struct. Name procs
 noun first, after the table they touch: `frame_delete`, `project_set_theme`, `arrow_delete_by_frame`.
 
+## Errors
+
+Procs return `Error` last: an enum with `None` as zero, so `or_return` works. A get with no row
+is `.No_Rows`; a list with none is empty. `error_message()` holds this thread's last error with
+its SQL and caller. Every error but `.No_Rows` is also logged. Keep `Error` out of unions, or make
+the union `#shared_nil`: otherwise a passed-up `None` reads as an error. Prefs, rules and
+descriptions return only the value, `""` when missing. Tests are in `errors_test.odin`.
+
 ## Schema
 
 `schema.sql` is the current schema, only `CREATE TABLE`/`CREATE INDEX`. New databases are made

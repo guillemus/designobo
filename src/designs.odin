@@ -182,7 +182,7 @@ is_component :: proc(frame: ^Design) -> bool {
 placing :: proc(designs: ^Designs, file: i64, allocator: runtime.Allocator) -> [dynamic]^Design {
 	found := make([dynamic]^Design, allocator)
 	of_query := fmt.tprintf(`of="%s"`, design.root_id(file))
-	for id in db.frame_list_placing(designs.project, of_query, context.temp_allocator) {
+	for id in db.frame_list_placing(designs.project, of_query, context.temp_allocator) or_else nil {
 		frame := find_design(designs, id)
 		if frame == nil || id == file || !is_design(frame) {
 			continue
@@ -223,7 +223,7 @@ design_key :: proc(designs: ^Designs, frame: ^Design) -> string {
 load_designs :: proc(project: i64) -> ^Designs {
 	designs := new_designs(project)
 
-	for row in db.frame_list(project) {
+	for row in db.frame_list(project) or_else nil {
 		frame := new(Design)
 		frame.id = row.id
 		frame.page = row.page
@@ -247,14 +247,14 @@ load_theme :: proc(designs: ^Designs) {
 	designs.theme_rev = 0
 
 	id := db.project_theme(designs.project)
-	row, found := db.theme_get(id, designs.allocator)
-	if !found do return
+	row, err := db.theme_get(id, designs.allocator)
+	if err != nil do return
 
 	designs.theme = design.Theme {
 		name = row.name,
 		vars = make(map[string]design.Theme_Var, designs.allocator),
 	}
-	for value in db.theme_vars(id, designs.allocator) {
+	for value in db.theme_vars(id, designs.allocator) or_else nil {
 		designs.theme.vars[value.name] = {value.light, value.dark}
 	}
 	designs.library.theme = &designs.theme
@@ -379,8 +379,8 @@ drop_design :: proc(designs: ^Designs, id: i64) {
 
 // designs_of_frame loads the project of frame id.
 designs_of_frame :: proc(id: i64) -> (^Designs, ^Design, string) {
-	project, _, found := db.frame_place(id)
-	if !found {
+	project, _, err := db.frame_place(id)
+	if err != nil {
 		return nil, nil, fmt.aprintf("no frame %d (ls PROJECT lists them)", id)
 	}
 
@@ -412,9 +412,15 @@ new_design :: proc(
 	string,
 ) {
 	name := design.cap_name(name)
-	row := db.frame_insert(page, name, x, y, kind, parent)
+	row, db_err := db.frame_insert(page, name, x, y, kind, parent)
+	#partial switch db_err {
+	case .None:
+	case .Foreign_Key:
+		return nil, fmt.aprintf("no page %d", page)
+	case:
+		return nil, fmt.aprintf("can't add the frame: %v", db_err)
+	}
 	id := row.id
-	if id == 0 do return nil, fmt.aprintf("no page %d", page)
 
 	frame := new(Design)
 	frame.id = id
@@ -521,7 +527,7 @@ write_design :: proc(frame: ^Design) {
 		kind     = frame.kind,
 		parent   = frame.parent,
 	}
-	frame.rev = db.frame_write(row, frame.stored.html)
+	frame.rev, _ = db.frame_write(row, frame.stored.html)
 }
 
 hold_names :: proc(designs: ^Designs, held: bool) {
@@ -669,7 +675,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 	}
 
 	for old_page, new_page in pages {
-		for arrow in db.arrow_list(old_page) {
+		for arrow in db.arrow_list(old_page) or_else nil {
 			copied_arrow := arrow
 			copied_arrow.page = new_page
 			copied_arrow.from_frame = copied_ids[arrow.from_frame]

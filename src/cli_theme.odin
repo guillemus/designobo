@@ -37,7 +37,7 @@ PRESET_GUIDELINES :: "One primary button per screen. Everything else is secondar
 cli_theme :: proc(command: string, args: Cli_Args) -> string {
 	switch command {
 	case "theme list":
-		for theme in db.theme_list() {
+		for theme in db.theme_list() or_else nil {
 			fmt.printfln("theme %d %q", theme.id, theme.name)
 		}
 		for preset in PRESETS {
@@ -120,7 +120,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		if dark, has_dark := args.flags["dark"]; has_dark {
 			value.dark = strings.trim_space(dark)
 		} else {
-			for old in db.theme_vars(theme.id) {
+			for old in db.theme_vars(theme.id) or_else nil {
 				if old.name == value.name {
 					value.dark = old.dark
 				}
@@ -212,7 +212,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			}
 
 			vars, _ := design.theme_from_css(preset.css)
-			theme.id = db.theme_create(preset.name, cli_db_vars(vars), PRESET_GUIDELINES)
+			theme.id, _ = db.theme_create(preset.name, cli_db_vars(vars), PRESET_GUIDELINES)
 			fmt.printfln("theme %d %q", theme.id, preset.name)
 		}
 		db.project_set_theme(project, theme.id)
@@ -226,10 +226,12 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 cli_find_theme :: proc(wanted: string) -> (db.Theme, bool) {
 	wanted := strings.trim_space(wanted)
 	if id, ok := strconv.parse_i64_of_base(wanted, 10); ok {
-		return db.theme_get(id)
+		theme, err := db.theme_get(id)
+		return theme, err == nil
 	}
 
-	return db.theme_named(wanted)
+	theme, err := db.theme_named(wanted)
+	return theme, err == nil
 }
 
 cli_preset :: proc(wanted: string) -> (Preset, bool) {
@@ -256,7 +258,7 @@ cli_theme_of :: proc(wanted: string) -> (db.Theme, string) {
 cli_theme_vars :: proc(wanted: string) -> (map[string]design.Theme_Var, string) {
 	if theme, found := cli_find_theme(wanted); found {
 		vars := make(map[string]design.Theme_Var)
-		for value in db.theme_vars(theme.id) {
+		for value in db.theme_vars(theme.id) or_else nil {
 			vars[value.name] = {value.light, value.dark}
 		}
 		return vars, ""
@@ -304,7 +306,8 @@ cli_theme_create :: proc(
 		}
 	}
 
-	id := db.theme_create(name, cli_db_vars(vars), guidelines)
+	id, err := db.theme_create(name, cli_db_vars(vars), guidelines)
+	if err != nil do return cli_db_error(err)
 	fmt.printfln("theme %d %q", id, name)
 	return ""
 }
@@ -316,7 +319,7 @@ cli_theme_name_free :: proc(name: string, own: i64) -> string {
 	if strings.equal_fold(name, "none") {
 		return "none means no theme: pick another name"
 	}
-	if other, taken := db.theme_named(name); taken && other.id != own {
+	if other, err := db.theme_named(name); err == nil && other.id != own {
 		return fmt.aprintf("theme %d is already called %q", other.id, other.name)
 	}
 	if _, is_preset := cli_preset(name); is_preset && own == 0 {

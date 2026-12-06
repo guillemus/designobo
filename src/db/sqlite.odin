@@ -10,8 +10,20 @@ Stmt :: struct {}
 Blob_Handle :: struct {}
 
 SQLITE_OK :: 0
+SQLITE_BUSY :: 5
+SQLITE_LOCKED :: 6
+SQLITE_READONLY :: 8
+SQLITE_IOERR :: 10
+SQLITE_CORRUPT :: 11
+SQLITE_FULL :: 13
+SQLITE_CANTOPEN :: 14
+SQLITE_CONSTRAINT :: 19
+SQLITE_NOTADB :: 26
 SQLITE_ROW :: 100
 SQLITE_DONE :: 101
+SQLITE_CONSTRAINT_FOREIGNKEY :: SQLITE_CONSTRAINT | 3 << 8
+SQLITE_CONSTRAINT_PRIMARYKEY :: SQLITE_CONSTRAINT | 6 << 8
+SQLITE_CONSTRAINT_UNIQUE :: SQLITE_CONSTRAINT | 8 << 8
 SQLITE_NULL :: 5
 SQLITE_OPEN_READONLY :: 0x1
 SQLITE_TRANSIENT := rawptr(~uintptr(0))
@@ -23,6 +35,10 @@ foreign sqlite {
 	sqlite3_threadsafe :: proc() -> c.int ---
 	sqlite3_close :: proc(db: ^Sqlite) -> c.int ---
 	sqlite3_errmsg :: proc(db: ^Sqlite) -> cstring ---
+	sqlite3_extended_errcode :: proc(db: ^Sqlite) -> c.int ---
+	sqlite3_db_handle :: proc(s: ^Stmt) -> ^Sqlite ---
+	sqlite3_sql :: proc(s: ^Stmt) -> cstring ---
+	sqlite3_bind_parameter_count :: proc(s: ^Stmt) -> c.int ---
 	sqlite3_exec :: proc(db: ^Sqlite, sql: cstring, cb: rawptr, arg: rawptr, err: ^cstring) -> c.int ---
 	sqlite3_prepare_v2 :: proc(db: ^Sqlite, sql: [^]u8, n: c.int, stmt: ^^Stmt, tail: ^cstring) -> c.int ---
 	sqlite3_step :: proc(s: ^Stmt) -> c.int ---

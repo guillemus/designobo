@@ -113,7 +113,7 @@ renderer_start :: proc(gpu: ^dui.Renderer, size: [2]f32, density: f32, alone := 
 		if strings.has_prefix(url, "data:") do return data_url_bytes(url)
 		if !db.reader_ready() do return nil
 
-		return db.image_bytes(url)
+		return db.image_bytes(url) or_else nil
 	}
 	return render.renderer_init(size.x, size.y, density)
 }

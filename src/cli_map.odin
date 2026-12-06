@@ -27,7 +27,7 @@ cli_map :: proc() -> int {
 	defer db.close()
 
 	open_id := cli_open_project()
-	projects := db.project_list()
+	projects, _ := db.project_list()
 	if len(projects) == 0 {
 		fmt.println("Designobo has no projects yet: new-project NAME makes one.")
 		return 0
@@ -56,7 +56,7 @@ cli_map :: proc() -> int {
 			"%s  %s  %5d  %s",
 			pad_left(fmt.tprint(project.id), id_w),
 			pad_right(names[i], name_w),
-			len(db.page_list(project.id)),
+			len(db.page_list(project.id) or_else nil),
 			db.project_description(project.id),
 		)
 		fmt.println(strings.trim_right_space(line))
@@ -68,10 +68,10 @@ cli_map :: proc() -> int {
 // designobo PROJECT: what the project holds and the rules to follow, a page a row; ls -page PAGE
 // lists a page's frames.
 cli_project_view :: proc(id: i64) -> string {
-	project, found := db.project_get(id)
-	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
+	project, err := db.project_get(id)
+	if err != nil do return cli_missing(err, "no project %d (projects lists them)", id)
 
-	pages := db.page_list(id)
+	pages, _ := db.page_list(id)
 	head := fmt.tprintf("%d  %s", id, project.name)
 	if id == cli_open_project() {
 		for page in pages {

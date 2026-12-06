@@ -684,8 +684,8 @@ paste_frames :: proc() {
 cut_frames :: proc() -> []i64 {
 	ids := make([dynamic]i64, tick_alloc())
 	for id in clipboard.cut {
-		project, _, found := db.frame_place(id)
-		if found && project == clipboard.project do append(&ids, id)
+		project, _, err := db.frame_place(id)
+		if err == nil && project == clipboard.project do append(&ids, id)
 	}
 
 	return ids[:]

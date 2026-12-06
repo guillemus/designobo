@@ -181,7 +181,7 @@ theme_choices_load :: proc() {
 	choice_allocator := swap(&theme_panel.choice_mem)
 	theme_panel.choices = make([dynamic]Theme_Choice, choice_allocator)
 
-	for row in db.theme_list(allocator = choice_allocator) {
+	for row in db.theme_list(allocator = choice_allocator) or_else nil {
 		vars := stored_theme(row, choice_allocator)
 
 		choice := Theme_Choice {
@@ -213,7 +213,7 @@ stored_theme :: proc(row: db.Theme, allocator := context.allocator) -> design.Th
 		name = row.name,
 		vars = make(map[string]design.Theme_Var, allocator = allocator),
 	}
-	for value in db.theme_vars(row.id, allocator) {
+	for value in db.theme_vars(row.id, allocator) or_else nil {
 		vars.vars[value.name] = {value.light, value.dark}
 	}
 
@@ -223,7 +223,7 @@ stored_theme :: proc(row: db.Theme, allocator := context.allocator) -> design.Th
 free_theme_name :: proc(base: string) -> string {
 	name := base
 	for copy_number := 2;; copy_number += 1 {
-		if _, taken := db.theme_named(name, tick_alloc()); !taken {
+		if _, err := db.theme_named(name, tick_alloc()); err != nil {
 			return name
 		}
 
@@ -237,13 +237,13 @@ use_theme_choice :: proc(choice: Theme_Choice) {
 
 	if choice.preset >= 0 {
 		preset := PRESETS[choice.preset]
-		existing, found := db.theme_named(preset.name)
-		if found {
+		existing, err := db.theme_named(preset.name)
+		if err == nil {
 			theme_id = existing.id
 		} else {
 			vars, _ := design.theme_from_css(preset.css, tick_alloc())
 			db_vars := theme_db_vars(vars, tick_alloc())
-			theme_id = db.theme_create(preset.name, db_vars, PRESET_GUIDELINES)
+			theme_id, _ = db.theme_create(preset.name, db_vars, PRESET_GUIDELINES)
 		}
 	}
 

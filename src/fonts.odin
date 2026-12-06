@@ -67,7 +67,7 @@ fonts_init :: proc() {
 	render.host.font_bytes = proc(key: string) -> []u8 {
 		if strings.has_prefix(key, INSTALLED_KEY) do return installed_bytes(key)
 
-		return db.font_bytes(key, runtime.heap_allocator())
+		return db.font_bytes(key, runtime.heap_allocator()) or_else nil
 	}
 }
 
@@ -94,12 +94,12 @@ load_custom_fonts :: proc() {
 	}
 	clear(&fonts.custom)
 
-	keys := db.font_custom_keys()
+	keys, _ := db.font_custom_keys()
 	defer delete(keys)
 
 	keys_hash: u64
 	for key in keys {
-		bytes := db.font_bytes(key, context.temp_allocator)
+		bytes, _ := db.font_bytes(key, context.temp_allocator)
 		keys_hash += hash.fnv64a(bytes, hash.fnv64a(transmute([]u8)key))
 	}
 	fonts.custom_hash = i64(keys_hash)
@@ -154,7 +154,7 @@ load_custom_fonts :: proc() {
 
 custom_wght :: proc(faces: []Custom_Face) -> []f64 {
 	for face in faces {
-		bytes := db.font_bytes(face.key, context.temp_allocator)
+		bytes, _ := db.font_bytes(face.key, context.temp_allocator)
 
 		info, ok := render.font_file_info(bytes, context.temp_allocator)
 		if ok && info.variable {
@@ -182,7 +182,7 @@ install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 }
 
 remove_custom_font :: proc(family: string) {
-	keys := db.font_custom_keys(context.temp_allocator)
+	keys, _ := db.font_custom_keys(context.temp_allocator)
 	db.begin()
 	for key in keys {
 		parts := strings.split(key, "/", context.temp_allocator)
@@ -201,7 +201,7 @@ remove_custom_font :: proc(family: string) {
 font_uses :: proc(project: i64, family: string) -> int {
 	wanted := strings.to_lower(family, context.temp_allocator)
 	uses := 0
-	for frame_id in db.frame_list_placing(project, family, context.temp_allocator) {
+	for frame_id in db.frame_list_placing(project, family, context.temp_allocator) or_else nil {
 		html := db.frame_html(frame_id, context.temp_allocator) or_continue
 
 		rest := strings.to_lower(html, context.temp_allocator)

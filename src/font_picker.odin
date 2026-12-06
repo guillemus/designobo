@@ -207,7 +207,7 @@ fp_load_starred :: proc() {
 		delete(family, runtime.heap_allocator())
 	}
 	delete(font_picker.starred)
-	font_picker.starred = db.font_list_starred(runtime.heap_allocator())
+	font_picker.starred, _ = db.font_list_starred(runtime.heap_allocator())
 	font_picker.starred_gen += 1
 }
 

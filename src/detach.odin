@@ -93,7 +93,7 @@ placers :: proc(project: i64, files: []i64) -> map[i64][dynamic]i64 {
 	if len(files) <= PLACERS_BY_FILE {
 		for file in files {
 			of_query := fmt.tprintf(`of="%s"`, design.root_id(file))
-			for host in db.frame_list_placing(project, of_query, context.temp_allocator) {
+			for host in db.frame_list_placing(project, of_query, context.temp_allocator) or_else nil {
 				add(&found, host, file)
 			}
 		}
@@ -169,7 +169,7 @@ move_detached_arrows :: proc(detaching: Detaching) {
 		moves := detaching.moved[frame.id]
 		if len(moves) == 0 do continue
 
-		for arrow in db.arrow_list(frame.page, context.temp_allocator) {
+		for arrow in db.arrow_list(frame.page, context.temp_allocator) or_else nil {
 			if arrow.to_frame != frame.id || arrow.to_node == "" do continue
 
 			moved := arrow

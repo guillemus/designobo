@@ -20,7 +20,7 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 
 		fmt.printf("project %d rules:\n", project)
 		cli_print_rules(db.project_rules(project), "  ")
-		for page in db.page_list(project) {
+		for page in db.page_list(project) or_else nil {
 			fmt.printf("page %d %q rules:\n", page.id, page.name)
 			cli_print_rules(db.page_rules(page.id), "  ")
 		}

@@ -147,20 +147,36 @@ cli_need_id :: proc(args: Cli_Args, count: int, name: string) -> (i64, string) {
 }
 
 cli_page_project :: proc(page: i64) -> (i64, string) {
-	project, found := db.page_project(page)
-	if !found {
-		return project, fmt.aprintf("no page %d (pages PROJECT lists them)", page)
+	project, db_err := db.page_project(page)
+	if db_err != nil {
+		return project, cli_missing(db_err, "no page %d (pages PROJECT lists them)", page)
 	}
 
 	return project, ""
 }
 
 cli_has_project :: proc(project: i64) -> string {
-	if _, found := db.project_get(project); !found {
-		return fmt.aprintf("no project %d (projects lists them)", project)
+	if _, db_err := db.project_get(project); db_err != nil {
+		return cli_missing(db_err, "no project %d (projects lists them)", project)
 	}
 
 	return ""
+}
+
+// cli_missing says what a failed lookup means: the missing message for No_Rows, else what
+// went wrong in the database.
+cli_missing :: proc(err: db.Error, missing: string, args: ..any) -> string {
+	if err == .No_Rows do return fmt.aprintf(missing, ..args)
+
+	return cli_db_error(err)
+}
+
+// cli_db_error is the first line of db.error_message, the one without the SQL.
+cli_db_error :: proc(err: db.Error) -> string {
+	message := db.error_message()
+	if line, ok := strings.split_lines_iterator(&message); ok do return strings.clone(line)
+
+	return fmt.aprintf("db: %v", err)
 }
 
 cli_project :: proc(args: Cli_Args, index: int) -> (i64, string) {
@@ -169,7 +185,7 @@ cli_project :: proc(args: Cli_Args, index: int) -> (i64, string) {
 
 	wanted_name := strings.to_lower(strings.trim_space(args.positional[index]))
 	found: i64
-	for project in db.project_list() {
+	for project in db.project_list() or_else nil {
 		if strings.to_lower(project.name) != wanted_name {
 			continue
 		}
@@ -592,7 +608,7 @@ cli_open :: proc() -> string {
 }
 
 cli_projects :: proc() -> string {
-	for project in db.project_list() {
+	for project in db.project_list() or_else nil {
 		fmt.printf(
 			"%d\t%s\t%d frames\tedited %s\n",
 			project.id,
@@ -606,7 +622,8 @@ cli_projects :: proc() -> string {
 }
 
 cli_new_project :: proc(name: string) -> string {
-	project, page := db.project_create(name)
+	project, page, db_err := db.project_create(name)
+	if db_err != nil do return cli_db_error(db_err)
 	fmt.printf("project %d, page %d\n", project, page)
 	return ""
 }
@@ -617,7 +634,7 @@ cli_pages :: proc(project: i64) -> string {
 	}
 
 	designs := load_designs(project)
-	for page in db.page_list(project) {
+	for page in db.page_list(project) or_else nil {
 		frame_count := 0
 		for frame in designs.frames {
 			if frame.page == page.id {
@@ -641,7 +658,7 @@ cli_page :: proc(args: Cli_Args, index: int) -> (db.Page, i64, string) {
 	}
 
 	page: db.Page
-	for listed in db.page_list(project) {
+	for listed in db.page_list(project) or_else nil {
 		if listed.id == id do page = listed
 	}
 
@@ -686,7 +703,8 @@ cli_new_page :: proc(args: Cli_Args) -> string {
 		if err != "" do return err
 	}
 
-	page := db.page_create(project, name)
+	page, db_err := db.page_create(project, name)
+	if db_err != nil do return cli_db_error(db_err)
 	db.page_set_description(page, about)
 	if page_index >= 0 {
 		db.page_move(project, page, page_index)
@@ -722,7 +740,7 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 	page, project, err := cli_page(args, 0)
 	if err != "" do return err
 
-	if len(db.page_list(project)) <= 1 {
+	if len(db.page_list(project) or_else nil) <= 1 {
 		return fmt.aprintf(
 			"page %d is the only page of project %d, and a project keeps at least one (pages new PROJECT NAME -describe TEXT adds another)",
 			page.id,
@@ -784,15 +802,15 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 
 // Every page of the project, or only page `only`.
 cli_ls :: proc(id: i64, only: i64 = 0) -> string {
-	project, found := db.project_get(id)
-	if !found do return fmt.aprintf("no project %d (projects lists them)", id)
+	project, db_err := db.project_get(id)
+	if db_err != nil do return cli_missing(db_err, "no project %d (projects lists them)", id)
 
 	name := project.name
 	designs := load_designs(id)
 
 	fmt.printf("project %d %q\n", id, name)
 	cli_ls_about(db.project_description(id), db.project_rules(id))
-	for page in db.page_list(id) {
+	for page in db.page_list(id) or_else nil {
 		if only != 0 && page.id != only do continue
 		fmt.printf("page %d %q\n", page.id, page.name)
 		cli_ls_about(db.page_description(page.id), db.page_rules(page.id))
@@ -855,7 +873,7 @@ cli_ls :: proc(id: i64, only: i64 = 0) -> string {
 			fmt.println(strings.to_string(line))
 		}
 
-		for arrow in db.arrow_list(page.id) {
+		for arrow in db.arrow_list(page.id) or_else nil {
 			fmt.printf("  %s\n", arrow_line(arrow))
 		}
 	}
@@ -1113,8 +1131,8 @@ cli_delete :: proc(args: Cli_Args) -> string {
 	}
 
 	for id in frame_ids {
-		if _, _, found := db.frame_place(id); !found {
-			return fmt.aprintf("no frame %d", id)
+		if _, _, db_err := db.frame_place(id); db_err != nil {
+			return cli_missing(db_err, "no frame %d", id)
 		}
 	}
 
@@ -1146,8 +1164,8 @@ cli_delete :: proc(args: Cli_Args) -> string {
 // cli_delete_frame deletes frame id and the notes on it, detached in the frames that place it
 // but aren't deleted with it, together. What it did goes to out, or is printed.
 cli_delete_frame :: proc(id: i64, together: []i64 = nil, out: ^strings.Builder = nil) -> string {
-	project_id, _, found := db.frame_place(id)
-	if !found do return fmt.aprintf("no frame %d", id)
+	project_id, _, db_err := db.frame_place(id)
+	if db_err != nil do return cli_missing(db_err, "no frame %d", id)
 
 	designs := load_designs(project_id)
 	deleted_ids := make([dynamic]i64)
@@ -1328,7 +1346,7 @@ cli_move :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	for listed in db.page_list(project) {
+	for listed in db.page_list(project) or_else nil {
 		if listed.id == page do page_info = listed
 	}
 
@@ -1802,8 +1820,8 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 		page, page_err := cli_id(args, 1)
 		if page_err != "" do return page_err
 
-		page_project, page_found := db.page_project(page)
-		if !page_found || page_project != project {
+		page_project, project_err := db.page_project(page)
+		if project_err != nil || page_project != project {
 			return fmt.aprintf("no page %d in project %d", page, project)
 		}
 

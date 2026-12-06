@@ -18,7 +18,10 @@ theme_list :: proc(
 	sort := Project_Sort.Name,
 	favorites_only := false,
 	allocator := context.allocator,
-) -> [dynamic]Theme {
+) -> (
+	themes: [dynamic]Theme,
+	err: Error,
+) {
 	query :: `
 		SELECT t.id, t.name, t.rev, t.updated_at, t.guidelines,
 			(SELECT count(*) FROM projects p WHERE p.theme = t.id),
@@ -37,35 +40,34 @@ theme_list :: proc(
 	favorites_join := "LEFT"
 	if favorites_only do favorites_join = ""
 
-	themes := make([dynamic]Theme, allocator)
-	stmt := prepare(fmt.tprintf(query, favorites_join, order))
+	themes = make([dynamic]Theme, allocator)
+	stmt := prepare(fmt.tprintf(query, favorites_join, order)) or_return
 	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(stmt) == SQLITE_ROW {
-		row := theme_row(stmt, allocator)
-		row.projects = int(col_int(stmt, 5))
-		row.favorite = col_int(stmt, 6) != 0
-		append(&themes, row)
+	for row(stmt, &err) {
+		theme := theme_row(stmt, allocator)
+		theme.projects = int(col_int(stmt, 5))
+		theme.favorite = col_int(stmt, 6) != 0
+		append(&themes, theme)
 	}
 
-	return themes
+	return
 }
 
-theme_get :: proc(id: i64, allocator := context.allocator) -> (Theme, bool) {
+theme_get :: proc(id: i64, allocator := context.allocator) -> (theme: Theme, err: Error) {
 	query :: `
 		SELECT id, name, rev, updated_at, guidelines
 		FROM themes
 		WHERE id = ?`
 
-	stmt := prepare(query, id)
+	stmt := prepare(query, id) or_return
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) == SQLITE_ROW do return theme_row(stmt, allocator), true
-
-	return {}, false
+	first_row(stmt) or_return
+	return theme_row(stmt, allocator), nil
 }
 
-theme_named :: proc(name: string, allocator := context.allocator) -> (Theme, bool) {
+theme_named :: proc(name: string, allocator := context.allocator) -> (theme: Theme, err: Error) {
 	query :: `
 		SELECT id, name, rev, updated_at, guidelines
 		FROM themes
@@ -73,12 +75,11 @@ theme_named :: proc(name: string, allocator := context.allocator) -> (Theme, boo
 		ORDER BY id
 		LIMIT 1`
 
-	stmt := prepare(query, name)
+	stmt := prepare(query, name) or_return
 	defer sqlite3_finalize(stmt)
 
-	if sqlite3_step(stmt) == SQLITE_ROW do return theme_row(stmt, allocator), true
-
-	return {}, false
+	first_row(stmt) or_return
+	return theme_row(stmt, allocator), nil
 }
 
 @(private = "file")
@@ -92,18 +93,24 @@ theme_row :: proc(stmt: ^Stmt, allocator := context.allocator) -> Theme {
 	}
 }
 
-theme_vars :: proc(theme: i64, allocator := context.allocator) -> [dynamic]Theme_Var {
+theme_vars :: proc(
+	theme: i64,
+	allocator := context.allocator,
+) -> (
+	vars: [dynamic]Theme_Var,
+	err: Error,
+) {
 	query :: `
 		SELECT name, light, dark
 		FROM theme_vars
 		WHERE theme = ?
 		ORDER BY name`
 
-	vars := make([dynamic]Theme_Var, allocator)
-	stmt := prepare(query, theme)
+	vars = make([dynamic]Theme_Var, allocator)
+	stmt := prepare(query, theme) or_return
 	defer sqlite3_finalize(stmt)
 
-	for sqlite3_step(stmt) == SQLITE_ROW {
+	for row(stmt, &err) {
 		value := Theme_Var {
 			name  = col_text(stmt, 0, allocator),
 			light = col_text(stmt, 1, allocator),
@@ -112,57 +119,58 @@ theme_vars :: proc(theme: i64, allocator := context.allocator) -> [dynamic]Theme
 		append(&vars, value)
 	}
 
-	return vars
+	return
 }
 
-theme_create :: proc(name: string, vars: []Theme_Var, guidelines := "") -> i64 {
+theme_create :: proc(name: string, vars: []Theme_Var, guidelines := "") -> (id: i64, err: Error) {
 	query :: `
 		INSERT INTO themes (name, rev, updated_at, guidelines)
 		VALUES (?, ?, ?, ?)`
 
-	id := insert(query, name, next_rev(), now_unix(), guidelines)
+	rev := next_rev() or_return
+	id = insert(query, name, rev, now_unix(), guidelines) or_return
 	for value in vars {
-		theme_put_var(id, value)
+		theme_put_var(id, value) or_return
 	}
 
-	return id
+	return
 }
 
-theme_rename :: proc(id: i64, name: string) {
+theme_rename :: proc(id: i64, name: string) -> Error {
 	query :: `
 		UPDATE themes
 		SET name = ?
 		WHERE id = ?`
 
-	exec(query, name, id)
-	theme_touch(id)
+	exec(query, name, id) or_return
+	return theme_touch(id)
 }
 
-theme_set_guidelines :: proc(id: i64, guidelines: string) {
+theme_set_guidelines :: proc(id: i64, guidelines: string) -> Error {
 	query :: `
 		UPDATE themes
 		SET guidelines = ?
 		WHERE id = ?`
 
-	exec(query, guidelines, id)
-	theme_touch(id)
+	exec(query, guidelines, id) or_return
+	return theme_touch(id)
 }
 
-theme_set_var :: proc(theme: i64, value: Theme_Var) {
-	theme_put_var(theme, value)
-	theme_touch(theme)
+theme_set_var :: proc(theme: i64, value: Theme_Var) -> Error {
+	theme_put_var(theme, value) or_return
+	return theme_touch(theme)
 }
 
-theme_delete_var :: proc(theme: i64, name: string) {
+theme_delete_var :: proc(theme: i64, name: string) -> Error {
 	query :: `
 		DELETE FROM theme_vars
 		WHERE theme = ? AND name = ?`
 
-	exec(query, theme, name)
-	theme_touch(theme)
+	exec(query, theme, name) or_return
+	return theme_touch(theme)
 }
 
-theme_delete :: proc(id: i64) {
+theme_delete :: proc(id: i64) -> Error {
 	unset_projects :: `
 		UPDATE projects
 		SET theme = NULL
@@ -177,20 +185,21 @@ theme_delete :: proc(id: i64) {
 		DELETE FROM themes
 		WHERE id = ?`
 
-	exec(unset_projects, id)
-	exec(delete_vars, id)
-	exec(delete_favorite, id)
-	exec(theme_delete, id)
+	exec(unset_projects, id) or_return
+	exec(delete_vars, id) or_return
+	exec(delete_favorite, id) or_return
+	return exec(theme_delete, id)
 }
 
-theme_set_favorite :: proc(theme: i64, on: bool) {
-	set_in_order("theme_favorites", "theme", theme, on)
+theme_set_favorite :: proc(theme: i64, on: bool) -> Error {
+	return set_in_order("theme_favorites", "theme", theme, on)
 }
 
-theme_move_favorite :: proc(theme: i64, to_index: int) {
-	move_in_order("theme_favorites", "theme", theme, to_index)
+theme_move_favorite :: proc(theme: i64, to_index: int) -> Error {
+	return move_in_order("theme_favorites", "theme", theme, to_index)
 }
 
+// project_theme is project's theme, 0 for none.
 project_theme :: proc(project: i64) -> i64 {
 	query :: `
 		SELECT coalesce(theme, 0)
@@ -201,34 +210,33 @@ project_theme :: proc(project: i64) -> i64 {
 	return theme
 }
 
-project_set_theme :: proc(project, theme: i64) {
+project_set_theme :: proc(project, theme: i64) -> Error {
 	query :: `
 		UPDATE projects
 		SET theme = ?
 		WHERE id = ?`
 
-	if theme == 0 {
-		exec(query, nil, project)
-	} else {
-		exec(query, theme, project)
-	}
+	if theme == 0 do return exec(query, nil, project)
+
+	return exec(query, theme, project)
 }
 
 @(private = "file")
-theme_put_var :: proc(theme: i64, value: Theme_Var) {
+theme_put_var :: proc(theme: i64, value: Theme_Var) -> Error {
 	query :: `
 		INSERT OR REPLACE INTO theme_vars (theme, name, light, dark)
 		VALUES (?, ?, ?, ?)`
 
-	exec(query, theme, value.name, value.light, value.dark)
+	return exec(query, theme, value.name, value.light, value.dark)
 }
 
 @(private = "file")
-theme_touch :: proc(id: i64) {
+theme_touch :: proc(id: i64) -> Error {
 	query :: `
 		UPDATE themes
 		SET rev = ?, updated_at = ?
 		WHERE id = ?`
 
-	exec(query, next_rev(), now_unix(), id)
+	rev := next_rev() or_return
+	return exec(query, rev, now_unix(), id)
 }

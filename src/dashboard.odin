@@ -95,7 +95,7 @@ DAYS_PER_MONTH :: 30
 DAYS_PER_YEAR :: 365
 
 dashboard_reload :: proc() {
-	dashboard_state.favorites = db.project_list(
+	dashboard_state.favorites, _ = db.project_list(
 		favorites_only = true,
 		allocator = swap(&dashboard_state.favorites_mem),
 	)
@@ -107,13 +107,13 @@ dashboard_themes_load :: proc() {
 	allocator := swap(&dashboard_state.themes_mem)
 	dashboard_state.themes = make([dynamic]Theme_Item, allocator)
 
-	for row in db.theme_list(dashboard_state.sort, allocator = allocator) {
+	for row in db.theme_list(dashboard_state.sort, allocator = allocator) or_else nil {
 		append(&dashboard_state.themes, theme_item(row, allocator))
 	}
 
 	fav_allocator := swap(&dashboard_state.theme_fav_mem)
 	dashboard_state.theme_favorites = make([dynamic]Theme_Item, fav_allocator)
-	for row in db.theme_list(favorites_only = true, allocator = fav_allocator) {
+	for row in db.theme_list(favorites_only = true, allocator = fav_allocator) or_else nil {
 		append(&dashboard_state.theme_favorites, theme_item(row, fav_allocator))
 	}
 
@@ -1305,8 +1305,8 @@ relative_date :: proc(unix_time: i64) -> string {
 }
 
 new_project :: proc() {
-	id, _ := db.project_create("Untitled project")
-	app.projects = db.project_list(
+	id, _, _ := db.project_create("Untitled project")
+	app.projects, _ = db.project_list(
 		sort = dashboard_state.sort,
 		allocator = swap(&dashboard_state.projects_mem),
 	)
@@ -1316,7 +1316,7 @@ new_project :: proc() {
 duplicate_project :: proc(id: i64) {
 	context.allocator = tick_alloc()
 	db.begin()
-	new_project_id, pages := db.project_copy(id)
+	new_project_id, pages, _ := db.project_copy(id)
 
 	if err := copy_designs(id, new_project_id, pages); err != "" {
 		db.rollback()

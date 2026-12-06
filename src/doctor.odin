@@ -19,9 +19,9 @@ cli_doctor :: proc(raw: []string) -> int {
 		problems^ += 1
 	}
 
-	for project in db.project_list() {
+	for project in db.project_list() or_else nil {
 		designs := load_designs(project.id)
-		pages := db.page_list(project.id)
+		pages, _ := db.page_list(project.id)
 
 		for page in pages {
 			for value in page.camera {
@@ -118,7 +118,7 @@ cli_doctor :: proc(raw: []string) -> int {
 		}
 
 		for page in pages {
-			for arrow in db.arrow_list(page.id) {
+			for arrow in db.arrow_list(page.id) or_else nil {
 				arrow_count += 1
 				if arrow.from_frame == arrow.to_frame {
 					problem(
@@ -130,8 +130,8 @@ cli_doctor :: proc(raw: []string) -> int {
 				}
 
 				for end in ([2]i64{arrow.from_frame, arrow.to_frame}) {
-					_, end_page, found := db.frame_place(end)
-					if found && end_page != arrow.page {
+					_, end_page, err := db.frame_place(end)
+					if err == nil && end_page != arrow.page {
 						problem(
 							&problems,
 							"arrow %d on page %d ends at frame %d on page %d",

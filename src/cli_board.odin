@@ -87,7 +87,7 @@ board_measure :: proc(board: ^Board) -> string {
 
 	nodes := slice.clone_to_dynamic(board.want_keys[:])
 	if board.want_nodes {
-		for arrow in db.arrow_list(board.page) {
+		for arrow in db.arrow_list(board.page) or_else nil {
 			if arrow.to_node != "" do append(&nodes, arrow.to_node)
 		}
 	}
@@ -564,8 +564,8 @@ cli_title :: proc(args: Cli_Args) -> string {
 }
 
 repin_title :: proc(page: i64) -> string {
-	project_id, found := db.page_project(page)
-	if !found do return ""
+	project_id, db_err := db.page_project(page)
+	if db_err != nil do return ""
 
 	has_title := false
 	project_designs := load_designs(project_id)
@@ -975,8 +975,8 @@ cli_edit_note :: proc(args: Cli_Args) -> string {
 	text, text_err := cli_text_arg(args, 1)
 	if text_err != "" do return text_err
 
-	_, page, found := db.frame_place(id)
-	if !found do return fmt.aprintf("no note %d", id)
+	_, page, db_err := db.frame_place(id)
+	if db_err != nil do return cli_missing(db_err, "no note %d", id)
 
 	board, board_err := board_open(page)
 	if board_err != "" do return board_err
@@ -1017,8 +1017,8 @@ cli_caption :: proc(args: Cli_Args) -> string {
 	text, text_err := cli_text_arg(args, 1)
 	if text_err != "" do return text_err
 
-	_, page, found := db.frame_place(id)
-	if !found do return fmt.aprintf("no frame %d", id)
+	_, page, db_err := db.frame_place(id)
+	if db_err != nil do return cli_missing(db_err, "no frame %d", id)
 
 	board, board_err := board_open(page)
 	if board_err != "" do return board_err
@@ -1371,8 +1371,8 @@ cli_section :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 1, "section")
 	if err != "" do return err
 
-	_, page, found := db.frame_place(id)
-	if !found do return fmt.aprintf("no section %d", id)
+	_, page, db_err := db.frame_place(id)
+	if db_err != nil do return cli_missing(db_err, "no section %d", id)
 
 	board, board_err := board_open(page)
 	if board_err != "" do return board_err
@@ -1558,7 +1558,7 @@ flow_reach :: proc(board: ^Board, root: i64) -> []i64 {
 	reached := make([dynamic]i64)
 	append(&reached, root)
 
-	arrows := db.arrow_list(board.page)
+	arrows, _ := db.arrow_list(board.page)
 	for i := 0; i < len(reached); i += 1 {
 		current_id := reached[i]
 		for arrow in arrows {
@@ -1729,7 +1729,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 		return false
 	}
 
-	arrows := db.arrow_list(board.page)
+	arrows, _ := db.arrow_list(board.page)
 	flow_arrows := make([dynamic]db.Arrow)
 	for arrow in arrows {
 		is_pointer := arrow.heads == "dot"
@@ -2046,13 +2046,13 @@ arrow_flags :: proc(args: Cli_Args, arrow: ^db.Arrow) -> string {
 }
 
 arrow_ends :: proc(arrow: ^db.Arrow) -> string {
-	_, from_page, from_found := db.frame_place(arrow.from_frame)
-	_, to_page, to_found := db.frame_place(arrow.to_frame)
-	if !from_found {
-		return fmt.aprintf("no frame %d", arrow.from_frame)
+	_, from_page, from_err := db.frame_place(arrow.from_frame)
+	_, to_page, to_err := db.frame_place(arrow.to_frame)
+	if from_err != nil {
+		return cli_missing(from_err, "no frame %d", arrow.from_frame)
 	}
-	if !to_found {
-		return fmt.aprintf("no frame %d", arrow.to_frame)
+	if to_err != nil {
+		return cli_missing(to_err, "no frame %d", arrow.to_frame)
 	}
 	if from_page != to_page {
 		return fmt.aprintf(
@@ -2093,7 +2093,8 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	id := db.arrow_insert(arrow)
+	id, insert_err := db.arrow_insert(arrow)
+	if insert_err != nil do return cli_db_error(insert_err)
 	project_id := project_of_page(arrow.page)
 	db.project_touch(project_id)
 	fmt.printf("arrow %d from %s to %s\n", id, args.positional[0], args.positional[1])
@@ -2110,8 +2111,8 @@ cli_edit_arrow :: proc(args: Cli_Args) -> string {
 	id, err := cli_need_id(args, 1, "edit-arrow")
 	if err != "" do return err
 
-	arrow, found := db.arrow_get(id)
-	if !found do return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
+	arrow, db_err := db.arrow_get(id)
+	if db_err != nil do return cli_missing(db_err, "no arrow %d (arrows PAGE lists them)", id)
 
 	if value, ok := args.flags["from"]; ok {
 		if arrow.from_frame, err = cli_frame_end(value); err != "" {
@@ -2155,8 +2156,8 @@ cli_delete_arrow :: proc(args: Cli_Args) -> string {
 	if err != "" do return err
 
 	for id in ids {
-		arrow, found := db.arrow_get(id)
-		if !found do return fmt.aprintf("no arrow %d (arrows PAGE lists them)", id)
+		arrow, db_err := db.arrow_get(id)
+		if db_err != nil do return cli_missing(db_err, "no arrow %d (arrows PAGE lists them)", id)
 
 		db.arrow_delete(id)
 		project_id := project_of_page(arrow.page)
@@ -2214,7 +2215,7 @@ cli_arrows :: proc(args: Cli_Args) -> string {
 		return page_err
 	}
 
-	arrows := db.arrow_list(page)
+	arrows, _ := db.arrow_list(page)
 	if len(arrows) == 0 do fmt.println("no arrows")
 	for arrow in arrows {
 		fmt.println(arrow_line(arrow))
@@ -2590,8 +2591,8 @@ cli_point :: proc(args: Cli_Args) -> string {
 
 	width := width_flag.? or_else POINTER_W
 
-	_, page, found := db.frame_place(frame_id)
-	if !found do return fmt.aprintf("no frame %d", frame_id)
+	_, page, db_err := db.frame_place(frame_id)
+	if db_err != nil do return cli_missing(db_err, "no frame %d", frame_id)
 
 	board, board_err := board_open(page)
 	if board_err != "" do return board_err
@@ -2730,9 +2731,9 @@ cli_fit :: proc(args: Cli_Args) -> string {
 	ids, err := cli_ids(args.positional[0])
 	if err != "" do return err
 
-	_, page, found := db.frame_place(ids[0])
-	if !found {
-		return fmt.aprintf("no frame %d", ids[0])
+	_, page, db_err := db.frame_place(ids[0])
+	if db_err != nil {
+		return cli_missing(db_err, "no frame %d", ids[0])
 	}
 
 	board, board_err := board_open(page)

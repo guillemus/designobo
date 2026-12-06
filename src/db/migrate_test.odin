@@ -31,7 +31,7 @@ describe :: proc() -> string {
 		GROUP BY il.name
 		ORDER BY il.name`
 
-	tables_stmt := prepare(tables)
+	tables_stmt, _ := prepare(tables)
 	defer sqlite3_finalize(tables_stmt)
 
 	for sqlite3_step(tables_stmt) == SQLITE_ROW {
@@ -39,7 +39,7 @@ describe :: proc() -> string {
 		fmt.sbprintfln(&description, "%s", table)
 
 		for table_query in ([]string{columns, keys, indexes}) {
-			row_stmt := prepare(table_query, table)
+			row_stmt, _ := prepare(table_query, table)
 			for sqlite3_step(row_stmt) == SQLITE_ROW {
 				strings.write_string(&description, " ")
 

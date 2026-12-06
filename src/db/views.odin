@@ -116,7 +116,7 @@ views_link :: proc() -> bool {
 		DELETE FROM frame_cards
 		WHERE frame NOT IN (SELECT id FROM lib.frames)`
 
-	if !exec_on(views_conn, `ATTACH DATABASE ? AS lib`, db_file) {
+	if exec_on(views_conn, `ATTACH DATABASE ? AS lib`, db_file) != nil {
 		return false
 	}
 
@@ -133,7 +133,7 @@ view_get :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
 
 	if !views_open() do return {}, false
 
-	if view_stmt == nil do view_stmt = prepare_on(views_conn, query)
+	if view_stmt == nil do view_stmt, _ = prepare_on(views_conn, query)
 
 	stmt := view_stmt
 	if stmt == nil do return {}, false
@@ -165,7 +165,7 @@ view_get_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator
 
 	if !views_open() do return {}, false
 
-	if head_stmt == nil do head_stmt = prepare_on(views_conn, query)
+	if head_stmt == nil do head_stmt, _ = prepare_on(views_conn, query)
 
 	stmt := head_stmt
 	if stmt == nil do return {}, false
@@ -215,12 +215,12 @@ view_put :: proc(views: []View, cards: []Card_Row) {
 	nothing_to_put := len(views) == 0 && len(cards) == 0
 	if nothing_to_put || !views_link() do return
 
-	view_insert := prepare_on(views_conn, query)
+	view_insert, _ := prepare_on(views_conn, query)
 	if view_insert == nil do return
 
 	defer sqlite3_finalize(view_insert)
 
-	card_insert := prepare_on(views_conn, card_query)
+	card_insert, _ := prepare_on(views_conn, card_query)
 	if card_insert == nil do return
 
 	defer sqlite3_finalize(card_insert)
@@ -303,7 +303,7 @@ card_list :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Car
 	}
 	strings.write_byte(&frame_ids_json, ']')
 
-	stmt := prepare_on(views_conn, query)
+	stmt, _ := prepare_on(views_conn, query)
 	if stmt == nil do return cards
 
 	defer sqlite3_finalize(stmt)

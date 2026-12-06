@@ -141,15 +141,15 @@ CHART_BARS := [6][5]f32 {
 }
 
 theme_editor_open :: proc(theme_id: i64) {
-	row, found := db.theme_get(theme_id)
-	if !found do return
+	row, err := db.theme_get(theme_id)
+	if err != nil do return
 
 	allocator := swap(&theme_editor.mem)
 	theme_editor.draft = design.Theme {
 		name = strings.clone(row.name, allocator),
 		vars = make(map[string]design.Theme_Var, allocator = allocator),
 	}
-	for value in db.theme_vars(theme_id, allocator) {
+	for value in db.theme_vars(theme_id, allocator) or_else nil {
 		theme_editor.draft.vars[value.name] = {value.light, value.dark}
 	}
 	theme_editor_load_guidelines(row.guidelines, allocator)
@@ -321,8 +321,8 @@ theme_editor_save :: proc() {
 		return
 	}
 
-	other, taken := db.theme_named(name)
-	if taken && other.id != theme_editor.theme_id {
+	other, err := db.theme_named(name)
+	if err == nil && other.id != theme_editor.theme_id {
 		toast(tprintf("There's already a theme called %s", other.name))
 		return
 	}
@@ -333,12 +333,12 @@ theme_editor_save :: proc() {
 	on_dashboard := app.screen == .Dashboard
 	db.begin()
 	if theme_editor.creating {
-		new_theme_id := db.theme_create(name, vars, guidelines)
+		new_theme_id, _ := db.theme_create(name, vars, guidelines)
 		if !on_dashboard {
 			db.project_set_theme(app.project.id, new_theme_id)
 		}
 	} else {
-		old_vars := db.theme_vars(theme_editor.theme_id, tick_alloc())
+		old_vars, _ := db.theme_vars(theme_editor.theme_id, tick_alloc())
 		for value in vars {
 			changed := true
 			for old_value in old_vars {
@@ -349,7 +349,7 @@ theme_editor_save :: proc() {
 			}
 		}
 
-		if row, found := db.theme_get(theme_editor.theme_id, tick_alloc()); found {
+		if row, err := db.theme_get(theme_editor.theme_id, tick_alloc()); err == nil {
 			if row.name != name {
 				db.theme_rename(theme_editor.theme_id, name)
 			}

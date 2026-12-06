@@ -622,8 +622,8 @@ read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
 
 @(private = "file")
 parse_stored :: proc(ctx: ^Parse_Ctx, id: i64) -> (design.Document, bool) {
-	row, found := db.frame_stored(id)
-	if !found {
+	row, row_err := db.frame_stored(id)
+	if row_err != nil {
 		dep_add(ctx, id, -1)
 		return {}, false
 	}

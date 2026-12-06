@@ -311,7 +311,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 	defer exec(`PRAGMA foreign_keys = ON`)
 
 	for {
-		if !begin() do return false
+		if begin() != nil do return false
 
 		current_version := schema_version()
 		if current_version > len(steps) {
@@ -327,7 +327,7 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 
 		if schema_empty() {
 			set_latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
-			created := exec(SCHEMA) && exec(set_latest_version) && commit()
+			created := exec(SCHEMA) == nil && exec(set_latest_version) == nil && commit() == nil
 			if !created {
 				if sqlite3_get_autocommit(conn) == 0 do rollback()
 
@@ -345,7 +345,11 @@ migrate :: proc(file_path: string, busy_ms: int) -> bool {
 
 		next_step := steps[current_version]
 		set_next_version := fmt.tprintf("PRAGMA user_version = %d", current_version + 1)
-		migrated := exec(next_step) && keys_hold() && exec(set_next_version) && commit()
+		migrated :=
+			exec(next_step) == nil &&
+			keys_hold() &&
+			exec(set_next_version) == nil &&
+			commit() == nil
 		if !migrated {
 			if sqlite3_get_autocommit(conn) == 0 do rollback()
 
