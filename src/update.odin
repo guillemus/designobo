@@ -386,7 +386,9 @@ update_download :: proc(job: ^Update_Job, url: string) -> ([dynamic]u8, bool) {
 	curl.easy_setopt(handle, .XFERINFOFUNCTION, progress)
 	curl.easy_setopt(handle, .XFERINFODATA, job)
 
-	return body, curl.easy_perform(handle) == .E_OK
+	// Not in the return: it would take body before the download fills it.
+	ok := curl.easy_perform(handle) == .E_OK
+	return body, ok
 }
 
 // The top bar's update button: check, checking, then download once there's an update.
