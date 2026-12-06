@@ -275,7 +275,7 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 
 	case .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
 		ui.density = window_density(win)
-		clear(&ui.shapes)
+		shapes_clear(ui)
 		a11y_update(win)
 		return {.Density, .Repaint}
 

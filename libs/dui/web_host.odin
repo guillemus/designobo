@@ -236,7 +236,7 @@ dui_resize :: proc "c" (w, h: f32, density: f32) {
 
 	if density != host.ui.density {
 		host.ui.density = density
-		clear(&host.ui.shapes)
+		shapes_clear(&host.ui)
 	}
 
 	host.painted = false

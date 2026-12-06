@@ -7,6 +7,8 @@ import "core:unicode"
 import "core:unicode/utf8"
 
 UNDO_LIMIT :: 200
+// Bytes of undo history a field keeps; its newest step is kept even past it.
+UNDO_BYTES :: 1 << 20
 UNDO_MERGE_TIME :: 1.0
 // A field lays its text out as one line, so a pasted dump would hang it; Qt's QLineEdit caps it alike.
 FIELD_MAX_LEN :: 32767
@@ -85,12 +87,25 @@ Scroll_Req :: enum u8 {
 	Center,
 }
 
-Undo_Entry :: struct {
-	text:     string,
+Undo_Caret :: struct {
 	anchor:   int,
 	head:     int,
 	upstream: bool,
 	after:    bool,
+}
+
+// One replacement: bytes at ..< at + len(removed) became inserted.
+Undo_Edit :: struct {
+	at:       int,
+	removed:  [dynamic]u8,
+	inserted: [dynamic]u8,
+}
+
+// The edits of one undo step, in the order they were made.
+Undo_Step :: struct {
+	edits:  [dynamic]Undo_Edit,
+	before: Undo_Caret,
+	after:  Undo_Caret,
 }
 
 Edit_State :: struct {
@@ -101,8 +116,11 @@ Edit_State :: struct {
 	scroll:      Vec2,
 	compose:     [dynamic]u8,
 	compose_at:  int,
-	undo:        [dynamic]Undo_Entry,
-	redo:        [dynamic]Undo_Entry,
+	undo:        [dynamic]Undo_Step,
+	redo:        [dynamic]Undo_Step,
+	undo_bytes:  int,
+	// Of the text the history leads to: the app may change the text between frames.
+	undo_hash:   u64,
 	last_kind:   Edit_Kind,
 	last_time:   f64,
 	last_head:   int,
@@ -134,12 +152,12 @@ Edit_State :: struct {
 @(private)
 edit_destroy :: proc(ui: ^UI, data: rawptr) {
 	edit_state := (^Edit_State)(data)
-	for entry in edit_state.undo {
-		delete(entry.text, ui.allocator)
+	for &step in edit_state.undo {
+		undo_step_free(&step)
 	}
 
-	for entry in edit_state.redo {
-		delete(entry.text, ui.allocator)
+	for &step in edit_state.redo {
+		undo_step_free(&step)
 	}
 
 	delete(edit_state.undo)
@@ -285,33 +303,137 @@ push_undo :: proc(edit: ^Edit_Ctx, kind: Edit_Kind) {
 	edit_state := edit.state
 	ui := edit.ui
 
+	undo_check(edit)
+
 	new_kind := kind != edit_state.last_kind || kind == .Other
 	paused := ui.time - edit_state.last_time > UNDO_MERGE_TIME
 	caret_moved := edit_state.head != edit_state.last_head || edit_state.anchor != edit_state.head
-	if new_kind || paused || caret_moved {
-		undo_entry := Undo_Entry {
-			text     = strings.clone(ec_text(edit), ui.allocator),
-			anchor   = edit_state.anchor,
-			head     = edit_state.head,
-			upstream = edit_state.upstream,
-			after    = edit_state.after,
+	if new_kind || paused || caret_moved || len(edit_state.undo) == 0 {
+		step := Undo_Step {
+			edits  = make([dynamic]Undo_Edit, 0, 1, ui.allocator),
+			before = ec_caret(edit),
 		}
-		append(&edit_state.undo, undo_entry)
+		append(&edit_state.undo, step)
+		edit_state.undo_bytes += size_of(Undo_Step)
 
-		if len(edit_state.undo) > UNDO_LIMIT {
-			delete(edit_state.undo[0].text, ui.allocator)
-			ordered_remove(&edit_state.undo, 0)
-		}
-
-		for entry in edit_state.redo {
-			delete(entry.text, ui.allocator)
+		for &redo_step in edit_state.redo {
+			edit_state.undo_bytes -= undo_step_bytes(&redo_step)
+			undo_step_free(&redo_step)
 		}
 
 		clear(&edit_state.redo)
+		undo_trim(edit_state)
 	}
 
 	edit_state.last_kind = kind
 	edit_state.last_time = ui.time
+}
+
+// Replaces lo..<hi with insert as part of the open undo step. Typing and deleting next to the
+// step's last edit grow that edit, so a typed run costs its bytes rather than an edit per key.
+@(private)
+ec_splice :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string) {
+	edit_state := edit.state
+	removed := ec_text(edit)[lo:hi]
+	step := &edit_state.undo[len(edit_state.undo) - 1]
+
+	last: ^Undo_Edit
+	if len(step.edits) > 0 do last = &step.edits[len(step.edits) - 1]
+	deleting := len(insert) == 0
+	if last != nil do edit_state.undo_bytes -= undo_edit_bytes(last)
+
+	switch {
+	case last != nil && lo == hi && lo == last.at + len(last.inserted):
+		append(&last.inserted, insert)
+	case last != nil && deleting && lo >= last.at && hi == last.at + len(last.inserted) && len(last.inserted) > 0:
+		resize(&last.inserted, lo - last.at)
+	case last != nil && deleting && len(last.inserted) == 0 && hi == last.at:
+		inject_at(&last.removed, 0, removed)
+		last.at = lo
+	case last != nil && deleting && len(last.inserted) == 0 && lo == last.at:
+		append(&last.removed, removed)
+	case:
+		if last != nil do edit_state.undo_bytes += undo_edit_bytes(last)
+		undo_edit := Undo_Edit {
+			at       = lo,
+			removed  = make([dynamic]u8, 0, len(removed), edit.ui.allocator),
+			inserted = make([dynamic]u8, 0, len(insert), edit.ui.allocator),
+		}
+		append(&undo_edit.removed, removed)
+		append(&undo_edit.inserted, insert)
+		append(&step.edits, undo_edit)
+		last = &step.edits[len(step.edits) - 1]
+	}
+
+	edit_state.undo_bytes += undo_edit_bytes(last)
+	buf_replace(edit.buffer, lo, hi, insert)
+	edit_state.undo_hash = hash_string(ec_text(edit))
+	undo_trim(edit_state)
+}
+
+// The app changed the text since the history was made, so the history no longer fits it.
+@(private)
+undo_check :: proc(edit: ^Edit_Ctx) {
+	edit_state := edit.state
+	if len(edit_state.undo) == 0 && len(edit_state.redo) == 0 do return
+	if hash_string(ec_text(edit)) == edit_state.undo_hash do return
+
+	for &step in edit_state.undo {
+		undo_step_free(&step)
+	}
+
+	for &step in edit_state.redo {
+		undo_step_free(&step)
+	}
+
+	clear(&edit_state.undo)
+	clear(&edit_state.redo)
+	edit_state.undo_bytes = 0
+}
+
+@(private)
+undo_trim :: proc(edit_state: ^Edit_State) {
+	for len(edit_state.undo) > 1 && (len(edit_state.undo) > UNDO_LIMIT || edit_state.undo_bytes > UNDO_BYTES) {
+		edit_state.undo_bytes -= undo_step_bytes(&edit_state.undo[0])
+		undo_step_free(&edit_state.undo[0])
+		ordered_remove(&edit_state.undo, 0)
+	}
+}
+
+@(private)
+undo_edit_bytes :: proc(undo_edit: ^Undo_Edit) -> int {
+	return size_of(Undo_Edit) + len(undo_edit.removed) + len(undo_edit.inserted)
+}
+
+@(private)
+undo_step_bytes :: proc(step: ^Undo_Step) -> int {
+	bytes := size_of(Undo_Step)
+	for &undo_edit in step.edits {
+		bytes += undo_edit_bytes(&undo_edit)
+	}
+	return bytes
+}
+
+@(private)
+undo_step_free :: proc(step: ^Undo_Step) {
+	for undo_edit in step.edits {
+		delete(undo_edit.removed)
+		delete(undo_edit.inserted)
+	}
+	delete(step.edits)
+}
+
+@(private)
+ec_caret :: proc(edit: ^Edit_Ctx) -> Undo_Caret {
+	return {edit.state.anchor, edit.state.head, edit.state.upstream, edit.state.after}
+}
+
+@(private)
+ec_set_caret :: proc(edit: ^Edit_Ctx, caret: Undo_Caret) {
+	edit.state.anchor = caret.anchor
+	edit.state.head = caret.head
+	edit.state.upstream = caret.upstream
+	edit.state.after = caret.after
 }
 
 @(private)
@@ -371,11 +493,11 @@ ec_replace :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string, kind: Edit_Kind
 	push_undo(edit, kind)
 	if len(ranges) > 1 {
 		#reverse for range in ranges[1:] {
-			buf_replace(edit.buffer, range[0], range[1], "")
+			ec_splice(edit, range[0], range[1], "")
 		}
 	}
 
-	buf_replace(edit.buffer, lo, hi, text)
+	ec_splice(edit, lo, hi, text)
 
 	edit.state.anchor = lo + len(text)
 	edit.state.head = edit.state.anchor
@@ -1112,58 +1234,40 @@ ec_key :: proc(edit: ^Edit_Ctx, event: ^Event) -> bool {
 @(private)
 ec_undo :: proc(edit: ^Edit_Ctx) {
 	edit_state := edit.state
-	if edit.read_only || len(edit_state.undo) == 0 {
-		return
+	if edit.read_only do return
+	undo_check(edit)
+	if len(edit_state.undo) == 0 do return
+
+	step := pop(&edit_state.undo)
+	step.after = ec_caret(edit)
+	#reverse for undo_edit in step.edits {
+		buf_replace(edit.buffer, undo_edit.at, undo_edit.at + len(undo_edit.inserted), string(undo_edit.removed[:]))
 	}
+	append(&edit_state.redo, step)
 
-	entry := pop(&edit_state.undo)
-	current := Undo_Entry {
-		text     = strings.clone(ec_text(edit), edit.ui.allocator),
-		anchor   = edit_state.anchor,
-		head     = edit_state.head,
-		upstream = edit_state.upstream,
-		after    = edit_state.after,
-	}
-	append(&edit_state.redo, current)
-
-	clear(edit.buffer)
-	append(edit.buffer, entry.text)
-	edit_state.anchor = entry.anchor
-	edit_state.head = entry.head
-	delete(entry.text, edit.ui.allocator)
-
+	ec_set_caret(edit, step.before)
+	edit_state.undo_hash = hash_string(ec_text(edit))
 	edit_state.last_kind = .None
-	edit_state.upstream = entry.upstream
-	edit_state.after = entry.after
 	edit.changed = true
 }
 
 @(private)
 ec_redo :: proc(edit: ^Edit_Ctx) {
 	edit_state := edit.state
-	if edit.read_only || len(edit_state.redo) == 0 {
-		return
+	if edit.read_only do return
+	undo_check(edit)
+	if len(edit_state.redo) == 0 do return
+
+	step := pop(&edit_state.redo)
+	step.before = ec_caret(edit)
+	for undo_edit in step.edits {
+		buf_replace(edit.buffer, undo_edit.at, undo_edit.at + len(undo_edit.removed), string(undo_edit.inserted[:]))
 	}
+	append(&edit_state.undo, step)
 
-	entry := pop(&edit_state.redo)
-	current := Undo_Entry {
-		text     = strings.clone(ec_text(edit), edit.ui.allocator),
-		anchor   = edit_state.anchor,
-		head     = edit_state.head,
-		upstream = edit_state.upstream,
-		after    = edit_state.after,
-	}
-	append(&edit_state.undo, current)
-
-	clear(edit.buffer)
-	append(edit.buffer, entry.text)
-	edit_state.anchor = entry.anchor
-	edit_state.head = entry.head
-	delete(entry.text, edit.ui.allocator)
-
+	ec_set_caret(edit, step.after)
+	edit_state.undo_hash = hash_string(ec_text(edit))
 	edit_state.last_kind = .None
-	edit_state.upstream = entry.upstream
-	edit_state.after = entry.after
 	edit.changed = true
 }
 
@@ -1494,11 +1598,11 @@ ec_drop_text :: proc(edit: ^Edit_Ctx, lo, hi, at: int, copy_text: bool) {
 	edit.state.last_kind = .None
 	push_undo(edit, .Other)
 	if !copy_text {
-		buf_replace(edit.buffer, lo, hi, "")
+		ec_splice(edit, lo, hi, "")
 		if at > hi do at -= hi - lo
 	}
 
-	buf_replace(edit.buffer, at, at, moved)
+	ec_splice(edit, at, at, moved)
 	edit.state.anchor = at
 	edit.state.head = at + len(moved)
 	edit.state.last_head = edit.state.head

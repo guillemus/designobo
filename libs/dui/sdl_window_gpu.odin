@@ -139,7 +139,7 @@ window_gpu_recover :: proc(win: ^Window) -> bool {
 	win.gpu.image_source = image_source
 	win.gpu.draw_host = draw_host
 	win.gpu.sched.trace = sched_trace
-	clear(&win.ui.shapes)
+	shapes_clear(win.ui)
 	win.ui.dirty = true
 	win.painted = false
 	return true

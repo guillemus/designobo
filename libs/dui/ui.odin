@@ -667,11 +667,7 @@ ui_destroy :: proc(ui: ^UI) {
 		state_free(ui, &entry)
 	}
 
-	for _, shape_entry in ui.shapes {
-		delete(shape_entry.shaped.clusters)
-		delete(shape_entry.shaped.levels)
-		free(shape_entry, ui.allocator)
-	}
+	shapes_clear(ui)
 
 	delete(ui.nodes)
 	delete(ui.stack)

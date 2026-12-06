@@ -2,9 +2,9 @@ package dui
 
 import "core:unicode/utf8"
 
-SHAPE_CACHE_LIMIT :: 4096
-SHAPE_EVICT_EVERY :: 64
-SHAPE_MAX_AGE :: 120
+// Frames a shape is kept without being drawn. Typing makes a new paragraph each key and the old
+// one is never drawn again, so keeping shapes longer grows the cache by the paragraph per key.
+SHAPE_MAX_AGE :: 2
 
 Shape_Entry :: struct {
 	shaped: Shaped,
@@ -72,26 +72,32 @@ fallback_shape :: proc(size: f32, text: string, out: ^Shaped, rtl := false) {
 
 @(private)
 evict_shapes :: proc(ui: ^UI) {
-	// Text that changes every frame, like a ticking number, fills the cache with shapes used once:
-	// past 4 times the limit, everything not drawn in the last few frames goes.
-	flooded := len(ui.shapes) >= 4 * SHAPE_CACHE_LIMIT
-	if !flooded && (len(ui.shapes) < SHAPE_CACHE_LIMIT || ui.frame % SHAPE_EVICT_EVERY != 0) do return
-
-	max_age := u64(2) if flooded else SHAPE_MAX_AGE
 	dead_keys := make([dynamic]u64, 0, 64, ui.temp)
 	for key, entry in ui.shapes {
-		if entry.frame + max_age < ui.frame {
+		if entry.frame + SHAPE_MAX_AGE < ui.frame {
 			append(&dead_keys, key)
 		}
 	}
 
 	for key in dead_keys {
-		entry := ui.shapes[key]
-		delete(entry.shaped.clusters)
-		delete(entry.shaped.levels)
-		free(entry, ui.allocator)
+		free_shape(ui, ui.shapes[key])
 		delete_key(&ui.shapes, key)
 	}
+}
+
+@(private)
+shapes_clear :: proc(ui: ^UI) {
+	for _, entry in ui.shapes {
+		free_shape(ui, entry)
+	}
+	clear(&ui.shapes)
+}
+
+@(private)
+free_shape :: proc(ui: ^UI, entry: ^Shape_Entry) {
+	delete(entry.shaped.clusters)
+	delete(entry.shaped.levels)
+	free(entry, ui.allocator)
 }
 
 Line :: struct {
