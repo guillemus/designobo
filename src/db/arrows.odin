@@ -1,128 +1,62 @@
 package db
 
-Arrow :: struct {
-	id, page:             i64,
-	from_frame, to_frame: i64,
-	to_node:              string,
-	from_side, to_side:   string,
-	label, color, heads:  string,
-	dashed:               bool,
-}
+import "libs:dsql"
 
-arrow_list :: proc(
-	page: i64,
-	allocator := context.allocator,
-) -> (
-	arrows: [dynamic]Arrow,
-	err: Error,
-) {
+// An arrow is its whole row.
+Arrow :: Arrow_Row
+
+arrow_list :: proc(page: i64, allocator := context.allocator) -> ([dynamic]Arrow, Error) {
 	query :: `
 		SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
 		FROM arrows
 		WHERE page = ?
 		ORDER BY id`
 
-	arrows = make([dynamic]Arrow, allocator)
-	stmt := prepare(query, page) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		arrow := Arrow {
-			id         = col_int(stmt, 0),
-			page       = col_int(stmt, 1),
-			from_frame = col_int(stmt, 2),
-			from_side  = col_text(stmt, 3, allocator),
-			to_frame   = col_int(stmt, 4),
-			to_node    = col_text(stmt, 5, allocator),
-			to_side    = col_text(stmt, 6, allocator),
-			label      = col_text(stmt, 7, allocator),
-			color      = col_text(stmt, 8, allocator),
-			dashed     = col_int(stmt, 9) != 0,
-			heads      = col_text(stmt, 10, allocator),
-		}
-		append(&arrows, arrow)
-	}
-
-	return
+	arrows := make([dynamic]Arrow, allocator)
+	err := dsql.select(conn, &arrows, query, page)
+	return arrows, err
 }
 
-arrow_get :: proc(id: i64, allocator := context.allocator) -> (arrow: Arrow, err: Error) {
+arrow_get :: proc(id: i64, allocator := context.allocator) -> (Arrow, Error) {
 	query :: `
-		SELECT page
+		SELECT id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads
 		FROM arrows
 		WHERE id = ?`
 
-	page := one_int(query, id) or_return
-	arrows := arrow_list(page, allocator) or_return
-	for listed in arrows {
-		if listed.id == id do return listed, nil
-	}
-
-	return {}, fail(.No_Rows, "no row", query, #location())
+	arrow: Arrow
+	err := dsql.get(conn, &arrow, query, id, allocator = allocator)
+	return arrow, err
 }
 
-arrow_insert :: proc(arrow: Arrow) -> (id: i64, err: Error) {
+arrow_insert :: proc(arrow: Arrow) -> (i64, Error) {
 	query :: `
 		INSERT INTO arrows (page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		VALUES (:page, :from_frame, :from_side, :to_frame, :to_node, :to_side, :label, :color, :dashed, :heads)
+		RETURNING id`
 
-	return insert(
-		query,
-		arrow.page,
-		arrow.from_frame,
-		arrow.from_side,
-		arrow.to_frame,
-		arrow.to_node,
-		arrow.to_side,
-		arrow.label,
-		arrow.color,
-		arrow.dashed,
-		arrow.heads,
-	)
+	id: i64
+	err := dsql.named_get(conn, &id, query, arrow)
+	return id, err
 }
 
 // arrow_put writes arrow with its id, as it was before a change undone.
 arrow_put :: proc(arrow: Arrow) -> Error {
 	query :: `
 		INSERT OR REPLACE INTO arrows (id, page, from_frame, from_side, to_frame, to_node, to_side, label, color, dashed, heads)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		VALUES (:id, :page, :from_frame, :from_side, :to_frame, :to_node, :to_side, :label, :color, :dashed, :heads)`
 
-	return exec(
-		query,
-		arrow.id,
-		arrow.page,
-		arrow.from_frame,
-		arrow.from_side,
-		arrow.to_frame,
-		arrow.to_node,
-		arrow.to_side,
-		arrow.label,
-		arrow.color,
-		arrow.dashed,
-		arrow.heads,
-	)
+	return dsql.named_exec(conn, query, arrow)
 }
 
 arrow_update :: proc(arrow: Arrow) -> Error {
 	query :: `
 		UPDATE arrows
-		SET from_frame = ?, from_side = ?, to_frame = ?, to_node = ?, to_side = ?,
-			label = ?, color = ?, dashed = ?, heads = ?
-		WHERE id = ?`
+		SET from_frame = :from_frame, from_side = :from_side, to_frame = :to_frame,
+			to_node = :to_node, to_side = :to_side, label = :label, color = :color,
+			dashed = :dashed, heads = :heads
+		WHERE id = :id`
 
-	return exec(
-		query,
-		arrow.from_frame,
-		arrow.from_side,
-		arrow.to_frame,
-		arrow.to_node,
-		arrow.to_side,
-		arrow.label,
-		arrow.color,
-		arrow.dashed,
-		arrow.heads,
-		arrow.id,
-	)
+	return dsql.named_exec(conn, query, arrow)
 }
 
 // arrow_delete deletes arrow id: No_Rows when there's none.
@@ -132,10 +66,8 @@ arrow_delete :: proc(id: i64) -> Error {
 		WHERE id = ?
 		RETURNING id`
 
-	stmt := prepare(query, id) or_return
-	defer sqlite3_finalize(stmt)
-
-	return first_row(stmt)
+	deleted_id: i64
+	return dsql.get(conn, &deleted_id, query, id)
 }
 
 arrow_delete_by_frame :: proc(frame: i64) -> Error {
@@ -143,7 +75,7 @@ arrow_delete_by_frame :: proc(frame: i64) -> Error {
 		DELETE FROM arrows
 		WHERE from_frame = ? OR to_frame = ?`
 
-	return exec(query, frame, frame)
+	return dsql.exec(conn, query, frame, frame)
 }
 
 arrow_move_by_frame :: proc(frame, page: i64) -> Error {
@@ -152,5 +84,5 @@ arrow_move_by_frame :: proc(frame, page: i64) -> Error {
 		SET page = ?
 		WHERE from_frame = ? OR to_frame = ?`
 
-	return exec(query, page, frame, frame)
+	return dsql.exec(conn, query, page, frame, frame)
 }

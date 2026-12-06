@@ -60,7 +60,8 @@ Perf :: struct {
 perf: Perf
 
 perf_load :: proc() {
-	perf.visible = db.pref_get("perf", tick_alloc()) != ""
+	perf_pref := db.pref_get("perf", tick_alloc()) or_else ""
+	perf.visible = perf_pref != ""
 }
 
 perf_keys :: proc() {

@@ -1,19 +1,20 @@
 package db
 
 import "core:strings"
+import "libs:dsql"
 
 image_put :: proc(sha: string, bytes: []u8) -> Error {
 	query :: `
 		INSERT OR IGNORE INTO images (sha, bytes)
 		VALUES (?, ?)`
 
-	return exec(query, sha, Blob(bytes))
+	return dsql.exec(conn, query, sha, bytes)
 }
 
 @(private = "file")
 IMAGE_PREFIX :: "image:"
 
-image_bytes :: proc(url: string, allocator := context.allocator) -> (bytes: []u8, err: Error) {
+image_bytes :: proc(url: string, allocator := context.allocator) -> ([]u8, Error) {
 	by_sha :: `
 		SELECT bytes
 		FROM images
@@ -24,15 +25,13 @@ image_bytes :: proc(url: string, allocator := context.allocator) -> (bytes: []u8
 		JOIN images i ON i.sha = u.sha
 		WHERE u.url = ?`
 
-	stmt: ^Stmt
+	bytes: []u8
 	if strings.has_prefix(url, IMAGE_PREFIX) {
 		sha := url[len(IMAGE_PREFIX):]
-		stmt = prepare(by_sha, sha) or_return
-	} else {
-		stmt = prepare(by_url, url) or_return
+		err := dsql.get(conn, &bytes, by_sha, sha, allocator = allocator)
+		return bytes, err
 	}
-	defer sqlite3_finalize(stmt)
 
-	first_row(stmt) or_return
-	return col_blob(stmt, 0, allocator), nil
+	err := dsql.get(conn, &bytes, by_url, url, allocator = allocator)
+	return bytes, err
 }

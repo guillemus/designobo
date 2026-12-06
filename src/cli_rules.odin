@@ -18,11 +18,14 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 		if err != "" do return err
 		if err = cli_has_project(project); err != "" do return err
 
+		project_row, project_err := db.project_get(project)
+		if project_err != nil do return cli_db_error(project_err)
+
 		fmt.printf("project %d rules:\n", project)
-		cli_print_rules(db.project_rules(project), "  ")
+		cli_print_rules(project_row.rules, "  ")
 		for page in db.page_list(project) or_else nil {
 			fmt.printf("page %d %q rules:\n", page.id, page.name)
-			cli_print_rules(db.page_rules(page.id), "  ")
+			cli_print_rules(page.rules, "  ")
 		}
 		return ""
 	}
@@ -52,8 +55,19 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	if command == "rules add" {
 		if text == "" do return "rules add needs a rule"
 
-		old := db.project_rules(project, context.temp_allocator)
-		if page != 0 do old = db.page_rules(page, context.temp_allocator)
+		old: string
+		if page != 0 {
+			page_row, page_err := db.page_get(page, context.temp_allocator)
+			if page_err != nil do return cli_db_error(page_err)
+
+			old = page_row.rules
+		} else {
+			project_row, project_err := db.project_get(project, context.temp_allocator)
+			if project_err != nil do return cli_db_error(project_err)
+
+			old = project_row.rules
+		}
+
 		if old != "" do text = strings.concatenate({old, "\n", text}, context.temp_allocator)
 	}
 

@@ -1,8 +1,8 @@
 package db
 
-import "core:c"
 import "core:fmt"
 import "core:log"
+import "libs:dsql"
 
 @(private)
 SCHEMA :: #load("schema.sql", string)
@@ -290,92 +290,121 @@ ARROW_IDS_KEPT :: `
 steps: []string = migrations[:]
 
 @(private)
-schema_version :: proc() -> int {
-	user_version, _ := one_int(`PRAGMA user_version`)
-	return int(user_version)
+schema_version :: proc() -> (int, Error) {
+	version: int
+	err := dsql.get(conn, &version, `PRAGMA user_version`)
+	return version, err
 }
 
 @(private = "file")
 MIGRATE_BUSY_TIMEOUT_MS :: 10_000
 
+// Brings the database to the schema: makes an empty one, runs the steps an older one missed and
+// refuses a newer one. Each step is a transaction of its own.
 @(private)
-migrate :: proc(file_path: string, busy_ms: int) -> bool {
-	if schema_version() == len(steps) && !schema_empty() {
-		return true
-	}
+migrate :: proc(file_path: string, busy_ms: int) -> Open_Error {
+	version := schema_version() or_return
+	empty := schema_empty() or_return
+	if version == len(steps) && !empty do return nil
 
-	sqlite3_busy_timeout(conn, MIGRATE_BUSY_TIMEOUT_MS)
-	defer sqlite3_busy_timeout(conn, c.int(busy_ms))
+	dsql.busy_timeout_set(conn, MIGRATE_BUSY_TIMEOUT_MS)
+	defer dsql.busy_timeout_set(conn, busy_ms)
 
-	exec(`PRAGMA foreign_keys = OFF`)
-	defer exec(`PRAGMA foreign_keys = ON`)
+	dsql.exec(conn, `PRAGMA foreign_keys = OFF`) or_return
+	steps_err := migrate_steps(file_path)
+	keys_err := dsql.exec(conn, `PRAGMA foreign_keys = ON`)
 
+	if steps_err != nil do return steps_err
+
+	return keys_err
+}
+
+@(private = "file")
+migrate_steps :: proc(file_path: string) -> Open_Error {
 	for {
-		if begin() != nil do return false
+		begin() or_return
 
-		current_version := schema_version()
-		if current_version > len(steps) {
-			rollback()
-			log.errorf(
-				"%s is at version %d, this build reads up to %d; update designobo",
-				file_path,
-				current_version,
-				len(steps),
-			)
-			return false
+		done, step_err := migrate_next(file_path)
+		if step_err != nil {
+			if dsql.transaction_active(conn) do rollback()
+
+			return step_err
 		}
 
-		if schema_empty() {
-			set_latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
-			created := exec(SCHEMA) == nil && exec(set_latest_version) == nil && commit() == nil
-			if !created {
-				if sqlite3_get_autocommit(conn) == 0 do rollback()
-
-				log.errorf("%s: can't create the database", file_path)
-				return false
-			}
-
-			return true
-		}
-
-		if current_version == len(steps) {
-			rollback()
-			return true
-		}
-
-		next_step := steps[current_version]
-		set_next_version := fmt.tprintf("PRAGMA user_version = %d", current_version + 1)
-		migrated :=
-			exec(next_step) == nil &&
-			keys_hold() &&
-			exec(set_next_version) == nil &&
-			commit() == nil
-		if !migrated {
-			if sqlite3_get_autocommit(conn) == 0 do rollback()
-
-			log.errorf(
-				"%s: migration %d failed, the database is left at version %d",
-				file_path,
-				current_version + 1,
-				current_version,
-			)
-			return false
-		}
+		commit() or_return
+		if done do return nil
 	}
 }
 
-@(private)
-schema_empty :: proc() -> bool {
-	table_count, _ := one_int(`SELECT count(*) FROM sqlite_schema WHERE type = 'table'`)
-	return table_count == 0
+// Takes the database one step closer to the schema, in the open transaction: done once it's there.
+@(private = "file")
+migrate_next :: proc(file_path: string) -> (done: bool, err: Open_Error) {
+	version := schema_version() or_return
+	if version > len(steps) {
+		log.errorf(
+			"%s is at version %d, this build reads up to %d; update designobo",
+			file_path,
+			version,
+			len(steps),
+		)
+		return false, Schema_Error.Too_New
+	}
+
+	empty := schema_empty() or_return
+	if empty {
+		if create_err := dsql.exec_script(conn, SCHEMA); create_err != nil {
+			log.errorf("%s: can't create the database", file_path)
+			return false, create_err
+		}
+
+		latest_version := fmt.tprintf("PRAGMA user_version = %d", len(steps))
+		dsql.exec(conn, latest_version) or_return
+		return true, nil
+	}
+
+	if version == len(steps) do return true, nil
+
+	step_err := dsql.exec_script(conn, steps[version])
+	if step_err == nil do step_err = keys_check()
+
+	if step_err != nil {
+		log.errorf(
+			"%s: migration %d failed, the database is left at version %d",
+			file_path,
+			version + 1,
+			version,
+		)
+		return false, step_err
+	}
+
+	next_version := fmt.tprintf("PRAGMA user_version = %d", version + 1)
+	dsql.exec(conn, next_version) or_return
+	return false, nil
 }
 
 @(private)
-keys_hold :: proc() -> bool {
-	broken_rows, _ := one_int(`SELECT count(*) FROM pragma_foreign_key_check`)
-	if broken_rows > 0 {
-		log.errorf("%d rows point at rows that don't exist", broken_rows)
-	}
+schema_empty :: proc() -> (bool, Error) {
+	query :: `
+		SELECT count(*)
+		FROM sqlite_schema
+		WHERE type = 'table'`
 
-	return broken_rows == 0
+	table_count: int
+	err := dsql.get(conn, &table_count, query)
+	return table_count == 0, err
+}
+
+// .Foreign_Key when a row points at one that doesn't exist.
+@(private)
+keys_check :: proc() -> Error {
+	query :: `
+		SELECT count(*)
+		FROM pragma_foreign_key_check`
+
+	broken_rows: int
+	dsql.get(conn, &broken_rows, query) or_return
+	if broken_rows == 0 do return nil
+
+	log.errorf("%d rows point at rows that don't exist", broken_rows)
+	return .Foreign_Key
 }

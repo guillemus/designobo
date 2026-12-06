@@ -1,21 +1,29 @@
 ## db
 
-All SQL lives here; the app calls typed procs. Queries: one file per area, SQL as a local constant,
-uppercase keywords, one clause per line, explicit columns, read into a typed struct. Name procs
-noun first, after the table they touch: `frame_delete`, `project_set_theme`, `arrow_delete_by_frame`.
+All SQL lives here; the app calls typed procs. They run it with dsql (`libs/dsql`) on `conn`, this
+thread's connection. Queries: one file per area, SQL as a local constant, uppercase keywords, one
+clause per line, explicit columns, read into a typed struct whose fields match the column names
+(`AS` where they don't). Name procs noun first, after the table they touch: `frame_delete`,
+`project_set_theme`, `arrow_delete_by_frame`.
 
 ## Errors
 
-Procs return `Error` last: an enum with `None` as zero, so `or_return` works. A get with no row
-is `.No_Rows`; a list with none is empty. `error_message()` holds this thread's last error with
-its SQL and caller. Every error but `.No_Rows` is also logged. Keep `Error` out of unions, or make
-the union `#shared_nil`: otherwise a passed-up `None` reads as an error. Prefs, rules and
-descriptions return only the value, `""` when missing. Tests are in `errors_test.odin`.
+Every proc that touches the database returns `Error` (dsql's) last, never a bool or a default in
+its place: an enum with `None` as zero, so `or_return` works. A get with no row is `.No_Rows`; a
+list with none is empty; prefs, rules and descriptions are `""` with no error. SQL the file
+rejects is `.SQL`; a row that doesn't fit its struct is `.Scan`, as is NULL in a field that isn't
+a `Maybe`, so `coalesce` nullable columns. Wrong arguments panic. `open` returns `Open_Error`,
+which adds `.Too_New` for a database from a newer build. dsql logs every error from `.SQL` on with
+the SQL and caller; `error_message()` is SQLite's message for the last one (not for `.Scan`).
+Keep `Error` out of unions, or make the union `#shared_nil`: otherwise a passed-up `None` reads as
+an error. Anything SQLite does goes through dsql: when it lacks a call, add it there
+(`~/projects/dsql`), not here. Tests are in `errors_test.odin`.
 
 ## Schema
 
 `schema.sql` is the current schema, only `CREATE TABLE`/`CREATE INDEX`. New databases are made
-from it.
+from it. `schema.odin` has a `*_Row` struct per table, column for column, a `Maybe` for each
+nullable column; `schema_test.odin` fails when they drift apart, so change both together.
 
 - No triggers or `ON DELETE CASCADE`. Delete children explicitly, before the parent; a new child
   table means updating its parent's `*_delete` proc.

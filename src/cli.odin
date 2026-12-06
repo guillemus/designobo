@@ -147,7 +147,8 @@ cli_need_id :: proc(args: Cli_Args, count: int, name: string) -> (i64, string) {
 }
 
 cli_page_project :: proc(page: i64) -> (i64, string) {
-	project, db_err := db.page_project(page)
+	page_row, db_err := db.page_get(page, context.temp_allocator)
+	project := page_row.project
 	if db_err != nil {
 		return project, cli_missing(db_err, "no page %d (pages PROJECT lists them)", page)
 	}
@@ -600,7 +601,9 @@ cli_open :: proc() -> string {
 		)
 	}
 
-	if !db.open(busy_ms = 5000) do return "can't open the database"
+	if open_err := db.open(busy_ms = 5000); open_err != nil {
+		return fmt.aprintf("can't open the database: %v", open_err)
+	}
 
 	load_custom_fonts()
 	installed_load()
@@ -809,11 +812,12 @@ cli_ls :: proc(id: i64, only: i64 = 0) -> string {
 	designs := load_designs(id)
 
 	fmt.printf("project %d %q\n", id, name)
-	cli_ls_about(db.project_description(id), db.project_rules(id))
+	cli_ls_about(project.description, project.rules)
 	for page in db.page_list(id) or_else nil {
 		if only != 0 && page.id != only do continue
+
 		fmt.printf("page %d %q\n", page.id, page.name)
-		cli_ls_about(db.page_description(page.id), db.page_rules(page.id))
+		cli_ls_about(page.description, page.rules)
 
 		for frame in designs.frames {
 			if frame.page != page.id || !read_design(designs, frame) {
@@ -1820,8 +1824,8 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 		page, page_err := cli_id(args, 1)
 		if page_err != "" do return page_err
 
-		page_project, project_err := db.page_project(page)
-		if project_err != nil || page_project != project {
+		page_row, page_row_err := db.page_get(page, context.temp_allocator)
+		if page_row_err != nil || page_row.project != project {
 			return fmt.aprintf("no page %d in project %d", page, project)
 		}
 
@@ -1829,7 +1833,8 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 	}
 
 	db.pref_set("project", fmt.aprintf("%d", project))
-	if db.pref_get("onboarded") == "" do db.pref_set("onboarded", "1")
+	onboarded := db.pref_get("onboarded") or_else ""
+	if onboarded == "" do db.pref_set("onboarded", "1")
 
 	binary_path, binary_err := os.get_executable_path(context.allocator)
 	if binary_err != nil do return fmt.aprint("can't find this binary:", binary_err)

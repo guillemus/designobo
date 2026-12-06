@@ -220,7 +220,8 @@ work_banner_due :: proc() -> bool {
 		return false
 	}
 
-	snoozed, _ := strconv.parse_i64(db.pref_get("license_snoozed", context.temp_allocator))
+	snoozed_pref := db.pref_get("license_snoozed", context.temp_allocator) or_else ""
+	snoozed, _ := strconv.parse_i64(snoozed_pref)
 	return unix_now() - snoozed > BANNER_SNOOZE_DAYS * 86400
 }
 

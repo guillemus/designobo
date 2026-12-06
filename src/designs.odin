@@ -246,15 +246,20 @@ load_theme :: proc(designs: ^Designs) {
 	designs.library.theme = nil
 	designs.theme_rev = 0
 
-	id := db.project_theme(designs.project)
-	row, err := db.theme_get(id, designs.allocator)
+	project, project_err := db.project_get(designs.project, context.temp_allocator)
+	if project_err != nil do return
+
+	theme_id, has_theme := project.theme.?
+	if !has_theme do return
+
+	row, err := db.theme_get(theme_id, designs.allocator)
 	if err != nil do return
 
 	designs.theme = design.Theme {
 		name = row.name,
 		vars = make(map[string]design.Theme_Var, designs.allocator),
 	}
-	for value in db.theme_vars(id, designs.allocator) or_else nil {
+	for value in db.theme_vars(theme_id, designs.allocator) or_else nil {
 		designs.theme.vars[value.name] = {value.light, value.dark}
 	}
 	designs.library.theme = &designs.theme

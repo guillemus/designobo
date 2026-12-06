@@ -223,7 +223,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 	return fmt.aprintf("unknown command %q", command)
 }
 
-cli_find_theme :: proc(wanted: string) -> (db.Theme, bool) {
+cli_find_theme :: proc(wanted: string) -> (db.Theme_Row, bool) {
 	wanted := strings.trim_space(wanted)
 	if id, ok := strconv.parse_i64_of_base(wanted, 10); ok {
 		theme, err := db.theme_get(id)
@@ -243,7 +243,7 @@ cli_preset :: proc(wanted: string) -> (Preset, bool) {
 	return {}, false
 }
 
-cli_theme_of :: proc(wanted: string) -> (db.Theme, string) {
+cli_theme_of :: proc(wanted: string) -> (db.Theme_Row, string) {
 	theme, found := cli_find_theme(wanted)
 	if !found {
 		if _, is_preset := cli_preset(wanted); is_preset {

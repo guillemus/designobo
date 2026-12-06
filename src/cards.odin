@@ -147,7 +147,7 @@ cards_load :: proc(designs: ^Designs) {
 		frame_ids[i] = frame.id
 	}
 
-	rows := db.card_list(frame_ids, tick_alloc())
+	rows := db.card_list(frame_ids, tick_alloc()) or_else nil
 	for row in rows {
 		if frame := find_design(designs, row.frame); frame != nil {
 			card_set(frame, row)
@@ -430,8 +430,9 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 	}
 
 	if !job.html {
-		view, view_ok := db.view_get_head(job.id, render.VIEW_CARD, context.temp_allocator)
-		view_matches := view_ok && view.version == render.VIEW_VERSION && view.fonts == job.fonts
+		view, view_err := db.view_get_head(job.id, render.VIEW_CARD, context.temp_allocator)
+		view_matches :=
+			view_err == nil && view.version == render.VIEW_VERSION && view.fonts == job.fonts
 		if view_matches {
 			if geometry, ok := render.card_from_view(view.bytes); ok {
 				result.row.version = render.VIEW_VERSION
@@ -445,8 +446,8 @@ card_work :: proc(job: Card_Job) -> Card_Got {
 		}
 	}
 
-	head := db.frame_head(job.id, FRAME_HEAD, context.temp_allocator)
-	if head == "" do return result
+	head, head_err := db.frame_head(job.id, FRAME_HEAD, context.temp_allocator)
+	if head_err != nil || head == "" do return result
 
 	width, height, background := design.frame_card(head)
 	fill := render.Color{255, 255, 255, 255}

@@ -1,5 +1,6 @@
 package db
 
+import "libs:dsql"
 
 Frame :: struct {
 	id, page:      i64,
@@ -11,41 +12,18 @@ Frame :: struct {
 	parent:        i64,
 }
 
-frame_list :: proc(
-	project: i64,
-	allocator := context.allocator,
-) -> (
-	frames: [dynamic]Frame,
-	err: Error,
-) {
+frame_list :: proc(project: i64, allocator := context.allocator) -> ([dynamic]Frame, Error) {
 	query :: `
-		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind, coalesce(f.parent, 0)
+		SELECT f.id, f.page, f.name, f.x, f.y, f.position, f.rev, f.next_id, f.kind,
+			coalesce(f.parent, 0) AS parent
 		FROM frames f
 		JOIN pages g ON g.id = f.page
 		WHERE g.project = ?
 		ORDER BY g.position, f.position, f.id`
 
-	frames = make([dynamic]Frame, allocator)
-	stmt := prepare(query, project) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		frame := Frame {
-			id       = col_int(stmt, 0),
-			page     = col_int(stmt, 1),
-			name     = col_text(stmt, 2, allocator),
-			x        = col_f64(stmt, 3),
-			y        = col_f64(stmt, 4),
-			position = col_int(stmt, 5),
-			rev      = col_int(stmt, 6),
-			next_id  = int(col_int(stmt, 7)),
-			kind     = col_text(stmt, 8, allocator),
-			parent   = col_int(stmt, 9),
-		}
-		append(&frames, frame)
-	}
-
-	return
+	frames := make([dynamic]Frame, allocator)
+	err := dsql.select(conn, &frames, query, project)
+	return frames, err
 }
 
 // frame_list_placing lists the frames of project whose stored HTML holds text, such as of="12-0".
@@ -54,8 +32,8 @@ frame_list_placing :: proc(
 	text: string,
 	allocator := context.allocator,
 ) -> (
-	ids: [dynamic]i64,
-	err: Error,
+	[dynamic]i64,
+	Error,
 ) {
 	query :: `
 		SELECT f.id
@@ -63,15 +41,9 @@ frame_list_placing :: proc(
 		JOIN pages g ON g.id = f.page
 		WHERE g.project = ? AND instr(f.html, ?) > 0`
 
-	ids = make([dynamic]i64, allocator)
-	stmt := prepare(query, project, text) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		append(&ids, col_int(stmt, 0))
-	}
-
-	return
+	ids := make([dynamic]i64, allocator)
+	err := dsql.select(conn, &ids, query, project, text)
+	return ids, err
 }
 
 // frame_each_html calls visit with the id and stored HTML of each frame of project that holds
@@ -81,40 +53,37 @@ frame_each_html :: proc(
 	text: string,
 	data: rawptr,
 	visit: proc(data: rawptr, id: i64, html: string),
-) -> (
-	err: Error,
-) {
+) -> Error {
 	query :: `
 		SELECT f.id, f.html
 		FROM frames f
 		JOIN pages g ON g.id = f.page
 		WHERE g.project = ? AND instr(f.html, ?) > 0`
 
-	stmt := prepare(query, project, text) or_return
-	defer sqlite3_finalize(stmt)
+	rows := dsql.rows_open(conn, query, project, text) or_return
+	defer dsql.rows_close(&rows)
 
-	for row(stmt, &err) {
-		html := sqlite3_column_text(stmt, 1)
-		byte_count := sqlite3_column_bytes(stmt, 1)
-		if html == nil do continue
-
-		visit(data, col_int(stmt, 0), string(html[:byte_count]))
+	frame: struct {
+		id:   i64,
+		html: string,
+	}
+	for dsql.rows_next(&rows) {
+		dsql.rows_scan(&rows, &frame) or_break
+		visit(data, frame.id, frame.html)
 	}
 
-	return
+	return rows.err
 }
 
-frame_html :: proc(id: i64, allocator := context.allocator) -> (html: string, err: Error) {
+frame_html :: proc(id: i64, allocator := context.allocator) -> (string, Error) {
 	query :: `
 		SELECT html
 		FROM frames
 		WHERE id = ?`
 
-	stmt := prepare(query, id) or_return
-	defer sqlite3_finalize(stmt)
-
-	first_row(stmt) or_return
-	return col_text(stmt, 0, allocator), nil
+	html: string
+	err := dsql.get(conn, &html, query, id, allocator = allocator)
+	return html, err
 }
 
 Frame_Stored :: struct {
@@ -124,35 +93,21 @@ Frame_Stored :: struct {
 	name:    string,
 }
 
-frame_stored :: proc(
-	id: i64,
-	allocator := context.allocator,
-) -> (
-	stored: Frame_Stored,
-	err: Error,
-) {
+frame_stored :: proc(id: i64, allocator := context.allocator) -> (Frame_Stored, Error) {
 	query :: `
 		SELECT html, next_id, rev, name
 		FROM frames
 		WHERE id = ?`
 
-	stmt := prepare(query, id) or_return
-	defer sqlite3_finalize(stmt)
-
-	first_row(stmt) or_return
-	stored = Frame_Stored {
-		html    = col_text(stmt, 0, allocator),
-		next_id = int(col_int(stmt, 1)),
-		rev     = col_int(stmt, 2),
-		name    = col_text(stmt, 3, allocator),
-	}
-
-	return
+	stored: Frame_Stored
+	err := dsql.get(conn, &stored, query, id, allocator = allocator)
+	return stored, err
 }
 
-frame_head :: proc(id: i64, max_bytes: int, allocator := context.allocator) -> string {
-	head, _ := blob_head(conn, "frames", "html", id, max_bytes, allocator)
-	return string(head)
+// frame_head is the first max_bytes bytes of frame id's HTML, read without the rest.
+frame_head :: proc(id: i64, max_bytes: int, allocator := context.allocator) -> (string, Error) {
+	head, err := dsql.blob_read(conn, "frames", "html", id, max_bytes, allocator = allocator)
+	return string(head), err
 }
 
 frame_place :: proc(id: i64) -> (project, page: i64, err: Error) {
@@ -162,11 +117,11 @@ frame_place :: proc(id: i64) -> (project, page: i64, err: Error) {
 		JOIN pages g ON g.id = f.page
 		WHERE f.id = ?`
 
-	stmt := prepare(query, id) or_return
-	defer sqlite3_finalize(stmt)
-
-	first_row(stmt) or_return
-	return col_int(stmt, 0), col_int(stmt, 1), nil
+	place: struct {
+		project, page: i64,
+	}
+	dsql.get(conn, &place, query, id) or_return
+	return place.project, place.page, nil
 }
 
 frame_insert :: proc(
@@ -185,24 +140,37 @@ frame_insert :: proc(
 		RETURNING id, position`
 
 	rev := next_rev() or_return
-	stmt := prepare(query, page, name, x, y, page, now_unix(), rev, kind, parent) or_return
-	defer sqlite3_finalize(stmt)
+	inserted: struct {
+		id, position: i64,
+	}
+	dsql.get(
+		conn,
+		&inserted,
+		query,
+		page,
+		name,
+		x,
+		y,
+		page,
+		now_unix(),
+		rev,
+		kind,
+		parent,
+	) or_return
 
-	first_row(stmt) or_return
 	frame = Frame {
-		id       = col_int(stmt, 0),
+		id       = inserted.id,
 		page     = page,
 		name     = name,
 		x        = x,
 		y        = y,
-		position = col_int(stmt, 1),
+		position = inserted.position,
 		rev      = rev,
 		next_id  = 1,
 		kind     = kind,
 		parent   = parent,
 	}
-
-	return
+	return frame, nil
 }
 
 frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
@@ -222,11 +190,25 @@ frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
 	kind := "design"
 	if frame.kind != "" do kind = frame.kind
 
-	rev, err = one_int(same, frame.id, html, frame.name, frame.next_id, kind, frame.parent)
-	if err == .No_Rows do rev, err = next_rev()
-	if err != nil do return
+	same_err := dsql.get(
+		conn,
+		&rev,
+		same,
+		frame.id,
+		html,
+		frame.name,
+		frame.next_id,
+		kind,
+		frame.parent,
+	)
+	if same_err == .No_Rows {
+		rev = next_rev() or_return
+	} else if same_err != nil {
+		return 0, same_err
+	}
 
-	err = exec(
+	dsql.exec(
+		conn,
 		upsert,
 		frame.id,
 		frame.page,
@@ -240,9 +222,9 @@ frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
 		rev,
 		kind,
 		frame.parent,
-	)
+	) or_return
 
-	return
+	return rev, nil
 }
 
 frame_rev :: proc(id: i64) -> (i64, Error) {
@@ -251,7 +233,9 @@ frame_rev :: proc(id: i64) -> (i64, Error) {
 		FROM frames
 		WHERE id = ?`
 
-	return one_int(query, id)
+	rev: i64
+	err := dsql.get(conn, &rev, query, id)
+	return rev, err
 }
 
 frame_delete :: proc(id: i64) -> Error {
@@ -259,7 +243,7 @@ frame_delete :: proc(id: i64) -> Error {
 		DELETE FROM frames
 		WHERE id = ?`
 
-	return exec(query, id)
+	return dsql.exec(conn, query, id)
 }
 
 Frame_Find :: struct {
@@ -269,32 +253,18 @@ Frame_Find :: struct {
 	pages:                         int,
 }
 
-frame_find :: proc(allocator := context.allocator) -> (found: [dynamic]Frame_Find, err: Error) {
+frame_find :: proc(allocator := context.allocator) -> ([dynamic]Frame_Find, Error) {
 	query :: `
-		SELECT f.id, f.name, g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
-			(SELECT count(*) FROM pages h WHERE h.project = p.id)
+		SELECT f.id AS frame, f.name AS name, g.id AS page, g.name AS page_name, p.id AS project,
+			coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
+			p.updated_at AS edited,
+			(SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
 		FROM frames f
 		JOIN pages g ON g.id = f.page
 		JOIN projects p ON p.id = g.project
 		ORDER BY p.updated_at DESC, g.position, f.position, f.id`
 
-	found = make([dynamic]Frame_Find, allocator)
-	stmt := prepare(query) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		frame_found := Frame_Find {
-			frame        = col_int(stmt, 0),
-			name         = col_text(stmt, 1, allocator),
-			page         = col_int(stmt, 2),
-			page_name    = col_text(stmt, 3, allocator),
-			project      = col_int(stmt, 4),
-			project_name = col_text(stmt, 5, allocator),
-			edited       = col_int(stmt, 6),
-			pages        = int(col_int(stmt, 7)),
-		}
-		append(&found, frame_found)
-	}
-
-	return
+	found := make([dynamic]Frame_Find, allocator)
+	err := dsql.select(conn, &found, query)
+	return found, err
 }

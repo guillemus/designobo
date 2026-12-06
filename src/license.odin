@@ -81,15 +81,18 @@ Polar_Validated :: struct {
 }
 
 license_load :: proc(allocator := context.allocator) -> License {
-	checked, _ := strconv.parse_i64(db.pref_get("license_checked", context.temp_allocator))
+	checked_pref := db.pref_get("license_checked", context.temp_allocator) or_else ""
+	checked, _ := strconv.parse_i64(checked_pref)
+	ended_pref := db.pref_get("license_ended", context.temp_allocator) or_else ""
+
 	return License {
-		key = db.pref_get("license_key", allocator),
-		activation = db.pref_get("license_activation", allocator),
-		name = db.pref_get("license_name", allocator),
-		email = db.pref_get("license_email", allocator),
-		machine = db.pref_get("license_machine", allocator),
+		key = db.pref_get("license_key", allocator) or_else "",
+		activation = db.pref_get("license_activation", allocator) or_else "",
+		name = db.pref_get("license_name", allocator) or_else "",
+		email = db.pref_get("license_email", allocator) or_else "",
+		machine = db.pref_get("license_machine", allocator) or_else "",
 		checked = checked,
-		ended = db.pref_get("license_ended", context.temp_allocator) == "1",
+		ended = ended_pref == "1",
 	}
 }
 
@@ -128,7 +131,8 @@ license_due :: proc(license: License) -> bool {
 }
 
 trial_days_left :: proc() -> int {
-	first, ok := strconv.parse_i64(db.pref_get("first_seen", context.temp_allocator))
+	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_else ""
+	first, ok := strconv.parse_i64(first_seen_pref)
 	if !ok {
 		first = unix_now()
 		db.pref_set("first_seen", fmt.tprint(first))

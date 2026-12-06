@@ -53,7 +53,8 @@ onboarding_due :: proc() -> bool {
 }
 
 onboarding_seen :: proc() -> bool {
-	return db.pref_get("onboarded", tick_alloc()) != ""
+	onboarded := db.pref_get("onboarded", tick_alloc()) or_else ""
+	return onboarded != ""
 }
 
 open_onboarding :: proc(step := Onboard_Step.Animation) {

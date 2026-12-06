@@ -57,7 +57,8 @@ installed_dirs :: proc() -> []string {
 }
 
 installed_load :: proc() {
-	installed_apply(db.pref_get(INSTALLED_PREF, context.temp_allocator))
+	installed := db.pref_get(INSTALLED_PREF, context.temp_allocator) or_else ""
+	installed_apply(installed)
 }
 
 installed_scan_start :: proc() {
@@ -184,7 +185,8 @@ take_installed :: proc() -> bool {
 	defer delete(text, runtime.heap_allocator())
 	installed_scan.done = true
 
-	if text == db.pref_get(INSTALLED_PREF, context.temp_allocator) {
+	installed := db.pref_get(INSTALLED_PREF, context.temp_allocator) or_else ""
+	if text == installed {
 		return false
 	}
 

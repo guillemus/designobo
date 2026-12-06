@@ -1,10 +1,11 @@
 package db
 
+import "base:runtime"
 import "core:fmt"
-import "core:log"
 import "core:mem"
 import "core:slice"
 import "core:strings"
+import "libs:dsql"
 
 View :: struct {
 	frame:   i64,
@@ -26,39 +27,37 @@ Card_Row :: struct {
 	card:    []u8,
 }
 
+// This thread's connection to <database>.views; nil for a database in memory, which has none.
 @(private, thread_local)
-views_conn: ^Sqlite
+views_conn: ^dsql.DB
 
 @(private, thread_local)
 views_tried: bool
 
+// Why opening the views file failed, returned by every later try on this thread.
+@(private, thread_local)
+views_open_err: Error
+
 @(private, thread_local)
 views_linked: bool
 
+// The read behind the last view_get, whose bytes point into it until view_done.
 @(private, thread_local)
-view_stmt: ^Stmt
-
-@(private, thread_local)
-head_stmt: ^Stmt
+view_rows: dsql.Rows
 
 @(private)
-views_open :: proc() -> bool {
-	if views_tried do return views_conn != nil
+views_open :: proc() -> Error {
+	if views_tried do return views_open_err
 
 	views_tried = true
-	if db_file == "" || db_file == ":memory:" {
-		return false
-	}
+	if db_file == "" || db_file == ":memory:" do return nil
 
-	file := fmt.tprintf("%s.views", db_file)
-	file_cstring := strings.clone_to_cstring(file, context.temp_allocator)
-	if sqlite3_open(file_cstring, &views_conn) != SQLITE_OK {
-		log.error("can't open", file, sqlite3_errmsg(views_conn))
-		sqlite3_close(views_conn)
-		views_conn = nil
-		return false
-	}
+	views_open_err = views_open_file()
+	return views_open_err
+}
 
+@(private = "file")
+views_open_file :: proc() -> Error {
 	create_views :: `
 		CREATE TABLE IF NOT EXISTS frame_views (
 			frame INTEGER PRIMARY KEY,
@@ -80,35 +79,52 @@ views_open :: proc() -> bool {
 			card BLOB NOT NULL
 		)`
 
-	sqlite3_busy_timeout(views_conn, BUSY_TIMEOUT_MS)
-	exec_on(views_conn, `PRAGMA journal_mode = WAL`)
-	exec_on(views_conn, `PRAGMA synchronous = NORMAL`)
-	exec_on(views_conn, create_views)
-	exec_on(views_conn, create_cards)
+	file := fmt.tprintf("%s.views", db_file)
+	opened := dsql.open(
+		file,
+		busy_ms = BUSY_TIMEOUT_MS,
+		allocator = runtime.heap_allocator(),
+	) or_return
 
-	return true
-}
+	setup_err := views_setup(opened, create_views, create_cards)
+	if setup_err != nil {
+		dsql.close(opened)
+		return setup_err
+	}
 
-@(private)
-views_close :: proc() {
-	if view_stmt != nil do sqlite3_finalize(view_stmt)
-	view_stmt = nil
-
-	if head_stmt != nil do sqlite3_finalize(head_stmt)
-	head_stmt = nil
-
-	if views_conn != nil do sqlite3_close(views_conn)
-	views_conn = nil
-
-	views_tried = false
-	views_linked = false
+	views_conn = opened
+	return nil
 }
 
 @(private = "file")
-views_link :: proc() -> bool {
-	if !views_open() do return false
+views_setup :: proc(opened: ^dsql.DB, create_views, create_cards: string) -> Error {
+	dsql.exec(opened, `PRAGMA journal_mode = WAL`) or_return
+	dsql.exec(opened, `PRAGMA synchronous = NORMAL`) or_return
+	dsql.exec(opened, create_views) or_return
+	return dsql.exec(opened, create_cards)
+}
 
-	if views_linked do return true
+@(private)
+views_close :: proc() -> Error {
+	rows_err := dsql.rows_close(&view_rows)
+	close_err := dsql.close(views_conn)
+	views_conn = nil
+
+	views_tried = false
+	views_open_err = nil
+	views_linked = false
+
+	if rows_err != nil do return rows_err
+
+	return close_err
+}
+
+// Attaches the database as lib, so writes can skip frames that are gone, and prunes the rows of
+// the ones deleted since.
+@(private = "file")
+views_link :: proc() -> Error {
+	views_open() or_return
+	if views_conn == nil || views_linked do return nil
 
 	prune :: `
 		DELETE FROM frame_views
@@ -116,78 +132,95 @@ views_link :: proc() -> bool {
 		DELETE FROM frame_cards
 		WHERE frame NOT IN (SELECT id FROM lib.frames)`
 
-	if exec_on(views_conn, `ATTACH DATABASE ? AS lib`, db_file) != nil {
-		return false
-	}
-
+	dsql.exec(views_conn, `ATTACH DATABASE ? AS lib`, db_file) or_return
 	views_linked = true
-	exec_on(views_conn, prune)
-	return true
+
+	return dsql.exec_script(views_conn, prune)
 }
 
-view_get :: proc(frame: i64, allocator := context.allocator) -> (View, bool) {
+// view_get is frame's view, .No_Rows when none is kept. Its bytes point into the database until
+// view_done or the next view_get.
+view_get :: proc(frame: i64, allocator := context.allocator) -> (view: View, err: Error) {
 	query :: `
 		SELECT version, fonts, names, deps, bytes
 		FROM frame_views
 		WHERE frame = ?`
 
-	if !views_open() do return {}, false
+	views_open() or_return
+	if views_conn == nil do return {}, .No_Rows
 
-	if view_stmt == nil do view_stmt, _ = prepare_on(views_conn, query)
+	dsql.rows_close(&view_rows) or_return
+	view_rows = dsql.rows_open(views_conn, query, frame) or_return
 
-	stmt := view_stmt
-	if stmt == nil do return {}, false
+	if !dsql.rows_next(&view_rows) {
+		rows_err := dsql.rows_close(&view_rows)
+		if rows_err != nil do return {}, rows_err
 
-	sqlite3_reset(stmt)
-	bind(stmt, frame)
-	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
-
-	deps := view_deps(col_bytes(stmt, 3), allocator)
-
-	view := View {
-		frame   = frame,
-		version = col_int(stmt, 0),
-		fonts   = col_int(stmt, 1),
-		names   = col_int(stmt, 2),
-		deps    = deps,
-		bytes   = col_bytes(stmt, 4),
+		return {}, .No_Rows
 	}
 
-	return view, true
+	row: struct {
+		version, fonts, names: i64,
+		deps, bytes:           []u8,
+	}
+	if scan_err := dsql.rows_scan(&view_rows, &row); scan_err != nil {
+		dsql.rows_close(&view_rows)
+		return {}, scan_err
+	}
+
+	view = View {
+		frame   = frame,
+		version = row.version,
+		fonts   = row.fonts,
+		names   = row.names,
+		deps    = view_deps(row.deps, allocator),
+		bytes   = row.bytes,
+	}
+
+	return view, nil
 }
 
 // view_get_head is frame's view with only the first max_bytes bytes of its scene, read without the rest.
-view_get_head :: proc(frame: i64, max_bytes: int, allocator := context.allocator) -> (View, bool) {
+view_get_head :: proc(
+	frame: i64,
+	max_bytes: int,
+	allocator := context.allocator,
+) -> (
+	view: View,
+	err: Error,
+) {
 	query :: `
 		SELECT version, fonts, names, deps
 		FROM frame_views
 		WHERE frame = ?`
 
-	if !views_open() do return {}, false
+	views_open() or_return
+	if views_conn == nil do return {}, .No_Rows
 
-	if head_stmt == nil do head_stmt, _ = prepare_on(views_conn, query)
+	row: struct {
+		version, fonts, names: i64,
+		deps:                  []u8,
+	}
+	dsql.get(views_conn, &row, query, frame, allocator = context.temp_allocator) or_return
+	bytes := dsql.blob_read(
+		views_conn,
+		"frame_views",
+		"bytes",
+		frame,
+		max_bytes,
+		allocator = allocator,
+	) or_return
 
-	stmt := head_stmt
-	if stmt == nil do return {}, false
-
-	sqlite3_reset(stmt)
-	defer sqlite3_reset(stmt)
-	bind(stmt, frame)
-	if sqlite3_step(stmt) != SQLITE_ROW do return {}, false
-
-	view := View {
+	view = View {
 		frame   = frame,
-		version = col_int(stmt, 0),
-		fonts   = col_int(stmt, 1),
-		names   = col_int(stmt, 2),
-		deps    = view_deps(col_bytes(stmt, 3), allocator),
+		version = row.version,
+		fonts   = row.fonts,
+		names   = row.names,
+		deps    = view_deps(row.deps, allocator),
+		bytes   = bytes,
 	}
 
-	bytes, ok := blob_head(views_conn, "frame_views", "bytes", frame, max_bytes, allocator)
-	if !ok do return {}, false
-
-	view.bytes = bytes
-	return view, true
+	return view, nil
 }
 
 @(private)
@@ -198,11 +231,28 @@ view_deps :: proc(raw: []u8, allocator := context.allocator) -> [][2]i64 {
 	return deps
 }
 
-view_done :: proc() {
-	if view_stmt != nil do sqlite3_reset(view_stmt)
+view_done :: proc() -> Error {
+	return dsql.rows_close(&view_rows)
 }
 
-view_put :: proc(views: []View, cards: []Card_Row) {
+// Keeps views and cards for frames that still exist, all or none.
+view_put :: proc(views: []View, cards: []Card_Row) -> Error {
+	if len(views) == 0 && len(cards) == 0 do return nil
+
+	views_link() or_return
+	if views_conn == nil do return nil
+
+	dsql.exec(views_conn, `BEGIN`) or_return
+	if put_err := view_put_rows(views, cards); put_err != nil {
+		dsql.exec(views_conn, `ROLLBACK`)
+		return put_err
+	}
+
+	return dsql.exec(views_conn, `COMMIT`)
+}
+
+@(private = "file")
+view_put_rows :: proc(views: []View, cards: []Card_Row) -> Error {
 	query :: `
 		INSERT OR REPLACE INTO frame_views (frame, version, fonts, names, deps, bytes)
 		SELECT ?, ?, ?, ?, ?, ?
@@ -212,87 +262,71 @@ view_put :: proc(views: []View, cards: []Card_Row) {
 		SELECT ?, ?, ?, ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM lib.frames WHERE id = ?)`
 
-	nothing_to_put := len(views) == 0 && len(cards) == 0
-	if nothing_to_put || !views_link() do return
-
-	view_insert, _ := prepare_on(views_conn, query)
-	if view_insert == nil do return
-
-	defer sqlite3_finalize(view_insert)
-
-	card_insert, _ := prepare_on(views_conn, card_query)
-	if card_insert == nil do return
-
-	defer sqlite3_finalize(card_insert)
-
-	exec_on(views_conn, `BEGIN`)
-
 	for view in views {
-		view_deps := Blob(slice.to_bytes(view.deps))
-
-		sqlite3_reset(view_insert)
-		bind(
-			view_insert,
+		deps := slice.to_bytes(view.deps)
+		dsql.exec(
+			views_conn,
+			query,
 			view.frame,
 			view.version,
 			view.fonts,
 			view.names,
-			view_deps,
-			Blob(view.bytes),
+			deps,
+			view.bytes,
 			view.frame,
-		)
-		sqlite3_step(view_insert)
+		) or_return
 
 		if view.card == nil do continue
 
-		sqlite3_reset(card_insert)
-		bind(
-			card_insert,
+		dsql.exec(
+			views_conn,
+			card_query,
 			view.frame,
 			view.version,
 			view.fonts,
 			view.names,
-			view_deps,
+			deps,
 			0,
-			Blob(view.card),
+			view.card,
 			view.frame,
-		)
-		sqlite3_step(card_insert)
+		) or_return
 	}
 
 	for card in cards {
-		card_deps := Blob(slice.to_bytes(card.deps))
-
-		sqlite3_reset(card_insert)
-		bind(
-			card_insert,
+		dsql.exec(
+			views_conn,
+			card_query,
 			card.frame,
 			card.version,
 			card.fonts,
 			card.names,
-			card_deps,
+			slice.to_bytes(card.deps),
 			card.rev,
-			Blob(card.card),
+			card.card,
 			card.frame,
-		)
-		sqlite3_step(card_insert)
+		) or_return
 	}
 
-	sqlite3_reset(view_insert)
-	sqlite3_reset(card_insert)
-	exec_on(views_conn, `COMMIT`)
+	return nil
 }
 
-card_list :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Card_Row {
+card_list :: proc(
+	frames: []i64,
+	allocator := context.allocator,
+) -> (
+	cards: [dynamic]Card_Row,
+	err: Error,
+) {
 	query :: `
 		SELECT frame, version, fonts, names, deps, rev, card
 		FROM frame_cards
 		WHERE frame IN (SELECT value FROM json_each(?))`
 
-	cards := make([dynamic]Card_Row, 0, len(frames), allocator)
-	if len(frames) == 0 || !views_open() {
-		return cards
-	}
+	cards = make([dynamic]Card_Row, 0, len(frames), allocator)
+	if len(frames) == 0 do return cards, nil
+
+	views_open() or_return
+	if views_conn == nil do return cards, nil
 
 	frame_ids_json := strings.builder_make(0, len(frames) * 8, context.temp_allocator)
 	strings.write_byte(&frame_ids_json, '[')
@@ -303,24 +337,27 @@ card_list :: proc(frames: []i64, allocator := context.allocator) -> [dynamic]Car
 	}
 	strings.write_byte(&frame_ids_json, ']')
 
-	stmt, _ := prepare_on(views_conn, query)
-	if stmt == nil do return cards
+	rows := dsql.rows_open(views_conn, query, strings.to_string(frame_ids_json)) or_return
+	defer dsql.rows_close(&rows)
 
-	defer sqlite3_finalize(stmt)
+	row: struct {
+		frame, version, fonts, names, rev: i64,
+		deps, card:                        []u8,
+	}
+	for dsql.rows_next(&rows) {
+		dsql.rows_scan(&rows, &row) or_break
 
-	bind(stmt, strings.to_string(frame_ids_json))
-	for sqlite3_step(stmt) == SQLITE_ROW {
 		card := Card_Row {
-			frame   = col_int(stmt, 0),
-			version = col_int(stmt, 1),
-			fonts   = col_int(stmt, 2),
-			names   = col_int(stmt, 3),
-			deps    = view_deps(col_bytes(stmt, 4), allocator),
-			rev     = col_int(stmt, 5),
-			card    = col_blob(stmt, 6, allocator),
+			frame   = row.frame,
+			version = row.version,
+			fonts   = row.fonts,
+			names   = row.names,
+			deps    = view_deps(row.deps, allocator),
+			rev     = row.rev,
+			card    = slice.clone(row.card, allocator),
 		}
 		append(&cards, card)
 	}
 
-	return cards
+	return cards, rows.err
 }

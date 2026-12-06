@@ -481,7 +481,7 @@ parsed_free :: proc(parsed: ^Parsed) {
 @(private = "file")
 parse_worker :: proc() {
 	prof.thread_label("parse")
-	reader_open := db.open_reader()
+	reader_open := db.open_reader() == nil
 	defer db.close()
 
 	for {
@@ -604,12 +604,12 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 
 @(private = "file")
 read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
-	view, ok := db.view_get(job.id, context.allocator)
+	view, view_err := db.view_get(job.id, context.allocator)
 	defer db.view_done()
 
 	view_is_current :=
 		view.version == render.VIEW_VERSION && view.fonts == job.fonts && len(view.bytes) > 0
-	if !ok || !view_is_current do return false
+	if view_err != nil || !view_is_current do return false
 
 	parsed.view = make([]u8, len(view.bytes))
 	copy(parsed.view, view.bytes)

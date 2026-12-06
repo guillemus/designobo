@@ -437,7 +437,8 @@ url_escape :: proc(text: string) -> string {
 
 font_cached :: proc(key: string) -> bool {
 	if key in fonts.cached do return true
-	if !db.font_exists(key) do return false
+	exists := db.font_exists(key) or_else false
+	if !exists do return false
 
 	fonts.cached[strings.clone(key, runtime.heap_allocator())] = true
 	return true

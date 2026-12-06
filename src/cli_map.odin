@@ -57,7 +57,7 @@ cli_map :: proc() -> int {
 			pad_left(fmt.tprint(project.id), id_w),
 			pad_right(names[i], name_w),
 			len(db.page_list(project.id) or_else nil),
-			db.project_description(project.id),
+			project.description,
 		)
 		fmt.println(strings.trim_right_space(line))
 	}
@@ -83,10 +83,10 @@ cli_project_view :: proc(id: i64) -> string {
 
 	indent := strings.repeat(" ", len(fmt.tprint(id)) + 2, context.temp_allocator)
 	fmt.println(head)
-	if description := db.project_description(id); description != "" {
-		fmt.printf("%s%s\n", indent, description)
+	if project.description != "" {
+		fmt.printf("%s%s\n", indent, project.description)
 	}
-	cli_view_rules(db.project_rules(id), indent)
+	cli_view_rules(project.rules, indent)
 
 	designs := load_designs(id)
 	counts := make([]int, len(pages))
@@ -107,10 +107,10 @@ cli_project_view :: proc(id: i64) -> string {
 			pad_left(fmt.tprint(page.id), id_w),
 			pad_right(page.name, name_w),
 			counts[i],
-			db.page_description(page.id),
+			page.description,
 		)
 		fmt.println(strings.trim_right_space(line))
-		cli_view_rules(db.page_rules(page.id), about)
+		cli_view_rules(page.rules, about)
 	}
 
 	fmt.println("\nls -page PAGE lists a page's frames.")
@@ -127,7 +127,8 @@ cli_view_rules :: proc(rules, indent: string) {
 
 @(private = "file")
 cli_open_project :: proc() -> i64 {
-	id, _ := strconv.parse_i64_of_base(db.pref_get("project"), 10)
+	project_pref := db.pref_get("project") or_else ""
+	id, _ := strconv.parse_i64_of_base(project_pref, 10)
 	return id
 }
 

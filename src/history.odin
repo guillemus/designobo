@@ -129,8 +129,8 @@ nav_go :: proc(direction: int) {
 place_exists :: proc(place: Place) -> bool {
 	if place.project == 0 do return true
 
-	project, err := db.page_project(place.page)
-	return err == nil && project == place.project
+	page, err := db.page_get(place.page, tick_alloc())
+	return err == nil && page.project == place.project
 }
 
 nav_keys :: proc() {

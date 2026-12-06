@@ -564,8 +564,10 @@ cli_title :: proc(args: Cli_Args) -> string {
 }
 
 repin_title :: proc(page: i64) -> string {
-	project_id, db_err := db.page_project(page)
+	page_row, db_err := db.page_get(page, context.temp_allocator)
 	if db_err != nil do return ""
+
+	project_id := page_row.project
 
 	has_title := false
 	project_designs := load_designs(project_id)
@@ -2103,8 +2105,8 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 }
 
 project_of_page :: proc(page: i64) -> i64 {
-	project_id, _ := db.page_project(page)
-	return project_id
+	page_row, _ := db.page_get(page, context.temp_allocator)
+	return page_row.project
 }
 
 cli_edit_arrow :: proc(args: Cli_Args) -> string {
@@ -2515,7 +2517,7 @@ cli_board :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	project, _ := db.page_project(page)
+	project := project_of_page(page)
 	if err = page_open(load_designs(project), page, only, width, height); err != "" {
 		return err
 	}
@@ -2543,7 +2545,7 @@ cli_board :: proc(args: Cli_Args) -> string {
 }
 
 board_link :: proc(page: i64) -> string {
-	project_id, _ := db.page_project(page)
+	project_id := project_of_page(page)
 	frame_ids := make([dynamic]string)
 	project_designs := load_designs(project_id)
 	for frame in project_designs.frames {

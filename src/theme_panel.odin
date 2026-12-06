@@ -271,7 +271,9 @@ current_guidelines :: proc() -> string {
 }
 
 current_theme_id :: proc() -> i64 {
-	return db.project_theme(app.project.id)
+	project := db.project_get(app.project.id, tick_alloc()) or_else db.Project_Row{}
+	theme_id := project.theme.? or_else 0
+	return theme_id
 }
 
 inspector_tabs :: proc() {

@@ -323,10 +323,10 @@ frame_drawn :: proc(
 }
 
 draw_view :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -> bool {
-	view, ok := db.view_get(frame.id, tick_alloc())
+	view, view_err := db.view_get(frame.id, tick_alloc())
 	defer db.view_done()
 
-	if !ok || view.version != render.VIEW_VERSION || view.fonts != fonts.hash {
+	if view_err != nil || view.version != render.VIEW_VERSION || view.fonts != fonts.hash {
 		return false
 	}
 	if view.names != 0 && view.names != names_hash(designs) {
@@ -666,7 +666,7 @@ clear_scene :: proc() {
 
 // What the app remembers between runs besides the open project.
 prefs_load :: proc() {
-	sort_pref := db.pref_get("sort", tick_alloc())
+	sort_pref := db.pref_get("sort", tick_alloc()) or_else ""
 	dashboard_state.sort = .Edited
 	if sort_pref == "name" do dashboard_state.sort = .Name
 
@@ -676,7 +676,7 @@ prefs_load :: proc() {
 
 canvas_color_load :: proc() {
 	render.state.background = look.rgb(DEFAULT_CANVAS)
-	canvas_color_pref := db.pref_get("canvas_color", tick_alloc())
+	canvas_color_pref := db.pref_get("canvas_color", tick_alloc()) or_else ""
 	if canvas_color, ok := strconv.parse_u64(canvas_color_pref, 16); ok {
 		render.state.background = look.rgb(u32(canvas_color))
 	}
@@ -732,8 +732,9 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	if app.project.id != id {
-		if project, err := db.project_get(id, swap(&app.project_name)); err == nil {
-			app.project = project
+		if row, err := db.project_get(id, swap(&app.project_name)); err == nil {
+			app.project = {}
+			app.project.row = row
 		}
 	}
 
@@ -752,8 +753,10 @@ open_project :: proc(id: i64, page: i64 = 0) {
 	}
 
 	app.screen = .Editor
-	app.focus = db.pref_get("focus", tick_alloc()) != ""
-	app.sidebar_hidden = db.pref_get("sidebar_hidden", tick_alloc()) != ""
+	focus_pref := db.pref_get("focus", tick_alloc()) or_else ""
+	sidebar_hidden_pref := db.pref_get("sidebar_hidden", tick_alloc()) or_else ""
+	app.focus = focus_pref != ""
+	app.sidebar_hidden = sidebar_hidden_pref != ""
 
 	clear_history()
 	load_project_designs(id)
@@ -1379,8 +1382,8 @@ undo :: proc() {
 	if len(app.undo) == 0 do return
 
 	change := pop(&app.undo)
-	page_project, _ := db.page_project(change.page)
-	if page_project != app.project.id {
+	undone_page, _ := db.page_get(change.page, tick_alloc())
+	if undone_page.project != app.project.id {
 		history_clash(&change, "undone")
 		return
 	}
@@ -1411,8 +1414,8 @@ redo :: proc() {
 	if len(app.redo) == 0 do return
 
 	change := pop(&app.redo)
-	page_project, _ := db.page_project(change.page)
-	if page_project != app.project.id {
+	redone_page, _ := db.page_get(change.page, tick_alloc())
+	if redone_page.project != app.project.id {
 		history_clash(&change, "redone")
 		return
 	}
@@ -1468,7 +1471,9 @@ outside_changes :: proc() -> bool {
 	app.outside_checked_at = now_ms
 	platform.state.notified = false
 
-	data_version := db.data_version()
+	data_version, version_err := db.data_version()
+	if version_err != nil do return false
+
 	if app.db_version == 0 {
 		app.db_version = data_version
 	}
@@ -1499,8 +1504,8 @@ outside_changes :: proc() -> bool {
 }
 
 shown_page_gone :: proc() -> bool {
-	project, _ := db.page_project(app.page)
-	if project == app.project.id {
+	page, _ := db.page_get(app.page, tick_alloc())
+	if page.project == app.project.id {
 		return false
 	}
 
@@ -1516,8 +1521,8 @@ reload_page :: proc() {
 		return
 	}
 
-	page_project_id, page_err := db.page_project(app.page)
-	if page_err == .No_Rows || (page_err == nil && page_project_id != app.project.id) {
+	page, page_err := db.page_get(app.page, tick_alloc())
+	if page_err == .No_Rows || (page_err == nil && page.project != app.project.id) {
 		open_project(app.project.id)
 		return
 	}
@@ -1693,7 +1698,9 @@ outside_refresh :: proc() {
 		return
 	}
 
-	data_version := db.data_version()
+	data_version, version_err := db.data_version()
+	if version_err != nil do return
+
 	if data_version == app.db_version || data_version == app.outside_version {
 		return
 	}

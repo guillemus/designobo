@@ -1,44 +1,39 @@
 package db
 
-font_bytes :: proc(key: string, allocator := context.allocator) -> (bytes: []u8, err: Error) {
+import "libs:dsql"
+
+font_bytes :: proc(key: string, allocator := context.allocator) -> ([]u8, Error) {
 	query :: `
 		SELECT bytes
 		FROM fonts
 		WHERE key = ?`
 
-	stmt := prepare(query, key) or_return
-	defer sqlite3_finalize(stmt)
-
-	first_row(stmt) or_return
-	return col_blob(stmt, 0, allocator), nil
+	bytes: []u8
+	err := dsql.get(conn, &bytes, query, key, allocator = allocator)
+	return bytes, err
 }
 
-font_exists :: proc(key: string) -> bool {
+font_exists :: proc(key: string) -> (bool, Error) {
 	query :: `
-		SELECT 1
+		SELECT count(*)
 		FROM fonts
 		WHERE key = ?`
 
-	_, err := one_int(query, key)
-	return err == nil
+	count: int
+	err := dsql.get(conn, &count, query, key)
+	return count > 0, err
 }
 
-font_custom_keys :: proc(allocator := context.allocator) -> (keys: [dynamic]string, err: Error) {
+font_custom_keys :: proc(allocator := context.allocator) -> ([dynamic]string, Error) {
 	query :: `
 		SELECT key
 		FROM fonts
 		WHERE key LIKE 'custom/%'
 		ORDER BY key`
 
-	keys = make([dynamic]string, allocator)
-	stmt := prepare(query) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		append(&keys, col_text(stmt, 0, allocator))
-	}
-
-	return
+	keys := make([dynamic]string, allocator)
+	err := dsql.select(conn, &keys, query)
+	return keys, err
 }
 
 font_put :: proc(key: string, bytes: []u8) -> Error {
@@ -46,7 +41,7 @@ font_put :: proc(key: string, bytes: []u8) -> Error {
 		INSERT OR REPLACE INTO fonts (key, bytes)
 		VALUES (?, ?)`
 
-	return exec(query, key, Blob(bytes))
+	return dsql.exec(conn, query, key, bytes)
 }
 
 font_delete :: proc(key: string) -> Error {
@@ -54,29 +49,18 @@ font_delete :: proc(key: string) -> Error {
 		DELETE FROM fonts
 		WHERE key = ?`
 
-	return exec(query, key)
+	return dsql.exec(conn, query, key)
 }
 
-font_list_starred :: proc(
-	allocator := context.allocator,
-) -> (
-	families: [dynamic]string,
-	err: Error,
-) {
+font_list_starred :: proc(allocator := context.allocator) -> ([dynamic]string, Error) {
 	query :: `
 		SELECT family
 		FROM starred_fonts
 		ORDER BY position`
 
-	families = make([dynamic]string, allocator)
-	stmt := prepare(query) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		append(&families, col_text(stmt, 0, allocator))
-	}
-
-	return
+	families := make([dynamic]string, allocator)
+	err := dsql.select(conn, &families, query)
+	return families, err
 }
 
 font_set_starred :: proc(family: string, on: bool) -> Error {
@@ -91,5 +75,5 @@ font_set_starred :: proc(family: string, on: bool) -> Error {
 	query := remove
 	if on do query = add
 
-	return exec(query, family)
+	return dsql.exec(conn, query, family)
 }

@@ -1,24 +1,6 @@
 package db
 
-project_rules :: proc(project: i64, allocator := context.allocator) -> string {
-	query :: `
-		SELECT rules
-		FROM projects
-		WHERE id = ?`
-
-	text, _ := one_text(query, project, allocator = allocator)
-	return text
-}
-
-page_rules :: proc(page: i64, allocator := context.allocator) -> string {
-	query :: `
-		SELECT rules
-		FROM pages
-		WHERE id = ?`
-
-	text, _ := one_text(query, page, allocator = allocator)
-	return text
-}
+import "libs:dsql"
 
 project_set_rules :: proc(project: i64, rules: string) -> Error {
 	query :: `
@@ -26,7 +8,7 @@ project_set_rules :: proc(project: i64, rules: string) -> Error {
 		SET rules = ?
 		WHERE id = ?`
 
-	return exec(query, rules, project)
+	return dsql.exec(conn, query, rules, project)
 }
 
 page_set_rules :: proc(page: i64, rules: string) -> Error {
@@ -35,27 +17,7 @@ page_set_rules :: proc(page: i64, rules: string) -> Error {
 		SET rules = ?
 		WHERE id = ?`
 
-	return exec(query, rules, page)
-}
-
-project_description :: proc(project: i64, allocator := context.allocator) -> string {
-	query :: `
-		SELECT description
-		FROM projects
-		WHERE id = ?`
-
-	text, _ := one_text(query, project, allocator = allocator)
-	return text
-}
-
-page_description :: proc(page: i64, allocator := context.allocator) -> string {
-	query :: `
-		SELECT description
-		FROM pages
-		WHERE id = ?`
-
-	text, _ := one_text(query, page, allocator = allocator)
-	return text
+	return dsql.exec(conn, query, rules, page)
 }
 
 project_set_description :: proc(project: i64, description: string) -> Error {
@@ -64,7 +26,7 @@ project_set_description :: proc(project: i64, description: string) -> Error {
 		SET description = ?
 		WHERE id = ?`
 
-	return exec(query, description, project)
+	return dsql.exec(conn, query, description, project)
 }
 
 page_set_description :: proc(page: i64, description: string) -> Error {
@@ -73,5 +35,5 @@ page_set_description :: proc(page: i64, description: string) -> Error {
 		SET description = ?
 		WHERE id = ?`
 
-	return exec(query, description, page)
+	return dsql.exec(conn, query, description, page)
 }

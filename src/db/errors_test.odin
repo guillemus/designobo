@@ -5,18 +5,24 @@ import "base:runtime"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "libs:dsql"
 
 // A database with project 1, its page 2 and frame 3 on it. Tests that expect an error turn the
 // logger off: the test runner fails a test that logs one.
 @(private = "file")
 open_filled :: proc(t: ^testing.T) {
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 
-	project := exec(
+	project := dsql.exec(
+		conn,
 		`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2)`,
 	)
-	page := exec(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
-	frame := exec(
+	page := dsql.exec(
+		conn,
+		`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`,
+	)
+	frame := dsql.exec(
+		conn,
 		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev) VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1)`,
 	)
 	testing.expect_value(t, project, Error.None)
@@ -61,9 +67,8 @@ test_get_without_a_row_is_no_rows :: proc(t: ^testing.T) {
 
 	_, project_err := project_get(99)
 	testing.expect_value(t, project_err, Error.No_Rows)
-	expect_message(t, "no row", "FROM projects", "project_get")
 
-	_, page_err := page_project(99)
+	_, page_err := page_get(99, context.temp_allocator)
 	testing.expect_value(t, page_err, Error.No_Rows)
 	_, _, place_err := frame_place(99)
 	testing.expect_value(t, place_err, Error.No_Rows)
@@ -123,7 +128,7 @@ test_frame_on_a_gone_page_is_foreign_key :: proc(t: ^testing.T) {
 	frame, err := frame_insert(99, "A", 0, 0)
 	testing.expect_value(t, err, Error.Foreign_Key)
 	testing.expect_value(t, frame.id, 0)
-	expect_message(t, "FOREIGN KEY constraint failed", "INSERT INTO frames", "frame_insert")
+	expect_message(t, "FOREIGN KEY constraint failed")
 }
 
 @(test)
@@ -132,7 +137,7 @@ test_deleting_a_parent_before_its_children_is_foreign_key :: proc(t: ^testing.T)
 	open_filled(t)
 	defer close()
 
-	testing.expect_value(t, exec(`DELETE FROM pages WHERE id = 2`), Error.Foreign_Key)
+	testing.expect_value(t, dsql.exec(conn, `DELETE FROM pages WHERE id = 2`), Error.Foreign_Key)
 }
 
 @(test)
@@ -141,7 +146,10 @@ test_taken_id_is_unique :: proc(t: ^testing.T) {
 	open_filled(t)
 	defer close()
 
-	_, err := insert(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'again', 1)`)
+	_, err := dsql.insert(
+		conn,
+		`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'again', 1)`,
+	)
 	testing.expect_value(t, err, Error.Unique)
 	expect_message(t, "UNIQUE constraint failed: pages.id")
 }
@@ -152,19 +160,19 @@ test_missing_value_is_constraint :: proc(t: ^testing.T) {
 	open_filled(t)
 	defer close()
 
-	err := exec(`INSERT INTO pages (project, name, position) VALUES (1, NULL, 1)`)
+	err := dsql.exec(conn, `INSERT INTO pages (project, name, position) VALUES (1, NULL, 1)`)
 	testing.expect_value(t, err, Error.Constraint)
 	expect_message(t, "NOT NULL constraint failed: pages.name")
 }
 
 @(test)
-test_write_on_a_read_only_connection_is_machine :: proc(t: ^testing.T) {
+test_write_on_a_read_only_connection_is_read_only :: proc(t: ^testing.T) {
 	context.logger = runtime.default_logger()
 	open_filled(t)
 	defer close()
 
-	exec(`PRAGMA query_only = ON`)
-	testing.expect_value(t, page_rename(2, "x"), Error.Machine)
+	dsql.exec(conn, `PRAGMA query_only = ON`)
+	testing.expect_value(t, page_rename(2, "x"), Error.Read_Only)
 }
 
 @(test)
@@ -175,63 +183,41 @@ test_held_lock_is_busy :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 
 	file := strings.concatenate({dir, "/busy.db"}, context.temp_allocator)
-	testing.expect(t, open_at(file))
+	testing.expect(t, open_at(file) == nil)
 	defer close()
 	_, page, _ := project_create("p")
 
-	other: ^Sqlite
-	file_cstring := strings.clone_to_cstring(file, context.temp_allocator)
-	testing.expect_value(t, sqlite3_open(file_cstring, &other), SQLITE_OK)
-	defer sqlite3_close(other)
-	testing.expect_value(t, exec_on(other, `BEGIN IMMEDIATE`), Error.None)
+	other, other_err := dsql.open(file, busy_ms = 0)
+	testing.expect_value(t, other_err, Error.None)
+	defer dsql.close(other)
+	testing.expect_value(t, dsql.exec(other, `BEGIN IMMEDIATE`), Error.None)
 
 	testing.expect_value(t, page_rename(page, "x"), Error.Busy)
-	expect_message(t, "database is locked", "page_rename")
+	expect_message(t, "database is locked")
 }
 
 @(test)
-test_bad_sql_is_bug :: proc(t: ^testing.T) {
+test_missing_table_is_sql :: proc(t: ^testing.T) {
 	context.logger = runtime.default_logger()
 	open_filled(t)
 	defer close()
 
-	testing.expect_value(t, exec(`SELECT nope FROM nowhere`), Error.Bug)
-	expect_message(t, "no such table: nowhere", "SELECT nope FROM nowhere")
-}
-
-@(test)
-test_wrong_argument_count_is_bug :: proc(t: ^testing.T) {
-	context.logger = runtime.default_logger()
-	open_filled(t)
-	defer close()
-
-	testing.expect_value(t, exec(`UPDATE pages SET name = ? WHERE id = ?`, "x"), Error.Bug)
-	expect_message(t, "1 arguments for 2 parameters")
-
-	testing.expect_value(t, exec(`UPDATE pages SET name = ?`, "x", 2), Error.Bug)
-	expect_message(t, "2 arguments for 1 parameters")
-}
-
-@(test)
-test_argument_it_cant_bind_is_bug :: proc(t: ^testing.T) {
-	context.logger = runtime.default_logger()
-	open_filled(t)
-	defer close()
-
-	testing.expect_value(t, exec(`SELECT ?`, [2]int{1, 2}), Error.Bug)
-	expect_message(t, "can't bind argument 1")
-}
-
-@(test)
-test_failed_list_returns_the_error :: proc(t: ^testing.T) {
-	context.logger = runtime.default_logger()
-	open_filled(t)
-	defer close()
-
-	exec(`DROP TABLE arrows`)
+	dsql.exec(conn, `DROP TABLE arrows`)
 	_, err := arrow_list(2)
-	testing.expect_value(t, err, Error.Bug)
-	expect_message(t, "no such table: arrows", "arrow_list")
+	testing.expect_value(t, err, Error.SQL)
+	expect_message(t, "no such table: arrows")
+}
+
+@(test)
+test_row_that_doesnt_fit_is_scan :: proc(t: ^testing.T) {
+	context.logger = runtime.default_logger()
+	open_filled(t)
+	defer close()
+
+	dsql.exec(conn, `UPDATE frames SET next_id = 'many' WHERE id = 3`)
+	stored, err := frame_stored(3)
+	testing.expect_value(t, err, Error.Scan)
+	testing.expect_value(t, stored.html, "")
 }
 
 @(private = "file")
@@ -257,11 +243,13 @@ test_failed_delete_leaves_the_project :: proc(t: ^testing.T) {
 	open_filled(t)
 	defer close()
 
-	exec(
+	dsql.exec(
+		conn,
 		`CREATE TRIGGER refuse BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'refused'); END`,
 	)
 	testing.expect_value(t, project_delete(1), Error.Constraint)
 
-	frames, _ := one_int(`SELECT count(*) FROM frames`)
+	frames: i64
+	dsql.get(conn, &frames, `SELECT count(*) FROM frames`)
 	testing.expect_value(t, frames, 1)
 }

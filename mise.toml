@@ -22,7 +22,8 @@ odin = "dev-2026-11a"
 # Every app build is stamped by tools/stamp.nu with its version, build number, commit and channel. Only
 # tools/release.nu sets APP_VERSION, which makes a stable build; the rest are dev.
 [env]
-COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src"
+# DSQL_SQLITE_LIB links libs/dsql to our SQLite build, not the system's; it's relative to libs/dsql.
+COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src -define:DSQL_SQLITE_LIB=../../build/lib/libsqlite3.a"
 LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
 DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
 
@@ -201,7 +202,7 @@ description = "Open the animation viewer, or render a scene's frames"
 run = "tools/motion/run.nu"
 
 [tasks."libs:sync"]
-description = "Build the local dui checkout and copy it into libs/dui"
+description = "Copy the local dui (built) and dsql checkouts into libs/"
 run = "tools/libs-sync.nu"
 
 [tasks.release]

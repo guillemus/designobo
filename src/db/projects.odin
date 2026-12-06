@@ -1,15 +1,14 @@
 package db
 
 import "core:fmt"
+import "libs:dsql"
 
+// A project's row with what the projects page shows about it.
 Project :: struct {
-	id:         i64,
-	name:       string,
-	updated_at: i64,
-	page:       i64,
-	frames:     int,
-	cover:      i64, // the chosen frame, else the first of the first page, 0 for none
-	favorite:   bool,
+	using row: Project_Row,
+	frames:    int,
+	cover:     i64, // the chosen frame, else the first of the first page, 0 for none
+	favorite:  bool,
 }
 
 Project_Sort :: enum {
@@ -23,16 +22,17 @@ project_list :: proc(
 	favorites_only := false,
 	allocator := context.allocator,
 ) -> (
-	projects: [dynamic]Project,
-	err: Error,
+	[dynamic]Project,
+	Error,
 ) {
 	query :: `
-		SELECT p.id, p.name, p.updated_at, p.page,
-			(SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id),
+		SELECT p.id, p.name, p.created_at, p.updated_at, p.page, p.cover_frame, p.theme, p.rules,
+			p.description,
+			(SELECT count(*) FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id) AS frames,
 			coalesce((SELECT f.id FROM frames f JOIN pages g ON g.id = f.page WHERE g.project = p.id
 				AND f.id = p.cover_frame), (SELECT f.id FROM frames f JOIN pages g ON g.id = f.page
-				WHERE g.project = p.id ORDER BY g.position, f.position, f.id LIMIT 1), 0),
-			v.project IS NOT NULL
+				WHERE g.project = p.id ORDER BY g.position, f.position, f.id LIMIT 1), 0) AS cover,
+			v.project IS NOT NULL AS favorite
 		FROM projects p
 		%s JOIN favorites v ON v.project = p.id
 		ORDER BY %s`
@@ -47,52 +47,20 @@ project_list :: proc(
 	favorites_join := "LEFT"
 	if favorites_only do favorites_join = ""
 
-	projects = make([dynamic]Project, allocator)
-	stmt := prepare(fmt.tprintf(query, favorites_join, order)) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		project := Project {
-			id         = col_int(stmt, 0),
-			name       = col_text(stmt, 1, allocator),
-			updated_at = col_int(stmt, 2),
-			page       = col_int(stmt, 3),
-			frames     = int(col_int(stmt, 4)),
-			cover      = col_int(stmt, 5),
-			favorite   = col_int(stmt, 6) != 0,
-		}
-		append(&projects, project)
-	}
-
-	return
+	projects := make([dynamic]Project, allocator)
+	err := dsql.select(conn, &projects, fmt.tprintf(query, favorites_join, order))
+	return projects, err
 }
 
-project_get :: proc(id: i64, allocator := context.allocator) -> (project: Project, err: Error) {
+project_get :: proc(id: i64, allocator := context.allocator) -> (Project_Row, Error) {
 	query :: `
-		SELECT name, page
+		SELECT id, name, created_at, updated_at, page, cover_frame, theme, rules, description
 		FROM projects
 		WHERE id = ?`
 
-	stmt := prepare(query, id) or_return
-	defer sqlite3_finalize(stmt)
-
-	first_row(stmt) or_return
-	project = Project {
-		id   = id,
-		name = col_text(stmt, 0, allocator),
-		page = col_int(stmt, 1),
-	}
-
-	return
-}
-
-project_count :: proc() -> int {
-	query :: `
-		SELECT count(*)
-		FROM projects`
-
-	count, _ := one_int(query)
-	return int(count)
+	project: Project_Row
+	err := dsql.get(conn, &project, query, id, allocator = allocator)
+	return project, err
 }
 
 project_create :: proc(name: string) -> (project, page: i64, err: Error) {
@@ -108,11 +76,11 @@ project_create :: proc(name: string) -> (project, page: i64, err: Error) {
 		WHERE id = ?`
 
 	now := now_unix()
-	project = insert(insert_project, name, now, now) or_return
-	page = insert(insert_page, project) or_return
-	err = exec(set_page, page, project)
+	project = dsql.insert(conn, insert_project, name, now, now) or_return
+	page = dsql.insert(conn, insert_page, project) or_return
+	dsql.exec(conn, set_page, page, project) or_return
 
-	return
+	return project, page, nil
 }
 
 project_copy :: proc(id: i64) -> (project: i64, pages: map[i64]i64, err: Error) {
@@ -128,15 +96,15 @@ project_copy :: proc(id: i64) -> (project: i64, pages: map[i64]i64, err: Error) 
 		WHERE id = ?`
 
 	now := now_unix()
-	project = insert(insert_project, now, now, id) or_return
+	project = dsql.insert(conn, insert_project, now, now, id) or_return
 	source_pages := page_list(id, context.temp_allocator) or_return
 
 	pages = make(map[i64]i64)
 	for source_page in source_pages {
-		pages[source_page.id] = insert(insert_page, project, source_page.id) or_return
+		pages[source_page.id] = dsql.insert(conn, insert_page, project, source_page.id) or_return
 	}
 
-	return
+	return project, pages, nil
 }
 
 project_set_cover :: proc(project, frame: i64) -> Error {
@@ -145,7 +113,7 @@ project_set_cover :: proc(project, frame: i64) -> Error {
 		SET cover_frame = ?
 		WHERE id = ?`
 
-	return exec(query, frame, project)
+	return dsql.exec(conn, query, frame, project)
 }
 
 project_delete :: proc(id: i64) -> (err: Error) {
@@ -168,11 +136,11 @@ project_delete :: proc(id: i64) -> (err: Error) {
 	begin() or_return
 	defer if err != nil do rollback()
 
-	exec(delete_frames, id) or_return
-	exec(delete_arrows, id) or_return
-	exec(delete_pages, id) or_return
-	exec(delete_favorite, id) or_return
-	exec(project_delete, id) or_return
+	dsql.exec(conn, delete_frames, id) or_return
+	dsql.exec(conn, delete_arrows, id) or_return
+	dsql.exec(conn, delete_pages, id) or_return
+	dsql.exec(conn, delete_favorite, id) or_return
+	dsql.exec(conn, project_delete, id) or_return
 	return commit()
 }
 
@@ -182,7 +150,7 @@ project_rename :: proc(id: i64, name: string) -> Error {
 		SET name = ?
 		WHERE id = ?`
 
-	return exec(query, name, id)
+	return dsql.exec(conn, query, name, id)
 }
 
 project_set_page :: proc(project, page: i64) -> Error {
@@ -191,7 +159,7 @@ project_set_page :: proc(project, page: i64) -> Error {
 		SET page = ?
 		WHERE id = ?`
 
-	return exec(query, page, project)
+	return dsql.exec(conn, query, page, project)
 }
 
 project_touch :: proc(project: i64) -> Error {
@@ -200,7 +168,7 @@ project_touch :: proc(project: i64) -> Error {
 		SET updated_at = ?
 		WHERE id = ?`
 
-	return exec(query, now_unix(), project)
+	return dsql.exec(conn, query, now_unix(), project)
 }
 
 project_set_favorite :: proc(project: i64, on: bool) -> Error {
@@ -220,7 +188,7 @@ set_in_order :: proc(table, column: string, id: i64, on: bool) -> Error {
 	query := remove
 	if on do query = add
 
-	return exec(fmt.tprintf(query, table, column), id)
+	return dsql.exec(conn, fmt.tprintf(query, table, column), id)
 }
 
 // Puts favorite project at index to_index among the favorites.
@@ -241,12 +209,7 @@ move_in_order :: proc(table, column: string, id: i64, to_index: int) -> (err: Er
 		WHERE %[1]s = ?`
 
 	ids := make([dynamic]i64, context.temp_allocator)
-	stmt := prepare(fmt.tprintf(others, table, column), id) or_return
-	for row(stmt, &err) {
-		append(&ids, col_int(stmt, 0))
-	}
-	sqlite3_finalize(stmt)
-	if err != nil do return
+	dsql.select(conn, &ids, fmt.tprintf(others, table, column), id) or_return
 
 	insert_index := clamp(to_index, 0, len(ids))
 	inject_at(&ids, insert_index, id)
@@ -256,7 +219,7 @@ move_in_order :: proc(table, column: string, id: i64, to_index: int) -> (err: Er
 	defer if err != nil do rollback()
 
 	for listed_id, position in ids {
-		exec(update, position, listed_id) or_return
+		dsql.exec(conn, update, position, listed_id) or_return
 	}
 
 	return commit()

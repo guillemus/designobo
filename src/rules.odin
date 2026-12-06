@@ -67,13 +67,13 @@ rules_load :: proc() {
 	rules.project = app.project.id
 	rules.page = app.page
 	rules.version = app.db_version
-	rules.text[.Project] = db.project_rules(app.project.id, swap(&rules.text_mem[.Project]))
-	rules.text[.Page] = db.page_rules(app.page, swap(&rules.text_mem[.Page]))
-	rules.about[.Project] = db.project_description(
-		app.project.id,
-		swap(&rules.about_mem[.Project]),
-	)
-	rules.about[.Page] = db.page_description(app.page, swap(&rules.about_mem[.Page]))
+	project_row := db.project_get(app.project.id, tick_alloc()) or_else db.Project_Row{}
+	page_row := db.page_get(app.page, tick_alloc()) or_else db.Page_Row{}
+
+	rules.text[.Project] = swap_clone(&rules.text_mem[.Project], project_row.rules)
+	rules.text[.Page] = swap_clone(&rules.text_mem[.Page], page_row.rules)
+	rules.about[.Project] = swap_clone(&rules.about_mem[.Project], project_row.description)
+	rules.about[.Page] = swap_clone(&rules.about_mem[.Page], page_row.description)
 }
 
 rules_open :: proc(scope: Rules_Scope) {

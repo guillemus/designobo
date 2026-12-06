@@ -1,24 +1,28 @@
 #!/usr/bin/env nu
-# Builds the local dui checkout (DUI_DIR, or ~/projects/dui) and copies it into libs/dui.
+# Copies the local checkouts into libs/: dui (DUI_DIR, or ~/projects/dui), built first, and dsql
+# (DSQL_DIR, or ~/projects/dsql).
 use lib.nu repo
 
-def main [] {
-    let home_checkout = $env.HOME | path join projects/dui
-    let src = $env.DUI_DIR? | default $home_checkout
-    cd $src
-    ^mise run dist
-
+def version [] {
     let rev = ^git rev-parse --short HEAD | str trim
-    let dirty = if (^git status --porcelain | is-not-empty) {
-        "-dirty"
-    } else {
-        ""
-    }
-    let version = $"($rev)($dirty)"
+    let dirty = if (^git status --porcelain | is-not-empty) { "-dirty" } else { "" }
+    $"($rev)($dirty)"
+}
 
-    let target = $repo | path join libs dui
-    ^rsync -a --delete $"($src)/build/dist/dui/" $"($target)/"
+def sync [name: string, src: string, dist: string] {
+    cd $src
+    let version = version
+    let target = $repo | path join libs $name
+    ^rsync -a --delete $"($src)/($dist)/" $"($target)/"
     $"($version)\n" | save -f ($target | path join VERSION)
+    print $"synced ($name) ($version) into libs/($name)"
+}
 
-    print $"synced dui ($version) into libs/dui"
+def main [] {
+    let dui = $env.DUI_DIR? | default ($env.HOME | path join projects/dui)
+    do { cd $dui; ^mise run dist }
+    sync dui $dui build/dist/dui
+
+    let dsql = $env.DSQL_DIR? | default ($env.HOME | path join projects/dsql)
+    sync dsql $dsql dsql
 }

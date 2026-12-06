@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "libs:dsql"
 
 @(private = "file")
 describe :: proc() -> string {
@@ -16,85 +17,90 @@ describe :: proc() -> string {
 		WHERE type = 'table'
 		ORDER BY name`
 	columns :: `
-		SELECT name, type, "notnull", coalesce(dflt_value, ''), pk
+		SELECT concat_ws(' ', name, type, "notnull", coalesce(dflt_value, ''), pk)
 		FROM pragma_table_info(?)
 		ORDER BY cid`
 	keys :: `
-		SELECT "table", "from", coalesce("to", ''), on_delete
+		SELECT concat_ws(' ', "table", "from", coalesce("to", ''), on_delete)
 		FROM pragma_foreign_key_list(?)
 		ORDER BY id, seq`
 	indexes :: `
-		SELECT il.name, group_concat(ii.name)
+		SELECT concat_ws(' ', il.name, group_concat(ii.name))
 		FROM pragma_index_list(?) il
 		JOIN pragma_index_info(il.name) ii
 		WHERE il.origin = 'c'
 		GROUP BY il.name
 		ORDER BY il.name`
 
-	tables_stmt, _ := prepare(tables)
-	defer sqlite3_finalize(tables_stmt)
+	table_names := make([dynamic]string, context.temp_allocator)
+	dsql.select(conn, &table_names, tables)
 
-	for sqlite3_step(tables_stmt) == SQLITE_ROW {
-		table := col_text(tables_stmt, 0, context.temp_allocator)
+	for table in table_names {
 		fmt.sbprintfln(&description, "%s", table)
 
 		for table_query in ([]string{columns, keys, indexes}) {
-			row_stmt, _ := prepare(table_query, table)
-			for sqlite3_step(row_stmt) == SQLITE_ROW {
-				strings.write_string(&description, " ")
-
-				column_count := int(sqlite3_column_count(row_stmt))
-				for i in 0 ..< column_count {
-					value := col_text(row_stmt, i, context.temp_allocator)
-					fmt.sbprintf(&description, " %s", value)
-				}
-
-				strings.write_string(&description, "\n")
-			}
-			sqlite3_finalize(row_stmt)
+			lines := make([dynamic]string, context.temp_allocator)
+			dsql.select(conn, &lines, table_query, table)
+			for line in lines do fmt.sbprintfln(&description, "  %s", line)
 		}
 	}
 
 	return strings.to_string(description)
 }
 
+@(private = "file")
+version_now :: proc() -> int {
+	version, err := schema_version()
+	assert(err == nil)
+	return version
+}
+
+@(private = "file")
+count :: proc(query: string, args: ..any) -> i64 {
+	rows: i64
+	dsql.get(conn, &rows, query, ..args)
+	return rows
+}
+
+@(private = "file")
+run :: proc(sql: string) {
+	dsql.exec_script(conn, sql)
+}
+
 @(test)
 test_steps_bring_the_oldest_database_to_the_schema :: proc(t: ^testing.T) {
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 	want := describe()
 	close()
 
-	testing.expect_value(t, sqlite3_open(":memory:", &conn), SQLITE_OK)
+	open_err: Error
+	conn, open_err = dsql.open(":memory:")
+	testing.expect_value(t, open_err, Error.None)
 	defer close()
-	exec(#load("testdata/schema_v0.sql", string))
-	exec(`INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'kept', 0, 0)`)
-	exec(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
-	exec(
+	run(#load("testdata/schema_v0.sql", string))
+	run(`INSERT INTO projects (id, name, created_at, updated_at) VALUES (1, 'kept', 0, 0)`)
+	run(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
+	run(
 		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev) VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1)`,
 	)
-	exec(`INSERT INTO states (frame, name, position) VALUES (3, 'hover', 0)`)
-	exec(
+	run(`INSERT INTO states (frame, name, position) VALUES (3, 'hover', 0)`)
+	run(
 		`INSERT INTO state_changes (frame, state, layer, kind, key, value) VALUES (3, 'hover', '3-1', 'css', 'color', 'red')`,
 	)
-	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
+	run(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 
-	testing.expect(t, migrate(":memory:", 0))
-	kept_rows, _ := one_int(
+	testing.expect(t, migrate(":memory:", 0) == nil)
+	kept_rows := count(
 		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM favorites)`,
 	)
 	testing.expect_value(t, kept_rows, 4)
-	testing.expect_value(t, schema_version(), len(steps))
+	testing.expect_value(t, version_now(), len(steps))
 	testing.expect_value(t, describe(), want)
 }
 
 @(private = "file")
 has_column :: proc(table, column: string) -> bool {
-	matches, _ := one_int(
-		`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`,
-		table,
-		column,
-	)
-	return matches == 1
+	return count(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column) == 1
 }
 
 @(private = "file")
@@ -109,81 +115,82 @@ test_new_database_is_the_schema_at_the_latest_version :: proc(t: ^testing.T) {
 	shipped := with_steps({`ALTER TABLE projects ADD COLUMN later TEXT`})
 	defer steps = shipped
 
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 	defer close()
 
-	testing.expect_value(t, schema_version(), 1)
+	testing.expect_value(t, version_now(), 1)
 	testing.expect(t, has_column("frames", "html"))
 	testing.expect(t, !has_column("projects", "later"))
 }
 
 @(test)
 test_old_database_runs_the_steps_it_missed :: proc(t: ^testing.T) {
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 	defer close()
 
-	exec(
+	run(
 		`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (7, 'kept', 0, 0, 0)`,
 	)
-	exec(`PRAGMA user_version = 0`)
+	run(`PRAGMA user_version = 0`)
 	shipped := with_steps({`ALTER TABLE projects ADD COLUMN later TEXT`})
 	defer steps = shipped
 
-	testing.expect(t, migrate(":memory:", 0))
-	testing.expect_value(t, schema_version(), 1)
+	testing.expect(t, migrate(":memory:", 0) == nil)
+	testing.expect_value(t, version_now(), 1)
 	testing.expect(t, has_column("projects", "later"))
-	kept_rows, _ := one_int(`SELECT count(*) FROM projects WHERE id = 7`)
+	kept_rows := count(`SELECT count(*) FROM projects WHERE id = 7`)
 	testing.expect_value(t, kept_rows, 1)
 }
 
 @(test)
 test_newer_database_is_refused :: proc(t: ^testing.T) {
 	context.logger = runtime.default_logger()
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 	defer close()
 
-	exec(`PRAGMA user_version = 99`)
-	testing.expect(t, !migrate(":memory:", 0))
-	testing.expect_value(t, schema_version(), 99)
+	run(`PRAGMA user_version = 99`)
+	migrate_err := migrate(":memory:", 0)
+	schema_err, is_schema_err := migrate_err.(Schema_Error)
+	testing.expect(t, is_schema_err && schema_err == .Too_New)
+	testing.expect_value(t, version_now(), 99)
 }
 
 @(test)
 test_failed_step_changes_nothing :: proc(t: ^testing.T) {
 	context.logger = runtime.default_logger()
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 	defer close()
 
-	exec(`PRAGMA user_version = 0`)
+	run(`PRAGMA user_version = 0`)
 	shipped := with_steps({`ALTER TABLE projects ADD COLUMN half TEXT; CREATE TABLE broken (;`})
 	defer steps = shipped
 
-	testing.expect(t, !migrate(":memory:", 0))
-	testing.expect_value(t, schema_version(), 0)
+	testing.expect(t, migrate(":memory:", 0) != nil)
+	testing.expect_value(t, version_now(), 0)
 	testing.expect(t, !has_column("projects", "half"))
 }
 
 @(private = "file")
 fill :: proc() {
-	exec(`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2)`)
-	exec(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
-	exec(
+	run(`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2)`)
+	run(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
+	run(
 		`INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev) VALUES (3, 2, 'A', 0, 0, 0, '', 1, 0, 1)`,
 	)
-	exec(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
+	run(`INSERT INTO favorites (project, position) VALUES (1, 0)`)
 	arrow_insert({page = 2, from_frame = 3, to_frame = 3, color = "ink", heads = "end"})
 }
 
 @(private = "file")
 rows_left :: proc() -> i64 {
-	rows, _ := one_int(
+	return count(
 		`SELECT (SELECT count(*) FROM pages) + (SELECT count(*) FROM frames) + (SELECT count(*) FROM arrows)`,
 	)
-	return rows
 }
 
 @(test)
 test_deletes_take_what_they_own :: proc(t: ^testing.T) {
-	testing.expect(t, open_at(":memory:"))
+	testing.expect(t, open_at(":memory:") == nil)
 	defer close()
 
 	fill()
@@ -191,20 +198,18 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 	arrow_delete_by_frame(3)
 	testing.expect_value(t, rows_left(), 1)
 
-	exec(`DELETE FROM pages`)
-	exec(`DELETE FROM favorites`)
-	exec(`DELETE FROM projects`)
+	run(`DELETE FROM pages`)
+	run(`DELETE FROM favorites`)
+	run(`DELETE FROM projects`)
 	fill()
 	page_delete(2)
 	testing.expect_value(t, rows_left(), 0)
 
-	exec(`DELETE FROM favorites`)
-	exec(`DELETE FROM projects`)
+	run(`DELETE FROM favorites`)
+	run(`DELETE FROM projects`)
 	fill()
 	project_delete(1)
 	testing.expect_value(t, rows_left(), 0)
-	remaining, _ := one_int(
-		`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`,
-	)
+	remaining := count(`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`)
 	testing.expect_value(t, remaining, 0)
 }

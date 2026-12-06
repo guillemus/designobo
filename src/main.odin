@@ -47,7 +47,7 @@ main :: proc() {
 		}
 		if command != "seed" do os.exit(cli_main())
 
-		if !db.open() do os.exit(1)
+		if db.open() != nil do os.exit(1)
 
 		exit_code := 1
 		if seed() do exit_code = 0
@@ -77,7 +77,7 @@ main :: proc() {
 		script_init()
 	}
 
-	if !db.open(busy_ms = 2000) do os.exit(1)
+	if db.open(busy_ms = 2000) != nil do os.exit(1)
 	log.info("started, pid", os.get_pid(), "on", db.path())
 	load_custom_fonts()
 	installed_load()
@@ -133,7 +133,7 @@ first_screen :: proc() {
 		return
 	}
 
-	last_project_pref := db.pref_get("project", tick_alloc())
+	last_project_pref := db.pref_get("project", tick_alloc()) or_else ""
 	last_project, ok := strconv.parse_i64(last_project_pref)
 	if ok && last_project > 0 && !control_wanted() {
 		projects_allocator := swap(&dashboard_state.projects_mem)

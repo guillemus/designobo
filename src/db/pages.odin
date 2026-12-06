@@ -1,45 +1,41 @@
 package db
 
+import "libs:dsql"
+
+// A page's row with its camera, ready to use.
 Page :: struct {
-	id:     i64,
-	name:   string,
-	camera: [3]f64, // x, y, zoom; zoom 0 when never opened
+	using row: Page_Row,
+	camera:    [3]f64 `db:"-"`, // x, y, zoom; zoom 0 when never opened
 }
 
-page_list :: proc(
-	project: i64,
-	allocator := context.allocator,
-) -> (
-	pages: [dynamic]Page,
-	err: Error,
-) {
+page_list :: proc(project: i64, allocator := context.allocator) -> ([dynamic]Page, Error) {
 	query :: `
-		SELECT id, name, coalesce(cam_x, 0), coalesce(cam_y, 0), coalesce(zoom, 0)
+		SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description
 		FROM pages
 		WHERE project = ?
 		ORDER BY position, id`
 
-	pages = make([dynamic]Page, allocator)
-	stmt := prepare(query, project) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		id := col_int(stmt, 0)
-		name := col_text(stmt, 1, allocator)
-		camera := [3]f64{col_f64(stmt, 2), col_f64(stmt, 3), col_f64(stmt, 4)}
-		append(&pages, Page{id = id, name = name, camera = camera})
+	pages := make([dynamic]Page, allocator)
+	err := dsql.select(conn, &pages, query, project)
+	for &page in pages {
+		x := page.cam_x.? or_else 0
+		y := page.cam_y.? or_else 0
+		zoom := page.zoom.? or_else 0
+		page.camera = {x, y, zoom}
 	}
 
-	return
+	return pages, err
 }
 
-page_project :: proc(page: i64) -> (i64, Error) {
+page_get :: proc(id: i64, allocator := context.allocator) -> (Page_Row, Error) {
 	query :: `
-		SELECT project
+		SELECT id, project, name, position, cam_x, cam_y, zoom, rules, description
 		FROM pages
 		WHERE id = ?`
 
-	return one_int(query, page)
+	page: Page_Row
+	err := dsql.get(conn, &page, query, id, allocator = allocator)
+	return page, err
 }
 
 page_create :: proc(project: i64, name: string) -> (page: i64, err: Error) {
@@ -51,8 +47,9 @@ page_create :: proc(project: i64, name: string) -> (page: i64, err: Error) {
 		INSERT INTO pages (project, name, position)
 		VALUES (?, ?, ?)`
 
-	next_position := one_int(position, project) or_return
-	return insert(query, project, name, next_position)
+	next_position: i64
+	dsql.get(conn, &next_position, position, project) or_return
+	return dsql.insert(conn, query, project, name, next_position)
 }
 
 page_rename :: proc(page: i64, name: string) -> Error {
@@ -61,10 +58,10 @@ page_rename :: proc(page: i64, name: string) -> Error {
 		SET name = ?
 		WHERE id = ?`
 
-	return exec(query, name, page)
+	return dsql.exec(conn, query, name, page)
 }
 
-page_delete :: proc(page: i64) -> (err: Error) {
+page_delete :: proc(page: i64) -> Error {
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page = ?`
@@ -75,12 +72,12 @@ page_delete :: proc(page: i64) -> (err: Error) {
 		DELETE FROM pages
 		WHERE id = ?`
 
-	exec(delete_arrows, page) or_return
-	exec(delete_frames, page) or_return
-	return exec(page_delete, page)
+	dsql.exec(conn, delete_arrows, page) or_return
+	dsql.exec(conn, delete_frames, page) or_return
+	return dsql.exec(conn, page_delete, page)
 }
 
-page_move :: proc(project, page: i64, to_index: int) -> (err: Error) {
+page_move :: proc(project, page: i64, to_index: int) -> Error {
 	others :: `
 		SELECT id
 		FROM pages
@@ -92,21 +89,16 @@ page_move :: proc(project, page: i64, to_index: int) -> (err: Error) {
 		WHERE id = ?`
 
 	page_ids := make([dynamic]i64, context.temp_allocator)
-	stmt := prepare(others, project, page) or_return
-	for row(stmt, &err) {
-		append(&page_ids, col_int(stmt, 0))
-	}
-	sqlite3_finalize(stmt)
-	if err != nil do return
+	dsql.select(conn, &page_ids, others, project, page) or_return
 
 	insert_index := clamp(to_index, 0, len(page_ids))
 	inject_at(&page_ids, insert_index, page)
 
 	for page_id, position in page_ids {
-		exec(set_position, position, page_id) or_return
+		dsql.exec(conn, set_position, position, page_id) or_return
 	}
 
-	return
+	return nil
 }
 
 page_save_camera :: proc(page: i64, camera: [3]f64) -> Error {
@@ -115,7 +107,7 @@ page_save_camera :: proc(page: i64, camera: [3]f64) -> Error {
 		SET cam_x = ?, cam_y = ?, zoom = ?
 		WHERE id = ?`
 
-	return exec(query, camera.x, camera.y, camera.z, page)
+	return dsql.exec(conn, query, camera.x, camera.y, camera.z, page)
 }
 
 Page_Find :: struct {
@@ -125,29 +117,17 @@ Page_Find :: struct {
 	pages:              int,
 }
 
-page_find :: proc(allocator := context.allocator) -> (found: [dynamic]Page_Find, err: Error) {
+page_find :: proc(allocator := context.allocator) -> ([dynamic]Page_Find, Error) {
 	query :: `
-		SELECT g.id, g.name, p.id, coalesce(nullif(p.name, ''), 'Untitled project'), p.updated_at,
-			(SELECT count(*) FROM pages h WHERE h.project = p.id)
+		SELECT g.id AS page, g.name AS name, p.id AS project,
+			coalesce(nullif(p.name, ''), 'Untitled project') AS project_name,
+			p.updated_at AS edited,
+			(SELECT count(*) FROM pages h WHERE h.project = p.id) AS pages
 		FROM pages g
 		JOIN projects p ON p.id = g.project
 		ORDER BY p.updated_at DESC, g.position, g.id`
 
-	found = make([dynamic]Page_Find, allocator)
-	stmt := prepare(query) or_return
-	defer sqlite3_finalize(stmt)
-
-	for row(stmt, &err) {
-		page_found := Page_Find {
-			page         = col_int(stmt, 0),
-			name         = col_text(stmt, 1, allocator),
-			project      = col_int(stmt, 2),
-			project_name = col_text(stmt, 3, allocator),
-			edited       = col_int(stmt, 4),
-			pages        = int(col_int(stmt, 5)),
-		}
-		append(&found, page_found)
-	}
-
-	return
+	found := make([dynamic]Page_Find, allocator)
+	err := dsql.select(conn, &found, query)
+	return found, err
 }
