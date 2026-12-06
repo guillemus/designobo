@@ -42,13 +42,13 @@ Update_State :: enum {
 	Current,
 	Available,
 	Downloading,
-	Installing,
+	Ready,
 	Failed,
 }
 
 Update_Job_Kind :: enum {
 	Check,
-	Install,
+	Download,
 }
 
 Update_Job :: struct {
@@ -102,7 +102,7 @@ update_tick :: proc() {
 		return
 	}
 
-	if update.state == .Available do return
+	if update.state == .Available || update.state == .Ready do return
 	if !update_enabled() do return
 	if unix_now() - update.checked >= UPDATE_EVERY_SECONDS do update_check()
 }
@@ -114,7 +114,8 @@ update_check :: proc() {
 	update_run(.Check)
 }
 
-update_install :: proc() {
+// Downloads, checks and stages the update next to the app; update_restart swaps it in.
+update_download :: proc() {
 	if update.job != nil || update.state != .Available do return
 
 	exe := setup_exe()
@@ -123,7 +124,43 @@ update_install :: proc() {
 		return
 	}
 	update.state = .Downloading
-	update_run(.Install)
+	update_run(.Download)
+}
+
+update_retry :: proc() {
+	if update.latest.build > APP_BUILD {
+		update.state = .Available
+		update_download()
+	} else {
+		update_check()
+	}
+}
+
+update_restart :: proc() {
+	if update.state != .Ready do return
+
+	bundle := update_bundle(setup_exe())
+	parent := bundle[:strings.last_index_byte(bundle, '/')]
+	staged := tprintf("%s/.Designobo.app.new", parent)
+	old := tprintf("%s/.Designobo.app.old", parent)
+	if !os.exists(staged) {
+		update.state = .Available
+		update_download()
+		return
+	}
+
+	os.remove_all(old)
+	if os.rename(bundle, old) != nil {
+		update_fail("Couldn't replace Designobo.app.")
+		return
+	}
+	if os.rename(staged, bundle) != nil {
+		os.rename(old, bundle)
+		update_fail("Couldn't replace Designobo.app.")
+		return
+	}
+	os.remove_all(old)
+	update_relaunch(bundle)
 }
 
 update_cancel :: proc() {
@@ -193,17 +230,17 @@ update_finish :: proc(job: ^Update_Job) {
 		}
 		update.error = ""
 		update.state = job.build > APP_BUILD ? .Available : .Current
-	case .Install:
+	case .Download:
 		if sync.atomic_load(&job.cancel) {
 			update.state = .Available
 			return
 		}
 		if job.error != "" {
-			log.warn("update install:", job.error)
+			log.warn("update download:", job.error)
 			update_fail(job.error)
 			return
 		}
-		update_relaunch(job.bundle)
+		update.state = .Ready
 	}
 }
 
@@ -228,8 +265,8 @@ update_work :: proc(job: ^Update_Job) {
 	switch job.kind {
 	case .Check:
 		update_work_check(job)
-	case .Install:
-		if err := update_work_install(job); err != "" {
+	case .Download:
+		if err := update_work_download(job); err != "" {
 			job.error = strings.clone(err)
 		}
 	}
@@ -264,7 +301,7 @@ update_work_check :: proc(job: ^Update_Job) {
 }
 
 @(private = "file")
-update_work_install :: proc(job: ^Update_Job) -> string {
+update_work_download :: proc(job: ^Update_Job) -> string {
 	if job.bundle == "" do return "Couldn't find Designobo.app."
 	parent := job.bundle[:strings.last_index_byte(job.bundle, '/')]
 	parent_cstring := strings.clone_to_cstring(parent, context.temp_allocator)
@@ -277,7 +314,7 @@ update_work_install :: proc(job: ^Update_Job) -> string {
 		UPDATE_REPO,
 		job.version,
 	)
-	dmg_bytes, downloaded := update_download(job, url)
+	dmg_bytes, downloaded := update_fetch(job, url)
 	defer delete(dmg_bytes)
 	if sync.atomic_load(&job.cancel) do return ""
 	if !downloaded do return "Couldn't download the update. Check your internet connection."
@@ -318,24 +355,11 @@ update_work_install :: proc(job: ^Update_Job) -> string {
 	}
 
 	staged := fmt.tprintf("%s/.Designobo.app.new", parent)
-	old := fmt.tprintf("%s/.Designobo.app.old", parent)
 	os.remove_all(staged)
-	os.remove_all(old)
 	if !update_exec({"/usr/bin/ditto", app, staged}) {
 		os.remove_all(staged)
 		return "Couldn't copy the update."
 	}
-
-	if os.rename(job.bundle, old) != nil {
-		os.remove_all(staged)
-		return "Couldn't replace Designobo.app."
-	}
-	if os.rename(staged, job.bundle) != nil {
-		os.rename(old, job.bundle)
-		os.remove_all(staged)
-		return "Couldn't replace Designobo.app."
-	}
-	os.remove_all(old)
 	return ""
 }
 
@@ -352,7 +376,7 @@ update_exec :: proc(command: []string) -> bool {
 }
 
 @(private = "file")
-update_download :: proc(job: ^Update_Job, url: string) -> ([dynamic]u8, bool) {
+update_fetch :: proc(job: ^Update_Job, url: string) -> ([dynamic]u8, bool) {
 	body := make([dynamic]u8)
 	handle := http_handle()
 	if handle == nil do return body, false
@@ -391,11 +415,22 @@ update_download :: proc(job: ^Update_Job, url: string) -> ([dynamic]u8, bool) {
 	return body, ok
 }
 
-// The top bar's update button: check, checking, then download once there's an update.
+// The top bar's update button: check, then download, then restart, all in place.
 update_button :: proc() {
 	if !update_enabled() do return
 
 	ui := dui_host.ui
+	switch update.state {
+	case .Ready:
+		if dk_button("Restart to update", .Primary, icon = .Refresh, pad = 12) do update_restart()
+		dk_tooltip(tprintf("Designobo %s is downloaded", update.latest.version), ui.last_id, false)
+		return
+	case .Downloading:
+		update_progress_pill()
+		return
+	case .Idle, .Checking, .Current, .Available, .Failed:
+	}
+
 	id := dui.make_id(ui, #location())
 	result := dui.interact(ui, id)
 	button := dui.Box {
@@ -410,37 +445,67 @@ update_button :: proc() {
 		clickable    = true,
 		cursor       = .Pointer,
 		role         = .Button,
+		label        = "Check for updates",
 	}
 
 	tip := "Check for updates"
-	switch update.state {
-	case .Available, .Downloading, .Installing:
-		if result.clicked {
-			open_settings(.About)
-			update_install()
-		}
-		button.fill = theme.ACCENT_SOFT
+	#partial switch update.state {
+	case .Available:
+		if result.clicked do update_download()
+		button.fill = result.hovered ? {0x0d, 0x99, 0xff, 70} : theme.ACCENT_SOFT
 		button.border = {0x0d, 0x99, 0xff, 115}
-		button.label = "Update Designobo"
-		tip = tprintf("Update to %s", update.latest.version)
+		button.label = "Download update"
+		tip = tprintf("Download Designobo %s", update.latest.version)
 		dui.enter_node(ui, id, button)
 		dk_icon(.Download, theme.ACCENT, 15)
 	case .Checking:
+		button.fill = theme.SURFACE
 		button.clickable = false
 		button.cursor = .Default
-		button.label = "Checking for updates"
 		tip = "Checking for updates…"
 		dui.enter_node(ui, id, button)
 		dui.spinner(ui, {size = 16})
-	case .Idle, .Current, .Failed:
+	case .Failed:
+		if result.clicked do update_retry()
+		tip = update.error
+		dui.enter_node(ui, id, button)
+		dk_icon(.Refresh, theme.BRAND, 16)
+	case:
 		if result.clicked do update_check()
-		button.label = "Check for updates"
-		if update.state == .Failed do tip = update.error
 		dui.enter_node(ui, id, button)
 		dk_icon(.Refresh, result.hovered ? theme.INK : theme.INK_SECONDARY, 16)
 	}
 	dui.leave(ui)
 	dk_tooltip(tip, id, false)
+}
+
+@(private = "file")
+update_progress_pill :: proc() {
+	ui := dui_host.ui
+	now, total := update_progress()
+	text := "Downloading…"
+	if total > 0 do text = tprintf("Downloading %d%%", now * 100 / total)
+	if total > 0 && now >= total do text = "Verifying…"
+
+	id := dui.make_id(ui, #location())
+	pill := dui.Box {
+		dir          = .Row,
+		height       = dui.fixed(36),
+		padding      = dui.pad(12, 0),
+		gap          = 8,
+		align        = .Center,
+		radius       = theme.RADIUS_MD,
+		fill         = theme.ACCENT_SOFT,
+		border       = {0x0d, 0x99, 0xff, 115},
+		border_width = 1,
+		role         = .Status,
+		label        = text,
+	}
+	dui.enter_node(ui, id, pill)
+	dui.spinner(ui, {size = 14, color = theme.ACCENT})
+	dk_label(text, {color = theme.ACCENT, weight = .Medium, nowrap = true})
+	dui.leave(ui)
+	dk_tooltip(tprintf("Downloading Designobo %s", update.latest.version), id, false)
 }
 
 // The updates card in Settings › About.
@@ -488,9 +553,11 @@ update_card_body :: proc() {
 		title = tprintf("Downloading %s", update.latest.version)
 		detail = "Starting…"
 		if total > 0 do detail = tprintf("%.1f of %.1f MB", f64(now) / 1e6, f64(total) / 1e6)
-		if total > 0 && now >= total do title = tprintf("Installing %s", update.latest.version)
-	case .Installing:
-		title = tprintf("Installing %s", update.latest.version)
+		if total > 0 && now >= total do detail = "Checking the download…"
+	case .Ready:
+		title = tprintf("Version %s is ready", update.latest.version)
+		detail = "Restart Designobo to finish updating."
+		detail_tone.tone = .Secondary
 	case .Failed:
 		title = tprintf("Designobo %s", APP_VERSION)
 		detail = update.error
@@ -511,14 +578,17 @@ update_card_body :: proc() {
 		case .Checking:
 			_ = dk_button("Checking…", height = 32, pad = 12)
 		case .Available:
-			if dk_button("Update", .Primary, icon = .Download, height = 32, pad = 12) {
-				update_install()
+			if dk_button("Download", .Primary, icon = .Download, height = 32, pad = 12) {
+				update_download()
 			}
 		case .Downloading:
 			if dk_button("Cancel", height = 32, pad = 12) do update_cancel()
-		case .Installing:
+		case .Ready:
+			if dk_button("Restart to update", .Primary, icon = .Refresh, height = 32, pad = 12) {
+				update_restart()
+			}
 		case .Failed:
-			if dk_button("Try again", height = 32, pad = 12) do update_check()
+			if dk_button("Try again", height = 32, pad = 12) do update_retry()
 		}
 	}
 
