@@ -42,6 +42,11 @@ cli_main :: proc() -> int {
 		return cli_help(topic)
 	}
 
+	if command == "version" || command == "--version" || command == "-v" {
+		fmt.printf("designobo %s (%s)\n", APP_VERSION, app_build_text())
+		return 0
+	}
+
 	if command == "setup" do return cli_setup(rest)
 
 	if command == "logs" do return cli_logs(rest)

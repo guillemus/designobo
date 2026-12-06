@@ -1,5 +1,6 @@
 #!/usr/bin/env nu
 use lib.nu repo
+use stamp.nu build-stamp
 
 const identity = "Developer ID Application: Guillem Garcia Sans (4M58KVWA8M)"
 
@@ -12,6 +13,10 @@ def main [binary = "build/designobo", --release] {
   rm -rf $bundle
   mkdir $"($contents)/MacOS" $"($contents)/Resources"
   cp assets/Info.plist $"($contents)/Info.plist"
+  let stamp = build-stamp
+  let version = if $stamp.version == "dev" { "0.0.0" } else { $stamp.version }
+  ^plutil -replace CFBundleShortVersionString -string $version $"($contents)/Info.plist"
+  ^plutil -replace CFBundleVersion -string $"($stamp.build)" $"($contents)/Info.plist"
   cp assets/icon.icns $"($contents)/Resources/Designobo.icns"
   cp -r licenses $"($contents)/Resources/licenses"
   cp $binary $"($contents)/MacOS/designobo"

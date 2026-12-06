@@ -9,7 +9,6 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:log"
 import "core:os"
-import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
@@ -17,6 +16,15 @@ import "core:thread"
 import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 import curl "vendor:curl"
+
+// Stamped by tools/stamp.nu. A stable build has a version; everything else is "dev".
+APP_VERSION :: #config(APP_VERSION, "dev")
+APP_BUILD :: #config(APP_BUILD, 0)
+APP_CHANNEL :: #config(APP_CHANNEL, "dev")
+APP_COMMIT :: APP_COMMIT_STAMP[1:]
+
+@(private = "file")
+APP_COMMIT_STAMP :: #config(APP_COMMIT, "g")
 
 UPDATE_REPO :: "guillemus/designobo"
 UPDATE_TEAM :: "4M58KVWA8M"
@@ -45,6 +53,7 @@ Update_Job_Kind :: enum {
 
 Update_Job :: struct {
 	kind:    Update_Job_Kind,
+	build:   int,
 	bundle:  string,
 	version: string,
 	sha256:  string,
@@ -57,6 +66,7 @@ Update_Job :: struct {
 
 Update_Latest :: struct {
 	version: string,
+	build:   int,
 	sha256:  string,
 }
 
@@ -70,11 +80,15 @@ update: struct {
 	error_mem: Swap,
 }
 
+// Installed apps check for updates, dev installs too; builds run from build/ don't.
 update_enabled :: proc() -> bool {
-	when DUI_TEST do return false
-	if APP_VERSION == "dev" do return false
-	exe := setup_exe()
-	return setup_bundled(exe)
+	return APP_BUILD > 0 && setup_bundled(setup_exe())
+}
+
+// Like "build 185 · 103345e".
+app_build_text :: proc() -> string {
+	if APP_BUILD == 0 do return "unstamped build"
+	return tprintf("build %d · %s · %s", APP_BUILD, APP_COMMIT, APP_CHANNEL)
 }
 
 update_tick :: proc() {
@@ -119,19 +133,6 @@ update_cancel :: proc() {
 update_progress :: proc() -> (now, total: i64) {
 	if update.job == nil do return 0, 0
 	return sync.atomic_load(&update.job.now), sync.atomic_load(&update.job.total)
-}
-
-// Whether a is a newer version than b, both like 1.2.3.
-version_newer :: proc(a, b: string) -> bool {
-	a_parts := strings.split(a, ".", context.temp_allocator)
-	b_parts := strings.split(b, ".", context.temp_allocator)
-	for i in 0 ..< max(len(a_parts), len(b_parts)) {
-		x, y := 0, 0
-		if i < len(a_parts) do x, _ = strconv.parse_int(a_parts[i])
-		if i < len(b_parts) do y, _ = strconv.parse_int(b_parts[i])
-		if x != y do return x > y
-	}
-	return false
 }
 
 @(private = "file")
@@ -185,9 +186,13 @@ update_finish :: proc(job: ^Update_Job) {
 			return
 		}
 		mem := swap(&update.mem)
-		update.latest = {strings.clone(job.version, mem), strings.clone(job.sha256, mem)}
+		update.latest = {
+			strings.clone(job.version, mem),
+			job.build,
+			strings.clone(job.sha256, mem),
+		}
 		update.error = ""
-		update.state = version_newer(job.version, APP_VERSION) ? .Available : .Current
+		update.state = job.build > APP_BUILD ? .Available : .Current
 	case .Install:
 		if sync.atomic_load(&job.cancel) {
 			update.state = .Available
@@ -254,6 +259,7 @@ update_work_check :: proc(job: ^Update_Job) {
 	delete(job.version)
 	delete(job.sha256)
 	job.version = latest.version
+	job.build = latest.build
 	job.sha256 = latest.sha256
 }
 
@@ -383,38 +389,56 @@ update_download :: proc(job: ^Update_Job, url: string) -> ([dynamic]u8, bool) {
 	return body, curl.easy_perform(handle) == .E_OK
 }
 
+// The top bar's update button: check, checking, then download once there's an update.
 update_button :: proc() {
-	#partial switch update.state {
-	case .Available, .Downloading, .Installing:
-	case:
-		return
-	}
+	if !update_enabled() do return
 
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location())
-	if dui.interact(ui, id).clicked {
-		open_settings(.About)
-		update_install()
-	}
-
+	result := dui.interact(ui, id)
 	button := dui.Box {
 		width        = dui.fixed(36),
 		height       = dui.fixed(36),
 		align        = .Center,
 		justify      = .Center,
 		radius       = theme.RADIUS_MD,
-		fill         = theme.ACCENT_SOFT,
-		border       = {0x0d, 0x99, 0xff, 115},
+		fill         = result.hovered ? theme.SURFACE_RAISED : theme.SURFACE,
+		border       = theme.LINE,
 		border_width = 1,
 		clickable    = true,
 		cursor       = .Pointer,
 		role         = .Button,
-		label        = "Update Designobo",
 	}
-	dui.enter_node(ui, id, button)
-	dk_icon(.Download, theme.ACCENT, 15)
+
+	tip := "Check for updates"
+	switch update.state {
+	case .Available, .Downloading, .Installing:
+		if result.clicked {
+			open_settings(.About)
+			update_install()
+		}
+		button.fill = theme.ACCENT_SOFT
+		button.border = {0x0d, 0x99, 0xff, 115}
+		button.label = "Update Designobo"
+		tip = tprintf("Update to %s", update.latest.version)
+		dui.enter_node(ui, id, button)
+		dk_icon(.Download, theme.ACCENT, 15)
+	case .Checking:
+		button.clickable = false
+		button.cursor = .Default
+		button.label = "Checking for updates"
+		tip = "Checking for updates…"
+		dui.enter_node(ui, id, button)
+		dui.spinner(ui, {size = 16})
+	case .Idle, .Current, .Failed:
+		if result.clicked do update_check()
+		button.label = "Check for updates"
+		if update.state == .Failed do tip = update.error
+		dui.enter_node(ui, id, button)
+		dk_icon(.Refresh, result.hovered ? theme.INK : theme.INK_SECONDARY, 16)
+	}
 	dui.leave(ui)
-	dk_tooltip(tprintf("Update to %s", update.latest.version), id, false)
+	dk_tooltip(tip, id, false)
 }
 
 // The updates card in Settings › About.
@@ -456,7 +480,7 @@ update_card_body :: proc() {
 		detail = "Checking for updates…"
 	case .Available:
 		title = tprintf("Version %s is available", update.latest.version)
-		detail = tprintf("You have %s.", APP_VERSION)
+		detail = tprintf("You have %s, %s.", APP_VERSION, app_build_text())
 		detail_tone.tone = .Secondary
 	case .Downloading:
 		title = tprintf("Downloading %s", update.latest.version)

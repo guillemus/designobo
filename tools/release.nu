@@ -4,29 +4,44 @@ use lib.nu repo
 const identity = "Developer ID Application: Guillem Garcia Sans (4M58KVWA8M)"
 const github = "guillemus/designobo"
 
-# Builds, signs and notarizes Designobo.dmg, then publishes it as a GitHub release the app updates from.
+# Builds a clean checkout of HEAD, signs and notarizes Designobo.dmg, then publishes it as the
+# GitHub release the app updates from. The build number is HEAD's commit count.
 def main [version: string, --notes: string = "Alpha release."] {
   cd $repo
+  let tag = $"v($version)"
   if ($version | parse -r '^\d+\.\d+\.\d+$' | is-empty) { error make {msg: $"version must look like 1.2.3, not ($version)"} }
-  if (^git status --porcelain | str trim) != "" { error make {msg: "commit or stash your changes first"} }
+  if (^git status --porcelain --untracked-files=no | str trim) != "" { error make {msg: "commit or stash your changes first"} }
   if (^git branch --show-current | str trim) != "main" { error make {msg: "release from main"} }
+  if (^git tag --list $tag | str trim) != "" { error make {msg: $"($tag) already exists"} }
+  ^git fetch origin main
+  if (^git merge-base --is-ancestor origin/main HEAD | complete).exit_code != 0 {
+    error make {msg: "main is behind origin/main, pull first"}
+  }
 
-  let plist = "assets/Info.plist"
-  let build = (^plutil -extract CFBundleVersion raw $plist | into int) + 1
-  ^plutil -replace CFBundleShortVersionString -string $version $plist
-  ^plutil -replace CFBundleVersion -string $"($build)" $plist
+  let build = ^git rev-list --count HEAD | str trim | into int
+  let tree = ^mktemp -d -t designobo-release | str trim
+  ^git worktree add --detach $tree HEAD
+  # Built from ~/projects/dui by libs:sync, not in git.
+  cp libs/dui/libdui.a $"($tree)/libs/dui/libdui.a"
+  try {
+    with-env {APP_VERSION: $version} {
+      cd $tree
+      ^mise run build
+      ^nu tools/bundle.nu --release
+    }
+  } catch {|err|
+    ^git worktree remove --force $tree
+    error make {msg: $err.msg}
+  }
 
-  ^mise run build
-  ^nu tools/bundle.nu --release
-
-  let dmg = "build/Designobo.dmg"
-  let staging = "build/dmg"
+  let dmg = $"($repo)/build/Designobo.dmg"
+  let staging = $"($tree)/build/dmg"
   rm -rf $staging $dmg
   mkdir $staging
-  ^ditto build/Designobo.app $"($staging)/Designobo.app"
+  ^ditto $"($tree)/build/Designobo.app" $"($staging)/Designobo.app"
   ^ln -s /Applications $"($staging)/Applications"
   ^hdiutil create -volname Designobo -srcfolder $staging -ov -format UDZO $dmg
-  rm -rf $staging
+  ^git worktree remove --force $tree
   ^codesign --sign $identity --timestamp $dmg
 
   print "notarizing, this takes a few minutes"
@@ -38,13 +53,15 @@ def main [version: string, --notes: string = "Alpha release."] {
   ^xcrun stapler staple $dmg
   ^spctl --assess --type open --context context:primary-signature --verbose $dmg
 
+  let latest = $"($repo)/build/latest.json"
   let sha = open --raw $dmg | hash sha256
-  {version: $version, sha256: $sha} | to json | save -f build/latest.json
+  {version: $version, build: $build, sha256: $sha} | to json | save -f $latest
 
-  ^git commit -m $"Release ($version)" $plist
-  ^git tag $"v($version)"
-  ^git push origin main $"v($version)"
-  ^gh release create $"v($version)" $dmg build/latest.json --repo $github --title $"Designobo ($version)" --notes $notes
+  ^git tag $tag
+  ^git push origin main $tag
+  # A draft until both files are up, so releases/latest never lacks them.
+  ^gh release create $tag $dmg $latest --draft --repo $github --title $"Designobo ($version)" --notes $notes
+  ^gh release edit $tag --draft=false --latest --repo $github
 
-  print $"released ($version): https://github.com/($github)/releases/tag/v($version)"
+  print $"released ($version), build ($build): https://github.com/($github)/releases/tag/($tag)"
 }

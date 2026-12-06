@@ -12,8 +12,6 @@ import "core:thread"
 import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
-APP_VERSION :: #config(APP_VERSION, "dev")
-
 BANNER_SNOOZE_DAYS :: 7
 
 PILL_FROM :: Color{0xf2, 0x7c, 0x5a, 255}
@@ -584,6 +582,7 @@ about_pane :: proc() {
 		if dui.column(ui, {gap = 2}) {
 			dk_label(tprintf("Designobo %s", APP_VERSION), {variant = .Title, weight = .Heading})
 			dk_label("A design canvas for your coding agent.", {tone = .Muted})
+			dk_label(app_build_text(), {variant = .Label, tone = .Muted})
 		}
 	}
 
