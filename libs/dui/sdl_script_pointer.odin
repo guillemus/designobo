@@ -751,6 +751,9 @@ momentum_stop :: proc() {
 	sdl.LockMutex(momentum.lock)
 	momentum.gen += 1
 	momentum.running = false
+	// The timer may have queued more than the app has read, more so under load; the OS sends none
+	// once a touch stops the glide.
+	sdl.FlushEvent(.MOUSE_WHEEL)
 	sdl.UnlockMutex(momentum.lock)
 }
 

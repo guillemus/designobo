@@ -2,8 +2,6 @@
 #+private
 package dui
 
-import sdl "libs/sdl3"
-
 TEX_R8 :: 0
 TEX_RGBA8 :: 1
 TEX_TARGET :: 2
@@ -35,17 +33,4 @@ gpu_init :: proc(renderer: ^Renderer) -> bool {
 	gpu_attrib(renderer, 14, .Float32x4, offset_of(Instance, clip_radii_y))
 
 	return gpu_create_pipeline(renderer, size_of(Instance), TEX_SLOTS)
-}
-
-// Metal on macOS (scripts/msl.nu), Vulkan elsewhere (scripts/spirv.nu), both from gpu.wgsl.
-when ODIN_OS == .Darwin {
-	SHADER_VERTEX :: #load("gpu.metal", string)
-	SHADER_FRAGMENT :: SHADER_VERTEX
-	SHADER_ENTRIES :: [2]cstring{"vs", "fs"}
-	SHADER_FORMAT :: sdl.GPUShaderFormat{.MSL}
-} else {
-	SHADER_VERTEX :: #load("gpu.vert.spv", string)
-	SHADER_FRAGMENT :: #load("gpu.frag.spv", string)
-	SHADER_ENTRIES :: [2]cstring{"main", "main"}
-	SHADER_FORMAT :: sdl.GPUShaderFormat{.SPIRV}
 }

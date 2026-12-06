@@ -2,7 +2,6 @@
 package dui
 
 import "core:math"
-import sdl "libs/sdl3"
 
 // A region whose pixels come from the app's own GPU work: its own pipelines, shaders and
 // textures on dui's device. Before dui draws the frame, `prepare` records passes into a texture
@@ -10,14 +9,15 @@ import sdl "libs/sdl3"
 // clipped like the region, so UI drawn before it stays below and UI drawn after stays above.
 Gpu_Region :: struct {
 	renderer:       ^Renderer,
-	device:         ^sdl.GPUDevice,
-	// The frame's command buffer: record copy and render passes, don't submit it.
-	command_buffer: ^sdl.GPUCommandBuffer,
+	// Metal's objects on macOS, SDL_GPU's elsewhere (Native_Device).
+	device:         Native_Device,
+	// The frame's command buffer: record passes, don't submit it.
+	command_buffer: Native_Command_Buffer,
 	// Premultiplied alpha, kept across frames while the size and device stay the same.
-	texture:        ^sdl.GPUTexture,
+	texture:        Native_Texture,
 	// The same texture for dui's renderer API (draw_batch, texture_read).
 	handle:         Texture,
-	format:         sdl.GPUTextureFormat,
+	format:         Native_Format,
 	size:           [2]u32,
 	// Where the texture lands, in device pixels of the window.
 	rect_px:        Rect,
@@ -155,7 +155,9 @@ gpu_regions_prepare :: proc(renderer: ^Renderer, commands: []Command) {
 		if gpu.command_buffer == nil do return
 
 		prepare := Gpu_Region_Proc(command.callback)
+		pool := gpu_app_begin()
 		if prepare(&gpu, command.user) do renderer.gpu_again = true
+		gpu_app_end(pool)
 	}
 }
 

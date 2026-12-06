@@ -1,36 +1,38 @@
 package renderer
 
 import "app:prof"
+import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 
 VIDEO_PERIOD_NS :: 1_000_000_000 / 30
 
+// A frame being read back from the GPU.
 Video_Slot :: struct {
-	buffer: ^sdl.GPUTransferBuffer,
-	fence:  ^sdl.GPUFence,
-	at:     u64,
-	seq:    u64,
-	mouse:  [3]f32,
+	busy:  bool,
+	at:    u64,
+	seq:   u64,
+	mouse: [3]f32,
 }
 
 Video :: struct {
 	on:       bool,
 	seq:      u64,
-	texture:  ^sdl.GPUTexture,
+	texture:  dui.Texture,
 	w, h:     u32,
 	scale:    f32,
-	bgra:     bool,
 	dirty:    bool,
 	drawn_at: u64,
 	last:     u64,
 	mouse:    [3]f32,
 	drawn:    [3]f32,
 	slots:    [3]Video_Slot,
+	batch:    dui.Batch,
 	sink:     proc(px: []u8, at: u64, mouse: [3]f32),
 }
 
 video: Video
 
+// Frames come to sink as RGBA rows; bgra is always false.
 video_start :: proc(
 	frame: [2]u32,
 	max_w: u32,
@@ -49,33 +51,16 @@ video_start :: proc(
 	video.w = w
 	video.h = h
 	video.scale = scale
-	video.bgra = host.gpu.format == .B8G8R8A8_UNORM
 	video.sink = sink
 	video.seq = 0
 	video.dirty = false
 	video.last = 0
-
-	texture_info := sdl.GPUTextureCreateInfo {
-		type                 = .D2,
-		format               = host.gpu.format,
-		usage                = {.COLOR_TARGET, .SAMPLER},
-		width                = w,
-		height               = h,
-		layer_count_or_depth = 1,
-		num_levels           = 1,
-	}
-	video.texture = sdl.CreateGPUTexture(host.gpu.device, texture_info)
-
-	for &slot in video.slots {
-		slot.buffer = sdl.CreateGPUTransferBuffer(
-			host.gpu.device,
-			{usage = .DOWNLOAD, size = w * h * 4},
-		)
-		slot.fence = nil
-	}
+	video.slots = {}
+	video.texture = dui.target_create(host.gpu, int(w), int(h))
+	dui.batch_init(&video.batch, context.allocator)
 
 	video.on = true
-	return w, h, video.bgra
+	return w, h, false
 }
 
 video_stop :: proc() {
@@ -83,39 +68,32 @@ video_stop :: proc() {
 
 	video_drain(true)
 	video.on = false
-
-	for &slot in video.slots {
-		sdl.ReleaseGPUTransferBuffer(host.gpu.device, slot.buffer)
-		slot = {}
-	}
-
-	sdl.ReleaseGPUTexture(host.gpu.device, video.texture)
-	video.texture = nil
+	video.sink = nil
+	dui.texture_destroy(host.gpu, video.texture)
+	video.texture = 0
+	dui.batch_destroy(&video.batch)
 }
 
 // Scales the frame just drawn, source's top left frame_w x frame_h, into the video's texture.
-video_blit :: proc(cmd: ^sdl.GPUCommandBuffer, source: ^sdl.GPUTexture, frame: [2]u32) {
-	if !video.on || source == nil {
-		return
-	}
+video_blit :: proc(renderer: ^dui.Renderer, source: dui.Texture, frame: [2]u32) {
+	if !video.on || source == 0 do return
 
 	scale := video.scale
 	dst_w := min(video.w, u32(f32(frame.x) * scale))
 	dst_h := min(video.h, u32(f32(frame.y) * scale))
-	if dst_w == 0 || dst_h == 0 {
-		return
-	}
+	if dst_w == 0 || dst_h == 0 do return
 
 	src_w := min(frame.x, u32(f32(dst_w) / scale + 0.5))
 	src_h := min(frame.y, u32(f32(dst_h) / scale + 0.5))
-	blit_info := sdl.GPUBlitInfo {
-		source = {texture = source, w = src_w, h = src_h},
-		destination = {texture = video.texture, w = dst_w, h = dst_h},
-		load_op = .CLEAR,
-		clear_color = {0, 0, 0, 1},
-		filter = .LINEAR,
-	}
-	sdl.BlitGPUTexture(cmd, blit_info)
+	size := dui.texture_size(renderer, source)
+	if size.x == 0 || size.y == 0 do return
+
+	uv := [4]f32{0, 0, f32(src_w) / f32(size.x), f32(src_h) / f32(size.y)}
+	dui.batch_begin(&video.batch)
+	dui.record_begin(renderer, &video.batch)
+	dui.push_texture(renderer, source, {0, 0, f32(dst_w), f32(dst_h)}, uv, 0, 1, dui.NO_CLIP)
+	dui.record_end(renderer, &video.batch)
+	dui.draw_batch(renderer, &video.batch, video.texture, clear = dui.Color{0, 0, 0, 255})
 
 	video.dirty = true
 	video.drawn_at = u64(sdl.GetTicksNS())
@@ -123,93 +101,54 @@ video_blit :: proc(cmd: ^sdl.GPUCommandBuffer, source: ^sdl.GPUTexture, frame: [
 }
 
 @(private = "file")
-video_oldest :: proc() -> ^Video_Slot {
-	oldest: ^Video_Slot
-	for &slot in video.slots {
-		if slot.fence == nil do continue
-
-		if oldest == nil || slot.seq < oldest.seq {
-			oldest = &slot
-		}
+video_read :: proc(pixels: []u8, w, h: int, user: rawptr) {
+	slot := (^Video_Slot)(user)
+	slot.busy = false
+	if pixels != nil && video.sink != nil && w == int(video.w) && h == int(video.h) {
+		video.sink(pixels, slot.at, slot.mouse)
 	}
-
-	return oldest
 }
 
+// Hands the frames the GPU finished to the sink; wait: until all sent are done. Returns whether
+// some are still on their way.
 @(private = "file")
 video_drain :: proc(wait: bool) -> bool {
-	for {
-		slot := video_oldest()
-		if slot == nil do return false
-
-		if !sdl.QueryGPUFence(host.gpu.device, slot.fence) {
-			if !wait do return true
-
-			_ = sdl.WaitForGPUFences(host.gpu.device, true, &slot.fence, 1)
-		}
-
-		sdl.ReleaseGPUFence(host.gpu.device, slot.fence)
-		slot.fence = nil
-
-		pixels := ([^]u8)(sdl.MapGPUTransferBuffer(host.gpu.device, slot.buffer, false))
-		if pixels != nil {
-			if video.sink != nil {
-				video.sink(pixels[:video.w * video.h * 4], slot.at, slot.mouse)
-			}
-			sdl.UnmapGPUTransferBuffer(host.gpu.device, slot.buffer)
-		}
+	dui.texture_read_poll(host.gpu, wait)
+	for slot in video.slots {
+		if slot.busy do return true
 	}
+	return false
 }
 
 @(private = "file")
-video_download :: proc(slot: ^Video_Slot) {
-	cmd := sdl.AcquireGPUCommandBuffer(host.gpu.device)
-	copy_pass := sdl.BeginGPUCopyPass(cmd)
+video_download :: proc() -> bool {
+	for &slot in video.slots {
+		if slot.busy do continue
 
-	source := sdl.GPUTextureRegion {
-		texture = video.texture,
-		w       = video.w,
-		h       = video.h,
-		d       = 1,
-	}
-	destination := sdl.GPUTextureTransferInfo {
-		transfer_buffer = slot.buffer,
-		pixels_per_row  = video.w,
-		rows_per_layer  = video.h,
-	}
-	sdl.DownloadFromGPUTexture(copy_pass, source, destination)
-	sdl.EndGPUCopyPass(copy_pass)
+		slot.at = video.drawn_at
+		slot.mouse = video.drawn
+		slot.seq = video.seq
+		if !dui.texture_read_later(host.gpu, video.texture, video_read, &slot) do return false
 
-	slot.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(cmd)
-	slot.at = video.drawn_at
-	slot.mouse = video.drawn
-	slot.seq = video.seq
-	video.seq += 1
-	video.dirty = false
+		slot.busy = true
+		video.seq += 1
+		video.dirty = false
+		return true
+	}
+	return false
 }
 
-// Takes the frame just drawn into the video, waiting for the oldest download
-// when all are in flight. False when no frame was drawn since the last one.
+// Takes the frame just drawn into the video, waiting for the GPU when all reads are in flight.
+// False when no frame was drawn since the last one.
 video_frame :: proc() -> bool {
-	if !video.on || !video.dirty {
-		return false
-	}
+	if !video.on || !video.dirty do return false
 
 	prof.zone("video capture")
 	_ = video_drain(false)
+	if video_download() do return true
 
-	for {
-		for &slot in video.slots {
-			if slot.fence == nil {
-				video_download(&slot)
-				return true
-			}
-		}
-
-		oldest := video_oldest()
-		_ = sdl.WaitForGPUFences(host.gpu.device, true, &oldest.fence, 1)
-		_ = video_drain(false)
-	}
+	_ = video_drain(true)
+	return video_download()
 }
 
 video_tick :: proc(idle: bool) -> f64 {
@@ -219,15 +158,9 @@ video_tick :: proc(idle: bool) -> f64 {
 	pending := video_drain(idle)
 
 	now := u64(sdl.GetTicksNS())
-	if video.dirty && now - video.last >= VIDEO_PERIOD_NS {
-		for &slot in video.slots {
-			if slot.fence == nil {
-				video_download(&slot)
-				video.last = now
-				pending = true
-				break
-			}
-		}
+	if video.dirty && now - video.last >= VIDEO_PERIOD_NS && video_download() {
+		video.last = now
+		pending = true
 	}
 
 	if pending do return 0.002

@@ -78,6 +78,7 @@ script_display :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 		}
 
 		display_script.frames_mark = host.paints
+		host.slowest_ns = 0
 	case "expect-frames":
 		frames := host.paints - display_script.frames_mark
 		report(host, in_range(frames, arg), step, fmt.tprintf("%d", frames))
@@ -88,6 +89,10 @@ script_display :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 
 		most, ok := strconv.parse_int(arg)
 		report(host, ok && paints <= most, step, fmt.tprintf("%d", paints))
+	case "expect-frame-ms":
+		most, ok := strconv.parse_f64(arg)
+		slowest := f64(host.slowest_ns) / NS_PER_MS
+		report(host, ok && slowest <= most, step, fmt.tprintf("slowest frame %.0f ms", slowest))
 	case "expect-paint":
 		ms, _ := strconv.parse_f64(arg)
 		ago := (now(host) - host.paint_at) * 1000

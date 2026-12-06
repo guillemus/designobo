@@ -136,7 +136,7 @@ gpu_delete_texture :: proc(texture: u32) {
 	resources_changed()
 }
 
-texture_of :: proc(handle: u32) -> ^sdl.GPUTexture {
+texture_of :: proc(handle: u32) -> dui.Native_Texture {
 	if handle == 0 || int(handle) >= len(host.gpu.textures) do return nil
 
 	return host.gpu.textures[handle].texture
@@ -239,31 +239,15 @@ gpu_end_frame :: proc() {
 	host.target = 0
 }
 
+// Alone: frames are shown in window (gpu_present). False when it can't show them.
+gpu_show :: proc(window: ^sdl.Window) -> bool {
+	return dui.offscreen_show(host.gpu, window)
+}
+
 // Alone with a window: shows the frame in it and submits.
 gpu_present :: proc(window: ^sdl.Window) {
 	host_clear_pass()
-	command_buffer := host.gpu.command_buffer
-	swapchain: ^sdl.GPUTexture
-	swap_w, swap_h: u32
-	if command_buffer != nil &&
-	   sdl.WaitAndAcquireGPUSwapchainTexture(
-		   command_buffer,
-		   window,
-		   &swapchain,
-		   &swap_w,
-		   &swap_h,
-	   ) &&
-	   swapchain != nil {
-		frame := host.gpu.textures[host.own_target]
-		w, h := min(swap_w, frame.w), min(swap_h, frame.h)
-		blit := sdl.GPUBlitInfo {
-			source = {texture = frame.texture, w = w, h = h},
-			destination = {texture = swapchain, w = w, h = h},
-			load_op = .CLEAR,
-		}
-		sdl.BlitGPUTexture(command_buffer, blit)
-	}
-	dui.offscreen_submit(host.gpu)
+	dui.offscreen_present(host.gpu, host.own_target)
 	host.target = 0
 }
 

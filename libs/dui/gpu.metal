@@ -6,16 +6,20 @@
 using metal::uint;
 
 struct _mslBufferSizes {
-    uint size18;
-    uint size19;
+    uint size4;
+    uint size5;
 };
 
 struct View {
     metal::float4 size;
     metal::float4 cam;
 };
-typedef metal::float4 type_4[1];
-typedef uint type_6[1];
+template <typename T>
+struct NagaArgumentBufferWrapper {
+    T inner;
+};
+typedef metal::float4 type_5[1];
+typedef uint type_7[1];
 struct Instance {
     metal::float4 rect;
     metal::float4 radii;
@@ -52,13 +56,13 @@ struct Varyings {
     metal::float4 radii_y;
     metal::float4 clip_radii_y;
 };
-struct type_15 {
+struct type_16 {
     metal::float4 inner[8];
 };
 
 metal::float4 curve(
     uint i_1,
-    device type_4 const& curves,
+    device type_5 const& curves,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     metal::float4 _e3 = curves[i_1];
@@ -67,7 +71,7 @@ metal::float4 curve(
 
 uint band(
     uint i_2,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     uint _e3 = bands[i_2];
@@ -331,8 +335,8 @@ float vector_coverage(
     metal::float2 ppe_2,
     metal::float2 lo_1,
     metal::float2 size,
-    device type_4 const& curves,
-    device type_6 const& bands,
+    device type_5 const& curves,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     metal::float2 x = metal::float2(0.0);
@@ -421,7 +425,7 @@ float vector_coverage(
 
 float word_f(
     uint i_5,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     uint _e1 = band(i_5, bands, _buffer_sizes);
@@ -430,7 +434,7 @@ float word_f(
 
 metal::float2 word_v2_(
     uint i_6,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     float _e1 = word_f(i_6, bands, _buffer_sizes);
@@ -440,7 +444,7 @@ metal::float2 word_v2_(
 
 metal::float4 word_v4_(
     uint i_7,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     float _e1 = word_f(i_7, bands, _buffer_sizes);
@@ -453,7 +457,7 @@ metal::float4 word_v4_(
 metal::float2 word_affine(
     uint i_8,
     metal::float2 p_4,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     float _e2 = word_f(i_8, bands, _buffer_sizes);
@@ -469,7 +473,7 @@ bool word_inside(
     uint i_9,
     metal::float2 p_5,
     float margin,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     bool local_5 = {};
@@ -487,8 +491,8 @@ float layer_coverage(
     uint at,
     metal::float2 p_6,
     float ppe_3,
-    device type_4 const& curves,
-    device type_6 const& bands,
+    device type_5 const& curves,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     uint _e5 = band(at + 1u, bands, _buffer_sizes);
@@ -505,7 +509,7 @@ float layer_coverage(
 
 metal::float4 stop_color(
     uint i_10,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     uint _e1 = band(i_10, bands, _buffer_sizes);
@@ -518,7 +522,7 @@ metal::float4 color_line(
     uint n,
     uint extend,
     float t_in,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     float t_1 = {};
@@ -614,13 +618,13 @@ metal::float2 radial_t(
         return metal::float2(0.0, -1.0);
     }
     float s_5 = metal::sqrt(disc);
-    float t1_3 = metal::max((b_5 + s_5) / a_6, (b_5 - s_5) / a_6);
-    float t2_3 = metal::min((b_5 + s_5) / a_6, (b_5 - s_5) / a_6);
-    if ((r0_ + (t1_3 * dr)) >= 0.0) {
-        return metal::float2(t1_3, 1.0);
+    float t1_2 = metal::max((b_5 + s_5) / a_6, (b_5 - s_5) / a_6);
+    float t2_2 = metal::min((b_5 + s_5) / a_6, (b_5 - s_5) / a_6);
+    if ((r0_ + (t1_2 * dr)) >= 0.0) {
+        return metal::float2(t1_2, 1.0);
     }
-    if ((r0_ + (t2_3 * dr)) >= 0.0) {
-        return metal::float2(t2_3, 1.0);
+    if ((r0_ + (t2_2 * dr)) >= 0.0) {
+        return metal::float2(t2_2, 1.0);
     }
     return metal::float2(0.0, -1.0);
 }
@@ -632,7 +636,7 @@ metal::float4 paint_color(
     uint n_1,
     metal::float2 p_7,
     metal::float4 fg,
-    device type_6 const& bands,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     float t_2 = 0.0;
@@ -796,8 +800,8 @@ metal::float4 run_layer(
     float ppe_4,
     metal::float4 fg_1,
     metal::float4 acc_3,
-    device type_4 const& curves,
-    device type_6 const& bands,
+    device type_5 const& curves,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
     bool _e10 = word_inside(at_3 + 2u, p_8, 1.0 / ppe_4, bands, _buffer_sizes);
@@ -820,11 +824,11 @@ metal::float4 run_ops(
     float ppe_5,
     metal::float4 fg_2,
     metal::float4 acc_in,
-    device type_4 const& curves,
-    device type_6 const& bands,
+    device type_5 const& curves,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
-    type_15 stack = {};
+    type_16 stack = {};
     uint sp = 0u;
     metal::float4 acc_4 = {};
     uint at_4 = {};
@@ -920,11 +924,11 @@ metal::float4 color_glyph(
     metal::float2 p_10,
     float ppe_6,
     metal::float4 fg_3,
-    device type_4 const& curves,
-    device type_6 const& bands,
+    device type_5 const& curves,
+    device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
-    type_15 stack_1 = {};
+    type_16 stack_1 = {};
     uint sp_1 = 0u;
     metal::float4 acc_5 = metal::float4(0.0);
     uint i_12 = 0u;
@@ -1013,151 +1017,17 @@ metal::float4 sample_slot(
     metal::float2 dx,
     metal::float2 dy,
     metal::sampler smp,
-    metal::texture2d<float, metal::access::sample> t0_,
-    metal::texture2d<float, metal::access::sample> t1_2,
-    metal::texture2d<float, metal::access::sample> t2_2,
-    metal::texture2d<float, metal::access::sample> t3_,
-    metal::texture2d<float, metal::access::sample> t4_,
-    metal::texture2d<float, metal::access::sample> t5_,
-    metal::texture2d<float, metal::access::sample> t6_,
-    metal::texture2d<float, metal::access::sample> t7_,
-    metal::texture2d<float, metal::access::sample> t8_,
-    metal::texture2d<float, metal::access::sample> t9_,
-    metal::texture2d<float, metal::access::sample> t10_,
-    metal::texture2d<float, metal::access::sample> t11_,
-    metal::texture2d<float, metal::access::sample> t12_,
-    metal::texture2d<float, metal::access::sample> t13_,
-    metal::texture2d<float, metal::access::sample> t14_
+    metal::array<metal::texture2d<float, metal::access::sample>, 15> slots
 ) {
-    switch(s_3) {
-        case 0u: {
-            metal::float4 _e6 = t0_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e6;
-        }
-        case 1u: {
-            metal::float4 _e9 = t1_2.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e9;
-        }
-        case 2u: {
-            metal::float4 _e12 = t2_2.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e12;
-        }
-        case 3u: {
-            metal::float4 _e15 = t3_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e15;
-        }
-        case 4u: {
-            metal::float4 _e18 = t4_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e18;
-        }
-        case 5u: {
-            metal::float4 _e21 = t5_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e21;
-        }
-        case 6u: {
-            metal::float4 _e24 = t6_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e24;
-        }
-        case 7u: {
-            metal::float4 _e27 = t7_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e27;
-        }
-        case 8u: {
-            metal::float4 _e30 = t8_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e30;
-        }
-        case 9u: {
-            metal::float4 _e33 = t9_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e33;
-        }
-        case 10u: {
-            metal::float4 _e36 = t10_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e36;
-        }
-        case 11u: {
-            metal::float4 _e39 = t11_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e39;
-        }
-        case 12u: {
-            metal::float4 _e42 = t12_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e42;
-        }
-        case 13u: {
-            metal::float4 _e45 = t13_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e45;
-        }
-        default: {
-            metal::float4 _e48 = t14_.sample(smp, uv, metal::gradient2d(dx, dy));
-            return _e48;
-        }
-    }
+    metal::float4 _e7 = slots[s_3].sample(smp, uv, metal::gradient2d(dx, dy));
+    return _e7;
 }
 
 metal::float2 slot_size(
     uint s_4,
-    metal::texture2d<float, metal::access::sample> t0_,
-    metal::texture2d<float, metal::access::sample> t1_2,
-    metal::texture2d<float, metal::access::sample> t2_2,
-    metal::texture2d<float, metal::access::sample> t3_,
-    metal::texture2d<float, metal::access::sample> t4_,
-    metal::texture2d<float, metal::access::sample> t5_,
-    metal::texture2d<float, metal::access::sample> t6_,
-    metal::texture2d<float, metal::access::sample> t7_,
-    metal::texture2d<float, metal::access::sample> t8_,
-    metal::texture2d<float, metal::access::sample> t9_,
-    metal::texture2d<float, metal::access::sample> t10_,
-    metal::texture2d<float, metal::access::sample> t11_,
-    metal::texture2d<float, metal::access::sample> t12_,
-    metal::texture2d<float, metal::access::sample> t13_,
-    metal::texture2d<float, metal::access::sample> t14_
+    metal::array<metal::texture2d<float, metal::access::sample>, 15> slots
 ) {
-    switch(s_4) {
-        case 0u: {
-            return static_cast<metal::float2>(metal::uint2(t0_.get_width(), t0_.get_height()));
-        }
-        case 1u: {
-            return static_cast<metal::float2>(metal::uint2(t1_2.get_width(), t1_2.get_height()));
-        }
-        case 2u: {
-            return static_cast<metal::float2>(metal::uint2(t2_2.get_width(), t2_2.get_height()));
-        }
-        case 3u: {
-            return static_cast<metal::float2>(metal::uint2(t3_.get_width(), t3_.get_height()));
-        }
-        case 4u: {
-            return static_cast<metal::float2>(metal::uint2(t4_.get_width(), t4_.get_height()));
-        }
-        case 5u: {
-            return static_cast<metal::float2>(metal::uint2(t5_.get_width(), t5_.get_height()));
-        }
-        case 6u: {
-            return static_cast<metal::float2>(metal::uint2(t6_.get_width(), t6_.get_height()));
-        }
-        case 7u: {
-            return static_cast<metal::float2>(metal::uint2(t7_.get_width(), t7_.get_height()));
-        }
-        case 8u: {
-            return static_cast<metal::float2>(metal::uint2(t8_.get_width(), t8_.get_height()));
-        }
-        case 9u: {
-            return static_cast<metal::float2>(metal::uint2(t9_.get_width(), t9_.get_height()));
-        }
-        case 10u: {
-            return static_cast<metal::float2>(metal::uint2(t10_.get_width(), t10_.get_height()));
-        }
-        case 11u: {
-            return static_cast<metal::float2>(metal::uint2(t11_.get_width(), t11_.get_height()));
-        }
-        case 12u: {
-            return static_cast<metal::float2>(metal::uint2(t12_.get_width(), t12_.get_height()));
-        }
-        case 13u: {
-            return static_cast<metal::float2>(metal::uint2(t13_.get_width(), t13_.get_height()));
-        }
-        default: {
-            return static_cast<metal::float2>(metal::uint2(t14_.get_width(), t14_.get_height()));
-        }
-    }
+    return static_cast<metal::float2>(metal::uint2(slots[s_4].get_width(), slots[s_4].get_height()));
 }
 
 metal::float2 dash_lengths(
@@ -1627,23 +1497,9 @@ fragment fsOutput fs(
 , metal::float4 position [[position]]
 , metal::sampler smp [[sampler(0)]]
 , metal::texture2d<float, metal::access::sample> ramp [[texture(0)]]
-, metal::texture2d<float, metal::access::sample> t0_ [[texture(1)]]
-, metal::texture2d<float, metal::access::sample> t1_2 [[texture(2)]]
-, metal::texture2d<float, metal::access::sample> t2_2 [[texture(3)]]
-, metal::texture2d<float, metal::access::sample> t3_ [[texture(4)]]
-, metal::texture2d<float, metal::access::sample> t4_ [[texture(5)]]
-, metal::texture2d<float, metal::access::sample> t5_ [[texture(6)]]
-, metal::texture2d<float, metal::access::sample> t6_ [[texture(7)]]
-, metal::texture2d<float, metal::access::sample> t7_ [[texture(8)]]
-, metal::texture2d<float, metal::access::sample> t8_ [[texture(9)]]
-, metal::texture2d<float, metal::access::sample> t9_ [[texture(10)]]
-, metal::texture2d<float, metal::access::sample> t10_ [[texture(11)]]
-, metal::texture2d<float, metal::access::sample> t11_ [[texture(12)]]
-, metal::texture2d<float, metal::access::sample> t12_ [[texture(13)]]
-, metal::texture2d<float, metal::access::sample> t13_ [[texture(14)]]
-, metal::texture2d<float, metal::access::sample> t14_ [[texture(15)]]
-, device type_4 const& curves [[buffer(1)]]
-, device type_6 const& bands [[buffer(2)]]
+, metal::array<metal::texture2d<float, metal::access::sample>, 15> slots [[texture(1)]]
+, device type_5 const& curves [[buffer(1)]]
+, device type_7 const& bands [[buffer(2)]]
 , constant _mslBufferSizes& _buffer_sizes [[buffer(0)]]
 ) {
     const Varyings v = { position, varyings_1.pos_1, varyings_1.rect, varyings_1.radii_3, varyings_1.clip, varyings_1.clip_radii, varyings_1.uv_1, varyings_1.color0_, varyings_1.color1_, varyings_1.params, varyings_1.kinds, varyings_1.extra, varyings_1.device_, varyings_1.outer_1, varyings_1.radii_y_1, varyings_1.clip_radii_y };
@@ -1664,7 +1520,7 @@ fragment fsOutput fs(
     metal::float2 p_17 = pos_2 - (v.rect.xy + half_size_7);
     uint kind_1 = v.kinds.x;
     if (kind_1 == 2u) {
-        metal::float4 _e33 = sample_slot(v.kinds.z, uv_1, uv_dx, uv_dy, smp, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
+        metal::float4 _e33 = sample_slot(v.kinds.z, uv_1, uv_dx, uv_dy, smp, slots);
         a = _e33.x;
         float sharpen = v.params.z;
         if (sharpen > 1.0) {
@@ -1695,15 +1551,15 @@ fragment fsOutput fs(
                 color = _e116 * v.color0_.w;
             } else {
                 if (kind_1 == 5u) {
-                    metal::float2 _e124 = slot_size(v.kinds.z, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
+                    metal::float2 _e124 = slot_size(v.kinds.z, slots);
                     metal::float2 half_texel = metal::float2(0.5) / _e124;
                     metal::float2 inside = metal::clamp(uv_1, v.uv.xy + half_texel, v.uv.zw - half_texel);
-                    metal::float4 _e137 = sample_slot(v.kinds.z, inside, uv_dx, uv_dy, smp, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
+                    metal::float4 _e137 = sample_slot(v.kinds.z, inside, uv_dx, uv_dy, smp, slots);
                     color = _e137 * v.color0_.w;
                 } else {
                     if (kind_1 == 6u) {
-                        metal::float2 _e145 = slot_size(v.kinds.z, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
-                        metal::float4 _e151 = sample_slot(v.kinds.z, uv_1 / _e145, uv_dx / _e145, uv_dy / _e145, smp, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
+                        metal::float2 _e145 = slot_size(v.kinds.z, slots);
+                        metal::float4 _e151 = sample_slot(v.kinds.z, uv_1 / _e145, uv_dx / _e145, uv_dy / _e145, smp, slots);
                         color = _e151;
                     } else {
                         if (kind_1 == 1u) {
@@ -1769,10 +1625,10 @@ fragment fsOutput fs(
                                         metal::float2 lo_4 = metal::select(metal::min(v.uv.xy, v.uv.zw), metal::float2(0.0), repeat);
                                         metal::float2 hi_2 = metal::select(metal::max(v.uv.xy, v.uv.zw), metal::float2(1.0), repeat);
                                         metal::float2 tiled = metal::select(uv_1, metal::fract(uv_1), repeat);
-                                        metal::float2 _e359 = slot_size(v.kinds.z, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
+                                        metal::float2 _e359 = slot_size(v.kinds.z, slots);
                                         metal::float2 half_texel_1 = metal::float2(0.5) / _e359;
                                         metal::float2 inside_1 = metal::clamp(tiled, metal::max(lo_4, metal::float2(0.0)) + half_texel_1, metal::min(hi_2, metal::float2(1.0)) - half_texel_1);
-                                        metal::float4 _e374 = sample_slot(v.kinds.z, inside_1, uv_dx, uv_dy, smp, t0_, t1_2, t2_2, t3_, t4_, t5_, t6_, t7_, t8_, t9_, t10_, t11_, t12_, t13_, t14_);
+                                        metal::float4 _e374 = sample_slot(v.kinds.z, inside_1, uv_dx, uv_dy, smp, slots);
                                         fill = _e374;
                                         metal::float2 px = metal::float2(metal::length(metal::float2(uv_dx.x, uv_dy.x)), metal::length(metal::float2(uv_dx.y, uv_dy.y)));
                                         metal::float2 in_lo = metal::select(metal::float2(1.0), metal::clamp((uv_1 / px) + metal::float2(0.5), metal::float2(0.0), metal::float2(1.0)), lo_4 < metal::float2(0.0));

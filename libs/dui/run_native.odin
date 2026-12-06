@@ -157,6 +157,9 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 
 	event: sdl.Event
 	for !host.quit {
+		loop_start := sdl.GetTicksNS()
+		waited: u64
+		defer script_discount(host, loop_start, waited)
 		frame_pool()
 		timeout: i32 = -1
 		if host.out.rerun {
@@ -197,7 +200,11 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 				got_event = sdl.PollEvent(&event)
 				if !got_event do script_skip(host, skip)
 			} else {
+				wait_start := sdl.GetTicksNS()
 				got_event = sdl.WaitEventTimeout(&event, timeout)
+				waited = sdl.GetTicksNS() - wait_start
+				// Waking late is load too.
+				if timeout >= 0 do waited = min(waited, u64(timeout) * NS_PER_MS)
 			}
 		} else {
 			got_event = sdl.WaitEventTimeout(&event, timeout)

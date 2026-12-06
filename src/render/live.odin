@@ -515,9 +515,7 @@ lives_update :: proc() {
 
 		staging_ms: f64 = 0
 		gpu := host.gpu
-		direct_busy := gpu.direct_map == nil && gpu.direct_pending
-		direct_full := bytes > gpu.direct_cap - gpu.direct_used
-		if direct_busy || direct_full {
+		if dui.buffer_write_staged(gpu, bytes) {
 			staged_bytes := len(gpu.staging)
 			staging_ms =
 				dui.sched_stage_ms(sched, staged_bytes + bytes) -

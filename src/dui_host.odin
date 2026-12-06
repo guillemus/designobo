@@ -146,8 +146,7 @@ dui_draw_host :: proc(renderer: ^dui.Renderer, rect_px: dui.Rect, density: f32, 
 
 // Between drawing and presenting: the frame goes to a recording and a shot.
 dui_rendered :: proc(_: ^dui.UI, renderer: ^dui.Renderer, _: rawptr) {
-	frame := renderer.textures[renderer.main.texture].texture
-	render.video_blit(renderer.command_buffer, frame, dui_frame_size())
+	render.video_blit(renderer, renderer.main.texture, dui_frame_size())
 	if render.host.capture {
 		render.host.capture = !dui.texture_read_later(
 			renderer,

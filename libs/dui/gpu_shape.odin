@@ -20,7 +20,7 @@ import unibreak "libs/unibreak"
 BF_SOFT :: 1
 BF_GRAPHEME :: 2
 
-SHAPE_POOL_MAX :: 600_000
+SHAPE_POOL_MAX :: 200_000
 SHAPE_SCRATCH_MAX :: 1 << 20
 
 Shaper :: struct {

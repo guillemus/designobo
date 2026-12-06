@@ -129,20 +129,18 @@ gpu_init :: proc(w, h: i32, hidden: bool, pixel_ratio: f32 = 0) -> ^sdl.Window {
 	}
 
 	bundled_fonts := FONTS
-	if !render.host_open(bundled_fonts[:]) do die("SDL_CreateGPUDevice")
+	if !render.host_open(bundled_fonts[:]) do die("opening the GPU device")
 	render.host.font_resolve = render.families_resolve
 
 	window: ^sdl.Window
 	if !hidden {
-		device := render.host.gpu.device
 		window = sdl.CreateWindow("Motion", w, h, {.HIGH_PIXEL_DENSITY, .RESIZABLE})
 		if window == nil {
 			die("SDL_CreateWindow")
 		}
-		if !sdl.ClaimWindowForGPUDevice(device, window) {
-			die("SDL_ClaimWindowForGPUDevice")
+		if !render.gpu_show(window) {
+			die("showing frames in the window")
 		}
-		_ = sdl.SetGPUSwapchainParameters(device, window, .SDR, .VSYNC)
 	}
 	density := pixel_ratio
 	if density <= 0 {

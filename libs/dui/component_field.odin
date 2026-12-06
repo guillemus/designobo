@@ -8,6 +8,8 @@ import "core:unicode/utf8"
 
 UNDO_LIMIT :: 200
 UNDO_MERGE_TIME :: 1.0
+// A field lays its text out as one line, so a pasted dump would hang it; Qt's QLineEdit caps it alike.
+FIELD_MAX_LEN :: 32767
 CARET_BLINK :: 0.53
 EDIT_STATE_TAG :: 0xed17
 SELECTION_STATE_TAG :: 0x5e1
@@ -18,6 +20,8 @@ Field :: struct {
 	width:            Size,
 	disabled:         bool,
 	read_only:        bool,
+	// In UTF-16 units, as HTML's maxlength. 0 is FIELD_MAX_LEN in a field and none in a text area;
+	// -1 is none.
 	max_len:          int,
 	autofocus:        bool,
 	rows:             int,
@@ -103,6 +107,7 @@ Edit_State :: struct {
 	last_time:   f64,
 	last_head:   int,
 	blink:       f64,
+	blink_sel:   [2]int,
 	drag_mode:   int,
 	drag_a:      int,
 	drag_b:      int,
@@ -312,6 +317,15 @@ push_undo :: proc(edit: ^Edit_Ctx, kind: Edit_Kind) {
 @(private)
 ec_replace :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string, kind: Edit_Kind) {
 	if edit.read_only do return
+
+	// A UTF-16 unit takes at most 3 UTF-8 bytes, so a paste far past max_len is cut before cleaning
+	// walks all of it.
+	insert := insert
+	if edit.max_len > 0 && len(insert) > 3 * edit.max_len + 3 {
+		cut := 3 * edit.max_len + 3
+		for cut > 0 && insert[cut] & 0xc0 == 0x80 do cut -= 1
+		insert = insert[:cut]
+	}
 
 	text := clean_text(insert, edit.ui.temp)
 	if !edit.multiline && strings.contains_rune(text, '\n') {
@@ -2132,6 +2146,9 @@ field_core :: proc(
 	if edit_state.smart != 0 do smart = edit_state.smart > 0
 	smart &&= !password
 
+	max_len := options.max_len
+	if max_len == 0 && !multiline do max_len = FIELD_MAX_LEN
+
 	edit := Edit_Ctx {
 		ui         = ui,
 		state      = edit_state,
@@ -2139,7 +2156,7 @@ field_core :: proc(
 		style      = style,
 		wrap_w     = max(1, inner_w),
 		multiline  = multiline,
-		max_len    = options.max_len,
+		max_len    = max_len,
 		read_only  = options.read_only || options.disabled,
 		password   = password,
 		align      = align,
@@ -2860,6 +2877,13 @@ field_core :: proc(
 			redo      = len(edit_state.redo) > 0,
 			typing    = edit_state.last_kind == .Insert || edit_state.last_kind == .Delete,
 		}
+	}
+
+	// Any caret move restarts the blink with the caret shown, whatever moved it.
+	shown_sel := [2]int{edit_state.anchor, edit_state.head}
+	if shown_sel != edit_state.blink_sel {
+		edit_state.blink_sel = shown_sel
+		edit_state.blink = ui.time
 	}
 
 	caret_on := false

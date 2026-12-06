@@ -157,7 +157,18 @@ menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
 resync_modifiers :: proc(window: ^AK.Window) {
 	empty := ns_str("")
 	flags := AK.Event.modifierFlagsStatic()
-	event := AK.Event.keyEventWithType(.FlagsChanged, {}, flags, 0, window->windowNumber(), nil, empty, empty, false, 0)
+	event := AK.Event.keyEventWithType(
+		.FlagsChanged,
+		{},
+		flags,
+		0,
+		window->windowNumber(),
+		nil,
+		empty,
+		empty,
+		false,
+		0,
+	)
 	if event != nil do AK.Application_sharedApplication()->postEvent(event, true)
 }
 

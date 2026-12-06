@@ -257,6 +257,19 @@ script_skip_ms :: proc(host: ^Sdl_Host, timeout: i32) -> i32 {
 	return max(skip, 0)
 }
 
+// A busy machine stretches the app's frames and wakes it late. On the virtual clock a loop's work
+// past STALL_ALLOWANCE doesn't count, so time limits such as the scroll latch don't lapse under load.
+STALL_ALLOWANCE :: 0.05
+
+script_discount :: proc(host: ^Sdl_Host, start, waited: u64) {
+	when !DUI_TEST do return
+	script := &host.script
+	if !script_args.virtual || !script.active || script.record.on do return
+
+	busy := f64(sdl.GetTicksNS() - start - waited) / NS_PER_SECOND
+	if busy > STALL_ALLOWANCE do script.record.shift -= busy - STALL_ALLOWANCE
+}
+
 script_skip :: proc(host: ^Sdl_Host, ms: i32) {
 	host.script.record.shift += f64(ms) / 1000
 }

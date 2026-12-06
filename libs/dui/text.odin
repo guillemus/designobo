@@ -72,11 +72,15 @@ fallback_shape :: proc(size: f32, text: string, out: ^Shaped, rtl := false) {
 
 @(private)
 evict_shapes :: proc(ui: ^UI) {
-	if len(ui.shapes) < SHAPE_CACHE_LIMIT || ui.frame % SHAPE_EVICT_EVERY != 0 do return
+	// Text that changes every frame, like a ticking number, fills the cache with shapes used once:
+	// past 4 times the limit, everything not drawn in the last few frames goes.
+	flooded := len(ui.shapes) >= 4 * SHAPE_CACHE_LIMIT
+	if !flooded && (len(ui.shapes) < SHAPE_CACHE_LIMIT || ui.frame % SHAPE_EVICT_EVERY != 0) do return
 
+	max_age := u64(2) if flooded else SHAPE_MAX_AGE
 	dead_keys := make([dynamic]u64, 0, 64, ui.temp)
 	for key, entry in ui.shapes {
-		if entry.frame + SHAPE_MAX_AGE < ui.frame {
+		if entry.frame + max_age < ui.frame {
 			append(&dead_keys, key)
 		}
 	}

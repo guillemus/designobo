@@ -20,9 +20,9 @@ QUAD_PAD :: 1
 
 renderer_init :: proc(
 	renderer: ^Renderer,
-	device: ^sdl.GPUDevice,
+	device: Native_Device,
 	window: ^sdl.Window,
-	format: sdl.GPUTextureFormat,
+	format: Native_Format,
 	density: f32,
 ) -> bool {
 	renderer.density = density
@@ -155,7 +155,9 @@ gpu_draw_host :: proc(renderer: ^Renderer, command: Command) {
 	if renderer.draw_host == nil do return
 
 	flush(renderer)
+	pool := gpu_app_begin()
 	renderer.draw_host(renderer, scale_rect(command.rect, renderer.density), renderer.density, command.user)
+	gpu_app_end(pool)
 }
 
 @(private)

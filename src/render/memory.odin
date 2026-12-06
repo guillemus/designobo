@@ -2,6 +2,7 @@ package renderer
 
 import "app:prof"
 import "core:mem/virtual"
+import "libs:dui"
 
 Mem_Line :: struct {
 	area:  string,
@@ -54,18 +55,11 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"gpu", "render target", texture_bytes(host.own_target), 1})
 	seen[host.own_target] = true
 	append(out, Mem_Line{"gpu", "scene instances", host.scene.capacity, 1})
-	append(out, Mem_Line{"gpu", "pass instances", gpu.instances_cap, 1})
+	instance_bytes, upload_bytes := dui.stream_buffer_bytes(gpu)
+	append(out, Mem_Line{"gpu", "pass instances", instance_bytes, 1})
 	storage_bytes := host.storage[0].capacity + host.storage[1].capacity
 	append(out, Mem_Line{"gpu", "curve storage", storage_bytes, 2})
-	append(out, Mem_Line{"gpu", "upload transfer", gpu.transfer_cap, 1})
-
-	direct_bytes := 0
-	direct_count := 0
-	if gpu.direct != nil {
-		direct_bytes = gpu.direct_cap
-		direct_count = 1
-	}
-	append(out, Mem_Line{"gpu", "direct upload transfer", direct_bytes, direct_count})
+	append(out, Mem_Line{"gpu", "upload buffers", upload_bytes, 1})
 
 	live_bytes, live_entries := live_memory()
 	append(out, Mem_Line{"gpu", "live screen instances", live_bytes, live_entries})

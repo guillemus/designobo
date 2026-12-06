@@ -61,6 +61,23 @@ Camera :: struct {
 
 CAMERA_NONE :: Camera{1, {0, 0}}
 
+// The GPU objects apps doing their own GPU work get (region_gpu, draw_host): Metal's on macOS
+// (cast them to vendor:darwin/Metal types), SDL_GPU's elsewhere.
+when ODIN_OS == .Darwin {
+	Native_Device :: ^Mtl_Device
+	Native_Command_Buffer :: ^Mtl_Command_Buffer
+	Native_Texture :: ^Mtl_Texture
+	Native_Format :: Mtl_Pixel_Format
+	Native_Buffer :: ^Mtl_Buffer
+} else {
+	Native_Device :: ^sdl.GPUDevice
+	Native_Command_Buffer :: ^sdl.GPUCommandBuffer
+	Native_Texture :: ^sdl.GPUTexture
+	Native_Format :: sdl.GPUTextureFormat
+	Native_Buffer :: ^sdl.GPUBuffer
+}
+
+
 // The renderer of the window the UI draws in; nil outside the native host.
 renderer_of :: proc(ui: ^UI) -> ^Renderer {
 	if ui.host.shape == shape_tramp do return window_renderer(&(^Sdl_Host)(ui.host.user).win)
@@ -76,10 +93,10 @@ Draw_Target :: struct {
 	size:           [2]u32,
 	clip:           [4]f32,
 	density:        f32,
-	device:         ^sdl.GPUDevice,
-	command_buffer: ^sdl.GPUCommandBuffer,
-	gpu_texture:    ^sdl.GPUTexture,
-	format:         sdl.GPUTextureFormat,
+	device:         Native_Device,
+	command_buffer: Native_Command_Buffer,
+	gpu_texture:    Native_Texture,
+	format:         Native_Format,
 	generation:     u32,
 }
 
@@ -288,7 +305,7 @@ push_glyphs :: proc(renderer: ^Renderer, glyphs: []Shaped_Glyph, pen: [2]f32, em
 
 // A buffer the shader reads glyph curves or bands from.
 Storage :: struct {
-	buffer:   ^sdl.GPUBuffer,
+	buffer:   Native_Buffer,
 	capacity: int,
 }
 
@@ -308,7 +325,7 @@ storage_upload :: proc(renderer: ^Renderer, storage: ^Storage, offset: int, data
 }
 
 storage_destroy :: proc(renderer: ^Renderer, storage: ^Storage) {
-	if storage.buffer != nil do append(&renderer.doomed_buffers, storage.buffer)
+	storage_free(renderer, storage)
 	storage^ = {}
 }
 
@@ -346,11 +363,7 @@ pass_open_on :: proc(
 	}
 	if !gpu_pass_begin(renderer, target_ptr, instances, size, camera_words(camera), own, replace) do return false
 
-	if buffer != nil && buffer.handle != 0 && int(buffer.handle) < len(renderer.buffers) {
-		renderer.pass_info.vertex = renderer.buffers[buffer.handle]
-		renderer.pass_info.offset = 0
-		pass_bind(renderer, renderer.pass_info)
-	}
+	if buffer != nil do gpu_pass_use_buffer(renderer, buffer.handle)
 	return true
 }
 
@@ -451,6 +464,12 @@ buffer_write :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer, instances: []Inst
 		raw_data(instances),
 		len(instances) * size_of(Instance),
 	)
+}
+
+// Whether buffer_write of bytes now costs a copy through the staging memory sched_stage_ms
+// prices, beside the write itself.
+buffer_write_staged :: proc(renderer: ^Renderer, bytes: int) -> bool {
+	return renderer.device != nil && gpu_buffer_write_staged(renderer, bytes)
 }
 
 // Whether what the buffer draws from is still there: no texture replaced, no atlas page reused.
@@ -580,13 +599,7 @@ unscale_rect :: proc(rect: Rect, density: f32) -> Rect {
 // draw_batch into targets and read them back. SDL's video must be initialised (on the main
 // thread); without a device only fonts and shaping work, and it returns false.
 offscreen_init :: proc(renderer: ^Renderer, density: f32 = 1) -> (gpu: bool) {
-	device := sdl.CreateGPUDevice(SHADER_FORMAT, false, nil)
-	if device != nil {
-		if renderer_init(renderer, device, nil, .R8G8B8A8_UNORM, density) do return true
-
-		renderer_destroy(renderer)
-		sdl.DestroyGPUDevice(device)
-	}
+	if gpu_offscreen_open(renderer, density) do return true
 
 	renderer^ = {}
 	renderer.density = density
@@ -618,13 +631,31 @@ offscreen_submit :: proc(renderer: ^Renderer) {
 	if renderer.device == nil do return
 
 	text_upload(renderer)
-	command_buffer := ensure_cmd(renderer)
-	flush_uploads(renderer)
-	renderer.command_buffer = nil
-	if command_buffer != nil {
-		renderer.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
-	}
-	release_doomed(renderer)
+	gpu_submit(renderer)
+}
+
+// Shows an offscreen renderer's frames in window, which has no UI of dui's: offscreen_present puts
+// a target in it. False when the window can't take them.
+offscreen_show :: proc(renderer: ^Renderer, window: ^sdl.Window) -> bool {
+	if renderer.device == nil do return false
+
+	return gpu_offscreen_show(renderer, window)
+}
+
+// offscreen_submit that also shows target's top left in the window offscreen_show gave, waiting
+// for the display's refresh.
+offscreen_present :: proc(renderer: ^Renderer, target: Texture) {
+	if renderer.device == nil do return
+
+	text_upload(renderer)
+	gpu_offscreen_present(renderer, target)
+}
+
+// Bytes of the buffers batches' instances and uploads go through (renderer_trim gives them back).
+stream_buffer_bytes :: proc(renderer: ^Renderer) -> (instances, uploads: int) {
+	if renderer.device == nil do return 0, 0
+
+	return gpu_stream_bytes(renderer)
 }
 
 // Gives back the buffers uploads and batches go through, which a heavy frame grew; they grow
@@ -634,9 +665,7 @@ renderer_trim :: proc(renderer: ^Renderer) {
 }
 
 offscreen_destroy :: proc(renderer: ^Renderer) {
-	device := renderer.device
-	renderer_destroy(renderer)
-	if device != nil do sdl.DestroyGPUDevice(device)
+	gpu_offscreen_close(renderer)
 	renderer^ = {}
 }
 

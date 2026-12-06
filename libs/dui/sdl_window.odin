@@ -46,7 +46,7 @@ Window :: struct {
 	native_cursors:  [Cursor]rawptr,
 	hit_test:        bool,
 	// The device and renderer of window_gpu_open (sdl_window_gpu.odin).
-	gpu_device:      ^sdl.GPUDevice,
+	gpu_device:      Native_Device,
 	gpu:             Renderer,
 	gpu_setup:       Gpu_Setup,
 	gpu_user:        rawptr,

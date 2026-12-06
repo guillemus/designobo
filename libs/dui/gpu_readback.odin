@@ -1,8 +1,6 @@
 #+build !js
 package dui
 
-import sdl "libs/sdl3"
-
 // Gets a texture_read_later's pixels, straight RGBA in the temp allocator; nil when the read
 // failed or the device went away.
 Readback_Proc :: proc(pixels: []u8, w, h: int, user: rawptr)
@@ -17,7 +15,7 @@ Readback_State :: enum u8 {
 
 @(private)
 Readback :: struct {
-	buffer: ^sdl.GPUTransferBuffer,
+	buffer: Readback_Buffer,
 	w, h:   u32,
 	bgra:   bool,
 	state:  Readback_State,
@@ -25,10 +23,17 @@ Readback :: struct {
 	user:   rawptr,
 }
 
-// texture_read without the wait: copies the texture as it stands now (after the passes recorded
-// so far) and calls done once the GPU is through, at the start of a later frame or in
-// texture_read_poll. Not inside dui's own pass, e.g. from a draw_host callback, prepare or the UI.
-texture_read_later :: proc(renderer: ^Renderer, texture: Texture, done: Readback_Proc, user: rawptr = nil) -> bool {
+// texture_read without the wait: copies the texture, or its `rect` (x, y, w, h) when given, as it
+// stands now (after the passes recorded so far) and calls done once the GPU is through, at the
+// start of a later frame or in texture_read_poll. Not inside dui's own pass, e.g. from a draw_host
+// callback, prepare or the UI.
+texture_read_later :: proc(
+	renderer: ^Renderer,
+	texture: Texture,
+	done: Readback_Proc,
+	user: rawptr = nil,
+	rect := [4]int{},
+) -> bool {
 	if renderer.device == nil || renderer.pass != nil || done == nil do return false
 
 	text_upload(renderer)
@@ -36,8 +41,10 @@ texture_read_later :: proc(renderer: ^Renderer, texture: Texture, done: Readback
 		done = done,
 		user = user,
 	}
-	if !gpu_download(renderer, texture, max(u32), max(u32), &readback) {
-		if readback.buffer != nil do sdl.ReleaseGPUTransferBuffer(renderer.device, readback.buffer)
+	region := [4]u32{0, 0, max(u32), max(u32)}
+	if rect[2] > 0 && rect[3] > 0 do region = {u32(max(rect.x, 0)), u32(max(rect.y, 0)), u32(rect[2]), u32(rect[3])}
+	if !gpu_download(renderer, texture, region, &readback) {
+		gpu_readback_free(renderer, readback.buffer)
 		return false
 	}
 	append(&renderer.readbacks, readback)
@@ -48,16 +55,12 @@ texture_read_later :: proc(renderer: ^Renderer, texture: Texture, done: Readback
 // begins; an offscreen one sends its recorded reads to the GPU here. wait: until all are done.
 texture_read_poll :: proc(renderer: ^Renderer, wait := false) {
 	if renderer.window == nil && renderer.pass == nil && readbacks_count(renderer, .Recorded) > 0 {
-		command_buffer := ensure_cmd(renderer)
-		renderer.command_buffer = nil
-		if command_buffer != nil {
-			_ = readbacks_submitted(renderer, sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer))
-		}
+		_ = readbacks_submitted(renderer, gpu_submit_fenced(renderer))
 	}
 
 	if renderer.readback_fence != nil {
-		if wait do _ = sdl.WaitForGPUFences(renderer.device, true, &renderer.readback_fence, 1)
-		if wait || sdl.QueryGPUFence(renderer.device, renderer.readback_fence) do readbacks_fence_done(renderer)
+		if wait do gpu_fence_wait(renderer, renderer.readback_fence)
+		if wait || gpu_fence_done(renderer, renderer.readback_fence) do readbacks_fence_done(renderer)
 	}
 
 	ready := make([dynamic]Readback, 0, len(renderer.readbacks), context.temp_allocator)
@@ -74,7 +77,7 @@ texture_read_poll :: proc(renderer: ^Renderer, wait := false) {
 	for readback in ready {
 		pixels: []u8
 		if readback.state == .Ready do pixels, _ = download_pixels(renderer, readback)
-		sdl.ReleaseGPUTransferBuffer(renderer.device, readback.buffer)
+		gpu_readback_free(renderer, readback.buffer)
 		readback.done(pixels, int(readback.w), int(readback.h), readback.user)
 	}
 }
@@ -97,7 +100,7 @@ readbacks_mark :: proc(renderer: ^Renderer, from, to: Readback_State) {
 
 @(private)
 readbacks_fence_done :: proc(renderer: ^Renderer) {
-	sdl.ReleaseGPUFence(renderer.device, renderer.readback_fence)
+	gpu_fence_release(renderer, renderer.readback_fence)
 	renderer.readback_fence = nil
 	readbacks_mark(renderer, .Submitted, .Ready)
 }
@@ -105,7 +108,7 @@ readbacks_fence_done :: proc(renderer: ^Renderer) {
 // The frame's command buffer went to the GPU with fence. Returns whether the reads took the
 // fence; else it is the caller's. One fence is in flight at a time.
 @(private)
-readbacks_submitted :: proc(renderer: ^Renderer, fence: ^sdl.GPUFence) -> bool {
+readbacks_submitted :: proc(renderer: ^Renderer, fence: Gpu_Fence) -> bool {
 	if readbacks_count(renderer, .Recorded) == 0 do return false
 
 	if fence == nil {
@@ -113,7 +116,7 @@ readbacks_submitted :: proc(renderer: ^Renderer, fence: ^sdl.GPUFence) -> bool {
 		return true
 	}
 	if renderer.readback_fence != nil {
-		_ = sdl.WaitForGPUFences(renderer.device, true, &renderer.readback_fence, 1)
+		gpu_fence_wait(renderer, renderer.readback_fence)
 		readbacks_fence_done(renderer)
 	}
 	readbacks_mark(renderer, .Recorded, .Submitted)
@@ -127,14 +130,10 @@ readbacks_finish :: proc(renderer: ^Renderer) {
 	if len(renderer.readbacks) == 0 do return
 
 	if !renderer.lost && readbacks_count(renderer, .Recorded) > 0 {
-		command_buffer := ensure_cmd(renderer)
-		renderer.command_buffer = nil
-		fence: ^sdl.GPUFence
-		if command_buffer != nil do fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
-		_ = readbacks_submitted(renderer, fence)
+		_ = readbacks_submitted(renderer, gpu_submit_fenced(renderer))
 	}
 	if renderer.readback_fence != nil {
-		if !renderer.lost do _ = sdl.WaitForGPUFences(renderer.device, true, &renderer.readback_fence, 1)
+		if !renderer.lost do gpu_fence_wait(renderer, renderer.readback_fence)
 		readbacks_fence_done(renderer)
 	}
 	if renderer.lost {

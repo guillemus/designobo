@@ -3,7 +3,6 @@
 package dui
 
 import "core:math"
-import sdl "libs/sdl3"
 
 text_init :: proc(renderer: ^Renderer) -> bool {
 	if !fonts_init(&renderer.fonts) do return false
@@ -47,28 +46,6 @@ set_density :: proc(renderer: ^Renderer, density: f32) {
 	renderer.density = density
 	atlas_reset(renderer, &renderer.atlas)
 	atlas_reset(renderer, &renderer.emoji)
-}
-
-gpu_storage_upload :: proc(
-	renderer: ^Renderer,
-	storage: ^Storage,
-	offset: int,
-	data: rawptr,
-	size: int,
-	capacity: int,
-) {
-	if storage.buffer == nil || storage.capacity < capacity {
-		if storage.buffer != nil {
-			append(&renderer.doomed_buffers, storage.buffer)
-		}
-
-		aligned_size := u32((capacity + 3) / 4 * 4)
-		storage.buffer = sdl.CreateGPUBuffer(renderer.device, {usage = {.GRAPHICS_STORAGE_READ}, size = aligned_size})
-		storage.capacity = capacity
-	}
-
-	bytes := ([^]u8)(data)[:size]
-	stage_buffer(renderer, storage.buffer, u32(offset), bytes, offset == 0)
 }
 
 @(private)

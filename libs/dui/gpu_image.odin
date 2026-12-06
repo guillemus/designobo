@@ -57,33 +57,7 @@ renderer_image_release :: proc(user: rawptr, texture: u32) {
 }
 
 renderer_image_upload :: proc(user: rawptr, decoded: ^Decoded) -> u32 {
-	renderer := (^Renderer)(user)
-	texture_info := sdl.GPUTextureCreateInfo {
-		type                 = .D2,
-		format               = .R8G8B8A8_UNORM,
-		usage                = {.SAMPLER},
-		width                = u32(decoded.w),
-		height               = u32(decoded.h),
-		layer_count_or_depth = 1,
-		num_levels           = u32(decoded.levels),
-	}
-	texture := sdl.CreateGPUTexture(renderer.device, texture_info)
-	if texture == nil do return 0
-	if renderer.oom {
-		sdl.ReleaseGPUTexture(renderer.device, texture)
-		return 0
-	}
-
-	level_start := 0
-	for level in 0 ..< u32(decoded.levels) {
-		level_w := max(u32(decoded.w) >> level, 1)
-		level_h := max(u32(decoded.h) >> level, 1)
-		level_bytes := int(level_w * level_h * 4)
-		stage_texture(renderer, texture, 0, 0, level_w, level_h, decoded.pixels[level_start:][:level_bytes], level)
-		level_start += level_bytes
-	}
-
-	return new_handle(renderer, {texture, u32(decoded.w), u32(decoded.h), TEX_RGBA8})
+	return gpu_create_image((^Renderer)(user), decoded)
 }
 
 @(private)

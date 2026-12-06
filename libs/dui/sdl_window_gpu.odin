@@ -104,25 +104,9 @@ window_repaint :: proc(win: ^Window) {
 
 @(private)
 window_gpu_create :: proc(win: ^Window) -> bool {
-	win.gpu_device = sdl.CreateGPUDevice(SHADER_FORMAT, false, nil)
-	if win.gpu_device == nil {
-		fmt.eprintln("SDL_CreateGPUDevice:", sdl.GetError())
-		return false
-	}
-	if !sdl.ClaimWindowForGPUDevice(win.gpu_device, win.window) {
-		fmt.eprintln("SDL_ClaimWindowForGPUDevice:", sdl.GetError())
-		sdl.DestroyGPUDevice(win.gpu_device)
-		win.gpu_device = nil
-		return false
-	}
-
-	_ = sdl.SetGPUSwapchainParameters(win.gpu_device, win.window, .SDR, .VSYNC)
-	format := sdl.GetGPUSwapchainTextureFormat(win.gpu_device, win.window)
 	win.gpu.scale = win.scale
 	win.gpu.hz = win.hz
-	if !renderer_init(&win.gpu, win.gpu_device, win.window, format, window_density(win)) {
-		return false
-	}
+	if !window_device_open(win) do return false
 
 	win.gpu.images.decoder.wake = window_wake_tramp
 	win.gpu.images.decoder.wake_user = win
@@ -136,8 +120,7 @@ window_gpu_close :: proc(win: ^Window) {
 
 	renderer_destroy(&win.gpu)
 	win.gpu = {}
-	sdl.ReleaseWindowFromGPUDevice(win.gpu_device, win.window)
-	sdl.DestroyGPUDevice(win.gpu_device)
+	window_device_close(win)
 	win.gpu_device = nil
 }
 

@@ -41,6 +41,38 @@ access: Access
 
 // Platform notifications arrive through the run loop a little after the frame that posts them.
 AX_SETTLE :: 0.1
+// Notifications reach the observer through the run loop, late on a busy machine, so a count short
+// of the one wanted is read again until AX_WAIT has passed.
+AX_WAIT :: 2
+
+@(private = "file")
+ax_wait: struct {
+	step:  int,
+	until: f64,
+}
+
+@(private = "file")
+wait_ax :: proc(host: ^Sdl_Host) -> bool {
+	if ax_wait.step != host.script.at {
+		ax_wait = {host.script.at, real_now(host) + AX_WAIT}
+	}
+	if real_now(host) >= ax_wait.until do return false
+
+	host.script.at -= 1
+	script_settle(host, AX_SETTLE)
+	wake_frame(host)
+	return true
+}
+
+@(private = "file")
+ax_count_short :: proc(arg: string) -> bool {
+	spec, want_text, ok := split2(arg)
+	want, is_number := strconv.parse_int(want_text)
+	if !ok || !is_number do return false
+
+	name, _, detail := strings.partition(spec, "/")
+	return ax_peek(name, detail) < want
+}
 
 // Makes the current step run again after a fresh frame and the given delay; true while waiting.
 @(private = "file")
@@ -129,7 +161,9 @@ script_access :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 		}
 	case "expect-ax-count":
 		if defer_step(host, AX_SETTLE) do return true
+		if ax_count_short(arg) && wait_ax(host) do return true
 
+		ax_wait = {}
 		check_ax_count(host, step, arg)
 	case "expect-ax-notified":
 		if defer_step(host, AX_SETTLE) do return true

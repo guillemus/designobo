@@ -3,10 +3,10 @@ package renderer
 import "app:prof"
 import "base:runtime"
 import "core:strings"
-import sdl "libs:dui/libs/sdl3"
+import "libs:dui"
 
-TINT_SLOTS :: 3
-TINT_SLOT_BYTES :: 1 << 20
+// Bytes of picture pages being read back at once.
+TINT_READ_BYTES :: 3 << 20
 
 Tint :: struct {
 	key:     string,
@@ -22,21 +22,13 @@ Tint_Ask :: struct {
 	page:    i32,
 	x, y:    i32,
 	w, h:    i32,
-	offset:  u32,
-}
-
-@(private = "file")
-Tint_Slot :: struct {
-	buffer: ^sdl.GPUTransferBuffer,
-	fence:  ^sdl.GPUFence,
-	asks:   [dynamic]Tint_Ask,
 }
 
 @(private = "file")
 Tints :: struct {
-	asks:  [dynamic]Tint_Ask,
-	slots: [TINT_SLOTS]Tint_Slot,
-	done:  [dynamic]Tint,
+	asks:    [dynamic]Tint_Ask,
+	reading: int, // bytes
+	done:    [dynamic]Tint,
 }
 
 @(private = "file")
@@ -65,42 +57,16 @@ tint_ask :: proc(frame: ^Frame, pic: Pic) {
 	append(&tints.asks, ask)
 }
 
+// Reads back the pictures asked for, their pixels averaged once the GPU is through.
 tints_download :: proc() {
 	prof.zone("tints download")
-	tints_poll()
+	if host.gpu == nil || host.gpu.device == nil do return
 
-	if len(tints.asks) == 0 || host.gpu.device == nil {
-		return
-	}
-
-	slot: ^Tint_Slot
-	for &free_slot in tints.slots {
-		if free_slot.fence == nil && len(free_slot.asks) == 0 {
-			slot = &free_slot
-			break
-		}
-	}
-
-	if slot == nil do return
-
-	if slot.buffer == nil {
-		slot.buffer = sdl.CreateGPUTransferBuffer(
-			host.gpu.device,
-			{usage = .DOWNLOAD, size = TINT_SLOT_BYTES},
-		)
-		if slot.buffer == nil do return
-	}
-
-	command_buffer := sdl.AcquireGPUCommandBuffer(host.gpu.device)
-	copy_pass := sdl.BeginGPUCopyPass(command_buffer)
-	offset: u32 = 0
+	dui.texture_read_poll(host.gpu)
 	taken := 0
-
 	for ask in tints.asks {
-		size := u32(ask.w * ask.h * 4)
-		if offset + size > TINT_SLOT_BYTES {
-			break
-		}
+		size := int(ask.w * ask.h * 4)
+		if tints.reading > 0 && tints.reading + size > TINT_READ_BYTES do break
 
 		taken += 1
 		if !tint_pic_current(ask) {
@@ -109,37 +75,25 @@ tints_download :: proc() {
 		}
 
 		page := state.preview.tiers[.Base].pages[ask.page]
-		source := sdl.GPUTextureRegion {
-			texture = texture_of(page.texture),
-			x       = u32(ask.x),
-			y       = u32(ask.y),
-			w       = u32(ask.w),
-			h       = u32(ask.h),
-			d       = 1,
+		reading := new_clone(ask, runtime.heap_allocator())
+		rect := [4]int{int(ask.x), int(ask.y), int(ask.w), int(ask.h)}
+		if !dui.texture_read_later(host.gpu, page.texture, tint_read, reading, rect) {
+			delete(ask.key, runtime.heap_allocator())
+			free(reading, runtime.heap_allocator())
+			continue
 		}
-		destination := sdl.GPUTextureTransferInfo {
-			transfer_buffer = slot.buffer,
-			offset          = offset,
-			pixels_per_row  = u32(ask.w),
-			rows_per_layer  = u32(ask.h),
-		}
-		sdl.DownloadFromGPUTexture(copy_pass, source, destination)
-
-		placed := ask
-		placed.offset = offset
-		append(&slot.asks, placed)
-		offset += size
+		tints.reading += size
 	}
-
-	sdl.EndGPUCopyPass(copy_pass)
 	remove_range(&tints.asks, 0, taken)
+}
 
-	if len(slot.asks) == 0 {
-		_ = sdl.SubmitGPUCommandBuffer(command_buffer)
-		return
-	}
-
-	slot.fence = sdl.SubmitGPUCommandBufferAndAcquireFence(command_buffer)
+@(private = "file")
+tint_read :: proc(pixels: []u8, w, h: int, user: rawptr) {
+	ask := (^Tint_Ask)(user)
+	tints.reading -= int(ask.w * ask.h * 4)
+	if pixels != nil do tint_found(ask^, pixels)
+	delete(ask.key, runtime.heap_allocator())
+	free(ask, runtime.heap_allocator())
 }
 
 @(private = "file")
@@ -155,48 +109,21 @@ tint_pic_current :: proc(ask: Tint_Ask) -> bool {
 }
 
 @(private = "file")
-tints_poll :: proc() {
-	for &slot in tints.slots {
-		if slot.fence == nil || !sdl.QueryGPUFence(host.gpu.device, slot.fence) {
-			continue
-		}
-
-		sdl.ReleaseGPUFence(host.gpu.device, slot.fence)
-		slot.fence = nil
-
-		mapped := ([^]u8)(sdl.MapGPUTransferBuffer(host.gpu.device, slot.buffer, false))
-		for ask in slot.asks {
-			if mapped != nil {
-				pixels := mapped[ask.offset:][:ask.w * ask.h * 4]
-				tint_found(ask, pixels)
-			}
-			delete(ask.key, runtime.heap_allocator())
-		}
-
-		if mapped != nil {
-			sdl.UnmapGPUTransferBuffer(host.gpu.device, slot.buffer)
-		}
-		clear(&slot.asks)
-	}
-}
-
-@(private = "file")
 tint_found :: proc(ask: Tint_Ask, pixels: []u8) {
+	// Straight RGBA: weighted by alpha, as the picture shows it.
 	sum: [4]u64
 	for i := 0; i < len(pixels); i += 4 {
-		sum[0] += u64(pixels[i])
-		sum[1] += u64(pixels[i + 1])
-		sum[2] += u64(pixels[i + 2])
-		sum[3] += u64(pixels[i + 3])
+		alpha := u64(pixels[i + 3])
+		sum[0] += u64(pixels[i]) * alpha / 255
+		sum[1] += u64(pixels[i + 1]) * alpha / 255
+		sum[2] += u64(pixels[i + 2]) * alpha / 255
+		sum[3] += alpha
 	}
 
 	pixel_count := u64(len(pixels) / 4)
 	if pixel_count == 0 || sum[3] == 0 {
 		return
 	}
-
-	// Picture pages are dui targets, in the window's byte order.
-	if host.gpu.format == .B8G8R8A8_UNORM do sum[0], sum[2] = sum[2], sum[0]
 
 	color := Color {
 		u8(min(sum[0] * 255 / sum[3], 255)),

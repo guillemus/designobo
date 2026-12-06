@@ -282,6 +282,15 @@ note_matches :: proc(note: Note, detail: string) -> bool {
 	return strings.has_prefix(note.detail, detail) || strings.contains(note.detail, detail) || note.label == detail
 }
 
+// Counts the notifications since the last count of the same name, and keeps them.
+ax_peek :: proc(name, detail: string) -> int {
+	count := 0
+	for note in watch.notes {
+		if note.name == name && note_matches(note, detail) do count += 1
+	}
+	return count
+}
+
 // Counts the notifications since the last count of the same name, then forgets them.
 ax_take :: proc(name, detail: string) -> int {
 	count := 0

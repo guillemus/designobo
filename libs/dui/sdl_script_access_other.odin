@@ -26,6 +26,10 @@ ax_watching :: proc(name: string) -> bool {
 	return false
 }
 
+ax_peek :: proc(name, detail: string) -> int {
+	return 0
+}
+
 ax_take :: proc(name, detail: string) -> int {
 	return 0
 }

@@ -224,9 +224,11 @@ grapheme_chars :: proc(text: string) -> []A11y_Char {
 }
 
 // One run per visual line when the field gives line boxes, else per hard line in the field's box.
+// Past A11Y_LINES_MAX the value goes alone: an entry per character would take many times its size.
 @(private = "file")
 text_runs :: proc(key: ak.Node_Id, source: A11y_Node) -> []Run {
 	value := source.value
+	if len(source.lines) == 0 && len(value) > A11Y_LINES_MAX do return nil
 	runs := make([dynamic]Run, 0, max(4, len(source.lines)), context.temp_allocator)
 	if len(source.lines) > 0 {
 		for line, line_idx in source.lines {
@@ -532,9 +534,11 @@ build_node :: proc(
 			ak.tree_update_push_node(update, run.id, build_run(run))
 		}
 
-		selection_anchor := text_pos(runs, int(source.sel_start))
-		selection_focus := text_pos(runs, int(source.sel_end))
-		ak.node_set_text_selection(node, {selection_anchor, selection_focus})
+		if len(runs) > 0 {
+			selection_anchor := text_pos(runs, int(source.sel_start))
+			selection_focus := text_pos(runs, int(source.sel_end))
+			ak.node_set_text_selection(node, {selection_anchor, selection_focus})
+		}
 	}
 
 	if key == ROOT {

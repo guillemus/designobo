@@ -23,6 +23,8 @@ Sdl_Host :: struct {
 	frames:        int,
 	paints:        int,
 	paint_at:      f64,
+	// The longest frame since the script's frames:mark, in wall time, for expect-frame-ms.
+	slowest_ns:    u64,
 	app:           App_Proc,
 	data:          rawptr,
 	trace:         Trace,
@@ -547,6 +549,8 @@ skip_check :: proc(host: ^Sdl_Host, hash: u64, cursor: Cursor, wake_at: f64, pas
 }
 
 frame :: proc(host: ^Sdl_Host) {
+	frame_start := sdl.GetTicksNS()
+	defer host.slowest_ns = max(host.slowest_ns, sdl.GetTicksNS() - frame_start)
 	busy := host.config.busy != nil && host.config.busy(&host.ui, host.data)
 	window_frame_begin(&host.win, busy)
 
