@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:c"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sys/darwin"
 import CF "core:sys/darwin/CoreFoundation"
@@ -54,6 +55,10 @@ foreign metal {
 foreign iokit {
 	IOServiceMatching :: proc(name: cstring) -> rawptr ---
 	IOServiceGetMatchingService :: proc(port: u32, matching: rawptr) -> u32 ---
+	IORegistryEntryGetChildIterator :: proc(entry: u32, plane: cstring, iterator: ^u32) -> i32 ---
+	IOObjectConformsTo :: proc(object: u32, class_name: cstring) -> b32 ---
+	IOIteratorNext :: proc(iterator: u32) -> u32 ---
+	IOObjectRelease :: proc(object: u32) -> i32 ---
 	IORegistryEntryCreateCFProperty :: proc(entry: u32, key: rawptr, allocator: rawptr, options: u32) -> rawptr ---
 }
 
@@ -89,14 +94,22 @@ gpu_allocated :: proc() -> int {
 }
 
 Gpu_Stats :: struct {
-	service:  u32,
-	perf_key: rawptr,
-	keys:     [4]rawptr,
+	service:     u32,
+	perf_key:    rawptr,
+	keys:        [4]rawptr,
+	usage_key:   rawptr,
+	time_key:    rawptr,
+	creator_key: rawptr,
 }
+
+@(private = "file")
+UTF8 :: 0x08000100
+
+@(private = "file")
+SINT64 :: 4
 
 gpu_stats_open :: proc() -> Gpu_Stats {
 	stats: Gpu_Stats
-	UTF8 :: 0x08000100
 
 	matching := IOServiceMatching("IOAccelerator")
 	stats.service = IOServiceGetMatchingService(0, matching)
@@ -107,8 +120,87 @@ gpu_stats_open :: proc() -> Gpu_Stats {
 		cf_string("Tiler Utilization %", UTF8),
 		cf_string("In use system memory", UTF8),
 	}
+	stats.usage_key = cf_string("AppUsage", UTF8)
+	stats.time_key = cf_string("accumulatedGPUTime", UTF8)
+	stats.creator_key = cf_string("IOUserClientCreator", UTF8)
 
 	return stats
+}
+
+Gpu_Client :: struct {
+	pid:    i32,
+	gpu_ns: u64,
+}
+
+// The GPU time each process has used so far, from the Apple GPU driver's per-client counters
+// (what Activity Monitor's GPU column reads). Only processes that used the GPU are listed;
+// none on a Mac without an Apple GPU.
+gpu_clients :: proc(stats: ^Gpu_Stats, out: []Gpu_Client, names: ^map[i32]string) -> int {
+	iterator: u32
+	if stats.service == 0 do return 0
+	if IORegistryEntryGetChildIterator(stats.service, "IOService", &iterator) != 0 do return 0
+	defer IOObjectRelease(iterator)
+
+	found := 0
+	for client := IOIteratorNext(iterator); client != 0; client = IOIteratorNext(iterator) {
+		defer IOObjectRelease(client)
+		if !IOObjectConformsTo(client, "AGXDeviceUserClient") do continue
+
+		usage := IORegistryEntryCreateCFProperty(client, stats.usage_key, nil, 0)
+		if usage == nil do continue
+		defer CFRelease(usage)
+
+		gpu_ns: u64
+		for i in 0 ..< CF.ArrayGetCount(CF.ArrayRef(usage)) {
+			value: i64
+			number := CFDictionaryGetValue(
+				CF.ArrayGetValueAtIndex(CF.ArrayRef(usage), i),
+				stats.time_key,
+			)
+			if number != nil && CFNumberGetValue(number, SINT64, &value) {
+				gpu_ns += u64(value)
+			}
+		}
+		if gpu_ns == 0 do continue
+
+		creator := IORegistryEntryCreateCFProperty(client, stats.creator_key, nil, 0)
+		if creator == nil do continue
+		defer CFRelease(creator)
+
+		// "pid 596, WindowServer"
+		buffer: [128]u8
+		text_ok := CF.StringGetCString(
+			CF.StringRef(creator),
+			cstring(raw_data(buffer[:])),
+			len(buffer),
+			CF.StringEncoding(UTF8),
+		)
+		if !text_ok do continue
+		text := string(cstring(raw_data(buffer[:])))
+		text = strings.trim_prefix(text, "pid ")
+		comma := strings.index_byte(text, ',')
+		if comma < 0 do continue
+		pid, pid_ok := strconv.parse_int(text[:comma])
+		if !pid_ok do continue
+
+		merged := false
+		for &seen in out[:found] {
+			if seen.pid == i32(pid) {
+				seen.gpu_ns += gpu_ns
+				merged = true
+			}
+		}
+		if merged do continue
+		if found == len(out) do continue
+
+		out[found] = {i32(pid), gpu_ns}
+		found += 1
+		if i32(pid) not_in names {
+			names[i32(pid)] = strings.clone(strings.trim_space(text[comma + 1:]))
+		}
+	}
+
+	return found
 }
 
 gpu_stats_read :: proc(stats: ^Gpu_Stats) -> Gpu_Sample {
@@ -120,7 +212,6 @@ gpu_stats_read :: proc(stats: ^Gpu_Stats) -> Gpu_Sample {
 
 	defer CFRelease(perf_stats)
 
-	SINT64 :: 4
 	for key, i in stats.keys {
 		value: i64
 		number := CFDictionaryGetValue(perf_stats, key)

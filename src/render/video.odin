@@ -151,11 +151,12 @@ video_frame :: proc() -> bool {
 	return video_download()
 }
 
-video_tick :: proc(idle: bool) -> f64 {
+// Never waits on the GPU: frames still downloading are taken on a later call.
+video_tick :: proc() -> f64 {
 	if !video.on do return -1
 
 	prof.zone("video capture")
-	pending := video_drain(idle)
+	pending := video_drain(false)
 
 	now := u64(sdl.GetTicksNS())
 	if video.dirty && now - video.last >= VIDEO_PERIOD_NS && video_download() {

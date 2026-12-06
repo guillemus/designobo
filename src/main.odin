@@ -152,12 +152,12 @@ first_screen :: proc() {
 outside_poll :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 	if !app.started do return false
 
+	rec_idle()
 	prof.zone("outside changes")
 	changed := outside_changes()
 	changed |= take_fonts()
 	changed |= take_installed()
 	changed |= control_poll()
-	rec_idle()
 	return changed
 }
 
@@ -177,6 +177,8 @@ settle_frames: int
 @(private = "file")
 frame_timing: struct {
 	start, tick_start, tick_end: f64,
+	// The user was doing something or the camera moved, so a late frame shows.
+	active:                      bool,
 }
 
 frame :: proc(ui: ^dui.UI, _: ^App) {
@@ -204,7 +206,9 @@ frame :: proc(ui: ^dui.UI, _: ^App) {
 	tick_end := render.real_ms()
 	// The canvas paints every frame; it skips its own work when nothing changed.
 	ui.repaint = true
-	frame_timing = {frame_start, tick_start, tick_end}
+	camera_moving := render.state.moving || render.state.zooming || camera_glide.active
+	active := platform.state.got_input || camera_moving
+	frame_timing = {frame_start, tick_start, tick_end, active}
 	platform.frame_end()
 }
 
@@ -219,7 +223,7 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 	trace_probe()
 	trace_frame(start, tick_start - start, tick_end - tick_start)
 	perf_frame(work_ms)
-	rec_frame(start, tick_start - start, work_ms)
+	rec_frame(start, tick_start - start, work_ms, frame_timing.active)
 	control_frame(work_ms)
 	script_after_frame()
 

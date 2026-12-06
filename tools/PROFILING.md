@@ -144,14 +144,18 @@ In `mise dev`, `mise dev:fast` and an app installed with `mise dev:install` (bui
 `-define:DESIGNOBO_DEV=true`), ⌃⌘R starts a perf trace and a red "Recording perf" pill shows top
 right; ⌃⌘R again saves it into `/tmp/designobo/perf-traces/<date>_<time>/` (`latest` links to the
 newest). Start with its
-`report.md`: frame times, the slowest frames with the zones inside each and a still of each, zones by
-total time, CPU per thread, memory, GPU, the inputs, and the functions `sample` caught on top of the
-stack. Beside it:
+`report.md`. Its summary counts the frames that came late while you were doing something, each with
+its likely cause, and says how much of the GPU this app used and how much other processes did. Then:
+the latest frames, each split into the main thread's time between frames, its work and its wait on
+the GPU, with the GPU share of this app and others, the zones and a still; the frames with the most
+main-thread work; GPU time by process (the GPU driver's per-process counters); zones by total time,
+CPU per thread, memory, the inputs, and the functions `sample` caught on top of the stack. Beside it:
 
 - `video.mp4`: the window at 1x, 30 fps on the trace's clock, the mouse drawn as a dot (red while
   pressed); `sheet.png` is 12 frames of it.
-- `frames.tsv` (a line per frame, with the renderer's counters), `inputs.tsv`, `resources.tsv`
-  (footprint, CPU, Metal and GPU utilization every 50 ms), `threads.tsv` (CPU per thread),
+- `frames.tsv` (a line per frame: interval since the frame before, whether input arrived or the
+  camera moved, and the renderer's counters), `inputs.tsv`, `resources.tsv` (footprint, CPU, Metal,
+  GPU utilization and GPU ms of this app and others every 50 ms), `threads.tsv` (CPU per thread),
   `memory.txt` (the `memory` table at the start and the end).
 - `trace.json`: the zones per thread with counters and inputs, for https://ui.perfetto.dev.
 - `sample.txt`: `/usr/bin/sample` of the whole process every 1 ms. The optimized build stops its
