@@ -204,6 +204,7 @@ dui_styles :: proc() -> dui.Styles {
 
 	styles := dui.default_styles()
 	styles.background = bg
+	styles.pointer_on_buttons = true
 	styles.text.size = text_size
 	styles.text.color = fg
 	styles.selection = selection

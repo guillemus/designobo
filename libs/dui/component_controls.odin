@@ -110,7 +110,7 @@ button_box :: proc(ui: ^UI, options: Button) -> Box {
 	box.disabled = options.disabled
 	box.disabled_look = style.disabled
 	box.cursor = .Pointer
-	if ui.host.platform == .Mac do box.cursor = .Default
+	if ui.host.platform == .Mac && !ui.styles.pointer_on_buttons do box.cursor = .Default
 	box.role = .Button
 	box.label = options.label
 	box.role_name = options.role_name

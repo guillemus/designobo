@@ -531,6 +531,7 @@ palette :: proc() {
 					align = .Center,
 					radius = 8,
 					clickable = true,
+					cursor = .Pointer,
 					role = .Option,
 					label = item.label,
 				}

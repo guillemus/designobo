@@ -682,6 +682,7 @@ empty_button :: proc(
 		fill = background,
 		hover = {fill = hover_fill},
 		clickable = true,
+		cursor = .Pointer,
 		role = .Button,
 		label = text,
 	}

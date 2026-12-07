@@ -560,7 +560,7 @@ menu_item_open :: proc(
 		disabled = options.disabled || options.unavailable,
 		role = item_role,
 		label = label,
-		cursor = .Default,
+		cursor = ui.styles.pointer_on_buttons ? .Pointer : .Default,
 		focus = {border = {1, 1, 1, 0}},
 		fill = fill,
 		key = options.key,
