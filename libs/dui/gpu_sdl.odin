@@ -853,6 +853,41 @@ gpu_layer_end :: proc(renderer: ^Renderer) {
 	pass_open(renderer, pop(&renderer.pass_stack), .LOAD)
 }
 
+// Copies the open pass's pixels under rect (in its instances' space) into the layer texture of
+// depth from its origin; what falls outside the target is left clear.
+gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
+	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+		return
+	}
+
+	info := renderer.pass_info
+	layer := renderer.textures[renderer.layers[depth]]
+	copy := backdrop_region(info.view, rect, layer)
+	sdl.EndGPURenderPass(renderer.pass)
+
+	clear_target := sdl.GPUColorTargetInfo {
+		texture  = layer.texture,
+		load_op  = .CLEAR,
+		store_op = .STORE,
+	}
+	sdl.EndGPURenderPass(sdl.BeginGPURenderPass(renderer.command_buffer, &clear_target, 1, nil))
+
+	if copy.w > 0 && copy.h > 0 {
+		copy_pass := sdl.BeginGPUCopyPass(renderer.command_buffer)
+		sdl.CopyGPUTextureToTexture(
+			copy_pass,
+			{texture = info.texture, x = copy.src_x, y = copy.src_y},
+			{texture = layer.texture, x = copy.dst_x, y = copy.dst_y},
+			copy.w,
+			copy.h,
+			1,
+			false,
+		)
+		sdl.EndGPUCopyPass(copy_pass)
+	}
+	pass_open(renderer, info, .LOAD)
+}
+
 gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
 	if renderer.pass == nil do return
 

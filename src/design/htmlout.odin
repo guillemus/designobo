@@ -315,6 +315,12 @@ rich_text :: proc(text: ^Text) -> string {
 				append(&decls, decl)
 			}
 		}
+		if font_size, ok := span.font_size.?; ok {
+			append(&decls, Decl{"font-size", css_px(font_size)})
+		}
+		if shift, ok := span.shift.?; ok {
+			append(&decls, Decl{"vertical-align", css_px(shift)})
+		}
 
 		if len(decls) == 0 {
 			strings.write_string(&builder, escape_text(span.text))
@@ -672,6 +678,7 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	if opacity, ok := base.opacity.?; ok {
 		add_decl(&decls, "opacity", css_format_number(opacity))
 	}
+	effects_css(&decls, base.effects)
 	if base.margin != {} {
 		add_decl(&decls, "margin", margin_value(base.margin))
 	}
@@ -770,59 +777,27 @@ short_box :: proc(values: [4]string) -> string {
 paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 	decls: [dynamic]Decl
 
-	switch fill in paint.fill {
-	case Solid:
-		add_decl(&decls, "background-color", color_css(fill.color))
-
-	case Linear_Gradient:
+	if solid, is_solid := paint.fill.(Solid); is_solid {
+		add_decl(&decls, "background-color", color_css(solid.color))
+	} else if paint.fill != nil {
 		if paint.under.a > 0 {
 			add_decl(&decls, "background-color", color_css(paint.under))
 		}
-		add_decl(&decls, "background-image", gradient_css(fill))
 
-	case Image_Fill:
-		if paint.under.a > 0 {
-			add_decl(&decls, "background-color", color_css(paint.under))
+		images, sizes, positions, repeats: [dynamic]string
+		tiled := false
+		for fill in ([]Fill{paint.fill}) {
+			fill_layer_css(fill, &images, &sizes, &positions, &repeats, &tiled)
 		}
-		image_url := strings.concatenate({"url(", quote_css(fill.src), ")"})
-		add_decl(&decls, "background-image", image_url)
-
-		switch {
-		case fill.sized:
-			if fill.size != {} {
-				parts: [2]string
-				for axis in 0 ..< 2 {
-					switch {
-					case fill.size_pct[axis]:
-						parts[axis] = css_percent(fill.size[axis] * 100)
-					case fill.size[axis] > 0:
-						parts[axis] = css_px(fill.size[axis])
-					case:
-						parts[axis] = "auto"
-					}
-				}
-				add_decl(&decls, "background-size", strings.concatenate({parts[0], " ", parts[1]}))
-			}
-		case fill.fit == .Cover:
-			add_decl(&decls, "background-size", "cover")
-		case fill.fit == .Contain:
-			add_decl(&decls, "background-size", "contain")
-		case fill.fit == .Fill:
-			add_decl(&decls, "background-size", "100% 100%")
+		for fill in paint.layers {
+			fill_layer_css(fill, &images, &sizes, &positions, &repeats, &tiled)
 		}
 
-		switch fill.repeat {
-		case {false, false}:
-			add_decl(&decls, "background-repeat", "no-repeat")
-		case {true, false}:
-			add_decl(&decls, "background-repeat", "repeat-x")
-		case {false, true}:
-			add_decl(&decls, "background-repeat", "repeat-y")
-		case {true, true}:
-		}
-
-		if fill.position != {} {
-			add_decl(&decls, "background-position", position_css(fill.position))
+		add_decl(&decls, "background-image", strings.join(images[:], ", "))
+		if tiled {
+			add_decl(&decls, "background-size", strings.join(sizes[:], ", "))
+			add_decl(&decls, "background-position", strings.join(positions[:], ", "))
+			add_decl(&decls, "background-repeat", strings.join(repeats[:], ", "))
 		}
 	}
 
@@ -862,6 +837,9 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 			value = strings.concatenate({value, " / ", radius_value(paint.radius_y)})
 		}
 		add_decl(&decls, "border-radius", value)
+	}
+	if paint.text_clip {
+		add_decl(&decls, "background-clip", "text")
 	}
 	if len(paint.shadows) > 0 {
 		add_decl(&decls, "box-shadow", shadows_css(paint.shadows[:]))
@@ -912,23 +890,159 @@ radius_value :: proc(corners: Corners) -> string {
 	)
 }
 
-gradient_css :: proc(gradient: Linear_Gradient) -> string {
+// fill_layer_css writes one background layer's image, size, position and repeat; tiled is set
+// once any layer needs more than its image.
+fill_layer_css :: proc(
+	fill: Fill,
+	images, sizes, positions, repeats: ^[dynamic]string,
+	tiled: ^bool,
+) {
+	repeat_css :: proc(repeat: [2]bool) -> string {
+		switch repeat {
+		case {false, false}:
+			return "no-repeat"
+		case {true, false}:
+			return "repeat-x"
+		case {false, true}:
+			return "repeat-y"
+		}
+		return "repeat"
+	}
+
+	size_css :: proc(size: [2]f64, pct: [2]bool) -> string {
+		parts: [2]string
+		for axis in 0 ..< 2 {
+			switch {
+			case pct[axis]:
+				parts[axis] = css_percent(size[axis] * 100)
+			case size[axis] > 0:
+				parts[axis] = css_px(size[axis])
+			case:
+				parts[axis] = "auto"
+			}
+		}
+		return strings.concatenate({parts[0], " ", parts[1]})
+	}
+
+	#partial switch layer in fill {
+	case Gradient:
+		append(images, gradient_css(layer))
+		size := "auto"
+		if layer.tile.sized do size = size_css(layer.tile.size, layer.tile.size_pct)
+		append(sizes, size)
+		append(positions, at_css(layer.tile.position))
+		append(repeats, repeat_css(layer.tile.repeat))
+		if layer.tile.sized ||
+		   layer.tile.repeat != {true, true} ||
+		   layer.tile.position != {{0, true}, {0, true}} {
+			tiled^ = true
+		}
+
+	case Image_Fill:
+		append(images, strings.concatenate({"url(", quote_css(layer.src), ")"}))
+		size := "cover"
+		switch {
+		case layer.sized:
+			size = size_css(layer.size, layer.size_pct)
+		case layer.fit == .Contain:
+			size = "contain"
+		case layer.fit == .Fill:
+			size = "100% 100%"
+		}
+		append(sizes, size)
+		append(positions, position_css(layer.position))
+		append(repeats, repeat_css(layer.repeat))
+		tiled^ = true
+	}
+}
+
+at_css :: proc(at: [2]Length) -> string {
+	return origin_css(at)
+}
+
+gradient_css :: proc(gradient: Gradient) -> string {
 	parts: [dynamic]string
-	append(&parts, strings.concatenate({css_format_number(gradient.angle), "deg"}))
+
+	prelude: string
+	switch gradient.kind {
+	case .Linear:
+		switch gradient.corner {
+		case {1, -1}:
+			prelude = "to top right"
+		case {1, 1}:
+			prelude = "to bottom right"
+		case {-1, 1}:
+			prelude = "to bottom left"
+		case {-1, -1}:
+			prelude = "to top left"
+		case:
+			prelude = strings.concatenate({css_format_number(gradient.angle), "deg"})
+		}
+	case .Radial:
+		words: [dynamic]string
+		if gradient.circle do append(&words, "circle")
+		switch gradient.extent {
+		case .Farthest_Corner:
+		case .Farthest_Side:
+			append(&words, "farthest-side")
+		case .Closest_Corner:
+			append(&words, "closest-corner")
+		case .Closest_Side:
+			append(&words, "closest-side")
+		case .Sized:
+			append(&words, length_css(gradient.radius[0]))
+			if !gradient.circle do append(&words, length_css(gradient.radius[1]))
+		}
+		append(&words, "at", at_css(gradient.at))
+		prelude = strings.join(words[:], " ")
+	case .Conic:
+		prelude = strings.concatenate(
+			{"from ", css_format_number(gradient.angle), "deg at ", at_css(gradient.at)},
+		)
+	}
+
+	switch gradient.space {
+	case .Srgb:
+	case .Linear_Srgb:
+		prelude = strings.concatenate({prelude, " in srgb-linear"})
+	case .Oklab:
+		prelude = strings.concatenate({prelude, " in oklab"})
+	case .Oklch:
+		prelude = strings.concatenate({prelude, " in oklch"})
+	}
+	append(&parts, prelude)
 
 	for stop in gradient.stops {
 		part := color_css(stop.color)
 		if position, ok := stop.pos.?; ok {
-			part = strings.concatenate(
-				{part, " ", css_percent(position * 100, context.temp_allocator)},
-			)
+			at: string
+			switch {
+			case stop.px:
+				at = css_px(position)
+			case gradient.kind == .Conic:
+				at = strings.concatenate({css_format_number(round2(position * 360)), "deg"})
+			case:
+				at = css_percent(position * 100, context.temp_allocator)
+			}
+			part = strings.concatenate({part, " ", at})
 		}
 
 		append(&parts, part)
 	}
 
+	name: string
+	switch gradient.kind {
+	case .Linear:
+		name = "linear-gradient("
+	case .Radial:
+		name = "radial-gradient("
+	case .Conic:
+		name = "conic-gradient("
+	}
+	if gradient.repeating do name = strings.concatenate({"repeating-", name})
+
 	joined := strings.join(parts[:], ", ")
-	return strings.concatenate({"linear-gradient(", joined, ")"})
+	return strings.concatenate({name, joined, ")"})
 }
 
 text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -> [dynamic]Decl {
@@ -975,6 +1089,12 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	if text_transform, ok := text_style.text_transform.?; ok {
 		add_decl(&decls, "text-transform", TRANSFORM_NAMES[text_transform])
 	}
+	if wrap, ok := text_style.wrap.?; ok {
+		wrap_css(&decls, wrap, {}, true)
+	}
+	if shadows, ok := text_style.shadows.?; ok {
+		add_decl(&decls, "text-shadow", text_shadows_css(shadows))
+	}
 
 	if font_features, ok := text_style.font_features.?; ok {
 		features := features_css(font_features, parent_features)
@@ -986,6 +1106,19 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	}
 
 	return decls
+}
+
+// wrap_css writes the parts of wrap that differ from the parent's, or all of them when owned.
+wrap_css :: proc(decls: ^[dynamic]Decl, wrap, parent: Text_Wrap, own: bool) {
+	if wrap.word_break != parent.word_break || own {
+		add_decl(decls, "word-break", WORD_BREAK_NAMES[wrap.word_break])
+	}
+	if wrap.overflow_wrap != parent.overflow_wrap || own {
+		add_decl(decls, "overflow-wrap", OVERFLOW_WRAP_NAMES[wrap.overflow_wrap])
+	}
+	if wrap.style != parent.style || own {
+		add_decl(decls, "text-wrap-style", WRAP_STYLE_NAMES[wrap.style])
+	}
 }
 
 // typography_css is what a text declares: what differs from what it inherits, and what it owns.
@@ -1029,6 +1162,10 @@ typography_css :: proc(
 	}
 	if typography.decoration != parent.decoration || .Decoration in own {
 		add_decl(&decls, "text-decoration", decoration_css(typography.decoration))
+	}
+	wrap_css(&decls, typography.wrap, parent.wrap, .Wrap in own)
+	if typography.shadows != parent.shadows || .Shadows in own {
+		add_decl(&decls, "text-shadow", text_shadows_css(typography.shadows))
 	}
 
 	features := features_css(typography.font_features, parent.font_features)

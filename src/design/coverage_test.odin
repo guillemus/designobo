@@ -32,7 +32,7 @@ test_fixtures_cover_css :: proc(t: ^testing.T) {
 	}
 
 	used := make(map[string]bool)
-	for group in ([]string{"layout", "paint", "text", "elements"}) {
+	for group in ([]string{"layout", "paint", "effects", "text", "elements"}) {
 		group_dir := strings.concatenate({CSS_FIXTURES, "/", group})
 		files, err := os.read_all_directory_by_path(group_dir, context.allocator)
 		if err != nil {

@@ -51,6 +51,10 @@ State :: struct {
 	editor:                    Editor,
 	text_edit:                 Text_Edit,
 	clip_stack:                [dynamic]Clip_Frame,
+	// Text drawn in one color instead of its own: shadows and background-clip: text masks.
+	ink:                       Maybe(Color),
+	// The first layer depth free for effect passes while drawing a node.
+	free_depth:                i32,
 	alone:                     Frame, // the picture being drawn (picture.odin)
 
 	// Holds JSON parse temporaries; reset after every load so a scene update never leaks.

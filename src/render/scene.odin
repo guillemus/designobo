@@ -228,6 +228,7 @@ Node :: struct {
 	max_lines:            u16,
 	text_index:           u32, // 1 + its index in fr.texts, 0 for none (text_of)
 	grid_index:           u32, // 1 + its index in fr.grids, 0 for none (grid_of)
+	effect_index:         u32, // 1 + its index in fr.effects, 0 for none (effect_of)
 	x, y, w, h:           f32,
 	right, bottom:        f32,
 	min_w, max_w:         f32,
@@ -262,6 +263,9 @@ Node :: struct {
 	opacity:              f32,
 	shadow_first:         u32,
 	shadow_count:         u32,
+	// Background layers under the fill, in fr.fills, the top one first.
+	layer_first:          u32,
+	layer_count:          u32,
 	image:                i32, // image node source or image fill, -1 = none
 	image_pos:            [2]f32, // CSS object-/background-position as fractions of the free space
 	bg_size:              [2]f32,
@@ -293,6 +297,10 @@ Text_Info :: struct {
 	decoration:       Text_Decoration,
 	font:             u16,
 	features:         u16, // OpenType feature set (feature_intern), 0 for the font's defaults
+	wrap:             design.Text_Wrap,
+	// text-shadow in fr.shadows, the first on top.
+	shadow_first:     u32,
+	shadow_count:     u32,
 	// Layout output.
 	glyph_first:      u32,
 	glyph_count:      u32,
@@ -354,17 +362,54 @@ grid_add :: proc(frame: ^Frame, node: ^Node) -> ^Grid_Info {
 	return &frame.grids[node.grid_index - 1]
 }
 
-MAX_STOPS :: 8
+MAX_STOPS :: 32
 
+Gradient_Kind :: enum u8 {
+	Linear,
+	Radial,
+	Conic,
+}
+
+// A CSS gradient as the document has it (design.Gradient); what depends on the box resolves
+// when it is drawn (paint_record). Lengths are px, or fractions of the box in the pct sets.
 Gradient :: struct {
-	angle: f32, // CSS degrees: 0 = to top, 90 = to right
-	count: u32,
-	stops: [MAX_STOPS]Gradient_Stop,
+	kind:       Gradient_Kind,
+	repeating:  bool,
+	space:      u8, // design.Color_Space
+	circle:     bool,
+	extent:     u8, // design.Radial_Extent
+	corner:     [2]i8,
+	angle:      f32, // CSS degrees: 0 = to top, 90 = to right; a conic gradient's from
+	radius:     [2]f32,
+	radius_pct: bit_set[0 ..< 2;u8],
+	at:         [2]f32,
+	at_pct:     bit_set[0 ..< 2;u8],
+	tile_pos:   [2]f32,
+	tile_pct:   bit_set[0 ..< 2;u8],
+	count:      u32,
+	stops:      [MAX_STOPS]Gradient_Stop,
 }
 
 Gradient_Stop :: struct {
-	pos:   f32,
+	pos:   f32, // a fraction of the line, ray or turn; px when px
 	color: Color,
+	set:   bool, // pos was given
+	px:    bool,
+}
+
+// A background layer under a node's own fill (Node.layer_first): the node's fill fields, for
+// one more layer. Gradients keep theirs here too (Node.gradient).
+Fill_Layer :: struct {
+	kind:        Fill_Kind,
+	color:       Color,
+	image:       i32,
+	fit:         Image_Fit,
+	image_pos:   [2]f32,
+	bg_size:     [2]f32,
+	bg_size_pct: bit_set[0 ..< 2;u8],
+	bg_repeat:   bit_set[0 ..< 2;u8],
+	bg_sized:    bool,
+	gradient:    Gradient,
 }
 
 // A CSS box-shadow. Outer ones show only outside the border box; inset ones inside the padding
@@ -389,6 +434,8 @@ Span :: struct {
 	decoration: Text_Decoration,
 	color:      Color,
 	features:   u16,
+	size:       f32, // font size in px
+	shift:      f32, // baseline raised by vertical-align, px
 }
 
 // One decoration line, laid out with the text (relative to the node box). h is its thickness; a
@@ -416,12 +463,13 @@ Frame :: struct {
 	nodes:        [dynamic]Node, // nodes[0] is the frame's root box
 	strings:      [dynamic]u8,
 	garbage:      int, // pool bytes no node references any more
-	gradients:    [dynamic]Gradient,
+	fills:        [dynamic]Fill_Layer,
 	shadows:      [dynamic]Shadow,
 	transforms:   [dynamic]Transform_Fn,
 	spans:        [dynamic]Span,
 	texts:        [dynamic]Text_Info,
 	grids:        [dynamic]Grid_Info,
+	effects:      [dynamic]Effect,
 	glyphs:       [dynamic]Glyph, // layout output
 	lines:        [dynamic]Text_Line, // layout output
 	decorations:  [dynamic]Decoration_Rect, // layout output
@@ -489,12 +537,13 @@ frame_make :: proc(small := false) -> Frame {
 		arena = arena,
 		nodes = make([dynamic]Node, 0, node_capacity, allocator),
 		strings = make([dynamic]u8, 0, string_capacity, allocator),
-		gradients = make([dynamic]Gradient, 0, 4 * big, allocator),
+		fills = make([dynamic]Fill_Layer, 0, 4 * big, allocator),
 		shadows = make([dynamic]Shadow, 0, 8 * big, allocator),
 		transforms = make([dynamic]Transform_Fn, 0, 0, allocator),
 		spans = make([dynamic]Span, 0, 0, allocator),
 		texts = make([dynamic]Text_Info, 0, 0, allocator),
 		grids = make([dynamic]Grid_Info, 0, 0, allocator),
+		effects = make([dynamic]Effect, 0, 0, allocator),
 		glyphs = make([dynamic]Glyph, 0, 256 * big, allocator),
 		lines = make([dynamic]Text_Line, 0, 32 * big, allocator),
 		decorations = make([dynamic]Decoration_Rect, 0, 0, allocator),
@@ -782,18 +831,19 @@ reindex_frame :: proc(to, from: int) {
 	}
 }
 
-// Copies live strings, shadows and gradients into a fresh arena and drops the old one.
+// Copies live strings, shadows and fills into a fresh arena and drops the old one.
 compact_frame :: proc(frame: ^Frame) {
 	arena := frame_arena()
 	allocator := virtual.arena_allocator(arena)
 	pooled_strings := make([dynamic]u8, 0, len(frame.strings) - frame.garbage + 64, allocator)
 	shadows := make([dynamic]Shadow, 0, len(frame.shadows), allocator)
 	transforms := make([dynamic]Transform_Fn, 0, len(frame.transforms), allocator)
-	gradients := make([dynamic]Gradient, 0, len(frame.gradients), allocator)
+	fills := make([dynamic]Fill_Layer, 0, len(frame.fills), allocator)
 	spans := make([dynamic]Span, 0, len(frame.spans), allocator)
 	tracks := make([dynamic]Track, 0, len(frame.tracks), allocator)
 	texts := make([dynamic]Text_Info, 0, len(frame.texts), allocator)
 	grids := make([dynamic]Grid_Info, 0, len(frame.grids), allocator)
+	effects := make([dynamic]Effect, 0, len(frame.effects), allocator)
 
 	move_str :: proc(pool: ^[dynamic]u8, frame: ^Frame, str: Str) -> Str {
 		offset := len(pool)
@@ -819,8 +869,14 @@ compact_frame :: proc(frame: ^Frame) {
 		}
 
 		if node.fill_kind == .Gradient {
-			append(&gradients, frame.gradients[node.gradient])
-			node.gradient = u32(len(gradients) - 1)
+			append(&fills, frame.fills[node.gradient])
+			node.gradient = u32(len(fills) - 1)
+		}
+
+		if node.layer_count > 0 {
+			first := len(fills)
+			append(&fills, ..frame.fills[node.layer_first:][:node.layer_count])
+			node.layer_first = u32(first)
 		}
 
 		if node.text_index > 0 {
@@ -833,9 +889,24 @@ compact_frame :: proc(frame: ^Frame) {
 				append(&spans, ..frame.spans[text_info.span_first:][:text_info.span_count])
 				text_info.span_first = u32(first)
 			}
+			if text_info.shadow_count > 0 {
+				first := len(shadows)
+				append(&shadows, ..frame.shadows[text_info.shadow_first:][:text_info.shadow_count])
+				text_info.shadow_first = u32(first)
+			}
 
 			append(&texts, text_info)
 			node.text_index = u32(len(texts))
+		}
+
+		if node.effect_index > 0 {
+			effect := frame.effects[node.effect_index - 1]
+			if effect.mask >= 0 {
+				append(&fills, frame.fills[effect.mask])
+				effect.mask = i32(len(fills) - 1)
+			}
+			append(&effects, effect)
+			node.effect_index = u32(len(effects))
 		}
 
 		if node.grid_index > 0 {
@@ -851,12 +922,13 @@ compact_frame :: proc(frame: ^Frame) {
 	moved.arena = arena
 	moved.strings = pooled_strings
 	moved.shadows = shadows
-	moved.gradients = gradients
+	moved.fills = fills
 	moved.spans = spans
 	moved.transforms = transforms
 	moved.tracks = tracks
 	moved.texts = texts
 	moved.grids = grids
+	moved.effects = effects
 
 	moved.nodes = copy_into(frame.nodes, allocator)
 	moved.glyphs = copy_into(frame.glyphs, allocator)

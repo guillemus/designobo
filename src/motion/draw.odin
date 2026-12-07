@@ -355,8 +355,14 @@ gradient :: proc(area: Rect, radius, angle: f32, from, to: Color, alpha: f32 = 1
 		angle = angle,
 		count = 2,
 	}
-	ramp.stops[0] = {0, from}
-	ramp.stops[1] = {1, to}
+	ramp.stops[0] = {
+		pos   = 0,
+		color = from,
+	}
+	ramp.stops[1] = {
+		pos   = 1,
+		color = to,
+	}
 
 	instance := render.Instance {
 		rect       = {top_left.x, top_left.y, width, height},

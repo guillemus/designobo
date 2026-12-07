@@ -3,13 +3,14 @@ package renderer
 import "app:prof"
 import "base:runtime"
 import "core:mem"
+import "core:slice"
 
 VIEW_MAGIC :: u32(0x31574956)
 
 VIEW_SIZES :: [?]int {
 	size_of(Node),
 	size_of(Span),
-	size_of(Gradient),
+	size_of(Fill_Layer),
 	size_of(Shadow),
 	size_of(Transform_Fn),
 	size_of(Track),
@@ -34,14 +35,14 @@ VIEW_VERSION :: i64(
 
 @(private)
 View_Header :: struct {
-	magic:                              u32,
-	nodes, strings, gradients, shadows: u32,
-	transforms, spans, tracks:          u32,
-	texts, grids:                       u32,
-	styles, features, images, svgs:     u32,
-	laid_out:                           u32,
-	glyphs, lines, decorations, grid:   u32,
-	paint, paint_pos, faces:            u32,
+	magic:                            u32,
+	nodes, strings, fills, shadows:   u32,
+	transforms, spans, tracks:        u32,
+	texts, grids, effects:            u32,
+	styles, features, images, svgs:   u32,
+	laid_out:                         u32,
+	glyphs, lines, decorations, grid: u32,
+	paint, paint_pos, faces:          u32,
 }
 
 VIEW_HEAD :: size_of(View_Header) + size_of(Node)
@@ -152,6 +153,11 @@ frame_encode :: proc(
 		node.svg = local(&svgs, node.svg)
 	}
 
+	fills := slice.clone(frame.fills[:], temp_allocator)
+	for &layer in fills {
+		layer.image = local(&images, layer.image)
+	}
+
 	for &text in texts {
 		text.font = u16(local(&fonts, i32(text.font)))
 		text.features = u16(local(&features, i32(text.features)))
@@ -171,13 +177,14 @@ frame_encode :: proc(
 		magic      = VIEW_MAGIC,
 		nodes      = u32(len(nodes)),
 		strings    = u32(len(frame.strings)),
-		gradients  = u32(len(frame.gradients)),
+		fills      = u32(len(frame.fills)),
 		shadows    = u32(len(frame.shadows)),
 		transforms = u32(len(frame.transforms)),
 		spans      = u32(len(spans)),
 		tracks     = u32(len(frame.tracks)),
 		texts      = u32(len(texts)),
 		grids      = u32(len(frame.grids)),
+		effects    = u32(len(frame.effects)),
 		styles     = u32(len(fonts)),
 		features   = u32(len(features)),
 		images     = u32(len(images)),
@@ -200,13 +207,14 @@ frame_encode :: proc(
 	append(&out, ..mem.ptr_to_bytes(&header))
 	put_raw(&out, nodes)
 	put_raw(&out, frame.strings[:])
-	put_raw(&out, frame.gradients[:])
+	put_raw(&out, fills[:])
 	put_raw(&out, frame.shadows[:])
 	put_raw(&out, frame.transforms[:])
 	put_raw(&out, spans)
 	put_raw(&out, frame.tracks[:])
 	put_raw(&out, texts)
 	put_raw(&out, frame.grids[:])
+	put_raw(&out, frame.effects[:])
 	if laid_out {
 		put_raw(&out, glyphs)
 		put_raw(&out, frame.lines[:])
@@ -384,13 +392,14 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		prof.zone("view copy")
 		take_into(&reader, &frame.nodes, header.nodes)
 		take_into(&reader, &frame.strings, header.strings)
-		take_into(&reader, &frame.gradients, header.gradients)
+		take_into(&reader, &frame.fills, header.fills)
 		take_into(&reader, &frame.shadows, header.shadows)
 		take_into(&reader, &frame.transforms, header.transforms)
 		take_into(&reader, &frame.spans, header.spans)
 		take_into(&reader, &frame.tracks, header.tracks)
 		take_into(&reader, &frame.texts, header.texts)
 		take_into(&reader, &frame.grids, header.grids)
+		take_into(&reader, &frame.effects, header.effects)
 		take_into(&reader, &frame.glyphs, header.glyphs)
 		take_into(&reader, &frame.lines, header.lines)
 		take_into(&reader, &frame.decorations, header.decorations)
@@ -485,6 +494,15 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 
 			if node.svg >= 0 {
 				node.svg = svgs[node.svg]
+			}
+		}
+
+		for &layer in frame.fills {
+			ok &&= int(layer.image) < len(images)
+			if !ok do break
+
+			if layer.image >= 0 {
+				layer.image = images[layer.image]
 			}
 		}
 

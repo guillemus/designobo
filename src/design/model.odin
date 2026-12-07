@@ -18,7 +18,8 @@ MAX_SPANS :: 200
 MAX_NAME_RUNES :: 100
 MAX_FRAME_SIDE :: 20000
 MAX_SHADOWS :: 8
-MAX_GRADIENT_STOPS :: 8
+MAX_GRADIENT_STOPS :: 32
+MAX_FILLS :: 8
 MAX_TREE_DEPTH :: 10
 MAX_WARNINGS :: 40
 
@@ -104,6 +105,7 @@ Base :: struct {
 	isolate:      bool,
 	transforms:   [dynamic]Transform_Fn,
 	origin:       Maybe(Origin),
+	effects:      Effects,
 	grid_column:  Grid_Place,
 	grid_row:     Grid_Place,
 	justify_self: Maybe(Align),
@@ -111,12 +113,16 @@ Base :: struct {
 
 // Paint is the paint of a box-shaped node.
 Paint :: struct {
-	fill:     Fill,
-	stroke:   Maybe(Stroke),
-	radius:   Corners,
-	radius_y: Corners,
-	under:    Color,
-	shadows:  [dynamic]Shadow,
+	fill:      Fill,
+	stroke:    Maybe(Stroke),
+	radius:    Corners,
+	radius_y:  Corners,
+	under:     Color,
+	// layers are the background layers under fill, the top one first, as CSS lists them.
+	layers:    [dynamic]Fill,
+	shadows:   [dynamic]Shadow,
+	// text_clip is background-clip: text, the background shown only through the text inside.
+	text_clip: bool,
 }
 
 Box :: struct {
@@ -356,6 +362,31 @@ Text_Transform :: enum {
 	Capitalize,
 }
 
+// Text_Wrap is where lines may break: word-break, overflow-wrap and text-wrap-style.
+Text_Wrap :: struct {
+	word_break:    Word_Break,
+	overflow_wrap: Overflow_Wrap,
+	style:         Wrap_Style,
+}
+
+Word_Break :: enum u8 {
+	Normal,
+	Break_All,
+	Keep_All,
+}
+
+Overflow_Wrap :: enum u8 {
+	Normal,
+	Anywhere,
+	Break_Word,
+}
+
+Wrap_Style :: enum u8 {
+	Auto,
+	Balance,
+	Pretty,
+}
+
 Color :: struct {
 	r, g, b, a: u8,
 }
@@ -365,7 +396,7 @@ WHITE :: Color{255, 255, 255, 255}
 
 Fill :: union {
 	Solid,
-	Linear_Gradient,
+	Gradient,
 	Image_Fill,
 }
 
@@ -373,15 +404,62 @@ Solid :: struct {
 	color: Color,
 }
 
-// Linear_Gradient uses CSS angles: 0 points up, 90 to the right.
-Linear_Gradient :: struct {
-	angle: f64,
-	stops: [dynamic]Stop,
+Gradient_Kind :: enum u8 {
+	Linear,
+	Radial,
+	Conic,
 }
 
+// Radial_Extent is how far a radial gradient's ending shape reaches; Sized takes radius.
+Radial_Extent :: enum u8 {
+	Farthest_Corner,
+	Farthest_Side,
+	Closest_Corner,
+	Closest_Side,
+	Sized,
+}
+
+// Gradient is a CSS gradient image. Angles are CSS degrees: 0 points up, 90 to the right; a
+// linear one's corner (to top right: {1, -1}) takes its angle from the box it paints. A
+// background gradient is one tile the size of the box unless sized, like an image.
+Gradient :: struct {
+	kind:      Gradient_Kind,
+	repeating: bool,
+	angle:     f64,
+	corner:    [2]i8,
+	circle:    bool,
+	extent:    Radial_Extent,
+	radius:    [2]Length,
+	at:        [2]Length,
+	stops:     [dynamic]Stop,
+	space:     Color_Space,
+	tile:      Tile,
+}
+
+// Color_Space is where a gradient mixes its stops.
+Color_Space :: enum u8 {
+	Srgb,
+	Linear_Srgb,
+	Oklab,
+	Oklch,
+}
+
+// Stop is a colour at a fraction of the gradient's line, ray or turn; px stops are lengths.
 Stop :: struct {
 	color: Color,
 	pos:   Maybe(f64),
+	px:    bool,
+}
+
+// Tile is where a background layer sits in its box (a percentage of the room left, or px) and
+// whether it repeats; sized layers take size, a percentage on an axis in size_pct, else they
+// fill the box.
+Tile :: struct {
+	position: [2]Length,
+	sized:    bool,
+	size:     [2]f64,
+	size_pct: [2]bool,
+	repeat:   [2]bool,
 }
 
 Image_Fill :: struct {
@@ -433,6 +511,8 @@ Typography :: struct {
 	text_align:     Text_Align,
 	decoration:     Decoration,
 	font_features:  Font_Features,
+	wrap:           Text_Wrap,
+	shadows:        Text_Shadows,
 }
 
 DEFAULT_TYPOGRAPHY :: Typography {
@@ -455,6 +535,8 @@ Text_Style :: struct {
 	decoration:     Maybe(Decoration),
 	text_transform: Maybe(Text_Transform),
 	font_features:  Maybe(Font_Features),
+	wrap:           Maybe(Text_Wrap),
+	shadows:        Maybe(Text_Shadows),
 }
 
 Text_Prop :: enum u16 {
@@ -469,6 +551,8 @@ Text_Prop :: enum u16 {
 	Decoration,
 	Transform,
 	Font_Features,
+	Wrap,
+	Shadows,
 }
 Text_Props :: bit_set[Text_Prop;u16]
 
@@ -485,6 +569,8 @@ TEXT_PROP_NAMES := [Text_Prop]string {
 	.Decoration     = "decoration",
 	.Transform      = "textTransform",
 	.Font_Features  = "fontFeatures",
+	.Wrap           = "textWrap",
+	.Shadows        = "textShadow",
 }
 
 // own_props are the properties a style sets.
@@ -523,6 +609,12 @@ own_props :: proc(text_style: Text_Style) -> Text_Props {
 	if text_style.font_features != nil {
 		own += {.Font_Features}
 	}
+	if text_style.wrap != nil {
+		own += {.Wrap}
+	}
+	if text_style.shadows != nil {
+		own += {.Shadows}
+	}
 
 	return own
 }
@@ -542,6 +634,9 @@ Span :: struct {
 	color:         Maybe(Color),
 	decoration:    Maybe(Decoration),
 	font_features: Maybe(Font_Features),
+	font_size:     Maybe(f64),
+	// shift raises the span's baseline in px (vertical-align: super, sub or a length).
+	shift:         Maybe(f64),
 }
 
 Dimensions :: struct {

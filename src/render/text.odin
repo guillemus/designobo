@@ -1,8 +1,11 @@
 package renderer
 
+import design "app:design"
 import "base:runtime"
 import "core:math"
 import "core:strings"
+import "core:unicode"
+import "core:unicode/utf8"
 
 // Text layout over shaped paragraphs (shape.odin): measuring, greedy line breaking at the
 // opportunities Unicode gives (UAX #14), bidi reordering per line, alignment, ellipsis and
@@ -32,12 +35,15 @@ Line_Item :: struct {
 	decorated:          bool, // false for the ellipsis, which is not underlined
 	advance:            f32, // px, letter spacing included
 	offset_x, offset_y: f32, // em
+	size:               f32, // font size, px
+	shift:              f32, // baseline raised, px
 }
 
 Text_Scratch :: struct {
 	runs:     [dynamic]Shape_Run,
 	advances: [dynamic]f32,
 	glyph_x:  [dynamic]f32, // glyph_x[k] = x of glyph k from the paragraph start
+	sizes:    [dynamic]f32, // each glyph's font size when spans set their own (glyph_sizes)
 	items:    [dynamic]Line_Item,
 	order:    [dynamic]int,
 	levels:   [dynamic]u8,
@@ -47,6 +53,7 @@ text_scratch_init :: proc(scratch: ^Text_Scratch) {
 	scratch.runs = make([dynamic]Shape_Run, 0, 8, state.allocator)
 	scratch.advances = make([dynamic]f32, 0, 256, state.allocator)
 	scratch.glyph_x = make([dynamic]f32, 0, 256, state.allocator)
+	scratch.sizes = make([dynamic]f32, 0, 256, state.allocator)
 	scratch.items = make([dynamic]Line_Item, 0, 256, state.allocator)
 	scratch.order = make([dynamic]int, 0, 256, state.allocator)
 	scratch.levels = make([dynamic]u8, 0, 256, state.allocator)
@@ -112,6 +119,44 @@ shape_node_para :: proc(frame: ^Frame, node: ^Node, from, to: int) -> Shaped {
 	return shaped
 }
 
+// span_at is the span holding byte offset of the node's text; cursor walks them in order.
+span_at :: proc(spans: []Span, cursor: ^int, offset: int) -> int {
+	if len(spans) == 0 do return 0
+
+	must_restart := cursor^ >= len(spans) || u32(offset) < spans[cursor^].start
+	if must_restart do cursor^ = 0
+
+	for cursor^ + 1 < len(spans) && u32(offset) >= spans[cursor^].end {
+		cursor^ += 1
+	}
+
+	return cursor^
+}
+
+// glyph_sizes is each glyph's font size when spans set sizes of their own, or empty when every
+// glyph has the node's.
+glyph_sizes :: proc(frame: ^Frame, node: ^Node, glyphs: []Shaped_Glyph, para_from: int) -> []f32 {
+	text_info := text_of(frame, node)
+	spans := frame.spans[text_info.span_first:][:text_info.span_count]
+	varied := false
+	for span in spans {
+		varied ||= span.size != text_info.font_size
+	}
+	if !varied do return nil
+
+	sizes := &state.text.sizes
+	resize(sizes, len(glyphs))
+	cursor := 0
+	for glyph, i in glyphs {
+		sizes[i] = spans[span_at(spans, &cursor, para_from + int(glyph.cluster))].size
+	}
+	return sizes[:]
+}
+
+size_at :: #force_inline proc(sizes: []f32, i: int, size: f32) -> f32 {
+	return sizes[i] if len(sizes) > 0 else size
+}
+
 // Advance of glyph glyph_idx in px: letter spacing goes after the last glyph of each character.
 glyph_adv :: #force_inline proc(
 	glyphs: []Shaped_Glyph,
@@ -139,10 +184,12 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	for from, to in next_para(text, &pos) {
 		shaped := shape_node_para(frame, node, from, to)
 		glyphs := shaped_glyphs(shaped)
+		sizes := glyph_sizes(frame, node, glyphs, from)
 		pen_x, ink: f32
 
 		for glyph, glyph_idx in glyphs {
-			pen_x += glyph_adv(glyphs, glyph_idx, text_info.font_size, text_info.letter_spacing)
+			size := size_at(sizes, glyph_idx, text_info.font_size)
+			pen_x += glyph_adv(glyphs, glyph_idx, size, text_info.letter_spacing)
 			if .Space not_in glyph.flags do ink = pen_x
 		}
 
@@ -161,22 +208,30 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	}
 
 	text := str_get(frame, text_info.text)
+	wrap := text_info.wrap
 	widest: f32
 	pos := 0
 
 	for from, to in next_para(text, &pos) {
 		shaped := shape_node_para(frame, node, from, to)
 		glyphs := shaped_glyphs(shaped)
+		sizes := glyph_sizes(frame, node, glyphs, from)
+		para := text[from:to]
 		pen_x, ink: f32
 
 		for glyph, glyph_idx in glyphs {
-			if .Break_Before in glyph.flags {
+			breaks := glyph_idx > 0 && can_break_before(glyphs, para, glyph_idx, wrap.word_break)
+			if wrap.overflow_wrap == .Anywhere && glyph_idx > 0 {
+				breaks ||= .Grapheme_Start in glyph.flags && .Space not_in glyph.flags
+			}
+			if breaks {
 				widest = max(widest, ink)
 				pen_x = 0
 				ink = 0
 			}
 
-			pen_x += glyph_adv(glyphs, glyph_idx, text_info.font_size, text_info.letter_spacing)
+			size := size_at(sizes, glyph_idx, text_info.font_size)
+			pen_x += glyph_adv(glyphs, glyph_idx, size, text_info.letter_spacing)
 
 			if .Space not_in glyph.flags do ink = pen_x
 		}
@@ -216,26 +271,30 @@ line_box :: proc(
 	ascent, descent, gap := font_metrics(int(text_info.font))
 	above, below = line_extent(ascent, descent, gap, text_info.font_size, line_height)
 
-	if line_height > 0 || len(spans) == 0 {
-		return above, below
-	}
+	if len(spans) == 0 do return above, below
 
-	last_font := -1
+	// Each span's inline box: its font at its size, a set line height scaled to that size, raised
+	// by its baseline shift.
+	last_span := -1
 	for item in items {
-		font := int(spans[item.span].font)
-		if font == last_font do continue
+		if int(item.span) == last_span do continue
 
-		last_font = font
-		ascent, descent, gap = font_metrics(font)
-		font_above, font_below := line_extent(ascent, descent, gap, text_info.font_size, 0)
-		above = max(above, font_above)
-		below = max(below, font_below)
+		last_span = int(item.span)
+		span := spans[item.span]
+		plain := span.size == text_info.font_size && span.shift == 0
+		if line_height > 0 && plain do continue
+
+		ascent, descent, gap = font_metrics(int(span.font))
+		span_line_height := line_height * span.size / max(text_info.font_size, 1e-3)
+		font_above, font_below := line_extent(ascent, descent, gap, span.size, span_line_height)
+		above = max(above, font_above + span.shift)
+		below = max(below, font_below - span.shift)
 	}
 
 	return above, below
 }
 
-// Greedy line breaking; a word wider than the box overflows like CSS `overflow-wrap: normal`.
+// Greedy line breaking (wrap_lines), with word-break, overflow-wrap and text-wrap-style.
 // maxLines 1 is `white-space: nowrap; text-overflow: ellipsis`; maxLines n > 1 is
 // `-webkit-line-clamp: n`. Emits glyphs, lines and decorations into the frame and returns the
 // height.
@@ -350,48 +409,22 @@ layout_para :: proc(
 	scratch := &state.text
 	base_level := shaped.base_level
 
+	sizes := glyph_sizes(frame, node, glyphs, para_from)
 	resize(&scratch.glyph_x, len(glyphs) + 1)
 	scratch.glyph_x[0] = 0
 	for _, i in glyphs {
-		advance := glyph_adv(glyphs, i, size, letter_spacing)
+		advance := glyph_adv(glyphs, i, size_at(sizes, i, size), letter_spacing)
 		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + advance
 	}
 
-	max_w := max(f32)
-	if wrap do max_w = box_w + WIDTH_TOLERANCE
+	para := str_get(frame, text_info.text)[para_from:para_to]
+	breaks := make([dynamic]int, context.temp_allocator)
+	if wrap do wrap_lines(glyphs, para, box_w, text_info.wrap, &breaks)
 
 	line_start := 0
-	break_at := -1
-
-	for glyph, glyph_idx in glyphs {
+	for break_at in breaks {
 		line_count := len(frame.lines) - int(text_info.line_first)
-
-		if .Break_Before in glyph.flags && glyph_idx > line_start {
-			break_at = glyph_idx
-		}
-
-		line_width := scratch.glyph_x[glyph_idx + 1] - scratch.glyph_x[line_start]
-		stays_on_line := .Space in glyph.flags || line_width <= max_w || break_at <= line_start
-		if stays_on_line do continue
-
-		if line_count + 1 == max_lines {
-			emit_line(
-				frame,
-				node,
-				glyphs,
-				para_from,
-				para_to,
-				base_level,
-				line_start,
-				break_at,
-				box_w,
-				line_height,
-				true,
-				ellipses,
-			)
-			return true
-		}
-
+		last := line_count + 1 == max_lines
 		emit_line(
 			frame,
 			node,
@@ -403,11 +436,11 @@ layout_para :: proc(
 			break_at,
 			box_w,
 			line_height,
-			false,
+			last,
 			ellipses,
 		)
+		if last do return true
 		line_start = break_at
-		break_at = -1
 	}
 
 	line_count := len(frame.lines) - int(text_info.line_first)
@@ -451,6 +484,150 @@ layout_para :: proc(
 	)
 
 	return false
+}
+
+// wrap_lines puts in breaks where each line after the first starts, for lines box_w wide.
+// text-wrap: balance narrows the lines as far as it can without adding one, as Chrome does for
+// up to 6 lines; pretty keeps a lone word off the last line.
+wrap_lines :: proc(
+	glyphs: []Shaped_Glyph,
+	para: string,
+	box_w: f32,
+	wrap: design.Text_Wrap,
+	breaks: ^[dynamic]int,
+) {
+	greedy_breaks(glyphs, para, box_w + WIDTH_TOLERANCE, wrap, breaks)
+	lines := len(breaks) + 1
+
+	switch wrap.style {
+	case .Auto:
+	case .Balance:
+		if lines < 2 || lines > 6 do return
+
+		trial := make([dynamic]int, context.temp_allocator)
+		low, high := f32(0), box_w
+		for high - low > 0.5 {
+			mid := (low + high) / 2
+			clear(&trial)
+			greedy_breaks(glyphs, para, mid + WIDTH_TOLERANCE, wrap, &trial)
+			if len(trial) + 1 <= lines {
+				high = mid
+			} else {
+				low = mid
+			}
+		}
+
+		clear(breaks)
+		greedy_breaks(glyphs, para, high + WIDTH_TOLERANCE, wrap, breaks)
+
+	case .Pretty:
+		if lines < 2 do return
+
+		last_start := breaks[lines - 2]
+		prev_start := 0
+		if lines > 2 do prev_start = breaks[lines - 3]
+
+		for i in last_start + 1 ..< len(glyphs) {
+			if can_break_before(glyphs, para, i, wrap.word_break) do return
+		}
+
+		moved := -1
+		for i in prev_start + 1 ..< last_start {
+			if can_break_before(glyphs, para, i, wrap.word_break) do moved = i
+		}
+		if moved < 0 do return
+
+		if line_ink(glyphs, moved, len(glyphs)) <= box_w + WIDTH_TOLERANCE {
+			breaks[lines - 2] = moved
+		}
+	}
+}
+
+// greedy_breaks breaks each line at the last opportunity that fits max_w. A word wider than a
+// line overflows, unless overflow-wrap lets it break between any two characters.
+greedy_breaks :: proc(
+	glyphs: []Shaped_Glyph,
+	para: string,
+	max_w: f32,
+	wrap: design.Text_Wrap,
+	breaks: ^[dynamic]int,
+) {
+	glyph_x := state.text.glyph_x[:]
+	line_start := 0
+	break_at := -1
+
+	for glyph, glyph_idx in glyphs {
+		if glyph_idx > line_start && can_break_before(glyphs, para, glyph_idx, wrap.word_break) {
+			break_at = glyph_idx
+		}
+
+		line_width := glyph_x[glyph_idx + 1] - glyph_x[line_start]
+		if .Space in glyph.flags || line_width <= max_w do continue
+
+		if break_at <= line_start {
+			if wrap.overflow_wrap == .Normal do continue
+
+			break_at = glyph_idx
+			for break_at > line_start && (.Grapheme_Start not_in glyphs[break_at].flags) {
+				break_at -= 1
+			}
+			// A character wider than the line stays on it alone.
+			if break_at <= line_start {
+				break_at = glyph_idx + 1
+				for break_at < len(glyphs) && (.Grapheme_Start not_in glyphs[break_at].flags) {
+					break_at += 1
+				}
+				if break_at >= len(glyphs) do continue
+			}
+		}
+
+		append(breaks, break_at)
+		line_start = break_at
+		break_at = -1
+	}
+}
+
+// can_break_before reports a line break opportunity before glyphs[i]. word-break: break-all
+// breaks between any two letters or digits; keep-all never does, even in CJK text.
+can_break_before :: proc(
+	glyphs: []Shaped_Glyph,
+	para: string,
+	i: int,
+	word_break: design.Word_Break,
+) -> bool {
+	glyph := glyphs[i]
+
+	// Like Blink, never after a slash before a letter, so URLs and paths keep together.
+	if .Break_Before in glyph.flags && rune_at(para, glyphs[i - 1].cluster) == '/' {
+		if unicode.is_letter(rune_at(para, glyph.cluster)) do return false
+	}
+
+	switch word_break {
+	case .Normal:
+		return .Break_Before in glyph.flags
+	case .Break_All:
+		if .Break_Before in glyph.flags do return true
+		if .Grapheme_Start not_in glyph.flags do return false
+		return is_word_char(para, glyph.cluster) && is_word_char(para, glyphs[i - 1].cluster)
+	case .Keep_All:
+		if .Break_Before not_in glyph.flags do return false
+		return !(is_word_char(para, glyph.cluster) && is_word_char(para, glyphs[i - 1].cluster))
+	}
+
+	return false
+}
+
+@(private = "file")
+is_word_char :: proc(para: string, cluster: u32) -> bool {
+	r := rune_at(para, cluster)
+	return unicode.is_letter(r) || unicode.is_digit(r)
+}
+
+@(private = "file")
+rune_at :: proc(para: string, cluster: u32) -> rune {
+	if int(cluster) >= len(para) do return 0
+	r, _ := utf8.decode_rune_in_string(para[cluster:])
+	return r
 }
 
 // Width of glyphs[from:to] up to its last non-space glyph, letter spacing included.
@@ -498,19 +675,7 @@ emit_line :: proc(
 
 	last_span := 0
 	span_cursor := 0
-
-	span_of :: proc(spans: []Span, cursor: ^int, offset: int) -> int {
-		if len(spans) == 0 do return 0
-
-		must_restart := cursor^ >= len(spans) || u32(offset) < spans[cursor^].start
-		if must_restart do cursor^ = 0
-
-		for cursor^ + 1 < len(spans) && u32(offset) >= spans[cursor^].end {
-			cursor^ += 1
-		}
-
-		return cursor^
-	}
+	span_of :: span_at
 
 	ellipsis_item: Line_Item
 	if ellipsis {
@@ -548,6 +713,7 @@ emit_line :: proc(
 			advance  = ellipsis_w,
 			offset_x = ellipsis_shaped.offset_x,
 			offset_y = ellipsis_shaped.offset_y,
+			size     = size,
 		}
 
 		end = cut
@@ -571,10 +737,15 @@ emit_line :: proc(
 			level     = glyph.level,
 			hidden    = .Hidden in glyph.flags || .Space in glyph.flags,
 			decorated = true,
-			advance   = glyph_adv(glyphs, glyph_idx, size, letter_spacing),
 			offset_x  = glyph.offset_x,
 			offset_y  = glyph.offset_y,
+			size      = size,
 		}
+		if len(spans) > 0 {
+			item.size = spans[span].size
+			item.shift = spans[span].shift
+		}
+		item.advance = glyph_adv(glyphs, glyph_idx, item.size, letter_spacing)
 		append(&scratch.items, item)
 	}
 
@@ -624,8 +795,8 @@ emit_line :: proc(
 
 		if !item.hidden {
 			placed_glyph := Glyph {
-				x    = item_x + item.offset_x * size,
-				y    = baseline - item.offset_y * size,
+				x    = item_x + item.offset_x * item.size,
+				y    = baseline - item.offset_y * item.size - item.shift,
 				id   = item.id,
 				font = item.font,
 				span = item.span,

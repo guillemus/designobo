@@ -26,6 +26,8 @@ SVG_ELEMENTS := map[string]bool {
 	"symbol"         = true,
 	"marker"         = true,
 	"pattern"        = true,
+	"text"           = true,
+	"tspan"          = true,
 }
 
 // Dropped without a warning: they draw nothing.
@@ -77,6 +79,8 @@ SVG_ATTRS := map[string]bool {
 	"refY"                = true,
 	"orient"              = true,
 	"markerUnits"         = true,
+	"dx"                  = true,
+	"dy"                  = true,
 }
 
 // SVG presentation properties, as attributes or in a child's style="".
@@ -109,6 +113,13 @@ SVG_PRESENTATION := map[string]bool {
 	"shape-rendering"   = true,
 	"mix-blend-mode"    = true,
 	"isolation"         = true,
+	"font-family"       = true,
+	"font-size"         = true,
+	"font-weight"       = true,
+	"font-style"        = true,
+	"letter-spacing"    = true,
+	"text-anchor"       = true,
+	"dominant-baseline" = true,
 }
 
 SVG_COLOR_PROPS := map[string]bool {
@@ -155,6 +166,7 @@ svg_markup :: proc(
 	svg_element: ^Html_Node,
 	decls: []Decl,
 	width, height: f64,
+	typo: Typography,
 	scope: Scope,
 ) -> (
 	string,
@@ -194,6 +206,34 @@ svg_markup :: proc(
 	}
 	copy_children(&svg_copy, svg_element, root)
 
+	if labels := svg_labels(root); len(labels) > 0 {
+		// Text inherits the page's font like in a browser, as the standalone markup has no page.
+		inherited := [?][2]string {
+			{"font-family", typo.font_family},
+			{"font-size", css_format_number(typo.font_size)},
+			{"font-weight", css_format_number(f64(typo.font_weight))},
+			{"font-style", "italic" if typo.italic else "normal"},
+		}
+		for pair in inherited {
+			if _, ok := html_attr(root, pair[0]); !ok && pair[1] != "" {
+				set_attr(&root.attrs, pair[0], pair[1])
+			}
+		}
+
+		for label in labels {
+			if label.skewed {
+				warn(
+					scope,
+					"",
+					"",
+					"svg text is drawn without rotation or skew",
+					"rotate the whole svg with a CSS transform",
+				)
+				break
+			}
+		}
+	}
+
 	markup_builder := strings.builder_make()
 	if err := html_render(&markup_builder, root); err != "" {
 		return "", strings.concatenate({"render svg: ", err})
@@ -214,6 +254,15 @@ svg_markup :: proc(
 @(private = "file")
 copy_children :: proc(svg_copy: ^Svg_Copy, src, dst: ^Html_Node) {
 	for child := src.first_child; child != nil; child = child.next_sibling {
+		is_text := src.data == "text" || src.data == "tspan"
+		if child.type == .Text && is_text {
+			text := new(Html_Node)
+			text.type = .Text
+			text.data = child.data
+			html_append_child(dst, text)
+			continue
+		}
+
 		switch {
 		case child.type != .Element || SVG_SILENT[child.data]:
 			continue
@@ -273,12 +322,12 @@ warn_svg_element :: proc(svg_copy: ^Svg_Copy, tag: string) {
 			"set fill, stroke and the other properties as attributes",
 		)
 
-	case tag == "text" || tag == "tspan" || tag == "textPath":
+	case tag == "textPath":
 		svg_warn(
 			svg_copy,
-			"text",
-			"<text> is not supported inside an svg",
-			"put the text next to the svg as an HTML text element",
+			tag,
+			"<textPath> is not supported inside an svg",
+			"place the text with x and y on a <text>",
 		)
 
 	case tag == "image":

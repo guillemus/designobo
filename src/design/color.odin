@@ -23,7 +23,8 @@ color_css :: proc(color: Color) -> string {
 }
 
 // parse_color reads every common CSS colour form: hex, named colours, rgb(), hsl(), hwb(),
-// oklab() and oklch(), in legacy comma and modern space syntax.
+// lab(), lch(), oklab(), oklch() and color(), in legacy comma and modern space syntax, relative
+// ones (rgb(from ...)) and color-mix().
 parse_color :: proc(value: string) -> (Color, bool) {
 	value := trim_lower(value)
 	if value == "" do return {}, false
@@ -38,6 +39,22 @@ parse_color :: proc(value: string) -> (Color, bool) {
 
 	function_name, args, is_function := css_function(value)
 	if !is_function do return {}, false
+
+	if function_name == "color-mix" {
+		mixed, mixed_ok := color_mix(args)
+		return color_of(mixed), mixed_ok
+	}
+
+	if strings.has_prefix(args, "from ") {
+		relative, relative_ok := relative_color(function_name, args)
+		return color_of(relative), relative_ok
+	}
+
+	switch function_name {
+	case "lab", "lch", "color":
+		converted, converted_ok := color_function(function_name, args)
+		return color_of(converted), converted_ok
+	}
 
 	channels, alpha, args_ok := color_args(args)
 	if !args_ok || len(channels) != 3 {

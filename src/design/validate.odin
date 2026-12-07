@@ -48,6 +48,24 @@ TRANSFORM_NAMES := [Text_Transform]string {
 	.Capitalize = "capitalize",
 }
 
+WORD_BREAK_NAMES := [Word_Break]string {
+	.Normal    = "normal",
+	.Break_All = "break-all",
+	.Keep_All  = "keep-all",
+}
+
+OVERFLOW_WRAP_NAMES := [Overflow_Wrap]string {
+	.Normal     = "normal",
+	.Anywhere   = "anywhere",
+	.Break_Word = "break-word",
+}
+
+WRAP_STYLE_NAMES := [Wrap_Style]string {
+	.Auto    = "auto",
+	.Balance = "balance",
+	.Pretty  = "pretty",
+}
+
 TRACK_UNIT_NAMES := [Track_Unit]string {
 	.Auto        = "auto",
 	.Px          = "px",

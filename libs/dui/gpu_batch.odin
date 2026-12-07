@@ -18,6 +18,8 @@ Instance_Fill :: enum u8 {
 	Solid    = 1,
 	Gradient = 2,
 	Image    = 3,
+	// A paint record in the bands storage (gpu.wgsl css_paint), its offset in color0's bytes.
+	Paint    = 4,
 }
 
 Stroke_Align :: enum u8 {
@@ -65,6 +67,9 @@ Draw_Command :: struct {
 	used:         int,
 	layer:        i32,
 	layer_rect:   [4]f32,
+	// With backdrop (a layer depth + 1), copies the target's pixels under layer_rect into that
+	// layer's texture from its origin, for blend modes and backdrop filters to read.
+	backdrop:     i32,
 }
 
 Batch :: struct {
@@ -140,6 +145,11 @@ batch_rotated :: #force_inline proc(batch: ^Batch) -> bool {
 batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}) {
 	batch_close(batch)
 	append(&batch.commands, Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect})
+}
+
+batch_backdrop :: proc(batch: ^Batch, depth: int, rect: [4]f32) {
+	batch_close(batch)
+	append(&batch.commands, Draw_Command{first = len(batch.instances), backdrop = i32(depth + 1), layer_rect = rect})
 }
 
 @(private)

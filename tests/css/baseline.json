@@ -1,6 +1,24 @@
 {
+	"effects/backdrop-filter": {
+		"pixels": 725
+	},
+	"effects/blend": {
+		"pixels": 1350
+	},
+	"effects/filter": {
+		"pixels": 821
+	},
+	"effects/mask-clip": {
+		"pixels": 425
+	},
+	"effects/text-effects": {
+		"pixels": 29344
+	},
 	"elements/form-like": {
 		"pixels": 2232
+	},
+	"elements/icons": {
+		"pixels": 1107
 	},
 	"elements/image": {
 		"pixels": 0
@@ -12,6 +30,9 @@
 			"ghost": 1,
 			"primary": 0.8
 		}
+	},
+	"elements/svg-text": {
+		"pixels": 3702
 	},
 	"elements/text-box": {
 		"pixels": 4286
@@ -185,7 +206,7 @@
 		]
 	},
 	"paint/background-clip-text": {
-		"pixels": 62283,
+		"pixels": 62286,
 		"warnings": [
 			"<h2 data-name=\"title\"> background-clip: text — text fills are not supported; use a solid color",
 			"<h2 data-name=\"title\"> -webkit-background-clip: text — text fills are not supported; use a solid color"
@@ -196,6 +217,9 @@
 	},
 	"paint/background-image": {
 		"pixels": 2770
+	},
+	"paint/background-layers": {
+		"pixels": 1898
 	},
 	"paint/background-repeat": {
 		"pixels": 0
@@ -213,7 +237,7 @@
 		"pixels": 0
 	},
 	"paint/border-radius-ellipse": {
-		"pixels": 615
+		"pixels": 613
 	},
 	"paint/border-sides": {
 		"pixels": 97
@@ -228,7 +252,7 @@
 		"pixels": 0
 	},
 	"paint/box-shadow": {
-		"pixels": 962
+		"pixels": 961
 	},
 	"paint/box-shadow-dialog": {
 		"pixels": 0
@@ -244,6 +268,15 @@
 	},
 	"paint/clip-border-radius": {
 		"pixels": 0
+	},
+	"paint/color-functions": {
+		"pixels": 0
+	},
+	"paint/conic-gradient": {
+		"pixels": 2010
+	},
+	"paint/gradient-tiles": {
+		"pixels": 4126
 	},
 	"paint/image-pixels": {
 		"pixels": 0
@@ -273,8 +306,14 @@
 			"<div data-name=\"longhands\"> outline-offset: -6px — outline offsets other than 0, -width/2 and -width are not supported"
 		]
 	},
+	"paint/radial-gradient": {
+		"pixels": 2177
+	},
 	"paint/radius-clip": {
 		"pixels": 0
+	},
+	"paint/repeating-gradient": {
+		"pixels": 2227
 	},
 	"paint/svg": {
 		"pixels": 202
@@ -365,6 +404,9 @@
 	"text/overflow-hidden": {
 		"pixels": 8655
 	},
+	"text/span-size": {
+		"pixels": 20226
+	},
 	"text/text-align": {
 		"pixels": 14003,
 		"warnings": [
@@ -396,6 +438,9 @@
 			"pre": 3,
 			"pre-wrap": 3
 		}
+	},
+	"text/word-break": {
+		"pixels": 44475
 	},
 	"text/wrapping": {
 		"pixels": 13620

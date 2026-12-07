@@ -577,6 +577,12 @@ inherit_change :: proc(text: ^Text, old_inherited, new_inherited: Inherited) {
 	if follows(text, .Font_Features, typo.font_features == was.font_features) {
 		typo.font_features = now.font_features
 	}
+	if follows(text, .Wrap, typo.wrap == was.wrap) {
+		typo.wrap = now.wrap
+	}
+	if follows(text, .Shadows, typo.shadows == was.shadows) {
+		typo.shadows = now.shadows
+	}
 
 	old_size := typo.font_size
 	if follows(text, .Font_Size, typo.font_size == was.font_size) {

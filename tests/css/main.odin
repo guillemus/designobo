@@ -168,7 +168,7 @@ main :: proc() {
 
 list_fixtures :: proc(prefixes: []string) -> []string {
 	fixtures := make([dynamic]string)
-	for group in ([]string{"layout", "paint", "text", "elements"}) {
+	for group in ([]string{"layout", "paint", "effects", "text", "elements"}) {
 		group_dir := fmt.tprintf("%s/%s", HERE, group)
 		files := os.read_all_directory_by_path(group_dir, context.allocator) or_continue
 

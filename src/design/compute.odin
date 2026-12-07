@@ -13,6 +13,8 @@ Inherited :: struct {
 	transform:   Text_Transform,
 	// white_space only flows down while parsing; nodes do not store it.
 	white_space: string,
+	// shift is how far vertical-align raises the baseline of inline text here, in px.
+	shift:       f64,
 	theme:       ^Theme,
 	dark:        bool,
 }
@@ -69,6 +71,12 @@ inherited_with :: proc(inherited: Inherited, text_style: Text_Style) -> Inherite
 	}
 	if text_transform, ok := text_style.text_transform.?; ok {
 		inherited.transform = text_transform
+	}
+	if wrap, ok := text_style.wrap.?; ok {
+		inherited.typo.wrap = wrap
+	}
+	if shadows, ok := text_style.shadows.?; ok {
+		inherited.typo.shadows = shadows
 	}
 
 	return inherited
@@ -254,6 +262,12 @@ Style :: struct {
 	margin:         Margin,
 	z_index:        Maybe(int),
 	isolate:        bool,
+	effects:        Effects,
+	mask_image:     string,
+	mask_size:      string,
+	mask_position:  string,
+	mask_repeat:    string,
+	text_clip:      bool,
 	transform:      [dynamic]Transform_Fn,
 	translate:      Maybe(Transform_Fn),
 	scale:          Maybe(Transform_Fn),
@@ -288,6 +302,7 @@ Style :: struct {
 	fit:            Maybe(Fit),
 	object_pos:     Maybe(Position),
 	list_markers:   bool,
+	vertical_align: string,
 }
 
 // user_agent_decls are the browser defaults the format keeps: heading sizes, bold, italic, underline.
@@ -318,6 +333,10 @@ user_agent_decls :: proc(tag: string) -> []Decl {
 		return decls({"text-decoration-line", "line-through"})
 	case "small":
 		return decls({"font-size", "smaller"})
+	case "sup":
+		return decls({"vertical-align", "super"}, {"font-size", "smaller"})
+	case "sub":
+		return decls({"vertical-align", "sub"}, {"font-size", "smaller"})
 	case "code", "kbd", "samp", "tt":
 		return decls({"font-family", "monospace"})
 	case "pre":
@@ -371,19 +390,6 @@ UNSUPPORTED_PROPS := map[string][2]string {
 		"transform-origin is relative to the border box",
 	},
 	"float"           = {"floats are not supported", "use display: flex"},
-	"filter"          = {"filters are not supported", ""},
-	"backdrop-filter" = {"backdrop filters are not supported", ""},
-	"mix-blend-mode"  = {"blend modes are not supported", ""},
-	"clip-path"       = {
-		"clip paths are not supported",
-		"use border-radius with overflow: hidden, or an svg",
-	},
-	"mask"            = {"masks are not supported", "use an svg"},
-	"text-shadow"     = {"text shadows are not supported", ""},
-	"word-break"      = {"word breaking options are not supported; long words overflow", ""},
-	"overflow-wrap"   = {"word breaking options are not supported; long words overflow", ""},
-	"word-wrap"       = {"word breaking options are not supported; long words overflow", ""},
-	"vertical-align"  = {"vertical-align is not supported", "use a flex row with align-items"},
 	"columns"         = {"multi-column layout is not supported", "use a flex row of columns"},
 	"order"           = {"order is not supported", "reorder nodes with move_nodes"},
 	"text-indent"     = {"text-indent is not supported", "use padding"},
@@ -394,6 +400,8 @@ unsupported_for :: proc(prop: string) -> ([2]string, bool) {
 	if unsupported, ok := UNSUPPORTED_PROPS[prop]; ok {
 		return unsupported, true
 	}
+
+	if box_prop_of(prop) != .None do return {}, false
 
 	for prefix in ([]string{"grid", "mask", "text-underline"}) {
 		if !strings.has_prefix(prop, prefix) do continue
@@ -659,7 +667,38 @@ compute_style :: proc(
 		}
 	}
 
+	switch style.display {
+	case "block", "flex", "grid", "list-item", "flow-root":
+		style.inherit.shift = 0
+	case:
+		style.inherit.shift += baseline_shift(&style, parent.inherit)
+	}
+
 	return style
+}
+
+// baseline_shift is how far vertical-align raises an inline element's baseline, as Chrome
+// computes super and sub from the parent's font size.
+baseline_shift :: proc(style: ^Style, parent: Inherited) -> f64 {
+	parent_size := parent.typo.font_size
+	switch style.vertical_align {
+	case "", "baseline":
+		return 0
+	case "super":
+		return parent_size / 3 + 1
+	case "sub":
+		return -(parent_size / 5 + 1)
+	}
+
+	if percent, ok := is_percent(style.vertical_align); ok {
+		font_size := style.inherit.typo.font_size
+		line_height := line_height_multiple(style.inherit.line_height, font_size)
+		if line_height == 0 do line_height = 1.2
+		return percent / 100 * line_height * font_size
+	}
+
+	px, _ := lengths_px(Lengths{font_size = style.inherit.typo.font_size}, style.vertical_align)
+	return px
 }
 
 @(private = "file", thread_local)
@@ -773,6 +812,13 @@ TEXT_PROPS := map[string]bool {
 	"text-decoration-thickness" = true,
 	"text-transform"            = true,
 	"white-space"               = true,
+	"text-shadow"               = true,
+	"word-break"                = true,
+	"overflow-wrap"             = true,
+	"word-wrap"                 = true,
+	"text-wrap"                 = true,
+	"text-wrap-mode"            = true,
+	"text-wrap-style"           = true,
 	"font-variant-numeric"      = true,
 	"font-feature-settings"     = true,
 }
@@ -819,7 +865,11 @@ computer_decoration :: proc(computer: ^Computer, decl: Decl, value: string) {
 		if value != "currentcolor" {
 			color, ok := parse_color(value)
 			if !ok {
-				warn_unsupported(computer, decl, "use a hex, rgb(), hsl() or oklch() colour")
+				warn_unsupported(
+					computer,
+					decl,
+					"use a hex, rgb(), hsl(), oklch() or color-mix() colour",
+				)
 				return
 			}
 
@@ -858,7 +908,11 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 
 		color, ok := parse_color(value)
 		if !ok {
-			warn_unsupported(computer, decl, "use a hex, rgb(), hsl() or oklch() colour")
+			warn_unsupported(
+				computer,
+				decl,
+				"use a hex, rgb(), hsl(), oklch() or color-mix() colour",
+			)
 			return true
 		}
 
@@ -984,9 +1038,93 @@ text_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 		case:
 			warn_unsupported(computer, decl, "use normal or pre-wrap")
 		}
+
+	case "word-break",
+	     "overflow-wrap",
+	     "word-wrap",
+	     "text-wrap",
+	     "text-wrap-mode",
+	     "text-wrap-style":
+		computer_wrap(computer, decl, value)
+
+	case "text-shadow":
+		color := text.color.? or_else parent.typo.color
+		shadows, ok := parse_text_shadows(decl.value, computer.font, color)
+		if !ok {
+			warn_unsupported(
+				computer,
+				decl,
+				"write up to 4 shadows as x y blur colour, such as 0 1px 2px rgba(0, 0, 0, 0.3)",
+			)
+			return true
+		}
+		text.shadows = shadows
 	}
 
 	return true
+}
+
+// computer_wrap sets one part of the box's wrap; the others keep what it inherits or set.
+computer_wrap :: proc(computer: ^Computer, decl: Decl, value: string) {
+	text := &computer.style.text
+	wrap := text.wrap.? or_else computer.parent.inherit.typo.wrap
+
+	switch decl.prop {
+	case "word-break":
+		switch value {
+		case "normal":
+			wrap.word_break = .Normal
+		case "break-all":
+			wrap.word_break = .Break_All
+		case "keep-all":
+			wrap.word_break = .Keep_All
+		case "break-word":
+			wrap.word_break = .Normal
+			wrap.overflow_wrap = .Anywhere
+		case:
+			warn_unsupported(computer, decl, "use normal, break-all or keep-all")
+			return
+		}
+
+	case "overflow-wrap", "word-wrap":
+		switch value {
+		case "normal":
+			wrap.overflow_wrap = .Normal
+		case "anywhere":
+			wrap.overflow_wrap = .Anywhere
+		case "break-word":
+			wrap.overflow_wrap = .Break_Word
+		case:
+			warn_unsupported(computer, decl, "use normal, anywhere or break-word")
+			return
+		}
+
+	case "text-wrap", "text-wrap-mode", "text-wrap-style":
+		for part in strings.fields(value) {
+			switch part {
+			case "wrap":
+				if decl.prop == "text-wrap-style" do break
+				computer.style.nowrap = false
+			case "nowrap":
+				if decl.prop == "text-wrap-style" do break
+				computer.style.nowrap = true
+			case "auto", "stable":
+				if decl.prop == "text-wrap-mode" do break
+				wrap.style = .Auto
+			case "balance":
+				if decl.prop == "text-wrap-mode" do break
+				wrap.style = .Balance
+			case "pretty":
+				if decl.prop == "text-wrap-mode" do break
+				wrap.style = .Pretty
+			case:
+				warn_unsupported(computer, decl, "use wrap, nowrap, balance or pretty")
+				return
+			}
+		}
+	}
+
+	text.wrap = wrap
 }
 
 text_initial :: proc(computer: ^Computer, prop: string) {
@@ -1013,6 +1151,16 @@ text_initial :: proc(computer: ^Computer, prop: string) {
 	case "white-space":
 		computer.style.white_space = "normal"
 		computer.style.nowrap = false
+	case "text-shadow":
+		text.shadows = Text_Shadows{}
+	case "word-break",
+	     "overflow-wrap",
+	     "word-wrap",
+	     "text-wrap",
+	     "text-wrap-mode",
+	     "text-wrap-style":
+		text.wrap = Text_Wrap{}
+		if prop == "text-wrap" || prop == "text-wrap-mode" do computer.style.nowrap = false
 	}
 }
 
@@ -1320,6 +1468,22 @@ BOX_PROPS :: []string {
 	"-webkit-background-clip",
 	"box-shadow",
 	"opacity",
+	"vertical-align",
+	"filter",
+	"backdrop-filter",
+	"-webkit-backdrop-filter",
+	"mix-blend-mode",
+	"clip-path",
+	"mask",
+	"-webkit-mask",
+	"mask-image",
+	"-webkit-mask-image",
+	"mask-size",
+	"-webkit-mask-size",
+	"mask-position",
+	"-webkit-mask-position",
+	"mask-repeat",
+	"-webkit-mask-repeat",
 	"overflow-x",
 	"overflow-y",
 	"object-fit",
@@ -1398,6 +1562,22 @@ Box_Prop :: enum u8 {
 	Webkit_Background_Clip,
 	Box_Shadow,
 	Opacity,
+	Vertical_Align,
+	Filter,
+	Backdrop_Filter,
+	Webkit_Backdrop_Filter,
+	Mix_Blend_Mode,
+	Clip_Path,
+	Mask,
+	Webkit_Mask,
+	Mask_Image,
+	Webkit_Mask_Image,
+	Mask_Size,
+	Webkit_Mask_Size,
+	Mask_Position,
+	Webkit_Mask_Position,
+	Mask_Repeat,
+	Webkit_Mask_Repeat,
 	Overflow_X,
 	Overflow_Y,
 	Object_Fit,
@@ -1474,6 +1654,22 @@ BOX_PROP_NAMES := [Box_Prop]string {
 	.Webkit_Background_Clip = "-webkit-background-clip",
 	.Box_Shadow             = "box-shadow",
 	.Opacity                = "opacity",
+	.Vertical_Align         = "vertical-align",
+	.Filter                 = "filter",
+	.Backdrop_Filter        = "backdrop-filter",
+	.Webkit_Backdrop_Filter = "-webkit-backdrop-filter",
+	.Mix_Blend_Mode         = "mix-blend-mode",
+	.Clip_Path              = "clip-path",
+	.Mask                   = "mask",
+	.Webkit_Mask            = "-webkit-mask",
+	.Mask_Image             = "mask-image",
+	.Webkit_Mask_Image      = "-webkit-mask-image",
+	.Mask_Size              = "mask-size",
+	.Webkit_Mask_Size       = "-webkit-mask-size",
+	.Mask_Position          = "mask-position",
+	.Webkit_Mask_Position   = "-webkit-mask-position",
+	.Mask_Repeat            = "mask-repeat",
+	.Webkit_Mask_Repeat     = "-webkit-mask-repeat",
 	.Overflow_X             = "overflow-x",
 	.Overflow_Y             = "overflow-y",
 	.Object_Fit             = "object-fit",
@@ -2026,15 +2222,88 @@ box_prop :: proc(
 		return true, known
 
 	case .Background_Clip, .Webkit_Background_Clip:
-		if value == "text" {
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"text fills are not supported",
-				"use a solid color",
+		style.text_clip = value == "text"
+		return true, known
+
+	case .Filter, .Backdrop_Filter, .Webkit_Backdrop_Filter:
+		filters, ok := parse_filters(decl.value, computer.font, style.inherit.typo.color)
+		if !ok {
+			warn_unsupported(
+				computer,
+				decl,
+				"use up to 8 of blur(), brightness(), contrast(), drop-shadow(), grayscale(), hue-rotate(), invert(), opacity(), saturate() and sepia()",
 			)
+			return false, known
 		}
+
+		if decl.prop == "filter" {
+			style.effects.filter = filters
+		} else {
+			style.effects.backdrop = filters
+		}
+		return true, known
+
+	case .Vertical_Align:
+		switch value {
+		case "baseline", "sub", "super":
+			style.vertical_align = value
+			return true, known
+		}
+		if _, ok := is_percent(value); ok {
+			style.vertical_align = value
+			return true, known
+		}
+		if _, ok := lengths_px(computer.font, value); ok {
+			style.vertical_align = value
+			return true, known
+		}
+		warn_unsupported(
+			computer,
+			decl,
+			"use baseline, sub, super or a length on inline text; to centre items use a flex row with align-items",
+		)
+		return false, known
+
+	case .Mix_Blend_Mode:
+		mode, ok := parse_blend(value)
+		if !ok {
+			warn_unsupported(
+				computer,
+				decl,
+				"use multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color, luminosity or plus-lighter",
+			)
+			return false, known
+		}
+		style.effects.blend = mode
+		return true, known
+
+	case .Clip_Path:
+		clip, ok := parse_clip_path(decl.value, computer.font)
+		if !ok {
+			warn_unsupported(
+				computer,
+				decl,
+				"use inset(), circle(), ellipse() or polygon(), such as circle(50% at 50% 50%)",
+			)
+			return false, known
+		}
+		style.effects.clip = clip
+		return true, known
+
+	case .Mask, .Webkit_Mask, .Mask_Image, .Webkit_Mask_Image:
+		style.mask_image = strings.trim_space(decl.value)
+		return true, known
+
+	case .Mask_Size, .Webkit_Mask_Size:
+		style.mask_size = value
+		return true, known
+
+	case .Mask_Position, .Webkit_Mask_Position:
+		style.mask_position = value
+		return true, known
+
+	case .Mask_Repeat, .Webkit_Mask_Repeat:
+		style.mask_repeat = value
 		return true, known
 
 	case .Box_Shadow:
@@ -2188,7 +2457,7 @@ computer_color :: proc(computer: ^Computer, decl: Decl) -> (Color, bool) {
 
 	color, ok := parse_color(value)
 	if !ok {
-		warn_unsupported(computer, decl, "use a hex, rgb(), hsl() or oklch() colour")
+		warn_unsupported(computer, decl, "use a hex, rgb(), hsl(), oklch() or color-mix() colour")
 		return {}, false
 	}
 

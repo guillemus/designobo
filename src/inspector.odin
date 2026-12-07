@@ -863,7 +863,7 @@ color_row :: proc(id, prop: string, fill: design.Fill, title: string, hidden := 
 	case design.Solid:
 		swatch = {paint_fill.color.r, paint_fill.color.g, paint_fill.color.b, paint_fill.color.a}
 		solid = true
-	case design.Linear_Gradient:
+	case design.Gradient:
 		shown = "Gradient"
 	case design.Image_Fill:
 		shown = "Image"

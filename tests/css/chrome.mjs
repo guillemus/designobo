@@ -26,8 +26,17 @@ const googleAxes = {
   'Space Grotesk': 'wght@300..700',
 }
 
+// Lucide icons by name, which <i data-lucide="..."> becomes as the lucide script does it.
+const lucide = Object.fromEntries(
+  fs
+    .readFileSync(path.join(root, 'assets/icons/lucide.tsv'), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split('\t')),
+)
+
 const fixtures = []
-for (const group of ['layout', 'paint', 'text', 'elements']) {
+for (const group of ['layout', 'paint', 'effects', 'text', 'elements']) {
   for (const f of fs.readdirSync(path.join(here, group)).sort()) {
     if (f.endsWith('.html')) fixtures.push(`${group}/${f.slice(0, -5)}`)
   }
@@ -83,6 +92,9 @@ function page(f) {
         `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(s)}:${googleAxes[s]}&display=block">`,
     )
     .join('')
+  const icons = Object.fromEntries(
+    [...f.html.matchAll(/data-lucide="([^"]+)"/g)].filter((m) => lucide[m[1]]).map((m) => [m[1], lucide[m[1]]]),
+  )
   return `<!doctype html><meta charset="utf-8">${google}<style>
 @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: block; src: url(/fonts/InterVariable.ttf); }
 @font-face { font-family: Inter; font-style: italic; font-weight: 100 900; font-display: block; src: url(/fonts/InterVariable-Italic.ttf); }
@@ -95,6 +107,18 @@ html, body { margin: 0; background: #fff; overflow: hidden; }
 </style><body><script>
 window.result = (async () => {
     document.body.innerHTML = '<div id="frame">' + ${JSON.stringify(f.html)} + '</div>'
+    const icons = ${JSON.stringify(icons)}
+    for (const el of document.querySelectorAll('[data-lucide]')) {
+        const size = el.getAttribute('size') || '24'
+        const wrap = document.createElement('div')
+        wrap.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' + size + '" height="' + size +
+            '" fill="none" stroke="currentColor" stroke-width="' + (el.getAttribute('stroke-width') || '2') +
+            '" stroke-linecap="round" stroke-linejoin="round">' + icons[el.dataset.lucide] + '</svg>'
+        const svg = wrap.firstChild
+        for (const attr of el.attributes) if (!['size', 'data-lucide'].includes(attr.name)) svg.setAttribute(attr.name, attr.value)
+        if (!svg.hasAttribute('data-name')) svg.setAttribute('data-name', el.dataset.lucide)
+        el.replaceWith(svg)
+    }
     await document.fonts.ready
     const backgrounds = [...document.body.innerHTML.matchAll(/url\\(\\s*['"]?([^'")#]+)/g)].map((m) => {
         const img = new Image()

@@ -16,6 +16,7 @@ credit_libraries := [?]Credit {
 	{"SDL", "Zlib", "https://libsdl.org"},
 	{"curl", "curl", "https://curl.se"},
 	{"Odin core", "Zlib", "https://odin-lang.org"},
+	{"Lucide icons", "ISC", "https://lucide.dev"},
 }
 
 credit_fonts := [?]Credit {

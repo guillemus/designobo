@@ -2,6 +2,7 @@ package renderer
 
 import "app:prof"
 import "core:math"
+import "core:mem"
 import "core:strings"
 
 GREEK_PX :: 4.0 // below this em size (device px) text lines are drawn as bars
@@ -266,11 +267,19 @@ draw_frame :: proc(
 		part := Box_Part.All
 		if late_stroke do part = .Fill
 
+		effect := effect_of(frame, node)
+		if effect != nil && effect.backdrop_count > 0 {
+			draw_backdrop(frame, node, transform, clip_frame, node_opacity)
+			node_transform, rotation = node_space(transform, node, clip_frame)
+		}
+
 		layer: u32
 		layer_rect: [4]f32
 		layer_fade := node_opacity
-		if has_children && node.opacity < 0.999 && !group_flat(frame, node_idx) {
-			area := rect_intersect(bounds, cull)
+		wants_layer := has_children && node.opacity < 0.999 && !group_flat(frame, node_idx)
+		if wants_layer || effect_layered(effect) {
+			reach := effect_reach(effect) * node_transform.scale
+			area := rect_intersect(bounds, rect_grow(cull, reach))
 			x0 := math.floor(area.x)
 			y0 := math.floor(area.y)
 			x1 := math.ceil(area.x + area.w)
@@ -290,9 +299,24 @@ draw_frame :: proc(
 			}
 		}
 
+		state.free_depth = clip_frame.depth + (1 if layer != 0 else 0)
 		covered := has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0
 		if !covered {
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
+		}
+		if effect != nil && effect.text_clip {
+			draw_text_clip(frame, node_idx, transform, clip_frame, node_opacity, cull)
+		}
+
+		if layer != 0 && !has_children {
+			done := clip_frame
+			done.owner = i32(node_idx)
+			done.layer = layer
+			done.depth += 1
+			done.layer_rect = layer_rect
+			done.layer_fade = layer_fade
+			batch_layer(&state.batch, -1)
+			effect_composite(frame, transform, done)
 		}
 
 		if has_children {
@@ -454,19 +478,7 @@ end_subtree :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) -> Clip_F
 
 	if done.layer != 0 {
 		batch_layer(&state.batch, -1)
-		space := state.batch.space
-		state.batch.space = DEVICE_SPACE
-		rect := done.layer_rect
-		composite := Instance {
-			rect   = rect,
-			clip   = NO_CLIP,
-			uv     = {0, 0, rect[2], rect[3]},
-			color0 = {255, 255, 255, 255},
-			params = {0, 0, 0, done.layer_fade},
-			meta   = {u8(Instance_Kind.Layer), 0, batch_slot(&state.batch, done.layer), 0},
-		}
-		batch_push(&state.batch, composite)
-		state.batch.space = space
+		effect_composite(frame, transform, done)
 	}
 
 	return parent
@@ -693,7 +705,16 @@ draw_node :: proc(
 
 	switch node.kind {
 	case .Box, .Rect:
-		if node.fill_kind != .None || node.stroke_width > 0 {
+		if effect := effect_of(frame, node); effect != nil && effect.text_clip {
+			// The background shows only through the text inside (draw_text_clip).
+			bare := node^
+			bare.fill_kind = .None
+			bare.layer_count = 0
+			bare.under = {}
+			if bare.stroke_width > 0 {
+				push_box(frame, &bare, box, radii, clip_frame, opacity, scale, part)
+			}
+		} else if node.fill_kind != .None || node.stroke_width > 0 {
 			push_box(frame, node, box, radii, clip_frame, opacity, scale, part)
 		}
 
@@ -713,6 +734,7 @@ draw_node :: proc(
 		draw_svg(node, box, clip_frame, opacity)
 
 	case .Text:
+		draw_text_shadows(frame, node, transform, box, clip_frame, opacity, cull)
 		draw_text(frame, node, transform, box, clip_frame, opacity, cull)
 	}
 }
@@ -889,16 +911,15 @@ push_box :: proc(
 		case .Solid:
 			instance.meta[1] = u8(Instance_Fill.Solid)
 		case .Gradient:
-			gradient := &frame.gradients[node.gradient]
-			instance.meta[1] = u8(Instance_Fill.Gradient)
-			instance.extra[0] = ramp_row(&state.ramps, gradient)
-			instance.uv = gradient_line(gradient.angle, box.w, box.h)
+			instance.meta[1] = u8(Instance_Fill.Paint)
+			instance.color0 = paint_color0(node, &frame.fills[node.gradient])
 		}
 	}
 
 	layered_fill :=
 		instance.meta[1] == u8(Instance_Fill.Image) ||
-		instance.meta[1] == u8(Instance_Fill.Gradient)
+		instance.meta[1] == u8(Instance_Fill.Paint) ||
+		node.layer_count > 0
 	if part != .Stroke && node.under.a > 0 && layered_fill {
 		under := instance
 		under.color0 = node.under
@@ -909,11 +930,34 @@ push_box :: proc(
 		batch_push(&state.batch, under)
 	}
 
+	if part != .Stroke && node.layer_count > 0 {
+		// Lower layers first, each drawn as the node with that layer as its only fill.
+		layers := frame.fills[node.layer_first:][:node.layer_count]
+		#reverse for &layer in layers {
+			layer_node := node^
+			layer_node.under = {}
+			layer_node.layer_count = 0
+			layer_node.fill_kind = layer.kind
+			layer_node.fill = layer.color
+			layer_node.image = layer.image
+			layer_node.fit = layer.fit
+			layer_node.image_pos = layer.image_pos
+			layer_node.bg_sized = layer.bg_sized
+			layer_node.bg_size = layer.bg_size
+			layer_node.bg_size_pct = layer.bg_size_pct
+			layer_node.bg_repeat = layer.bg_repeat
+			if layer.kind == .Gradient {
+				layer_node.gradient = u32(mem.ptr_sub(&layer, &frame.fills[0]))
+			}
+			push_box(frame, &layer_node, box, radii, clip_frame, opacity, scale, .Fill)
+		}
+	}
+
 	if node.stroke_sides && stroke_w > 0 {
 		// Per-side widths travel in the uv slot; when the fill needs it too, the border is a
 		// second quad.
 		fill_kind := instance.meta[1]
-		if fill_kind == u8(Instance_Fill.Gradient) || fill_kind == u8(Instance_Fill.Image) {
+		if fill_kind == u8(Instance_Fill.Paint) || fill_kind == u8(Instance_Fill.Image) {
 			fill := instance
 			fill.params.y = 0
 			batch_push(&state.batch, fill)
@@ -963,6 +1007,14 @@ push_box :: proc(
 	}
 
 	batch_push(&state.batch, instance)
+}
+
+// A gradient fill's paint record offset (paint_record), as the bytes of the instance's color0.
+paint_color0 :: proc(node: ^Node, layer: ^Fill_Layer) -> Color {
+	border: [4]f32
+	if node.stroke_width > 0 && node.stroke_align == .Inside do border = node.stroke_widths
+	at := paint_record(layer, {node.box.w, node.box.h}, border)
+	return {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
 }
 
 // Stroke style flag: under 3 CSS px, where Chrome's dashes are longer and its dots square.
@@ -1037,9 +1089,22 @@ draw_text :: proc(
 			if len(spans) > 0 {
 				color = spans[glyph.span].color
 			}
+			if ink, ok := state.ink.?; ok do color = ink
+
+			glyph_em := em
+			if len(spans) > 0 do glyph_em = spans[glyph.span].size * scale
 
 			glyph_y := box.y + glyph.y * scale_y
-			push_glyph(int(glyph.font), glyph.id, em, pen_x, glyph_y, color, clip_frame, opacity)
+			push_glyph(
+				int(glyph.font),
+				glyph.id,
+				glyph_em,
+				pen_x,
+				glyph_y,
+				color,
+				clip_frame,
+				opacity,
+			)
 		}
 	}
 
@@ -1067,6 +1132,9 @@ draw_text :: proc(
 
 	decorations := frame.decorations[text_info.decoration_first:][:text_info.decoration_count]
 	for decoration in decorations {
+		decoration := decoration
+		if ink, ok := state.ink.?; ok do decoration.color = ink
+
 		h := max(decoration.h * scale_y, 1)
 		y := box.y + decoration.y * scale_y
 		if h < 3 do y = math.round(y)

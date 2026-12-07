@@ -526,12 +526,72 @@ test_layout_mapping :: proc(t: ^testing.T) {
 			"background shorthand with a gradient",
 			`<div data-name="F" style="background: linear-gradient(to bottom, red, blue 80%)"></div>`,
 			proc(box: ^Box) -> bool {
-				gradient, ok := box.fill.(Linear_Gradient)
+				gradient, ok := box.fill.(Gradient)
 				return(
 					ok &&
 					gradient.angle == 180 &&
 					len(gradient.stops) == 2 &&
 					gradient.stops[1].pos == 0.8 \
+				)
+			},
+		},
+		{
+			"radial and conic gradients",
+			`<div data-name="F" style="background: radial-gradient(circle 40px at 20% top, red 0, blue 30px), conic-gradient(from 90deg at center, red, blue 0.5turn), #fff"></div>`,
+			proc(box: ^Box) -> bool {
+				radial, radial_ok := box.fill.(Gradient)
+				conic, conic_ok := box.layers[0].(Gradient)
+				return(
+					radial_ok &&
+					conic_ok &&
+					radial.kind == .Radial &&
+					radial.circle &&
+					radial.extent == .Sized &&
+					radial.radius[0] == Length{40, false} &&
+					radial.at == [2]Length{{20, true}, {0, true}} &&
+					radial.stops[1] == Stop{color = {0, 0, 255, 255}, pos = 30, px = true} &&
+					conic.kind == .Conic &&
+					conic.angle == 90 &&
+					conic.stops[1].pos == 0.5 &&
+					box.under == WHITE \
+				)
+			},
+		},
+		{
+			"background layers keep their size, position and repeat",
+			`<div data-name="F" style="background-image: radial-gradient(#000 1px, transparent 1px), linear-gradient(red, blue); background-size: 16px 16px, auto; background-position: 4px 50%; background-repeat: repeat, no-repeat"></div>`,
+			proc(box: ^Box) -> bool {
+				dots, dots_ok := box.fill.(Gradient)
+				under, under_ok := box.layers[0].(Gradient)
+				return(
+					dots_ok &&
+					under_ok &&
+					dots.tile.sized &&
+					dots.tile.size == [2]f64{16, 16} &&
+					dots.tile.position == [2]Length{{4, false}, {50, true}} &&
+					dots.tile.repeat == [2]bool{true, true} &&
+					!under.tile.sized &&
+					under.tile.position == [2]Length{{4, false}, {50, true}} &&
+					under.tile.repeat == [2]bool{false, false} \
+				)
+			},
+		},
+		{
+			"lucide icons by name",
+			`<div data-name="F" style="display: flex"><i data-lucide="search"></i><i data-lucide="check" size="16" stroke-width="3" style="color: red"></i></div>`,
+			proc(box: ^Box) -> bool {
+				search, search_ok := box.children[0].(^SVG)
+				check, check_ok := box.children[1].(^SVG)
+				return(
+					search_ok &&
+					check_ok &&
+					search.name == "search" &&
+					search.w.px == 24 &&
+					strings.contains(search.markup, `<circle cx="11" cy="11" r="8">`) &&
+					check.w.px == 16 &&
+					check.h.px == 16 &&
+					strings.contains(check.markup, `stroke-width="3"`) &&
+					check.color == Color{255, 0, 0, 255} \
 				)
 			},
 		},
@@ -633,20 +693,28 @@ test_sizes :: proc(t: ^testing.T) {
 @(test)
 test_colors :: proc(t: ^testing.T) {
 	cases := map[string]Color {
-		"red"                           = {255, 0, 0, 255},
-		"RebeccaPurple"                 = {102, 51, 153, 255},
-		"transparent"                   = {},
-		"#0f08"                         = {0, 255, 0, 136},
-		"#1a2b3c"                       = {26, 43, 60, 255},
-		"rgb(10 20 30 / 50%)"           = {10, 20, 30, 128},
-		"rgba(10, 20, 30, .5)"          = {10, 20, 30, 128},
-		"rgb(100%, 0%, 0%)"             = {255, 0, 0, 255},
-		"hsl(120 100% 25%)"             = {0, 128, 0, 255},
-		"hsla(120deg, 100%, 25%, 0.5)"  = {0, 128, 0, 128},
-		"hwb(0 0% 0%)"                  = {255, 0, 0, 255},
-		"oklch(0.628 0.2577 29.23)"     = {255, 0, 0, 255},
-		"oklch(62.8% 0.2577 29.23 / 1)" = {255, 0, 0, 255},
-		"oklab(1 0 0)"                  = {255, 255, 255, 255},
+		"red"                                       = {255, 0, 0, 255},
+		"RebeccaPurple"                             = {102, 51, 153, 255},
+		"transparent"                               = {},
+		"#0f08"                                     = {0, 255, 0, 136},
+		"#1a2b3c"                                   = {26, 43, 60, 255},
+		"rgb(10 20 30 / 50%)"                       = {10, 20, 30, 128},
+		"rgba(10, 20, 30, .5)"                      = {10, 20, 30, 128},
+		"rgb(100%, 0%, 0%)"                         = {255, 0, 0, 255},
+		"hsl(120 100% 25%)"                         = {0, 128, 0, 255},
+		"hsla(120deg, 100%, 25%, 0.5)"              = {0, 128, 0, 128},
+		"hwb(0 0% 0%)"                              = {255, 0, 0, 255},
+		"oklch(0.628 0.2577 29.23)"                 = {255, 0, 0, 255},
+		"oklch(62.8% 0.2577 29.23 / 1)"             = {255, 0, 0, 255},
+		"oklab(1 0 0)"                              = {255, 255, 255, 255},
+		"color-mix(in srgb, red, blue)"             = {128, 0, 128, 255},
+		"color-mix(in srgb, red 25%, transparent)"  = {255, 0, 0, 64},
+		"color-mix(in oklab, white 20%, black 30%)" = {72, 72, 72, 128},
+		"rgb(from #ff0000 r g b / 50%)"             = {255, 0, 0, 128},
+		"rgb(from red b g r)"                       = {0, 0, 255, 255},
+		"hsl(from red calc(h + 120) s l)"           = {0, 255, 0, 255},
+		"lab(100% 0 0)"                             = {255, 255, 255, 255},
+		"color(srgb 1 0 0 / 0.5)"                   = {255, 0, 0, 128},
 	}
 
 	for value, want in cases {
@@ -654,7 +722,7 @@ test_colors :: proc(t: ^testing.T) {
 		testing.expectf(t, ok && got == want, "%s is %v (ok %v), want %v", value, got, ok, want)
 	}
 
-	for bad in ([]string{"redd", "#12", "rgb(1, 2)", "hsl(x 1% 1%)"}) {
+	for bad in ([]string{"redd", "#12", "rgb(1, 2)", "hsl(x 1% 1%)", "color-mix(red, blue)", "color-mix(in srgb, red 0%, blue 0%)", "rgb(from red r g)", "rgb(from red calc(r + q) g b)"}) {
 		_, ok := parse_color(bad)
 		testing.expectf(t, !ok, "%s parsed as a colour", bad)
 	}
@@ -718,7 +786,7 @@ test_warnings :: proc(t: ^testing.T) {
 		},
 		{`<p style="font-family: Inter; font-weight: 950">x</p>`, {"Inter has no weight 950"}},
 		{
-			`<p>Price <span style="font-size: 24px">$5</span></p>`,
+			`<p>Price <span style="letter-spacing: 2px">$5</span></p>`,
 			{"parts of a text can only differ"},
 		},
 		{
@@ -726,6 +794,12 @@ test_warnings :: proc(t: ^testing.T) {
 			{"placed on their own line", "sits beside elements"},
 		},
 		{`<img alt="x"><div>x</div>`, {"<img> needs a src"}},
+		{`<i data-lucide="no-such-icon"></i><div>x</div>`, {"no lucide icon has that name"}},
+		{`<div style="filter: blur(4px) glow(2)">x</div>`, {"use up to 8 of blur()"}},
+		{`<div style="clip-path: path('M0 0')">x</div>`, {"use inset(), circle()"}},
+		{`<div style="mix-blend-mode: dodge">x</div>`, {"use multiply, screen"}},
+		{`<div style="mask-image: url(a.png)">x</div>`, {"masks take a gradient"}},
+		{`<p style="text-shadow: inset 0 1px 2px #000">x</p>`, {"write up to 4 shadows"}},
 		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute path or URL"}},
 		{`<input placeholder="Email"><div>x</div>`, {"form controls are not supported"}},
 		{
@@ -742,8 +816,8 @@ test_warnings :: proc(t: ^testing.T) {
 			{"gap: 4px — text nodes have no box to paint or lay out"},
 		},
 		{
-			`<div style="background: radial-gradient(red, blue)">x</div>`,
-			{"only linear-gradient() is supported"},
+			`<div style="background: linear-gradient(in hsl, red, blue)">x</div>`,
+			{"gradients mix colours in srgb, srgb-linear, oklab or oklch"},
 		},
 		{
 			`<div style="border: 1px double #ccc">x</div>`,
@@ -1259,6 +1333,98 @@ test_text_transform_survives_edits :: proc(t: ^testing.T) {
 	)
 }
 
+// word-break, overflow-wrap and text-wrap inherit, survive storing and write back.
+@(test)
+test_text_wrap :: proc(t: ^testing.T) {
+	doc, _ := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="Card" style="width: 200px; overflow-wrap: anywhere; text-wrap: balance"><p data-name="Title" style="word-break: break-all">A title</p><p data-name="Line" style="text-wrap: nowrap">One line</p></div>`,
+	)
+	doc = stored_again(t, doc)
+
+	title := text_named(t, doc, "Title")
+	want := Text_Wrap{.Break_All, .Anywhere, .Balance}
+	testing.expectf(t, title.typography.wrap == want, "title wrap %v", title.typography.wrap)
+	testing.expectf(t, text_named(t, doc, "Line").no_wrap, "text-wrap: nowrap kept wrapping")
+
+	out := must_html(t, doc, id_named(t, doc, "Card"))
+	for decl in ([]string{"overflow-wrap: anywhere", "text-wrap: balance", "word-break: break-all"}) {
+		testing.expectf(t, strings.contains(out, decl), "get_html lost %s: %s", decl, out)
+	}
+}
+
+// Parts of a text keep their own font size, and sup and sub raise or lower their baseline as
+// Chrome does: by a third of the parent's size plus 1px, or a fifth plus 1px.
+@(test)
+test_span_sizes :: proc(t: ^testing.T) {
+	doc, _ := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<p data-name="Line" style="font-size: 18px">Price <span style="font-size: 30px">$5</span> x<sup>2</sup> H<sub>2</sub></p>`,
+	)
+	doc = stored_again(t, doc)
+
+	line := text_named(t, doc, "Line")
+	testing.expectf(t, len(line.spans) == 6, "spans: %v", line.spans)
+	if len(line.spans) != 6 do return
+
+	testing.expect(t, line.font_size == 18)
+	testing.expect(t, (line.spans[1].font_size.? or_else 0) == 30)
+	testing.expect(t, (line.spans[3].font_size.? or_else 0) == 15)
+	testing.expect(t, (line.spans[3].shift.? or_else 0) == 7)
+	testing.expect(t, (line.spans[5].shift.? or_else 0) == -4.6)
+}
+
+// filter, backdrop-filter, mix-blend-mode, clip-path, mask-image, background-clip: text and
+// text-shadow parse into the model, survive storing and write back.
+@(test)
+test_effects :: proc(t: ^testing.T) {
+	doc, _ := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="Card" style="width: 200px; text-shadow: 0 1px 2px #000; filter: blur(2px) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5)) grayscale(50%); backdrop-filter: blur(10px); mix-blend-mode: multiply; clip-path: polygon(0 0, 100% 0, 50% 100%); mask-image: linear-gradient(#000, transparent)"><h1 data-name="Title" style="background: linear-gradient(90deg, red, blue); background-clip: text; color: transparent">Hi</h1><p data-name="Line">There</p></div>`,
+	)
+	doc = stored_again(t, doc)
+
+	card := box_named(t, doc, "Card")
+	effects := card.effects
+	testing.expect(t, len(effects.filter) == 3 && effects.filter[1].kind == .Drop_Shadow)
+	testing.expect(t, effects.filter[1].shadow.blur == 8 && effects.filter[2].amount == 0.5)
+	testing.expect(t, len(effects.backdrop) == 1 && effects.backdrop[0].amount == 10)
+	testing.expect(t, effects.blend == .Multiply)
+	clip, has_clip := effects.clip.?
+	testing.expect(t, has_clip && clip.kind == .Polygon && len(clip.points) == 3)
+	_, is_gradient := effects.mask.(Gradient)
+	testing.expect(t, is_gradient)
+
+	line := text_named(t, doc, "Line")
+	testing.expectf(t, line.typography.shadows.count == 1, "text-shadow did not inherit")
+
+	out := must_html(t, doc, id_named(t, doc, "Card"))
+	for decl in ([]string{"filter: blur(2px)", "background-clip: text", "mix-blend-mode: multiply"}) {
+		testing.expectf(t, strings.contains(out, decl), "get_html lost %s: %s", decl, out)
+	}
+
+	clip_css := clip_path_css(clip)
+	testing.expectf(
+		t,
+		clip_css == "polygon(0 0, 100% 0, 50% 100%)",
+		"clip-path wrote %s",
+		clip_css,
+	)
+	filters := filters_css(effects.filter[:])
+	testing.expectf(
+		t,
+		filters == "blur(2px) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.502)) grayscale(0.5)",
+		"filter wrote %s",
+		filters,
+	)
+}
+
 // An absolute element must sit in a positioned parent, so it is placed where a browser would.
 @(test)
 test_absolute_containing_block :: proc(t: ^testing.T) {
@@ -1703,7 +1869,7 @@ test_svg_markup_allowed_list :: proc(t: ^testing.T) {
 		<style>path { fill: red }</style><title>Icon</title>
 		<defs><linearGradient id="g"><stop offset="0" stop-color="rgba(255, 0, 0, 50%)"/></linearGradient></defs>
 		<path d="M0 0h24" style="fill: hsl(120, 100%, 50%); stroke: url(#g) blue; width: 9px" onload="x()"/>
-		<use xlink:href="#g" href2="y"/><text x="1">Hi</text><image href="a.png"/>
+		<use xlink:href="#g" href2="y"/><textPath>Hi</textPath><image href="a.png"/>
 	</svg>`,
 	)
 
@@ -1714,8 +1880,69 @@ test_svg_markup_allowed_list :: proc(t: ^testing.T) {
 	expect_warnings(
 		t,
 		result.warnings[:],
-		{"<style> is not supported", "<text> is not supported", "<image> is not supported"},
+		{"<style> is not supported", "<textPath> is not supported", "<image> is not supported"},
 	)
+}
+
+// svg text stays in the markup and inherits the page's font; svg_text reads it for the renderer.
+@(test)
+test_svg_text :: proc(t: ^testing.T) {
+	doc, result := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div style="font-family: Roboto; font-size: 10px; color: #333333">
+		<svg width="200" height="100" viewBox="0 0 100 50">
+		<g transform="translate(10 5) scale(2)" fill="#ff0000" font-weight="bold">
+			<text x="5" y="10" text-anchor="middle" dominant-baseline="central">
+				Total <tspan fill="#0000ff" dx="2">42</tspan>
+			</text>
+		</g>
+		<text x="1" y="40" font-size="1.5em" transform="rotate(45)" style="fill: currentColor">Tilted</text>
+		<text fill="none">Hidden</text>
+	</svg></div>`,
+	)
+
+	markup := node_named(t, doc, "svg").(^SVG).markup
+	testing.expectf(
+		t,
+		strings.contains(markup, `font-family="Roboto"`),
+		"no inherited family: %s",
+		markup,
+	)
+	testing.expectf(
+		t,
+		strings.contains(markup, `<tspan fill="#0000ff" dx="2">42</tspan>`),
+		"tspan lost: %s",
+		markup,
+	)
+
+	text := svg_text(markup)
+	testing.expect_value(t, text.view, [4]f64{0, 0, 100, 50})
+	testing.expect_value(t, len(text.labels), 3)
+	if len(text.labels) != 3 do return
+
+	total, number, tilted := text.labels[0], text.labels[1], text.labels[2]
+	testing.expect_value(t, total.text, "Total ")
+	testing.expect_value(t, total.x, 20)
+	testing.expect_value(t, total.y, 25)
+	testing.expect_value(t, total.size, 20)
+	testing.expect_value(t, total.weight, 700)
+	testing.expect_value(t, total.family, "Roboto")
+	testing.expect_value(t, total.anchor, Svg_Anchor.Middle)
+	testing.expect_value(t, total.baseline, Svg_Baseline.Central)
+	testing.expect(t, total.color == Color{255, 0, 0, 255}, "total is not red")
+
+	testing.expect_value(t, number.text, "42")
+	testing.expect(t, number.follows, "the tspan does not follow on the line")
+	testing.expect_value(t, number.x, 4)
+	testing.expect(t, number.color == Color{0, 0, 255, 255}, "tspan is not blue")
+
+	testing.expect_value(t, tilted.size, 15)
+	testing.expect(t, tilted.color == nil, "currentColor is not kept")
+	testing.expect(t, tilted.skewed, "rotation is not flagged")
+
+	expect_warnings(t, result.warnings[:], {"svg text is drawn without rotation or skew"})
 }
 
 @(test)

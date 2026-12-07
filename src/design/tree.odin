@@ -396,6 +396,7 @@ clone_node :: proc(node: Node) -> Node {
 clone_base :: proc(base: Base) -> Base {
 	base := base
 	base.transforms = slice.clone_to_dynamic(base.transforms[:])
+	base.effects = clone_effects(base.effects)
 	return base
 }
 
@@ -403,12 +404,20 @@ clone_paint :: proc(paint: Paint) -> Paint {
 	paint := paint
 	paint.shadows = slice.clone_to_dynamic(paint.shadows[:])
 
-	if gradient, ok := paint.fill.(Linear_Gradient); ok {
-		gradient.stops = slice.clone_to_dynamic(gradient.stops[:])
-		paint.fill = gradient
-	}
+	paint.fill = clone_fill(paint.fill)
+	paint.layers = slice.clone_to_dynamic(paint.layers[:])
+	for &layer in paint.layers do layer = clone_fill(layer)
 
 	return paint
+}
+
+clone_fill :: proc(fill: Fill) -> Fill {
+	if gradient, ok := fill.(Gradient); ok {
+		gradient.stops = slice.clone_to_dynamic(gradient.stops[:])
+		return gradient
+	}
+
+	return fill
 }
 
 clone_document :: proc(doc: Document) -> Document {

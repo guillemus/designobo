@@ -118,53 +118,123 @@ place :: proc(grid_place: design.Grid_Place) -> [3]i16 {
 }
 
 @(private = "file")
-paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
-	switch fill in design_paint.fill {
-	case design.Solid:
-		node.fill = rgba(fill.color)
-		node.fill_kind = .Solid
+fill_layer :: proc(fill: design.Fill) -> (layer: Fill_Layer) {
+	layer.image = -1
+	layer.image_pos = {0.5, 0.5}
 
-	case design.Linear_Gradient:
+	switch fill in fill {
+	case design.Solid:
+		layer.kind = .Solid
+		layer.color = rgba(fill.color)
+
+	case design.Gradient:
 		if len(fill.stops) == 0 do break
 
-		gradient := Gradient {
-			angle = round2_f32(fill.angle),
-			count = u32(min(len(fill.stops), MAX_STOPS)),
-		}
-
-		for i in 0 ..< int(gradient.count) {
-			stop := fill.stops[i]
-			evenly_spaced_pos: f64 = 0
-			if gradient.count != 1 {
-				evenly_spaced_pos = f64(i) / f64(gradient.count - 1)
-			}
-
-			stop_pos := stop.pos.? or_else evenly_spaced_pos
-
-			gradient.stops[i] = {f32(stop_pos), rgba(stop.color)}
-		}
-
-		append(&frame.gradients, gradient)
-		node.fill_kind = .Gradient
-		node.gradient = u32(len(frame.gradients) - 1)
+		layer.kind = .Gradient
+		layer.gradient = gradient_of(fill)
 
 	case design.Image_Fill:
 		if fill.src == "" do break
 
-		node.fill_kind = .Image
-		node.image = i32(image_intern(fill.src))
-		node.fit = Image_Fit(fill.fit)
-		node.image_pos = {f32(fill.position[0]), f32(fill.position[1])}
-		node.bg_sized = fill.sized
-		node.bg_size = {f32(fill.size[0]), f32(fill.size[1])}
+		layer.kind = .Image
+		layer.image = i32(image_intern(fill.src))
+		layer.fit = Image_Fit(fill.fit)
+		layer.image_pos = {f32(fill.position[0]), f32(fill.position[1])}
+		layer.bg_sized = fill.sized
+		layer.bg_size = {f32(fill.size[0]), f32(fill.size[1])}
 		for axis in 0 ..< 2 {
 			if fill.size_pct[axis] {
-				node.bg_size_pct += {axis}
+				layer.bg_size_pct += {axis}
 			}
 			if fill.repeat[axis] {
-				node.bg_repeat += {axis}
+				layer.bg_repeat += {axis}
 			}
 		}
+	}
+
+	return layer
+}
+
+@(private = "file")
+gradient_of :: proc(fill: design.Gradient) -> Gradient {
+	gradient := Gradient {
+		kind      = Gradient_Kind(fill.kind),
+		repeating = fill.repeating,
+		space     = u8(fill.space),
+		circle    = fill.circle,
+		extent    = u8(fill.extent),
+		corner    = fill.corner,
+		angle     = round2_f32(fill.angle),
+		count     = u32(min(len(fill.stops), MAX_STOPS)),
+	}
+
+	for axis in 0 ..< 2 {
+		gradient.radius[axis] = length_px_or_fraction(fill.radius[axis])
+		if fill.radius[axis].percent do gradient.radius_pct += {axis}
+		gradient.at[axis] = length_px_or_fraction(fill.at[axis])
+		if fill.at[axis].percent do gradient.at_pct += {axis}
+		gradient.tile_pos[axis] = length_px_or_fraction(fill.tile.position[axis])
+		if fill.tile.position[axis].percent do gradient.tile_pct += {axis}
+	}
+
+	for i in 0 ..< int(gradient.count) {
+		stop := fill.stops[i]
+		position, set := stop.pos.?
+		gradient.stops[i] = {f32(position), rgba(stop.color), set, stop.px}
+	}
+
+	return gradient
+}
+
+@(private = "file")
+length_px_or_fraction :: proc(css_length: design.Length) -> f32 {
+	value, _ := length(css_length)
+	return value
+}
+
+@(private = "file")
+gradient_tile :: proc(layer: ^Fill_Layer, fill: design.Fill) {
+	gradient, is_gradient := fill.(design.Gradient)
+	if !is_gradient do return
+
+	layer.bg_sized = gradient.tile.sized
+	layer.bg_size = {f32(gradient.tile.size[0]), f32(gradient.tile.size[1])}
+	for axis in 0 ..< 2 {
+		if gradient.tile.size_pct[axis] do layer.bg_size_pct += {axis}
+		if gradient.tile.repeat[axis] do layer.bg_repeat += {axis}
+	}
+}
+
+@(private = "file")
+paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
+	top := fill_layer(design_paint.fill)
+	gradient_tile(&top, design_paint.fill)
+	node.fill_kind = top.kind
+	switch top.kind {
+	case .None:
+	case .Solid:
+		node.fill = top.color
+	case .Gradient:
+		append(&frame.fills, top)
+		node.gradient = u32(len(frame.fills) - 1)
+	case .Image:
+		node.image = top.image
+		node.fit = top.fit
+		node.image_pos = top.image_pos
+		node.bg_sized = top.bg_sized
+		node.bg_size = top.bg_size
+		node.bg_size_pct = top.bg_size_pct
+		node.bg_repeat = top.bg_repeat
+	}
+
+	node.layer_first = u32(len(frame.fills))
+	for fill in design_paint.layers {
+		layer := fill_layer(fill)
+		if layer.kind == .None do continue
+
+		gradient_tile(&layer, fill)
+		append(&frame.fills, layer)
+		node.layer_count += 1
 	}
 
 	if stroke, ok := design_paint.stroke.?; ok {
@@ -207,6 +277,52 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	}
 
 	node.shadow_count = u32(len(design_paint.shadows))
+}
+
+@(private = "file")
+effect_from_design :: proc(frame: ^Frame, node: ^Node, effects: design.Effects, text_clip: bool) {
+	if !design.effects_any(effects) && !text_clip do return
+
+	effect := Effect {
+		mask      = -1,
+		text_clip = text_clip,
+		blend     = BLEND_CODES[effects.blend],
+	}
+	for filter, i in effects.filter[:min(len(effects.filter), design.MAX_FILTERS)] {
+		effect.filters[i] = filter_of(filter)
+		effect.filter_count += 1
+	}
+	for filter, i in effects.backdrop[:min(len(effects.backdrop), design.MAX_FILTERS)] {
+		effect.backdrop[i] = filter_of(filter)
+		effect.backdrop_count += 1
+	}
+
+	if clip, ok := effects.clip.?; ok {
+		effect.has_clip = true
+		effect.clip = clip.kind
+		effect.evenodd = clip.evenodd
+		effect.extent = clip.extent
+		for side in 0 ..< 4 do effect.inset[side] = len_of(clip.inset[side])
+		effect.round = round_quad(clip.round)
+		effect.radius = {len_of(clip.radius[0]), len_of(clip.radius[1])}
+		effect.at = {len_of(clip.at[0]), len_of(clip.at[1])}
+		for point, i in clip.points[:min(len(clip.points), MAX_POLYGON)] {
+			effect.points[i] = {len_of(point[0]), len_of(point[1])}
+			effect.point_count += 1
+		}
+	}
+
+	if effects.mask != nil {
+		layer := fill_layer(effects.mask)
+		if layer.kind != .None {
+			gradient_tile(&layer, effects.mask)
+			append(&frame.fills, layer)
+			effect.mask = i32(len(frame.fills) - 1)
+		}
+	}
+
+	append(&frame.effects, effect)
+	node.effect_index = u32(len(frame.effects))
 }
 
 @(private = "file")
@@ -402,6 +518,13 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		text_from_design(frame, node, variant)
 	}
 
+	text_clip: bool
+	#partial switch variant in design_node {
+	case ^design.Box:
+		text_clip = variant.text_clip
+	}
+	effect_from_design(frame, node, base.effects, text_clip)
+
 	children_in_grid := frame.nodes[node_idx].layout == .Grid
 	for child in children {
 		node_from_design(frame, child, false, children_in_grid)
@@ -441,6 +564,22 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	node.text_align = Text_Align(typography.text_align)
 	text_info.decoration = text_decoration_of(typography.decoration)
 	text_info.features = feature_intern(string(typography.font_features))
+	text_info.wrap = typography.wrap
+	text_info.shadow_first = u32(len(frame.shadows))
+	for shadow in typography.shadows.shadows[:typography.shadows.count] {
+		append(
+			&frame.shadows,
+			Shadow {
+				round2_f32(shadow.x),
+				round2_f32(shadow.y),
+				round2_f32(shadow.blur),
+				0,
+				rgba(shadow.color),
+				false,
+			},
+		)
+		text_info.shadow_count += 1
+	}
 	node.max_lines = u16(clamp(text.max_lines, 0, 65535))
 	node.nowrap = text.no_wrap
 
@@ -479,6 +618,11 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 			font     = span_font,
 			color    = node.fill,
 			features = text_info.features,
+			size     = text_info.font_size,
+			shift    = round2_f32(design_span.shift.? or_else 0),
+		}
+		if size, ok := design_span.font_size.?; ok && size > 0 {
+			span.size = round2_f32(size)
 		}
 
 		if color, ok := design_span.color.?; ok {

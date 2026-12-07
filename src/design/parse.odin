@@ -495,6 +495,16 @@ parse_element :: proc(
 
 	if tag == "br" do return nil
 
+	if icon, ok := html_attr(el, "data-lucide"); ok && tag != "svg" {
+		warn(
+			scope,
+			"data-lucide",
+			icon,
+			"no lucide icon has that name",
+			"use a name from lucide.dev/icons, such as arrow-right or circle-check",
+		)
+	}
+
 	if tag == INSTANCE_TAG {
 		if parser.depth + depth > MAX_DEPTH {
 			too_deep(parser)
@@ -1047,7 +1057,7 @@ collect_runs :: proc(
 			style := computed(parser, node, parent, element_scope, &set_props)
 
 			for prop in sorted_keys(set_props) {
-				if !TEXT_PROPS[prop] && prop != "display" {
+				if !TEXT_PROPS[prop] && prop != "display" && prop != "vertical-align" {
 					warn(
 						element_scope,
 						prop,
@@ -1176,7 +1186,8 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 
 		run_typography := inherited_typography(run.inherited)
 		span := span_for("", run_typography, text.typography)
-		append(&sizes, sizing_of(run_typography))
+		if run.inherited.shift != 0 do span.shift = round2(run.inherited.shift)
+		append(&sizes, sizing_of(run.inherited))
 
 		span_count := len(spans)
 		if span_count > 0 && same_format(spans[span_count - 1], span) {
@@ -1205,7 +1216,8 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 	resize(&spans, kept)
 	resize(&ranges, kept)
 
-	fit_sizing(text, sizes[:], scope)
+	// After the spans, which may give the text their shared font size.
+	defer fit_sizing(text, sizes[:], scope)
 
 	text.text = ""
 	text.spans = nil
@@ -1280,42 +1292,47 @@ apply_span_format :: proc(text: ^Text, span: Span) {
 		text.font_features = value
 		text.own += {.Font_Features}
 	}
+
+	if value, ok := span.font_size.?; ok {
+		text.font_size = value
+		text.own += {.Font_Size}
+	}
 }
 
-// sizing_of is the part of a typography a span cannot carry: size, line height, letter spacing.
-sizing_of :: proc(typography: Typography) -> [3]f64 {
-	return {typography.font_size, round4(typography.line_height), typography.letter_spacing}
+// sizing_of is the part of a style a span cannot carry: its line height as written and its letter
+// spacing. Spans carry their font size.
+sizing_of :: proc(inherited: Inherited) -> [3]f64 {
+	line_height := inherited.line_height
+	return {line_height.value, f64(int(line_height.px)), inherited.typo.letter_spacing}
 }
 
-// fit_sizing gives text the size shared by all of its text. Parts that differ in size cannot be
-// spans, so they use the text's.
+// fit_sizing gives text the line height and letter spacing shared by all of its text. Parts that
+// differ in those cannot be spans, so they use the text's.
 fit_sizing :: proc(text: ^Text, sizes: [][3]f64, scope: Scope) {
-	own := sizing_of(text.typography)
-	differs := false
 	mixed := false
-
 	for size in sizes {
-		differs = differs || size != own
 		mixed = mixed || size != sizes[0]
 	}
 
 	switch {
-	case !differs:
+	case len(sizes) == 0:
 	case mixed:
 		warn(
 			scope,
-			"font-size",
+			"line-height",
 			"",
-			"parts of a text can only differ in font-weight, font-style, font-family, color and text-decoration; the parts that differ in size, line height or letter spacing use the text's",
+			"parts of a text can only differ in font-size, font-weight, font-style, font-family, color, text-decoration and vertical-align; the parts that differ in line height or letter spacing use the text's",
 			"make the part its own text element inside a flex row",
 		)
 
 	case:
-		shared_size := sizes[0]
-		text.font_size = shared_size[0]
-		text.line_height = shared_size[1]
-		text.letter_spacing = shared_size[2]
-		text.own += {.Font_Size, .Line_Height, .Letter_Spacing}
+		shared := sizes[0]
+		line_height := line_height_multiple(Line_Height{shared[0], shared[1] != 0}, text.font_size)
+		if round4(line_height) != round4(text.line_height) || shared[2] != text.letter_spacing {
+			text.line_height = round4(line_height)
+			text.letter_spacing = shared[2]
+			text.own += {.Line_Height, .Letter_Spacing}
+		}
 	}
 }
 
@@ -1343,6 +1360,9 @@ span_for :: proc(text: string, typography, base: Typography) -> Span {
 	if typography.font_features != base.font_features {
 		span.font_features = typography.font_features
 	}
+	if typography.font_size != base.font_size {
+		span.font_size = typography.font_size
+	}
 
 	return span
 }
@@ -1354,7 +1374,9 @@ same_format :: proc(a, b: Span) -> bool {
 		a.italic == b.italic &&
 		a.color == b.color &&
 		a.decoration == b.decoration &&
-		a.font_features == b.font_features \
+		a.font_features == b.font_features &&
+		a.font_size == b.font_size &&
+		a.shift == b.shift \
 	)
 }
 
@@ -1553,7 +1575,14 @@ parse_svg :: proc(
 	parent_width := known_width(svg_node.base, parent)
 	fix_leaf_size(&svg_node.base, intrinsic, style.aspect, parent_width, scope, SVG_FALLBACK_SIZE)
 
-	markup, err := svg_markup(el, decls_of(parser, el), svg_node.w.px, svg_node.h.px, scope)
+	markup, err := svg_markup(
+		el,
+		decls_of(parser, el),
+		svg_node.w.px,
+		svg_node.h.px,
+		style.inherit.typo,
+		scope,
+	)
 	if err != "" {
 		parser.err = err
 		return nil
@@ -1854,6 +1883,7 @@ parse_source :: proc(src: string, lib: ^Library) -> ([dynamic]^Html_Node, string
 	shifts: [dynamic]Tag_Shift
 	rewritten := rewrite_component_tags(src, lib, &shifts)
 	nodes, err := parse_fragment(rewritten)
+	if err == "" do expand_icons(nodes[:])
 	if err != "" || len(shifts) == 0 {
 		return nodes, err
 	}

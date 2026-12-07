@@ -222,8 +222,14 @@ paint_gradient :: proc(area: Rect, from, to: Color, radius: f32 = 0, angle: f32 
 		angle = angle,
 		count = 2,
 	}
-	gradient.stops[0] = {0, from}
-	gradient.stops[1] = {1, to}
+	gradient.stops[0] = {
+		pos   = 0,
+		color = from,
+	}
+	gradient.stops[1] = {
+		pos   = 1,
+		color = to,
+	}
 
 	w := area.w * ratio
 	h := area.h * ratio

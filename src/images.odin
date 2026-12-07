@@ -49,7 +49,8 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
 }
 
 // import_local_images copies each image that HTML or CSS points at by a file path or file:// URL
-// into the database and points it at the copy, so the design doesn't depend on the file.
+// into the database and points it at the copy, so the design doesn't depend on the file. Images
+// at http(s) URLs are downloaded once and keep their URL.
 import_local_images :: proc(source: string) -> (string, string) {
 	spans := image_ref_spans(source)
 	if len(spans) == 0 do return source, ""
@@ -57,8 +58,16 @@ import_local_images :: proc(source: string) -> (string, string) {
 	builder := strings.builder_make(context.temp_allocator)
 	last := 0
 	for span in spans {
-		path, local := local_image_path(source[span[0]:span[1]])
-		if !local || span[0] < last do continue
+		value := source[span[0]:span[1]]
+		if span[0] < last do continue
+
+		if remote_image_url(value) {
+			if err := fetch_remote_image(value); err != "" do return "", err
+			continue
+		}
+
+		path, local := local_image_path(value)
+		if !local do continue
 
 		bytes, read_err := os.read_entire_file(path, context.temp_allocator)
 		if read_err != nil do return "", fmt.aprintf("can't read %s: %v", path, read_err)
@@ -73,6 +82,29 @@ import_local_images :: proc(source: string) -> (string, string) {
 
 	strings.write_string(&builder, source[last:])
 	return strings.to_string(builder), ""
+}
+
+remote_image_url :: proc(value: string) -> bool {
+	lower := strings.to_lower(value, context.temp_allocator)
+	return strings.has_prefix(lower, "https://") || strings.has_prefix(lower, "http://")
+}
+
+// fetch_remote_image downloads an http(s) image once and stores it under its URL, which the
+// design keeps; the canvas draws the stored copy and never goes to the network.
+fetch_remote_image :: proc(value: string) -> string {
+	url, _ := strings.replace_all(value, "&amp;", "&", context.temp_allocator)
+	if db.image_url_known(url) do return ""
+
+	bytes, ok := http_get(url, context.temp_allocator)
+	if !ok do return fmt.aprintf("can't download %s", url)
+
+	stored, _, _, store_err := store_image(bytes)
+	if store_err != "" do return fmt.aprintf("%s %s", url, store_err)
+
+	if err := db.image_url_put(url, stored[len("image:"):]); err != nil {
+		return fmt.aprintf("%s couldn't be saved: %s", url, cli_db_error(err))
+	}
+	return ""
 }
 
 local_image_path :: proc(value: string) -> (string, bool) {

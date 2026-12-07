@@ -1,6 +1,7 @@
 package design
 
 import "base:intrinsics"
+import "core:fmt"
 import "core:math"
 import "core:simd"
 import "core:strings"
@@ -480,58 +481,56 @@ boxes :: proc(values: []string) -> ([4]string, bool) {
 	return {}, false
 }
 
-// parse_gradient reads linear-gradient(); box is the node's size when it is fixed, to resolve
-// corner directions and px stop positions like CSS does.
+// parse_gradient reads a linear, radial or conic gradient, repeating or not. Lengths in em
+// resolve against font_size; what depends on the box (corner directions, percentages of it)
+// stays relative for the renderer.
 parse_gradient :: proc(
 	value: string,
-	box: Maybe(Dimensions),
 	current: Color,
+	font_size: f64,
 ) -> (
-	Linear_Gradient,
-	string,
-	bool,
+	gradient: Gradient,
+	note: string,
+	ok: bool,
 ) {
-	name, args, ok := css_function(value)
-	if !ok || name != "linear-gradient" do return {}, "", false
+	name, args, is_function := css_function(value)
+	if !is_function do return {}, "", false
+
+	base_name, repeating := cut_prefix(name, "repeating-")
+	switch base_name {
+	case "linear-gradient":
+		gradient.kind = .Linear
+		gradient.angle = 180
+	case "radial-gradient":
+		gradient.kind = .Radial
+	case "conic-gradient":
+		gradient.kind = .Conic
+	case:
+		return {}, "", false
+	}
+	gradient.repeating = repeating
+	gradient.at = {{50, true}, {50, true}}
 
 	parts := split_top(args, ',')[:]
 	if len(parts) == 0 do return {}, "", false
 
-	gradient := Linear_Gradient {
-		angle = 180,
+	lengths := Lengths {
+		font_size = font_size,
 	}
-	first_part := lower(parts[0])
-	if direction, is_direction := cut_prefix(first_part, "to "); is_direction {
-		direction_words := strings.fields(direction)
-		direction_degrees, direction_ok := direction_angle(direction_words[:], box)
-		if !direction_ok do return {}, "", false
+	if !gradient_starts_with_color(parts[0], current) {
+		prelude_ok: bool
+		prelude_ok, note = gradient_prelude(&gradient, lower(parts[0]), lengths)
+		if !prelude_ok do return {}, "", false
 
-		gradient.angle = direction_degrees
-		parts = parts[1:]
-	} else if degrees, is_angle := angle(first_part); is_angle {
-		gradient.angle = round2(degrees)
 		parts = parts[1:]
 	}
 
-	line_length: Maybe(f64)
-	if size, known := box.?; known {
-		radians := gradient.angle * math.PI / 180
-		line_length = abs(size.w * math.sin(radians)) + abs(size.h * math.cos(radians))
-	}
-
-	note: string
 	for part in parts {
 		tokens := split_top(part, ' ')
 		color_at := -1
 		stop_color: Color
 		for token, token_index in tokens {
-			if token == "currentcolor" || strings.equal_fold(token, "currentColor") {
-				stop_color = current
-				color_at = token_index
-				break
-			}
-
-			if parsed, is_color := parse_color(token); is_color {
+			if parsed, is_color := gradient_color(token, current); is_color {
 				stop_color = parsed
 				color_at = token_index
 				break
@@ -543,25 +542,23 @@ parse_gradient :: proc(
 			continue
 		}
 
-		positions: [dynamic]string
+		positions := 0
 		for token, i in tokens {
-			if i != color_at do append(&positions, token)
-		}
+			if i == color_at do continue
 
-		if len(positions) == 0 {
-			append(&gradient.stops, Stop{color = stop_color})
-			continue
-		}
-
-		for position in positions {
-			stop_pos, is_valid := stop_position(position, line_length)
-			if !is_valid {
-				note = "stop positions must be % (or px on a fixed-size node)"
-				append(&gradient.stops, Stop{color = stop_color})
+			stop, stop_ok := gradient_stop_position(gradient.kind, token, lengths)
+			if !stop_ok {
+				note = "stop positions are % or lengths (angles in conic gradients)"
 				continue
 			}
 
-			append(&gradient.stops, Stop{color = stop_color, pos = stop_pos})
+			stop.color = stop_color
+			append(&gradient.stops, stop)
+			positions += 1
+		}
+
+		if positions == 0 {
+			append(&gradient.stops, Stop{color = stop_color})
 		}
 	}
 
@@ -571,70 +568,298 @@ parse_gradient :: proc(
 		last := gradient.stops[len(gradient.stops) - 1]
 		resize(&gradient.stops, MAX_GRADIENT_STOPS - 1)
 		append(&gradient.stops, last)
-		note = "gradients keep at most 8 stops"
+		note = fmt.aprintf("gradients keep at most %d stops", MAX_GRADIENT_STOPS)
 	}
 
 	return gradient, note, true
 }
 
-stop_position :: proc(value: string, length: Maybe(f64)) -> (f64, bool) {
-	if percent, ok := is_percent(value); ok {
-		return round4(percent / 100), true
-	}
+gradient_color :: proc(token: string, current: Color) -> (Color, bool) {
+	if strings.equal_fold(token, "currentcolor") do return current, true
 
-	line_length, known := length.?
-	if !known || line_length == 0 do return 0, false
-
-	stop_lengths := Lengths {
-		font_size = 16,
-	}
-	stop_px, is_length := lengths_px(stop_lengths, value)
-	if !is_length do return 0, false
-
-	return round4(stop_px / line_length), true
+	return parse_color(token)
 }
 
-direction_angle :: proc(words: []string, box: Maybe(Dimensions)) -> (f64, bool) {
-	vertical, horizontal: string
+gradient_starts_with_color :: proc(part: string, current: Color) -> bool {
+	tokens := split_top(part, ' ')
+	if len(tokens) == 0 do return false
+
+	_, is_color := gradient_color(tokens[0], current)
+	if is_color do return true
+
+	// A stop may put its position first: "10% red".
+	if len(tokens) == 2 {
+		_, second_is_color := gradient_color(tokens[1], current)
+		return second_is_color
+	}
+
+	return false
+}
+
+// gradient_prelude reads what comes before the stops: a direction, shape, size or centre.
+gradient_prelude :: proc(
+	gradient: ^Gradient,
+	prelude: string,
+	lengths: Lengths,
+) -> (
+	bool,
+	string,
+) {
+	words := split_top(prelude, ' ')
+	note: string
+
+	// "in oklab" and the like name the colour space stops mix in.
+	if in_at := slice_index(words[:], "in"); in_at >= 0 {
+		end := min(in_at + 2, len(words))
+		space := words[in_at + 1] if in_at + 1 < len(words) else ""
+		switch space {
+		case "srgb":
+		case "oklab", "lab":
+			gradient.space = .Oklab
+		case "oklch", "lch":
+			gradient.space = .Oklch
+			if end < len(words) && end + 1 < len(words) && words[end + 1] == "hue" {
+				end += 2
+			}
+		case "srgb-linear":
+			gradient.space = .Linear_Srgb
+		case:
+			note = "gradients mix colours in srgb, srgb-linear, oklab or oklch; srgb was used"
+		}
+		remove_range(&words, in_at, end)
+	}
+
+	if len(words) == 0 do return true, note
+
+	switch gradient.kind {
+	case .Linear:
+		if words[0] == "to" {
+			corner, angle_degrees, direction_ok := direction_of(words[1:])
+			if !direction_ok do return false, ""
+
+			gradient.corner = corner
+			gradient.angle = angle_degrees
+			return true, note
+		}
+
+		if len(words) != 1 do return false, ""
+
+		degrees, is_angle := angle(words[0])
+		if !is_angle do return false, ""
+
+		gradient.angle = round2(degrees)
+		return true, note
+
+	case .Conic:
+		for i := 0; i < len(words); i += 1 {
+			switch words[i] {
+			case "from":
+				if i + 1 >= len(words) do return false, ""
+
+				degrees, is_angle := angle(words[i + 1])
+				if !is_angle do return false, ""
+
+				gradient.angle = round2(degrees)
+				i += 1
+			case "at":
+				at, at_ok := gradient_position(words[i + 1:], lengths)
+				if !at_ok do return false, ""
+
+				gradient.at = at
+				return true, note
+			case:
+				return false, ""
+			}
+		}
+		return true, note
+
+	case .Radial:
+		sizes: [dynamic]Length
+		for i := 0; i < len(words); i += 1 {
+			word := words[i]
+			switch word {
+			case "circle":
+				gradient.circle = true
+			case "ellipse":
+			case "closest-side":
+				gradient.extent = .Closest_Side
+			case "closest-corner":
+				gradient.extent = .Closest_Corner
+			case "farthest-side":
+				gradient.extent = .Farthest_Side
+			case "farthest-corner":
+				gradient.extent = .Farthest_Corner
+			case "at":
+				at, at_ok := gradient_position(words[i + 1:], lengths)
+				if !at_ok do return false, ""
+
+				gradient.at = at
+				i = len(words)
+			case:
+				if percent, is_pct := is_percent(word); is_pct {
+					append(&sizes, Length{percent, true})
+					continue
+				}
+
+				px, is_px := lengths_px(lengths, word)
+				if !is_px || px < 0 do return false, ""
+
+				append(&sizes, Length{px, false})
+			}
+		}
+
+		switch len(sizes) {
+		case 0:
+		case 1:
+			if sizes[0].percent do return false, ""
+
+			gradient.circle = true
+			gradient.extent = .Sized
+			gradient.radius = {sizes[0], sizes[0]}
+		case 2:
+			if gradient.circle do return false, ""
+
+			gradient.extent = .Sized
+			gradient.radius = {sizes[0], sizes[1]}
+		case:
+			return false, ""
+		}
+		return true, note
+	}
+
+	return false, ""
+}
+
+slice_index :: proc(words: []string, word: string) -> int {
+	for candidate, i in words {
+		if candidate == word do return i
+	}
+
+	return -1
+}
+
+// gradient_position reads a centre: one or two keywords, percentages or lengths.
+gradient_position :: proc(words: []string, lengths: Lengths) -> ([2]Length, bool) {
+	if len(words) == 0 || len(words) > 2 do return {}, false
+
+	read :: proc(word: string, lengths: Lengths) -> (Length, int, bool) {
+		switch word {
+		case "left":
+			return {0, true}, 0, true
+		case "right":
+			return {100, true}, 0, true
+		case "top":
+			return {0, true}, 1, true
+		case "bottom":
+			return {100, true}, 1, true
+		case "center":
+			return {50, true}, -1, true
+		}
+
+		if percent, ok := is_percent(word); ok {
+			return {percent, true}, -1, true
+		}
+
+		px, ok := lengths_px(lengths, word)
+		return {px, false}, -1, ok
+	}
+
+	at := [2]Length{{50, true}, {50, true}}
+	first, first_axis, first_ok := read(words[0], lengths)
+	if !first_ok do return {}, false
+
+	if len(words) == 1 {
+		at[max(first_axis, 0)] = first
+		return at, true
+	}
+
+	second, second_axis, second_ok := read(words[1], lengths)
+	if !second_ok do return {}, false
+
+	if first_axis == 1 || second_axis == 0 {
+		if first_axis == 0 || second_axis == 1 do return {}, false
+
+		return {second, first}, true
+	}
+
+	return {first, second}, true
+}
+
+gradient_stop_position :: proc(
+	kind: Gradient_Kind,
+	token: string,
+	lengths: Lengths,
+) -> (
+	Stop,
+	bool,
+) {
+	if percent, ok := is_percent(token); ok {
+		return Stop{pos = round4(percent / 100)}, true
+	}
+
+	if kind == .Conic {
+		degrees, is_angle := angle(token)
+		if !is_angle do return {}, false
+
+		return Stop{pos = round4(degrees / 360)}, true
+	}
+
+	px, is_length := lengths_px(lengths, token)
+	if !is_length do return {}, false
+
+	if px == 0 do return Stop{pos = 0}, true
+
+	return Stop{pos = round4(px), px = true}, true
+}
+
+// direction_of reads the words after "to": a side has an angle, a corner takes its angle from
+// the box it paints (Gradient.corner); 45 degree multiples until then.
+direction_of :: proc(words: []string) -> ([2]i8, f64, bool) {
+	vertical, horizontal: i8
 	for word in words {
 		switch word {
-		case "top", "bottom":
-			vertical = word
-		case "left", "right":
-			horizontal = word
+		case "top":
+			vertical = -1
+		case "bottom":
+			vertical = 1
+		case "left":
+			horizontal = -1
+		case "right":
+			horizontal = 1
 		case:
-			return 0, false
+			return {}, 0, false
 		}
 	}
 
 	switch {
-	case horizontal == "":
-		if vertical == "top" do return 0, true
-
-		return 180, true
-	case vertical == "":
-		if horizontal == "right" do return 90, true
-
-		return 270, true
+	case vertical == 0 && horizontal == 0:
+		return {}, 0, false
+	case horizontal == 0:
+		return {}, 0 if vertical < 0 else 180, true
+	case vertical == 0:
+		return {}, 90 if horizontal > 0 else 270, true
 	}
 
-	// Corner directions are perpendicular to the other diagonal, so they depend on the box.
-	corner := 45.0
-	size, has_size := box.?
-	if has_size && size.w > 0 && size.h > 0 {
-		corner = math.atan2(size.h, size.w) * 180 / math.PI
+	corner := [2]i8{horizontal, vertical}
+	return corner, corner_angle(corner, 1, 1), true
+}
+
+// corner_angle is the CSS angle of a gradient to corner across a w*h box: perpendicular to
+// the diagonal between the other two corners.
+corner_angle :: proc(corner: [2]i8, w, h: f64) -> f64 {
+	toward := 45.0
+	if w > 0 && h > 0 do toward = math.atan2(h, w) * 180 / math.PI
+
+	switch corner {
+	case {1, -1}:
+		return round2(toward)
+	case {1, 1}:
+		return round2(180 - toward)
+	case {-1, 1}:
+		return round2(180 + toward)
 	}
 
-	switch {
-	case vertical == "top" && horizontal == "right":
-		return round2(corner), true
-	case vertical == "bottom" && horizontal == "right":
-		return round2(180 - corner), true
-	case vertical == "bottom" && horizontal == "left":
-		return round2(180 + corner), true
-	}
-
-	return round2(360 - corner), true
+	return round2(360 - toward)
 }
 
 // parse_shadows reads a box-shadow list.

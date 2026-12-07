@@ -1064,6 +1064,46 @@ gpu_layer_end :: proc(renderer: ^Renderer) {
 	pass_open(renderer, pop(&renderer.pass_stack), 1)
 }
 
+Mtl_Origin :: struct {
+	x, y, z: UInt,
+}
+
+// Copies the open pass's pixels under rect (in its instances' space) into the layer texture of
+// depth from its origin; what falls outside the target is left clear.
+gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
+	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+		return
+	}
+
+	info := renderer.pass_info
+	copy := backdrop_region(info.view, rect, renderer.textures[renderer.layers[depth]])
+	layer := renderer.textures[renderer.layers[depth]]
+	end_pass(renderer.pass)
+	end_pass(begin_pass(renderer.command_buffer, layer.texture, 2, {}))
+
+	if copy.w > 0 && copy.h > 0 {
+		pool := objc_autoreleasePoolPush()
+		blit := msg(Obj, renderer.command_buffer, "blitCommandEncoder")
+		msg(
+			nil,
+			blit,
+			"copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",
+			info.texture,
+			UInt(0),
+			UInt(0),
+			Mtl_Origin{UInt(copy.src_x), UInt(copy.src_y), 0},
+			Mtl_Size{UInt(copy.w), UInt(copy.h), 1},
+			layer.texture,
+			UInt(0),
+			UInt(0),
+			Mtl_Origin{UInt(copy.dst_x), UInt(copy.dst_y), 0},
+		)
+		msg(nil, blit, "endEncoding")
+		objc_autoreleasePoolPop(pool)
+	}
+	pass_open(renderer, info, 1)
+}
+
 gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
 	if renderer.pass == nil do return
 

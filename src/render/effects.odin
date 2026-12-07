@@ -1,0 +1,751 @@
+package renderer
+
+import design "app:design"
+import "core:hash"
+import "core:math"
+import "core:mem"
+import dui "libs:dui"
+
+// Effects (design.Effects) draw a node's subtree into a layer texture, then back through CSS
+// filters, mask-image, clip-path and mix-blend-mode. Separable blurs, drop shadows and color
+// matrices are passes between the layer textures of the depths above the node's.
+
+MAX_POLYGON :: 32
+
+// Texture slots of a draw (dui TEX_SLOTS).
+LAYER_SLOTS :: 15
+
+// Len is a CSS length: px, or with pct a fraction of the box.
+Len :: struct {
+	value: f32,
+	pct:   bool,
+}
+
+Filter :: struct {
+	kind:       design.Filter_Kind,
+	amount:     f32, // blur px, hue-rotate degrees, the other functions' factor
+	x, y, blur: f32, // drop-shadow
+	color:      Color,
+}
+
+Effect :: struct {
+	filters:        [design.MAX_FILTERS]Filter,
+	backdrop:       [design.MAX_FILTERS]Filter,
+	filter_count:   u8,
+	backdrop_count: u8,
+	blend:          u8, // the shader's blend mode, 0 for normal
+	has_clip:       bool,
+	clip:           design.Clip_Kind,
+	evenodd:        bool,
+	text_clip:      bool, // background-clip: text
+	point_count:    u8,
+	extent:         [2]design.Clip_Extent,
+	inset:          [4]Len,
+	round:          [4]f32,
+	radius:         [2]Len,
+	at:             [2]Len,
+	points:         [MAX_POLYGON][2]Len,
+	mask:           i32, // in fr.fills, -1 for none
+}
+
+BLEND_CODES := [design.Blend_Mode]u8 {
+	.Normal       = 0,
+	.Multiply     = 23,
+	.Screen       = 13,
+	.Overlay      = 14,
+	.Darken       = 15,
+	.Lighten      = 16,
+	.Color_Dodge  = 17,
+	.Color_Burn   = 18,
+	.Hard_Light   = 19,
+	.Soft_Light   = 20,
+	.Difference   = 21,
+	.Exclusion    = 22,
+	.Hue          = 24,
+	.Saturation   = 25,
+	.Color        = 26,
+	.Luminosity   = 27,
+	.Plus_Lighter = 12,
+}
+
+effect_of :: #force_inline proc(frame: ^Frame, node: ^Node) -> ^Effect {
+	if node.effect_index == 0 do return nil
+	return &frame.effects[node.effect_index - 1]
+}
+
+// Whether the node draws through a layer of its own; backdrop filters alone draw under it.
+effect_layered :: proc(effect: ^Effect) -> bool {
+	if effect == nil do return false
+	return effect.filter_count > 0 || effect.blend != 0 || effect.has_clip || effect.mask >= 0
+}
+
+len_of :: proc(length: design.Length) -> Len {
+	if length.percent do return {f32(length.value) / 100, true}
+	return {f32(length.value), false}
+}
+
+filter_of :: proc(filter: design.Filter_Fn) -> Filter {
+	return {
+		kind = filter.kind,
+		amount = f32(filter.amount),
+		x = f32(filter.shadow.x),
+		y = f32(filter.shadow.y),
+		blur = f32(filter.shadow.blur),
+		color = Color {
+			filter.shadow.color.r,
+			filter.shadow.color.g,
+			filter.shadow.color.b,
+			filter.shadow.color.a,
+		},
+	}
+}
+
+// How far filters paint past the subtree, in CSS px: left, top, right, bottom.
+effect_reach :: proc(effect: ^Effect) -> (reach: [4]f32) {
+	if effect == nil do return
+
+	for filter in effect.filters[:effect.filter_count] {
+		#partial switch filter.kind {
+		case .Blur:
+			reach += 3 * filter.amount
+		case .Drop_Shadow:
+			spread := 1.5 * filter.blur
+			reach = {
+				max(reach[0], reach[0] - filter.x + spread),
+				max(reach[1], reach[1] - filter.y + spread),
+				max(reach[2], reach[2] + filter.x + spread),
+				max(reach[3], reach[3] + filter.y + spread),
+			}
+		}
+	}
+	return
+}
+
+rect_grow :: proc(rect: Rect, by: [4]f32) -> Rect {
+	return {rect.x - by[0], rect.y - by[1], rect.w + by[0] + by[2], rect.h + by[1] + by[3]}
+}
+
+// Color matrices of the CSS filter functions, 4 rows of 5 on unpremultiplied sRGB, after
+// Filter Effects 1.
+Color_Matrix :: [4][5]f32
+
+MATRIX_IDENTITY :: Color_Matrix{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 1, 0}}
+
+filter_matrix :: proc(filter: Filter) -> (m: Color_Matrix) {
+	m = MATRIX_IDENTITY
+	a := filter.amount
+	rgb :: proc(m: ^Color_Matrix, rows: [3][3]f32) {
+		for row in 0 ..< 3 {
+			for col in 0 ..< 3 do m[row][col] = rows[row][col]
+		}
+	}
+
+	#partial switch filter.kind {
+	case .Grayscale:
+		g := 1 - a
+		rgb(
+			&m,
+			{
+				{0.2126 + 0.7874 * g, 0.7152 - 0.7152 * g, 0.0722 - 0.0722 * g},
+				{0.2126 - 0.2126 * g, 0.7152 + 0.2848 * g, 0.0722 - 0.0722 * g},
+				{0.2126 - 0.2126 * g, 0.7152 - 0.7152 * g, 0.0722 + 0.9278 * g},
+			},
+		)
+	case .Sepia:
+		g := 1 - a
+		rgb(
+			&m,
+			{
+				{0.393 + 0.607 * g, 0.769 - 0.769 * g, 0.189 - 0.189 * g},
+				{0.349 - 0.349 * g, 0.686 + 0.314 * g, 0.168 - 0.168 * g},
+				{0.272 - 0.272 * g, 0.534 - 0.534 * g, 0.131 + 0.869 * g},
+			},
+		)
+	case .Saturate:
+		rgb(
+			&m,
+			{
+				{0.213 + 0.787 * a, 0.715 - 0.715 * a, 0.072 - 0.072 * a},
+				{0.213 - 0.213 * a, 0.715 + 0.285 * a, 0.072 - 0.072 * a},
+				{0.213 - 0.213 * a, 0.715 - 0.715 * a, 0.072 + 0.928 * a},
+			},
+		)
+	case .Hue_Rotate:
+		c := math.cos(a * math.PI / 180)
+		s := math.sin(a * math.PI / 180)
+		rgb(
+			&m,
+			{
+				{
+					0.213 + c * 0.787 - s * 0.213,
+					0.715 - c * 0.715 - s * 0.715,
+					0.072 - c * 0.072 + s * 0.928,
+				},
+				{
+					0.213 - c * 0.213 + s * 0.143,
+					0.715 + c * 0.285 + s * 0.140,
+					0.072 - c * 0.072 - s * 0.283,
+				},
+				{
+					0.213 - c * 0.213 - s * 0.787,
+					0.715 - c * 0.715 + s * 0.715,
+					0.072 + c * 0.928 + s * 0.072,
+				},
+			},
+		)
+	case .Brightness:
+		rgb(&m, {{a, 0, 0}, {0, a, 0}, {0, 0, a}})
+	case .Contrast:
+		rgb(&m, {{a, 0, 0}, {0, a, 0}, {0, 0, a}})
+		for row in 0 ..< 3 do m[row][4] = 0.5 - 0.5 * a
+	case .Invert:
+		rgb(&m, {{1 - 2 * a, 0, 0}, {0, 1 - 2 * a, 0}, {0, 0, 1 - 2 * a}})
+		for row in 0 ..< 3 do m[row][4] = a
+	case .Opacity:
+		m[3][3] = a
+	}
+	return
+}
+
+// after applies a, then b.
+matrix_then :: proc(a, b: Color_Matrix) -> (out: Color_Matrix) {
+	for row in 0 ..< 4 {
+		for col in 0 ..< 5 {
+			sum: f32
+			for k in 0 ..< 4 do sum += b[row][k] * a[k][col]
+			if col == 4 do sum += b[row][4]
+			out[row][col] = sum
+		}
+	}
+	return
+}
+
+// Puts words in the paint storage once, where the shader reads them, and returns their offset.
+store_words :: proc(words: []u32) -> u32 {
+	store := &state.glyph_store
+	key := hash.fnv64a(mem.slice_to_bytes(words))
+	if at, ok := store.paints[key]; ok do return at
+
+	at := u32(len(store.bands))
+	append(&store.bands, ..words)
+	store.paints[key] = at
+	return at
+}
+
+EFFECT_MATRIX :: 1
+EFFECT_MASK :: 2
+EFFECT_PAINT :: 4
+EFFECT_POLYGON :: 8
+
+// An effect record (gpu.wgsl layer_effects).
+effect_record :: proc(flags: u32, mask, paint, polygon: u32, colors: Color_Matrix) -> u32 {
+	words := make([dynamic]u32, 0, 24, context.temp_allocator)
+	append(&words, flags, mask, paint, polygon)
+	for row in colors {
+		for value in row do append(&words, transmute(u32)value)
+	}
+	return store_words(words[:])
+}
+
+polygon_record :: proc(effect: ^Effect, size: [2]f32) -> u32 {
+	words := make([dynamic]u32, 0, 1 + 2 * int(effect.point_count), context.temp_allocator)
+	append(&words, u32(effect.point_count) | u32(effect.evenodd) << 16)
+	for point in effect.points[:effect.point_count] {
+		for axis in 0 ..< 2 {
+			value := point[axis].value
+			if point[axis].pct do value *= size[axis]
+			append(&words, transmute(u32)value)
+		}
+	}
+	return store_words(words[:])
+}
+
+Node_Space :: struct {
+	box:      Rect, // in the rotated space, device px
+	rotation: Mat2,
+	scale:    [2]f32,
+	inverse:  Mat2, // device to the rotated space
+}
+
+node_space_of :: proc(transform: Xform, node: ^Node) -> (space: Node_Space) {
+	local, rotation := xform_split(xform_mul(transform, node.xform))
+	inverse, _ := xform_inverse(mat2_xform(rotation))
+	return {
+		xform_rect(local, node.box),
+		rotation,
+		{local.scale, local.scale_y},
+		xform_mat2(inverse),
+	}
+}
+
+// The instance fields mapping device px to the node's CSS px (gpu.wgsl layer_composite).
+local_mapping :: proc(instance: ^Instance, space: Node_Space) {
+	m := space.inverse
+	sx := max(space.scale.x, 1e-6)
+	sy := max(space.scale.y, 1e-6)
+	instance.radii = {m[0] / sx, m[1] / sy, m[2] / sx, m[3] / sy}
+	instance.radii_y = {-space.box.x / sx, -space.box.y / sy, 1 / sx, 0}
+}
+
+@(private = "file")
+layer_instance :: proc(
+	texture: u32,
+	rect: [4]f32,
+	offset: [2]f32,
+	sigma: f32,
+	axis: u8,
+) -> Instance {
+	return {
+		rect = {rect[0] + offset.x, rect[1] + offset.y, rect[2], rect[3]},
+		clip = NO_CLIP,
+		uv = {0, 0, rect[2], rect[3]},
+		color0 = {255, 255, 255, 255},
+		params = {0, sigma, f32(axis), 1},
+		meta = {u8(Instance_Kind.Layer), 0, batch_slot(&state.batch, texture), 0},
+	}
+}
+
+@(private = "file")
+pass_open :: proc(index: int, rect: [4]f32) -> u32 {
+	texture := gpu_layer_texture(index, i32(rect[2]), i32(rect[3]))
+	if texture != 0 do batch_layer(&state.batch, i32(index + 1), rect)
+	return texture
+}
+
+@(private = "file")
+pass_close :: proc() {
+	batch_layer(&state.batch, -1)
+}
+
+// Blurs texture into the layer of index to, through the one of tmp: returns to's texture.
+@(private = "file")
+blur_passes :: proc(texture: u32, tmp, to: int, rect: [4]f32, sigma: f32) -> u32 {
+	horizontal := pass_open(tmp, rect)
+	if horizontal == 0 do return texture
+	batch_push(&state.batch, layer_instance(texture, rect, {}, sigma, 1))
+	pass_close()
+
+	out := pass_open(to, rect)
+	if out == 0 do return texture
+	batch_push(&state.batch, layer_instance(horizontal, rect, {}, sigma, 2))
+	pass_close()
+	return out
+}
+
+// Draws a closed layer back through its node's effects. The layer's texture is the one of depth
+// done.depth - 1; the depths above are free for the passes.
+effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
+	space := state.batch.space
+	defer state.batch.space = space
+	state.batch.space = DEVICE_SPACE
+
+	rect := done.layer_rect
+	texture := done.layer
+	node := &frame.nodes[done.owner]
+	effect := effect_of(frame, node)
+	if effect == nil {
+		instance := layer_instance(texture, rect, {}, 0, 0)
+		instance.params.w = done.layer_fade
+		batch_push(&state.batch, instance)
+		return
+	}
+
+	geometry := node_space_of(transform, node)
+	scale := geometry.scale.x
+	depths := [2]int{int(done.depth) - 1, int(done.depth) + 1}
+	tmp := int(done.depth)
+	current := 0
+
+	colors := MATRIX_IDENTITY
+	has_matrix := false
+	flush_matrix :: proc(
+		texture: ^u32,
+		current: ^int,
+		depths: [2]int,
+		rect: [4]f32,
+		colors: ^Color_Matrix,
+		has_matrix: ^bool,
+	) {
+		if !has_matrix^ do return
+
+		next := 1 - current^
+		out := pass_open(depths[next], rect)
+		if out == 0 do return
+		instance := layer_instance(texture^, rect, {}, 0, 0)
+		at := effect_record(EFFECT_MATRIX, 0, 0, 0, colors^)
+		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
+		instance.meta[3] = 2
+		batch_push(&state.batch, instance)
+		pass_close()
+
+		texture^ = out
+		current^ = next
+		colors^ = MATRIX_IDENTITY
+		has_matrix^ = false
+	}
+
+	for filter in effect.filters[:effect.filter_count] {
+		#partial switch filter.kind {
+		case .Blur:
+			flush_matrix(&texture, &current, depths, rect, &colors, &has_matrix)
+			sigma := filter.amount * scale
+			if sigma < 0.05 do continue
+
+			next := 1 - current
+			texture = blur_passes(texture, tmp, depths[next], rect, sigma)
+			current = next
+
+		case .Drop_Shadow:
+			flush_matrix(&texture, &current, depths, rect, &colors, &has_matrix)
+			sigma := filter.blur * 0.5 * scale
+			offset := [2]f32{filter.x, filter.y} * scale
+
+			source := texture
+			axis: u8
+			if sigma >= 0.05 {
+				horizontal := pass_open(tmp, rect)
+				if horizontal == 0 do continue
+				batch_push(&state.batch, layer_instance(texture, rect, {}, sigma, 1))
+				pass_close()
+				source = horizontal
+				axis = 2
+			}
+
+			next := 1 - current
+			out := pass_open(depths[next], rect)
+			if out == 0 do continue
+			shadow := layer_instance(source, rect, offset, sigma, axis)
+			shadow.color1 = filter.color
+			shadow.meta[3] = 1
+			batch_push(&state.batch, shadow)
+			batch_push(&state.batch, layer_instance(texture, rect, {}, 0, 0))
+			pass_close()
+			texture = out
+			current = next
+
+		case:
+			colors = matrix_then(colors, filter_matrix(filter))
+			has_matrix = true
+		}
+	}
+
+	instance := layer_instance(texture, rect, {}, 0, 0)
+	instance.params.w = done.layer_fade
+
+	flags: u32
+	if has_matrix do flags |= EFFECT_MATRIX
+
+	size := [2]f32{node.box.w, node.box.h}
+	mask_at, polygon_at: u32
+	if effect.mask >= 0 {
+		mask_at = paint_record(&frame.fills[effect.mask], size, {})
+		flags |= EFFECT_MASK
+	}
+	if effect.has_clip {
+		if effect.clip == .Polygon {
+			polygon_at = polygon_record(effect, size)
+			flags |= EFFECT_POLYGON
+		} else {
+			clip_shape(effect, geometry, &instance)
+			state.batch.space.clip_xform = geometry.inverse
+		}
+	}
+
+	if flags != 0 {
+		at := effect_record(flags, mask_at, 0, polygon_at, colors)
+		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
+		instance.meta[3] |= 2
+		local_mapping(&instance, geometry)
+	}
+
+	if effect.blend != 0 {
+		backdrop_depth := int(done.depth) + 2
+		backdrop := gpu_layer_texture(backdrop_depth, i32(rect[2]), i32(rect[3]))
+		if backdrop != 0 {
+			dui.batch_backdrop(&state.batch, backdrop_depth, rect)
+			if state.batch.current.used >= LAYER_SLOTS - 1 do batch_close(&state.batch)
+			instance.meta[2] = batch_slot(&state.batch, texture)
+			instance.extra[0] = u16(batch_slot(&state.batch, backdrop))
+			instance.meta[1] = effect.blend
+		}
+	}
+
+	batch_push(&state.batch, instance)
+}
+
+// clip-path inset(), circle() and ellipse() as the instance's clip, in the node's rotated space.
+clip_shape :: proc(effect: ^Effect, geometry: Node_Space, instance: ^Instance) {
+	box := geometry.box
+	px :: proc(length: Len, base, scale: f32) -> f32 {
+		if length.pct do return length.value * base
+		return length.value * scale
+	}
+
+	scale := geometry.scale.x
+	if effect.clip == .Inset {
+		top := px(effect.inset[0], box.h, scale)
+		right := px(effect.inset[1], box.w, scale)
+		bottom := px(effect.inset[2], box.h, scale)
+		left := px(effect.inset[3], box.w, scale)
+		instance.clip = {
+			box.x + left,
+			box.y + top,
+			max(box.w - left - right, 0),
+			max(box.h - top - bottom, 0),
+		}
+		instance.clip_radii = effect.round * scale
+		return
+	}
+
+	center := [2]f32 {
+		box.x + px(effect.at[0], box.w, scale),
+		box.y + px(effect.at[1], box.h, scale),
+	}
+	near := [2]f32 {
+		min(center.x - box.x, box.x + box.w - center.x),
+		min(center.y - box.y, box.y + box.h - center.y),
+	}
+	far := [2]f32 {
+		max(center.x - box.x, box.x + box.w - center.x),
+		max(center.y - box.y, box.y + box.h - center.y),
+	}
+
+	radius: [2]f32
+	if effect.clip == .Circle {
+		diagonal := math.sqrt(box.w * box.w + box.h * box.h) / math.SQRT_TWO
+		switch effect.extent[0] {
+		case .Length:
+			radius.x = px(effect.radius[0], diagonal, scale)
+		case .Closest_Side:
+			radius.x = min(near.x, near.y)
+		case .Farthest_Side:
+			radius.x = max(far.x, far.y)
+		}
+		radius.y = radius.x
+	} else {
+		bases := [2]f32{box.w, box.h}
+		for axis in 0 ..< 2 {
+			switch effect.extent[axis] {
+			case .Length:
+				radius[axis] = px(effect.radius[axis], bases[axis], scale)
+			case .Closest_Side:
+				radius[axis] = near[axis]
+			case .Farthest_Side:
+				radius[axis] = far[axis]
+			}
+		}
+	}
+
+	radius = {max(radius.x, 0), max(radius.y, 0)}
+	instance.clip = {center.x - radius.x, center.y - radius.y, 2 * radius.x, 2 * radius.y}
+	instance.clip_radii = radius.x
+	instance.clip_radii_y = radius.y
+}
+
+// backdrop-filter: what is under the node so far, filtered and drawn in its border box.
+draw_backdrop :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	clip_frame: Clip_Frame,
+	opacity: f32,
+) {
+	effect := effect_of(frame, node)
+	geometry := node_space_of(transform, node)
+	scale := geometry.scale.x
+
+	reach: f32
+	for filter in effect.backdrop[:effect.backdrop_count] {
+		if filter.kind == .Blur do reach += 3 * filter.amount * scale
+	}
+
+	bounds := xform_rect(xform_mul(transform, node.xform), node.box)
+	x0 := math.floor(bounds.x - reach)
+	y0 := math.floor(bounds.y - reach)
+	x1 := math.ceil(bounds.x + bounds.w + reach)
+	y1 := math.ceil(bounds.y + bounds.h + reach)
+	rect := [4]f32{x0, y0, x1 - x0, y1 - y0}
+	if rect[2] <= 0 || rect[3] <= 0 do return
+
+	depth := int(clip_frame.depth)
+	depths := [2]int{depth + 1, depth + 2}
+	tmp := depth + 3
+
+	space := state.batch.space
+	defer state.batch.space = space
+	state.batch.space = DEVICE_SPACE
+
+	texture := gpu_layer_texture(depths[0], i32(rect[2]), i32(rect[3]))
+	if texture == 0 do return
+	dui.batch_backdrop(&state.batch, depths[0], rect)
+	current := 0
+
+	colors := MATRIX_IDENTITY
+	has_matrix := false
+	for filter in effect.backdrop[:effect.backdrop_count] {
+		#partial switch filter.kind {
+		case .Blur:
+			sigma := filter.amount * scale
+			if sigma < 0.05 do continue
+			next := 1 - current
+			texture = blur_passes(texture, tmp, depths[next], rect, sigma)
+			current = next
+		case .Drop_Shadow:
+		case:
+			colors = matrix_then(colors, filter_matrix(filter))
+			has_matrix = true
+		}
+	}
+
+	instance := layer_instance(texture, rect, {}, 0, 0)
+	instance.params.w = opacity
+	if has_matrix {
+		at := effect_record(EFFECT_MATRIX, 0, 0, 0, colors)
+		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
+		instance.meta[3] = 2
+	}
+
+	// Clipped to the border box with its radii, in the node's rotated space.
+	instance.clip = rect_to_clip(geometry.box)
+	instance.clip_radii = node.radius * scale
+	instance.clip_radii_y = node.radius_y * scale
+	state.batch.space.clip_xform = geometry.inverse
+	batch_push(&state.batch, instance)
+}
+
+// background-clip: text: the box's top background through the glyphs of the text inside it.
+draw_text_clip :: proc(
+	frame: ^Frame,
+	node_idx: int,
+	transform: Xform,
+	clip_frame: Clip_Frame,
+	opacity: f32,
+	cull: Rect,
+) {
+	node := &frame.nodes[node_idx]
+	if node.fill_kind == .None do return
+
+	area := rect_intersect(xform_rect(transform, node.bounds), cull)
+	x0 := math.floor(area.x)
+	y0 := math.floor(area.y)
+	rect := [4]f32{x0, y0, math.ceil(area.x + area.w) - x0, math.ceil(area.y + area.h) - y0}
+	if rect[2] <= 0 || rect[3] <= 0 do return
+
+	space := state.batch.space
+	defer state.batch.space = space
+
+	mask := pass_open(int(state.free_depth), rect)
+	if mask == 0 do return
+
+	plain := clip_frame
+	plain.clip = NO_CLIP
+	plain.outer = NO_CLIP
+	plain.clip_xform = MAT2_IDENTITY
+	state.ink = Color{0, 0, 0, 255}
+	for child_idx in node_idx + 1 ..< int(node.end) {
+		child := &frame.nodes[child_idx]
+		if child.kind != .Text do continue
+
+		child_transform, _ := node_space(transform, child, plain)
+		child_box := xform_rect(child_transform, child.box)
+		draw_text(frame, child, child_transform, child_box, &plain, 1, area)
+	}
+	state.ink = nil
+	pass_close()
+
+	geometry := node_space_of(transform, node)
+	state.batch.space = {MAT2_IDENTITY, clip_frame.clip_xform, clip_frame.outer}
+	instance := layer_instance(mask, rect, {}, 0, 0)
+	instance.params.w = opacity
+	instance.clip = clip_frame.clip
+	instance.clip_radii = clip_frame.radii
+	instance.clip_radii_y = clip_frame.radii_y
+	if node.fill_kind == .Gradient {
+		border: [4]f32
+		if node.stroke_width > 0 && node.stroke_align == .Inside do border = node.stroke_widths
+		paint := paint_record(&frame.fills[node.gradient], {node.box.w, node.box.h}, border)
+		at := effect_record(EFFECT_PAINT, 0, paint, 0, MATRIX_IDENTITY)
+		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
+		instance.meta[3] = 2
+		local_mapping(&instance, geometry)
+	} else {
+		instance.color1 = node.fill
+		instance.meta[3] = 1
+	}
+	batch_push(&state.batch, instance)
+}
+
+// text-shadow, the first on top, under the text: its glyphs in the shadow's color, offset and
+// blurred.
+draw_text_shadows :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	box: Rect,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	cull: Rect,
+) {
+	text_info := text_of(frame, node)
+	if text_info.shadow_count == 0 do return
+
+	scale := transform.scale
+	shadows := frame.shadows[text_info.shadow_first:][:text_info.shadow_count]
+	#reverse for shadow in shadows {
+		offset := [2]f32{shadow.x, shadow.y} * scale
+		shifted := Rect{box.x + offset.x, box.y + offset.y, box.w, box.h}
+		sigma := shadow.blur * 0.5 * scale
+		if sigma < 0.05 {
+			state.ink = shadow.color
+			draw_text(frame, node, transform, shifted, clip_frame, opacity, cull)
+			state.ink = nil
+			continue
+		}
+
+		// The shadow's glyphs go into a device-aligned layer, blurred on the way back.
+		space := state.batch.space
+		lines := Rect{}
+		for line, i in frame.lines[text_info.line_first:][:text_info.line_count] {
+			line_rect := Rect {
+				shifted.x + line.x * scale,
+				shifted.y + line.y * scale,
+				line.w * scale,
+				line.h * scale,
+			}
+			lines = line_rect if i == 0 else rect_union(lines, line_rect)
+		}
+		reach := 3 * sigma
+		area := rect_intersect(
+			rect_expand(xform_rect(mat2_xform(space.xform), lines), reach),
+			cull,
+		)
+		x0 := math.floor(area.x)
+		y0 := math.floor(area.y)
+		rect := [4]f32{x0, y0, math.ceil(area.x + area.w) - x0, math.ceil(area.y + area.h) - y0}
+		if rect[2] <= 0 || rect[3] <= 0 do continue
+
+		depth := int(state.free_depth)
+		glyphs := pass_open(depth, rect)
+		if glyphs == 0 do continue
+
+		plain := clip_frame^
+		plain.clip = NO_CLIP
+		plain.outer = NO_CLIP
+		state.batch.space.outer = NO_CLIP
+		state.ink = shadow.color
+		draw_text(frame, node, transform, shifted, &plain, 1, rect_expand(cull, reach))
+		state.ink = nil
+		pass_close()
+
+		state.batch.space = DEVICE_SPACE
+		blurred := blur_passes(glyphs, depth + 1, depth + 2, rect, sigma)
+		state.batch.space = {MAT2_IDENTITY, space.clip_xform, space.outer}
+		instance := layer_instance(blurred, rect, {}, 0, 0)
+		instance.params.w = opacity
+		instance.clip = clip_frame.clip
+		instance.clip_radii = clip_frame.radii
+		instance.clip_radii_y = clip_frame.radii_y
+		batch_push(&state.batch, instance)
+		state.batch.space = space
+	}
+}

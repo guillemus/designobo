@@ -1,5 +1,6 @@
 package renderer
 
+import "app:design"
 import "app:prof"
 import "base:runtime"
 import "core:math"
@@ -29,14 +30,16 @@ SVG_PIXELS_PER_WEIGHT :: 4096
 SVG_KEY_TAIL :: 5
 
 Svg :: struct {
-	key:     string, // owned: markup + '\x00' + color, also the intern key
-	color:   Color, // currentColor
-	doc:     resvg.Doc, // parsed on first draw; nil before and when the markup failed
-	failed:  bool,
-	used:    bool, // sweep mark
-	latest:  u64, // newest raster, drawn scaled while over the raster budget
-	pinned:  bool, // the app's chrome draws it: no frame holds it, the sweep keeps it
-	band_ms: f32,
+	key:       string, // owned: markup + '\x00' + color, also the intern key
+	color:     Color, // currentColor
+	doc:       resvg.Doc, // parsed on first draw; nil before and when the markup failed
+	failed:    bool,
+	used:      bool, // sweep mark
+	latest:    u64, // newest raster, drawn scaled while over the raster budget
+	pinned:    bool, // the app's chrome draws it: no frame holds it, the sweep keeps it
+	band_ms:   f32,
+	text:      design.Svg_Text, // read on first draw (svg_text_read)
+	text_read: bool,
 }
 
 Svg_Raster :: struct {
@@ -105,6 +108,7 @@ svg_release :: proc(id: int) {
 	svg_forget_rasters(u64(id))
 
 	if svg.doc != nil do resvg.free(svg.doc)
+	svg_text_release(svg)
 
 	delete_key(&state.svg_ids, svg.key)
 	delete(svg.key, state.allocator)
@@ -427,6 +431,7 @@ draw_svg :: proc(node: ^Node, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) 
 	if node.svg < 0 do return
 
 	draw_svg_id(int(node.svg), box, clip_frame, opacity)
+	draw_svg_text(int(node.svg), box, clip_frame, opacity)
 }
 
 draw_svg_id :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32) {

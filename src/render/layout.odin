@@ -1242,9 +1242,19 @@ compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
 
 	if node.kind == .Text {
 		text_info := text_of(frame, node)
+		shadows := frame.shadows[text_info.shadow_first:][:text_info.shadow_count]
 		for line in frame.lines[text_info.line_first:][:text_info.line_count] {
 			line_rect := Rect{node.box.x + line.x, node.box.y + line.y, line.w, line.h}
 			bounds = rect_union(bounds, line_rect)
+			for shadow in shadows {
+				shadow_rect := Rect {
+					line_rect.x + shadow.x,
+					line_rect.y + shadow.y,
+					line_rect.w,
+					line_rect.h,
+				}
+				bounds = rect_union(bounds, rect_expand(shadow_rect, shadow.blur * 1.5))
+			}
 		}
 	}
 
@@ -1274,6 +1284,10 @@ compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
 	if clip do bounds = rect_union(bounds, box)
 
 	node = &frame.nodes[node_idx]
+	if effect := effect_of(frame, node); effect != nil {
+		scale := max(abs(node.xform.scale), abs(node.xform.scale_y), 1e-6)
+		bounds = rect_grow(bounds, effect_reach(effect) * scale)
+	}
 	node.bounds = bounds
 	node.late_stroke = clip && child_crosses_stroke && node.stroke_width > 0
 

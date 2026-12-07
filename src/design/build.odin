@@ -1,5 +1,6 @@
 package design
 
+import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -377,6 +378,23 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	if has_opacity && opacity < 1 {
 		base.opacity = round4(opacity)
 	}
+
+	base.effects = style.effects
+	if mask := strings.trim_space(style.mask_image); mask != "" && lower(mask) != "none" {
+		layer := Background_Layer{style.mask_size, style.mask_position, style.mask_repeat}
+		if _, is_url := css_url(mask); is_url {
+			warn(
+				scope,
+				"mask-image",
+				mask,
+				"masks take a gradient, not an image",
+				"use an svg or a lucide icon in the colour you want",
+			)
+		} else if fill, is_gradient := image_fill(style, mask, layer, scope).(Gradient);
+		   is_gradient {
+			base.effects.mask = fill
+		}
+	}
 }
 
 // instance_sized reports which sizes an instance's CSS sets; the others are its component's.
@@ -403,42 +421,92 @@ fixed_size :: proc(base: Base) -> Maybe(Dimensions) {
 apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope: Scope) {
 	current := style.inherit.typo.color
 
-	fill: Fill
+	fills: [dynamic]Fill
 	if image := strings.trim_space(style.bg_image); image != "" {
-		fill = image_fill(style, image, size, scope)
+		images := split_top(image, ',')
+		sizes := split_top(style.bg_size, ',')
+		positions := split_top(style.bg_position, ',')
+		repeats := split_top(style.bg_repeat, ',')
+		if len(images) > MAX_FILLS {
+			warn(
+				scope,
+				"background-image",
+				image,
+				fmt.aprintf(
+					"backgrounds keep at most %d layers; the top ones were kept",
+					MAX_FILLS,
+				),
+				"",
+			)
+		}
+
+		for layer, i in images[:min(len(images), MAX_FILLS)] {
+			trimmed := strings.trim_space(layer)
+			if lower(trimmed) == "none" do continue
+
+			layer_style := Background_Layer {
+				size     = cycled(sizes[:], i),
+				position = cycled(positions[:], i),
+				repeat   = cycled(repeats[:], i),
+			}
+			if fill := image_fill(style, trimmed, layer_style, scope); fill != nil {
+				append(&fills, fill)
+			}
+		}
 	}
 
 	paint.under = {}
 	bg_color, has_bg_color := style.bg_color.?
 	if has_bg_color && bg_color.a > 0 {
-		if fill != nil {
+		if len(fills) > 0 {
 			paint.under = bg_color
 		} else {
-			fill = Solid{bg_color}
+			append(&fills, Solid{bg_color})
 		}
 	}
 
-	paint.fill = fill
+	paint.fill = nil
+	paint.layers = nil
+	if len(fills) > 0 {
+		paint.fill = fills[0]
+		for layer in fills[1:] do append(&paint.layers, layer)
+	}
 	paint.stroke = style_stroke(style, current, scope)
 	paint.radius, paint.radius_y = style_corners(style, size, scope)
 	paint.shadows = style.shadows
+	paint.text_clip = style.text_clip
 }
 
-image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope: Scope) -> Fill {
+// Background_Layer is what background-size, -position and -repeat give one layer.
+Background_Layer :: struct {
+	size, position, repeat: string,
+}
+
+// cycled is a list's value for layer i: CSS repeats a short list for the layers past its end.
+cycled :: proc(values: []string, i: int) -> string {
+	if len(values) == 0 do return ""
+
+	return strings.trim_space(values[i % len(values)])
+}
+
+image_fill :: proc(style: ^Style, value: string, layer: Background_Layer, scope: Scope) -> Fill {
+	font_size := style.inherit.typo.font_size
+	repeat := background_repeat(layer.repeat, scope)
+
 	if src, ok := css_url(value); ok {
 		fill := Image_Fill {
-			src = src,
-			fit = .Cover,
+			src    = src,
+			fit    = .Cover,
+			repeat = repeat,
 		}
-		switch style.bg_size {
+		switch layer.size {
 		case "cover":
 		case "contain":
 			fill.fit = .Contain
 		case "100% 100%":
 			fill.fit = .Fill
 		case:
-			font_size := style.inherit.typo.font_size
-			size, pct, size_ok := background_size(style.bg_size, font_size)
+			size, pct, size_ok := background_size(layer.size, font_size)
 			if size_ok {
 				fill.sized = true
 				fill.size = size
@@ -447,77 +515,73 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 				warn(
 					scope,
 					"background-size",
-					style.bg_size,
+					layer.size,
 					"use cover, contain, auto, or one or two lengths or percentages; cover was used",
 					"",
 				)
 			}
 		}
 
-		fill.repeat = {true, true}
-		switch style.bg_repeat {
-		case "", "repeat", "repeat repeat":
-		case "no-repeat", "no-repeat no-repeat":
-			fill.repeat = {false, false}
-		case "repeat-x", "repeat no-repeat":
-			fill.repeat = {true, false}
-		case "repeat-y", "no-repeat repeat":
-			fill.repeat = {false, true}
-		case:
-			warn(
-				scope,
-				"background-repeat",
-				style.bg_repeat,
-				"only repeat, repeat-x, repeat-y and no-repeat are supported; repeat was used",
-				"",
-			)
-		}
-
-		position: Position
-		if style.bg_position != "" {
-			parsed, parsed_ok := parse_position(style.bg_position)
+		if layer.position != "" {
+			parsed, parsed_ok := parse_position(layer.position)
 			if parsed_ok {
-				position = parsed
+				fill.position = parsed
 			} else {
 				warn(
 					scope,
 					"background-position",
-					style.bg_position,
-					"only keywords and percentages are supported; the top left corner was used",
+					layer.position,
+					"only keywords and percentages are supported for images; the top left corner was used",
 					"",
 				)
 			}
 		}
 
 		check_image_url(src, "background-image", scope)
-
-		fill.position = position
 		return fill
 	}
 
-	gradient, note, ok := parse_gradient(value, size, style.inherit.typo.color)
+	gradient, note, ok := parse_gradient(value, style.inherit.typo.color, font_size)
 	if ok {
 		if note != "" do warn(scope, "background-image", value, note, "")
 
-		return gradient
-	}
-
-	name, args, is_function := css_function(value)
-	if is_function && strings.contains(name, "gradient") {
-		for part in split_top(args, ',') {
-			for token in split_top(part, ' ') {
-				if color, is_color := parse_color(token); is_color {
-					warn(
-						scope,
-						"background-image",
-						value,
-						"only linear-gradient() is supported; its first colour was used",
-						"use linear-gradient()",
-					)
-					return Solid{color}
-				}
+		gradient.tile.repeat = repeat
+		gradient.tile.position = {{0, true}, {0, true}}
+		switch layer.size {
+		case "", "auto", "auto auto", "cover", "contain", "100% 100%":
+		case:
+			size, pct, size_ok := background_size(layer.size, font_size)
+			if size_ok {
+				gradient.tile.sized = true
+				gradient.tile.size = size
+				gradient.tile.size_pct = pct
+			} else {
+				warn(
+					scope,
+					"background-size",
+					layer.size,
+					"use auto, or one or two lengths or percentages; auto was used",
+					"",
+				)
 			}
 		}
+
+		if layer.position != "" {
+			words := split_top(lower(layer.position), ' ')
+			at, at_ok := gradient_position(words[:], Lengths{font_size = font_size})
+			if at_ok {
+				gradient.tile.position = at
+			} else {
+				warn(
+					scope,
+					"background-position",
+					layer.position,
+					"use one or two keywords, percentages or lengths; the top left corner was used",
+					"",
+				)
+			}
+		}
+		return gradient
 	}
 
 	warn(
@@ -525,9 +589,31 @@ image_fill :: proc(style: ^Style, value: string, size: Maybe(Dimensions), scope:
 		"background-image",
 		value,
 		"unsupported background, ignored",
-		"use a colour, linear-gradient() or url()",
+		"use a colour, a linear-, radial- or conic-gradient(), or url()",
 	)
 	return nil
+}
+
+background_repeat :: proc(value: string, scope: Scope) -> [2]bool {
+	switch value {
+	case "", "repeat", "repeat repeat":
+	case "no-repeat", "no-repeat no-repeat":
+		return {false, false}
+	case "repeat-x", "repeat no-repeat":
+		return {true, false}
+	case "repeat-y", "no-repeat repeat":
+		return {false, true}
+	case:
+		warn(
+			scope,
+			"background-repeat",
+			value,
+			"only repeat, repeat-x, repeat-y and no-repeat are supported; repeat was used",
+			"",
+		)
+	}
+
+	return {true, true}
 }
 
 check_image_url :: proc(src, prop: string, scope: Scope) {

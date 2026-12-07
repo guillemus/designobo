@@ -90,6 +90,7 @@ node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
 	own.end = 0
 	own.parent = 0
 	own.gradient = 0
+	own.layer_first = 0
 	own.shadow_first = 0
 	own.text_index = 0
 	own.grid_index = 0
@@ -132,8 +133,13 @@ node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
 	mix(&hash, mem.ptr_to_bytes(&own_grid))
 
 	if node.fill_kind == .Gradient {
-		gradient := frame.gradients[node.gradient]
+		gradient := frame.fills[node.gradient]
 		mix(&hash, mem.ptr_to_bytes(&gradient))
+	}
+
+	for k in 0 ..< int(node.layer_count) {
+		layer := frame.fills[int(node.layer_first) + k]
+		mix(&hash, mem.ptr_to_bytes(&layer))
 	}
 
 	for k in 0 ..< int(node.shadow_count) {

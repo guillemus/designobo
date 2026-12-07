@@ -38,6 +38,7 @@ Glyph_Store :: struct {
 	bands:       [dynamic]u32,
 	glyphs:      map[u64]Vector_Glyph,
 	colors:      map[u64]Vector_Glyph, // color glyph programs (colr.odin): base is in `bands`
+	paints:      map[u64]u32, // CSS gradient paint records (paint.odin) in `bands`, by their words' hash
 	curves_sent: int, // prefix of each array already on the GPU
 	bands_sent:  int,
 	curves_cap:  int, // GPU buffer sizes in elements, 0 = not created
@@ -70,6 +71,7 @@ glyph_store_init :: proc(store: ^Glyph_Store, allocator: mem.Allocator) {
 	store.bands = make([dynamic]u32, 0, 1 << 15, allocator)
 	store.glyphs = make(map[u64]Vector_Glyph, 1024, allocator)
 	store.colors = make(map[u64]Vector_Glyph, 64, allocator)
+	store.paints = make(map[u64]u32, 64, allocator)
 	scratch.curves = make([dynamic]Curve, 0, 256, allocator)
 	scratch.band = make([dynamic]Band_Entry, 0, 256, allocator)
 }
@@ -80,6 +82,7 @@ glyph_store_begin_frame :: proc(store: ^Glyph_Store) {
 		clear(&store.bands)
 		clear(&store.glyphs)
 		clear(&store.colors)
+		clear(&store.paints)
 		store.curves_sent = 0
 		store.bands_sent = 0
 		state.base_gen += 1

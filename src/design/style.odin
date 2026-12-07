@@ -521,25 +521,14 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 	if len(layers) == 0 do return nil
 
 	color := "transparent"
-	image := "none"
-	size := "auto"
-	position := "0% 0%"
-	repeat_ := "repeat"
-
-	if len(layers) > 1 {
-		warn(
-			scope,
-			decl.prop,
-			decl.value,
-			"nodes have one fill, so only the top background layer is kept",
-			"",
-		)
-	}
+	images, sizes, positions, repeats: [dynamic]string
 
 	for layer, i in layers {
-		is_top := i == 0
 		is_last := i == len(layers) - 1
-		if !is_top && !is_last do continue
+		image := "none"
+		size := "auto"
+		position := "0% 0%"
+		repeat_ := "repeat"
 
 		before, after, has_size := cut_top(layer, '/')
 		position_words: [dynamic]string
@@ -548,11 +537,11 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 			lowered := lower(part)
 			switch {
 			case strings.has_prefix(lowered, "url(") || strings.contains(lowered, "gradient("):
-				if is_top do image = part
+				image = part
 			case lowered == "none":
 
 			case strings.contains(lowered, "repeat") || lowered == "space" || lowered == "round":
-				if is_top do repeat_ = lowered
+				repeat_ = lowered
 
 			case lowered == "center" ||
 			     lowered == "left" ||
@@ -579,7 +568,7 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 			}
 		}
 
-		if has_size && is_top {
+		if has_size {
 			size_words: [dynamic]string
 			for word in split_top(after, ' ') {
 				if strings.contains(lower(word), "repeat") {
@@ -591,19 +580,24 @@ expand_background :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 			size = strings.join(size_words[:], " ")
 		}
 
-		if len(position_words) > 0 && is_top {
+		if len(position_words) > 0 {
 			position = strings.join(position_words[:], " ")
 		}
+
+		append(&images, image)
+		append(&sizes, size)
+		append(&positions, position)
+		append(&repeats, repeat_)
 	}
 
 	out: [dynamic]Decl
 	append(
 		&out,
 		Decl{"background-color", color},
-		Decl{"background-image", image},
-		Decl{"background-size", size},
-		Decl{"background-position", position},
-		Decl{"background-repeat", repeat_},
+		Decl{"background-image", strings.join(images[:], ", ")},
+		Decl{"background-size", strings.join(sizes[:], ", ")},
+		Decl{"background-position", strings.join(positions[:], ", ")},
+		Decl{"background-repeat", strings.join(repeats[:], ", ")},
 	)
 	return out
 }
