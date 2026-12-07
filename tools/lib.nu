@@ -59,6 +59,5 @@ export def collections [root: string = $repo] {
     [
         $"-collection:libs=($root)/libs"
         $"-collection:app=($root)/src"
-        "-define:DSQL_SQLITE_LIB=../../build/lib/libsqlite3.a"
     ]
 }

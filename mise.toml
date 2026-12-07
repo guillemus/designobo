@@ -22,38 +22,15 @@ odin = "dev-2026-11a"
 # Every app build is stamped by tools/stamp.nu with its version, build number, commit and channel. Only
 # tools/release.nu sets APP_VERSION, which makes a stable build; the rest are dev.
 [env]
-# DSQL_SQLITE_LIB links libs/dsql to our SQLite build, not the system's; it's relative to libs/dsql.
-COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src -define:DSQL_SQLITE_LIB=../../build/lib/libsqlite3.a"
+COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src"
 LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
 DESIGNOBO_DB = "{{ get_env(name='DESIGNOBO_DB', default=config_root ~ '/tmp/dev.db') }}"
 
 [vars]
 test_bin = "{{ get_env(name='DESIGNOBO_BIN', default=config_root ~ '/build/designobo-fast') }}"
 
-[tasks."build:sqlite"]
-description = "Compile SQLite from libs/sqlite into build/lib/libsqlite3.a"
-sources = ["libs/sqlite/sqlite3.c", "libs/sqlite/sqlite3.h", "mise.toml"]
-outputs = ["build/lib/libsqlite3.a"]
-run = [
-  "mkdir -p build/lib",
-  '''
-  clang -c libs/sqlite/sqlite3.c -o build/sqlite3.o \
-    -O2 -mmacosx-version-min=13.0 \
-    -DSQLITE_THREADSAFE=2 \
-    -DSQLITE_DQS=0 \
-    -DSQLITE_DEFAULT_MEMSTATUS=0 \
-    -DSQLITE_OMIT_LOAD_EXTENSION \
-    -DSQLITE_OMIT_DEPRECATED \
-    -DSQLITE_OMIT_SHARED_CACHE
-  ''',
-  "rm -f build/lib/libsqlite3.a",
-  "ar rcs build/lib/libsqlite3.a build/sqlite3.o",
-  "rm build/sqlite3.o",
-]
-
 [tasks.build]
 description = "Build the optimized app, which is also the agent CLI, into build/designobo"
-depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo \
   -o:speed \
@@ -64,7 +41,6 @@ odin build src $COLLECTIONS -out:build/designobo \
 
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
-depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-dev \
   -o:none -debug \
@@ -78,7 +54,6 @@ odin build src $COLLECTIONS -out:build/designobo-dev \
 
 [tasks."build:fast"]
 description = "Build optimized, with the dev keys, into build/designobo-fast"
-depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-fast \
   -o:speed -use-separate-modules \
@@ -91,7 +66,6 @@ odin build src $COLLECTIONS -out:build/designobo-fast \
 
 [tasks."build:unoptimized"]
 description = "Build what ships, but unoptimized, into build/designobo-unoptimized"
-depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-unoptimized \
   -o:none \
@@ -102,7 +76,6 @@ odin build src $COLLECTIONS -out:build/designobo-unoptimized \
 
 [tasks."build:trace"]
 description = "Build optimized, writing DESIGNOBO_TRACE, into build/designobo-trace"
-depends = ["build:sqlite"]
 run = '''
 odin build src $COLLECTIONS -out:build/designobo-trace \
   -o:speed -use-separate-modules \
@@ -148,7 +121,6 @@ run = "tools/dev.nu"
 
 [tasks.check]
 description = "Type-check the app, the CSS test, tools/motion and the Nu scripts"
-depends = ["build:sqlite"]
 run = [
   '''
   odin check src $COLLECTIONS \
@@ -163,7 +135,6 @@ run = [
 
 [tasks.test]
 description = "Run the design engine's, the database's and the renderer's tests"
-depends = ["build:sqlite"]
 run = [
   '''
   odin build src/design $COLLECTIONS -build-mode:test -out:build/design-test \
@@ -190,7 +161,6 @@ run = [
 # (paint/), -update to record the current results, -keep for every fixture's images.
 [tasks."test:css"]
 description = "Compare the renderer with Chrome on the CSS fixtures"
-depends = ["build:sqlite"]
 run = [
   "odin build tests/css $COLLECTIONS -out:build/css-test \"$LINK\"",
   "node tests/css/chrome.mjs {{arg(name='args', var=true, default='')}}",
@@ -313,7 +283,6 @@ run = "tests/board.nu"
 # Homebrew's llvm@21 links it. Reports land in build/asan, one file per process.
 [tasks."build:asan"]
 description = "Build debug with AddressSanitizer into build/designobo-asan"
-depends = ["build:sqlite"]
 run = '''
 PATH=/opt/homebrew/opt/llvm@21/bin:$PATH \
   odin build src $COLLECTIONS -out:build/designobo-asan \

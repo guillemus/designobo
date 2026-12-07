@@ -14,7 +14,6 @@ credit_libraries := [?]Credit {
 	{"resvg and its Rust crates", "MIT / Apache-2.0", "https://github.com/linebender/resvg"},
 	{"tiny-skia", "BSD-3-Clause", "https://github.com/linebender/tiny-skia"},
 	{"SDL", "Zlib", "https://libsdl.org"},
-	{"SQLite", "Public domain", "https://sqlite.org"},
 	{"curl", "curl", "https://curl.se"},
 	{"Odin core", "Zlib", "https://odin-lang.org"},
 }
