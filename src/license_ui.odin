@@ -14,8 +14,6 @@ import sdl "libs:dui/libs/sdl3"
 
 BANNER_SNOOZE_DAYS :: 7
 
-PILL_FROM :: Color{0xf2, 0x7c, 0x5a, 255}
-PILL_TO :: Color{0xe2, 0x55, 0x7f, 255}
 BANNER_ICON_FILL :: Color{0xf2, 0x7c, 0x5a, 40}
 
 @(private = "file")
@@ -187,34 +185,6 @@ open_url :: proc(url: string) {
 	_ = sdl.OpenURL(strings.clone_to_cstring(url, context.temp_allocator))
 }
 
-license_pill :: proc() {
-	if license_licensed() do return
-
-	ui := dui_host.ui
-	id := dui.make_id(ui, #location())
-	if dui.interact(ui, id).clicked {
-		open_settings(.License)
-	}
-
-	pill := dui.Box {
-		dir       = .Row,
-		height    = dui.fixed(36),
-		padding   = dui.pad(14, 0),
-		gap       = 8,
-		align     = .Center,
-		radius    = 8,
-		gradient  = dui.linear_gradient(90, PILL_FROM, PILL_TO),
-		clickable = true,
-		cursor    = .Pointer,
-		role      = .Button,
-		label     = "Get a work license",
-	}
-	dui.enter_node(ui, id, pill)
-	dk_icon(.Key, theme.WHITE, 14)
-	_ = dk_label("Get a work license", {weight = .Semibold, color = theme.WHITE})
-	dui.leave(ui)
-}
-
 work_banner_due :: proc() -> bool {
 	if license_licensed() || trial_days_left() > 0 {
 		return false
@@ -355,6 +325,7 @@ settings_nav_item :: proc(section: Settings_Section, icon: look.Icon, text: stri
 		align = .Center,
 		radius = 6,
 		clickable = true,
+		cursor = .Pointer,
 		focusable = true,
 		role = .Button,
 		label = text,

@@ -201,6 +201,10 @@ run = [
 description = "Open the animation viewer, or render a scene's frames"
 run = "tools/motion/run.nu"
 
+[tasks.metal]
+description = "Open the metal license button experiment (experiments/metal_license)"
+run = "odin run experiments/metal_license -collection:libs={{config_root}}/libs -out:build/metal-license $LINK"
+
 [tasks."libs:sync"]
 description = "Copy the local dui (built) and dsql checkouts into libs/"
 run = "tools/libs-sync.nu"
