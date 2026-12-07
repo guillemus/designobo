@@ -86,7 +86,7 @@ main :: proc() {
 	control_init()
 	license_start()
 
-	db.reclaim()
+	if err := db.reclaim(); err != nil do log.warn("database not reclaimed:", err)
 	notify_listen()
 	if !scripted do setup_refresh()
 

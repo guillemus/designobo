@@ -27,18 +27,21 @@ seed :: proc() -> bool {
 		return false
 	}
 
-	db.begin()
+	if db_err := db.begin(); db_err != nil {
+		fmt.eprintfln("designobo: %s", cli_db_error(db_err))
+		return false
+	}
 
 	images_dir := fmt.tprintf("%s/images", fixtures_dir)
 	images, _ := os.read_all_directory_by_path(images_dir, context.allocator)
 	for image_file in images {
 		bytes := os.read_entire_file(image_file.fullpath, context.allocator) or_continue
-		db.image_put(image_file.name, bytes)
+		if db_err := db.image_put(image_file.name, bytes); db_err != nil do return seed_abort(db_err)
 	}
 
-	db.exec_script(string(sql))
-	db.pref_set("onboarded", "1")
-	db.commit()
+	if db_err := db.exec_script(string(sql)); db_err != nil do return seed_abort(db_err)
+	if db_err := db.pref_set("onboarded", "1"); db_err != nil do return seed_abort(db_err)
+	if db_err := db.commit(); db_err != nil do return seed_abort(db_err)
 
 	project_count := strings.count(string(sql), "INSERT INTO projects")
 	fmt.printfln(
@@ -49,4 +52,11 @@ seed :: proc() -> bool {
 	)
 
 	return true
+}
+
+seed_abort :: proc(err: db.Error) -> bool {
+	message := cli_db_error(err)
+	db.rollback()
+	fmt.eprintfln("designobo: %s", message)
+	return false
 }

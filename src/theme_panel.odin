@@ -232,25 +232,33 @@ free_theme_name :: proc(base: string) -> string {
 }
 
 use_theme_choice :: proc(choice: Theme_Choice) {
-	theme_id := choice.id
-	db.begin()
+	if !db_saved(use_theme_tx(choice), "Can't use theme") do return
+	theme_reload()
+}
 
+@(private = "file")
+use_theme_tx :: proc(choice: Theme_Choice) -> (err: db.Error) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	theme_id := choice.id
 	if choice.preset >= 0 {
 		preset := PRESETS[choice.preset]
-		existing, err := db.theme_named(preset.name)
-		if err == nil {
+		existing, find_err := db.theme_named(preset.name)
+		if find_err == nil {
 			theme_id = existing.id
+		} else if find_err != .No_Rows {
+			return find_err
 		} else {
 			vars, _ := design.theme_from_css(preset.css, tick_alloc())
 			db_vars := theme_db_vars(vars, tick_alloc())
-			theme_id, _ = db.theme_create(preset.name, db_vars, PRESET_GUIDELINES)
+			theme_id = db.theme_create(preset.name, db_vars, PRESET_GUIDELINES) or_return
 		}
 	}
 
-	db.project_set_theme(app.project.id, theme_id)
-	db.project_touch(app.project.id)
-	db.commit()
-	theme_reload()
+	db.project_set_theme(app.project.id, theme_id) or_return
+	db.project_touch(app.project.id) or_return
+	return db.commit()
 }
 
 theme_db_vars :: proc(

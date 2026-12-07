@@ -162,8 +162,8 @@ dialog_confirm :: proc() {
 	case .None:
 	case .Rename:
 		name := strings.trim_space(dialog_state.name)
-		if name != "" {
-			db.project_rename(project_id, name)
+		if name != "" &&
+		   db_saved(db.project_rename(project_id, name), "Can't rename the project") {
 			if app.screen == .Editor && app.project.id == project_id {
 				app.project.name = swap_clone(&app.project_name, name)
 			}
@@ -174,7 +174,7 @@ dialog_confirm :: proc() {
 
 	case .Delete:
 		close_dialog()
-		db.project_delete(project_id)
+		if !db_saved(db.project_delete(project_id), "Can't delete the project") do return
 		toast("Project deleted")
 		open_dashboard()
 
@@ -190,7 +190,7 @@ dialog_confirm :: proc() {
 			return
 		}
 
-		db.theme_rename(dialog_state.id, name)
+		if !db_saved(db.theme_rename(dialog_state.id, name), "Can't rename the theme") do return
 		close_dialog()
 		open_dashboard()
 
@@ -206,12 +206,19 @@ dialog_confirm :: proc() {
 	case .Delete_Theme:
 		theme_id := dialog_state.id
 		close_dialog()
-		db.begin()
-		db.theme_delete(theme_id)
-		db.commit()
+		if !db_saved(delete_theme(theme_id), "Can't delete the theme") do return
 		toast("Theme deleted")
 		open_dashboard()
 	}
+}
+
+@(private = "file")
+delete_theme :: proc(id: i64) -> (err: db.Error) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	db.theme_delete(id) or_return
+	return db.commit()
 }
 
 // page_delete_message says what deleting a page takes with it: its frames, and the instances of

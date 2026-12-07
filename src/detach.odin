@@ -67,14 +67,17 @@ detached_frames :: proc(detaching: Detaching) -> []^Design {
 }
 
 // users_of are the frames that place one of files and aren't among them.
-users_of :: proc(designs: ^Designs, files: []i64) -> [dynamic]i64 {
+users_of :: proc(designs: ^Designs, files: []i64) -> ([dynamic]i64, string) {
 	users: [dynamic]i64
-	for host, placed in placers(designs.project, files) {
+	placed_by, err := placers(designs.project, files)
+	if err != "" do return users, err
+
+	for host, placed in placed_by {
 		if !slice.contains(files, host) && len(placed) > 0 do append(&users, host)
 	}
 	slice.sort(users[:])
 
-	return users
+	return users, ""
 }
 
 // PLACERS_BY_FILE is how many files are looked up a query each; past it, one pass reads every
@@ -82,7 +85,7 @@ users_of :: proc(designs: ^Designs, files: []i64) -> [dynamic]i64 {
 PLACERS_BY_FILE :: 4
 
 // placers are the frames of project that place one of files, each with the ones it places.
-placers :: proc(project: i64, files: []i64) -> map[i64][dynamic]i64 {
+placers :: proc(project: i64, files: []i64) -> (map[i64][dynamic]i64, string) {
 	found := make(map[i64][dynamic]i64, allocator = context.temp_allocator)
 	add :: proc(found: ^map[i64][dynamic]i64, host, file: i64) {
 		placed := found[host] or_else make([dynamic]i64, context.temp_allocator)
@@ -97,7 +100,7 @@ placers :: proc(project: i64, files: []i64) -> map[i64][dynamic]i64 {
 				add(&found, host, file)
 			}
 		}
-		return found
+		return found, ""
 	}
 
 	Pass :: struct {
@@ -105,7 +108,7 @@ placers :: proc(project: i64, files: []i64) -> map[i64][dynamic]i64 {
 		found: ^map[i64][dynamic]i64,
 	}
 	pass := Pass{files, &found}
-	db.frame_each_html(project, `of="`, &pass, proc(data: rawptr, host: i64, html: string) {
+	db_err := db.frame_each_html(project, `of="`, &pass, proc(data: rawptr, host: i64, html: string) {
 		pass := (^Pass)(data)
 		rest := html
 		for {
@@ -121,15 +124,19 @@ placers :: proc(project: i64, files: []i64) -> map[i64][dynamic]i64 {
 			rest = rest[end:]
 		}
 	})
+	if db_err != nil do return nil, cli_db_error(db_err)
 
-	return found
+	return found, ""
 }
 
 // detach_users detaches the frames gone in every frame that places them and stays. Detaching one
 // can bring out instances of another frame gone, which are detached in turn. No frame changes
 // until detached_frames.
 detach_users :: proc(designs: ^Designs, gone: []i64, detaching: ^Detaching) -> string {
-	for id in users_of(designs, gone) {
+	users, users_err := users_of(designs, gone)
+	if users_err != "" do return users_err
+
+	for id in users {
 		frame := find_design(designs, id)
 		if frame == nil do continue
 
@@ -164,7 +171,7 @@ placed_instance :: proc(doc: design.Document, files: []i64) -> (string, bool) {
 }
 
 // move_detached_arrows points the arrows into detached layers at the layers they became.
-move_detached_arrows :: proc(detaching: Detaching) {
+move_detached_arrows :: proc(detaching: Detaching) -> string {
 	for frame in detaching.frames {
 		moves := detaching.moved[frame.id]
 		if len(moves) == 0 do continue
@@ -176,9 +183,12 @@ move_detached_arrows :: proc(detaching: Detaching) {
 			for ids in moves {
 				moved.to_node, _ = design.detached_id(ids, moved.to_node)
 			}
-			if moved.to_node != arrow.to_node do db.arrow_update(moved)
+			if moved.to_node == arrow.to_node do continue
+			if db_err := db.arrow_update(moved); db_err != nil do return cli_db_error(db_err)
 		}
 	}
+
+	return ""
 }
 
 // dangling is the first instance that would point at no frame once gone are deleted and changed
@@ -191,7 +201,10 @@ dangling :: proc(designs: ^Designs, changed: []^Design, gone: []i64) -> string {
 		return false
 	}
 
-	for host, placed in placers(designs.project, gone) {
+	placed_by, placed_err := placers(designs.project, gone)
+	if placed_err != "" do return placed_err
+
+	for host, placed in placed_by {
 		if slice.contains(gone, host) || rewritten(changed, host) do continue
 
 		return fmt.aprintf("frame %d still places frame %d, which is deleted", host, placed[0])

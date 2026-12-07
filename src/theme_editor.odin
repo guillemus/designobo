@@ -331,37 +331,7 @@ theme_editor_save :: proc() {
 	guidelines := guideline_lines(theme_editor.guidelines)
 
 	on_dashboard := app.screen == .Dashboard
-	db.begin()
-	if theme_editor.creating {
-		new_theme_id, _ := db.theme_create(name, vars, guidelines)
-		if !on_dashboard {
-			db.project_set_theme(app.project.id, new_theme_id)
-		}
-	} else {
-		old_vars, _ := db.theme_vars(theme_editor.theme_id, tick_alloc())
-		for value in vars {
-			changed := true
-			for old_value in old_vars {
-				if old_value == value do changed = false
-			}
-			if changed {
-				db.theme_set_var(theme_editor.theme_id, value)
-			}
-		}
-
-		if row, err := db.theme_get(theme_editor.theme_id, tick_alloc()); err == nil {
-			if row.name != name {
-				db.theme_rename(theme_editor.theme_id, name)
-			}
-			if row.guidelines != guidelines {
-				db.theme_set_guidelines(theme_editor.theme_id, guidelines)
-			}
-		}
-	}
-	if !on_dashboard {
-		db.project_touch(app.project.id)
-	}
-	db.commit()
+	if !db_saved(theme_save_tx(name, vars, guidelines, on_dashboard), "Can't save theme") do return
 
 	theme_editor.open = false
 	if on_dashboard {
@@ -369,6 +339,49 @@ theme_editor_save :: proc() {
 	} else {
 		theme_reload()
 	}
+}
+
+@(private = "file")
+theme_save_tx :: proc(
+	name: string,
+	vars: []db.Theme_Var,
+	guidelines: string,
+	on_dashboard: bool,
+) -> (
+	err: db.Error,
+) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	if theme_editor.creating {
+		new_theme_id := db.theme_create(name, vars, guidelines) or_return
+		if !on_dashboard {
+			db.project_set_theme(app.project.id, new_theme_id) or_return
+		}
+	} else {
+		old_vars := db.theme_vars(theme_editor.theme_id, tick_alloc()) or_return
+		for value in vars {
+			changed := true
+			for old_value in old_vars {
+				if old_value == value do changed = false
+			}
+			if changed {
+				db.theme_set_var(theme_editor.theme_id, value) or_return
+			}
+		}
+
+		row := db.theme_get(theme_editor.theme_id, tick_alloc()) or_return
+		if row.name != name {
+			db.theme_rename(theme_editor.theme_id, name) or_return
+		}
+		if row.guidelines != guidelines {
+			db.theme_set_guidelines(theme_editor.theme_id, guidelines) or_return
+		}
+	}
+	if !on_dashboard {
+		db.project_touch(app.project.id) or_return
+	}
+	return db.commit()
 }
 
 theme_editor_ui :: proc() {

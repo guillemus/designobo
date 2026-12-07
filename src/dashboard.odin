@@ -436,9 +436,9 @@ favorites_grid :: proc() {
 	if order.moved {
 		switch item in favorite_at(order.from) {
 		case db.Project:
-			db.project_move_favorite(item.id, order.to)
+			db_saved(db.project_move_favorite(item.id, order.to), "Can't move favorite")
 		case Theme_Item:
-			db.theme_move_favorite(item.id, order.to)
+			db_saved(db.theme_move_favorite(item.id, order.to), "Can't move favorite")
 		}
 		dashboard_reload()
 	}
@@ -1036,14 +1036,15 @@ star_button :: proc(item: Card_Item) {
 	if result.clicked {
 		switch card in item {
 		case db.Project:
-			db.project_set_favorite(card.id, !favorite)
-			for &listed in app.projects {
-				if listed.id == card.id {
-					listed.favorite = !favorite
+			if db_saved(db.project_set_favorite(card.id, !favorite), "Can't update favorite") {
+				for &listed in app.projects {
+					if listed.id == card.id {
+						listed.favorite = !favorite
+					}
 				}
 			}
 		case Theme_Item:
-			db.theme_set_favorite(card.id, !favorite)
+			db_saved(db.theme_set_favorite(card.id, !favorite), "Can't update favorite")
 		}
 		dashboard_reload()
 	}
@@ -1151,7 +1152,8 @@ duplicate_theme :: proc(item: Theme_Item) {
 	}
 
 	name := free_theme_name(tprintf("%s copy", item.name))
-	db.theme_create(name, theme_db_vars(item.vars.vars, tick_alloc()), guidelines)
+	_, err := db.theme_create(name, theme_db_vars(item.vars.vars, tick_alloc()), guidelines)
+	if !db_saved(err, "Can't duplicate theme") do return
 	open_dashboard()
 }
 
@@ -1184,7 +1186,7 @@ sort_menu_items :: proc() {
 
 			sort_pref := ""
 			if i == 1 do sort_pref = "name"
-			db.pref_set("sort", sort_pref)
+			db_saved(db.pref_set("sort", sort_pref), "Can't save sort order")
 
 			open_dashboard()
 		}
@@ -1305,7 +1307,8 @@ relative_date :: proc(unix_time: i64) -> string {
 }
 
 new_project :: proc() {
-	id, _, _ := db.project_create("Untitled project")
+	id, _, err := db.project_create("Untitled project")
+	if !db_saved(err, "Can't create the project") do return
 	app.projects, _ = db.project_list(
 		sort = dashboard_state.sort,
 		allocator = swap(&dashboard_state.projects_mem),
@@ -1315,14 +1318,21 @@ new_project :: proc() {
 
 duplicate_project :: proc(id: i64) {
 	context.allocator = tick_alloc()
-	db.begin()
-	new_project_id, pages, _ := db.project_copy(id)
-
-	if err := copy_designs(id, new_project_id, pages); err != "" {
-		db.rollback()
-		toast(tprintf("Can't duplicate: %s", err))
+	copy_err, err := duplicate_project_tx(id)
+	if copy_err != "" {
+		toast(tprintf("Can't duplicate: %s", copy_err))
 		return
 	}
+	db_saved(err, "Can't duplicate project")
+}
 
-	db.commit()
+@(private = "file")
+duplicate_project_tx :: proc(id: i64) -> (copy_err: string, err: db.Error) {
+	db.begin() or_return
+	defer if err != nil || copy_err != "" do db.rollback()
+
+	new_project_id, pages := db.project_copy(id) or_return
+	copy_err = copy_designs(id, new_project_id, pages)
+	if copy_err != "" do return
+	return "", db.commit()
 }

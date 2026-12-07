@@ -183,7 +183,7 @@ set_sidebar_hidden :: proc(hidden: bool) {
 
 	pref_value := ""
 	if hidden do pref_value = "1"
-	db.pref_set("sidebar_hidden", pref_value)
+	db_saved(db.pref_set("sidebar_hidden", pref_value), "Can't save the sidebar")
 }
 
 // --- The top bar: the window's buttons, the logo, the sidebar toggle and the project.
@@ -301,7 +301,7 @@ set_focus :: proc(on: bool) {
 
 	pref_value := ""
 	if on do pref_value = "1"
-	db.pref_set("focus", pref_value)
+	db_saved(db.pref_set("focus", pref_value), "Can't save focus mode")
 }
 
 // The project's name, a button that opens the project's menu, and turns into a field in place
@@ -351,8 +351,12 @@ project_name :: proc(max_w: f32) {
 		if result.submitted || blurred || cancel {
 			typed_name := strings.trim_space(strings.to_string(panels.rename_field))
 			if !cancel && typed_name != "" && typed_name != app.project.name {
-				db.project_rename(app.project.id, typed_name)
-				app.project.name = swap_clone(&app.project_name, typed_name)
+				if db_saved(
+					db.project_rename(app.project.id, typed_name),
+					"Can't rename the project",
+				) {
+					app.project.name = swap_clone(&app.project_name, typed_name)
+				}
 			}
 
 			panels.renaming = false
@@ -662,6 +666,16 @@ export_select :: proc(text, label: string, key := 0) -> bool {
 	return dk_press(result)
 }
 
+@(private = "file")
+move_page :: proc(project, page: i64, to: int) -> (err: db.Error) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	db.page_move(project, page, to) or_return
+	db.project_touch(project) or_return
+	return db.commit()
+}
+
 pages_list :: proc() {
 	ui := dui_host.ui
 	if dui.scroll(ui, {width = dui.grow(), height = dui.grow()}, keys = .None) {
@@ -678,10 +692,10 @@ pages_list :: proc() {
 			}
 		}
 		if order.moved {
-			db.begin()
-			db.page_move(app.project.id, app.pages[order.from].id, order.to)
-			db.project_touch(app.project.id)
-			db.commit()
+			db_saved(
+				move_page(app.project.id, app.pages[order.from].id, order.to),
+				"Can't move the page",
+			)
 			reload_pages(app.project.id)
 		}
 	}
@@ -832,12 +846,22 @@ delete_page :: proc(page_id: i64) {
 		}
 	}
 
-	db.begin()
+	if !db_saved(db.begin(), "Can't delete the page") do return
+
 	save_err: string
 	{
 		context.allocator = design_alloc()
-		move_detached_arrows(detaching)
-		save_err = save_designs(app.designs, detached_frames(detaching), gone)
+		save_err = move_detached_arrows(detaching)
+		if save_err == "" do save_err = save_designs(app.designs, detached_frames(detaching), gone)
+	}
+	if save_err == "" {
+		if err := db.page_delete(page_id); err != nil do save_err = cli_db_error(err)
+	}
+	if save_err == "" {
+		if err := db.project_touch(app.project.id); err != nil do save_err = cli_db_error(err)
+	}
+	if save_err == "" {
+		if err := db.commit(); err != nil do save_err = cli_db_error(err)
 	}
 	if save_err != "" {
 		db.rollback()
@@ -845,10 +869,6 @@ delete_page :: proc(page_id: i64) {
 		load_project_designs(app.project.id)
 		return
 	}
-
-	db.page_delete(page_id)
-	db.project_touch(app.project.id)
-	db.commit()
 
 	reload_pages(app.project.id)
 	clear_history()
@@ -871,8 +891,12 @@ page_menu_items :: proc(listed_page: db.Page) {
 		if len(app.pages) <= 1 {
 			toast("A project keeps at least one page")
 		} else {
-			users := len(users_of(app.designs, page_frame_ids(listed_page.id)))
-			open_dialog(.Delete_Page, listed_page.id, listed_page.name, users)
+			users, users_err := users_of(app.designs, page_frame_ids(listed_page.id))
+			if users_err != "" {
+				toast(tprintf("Can't delete the page: %s", users_err))
+			} else {
+				open_dialog(.Delete_Page, listed_page.id, listed_page.name, len(users))
+			}
 		}
 	}
 }
@@ -923,7 +947,7 @@ page_rename_field :: proc(listed_page: db.Page) {
 	new_name := strings.trim_space(strings.to_string(panels.page_field))
 	if cancel || new_name == "" do return
 
-	db.page_rename(listed_page.id, new_name)
+	if !db_saved(db.page_rename(listed_page.id, new_name), "Can't rename the page") do return
 	for &stored_page in app.pages {
 		if stored_page.id == listed_page.id {
 			stored_page.name = strings.clone(new_name, swap_alloc(&app.pages_mem))
@@ -1477,6 +1501,6 @@ canvas_menu :: proc(point: [2]f32) {
 }
 
 make_preview :: proc() {
-	db.project_set_cover(app.project.id, menu_frame)
+	if !db_saved(db.project_set_cover(app.project.id, menu_frame), "Can't set the preview") do return
 	toast("This is now the project's preview")
 }

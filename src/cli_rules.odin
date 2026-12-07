@@ -43,11 +43,11 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 		}
 
 		if page != 0 {
-			db.page_set_description(page, text)
+			if db_err := db.page_set_description(page, text); db_err != nil do return cli_db_error(db_err)
 		} else {
-			db.project_set_description(project, text)
+			if db_err := db.project_set_description(project, text); db_err != nil do return cli_db_error(db_err)
 		}
-		db.project_touch(project)
+		if db_err := db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 		return ""
 	}
 
@@ -72,11 +72,11 @@ cli_rules :: proc(command: string, args: Cli_Args) -> string {
 	}
 
 	if page != 0 {
-		db.page_set_rules(page, text)
+		if db_err := db.page_set_rules(page, text); db_err != nil do return cli_db_error(db_err)
 	} else {
-		db.project_set_rules(project, text)
+		if db_err := db.project_set_rules(project, text); db_err != nil do return cli_db_error(db_err)
 	}
-	db.project_touch(project)
+	if db_err := db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 	return ""
 }
 

@@ -130,7 +130,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			return err
 		}
 
-		db.theme_set_var(theme.id, value)
+		if db_err := db.theme_set_var(theme.id, value); db_err != nil do return cli_db_error(db_err)
 		return ""
 
 	case "theme remove":
@@ -141,7 +141,10 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		theme, err := cli_theme_of(args.positional[0])
 		if err != "" do return err
 
-		db.theme_delete_var(theme.id, strings.trim_prefix(args.positional[1], "--"))
+		if db_err := db.theme_delete_var(theme.id, strings.trim_prefix(args.positional[1], "--"));
+		   db_err != nil {
+			return cli_db_error(db_err)
+		}
 		return ""
 
 	case "theme rename":
@@ -157,7 +160,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			return err
 		}
 
-		db.theme_rename(theme.id, name)
+		if db_err := db.theme_rename(theme.id, name); db_err != nil do return cli_db_error(db_err)
 		return ""
 
 	case "theme guidelines":
@@ -175,7 +178,9 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 
 			text = stdin_text
 		}
-		db.theme_set_guidelines(theme.id, clean_guidelines(text))
+		if db_err := db.theme_set_guidelines(theme.id, clean_guidelines(text)); db_err != nil {
+			return cli_db_error(db_err)
+		}
 		return ""
 
 	case "theme delete":
@@ -186,7 +191,7 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 		theme, err := cli_theme_of(args.positional[0])
 		if err != "" do return err
 
-		db.theme_delete(theme.id)
+		if db_err := db.theme_delete(theme.id); db_err != nil do return cli_db_error(db_err)
 		return ""
 
 	case "theme use":
@@ -199,8 +204,8 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 
 		wanted := cli_join(args.positional[1:])
 		if strings.equal_fold(wanted, "none") {
-			db.project_set_theme(project, 0)
-			db.project_touch(project)
+			if db_err := db.project_set_theme(project, 0); db_err != nil do return cli_db_error(db_err)
+			if db_err := db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 			return ""
 		}
 
@@ -212,11 +217,17 @@ cli_theme :: proc(command: string, args: Cli_Args) -> string {
 			}
 
 			vars, _ := design.theme_from_css(preset.css)
-			theme.id, _ = db.theme_create(preset.name, cli_db_vars(vars), PRESET_GUIDELINES)
+			created, create_err := db.theme_create(
+				preset.name,
+				cli_db_vars(vars),
+				PRESET_GUIDELINES,
+			)
+			if create_err != nil do return cli_db_error(create_err)
+			theme.id = created
 			fmt.printfln("theme %d %q", theme.id, preset.name)
 		}
-		db.project_set_theme(project, theme.id)
-		db.project_touch(project)
+		if db_err := db.project_set_theme(project, theme.id); db_err != nil do return cli_db_error(db_err)
+		if db_err := db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 		return ""
 	}
 

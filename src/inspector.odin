@@ -1104,5 +1104,5 @@ set_canvas_color :: proc(color: Color, save: bool) {
 	pref_value := ""
 	hex := u32(opaque.r) << 16 | u32(opaque.g) << 8 | u32(opaque.b)
 	if hex != DEFAULT_CANVAS do pref_value = fmt.tprintf("%06x", hex)
-	db.pref_set("canvas_color", pref_value)
+	db_saved(db.pref_set("canvas_color", pref_value), "Can't save the canvas color")
 }

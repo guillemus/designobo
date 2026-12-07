@@ -175,27 +175,32 @@ install_font :: proc(bytes: []u8) -> (family: string, err: string) {
 	}
 
 	key := font_key("custom", info.family, info.weight, info.italic)
-	db.font_put(key, bytes)
+	if err := db.font_put(key, bytes); err != nil {
+		return "", fmt.tprintf("couldn't be saved: %s", cli_db_error(err))
+	}
 	load_custom_fonts()
 
 	return strings.clone(info.family), ""
 }
 
-remove_custom_font :: proc(family: string) {
-	keys, _ := db.font_custom_keys(context.temp_allocator)
-	db.begin()
+remove_custom_font :: proc(family: string) -> (err: db.Error) {
+	keys := db.font_custom_keys(context.temp_allocator) or_return
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
 	for key in keys {
 		parts := strings.split(key, "/", context.temp_allocator)
 		if len(parts) == 4 && strings.equal_fold(parts[1], family) {
-			db.font_delete(key)
+			db.font_delete(key) or_return
 		}
 	}
-	db.font_set_starred(family, false)
-	db.commit()
+	db.font_set_starred(family, false) or_return
+	db.commit() or_return
 
 	design.unregister_font(family)
 	load_custom_fonts()
 	render.font_family_gone(family)
+	return nil
 }
 
 font_uses :: proc(project: i64, family: string) -> int {
@@ -567,6 +572,23 @@ is_sfnt :: proc(data: []u8) -> bool {
 	return tag == "\x00\x01\x00\x00" || tag == "OTTO" || tag == "true"
 }
 
+@(private = "file")
+put_fonts :: proc(done: []Font_Done, transaction: bool) -> (err: db.Error) {
+	if transaction {
+		db.begin() or_return
+	}
+	defer if err != nil && transaction do db.rollback()
+
+	for result in done {
+		if result.ok {
+			db.font_put(result.key, result.bytes) or_return
+		}
+	}
+	if !transaction do return nil
+
+	return db.commit()
+}
+
 // A CLI command takes them inside its transaction.
 take_fonts :: proc(transaction := true) -> bool {
 	if !fonts.started do return false
@@ -579,13 +601,10 @@ take_fonts :: proc(transaction := true) -> bool {
 
 	context.allocator = runtime.heap_allocator()
 
-	if transaction do db.begin()
-	for result in done {
-		if result.ok {
-			db.font_put(result.key, result.bytes)
-		}
+	if err := put_fonts(done[:], transaction); err != nil {
+		db_saved(err, "Can't save fonts")
+		for &result in done do result.ok = false
 	}
-	if transaction do db.commit()
 
 	for result in done {
 		if queued_key, _ := delete_key(&fonts.queued, result.key); queued_key != "" {

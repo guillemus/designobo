@@ -96,18 +96,22 @@ license_load :: proc(allocator := context.allocator) -> License {
 	}
 }
 
-license_save :: proc(license: License) {
-	db.pref_set("license_key", license.key)
-	db.pref_set("license_activation", license.activation)
-	db.pref_set("license_name", license.name)
-	db.pref_set("license_email", license.email)
-	db.pref_set("license_machine", license.machine)
-	db.pref_set("license_checked", fmt.tprint(license.checked))
+license_save :: proc(license: License) -> (err: db.Error) {
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	db.pref_set("license_key", license.key) or_return
+	db.pref_set("license_activation", license.activation) or_return
+	db.pref_set("license_name", license.name) or_return
+	db.pref_set("license_email", license.email) or_return
+	db.pref_set("license_machine", license.machine) or_return
+	db.pref_set("license_checked", fmt.tprint(license.checked)) or_return
 
 	ended := ""
 	if license.ended do ended = "1"
 
-	db.pref_set("license_ended", ended)
+	db.pref_set("license_ended", ended) or_return
+	return db.commit()
 }
 
 license_status :: proc(license: License) -> License_Status {
@@ -130,13 +134,17 @@ license_due :: proc(license: License) -> bool {
 	)
 }
 
+trial_start :: proc() -> db.Error {
+	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_else ""
+	if _, ok := strconv.parse_i64(first_seen_pref); ok do return nil
+
+	return db.pref_set("first_seen", fmt.tprint(unix_now()))
+}
+
 trial_days_left :: proc() -> int {
 	first_seen_pref := db.pref_get("first_seen", context.temp_allocator) or_else ""
 	first, ok := strconv.parse_i64(first_seen_pref)
-	if !ok {
-		first = unix_now()
-		db.pref_set("first_seen", fmt.tprint(first))
-	}
+	if !ok do first = unix_now()
 
 	used := int((unix_now() - first) / SECONDS_PER_DAY)
 	return max(LICENSE_TRIAL_DAYS - used, 0)
@@ -310,7 +318,10 @@ cli_license :: proc(raw: []string) -> int {
 		}
 
 		result := license_validate(&license)
-		license_save(license)
+		if err := license_save(license); err != nil {
+			fmt.eprintln("designobo:", cli_db_error(err))
+			return 1
+		}
 		notify_post()
 		if result == .No_Network || result == .Busy || result == .Failed {
 			fmt.eprintln("designobo:", license_result_text(result))
@@ -331,7 +342,10 @@ cli_license :: proc(raw: []string) -> int {
 			return 1
 		}
 
-		license_save({})
+		if err := license_save({}); err != nil {
+			fmt.eprintln("designobo:", cli_db_error(err))
+			return 1
+		}
 		notify_post()
 		fmt.println("Removed the license from this Mac.")
 		return 0
@@ -347,7 +361,10 @@ cli_license :: proc(raw: []string) -> int {
 		license_deactivate(license)
 	}
 
-	license_save(activated)
+	if err := license_save(activated); err != nil {
+		fmt.eprintln("designobo:", cli_db_error(err))
+		return 1
+	}
 	notify_post()
 	cli_license_print(activated)
 	return 0

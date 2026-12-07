@@ -7,6 +7,7 @@ import "app:design"
 import "app:prof"
 import "app:render"
 import "base:runtime"
+import "core:log"
 import "core:mem/virtual"
 import "core:os"
 import "core:sync"
@@ -586,7 +587,7 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 		dep_add(ctx, THEME_DEP, job.index.theme_rev)
 	}
 
-	db.read_begin()
+	if err := db.read_begin(); err != nil do return parsed
 	defer db.read_end()
 
 	ctx.reading[job.id] = true
@@ -605,7 +606,7 @@ parse_frame :: proc(job: Parse_Job, can_read: bool) -> ^Parsed {
 @(private = "file")
 read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
 	view, view_err := db.view_get(job.id, context.allocator)
-	defer db.view_done()
+	defer if done_err := db.view_done(); done_err != nil do log.warn("view read:", done_err)
 
 	view_is_current :=
 		view.version == render.VIEW_VERSION && view.fonts == job.fonts && len(view.bytes) > 0
@@ -735,7 +736,7 @@ views_worker :: proc() {
 		ordered_remove(&loader.batches, 0)
 		sync.unlock(&loader.mutex)
 
-		db.view_put(batch.views, batch.cards)
+		if err := db.view_put(batch.views, batch.cards); err != nil do log.warn("view write:", err)
 		batch_bytes := batch.bytes
 		batch_free(batch)
 

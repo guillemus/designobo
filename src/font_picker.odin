@@ -221,7 +221,7 @@ fp_is_starred :: proc(family: string) -> bool {
 
 @(private = "file")
 fp_toggle_star :: proc(family: string) {
-	db.font_set_starred(family, !fp_is_starred(family))
+	db_saved(db.font_set_starred(family, !fp_is_starred(family)), "Can't update starred fonts")
 	fp_load_starred()
 }
 
@@ -1196,13 +1196,14 @@ fp_confirm :: proc(item: Fp_Item, key: int) {
 		}
 		if dk_button("Remove", .Danger, pad = 12, height = 30) {
 			fp_set(&font_picker.removing, "")
-			remove_custom_font(family)
-			fp_load_starred()
-			if strings.equal_fold(font_picker.family, family) {
-				fp_preview(font_picker.used_family, font_picker.used_weight)
-			}
-			if app.screen == .Editor {
-				reload_page()
+			if db_saved(remove_custom_font(family), "Can't remove the font") {
+				fp_load_starred()
+				if strings.equal_fold(font_picker.family, family) {
+					fp_preview(font_picker.used_family, font_picker.used_weight)
+				}
+				if app.screen == .Editor {
+					reload_page()
+				}
 			}
 		}
 	}

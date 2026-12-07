@@ -63,7 +63,7 @@ license_reload :: proc() {
 
 license_start :: proc() {
 	license_reload()
-	trial_days_left()
+	db_saved(trial_start(), "Can't start the trial")
 	if license_due(license_ui.license) do license_run(.Validate, license_ui.license)
 }
 
@@ -131,21 +131,23 @@ license_tick :: proc() {
 	switch job.kind {
 	case .Activate:
 		if job.result == .Ok {
-			license_save(job.license)
-			license_ui.key_text = ""
-			strings.builder_reset(&license_ui.key_field)
-			toast("License activated")
+			if db_saved(license_save(job.license), "Can't save the license") {
+				license_ui.key_text = ""
+				strings.builder_reset(&license_ui.key_field)
+				toast("License activated")
+			}
 		} else {
 			license_set_error(license_result_text(job.result))
 		}
 	case .Validate:
 		if job.result == .Ok || job.result == .Not_Found {
-			license_save(job.license)
+			db_saved(license_save(job.license), "Can't save the license")
 		}
 	case .Remove:
 		if job.result == .Ok {
-			license_save({})
-			toast("Removed the license from this Mac")
+			if db_saved(license_save({}), "Can't save the license") {
+				toast("Removed the license from this Mac")
+			}
 		} else {
 			license_set_error(license_result_text(job.result))
 		}
@@ -233,7 +235,10 @@ work_banner :: proc() {
 			{tone = .Muted, width = dui.grow()},
 		)
 		if dk_button("Not now", .Ghost, height = 32) {
-			db.pref_set("license_snoozed", tprintf("%d", unix_now()))
+			db_saved(
+				db.pref_set("license_snoozed", tprintf("%d", unix_now())),
+				"Can't snooze the banner",
+			)
 		}
 		if dk_button("Buy license", .Inverse, height = 32) {
 			open_url(BUY_URL)

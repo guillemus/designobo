@@ -195,7 +195,7 @@ take_installed :: proc() -> bool {
 		old_families[strings.clone(family, context.temp_allocator)] = true
 	}
 
-	db.pref_set(INSTALLED_PREF, text)
+	db_saved(db.pref_set(INSTALLED_PREF, text), "Can't save installed fonts")
 	installed_apply(text)
 
 	for family, faces in fonts.installed {

@@ -375,7 +375,6 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "rules set",
 	     "describe",
 	     "move",
-	     "resolve",
 	     "new-frame",
 	     "add-image",
 	     "write",
@@ -408,14 +407,17 @@ cli_run :: proc(command: string, raw: []string) -> string {
 	     "theme guidelines",
 	     "theme delete",
 	     "theme use":
-		db.begin()
+		if err := db.begin(); err != nil do return cli_db_error(err)
+
 		err = cli_command(command, args)
+		if err == "" {
+			if commit_err := db.commit(); commit_err != nil do err = cli_db_error(commit_err)
+		}
 		if err != "" {
 			db.rollback()
 			return err
 		}
 
-		db.commit()
 		notify_post()
 		return ""
 	}
@@ -479,8 +481,8 @@ cli_command :: proc(command: string, args: Cli_Args) -> string {
 		name := strings.trim_space(cli_join(args.positional[1:]))
 		if name == "" do return "a page needs a name"
 
-		db.page_rename(page.id, name)
-		db.project_touch(project_id)
+		if db_err := db.page_rename(page.id, name); db_err != nil do return cli_db_error(db_err)
+		if db_err := db.project_touch(project_id); db_err != nil do return cli_db_error(db_err)
 		return ""
 
 	case "rules", "rules add", "rules set", "describe":
@@ -712,11 +714,11 @@ cli_new_page :: proc(args: Cli_Args) -> string {
 
 	page, db_err := db.page_create(project, name)
 	if db_err != nil do return cli_db_error(db_err)
-	db.page_set_description(page, about)
+	if db_err = db.page_set_description(page, about); db_err != nil do return cli_db_error(db_err)
 	if page_index >= 0 {
-		db.page_move(project, page, page_index)
+		if db_err = db.page_move(project, page, page_index); db_err != nil do return cli_db_error(db_err)
 	}
-	db.project_touch(project)
+	if db_err = db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 
 	fmt.printf("page %d %q\n", page, name)
 	return ""
@@ -734,8 +736,8 @@ cli_move_page :: proc(args: Cli_Args) -> string {
 	new_index, err = cli_place(args.positional[1], "")
 	if err != "" do return err
 
-	db.page_move(project, page.id, new_index)
-	db.project_touch(project)
+	if db_err := db.page_move(project, page.id, new_index); db_err != nil do return cli_db_error(db_err)
+	if db_err := db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 	return cli_pages(project)
 }
 
@@ -785,11 +787,11 @@ cli_delete_page :: proc(args: Cli_Args) -> string {
 
 	detaching: Detaching
 	if err = detach_users(designs, gone[:], &detaching); err != "" do return err
-	move_detached_arrows(detaching)
+	if err = move_detached_arrows(detaching); err != "" do return err
 	if err = save_designs(designs, detached_frames(detaching), gone[:]); err != "" do return err
 
-	db.page_delete(page.id)
-	db.project_touch(project)
+	if db_err := db.page_delete(page.id); db_err != nil do return cli_db_error(db_err)
+	if db_err := db.project_touch(project); db_err != nil do return cli_db_error(db_err)
 
 	if frame_count == 0 {
 		fmt.printf("deleted page %d %q, which had no frames\n", page.id, page.name)
@@ -925,6 +927,13 @@ cli_new_frame :: proc(args: Cli_Args) -> string {
 
 		property := "height"
 		if size_flag == "w" do property = "width"
+		if property in styles {
+			return fmt.aprintf(
+				"-%s and %s in -styles both size the frame: drop one",
+				size_flag,
+				property,
+			)
+		}
 		styles[property] = value
 	}
 
@@ -952,8 +961,8 @@ cli_add_image :: proc(args: Cli_Args) -> string {
 		return fmt.aprintf("can't read %s: %v", path, read_err)
 	}
 
-	url, image_w, image_h, ok := store_image(image_bytes)
-	if !ok do return fmt.aprintf("%s isn't an image", path)
+	url, image_w, image_h, store_err := store_image(image_bytes)
+	if store_err != "" do return fmt.aprintf("%s %s", path, store_err)
 
 	url = strings.clone(url)
 
@@ -1205,10 +1214,10 @@ cli_delete_frame :: proc(id: i64, together: []i64 = nil, out: ^strings.Builder =
 	if err := detach_users(designs, gone[:], &detaching); err != "" {
 		return err
 	}
-	move_detached_arrows(detaching)
+	if err := move_detached_arrows(detaching); err != "" do return err
 
 	for deleted_id in deleted_ids {
-		db.arrow_delete_by_frame(deleted_id)
+		if db_err := db.arrow_delete_by_frame(deleted_id); db_err != nil do return cli_db_error(db_err)
 	}
 
 	section_id: i64
@@ -1317,7 +1326,7 @@ cli_detach :: proc(args: Cli_Args) -> string {
 			strings.write_string(&out, detached_lines(detaching))
 		}
 
-		move_detached_arrows(detaching)
+		if err = move_detached_arrows(detaching); err != "" do return err
 		if err = save_designs(designs, detached_frames(detaching)); err != "" do return err
 	}
 
@@ -1445,7 +1454,7 @@ cli_move :: proc(args: Cli_Args) -> string {
 
 		moved_frame.page = page
 		if from_page != page {
-			db.arrow_move_by_frame(moved_frame.id, page)
+			if db_err := db.arrow_move_by_frame(moved_frame.id, page); db_err != nil do return cli_db_error(db_err)
 		}
 	}
 
@@ -1843,12 +1852,16 @@ cli_open_app :: proc(args: Cli_Args) -> string {
 			return fmt.aprintf("no page %d in project %d", page, project)
 		}
 
-		db.project_set_page(project, page)
+		if db_err := db.project_set_page(project, page); db_err != nil do return cli_db_error(db_err)
 	}
 
-	db.pref_set("project", fmt.aprintf("%d", project))
+	if db_err := db.pref_set("project", fmt.aprintf("%d", project)); db_err != nil {
+		return cli_db_error(db_err)
+	}
 	onboarded := db.pref_get("onboarded") or_else ""
-	if onboarded == "" do db.pref_set("onboarded", "1")
+	if onboarded == "" {
+		if db_err := db.pref_set("onboarded", "1"); db_err != nil do return cli_db_error(db_err)
+	}
 
 	binary_path, binary_err := os.get_executable_path(context.allocator)
 	if binary_err != nil do return fmt.aprint("can't find this binary:", binary_err)

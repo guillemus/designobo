@@ -9,6 +9,7 @@ import "app:prof"
 import "app:render"
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:mem/virtual"
 import "core:slice"
 import "core:strconv"
@@ -145,6 +146,16 @@ frame_index :: proc(id: i64) -> int {
 toast :: proc(message: string) {
 	app.toast = swap_clone(&app.toast_mem, message)
 	app.toast_shown_at = now()
+}
+
+// db_saved says whether a database write worked, and toasts why it didn't. dsql has already
+// logged the failure with its SQL.
+db_saved :: proc(err: db.Error, what: string) -> bool {
+	if err == nil do return true
+
+	context.allocator = context.temp_allocator
+	toast(tprintf("%s: %s", what, cli_db_error(err)))
+	return false
 }
 
 // --- The renderer's scene.
@@ -324,7 +335,7 @@ frame_drawn :: proc(
 
 draw_view :: proc(designs: ^Designs, frame: ^Design, root: render.Frame_Root) -> bool {
 	view, view_err := db.view_get(frame.id, tick_alloc())
-	defer db.view_done()
+	defer if done_err := db.view_done(); done_err != nil do log.warn("view read:", done_err)
 
 	if view_err != nil || view.version != render.VIEW_VERSION || view.fonts != fonts.hash {
 		return false
@@ -593,7 +604,7 @@ views_flush :: proc(final := false) {
 	if loader_ready() {
 		views_send(batch)
 	} else {
-		db.view_put(batch.views, batch.cards)
+		if err := db.view_put(batch.views, batch.cards); err != nil do log.warn("view write:", err)
 		batch_free(batch)
 	}
 }
@@ -715,7 +726,7 @@ open_dashboard :: proc() {
 	}
 
 	app.designs = nil
-	db.pref_set("project", "")
+	db_saved(db.pref_set("project", ""), "Can't remember the project")
 	nav.ready = true
 }
 
@@ -740,7 +751,8 @@ open_project :: proc(id: i64, page: i64 = 0) {
 
 	reload_pages(id)
 	if len(app.pages) == 0 {
-		db.page_create(id, "Page 1")
+		_, create_err := db.page_create(id, "Page 1")
+		if !db_saved(create_err, "Can't create the page") do return
 		reload_pages(id)
 	}
 
@@ -760,7 +772,7 @@ open_project :: proc(id: i64, page: i64 = 0) {
 
 	clear_history()
 	load_project_designs(id)
-	db.pref_set("project", tprintf("%d", id))
+	db_saved(db.pref_set("project", tprintf("%d", id)), "Can't remember the project")
 	open_page(target_page)
 }
 
@@ -778,7 +790,7 @@ open_page :: proc(page: i64) {
 
 	app.page = page
 	app.project.page = page
-	db.project_set_page(app.project.id, page)
+	db_saved(db.project_set_page(app.project.id, page), "Can't remember the page")
 
 	{
 		prof.zone("clear scene")
@@ -943,7 +955,7 @@ save_camera_now :: proc() {
 	camera := [3]f64{render.state.camera.x, render.state.camera.y, render.state.camera.zoom}
 	if camera == app.saved_camera do return
 
-	db.page_save_camera(app.page, camera)
+	if err := db.page_save_camera(app.page, camera); err != nil do log.warn("camera not saved:", err)
 	for &page in app.pages {
 		if page.id == app.page {
 			page.camera = camera
@@ -1174,7 +1186,11 @@ tx_commit :: proc() {
 		return
 	}
 
-	db.begin()
+	if !db_saved(db.begin(), "Can't save") {
+		apply_snaps(app.open_change.before[:])
+		change_free(&app.open_change)
+		return
+	}
 
 	for snap in app.open_change.before {
 		if !snap.exists do continue
@@ -1199,10 +1215,15 @@ tx_commit :: proc() {
 		context.allocator = design_alloc()
 		save_err = save_designs(designs, changed[:], gone[:])
 	}
-	if save_err == "" do change_arrows(&app.open_change, gone[:])
-	db.commit()
+	if save_err == "" {
+		if err := change_arrows(&app.open_change, gone[:]); err != nil do save_err = cli_db_error(err)
+	}
+	if save_err == "" {
+		if err := db.commit(); err != nil do save_err = cli_db_error(err)
+	}
 
 	if save_err != "" {
+		db.rollback()
 		toast(tprintf("Can't save: %s", save_err))
 		apply_snaps(app.open_change.before[:])
 		change_free(&app.open_change)
@@ -1274,8 +1295,8 @@ clear_history :: proc() {
 
 // change_arrows deletes the arrows of the frames gone and points the ones into detached layers
 // at the layers they became, keeping them as they were and became for undo.
-change_arrows :: proc(change: ^Change, gone: []i64) {
-	if len(gone) == 0 && len(change.detached) == 0 do return
+change_arrows :: proc(change: ^Change, gone: []i64) -> db.Error {
+	if len(gone) == 0 && len(change.detached) == 0 do return nil
 
 	context.allocator = virtual.arena_allocator(change.arena)
 
@@ -1285,10 +1306,11 @@ change_arrows :: proc(change: ^Change, gone: []i64) {
 	}
 
 	for page in pages {
-		for arrow in db.arrow_list(page) or_else nil {
+		arrows := db.arrow_list(page) or_return
+		for arrow in arrows {
 			if slice.contains(gone, arrow.from_frame) || slice.contains(gone, arrow.to_frame) {
 				append(&change.arrows_before, arrow)
-				db.arrow_delete(arrow.id)
+				db.arrow_delete(arrow.id) or_return
 				continue
 			}
 
@@ -1299,24 +1321,26 @@ change_arrows :: proc(change: ^Change, gone: []i64) {
 			if moved.to_node != arrow.to_node {
 				append(&change.arrows_before, arrow)
 				append(&change.arrows_after, moved)
-				db.arrow_update(moved)
+				db.arrow_update(moved) or_return
 			}
 		}
 	}
+	return nil
 }
 
 // put_arrows makes the arrows of current what they are in arrows.
-put_arrows :: proc(arrows, current: []db.Arrow) {
+put_arrows :: proc(arrows, current: []db.Arrow) -> db.Error {
 	outer: for arrow in current {
 		for kept in arrows {
 			if kept.id == arrow.id do continue outer
 		}
-		db.arrow_delete(arrow.id)
+		db.arrow_delete(arrow.id) or_return
 	}
 
 	for arrow in arrows {
-		db.arrow_put(arrow)
+		db.arrow_put(arrow) or_return
 	}
+	return nil
 }
 
 // Puts the frames of snaps back as they were, and arrows.
@@ -1325,19 +1349,26 @@ apply_snaps :: proc(
 	current: []Snap = nil,
 	arrows: []db.Arrow = nil,
 	current_arrows: []db.Arrow = nil,
-) -> bool {
+) -> (
+	applied: bool,
+	err: string,
+) {
 	context.allocator = design_alloc()
 	designs := app.designs
 	files := make(map[i64]bool, allocator = tick_alloc())
 
-	db.begin()
+	if begin_err := db.begin(); begin_err != nil do return false, cli_db_error(begin_err)
+	defer if err != "" {
+		db.rollback()
+		load_project_designs(app.project.id)
+	}
 
 	for snap in current {
-		rev, err := db.frame_rev(snap.id)
-		exists := err == nil
+		rev, read_err := db.frame_rev(snap.id)
+		exists := read_err == nil
 		if exists != snap.exists || (exists && rev != snap.rev) {
 			db.rollback()
-			return false
+			return false, ""
 		}
 	}
 
@@ -1348,7 +1379,9 @@ apply_snaps :: proc(
 		if !snap.exists {
 			if frame != nil do drop_design(designs, snap.id)
 
-			db.frame_delete(snap.id)
+			if delete_err := db.frame_delete(snap.id); delete_err != nil {
+				return false, cli_db_error(delete_err)
+			}
 			continue
 		}
 
@@ -1370,17 +1403,21 @@ apply_snaps :: proc(
 		frame.loaded = true
 		frame.stored.html = strings.clone(snap.stored.html)
 		frame.stored.next_id = snap.stored.next_id
-		write_design(frame)
+		if write_err := write_design(frame); write_err != "" do return false, write_err
 		relabel_history(snap.id, snap.rev, frame.rev)
 		snap.rev = frame.rev
 	}
 
-	put_arrows(arrows, current_arrows)
+	if arrows_err := put_arrows(arrows, current_arrows); arrows_err != nil {
+		return false, cli_db_error(arrows_err)
+	}
+	if touch_err := db.project_touch(app.project.id); touch_err != nil {
+		return false, cli_db_error(touch_err)
+	}
+	if commit_err := db.commit(); commit_err != nil do return false, cli_db_error(commit_err)
 
-	db.project_touch(app.project.id)
-	db.commit()
 	after_change(files)
-	return true
+	return true, ""
 }
 
 // relabel_history gives the history's snaps of frame id at rev old the rev new. They hold the same
@@ -1416,12 +1453,18 @@ undo :: proc() {
 		open_page(change.page)
 	}
 
-	if !apply_snaps(
+	applied, err := apply_snaps(
 		change.before[:],
 		change.after[:],
 		change.arrows_before[:],
 		change.arrows_after[:],
-	) {
+	)
+	if err != "" {
+		toast(tprintf("Can't undo: %s", err))
+		append(&app.undo, change)
+		return
+	}
+	if !applied {
 		history_clash(&change, "undone")
 		return
 	}
@@ -1448,12 +1491,18 @@ redo :: proc() {
 		open_page(change.page)
 	}
 
-	if !apply_snaps(
+	applied, err := apply_snaps(
 		change.after[:],
 		change.before[:],
 		change.arrows_after[:],
 		change.arrows_before[:],
-	) {
+	)
+	if err != "" {
+		toast(tprintf("Can't redo: %s", err))
+		append(&app.redo, change)
+		return
+	}
+	if !applied {
 		history_clash(&change, "redone")
 		return
 	}

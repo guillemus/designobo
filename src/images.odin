@@ -24,25 +24,28 @@ import "libs:dui"
 IMAGE_MAX_SIDE :: 1600.0
 IMAGE_GAP :: 40.0
 
-store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
-	size, density := dui.image_probe(bytes) or_return
+store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
+	size, density, is_image := dui.image_probe(bytes)
+	if !is_image do return "", 0, 0, "isn't an image"
 	pixel_width := size.x
 	pixel_height := size.y
 
 	digest := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(digest, context.temp_allocator))
-	db.image_put(sha, bytes)
+	if put_err := db.image_put(sha, bytes); put_err != nil {
+		return "", 0, 0, fmt.tprintf("couldn't be saved: %s", cli_db_error(put_err))
+	}
 
 	url = strings.concatenate({"image:", sha}, context.temp_allocator)
 	w = f64(pixel_width) / f64(density)
 	h = f64(pixel_height) / f64(density)
 	longest_side := max(w, h)
-	if longest_side <= IMAGE_MAX_SIDE do return url, w, h, true
+	if longest_side <= IMAGE_MAX_SIDE do return url, w, h, ""
 
 	scale := IMAGE_MAX_SIDE / longest_side
 	scaled_w := max(1, math.round(w * scale))
 	scaled_h := max(1, math.round(h * scale))
-	return url, scaled_w, scaled_h, true
+	return url, scaled_w, scaled_h, ""
 }
 
 // import_local_images copies each image that HTML or CSS points at by a file path or file:// URL
@@ -60,8 +63,8 @@ import_local_images :: proc(source: string) -> (string, string) {
 		bytes, read_err := os.read_entire_file(path, context.temp_allocator)
 		if read_err != nil do return "", fmt.aprintf("can't read %s: %v", path, read_err)
 
-		url, _, _, ok := store_image(bytes)
-		if !ok do return "", fmt.aprintf("%s isn't an image", path)
+		url, _, _, store_err := store_image(bytes)
+		if store_err != "" do return "", fmt.aprintf("%s %s", path, store_err)
 
 		strings.write_string(&builder, source[last:span[0]])
 		strings.write_string(&builder, url)
@@ -218,9 +221,9 @@ Stored_Image :: struct {
 store_images :: proc(items: []Image_In) -> [dynamic]Stored_Image {
 	stored := make([dynamic]Stored_Image, tick_alloc())
 	for item in items {
-		url, w, h, ok := store_image(item.bytes)
-		if !ok {
-			toast(tprintf("%s isn't an image", item.name))
+		url, w, h, store_err := store_image(item.bytes)
+		if store_err != "" {
+			toast(tprintf("%s %s", item.name, store_err))
 			continue
 		}
 
@@ -697,7 +700,11 @@ cut_selection :: proc() {
 	if len(app.selection) == 0 do return
 
 	cut := copy_selection()
-	users := users_of(app.designs, cut[:])
+	users, users_err := users_of(app.designs, cut[:])
+	if users_err != "" {
+		toast(tprintf("Can't cut: %s", users_err))
+		return
+	}
 	for id in cut {
 		for user in users {
 			if slice.contains(placed_files(user), id) {
@@ -848,12 +855,16 @@ paste_frames :: proc() {
 		for clip_frame in clipboard.frames {
 			if slice.contains(moving, clip_frame.id) do append(&names, clip_frame.name)
 		}
-		users := len(users_of(source, moving))
+		users, users_err := users_of(source, moving)
+		if users_err != "" {
+			toast(tprintf("Can't move: %s", users_err))
+			return
+		}
 		open_dialog(
 			.Move_Frames,
 			clipboard.project,
 			strings.join(names[:], ", ", tick_alloc()),
-			users,
+			len(users),
 		)
 		return
 	}
@@ -1098,14 +1109,20 @@ move_from_project :: proc(from: i64, ids: []i64, offset_x, offset_y: f64) -> str
 		if frame.page == app.page do position = max(position, frame.position + 1)
 	}
 
-	db.begin()
-	move_detached_arrows(detaching)
+	if err := db.begin(); err != nil do return cli_db_error(err)
+	committed := false
+	defer if !committed {
+		db.rollback()
+		load_project_designs(app.project.id)
+	}
+
+	if err := move_detached_arrows(detaching); err != "" do return err
 
 	changed := make([dynamic]^Design, tick_alloc())
 	append(&changed, ..detached_frames(detaching))
 	moving_ids := make([dynamic]i64, tick_alloc())
 	for frame in moving {
-		db.arrow_delete_by_frame(frame.id)
+		if err := db.arrow_delete_by_frame(frame.id); err != nil do return cli_db_error(err)
 		frame.page = app.page
 		frame.x += offset_x
 		frame.y += offset_y
@@ -1116,12 +1133,11 @@ move_from_project :: proc(from: i64, ids: []i64, offset_x, offset_y: f64) -> str
 	}
 
 	if err := save_designs(source, changed[:], deleted_next = moving_ids[:]); err != "" {
-		db.rollback()
-		load_project_designs(app.project.id)
 		return err
 	}
-	db.project_touch(app.project.id)
-	db.commit()
+	if err := db.project_touch(app.project.id); err != nil do return cli_db_error(err)
+	if err := db.commit(); err != nil do return cli_db_error(err)
+	committed = true
 
 	load_project_designs(app.project.id)
 	page_frames()

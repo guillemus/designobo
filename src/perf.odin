@@ -74,7 +74,7 @@ perf_keys :: proc() {
 
 	visible_pref := ""
 	if perf.visible do visible_pref = "1"
-	db.pref_set("perf", visible_pref)
+	db_saved(db.pref_set("perf", visible_pref), "Can't save the perf overlay")
 }
 
 perf_frame :: proc(ms: f64) {

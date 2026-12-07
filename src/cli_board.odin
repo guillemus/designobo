@@ -1670,9 +1670,9 @@ FLOW_ROW_GAP :: 360.0
 FLOW_ROW_LABEL_GAP :: 640.0
 FLOW_BRANCH_ROOM :: 200.0
 
-drop_frame :: proc(board: ^Board, frame: ^Design) {
-	db.arrow_delete_by_frame(frame.id)
-	db.frame_delete(frame.id)
+drop_frame :: proc(board: ^Board, frame: ^Design) -> string {
+	if db_err := db.arrow_delete_by_frame(frame.id); db_err != nil do return cli_db_error(db_err)
+	if db_err := db.frame_delete(frame.id); db_err != nil do return cli_db_error(db_err)
 
 	for other, i in board.designs.frames {
 		if other == frame {
@@ -1687,6 +1687,8 @@ drop_frame :: proc(board: ^Board, frame: ^Design) {
 			break
 		}
 	}
+
+	return ""
 }
 
 markers_of :: proc(board: ^Board, items: []^Design) -> []^Design {
@@ -1714,7 +1716,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 			marker.id,
 			marker.name,
 		)
-		drop_frame(board, marker)
+		if err := drop_frame(board, marker); err != "" do return err
 	}
 
 	above := make(map[i64]bool)
@@ -1958,7 +1960,7 @@ arrange_flow :: proc(board: ^Board, items: []^Design, x, y: f64, args: Cli_Args)
 			arrow.from_side = "left"
 			arrow.to_side = "left"
 		}
-		db.arrow_update(arrow)
+		if db_err := db.arrow_update(arrow); db_err != nil do return cli_db_error(db_err)
 	}
 
 	return ""
@@ -2110,7 +2112,7 @@ cli_arrow :: proc(args: Cli_Args) -> string {
 	id, insert_err := db.arrow_insert(arrow)
 	if insert_err != nil do return cli_db_error(insert_err)
 	project_id := project_of_page(arrow.page)
-	db.project_touch(project_id)
+	if db_err := db.project_touch(project_id); db_err != nil do return cli_db_error(db_err)
 	fmt.printf("arrow %d from %s to %s\n", id, args.positional[0], args.positional[1])
 
 	return ""
@@ -2153,9 +2155,9 @@ cli_edit_arrow :: proc(args: Cli_Args) -> string {
 		return err
 	}
 
-	db.arrow_update(arrow)
+	if db_err := db.arrow_update(arrow); db_err != nil do return cli_db_error(db_err)
 	project_id := project_of_page(arrow.page)
-	db.project_touch(project_id)
+	if db_err := db.project_touch(project_id); db_err != nil do return cli_db_error(db_err)
 	fmt.println(arrow_line(arrow))
 
 	return ""
@@ -2173,9 +2175,9 @@ cli_delete_arrow :: proc(args: Cli_Args) -> string {
 		arrow, db_err := db.arrow_get(id)
 		if db_err != nil do return cli_missing(db_err, "no arrow %d (arrows PAGE lists them)", id)
 
-		db.arrow_delete(id)
+		if db_err := db.arrow_delete(id); db_err != nil do return cli_db_error(db_err)
 		project_id := project_of_page(arrow.page)
-		db.project_touch(project_id)
+		if db_err := db.project_touch(project_id); db_err != nil do return cli_db_error(db_err)
 
 		project_designs := load_designs(project_id)
 		pointer := find_design(project_designs, arrow.from_frame)
@@ -2649,7 +2651,7 @@ cli_point :: proc(args: Cli_Args) -> string {
 		color      = "ink",
 		heads      = "dot",
 	}
-	db.arrow_insert(arrow)
+	if _, db_err := db.arrow_insert(arrow); db_err != nil do return cli_db_error(db_err)
 
 	board.want_nodes = true
 	if err = board_measure(&board); err != "" {
@@ -2901,7 +2903,7 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 
 	for frame in board_frames(&board) {
 		if frame.kind == "disc" || is_note(frame) && frame.name == "Findings" {
-			drop_frame(&board, frame)
+			if err := drop_frame(&board, frame); err != "" do return err
 		}
 	}
 

@@ -451,7 +451,13 @@ new_design :: proc(
 		}
 
 		if err != "" {
-			db.frame_delete(id)
+			if delete_err := db.frame_delete(id); delete_err != nil {
+				return nil, fmt.aprintf(
+					"%s (and can't delete the frame: %s)",
+					err,
+					cli_db_error(delete_err),
+				)
+			}
 			return nil, err
 		}
 
@@ -466,7 +472,13 @@ new_design :: proc(
 	}
 
 	if err != "" {
-		db.frame_delete(id)
+		if delete_err := db.frame_delete(id); delete_err != nil {
+			return nil, fmt.aprintf(
+				"%s (and can't delete the frame: %s)",
+				err,
+				cli_db_error(delete_err),
+			)
+		}
 		return nil, err
 	}
 
@@ -504,20 +516,20 @@ save_designs :: proc(
 	}
 
 	for id in gone {
-		db.frame_delete(id)
+		if db_err := db.frame_delete(id); db_err != nil do return cli_db_error(db_err)
 	}
 
 	for frame in changed {
-		write_design(frame)
+		if err := write_design(frame); err != "" do return err
 		frame.edited = false
 	}
 
-	db.project_touch(designs.project)
+	if db_err := db.project_touch(designs.project); db_err != nil do return cli_db_error(db_err)
 	return ""
 }
 
 // write_design puts frame's row and stored form in the database.
-write_design :: proc(frame: ^Design) {
+write_design :: proc(frame: ^Design) -> string {
 	load_stored(frame)
 
 	row := db.Frame {
@@ -532,7 +544,11 @@ write_design :: proc(frame: ^Design) {
 		kind     = frame.kind,
 		parent   = frame.parent,
 	}
-	frame.rev, _ = db.frame_write(row, frame.stored.html)
+	rev, db_err := db.frame_write(row, frame.stored.html)
+	if db_err != nil do return cli_db_error(db_err)
+
+	frame.rev = rev
+	return ""
 }
 
 hold_names :: proc(designs: ^Designs, held: bool) {
@@ -694,7 +710,7 @@ copy_designs :: proc(from, to: i64, pages: map[i64]i64) -> string {
 				arrow.to_frame,
 				copied_arrow.to_frame,
 			)
-			db.arrow_insert(copied_arrow)
+			if _, db_err := db.arrow_insert(copied_arrow); db_err != nil do return cli_db_error(db_err)
 		}
 	}
 
