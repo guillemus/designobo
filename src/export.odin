@@ -10,6 +10,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:strings"
 import "core:thread"
+import "libs:dui"
 
 // Export: a PNG per frame, drawn off screen a tile a frame, saved by a thread.
 
@@ -31,6 +32,15 @@ Export_Job :: struct {
 Export_Frame :: struct {
 	id:   i64,
 	path: string,
+	crop: Maybe([4]f64),
+}
+
+// What Export draws: a frame whole, or a layer's box in it (crop, in the frame's px).
+Export_Item :: struct {
+	frame: ^Design,
+	name:  string,
+	layer: bool,
+	crop:  Maybe([4]f64),
 }
 
 export_job: ^Export_Job
@@ -87,6 +97,7 @@ export_open :: proc(job: ^Export_Job) -> bool {
 	}
 
 	job.picture.scale = f64(job.scale)
+	job.picture.crop = job.frames[job.at].crop
 	picture_open(job.designs, frame, &job.picture)
 	return true
 }
@@ -130,7 +141,8 @@ export_finish :: proc() {
 		toast(tprintf("Exported %d frames to Downloads/Designobo", exported))
 	}
 
-	if exported > 0 {
+	// A scripted run doesn't open the folder: that would show a Finder window.
+	if exported > 0 && !dui.scripted(dui_host.ui) {
 		open_url(tprintf("file://%s", job.folder))
 	}
 
@@ -144,31 +156,43 @@ export_finish :: proc() {
 	free(job)
 }
 
-export_frames :: proc() -> (frames: [dynamic]^Design, selected: bool) {
-	frames = make([dynamic]^Design, tick_alloc())
+// export_items are the selected frames whole and the selected layers as their boxes, a frame
+// selected whole needing no layers of its own. With nothing selected, every frame of the page.
+export_items :: proc() -> (items: [dynamic]Export_Item, selected: bool) {
+	items = make([dynamic]Export_Item, tick_alloc())
+	whole := make(map[i64]bool, allocator = tick_alloc())
 	for id in app.selection {
 		frame := find_design(app.designs, frame_of_node(id))
-		if frame == nil || !is_design(frame) {
-			continue
-		}
+		if frame == nil || !is_design(frame) || !is_root(id) || whole[frame.id] do continue
 
-		already := false
-		for listed in frames {
-			already ||= listed.id == frame.id
-		}
-		if !already do append(&frames, frame)
+		whole[frame.id] = true
+		append(&items, Export_Item{frame = frame, name = frame.name})
 	}
 
-	if len(frames) > 0 do return frames, true
+	for id in app.selection {
+		frame := find_design(app.designs, frame_of_node(id))
+		if frame == nil || !is_design(frame) || is_root(id) || whole[frame.id] do continue
+		if !read_design(app.designs, frame) do continue
+
+		rect, drawn := render.node_world_rect(id)
+		if !drawn do continue
+
+		origin, _ := frame_rect(frame.id)
+		name, _ := layer_ref(frame, id)
+		crop := [4]f64{rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]}
+		append(&items, Export_Item{frame = frame, name = name, layer = true, crop = crop})
+	}
+
+	if len(items) > 0 do return items, true
 
 	for frame in app.frames {
-		if is_design(frame) do append(&frames, frame)
+		if is_design(frame) do append(&items, Export_Item{frame = frame, name = frame.name})
 	}
-	return frames, false
+	return items, false
 }
 
-export_start :: proc(frames: []^Design, scale: int) {
-	if export_job != nil || len(frames) == 0 {
+export_start :: proc(items: []Export_Item, scale: int) {
+	if export_job != nil || len(items) == 0 {
 		return
 	}
 
@@ -198,16 +222,16 @@ export_start :: proc(frames: []^Design, scale: int) {
 	job.folder = folder
 	job.project = app.project.id
 	job.scale = scale
-	job.frames = make([]Export_Frame, len(frames))
+	job.frames = make([]Export_Frame, len(items))
 
 	used := make(map[string]int, allocator = context.temp_allocator)
-	for frame, i in frames {
-		name := file_safe(frame.name, context.temp_allocator)
+	for item, i in items {
+		name := file_safe(item.name, context.temp_allocator)
 		used[name] += 1
 		if used[name] > 1 {
 			name = fmt.tprintf("%s %d", name, used[name])
 		}
-		job.frames[i] = {frame.id, fmt.aprintf("%s/%s.png", folder, name)}
+		job.frames[i] = {item.frame.id, fmt.aprintf("%s/%s.png", folder, name), item.crop}
 	}
 
 	export_job = job

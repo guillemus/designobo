@@ -279,12 +279,15 @@ font_source :: proc(
 	key: string,
 	synth: bool,
 	ok: bool,
+	loading: bool,
 ) {
 	if strings.has_prefix(family, FONT_PREVIEW) {
-		return preview_source(family[len(FONT_PREVIEW):])
+		key, synth, ok = preview_source(family[len(FONT_PREVIEW):])
+		return
 	}
 	if strings.has_prefix(family, FONT_SAMPLE) {
-		return sample_source(family[len(FONT_SAMPLE):], weight)
+		key, synth, ok = sample_source(family[len(FONT_SAMPLE):], weight)
+		return
 	}
 
 	lower_family := strings.to_lower(family, context.temp_allocator)
@@ -317,22 +320,23 @@ font_source :: proc(
 		for face in faces {
 			style_matches := face.italic == want_italic || len(faces) == 1
 			if face.weight == chosen_weight && style_matches {
-				return face.key, italic && !face.italic, true
+				return face.key, italic && !face.italic, true, false
 			}
 		}
 
 		for face in faces {
 			if face.weight == chosen_weight {
-				return face.key, italic && !face.italic, true
+				return face.key, italic && !face.italic, true, false
 			}
 		}
 
-		return "", false, false
+		return "", false, false, false
 	}
 
 	font, is_google := design.lookup_google_font(family)
 	if !is_google {
-		return installed_source(family, weight, italic)
+		key, synth, ok = installed_source(family, weight, italic)
+		return key, synth, ok, false
 	}
 
 	use_italic := italic && len(font.italics) > 0
@@ -343,7 +347,7 @@ font_source :: proc(
 	chosen_weight := nearest_weight(available, int(weight))
 	key = font_key("google", font.family, chosen_weight, use_italic)
 	if font_cached(key) {
-		return key, italic && !use_italic, true
+		return key, italic && !use_italic, true, false
 	}
 
 	family_query, _ := strings.replace_all(font.family, " ", "+", context.temp_allocator)
@@ -359,7 +363,7 @@ font_source :: proc(
 	)
 	font_fetch(key, font.family, url)
 
-	return "", false, false
+	return "", false, false, key in fonts.queued
 }
 
 FONT_PREVIEW :: "preview/"
@@ -590,10 +594,13 @@ take_fonts :: proc(transaction := true) -> bool {
 
 		if result.ok {
 			render.font_family_arrived(result.family)
-		} else if result.key in fonts.failed {
-			fonts.failed[result.key] = now()
 		} else {
-			fonts.failed[strings.clone(result.key)] = now()
+			render.font_family_failed(result.family)
+			if result.key in fonts.failed {
+				fonts.failed[result.key] = now()
+			} else {
+				fonts.failed[strings.clone(result.key)] = now()
+			}
 		}
 
 		delete(result.bytes)

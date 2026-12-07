@@ -38,6 +38,8 @@ Setup_Report :: struct {
 	link, skill: Setup_Item,
 	agents:      [len(SETUP_AGENTS)]Setup_Agent_State,
 	on_path:     bool,
+	path_file:   string,
+	path_line:   string,
 	ran:         bool,
 }
 
@@ -276,11 +278,58 @@ setup_unlink_agent :: proc(paths: Setup_Paths, agent: Setup_Agent) -> string {
 	return ""
 }
 
-setup_on_path :: proc(paths: Setup_Paths) -> bool {
-	path_variable := config.env.path
-	for part in strings.split(path_variable, ":") {
-		if part == paths.bin_dir do return true
+setup_login_shell :: proc() -> string {
+	if config.env.shell != "" do return config.env.shell
+
+	if entry := posix.getpwuid(posix.getuid()); entry != nil && entry.pw_shell != nil {
+		return strings.clone_from_cstring(entry.pw_shell, context.temp_allocator)
 	}
+
+	return "/bin/zsh"
+}
+
+@(private = "file")
+login_path_known: bool
+@(private = "file")
+login_path_value: string
+
+// setup_login_path is the PATH the login shell gives a terminal. A GUI app's PATH doesn't have what
+// the shell profile adds, so the shell is asked once.
+setup_login_path :: proc() -> string {
+	if login_path_known do return login_path_value
+	login_path_known = true
+
+	heap := os.heap_allocator()
+	shell := setup_login_shell()
+	script := `printf 'designobo-path:%s\n' "$PATH"`
+	if strings.has_suffix(shell, "fish") {
+		script = `printf 'designobo-path:%s\n' (string join : $PATH)`
+	}
+	state, stdout, _, err := os.process_exec({command = {shell, "-l", "-c", script}}, heap)
+	defer delete(stdout, heap)
+	if err != nil || !state.success do return ""
+
+	mark := "designobo-path:"
+	text := string(stdout)
+	at := strings.index(text, mark)
+	if at < 0 do return ""
+
+	line := text[at + len(mark):]
+	if end := strings.index_byte(line, '\n'); end >= 0 do line = line[:end]
+	login_path_value = strings.clone(strings.trim_space(line), heap)
+	return login_path_value
+}
+
+setup_path_has :: proc(path_variable, dir: string) -> bool {
+	for part in strings.split(path_variable, ":", context.temp_allocator) {
+		if part == dir do return true
+	}
+
+	return false
+}
+
+setup_on_path :: proc(paths: Setup_Paths) -> bool {
+	if setup_path_has(config.env.path, paths.bin_dir) do return true
 
 	configs := [?]string {
 		".zshrc",
@@ -300,7 +349,29 @@ setup_on_path :: proc(paths: Setup_Paths) -> bool {
 		}
 	}
 
-	return false
+	return setup_path_has(setup_login_path(), paths.bin_dir)
+}
+
+// setup_path_fix names the profile that puts ~/.local/bin on the PATH, and the line to add to it.
+setup_path_fix :: proc() -> (file, line: string) {
+	shell := setup_login_shell()
+	switch {
+	case strings.has_suffix(shell, "fish"):
+		return "~/.config/fish/config.fish", "fish_add_path ~/.local/bin"
+	case strings.has_suffix(shell, "bash"):
+		return "~/.bash_profile", `export PATH="$HOME/.local/bin:$PATH"`
+	case strings.has_suffix(shell, "zsh"):
+		return "~/.zshrc", `export PATH="$HOME/.local/bin:$PATH"`
+	}
+
+	return "~/.profile", `export PATH="$HOME/.local/bin:$PATH"`
+}
+
+setup_path_report :: proc(report: ^Setup_Report, paths: Setup_Paths) {
+	report.on_path = setup_on_path(paths)
+	if !report.on_path {
+		report.path_file, report.path_line = setup_path_fix()
+	}
 }
 
 setup_check :: proc() -> Setup_Report {
@@ -331,7 +402,7 @@ setup_check :: proc() -> Setup_Report {
 		report.agents[i] = setup_agent_state(paths, agent)
 	}
 
-	report.on_path = true
+	if linked do setup_path_report(&report, paths)
 	return report
 }
 
@@ -356,7 +427,7 @@ setup_run :: proc(picked: []bool, remove_others: bool) -> Setup_Report {
 		report.agents[i].err = err
 	}
 
-	report.on_path = setup_on_path(paths)
+	setup_path_report(&report, paths)
 	cached_setup_command = ""
 	return report
 }
@@ -428,7 +499,11 @@ cli_setup :: proc(raw: []string) -> int {
 	}
 
 	if report.link.ok && !report.on_path {
-		fmt.println("add ~/.local/bin to your PATH to run designobo in a terminal")
+		fmt.printfln(
+			"to run designobo in a terminal, add this to %s: %s",
+			report.path_file,
+			report.path_line,
+		)
 	}
 
 	return exit_code

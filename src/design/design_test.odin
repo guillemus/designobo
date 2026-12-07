@@ -726,7 +726,7 @@ test_warnings :: proc(t: ^testing.T) {
 			{"placed on their own line", "sits beside elements"},
 		},
 		{`<img alt="x"><div>x</div>`, {"<img> needs a src"}},
-		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute URL"}},
+		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute path or URL"}},
 		{`<input placeholder="Email"><div>x</div>`, {"form controls are not supported"}},
 		{
 			`<div style="position: fixed; top: 0">x</div>`,

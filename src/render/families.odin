@@ -18,9 +18,11 @@ family_source: proc(
 	key: string,
 	synth_italic: bool,
 	ok: bool,
+	loading: bool,
 )
 
-families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) {
+// loading: the family's file is being fetched, so no words; its style stays loading until it arrives.
+families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) -> (loading: bool) {
 	italic_flag: u32 = 0
 	upright_or_italic: u32 = FONT_UPRIGHT
 	if request.italic {
@@ -40,7 +42,13 @@ families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) {
 		weight_word := transmute(u32)f32(clamp(request.weight, 300, 800))
 		append(words, italic_flag, weight_word, 3, FONT_FUNNEL, 0, FONT_UPRIGHT, 0, FONT_EMOJI, 0)
 	} else if has_own_file {
-		key, synth_italic, ok := family_source(request.family, request.weight, request.italic)
+		key, synth_italic, ok, pending := family_source(
+			request.family,
+			request.weight,
+			request.italic,
+		)
+		if pending do return true
+
 		file: i32 = -1
 		if ok do file = host_font_id(key)
 
@@ -66,4 +74,6 @@ families_resolve :: proc(request: Font_Request, words: ^[dynamic]u32) {
 		weight_word := transmute(u32)f32(clamp(request.weight, 100, 900))
 		append(words, 0, weight_word, 2, upright_or_italic, 0, FONT_EMOJI, 0)
 	}
+
+	return false
 }

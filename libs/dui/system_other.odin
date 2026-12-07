@@ -112,6 +112,9 @@ window_platform_detach :: proc(win: ^Window) {}
 window_titlebar_measure :: proc(win: ^Window) {}
 
 @(private)
+window_titlebar_restyle :: proc(win: ^Window) {}
+
+@(private)
 titlebar_moves_install :: proc() {}
 
 @(private)

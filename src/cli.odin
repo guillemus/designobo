@@ -8,6 +8,7 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "core:sys/posix"
 
 // The agent CLI: `designobo ls 3` and friends read and edit the database the open app keeps, and
 // exit before any window opens. The app notices the writes and reloads.
@@ -31,6 +32,9 @@ SECONDS_PER_HOUR :: 3600
 SECONDS_PER_DAY :: 86400
 
 cli_main :: proc() -> int {
+	// A closed pipe must fail a print, not kill the process before the command's transaction commits.
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+
 	command := os.args[1]
 	rest := os.args[2:]
 
@@ -909,7 +913,9 @@ cli_new_frame :: proc(args: Cli_Args) -> string {
 	if err != "" do return err
 
 	name := strings.trim_space(cli_join(args.positional[1:]))
-	styles := parse_styles(args.flags["styles"])
+	css, import_err := import_local_images(args.flags["styles"])
+	if import_err != "" do return import_err
+	styles := parse_styles(css)
 
 	for size_flag in ([]string{"w", "h"}) {
 		value, ok := args.flags[size_flag]
@@ -1566,6 +1572,10 @@ cli_frame_cmd :: proc(
 			return "no HTML to write"
 		}
 
+		imported, import_err := import_local_images(edit.source)
+		if import_err != "" do return import_err
+		edit.source = imported
+
 		if err := cli_edit(&edit); err != "" {
 			return err
 		}
@@ -1583,11 +1593,15 @@ cli_frame_cmd :: proc(
 			return err
 		}
 
-		styles := parse_styles(cli_join(args.positional[2:]))
+		css, import_err := import_local_images(cli_join(args.positional[2:]))
+		if import_err != "" do return import_err
+
+		styles := parse_styles(css)
 		if len(styles) == 0 {
 			return "styles are CSS declarations, such as 'padding: 24px; background: #fff'"
 		}
 
+		edit.source = css
 		edit.ids = root_ids(frame, strings.split(args.positional[1], ","))
 		err := cli_edit(&edit)
 		if err == "" {
@@ -1700,7 +1714,7 @@ apply_edit :: proc(doc: design.Document, edit: ^Frame_Edit) -> (design.Document,
 		return out, err
 
 	case "styles":
-		styles := parse_styles(cli_join(args.positional[2:]))
+		styles := parse_styles(edit.source)
 		out, result, err := design.update_styles(doc, edit.ids, styles)
 		if err == "" {
 			err = design.rejected(result.warnings[:])

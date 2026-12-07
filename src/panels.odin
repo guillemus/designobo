@@ -533,16 +533,19 @@ export_card :: proc() {
 	ui := dui_host.ui
 	if panels.export_scale == 0 do panels.export_scale = 2
 
-	frames, selected := export_frames()
+	items, selected := export_items()
 	what := "Page"
 	if selected do what = "Selection"
-	components := len(frames) > 0
-	for frame in frames {
-		components &&= panels.placed[frame.id]
+	layers := len(items) > 0
+	components := len(items) > 0
+	for item in items {
+		layers &&= item.layer
+		components &&= !item.layer && panels.placed[item.frame.id]
 	}
 	noun := "frame"
 	if components do noun = "component"
-	if len(frames) != 1 do noun = tprintf("%ss", noun)
+	if layers do noun = "layer"
+	if len(items) != 1 do noun = tprintf("%ss", noun)
 
 	sidebar := sidebar_rect()
 	card := floating_box({INSET, sidebar.y + sidebar.h + INSET, PANEL_W, EXPORT_H})
@@ -557,7 +560,7 @@ export_card :: proc() {
 			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
 		)
 		_ = dk_label(
-			tprintf("%s · %d %s", what, len(frames), noun),
+			tprintf("%s · %d %s", what, len(items), noun),
 			{variant = .Label, tone = .Muted},
 		)
 	}
@@ -593,7 +596,7 @@ export_card :: proc() {
 	}
 
 	busy := export_running()
-	enabled := len(frames) > 0 && !busy
+	enabled := len(items) > 0 && !busy
 	button_text := "Export"
 	if busy do button_text = "Exporting…"
 
@@ -621,7 +624,7 @@ export_card :: proc() {
 			button.fill = theme.WHITE
 		}
 		if result.clicked {
-			export_start(frames[:], panels.export_scale)
+			export_start(items[:], panels.export_scale)
 		}
 	}
 	dui.enter_node(ui, id, button)

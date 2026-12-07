@@ -540,8 +540,8 @@ check_image_url :: proc(src, prop: string, scope: Scope) {
 		scope,
 		prop,
 		src,
-		"images need an absolute URL",
-		"upload the image with upload_file and use its URL",
+		"images need an absolute path or URL",
+		"use an absolute file path, or add the image with add-image",
 	)
 }
 

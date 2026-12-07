@@ -59,6 +59,8 @@ Field :: struct {
 	multiline:   bool,
 	rows:        int,
 	max_rows:    int,
+	// A new revision takes value into the text being edited, unless that text already matches it.
+	revision:    u64,
 }
 
 dk_text_options :: proc(text_style: Dk_Text) -> dui.Text_Options {
@@ -328,8 +330,9 @@ Dk_Field :: struct {
 }
 
 Dk_Edit :: struct {
-	text: strings.Builder,
-	seen: u64,
+	text:     strings.Builder,
+	seen:     u64,
+	revision: u64,
 }
 
 dk_field_state: Dk_Field
@@ -347,7 +350,8 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 	}
 	if ui.focus == id && id not_in state.editing {
 		edit := Dk_Edit {
-			text = strings.builder_make(),
+			text     = strings.builder_make(),
+			revision = options.revision,
 		}
 		strings.write_string(&edit.text, value)
 		state.editing[id] = edit
@@ -358,6 +362,13 @@ dk_field :: proc(value: string, options: Field, loc := #caller_location) -> (str
 	if editing {
 		edit.seen = clock.ticks
 		buffer = &edit.text
+		if edit.revision != options.revision {
+			edit.revision = options.revision
+			if strings.trim_space(value) != strings.trim_space(strings.to_string(edit.text)) {
+				strings.builder_reset(&edit.text)
+				strings.write_string(&edit.text, value)
+			}
+		}
 	} else {
 		buffer = new(strings.Builder, tick_alloc())
 		buffer^ = strings.builder_make(tick_alloc())

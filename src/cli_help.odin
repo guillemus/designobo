@@ -506,10 +506,11 @@ example:
 	},
 	{
 		"arrange",
-		"PAGE row|column|grid|flow [ID,ID...] [-per-row N] [-x X] [-y Y] [-root ID] [-above IDS]",
+		"PAGE row|column|grid ID,ID... [-per-row N] [-x X] [-y Y], or PAGE flow [ID,ID...] [-root ID] [-above IDS]",
 		"lay frames out",
 		`Frames move with their captions and markers, sections with their frames. They start where
-the first is unless -x and -y say. The spacing is set for you.
+the first is unless -x and -y say. The spacing is set for you. The title isn't arranged: it stays
+above the frames by itself.
 
   row, column   one after another
   grid          rows of -per-row, a square by default

@@ -679,6 +679,7 @@ begin_text_edit :: proc(id: string, select_all: bool) {
 		return
 	}
 
+	text_edit_started(id)
 	clock.caret_time = clock.time
 	if select_all do render.text_edit_select_all()
 	// Typed and composed text reaches the canvas while it has focus.

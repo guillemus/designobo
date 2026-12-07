@@ -332,6 +332,9 @@ setup_panel :: proc() {
 					_ = dk_text(note, {variant = .Label, color = note_color, width = dui.grow()})
 				}
 			}
+			if installed && !report.on_path {
+				if dk_button("Copy line") do clipboard_set(report.path_line)
+			}
 			if secondary != "" {
 				skip = dk_button(secondary) || skip
 			}
@@ -366,6 +369,7 @@ setup_panel :: proc() {
 		if !done {
 			setup_install()
 			finish = onboarding.report.link.ok && onboarding.report.skill.ok && !setup_failed()
+			finish = finish && onboarding.report.on_path
 		}
 		if finish do onboarding_finish()
 	} else if skip {
@@ -545,6 +549,14 @@ setup_note :: proc(report: Setup_Report, installed: bool) -> (string, Color) {
 	}
 	if !installed {
 		return "Also adds the designobo command to your terminal.", theme.MUTED
+	}
+	if !report.on_path {
+		return tprintf(
+				"Terminals can't find designobo yet. Add this line to %s: %s",
+				report.path_file,
+				report.path_line,
+			),
+			theme.INK
 	}
 
 	return "", theme.MUTED

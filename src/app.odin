@@ -1221,6 +1221,12 @@ tx_commit :: proc() {
 
 	app.open_change = {}
 	after_change(files)
+
+	// The frames just drawn show this change; an outside write that came before it mustn't prune it.
+	for id in files {
+		delete_key(&app.outside.files, id)
+		delete_key(&app.outside.content, id)
+	}
 }
 
 DESIGNS_RELOAD_BYTES :: 256 << 20
@@ -1365,6 +1371,7 @@ apply_snaps :: proc(
 		frame.stored.html = strings.clone(snap.stored.html)
 		frame.stored.next_id = snap.stored.next_id
 		write_design(frame)
+		relabel_history(snap.id, snap.rev, frame.rev)
 		snap.rev = frame.rev
 	}
 
@@ -1374,6 +1381,23 @@ apply_snaps :: proc(
 	db.commit()
 	after_change(files)
 	return true
+}
+
+// relabel_history gives the history's snaps of frame id at rev old the rev new. They hold the same
+// frame, so the next undo or redo must not find it changed.
+relabel_history :: proc(id, old, new: i64) {
+	for stack in ([]^[dynamic]Change{&app.undo, &app.redo}) {
+		for &change in stack^ {
+			relabel_snaps(change.before[:], id, old, new)
+			relabel_snaps(change.after[:], id, old, new)
+		}
+	}
+}
+
+relabel_snaps :: proc(snaps: []Snap, id, old, new: i64) {
+	for &snap in snaps {
+		if snap.id == id && snap.rev == old do snap.rev = new
+	}
 }
 
 undo :: proc() {
@@ -1473,6 +1497,9 @@ outside_changes :: proc() -> bool {
 
 	data_version, version_err := db.data_version()
 	if version_err != nil do return false
+
+	// The open dialog holds the page's reload back; the rules it shows are read here instead.
+	if rules.editing && rules_changed() do return true
 
 	if app.db_version == 0 {
 		app.db_version = data_version

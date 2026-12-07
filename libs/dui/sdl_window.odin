@@ -45,6 +45,7 @@ Window :: struct {
 	hz:              f64,
 	native_cursors:  [Cursor]rawptr,
 	hit_test:        bool,
+	toolbar_hidden:  bool, // hidden for full screen, see window_titlebar_restyle
 	// The device and renderer of window_gpu_open (sdl_window_gpu.odin).
 	gpu_device:      Native_Device,
 	gpu:             Renderer,
@@ -279,8 +280,12 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		a11y_update(win)
 		return {.Density, .Repaint}
 
-	case .WINDOW_RESIZED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+	case .WINDOW_RESIZED:
 		window_titlebar_measure(win)
+		return {.Repaint}
+
+	case .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		window_titlebar_restyle(win)
 		return {.Repaint}
 
 	case .WINDOW_EXPOSED:

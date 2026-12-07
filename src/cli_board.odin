@@ -1502,6 +1502,15 @@ cli_arrange :: proc(args: Cli_Args) -> string {
 
 	if len(items) == 0 do return "nothing to arrange"
 
+	for item in items {
+		if item.kind == "title" {
+			return fmt.aprintf(
+				"title %d stays above everything on its page by itself: arrange the frames without it",
+				item.id,
+			)
+		}
+	}
+
 	first := items[0]
 	start := box_of(&board, first)
 	for candidate in board.designs.frames {
@@ -1536,6 +1545,9 @@ cli_arrange :: proc(args: Cli_Args) -> string {
 	}
 
 	if err = board_save(&board); err != "" {
+		return err
+	}
+	if err = repin_title(page); err != "" {
 		return err
 	}
 

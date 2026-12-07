@@ -218,15 +218,35 @@ on_font_style :: proc(id: int, words: []u32) {
 	}
 }
 
+// The host is fetching the style's family: text waits for it, as for a face still loading.
+font_loading :: proc(id: int) {
+	state.styles[id].state = .Loading
+}
+
 font_family_arrived :: proc(family: string) {
 	for &style, style_idx in state.styles {
-		if style.state == .Failed && !style.retrying && strings.equal_fold(style.family, family) {
+		waiting := style.state == .Loading || (style.state == .Failed && !style.retrying)
+		if waiting && strings.equal_fold(style.family, family) {
 			style.retrying = true
 			host_font_load(i32(style_idx), style.family, style.weight, b32(style.italic))
 		}
 	}
 
 	scene_changed()
+}
+
+// A fetch of the family failed: its waiting styles fail, and text draws without them until
+// fonts_retry_failed asks again.
+font_family_failed :: proc(family: string) {
+	for &style in state.styles {
+		if style.state == .Loading && strings.equal_fold(style.family, family) {
+			style.state = .Failed
+			style.retrying = false
+			style.failed_at = host_now()
+		}
+	}
+
+	fonts_changed()
 }
 
 font_family_gone :: proc(family: string) {

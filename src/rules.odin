@@ -19,8 +19,10 @@ Rules :: struct {
 	version:       i64,
 	text:          [Rules_Scope]string,
 	text_mem:      [Rules_Scope]Swap,
+	text_rev:      [Rules_Scope]u64,
 	about:         [Rules_Scope]string,
 	about_mem:     [Rules_Scope]Swap,
+	about_rev:     [Rules_Scope]u64,
 	editing:       bool,
 	tab:           Rules_Scope,
 	opened:        u64,
@@ -56,28 +58,40 @@ RULES_TITLE := [Rules_Scope]string {
 }
 
 // Reads the rules again when the project or page changes, or something outside wrote to the db.
-@(private = "file")
-rules_load :: proc() {
-	if rules.project == app.project.id &&
-	   rules.page == app.page &&
-	   rules.version == app.db_version {
-		return
+// Reports whether it did, so the dialog is drawn with the new text.
+rules_changed :: proc() -> bool {
+	version, version_err := db.data_version()
+	if version_err != nil do return false
+	if rules.project == app.project.id && rules.page == app.page && rules.version == version {
+		return false
 	}
 
 	rules.project = app.project.id
 	rules.page = app.page
-	rules.version = app.db_version
+	rules.version = version
 	project_row := db.project_get(app.project.id, tick_alloc()) or_else db.Project_Row{}
 	page_row := db.page_get(app.page, tick_alloc()) or_else db.Page_Row{}
 
-	rules.text[.Project] = swap_clone(&rules.text_mem[.Project], project_row.rules)
-	rules.text[.Page] = swap_clone(&rules.text_mem[.Page], page_row.rules)
-	rules.about[.Project] = swap_clone(&rules.about_mem[.Project], project_row.description)
-	rules.about[.Page] = swap_clone(&rules.about_mem[.Page], page_row.description)
+	rules_take(.Project, project_row.rules, project_row.description)
+	rules_take(.Page, page_row.rules, page_row.description)
+	return true
+}
+
+// A text the db changed bumps its revision, which makes its open field take the new text.
+@(private = "file")
+rules_take :: proc(scope: Rules_Scope, text, about: string) {
+	if text != rules.text[scope] {
+		rules.text[scope] = swap_clone(&rules.text_mem[scope], text)
+		rules.text_rev[scope] += 1
+	}
+	if about != rules.about[scope] {
+		rules.about[scope] = swap_clone(&rules.about_mem[scope], about)
+		rules.about_rev[scope] += 1
+	}
 }
 
 rules_open :: proc(scope: Rules_Scope) {
-	rules_load()
+	_ = rules_changed()
 	rules.editing = true
 	rules.tab = scope
 	rules.opened = clock.ticks
@@ -90,7 +104,7 @@ rules_editor :: proc() {
 		rules.editing = false
 		return
 	}
-	rules_load()
+	_ = rules_changed()
 
 	ui := dui_host.ui
 	open := true
@@ -122,6 +136,7 @@ rules_editor :: proc() {
 					label = tprintf("%s description", RULES_TITLE[scope]),
 					placeholder = ABOUT_HINT[scope],
 					look = about_field_look(),
+					revision = rules.about_rev[scope],
 				},
 			)
 			if about_done do about_save(scope, about)
@@ -141,6 +156,7 @@ rules_editor :: proc() {
 					placeholder = RULES_HINT[scope],
 					autofocus = true,
 					look = rules_field_look(),
+					revision = rules.text_rev[scope],
 				},
 			)
 			if done && strings.trim_space(typed) != rules.text[scope] {
@@ -215,8 +231,16 @@ rules_tab :: proc(scope: Rules_Scope) {
 	dui.leave(ui)
 }
 
+// Saving text another process changed meanwhile would write it back, so the save is refused.
 @(private = "file")
 rules_save :: proc(scope: Rules_Scope, typed: string) {
+	revision := rules.text_rev[scope]
+	if rules_changed() && rules.text_rev[scope] != revision {
+		toast("The agent changed these rules while you typed. Your last change wasn't saved.")
+		clock.busy = true
+		return
+	}
+
 	text := strings.trim_space(typed)
 	switch scope {
 	case .Project:

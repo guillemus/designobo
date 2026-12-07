@@ -29,6 +29,7 @@ Config :: struct {
 	dev_runner:    bool,
 	home:          string,
 	path:          string,
+	shell:         string,
 	// APPIMAGE: the AppImage this binary runs from, on Linux.
 	appimage:      string,
 }
@@ -61,5 +62,6 @@ load :: proc "contextless" () {
 	env.dev_runner = os.get_env("DESIGNOBO_DEV_RUNNER", context.temp_allocator) != ""
 	env.home = os.get_env("HOME", context.allocator)
 	env.path = os.get_env("PATH", context.allocator)
+	env.shell = os.get_env("SHELL", context.allocator)
 	env.appimage = os.get_env("APPIMAGE", context.allocator)
 }

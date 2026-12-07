@@ -454,6 +454,21 @@ frame_width :: proc(key: string) -> f64 {
 	return FALLBACK_FRAME_WIDTH
 }
 
+// The text the open edit began with, to tell whether the agent changed it since.
+text_edit_from: string
+text_edit_from_mem: Swap
+
+text_edit_started :: proc(id: string) {
+	text: string
+	frame := find_design(app.designs, frame_of_node(id))
+	if frame != nil && read_design(app.designs, frame) {
+		if text_node, is_text := node_of(frame, id).(^design.Text); is_text {
+			text = design.plain_text(text_node)
+		}
+	}
+	text_edit_from = swap_clone(&text_edit_from_mem, text)
+}
+
 // What text editing leaves: the node's text, and its spans when it has runs in several formats.
 commit_text_edit :: proc() {
 	text_edit := &render.state.text_edit
@@ -469,6 +484,8 @@ commit_text_edit :: proc() {
 		return
 	}
 
+	// The agent's writes since the edit began: read the frame again, not the copy from before them.
+	outside_refresh()
 	frame := find_design(app.designs, frame_of_node(id))
 	if frame == nil || !read_design(app.designs, frame) {
 		return
@@ -481,7 +498,8 @@ commit_text_edit :: proc() {
 	}
 
 	old_text := design.plain_text(text_node)
-	if old_text == content do return
+	if old_text == content || content == text_edit_from do return
+	agent_changed := old_text != text_edit_from
 
 	// Runs are "end\tformat" with formats indexing the spans as they were.
 	spans := make([dynamic]design.Span, tick_alloc())
@@ -507,7 +525,11 @@ commit_text_edit :: proc() {
 		context.allocator = design_alloc()
 		has_spans := len(text_node.spans) > 0
 		doc, err := design.edit_text(frame.doc, id, old_text, content, spans[:], has_spans)
-		if !edited(frame, doc, err) do draw_frame(frame)
+		if edited(frame, doc, err) {
+			if agent_changed do toast("The agent changed this text while you typed. Kept yours.")
+		} else {
+			draw_frame(frame)
+		}
 	}
 
 	tx_commit()

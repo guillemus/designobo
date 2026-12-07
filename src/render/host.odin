@@ -46,7 +46,7 @@ Host :: struct {
 	file_keys:     map[string]i32,
 	// Turns a font request into the style's words for on_font_style: flags, weight, file count,
 	// then a file id and face index per file.
-	font_resolve:  proc(request: Font_Request, words: ^[dynamic]u32),
+	font_resolve:  proc(request: Font_Request, words: ^[dynamic]u32) -> (loading: bool),
 	font_bytes:    proc(key: string) -> []u8,
 	font_requests: [dynamic]Font_Request,
 	file_requests: [dynamic]i32,
@@ -318,7 +318,12 @@ host_poll :: proc() -> bool {
 			request := host.font_requests[i]
 			arrived = true
 			words := make([dynamic]u32, context.temp_allocator)
-			if host.font_resolve != nil do host.font_resolve(request, &words)
+			loading := false
+			if host.font_resolve != nil do loading = host.font_resolve(request, &words)
+			if loading {
+				font_loading(int(request.style))
+				continue
+			}
 
 			on_font_style(int(request.style), words[:])
 		}

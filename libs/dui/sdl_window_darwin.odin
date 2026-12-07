@@ -227,6 +227,34 @@ titlebar_hide :: proc(nswindow: ^NS.Object) {
 	send(nil, nswindow, "setTitlebarSeparatorStyle:", TITLEBAR_SEPARATOR_NONE)
 }
 
+// SDL resets the style mask when full screen starts and ends, which drops titlebar_hide's full-size
+// content view, so the title bar is set again once the transition has happened. In full screen the
+// toolbar would still reserve its height above the content, so it is hidden until the window leaves.
+@(private)
+window_titlebar_restyle :: proc(win: ^Window) {
+	FULL_SCREEN :: NS.UInteger(1 << 14)
+	if nswindow := cocoa_window(win.window); nswindow != nil && win.custom_titlebar {
+		toolbar := send(^NS.Object, nswindow, "toolbar")
+		if send(NS.UInteger, nswindow, "styleMask") & FULL_SCREEN != 0 {
+			if toolbar != nil && send(bool, toolbar, "isVisible") {
+				send(nil, toolbar, "setVisible:", NS.BOOL(false))
+				win.toolbar_hidden = true
+			}
+		} else {
+			// Adding the toolbar back moves the frame, which the window must keep.
+			frame := send(NS.Rect, nswindow, "frame")
+			titlebar_hide(nswindow)
+			send(nil, nswindow, "setFrame:display:", frame, NS.BOOL(true))
+			toolbar = send(^NS.Object, nswindow, "toolbar")
+			if win.toolbar_hidden && toolbar != nil {
+				send(nil, toolbar, "setVisible:", NS.BOOL(true))
+			}
+			win.toolbar_hidden = false
+		}
+	}
+	window_titlebar_measure(win)
+}
+
 // Where the app's own title bar content can start (after the zoom button) and how tall the title
 // bar is; nothing in full screen, where AppKit hides both.
 @(private)

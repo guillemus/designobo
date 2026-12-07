@@ -1452,7 +1452,7 @@ parse_image :: proc(
 			"src",
 			"",
 			"<img> needs a src, so it was skipped",
-			"upload the image with upload_file and use its URL",
+			"use an absolute file path, or add the image with add-image",
 		)
 		return nil
 	}

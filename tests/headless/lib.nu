@@ -3,7 +3,7 @@ const repo = path self ../..
 # What timeout exits with when it ran out.
 const timed_out = 124
 
-def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast" }
+export def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast" }
 export def out [] { $env.HL_OUT }
 export def db [] { $env.HL_DB }
 export def recording [] { ($env.HEADLESS_RECORD? | default "0") == "1" }
@@ -45,13 +45,13 @@ def run-app [timeout: int, args: list<string>, --control]: any -> record {
     {said: ($result.stdout | str trim --right), code: $result.exit_code}
 }
 
-def launch [] {
+def launch [fonts: string = "offline"] {
     let log = $"(out)/app.log"
     let vars = {
         DESIGNOBO_DB: (db)
         DESIGNOBO_CONTROL: $env.HL_PORT
         DESIGNOBO_SIZE: 1440x900
-        DESIGNOBO_FONTS: offline
+        DESIGNOBO_FONTS: $fonts
         DESIGNOBO_HZ: 60
     }
     let bin = app
@@ -84,7 +84,7 @@ def rm-db [file: string] {
     glob $"($file).views*" | each {|view| rm -rf $view } | ignore
 }
 
-export def start [fixture?: string] {
+export def start [fixture?: string, --online] {
     let from = if $fixture == null {
         $"($env.HL_ROOT)/base.db"
     } else {
@@ -92,7 +92,7 @@ export def start [fixture?: string] {
     }
     rm-db (db)
     ^cp -c $from (db)
-    launch
+    launch (if $online { "online" } else { "offline" })
 }
 
 export def fixture [name: string, build: closure] {

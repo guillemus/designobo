@@ -17,6 +17,7 @@ import "core:net"
 import "core:os"
 import "core:path/filepath"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "libs:dui"
 
@@ -42,6 +43,114 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, ok: bool) {
 	scaled_w := max(1, math.round(w * scale))
 	scaled_h := max(1, math.round(h * scale))
 	return url, scaled_w, scaled_h, true
+}
+
+// import_local_images copies each image that HTML or CSS points at by a file path or file:// URL
+// into the database and points it at the copy, so the design doesn't depend on the file.
+import_local_images :: proc(source: string) -> (string, string) {
+	spans := image_ref_spans(source)
+	if len(spans) == 0 do return source, ""
+
+	builder := strings.builder_make(context.temp_allocator)
+	last := 0
+	for span in spans {
+		path, local := local_image_path(source[span[0]:span[1]])
+		if !local || span[0] < last do continue
+
+		bytes, read_err := os.read_entire_file(path, context.temp_allocator)
+		if read_err != nil do return "", fmt.aprintf("can't read %s: %v", path, read_err)
+
+		url, _, _, ok := store_image(bytes)
+		if !ok do return "", fmt.aprintf("%s isn't an image", path)
+
+		strings.write_string(&builder, source[last:span[0]])
+		strings.write_string(&builder, url)
+		last = span[1]
+	}
+
+	strings.write_string(&builder, source[last:])
+	return strings.to_string(builder), ""
+}
+
+local_image_path :: proc(value: string) -> (string, bool) {
+	if strings.has_prefix(value, "/") && !strings.has_prefix(value, "//") do return value, true
+
+	scheme :: "file://"
+	if len(value) > len(scheme) && strings.equal_fold(value[:len(scheme)], scheme) {
+		path, ok := net.percent_decode(value[len(scheme):], context.temp_allocator)
+		if ok && strings.has_prefix(path, "/") do return path, true
+	}
+
+	return "", false
+}
+
+// image_ref_spans finds the [start, end) of each url(...) and src=... value in source, in order.
+image_ref_spans :: proc(source: string) -> [dynamic][2]int {
+	spans := make([dynamic][2]int, context.temp_allocator)
+	lower := strings.clone(source, context.temp_allocator)
+	for &c in transmute([]u8)lower {
+		if 'A' <= c && c <= 'Z' do c += 'a' - 'A'
+	}
+
+	for at := 0; true; {
+		found := strings.index(lower[at:], "url(")
+		if found < 0 do break
+
+		start := skip_spaces(source, at + found + len("url("))
+		close: u8 = ')'
+		if start < len(source) && (source[start] == '"' || source[start] == '\'') {
+			close = source[start]
+			start += 1
+		}
+		end := start
+		for end < len(source) && source[end] != close do end += 1
+
+		append(&spans, image_ref_trimmed(source, start, end))
+		at = end
+	}
+
+	for at := 0; true; {
+		found := strings.index(lower[at:], "src")
+		if found < 0 do break
+
+		name := at + found
+		at = name + len("src")
+		if name > 0 && !strings.contains_rune(" \t\n\r\"'<", rune(source[name - 1])) do continue
+
+		start := skip_spaces(source, at)
+		if start >= len(source) || source[start] != '=' do continue
+
+		start = skip_spaces(source, start + 1)
+		end := start
+		if start < len(source) && (source[start] == '"' || source[start] == '\'') {
+			close := source[start]
+			start += 1
+			end = start
+			for end < len(source) && source[end] != close do end += 1
+		} else {
+			for end < len(source) && !strings.contains_rune(" \t\n\r>", rune(source[end])) do end += 1
+		}
+
+		append(&spans, image_ref_trimmed(source, start, end))
+		at = end
+	}
+
+	slice.sort_by(spans[:], proc(a, b: [2]int) -> bool {
+		return a[0] < b[0]
+	})
+	return spans
+}
+
+skip_spaces :: proc(text: string, at: int) -> int {
+	i := at
+	for i < len(text) && strings.contains_rune(" \t\n\r", rune(text[i])) do i += 1
+	return i
+}
+
+image_ref_trimmed :: proc(source: string, start, end: int) -> [2]int {
+	text := source[start:end]
+	lead := len(text) - len(strings.trim_left_space(text))
+	return {start + lead, start + lead + len(strings.trim_space(text))}
 }
 
 data_url_bytes :: proc(url: string, allocator := context.allocator) -> []u8 {
@@ -402,15 +511,26 @@ copy_selection :: proc() -> [dynamic]i64 {
 		}
 	}
 
+	frames := make([dynamic]^Design, tick_alloc())
+	for id in ids {
+		append(&frames, find_design(app.designs, id))
+	}
+	clip_fill(app.project.id, frames[:], reference)
+	clipboard_set(clipboard.text)
+
+	return ids
+}
+
+// clip_fill makes the in-app clipboard hold frames, read, of project, with reference as its text.
+clip_fill :: proc(project: i64, frames: []^Design, reference: string) {
 	clip_alloc := arena.reset(&clipboard.arena)
 	clipboard.frames = make([dynamic]Clip_Frame, clip_alloc)
 	clipboard.cut = make([dynamic]i64, clip_alloc)
-	clipboard.project = app.project.id
+	clipboard.project = project
 	clipboard.page = app.page
 	clipboard.pastes = 0
 
-	for id in ids {
-		frame := find_design(app.designs, id)
+	for frame in frames {
 		stored := clone_stored(frame.stored, clip_alloc)
 		size := design.frame_size(frame.doc)
 		clip_frame := Clip_Frame {
@@ -427,9 +547,6 @@ copy_selection :: proc() -> [dynamic]i64 {
 	}
 
 	clipboard.text = strings.clone(reference, clip_alloc)
-	clipboard_set(clipboard.text)
-
-	return ids
 }
 
 copy_page_reference :: proc() {
@@ -624,7 +741,8 @@ paste :: proc() {
 		return
 	}
 
-	copied_in_app := len(clipboard.frames) > 0 && clipboard_get(tick_alloc()) == clipboard.text
+	text := clipboard_get(tick_alloc())
+	copied_in_app := len(clipboard.frames) > 0 && text == clipboard.text
 	if copied_in_app {
 		paste_frames()
 		return
@@ -636,7 +754,70 @@ paste :: proc() {
 			bytes = bytes,
 		}
 		paste_images({image})
+		return
 	}
+
+	paste_reference(text)
+}
+
+// paste_reference pastes the frames a copied reference names, read from the database, as if they
+// were copied in the app. Text that isn't a reference to frames pastes nothing.
+paste_reference :: proc(text: string) {
+	project, ids, ok := reference_frames(text)
+	if !ok do return
+
+	designs := app.designs
+	if project != app.project.id {
+		context.allocator = tick_alloc()
+		designs = load_designs(project)
+	}
+
+	frames := make([dynamic]^Design, tick_alloc())
+	for id in ids {
+		frame := find_design(designs, id)
+		if frame == nil || !read_design(designs, frame) do continue
+		append(&frames, frame)
+	}
+
+	if len(frames) == 0 {
+		if len(ids) == 1 {
+			toast("The copied frame no longer exists")
+		} else {
+			toast("The copied frames no longer exist")
+		}
+		return
+	}
+	if len(frames) < len(ids) do toast("Some copied frames no longer exist")
+
+	clip_fill(project, frames[:], text)
+	paste_frames()
+}
+
+// reference_frames reads the project and frame ids a copied reference names. A reference to a
+// layer names none, as the web version doesn't paste those either.
+reference_frames :: proc(text: string) -> (project: i64, ids: [dynamic]i64, ok: bool) {
+	ids = make([dynamic]i64, tick_alloc())
+	lines := strings.split_lines(strings.trim_space(text), tick_alloc())
+	if len(lines) == 0 do return 0, ids, false
+
+	project_prefix :: "designobo project: "
+	if !strings.has_prefix(lines[0], project_prefix) do return 0, ids, false
+	project_id, project_ok := strconv.parse_i64(lines[0][len(project_prefix):])
+	if !project_ok do return 0, ids, false
+
+	for line in lines[1:] {
+		switch {
+		case strings.has_prefix(line, "node id:"), strings.contains(line, ", in frame "):
+			return 0, ids, false
+		case strings.has_prefix(line, "frame id: "):
+			if id, id_ok := strconv.parse_i64(line[len("frame id: "):]); id_ok do append(&ids, id)
+		case strings.has_suffix(line, ")") && strings.contains(line, "(frame, id "):
+			listed := line[strings.index(line, "(frame, id ") + len("(frame, id "):]
+			if id, id_ok := strconv.parse_i64(strings.trim_suffix(listed, ")")); id_ok do append(&ids, id)
+		}
+	}
+
+	return project_id, ids, len(ids) > 0
 }
 
 paste_images :: proc(items: []Image_In) {
