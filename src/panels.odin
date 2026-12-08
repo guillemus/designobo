@@ -19,7 +19,7 @@ import "libs:dui"
 
 PANEL_W :: f32(280)
 TITLE_H :: 2 * TRAFFIC_LIGHTS_Y
-INSET :: f32(8)
+INSET :: (TITLE_H - ROW_H) / 2
 ROW_H :: f32(28)
 
 @(private = "file")
