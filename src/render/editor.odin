@@ -381,26 +381,19 @@ label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 	}
 
 	root_span := node_span(frame, 0)
-	padding := f64(outline_pad(frame))
-	outlined := Span4 {
-		root_span.x0 - padding,
-		root_span.y0 - padding,
-		root_span.x1 + padding,
-		root_span.y1 + padding,
-	}
 
 	zoom := state.camera.zoom
-	screen_w := (outlined.x1 - outlined.x0) * zoom
+	screen_w := (root_span.x1 - root_span.x0) * zoom
 	if screen_w < LABEL_MIN_PX do return {}, false
 
 	label_text := frame_label(frame)
 	text_w := f64(ui_text_width(label_text, LABEL_PX))
 	label_w := min(text_w, screen_w)
 	label := Span4 {
-		outlined.x0,
-		outlined.y0 - LABEL_ZONE_PX / zoom,
-		outlined.x0 + label_w / zoom,
-		outlined.y0,
+		root_span.x0,
+		root_span.y0 - LABEL_ZONE_PX / zoom,
+		root_span.x0 + label_w / zoom,
+		root_span.y0,
 	}
 
 	return label, true

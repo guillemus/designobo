@@ -131,57 +131,6 @@ draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
 			probe_note(frame, frame_idx, root_bounds, probe_kind)
 		}
 	}
-
-	if pad := outline_pad(frame); pad > 0 {
-		outline := outline_rect(transform, root.box, pad)
-		draw_outline(outline, transform.scale, view)
-	}
-}
-
-// Frames without a fill get a dashed, rounded outline a little outside their edges, like
-// Figma's component sets: editor chrome only, so a transparent component shows where it is on
-// any canvas color. World units; the frame's label sits above the outline.
-OUTLINE_PAD :: 12.0
-OUTLINE_RADIUS :: 6.0
-OUTLINE_COLOR :: Color{151, 71, 255, 255}
-
-outline_pad :: proc(frame: ^Frame) -> f32 {
-	if len(frame.nodes) == 0 || .Hide_Labels in state.options || frame_plain(frame) {
-		return 0
-	}
-
-	root := &frame.nodes[0]
-	unfilled := root.fill_kind == .None || (root.fill_kind == .Solid && root.fill.a == 0)
-	if unfilled do return OUTLINE_PAD
-
-	return 0
-}
-
-outline_rect :: proc(transform: Xform, box: Rect, pad: f32) -> Rect {
-	screen_box := xform_rect(transform, box)
-	screen_pad := pad * transform.scale
-	return {
-		screen_box.x - screen_pad,
-		screen_box.y - screen_pad,
-		screen_box.w + 2 * screen_pad,
-		screen_box.h + 2 * screen_pad,
-	}
-}
-
-draw_outline :: proc(rect: Rect, scale: f32, view: Rect) {
-	if !rect_overlaps(rect, view) do return
-
-	radius := OUTLINE_RADIUS * scale
-	outline := Instance {
-		rect   = {rect.x, rect.y, rect.w, rect.h},
-		radii  = radius,
-		clip   = NO_CLIP,
-		color1 = with_alpha(OUTLINE_COLOR, 0.9),
-		params = {state.pixel_ratio + 1, state.pixel_ratio, 0, 1},
-		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(Stroke_Align.Center)},
-		extra  = {0, u16(Stroke_Style.Dashed) | STROKE_THIN},
-	}
-	batch_push(&state.batch, outline)
 }
 
 // Draws the nodes in [first, last), a subtree or one node; last < 0 means to the end. They
@@ -1385,9 +1334,6 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 	frame := &state.frames[frame_idx]
 
 	color := LABEL_COLOR
-	if outline_pad(frame) > 0 {
-		color = OUTLINE_COLOR
-	}
 	if frame_id(frame) in state.selected {
 		color = SELECT_COLOR
 	}
@@ -1400,14 +1346,14 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 
 	if !font_drawable(state.ui_font) do return
 
-	outline := outline_rect(transform, frame.nodes[0].box, outline_pad(frame))
+	box := xform_rect(transform, frame.nodes[0].box)
 	label_px := LABEL_PX * state.pixel_ratio
-	baseline := outline.y - gap * state.pixel_ratio
+	baseline := box.y - gap * state.pixel_ratio
 
 	above_view := baseline < view.y
 	below_view := baseline - label_px > view.y + view.h
-	right_of_view := outline.x > view.x + view.w
-	left_of_view := outline.x + outline.w < view.x
+	right_of_view := box.x > view.x + view.w
+	left_of_view := box.x + box.w < view.x
 	if above_view || below_view || right_of_view || left_of_view {
 		return
 	}
@@ -1417,7 +1363,7 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 	}
 
 	clip_frame := Clip_Frame {
-		clip    = {outline.x, view.y, outline.w, view.h},
+		clip    = {box.x, view.y, box.w, view.h},
 		opacity = 1,
 	}
 
@@ -1438,15 +1384,15 @@ draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 
 	ellipsis_shaped := shape_plain(state.ui_font, "…")
 	ellipsis_glyphs := shaped_glyphs(ellipsis_shaped)
-	truncated := width > outline.w
-	room := outline.x + outline.w
+	truncated := width > box.w
+	room := box.x + box.w
 	if truncated {
 		for mark in ellipsis_glyphs {
 			room -= mark.advance * label_px
 		}
 	}
 
-	pen_x := outline.x
+	pen_x := box.x
 	for glyph_idx in order {
 		glyph := glyphs[glyph_idx]
 		if truncated && pen_x + glyph.advance * label_px > room {
