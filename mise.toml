@@ -20,7 +20,7 @@ odin = "dev-2026-11a"
 # build:dev and build:fast; DUI_TEST (script steps and `designobo ctl`, for the tests) is on in
 # every build but the shipped one; DESIGNOBO_TRACE (writes the DESIGNOBO_TRACE file) is on in build:trace.
 # Every app build is stamped by tools/stamp.nu with its version, build number, commit and channel. Only
-# tools/release.nu sets APP_VERSION, which makes a stable build; the rest are dev.
+# tools/release.nu sets APP_VERSION, to a version (stable) or "dev"; only those builds update.
 [env]
 COLLECTIONS = "-collection:libs={{config_root}}/libs -collection:app={{config_root}}/src"
 LINK = "-extra-linker-flags:-Wl,-no_warn_duplicate_libraries"
@@ -180,7 +180,7 @@ description = "Copy the local dui (built) and dsql checkouts into libs/"
 run = "tools/libs-sync.nu"
 
 [tasks.release]
-description = "Build HEAD in a clean checkout, sign, notarize and publish Designobo.dmg as a GitHub release: mise run release 0.0.2"
+description = "Build HEAD in a clean checkout, sign, notarize and publish Designobo.dmg as a GitHub release: mise run release 0.0.2, or mise run release dev"
 run = "tools/release.nu"
 
 [tasks."build:app"]

@@ -1,6 +1,7 @@
 package designobo
 
 import "app:applog"
+import "app:db"
 import "app:theme"
 import "base:runtime"
 import "core:c"
@@ -17,10 +18,11 @@ import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 import curl "vendor:curl"
 
-// Stamped by tools/stamp.nu. A stable build has a version; everything else is "dev".
+// Stamped by tools/stamp.nu. A published build is a stable version or "dev"; a local one is "dev" too.
 APP_VERSION :: #config(APP_VERSION, "dev")
 APP_BUILD :: #config(APP_BUILD, 0)
 APP_CHANNEL :: #config(APP_CHANNEL, "dev")
+APP_RELEASED :: #config(APP_RELEASED, false)
 APP_COMMIT :: APP_COMMIT_STAMP[1:]
 
 @(private = "file")
@@ -35,6 +37,11 @@ UPDATE_REQUIREMENT ::
 	`=anchor apple generic and identifier "com.designobo.desktop" and certificate leaf[subject.OU] = "` +
 	UPDATE_TEAM +
 	`"`
+
+Update_Channel :: enum {
+	Stable,
+	Dev,
+}
 
 Update_State :: enum {
 	Idle,
@@ -53,6 +60,9 @@ Update_Job_Kind :: enum {
 
 Update_Job :: struct {
 	kind:    Update_Job_Kind,
+	channel: Update_Channel,
+	// The channel changed while it ran, so its result is dropped.
+	stale:   bool,
 	build:   int,
 	bundle:  string,
 	version: string,
@@ -71,6 +81,7 @@ Update_Latest :: struct {
 }
 
 update: struct {
+	channel:   Update_Channel,
 	state:     Update_State,
 	job:       ^Update_Job,
 	latest:    Update_Latest,
@@ -80,9 +91,50 @@ update: struct {
 	error_mem: Swap,
 }
 
-// Installed apps check for updates, dev installs too; builds run from build/ don't.
+// Installed releases update themselves; builds from source don't.
 update_enabled :: proc() -> bool {
-	return APP_BUILD > 0 && setup_bundled(setup_exe())
+	return APP_RELEASED && APP_BUILD > 0 && setup_bundled(setup_exe())
+}
+
+// By build number. A stable release cut from a dev build's own commit shares it, and still replaces it.
+update_newer :: proc(version: string, build: int) -> bool {
+	if build != APP_BUILD do return build > APP_BUILD
+	return APP_VERSION == "dev" && version != "dev"
+}
+
+update_start :: proc() {
+	pref := db.pref_get("update_channel", context.temp_allocator) or_else ""
+	if pref == "" do pref = APP_CHANNEL
+	update.channel = pref == "dev" ? .Dev : .Stable
+}
+
+update_set_channel :: proc(channel: Update_Channel) {
+	if channel == update.channel do return
+	pref := channel == .Dev ? "dev" : "stable"
+	if !db_saved(db.pref_set("update_channel", pref), "Can't save the update channel") do return
+
+	update.channel = channel
+	update.latest = {}
+	update.error = ""
+	if update.job != nil {
+		update.job.stale = true
+		update_cancel()
+		update.state = .Checking
+		return
+	}
+	update_check()
+}
+
+// "0.0.11", or "dev build 213".
+update_name :: proc(version: string, build: int) -> string {
+	if version == "dev" do return tprintf("dev build %d", build)
+	return version
+}
+
+@(private = "file")
+update_title :: proc(version: string, build: int) -> string {
+	if version == "dev" do return tprintf("Dev build %d", build)
+	return tprintf("Version %s", version)
 }
 
 // Like "build 185 · 103345e".
@@ -128,7 +180,8 @@ update_download :: proc() {
 }
 
 update_retry :: proc() {
-	if update.latest.build > APP_BUILD {
+	// A dev build may have been replaced since the check, so that one is checked again.
+	if update.latest.version != "dev" && update_newer(update.latest.version, update.latest.build) {
 		update.state = .Available
 		update_download()
 	} else {
@@ -183,6 +236,7 @@ update_run :: proc(kind: Update_Job_Kind) {
 	heap := runtime.heap_allocator()
 	job := new(Update_Job, heap)
 	job.kind = kind
+	job.channel = update.channel
 	job.bundle = strings.clone(update_bundle(setup_exe()), heap)
 	job.version = strings.clone(update.latest.version, heap)
 	job.sha256 = strings.clone(update.latest.sha256, heap)
@@ -215,6 +269,11 @@ update_finish :: proc(job: ^Update_Job) {
 		free(job, heap)
 	}
 
+	if job.stale {
+		update_check()
+		return
+	}
+
 	switch job.kind {
 	case .Check:
 		if job.error != "" {
@@ -229,7 +288,7 @@ update_finish :: proc(job: ^Update_Job) {
 			strings.clone(job.sha256, mem),
 		}
 		update.error = ""
-		update.state = job.build > APP_BUILD ? .Available : .Current
+		update.state = update_newer(job.version, job.build) ? .Available : .Current
 	case .Download:
 		if sync.atomic_load(&job.cancel) {
 			update.state = .Available
@@ -278,26 +337,41 @@ update_work :: proc(job: ^Update_Job) {
 	_ = sdl.PushEvent(&wake)
 }
 
+// Dev takes whichever of the two feeds is newer, so it never falls behind stable.
 @(private = "file")
 update_work_check :: proc(job: ^Update_Job) {
-	url := "https://github.com/" + UPDATE_REPO + "/releases/latest/download/latest.json"
-	body, ok := http_get(url)
-	if !ok {
-		job.error = strings.clone("couldn't download latest.json")
+	latest, err := update_feed("latest/download")
+	if err != "" {
+		job.error = strings.clone(err)
 		return
 	}
-	defer delete(body)
-
-	latest: Update_Latest
-	if err := json.unmarshal(body, &latest); err != nil || latest.version == "" {
-		job.error = fmt.aprint("bad latest.json:", err)
-		return
+	if job.channel == .Dev {
+		// Missing until the first dev release.
+		dev, dev_err := update_feed("download/dev")
+		if dev_err != "" {
+			log.info("update check, dev:", dev_err)
+		} else if dev.build > latest.build {
+			latest = dev
+		}
 	}
 	delete(job.version)
 	delete(job.sha256)
 	job.version = latest.version
 	job.build = latest.build
 	job.sha256 = latest.sha256
+}
+
+@(private = "file")
+update_feed :: proc(path: string) -> (latest: Update_Latest, error: string) {
+	url := fmt.tprintf("https://github.com/%s/releases/%s/latest.json", UPDATE_REPO, path)
+	body, ok := http_get(url)
+	if !ok do return {}, "couldn't download latest.json"
+	defer delete(body)
+
+	if err := json.unmarshal(body, &latest); err != nil || latest.version == "" {
+		return {}, fmt.tprint("bad latest.json:", err)
+	}
+	return latest, ""
 }
 
 @(private = "file")
@@ -309,10 +383,11 @@ update_work_download :: proc(job: ^Update_Job) -> string {
 		return fmt.tprintf("Can't write to %s. Move Designobo to a folder you own.", parent)
 	}
 
+	tag := job.version == "dev" ? "dev" : fmt.tprintf("v%s", job.version)
 	url := fmt.tprintf(
-		"https://github.com/%s/releases/download/v%s/Designobo.dmg",
+		"https://github.com/%s/releases/download/%s/Designobo.dmg",
 		UPDATE_REPO,
-		job.version,
+		tag,
 	)
 	dmg_bytes, downloaded := update_fetch(job, url)
 	defer delete(dmg_bytes)
@@ -423,7 +498,14 @@ update_button :: proc() {
 	switch update.state {
 	case .Ready:
 		if dk_button("Restart to update", .Primary, icon = .Refresh, pad = 12) do update_restart()
-		dk_tooltip(tprintf("Designobo %s is downloaded", update.latest.version), ui.last_id, false)
+		dk_tooltip(
+			tprintf(
+				"Designobo %s is downloaded",
+				update_name(update.latest.version, update.latest.build),
+			),
+			ui.last_id,
+			false,
+		)
 		return
 	case .Downloading:
 		update_progress_pill()
@@ -455,7 +537,10 @@ update_button :: proc() {
 		button.fill = result.hovered ? {0x0d, 0x99, 0xff, 70} : theme.ACCENT_SOFT
 		button.border = {0x0d, 0x99, 0xff, 115}
 		button.label = "Download update"
-		tip = tprintf("Download Designobo %s", update.latest.version)
+		tip = tprintf(
+			"Download Designobo %s",
+			update_name(update.latest.version, update.latest.build),
+		)
 		dui.enter_node(ui, id, button)
 		dk_icon(.Download, theme.ACCENT, 15)
 	case .Checking:
@@ -505,7 +590,14 @@ update_progress_pill :: proc() {
 	dui.spinner(ui, {size = 14, color = theme.ACCENT})
 	dk_label(text, {color = theme.ACCENT, weight = .Medium, nowrap = true})
 	dui.leave(ui)
-	dk_tooltip(tprintf("Downloading Designobo %s", update.latest.version), id, false)
+	dk_tooltip(
+		tprintf(
+			"Downloading Designobo %s",
+			update_name(update.latest.version, update.latest.build),
+		),
+		id,
+		false,
+	)
 }
 
 // The updates card in Settings › About.
@@ -513,14 +605,80 @@ update_card :: proc() {
 	ui := dui_host.ui
 	card := dui.Box {
 		width        = dui.grow(),
-		padding      = dui.pad(14, 12),
-		gap          = 6,
 		radius       = theme.RADIUS_LG,
 		fill         = theme.SURFACE,
 		border       = theme.LINE,
 		border_width = 1,
 	}
-	if dui.column(ui, card) do update_card_body()
+	if dui.column(ui, card) {
+		if dui.column(ui, {width = dui.grow(), padding = dui.pad(14, 12), gap = 6}) {
+			update_card_body()
+		}
+		if update_enabled() do update_channel_row()
+	}
+}
+
+@(private = "file")
+update_channel_detail :: proc(channel: Update_Channel) -> (name, note, detail: string) {
+	switch channel {
+	case .Stable:
+		return "Stable", "Finished releases only.", "Finished releases."
+	case .Dev:
+		return "Dev", "Latest work in progress. May break.", "Latest work in progress."
+	}
+	return
+}
+
+@(private = "file")
+update_channel_row :: proc() {
+	ui := dui_host.ui
+	row := dui.Box {
+		width = dui.grow(),
+		padding = dui.pad(14, 12),
+		gap = 12,
+		align = .Center,
+		border = theme.LINE,
+		border_sides = {top = hairline()},
+	}
+	if dui.row(ui, row) {
+		name, note, _ := update_channel_detail(update.channel)
+		if dui.column(ui, {width = dui.grow(), gap = 2}) {
+			dk_label("Update channel", {weight = .Medium, width = dui.grow()})
+			dk_text(note, {variant = .Label, tone = .Muted, width = dui.grow()})
+		}
+
+		pressed := dk_button(name, height = 32, pad = 12, chevron = true, press = true)
+		button := ui.last_id
+		menu := dui.sub_id(button, 1)
+		if pressed do dui.toggle_menu(ui, menu)
+
+		style := new_clone(ui.styles.menu, tick_alloc())
+		style.item_height = 48
+		options := dui.Menu {
+			id     = menu,
+			anchor = button,
+			width  = 282,
+			align  = .End,
+			style  = style,
+		}
+		if dui.menu(ui, {}, options) do update_channel_items()
+	}
+}
+
+@(private = "file")
+update_channel_items :: proc() {
+	ui := dui_host.ui
+	for channel in Update_Channel {
+		name, _, detail := update_channel_detail(channel)
+		checked := update.channel == channel
+		pressed := dui.menu_item_begin(ui, name, {checked = checked, key = u64(channel)})
+		if dui.column(ui, {width = dui.grow(), key = u64(channel)}) {
+			dui.menu_item_text(ui)
+			dk_label(detail, {variant = .Label, tone = .Muted})
+		}
+		dui.menu_item_end(ui)
+		if pressed do update_set_channel(channel)
+	}
 }
 
 @(private = "file")
@@ -538,28 +696,39 @@ update_card_body :: proc() {
 	case .Idle, .Current:
 		title = "Up to date"
 		detail = update_checked_text()
-		if !update_enabled() {
-			title = tprintf("Designobo %s", APP_VERSION)
+		ahead := update.latest.build > 0 && update.latest.build < APP_BUILD
+		if update.channel == .Stable && ahead {
+			title = "You're ahead of stable"
+			detail = "You'll move over with the next stable release."
+		}
+		if !APP_RELEASED {
+			title = "Dev build"
+			detail = "Built from source, so it doesn't update itself."
+		} else if !update_enabled() {
+			title = tprintf("Designobo %s", update_name(APP_VERSION, APP_BUILD))
 			detail = "This build doesn't update itself."
 		}
 	case .Checking:
-		title = tprintf("Designobo %s", APP_VERSION)
+		title = tprintf("Designobo %s", update_name(APP_VERSION, APP_BUILD))
 		detail = "Checking for updates…"
 	case .Available:
-		title = tprintf("Version %s is available", update.latest.version)
-		detail = tprintf("You have %s, %s.", APP_VERSION, app_build_text())
+		title = tprintf(
+			"%s is available",
+			update_title(update.latest.version, update.latest.build),
+		)
+		detail = tprintf("You have %s.", update_name(APP_VERSION, APP_BUILD))
 		detail_tone.tone = .Secondary
 	case .Downloading:
-		title = tprintf("Downloading %s", update.latest.version)
+		title = tprintf("Downloading %s", update_name(update.latest.version, update.latest.build))
 		detail = "Starting…"
 		if total > 0 do detail = tprintf("%.1f of %.1f MB", f64(now) / 1e6, f64(total) / 1e6)
 		if total > 0 && now >= total do detail = "Checking the download…"
 	case .Ready:
-		title = tprintf("Version %s is ready", update.latest.version)
+		title = tprintf("%s is ready", update_title(update.latest.version, update.latest.build))
 		detail = "Restart Designobo to finish updating."
 		detail_tone.tone = .Secondary
 	case .Failed:
-		title = tprintf("Designobo %s", APP_VERSION)
+		title = tprintf("Designobo %s", update_name(APP_VERSION, APP_BUILD))
 		detail = update.error
 		detail_tone.color = theme.BRAND
 	}

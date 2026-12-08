@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use lib.nu repo
 
-# What every build carries. APP_VERSION is set by tools/release.nu only, which makes the build stable.
+# What every build carries. Only tools/release.nu sets APP_VERSION: a version, or "dev".
 export def build-stamp [] {
   cd $repo
   let version = $env.APP_VERSION? | default "dev"
@@ -11,6 +11,7 @@ export def build-stamp [] {
     build: (^git rev-list --count HEAD | str trim | into int)
     commit: ((^git rev-parse --short HEAD | str trim) + (if $dirty { "-dirty" } else { "" }))
     channel: (if $version == "dev" { "dev" } else { "stable" })
+    released: ($env.APP_VERSION? != null)
   }
 }
 
@@ -23,5 +24,6 @@ def main [] {
     $"-define:APP_BUILD=($stamp.build)"
     $"-define:APP_COMMIT=g($stamp.commit)"
     $"-define:APP_CHANNEL=($stamp.channel)"
+    $"-define:APP_RELEASED=($stamp.released)"
   ] | str join " "
 }

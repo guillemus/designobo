@@ -394,7 +394,7 @@ license_personal_pane :: proc() {
 		}
 	}
 
-	dui.gap(dui_host.ui, 24, 0)
+	dui.gap(dui_host.ui, status == .Ended ? 24 : 4, 0)
 	if status == .Ended {
 		if dui.row(ui, {width = dui.grow(), gap = 12}) {
 			if dk_button("Manage subscription") {
@@ -405,12 +405,12 @@ license_personal_pane :: proc() {
 			}
 		}
 	} else {
-		price_card()
+		license_card()
 	}
 
 	if status == .Ended do return
 
-	dui.gap(dui_host.ui, 28, 0)
+	dui.gap(dui_host.ui, 4, 0)
 	dk_label("Have a license key?", {variant = .Label, weight = .Medium, tone = .Secondary})
 	dui.gap(dui_host.ui, 8, 0)
 	busy := license_ui.job != nil
@@ -449,39 +449,6 @@ license_personal_pane :: proc() {
 			"From your agent: designobo license KEY",
 			{variant = .Label, tone = .Muted, width = dui.grow()},
 		)
-	}
-}
-
-@(private = "file")
-price_card :: proc() {
-	ui := dui_host.ui
-	card := dui.Box {
-		width        = dui.grow(),
-		padding      = dui.all(16),
-		gap          = 8,
-		radius       = 8,
-		fill         = theme.SURFACE,
-		border       = theme.LINE,
-		border_width = 1,
-	}
-	if dui.column(ui, card) {
-		if dui.row(ui, {gap = 6, align = .End}) {
-			dk_label("$89", {variant = .Heading, weight = .Heading})
-			if dui.column(ui, {padding = {bottom = 3}}) {
-				dk_label("per year", {tone = .Muted})
-			}
-		}
-		dui.gap(dui_host.ui, 4, 0)
-		for line, i in ([]string{"Commercial use, for you", "Up to 3 Macs", "Email support"}) {
-			if dui.row(ui, {gap = 10, align = .Center, key = u64(i)}) {
-				dk_icon(.Check, theme.SUCCESS, 14)
-				dk_label(line)
-			}
-		}
-		dui.gap(dui_host.ui, 8, 0)
-		if dk_button("Buy license", .Inverse, width = dui.grow()) {
-			open_url(BUY_URL)
-		}
 	}
 }
 

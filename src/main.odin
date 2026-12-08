@@ -85,6 +85,7 @@ main :: proc() {
 	fonts_init()
 	control_init()
 	license_start()
+	update_start()
 
 	if err := db.reclaim(); err != nil do log.warn("database not reclaimed:", err)
 	notify_listen()
