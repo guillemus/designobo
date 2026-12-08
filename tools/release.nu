@@ -23,6 +23,7 @@ def main [version: string, --notes: string = "Alpha release."] {
   ^git worktree add --detach $tree HEAD
   # Built from ~/projects/dui by libs:sync, not in git.
   cp libs/dui/libdui.a $"($tree)/libs/dui/libdui.a"
+  mkdir $"($tree)/build"
   try {
     with-env {APP_VERSION: $version} {
       cd $tree
