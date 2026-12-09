@@ -18,10 +18,10 @@ import "libs:dui"
 import sdl "libs:dui/libs/sdl3"
 import curl "vendor:curl"
 
-// Stamped by tools/stamp.nu. A published build is a stable version or "dev"; a local one is "dev" too.
+// Stamped by tools/stamp.nu. A published build is a stable version or "nightly"; a local one is "dev".
 APP_VERSION :: #config(APP_VERSION, "dev")
 APP_BUILD :: #config(APP_BUILD, 0)
-APP_CHANNEL :: #config(APP_CHANNEL, "dev")
+APP_CHANNEL :: #config(APP_CHANNEL, "nightly")
 APP_RELEASED :: #config(APP_RELEASED, false)
 APP_COMMIT :: APP_COMMIT_STAMP[1:]
 
@@ -40,7 +40,7 @@ UPDATE_REQUIREMENT ::
 
 Update_Channel :: enum {
 	Stable,
-	Dev,
+	Nightly,
 }
 
 Update_State :: enum {
@@ -99,21 +99,22 @@ update_enabled :: proc() -> bool {
 	return APP_RELEASED && APP_BUILD > 0 && setup_bundled(setup_exe())
 }
 
-// By build number. A stable release cut from a dev build's own commit shares it, and still replaces it.
+// By build number. A stable release cut from a nightly's own commit shares it, and still replaces it.
 update_newer :: proc(version: string, build: int) -> bool {
 	if build != APP_BUILD do return build > APP_BUILD
-	return APP_VERSION == "dev" && version != "dev"
+	return APP_VERSION == "nightly" && version != "nightly"
 }
 
 update_start :: proc() {
 	pref := db.pref_get("update_channel", context.temp_allocator) or_else ""
 	if pref == "" do pref = APP_CHANNEL
-	update.channel = pref == "dev" ? .Dev : .Stable
+	// "dev" is the nightly channel's name before the rename.
+	update.channel = pref == "nightly" || pref == "dev" ? .Nightly : .Stable
 }
 
 update_set_channel :: proc(channel: Update_Channel) {
 	if channel == update.channel do return
-	pref := channel == .Dev ? "dev" : "stable"
+	pref := channel == .Nightly ? "nightly" : "stable"
 	if !db_saved(db.pref_set("update_channel", pref), "Can't save the update channel") do return
 
 	update.channel = channel
@@ -128,15 +129,15 @@ update_set_channel :: proc(channel: Update_Channel) {
 	update_check()
 }
 
-// "0.0.11", or "dev build 213".
+// "0.0.11", or "nightly build 213".
 update_name :: proc(version: string, build: int) -> string {
-	if version == "dev" do return tprintf("dev build %d", build)
+	if version == "nightly" do return tprintf("nightly build %d", build)
 	return version
 }
 
 @(private = "file")
 update_title :: proc(version: string, build: int) -> string {
-	if version == "dev" do return tprintf("Dev build %d", build)
+	if version == "nightly" do return tprintf("Nightly build %d", build)
 	return tprintf("Version %s", version)
 }
 
@@ -183,8 +184,9 @@ update_download :: proc() {
 }
 
 update_retry :: proc() {
-	// A dev build may have been replaced since the check, so that one is checked again.
-	if update.latest.version != "dev" && update_newer(update.latest.version, update.latest.build) {
+	// A nightly may have been replaced since the check, so that one is checked again.
+	if update.latest.version != "nightly" &&
+	   update_newer(update.latest.version, update.latest.build) {
 		update.state = .Available
 		update_download()
 	} else {
@@ -343,7 +345,7 @@ update_work :: proc(job: ^Update_Job) {
 	_ = sdl.PushEvent(&wake)
 }
 
-// Dev takes whichever of the two feeds is newer, so it never falls behind stable.
+// Nightly takes whichever of the two feeds is newer, so it never falls behind stable.
 @(private = "file")
 update_work_check :: proc(job: ^Update_Job) {
 	latest, err := update_feed("latest/download")
@@ -351,13 +353,13 @@ update_work_check :: proc(job: ^Update_Job) {
 		job.error = strings.clone(err)
 		return
 	}
-	if job.channel == .Dev {
-		// Missing until the first dev release.
-		dev, dev_err := update_feed("download/dev")
-		if dev_err != "" {
-			log.info("update check, dev:", dev_err)
-		} else if dev.build > latest.build {
-			latest = dev
+	if job.channel == .Nightly {
+		// Missing until the first nightly release.
+		nightly, nightly_err := update_feed("download/nightly")
+		if nightly_err != "" {
+			log.info("update check, nightly:", nightly_err)
+		} else if nightly.build > latest.build {
+			latest = nightly
 		}
 	}
 	delete(job.version)
@@ -392,7 +394,7 @@ update_work_download :: proc(job: ^Update_Job) -> string {
 	}
 
 	tag := job.tag
-	if tag == "" do tag = job.version == "dev" ? "dev" : fmt.tprintf("v%s", job.version)
+	if tag == "" do tag = job.version == "nightly" ? "nightly" : fmt.tprintf("v%s", job.version)
 	url := fmt.tprintf(
 		"https://github.com/%s/releases/download/%s/Designobo.dmg",
 		UPDATE_REPO,
@@ -632,8 +634,8 @@ update_channel_detail :: proc(channel: Update_Channel) -> (name, note, detail: s
 	switch channel {
 	case .Stable:
 		return "Stable", "Finished releases only.", "Finished releases."
-	case .Dev:
-		return "Dev", "Latest work in progress. May break.", "Latest work in progress."
+	case .Nightly:
+		return "Nightly", "Latest work in progress. May break.", "Latest work in progress."
 	}
 	return
 }

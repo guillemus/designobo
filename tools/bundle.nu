@@ -14,7 +14,7 @@ def main [binary = "build/designobo", --release] {
   mkdir $"($contents)/MacOS" $"($contents)/Resources"
   cp assets/Info.plist $"($contents)/Info.plist"
   let stamp = build-stamp
-  let version = if $stamp.version == "dev" { "0.0.0" } else { $stamp.version }
+  let version = if $stamp.version in [dev nightly] { "0.0.0" } else { $stamp.version }
   ^plutil -replace CFBundleShortVersionString -string $version $"($contents)/Info.plist"
   ^plutil -replace CFBundleVersion -string $"($stamp.build)" $"($contents)/Info.plist"
   cp assets/icon.icns $"($contents)/Resources/Designobo.icns"
