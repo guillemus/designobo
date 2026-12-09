@@ -423,18 +423,18 @@ frame_content_extent :: proc(key: string) -> (top, bottom, height: f64, cropped,
 	cropped = frame.nodes[0].written_clip
 	root_end := int(frame.nodes[0].end)
 	for child := 1; child < root_end; child = int(frame.nodes[child].end) {
-		child_box := paint_box(&frame.nodes[child])
+		child_box := paint_box(frame, &frame.nodes[child])
 		if child_box.x < -1 || child_box.y < -1 {
 			cropped = true
 		}
 	}
 
-	height = f64(paint_box(&frame.nodes[0]).h)
+	height = f64(paint_box(frame, &frame.nodes[0]).h)
 	top = math.F64_MAX
 	bottom = -math.F64_MAX
 	for node_idx := 1; node_idx < len(frame.nodes); {
 		node := &frame.nodes[node_idx]
-		node_box := paint_box(node)
+		node_box := paint_box(frame, node)
 		if node_box.w > 0 && node_box.h > 0 {
 			top = min(top, f64(node_box.y))
 			bottom = max(bottom, f64(node_box.y + node_box.h))

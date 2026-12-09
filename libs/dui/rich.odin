@@ -281,7 +281,10 @@ layout_rich :: proc(
 						rich_layout.max_word = max(rich_layout.max_word, builder.word)
 
 						here, _ := utf8.decode_rune_in_string(text[offset:])
-						if can_break_between(here, rich_next_rune(spans, span_idx, int(next), segment_end)) {
+						if can_break_between(
+							here,
+							rich_next_rune(spans, span_idx, int(next), segment_end),
+						) {
 							builder.break_at = {
 								frag  = len(builder.frags) - 1,
 								at    = next,
@@ -361,17 +364,36 @@ draw_rich :: proc(ui: ^UI, rich_layout: ^Rich_Layout, x, y, w: f32, align: Align
 			}
 
 			frag_text := rich_layout.spans[frag.span].text[frag.start:frag.end]
-			draw_text(ui, {frag_x, text_y}, frag_text, run.font, run.size, run.color, frag.level & 1 == 1)
+			draw_text(
+				ui,
+				{frag_x, text_y},
+				frag_text,
+				run.font,
+				run.size,
+				run.color,
+				frag.level & 1 == 1,
+			)
 
 			if run.underline.a > 0 {
 				underline_y := baseline + max(1, run.size * 0.08)
-				draw_line(ui, {frag_x, underline_y}, {frag_x + frag.w, underline_y}, 1, run.underline)
+				draw_line(
+					ui,
+					{frag_x, underline_y},
+					{frag_x + frag.w, underline_y},
+					1,
+					run.underline,
+				)
 			}
 		}
 	}
 }
 
-rich_text :: proc(ui: ^UI, spans: []Span, options: Text_Options = {}, loc := #caller_location) -> Result {
+rich_text :: proc(
+	ui: ^UI,
+	spans: []Span,
+	options: Text_Options = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	if try_cull(ui, id, {width = options.width}) do return {id = id}
 
@@ -446,7 +468,12 @@ rich_bidi :: proc(
 		para_end := total
 		if newline >= 0 do para_end = para_start + newline
 
-		para_level := bidi_levels(text[para_start:para_end], dir, levels[para_start:para_end], ui.temp)
+		para_level := bidi_levels(
+			text[para_start:para_end],
+			dir,
+			levels[para_start:para_end],
+			ui.temp,
+		)
 		append(&paras, [2]int{para_start, int(para_level)})
 		if newline < 0 do break
 

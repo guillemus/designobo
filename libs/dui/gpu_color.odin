@@ -19,7 +19,12 @@ Ramps :: struct {
 	pixels:  [RAMP_WIDTH * 4]u8,
 }
 
-ramps_init :: proc(renderer: ^Renderer, ramps: ^Ramps, full: proc(ramps: ^Ramps), allocator: mem.Allocator) {
+ramps_init :: proc(
+	renderer: ^Renderer,
+	ramps: ^Ramps,
+	full: proc(ramps: ^Ramps),
+	allocator: mem.Allocator,
+) {
 	ramps.full = full
 	ramps.texture = gpu_create_texture(renderer, RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
 	ramps.rows = make(map[u64]u16, 64, allocator)
@@ -80,13 +85,27 @@ ramp_row :: proc(renderer: ^Renderer, ramps: ^Ramps, gradient: ^Gradient) -> u16
 		}
 	}
 
-	gpu_texture_upload(renderer, ramps.texture, 0, i32(row), RAMP_WIDTH, 1, TEX_RGBA8, &ramps.pixels[0])
+	gpu_texture_upload(
+		renderer,
+		ramps.texture,
+		0,
+		i32(row),
+		RAMP_WIDTH,
+		1,
+		TEX_RGBA8,
+		&ramps.pixels[0],
+	)
 	return row
 }
 
 premultiplied :: proc(color: Color) -> [4]f32 {
 	alpha := f32(color.a) / 255
-	return {f32(color.r) / 255 * alpha, f32(color.g) / 255 * alpha, f32(color.b) / 255 * alpha, alpha}
+	return {
+		f32(color.r) / 255 * alpha,
+		f32(color.g) / 255 * alpha,
+		f32(color.b) / 255 * alpha,
+		alpha,
+	}
 }
 
 gradient_line :: proc(angle_deg, w, h: f32) -> [4]f32 {

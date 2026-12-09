@@ -427,7 +427,12 @@ Key_Info :: struct {
 
 // The last key pressed: its key on the current layout, its place, and the text it typed.
 last_key_info :: proc(ui: ^UI) -> Key_Info {
-	return {ui.last_key, ui.last_code, ui.last_location, string(ui.last_key_text[:ui.last_key_text_len])}
+	return {
+		ui.last_key,
+		ui.last_code,
+		ui.last_location,
+		string(ui.last_key_text[:ui.last_key_text_len]),
+	}
 }
 
 key_peek :: proc(ui: ^UI, key: Key, mods: Mods = {}) -> bool {
@@ -516,9 +521,12 @@ shortcut :: proc(ui: ^UI, mods: Mods, key: Key, repeat := true) -> bool {
 	on_button := false
 	type_select := false
 	if previous, ok := prev_get(ui, ui.focus); ok {
-		in_text = .Text_Input in previous.flags || (ui.focus == ui.text_region || ui.focus == ui.text_region_last)
+		in_text =
+			.Text_Input in previous.flags ||
+			(ui.focus == ui.text_region || ui.focus == ui.text_region_last)
 		on_button =
-			.Clickable in previous.flags && previous.flags & {.Text_Input, .Selectable, .Disabled, .Region} == {}
+			.Clickable in previous.flags &&
+			previous.flags & {.Text_Input, .Selectable, .Disabled, .Region} == {}
 		type_select = .Roving_Item in previous.flags
 	}
 	if behind_modal(ui) do return false
@@ -528,7 +536,11 @@ shortcut :: proc(ui: ^UI, mods: Mods, key: Key, repeat := true) -> bool {
 		is_match := event.kind == .Key && !event.handled && event.key == key && event.mods == mods
 		is_key := event.kind == .Key && !event.handled
 		is_cmd_period := event.cmd_period && key == .Period && mods == {.Cmd}
-		is_shifted := event.shifted == key && key != .None && .Shift not_in mods && event.mods == mods + {.Shift}
+		is_shifted :=
+			event.shifted == key &&
+			key != .None &&
+			.Shift not_in mods &&
+			event.mods == mods + {.Shift}
 		is_match ||= is_key && (is_cmd_period || is_shifted)
 		if !is_match do continue
 

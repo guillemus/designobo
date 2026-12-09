@@ -43,6 +43,7 @@ View_Header :: struct {
 	laid_out:                         u32,
 	glyphs, lines, decorations, grid: u32,
 	paint, paint_pos, faces:          u32,
+	warps:                            u32,
 }
 
 VIEW_HEAD :: size_of(View_Header) + size_of(Node)
@@ -199,6 +200,7 @@ frame_encode :: proc(
 		header.grid = u32(len(frame.grid))
 		header.paint = u32(len(frame.paint))
 		header.paint_pos = u32(len(frame.paint_pos))
+		header.warps = u32(len(frame.warps))
 		header.faces = u32(len(face_places))
 	}
 
@@ -222,6 +224,7 @@ frame_encode :: proc(
 		put_raw(&out, frame.grid[:])
 		put_raw(&out, frame.paint[:])
 		put_raw(&out, frame.paint_pos[:])
+		put_raw(&out, frame.warps[:])
 	}
 
 	for id in fonts {
@@ -406,6 +409,7 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		take_into(&reader, &frame.grid, header.grid)
 		take_into(&reader, &frame.paint, header.paint)
 		take_into(&reader, &frame.paint_pos, header.paint_pos)
+		take_into(&reader, &frame.warps, header.warps)
 	}
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -543,6 +547,11 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		clear(&frame.grid)
 		clear(&frame.paint)
 		clear(&frame.paint_pos)
+		clear(&frame.warps)
+		for &node in frame.nodes {
+			node.warp_index = 0
+			node.projection_index = 0
+		}
 		for &text in frame.texts {
 			text.glyph_first = 0
 			text.glyph_count = 0
@@ -602,6 +611,13 @@ layout_in_range :: proc(frame: ^Frame) -> bool {
 
 	for node_idx in frame.paint {
 		if int(node_idx) >= len(frame.nodes) {
+			return false
+		}
+	}
+
+	for &node in frame.nodes {
+		if int(node.warp_index) > len(frame.warps) ||
+		   int(node.projection_index) > len(frame.warps) {
 			return false
 		}
 	}

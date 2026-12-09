@@ -128,7 +128,15 @@ page_alloc :: proc(page: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
 }
 
 @(private)
-shelf_alloc :: proc(renderer: ^Renderer, atlas: ^Atlas, w, h: i32) -> (page: int, x, y: i32, ok: bool) {
+shelf_alloc :: proc(
+	renderer: ^Renderer,
+	atlas: ^Atlas,
+	w, h: i32,
+) -> (
+	page: int,
+	x, y: i32,
+	ok: bool,
+) {
 	for page_idx in 0 ..< len(atlas.pages) {
 		if x, y, ok = page_alloc(&atlas.pages[page_idx], w, h); ok {
 			return page_idx, x, y, true
@@ -215,7 +223,8 @@ atlas_glyph :: proc(
 		}
 	}
 
-	zoom_reuse := renderer.zooming && size <= latest.size * ZOOM_REUSE && latest.size <= size * ZOOM_REUSE
+	zoom_reuse :=
+		renderer.zooming && size <= latest.size * ZOOM_REUSE && latest.size <= size * ZOOM_REUSE
 	if has_latest && zoom_reuse {
 		atlas.pages[latest.page].last_frame = renderer.frame
 		renderer.partial = true
@@ -287,7 +296,16 @@ atlas_upload :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 		rows := page.dirty_y1 - page.dirty_y0
 		first_dirty_byte := int(page.dirty_y0 * page.size * atlas_pixel_bytes(atlas))
 		first_dirty_pixel := &page.data[first_dirty_byte]
-		gpu_texture_upload(renderer, page.texture, 0, page.dirty_y0, page.size, rows, atlas.format, first_dirty_pixel)
+		gpu_texture_upload(
+			renderer,
+			page.texture,
+			0,
+			page.dirty_y0,
+			page.size,
+			rows,
+			atlas.format,
+			first_dirty_pixel,
+		)
 		page.dirty_y0 = max(i32)
 		page.dirty_y1 = 0
 	}

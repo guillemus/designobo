@@ -43,7 +43,6 @@ group_of :: proc(prop, value: string) -> Prop_Group {
 	     prop == "align-items" ||
 	     prop == "justify-content" ||
 	     strings.has_prefix(prop, "padding") ||
-	     prop == "list-style-type" ||
 	     prop == "justify-items" ||
 	     prop == "align-content" ||
 	     strings.has_prefix(prop, "grid-template") ||
@@ -169,23 +168,25 @@ offset :: proc(value: Maybe(f64), border: f64) -> Maybe(f64) {
 }
 
 apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Scope) {
-	base.absolute = style.position == "absolute"
+	base.positioning = style.position
+	absolute := out_of_flow(base.positioning)
+
 	has_offsets :=
 		style.left != nil || style.top != nil || style.right != nil || style.bottom != nil
-	if !base.absolute && has_offsets {
+	if base.positioning == .Static && has_offsets {
 		warn(
 			scope,
 			"top/left/right/bottom",
 			"",
-			"offsets only move absolutely positioned nodes",
-			"add position: absolute, or use padding and gap",
+			"offsets only move positioned nodes",
+			"add position: relative or absolute, or use padding and gap",
 		)
 	}
 
 	base.margin = style.margin
 	base.z = style.z_index
 	base.isolate = style.isolate
-	if parent.layout == .None && !base.absolute && base.margin != {} {
+	if parent.layout == .None && !absolute && base.margin != {} {
 		warn(
 			scope,
 			"margin",
@@ -204,7 +205,11 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.transforms = style_transforms(style)
 	base.origin = style.origin
 	if len(base.transforms) == 0 do base.origin = nil
-	if parent.layout == .None && !base.absolute && len(base.transforms) > 0 {
+	base.perspective = style.perspective
+	base.perspective_origin = style.perspective_origin
+	if base.perspective == 0 do base.perspective_origin = nil
+	base.backface_hidden = style.backface_hidden
+	if parent.layout == .None && !absolute && len(base.transforms) > 0 {
 		warn(
 			scope,
 			"transform",
@@ -216,11 +221,14 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		base.origin = nil
 	}
 
-	if base.absolute {
-		base.x = offset(style.left, parent.border[3])
-		base.y = offset(style.top, parent.border[0])
-		base.right = offset(style.right, parent.border[1])
-		base.bottom = offset(style.bottom, parent.border[2])
+	if base.positioning != .Static {
+		border: Sides
+		if base.positioning == .Absolute do border = parent.border
+
+		base.x = offset(style.left, border[3])
+		base.y = offset(style.top, border[0])
+		base.right = offset(style.right, border[1])
+		base.bottom = offset(style.bottom, border[2])
 	}
 
 	if width, ok := style.width.?; ok {
@@ -233,7 +241,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	// A block container stacks its children like a flex column, but there vertical auto margins
 	// are 0 and a child of auto width spans the line before horizontal ones center or push it
 	// (margin: 0 auto with a max-width).
-	if parent.flow && !base.absolute {
+	if parent.flow && !absolute {
 		base.margin.auto[0] = false
 		base.margin.auto[2] = false
 
@@ -243,7 +251,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		}
 	}
 
-	in_grid := parent.layout == .Grid && !base.absolute
+	in_grid := parent.layout == .Grid && !absolute
 	if in_grid {
 		base.grid_column = style.grid_column
 		base.grid_row = style.grid_row
@@ -265,7 +273,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.basis = nil
 	base.shrink = nil
 
-	in_flex := !base.absolute && parent.layout != .None && !in_grid
+	in_flex := !absolute && parent.layout != .None && !in_grid
 	if in_flex {
 		basis, has_basis := style.basis.?
 		switch {
@@ -311,7 +319,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		align_set = true
 	}
 
-	if !align_set && !base.absolute && parent.align == .Stretch {
+	if !align_set && !absolute && parent.align == .Stretch {
 		cross := style.width
 		if parent.layout == .Row do cross = style.height
 
@@ -323,7 +331,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	}
 
 	inline_in_column :=
-		parent.inline && !base.absolute && parent.layout == .Column && base.w.mode != .Fixed
+		parent.inline && !absolute && parent.layout == .Column && base.w.mode != .Fixed
 	if !align_set && inline_in_column {
 		switch parent.inherit.typo.text_align {
 		case .Left:
@@ -369,6 +377,8 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.max_w = style.max_w
 	base.min_w_pct = style.min_w_pct
 	base.max_w_pct = style.max_w_pct
+	base.min_w_offset = style.min_w_offset
+	base.max_w_offset = style.max_w_offset
 	base.min_h = style.min_h
 	base.max_h = style.max_h
 	min_h, has_min_h := style.min_h.?
@@ -401,7 +411,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 instance_sized :: proc(style: ^Style, parent: Parent_Context) -> (bool, bool) {
 	grow := style.grow.? or_else 0
 	sets_flex_size := style.basis != nil || grow > 0
-	grows := style.position != "absolute" && parent.layout != .None && sets_flex_size
+	grows := !out_of_flow(style.position) && parent.layout != .None && sets_flex_size
 	main_is_width := parent.layout != .Column
 
 	sized_w := style.width != nil || (grows && main_is_width)
@@ -634,7 +644,7 @@ check_image_url :: proc(src, prop: string, scope: Scope) {
 style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Stroke) {
 	widths: Sides
 	colors: [4]Color
-	styles: [dynamic]Stroke_Style
+	styles: [4]Stroke_Style
 	visible := false
 	styled := false
 	first_visible := -1
@@ -659,23 +669,10 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 		if first_visible < 0 do first_visible = i
 		visible = true
 		widths[i] = side.width
-		append(&styles, stroke_style(side.style, "border-style", scope))
+		styles[i] = stroke_style(side.style, "border-style", scope)
 	}
 
 	if visible {
-		for side_style in styles[1:] {
-			if side_style != styles[0] {
-				warn(
-					scope,
-					"border-style",
-					"",
-					"borders have one style; the first side's style was used",
-					"",
-				)
-				break
-			}
-		}
-
 		if border_visible(style.outline) {
 			warn(
 				scope,
@@ -689,12 +686,19 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 		stroke := Stroke {
 			color = colors[first_visible],
 			width = widths,
-			style = styles[0],
+			style = styles[first_visible],
 		}
 
 		for i in 0 ..< 4 {
 			if widths[i] > 0 && colors[i] != colors[first_visible] {
 				stroke.side_colors = colors
+				break
+			}
+		}
+
+		for i in 0 ..< 4 {
+			if widths[i] > 0 && styles[i] != styles[first_visible] {
+				stroke.side_styles = styles
 				break
 			}
 		}
@@ -942,15 +946,6 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	box.padding = style.padding
 	box.clip = style_clips(style^)
 	box.text_style = style.text
-	if style.list_markers {
-		warn(
-			scope,
-			"list-style",
-			"",
-			"list markers are not drawn",
-			"add list-style: none and draw markers as text or svg",
-		)
-	}
 	apply_paint(style, &box.paint, fixed_size(box.base), scope)
 
 	// Strokes take no layout space in the renderer, so a CSS border also pads the content.
@@ -1101,7 +1096,7 @@ leaf_percent :: proc(style: ^Style, base: ^Base, scope: Scope) {
 		warn(
 			scope,
 			side.prop,
-			css_percent(side.dst.percent),
+			calc_css({value = side.dst.offset, px = true, percent = side.dst.percent}),
 			"percentages on images and svgs need a parent with a fixed size",
 			"use px, or 100% to fill",
 		)

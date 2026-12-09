@@ -48,12 +48,22 @@ native_cursors :: proc() -> (cursors: [Cursor]rawptr) {
 		.Resize_NESW = crosshair,
 	}
 	if move := hidden_cursor("move"); move != nil do cached[.Move] = move
-	if send(bool, class, "respondsToSelector:", objc.sel_registerName("_windowResizeNorthWestSouthEastCursor")) {
+	if send(
+		bool,
+		class,
+		"respondsToSelector:",
+		objc.sel_registerName("_windowResizeNorthWestSouthEastCursor"),
+	) {
 		cached[.Resize_NWSE] = send(rawptr, class, "_windowResizeNorthWestSouthEastCursor")
 	} else if nwse := hidden_cursor("resizenorthwestsoutheast"); nwse != nil {
 		cached[.Resize_NWSE] = nwse
 	}
-	if send(bool, class, "respondsToSelector:", objc.sel_registerName("_windowResizeNorthEastSouthWestCursor")) {
+	if send(
+		bool,
+		class,
+		"respondsToSelector:",
+		objc.sel_registerName("_windowResizeNorthEastSouthWestCursor"),
+	) {
 		cached[.Resize_NESW] = send(rawptr, class, "_windowResizeNorthEastSouthWestCursor")
 	} else if nesw := hidden_cursor("resizenortheastsouthwest"); nesw != nil {
 		cached[.Resize_NESW] = nesw
@@ -131,7 +141,11 @@ native_pointer_hide :: proc(hide: bool) {
 // windows without activating, so parallel tests don't take focus.
 @(private)
 native_app_unhide :: proc() {
-	app := send(^NS.Object, (^NS.Object)(objc.objc_lookUpClass("NSApplication")), "sharedApplication")
+	app := send(
+		^NS.Object,
+		(^NS.Object)(objc.objc_lookUpClass("NSApplication")),
+		"sharedApplication",
+	)
 	if !send(bool, app, "isHidden") do return
 
 	if sdl.GetHintBoolean(sdl.HINT_WINDOW_ACTIVATE_WHEN_SHOWN, true) {
@@ -176,9 +190,20 @@ cursor_rects_install :: proc() {
 
 		native := win.native_cursors[win.cursor]
 		if native == nil do return
-		send(nil, view, "addCursorRect:cursor:", send(NS.Rect, view, "bounds"), (^NS.Object)(native))
+		send(
+			nil,
+			view,
+			"addCursorRect:cursor:",
+			send(NS.Rect, view, "bounds"),
+			(^NS.Object)(native),
+		)
 	}
-	objc.class_replaceMethod(view_class, objc.sel_registerName("resetCursorRects"), objc.IMP(rawptr(reset)), "v16@0:8")
+	objc.class_replaceMethod(
+		view_class,
+		objc.sel_registerName("resetCursorRects"),
+		objc.IMP(rawptr(reset)),
+		"v16@0:8",
+	)
 }
 
 @(private)
@@ -421,7 +446,11 @@ drag_area_double_click :: proc(win: ^Window, event: ^NS.Object) {
 	location := send(NS.Point, event, "locationInWindow")
 	if !window_drag_at(win.ui, {f32(location.x), f32(height - location.y)}) do return
 
-	defaults := send(^NS.Object, (^NS.Object)(objc.objc_lookUpClass("NSUserDefaults")), "standardUserDefaults")
+	defaults := send(
+		^NS.Object,
+		(^NS.Object)(objc.objc_lookUpClass("NSUserDefaults")),
+		"standardUserDefaults",
+	)
 	key := NS.String.alloc()->initWithOdinString("AppleActionOnDoubleClick")
 	defer key->release()
 	action := ""

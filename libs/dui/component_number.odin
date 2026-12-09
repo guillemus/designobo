@@ -67,7 +67,12 @@ number_format :: proc(ui: ^UI) -> Number_Format {
 	return {decimal = ui.locale.decimal, group = ui.locale.group}
 }
 
-format_number :: proc(ui: ^UI, value: f64, unit := "", allocator := context.temp_allocator) -> string {
+format_number :: proc(
+	ui: ^UI,
+	value: f64,
+	unit := "",
+	allocator := context.temp_allocator,
+) -> string {
 	number_fmt := number_format(ui)
 	rounded := math.round(value * 1e6) / 1e6
 
@@ -122,7 +127,10 @@ number_char :: proc(number_fmt: Number_Format, r: rune) -> bool {
 		return true
 	}
 
-	return strings.contains_rune(number_fmt.decimal, r) || strings.contains_rune(number_fmt.group, r)
+	return(
+		strings.contains_rune(number_fmt.decimal, r) ||
+		strings.contains_rune(number_fmt.group, r) \
+	)
 }
 
 @(private)
@@ -554,7 +562,8 @@ spin_button :: proc(
 		if typed, ok := spin_parsed(&spin_ctx); ok {
 			next := typed
 			if spin_ctx.bounded {
-				snapped := spin_ctx.lo + math.round((typed - spin_ctx.lo) / spin_ctx.step) * spin_ctx.step
+				snapped :=
+					spin_ctx.lo + math.round((typed - spin_ctx.lo) / spin_ctx.step) * spin_ctx.step
 				next = clamp(snapped, spin_ctx.lo, spin_ctx.hi)
 			}
 			value^ = spin_clamp(&spin_ctx, next)

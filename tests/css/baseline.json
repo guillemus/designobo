@@ -35,10 +35,10 @@
 		"pixels": 3702
 	},
 	"elements/text-box": {
-		"pixels": 4286
+		"pixels": 4282
 	},
 	"layout/align-items": {
-		"pixels": 3096,
+		"pixels": 3098,
 		"boxes": {
 			"big": 3.2,
 			"small": 3.2
@@ -55,6 +55,9 @@
 	},
 	"layout/block-stack": {
 		"pixels": 0
+	},
+	"layout/calc-percent": {
+		"pixels": 60
 	},
 	"layout/display-block-inline": {
 		"pixels": 0
@@ -164,7 +167,7 @@
 		"pixels": 0
 	},
 	"layout/nested-card": {
-		"pixels": 3232
+		"pixels": 3224
 	},
 	"layout/overflow": {
 		"pixels": 0
@@ -178,10 +181,22 @@
 	"layout/percent-sizes": {
 		"pixels": 0
 	},
+	"layout/perspective-property": {
+		"pixels": 845
+	},
 	"layout/position-absolute": {
 		"pixels": 0
 	},
 	"layout/position-centered": {
+		"pixels": 0
+	},
+	"layout/position-fixed-nested": {
+		"pixels": 0
+	},
+	"layout/position-relative-order": {
+		"pixels": 0
+	},
+	"layout/position-sticky-fixed": {
 		"pixels": 0
 	},
 	"layout/sizes-min-max": {
@@ -189,6 +204,12 @@
 	},
 	"layout/transform": {
 		"pixels": 0
+	},
+	"layout/transform-3d": {
+		"pixels": 1376
+	},
+	"layout/transform-3d-edges": {
+		"pixels": 1917
 	},
 	"layout/transform-properties": {
 		"pixels": 0
@@ -199,6 +220,9 @@
 	"layout/z-index-negative": {
 		"pixels": 0
 	},
+	"layout/z-index-nested": {
+		"pixels": 0
+	},
 	"layout/z-index-stacking": {
 		"pixels": 0,
 		"warnings": [
@@ -206,11 +230,7 @@
 		]
 	},
 	"paint/background-clip-text": {
-		"pixels": 62286,
-		"warnings": [
-			"<h2 data-name=\"title\"> background-clip: text — text fills are not supported; use a solid color",
-			"<h2 data-name=\"title\"> -webkit-background-clip: text — text fills are not supported; use a solid color"
-		]
+		"pixels": 8288
 	},
 	"paint/background-color": {
 		"pixels": 0
@@ -243,10 +263,13 @@
 		"pixels": 97
 	},
 	"paint/border-styles": {
-		"pixels": 2244,
-		"warnings": [
-			"<div data-name=\"side-styles\"> border-style — borders have one style; the first side's style was used"
-		]
+		"pixels": 1332
+	},
+	"paint/border-styles-mixed": {
+		"pixels": 197
+	},
+	"paint/border-thin-boxes": {
+		"pixels": 936
 	},
 	"paint/border-zero": {
 		"pixels": 0
@@ -319,10 +342,10 @@
 		"pixels": 202
 	},
 	"text/color": {
-		"pixels": 7701
+		"pixels": 7698
 	},
 	"text/ellipsis": {
-		"pixels": 17369,
+		"pixels": 17368,
 		"boxes": {
 			"column": 16,
 			"icon2": 16,
@@ -340,7 +363,7 @@
 		"pixels": 0
 	},
 	"text/font-family": {
-		"pixels": 27856,
+		"pixels": 27854,
 		"boxes": {
 			"display": 3,
 			"grotesk": 2,
@@ -349,81 +372,84 @@
 		}
 	},
 	"text/font-features": {
-		"pixels": 18679,
+		"pixels": 18680,
 		"boxes": {
 			"noliga": 2
 		}
 	},
 	"text/font-size": {
-		"pixels": 20577
+		"pixels": 20581
 	},
 	"text/font-style": {
-		"pixels": 10925,
+		"pixels": 10926,
 		"boxes": {
 			"serif-italic": 2
 		}
 	},
 	"text/font-weight": {
-		"pixels": 15371
+		"pixels": 15376
 	},
 	"text/headings": {
-		"pixels": 17455
+		"pixels": 17458
 	},
 	"text/initial": {
-		"pixels": 5960
+		"pixels": 5964
 	},
 	"text/inline-spans": {
-		"pixels": 20395,
+		"pixels": 20406,
 		"boxes": {
 			"br": 2,
 			"fonts": 2
 		}
 	},
 	"text/letter-spacing": {
-		"pixels": 13134
+		"pixels": 13140
 	},
 	"text/line-clamp": {
-		"pixels": 5918
+		"pixels": 5911
 	},
 	"text/line-height": {
-		"pixels": 20156
+		"pixels": 20148
+	},
+	"text/list-markers": {
+		"pixels": 10241
+	},
+	"text/list-nested": {
+		"pixels": 7897
 	},
 	"text/lists": {
-		"pixels": 5596,
-		"warnings": [
-			"<ul data-name=\"ul\"> list-style — list markers are not drawn; add list-style: none and draw markers as text or svg (also on 1 more element)"
-		]
+		"pixels": 5212
 	},
 	"text/numeric": {
-		"pixels": 4636,
+		"pixels": 4628,
 		"boxes": {
 			"prop1": 1.7,
 			"prop2": 1.2
 		}
 	},
 	"text/overflow-hidden": {
-		"pixels": 8655
+		"pixels": 8657
 	},
 	"text/span-size": {
 		"pixels": 20226
 	},
 	"text/text-align": {
-		"pixels": 14003,
+		"pixels": 13998,
 		"warnings": [
 			"<p data-name=\"justify\"> text-align: justify — justified text is not supported; it is left aligned"
 		]
 	},
 	"text/text-decoration": {
-		"pixels": 30046
+		"pixels": 30040
 	},
 	"text/text-decoration-color": {
-		"pixels": 16212
+		"pixels": 16204
 	},
 	"text/text-decoration-style": {
-		"pixels": 28496
+		"pixels": 28490
 	},
 	"text/text-transform": {
-		"pixels": 7190
+		"pixels": 7193
 	},
 	"text/white-space-nowrap": {
 		"pixels": 26246,
@@ -433,7 +459,7 @@
 		}
 	},
 	"text/white-space-pre": {
-		"pixels": 11313,
+		"pixels": 11317,
 		"boxes": {
 			"pre": 3,
 			"pre-wrap": 3
@@ -443,6 +469,6 @@
 		"pixels": 44475
 	},
 	"text/wrapping": {
-		"pixels": 13620
+		"pixels": 13631
 	}
 }

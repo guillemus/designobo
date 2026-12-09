@@ -627,7 +627,12 @@ test_layout_mapping :: proc(t: ^testing.T) {
 			"absolute with inset",
 			`<div style="position: relative; border: 1px solid #000"><div data-name="F" style="position: absolute; inset: 0 8px auto auto"></div></div>`,
 			proc(box: ^Box) -> bool {
-				return box.absolute && box.y == 1.0 && box.right == 9.0 && box.x == nil
+				return(
+					box.positioning == .Absolute &&
+					box.y == 1.0 &&
+					box.right == 9.0 &&
+					box.x == nil \
+				)
 			},
 		},
 	}
@@ -767,8 +772,8 @@ test_warnings :: proc(t: ^testing.T) {
 			{"named grid areas are not supported", "named grid areas are not supported"},
 		},
 		{
-			`<div style="transform: translate(-50%, -50%) rotateX(4deg)">x</div>`,
-			{"3D transforms are not supported"},
+			`<div style="transform: translate(-50%, -50%) matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)">x</div>`,
+			{"matrix3d() is not supported"},
 		},
 		{
 			`<div style="transform: matrix(1, 0, 0, 1, 4, 0)">x</div>`,
@@ -776,8 +781,8 @@ test_warnings :: proc(t: ^testing.T) {
 		},
 		{`<div style="foo-bar: 1">x</div>`, {"foo-bar: 1 — property is not supported"}},
 		{
-			`<div style="width: calc(100% - 10px)">x</div>`,
-			{"calc(), min(), max() and clamp() take px, rem, vw, vh and numbers"},
+			`<div style="margin-left: min(10px, 5%)">x</div>`,
+			{"min(), max() and clamp() take a percentage only in a width or height"},
 		},
 		{`<div style="color: var(--fg)">x</div>`, {"this project has no theme"}},
 		{
@@ -802,11 +807,7 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<p style="text-shadow: inset 0 1px 2px #000">x</p>`, {"write up to 4 shadows"}},
 		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute path or URL"}},
 		{`<input placeholder="Email"><div>x</div>`, {"form controls are not supported"}},
-		{
-			`<div style="position: fixed; top: 0">x</div>`,
-			{"fixed positioning is treated as absolute"},
-		},
-		{`<div style="top: 10px">x</div>`, {"offsets only move absolutely positioned nodes"}},
+		{`<div style="top: 10px">x</div>`, {"offsets only move positioned nodes"}},
 		{
 			`<div style="display: flex; align-self: flex-start"><svg viewBox="0 0 10 10" style="width: 50%"><path d="M0 0h1"/></svg></div>`,
 			{"percentages on images and svgs need a parent with a fixed size"},
@@ -1450,7 +1451,7 @@ test_absolute_containing_block :: proc(t: ^testing.T) {
 		t,
 		len(result.warnings) == 0 &&
 		len(card.children) == 1 &&
-		badge.absolute &&
+		badge.positioning == .Absolute &&
 		badge.right == 8.0,
 		"warnings %v children %v",
 		result.warnings,

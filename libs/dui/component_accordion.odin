@@ -30,7 +30,12 @@ Accordion_Open :: struct {
 }
 
 @(private)
-accordion_end :: proc(ui: ^UI, open: ^Accordion_Set, options: Accordion, loc: runtime.Source_Code_Location) {
+accordion_end :: proc(
+	ui: ^UI,
+	open: ^Accordion_Set,
+	options: Accordion,
+	loc: runtime.Source_Code_Location,
+) {
 	open_accordion := ui.accordion
 	focused_idx := -1
 	for header, i in open_accordion.headers {
@@ -60,7 +65,12 @@ accordion_end :: proc(ui: ^UI, open: ^Accordion_Set, options: Accordion, loc: ru
 
 // Headers are Tab stops; Up, Down, Home and End move between the enabled ones.
 @(require_results, deferred_in = accordion_end)
-accordion :: proc(ui: ^UI, open: ^Accordion_Set, options: Accordion = {}, loc := #caller_location) -> bool {
+accordion :: proc(
+	ui: ^UI,
+	open: ^Accordion_Set,
+	options: Accordion = {},
+	loc := #caller_location,
+) -> bool {
 	id := make_id(ui, loc, options.key)
 	width := options.width
 	if width == {} do width = grow()
@@ -101,7 +111,12 @@ accordion_item_end :: proc(
 }
 
 @(require_results, deferred_in_out = accordion_item_end)
-accordion_item :: proc(ui: ^UI, title: string, options: Accordion_Item = {}, loc := #caller_location) -> bool {
+accordion_item :: proc(
+	ui: ^UI,
+	title: string,
+	options: Accordion_Item = {},
+	loc := #caller_location,
+) -> bool {
 	open_accordion := ui.accordion
 	assert(open_accordion != nil, "accordion_item must be inside accordion")
 	style := open_accordion.style
@@ -115,7 +130,12 @@ accordion_item :: proc(ui: ^UI, title: string, options: Accordion_Item = {}, loc
 
 	enter_node(ui, sub_id(id, 0xacc), {width = grow()})
 	if index > 0 {
-		add_node(ui, sub_id(id, 4), .Box, {width = grow(), height = fixed(1), fill = ui.styles.divider.color})
+		add_node(
+			ui,
+			sub_id(id, 4),
+			.Box,
+			{width = grow(), height = fixed(1), fill = ui.styles.divider.color},
+		)
 	}
 
 	header_id := sub_id(id, 1)

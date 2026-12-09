@@ -61,7 +61,10 @@ serve_run :: proc(batch: string) -> int {
 		ms := int(time.duration_milliseconds(time.tick_since(start)))
 		posix.dup2(stdout_fd, 1)
 		posix.dup2(stderr_fd, 2)
-		_ = os.write_entire_file(fmt.tprintf("%s.code", log), transmute([]u8)fmt.tprintf("%d %d\n", serve.code, ms))
+		_ = os.write_entire_file(
+			fmt.tprintf("%s.code", log),
+			transmute([]u8)fmt.tprintf("%d %d\n", serve.code, ms),
+		)
 		free_all(context.temp_allocator)
 	}
 	return 0

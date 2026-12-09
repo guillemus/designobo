@@ -72,8 +72,21 @@ gpu_draw_image :: proc(renderer: ^Renderer, command: Command) {
 	texture, ready := image_cache_draw(&renderer.images, id, drawn_px)
 	if !ready do return
 
-	uv := [4]f32{command.uv.x, command.uv.y, command.uv.x + command.uv.w, command.uv.y + command.uv.h}
-	push_texture(renderer, texture, rect, uv, command.radius * renderer.density, command.opacity, renderer.clip)
+	uv := [4]f32 {
+		command.uv.x,
+		command.uv.y,
+		command.uv.x + command.uv.w,
+		command.uv.y + command.uv.h,
+	}
+	push_texture(
+		renderer,
+		texture,
+		rect,
+		uv,
+		command.radius * renderer.density,
+		command.opacity,
+		renderer.clip,
+	)
 }
 
 images_end_frame :: proc(renderer: ^Renderer) {

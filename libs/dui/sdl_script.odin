@@ -329,7 +329,12 @@ ev_button :: proc(host: ^Sdl_Host, pos: [2]f32, button: u8, down: bool) -> sdl.E
 }
 
 @(private)
-ev_key :: proc(host: ^Sdl_Host, keycode: sdl.Keycode, keymod: sdl.Keymod, down: bool) -> sdl.Event {
+ev_key :: proc(
+	host: ^Sdl_Host,
+	keycode: sdl.Keycode,
+	keymod: sdl.Keymod,
+	down: bool,
+) -> sdl.Event {
 	event: sdl.Event
 	event.type = .KEY_UP
 	if down {
@@ -386,7 +391,9 @@ find_label :: proc(nodes: []A11y_Node, spec: string) -> (A11y_Node, bool) {
 	}
 
 	for node in nodes {
-		if strings.has_prefix(node.label, label) && role_matches(node, want_role) && node.rect.w > 0 {
+		if strings.has_prefix(node.label, label) &&
+		   role_matches(node, want_role) &&
+		   node.rect.w > 0 {
 			return node, true
 		}
 	}
@@ -1228,7 +1235,8 @@ hidden_target :: proc(host: ^Sdl_Host, spec: string) -> (Id, bool) {
 		if name != label do continue
 
 		role := node.a11y.role
-		is_button_like := node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable}
+		is_button_like :=
+			node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable}
 		if role == .None && is_button_like {
 			role = .Button
 		}

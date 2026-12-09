@@ -164,7 +164,14 @@ push_instance :: proc(renderer: ^Renderer, instance: Instance) {
 	batch_push(&renderer.batch, instance)
 }
 
-push_texture :: proc(renderer: ^Renderer, texture: u32, rect: Rect, uv: [4]f32, radius, opacity: f32, clip: [4]f32) {
+push_texture :: proc(
+	renderer: ^Renderer,
+	texture: u32,
+	rect: Rect,
+	uv: [4]f32,
+	radius, opacity: f32,
+	clip: [4]f32,
+) {
 	if texture == 0 || opacity <= 0 || rect.w <= 0 || rect.h <= 0 {
 		return
 	}

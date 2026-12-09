@@ -174,7 +174,14 @@ image_cache_info :: proc(image: ^Cached_Image) -> Image_Info {
 
 // Marks an image drawn this frame with its longest side at `drawn_px` device px, loading it at
 // that size if it isn't loaded. image_cache_end_frame reloads it bigger or smaller to fit.
-image_cache_draw :: proc(cache: ^Image_Cache, id: int, drawn_px: f32) -> (texture: u32, ready: bool) {
+image_cache_draw :: proc(
+	cache: ^Image_Cache,
+	id: int,
+	drawn_px: f32,
+) -> (
+	texture: u32,
+	ready: bool,
+) {
 	image := &cache.list[id]
 	image.last_frame = cache.frame
 	if image.need_frame != cache.frame {
@@ -289,7 +296,8 @@ image_cache_end_frame :: proc(cache: ^Image_Cache) {
 		oldest_idx := -1
 		for &image, i in cache.list {
 			drawn_recently := image.last_frame + 2 > cache.frame
-			older_than_oldest := oldest_idx < 0 || image.last_frame < cache.list[oldest_idx].last_frame
+			older_than_oldest :=
+				oldest_idx < 0 || image.last_frame < cache.list[oldest_idx].last_frame
 			if image.state == .Ready && !drawn_recently && older_than_oldest {
 				oldest_idx = i
 			}

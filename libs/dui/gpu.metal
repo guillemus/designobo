@@ -1451,15 +1451,15 @@ metal::float4 layer_sample(
         return _e19;
     }
     metal::float2 dir = (axis == 1u) ? metal::float2(1.0, 0.0) : metal::float2(0.0, 1.0);
-    float reach = metal::ceil(sigma_5 * 3.0);
-    float step = metal::max(1.0, reach / 32.0);
-    k = -(reach);
+    float reach_1 = metal::ceil(sigma_5 * 3.0);
+    float step = metal::max(1.0, reach_1 / 32.0);
+    k = -(reach_1);
     uint2 loop_bound_6 = uint2(4294967295u);
     while(true) {
         if (metal::all(loop_bound_6 == uint2(0u))) { break; }
         loop_bound_6 -= uint2(loop_bound_6.y == 0u, 1u);
         float _e43 = k;
-        if (_e43 > reach) {
+        if (_e43 > reach_1) {
             break;
         }
         float _e45 = k;
@@ -1759,48 +1759,92 @@ metal::float4 blend_over(
     return metal::float4((s_7.xyz * (1.0 - b_3.w)) + ((s_7.w * b_3.w) * _e39), s_7.w);
 }
 
-uint naga_f2u32(float value) {
-    return static_cast<uint>(metal::clamp(value, 0.0, 4294967000.0));
-}
-
 metal::uint4 naga_f2u32(metal::float4 value) {
     return static_cast<metal::uint4>(metal::clamp(value, 0.0, 4294967000.0));
 }
 
+uint naga_f2u32(float value) {
+    return static_cast<uint>(metal::clamp(value, 0.0, 4294967000.0));
+}
+
 metal::float4 layer_composite(
     Varyings v_2,
-    metal::float2 uv_2,
+    metal::float2 uv_in,
     metal::float2 pos_1,
     metal::sampler smp,
     metal::array<metal::texture2d<float, metal::access::sample>, 15> slots,
     device type_7 const& bands,
     constant _mslBufferSizes& _buffer_sizes
 ) {
+    metal::float2 uv_2 = {};
+    float reach = 1.0;
     metal::float4 color_3 = {};
-    metal::float4 _e10 = layer_sample(v_2.kinds.z, uv_2, v_2.params.y, naga_f2u32(v_2.params.z), smp, slots);
-    color_3 = _e10;
-    if ((v_2.kinds.w & 1u) != 0u) {
-        metal::float4 _e19 = premul(v_2.color1_);
-        float _e21 = color_3.w;
-        color_3 = _e19 * _e21;
-    }
+    uv_2 = uv_in;
     if ((v_2.kinds.w & 2u) != 0u) {
         metal::uint4 b_8 = naga_f2u32(metal::rint(v_2.color0_ * 255.0));
         uint at_9 = ((b_8.x | (b_8.y << 8u)) | (b_8.z << 16u)) | (b_8.w << 24u);
+        uint _e30 = band(at_9, bands, _buffer_sizes);
+        if ((_e30 & 16u) != 0u) {
+            uint h_4 = at_9 + 24u;
+            float _e39 = word_f(h_4 + 6u, bands, _buffer_sizes);
+            float _e44 = word_f(h_4 + 7u, bands, _buffer_sizes);
+            float _e50 = word_f(h_4 + 8u, bands, _buffer_sizes);
+            float w_8 = ((_e39 * pos_1.x) + (_e44 * pos_1.y)) + _e50;
+            float _e52 = word_f(h_4, bands, _buffer_sizes);
+            float _e57 = word_f(h_4 + 1u, bands, _buffer_sizes);
+            float _e63 = word_f(h_4 + 2u, bands, _buffer_sizes);
+            float _e68 = word_f(h_4 + 3u, bands, _buffer_sizes);
+            float _e73 = word_f(h_4 + 4u, bands, _buffer_sizes);
+            float _e79 = word_f(h_4 + 5u, bands, _buffer_sizes);
+            uv_2 = metal::float2((((_e52 * pos_1.x) + (_e57 * pos_1.y)) + _e63) / w_8, (((_e68 * pos_1.x) + (_e73 * pos_1.y)) + _e79) / w_8);
+            metal::float2 _e85 = word_v2_(h_4 + 9u, bands, _buffer_sizes);
+            float _e86 = word_f(h_4, bands, _buffer_sizes);
+            float _e88 = uv_2.x;
+            float _e91 = word_f(h_4 + 6u, bands, _buffer_sizes);
+            float _e96 = word_f(h_4 + 1u, bands, _buffer_sizes);
+            float _e98 = uv_2.x;
+            float _e101 = word_f(h_4 + 7u, bands, _buffer_sizes);
+            metal::float2 gu = metal::float2(_e86 - (_e88 * _e91), _e96 - (_e98 * _e101));
+            float _e107 = word_f(h_4 + 3u, bands, _buffer_sizes);
+            float _e109 = uv_2.y;
+            float _e112 = word_f(h_4 + 6u, bands, _buffer_sizes);
+            float _e117 = word_f(h_4 + 4u, bands, _buffer_sizes);
+            float _e119 = uv_2.y;
+            float _e122 = word_f(h_4 + 7u, bands, _buffer_sizes);
+            metal::float2 gv = metal::float2(_e107 - (_e109 * _e112), _e117 - (_e119 * _e122));
+            metal::float2 per_px = metal::max(metal::float2(metal::length(gu), metal::length(gv)) / metal::float2(metal::abs(w_8)), metal::float2(0.000001));
+            metal::float2 _e135 = uv_2;
+            metal::float2 _e145 = uv_2;
+            metal::float2 inside_2 = metal::clamp((_e135 / per_px) + metal::float2(0.5), metal::float2(0.0), metal::float2(1.0)) * metal::clamp(((_e85 - _e145) / per_px) + metal::float2(0.5), metal::float2(0.0), metal::float2(1.0));
+            reach = (w_8 > 0.0) ? (inside_2.x * inside_2.y) : 0.0;
+        }
+    }
+    metal::float2 _e166 = uv_2;
+    metal::float4 _e172 = layer_sample(v_2.kinds.z, _e166, v_2.params.y, naga_f2u32(v_2.params.z), smp, slots);
+    float _e173 = reach;
+    color_3 = _e172 * _e173;
+    if ((v_2.kinds.w & 1u) != 0u) {
+        metal::float4 _e183 = premul(v_2.color1_);
+        float _e185 = color_3.w;
+        color_3 = _e183 * _e185;
+    }
+    if ((v_2.kinds.w & 2u) != 0u) {
+        metal::uint4 b_9 = naga_f2u32(metal::rint(v_2.color0_ * 255.0));
+        uint at_10 = ((b_9.x | (b_9.y << 8u)) | (b_9.z << 16u)) | (b_9.w << 24u);
         metal::float2 local_20 = (metal::float2x2(v_2.radii.xy, v_2.radii.zw) * pos_1) + v_2.radii_y.xy;
-        metal::float4 _e56 = color_3;
-        metal::float4 _e59 = layer_effects(at_9, _e56, local_20, v_2.radii_y.z, bands, _buffer_sizes);
-        color_3 = _e59;
+        metal::float4 _e220 = color_3;
+        metal::float4 _e223 = layer_effects(at_10, _e220, local_20, v_2.radii_y.z, bands, _buffer_sizes);
+        color_3 = _e223;
     }
     if (v_2.kinds.y != 0u) {
-        metal::float2 _e68 = slot_size(v_2.extra.x, slots);
-        metal::float4 _e74 = sample_slot(v_2.extra.x, uv_2 / _e68, metal::float2(0.0), metal::float2(0.0), smp, slots);
-        metal::float4 _e77 = color_3;
-        metal::float4 _e78 = blend_over(v_2.kinds.y, _e77, _e74);
-        color_3 = _e78;
+        metal::float2 _e232 = slot_size(v_2.extra.x, slots);
+        metal::float4 _e238 = sample_slot(v_2.extra.x, uv_in / _e232, metal::float2(0.0), metal::float2(0.0), smp, slots);
+        metal::float4 _e241 = color_3;
+        metal::float4 _e242 = blend_over(v_2.kinds.y, _e241, _e238);
+        color_3 = _e242;
     }
-    metal::float4 _e79 = color_3;
-    return _e79;
+    metal::float4 _e243 = color_3;
+    return _e243;
 }
 
 struct vsInput {
@@ -1967,8 +2011,8 @@ fragment fsOutput fs(
                 if (kind_1 == 5u) {
                     metal::float2 _e124 = slot_size(v.kinds.z, slots);
                     metal::float2 half_texel = metal::float2(0.5) / _e124;
-                    metal::float2 inside_2 = metal::clamp(uv_3, v.uv.xy + half_texel, v.uv.zw - half_texel);
-                    metal::float4 _e137 = sample_slot(v.kinds.z, inside_2, uv_dx, uv_dy, smp, slots);
+                    metal::float2 inside_3 = metal::clamp(uv_3, v.uv.xy + half_texel, v.uv.zw - half_texel);
+                    metal::float4 _e137 = sample_slot(v.kinds.z, inside_3, uv_dx, uv_dy, smp, slots);
                     color = _e137 * v.color0_.w;
                 } else {
                     if (kind_1 == 6u) {
@@ -2029,8 +2073,8 @@ fragment fsOutput fs(
                                     metal::float2 lp = pos_3 - v.rect.xy;
                                     metal::float2 dir_1 = v.uv.zw - v.uv.xy;
                                     float t_5 = metal::clamp(metal::dot(lp - v.uv.xy, dir_1) / metal::max(metal::dot(dir_1, dir_1), 0.000001), 0.0, 1.0);
-                                    metal::float2 at_10 = metal::float2(((t_5 * 255.0) + 0.5) / 256.0, (static_cast<float>(v.extra.x) + 0.5) / 1024.0);
-                                    metal::float4 _e315 = ramp.sample(smp, at_10, metal::level(0.0));
+                                    metal::float2 at_11 = metal::float2(((t_5 * 255.0) + 0.5) / 256.0, (static_cast<float>(v.extra.x) + 0.5) / 1024.0);
+                                    metal::float4 _e315 = ramp.sample(smp, at_11, metal::level(0.0));
                                     fill = _e315;
                                 } else {
                                     if (fill_kind == 3u) {
@@ -2040,8 +2084,8 @@ fragment fsOutput fs(
                                         metal::float2 tiled = metal::select(uv_3, metal::fract(uv_3), repeat_1);
                                         metal::float2 _e351 = slot_size(v.kinds.z, slots);
                                         metal::float2 half_texel_1 = metal::float2(0.5) / _e351;
-                                        metal::float2 inside_3 = metal::clamp(tiled, metal::max(lo_5, metal::float2(0.0)) + half_texel_1, metal::min(hi_3, metal::float2(1.0)) - half_texel_1);
-                                        metal::float4 _e366 = sample_slot(v.kinds.z, inside_3, uv_dx, uv_dy, smp, slots);
+                                        metal::float2 inside_4 = metal::clamp(tiled, metal::max(lo_5, metal::float2(0.0)) + half_texel_1, metal::min(hi_3, metal::float2(1.0)) - half_texel_1);
+                                        metal::float4 _e366 = sample_slot(v.kinds.z, inside_4, uv_dx, uv_dy, smp, slots);
                                         fill = _e366;
                                         metal::float2 px = metal::float2(metal::length(metal::float2(uv_dx.x, uv_dy.x)), metal::length(metal::float2(uv_dx.y, uv_dy.y)));
                                         metal::float2 in_lo = metal::select(metal::float2(1.0), metal::clamp((uv_3 / px) + metal::float2(0.5), metal::float2(0.0), metal::float2(1.0)), lo_5 < metal::float2(0.0));
@@ -2050,8 +2094,8 @@ fragment fsOutput fs(
                                         fill = _e409 * (((in_lo.x * in_lo.y) * in_hi.x) * in_hi.y);
                                     } else {
                                         if (fill_kind == 4u) {
-                                            metal::uint4 b_9 = naga_f2u32(metal::rint(v.color0_ * 255.0));
-                                            metal::float4 _e443 = css_paint(((b_9.x | (b_9.y << 8u)) | (b_9.z << 16u)) | (b_9.w << 24u), pos_3 - v.rect.xy, v.rect.zw, bands, _buffer_sizes);
+                                            metal::uint4 b_10 = naga_f2u32(metal::rint(v.color0_ * 255.0));
+                                            metal::float4 _e443 = css_paint(((b_10.x | (b_10.y << 8u)) | (b_10.z << 16u)) | (b_10.w << 24u), pos_3 - v.rect.xy, v.rect.zw, bands, _buffer_sizes);
                                             fill = _e443;
                                         }
                                     }
@@ -2128,9 +2172,9 @@ fragment fsOutput fs(
         color = _e597 * _e607;
     }
     if (v.outer.z < 100000000.0) {
-        metal::float2 inside_4 = metal::min(v.device_ - v.outer.xy, (v.outer.xy + v.outer.zw) - v.device_);
+        metal::float2 inside_5 = metal::min(v.device_ - v.outer.xy, (v.outer.xy + v.outer.zw) - v.device_);
         metal::float4 _e625 = color;
-        color = _e625 * metal::clamp(metal::min(inside_4.x, inside_4.y) + 0.5, 0.0, 1.0);
+        color = _e625 * metal::clamp(metal::min(inside_5.x, inside_5.y) + 0.5, 0.0, 1.0);
     }
     metal::float4 _e635 = color;
     return fsOutput { _e635 * v.params.w };

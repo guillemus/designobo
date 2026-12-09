@@ -53,7 +53,10 @@ svg_root_tag :: proc(markup: string) -> (string, bool) {
 			rest = rest[close + 1:]
 		case:
 			name_end := 1
-			for name_end < len(rest) && !svg_space(rest[name_end]) && rest[name_end] != '>' && rest[name_end] != '/' {
+			for name_end < len(rest) &&
+			    !svg_space(rest[name_end]) &&
+			    rest[name_end] != '>' &&
+			    rest[name_end] != '/' {
 				name_end += 1
 			}
 
@@ -174,7 +177,12 @@ Svg_Options :: struct {
 	key:           u64,
 }
 
-svg :: proc(ui: ^UI, markup: string, options: Svg_Options = {}, loc := #caller_location) -> Result {
+svg :: proc(
+	ui: ^UI,
+	markup: string,
+	options: Svg_Options = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	box := Box {
 		width  = options.width,

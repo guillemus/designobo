@@ -35,7 +35,12 @@ foreign objc_lib {
 }
 
 @(private = "file")
-Ax_Callback :: #type proc "c" (observer, element: rawptr, name: ^NS.String, info: ^NS.Dictionary, refcon: rawptr)
+Ax_Callback :: #type proc "c" (
+	observer, element: rawptr,
+	name: ^NS.String,
+	info: ^NS.Dictionary,
+	refcon: rawptr,
+)
 
 @(private = "file", default_calling_convention = "c")
 foreign ax_lib {
@@ -123,7 +128,9 @@ is_kind :: proc(object: ^NS.Object, class_name: cstring) -> bool {
 @(private = "file")
 ns_window :: proc(host: ^Sdl_Host) -> ^NS.Object {
 	window_props := sdl.GetWindowProperties(host.window)
-	return (^NS.Object)(sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	return (^NS.Object)(
+		sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 }
 
 @(private = "file")
@@ -156,7 +163,12 @@ dui_id :: proc(identifier: string) -> (Id, bool) {
 }
 
 @(private = "file")
-on_note :: proc "c" (observer, element: rawptr, name: ^NS.String, info: ^NS.Dictionary, refcon: rawptr) {
+on_note :: proc "c" (
+	observer, element: rawptr,
+	name: ^NS.String,
+	info: ^NS.Dictionary,
+	refcon: rawptr,
+) {
 	context = runtime_context
 	host := watch.host
 	note := Note {
@@ -164,7 +176,8 @@ on_note :: proc "c" (observer, element: rawptr, name: ^NS.String, info: ^NS.Dict
 	}
 
 	identifier: rawptr
-	if AXUIElementCopyAttributeValue(element, nsstr("AXIdentifier"), &identifier) == 0 && identifier != nil {
+	if AXUIElementCopyAttributeValue(element, nsstr("AXIdentifier"), &identifier) == 0 &&
+	   identifier != nil {
 		note.id, _ = dui_id((^NS.String)(identifier)->odinString())
 		CFRelease(identifier)
 	}
@@ -245,7 +258,9 @@ note_detail :: proc(info: ^NS.Dictionary) -> string {
 ax_watch :: proc(host: ^Sdl_Host, name: string) -> string {
 	if watch.observer == nil {
 		if !AXIsProcessTrusted() {
-			return "this process is not trusted for accessibility, so it cannot observe notifications"
+			return(
+				"this process is not trusted for accessibility, so it cannot observe notifications" \
+			)
 		}
 
 		runtime_context = context
@@ -255,7 +270,11 @@ ax_watch :: proc(host: ^Sdl_Host, name: string) -> string {
 			return fmt.tprintf("AXObserverCreate failed with %d", err)
 		}
 
-		CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(watch.observer), kCFRunLoopDefaultMode)
+		CFRunLoopAddSource(
+			CFRunLoopGetMain(),
+			AXObserverGetRunLoopSource(watch.observer),
+			kCFRunLoopDefaultMode,
+		)
 	}
 
 	add_err := AXObserverAddNotification(watch.observer, watch.app, nsstr(name), nil)
@@ -279,7 +298,11 @@ ax_watching :: proc(name: string) -> bool {
 note_matches :: proc(note: Note, detail: string) -> bool {
 	if detail == "" do return true
 
-	return strings.has_prefix(note.detail, detail) || strings.contains(note.detail, detail) || note.label == detail
+	return(
+		strings.has_prefix(note.detail, detail) ||
+		strings.contains(note.detail, detail) ||
+		note.label == detail \
+	)
 }
 
 // Counts the notifications since the last count of the same name, and keeps them.
@@ -330,7 +353,8 @@ find_element :: proc(root: ^NS.Object, identifier: string, depth := 0) -> ^NS.Ob
 	if children == nil do return nil
 
 	for child_idx in 0 ..< children->count() {
-		if found := find_element(children->objectAs(child_idx, ^NS.Object), identifier, depth + 1); found != nil {
+		if found := find_element(children->objectAs(child_idx, ^NS.Object), identifier, depth + 1);
+		   found != nil {
 			return found
 		}
 	}
@@ -395,7 +419,13 @@ value_text :: proc(value: ^NS.Object, numeric := false) -> string {
 		}
 		if strings.contains(kind, "Rect") {
 			rect := intrinsics.objc_send(NS.Rect, value, "rectValue")
-			return fmt.tprintf("%g,%g,%g,%g", rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
+			return fmt.tprintf(
+				"%g,%g,%g,%g",
+				rect.origin.x,
+				rect.origin.y,
+				rect.size.width,
+				rect.size.height,
+			)
 		}
 	}
 
@@ -475,7 +505,11 @@ element_attr :: proc(element: ^NS.Object, name: string) -> []string {
 		if !allowed(element, selector_name) do return values[:]
 
 		send := msg(proc "c" (_: ^NS.Object, _: objc.SEL) -> NS.Integer)
-		names := [?]string{"AXUnknownSortDirection", "AXAscendingSortDirection", "AXDescendingSortDirection"}
+		names := [?]string {
+			"AXUnknownSortDirection",
+			"AXAscendingSortDirection",
+			"AXDescendingSortDirection",
+		}
 		direction := send(element, selector(selector_name))
 
 		direction_name := "AXUnknownSortDirection"
@@ -488,7 +522,11 @@ element_attr :: proc(element: ^NS.Object, name: string) -> []string {
 
 	if key == "Orientation" && responds(element, selector_name) {
 		send := msg(proc "c" (_: ^NS.Object, _: objc.SEL) -> NS.Integer)
-		orientations := [3]string{"AXUnknownOrientation", "AXVerticalOrientation", "AXHorizontalOrientation"}
+		orientations := [3]string {
+			"AXUnknownOrientation",
+			"AXVerticalOrientation",
+			"AXHorizontalOrientation",
+		}
 		orientation := send(element, selector(selector_name))
 
 		orientation_name := "AXUnknownOrientation"
@@ -520,7 +558,12 @@ element_attr :: proc(element: ^NS.Object, name: string) -> []string {
 	if responds(element, selector_name) {
 		value = send_id(element, selector_name)
 	} else if responds(element, "accessibilityAttributeValue:") {
-		value = intrinsics.objc_send(^NS.Object, element, "accessibilityAttributeValue:", nsstr(name))
+		value = intrinsics.objc_send(
+			^NS.Object,
+			element,
+			"accessibilityAttributeValue:",
+			nsstr(name),
+		)
 	}
 	if value == nil do return values[:]
 
@@ -586,13 +629,26 @@ parse_args :: proc(text: string) -> (a, b: int) {
 }
 
 // Native queries for attributes dui's own tree lacks: the action list and parameterised text queries.
-ax_query :: proc(host: ^Sdl_Host, node: A11y_Node, name: string) -> (got: string, ok: bool, err: string) {
+ax_query :: proc(
+	host: ^Sdl_Host,
+	node: A11y_Node,
+	name: string,
+) -> (
+	got: string,
+	ok: bool,
+	err: string,
+) {
 	open_idx := strings.index_byte(name, '(')
 	query := name
 	if open_idx >= 0 do query = name[:open_idx]
 
 	switch query {
-	case "Actions", "LineForIndex", "RangeForLine", "StringForRange", "BoundsForRange", "ComposedRange":
+	case "Actions",
+	     "LineForIndex",
+	     "RangeForLine",
+	     "StringForRange",
+	     "BoundsForRange",
+	     "ComposedRange":
 	case:
 		return "", false, ""
 	}
@@ -647,12 +703,20 @@ ax_query :: proc(host: ^Sdl_Host, node: A11y_Node, name: string) -> (got: string
 		got = fmt.tprintf("%d,%d", text_range.location, text_range.length)
 	case "StringForRange":
 		send := msg(proc "c" (_: ^NS.Object, _: objc.SEL, _: Range) -> ^NS.String)
-		text := send(element, method_selector, Range{NS.UInteger(first_arg), NS.UInteger(second_arg)})
+		text := send(
+			element,
+			method_selector,
+			Range{NS.UInteger(first_arg), NS.UInteger(second_arg)},
+		)
 		got = "none"
 		if text != nil do got = text->odinString()
 	case "BoundsForRange":
 		send := msg(proc "c" (_: ^NS.Object, _: objc.SEL, _: Range) -> NS.Rect)
-		bounds := send(element, method_selector, Range{NS.UInteger(first_arg), NS.UInteger(second_arg)})
+		bounds := send(
+			element,
+			method_selector,
+			Range{NS.UInteger(first_arg), NS.UInteger(second_arg)},
+		)
 		switch field {
 		case ".x":
 			got = fmt.tprint(bounds.origin.x)
@@ -663,7 +727,13 @@ ax_query :: proc(host: ^Sdl_Host, node: A11y_Node, name: string) -> (got: string
 		case ".h":
 			got = fmt.tprint(bounds.size.height)
 		case:
-			got = fmt.tprintf("%g,%g,%g,%g", bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height)
+			got = fmt.tprintf(
+				"%g,%g,%g,%g",
+				bounds.origin.x,
+				bounds.origin.y,
+				bounds.size.width,
+				bounds.size.height,
+			)
 		}
 	}
 

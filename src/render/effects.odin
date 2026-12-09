@@ -73,10 +73,12 @@ effect_of :: #force_inline proc(frame: ^Frame, node: ^Node) -> ^Effect {
 	return &frame.effects[node.effect_index - 1]
 }
 
-// Whether the node draws through a layer of its own; backdrop filters alone draw under it.
-effect_layered :: proc(effect: ^Effect) -> bool {
+// Whether the node draws through a layer of its own; backdrop filters alone draw under it. Without
+// blend, a blend mode alone does not count: a warped node blends after its warp.
+effect_layered :: proc(effect: ^Effect, blend := true) -> bool {
 	if effect == nil do return false
-	return effect.filter_count > 0 || effect.blend != 0 || effect.has_clip || effect.mask >= 0
+	blends := blend && effect.blend != 0
+	return effect.filter_count > 0 || blends || effect.has_clip || effect.mask >= 0
 }
 
 len_of :: proc(length: design.Length) -> Len {
@@ -236,15 +238,34 @@ EFFECT_MATRIX :: 1
 EFFECT_MASK :: 2
 EFFECT_PAINT :: 4
 EFFECT_POLYGON :: 8
+EFFECT_WARP :: 16
 
-// An effect record (gpu.wgsl layer_effects).
-effect_record :: proc(flags: u32, mask, paint, polygon: u32, colors: Color_Matrix) -> u32 {
-	words := make([dynamic]u32, 0, 24, context.temp_allocator)
+// An effect record (gpu.wgsl layer_effects). With EFFECT_WARP it ends in to_texels, a 3x3 row by
+// row from device px to the texels of a texture of size texels.
+effect_record :: proc(
+	flags: u32,
+	mask, paint, polygon: u32,
+	colors: Color_Matrix,
+	to_texels: Mat3 = {},
+	texels: [2]f32 = {},
+) -> u32 {
+	words := make([dynamic]u32, 0, 35, context.temp_allocator)
 	append(&words, flags, mask, paint, polygon)
 	for row in colors {
 		for value in row do append(&words, transmute(u32)value)
 	}
+	if flags & EFFECT_WARP != 0 {
+		for row in 0 ..< 3 {
+			for col in 0 ..< 3 do append(&words, transmute(u32)to_texels[row, col])
+		}
+		append(&words, transmute(u32)texels.x, transmute(u32)texels.y)
+	}
 	return store_words(words[:])
+}
+
+instance_record :: #force_inline proc(instance: ^Instance, at: u32) {
+	instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
+	instance.meta[3] |= 2
 }
 
 polygon_record :: proc(effect: ^Effect, size: [2]f32) -> u32 {
@@ -287,7 +308,6 @@ local_mapping :: proc(instance: ^Instance, space: Node_Space) {
 	instance.radii_y = {-space.box.x / sx, -space.box.y / sy, 1 / sx, 0}
 }
 
-@(private = "file")
 layer_instance :: proc(
 	texture: u32,
 	rect: [4]f32,
@@ -440,6 +460,9 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 	if effect.mask >= 0 {
 		mask_at = paint_record(&frame.fills[effect.mask], size, {})
 		flags |= EFFECT_MASK
+		// mask-clip: border-box. Past it the mask repeats, which would show antialiased edges.
+		instance.clip = rect_to_clip(geometry.box)
+		state.batch.space.clip_xform = geometry.inverse
 	}
 	if effect.has_clip {
 		if effect.clip == .Polygon {
@@ -452,13 +475,12 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 	}
 
 	if flags != 0 {
-		at := effect_record(flags, mask_at, 0, polygon_at, colors)
-		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
-		instance.meta[3] |= 2
+		instance_record(&instance, effect_record(flags, mask_at, 0, polygon_at, colors))
 		local_mapping(&instance, geometry)
 	}
 
-	if effect.blend != 0 {
+	// A warped node blends where it lands, after its warp (draw_warped).
+	if effect.blend != 0 && !done.flat {
 		backdrop_depth := int(done.depth) + 2
 		backdrop := gpu_layer_texture(backdrop_depth, i32(rect[2]), i32(rect[3]))
 		if backdrop != 0 {
@@ -552,36 +574,62 @@ draw_backdrop :: proc(
 ) {
 	effect := effect_of(frame, node)
 	geometry := node_space_of(transform, node)
-	scale := geometry.scale.x
+	box := xform_rect(xform_mul(transform, node.xform), node.box)
 
+	space := state.batch.space
+	defer state.batch.space = space
+
+	backdrop := backdrop_capture(effect, box, geometry.scale.x, int(clip_frame.depth))
+	if backdrop.texture == 0 do return
+
+	instance := layer_instance(backdrop.texture, backdrop.rect, {}, 0, 0)
+	instance.params.w = opacity
+	if backdrop.has_matrix {
+		instance_record(&instance, effect_record(EFFECT_MATRIX, 0, 0, 0, backdrop.colors))
+	}
+	backdrop_clip(&instance, node, geometry)
+	batch_push(&state.batch, instance)
+}
+
+Backdrop :: struct {
+	texture:    u32,
+	rect:       [4]f32, // device px
+	colors:     Color_Matrix,
+	has_matrix: bool,
+}
+
+// What is drawn under box so far (device px), blurred into the layers above depth; the other
+// backdrop filters are left in colors, for the shader.
+backdrop_capture :: proc(
+	effect: ^Effect,
+	box: Rect,
+	scale: f32,
+	depth: int,
+) -> (
+	backdrop: Backdrop,
+) {
 	reach: f32
 	for filter in effect.backdrop[:effect.backdrop_count] {
 		if filter.kind == .Blur do reach += 3 * filter.amount * scale
 	}
 
-	bounds := xform_rect(xform_mul(transform, node.xform), node.box)
-	x0 := math.floor(bounds.x - reach)
-	y0 := math.floor(bounds.y - reach)
-	x1 := math.ceil(bounds.x + bounds.w + reach)
-	y1 := math.ceil(bounds.y + bounds.h + reach)
+	x0 := math.floor(box.x - reach)
+	y0 := math.floor(box.y - reach)
+	x1 := math.ceil(box.x + box.w + reach)
+	y1 := math.ceil(box.y + box.h + reach)
 	rect := [4]f32{x0, y0, x1 - x0, y1 - y0}
 	if rect[2] <= 0 || rect[3] <= 0 do return
 
-	depth := int(clip_frame.depth)
 	depths := [2]int{depth + 1, depth + 2}
 	tmp := depth + 3
 
-	space := state.batch.space
-	defer state.batch.space = space
 	state.batch.space = DEVICE_SPACE
-
 	texture := gpu_layer_texture(depths[0], i32(rect[2]), i32(rect[3]))
 	if texture == 0 do return
 	dui.batch_backdrop(&state.batch, depths[0], rect)
 	current := 0
 
-	colors := MATRIX_IDENTITY
-	has_matrix := false
+	backdrop.colors = MATRIX_IDENTITY
 	for filter in effect.backdrop[:effect.backdrop_count] {
 		#partial switch filter.kind {
 		case .Blur:
@@ -592,25 +640,23 @@ draw_backdrop :: proc(
 			current = next
 		case .Drop_Shadow:
 		case:
-			colors = matrix_then(colors, filter_matrix(filter))
-			has_matrix = true
+			backdrop.colors = matrix_then(backdrop.colors, filter_matrix(filter))
+			backdrop.has_matrix = true
 		}
 	}
 
-	instance := layer_instance(texture, rect, {}, 0, 0)
-	instance.params.w = opacity
-	if has_matrix {
-		at := effect_record(EFFECT_MATRIX, 0, 0, 0, colors)
-		instance.color0 = {u8(at), u8(at >> 8), u8(at >> 16), u8(at >> 24)}
-		instance.meta[3] = 2
-	}
+	backdrop.texture = texture
+	backdrop.rect = rect
+	return
+}
 
-	// Clipped to the border box with its radii, in the node's rotated space.
+// Clips a backdrop to the node's border box with its radii, in the node's rotated space.
+backdrop_clip :: proc(instance: ^Instance, node: ^Node, geometry: Node_Space) {
+	scale := geometry.scale.x
 	instance.clip = rect_to_clip(geometry.box)
 	instance.clip_radii = node.radius * scale
 	instance.clip_radii_y = node.radius_y * scale
 	state.batch.space.clip_xform = geometry.inverse
-	batch_push(&state.batch, instance)
 }
 
 // background-clip: text: the box's top background through the glyphs of the text inside it.
@@ -620,12 +666,11 @@ draw_text_clip :: proc(
 	transform: Xform,
 	clip_frame: Clip_Frame,
 	opacity: f32,
-	cull: Rect,
+	area: Rect,
 ) {
 	node := &frame.nodes[node_idx]
 	if node.fill_kind == .None do return
 
-	area := rect_intersect(xform_rect(transform, node.bounds), cull)
 	x0 := math.floor(area.x)
 	y0 := math.floor(area.y)
 	rect := [4]f32{x0, y0, math.ceil(area.x + area.w) - x0, math.ceil(area.y + area.h) - y0}

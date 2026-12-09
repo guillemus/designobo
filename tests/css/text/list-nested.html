@@ -1,0 +1,33 @@
+<!-- 360x300 -->
+<div style="display: flex; gap: 20px; padding: 16px">
+  <div style="width: 160px">
+    <ul data-name="outer" style="padding-left: 22px">
+      <li data-name="parent"><p>Parent</p>
+        <ul data-name="inner" style="padding-left: 22px">
+          <li>Child</li>
+          <li><p>Child</p>
+            <ul style="padding-left: 22px"><li>Grandchild</li></ul>
+          </li>
+        </ul>
+      </li>
+      <li>Sibling</li>
+    </ul>
+    <menu style="padding-left: 22px"><li>Menu item</li></menu>
+  </div>
+  <div style="width: 160px">
+    <ol data-name="reversed" reversed style="padding-left: 30px">
+      <li>Three</li>
+      <li style="display: none">Hidden</li>
+      <li>Two</li>
+      <li>One</li>
+    </ol>
+    <ol data-name="typed" type="a" style="padding-left: 30px">
+      <li>Alpha</li>
+      <li type="I">Roman</li>
+    </ol>
+    <ol data-name="zeros" start="-2" style="padding-left: 36px; list-style: decimal-leading-zero">
+      <li>Minus two</li>
+      <li>Minus one</li>
+    </ol>
+  </div>
+</div>

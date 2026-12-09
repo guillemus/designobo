@@ -77,7 +77,8 @@ class_at :: proc(text: string, offset: int, dots := true) -> Char_Class {
 	class := class_of(codepoint)
 	if class != .Punct do return class
 
-	joins := codepoint == '\'' || codepoint == 0x2019 || codepoint == ',' || (dots && codepoint == '.')
+	joins :=
+		codepoint == '\'' || codepoint == 0x2019 || codepoint == ',' || (dots && codepoint == '.')
 	if !joins do return class
 
 	before, _ := rune_before(text, offset)

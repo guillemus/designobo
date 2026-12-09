@@ -173,38 +173,43 @@ host_gpu_setup :: proc(renderer: ^Renderer, user: rawptr) {
 		return
 	}
 
+	host.ui.fonts = load_fonts(renderer, host.config)
+	if host.config.gpu_setup != nil do host.config.gpu_setup(&host.ui, renderer, host.data)
+}
+
+load_fonts :: proc(renderer: ^Renderer, config: Config) -> Font_Set {
 	regular := first_font(default_fonts[:])
-	if host.config.font != nil {
-		regular = host.config.font
+	if config.font != nil {
+		regular = config.font
 	}
 
 	bold := regular
-	if host.config.font_bold != nil {
-		bold = host.config.font_bold
+	if config.font_bold != nil {
+		bold = config.font_bold
 	}
 
 	mono := first_font(default_mono_fonts[:])
-	if host.config.font_mono != nil {
-		mono = host.config.font_mono
+	if config.font_mono != nil {
+		mono = config.font_mono
 	}
 
 	medium := regular
-	if host.config.font_medium != nil {
-		medium = host.config.font_medium
+	if config.font_medium != nil {
+		medium = config.font_medium
 	}
 
 	italic := regular
-	if host.config.font_italic != nil {
-		italic = host.config.font_italic
+	if config.font_italic != nil {
+		italic = config.font_italic
 	}
 
 	medium_weight: u16 = MEDIUM_WEIGHT
-	if host.config.font_medium != nil {
+	if config.font_medium != nil {
 		medium_weight = AS_DESIGNED
 	}
 
 	bold_weight: u16 = BOLD_WEIGHT
-	if host.config.font_bold != nil {
+	if config.font_bold != nil {
 		bold_weight = AS_DESIGNED
 	}
 
@@ -212,42 +217,47 @@ host_gpu_setup :: proc(renderer: ^Renderer, user: rawptr) {
 	medium_font := add_font(renderer, medium, medium_weight)
 	bold_font := add_font(renderer, bold, bold_weight)
 	mono_font := add_font(renderer, mono, REGULAR_WEIGHT)
-	italic_font := add_font(renderer, italic, REGULAR_WEIGHT, host.config.font_italic == nil)
+	italic_font := add_font(renderer, italic, REGULAR_WEIGHT, config.font_italic == nil)
 
 	bold_italic_font: Font
-	if host.config.font_bold_italic != nil {
-		bold_italic_font = add_font(renderer, host.config.font_bold_italic, AS_DESIGNED)
+	if config.font_bold_italic != nil {
+		bold_italic_font = add_font(renderer, config.font_bold_italic, AS_DESIGNED)
 	} else {
 		bold_italic_font = add_font(renderer, bold, bold_weight, true)
 	}
 
-	fallbacks := host.config.fallbacks
+	fallbacks := config.fallbacks
 	if fallbacks == nil {
 		fallbacks = default_fallbacks[:]
 	}
 	for fallback in fallbacks {
 		add_fallback(renderer, fallback)
 	}
-	if host.config.fallbacks == nil && os.exists(string(DEFAULT_EMOJI_FONT)) {
+	if config.fallbacks == nil && os.exists(string(DEFAULT_EMOJI_FONT)) {
 		add_fallback(renderer, DEFAULT_EMOJI_FONT)
 	}
 
-	host.ui.fonts = {
-		regular     = regular_font,
-		medium      = medium_font,
-		bold        = bold_font,
-		mono        = mono_font,
-		italic      = italic_font,
+	return {
+		regular = regular_font,
+		medium = medium_font,
+		bold = bold_font,
+		mono = mono_font,
+		italic = italic_font,
 		bold_italic = bold_italic_font,
 	}
-	if host.config.gpu_setup != nil do host.config.gpu_setup(&host.ui, renderer, host.data)
 }
 
 MEDIUM_WEIGHT :: 500
 
 when ODIN_OS == .Darwin {
-	default_fonts := [?]cstring{"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc"}
-	default_mono_fonts := [?]cstring{"/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc"}
+	default_fonts := [?]cstring {
+		"/System/Library/Fonts/SFNS.ttf",
+		"/System/Library/Fonts/Helvetica.ttc",
+	}
+	default_mono_fonts := [?]cstring {
+		"/System/Library/Fonts/SFNSMono.ttf",
+		"/System/Library/Fonts/Menlo.ttc",
+	}
 	default_fallbacks := [?]cstring {
 		"/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
 		"/System/Library/Fonts/GeezaPro.ttc",
@@ -537,7 +547,12 @@ skip_check :: proc(host: ^Sdl_Host, hash: u64, cursor: Cursor, wake_at: f64, pas
 
 	host.stats.wrong_skips += 1
 	pos := host.ui.pointer.raw_pos
-	said := fmt.tprintf("FAIL a pointer move to %.0f,%.0f would have run no frame, but %s", pos.x, pos.y, what)
+	said := fmt.tprintf(
+		"FAIL a pointer move to %.0f,%.0f would have run no frame, but %s",
+		pos.x,
+		pos.y,
+		what,
+	)
 	when DUI_TEST {
 		if host.script.active {
 			out_println(said)

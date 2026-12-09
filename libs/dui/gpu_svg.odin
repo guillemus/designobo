@@ -94,7 +94,13 @@ svg_color_u32 :: proc(color: Color) -> u32 {
 
 @(private)
 svg_name_char :: proc(c: u8) -> bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+	return(
+		(c >= 'a' && c <= 'z') ||
+		(c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9') ||
+		c == '-' ||
+		c == '_' \
+	)
 }
 
 @(private)
@@ -303,7 +309,15 @@ svg_fallback :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool) -> (Svg_Raster,
 }
 
 @(private)
-svg_raster :: proc(renderer: ^Renderer, id: int, mask: bool, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
+svg_raster :: proc(
+	renderer: ^Renderer,
+	id: int,
+	mask: bool,
+	raster_w, raster_h: i32,
+) -> (
+	Svg_Raster,
+	bool,
+) {
 	svgs := &renderer.svgs
 	svg := &svgs.list[id]
 	key := u64(id) << 40 | u64(raster_w) << 20 | u64(raster_h)
@@ -390,9 +404,17 @@ svg_draw_bands :: proc(
 
 		has_room: bool
 		if estimated_ms > 0 {
-			has_room = sched_room_ms(&renderer.sched, UNIT_SVG, f64(estimated_ms) * SVG_ESTIMATE_MARGIN)
+			has_room = sched_room_ms(
+				&renderer.sched,
+				UNIT_SVG,
+				f64(estimated_ms) * SVG_ESTIMATE_MARGIN,
+			)
 		} else {
-			has_room = sched_room(&renderer.sched, UNIT_SVG, int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT)
+			has_room = sched_room(
+				&renderer.sched,
+				UNIT_SVG,
+				int(band_rows * raster.w) / SVG_PIXELS_PER_WEIGHT,
+			)
 		}
 		if !has_room do break
 
@@ -452,7 +474,16 @@ svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_R
 		page.dirty_y0 = min(page.dirty_y0, raster.y + raster.rows)
 		page.dirty_y1 = max(page.dirty_y1, raster.y + raster.rows + row_count)
 	} else {
-		gpu_texture_upload(renderer, raster.texture, 0, raster.rows, raster.w, row_count, format, raw_data(source))
+		gpu_texture_upload(
+			renderer,
+			raster.texture,
+			0,
+			raster.rows,
+			raster.w,
+			row_count,
+			format,
+			raw_data(source),
+		)
 	}
 
 	raster.rows += row_count
@@ -526,7 +557,9 @@ svgs_end_frame :: proc(renderer: ^Renderer) {
 		idle := svg.live && svg.last_frame + SVG_IDLE_FRAMES < renderer.frame
 		stale := !svg_raster_valid(renderer, raster, mask)
 		big_idle :=
-			raster.page < 0 && svgs.big_bytes > SVG_BIG_KEEP && raster.last_frame + SVG_BIG_IDLE < renderer.frame
+			raster.page < 0 &&
+			svgs.big_bytes > SVG_BIG_KEEP &&
+			raster.last_frame + SVG_BIG_IDLE < renderer.frame
 		if !svg.live || idle || stale || big_idle {
 			append(&dead, key)
 		}
@@ -554,7 +587,10 @@ gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
 	rect := scale_rect(command.rect, renderer.density)
 	clip := renderer.clip
 	outside :=
-		rect.x > clip.x + clip.z || rect.y > clip.y + clip.w || rect.x + rect.w < clip.x || rect.y + rect.h < clip.y
+		rect.x > clip.x + clip.z ||
+		rect.y > clip.y + clip.w ||
+		rect.x + rect.w < clip.x ||
+		rect.y + rect.h < clip.y
 	if rect.w <= 0 || rect.h <= 0 || outside {
 		return
 	}

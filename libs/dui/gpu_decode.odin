@@ -116,7 +116,11 @@ decode_submit :: proc(decoder: ^Decoder, job: Decode_Job) {
 		decoder.jobs.allocator = runtime.heap_allocator()
 		decoder.done.allocator = runtime.heap_allocator()
 		for &worker in decoder.threads {
-			worker = thread.create_and_start_with_poly_data(decoder, decode_worker, decoder.thread_context)
+			worker = thread.create_and_start_with_poly_data(
+				decoder,
+				decode_worker,
+				decoder.thread_context,
+			)
 		}
 	}
 
@@ -209,7 +213,8 @@ decode_worker :: proc(decoder: ^Decoder) {
 
 	for {
 		sync.mutex_lock(&decoder.mutex)
-		for !decoder.quit && (len(decoder.jobs) == 0 || len(decoder.done) + decoder.working >= DECODE_MAX_DONE) {
+		for !decoder.quit &&
+		    (len(decoder.jobs) == 0 || len(decoder.done) + decoder.working >= DECODE_MAX_DONE) {
 			sync.cond_wait(&decoder.cond, &decoder.mutex)
 		}
 		if decoder.quit {

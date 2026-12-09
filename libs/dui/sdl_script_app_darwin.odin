@@ -134,7 +134,12 @@ os_focus_real :: proc(host: ^Sdl_Host, focus: bool) {
 	} else if timed_out {
 		focus_name := "blur"
 		if focus do focus_name = "focus"
-		report(host, false, fmt.tprintf("window:%s", focus_name), "the window did not get that focus")
+		report(
+			host,
+			false,
+			fmt.tprintf("window:%s", focus_name),
+			"the window did not get that focus",
+		)
 	}
 }
 
@@ -199,7 +204,10 @@ os_window_began :: proc(host: ^Sdl_Host, action: string) -> bool {
 	case "windowed":
 		return send(uint, window, "styleMask") & NS_FULL_SCREEN == 0
 	case "minimize":
-		return send(bool, window, "isMiniaturized") || .MINIMIZED in sdl.GetWindowFlags(host.window)
+		return(
+			send(bool, window, "isMiniaturized") ||
+			.MINIMIZED in sdl.GetWindowFlags(host.window) \
+		)
 	}
 
 	return true
@@ -217,7 +225,12 @@ os_menu_pick :: proc(host: ^Sdl_Host, title, label, step: string) -> bool {
 
 	item_idx, item := native_item(titled_menu, label)
 	if item_idx < 0 {
-		report(host, false, step, fmt.tprintf("no item %s; %s has %s", label, title, native_item_titles(titled_menu)))
+		report(
+			host,
+			false,
+			step,
+			fmt.tprintf("no item %s; %s has %s", label, title, native_item_titles(titled_menu)),
+		)
 		return true
 	}
 	if !send(bool, item, "isEnabled") {
@@ -269,7 +282,9 @@ os_serve_stuck :: proc() -> bool {
 @(private = "file")
 ns_window :: proc(host: ^Sdl_Host) -> ^NS.Object {
 	window_props := sdl.GetWindowProperties(host.window)
-	return (^NS.Object)(sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	return (^NS.Object)(
+		sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 }
 
 @(private = "file")
@@ -330,7 +345,14 @@ send_apple_event :: proc(host: ^Sdl_Host, event: ^NS.Object, step: string) {
 	reply := Desc{fourcc("null"), nil}
 	manager := send(^NS.Object, ns_class("NSAppleEventManager"), "sharedAppleEventManager")
 	raw_event := send(rawptr, event, "aeDesc")
-	status := send(i16, manager, "dispatchRawAppleEvent:withRawReply:handlerRefCon:", raw_event, &reply, rawptr(nil))
+	status := send(
+		i16,
+		manager,
+		"dispatchRawAppleEvent:withRawReply:handlerRefCon:",
+		raw_event,
+		&reply,
+		rawptr(nil),
+	)
 	if status != 0 {
 		report(host, false, step, fmt.tprintf("OSErr %d", status))
 	}
@@ -379,7 +401,11 @@ app_system :: proc(host: ^Sdl_Host, arg, step: string) {
 	}
 
 	event := apple_event("aevt", "quit")
-	set_param(event, "why?", send(^NS.Object, desc_class(), "descriptorWithEnumCode:", fourcc(reason)))
+	set_param(
+		event,
+		"why?",
+		send(^NS.Object, desc_class(), "descriptorWithEnumCode:", fourcc(reason)),
+	)
 	send_apple_event(host, event, step)
 }
 
@@ -554,7 +580,12 @@ app_expect_menu_item :: proc(host: ^Sdl_Host, arg: string) {
 	}
 
 	if item_idx < 0 {
-		report(host, false, step, fmt.tprintf("no item %s; %s has %s", parts[1], parts[0], native_item_titles(menu)))
+		report(
+			host,
+			false,
+			step,
+			fmt.tprintf("no item %s; %s has %s", parts[1], parts[0], native_item_titles(menu)),
+		)
 		return
 	}
 
@@ -603,7 +634,12 @@ app_expect_menubar :: proc(host: ^Sdl_Host, arg: string) {
 		}
 	}
 
-	report(host, ok, fmt.tprintf("expect-menubar:%s", arg), strings.join(titles, ",", context.temp_allocator))
+	report(
+		host,
+		ok,
+		fmt.tprintf("expect-menubar:%s", arg),
+		strings.join(titles, ",", context.temp_allocator),
+	)
 }
 
 // A native menu stays "open" for the script until esc, and validates its items as tracking would.

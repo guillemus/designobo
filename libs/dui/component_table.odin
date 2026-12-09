@@ -364,7 +364,10 @@ table_row_in_block :: proc(table_ctx: ^Table_Ctx, row: int) -> bool {
 
 	first_column := table_ctx.state.order[0]
 	last_column := table_ctx.state.order[len(table_ctx.state.order) - 1]
-	return table_in_block(table_ctx, row, first_column) && table_in_block(table_ctx, row, last_column)
+	return(
+		table_in_block(table_ctx, row, first_column) &&
+		table_in_block(table_ctx, row, last_column) \
+	)
 }
 
 @(private)
@@ -382,14 +385,25 @@ table_set_cursor :: proc(table_ctx: ^Table_Ctx, row, column: int, extend: bool) 
 }
 
 @(require_results, deferred_in = table_end)
-table :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Table = {}, loc := #caller_location) -> bool {
+table :: proc(
+	ui: ^UI,
+	state: ^Table_State,
+	columns: []Column,
+	options: Table = {},
+	loc := #caller_location,
+) -> bool {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.table
 	}
 
 	id := make_id(ui, loc, options.key)
-	memory, fresh := get_state(ui, sub_id(id, TABLE_MEMORY_TAG), Table_Memory, table_memory_destroy)
+	memory, fresh := get_state(
+		ui,
+		sub_id(id, TABLE_MEMORY_TAG),
+		Table_Memory,
+		table_memory_destroy,
+	)
 	if fresh {
 		memory.resize = -1
 		memory.move = -1
@@ -444,7 +458,8 @@ table :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Table = 
 				if !has_key(state.selected[:], key) do continue
 
 				top := f32(row_idx) * style.row_height
-				if top < scroll.offset.y || top + style.row_height > scroll.offset.y + table_ctx.view_h {
+				if top < scroll.offset.y ||
+				   top + style.row_height > scroll.offset.y + table_ctx.view_h {
 					scroll.offset.y = max(0, top - (table_ctx.view_h - style.row_height) / 2)
 					scroll.pending = {}
 				}
@@ -487,7 +502,11 @@ table :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Table = 
 
 	content_width := max(stored_ctx.total, stored_ctx.view_w)
 	content_height := f32(len(keys)) * style.row_height
-	enter_node(ui, sub_id(id, TABLE_CONTENT_TAG), {width = fixed(content_width), height = fixed(content_height)})
+	enter_node(
+		ui,
+		sub_id(id, TABLE_CONTENT_TAG),
+		{width = fixed(content_width), height = fixed(content_height)},
+	)
 
 	if options.mode == .Cells do roving_begin(ui, id)
 
@@ -575,7 +594,12 @@ table_header :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 
 		all_selected := selected_count > 0 && selected_count == len(keys)
 		before := all_selected
-		result := checkbox(ui, "", &all_selected, {mixed = selected_count > 0 && !all_selected, key = u64(check_id)})
+		result := checkbox(
+			ui,
+			"",
+			&all_selected,
+			{mixed = selected_count > 0 && !all_selected, key = u64(check_id)},
+		)
 		table_patch_control(ui, result.id, "Select all")
 		if all_selected != before {
 			clear(&state.selected)
@@ -650,7 +674,10 @@ table_header :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 
 	if memory.resize >= 0 {
 		if ui.pointer.down[.Left] {
-			width := max(column_min(table_ctx, memory.resize), memory.resize_w + pointer_pos(ui).x - memory.resize_x)
+			width := max(
+				column_min(table_ctx, memory.resize),
+				memory.resize_w + pointer_pos(ui).x - memory.resize_x,
+			)
 			if width != state.widths[memory.resize] {
 				state.widths[memory.resize] = width
 				ui.dirty = true
@@ -790,7 +817,12 @@ table_header_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, cell_x: f
 
 		icon_child(ui, cell_id, 2, chevron, style.sort_size, style.arrow)
 		if len(state.sort) > 1 {
-			number_idx := add_node(ui, sub_id(cell_id, 3), .Text, {text = {size = style.sort_size - 2}})
+			number_idx := add_node(
+				ui,
+				sub_id(cell_id, 3),
+				.Text,
+				{text = {size = style.sort_size - 2}},
+			)
 			set_text(ui, number_idx, fmt.tprint(priority))
 			ui.nodes[number_idx].flags += {.Hidden_A11y}
 		}
@@ -1138,7 +1170,9 @@ table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {})
 				position = .Absolute,
 				offset = {table_ctx.pinned + table_ctx.scroll_x, 0},
 				width = fixed(max(table_ctx.view_w - table_ctx.pinned, 0)),
-				height = fixed(style.row_height * f32(len(table_ctx.options.keys) - table_ctx.row)),
+				height = fixed(
+					style.row_height * f32(len(table_ctx.options.keys) - table_ctx.row),
+				),
 				clip = true,
 			},
 		)
@@ -1217,7 +1251,9 @@ table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {})
 			right = 1,
 		}
 	}
-	if pinned && !in_block && !(table_ctx.options.mode == .Rows && has_key(state.selected[:], table_ctx.row_key)) {
+	if pinned &&
+	   !in_block &&
+	   !(table_ctx.options.mode == .Rows && has_key(state.selected[:], table_ctx.row_key)) {
 		cell_box.fill = style.surface.fill
 	}
 
@@ -1244,7 +1280,13 @@ table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {})
 
 	if table_ctx.options.tree && first {
 		level := max(table_ctx.row_info.level, 1)
-		add_node(ui, sub_id(cell_id, 4), .Box, {width = fixed(f32(level - 1) * style.indent)}, {.Hidden_A11y})
+		add_node(
+			ui,
+			sub_id(cell_id, 4),
+			.Box,
+			{width = fixed(f32(level - 1) * style.indent)},
+			{.Hidden_A11y},
+		)
 
 		arrow_id := sub_id(cell_id, TABLE_ARROW_TAG)
 		arrow_box := Box {
@@ -1284,7 +1326,8 @@ table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {})
 
 			indent: f32
 			if table_ctx.options.tree && first {
-				indent = f32(max(table_ctx.row_info.level, 1) - 1) * style.indent + style.arrow_size + 8
+				indent =
+					f32(max(table_ctx.row_info.level, 1) - 1) * style.indent + style.arrow_size + 8
 			}
 
 			memory.fit_w = max(memory.fit_w, measured.width + indent)
@@ -1311,7 +1354,11 @@ table_edit_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, text, label
 		strings.write_string(&memory.edit, text)
 	}
 
-	result := field(ui, &memory.edit, {label = label, width = grow(), key = u64(table_ctx.row_key) ~ u64(column)})
+	result := field(
+		ui,
+		&memory.edit,
+		{label = label, width = grow(), key = u64(table_ctx.row_key) ~ u64(column)},
+	)
 	memory.edit_field = result.id
 	if memory.edit_fresh {
 		memory.edit_fresh = false
@@ -1445,7 +1492,12 @@ table_row_keys :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 				break
 			}
 
-			table_toggle(ui, table_ctx, table_ctx.rows[built].key, key_mirrored(ui, event.key) == .Right)
+			table_toggle(
+				ui,
+				table_ctx,
+				table_ctx.rows[built].key,
+				key_mirrored(ui, event.key) == .Right,
+			)
 		case:
 			handled = false
 		}
@@ -1693,7 +1745,13 @@ table_drag_edge :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 }
 
 @(private)
-table_end :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Table, loc: runtime.Source_Code_Location) {
+table_end :: proc(
+	ui: ^UI,
+	state: ^Table_State,
+	columns: []Column,
+	options: Table,
+	loc: runtime.Source_Code_Location,
+) {
 	table_ctx := &ui.tables[len(ui.tables) - 1]
 	memory := table_ctx.memory
 	if options.mode == .Cells do pop(&ui.groups)
@@ -1726,7 +1784,10 @@ table_end :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Tabl
 
 	if memory.fit >= 0 && memory.fit < len(state.widths) && memory.fit_w > 0 {
 		padding := table_ctx.style.padding
-		state.widths[memory.fit] = max(column_min(table_ctx, memory.fit), memory.fit_w + padding.left + padding.right)
+		state.widths[memory.fit] = max(
+			column_min(table_ctx, memory.fit),
+			memory.fit_w + padding.left + padding.right,
+		)
 		state.layout_changed = true
 		memory.fit = -1
 		memory.fit_w = 0
@@ -1741,9 +1802,17 @@ table_end :: proc(ui: ^UI, state: ^Table_State, columns: []Column, options: Tabl
 }
 
 @(private)
-table_style :: proc(listbox: Listbox_Style, muted, border, background, accent: Color) -> Table_Style {
+table_style :: proc(
+	listbox: Listbox_Style,
+	muted, border, background, accent: Color,
+) -> Table_Style {
 	return {
-		surface = {fill = background, border = border, border_width = 1, radius = listbox.surface.radius},
+		surface = {
+			fill = background,
+			border = border,
+			border_width = 1,
+			radius = listbox.surface.radius,
+		},
 		header_height = 30,
 		row_height = 28,
 		padding = {8, 0, 8, 0},

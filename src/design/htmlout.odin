@@ -45,24 +45,33 @@ Html_Writer :: struct {
 	pinned:  bool,
 }
 
-// tag_of is the element a node kind is written as; parsing that element gives the same kind.
-tag_of :: proc(node: Node) -> string {
-	switch _ in node {
-	case ^Box:
-		return "div"
-	case ^Rect:
-		return "hr"
-	case ^Text:
-		return "p"
-	case ^Image:
-		return "img"
-	case ^SVG:
-		return "svg"
-	case ^Instance:
-		return "div"
+// box_tag is the element a box is written as: a list item's <li>, a list of them <ul> or <ol>,
+// so that nested lists parse back as they were.
+box_tag :: proc(box: ^Box) -> string {
+	if box.marker != nil do return "li"
+
+	tag := "div"
+	for child in box.children {
+		marker := base_of(child).marker
+		if marker == nil do continue
+
+		if !marker_symbol(marker.kind) do return "ol"
+		tag = "ul"
 	}
 
-	panic("design: unknown node")
+	return tag
+}
+
+// block_item is a list item box laid out as a block, which CSS can write as a list item; any
+// other layout needs a display that ends it.
+block_item :: proc(box: ^Box) -> bool {
+	return(
+		box.layout == .Column &&
+		!box.wrap &&
+		box.gap == 0 &&
+		box.align == .Stretch &&
+		box.justify == .Start \
+	)
 }
 
 // writer_node writes node; extra are attributes its parent gives it, such as the slot it fills.
@@ -91,6 +100,10 @@ writer_node :: proc(
 	)
 	decls := css_of(node, parent)
 
+	if marker := base.marker; marker != nil && !marker_symbol(marker.kind) {
+		attrs = fmt.aprintf(`%s value="%d"`, attrs, marker.number)
+	}
+
 	box, is_box := node.(^Box)
 	if is_box && box == writer.doc.root {
 		decls = hug_decls(decls[:], writer.doc)
@@ -112,13 +125,14 @@ writer_node :: proc(
 
 	switch layer in node {
 	case ^Box:
+		tag := box_tag(layer)
 		if len(layer.children) == 0 {
-			empty_div := strings.concatenate({"<div", attrs, "></div>\n"})
+			empty_div := strings.concatenate({"<", tag, attrs, "></", tag, ">\n"})
 			strings.write_string(builder, empty_div)
 			return
 		}
 
-		opening_tag := strings.concatenate({"<div", attrs, ">\n"})
+		opening_tag := strings.concatenate({"<", tag, attrs, ">\n"})
 		strings.write_string(builder, opening_tag)
 
 		child_context := box_context(layer, parent)
@@ -126,14 +140,17 @@ writer_node :: proc(
 			writer_node(writer, child, child_context, indent + 1, "")
 		}
 
-		closing_tag := strings.concatenate({indentation, "</div>\n"})
+		closing_tag := strings.concatenate({indentation, "</", tag, ">\n"})
 		strings.write_string(builder, closing_tag)
 
 	case ^Rect:
 		strings.write_string(builder, strings.concatenate({"<hr", attrs, ">\n"}))
 
 	case ^Text:
-		paragraph := strings.concatenate({"<p", attrs, ">", rich_text(layer), "</p>\n"})
+		tag := "li" if layer.marker != nil else "p"
+		paragraph := strings.concatenate(
+			{"<", tag, attrs, ">", rich_text(layer), "</", tag, ">\n"},
+		)
 		strings.write_string(builder, paragraph)
 
 	case ^Image:
@@ -425,6 +442,8 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 	box, is_box := node.(^Box)
 	switch {
+	case is_box && box.marker != nil && block_item(box):
+	// An <li> is a list item, which any other display would end.
 	case is_box && box.layout == .Grid:
 		add_decl(&decls, "display", "grid")
 	case is_box:
@@ -472,9 +491,9 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		}
 
 		// Absolute children are placed against their box; in a browser that takes this.
-		if !layer.absolute {
+		if layer.positioning == .Static {
 			for child in layer.children {
-				if base_of(child).absolute {
+				if base_of(child).positioning == .Absolute {
 					add_decl(&decls, "position", "relative")
 					break
 				}
@@ -585,8 +604,11 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	base := base_of(node)
 	decls: [dynamic]Decl
 
-	if base.absolute {
-		add_decl(&decls, "position", "absolute")
+	if base.positioning != .Static {
+		add_decl(&decls, "position", POSITION_NAMES[base.positioning])
+
+		border: Sides
+		if base.positioning == .Absolute do border = parent.border
 
 		Offset :: struct {
 			prop:   string,
@@ -595,10 +617,10 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		}
 
 		offsets := []Offset {
-			{"left", base.x, parent.border[3]},
-			{"top", base.y, parent.border[0]},
-			{"right", base.right, parent.border[1]},
-			{"bottom", base.bottom, parent.border[2]},
+			{"left", base.x, border[3]},
+			{"top", base.y, border[0]},
+			{"right", base.right, border[1]},
+			{"bottom", base.bottom, border[2]},
 		}
 		for offset in offsets {
 			if value, ok := offset.value.?; ok {
@@ -608,7 +630,7 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	}
 
 	width_is_main := parent.layout != .Column
-	in_flex := !base.absolute && parent.layout != .None && parent.layout != .Grid
+	in_flex := !out_of_flow(base.positioning) && parent.layout != .None && parent.layout != .Grid
 
 	Side :: struct {
 		prop: string,
@@ -630,8 +652,12 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			}
 
 		case .Percent:
-			percent := css_percent(side.size.percent)
-			add_decl(&decls, side.prop, percent)
+			size := Calc_Value {
+				value   = side.size.offset,
+				px      = true,
+				percent = side.size.percent,
+			}
+			add_decl(&decls, side.prop, calc_css(size))
 
 		case .Hug:
 		}
@@ -658,10 +684,20 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		}
 	}
 	if base.min_w_pct > 0 {
-		add_decl(&decls, "min-width", css_percent(base.min_w_pct * 100))
+		min_w := Calc_Value {
+			value   = base.min_w_offset,
+			px      = true,
+			percent = base.min_w_pct * 100,
+		}
+		add_decl(&decls, "min-width", calc_css(min_w))
 	}
 	if base.max_w_pct > 0 {
-		add_decl(&decls, "max-width", css_percent(base.max_w_pct * 100))
+		max_w := Calc_Value {
+			value   = base.max_w_offset,
+			px      = true,
+			percent = base.max_w_pct * 100,
+		}
+		add_decl(&decls, "max-width", calc_css(max_w))
 	}
 
 	if align, ok := base.align_self.?; ok {
@@ -692,14 +728,24 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	if base.isolate || (is_frame_root && under_content(node)) {
 		add_decl(&decls, "isolation", "isolate")
 	}
+	if base.marker != nil {
+		add_decl(&decls, "list-style-type", MARKER_NAMES[base.marker.kind])
+	}
 	if len(base.transforms) > 0 {
 		add_decl(&decls, "transform", transform_css(base.transforms[:]))
 	}
 	if origin, ok := base.origin.?; ok {
 		add_decl(&decls, "transform-origin", origin_css(origin))
 	}
+	if base.perspective > 0 {
+		add_decl(&decls, "perspective", css_px(base.perspective))
+	}
+	if origin, ok := base.perspective_origin.?; ok {
+		add_decl(&decls, "perspective-origin", origin_css(origin))
+	}
+	if base.backface_hidden do add_decl(&decls, "backface-visibility", "hidden")
 
-	if parent.layout == .Grid && !base.absolute {
+	if parent.layout == .Grid && !out_of_flow(base.positioning) {
 		if column := grid_place_css(base.grid_column); column != "" {
 			add_decl(&decls, "grid-column", column)
 		}
@@ -815,7 +861,7 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 				add_decl(&decls, "outline-offset", css_px(-widths[0] / 2))
 			}
 
-		case uniform && stroke.side_colors == nil:
+		case uniform && stroke.side_colors == nil && stroke.side_styles == nil:
 			border := strings.concatenate({css_px(widths[0]), " ", style, " ", color})
 			add_decl(&decls, "border", border)
 
@@ -824,7 +870,13 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 				if widths[i] > 0 {
 					prop := strings.concatenate({"border-", side})
 					side_color := color_css(stroke_side_color(stroke, i))
-					border := strings.concatenate({css_px(widths[i]), " ", style, " ", side_color})
+					side_style := style
+					if styles, ok := stroke.side_styles.?; ok {
+						side_style = STROKE_STYLES[styles[i]]
+					}
+					border := strings.concatenate(
+						{css_px(widths[i]), " ", side_style, " ", side_color},
+					)
 					add_decl(&decls, prop, border)
 				}
 			}

@@ -15,6 +15,8 @@ Inherited :: struct {
 	white_space: string,
 	// shift is how far vertical-align raises the baseline of inline text here, in px.
 	shift:       f64,
+	list_style:  Marker_Kind,
+	list_depth:  int,
 	theme:       ^Theme,
 	dark:        bool,
 }
@@ -137,8 +139,8 @@ box_context :: proc(box: ^Box, parent: Parent_Context) -> Parent_Context {
 	}
 
 	parent_height, has_parent_height := parent.inner_h.?
-	if has_parent_height && box.h.mode == .Percent && !box.absolute {
-		percent_height := parent_height * box.h.percent / 100
+	if has_parent_height && box.h.mode == .Percent && !out_of_flow(box.positioning) {
+		percent_height := parent_height * box.h.percent / 100 + box.h.offset
 		child_context.inner_h = max(percent_height - box.padding[0] - box.padding[2], 0)
 	}
 
@@ -160,7 +162,7 @@ known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
 	case base.w.mode == .Fixed:
 		width = base.w.px
 
-	case parent.layout == .Grid && !base.absolute:
+	case parent.layout == .Grid && !out_of_flow(base.positioning):
 		cells, ok := parent.grid.?
 		if !ok do return nil
 
@@ -172,7 +174,7 @@ known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
 		case base.w.mode == .Fill:
 			width = cell_width
 		case base.w.mode == .Percent:
-			width = cell_width * base.w.percent / 100
+			width = cell_width * base.w.percent / 100 + base.w.offset
 		case stretches_in_cell:
 			width = max(cell_width - base.margin.px[1] - base.margin.px[3], 0)
 		case:
@@ -181,13 +183,13 @@ known_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
 
 	case base.w.mode == .Percent:
 		inner_width, ok := parent.inner_w.?
-		if !ok || base.absolute || parent.layout == .Grid {
+		if !ok || out_of_flow(base.positioning) || parent.layout == .Grid {
 			return nil
 		}
 
-		width = inner_width * base.w.percent / 100
+		width = inner_width * base.w.percent / 100 + base.w.offset
 
-	case base.absolute || parent.layout != .Column:
+	case out_of_flow(base.positioning) || parent.layout != .Column:
 		return nil
 
 	case base.w.mode == .Fill:
@@ -233,76 +235,80 @@ Border_Side :: struct {
 
 // Style is one element's declarations resolved to px and enums, before they become a node.
 Style :: struct {
-	display:        string,
-	direction:      Layout,
-	wrap:           bool,
-	row_gap:        Maybe(f64),
-	column_gap:     Maybe(f64),
-	align:          Maybe(Align),
-	justify:        Maybe(Justify),
-	align_self:     Maybe(Align),
-	grow:           Maybe(f64),
-	shrink:         Maybe(f64),
-	basis:          Maybe(Size),
-	width:          Maybe(Size_Spec),
-	height:         Maybe(Size_Spec),
-	min_w:          Maybe(f64),
-	max_w:          Maybe(f64),
-	min_w_pct:      f64,
-	max_w_pct:      f64,
-	min_h:          Maybe(f64),
-	max_h:          Maybe(f64),
-	aspect:         Maybe(f64),
-	position:       string,
-	left:           Maybe(f64),
-	top:            Maybe(f64),
-	right:          Maybe(f64),
-	bottom:         Maybe(f64),
-	padding:        Sides,
-	margin:         Margin,
-	z_index:        Maybe(int),
-	isolate:        bool,
-	effects:        Effects,
-	mask_image:     string,
-	mask_size:      string,
-	mask_position:  string,
-	mask_repeat:    string,
-	text_clip:      bool,
-	transform:      [dynamic]Transform_Fn,
-	translate:      Maybe(Transform_Fn),
-	scale:          Maybe(Transform_Fn),
-	rotate:         Maybe(Transform_Fn),
-	origin:         Maybe(Origin),
-	columns:        [dynamic]Track,
-	rows:           [dynamic]Track,
-	auto_rows:      Track,
-	justify_items:  Maybe(Align),
-	justify_self:   Maybe(Align),
-	align_content:  Maybe(Justify),
-	grid_column:    Grid_Place,
-	grid_row:       Grid_Place,
-	bg_color:       Maybe(Color),
-	bg_image:       string,
-	bg_size:        string,
-	bg_position:    string,
-	bg_repeat:      string,
-	border:         [4]Border_Side,
-	outline:        Border_Side,
-	outline_offset: f64,
-	radius:         [4]string,
-	shadows:        [dynamic]Shadow,
-	opacity:        Maybe(f64),
-	clip:           [2]bool,
-	text:           Text_Style,
-	white_space:    Maybe(string),
-	inherit:        Inherited,
-	line_clamp:     int,
-	ellipsis:       bool,
-	nowrap:         bool,
-	fit:            Maybe(Fit),
-	object_pos:     Maybe(Position),
-	list_markers:   bool,
-	vertical_align: string,
+	display:            string,
+	direction:          Layout,
+	wrap:               bool,
+	row_gap:            Maybe(f64),
+	column_gap:         Maybe(f64),
+	align:              Maybe(Align),
+	justify:            Maybe(Justify),
+	align_self:         Maybe(Align),
+	grow:               Maybe(f64),
+	shrink:             Maybe(f64),
+	basis:              Maybe(Size),
+	width:              Maybe(Size_Spec),
+	height:             Maybe(Size_Spec),
+	min_w:              Maybe(f64),
+	max_w:              Maybe(f64),
+	min_w_pct:          f64,
+	max_w_pct:          f64,
+	min_w_offset:       f64,
+	max_w_offset:       f64,
+	min_h:              Maybe(f64),
+	max_h:              Maybe(f64),
+	aspect:             Maybe(f64),
+	position:           Positioning,
+	left:               Maybe(f64),
+	top:                Maybe(f64),
+	right:              Maybe(f64),
+	bottom:             Maybe(f64),
+	padding:            Sides,
+	margin:             Margin,
+	z_index:            Maybe(int),
+	isolate:            bool,
+	effects:            Effects,
+	mask_image:         string,
+	mask_size:          string,
+	mask_position:      string,
+	mask_repeat:        string,
+	text_clip:          bool,
+	transform:          [dynamic]Transform_Fn,
+	translate:          [dynamic]Transform_Fn,
+	scale:              [dynamic]Transform_Fn,
+	rotate:             [dynamic]Transform_Fn,
+	origin:             Maybe(Origin),
+	perspective:        f64,
+	perspective_origin: Maybe(Origin),
+	backface_hidden:    bool,
+	columns:            [dynamic]Track,
+	rows:               [dynamic]Track,
+	auto_rows:          Track,
+	justify_items:      Maybe(Align),
+	justify_self:       Maybe(Align),
+	align_content:      Maybe(Justify),
+	grid_column:        Grid_Place,
+	grid_row:           Grid_Place,
+	bg_color:           Maybe(Color),
+	bg_image:           string,
+	bg_size:            string,
+	bg_position:        string,
+	bg_repeat:          string,
+	border:             [4]Border_Side,
+	outline:            Border_Side,
+	outline_offset:     f64,
+	radius:             [4]string,
+	shadows:            [dynamic]Shadow,
+	opacity:            Maybe(f64),
+	clip:               [2]bool,
+	text:               Text_Style,
+	white_space:        Maybe(string),
+	inherit:            Inherited,
+	line_clamp:         int,
+	ellipsis:           bool,
+	nowrap:             bool,
+	fit:                Maybe(Fit),
+	object_pos:         Maybe(Position),
+	vertical_align:     string,
 }
 
 // user_agent_decls are the browser defaults the format keeps: heading sizes, bold, italic, underline.
@@ -341,8 +347,10 @@ user_agent_decls :: proc(tag: string) -> []Decl {
 		return decls({"font-family", "monospace"})
 	case "pre":
 		return decls({"font-family", "monospace"}, {"white-space", "pre"})
-	case "ul", "ol":
+	case "ul", "menu":
 		return decls({"list-style-type", "disc"})
+	case "ol":
+		return decls({"list-style-type", "decimal"})
 	}
 
 	return nil
@@ -384,16 +392,15 @@ IGNORED_PROPS := map[string]bool {
 }
 
 UNSUPPORTED_PROPS := map[string][2]string {
-	"transform-style" = {"3D transforms are not supported", ""},
-	"transform-box"   = {
+	"transform-box" = {
 		"transform-box is not supported",
 		"transform-origin is relative to the border box",
 	},
-	"float"           = {"floats are not supported", "use display: flex"},
-	"columns"         = {"multi-column layout is not supported", "use a flex row of columns"},
-	"order"           = {"order is not supported", "reorder nodes with move_nodes"},
-	"text-indent"     = {"text-indent is not supported", "use padding"},
-	"visibility"      = {"visibility is not supported", "delete the node or set opacity: 0"},
+	"float"         = {"floats are not supported", "use display: flex"},
+	"columns"       = {"multi-column layout is not supported", "use a flex row of columns"},
+	"order"         = {"order is not supported", "reorder nodes with move_nodes"},
+	"text-indent"   = {"text-indent is not supported", "use padding"},
+	"visibility"    = {"visibility is not supported", "delete the node or set opacity: 0"},
 }
 
 unsupported_for :: proc(prop: string) -> ([2]string, bool) {
@@ -593,6 +600,10 @@ compute_style :: proc(
 	}
 
 	append(&with_user_agent, ..user_agent_decls(tag))
+	if (tag == "ul" || tag == "menu") && parent.inherit.list_depth > 0 {
+		nested := "circle" if parent.inherit.list_depth == 1 else "square"
+		append(&with_user_agent, Decl{"list-style-type", nested})
+	}
 	resolve_vars(&with_user_agent, decls, parent.viewport, parent.inherit, scope)
 	expand_into(&all_decls, with_user_agent[:], scope)
 
@@ -655,8 +666,15 @@ compute_style :: proc(
 	}
 
 	style.inherit = inherited_with(parent.inherit, style.text)
+	if tag == "ul" || tag == "ol" || tag == "menu" do style.inherit.list_depth += 1
 	if white_space, ok := style.white_space.?; ok {
 		style.inherit.white_space = white_space
+	}
+
+	// A fixed element's percentages are of the frame.
+	if position_of(all_decls[:]) == .Fixed {
+		computer.parent.inner_w = parent.viewport.w
+		computer.parent.inner_h = parent.viewport.h
 	}
 
 	for decl in all_decls {
@@ -716,11 +734,24 @@ Computer :: struct {
 
 warn_unsupported :: proc(computer: ^Computer, decl: Decl, suggestion: string) {
 	if next_math(decl.value) >= 0 {
+		value := strings.trim_space(decl.value)
+		result, evaluated := eval_math(value, computer.font.viewport)
+		if evaluated && result.percent != 0 {
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"its percentage needs a parent whose size is known here",
+				"use a px value, or give the parent a size in px",
+			)
+			return
+		}
+
 		warn(
 			computer.scope,
 			decl.prop,
 			decl.value,
-			"calc(), min(), max() and clamp() take px, rem, vw, vh and numbers; percentages only as a width's min(1200px, 100%)",
+			"min(), max() and clamp() take a percentage only in a width or height, as min(1200px, 100%); calc() takes one where the property does",
 			"use a px value or flex: 1",
 		)
 		return
@@ -1250,6 +1281,8 @@ default_display :: proc(tag: string) -> string {
 		return "inline"
 	case "img", "svg", "button", "input", "textarea", "select":
 		return "inline-block"
+	case "li":
+		return "list-item"
 	}
 
 	return "block"
@@ -1300,6 +1333,24 @@ computer_size :: proc(
 		}
 
 		return spec, true
+	}
+
+	if strings.has_prefix(value, "calc(") {
+		result, ok := eval_math(value, computer.font.viewport)
+		if ok && result.percent > 0 {
+			spec := Size_Spec {
+				size = Size {
+					mode = .Percent,
+					percent = round4(result.percent),
+					offset = round2(result.value),
+				},
+			}
+			if base_px, known := base.?; known {
+				spec.px = max(round2(base_px * result.percent / 100 + result.value), 0)
+			}
+
+			return spec, true
+		}
 	}
 
 	lengths := computer.font
@@ -1457,6 +1508,10 @@ BOX_PROPS :: []string {
 	"rotate",
 	"scale",
 	"transform-origin",
+	"perspective",
+	"perspective-origin",
+	"backface-visibility",
+	"transform-style",
 	"isolation",
 	"z-index",
 	"background-color",
@@ -1491,6 +1546,8 @@ BOX_PROPS :: []string {
 	"line-clamp",
 	"text-overflow",
 	"list-style-type",
+	"list-style-position",
+	"list-style-image",
 	"fill",
 	"stroke",
 	"outline-width",
@@ -1551,6 +1608,10 @@ Box_Prop :: enum u8 {
 	Rotate,
 	Scale,
 	Transform_Origin,
+	Perspective,
+	Perspective_Origin,
+	Backface_Visibility,
+	Transform_Style,
 	Isolation,
 	Z_Index,
 	Background_Color,
@@ -1585,6 +1646,8 @@ Box_Prop :: enum u8 {
 	Line_Clamp,
 	Text_Overflow,
 	List_Style_Type,
+	List_Style_Position,
+	List_Style_Image,
 	Fill,
 	Stroke,
 	Outline_Width,
@@ -1643,6 +1706,10 @@ BOX_PROP_NAMES := [Box_Prop]string {
 	.Rotate                 = "rotate",
 	.Scale                  = "scale",
 	.Transform_Origin       = "transform-origin",
+	.Perspective            = "perspective",
+	.Perspective_Origin     = "perspective-origin",
+	.Backface_Visibility    = "backface-visibility",
+	.Transform_Style        = "transform-style",
 	.Isolation              = "isolation",
 	.Z_Index                = "z-index",
 	.Background_Color       = "background-color",
@@ -1677,6 +1744,8 @@ BOX_PROP_NAMES := [Box_Prop]string {
 	.Line_Clamp             = "line-clamp",
 	.Text_Overflow          = "text-overflow",
 	.List_Style_Type        = "list-style-type",
+	.List_Style_Position    = "list-style-position",
+	.List_Style_Image       = "list-style-image",
 	.Fill                   = "fill",
 	.Stroke                 = "stroke",
 	.Outline_Width          = "outline-width",
@@ -2035,6 +2104,13 @@ box_prop :: proc(
 		is_limit := strings.has_prefix(decl.prop, "min-") || is_max
 		if is_limit {
 			percent, is_percent_value := is_percent(value)
+			offset: f64
+			if strings.has_prefix(value, "calc(") {
+				result, ok := eval_math(value, computer.font.viewport)
+				if ok && result.percent != 0 {
+					percent, offset, is_percent_value = result.percent, result.value, true
+				}
+			}
 			if is_percent_value && strings.has_suffix(decl.prop, "width") {
 				if percent < 0 {
 					warn_unsupported(computer, decl, "use px or a percentage")
@@ -2044,9 +2120,11 @@ box_prop :: proc(
 				if decl.prop == "min-width" {
 					style.min_w = nil
 					style.min_w_pct = round4(percent / 100)
+					style.min_w_offset = round2(offset)
 				} else {
 					style.max_w = nil
 					style.max_w_pct = round4(percent / 100)
+					style.max_w_offset = round2(offset)
 				}
 				return true, known
 			}
@@ -2056,9 +2134,11 @@ box_prop :: proc(
 			case "min-width":
 				style.min_w = limit
 				style.min_w_pct = 0
+				style.min_w_offset = 0
 			case "max-width":
 				style.max_w = limit
 				style.max_w_pct = 0
+				style.max_w_offset = 0
 			case "min-height":
 				style.min_h = limit
 			case:
@@ -2106,22 +2186,9 @@ box_prop :: proc(
 		return true, known
 
 	case .Position:
-		switch value {
-		case "static", "relative", "absolute":
-			style.position = value
-		case "fixed":
-			style.position = "absolute"
-			warn(
-				computer.scope,
-				decl.prop,
-				decl.value,
-				"fixed positioning is treated as absolute",
-				"",
-			)
-		case "sticky":
-			style.position = "static"
-			warn(computer.scope, decl.prop, decl.value, "sticky positioning is not supported", "")
-		case:
+		if position, ok := positioning_keyword(value); ok {
+			style.position = position
+		} else {
 			warn_unsupported(computer, decl, "use absolute")
 		}
 		return true, known
@@ -2169,7 +2236,15 @@ box_prop :: proc(
 		style.margin.auto[side] = false
 		return true, known
 
-	case .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
+	case .Transform,
+	     .Translate,
+	     .Rotate,
+	     .Scale,
+	     .Transform_Origin,
+	     .Perspective,
+	     .Perspective_Origin,
+	     .Backface_Visibility,
+	     .Transform_Style:
 		return transform_decl(computer, decl), known
 
 	case .Isolation:
@@ -2410,7 +2485,42 @@ box_prop :: proc(
 		return true, known
 
 	case .List_Style_Type:
-		style.list_markers = value != "none"
+		kind, ok := marker_kind(value)
+		if !ok {
+			warn_unsupported(computer, decl, "use disc, decimal, lower-alpha, upper-roman or none")
+			return false, known
+		}
+		style.inherit.list_style = kind
+		return true, known
+
+	case .List_Style_Position:
+		switch value {
+		case "outside":
+		case "inside":
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"markers are drawn outside the item",
+				"use outside, or put the marker in the text",
+			)
+		case:
+			warn_unsupported(computer, decl, "use outside")
+			return false, known
+		}
+		return true, known
+
+	case .List_Style_Image:
+		if value != "none" {
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"list-style-image is not supported",
+				"use list-style: none and an svg or image in the item",
+			)
+			return false, known
+		}
 		return true, known
 
 	case .Fill, .Stroke:

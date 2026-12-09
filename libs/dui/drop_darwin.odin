@@ -115,7 +115,9 @@ drop_sync :: proc(win: ^Window) {
 	if drop_os.installed do return
 
 	window_props := sdl.GetWindowProperties(win.window)
-	nswindow := (^NS.Object)(sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	nswindow := (^NS.Object)(
+		sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 	if nswindow == nil do return
 
 	class := objc.object_getClass(nswindow)

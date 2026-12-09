@@ -19,6 +19,8 @@ layout_frame :: proc(frame: ^Frame) {
 
 	if len(frame.nodes) == 0 do return
 
+	link_parents(frame)
+	link_fixed(frame)
 	measure_w(frame, 0)
 	root_w := preferred_w(&frame.nodes[0])
 	resolve_w(frame, 0, root_w)
@@ -26,8 +28,12 @@ layout_frame :: proc(frame: ^Frame) {
 	measure_h(frame, 0)
 	root_h := preferred_h(&frame.nodes[0])
 	place(frame, 0, 0, 0, root_h)
+	offset_positioned(frame, 0, 0)
+	layout_markers(frame)
 
-	compute_bounds(frame, 0, XFORM_IDENTITY)
+	clear(&frame.warps)
+	compute_bounds(frame, 0, 0, XFORM_IDENTITY, 0)
+	fixed_bounds(frame)
 	paint_order(frame)
 }
 
@@ -171,7 +177,7 @@ measure_w :: proc(frame: ^Frame, node_idx: int) {
 			// Like CSS, `absolute` children do not size a hug parent. With `layout: none`
 			// every child is placed by hand, so there they do (right-anchored ones follow
 			// the parent's size instead of defining it).
-			if node.layout == .None && .Right not_in child.anchors {
+			if node.layout == .None && .Right not_in child.anchors && child.marker == .None {
 				reach := child.x + child.margin[3] + preferred_w(child) - pad_x
 				widest = max(widest, reach)
 				min_widest = max(min_widest, reach)
@@ -412,8 +418,9 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 		if child.percent_w > 0 {
 			percent_base := node_w
 			if in_flow(node, child) do percent_base = inner
+			if child.fixed do percent_base = fixed_area(frame, child).w
 
-			child.w = child.percent_w * percent_base
+			child.w = max(child.percent_w * percent_base + child.offset_w, 0)
 			child.w_mode = .Fixed
 		}
 
@@ -422,10 +429,10 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 			if in_flow(node, child) do limit_base = inner
 
 			if child.percent_max_w > 0 {
-				child.max_w = child.percent_max_w * limit_base
+				child.max_w = max(child.percent_max_w * limit_base + child.offset_max_w, 0)
 			}
 			if child.percent_min_w > 0 {
-				child.min_w = child.percent_min_w * limit_base
+				child.min_w = max(child.percent_min_w * limit_base + child.offset_min_w, 0)
 				child.min_w_set = true
 			}
 		}
@@ -474,8 +481,12 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 		    child_idx < end;
 		    child_idx = int(frame.nodes[child_idx].end) {
 			child := &frame.nodes[child_idx]
+			if child.marker != .None do continue // layout_markers
+
 			child_w := child.box.w
-			if !in_flow(node, child) do child_w = absolute_w(child, node_w)
+			if !in_flow(node, child) {
+				child_w = absolute_w(child, fixed_area(frame, child).w if child.fixed else node_w)
+			}
 
 			resolve_w(frame, child_idx, child_w)
 			node = &frame.nodes[node_idx]
@@ -486,11 +497,12 @@ resolve_w :: proc(frame: ^Frame, node_idx: int, requested_w: f32) {
 
 	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
-		child_w: f32
+		if child.marker != .None do continue // layout_markers
 
+		child_w: f32
 		switch {
 		case !in_flow(node, child):
-			child_w = absolute_w(child, node_w)
+			child_w = absolute_w(child, fixed_area(frame, child).w if child.fixed else node_w)
 		case child.w_mode == .Fill:
 			child_w = inner
 		case self_align(node, child) == .Stretch &&
@@ -702,7 +714,10 @@ measure_h :: proc(frame: ^Frame, node_idx: int) {
 		child := &frame.nodes[child_idx]
 
 		if !in_flow(node, child) {
-			if node.layout == .None && .Bottom not_in child.anchors {
+			if node.layout == .None &&
+			   .Bottom not_in child.anchors &&
+			   !child.fixed &&
+			   child.marker == .None {
 				reach := child.y + child.margin[0] + preferred_h(child) - pad_y
 				absolute_reach = max(absolute_reach, reach)
 			}
@@ -779,11 +794,12 @@ resolve_pct_h :: proc(frame: ^Frame, node_idx: int, h: f32, known: bool) {
 		child := &frame.nodes[child_idx]
 		if child.percent_h == 0 do continue
 
-		if known {
+		if known || child.fixed {
 			percent_base := h
 			if in_flow(node, child) do percent_base = inner
+			if child.fixed do percent_base = fixed_area(frame, child).h
 
-			child.h = child.percent_h * percent_base
+			child.h = max(child.percent_h * percent_base + child.offset_h, 0)
 			child.h_mode = .Fixed
 		} else {
 			child.h_mode = .Hug
@@ -929,32 +945,219 @@ place :: proc(frame: ^Frame, node_idx: int, x, y, h: f32) {
 	// Absolutely positioned children (layout none, or `absolute` inside auto layout).
 	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
-		if in_flow(node, child) do continue
+		if in_flow(node, child) || child.marker != .None do continue
 
-		child_h := absolute_h(child, h)
-		// Between both anchors, auto margins center or push the box as CSS does.
-		child_x := x + child.x + child.margin[3]
-		switch {
-		case .Right in child.anchors && .Left not_in child.anchors:
-			child_x = x + node.box.w - child.right - child.margin[1] - child.box.w
-		case .Right in child.anchors:
-			child_x =
-				x +
-				child.x +
-				align_in(child, true, .Start, node.box.w - child.x - child.right, child.box.w)
+		// A fixed node without an offset on an axis stays by its parent there.
+		area := Rect{x, y, node.box.w, h}
+		if child.fixed {
+			block := fixed_area(frame, child)
+			if child.anchors & {.Left, .Right} != {} do area.x, area.w = block.x, block.w
+			if child.anchors & {.Top, .Bottom} != {} do area.y, area.h = block.y, block.h
 		}
 
-		child_y := y + child.y + child.margin[0]
+		child_h := absolute_h(child, area.h)
+		// Between both anchors, auto margins center or push the box as CSS does.
+		child_x := area.x + child.x + child.margin[3]
+		switch {
+		case .Right in child.anchors && .Left not_in child.anchors:
+			child_x = area.x + area.w - child.right - child.margin[1] - child.box.w
+		case .Right in child.anchors:
+			span := area.w - child.x - child.right
+			child_x = area.x + child.x + align_in(child, true, .Start, span, child.box.w)
+		}
+
+		child_y := area.y + child.y + child.margin[0]
 		switch {
 		case .Bottom in child.anchors && .Top not_in child.anchors:
-			child_y = y + h - child.bottom - child.margin[2] - child_h
+			child_y = area.y + area.h - child.bottom - child.margin[2] - child_h
 		case .Bottom in child.anchors:
-			child_y =
-				y + child.y + align_in(child, false, .Start, h - child.y - child.bottom, child_h)
+			span := area.h - child.y - child.bottom
+			child_y = area.y + child.y + align_in(child, false, .Start, span, child_h)
 		}
 
 		place(frame, child_idx, child_x, child_y, child_h)
 		node = &frame.nodes[node_idx]
+	}
+}
+
+// Puts each list item's marker before its first line, outside its content box, with Chrome's
+// sizes for the bullets.
+layout_markers :: proc(frame: ^Frame) {
+	for node_idx in 1 ..< len(frame.nodes) {
+		if frame.nodes[node_idx].marker == .None do continue
+
+		item_idx := node_idx - 1
+		item := &frame.nodes[item_idx]
+		content := inset_rect(item.box, stroke_inset(item))
+		content.x += item.padding[3]
+		content.y += item.padding[0]
+		ascent, has_baseline := first_baseline(frame, item_idx)
+
+		node := &frame.nodes[node_idx]
+		text_info := text_of(frame, node)
+		if node.marker == .Text {
+			measure_w(frame, node_idx)
+			w := preferred_w(&frame.nodes[node_idx])
+			resolve_w(frame, node_idx, w)
+
+			text_info = text_of(frame, &frame.nodes[node_idx])
+			if text_info.line_count == 0 do continue
+
+			// Without a line of its own, the item lines its marker up with its content's top.
+			top := content.y
+			if has_baseline {
+				top = item.box.y + ascent - frame.lines[text_info.line_first].baseline
+			}
+			place(frame, node_idx, content.x - w, top, preferred_h(&frame.nodes[node_idx]))
+			continue
+		}
+
+		ascent_em, _, _ := font_metrics(int(text_info.font))
+		font_ascent := int(math.round(ascent_em * text_info.font_size))
+		baseline := content.y + f32(font_ascent)
+		if has_baseline do baseline = item.box.y + ascent
+
+		reach := font_ascent * 2 / 3
+		side := f32((reach + 1) / 2)
+		top := baseline - f32(font_ascent) + f32(3 * (font_ascent - reach) / 2)
+		node.box = {content.x - f32(reach) - 7, top, side, side}
+		node.radius = 0 if node.marker == .Square else side * 0.5
+	}
+}
+
+// Moves relative nodes by their offsets, and sticky ones as far as it takes to show them that far
+// inside the scroll port, the nearest clipping box, without leaving their parent. Ancestors move
+// first, so a sticky node sees where they end up.
+offset_positioned :: proc(frame: ^Frame, node_idx, port_idx: int) {
+	end := int(frame.nodes[node_idx].end)
+	child_port := node_idx if frame.nodes[node_idx].clip else port_idx
+
+	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if child.positioned && !child.absolute {
+			shift: [2]f32
+			if child.sticky {
+				shift = sticky_shift(&frame.nodes[node_idx], &frame.nodes[child_port], child)
+			} else {
+				if .Left in child.anchors {
+					shift.x = child.x
+				} else if .Right in child.anchors {
+					shift.x = -child.right
+				}
+				if .Top in child.anchors {
+					shift.y = child.y
+				} else if .Bottom in child.anchors {
+					shift.y = -child.bottom
+				}
+			}
+			if shift != 0 do shift_subtree(frame, child_idx, shift)
+		}
+
+		offset_positioned(frame, child_idx, child_port)
+	}
+}
+
+// Moves a subtree, but for the fixed nodes in it, which stay with their containing block.
+shift_subtree :: proc(frame: ^Frame, node_idx: int, shift: [2]f32) {
+	end := int(frame.nodes[node_idx].end)
+	for i := node_idx; i < end; {
+		node := &frame.nodes[i]
+		if i != node_idx && node.fixed && !moves_with(frame, node, node_idx) {
+			i = int(node.end)
+			continue
+		}
+
+		node.box.x += shift.x
+		node.box.y += shift.y
+		i += 1
+	}
+}
+
+// Whether a fixed node's containing block is node_idx or inside it.
+moves_with :: proc(frame: ^Frame, node: ^Node, node_idx: int) -> bool {
+	anchor := int(node.anchor)
+	return anchor >= node_idx && anchor < int(frame.nodes[node_idx].end)
+}
+
+// CSS sticky positioning at scroll offset 0: inside the port's padding box less its insets,
+// within the parent's content box. Top wins over bottom, and left over right.
+sticky_shift :: proc(parent, port, node: ^Node) -> (shift: [2]f32) {
+	box := node.box
+	view := inset_rect(port.box, stroke_inset(port))
+	block := inset_rect(parent.box, stroke_inset(parent))
+	block = inset_rect(block, parent.padding)
+	lowest := block.y + block.h - box.h - node.margin[2]
+	highest := block.y + node.margin[0]
+	rightmost := block.x + block.w - box.w - node.margin[1]
+	leftmost := block.x + node.margin[3]
+
+	if .Bottom in node.anchors {
+		target := view.y + view.h - node.bottom - box.h
+		shift.y = clamp(target - box.y, min(highest - box.y, 0), 0)
+	}
+	if .Top in node.anchors {
+		target := view.y + node.y
+		if box.y + shift.y < target {
+			shift.y = clamp(target - box.y, shift.y, max(lowest - box.y, shift.y))
+		}
+	}
+
+	if .Right in node.anchors {
+		target := view.x + view.w - node.right - box.w
+		shift.x = clamp(target - box.x, min(leftmost - box.x, 0), 0)
+	}
+	if .Left in node.anchors {
+		target := view.x + node.x
+		if box.x + shift.x < target {
+			shift.x = clamp(target - box.x, shift.x, max(rightmost - box.x, shift.x))
+		}
+	}
+
+	return shift
+}
+
+// The padding box of a fixed node's containing block, which places and sizes it; the frame's box
+// when that is the root.
+fixed_area :: proc(frame: ^Frame, node: ^Node) -> Rect {
+	anchor := &frame.nodes[node.anchor]
+	if node.anchor == 0 do return anchor.box
+	return inset_rect(anchor.box, stroke_inset(anchor))
+}
+
+// Each fixed node's containing block: its nearest holds_fixed ancestor, or the root.
+link_fixed :: proc(frame: ^Frame) {
+	for &node in frame.nodes {
+		if !node.fixed do continue
+
+		node.anchor = node.parent
+		for node.anchor > 0 && !frame.nodes[node.anchor].holds_fixed {
+			node.anchor = frame.nodes[node.anchor].parent
+		}
+	}
+}
+
+// Fixed nodes paint past the clips between them and their containing block: their bounds join
+// those of every node up to it, and past it up to the first clip.
+fixed_bounds :: proc(frame: ^Frame) {
+	for &node, node_idx in frame.nodes {
+		if !node.fixed || node_idx == 0 do continue
+
+		reach := node.bounds
+		for ancestor_idx := int(node.parent);;
+		    ancestor_idx = int(frame.nodes[ancestor_idx].parent) {
+			ancestor := &frame.nodes[ancestor_idx]
+			past_anchor := ancestor_idx <= int(node.anchor)
+			if past_anchor && ancestor.clip do break
+
+			if warp := warp_of(frame, ancestor); warp != nil {
+				warp.flat_bounds = rect_join(warp.flat_bounds, reach)
+				ok: bool
+				reach, ok = warp_rect(warp.plane, reach)
+				if !ok || warp.hidden do break
+			}
+			ancestor.bounds = rect_join(ancestor.bounds, reach)
+			if ancestor_idx == 0 do break
+		}
 	}
 }
 
@@ -1212,19 +1415,63 @@ placed_ascent :: proc(frame: ^Frame, node_idx: int) -> f32 {
 	return child.box.y - node.box.y + placed_ascent(frame, baseline_idx)
 }
 
-// Painted area of each subtree, used to cull whole subtrees against the viewport.
-// Also sets each node's paint transform from its ancestors' (parent): bounds are where the
-// subtree paints.
-compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
+// Distance from a placed node's top to its first baseline; ok is false without one.
+first_baseline :: proc(frame: ^Frame, node_idx: int) -> (ascent: f32, ok: bool) {
 	node := &frame.nodes[node_idx]
-	node_xform := parent
-	if node.transform_count > 0 {
-		own_transform := node_transform(frame, node)
-		node_xform = xform_mul(parent, own_transform)
+	if node.kind == .Text {
+		text_info := text_of(frame, node)
+		if text_info.line_count == 0 do return 0, false
+		return frame.lines[text_info.line_first].baseline, true
 	}
-	node.xform = node_xform
 
-	bounds := node.box
+	baseline_idx := baseline_child(frame, node_idx)
+	if baseline_idx < 0 do return 0, false
+
+	child := &frame.nodes[baseline_idx]
+	inner := first_baseline(frame, baseline_idx) or_return
+	return child.box.y - node.box.y + inner, true
+}
+
+// Painted area of each subtree, used to cull whole subtrees against the viewport, in its parent's
+// paint space. Also sets each node's paint transform from its ancestors' (lead), and its Warp when
+// its transform has perspective.
+compute_bounds :: proc(
+	frame: ^Frame,
+	node_idx, parent_idx: int,
+	lead: Xform,
+	above: u32,
+) -> (
+	bounds: Rect,
+) {
+	node := &frame.nodes[node_idx]
+	node.xform = lead
+	node.warp_index = 0
+	node.projection_index = above
+
+	if node.transform_count > 0 {
+		parent := &frame.nodes[parent_idx] if node_idx > 0 else nil
+		plane, kind := node_plane(frame, node, parent, lead)
+		switch kind {
+		case .Affine:
+			node.xform = mat3_xform(plane)
+		case .Warped, .Hidden:
+			projection := plane
+			if above != 0 do projection = frame.warps[above - 1].projection * plane
+			inverse, _ := mat3_inverse(projection)
+			warp := Warp {
+				plane      = plane,
+				projection = projection,
+				inverse    = inverse,
+				above      = above,
+				hidden     = kind == .Hidden,
+			}
+			append(&frame.warps, warp)
+			node.warp_index = u32(len(frame.warps))
+			node.projection_index = node.warp_index
+		}
+	}
+
+	bounds = node.box
 	if node.stroke_width > 0 && node.stroke_align != .Inside {
 		stroke_reach := node.stroke_width * 0.5
 		if node.stroke_align == .Outside do stroke_reach = node.stroke_width
@@ -1261,18 +1508,18 @@ compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
 	bounds = xform_rect(node.xform, bounds)
 	end := int(node.end)
 	clip := node.clip
-	box := node.box
 
 	// Area children may paint without touching the stroke.
-	inner := inset_rect(box, stroke_inset(node))
-
-	box = xform_rect(node.xform, box)
-	inner = xform_rect(node.xform, inner)
-	children_xform := node.xform
+	inner := xform_rect(node.xform, inset_rect(node.box, stroke_inset(node)))
+	box := xform_rect(node.xform, node.box)
+	children_lead := node.xform
+	children_above := node.projection_index
 	child_crosses_stroke := false
 
 	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
-		child_bounds := compute_bounds(frame, child_idx, children_xform)
+		child_bounds := compute_bounds(frame, child_idx, node_idx, children_lead, children_above)
+		// Fixed nodes join their ancestors' bounds afterwards, past their clips (fixed_bounds).
+		if frame.nodes[child_idx].fixed do continue
 		if !clip do bounds = rect_union(bounds, child_bounds)
 
 		child_visible := child_bounds.w > 0 && child_bounds.h > 0
@@ -1288,81 +1535,37 @@ compute_bounds :: proc(frame: ^Frame, node_idx: int, parent: Xform) -> Rect {
 		scale := max(abs(node.xform.scale), abs(node.xform.scale_y), 1e-6)
 		bounds = rect_grow(bounds, effect_reach(effect) * scale)
 	}
-	node.bounds = bounds
 	node.late_stroke = clip && child_crosses_stroke && node.stroke_width > 0
 
-	return bounds
+	if warp := warp_of(frame, node); warp != nil {
+		warp.flat_bounds = bounds
+		bounds = {}
+		if !warp.hidden do bounds, _ = warp_rect(warp.plane, warp.flat_bounds)
+	}
+	node.bounds = bounds
+
+	return
 }
 
-// A node's own transform in frame units: CSS's translate(origin) fns translate(-origin), with
-// translate percentages of its box.
-node_transform :: proc(frame: ^Frame, node: ^Node) -> Xform {
-	transform := XFORM_IDENTITY
-	for function in frame.transforms[node.transform_first:][:node.transform_count] {
-		switch function.kind {
-		case .Translate:
-			translate_x := function.values[0]
-			if 0 in function.percent {
-				translate_x = function.values[0] * node.box.w
-			}
+// Both, where either may be empty.
+rect_join :: proc(a, b: Rect) -> Rect {
+	if a.w <= 0 && a.h <= 0 do return b
+	return rect_union(a, b)
+}
 
-			translate_y := function.values[1]
-			if 1 in function.percent {
-				translate_y = function.values[1] * node.box.h
-			}
-
-			transform = xform_mul(transform, xform_translate(translate_x, translate_y))
-
-		case .Scale:
-			scaling := Xform {
-				scale   = function.values[0],
-				scale_y = function.values[1],
-			}
-			transform = xform_mul(transform, scaling)
-
-		case .Rotate:
-			angle := function.values[0] * math.RAD_PER_DEG
-			cos_angle := snap_unit(math.cos(angle))
-			sin_angle := snap_unit(math.sin(angle))
-			rotation := Xform {
-				scale   = cos_angle,
-				xy      = -sin_angle,
-				yx      = sin_angle,
-				scale_y = cos_angle,
-			}
-			transform = xform_mul(transform, rotation)
-
-		case .Skew:
-			skew_x := math.tan(function.values[0] * math.RAD_PER_DEG)
-			skew_y := math.tan(function.values[1] * math.RAD_PER_DEG)
-			skewing := Xform {
-				scale   = 1,
-				xy      = skew_x,
-				yx      = skew_y,
-				scale_y = 1,
-			}
-			transform = xform_mul(transform, skewing)
-		}
-	}
-
-	origin_offset_x := node.origin[0]
+// transform-origin in frame units.
+node_origin :: proc(node: ^Node) -> (x, y: f32) {
+	offset_x := node.origin[0]
 	if 0 in node.origin_percent {
-		origin_offset_x = node.origin[0] * node.box.w
+		offset_x = node.origin[0] * node.box.w
 	}
 
-	origin_offset_y := node.origin[1]
+	offset_y := node.origin[1]
 	if 1 in node.origin_percent {
-		origin_offset_y = node.origin[1] * node.box.h
+		offset_y = node.origin[1] * node.box.h
 	}
 
-	origin_x := node.box.x + origin_offset_x
-	origin_y := node.box.y + origin_offset_y
-
-	to_origin := xform_translate(origin_x, origin_y)
-	from_origin := xform_translate(-origin_x, -origin_y)
-	around_origin := xform_mul(to_origin, transform)
-
-	return xform_mul(around_origin, from_origin)
+	return node.box.x + offset_x, node.box.y + offset_y
 }
 
 // Quarter turns land exactly on the axes.
@@ -1410,18 +1613,21 @@ rect_contains :: #force_inline proc(rect: Rect, point: [2]f32) -> bool {
 // CSS paint order: a stacking context paints its box, its negative z-index members, its in-flow
 // children, its positioned ones with z-index auto or 0, then its positive z-index members, z
 // ascending and in document order within each. Members are the z-index descendants reached
-// through boxes that are no stacking context, so they leave their parent's subtree. Positioned
-// are absolute nodes, boxes holding some, which get_html writes as position: relative, and
-// transformed or translucent nodes, which CSS paints as positioned ones. A node's paint_span
-// counts the positions its own painting takes: itself, the descendants painted with it and, for
-// a stacking context, its members.
+// through boxes that are no stacking context, so they leave their parent's subtree; positioned
+// ones likewise leave boxes that are not positioned. Positioned are nodes with a CSS position,
+// boxes holding absolute ones, which get_html writes as position: relative, and transformed,
+// translucent or filtered nodes, which CSS paints as positioned ones. A node's paint_span counts
+// the positions its own painting takes: itself, the descendants painted with it and, for a
+// stacking context, its members.
 paint_order :: proc(frame: ^Frame) {
 	clear(&frame.paint)
 	clear(&frame.paint_pos)
 
 	reorder := false
 	for &node in frame.nodes {
-		if node.z_set || node.absolute || node.transform_count > 0 || node.opacity < 0.999 {
+		moved := node.transform_count > 0 || node.opacity < 0.999 || node.effect_index != 0
+		stacked := node.isolate || node.perspective > 0
+		if node.z_set || node.absolute || node.positioned || moved || stacked {
 			reorder = true
 		}
 	}
@@ -1446,9 +1652,20 @@ stacking_context :: proc(frame: ^Frame, node_idx: int) -> bool {
 		node_idx == 0 ||
 		node.z_set ||
 		node.isolate ||
+		node.fixed ||
+		node.sticky ||
 		node.opacity < 0.999 ||
-		node.transform_count > 0 \
+		node.transform_count > 0 ||
+		node.perspective > 0 ||
+		filtered(frame, node) \
 	)
+}
+
+filtered :: proc(frame: ^Frame, node: ^Node) -> bool {
+	effect := effect_of(frame, node)
+	if effect == nil do return false
+
+	return effect_layered(effect) || effect.backdrop_count > 0
 }
 
 z_member :: #force_inline proc(node: ^Node) -> bool {
@@ -1494,18 +1711,14 @@ paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
 		}
 	}
 
-	positioned_passes := [2]bool{false, true}
-	for positioned in positioned_passes {
-		for child_idx := node_idx + 1;
-		    child_idx < end;
-		    child_idx = int(frame.nodes[child_idx].end) {
-			if z_member(&frame.nodes[child_idx]) ||
-			   paint_positioned(frame, child_idx) != positioned {
-				continue
-			}
+	for child_idx := node_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		if z_member(&frame.nodes[child_idx]) || paint_positioned(frame, child_idx) do continue
 
-			at += paint_place(frame, child_idx, at)
-		}
+		at += paint_place(frame, child_idx, at)
+	}
+
+	if stacking_context(frame, node_idx) || paint_positioned(frame, node_idx) {
+		at += paint_lifted(frame, node_idx, at)
 	}
 
 	for member in members {
@@ -1518,16 +1731,45 @@ paint_place :: proc(frame: ^Frame, node_idx, position: int) -> int {
 	return at - position
 }
 
+// Places the positioned descendants of `node_idx` that no box between paints, in document order.
+paint_lifted :: proc(frame: ^Frame, node_idx, position: int) -> int {
+	at := position
+	for child_idx := node_idx + 1;
+	    child_idx < int(frame.nodes[node_idx].end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		if z_member(&frame.nodes[child_idx]) do continue
+
+		if paint_positioned(frame, child_idx) {
+			at += paint_place(frame, child_idx, at)
+		} else if !stacking_context(frame, child_idx) {
+			at += paint_lifted(frame, child_idx, at)
+		}
+	}
+
+	return at - position
+}
+
 paint_positioned :: proc(frame: ^Frame, node_idx: int) -> bool {
 	node := &frame.nodes[node_idx]
-	if node.absolute || node.z_set || node.transform_count > 0 || node.opacity < 0.999 {
+	if node.marker != .None do return false
+
+	// Stacking contexts that are not positioned paint as if they were, with z-index 0.
+	moved := node.transform_count > 0 || node.opacity < 0.999
+	stacked := node.isolate || node.perspective > 0
+	if stacked ||
+	   node.absolute ||
+	   node.positioned ||
+	   node.z_set ||
+	   moved ||
+	   filtered(frame, node) {
 		return true
 	}
 
 	for child_idx := node_idx + 1;
 	    child_idx < int(node.end);
 	    child_idx = int(frame.nodes[child_idx].end) {
-		if frame.nodes[child_idx].absolute {
+		child := &frame.nodes[child_idx]
+		if child.absolute && !child.fixed && child.marker == .None {
 			return true
 		}
 	}

@@ -115,6 +115,8 @@ Gpu_Backend :: struct {
 	upload_pipelines:  [3]Obj,
 	present_pipeline:  Obj,
 	download_pipeline: Obj,
+	// Kept from one texture_read into the caller's buffer to the next.
+	read_buffer:       ^Mtl_Buffer,
 	sampler:           Obj,
 	buffers:           [dynamic]Kept_Buffer,
 	free_buffers:      [dynamic]u32,
@@ -226,7 +228,13 @@ ns_error :: proc(error: Obj) -> string {
 }
 
 new_buffer :: proc(renderer: ^Renderer, size: int) -> ^Mtl_Buffer {
-	return msg(^Mtl_Buffer, renderer.device, "newBufferWithLength:options:", UInt(max(size, 16)), UInt(0))
+	return msg(
+		^Mtl_Buffer,
+		renderer.device,
+		"newBufferWithLength:options:",
+		UInt(max(size, 16)),
+		UInt(0),
+	)
 }
 
 contents :: proc(buffer: ^Mtl_Buffer) -> [^]u8 {
@@ -234,7 +242,12 @@ contents :: proc(buffer: ^Mtl_Buffer) -> [^]u8 {
 }
 
 // A texture the shader samples and draws write into; its pixels stay on the GPU.
-new_texture :: proc(renderer: ^Renderer, format: Mtl_Pixel_Format, w, h: u32, levels: u32 = 1) -> ^Mtl_Texture {
+new_texture :: proc(
+	renderer: ^Renderer,
+	format: Mtl_Pixel_Format,
+	w, h: u32,
+	levels: u32 = 1,
+) -> ^Mtl_Texture {
 	if w == 0 || h == 0 || w > 16384 || h > 16384 do return nil
 
 	descriptor := make_object("MTLTextureDescriptor")
@@ -284,7 +297,12 @@ wait_idle :: proc(renderer: ^Renderer) {
 	}
 }
 
-gpu_device_init :: proc(renderer: ^Renderer, device: ^Mtl_Device, window: ^sdl.Window, format: Mtl_Pixel_Format) {
+gpu_device_init :: proc(
+	renderer: ^Renderer,
+	device: ^Mtl_Device,
+	window: ^sdl.Window,
+	format: Mtl_Pixel_Format,
+) {
 	renderer.device = device
 	renderer.window = window
 	renderer.format = format
@@ -354,6 +372,7 @@ gpu_device_destroy :: proc(renderer: ^Renderer) {
 	for pipeline in renderer.upload_pipelines do release(pipeline)
 	release(renderer.present_pipeline)
 	release(renderer.download_pipeline)
+	release(renderer.read_buffer)
 	release(renderer.utility)
 	release(renderer.sampler)
 	release(renderer.queue)
@@ -465,7 +484,16 @@ stage_texture :: proc(
 
 // Writes data into the lease's buffer after what this command buffer wrote before, taking a
 // bigger buffer from the pool when it doesn't fit.
-lease_write :: proc(renderer: ^Renderer, lease: ^Lease, data: rawptr, size: int, align: int) -> (^Mtl_Buffer, int) {
+lease_write :: proc(
+	renderer: ^Renderer,
+	lease: ^Lease,
+	data: rawptr,
+	size: int,
+	align: int,
+) -> (
+	^Mtl_Buffer,
+	int,
+) {
 	if lease.buffer != nil && lease.serial != renderer.serial {
 		append(&renderer.leases, lease^)
 		lease^ = {}
@@ -526,7 +554,13 @@ flush_uploads :: proc(renderer: ^Renderer) {
 	}
 
 	sched_unit_begin(&renderer.sched, UNIT_STAGE)
-	buffer, base := lease_write(renderer, &renderer.upload_lease, raw_data(renderer.staging), need, 4)
+	buffer, base := lease_write(
+		renderer,
+		&renderer.upload_lease,
+		raw_data(renderer.staging),
+		need,
+		4,
+	)
 	sched_unit_end(&renderer.sched, need >> 16)
 	if buffer != nil do draw_uploads(renderer, command_buffer, buffer, u32(base))
 
@@ -536,7 +570,12 @@ flush_uploads :: proc(renderer: ^Renderer) {
 
 // Each region is a quad whose pixels read the upload data, one pass per texture and mip level.
 @(private = "file")
-draw_uploads :: proc(renderer: ^Renderer, command_buffer: ^Mtl_Command_Buffer, data: ^Mtl_Buffer, base: u32) {
+draw_uploads :: proc(
+	renderer: ^Renderer,
+	command_buffer: ^Mtl_Command_Buffer,
+	data: ^Mtl_Buffer,
+	base: u32,
+) {
 	for i := 0; i < len(renderer.uploads); {
 		first := renderer.uploads[i]
 		pipeline := upload_pipeline(renderer, first.format)
@@ -559,8 +598,22 @@ draw_uploads :: proc(renderer: ^Renderer, command_buffer: ^Mtl_Command_Buffer, d
 				swap   = 1 if upload.format == .BGRA8Unorm else 0,
 				origin = {f32(upload.x), f32(upload.y)},
 			}
-			msg(nil, encoder, "setFragmentBytes:length:atIndex:", &region, UInt(size_of(region)), UInt(0))
-			viewport := Mtl_Viewport{f64(upload.x), f64(upload.y), f64(upload.w), f64(upload.h), 0, 1}
+			msg(
+				nil,
+				encoder,
+				"setFragmentBytes:length:atIndex:",
+				&region,
+				UInt(size_of(region)),
+				UInt(0),
+			)
+			viewport := Mtl_Viewport {
+				f64(upload.x),
+				f64(upload.y),
+				f64(upload.w),
+				f64(upload.h),
+				0,
+				1,
+			}
 			msg(nil, encoder, "setViewport:", viewport)
 			scissor := Mtl_Scissor{UInt(upload.x), UInt(upload.y), UInt(upload.w), UInt(upload.h)}
 			msg(nil, encoder, "setScissorRect:", scissor)
@@ -599,7 +652,12 @@ begin_pass :: proc(
 	msg(nil, attachment, "setLevel:", UInt(level))
 	msg(nil, attachment, "setLoadAction:", load)
 	msg(nil, attachment, "setStoreAction:", UInt(1))
-	clear := Mtl_Clear_Color{f64(clear_color.r), f64(clear_color.g), f64(clear_color.b), f64(clear_color.a)}
+	clear := Mtl_Clear_Color {
+		f64(clear_color.r),
+		f64(clear_color.g),
+		f64(clear_color.b),
+		f64(clear_color.a),
+	}
 	msg(nil, attachment, "setClearColor:", clear)
 
 	pool := objc_autoreleasePoolPush()
@@ -624,7 +682,14 @@ library_of :: proc(renderer: ^Renderer, source: string) -> Obj {
 	code := ns_string(source)
 	defer release(code)
 	error: Obj
-	library := msg(Obj, renderer.device, "newLibraryWithSource:options:error:", code, Obj(nil), &error)
+	library := msg(
+		Obj,
+		renderer.device,
+		"newLibraryWithSource:options:error:",
+		code,
+		Obj(nil),
+		&error,
+	)
 	if library == nil do fmt.eprintln("dui: Metal shader:", ns_error(error))
 	return library
 }
@@ -648,7 +713,12 @@ render_pipeline :: proc(
 	msg(nil, descriptor, "setFragmentFunction:", fragment)
 	if vertex_descriptor != nil do msg(nil, descriptor, "setVertexDescriptor:", vertex_descriptor)
 
-	attachment := msg(Obj, msg(Obj, descriptor, "colorAttachments"), "objectAtIndexedSubscript:", UInt(0))
+	attachment := msg(
+		Obj,
+		msg(Obj, descriptor, "colorAttachments"),
+		"objectAtIndexedSubscript:",
+		UInt(0),
+	)
 	msg(nil, attachment, "setPixelFormat:", UInt(format))
 	if blend {
 		msg(nil, attachment, "setBlendingEnabled:", NS.BOOL(true))
@@ -659,7 +729,13 @@ render_pipeline :: proc(
 	}
 
 	error: Obj
-	pipeline := msg(Obj, renderer.device, "newRenderPipelineStateWithDescriptor:error:", descriptor, &error)
+	pipeline := msg(
+		Obj,
+		renderer.device,
+		"newRenderPipelineStateWithDescriptor:error:",
+		descriptor,
+		&error,
+	)
 	if pipeline == nil do fmt.eprintln("dui: Metal pipeline:", ns_error(error))
 	return pipeline
 }
@@ -696,13 +772,32 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> boo
 		msg(nil, attribute, "setOffset:", UInt(attrib.offset))
 		msg(nil, attribute, "setBufferIndex:", UInt(INSTANCE_BUFFER))
 	}
-	layout := msg(Obj, msg(Obj, vertex_descriptor, "layouts"), "objectAtIndexedSubscript:", UInt(INSTANCE_BUFFER))
+	layout := msg(
+		Obj,
+		msg(Obj, vertex_descriptor, "layouts"),
+		"objectAtIndexedSubscript:",
+		UInt(INSTANCE_BUFFER),
+	)
 	msg(nil, layout, "setStride:", UInt(stride))
 	msg(nil, layout, "setStepFunction:", UInt(2))
 	msg(nil, layout, "setStepRate:", UInt(1))
 
-	renderer.pipeline = render_pipeline(renderer, vertex, fragment, renderer.format, true, vertex_descriptor)
-	renderer.pipeline_replace = render_pipeline(renderer, vertex, fragment, renderer.format, false, vertex_descriptor)
+	renderer.pipeline = render_pipeline(
+		renderer,
+		vertex,
+		fragment,
+		renderer.format,
+		true,
+		vertex_descriptor,
+	)
+	renderer.pipeline_replace = render_pipeline(
+		renderer,
+		vertex,
+		fragment,
+		renderer.format,
+		false,
+		vertex_descriptor,
+	)
 	return renderer.pipeline != nil && renderer.pipeline_replace != nil
 }
 
@@ -738,7 +833,13 @@ utility_init :: proc(renderer: ^Renderer) {
 }
 
 // Uploads instances into a buffer the app keeps across frames; handle 0 makes one.
-gpu_buffer_upload :: proc(renderer: ^Renderer, handle: ^u32, capacity: ^int, data: rawptr, size: int) {
+gpu_buffer_upload :: proc(
+	renderer: ^Renderer,
+	handle: ^u32,
+	capacity: ^int,
+	data: rawptr,
+	size: int,
+) {
 	if size <= 0 do return
 
 	if handle^ == 0 {
@@ -822,7 +923,13 @@ gpu_create_target :: proc(renderer: ^Renderer, w, h: u32) -> u32 {
 	return new_handle(renderer, {texture, w, h, TEX_TARGET})
 }
 
-gpu_texture_upload :: proc(renderer: ^Renderer, texture: u32, x, y, w, h: i32, format: i32, data: rawptr) {
+gpu_texture_upload :: proc(
+	renderer: ^Renderer,
+	texture: u32,
+	x, y, w, h: i32,
+	format: i32,
+	data: rawptr,
+) {
 	handle_in_range := texture != 0 && int(texture) < len(renderer.textures)
 	if !handle_in_range || renderer.textures[texture].texture == nil do return
 
@@ -837,7 +944,16 @@ gpu_texture_upload :: proc(renderer: ^Renderer, texture: u32, x, y, w, h: i32, f
 	case TEX_TARGET:
 		texture_format = renderer.format
 	}
-	stage_texture(renderer, renderer.textures[texture].texture, texture_format, u32(x), u32(y), u32(w), u32(h), bytes)
+	stage_texture(
+		renderer,
+		renderer.textures[texture].texture,
+		texture_format,
+		u32(x),
+		u32(y),
+		u32(w),
+		u32(h),
+		bytes,
+	)
 }
 
 gpu_delete_texture :: proc(renderer: ^Renderer, texture: u32) {
@@ -888,7 +1004,14 @@ pass_bind :: proc(renderer: ^Renderer, info: Pass_Info) {
 		)
 	}
 	renderer.view = info.view
-	msg(nil, renderer.pass, "setVertexBytes:length:atIndex:", &renderer.view, UInt(size_of(renderer.view)), UInt(0))
+	msg(
+		nil,
+		renderer.pass,
+		"setVertexBytes:length:atIndex:",
+		&renderer.view,
+		UInt(size_of(renderer.view)),
+		UInt(0),
+	)
 }
 
 @(private)
@@ -898,7 +1021,12 @@ pass_open :: proc(renderer: ^Renderer, info: Pass_Info, load: UInt, clear_color 
 	if renderer.pass == nil do return
 
 	pass := renderer.pass
-	msg(nil, pass, "setRenderPipelineState:", renderer.pipeline_replace if info.replace else renderer.pipeline)
+	msg(
+		nil,
+		pass,
+		"setRenderPipelineState:",
+		renderer.pipeline_replace if info.replace else renderer.pipeline,
+	)
 	sizes := [4]u32{}
 	msg(nil, pass, "setFragmentBytes:length:atIndex:", &sizes, UInt(size_of(sizes)), UInt(0))
 	viewport := Mtl_Viewport{0, 0, f64(info.view[0]), f64(info.view[1]), 0, 1}
@@ -958,7 +1086,16 @@ gpu_pass_begin :: proc(
 		replace = replace,
 		vertex  = vertex,
 		offset  = u32(offset),
-		view    = {f32(target_texture.w), f32(target_texture.h), 0, 0, camera[0], camera[1], camera[2], camera[3]},
+		view    = {
+			f32(target_texture.w),
+			f32(target_texture.h),
+			0,
+			0,
+			camera[0],
+			camera[1],
+			camera[2],
+			camera[3],
+		},
 		ramp    = own.ramp if own.ramp != 0 else renderer.ramps.texture,
 		storage = {renderer.storage[0].buffer, renderer.storage[1].buffer},
 	}
@@ -982,7 +1119,12 @@ gpu_pass_use_buffer :: proc(renderer: ^Renderer, handle: u32) {
 
 // Draws a buffer from gpu_buffer_upload in the open pass, its instances mapped by camera
 // (scale, x, y, unused) on the way to the target.
-gpu_draw_buffer :: proc(renderer: ^Renderer, handle: u32, camera: [4]f32, commands: []Draw_Command) {
+gpu_draw_buffer :: proc(
+	renderer: ^Renderer,
+	handle: u32,
+	camera: [4]f32,
+	commands: []Draw_Command,
+) {
 	if renderer.pass == nil do return
 
 	buffer := kept_buffer(renderer, handle)
@@ -1007,12 +1149,18 @@ gpu_draw_buffer :: proc(renderer: ^Renderer, handle: u32, camera: [4]f32, comman
 // The offscreen texture of layer depth, at least w*h; layers draw a subtree that is then
 // composited with its opacity.
 gpu_layer_texture :: proc(renderer: ^Renderer, depth: int, w, h: i32) -> u32 {
-	if renderer.device == nil || depth < 0 || depth >= LAYER_DEPTH || w > LAYER_MAX || h > LAYER_MAX {
+	if renderer.device == nil ||
+	   depth < 0 ||
+	   depth >= LAYER_DEPTH ||
+	   w > LAYER_MAX ||
+	   h > LAYER_MAX {
 		return 0
 	}
 
 	handle := renderer.layers[depth]
-	if handle != 0 && renderer.textures[handle].w >= u32(w) && renderer.textures[handle].h >= u32(h) {
+	if handle != 0 &&
+	   renderer.textures[handle].w >= u32(w) &&
+	   renderer.textures[handle].h >= u32(h) {
 		return handle
 	}
 
@@ -1114,7 +1262,13 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 	}
 
 	pass := renderer.pass
-	msg(nil, pass, "setFragmentTexture:atIndex:", texture_of(renderer, renderer.pass_info.ramp), UInt(0))
+	msg(
+		nil,
+		pass,
+		"setFragmentTexture:atIndex:",
+		texture_of(renderer, renderer.pass_info.ramp),
+		UInt(0),
+	)
 	msg(nil, pass, "setFragmentTextures:withRange:", &slots[0], Ns_Range{1, TEX_SLOTS})
 	msg(
 		nil,
@@ -1133,7 +1287,12 @@ gpu_pass_replace :: proc(renderer: ^Renderer, replace: bool) {
 	if renderer.pass == nil do return
 
 	renderer.pass_info.replace = replace
-	msg(nil, renderer.pass, "setRenderPipelineState:", renderer.pipeline_replace if replace else renderer.pipeline)
+	msg(
+		nil,
+		renderer.pass,
+		"setRenderPipelineState:",
+		renderer.pipeline_replace if replace else renderer.pipeline,
+	)
 }
 
 gpu_pass_end :: proc(renderer: ^Renderer) {
@@ -1168,6 +1327,8 @@ gpu_trim :: proc(renderer: ^Renderer) {
 		lease^ = {}
 	}
 	shrink(&renderer.staging)
+	release(renderer.read_buffer)
+	renderer.read_buffer = nil
 }
 
 gpu_capture :: proc(renderer: ^Renderer) -> (pixels: []u8, w, h: u32, ok: bool) {
@@ -1178,12 +1339,28 @@ gpu_capture :: proc(renderer: ^Renderer) -> (pixels: []u8, w, h: u32, ok: bool) 
 	return gpu_read_texture(renderer, renderer.main.texture, renderer.frame_w, renderer.frame_h)
 }
 
-// Waits for the GPU and returns the texture's pixels as straight RGBA in the temp allocator.
-gpu_read_texture :: proc(renderer: ^Renderer, handle: u32, max_w, max_h: u32) -> (pixels: []u8, w, h: u32, ok: bool) {
+// Waits for the GPU and returns the texture's pixels as straight RGBA, in `into` or the temp
+// allocator.
+gpu_read_texture :: proc(
+	renderer: ^Renderer,
+	handle: u32,
+	max_w, max_h: u32,
+	into: []u8 = nil,
+) -> (
+	pixels: []u8,
+	w, h: u32,
+	ok: bool,
+) {
+	// A caller with its own buffer reads again and again; a new copy buffer each time is slow.
 	download: Readback
-	if !gpu_download(renderer, handle, {0, 0, max_w, max_h}, &download) do return nil, download.w, download.h, false
+	if into != nil do download.buffer, renderer.read_buffer = renderer.read_buffer, nil
+	defer if into != nil {
+		renderer.read_buffer = download.buffer
+	} else {
+		release(download.buffer)
+	}
 
-	defer release(download.buffer)
+	if !gpu_download(renderer, handle, {0, 0, max_w, max_h}, &download) do return nil, download.w, download.h, false
 
 	fence := gpu_submit_fenced(renderer)
 	if fence == nil do return nil, download.w, download.h, false
@@ -1192,11 +1369,12 @@ gpu_read_texture :: proc(renderer: ^Renderer, handle: u32, max_w, max_h: u32) ->
 	gpu_fence_release(renderer, fence)
 	readbacks_mark(renderer, .Recorded, .Ready)
 
-	pixels, ok = download_pixels(renderer, download)
+	pixels, ok = download_pixels(renderer, download, into)
 	return pixels, download.w, download.h, ok
 }
 
-// Records a copy of the texture into a new shared buffer on the frame's command buffer.
+// Records a copy of the texture into a shared buffer on the frame's command buffer: out.buffer
+// when it is there and big enough, else a new one.
 // region: x, y and the most width and height to read.
 gpu_download :: proc(renderer: ^Renderer, handle: u32, region: [4]u32, out: ^Readback) -> bool {
 	command_buffer := ensure_cmd(renderer)
@@ -1210,7 +1388,12 @@ gpu_download :: proc(renderer: ^Renderer, handle: u32, region: [4]u32, out: ^Rea
 	if region.x >= source.w || region.y >= source.h do return false
 	out.w = min(region[2], source.w - region.x)
 	out.h = min(region[3], source.h - region.y)
-	out.buffer = new_buffer(renderer, int(out.w * out.h * 4))
+	bytes := int(out.w * out.h * 4)
+	if out.buffer != nil && int(msg(UInt, out.buffer, "length")) < bytes {
+		release(out.buffer)
+		out.buffer = nil
+	}
+	if out.buffer == nil do out.buffer = new_buffer(renderer, bytes)
 	if out.buffer == nil do return false
 
 	size := [4]u32{region.x, region.y, out.w, out.h}
@@ -1227,22 +1410,20 @@ gpu_download :: proc(renderer: ^Renderer, handle: u32, region: [4]u32, out: ^Rea
 	return true
 }
 
-// A finished download's pixels as straight RGBA in the temp allocator.
-download_pixels :: proc(renderer: ^Renderer, download: Readback) -> (pixels: []u8, ok: bool) {
-	w, h := download.w, download.h
+// A finished download's pixels as straight RGBA, in `into` or the temp allocator.
+download_pixels :: proc(
+	renderer: ^Renderer,
+	download: Readback,
+	into: []u8 = nil,
+) -> (
+	pixels: []u8,
+	ok: bool,
+) {
 	if download.buffer == nil do return nil, false
 
-	pixels = make([]u8, w * h * 4, context.temp_allocator)
-	copy(pixels, contents(download.buffer)[:w * h * 4])
-	for pixel_at := 0; pixel_at < len(pixels); pixel_at += 4 {
-		pixel := pixels[pixel_at:][:4]
-		alpha := u32(pixel[3])
-		if alpha > 0 && alpha < 255 {
-			pixel[0] = u8(min(u32(pixel[0]) * 255 / alpha, 255))
-			pixel[1] = u8(min(u32(pixel[1]) * 255 / alpha, 255))
-			pixel[2] = u8(min(u32(pixel[2]) * 255 / alpha, 255))
-		}
-	}
+	pixels = readback_destination(into, int(download.w * download.h * 4)) or_return
+	copy(pixels, contents(download.buffer)[:len(pixels)])
+	unpremultiply(pixels)
 	return pixels, true
 }
 
@@ -1345,7 +1526,13 @@ storage_free :: proc(renderer: ^Renderer, storage: ^Storage) {
 
 // A texture of a decoded image with its mip levels.
 gpu_create_image :: proc(renderer: ^Renderer, decoded: ^Decoded) -> u32 {
-	texture := new_texture(renderer, .RGBA8Unorm, u32(decoded.w), u32(decoded.h), u32(decoded.levels))
+	texture := new_texture(
+		renderer,
+		.RGBA8Unorm,
+		u32(decoded.w),
+		u32(decoded.h),
+		u32(decoded.levels),
+	)
 	if texture == nil do return 0
 	if renderer.oom {
 		release(texture)

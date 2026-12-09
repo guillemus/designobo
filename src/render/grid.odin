@@ -820,7 +820,7 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 
 		_, area_w := grid_area(frame, grid_node, true, child)
 		if child.percent_w > 0 {
-			child.w = child.percent_w * area_w
+			child.w = max(child.percent_w * area_w + child.offset_w, 0)
 			child.w_mode = .Fixed
 		}
 
@@ -872,7 +872,7 @@ grid_place :: proc(frame: ^Frame, grid_idx: int, content_x, content_y, inner_w, 
 		area_y, area_h := grid_area(frame, grid_node, false, child)
 
 		if child.percent_h > 0 {
-			child.h = child.percent_h * area_h
+			child.h = max(child.percent_h * area_h + child.offset_h, 0)
 			child.h_mode = .Fixed
 		}
 

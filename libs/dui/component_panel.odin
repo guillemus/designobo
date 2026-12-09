@@ -24,7 +24,12 @@ PANEL_TITLE_H :: 32
 PANEL_WIDTH :: 240
 
 @(private)
-floating_panel_end :: proc(ui: ^UI, options: Floating_Panel, loc: runtime.Source_Code_Location, ok: bool) {
+floating_panel_end :: proc(
+	ui: ^UI,
+	options: Floating_Panel,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	leave(ui)
@@ -60,8 +65,16 @@ floating_panel :: proc(ui: ^UI, options: Floating_Panel, loc := #caller_location
 	if panel_width <= 0 do panel_width = PANEL_WIDTH
 
 	margin: f32 = LAYER_MARGIN
-	panel_state.pos.x = clamp(panel_state.pos.x, margin, max(margin, ui.size.x - margin - panel_width))
-	panel_state.pos.y = clamp(panel_state.pos.y, margin, max(margin, ui.size.y - margin - PANEL_TITLE_H))
+	panel_state.pos.x = clamp(
+		panel_state.pos.x,
+		margin,
+		max(margin, ui.size.x - margin - panel_width),
+	)
+	panel_state.pos.y = clamp(
+		panel_state.pos.y,
+		margin,
+		max(margin, ui.size.y - margin - PANEL_TITLE_H),
+	)
 
 	width := options.width
 	if width == {} do width = fixed(PANEL_WIDTH)

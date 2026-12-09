@@ -166,7 +166,10 @@ sel_over_text :: proc(ui: ^UI, items: []i32, pos: Vec2) -> bool {
 		if !rect_contains(previous.rect, pos) do continue
 
 		text_w := sel_text_w(node, previous.rect)
-		text_origin := Vec2{previous.rect.x + node.box.padding.left, previous.rect.y + node.box.padding.top}
+		text_origin := Vec2 {
+			previous.rect.x + node.box.padding.left,
+			previous.rect.y + node.box.padding.top,
+		}
 		local := pos - text_origin
 
 		if node.spans != nil {
@@ -435,7 +438,14 @@ region_range :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) -> (int, int, S
 }
 
 @(private)
-item_bounds :: proc(item_idx, start_idx, end_idx: int, start, end: Sel_Pt, text_len: int) -> (int, int) {
+item_bounds :: proc(
+	item_idx, start_idx, end_idx: int,
+	start, end: Sel_Pt,
+	text_len: int,
+) -> (
+	int,
+	int,
+) {
 	lo := 0
 	if item_idx == start_idx do lo = start.off
 
@@ -680,9 +690,15 @@ region_keys :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) {
 		head = sel_line_edge(ui, items, head, false)
 	case key_pressed(ui, .End, {.Shift}), is_mac && key_pressed(ui, .Right, {.Shift, .Cmd}):
 		head = sel_line_edge(ui, items, head, true)
-	case is_mac && key_pressed(ui, .Up, {.Shift, .Cmd}), !is_mac && key_pressed(ui, .Home, {.Shift, primary}):
+	case is_mac &&
+	     key_pressed(ui, .Up, {.Shift, .Cmd}),
+	     !is_mac &&
+	     key_pressed(ui, .Home, {.Shift, primary}):
 		region.pending = .To_Start
-	case is_mac && key_pressed(ui, .Down, {.Shift, .Cmd}), !is_mac && key_pressed(ui, .End, {.Shift, primary}):
+	case is_mac &&
+	     key_pressed(ui, .Down, {.Shift, .Cmd}),
+	     !is_mac &&
+	     key_pressed(ui, .End, {.Shift, primary}):
 		region.pending = .To_End
 	case key_pressed(ui, .Up, {.Shift}), key_peek(ui, .Down, {.Shift}):
 		down := key_pressed(ui, .Down, {.Shift})
@@ -758,7 +774,13 @@ rich_frag_x :: proc(ui: ^UI, rich_layout: ^Rich_Layout, frag: Rich_Frag, at: i32
 	return shape(ui, run.font, run.size, prefix).width
 }
 
-rich_offset_at :: proc(ui: ^UI, rich_layout: ^Rich_Layout, pos: Vec2, w: f32, align: Align) -> int {
+rich_offset_at :: proc(
+	ui: ^UI,
+	rich_layout: ^Rich_Layout,
+	pos: Vec2,
+	w: f32,
+	align: Align,
+) -> int {
 	if len(rich_layout.lines) == 0 do return 0
 
 	line_idx := len(rich_layout.lines) - 1
@@ -830,7 +852,11 @@ draw_rich_selection :: proc(
 			start_x := rich_frag_x(ui, rich_layout, frag, sel_start - span_base)
 			end_x := rich_frag_x(ui, rich_layout, frag, sel_end - span_base)
 			left := min(start_x, end_x)
-			draw_rect(ui, {line_x + frag.x + left, y + line.y, abs(end_x - start_x), line.h}, color)
+			draw_rect(
+				ui,
+				{line_x + frag.x + left, y + line.y, abs(end_x - start_x), line.h},
+				color,
+			)
 		}
 	}
 }

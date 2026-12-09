@@ -62,7 +62,12 @@ range_draw :: proc(ui: ^UI, node: ^Node) {
 			spread := style.ring_spread
 			draw_rect(
 				ui,
-				{thumb_x - spread, thumb_y - spread, thumb_size + spread * 2, thumb_size + spread * 2},
+				{
+					thumb_x - spread,
+					thumb_y - spread,
+					thumb_size + spread * 2,
+					thumb_size + spread * 2,
+				},
 				style.ring,
 				style.thumb_radius + spread,
 			)
@@ -72,7 +77,14 @@ range_draw :: proc(ui: ^UI, node: ^Node) {
 		if style.thumb_shadow != {} {
 			draw_shadow(ui, thumb_rect, style.thumb_radius, style.thumb_shadow)
 		}
-		draw_rect(ui, thumb_rect, style.thumb, style.thumb_radius, style.thumb_border, style.thumb_border_width)
+		draw_rect(
+			ui,
+			thumb_rect,
+			style.thumb,
+			style.thumb_radius,
+			style.thumb_border,
+			style.thumb_border_width,
+		)
 	}
 }
 
@@ -121,7 +133,8 @@ range_slider :: proc(
 			for thumb_id, idx in thumb_ids {
 				if ui.active == thumb_id {
 					state.thumb = idx
-					state.grab = pointer_x - value_offset(values[idx], range_min, range_max, track_width)
+					state.grab =
+						pointer_x - value_offset(values[idx], range_min, range_max, track_width)
 				}
 			}
 
@@ -144,7 +157,8 @@ range_slider :: proc(
 		}
 
 		dragging :=
-			ui.pointer.down[.Left] && (ui.active == id || ui.active == thumb_ids[0] || ui.active == thumb_ids[1])
+			ui.pointer.down[.Left] &&
+			(ui.active == id || ui.active == thumb_ids[0] || ui.active == thumb_ids[1])
 		if dragging && result.rect.w > 0 {
 			dragged_idx := state.thumb
 			fraction := clamp((pointer_x - state.grab) / track_width, 0, 1)
@@ -216,7 +230,8 @@ range_slider :: proc(
 	if labels[1] == "" do labels[1] = "Maximum"
 
 	for thumb_id, idx in thumb_ids {
-		thumb_x := value_offset(values[idx], range_min, range_max, track_width) - (hit_size - size) / 2
+		thumb_x :=
+			value_offset(values[idx], range_min, range_max, track_width) - (hit_size - size) / 2
 		thumb_box := Box {
 			position  = .Absolute,
 			offset    = {thumb_x, (style.height - hit_size) / 2},

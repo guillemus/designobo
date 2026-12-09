@@ -123,7 +123,13 @@ face_open :: proc(fonts: ^Fonts, file: int, weight: u16, italic: bool) -> int {
 	if len(data) == 0 do return NO_FACE
 
 	ft_face: freetype.FT_Face
-	open_error := freetype.FT_New_Memory_Face(fonts.library, raw_data(data), c.long(len(data)), 0, &ft_face)
+	open_error := freetype.FT_New_Memory_Face(
+		fonts.library,
+		raw_data(data),
+		c.long(len(data)),
+		0,
+		&ft_face,
+	)
 	if open_error != 0 do return NO_FACE
 
 	if ft_face.units_per_em == 0 {
@@ -131,7 +137,13 @@ face_open :: proc(fonts: ^Fonts, file: int, weight: u16, italic: bool) -> int {
 		return NO_FACE
 	}
 
-	blob := harfbuzz.hb_blob_create(raw_data(data), c.uint(len(data)), harfbuzz.HB_MEMORY_MODE_READONLY, nil, nil)
+	blob := harfbuzz.hb_blob_create(
+		raw_data(data),
+		c.uint(len(data)),
+		harfbuzz.HB_MEMORY_MODE_READONLY,
+		nil,
+		nil,
+	)
 	hb_face := harfbuzz.hb_face_create(blob, 0)
 	harfbuzz_font := harfbuzz.hb_font_create(hb_face)
 	harfbuzz.hb_face_destroy(hb_face)
@@ -154,7 +166,11 @@ face_open :: proc(fonts: ^Fonts, file: int, weight: u16, italic: bool) -> int {
 	} else if !colored && !face_set_weight(fonts, ft_face, harfbuzz_font, f32(weight)) {
 		step := i32(weight) - i32(face_file_weight(ft_face))
 		if step >= SYNTHETIC_MIN_STEP {
-			face.embolden = SYNTHETIC_BOLD * f32(step) / (BOLD_WEIGHT - REGULAR_WEIGHT) * f32(ft_face.units_per_em)
+			face.embolden =
+				SYNTHETIC_BOLD *
+				f32(step) /
+				(BOLD_WEIGHT - REGULAR_WEIGHT) *
+				f32(ft_face.units_per_em)
 		}
 	}
 
@@ -169,7 +185,8 @@ face_open :: proc(fonts: ^Fonts, file: int, weight: u16, italic: bool) -> int {
 
 	space_glyph: u32
 	_ = harfbuzz.hb_font_get_nominal_glyph(harfbuzz_font, ' ', &space_glyph)
-	space_units := f32(harfbuzz.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) + face.embolden
+	space_units :=
+		f32(harfbuzz.hb_font_get_glyph_h_advance(harfbuzz_font, space_glyph)) + face.embolden
 	face.space_advance = space_units * face.em_per_unit
 
 	append(&fonts.faces, face)
@@ -177,7 +194,12 @@ face_open :: proc(fonts: ^Fonts, file: int, weight: u16, italic: bool) -> int {
 }
 
 @(private)
-face_set_weight :: proc(fonts: ^Fonts, face: freetype.FT_Face, harfbuzz_font: harfbuzz.Hb_Font, wght: f32) -> bool {
+face_set_weight :: proc(
+	fonts: ^Fonts,
+	face: freetype.FT_Face,
+	harfbuzz_font: harfbuzz.Hb_Font,
+	wght: f32,
+) -> bool {
 	if face.face_flags & freetype.FT_FACE_FLAG_MULTIPLE_MASTERS == 0 {
 		return false
 	}
@@ -214,7 +236,14 @@ face_set_weight :: proc(fonts: ^Fonts, face: freetype.FT_Face, harfbuzz_font: ha
 face_file_weight :: proc(face: freetype.FT_Face) -> u16 {
 	head: [6]byte
 	head_size := c.ulong(len(head))
-	if freetype.FT_Load_Sfnt_Table(face, c.ulong(harfbuzz.hb_tag("OS/2")), 0, raw_data(head[:]), &head_size) != 0 {
+	if freetype.FT_Load_Sfnt_Table(
+		   face,
+		   c.ulong(harfbuzz.hb_tag("OS/2")),
+		   0,
+		   raw_data(head[:]),
+		   &head_size,
+	   ) !=
+	   0 {
 		return REGULAR_WEIGHT
 	}
 
@@ -229,7 +258,12 @@ face_has :: proc(face: ^Face, codepoint: rune) -> bool {
 	return bool(harfbuzz.hb_font_get_nominal_glyph(face.harfbuzz_font, codepoint, &glyph))
 }
 
-add_font :: proc(renderer: ^Renderer, path: cstring, weight: u16 = REGULAR_WEIGHT, italic := false) -> Font {
+add_font :: proc(
+	renderer: ^Renderer,
+	path: cstring,
+	weight: u16 = REGULAR_WEIGHT,
+	italic := false,
+) -> Font {
 	fonts := &renderer.fonts
 	file := file_intern(fonts, path)
 	append(&fonts.fonts, face_intern(fonts, file, weight, italic))

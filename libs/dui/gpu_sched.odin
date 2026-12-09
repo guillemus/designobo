@@ -229,7 +229,10 @@ sched_estimate :: proc(sched: ^Scheduler, kind: Unit_Kind, weight: int) -> f64 {
 
 	if rate.seen == 0 do return 0.05 * upload_factor
 
-	return (rate.ms_per_weight * SCHED_RATE_SAFETY * f64(max(weight, 1)) + rate.tail) * upload_factor
+	return(
+		(rate.ms_per_weight * SCHED_RATE_SAFETY * f64(max(weight, 1)) + rate.tail) *
+		upload_factor \
+	)
 }
 
 sched_room :: proc(sched: ^Scheduler, kind: Unit_Kind, weight := 1) -> bool {

@@ -20,7 +20,14 @@ UTF8_TYPE :: "text/plain;charset=utf-8"
 // What SDL itself offers text under, so every X11 and Wayland client finds it.
 TEXT_TYPES := [?]cstring{UTF8_TYPE, "text/plain", "UTF8_STRING", "TEXT", "STRING"}
 
-CLIP_IMAGE_MIMES := [?]string{"image/png", "image/tiff", "image/jpeg", "image/gif", "image/webp", "image/heic"}
+CLIP_IMAGE_MIMES := [?]string {
+	"image/png",
+	"image/tiff",
+	"image/jpeg",
+	"image/gif",
+	"image/webp",
+	"image/heic",
+}
 
 // One write to the clipboard. SDL asks for its data only when something pastes, and frees it with
 // cleanup when another write replaces it.
@@ -240,7 +247,13 @@ clip_offer_mime :: proc(offer: ^Clip_Offer, mime: string) {
 
 @(private = "file")
 clip_offer_set :: proc(offer: ^Clip_Offer) {
-	if !sdl.SetClipboardData(clip_provide, clip_cleanup, offer, raw_data(offer.types), uint(len(offer.types))) {
+	if !sdl.SetClipboardData(
+		clip_provide,
+		clip_cleanup,
+		offer,
+		raw_data(offer.types),
+		uint(len(offer.types)),
+	) {
 		clip_cleanup(offer)
 	}
 }

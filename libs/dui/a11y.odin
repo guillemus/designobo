@@ -269,7 +269,13 @@ labels_from_children :: proc(role: Role) -> bool {
 }
 
 ranged_role :: proc(role: Role) -> bool {
-	return role == .Slider || role == .Spin_Button || role == .Separator || role == .Progress_Bar || role == .Meter
+	return(
+		role == .Slider ||
+		role == .Spin_Button ||
+		role == .Separator ||
+		role == .Progress_Bar ||
+		role == .Meter \
+	)
 }
 
 @(private)
@@ -365,7 +371,14 @@ set_places :: proc(ui: ^UI) {
 }
 
 @(private)
-a11y_walk :: proc(ui: ^UI, node_idx: i32, parent: i32, folded: bool, inherit_disabled: bool, hosted := false) {
+a11y_walk :: proc(
+	ui: ^UI,
+	node_idx: i32,
+	parent: i32,
+	folded: bool,
+	inherit_disabled: bool,
+	hosted := false,
+) {
 	node := &ui.nodes[node_idx]
 	if .Hidden_A11y in node.flags do return
 	if !hosted && node_idx in ui.a11y_menus do return
@@ -386,7 +399,9 @@ a11y_walk :: proc(ui: ^UI, node_idx: i32, parent: i32, folded: bool, inherit_dis
 			if .Region not_in node.flags &&
 			   node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable} {
 				role = .Button
-			} else if len(node.box.label) > 0 || .Busy in node.a11y.states || node.a11y.current != .None {
+			} else if len(node.box.label) > 0 ||
+			   .Busy in node.a11y.states ||
+			   node.a11y.current != .None {
 				role = .Group
 			}
 		}
@@ -554,11 +569,23 @@ build_a11y :: proc(ui: ^UI) -> bool {
 		hash = mix(hash, u64(len(a11y_node.actions)))
 		hash = mix(hash, transmute(u64)a11y_node.num)
 		hash = mix(hash, u64(a11y_node.sel_start) | u64(a11y_node.sel_end) << 32)
-		hash = mix(hash, u64(transmute(u32)a11y_node.rect.x) | u64(transmute(u32)a11y_node.rect.y) << 32)
-		hash = mix(hash, u64(transmute(u32)a11y_node.rect.w) | u64(transmute(u32)a11y_node.rect.h) << 32)
+		hash = mix(
+			hash,
+			u64(transmute(u32)a11y_node.rect.x) | u64(transmute(u32)a11y_node.rect.y) << 32,
+		)
+		hash = mix(
+			hash,
+			u64(transmute(u32)a11y_node.rect.w) | u64(transmute(u32)a11y_node.rect.h) << 32,
+		)
 		hash = mix(hash, u64(a11y_node.active))
 		place := a11y_node.place
-		hash = mix(hash, u64(place.level) | u64(place.pos) << 16 | u64(place.set_size) << 32 | u64(place.sort) << 48)
+		hash = mix(
+			hash,
+			u64(place.level) |
+			u64(place.pos) << 16 |
+			u64(place.set_size) << 32 |
+			u64(place.sort) << 48,
+		)
 		hash = mix(hash, u64(place.row) | u64(place.col) << 32)
 		hash = mix(hash, u64(place.rows) | u64(place.cols) << 32)
 	}
@@ -641,7 +668,8 @@ live_regions :: proc(ui: ^UI) {
 				if shown && .Busy not_in root.states {
 					row_inside := make([]bool, len(ui.a11y), ui.temp)
 					for at in row_idx + 1 ..< end {
-						row_inside[at] = int(ui.a11y[at].parent) == row_idx || row_inside[ui.a11y[at].parent]
+						row_inside[at] =
+							int(ui.a11y[at].parent) == row_idx || row_inside[ui.a11y[at].parent]
 					}
 
 					text := live_text(ui, row_idx, row_inside)

@@ -158,6 +158,12 @@ Transform_Kind :: enum u8 {
 	Scale,
 	Rotate,
 	Skew,
+	Perspective, // values[0] is the distance
+	Rotate_X,
+	Rotate_Y,
+	Translate_Z,
+	Scale_Z,
+	Rotate_3D, // values are the unit axis, then degrees
 }
 
 // One CSS transform function. Translate is in px, or a fraction of the node's own box on an
@@ -165,7 +171,7 @@ Transform_Kind :: enum u8 {
 Transform_Fn :: struct {
 	kind:    Transform_Kind,
 	percent: bit_set[0 ..< 2;u8],
-	values:  [2]f32,
+	values:  [4]f32,
 }
 
 Fill_Kind :: enum u8 {
@@ -185,6 +191,14 @@ Rect :: struct {
 	x, y, w, h: f32,
 }
 
+Marker_Shape :: enum u8 {
+	None,
+	Disc,
+	Circle,
+	Square,
+	Text,
+}
+
 Node :: struct {
 	id:                   Str,
 	// Not drawn: the inspector shows them as the document has them (selection_info).
@@ -199,11 +213,17 @@ Node :: struct {
 	justify:              Justify,
 	wrap:                 bool,
 	absolute:             bool,
+	marker:               Marker_Shape, // a list item's marker, the first child of its item
+	positioned:           bool, // CSS position: relative, sticky or fixed
+	sticky:               bool,
+	fixed:                bool, // absolute against anchor, not its parent
+	anchor:               u32, // layout output: a fixed node's containing block, the root or a holds_fixed ancestor
+	holds_fixed:          bool, // a transform, perspective or filter: the containing block of fixed nodes inside
 	clip:                 bool,
 	fill_kind:            Fill_Kind,
 	stroke_align:         Stroke_Align,
 	stroke_sides:         bool, // stroke_widths differ per side (CSS border-*), always inside
-	stroke_multi:         bool, // stroke_colors differ per side; implies stroke_sides
+	stroke_multi:         bool, // stroke_colors or stroke_styles differ per side; implies stroke_sides
 	stroke_style:         Stroke_Style,
 	text_align:           Text_Align,
 	fit:                  Image_Fit,
@@ -217,6 +237,7 @@ Node :: struct {
 	written_clip:         bool,
 	z_set:                bool, // z is CSS z-index; without it, auto
 	isolate:              bool, // CSS isolation: isolate, a stacking context
+	backface_hidden:      bool, // CSS backface-visibility: hidden
 	justify_items:        Align, // a grid's inline-axis alignment of its items in their cells
 	justify_self:         Align_Self,
 	align_content:        Justify, // a grid's rows in its free height, when align_content_set
@@ -242,6 +263,9 @@ Node :: struct {
 	// A percentage of the parent's content box as a fraction, 0 for none: layout turns it into a
 	// fixed size once it knows the parent's, and hugs until then.
 	percent_w, percent_h: f32,
+	offset_w, offset_h:   f32, // px calc() adds to a percentage
+	offset_min_w:         f32, // likewise to percent_min_w and percent_max_w
+	offset_max_w:         f32,
 	padding:              [4]f32, // top, right, bottom, left
 	// CSS margin outside the box, top, right, bottom, left; an auto side is 0 here and takes free
 	// space on its axis.
@@ -251,11 +275,15 @@ Node :: struct {
 	transform_first:      u32,
 	transform_count:      u32,
 	origin:               [2]f32, // transform-origin, px or a fraction of the box on an axis in origin_pct
+	perspective:          f32, // CSS perspective on the children, 0 for none
+	perspective_origin:   [2]f32, // like origin
+	perspective_percent:  bit_set[0 ..< 2;u8],
 	fill:                 Color,
 	under:                Color,
 	gradient:             u32,
 	stroke:               Color,
 	stroke_colors:        [4]Color, // top, right, bottom, left, when stroke_multi
+	stroke_styles:        [4]Stroke_Style, // likewise
 	stroke_width:         f32, // the widest side
 	stroke_widths:        [4]f32, // top, right, bottom, left
 	radius:               [4]f32, // tl, tr, br, bl
@@ -283,6 +311,11 @@ Node :: struct {
 	// Where the node paints: frame units of its layout box to frame units on screen, its
 	// ancestors' transforms included. Hit testing and highlights follow it (paint_box).
 	xform:                Xform,
+	// 1 + the node's own Warp in fr.warps, 0 for none; xform stops short of it.
+	warp_index:           u32,
+	// 1 + the Warp of the nearest warped node from this one up, whose projection takes the node's
+	// xform to the screen; 0 for none.
+	projection_index:     u32,
 }
 
 Text_Info :: struct {
@@ -473,6 +506,7 @@ Frame :: struct {
 	glyphs:       [dynamic]Glyph, // layout output
 	lines:        [dynamic]Text_Line, // layout output
 	decorations:  [dynamic]Decoration_Rect, // layout output
+	warps:        [dynamic]Warp, // layout output
 	dirty:        bool,
 	// Paint order as node indices when z-index or positioning reorders siblings (paint_order);
 	// empty when it is the array order. paint_pos is each node's place in it.
@@ -547,6 +581,7 @@ frame_make :: proc(small := false) -> Frame {
 		glyphs = make([dynamic]Glyph, 0, 256 * big, allocator),
 		lines = make([dynamic]Text_Line, 0, 32 * big, allocator),
 		decorations = make([dynamic]Decoration_Rect, 0, 0, allocator),
+		warps = make([dynamic]Warp, 0, 0, allocator),
 		paint = make([dynamic]u32, 0, 0, allocator),
 		paint_pos = make([dynamic]u32, 0, 0, allocator),
 		tracks = make([dynamic]Track, 0, 0, allocator),
@@ -934,6 +969,7 @@ compact_frame :: proc(frame: ^Frame) {
 	moved.glyphs = copy_into(frame.glyphs, allocator)
 	moved.lines = copy_into(frame.lines, allocator)
 	moved.decorations = copy_into(frame.decorations, allocator)
+	moved.warps = copy_into(frame.warps, allocator)
 	moved.paint = copy_into(frame.paint, allocator)
 	moved.paint_pos = copy_into(frame.paint_pos, allocator)
 	moved.grid = copy_into(frame.grid, allocator)
@@ -1021,7 +1057,6 @@ layout_dirty_frames :: proc() {
 			frame.dirty = false
 		} else if frame.dirty {
 			layout_frame(&frame)
-			link_parents(&frame)
 			frame.dirty = false
 			if frame.gen > 0 do frame.version = fresh_version()
 
@@ -1052,7 +1087,6 @@ layout_one :: proc(slot: int) {
 
 	prof.zone("layout one")
 	layout_frame(frame)
-	link_parents(frame)
 	if frame.gen > 0 do frame.version = fresh_version()
 
 	frame.gen += 1

@@ -192,8 +192,11 @@ MAT2_IDENTITY :: Mat2{1, 0, 0, 1}
 // Splits a transform that is not plain into a draw space: m, a rotation (or skew) instances apply
 // on the GPU, and local, a plain transform with one scale into that space. Drawing then works as
 // on a plain transform, with radii, strokes and text at their usual size.
-xform_split :: proc(t: Xform) -> (local: Xform, m: Mat2) {
-	if xform_plain(t) do return t, MAT2_IDENTITY
+// With stretch, axes scaled apart go to the GPU too, so that text, which takes one scale, stretches
+// with them.
+xform_split :: proc(t: Xform, stretch := false) -> (local: Xform, m: Mat2) {
+	uniform := abs(t.scale - t.scale_y) < 1e-6 * abs(t.scale)
+	if xform_plain(t) && (uniform || !stretch) do return t, MAT2_IDENTITY
 
 	scale := math.sqrt(abs(t.scale * t.scale_y - t.xy * t.yx))
 	if scale < 1e-6 do return {}, MAT2_IDENTITY
@@ -219,20 +222,39 @@ xform_mat2 :: #force_inline proc(t: Xform) -> Mat2 {
 	return {t.scale, t.yx, t.xy, t.scale_y}
 }
 
-// Where a node's box paints, in frame units: its bounding box when rotated.
-paint_box :: #force_inline proc(node: ^Node) -> Rect {
-	return xform_rect(node.xform, node.box)
+// Where a node's box paints, in frame units: its bounding box when rotated or tilted.
+paint_box :: proc(frame: ^Frame, node: ^Node) -> Rect {
+	if node.projection_index == 0 do return xform_rect(node.xform, node.box)
+
+	corners := rect_corners(node.box)
+	for &corner in corners {
+		corner = xform_point(node.xform, corner.x, corner.y)
+	}
+	box, _ := warp_bounds(frame.warps[node.projection_index - 1].projection, corners[:])
+	return box
 }
 
 // Whether the frame point (px, py) is on the node's box where it paints.
-node_contains :: proc(node: ^Node, px, py: f32) -> bool {
+node_contains :: proc(frame: ^Frame, node: ^Node, px, py: f32) -> bool {
+	point := unproject(frame, node.projection_index, px, py) or_return
 	if xform_plain(node.xform) {
-		return rect_contains(paint_box(node), {px, py})
+		return rect_contains(xform_rect(node.xform, node.box), point)
 	}
 
 	inv := xform_inverse(node.xform) or_return
-	local_point := xform_point(inv, px, py)
-	return rect_contains(node.box, local_point)
+	return rect_contains(node.box, xform_point(inv, point.x, point.y))
+}
+
+// Whether the frame point (px, py) is in the node's bounds, which are in its parent's space.
+bounds_contain :: proc(frame: ^Frame, node: ^Node, px, py: f32) -> bool {
+	space := node.projection_index
+	if warp := warp_of(frame, node); warp != nil {
+		if warp.hidden do return false
+		space = warp.above
+	}
+
+	point := unproject(frame, space, px, py) or_return
+	return rect_contains(node.bounds, point)
 }
 
 node_world_rect :: proc(id: string) -> (r: [4]f64, ok: bool) {
@@ -240,6 +262,6 @@ node_world_rect :: proc(id: string) -> (r: [4]f64, ok: bool) {
 	layout_dirty_frames()
 
 	frame := &state.frames[ref.frame]
-	box := paint_box(&frame.nodes[ref.node])
+	box := paint_box(frame, &frame.nodes[ref.node])
 	return {frame.x + f64(box.x), frame.y + f64(box.y), f64(box.w), f64(box.h)}, true
 }

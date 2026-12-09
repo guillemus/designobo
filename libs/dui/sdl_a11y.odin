@@ -233,7 +233,10 @@ text_runs :: proc(key: ak.Node_Id, source: A11y_Node) -> []Run {
 	if len(source.lines) > 0 {
 		for line, line_idx in source.lines {
 			text := value[line.start:line.end]
-			append(&runs, Run{run_id(key, line_idx + 1), int(line.start), text, line.rect, line.chars, true})
+			append(
+				&runs,
+				Run{run_id(key, line_idx + 1), int(line.start), text, line.rect, line.chars, true},
+			)
 		}
 		return runs[:]
 	}
@@ -243,11 +246,24 @@ text_runs :: proc(key: ak.Node_Id, source: A11y_Node) -> []Run {
 		if value[byte_idx] != '\n' do continue
 
 		text := value[run_start:byte_idx + 1]
-		append(&runs, Run{run_id(key, len(runs) + 1), run_start, text, source.rect, grapheme_chars(text), false})
+		append(
+			&runs,
+			Run {
+				run_id(key, len(runs) + 1),
+				run_start,
+				text,
+				source.rect,
+				grapheme_chars(text),
+				false,
+			},
+		)
 		run_start = byte_idx + 1
 	}
 	text := value[run_start:]
-	append(&runs, Run{run_id(key, len(runs) + 1), run_start, text, source.rect, grapheme_chars(text), false})
+	append(
+		&runs,
+		Run{run_id(key, len(runs) + 1), run_start, text, source.rect, grapheme_chars(text), false},
+	)
 	return runs[:]
 }
 
@@ -542,7 +558,10 @@ build_node :: proc(
 	}
 
 	if key == ROOT {
-		ak.node_set_transform(node, ak.affine_scale(f64(sdl.GetWindowDisplayScale(adapter.win.window))))
+		ak.node_set_transform(
+			node,
+			ak.affine_scale(f64(sdl.GetWindowDisplayScale(adapter.win.window))),
+		)
 	}
 
 	node_children := children[node_idx]
@@ -634,7 +653,10 @@ build_tree :: proc(adapter: ^Adapter) -> ^ak.Tree_Update {
 
 	if !window_root {
 		root := ak.node_new(.Window)
-		ak.node_set_transform(root, ak.affine_scale(f64(sdl.GetWindowDisplayScale(adapter.win.window))))
+		ak.node_set_transform(
+			root,
+			ak.affine_scale(f64(sdl.GetWindowDisplayScale(adapter.win.window))),
+		)
 		ak.node_set_children(root, len(roots), raw_data(roots))
 		ak.tree_update_push_node(update, ROOT, root)
 	}
@@ -798,10 +820,23 @@ a11y_attach :: proc(win: ^Window) {
 		@(static) forwarding: bool
 		if !forwarding do ak.macos_add_focus_forwarder_to_window_class("SDL3Window")
 		forwarding = true
-		adapter.mac = ak.macos_subclassing_adapter_for_window(window, tree_factory, adapter, on_action, adapter)
+		adapter.mac = ak.macos_subclassing_adapter_for_window(
+			window,
+			tree_factory,
+			adapter,
+			on_action,
+			adapter,
+		)
 		a11y_table_attrs_hook(window)
 	} else {
-		adapter.unix = ak.unix_adapter_new(on_activate, adapter, on_action, adapter, on_deactivate, adapter)
+		adapter.unix = ak.unix_adapter_new(
+			on_activate,
+			adapter,
+			on_action,
+			adapter,
+			on_deactivate,
+			adapter,
+		)
 	}
 
 	if .INPUT_FOCUS in sdl.GetWindowFlags(win.window) {

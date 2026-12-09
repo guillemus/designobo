@@ -39,7 +39,11 @@ secure_lock_open :: proc() -> bool {
 	if secure_lock.fd == 0 {
 		mode := posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IWGRP, .IROTH, .IWOTH}
 		secure_lock.fd = posix.open("/tmp/dui-secure-input.lock", {.CREAT, .RDWR, .CLOEXEC}, mode)
-		secure_lock.check = posix.open("/tmp/dui-secure-input-check.lock", {.CREAT, .RDWR, .CLOEXEC}, mode)
+		secure_lock.check = posix.open(
+			"/tmp/dui-secure-input-check.lock",
+			{.CREAT, .RDWR, .CLOEXEC},
+			mode,
+		)
 	}
 
 	return secure_lock.fd >= 0 && secure_lock.check >= 0

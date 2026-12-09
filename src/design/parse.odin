@@ -31,6 +31,7 @@ Document_Parser :: struct {
 	err:           string,
 	// styles caches the declarations of each element's style attribute.
 	styles:        map[^Html_Node][dynamic]Decl,
+	lists:         map[^Html_Node]List_Count,
 	// holder is the id of the node whose content is being read: a text alone in it is its
 	// inner node "text".
 	holder:        string,
@@ -58,6 +59,14 @@ decls_of :: proc(parser: ^Document_Parser, el: ^Html_Node) -> []Decl {
 
 	style, _ := html_attr(el, "style")
 	decls := parse_style_attr(style)
+	// The type attribute of a list is a hint the style attribute overrides.
+	if el.data == "ol" || el.data == "li" {
+		if type, ok := html_attr(el, "type"); ok {
+			if list_style, known := list_type(strings.trim_space(type)); known {
+				inject_at(&decls, 0, Decl{"list-style-type", list_style})
+			}
+		}
+	}
 	parser.styles[el] = decls
 
 	return decls[:]
@@ -79,6 +88,7 @@ new_parser :: proc(
 	parser.reusable = make(map[string]bool, allocator = heap)
 	parser.used = make(map[string]bool, allocator = heap)
 	parser.styles = make(map[^Html_Node][dynamic]Decl, allocator = heap)
+	parser.lists = make(map[^Html_Node]List_Count, allocator = heap)
 	for id in tree.nodes {
 		parser.existing[id] = true
 	}
@@ -96,6 +106,7 @@ parser_free :: proc(parser: ^Document_Parser) {
 	delete(parser.reusable)
 	delete(parser.used)
 	delete(parser.styles)
+	delete(parser.lists)
 }
 
 parse_fragment :: proc(src: string) -> ([dynamic]^Html_Node, string) {
@@ -373,7 +384,7 @@ is_inline_content :: proc(
 	style := computed(parser, el, parent, discard_scope())
 
 	// An absolutely positioned element leaves the text: CSS makes it a block.
-	if style.display != "inline" || style_has_box(&style) || style.position == "absolute" {
+	if style.display != "inline" || style_has_box(&style) || out_of_flow(style.position) {
 		return false
 	}
 
@@ -538,7 +549,7 @@ parse_element :: proc(
 		decls = kept[:]
 	}
 
-	if position_of(decls) == "absolute" && !parent.positioned {
+	if position_of(decls) == .Absolute && !parent.positioned {
 		warn(
 			scope,
 			"position",
@@ -633,6 +644,45 @@ parse_element :: proc(
 	}
 
 	if hide do base_of(node).hidden = true
+	is_list := tag == "ul" || tag == "ol" || tag == "menu"
+	if list, is_box := node.(^Box); is_box && is_list && style.inherit.list_style != .None {
+		if list.padding[3] == 0 {
+			warn(
+				scope,
+				"padding-left",
+				"",
+				"list padding is reset, so the markers hang outside the list's box",
+				"give the list padding-left, such as 24px",
+			)
+		}
+	}
+
+	if marker := list_marker(parser, el, &style, hide); marker != nil {
+		#partial switch layer in node {
+		case ^Box:
+			layer.marker = marker
+		case ^Text:
+			layer.marker = marker
+			if layer.max_lines > 1 {
+				warn(
+					scope,
+					"-webkit-line-clamp",
+					"",
+					"a list item does not clamp: that takes display: -webkit-box, which draws no marker",
+					"clamp a <p> inside the list item",
+				)
+				layer.max_lines = 0
+			}
+		case:
+			warn(
+				scope,
+				"display",
+				"list-item",
+				"only boxes and text draw a list marker",
+				"wrap it in an <li>",
+			)
+		}
+	}
 
 	warn_inert(node, decls, scope, false)
 
@@ -643,7 +693,7 @@ parser_child_context :: proc(box: ^Box, style: ^Style, parent: Parent_Context) -
 	child_context := box_context(box, parent)
 	child_context.inherit = style.inherit
 	child_context.flow = !style_is_flex(style) && !style_is_grid(style)
-	child_context.positioned = style.position == "relative" || style.position == "absolute"
+	child_context.positioned = style.position != .Static
 
 	return child_context
 }
@@ -871,6 +921,7 @@ SEMANTIC_TAGS := map[string]bool {
 	"a"          = true,
 	"ul"         = true,
 	"ol"         = true,
+	"menu"       = true,
 	"li"         = true,
 	"form"       = true,
 	"label"      = true,
@@ -1684,16 +1735,32 @@ quote_family :: proc(family: string) -> string {
 	return family
 }
 
-// position_of is the position an element's declarations give it.
-position_of :: proc(decls: []Decl) -> string {
-	position := ""
+// position_of is the position an element's declarations give it: the last valid one.
+position_of :: proc(decls: []Decl) -> Positioning {
+	position := Positioning.Static
 	for decl in decls {
-		if decl.prop == "position" do position = trim_lower(decl.value)
+		if decl.prop != "position" do continue
+		if keyword, ok := positioning_keyword(trim_lower(decl.value)); ok do position = keyword
 	}
 
-	if position == "fixed" do return "absolute"
-
 	return position
+}
+
+positioning_keyword :: proc(value: string) -> (Positioning, bool) {
+	switch value {
+	case "static":
+		return .Static, true
+	case "relative":
+		return .Relative, true
+	case "absolute":
+		return .Absolute, true
+	case "sticky":
+		return .Sticky, true
+	case "fixed":
+		return .Fixed, true
+	}
+
+	return .Static, false
 }
 
 // Components.

@@ -33,7 +33,12 @@ Os_Drag :: struct {
 os_drag: Os_Drag
 
 @(private = "file")
-on_source_mask :: proc "c" (self: NS.id, cmd: NS.SEL, session: ^NS.Object, drag_context: NS.Integer) -> NS.UInteger {
+on_source_mask :: proc "c" (
+	self: NS.id,
+	cmd: NS.SEL,
+	session: ^NS.Object,
+	drag_context: NS.Integer,
+) -> NS.UInteger {
 	if drag_context == OUTSIDE_APP do return DRAG_COPY
 
 	return DRAG_COPY | DRAG_MOVE
@@ -41,7 +46,13 @@ on_source_mask :: proc "c" (self: NS.id, cmd: NS.SEL, session: ^NS.Object, drag_
 
 // The OS kept the mouse-up for itself, so the window gets one to end its press.
 @(private = "file")
-on_session_ended :: proc "c" (self: NS.id, cmd: NS.SEL, session: ^NS.Object, point: NS.Point, operation: NS.UInteger) {
+on_session_ended :: proc "c" (
+	self: NS.id,
+	cmd: NS.SEL,
+	session: ^NS.Object,
+	point: NS.Point,
+	operation: NS.UInteger,
+) {
 	context = runtime.default_context()
 	win := os_drag.win
 	if win == nil do return
@@ -91,7 +102,13 @@ text_image :: proc(text: string) -> (^NS.Object, NS.Size) {
 		NS.UInteger(2),
 	)
 	allocated_string := send(^NS.Object, class_of("NSAttributedString"), "alloc")
-	shown := send(^NS.Object, allocated_string, "initWithString:attributes:", nsstr(text), attributes)
+	shown := send(
+		^NS.Object,
+		allocated_string,
+		"initWithString:attributes:",
+		nsstr(text),
+		attributes,
+	)
 	defer send(nil, shown, "release")
 	size := send(NS.Size, shown, "size")
 	size = {min(max(size.width, 1), 480), max(size.height, 1)}
@@ -139,7 +156,9 @@ drag_out_sync :: proc(win: ^Window) {
 		drag.text = ""
 	}
 	window_props := sdl.GetWindowProperties(win.window)
-	nswindow := (^NS.Object)(sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	nswindow := (^NS.Object)(
+		sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 	if nswindow == nil do return
 
 	pool := NS.AutoreleasePool.alloc()->init()
@@ -196,7 +215,14 @@ drag_out_sync :: proc(win: ^Window) {
 		)
 	}
 	dragging_source := source_object()
-	session := send(^NS.Object, view, "beginDraggingSessionWithItems:event:source:", items, event, dragging_source)
+	session := send(
+		^NS.Object,
+		view,
+		"beginDraggingSessionWithItems:event:source:",
+		items,
+		event,
+		dragging_source,
+	)
 	if session != nil {
 		send(nil, session, "setAnimatesToStartingPositionsOnCancelOrFail:", NS.BOOL(true))
 	}

@@ -5,8 +5,10 @@ import "core:strings"
 
 // append_math works out calc(), min(), max() and clamp() in a declaration, as themes write
 // calc(var(--radius) - 4px) and agents clamp(2rem, 5vw, 4rem). They take px, rem, viewport
-// units (the frame's size) and plain numbers. A percentage only works in the container
-// patterns of percent_limits; what can't be worked out is left for the property to reject.
+// units (the frame's size), percentages and plain numbers. A sum with a percentage stays as
+// calc(50% - 20px) for the property to resolve; min(), max() and clamp() take one only in the
+// container patterns of percent_limits. What can't be worked out is left for the property to
+// reject.
 append_math :: proc(out: ^[dynamic]Decl, decl: Decl, viewport: Dimensions) {
 	if strings.index_byte(decl.value, '(') < 0 {
 		append(out, decl)
@@ -95,7 +97,7 @@ eval_math :: proc(expr: string, viewport: Dimensions) -> (Calc_Value, bool) {
 	calc_space(&parser)
 
 	consumed_all := parser.position == len(parser.source)
-	valid := ok && consumed_all && in_range(result.value)
+	valid := ok && consumed_all && in_range(result.value) && in_range(result.percent)
 	return result, valid
 }
 
@@ -128,16 +130,19 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 	percent_index := -1
 	lengths: [dynamic]f64
 	for part, i in parts {
-		_, is_pct := is_percent(part)
-		if is_pct && percent_index < 0 {
-			percent = strings.trim_space(part)
+		length, length_ok := eval_math(strings.concatenate({"calc(", part, ")"}), viewport)
+		if !length_ok do return nil, false
+
+		if length.percent != 0 {
+			if percent_index >= 0 do return nil, false
+
+			percent = calc_css(length)
 			percent_index = i
 			continue
 		}
 
-		length, length_ok := eval_math(strings.concatenate({"calc(", part, ")"}), viewport)
 		is_length := length.px || length.value == 0
-		if !length_ok || !is_length do return nil, false
+		if !is_length do return nil, false
 
 		append(&lengths, length.value)
 	}
@@ -210,12 +215,23 @@ closing_paren :: proc(text: string, open: int) -> int {
 	return -1
 }
 
+// A length is value px plus percent of what the property takes percentages of.
 Calc_Value :: struct {
-	value: f64,
-	px:    bool,
+	value:   f64,
+	px:      bool,
+	percent: f64,
 }
 
 calc_css :: proc(calc_value: Calc_Value) -> string {
+	if calc_value.percent != 0 {
+		percent := css_percent(round4(calc_value.percent))
+		if round2(calc_value.value) == 0 do return percent
+
+		sign := " + " if calc_value.value > 0 else " - "
+		length := css_px(round2(abs(calc_value.value)))
+		return strings.concatenate({"calc(", percent, sign, length, ")"})
+	}
+
 	if calc_value.px {
 		return css_px(round2(calc_value.value))
 	}
@@ -264,8 +280,10 @@ calc_sum :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 
 		if operator == '+' {
 			sum.value += term.value
+			sum.percent += term.percent
 		} else {
 			sum.value -= term.value
+			sum.percent -= term.percent
 		}
 	}
 
@@ -276,7 +294,9 @@ calc_sum :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 // no unit to clash with.
 units_match :: proc(a, b: Calc_Value) -> (Calc_Value, bool) {
 	a := a
-	kinds_clash := a.px != b.px && a.value != 0 && b.value != 0
+	a_zero := a.value == 0 && a.percent == 0
+	b_zero := b.value == 0 && b.percent == 0
+	kinds_clash := a.px != b.px && !a_zero && !b_zero
 	if kinds_clash do return a, false
 
 	a.px = a.px || b.px
@@ -305,9 +325,14 @@ calc_product :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 
 		switch {
 		case operator == '*' && (!product.px || !factor.px):
-			product = Calc_Value{product.value * factor.value, product.px || factor.px}
+			product = Calc_Value {
+				value   = product.value * factor.value,
+				px      = product.px || factor.px,
+				percent = product.percent * factor.value + factor.percent * product.value,
+			}
 		case operator == '/' && !factor.px && factor.value != 0:
 			product.value /= factor.value
+			product.percent /= factor.value
 		case:
 			return product, false
 		}
@@ -402,8 +427,10 @@ calc_factor :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 	switch {
 	case unit_end == number_end:
 		return Calc_Value{value = number}, true
+	case rest[number_end:unit_end] == "%":
+		return Calc_Value{px = true, percent = number}, true
 	case known:
-		return Calc_Value{number * scale, true}, true
+		return Calc_Value{value = number * scale, px = true}, true
 	}
 
 	return {}, false
@@ -415,7 +442,7 @@ calc_compare :: proc(parser: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 
 	for {
 		arg, ok := calc_sum(parser)
-		if !ok do return arg, false
+		if !ok || arg.percent != 0 do return arg, false
 
 		if len(args) > 0 {
 			arg, ok = units_match(arg, args[0])

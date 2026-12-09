@@ -495,7 +495,12 @@ default_styles :: proc() -> Styles {
 
 	styles.button = {
 		variants = variants,
-		sizes = {.Medium = {control_h, 14}, .Small = {28, 10}, .Large = {40, 20}, .Icon = {control_h, 0}},
+		sizes = {
+			.Medium = {control_h, 14},
+			.Small = {28, 10},
+			.Large = {40, 20},
+			.Icon = {control_h, 0},
+		},
 		selected = secondary_hover,
 		radius = radius,
 		gap = 6,
@@ -575,7 +580,13 @@ default_styles :: proc() -> Styles {
 		text = {size = small_size, weight = .Medium},
 	}
 	styles.kbd = {
-		surface = {padding = {6, 1, 6, 1}, radius = 4, fill = muted, border = border, border_width = 1},
+		surface = {
+			padding = {6, 1, 6, 1},
+			radius = 4,
+			fill = muted,
+			border = border,
+			border_width = 1,
+		},
 		text = {size = small_size, mono = true, color = muted_fg},
 	}
 	styles.card = {

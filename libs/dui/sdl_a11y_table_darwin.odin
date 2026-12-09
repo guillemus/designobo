@@ -56,9 +56,24 @@ a11y_table_attrs_hook :: proc(window: rawptr) {
 		return original
 	}
 
-	table_attrs.children = auto_cast hook(class, "accessibilityChildren", rawptr(view_children), "@@:")
-	table_attrs.focused = auto_cast hook(class, "accessibilityFocusedUIElement", rawptr(view_focused), "@@:")
-	table_attrs.hit = auto_cast hook(class, "accessibilityHitTest:", rawptr(view_hit), "@@:{CGPoint=dd}")
+	table_attrs.children = auto_cast hook(
+		class,
+		"accessibilityChildren",
+		rawptr(view_children),
+		"@@:",
+	)
+	table_attrs.focused = auto_cast hook(
+		class,
+		"accessibilityFocusedUIElement",
+		rawptr(view_focused),
+		"@@:",
+	)
+	table_attrs.hit = auto_cast hook(
+		class,
+		"accessibilityHitTest:",
+		rawptr(view_hit),
+		"@@:{CGPoint=dd}",
+	)
 }
 
 @(private = "file")

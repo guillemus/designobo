@@ -144,12 +144,18 @@ batch_rotated :: #force_inline proc(batch: ^Batch) -> bool {
 // Marks where a layer opens (depth + 1, its device rect) or closes (-1) between draws.
 batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}) {
 	batch_close(batch)
-	append(&batch.commands, Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect})
+	append(
+		&batch.commands,
+		Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect},
+	)
 }
 
 batch_backdrop :: proc(batch: ^Batch, depth: int, rect: [4]f32) {
 	batch_close(batch)
-	append(&batch.commands, Draw_Command{first = len(batch.instances), backdrop = i32(depth + 1), layer_rect = rect})
+	append(
+		&batch.commands,
+		Draw_Command{first = len(batch.instances), backdrop = i32(depth + 1), layer_rect = rect},
+	)
 }
 
 @(private)

@@ -48,7 +48,13 @@ refresh_rate :: proc(renderer: ^Renderer) {
 	sched_set_rate(&renderer.sched, hz)
 }
 
-renderer_frame_begin :: proc(renderer: ^Renderer, busy := false, start := -1.0) -> (arrived: bool) {
+renderer_frame_begin :: proc(
+	renderer: ^Renderer,
+	busy := false,
+	start := -1.0,
+) -> (
+	arrived: bool,
+) {
 	sched_begin(&renderer.sched, busy, start)
 	texture_read_poll(renderer)
 	return images_poll(renderer)
@@ -156,7 +162,12 @@ gpu_draw_host :: proc(renderer: ^Renderer, command: Command) {
 
 	flush(renderer)
 	pool := gpu_app_begin()
-	renderer.draw_host(renderer, scale_rect(command.rect, renderer.density), renderer.density, command.user)
+	renderer.draw_host(
+		renderer,
+		scale_rect(command.rect, renderer.density),
+		renderer.density,
+		command.user,
+	)
 	gpu_app_end(pool)
 }
 
@@ -227,10 +238,22 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color, siz
 
 		case .Shadow:
 			rect := scale_rect(command.rect, density)
-			push_shadow(renderer, rect, command.radius * density, command.width * density, command.color)
+			push_shadow(
+				renderer,
+				rect,
+				command.radius * density,
+				command.width * density,
+				command.color,
+			)
 
 		case .Line:
-			push_line(renderer, command.a * density, command.b * density, command.width * density, command.color)
+			push_line(
+				renderer,
+				command.a * density,
+				command.b * density,
+				command.width * density,
+				command.color,
+			)
 
 		case .Text:
 			gpu_draw_text(renderer, command)
@@ -288,7 +311,13 @@ screenshot :: proc(renderer: ^Renderer, path: string) -> bool {
 	pixels, width, height, ok := gpu_capture(renderer)
 	if !ok do return false
 
-	surface := sdl.CreateSurfaceFrom(i32(width), i32(height), .RGBA32, raw_data(pixels), i32(width * 4))
+	surface := sdl.CreateSurfaceFrom(
+		i32(width),
+		i32(height),
+		.RGBA32,
+		raw_data(pixels),
+		i32(width * 4),
+	)
 	if surface == nil do return false
 
 	defer sdl.DestroySurface(surface)

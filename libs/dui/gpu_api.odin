@@ -78,10 +78,11 @@ when ODIN_OS == .Darwin {
 }
 
 
-// The renderer of the window the UI draws in; nil outside the native host.
+// The renderer drawing the UI: its window's, or offscreen_ui's; nil outside the native host.
 renderer_of :: proc(ui: ^UI) -> ^Renderer {
 	if ui.host.shape == shape_tramp do return window_renderer(&(^Sdl_Host)(ui.host.user).win)
 	if ui.host.shape == window_shape do return window_renderer((^Window)(ui.host.user))
+	if ui.host.shape == gpu_shape do return (^Renderer)(ui.host.user)
 	return nil
 }
 
@@ -276,7 +277,13 @@ push_image :: proc(
 }
 
 // SVG markup rasterised at its drawn size; one-color icons take `color`.
-push_svg :: proc(renderer: ^Renderer, markup: string, rect_px: Rect, color: Color = {}, opacity: f32 = 1) {
+push_svg :: proc(
+	renderer: ^Renderer,
+	markup: string,
+	rect_px: Rect,
+	color: Color = {},
+	opacity: f32 = 1,
+) {
 	command := Command {
 		kind    = .Svg,
 		rect    = unscale_rect(rect_px, renderer.density),
@@ -288,7 +295,15 @@ push_svg :: proc(renderer: ^Renderer, markup: string, rect_px: Rect, color: Colo
 }
 
 // Glyphs from shaped_glyphs in the order given, from the pen at the baseline, `em` device px.
-push_glyphs :: proc(renderer: ^Renderer, glyphs: []Shaped_Glyph, pen: [2]f32, em: f32, color: Color) -> (end: [2]f32) {
+push_glyphs :: proc(
+	renderer: ^Renderer,
+	glyphs: []Shaped_Glyph,
+	pen: [2]f32,
+	em: f32,
+	color: Color,
+) -> (
+	end: [2]f32,
+) {
 	pen := pen
 	for glyph in glyphs {
 		if .Hidden not_in glyph.flags {
@@ -318,7 +333,13 @@ Pass_Own :: struct {
 }
 
 // Writes data at offset in a storage of `capacity` bytes, making or growing the buffer first.
-storage_upload :: proc(renderer: ^Renderer, storage: ^Storage, offset: int, data: []u8, capacity: int) {
+storage_upload :: proc(
+	renderer: ^Renderer,
+	storage: ^Storage,
+	offset: int,
+	data: []u8,
+	capacity: int,
+) {
 	if len(data) == 0 do return
 
 	gpu_storage_upload(renderer, storage, offset, raw_data(data), len(data), capacity)
@@ -359,7 +380,12 @@ pass_open_on :: proc(
 	}
 	if color, ok := clear.?; ok {
 		target_ptr.cleared = false
-		target_ptr.clear = {f32(color.r) / 255, f32(color.g) / 255, f32(color.b) / 255, f32(color.a) / 255}
+		target_ptr.clear = {
+			f32(color.r) / 255,
+			f32(color.g) / 255,
+			f32(color.b) / 255,
+			f32(color.a) / 255,
+		}
 	}
 	if !gpu_pass_begin(renderer, target_ptr, instances, size, camera_words(camera), own, replace) do return false
 
@@ -414,7 +440,16 @@ draw_batch :: proc(
 	if len(batch.instances) == 0 && clear == nil do return
 
 	size := len(batch.instances) * size_of(Instance)
-	if pass_open_on(renderer, target, camera, clear, own, replace, raw_data(batch.instances), size) {
+	if pass_open_on(
+		renderer,
+		target,
+		camera,
+		clear,
+		own,
+		replace,
+		raw_data(batch.instances),
+		size,
+	) {
 		gpu_commands(renderer, batch.commands[:])
 		pass_end(renderer)
 	}
@@ -502,7 +537,12 @@ buffer_touch :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer) {
 }
 
 // In an open pass: the buffer's own draw commands, or the ones given.
-draw_buffer :: proc(renderer: ^Renderer, buffer: ^Gpu_Buffer, camera := CAMERA_NONE, commands: []Draw_Command = nil) {
+draw_buffer :: proc(
+	renderer: ^Renderer,
+	buffer: ^Gpu_Buffer,
+	camera := CAMERA_NONE,
+	commands: []Draw_Command = nil,
+) {
 	drawn := commands if commands != nil else buffer.commands[:]
 	gpu_draw_buffer(renderer, buffer.handle, camera_words(camera), drawn)
 }
@@ -528,7 +568,13 @@ font_fallback_load :: proc(renderer: ^Renderer, path: cstring) {
 
 // A style from font bytes the app keeps alive as long as the renderer; `key` names the file, so
 // loading the same key again reuses it.
-font_load_bytes :: proc(renderer: ^Renderer, key: string, data: []u8, weight := 400, italic := false) -> Font {
+font_load_bytes :: proc(
+	renderer: ^Renderer,
+	key: string,
+	data: []u8,
+	weight := 400,
+	italic := false,
+) -> Font {
 	fonts := &renderer.fonts
 	file := file_intern_bytes(fonts, key, data)
 	append(&fonts.fonts, face_intern(fonts, file, u16(weight), italic))
@@ -550,12 +596,22 @@ font_features :: proc(renderer: ^Renderer, features: string) -> u16 {
 	return feature_intern(&renderer.shaper, features)
 }
 
-shape_text :: proc(renderer: ^Renderer, text: string, runs: []Shape_Run, options := Shape_Options{}) -> Shaped_Text {
+shape_text :: proc(
+	renderer: ^Renderer,
+	text: string,
+	runs: []Shape_Run,
+	options := Shape_Options{},
+) -> Shaped_Text {
 	return shape_paragraph(renderer, text, runs, options)
 }
 
 // One run in one font.
-shape_plain :: proc(renderer: ^Renderer, font: Font, text: string, options := Shape_Options{}) -> Shaped_Text {
+shape_plain :: proc(
+	renderer: ^Renderer,
+	font: Font,
+	text: string,
+	options := Shape_Options{},
+) -> Shaped_Text {
 	runs := [1]Shape_Run{{0, len(text), font, 0}}
 	return shape_paragraph(renderer, text, runs[:], options)
 }
@@ -611,7 +667,12 @@ offscreen_init :: proc(renderer: ^Renderer, density: f32 = 1) -> (gpu: bool) {
 
 // Paints UI commands (Output.commands) into the renderer's own w*h target, regions drawn with
 // region_gpu included, and returns the target for texture_read.
-offscreen_render :: proc(renderer: ^Renderer, commands: []Command, w, h: int, clear := Color{}) -> Texture {
+offscreen_render :: proc(
+	renderer: ^Renderer,
+	commands: []Command,
+	w, h: int,
+	clear := Color{},
+) -> Texture {
 	if renderer.device == nil do return 0
 
 	render(renderer, commands, clear, {i32(w), i32(h)})
@@ -669,10 +730,26 @@ offscreen_destroy :: proc(renderer: ^Renderer) {
 	renderer^ = {}
 }
 
-// Waits for the GPU and returns a target's pixels, straight RGBA, in the temp allocator.
-texture_read :: proc(renderer: ^Renderer, texture: Texture) -> (pixels: []u8, w, h: int, ok: bool) {
+// Waits for the GPU and returns a target's pixels, straight RGBA, in the temp allocator. Reading
+// frame after frame, give `into` (at least w*h*4 bytes): the pixels go there, and on macOS the
+// GPU's copy buffer is kept for the next read until renderer_trim.
+texture_read :: proc(
+	renderer: ^Renderer,
+	texture: Texture,
+	into: []u8 = nil,
+) -> (
+	pixels: []u8,
+	w, h: int,
+	ok: bool,
+) {
 	text_upload(renderer)
-	pixels_read, read_w, read_h, read_ok := gpu_read_texture(renderer, texture, max(u32), max(u32))
+	pixels_read, read_w, read_h, read_ok := gpu_read_texture(
+		renderer,
+		texture,
+		max(u32),
+		max(u32),
+		into,
+	)
 	release_doomed(renderer)
 	return pixels_read, int(read_w), int(read_h), read_ok
 }

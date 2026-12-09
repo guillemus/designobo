@@ -52,7 +52,16 @@ const stale = picked.filter((name) => {
   const m = src.match(/^<!--\s*(\d+)x(\d+)\s*-->\s*/)
   if (!m) throw new Error(`${name}: start the fixture with its frame size, as <!-- 360x160 -->`)
   const key = createHash('sha1').update(version).update(self).update(src).digest('hex')
-  parsed[name] = { w: +m[1], h: +m[2], html: src.slice(m[0].length), key }
+  let html = src.slice(m[0].length)
+  const probes = html.match(/^<!--\s*hits:([^>]*)-->\s*/)
+  const hits = probes
+    ? probes[1]
+        .trim()
+        .split(/\s+/)
+        .map((p) => p.split(',').map(Number))
+    : []
+  if (probes) html = html.slice(probes[0].length)
+  parsed[name] = { w: +m[1], h: +m[2], html, hits, key }
   try {
     const was = JSON.parse(fs.readFileSync(path.join(out, name + '.json'), 'utf8'))
     return was.key !== key || !fs.existsSync(path.join(out, name + '.png'))
@@ -143,7 +152,15 @@ window.result = (async () => {
         const b = el.getBoundingClientRect()
         boxes[name] = [b.x - f.x, b.y - f.y, b.width, b.height]
     }
-    return { boxes, inline }
+    // What a click at each probe hits: the nearest [data-name] element, '' for the frame, null
+    // for nothing.
+    const hits = {}
+    for (const [x, y] of ${JSON.stringify(f.hits)}) {
+        let el = document.elementFromPoint(f.x + x, f.y + y)
+        while (el && el !== frame && !el.dataset.name) el = el.parentElement
+        hits[x + ',' + y] = !el ? null : el === frame ? '' : el.dataset.name
+    }
+    return { boxes, inline, hits }
 })()
 </script>`
 }

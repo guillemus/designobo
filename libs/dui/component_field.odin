@@ -191,7 +191,8 @@ Edit_Ctx :: struct {
 @(private)
 smart_substitute :: proc(text: string, lo: int, typed: string) -> (string, int) {
 	before, _ := utf8.decode_last_rune_in_string(text[:lo])
-	opening := lo == 0 || strings.is_space(before) || strings.contains_rune("([{“‘—–-/", before)
+	opening :=
+		lo == 0 || strings.is_space(before) || strings.contains_rune("([{“‘—–-/", before)
 	switch typed {
 	case "\"":
 		quote := "”"
@@ -345,7 +346,11 @@ ec_splice :: proc(edit: ^Edit_Ctx, lo, hi: int, insert: string) {
 	switch {
 	case last != nil && lo == hi && lo == last.at + len(last.inserted):
 		append(&last.inserted, insert)
-	case last != nil && deleting && lo >= last.at && hi == last.at + len(last.inserted) && len(last.inserted) > 0:
+	case last != nil &&
+	     deleting &&
+	     lo >= last.at &&
+	     hi == last.at + len(last.inserted) &&
+	     len(last.inserted) > 0:
 		resize(&last.inserted, lo - last.at)
 	case last != nil && deleting && len(last.inserted) == 0 && hi == last.at:
 		inject_at(&last.removed, 0, removed)
@@ -393,7 +398,8 @@ undo_check :: proc(edit: ^Edit_Ctx) {
 
 @(private)
 undo_trim :: proc(edit_state: ^Edit_State) {
-	for len(edit_state.undo) > 1 && (len(edit_state.undo) > UNDO_LIMIT || edit_state.undo_bytes > UNDO_BYTES) {
+	for len(edit_state.undo) > 1 &&
+	    (len(edit_state.undo) > UNDO_LIMIT || edit_state.undo_bytes > UNDO_BYTES) {
 		edit_state.undo_bytes -= undo_step_bytes(&edit_state.undo[0])
 		undo_step_free(&edit_state.undo[0])
 		ordered_remove(&edit_state.undo, 0)
@@ -1241,7 +1247,12 @@ ec_undo :: proc(edit: ^Edit_Ctx) {
 	step := pop(&edit_state.undo)
 	step.after = ec_caret(edit)
 	#reverse for undo_edit in step.edits {
-		buf_replace(edit.buffer, undo_edit.at, undo_edit.at + len(undo_edit.inserted), string(undo_edit.removed[:]))
+		buf_replace(
+			edit.buffer,
+			undo_edit.at,
+			undo_edit.at + len(undo_edit.inserted),
+			string(undo_edit.removed[:]),
+		)
 	}
 	append(&edit_state.redo, step)
 
@@ -1261,7 +1272,12 @@ ec_redo :: proc(edit: ^Edit_Ctx) {
 	step := pop(&edit_state.redo)
 	step.before = ec_caret(edit)
 	for undo_edit in step.edits {
-		buf_replace(edit.buffer, undo_edit.at, undo_edit.at + len(undo_edit.removed), string(undo_edit.inserted[:]))
+		buf_replace(
+			edit.buffer,
+			undo_edit.at,
+			undo_edit.at + len(undo_edit.removed),
+			string(undo_edit.inserted[:]),
+		)
 	}
 	append(&edit_state.undo, step)
 
@@ -1307,7 +1323,8 @@ edit_commands :: proc(ui: ^UI) -> Edit_Commands {
 	if ui.edit_target == 0 do return {}
 
 	caps := ui.edit_caps
-	if .Paste in caps && (ui.host.clipboard_get == nil || len(ui.host.clipboard_get(ui.host.user, ui.temp)) == 0) {
+	if .Paste in caps &&
+	   (ui.host.clipboard_get == nil || len(ui.host.clipboard_get(ui.host.user, ui.temp)) == 0) {
 		caps -= {.Paste}
 	}
 
@@ -1372,7 +1389,8 @@ edit_target_update :: proc(ui: ^UI) {
 	if node_idx < 0 do return
 
 	node := &ui.nodes[node_idx]
-	is_popup := .Has_Popup in node.a11y.states || node.a11y.role == .Menu_Item || node.a11y.role == .Menu
+	is_popup :=
+		.Has_Popup in node.a11y.states || node.a11y.role == .Menu_Item || node.a11y.role == .Menu
 	if is_popup || menu_open(ui) {
 		return
 	}
@@ -1459,8 +1477,12 @@ text_menu :: proc(ui: ^UI, can: Text_Menu) -> (action: Edit_Action, open: bool) 
 			action = .Copy
 		}
 
-		can_paste := can.paste && ui.host.clipboard_get != nil && len(ui.host.clipboard_get(ui.host.user, ui.temp)) > 0
-		if editable && menu_item(ui, "Paste", {shortcut = key_hint(ui, "V"), disabled = !can_paste}) {
+		can_paste :=
+			can.paste &&
+			ui.host.clipboard_get != nil &&
+			len(ui.host.clipboard_get(ui.host.user, ui.temp)) > 0
+		if editable &&
+		   menu_item(ui, "Paste", {shortcut = key_hint(ui, "V"), disabled = !can_paste}) {
 			action = .Paste
 		}
 		if editable && menu_item(ui, "Delete", {disabled = !can.delete}) {
@@ -1619,7 +1641,23 @@ dead_key_marked :: proc(marked: string) -> bool {
 	if size != len(marked) do return false
 
 	switch r {
-	case '`', '^', '~', '"', '\'', '´', '¨', '¯', '¸', 'ˆ', 'ˇ', '˘', '˙', '˚', '˛', '˜', '˝':
+	case '`',
+	     '^',
+	     '~',
+	     '"',
+	     '\'',
+	     '´',
+	     '¨',
+	     '¯',
+	     '¸',
+	     'ˆ',
+	     'ˇ',
+	     '˘',
+	     '˙',
+	     '˚',
+	     '˛',
+	     '˜',
+	     '˝':
 		return true
 	}
 
@@ -1828,7 +1866,13 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 	if field_draw.empty && len(field_draw.placeholder) > 0 {
 		placeholder_w: f32 = 0
 		if field_draw.multiline do placeholder_w = inner.w
-		placeholder_layout := layout_text(ui, field_draw.placeholder, node.style, placeholder_w, ui.temp)
+		placeholder_layout := layout_text(
+			ui,
+			field_draw.placeholder,
+			node.style,
+			placeholder_w,
+			ui.temp,
+		)
 		placeholder_align_w := max(inner.w, placeholder_layout.width)
 		if field_draw.multiline do placeholder_align_w = inner.w
 		draw_layout(
@@ -1841,29 +1885,53 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 			style.placeholder,
 		)
 	} else {
-		draw_layout(ui, text_layout, origin_x, origin_y, align_w, field_draw.align, node.style.color)
+		draw_layout(
+			ui,
+			text_layout,
+			origin_x,
+			origin_y,
+			align_w,
+			field_draw.align,
+			node.style.color,
+		)
 	}
 
 	if field_draw.compose_hi > field_draw.compose_lo {
 		for line, line_idx in text_layout.lines {
 			underline_y := origin_y + line.y + text_layout.line_h - 3
 			for span in range_spans(text_layout, line_idx, field_draw.compose_lo, field_draw.compose_hi, ui.temp) {
-				draw_rect(ui, {origin_x + span[0], underline_y, span[1] - span[0], 1.5}, node.style.color)
+				draw_rect(
+					ui,
+					{origin_x + span[0], underline_y, span[1] - span[0], 1.5},
+					node.style.color,
+				)
 			}
 		}
 	}
 
 	if field_draw.drop > 0 {
 		drop := caret_pos(text_layout, field_draw.drop - 1)
-		drop_x := max(min(origin_x + drop.x - style.caret_width / 2, clip.x + clip.w - style.caret_width), clip.x)
-		draw_rect(ui, {drop_x, origin_y + drop.y + 2, style.caret_width, text_layout.line_h - 4}, style.caret)
+		drop_x := max(
+			min(origin_x + drop.x - style.caret_width / 2, clip.x + clip.w - style.caret_width),
+			clip.x,
+		)
+		draw_rect(
+			ui,
+			{drop_x, origin_y + drop.y + 2, style.caret_width, text_layout.line_h - 4},
+			style.caret,
+		)
 	}
 
 	if field_draw.caret {
 		caret := caret_pos(text_layout, field_draw.head, field_draw.upstream, field_draw.after)
 		caret_x := origin_x + caret.x - style.caret_width / 2
 		caret_x = max(min(caret_x, clip.x + clip.w - style.caret_width), clip.x)
-		caret_rect := Rect{caret_x, origin_y + caret.y + 2, style.caret_width, text_layout.line_h - 4}
+		caret_rect := Rect {
+			caret_x,
+			origin_y + caret.y + 2,
+			style.caret_width,
+			text_layout.line_h - 4,
+		}
 		draw_rect(ui, caret_rect, style.caret)
 	}
 
@@ -1906,7 +1974,12 @@ Field_Open :: struct {
 	placed:    bool,
 }
 
-field :: proc(ui: ^UI, builder: ^strings.Builder, options: Field = {}, loc := #caller_location) -> Result {
+field :: proc(
+	ui: ^UI,
+	builder: ^strings.Builder,
+	options: Field = {},
+	loc := #caller_location,
+) -> Result {
 	if options.prefix == "" && options.suffix == "" {
 		return field_impl(ui, builder, options, false, loc)
 	}
@@ -1925,17 +1998,32 @@ field :: proc(ui: ^UI, builder: ^strings.Builder, options: Field = {}, loc := #c
 	return result
 }
 
-text_area :: proc(ui: ^UI, builder: ^strings.Builder, options: Field = {}, loc := #caller_location) -> Result {
+text_area :: proc(
+	ui: ^UI,
+	builder: ^strings.Builder,
+	options: Field = {},
+	loc := #caller_location,
+) -> Result {
 	return field_impl(ui, builder, options, true, loc)
 }
 
-field_begin :: proc(ui: ^UI, builder: ^strings.Builder, options: Field = {}, loc := #caller_location) -> Result {
+field_begin :: proc(
+	ui: ^UI,
+	builder: ^strings.Builder,
+	options: Field = {},
+	loc := #caller_location,
+) -> Result {
 	return field_begin_as(ui, builder, options, .None, loc)
 }
 
 // A search field: a magnifier at the leading edge, a clear button while it has text, and
 // Escape empties it. Enter keeps the text and sets submitted.
-search_field :: proc(ui: ^UI, builder: ^strings.Builder, options: Field = {}, loc := #caller_location) -> Result {
+search_field :: proc(
+	ui: ^UI,
+	builder: ^strings.Builder,
+	options: Field = {},
+	loc := #caller_location,
+) -> Result {
 	options := options
 	if options.label == "" do options.label = "Search"
 	if options.placeholder == "" do options.placeholder = "Search"
@@ -2342,7 +2430,9 @@ field_core :: proc(
 	dropping := ui.drag_over && ui.shell.drop.hover == id
 	if has_previous && !options.disabled {
 		for &event in ui.events {
-			if event.kind != .Drop_Text || event.handled || !rect_contains(previous.rect, event.pos) {
+			if event.kind != .Drop_Text ||
+			   event.handled ||
+			   !rect_contains(previous.rect, event.pos) {
 				continue
 			}
 
@@ -2371,7 +2461,8 @@ field_core :: proc(
 		ui.dirty = true
 	}
 
-	middle_paste := ui.host.platform == .Linux && ui.host.primary_get != nil && ui.pointer.pressed[.Middle]
+	middle_paste :=
+		ui.host.platform == .Linux && ui.host.primary_get != nil && ui.pointer.pressed[.Middle]
 	if has_previous &&
 	   middle_paste &&
 	   !options.disabled &&
@@ -2424,7 +2515,10 @@ field_core :: proc(
 			if pointer_pos(ui).y >= bar_thumb.y && pointer_pos(ui).y <= bar_thumb.y + bar_thumb.h {
 				edit_state.bar_grab = pointer_pos(ui).y - bar_thumb.y
 			}
-		} else if result.pressed && ui.pointer.pressed[.Left] && gained_focus && options.select_on_focus {
+		} else if result.pressed &&
+		   ui.pointer.pressed[.Left] &&
+		   gained_focus &&
+		   options.select_on_focus {
 			edit_state.anchor = 0
 			edit_state.head = len(buffer)
 			edit_state.upstream = false
@@ -2443,7 +2537,10 @@ field_core :: proc(
 
 			edit_state.last_kind = .None
 			can_drag := !options.no_drag && !edit.read_only && !password
-			if clicks == 1 && !shift && can_drag && ec_on_selection(&edit, pointer_pos(ui) - origin) {
+			if clicks == 1 &&
+			   !shift &&
+			   can_drag &&
+			   ec_on_selection(&edit, pointer_pos(ui) - origin) {
 				edit_state.drag_mode = 5
 				edit_state.drag_a = offset
 			} else if clicks == 2 && shift {
@@ -2501,7 +2598,8 @@ field_core :: proc(
 				ui.dirty = true
 			}
 		} else if ui.active == id && ui.pointer.down[.Left] && edit_state.drag_mode >= 5 {
-			if edit_state.drag_mode == 5 && linalg.length(pointer_pos(ui) - ui.pointer.press_pos) > TEXT_DRAG_SLOP {
+			if edit_state.drag_mode == 5 &&
+			   linalg.length(pointer_pos(ui) - ui.pointer.press_pos) > TEXT_DRAG_SLOP {
 				edit_state.drag_mode = 6
 				drag_out_start(ui)
 			}
@@ -2521,7 +2619,8 @@ field_core :: proc(
 			}
 
 			pos := pointer_pos(ui)
-			if edit_state.drag_mode == 6 && (pos.x < 0 || pos.y < 0 || pos.x >= ui.size.x || pos.y >= ui.size.y) {
+			if edit_state.drag_mode == 6 &&
+			   (pos.x < 0 || pos.y < 0 || pos.x >= ui.size.x || pos.y >= ui.size.y) {
 				lo, hi := sel_range(edit_state)
 				drag_out_leave(ui, ec_text(&edit)[lo:hi], previous.rect)
 				edit_state.drag_mode = 7
@@ -2659,7 +2758,9 @@ field_core :: proc(
 				edit_state.blink = ui.time
 				ui.dirty = true
 			case .Text:
-				recommit := string(edit_state.committed[:]) == event.text && ui.time - edit_state.commit_time < 0.25
+				recommit :=
+					string(edit_state.committed[:]) == event.text &&
+					ui.time - edit_state.commit_time < 0.25
 				clear(&edit_state.committed)
 				if recommit && len(edit_state.compose) == 0 {
 					event.handled = true
@@ -2689,11 +2790,15 @@ field_core :: proc(
 					shortcut_mods := event.mods & {.Cmd, .Ctrl}
 					shortcut := false
 					switch {
-					case event.key == .Escape, event.key == .Z && shortcut_mods == {primary_mod(ui)}:
+					case event.key ==
+					     .Escape,
+					     event.key == .Z &&
+					     shortcut_mods == {primary_mod(ui)}:
 						ec_end_compose(&edit, false)
 					case event.key == .Enter && shortcut_mods == {}:
 						ec_end_compose(&edit, true)
-					case primary_mod(ui) in shortcut_mods && dead_key_marked(string(edit_state.compose[:])):
+					case primary_mod(ui) in shortcut_mods &&
+					     dead_key_marked(string(edit_state.compose[:])):
 						// A pending dead key gives way to the shortcut; an input method keeps its composition.
 						ec_end_compose(&edit, true)
 						shortcut = true
@@ -2705,7 +2810,8 @@ field_core :: proc(
 					}
 				}
 
-				if options.key_hook != nil && options.key_hook(options.hook_data, event.key, event.mods) {
+				if options.key_hook != nil &&
+				   options.key_hook(options.hook_data, event.key, event.mods) {
 					event.handled = true
 					continue
 				}
@@ -2843,7 +2949,9 @@ field_core :: proc(
 		} else {
 			dragging_bar := edit_state.drag_mode == 4
 			caret_may_move :=
-				edit.changed || (!dragging_bar && (result.pressed || ui.pointer.down[.Left])) || key_moved(ui)
+				edit.changed ||
+				(!dragging_bar && (result.pressed || ui.pointer.down[.Left])) ||
+				key_moved(ui)
 			if pinned && edit.scroll_req == .None {
 				edit.scroll_req = .End
 			}
@@ -2871,15 +2979,24 @@ field_core :: proc(
 				}
 			}
 
-			edit_state.scroll.y = clamp(edit_state.scroll.y, 0, max(0, text_layout.height - inner_h))
+			edit_state.scroll.y = clamp(
+				edit_state.scroll.y,
+				0,
+				max(0, text_layout.height - inner_h),
+			)
 			edit_state.scroll.x = 0
 			edit_state.view_at_end = edit_state.scroll.y >= text_layout.height - inner_h - 1
 		}
 	}
 
-	wheel_here := ui.wheel_target == 0 && multiline && pointer_over(ui, id) && ui.pointer.wheel.y != 0
+	wheel_here :=
+		ui.wheel_target == 0 && multiline && pointer_over(ui, id) && ui.pointer.wheel.y != 0
 	if wheel_here && has_previous {
-		new_scroll := clamp(edit_state.scroll.y - ui.pointer.wheel.y, 0, max(0, text_layout.height - inner_h))
+		new_scroll := clamp(
+			edit_state.scroll.y - ui.pointer.wheel.y,
+			0,
+			max(0, text_layout.height - inner_h),
+		)
 		if new_scroll != edit_state.scroll.y {
 			edit_state.scroll.y = new_scroll
 			edit_state.view_at_end = new_scroll >= text_layout.height - inner_h - 1
@@ -3177,9 +3294,15 @@ sel_keys :: proc(ui: ^UI, node: ^Node, selection: ^Sel_State, wrap_w: f32) {
 		head, _ = visual_line_bounds(selection_layout(ui, node, wrap_w), head)
 	case key_pressed(ui, .End, {.Shift}), is_mac && key_pressed(ui, .Right, {.Shift, .Cmd}):
 		_, head = visual_line_bounds(selection_layout(ui, node, wrap_w), head)
-	case is_mac && key_pressed(ui, .Up, {.Shift, .Cmd}), !is_mac && key_pressed(ui, .Home, {.Shift, primary}):
+	case is_mac &&
+	     key_pressed(ui, .Up, {.Shift, .Cmd}),
+	     !is_mac &&
+	     key_pressed(ui, .Home, {.Shift, primary}):
 		head = 0
-	case is_mac && key_pressed(ui, .Down, {.Shift, .Cmd}), !is_mac && key_pressed(ui, .End, {.Shift, primary}):
+	case is_mac &&
+	     key_pressed(ui, .Down, {.Shift, .Cmd}),
+	     !is_mac &&
+	     key_pressed(ui, .End, {.Shift, primary}):
 		head = len(text)
 	case key_pressed(ui, .Up, {.Shift}), key_peek(ui, .Down, {.Shift}):
 		down := key_pressed(ui, .Down, {.Shift})
@@ -3233,7 +3356,10 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 	}
 
 	if ok && result.focused {
-		origin := Vec2{previous.rect.x + node.box.padding.left, previous.rect.y + node.box.padding.top}
+		origin := Vec2 {
+			previous.rect.x + node.box.padding.left,
+			previous.rect.y + node.box.padding.top,
+		}
 
 		if result.right_clicked {
 			lo := min(selection.anchor, selection.head)
@@ -3290,7 +3416,10 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 				selection.drag_a = min(selection.anchor, selection.head)
 				selection.drag_b = max(selection.anchor, selection.head)
 			}
-		} else if ui.active == node.id && ui.pointer.down[.Left] && pointer_moved(ui) && selection.drag_mode != 0 {
+		} else if ui.active == node.id &&
+		   ui.pointer.down[.Left] &&
+		   pointer_moved(ui) &&
+		   selection.drag_mode != 0 {
 			text_layout := selection_layout(ui, node, wrap_w)
 			offset := offset_at(text_layout, pointer_pos(ui) - origin)
 			switch selection.drag_mode {

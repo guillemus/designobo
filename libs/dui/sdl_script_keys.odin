@@ -301,7 +301,10 @@ keys_dead :: proc(host: ^Sdl_Host, arg: string) {
 	composed_runes := utf8.string_to_runes(dead.composed, context.temp_allocator)
 	for base_rune, rune_idx in base_runes {
 		if base_rune == letter {
-			commit = utf8.runes_to_string(composed_runes[rune_idx:rune_idx + 1], context.temp_allocator)
+			commit = utf8.runes_to_string(
+				composed_runes[rune_idx:rune_idx + 1],
+				context.temp_allocator,
+			)
 		}
 	}
 

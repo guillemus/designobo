@@ -422,7 +422,7 @@ duplicate_selection :: proc() {
 
 			// A copy placed by coordinates lands beside the original, not on it.
 			copied_node := node_of(frame, copied.id)
-			if copied_node != nil && design.base_of(copied_node).absolute {
+			if copied_node != nil && design.out_of_flow(design.base_of(copied_node).positioning) {
 				copied_base := design.base_of(copied_node)
 				styles := make(design.Styles)
 				if left, ok := copied_base.x.?; ok {

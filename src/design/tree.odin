@@ -397,6 +397,11 @@ clone_base :: proc(base: Base) -> Base {
 	base := base
 	base.transforms = slice.clone_to_dynamic(base.transforms[:])
 	base.effects = clone_effects(base.effects)
+	if base.marker != nil {
+		marker := new(Marker)
+		marker^ = base.marker^
+		base.marker = marker
+	}
 	return base
 }
 

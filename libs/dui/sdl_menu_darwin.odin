@@ -26,7 +26,12 @@ target_class :: proc() -> objc.Class {
 
 	ns_object := objc.objc_lookUpClass("NSObject")
 	class := objc.objc_allocateClassPair(ns_object, "DuiMenuTarget", 0)
-	objc.class_addMethod(class, objc.sel_registerName("duiPick:"), objc.IMP(rawptr(on_pick)), "v@:@")
+	objc.class_addMethod(
+		class,
+		objc.sel_registerName("duiPick:"),
+		objc.IMP(rawptr(on_pick)),
+		"v@:@",
+	)
 	objc.objc_registerClassPair(class)
 
 	target_cls = class
@@ -95,7 +100,9 @@ menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
 			current_menu->addItem(AK.MenuItem.separatorItem())
 
 		case .Label:
-			ns_item := AK.MenuItem.alloc()->initWithTitle(ns_str(menu_item.label), nil, ns_str(""))->autorelease()
+			ns_item := AK.MenuItem.alloc()->initWithTitle(ns_str(menu_item.label), nil, ns_str(""))->autorelease(
+				
+			)
 			ns_item->setEnabled(false)
 			current_menu->addItem(ns_item)
 
@@ -107,7 +114,9 @@ menu_popup :: proc(win: ^Window, menu: ^Native_Menu) -> Id {
 			}
 
 			title := ns_str(menu_item.label)
-			ns_item := AK.MenuItem.alloc()->initWithTitle(title, nil, ns_str(key_text))->autorelease()
+			ns_item := AK.MenuItem.alloc()->initWithTitle(title, nil, ns_str(key_text))->autorelease(
+				
+			)
 			if has_key {
 				ns_item->setKeyEquivalentModifierMask(mods)
 			}

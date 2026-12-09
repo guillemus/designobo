@@ -61,7 +61,13 @@ System_Settings :: struct {
 }
 
 default_system_settings :: proc() -> System_Settings {
-	return {text_scale = 1, caret_blink = CARET_BLINK, key_repeat = true, full_keyboard_access = true, hour_cycle = 24}
+	return {
+		text_scale = 1,
+		caret_blink = CARET_BLINK,
+		key_repeat = true,
+		full_keyboard_access = true,
+		hour_cycle = 24,
+	}
 }
 
 @(private)
@@ -193,7 +199,12 @@ ensure_contrast :: proc(color, background: Color, ratio: f32) -> Color {
 @(private)
 system_look_active :: proc(ui: ^UI) -> bool {
 	system := ui.system
-	return system.accent != .App || system.highlight != .App || system.more_contrast || !ui.window_focused
+	return(
+		system.accent != .App ||
+		system.highlight != .App ||
+		system.more_contrast ||
+		!ui.window_focused \
+	)
 }
 
 @(private)

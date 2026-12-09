@@ -129,7 +129,14 @@ face_has_colr :: proc(font: ^Face) -> bool {
 	return true
 }
 
-color_glyph :: proc(renderer: ^Renderer, font: int, glyph: u32) -> (program: Vector_Glyph, ok, pending: bool) {
+color_glyph :: proc(
+	renderer: ^Renderer,
+	font: int,
+	glyph: u32,
+) -> (
+	program: Vector_Glyph,
+	ok, pending: bool,
+) {
 	store := &renderer.store
 	key := u64(font) << 48 | u64(glyph)
 	if cached, found := store.colors[key]; found {
@@ -154,13 +161,29 @@ colr_scratch_destroy :: proc() {
 }
 
 @(private = "file")
-build_color :: proc(store: ^Glyph_Store, font_index: int, font: ^Face, glyph: u32) -> Vector_Glyph {
+build_color :: proc(
+	store: ^Glyph_Store,
+	font_index: int,
+	font: ^Face,
+	glyph: u32,
+) -> Vector_Glyph {
 	root: freetype.FT_Opaque_Paint
 	layered := false
-	if !freetype.FT_Get_Color_Glyph_Paint(font.face, c.uint(glyph), freetype.FT_COLOR_NO_ROOT_TRANSFORM, &root) {
+	if !freetype.FT_Get_Color_Glyph_Paint(
+		font.face,
+		c.uint(glyph),
+		freetype.FT_COLOR_NO_ROOT_TRANSFORM,
+		&root,
+	) {
 		first_layer: freetype.FT_Layer_Iterator
 		layer_glyph, layer_color: c.uint
-		if !freetype.FT_Get_Color_Glyph_Layer(font.face, c.uint(glyph), &layer_glyph, &layer_color, &first_layer) {
+		if !freetype.FT_Get_Color_Glyph_Layer(
+			font.face,
+			c.uint(glyph),
+			&layer_glyph,
+			&layer_color,
+			&first_layer,
+		) {
 			return {base = NO_VECTOR}
 		}
 		layered = true
@@ -402,7 +425,12 @@ emit :: proc(builder: ^Builder, op: freetype.FT_Opaque_Paint, to_em: Xform) -> [
 		return emit_layer(builder, {base = NO_VECTOR}, to_em, &paint, to_em)
 
 	case freetype.FT_COLR_PAINTFORMAT_GLYPH:
-		outline := vector_glyph_build(builder.store, builder.font_index, builder.font, u32(paint.glyph.id))
+		outline := vector_glyph_build(
+			builder.store,
+			builder.font_index,
+			builder.font,
+			u32(paint.glyph.id),
+		)
 		if outline.base == NO_VECTOR do return EMPTY_BOX
 
 		fill, fill_to_em, is_fill := follow_transforms(builder, paint.glyph.paint, to_em)
@@ -470,8 +498,19 @@ emit_layers_v0 :: proc(builder: ^Builder, glyph: u32, to_em: Xform) -> [4]f32 {
 	box := EMPTY_BOX
 	iterator: freetype.FT_Layer_Iterator
 	layer_glyph, layer_color: c.uint
-	for freetype.FT_Get_Color_Glyph_Layer(builder.font.face, c.uint(glyph), &layer_glyph, &layer_color, &iterator) {
-		outline := vector_glyph_build(builder.store, builder.font_index, builder.font, u32(layer_glyph))
+	for freetype.FT_Get_Color_Glyph_Layer(
+		    builder.font.face,
+		    c.uint(glyph),
+		    &layer_glyph,
+		    &layer_color,
+		    &iterator,
+	    ) {
+		outline := vector_glyph_build(
+			builder.store,
+			builder.font_index,
+			builder.font,
+			u32(layer_glyph),
+		)
 		if outline.base == NO_VECTOR do continue
 
 		fill := freetype.FT_COLR_Paint {
@@ -622,7 +661,12 @@ glyph_box :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform) -> [4]
 	box := EMPTY_BOX
 
 	bbox := outline.bbox
-	corners := [4][2]f32{{bbox[0], bbox[1]}, {bbox[2], bbox[1]}, {bbox[0], bbox[3]}, {bbox[2], bbox[3]}}
+	corners := [4][2]f32 {
+		{bbox[0], bbox[1]},
+		{bbox[2], bbox[1]},
+		{bbox[0], bbox[3]},
+		{bbox[2], bbox[3]},
+	}
 	for corner in corners {
 		mapped := xform_point(outline_to_em, corner.x, corner.y)
 		box = box_union(box, {mapped.x, mapped.y, mapped.x, mapped.y})
@@ -654,8 +698,12 @@ put_glyph :: proc(builder: ^Builder, outline: Vector_Glyph, to_em: Xform, box: [
 	put_f32(builder, outline.bbox[2] - outline.bbox[0])
 	put_f32(builder, outline.bbox[3] - outline.bbox[1])
 
-	scale_x := math.sqrt(outline_to_em.scale * outline_to_em.scale + outline_to_em.yx * outline_to_em.yx)
-	scale_y := math.sqrt(outline_to_em.xy * outline_to_em.xy + outline_to_em.scale_y * outline_to_em.scale_y)
+	scale_x := math.sqrt(
+		outline_to_em.scale * outline_to_em.scale + outline_to_em.yx * outline_to_em.yx,
+	)
+	scale_y := math.sqrt(
+		outline_to_em.xy * outline_to_em.xy + outline_to_em.scale_y * outline_to_em.scale_y,
+	)
 	put_f32(builder, scale_x)
 	put_f32(builder, scale_y)
 }
@@ -688,7 +736,13 @@ end_group :: proc(builder: ^Builder, group_at: int, box: [4]f32, pops: int) {
 }
 
 @(private = "file")
-palette_color :: proc(builder: ^Builder, color_index: freetype.FT_Color_Index) -> (rgba: u32, foreground: bool) {
+palette_color :: proc(
+	builder: ^Builder,
+	color_index: freetype.FT_Color_Index,
+) -> (
+	rgba: u32,
+	foreground: bool,
+) {
 	alpha := clamp(f32(color_index.alpha) / 16384, 0, 1)
 
 	is_foreground := color_index.palette_index == COLR_FOREGROUND_INDEX
@@ -759,13 +813,21 @@ emit_layer :: proc(
 		p0_to_p2_length_sq := p0_to_p2.x * p0_to_p2.x + p0_to_p2.y * p0_to_p2.y
 		if p0_to_p2_length_sq > 1e-6 {
 			normal := [2]f32{-p0_to_p2.y, p0_to_p2.x}
-			direction = normal * (direction.x * normal.x + direction.y * normal.y) / p0_to_p2_length_sq
+			direction =
+				normal * (direction.x * normal.x + direction.y * normal.y) / p0_to_p2_length_sq
 		}
 
 		direction_length_sq := direction.x * direction.x + direction.y * direction.y
 		if direction_length_sq < 1e-9 do return EMPTY_BOX
 
-		geometry = {p0.x, p0.y, direction.x / direction_length_sq, direction.y / direction_length_sq, 0, 0}
+		geometry = {
+			p0.x,
+			p0.y,
+			direction.x / direction_length_sq,
+			direction.y / direction_length_sq,
+			0,
+			0,
+		}
 
 	case freetype.FT_COLR_PAINTFORMAT_RADIAL_GRADIENT:
 		gradient := fill.radial

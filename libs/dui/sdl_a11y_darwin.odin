@@ -235,7 +235,11 @@ attribute_value :: proc "c" (self: ^NS.Object, cmd: objc.SEL, name: ^NS.String) 
 	}
 	if ext.value == nil do return nil
 
-	original := cast(proc "c" (self: ^NS.Object, cmd: objc.SEL, name: ^NS.String) -> ^NS.Object)ext.value
+	original := cast(proc "c" (
+		self: ^NS.Object,
+		cmd: objc.SEL,
+		name: ^NS.String,
+	) -> ^NS.Object)ext.value
 	return original(self, cmd, name)
 }
 
@@ -329,7 +333,11 @@ frame_for_range :: proc "c" (self: ^NS.Object, cmd: objc.SEL, range: NS.Range) -
 	context = ext.ctx
 	if ext.frame == nil do return {}
 
-	original := cast(proc "c" (self: ^NS.Object, cmd: objc.SEL, range: NS.Range) -> NS.Rect)ext.frame
+	original := cast(proc "c" (
+		self: ^NS.Object,
+		cmd: objc.SEL,
+		range: NS.Range,
+	) -> NS.Rect)ext.frame
 	_, node, ok := lookup(self)
 	if !ok || range.length > 0 || node.role not_in TEXT_ROLES {
 		return original(self, cmd, range)
@@ -396,7 +404,11 @@ styled_string :: proc "c" (self: ^NS.Object, cmd: objc.SEL, range: NS.Range) -> 
 	if !ok || len(node.runs) == 0 {
 		if ext.styled == nil do return nil
 
-		original := cast(proc "c" (self: ^NS.Object, cmd: objc.SEL, range: NS.Range) -> ^NS.Object)ext.styled
+		original := cast(proc "c" (
+			self: ^NS.Object,
+			cmd: objc.SEL,
+			range: NS.Range,
+		) -> ^NS.Object)ext.styled
 		return original(self, cmd, range)
 	}
 	attributed_class := (^NS.Object)(objc.objc_lookUpClass("NSMutableAttributedString"))
@@ -415,7 +427,11 @@ styled_string :: proc "c" (self: ^NS.Object, cmd: objc.SEL, range: NS.Range) -> 
 			italic_suffix = "Italic"
 		}
 		name := fmt.tprintf("System-%v%s", weight, italic_suffix)
-		keys := []^NS.Object{nsstring("AXFontName"), nsstring("AXFontFamily"), nsstring("AXFontSize")}
+		keys := []^NS.Object {
+			nsstring("AXFontName"),
+			nsstring("AXFontFamily"),
+			nsstring("AXFontSize"),
+		}
 		values := []^NS.Object {
 			nsstring(name),
 			nsstring("System"),
@@ -530,7 +546,11 @@ a11y_post_selection :: proc(win: ^Window, note: Selection_Note) {
 		(^^NS.Copying)(raw_data(keys)),
 		NS.UInteger(len(keys)),
 	)
-	NSAccessibilityPostNotificationWithUserInfo(element, nsstring("AXSelectedTextChanged"), (^NS.Object)(info))
+	NSAccessibilityPostNotificationWithUserInfo(
+		element,
+		nsstring("AXSelectedTextChanged"),
+		(^NS.Object)(info),
+	)
 }
 
 @(private = "file")
@@ -565,7 +585,11 @@ selector_allowed :: proc "c" (self: ^NS.Object, cmd: objc.SEL, selector: objc.SE
 	}
 	if ext.allowed == nil do return true
 
-	original := cast(proc "c" (self: ^NS.Object, cmd: objc.SEL, selector: objc.SEL) -> bool)ext.allowed
+	original := cast(proc "c" (
+		self: ^NS.Object,
+		cmd: objc.SEL,
+		selector: objc.SEL,
+	) -> bool)ext.allowed
 	return original(self, cmd, selector)
 }
 
@@ -645,8 +669,16 @@ a11y_extend :: proc() -> bool {
 		rawptr(frame_for_range),
 		"{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}",
 	)
-	ext.visible = install("accessibilityVisibleCharacterRange", rawptr(visible_range), "{_NSRange=QQ}@:")
-	ext.styled = install("accessibilityAttributedStringForRange:", rawptr(styled_string), "@@:{_NSRange=QQ}")
+	ext.visible = install(
+		"accessibilityVisibleCharacterRange",
+		rawptr(visible_range),
+		"{_NSRange=QQ}@:",
+	)
+	ext.styled = install(
+		"accessibilityAttributedStringForRange:",
+		rawptr(styled_string),
+		"@@:{_NSRange=QQ}",
+	)
 	ext.custom = install("accessibilityCustomActions", rawptr(custom_actions), "@@:")
 	for action_idx in 0 ..< MAX_CUSTOM_ACTIONS {
 		action_name := fmt.tprintf("duiCustomAction%d", action_idx)

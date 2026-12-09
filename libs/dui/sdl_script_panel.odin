@@ -70,7 +70,10 @@ attr_text :: proc(element: ^NS.Object, name: string) -> string {
 @(private = "file")
 settable :: proc(element: ^NS.Object, name: string) -> bool {
 	is_settable: b8
-	return AXUIElementIsAttributeSettable(element, nsstr(name), &is_settable) == 0 && bool(is_settable)
+	return(
+		AXUIElementIsAttributeSettable(element, nsstr(name), &is_settable) == 0 &&
+		bool(is_settable) \
+	)
 }
 
 // The elements from root down to the first one named name, by identifier, title or value.

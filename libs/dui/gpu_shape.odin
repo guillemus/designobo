@@ -144,7 +144,12 @@ shape_key :: proc(text: string, runs: []Shape_Run, options: Shape_Options) -> u6
 }
 
 // Shapes one paragraph. `runs` cover `text` from byte 0 to its end without gaps.
-shape_paragraph :: proc(renderer: ^Renderer, text: string, runs: []Shape_Run, options: Shape_Options) -> Shaped_Text {
+shape_paragraph :: proc(
+	renderer: ^Renderer,
+	text: string,
+	runs: []Shape_Run,
+	options: Shape_Options,
+) -> Shaped_Text {
 	shaper := &renderer.shaper
 	key := shape_key(text, runs, options)
 	if cached, ok := shaper.cache[key]; ok do return cached
@@ -175,7 +180,8 @@ shape_paragraph :: proc(renderer: ^Renderer, text: string, runs: []Shape_Run, op
 		if offset == 0 do continue
 
 		break_after := shaper.breaks[offset - 1]
-		if break_after == unibreak.LINEBREAK_ALLOWBREAK || break_after == unibreak.LINEBREAK_MUSTBREAK {
+		if break_after == unibreak.LINEBREAK_ALLOWBREAK ||
+		   break_after == unibreak.LINEBREAK_MUSTBREAK {
 			shaper.char_flags[offset] |= BF_SOFT
 		}
 	}
@@ -200,7 +206,9 @@ shape_paragraph :: proc(renderer: ^Renderer, text: string, runs: []Shape_Run, op
 	slice.zero(shaper.script[:text_len])
 	for sheenbidi.SBScriptLocatorMoveNext(shaper.scripts) {
 		agent := sheenbidi.SBScriptLocatorGetAgent(shaper.scripts)
-		run_script := harfbuzz.hb_script_from_iso15924_tag(sheenbidi.SBScriptGetUnicodeTag(agent.script))
+		run_script := harfbuzz.hb_script_from_iso15924_tag(
+			sheenbidi.SBScriptGetUnicodeTag(agent.script),
+		)
 		slice.fill(shaper.script[agent.offset:][:agent.length], run_script)
 	}
 
@@ -219,7 +227,10 @@ shape_paragraph :: proc(renderer: ^Renderer, text: string, runs: []Shape_Run, op
 		if int(run.features) >= len(shaper.feature_sets) do continue
 
 		for feature in shaper.feature_sets[run.features] {
-			append(&shaper.features, harfbuzz.Hb_Feature{feature.tag, feature.value, u32(run.from), u32(run.to)})
+			append(
+				&shaper.features,
+				harfbuzz.Hb_Feature{feature.tag, feature.value, u32(run.from), u32(run.to)},
+			)
 		}
 	}
 
@@ -269,7 +280,12 @@ bidi_levels :: proc(
 	}
 
 	for offset := 0; offset < text_len; {
-		paragraph := sheenbidi.SBAlgorithmCreateParagraph(algorithm, uint(offset), uint(text_len - offset), base_level)
+		paragraph := sheenbidi.SBAlgorithmCreateParagraph(
+			algorithm,
+			uint(offset),
+			uint(text_len - offset),
+			base_level,
+		)
 		if paragraph == nil {
 			fallback_level := base_level
 			if base_level == sheenbidi.SB_LEVEL_DEFAULT_LTR do fallback_level = 0
@@ -437,7 +453,13 @@ shape_run :: proc(renderer: ^Renderer, text: string, from, to: int) {
 	if face != nil {
 		buffer := shaper.buffer
 		harfbuzz.hb_buffer_clear_contents(buffer)
-		harfbuzz.hb_buffer_add_utf8(buffer, raw_data(text), c.int(len(text)), c.uint(from), c.int(to - from))
+		harfbuzz.hb_buffer_add_utf8(
+			buffer,
+			raw_data(text),
+			c.int(len(text)),
+			c.uint(from),
+			c.int(to - from),
+		)
 		direction: c.int = harfbuzz.HB_DIRECTION_RTL if rtl else harfbuzz.HB_DIRECTION_LTR
 		harfbuzz.hb_buffer_set_direction(buffer, direction)
 		if shaper.script[from] != 0 do harfbuzz.hb_buffer_set_script(buffer, shaper.script[from])
@@ -446,7 +468,12 @@ shape_run :: proc(renderer: ^Renderer, text: string, from, to: int) {
 		if from == 0 do flags |= harfbuzz.HB_BUFFER_FLAG_BOT
 		if to == len(text) do flags |= harfbuzz.HB_BUFFER_FLAG_EOT
 		harfbuzz.hb_buffer_set_flags(buffer, flags)
-		harfbuzz.hb_shape(face.harfbuzz_font, buffer, raw_data(shaper.features), c.uint(len(shaper.features)))
+		harfbuzz.hb_shape(
+			face.harfbuzz_font,
+			buffer,
+			raw_data(shaper.features),
+			c.uint(len(shaper.features)),
+		)
 
 		glyph_count: c.uint
 		glyph_infos := harfbuzz.hb_buffer_get_glyph_infos(buffer, &glyph_count)

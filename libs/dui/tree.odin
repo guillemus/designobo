@@ -241,7 +241,12 @@ leaf :: proc(ui: ^UI, box: Box, loc := #caller_location) -> Result {
 	return interact(ui, id)
 }
 
-text :: proc(ui: ^UI, content: string, options: Text_Options = {}, loc := #caller_location) -> Result {
+text :: proc(
+	ui: ^UI,
+	content: string,
+	options: Text_Options = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	if !options.selectable && try_cull(ui, id, {width = options.width}) {
 		return {id = id}
@@ -304,7 +309,13 @@ text :: proc(ui: ^UI, content: string, options: Text_Options = {}, loc := #calle
 	return result
 }
 
-heading :: proc(ui: ^UI, content: string, size: f32 = 0, level := 1, loc := #caller_location) -> Result {
+heading :: proc(
+	ui: ^UI,
+	content: string,
+	size: f32 = 0,
+	level := 1,
+	loc := #caller_location,
+) -> Result {
 	style := ui.styles.heading
 	if size > 0 do style.size = size
 
@@ -409,7 +420,12 @@ custom_typed :: proc(
 	return custom_raw(ui, box, transmute(Draw_Proc)draw, data, loc)
 }
 
-custom_plain :: proc(ui: ^UI, box: Box, draw: proc(ui: ^UI, rect: Rect), loc := #caller_location) -> Result {
+custom_plain :: proc(
+	ui: ^UI,
+	box: Box,
+	draw: proc(ui: ^UI, rect: Rect),
+	loc := #caller_location,
+) -> Result {
 	return custom_raw(ui, box, draw_plain_tramp, rawptr(draw), loc)
 }
 
@@ -419,7 +435,13 @@ draw_plain_tramp :: proc(ui: ^UI, rect: Rect, data: rawptr) {
 	draw(ui, rect)
 }
 
-custom_raw :: proc(ui: ^UI, box: Box, draw: Draw_Proc, data: rawptr = nil, loc := #caller_location) -> Result {
+custom_raw :: proc(
+	ui: ^UI,
+	box: Box,
+	draw: Draw_Proc,
+	data: rawptr = nil,
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, box.key)
 	new_node_idx := add_node(ui, id, .Box, box)
 

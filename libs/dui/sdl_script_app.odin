@@ -372,7 +372,12 @@ transition: struct {
 @(private = "file")
 script_new_window :: proc(host: ^Sdl_Host, step: string) {
 	if new_window.step != host.script.at {
-		new_window = {host.script.at, len(host.windows), real_now(host) + 2, sdl.GetWindowID(key_host(host).window)}
+		new_window = {
+			host.script.at,
+			len(host.windows),
+			real_now(host) + 2,
+			sdl.GetWindowID(key_host(host).window),
+		}
 		host.want_windows += 1
 		rerun_step(host)
 		return
@@ -420,7 +425,11 @@ window_transition :: proc(host, target: ^Sdl_Host, action: string) {
 
 	if transition.sent == 0 {
 		if transition.lock < 0 {
-			transition.lock = posix.open("/tmp/dui-window-transition.lock", {.CREAT, .RDWR}, {.IRUSR, .IWUSR})
+			transition.lock = posix.open(
+				"/tmp/dui-window-transition.lock",
+				{.CREAT, .RDWR},
+				{.IRUSR, .IWUSR},
+			)
 		}
 		locked := transition.lock >= 0 && flock(i32(transition.lock), LOCK_EX | LOCK_NB) == 0
 		if !locked && real_now(host) < transition.until {
@@ -584,7 +593,11 @@ app_menu :: proc(host: ^Sdl_Host, arg: string) {
 			host,
 			false,
 			step,
-			fmt.tprintf("no menu %s in the window's menu bar or the native one (%s)", title, titles),
+			fmt.tprintf(
+				"no menu %s in the window's menu bar or the native one (%s)",
+				title,
+				titles,
+			),
 		)
 		return
 	}

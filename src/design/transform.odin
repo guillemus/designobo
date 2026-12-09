@@ -3,7 +3,8 @@ package design
 import "core:math"
 import "core:strings"
 
-// transform_decl reads transform, translate, rotate, scale and transform-origin.
+// transform_decl reads transform, translate, rotate, scale, transform-origin and the 3D
+// properties: perspective, perspective-origin, backface-visibility and transform-style.
 transform_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 	style := computer.style
 	value := keyword(decl)
@@ -18,48 +19,83 @@ transform_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 		style.transform = functions
 
 	case "translate":
-		if value == "none" {
-			style.translate = nil
-			return true
-		}
+		style.translate = nil
+		if value == "none" do return true
 
 		parts := split_top(value, ' ')
-		translate, ok := translate_fn(computer, parts[:], 3)
-		if !ok {
-			warn_unsupported(computer, decl, "use one or two lengths, such as 0 -2px or -50% -50%")
+		translate, depth, ok := translate_fn(computer, parts[:], 3)
+		if !ok || depth.percent {
+			warn_unsupported(
+				computer,
+				decl,
+				"use one to three lengths, such as 0 -2px or -50% -50%",
+			)
 			return false
 		}
-		style.translate = translate
+		if translate.x.value != 0 || translate.y.value != 0 {
+			append(&style.translate, translate)
+		}
+		if depth.value != 0 {
+			append(&style.translate, Transform_Fn{kind = .Translate_Z, x = depth})
+		}
 
 	case "rotate":
-		if value == "none" {
-			style.rotate = nil
-			return true
+		style.rotate = nil
+		if value == "none" do return true
+
+		// An angle, or an axis (x, y, z or three numbers) and then an angle.
+		words := strings.fields(value)
+		axis := [3]f64{0, 0, 1}
+		ok := true
+		switch len(words) {
+		case 1:
+		case 2:
+			switch words[0] {
+			case "x":
+				axis = {1, 0, 0}
+			case "y":
+				axis = {0, 1, 0}
+			case "z":
+			case:
+				ok = false
+			}
+		case 4:
+			for i in 0 ..< 3 {
+				if !ok do break
+				axis[i], ok = css_number(words[i])
+			}
+		case:
+			ok = false
 		}
 
-		rotation, ok := degrees(strings.trim_prefix(value, "z "))
+		rotation: f64
+		if ok do rotation, ok = degrees(words[len(words) - 1])
 		if !ok {
-			warn_unsupported(computer, decl, "use an angle around z, such as 45deg")
+			warn_unsupported(
+				computer,
+				decl,
+				"use an angle, such as 45deg, or an axis and an angle",
+			)
 			return false
 		}
-		style.rotate = Transform_Fn {
-			kind = .Rotate,
-			x = Length{value = rotation},
+		if function, kept := rotate_fn(axis, rotation); kept {
+			append(&style.rotate, function)
 		}
 
 	case "scale":
-		if value == "none" {
-			style.scale = nil
-			return true
-		}
+		style.scale = nil
+		if value == "none" do return true
 
 		parts := split_top(value, ' ')
-		scale, ok := scale_fn(parts[:], 3)
+		scale, depth, ok := scale_fn(parts[:], 3)
 		if !ok {
-			warn_unsupported(computer, decl, "use one or two positive numbers, such as 0.98")
+			warn_unsupported(computer, decl, "use one to three positive numbers, such as 0.98")
 			return false
 		}
-		style.scale = scale
+		append(&style.scale, scale)
+		if depth != 1 {
+			append(&style.scale, Transform_Fn{kind = .Scale_Z, x = Length{value = depth}})
+		}
 
 	case "transform-origin":
 		origin, ok := transform_origin(computer, value)
@@ -72,6 +108,57 @@ transform_decl :: proc(computer: ^Computer, decl: Decl) -> bool {
 			return false
 		}
 		style.origin = origin
+
+	case "perspective":
+		if value == "none" {
+			style.perspective = 0
+			return true
+		}
+
+		// Below 1px CSS draws as at 1px.
+		px, ok := lengths_px(computer.font, value)
+		if !ok || px < 0 {
+			warn_unsupported(computer, decl, "use a length, such as 800px")
+			return false
+		}
+		style.perspective = max(round2(px), 1)
+
+	case "perspective-origin":
+		origin, ok := transform_origin(computer, value)
+		if !ok {
+			warn_unsupported(
+				computer,
+				decl,
+				"use keywords, lengths or percentages, such as 50% 50%",
+			)
+			return false
+		}
+		style.perspective_origin = origin
+
+	case "backface-visibility":
+		switch value {
+		case "visible", "hidden":
+			style.backface_hidden = value == "hidden"
+		case:
+			warn_unsupported(computer, decl, "use visible or hidden")
+			return false
+		}
+
+	case "transform-style":
+		switch value {
+		case "flat":
+		case "preserve-3d":
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"children are flattened into the parent's plane",
+				"",
+			)
+		case:
+			warn_unsupported(computer, decl, "use flat")
+			return false
+		}
 	}
 
 	return true
@@ -105,13 +192,23 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 				arity = 3
 			}
 
-			function, ok = translate_fn(computer, values, arity)
+			depth: Length
+			function, depth, ok = translate_fn(computer, values, arity)
 			switch name {
 			case "translatey":
 				function.y = function.x
 				function.x = Length{}
 			case "translate3d":
-				ok = ok && len(values) == 3
+				ok = ok && len(values) == 3 && !depth.percent
+				if !ok do break
+
+				if function.x.value != 0 || function.y.value != 0 {
+					append(&functions, function)
+				}
+				if depth.value != 0 {
+					append(&functions, Transform_Fn{kind = .Translate_Z, x = depth})
+				}
+				continue
 			}
 
 		case "scale", "scalex", "scaley", "scale3d":
@@ -123,7 +220,8 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 				arity = 3
 			}
 
-			function, ok = scale_fn(values, arity)
+			depth: f64
+			function, depth, ok = scale_fn(values, arity)
 			switch name {
 			case "scalex":
 				function.y = Length {
@@ -136,34 +234,84 @@ transform_fns :: proc(computer: ^Computer, decl: Decl) -> ([dynamic]Transform_Fn
 				}
 			case "scale3d":
 				ok = ok && len(values) == 3
+				if !ok do break
+
+				append(&functions, function)
+				if depth != 1 {
+					append(&functions, Transform_Fn{kind = .Scale_Z, x = Length{value = depth}})
+				}
+				continue
 			}
 
-		case "rotate", "rotatez":
-			function.kind = .Rotate
-			ok = len(values) == 1
-			if ok {
-				function.x.value, ok = degrees(values[0])
+		case "scalez":
+			function, _, ok = scale_fn(values, 1)
+			if ok && function.x.value == 1 do continue
+
+			function.kind = .Scale_Z
+			function.y = {}
+
+		case "translatez":
+			length, length_ok := translate_length(computer, strings.trim_space(args))
+			ok = length_ok && !length.percent && len(values) == 1
+			if ok && length.value == 0 do continue
+
+			function = Transform_Fn {
+				kind = .Translate_Z,
+				x    = length,
 			}
+
+		case "rotate", "rotatez", "rotatex", "rotatey", "rotate3d":
+			axis := [3]f64{0, 0, 1}
+			switch name {
+			case "rotatex":
+				axis = {1, 0, 0}
+			case "rotatey":
+				axis = {0, 1, 0}
+			}
+
+			angle_at := 0
+			if name == "rotate3d" {
+				ok = len(values) == 4
+				for i in 0 ..< 3 {
+					if !ok do break
+					axis[i], ok = css_number(strings.trim_space(values[i]))
+				}
+				angle_at = 3
+			} else {
+				ok = len(values) == 1
+			}
+
+			rotation: f64
+			if ok do rotation, ok = degrees(values[angle_at])
+			if !ok do break
+
+			kept: bool
+			function, kept = rotate_fn(axis, rotation)
+			if !kept do continue
 
 		case "skew", "skewx", "skewy":
 			function, ok = skew_fn(values, name)
 
-		case "translatez", "scalez":
-			continue
+		case "perspective":
+			if strings.trim_space(args) == "none" do continue
+
+			// Below 1px CSS draws as at 1px.
+			px, px_ok := lengths_px(computer.font, strings.trim_space(args))
+			ok = px_ok && len(values) == 1 && px >= 0
+			function = Transform_Fn {
+				kind = .Perspective,
+				x = Length{value = max(round2(px), 1)},
+			}
 
 		case:
 			if identity_fn(values) do continue
 
-			problem := strings.concatenate({name, "() is not supported"})
-			if strings.has_prefix(name, "rotate") || name == "perspective" {
-				problem = "3D transforms are not supported"
-			}
 			warn(
 				computer.scope,
 				decl.prop,
 				part,
-				problem,
-				"use translate(), rotate(), scale() and skew()",
+				strings.concatenate({name, "() is not supported"}),
+				"use translate(), rotate(), scale(), skew(), their 3D forms and perspective()",
 			)
 			continue
 		}
@@ -199,29 +347,35 @@ identity_fn :: proc(args: []string) -> bool {
 	return len(args) > 0
 }
 
-// translate_fn reads up to arity lengths, x then y; a third (z) has no 2D effect.
-translate_fn :: proc(computer: ^Computer, values: []string, arity: int) -> (Transform_Fn, bool) {
+// translate_fn reads up to arity lengths, x then y, and the third as depth (z).
+translate_fn :: proc(
+	computer: ^Computer,
+	values: []string,
+	arity: int,
+) -> (
+	translate: Transform_Fn,
+	depth: Length,
+	ok: bool,
+) {
 	if len(values) == 0 || len(values) > arity {
-		return {}, false
+		return {}, {}, false
 	}
 
-	translate := Transform_Fn {
-		kind = .Translate,
-	}
+	translate.kind = .Translate
+	for value, i in values {
+		length := translate_length(computer, value) or_return
 
-	axis_count := min(len(values), 2)
-	for value, i in values[:axis_count] {
-		length, ok := translate_length(computer, value)
-		if !ok do return {}, false
-
-		if i == 0 {
+		switch i {
+		case 0:
 			translate.x = length
-		} else {
+		case 1:
 			translate.y = length
+		case 2:
+			depth = length
 		}
 	}
 
-	return translate, true
+	return translate, depth, true
 }
 
 translate_length :: proc(computer: ^Computer, value: string) -> (Length, bool) {
@@ -233,35 +387,63 @@ translate_length :: proc(computer: ^Computer, value: string) -> (Length, bool) {
 	return Length{value = px}, ok
 }
 
-// scale_fn reads up to arity factors, numbers or percentages; one scales both axes. Negative
-// factors (mirroring) are not supported.
-scale_fn :: proc(values: []string, arity: int) -> (Transform_Fn, bool) {
+// scale_fn reads up to arity factors, numbers or percentages, x, y and then depth (z); one
+// scales both axes. Negative factors (mirroring) are not supported.
+scale_fn :: proc(values: []string, arity: int) -> (scale: Transform_Fn, depth: f64, ok: bool) {
 	MAX_SCALE_FACTOR :: 1000
 
 	if len(values) == 0 || len(values) > arity {
-		return {}, false
+		return {}, 1, false
 	}
 
-	factors: [2]f64
-
-	axis_count := min(len(values), 2)
-	for value, i in values[:axis_count] {
-		factor, ok := css_number(value)
+	factors := [3]f64{1, 1, 1}
+	for value, i in values {
+		factor, is_number := css_number(value)
 		if percent, has_percent := is_percent(value); has_percent {
 			factor = percent / 100
-			ok = true
+			is_number = true
 		}
 
 		out_of_range := factor < 0 || factor > MAX_SCALE_FACTOR
-		if !ok || out_of_range do return {}, false
+		if !is_number || out_of_range do return {}, 1, false
 
 		factors[i] = round4(factor)
 	}
 
 	if len(values) == 1 do factors[1] = factors[0]
 
-	scale := Transform_Fn{.Scale, Length{value = factors[0]}, Length{value = factors[1]}}
-	return scale, true
+	scale = Transform_Fn {
+		kind = .Scale,
+		x = Length{value = factors[0]},
+		y = Length{value = factors[1]},
+	}
+	return scale, factors[2], true
+}
+
+// rotate_fn is a turn by angle degrees about axis; false for none. The axes x, y and z have their
+// own kinds.
+rotate_fn :: proc(axis: [3]f64, angle: f64) -> (Transform_Fn, bool) {
+	length := math.sqrt(axis.x * axis.x + axis.y * axis.y + axis.z * axis.z)
+	if length < 1e-9 || angle == 0 do return {}, false
+
+	unit := axis / length
+	switch {
+	case unit.x == 0 && unit.y == 0:
+		return Transform_Fn{kind = .Rotate, x = Length{value = math.sign(unit.z) * angle}}, true
+	case unit.y == 0 && unit.z == 0:
+		return Transform_Fn{kind = .Rotate_X, x = Length{value = math.sign(unit.x) * angle}}, true
+	case unit.x == 0 && unit.z == 0:
+		return Transform_Fn{kind = .Rotate_Y, x = Length{value = math.sign(unit.y) * angle}}, true
+	}
+
+	rotation := Transform_Fn {
+		kind = .Rotate_3D,
+		x = Length{value = round4(unit.x)},
+		y = Length{value = round4(unit.y)},
+		z = round4(unit.z),
+		angle = angle,
+	}
+	return rotation, true
 }
 
 // degrees reads a transform angle.
@@ -300,7 +482,11 @@ skew_fn :: proc(values: []string, name: string) -> (Transform_Fn, bool) {
 		skew_degrees[0] = 0
 	}
 
-	skew := Transform_Fn{.Skew, Length{value = skew_degrees[0]}, Length{value = skew_degrees[1]}}
+	skew := Transform_Fn {
+		kind = .Skew,
+		x = Length{value = skew_degrees[0]},
+		y = Length{value = skew_degrees[1]},
+	}
 	return skew, true
 }
 
@@ -358,11 +544,9 @@ transform_origin :: proc(computer: ^Computer, value: string) -> (Origin, bool) {
 // apply before transform, in that order, as in CSS.
 style_transforms :: proc(style: ^Style) -> [dynamic]Transform_Fn {
 	functions: [dynamic]Transform_Fn
-	for prop in ([]Maybe(Transform_Fn){style.translate, style.rotate, style.scale}) {
-		if function, ok := prop.?; ok {
-			append(&functions, function)
-		}
-	}
+	append(&functions, ..style.translate[:])
+	append(&functions, ..style.rotate[:])
+	append(&functions, ..style.scale[:])
 
 	append(&functions, ..style.transform[:])
 
@@ -407,6 +591,31 @@ transform_css :: proc(functions: []Transform_Fn) -> string {
 				y_skew := factor_css(function.y.value)
 				parts[i] = strings.concatenate({"skew(", x_skew, "deg, ", y_skew, "deg)"})
 			}
+
+		case .Perspective:
+			parts[i] = strings.concatenate({"perspective(", length_css(function.x), ")"})
+
+		case .Rotate_X:
+			parts[i] = strings.concatenate({"rotateX(", factor_css(function.x.value), "deg)"})
+
+		case .Rotate_Y:
+			parts[i] = strings.concatenate({"rotateY(", factor_css(function.x.value), "deg)"})
+
+		case .Translate_Z:
+			parts[i] = strings.concatenate({"translateZ(", length_css(function.x), ")"})
+
+		case .Scale_Z:
+			parts[i] = strings.concatenate({"scaleZ(", factor_css(function.x.value), ")"})
+
+		case .Rotate_3D:
+			axis := []string {
+				factor_css(function.x.value),
+				factor_css(function.y.value),
+				factor_css(function.z),
+			}
+			parts[i] = strings.concatenate(
+				{"rotate3d(", strings.join(axis, ", "), ", ", factor_css(function.angle), "deg)"},
+			)
 		}
 	}
 

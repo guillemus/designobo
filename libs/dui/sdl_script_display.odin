@@ -56,7 +56,12 @@ script_display :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 	case "expect-scale":
 		want, _ := strconv.parse_f32(arg)
 		got := fmt.tprintf("gpu %g, ui %g", host.win.gpu.density, host.ui.density)
-		report(host, abs(host.win.gpu.density - want) < 0.01 && abs(host.ui.density - want) < 0.01, step, got)
+		report(
+			host,
+			abs(host.win.gpu.density - want) < 0.01 && abs(host.ui.density - want) < 0.01,
+			step,
+			got,
+		)
 	case "expect-layer":
 		expect_layer(host, arg, step)
 	case "expect-hue":
@@ -96,7 +101,12 @@ script_display :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 	case "expect-paint":
 		ms, _ := strconv.parse_f64(arg)
 		ago := (now(host) - host.paint_at) * 1000
-		report(host, host.paints > 0 && ago <= ms, step, fmt.tprintf("last paint %.0f ms ago", ago))
+		report(
+			host,
+			host.paints > 0 && ago <= ms,
+			step,
+			fmt.tprintf("last paint %.0f ms ago", ago),
+		)
 	case "textures-mark":
 		display_script.textures[strings.clone(arg)] = live_textures(&host.win.gpu)
 	case "expect-textures":
@@ -253,7 +263,13 @@ on_off :: proc(value, on, off: string) -> (bool, string) {
 
 // Sets one simulated OS setting; returns a problem with the value, or known = false.
 @(private = "file")
-set_setting :: proc(system: ^System_Settings, name, value: string) -> (problem: string, known: bool) {
+set_setting :: proc(
+	system: ^System_Settings,
+	name, value: string,
+) -> (
+	problem: string,
+	known: bool,
+) {
 	known = true
 	switch name {
 	case "accent", "highlight":
@@ -494,7 +510,12 @@ expect_layer :: proc(host: ^Sdl_Host, arg, step: string) {
 		target = renderer.textures[renderer.main.texture]
 	}
 	ok := target.texture != nil && target.w == u32(width) && target.h == u32(height)
-	report(host, ok, step, fmt.tprintf("drawable %dx%d, window %dx%d px", target.w, target.h, width, height))
+	report(
+		host,
+		ok,
+		step,
+		fmt.tprintf("drawable %dx%d, window %dx%d px", target.w, target.h, width, height),
+	)
 }
 
 @(private = "file")
@@ -534,7 +555,9 @@ capture_frame :: proc(host: ^Sdl_Host) -> (Capture, bool) {
 			rest := 255 - u32(pixels[pixel_idx + 3])
 			for channel in 0 ..< 3 {
 				behind := (u32(backdrop[channel]) * rest + 127) / 255
-				pixels[pixel_idx + channel] = u8(min(255, u32(pixels[pixel_idx + channel]) + behind))
+				pixels[pixel_idx + channel] = u8(
+					min(255, u32(pixels[pixel_idx + channel]) + behind),
+				)
 			}
 		}
 	}
@@ -560,7 +583,11 @@ px_box :: proc(capture: Capture, rect: Rect) -> Px_Box {
 @(private = "file")
 px_at :: proc(capture: Capture, x, y: int) -> RGB {
 	pixel_idx := (y * capture.w + x) * 4
-	return {capture.pixels[pixel_idx], capture.pixels[pixel_idx + 1], capture.pixels[pixel_idx + 2]}
+	return {
+		capture.pixels[pixel_idx],
+		capture.pixels[pixel_idx + 1],
+		capture.pixels[pixel_idx + 2],
+	}
 }
 
 @(private = "file")
@@ -578,7 +605,11 @@ channel_linear :: proc(v: u8) -> f64 {
 
 @(private = "file")
 luminance :: proc(c: RGB) -> f64 {
-	return 0.2126 * channel_linear(c.r) + 0.7152 * channel_linear(c.g) + 0.0722 * channel_linear(c.b)
+	return(
+		0.2126 * channel_linear(c.r) +
+		0.7152 * channel_linear(c.g) +
+		0.0722 * channel_linear(c.b) \
+	)
 }
 
 @(private = "file")
@@ -687,7 +718,12 @@ contains :: proc(outer, inner: Rect, slack: f32 = 0.5) -> bool {
 
 @(private = "file")
 has_point :: proc(rect: Rect, point: Vec2) -> bool {
-	return point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h
+	return(
+		point.x >= rect.x &&
+		point.x <= rect.x + rect.w &&
+		point.y >= rect.y &&
+		point.y <= rect.y + rect.h \
+	)
 }
 
 @(private = "file")
@@ -789,20 +825,42 @@ text_spans :: proc(host: ^Sdl_Host) -> [dynamic]Text_Span {
 			rect := Rect{command.rect.x, command.rect.y, shaped.width, height}
 			append(
 				&spans,
-				Text_Span{rect, intersect(rect, clip), command.color, opacity, command.text, command.font, false},
+				Text_Span {
+					rect,
+					intersect(rect, clip),
+					command.color,
+					opacity,
+					command.text,
+					command.font,
+					false,
+				},
 			)
 		case .Line:
 			half := command.width / 2
 			low := Vec2{min(command.a.x, command.b.x), min(command.a.y, command.b.y)} - half
 			high := Vec2{max(command.a.x, command.b.x), max(command.a.y, command.b.y)} + half
 			rect := Rect{low.x, low.y, high.x - low.x, high.y - low.y}
-			append(&spans, Text_Span{rect, intersect(rect, clip), command.color, opacity, "", 0, true})
+			append(
+				&spans,
+				Text_Span{rect, intersect(rect, clip), command.color, opacity, "", 0, true},
+			)
 		case .Rect:
 			color := command.border
 			if command.color.a > 0 do color = command.color
 			if color.a == 0 do continue
 
-			append(&spans, Text_Span{command.rect, intersect(command.rect, clip), color, opacity, "", 0, true})
+			append(
+				&spans,
+				Text_Span {
+					command.rect,
+					intersect(command.rect, clip),
+					color,
+					opacity,
+					"",
+					0,
+					true,
+				},
+			)
 		case .Svg:
 			if command.color.a == 0 do continue
 
@@ -887,7 +945,14 @@ icon_contrast :: proc(capture: Capture, icon: Text_Span) -> (ratio: f64, fg, bg:
 // How far the node stands out from what surrounds it: the best contrast between a colour covering
 // part of it and the colour just outside it. Text boxes are left out of the node's colours.
 @(private = "file")
-boundary_contrast :: proc(capture: Capture, rect: Rect, spans: []Text_Span) -> (ratio: f64, inside, outside: RGB) {
+boundary_contrast :: proc(
+	capture: Capture,
+	rect: Rect,
+	spans: []Text_Span,
+) -> (
+	ratio: f64,
+	inside, outside: RGB,
+) {
 	ring := new(Hist, context.temp_allocator)
 	hist_box(ring, capture, px_box(capture, grow(rect, 4)), px_box(capture, grow(rect, 1)))
 
@@ -950,7 +1015,9 @@ text_role :: proc(role: Role) -> bool {
 @(private = "file")
 node_faded :: proc(host: ^Sdl_Host, id: Id) -> bool {
 	alpha: f32 = 1
-	for node_idx := ui_node_index(host, id); node_idx >= 0; node_idx = host.ui.nodes[node_idx].parent {
+	for node_idx := ui_node_index(host, id);
+	    node_idx >= 0;
+	    node_idx = host.ui.nodes[node_idx].parent {
 		opacity := host.ui.nodes[node_idx].box.opacity
 		if opacity > 0 && opacity < 1 do alpha *= opacity
 	}
@@ -1013,7 +1080,8 @@ node_contrast :: proc(
 	for span in inside {
 		if !span.icon {
 			append(&texts, span)
-		} else if span.rect.w * span.rect.h > rect.w * rect.h * ICON_MAX_SHARE || !contains(rect, span.rect) {
+		} else if span.rect.w * span.rect.h > rect.w * rect.h * ICON_MAX_SHARE ||
+		   !contains(rect, span.rect) {
 			continue
 		} else if !has_icon {
 			icon = span
@@ -1113,7 +1181,10 @@ expect_contrast :: proc(host: ^Sdl_Host, arg, step: string) {
 			if span_ratio < want {
 				append(
 					&misses,
-					Contrast_Miss{fmt.tprintf("%q %s on %s", short(span.text), hex(fg), hex(bg)), span_ratio},
+					Contrast_Miss {
+						fmt.tprintf("%q %s on %s", short(span.text), hex(fg), hex(bg)),
+						span_ratio,
+					},
 				)
 			}
 		}
@@ -1131,7 +1202,10 @@ expect_contrast :: proc(host: ^Sdl_Host, arg, step: string) {
 				if span_ratio < want {
 					append(
 						&misses,
-						Contrast_Miss{fmt.tprintf("%q %s on %s", short(span.text), hex(fg), hex(bg)), span_ratio},
+						Contrast_Miss {
+							fmt.tprintf("%q %s on %s", short(span.text), hex(fg), hex(bg)),
+							span_ratio,
+						},
 					)
 				}
 			}
@@ -1274,16 +1348,23 @@ expect_hue :: proc(host: ^Sdl_Host, arg, step: string) {
 
 		weighted := 0.0
 		for offset in -1 ..= 1 {
-			weighted += f64(bins[(best_bin + offset + 36) % 36]) * f64(best_bin * 10 + 5 + offset * 10)
+			weighted +=
+				f64(bins[(best_bin + offset + 36) % 36]) * f64(best_bin * 10 + 5 + offset * 10)
 		}
 
 		hue := math.mod(weighted / f64(max(best_count, 1)) + 360, 360)
-		got = fmt.tprintf("%s (hue %.0f, %d%% saturated)", hue_name(hue), hue, saturated * 100 / max(total, 1))
+		got = fmt.tprintf(
+			"%s (hue %.0f, %d%% saturated)",
+			hue_name(hue),
+			hue,
+			saturated * 100 / max(total, 1),
+		)
 	}
 
 	report(
 		host,
-		strings.has_prefix(got, parts[1]) && (len(got) == len(parts[1]) || got[len(parts[1])] == ' '),
+		strings.has_prefix(got, parts[1]) &&
+		(len(got) == len(parts[1]) || got[len(parts[1])] == ' '),
 		step,
 		got,
 	)
@@ -1455,7 +1536,8 @@ expect_focus_ring :: proc(host: ^Sdl_Host, arg, step: string) {
 		case .Rect:
 			if command.border.a == 0 || command.border_width <= 0 do continue
 
-			if !contains(command.rect, focused.rect) || !contains(grow(focused.rect, 12), command.rect) {
+			if !contains(command.rect, focused.rect) ||
+			   !contains(grow(focused.rect, 12), command.rect) {
 				continue
 			}
 
@@ -1464,7 +1546,8 @@ expect_focus_ring :: proc(host: ^Sdl_Host, arg, step: string) {
 			spread := (command.rect.w - command.uv.w) / 2
 			if command.color.a == 0 || command.width > 0.5 || spread <= 0 do continue
 
-			if !contains(command.rect, focused.rect) || !contains(grow(focused.rect, 12), command.rect) {
+			if !contains(command.rect, focused.rect) ||
+			   !contains(grow(focused.rect, 12), command.rect) {
 				continue
 			}
 
@@ -1473,7 +1556,12 @@ expect_focus_ring :: proc(host: ^Sdl_Host, arg, step: string) {
 	}
 
 	if len(rings) == 0 {
-		report(host, false, step, fmt.tprintf("no ring drawn around %s %q", role_name(focused), focused.label))
+		report(
+			host,
+			false,
+			step,
+			fmt.tprintf("no ring drawn around %s %q", role_name(focused), focused.label),
+		)
 		return
 	}
 
@@ -1487,7 +1575,12 @@ expect_focus_ring :: proc(host: ^Sdl_Host, arg, step: string) {
 	passed := false
 	for ring, ring_idx in rings {
 		around := new(Hist, context.temp_allocator)
-		hist_box(around, capture, px_box(capture, grow(ring.rect, 4)), px_box(capture, grow(ring.rect, 1)))
+		hist_box(
+			around,
+			capture,
+			px_box(capture, grow(ring.rect, 4)),
+			px_box(capture, grow(ring.rect, 1)),
+		)
 		background, _ := hist_mode(around)
 		color := blend(ring.color, ring.alpha, background)
 

@@ -145,6 +145,7 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 		fields[7] += cap(frame.shadows) * size_of(Shadow)
 		fields[8] += cap(frame.transforms) * size_of(Transform_Fn)
 		fields[9] += (cap(frame.paint) + cap(frame.paint_pos)) * size_of(u32)
+		fields[9] += cap(frame.warps) * size_of(Warp)
 		fields[10] += cap(frame.tracks) * size_of(Track) + cap(frame.grid) * size_of(f32)
 		fields[11] += len(frame.nodes) * size_of(Node)
 		fields[12] += len(frame.glyphs) * size_of(Glyph)

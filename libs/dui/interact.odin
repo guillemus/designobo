@@ -108,7 +108,11 @@ interact_keys :: proc(ui: ^UI, id: Id, keys: Press_Keys) -> Result {
 		result.pressed = ui.pointer.down[.Left] && over
 
 		no_drag := !ui.drag.active && !ui.drag.cancelled
-		if ui.pointer.released[.Left] && over && no_drag && !ui.pointer.cancelled && !ui.pointer.long_fired {
+		if ui.pointer.released[.Left] &&
+		   over &&
+		   no_drag &&
+		   !ui.pointer.cancelled &&
+		   !ui.pointer.long_fired {
 			result.clicked = true
 			result.double_clicked = ui.pointer.clicks == 2
 		}
@@ -124,7 +128,11 @@ interact_keys :: proc(ui: ^UI, id: Id, keys: Press_Keys) -> Result {
 		ui.a11y_press = 0
 
 		no_focus := previous.flags & {.No_Tab, .No_Click_Focus} == {.No_Tab, .No_Click_Focus}
-		can_focus := has_previous && .Focusable in previous.flags && .Disabled not_in previous.flags && !no_focus
+		can_focus :=
+			has_previous &&
+			.Focusable in previous.flags &&
+			.Disabled not_in previous.flags &&
+			!no_focus
 		if can_focus && ui.focus != id && !ui.a11y_press_quiet {
 			set_focus(ui, id, true)
 			result.focused = true
@@ -222,7 +230,12 @@ compute_chain :: proc(ui: ^UI) {
 			}
 
 			grow := Vec2{max(0, MIN_TARGET - hit.rect.w) / 2, max(0, MIN_TARGET - hit.rect.h) / 2}
-			reach := Rect{hit.rect.x - grow.x, hit.rect.y - grow.y, hit.rect.w + grow.x * 2, hit.rect.h + grow.y * 2}
+			reach := Rect {
+				hit.rect.x - grow.x,
+				hit.rect.y - grow.y,
+				hit.rect.w + grow.x * 2,
+				hit.rect.h + grow.y * 2,
+			}
 			if rect_contains(reach, at) {
 				exact = hit_idx
 				break
@@ -318,7 +331,8 @@ process_pointer :: proc(ui: ^UI) {
 		for id in hit_chain(ui) {
 			if .Scroll_Y not_in prev_get(ui, id).flags do continue
 
-			if click_target == sub_id(id, SCROLLBAR_TAG) || click_target == sub_id(id, SCROLLBAR_TAG + 0x100) {
+			if click_target == sub_id(id, SCROLLBAR_TAG) ||
+			   click_target == sub_id(id, SCROLLBAR_TAG + 0x100) {
 				focus_target = 0
 				keep_focus = true
 			}
@@ -341,7 +355,9 @@ process_pointer :: proc(ui: ^UI) {
 		for id in hit_chain(ui) {
 			flags := prev_get(ui, id).flags
 			if .Scroll_Y in flags {
-				on_bar = click_target == sub_id(id, SCROLLBAR_TAG) || click_target == sub_id(id, SCROLLBAR_TAG + 0x100)
+				on_bar =
+					click_target == sub_id(id, SCROLLBAR_TAG) ||
+					click_target == sub_id(id, SCROLLBAR_TAG + 0x100)
 				if !on_control || on_bar do ui.scroll_click = id
 				break
 			}
@@ -353,7 +369,10 @@ process_pointer :: proc(ui: ^UI) {
 		ui.tab_start = tab_start
 		if focus_target != 0 {
 			set_focus(ui, focus_target, false)
-		} else if ui.focus != 0 && !keep_focus && !pointer_over(ui, ui.focus) && !chain_has(ui, .No_Blur) {
+		} else if ui.focus != 0 &&
+		   !keep_focus &&
+		   !pointer_over(ui, ui.focus) &&
+		   !chain_has(ui, .No_Blur) {
 			set_focus(ui, 0, false)
 		}
 
@@ -409,7 +428,9 @@ default_frame_end :: proc(ui: ^UI) {
 
 	if ui.submit_from != 0 {
 		ui.submit_next = ui.submit_from
-	} else if ui.focus != 0 && .Clickable not_in prev_get(ui, ui.focus).flags && key_pressed(ui, .Enter) {
+	} else if ui.focus != 0 &&
+	   .Clickable not_in prev_get(ui, ui.focus).flags &&
+	   key_pressed(ui, .Enter) {
 		ui.submit_next = ui.focus
 	}
 	if ui.submit_next != 0 do ui.dirty = true

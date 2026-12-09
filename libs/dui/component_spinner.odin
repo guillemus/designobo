@@ -42,7 +42,13 @@ spinner :: proc(ui: ^UI, options: Spinner = {}, loc := #caller_location) -> Resu
 			if behind < 0 do behind += 1
 			faded := paint.color
 			faded.a = u8(f32(paint.color.a) * (1 - behind * 0.8))
-			draw_line(ui, center + direction * radius * 0.5, center + direction * radius, radius * 0.2, faded)
+			draw_line(
+				ui,
+				center + direction * radius * 0.5,
+				center + direction * radius,
+				radius * 0.2,
+				faded,
+			)
 		}
 	}
 

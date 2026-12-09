@@ -64,7 +64,12 @@ script_layout :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 		if !ok do return true
 
 		b_bottom := b.y + b.h
-		report(host, a.y >= b_bottom - 0.5, step, fmt.tprintf("top %.1f, bottom of b %.1f", a.y, b_bottom))
+		report(
+			host,
+			a.y >= b_bottom - 0.5,
+			step,
+			fmt.tprintf("top %.1f, bottom of b %.1f", a.y, b_bottom),
+		)
 	case "expect-near":
 		check_near(host, step, parts)
 	case "expect-at":
@@ -124,7 +129,9 @@ layout_find_index :: proc(host: ^Sdl_Host, spec: string) -> int {
 			if need_drawn && (node.rect.w <= 0 || node.rect.h <= 0) {
 				continue
 			}
-			if want_role != "" && role_name(node) != want_role && role_name(node.role) != want_role {
+			if want_role != "" &&
+			   role_name(node) != want_role &&
+			   role_name(node.role) != want_role {
 				continue
 			}
 
@@ -488,8 +495,10 @@ check_pos :: proc(host: ^Sdl_Host, step: string, parts: []string) {
 	case "near":
 		pass = rect_gap(subject, anchor) <= NEAR_PX
 	case "inside":
-		inside_x := subject.x >= anchor.x - 0.5 && subject.x + subject.w <= anchor.x + anchor.w + 0.5
-		inside_y := subject.y >= anchor.y - 0.5 && subject.y + subject.h <= anchor.y + anchor.h + 0.5
+		inside_x :=
+			subject.x >= anchor.x - 0.5 && subject.x + subject.w <= anchor.x + anchor.w + 0.5
+		inside_y :=
+			subject.y >= anchor.y - 0.5 && subject.y + subject.h <= anchor.y + anchor.h + 0.5
 		pass = inside_x && inside_y
 	case "same-width":
 		pass = abs(subject.w - anchor.w) <= 1
@@ -555,7 +564,12 @@ check_clear :: proc(host: ^Sdl_Host, step: string, parts: []string) {
 	}
 
 	overlap := rect_intersect(a.rect, b.rect)
-	report(host, !overlaps(a.rect, b.rect), step, fmt.tprintf("overlap %.1fx%.1f", overlap.w, overlap.h))
+	report(
+		host,
+		!overlaps(a.rect, b.rect),
+		step,
+		fmt.tprintf("overlap %.1fx%.1f", overlap.w, overlap.h),
+	)
 }
 
 check_near :: proc(host: ^Sdl_Host, step: string, parts: []string) {

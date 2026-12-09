@@ -127,7 +127,12 @@ emoji_glyph :: proc(
 	return entry, true, false
 }
 
-push_emoji :: proc(renderer: ^Renderer, entry: Glyph_Entry, em, pen_x, baseline: f32, color: Color) {
+push_emoji :: proc(
+	renderer: ^Renderer,
+	entry: Glyph_Entry,
+	em, pen_x, baseline: f32,
+	color: Color,
+) {
 	ratio := em / entry.size
 	x := math.round(pen_x)
 	y := math.round(baseline)

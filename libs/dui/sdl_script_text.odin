@@ -20,7 +20,11 @@ script_clip: Script_Clip
 script_text :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 	step := fmt.tprintf("%s %s", command, arg)
 	switch command {
-	case "expect-marked", "expect-caret-row", "expect-caret", "expect-anchor", "expect-placeholder":
+	case "expect-marked",
+	     "expect-caret-row",
+	     "expect-caret",
+	     "expect-anchor",
+	     "expect-placeholder":
 		parts := strings.split_n(arg, "|", 2, context.temp_allocator)
 		if len(parts) != 2 {
 			report(host, false, step, "bad step")
@@ -187,7 +191,15 @@ find_field :: proc(host: ^Sdl_Host, spec: string) -> (Field_View, bool) {
 // dx across, so a step can point at a character whatever the font. ^aN places it by the text after
 // N, which differs where a bidi run starts or ends.
 @(private)
-text_offset_point :: proc(host: ^Sdl_Host, label, arg: string, after: bool, spec: string) -> ([2]f32, bool) {
+text_offset_point :: proc(
+	host: ^Sdl_Host,
+	label, arg: string,
+	after: bool,
+	spec: string,
+) -> (
+	[2]f32,
+	bool,
+) {
 	offset_text, dx_text := arg, ""
 	if sign_idx := strings.index_any(arg, "+-"); sign_idx > 0 {
 		offset_text, dx_text = arg[:sign_idx], arg[sign_idx:]

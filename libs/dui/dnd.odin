@@ -149,7 +149,12 @@ Drag_Preview :: struct {
 }
 
 @(private)
-drag_preview_end :: proc(ui: ^UI, options: Drag_Preview, loc: runtime.Source_Code_Location, ok: bool) {
+drag_preview_end :: proc(
+	ui: ^UI,
+	options: Drag_Preview,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	leave(ui)
@@ -276,7 +281,8 @@ drag_handle_inside :: proc(ui: ^UI, id: Id) -> bool {
 	}
 
 	previous, ok := prev_get(ui, ui.active)
-	if !ok || previous.flags & {.Text_Input, .Selectable, .Hidden_A11y, .Scroll_X, .Scroll_Y} != {} {
+	if !ok ||
+	   previous.flags & {.Text_Input, .Selectable, .Hidden_A11y, .Scroll_X, .Scroll_Y} != {} {
 		return false
 	}
 
@@ -319,7 +325,13 @@ drag_over :: proc(ui: ^UI, id: Id, $T: typeid) -> bool {
 	if ok && .Disabled in previous.flags {
 		return false
 	}
-	return drag.active && drag.type == T && pointer_over(ui, id) && drag.source != id && !inner_target_took(ui, id)
+	return(
+		drag.active &&
+		drag.type == T &&
+		pointer_over(ui, id) &&
+		drag.source != id &&
+		!inner_target_took(ui, id) \
+	)
 }
 
 @(private)
@@ -350,7 +362,8 @@ drop_target :: proc(ui: ^UI, $T: typeid) -> (T, bool) {
 	id := ui.last_id
 	mark_drop_hit(ui, id)
 	drag := &ui.drag
-	last_node_valid := ui.last_node >= 0 && int(ui.last_node) < len(ui.nodes) && ui.nodes[ui.last_node].id == id
+	last_node_valid :=
+		ui.last_node >= 0 && int(ui.last_node) < len(ui.nodes) && ui.nodes[ui.last_node].id == id
 	if !drag.active || drag.type != T || id == 0 || drag.source == id {
 		return {}, false
 	}
@@ -577,14 +590,21 @@ reorder_end :: proc(
 @(private)
 reorder_in_group :: proc(state: ^Reorder_State, k, dragged: int) -> bool {
 	selection := state.options.selection
-	if selection == nil || len(selection.keys) < 2 || !selection_has(selection, state.items[dragged].key) {
+	if selection == nil ||
+	   len(selection.keys) < 2 ||
+	   !selection_has(selection, state.items[dragged].key) {
 		return false
 	}
 	return k < 0 || selection_has(selection, state.items[k].key)
 }
 
 @(private)
-reorder_drop_group :: proc(ui: ^UI, state: ^Reorder_State, result: ^Reorder, dragged, insert: int) {
+reorder_drop_group :: proc(
+	ui: ^UI,
+	state: ^Reorder_State,
+	result: ^Reorder,
+	dragged, insert: int,
+) {
 	selection := state.options.selection
 	order := make([dynamic]int, 0, len(state.items), ui.temp)
 	group := make([dynamic]int, 0, len(selection.keys), ui.temp)
@@ -788,7 +808,12 @@ reorder_keys :: proc(ui: ^UI, state: ^Reorder_State, result: ^Reorder) {
 }
 
 @(private)
-reorder_insert_2d :: proc(ui: ^UI, state: ^Reorder_State, dragged, index: int, list_rect: Rect) -> int {
+reorder_insert_2d :: proc(
+	ui: ^UI,
+	state: ^Reorder_State,
+	dragged, index: int,
+	list_rect: Rect,
+) -> int {
 	count := len(state.items)
 	shown := dragged
 	if state.last_frame + 1 == ui.frame && state.last_index == index {
@@ -841,7 +866,10 @@ reorder_slot_pick :: proc(ui: ^UI, pick: ^Reorder_Pick, id: Id, slot: int) {
 	}
 
 	pointer := pick.pointer
-	nearest := Vec2{clamp(pointer.x, rect.x, rect.x + rect.w), clamp(pointer.y, rect.y, rect.y + rect.h)}
+	nearest := Vec2 {
+		clamp(pointer.x, rect.x, rect.x + rect.w),
+		clamp(pointer.y, rect.y, rect.y + rect.h),
+	}
 	distance := vlen(pointer - nearest)
 	center := vlen(pointer - rect_center(rect))
 	if distance < pick.distance || (distance == pick.distance && center < pick.center) {
@@ -938,7 +966,13 @@ reorder :: proc(
 }
 
 @(private)
-reorder_item_end :: proc(ui: ^UI, index: int, box: Box, loc: runtime.Source_Code_Location, ok: bool) {
+reorder_item_end :: proc(
+	ui: ^UI,
+	index: int,
+	box: Box,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	leave(ui)

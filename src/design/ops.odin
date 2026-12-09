@@ -456,7 +456,9 @@ root_hug :: proc(updates: []Style_Update, w, h: bool) -> (bool, bool) {
 // px size there for the canvas card. The card always clips; placed as an instance, a root clips
 // only when written overflow: hidden, as a browser would.
 rebuild_root :: proc(old, root: ^Box, scope: Scope, hug_w, hug_h: bool) -> (^Box, bool) {
-	positioned := root.absolute || root.x != nil || root.y != nil
+	// A relative root stays one, the containing block of its absolute children; it can't move.
+	has_offsets := root.x != nil || root.y != nil || root.right != nil || root.bottom != nil
+	positioned := has_offsets || (root.positioning != .Static && root.positioning != .Relative)
 	if positioned {
 		warn(
 			scope,
@@ -465,7 +467,7 @@ rebuild_root :: proc(old, root: ^Box, scope: Scope, hug_w, hug_h: bool) -> (^Box
 			"a frame's position is its place on the canvas",
 			"move frames on the canvas",
 		)
-		root.absolute = false
+		if root.positioning != .Relative do root.positioning = .Static
 		root.x = nil
 		root.y = nil
 		root.right = nil
@@ -525,10 +527,17 @@ propagate_text :: proc(nodes: []Node, old_inherited, new_inherited: Inherited) {
 		#partial switch node in child {
 		case ^Text:
 			inherit_change(node, old_inherited, new_inherited)
+			if marker := node.marker; marker != nil {
+				marker.typography = marker_typography(marker.kind, node.typography)
+			}
 
 		case ^Box:
 			old_box_inherited := inherited_with(old_inherited, node.text_style)
 			new_box_inherited := inherited_with(new_inherited, node.text_style)
+			if marker := node.marker; marker != nil {
+				item := inherited_typography(new_box_inherited)
+				marker.typography = marker_typography(marker.kind, item)
+			}
 			propagate_text(node.children[:], old_box_inherited, new_box_inherited)
 
 		case ^SVG:

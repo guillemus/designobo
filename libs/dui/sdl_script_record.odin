@@ -126,7 +126,13 @@ find_app_target :: proc(host: ^Sdl_Host, spec: string) -> (A11y_Node, bool) {
 snapshot_app_targets :: proc(host: ^Sdl_Host) {
 	for found in app_targets(host) {
 		rect := found.rect
-		out_printfln("%s %q @%.0f,%.0f", found.role, found.label, rect.x + rect.w / 2, rect.y + rect.h / 2)
+		out_printfln(
+			"%s %q @%.0f,%.0f",
+			found.role,
+			found.label,
+			rect.x + rect.w / 2,
+			rect.y + rect.h / 2,
+		)
 	}
 }
 
@@ -331,7 +337,16 @@ record_step :: proc(host: ^Sdl_Host, step: string) {
 	command, _, arg := strings.partition(step, ":")
 	text := step
 	switch command {
-	case "wait", "wait-real", "idle", "caption", "ticker", "record", "record-stop", "log", "snapshot", "shot":
+	case "wait",
+	     "wait-real",
+	     "idle",
+	     "caption",
+	     "ticker",
+	     "record",
+	     "record-stop",
+	     "log",
+	     "snapshot",
+	     "shot":
 		return
 	case "note":
 		text = arg
@@ -384,7 +399,10 @@ script_overlay :: proc(host: ^Sdl_Host, commands: []Command) -> []Command {
 		size: f32 = 15
 		width := shape(ui, font, size, record.caption).width
 		pill := Rect{(ui.size.x - width) / 2 - 20, 24, width + 40, 44}
-		append(&out, Command{kind = .Shadow, rect = pill, radius = 22, width = 24, color = {0, 0, 0, 90}})
+		append(
+			&out,
+			Command{kind = .Shadow, rect = pill, radius = 22, width = 24, color = {0, 0, 0, 90}},
+		)
 		append(
 			&out,
 			Command {
@@ -431,7 +449,14 @@ script_overlay :: proc(host: ^Sdl_Host, commands: []Command) -> []Command {
 			text_pos := Rect{row.x + 8, row.y + 12 - size * 0.62, 0, 0}
 			append(
 				&out,
-				Command{kind = .Text, rect = text_pos, text = text, font = ui.fonts.regular, size = size, color = ink},
+				Command {
+					kind = .Text,
+					rect = text_pos,
+					text = text,
+					font = ui.fonts.regular,
+					size = size,
+					color = ink,
+				},
 			)
 			append(&out, Command{kind = .Clip, rect = {-1, -1, -1, -1}})
 			y -= 28

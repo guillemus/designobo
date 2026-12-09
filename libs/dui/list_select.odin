@@ -307,7 +307,10 @@ list_row_at :: proc(ui: ^UI, list: ^List_Ctx) -> int {
 
 @(private)
 list_on_scrollbar :: proc(ui: ^UI, list_id: Id) -> bool {
-	return pointer_over(ui, sub_id(list_id, SCROLLBAR_TAG)) || pointer_over(ui, sub_id(list_id, SCROLLBAR_TAG + 0x100))
+	return(
+		pointer_over(ui, sub_id(list_id, SCROLLBAR_TAG)) ||
+		pointer_over(ui, sub_id(list_id, SCROLLBAR_TAG + 0x100)) \
+	)
 }
 
 @(private)

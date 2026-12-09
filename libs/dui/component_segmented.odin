@@ -140,7 +140,13 @@ segments :: proc(
 	return id, picked, moved
 }
 
-segmented :: proc(ui: ^UI, value: ^int, labels: []string, options: Segmented = {}, loc := #caller_location) -> Result {
+segmented :: proc(
+	ui: ^UI,
+	value: ^int,
+	labels: []string,
+	options: Segmented = {},
+	loc := #caller_location,
+) -> Result {
 	is_on :: proc(data: rawptr, idx: int) -> bool {
 		return (^int)(data)^ == idx
 	}

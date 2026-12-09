@@ -27,6 +27,7 @@ Clip_Frame :: struct {
 	layer:      u32,
 	layer_rect: [4]f32,
 	layer_fade: f32,
+	flat:       bool, // owner is a warped node drawn flat: it blends after its warp
 }
 
 // Which instances push_box emits. A box whose children reach into its stroke paints the stroke
@@ -135,7 +136,9 @@ draw_scene_frame :: proc(frame: ^Frame, frame_idx: int, view: Rect) {
 
 // Draws the nodes in [first, last), a subtree or one node; last < 0 means to the end. They
 // paint in the frame's paint order (paint_order), where the subtree is as many positions long.
-// clip and radii confine the frame to a device rect, as the app's cards draw it.
+// clip and radii confine the frame to a device rect, as the app's cards draw it. With flat, first
+// is a warped node drawn into its layer (draw_warped), which draws its warp, opacity, blend mode
+// and backdrop; layers start at depth.
 draw_frame :: proc(
 	frame: ^Frame,
 	transform: Xform,
@@ -146,6 +149,8 @@ draw_frame :: proc(
 	clip := NO_CLIP,
 	radii := [4]f32{},
 	clip_xf := MAT2_IDENTITY,
+	depth: i32 = 0,
+	flat := false,
 ) {
 	clear(&state.clip_stack)
 	clip_frame := Clip_Frame {
@@ -157,6 +162,7 @@ draw_frame :: proc(
 		opacity    = opacity,
 		stroke     = -1,
 		owner      = -1,
+		depth      = depth,
 	}
 
 	defer state.batch.space = DEVICE_SPACE
@@ -191,13 +197,38 @@ draw_frame :: proc(
 			cull = rect_intersect(view, clip_device_rect(clip_frame))
 		}
 
+		// A fixed node escapes the clips between it and its containing block.
+		if held, ok := anchor_clip(node, clip_frame); ok && node_idx != first {
+			framed := held
+			append(&state.clip_stack, clip_frame)
+			clip_frame.end = u32(paint_pos + span)
+			clip_frame.clip = framed.clip
+			clip_frame.radii = framed.radii
+			clip_frame.radii_y = framed.radii_y
+			clip_frame.clip_xform = framed.clip_xform
+			clip_frame.outer = framed.outer
+			clip_frame.stroke = -1
+			clip_frame.layer = 0
+			cull = rect_intersect(view, clip_device_rect(clip_frame))
+		}
+
 		state.stats.nodes_visited += 1
+		flat_root := flat && node_idx == first
+		// A warped node's bounds are where it lands; its layer draws it flat.
 		bounds := xform_rect(transform, node.bounds)
+		if flat_root do bounds = xform_rect(transform, warp_of(frame, node).flat_bounds)
 		node_opacity := clip_frame.opacity * node.opacity
+		if flat_root do node_opacity = clip_frame.opacity
 
 		too_small := bounds.w < 0.25 && bounds.h < 0.25
 		invisible := node_opacity <= 0.002
 		if !rect_overlaps(bounds, cull) || too_small || invisible {
+			paint_pos += span
+			continue
+		}
+
+		if warp := warp_of(frame, node); warp != nil && !flat_root {
+			if !warp.hidden do draw_warped(frame, node_idx, transform, cull, clip_frame, node_opacity)
 			paint_pos += span
 			continue
 		}
@@ -217,7 +248,7 @@ draw_frame :: proc(
 		if late_stroke do part = .Fill
 
 		effect := effect_of(frame, node)
-		if effect != nil && effect.backdrop_count > 0 {
+		if effect != nil && effect.backdrop_count > 0 && !flat_root {
 			draw_backdrop(frame, node, transform, clip_frame, node_opacity)
 			node_transform, rotation = node_space(transform, node, clip_frame)
 		}
@@ -225,8 +256,9 @@ draw_frame :: proc(
 		layer: u32
 		layer_rect: [4]f32
 		layer_fade := node_opacity
-		wants_layer := has_children && node.opacity < 0.999 && !group_flat(frame, node_idx)
-		if wants_layer || effect_layered(effect) {
+		own_opacity := node.opacity < 0.999 && !flat_root
+		wants_layer := has_children && own_opacity && !group_flat(frame, node_idx)
+		if wants_layer || effect_layered(effect, blend = !flat_root) {
 			reach := effect_reach(effect) * node_transform.scale
 			area := rect_intersect(bounds, rect_grow(cull, reach))
 			x0 := math.floor(area.x)
@@ -254,7 +286,14 @@ draw_frame :: proc(
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
 		}
 		if effect != nil && effect.text_clip {
-			draw_text_clip(frame, node_idx, transform, clip_frame, node_opacity, cull)
+			draw_text_clip(
+				frame,
+				node_idx,
+				transform,
+				clip_frame,
+				node_opacity,
+				rect_intersect(bounds, cull),
+			)
 		}
 
 		if layer != 0 && !has_children {
@@ -264,6 +303,7 @@ draw_frame :: proc(
 			done.depth += 1
 			done.layer_rect = layer_rect
 			done.layer_fade = layer_fade
+			done.flat = flat_root
 			batch_layer(&state.batch, -1)
 			effect_composite(frame, transform, done)
 		}
@@ -276,6 +316,7 @@ draw_frame :: proc(
 			child_clip.opacity = node_opacity
 			child_clip.stroke = -1
 			child_clip.owner = i32(node_idx)
+			child_clip.flat = flat_root
 			child_clip.layer = layer
 			if layer != 0 {
 				child_clip.depth += 1
@@ -310,6 +351,16 @@ draw_frame :: proc(
 
 		clip_frame = end_subtree(frame, transform, clip_frame)
 	}
+}
+
+// The clip state inside a fixed node's containing block, when it is not the one in effect.
+anchor_clip :: proc(node: ^Node, clip_frame: Clip_Frame) -> (Clip_Frame, bool) {
+	if !node.fixed || clip_frame.owner == i32(node.anchor) do return {}, false
+
+	#reverse for held in state.clip_stack {
+		if held.owner == i32(node.anchor) do return held, true
+	}
+	return {}, false
 }
 
 escape_clip :: proc(
@@ -465,7 +516,7 @@ group_flat :: proc(frame: ^Frame, node_idx: int) -> bool {
 // transform in that space, and the space's rotation.
 node_space :: proc(transform: Xform, node: ^Node, clip_frame: Clip_Frame) -> (Xform, Mat2) {
 	node_full_transform := xform_mul(transform, node.xform)
-	node_transform, rotation := xform_split(node_full_transform)
+	node_transform, rotation := xform_split(node_full_transform, node.kind == .Text)
 	state.batch.space = {rotation, clip_frame.clip_xform, clip_frame.outer}
 	return node_transform, rotation
 }
@@ -802,11 +853,7 @@ push_box :: proc(
 		meta         = {u8(Instance_Kind.Rect), u8(Instance_Fill.None), 0, u8(node.stroke_align)},
 	}
 
-	if node.stroke_style != .Solid {
-		style_flags := u16(node.stroke_style)
-		if node.stroke_width < 3 do style_flags |= STROKE_THIN
-		instance.extra[1] = style_flags
-	}
+	instance.extra[1] = stroke_flags(node.stroke_style, node.stroke_width)
 
 	if part == .Stroke {
 		// Fill already drawn before the children.
@@ -913,11 +960,26 @@ push_box :: proc(
 			instance.meta[1] = u8(Instance_Fill.None)
 		}
 
-		instance.uv = node.stroke_widths * scale
+		// A box no thicker than one border is all that border: its opposite counts as wide too, or
+		// the shader gives half of the box to a side without width.
+		widths := node.stroke_widths
+		shown: bit_set[0 ..< 4;u8]
+		for side in 0 ..< 4 {
+			if widths[side] > 0 do shown += {side}
+		}
+		for side in 0 ..< 4 {
+			across := node.box.h if side % 2 == 0 else node.box.w
+			opposite := (side + 2) % 4
+			if side in shown && opposite not_in shown && across <= widths[side] + 0.01 {
+				widths[opposite] = widths[side]
+			}
+		}
+
+		instance.uv = widths * scale
 		instance.meta[3] = STROKE_SIDES
 
 		if node.stroke_multi {
-			// One quad per colour, each drawing only its sides of the ring.
+			// One quad per colour and style, each drawing only its sides of the ring.
 			if instance.meta[1] != u8(Instance_Fill.None) {
 				fill := instance
 				fill.params.y = 0
@@ -928,22 +990,31 @@ push_box :: proc(
 
 			sides_done: bit_set[0 ..< 4;u8]
 			for side in 0 ..< 4 {
-				if side in sides_done || node.stroke_widths[side] <= 0 {
+				if side in sides_done || side not_in shown {
 					continue
 				}
 
 				side_mask: u16
-				for other_side in side ..< 4 {
-					has_width := node.stroke_widths[other_side] > 0
-					if has_width && node.stroke_colors[other_side] == node.stroke_colors[side] {
-						side_mask |= 1 << u16(other_side)
-						sides_done += {other_side}
+				for other in side ..< 4 {
+					alike :=
+						node.stroke_colors[other] == node.stroke_colors[side] &&
+						node.stroke_styles[other] == node.stroke_styles[side]
+					if other in shown && alike {
+						side_mask |= 1 << u16(other)
+						sides_done += {other}
+					}
+				}
+				for other in 0 ..< 4 {
+					if other not_in shown && widths[other] > 0 && (other + 2) % 4 == side {
+						side_mask |= 1 << u16(other)
 					}
 				}
 
 				side_instance := instance
 				side_instance.color1 = node.stroke_colors[side]
-				side_instance.extra[1] |= side_mask << 8
+				side_instance.extra[1] =
+					stroke_flags(node.stroke_styles[side], node.stroke_widths[side]) |
+					side_mask << 8
 				batch_push(&state.batch, side_instance)
 			}
 
@@ -968,6 +1039,12 @@ paint_color0 :: proc(node: ^Node, layer: ^Fill_Layer) -> Color {
 
 // Stroke style flag: under 3 CSS px, where Chrome's dashes are longer and its dots square.
 STROKE_THIN :: 4
+
+stroke_flags :: proc(style: Stroke_Style, width: f32) -> u16 {
+	if style == .Solid do return 0
+
+	return u16(style) | (STROKE_THIN if width < 3 else 0)
+}
 
 // Stroke align value telling the shader that uv holds [t, r, b, l] inside border widths.
 STROKE_SIDES :: 3
@@ -1532,7 +1609,7 @@ draw_highlights :: proc() {
 			node := &frame.nodes[ref.node]
 			transform := frame_xform(frame)
 			pixel_ratio := state.pixel_ratio
-			node_box := xform_rect(transform, paint_box(node))
+			node_box := xform_rect(transform, paint_box(frame, node))
 			ring := rect_expand(node_box, 4 * pixel_ratio)
 			ring_radius := node.radius * transform.scale + 4 * pixel_ratio
 

@@ -32,7 +32,12 @@ TIME_SEGMENT_NAMES := [Time_Segment]string {
 
 // Hour and minute segments, plus AM/PM on a 12 hour clock, following the system's hour cycle.
 // Left and Right move between them, Up and Down step with wrap, digits fill a segment.
-time_field :: proc(ui: ^UI, value: ^Time_Of_Day, options: Time_Field = {}, loc := #caller_location) -> Result {
+time_field :: proc(
+	ui: ^UI,
+	value: ^Time_Of_Day,
+	options: Time_Field = {},
+	loc := #caller_location,
+) -> Result {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.field
@@ -185,7 +190,13 @@ time_field :: proc(ui: ^UI, value: ^Time_Of_Day, options: Time_Field = {}, loc :
 		if int(segment) >= count do break
 
 		if segment == .Minute {
-			sep_idx := add_node(ui, sub_id(id, 0x71a), .Text, {text = {color = style.placeholder}}, {.Hidden_A11y})
+			sep_idx := add_node(
+				ui,
+				sub_id(id, 0x71a),
+				.Text,
+				{text = {color = style.placeholder}},
+				{.Hidden_A11y},
+			)
 			ui.nodes[sep_idx].text = ":"
 		}
 
@@ -258,7 +269,13 @@ time_field :: proc(ui: ^UI, value: ^Time_Of_Day, options: Time_Field = {}, loc :
 }
 
 @(private = "file")
-time_part :: proc(time: Time_Of_Day, segment: Time_Segment, twelve: bool) -> (part, part_min, part_max: int) {
+time_part :: proc(
+	time: Time_Of_Day,
+	segment: Time_Segment,
+	twelve: bool,
+) -> (
+	part, part_min, part_max: int,
+) {
 	switch segment {
 	case .Hour:
 		if twelve {

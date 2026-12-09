@@ -359,6 +359,14 @@ lengths_raw_px :: proc(lengths: Lengths, value: string) -> (f64, bool) {
 		return round2(amount * unit.scale), true
 	}
 
+	if strings.has_prefix(value, "calc(") {
+		result, ok := eval_math(value, lengths.viewport)
+		base, known := lengths.percent.?
+		if !ok || !known do return 0, false
+
+		return round2(result.value + result.percent / 100 * base), true
+	}
+
 	if number, ok := cut_suffix(value, "%"); ok {
 		base, known := lengths.percent.?
 		amount, is_number := css_number(number)

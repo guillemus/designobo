@@ -71,44 +71,55 @@ Node :: union {
 
 // Base holds what every node kind has: identity, size and placement in its parent.
 Base :: struct {
-	id:           string,
+	id:                 string,
 	// at is where the node's element is in its frame's source; zero without one.
-	at:           Source_Span,
-	name:         string,
-	w, h:         Size,
-	absolute:     bool,
-	// x, y, right and bottom anchor an absolute node to its parent's border box.
-	x, y:         Maybe(f64),
-	right:        Maybe(f64),
-	bottom:       Maybe(f64),
-	min_w:        Maybe(f64),
-	max_w:        Maybe(f64),
-	min_w_pct:    f64,
-	max_w_pct:    f64,
-	min_h:        Maybe(f64),
-	max_h:        Maybe(f64),
+	at:                 Source_Span,
+	name:               string,
+	w, h:               Size,
+	positioning:        Positioning,
+	// x, y, right and bottom anchor an absolute node to its parent's border box, or a fixed one
+	// to the frame; they move a relative or sticky one from where it flows.
+	x, y:               Maybe(f64),
+	right:              Maybe(f64),
+	bottom:             Maybe(f64),
+	min_w:              Maybe(f64),
+	max_w:              Maybe(f64),
+	// min_w_pct and max_w_pct are fractions of the parent's width, plus the px calc() adds.
+	min_w_pct:          f64,
+	max_w_pct:          f64,
+	min_w_offset:       f64,
+	max_w_offset:       f64,
+	min_h:              Maybe(f64),
+	max_h:              Maybe(f64),
 	// grow weighs a node that fills its parent's main axis against its siblings, as flex-grow;
 	// 0 counts as 1.
-	grow:         f64,
-	basis:        Maybe(Size),
-	shrink:       Maybe(f64),
-	align_self:   Maybe(Align),
-	opacity:      Maybe(f64),
+	grow:               f64,
+	basis:              Maybe(Size),
+	shrink:             Maybe(f64),
+	align_self:         Maybe(Align),
+	opacity:            Maybe(f64),
 	// prop names the layer as a parameter of its frame used as a component (data-prop).
-	prop:         string,
+	prop:               string,
 	// Hidden layers are left out wherever the frame is drawn; props show them.
-	hidden:       bool,
+	hidden:             bool,
 	// to is where a click on the layer goes when the frame plays (data-to).
-	to:           string,
-	margin:       Margin,
-	z:            Maybe(int),
-	isolate:      bool,
-	transforms:   [dynamic]Transform_Fn,
-	origin:       Maybe(Origin),
-	effects:      Effects,
-	grid_column:  Grid_Place,
-	grid_row:     Grid_Place,
-	justify_self: Maybe(Align),
+	to:                 string,
+	margin:             Margin,
+	z:                  Maybe(int),
+	isolate:            bool,
+	transforms:         [dynamic]Transform_Fn,
+	origin:             Maybe(Origin),
+	// perspective is the CSS property: the distance its children's 3D transforms are seen from,
+	// 0 for none.
+	perspective:        f64,
+	perspective_origin: Maybe(Origin),
+	backface_hidden:    bool,
+	effects:            Effects,
+	grid_column:        Grid_Place,
+	grid_row:           Grid_Place,
+	justify_self:       Maybe(Align),
+	// marker is what a list item draws before itself.
+	marker:             ^Marker,
 }
 
 // Paint is the paint of a box-shaped node.
@@ -243,6 +254,8 @@ Size :: struct {
 	mode:    Size_Mode,
 	px:      f64,
 	percent: f64,
+	// offset is the px calc() adds to a percentage.
+	offset:  f64,
 }
 
 fixed :: proc(px: f64) -> Size {
@@ -267,8 +280,10 @@ Margin :: struct {
 }
 
 Transform_Fn :: struct {
-	kind: Transform_Kind,
-	x, y: Length,
+	kind:  Transform_Kind,
+	x, y:  Length,
+	z:     f64,
+	angle: f64,
 }
 
 Transform_Kind :: enum {
@@ -276,6 +291,12 @@ Transform_Kind :: enum {
 	Scale,
 	Rotate,
 	Skew,
+	Perspective, // x is the distance, px
+	Rotate_X, // x is degrees
+	Rotate_Y,
+	Translate_Z, // x is px
+	Scale_Z, // x is the factor
+	Rotate_3D, // about the axis (x, y, z), normalised, by angle degrees
 }
 
 Length :: struct {
@@ -284,6 +305,27 @@ Length :: struct {
 }
 
 Origin :: [2]Length
+
+Positioning :: enum {
+	Static,
+	Relative,
+	Absolute,
+	Sticky,
+	Fixed,
+}
+
+POSITION_NAMES := [Positioning]string {
+	.Static   = "static",
+	.Relative = "relative",
+	.Absolute = "absolute",
+	.Sticky   = "sticky",
+	.Fixed    = "fixed",
+}
+
+// out_of_flow is an absolute or fixed node, which takes no room among its siblings.
+out_of_flow :: proc(positioning: Positioning) -> bool {
+	return positioning == .Absolute || positioning == .Fixed
+}
 
 Layout :: enum {
 	None,
@@ -483,6 +525,7 @@ Stroke :: struct {
 	width:       Sides,
 	align:       Stroke_Align,
 	style:       Stroke_Style,
+	side_styles: Maybe([4]Stroke_Style),
 }
 
 stroke_side_color :: proc(stroke: Stroke, side: int) -> Color {

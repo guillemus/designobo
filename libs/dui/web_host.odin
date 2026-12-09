@@ -97,7 +97,10 @@ image_tramp :: proc(user: rawptr, src: string) -> Image_Info {
 	web_host := (^Web_Host)(user)
 	web_image_info(raw_data(src), len(src), &web_host.metrics)
 
-	return {state = Image_State(web_host.metrics[0]), size = {web_host.metrics[1], web_host.metrics[2]}}
+	return {
+		state = Image_State(web_host.metrics[0]),
+		size = {web_host.metrics[1], web_host.metrics[2]},
+	}
 }
 
 @(private)
@@ -119,7 +122,15 @@ clip_set :: proc(user: rawptr, text: string) {
 @(private)
 add_font :: proc(index: ^i32, url: cstring, family: string, weight: i32, italic := false) -> Font {
 	url_text := string(url)
-	web_add_font(index^, raw_data(url_text), len(url_text), raw_data(family), len(family), weight, italic)
+	web_add_font(
+		index^,
+		raw_data(url_text),
+		len(url_text),
+		raw_data(family),
+		len(family),
+		weight,
+		italic,
+	)
 	index^ += 1
 
 	return Font(index^ - 1)
@@ -172,9 +183,24 @@ render :: proc(out: ^Output) {
 			web_rect(rect.x + rect.w - sides.right, rect.y, sides.right, rect.h, 0, border, 0, 0)
 		case .Shadow:
 			rect := command.rect
-			web_shadow(rect.x, rect.y, rect.w, rect.h, command.radius, command.width, rgba(command.color))
+			web_shadow(
+				rect.x,
+				rect.y,
+				rect.w,
+				rect.h,
+				command.radius,
+				command.width,
+				rgba(command.color),
+			)
 		case .Line:
-			web_line(command.a.x, command.a.y, command.b.x, command.b.y, command.width, rgba(command.color))
+			web_line(
+				command.a.x,
+				command.a.y,
+				command.b.x,
+				command.b.y,
+				command.width,
+				rgba(command.color),
+			)
 		case .Text:
 			web_text(
 				i32(command.font),

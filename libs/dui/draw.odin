@@ -109,7 +109,15 @@ draw_line :: proc(ui: ^UI, a, b: Vec2, width: f32, color: Color) {
 	append(&ui.commands, command)
 }
 
-draw_text :: proc(ui: ^UI, pos: Vec2, text: string, font: Font, size: f32, color: Color, rtl := false) {
+draw_text :: proc(
+	ui: ^UI,
+	pos: Vec2,
+	text: string,
+	font: Font,
+	size: f32,
+	color: Color,
+	rtl := false,
+) {
 	if len(text) == 0 do return
 
 	command := Command {
@@ -179,7 +187,15 @@ LONG_LINE :: 4096
 // The part of a long left-to-right line inside the current clip, with a few ems of context on each
 // side, so a huge pasted line costs the renderer what fits on screen rather than all of it.
 @(private)
-visible_span :: proc(ui: ^UI, text_layout: ^Text_Layout, line: Line, x: f32) -> (start, end: int, start_x: f32) {
+visible_span :: proc(
+	ui: ^UI,
+	text_layout: ^Text_Layout,
+	line: Line,
+	x: f32,
+) -> (
+	start, end: int,
+	start_x: f32,
+) {
 	start, end, start_x = line.start, line.end, x
 	if line.shape == nil || line.shape.rtl do return
 
@@ -199,12 +215,20 @@ visible_span :: proc(ui: ^UI, text_layout: ^Text_Layout, line: Line, x: f32) -> 
 	left := clip.x - x + line.x0 - margin
 	right := clip.x + clip.w - x + line.x0 + margin
 
-	first_visible, _ := slice.binary_search_by(clusters, left, proc(cluster: Cluster, at: f32) -> slice.Ordering {
-		return .Less if cluster.x + cluster.w <= at else .Greater
-	})
-	past_visible, _ := slice.binary_search_by(clusters, right, proc(cluster: Cluster, at: f32) -> slice.Ordering {
-		return .Less if cluster.x < at else .Greater
-	})
+	first_visible, _ := slice.binary_search_by(
+		clusters,
+		left,
+		proc(cluster: Cluster, at: f32) -> slice.Ordering {
+			return .Less if cluster.x + cluster.w <= at else .Greater
+		},
+	)
+	past_visible, _ := slice.binary_search_by(
+		clusters,
+		right,
+		proc(cluster: Cluster, at: f32) -> slice.Ordering {
+			return .Less if cluster.x < at else .Greater
+		},
+	)
 	// Past 2^24 em, f32 positions stop advancing and every cluster lands on the same x.
 	most := int((right - left) / (0.05 * max(text_layout.size, 1))) + 64
 	past_visible = min(past_visible, first_visible + most)
@@ -227,7 +251,14 @@ draw_layout :: proc(ui: ^UI, text_layout: ^Text_Layout, x, y, w: f32, align: Ali
 		if !is_bidi(line) {
 			start, end := line.start, line.end
 			if end - start > LONG_LINE do start, end, origin.x = visible_span(ui, text_layout, line, origin.x)
-			draw_text(ui, origin, text_layout.text[start:end], text_layout.font, text_layout.size, color)
+			draw_text(
+				ui,
+				origin,
+				text_layout.text[start:end],
+				text_layout.font,
+				text_layout.size,
+				color,
+			)
 			continue
 		}
 
@@ -272,7 +303,12 @@ draw_selection :: proc(
 			for span in range_spans(text_layout, line_idx, start, end, ui.temp) {
 				draw_rect(
 					ui,
-					{x + span[0] - pad, y + line.y, span[1] - span[0] + pad * 2, text_layout.line_h},
+					{
+						x + span[0] - pad,
+						y + line.y,
+						span[1] - span[0] + pad * 2,
+						text_layout.line_h,
+					},
 					color,
 					radius,
 				)
@@ -294,7 +330,12 @@ draw_selection :: proc(
 		}
 		if x1 <= x0 do continue
 
-		draw_rect(ui, {x + x0 - pad, y + line.y, x1 - x0 + pad * 2, text_layout.line_h}, color, radius)
+		draw_rect(
+			ui,
+			{x + x0 - pad, y + line.y, x1 - x0 + pad * 2, text_layout.line_h},
+			color,
+			radius,
+		)
 	}
 }
 
@@ -320,7 +361,10 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 
 	if .Hit in node.flags {
 		hit_rect := rect_intersect(rect, clip)
-		append(&ui.hits, Hit{id = node.id, rect = hit_rect, flags = node.flags, radius = node.box.radius})
+		append(
+			&ui.hits,
+			Hit{id = node.id, rect = hit_rect, flags = node.flags, radius = node.box.radius},
+		)
 	}
 
 	parent_width := node.w
@@ -410,7 +454,15 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 					ui.styles.selection,
 				)
 			}
-			draw_layout(ui, node.layout, content_x, content_y, content_w, node.text_align, node.style.color)
+			draw_layout(
+				ui,
+				node.layout,
+				content_x,
+				content_y,
+				content_w,
+				node.text_align,
+				node.style.color,
+			)
 		}
 
 		if node.kind == .Text && node.rich != nil {
@@ -479,7 +531,8 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		paint_border(ui, node, rect)
 	}
 
-	shows_ring := ui.focus_visible && ui.window_focused && .Focusable in node.flags && node.box.focus == {}
+	shows_ring :=
+		ui.focus_visible && ui.window_focused && .Focusable in node.flags && node.box.focus == {}
 	draws_own_focus := .Text_Input in node.flags || .Selectable in node.flags
 	if node.id == ui.focus && shows_ring && !draws_own_focus {
 		ring := ui.styles.focus_ring
@@ -498,7 +551,12 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	if is_drag_source {
 		ui.drag_command_end = len(ui.commands)
 		if ui.drag.hide {
-			ui.drag_saved = make([dynamic]Command, 0, ui.drag_command_end - ui.drag_command_start, ui.temp)
+			ui.drag_saved = make(
+				[dynamic]Command,
+				0,
+				ui.drag_command_end - ui.drag_command_start,
+				ui.temp,
+			)
 			append(&ui.drag_saved, ..ui.commands[ui.drag_command_start:ui.drag_command_end])
 			resize(&ui.commands, ui.drag_command_start)
 			set_clip(ui, clip, clip != ui.full_clip)
@@ -661,21 +719,38 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 	hash: u64 = 1469598103934665603
 	for command in ui.commands {
 		hash = mix(hash, u64(command.kind))
-		hash = mix(hash, u64(transmute(u32)command.rect.x) | u64(transmute(u32)command.rect.y) << 32)
-		hash = mix(hash, u64(transmute(u32)command.rect.w) | u64(transmute(u32)command.rect.h) << 32)
-		hash = mix(hash, u64(transmute(u32)command.color) | u64(transmute(u32)command.border) << 32)
-		hash = mix(hash, u64(transmute(u32)command.radius) | u64(transmute(u32)command.width) << 32)
+		hash = mix(
+			hash,
+			u64(transmute(u32)command.rect.x) | u64(transmute(u32)command.rect.y) << 32,
+		)
+		hash = mix(
+			hash,
+			u64(transmute(u32)command.rect.w) | u64(transmute(u32)command.rect.h) << 32,
+		)
+		hash = mix(
+			hash,
+			u64(transmute(u32)command.color) | u64(transmute(u32)command.border) << 32,
+		)
+		hash = mix(
+			hash,
+			u64(transmute(u32)command.radius) | u64(transmute(u32)command.width) << 32,
+		)
 		hash = mix(hash, u64(transmute(u32)command.border_width) | u64(command.border_style) << 32)
 		hash = mix(
 			hash,
-			u64(transmute(u32)command.border_sides.left) | u64(transmute(u32)command.border_sides.top) << 32,
+			u64(transmute(u32)command.border_sides.left) |
+			u64(transmute(u32)command.border_sides.top) << 32,
 		)
 		hash = mix(
 			hash,
-			u64(transmute(u32)command.border_sides.right) | u64(transmute(u32)command.border_sides.bottom) << 32,
+			u64(transmute(u32)command.border_sides.right) |
+			u64(transmute(u32)command.border_sides.bottom) << 32,
 		)
 		if command.gradient != nil {
-			hash = mix(hash, u64(transmute(u32)command.gradient.angle) | u64(command.gradient.count) << 32)
+			hash = mix(
+				hash,
+				u64(transmute(u32)command.gradient.angle) | u64(command.gradient.count) << 32,
+			)
 			for stop in command.gradient.stops {
 				hash = mix(hash, u64(transmute(u32)stop.pos) | u64(transmute(u32)stop.color) << 32)
 			}

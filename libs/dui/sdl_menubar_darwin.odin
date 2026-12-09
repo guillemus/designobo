@@ -154,9 +154,24 @@ menubar_install :: proc(win: ^Window) {
 	defer pool->drain()
 
 	class := objc.objc_allocateClassPair(objc.objc_lookUpClass("NSObject"), "DuiMenubarTarget", 0)
-	objc.class_addMethod(class, objc.sel_registerName("duiMenu:"), objc.IMP(rawptr(on_menu)), "v@:@")
-	objc.class_addMethod(class, objc.sel_registerName("validateMenuItem:"), objc.IMP(rawptr(on_validate)), "c@:@")
-	objc.class_addMethod(class, objc.sel_registerName("duiToolbar:"), objc.IMP(rawptr(on_toolbar_item)), "v@:@")
+	objc.class_addMethod(
+		class,
+		objc.sel_registerName("duiMenu:"),
+		objc.IMP(rawptr(on_menu)),
+		"v@:@",
+	)
+	objc.class_addMethod(
+		class,
+		objc.sel_registerName("validateMenuItem:"),
+		objc.IMP(rawptr(on_validate)),
+		"c@:@",
+	)
+	objc.class_addMethod(
+		class,
+		objc.sel_registerName("duiToolbar:"),
+		objc.IMP(rawptr(on_toolbar_item)),
+		"v@:@",
+	)
 	objc.class_addMethod(
 		class,
 		objc.sel_registerName("validateToolbarItem:"),
@@ -186,8 +201,20 @@ menubar_install :: proc(win: ^Window) {
 
 	defaults := send(^NS.Object, ns_cls("NSUserDefaults"), "standardUserDefaults")
 	send(nil, defaults, "setBool:forKey:", NS.BOOL(true), ns_text("NSDisabledDictationMenuItem"))
-	send(nil, defaults, "setBool:forKey:", NS.BOOL(true), ns_text("NSDisabledCharacterPaletteMenuItem"))
-	send(nil, defaults, "setBool:forKey:", NS.BOOL(false), ns_text("NSFullScreenMenuItemEverywhere"))
+	send(
+		nil,
+		defaults,
+		"setBool:forKey:",
+		NS.BOOL(true),
+		ns_text("NSDisabledCharacterPaletteMenuItem"),
+	)
+	send(
+		nil,
+		defaults,
+		"setBool:forKey:",
+		NS.BOOL(false),
+		ns_text("NSFullScreenMenuItemEverywhere"),
+	)
 
 	for send(NS.Integer, main_menu, "numberOfItems") > 1 {
 		send(nil, main_menu, "removeItemAtIndex:", NS.Integer(1))
@@ -210,7 +237,13 @@ menubar_install :: proc(win: ^Window) {
 	add_item(edit, "Cut", "x", MASK_COMMAND, action_tag(.Cut))
 	add_item(edit, "Copy", "c", MASK_COMMAND, action_tag(.Copy))
 	add_item(edit, "Paste", "v", MASK_COMMAND, action_tag(.Paste))
-	add_item(edit, "Paste and Match Style", "v", MASK_COMMAND | MASK_OPTION | MASK_SHIFT, action_tag(.Paste_Match))
+	add_item(
+		edit,
+		"Paste and Match Style",
+		"v",
+		MASK_COMMAND | MASK_OPTION | MASK_SHIFT,
+		action_tag(.Paste_Match),
+	)
 	add_item(edit, "Delete", "", 0, action_tag(.Delete))
 	add_item(edit, "Select All", "a", MASK_COMMAND, action_tag(.Select_All))
 	add_separator(edit)
@@ -227,7 +260,14 @@ menubar_install :: proc(win: ^Window) {
 	add_item(transformations, "Capitalize", "", 0, -1, "capitalizeWord:")
 	add_separator(edit)
 	add_item(edit, "Start Dictation…", "", 0, -1, "startDictation:")
-	add_item(edit, "Emoji & Symbols", " ", MASK_COMMAND | MASK_CONTROL, -1, "orderFrontCharacterPalette:")
+	add_item(
+		edit,
+		"Emoji & Symbols",
+		" ",
+		MASK_COMMAND | MASK_CONTROL,
+		-1,
+		"orderFrontCharacterPalette:",
+	)
 
 	view := add_top(main_menu, "View")
 	add_item(view, "Show Toolbar", "t", MASK_COMMAND | MASK_OPTION, action_tag(.Toolbar_Shown))
@@ -285,7 +325,9 @@ sync_window_check :: proc(win: ^Window) {
 	if bar.windows == nil do return
 
 	props := sdl.GetWindowProperties(win.window)
-	nswindow := (^NS.Object)(sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	nswindow := (^NS.Object)(
+		sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 	want := NS.Integer(0)
 	if win.ui.window_focused {
 		want = 1
@@ -343,7 +385,13 @@ sync_toolbar :: proc(win: ^Window) {
 	}
 
 	for item, item_idx in win.ui.app_menu.toolbar {
-		send(nil, toolbar, "insertItemWithItemIdentifier:atIndex:", ns_text(item.label), NS.Integer(item_idx))
+		send(
+			nil,
+			toolbar,
+			"insertItemWithItemIdentifier:atIndex:",
+			ns_text(item.label),
+			NS.Integer(item_idx),
+		)
 	}
 }
 
@@ -619,7 +667,11 @@ on_validate :: proc "c" (self: NS.id, cmd: NS.SEL, item: ^NS.Object) -> bool {
 		return toolbar != nil
 	case .Customize_Toolbar:
 		toolbar := send(^NS.Object, ns_window_for(win), "toolbar")
-		return toolbar != nil && send(bool, toolbar, "allowsUserCustomization") && send(bool, toolbar, "isVisible")
+		return(
+			toolbar != nil &&
+			send(bool, toolbar, "allowsUserCustomization") &&
+			send(bool, toolbar, "isVisible") \
+		)
 	case .Close:
 		close_title := "Close"
 		if ui.closes_tab {

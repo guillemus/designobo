@@ -158,7 +158,13 @@ saved_format :: proc(ui: ^UI, frame: [4]i32, fullscreen, maximized: bool) -> str
 		if entry.type == Rows_State {
 			list := (^Rows_State)(entry.data)
 			if list.anchor != 0 || list.inset != 0 {
-				fmt.sbprintf(&builder, "rows\t%x\t%d,%v\n", u64(sub_id(list.id, SCROLL_TAG)), list.anchor, list.inset)
+				fmt.sbprintf(
+					&builder,
+					"rows\t%x\t%d,%v\n",
+					u64(sub_id(list.id, SCROLL_TAG)),
+					list.anchor,
+					list.inset,
+				)
 			}
 		}
 		if entry.type != Scroll_State do continue

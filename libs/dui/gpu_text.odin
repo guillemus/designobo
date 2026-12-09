@@ -91,7 +91,13 @@ gpu_draw_text :: proc(renderer: ^Renderer, command: Command) {
 }
 
 @(private)
-push_glyph :: proc(renderer: ^Renderer, face_idx: int, glyph: u32, em, pen_x, baseline: f32, color: Color) {
+push_glyph :: proc(
+	renderer: ^Renderer,
+	face_idx: int,
+	glyph: u32,
+	em, pen_x, baseline: f32,
+	color: Color,
+) {
 	if renderer.fonts.faces[face_idx].png {
 		entry, ok, pending := emoji_glyph(renderer, face_idx, glyph, em)
 		if pending do return
@@ -111,7 +117,12 @@ push_glyph :: proc(renderer: ^Renderer, face_idx: int, glyph: u32, em, pen_x, ba
 			y := math.round(baseline)
 			bbox := program.bbox
 			color_instance := Instance {
-				rect   = {x + bbox[0] * em, y - bbox[3] * em, (bbox[2] - bbox[0]) * em, (bbox[3] - bbox[1]) * em},
+				rect   = {
+					x + bbox[0] * em,
+					y - bbox[3] * em,
+					(bbox[2] - bbox[0]) * em,
+					(bbox[3] - bbox[1]) * em,
+				},
 				clip   = renderer.clip,
 				uv     = {bbox[0], bbox[3], bbox[2], bbox[1]},
 				color0 = color,
@@ -133,7 +144,12 @@ push_glyph :: proc(renderer: ^Renderer, face_idx: int, glyph: u32, em, pen_x, ba
 		if em <= SUBPIXEL_MAX do y = math.round(baseline)
 
 		vector_instance := Instance {
-			rect   = {pen_x + bbox[0] * em, y - bbox[3] * em, (bbox[2] - bbox[0]) * em, (bbox[3] - bbox[1]) * em},
+			rect   = {
+				pen_x + bbox[0] * em,
+				y - bbox[3] * em,
+				(bbox[2] - bbox[0]) * em,
+				(bbox[3] - bbox[1]) * em,
+			},
 			clip   = renderer.clip,
 			uv     = {bbox[0], bbox[3], bbox[2], bbox[1]},
 			color0 = color,

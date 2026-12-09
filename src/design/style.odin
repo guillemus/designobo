@@ -156,7 +156,7 @@ LONGHANDS := map[string][]string {
 	"grid-row-gap"         = {"row-gap"},
 	"grid-column-gap"      = {"column-gap"},
 	"-webkit-line-clamp"   = {"line-clamp"},
-	"list-style"           = {"list-style-type"},
+	"list-style"           = {"list-style-type", "list-style-position", "list-style-image"},
 }
 
 // expand turns shorthands into the longhands compute_style reads. Order is kept, so a later
@@ -182,6 +182,38 @@ set_decls :: proc(out: ^[dynamic]Decl, props: []string, values: []string) {
 }
 
 @(private = "file")
+// expand_list_style splits list-style into its longhands, which take their initial values when
+// left out. A none is the image when a type is also given, and else both.
+expand_list_style :: proc(value: string) -> [dynamic]Decl {
+	type, position, image: string
+	nones := 0
+	rest := value
+	for part in next_top(&rest, ' ') {
+		word := strings.to_lower(part, context.temp_allocator)
+		switch {
+		case word == "none":
+			nones += 1
+		case word == "inside" || word == "outside":
+			position = part
+		case strings.has_prefix(word, "url(") || strings.contains(word, "gradient("):
+			image = part
+		case:
+			type = part
+		}
+	}
+
+	if nones > 0 && type == "" do type = "none"
+	if type == "" do type = "disc"
+	if position == "" do position = "outside"
+	if image == "" do image = "none"
+
+	longhands := make([dynamic]Decl, 0, 3)
+	append(&longhands, Decl{"list-style-type", type})
+	append(&longhands, Decl{"list-style-position", position})
+	append(&longhands, Decl{"list-style-image", image})
+	return longhands
+}
+
 same_decls :: proc(out: ^[dynamic]Decl, props: []string, value: string) {
 	for prop in props {
 		append(out, Decl{prop, value})
@@ -405,15 +437,7 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		return false
 
 	case "list-style":
-		rest := value
-		for part in next_top(&rest, ' ') {
-			if strings.equal_fold(part, "none") {
-				same_decls(out, longhands_of(decl.prop), "none")
-				return false
-			}
-		}
-
-		same_decls(out, longhands_of(decl.prop), value)
+		append(out, ..expand_list_style(value)[:])
 		return false
 	}
 

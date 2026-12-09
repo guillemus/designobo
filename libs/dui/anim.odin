@@ -119,7 +119,11 @@ cubic_bezier :: proc(curve: Cubic_Bezier, progress: f32) -> f32 {
 	return ((ay * s + by) * s + cy) * s
 }
 
-transition_timing :: proc(ui: ^UI, transition: Transition, property: Transition_Property) -> Timing {
+transition_timing :: proc(
+	ui: ^UI,
+	transition: Transition,
+	property: Transition_Property,
+) -> Timing {
 	specific: Timing
 	switch property {
 	case .Colors:
@@ -164,7 +168,6 @@ merge_timing :: proc(primary, fallback: Timing) -> Timing {
 	return result
 }
 
-@(private)
 ease_progress :: proc(ease: Ease, progress: f32) -> f32 {
 	switch curve in ease {
 	case Ease_Proc:
@@ -329,26 +332,52 @@ tween_slice :: proc(ui: ^UI, id: Id, target: []f32, timing: Timing) -> []f32 {
 		return shown
 	}
 
-	tween_values(ui, &tween_state.motion, from, to, shown, target, merge_timing(timing, ui.styles.transition.timing))
+	tween_values(
+		ui,
+		&tween_state.motion,
+		from,
+		to,
+		shown,
+		target,
+		merge_timing(timing, ui.styles.transition.timing),
+	)
 
 	return shown
 }
 
-tween_f32 :: proc(ui: ^UI, target: f32, timing: Timing = {}, key: u64 = 0, loc := #caller_location) -> f32 {
+tween_f32 :: proc(
+	ui: ^UI,
+	target: f32,
+	timing: Timing = {},
+	key: u64 = 0,
+	loc := #caller_location,
+) -> f32 {
 	values := [1]f32{target}
 	shown := tween_slice(ui, sub_id(make_id(ui, loc, key), 0x7ee1), values[:], timing)
 
 	return shown[0]
 }
 
-tween_vec2 :: proc(ui: ^UI, target: Vec2, timing: Timing = {}, key: u64 = 0, loc := #caller_location) -> Vec2 {
+tween_vec2 :: proc(
+	ui: ^UI,
+	target: Vec2,
+	timing: Timing = {},
+	key: u64 = 0,
+	loc := #caller_location,
+) -> Vec2 {
 	values := [2]f32{target.x, target.y}
 	shown := tween_slice(ui, sub_id(make_id(ui, loc, key), 0x7ee2), values[:], timing)
 
 	return {shown[0], shown[1]}
 }
 
-tween_color :: proc(ui: ^UI, target: Color, timing: Timing = {}, key: u64 = 0, loc := #caller_location) -> Color {
+tween_color :: proc(
+	ui: ^UI,
+	target: Color,
+	timing: Timing = {},
+	key: u64 = 0,
+	loc := #caller_location,
+) -> Color {
 	id := sub_id(make_id(ui, loc, key), 0x7ee4)
 	values := color_values(target)
 	if previous := peek_state(ui, id, Tween_State); previous != nil {
@@ -404,7 +433,13 @@ Presence :: struct {
 }
 
 @(private)
-presence_end :: proc(ui: ^UI, open: bool, options: Presence, loc: runtime.Source_Code_Location, ok: bool) {
+presence_end :: proc(
+	ui: ^UI,
+	open: bool,
+	options: Presence,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	if !open do ui.inert -= 1
@@ -621,7 +656,11 @@ resolve_look :: proc(ui: ^UI, node: ^Node, id: Id, box: Box) {
 		return
 	}
 
-	tracks_text := box.text.color.a > 0 || box.hover.text.a > 0 || box.pressed.text.a > 0 || box.focus.text.a > 0
+	tracks_text :=
+		box.text.color.a > 0 ||
+		box.hover.text.a > 0 ||
+		box.pressed.text.a > 0 ||
+		box.focus.text.a > 0
 
 	target := visual_from_box(box)
 	if tracks_text do put_color(target.colors[:], 2, node.style.color)
@@ -675,7 +714,15 @@ resolve_look :: proc(ui: ^UI, node: ^Node, id: Id, box: Box) {
 			match_hidden_rgb(shown[:4], target_values[:4])
 		}
 
-		tween_values(ui, motion, from, to, shown, target_values, transition_timing(ui, box.transition, property))
+		tween_values(
+			ui,
+			motion,
+			from,
+			to,
+			shown,
+			target_values,
+			transition_timing(ui, box.transition, property),
+		)
 	}
 
 	shown := box_motion.shown
@@ -717,7 +764,13 @@ SIZE_H_TAG :: 0x512f
 POSITION_TAG :: 0x5130
 
 @(private)
-layout_tween :: proc(ui: ^UI, node: ^Node, tag: u64, target: []f32, property: Transition_Property) -> []f32 {
+layout_tween :: proc(
+	ui: ^UI,
+	node: ^Node,
+	tag: u64,
+	target: []f32,
+	property: Transition_Property,
+) -> []f32 {
 	layout_motion, fresh := get_state(ui, sub_id(node.id, tag), Layout_Motion)
 	count := len(target)
 	from := layout_motion.from[:count]

@@ -14,7 +14,11 @@ system_substitutions_panel :: proc() {
 	pool := NS.AutoreleasePool.alloc()->init()
 	defer pool->drain()
 
-	checker := send(^NS.Object, (^NS.Object)(objc.objc_lookUpClass("NSSpellChecker")), "sharedSpellChecker")
+	checker := send(
+		^NS.Object,
+		(^NS.Object)(objc.objc_lookUpClass("NSSpellChecker")),
+		"sharedSpellChecker",
+	)
 	panel := send(^NS.Object, checker, "substitutionsPanel")
 	send(nil, panel, "orderFront:", rawptr(nil))
 }

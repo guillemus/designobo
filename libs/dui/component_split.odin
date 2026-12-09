@@ -44,9 +44,19 @@ splitter_draw :: proc(ui: ^UI, node: ^Node) {
 	}
 
 	if data.across {
-		draw_rect(ui, {rect.x, rect.y + (rect.h - thickness) / 2, rect.w, thickness}, color, thickness / 2)
+		draw_rect(
+			ui,
+			{rect.x, rect.y + (rect.h - thickness) / 2, rect.w, thickness},
+			color,
+			thickness / 2,
+		)
 	} else {
-		draw_rect(ui, {rect.x + (rect.w - thickness) / 2, rect.y, thickness, rect.h}, color, thickness / 2)
+		draw_rect(
+			ui,
+			{rect.x + (rect.w - thickness) / 2, rect.y, thickness, rect.h},
+			color,
+			thickness / 2,
+		)
 	}
 }
 
@@ -73,7 +83,13 @@ splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location
 	sign: f32 = 1
 	if options.secondary do sign = -1
 
-	set_size :: proc(size: ^f32, collapsed: ^bool, value: f32, shut: bool, min_size, max_size: f32) -> bool {
+	set_size :: proc(
+		size: ^f32,
+		collapsed: ^bool,
+		value: f32,
+		shut: bool,
+		min_size, max_size: f32,
+	) -> bool {
 		next := clamp(value, min_size, max_size)
 		was_shut := collapsed != nil && collapsed^
 		changed := next != size^ || was_shut != shut
@@ -94,7 +110,14 @@ splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location
 		}
 	} else if ui.active == id && ui.pointer.down[.Left] && !split.cancelled {
 		if key_pressed(ui, .Escape) {
-			changed = set_size(size, options.collapsed, split.from, split.from_shut, min_size, max_size)
+			changed = set_size(
+				size,
+				options.collapsed,
+				split.from,
+				split.from_shut,
+				min_size,
+				max_size,
+			)
 			split.cancelled = true
 		} else if pointer_moved(ui) {
 			delta := pointer_pos(ui) - ui.pointer.press_pos
@@ -144,10 +167,24 @@ splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location
 			if mods == {} do amount = step
 
 			if key_pressed(ui, more, mods) {
-				changed |= set_size(size, options.collapsed, size^ + amount, false, min_size, max_size)
+				changed |= set_size(
+					size,
+					options.collapsed,
+					size^ + amount,
+					false,
+					min_size,
+					max_size,
+				)
 			}
 			if key_pressed(ui, less, mods) {
-				changed |= set_size(size, options.collapsed, size^ - amount, false, min_size, max_size)
+				changed |= set_size(
+					size,
+					options.collapsed,
+					size^ - amount,
+					false,
+					min_size,
+					max_size,
+				)
 			}
 		}
 
@@ -158,12 +195,26 @@ splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location
 			changed |= set_size(size, options.collapsed, max_size, false, min_size, max_size)
 		}
 		if entered {
-			changed |= set_size(size, options.collapsed, size^, !options.collapsed^, min_size, max_size)
+			changed |= set_size(
+				size,
+				options.collapsed,
+				size^,
+				!options.collapsed^,
+				min_size,
+				max_size,
+			)
 		}
 	}
 
 	if ui.a11y_step_id == id {
-		changed |= set_size(size, options.collapsed, size^ + f32(ui.a11y_step) * step, false, min_size, max_size)
+		changed |= set_size(
+			size,
+			options.collapsed,
+			size^ + f32(ui.a11y_step) * step,
+			false,
+			min_size,
+			max_size,
+		)
 		ui.a11y_step_id = 0
 	}
 

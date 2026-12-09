@@ -139,7 +139,13 @@ layer_end :: proc(ui: ^UI) {
 }
 
 @(private)
-layer_close :: proc(ui: ^UI, options: Layer_Options, key: u64, loc: runtime.Source_Code_Location, ok: bool) {
+layer_close :: proc(
+	ui: ^UI,
+	options: Layer_Options,
+	key: u64,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if ok do layer_end(ui)
 }
 
@@ -209,7 +215,9 @@ a11y_cancelled :: proc(ui: ^UI) -> bool {
 	for node_idx in layer_idx ..< i32(len(ui.nodes)) {
 		if ui.nodes[node_idx].id != ui.a11y_cancel do continue
 
-		for ancestor_idx := node_idx; ancestor_idx >= 0; ancestor_idx = ui.nodes[ancestor_idx].parent {
+		for ancestor_idx := node_idx;
+		    ancestor_idx >= 0;
+		    ancestor_idx = ui.nodes[ancestor_idx].parent {
 			if .Layer in ui.nodes[ancestor_idx].flags {
 				return ancestor_idx == layer_idx
 			}
@@ -291,7 +299,13 @@ surface_layer_box :: proc(surface: Surface, width: Size, role: Role, label: stri
 }
 
 @(private)
-popover_end :: proc(ui: ^UI, open: ^bool, options: Popover, loc: runtime.Source_Code_Location, ok: bool) {
+popover_end :: proc(
+	ui: ^UI,
+	open: ^bool,
+	options: Popover,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	popover_idx := ui.stack[len(ui.stack) - 1]
@@ -380,7 +394,13 @@ Dialog :: struct {
 }
 
 @(private)
-dialog_end :: proc(ui: ^UI, open: ^bool, options: Dialog, loc: runtime.Source_Code_Location, ok: bool) {
+dialog_end :: proc(
+	ui: ^UI,
+	open: ^bool,
+	options: Dialog,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	scroll_finish(ui)
@@ -423,7 +443,13 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 		modal = true,
 		autofocus = true,
 		focus_last = options.alert,
-		box = {fill = style.scrim, align = .Center, justify = .Center, padding = padding, opacity = max(shown, 0.01)},
+		box = {
+			fill = style.scrim,
+			align = .Center,
+			justify = .Center,
+			padding = padding,
+			opacity = max(shown, 0.01),
+		},
 		closing = !open^,
 	}
 	layer_begin(ui, id, layer_options)
@@ -431,7 +457,12 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 	width := style.width
 	if options.width > 0 do width = options.width
 
-	panel := surface_layer_box(style.panel, {kind = .Grow, value = 1, max = width}, .Dialog, options.title)
+	panel := surface_layer_box(
+		style.panel,
+		{kind = .Grow, value = 1, max = width},
+		.Dialog,
+		options.title,
+	)
 	panel.gap = style.gap
 	panel.clip = options.clip
 	panel.height = fit(max = max(ui.size.y - 2 * style.scrim_padding, 0))
@@ -446,17 +477,31 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 	has_title := len(options.title) > 0
 	has_description := len(options.description) > 0
 	if has_title || !options.no_close {
-		enter_node(ui, sub_id(id, 0x7171e), {dir = .Row, width = grow(), align = .Start, gap = style.header_gap})
+		enter_node(
+			ui,
+			sub_id(id, 0x7171e),
+			{dir = .Row, width = grow(), align = .Start, gap = style.header_gap},
+		)
 
 		if has_title || has_description {
 			enter_node(ui, sub_id(id, 0x7172), {width = grow(), gap = style.title_gap})
 			if has_title {
-				title_idx := add_node(ui, sub_id(id, 0x7173), .Text, {text = style.title, role = .Heading})
+				title_idx := add_node(
+					ui,
+					sub_id(id, 0x7173),
+					.Text,
+					{text = style.title, role = .Heading},
+				)
 				set_text(ui, title_idx, options.title)
 				ui.nodes[title_idx].a11y.place.level = 2
 			}
 			if has_description {
-				description_idx := add_node(ui, sub_id(id, 0x7174), .Text, {text = style.description})
+				description_idx := add_node(
+					ui,
+					sub_id(id, 0x7174),
+					.Text,
+					{text = style.description},
+				)
 				set_text(ui, description_idx, options.description)
 			}
 			leave(ui)
@@ -485,7 +530,10 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 
 			close_node := &ui.nodes[len(ui.nodes) - 1]
 			close_node.draw = close_draw
-			close_node.draw_data = new_clone(Close_Draw{style.close_inset, style.close_icon}, ui.temp)
+			close_node.draw_data = new_clone(
+				Close_Draw{style.close_inset, style.close_icon},
+				ui.temp,
+			)
 
 			if result.clicked {
 				open^ = false
@@ -564,7 +612,10 @@ tip_unsuppress :: proc(ui: ^UI, target: Id) {
 @(private)
 over_tooltip :: proc(ui: ^UI, target: Id) -> bool {
 	tooltip_state := &ui.tooltip
-	if tooltip_state.target != target || tooltip_state.layer == 0 || !tooltip_state.by_pointer || !ui.pointer.inside {
+	if tooltip_state.target != target ||
+	   tooltip_state.layer == 0 ||
+	   !tooltip_state.by_pointer ||
+	   !ui.pointer.inside {
 		return false
 	}
 
@@ -612,7 +663,12 @@ interactive_tooltip_end :: proc(
 
 // A tip the pointer can move onto, for content such as links; the block adds below the text.
 @(require_results, deferred_in_out = interactive_tooltip_end)
-interactive_tooltip :: proc(ui: ^UI, content: string, options: Tooltip = {}, loc := #caller_location) -> bool {
+interactive_tooltip :: proc(
+	ui: ^UI,
+	content: string,
+	options: Tooltip = {},
+	loc := #caller_location,
+) -> bool {
 	return tooltip_begin(ui, content, options, true, loc)
 }
 
@@ -628,7 +684,9 @@ tooltip_begin :: proc(
 	if target == 0 do return false
 
 	target_flags := prev_get(ui, target).flags
-	if ui.last_node >= 0 && int(ui.last_node) < len(ui.nodes) && ui.nodes[ui.last_node].id == target {
+	if ui.last_node >= 0 &&
+	   int(ui.last_node) < len(ui.nodes) &&
+	   ui.nodes[ui.last_node].id == target {
 		target_flags = ui.nodes[ui.last_node].flags
 		info := &ui.nodes[ui.last_node].a11y
 		if len(info.description) == 0 {
@@ -655,7 +713,9 @@ tooltip_begin :: proc(
 	disabled := .Disabled in target_flags
 	on_tip := interactive && pointer_over(ui, id)
 	explained := disabled && pointer_over(ui, target)
-	hovered := !ui.drag.active && (is_hovered(ui, target) || on_tip || over_tooltip(ui, target) || explained)
+	hovered :=
+		!ui.drag.active &&
+		(is_hovered(ui, target) || on_tip || over_tooltip(ui, target) || explained)
 	keyboard := ui.focus == target && ui.focus_visible
 	if hovered && !disabled && !on_tip && ui.pointer.pressed[.Left] {
 		tip_suppress(ui, target)
@@ -674,7 +734,8 @@ tooltip_begin :: proc(
 	// A menu, popover or dialog the target opens hides its tip until pointer and focus leave.
 	target_rect := prev_get(ui, target).rect
 	inside := pointer_in(ui, target_rect)
-	if tooltip_covered(ui, target) && (inside || ui.focus == target || tooltip_state.target == target) {
+	if tooltip_covered(ui, target) &&
+	   (inside || ui.focus == target || tooltip_state.target == target) {
 		tip_suppress(ui, target)
 	}
 
@@ -712,7 +773,8 @@ tooltip_begin :: proc(
 	if tooltip_state.target != target {
 		tooltip_state.target = target
 		tooltip_state.since = ui.time
-		in_grace := options.delay <= 0 && (showing || ui.time - tooltip_state.last_shown < style.grace)
+		in_grace :=
+			options.delay <= 0 && (showing || ui.time - tooltip_state.last_shown < style.grace)
 		if keyboard || in_grace {
 			tooltip_state.since = ui.time - delay
 		}
@@ -745,7 +807,12 @@ tooltip_begin :: proc(
 	side: Side = .Top
 	if options.below do side = .Bottom
 
-	tooltip_box := surface_layer_box(style.surface, {kind = .Fit, max = style.max_width}, .Tooltip, "")
+	tooltip_box := surface_layer_box(
+		style.surface,
+		{kind = .Fit, max = style.max_width},
+		.Tooltip,
+		"",
+	)
 	tooltip_box.text = style.text
 	if interactive {
 		tooltip_box.role = .None
@@ -791,7 +858,9 @@ tooltip_covered :: proc(ui: ^UI, target: Id) -> bool {
 		}
 		if layer.id == ui.tooltip.layer do continue
 
-		if (layer.anchor == target && layer.dismissable) || layer.menu || .Modal in prev_get(ui, layer.id).flags {
+		if (layer.anchor == target && layer.dismissable) ||
+		   layer.menu ||
+		   .Modal in prev_get(ui, layer.id).flags {
 			return true
 		}
 	}

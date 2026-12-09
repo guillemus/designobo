@@ -48,6 +48,7 @@ BOX_SLACK :: 0.5
 // How far a box is from Chrome's, in CSS px, or one of these.
 NOT_DRAWN :: -1.0
 NOT_HIDDEN :: -2.0
+HIT_WRONG :: -3.0 // a probe's click, compare_hits
 
 Known :: struct {
 	pixels:   int,
@@ -318,6 +319,11 @@ draw_fixture :: proc(
 	w, _ := strconv.parse_int(size[:size_separator])
 	h, _ := strconv.parse_int(size[size_separator + 1:])
 	html = strings.trim_left_space(html[comment_end + len(COMMENT_CLOSE):])
+	// <!-- hits: x,y ... --> are points whose click Chrome and the app should agree on.
+	if strings.has_prefix(html, "<!-- hits:") {
+		hits_end := strings.index(html, COMMENT_CLOSE)
+		html = strings.trim_left_space(html[hits_end + len(COMMENT_CLOSE):])
+	}
 
 	frame, frame_err := canvas_frame(html, w, h)
 	if frame_err != "" {
@@ -432,11 +438,78 @@ draw_fixture :: proc(
 		}
 	}
 
+	if chrome_hits, ok := expected_fields["hits"].(json.Object); ok {
+		compare_hits(&frame, chrome_hits, chrome_boxes, root_rect, &result, &report)
+	}
+
 	for warning in frame.warnings {
 		append(&report, fmt.aprintf("write_html: %s", warning))
 	}
 
 	return result, report, images, total, err
+}
+
+// Clicks at the fixture's probes: what the app hits, named as its nearest [data-name] layer, should
+// be what Chrome's elementFromPoint finds. A miss is recorded as a box "hit x,y".
+compare_hits :: proc(
+	frame: ^Canvas_Frame,
+	chrome_hits, chrome_boxes: json.Object,
+	root_rect: [4]f64,
+	result: ^Known,
+	report: ^[dynamic]string,
+) {
+	// Only [data-name] layers: Chrome sees no others.
+	names := make(map[string]string)
+	for name, id in frame.ids {
+		if name in chrome_boxes do names[id] = name
+	}
+
+	ref, ref_ok := render.node_ref(frame.root)
+	if !ref_ok do return
+	canvas := &render.state.frames[ref.frame]
+
+	probes := slice.map_keys(chrome_hits) or_else nil
+	slice.sort(probes)
+	for probe in probes {
+		want: Maybe(string)
+		if name, is_name := chrome_hits[probe].(json.String); is_name do want = name
+
+		comma := strings.index_byte(probe, ',')
+		x, _ := strconv.parse_f64(probe[:comma])
+		y, _ := strconv.parse_f64(probe[comma + 1:])
+		world_x := root_rect[0] + x - canvas.x
+		world_y := root_rect[1] + y - canvas.y
+
+		got: Maybe(string)
+		for node_idx := render.leaf_at(canvas, f32(world_x), f32(world_y)); node_idx >= 0; {
+			node := &canvas.nodes[node_idx]
+			if node_idx == 0 {
+				got = ""
+				break
+			}
+			if name, named := names[render.str_get(canvas, node.id)]; named {
+				got = name
+				break
+			}
+			node_idx = int(node.parent)
+		}
+
+		if got != want {
+			label := fmt.aprintf("hit %s", probe)
+			result.boxes[label] = HIT_WRONG
+			append(
+				report,
+				fmt.aprintf("%s: chrome hits %s, canvas %s", label, hit_name(want), hit_name(got)),
+			)
+		}
+	}
+}
+
+hit_name :: proc(name: Maybe(string)) -> string {
+	value, ok := name.?
+	if !ok do return "nothing"
+	if value == "" do return "the frame"
+	return value
 }
 
 box_of :: proc(value: json.Value) -> (box: [4]f64, ok: bool) {
@@ -688,6 +761,8 @@ box_off :: proc(off: f64) -> string {
 		return "not drawn"
 	case NOT_HIDDEN:
 		return "drawn, chrome hides it"
+	case HIT_WRONG:
+		return "hits another layer"
 	}
 
 	return fmt.aprintf("%spx off", num(off))
@@ -721,6 +796,7 @@ read_baseline :: proc() -> map[string]Known {
 				case json.String:
 					missing: f64 = NOT_HIDDEN
 					if value == "not drawn" do missing = NOT_DRAWN
+					if value == "hits another layer" do missing = HIT_WRONG
 					known.boxes[box] = missing
 				case json.Integer:
 					known.boxes[box] = f64(value)

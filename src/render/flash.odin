@@ -99,6 +99,9 @@ node_hash :: proc(frame: ^Frame, node: ^Node) -> u64 {
 	own.box = {}
 	own.bounds = {}
 	own.xform = {}
+	own.warp_index = 0
+	own.projection_index = 0
+	own.paint_span = 0
 	own.transform_first = 0
 	own.content_w = 0
 	own.min_content = 0

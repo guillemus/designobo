@@ -21,7 +21,15 @@ image_size :: proc(data: []u8) -> (w, h: int, density: int, ok: bool) {
 }
 
 // Premultiplied RGBA, scaled down to fit max_px when it is set.
-decode_image :: proc(data: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
+decode_image :: proc(
+	data: []u8,
+	max_px: int,
+	allocator := context.allocator,
+) -> (
+	pixels: []u8,
+	w, h: int,
+	ok: bool,
+) {
 	img, err := image.load_from_bytes(data, {.alpha_add_if_missing}, context.temp_allocator)
 	if err != nil do return nil, 0, 0, false
 	defer image.destroy(img, context.temp_allocator)

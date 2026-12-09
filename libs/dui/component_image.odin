@@ -74,7 +74,12 @@ Image_Options :: struct {
 	key:           u64,
 }
 
-image :: proc(ui: ^UI, src: string, options: Image_Options = {}, loc := #caller_location) -> Result {
+image :: proc(
+	ui: ^UI,
+	src: string,
+	options: Image_Options = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	box := Box {
 		width  = options.width,

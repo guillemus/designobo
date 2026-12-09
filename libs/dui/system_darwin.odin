@@ -184,14 +184,26 @@ system_settings_watch :: proc(event_type: u32) {
 	settings_event = event_type
 	if observer != nil do return
 
-	class := objc.objc_allocateClassPair(objc.objc_lookUpClass("NSObject"), "DuiSettingsObserver", 0)
+	class := objc.objc_allocateClassPair(
+		objc.objc_lookUpClass("NSObject"),
+		"DuiSettingsObserver",
+		0,
+	)
 	action := objc.sel_registerName("duiSettingsChanged:")
 	objc.class_addMethod(class, action, objc.IMP(rawptr(on_settings_changed)), "v@:@")
 	objc.objc_registerClassPair(class)
 	observer = (^NS.Object)(objc.class_createInstance(class, 0))
 
 	add :: proc(center: ^NS.Object, name: string, action: objc.SEL) {
-		send(nil, center, "addObserver:selector:name:object:", observer, action, ns_str(name), rawptr(nil))
+		send(
+			nil,
+			center,
+			"addObserver:selector:name:object:",
+			observer,
+			action,
+			ns_str(name),
+			rawptr(nil),
+		)
 	}
 
 	workspace := send(^NS.Object, ns_class("NSWorkspace"), "sharedWorkspace")
@@ -248,7 +260,12 @@ system_watch_reopen :: proc(window: ^sdl.Window) {
 // Zoom fills the screen but stops at the window's maximum size, keeping its top-left corner
 // where the screen allows (windowWillUseStandardFrame:defaultFrame:).
 @(private = "file")
-on_standard_frame :: proc "c" (self: NS.id, cmd: NS.SEL, window: ^NS.Object, screen: NS.Rect) -> NS.Rect {
+on_standard_frame :: proc "c" (
+	self: NS.id,
+	cmd: NS.SEL,
+	window: ^NS.Object,
+	screen: NS.Rect,
+) -> NS.Rect {
 	frame := send(NS.Rect, window, "frame")
 	content := send(NS.Rect, window, "contentRectForFrameRect:", screen)
 	limit := send(NS.Size, window, "contentMaxSize")
@@ -261,7 +278,11 @@ on_standard_frame :: proc "c" (self: NS.id, cmd: NS.SEL, window: ^NS.Object, scr
 
 	zoomed := send(NS.Rect, window, "frameRectForContentRect:", content)
 	top := frame.origin.y + frame.size.height
-	zoomed.origin.x = clamp(frame.origin.x, screen.origin.x, screen.origin.x + screen.size.width - zoomed.size.width)
+	zoomed.origin.x = clamp(
+		frame.origin.x,
+		screen.origin.x,
+		screen.origin.x + screen.size.width - zoomed.size.width,
+	)
 	zoomed.origin.y = clamp(
 		top - zoomed.size.height,
 		screen.origin.y,
@@ -279,7 +300,12 @@ system_watch_zoom :: proc(window: ^sdl.Window) {
 
 	selector := objc.sel_registerName("windowWillUseStandardFrame:defaultFrame:")
 	types :: "{CGRect={CGPoint=dd}{CGSize=dd}}@:@{CGRect={CGPoint=dd}{CGSize=dd}}"
-	objc.class_replaceMethod(objc.object_getClass(delegate), selector, objc.IMP(rawptr(on_standard_frame)), types)
+	objc.class_replaceMethod(
+		objc.object_getClass(delegate),
+		selector,
+		objc.IMP(rawptr(on_standard_frame)),
+		types,
+	)
 }
 
 // Puts the sidebar material behind the window's content, where its see-through parts show it.
@@ -350,7 +376,8 @@ vibrancy_sync :: proc(win: ^Window) {
 	if !ui.vibrancy do return
 
 	background := ui.styles.background
-	luminance := 0.2126 * f32(background.r) + 0.7152 * f32(background.g) + 0.0722 * f32(background.b)
+	luminance :=
+		0.2126 * f32(background.r) + 0.7152 * f32(background.g) + 0.0722 * f32(background.b)
 	dark := luminance < 128
 	if dark == win.vibrancy_dark && win.vibrancy_set {
 		return

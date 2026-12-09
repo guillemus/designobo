@@ -88,7 +88,13 @@ Clip_Promise :: struct {
 clip_promise: Clip_Promise
 
 @(private = "file")
-on_provide :: proc "c" (self: NS.id, cmd: NS.SEL, board: ^AK.Pasteboard, item: ^AK.PasteboardItem, type: ^NS.String) {
+on_provide :: proc "c" (
+	self: NS.id,
+	cmd: NS.SEL,
+	board: ^AK.Pasteboard,
+	item: ^AK.PasteboardItem,
+	type: ^NS.String,
+) {
 	context = clip_promise.ctx
 	if (^NS.Object)(self) != clip_promise.provider || item != clip_promise.item {
 		return
@@ -138,7 +144,11 @@ board_write :: proc(board: ^AK.Pasteboard, text, html: string) {
 	defer pool->drain()
 	@(static) class: objc.Class
 	if class == nil {
-		class = objc.objc_allocateClassPair(objc.objc_lookUpClass("NSObject"), "DuiClipProvider", 0)
+		class = objc.objc_allocateClassPair(
+			objc.objc_lookUpClass("NSObject"),
+			"DuiClipProvider",
+			0,
+		)
 
 		provide_sel := objc.sel_registerName("pasteboard:item:provideDataForType:")
 		objc.class_addMethod(class, provide_sel, objc.IMP(rawptr(on_provide)), "v@:@@@")
@@ -229,7 +239,13 @@ CLIP_IMAGE_TYPES := [?][2]string {
 	{"image/heic", "public.heic"},
 }
 
-board_image :: proc(board: ^AK.Pasteboard, allocator: mem.Allocator) -> (bytes: []u8, mime: string) {
+board_image :: proc(
+	board: ^AK.Pasteboard,
+	allocator: mem.Allocator,
+) -> (
+	bytes: []u8,
+	mime: string,
+) {
 	pool := NS.AutoreleasePool.alloc()->init()
 	defer pool->drain()
 

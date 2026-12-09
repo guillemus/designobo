@@ -61,7 +61,13 @@ Listbox :: struct {
 }
 
 @(private)
-list_open :: proc(ui: ^UI, selected: ^int, multi: ^Selection, options: Listbox, loc: runtime.Source_Code_Location) {
+list_open :: proc(
+	ui: ^UI,
+	selected: ^int,
+	multi: ^Selection,
+	options: Listbox,
+	loc: runtime.Source_Code_Location,
+) {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.listbox
@@ -212,7 +218,10 @@ list_close :: proc(ui: ^UI) {
 			multi.changed = true
 			ui.dirty = true
 		}
-	} else if ui.pointer.pressed[.Right] && list.right >= 0 && !list.none && !list.disabled[list.right] {
+	} else if ui.pointer.pressed[.Right] &&
+	   list.right >= 0 &&
+	   !list.none &&
+	   !list.disabled[list.right] {
 		if list.selected^ != list.right {
 			list.selected^ = list.right
 			list.changed = true
@@ -244,7 +253,8 @@ list_close :: proc(ui: ^UI) {
 		state.cursor = list.ids[focus_now]
 		state.cursor_key = list.keys[focus_now]
 	}
-	state.had_focus = focus_now >= 0 || ui.focus == list.id || (state.rename && ui.focus == state.rename_field)
+	state.had_focus =
+		focus_now >= 0 || ui.focus == list.id || (state.rename && ui.focus == state.rename_field)
 	state.count = len(list.ids)
 	state.drags = list.drags
 
@@ -268,14 +278,24 @@ listbox :: proc(ui: ^UI, selected: ^int, options: Listbox = {}, loc := #caller_l
 }
 
 @(private)
-listbox_multi_end :: proc(ui: ^UI, selection: ^Selection, options: Listbox, loc: runtime.Source_Code_Location) {
+listbox_multi_end :: proc(
+	ui: ^UI,
+	selection: ^Selection,
+	options: Listbox,
+	loc: runtime.Source_Code_Location,
+) {
 	list_close(ui)
 }
 
 // A listbox where rows are chosen by key into `selection`: Cmd+click toggles, Shift+click and
 // Shift+arrows select ranges, a drag over rows selects them, Cmd+A selects all, Escape clears.
 @(require_results, deferred_in = listbox_multi_end)
-listbox_multi :: proc(ui: ^UI, selection: ^Selection, options: Listbox = {}, loc := #caller_location) -> bool {
+listbox_multi :: proc(
+	ui: ^UI,
+	selection: ^Selection,
+	options: Listbox = {},
+	loc := #caller_location,
+) -> bool {
 	list_open(ui, nil, selection, options, loc)
 	return true
 }
@@ -290,7 +310,14 @@ Option :: struct {
 }
 
 @(private)
-option_enter :: proc(ui: ^UI, label: string, options: Option) -> (result: Result, renaming, built: bool) {
+option_enter :: proc(
+	ui: ^UI,
+	label: string,
+	options: Option,
+) -> (
+	result: Result,
+	renaming, built: bool,
+) {
 	list := &ui.lists[len(ui.lists) - 1]
 	style := list.style
 	state := list.state
@@ -394,7 +421,11 @@ option_enter :: proc(ui: ^UI, label: string, options: Option) -> (result: Result
 		}
 
 		if result.clicked && !options.disabled && plain && was_selected && list.renamable {
-			if press.focused && press.selected && len(multi.keys) == 1 && ui.pointer.clicks == 1 && !press.moved {
+			if press.focused &&
+			   press.selected &&
+			   len(multi.keys) == 1 &&
+			   ui.pointer.clicks == 1 &&
+			   !press.moved {
 				state.rename_wait = true
 				state.rename_wait_at = ui.time + DOUBLE_CLICK_TIME
 				state.rename_wait_key = item_key
@@ -596,7 +627,15 @@ option_row_end :: proc(
 
 // An option whose content the caller builds; `label` names the row for type-select and assistive tech.
 @(deferred_in_out = option_row_end)
-option_row :: proc(ui: ^UI, label: string, options: Option = {}, loc := #caller_location) -> (Result, bool) {
+option_row :: proc(
+	ui: ^UI,
+	label: string,
+	options: Option = {},
+	loc := #caller_location,
+) -> (
+	Result,
+	bool,
+) {
 	result, _, built := option_enter(ui, label, options)
 	return result, built
 }
@@ -615,7 +654,11 @@ list_section :: proc(ui: ^UI, label: string, loc := #caller_location) {
 
 	id := make_id(ui, loc, row + 1)
 	padding := style.option.padding
-	enter_node(ui, id, {width = grow(), padding = padding, fill = style.section_fill, position = .Sticky})
+	enter_node(
+		ui,
+		id,
+		{width = grow(), padding = padding, fill = style.section_fill, position = .Sticky},
+	)
 	text(ui, label, style_options(style.section))
 	leave(ui)
 }
@@ -777,7 +820,13 @@ select :: proc(
 		popover := surface_layer_box(style.popup, fit(), .Listbox, select_options.label)
 
 		layer_options := Layer_Options {
-			anchor = {to = id, side = .Bottom, align = .Start, offset = style.offset, match_width = true},
+			anchor = {
+				to = id,
+				side = .Bottom,
+				align = .Start,
+				offset = style.offset,
+				match_width = true,
+			},
 			dismissable = true,
 			autofocus = true,
 			box = popover,
@@ -787,7 +836,12 @@ select :: proc(
 
 		selected := value^
 		scroll_id := sub_id(layer_id, LIST_SCROLL_TAG)
-		scroll_begin(ui, scroll_id, {width = grow(), height = {kind = .Fit, max = style.max_height}}, false)
+		scroll_begin(
+			ui,
+			scroll_id,
+			{width = grow(), height = {kind = .Fit, max = style.max_height}},
+			false,
+		)
 
 		list := List_Ctx {
 			id       = layer_id,
@@ -1022,7 +1076,12 @@ combobox :: proc(
 				combobox_state.open = true
 				combobox_state.active = first_enabled
 				if !down && len(filtered) > 0 {
-					combobox_state.active = combobox_step(filtered[:], options.disabled_items, 0, -1)
+					combobox_state.active = combobox_step(
+						filtered[:],
+						options.disabled_items,
+						0,
+						-1,
+					)
 				}
 				if show_all {
 					for item_idx, filtered_idx in filtered {
@@ -1035,14 +1094,20 @@ combobox :: proc(
 				step := -1
 				if down do step = 1
 
-				combobox_state.active = combobox_step(filtered[:], options.disabled_items, combobox_state.active, step)
+				combobox_state.active = combobox_step(
+					filtered[:],
+					options.disabled_items,
+					combobox_state.active,
+					step,
+				)
 			}
 			ui.dirty = true
 		}
 
 		if combobox_state.open && key_peek(ui, .Enter) {
 			_ = key_pressed(ui, .Enter)
-			if len(filtered) > 0 && !item_disabled(options.disabled_items, filtered[combobox_state.active]) {
+			if len(filtered) > 0 &&
+			   !item_disabled(options.disabled_items, filtered[combobox_state.active]) {
 				committed = filtered[combobox_state.active]
 			}
 		}
@@ -1065,7 +1130,8 @@ combobox :: proc(
 
 		if key_peek(ui, .Tab) || key_peek(ui, .Tab, {.Shift}) {
 			for item, item_idx in items {
-				if strings.equal_fold(item, query_text) && !item_disabled(options.disabled_items, item_idx) {
+				if strings.equal_fold(item, query_text) &&
+				   !item_disabled(options.disabled_items, item_idx) {
 					committed = item_idx
 					break
 				}
@@ -1086,7 +1152,11 @@ combobox :: proc(
 
 	enter_node(ui, id, {width = width})
 
-	field_result := field_begin(ui, query, {placeholder = options.placeholder, label = options.label, width = grow()})
+	field_result := field_begin(
+		ui,
+		query,
+		{placeholder = options.placeholder, label = options.label, width = grow()},
+	)
 	field_text(ui)
 
 	toggle := Button {
@@ -1172,7 +1242,13 @@ combobox :: proc(
 		popover := surface_layer_box(style.popup, fit(), .Listbox, options.label)
 
 		layer_options := Layer_Options {
-			anchor = {to = id, side = .Bottom, align = .Start, offset = style.offset, match_width = true},
+			anchor = {
+				to = id,
+				side = .Bottom,
+				align = .Start,
+				offset = style.offset,
+				match_width = true,
+			},
 			dismissable = true,
 			box = popover,
 			extra = {.No_Blur},
@@ -1188,7 +1264,11 @@ combobox :: proc(
 		)
 
 		if len(filtered) == 0 {
-			enter_node(ui, sub_id(layer_id, 0xe), {padding = style.empty_padding, text = {color = style.empty}})
+			enter_node(
+				ui,
+				sub_id(layer_id, 0xe),
+				{padding = style.empty_padding, text = {color = style.empty}},
+			)
 			empty_idx := add_node(ui, sub_id(layer_id, 0xf), .Text, {})
 
 			empty_text := "No results"
@@ -1337,7 +1417,8 @@ tabs_keys :: proc(ui: ^UI, id: Id, selected: ^int, shown: []int, options: Tabs) 
 	mac := ui.host.platform == .Mac
 	if key_pressed(ui, .Tab, {.Ctrl}) || (inside && key_pressed(ui, .Page_Down, {.Ctrl})) {
 		step = 1
-	} else if key_pressed(ui, .Tab, {.Ctrl, .Shift}) || (inside && key_pressed(ui, .Page_Up, {.Ctrl})) {
+	} else if key_pressed(ui, .Tab, {.Ctrl, .Shift}) ||
+	   (inside && key_pressed(ui, .Page_Up, {.Ctrl})) {
 		step = -1
 	} else if mac && key_pressed(ui, .Right_Bracket, {.Cmd, .Shift}) {
 		step = 1
@@ -1403,7 +1484,13 @@ tabs_neighbour :: proc(options: Tabs, shown: []int, closing: int) -> int {
 }
 
 @(private)
-tabs_end :: proc(ui: ^UI, selected: ^int, labels: []string, options: Tabs, loc: runtime.Source_Code_Location) {
+tabs_end :: proc(
+	ui: ^UI,
+	selected: ^int,
+	labels: []string,
+	options: Tabs,
+	loc: runtime.Source_Code_Location,
+) {
 	leave(ui)
 	leave(ui)
 }
@@ -1455,14 +1542,22 @@ tabs_drag :: proc(ui: ^UI, tabs_state: ^Tabs_State, options: Tabs, tab_ids: []Id
 	if pos > 0 && centre <= rect_center(prev_get(ui, tab_ids[order[pos - 1]]).rect).x {
 		order[pos - 1], order[pos] = order[pos], order[pos - 1]
 		ui.dirty = true
-	} else if pos >= 0 && pos + 1 < len(order) && centre >= rect_center(prev_get(ui, tab_ids[order[pos + 1]]).rect).x {
+	} else if pos >= 0 &&
+	   pos + 1 < len(order) &&
+	   centre >= rect_center(prev_get(ui, tab_ids[order[pos + 1]]).rect).x {
 		order[pos + 1], order[pos] = order[pos], order[pos + 1]
 		ui.dirty = true
 	}
 }
 
 @(require_results, deferred_in = tabs_end)
-tabs :: proc(ui: ^UI, selected: ^int, labels: []string, options: Tabs = {}, loc := #caller_location) -> bool {
+tabs :: proc(
+	ui: ^UI,
+	selected: ^int,
+	labels: []string,
+	options: Tabs = {},
+	loc := #caller_location,
+) -> bool {
 	style := options.style
 	if style == nil {
 		style = &ui.styles.tabs
@@ -1518,7 +1613,9 @@ tabs :: proc(ui: ^UI, selected: ^int, labels: []string, options: Tabs = {}, loc 
 
 		result := interact(ui, tab_id)
 		pointer_down := result.pressed && ui.pointer.pressed[.Left]
-		if (result.clicked || pointer_down || spring_load(ui, tab_id)) && enabled && selected^ != tab_idx {
+		if (result.clicked || pointer_down || spring_load(ui, tab_id)) &&
+		   enabled &&
+		   selected^ != tab_idx {
 			selected^ = tab_idx
 			ui.dirty = true
 		}
@@ -1591,7 +1688,9 @@ tabs :: proc(ui: ^UI, selected: ^int, labels: []string, options: Tabs = {}, loc 
 			if result.focused do ui.closes_tab = true
 
 			if result.focused &&
-			   (key_pressed(ui, .Delete) || key_pressed(ui, .Backspace) || key_pressed(ui, .W, {primary_mod(ui)})) {
+			   (key_pressed(ui, .Delete) ||
+					   key_pressed(ui, .Backspace) ||
+					   key_pressed(ui, .W, {primary_mod(ui)})) {
 				close = tab_idx
 				refocus = true
 			}
@@ -1648,6 +1747,10 @@ tabs :: proc(ui: ^UI, selected: ^int, labels: []string, options: Tabs = {}, loc 
 		panel_label = labels[selected^]
 	}
 
-	enter_node(ui, sub_id(id, 2), {width = grow(), gap = style.panel_gap, role = .Tab_Panel, label = panel_label})
+	enter_node(
+		ui,
+		sub_id(id, 2),
+		{width = grow(), gap = style.panel_gap, role = .Tab_Panel, label = panel_label},
+	)
 	return true
 }

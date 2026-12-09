@@ -226,7 +226,8 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 		due := host.out.wake_at > 0 && now(host) >= host.out.wake_at
 		quiet := !got_event && !host.out.rerun && !host.more_frames && !host.out.next_frame && !due
 		when DUI_TEST {
-			if host.script.active && !(host.script.ended && host.script.at >= len(host.script.steps)) {
+			if host.script.active &&
+			   !(host.script.ended && host.script.at >= len(host.script.steps)) {
 				quiet = false
 			}
 		}

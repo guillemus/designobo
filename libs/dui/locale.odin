@@ -128,7 +128,20 @@ MONTHS := [?][12]string {
 		"november",
 		"december",
 	},
-	{"1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"},
+	{
+		"1月",
+		"2月",
+		"3月",
+		"4月",
+		"5月",
+		"6月",
+		"7月",
+		"8月",
+		"9月",
+		"10月",
+		"11月",
+		"12月",
+	},
 }
 
 @(private = "file")
@@ -195,7 +208,12 @@ format_date :: proc(loc: Locale, date: Date, allocator := context.temp_allocator
 }
 
 // A number with a fixed count of decimals in the locale's decimal and grouping signs.
-format_fixed :: proc(ui: ^UI, value: f64, decimals: int, allocator := context.temp_allocator) -> string {
+format_fixed :: proc(
+	ui: ^UI,
+	value: f64,
+	decimals: int,
+	allocator := context.temp_allocator,
+) -> string {
 	number_settings := number_format(ui)
 	digits := fmt.tprintf("%.*f", max(decimals, 0), abs(value))
 	whole := digits
@@ -233,7 +251,12 @@ format_distance :: proc(ui: ^UI, km: f64, allocator := context.temp_allocator) -
 }
 
 // An amount in the given currency sign, placed and separated the locale's way.
-format_currency :: proc(ui: ^UI, amount: f64, sign: string, allocator := context.temp_allocator) -> string {
+format_currency :: proc(
+	ui: ^UI,
+	amount: f64,
+	sign: string,
+	allocator := context.temp_allocator,
+) -> string {
 	number := format_fixed(ui, amount, 2)
 	if ui.locale.currency_last {
 		return fmt.aprintf("%s\u00a0%s", number, sign, allocator = allocator)
@@ -251,7 +274,11 @@ Time_Of_Day :: struct {
 }
 
 // "2:05 PM" on a 12 hour clock, "14:05" on a 24 hour one.
-format_time :: proc(time_of_day: Time_Of_Day, hour_cycle: int, allocator := context.temp_allocator) -> string {
+format_time :: proc(
+	time_of_day: Time_Of_Day,
+	hour_cycle: int,
+	allocator := context.temp_allocator,
+) -> string {
 	hour := clamp(time_of_day.hour, 0, 23)
 	minute := clamp(time_of_day.minute, 0, 59)
 	if hour_cycle == 12 {

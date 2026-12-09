@@ -220,7 +220,10 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		precise := noted && note.precise
 		// SDL's direction, AppKit's pixels.
 		if precise {
-			delta = {abs(f32(note.delta.x)) * math.sign(delta_x), abs(f32(note.delta.y)) * math.sign(delta_y)}
+			delta = {
+				abs(f32(note.delta.x)) * math.sign(delta_x),
+				abs(f32(note.delta.y)) * math.sign(delta_y),
+			}
 		}
 		input_wheel(ui, delta, {event.wheel.mouse_x, event.wheel.mouse_y}, precise)
 
@@ -326,7 +329,16 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 			shifted = key_of(layout_shifted(event.key.scancode))
 		}
 
-		input_key(ui, key, mods, event.type == .KEY_DOWN, event.key.repeat, code, location, shifted)
+		input_key(
+			ui,
+			key,
+			mods,
+			event.type == .KEY_DOWN,
+			event.key.repeat,
+			code,
+			location,
+			shifted,
+		)
 
 	// SDL reports Finder and Dock open requests and URL events as drops on no window.
 	case .DROP_FILE:
@@ -353,7 +365,9 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		selected := 0
 		if event.edit.start >= 0 {
 			cursor = char_to_byte(composition, int(event.edit.start))
-			selected = char_to_byte(composition, int(event.edit.start + max(event.edit.length, 0))) - cursor
+			selected =
+				char_to_byte(composition, int(event.edit.start + max(event.edit.length, 0))) -
+				cursor
 		}
 		input_compose(ui, composition, cursor, selected)
 	}
@@ -551,7 +565,12 @@ window_flush :: proc(win: ^Window) -> (again: bool) {
 		ime_rect := out.ime.rect
 		if ime_rect != win.ime_rect {
 			win.ime_rect = ime_rect
-			input_area := sdl.Rect{i32(ime_rect.x), i32(ime_rect.y), i32(max(ime_rect.w, 1)), i32(ime_rect.h)}
+			input_area := sdl.Rect {
+				i32(ime_rect.x),
+				i32(ime_rect.y),
+				i32(max(ime_rect.w, 1)),
+				i32(ime_rect.h),
+			}
 			_ = sdl.SetTextInputArea(win.window, &input_area, 0)
 		}
 	}
@@ -561,7 +580,10 @@ window_flush :: proc(win: ^Window) -> (again: bool) {
 	if out.title != win.title {
 		delete(win.title)
 		win.title = strings.clone(out.title)
-		_ = sdl.SetWindowTitle(win.window, strings.clone_to_cstring(win.title, context.temp_allocator))
+		_ = sdl.SetWindowTitle(
+			win.window,
+			strings.clone_to_cstring(win.title, context.temp_allocator),
+		)
 	}
 
 	if win.a11y_dirty || len(win.announce) > 0 {
@@ -609,7 +631,11 @@ window_sync_cursor :: proc(win: ^Window, cursor: Cursor) {
 }
 
 @(private)
-window_hit_test :: proc "c" (window: ^sdl.Window, area: ^sdl.Point, data: rawptr) -> sdl.HitTestResult {
+window_hit_test :: proc "c" (
+	window: ^sdl.Window,
+	area: ^sdl.Point,
+	data: rawptr,
+) -> sdl.HitTestResult {
 	context = runtime.default_context()
 	win := (^Window)(data)
 	if win.ui == nil do return .NORMAL
@@ -699,7 +725,13 @@ window_clipboard_count :: proc(user: rawptr) -> int {
 	return clip_count()
 }
 
-window_clipboard_image :: proc(user: rawptr, allocator: mem.Allocator) -> (bytes: []u8, mime: string) {
+window_clipboard_image :: proc(
+	user: rawptr,
+	allocator: mem.Allocator,
+) -> (
+	bytes: []u8,
+	mime: string,
+) {
 	return clip_read_image(allocator)
 }
 

@@ -70,7 +70,8 @@ date_from_days :: proc(days: int) -> Date {
 
 	era := era_source / 146097
 	day_of_era := era_days - era * 146097
-	year_of_era := (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+	year_of_era :=
+		(day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
 	day_of_year := day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
 	shifted_month := (5 * day_of_year + 2) / 153
 	day := day_of_year - (153 * shifted_month + 2) / 5 + 1
@@ -144,7 +145,12 @@ date_between :: proc(date, a, b: Date) -> bool {
 
 // The first pick anchors a range and the second completes it, in either order.
 @(private = "file")
-calendar_range_pick :: proc(ui: ^UI, cal_state: ^Calendar_State, range: ^Date_Range, date: Date) -> bool {
+calendar_range_pick :: proc(
+	ui: ^UI,
+	cal_state: ^Calendar_State,
+	range: ^Date_Range,
+	date: Date,
+) -> bool {
 	ui.dirty = true
 	if !cal_state.pending {
 		cal_state.anchor = date
@@ -172,19 +178,35 @@ date_unavailable :: proc(options: Calendar, date: Date) -> bool {
 }
 
 // A month grid. Arrows move by day and week, Home and End to the week's ends, Page keys by month (Shift by year).
-calendar :: proc(ui: ^UI, value: ^Date, options: Calendar = {}, loc := #caller_location) -> Result {
+calendar :: proc(
+	ui: ^UI,
+	value: ^Date,
+	options: Calendar = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	return calendar_id(ui, id, value, options)
 }
 
 // A month grid that selects a span of days. Escape drops a pending start.
-range_calendar :: proc(ui: ^UI, value: ^Date_Range, options: Calendar = {}, loc := #caller_location) -> Result {
+range_calendar :: proc(
+	ui: ^UI,
+	value: ^Date_Range,
+	options: Calendar = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	return calendar_id(ui, id, &value.start, options, value)
 }
 
 @(private)
-calendar_id :: proc(ui: ^UI, id: Id, value: ^Date, options: Calendar, range: ^Date_Range = nil) -> Result {
+calendar_id :: proc(
+	ui: ^UI,
+	id: Id,
+	value: ^Date,
+	options: Calendar,
+	range: ^Date_Range = nil,
+) -> Result {
 	result := Result {
 		id = id,
 	}
@@ -291,7 +313,11 @@ calendar_id :: proc(ui: ^UI, id: Id, value: ^Date, options: Calendar, range: ^Da
 	for &column in columns {
 		column = fixed(CALENDAR_CELL)
 	}
-	enter_node(ui, sub_id(id, 3), {columns = columns, gap = 2, row_gap = 2, role = .Grid, label = month_title})
+	enter_node(
+		ui,
+		sub_id(id, 3),
+		{columns = columns, gap = 2, row_gap = 2, role = .Grid, label = month_title},
+	)
 
 	for column_idx in 0 ..< 7 {
 		name := weekday_short(locale, locale.first_weekday + column_idx)
@@ -358,7 +384,10 @@ calendar_id :: proc(ui: ^UI, id: Id, value: ^Date, options: Calendar, range: ^Da
 			span = date_between(date, cal_state.anchor, preview)
 		} else if range != nil {
 			edge = date == range.start || date == range.end
-			selected = date_valid(range.start) && date_valid(range.end) && date_between(date, range.start, range.end)
+			selected =
+				date_valid(range.start) &&
+				date_valid(range.end) &&
+				date_between(date, range.start, range.end)
 			span = selected
 		}
 
@@ -593,7 +622,12 @@ segment_range :: proc(date: Date, segment: Segment) -> (int, int) {
 
 // Day, month and year segments in locale order. Left and Right move between them,
 // Up and Down step with wrap, digits fill a segment and move on once it is complete.
-date_field :: proc(ui: ^UI, value: ^Date, options: Date_Field = {}, loc := #caller_location) -> Result {
+date_field :: proc(
+	ui: ^UI,
+	value: ^Date,
+	options: Date_Field = {},
+	loc := #caller_location,
+) -> Result {
 	style := options.style
 	if style == nil do style = &ui.styles.field
 
@@ -911,7 +945,12 @@ Date_Picker_State :: struct {
 }
 
 // A button showing the date in the locale's format; it opens a calendar dialog.
-date_picker :: proc(ui: ^UI, value: ^Date, options: Date_Picker = {}, loc := #caller_location) -> Result {
+date_picker :: proc(
+	ui: ^UI,
+	value: ^Date,
+	options: Date_Picker = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	picker_state, _ := get_state(ui, sub_id(id, 0xda7e), Date_Picker_State)
 
@@ -925,7 +964,12 @@ date_picker :: proc(ui: ^UI, value: ^Date, options: Date_Picker = {}, loc := #ca
 	result := interact(ui, id)
 	box := button_box(
 		ui,
-		{variant = .Outline, width = options.width, disabled = options.disabled, label = options.label},
+		{
+			variant = .Outline,
+			width = options.width,
+			disabled = options.disabled,
+			label = options.label,
+		},
 	)
 	box.justify = .Start
 
@@ -968,13 +1012,22 @@ date_picker :: proc(ui: ^UI, value: ^Date, options: Date_Picker = {}, loc := #ca
 }
 
 // A button showing a span of dates; its calendar dialog picks the start, then the end.
-date_range_picker :: proc(ui: ^UI, value: ^Date_Range, options: Date_Picker = {}, loc := #caller_location) -> Result {
+date_range_picker :: proc(
+	ui: ^UI,
+	value: ^Date_Range,
+	options: Date_Picker = {},
+	loc := #caller_location,
+) -> Result {
 	id := make_id(ui, loc, options.key)
 	picker_state, _ := get_state(ui, sub_id(id, 0xda7e), Date_Picker_State)
 
 	shown := ""
 	if date_valid(value.start) && date_valid(value.end) {
-		shown = fmt.tprintf("%s – %s", format_date(ui.locale, value.start), format_date(ui.locale, value.end))
+		shown = fmt.tprintf(
+			"%s – %s",
+			format_date(ui.locale, value.start),
+			format_date(ui.locale, value.end),
+		)
 	}
 	text := shown
 	if len(text) == 0 {
@@ -985,7 +1038,12 @@ date_range_picker :: proc(ui: ^UI, value: ^Date_Range, options: Date_Picker = {}
 	result := interact(ui, id)
 	box := button_box(
 		ui,
-		{variant = .Outline, width = options.width, disabled = options.disabled, label = options.label},
+		{
+			variant = .Outline,
+			width = options.width,
+			disabled = options.disabled,
+			label = options.label,
+		},
 	)
 	box.justify = .Start
 

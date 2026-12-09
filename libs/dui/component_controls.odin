@@ -241,7 +241,13 @@ default_enter :: proc(ui: ^UI) -> bool {
 	return key_pressed(ui, .Enter)
 }
 
-icon_button :: proc(ui: ^UI, icon: Icon, label: string, options: Button = {}, loc := #caller_location) -> Result {
+icon_button :: proc(
+	ui: ^UI,
+	icon: Icon,
+	label: string,
+	options: Button = {},
+	loc := #caller_location,
+) -> Result {
 	icon_options := options
 	icon_options.icon = icon
 	icon_options.size = .Icon
@@ -320,7 +326,13 @@ check_draw :: proc(ui: ^UI, node: ^Node) {
 	}
 }
 
-checkbox :: proc(ui: ^UI, label: string, value: ^bool, options: Check = {}, loc := #caller_location) -> Result {
+checkbox :: proc(
+	ui: ^UI,
+	label: string,
+	value: ^bool,
+	options: Check = {},
+	loc := #caller_location,
+) -> Result {
 	style := options.style
 	if style == nil do style = &ui.styles.checkbox
 
@@ -455,7 +467,13 @@ switch_draw :: proc(ui: ^UI, node: ^Node) {
 	draw_rect(ui, knob_rect, style.knob, style.knob_radius)
 }
 
-toggle_switch :: proc(ui: ^UI, label: string, value: ^bool, options: Switch = {}, loc := #caller_location) -> Result {
+toggle_switch :: proc(
+	ui: ^UI,
+	label: string,
+	value: ^bool,
+	options: Switch = {},
+	loc := #caller_location,
+) -> Result {
 	style := options.style
 	if style == nil do style = &ui.styles.toggle
 
@@ -501,7 +519,8 @@ toggle_switch :: proc(ui: ^UI, label: string, value: ^bool, options: Switch = {}
 	if value^ do target = 1
 
 	values := [1]f32{target}
-	thumb := tween_slice(ui, sub_id(id, 0x5717), values[:], {duration = SWITCH_DURATION, ease = EASE_IN_OUT})[0]
+	thumb :=
+		tween_slice(ui, sub_id(id, 0x5717), values[:], {duration = SWITCH_DURATION, ease = EASE_IN_OUT})[0]
 	if drag.moved do thumb = drag.t
 
 	row_cursor: Cursor = .Default
@@ -535,7 +554,12 @@ toggle_switch :: proc(ui: ^UI, label: string, value: ^bool, options: Switch = {}
 		ui,
 		sub_id(id, 1),
 		.Box,
-		{width = fixed(style.width), height = fixed(style.height), radius = style.radius, fill = track},
+		{
+			width = fixed(style.width),
+			height = fixed(style.height),
+			radius = style.radius,
+			fill = track,
+		},
 	)
 
 	switch_data := new(Switch_Draw, ui.temp)
@@ -763,16 +787,31 @@ slider_draw :: proc(ui: ^UI, node: ^Node) {
 		draw_rect(ui, {track_x, rect.y, track_h, rect.h}, style.track, style.track_radius)
 
 		fill_y := thumb_rect.y + thumb / 2
-		draw_rect(ui, {track_x, fill_y, track_h, rect.y + rect.h - fill_y}, style.fill, style.track_radius)
+		draw_rect(
+			ui,
+			{track_x, fill_y, track_h, rect.y + rect.h - fill_y},
+			style.fill,
+			style.track_radius,
+		)
 	} else {
 		track_y := rect.y + (rect.h - track_h) / 2
 		draw_rect(ui, {rect.x, track_y, rect.w, track_h}, style.track, style.track_radius)
-		draw_rect(ui, {rect.x, track_y, thumb_rect.x + thumb / 2 - rect.x, track_h}, style.fill, style.track_radius)
+		draw_rect(
+			ui,
+			{rect.x, track_y, thumb_rect.x + thumb / 2 - rect.x, track_h},
+			style.fill,
+			style.track_radius,
+		)
 	}
 
 	if ui.focus == node.id && ui.focus_visible {
 		spread := style.ring_spread
-		ring_rect := Rect{thumb_rect.x - spread, thumb_rect.y - spread, thumb + spread * 2, thumb + spread * 2}
+		ring_rect := Rect {
+			thumb_rect.x - spread,
+			thumb_rect.y - spread,
+			thumb + spread * 2,
+			thumb + spread * 2,
+		}
 		draw_rect(ui, ring_rect, style.ring, style.thumb_radius + spread)
 	}
 
@@ -780,7 +819,14 @@ slider_draw :: proc(ui: ^UI, node: ^Node) {
 		draw_shadow(ui, thumb_rect, style.thumb_radius, style.thumb_shadow)
 	}
 
-	draw_rect(ui, thumb_rect, style.thumb, style.thumb_radius, style.thumb_border, style.thumb_border_width)
+	draw_rect(
+		ui,
+		thumb_rect,
+		style.thumb,
+		style.thumb_radius,
+		style.thumb_border,
+		style.thumb_border_width,
+	)
 }
 
 SLIDER_GRAB_TAG :: 0x96ab
@@ -850,7 +896,13 @@ slider :: proc(
 
 			drag.reset = on_thumb && ui.pointer.clicks == 2
 			if !on_thumb && ui.host.platform == .Windows {
-				toward := fraction_at({pointer.x, pointer.y, 0, 0}, rect, track_len, thumb, vertical)
+				toward := fraction_at(
+					{pointer.x, pointer.y, 0, 0},
+					rect,
+					track_len,
+					thumb,
+					vertical,
+				)
 				if lo + toward * (hi - lo) > new_value {
 					new_value += big_step
 				} else {
@@ -897,10 +949,14 @@ slider :: proc(
 			if key_pressed(ui, .Left) || key_pressed(ui, .Down) {
 				new_value -= step
 			}
-			if key_pressed(ui, .Right, {.Shift}) || key_pressed(ui, .Up, {.Shift}) || key_pressed(ui, .Page_Up) {
+			if key_pressed(ui, .Right, {.Shift}) ||
+			   key_pressed(ui, .Up, {.Shift}) ||
+			   key_pressed(ui, .Page_Up) {
 				new_value += big_step
 			}
-			if key_pressed(ui, .Left, {.Shift}) || key_pressed(ui, .Down, {.Shift}) || key_pressed(ui, .Page_Down) {
+			if key_pressed(ui, .Left, {.Shift}) ||
+			   key_pressed(ui, .Down, {.Shift}) ||
+			   key_pressed(ui, .Page_Down) {
 				new_value -= big_step
 			}
 			if key_pressed(ui, .Home) do new_value = lo
@@ -974,7 +1030,12 @@ slider :: proc(
 	slider_node.draw_data = slider_data
 
 	if options.value_tip && drag.tip && rect.w > 0 {
-		slider_tip(ui, id, slider_thumb(rect, slider_data.t, thumb, vertical), slider_node.a11y.value)
+		slider_tip(
+			ui,
+			id,
+			slider_thumb(rect, slider_data.t, thumb, vertical),
+			slider_node.a11y.value,
+		)
 	}
 
 	ui.last_id = id
@@ -1002,7 +1063,13 @@ slider_tip :: proc(ui: ^UI, id: Id, thumb: Rect, content: string) {
 }
 
 // A negative fraction draws an indeterminate bar with no value.
-progress :: proc(ui: ^UI, fraction: f32, label: string = "", style: ^Progress_Style = nil, loc := #caller_location) {
+progress :: proc(
+	ui: ^UI,
+	fraction: f32,
+	label: string = "",
+	style: ^Progress_Style = nil,
+	loc := #caller_location,
+) {
 	id := make_id(ui, loc)
 	if fraction < 0 {
 		bar_idx := progress_track(ui, id, .Progress_Bar, label, style)
@@ -1016,7 +1083,12 @@ progress :: proc(ui: ^UI, fraction: f32, label: string = "", style: ^Progress_St
 			ui,
 			sub_id(id, 1),
 			.Box,
-			{width = percent(40), height = grow(), fill = bar_style.fill, radius = bar_style.radius},
+			{
+				width = percent(40),
+				height = grow(),
+				fill = bar_style.fill,
+				radius = bar_style.radius,
+			},
 		)
 		leave(ui)
 		return
@@ -1063,7 +1135,13 @@ progress_style :: proc(ui: ^UI, style: ^Progress_Style) -> ^Progress_Style {
 }
 
 @(private)
-progress_track :: proc(ui: ^UI, id: Id, role: Role, label: string, custom: ^Progress_Style) -> i32 {
+progress_track :: proc(
+	ui: ^UI,
+	id: Id,
+	role: Role,
+	label: string,
+	custom: ^Progress_Style,
+) -> i32 {
 	style := progress_style(ui, custom)
 	bar_box := Box {
 		dir    = .Row,
@@ -1241,7 +1319,11 @@ underline_draw :: proc(ui: ^UI, node: ^Node) {
 	if node.layout == nil do return
 
 	style := (^Link_Style)(node.draw_data)
-	draw_rect(ui, {node.x, node.y + node.h - 2, node.layout.width, style.underline}, node.style.color)
+	draw_rect(
+		ui,
+		{node.x, node.y + node.h - 2, node.layout.width, style.underline},
+		node.style.color,
+	)
 }
 
 Disclosure :: struct {
@@ -1266,7 +1348,13 @@ disclosure_end :: proc(
 }
 
 @(require_results, deferred_in_out = disclosure_end)
-disclosure :: proc(ui: ^UI, title: string, open: ^bool, options: Disclosure = {}, loc := #caller_location) -> bool {
+disclosure :: proc(
+	ui: ^UI,
+	title: string,
+	open: ^bool,
+	options: Disclosure = {},
+	loc := #caller_location,
+) -> bool {
 	style := options.style
 	if style == nil do style = &ui.styles.disclosure
 

@@ -376,7 +376,12 @@ script_pointer :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 	case "drag-over":
 		parts := strings.split(arg, "|", context.temp_allocator)
 		if len(parts) != 2 || (parts[0] != "text" && parts[0] != "file") {
-			report(host, false, fmt.tprintf("drag-over:%s", arg), "want text|target or file|target")
+			report(
+				host,
+				false,
+				fmt.tprintf("drag-over:%s", arg),
+				"want text|target or file|target",
+			)
 			return true
 		}
 
@@ -436,7 +441,13 @@ pointer_at :: proc(host: ^Sdl_Host, spec: string) -> ([2]f32, bool) {
 }
 
 @(private)
-pointer_ends :: proc(host: ^Sdl_Host, command, arg: string) -> (from_pos, to_pos: [2]f32, ok: bool) {
+pointer_ends :: proc(
+	host: ^Sdl_Host,
+	command, arg: string,
+) -> (
+	from_pos, to_pos: [2]f32,
+	ok: bool,
+) {
 	ends := strings.split(arg, ">", context.temp_allocator)
 	if len(ends) != 2 {
 		report(host, false, fmt.tprintf("%s:%s", command, arg), "want a>b")

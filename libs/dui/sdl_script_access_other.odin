@@ -18,7 +18,15 @@ ax_values :: proc(host: ^Sdl_Host, target, name: string) -> ([]string, string) {
 	return nil, "macOS only"
 }
 
-ax_query :: proc(host: ^Sdl_Host, node: A11y_Node, name: string) -> (got: string, ok: bool, err: string) {
+ax_query :: proc(
+	host: ^Sdl_Host,
+	node: A11y_Node,
+	name: string,
+) -> (
+	got: string,
+	ok: bool,
+	err: string,
+) {
 	return "", false, "macOS only"
 }
 

@@ -130,7 +130,15 @@ image_size :: proc(bytes: []u8) -> (w, h: int, density: int, ok: bool) {
 	return w, h, density, true
 }
 
-decode_image :: proc(bytes: []u8, max_px: int, allocator := context.allocator) -> (pixels: []u8, w, h: int, ok: bool) {
+decode_image :: proc(
+	bytes: []u8,
+	max_px: int,
+	allocator := context.allocator,
+) -> (
+	pixels: []u8,
+	w, h: int,
+	ok: bool,
+) {
 	if len(bytes) == 0 do return nil, 0, 0, false
 
 	data := CFDataCreate(nil, raw_data(bytes), c.long(len(bytes)))

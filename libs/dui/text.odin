@@ -170,7 +170,19 @@ no_line_start :: proc(r: rune) -> bool {
 	     '〗',
 	     '〟':
 		return true
-	case '’', '”', 'ゝ', 'ゞ', 'ヽ', 'ヾ', '々', '〻', '・', '‥', '…', '％', '\u200b':
+	case '’',
+	     '”',
+	     'ゝ',
+	     'ゞ',
+	     'ヽ',
+	     'ヾ',
+	     '々',
+	     '〻',
+	     '・',
+	     '‥',
+	     '…',
+	     '％',
+	     '\u200b':
 		return true
 	}
 	return false
@@ -425,7 +437,14 @@ measure_para :: proc(shaped: ^Shaped, para: string) {
 }
 
 @(private)
-emit_line :: proc(lines: ^[dynamic]Line, para: string, para_start: int, shaped: ^Shaped, a, b: int, soft: bool) {
+emit_line :: proc(
+	lines: ^[dynamic]Line,
+	para: string,
+	para_start: int,
+	shaped: ^Shaped,
+	a, b: int,
+	soft: bool,
+) {
 	clusters := shaped.clusters[:]
 	start := int(clusters[a].offset)
 
@@ -504,7 +523,11 @@ rtl_cluster_x :: proc(clusters: []Cluster, rel: int) -> f32 {
 			span := int(cluster.offset - previous.offset)
 			if span <= 0 do return previous.x + previous.w
 
-			return previous.x + previous.w - previous.w * f32(rel - int(previous.offset)) / f32(span)
+			return(
+				previous.x +
+				previous.w -
+				previous.w * f32(rel - int(previous.offset)) / f32(span) \
+			)
 		}
 	}
 
@@ -625,7 +648,12 @@ line_of_affine :: proc(text_layout: ^Text_Layout, offset: int, upstream: bool) -
 	return line_idx
 }
 
-caret_pos :: proc(text_layout: ^Text_Layout, offset: int, upstream := false, after := false) -> Vec2 {
+caret_pos :: proc(
+	text_layout: ^Text_Layout,
+	offset: int,
+	upstream := false,
+	after := false,
+) -> Vec2 {
 	if len(text_layout.lines) == 0 do return {}
 
 	line_idx := line_of_affine(text_layout, offset, upstream)

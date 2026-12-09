@@ -274,7 +274,10 @@ advance_grid_column :: proc(ui: ^UI, parent_idx: i32, child_idx: i32) {
 merge_culled :: proc(ui: ^UI, parent_idx: i32, width: Size, rect: Rect) -> (i32, bool) {
 	parent_node := &ui.nodes[parent_idx]
 	is_grid := .Grid in parent_node.flags
-	is_plain_column := parent_node.box.dir == .Column && !parent_node.box.wrap && parent_node.box.justify != .Between
+	is_plain_column :=
+		parent_node.box.dir == .Column &&
+		!parent_node.box.wrap &&
+		parent_node.box.justify != .Between
 	if is_grid || !is_plain_column || parent_node.last < 0 {
 		return -1, false
 	}

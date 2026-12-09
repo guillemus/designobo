@@ -55,7 +55,9 @@ script_drag_expect :: proc(host: ^Sdl_Host, command, arg: string) {
 		types := send(^NS.Object, pasteboard_item, "types")
 		names := make([dynamic]string, context.temp_allocator)
 		for type_idx in 0 ..< int(send(NS.UInteger, types, "count")) {
-			type_name := send(^NS.String, types, "objectAtIndex:", NS.UInteger(type_idx))->odinString()
+			type_name := send(^NS.String, types, "objectAtIndex:", NS.UInteger(type_idx))->odinString(
+				
+			)
 			append(&names, type_name)
 		}
 
@@ -126,7 +128,11 @@ fake_zero :: proc "c" (self: NS.id, cmd: NS.SEL) -> NS.Integer {
 fake_info :: proc() -> ^NS.Object {
 	if fake.info != nil do return fake.info
 
-	class := objc.objc_allocateClassPair(objc.objc_lookUpClass("NSObject"), "DuiScriptDraggingInfo", 0)
+	class := objc.objc_allocateClassPair(
+		objc.objc_lookUpClass("NSObject"),
+		"DuiScriptDraggingInfo",
+		0,
+	)
 	add :: proc(class: objc.Class, name: cstring, imp: rawptr, types: cstring) {
 		objc.class_addMethod(class, objc.sel_registerName(name), objc.IMP(imp), types)
 	}
@@ -154,7 +160,9 @@ fake_info :: proc() -> ^NS.Object {
 @(private = "file")
 fake_window_of :: proc(host: ^Sdl_Host) -> ^NS.Object {
 	window_props := sdl.GetWindowProperties(host.window)
-	return (^NS.Object)(sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil))
+	return (^NS.Object)(
+		sdl.GetPointerProperty(window_props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil),
+	)
 }
 
 // Text or a file dragged from another app enters the window at pos.

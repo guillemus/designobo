@@ -213,7 +213,12 @@ menu_layer_begin :: proc(
 	menu_state.mnemonics = make([dynamic]Menu_Mnemonic, 0, 4, ui.temp)
 
 	panel := style.panel
-	room := ui.size.y - 2 * LAYER_MARGIN - panel.padding.top - panel.padding.bottom - 2 * panel.border_width
+	room :=
+		ui.size.y -
+		2 * LAYER_MARGIN -
+		panel.padding.top -
+		panel.padding.bottom -
+		2 * panel.border_width
 	scroll_begin(
 		ui,
 		sub_id(layer_id, MENU_SCROLL_TAG),
@@ -600,7 +605,16 @@ menu_item_open :: proc(
 		if options.danger || (item_box.disabled && style.disabled.a > 0) {
 			icon_color = {}
 		}
-		icon_source(ui, id, 1, options.icon, options.icon_svg, options.icon_image, style.icon_size, icon_color)
+		icon_source(
+			ui,
+			id,
+			1,
+			options.icon,
+			options.icon_svg,
+			options.icon_image,
+			style.icon_size,
+			icon_color,
+		)
 	}
 
 	return item_idx
@@ -727,7 +741,15 @@ menu_item_native :: proc(ui: ^UI, id: Id, label: string, options: Menu_Item) -> 
 }
 
 @(private)
-menu_item_pick :: proc(ui: ^UI, id: Id, options: Menu_Item, mnemonic := Key.None) -> (Result, bool) {
+menu_item_pick :: proc(
+	ui: ^UI,
+	id: Id,
+	options: Menu_Item,
+	mnemonic := Key.None,
+) -> (
+	Result,
+	bool,
+) {
 	menu_state := top_menu(ui)
 	assert(menu_state != nil, "dui: menu_item outside a menu")
 	if mnemonic != .None && !options.disabled && !options.unavailable {
@@ -744,7 +766,9 @@ menu_item_pick :: proc(ui: ^UI, id: Id, options: Menu_Item, mnemonic := Key.None
 
 	root := ui.menus[0]
 	if root.press && ui.pointer.released[.Left] && pointer_over(ui, id) && ui.active != id {
-		quick := ui.time - root.opened_at < MENU_RELEASE_GRACE && vlen(pointer_pos(ui) - root.press_pos) < 4
+		quick :=
+			ui.time - root.opened_at < MENU_RELEASE_GRACE &&
+			vlen(pointer_pos(ui) - root.press_pos) < 4
 		result.clicked = !quick
 	}
 
@@ -766,7 +790,12 @@ menu_item_pick :: proc(ui: ^UI, id: Id, options: Menu_Item, mnemonic := Key.None
 	return result, false
 }
 
-menu_item :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
+menu_item :: proc(
+	ui: ^UI,
+	label: string,
+	options: Menu_Item = {},
+	loc := #caller_location,
+) -> bool {
 	id := make_id(ui, loc, options.key)
 	shown, mnemonic := menu_mnemonic(ui, label)
 	if ui.native.menu != 0 {
@@ -787,7 +816,12 @@ menu_item_tip :: proc(ui: ^UI, id: Id, options: Menu_Item) {
 	}
 }
 
-menu_item_begin :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_location) -> bool {
+menu_item_begin :: proc(
+	ui: ^UI,
+	label: string,
+	options: Menu_Item = {},
+	loc := #caller_location,
+) -> bool {
 	id := make_id(ui, loc, options.key)
 	shown, mnemonic := menu_mnemonic(ui, label)
 	item := new(Menu_Item_Open, ui.temp)
@@ -802,7 +836,12 @@ menu_item_begin :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := 
 	if ui.native.menu != 0 {
 		item.native = true
 		item.placed = true
-		enter_node(ui, id, {position = .Absolute, width = fixed(0), height = fixed(0), clip = true}, {.Hidden_A11y})
+		enter_node(
+			ui,
+			id,
+			{position = .Absolute, width = fixed(0), height = fixed(0), clip = true},
+			{.Hidden_A11y},
+		)
 		ui.inert += 1
 		return menu_item_native(ui, id, shown, options)
 	}
@@ -834,7 +873,13 @@ menu_item_end :: proc(ui: ^UI) {
 	menu_item_tip(ui, item.id, item.options)
 }
 
-menu_check :: proc(ui: ^UI, label: string, value: ^bool, options: Menu_Item = {}, loc := #caller_location) -> bool {
+menu_check :: proc(
+	ui: ^UI,
+	label: string,
+	value: ^bool,
+	options: Menu_Item = {},
+	loc := #caller_location,
+) -> bool {
 	check_options := options
 	check_options.checked = value^
 	if menu_item(ui, label, check_options, loc) {
@@ -911,7 +956,13 @@ menu_label :: proc(ui: ^UI, label: string, loc := #caller_location) {
 }
 
 @(private)
-submenu_end :: proc(ui: ^UI, label: string, options: Menu_Item, loc: runtime.Source_Code_Location, ok: bool) {
+submenu_end :: proc(
+	ui: ^UI,
+	label: string,
+	options: Menu_Item,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	if ui.native.menu != 0 {
@@ -1010,7 +1061,16 @@ submenu :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_
 		offset = parent_menu.style.submenu_offset,
 		cross  = -(panel.padding.top + panel.border_width),
 	}
-	menu_layer_begin(ui, sub_menu, layer_id, anchor, false, 0, parent_menu.style, parent_menu.placement)
+	menu_layer_begin(
+		ui,
+		sub_menu,
+		layer_id,
+		anchor,
+		false,
+		0,
+		parent_menu.style,
+		parent_menu.placement,
+	)
 	if enter do ui.layers[len(ui.layers) - 1].autofocus = true
 
 	menu_node := &ui.nodes[sub_menu.node]
@@ -1121,7 +1181,13 @@ menu_tab_frame_end :: proc(ui: ^UI) {
 }
 
 @(private)
-menu_end :: proc(ui: ^UI, trigger: Result, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
+menu_end :: proc(
+	ui: ^UI,
+	trigger: Result,
+	options: Menu,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	root_menu_end(ui, top_menu(ui))
@@ -1204,7 +1270,16 @@ menu :: proc(ui: ^UI, trigger: Result, options: Menu = {}, loc := #caller_locati
 
 	if !menu_state.open do return false
 
-	menu_layer_begin(ui, menu_state, layer_id, anchor, true, options.width, options.style, options.placement)
+	menu_layer_begin(
+		ui,
+		menu_state,
+		layer_id,
+		anchor,
+		true,
+		options.width,
+		options.style,
+		options.placement,
+	)
 	return true
 }
 
@@ -1273,7 +1348,12 @@ menu_open :: proc(ui: ^UI, id: Id = 0) -> bool {
 	return false
 }
 
-menu_button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_location) -> Result {
+menu_button :: proc(
+	ui: ^UI,
+	label: string,
+	options: Button = {},
+	loc := #caller_location,
+) -> Result {
 	button_options := options
 	if button_options.icon_right == .None && button_options.size != .Icon {
 		button_options.icon_right = .Chevron_Down
@@ -1361,7 +1441,16 @@ context_menu :: proc(ui: ^UI, options: Menu = {}, loc := #caller_location) -> bo
 		align  = .Start,
 		offset = menu_style(ui, options).context_offset,
 	}
-	menu_layer_begin(ui, menu_state, layer_id, anchor, true, options.width, options.style, options.placement)
+	menu_layer_begin(
+		ui,
+		menu_state,
+		layer_id,
+		anchor,
+		true,
+		options.width,
+		options.style,
+		options.placement,
+	)
 	return true
 }
 
@@ -1398,7 +1487,10 @@ menubar_end_proc :: proc(
 	loc: runtime.Source_Code_Location,
 ) {
 	bar := ui.menubar
-	if bar.open == 0 && ui.focus != 0 && is_inside(ui, ui.focus, bar.group) && key_pressed(ui, .Escape) {
+	if bar.open == 0 &&
+	   ui.focus != 0 &&
+	   is_inside(ui, ui.focus, bar.group) &&
+	   key_pressed(ui, .Escape) {
 		set_focus(ui, bar.outside, true)
 		bar.shown = false
 	}
@@ -1499,7 +1591,9 @@ menubar :: proc(
 			set_focus(ui, bar.outside, true)
 		}
 		ui.dirty = true
-	} else if ui.host.platform == .Windows && !inside_layer(ui) && (key_pressed(ui, .F10) || key_pressed(ui, .Alt)) {
+	} else if ui.host.platform == .Windows &&
+	   !inside_layer(ui) &&
+	   (key_pressed(ui, .F10) || key_pressed(ui, .Alt)) {
 		if is_inside(ui, ui.focus, id) {
 			set_focus(ui, bar.outside, true)
 		} else {
@@ -1523,7 +1617,13 @@ menubar :: proc(
 }
 
 @(private)
-menubar_menu_end :: proc(ui: ^UI, label: string, options: Menu, loc: runtime.Source_Code_Location, ok: bool) {
+menubar_menu_end :: proc(
+	ui: ^UI,
+	label: string,
+	options: Menu,
+	loc: runtime.Source_Code_Location,
+	ok: bool,
+) {
 	if !ok do return
 
 	if ui.native.keys {
@@ -1575,7 +1675,10 @@ menubar_menu :: proc(ui: ^UI, label: string, options: Menu = {}, loc := #caller_
 	if !options.disabled do append(&bar.current, id)
 
 	shown, mnemonic := menu_mnemonic(ui, label)
-	if ui.host.platform != .Mac && mnemonic != .None && !options.disabled && key_pressed(ui, mnemonic, {.Alt}) {
+	if ui.host.platform != .Mac &&
+	   mnemonic != .None &&
+	   !options.disabled &&
+	   key_pressed(ui, mnemonic, {.Alt}) {
 		bar.open = id
 		bar.by_key = true
 		bar.shown = true
@@ -1598,7 +1701,11 @@ menubar_menu :: proc(ui: ^UI, label: string, options: Menu = {}, loc := #caller_
 		ui.dirty = true
 	}
 
-	if result.hovered && pointer_moved(ui) && bar.open != 0 && bar.open != id && !options.disabled {
+	if result.hovered &&
+	   pointer_moved(ui) &&
+	   bar.open != 0 &&
+	   bar.open != id &&
+	   !options.disabled {
 		bar.open = id
 		bar.by_key = false
 		set_focus(ui, id, false)
@@ -1674,7 +1781,16 @@ menubar_menu :: proc(ui: ^UI, label: string, options: Menu = {}, loc := #caller_
 		align  = .Start,
 		offset = menu_style(ui, options).offset,
 	}
-	menu_layer_begin(ui, menu_state, layer_id, anchor, true, options.width, options.style, options.placement)
+	menu_layer_begin(
+		ui,
+		menu_state,
+		layer_id,
+		anchor,
+		true,
+		options.width,
+		options.style,
+		options.placement,
+	)
 	return true
 }
 

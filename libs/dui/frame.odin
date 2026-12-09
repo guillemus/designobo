@@ -88,7 +88,8 @@ frame_begin :: proc(ui: ^UI, size: Vec2, time: f64) {
 		}
 
 		// Editing or selecting text from AT moves keyboard focus into the field, as on macOS.
-		is_text_field := seen.role in bit_set[Role]{.Text_Field, .Text_Area, .Password_Field, .Search_Field}
+		is_text_field :=
+			seen.role in bit_set[Role]{.Text_Field, .Text_Area, .Password_Field, .Search_Field}
 		is_combobox := seen.role == .Combobox && seen.autocomplete != .None
 		text_role := is_text_field || is_combobox
 		focus_edits := A11y_Actions{.Set_Value, .Select, .Insert}
@@ -175,7 +176,13 @@ frame_begin :: proc(ui: ^UI, size: Vec2, time: f64) {
 	enter_node(
 		ui,
 		Id(0x600d),
-		{width = fixed(size.x), height = fixed(size.y), text = root_text, role = .Window, label = ui.title},
+		{
+			width = fixed(size.x),
+			height = fixed(size.y),
+			text = root_text,
+			role = .Window,
+			label = ui.title,
+		},
 	)
 	evict_shapes(ui)
 }
@@ -432,7 +439,8 @@ fix_focus :: proc(ui: ^UI) {
 			}
 
 			// An alert focuses its last safe button, or the one the app made the default.
-			is_safe_last := layer.focus_last && entry.tab && .Destructive not_in flags && !chose_default
+			is_safe_last :=
+				layer.focus_last && entry.tab && .Destructive not_in flags && !chose_default
 			if first == 0 || is_safe_last {
 				first = entry.id
 			}

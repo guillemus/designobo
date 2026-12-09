@@ -109,7 +109,9 @@ pointer_move_unseen :: proc(ui: ^UI) -> bool {
 	}
 	// A watched clipboard is read in frames, which moves used to keep coming.
 	clip := &ui.clip_watch
-	if clip.watching && ui.host.clipboard_count != nil && ui.host.clipboard_count(ui.host.user) != clip.seen {
+	if clip.watching &&
+	   ui.host.clipboard_count != nil &&
+	   ui.host.clipboard_count(ui.host.user) != clip.seen {
 		return false
 	}
 

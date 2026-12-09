@@ -105,7 +105,7 @@ link_parents :: proc(frame: ^Frame) {
 
 // A node's box in world units.
 node_span :: proc(frame: ^Frame, node_idx: int) -> Span4 {
-	box := paint_box(&frame.nodes[node_idx])
+	box := paint_box(frame, &frame.nodes[node_idx])
 	x := frame.x + f64(box.x)
 	y := frame.y + f64(box.y)
 
@@ -141,25 +141,54 @@ device_rect :: proc(span: Span4) -> Rect {
 // Topmost painted node of the frame under (x, y) in frame units, -1 when outside it: the
 // last one in paint order.
 leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
-	if len(frame.nodes) == 0 || !rect_contains(frame.nodes[0].bounds, {x, y}) {
+	if len(frame.nodes) == 0 || !bounds_contain(frame, &frame.nodes[0], x, y) {
 		return -1
 	}
+
+	// Paint ranges of a clip the point is outside of, where only fixed nodes it does not hold can
+	// be hit, and of the fixed subtrees in them, where the rest can again.
+	Range :: struct {
+		end:     int,
+		clip:    int, // the clipping node of a blocked range
+		blocked: bool,
+	}
+	ranges := make([dynamic]Range, 0, 8, context.temp_allocator)
 
 	hit := -1
 	for paint_pos := 0; paint_pos < len(frame.nodes); {
 		node_idx := paint_node(frame, paint_pos)
 		node := &frame.nodes[node_idx]
-		inside := node_contains(node, x, y)
+		span := paint_span(frame, node_idx)
+		for len(ranges) > 0 && ranges[len(ranges) - 1].end <= paint_pos {
+			pop(&ranges)
+		}
+		blocked := len(ranges) > 0 && ranges[len(ranges) - 1].blocked
+		if blocked && node.fixed {
+			// Free unless a clip at or above its containing block is what blocks it.
+			free := true
+			#reverse for held in ranges {
+				if !held.blocked do break
+				if held.clip <= int(node.anchor) do free = false
+			}
+			if free {
+				append(&ranges, Range{end = paint_pos + span})
+				blocked = false
+			}
+		}
 
-		clipped_out := node.clip && !inside
 		invisible := node.opacity <= VISIBLE_OPACITY
-		escaped := node.z_set && node.z != 0 && ancestor_clips_out(frame, node_idx, x, y)
-		if !rect_contains(node.bounds, {x, y}) || clipped_out || invisible || escaped {
-			paint_pos += paint_span(frame, node_idx)
+		if invisible ||
+		   !bounds_contain(frame, node, x, y) ||
+		   escaped(frame, node_idx, paint_pos, x, y) {
+			paint_pos += span
 			continue
 		}
 
-		if inside do hit = node_idx
+		inside := !blocked && node_contains(frame, node, x, y)
+		if !blocked && node.clip && !inside {
+			append(&ranges, Range{end = paint_pos + span, clip = node_idx, blocked = true})
+		}
+		if inside && node.marker == .None do hit = node_idx
 
 		paint_pos += 1
 	}
@@ -167,12 +196,31 @@ leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
 	return hit
 }
 
+// Whether paint order lifts the node out of its parent's subtree, past a clip of an ancestor
+// that the point is outside of.
+escaped :: proc(frame: ^Frame, node_idx, paint_pos: int, x, y: f32) -> bool {
+	if len(frame.paint) == 0 || node_idx == 0 do return false
+
+	parent_idx := int(frame.nodes[node_idx].parent)
+	parent_pos := paint_index(frame, parent_idx)
+	if paint_pos > parent_pos && paint_pos < parent_pos + paint_span(frame, parent_idx) {
+		return false
+	}
+
+	return ancestor_clips_out(frame, node_idx, x, y)
+}
+
+// Whether a clip that holds the node leaves the point out: its ancestors', but for those between
+// a fixed node and its containing block.
 ancestor_clips_out :: proc(frame: ^Frame, node_idx: int, x, y: f32) -> bool {
-	for ancestor := int(frame.nodes[node_idx].parent);
-	    ancestor > 0;
-	    ancestor = int(frame.nodes[ancestor].parent) {
+	next :: proc(frame: ^Frame, node_idx: int) -> int {
+		node := &frame.nodes[node_idx]
+		return int(node.anchor) if node.fixed else int(node.parent)
+	}
+
+	for ancestor := next(frame, node_idx); ancestor > 0; ancestor = next(frame, ancestor) {
 		ancestor_node := &frame.nodes[ancestor]
-		if ancestor_node.clip && !node_contains(ancestor_node, x, y) {
+		if ancestor_node.clip && !node_contains(frame, ancestor_node, x, y) {
 			return true
 		}
 	}
@@ -565,7 +613,7 @@ children_of :: proc(frame: ^Frame, parent_idx: int) -> []int {
 	for child_idx := parent_idx + 1;
 	    child_idx < int(frame.nodes[parent_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
-		append(&children, child_idx)
+		if frame.nodes[child_idx].marker == .None do append(&children, child_idx)
 	}
 
 	return children[:]
@@ -577,7 +625,7 @@ painted_children :: proc(frame: ^Frame, parent_idx: int) -> []int {
 	for child_idx := parent_idx + 1;
 	    child_idx < int(frame.nodes[parent_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
-		append(&children, child_idx)
+		if frame.nodes[child_idx].marker == .None do append(&children, child_idx)
 	}
 
 	for i in 1 ..< len(children) {
@@ -595,10 +643,10 @@ MAX_STACK_LAYERS :: 200
 
 layers_under :: proc(frame: ^Frame, node_idx, depth: int, x, y: f32) -> int {
 	node := &frame.nodes[node_idx]
-	inside := node_contains(node, x, y)
+	inside := node_contains(frame, node, x, y)
 	clipped_out := node.clip && !inside
 	invisible := node.opacity <= VISIBLE_OPACITY
-	if !rect_contains(node.bounds, {x, y}) || clipped_out || invisible {
+	if !bounds_contain(frame, node, x, y) || clipped_out || invisible {
 		return 0
 	}
 

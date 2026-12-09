@@ -1,6 +1,7 @@
 package renderer
 
 import "app:design"
+import "core:strings"
 
 // The renderer draws a frame from its design document, expanded: this flattens the tree into
 // the frame's pre-order nodes and pools. Values round as the stored HTML does, to hundredths.
@@ -54,6 +55,18 @@ length :: proc(css_length: design.Length) -> (f32, bool) {
 	}
 
 	return f32(design.round4(css_length.value)), false
+}
+
+#assert(len(design.Transform_Kind) == len(Transform_Kind))
+
+// A transform- or perspective-origin as Node holds it.
+origin_of :: proc(origin: design.Origin) -> (values: [2]f32, percent: bit_set[0 ..< 2;u8]) {
+	for css_length, axis in origin {
+		is_percent: bool
+		values[axis], is_percent = length(css_length)
+		if is_percent do percent += {axis}
+	}
+	return
 }
 
 @(private = "file")
@@ -240,10 +253,14 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	if stroke, ok := design_paint.stroke.?; ok {
 		node.stroke = rgba(stroke.color)
 
-		if colors, multi := stroke.side_colors.?; multi {
-			node.stroke_multi = true
-			for color, i in colors {
-				node.stroke_colors[i] = rgba(color)
+		node.stroke_multi = stroke.side_colors != nil || stroke.side_styles != nil
+		for i in 0 ..< 4 {
+			node.stroke_colors[i] = rgba(design.stroke_side_color(stroke, i))
+			node.stroke_styles[i] = Stroke_Style(stroke.style)
+		}
+		if styles, ok := stroke.side_styles.?; ok {
+			for side_style, i in styles {
+				node.stroke_styles[i] = Stroke_Style(side_style)
 			}
 		}
 
@@ -326,35 +343,82 @@ effect_from_design :: proc(frame: ^Frame, node: ^Node, effects: design.Effects, 
 }
 
 @(private = "file")
+NEW_NODE :: Node {
+	kind           = .Box,
+	opacity        = 1,
+	shrink         = 1,
+	max_w          = max(f32),
+	max_h          = max(f32),
+	image          = -1,
+	image_pos      = {0.5, 0.5},
+	svg            = -1,
+	origin         = {0.5, 0.5},
+	origin_percent = {0, 1},
+	xform          = XFORM_IDENTITY,
+}
+
+@(private = "file")
+marker_from_design :: proc(frame: ^Frame, item_id: string, marker: ^design.Marker) {
+	node_idx := len(frame.nodes)
+	append(&frame.nodes, NEW_NODE)
+
+	node := &frame.nodes[node_idx]
+	node.id = str_put(frame, strings.concatenate({item_id, "~marker"}, context.temp_allocator))
+	node.end = u32(node_idx + 1)
+	node.absolute = true
+	node.w_mode = .Hug
+	node.h_mode = .Hug
+
+	text := design.Text {
+		typography = marker.typography,
+		no_wrap    = true,
+	}
+	symbol := design.marker_symbol(marker.kind)
+	if !symbol {
+		context.allocator = context.temp_allocator
+		text.text = design.marker_text(marker^)
+	}
+	text_from_design(frame, node, &text)
+
+	node.kind = .Rect if symbol else .Text
+	node.marker = .Text
+	#partial switch marker.kind {
+	case .Disc:
+		node.marker = .Disc
+	case .Square:
+		node.marker = .Square
+	case .Circle:
+		node.marker = .Circle
+		node.fill_kind = .None
+		node.stroke = node.fill
+		node.stroke_width = 1
+		node.stroke_widths = 1
+		node.stroke_align = .Inside
+	}
+}
+
+@(private = "file")
 node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_grid: bool) {
 	base := design.base_of(design_node)
 	node_idx := len(frame.nodes)
 
-	new_node := Node {
-		kind           = .Box,
-		opacity        = 1,
-		shrink         = 1,
-		max_w          = max(f32),
-		max_h          = max(f32),
-		image          = -1,
-		image_pos      = {0.5, 0.5},
-		svg            = -1,
-		origin         = {0.5, 0.5},
-		origin_percent = {0, 1},
-		xform          = XFORM_IDENTITY,
-	}
-	append(&frame.nodes, new_node)
+	append(&frame.nodes, NEW_NODE)
 
 	node := &frame.nodes[node_idx]
 	node.id = str_put(frame, base.id)
 	node.name = str_put(frame, base.name)
 	node.w, node.w_mode, node.percent_w = size_of_design(base.w)
 	node.h, node.h_mode, node.percent_h = size_of_design(base.h)
+	node.offset_w = round2_f32(base.w.offset)
+	node.offset_h = round2_f32(base.h.offset)
 
 	if is_root {
 		node.anchors = {.Left, .Top}
-	} else if base.absolute {
-		node.absolute = true
+	} else if base.positioning != .Static {
+		node.absolute = design.out_of_flow(base.positioning)
+		node.positioned = base.positioning != .Absolute
+		node.sticky = base.positioning == .Sticky
+		node.fixed = base.positioning == .Fixed
 		if x, ok := base.x.?; ok {
 			node.x = round2_f32(x)
 			node.anchors += {.Left}
@@ -382,6 +446,8 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	}
 	node.percent_min_w = f32(base.min_w_pct)
 	node.percent_max_w = f32(base.max_w_pct)
+	node.offset_min_w = round2_f32(base.min_w_offset)
+	node.offset_max_w = round2_f32(base.max_w_offset)
 	if min_h, ok := base.min_h.?; ok {
 		node.min_h = round2_f32(min_h)
 	}
@@ -434,6 +500,10 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 				transform_fn.percent += {axis}
 			}
 		}
+		if design_transform.kind == .Rotate_3D {
+			transform_fn.values[2] = f32(design_transform.z)
+			transform_fn.values[3] = f32(design_transform.angle)
+		}
 
 		append(&frame.transforms, transform_fn)
 	}
@@ -441,15 +511,16 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	node.transform_count = u32(len(base.transforms))
 
 	if origin, ok := base.origin.?; ok {
-		node.origin_percent = {}
-		for css_length, axis in origin {
-			is_percent: bool
-			node.origin[axis], is_percent = length(css_length)
-			if is_percent {
-				node.origin_percent += {axis}
-			}
-		}
+		node.origin, node.origin_percent = origin_of(origin)
 	}
+
+	node.perspective = f32(base.perspective)
+	node.perspective_origin = {0.5, 0.5}
+	node.perspective_percent = {0, 1}
+	if origin, ok := base.perspective_origin.?; ok {
+		node.perspective_origin, node.perspective_percent = origin_of(origin)
+	}
+	node.backface_hidden = base.backface_hidden
 
 	column_place := place(base.grid_column)
 	row_place := place(base.grid_row)
@@ -525,7 +596,19 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	}
 	effect_from_design(frame, node, base.effects, text_clip)
 
+	// A border box is never smaller than its borders and padding.
+	inset := stroke_inset(node)
+	node.min_w = max(node.min_w, node.padding[1] + node.padding[3], inset[1] + inset[3])
+	node.min_h = max(node.min_h, node.padding[0] + node.padding[2], inset[0] + inset[2])
+
+	if base.marker != nil do marker_from_design(frame, base.id, base.marker)
+
 	children_in_grid := frame.nodes[node_idx].layout == .Grid
+	// A box with a transform, perspective or filter is the containing block of the fixed nodes
+	// inside it, as in CSS.
+	filtered := len(base.effects.filter) > 0 || len(base.effects.backdrop) > 0
+	transformed := len(base.transforms) > 0 || base.perspective > 0
+	frame.nodes[node_idx].holds_fixed = transformed || filtered
 	for child in children {
 		node_from_design(frame, child, false, children_in_grid)
 	}

@@ -191,7 +191,10 @@ measure_w :: proc(ui: ^UI, node_idx: i32) {
 		if intrinsic && node.box.width.kind == .Fit {
 			pref = image_size.x
 			if node.box.height.kind == .Fixed && image_size.y > 0 {
-				inner_h := max(0, node.box.height.value - node.box.padding.top - node.box.padding.bottom)
+				inner_h := max(
+					0,
+					node.box.height.value - node.box.padding.top - node.box.padding.bottom,
+				)
 				pref = inner_h * image_size.x / image_size.y
 			}
 			min_size = 0
@@ -335,7 +338,12 @@ grid_tracks :: proc(ui: ^UI, node: ^Node, inner: f32) -> []f32 {
 	}
 
 	for column_size, column_idx in node.box.columns {
-		tracks[column_idx] = main_size(column_size, column_prefs[column_idx], column_mins[column_idx], inner)
+		tracks[column_idx] = main_size(
+			column_size,
+			column_prefs[column_idx],
+			column_mins[column_idx],
+			inner,
+		)
 	}
 
 	columns_inner := inner - gap * f32(column_count - 1)
@@ -583,7 +591,10 @@ wrap_grow :: proc(ui: ^UI, node: ^Node, inner: f32) {
 				child := &ui.nodes[line_idx]
 				if in_flow(child) && child.box.width.kind == .Grow {
 					weight := grow_weight(child.box.width)
-					child.w = clamp_size(child.box.width, child.w + remaining * weight / total_weight)
+					child.w = clamp_size(
+						child.box.width,
+						child.w + remaining * weight / total_weight,
+					)
 				}
 				if line_idx == last do break
 			}
@@ -863,7 +874,14 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 			}
 
 			stretch := node.box.align == .Stretch
-			child.h = cross_size(child, child.box.height, child.pref_h, child.min_h, row_h, stretch)
+			child.h = cross_size(
+				child,
+				child.box.height,
+				child.pref_h,
+				child.min_h,
+				row_h,
+				stretch,
+			)
 
 			column += span
 			if column >= column_count do column = 0
@@ -910,7 +928,14 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 			child := &ui.nodes[child_idx]
 			if !in_flow(child) do continue
 
-			child.h = cross_size(child, child.box.height, child.pref_h, child.min_h, child.pref_h, false)
+			child.h = cross_size(
+				child,
+				child.box.height,
+				child.pref_h,
+				child.min_h,
+				child.pref_h,
+				false,
+			)
 		}
 	} else {
 		stretch := node.box.align == .Stretch
@@ -918,7 +943,14 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 			child := &ui.nodes[child_idx]
 			if !in_flow(child) do continue
 
-			child.h = cross_size(child, child.box.height, child.pref_h, child.min_h, inner, stretch)
+			child.h = cross_size(
+				child,
+				child.box.height,
+				child.pref_h,
+				child.min_h,
+				inner,
+				stretch,
+			)
 		}
 	}
 
@@ -1069,8 +1101,16 @@ place :: proc(ui: ^UI, node_idx: i32) {
 		if .Layer in child.flags do continue
 
 		if child.box.position == .Absolute {
-			child.x = node.x + child.box.anchor.x * node.w - child.box.pivot.x * child.w + child.box.offset.x
-			child.y = node.y + child.box.anchor.y * node.h - child.box.pivot.y * child.h + child.box.offset.y
+			child.x =
+				node.x +
+				child.box.anchor.x * node.w -
+				child.box.pivot.x * child.w +
+				child.box.offset.x
+			child.y =
+				node.y +
+				child.box.anchor.y * node.h -
+				child.box.pivot.y * child.h +
+				child.box.offset.y
 		}
 		move_child(ui, node, child)
 		if child.box.position != .Absolute && node.scroll != {} {
@@ -1160,7 +1200,8 @@ layout :: proc(ui: ^UI) {
 @(private)
 mirror_tree :: proc(ui: ^UI, root_idx: i32) {
 	mirror_sides :: proc(node: ^Node) {
-		node.box.padding.left, node.box.padding.right = node.box.padding.right, node.box.padding.left
+		node.box.padding.left, node.box.padding.right =
+			node.box.padding.right, node.box.padding.left
 		sides := &node.box.border_sides
 		sides.left, sides.right = sides.right, sides.left
 	}
@@ -1315,7 +1356,8 @@ layout_layer :: proc(ui: ^UI, layer: Layer) {
 			case .Shift:
 			}
 		}
-		shift := anchor.placement == .Shift || (anchor.placement == .Flip_Shift && size > space[side])
+		shift :=
+			anchor.placement == .Shift || (anchor.placement == .Flip_Shift && size > space[side])
 
 		switch side {
 		case .Bottom:

@@ -232,7 +232,7 @@ place :: proc(root: ^Box, instance: ^Instance) {
 	base.prop = instance.prop
 	base.hidden = instance.hidden
 
-	base.absolute = instance.absolute
+	base.positioning = instance.positioning
 	base.x = instance.x
 	base.y = instance.y
 	base.right = instance.right
@@ -257,6 +257,7 @@ place :: proc(root: ^Box, instance: ^Instance) {
 		base.transforms = instance.transforms
 		base.origin = instance.origin
 	}
+	if instance.backface_hidden do base.backface_hidden = true
 	if instance.to != "" do base.to = instance.to
 	if instance.opacity != nil do base.opacity = instance.opacity
 	if instance.sized_w do base.w = instance.w

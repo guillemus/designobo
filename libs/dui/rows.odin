@@ -294,7 +294,11 @@ rows_place_from :: proc(state: ^Rows_State, pad: Pad, view, gap: f64) -> (anchor
 // wheel, glides, keys, a focus reveal) come exact in moved, as the f32 offset rounds far down a
 // long list; an offset set outright (scroll_to, the thumb) is taken as it is.
 @(private)
-rows_follow_scroll :: proc(state: ^Rows_State, scroll_state: ^Scroll_State, pad_top, view, gap: f64) -> bool {
+rows_follow_scroll :: proc(
+	state: ^Rows_State,
+	scroll_state: ^Scroll_State,
+	pad_top, view, gap: f64,
+) -> bool {
 	offset := scroll_state.offset.y
 	moved := f64(scroll_state.moved)
 	jumped := scroll_state.jumped || (moved == 0 && offset != state.wrote)
@@ -412,7 +416,14 @@ rows_plan :: proc(state: ^Rows_State, pad: Pad, view, gap: f64, all: bool) {
 }
 
 @(private)
-rows_end :: proc(ui: ^UI, count: int, options: Rows, loc: runtime.Source_Code_Location, list: Rows_List, ok: bool) {
+rows_end :: proc(
+	ui: ^UI,
+	count: int,
+	options: Rows,
+	loc: runtime.Source_Code_Location,
+	list: Rows_List,
+	ok: bool,
+) {
 	if !ok do return
 
 	state := list.state
@@ -434,7 +445,15 @@ rows_end :: proc(ui: ^UI, count: int, options: Rows, loc: runtime.Source_Code_Lo
 // Build only rows in it: anything else stacks over row 0 and doesn't scroll.
 // When dui needs every row (copy all, Tab order), it builds them all up to 4096; above, only those near the view.
 @(require_results, deferred_in_out = rows_end)
-rows :: proc(ui: ^UI, count: int, options: Rows = {}, loc := #caller_location) -> (list: Rows_List, ok: bool) {
+rows :: proc(
+	ui: ^UI,
+	count: int,
+	options: Rows = {},
+	loc := #caller_location,
+) -> (
+	list: Rows_List,
+	ok: bool,
+) {
 	id := make_id(ui, loc, options.key)
 	state, fresh := get_state(ui, sub_id(id, ROWS_TAG), Rows_State, rows_state_destroy)
 	if fresh {
@@ -489,7 +508,13 @@ rows :: proc(ui: ^UI, count: int, options: Rows = {}, loc := #caller_location) -
 		view = f64(ui.size.y)
 		if previous, seen := prev_get(ui, id); seen do view = f64(previous.rect.h)
 	}
-	moved := rows_follow_scroll(state, scroll_state, f64(options.padding.top), view, f64(options.gap))
+	moved := rows_follow_scroll(
+		state,
+		scroll_state,
+		f64(options.padding.top),
+		view,
+		f64(options.gap),
+	)
 	if options.follow && state.at_end && !moved do state.mode = .End
 	if ui.saved.on do rows_restore(ui, state, id)
 	if state.reveal_set {
@@ -518,7 +543,10 @@ rows :: proc(ui: ^UI, count: int, options: Rows = {}, loc := #caller_location) -
 rows_close_row :: proc(ui: ^UI, state: ^Rows_State) {
 	if state.open < 0 do return
 
-	assert(ui.stack[len(ui.stack) - 1] == state.open, "dui: a row of rows was left with a node open")
+	assert(
+		ui.stack[len(ui.stack) - 1] == state.open,
+		"dui: a row of rows was left with a node open",
+	)
 	leave(ui)
 	state.open = -1
 }
@@ -608,14 +636,18 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 		for at in anchor_at + 1 ..< len(built) {
 			step := heights_of(heights, built[at - 1].index) + gap
 			if built[at].index != built[at - 1].index + 1 {
-				step = heights_top(heights, built[at].index, gap) - heights_top(heights, built[at - 1].index, gap)
+				step =
+					heights_top(heights, built[at].index, gap) -
+					heights_top(heights, built[at - 1].index, gap)
 			}
 			ys[at] = ys[at - 1] + step
 		}
 		for at := anchor_at - 1; at >= 0; at -= 1 {
 			step := heights_of(heights, built[at].index) + gap
 			if built[at].index != built[at + 1].index - 1 {
-				step = heights_top(heights, built[at + 1].index, gap) - heights_top(heights, built[at].index, gap)
+				step =
+					heights_top(heights, built[at + 1].index, gap) -
+					heights_top(heights, built[at].index, gap)
 			}
 			ys[at] = ys[at + 1] - step
 		}
@@ -688,8 +720,16 @@ rows_place :: proc(ui: ^UI, node_idx: i32) -> bool {
 			child.y = node.y + f32(ys[built_at])
 			built_at += 1
 		} else if child.box.position == .Absolute {
-			child.x = node.x + child.box.anchor.x * node.w - child.box.pivot.x * child.w + child.box.offset.x
-			child.y = node.y + child.box.anchor.y * node.h - child.box.pivot.y * child.h + child.box.offset.y
+			child.x =
+				node.x +
+				child.box.anchor.x * node.w -
+				child.box.pivot.x * child.w +
+				child.box.offset.x
+			child.y =
+				node.y +
+				child.box.anchor.y * node.h -
+				child.box.pivot.y * child.h +
+				child.box.offset.y
 		} else {
 			// What else the app built in the list, as a note that it is empty, stacks at its top.
 			child.x = content_x

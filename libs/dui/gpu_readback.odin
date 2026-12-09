@@ -5,6 +5,45 @@ package dui
 // failed or the device went away.
 Readback_Proc :: proc(pixels: []u8, w, h: int, user: rawptr)
 
+// Premultiplied RGBA to straight, in place. Most pixels are opaque, so 16 are checked at once.
+@(private)
+unpremultiply :: proc(pixels: []u8) {
+	OPAQUE :: u64(0xff000000_ff000000)
+	CHUNK :: 64
+
+	at := 0
+	for ; at + CHUNK <= len(pixels); at += CHUNK {
+		chunk := pixels[at:][:CHUNK]
+		words := (^[CHUNK / 8]u64)(raw_data(chunk))
+		all :=
+			words[0] & words[1] & words[2] & words[3] & words[4] & words[5] & words[6] & words[7]
+		if all & OPAQUE != OPAQUE do unpremultiply_each(chunk)
+	}
+	unpremultiply_each(pixels[at:])
+}
+
+@(private)
+unpremultiply_each :: proc(pixels: []u8) {
+	for pixel_at := 0; pixel_at < len(pixels); pixel_at += 4 {
+		pixel := pixels[pixel_at:][:4]
+		alpha := u32(pixel[3])
+		if alpha > 0 && alpha < 255 {
+			pixel[0] = u8(min(u32(pixel[0]) * 255 / alpha, 255))
+			pixel[1] = u8(min(u32(pixel[1]) * 255 / alpha, 255))
+			pixel[2] = u8(min(u32(pixel[2]) * 255 / alpha, 255))
+		}
+	}
+}
+
+// Where a read's pixels go: the caller's buffer, or the temp allocator.
+@(private)
+readback_destination :: proc(into: []u8, size: int) -> (pixels: []u8, ok: bool) {
+	if into == nil do return make([]u8, size, context.temp_allocator), true
+	if len(into) < size do return nil, false
+
+	return into[:size], true
+}
+
 @(private)
 Readback_State :: enum u8 {
 	Recorded,

@@ -65,7 +65,11 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 		for item in open.overflow {
 			append(
 				&ui.app_menu.toolbar_next,
-				Native_Toolbar_Item{label = item.label, disabled = item.disabled, index = item.index},
+				Native_Toolbar_Item {
+					label = item.label,
+					disabled = item.disabled,
+					index = item.index,
+				},
 			)
 		}
 	} else if open.parent == nil && len(open.overflow) > 0 {
@@ -73,8 +77,17 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 		if menu(ui, more, {key = u64(open.id)}) {
 			for item in open.overflow {
 				if item.value != nil {
-					menu_check(ui, item.label, item.value, {disabled = item.disabled, key = u64(item.index)})
-				} else if menu_item(ui, item.label, {disabled = item.disabled, key = u64(item.index)}) {
+					menu_check(
+						ui,
+						item.label,
+						item.value,
+						{disabled = item.disabled, key = u64(item.index)},
+					)
+				} else if menu_item(
+					ui,
+					item.label,
+					{disabled = item.disabled, key = u64(item.index)},
+				) {
 					state.picked = item.index
 					ui.dirty = true
 				}
@@ -86,7 +99,12 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 		roving_end(
 			ui,
 			open.group,
-			{horizontal = !options.vertical, vertical = options.vertical, loop = true, home_end = true},
+			{
+				horizontal = !options.vertical,
+				vertical = options.vertical,
+				loop = true,
+				home_end = true,
+			},
 		)
 
 		inside := false
@@ -108,7 +126,9 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 	}
 
 	fixed: f32
-	for child_idx := ui.nodes[open.node].first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
+	for child_idx := ui.nodes[open.node].first;
+	    child_idx >= 0;
+	    child_idx = ui.nodes[child_idx].next {
 		child_id := ui.nodes[child_idx].id
 		is_item := false
 		for item in open.items {
@@ -289,7 +309,12 @@ toolbar_picked :: proc(ui: ^UI, index: int) -> bool {
 	return false
 }
 
-toolbar_button :: proc(ui: ^UI, label: string, options: Toolbar_Item = {}, loc := #caller_location) -> bool {
+toolbar_button :: proc(
+	ui: ^UI,
+	label: string,
+	options: Toolbar_Item = {},
+	loc := #caller_location,
+) -> bool {
 	id := make_id(ui, loc, options.key)
 	index, fits := toolbar_fits(ui, id, label)
 	if !fits {
@@ -318,7 +343,10 @@ toolbar_toggle :: proc(
 	index, fits := toolbar_fits(ui, id, label)
 	if !fits {
 		before := value^
-		toolbar_spill(ui, {label = label, value = value, disabled = options.disabled, index = index + 1})
+		toolbar_spill(
+			ui,
+			{label = label, value = value, disabled = options.disabled, index = index + 1},
+		)
 		if toolbar_picked(ui, index) && !options.disabled {
 			value^ = !value^
 			ui.dirty = true

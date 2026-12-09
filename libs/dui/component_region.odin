@@ -46,7 +46,12 @@ region_typed :: proc(
 	return region_raw(ui, box, transmute(Draw_Proc)draw, data, loc)
 }
 
-region_plain :: proc(ui: ^UI, box: Box, draw: proc(ui: ^UI, rect: Rect), loc := #caller_location) -> Region {
+region_plain :: proc(
+	ui: ^UI,
+	box: Box,
+	draw: proc(ui: ^UI, rect: Rect),
+	loc := #caller_location,
+) -> Region {
 	return region_raw(ui, box, draw_plain_tramp, rawptr(draw), loc)
 }
 
@@ -64,7 +69,13 @@ pass_wheel :: proc(ui: ^UI, r: Region) {
 	ui.dirty = true
 }
 
-region_raw :: proc(ui: ^UI, box: Box, draw: Draw_Proc = nil, data: rawptr = nil, loc := #caller_location) -> Region {
+region_raw :: proc(
+	ui: ^UI,
+	box: Box,
+	draw: Draw_Proc = nil,
+	data: rawptr = nil,
+	loc := #caller_location,
+) -> Region {
 	id := make_id(ui, loc, box.key)
 	region_box := box
 	region_box.clip = true
@@ -228,7 +239,10 @@ region_text_input :: proc(ui: ^UI, r: Region, input: Text_Input) -> []Text_Edit 
 			replaced := has_marked ? marked : selection
 			lo := clamp(event.cursor, 0, len(event.text))
 			hi := clamp(lo + event.selected, lo, len(event.text))
-			append(&edits, Text_Edit{kind = .Mark, range = replaced, text = event.text, selected = {lo, hi}})
+			append(
+				&edits,
+				Text_Edit{kind = .Mark, range = replaced, text = event.text, selected = {lo, hi}},
+			)
 			marked = {replaced[0], replaced[0] + len(event.text)}
 			selection = {replaced[0] + lo, replaced[0] + hi}
 			has_marked = true
