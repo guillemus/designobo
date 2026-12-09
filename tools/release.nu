@@ -6,21 +6,24 @@ const github = "guillemus/designobo"
 
 # Builds a clean checkout of HEAD, signs and notarizes Designobo.dmg, then publishes it as the
 # GitHub release the app updates from. The build number is HEAD's commit count.
-# A version like 0.0.3 is a stable release; "dev" replaces the one dev build.
+# A version like 0.0.3 is a stable release. "dev" makes a dev-BUILD release and points the dev
+# release, which the Dev update channel reads, at it.
 def main [version: string, --notes: string = "Alpha release."] {
   cd $repo
   let dev = $version == "dev"
-  let tag = if $dev { "dev" } else { $"v($version)" }
+  let build = ^git rev-list --count HEAD | str trim | into int
+  let tag = if $dev { $"dev-($build)" } else { $"v($version)" }
   if not $dev and ($version | parse -r '^\d+\.\d+\.\d+$' | is-empty) { error make {msg: $"version must look like 1.2.3 or be dev, not ($version)"} }
   if (^git status --porcelain --untracked-files=no | str trim) != "" { error make {msg: "commit or stash your changes first"} }
   if (^git branch --show-current | str trim) != "main" { error make {msg: "release from main"} }
-  if not $dev and (^git tag --list $tag | str trim) != "" { error make {msg: $"($tag) already exists"} }
+  if (^git tag --list $tag | str trim) != "" or (^git ls-remote --tags origin $tag | str trim) != "" {
+    error make {msg: $"($tag) already exists"}
+  }
   ^git fetch origin main
   if (^git merge-base --is-ancestor origin/main HEAD | complete).exit_code != 0 {
     error make {msg: "main is behind origin/main, pull first"}
   }
 
-  let build = ^git rev-list --count HEAD | str trim | into int
   let tree = ^mktemp -d -t designobo-release | str trim
   ^git worktree add --detach $tree HEAD
   # Built from ~/projects/dui by libs:sync, not in git.
@@ -58,19 +61,24 @@ def main [version: string, --notes: string = "Alpha release."] {
 
   let latest = $"($repo)/build/latest.json"
   let sha = open --raw $dmg | hash sha256
-  {version: $version, build: $build, sha256: $sha} | to json | save -f $latest
+  {version: $version, build: $build, sha256: $sha, tag: $tag} | to json | save -f $latest
 
   if $dev {
     ^git push origin main
-    let title = $"Dev build ($build)"
+    let head = ^git rev-parse HEAD | str trim
+    ^gh release create $tag $dmg --prerelease --target $head --repo $github --title $"Dev build ($build)" --notes $notes
+    # The dev release only points the Dev channel at the newest build. Its dmg copy is for apps
+    # from before latest.json named the release.
+    let channel = "Dev channel"
+    let about = "The Dev update channel reads latest.json here. Each dev build is its own dev-BUILD release."
     if (^gh release view dev --repo $github | complete).exit_code != 0 {
-      ^gh release create dev $dmg $latest --prerelease --target (^git rev-parse HEAD | str trim) --repo $github --title $title --notes $notes
+      ^gh release create dev $dmg $latest --prerelease --target $head --repo $github --title $channel --notes $about
     } else {
       # latest.json last, so it never describes a dmg that isn't up yet.
       ^gh release upload dev $dmg --clobber --repo $github
       ^gh release upload dev $latest --clobber --repo $github
       ^git push --force origin HEAD:refs/tags/dev
-      ^gh release edit dev --repo $github --title $title --notes $notes
+      ^gh release edit dev --repo $github --title $channel --notes $about
     }
   } else {
     ^git tag $tag

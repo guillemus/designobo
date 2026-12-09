@@ -67,6 +67,8 @@ Update_Job :: struct {
 	bundle:  string,
 	version: string,
 	sha256:  string,
+	// The release holding the dmg, from latest.json; older feeds lack it.
+	tag:     string,
 	error:   string,
 	done:    bool,
 	cancel:  bool,
@@ -78,6 +80,7 @@ Update_Latest :: struct {
 	version: string,
 	build:   int,
 	sha256:  string,
+	tag:     string,
 }
 
 update: struct {
@@ -240,6 +243,7 @@ update_run :: proc(kind: Update_Job_Kind) {
 	job.bundle = strings.clone(update_bundle(setup_exe()), heap)
 	job.version = strings.clone(update.latest.version, heap)
 	job.sha256 = strings.clone(update.latest.sha256, heap)
+	job.tag = strings.clone(update.latest.tag, heap)
 	update.job = job
 
 	thread.create_and_start_with_poly_data(
@@ -265,6 +269,7 @@ update_finish :: proc(job: ^Update_Job) {
 		delete(job.bundle, heap)
 		delete(job.version, heap)
 		delete(job.sha256, heap)
+		delete(job.tag, heap)
 		delete(job.error, heap)
 		free(job, heap)
 	}
@@ -286,6 +291,7 @@ update_finish :: proc(job: ^Update_Job) {
 			strings.clone(job.version, mem),
 			job.build,
 			strings.clone(job.sha256, mem),
+			strings.clone(job.tag, mem),
 		}
 		update.error = ""
 		update.state = update_newer(job.version, job.build) ? .Available : .Current
@@ -356,9 +362,11 @@ update_work_check :: proc(job: ^Update_Job) {
 	}
 	delete(job.version)
 	delete(job.sha256)
+	delete(job.tag)
 	job.version = latest.version
 	job.build = latest.build
 	job.sha256 = latest.sha256
+	job.tag = latest.tag
 }
 
 @(private = "file")
@@ -383,7 +391,8 @@ update_work_download :: proc(job: ^Update_Job) -> string {
 		return fmt.tprintf("Can't write to %s. Move Designobo to a folder you own.", parent)
 	}
 
-	tag := job.version == "dev" ? "dev" : fmt.tprintf("v%s", job.version)
+	tag := job.tag
+	if tag == "" do tag = job.version == "dev" ? "dev" : fmt.tprintf("v%s", job.version)
 	url := fmt.tprintf(
 		"https://github.com/%s/releases/download/%s/Designobo.dmg",
 		UPDATE_REPO,
