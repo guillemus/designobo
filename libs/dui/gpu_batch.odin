@@ -70,6 +70,11 @@ Draw_Command :: struct {
 	// With backdrop (a layer depth + 1), copies the target's pixels under layer_rect into that
 	// layer's texture from its origin, for blend modes and backdrop filters to read.
 	backdrop:     i32,
+	// With copy (a texture), draws it 1:1 at layer_rect's origin, within copy_clip, times
+	// copy_opacity, through a plain copy shader instead of the instance shader.
+	copy:         u32,
+	copy_clip:    [4]f32,
+	copy_opacity: f32,
 }
 
 Batch :: struct {
@@ -155,6 +160,20 @@ batch_backdrop :: proc(batch: ^Batch, depth: int, rect: [4]f32) {
 	append(
 		&batch.commands,
 		Draw_Command{first = len(batch.instances), backdrop = i32(depth + 1), layer_rect = rect},
+	)
+}
+
+batch_copy :: proc(batch: ^Batch, texture: u32, rect, clip: [4]f32, opacity: f32) {
+	batch_close(batch)
+	append(
+		&batch.commands,
+		Draw_Command {
+			first = len(batch.instances),
+			layer_rect = rect,
+			copy = texture,
+			copy_clip = clip,
+			copy_opacity = opacity,
+		},
 	)
 }
 

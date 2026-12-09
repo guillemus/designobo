@@ -282,6 +282,9 @@ draw_frame :: proc(
 
 		state.free_depth = clip_frame.depth + (1 if layer != 0 else 0)
 		covered := has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0
+		if !covered && has_children && node_opacity >= 1 && layer == 0 && effect == nil {
+			covered = hidden_in_view(frame, node_idx, transform, rect_intersect(bounds, cull))
+		}
 		if !covered {
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
 		}
@@ -442,6 +445,110 @@ covers :: proc(node, child: ^Node) -> bool {
 		child_area.x + child_area.w >= area.x + area.w &&
 		child_area.y + child_area.h >= area.y + area.h
 	return square && inside
+}
+
+// Whether a descendant painted later fills all of area (device px) opaquely. Zoomed in, the
+// boxes behind the one filling the screen would each shade every pixel for nothing.
+hidden_in_view :: proc(frame: ^Frame, node_idx: int, transform: Xform, area: Rect) -> bool {
+	if area.w <= 0 || area.h <= 0 do return false
+
+	node := &frame.nodes[node_idx]
+	for child_idx := node_idx + 1;
+	    child_idx < int(node.end);
+	    child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if child.opacity < 0.999 || child.fixed || child.sticky || (child.z_set && child.z < 0) {
+			continue
+		}
+		if effect_of(frame, child) != nil || warp_of(frame, child) != nil do continue
+
+		full := xform_mul(transform, child.xform)
+		if !xform_plain(full) do continue
+
+		box := xform_rect(full, child.box)
+		inset := stroke_inset(child)
+		inner := Rect {
+			box.x + inset[3] * full.scale,
+			box.y + inset[0] * full.scale_y,
+			box.w - (inset[1] + inset[3]) * full.scale,
+			box.h - (inset[0] + inset[2]) * full.scale_y,
+		}
+		radii_y: [4]f32
+		for corner in 0 ..< 4 {
+			radii_y[corner] =
+				child.radius_y[corner] > 0 ? child.radius_y[corner] : child.radius[corner]
+		}
+		if !rounded_contains(inner, child.radius * full.scale, radii_y * full.scale_y, area) do continue
+
+		if opaque_fill(frame, child) || hidden_in_view(frame, child_idx, transform, area) do return true
+	}
+
+	return false
+}
+
+// Whether the node's fill leaves no pixel of its padding box see-through.
+opaque_fill :: proc(frame: ^Frame, node: ^Node) -> bool {
+	if node.kind != .Box do return false
+	if node.under.a == 255 && (node.fill_kind == .Gradient || node.layer_count > 0) do return true
+
+	#partial switch node.fill_kind {
+	case .Solid:
+		return node.fill.a == 255
+	case .Gradient:
+		layer := &frame.fills[node.gradient]
+		gradient := &layer.gradient
+		if layer.bg_sized || gradient.kind != .Linear || gradient.tile_pos != {} do return false
+		if gradient.count == 0 do return false
+		for stop in gradient.stops[:gradient.count] {
+			if stop.color.a != 255 do return false
+		}
+		return true
+	}
+
+	return false
+}
+
+// Whether area lies inside box with these corner radii (tl, tr, br, bl), which CSS shrinks
+// together when two on a side overlap.
+rounded_contains :: proc(box: Rect, radii, radii_y: [4]f32, area: Rect) -> bool {
+	if area.x < box.x || area.y < box.y do return false
+	if area.x + area.w > box.x + box.w || area.y + area.h > box.y + box.h do return false
+
+	fit := min(
+		1,
+		box.w / max(radii[0] + radii[1], 1e-6),
+		box.w / max(radii[3] + radii[2], 1e-6),
+		box.h / max(radii_y[0] + radii_y[3], 1e-6),
+		box.h / max(radii_y[1] + radii_y[2], 1e-6),
+	)
+	points := [4][2]f32 {
+		{area.x, area.y},
+		{area.x + area.w, area.y},
+		{area.x + area.w, area.y + area.h},
+		{area.x, area.y + area.h},
+	}
+	for corner in 0 ..< 4 {
+		rx := radii[corner] * fit
+		ry := radii_y[corner] * fit
+		if rx <= 0 || ry <= 0 do continue
+
+		left := corner == 0 || corner == 3
+		top := corner < 2
+		center := [2]f32 {
+			left ? box.x + rx : box.x + box.w - rx,
+			top ? box.y + ry : box.y + box.h - ry,
+		}
+		for point in points {
+			beyond_x := left ? point.x < center.x : point.x > center.x
+			beyond_y := top ? point.y < center.y : point.y > center.y
+			if !beyond_x || !beyond_y do continue
+
+			d := (point - center) / [2]f32{rx, ry}
+			if d.x * d.x + d.y * d.y > 1 do return false
+		}
+	}
+
+	return true
 }
 
 shown_fill :: proc(frame: ^Frame) -> Color {
@@ -700,7 +807,8 @@ draw_node :: proc(
 			params       = {3 * sigma + 1, spread, sigma, opacity},
 			meta         = {u8(Instance_Kind.Shadow), 0, 0, 0},
 		}
-		batch_push(&state.batch, shadow_instance)
+		// The shader cuts the box out of its shadow.
+		push_ring(shadow_instance, rect_inset(box, corner_reach(radii, node.radius_y * scale)))
 	}
 
 	switch node.kind {
@@ -789,7 +897,108 @@ draw_inset_shadows :: proc(
 			params       = {1, -spread, sigma, opacity},
 			meta         = {u8(Instance_Kind.Shadow), 0, 0, 1},
 		}
-		batch_push(&state.batch, shadow_instance)
+		// Well inside the hole the shadow has faded out. The hole's corners are the padding box's
+		// moved by the spread at most.
+		reach := 3 * sigma + 1 + corner_reach(padding_radii, padding_radii_y) + abs(spread)
+		push_ring(shadow_instance, rect_inset(hole, reach))
+	}
+}
+
+// What a corner's curve takes from each side: the box inset by it on every side is plain.
+corner_reach :: proc(radii, radii_y: [4]f32) -> f32 {
+	return max(
+		radii[0],
+		radii[1],
+		radii[2],
+		radii[3],
+		radii_y[0],
+		radii_y[1],
+		radii_y[2],
+		radii_y[3],
+	)
+}
+
+rect_inset :: proc(rect: Rect, by: f32) -> Rect {
+	return {rect.x + by, rect.y + by, rect.w - 2 * by, rect.h - 2 * by}
+}
+
+// Pushes instance, leaving out inner, where it draws nothing: as up to four strips around it,
+// each trimmed by its clip, so the GPU shades no pixel of the middle. A big shadow zoomed in
+// otherwise shades the whole screen to draw its edge.
+push_ring :: proc(instance: Instance, inner: Rect) {
+	RING_MIN :: 64 // px: a smaller middle saves less than the strips cost
+
+	plain :=
+		state.batch.space.xform == MAT2_IDENTITY && state.batch.space.clip_xform == MAT2_IDENTITY
+	if !plain || inner.w < RING_MIN || inner.h < RING_MIN {
+		batch_push(&state.batch, instance)
+		return
+	}
+
+	// Whole pixels, so strips meet without a seam where the clip's edge would soften.
+	x0 := math.ceil(inner.x)
+	y0 := math.ceil(inner.y)
+	x1 := math.floor(inner.x + inner.w)
+	y1 := math.floor(inner.y + inner.h)
+	// The clip cut to the quad (its rect grown by the pad), whole pixels a little outside it: a
+	// clip as wide as NO_CLIP would lose the strips' edges to float precision.
+	clip := instance.clip
+	rect := instance.rect
+	pad := instance.params.x + 2
+	cx0 := max(clip[0], math.floor(rect[0] - pad))
+	cy0 := max(clip[1], math.floor(rect[1] - pad))
+	cx1 := min(clip[0] + clip[2], math.ceil(rect[0] + rect[2] + pad))
+	cy1 := min(clip[1] + clip[3], math.ceil(rect[1] + rect[3] + pad))
+	if cx1 <= cx0 || cy1 <= cy0 do return
+
+	strips := [4][4]f32 {
+		{cx0, cy0, cx1, min(y0, cy1)}, // top
+		{cx0, max(y1, cy0), cx1, cy1}, // bottom
+		{cx0, max(y0, cy0), min(x0, cx1), min(y1, cy1)}, // left
+		{max(x1, cx0), max(y0, cy0), cx1, min(y1, cy1)}, // right
+	}
+	// A strip's clip is a plain rect: under a rounded clip, only strips clear of its corners,
+	// where it is that rect too.
+	if instance.clip_radii != {} || instance.clip_radii_y != {} {
+		for corner in 0 ..< 4 {
+			rx := instance.clip_radii[corner]
+			ry := max(instance.clip_radii_y[corner], rx)
+			reach := max(rx, ry)
+			if reach <= 0 do continue
+
+			left := corner == 0 || corner == 3
+			top := corner < 2
+			square := [4]f32 {
+				left ? clip[0] : clip[0] + clip[2] - reach,
+				top ? clip[1] : clip[1] + clip[3] - reach,
+				0,
+				0,
+			}
+			square[2] = square[0] + reach
+			square[3] = square[1] + reach
+			for strip in strips {
+				if strip[2] <= strip[0] || strip[3] <= strip[1] do continue
+				apart :=
+					strip[2] <= square[0] ||
+					strip[0] >= square[2] ||
+					strip[3] <= square[1] ||
+					strip[1] >= square[3]
+				if !apart {
+					batch_push(&state.batch, instance)
+					return
+				}
+			}
+		}
+	}
+
+	for strip in strips {
+		if strip[2] <= strip[0] || strip[3] <= strip[1] do continue
+
+		part := instance
+		part.clip = {strip[0], strip[1], strip[2] - strip[0], strip[3] - strip[1]}
+		part.clip_radii = {}
+		part.clip_radii_y = {}
+		batch_push(&state.batch, part)
 	}
 }
 

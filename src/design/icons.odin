@@ -1,5 +1,6 @@
 package design
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
@@ -18,8 +19,9 @@ lucide: struct {
 }
 
 lucide_icon :: proc(name: string) -> (string, bool) {
+	// Built once for the whole process, so never on the first caller's allocator (a parse arena).
 	sync.once_do(&lucide.once, proc() {
-		lucide.icons = make(map[string]string, 4096)
+		lucide.icons = make(map[string]string, 4096, runtime.heap_allocator())
 		data := LUCIDE_DATA
 		for line in strings.split_lines_iterator(&data) {
 			name, tab, inner := strings.partition(line, "\t")

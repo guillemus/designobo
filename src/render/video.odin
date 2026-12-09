@@ -41,6 +41,8 @@ video_start :: proc(
 	w, h: u32,
 	bgra: bool,
 ) {
+	// What dui and the renderer allocate outlives the caller's allocator (a perf session's arena).
+	context.allocator = state.allocator
 	frame_w := max(frame.x, 1)
 	frame_h := max(frame.y, 1)
 	scale := 1 / max(state.pixel_ratio, 1)
@@ -66,6 +68,8 @@ video_start :: proc(
 video_stop :: proc() {
 	if !video.on do return
 
+	// dui's free lists can start in this call: never in the caller's arena.
+	context.allocator = state.allocator
 	video_drain(true)
 	video.on = false
 	video.sink = nil

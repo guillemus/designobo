@@ -4,6 +4,7 @@ package dui
 
 import "base:intrinsics"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import NS "core:sys/darwin/Foundation"
 import objc "core:sys/darwin/ObjectiveC"
@@ -64,6 +65,8 @@ Pass_Info :: struct {
 	// What the pass's instances read: dui's gradient ramp and glyph curves, or the app's (Pass_Own).
 	ramp:    u32,
 	storage: [2]^Mtl_Buffer,
+	// Where draws land, in the target's pixels; empty: the whole target.
+	scissor: [4]f32,
 }
 
 // Shared memory a command buffer writes into as it is recorded: instances or upload data. It
@@ -114,6 +117,8 @@ Gpu_Backend :: struct {
 	utility:           Obj,
 	upload_pipelines:  [3]Obj,
 	present_pipeline:  Obj,
+	// Draws a texture 1:1 over what is there (gpu_copy_texture).
+	copy_pipeline:     Obj,
 	download_pipeline: Obj,
 	// Kept from one texture_read into the caller's buffer to the next.
 	read_buffer:       ^Mtl_Buffer,
@@ -191,6 +196,10 @@ fragment float4 upload_fs(float4 pos [[position]], constant Region& r [[buffer(0
 
 fragment float4 present_fs(float4 pos [[position]], texture2d<float> source [[texture(0)]]) {
 	return source.read(uint2(pos.xy));
+}
+
+fragment float4 copy_fs(float4 pos [[position]], texture2d<float> source [[texture(0)]], constant float4& at [[buffer(3)]]) {
+	return source.read(uint2(pos.xy - at.xy)) * at.z;
 }
 
 kernel void download(texture2d<float> source [[texture(0)]], device uint* out [[buffer(0)]], constant uint4& r [[buffer(1)]], uint2 p [[thread_position_in_grid]]) {
@@ -309,6 +318,10 @@ gpu_device_init :: proc(
 	renderer.serial = 1
 	renderer.textures = make([dynamic]Gpu_Texture, 1, 64)
 	renderer.texture_gens = make([dynamic]u32, 1, 64)
+	// Made now, with the allocator the renderer was made with: freeing a texture or buffer later
+	// may run under a short-lived one.
+	renderer.free_handles = make([dynamic]u32, 0, 16)
+	renderer.free_buffers = make([dynamic]u32, 0, 16)
 	renderer.queue = msg(Obj, device, "newCommandQueue")
 
 	if window != nil {
@@ -371,6 +384,7 @@ gpu_device_destroy :: proc(renderer: ^Renderer) {
 	release(renderer.pipeline_replace)
 	for pipeline in renderer.upload_pipelines do release(pipeline)
 	release(renderer.present_pipeline)
+	release(renderer.copy_pipeline)
 	release(renderer.download_pipeline)
 	release(renderer.read_buffer)
 	release(renderer.utility)
@@ -809,10 +823,12 @@ utility_init :: proc(renderer: ^Renderer) {
 	quad := function_of(renderer.utility, "quad_vs")
 	upload := function_of(renderer.utility, "upload_fs")
 	present := function_of(renderer.utility, "present_fs")
+	copy_fn := function_of(renderer.utility, "copy_fs")
 	download := function_of(renderer.utility, "download")
 	defer release(quad)
 	defer release(upload)
 	defer release(present)
+	defer release(copy_fn)
 	defer release(download)
 
 	formats := [3]Mtl_Pixel_Format{.R8Unorm, .RGBA8Unorm, .BGRA8Unorm}
@@ -820,6 +836,7 @@ utility_init :: proc(renderer: ^Renderer) {
 		renderer.upload_pipelines[slot] = render_pipeline(renderer, quad, upload, format, false)
 	}
 	renderer.present_pipeline = render_pipeline(renderer, quad, present, .BGRA8Unorm, false)
+	renderer.copy_pipeline = render_pipeline(renderer, quad, copy_fn, renderer.format, true)
 
 	error: Obj
 	renderer.download_pipeline = msg(
@@ -1032,6 +1049,7 @@ pass_open :: proc(renderer: ^Renderer, info: Pass_Info, load: UInt, clear_color 
 	viewport := Mtl_Viewport{0, 0, f64(info.view[0]), f64(info.view[1]), 0, 1}
 	msg(nil, pass, "setViewport:", viewport)
 	msg(nil, pass, "setFragmentSamplerState:atIndex:", renderer.sampler, UInt(0))
+	if info.scissor[2] > 0 do pass_set_scissor(renderer, info.scissor)
 	for buffer, which in info.storage {
 		bound := renderer.empty_storage
 		if buffer != nil {
@@ -1201,6 +1219,18 @@ gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 	info := renderer.pass_info
 	info.texture = layer.texture
 	info.replace = false
+	info.scissor = {}
+	// Only what lands inside the pass's scissor is needed: the same area in the layer, a pixel
+	// wider for the filtering of the composite.
+	if scissor := renderer.pass_info.scissor; scissor[2] > 0 {
+		view := renderer.pass_info.view
+		scale := view[4] if view[4] > 0 else 1
+		x0 := math.floor((scissor[0] - view[5]) / scale - rect[0]) - 1
+		y0 := math.floor((scissor[1] - view[6]) / scale - rect[1]) - 1
+		x1 := math.ceil((scissor[0] + scissor[2] - view[5]) / scale - rect[0]) + 1
+		y1 := math.ceil((scissor[1] + scissor[3] - view[6]) / scale - rect[1]) + 1
+		info.scissor = {x0, y0, max(x1 - x0, 1), max(y1 - y0, 1)}
+	}
 	info.view = {f32(layer.w), f32(layer.h), 0, 0, 1, -rect[0], -rect[1], 0}
 	pass_open(renderer, info, 2)
 }
@@ -1280,6 +1310,78 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 		UInt(count),
 		UInt(first),
 	)
+}
+
+// In an open pass: draws texture (premultiplied) 1:1 with its top left at rect's, over what is
+// there, inside clip and times opacity. Device pixels, whole numbers.
+gpu_copy_texture :: proc(renderer: ^Renderer, texture: u32, rect, clip: [4]f32, opacity: f32) {
+	source := texture_of(renderer, texture)
+	if renderer.pass == nil || renderer.copy_pipeline == nil || source == nil do return
+
+	bounds := pass_bounds(renderer)
+	x0 := max(rect[0], clip[0], bounds[0])
+	y0 := max(rect[1], clip[1], bounds[1])
+	x1 := min(rect[0] + rect[2], clip[0] + clip[2], bounds[2])
+	y1 := min(rect[1] + rect[3], clip[1] + clip[3], bounds[3])
+	if x1 <= x0 || y1 <= y0 do return
+
+	pass := renderer.pass
+	at := [4]f32{rect[0], rect[1], opacity, 0}
+	msg(nil, pass, "setRenderPipelineState:", renderer.copy_pipeline)
+	pass_set_scissor(renderer, {x0, y0, x1 - x0, y1 - y0})
+	msg(nil, pass, "setFragmentTexture:atIndex:", source, UInt(0))
+	msg(nil, pass, "setFragmentBytes:length:atIndex:", &at, UInt(size_of(at)), UInt(3))
+	msg(nil, pass, "drawPrimitives:vertexStart:vertexCount:", UInt(4), UInt(0), UInt(4))
+
+	pass_set_scissor(renderer, renderer.pass_info.scissor)
+	msg(
+		nil,
+		pass,
+		"setRenderPipelineState:",
+		renderer.pipeline_replace if renderer.pass_info.replace else renderer.pipeline,
+	)
+}
+
+// The open pass's drawable area as x0, y0, x1, y1: its scissor within the target.
+@(private)
+pass_bounds :: proc(renderer: ^Renderer) -> [4]f32 {
+	view := renderer.pass_info.view
+	bounds := [4]f32{0, 0, view[0], view[1]}
+	scissor := renderer.pass_info.scissor
+	if scissor[2] > 0 {
+		bounds[0] = max(bounds[0], scissor[0])
+		bounds[1] = max(bounds[1], scissor[1])
+		bounds[2] = min(bounds[2], scissor[0] + scissor[2])
+		bounds[3] = min(bounds[3], scissor[1] + scissor[3])
+	}
+	return bounds
+}
+
+// Whole pixels, kept inside the target as Metal requires; empty: the whole target.
+@(private)
+pass_set_scissor :: proc(renderer: ^Renderer, rect: [4]f32) {
+	view := renderer.pass_info.view
+	x0, y0, x1, y1 := f32(0), f32(0), view[0], view[1]
+	if rect[2] > 0 {
+		x0 = clamp(rect[0], 0, view[0])
+		y0 = clamp(rect[1], 0, view[1])
+		x1 = clamp(rect[0] + rect[2], x0, view[0])
+		y1 = clamp(rect[1] + rect[3], y0, view[1])
+	}
+	// Outside the target: a pixel stands for nothing, as Metal wants an area.
+	if x1 <= x0 || y1 <= y0 do x0, y0, x1, y1 = 0, 0, 1, 1
+	scissor := Mtl_Scissor{UInt(x0), UInt(y0), UInt(x1 - x0), UInt(y1 - y0)}
+	msg(nil, renderer.pass, "setScissorRect:", scissor)
+}
+
+// In an open pass: only rect (target pixels, whole numbers) is drawn on from now on, and opacity
+// layers draw only what lands there; an empty rect lifts it.
+gpu_pass_scissor :: proc(renderer: ^Renderer, rect: [4]f32) -> bool {
+	if renderer.pass == nil do return false
+
+	renderer.pass_info.scissor = rect
+	pass_set_scissor(renderer, rect)
+	return true
 }
 
 // In an open pass: whether what is drawn next replaces what it covers instead of blending over it.

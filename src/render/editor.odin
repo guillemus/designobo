@@ -1057,16 +1057,26 @@ vline :: proc(x, y0, y1: f32, color: Color) {
 dashed :: proc(x0, y0, x1, y1: f32, color: Color) {
 	dash := 4 * state.pixel_ratio
 	gap := 3 * state.pixel_ratio
+	period := dash + gap
+	view_w := state.css_w * state.pixel_ratio
+	view_h := state.css_h * state.pixel_ratio
 
+	// Only the dashes on screen: zoomed in, a frame's edge is many screens long.
 	if y0 == y1 {
-		end_x := max(x0, x1)
-		for x := min(x0, x1); x < end_x; x += dash + gap {
-			hline(x, min(x + dash, end_x), y0, color)
+		if y0 < -dash || y0 > view_h + dash do return
+
+		start, end_x := min(x0, x1), min(max(x0, x1), view_w + period)
+		if start < -period do start += math.floor((-period - start) / period) * period
+		for x := start; x < end_x; x += period {
+			hline(x, min(x + dash, max(x0, x1)), y0, color)
 		}
 	} else {
-		end_y := max(y0, y1)
-		for y := min(y0, y1); y < end_y; y += dash + gap {
-			vline(x0, y, min(y + dash, end_y), color)
+		if x0 < -dash || x0 > view_w + dash do return
+
+		start, end_y := min(y0, y1), min(max(y0, y1), view_h + period)
+		if start < -period do start += math.floor((-period - start) / period) * period
+		for y := start; y < end_y; y += period {
+			vline(x0, y, min(y + dash, max(y0, y1)), color)
 		}
 	}
 }

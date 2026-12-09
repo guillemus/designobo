@@ -422,6 +422,19 @@ pass_replace :: proc(renderer: ^Renderer, replace: bool) {
 	gpu_pass_replace(renderer, replace)
 }
 
+// In an open pass: only rect (device pixels of the target, whole numbers) is drawn on from now
+// on, an empty rect lifts it. False where the backend can't, so draw everything instead.
+pass_scissor :: proc(renderer: ^Renderer, rect: [4]f32) -> bool {
+	return gpu_pass_scissor(renderer, rect)
+}
+
+// In an open pass: draws texture (premultiplied) 1:1 with its top left at `at` (device pixels,
+// whole numbers), over what is there, inside clip, times opacity. Metal only.
+pass_copy :: proc(renderer: ^Renderer, texture: Texture, at: [2]f32, clip: [4]f32, opacity: f32 = 1) {
+	size := texture_size(renderer, texture)
+	gpu_copy_texture(renderer, texture, {at.x, at.y, f32(size.x), f32(size.y)}, clip, opacity)
+}
+
 pass_end :: proc(renderer: ^Renderer) {
 	gpu_pass_end(renderer)
 }

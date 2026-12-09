@@ -98,6 +98,10 @@ gpu_device_init :: proc(
 	renderer.format = format
 	renderer.textures = make([dynamic]Gpu_Texture, 1, 64)
 	renderer.texture_gens = make([dynamic]u32, 1, 64)
+	// Made now, with the allocator the renderer was made with: freeing a texture or buffer later
+	// may run under a short-lived one.
+	renderer.free_handles = make([dynamic]u32, 0, 16)
+	renderer.free_buffers = make([dynamic]u32, 0, 16)
 
 	sampler_info := sdl.GPUSamplerCreateInfo {
 		min_filter     = .LINEAR,
@@ -933,6 +937,9 @@ gpu_layer_end :: proc(renderer: ^Renderer) {
 	pass_open(renderer, pop(&renderer.pass_stack), .LOAD)
 }
 
+// Only Metal batches copies (gpu_region_draw); here regions draw as instances.
+gpu_copy_texture :: proc(renderer: ^Renderer, texture: u32, rect, clip: [4]f32, opacity: f32) {}
+
 // Copies the open pass's pixels under rect (in its instances' space) into the layer texture of
 // depth from its origin; what falls outside the target is left clear.
 gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
@@ -985,6 +992,11 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 
 	sdl.BindGPUFragmentSamplers(renderer.pass, 0, &bindings[0], len(bindings))
 	sdl.DrawGPUPrimitives(renderer.pass, 4, u32(count), 0, u32(first))
+}
+
+// Not here yet: callers fall back to drawing everything.
+gpu_pass_scissor :: proc(renderer: ^Renderer, rect: [4]f32) -> bool {
+	return false
 }
 
 // In an open pass: whether what is drawn next replaces what it covers instead of blending over it.

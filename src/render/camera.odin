@@ -11,6 +11,35 @@ Camera :: struct {
 	x, y, zoom: f64,
 }
 
+Camera_Snap :: struct {
+	on:             bool,
+	exact, snapped: Camera,
+}
+
+// For one app frame: the camera on whole device pixels, so a pan moves everything by the same
+// whole pixels and the scene layer can move its last pixels (layer.odin). Before frame_begin.
+camera_snap :: proc() {
+	scale := state.camera.zoom * f64(state.pixel_ratio)
+	if scale <= 0 || !finite(state.camera.x, state.camera.y) do return
+
+	state.snap = {
+		on    = true,
+		exact = state.camera,
+	}
+	state.camera.x = math.round(state.camera.x * scale) / scale
+	state.camera.y = math.round(state.camera.y * scale) / scale
+	state.snap.snapped = state.camera
+}
+
+// After the frame and before the app runs again: the camera as the app set it, unless something
+// moved it meanwhile.
+camera_unsnap :: proc() {
+	if !state.snap.on do return
+
+	if state.camera == state.snap.snapped do state.camera = state.snap.exact
+	state.snap.on = false
+}
+
 camera_set_view :: proc(x, y, zoom: f64) {
 	clamped_zoom := math.clamp(zoom, MIN_ZOOM, MAX_ZOOM)
 	state.camera = {x, y, clamped_zoom}

@@ -105,8 +105,10 @@ tools/profile.nu smooth --hz 60                            # as on a 60 Hz displ
 
 - `tick`: one per drawn loop iteration: `t work_ms wait_ms total_ms step_ms frame_ms load_ms
   trace_ms visible sharp soft flat_never flat_regressed dots pictured screens more_frames quiet
-  zooming moving scene_builds instances footprint`. `work_ms` is the iteration without vsync, GPU
-  fence waits and the trace's own time. `quiet` says the loop would have slept without a script.
+  zooming moving scene_builds instances footprint sched_spent sched_busy layer_moves`. `work_ms` is
+  the iteration without vsync, GPU fence waits and the trace's own time. `quiet` says the loop would
+  have slept without a script. `layer_moves` counts scene draws that moved the last frame's pixels
+  and drew only the strips that came into view (`src/render/layer.odin`).
 - `first`: a screen's first picture this page visit: `t visit id dist rank closer waiting kind`.
   `rank` counts unpictured visible screens nearer the centre, `closer` those nearer than 80% of
   `dist`, and `waiting` all of them.

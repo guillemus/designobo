@@ -77,6 +77,14 @@ gpu_commands :: proc(renderer: ^Renderer, commands: []Draw_Command) {
 			gpu_layer_end(renderer)
 		case command.backdrop > 0:
 			gpu_backdrop_copy(renderer, int(command.backdrop) - 1, command.layer_rect)
+		case command.copy != 0:
+			gpu_copy_texture(
+				renderer,
+				command.copy,
+				command.layer_rect,
+				command.copy_clip,
+				command.copy_opacity,
+			)
 		case:
 			gpu_draw(
 				renderer,

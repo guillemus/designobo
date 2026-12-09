@@ -36,4 +36,5 @@ Stats :: struct {
 	max_glyph_px:    u32,
 	glyphs_vector:   u32, // glyphs drawn from their curves in the last frame
 	wait_us:         u32,
+	layer_moves:     u32, // scene draws that moved its last pixels instead (layer.odin)
 }

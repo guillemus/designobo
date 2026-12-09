@@ -86,8 +86,10 @@ State :: struct {
 	moving:                    bool,
 	camera_seen:               Camera,
 	previous_camera:           Camera,
+	snap:                      Camera_Snap,
 	flushes:                   u64,
 	cache:                     Scene_Cache,
+	layer:                     Scene_Layer,
 	cell_magnification:        f32,
 	cell_gap:                  bool,
 	recording:                 bool,
@@ -249,6 +251,7 @@ frame_begin :: proc() {
 	state.stats.raster_us = 0
 	state.stats.flush_us = 0
 	state.stats.wait_us = 0
+	state.stats.layer_moves = 0
 	state.stats.max_glyph_px = 0
 
 	since_sweep := state.frame_start - state.swept_at
@@ -549,6 +552,10 @@ scene_draw :: proc() {
 		cache.uploaded = true
 	}
 
+	state.stats.instances += u32(len(batch.instances))
+	state.stats.draw_calls += u32(len(batch.commands))
+	if layer_draw() do return
+
 	camera := host_camera(cache.reuse_transform)
 	clear_color := host_clear_take()
 	own := host_own()
@@ -556,8 +563,15 @@ scene_draw :: proc() {
 		return
 	}
 
+	scene_commands()
+	dui.pass_end(host.gpu)
+}
+
+// In a pass on the scene's buffer: its commands with the live screens in between.
+scene_commands :: proc() {
+	cache := &state.cache
 	ref_index := 0
-	for &command, command_index in batch.commands {
+	for &command, command_index in cache.batch.commands {
 		skip := false
 		for ref_index < len(cache.refs) && int(cache.refs[ref_index].command) <= command_index {
 			ref := &cache.refs[ref_index]
@@ -583,10 +597,6 @@ scene_draw :: proc() {
 
 		live_draw(&state.lives.entries[ref.entry], ref.transform)
 	}
-
-	dui.pass_end(host.gpu)
-	state.stats.instances += u32(len(batch.instances))
-	state.stats.draw_calls += u32(len(batch.commands))
 }
 
 render_end :: proc() -> bool {
@@ -641,6 +651,8 @@ frame_flush :: proc() {
 	dui.sched_unit_end(sched)
 
 	preview_count := len(state.preview.batch.instances)
+	// Rasters and pictures can change textures the scene's last pixels read.
+	if len(host.gpu.uploads) > 0 || preview_count > 0 do state.layer.stale = true
 	if preview_count > 0 {
 		dui.sched_unit_begin(sched, unit_pics)
 		previews_flush()

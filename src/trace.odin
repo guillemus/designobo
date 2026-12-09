@@ -418,7 +418,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 
 	trace_write(
 		fmt.tprintf(
-			"tick\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.3f\t%d\n",
+			"tick\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.3f\t%d\t%d\n",
 			wall_ms() - (render.real_ms() - polled),
 			work,
 			wait,
@@ -444,6 +444,7 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 			prof.footprint(),
 			render.sched.last_spent,
 			bit(render.sched.last_busy),
+			render.state.stats.layer_moves,
 		),
 	)
 

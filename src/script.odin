@@ -354,6 +354,34 @@ step_camfit :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 
 @(private = "file")
 step_camon :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	// camon:node-id,zoom centers a node, e.g. camon:4918-36,30.
+	key, comma, zoom_text := strings.partition(arg, ",")
+	if strings.contains(key, "-") && comma != "" {
+		@(static) tries := 0
+		node_zoom, zoom_ok := strconv.parse_f64(zoom_text)
+		node_box, node_ok := render.node_world_rect(key)
+		if zoom_ok && node_ok {
+			tries = 0
+			camera_center(node_box, node_zoom)
+			return .Next
+		}
+
+		// A frame only drawn as a picture indexes its root alone: selecting the node loads the
+		// rest. Look at the frame and wait for it; the node stays selected.
+		if tries == 0 do select_only(key)
+		frame_text, _, _ := strings.partition(key, "-")
+		frame_id, id_ok := strconv.parse_i64(frame_text)
+		frame_box, frame_ok := render.node_world_rect(frame_key(frame_id))
+		tries += 1
+		if !zoom_ok || !id_ok || !frame_ok || tries > 600 {
+			tries = 0
+			fail("camon:%s wants a node id on the page and a zoom", arg)
+			return .Next
+		}
+		camera_center(frame_box, 1)
+		return .Again
+	}
+
 	numbers := parse_numbers(arg)
 	if len(numbers) != 2 || len(app.frames) == 0 {
 		return .Next
@@ -364,15 +392,19 @@ step_camon :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 	frame_box, ok := render.node_world_rect(frame_key(screen_frame.id))
 	if !ok do return .Next
 
+	camera_center(frame_box, f64(numbers[1]))
+	return .Next
+}
+
+@(private = "file")
+camera_center :: proc(box: [4]f64, zoom: f64) {
 	canvas := canvas_rect()
-	zoom := f64(numbers[1])
-	center_x := frame_box[0] + frame_box[2] / 2 - f64(canvas.x + canvas.w / 2) / zoom
-	center_y := frame_box[1] + frame_box[3] / 2 - f64(canvas.y + canvas.h / 2) / zoom
+	center_x := box[0] + box[2] / 2 - f64(canvas.x + canvas.w / 2) / zoom
+	center_y := box[1] + box[3] / 2 - f64(canvas.y + canvas.h / 2) / zoom
 	render.camera_set_view(center_x, center_y, zoom)
 
 	camera_glide.active = false
 	camera_smooth = {}
-	return .Next
 }
 
 // pan:dx,dy[,ms] wheels at the pointer a frame at a time, as a trackpad glides.

@@ -216,6 +216,7 @@ frame :: proc(ui: ^dui.UI, _: ^App) {
 // After dui painted the frame: what the paint asked for, and whether to come back.
 after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 	busy := render.frame_end() || render.pending_loads() > 0
+	render.camera_unsnap()
 
 	start, tick_start, tick_end :=
 		frame_timing.start, frame_timing.tick_start, frame_timing.tick_end
@@ -278,6 +279,8 @@ app_quit :: proc() {
 
 tick :: proc() {
 	prof.zone("frame")
+	// dui can run tick again before after_frame: the app always sees the camera it set.
+	render.camera_unsnap()
 	render.state.css_w = platform.state.w
 	render.state.css_h = platform.state.h
 	render.state.pixel_ratio = platform.state.density
@@ -311,6 +314,7 @@ tick :: proc() {
 		}
 
 		render.state.camera_target = cam_headed()
+		render.camera_snap()
 		render.frame_begin()
 		prof.zone("editor ui")
 		{
