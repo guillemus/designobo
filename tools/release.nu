@@ -68,8 +68,6 @@ def main [version: string, --notes: string = "Alpha release."] {
     let head = ^git rev-parse HEAD | str trim
     ^gh release create $tag $dmg --prerelease --target $head --repo $github --title $"Nightly build ($build)" --notes $notes
     point nightly "Nightly channel" "The Nightly update channel reads latest.json here. Each nightly is its own nightly-BUILD release." $dmg $latest $head
-    # Apps from before the rename read dev.
-    point dev "Dev channel (old)" "Apps from before the Nightly rename read latest.json here." $dmg $latest $head
   } else {
     ^git tag $tag
     ^git push origin main $tag
