@@ -7,12 +7,6 @@
 
 There are two designobos:
 
-- **Dev designobo**: this checkout, on `tmp/dev.db`.
-- **Main designobo**: the installed app, on `main.db` in `~/Library/Application Support/Designobo`. To use it from here, run
-  `env -u DESIGNOBO_DB designobo ...`, or it edits `tmp/dev.db`.
-
-- Main Designobo has a Designobo project that designs this app: its screens, components, styles and the CLI. When you change any of them here, update it to match.
-
 - `tmp/` holds the app's databases and the user's own files; leave what you didn't make alone. `tmp/dev.db` is about 3 GB: copy it with `cp -c`, and delete the copy (and its `-wal`, `-shm` and `.views` files) before you finish.
 
 - Scripted runs (`DESIGNOBO_DO`) of the dev build need `DESIGNOBO_HZ=60`. On a 120 Hz display it has no
