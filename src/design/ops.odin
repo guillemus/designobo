@@ -330,6 +330,12 @@ Style_Update :: struct {
 	value: string,
 }
 
+// Not nested in the sort callback below, which crashes the compiler (odin-lang/Odin#8740).
+is_shorthand :: proc(prop: string) -> bool {
+	longhands := longhands_of(prop)
+	return len(longhands) > 1 || longhands[0] != prop
+}
+
 style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 	updates := make([dynamic]Style_Update, 0, len(styles))
 
@@ -345,11 +351,6 @@ style_updates :: proc(styles: Styles) -> ([dynamic]Style_Update, string) {
 	// agent means: border-color, then border-bottom, then border-bottom-color. Removals go first,
 	// so a property set anew beside one removed stays, such as border-color beside border.
 	slice.sort_by(updates[:], proc(a, b: Style_Update) -> bool {
-		is_shorthand :: proc(prop: string) -> bool {
-			longhands := longhands_of(prop)
-			return len(longhands) > 1 || longhands[0] != prop
-		}
-
 		a_is_removal := a.value == ""
 		b_is_removal := b.value == ""
 		if a_is_removal != b_is_removal do return a_is_removal
