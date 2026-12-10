@@ -169,7 +169,14 @@ main :: proc() {
 
 list_fixtures :: proc(prefixes: []string) -> []string {
 	fixtures := make([dynamic]string)
-	for group in ([]string{"layout", "paint", "effects", "text", "elements"}) {
+	hunt_asked := false
+	for prefix in prefixes {
+		if strings.has_prefix(prefix, "hunt") do hunt_asked = true
+	}
+
+	for group in ([]string{"layout", "paint", "effects", "text", "elements", "hunt"}) {
+		// hunt/ holds generated bug-hunt fixtures, drawn only when a prefix asks for them.
+		if group == "hunt" && !hunt_asked do continue
 		group_dir := fmt.tprintf("%s/%s", HERE, group)
 		files := os.read_all_directory_by_path(group_dir, context.allocator) or_continue
 

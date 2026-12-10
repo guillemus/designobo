@@ -169,6 +169,15 @@ tree_besides :: proc(tree: ^Tree, id: string, offset: int) -> (^Box, ^Located, i
 		)
 	}
 
+	if sibling.text != nil {
+		return nil, nil, 0, fmt.aprintf(
+			"%s: %s sits in the text %s; place it next to the text, or write the text's html",
+			ERR_INVALID_MOVE,
+			id,
+			sibling.text.id,
+		)
+	}
+
 	if sibling.parent == nil {
 		return nil, nil, 0, fmt.aprintf(
 			"%s: %s is the frame root, which has no siblings; target it as the parent",
@@ -577,6 +586,15 @@ inherit_change :: proc(text: ^Text, old_inherited, new_inherited: Inherited) {
 	if follows(text, .Letter_Spacing, typo.letter_spacing == was.letter_spacing) {
 		typo.letter_spacing = now.letter_spacing
 	}
+	if follows(text, .Word_Spacing, typo.word_spacing == was.word_spacing) {
+		typo.word_spacing = now.word_spacing
+	}
+	if follows(text, .Text_Indent, typo.text_indent == was.text_indent) {
+		typo.text_indent = now.text_indent
+	}
+	if follows(text, .Text_Align_Last, typo.text_align_last == was.text_align_last) {
+		typo.text_align_last = now.text_align_last
+	}
 	if follows(text, .Text_Align, typo.text_align == was.text_align) {
 		typo.text_align = now.text_align
 	}
@@ -704,7 +722,16 @@ edit_text :: proc(
 		normalize_spans(edited)
 	}
 
-	edited_html := rich_text(edited)
+	// Its atomic inlines stay as written, where the edit left their characters.
+	if strings.count(plain_text(edited), OBJECT_STRING) != len(text.children) {
+		return {}, fmt.aprintf("%s: %s holds elements in its text; change its html to remove them", ERR_INVALID, node_id)
+	}
+	atoms := make([]string, len(text.children))
+	for child, i in text.children {
+		at := base_of(child).at
+		if at != {} do atoms[i] = doc.source[at.start:at.end]
+	}
+	edited_html := rich_text(edited, atoms)
 	pre_wrap := needs_pre_wrap(plain_text(edited))
 	next, fresh, source_err := source_content(doc, node_id, edited_html, pre_wrap)
 	if source_err != "" do return {}, source_err

@@ -95,6 +95,7 @@ DEFAULT_FAMILY :: "Noto Sans"
 
 DEFAULT_ASCENT :: 0.9
 DEFAULT_DESCENT :: 0.25
+DEFAULT_X_HEIGHT :: 0.5
 
 @(private = "file")
 MAX_FONT_FILE_ID :: 1 << 20
@@ -607,6 +608,26 @@ font_drawable :: proc(id: int) -> bool {
 	}
 
 	return style.metrics < 0 || state.fonts[style.metrics].state != .Loading
+}
+
+// The x-height in em, the top of the 'x' glyph, from the style's metrics face.
+x_height :: proc(id: int) -> f32 {
+	primary := font_primary(id)
+	style := &state.styles[primary]
+	if style.state == .Ready && style.metrics >= 0 && state.fonts[style.metrics].state == .Ready {
+		font := &state.fonts[style.metrics]
+		glyph: u32
+		_ = hb.hb_font_get_nominal_glyph(font.harfbuzz_font, 'x', &glyph)
+		if outline, ok := glyph_outline(font, glyph); ok {
+			top: f32
+			for point in outline.outline.points[:outline.outline.n_points] {
+				top = max(top, f32(point.y))
+			}
+			return top * font.em_per_unit
+		}
+	}
+
+	return DEFAULT_X_HEIGHT
 }
 
 // Ascent, descent and line gap in em of the style's metrics face.

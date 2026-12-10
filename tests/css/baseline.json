@@ -17,19 +17,51 @@
 	"elements/form-like": {
 		"pixels": 2232
 	},
+	"elements/forms-button": {
+		"pixels": 1237
+	},
+	"elements/forms-check": {
+		"pixels": 704
+	},
+	"elements/forms-disabled": {
+		"pixels": 3542,
+		"boxes": {
+			"sel-dis": 0.6,
+			"ta-dis": 0.6
+		}
+	},
+	"elements/forms-input": {
+		"pixels": 1909
+	},
+	"elements/forms-radio": {
+		"pixels": 612
+	},
+	"elements/forms-select": {
+		"pixels": 3128,
+		"boxes": {
+			"plain": 0.7
+		}
+	},
+	"elements/forms-submit": {
+		"pixels": 2163
+	},
+	"elements/forms-textarea": {
+		"pixels": 1554
+	},
 	"elements/icons": {
 		"pixels": 1107
 	},
 	"elements/image": {
 		"pixels": 0
 	},
+	"elements/inline-images": {
+		"pixels": 4297
+	},
 	"elements/links-buttons": {
-		"pixels": 8140,
-		"boxes": {
-			"bare": 0.8,
-			"ghost": 1,
-			"primary": 0.8
-		}
+		"pixels": 5948
+	},
+	"elements/picture": {
+		"pixels": 3771
 	},
 	"elements/svg-text": {
 		"pixels": 3702
@@ -54,6 +86,9 @@
 		"pixels": 0
 	},
 	"layout/block-stack": {
+		"pixels": 0
+	},
+	"layout/box-sizing": {
 		"pixels": 0
 	},
 	"layout/calc-percent": {
@@ -90,6 +125,9 @@
 	"layout/flex-grow-basis": {
 		"pixels": 0
 	},
+	"layout/flex-order-contents": {
+		"pixels": 0
+	},
 	"layout/flex-row": {
 		"pixels": 0
 	},
@@ -123,6 +161,9 @@
 	"layout/grid-align": {
 		"pixels": 120
 	},
+	"layout/grid-areas-flow": {
+		"pixels": 0
+	},
 	"layout/grid-auto-fill": {
 		"pixels": 0
 	},
@@ -150,6 +191,9 @@
 	},
 	"layout/grid-rows": {
 		"pixels": 240
+	},
+	"layout/inline-block": {
+		"pixels": 6566
 	},
 	"layout/isolation": {
 		"pixels": 0
@@ -202,6 +246,48 @@
 	"layout/sizes-min-max": {
 		"pixels": 0
 	},
+	"layout/table-caption": {
+		"pixels": 1332
+	},
+	"layout/table-collapse": {
+		"pixels": 7097
+	},
+	"layout/table-collapse-spans": {
+		"pixels": 7951
+	},
+	"layout/table-cols": {
+		"pixels": 6781
+	},
+	"layout/table-default": {
+		"pixels": 2048
+	},
+	"layout/table-display": {
+		"pixels": 737
+	},
+	"layout/table-paint": {
+		"pixels": 3088
+	},
+	"layout/table-rows-direct": {
+		"pixels": 1128
+	},
+	"layout/table-rows-paint": {
+		"pixels": 3245
+	},
+	"layout/table-spacing": {
+		"pixels": 795
+	},
+	"layout/table-spans": {
+		"pixels": 10278
+	},
+	"layout/table-valign": {
+		"pixels": 2936
+	},
+	"layout/table-valign-baseline": {
+		"pixels": 4867
+	},
+	"layout/table-widths": {
+		"pixels": 12325
+	},
 	"layout/transform": {
 		"pixels": 0
 	},
@@ -213,6 +299,9 @@
 	},
 	"layout/transform-properties": {
 		"pixels": 0
+	},
+	"layout/units-font": {
+		"pixels": 5387
 	},
 	"layout/z-index": {
 		"pixels": 0
@@ -229,6 +318,9 @@
 			"<div data-name=\"menu\"> position: absolute — its parent has no position, so a browser would place it against another box; give its parent position: relative, or move it"
 		]
 	},
+	"paint/background-clip": {
+		"pixels": 3385
+	},
 	"paint/background-clip-text": {
 		"pixels": 8288
 	},
@@ -240,6 +332,9 @@
 	},
 	"paint/background-layers": {
 		"pixels": 1898
+	},
+	"paint/background-position-lengths": {
+		"pixels": 200
 	},
 	"paint/background-repeat": {
 		"pixels": 0
@@ -298,6 +393,9 @@
 	"paint/conic-gradient": {
 		"pixels": 2010
 	},
+	"paint/gradient-cover": {
+		"pixels": 0
+	},
 	"paint/gradient-tiles": {
 		"pixels": 4126
 	},
@@ -329,6 +427,9 @@
 			"<div data-name=\"longhands\"> outline-offset: -6px — outline offsets other than 0, -width/2 and -width are not supported"
 		]
 	},
+	"paint/outline-border": {
+		"pixels": 2685
+	},
 	"paint/radial-gradient": {
 		"pixels": 2177
 	},
@@ -340,6 +441,9 @@
 	},
 	"paint/svg": {
 		"pixels": 202
+	},
+	"paint/visibility": {
+		"pixels": 240
 	},
 	"text/color": {
 		"pixels": 7698
@@ -402,6 +506,9 @@
 			"fonts": 2
 		}
 	},
+	"text/justify": {
+		"pixels": 23474
+	},
 	"text/letter-spacing": {
 		"pixels": 13140
 	},
@@ -433,11 +540,17 @@
 	"text/span-size": {
 		"pixels": 20226
 	},
+	"text/span-whole": {
+		"pixels": 14795
+	},
 	"text/text-align": {
 		"pixels": 13998,
 		"warnings": [
 			"<p data-name=\"justify\"> text-align: justify — justified text is not supported; it is left aligned"
 		]
+	},
+	"text/text-align-last": {
+		"pixels": 15306
 	},
 	"text/text-decoration": {
 		"pixels": 30040
@@ -448,8 +561,20 @@
 	"text/text-decoration-style": {
 		"pixels": 28490
 	},
+	"text/text-indent": {
+		"pixels": 68806
+	},
 	"text/text-transform": {
 		"pixels": 7193
+	},
+	"text/text-underline-offset": {
+		"pixels": 21490
+	},
+	"text/vertical-align-atoms": {
+		"pixels": 4500
+	},
+	"text/vertical-align-keywords": {
+		"pixels": 20575
 	},
 	"text/white-space-nowrap": {
 		"pixels": 26246,
@@ -467,6 +592,9 @@
 	},
 	"text/word-break": {
 		"pixels": 44475
+	},
+	"text/word-spacing": {
+		"pixels": 24425
 	},
 	"text/wrapping": {
 		"pixels": 13631

@@ -258,6 +258,12 @@ place :: proc(root: ^Box, instance: ^Instance) {
 		base.origin = instance.origin
 	}
 	if instance.backface_hidden do base.backface_hidden = true
+	if instance.invisible {
+		walk(root, nil, proc(node: Node, depth: int, data: rawptr) -> bool {
+			base_of(node).invisible = true
+			return true
+		})
+	}
 	if instance.to != "" do base.to = instance.to
 	if instance.opacity != nil do base.opacity = instance.opacity
 	if instance.sized_w do base.w = instance.w
@@ -324,6 +330,7 @@ apply_props :: proc(root: ^Box, props: map[string]string, signature: Signature) 
 			derived := has_derived_name(text)
 			text.text = value
 			text.spans = nil
+			text.children = nil
 
 			// A text hidden by default is optional: setting it shows it.
 			base.hidden = false
@@ -369,6 +376,11 @@ prefix_ids :: proc(root: ^Box, instance_id: string) {
 }
 
 drop_hidden :: proc(node: Node) {
+	if text, is_text := node.(^Text); is_text {
+		drop_hidden_atoms(text)
+		return
+	}
+
 	box, ok := node.(^Box)
 	if !ok do return
 
@@ -418,4 +430,53 @@ merge_css :: proc(old, add: map[string]string) -> map[string]string {
 	}
 
 	return css
+}
+
+// drop_hidden_atoms takes the hidden atomic inlines out of a text, with their characters.
+drop_hidden_atoms :: proc(text: ^Text) {
+	hidden := false
+	for child in text.children {
+		hidden ||= base_of(child).hidden
+	}
+	if !hidden {
+		for child in text.children {
+			drop_hidden(child)
+		}
+		return
+	}
+
+	kept := make([dynamic]Node, 0, len(text.children))
+	next := 0
+	drop :: proc(part: string, children: []Node, kept: ^[dynamic]Node, next: ^int) -> string {
+		builder := strings.builder_make()
+		for character in part {
+			if character != OBJECT_CHAR {
+				strings.write_rune(&builder, character)
+				continue
+			}
+
+			if next^ < len(children) && !base_of(children[next^]).hidden {
+				strings.write_rune(&builder, character)
+				append(kept, children[next^])
+			}
+			next^ += 1
+		}
+		return strings.to_string(builder)
+	}
+
+	if len(text.spans) == 0 {
+		text.text = drop(text.text, text.children[:], &kept, &next)
+	} else {
+		spans := make([dynamic]Span, len(text.spans))
+		for span, i in text.spans {
+			spans[i] = span
+			spans[i].text = drop(span.text, text.children[:], &kept, &next)
+		}
+		text.spans = spans
+	}
+	text.children = kept
+
+	for child in text.children {
+		drop_hidden(child)
+	}
 }

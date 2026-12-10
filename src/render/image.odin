@@ -181,8 +181,26 @@ bg_tile :: proc(node: ^Node, image: ^Image) -> [2]f32 {
 	return {max(tile.x, 0.01), max(tile.y, 0.01)}
 }
 
+// fit_position folds a node's px position offsets into fractions of a cover or contain image's
+// free space.
+fit_position :: proc(node: ^Node, image_w, image_h: i32) -> [2]f32 {
+	if node.image_px == {} || image_w <= 0 || image_h <= 0 do return node.image_pos
+
+	box := [2]f32{node.box.w, node.box.h}
+	size := [2]f32{f32(image_w), f32(image_h)}
+	scale := min(box.x / size.x, box.y / size.y)
+	if node.fit == .Cover do scale = max(box.x / size.x, box.y / size.y)
+	free := box - size * scale
+
+	pos := node.image_pos
+	for axis in 0 ..< 2 {
+		if abs(free[axis]) > 0.01 do pos[axis] += node.image_px[axis] / free[axis]
+	}
+	return pos
+}
+
 tile_uv :: proc(node: ^Node, tile: [2]f32) -> [4]f32 {
-	offset := ([2]f32{node.box.w, node.box.h} - tile) * node.image_pos
+	offset := ([2]f32{node.box.w, node.box.h} - tile) * node.image_pos + node.image_px
 	return {
 		-offset.x / tile.x,
 		-offset.y / tile.y,

@@ -15,6 +15,14 @@ DECORATION_STYLE_NAMES := [Decoration_Style]string {
 	.Wavy   = "wavy",
 }
 
+// decoration_decls writes text-decoration and the longhands it does not reset.
+decoration_decls :: proc(decls: ^[dynamic]Decl, decoration: Decoration) {
+	append(decls, Decl{"text-decoration", decoration_css(decoration)})
+	if offset, ok := decoration.underline_offset.?; ok {
+		append(decls, Decl{"text-underline-offset", css_px(offset)})
+	}
+}
+
 decoration_css :: proc(decoration: Decoration) -> string {
 	if decoration.lines == {} {
 		return "none"

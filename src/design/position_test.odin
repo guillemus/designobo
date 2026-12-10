@@ -235,7 +235,7 @@ test_list_and_3d_warnings :: proc(t: ^testing.T) {
 		{`<ul><li>No padding</li></ul>`, {"the markers hang outside the list's box"}},
 		{
 			`<ul style="padding-left: 20px"><li style="-webkit-line-clamp: 2">Clamped</li></ul>`,
-			{"a list item does not clamp"},
+			{"browsers clamp only a display: -webkit-box"},
 		},
 		{
 			`<ul style="padding-left: 20px"><li style="list-style-type: outside">A</li></ul>`,

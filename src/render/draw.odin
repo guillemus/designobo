@@ -221,7 +221,7 @@ draw_frame :: proc(
 		if flat_root do node_opacity = clip_frame.opacity
 
 		too_small := bounds.w < 0.25 && bounds.h < 0.25
-		invisible := node_opacity <= 0.002
+		invisible := node_opacity <= 0.002 || node.cut
 		if !rect_overlaps(bounds, cull) || too_small || invisible {
 			paint_pos += span
 			continue
@@ -285,8 +285,27 @@ draw_frame :: proc(
 		if !covered && has_children && node_opacity >= 1 && layer == 0 && effect == nil {
 			covered = hidden_in_view(frame, node_idx, transform, rect_intersect(bounds, cull))
 		}
-		if !covered {
+		if !covered &&
+		   node.table != .Row &&
+		   node.bg_clip != .Border &&
+		   node.kind == .Box &&
+		   node.fill_kind != .None {
+			draw_clipped_fill(
+				frame,
+				node,
+				node_transform,
+				box,
+				&clip_frame,
+				node_opacity,
+				node_cull,
+				part,
+				rotation,
+			)
+		} else if !covered && node.table != .Row {
 			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
+		}
+		if node.outline_width > 0 {
+			draw_outline(frame, node, box, &clip_frame, node_opacity, node_transform.scale)
 		}
 		if effect != nil && effect.text_clip {
 			draw_text_clip(
@@ -343,6 +362,7 @@ draw_frame :: proc(
 				cull = rect_intersect(view, clip_device_rect(child_clip))
 			}
 
+			if node.table == .Table do paint_rows(frame, node_idx, node_transform, &child_clip, cull)
 			clip_frame = child_clip
 		}
 
@@ -353,6 +373,66 @@ draw_frame :: proc(
 		if len(state.clip_stack) == 0 do break
 
 		clip_frame = end_subtree(frame, transform, clip_frame)
+	}
+}
+
+// paint_rows draws a table's rows before its cells, as CSS does, so a cell spanning into a row
+// (rowspan) is not covered by that row's background. A row's own visit then skips it.
+paint_rows :: proc(
+	frame: ^Frame,
+	table_idx: int,
+	transform: Xform,
+	clip_frame: ^Clip_Frame,
+	cull: Rect,
+) {
+	end := int(frame.nodes[table_idx].end)
+	for row_idx := table_idx + 1; row_idx < end; row_idx = int(frame.nodes[row_idx].end) {
+		if frame.nodes[row_idx].table == .Caption do continue
+		row := &frame.nodes[row_idx]
+		if !rect_overlaps(xform_rect(transform, row.bounds), cull) do continue
+
+		row_box := xform_rect(transform, row.box)
+		draw_node(
+			frame,
+			row,
+			transform,
+			row_box,
+			clip_frame,
+			clip_frame.opacity * row.opacity,
+			cull,
+			.All,
+		)
+	}
+
+	// A transparent cell spanning rows shows its first row's background over all of its rows.
+	for row_idx := table_idx + 1; row_idx < end; row_idx = int(frame.nodes[row_idx].end) {
+		if frame.nodes[row_idx].table == .Caption do continue
+		row := &frame.nodes[row_idx]
+		if row.fill_kind == .None do continue
+		cell_end := int(row.end)
+		for cell_idx := row_idx + 1;
+		    cell_idx < cell_end;
+		    cell_idx = int(frame.nodes[cell_idx].end) {
+			cell := &frame.nodes[cell_idx]
+			if cell.fill_kind != .None || grid_of(frame, cell).cell[3] <= 1 do continue
+
+			bare := row^
+			bare.stroke_width = 0
+			bare.stroke_widths = {}
+			bare.stroke_sides = false
+			bare.stroke_multi = false
+			cell_box := xform_rect(transform, cell.box)
+			draw_node(
+				frame,
+				&bare,
+				transform,
+				cell_box,
+				clip_frame,
+				clip_frame.opacity * row.opacity,
+				cull,
+				.All,
+			)
+		}
 	}
 }
 
@@ -847,6 +927,95 @@ draw_node :: proc(
 	}
 }
 
+// draw_clipped_fill draws a box whose background-clip is its padding or content box: the
+// shadows, then the fill clipped to that box, then the border over it.
+draw_clipped_fill :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	box: Rect,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	cull: Rect,
+	part: Box_Part,
+	rotation: Mat2,
+) {
+	bare := node^
+	bare.fill_kind = .None
+	bare.layer_count = 0
+	bare.under = {}
+	shadows := bare
+	shadows.stroke_width = 0
+	draw_node(frame, &shadows, transform, box, clip_frame, opacity, cull, part)
+
+	if part != .Stroke {
+		inset :=
+			(node.padding if node.bg_clip == .Content else stroke_inset(node)) * transform.scale
+		radii := node.radius * transform.scale
+		fill_clip := clip_frame^
+		clip_to(
+			&fill_clip,
+			clip_frame^,
+			inset_rect(box, inset),
+			inset_radii(radii, inset),
+			inset_radii_y(node.radius_y * transform.scale, inset),
+			rotation,
+		)
+		fill := node^
+		fill.stroke_width = 0
+		fill.stroke_widths = {}
+		fill.stroke_sides = false
+		fill.stroke_multi = false
+		fill.shadow_count = 0
+		push_box(frame, &fill, box, radii, &fill_clip, opacity, transform.scale, .Fill)
+	}
+
+	if node.stroke_width > 0 {
+		stroke := bare
+		stroke.shadow_count = 0
+		push_box(
+			frame,
+			&stroke,
+			box,
+			node.radius * transform.scale,
+			clip_frame,
+			opacity,
+			transform.scale,
+			.Stroke,
+		)
+	}
+}
+
+// draw_outline draws a CSS outline as a ring outside the border box at its offset, following the
+// border radius as Chrome does.
+draw_outline :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	box: Rect,
+	clip_frame: ^Clip_Frame,
+	opacity: f32,
+	scale: f32,
+) {
+	grow := (node.outline_offset + node.outline_width) * scale
+	ring_box := Rect{box.x - grow, box.y - grow, box.w + 2 * grow, box.h + 2 * grow}
+	if ring_box.w <= 0 || ring_box.h <= 0 do return
+
+	ring := Node {
+		kind          = .Box,
+		stroke        = node.outline,
+		stroke_width  = node.outline_width,
+		stroke_widths = node.outline_width,
+		stroke_style  = node.outline_style,
+		stroke_align  = .Inside,
+	}
+	radii: [4]f32
+	for i in 0 ..< 4 {
+		if node.radius[i] > 0 do radii[i] = max(node.radius[i] * scale + grow, 0)
+		if node.radius_y[i] > 0 do ring.radius_y[i] = max(node.radius_y[i] + grow / scale, 0)
+	}
+	push_box(frame, &ring, ring_box, radii, clip_frame, opacity, scale, .All)
+}
+
 // Inset shadows paint over the fill and under the children and the border, inside the padding box.
 draw_inset_shadows :: proc(
 	frame: ^Frame,
@@ -1025,16 +1194,29 @@ padding_box :: proc(node: ^Node, box: Rect, radii: [4]f32, scale: f32) -> (Rect,
 	return inner, inner_radii
 }
 
+bleed_rect :: proc(node: ^Node, box: Rect, scale: f32) -> Rect {
+	if node.bleed == {} do return box
+	bleed := node.bleed * scale
+	return Rect {
+		x = box.x - bleed[3],
+		y = box.y - bleed[0],
+		w = box.w + bleed[1] + bleed[3],
+		h = box.h + bleed[0] + bleed[2],
+	}
+}
+
 push_box :: proc(
 	frame: ^Frame,
 	node: ^Node,
-	box: Rect,
+	node_box: Rect,
 	radii: [4]f32,
 	clip_frame: ^Clip_Frame,
 	opacity: f32,
 	scale: f32,
 	part: Box_Part,
 ) {
+	box := bleed_rect(node, node_box, scale)
+
 	stroke_w: f32 = 0
 	if part != .Fill {
 		stroke_w = node.stroke_width * scale
@@ -1086,7 +1268,7 @@ push_box :: proc(
 				instance.meta[1] = u8(Instance_Fill.Image)
 				instance.uv = fit_uv(
 					node.fit,
-					node.image_pos,
+					fit_position(node, image.w, image.h),
 					node.box.w,
 					node.box.h,
 					image.w,
@@ -1147,6 +1329,7 @@ push_box :: proc(
 			layer_node.image = layer.image
 			layer_node.fit = layer.fit
 			layer_node.image_pos = layer.image_pos
+			layer_node.image_px = layer.image_px
 			layer_node.bg_sized = layer.bg_sized
 			layer_node.bg_size = layer.bg_size
 			layer_node.bg_size_pct = layer.bg_size_pct

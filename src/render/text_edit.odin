@@ -137,7 +137,7 @@ text_edit_capture_line :: proc(
 	line_from, line_to, trimmed_to: int,
 	rtl: bool,
 	top, line_h, baseline, shift_x: f32,
-	size, letter_spacing: f32,
+	size, letter_spacing, word_spacing: f32,
 ) {
 	edit := &state.text_edit
 	first_stop := len(edit.stops)
@@ -157,7 +157,7 @@ text_edit_capture_line :: proc(
 	if rtl {
 		hang_x: f32
 		for i in trimmed_to ..< line_to {
-			advance := glyph_adv(glyphs, i, size, letter_spacing)
+			advance := glyph_adv(glyphs, i, size, letter_spacing, word_spacing)
 			hang_x -= advance
 			offset := para_from + int(glyphs[i].cluster)
 			stop := Edit_Stop{offset, hang_x + shift_x, hang_x + advance + shift_x, true}
@@ -165,7 +165,7 @@ text_edit_capture_line :: proc(
 		}
 	} else {
 		for i in trimmed_to ..< line_to {
-			advance := glyph_adv(glyphs, i, size, letter_spacing)
+			advance := glyph_adv(glyphs, i, size, letter_spacing, word_spacing)
 			offset := para_from + int(glyphs[i].cluster)
 			stop := Edit_Stop{offset, x + shift_x, x + advance + shift_x, false}
 			append(&edit.stops, stop)

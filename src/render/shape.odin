@@ -21,6 +21,8 @@ Shaped_Flag :: enum u8 {
 	Break_Before, // a line may break before this glyph (UAX #14)
 	Grapheme_Start, // first glyph of a user-perceived character (letter spacing goes after the last)
 	Hidden, // nothing to draw (control characters, tabs, a glyph whose fallback is still loading)
+	Word_Sep, // a space or no-break space: word-spacing goes after it
+	Object, // U+FFFC, where an atomic inline sits: as wide as it (Atom)
 }
 Shaped_Flags :: bit_set[Shaped_Flag;u8]
 
@@ -743,11 +745,18 @@ shape_run :: proc(text: string, from, to: int, features: []hb.Hb_Feature, result
 
 		switch {
 		case codepoint == ' ':
-			glyph.flags += {.Space}
+			glyph.flags += {.Space, .Word_Sep}
+		case codepoint == 0xA0:
+			glyph.flags += {.Word_Sep}
 		case codepoint == '\t':
 			glyph.flags += {.Space, .Hidden}
 			glyph.advance = 0
 			if font != nil do glyph.advance = font.space_advance
+		case codepoint == 0xFFFC:
+			glyph.flags += {.Hidden, .Object}
+			glyph.advance = 0
+			glyph.offset_x = 0
+			glyph.offset_y = 0
 		case is_invisible(codepoint) || codepoint < 0x20:
 			glyph.flags += {.Hidden}
 			glyph.advance = 0

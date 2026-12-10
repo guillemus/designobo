@@ -45,9 +45,26 @@ Html_Writer :: struct {
 	pinned:  bool,
 }
 
+is_caption :: proc(node: Node) -> bool {
+	box, ok := node.(^Box)
+	return ok && box.table == .Caption
+}
+
 // box_tag is the element a box is written as: a list item's <li>, a list of them <ul> or <ol>,
 // so that nested lists parse back as they were.
 box_tag :: proc(box: ^Box) -> string {
+	switch box.table {
+	case .Table:
+		return "table"
+	case .Row:
+		return "tr"
+	case .Cell:
+		return "th" if box.cell.header else "td"
+	case .Caption:
+		return "caption"
+	case .None:
+	}
+
 	if box.marker != nil do return "li"
 
 	tag := "div"
@@ -100,6 +117,18 @@ writer_node :: proc(
 	)
 	decls := css_of(node, parent)
 
+	if control_box, ok := node.(^Box); ok && control_box.control != nil {
+		writer_control(
+			writer,
+			control_box,
+			attrs,
+			control_export_decls(control_box, decls[:], parent)[:],
+			parent,
+			indent,
+		)
+		return
+	}
+
 	if marker := base.marker; marker != nil && !marker_symbol(marker.kind) {
 		attrs = fmt.aprintf(`%s value="%d"`, attrs, marker.number)
 	}
@@ -119,6 +148,15 @@ writer_node :: proc(
 		}
 	}
 
+	if box, ok := node.(^Box); ok && box.table == .Cell {
+		if box.cell.col_span > 1 {
+			attrs = fmt.aprintf(`%s colspan="%d"`, attrs, box.cell.col_span)
+		}
+		if box.cell.row_span > 1 {
+			attrs = fmt.aprintf(`%s rowspan="%d"`, attrs, box.cell.row_span)
+		}
+	}
+
 	if style := style_attr(decls[:]); style != "" {
 		attrs = strings.concatenate({attrs, ` style="`, escape_attr(style), `"`})
 	}
@@ -135,9 +173,41 @@ writer_node :: proc(
 		opening_tag := strings.concatenate({"<", tag, attrs, ">\n"})
 		strings.write_string(builder, opening_tag)
 
+		child_indent := indent + 1
 		child_context := box_context(layer, parent)
-		for child in layer.children {
-			writer_node(writer, child, child_context, indent + 1, "")
+		if layer.table != .Table {
+			for child in layer.children {
+				writer_node(writer, child, child_context, child_indent, "")
+			}
+		} else {
+			for child in layer.children {
+				if is_caption(child) do writer_node(writer, child, child_context, child_indent, "")
+			}
+			for col in layer.cols {
+				width := ""
+				if col.width > 0 do width = strings.concatenate({` style="width: `, css_px(col.width), `"`})
+				col_tag := fmt.aprintf(
+					`%s<col span="%d"%s>`,
+					strings.repeat("  ", indent + 1),
+					col.span,
+					width,
+				)
+				strings.write_string(builder, col_tag)
+				strings.write_string(builder, "\n")
+			}
+
+			// The HTML parser would add a tbody to a table's rows, so one is written.
+			strings.write_string(
+				builder,
+				strings.concatenate({strings.repeat("  ", indent + 1), "<tbody>\n"}),
+			)
+			for child in layer.children {
+				if !is_caption(child) do writer_node(writer, child, child_context, indent + 2, "")
+			}
+			strings.write_string(
+				builder,
+				strings.concatenate({strings.repeat("  ", indent + 1), "</tbody>\n"}),
+			)
 		}
 
 		closing_tag := strings.concatenate({indentation, "</", tag, ">\n"})
@@ -147,9 +217,22 @@ writer_node :: proc(
 		strings.write_string(builder, strings.concatenate({"<hr", attrs, ">\n"}))
 
 	case ^Text:
-		tag := "li" if layer.marker != nil else "p"
+		// A <p> can't hold the boxes of its atomic inlines.
+		tag := "li" if layer.marker != nil else "p" if len(layer.children) == 0 else "div"
+		atoms := make([]string, len(layer.children))
+		atom_context := atom_context(layer, parent)
+		for child, i in layer.children {
+			atom_writer := Html_Writer {
+				builder = strings.builder_make(),
+				lib     = writer.lib,
+				doc     = writer.doc,
+				pinned  = writer.pinned,
+			}
+			writer_node(&atom_writer, child, atom_context, 0, "")
+			atoms[i] = strings.trim_right_space(strings.to_string(atom_writer.builder))
+		}
 		paragraph := strings.concatenate(
-			{"<", tag, attrs, ">", rich_text(layer), "</", tag, ">\n"},
+			{"<", tag, attrs, ">", rich_text(layer, atoms), "</", tag, ">\n"},
 		)
 		strings.write_string(builder, paragraph)
 
@@ -303,9 +386,43 @@ writer_instance :: proc(
 	strings.write_string(builder, strings.concatenate({indentation, "</", tag, ">\n"}))
 }
 
-// rich_text is a text's content as inline HTML.
-rich_text :: proc(text: ^Text) -> string {
-	if len(text.spans) == 0 do return escape_text(text.text)
+// atom_context is what the atomic inlines of text resolve against, parent being the text's.
+atom_context :: proc(text: ^Text, parent: Parent_Context) -> Parent_Context {
+	atom_context := parent
+	atom_context.inherit.typo = text.typography
+	atom_context.inherit.transform = text.transform
+	atom_context.layout = .Column
+	atom_context.align = .Start
+	atom_context.flow = true
+	atom_context.inline = true
+	atom_context.grid = nil
+	return atom_context
+}
+
+// atom_text is text with each OBJECT_CHAR replaced by the HTML of its atom, in order.
+atom_text :: proc(text: string, atoms: []string, next: ^int) -> string {
+	if !strings.contains(text, OBJECT_STRING) do return escape_text(text)
+
+	builder := strings.builder_make()
+	rest := text
+	for {
+		at := strings.index(rest, OBJECT_STRING)
+		if at < 0 do break
+
+		strings.write_string(&builder, escape_text(rest[:at]))
+		if next^ < len(atoms) do strings.write_string(&builder, atoms[next^])
+		next^ += 1
+		rest = rest[at + len(OBJECT_STRING):]
+	}
+	strings.write_string(&builder, escape_text(rest))
+
+	return strings.to_string(builder)
+}
+
+// rich_text is a text's content as inline HTML; atoms are the HTML of its children.
+rich_text :: proc(text: ^Text, atoms: []string = nil) -> string {
+	next := 0
+	if len(text.spans) == 0 do return atom_text(text.text, atoms, &next)
 
 	builder := strings.builder_make()
 	for span in text.spans {
@@ -325,7 +442,7 @@ rich_text :: proc(text: ^Text) -> string {
 			append(&decls, Decl{"color", color_css(color)})
 		}
 		if decoration, ok := span.decoration.?; ok {
-			append(&decls, Decl{"text-decoration", decoration_css(decoration)})
+			decoration_decls(&decls, decoration)
 		}
 		if font_features, ok := span.font_features.?; ok {
 			for decl in features_css(font_features, text.font_features) {
@@ -338,15 +455,18 @@ rich_text :: proc(text: ^Text) -> string {
 		if shift, ok := span.shift.?; ok {
 			append(&decls, Decl{"vertical-align", css_px(shift)})
 		}
+		if align, ok := span.align.?; ok {
+			append(&decls, Decl{"vertical-align", INLINE_ALIGN_NAMES[align]})
+		}
 
 		if len(decls) == 0 {
-			strings.write_string(&builder, escape_text(span.text))
+			strings.write_string(&builder, atom_text(span.text, atoms, &next))
 			continue
 		}
 
 		style := escape_attr(style_attr(decls[:]))
 		span_html := strings.concatenate(
-			{`<span style="`, style, `">`, escape_text(span.text), "</span>"},
+			{`<span style="`, style, `">`, atom_text(span.text, atoms, &next), "</span>"},
 		)
 		strings.write_string(&builder, span_html)
 	}
@@ -442,8 +562,18 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 	box, is_box := node.(^Box)
 	switch {
+	case is_box && box.table != .None:
+	// The tag of a table part carries its display.
 	case is_box && box.marker != nil && block_item(box):
 	// An <li> is a list item, which any other display would end.
+	case is_box && parent.inline && box.inline_block && block_item(box):
+		add_decl(&decls, "display", "inline-block")
+	case is_box && parent.inline && box.layout == .Grid:
+		add_decl(&decls, "display", "inline-grid")
+	case is_box && parent.inline:
+		add_decl(&decls, "display", "inline-flex")
+		if box.layout != .Row do add_decl(&decls, "flex-direction", "column")
+		if box.wrap do add_decl(&decls, "flex-wrap", "wrap")
 	case is_box && box.layout == .Grid:
 		add_decl(&decls, "display", "grid")
 	case is_box:
@@ -458,12 +588,19 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 
 	switch layer in node {
 	case ^Box:
-		if layer.layout == .Grid {
+		if layer.table == .Table {
+			table_css(&decls, layer)
+		} else if layer.layout == .Grid {
 			for decl in grid_css(layer) {
 				append(&decls, decl)
 			}
+		} else if row_gap, ok := layer.grid.row_gap.?; ok && layer.wrap {
+			add_decl(&decls, "gap", strings.concatenate({css_px(row_gap), " ", css_px(layer.gap)}))
 		} else if layer.gap != 0 {
 			add_decl(&decls, "gap", css_px(layer.gap))
+		}
+		if align, ok := layer.grid.align_content.?; ok && layer.wrap && layer.layout == .Row {
+			add_decl(&decls, "align-content", justify_css(align))
 		}
 
 		border := inside_stroke(layer.paint)
@@ -474,8 +611,12 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		if padding != {} {
 			add_decl(&decls, "padding", box_value(padding))
 		}
+		if layer.table == .Cell {
+			add_decl(&decls, "vertical-align", VALIGN_NAMES[layer.cell.valign])
+		}
 
 		switch {
+		case layer.table != .None:
 		case layer.align == .Stretch:
 		case layer.layout == .Grid:
 			add_decl(&decls, "align-items", grid_align_css(layer.align))
@@ -483,7 +624,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			add_decl(&decls, "align-items", align_css(layer.align))
 		}
 
-		if layer.justify != .Start {
+		if layer.justify != .Start && layer.table == .None {
 			add_decl(&decls, "justify-content", justify_css(layer.justify))
 		}
 		for decl in paint_css(layer.paint) {
@@ -500,7 +641,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			}
 		}
 
-		if layer.clip do add_decl(&decls, "overflow", "hidden")
+		if layer.clip do add_decl(&decls, "overflow", "clip" if layer.clip_only else "hidden")
 
 		for decl in text_style_css(layer.text_style, parent.inherit.typo.font_features) {
 			append(&decls, decl)
@@ -518,6 +659,7 @@ css_of :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		}
 
 	case ^Text:
+		if parent.inline do add_decl(&decls, "display", "inline-block")
 		for decl in typography_css(layer.typography, layer.own, parent.inherit) {
 			append(&decls, decl)
 		}
@@ -630,7 +772,11 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	}
 
 	width_is_main := parent.layout != .Column
-	in_flex := !out_of_flow(base.positioning) && parent.layout != .None && parent.layout != .Grid
+	in_flex :=
+		!out_of_flow(base.positioning) &&
+		parent.layout != .None &&
+		parent.layout != .Grid &&
+		parent.layout != .Table
 
 	Side :: struct {
 		prop: string,
@@ -647,6 +793,7 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		case .Fill:
 			if side.main && in_flex {
 				add_decl(&decls, "flex", flex_css(base^, grow_of(node)))
+				if side.size.px > 0 do add_decl(&decls, side.prop, css_px(side.size.px))
 			} else {
 				add_decl(&decls, side.prop, "100%")
 			}
@@ -660,12 +807,18 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 			add_decl(&decls, side.prop, calc_css(size))
 
 		case .Hug:
+			if side.prop == "width" && base.min_content_w do add_decl(&decls, "width", "min-content")
 		}
 	}
 
 	if shrink, ok := base.shrink.?; ok && in_flex && base.w.mode != .Fill && base.h.mode != .Fill {
 		add_decl(&decls, "flex-shrink", css_format_number(shrink))
 	}
+	if basis, ok := base.basis.?; ok && in_flex && base.w.mode != .Fill && base.h.mode != .Fill {
+		add_decl(&decls, "flex-basis", "content" if basis.mode == .Hug else css_px(basis.px))
+	}
+
+	if base.aspect > 0 do add_decl(&decls, "aspect-ratio", css_format_number(round4(base.aspect)))
 
 	Limit :: struct {
 		prop:  string,
@@ -711,6 +864,12 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		add_decl(&decls, "align-self", align_self)
 	}
 
+	if align, ok := base.valign.align.?; ok {
+		add_decl(&decls, "vertical-align", INLINE_ALIGN_NAMES[align])
+	} else if base.valign.shift != 0 {
+		add_decl(&decls, "vertical-align", css_px(base.valign.shift))
+	}
+
 	if opacity, ok := base.opacity.?; ok {
 		add_decl(&decls, "opacity", css_format_number(opacity))
 	}
@@ -744,6 +903,9 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 		add_decl(&decls, "perspective-origin", origin_css(origin))
 	}
 	if base.backface_hidden do add_decl(&decls, "backface-visibility", "hidden")
+	if base.invisible != parent.inherit.invisible {
+		add_decl(&decls, "visibility", "hidden" if base.invisible else "visible")
+	}
 
 	if parent.layout == .Grid && !out_of_flow(base.positioning) {
 		if column := grid_place_css(base.grid_column); column != "" {
@@ -758,6 +920,24 @@ base_css :: proc(node: Node, parent: Parent_Context) -> [dynamic]Decl {
 	}
 
 	return decls
+}
+
+VALIGN_NAMES := [Valign]string {
+	.Top      = "top",
+	.Middle   = "middle",
+	.Bottom   = "bottom",
+	.Baseline = "baseline",
+}
+
+// table_css writes what a table sets beyond its tag: its spacing or collapsing, and fixed layout.
+table_css :: proc(decls: ^[dynamic]Decl, table: ^Box) {
+	if table.collapse {
+		add_decl(decls, "border-collapse", "collapse")
+	} else if table.spacing != {2, 2} {
+		spacing := strings.concatenate({css_px(table.spacing[0]), " ", css_px(table.spacing[1])})
+		add_decl(decls, "border-spacing", spacing)
+	}
+	if table.fixed_layout do add_decl(decls, "table-layout", "fixed")
 }
 
 align_css :: proc(align: Align) -> string {
@@ -893,6 +1073,26 @@ paint_css :: proc(paint: Paint) -> [dynamic]Decl {
 	if paint.text_clip {
 		add_decl(&decls, "background-clip", "text")
 	}
+	switch paint.bg_clip {
+	case .Border_Box:
+	case .Padding_Box:
+		add_decl(&decls, "background-clip", "padding-box")
+	case .Content_Box:
+		add_decl(&decls, "background-clip", "content-box")
+	}
+	if outline, ok := paint.outline.?; ok {
+		value := strings.concatenate(
+			{
+				css_px(outline.width),
+				" ",
+				STROKE_STYLES[outline.style],
+				" ",
+				color_css(outline.color),
+			},
+		)
+		add_decl(&decls, "outline", value)
+		if outline.offset != 0 do add_decl(&decls, "outline-offset", css_px(outline.offset))
+	}
 	if len(paint.shadows) > 0 {
 		add_decl(&decls, "box-shadow", shadows_css(paint.shadows[:]))
 	}
@@ -1002,7 +1202,7 @@ fill_layer_css :: proc(
 			size = "100% 100%"
 		}
 		append(sizes, size)
-		append(positions, position_css(layer.position))
+		append(positions, background_position_css(layer.position, layer.offset))
 		append(repeats, repeat_css(layer.repeat))
 		tiled^ = true
 	}
@@ -1132,11 +1332,20 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	if letter_spacing, ok := text_style.letter_spacing.?; ok {
 		add_decl(&decls, "letter-spacing", css_px(letter_spacing))
 	}
+	if word_spacing, ok := text_style.word_spacing.?; ok {
+		add_decl(&decls, "word-spacing", css_px(word_spacing))
+	}
+	if text_indent, ok := text_style.text_indent.?; ok {
+		add_decl(&decls, "text-indent", indent_css(text_indent))
+	}
+	if text_align_last, ok := text_style.text_align_last.?; ok {
+		add_decl(&decls, "text-align-last", TEXT_ALIGN_LAST_NAMES[text_align_last])
+	}
 	if text_align, ok := text_style.text_align.?; ok {
 		add_decl(&decls, "text-align", TEXT_ALIGN_NAMES[text_align])
 	}
 	if decoration, ok := text_style.decoration.?; ok {
-		add_decl(&decls, "text-decoration", decoration_css(decoration))
+		decoration_decls(&decls, decoration)
 	}
 	if text_transform, ok := text_style.text_transform.?; ok {
 		add_decl(&decls, "text-transform", TRANSFORM_NAMES[text_transform])
@@ -1158,6 +1367,13 @@ text_style_css :: proc(text_style: Text_Style, parent_features: Font_Features) -
 	}
 
 	return decls
+}
+
+indent_css :: proc(indent: Text_Indent) -> string {
+	if indent.pct == 0 do return css_px(indent.px)
+	if indent.px == 0 do return css_percent(indent.pct * 100)
+
+	return fmt.aprintf("calc(%s + %s)", css_px(indent.px), css_percent(indent.pct * 100))
 }
 
 // wrap_css writes the parts of wrap that differ from the parent's, or all of them when owned.
@@ -1209,11 +1425,20 @@ typography_css :: proc(
 	if typography.letter_spacing != parent.letter_spacing || .Letter_Spacing in own {
 		add_decl(&decls, "letter-spacing", css_px(typography.letter_spacing))
 	}
+	if typography.word_spacing != parent.word_spacing || .Word_Spacing in own {
+		add_decl(&decls, "word-spacing", css_px(typography.word_spacing))
+	}
+	if typography.text_indent != parent.text_indent || .Text_Indent in own {
+		add_decl(&decls, "text-indent", indent_css(typography.text_indent))
+	}
+	if typography.text_align_last != parent.text_align_last || .Text_Align_Last in own {
+		add_decl(&decls, "text-align-last", TEXT_ALIGN_LAST_NAMES[typography.text_align_last])
+	}
 	if typography.text_align != parent.text_align || .Text_Align in own {
 		add_decl(&decls, "text-align", TEXT_ALIGN_NAMES[typography.text_align])
 	}
 	if typography.decoration != parent.decoration || .Decoration in own {
-		add_decl(&decls, "text-decoration", decoration_css(typography.decoration))
+		decoration_decls(&decls, typography.decoration)
 	}
 	wrap_css(&decls, typography.wrap, parent.wrap, .Wrap in own)
 	if typography.shadows != parent.shadows || .Shadows in own {

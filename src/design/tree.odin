@@ -148,6 +148,8 @@ children_of :: proc(node: Node) -> []Node {
 		return variant.children[:]
 	case ^Instance:
 		return variant.children[:]
+	case ^Text:
+		return variant.children[:]
 	}
 	return nil
 }
@@ -194,6 +196,8 @@ Located :: struct {
 	path:   []^Box,
 	// holder is the instance whose slot box this is; such a box has no parent box.
 	holder: ^Instance,
+	// text is the text that holds an atomic inline; parent and index are then the text's.
+	text:   ^Text,
 }
 
 located_is_root :: proc(located: ^Located) -> bool {
@@ -218,6 +222,7 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 		holder: ^Instance,
 		index: int,
 		path: []^Box,
+		text: ^Text = nil,
 	) {
 		located := new(Located)
 		located^ = Located {
@@ -226,6 +231,7 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 			index  = index,
 			path   = path,
 			holder = holder,
+			text   = text,
 		}
 		tree.nodes[base_of(node).id] = located
 
@@ -240,6 +246,10 @@ index_tree :: proc(doc: ^Document) -> ^Tree {
 		case ^Instance:
 			for child, i in variant.children {
 				index_node(tree, child, nil, variant, i, path)
+			}
+		case ^Text:
+			for child in variant.children {
+				index_node(tree, child, parent, holder, index, path, variant)
 			}
 		}
 	}
@@ -263,6 +273,12 @@ find_node :: proc(node: Node, id: string) -> Node {
 			}
 		}
 	case ^Instance:
+		for child in variant.children {
+			if found := find_node(child, id); found != nil {
+				return found
+			}
+		}
+	case ^Text:
 		for child in variant.children {
 			if found := find_node(child, id); found != nil {
 				return found
@@ -361,6 +377,10 @@ clone_node :: proc(node: Node) -> Node {
 		clone^ = source^
 		clone.base = clone_base(source.base)
 		clone.spans = slice.clone_to_dynamic(source.spans[:])
+		clone.children = make([dynamic]Node, len(source.children))
+		for child, i in source.children {
+			clone.children[i] = clone_node(child)
+		}
 		return clone
 
 	case ^Image:

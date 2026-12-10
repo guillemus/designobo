@@ -19,6 +19,7 @@ GRID_PROPS := map[string]bool {
 	"grid-auto-rows"        = true,
 	"grid-auto-columns"     = true,
 	"grid-auto-flow"        = true,
+	"grid-template-areas"   = true,
 	"grid-column-start"     = true,
 	"grid-column-end"       = true,
 	"grid-row-start"        = true,
@@ -232,14 +233,24 @@ computer_track :: proc(computer: ^Computer, decl: Decl, token: string) -> (Track
 		return Track{min = min_size, max = max_size}, true
 
 	case is_function && name == "fit-content":
-		warn(
-			computer.scope,
-			decl.prop,
-			decl.value,
-			"fit-content() tracks are sized as auto",
-			"use auto or a px size",
-		)
-		return {}, true
+		limit, ok := track_size(computer, args)
+		if !ok || (limit.unit != .Px && limit.unit != .Percent) {
+			warn_unsupported(computer, decl, "write fit-content(200px)")
+			return {}, false
+		}
+
+		if limit.unit == .Percent {
+			warn(
+				computer.scope,
+				decl.prop,
+				decl.value,
+				"fit-content() with a percentage is sized as auto",
+				"use a px size",
+			)
+			return {}, true
+		}
+
+		return Track{max = {unit = .Fit_Content, value = limit.value}}, true
 	}
 
 	size, ok := track_size(computer, token)
@@ -267,18 +278,26 @@ track_size :: proc(computer: ^Computer, token: string) -> (Track_Size, bool) {
 		return track_limit(computer, function_name, function_args)
 	}
 
+	if is_function && function_name == "calc" {
+		result, ok := eval_math(size_text, computer.font.viewport)
+		if !ok || (!result.px && result.value != 0) do return {}, false
+		if result.percent == 0 do return Track_Size{.Px, round2(result.value), 0}, result.value >= 0
+
+		return Track_Size{.Percent, round4(result.percent), round2(result.value)}, true
+	}
+
 	if number, ok := cut_suffix(size_text, "fr"); ok {
 		fraction, number_ok := css_number(number)
 		fraction_ok := number_ok && fraction >= 0 && fraction <= MAX_FR
-		return Track_Size{.Fr, round4(fraction)}, fraction_ok
+		return Track_Size{unit = .Fr, value = round4(fraction)}, fraction_ok
 	}
 
 	if percent, ok := is_percent(size_text); ok {
-		return Track_Size{.Percent, round4(percent)}, percent >= 0
+		return Track_Size{unit = .Percent, value = round4(percent)}, percent >= 0
 	}
 
 	value, ok := lengths_px(computer.font, size_text)
-	return Track_Size{.Px, value}, ok && value >= 0
+	return Track_Size{unit = .Px, value = value}, ok && value >= 0
 }
 
 // track_limit is a min() or max() in a track size that still holds a percentage, as agents write
@@ -312,7 +331,48 @@ track_limit :: proc(computer: ^Computer, name, args: string) -> (Track_Size, boo
 		value = min_of(values[:])
 	}
 
-	return Track_Size{.Px, value}, value >= 0
+	return Track_Size{unit = .Px, value = value}, value >= 0
+}
+
+// grid_areas reads grid-template-areas, one quoted string of names per row, into the lines of
+// each name. "." is an empty cell.
+grid_areas :: proc(value: string) -> (map[string][4]int, bool) {
+	areas := make(map[string][4]int)
+	rest := strings.trim_space(value)
+	row := 0
+	columns := -1
+
+	for rest != "" {
+		quote := rest[0]
+		if quote != '"' && quote != '\'' do return nil, false
+
+		end := strings.index_byte(rest[1:], quote)
+		if end < 0 do return nil, false
+
+		names := strings.fields(rest[1:][:end])
+		rest = strings.trim_space(rest[end + 2:])
+		if columns >= 0 && len(names) != columns do return nil, false
+		columns = len(names)
+
+		for name, column in names {
+			if strings.trim(name, ".") == "" do continue
+
+			area, seen := areas[name]
+			if !seen {
+				areas[name] = {row + 1, column + 1, row + 2, column + 2}
+				continue
+			}
+
+			area[2] = max(area[2], row + 2)
+			area[3] = max(area[3], column + 2)
+			areas[name] = area
+		}
+
+		row += 1
+		if row > MAX_TRACKS do return nil, false
+	}
+
+	return areas, row > 0
 }
 
 // grid_line reads grid-column-start and its kin into place: a line number, or span N.
@@ -334,6 +394,18 @@ grid_line :: proc(computer: ^Computer, decl: Decl, place: ^Grid_Place) -> bool {
 	span := len(words) == 2 && words[0] == "span"
 	if span do words = words[1:]
 	if len(words) == 0 do return false
+
+	if area, named := computer.parent.areas[words[0]]; named && !span && len(words) == 1 {
+		column := strings.has_prefix(decl.prop, "grid-column")
+		line_number := area[(1 if column else 0) + (0 if start else 2)]
+		if start {
+			place.start = line_number
+		} else {
+			place.end = line_number
+		}
+
+		return true
+	}
 
 	line_number, ok := css_int(words[0])
 	out_of_range := line_number > MAX_TRACKS || line_number < -MAX_TRACKS
@@ -401,19 +473,9 @@ expand_grid_area :: proc(decl: Decl, scope: Scope) -> [dynamic]Decl {
 		_, is_number := css_int(parts[0])
 		names_an_area := !is_number && !strings.has_prefix(lower(parts[0]), "span")
 		if names_an_area {
-			if strings.equal_fold(parts[0], "auto") {
-				clear(&parts)
-				append(&parts, "auto", "auto", "auto", "auto")
-			} else {
-				warn(
-					scope,
-					decl.prop,
-					decl.value,
-					"named grid areas are not supported",
-					"place items with grid-column and grid-row, such as grid-column: 1 / 3",
-				)
-				return nil
-			}
+			name := "auto" if strings.equal_fold(parts[0], "auto") else parts[0]
+			clear(&parts)
+			append(&parts, name, name, name, name)
 		}
 	}
 
@@ -532,6 +594,8 @@ apply_grid :: proc(style: ^Style, box: ^Box) {
 		columns       = style.columns,
 		rows          = style.rows,
 		auto_rows     = style.auto_rows,
+		auto_columns  = style.auto_columns,
+		flow_column   = style.flow_column,
 		justify_items = style.justify_items.? or_else Align.Stretch,
 		align_content = style.align_content,
 	}
@@ -553,6 +617,12 @@ grid_css :: proc(box: ^Box) -> [dynamic]Decl {
 	}
 	if box.grid.auto_rows != {} {
 		append(&decls, Decl{"grid-auto-rows", track_css(box.grid.auto_rows)})
+	}
+	if box.grid.auto_columns != {} {
+		append(&decls, Decl{"grid-auto-columns", track_css(box.grid.auto_columns)})
+	}
+	if box.grid.flow_column {
+		append(&decls, Decl{"grid-auto-flow", "column"})
 	}
 
 	if row_gap, ok := box.grid.row_gap.?; ok {
@@ -595,7 +665,9 @@ tracks_css :: proc(tracks: []Track) -> string {
 
 track_css :: proc(track: Track) -> string {
 	size := track_size_css(track.max)
-	if track.min != track.max {
+	if track.max.unit == .Fit_Content {
+		size = strings.concatenate({"fit-content(", css_px(track.max.value), ")"})
+	} else if track.min != track.max {
 		size = strings.concatenate({"minmax(", track_size_css(track.min), ", ", size, ")"})
 	}
 
@@ -615,6 +687,9 @@ track_size_css :: proc(size: Track_Size) -> string {
 	case .Px:
 		return css_px(size.value)
 	case .Percent, .Fr:
+		if size.offset != 0 {
+			return calc_css({value = size.offset, px = true, percent = size.value})
+		}
 		return strings.concatenate({css_format_number(size.value), TRACK_UNIT_NAMES[size.unit]})
 	}
 

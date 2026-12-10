@@ -272,10 +272,25 @@ css_function :: proc(value: string) -> (name, args: string, ok: bool) {
 
 // Lengths resolves CSS lengths to px for one element.
 Lengths :: struct {
-	font_size: f64,
-	viewport:  Dimensions,
+	font_size:  f64,
+	viewport:   Dimensions,
 	// percent is the base that % resolves against, when known.
-	percent:   Maybe(f64),
+	percent:    Maybe(f64),
+	// ch, ex and lh are the font's 0 advance, x-height and line height in px; 0 when unknown.
+	ch, ex, lh: f64,
+}
+
+// font_unit is the px of one ch, ex or lh, falling back to CSS's defaults when the font's is unknown.
+font_unit :: proc(lengths: Lengths, unit: string) -> f64 {
+	switch unit {
+	case "ch":
+		return lengths.ch if lengths.ch > 0 else lengths.font_size * 0.5
+	case "ex":
+		return lengths.ex if lengths.ex > 0 else lengths.font_size * 0.5
+	case "lh":
+		return lengths.lh if lengths.lh > 0 else lengths.font_size * 1.2
+	}
+	return 0
 }
 
 ROOT_FONT_SIZE :: 16
@@ -339,8 +354,19 @@ lengths_raw_px :: proc(lengths: Lengths, value: string) -> (f64, bool) {
 		{"px", 1},
 		{"rem", ROOT_FONT_SIZE},
 		{"em", lengths.font_size},
+		{"ch", font_unit(lengths, "ch")},
+		{"ex", font_unit(lengths, "ex")},
+		{"lh", font_unit(lengths, "lh")},
+		{"dvw", viewport.w / 100},
+		{"svw", viewport.w / 100},
+		{"lvw", viewport.w / 100},
+		{"dvh", viewport.h / 100},
+		{"svh", viewport.h / 100},
+		{"lvh", viewport.h / 100},
 		{"vw", viewport.w / 100},
 		{"vh", viewport.h / 100},
+		{"vi", viewport.w / 100},
+		{"vb", viewport.h / 100},
 		{"vmin", min(viewport.w, viewport.h) / 100},
 		{"vmax", max(viewport.w, viewport.h) / 100},
 		{"pt", 4.0 / 3},
@@ -360,7 +386,8 @@ lengths_raw_px :: proc(lengths: Lengths, value: string) -> (f64, bool) {
 	}
 
 	if strings.has_prefix(value, "calc(") {
-		result, ok := eval_math(value, lengths.viewport)
+		result, ok := eval_math(value, lengths.viewport, font = lengths)
+		if ok && result.percent == 0 do return round2(result.value), true
 		base, known := lengths.percent.?
 		if !ok || !known do return 0, false
 
@@ -441,6 +468,110 @@ parse_position :: proc(value: string) -> (Position, bool) {
 	}
 
 	return {first.fraction, second.fraction}, true
+}
+
+// background_position reads a CSS position as fractions of the free space plus px offsets,
+// including lengths, calc() and the edge offset forms such as right 12px center.
+background_position :: proc(
+	value: string,
+	lengths: Lengths,
+) -> (
+	fraction: Position,
+	offset: [2]f64,
+	ok: bool,
+) {
+	Part :: struct {
+		fraction, px: f64,
+		axis:         int, // 0 x, 1 y, -1 either
+		edge:         bool,
+	}
+	read :: proc(word: string, lengths: Lengths) -> (Part, bool) {
+		switch word {
+		case "left":
+			return {0, 0, 0, true}, true
+		case "right":
+			return {1, 0, 0, true}, true
+		case "top":
+			return {0, 0, 1, true}, true
+		case "bottom":
+			return {1, 0, 1, true}, true
+		case "center":
+			return {0.5, 0, -1, false}, true
+		}
+
+		if percent, is_pct := is_percent(word); is_pct {
+			return {percent / 100, 0, -1, false}, true
+		}
+		if strings.has_prefix(word, "calc(") {
+			result, calc_ok := eval_math(word, lengths.viewport, font = lengths)
+			return {result.percent / 100, result.value, -1, false}, calc_ok
+		}
+
+		px, px_ok := lengths_px(lengths, word)
+		return {0, px, -1, false}, px_ok
+	}
+
+	words := split_top(lower(strings.trim_space(value)), ' ')
+	count := len(words)
+	if count == 0 || count > 4 do return
+
+	parts: [dynamic]Part
+	parts.allocator = context.temp_allocator
+	for i := 0; i < count; i += 1 {
+		part := read(words[i], lengths) or_return
+		// With three or four values, an edge keyword may take an offset from it.
+		if part.edge && count > 2 && i + 1 < count {
+			if next, next_ok := read(words[i + 1], lengths);
+			   next_ok && next.axis < 0 && next.fraction != 0.5 {
+				if part.fraction == 1 {
+					part.fraction = 1 - next.fraction
+					part.px = -next.px
+				} else {
+					part.fraction = next.fraction
+					part.px = next.px
+				}
+				i += 1
+			}
+		}
+		append(&parts, part)
+	}
+
+	switch len(parts) {
+	case 1:
+		if parts[0].axis == 1 {
+			return {0.5, parts[0].fraction}, {0, parts[0].px}, true
+		}
+		return {parts[0].fraction, 0.5}, {parts[0].px, 0}, true
+	case 2:
+		first, second := parts[0], parts[1]
+		if first.axis == 1 || second.axis == 0 {
+			if first.axis == 0 || second.axis == 1 do return
+			first, second = second, first
+		}
+		return {first.fraction, second.fraction}, {first.px, second.px}, true
+	}
+	return
+}
+
+// background_position_css writes a position with px offsets back as CSS.
+background_position_css :: proc(position: Position, offset: [2]f64) -> string {
+	if offset == {} do return position_css(position)
+
+	axis_css :: proc(fraction, px: f64) -> string {
+		switch {
+		case px == 0:
+			return css_percent(fraction * 100)
+		case fraction == 0:
+			return css_px(px)
+		}
+		sign := " + " if px >= 0 else " - "
+		return strings.concatenate(
+			{"calc(", css_percent(fraction * 100), sign, css_px(abs(px)), ")"},
+		)
+	}
+	return strings.concatenate(
+		{axis_css(position[0], offset[0]), " ", axis_css(position[1], offset[1])},
+	)
 }
 
 // position_css writes a position with keywords where they are exact.

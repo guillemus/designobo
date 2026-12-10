@@ -267,6 +267,7 @@ is_invisible :: proc(codepoint: rune) -> bool {
 	     0xFE00 ..=
 	     0xFE0F,
 	     0xFEFF,
+	     0xFFFC,
 	     0xE0000 ..=
 	     0xE0FFF:
 		return true

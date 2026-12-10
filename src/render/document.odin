@@ -39,7 +39,7 @@ size_of_design :: proc(size: design.Size) -> (px: f32, mode: Size_Mode, percent:
 	case .Hug:
 		return 0, .Hug, 0
 	case .Fill:
-		return 0, .Fill, 0
+		return round2_f32(size.px), .Fill, 0
 	case .Percent:
 		return 0, .Hug, f32(size.percent) / 100
 	case .Fixed:
@@ -85,6 +85,11 @@ text_decoration_of :: proc(decoration: design.Decoration) -> Text_Decoration {
 		text_decoration.has_color = true
 	}
 
+	if offset, ok := decoration.underline_offset.?; ok {
+		text_decoration.has_offset = true
+		text_decoration.underline_offset = round2_f32(offset)
+	}
+
 	return text_decoration
 }
 
@@ -93,15 +98,17 @@ track :: proc(design_track: design.Track) -> Track {
 	size_of_track :: proc(size: design.Track_Size) -> Track_Size {
 		switch size.unit {
 		case .Px:
-			return {.Px, round2_f32(size.value)}
+			return {unit = .Px, value = round2_f32(size.value)}
 		case .Percent:
-			return {.Percent, f32(size.value) / 100}
+			return {.Percent, f32(size.value) / 100, round2_f32(size.offset)}
 		case .Fr:
-			return {.Fr, f32(size.value)}
+			return {unit = .Fr, value = f32(size.value)}
+		case .Fit_Content:
+			return {unit = .Fit_Content, value = round2_f32(size.value)}
 		case .Auto, .Min_Content, .Max_Content:
 		}
 
-		return {Track_Unit(size.unit), 0}
+		return {unit = Track_Unit(size.unit)}
 	}
 
 	min_size := size_of_track(design_track.min)
@@ -153,6 +160,7 @@ fill_layer :: proc(fill: design.Fill) -> (layer: Fill_Layer) {
 		layer.image = i32(image_intern(fill.src))
 		layer.fit = Image_Fit(fill.fit)
 		layer.image_pos = {f32(fill.position[0]), f32(fill.position[1])}
+		layer.image_px = {f32(fill.offset[0]), f32(fill.offset[1])}
 		layer.bg_sized = fill.sized
 		layer.bg_size = {f32(fill.size[0]), f32(fill.size[1])}
 		for axis in 0 ..< 2 {
@@ -234,6 +242,7 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.image = top.image
 		node.fit = top.fit
 		node.image_pos = top.image_pos
+		node.image_px = top.image_px
 		node.bg_sized = top.bg_sized
 		node.bg_size = top.bg_size
 		node.bg_size_pct = top.bg_size_pct
@@ -276,6 +285,14 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 		node.stroke_style = Stroke_Style(stroke.style)
 	}
 
+	node.bg_clip = Bg_Clip(design_paint.bg_clip)
+	if outline, ok := design_paint.outline.?; ok {
+		node.outline = rgba(outline.color)
+		node.outline_width = round2_f32(outline.width)
+		node.outline_offset = round2_f32(outline.offset)
+		node.outline_style = Stroke_Style(outline.style)
+	}
+
 	node.radius = round_quad(design_paint.radius)
 	node.under = rgba(design_paint.under)
 	node.radius_y = round_quad(design_paint.radius_y)
@@ -294,6 +311,23 @@ paint :: proc(frame: ^Frame, node: ^Node, design_paint: design.Paint) {
 	}
 
 	node.shadow_count = u32(len(design_paint.shadows))
+}
+
+// hide_own_paint keeps a visibility: hidden node's place but draws none of its own paint; its
+// children still draw unless they are hidden too.
+@(private = "file")
+hide_own_paint :: proc(node: ^Node, has_children: bool) {
+	if !has_children {
+		node.opacity = 0
+		return
+	}
+
+	node.fill_kind = .None
+	node.layer_count = 0
+	node.shadow_count = 0
+	node.stroke = {}
+	node.stroke_colors = {}
+	node.outline_width = 0
 }
 
 @(private = "file")
@@ -397,6 +431,49 @@ marker_from_design :: proc(frame: ^Frame, item_id: string, marker: ^design.Marke
 	}
 }
 
+// table_from_design sets a table part's node: a table's spacing and layout, a cell's spans and
+// vertical alignment.
+// table_columns stores a table's columns as tracks, one per column the spans cover: a px track
+// for a column with a width, else an auto one.
+@(private = "file")
+table_columns :: proc(frame: ^Frame, cols: []design.Col) -> Track_Range {
+	first := len(frame.tracks)
+	for col in cols {
+		size := Track_Size {
+			unit = .Auto,
+		}
+		if col.width > 0 do size = {
+			unit  = .Px,
+			value = round2_f32(col.width),
+		}
+		for _ in 0 ..< col.span do append(&frame.tracks, Track{min = size, max = size})
+	}
+
+	return {u32(first), u32(len(frame.tracks) - first)}
+}
+
+@(private = "file")
+table_from_design :: proc(frame: ^Frame, node: ^Node, box: ^design.Box) {
+	node.table = Table_Part(box.table)
+	switch box.table {
+	case .None, .Row, .Caption:
+	case .Table:
+		spacing := box.spacing
+		if box.collapse do spacing = {}
+		node.gap = round2_f32(spacing[0])
+		node.collapse = box.collapse
+		node.fixed_layout = box.fixed_layout
+		info := grid_add(frame, node)
+		info.row_gap = round2_f32(spacing[1])
+		info.columns = table_columns(frame, box.cols[:])
+	case .Cell:
+		info := grid_add(frame, node)
+		info.cell[2] = u16(box.cell.col_span)
+		info.cell[3] = u16(box.cell.row_span)
+		node.valign = Valign(box.cell.valign)
+	}
+}
+
 @(private = "file")
 node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_grid: bool) {
 	base := design.base_of(design_node)
@@ -407,6 +484,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	node := &frame.nodes[node_idx]
 	node.id = str_put(frame, base.id)
 	node.name = str_put(frame, base.name)
+	node.part = base.part
 	node.w, node.w_mode, node.percent_w = size_of_design(base.w)
 	node.h, node.h_mode, node.percent_h = size_of_design(base.h)
 	node.offset_w = round2_f32(base.w.offset)
@@ -450,15 +528,19 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	node.offset_max_w = round2_f32(base.max_w_offset)
 	if min_h, ok := base.min_h.?; ok {
 		node.min_h = round2_f32(min_h)
+		node.min_h_set = true
 	}
 	if max_h, ok := base.max_h.?; ok {
 		node.max_h = round2_f32(max_h)
 	}
 
 	node.grow = round2_f32(base.grow)
+	node.aspect = f32(base.aspect)
+	node.min_content_w = base.min_content_w
 	if basis, ok := base.basis.?; ok {
 		node.basis = round2_f32(basis.px)
 		node.basis_content = basis.mode == .Hug
+		node.basis_set = true
 	}
 	if shrink, ok := base.shrink.?; ok {
 		node.shrink = f32(shrink)
@@ -471,6 +553,11 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	}
 	if opacity, ok := base.opacity.?; ok {
 		node.opacity = f32(opacity)
+	}
+
+	node.valign_shift = round2_f32(base.valign.shift)
+	if align, ok := base.valign.align.?; ok {
+		node.inline_align = Inline_Align(int(align) + 1)
 	}
 
 	node.margin = round_quad(base.margin.px)
@@ -540,11 +627,18 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		node.justify = Justify(variant.justify)
 		node.wrap = variant.wrap
 		node.clip = variant.clip
+		node.scroller = variant.clip && !variant.clip_only
+		node.inline_block = variant.inline_block
+		node.row_gap = node.gap
+		if row_gap, ok := variant.grid.row_gap.?; ok do node.row_gap = round2_f32(row_gap)
+		table_from_design(frame, node, variant)
 		if node.layout == .Grid {
 			grid_info := grid_add(frame, node)
 			grid_info.columns = tracks(frame, variant.grid.columns[:])
 			grid_info.rows = tracks(frame, variant.grid.rows[:])
 			grid_info.auto_row = track(variant.grid.auto_rows)
+			grid_info.auto_column = track(variant.grid.auto_columns)
+			grid_info.flow_column = variant.grid.flow_column
 			grid_info.row_gap = node.gap
 			if row_gap, ok := variant.grid.row_gap.?; ok {
 				grid_info.row_gap = round2_f32(row_gap)
@@ -558,7 +652,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		}
 
 		paint(frame, node, variant.paint)
-		children = variant.children[:]
+		children = design.control_children(variant)
 
 	case ^design.Instance:
 		// Expansion replaces instances; one left over draws as an empty box.
@@ -587,6 +681,7 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	case ^design.Text:
 		node.kind = .Text
 		text_from_design(frame, node, variant)
+		children = variant.children[:]
 	}
 
 	text_clip: bool
@@ -595,13 +690,17 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 		text_clip = variant.text_clip
 	}
 	effect_from_design(frame, node, base.effects, text_clip)
+	if base.invisible do hide_own_paint(node, len(children) > 0)
 
 	// A border box is never smaller than its borders and padding.
 	inset := stroke_inset(node)
 	node.min_w = max(node.min_w, node.padding[1] + node.padding[3], inset[1] + inset[3])
 	node.min_h = max(node.min_h, node.padding[0] + node.padding[2], inset[0] + inset[2])
 
-	if base.marker != nil do marker_from_design(frame, base.id, base.marker)
+	if base.marker != nil {
+		marker_from_design(frame, base.id, base.marker)
+		if base.invisible do frame.nodes[len(frame.nodes) - 1].opacity = 0
+	}
 
 	children_in_grid := frame.nodes[node_idx].layout == .Grid
 	// A box with a transform, perspective or filter is the containing block of the fixed nodes
@@ -614,6 +713,9 @@ node_from_design :: proc(frame: ^Frame, design_node: design.Node, is_root, in_gr
 	}
 
 	frame.nodes[node_idx].end = u32(len(frame.nodes))
+	if frame.nodes[node_idx].table == .Table && frame.nodes[node_idx].collapse {
+		table_collapse(frame, node_idx)
+	}
 }
 
 @(private = "file")
@@ -643,7 +745,12 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	}
 
 	text_info.line_height = f32(design.round4(typography.line_height))
+	text_info.line_height_px = typography.line_height_px
 	text_info.letter_spacing = round2_f32(typography.letter_spacing)
+	text_info.word_spacing = round2_f32(typography.word_spacing)
+	text_info.align_last = Text_Align_Last(typography.text_align_last)
+	text_info.indent_px = round2_f32(typography.text_indent.px)
+	text_info.indent_pct = f32(typography.text_indent.pct)
 	node.text_align = Text_Align(typography.text_align)
 	text_info.decoration = text_decoration_of(typography.decoration)
 	text_info.features = feature_intern(string(typography.font_features))
@@ -665,6 +772,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	}
 	node.max_lines = u16(clamp(text.max_lines, 0, 65535))
 	node.nowrap = text.no_wrap
+	node.size_probe = text.size_probe
 
 	if len(text.spans) == 0 {
 		shown := shown_text(text.text, text.transform)
@@ -706,6 +814,9 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 		}
 		if size, ok := design_span.font_size.?; ok && size > 0 {
 			span.size = round2_f32(size)
+		}
+		if align, ok := design_span.align.?; ok {
+			span.align = Inline_Align(int(align) + 1)
 		}
 
 		if color, ok := design_span.color.?; ok {

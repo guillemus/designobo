@@ -35,10 +35,27 @@ STROKE_STYLES := [Stroke_Style]string {
 	.Dotted = "dotted",
 }
 
+TEXT_ALIGN_LAST_NAMES := [Text_Align_Last]string {
+	.Auto    = "auto",
+	.Left    = "left",
+	.Center  = "center",
+	.Right   = "right",
+	.Justify = "justify",
+}
+
+INLINE_ALIGN_NAMES := [Inline_Align]string {
+	.Middle      = "middle",
+	.Text_Top    = "text-top",
+	.Text_Bottom = "text-bottom",
+	.Top         = "top",
+	.Bottom      = "bottom",
+}
+
 TEXT_ALIGN_NAMES := [Text_Align]string {
-	.Left   = "left",
-	.Center = "center",
-	.Right  = "right",
+	.Left    = "left",
+	.Center  = "center",
+	.Right   = "right",
+	.Justify = "justify",
 }
 
 TRANSFORM_NAMES := [Text_Transform]string {
@@ -73,6 +90,7 @@ TRACK_UNIT_NAMES := [Track_Unit]string {
 	.Fr          = "fr",
 	.Min_Content = "min-content",
 	.Max_Content = "max-content",
+	.Fit_Content = "fit-content",
 }
 
 // validate checks the invariants every stored document keeps.

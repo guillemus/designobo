@@ -95,6 +95,11 @@ Base :: struct {
 	// 0 counts as 1.
 	grow:               f64,
 	basis:              Maybe(Size),
+	// aspect is an aspect-ratio (width over height) the layout applies to a hugging height, when
+	// the width is only known then; 0 for none.
+	aspect:             f64,
+	// min_content_w is width: min-content on a hugging width.
+	min_content_w:      bool,
 	shrink:             Maybe(f64),
 	align_self:         Maybe(Align),
 	opacity:            Maybe(f64),
@@ -102,6 +107,8 @@ Base :: struct {
 	prop:               string,
 	// Hidden layers are left out wherever the frame is drawn; props show them.
 	hidden:             bool,
+	// invisible is visibility: hidden: the layer keeps its space but its own paint isn't drawn.
+	invisible:          bool,
 	// to is where a click on the layer goes when the frame plays (data-to).
 	to:                 string,
 	margin:             Margin,
@@ -120,7 +127,52 @@ Base :: struct {
 	justify_self:       Maybe(Align),
 	// marker is what a list item draws before itself.
 	marker:             ^Marker,
+	// part marks a node a control draws from its state (control_children); it is drawn, but it is
+	// not a node of the document, so no layer or edit reaches it.
+	part:               bool,
+	// valign is vertical-align on an atomic inline, a child of a text that sits on its lines.
+	valign:             Vertical_Align,
 }
+
+// Table_Part is what a box is in a table: the table itself, one of its rows or one of a row's cells.
+Table_Part :: enum u8 {
+	None,
+	Table,
+	Row,
+	Cell,
+	Caption,
+}
+
+Valign :: enum u8 {
+	Top,
+	Middle,
+	Bottom,
+	Baseline,
+}
+
+// Col is a table column element's span and px width, 0 when the column is auto.
+Col :: struct {
+	span:  int,
+	width: f64,
+}
+
+// Cell is a table cell's spans and vertical alignment; header marks a th.
+Cell :: struct {
+	col_span, row_span: int,
+	valign:             Valign,
+	header:             bool,
+}
+
+// Vertical_Align places an atomic inline on its line: its baseline raised by shift px, or by a
+// keyword.
+Vertical_Align :: struct {
+	shift: f64,
+	align: Maybe(Inline_Align),
+}
+
+// OBJECT_CHAR stands in a text for each of its children, atomic inlines, in order.
+OBJECT_CHAR :: '\uFFFC'
+OBJECT_STRING :: "\uFFFC"
 
 // Paint is the paint of a box-shaped node.
 Paint :: struct {
@@ -134,31 +186,108 @@ Paint :: struct {
 	shadows:   [dynamic]Shadow,
 	// text_clip is background-clip: text, the background shown only through the text inside.
 	text_clip: bool,
+	// bg_clip is background-clip: the box the background is drawn inside.
+	bg_clip:   Background_Clip,
+	// outline is a CSS outline the stroke can't hold: one beside a border, or at another offset.
+	outline:   Maybe(Outline),
+}
+
+Background_Clip :: enum u8 {
+	Border_Box,
+	Padding_Box,
+	Content_Box,
+}
+
+Outline :: struct {
+	color:  Color,
+	width:  f64,
+	style:  Stroke_Style,
+	offset: f64,
 }
 
 Box :: struct {
-	using base:  Base,
-	using paint: Paint,
-	layout:      Layout,
-	gap:         f64,
-	padding:     Sides,
-	align:       Align,
-	justify:     Justify,
-	wrap:        bool,
-	clip:        bool,
+	using base:   Base,
+	using paint:  Paint,
+	layout:       Layout,
+	gap:          f64,
+	padding:      Sides,
+	align:        Align,
+	justify:      Justify,
+	wrap:         bool,
+	clip:         bool,
+	// clip_only is overflow: clip, which clips but, not being a scroll container, keeps a flex
+	// item's automatic minimum size.
+	clip_only:    bool,
 	// text_style is what the box declares for the text inside it, as CSS inheritance would pass
 	// it down. It is not painted.
-	text_style:  Text_Style,
-	children:    [dynamic]Node,
+	text_style:   Text_Style,
+	children:     [dynamic]Node,
 	// slot marks a box of a component that takes an instance's children (data-slot), by name.
-	slot:        Maybe(string),
-	grid:        Grid,
+	slot:         Maybe(string),
+	grid:         Grid,
+	// table is the box's part of a table: its table (layout Table, whose children are rows), a
+	// row (whose children are cells) or a cell.
+	table:        Table_Part,
+	// spacing is border-spacing, horizontal then vertical, of a table; collapse is
+	// border-collapse: collapse and fixed_layout is table-layout: fixed.
+	spacing:      [2]f64,
+	collapse:     bool,
+	fixed_layout: bool,
+	cell:         Cell,
+	cols:         [dynamic]Col,
+	// control is set on a form control. Its document children are its content (a button's
+	// label); the parts it draws from its state come from control_children.
+	control:      ^Control,
+	// inline_block is display: inline-block on a box in a text: its baseline is its last line's,
+	// or its bottom margin edge when it has none or scrolls.
+	inline_block: bool,
+}
+
+// Control_Kind is the form element a control box is: it is written back as that element.
+Control_Kind :: enum u8 {
+	Button,
+	Input,
+	Textarea,
+	Select,
+}
+
+// Control is what a form element says besides its style. Its visible parts are built from it at
+// render time (control_children), so export writes only the element and its state.
+Control :: struct {
+	kind:         Control_Kind,
+	// disabled is the disabled attribute: the control is drawn greyed.
+	disabled:     bool,
+	// typography is the text style the control's text is set in, resolved at import.
+	typography:   Typography,
+	transform:    Text_Transform,
+	// styled is a control that sets its own background or border, which loses the native look
+	// for the default frame of its kind.
+	styled:       bool,
+	// type is an input's type: text, search, email, password, url, tel, number, checkbox, radio,
+	// or submit, reset and button (which draw as a button). A <button> has none.
+	type:         string,
+	value:        string,
+	placeholder:  string,
+	checked:      bool,
+	// accent is accent-color, which a checked checkbox or radio is drawn in; nil for the default.
+	accent:       Maybe(Color),
+	// size is the default width of an input, in characters.
+	size:         int,
+	// rows and cols are a textarea's default size.
+	rows, cols:   int,
+	// options are a select's option texts; selected is the one it shows.
+	options:      [dynamic]string,
+	selected:     int,
+	has_selected: bool,
 }
 
 Grid :: struct {
 	columns:       [dynamic]Track,
 	rows:          [dynamic]Track,
 	auto_rows:     Track,
+	auto_columns:  Track,
+	// flow_column is grid-auto-flow: column, which fills each column before the next.
+	flow_column:   bool,
 	row_gap:       Maybe(f64),
 	justify_items: Align,
 	align_content: Maybe(Justify),
@@ -170,8 +299,10 @@ Track :: struct {
 }
 
 Track_Size :: struct {
-	unit:  Track_Unit,
-	value: f64,
+	unit:   Track_Unit,
+	value:  f64,
+	// offset is the px a Percent size adds, from calc(50% - 10px).
+	offset: f64,
 }
 
 Track_Unit :: enum {
@@ -181,6 +312,8 @@ Track_Unit :: enum {
 	Fr,
 	Min_Content,
 	Max_Content,
+	// Fit_Content is fit-content(value px): max-content, at most value.
+	Fit_Content,
 }
 
 Auto_Repeat :: enum {
@@ -211,6 +344,11 @@ Text :: struct {
 	// transform is CSS text-transform in effect, which text and spans hold untransformed.
 	transform:        Text_Transform,
 	no_wrap:          bool,
+	// size_probe is a control's size text, which sizes it as its size or cols attribute does.
+	size_probe:       bool,
+	// children are the atomic inlines on the text's lines (inline-blocks, images, svgs), each
+	// where the text has an OBJECT_CHAR.
+	children:         [dynamic]Node,
 }
 
 Image :: struct {
@@ -332,6 +470,7 @@ Layout :: enum {
 	Row,
 	Column,
 	Grid,
+	Table,
 }
 
 Align :: enum {
@@ -373,13 +512,25 @@ Text_Align :: enum {
 	Left,
 	Center,
 	Right,
+	Justify,
+}
+
+// Text_Align_Last is text-align-last: Auto takes text-align, except that justify starts the line.
+Text_Align_Last :: enum {
+	Auto,
+	Left,
+	Center,
+	Right,
+	Justify,
 }
 
 Decoration :: struct {
-	lines:     Decoration_Lines,
-	style:     Decoration_Style,
-	color:     Maybe(Color),
-	thickness: f64,
+	lines:            Decoration_Lines,
+	style:            Decoration_Style,
+	color:            Maybe(Color),
+	thickness:        f64,
+	// underline_offset is text-underline-offset in px; nil is auto.
+	underline_offset: Maybe(f64),
 }
 
 Decoration_Line :: enum u8 {
@@ -508,6 +659,8 @@ Image_Fill :: struct {
 	src:      string,
 	fit:      Fit,
 	position: Position,
+	// offset is px added to the position, from lengths and edge offsets such as right 12px.
+	offset:   [2]f64,
 	sized:    bool,
 	size:     [2]f64,
 	size_pct: [2]bool,
@@ -542,20 +695,31 @@ Shadow :: struct {
 	inset:              bool,
 }
 
+// Text_Indent is text-indent: px plus a fraction of the containing block's width.
+Text_Indent :: struct {
+	px:  f64,
+	pct: f64,
+}
+
 // Typography is a text node's resolved style. line_height is a multiple of font_size, 0 for normal.
 Typography :: struct {
-	color:          Color,
-	font_family:    string,
-	font_size:      f64,
-	font_weight:    int,
-	italic:         bool,
-	line_height:    f64,
-	letter_spacing: f64,
-	text_align:     Text_Align,
-	decoration:     Decoration,
-	font_features:  Font_Features,
-	wrap:           Text_Wrap,
-	shadows:        Text_Shadows,
+	color:           Color,
+	font_family:     string,
+	font_size:       f64,
+	font_weight:     int,
+	italic:          bool,
+	line_height:     f64,
+	// line_height_px: it was set in px, so spans of another size keep it as is.
+	line_height_px:  bool,
+	letter_spacing:  f64,
+	word_spacing:    f64,
+	text_indent:     Text_Indent,
+	text_align:      Text_Align,
+	text_align_last: Text_Align_Last,
+	decoration:      Decoration,
+	font_features:   Font_Features,
+	wrap:            Text_Wrap,
+	shadows:         Text_Shadows,
 }
 
 DEFAULT_TYPOGRAPHY :: Typography {
@@ -567,19 +731,22 @@ DEFAULT_TYPOGRAPHY :: Typography {
 
 // Text_Style is what a box declares; absent fields inherit from its parent.
 Text_Style :: struct {
-	color:          Maybe(Color),
-	font_family:    Maybe(string),
-	font_size:      Maybe(f64),
-	font_weight:    Maybe(int),
-	italic:         Maybe(bool),
-	line_height:    Maybe(Line_Height),
-	letter_spacing: Maybe(f64),
-	text_align:     Maybe(Text_Align),
-	decoration:     Maybe(Decoration),
-	text_transform: Maybe(Text_Transform),
-	font_features:  Maybe(Font_Features),
-	wrap:           Maybe(Text_Wrap),
-	shadows:        Maybe(Text_Shadows),
+	color:           Maybe(Color),
+	font_family:     Maybe(string),
+	font_size:       Maybe(f64),
+	font_weight:     Maybe(int),
+	italic:          Maybe(bool),
+	line_height:     Maybe(Line_Height),
+	letter_spacing:  Maybe(f64),
+	word_spacing:    Maybe(f64),
+	text_indent:     Maybe(Text_Indent),
+	text_align:      Maybe(Text_Align),
+	text_align_last: Maybe(Text_Align_Last),
+	decoration:      Maybe(Decoration),
+	text_transform:  Maybe(Text_Transform),
+	font_features:   Maybe(Font_Features),
+	wrap:            Maybe(Text_Wrap),
+	shadows:         Maybe(Text_Shadows),
 }
 
 Text_Prop :: enum u16 {
@@ -590,7 +757,10 @@ Text_Prop :: enum u16 {
 	Italic,
 	Line_Height,
 	Letter_Spacing,
+	Word_Spacing,
+	Text_Indent,
 	Text_Align,
+	Text_Align_Last,
 	Decoration,
 	Transform,
 	Font_Features,
@@ -601,19 +771,22 @@ Text_Props :: bit_set[Text_Prop;u16]
 
 // The stored names of Text_Props, in bit order.
 TEXT_PROP_NAMES := [Text_Prop]string {
-	.Color          = "color",
-	.Font_Family    = "fontFamily",
-	.Font_Size      = "fontSize",
-	.Font_Weight    = "fontWeight",
-	.Italic         = "italic",
-	.Line_Height    = "lineHeight",
-	.Letter_Spacing = "letterSpacing",
-	.Text_Align     = "textAlign",
-	.Decoration     = "decoration",
-	.Transform      = "textTransform",
-	.Font_Features  = "fontFeatures",
-	.Wrap           = "textWrap",
-	.Shadows        = "textShadow",
+	.Color           = "color",
+	.Font_Family     = "fontFamily",
+	.Font_Size       = "fontSize",
+	.Font_Weight     = "fontWeight",
+	.Italic          = "italic",
+	.Line_Height     = "lineHeight",
+	.Letter_Spacing  = "letterSpacing",
+	.Word_Spacing    = "wordSpacing",
+	.Text_Indent     = "textIndent",
+	.Text_Align_Last = "textAlignLast",
+	.Text_Align      = "textAlign",
+	.Decoration      = "decoration",
+	.Transform       = "textTransform",
+	.Font_Features   = "fontFeatures",
+	.Wrap            = "textWrap",
+	.Shadows         = "textShadow",
 }
 
 // own_props are the properties a style sets.
@@ -639,6 +812,15 @@ own_props :: proc(text_style: Text_Style) -> Text_Props {
 	}
 	if text_style.letter_spacing != nil {
 		own += {.Letter_Spacing}
+	}
+	if text_style.word_spacing != nil {
+		own += {.Word_Spacing}
+	}
+	if text_style.text_indent != nil {
+		own += {.Text_Indent}
+	}
+	if text_style.text_align_last != nil {
+		own += {.Text_Align_Last}
 	}
 	if text_style.text_align != nil {
 		own += {.Text_Align}
@@ -680,6 +862,17 @@ Span :: struct {
 	font_size:     Maybe(f64),
 	// shift raises the span's baseline in px (vertical-align: super, sub or a length).
 	shift:         Maybe(f64),
+	// align places the span by the font metrics of the text or the line (vertical-align: middle,
+	// text-top, text-bottom, top, bottom).
+	align:         Maybe(Inline_Align),
+}
+
+Inline_Align :: enum u8 {
+	Middle,
+	Text_Top,
+	Text_Bottom,
+	Top,
+	Bottom,
 }
 
 Dimensions :: struct {

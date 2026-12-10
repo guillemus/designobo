@@ -37,6 +37,19 @@ Line_Item :: struct {
 	offset_x, offset_y: f32, // em
 	size:               f32, // font size, px
 	shift:              f32, // baseline raised, px
+	atom:               i32, // 1 + its index in Text_Scratch.atoms, 0 for a glyph
+}
+
+// An atomic inline of the text being laid out (an inline-block, image or svg child), where the
+// text has U+FFFC. Sizes are of its margin box.
+Atom :: struct {
+	offset: int, // byte offset in the node's text
+	node:   int,
+	w, h:   f32,
+	ascent: f32, // margin box top to its baseline
+	margin: [2]f32, // left and top, from its margin box to its border box
+	align:  Inline_Align,
+	shift:  f32, // px its baseline is raised
 }
 
 Text_Scratch :: struct {
@@ -47,6 +60,8 @@ Text_Scratch :: struct {
 	items:    [dynamic]Line_Item,
 	order:    [dynamic]int,
 	levels:   [dynamic]u8,
+	// The atomic inlines of the node being measured or laid out, set by layout (text_atoms).
+	atoms:    [dynamic]Atom,
 }
 
 text_scratch_init :: proc(scratch: ^Text_Scratch) {
@@ -57,6 +72,33 @@ text_scratch_init :: proc(scratch: ^Text_Scratch) {
 	scratch.items = make([dynamic]Line_Item, 0, 256, state.allocator)
 	scratch.order = make([dynamic]int, 0, 256, state.allocator)
 	scratch.levels = make([dynamic]u8, 0, 256, state.allocator)
+	scratch.atoms = make([dynamic]Atom, 0, 16, state.allocator)
+}
+
+// atom_at is the atom whose U+FFFC is at offset of the node's text, -1 for none.
+atom_at :: proc(offset: int) -> int {
+	atoms := state.text.atoms[:]
+	low, high := 0, len(atoms)
+	for low < high {
+		mid := (low + high) / 2
+		if atoms[mid].offset < offset {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+
+	if low < len(atoms) && atoms[low].offset == offset do return low
+	return -1
+}
+
+// object_adv is a glyph's advance, px: an atom's width where the text has one.
+object_adv :: #force_inline proc(glyph: Shaped_Glyph, para_from: int, advance: f32) -> f32 {
+	if .Object not_in glyph.flags do return advance
+
+	atom := atom_at(para_from + int(glyph.cluster))
+	if atom < 0 do return 0
+	return state.text.atoms[atom].w
 }
 
 // Paragraphs are separated by '\n'; the text after a final '\n' is an empty paragraph.
@@ -161,7 +203,7 @@ size_at :: #force_inline proc(sizes: []f32, i: int, size: f32) -> f32 {
 glyph_adv :: #force_inline proc(
 	glyphs: []Shaped_Glyph,
 	glyph_idx: int,
-	size, letter_spacing: f32,
+	size, letter_spacing, word_spacing: f32,
 ) -> f32 {
 	advance := glyphs[glyph_idx].advance * size
 	if letter_spacing != 0 {
@@ -170,12 +212,42 @@ glyph_adv :: #force_inline proc(
 			advance += letter_spacing
 		}
 	}
+	if .Word_Sep in glyphs[glyph_idx].flags {
+		advance += word_spacing
+	}
 
 	return advance
 }
 
 // Widest hard line (only '\n' breaks), i.e. the max-content width.
+// probe_width is the width of a control's size probe, as Chrome sizes a field: its first line
+// (cols characters, the last one wide) at the rounded advance of each. Text fields and textareas
+// size by their size or cols attribute this way.
+probe_width :: proc(frame: ^Frame, node: ^Node) -> f32 {
+	text_info := text_of(frame, node)
+	text := str_get(frame, text_info.text)
+	first_line := text
+	if i := strings.index_byte(text, '\n'); i >= 0 do first_line = text[:i]
+
+	shaped := shape_node_para(frame, node, 0, len(first_line))
+	glyphs := shaped_glyphs(shaped)
+	n := len(glyphs)
+	if n == 0 do return 0
+
+	sizes := glyph_sizes(frame, node, glyphs, 0)
+	font_size := text_info.font_size
+	average := math.round(
+		glyph_adv(glyphs, 0, size_at(sizes, 0, font_size), text_info.letter_spacing, 0),
+	)
+	widest := math.round(
+		glyph_adv(glyphs, n - 1, size_at(sizes, n - 1, font_size), text_info.letter_spacing, 0),
+	)
+	return f32(n - 1) * average + widest
+}
+
 text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
+	if node.size_probe do return probe_width(frame, node)
+
 	text_info := text_of(frame, node)
 	text := str_get(frame, text_info.text)
 	widest: f32
@@ -189,10 +261,18 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 
 		for glyph, glyph_idx in glyphs {
 			size := size_at(sizes, glyph_idx, text_info.font_size)
-			pen_x += glyph_adv(glyphs, glyph_idx, size, text_info.letter_spacing)
+			advance := glyph_adv(
+				glyphs,
+				glyph_idx,
+				size,
+				text_info.letter_spacing,
+				text_info.word_spacing,
+			)
+			pen_x += object_adv(glyph, from, advance)
 			if .Space not_in glyph.flags do ink = pen_x
 		}
 
+		if from == 0 && ink > 0 do ink += text_info.indent_px
 		widest = max(widest, ink)
 	}
 
@@ -203,7 +283,7 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 // as its max-content.
 text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	text_info := text_of(frame, node)
-	if node.max_lines == 1 || node.nowrap {
+	if node.size_probe || node.max_lines == 1 || node.nowrap {
 		return node.content_w
 	}
 
@@ -231,7 +311,14 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 			}
 
 			size := size_at(sizes, glyph_idx, text_info.font_size)
-			pen_x += glyph_adv(glyphs, glyph_idx, size, text_info.letter_spacing)
+			advance := glyph_adv(
+				glyphs,
+				glyph_idx,
+				size,
+				text_info.letter_spacing,
+				text_info.word_spacing,
+			)
+			pen_x += object_adv(glyph, from, advance)
 
 			if .Space not_in glyph.flags do ink = pen_x
 		}
@@ -240,6 +327,84 @@ text_min_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 	}
 
 	return widest
+}
+
+// span_shift is how far a span's baseline is raised, px: its vertical-align length, or for the
+// keywords, where Chrome puts the span's box against the text's font metrics.
+span_shift :: proc(text_info: ^Text_Info, span: Span) -> f32 {
+	if span.align == .None do return span.shift
+
+	parent_size := text_info.font_size
+	parent_ascent, parent_descent, _ := font_metrics(int(text_info.font))
+	child_ascent, child_descent, _ := font_metrics(int(span.font))
+	child_ascent = math.round(child_ascent * span.size)
+	child_descent = math.round(child_descent * span.size)
+
+	switch span.align {
+	case .None:
+		return span.shift
+	case .Middle:
+		x_height := math.round(x_height(int(text_info.font)) * parent_size)
+		return x_height / 2 - (child_ascent - child_descent) / 2
+	case .Text_Top:
+		return math.round(parent_ascent * parent_size) - child_ascent
+	case .Text_Bottom:
+		return child_descent - math.round(parent_descent * parent_size)
+	case .Top, .Bottom:
+		// Placed once the line box is known (emit_line).
+		return 0
+	}
+
+	return span.shift
+}
+
+// atom_extent is how far an atom's margin box reaches above and below the line's baseline;
+// on_line is false for one aligned to the line's top or bottom, placed once the line is known.
+// Its keywords align it against its parent inline box: its span's font, raised by the span's
+// shift.
+atom_extent :: proc(
+	text_info: ^Text_Info,
+	spans: []Span,
+	item: Line_Item,
+) -> (
+	above, below: f32,
+	on_line: bool,
+) {
+	atom := state.text.atoms[item.atom - 1]
+	font, size := int(text_info.font), text_info.font_size
+	if len(spans) > 0 {
+		font, size = int(spans[item.span].font), spans[item.span].size
+	}
+
+	switch atom.align {
+	case .Top, .Bottom:
+		return 0, 0, false
+	case .None:
+		above = atom.ascent + atom.shift
+	case .Middle:
+		// Unlike a span's, in LayoutUnits from the unrounded x-height.
+		above = math.floor((atom.h + x_height(font) * size) / 2 * 64) / 64
+	case .Text_Top:
+		ascent, _, _ := font_metrics(font)
+		above = math.round(ascent * size)
+	case .Text_Bottom:
+		_, descent, _ := font_metrics(font)
+		above = atom.h - math.round(descent * size)
+	}
+
+	above += item.shift
+	return above, atom.h - above, true
+}
+
+// span_extent is a span's inline box above and below its baseline: its font at its size, a
+// unitless line height scaled to that size.
+span_extent :: proc(text_info: ^Text_Info, span: Span, line_height: f32) -> (above, below: f32) {
+	ascent, descent, gap := font_metrics(int(span.font))
+	span_line_height := line_height
+	if !text_info.line_height_px {
+		span_line_height = line_height * span.size / max(text_info.font_size, 1e-3)
+	}
+	return line_extent(ascent, descent, gap, span.size, span_line_height)
 }
 
 // A font's part of a line box above and below the baseline. CSS half-leading centers the
@@ -271,24 +436,30 @@ line_box :: proc(
 	ascent, descent, gap := font_metrics(int(text_info.font))
 	above, below = line_extent(ascent, descent, gap, text_info.font_size, line_height)
 
-	if len(spans) == 0 do return above, below
-
-	// Each span's inline box: its font at its size, a set line height scaled to that size, raised
-	// by its baseline shift.
+	// Each atom's margin box, and each span's inline box raised by its baseline shift. Those aligned
+	// to the line's top or bottom come after (emit_line).
 	last_span := -1
 	for item in items {
-		if int(item.span) == last_span do continue
+		if item.atom > 0 {
+			atom_above, atom_below, on_line := atom_extent(text_info, spans, item)
+			if on_line {
+				above = max(above, atom_above)
+				below = max(below, atom_below)
+			}
+		}
+
+		if len(spans) == 0 || int(item.span) == last_span do continue
 
 		last_span = int(item.span)
 		span := spans[item.span]
-		plain := span.size == text_info.font_size && span.shift == 0
+		plain := span.size == text_info.font_size && span.shift == 0 && span.align == .None
 		if line_height > 0 && plain do continue
+		if span.align == .Top || span.align == .Bottom do continue
 
-		ascent, descent, gap = font_metrics(int(span.font))
-		span_line_height := line_height * span.size / max(text_info.font_size, 1e-3)
-		font_above, font_below := line_extent(ascent, descent, gap, span.size, span_line_height)
-		above = max(above, font_above + span.shift)
-		below = max(below, font_below - span.shift)
+		font_above, font_below := span_extent(text_info, span, line_height)
+		shift := span_shift(text_info, span)
+		above = max(above, font_above + shift)
+		below = max(below, font_below - shift)
 	}
 
 	return above, below
@@ -301,21 +472,29 @@ line_box :: proc(
 layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 	text_info := text_of(frame, node)
 	text := str_get(frame, text_info.text)
-	line_height := text_info.line_height * text_info.font_size // 0: normal
+	// 0: normal. In 1/64 px like Blink, which floors a multiple; a px line height stored as a
+	// ratio is rounded, so it comes back whole.
+	line_height := text_info.line_height * text_info.font_size * 64
+	line_height =
+		(math.round(line_height) if text_info.line_height_px else math.floor(line_height + 1e-3)) /
+		64
 
 	max_lines := max(int)
 	if node.max_lines > 0 do max_lines = int(node.max_lines)
 
 	wrap := wrap && node.max_lines != 1 && !node.nowrap
 
+	for atom in state.text.atoms {
+		frame.nodes[atom.node].cut = true
+	}
+
 	text_info.glyph_first = u32(len(frame.glyphs))
 	text_info.line_first = u32(len(frame.lines))
 	text_info.decoration_first = u32(len(frame.decorations))
 
 	// Like an empty element in CSS, an empty text has no line box, unless it is being typed in.
+	typed_in := state.text_edit.active && str_get(frame, node.id) == string(state.text_edit.id[:])
 	if len(text) == 0 {
-		typed_in :=
-			state.text_edit.active && str_get(frame, node.id) == string(state.text_edit.id[:])
 		if !typed_in {
 			text_info.glyph_count = 0
 			text_info.line_count = 0
@@ -333,8 +512,13 @@ layout_text :: proc(frame: ^Frame, node: ^Node, box_w: f32, wrap: bool) -> f32 {
 	text_edit_capture_begin(frame, node)
 	defer state.text_edit.capturing = false
 
+	// As in CSS, a final line break ends its line without starting another; while typing, the
+	// caret needs that line.
+	laid_out := text
+	if !typed_in && strings.has_suffix(text, "\n") do laid_out = text[:len(text) - 1]
+
 	pos := 0
-	for from, to in next_para(text, &pos) {
+	for from, to in next_para(laid_out, &pos) {
 		hard_end := to < len(text)
 		more_text := to + 1 < len(text)
 		shaped := shape_node_para(frame, node, from, to)
@@ -406,20 +590,23 @@ layout_para :: proc(
 	glyphs := shaped_glyphs(shaped)
 	size := text_info.font_size
 	letter_spacing := text_info.letter_spacing
+	word_spacing := text_info.word_spacing
 	scratch := &state.text
 	base_level := shaped.base_level
 
 	sizes := glyph_sizes(frame, node, glyphs, para_from)
 	resize(&scratch.glyph_x, len(glyphs) + 1)
 	scratch.glyph_x[0] = 0
-	for _, i in glyphs {
-		advance := glyph_adv(glyphs, i, size_at(sizes, i, size), letter_spacing)
-		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + advance
+	for glyph, i in glyphs {
+		advance := glyph_adv(glyphs, i, size_at(sizes, i, size), letter_spacing, word_spacing)
+		scratch.glyph_x[i + 1] = scratch.glyph_x[i] + object_adv(glyph, para_from, advance)
 	}
 
 	para := str_get(frame, text_info.text)[para_from:para_to]
 	breaks := make([dynamic]int, context.temp_allocator)
-	if wrap do wrap_lines(glyphs, para, box_w, text_info.wrap, &breaks)
+	indent: f32
+	if len(frame.lines) == int(text_info.line_first) do indent = first_line_indent(text_info, box_w)
+	if wrap do wrap_lines(glyphs, para, box_w, indent, text_info.wrap, &breaks)
 
 	line_start := 0
 	for break_at in breaks {
@@ -437,6 +624,7 @@ layout_para :: proc(
 			box_w,
 			line_height,
 			last,
+			false,
 			ellipses,
 		)
 		if last do return true
@@ -445,7 +633,9 @@ layout_para :: proc(
 
 	line_count := len(frame.lines) - int(text_info.line_first)
 	ink := line_ink(glyphs, line_start, len(glyphs))
-	overflows := ink > box_w + WIDTH_TOLERANCE
+	last_indent: f32
+	if line_count == 0 do last_indent = indent
+	overflows := ink > box_w - last_indent + WIDTH_TOLERANCE
 
 	if hard_end {
 		is_last_line := line_count + 1 == max_lines
@@ -462,6 +652,7 @@ layout_para :: proc(
 			box_w,
 			line_height,
 			with_ellipsis,
+			true,
 			ellipses,
 		)
 		return is_last_line
@@ -480,6 +671,7 @@ layout_para :: proc(
 		box_w,
 		line_height,
 		with_ellipsis,
+		true,
 		ellipses,
 	)
 
@@ -492,11 +684,18 @@ layout_para :: proc(
 wrap_lines :: proc(
 	glyphs: []Shaped_Glyph,
 	para: string,
-	box_w: f32,
+	box_w, indent: f32,
 	wrap: design.Text_Wrap,
 	breaks: ^[dynamic]int,
 ) {
-	greedy_breaks(glyphs, para, box_w + WIDTH_TOLERANCE, wrap, breaks)
+	greedy_breaks(
+		glyphs,
+		para,
+		box_w + WIDTH_TOLERANCE,
+		box_w - indent + WIDTH_TOLERANCE,
+		wrap,
+		breaks,
+	)
 	lines := len(breaks) + 1
 
 	switch wrap.style {
@@ -509,7 +708,14 @@ wrap_lines :: proc(
 		for high - low > 0.5 {
 			mid := (low + high) / 2
 			clear(&trial)
-			greedy_breaks(glyphs, para, mid + WIDTH_TOLERANCE, wrap, &trial)
+			greedy_breaks(
+				glyphs,
+				para,
+				mid + WIDTH_TOLERANCE,
+				mid - indent + WIDTH_TOLERANCE,
+				wrap,
+				&trial,
+			)
 			if len(trial) + 1 <= lines {
 				high = mid
 			} else {
@@ -518,7 +724,14 @@ wrap_lines :: proc(
 		}
 
 		clear(breaks)
-		greedy_breaks(glyphs, para, high + WIDTH_TOLERANCE, wrap, breaks)
+		greedy_breaks(
+			glyphs,
+			para,
+			high + WIDTH_TOLERANCE,
+			high - indent + WIDTH_TOLERANCE,
+			wrap,
+			breaks,
+		)
 
 	case .Pretty:
 		if lines < 2 do return
@@ -548,13 +761,14 @@ wrap_lines :: proc(
 greedy_breaks :: proc(
 	glyphs: []Shaped_Glyph,
 	para: string,
-	max_w: f32,
+	max_w, first_max_w: f32,
 	wrap: design.Text_Wrap,
 	breaks: ^[dynamic]int,
 ) {
 	glyph_x := state.text.glyph_x[:]
 	line_start := 0
 	break_at := -1
+	line_max := first_max_w
 
 	for glyph, glyph_idx in glyphs {
 		if glyph_idx > line_start && can_break_before(glyphs, para, glyph_idx, wrap.word_break) {
@@ -562,7 +776,7 @@ greedy_breaks :: proc(
 		}
 
 		line_width := glyph_x[glyph_idx + 1] - glyph_x[line_start]
-		if .Space in glyph.flags || line_width <= max_w do continue
+		if .Space in glyph.flags || line_width <= line_max do continue
 
 		if break_at <= line_start {
 			if wrap.overflow_wrap == .Normal do continue
@@ -584,6 +798,7 @@ greedy_breaks :: proc(
 		append(breaks, break_at)
 		line_start = break_at
 		break_at = -1
+		line_max = max_w
 	}
 }
 
@@ -642,6 +857,11 @@ line_ink :: proc(glyphs: []Shaped_Glyph, from, to: int) -> f32 {
 	return glyph_x[end] - glyph_x[from]
 }
 
+// first_line_indent is text-indent in px for the text's first line, `box_w` wide.
+first_line_indent :: proc(text_info: ^Text_Info, box_w: f32) -> f32 {
+	return text_info.indent_px + text_info.indent_pct * box_w
+}
+
 // Lays out glyphs[line_from:line_to] as one line, in visual order. With `ellipsis` the line is cut
 // so that it plus "…" fits the box (CSS text-overflow: ellipsis).
 emit_line :: proc(
@@ -653,15 +873,21 @@ emit_line :: proc(
 	line_from, line_to: int,
 	box_w, line_height: f32,
 	ellipsis: bool,
+	paragraph_end: bool,
 	ellipses: []Ellipsis,
 ) {
 	text_info := text_of(frame, node)
 	size := text_info.font_size
 	letter_spacing := text_info.letter_spacing
+	word_spacing := text_info.word_spacing
 	scratch := &state.text
 	glyph_x := scratch.glyph_x[:]
 	spans := frame.spans[text_info.span_first:][:text_info.span_count]
 	width := line_ink(glyphs, line_from, line_to)
+
+	indent: f32
+	if len(frame.lines) == int(text_info.line_first) do indent = first_line_indent(text_info, box_w)
+	avail := box_w - indent
 
 	// Logical items of the line.
 	clear(&scratch.items)
@@ -688,7 +914,7 @@ emit_line :: proc(
 
 		ellipsis_shaped := ellipsis_glyph(ellipses, font)
 		ellipsis_w := ellipsis_shaped.advance * size
-		limit := box_w - ellipsis_w
+		limit := avail - ellipsis_w
 
 		cut := line_from
 		for i in line_from ..< end {
@@ -719,6 +945,33 @@ emit_line :: proc(
 		end = cut
 	}
 
+	// A paragraph's last line, and the one before a forced break, takes text-align-last.
+	line_align := node.text_align
+	if paragraph_end {
+		switch text_info.align_last {
+		case .Auto:
+			if line_align == .Justify do line_align = .Left
+		case .Left:
+			line_align = .Left
+		case .Center:
+			line_align = .Center
+		case .Right:
+			line_align = .Right
+		case .Justify:
+			line_align = .Justify
+		}
+	}
+
+	// text-align: justify spreads the words of the line, which then starts.
+	justify_extra: f32
+	if line_align == .Justify && !ellipsis && width < avail {
+		words := 0
+		for glyph_idx in line_from ..< end {
+			if .Word_Sep in glyphs[glyph_idx].flags do words += 1
+		}
+		if words > 0 do justify_extra = (avail - width) / f32(words)
+	}
+
 	span_cursor = 0
 	for glyph_idx in line_from ..< end {
 		glyph := glyphs[glyph_idx]
@@ -743,9 +996,16 @@ emit_line :: proc(
 		}
 		if len(spans) > 0 {
 			item.size = spans[span].size
-			item.shift = spans[span].shift
+			item.shift = span_shift(text_info, spans[span])
 		}
-		item.advance = glyph_adv(glyphs, glyph_idx, item.size, letter_spacing)
+		item.advance = glyph_adv(glyphs, glyph_idx, item.size, letter_spacing, word_spacing)
+		if .Object in glyph.flags {
+			atom := atom_at(cluster)
+			item.advance = atom >= 0 ? scratch.atoms[atom].w : 0
+			item.atom = i32(atom + 1)
+			item.decorated = false
+		}
+		if .Word_Sep in glyph.flags do item.advance += justify_extra
 		append(&scratch.items, item)
 	}
 
@@ -762,6 +1022,39 @@ emit_line :: proc(
 	}
 
 	above, below := line_box(text_info, spans, scratch.items[:], line_height)
+
+	// What is aligned to the line's top or bottom grows the line to fit, in order, as in Chrome.
+	for item in scratch.items {
+		align := Inline_Align.None
+		h: f32
+		if item.atom > 0 {
+			atom := scratch.atoms[item.atom - 1]
+			align, h = atom.align, atom.h
+		} else if len(spans) > 0 {
+			span := spans[item.span]
+			align = span.align
+			if align == .Top || align == .Bottom {
+				font_above, font_below := span_extent(text_info, span, line_height)
+				h = font_above + font_below
+			}
+		}
+
+		#partial switch align {
+		case .Top:
+			if above + below < h do below = h - above
+		case .Bottom:
+			if above + below < h do above = h - below
+		}
+	}
+	for &item in scratch.items {
+		if item.atom > 0 || len(spans) == 0 do continue
+		span := spans[item.span]
+		if span.align != .Top && span.align != .Bottom do continue
+
+		font_above, font_below := span_extent(text_info, span, line_height)
+		item.shift = above - font_above if span.align == .Top else font_below - below
+	}
+
 	baseline := top + above
 	line_h := above + below
 
@@ -793,6 +1086,23 @@ emit_line :: proc(
 			decoration_step(frame, node, spans, &run, int(item.span), item_x, pen_x, baseline, ink)
 		}
 
+		if item.atom > 0 {
+			atom := scratch.atoms[item.atom - 1]
+			atom_above: f32
+			switch atom.align {
+			case .Top:
+				atom_above = above
+			case .Bottom:
+				atom_above = atom.h - below
+			case .None, .Middle, .Text_Top, .Text_Bottom:
+				atom_above, _, _ = atom_extent(text_info, spans, item)
+			}
+			atom_node := &frame.nodes[atom.node]
+			atom_node.cut = false
+			atom_node.line_x = item_x + atom.margin[0]
+			atom_node.line_y = baseline - atom_above + atom.margin[1]
+		}
+
 		if !item.hidden {
 			placed_glyph := Glyph {
 				x    = item_x + item.offset_x * item.size,
@@ -810,20 +1120,21 @@ emit_line :: proc(
 	decoration_close(frame, node, &run, ink, baseline)
 
 	line_w := width
-	if ellipsis do line_w = pen_x
+	if ellipsis || justify_extra > 0 do line_w = pen_x
 
 	shift_x: f32
 
 	// A truncated line that overflowed is start aligned, as in CSS.
-	overflowed := ellipsis && width > box_w + WIDTH_TOLERANCE
+	overflowed := ellipsis && width > avail + WIDTH_TOLERANCE
 
-	align := node.text_align
+	align := line_align
 	if overflowed do align = .Left
 
 	switch align {
-	case .Left:
+	case .Left, .Justify:
+		shift_x = indent
 	case .Center:
-		shift_x = (box_w - line_w) * 0.5
+		shift_x = indent + (avail - line_w) * 0.5
 	case .Right:
 		shift_x = box_w - line_w
 	}
@@ -835,6 +1146,10 @@ emit_line :: proc(
 
 		for &decoration in frame.decorations[first_decoration:] {
 			decoration.x += shift_x
+		}
+
+		for item in scratch.items {
+			if item.atom > 0 do frame.nodes[scratch.atoms[item.atom - 1].node].line_x += shift_x
 		}
 	}
 
@@ -860,6 +1175,7 @@ emit_line :: proc(
 			shift_x,
 			size,
 			letter_spacing,
+			word_spacing,
 		)
 	}
 
@@ -993,6 +1309,7 @@ decoration_close :: proc(frame: ^Frame, node: ^Node, run: ^Decoration_Run, ink, 
 
 	if .Underline in decoration.lines {
 		underline_y := baseline + size * UNDERLINE_OFFSET
+		if decoration.has_offset do underline_y = baseline + decoration.underline_offset
 		push_line(frame, run.x0, underline_y, width, thickness, color, decoration.style)
 	}
 

@@ -72,7 +72,7 @@ draw_svg_text :: proc(id: int, box: Rect, clip_frame: ^Clip_Frame, opacity: f32)
 		shaped := shape_plain(fonts[i], label.text)
 		glyphs := shaped_glyphs(shaped)
 		for _, glyph_idx in glyphs {
-			widths[i] += glyph_adv(glyphs, glyph_idx, em, f32(label.letter_spacing) * scale.x)
+			widths[i] += glyph_adv(glyphs, glyph_idx, em, f32(label.letter_spacing) * scale.x, 0)
 		}
 	}
 
@@ -166,7 +166,7 @@ draw_label :: proc(
 				opacity * f32(label.opacity),
 			)
 		}
-		pen_x += glyph_adv(glyphs, glyph_idx, em, letter_spacing)
+		pen_x += glyph_adv(glyphs, glyph_idx, em, letter_spacing, 0)
 	}
 	return pen_x
 }

@@ -36,7 +36,10 @@ const lucide = Object.fromEntries(
 )
 
 const fixtures = []
-for (const group of ['layout', 'paint', 'effects', 'text', 'elements']) {
+// hunt/ holds generated bug-hunt fixtures, drawn only when a prefix asks for them.
+const huntAsked = process.argv.slice(2).some((a) => a.startsWith('hunt'))
+for (const group of ['layout', 'paint', 'effects', 'text', 'elements', 'hunt']) {
+  if (group === 'hunt' && (!huntAsked || !fs.existsSync(path.join(here, group)))) continue
   for (const f of fs.readdirSync(path.join(here, group)).sort()) {
     if (f.endsWith('.html')) fixtures.push(`${group}/${f.slice(0, -5)}`)
   }
@@ -109,8 +112,8 @@ function page(f) {
 @font-face { font-family: Inter; font-style: italic; font-weight: 100 900; font-display: block; src: url(/fonts/InterVariable-Italic.ttf); }
 html, body { margin: 0; background: #fff; overflow: hidden; }
 *, *::before, *::after { box-sizing: border-box; }
-#frame * { margin: 0; padding: 0; }
-#frame a, #frame button { color: inherit; text-decoration: none; border: 0; background: none; font: inherit; }
+#frame :not(input):not(textarea):not(select):not(button) { margin: 0; padding: 0; }
+#frame a { color: inherit; text-decoration: none; border: 0; background: none; font: inherit; }
 #frame { width: ${f.w}px; height: ${f.h}px; display: flex; flex-direction: column; overflow: hidden;
   position: relative; isolation: isolate; background: #fff; font-family: Inter; font-size: 16px; color: #000; }
 </style><body><script>
@@ -166,7 +169,8 @@ window.result = (async () => {
 }
 
 // Chrome over the DevTools protocol: one browser, a tab per fixture, sessions on one socket.
-const profile = path.join(root, 'build/css/chrome-profile')
+// A profile per run, so several runs can draw at once.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'css-chrome-'))
 const chrome = spawn(
   chromePath,
   [

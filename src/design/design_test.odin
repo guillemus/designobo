@@ -672,11 +672,11 @@ test_sizes :: proc(t: ^testing.T) {
 	testing.expectf(t, len(result.warnings) == 0, "warned:\n%s", warning_lines(result.warnings[:]))
 	sizes := map[string][2]Size {
 		"Grow"  = {SIZE_FILL, SIZE_HUG},
-		"Basis" = {fixed(120), SIZE_HUG},
+		"Basis" = {SIZE_HUG, SIZE_HUG},
 		"Hug"   = {SIZE_HUG, SIZE_HUG},
 		"Half"  = {{mode = .Percent, percent = 50}, fixed(10)},
-		"Tall"  = {SIZE_HUG, SIZE_FILL},
-		"Cover" = {SIZE_FILL, fixed(450)},
+		"Tall"  = {SIZE_HUG, {mode = .Percent, percent = 100}},
+		"Cover" = {fixed(800), fixed(450)},
 		"Icon"  = {fixed(16), fixed(8)},
 	}
 
@@ -768,10 +768,6 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<div class="card">x</div>`, {"classes are not supported"}},
 		{`<style>.a{}</style><div>x</div>`, {"<style> is not supported"}},
 		{
-			`<div style="display: grid; grid-template-areas: 'a b'"><p style="grid-area: a">x</p></div>`,
-			{"named grid areas are not supported", "named grid areas are not supported"},
-		},
-		{
 			`<div style="transform: translate(-50%, -50%) matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)">x</div>`,
 			{"matrix3d() is not supported"},
 		},
@@ -781,7 +777,7 @@ test_warnings :: proc(t: ^testing.T) {
 		},
 		{`<div style="foo-bar: 1">x</div>`, {"foo-bar: 1 — property is not supported"}},
 		{
-			`<div style="margin-left: min(10px, 5%)">x</div>`,
+			`<div style="position: relative; top: min(10px, 5%)">x</div>`,
 			{"min(), max() and clamp() take a percentage only in a width or height"},
 		},
 		{`<div style="color: var(--fg)">x</div>`, {"this project has no theme"}},
@@ -806,7 +802,7 @@ test_warnings :: proc(t: ^testing.T) {
 		{`<div style="mask-image: url(a.png)">x</div>`, {"masks take a gradient"}},
 		{`<p style="text-shadow: inset 0 1px 2px #000">x</p>`, {"write up to 4 shadows"}},
 		{`<img src="photo.png" width="10" height="10">`, {"images need an absolute path or URL"}},
-		{`<input placeholder="Email"><div>x</div>`, {"form controls are not supported"}},
+		{`<input type="range"><div>x</div>`, {"this input type is not supported"}},
 		{`<div style="top: 10px">x</div>`, {"offsets only move positioned nodes"}},
 		{
 			`<div style="display: flex; align-self: flex-start"><svg viewBox="0 0 10 10" style="width: 50%"><path d="M0 0h1"/></svg></div>`,
@@ -1426,18 +1422,28 @@ test_effects :: proc(t: ^testing.T) {
 	)
 }
 
-// An absolute element must sit in a positioned parent, so it is placed where a browser would.
+// An absolute element whose parent has no position moves to the positioned ancestor a browser
+// places it against; without insets on both axes it stays, as its static position matters.
 @(test)
 test_absolute_containing_block :: proc(t: ^testing.T) {
-	_, result := write_into(
+	doc, result := write_into(
 		t,
 		new_doc(t),
 		"5-0",
 		`<div data-name="Outer" style="position: relative; width: 240px; height: 160px; padding: 20px"><div data-name="Inner" style="width: 120px; height: 80px"><span data-name="Corner" style="position: absolute; right: 8px; bottom: 8px">x</span></div></div>`,
 	)
+	expect_warnings(t, result.warnings[:], nil)
+	outer := box_named(t, doc, "Outer")
+	testing.expectf(t, len(outer.children) == 2, "Outer children %v", outer.children)
+
+	_, result = write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="Outer" style="position: relative; width: 240px; height: 160px"><div data-name="Inner" style="width: 120px; height: 80px"><span data-name="Corner" style="position: absolute; right: 8px">x</span></div></div>`,
+	)
 	expect_warnings(t, result.warnings[:], {"its parent has no position"})
 
-	doc: Document
 	doc, result = write_into(
 		t,
 		new_doc(t),
@@ -1703,7 +1709,7 @@ test_text_ellipsis :: proc(t: ^testing.T) {
 		t,
 		new_doc(t),
 		"5-0",
-		`<p data-name="One" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">A long line</p><p data-name="Clamp" style="-webkit-line-clamp: 2">Two lines</p>`,
+		`<p data-name="One" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">A long line</p><p data-name="Clamp" style="display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2">Two lines</p>`,
 	)
 
 	expect_warnings(t, result.warnings[:], nil)
@@ -1976,4 +1982,58 @@ test_malformed_html_is_rejected :: proc(t: ^testing.T) {
 		_, err := parse_fragment(html)
 		testing.expectf(t, err == "", "%q: %s", html, err)
 	}
+}
+
+// Inline-blocks, images and svgs in a block sit on its text's lines as its children, and survive
+// being written back without a source and edits of the text around them.
+@(test)
+test_inline_atoms :: proc(t: ^testing.T) {
+	doc, result := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="P" style="width: 300px">Click <img data-name="I" src="/a.png" style="width: 16px; height: 16px; vertical-align: middle"> or <span data-name="B" style="display: inline-block; padding: 2px 6px; background: #eee">badge</span></div>`,
+	)
+	testing.expectf(t, len(result.warnings) == 0, "warnings: %v", result.warnings)
+
+	text := text_named(t, doc, "P")
+	testing.expectf(t, plain_text(text) == "Click ￼ or ￼", "text %q", plain_text(text))
+	testing.expectf(t, len(text.children) == 2, "%d atoms", len(text.children))
+	image := node_named(t, doc, "I").(^Image)
+	testing.expect(t, image.valign.align == .Middle)
+	testing.expect(t, box_named(t, doc, "B").inline_block)
+
+	// Written out without a source, it reads back the same.
+	unsourced := doc
+	unsourced.source = ""
+	html := must_html(t, unsourced, text.id)
+	again, _ := write_into(t, new_doc(t), "5-0", html)
+	again_text := text_named(t, again, "P")
+	testing.expectf(
+		t,
+		plain_text(again_text) == plain_text(text) && len(again_text.children) == 2,
+		"round trip: %s",
+		html,
+	)
+	testing.expect(t, box_named(t, again, "B").inline_block)
+	testing.expect(t, node_named(t, again, "I").(^Image).valign.align == .Middle)
+
+	// Editing the words keeps the atoms; removing one of their characters is refused.
+	edited, err := edit_text(doc, text.id, plain_text(text), "Tap ￼ or ￼ now", nil, false)
+	ok_or_fail(t, err)
+	edited_text := text_named(t, edited, "P")
+	testing.expectf(t, len(edited_text.children) == 2, "edited: %q", plain_text(edited_text))
+	_, err = edit_text(doc, text.id, plain_text(text), "Tap or ￼", nil, false)
+	testing.expectf(t, err != "", "dropping an atom's character was accepted")
+
+	// A lone image in a block gets a line, as in CSS.
+	lone, _ := write_into(
+		t,
+		new_doc(t),
+		"5-0",
+		`<div data-name="D" style="background: #eee"><img data-name="L" src="/a.png" style="width: 40px; height: 40px"></div>`,
+	)
+	holder := box_named(t, lone, "D")
+	_, on_line := holder.children[0].(^Text)
+	testing.expect(t, on_line)
 }

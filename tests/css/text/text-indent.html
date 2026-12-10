@@ -1,0 +1,9 @@
+<!-- 360x420 -->
+<p data-name="px" style="width: 300px; text-indent: 24px; background: #f1f5f9">The first line of this paragraph is indented, and the rest wraps back to the start.</p>
+<p data-name="hanging" style="width: 300px; padding-left: 28px; text-indent: -28px; background: #e2e8f0">A hanging first line starts outside the box, so the rest of the paragraph lines up after the padding.</p>
+<p data-name="percent" style="width: 300px; text-indent: 10%; background: #f1f5f9">Ten percent of the box width becomes the indent on this first line.</p>
+<p data-name="calc" style="width: 300px; text-indent: calc(8px + 5%); background: #e2e8f0">Calc mixes a length and a percentage of the same box.</p>
+<p data-name="centered" style="width: 300px; text-indent: 40px; text-align: center; background: #f1f5f9">Centered text leaves the indent to the start of the first line.</p>
+<div data-name="inherited" style="width: 300px; text-indent: 20px; background: #e2e8f0"><p data-name="child" style="margin: 0">Inherited into a child block, which indents its first line too.</p><p data-name="override" style="margin: 0; text-indent: 0">A child can set it back to zero.</p></div>
+<p data-name="breaks" style="width: 300px; text-indent: 30px; background: #f1f5f9">First line<br>Second line after a break</p>
+<p data-name="inline" style="width: 300px; background: #e2e8f0">Only the block indents, <span style="text-indent: 60px">not an inline span.</span></p>

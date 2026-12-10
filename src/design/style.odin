@@ -73,6 +73,38 @@ LONGHANDS := map[string][]string {
 	"margin-inline-end"    = {"margin-right"},
 	"margin-block-start"   = {"margin-top"},
 	"margin-block-end"     = {"margin-bottom"},
+	"inset-inline"         = {"left", "right"},
+	"inset-block"          = {"top", "bottom"},
+	"inset-inline-start"   = {"left"},
+	"inset-inline-end"     = {"right"},
+	"inset-block-start"    = {"top"},
+	"inset-block-end"      = {"bottom"},
+	"inline-size"          = {"width"},
+	"block-size"           = {"height"},
+	"min-inline-size"      = {"min-width"},
+	"min-block-size"       = {"min-height"},
+	"max-inline-size"      = {"max-width"},
+	"max-block-size"       = {"max-height"},
+	"border-inline"        = {
+		"border-left-width",
+		"border-left-style",
+		"border-left-color",
+		"border-right-width",
+		"border-right-style",
+		"border-right-color",
+	},
+	"border-block"         = {
+		"border-top-width",
+		"border-top-style",
+		"border-top-color",
+		"border-bottom-width",
+		"border-bottom-style",
+		"border-bottom-color",
+	},
+	"border-inline-start"  = {"border-left-width", "border-left-style", "border-left-color"},
+	"border-inline-end"    = {"border-right-width", "border-right-style", "border-right-color"},
+	"border-block-start"   = {"border-top-width", "border-top-style", "border-top-color"},
+	"border-block-end"     = {"border-bottom-width", "border-bottom-style", "border-bottom-color"},
 	"border"               = {
 		"border-top-width",
 		"border-top-style",
@@ -273,7 +305,12 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 		set_decls(out, longhands_of(decl.prop), values[:])
 		return false
 
-	case "padding-inline", "padding-block", "margin-inline", "margin-block":
+	case "padding-inline",
+	     "padding-block",
+	     "margin-inline",
+	     "margin-block",
+	     "inset-inline",
+	     "inset-block":
 		parts, ok := pair(value)
 		if !ok do return warn_invalid(decl, scope, "use 1 or 2 values")
 
@@ -287,11 +324,31 @@ expand_one :: proc(out: ^[dynamic]Decl, decl: Decl, scope: Scope) -> (keep: bool
 	     "margin-inline-start",
 	     "margin-inline-end",
 	     "margin-block-start",
-	     "margin-block-end":
+	     "margin-block-end",
+	     "inset-inline-start",
+	     "inset-inline-end",
+	     "inset-block-start",
+	     "inset-block-end",
+	     "inline-size",
+	     "block-size",
+	     "min-inline-size",
+	     "min-block-size",
+	     "max-inline-size",
+	     "max-block-size":
 		same_decls(out, longhands_of(decl.prop), value)
 		return false
 
-	case "border", "border-top", "border-right", "border-bottom", "border-left":
+	case "border",
+	     "border-top",
+	     "border-right",
+	     "border-bottom",
+	     "border-left",
+	     "border-inline",
+	     "border-block",
+	     "border-inline-start",
+	     "border-inline-end",
+	     "border-block-start",
+	     "border-block-end":
 		width, style, color, ok := border_parts(value)
 		if !ok {
 			return warn_invalid(

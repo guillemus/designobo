@@ -188,7 +188,7 @@ leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
 		if !blocked && node.clip && !inside {
 			append(&ranges, Range{end = paint_pos + span, clip = node_idx, blocked = true})
 		}
-		if inside && node.marker == .None do hit = node_idx
+		if inside && node.marker == .None && !node.part do hit = node_idx
 
 		paint_pos += 1
 	}
@@ -613,7 +613,7 @@ children_of :: proc(frame: ^Frame, parent_idx: int) -> []int {
 	for child_idx := parent_idx + 1;
 	    child_idx < int(frame.nodes[parent_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
-		if frame.nodes[child_idx].marker == .None do append(&children, child_idx)
+		if frame.nodes[child_idx].marker == .None && !frame.nodes[child_idx].part do append(&children, child_idx)
 	}
 
 	return children[:]
@@ -625,7 +625,7 @@ painted_children :: proc(frame: ^Frame, parent_idx: int) -> []int {
 	for child_idx := parent_idx + 1;
 	    child_idx < int(frame.nodes[parent_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
-		if frame.nodes[child_idx].marker == .None do append(&children, child_idx)
+		if frame.nodes[child_idx].marker == .None && !frame.nodes[child_idx].part do append(&children, child_idx)
 	}
 
 	for i in 1 ..< len(children) {
@@ -810,7 +810,7 @@ marquee_pick :: proc(scope: string) -> int {
 	    child_idx < int(frame.nodes[scope_idx].end);
 	    child_idx = int(frame.nodes[child_idx].end) {
 		child := &frame.nodes[child_idx]
-		if child.opacity <= VISIBLE_OPACITY do continue
+		if child.opacity <= VISIBLE_OPACITY || child.part do continue
 
 		child_span := node_span(frame, child_idx)
 		if touches(child_span, area) {

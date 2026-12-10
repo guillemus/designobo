@@ -35,6 +35,11 @@ Document_Parser :: struct {
 	// holder is the id of the node whose content is being read: a text alone in it is its
 	// inner node "text".
 	holder:        string,
+	// containing is what the children of the nearest positioned ancestor resolve against;
+	// hoisted are absolute elements below it whose parent has no position, which CSS places
+	// against that ancestor.
+	containing:    Parent_Context,
+	hoisted:       [dynamic]Node,
 	// lib resolves component tags; without it they are unknown.
 	lib:           ^Library,
 	// old_instances are the instances being replaced, whose overrides an element that names one
@@ -233,6 +238,11 @@ parse_content :: proc(
 
 	out: [dynamic]Node
 	pending: [dynamic]^Html_Node
+	orders: [dynamic]int
+
+	outer_containing := parser.containing
+	if parent.positioned do parser.containing = parent
+	defer parser.containing = outer_containing
 
 	if parent.flow {
 		warn_inline_boxes(parser, nodes, parent, scope)
@@ -262,18 +272,38 @@ parse_content :: proc(
 			}
 
 			flush(parser, &out, &pending, parent, depth)
+			order := parent.flow ? 0 : order_of(decls_of(parser, html_node))
+			hoisted := len(parser.hoisted)
 			for node in parse_element(parser, html_node, parent, depth) {
+				for len(orders) < len(out) do append(&orders, 0)
 				append(&out, node)
+				append(&orders, order)
+			}
+			if parent.positioned && len(parser.hoisted) > hoisted {
+				append(&out, ..parser.hoisted[hoisted:])
+				resize(&parser.hoisted, hoisted)
 			}
 		}
 	}
 
 	flush(parser, &out, &pending, parent, depth)
 
+	if slice.any_of_proc(orders[:], proc(order: int) -> bool {return order != 0}) {
+		Ordered :: struct {
+			order: int,
+			node:  Node,
+		}
+		for len(orders) < len(out) do append(&orders, 0)
+		items := make([]Ordered, len(out))
+		for node, i in out do items[i] = {orders[i], node}
+		slice.stable_sort_by(items, proc(a, b: Ordered) -> bool {return a.order < b.order})
+		for item, i in items do out[i] = item.node
+	}
+
 	if len(out) > 1 {
 		for node in out {
 			text, ok := node.(^Text)
-			if !ok || text.at != {} {
+			if !ok || text.at != {} || only_atoms(text) {
 				continue
 			}
 
@@ -314,6 +344,8 @@ warn_inline_boxes :: proc(
 		case node.type == .Text:
 			inline_text = inline_text || strings.trim_space(node.data) != ""
 		case node.type != .Element:
+		case is_atomic_inline(parser, node, parent):
+			inline_text = true
 		case is_inline_content(parser, node, parent):
 			inline_text = inline_text || strings.trim_space(text_content(node)) != ""
 		case is_inline_box(parser, node, parent):
@@ -343,20 +375,15 @@ computed :: proc(
 }
 
 SKIPPED_TAGS := map[string][2]string {
-	"style"    = {"<style> is not supported", "write every style inline in style=\"…\""},
-	"script"   = {"scripts do not run in a design", ""},
-	"link"     = {"stylesheets are not supported", "write every style inline in style=\"…\""},
-	"input"    = {"form controls are not supported", "draw it with a div, a border and a text"},
-	"textarea" = {"form controls are not supported", "draw it with a div, a border and a text"},
-	"select"   = {"form controls are not supported", "draw it with a div, a border and a text"},
-	"iframe"   = {"iframes are not supported", "use an img"},
-	"video"    = {"video is not supported", "use an img of a still of it"},
-	"audio"    = {"audio is not supported", ""},
-	"canvas"   = {"canvas is not supported", "use an img or an svg"},
-	"object"   = {"embedded objects are not supported", "use an img or an svg"},
-	"embed"    = {"embedded objects are not supported", "use an img or an svg"},
-	"picture"  = {"<picture> is not supported", "use an img"},
-	"table"    = {"tables are not supported", "use flex rows and columns"},
+	"style"  = {"<style> is not supported", "write every style inline in style=\"…\""},
+	"script" = {"scripts do not run in a design", ""},
+	"link"   = {"stylesheets are not supported", "write every style inline in style=\"…\""},
+	"iframe" = {"iframes are not supported", "use an img"},
+	"video"  = {"video is not supported", "use an img of a still of it"},
+	"audio"  = {"audio is not supported", ""},
+	"canvas" = {"canvas is not supported", "use an img or an svg"},
+	"object" = {"embedded objects are not supported", "use an img or an svg"},
+	"embed"  = {"embedded objects are not supported", "use an img or an svg"},
 }
 
 META_TAGS := map[string]bool {
@@ -381,6 +408,8 @@ is_inline_content :: proc(
 		return false
 	}
 
+	if is_atomic_inline(parser, el, parent) do return true
+
 	style := computed(parser, el, parent, discard_scope())
 
 	// An absolutely positioned element leaves the text: CSS makes it a block.
@@ -398,6 +427,51 @@ is_inline_content :: proc(
 	}
 
 	return true
+}
+
+// is_atomic_inline reports an element that sits on a line of text as one piece: an
+// inline-block, inline-flex or inline-grid element, an image or an svg.
+is_atomic_inline :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+) -> bool {
+	// Text written with set_text is formatting only.
+	if parser.doc == nil || el.type != .Element do return false
+
+	switch {
+	case el.data in SKIPPED_TAGS, META_TAGS[el.data], el.data == INSTANCE_TAG:
+		return false
+	case el.data == "br", el.data == "source", el.data == "picture":
+		return false
+	}
+	if _, is_slot := html_attr(el, "data-slot"); is_slot do return false
+
+	style := computed(parser, el, parent, discard_scope())
+	if out_of_flow(style.position) do return false
+
+	switch style.display {
+	case "inline-block", "inline-flex", "inline-grid":
+		return true
+	case "inline":
+		return el.data == "img" || el.data == "svg"
+	}
+
+	return false
+}
+
+// has_atom reports an atomic inline among el's inline content.
+has_atom :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context) -> bool {
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		if child.type != .Element do continue
+		if is_atomic_inline(parser, child, parent) do return true
+
+		child_context := parent
+		child_context.inherit = computed(parser, child, parent, discard_scope()).inherit
+		if has_atom(parser, child, child_context) do return true
+	}
+
+	return false
 }
 
 is_inline_box :: proc(parser: ^Document_Parser, el: ^Html_Node, parent: Parent_Context) -> bool {
@@ -453,13 +527,15 @@ is_text_only :: proc(
 	style: ^Style,
 	parent: Parent_Context,
 ) -> bool {
-	has_text := strings.trim(text_content(el), CSS_SPACE) != ""
+	// A <br> makes a line even without text, as in CSS.
+	child_context := parent
+	child_context.inherit = style.inherit
+
+	has_text := strings.trim(text_content(el), CSS_SPACE) != "" || has_line_break(el)
+	has_text = has_text || has_atom(parser, el, child_context)
 	if !has_text && !is_empty_text(el, style) {
 		return false
 	}
-
-	child_context := parent
-	child_context.inherit = style.inherit
 
 	for child := el.first_child; child != nil; child = child.next_sibling {
 		if child.type == .Element && !is_inline_content(parser, child, child_context) {
@@ -468,6 +544,15 @@ is_text_only :: proc(
 	}
 
 	return true
+}
+
+has_line_break :: proc(el: ^Html_Node) -> bool {
+	for child := el.first_child; child != nil; child = child.next_sibling {
+		if child.type != .Element do continue
+		if child.data == "br" || has_line_break(child) do return true
+	}
+
+	return false
 }
 
 @(private = "file")
@@ -504,7 +589,28 @@ parse_element :: proc(
 		return nil
 	}
 
-	if tag == "br" do return nil
+	// A <picture> draws its <img>; its sources only choose among files.
+	if tag == "br" || tag == "source" do return nil
+
+	kind, is_control := CONTROL_KINDS[tag]
+	input := ""
+	if tag == "input" {
+		type, drawn := input_type(el)
+		if !drawn {
+			if type != "hidden" {
+				warn(
+					scope,
+					"type",
+					type,
+					"this input type is not supported",
+					"use a text input, checkbox or radio",
+				)
+			}
+			return nil
+		}
+		input = type
+		if is_button_input(type) do kind = .Button
+	}
 
 	if icon, ok := html_attr(el, "data-lucide"); ok && tag != "svg" {
 		warn(
@@ -549,6 +655,32 @@ parse_element :: proc(
 		decls = kept[:]
 	}
 
+	styled := is_control && styles_frame(decls)
+	accent := accent_of(decls)
+	_, disabled := html_attr(el, "disabled")
+	if is_control {
+		_, checked := html_attr(el, "checked")
+		defaults := control_defaults(
+			kind,
+			input,
+			styled,
+			checked,
+			disabled,
+			accent.? or_else ACCENT,
+		)
+		all: [dynamic]Decl
+		append(&all, ..defaults[:])
+		append(&all, ..decls)
+		decls = all[:]
+	}
+
+	if position_of(decls) == .Absolute && !parent.positioned && inset_axes(decls) == {true, true} {
+		containing := parser.containing
+		containing.inherit = parent.inherit
+		append(&parser.hoisted, ..parse_element(parser, el, containing, depth))
+		return nil
+	}
+
 	if position_of(decls) == .Absolute && !parent.positioned {
 		warn(
 			scope,
@@ -563,6 +695,17 @@ parse_element :: proc(
 	// A display: none element is a hidden layer laid out as without it, for a prop to show.
 	hide := style.display == "none"
 
+	if style_is_table_part(&style) {
+		warn(
+			scope,
+			"display",
+			style.display,
+			"table rows and cells go in a table",
+			"wrap them in a <table> with <tr> and <td>",
+		)
+		style.display = "block"
+	}
+
 	if hide {
 		kept: [dynamic]Decl
 		for decl in decls {
@@ -573,14 +716,9 @@ parse_element :: proc(
 	}
 
 	if style.display == "contents" {
-		warn(
-			scope,
-			"display",
-			"contents",
-			"display: contents is not supported",
-			"drop the element and keep its children",
-		)
-		return nil
+		inner := parent
+		inner.inherit = style.inherit
+		return parse_content(parser, child_nodes(el), inner, depth, scope)[:]
 	}
 
 	if parser.depth + depth > MAX_DEPTH {
@@ -594,10 +732,12 @@ parse_element :: proc(
 	textual :=
 		!style_is_flex(&style) &&
 		!style_is_grid(&style) &&
+		!style_is_table(&style) &&
 		!is_slot &&
 		tag != "img" &&
 		tag != "svg" &&
 		tag != "hr" &&
+		!is_control &&
 		is_text_only(parser, el, &style, parent)
 
 	if style.ellipsis && !textual do check_ellipsis(&style, false, scope)
@@ -615,6 +755,24 @@ parse_element :: proc(
 		divider.base = parser_base(parser, el, "Divider")
 		apply_rect(&style, divider, parent, scope, true)
 		node = divider
+
+	case is_control:
+		control_box, _ := parse_control(
+			parser,
+			el,
+			&style,
+			parent,
+			depth,
+			scope,
+			kind,
+			input,
+			styled,
+			disabled,
+			accent,
+		)
+		if control_box != nil do node = control_box
+	case style_is_table(&style):
+		node = table_box(parser, el, &style, parent, depth, scope)
 
 	case textual:
 		node = text_element(parser, el, &style, parent, depth, scope)
@@ -635,6 +793,7 @@ parse_element :: proc(
 		parser.holder = box.id
 		box.children = parse_content(parser, child_nodes(el), child_context, depth + 1, scope)
 		parser.holder = outer_holder
+		if child_context.flow do collapse_margins(box, parent, &style)
 
 		node = box
 	}
@@ -689,11 +848,97 @@ parse_element :: proc(
 	return slice.clone([]Node{node})
 }
 
+// collapse_margins gives a block container's children the vertical margins CSS collapses, as the
+// flex column a block becomes needs them: adjoining margins of siblings join into one, an empty
+// child's two join with those around it, and the first and last child's join the box's own when
+// no padding, border or set height separates them and the box isn't a flex item or clipped.
+collapse_margins :: proc(box: ^Box, parent: Parent_Context, style: ^Style) {
+	Chain :: struct {
+		most, least: f64,
+	}
+	add :: proc(chain: ^Chain, margin: f64) {
+		chain.most = max(chain.most, margin)
+		chain.least = min(chain.least, margin)
+	}
+
+	empty :: proc(node: Node) -> bool {
+		box, is_box := node.(^Box)
+		if !is_box || len(box.children) > 0 || box.padding[0] != 0 || box.padding[2] != 0 {
+			return false
+		}
+
+		no_height := box.h.mode == .Hug || (box.h.mode == .Fixed && box.h.px == 0)
+		return no_height && (box.min_h.? or_else 0) == 0
+	}
+
+	contained :=
+		!parent.flow ||
+		parent.inline ||
+		out_of_flow(box.positioning) ||
+		box.clip ||
+		style.display == "flow-root"
+	through_top := !contained && box.padding[0] == 0
+	through_bottom :=
+		!contained && box.padding[2] == 0 && box.h.mode == .Hug && (box.min_h.? or_else 0) == 0
+
+	chain: Chain
+	if through_top do add(&chain, box.margin.px[0])
+
+	// The margins since the last child that isn't empty: the first takes the whole chain.
+	run: [dynamic]^Base
+	defer delete(run)
+	last: ^Base
+	for child in box.children {
+		base := base_of(child)
+		if base.hidden || out_of_flow(base.positioning) do continue
+
+		add(&chain, base.margin.px[0])
+		append(&run, base)
+		if empty(child) {
+			add(&chain, base.margin.px[2])
+			continue
+		}
+
+		for member in run[:len(run) - 1] {
+			member.margin.px[0] = 0
+			member.margin.px[2] = 0
+		}
+		base.margin.px[0] = 0
+		if last != nil do last.margin.px[2] = 0
+
+		if last == nil && through_top {
+			box.margin.px[0] = chain.most + chain.least
+		} else {
+			run[0].margin.px[0] = chain.most + chain.least
+		}
+
+		clear(&run)
+		last = base
+		chain = {}
+		add(&chain, base.margin.px[2])
+	}
+
+	for member in run {
+		member.margin.px[0] = 0
+		member.margin.px[2] = 0
+	}
+	if through_bottom {
+		add(&chain, box.margin.px[2])
+		if last != nil do last.margin.px[2] = 0
+		box.margin.px[2] = chain.most + chain.least
+	} else if last != nil {
+		last.margin.px[2] = chain.most + chain.least
+	} else if len(run) > 0 {
+		run[0].margin.px[0] = chain.most + chain.least
+	}
+}
+
 parser_child_context :: proc(box: ^Box, style: ^Style, parent: Parent_Context) -> Parent_Context {
 	child_context := box_context(box, parent)
 	child_context.inherit = style.inherit
 	child_context.flow = !style_is_flex(style) && !style_is_grid(style)
 	child_context.positioned = style.position != .Static
+	if style_is_grid(style) do child_context.areas = style.areas
 
 	return child_context
 }
@@ -945,8 +1190,17 @@ box_name :: proc(tag: string) -> string {
 	return "Box"
 }
 
+// only_atoms reports a text that holds atomic inlines and no characters: its layers are theirs.
+only_atoms :: proc(text: ^Text) -> bool {
+	if len(text.children) == 0 do return false
+
+	content, _ := strings.replace_all(plain_text(text), OBJECT_STRING, "", context.temp_allocator)
+	return strings.trim_space(content) == ""
+}
+
 text_name :: proc(text: string) -> string {
-	name := preview(text, 40)
+	text, _ := strings.replace_all(text, OBJECT_STRING, " ", context.temp_allocator)
+	name := preview(strings.trim_space(text), 40)
 	if name == "" do return "Text"
 
 	return name
@@ -982,7 +1236,13 @@ text_element :: proc(
 
 		text_context := parent
 		text_context.inherit = style.inherit
-		fill_text(parser, text, child_nodes(el), text_context, scope)
+		// Its atomic inlines' percentages are of the text's width.
+		if text.w.mode == .Fixed {
+			text_context.inner_w = text.w.px
+		} else if parent.layout != .Column || (!parent.flow && parent.align != .Stretch) {
+			text_context.inner_w = nil
+		}
+		fill_text(parser, text, child_nodes(el), text_context, scope, depth)
 		if text.name == "" {
 			text.name = text_name(plain_text(text))
 		}
@@ -1006,7 +1266,7 @@ text_element :: proc(
 	text.no_wrap = style.nowrap && text.max_lines == 0
 	if style.ellipsis do check_ellipsis(style, true, scope)
 
-	fill_text(parser, text, child_nodes(el), child_context, scope)
+	fill_text(parser, text, child_nodes(el), child_context, scope, depth + 1)
 	text.name = text_name(plain_text(text))
 	if box.name == "" do box.name = text.name
 	append(&box.children, text)
@@ -1021,6 +1281,11 @@ anonymous_text :: proc(
 	depth: int,
 ) -> Node {
 	has_text := strings.trim_space(text_of(nodes)) != ""
+	for node in nodes {
+		if has_text do break
+		if node.type != .Element do continue
+		has_text = is_atomic_inline(parser, node, parent) || has_atom(parser, node, parent)
+	}
 	if !has_text && !has_preserved_space(nodes, parent.inherit) {
 		return nil
 	}
@@ -1031,11 +1296,12 @@ anonymous_text :: proc(
 	}
 
 	text := new_text(parser, parent.inherit, parser.holder)
+	parser.holder = ""
 	text_scope := Scope {
 		warnings = parser.warnings,
 		element  = "text",
 	}
-	fill_text(parser, text, nodes, parent, text_scope)
+	fill_text(parser, text, nodes, parent, text_scope, depth)
 	if plain_text(text) == "" do return nil
 
 	text.name = text_name(plain_text(text))
@@ -1068,6 +1334,8 @@ Run :: struct {
 	inherited: Inherited,
 	// hard is a <br>.
 	hard:      bool,
+	// atom is an atomic inline, which the text holds as a child.
+	atom:      Node,
 }
 
 collect_runs :: proc(
@@ -1076,6 +1344,7 @@ collect_runs :: proc(
 	parent: Parent_Context,
 	scope: Scope,
 	runs: ^[dynamic]Run,
+	depth: int,
 ) {
 	for node in nodes {
 		#partial switch node.type {
@@ -1090,6 +1359,16 @@ collect_runs :: proc(
 					hard      = true,
 				}
 				append(runs, line_break)
+				continue
+			}
+
+			if is_atomic_inline(parser, node, parent) {
+				if atom := parse_atom(parser, node, parent, depth); atom != nil {
+					append(
+						runs,
+						Run{text = OBJECT_STRING, inherited = parent.inherit, atom = atom},
+					)
+				}
 				continue
 			}
 
@@ -1123,9 +1402,47 @@ collect_runs :: proc(
 
 			child_context := parent
 			child_context.inherit = style.inherit
-			collect_runs(parser, child_nodes(node), child_context, scope, runs)
+			collect_runs(parser, child_nodes(node), child_context, scope, runs, depth)
 		}
 	}
+}
+
+// parse_atom reads an atomic inline of a text whose content resolves against parent: a box,
+// image or svg sized to its content, placed on the line by its vertical-align.
+parse_atom :: proc(
+	parser: ^Document_Parser,
+	el: ^Html_Node,
+	parent: Parent_Context,
+	depth: int,
+) -> Node {
+	atom_context := parent
+	atom_context.layout = .Column
+	atom_context.align = .Start
+	atom_context.flow = true
+	atom_context.grid = nil
+	atom_context.areas = nil
+	atom_context.inner_h = nil
+
+	if parser.depth + depth + 1 > MAX_DEPTH {
+		too_deep(parser)
+		return nil
+	}
+
+	parsed := parse_element(parser, el, atom_context, depth + 1)
+	if len(parsed) != 1 do return nil
+
+	style := computed(parser, el, atom_context, discard_scope())
+	base := base_of(parsed[0])
+	base.align_self = nil
+	base.valign = {
+		shift = round2(baseline_shift(&style, parent.inherit)),
+		align = inline_align(style.vertical_align),
+	}
+	if box, ok := parsed[0].(^Box); ok {
+		box.inline_block = style.display == "inline-block" && box.layout == .Column
+	}
+
+	return parsed[0]
 }
 
 preserves_space :: proc(white_space: string) -> bool {
@@ -1140,6 +1457,7 @@ fill_text :: proc(
 	nodes: []^Html_Node,
 	parent: Parent_Context,
 	scope: Scope,
+	depth := 0,
 ) {
 	buffers := &run_buffers
 	reused := !buffers.busy
@@ -1158,7 +1476,7 @@ fill_text :: proc(
 		buffers.busy = false
 	}
 
-	collect_runs(parser, nodes, parent, scope, &runs)
+	collect_runs(parser, nodes, parent, scope, &runs, depth)
 	set_runs(text, runs[:], scope)
 }
 
@@ -1172,7 +1490,7 @@ run_buffers: struct {
 span_buffers: struct {
 	spans:  [dynamic]Span,
 	ranges: [dynamic][2]int,
-	sizes:  [dynamic][3]f64,
+	sizes:  [dynamic][4]f64,
 	text:   [dynamic]u8,
 	busy:   bool,
 }
@@ -1182,7 +1500,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 	reused := !buffers.busy
 	spans: [dynamic]Span
 	ranges: [dynamic][2]int
-	sizes: [dynamic][3]f64
+	sizes: [dynamic][4]f64
 	content: [dynamic]u8
 	if reused {
 		buffers.busy = true
@@ -1190,7 +1508,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 			heap := runtime.heap_allocator()
 			buffers.spans = make([dynamic]Span, 0, 16, heap)
 			buffers.ranges = make([dynamic][2]int, 0, 16, heap)
-			buffers.sizes = make([dynamic][3]f64, 0, 16, heap)
+			buffers.sizes = make([dynamic][4]f64, 0, 16, heap)
 			buffers.text = make([dynamic]u8, 0, 256, heap)
 		}
 
@@ -1212,6 +1530,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 	}
 
 	after_space := true
+	text.children = nil
 
 	for run in runs {
 		if run.hard {
@@ -1220,10 +1539,19 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 		}
 
 		start := len(content)
-		if run.hard {
+		switch {
+		case run.atom != nil:
+			append(&content, OBJECT_STRING)
+			after_space = false
+			append(&text.children, run.atom)
+		case run.hard:
 			append(&content, run.text)
-		} else {
-			collapse_space(&content, run.text, run.inherited.white_space, &after_space)
+		case:
+			run_text := run.text
+			if strings.contains(run_text, OBJECT_STRING) {
+				run_text, _ = strings.replace_all(run_text, OBJECT_STRING, "")
+			}
+			collapse_space(&content, run_text, run.inherited.white_space, &after_space)
 			// The node's own transform is kept as a property; a part that differs is baked in.
 			if run.inherited.transform != text.transform && len(content) > start {
 				context.allocator = context.temp_allocator
@@ -1238,6 +1566,7 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 		run_typography := inherited_typography(run.inherited)
 		span := span_for("", run_typography, text.typography)
 		if run.inherited.shift != 0 do span.shift = round2(run.inherited.shift)
+		span.align = run.inherited.align
 		append(&sizes, sizing_of(run.inherited))
 
 		span_count := len(spans)
@@ -1276,18 +1605,21 @@ set_runs :: proc(text: ^Text, runs: []Run, scope: Scope) {
 
 	all_text := strings.clone(string(content[:]))
 
-	// Formatting shared by all of the text belongs to the node, as Paper does.
+	// Formatting shared by all of the text belongs to the node, as Paper does, except what the node
+	// cannot take: a vertical-align keyword, and a font size, which would set the line's strut.
 	shared := spans[0]
+	keep_spans := shared.align != nil || shared.font_size != nil
 	for span in spans[1:] {
-		if !same_format(shared, span) {
-			text.spans = make([dynamic]Span, len(spans), len(spans))
-			for &text_span, i in text.spans {
-				text_span = spans[i]
-				text_span.text = all_text[ranges[i][0]:ranges[i][1]]
-			}
-
-			return
+		keep_spans ||= !same_format(shared, span)
+	}
+	if keep_spans {
+		text.spans = make([dynamic]Span, len(spans), len(spans))
+		for &text_span, i in text.spans {
+			text_span = spans[i]
+			text_span.text = all_text[ranges[i][0]:ranges[i][1]]
 		}
+
+		return
 	}
 
 	apply_span_format(text, shared)
@@ -1352,14 +1684,19 @@ apply_span_format :: proc(text: ^Text, span: Span) {
 
 // sizing_of is the part of a style a span cannot carry: its line height as written and its letter
 // spacing. Spans carry their font size.
-sizing_of :: proc(inherited: Inherited) -> [3]f64 {
+sizing_of :: proc(inherited: Inherited) -> [4]f64 {
 	line_height := inherited.line_height
-	return {line_height.value, f64(int(line_height.px)), inherited.typo.letter_spacing}
+	return {
+		line_height.value,
+		f64(int(line_height.px)),
+		inherited.typo.letter_spacing,
+		inherited.typo.word_spacing,
+	}
 }
 
 // fit_sizing gives text the line height and letter spacing shared by all of its text. Parts that
 // differ in those cannot be spans, so they use the text's.
-fit_sizing :: proc(text: ^Text, sizes: [][3]f64, scope: Scope) {
+fit_sizing :: proc(text: ^Text, sizes: [][4]f64, scope: Scope) {
 	mixed := false
 	for size in sizes {
 		mixed = mixed || size != sizes[0]
@@ -1372,7 +1709,7 @@ fit_sizing :: proc(text: ^Text, sizes: [][3]f64, scope: Scope) {
 			scope,
 			"line-height",
 			"",
-			"parts of a text can only differ in font-size, font-weight, font-style, font-family, color, text-decoration and vertical-align; the parts that differ in line height or letter spacing use the text's",
+			"parts of a text can only differ in font-size, font-weight, font-style, font-family, color, text-decoration and vertical-align; the parts that differ in line height, letter spacing or word spacing use the text's",
 			"make the part its own text element inside a flex row",
 		)
 
@@ -1383,6 +1720,10 @@ fit_sizing :: proc(text: ^Text, sizes: [][3]f64, scope: Scope) {
 			text.line_height = round4(line_height)
 			text.letter_spacing = shared[2]
 			text.own += {.Line_Height, .Letter_Spacing}
+		}
+		if shared[3] != text.word_spacing {
+			text.word_spacing = shared[3]
+			text.own += {.Word_Spacing}
 		}
 	}
 }
@@ -1427,7 +1768,8 @@ same_format :: proc(a, b: Span) -> bool {
 		a.decoration == b.decoration &&
 		a.font_features == b.font_features &&
 		a.font_size == b.font_size &&
-		a.shift == b.shift \
+		a.shift == b.shift &&
+		a.align == b.align \
 	)
 }
 
@@ -1736,6 +2078,34 @@ quote_family :: proc(family: string) -> string {
 }
 
 // position_of is the position an element's declarations give it: the last valid one.
+// inset_axes reports which axes an element sets an inset on: horizontal, vertical.
+inset_axes :: proc(decls: []Decl) -> (axes: [2]bool) {
+	for decl in decls {
+		if trim_lower(decl.value) == "auto" do continue
+
+		switch decl.prop {
+		case "inset":
+			axes = {true, true}
+		case "left", "right", "inset-inline", "inset-inline-start", "inset-inline-end":
+			axes[0] = true
+		case "top", "bottom", "inset-block", "inset-block-start", "inset-block-end":
+			axes[1] = true
+		}
+	}
+
+	return axes
+}
+
+order_of :: proc(decls: []Decl) -> int {
+	order := 0
+	for decl in decls {
+		if decl.prop != "order" do continue
+		if value, ok := strconv.parse_int(strings.trim_space(decl.value)); ok do order = value
+	}
+
+	return order
+}
+
 position_of :: proc(decls: []Decl) -> Positioning {
 	position := Positioning.Static
 	for decl in decls {

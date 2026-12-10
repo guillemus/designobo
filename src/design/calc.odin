@@ -9,21 +9,34 @@ import "core:strings"
 // calc(50% - 20px) for the property to resolve; min(), max() and clamp() take one only in the
 // container patterns of percent_limits. What can't be worked out is left for the property to
 // reject.
-append_math :: proc(out: ^[dynamic]Decl, decl: Decl, viewport: Dimensions) {
+// The min and max sizes percent_limits makes go to limits, for merge_limits to join with the
+// element's own.
+append_math :: proc(
+	out, limits: ^[dynamic]Decl,
+	decl: Decl,
+	viewport: Dimensions,
+	base: Maybe(f64) = nil,
+) {
 	if strings.index_byte(decl.value, '(') < 0 {
 		append(out, decl)
 		return
 	}
 
-	if limits, ok := percent_limits(decl, viewport); ok {
-		append(out, ..limits[:])
+	if made, ok := percent_limits(decl, viewport); ok {
+		for limit in made {
+			is_limit :=
+				strings.has_prefix(limit.prop, "min-") || strings.has_prefix(limit.prop, "max-")
+			append(limits if is_limit else out, limit)
+		}
 		return
 	}
 
-	append(out, math_decl(decl, viewport))
+	append(out, math_decl(decl, viewport, base))
 }
 
-math_decl :: proc(decl: Decl, viewport: Dimensions) -> Decl {
+// math_decl evaluates the math functions in decl. base is what a percentage is of, when known: a
+// percentage inside min(), max() or clamp() needs it.
+math_decl :: proc(decl: Decl, viewport: Dimensions, base: Maybe(f64) = nil) -> Decl {
 	if next_math(decl.value) < 0 do return decl
 
 	value := decl.value
@@ -40,8 +53,9 @@ math_decl :: proc(decl: Decl, viewport: Dimensions) -> Decl {
 		end := closing_paren(value, open_paren)
 		if end < 0 do return decl
 
-		result, ok := eval_math(value[start:end + 1], viewport)
+		result, ok := eval_math(value[start:end + 1], viewport, base)
 		if !ok do return decl
+		if result.percent == 0 && result.value < 0 && non_negative(decl.prop) do result.value = 0
 
 		strings.write_string(&out, value[:start])
 		strings.write_string(&out, calc_css(result))
@@ -49,6 +63,28 @@ math_decl :: proc(decl: Decl, viewport: Dimensions) -> Decl {
 	}
 
 	return Decl{decl.prop, strings.to_string(out)}
+}
+
+// non_negative reports a property whose math result CSS clamps at 0.
+non_negative :: proc(prop: string) -> bool {
+	switch prop {
+	case "width",
+	     "height",
+	     "flex-basis",
+	     "gap",
+	     "row-gap",
+	     "column-gap",
+	     "font-size",
+	     "line-height":
+		return true
+	}
+
+	return(
+		strings.has_prefix(prop, "min-") ||
+		strings.has_prefix(prop, "max-") ||
+		strings.has_prefix(prop, "padding") ||
+		(strings.has_prefix(prop, "border") && strings.has_suffix(prop, "width")) \
+	)
 }
 
 MATH_FUNCTIONS :: [?]string{"calc(", "min(", "max(", "clamp("}
@@ -87,10 +123,20 @@ is_name_byte :: proc(b: u8) -> bool {
 	return is_lower || is_digit || b == '-' || b == '_'
 }
 
-eval_math :: proc(expr: string, viewport: Dimensions) -> (Calc_Value, bool) {
+eval_math :: proc(
+	expr: string,
+	viewport: Dimensions,
+	base: Maybe(f64) = nil,
+	font: Maybe(Lengths) = nil,
+) -> (
+	Calc_Value,
+	bool,
+) {
 	parser := Calc_Parser {
 		source   = lower(expr),
 		viewport = viewport,
+		base     = base,
+		font     = font,
 	}
 
 	result, ok := calc_factor(&parser)
@@ -182,6 +228,30 @@ percent_limits :: proc(decl: Decl, viewport: Dimensions) -> ([dynamic]Decl, bool
 	return out, true
 }
 
+// merge_limits adds the min and max sizes append_math made after the element's declarations,
+// each joined with the element's own limit on that side, wherever it was written: CSS clamps by
+// both.
+merge_limits :: proc(out: ^[dynamic]Decl, limits: []Decl) {
+	for limit in limits {
+		merged := limit
+		for decl in out {
+			if decl.prop != limit.prop do continue
+
+			own, own_ok := lengths_px({}, decl.value)
+			made, made_ok := lengths_px({}, limit.value)
+			if !own_ok || !made_ok {
+				merged = decl
+				continue
+			}
+
+			value := min(own, made) if strings.has_prefix(limit.prop, "max-") else max(own, made)
+			merged = Decl{limit.prop, css_px(round2(value))}
+		}
+
+		append(out, merged)
+	}
+}
+
 min_of :: proc(values: []f64) -> f64 {
 	smallest := math.inf_f64(1)
 	for value in values {
@@ -244,6 +314,9 @@ Calc_Parser :: struct {
 	position: int,
 	viewport: Dimensions,
 	depth:    int,
+	base:     Maybe(f64),
+	// font resolves em, ch, ex and lh; without it they are not known.
+	font:     Maybe(Lengths),
 }
 
 CALC_MAX_DEPTH :: 32
@@ -407,14 +480,31 @@ calc_factor :: proc(parser: ^Calc_Parser) -> (Calc_Value, bool) {
 	scale: f64
 	known := true
 
-	switch rest[number_end:unit_end] {
+	font, has_font := parser.font.?
+	switch unit := rest[number_end:unit_end]; unit {
 	case "px":
 		scale = 1
 	case "rem":
 		scale = ROOT_FONT_SIZE
-	case "vw":
+	case "em":
+		scale = font.font_size
+		known = has_font
+	case "ch", "ex", "lh":
+		scale = font_unit(font, unit)
+		known = has_font
+	case "pt":
+		scale = 4.0 / 3
+	case "pc":
+		scale = 16
+	case "in":
+		scale = 96
+	case "cm":
+		scale = 96 / 2.54
+	case "mm":
+		scale = 96 / 25.4
+	case "vw", "dvw", "svw", "lvw", "vi":
 		scale = parser.viewport.w / 100
-	case "vh":
+	case "vh", "dvh", "svh", "lvh", "vb":
 		scale = parser.viewport.h / 100
 	case "vmin":
 		scale = min(parser.viewport.w, parser.viewport.h) / 100
@@ -442,6 +532,10 @@ calc_compare :: proc(parser: ^Calc_Parser, name: string) -> (Calc_Value, bool) {
 
 	for {
 		arg, ok := calc_sum(parser)
+		if base, known := parser.base.?; ok && known && arg.percent != 0 {
+			arg.value += arg.percent * base / 100
+			arg.percent = 0
+		}
 		if !ok || arg.percent != 0 do return arg, false
 
 		if len(args) > 0 {

@@ -37,6 +37,23 @@ Layout_Mode :: enum u8 {
 	Row,
 	Column,
 	Grid,
+	Table,
+}
+
+// Table_Part is a table node's part: the table, a row or a cell (table.odin).
+Table_Part :: enum u8 {
+	None,
+	Table,
+	Row,
+	Cell,
+	Caption,
+}
+
+Valign :: enum u8 {
+	Top,
+	Middle,
+	Bottom,
+	Baseline,
 }
 
 // A grid column or row, as CSS minmax(min, max); a lone size has min == max (grid.odin).
@@ -46,8 +63,9 @@ Track :: struct {
 }
 
 Track_Size :: struct {
-	unit:  Track_Unit,
-	value: f32, // px, a percentage as a fraction, or an fr factor
+	unit:   Track_Unit,
+	value:  f32, // px, a percentage as a fraction, or an fr factor
+	offset: f32, // px a percentage adds
 }
 
 Track_Unit :: enum u8 {
@@ -57,6 +75,7 @@ Track_Unit :: enum u8 {
 	Fr,
 	Min_Content,
 	Max_Content,
+	Fit_Content,
 }
 
 // repeat(auto-fill, track) or repeat(auto-fit, track): as many as fit the grid's width.
@@ -120,19 +139,31 @@ Decoration_Style :: enum u8 {
 	Wavy,
 }
 
-// A CSS text-decoration: no color is the text's, zero thickness the font's.
+// A CSS text-decoration: no color is the text's, zero thickness the font's, no offset the font's
+// underline position.
 Text_Decoration :: struct {
-	lines:     bit_set[Decoration;u8],
-	style:     Decoration_Style,
-	has_color: bool,
-	color:     Color,
-	thickness: f32,
+	lines:            bit_set[Decoration;u8],
+	style:            Decoration_Style,
+	has_color:        bool,
+	color:            Color,
+	thickness:        f32,
+	has_offset:       bool,
+	underline_offset: f32, // px from the baseline, set by text-underline-offset
 }
 
 Text_Align :: enum u8 {
 	Left,
 	Center,
 	Right,
+	Justify,
+}
+
+Text_Align_Last :: enum u8 {
+	Auto,
+	Left,
+	Center,
+	Right,
+	Justify,
 }
 
 Stroke_Align :: enum u8 {
@@ -199,6 +230,13 @@ Marker_Shape :: enum u8 {
 	Text,
 }
 
+// Bg_Clip is CSS background-clip: the box the fill is drawn inside.
+Bg_Clip :: enum u8 {
+	Border,
+	Padding,
+	Content,
+}
+
 Node :: struct {
 	id:                   Str,
 	// Not drawn: the inspector shows them as the document has them (selection_info).
@@ -211,6 +249,12 @@ Node :: struct {
 	layout:               Layout_Mode,
 	align:                Align,
 	justify:              Justify,
+	table:                Table_Part,
+	valign:               Valign, // a table cell's vertical alignment
+	collapse:             bool, // a table or its cell in border-collapse: collapse
+	edge_inset:           [4]f32, // a collapsed box's inset: half its winning borders, top, right, bottom, left
+	bleed:                [4]f32, // a collapsed cell's paint outset: half its own borders, the same sides
+	fixed_layout:         bool, // a table's table-layout: fixed
 	wrap:                 bool,
 	absolute:             bool,
 	marker:               Marker_Shape, // a list item's marker, the first child of its item
@@ -220,20 +264,28 @@ Node :: struct {
 	anchor:               u32, // layout output: a fixed node's containing block, the root or a holds_fixed ancestor
 	holds_fixed:          bool, // a transform, perspective or filter: the containing block of fixed nodes inside
 	clip:                 bool,
+	scroller:             bool, // clips as a scroll container (not overflow: clip): no automatic minimum size
 	fill_kind:            Fill_Kind,
 	stroke_align:         Stroke_Align,
 	stroke_sides:         bool, // stroke_widths differ per side (CSS border-*), always inside
 	stroke_multi:         bool, // stroke_colors or stroke_styles differ per side; implies stroke_sides
 	stroke_style:         Stroke_Style,
+	outline_style:        Stroke_Style,
+	bg_clip:              Bg_Clip,
 	text_align:           Text_Align,
 	fit:                  Image_Fit,
 	align_self:           Align_Self,
 	anchors:              bit_set[Anchor;u8],
 	frozen:               bool, // layout scratch: fill size pinned by a min/max constraint
 	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
+	size_probe:           bool, // a control's size text: its width is what its size attribute gives
+	part:                 bool, // drawn from a control's state, not a document node: no layer, no hit
+	min_content_w:        bool, // a hugging width takes the min-content width, as CSS width: min-content
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items
+	min_h_set:            bool, // likewise minH
 	late_stroke:          bool, // a clipping box whose child reaches into the stroke band paints the stroke after the subtree
 	basis_content:        bool,
+	basis_set:            bool, // a flex-basis on an item that doesn't fill, used instead of its size
 	written_clip:         bool,
 	z_set:                bool, // z is CSS z-index; without it, auto
 	isolate:              bool, // CSS isolation: isolate, a stacking context
@@ -257,8 +309,10 @@ Node :: struct {
 	percent_max_w:        f32,
 	min_h, max_h:         f32,
 	gap:                  f32,
+	row_gap:              f32, // between a wrapping row's lines
 	grow:                 f32, // a fill's weight against its siblings that fill, as CSS flex-grow; 0 is 1
 	basis:                f32,
+	aspect:               f32, // CSS aspect-ratio for a hugging height, width over height; 0 for none
 	shrink:               f32,
 	// A percentage of the parent's content box as a fraction, 0 for none: layout turns it into a
 	// fixed size once it knows the parent's, and hugs until then.
@@ -286,6 +340,9 @@ Node :: struct {
 	stroke_styles:        [4]Stroke_Style, // likewise
 	stroke_width:         f32, // the widest side
 	stroke_widths:        [4]f32, // top, right, bottom, left
+	outline:              Color, // a CSS outline drawn apart from the stroke, when outline_width > 0
+	outline_width:        f32,
+	outline_offset:       f32,
 	radius:               [4]f32, // tl, tr, br, bl
 	radius_y:             [4]f32,
 	opacity:              f32,
@@ -296,11 +353,18 @@ Node :: struct {
 	layer_count:          u32,
 	image:                i32, // image node source or image fill, -1 = none
 	image_pos:            [2]f32, // CSS object-/background-position as fractions of the free space
+	image_px:             [2]f32, // px added to image_pos
 	bg_size:              [2]f32,
 	bg_size_pct:          bit_set[0 ..< 2;u8],
 	bg_repeat:            bit_set[0 ..< 2;u8],
 	bg_sized:             bool,
 	svg:                  i32, // -1 = none
+	// A child of a text sits on its lines as an atomic inline (CSS inline-block, image, svg):
+	// placed by vertical-align, its baseline its last line's when inline_block.
+	inline_align:         Inline_Align,
+	valign_shift:         f32, // px its baseline is raised
+	inline_block:         bool,
+	cut:                  bool, // layout output: an atomic inline an ellipsis or line clamp left out, not drawn
 
 	// Layout output, relative to the frame origin.
 	box:                  Rect,
@@ -308,6 +372,7 @@ Node :: struct {
 	content_w:            f32,
 	min_content:          f32, // min-content width: narrowest the content gets without overflowing
 	content_h:            f32,
+	line_x, line_y:       f32, // an atomic inline's border box from its text's, set by layout_text
 	// Where the node paints: frame units of its layout box to frame units on screen, its
 	// ancestors' transforms included. Hit testing and highlights follow it (paint_box).
 	xform:                Xform,
@@ -326,7 +391,13 @@ Text_Info :: struct {
 	span_count:       u32,
 	font_size:        f32,
 	line_height:      f32, // multiple of font_size
+	line_height_px:   bool, // set in px: spans of another size keep it
 	letter_spacing:   f32,
+	word_spacing:     f32,
+	align_last:       Text_Align_Last,
+	// text-indent: px plus a fraction of the box width, on the first line only.
+	indent_px:        f32,
+	indent_pct:       f32,
 	decoration:       Text_Decoration,
 	font:             u16,
 	features:         u16, // OpenType feature set (feature_intern), 0 for the font's defaults
@@ -348,6 +419,8 @@ Grid_Info :: struct {
 	// grid-column and grid-row as start line, end line and span, 0 for auto.
 	columns, rows: Track_Range,
 	auto_row:      Track,
+	auto_column:   Track,
+	flow_column:   bool,
 	row_gap:       f32,
 	grid_column:   [3]i16,
 	grid_row:      [3]i16,
@@ -438,6 +511,7 @@ Fill_Layer :: struct {
 	image:       i32,
 	fit:         Image_Fit,
 	image_pos:   [2]f32,
+	image_px:    [2]f32,
 	bg_size:     [2]f32,
 	bg_size_pct: bit_set[0 ..< 2;u8],
 	bg_repeat:   bit_set[0 ..< 2;u8],
@@ -460,6 +534,17 @@ Glyph :: struct {
 	span: u16, // index into the node's spans (0 when it has none)
 }
 
+// vertical-align keywords that place a span or an atomic inline by the text's font metrics or
+// the line; None places it by shift.
+Inline_Align :: enum u8 {
+	None,
+	Middle,
+	Text_Top,
+	Text_Bottom,
+	Top, // the line box's top
+	Bottom,
+}
+
 // A run of rich text: a byte range of the node's text with its own font, color and decoration.
 Span :: struct {
 	start, end: u32, // relative to the node's text
@@ -469,6 +554,7 @@ Span :: struct {
 	features:   u16,
 	size:       f32, // font size in px
 	shift:      f32, // baseline raised by vertical-align, px
+	align:      Inline_Align,
 }
 
 // One decoration line, laid out with the text (relative to the node box). h is its thickness; a

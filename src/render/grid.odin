@@ -46,7 +46,7 @@ grid_col_def :: proc(frame: ^Frame, grid_node: ^Node, column, repetitions: int) 
 		remaining -= span
 	}
 
-	return {}
+	return grid_info.auto_column
 }
 
 grid_row_def :: proc(frame: ^Frame, grid_node: ^Node, row: int) -> Track {
@@ -81,7 +81,7 @@ fixed_track :: proc(column_track: Track, available: f32) -> f32 {
 		case .Px:
 			return size.value, true
 		case .Percent:
-			return size.value * available, true
+			return max(size.value * available + size.offset, 0), true
 		}
 
 		return 0, false
@@ -180,6 +180,10 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 	end := int(grid_node.end)
 	explicit_cols := grid_explicit_cols(frame, grid_node, repetitions)
 	explicit_rows := int(grid_info.rows.count)
+
+	if grid_info.flow_column && grid_flow_columns(frame, grid_idx, explicit_cols, explicit_rows) {
+		return
+	}
 
 	column_count := max(explicit_cols, 1)
 	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
@@ -319,6 +323,39 @@ grid_place_items :: proc(frame: ^Frame, grid_idx: int, repetitions: int) {
 	grid_info.grid_rows = u16(max(row_count, explicit_rows))
 }
 
+// Places the items of a grid-auto-flow: column grid down each column, when none is placed by
+// hand; false leaves them to row placement.
+grid_flow_columns :: proc(frame: ^Frame, grid_idx, explicit_cols, explicit_rows: int) -> bool {
+	grid_node := &frame.nodes[grid_idx]
+	end := int(grid_node.end)
+	rows := max(explicit_rows, 1)
+	count := 0
+
+	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if !in_flow(grid_node, child) do continue
+
+		child_grid := grid_of(frame, child)
+		if child_grid.grid_column != {} || child_grid.grid_row != {} do return false
+		count += 1
+	}
+
+	columns := min(max(explicit_cols, (count + rows - 1) / rows, 1), MAX_GRID_TRACKS)
+	index := 0
+	for child_idx := grid_idx + 1; child_idx < end; child_idx = int(frame.nodes[child_idx].end) {
+		child := &frame.nodes[child_idx]
+		if !in_flow(grid_node, child) do continue
+
+		grid_of(frame, child).cell = {u16(min(index / rows, columns - 1)), u16(index % rows), 1, 1}
+		index += 1
+	}
+
+	grid_info := grid_of(frame, grid_node)
+	grid_info.grid_columns = u16(columns)
+	grid_info.grid_rows = u16(rows)
+	return true
+}
+
 // Places the items for a content width, with auto-fit dropping the repetitions no item is in.
 // Returns the repetitions of the auto-repeat track.
 grid_arrange :: proc(frame: ^Frame, grid_idx: int, available: f32, definite: bool) -> int {
@@ -366,8 +403,19 @@ contributions :: proc(
 	min_content_size, max_content_size, minimum: f32,
 ) {
 	if !horizontal {
-		height := preferred_h(item) + margin_y(item)
-		return height, height, height
+		height := preferred_h(item)
+		row_minimum := height
+		switch {
+		case item.h_mode == .Fixed:
+			row_minimum = item.h
+		case item.min_h_set:
+			row_minimum = item.min_h
+		case item.scroller || (item.kind == .Text && item.max_lines > 0):
+			row_minimum = 0
+		}
+
+		margins := margin_y(item)
+		return height + margins, height + margins, clamp_h(item, row_minimum) + margins
 	}
 
 	margins := margin_x(item)
@@ -377,13 +425,66 @@ contributions :: proc(
 		minimum = item.w
 	case item.min_w_set:
 		minimum = item.min_w
-	case item.clip || (item.kind == .Text && item.max_lines > 0):
+	case item.scroller || (item.kind == .Text && item.max_lines > 0):
 		minimum = 0
 	}
 
 	return min_contribution(item) + margins,
 		preferred_w(item) + margins,
 		clamp_w(item, minimum) + margins
+}
+
+// grow_bases shares `extra` between the base sizes of the spanned tracks sized by content, like
+// CSS's "distribute extra space": equally, each up to its growth limit, then what is left to those
+// whose max is sized by content too (or all of them when none is).
+@(private = "file")
+grow_bases :: proc(spanned: []Sizing, extra: f32) {
+	intrinsic :: #force_inline proc(unit: Track_Unit) -> bool {
+		return(
+			unit == .Auto ||
+			unit == .Min_Content ||
+			unit == .Max_Content ||
+			unit == .Fit_Content \
+		)
+	}
+	room :: #force_inline proc(track: Sizing) -> f32 {
+		if track.limit < 0 do return max(f32)
+		return max(track.limit - track.base, 0)
+	}
+
+	extra := extra
+	for _ in 0 ..< len(spanned) {
+		open := 0
+		step := max(f32)
+		for track in spanned {
+			if !intrinsic(track.min.unit) || room(track) <= 0 do continue
+			open += 1
+			step = min(step, room(track))
+		}
+		if open == 0 || extra <= 0.001 do break
+
+		step = min(step, extra / f32(open))
+		for &track in spanned {
+			if intrinsic(track.min.unit) && room(track) > 0 {
+				track.base += step
+				extra -= step
+			}
+		}
+	}
+	if extra <= 0.001 do return
+
+	targets := 0
+	for track in spanned {
+		if intrinsic(track.min.unit) && intrinsic(track.max.unit) do targets += 1
+	}
+	for &track in spanned {
+		if !intrinsic(track.min.unit) do continue
+		if targets == 0 {
+			track.base += extra / f32(len(spanned))
+		} else if intrinsic(track.max.unit) {
+			track.base += extra / f32(targets)
+		}
+	}
 }
 
 // Sizes `count` tracks of grid `grid_idx` on one axis into out. `available` is the content box
@@ -426,7 +527,7 @@ grid_size_tracks :: proc(
 
 		if min_size.unit == .Percent {
 			if definite {
-				min_size = {.Px, min_size.value * available}
+				min_size = {.Px, max(min_size.value * available + min_size.offset, 0), 0}
 			} else {
 				min_size = {}
 			}
@@ -434,7 +535,7 @@ grid_size_tracks :: proc(
 
 		if max_size.unit == .Percent {
 			if definite {
-				max_size = {.Px, max_size.value * available}
+				max_size = {.Px, max(max_size.value * available + max_size.offset, 0), 0}
 			} else {
 				max_size = {}
 			}
@@ -456,7 +557,12 @@ grid_size_tracks :: proc(
 	}
 
 	intrinsic :: #force_inline proc(unit: Track_Unit) -> bool {
-		return unit == .Auto || unit == .Min_Content || unit == .Max_Content
+		return(
+			unit == .Auto ||
+			unit == .Min_Content ||
+			unit == .Max_Content ||
+			unit == .Fit_Content \
+		)
 	}
 
 	// The item's size its auto minimums take: its minimum contribution with a known size,
@@ -505,7 +611,7 @@ grid_size_tracks :: proc(
 		}
 
 		#partial switch track_sizing.max.unit {
-		case .Auto, .Max_Content:
+		case .Auto, .Max_Content, .Fit_Content:
 			track_sizing.limit = max(track_sizing.limit, max_content_size)
 		case .Min_Content:
 			track_sizing.limit = max(track_sizing.limit, min_content_size)
@@ -535,10 +641,8 @@ grid_size_tracks :: proc(
 			intrinsic_mins := 0
 			intrinsic_maxes := 0
 			for track_sizing in spanned {
-				track_limit := track_sizing.limit
-				if track_limit < 0 {
-					track_limit = track_sizing.base
-				}
+				// An unset limit, or one an item left below the base, counts as the base.
+				track_limit := max(track_sizing.limit, track_sizing.base)
 
 				bases += track_sizing.base
 				limits += track_limit
@@ -568,26 +672,27 @@ grid_size_tracks :: proc(
 				continue
 			}
 
+			// Limits grow from where they were before the bases grew, at least the old base;
+			// an unset one from the new base.
+			old_limits := make([]f32, span, context.temp_allocator)
+			for track_sizing, i in spanned {
+				old_limits[i] = track_sizing.limit
+				if old_limits[i] >= 0 do old_limits[i] = max(old_limits[i], track_sizing.base)
+			}
+
 			if base_missing > 0 && intrinsic_mins > 0 {
-				for &track_sizing in spanned {
-					if intrinsic(track_sizing.min.unit) {
-						track_sizing.base += base_missing / f32(intrinsic_mins)
-					}
-				}
+				grow_bases(spanned, base_missing)
 			}
 
 			limit_missing := max_content_size - limits - gaps
 			if limit_missing > 0 && intrinsic_maxes > 0 {
-				for &track_sizing in spanned {
+				for &track_sizing, i in spanned {
 					if !intrinsic(track_sizing.max.unit) {
 						continue
 					}
 
-					track_limit := track_sizing.limit
-					if track_limit < 0 {
-						track_limit = track_sizing.base
-					}
-
+					track_limit := old_limits[i]
+					if track_limit < 0 do track_limit = track_sizing.base
 					track_sizing.limit = track_limit + limit_missing / f32(intrinsic_maxes)
 				}
 			}
@@ -596,6 +701,9 @@ grid_size_tracks :: proc(
 
 	flexible := false
 	for &track_sizing in sizing {
+		if track_sizing.max.unit == .Fit_Content {
+			track_sizing.limit = min(track_sizing.limit, track_sizing.max.value)
+		}
 		track_sizing.limit = max(track_sizing.limit, track_sizing.base)
 		flexible ||= track_sizing.max.unit == .Fr
 	}
@@ -823,6 +931,13 @@ grid_resolve_w :: proc(frame: ^Frame, grid_idx: int, w: f32) {
 			child.w = max(child.percent_w * area_w + child.offset_w, 0)
 			child.w_mode = .Fixed
 		}
+		if child.percent_max_w > 0 {
+			child.max_w = max(child.percent_max_w * area_w + child.offset_max_w, 0)
+		}
+		if child.percent_min_w > 0 {
+			child.min_w = max(child.percent_min_w * area_w + child.offset_min_w, 0)
+			child.min_w_set = true
+		}
 
 		child_w: f32
 		switch {
@@ -884,6 +999,52 @@ grid_place :: proc(frame: ^Frame, grid_idx: int, content_x, content_y, inner_w, 
 
 		place(frame, child_idx, child_x, child_y, child_h)
 		grid_node = &frame.nodes[grid_idx]
+	}
+
+	grid_align_baselines(frame, grid_idx, row_count)
+}
+
+// CSS baseline alignment in a grid: the baseline-aligned items of a row, placed at its start,
+// move down so their first baselines line up with the one furthest below its top.
+@(private = "file")
+grid_align_baselines :: proc(frame: ^Frame, grid_idx, row_count: int) {
+	grid_node := &frame.nodes[grid_idx]
+	end := int(grid_node.end)
+	aligned :: proc(frame: ^Frame, grid_node, child: ^Node, row: int) -> bool {
+		first, span := cell_range(grid_of(frame, child).cell, false)
+		return(
+			in_flow(grid_node, child) &&
+			self_align(grid_node, child) == .Baseline &&
+			first == row &&
+			span == 1 \
+		)
+	}
+
+	for row in 0 ..< row_count {
+		baseline: f32
+		found := false
+		for child_idx := grid_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
+			child := &frame.nodes[child_idx]
+			if aligned(frame, grid_node, child, row) {
+				baseline = max(baseline, child.margin[0] + placed_ascent(frame, child_idx))
+				found = true
+			}
+		}
+		if !found do continue
+
+		for child_idx := grid_idx + 1;
+		    child_idx < end;
+		    child_idx = int(frame.nodes[child_idx].end) {
+			child := &frame.nodes[child_idx]
+			if !aligned(frame, grid_node, child, row) do continue
+
+			shift := baseline - child.margin[0] - placed_ascent(frame, child_idx)
+			for i in child_idx ..< int(child.end) {
+				frame.nodes[i].box.y += shift
+			}
+		}
 	}
 }
 

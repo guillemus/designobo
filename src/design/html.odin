@@ -2048,11 +2048,18 @@ table_start_tag :: proc(parser: ^Parser) {
 	}
 
 	switch tag {
-	case "caption", "colgroup", "col", "tbody", "tfoot", "thead":
+	case "caption", "colgroup", "tbody", "tfoot", "thead":
 		clear_to(parser, "table")
 		add_element(parser)
-		if tag == "col" do pop(parser)
 		if tag == "caption" do append(&parser.active_formatting, &scope_marker)
+
+	case "col":
+		if top(parser).data != "colgroup" {
+			clear_to(parser, "table")
+			add_implied(parser, "colgroup")
+		}
+		add_element(parser)
+		pop(parser)
 
 	case "tr":
 		if pop_until(parser, .Table, "td", "th") do clear_active_formatting(parser)
@@ -2284,6 +2291,8 @@ Written_Element :: struct {
 	tag, parent: string,
 	depth:       int,
 	at:          Source_Span,
+	// implicit marks the tbody a browser adds around rows written directly in a table.
+	implicit:    bool,
 }
 
 @(private = "file")
@@ -2310,16 +2319,46 @@ check_token :: proc(
 			return
 		}
 
+		// A browser closes an implicit tbody when a row group starts, and an implicit colgroup when
+		// anything but a column does. It adds a tbody around rows written directly in a table, and a
+		// colgroup around columns.
+		if n := len(check.open); n > 0 && check.written[check.open[n - 1]].implicit {
+			implicit_tag := check.written[check.open[n - 1]].tag
+			if tag == "thead" ||
+			   tag == "tbody" ||
+			   tag == "tfoot" ||
+			   (implicit_tag == "colgroup" && tag != "col") {
+				resize(&check.open, n - 1)
+			}
+		}
+		if n := len(check.open);
+		   n > 0 &&
+		   (tag == "tr" || tag == "col") &&
+		   check.written[check.open[n - 1]].tag == "table" {
+			group := "tbody" if tag == "tr" else "colgroup"
+			append(
+				&check.written,
+				Written_Element {
+					tag = group,
+					parent = "<table>",
+					depth = n,
+					at = {at, at, at, at},
+					implicit = true,
+				},
+			)
+			append(&check.open, len(check.written) - 1)
+		}
+
 		parent := "the frame"
+		depth := len(check.open)
 		if len(check.open) > 0 {
-			parent_index := check.open[len(check.open) - 1]
-			parent = fmt.aprintf("<%s>", check.written[parent_index].tag)
+			parent = fmt.aprintf("<%s>", check.written[check.open[len(check.open) - 1]].tag)
 		}
 
 		written := Written_Element {
 			tag    = tag,
 			parent = parent,
-			depth  = len(check.open),
+			depth  = depth,
 			at     = {at, end, end, end},
 		}
 		append(&check.written, written)
@@ -2354,6 +2393,19 @@ check_token :: proc(
 				tag,
 			)
 			return
+		}
+		if len(check.open) == 0 {
+			check.problem = fmt.aprintf(
+				"%s: </%s> closes nothing: no <%s> is open",
+				html_where(check.source, at),
+				tag,
+				tag,
+			)
+			return
+		}
+
+		for len(check.open) > 0 && check.written[check.open[len(check.open) - 1]].implicit {
+			resize(&check.open, len(check.open) - 1)
 		}
 		if len(check.open) == 0 {
 			check.problem = fmt.aprintf(
@@ -2404,6 +2456,9 @@ check_token :: proc(
 check_end :: proc(check: ^Html_Check, nodes: []^Html_Node) -> string {
 	if check.problem != "" do return check.problem
 
+	for len(check.open) > 0 && check.written[check.open[len(check.open) - 1]].implicit {
+		resize(&check.open, len(check.open) - 1)
+	}
 	if len(check.open) > 0 {
 		unclosed_index := check.open[len(check.open) - 1]
 		unclosed := check.written[unclosed_index]

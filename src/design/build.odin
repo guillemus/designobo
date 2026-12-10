@@ -184,6 +184,11 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	}
 
 	base.margin = style.margin
+	if base.positioning == .Absolute {
+		for margin, side in style.absolute_margins {
+			if px, ok := margin.?; ok do base.margin.px[side] = px
+		}
+	}
 	base.z = style.z_index
 	base.isolate = style.isolate
 	if parent.layout == .None && !absolute && base.margin != {} {
@@ -209,6 +214,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.perspective_origin = style.perspective_origin
 	if base.perspective == 0 do base.perspective_origin = nil
 	base.backface_hidden = style.backface_hidden
+	base.invisible = style.inherit.invisible
 	if parent.layout == .None && !absolute && len(base.transforms) > 0 {
 		warn(
 			scope,
@@ -223,16 +229,23 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 
 	if base.positioning != .Static {
 		border: Sides
-		if base.positioning == .Absolute do border = parent.border
+		insets := [4]Maybe(f64){style.top, style.right, style.bottom, style.left}
+		if base.positioning == .Absolute {
+			border = parent.border
+			for &inset, side in insets {
+				if absolute, ok := style.absolute_insets[side].?; ok do inset = absolute
+			}
+		}
 
-		base.x = offset(style.left, border[3])
-		base.y = offset(style.top, border[0])
-		base.right = offset(style.right, border[1])
-		base.bottom = offset(style.bottom, border[2])
+		base.x = offset(insets[3], border[3])
+		base.y = offset(insets[0], border[0])
+		base.right = offset(insets[1], border[1])
+		base.bottom = offset(insets[2], border[2])
 	}
 
 	if width, ok := style.width.?; ok {
 		base.w = width.size
+		base.min_content_w = width.min_content
 	}
 	if height, ok := style.height.?; ok {
 		base.h = height.size
@@ -256,6 +269,11 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		base.grid_column = style.grid_column
 		base.grid_row = style.grid_row
 		base.justify_self = style.justify_self
+		if cell_w, ok := grid_cell_width(base^, parent).?; ok {
+			for percent, side in style.percent_margin {
+				if percent != 0 do base.margin.px[side] = round2(cell_w * percent / 100)
+			}
+		}
 	} else if style.grid_column != {} || style.grid_row != {} {
 		warn(
 			scope,
@@ -276,14 +294,22 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	in_flex := !absolute && parent.layout != .None && !in_grid
 	if in_flex {
 		basis, has_basis := style.basis.?
+		// A percentage basis needs its parent's size; without it, CSS takes the content's.
+		if has_basis && basis.mode == .Percent && basis.px == 0 do basis = SIZE_HUG
+
 		switch {
 		case growing && grow > 0:
-			base.basis = grow_basis(main_size^, basis, has_basis)
-			main_size^ = SIZE_FILL
+			main_spec := style.height if parent.layout == .Column else style.width
+			base.basis = grow_basis(main_size^, main_spec, basis, has_basis)
+			// A set size stays as the item's max-content contribution.
+			fill := SIZE_FILL
+			if main_size.mode == .Fixed do fill.px = main_size.px
+			main_size^ = fill
 			if grow != 1 do base.grow = grow
-		case has_basis && basis.mode == .Fixed && basis.px == 0:
 		case has_basis:
-			main_size^ = basis
+			// The basis replaces the size while the line is resolved; the size still bounds
+			// the item's automatic minimum, as in CSS.
+			base.basis = fixed(basis.px) if basis.mode != .Hug else SIZE_HUG
 		}
 
 		if shrink, ok := style.shrink.?; ok && shrink != 1 {
@@ -334,7 +360,7 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		parent.inline && !absolute && parent.layout == .Column && base.w.mode != .Fixed
 	if !align_set && inline_in_column {
 		switch parent.inherit.typo.text_align {
-		case .Left:
+		case .Left, .Justify:
 			base.align_self = Align.Start
 		case .Center:
 			base.align_self = Align.Center
@@ -343,24 +369,51 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		}
 	}
 
+	// The side aspect-ratio sets, which a flex item doesn't shrink below on its main axis.
+	ratio_w, ratio_h: Maybe(f64)
 	if ratio, ok := style.aspect.?; ok {
-		switch {
-		case base.w.mode == .Fixed && base.h.mode != .Fixed:
-			base.h = fixed(round2(base.w.px / ratio))
-		case base.h.mode == .Fixed && base.w.mode != .Fixed:
-			base.w = fixed(round2(base.h.px * ratio))
+		// A flex item stretched on its cross axis takes that size instead of the ratio's.
+		stretched := !absolute && !parent.flow && in_flex && !in_grid
+		if stretched {
+			alignment := base.align_self.? or_else parent.align
+			cross_known := parent.inner_h if parent.layout == .Row else parent.inner_w
+			auto_cross := base.margin.auto[0] || base.margin.auto[2]
+			if parent.layout == .Column do auto_cross = base.margin.auto[1] || base.margin.auto[3]
+			stretched = alignment == .Stretch && cross_known != nil && !auto_cross
+		}
 
-		case:
+		// CSS applies the ratio to the size within its min and max.
+		width, height: Maybe(f64)
+		if base.w.mode == .Fixed do width = clamp_limits(base.w.px, style.min_w, style.max_w)
+		if base.h.mode == .Fixed do height = clamp_limits(base.h.px, style.min_h, style.max_h)
+		if width == nil && height == nil {
 			base.min_w = style.min_w
 			base.max_w = style.max_w
-
-			known_w, known := known_width(base^, parent).?
-			if known && base.h.mode != .Fixed {
-				base.h = fixed(round2(known_w / ratio))
-				break
+			if known_w, known := known_width(base^, parent).?; known {
+				width = clamp_limits(known_w, style.min_w, style.max_w)
+			} else if absolute {
+				width, height = inset_sizes(base^, parent)
+				if width != nil do height = nil
 			}
+		}
 
-			if base.w.mode != .Fixed || base.h.mode != .Fixed {
+		switch {
+		case width != nil && height != nil:
+		case width != nil:
+			if stretched && parent.layout == .Row do break
+			// A grid item stretched on both axes fills its area; normal alignment keeps the ratio.
+			if in_grid && style.align_self == Align.Stretch && base.h.mode == .Hug do break
+			ratio_h = round2(clamp_limits(width.? / ratio, style.min_h, style.max_h))
+			base.h = fixed(ratio_h.?)
+		case height != nil:
+			if stretched && parent.layout == .Column do break
+			ratio_w = round2(clamp_limits(height.? * ratio, style.min_w, style.max_w))
+			base.w = fixed(ratio_w.?)
+
+		case:
+			if base.h.mode == .Hug {
+				base.aspect = ratio
+			} else if base.w.mode != .Fixed || base.h.mode != .Fixed {
 				warn(
 					scope,
 					"aspect-ratio",
@@ -372,7 +425,14 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 		}
 	}
 
-	// min-width: 0 is kept: it turns off a flex item's automatic minimum (its min-content).
+	// A block container lets a child overflow where a flex column would shrink it, which only one
+	// with a set height or that clips can.
+	clips := style.clip[0] || style.clip[1]
+	if in_flex && parent.flow && base.shrink == nil && (base.h.mode != .Hug || clips) {
+		base.shrink = 0
+	}
+
+	// min-width: 0 and min-height: 0 are kept: they turn off a flex item's automatic minimum.
 	base.min_w = style.min_w
 	base.max_w = style.max_w
 	base.min_w_pct = style.min_w_pct
@@ -381,8 +441,8 @@ apply_base :: proc(style: ^Style, base: ^Base, parent: Parent_Context, scope: Sc
 	base.max_w_offset = style.max_w_offset
 	base.min_h = style.min_h
 	base.max_h = style.max_h
-	min_h, has_min_h := style.min_h.?
-	if has_min_h && min_h == 0 do base.min_h = nil
+	if in_flex && parent.layout == .Row && base.min_w == nil do base.min_w = ratio_w
+	if in_flex && parent.layout == .Column && base.min_h == nil do base.min_h = ratio_h
 
 	opacity, has_opacity := style.opacity.?
 	if has_opacity && opacity < 1 {
@@ -482,9 +542,21 @@ apply_paint :: proc(style: ^Style, paint: ^Paint, size: Maybe(Dimensions), scope
 		for layer in fills[1:] do append(&paint.layers, layer)
 	}
 	paint.stroke = style_stroke(style, current, scope)
+	paint.outline = nil
+	stroke, has_stroke := paint.stroke.?
+	outline_in_stroke := has_stroke && stroke.align != .Inside
+	if border_visible(style.outline) && !outline_in_stroke {
+		paint.outline = Outline {
+			color  = style.outline.color.? or_else current,
+			width  = style.outline.width,
+			style  = stroke_style(style.outline.style, "outline-style", scope),
+			offset = style.outline_offset,
+		}
+	}
 	paint.radius, paint.radius_y = style_corners(style, size, scope)
 	paint.shadows = style.shadows
 	paint.text_clip = style.text_clip
+	paint.bg_clip = style.bg_clip
 }
 
 // Background_Layer is what background-size, -position and -repeat give one layer.
@@ -533,15 +605,19 @@ image_fill :: proc(style: ^Style, value: string, layer: Background_Layer, scope:
 		}
 
 		if layer.position != "" {
-			parsed, parsed_ok := parse_position(layer.position)
+			lengths := Lengths {
+				font_size = font_size,
+			}
+			position, offset, parsed_ok := background_position(layer.position, lengths)
 			if parsed_ok {
-				fill.position = parsed
+				fill.position = position
+				fill.offset = offset
 			} else {
 				warn(
 					scope,
 					"background-position",
 					layer.position,
-					"only keywords and percentages are supported for images; the top left corner was used",
+					"use keywords, percentages or lengths, such as right 12px center; the top left corner was used",
 					"",
 				)
 			}
@@ -628,6 +704,17 @@ background_repeat :: proc(value: string, scope: Scope) -> [2]bool {
 
 check_image_url :: proc(src, prop: string, scope: Scope) {
 	lower_src := lower(src)
+	path, _, _ := strings.partition(lower_src, "?")
+	if strings.has_prefix(lower_src, "data:image/svg") || strings.has_suffix(path, ".svg") {
+		warn(
+			scope,
+			prop,
+			src,
+			"svg images are not supported",
+			"write the svg inline, or use a png",
+		)
+		return
+	}
 	for prefix in ([]string{"https://", "http://", "data:image/", "image:", "/"}) {
 		if strings.has_prefix(lower_src, prefix) do return
 	}
@@ -673,16 +760,6 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 	}
 
 	if visible {
-		if border_visible(style.outline) {
-			warn(
-				scope,
-				"outline",
-				"",
-				"a node with a border cannot also have an outline; the outline was dropped",
-				"",
-			)
-		}
-
 		stroke := Stroke {
 			color = colors[first_visible],
 			width = widths,
@@ -707,7 +784,7 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 	}
 
 	// A styled border with no width yet keeps its colour and style for a later style to give it one.
-	if styled && !border_visible(style.outline) {
+	if styled {
 		for side, i in style.border {
 			if border_has_style(side) {
 				styled_stroke := Stroke {
@@ -719,34 +796,27 @@ style_stroke :: proc(style: ^Style, current: Color, scope: Scope) -> Maybe(Strok
 		}
 	}
 
+	// An outline at offset 0 or -width/2 is the stroke, drawn outside or centred; any other is
+	// Paint.outline.
 	if !border_visible(style.outline) do return nil
 
 	outline_width := style.outline.width
-	stroke := Stroke {
-		color = style.outline.color.? or_else current,
-		width = {outline_width, outline_width, outline_width, outline_width},
-		align = .Outside,
-		style = stroke_style(style.outline.style, "outline-style", scope),
-	}
-
+	align: Stroke_Align
 	switch style.outline_offset {
 	case 0:
+		align = .Outside
 	case -outline_width / 2:
-		stroke.align = .Center
-	case -outline_width:
-		stroke.align = .Inside
-
+		align = .Center
 	case:
-		warn(
-			scope,
-			"outline-offset",
-			css_px(style.outline_offset),
-			"outline offsets other than 0, -width/2 and -width are not supported",
-			"",
-		)
+		return nil
 	}
 
-	return stroke
+	return Stroke {
+		color = style.outline.color.? or_else current,
+		width = {outline_width, outline_width, outline_width, outline_width},
+		align = align,
+		style = stroke_style(style.outline.style, "outline-style", scope),
+	}
 }
 
 stroke_style :: proc(style, prop: string, scope: Scope) -> Stroke_Style {
@@ -896,17 +966,13 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	if style_is_grid(style) {
 		box.layout = .Grid
 		apply_grid(style, box)
-	} else if has_align_content && style.wrap && align_content != .Start {
-		warn(
-			scope,
-			"align-content",
-			"",
-			"align-content is not supported on wrapping rows",
-			"use align-items and gap",
-		)
+	} else if has_align_content && style.wrap && box.layout == .Row {
+		// A wrapping row places its lines like a grid its rows; without align-content they stretch.
+		box.grid.align_content = align_content
 	}
 
-	box.wrap = style.wrap && box.layout == .Row
+	// A wrapping column keeps wrap, so its items do not shrink, though it lays them out in one line.
+	box.wrap = style.wrap && box.layout != .Grid
 	if style.wrap && box.layout == .Column {
 		warn(
 			scope,
@@ -918,33 +984,27 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	}
 
 	row_gap, has_row := style.row_gap.?
-	column_gap, has_column := style.column_gap.?
+	column_gap := style.column_gap.? or_else 0
 
 	switch box.layout {
-	case .Grid:
+	case .Grid, .Table:
 
 	case .Row:
 		box.gap = column_gap
-		if box.wrap && has_row && has_column && row_gap != column_gap {
-			warn(
-				scope,
-				"gap",
-				strings.concatenate({css_px(row_gap), " ", css_px(column_gap)}),
-				"wrapped rows use one gap for both directions; the column gap was used",
-				"",
-			)
-		}
-
-		if !has_column && has_row && box.wrap {
-			box.gap = row_gap
-		}
+		if box.wrap && has_row && row_gap != column_gap do box.grid.row_gap = row_gap
 
 	case .None, .Column:
 		box.gap = row_gap
 	}
 
 	box.padding = style.padding
+	if cell_w, ok := grid_cell_width(box.base, parent).?; ok && !out_of_flow(box.positioning) {
+		for percent, side in style.percent_padding {
+			if percent != 0 do box.padding[side] = round2(cell_w * percent / 100)
+		}
+	}
 	box.clip = style_clips(style^)
+	box.clip_only = box.clip && !style.scroll[0] && !style.scroll[1]
 	box.text_style = style.text
 	apply_paint(style, &box.paint, fixed_size(box.base), scope)
 
@@ -952,6 +1012,45 @@ apply_box :: proc(style: ^Style, box: ^Box, parent: Parent_Context, scope: Scope
 	border := inside_stroke(box.paint)
 	for i in 0 ..< 4 {
 		box.padding[i] += border[i]
+	}
+
+	if style.content_box do add_padding_to_sizes(&box.base, box.padding, parent)
+}
+
+// add_padding_to_sizes turns box-sizing: content-box sizes into the border-box ones nodes have, by
+// adding padding (border included) to every set size.
+add_padding_to_sizes :: proc(base: ^Base, padding: Sides, parent: Parent_Context) {
+	extra_x := padding[1] + padding[3]
+	extra_y := padding[0] + padding[2]
+
+	grow :: proc(size: ^Size, extra: f64) {
+		switch size.mode {
+		case .Fixed:
+			size.px = round2(size.px + extra)
+		case .Percent:
+			size.offset = round2(size.offset + extra)
+			if size.px > 0 do size.px = round2(size.px + extra)
+		case .Fill:
+			if size.px > 0 do size.px = round2(size.px + extra)
+		case .Hug:
+		}
+	}
+	grow_limit :: proc(limit: ^Maybe(f64), extra: f64) {
+		if px, ok := limit.?; ok do limit^ = round2(px + extra)
+	}
+
+	grow(&base.w, extra_x)
+	grow(&base.h, extra_y)
+	grow_limit(&base.min_w, extra_x)
+	grow_limit(&base.max_w, extra_x)
+	grow_limit(&base.min_h, extra_y)
+	grow_limit(&base.max_h, extra_y)
+	if base.min_w_pct > 0 do base.min_w_offset = round2(base.min_w_offset + extra_x)
+	if base.max_w_pct > 0 do base.max_w_offset = round2(base.max_w_offset + extra_x)
+
+	if basis, ok := base.basis.?; ok && basis.mode == .Fixed {
+		extra := extra_y if parent.layout == .Column else extra_x
+		base.basis = fixed(round2(basis.px + extra))
 	}
 }
 
@@ -976,9 +1075,20 @@ background_size :: proc(value: string, font_size: f64) -> (size: [2]f64, pct: [2
 	return size, pct, true
 }
 
-grow_basis :: proc(main_size: Size, basis: Size, has_basis: bool) -> Maybe(Size) {
+grow_basis :: proc(
+	main_size: Size,
+	main_spec: Maybe(Size_Spec),
+	basis: Size,
+	has_basis: bool,
+) -> Maybe(Size) {
 	size := main_size
-	if has_basis do size = basis
+	if has_basis {
+		size = basis
+	} else if spec, ok := main_spec.?; ok && size.mode == .Percent {
+		px, known := spec.px.?
+		if !known do return nil
+		return fixed(px)
+	}
 
 	switch size.mode {
 	case .Fixed:
@@ -991,6 +1101,42 @@ grow_basis :: proc(main_size: Size, basis: Size, has_basis: bool) -> Maybe(Size)
 	}
 
 	return nil
+}
+
+// grid_cell_width is the width of a grid item's cells, what its percentages are of, when the grid
+// knows it.
+grid_cell_width :: proc(base: Base, parent: Parent_Context) -> Maybe(f64) {
+	if parent.layout != .Grid do return nil
+
+	cells, ok := parent.grid.?
+	if !ok do return nil
+
+	return cells_width(cells, base.grid_column)
+}
+
+clamp_limits :: proc(px: f64, low, high: Maybe(f64)) -> f64 {
+	return max(min(px, high.? or_else px), low.? or_else 0)
+}
+
+// inset_sizes are an absolute box's width between its left and right insets, or else its height
+// between top and bottom, when its parent's padding box is known.
+inset_sizes :: proc(base: Base, parent: Parent_Context) -> (w, h: Maybe(f64)) {
+	left, has_left := base.x.?
+	right, has_right := base.right.?
+	if outer, ok := parent.outer_w.?; ok && has_left && has_right {
+		inner := outer - (left - parent.border[3]) - (right - parent.border[1])
+		w = max(inner - base.margin.px[1] - base.margin.px[3], 0)
+		return
+	}
+
+	top, has_top := base.y.?
+	bottom, has_bottom := base.bottom.?
+	if outer, ok := parent.outer_h.?; ok && has_top && has_bottom {
+		inner := outer - (top - parent.border[0]) - (bottom - parent.border[2])
+		h = max(inner - base.margin.px[0] - base.margin.px[2], 0)
+	}
+
+	return
 }
 
 style_clips :: proc(style: Style) -> bool {
