@@ -164,9 +164,9 @@ check (cli ls $project | box $tall).h 400 "fit makes it as tall as its content"
 lacks (cli board $page -o $"($out)/fit.png") "empty space" "and board stops flagging it"
 
 let cut = cli new-frame $page "Long list" -w 800 -h 300 -below $tall | field
-"<div style=\"padding: 40px; height: 700px; background: #eef2ff\"><p>Long list</p></div>\n" | cli write $cut
+"<div style=\"padding: 40px; height: 700px; flex-shrink: 0; background: #eef2ff\"><p>Long list</p></div>\n" | cli write $cut
 let crop = cli new-frame $page "Cropped list" -w 800 -h 300 -below $cut -styles 'overflow: hidden' | field
-"<div style=\"padding: 40px; height: 700px; background: #eef2ff\"><p>Cropped list</p></div>\n" | cli write $crop
+"<div style=\"padding: 40px; height: 700px; flex-shrink: 0; background: #eef2ff\"><p>Cropped list</p></div>\n" | cli write $crop
 let said = cli board $page -o $"($out)/cut.png"
 has $said $"cuts off its content 400 px past its bottom: fit ($cut)" "board flags a frame that cuts off its content"
 lacks $said $"fit ($crop)" "but not one written overflow: hidden"
@@ -277,11 +277,11 @@ cli new-view $r5 $check_email -scale 2
 has (cli board $r5 -o $"($out)/r5.png") "show their screens at 1×, 2×" "board flags views shown at different scales"
 
 let shot = cli new-frame $page Shot | field
-let html = $'<div id="($shot)-0" data-name="Shot" style="width: 400px; height: 300px; background-color: #ffffff; mix-blend-mode: multiply"></div>'
+let html = $'<div id="($shot)-0" data-name="Shot" style="width: 400px; height: 300px; background-color: #ffffff; foo-bar: 1"></div>'
 ^sqlite3 $env.DESIGNOBO_DB $"update frames set html = '($html)' where id = ($shot)"
 check (cli-err rename $shot $"($shot)-0" "Renamed shot") "" "rename goes through a warning the frame already had"
 has (cli ls $project) '"Renamed shot"' "and renames it"
-has (cli-all write $shot '<div style="width: 10px; height: 10px; background-color: #fff; mix-blend-mode: multiply"></div>') "blend modes are not supported" "a new box with that warning is still refused"
+has (cli-all write $shot '<div style="width: 10px; height: 10px; background-color: #fff; foo-bar: 1"></div>') "property is not supported" "a new box with that warning is still refused"
 
 if (fails) > 0 {
     print $"(fails) failed"
