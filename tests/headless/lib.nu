@@ -6,7 +6,6 @@ const timed_out = 124
 export def app [] { $env.DESIGNOBO_BIN? | default $"($repo)/build/designobo-fast" }
 export def out [] { $env.HL_OUT }
 export def db [] { $env.HL_DB }
-export def recording [] { ($env.HEADLESS_RECORD? | default "0") == "1" }
 def step-timeout [] { $env.HEADLESS_STEP_TIMEOUT? | default 20 }
 def cli-timeout [] { $env.HEADLESS_CLI_TIMEOUT? | default 10 }
 
@@ -66,13 +65,7 @@ def launch [fonts: string = "offline"] {
     }
     $pids | get 0? | default 0 | save --force $"(out)/app.pid"
 
-    let video = $"(out)/video.mp4"
-    let first = if (recording) and not ($video | path exists) {
-        $"record:($video)"
-    } else {
-        "idle"
-    }
-    let started = do-steps [idle $first]
+    let started = do-steps [idle idle]
     if $started.code != 0 {
         fail "the app didn't start"
         error make {msg: "the app didn't start"}
@@ -155,16 +148,6 @@ def run-cli [args: list<string>]: any -> record {
     let said = $args | str join ' '
     log $"$ designobo ($said | str substring 0..<300)"
     log ($result.said | str substring 0..<2000)
-
-    if (recording) and (alive) {
-        let first = $result.said
-            | lines
-            | get 0?
-            | default ""
-            | str substring 0..<120
-        steps $"note:$ designobo ($said | str substring 0..<120)" | ignore
-        steps $"caption:designobo ($said | str substring 0..<80) → ($first)" wait:900 caption: | ignore
-    }
 
     if $result.code == $timed_out {
         fail $"designobo ($args.0) took over (cli-timeout)s"
@@ -260,20 +243,24 @@ export def repeat [n: int]: string -> string {
     "" | fill --character "\u{1}" --width $n | str replace --all "\u{1}" $text
 }
 
-export def count-px [file: string, test: string, --crop: string, --per: int = 1] {
+# Pixels whose red, green and blue are all between low's and high's, inclusive.
+export def count-px [file: string, low: list<int>, high: list<int>, --crop: string, --per: int = 1] {
     let crop_args = if $crop == null {
         []
     } else {
         [-crop $crop +repage]
     }
-    ^magick $file ...$crop_args -fx $"($test) ? 1 : 0" -format $"%[fx:round\(mean*w*h/($per))]" info: | into int
+    let range = $"sRGB\(($low | str join ','))-sRGB\(($high | str join ','))"
+    ^magick $file ...$crop_args -alpha off -color-threshold $range -format $"%[fx:round\(mean*w*h/($per))]" info: | into int
 }
 
-export def magenta [file: string] { count-px $file 'r>0.98 && g<0.02 && b>0.98' }
+export def magenta [file: string] { count-px $file [250 0 250] [255 5 255] }
 
 export def width [file: string] { ^magick identify -format '%w' $file | into int }
 
 export def differing-px [a: string, b: string, crop: string] {
+    if (open --raw $a) == (open --raw $b) { return "0" }
+
     let compared = ^magick compare -metric AE $"($a)($crop)" $"($b)($crop)" null: | complete
     $compared.stderr | split row " " | get 0
 }
@@ -339,7 +326,6 @@ export def finish [] {
         }
         check-frame-count
 
-        if (recording) { steps record-stop | ignore }
         steps quit | ignore
         gone
     }
@@ -371,29 +357,19 @@ export def finish [] {
     strays
 }
 
-export def run-case [file: string, port: int, dir: string, record: bool] {
+export def run-case [file: string, port: int, dir: string] {
     let name = $file | path parse | get stem
-    let out = if $record {
-        $"($dir)/($name)/video"
-    } else {
-        $"($dir)/($name)"
-    }
+    let out = $"($dir)/($name)"
     let db = $"($repo)/tmp/headless-($dir | path basename)-($name).db"
     rm -rf $out
     mkdir $out $"($dir)/fixtures"
 
-    let recorded = if $record {
-        "1"
-    } else {
-        "0"
-    }
     let vars = {
         HL_CASE: $file
         HL_PORT: ($port | into string)
         HL_ROOT: $dir
         HL_OUT: $out
         HL_DB: $db
-        HEADLESS_RECORD: $recorded
     }
     let script = $"use ($repo)/tests/headless/lib.nu *
 try { source ($file | path expand) } catch {|e| threw $e }
@@ -413,11 +389,7 @@ finish"
         $"FAIL ($name)\n($listed)"
     }
 
-    let result_file = if $record {
-        $"($out)/result"
-    } else {
-        $"($dir)/results/($name)"
-    }
+    let result_file = $"($dir)/results/($name)"
     mkdir ($result_file | path dirname)
     $text | save --force $result_file
     $text

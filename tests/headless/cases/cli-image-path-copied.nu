@@ -39,8 +39,14 @@ for html in $stored.html {
 
 open-project Fuzz
 steps idle:10 $"shot:(out)/x.png"
-for colour in ['r>0.95 && g<0.05 && b<0.05' 'r<0.05 && g>0.95 && b<0.05' 'r<0.05 && g<0.05 && b>0.95' 'r>0.95 && g>0.95 && b<0.05'] {
-    if (count-px $"(out)/x.png" $colour) < 1000 {
-        fail $"an image wasn't drawn after its file was deleted \(($colour))"
+let drawn = [
+    {name: red, low: [243 0 0], high: [255 12 12]}
+    {name: green, low: [0 243 0], high: [12 255 12]}
+    {name: blue, low: [0 0 243], high: [12 12 255]}
+    {name: yellow, low: [243 243 0], high: [255 255 12]}
+]
+for colour in $drawn {
+    if (count-px $"(out)/x.png" $colour.low $colour.high) < 1000 {
+        fail $"the ($colour.name) image wasn't drawn after its file was deleted"
     }
 }

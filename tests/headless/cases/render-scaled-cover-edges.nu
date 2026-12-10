@@ -22,7 +22,7 @@ def light-edge [file: string] {
 
     let box = $dark.0 | into int w h x y
     let edge = $"($box.w + 6)x($box.h + 6)+($box.x - 3)+($box.y - 3)"
-    ^magick $file -crop $region +repage -crop $edge +repage -fx 'max(r,max(g,b))>0.215?1:0' -format '%[fx:round(mean*w*h)]' info:
+    ^magick $file -crop $region +repage -crop $edge +repage -alpha off -color-threshold 'sRGB(0,0,0)-sRGB(54,54,54)' -negate -format '%[fx:round(mean*w*h)]' info:
 }
 
 steps focus-mode:off move:500,880

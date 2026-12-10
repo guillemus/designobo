@@ -14,7 +14,7 @@ let scale = (width $png) // 400
 
 let red = {|w, h, x, y|
     let crop = $"($w * $scale)x($h * $scale)+($x * $scale)+($y * $scale)"
-    count-px $png 'r>0.9 && g<0.1 && b<0.1' --crop $crop --per ($scale * $scale)
+    count-px $png [230 0 0] [255 25 25] --crop $crop --per ($scale * $scale)
 }
 for x in [120 340] {
     let count = do $red 60 40 $x 40

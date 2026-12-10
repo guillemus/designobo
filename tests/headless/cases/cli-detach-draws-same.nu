@@ -10,7 +10,7 @@ def hosts [] {
 
 def shoot [ids: list, dir: string] {
     mkdir $dir
-    $ids | par-each --threads 4 { |id| cli screenshot ($id | into string) -o $"($dir)/($id).png" } | ignore
+    $ids | par-each --threads 8 { |id| cli screenshot ($id | into string) -o $"($dir)/($id).png" } | ignore
 }
 
 let before = hosts
@@ -27,7 +27,9 @@ let left = hosts
 if ($left | is-not-empty) { fail $"frames ($left.id | str join ', ') still place a component" }
 
 shoot $ids $"(out)/after"
-for id in $ids {
-    let differing = differing-px $"(out)/before/($id).png" $"(out)/after/($id).png" ""
-    if $differing != "0" { fail $"frame ($id) draws ($differing) px differently once detached" }
+let compared = $ids | par-each --keep-order {|id|
+    {id: $id, px: (differing-px $"(out)/before/($id).png" $"(out)/after/($id).png" "")}
+}
+for frame in ($compared | where px != "0") {
+    fail $"frame ($frame.id) draws ($frame.px) px differently once detached"
 }

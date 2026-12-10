@@ -1,7 +1,7 @@
 # Arrows paint on the live canvas, not only in CLI screenshots, and show up when an agent adds one.
 use ../lib.nu *
 
-def red [file: string] { count-px $file 'r>0.75 && g<0.45 && b<0.45' }
+def red [file: string] { count-px $file [192 0 0] [255 114 114] }
 
 start
 let page = project Arrows

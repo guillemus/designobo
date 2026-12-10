@@ -10,7 +10,7 @@ def main [...prefixes: string] {
     cd $repo
     let dir = $env.HEADLESS_ROOT? | default "build/test/headless" | path expand
     let port = $env.HEADLESS_PORT? | default 47600 | into int
-    let jobs = $env.HEADLESS_JOBS? | default 8 | into int
+    let jobs = $env.HEADLESS_JOBS? | default (sys cpu | length) | into int
     mkdir $dir tmp
 
     if $env.DESIGNOBO_BIN? == null { ensure-built }
@@ -32,7 +32,7 @@ def main [...prefixes: string] {
     let started = date now
     rm -rf $"($dir)/results"
     let results = $cases | enumerate | par-each --keep-order --threads $jobs {|case|
-        run-case $case.item ($port + $case.index) $dir false
+        run-case $case.item ($port + $case.index) $dir
     }
     let report = $results | str join "\n"
     $report | save --force $"($dir)/results.txt"
@@ -45,19 +45,6 @@ def main [...prefixes: string] {
     let passed_count = ($cases | length) - $failed_count
     let took = (date now) - $started | into int | $in // 1_000_000_000
     print $"($passed_count) passed, ($failed_count) failed in ($took)s"
-
-    let video = $env.HEADLESS_VIDEO? | default "1"
-    if ($failed | is-not-empty) and $video == "1" {
-        $failed | enumerate | par-each --threads $jobs {|case|
-            let file = $"tests/headless/cases/($case.item).nu"
-            run-case $file ($port + 500 + $case.index) $dir true
-        } | ignore
-
-        for name in $failed {
-            let video = $"($dir)/($name)/video/video.mp4"
-            if ($video | path exists) { print $"video ($video)" }
-        }
-    }
 
     if ($failed | is-not-empty) { exit 1 }
 }

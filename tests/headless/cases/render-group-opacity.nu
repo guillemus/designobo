@@ -13,7 +13,8 @@ if $index == null {
 }
 
 def near [file: string, r: int, g: int, b: int] {
-    count-px $file $"abs\(r*255-($r))<10 && abs\(g*255-($g))<10 && abs\(b*255-($b))<10"
+    let rgb = [$r $g $b]
+    count-px $file ($rgb | each { $in - 9 }) ($rgb | each { $in + 9 })
 }
 
 steps focus-mode:off
