@@ -224,8 +224,21 @@ slots_inherited :: proc(root: ^Box, in_: Inherited) -> map[^Box]Inherited {
 	return found
 }
 
+// placed_relative is whether a component's root is positioned where it is placed too: written
+// position: relative, or the containing block of absolute layers, as a frame root is.
+placed_relative :: proc(root: ^Box) -> bool {
+	if root.positioning == .Relative do return true
+
+	for child in root.children {
+		if base_of(child).positioning == .Absolute do return true
+	}
+
+	return false
+}
+
 // place puts an expanded component's root where its instance is.
 place :: proc(root: ^Box, instance: ^Instance) {
+	relative := placed_relative(root)
 	base := &root.base
 	base.id = instance.id
 	base.name = instance.name
@@ -233,6 +246,7 @@ place :: proc(root: ^Box, instance: ^Instance) {
 	base.hidden = instance.hidden
 
 	base.positioning = instance.positioning
+	if base.positioning == .Static && relative do base.positioning = .Relative
 	base.x = instance.x
 	base.y = instance.y
 	base.right = instance.right

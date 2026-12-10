@@ -578,3 +578,37 @@ test_digit_names_get_an_n_tag :: proc(t: ^testing.T) {
 	)
 	testing.expect_value(t, component_key("Nav", context.temp_allocator), "nav")
 }
+
+@(test)
+test_detach_keeps_absolute_layers_in_place :: proc(t: ^testing.T) {
+	test_lib := new_lib()
+	lib_frame(
+		t,
+		test_lib,
+		80,
+		"Stack",
+		nil,
+		`<div data-name="Dot" style="position: absolute; left: 0; top: 0; width: 8px; height: 8px"></div>`,
+	)
+	lib_frame(t, test_lib, 81, "Card", nil, `<div data-name="Body" data-slot="body"></div>`)
+	screen := lib_frame(
+		t,
+		test_lib,
+		82,
+		"Screen",
+		nil,
+		`<Stack data-name="stack"/><Card><div slot="body" data-name="Pin" style="position: absolute; left: 0; top: 0; width: 8px; height: 8px"></div></Card>`,
+	)
+
+	for name in ([?]string{"stack", "Card"}) {
+		instance := base_of(node_named(t, screen, name))
+		detached, err := detach(screen, instance.id, &test_lib.lib)
+		ok_or_fail(t, err)
+		screen = stored_again(t, detached.doc, &test_lib.lib)
+	}
+
+	testing.expect_value(t, len(box_named(t, screen, "stack").children), 1)
+	testing.expect_value(t, box_named(t, screen, "stack").positioning, Positioning.Relative)
+	testing.expect_value(t, len(box_named(t, screen, "Body").children), 1)
+	testing.expect_value(t, box_named(t, screen, "Body").positioning, Positioning.Relative)
+}

@@ -162,8 +162,9 @@ Detacher :: struct {
 // Piece is an instance child: an element, or text written straight in the instance.
 @(private = "file")
 Piece :: struct {
-	html:    string,
-	element: bool,
+	html:     string,
+	element:  bool,
+	absolute: bool,
 }
 
 element_at :: proc(source: string, start: int, lib: ^Library) -> (^Html_Node, string) {
@@ -208,10 +209,15 @@ group_content :: proc(detacher: ^Detacher, el: ^Html_Node) {
 		}
 
 		slot, _ := html_attr(child, "slot")
+		style, _ := html_attr(child, "style")
 		add(
 			detacher,
 			strings.trim_space(slot),
-			Piece{html = src[child.at.start:child.at.end], element = true},
+			Piece {
+				html = src[child.at.start:child.at.end],
+				element = true,
+				absolute = position_of(parse_style_attr(style)[:]) == .Absolute,
+			},
 		)
 		cursor = child.at.end
 	}
@@ -341,7 +347,7 @@ write_element :: proc(detacher: ^Detacher, builder: ^strings.Builder, el: ^Html_
 	slot_name, has_slot := slot.?
 	filled := has_slot && detacher.slot_targets[slot_name] == id
 	filled = filled && len(detacher.groups[slot_name]) > 0
-	if filled do tag = laid_out_as_slot(tag, el)
+	if filled do tag = laid_out_as_slot(tag, el, detacher.groups[slot_name][:])
 
 	content := strings.builder_make()
 	text, sets_text := detacher.texts[id]
@@ -374,22 +380,33 @@ write_element :: proc(detacher: ^Detacher, builder: ^strings.Builder, el: ^Html_
 }
 
 // laid_out_as_slot lays a filled slot box out as instances fill it: what goes in a slot is
-// laid out as in a flex column, never as the box's own text.
+// laid out as in a flex column, never as the box's own text, and is placed against the box.
 @(private = "file")
-laid_out_as_slot :: proc(tag: string, el: ^Html_Node) -> string {
+laid_out_as_slot :: proc(tag: string, el: ^Html_Node, pieces: []Piece) -> string {
 	style, _ := html_attr(el, "style")
 	decls := parse_style_attr(style)
+	flexes := false
 	for decl in decls {
 		if decl.prop != "display" do continue
 
 		display := trim_lower(decl.value)
-		if strings.contains(display, "flex") || strings.contains(display, "grid") do return tag
+		flexes ||= strings.contains(display, "flex") || strings.contains(display, "grid")
 	}
 
-	set_decl(&decls, Decl{"display", "flex"})
-	if !has_decl(decls[:], "flex-direction") {
-		append(&decls, Decl{"flex-direction", "column"})
+	holds_absolute := false
+	for piece in pieces {
+		holds_absolute ||= piece.absolute
 	}
+	positions := holds_absolute && !has_decl(decls[:], "position")
+	if flexes && !positions do return tag
+
+	if !flexes {
+		set_decl(&decls, Decl{"display", "flex"})
+		if !has_decl(decls[:], "flex-direction") {
+			append(&decls, Decl{"flex-direction", "column"})
+		}
+	}
+	if positions do append(&decls, Decl{"position", "relative"})
 
 	return tag_set(tag, "style", escape_attr(style_attr(decls[:])))
 }
@@ -486,6 +503,10 @@ detached_root_tag :: proc(
 	}
 	if !sets_height && !instance.sized_h && !component.doc.hug_h {
 		set_decl(&decls, Decl{"height", css_px(root.h.px)})
+	}
+
+	if !has_decl(decls[:], "position") && placed_relative(root) {
+		append(&decls, Decl{"position", "relative"})
 	}
 
 	if !has_decl(decls[:], "isolation") && placed_isolates(component, lib) {
