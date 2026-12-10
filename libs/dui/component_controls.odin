@@ -881,7 +881,7 @@ slider :: proc(
 
 	if !options.disabled && rect.w > 0 {
 		pointer: Vec2
-		if ui.active == id do pointer = pointer_pos(ui)
+		if ui.active == id do pointer = pointer_local(ui, id)
 		if ui.active == id && ui.pointer.pressed[.Left] {
 			thumb_t := (new_value - lo) / (hi - lo)
 			thumb_rect := slider_thumb(rect, thumb_t, thumb, vertical)

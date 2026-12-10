@@ -135,7 +135,8 @@ push_glyph :: proc(
 		}
 	}
 
-	if em >= VECTOR_MIN_EM {
+	// Turned or scaled text draws from curves: atlas bitmaps would blur.
+	if em >= VECTOR_MIN_EM || batch_rotated(&renderer.batch) {
 		vector, ok, _ := vector_glyph(renderer, face_idx, glyph)
 		if !ok do return
 

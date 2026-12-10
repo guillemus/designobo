@@ -184,6 +184,7 @@ menu_layer_begin :: proc(
 		role  = .Menu,
 	}
 	surface_box(&menu_box, style.panel)
+	if ui.styles.pointer_on_buttons do menu_box.cursor = .Pointer
 	menu_box.focusable = true
 	menu_box.focus = {
 		border = style.panel.border,
@@ -1816,31 +1817,11 @@ SHORTCUT_KEY_GLYPHS := [?][2]string {
 }
 
 // A shortcut as macOS menus show it: modifiers in Control, Option, Shift, Command order, then
-// the key, with glyphs for named keys. Other platforms keep the app's text.
+// the key, with glyphs for named keys. Elsewhere see shortcut_words.
 shortcut_glyphs :: proc(ui: ^UI, shortcut: string) -> string {
-	if ui.host.platform != .Mac do return shortcut
+	if ui.host.platform != .Mac do return shortcut_words(ui, shortcut)
 
-	mods: Mods
-	rest := shortcut
-	loop: for len(rest) > 0 {
-		switch {
-		case strings.has_prefix(rest, "⌘"):
-			mods += {.Cmd}
-			rest = rest[len("⌘"):]
-		case strings.has_prefix(rest, "⇧"):
-			mods += {.Shift}
-			rest = rest[len("⇧"):]
-		case strings.has_prefix(rest, "⌥"):
-			mods += {.Alt}
-			rest = rest[len("⌥"):]
-		case strings.has_prefix(rest, "⌃"):
-			mods += {.Ctrl}
-			rest = rest[len("⌃"):]
-		case:
-			break loop
-		}
-	}
-
+	mods, rest := glyph_mods(shortcut)
 	if rest == "" do return shortcut
 
 	key := rest
@@ -1859,6 +1840,89 @@ shortcut_glyphs :: proc(ui: ^UI, shortcut: string) -> string {
 	return strings.to_string(builder)
 }
 
+// A shortcut written with macOS glyphs as Windows and Linux menus show it: Ctrl, Alt, Shift, then
+// the key's name, with ⌘ read as Ctrl as parse_shortcut matches it. Other text stays as written.
+@(private)
+shortcut_words :: proc(ui: ^UI, shortcut: string) -> string {
+	mods, rest := glyph_mods(shortcut)
+	if rest == "" do return shortcut
+
+	key := rest
+	lower := strings.to_lower(rest, ui.temp)
+	for pair in SHORTCUT_KEY_WORDS {
+		if lower == pair[0] do key = pair[1]
+	}
+	if mods == {} && key == rest do return shortcut
+	if len(key) == 1 do key = strings.to_upper(key, ui.temp)
+
+	builder := strings.builder_make(ui.temp)
+	if mods & {.Ctrl, .Cmd} != {} do strings.write_string(&builder, "Ctrl+")
+	if .Alt in mods do strings.write_string(&builder, "Alt+")
+	if .Shift in mods do strings.write_string(&builder, "Shift+")
+	strings.write_string(&builder, key)
+	return strings.to_string(builder)
+}
+
+// Key glyphs and the names parse_shortcut reads (Delete is Backspace there, as on a Mac), by the
+// words Windows and Linux menus show.
+@(private)
+SHORTCUT_KEY_WORDS := [?][2]string {
+	{"⏎", "Enter"},
+	{"return", "Enter"},
+	{"enter", "Enter"},
+	{"⌫", "Backspace"},
+	{"delete", "Backspace"},
+	{"backspace", "Backspace"},
+	{"⌦", "Delete"},
+	{"forwarddelete", "Delete"},
+	{"←", "Left"},
+	{"left", "Left"},
+	{"→", "Right"},
+	{"right", "Right"},
+	{"↑", "Up"},
+	{"up", "Up"},
+	{"↓", "Down"},
+	{"down", "Down"},
+	{"⎋", "Esc"},
+	{"esc", "Esc"},
+	{"escape", "Esc"},
+	{"⇥", "Tab"},
+	{"tab", "Tab"},
+	{"↖", "Home"},
+	{"home", "Home"},
+	{"↘", "End"},
+	{"end", "End"},
+	{"⇞", "Page Up"},
+	{"pageup", "Page Up"},
+	{"⇟", "Page Down"},
+	{"pagedown", "Page Down"},
+	{"space", "Space"},
+}
+
+@(private)
+glyph_mods :: proc(shortcut: string) -> (mods: Mods, rest: string) {
+	rest = shortcut
+	for len(rest) > 0 {
+		switch {
+		case strings.has_prefix(rest, "⌘"):
+			mods += {.Cmd}
+			rest = rest[len("⌘"):]
+		case strings.has_prefix(rest, "⇧"):
+			mods += {.Shift}
+			rest = rest[len("⇧"):]
+		case strings.has_prefix(rest, "⌥"):
+			mods += {.Alt}
+			rest = rest[len("⌥"):]
+		case strings.has_prefix(rest, "⌃"):
+			mods += {.Ctrl}
+			rest = rest[len("⌃"):]
+		case:
+			return
+		}
+	}
+	return
+}
+
 // A key press with a modifier or a function key that no widget took yet.
 @(private)
 menu_shortcut_pending :: proc(ui: ^UI) -> bool {
@@ -1875,11 +1939,11 @@ menu_shortcut_pending :: proc(ui: ^UI) -> bool {
 	return false
 }
 
-// Consumes a pending key press matching shortcut ("⌘N", "⇧⌘Z", "Ctrl+S", "F5"). While a text
-// field has focus its editing keys stay with it, as the Edit menu sends them to it.
+// Consumes a pending key press matching shortcut ("⌘N", "⇧⌘Z", "Ctrl+S", "F5"); ⌘ is Ctrl on
+// Windows and Linux. While a text field has focus its editing keys stay with it, as the Edit menu sends them to it.
 @(private)
 menu_shortcut_pressed :: proc(ui: ^UI, shortcut: string) -> bool {
-	mods, key, ok := parse_shortcut(shortcut)
+	mods, key, ok := parse_shortcut(shortcut, primary_mod(ui))
 	if !ok do return false
 
 	if mods - {.Shift} == {} && key not_in (bit_set[Key]{.F2, .F6, .F10}) {
@@ -1897,13 +1961,13 @@ menu_shortcut_pressed :: proc(ui: ^UI, shortcut: string) -> bool {
 }
 
 @(private)
-parse_shortcut :: proc(shortcut: string) -> (mods: Mods, key: Key, ok: bool) {
+parse_shortcut :: proc(shortcut: string, primary := Mod.Cmd) -> (mods: Mods, key: Key, ok: bool) {
 	rest := shortcut
 	loop: for len(rest) > 0 {
 		lower := strings.to_lower(rest, context.temp_allocator)
 		switch {
 		case strings.has_prefix(rest, "⌘"):
-			mods += {.Cmd}
+			mods += {primary}
 			rest = rest[len("⌘"):]
 		case strings.has_prefix(rest, "⇧"):
 			mods += {.Shift}

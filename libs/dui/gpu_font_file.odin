@@ -1,4 +1,5 @@
 #+build !js
+#+build !windows
 #+private
 package dui
 

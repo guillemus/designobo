@@ -32,6 +32,9 @@ Config :: struct {
 	vibrancy:         bool,
 	// macOS: the app draws its own title bar; see Window.custom_titlebar.
 	custom_titlebar:  bool,
+	// macOS: draw menus like elsewhere instead of NSMenu, which reports a pick only after it
+	// has blinked and faded out.
+	drawn_menus:      bool,
 	// Open filling the screen's usable area, unless restore has a saved frame.
 	maximize:         bool,
 	// Frames per second instead of the display's refresh rate (Window.hz); --dui-hz=N in test
@@ -120,7 +123,7 @@ run_plain_tramp :: proc(ui: ^UI, data: rawptr) {
 }
 
 run_raw :: proc(config: Config, app: App_Proc, data: rawptr = nil) -> int {
-	when DUI_TEST && (ODIN_OS == .Darwin || ODIN_OS == .Linux) {
+	when DUI_TEST {
 		if serve.on {
 			// The code goes to the batch, so an app that exits with it doesn't end the batch.
 			serve.code = run_host(config, app, data)
@@ -195,19 +198,25 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 
 		timeout = extra_timeout(host, timeout)
 		got_event: bool
-		when DUI_TEST {
-			if skip := script_skip_ms(host, timeout); skip > 0 {
-				got_event = sdl.PollEvent(&event)
-				if !got_event do script_skip(host, skip)
-			} else {
-				wait_start := sdl.GetTicksNS()
-				got_event = sdl.WaitEventTimeout(&event, timeout)
-				waited = sdl.GetTicksNS() - wait_start
-				// Waking late is load too.
-				if timeout >= 0 do waited = min(waited, u64(timeout) * NS_PER_MS)
-			}
+		if host.holding_up {
+			event = host.held_up
+			host.holding_up = false
+			got_event = true
 		} else {
-			got_event = sdl.WaitEventTimeout(&event, timeout)
+			when DUI_TEST {
+				if skip := script_skip_ms(host, timeout); skip > 0 {
+					got_event = sdl.PollEvent(&event)
+					if !got_event do script_skip(host, skip)
+				} else {
+					wait_start := sdl.GetTicksNS()
+					got_event = sdl.WaitEventTimeout(&event, timeout)
+					waited = sdl.GetTicksNS() - wait_start
+					// Waking late is load too.
+					if timeout >= 0 do waited = min(waited, u64(timeout) * NS_PER_MS)
+				}
+			} else {
+				got_event = sdl.WaitEventTimeout(&event, timeout)
+			}
 		}
 		when DUI_TRACE do trace_work_start(host)
 		only_moves := got_event
@@ -215,6 +224,11 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 			only_moves = event.type == .MOUSE_MOTION
 			dispatch(host, &event)
 			for sdl.PollEvent(&event) {
+				if splits_click(host, &event) {
+					host.held_up = event
+					host.holding_up = true
+					break
+				}
 				only_moves &&= event.type == .MOUSE_MOTION
 				dispatch(host, &event)
 			}

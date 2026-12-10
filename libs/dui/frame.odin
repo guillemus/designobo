@@ -242,6 +242,7 @@ frame_end :: proc(ui: ^UI) -> ^Output {
 		ui.dirty = true
 	}
 	ui.prev_hits, ui.hits = ui.hits, ui.prev_hits
+	ui.prev_frames, ui.frames = ui.frames, ui.prev_frames
 
 	clear(&ui.prev_order)
 	for entry in ui.focus_order {
@@ -614,6 +615,8 @@ pick_cursor :: proc(ui: ^UI) -> Cursor {
 		previous := prev_get(ui, id)
 		if .Disabled in previous.flags do return .Default
 		if previous.cursor != .Default do return previous.cursor
+		// A popup floats free of what it was declared in, so it takes no cursor from there.
+		if .Layer in previous.flags do break
 	}
 	return ui.cursor
 }

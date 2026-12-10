@@ -250,19 +250,31 @@ FT_COLR_Paint :: struct {
 	},
 }
 
-#assert(
-	offset_of(FT_Face_Rec, glyph) == 152 &&
-	offset_of(FT_Glyph_Slot, format) == 144 &&
-	offset_of(FT_Glyph_Slot, outline) == 200,
-)
-#assert(
-	size_of(FT_Palette_Data) == 40 &&
-	size_of(FT_Outline) == 40 &&
-	size_of(FT_Bitmap) == 40 &&
-	size_of(FT_Raster_Params) == 96 &&
-	size_of(FT_Outline_Funcs) == 48 &&
-	size_of(FT_COLR_Paint) == 88 &&
-	size_of(FT_Color_Line) == 32 &&
-	size_of(FT_Color_Stop) == 16 &&
-	size_of(FT_Opaque_Paint) == 16,
-)
+#assert(size_of(FT_Palette_Data) == 40 && size_of(FT_Outline) == 40 && size_of(FT_Bitmap) == 40)
+#assert(size_of(FT_Color_Line) == 32 && size_of(FT_Opaque_Paint) == 16)
+// FreeType's longs (positions, fixed point) are 32-bit on Windows and 64-bit elsewhere.
+when ODIN_OS == .Windows {
+	#assert(
+		offset_of(FT_Face_Rec, glyph) == 120 &&
+		offset_of(FT_Glyph_Slot, format) == 96 &&
+		offset_of(FT_Glyph_Slot, outline) == 152,
+	)
+	#assert(
+		size_of(FT_Raster_Params) == 80 &&
+		size_of(FT_Outline_Funcs) == 40 &&
+		size_of(FT_COLR_Paint) == 64 &&
+		size_of(FT_Color_Stop) == 8,
+	)
+} else {
+	#assert(
+		offset_of(FT_Face_Rec, glyph) == 152 &&
+		offset_of(FT_Glyph_Slot, format) == 144 &&
+		offset_of(FT_Glyph_Slot, outline) == 200,
+	)
+	#assert(
+		size_of(FT_Raster_Params) == 96 &&
+		size_of(FT_Outline_Funcs) == 48 &&
+		size_of(FT_COLR_Paint) == 88 &&
+		size_of(FT_Color_Stop) == 16,
+	)
+}

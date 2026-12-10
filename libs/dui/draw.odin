@@ -14,6 +14,10 @@ Command_Kind :: enum u8 {
 	Image,
 	Svg,
 	Gpu, // a region drawn by the app's own GPU work (region_gpu)
+	// What follows up to the matching Transform_End draws through `mat` (Box.transform), from
+	// the coordinates before it to those after. rect is what it covers before.
+	Transform_Begin,
+	Transform_End,
 }
 
 Command :: struct {
@@ -38,6 +42,7 @@ Command :: struct {
 	callback:     rawptr,
 	id:           Id,
 	rtl:          bool,
+	mat:          Mat3,
 }
 
 @(private)
@@ -339,10 +344,39 @@ draw_selection :: proc(
 	}
 }
 
+// The clip inside a transformed box until a box in it clips: the transform's frame starts unclipped,
+// and the renderer keeps the clip from outside it.
+@(private)
+UNCLIPPED :: Rect{-1e7, -1e7, 2e7, 2e7}
+
 @(private)
 paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	node := &ui.nodes[node_idx]
 	rect := node_rect(node)
+	clip := clip
+
+	saved_world, saved_frame := ui.paint_world, ui.paint_frame
+	transformed := false
+	// The web host draws no transforms yet, so input there mustn't follow them either.
+	if ODIN_OS != .JS && transform_set(node.box.transform) {
+		local, back := transform_matrix(node.box.transform, rect)
+		world := mat3_mul(ui.paint_world, local)
+		inverse, ok := mat3_inverse(world)
+		if back || !ok do return
+
+		append(
+			&ui.frames,
+			Hit_Frame{inverse = inverse, clip = screen_clip(ui, clip), world = world},
+		)
+		ui.paint_frame = i32(len(ui.frames) - 1)
+		ui.paint_world = world
+		append(
+			&ui.commands,
+			Command{kind = .Transform_Begin, mat = local, rect = paint_bounds(ui, node_idx)},
+		)
+		clip = UNCLIPPED
+		transformed = true
+	}
 	node.clip_rect = clip
 
 	saved_alpha := ui.paint_alpha
@@ -363,7 +397,13 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		hit_rect := rect_intersect(rect, clip)
 		append(
 			&ui.hits,
-			Hit{id = node.id, rect = hit_rect, flags = node.flags, radius = node.box.radius},
+			Hit {
+				id = node.id,
+				rect = hit_rect,
+				flags = node.flags,
+				radius = node.box.radius,
+				frame = ui.paint_frame,
+			},
 		)
 	}
 
@@ -382,6 +422,7 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		scroll_offset = ui.paint_scroll,
 		scroller      = ui.paint_scroller,
 		parent_width  = parent_width,
+		frame         = ui.paint_frame,
 	}
 	if .Culled in node.flags {
 		remember_culled_run(ui, node, rect, clip, parent_width)
@@ -548,6 +589,10 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	if grouped {
 		append(&ui.commands, Command{kind = .Group_End})
 	}
+	if transformed {
+		append(&ui.commands, Command{kind = .Transform_End})
+		ui.paint_world, ui.paint_frame = saved_world, saved_frame
+	}
 	if is_drag_source {
 		ui.drag_command_end = len(ui.commands)
 		if ui.drag.hide {
@@ -563,6 +608,54 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		}
 	}
 	ui.paint_alpha = saved_alpha
+}
+
+// clip, in the current transform's frame, as upright bounds on screen within the frames around it.
+@(private)
+screen_clip :: proc(ui: ^UI, clip: Rect) -> Rect {
+	if ui.paint_frame == 0 do return clip
+
+	outer := ui.frames[ui.paint_frame].clip
+	if clip == UNCLIPPED do return outer
+
+	bounds, ok := mat3_bounds(ui.paint_world, clip)
+	if !ok do return outer
+
+	return rect_intersect(outer, bounds)
+}
+
+// What a box and the boxes in it may paint over, before its own transform: shadows, focus rings
+// and transformed children included.
+@(private)
+paint_bounds :: proc(ui: ^UI, node_idx: i32) -> Rect {
+	node := &ui.nodes[node_idx]
+	bounds := node_rect(node)
+	if shadow := node.box.shadow; shadow.color.a > 0 {
+		reach := shadow.blur + max(shadow.spread, 0)
+		cast_by := Rect {
+			bounds.x + shadow.offset.x - reach,
+			bounds.y + shadow.offset.y - reach,
+			bounds.w + reach * 2,
+			bounds.h + reach * 2,
+		}
+		bounds = rect_union(bounds, cast_by)
+	}
+	ring := ui.styles.focus_ring.offset + ui.styles.focus_ring.width
+	bounds = {bounds.x - ring, bounds.y - ring, bounds.w + ring * 2, bounds.h + ring * 2}
+	if .Clip in node.flags do return bounds
+
+	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
+		child := &ui.nodes[child_idx]
+		if .Layer in child.flags do continue
+
+		inside := paint_bounds(ui, child_idx)
+		if transform_set(child.box.transform) {
+			local, _ := transform_matrix(child.box.transform, node_rect(child))
+			if moved, ok := mat3_bounds(local, inside); ok do inside = moved
+		}
+		bounds = rect_union(bounds, inside)
+	}
+	return bounds
 }
 
 @(private)
@@ -590,7 +683,6 @@ layer_parent :: proc(ui: ^UI, node_idx: i32) -> Id {
 @(private)
 remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent_width: f32) {
 	run := ui.cull_items[node.cull_first:][:node.cull_count]
-	predicted_top := run[0].rect.y
 	parent_resized := abs(parent_width - node.cull_width) > 0.5
 	if parent_resized {
 		for item in run {
@@ -599,7 +691,7 @@ remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent
 		return
 	}
 
-	run_moved := abs(rect.y - predicted_top) > 0.5
+	run_moved := abs(rect.y - run[0].rect.y) > 0.5 || abs(rect.x - run[0].rect.x) > 0.5
 	if !run_moved do return
 
 	gap: f32 = 0
@@ -632,6 +724,10 @@ paint_all :: proc(ui: ^UI) {
 	slice.zero(ui.current[:])
 
 	ui.paint_alpha = 1
+	clear(&ui.frames)
+	append(&ui.frames, Hit_Frame{inverse = MAT3_IDENTITY, clip = UNCLIPPED, world = MAT3_IDENTITY})
+	ui.paint_frame = 0
+	ui.paint_world = MAT3_IDENTITY
 	ui.paint_scroller = 0
 	ui.paint_scroll = {}
 	if len(ui.remembered) > REMEMBERED_LIMIT {
@@ -765,6 +861,11 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 		hash = mix(hash, hash_string(command.image))
 		hash = mix(hash, u64(uintptr(command.user)))
 		hash = mix(hash, u64(uintptr(command.callback)) ~ u64(command.id))
+		if command.kind == .Transform_Begin {
+			for value in command.mat {
+				hash = mix(hash, u64(transmute(u32)value))
+			}
+		}
 	}
 	return hash
 }

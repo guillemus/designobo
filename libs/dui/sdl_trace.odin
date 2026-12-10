@@ -5,7 +5,6 @@ package dui
 import "core:fmt"
 import "core:os"
 import "core:slice"
-import "core:sys/posix"
 import sdl "libs/sdl3"
 
 FRAME_BUDGET_MS :: 8.33
@@ -198,11 +197,4 @@ trace_close :: proc(host: ^Sdl_Host) {
 percentile :: proc(sorted: []f64, pct: int) -> f64 {
 	sample_idx := min(len(sorted) - 1, len(sorted) * pct / 100)
 	return sorted[sample_idx]
-}
-
-@(private)
-thread_cpu_ns :: proc() -> i64 {
-	spec: posix.timespec
-	posix.clock_gettime(.THREAD_CPUTIME_ID, &spec)
-	return i64(spec.tv_sec) * 1_000_000_000 + i64(spec.tv_nsec)
 }

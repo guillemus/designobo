@@ -418,7 +418,7 @@ a11y_walk :: proc(
 			info   = node.a11y,
 			id     = node.id,
 			parent = parent,
-			rect   = rect_intersect(node_rect(node), node.clip_rect),
+			rect   = screen_rect(ui, node_idx, rect_intersect(node_rect(node), node.clip_rect)),
 		}
 		a11y_node.role = role
 		a11y_node.clickable = node.flags & {.Clickable, .Selectable, .Drag_Only} == {.Clickable}

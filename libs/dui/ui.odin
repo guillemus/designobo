@@ -194,6 +194,7 @@ Prev :: struct {
 	scroll_offset: Vec2,
 	scroller:      Id,
 	parent_width:  f32,
+	frame:         i32,
 }
 
 Remembered :: struct {
@@ -223,6 +224,17 @@ Hit :: struct {
 	rect:   Rect,
 	flags:  Node_Flags,
 	radius: f32,
+	// Its Hit_Frame: rect is in that frame's coordinates. 0 is the window's.
+	frame:  i32,
+}
+
+// The coordinates of a transformed box (Box.transform) and what is in it.
+Hit_Frame :: struct {
+	// From the window to the frame, and back.
+	inverse: Mat3,
+	world:   Mat3,
+	// The clips from outside the frame, as upright bounds in the window.
+	clip:    Rect,
 }
 
 Pointer :: struct {
@@ -417,6 +429,10 @@ UI :: struct {
 	prev_last_at:           i32,
 	hits:                   [dynamic]Hit,
 	prev_hits:              [dynamic]Hit,
+	frames:                 [dynamic]Hit_Frame,
+	prev_frames:            [dynamic]Hit_Frame,
+	paint_frame:            i32,
+	paint_world:            Mat3,
 	states:                 map[Id]State_Entry,
 	shapes:                 map[u64]^Shape_Entry,
 	pointer:                Pointer,
@@ -550,6 +566,7 @@ UI :: struct {
 	native_pick:            [2]Id,
 	culled:                 map[Id]bool,
 	uncull:                 map[Id]bool,
+	recull:                 bool,
 	cull_items:             [dynamic]Cull_Item,
 	grid_runs:              [dynamic]Grid_Run,
 	remembered:             map[Id]Remembered,
@@ -634,6 +651,8 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.prev_index = make(map[Id]i32, 1024, allocator)
 	ui.hits = make([dynamic]Hit, 0, 256, allocator)
 	ui.prev_hits = make([dynamic]Hit, 0, 256, allocator)
+	ui.frames = make([dynamic]Hit_Frame, 0, 8, allocator)
+	ui.prev_frames = make([dynamic]Hit_Frame, 0, 8, allocator)
 	ui.states = make(map[Id]State_Entry, 64, allocator)
 	ui.shapes = make(map[u64]^Shape_Entry, 256, allocator)
 	ui.pending = make([dynamic]Event, 0, 32, allocator)
@@ -694,6 +713,8 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.prev_index)
 	delete(ui.hits)
 	delete(ui.prev_hits)
+	delete(ui.frames)
+	delete(ui.prev_frames)
 	delete(ui.states)
 	delete(ui.shapes)
 	delete(ui.pending)

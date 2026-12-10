@@ -18,6 +18,9 @@ Sdl_Host :: struct {
 	start:         u64,
 	more_frames:   bool,
 	check_skip:    bool,
+	// A button release held for the next frame (splits_click).
+	held_up:       sdl.Event,
+	holding_up:    bool,
 	rendered_at:   u64,
 	script:        Script,
 	frames:        int,
@@ -78,6 +81,13 @@ wake_tramp :: proc(user: rawptr) {
 
 host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	config := config
+	// dui draws the text being composed in the field. Without this, SDL on X11 asks the input
+	// method to draw it in a window of its own, and ibus without a panel draws nothing; on Windows
+	// SDL sends no composition at all and the IME draws it in its own window. The candidate list
+	// stays the input method's.
+	when ODIN_OS == .Linux || ODIN_OS == .Windows {
+		_ = sdl.SetHint(sdl.HINT_IME_IMPLEMENTED_UI, "composition")
+	}
 	if !sdl.Init({.VIDEO}) {
 		fmt.eprintln("SDL_Init:", sdl.GetError())
 		return false
@@ -102,7 +112,8 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 			size = host.script.size
 		}
 	}
-	size = saved_open(host, config, size)
+	units := display_units()
+	size = saved_open(host, config, to_units(size, units))
 	maximize := config.maximize && !host.ui.saved.has_frame
 	when DUI_TEST {
 		if host.script.size != {} do maximize = false
@@ -124,19 +135,29 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		fmt.eprintln("SDL_CreateWindow:", sdl.GetError())
 		return false
 	}
-	if config.min_size != {} do _ = sdl.SetWindowMinimumSize(host.window, config.min_size.x, config.min_size.y)
+	if config.min_size != {} {
+		min_size := to_units(config.min_size, window_units(host.window))
+		_ = sdl.SetWindowMinimumSize(host.window, min_size.x, min_size.y)
+	}
 	saved_place(host)
+	when ODIN_OS == .Windows {
+		fit := !maximize && !host.ui.saved.has_frame
+		when DUI_TEST {
+			if host.script.active do fit = false
+		}
+		if fit do window_fit_screen(host.window)
+	}
 	host.config = config
 
 	dui_host := Host {
 		user                = host,
-		platform            = .Mac,
+		platform            = NATIVE_PLATFORM,
 		shape               = shape_tramp,
 		file_panel          = file_panel_show,
 		image               = image_tramp,
 		wake                = wake_tramp,
 		substitutions_panel = substitutions_panel_tramp,
-		native_menus        = ODIN_OS == .Darwin && !host.script.active,
+		native_menus        = ODIN_OS == .Darwin && !config.drawn_menus && !host.script.active,
 	}
 	window_clipboard(&dui_host)
 	ui_init(&host.ui, dui_host)
@@ -233,8 +254,8 @@ load_fonts :: proc(renderer: ^Renderer, config: Config) -> Font_Set {
 	for fallback in fallbacks {
 		add_fallback(renderer, fallback)
 	}
-	if config.fallbacks == nil && os.exists(string(DEFAULT_EMOJI_FONT)) {
-		add_fallback(renderer, DEFAULT_EMOJI_FONT)
+	if config.fallbacks == nil && os.exists(string(default_emoji_font)) {
+		add_fallback(renderer, default_emoji_font)
 	}
 
 	return {
@@ -248,6 +269,14 @@ load_fonts :: proc(renderer: ^Renderer, config: Config) -> Font_Set {
 }
 
 MEDIUM_WEIGHT :: 500
+
+when ODIN_OS == .Darwin {
+	NATIVE_PLATFORM :: Platform.Mac
+} else when ODIN_OS == .Windows {
+	NATIVE_PLATFORM :: Platform.Windows
+} else {
+	NATIVE_PLATFORM :: Platform.Linux
+}
 
 when ODIN_OS == .Darwin {
 	default_fonts := [?]cstring {
@@ -264,7 +293,24 @@ when ODIN_OS == .Darwin {
 		"/System/Library/Fonts/SFHebrew.ttf",
 		"/System/Library/Fonts/Apple Symbols.ttf",
 	}
-	DEFAULT_EMOJI_FONT :: cstring("/System/Library/Fonts/Apple Color Emoji.ttc")
+	default_emoji_font: cstring = "/System/Library/Fonts/Apple Color Emoji.ttc"
+} else when ODIN_OS == .Windows {
+	// Names in the Fonts folder, which sdl_fonts_windows.odin puts in front at startup. Segoe UI
+	// covers Arabic, Hebrew and other scripts Segoe UI Variable lacks; Yu Gothic draws Han as
+	// Japanese, as Hiragino does on macOS.
+	default_fonts := [?]cstring{"SegUIVar.ttf", "segoeui.ttf"}
+	default_mono_fonts := [?]cstring{"CascadiaMono.ttf", "consola.ttf"}
+	default_fallbacks := [?]cstring {
+		"segoeui.ttf",
+		"YuGothR.ttc",
+		"msyh.ttc",
+		"malgun.ttf",
+		"Nirmala.ttc",
+		"LeelawUI.ttf",
+		"ebrima.ttf",
+		"seguisym.ttf",
+	}
+	default_emoji_font: cstring = "seguiemj.ttf"
 } else {
 	// Debian's paths; the Linux test image (tests/linux) installs these.
 	default_fonts := [?]cstring {
@@ -281,7 +327,7 @@ when ODIN_OS == .Darwin {
 		"/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
 		"/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
 	}
-	DEFAULT_EMOJI_FONT :: cstring("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
+	default_emoji_font: cstring = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
 }
 
 @(private)
@@ -302,6 +348,8 @@ host_close :: proc(host: ^Sdl_Host) {
 	window_close_gpu(host)
 	when DUI_TEST do script_free(&host.script)
 	sdl.Quit()
+	// SDL_Quit drops the event watch that counts clipboard changes.
+	when ODIN_OS != .Darwin && ODIN_OS != .Windows do clip_watching = false
 }
 
 @(private)
@@ -326,9 +374,8 @@ extra_open :: proc(host: ^Sdl_Host) -> ^Sdl_Host {
 	w, h: i32
 	_ = sdl.GetWindowSize(from.window, &w, &h)
 	flags: sdl.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY}
-	if .HIDDEN in sdl.GetWindowFlags(host.window) {
-		flags += {.HIDDEN}
-	}
+	// Shown once attached, as the first window is: AccessKit on Windows needs it hidden till then.
+	shown := .HIDDEN not_in sdl.GetWindowFlags(host.window)
 
 	extra := new(Sdl_Host)
 	extra^ = {
@@ -339,7 +386,7 @@ extra_open :: proc(host: ^Sdl_Host) -> ^Sdl_Host {
 		start    = host.start,
 		use_fake = host.use_fake,
 	}
-	extra.window = sdl.CreateWindow(host.config.title, w, h, flags)
+	extra.window = sdl.CreateWindow(host.config.title, w, h, flags + {.HIDDEN})
 	if extra.window == nil {
 		fmt.eprintln("SDL_CreateWindow:", sdl.GetError())
 		free(extra)
@@ -368,6 +415,7 @@ extra_open :: proc(host: ^Sdl_Host) -> ^Sdl_Host {
 		free(extra)
 		return nil
 	}
+	if shown do _ = sdl.ShowWindow(extra.window)
 	append(&host.windows, extra)
 	return extra
 }
@@ -440,6 +488,23 @@ dispatch :: proc(host: ^Sdl_Host, event: ^sdl.Event) {
 		target = key_host(host)
 	}
 	handle(target, event)
+}
+
+// A release that comes in the same batch of events as its press waits for the next frame, so
+// that frame sees the button down, as widgets that act on a held press need (selecting a word on
+// a double click). A touchpad tap on Linux sends both at once.
+@(private)
+splits_click :: proc(host: ^Sdl_Host, event: ^sdl.Event) -> bool {
+	if event.type != .MOUSE_BUTTON_UP || host.ui.host.platform == .Mac do return false
+
+	target := host
+	for extra in host.windows {
+		if sdl.GetWindowID(extra.window) == event.button.windowID do target = extra
+	}
+	for pressed in target.ui.pointer.pressed {
+		if pressed do return true
+	}
+	return false
 }
 
 // Runs a frame in every extra window, opens the ones asked for and closes the closed ones.
@@ -571,7 +636,7 @@ frame :: proc(host: ^Sdl_Host) {
 
 	window_width, window_height: i32
 	_ = sdl.GetWindowSize(host.window, &window_width, &window_height)
-	window_size := Vec2{f32(window_width), f32(window_height)}
+	window_size := Vec2{f32(window_width), f32(window_height)} / window_units(host.window)
 
 	check_skip := host.check_skip
 	host.check_skip = false

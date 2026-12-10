@@ -544,7 +544,7 @@ draw_favorite_ghost :: proc(item: Card_Item, area: Rect) {
 	x := center.x - card_w * scale / 2 + pivot_shift.x
 	y := center.y - card_h * scale / 2 + pivot_shift.y
 	thumb := Rect{x, y, card_w * scale, thumb_h * scale}
-	space := render.Space{rotation, inverse, render.NO_CLIP}
+	space := render.Space{rotation, inverse, render.NO_CLIP, {}}
 	corner_radius := 8 * scale
 
 	render.state.batch.space = space

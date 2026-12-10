@@ -256,6 +256,8 @@ Look :: struct {
 	radius:       f32,
 	border_width: f32,
 	translate:    Vec2,
+	// Replaces the box's transform when set.
+	transform:    Transform,
 }
 
 Weight :: enum u8 {
@@ -317,6 +319,7 @@ Box :: struct {
 	focus:         Look,
 	disabled_look: Look,
 	translate:     Vec2,
+	transform:     Transform,
 	transition:    Transition,
 	text:          Text_Style,
 	clip:          bool,
@@ -420,6 +423,16 @@ rect_intersect :: proc(a, b: Rect) -> Rect {
 	y1 := min(a.y + a.h, b.y + b.h)
 
 	return {x0, y0, max(0, x1 - x0), max(0, y1 - y0)}
+}
+
+// The smallest rect around both.
+rect_union :: proc(a, b: Rect) -> Rect {
+	x0 := min(a.x, b.x)
+	y0 := min(a.y, b.y)
+	x1 := max(a.x + a.w, b.x + b.w)
+	y1 := max(a.y + a.h, b.y + b.h)
+
+	return {x0, y0, x1 - x0, y1 - y0}
 }
 
 rect_inset :: proc(r: Rect, d: f32) -> Rect {

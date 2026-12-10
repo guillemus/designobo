@@ -5,6 +5,9 @@ import "core:c"
 // The library itself is in dui's libdui; these are what it needs from the system.
 when ODIN_OS == .Darwin {
 	foreign import lib {"system:AppKit.framework", "system:Foundation.framework"}
+} else when ODIN_OS == .Windows {
+	// Its Windows crates name the system DLLs they call themselves (raw-dylib).
+	foreign import lib "system:kernel32.lib"
 } else {
 	foreign import lib "system:c"
 }
@@ -341,6 +344,19 @@ foreign lib {
 	unix_adapter_set_root_window_bounds :: proc(adapter: ^Unix_Adapter, outer, inner: Rect) ---
 	unix_adapter_update_if_active :: proc(adapter: ^Unix_Adapter, factory: Tree_Update_Factory, data: rawptr) ---
 	unix_adapter_update_window_focus_state :: proc(adapter: ^Unix_Adapter, focused: bool) ---
+}
+
+// The Windows (UI Automation) adapter. It subclasses the window, so it must come before the window
+// is first shown, and follows its focus itself; it may call the action handler from another thread.
+Windows_Subclassing_Adapter :: struct {}
+Windows_Queued_Events :: struct {}
+
+@(default_calling_convention = "c", link_prefix = "accesskit_")
+foreign lib {
+	windows_queued_events_raise :: proc(events: ^Windows_Queued_Events) ---
+	windows_subclassing_adapter_new :: proc(hwnd: rawptr, activation: Activation_Handler, activation_data: rawptr, action: Action_Handler, action_data: rawptr) -> ^Windows_Subclassing_Adapter ---
+	windows_subclassing_adapter_free :: proc(adapter: ^Windows_Subclassing_Adapter) ---
+	windows_subclassing_adapter_update_if_active :: proc(adapter: ^Windows_Subclassing_Adapter, factory: Tree_Update_Factory, data: rawptr) -> ^Windows_Queued_Events ---
 }
 
 set_label :: proc(node: ^Node, text: string) {

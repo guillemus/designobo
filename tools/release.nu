@@ -27,7 +27,7 @@ def main [version: string, --notes: string = "Alpha release."] {
   let tree = ^mktemp -d -t designobo-release | str trim
   ^git worktree add --detach $tree HEAD
   # Built from ~/projects/dui by libs:sync, not in git.
-  cp libs/dui/libdui.a $"($tree)/libs/dui/libdui.a"
+  cp libs/dui/libdui_darwin_arm64.a $"($tree)/libs/dui/libdui_darwin_arm64.a"
   mkdir $"($tree)/build"
   try {
     with-env {APP_VERSION: $version} {

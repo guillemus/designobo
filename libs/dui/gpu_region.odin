@@ -168,8 +168,9 @@ gpu_region_draw :: proc(renderer: ^Renderer, command: Command) {
 	if slot == nil || slot.texture == 0 do return
 
 	rect := gpu_region_rect(renderer, command)
-	// A region is often the size of the window: the instance shader would cost a lot more.
-	when ODIN_OS == .Darwin {
+	// A region is often the size of the window: the instance shader would cost a lot more. A copy
+	// knows no transforms, so only Metal outside them.
+	if ODIN_OS == .Darwin && len(renderer.frames) == 0 {
 		if command.opacity > 0 {
 			at := [4]f32{rect.x, rect.y, rect.w, rect.h}
 			batch_copy(&renderer.batch, slot.texture, at, renderer.clip, command.opacity)

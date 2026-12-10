@@ -54,12 +54,20 @@ Mat2 :: [4]f32
 
 MAT2_IDENTITY :: Mat2{1, 0, 0, 1}
 
+// How instances map to device px: device = xform * (pos + shift), where pos is what instances
+// hold. clip_xform takes device px to the space clip rects are in, plus shift; outer is a clip in
+// device px.
 Space :: struct {
 	xform, clip_xform: Mat2,
 	outer:             [4]f32,
+	shift:             [2]f32,
 }
 
-DEVICE_SPACE :: Space{MAT2_IDENTITY, MAT2_IDENTITY, NO_CLIP}
+DEVICE_SPACE :: Space {
+	xform      = MAT2_IDENTITY,
+	clip_xform = MAT2_IDENTITY,
+	outer      = NO_CLIP,
+}
 
 Draw_Command :: struct {
 	first, count: int,
@@ -123,6 +131,14 @@ batch_slot :: proc(batch: ^Batch, texture: u32) -> u8 {
 
 batch_push :: #force_inline proc(batch: ^Batch, instance: Instance) {
 	instance := instance
+	if shift := batch.space.shift; shift != {} {
+		instance.rect.xy += shift
+		if instance.clip.z < 1e8 do instance.clip.xy += shift
+		// A shadow's uv is the box its inside leaves bare.
+		if instance.meta[0] == u8(Instance_Kind.Shadow) && instance.uv.x > -1e5 {
+			instance.uv.xy += shift
+		}
+	}
 	instance.xform = batch.space.xform
 	instance.clip_xform = batch.space.clip_xform
 	instance.outer = batch.space.outer
@@ -189,7 +205,9 @@ batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 	}
 
 	instance_bytes := len(batch.instances) * size_of(Instance)
-	if gpu_pass_begin(renderer, target, raw_data(batch.instances), instance_bytes) {
+	camera := CAMERA_IDENTITY
+	if target.camera.scale != 0 do camera = camera_words(target.camera)
+	if gpu_pass_begin(renderer, target, raw_data(batch.instances), instance_bytes, camera) {
 		gpu_commands(renderer, batch.commands[:])
 		gpu_pass_end(renderer)
 	}

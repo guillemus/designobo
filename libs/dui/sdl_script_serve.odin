@@ -1,4 +1,4 @@
-#+build darwin, linux
+#+build !js
 #+private
 package dui
 
@@ -6,7 +6,6 @@ import "base:intrinsics"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:time"
 
 // --dui-serve=FILE runs many checks in one process, which saves the launch each would cost: a
@@ -37,7 +36,7 @@ serve_run :: proc(batch: string) -> int {
 	}
 
 	program := os.args[0]
-	stdout_fd, stderr_fd := posix.dup(1), posix.dup(2)
+	serve_std_save()
 	for line in strings.split_lines(string(bytes)) {
 		if line == "" do continue
 		// What a run leaves that serve_reset can't put back ends the batch; the rest run alone.
@@ -51,16 +50,14 @@ serve_run :: proc(batch: string) -> int {
 		os.args = args
 
 		serve_reset()
-		serve_redirect(1, fmt.tprintf("%s.out", log))
-		serve_redirect(2, fmt.tprintf("%s.err", log))
+		serve_std_to(fmt.tprintf("%s.out", log), fmt.tprintf("%s.err", log))
 		start := time.tick_now()
-		posix.alarm(SERVE_CHECK_SECONDS)
+		serve_alarm(SERVE_CHECK_SECONDS)
 		// odin test builds have no main to call.
 		when !ODIN_TEST do intrinsics.__entry_point()
-		posix.alarm(0)
+		serve_alarm(0)
 		ms := int(time.duration_milliseconds(time.tick_since(start)))
-		posix.dup2(stdout_fd, 1)
-		posix.dup2(stderr_fd, 2)
+		serve_std_back()
 		_ = os.write_entire_file(
 			fmt.tprintf("%s.code", log),
 			transmute([]u8)fmt.tprintf("%d %d\n", serve.code, ms),
@@ -68,16 +65,6 @@ serve_run :: proc(batch: string) -> int {
 		free_all(context.temp_allocator)
 	}
 	return 0
-}
-
-serve_redirect :: proc(fd: posix.FD, path: string) {
-	file := posix.open(
-		strings.clone_to_cstring(path, context.temp_allocator),
-		{.CREAT, .WRONLY, .TRUNC},
-		{.IRUSR, .IWUSR, .IRGRP, .IROTH},
-	)
-	posix.dup2(file, fd)
-	posix.close(file)
 }
 
 // The harness's state between runs, as a fresh process starts with it. What is set up once per
@@ -91,9 +78,9 @@ serve_reset :: proc() {
 	secure_input_hook = nil
 	layout_shifted_hook = nil
 	file_panel_denied = false
+	script_clip_close()
 	clip_scripted = false
 	clip_promise = {}
-	script_clip_close()
 	os_drag = {}
 	pointer_held = {}
 	momentum_stop()

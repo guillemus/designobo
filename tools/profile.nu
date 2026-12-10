@@ -44,7 +44,7 @@ def build-key [] {
         | sort
         | each {|file| $"(open --raw $file | hash sha256)  ($file)" }
     let odin_version = ^odin version
-    let dui_hash = try { open --raw libs/dui/libdui.a | hash sha256 } catch { "" }
+    let dui_hash = try { open --raw libs/dui/libdui_darwin_arm64.a | hash sha256 } catch { "" }
 
     let inputs = [
         $odin_version

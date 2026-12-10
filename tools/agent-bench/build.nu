@@ -43,8 +43,8 @@ def build [ref: string, tree: string, out: string] {
         "vendor"
     }
     let dui = $"($tree)/($libs)/dui"
-    if ($dui | path exists) and not ($"($dui)/libdui.a" | path exists) {
-        ^ln -s $"($repo)/libs/dui/libdui.a" $"($dui)/libdui.a"
+    if ($dui | path exists) and not ($"($dui)/libdui_darwin_arm64.a" | path exists) {
+        ^ln -s $"($repo)/libs/dui/libdui_darwin_arm64.a" $"($dui)/libdui_darwin_arm64.a"
     }
 
     let import_flags = if $libs == "libs" {

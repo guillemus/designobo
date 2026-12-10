@@ -7,10 +7,55 @@ import "core:fmt"
 import "core:mem"
 import sdl "libs/sdl3"
 
-// Vulkan, from gpu.wgsl (scripts/spirv.nu).
-SHADER_VERTEX :: #load("gpu.vert.spv", string)
-SHADER_FRAGMENT :: #load("gpu.frag.spv", string)
-SHADER_FORMAT :: sdl.GPUShaderFormat{.SPIRV}
+Shader_Code :: struct {
+	format:           sdl.GPUShaderFormat,
+	vertex, fragment: string,
+	entry:            [2]cstring,
+}
+
+// The device is created for any of these formats and draws with the one it takes.
+when ODIN_OS == .Windows {
+	// Direct3D 12, from gpu.wgsl (scripts/dxil.nu), which SDL picks first; and when built, Vulkan,
+	// for when SDL's GPU driver hint asks for it, as the tests do without a GPU
+	// (tests/windows/lavapipe.nu).
+	DXIL :: Shader_Code {
+		{.DXIL},
+		#load("gpu.vert.dxil", string),
+		#load("gpu.frag.dxil", string),
+		{"vs", "fs"},
+	}
+	when #exists("gpu.vert.spv") && #exists("gpu.frag.spv") {
+		SHADERS :: [?]Shader_Code {
+			DXIL,
+			{
+				{.SPIRV},
+				#load("gpu.vert.spv", string),
+				#load("gpu.frag.spv", string),
+				{"main", "main"},
+			},
+		}
+	} else {
+		SHADERS :: [?]Shader_Code{DXIL}
+	}
+} else {
+	// Vulkan, from gpu.wgsl (scripts/spirv.nu).
+	SHADERS :: [?]Shader_Code {
+		{{.SPIRV}, #load("gpu.vert.spv", string), #load("gpu.frag.spv", string), {"main", "main"}},
+	}
+}
+
+shader_formats :: proc() -> (formats: sdl.GPUShaderFormat) {
+	for code in SHADERS do formats += code.format
+	return
+}
+
+shader_code :: proc(device: ^sdl.GPUDevice) -> (Shader_Code, bool) {
+	supported := sdl.GetGPUShaderFormats(device)
+	for code in SHADERS {
+		if code.format <= supported do return code, true
+	}
+	return {}, false
+}
 
 Gpu_Fence :: ^sdl.GPUFence
 Readback_Buffer :: ^sdl.GPUTransferBuffer
@@ -403,6 +448,7 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> boo
 		device: ^sdl.GPUDevice,
 		code: string,
 		entry: cstring,
+		format: sdl.GPUShaderFormat,
 		stage: sdl.GPUShaderStage,
 		samplers, uniforms, storage: u32,
 	) -> ^sdl.GPUShader {
@@ -410,7 +456,7 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> boo
 			code_size           = len(code),
 			code                = raw_data(code),
 			entrypoint          = entry,
-			format              = SHADER_FORMAT,
+			format              = format,
 			stage               = stage,
 			num_samplers        = samplers,
 			num_uniform_buffers = uniforms,
@@ -420,11 +466,26 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> boo
 		return sdl.CreateGPUShader(device, shader_info)
 	}
 
-	vertex_shader := shader(renderer.device, SHADER_VERTEX, "main", .VERTEX, 0, 1, 0)
+	code, found := shader_code(renderer.device)
+	if !found {
+		fmt.eprintln("shader: the GPU device takes none of", shader_formats())
+		return false
+	}
+	vertex_shader := shader(
+		renderer.device,
+		code.vertex,
+		code.entry[0],
+		code.format,
+		.VERTEX,
+		0,
+		1,
+		0,
+	)
 	fragment_shader := shader(
 		renderer.device,
-		SHADER_FRAGMENT,
-		"main",
+		code.fragment,
+		code.entry[1],
+		code.format,
 		.FRAGMENT,
 		u32(slots) + 1,
 		1,
@@ -1271,7 +1332,8 @@ gpu_pass_use_buffer :: proc(renderer: ^Renderer, handle: u32) {
 }
 
 gpu_offscreen_open :: proc(renderer: ^Renderer, density: f32) -> bool {
-	device := sdl.CreateGPUDevice(SHADER_FORMAT, false, nil)
+	when ODIN_OS == .Windows && (DUI_TEST || ODIN_TEST) do gpu_warp_load()
+	device := sdl.CreateGPUDevice(shader_formats(), false, nil)
 	if device == nil do return false
 	if renderer_init(renderer, device, nil, .R8G8B8A8_UNORM, density) do return true
 
@@ -1323,7 +1385,8 @@ gpu_readback_free :: proc(renderer: ^Renderer, buffer: Readback_Buffer) {
 }
 
 window_device_open :: proc(win: ^Window) -> bool {
-	win.gpu_device = sdl.CreateGPUDevice(SHADER_FORMAT, false, nil)
+	when ODIN_OS == .Windows && (DUI_TEST || ODIN_TEST) do gpu_warp_load()
+	win.gpu_device = sdl.CreateGPUDevice(shader_formats(), false, nil)
 	if win.gpu_device == nil {
 		fmt.eprintln("SDL_CreateGPUDevice:", sdl.GetError())
 		return false

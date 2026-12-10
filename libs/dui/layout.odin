@@ -202,7 +202,9 @@ measure_w :: proc(ui: ^UI, node_idx: i32) {
 
 		pref += padding
 		min_size += padding
-		if .Scroll_X in node.flags do min_size = padding
+		// A scroller clips what it holds, as CSS's overflow does: squeezed, it stays inside its
+		// parent with its bar in view rather than pushing both past the window's edge.
+		if .Scroll_X in node.flags || .Scroll_Y in node.flags do min_size = padding
 	}
 
 	node.pref_w, node.min_w = apply_size(node.box.width, pref, min_size)

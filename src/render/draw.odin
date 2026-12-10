@@ -704,7 +704,7 @@ group_flat :: proc(frame: ^Frame, node_idx: int) -> bool {
 node_space :: proc(transform: Xform, node: ^Node, clip_frame: Clip_Frame) -> (Xform, Mat2) {
 	node_full_transform := xform_mul(transform, node.xform)
 	node_transform, rotation := xform_split(node_full_transform, node.kind == .Text)
-	state.batch.space = {rotation, clip_frame.clip_xform, clip_frame.outer}
+	state.batch.space = {rotation, clip_frame.clip_xform, clip_frame.outer, {}}
 	return node_transform, rotation
 }
 
@@ -2048,6 +2048,6 @@ draw_highlights :: proc() {
 node_overlay :: proc(frame: ^Frame, node: ^Node) -> (box: Rect, scale: f32) {
 	node_full_transform := xform_mul(frame_xform(frame), node.xform)
 	node_transform, rotation := xform_split(node_full_transform)
-	state.batch.space = {rotation, MAT2_IDENTITY, NO_CLIP}
+	state.batch.space = {rotation, MAT2_IDENTITY, NO_CLIP, {}}
 	return xform_rect(node_transform, node.box), node_transform.scale
 }

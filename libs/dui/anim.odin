@@ -47,6 +47,7 @@ Transition_Property :: enum u8 {
 	Translate,
 	Size,
 	Position,
+	Transform,
 }
 
 Transition_Properties :: bit_set[Transition_Property;u8]
@@ -63,6 +64,7 @@ Transition :: struct {
 	translate:    Timing,
 	size:         Timing,
 	position:     Timing,
+	transform:    Timing,
 	off:          bool,
 }
 
@@ -140,6 +142,8 @@ transition_timing :: proc(
 		specific = transition.size
 	case .Position:
 		specific = transition.position
+	case .Transform:
+		specific = transition.transform
 	}
 
 	return merge_timing(merge_timing(specific, transition.timing), ui.styles.transition.timing)
@@ -478,6 +482,10 @@ Visual :: struct {
 	shadow:    [8]f32,
 	shape:     [2]f32,
 	translate: [2]f32,
+	transform: [TRANSFORM_VALUES]f32,
+	// What of the transform doesn't tween: it takes the target's.
+	mat:       Mat3,
+	backface:  bool,
 }
 
 @(private)
@@ -493,12 +501,66 @@ visual_group :: proc(visual: ^Visual, property: Transition_Property) -> []f32 {
 		return visual.shape[:]
 	case .Translate:
 		return visual.translate[:]
+	case .Transform:
+		return visual.transform[:]
 	}
 
 	return nil
 }
 
-VISUAL_PROPERTIES :: [5]Transition_Property{.Colors, .Opacity, .Shadow, .Shape, .Translate}
+VISUAL_PROPERTIES :: [6]Transition_Property {
+	.Colors,
+	.Opacity,
+	.Shadow,
+	.Shape,
+	.Translate,
+	.Transform,
+}
+
+@(private)
+TRANSFORM_VALUES :: 11
+
+// A transform's fields as values that tween well: scale as it shows (0 is 1) and perspective as
+// its inverse, so none (0) eases into a distance.
+@(private)
+put_transform :: proc(visual: ^Visual, t: Transform) {
+	sx := t.scale.x if t.scale.x != 0 else 1
+	sy := t.scale.y if t.scale.y != 0 else 1
+	inverse: f32 = 1 / t.perspective if t.perspective > 0 else 0
+	visual.transform = {
+		sx,
+		sy,
+		t.rotate,
+		t.skew.x,
+		t.skew.y,
+		t.rotate_x,
+		t.rotate_y,
+		t.translate_z,
+		inverse,
+		t.origin.x,
+		t.origin.y,
+	}
+	visual.mat = t.mat
+	visual.backface = t.backface_hidden
+}
+
+@(private)
+visual_transform :: proc(visual: Visual) -> Transform {
+	v := visual.transform
+	t := Transform {
+		scale           = {v[0], v[1]},
+		rotate          = v[2],
+		skew            = {v[3], v[4]},
+		rotate_x        = v[5],
+		rotate_y        = v[6],
+		translate_z     = v[7],
+		origin          = {v[9], v[10]},
+		backface_hidden = visual.backface,
+		mat             = visual.mat,
+	}
+	if v[8] > 1e-9 do t.perspective = 1 / v[8]
+	return t
+}
 
 @(private)
 color_values :: proc(color: Color) -> [4]f32 {
@@ -552,6 +614,7 @@ visual_from_box :: proc(box: Box) -> Visual {
 	visual.shape[1] = box.border_width
 	visual.translate[0] = box.translate.x
 	visual.translate[1] = box.translate.y
+	put_transform(&visual, box.transform)
 
 	return visual
 }
@@ -584,6 +647,7 @@ apply_look :: proc(visual: ^Visual, look: Look) {
 		visual.translate[0] = look.translate.x
 		visual.translate[1] = look.translate.y
 	}
+	if look.transform != {} do put_transform(visual, look.transform)
 }
 
 @(private)
@@ -612,6 +676,8 @@ mix_visual :: proc(a, b: Visual, amount: f32) -> Visual {
 			into[value_idx] = from[value_idx] + (to[value_idx] - from[value_idx]) * amount
 		}
 	}
+	result.mat = b.mat
+	result.backface = b.backface
 
 	return result
 }
@@ -632,6 +698,7 @@ visual_to_box :: proc(box: ^Box, visual: Visual) {
 	box.radius = max(visual.shape[0], 0)
 	box.border_width = max(visual.shape[1], 0)
 	box.translate = {visual.translate[0], visual.translate[1]}
+	box.transform = visual_transform(visual)
 }
 
 MIN_OPACITY :: 0.0001
@@ -748,6 +815,9 @@ resolve_look :: proc(ui: ^UI, node: ^Node, id: Id, box: Box) {
 	node.box.radius = max(shown.shape[0], 0)
 	node.box.border_width = max(shown.shape[1], 0)
 	node.box.translate = {shown.translate[0], shown.translate[1]}
+	shown.mat = target.mat
+	shown.backface = target.backface
+	node.box.transform = visual_transform(shown)
 }
 
 Layout_Motion :: struct {

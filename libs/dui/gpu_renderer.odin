@@ -79,6 +79,8 @@ renderer_destroy :: proc(renderer: ^Renderer) {
 	ramps_destroy(&renderer.ramps)
 	delete(renderer.groups)
 	delete(renderer.group_textures)
+	delete(renderer.frames)
+	delete(renderer.warp_textures)
 }
 
 @(private)
@@ -99,7 +101,9 @@ flush :: proc(renderer: ^Renderer) {
 	sched_unit_begin(&renderer.sched, UNIT_UPLOAD)
 	text_upload(renderer)
 	sched_unit_end(&renderer.sched)
+	space := renderer.batch.space
 	batch_flush(renderer, current_target(renderer))
+	renderer.batch.space = space
 }
 
 @(private)
@@ -118,31 +122,38 @@ gpu_set_clip :: proc(renderer: ^Renderer, rect: Rect) {
 }
 
 @(private)
-group_texture :: proc(renderer: ^Renderer, depth: int) -> u32 {
+group_texture :: proc(renderer: ^Renderer, depth: int, w, h: u32) -> u32 {
 	for len(renderer.group_textures) <= depth {
 		append(&renderer.group_textures, 0)
 	}
 
 	texture := renderer.group_textures[depth]
 	existing := renderer.textures[texture]
-	size_changed := existing.w != renderer.frame_w || existing.h != renderer.frame_h
+	size_changed := existing.w != w || existing.h != h
 	if texture != 0 && size_changed {
 		gpu_delete_texture(renderer, texture)
 		texture = 0
 	}
 	if texture == 0 {
-		texture = gpu_create_target(renderer, renderer.frame_w, renderer.frame_h)
+		texture = gpu_create_target(renderer, w, h)
 		renderer.group_textures[depth] = texture
 	}
 	return texture
 }
 
+// An opacity group takes the size and camera of the target it opens in: the frame's, or a warped
+// transform's (gpu_transform.odin).
 @(private)
 begin_group :: proc(renderer: ^Renderer, opacity: f32) {
 	flush(renderer)
-	texture := group_texture(renderer, len(renderer.groups))
+	outer := current_target(renderer)
+	w, h := renderer.frame_w, renderer.frame_h
+	if outer.camera.scale != 0 {
+		w, h = renderer.textures[outer.texture].w, renderer.textures[outer.texture].h
+	}
+	texture := group_texture(renderer, len(renderer.groups), w, h)
 	group := Group {
-		target = {texture = texture},
+		target = {texture = texture, camera = outer.camera},
 		opacity = opacity,
 	}
 	append(&renderer.groups, group)
@@ -152,8 +163,15 @@ begin_group :: proc(renderer: ^Renderer, opacity: f32) {
 end_group :: proc(renderer: ^Renderer) {
 	flush(renderer)
 	group := pop(&renderer.groups)
-	full := Rect{0, 0, f32(renderer.frame_w), f32(renderer.frame_h)}
+	size := renderer.textures[group.target.texture]
+	full := Rect{0, 0, f32(size.w), f32(size.h)}
+	if camera := group.target.camera; camera.scale != 0 {
+		full.x, full.y = -camera.offset.x, -camera.offset.y
+	}
+	space := renderer.batch.space
+	renderer.batch.space = DEVICE_SPACE
 	push_texture(renderer, group.target.texture, full, {0, 0, 1, 1}, 0, group.opacity, NO_CLIP)
+	renderer.batch.space = space
 }
 
 @(private)
@@ -202,8 +220,9 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color, siz
 	if renderer.window != nil do _ = sdl.GetWindowSizeInPixels(renderer.window, &width, &height)
 	if renderer.window != nil && renderer.scale > 0 {
 		_ = sdl.GetWindowSize(renderer.window, &width, &height)
-		width = i32(math.round(f32(width) * renderer.scale))
-		height = i32(math.round(f32(height) * renderer.scale))
+		scale := renderer.scale / window_units(renderer.window)
+		width = i32(math.round(f32(width) * scale))
+		height = i32(math.round(f32(height) * scale))
 	}
 	background := sdl.FColor {
 		f32(clear_color.r) / 255,
@@ -214,6 +233,8 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color, siz
 	gpu_begin_frame(renderer, width, height, background)
 	batch_begin(&renderer.batch)
 	renderer.clip = NO_CLIP
+	clear(&renderer.frames)
+	renderer.world = mat3_scale(density, density)
 	renderer.partial = false
 	text_begin_frame(renderer)
 	renderer.images.frame = renderer.frame
@@ -222,36 +243,36 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color, siz
 	for command in commands {
 		switch command.kind {
 		case .Rect:
-			rect := scale_rect(command.rect, density)
+			rect := scale_rect(command.rect, renderer.density)
 			sides := command.border_sides
 			push_rect(
 				renderer,
 				rect,
 				command.color,
-				command.radius * density,
+				command.radius * renderer.density,
 				command.border,
-				command.border_width * density,
-				[4]f32{sides.top, sides.right, sides.bottom, sides.left} * density,
+				command.border_width * renderer.density,
+				[4]f32{sides.top, sides.right, sides.bottom, sides.left} * renderer.density,
 				stroke_style(command),
 				command.gradient,
 			)
 
 		case .Shadow:
-			rect := scale_rect(command.rect, density)
+			rect := scale_rect(command.rect, renderer.density)
 			push_shadow(
 				renderer,
 				rect,
-				command.radius * density,
-				command.width * density,
+				command.radius * renderer.density,
+				command.width * renderer.density,
 				command.color,
 			)
 
 		case .Line:
 			push_line(
 				renderer,
-				command.a * density,
-				command.b * density,
-				command.width * density,
+				command.a * renderer.density,
+				command.b * renderer.density,
+				command.width * renderer.density,
 				command.color,
 			)
 
@@ -278,9 +299,18 @@ render :: proc(renderer: ^Renderer, commands: []Command, clear_color: Color, siz
 
 		case .Gpu:
 			gpu_region_draw(renderer, command)
+
+		case .Transform_Begin:
+			transform_begin(renderer, command)
+
+		case .Transform_End:
+			if len(renderer.frames) > 0 do transform_end(renderer)
 		}
 	}
 
+	for len(renderer.frames) > 0 {
+		transform_end(renderer)
+	}
 	for len(renderer.groups) > 0 {
 		end_group(renderer)
 	}

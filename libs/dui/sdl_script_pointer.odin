@@ -505,15 +505,25 @@ with_mod :: proc(host: ^Sdl_Host, mod: sdl.Keymod, key: sdl.Keycode, down: bool)
 	}
 }
 
+// Points as notches of the host's wheel step (wheel_notch), which turns them back into these points.
+@(private)
+wheel_notches :: proc(host: ^Sdl_Host, delta: [2]f32) -> [2]f32 {
+	notch := wheel_notch(&host.ui)
+	if notch.x == 0 do notch.x = WHEEL_STEP
+	if notch.y == 0 do notch.y = WHEEL_STEP
+	return {-delta.x / notch.x, delta.y / notch.y}
+}
+
 @(private)
 ev_wheel :: proc(host: ^Sdl_Host, pos: [2]f32, delta: [2]f32) -> sdl.Event {
 	event: sdl.Event
 	event.type = .MOUSE_WHEEL
 	event.wheel.windowID = sdl.GetWindowID(host.window)
-	event.wheel.x = -delta.x / WHEEL_STEP
-	event.wheel.y = delta.y / WHEEL_STEP
-	event.wheel.mouse_x = pos.x
-	event.wheel.mouse_y = pos.y
+	notches := wheel_notches(host, delta)
+	event.wheel.x = notches.x
+	event.wheel.y = notches.y
+	event.wheel.mouse_x = pos.x * window_units(host.window)
+	event.wheel.mouse_y = pos.y * window_units(host.window)
 	return event
 }
 
@@ -539,8 +549,8 @@ ev_drop :: proc(host: ^Sdl_Host, type: sdl.EventType, pos: [2]f32, data: string)
 	event: sdl.Event
 	event.type = type
 	event.drop.windowID = sdl.GetWindowID(host.window)
-	event.drop.x = pos.x
-	event.drop.y = pos.y
+	event.drop.x = pos.x * window_units(host.window)
+	event.drop.y = pos.y * window_units(host.window)
 	if data != "" {
 		data_cstring := strings.clone_to_cstring(data)
 		append(&host.script.keep, data_cstring)
@@ -679,7 +689,8 @@ autoclick :: proc(host: ^Sdl_Host, arg: string) {
 	ui := &host.ui
 	for hit_idx := len(ui.prev_hits) - 1; hit_idx >= 0; hit_idx -= 1 {
 		prev_hit := ui.prev_hits[hit_idx]
-		if rect_contains(prev_hit.rect, centre) {
+		local := hit_local(ui, prev_hit, centre) or_continue
+		if rect_contains(prev_hit.rect, local) {
 			hit = prev_hit.id
 			break
 		}
@@ -745,7 +756,7 @@ momentum_start :: proc(host: ^Sdl_Host, velocity: [2]f32) {
 	sdl.LockMutex(momentum.lock)
 	momentum.gen += 1
 	momentum.velocity = velocity
-	momentum.pos = host.ui.pointer.raw_pos
+	momentum.pos = host.ui.pointer.raw_pos * window_units(host.window)
 	momentum.window = sdl.GetWindowID(host.window)
 	momentum.running = true
 	gen := momentum.gen

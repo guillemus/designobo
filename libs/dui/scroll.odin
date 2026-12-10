@@ -658,7 +658,7 @@ scroll_finish :: proc(ui: ^UI) {
 			}
 
 			if scroll_state.arrows {
-				scroll_arrow_buttons(ui, id, scroll_state, previous.rect, axis, tag)
+				scroll_arrow_buttons(ui, id, scroll_state, previous.rect, axis, tag, bars_a11y)
 			}
 
 			dragging := scroll_state.drag && scroll_state.drag_axis == axis
@@ -767,6 +767,23 @@ scroll_finish :: proc(ui: ^UI) {
 	leave(ui)
 }
 
+@(private)
+SCROLL_ARROW_TAG :: 0xa770
+
+// Whether target is one of the scroll area's bars or their arrow buttons, which take no focus from a
+// click, as the system's scroll bars don't.
+@(private)
+scrollbar_part :: proc(area, target: Id) -> bool {
+	if target == 0 do return false
+	for tag in ([2]u64{0, 0x100}) {
+		if target == sub_id(area, SCROLLBAR_TAG + tag) do return true
+		for n in u64(0) ..< 2 {
+			if target == sub_id(area, SCROLL_ARROW_TAG + tag + n) do return true
+		}
+	}
+	return false
+}
+
 SCROLL_ARROW_LINE :: 20
 SCROLL_ARROW_DELAY :: 0.45
 SCROLL_ARROW_REPEAT :: 0.05
@@ -780,6 +797,7 @@ scroll_arrow_buttons :: proc(
 	view: Rect,
 	axis: int,
 	tag: u64,
+	a11y: bool,
 ) {
 	size := ui.styles.scrollbar.track_width
 	color := ui.styles.scrollbar.thumb_hover
@@ -800,8 +818,11 @@ scroll_arrow_buttons :: proc(
 			{"Scroll right", .Chevron_Right, {view.w - size - corner, view.h - size}, 1},
 		}
 	}
+	// Hidden from assistive tech along with the bar they belong to.
+	arrow_flags: Node_Flags = {.No_Tab, .Hidden_A11y}
+	if a11y do arrow_flags = {.No_Tab}
 	for arrow, arrow_n in arrows {
-		arrow_id := sub_id(id, 0xa770 + tag + u64(arrow_n))
+		arrow_id := sub_id(id, SCROLL_ARROW_TAG + tag + u64(arrow_n))
 		result := interact(ui, arrow_id)
 		arrow_node := add_node(
 			ui,
@@ -816,7 +837,7 @@ scroll_arrow_buttons :: proc(
 				role = .Button,
 				label = arrow.label,
 			},
-			{.No_Tab},
+			arrow_flags,
 		)
 		ui.nodes[arrow_node].draw = arrow_draw
 		ui.nodes[arrow_node].draw_data = new_clone(Arrow_Draw{arrow.icon, color}, ui.temp)

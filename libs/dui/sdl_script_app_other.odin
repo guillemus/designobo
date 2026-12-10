@@ -3,6 +3,7 @@
 #+private
 package dui
 
+import "core:math"
 import sdl "libs/sdl3"
 
 // The app steps only macOS has fail with a note here, so a script that uses them says why.
@@ -29,13 +30,6 @@ script_app_os :: proc(host: ^Sdl_Host, command, arg, step: string) -> bool {
 	return false
 }
 
-foreign import libc "system:c"
-
-@(default_calling_convention = "c")
-foreign libc {
-	flock :: proc(fd: i32, operation: i32) -> i32 ---
-}
-
 // Real focus changes come from ax steps, which are macOS only.
 script_app_focused :: proc(host: ^Sdl_Host) -> bool {
 	return true
@@ -48,7 +42,8 @@ os_resize_live :: proc(host: ^Sdl_Host, want_w, want_h: f64) -> (i32, i32) {
 	min_w, min_h, max_w, max_h: i32
 	_ = sdl.GetWindowMinimumSize(host.window, &min_w, &min_h)
 	_ = sdl.GetWindowMaximumSize(host.window, &max_w, &max_h)
-	w, h := i32(want_w), i32(want_h)
+	units := window_units(host.window)
+	w, h := i32(math.round(want_w * f64(units))), i32(math.round(want_h * f64(units)))
 	w = max(w, min_w)
 	h = max(h, min_h)
 	if max_w > 0 do w = min(w, max_w)

@@ -699,7 +699,7 @@ draw_text_clip :: proc(
 	pass_close()
 
 	geometry := node_space_of(transform, node)
-	state.batch.space = {MAT2_IDENTITY, clip_frame.clip_xform, clip_frame.outer}
+	state.batch.space = {MAT2_IDENTITY, clip_frame.clip_xform, clip_frame.outer, {}}
 	instance := layer_instance(mask, rect, {}, 0, 0)
 	instance.params.w = opacity
 	instance.clip = clip_frame.clip
@@ -784,7 +784,7 @@ draw_text_shadows :: proc(
 
 		state.batch.space = DEVICE_SPACE
 		blurred := blur_passes(glyphs, depth + 1, depth + 2, rect, sigma)
-		state.batch.space = {MAT2_IDENTITY, space.clip_xform, space.outer}
+		state.batch.space = {MAT2_IDENTITY, space.clip_xform, space.outer, {}}
 		instance := layer_instance(blurred, rect, {}, 0, 0)
 		instance.params.w = opacity
 		instance.clip = clip_frame.clip

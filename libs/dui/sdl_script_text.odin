@@ -8,7 +8,8 @@ import "core:strconv"
 import "core:strings"
 
 // The script's clipboard: on macOS a private pasteboard per run, elsewhere the system one (each
-// Linux test run has its own X display). The OS files (sdl_clipboard_*.odin) read and write it.
+// Linux test run has its own X display; Windows runs share the desktop's). The OS files
+// (sdl_clipboard_*.odin) read and write it.
 Script_Clip :: struct {
 	app_reads: int,
 	fail:      bool,

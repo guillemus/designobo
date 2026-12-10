@@ -18,7 +18,7 @@ Display_Script :: struct {
 @(private = "file")
 display_script: Display_Script
 
-// Display options dui has no setting for, so the OS can't feed them.
+// Display options dui has no setting for, so the OS can't feed them (wheel-lines is read on Windows only).
 @(private = "file")
 UNREAD_DISPLAY_OPTIONS :: [?]string{"wheel-lines"}
 
@@ -177,7 +177,8 @@ display_set :: proc(host: ^Sdl_Host, arg, step: string) {
 			return
 		}
 
-		if abs(scale - sdl.GetWindowPixelDensity(host.window)) < 0.001 {
+		if abs(scale - sdl.GetWindowPixelDensity(host.window) * window_units(host.window)) <
+		   0.001 {
 			scale = 0
 		}
 
@@ -186,6 +187,19 @@ display_set :: proc(host: ^Sdl_Host, arg, step: string) {
 		push_window_event(host, .WINDOW_DISPLAY_SCALE_CHANGED)
 	case "changed":
 		push_window_event(host, .WINDOW_DISPLAY_CHANGED)
+	case "wheel-lines":
+		when ODIN_OS == .Windows {
+			lines, ok := strconv.parse_uint(value)
+			if value == "page" do lines, ok = uint(max(u32)), true
+			if !ok || lines == 0 {
+				report(host, false, step, "want a number of lines or page")
+				return
+			}
+
+			script_wheel_lines = u32(lines)
+		} else {
+			report(host, false, step, "dui reads no wheel-lines setting")
+		}
 	case "attach":
 		attached, problem := on_off(value, "on", "off")
 		if problem != "" {
@@ -501,8 +515,9 @@ expect_layer :: proc(host: ^Sdl_Host, arg, step: string) {
 	_ = sdl.GetWindowSizeInPixels(host.window, &width, &height)
 	if renderer.scale > 0 {
 		_ = sdl.GetWindowSize(host.window, &width, &height)
-		width = i32(math.round(f32(width) * renderer.scale))
-		height = i32(math.round(f32(height) * renderer.scale))
+		scale := renderer.scale / window_units(host.window)
+		width = i32(math.round(f32(width) * scale))
+		height = i32(math.round(f32(height) * scale))
 	}
 
 	target: Gpu_Texture
@@ -1631,4 +1646,5 @@ expect_focus_ring :: proc(host: ^Sdl_Host, arg, step: string) {
 
 display_reset :: proc() {
 	display_script = {}
+	when ODIN_OS == .Windows do script_wheel_lines = 0
 }

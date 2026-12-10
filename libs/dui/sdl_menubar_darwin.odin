@@ -507,6 +507,9 @@ menubar_forget :: proc(win: ^Window) {
 			break
 		}
 	}
+	// The menus outlive the windows: SDL_Quit still runs the event loop, where AppKit validates
+	// them for an accessibility client.
+	if bar.first == win do bar.first = nil
 	if bar.win != win do return
 
 	bar.win = bar.first

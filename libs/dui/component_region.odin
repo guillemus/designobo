@@ -100,7 +100,7 @@ region_raw :: proc(
 	region_state, _ := get_state(ui, sub_id(id, REGION_STATE_TAG), Region_State)
 	if ui.text_region_last != id do region_state.marked = false
 	pointer := &ui.pointer
-	pos := pointer.raw_pos
+	pos := local_point(ui, id, pointer.raw_pos)
 	out.pointer = pos - {out.rect.x, out.rect.y}
 
 	captured := false
@@ -311,7 +311,7 @@ region_dropped_files :: proc(ui: ^UI, r: Region) -> (paths: []string, at: Vec2) 
 	if len(shell.dropped) == 0 || top_hit(ui, shell.drop_at) != r.id {
 		return nil, {}
 	}
-	return shell.dropped[:], shell.drop_at - {r.rect.x, r.rect.y}
+	return shell.dropped[:], local_point(ui, r.id, shell.drop_at) - {r.rect.x, r.rect.y}
 }
 
 // The topmost element last frame drew at pos.
@@ -319,7 +319,8 @@ region_dropped_files :: proc(ui: ^UI, r: Region) -> (paths: []string, at: Vec2) 
 top_hit :: proc(ui: ^UI, pos: Vec2) -> Id {
 	for hit_idx := len(ui.prev_hits) - 1; hit_idx >= 0; hit_idx -= 1 {
 		hit := ui.prev_hits[hit_idx]
-		if rect_contains(hit.rect, pos) && in_rounded(hit, pos) do return hit.id
+		local := hit_local(ui, hit, pos) or_continue
+		if rect_contains(hit.rect, local) && in_rounded(hit, local) do return hit.id
 	}
 	return 0
 }

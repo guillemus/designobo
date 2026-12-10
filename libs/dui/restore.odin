@@ -10,6 +10,8 @@ import "core:strings"
 Saved :: struct {
 	on:         bool,
 	frame:      [4]i32,
+	// Window pixels per point when the frame was saved: the display scale on Windows, else 1.
+	units:      f32,
 	has_frame:  bool,
 	fullscreen: bool,
 	maximized:  bool,
@@ -98,6 +100,7 @@ saved_parse :: proc(ui: ^UI, data: string) {
 	saved.rows = make(map[Id]Saved_Row, 4)
 	saved.texts = make(map[string]string, 4)
 	saved.applied = make(map[string]bool, 4)
+	saved.units = 1
 	text := data
 	for line in strings.split_lines_iterator(&text) {
 		fields := strings.split(line, "\t", context.temp_allocator)
@@ -113,6 +116,10 @@ saved_parse :: proc(ui: ^UI, data: string) {
 				saved.frame[part_idx] = i32(value)
 			}
 			saved.has_frame = saved.frame[2] > 0 && saved.frame[3] > 0
+		case "units":
+			if len(fields) < 2 do continue
+
+			if units, ok := strconv.parse_f32(fields[1]); ok && units > 0 do saved.units = units
 		case "fullscreen":
 			saved.fullscreen = true
 		case "maximized":
@@ -145,12 +152,14 @@ saved_parse :: proc(ui: ^UI, data: string) {
 	}
 }
 
-// The state file's text; frame is the windowed frame, kept while full screen or maximized.
+// The state file's text; frame is the windowed frame, kept while full screen or maximized, in
+// window pixels at units per point.
 @(private)
-saved_format :: proc(ui: ^UI, frame: [4]i32, fullscreen, maximized: bool) -> string {
+saved_format :: proc(ui: ^UI, frame: [4]i32, fullscreen, maximized: bool, units: f32 = 1) -> string {
 	saved := &ui.saved
 	builder := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&builder, "window\t%d,%d,%d,%d\n", frame[0], frame[1], frame[2], frame[3])
+	if units != 1 do fmt.sbprintf(&builder, "units\t%v\n", units)
 	if fullscreen do strings.write_string(&builder, "fullscreen\n")
 	if maximized do strings.write_string(&builder, "maximized\n")
 

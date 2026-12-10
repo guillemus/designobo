@@ -2421,7 +2421,9 @@ field_core :: proc(
 		}
 	}
 
-	if has_previous && ui.drag_over && rect_contains(previous.rect, ui.drag_over_pos) {
+	if has_previous &&
+	   ui.drag_over &&
+	   rect_contains(previous.rect, local_point(ui, id, ui.drag_over_pos)) {
 		takes := !edit.read_only && !options.disabled
 		if !takes do ui.drag_over_cursor = .Not_Allowed
 		drop_offer(ui, id, takes)
@@ -2432,14 +2434,14 @@ field_core :: proc(
 		for &event in ui.events {
 			if event.kind != .Drop_Text ||
 			   event.handled ||
-			   !rect_contains(previous.rect, event.pos) {
+			   !rect_contains(previous.rect, local_point(ui, id, event.pos)) {
 				continue
 			}
 
 			event.handled = true
 			if edit.read_only do continue
 
-			at, _ := ec_hit(&edit, event.pos - origin)
+			at, _ := ec_hit(&edit, local_point(ui, id, event.pos) - origin)
 			ec_end_compose(&edit, true)
 			ec_replace(&edit, at, at, event.text, .Other)
 			if focused {
@@ -2467,10 +2469,10 @@ field_core :: proc(
 	   middle_paste &&
 	   !options.disabled &&
 	   !edit.read_only &&
-	   rect_contains(previous.rect, pointer_pos(ui)) {
+	   rect_contains(previous.rect, pointer_local(ui, id)) {
 		primary := ui.host.primary_get(ui.host.user, ui.temp)
 		if len(primary) > 0 {
-			at, _ := ec_hit(&edit, pointer_pos(ui) - origin)
+			at, _ := ec_hit(&edit, pointer_local(ui, id) - origin)
 			ec_end_compose(&edit, true)
 			ec_replace(&edit, at, at, primary, .Other)
 			if !focused {
@@ -2493,12 +2495,12 @@ field_core :: proc(
 			)
 		}
 
-		on_bar := has_bar && pointer_pos(ui).x >= bar_track.x
+		on_bar := has_bar && pointer_local(ui, id).x >= bar_track.x
 
 		if result.right_clicked {
 			ec_end_compose(&edit, true)
 			selection_lo, selection_hi := sel_range(edit_state)
-			offset, upstream := ec_hit(&edit, pointer_pos(ui) - origin)
+			offset, upstream := ec_hit(&edit, pointer_local(ui, id) - origin)
 			outside := offset < selection_lo || offset > selection_hi
 			if selection_lo != selection_hi && outside {
 				edit_state.anchor = offset
@@ -2512,8 +2514,9 @@ field_core :: proc(
 		} else if result.pressed && ui.pointer.pressed[.Left] && on_bar {
 			edit_state.drag_mode = 4
 			edit_state.bar_grab = bar_thumb.h / 2
-			if pointer_pos(ui).y >= bar_thumb.y && pointer_pos(ui).y <= bar_thumb.y + bar_thumb.h {
-				edit_state.bar_grab = pointer_pos(ui).y - bar_thumb.y
+			if pointer_local(ui, id).y >= bar_thumb.y &&
+			   pointer_local(ui, id).y <= bar_thumb.y + bar_thumb.h {
+				edit_state.bar_grab = pointer_local(ui, id).y - bar_thumb.y
 			}
 		} else if result.pressed &&
 		   ui.pointer.pressed[.Left] &&
@@ -2529,7 +2532,7 @@ field_core :: proc(
 			edit_state.blink = ui.time
 		} else if result.pressed && ui.pointer.pressed[.Left] {
 			ec_end_compose(&edit, true)
-			offset, upstream := ec_hit(&edit, pointer_pos(ui) - origin)
+			offset, upstream := ec_hit(&edit, pointer_local(ui, id) - origin)
 			clicks := ui.pointer.clicks
 			shift := .Shift in ui.mods
 			edit_state.upstream = false
@@ -2540,7 +2543,7 @@ field_core :: proc(
 			if clicks == 1 &&
 			   !shift &&
 			   can_drag &&
-			   ec_on_selection(&edit, pointer_pos(ui) - origin) {
+			   ec_on_selection(&edit, pointer_local(ui, id) - origin) {
 				edit_state.drag_mode = 5
 				edit_state.drag_a = offset
 			} else if clicks == 2 && shift {
@@ -2593,13 +2596,13 @@ field_core :: proc(
 				inner_h := previous.rect.h - padding.top - padding.bottom
 				max_scroll := ec_layout(&edit).height - inner_h
 				span := max(1, bar_track.h - bar_thumb.h)
-				progress := (pointer_pos(ui).y - bar_track.y - edit_state.bar_grab) / span
+				progress := (pointer_local(ui, id).y - bar_track.y - edit_state.bar_grab) / span
 				edit_state.scroll.y = clamp(progress * max_scroll, 0, max_scroll)
 				ui.dirty = true
 			}
 		} else if ui.active == id && ui.pointer.down[.Left] && edit_state.drag_mode >= 5 {
 			if edit_state.drag_mode == 5 &&
-			   linalg.length(pointer_pos(ui) - ui.pointer.press_pos) > TEXT_DRAG_SLOP {
+			   linalg.length(pointer_local(ui, id) - ui.pointer.press_pos) > TEXT_DRAG_SLOP {
 				edit_state.drag_mode = 6
 				drag_out_start(ui)
 			}
@@ -2618,7 +2621,7 @@ field_core :: proc(
 				}
 			}
 
-			pos := pointer_pos(ui)
+			pos := pointer_local(ui, id)
 			if edit_state.drag_mode == 6 &&
 			   (pos.x < 0 || pos.y < 0 || pos.x >= ui.size.x || pos.y >= ui.size.y) {
 				lo, hi := sel_range(edit_state)
@@ -2626,8 +2629,8 @@ field_core :: proc(
 				edit_state.drag_mode = 7
 			}
 
-			if edit_state.drag_mode == 6 && rect_contains(previous.rect, pointer_pos(ui)) {
-				drop, _ := ec_hit(&edit, pointer_pos(ui) - origin)
+			if edit_state.drag_mode == 6 && rect_contains(previous.rect, pointer_local(ui, id)) {
+				drop, _ := ec_hit(&edit, pointer_local(ui, id) - origin)
 				lo, hi := sel_range(edit_state)
 				if drop < lo || drop > hi {
 					edit_state.drop_at = drop
@@ -2636,7 +2639,7 @@ field_core :: proc(
 
 			ui.dirty = true
 		} else if ui.active == id && ui.pointer.down[.Left] && edit_state.drag_mode != 0 {
-			drag_at := pointer_pos(ui)
+			drag_at := pointer_local(ui, id)
 			field_rect := previous.rect
 
 			auto_scroll: Vec2
@@ -3134,7 +3137,7 @@ field_core :: proc(
 
 	bar_active := edit_state.drag_mode == 4
 	if !bar_active && has_previous && is_hovered(ui, id) {
-		bar_active = pointer_pos(ui).x >= previous.rect.x + previous.rect.w - 10
+		bar_active = pointer_local(ui, id).x >= previous.rect.x + previous.rect.w - 10
 	}
 
 	open.draw = new(Field_Draw, ui.temp)
@@ -3242,6 +3245,8 @@ Sel_State :: struct {
 	granularity: int,
 	goal_x:      f32,
 	has_goal:    bool,
+	// the range last put on the PRIMARY selection (Linux)
+	primary:     [2]int,
 }
 
 @(private)
@@ -3364,14 +3369,17 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 		if result.right_clicked {
 			lo := min(selection.anchor, selection.head)
 			hi := max(selection.anchor, selection.head)
-			offset := offset_at(selection_layout(ui, node, wrap_w), pointer_pos(ui) - origin)
+			offset := offset_at(
+				selection_layout(ui, node, wrap_w),
+				pointer_local(ui, node.id) - origin,
+			)
 			if offset < lo || offset > hi {
 				selection.anchor = offset
 				selection.head = offset
 			}
 		} else if result.pressed && ui.pointer.pressed[.Left] {
 			text_layout := selection_layout(ui, node, wrap_w)
-			offset := offset_at(text_layout, pointer_pos(ui) - origin)
+			offset := offset_at(text_layout, pointer_local(ui, node.id) - origin)
 			selection.has_goal = false
 			switch {
 			case ui.pointer.clicks >= 3:
@@ -3421,7 +3429,7 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 		   pointer_moved(ui) &&
 		   selection.drag_mode != 0 {
 			text_layout := selection_layout(ui, node, wrap_w)
-			offset := offset_at(text_layout, pointer_pos(ui) - origin)
+			offset := offset_at(text_layout, pointer_local(ui, node.id) - origin)
 			switch selection.drag_mode {
 			case 1:
 				selection.head = offset
@@ -3471,6 +3479,16 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 
 	if !result.focused && !keep && !selection.menu_open {
 		selection.anchor = selection.head
+	}
+
+	// On Linux the selection is the PRIMARY selection, for a middle click to paste.
+	if result.focused && ui.host.platform == .Linux && ui.host.primary_set != nil {
+		lo := min(selection.anchor, selection.head)
+		hi := max(selection.anchor, selection.head)
+		if lo != hi && selection.primary != {lo, hi} {
+			ui.host.primary_set(ui.host.user, text[lo:hi])
+		}
+		selection.primary = {lo, hi}
 	}
 
 	node.a11y.sel_start = i32(min(selection.anchor, selection.head))

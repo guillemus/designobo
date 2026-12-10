@@ -195,7 +195,7 @@ script_record :: proc(host: ^Sdl_Host, command, arg: string) -> bool {
 record_start :: proc(host: ^Sdl_Host, path: string) {
 	script := &host.script
 	record_stop(script)
-	if libc.system("command -v ffmpeg >/dev/null") != 0 {
+	if libc.system(HAS_FFMPEG) != 0 {
 		out_println("FAIL record needs ffmpeg on the PATH")
 		script.fails += 1
 		return
@@ -289,15 +289,15 @@ script_rendered :: proc(host: ^Sdl_Host) {
 
 	if record.ffmpeg == nil {
 		ffmpeg_command := fmt.ctprintf(
-			"ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -framerate %d -i - -vf 'pad=ceil(iw/2)*2:ceil(ih/2)*2' -c:v libx264 -preset ultrafast -pix_fmt yuv420p %s",
+			"ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgba -s %dx%d -framerate %d -i - -vf \"pad=ceil(iw/2)*2:ceil(ih/2)*2\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p %s",
 			w,
 			h,
 			RECORD_FPS,
 			sh_quote(record.path),
 		)
 		// A failed ffmpeg must stop the recording, not kill the app on the next write.
-		posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
-		record.ffmpeg = (^libc.FILE)(posix.popen(ffmpeg_command, "w"))
+		when ODIN_OS != .Windows do posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+		record.ffmpeg = (^libc.FILE)(posix.popen(ffmpeg_command, PIPE_WRITE))
 		record.size = {w, h}
 		if record.ffmpeg == nil {
 			out_println("FAIL record can't start ffmpeg")
@@ -485,7 +485,22 @@ script_overlay :: proc(host: ^Sdl_Host, commands: []Command) -> []Command {
 	return out[:]
 }
 
-sh_quote :: proc(text: string) -> string {
-	escaped, _ := strings.replace_all(text, "'", `'\''`, context.temp_allocator)
-	return strings.concatenate({"'", escaped, "'"}, context.temp_allocator)
+// Windows runs commands with cmd, where only double quotes quote, and its pipes are text unless
+// asked for binary.
+when ODIN_OS == .Windows {
+	HAS_FFMPEG :: "where ffmpeg >nul 2>nul"
+	PIPE_WRITE :: "wb"
+
+	// No Windows path has a double quote in it.
+	sh_quote :: proc(text: string) -> string {
+		return strings.concatenate({`"`, text, `"`}, context.temp_allocator)
+	}
+} else {
+	HAS_FFMPEG :: "command -v ffmpeg >/dev/null"
+	PIPE_WRITE :: "w"
+
+	sh_quote :: proc(text: string) -> string {
+		escaped, _ := strings.replace_all(text, "'", `'\''`, context.temp_allocator)
+		return strings.concatenate({"'", escaped, "'"}, context.temp_allocator)
+	}
 }

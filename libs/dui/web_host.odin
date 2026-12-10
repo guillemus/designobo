@@ -219,6 +219,8 @@ render :: proc(out: ^Output) {
 			web_group_begin(command.opacity)
 		case .Group_End:
 			web_group_end()
+		case .Transform_Begin, .Transform_End:
+		// Box.transform isn't drawn on the web yet: boxes show untransformed.
 		case .Image:
 			rect := command.rect
 			uv := command.uv

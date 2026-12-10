@@ -29,7 +29,9 @@ window_drag_at :: proc(ui: ^UI, point: Vec2) -> bool {
 
 	TAKES_POINTER :: Node_Flags{.Clickable, .Text_Input, .Layer, .Modal, .Drags}
 	for hit in ui.prev_hits {
-		if hit.flags & TAKES_POINTER != {} && rect_contains(hit.rect, point) {
+		if hit.flags & TAKES_POINTER == {} do continue
+
+		if local, ok := hit_local(ui, hit, point); ok && rect_contains(hit.rect, local) {
 			return false
 		}
 	}

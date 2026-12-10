@@ -1,5 +1,6 @@
 #+build !darwin
 #+build !js
+#+build !windows
 #+private
 package dui
 
@@ -99,6 +100,15 @@ clip_read_files :: proc(allocator: mem.Allocator) -> []string {
 	}
 	return files[:]
 }
+
+// SDL reports a new primary selection as a clipboard update; it is not one, so it isn't counted.
+clip_write_primary :: proc(text: string) {
+	clip_primary_writing = true
+	_ = sdl.SetPrimarySelectionText(strings.clone_to_cstring(text, context.temp_allocator))
+	clip_primary_writing = false
+}
+
+clip_primary_writing: bool
 
 // SDL has no change count; its clipboard events count the changes instead.
 clip_count :: proc() -> int {
@@ -302,7 +312,7 @@ clip_cleanup :: proc "c" (userdata: rawptr) {
 
 @(private = "file")
 clip_watch_event :: proc "c" (userdata: rawptr, event: ^sdl.Event) -> bool {
-	if event.type == .CLIPBOARD_UPDATE do clip_changes += 1
+	if event.type == .CLIPBOARD_UPDATE && !clip_primary_writing do clip_changes += 1
 	return true
 }
 

@@ -16,6 +16,8 @@ Target :: struct {
 	texture: u32,
 	cleared: bool,
 	clear:   sdl.FColor,
+	// Where instances land in the texture; zero is CAMERA_NONE.
+	camera:  Camera,
 }
 
 @(private)

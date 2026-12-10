@@ -1002,6 +1002,8 @@ is_landmark :: proc(node: A11y_Node) -> (string, bool) {
 @(private = "file")
 needs_name :: proc(host: ^Sdl_Host, node: A11y_Node) -> bool {
 	if interactive_role(node.role) || .Focusable in node.states do return true
+	// ARIA and AppKit give scroll bars no name; one stays clickable while always shown.
+	if node.role == .Scroll_Bar do return false
 
 	node_idx := ui_index(&host.ui, node.id)
 	return node_idx >= 0 && .Clickable in host.ui.nodes[node_idx].flags

@@ -6,7 +6,7 @@ import "core:mem"
 import "core:strings"
 
 // The system clipboard behind window_clipboard. Each OS file (sdl_clipboard_darwin.odin,
-// sdl_clipboard_other.odin) has clip_read_text, clip_write, clip_read_files, clip_count,
+// sdl_clipboard_windows.odin, and sdl_clipboard_other.odin through SDL) has clip_read_text, clip_write, clip_read_files, clip_count,
 // clip_read_image, clip_write_image_data and clip_promise_resolve, and for scripts
 // script_clip_read, script_clip_close, clip_write_string, clip_write_data, clip_write_files,
 // clip_write_image, clip_types and pasteboard_type.

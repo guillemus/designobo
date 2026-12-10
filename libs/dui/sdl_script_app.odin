@@ -7,13 +7,12 @@ import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "core:sys/posix"
 import sdl "libs/sdl3"
 
 // App and window steps. Window steps go through SDL; the OS files (sdl_script_app_darwin.odin,
 // sdl_script_app_other.odin) answer the ones that need the OS (script_app_os) and these:
 //   os_focus_real, os_resize_live, os_window_increments, os_window_began, os_app_hidden,
-//   os_menu_pick, os_menu_open, os_menubar_titles, os_script_app_reset; and flock.
+//   os_menu_pick, os_menu_open, os_menubar_titles, os_script_app_reset.
 
 @(private = "file")
 relaunching: bool
@@ -202,10 +201,11 @@ app_window :: proc(host: ^Sdl_Host, arg: string) {
 		ok = sdl.SetWindowAlwaysOnTop(window, true)
 	case "min", "max":
 		w, h, parsed := pair(value, ",")
+		size := to_units({i32(w), i32(h)}, window_units(window))
 		if action == "min" {
-			ok = parsed && sdl.SetWindowMinimumSize(window, i32(w), i32(h))
+			ok = parsed && sdl.SetWindowMinimumSize(window, size.x, size.y)
 		} else {
-			ok = parsed && sdl.SetWindowMaximumSize(window, i32(w), i32(h))
+			ok = parsed && sdl.SetWindowMaximumSize(window, size.x, size.y)
 		}
 	case "aspect":
 		w, h, parsed := pair(value, ":")
@@ -259,13 +259,17 @@ app_expect_window :: proc(host: ^Sdl_Host, command, arg: string) {
 	switch command {
 	case "expect-window":
 		_ = sdl.GetWindowSize(window, &w, &h)
+		if units := window_units(window); units != 1 {
+			w = i32(math.round(f32(w) / units))
+			h = i32(math.round(f32(h) / units))
+		}
 	case "expect-window-px":
 		_ = sdl.GetWindowSizeInPixels(window, &w, &h)
 		// A simulated display scale (display:scale) stands in for the real one, as in expect-layer.
 		if scale := key_host(host).win.scale; scale > 0 {
 			_ = sdl.GetWindowSize(window, &w, &h)
-			w = i32(math.round(f32(w) * scale))
-			h = i32(math.round(f32(h) * scale))
+			w = i32(math.round(f32(w) / window_units(window) * scale))
+			h = i32(math.round(f32(h) / window_units(window) * scale))
 		}
 	case "expect-window-pos":
 		_ = sdl.GetWindowPosition(window, &w, &h)
@@ -364,7 +368,6 @@ transition: struct {
 	action: string,
 	sent:   f64,
 	until:  f64,
-	lock:   posix.FD,
 }
 
 // Asks for a window the way the app does (open_window), then gives it focus, which a real
@@ -415,24 +418,12 @@ new_window: struct {
 
 @(private = "file")
 window_transition :: proc(host, target: ^Sdl_Host, action: string) {
-	LOCK_EX :: 2
-	LOCK_NB :: 4
-	LOCK_UN :: 8
-
 	if transition.step != host.script.at || transition.action != action {
-		transition = {host.script.at, action, 0, real_now(host) + WINDOW_TRANSITION_WAIT, -1}
+		transition = {host.script.at, action, 0, real_now(host) + WINDOW_TRANSITION_WAIT}
 	}
 
 	if transition.sent == 0 {
-		if transition.lock < 0 {
-			transition.lock = posix.open(
-				"/tmp/dui-window-transition.lock",
-				{.CREAT, .RDWR},
-				{.IRUSR, .IWUSR},
-			)
-		}
-		locked := transition.lock >= 0 && flock(i32(transition.lock), LOCK_EX | LOCK_NB) == 0
-		if !locked && real_now(host) < transition.until {
+		if !transition_lock() && real_now(host) < transition.until {
 			rerun_step(host)
 			return
 		}
@@ -453,11 +444,7 @@ window_transition :: proc(host, target: ^Sdl_Host, action: string) {
 		return
 	}
 
-	if transition.lock >= 0 {
-		_ = flock(i32(transition.lock), LOCK_UN)
-		posix.close(transition.lock)
-	}
-
+	transition_unlock()
 	transition = {}
 	script_settle(host, RESIZE_SETTLE_SECONDS)
 }
@@ -554,7 +541,7 @@ app_relaunch :: proc(host: ^Sdl_Host, command: string) {
 	out_printfln("%s: %s", command, rest)
 
 	relaunching = true
-	if command == "kill" do posix.kill(posix.getpid(), .SIGKILL)
+	if command == "kill" do kill_self()
 	host.quit = true
 }
 
@@ -575,6 +562,9 @@ activate_now :: proc(host: ^Sdl_Host) {
 	push_at(host, event, STEP_GAP)
 }
 
+@(private = "file")
+menu_alt_tapped: bool
+
 // menu:Title opens a menu in the window's menu bar, or marks a native one open; menu:Title|Item
 // picks an item, a native one directly.
 @(private = "file")
@@ -587,6 +577,22 @@ app_menu :: proc(host: ^Sdl_Host, arg: string) {
 	node, found := menubar_node(host, title)
 	if !found {
 		if os_menu_open(host, title) do return
+
+		// A bar that hides until Alt on Windows and Linux (menubar auto_hide): tap Alt as a
+		// person would, then look again.
+		if host.ui.host.platform != .Mac && !menu_alt_tapped {
+			menu_alt_tapped = true
+			push_at(host, ev_key(host, sdl.K_LALT, {.LALT}, true), STEP_GAP)
+			push_at(host, ev_key(host, sdl.K_LALT, {}, false), TYPE_GAP)
+			inject_at(
+				&host.script.steps,
+				host.script.at,
+				strings.clone("idle"),
+				strings.clone(step),
+			)
+			return
+		}
+		menu_alt_tapped = false
 
 		titles := strings.join(os_menubar_titles(), ", ", context.temp_allocator)
 		report(
@@ -601,6 +607,7 @@ app_menu :: proc(host: ^Sdl_Host, arg: string) {
 		)
 		return
 	}
+	menu_alt_tapped = false
 	if .Expanded not_in node.states {
 		input_a11y(&host.ui, node.id, .Press)
 		wake_frame(host)
@@ -658,7 +665,7 @@ state_files :: proc(host: ^Sdl_Host) -> string {
 }
 
 script_app_reset :: proc() {
-	if transition.lock > 0 do posix.close(transition.lock)
+	transition_unlock()
 	transition = {}
 	state_wait = {}
 	new_window = {}

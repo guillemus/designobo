@@ -76,6 +76,8 @@ window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^UI) {
 	// Trackpad momentum comes as wheel events, and a click on an inactive window acts at once.
 	_ = sdl.SetHint(sdl.HINT_MAC_SCROLL_MOMENTUM, "1")
 	_ = sdl.SetHint(sdl.HINT_MOUSE_FOCUS_CLICKTHROUGH, "1")
+	// SDL's own quit after the last window's close would skip an edited document's Save prompt.
+	when ODIN_OS != .Darwin do _ = sdl.SetHint(sdl.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
 	for cursor in Cursor {
 		win.cursors[cursor] = sdl.CreateSystemCursor(sdl_cursor(cursor))
 	}
@@ -113,14 +115,39 @@ window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^UI) {
 window_density :: proc(win: ^Window) -> f32 {
 	if win.scale > 0 do return win.scale
 
-	return sdl.GetWindowPixelDensity(win.window)
+	return sdl.GetWindowPixelDensity(win.window) * window_units(win.window)
+}
+
+// SDL's window coordinates per dui point. On Windows SDL's sizes, positions and pointer
+// coordinates are pixels and the display scale is left to the app; elsewhere they are points.
+@(private)
+window_units :: proc(window: ^sdl.Window) -> f32 {
+	when ODIN_OS == .Windows {
+		if scale := sdl.GetWindowDisplayScale(window); scale > 0 do return scale
+	}
+	return 1
+}
+
+// window_units before the window exists, from the display it opens on.
+@(private)
+display_units :: proc() -> f32 {
+	when ODIN_OS == .Windows {
+		if scale := sdl.GetDisplayContentScale(sdl.GetPrimaryDisplay()); scale > 0 do return scale
+	}
+	return 1
+}
+
+@(private)
+to_units :: proc(size: [2]i32, units: f32) -> [2]i32 {
+	if units == 1 do return size
+	return {i32(math.round(f32(size.x) * units)), i32(math.round(f32(size.y) * units))}
 }
 
 window_detach :: proc(win: ^Window) {
 	window_gpu_close(win)
 	if win.secure_input do system_secure_input(false)
 	drop_forget(win)
-	if win.extra do menubar_forget(win)
+	menubar_forget(win)
 	a11y_detach(win)
 	window_platform_detach(win)
 	if win.hit_test do _ = sdl.SetWindowHitTest(win.window, nil, nil)
@@ -150,6 +177,7 @@ window_event :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 @(private)
 window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 	ui := win.ui
+	units := window_units(win.window)
 	if u32(event.type) == win.wake_event {
 		if event.user.code == PANEL_CLOSED_CODE {
 			closed := (^Panel_Closed)(event.user.data1)
@@ -184,7 +212,7 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		if event.motion.which == sdl.TOUCH_MOUSEID do return {}
 
 		ui.pointer.typing = false
-		input_pointer_move(ui, {event.motion.x, event.motion.y})
+		input_pointer_move(ui, Vec2{event.motion.x, event.motion.y} / units)
 
 	case .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP:
 		if event.button.which == sdl.TOUCH_MOUSEID do return {}
@@ -208,14 +236,14 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 
 		ui.mods = mods_of(sdl.GetModState())
 		is_down := event.type == .MOUSE_BUTTON_DOWN
-		input_pointer_button(ui, button, is_down, {event.button.x, event.button.y})
+		input_pointer_button(ui, button, is_down, Vec2{event.button.x, event.button.y} / units)
 
 	case .MOUSE_WHEEL:
 		// AppKit's deltas already follow natural scrolling; FLIPPED only says they were turned.
 		delta_x := -event.wheel.x
 		delta_y := event.wheel.y
 
-		delta := Vec2{delta_x, delta_y} * WHEEL_STEP
+		delta := Vec2{delta_x, delta_y} * wheel_notch(ui)
 		note, noted := wheel_note_take()
 		precise := noted && note.precise
 		// SDL's direction, AppKit's pixels.
@@ -225,7 +253,7 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 				abs(f32(note.delta.y)) * math.sign(delta_y),
 			}
 		}
-		input_wheel(ui, delta, {event.wheel.mouse_x, event.wheel.mouse_y}, precise)
+		input_wheel(ui, delta, Vec2{event.wheel.mouse_x, event.wheel.mouse_y} / units, precise)
 
 	case .PINCH_BEGIN:
 		input_pinch(ui, .Began)
@@ -278,6 +306,9 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		a11y_window_focus(win, false)
 
 	case .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
+		when ODIN_OS == .Windows {
+			if event.type == .WINDOW_DISPLAY_SCALE_CHANGED do window_keep_points(win.window, ui.size)
+		}
 		ui.density = window_density(win)
 		shapes_clear(ui)
 		a11y_update(win)
@@ -343,7 +374,12 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 	// SDL reports Finder and Dock open requests and URL events as drops on no window.
 	case .DROP_FILE:
 		on_window := event.drop.windowID != 0
-		shell_receive(ui, string(event.drop.data), on_window, {event.drop.x, event.drop.y})
+		shell_receive(
+			ui,
+			string(event.drop.data),
+			on_window,
+			Vec2{event.drop.x, event.drop.y} / units,
+		)
 		if !on_window do window_bring_back(win)
 
 	case .DROP_COMPLETE:
@@ -354,10 +390,10 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		input_text(ui, string(event.text.text))
 
 	case .DROP_TEXT:
-		input_drop_text(ui, string(event.drop.data), {event.drop.x, event.drop.y})
+		input_drop_text(ui, string(event.drop.data), Vec2{event.drop.x, event.drop.y} / units)
 
 	case .DROP_BEGIN, .DROP_POSITION:
-		input_drag_over(ui, true, {event.drop.x, event.drop.y})
+		input_drag_over(ui, true, Vec2{event.drop.x, event.drop.y} / units)
 
 	case .TEXT_EDITING:
 		composition := string(event.edit.text)
@@ -426,9 +462,8 @@ window_close :: proc(win: ^Window) -> Window_Changes {
 		return {}
 	}
 
-	if win.quit_on_close || win.ui.host.platform != .Mac {
-		return {.Quit}
-	}
+	if win.ui.host.platform != .Mac do return window_quit(win)
+	if win.quit_on_close do return {.Quit}
 
 	_ = sdl.HideWindow(win.window)
 	input_window_focus(win.ui, false)
@@ -565,11 +600,12 @@ window_flush :: proc(win: ^Window) -> (again: bool) {
 		ime_rect := out.ime.rect
 		if ime_rect != win.ime_rect {
 			win.ime_rect = ime_rect
+			units := window_units(win.window)
 			input_area := sdl.Rect {
-				i32(ime_rect.x),
-				i32(ime_rect.y),
-				i32(max(ime_rect.w, 1)),
-				i32(ime_rect.h),
+				i32(ime_rect.x * units),
+				i32(ime_rect.y * units),
+				i32(max(ime_rect.w * units, 1)),
+				i32(ime_rect.h * units),
 			}
 			_ = sdl.SetTextInputArea(win.window, &input_area, 0)
 		}
@@ -640,7 +676,7 @@ window_hit_test :: proc "c" (
 	win := (^Window)(data)
 	if win.ui == nil do return .NORMAL
 
-	if window_drag_at(win.ui, {f32(area.x), f32(area.y)}) do return .DRAGGABLE
+	if window_drag_at(win.ui, Vec2{f32(area.x), f32(area.y)} / window_units(window)) do return .DRAGGABLE
 	return .NORMAL
 }
 
@@ -753,12 +789,27 @@ window_primary_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
 }
 
 window_primary_set :: proc(user: rawptr, text: string) {
-	_ = sdl.SetPrimarySelectionText(strings.clone_to_cstring(text, context.temp_allocator))
+	when ODIN_OS == .Darwin {
+		_ = sdl.SetPrimarySelectionText(strings.clone_to_cstring(text, context.temp_allocator))
+	} else {
+		clip_write_primary(text)
+	}
 }
 
 // Pixels per mouse notch, as Chromium and Safari scroll on macOS.
 @(private)
 WHEEL_STEP :: 40
+
+// Points per notch down and across. Windows' Mouse settings set lines (or a screen) per notch
+// and characters per tilt; 3, their default, is WHEEL_STEP.
+@(private)
+wheel_notch :: proc(ui: ^UI) -> Vec2 {
+	when ODIN_OS == .Windows {
+		return system_wheel_notch(ui.size.y)
+	} else {
+		return {WHEEL_STEP, WHEEL_STEP}
+	}
+}
 
 @(private)
 sdl_cursor :: proc(cursor: Cursor) -> sdl.SystemCursor {

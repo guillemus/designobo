@@ -26,6 +26,10 @@ Renderer :: struct {
 	clip:           [4]f32,
 	groups:         [dynamic]Group,
 	group_textures: [dynamic]u32,
+	// Box.transform: the open transforms, and from the commands' px to device px.
+	frames:         [dynamic]Draw_Frame,
+	world:          Mat3,
+	warp_textures:  [dynamic]u32,
 	fonts:          Fonts,
 	shaper:         Shaper,
 	atlas:          Atlas,
@@ -154,8 +158,20 @@ push_line :: proc(renderer: ^Renderer, from, to: [2]f32, width: f32, color: Colo
 		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 	}
 
+	// In a transformed space the line turns within it: device = xform * turn * local.
 	saved_space := renderer.batch.space
-	renderer.batch.space.xform = {tangent.x, tangent.y, normal.x, normal.y}
+	shift := saved_space.shift
+	start := from + shift
+	instance.rect.xy = {
+		start.x * tangent.x + start.y * tangent.y - extension,
+		start.x * normal.x + start.y * normal.y - width / 2,
+	}
+	if shift != {} && instance.clip.z < 1e8 do instance.clip.xy += shift
+	renderer.batch.space.xform = mat2_mul(
+		saved_space.xform,
+		{tangent.x, tangent.y, normal.x, normal.y},
+	)
+	renderer.batch.space.shift = {}
 	batch_push(&renderer.batch, instance)
 	renderer.batch.space = saved_space
 }

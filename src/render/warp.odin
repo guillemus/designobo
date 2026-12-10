@@ -386,7 +386,7 @@ draw_warped :: proc(
 	instance.clip = clip_frame.clip
 	instance.clip_radii = clip_frame.radii
 	instance.clip_radii_y = clip_frame.radii_y
-	state.batch.space = {MAT2_IDENTITY, clip_frame.clip_xform, clip_frame.outer}
+	state.batch.space = {MAT2_IDENTITY, clip_frame.clip_xform, clip_frame.outer, {}}
 
 	if effect != nil && effect.blend != 0 {
 		depth := int(clip_frame.depth) + 1

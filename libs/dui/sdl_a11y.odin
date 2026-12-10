@@ -21,7 +21,8 @@ Adapter :: struct {
 	ctx:       runtime.Context,
 	mac:       ^ak.Macos_Subclassing_Adapter,
 	unix:      ^ak.Unix_Adapter,
-	// Actions the Linux adapter asked for from its thread, applied on the main one.
+	windows:   ^ak.Windows_Subclassing_Adapter,
+	// Actions the Linux and Windows adapters asked for from another thread, applied on the main one.
 	pending:   [dynamic]^ak.Action_Request,
 	lock:      sync.Mutex,
 	ids:       map[ak.Node_Id]Id,
@@ -711,7 +712,8 @@ on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 	}
 }
 
-// The Linux adapter asks for its first tree from its thread; it gets it from the main one.
+// The Linux adapter asks for its first tree from its thread, the Windows one from inside a window
+// message; both get it on the next frame.
 @(private = "file")
 on_activate :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 	adapter := (^Adapter)(data)
@@ -797,6 +799,15 @@ push :: proc(adapter: ^Adapter) {
 		if events != nil {
 			ak.macos_queued_events_raise(events)
 		}
+	} else when ODIN_OS == .Windows {
+		events := ak.windows_subclassing_adapter_update_if_active(
+			adapter.windows,
+			tree_factory,
+			adapter,
+		)
+		if events != nil {
+			ak.windows_queued_events_raise(events)
+		}
 	} else {
 		ak.unix_adapter_update_if_active(adapter.unix, tree_factory, adapter)
 	}
@@ -807,6 +818,11 @@ a11y_attach :: proc(win: ^Window) {
 		props := sdl.GetWindowProperties(win.window)
 		window := sdl.GetPointerProperty(props, sdl.PROP_WINDOW_COCOA_WINDOW_POINTER, nil)
 		if window == nil do return
+	} else when ODIN_OS == .Windows {
+		props := sdl.GetWindowProperties(win.window)
+		hwnd := sdl.GetPointerProperty(props, sdl.PROP_WINDOW_WIN32_HWND_POINTER, nil)
+		// AccessKit aborts the app if the window has been shown already.
+		if hwnd == nil || .HIDDEN not_in sdl.GetWindowFlags(win.window) do return
 	}
 
 	adapter := new(Adapter)
@@ -828,6 +844,14 @@ a11y_attach :: proc(win: ^Window) {
 			adapter,
 		)
 		a11y_table_attrs_hook(window)
+	} else when ODIN_OS == .Windows {
+		adapter.windows = ak.windows_subclassing_adapter_new(
+			hwnd,
+			on_activate,
+			adapter,
+			on_action,
+			adapter,
+		)
 	} else {
 		adapter.unix = ak.unix_adapter_new(
 			on_activate,
@@ -854,8 +878,10 @@ a11y_detach :: proc(win: ^Window) {
 			ak.macos_subclassing_adapter_free(adapter.mac)
 		}
 	} else {
-		if adapter.unix != nil {
-			ak.unix_adapter_free(adapter.unix)
+		when ODIN_OS == .Windows {
+			if adapter.windows != nil do ak.windows_subclassing_adapter_free(adapter.windows)
+		} else {
+			if adapter.unix != nil do ak.unix_adapter_free(adapter.unix)
 		}
 		for request in adapter.pending {
 			ak.action_request_free(request)
@@ -878,7 +904,7 @@ a11y_window_focus :: proc(win: ^Window, focused: bool) {
 		if events != nil {
 			ak.macos_queued_events_raise(events)
 		}
-	} else {
+	} else when ODIN_OS != .Windows {
 		ak.unix_adapter_update_window_focus_state(adapter.unix, focused)
 	}
 }
@@ -892,7 +918,7 @@ a11y_update :: proc(win: ^Window) {
 		a11y_extend()
 	} else {
 		apply_pending(adapter)
-		window_bounds(adapter)
+		when ODIN_OS != .Windows do window_bounds(adapter)
 	}
 
 	for message in win.announce {
