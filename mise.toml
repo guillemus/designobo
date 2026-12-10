@@ -1,5 +1,5 @@
 [tools]
-odin = "dev-2026-11a"
+odin = "dev-2026-12"
 "cargo:naga-cli" = "30.0.1"
 "npm:prettier" = "3.10.1"
 
