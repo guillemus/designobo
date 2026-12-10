@@ -146,8 +146,8 @@ children_of :: proc(board: ^Board, frame: ^Design) -> []^Design {
 	queue := make([dynamic]i64)
 	append(&queue, frame.id)
 
-	for i := 0; i < len(queue); i += 1 {
-		parent_id := queue[i]
+	// queue grows while we walk it
+	for parent_id in queue {
 		for candidate in board.designs.frames {
 			is_child := candidate.parent == parent_id && candidate.id != frame.id
 			if !is_child || slice.contains(queue[:], candidate.id) {
@@ -1573,8 +1573,8 @@ flow_reach :: proc(board: ^Board, root: i64) -> []i64 {
 	append(&reached, root)
 
 	arrows, _ := db.arrow_list(board.page)
-	for i := 0; i < len(reached); i += 1 {
-		current_id := reached[i]
+	// reached grows while we walk it
+	for current_id in reached {
 		for arrow in arrows {
 			if arrow.heads == "dot" {
 				continue

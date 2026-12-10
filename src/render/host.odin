@@ -314,8 +314,7 @@ host_poll :: proc() -> bool {
 	arrived := false
 
 	for len(host.font_requests) > 0 || len(host.file_requests) > 0 {
-		for i := 0; i < len(host.font_requests); i += 1 {
-			request := host.font_requests[i]
+		for request in host.font_requests {
 			arrived = true
 			words := make([dynamic]u32, context.temp_allocator)
 			loading := false
@@ -329,8 +328,7 @@ host_poll :: proc() -> bool {
 		}
 		clear(&host.font_requests)
 
-		for i := 0; i < len(host.file_requests); i += 1 {
-			file := host.file_requests[i]
+		for file in host.file_requests {
 			arrived = true
 
 			file_in_range := file >= 0 && int(file) < len(host.files)

@@ -600,8 +600,9 @@ view_deps :: proc(
 	}
 	named = recorder.named
 
-	for i := 0; i < len(files); i += 1 {
-		dependency := find_design(designs, files[i])
+	// files grows while we walk it
+	for file_id in files {
+		dependency := find_design(designs, file_id)
 		if dependency == nil do continue
 
 		named ||= dependency.named

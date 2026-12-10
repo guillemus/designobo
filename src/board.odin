@@ -27,8 +27,8 @@ with_children :: proc(ids: []string) -> []string {
 		append(&queue, frame_id)
 	}
 
-	for i := 0; i < len(queue); i += 1 {
-		parent_id := queue[i]
+	// queue grows while we walk it
+	for parent_id in queue {
 		for frame in app.frames {
 			if frame.parent != parent_id || seen[frame.id] {
 				continue

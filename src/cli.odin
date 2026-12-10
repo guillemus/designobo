@@ -1436,10 +1436,10 @@ cli_move :: proc(args: Cli_Args) -> string {
 
 	moved := make([dynamic]^Design)
 	append(&moved, frame)
-	for i := 0; i < len(moved); i += 1 {
-		parent_id := moved[i].id
+	// moved grows while we walk it
+	for parent in moved {
 		for other in designs.frames {
-			if other.parent == parent_id && !slice.contains(moved[:], other) {
+			if other.parent == parent.id && !slice.contains(moved[:], other) {
 				append(&moved, other)
 			}
 		}
