@@ -223,10 +223,10 @@ top_bar :: proc() {
 		home_button(LOGO_SIZE)
 		dui.gap(dui_host.ui, 8, 0)
 
-		icon := look.Icon.Sidebar_Hide
+		icon := look.Icon.Panel_Close
 		tooltip := "Hide sidebar  ⌘B"
 		if !sidebar_shown() {
-			icon = .Sidebar_Show
+			icon = .Panel_Open
 			tooltip = "Show sidebar  ⌘B"
 		}
 		if dk_icon_button(icon, tooltip, size = ROW_H) {
