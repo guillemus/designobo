@@ -574,24 +574,6 @@ palette :: proc() {
 				dui.leave(ui)
 			}
 		}
-
-		footer := dui.Box {
-			width = dui.grow(),
-			height = dui.fixed(36 + hairline),
-			padding = {left = 18, right = 18, top = hairline},
-			align = .Center,
-			border = theme.LINE,
-			border_sides = {top = hairline},
-		}
-		if dui.row(ui, footer) {
-			dk_label(
-				"↑↓ to move   ↵ to open   esc to close",
-				{variant = .Label, tone = .Muted, width = dui.grow()},
-			)
-			if shown_count > 0 {
-				dk_label(tprintf("%d", shown_count), {variant = .Label, tone = .Faint})
-			}
-		}
 	}
 
 	if chosen_row >= 0 {
