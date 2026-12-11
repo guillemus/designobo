@@ -116,7 +116,6 @@ check $wrong_box.x $box2.x "a failure sits under the step it leaves"
 is ($wrong_box.y > $box2.y + $box2.h) "below it"
 check $"($box1.x) ($box1.y)" $"($before.x) ($before.y)" "the first step stays where it was"
 has (cli arrows $page) '"Try again" ink sides:left/left' "a way back up the column runs on the left"
-has (cli board $page -o $"($out)/flow.png") $"is a step with no caption: caption ($step1)" "board asks for a caption under each step"
 
 let up = cli new-view $board $sign_in -name "2b · Before" | field
 cli section $flow -add $up

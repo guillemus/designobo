@@ -1145,7 +1145,6 @@ board_issues :: proc(only: string) -> string {
 
 	routed := make([dynamic]Routed, tick_alloc())
 	routes := route_arrows()
-	steps := make(map[i64]bool, allocator = tick_alloc())
 	for arrow in app.arrows {
 		if only != "" && (!pictured[arrow.from_frame] || !pictured[arrow.to_frame]) {
 			continue
@@ -1175,11 +1174,6 @@ board_issues :: proc(only: string) -> string {
 			name = tprintf("arrow %d", arrow.id)
 		}
 		append(&routed, Routed{arrow, name, route})
-
-		if arrow.heads != "dot" {
-			steps[arrow.from_frame] = true
-			steps[arrow.to_frame] = true
-		}
 	}
 
 	runs := make([dynamic]Arrow_Run, tick_alloc())
@@ -1300,20 +1294,6 @@ board_issues :: proc(only: string) -> string {
 				break
 			}
 		}
-	}
-
-	for item in items {
-		if !is_design(item.frame) || !steps[item.frame.id] || has_caption(item.frame.id) {
-			continue
-		}
-
-		issue(
-			&builder,
-			&issue_count,
-			"%s is a step with no caption: caption %d 'What happens here, and what leads on'",
-			item_name(item.frame),
-			item.frame.id,
-		)
 	}
 
 	if issue_count == 0 do strings.write_string(&builder, "no issues\n")

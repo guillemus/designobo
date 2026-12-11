@@ -42,6 +42,8 @@ Build screens from components. Every frame is one: another frame places it by na
    component first, before the screen.
 3. Make the screen with new-frame and write it from tags, adding plain HTML only for what
    appears once. Never write the same HTML twice: make it a component instead.
+   Give a screen only the words its user needs. A title is usually enough: no subtitles, helper
+   text or thank-yous that repeat what the screen already shows.
 4. Check it: screenshot FRAME -o FILE.png, look at the PNG and fix what's wrong.
 5. Keep the rules and descriptions true. When the user says where something goes or how it's
    always done, add a rule (rules add). When what's on a page changes, update its description
@@ -96,21 +98,23 @@ radius. write and styles warn about fixed colours. mode FRAME dark draws a frame
 		`Present work on a board
 
 When the user asks to see, compare, walk through or review screens, build a board: a page they
-read zoomed out, without you explaining it. Answer in chat too; the board is the deliverable.
+read zoomed out. Answer in chat too; the board is the deliverable. Screens, their names and
+arrows carry it: write words only for what those can't show.
 Find the screens with designobo PROJECT, which lists the pages and the rules to follow, and
 ls -page PAGE; look at one with screenshot FRAME -o FILE.png.
 
 1. Build it where the project's and page's rules say. A page of its own is pages new PROJECT
    "Sign-in review" -describe TEXT.
-2. Lead with the answer when they asked a question; when they ask which to pick, say which you
-   recommend and why. On a page of its own: title PAGE 'Sign-in\n= The answer in one line.'
-   On the user's page, keep their title and put it in a note.
+2. A page of your own gets a short title and no subtitle: title PAGE 'Sign-in'. Only when they
+   asked a question, add the answer: title PAGE 'Sign-in\n= Use the second one.' On the user's
+   page, keep their title and put the answer in a note.
 3. new-view PAGE FRAME,... shows screens from any page and follows them as they change:
    14,12 -crop X,Y,W,H -name "Before|After" for a before and after.
    Show every screen on a board at one -scale, so their text reads the same size.
-4. caption VIEW 'Its idea in one line', or point VIEW-N 'Why it matters' for one layer. N is
+4. Don't caption screens. caption VIEW, or point VIEW-N for one layer, only for what a reader
+   can't see, such as an open question: never to restate the screen, its name or an arrow. N is
    the number after the dash in the ids tree prints for the frame the view shows.
-5. arrange for rows, grids and flows, then new-section PAGE NAME IDS with an optional line of context.
+5. arrange for rows, grids and flows, then new-section PAGE NAME IDS to group them.
 6. board PAGE -o FILE.png: look at the PNG and fix every issue until it says no issues. Close
    your reply with the link it prints, after any summary or next steps.
 
@@ -118,9 +122,9 @@ The commands space things for you: place with -right-of and -below, not x and y.
 take anything on a page, and what's attached to it comes along.
 
 Flows: one frame per step, named "1 · Sign in", and "2a · Wrong code" for what branches off
-it. Crop each to what changes (new-view -crop), so steps tell apart zoomed out. caption each
-with what happens and what leads on. Join them with arrow, frame to frame, labelled in a word
-with what the user does. Arrows are ink; red for a failure, yellow for waiting, -dashed when
+it. Crop each to what changes (new-view -crop), so steps tell apart zoomed out. Join them with
+arrow, frame to frame, labelled in a word with what the user does: draw every way from one
+screen to another, as an arrow says more than a caption. Arrows are ink; red for a failure, yellow for waiting, -dashed when
 the system moves on by itself. Then arrange PAGE flow -root FIRST: the path runs left to right,
 and each step's branches stack in a column under it (-above IDS puts some over it).
 
@@ -469,7 +473,7 @@ A heading that starts with a step number (## 2a Wrong code) shows the number in 
 		`
 
 example:
-  designobo note 4 '^ Variation B\n## Search first\nThe list leads with search.' -below 12`,
+  designobo note 4 '## Open question\nDoes search stay on mobile?' -below 12`,
 	},
 	{
 		"title",
@@ -480,7 +484,7 @@ changes. A page has one: title again rewrites it. The first line is the title; l
 the roles note gives them, so '= ' adds the answer.
 
 example:
-  designobo title 30 'Sign-in review\n= Two of eight people got stuck at the code.'`,
+  designobo title 30 'Sign-in review'`,
 	},
 	{"edit-note", "NOTE TEXT|- [-w W]", "rewrite a note or caption", "Takes TEXT as note does."},
 	{
@@ -491,7 +495,7 @@ example:
 caption again rewrites it. Takes TEXT as note does.
 
 example:
-  designobo caption 12 'Variation B: search leads, filters fold into a sheet.'`,
+  designobo caption 12 'Undecided: do filters stay on mobile?'`,
 	},
 	{
 		"new-section",
@@ -503,7 +507,7 @@ moves with its frames and its frames with it; frames placed beside one in it joi
 its id.
 
 example:
-  designobo new-section 4 "Checkout" 12,13,14 -text "Three ways to shorten the form."`,
+  designobo new-section 4 "Checkout" 12,13,14`,
 	},
 	{
 		"section",
@@ -536,7 +540,7 @@ above the frames by itself.
 		"FROM TO [-label L] [-color C] [-dashed] [-heads H] [-from-side S] [-to-side S]",
 		"draw an arrow from one frame to another",
 		`FROM and TO are frame ids. An arrow leaves one frame's edge and enters the other's; say which
-button leads on in its label and the caption. Arrows follow frames when they move. Prints the
+button leads on in its label. Arrows follow frames when they move. Prints the
 arrow's id.
 
   -label L      a word or two, in a gap in the line
@@ -573,7 +577,7 @@ placed.
 		`
 
 examples:
-  designobo new-view 30 12@wrong,12@expired -below 31 -caption "2a and 2b: when the code fails"
+  designobo new-view 30 12@wrong,12@expired -below 31
   designobo new-view 30 14,12 -crop 0,600,800,300 -name "Before|After"`,
 	},
 	{

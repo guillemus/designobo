@@ -1986,7 +1986,7 @@ cli_frame_end :: proc(text: string) -> (i64, string) {
 
 	if node != "" {
 		return 0, fmt.aprintf(
-			"%s is a layer: arrows join whole frames, edge to edge; say which button in -label and the caption",
+			"%s is a layer: arrows join whole frames, edge to edge; say which button in -label",
 			text,
 		)
 	}
