@@ -25,4 +25,4 @@ Run the .nu helpers from outside the designobo repo: there, mise's `nu` sets `DE
 - Fix the copies with `write`, `styles` and `text`.
 - Tell judges to measure in the screenshots (px, colour, size), cropping and zooming with magick.
 
-Finish with `[Open in Designobo](https://designobo.com/app/open?project=PROJECT&frames=IDS)`.
+Finish with `[Open in Designobo](designobo://projects/PROJECT_ID?frames=IDS)` (numeric ids).

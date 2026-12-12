@@ -11,6 +11,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:log"
 import "core:mem/virtual"
+import "core:net"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -1900,16 +1901,57 @@ open_link :: proc(url: string) {
 	path, _, query := strings.partition(rest, "?")
 
 	trimmed_path := strings.trim_suffix(path, "/")
-	project_text := strings.trim_prefix(trimmed_path, "projects/")
-	project, ok := strconv.parse_i64(project_text)
-	if !ok || !strings.has_prefix(path, "projects/") {
+	if !strings.has_prefix(path, "projects/") {
 		toast("Can't open that link")
 		return
 	}
 
-	if _, err := db.project_get(project, tick_alloc()); err != nil {
-		toast("That project isn't here")
+	project_text := strings.trim_prefix(trimmed_path, "projects/")
+	if project_text == "" || strings.contains(project_text, "/") {
+		toast("Can't open that link")
 		return
+	}
+
+	project, ok := strconv.parse_i64(project_text)
+	if ok {
+		if _, err := db.project_get(project, tick_alloc()); err != nil {
+			toast("That project isn't here")
+			return
+		}
+	} else {
+		decoded, decoded_ok := net.percent_decode(project_text, tick_alloc())
+		if !decoded_ok {
+			toast("Can't open that link")
+			return
+		}
+
+		wanted_name := strings.to_lower(strings.trim_space(decoded), tick_alloc())
+		projects, err := db.project_list(allocator = tick_alloc())
+		if err != nil {
+			toast("That project isn't here")
+			return
+		}
+
+		found: i64
+		for candidate in projects {
+			if strings.to_lower(candidate.name, tick_alloc()) != wanted_name {
+				continue
+			}
+
+			if found != 0 {
+				toast("More than one project has that name")
+				return
+			}
+
+			found = candidate.id
+		}
+
+		if found == 0 {
+			toast("That project isn't here")
+			return
+		}
+
+		project = found
 	}
 
 	page: i64

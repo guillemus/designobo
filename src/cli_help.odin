@@ -13,7 +13,7 @@ Cli_Topic :: struct {
 }
 
 CLI_INTRO :: `designobo edits the Designobo canvas the user has open; they see changes live.
-Projects hold pages, pages hold frames: HTML designs. A project can be named instead of its id.
+Projects hold pages, pages hold frames: HTML designs. Commands take ids; only projects and themes can be named instead.
 Screens are built from components, frames other frames place by name.
 designobo on its own lists the projects, with what goes in each.
 
@@ -50,7 +50,8 @@ Build screens from components. Every frame is one: another frame places it by na
    (describe) and any rule that no longer holds (rules set).
 6. Close your reply with a Markdown link to the frames you changed, which opens them in the
    app. It goes last, after any summary or next steps:
-   [Open in Designobo](designobo://projects/PROJECT?frames=ID,ID)
+   [Open in Designobo](designobo://projects/PROJECT_ID?frames=ID,ID)
+   Use numeric ids (e.g. designobo://projects/7?frames=12,13).
 
 Make a component as a frame of its own, sized to one copy, and mark what changes between
 copies with data-prop. On a text it's text (label="Pay rent"); on any other layer it's a
