@@ -501,6 +501,27 @@ update_fetch :: proc(job: ^Update_Job, url: string) -> ([dynamic]u8, bool) {
 	return body, ok
 }
 
+// A square icon button in the dashboard's top bar.
+top_bar_button_box :: proc(label: string, hovered: bool) -> dui.Box {
+	fill := theme.SURFACE
+	if hovered do fill = theme.SURFACE_RAISED
+
+	return {
+		width = dui.fixed(36),
+		height = dui.fixed(36),
+		align = .Center,
+		justify = .Center,
+		radius = theme.RADIUS_MD,
+		fill = fill,
+		border = theme.LINE,
+		border_width = 1,
+		clickable = true,
+		cursor = .Pointer,
+		role = .Button,
+		label = label,
+	}
+}
+
 // The top bar's update button: check, then download, then restart, all in place.
 update_button :: proc() {
 	if !update_enabled() do return
@@ -526,20 +547,7 @@ update_button :: proc() {
 
 	id := dui.make_id(ui, #location())
 	result := dui.interact(ui, id)
-	button := dui.Box {
-		width        = dui.fixed(36),
-		height       = dui.fixed(36),
-		align        = .Center,
-		justify      = .Center,
-		radius       = theme.RADIUS_MD,
-		fill         = result.hovered ? theme.SURFACE_RAISED : theme.SURFACE,
-		border       = theme.LINE,
-		border_width = 1,
-		clickable    = true,
-		cursor       = .Pointer,
-		role         = .Button,
-		label        = "Check for updates",
-	}
+	button := top_bar_button_box("Check for updates", result.hovered)
 
 	tip := "Check for updates"
 	#partial switch update.state {

@@ -262,9 +262,26 @@ dashboard_top_bar :: proc() {
 			) {
 				update_button()
 				license_pill()
+				settings_button()
 			}
 		}
 	}
+}
+
+@(private = "file")
+settings_button :: proc() {
+	ui := dui_host.ui
+	id := dui.make_id(ui, #location())
+	result := dui.interact(ui, id)
+	if result.clicked do open_settings()
+
+	icon_color := theme.INK_SECONDARY
+	if result.hovered do icon_color = theme.INK
+
+	dui.enter_node(ui, id, top_bar_button_box("Settings", result.hovered))
+	dk_icon(.Settings, icon_color, 16)
+	dui.leave(ui)
+	dk_tooltip("Settings (⌘,)", id, false)
 }
 
 @(private = "file")
