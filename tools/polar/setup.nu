@@ -10,7 +10,7 @@ const properties = {prefix: DESIGNOBO, expires: null, activations: {limit: 3, en
 def --wrapped polar [...args: string] { ^polar ...$args --json | from json }
 
 def main [] {
-    let site = $env.SITE? | default https://native.designobo.com
+    let site = $env.SITE? | default https://designobo.com
     let org = polar auth whoami | get organization
     print -e $"Setting up Designobo in ($org.slug) \(($org.environment))"
 

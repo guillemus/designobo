@@ -45,5 +45,5 @@ if $ours { rm -rf $skill }
 
 do {
     hide-env -i DESIGNOBO_DB
-    http get https://native.designobo.com/install.sh | ^sh
+    http get https://designobo.com/install.sh | ^sh
 }

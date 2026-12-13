@@ -19,8 +19,8 @@ when LICENSE_SANDBOX {
 } else {
 	POLAR_API :: "https://api.polar.sh"
 	POLAR_ORG_ID :: "57207038-dcbd-4632-a8f5-4476b789488d"
-	BUY_URL :: "https://native.designobo.com/buy"
-	MANAGE_URL :: "https://native.designobo.com/account"
+	BUY_URL :: "https://designobo.com/buy"
+	MANAGE_URL :: "https://designobo.com/account"
 }
 
 LICENSE_OFFLINE_DAYS :: 14
