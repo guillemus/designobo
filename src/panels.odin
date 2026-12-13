@@ -877,6 +877,19 @@ delete_page :: proc(page_id: i64) {
 }
 
 page_menu_items :: proc(listed_page: db.Page) {
+	// ⌘C copies only the open page.
+	shortcut := ""
+	if listed_page.id == app.page do shortcut = "⌘C"
+
+	copy_options := dui.Menu_Item {
+		icon_svg = look.ICON_SVG[.Copy],
+		shortcut = shortcut,
+	}
+	if dui.menu_item(dui_host.ui, "Copy reference", copy_options) {
+		copy_page_reference(listed_page.id)
+		show_copied_at(platform.state.mouse)
+	}
+
 	if dui.menu_item(dui_host.ui, "Rename page", {icon_svg = look.ICON_SVG[.Pencil]}) {
 		panels.page_renaming = listed_page.id
 		panels.page_rename_started = false
@@ -993,9 +1006,28 @@ page_lift_ease :: proc(progress: f32) -> f32 {
 
 editor_menus :: proc() {
 	ui := dui_host.ui
-	if dui.menu(ui, {}, {id = dui.id(ui, CANVAS_MENU), width = 176}) {
-		if dui.menu_item(ui, "Make preview", {icon_svg = look.ICON_SVG[.Image]}) {
-			make_preview()
+	// A context menu on the canvas, so macOS shows it as a native one.
+	ui.last_id = canvas.id
+	ui.last_node = canvas_node_idx
+	menu := dui.Menu {
+		id       = dui.id(ui, CANVAS_MENU),
+		width    = 176,
+		disabled = app.tool != .Move,
+	}
+	if dui.context_menu(ui, menu) {
+		if dui.menu_item(
+			ui,
+			"Copy reference",
+			{icon_svg = look.ICON_SVG[.Copy], shortcut = "⌘C"},
+		) {
+			copy_selection()
+			show_copied_at(menu_point)
+		}
+
+		if menu_frame != 0 {
+			if dui.menu_item(ui, "Make preview", {icon_svg = look.ICON_SVG[.Image]}) {
+				make_preview()
+			}
 		}
 	}
 }
@@ -1255,6 +1287,7 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 		hovered^ = strings.clone(row.id, tick_alloc())
 	}
 	dui.enter_node(ui, id, box)
+	row_node_idx := ui.stack[len(ui.stack) - 1]
 
 	if row.has_children {
 		expanded := panels.expanded[row.id]
@@ -1299,6 +1332,21 @@ layer_row_body :: proc(row: Layer_Row, hovered: ^string) {
 	}
 	_ = dk_label(row.name, {variant = .Compact, tone = tone, width = dui.grow()})
 	dui.leave(ui)
+
+	ui.last_id = id
+	ui.last_node = row_node_idx
+	if dui.context_menu(ui, {id = dui.sub_id(id, 1), width = 200}) {
+		if !is_selected(row.id) do select_only(row.id)
+
+		copy_options := dui.Menu_Item {
+			icon_svg = look.ICON_SVG[.Copy],
+			shortcut = "⌘C",
+		}
+		if dui.menu_item(ui, "Copy reference", copy_options) {
+			copy_selection()
+			show_copied_at(platform.state.mouse)
+		}
+	}
 }
 
 // The web app's layer icons.
@@ -1485,19 +1533,24 @@ zoom_control :: proc() {
 }
 
 menu_frame: i64
+menu_point: [2]f32
 
 CANVAS_MENU :: "canvas menu"
 
 canvas_menu :: proc(point: [2]f32) {
+	end_text_edit()
+
+	// Selects what a left click would, so the menu acts on it.
+	zone, _, picked_id := render.pick(f64(point.x), f64(point.y), first_selected(), {})
 	menu_frame = 0
-	zone, _, picked_id := render.pick(f64(point.x), f64(point.y), "", {})
-	if zone == .Node || zone == .Label {
+	if zone == .None {
+		clear_selection()
+	} else {
 		menu_frame = frame_of_node(picked_id)
+		if !is_selected(picked_id) do select_only(picked_id)
 	}
 
-	if menu_frame != 0 {
-		dui.open_menu_at(dui_host.ui, dui.id(dui_host.ui, CANVAS_MENU), point)
-	}
+	menu_point = point
 }
 
 make_preview :: proc() {

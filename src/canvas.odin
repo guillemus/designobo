@@ -129,6 +129,7 @@ first_selected :: proc() -> string {
 
 // The canvas's input this frame: a dui region under the title bar, below every panel.
 canvas: dui.Region
+canvas_node_idx: i32
 
 @(private = "file")
 Canvas_Paint :: struct {
@@ -161,6 +162,7 @@ canvas_region :: proc() {
 	}
 	dui.gpu_box(ui, drawn, canvas_prepare, &canvas_paint)
 	canvas = dui.region(ui, box)
+	canvas_node_idx = ui.last_node
 
 	// Keys go to the canvas whenever no dui control has them.
 	if ui.focus == 0 && !dui_layer_open() {

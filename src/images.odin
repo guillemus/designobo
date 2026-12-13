@@ -526,7 +526,7 @@ copy_selection :: proc() -> [dynamic]i64 {
 	end_text_edit()
 
 	if len(app.selection) == 0 {
-		copy_page_reference()
+		copy_page_reference(app.page)
 		return ids
 	}
 
@@ -584,13 +584,13 @@ clip_fill :: proc(project: i64, frames: []^Design, reference: string) {
 	clipboard.text = strings.clone(reference, clip_alloc)
 }
 
-copy_page_reference :: proc() {
-	if app.page == 0 do return
+copy_page_reference :: proc(page_id: i64) {
+	if page_id == 0 do return
 
 	builder := strings.builder_make(tick_alloc())
 	fmt.sbprintf(&builder, "designobo project: %d", app.project.id)
 	for page in app.pages {
-		if page.id == app.page && page.name != "" {
+		if page.id == page_id && page.name != "" {
 			fmt.sbprintf(&builder, "\npage: %s", page.name)
 		}
 	}
@@ -680,15 +680,16 @@ copied_shown_at: f64 = -1
 show_copied :: proc() {
 	mouse_on_canvas := contains(canvas_rect(), platform.state.mouse) && canvas.hovered
 	if mouse_on_canvas {
-		copied_badge_at = platform.state.mouse
+		show_copied_at(platform.state.mouse)
 	} else if len(app.selection) > 0 {
 		last_selected := app.selection[len(app.selection) - 1]
 		node_rect, _ := render.node_world_rect(last_selected)
-		copied_badge_at = screen_of(node_rect[0], node_rect[1] + node_rect[3])
-	} else {
-		return
+		show_copied_at(screen_of(node_rect[0], node_rect[1] + node_rect[3]))
 	}
+}
 
+show_copied_at :: proc(point: [2]f32) {
+	copied_badge_at = point
 	copied_shown_at = clock.time
 }
 
