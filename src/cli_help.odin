@@ -53,7 +53,7 @@ Build screens from components. Every frame is one: another frame places it by na
    [Open in Designobo](designobo://projects/PROJECT_ID?frames=ID,ID)
    Use numeric ids (e.g. designobo://projects/7?frames=12,13).
    Only in T3 Code (you have t3-code tools), which can't open designobo:// links, write it as
-   https://designobo.com/open#projects/PROJECT_ID?frames=ID,ID instead.
+   https://designobo.com/open/projects/PROJECT_ID?frames=ID,ID instead.
 
 Make a component as a frame of its own, sized to one copy, and mark what changes between
 copies with data-prop. On a text it's text (label="Pay rent"); on any other layer it's a
