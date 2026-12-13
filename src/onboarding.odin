@@ -83,15 +83,39 @@ open_onboarding :: proc(step := Onboard_Step.Animation) {
 }
 
 onboarding_finish :: proc() {
-	db_saved(db.pref_set("onboarded", "1"), "Can't save onboarding")
-	return_project := onboarding.return_project
-	open_dashboard()
+	welcome, err := save_onboarding()
+	if !db_saved(err, "Can't finish setup") do return
 
-	if return_project != 0 {
-		open_project(return_project)
-	} else if len(app.projects) == 0 {
-		new_project()
+	if welcome != 0 {
+		open_project(welcome)
+		return
 	}
+
+	open_dashboard()
+	if onboarding.return_project != 0 do open_project(onboarding.return_project)
+}
+
+// Setup can be reopened from the palette. Only its first completion in an empty library
+// creates the tour, in the same transaction that marks setup complete.
+@(private = "file")
+save_onboarding :: proc() -> (welcome: i64, err: db.Error) {
+	context.allocator = tick_alloc()
+	db.begin() or_return
+	defer if err != nil do db.rollback()
+
+	seen := db.pref_get("onboarded") or_return
+	if seen == "" {
+		projects := db.project_list() or_return
+		if len(projects) == 0 {
+			welcome = create_welcome_project() or_return
+			// Reopen with the same viewport the tour's camera was fitted to.
+			db.pref_set("focus", "1") or_return
+			db.pref_set("project", tprintf("%d", welcome)) or_return
+		}
+		db.pref_set("onboarded", "1") or_return
+	}
+
+	return welcome, db.commit()
 }
 
 welcome_screen :: proc() {

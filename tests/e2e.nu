@@ -40,6 +40,48 @@ def section [log: string, name: string] {
     $rest | take until { str starts-with "--" } | str join "\n"
 }
 
+# Scripted launches skip onboarding. Enter the same flow through the palette, installing
+# the skill and command only in the test home.
+def --env onboarding [] {
+    let home = $"($out)/welcome-home" | path expand
+    mkdir $home
+    $env.HOME = $home
+    $env.PATH = $env.PATH | prepend $"($home)/.local/bin"
+    let setup = "idle;key:cmd+k;type:Welcome and setup;wait:150;key:enter;wait:200;key:esc;wait:800"
+    let welcome = 'at project "Welcome", page "Record sleeves" (1 pages)'
+
+    $env.DESIGNOBO_DB = "tmp/e2e-welcome-skip.db"
+    let log = $"($out)/welcome-skip.log"
+    drive $log $"($setup);click:@Skip for now;idle;status"
+    expect $log $welcome "skipping setup also opens the tour"
+
+    $env.DESIGNOBO_DB = "tmp/e2e-welcome.db"
+    let log = $"($out)/welcome.log"
+    drive $log $"($setup);click:@Install;idle;status;snapshot;shot:($out)/welcome.png"
+    expect $log $welcome "install opens Welcome directly"
+    is ($"($home)/.agents/skills/designobo/SKILL.md" | path exists) "setup installed the skill"
+    for n in 1..5 {
+        expect $log $'frame "Stereo 0($n) ·' $"tour frame ($n) is visible"
+    }
+
+    let log = $"($out)/welcome-reopen.log"
+    drive $log $"idle;status;frame:Stereo 02 · Rename the record;key:shift+2;wait:400;idle;
+        hold:cmd;click:@node:Album title;hold;key:enter;status;type:Waves;key:esc;idle;
+        ($setup);key:esc;idle;status;home;idle;status"
+    expect $log "focus true" "the tour reopens with its full viewport"
+    expect $log ': "Phase"' "the album title is editable with Enter"
+    expect $log "at dashboard, 1 projects" "repeating setup keeps a single project"
+    let titles = ^sqlite3 $env.DESIGNOBO_DB "SELECT count(*) FROM frames WHERE instr(html, '>Waves</p>')"
+    is ($titles == "1") "repeating setup preserves the edited title"
+
+    $env.DESIGNOBO_DB = "tmp/e2e-welcome-existing.db"
+    let log = $"($out)/welcome-existing.log"
+    touch $env.DESIGNOBO_DB
+    is ((cli $log new-project Existing) == 0) "created a project before first setup"
+    drive $log $"($setup);key:esc;idle;status"
+    expect $log "at dashboard, 1 projects" "first setup leaves an existing library alone"
+}
+
 # Landing (103) sits at world -720,-478 in "Fidelity loop"; its headline is 103-21.
 def --env editor [] {
     let log = $"($out)/run.log"
@@ -317,6 +359,7 @@ def --env license [] {
 def --env "main part" [name: string] {
     cd $repo
     match $name {
+        onboarding => { onboarding }
         editor => { editor }
         session => { session }
         live => { live }
@@ -341,7 +384,7 @@ def main [...parts: string] {
     ^(app) seed | ignore
 
     let parts = if ($parts | is-empty) {
-        [editor session live pages license]
+        [onboarding editor session live pages license]
     } else {
         $parts
     }
