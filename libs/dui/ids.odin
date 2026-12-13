@@ -1,24 +1,39 @@
 package dui
 
+import "base:intrinsics"
 import "base:runtime"
 
 mix :: #force_inline proc "contextless" (a, b: u64) -> u64 {
-	x := a ~ (b + 0x9e3779b97f4a7c15 + (a << 6) + (a >> 2))
-	x ~= x >> 33
-	x *= 0xff51afd7ed558ccd
-	x ~= x >> 33
-	x *= 0xc4ceb9fe1a85ec53
-	x ~= x >> 33
-	return x
+	p := u128(a ~ 0xa0761d6478bd642f) * u128(b ~ 0xe7037ed1a0b428db)
+	return u64(p) ~ u64(p >> 64)
 }
 
 hash_string :: proc "contextless" (text: string) -> u64 {
-	hash: u64 = 0xcbf29ce484222325
-	for i in 0 ..< len(text) {
-		hash ~= u64(text[i])
-		hash *= 0x100000001b3
+	n := len(text)
+	if n == 0 do return 0xcbf29ce484222325
+	ptr := raw_data(text)
+	h: u64 = 0x9e3779b97f4a7c15 ~ u64(n)
+	if n <= 8 {
+		v: u64
+		if n >= 4 {
+			lo := intrinsics.unaligned_load((^u32)(ptr))
+			hi := intrinsics.unaligned_load((^u32)(uintptr(ptr) + uintptr(n - 4)))
+			v = u64(lo) | (u64(hi) << 32)
+		} else {
+			v = (u64(ptr[0]) << 16) | (u64(ptr[n >> 1]) << 8) | u64(ptr[n - 1])
+		}
+		return mix(h, v)
 	}
-	return hash
+	i := 0
+	for ; i + 8 <= n; i += 8 {
+		w := intrinsics.unaligned_load((^u64)(uintptr(ptr) + uintptr(i)))
+		h = mix(h, w)
+	}
+	if i < n {
+		w := intrinsics.unaligned_load((^u64)(uintptr(ptr) + uintptr(n - 8)))
+		h = mix(h ~ 0x517cc1b727220a95, w)
+	}
+	return h
 }
 
 // Address space layout randomisation moves the whole binary, so file paths taken relative to a
@@ -27,21 +42,22 @@ hash_string :: proc "contextless" (text: string) -> u64 {
 id_base: u8
 
 loc_hash :: #force_inline proc "contextless" (loc: runtime.Source_Code_Location) -> u64 {
-	file_addr := uintptr(raw_data(loc.file_path))
-	file_hash := u64(file_addr - uintptr(&id_base))
-	line_hash := mix(file_hash, u64(loc.line))
-	return mix(line_hash, u64(loc.column))
+	file_hash := u64(uintptr(raw_data(loc.file_path)) - uintptr(&id_base))
+	lc := (u64(loc.line) << 20) | u64(loc.column)
+	return mix(file_hash, lc)
 }
 
-current_scope :: proc(ui: ^UI) -> Id {
+current_scope :: #force_inline proc(ui: ^UI) -> Id {
 	if len(ui.scopes) == 0 do return 0
 
 	return ui.scopes[len(ui.scopes) - 1]
 }
 
-make_id :: proc(ui: ^UI, loc: runtime.Source_Code_Location, key: u64 = 0) -> Id {
-	scope_hash := mix(u64(current_scope(ui)), loc_hash(loc))
-	hash := mix(scope_hash, key)
+make_id :: #force_inline proc(ui: ^UI, loc: runtime.Source_Code_Location, key: u64 = 0) -> Id {
+	scope := u64(ui.scopes[len(ui.scopes) - 1]) if len(ui.scopes) > 0 else 0
+	file_hash := u64(uintptr(raw_data(loc.file_path)) - uintptr(&id_base))
+	lc := (u64(loc.line) << 20) | u64(loc.column)
+	hash := mix(scope ~ (file_hash * 0x9e3779b97f4a7c15), (lc ~ 0x517cc1b727220a95) + key * 0x94d049bb133111eb)
 
 	seen_count := seen_bump(ui, Id(hash))
 	if seen_count > 0 {
@@ -62,8 +78,8 @@ Seen_Slot :: struct {
 // The ids made this frame, to tell repeats apart: open addressing on the id itself, which is a
 // hash already. Slots of other frames count as empty, so a new frame clears nothing.
 @(private)
-seen_bump :: proc(ui: ^UI, id: Id) -> (before: u32) {
-	if (ui.seen_used + 1) * 2 > len(ui.seen) do seen_grow(ui)
+seen_bump :: #force_inline proc(ui: ^UI, id: Id) -> (before: u32) {
+	if (ui.seen_used + 1) * 10 > len(ui.seen) * 7 do seen_grow(ui)
 
 	mask := len(ui.seen) - 1
 	at := int(u64(id)) & mask
@@ -112,7 +128,7 @@ seen_reset :: proc(ui: ^UI) {
 	}
 }
 
-sub_id :: proc(id: Id, tag: u64) -> Id {
+sub_id :: #force_inline proc(id: Id, tag: u64) -> Id {
 	return Id(mix(u64(id), tag))
 }
 

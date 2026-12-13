@@ -197,6 +197,20 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 		}
 
 		timeout = extra_timeout(host, timeout)
+		allow_trim_timeout := true
+		when DUI_TEST {
+			if host.script.active && script_args.virtual do allow_trim_timeout = false
+		}
+		if allow_trim_timeout {
+			if trim_ms := window_trim_wait(&host.win); trim_ms >= 0 {
+				timeout = trim_ms if timeout < 0 else min(timeout, trim_ms)
+			}
+			for extra in host.windows {
+				if trim_ms := window_trim_wait(&extra.win); trim_ms >= 0 {
+					timeout = trim_ms if timeout < 0 else min(timeout, trim_ms)
+				}
+			}
+		}
 		got_event: bool
 		if host.holding_up {
 			event = host.held_up
@@ -245,7 +259,11 @@ run_host :: proc(config: Config, app: App_Proc, data: rawptr) -> int {
 				quiet = false
 			}
 		}
-		if host.config.poll != nil && quiet && !polled && len(host.windows) == 0 {
+		if quiet && !polled && host.want_windows == 0 && extra_all_quiet(host) {
+			_ = window_trim_if_idle(&host.win)
+			for extra in host.windows {
+				_ = window_trim_if_idle(&extra.win)
+			}
 			when DUI_TRACE do trace_work_end(host)
 			free_all(context.temp_allocator)
 			continue

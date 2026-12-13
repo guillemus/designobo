@@ -120,8 +120,8 @@ floating_panel :: proc(ui: ^UI, options: Floating_Panel, loc := #caller_location
 	heading_id := sub_id(id, 2)
 	heading_idx := add_node(ui, heading_id, .Text, {text = {weight = .Bold}, role = .Heading})
 	set_text(ui, heading_idx, options.title)
-	ui.nodes[heading_idx].a11y.place.level = 2
-	ui.nodes[heading_idx].wrap = false
+	node_a11y_mut(ui, &ui.nodes[heading_idx]).place.level = 2
+	ui.nodes[heading_idx].bits -= {.Wrap}
 	leave(ui)
 
 	enter_node(ui, sub_id(id, 3), {width = grow(), padding = all(12), gap = 8})

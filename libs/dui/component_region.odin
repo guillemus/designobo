@@ -17,11 +17,11 @@ pointer_zoomed :: proc(pointer: Pointer) -> bool {
 
 @(private)
 region_trampoline :: proc(ui: ^UI, node: ^Node) {
-	slots := ([^]rawptr)(node.draw_data)
+	slots := ([^]rawptr)(ui.node_extras[node.extra_idx].draw_data)
 	draw := (^Draw_Proc)(&slots[0])^
 	data := slots[1]
 	rect := Rect{node.x, node.y, node.w, node.h}
-	clip := node.clip_rect
+	clip := ui.paint_clip
 
 	set_clip(ui, rect_intersect(clip, rect), true)
 	ui.drawing_region, ui.drawing_region_rect = node.id, rect
@@ -86,8 +86,7 @@ region_raw :: proc(
 	(^Draw_Proc)(&slots[0])^ = draw
 	slots[1] = data
 
-	ui.nodes[new_node_idx].draw = region_trampoline
-	ui.nodes[new_node_idx].draw_data = &slots[0]
+	node_set_draw(ui, new_node_idx, region_trampoline, &slots[0])
 	ui.last_id = id
 	ui.last_node = new_node_idx
 

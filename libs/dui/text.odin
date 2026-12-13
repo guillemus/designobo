@@ -1,10 +1,16 @@
 package dui
 
+import "core:mem"
+import "core:slice"
+import "core:strings"
 import "core:unicode/utf8"
 
 // Frames a shape is kept without being drawn. Typing makes a new paragraph each key and the old
 // one is never drawn again, so keeping shapes longer grows the cache by the paragraph per key.
 SHAPE_MAX_AGE :: 2
+SHAPE_FREE_CAP :: 1024
+SHAPE_FAST_SIZE :: 4096
+SHAPE_FAST_MASK :: SHAPE_FAST_SIZE - 1
 
 Shape_Entry :: struct {
 	shaped: Shaped,
@@ -16,9 +22,22 @@ shape :: proc(ui: ^UI, font: Font, size: f32, text: string, rtl := false) -> ^Sh
 	key := mix(font_size_hash, hash_string(text)) ~ u64(len(text))
 	if rtl do key = mix(key, 0x7a1)
 
+	if len(ui.shape_fast) == 0 {
+		ui.shape_fast = make([]Shape_Fast_Slot, SHAPE_FAST_SIZE, ui.allocator)
+	}
+	slot := &ui.shape_fast[key & SHAPE_FAST_MASK]
+	if slot.entry != nil && slot.key == key {
+		cached := slot.entry
+		if !cached.shaped.pending {
+			cached.frame = ui.frame
+			return &cached.shaped
+		}
+	}
+
 	if cached, ok := ui.shapes[key]; ok {
 		if cached.shaped.pending && cached.frame != ui.frame && ui.host.shape != nil {
 			clear(&cached.shaped.clusters)
+			clear(&cached.shaped.segs)
 			cached.shaped.width = 0
 			cached.shaped.pending = false
 			cached.shaped.measured = false
@@ -27,6 +46,7 @@ shape :: proc(ui: ^UI, font: Font, size: f32, text: string, rtl := false) -> ^Sh
 		}
 
 		cached.frame = ui.frame
+		slot^ = {key, cached}
 		return &cached.shaped
 	}
 
@@ -34,8 +54,21 @@ shape :: proc(ui: ^UI, font: Font, size: f32, text: string, rtl := false) -> ^Sh
 	count(.Shape_Misses)
 	count(.Shaped_Bytes, len(text))
 
-	entry := new(Shape_Entry, ui.allocator)
-	entry.shaped.clusters = make([dynamic]Cluster, 0, len(text), ui.allocator)
+	entry: ^Shape_Entry
+	if len(ui.shape_free) > 0 {
+		entry = pop(&ui.shape_free)
+		clusters := entry.shaped.clusters
+		segs := entry.shaped.segs
+		clear(&clusters)
+		clear(&segs)
+		entry.shaped = {
+			clusters = clusters,
+			segs     = segs,
+		}
+	} else {
+		entry = new(Shape_Entry, ui.allocator)
+		entry.shaped.clusters = make([dynamic]Cluster, 0, len(text), ui.allocator)
+	}
 	if ui.host.shape != nil {
 		ui.host.shape(ui.host.user, font, size, text, rtl, &entry.shaped)
 	} else {
@@ -46,6 +79,7 @@ shape :: proc(ui: ^UI, font: Font, size: f32, text: string, rtl := false) -> ^Sh
 
 	entry.frame = ui.frame
 	ui.shapes[key] = entry
+	slot^ = {key, entry}
 
 	return &entry.shaped
 }
@@ -72,16 +106,41 @@ fallback_shape :: proc(size: f32, text: string, out: ^Shaped, rtl := false) {
 
 @(private)
 evict_shapes :: proc(ui: ^UI) {
-	dead_keys := make([dynamic]u64, 0, 64, ui.temp)
+	if len(ui.shapes) == 0 do return
+
+	dead_keys: [dynamic]u64
 	for key, entry in ui.shapes {
 		if entry.frame + SHAPE_MAX_AGE < ui.frame {
+			if dead_keys == nil do dead_keys = make([dynamic]u64, 0, 64, ui.temp)
 			append(&dead_keys, key)
 		}
 	}
 
-	for key in dead_keys {
-		free_shape(ui, ui.shapes[key])
-		delete_key(&ui.shapes, key)
+	if len(dead_keys) > 0 {
+		if len(ui.shape_fast) > 0 do slice.zero(ui.shape_fast)
+		for key in dead_keys {
+			entry := ui.shapes[key]
+			delete_key(&ui.shapes, key)
+			if len(ui.shape_free) < SHAPE_FREE_CAP &&
+			   cap(entry.shaped.clusters) <= 128 &&
+			   cap(entry.shaped.levels) == 0 &&
+			   cap(entry.shaped.segs) <= 32 {
+				append(&ui.shape_free, entry)
+			} else {
+				free_shape(ui, entry)
+			}
+		}
+
+		// Rehash oversized map after large bursts (e.g. cold 20k-row frame) so evict_shapes
+		// stops scanning 100k+ empty buckets every frame.
+		if cap(ui.shapes) > 1024 && len(ui.shapes) * 8 < cap(ui.shapes) {
+			fresh := make(map[u64]^Shape_Entry, max(len(ui.shapes) * 2, 256), ui.allocator)
+			for key, entry in ui.shapes {
+				fresh[key] = entry
+			}
+			delete(ui.shapes)
+			ui.shapes = fresh
+		}
 	}
 }
 
@@ -91,12 +150,18 @@ shapes_clear :: proc(ui: ^UI) {
 		free_shape(ui, entry)
 	}
 	clear(&ui.shapes)
+	for entry in ui.shape_free {
+		free_shape(ui, entry)
+	}
+	clear(&ui.shape_free)
+	if len(ui.shape_fast) > 0 do slice.zero(ui.shape_fast)
 }
 
 @(private)
 free_shape :: proc(ui: ^UI, entry: ^Shape_Entry) {
 	delete(entry.shaped.clusters)
 	delete(entry.shaped.levels)
+	delete(entry.shaped.segs)
 	free(entry, ui.allocator)
 }
 
@@ -125,6 +190,7 @@ Text_Layout :: struct {
 	width:    f32,
 	height:   f32,
 	max_word: f32,
+	single:   [1]Line,
 }
 
 @(private)
@@ -239,6 +305,31 @@ can_break_between :: proc(before, after: rune) -> bool {
 	return is_cjk(before) || is_cjk(after)
 }
 
+@(private)
+alloc_text_layout :: #force_inline proc(ui: ^UI, allocator: mem.Allocator) -> ^Text_Layout {
+	if allocator.procedure == ui.temp.procedure && allocator.data == ui.temp.data {
+		if ui.tl_rem > 0 {
+			p := ui.tl_cur
+			ui.tl_cur = ui.tl_cur[1:]
+			ui.tl_rem -= 1
+			return p
+		}
+		return alloc_text_layout_slow(ui)
+	}
+	return new(Text_Layout, allocator)
+}
+
+@(private)
+alloc_text_layout_slow :: proc(ui: ^UI) -> ^Text_Layout {
+	SLAB :: 256
+	bytes, err := mem.alloc_bytes_non_zeroed(SLAB * size_of(Text_Layout), align_of(Text_Layout), ui.temp)
+	if err != nil do return new(Text_Layout, ui.temp)
+	base := ([^]Text_Layout)(raw_data(bytes))
+	ui.tl_cur = base[1:]
+	ui.tl_rem = SLAB - 1
+	return base
+}
+
 layout_text :: proc(
 	ui: ^UI,
 	text: string,
@@ -246,26 +337,117 @@ layout_text :: proc(
 	max_w: f32,
 	allocator := context.allocator,
 ) -> ^Text_Layout {
+	font := resolve_font(ui, style)
+	line_h := line_height_of(style)
+
+	// Fast path: single-line LTR text with no newline — inline Line inside Text_Layout (zero slice alloc!).
+	newline := strings.index_byte(text, '\n')
+	if newline < 0 && style.dir != .RTL {
+		shaped := shape(ui, font, style.size, text)
+		if !shaped.bidi {
+			if len(shaped.clusters) == 0 {
+				text_layout := alloc_text_layout(ui, allocator)
+				text_layout^ = {
+					text    = text,
+					font    = font,
+					size    = style.size,
+					line_h  = line_h,
+					ascent  = shaped.ascent,
+					descent = shaped.descent,
+					height  = line_h,
+					single  = {{shape = shaped}},
+				}
+				if text_layout.ascent == 0 {
+					empty_s := shape(ui, font, style.size, "")
+					text_layout.ascent = empty_s.ascent
+					text_layout.descent = empty_s.descent
+				}
+				text_layout.lines = text_layout.single[:]
+				return text_layout
+			}
+
+			if !shaped.measured do measure_para(shaped, text)
+			if max_w <= 0 || shaped.extent <= max_w + 0.01 {
+				text_layout := alloc_text_layout(ui, allocator)
+				text_layout^ = {
+					text     = text,
+					font     = font,
+					size     = style.size,
+					line_h   = line_h,
+					ascent   = shaped.ascent,
+					descent  = shaped.descent,
+					width    = shaped.trim_width,
+					height   = line_h,
+					max_word = shaped.max_word,
+					single   = {
+						{
+							start = 0,
+							end   = len(text),
+							shape = shaped,
+							x0    = shaped.x0,
+							width = shaped.trim_width,
+						},
+					},
+				}
+				if text_layout.ascent == 0 {
+					empty_s := shape(ui, font, style.size, "")
+					text_layout.ascent = empty_s.ascent
+					text_layout.descent = empty_s.descent
+				}
+				text_layout.lines = text_layout.single[:]
+				return text_layout
+			}
+
+			// Single-paragraph wrapping LTR text (already shaped & measured!).
+			text_layout := alloc_text_layout(ui, allocator)
+			text_layout^ = {
+				text    = text,
+				font    = font,
+				size    = style.size,
+				line_h  = line_h,
+				ascent  = shaped.ascent,
+				descent = shaped.descent,
+			}
+			if text_layout.ascent == 0 {
+				empty_s := shape(ui, font, style.size, "")
+				text_layout.ascent = empty_s.ascent
+				text_layout.descent = empty_s.descent
+			}
+			est_lines := max(4, int(shaped.extent / max(max_w, 1)) + 2)
+			lines := make([dynamic]Line, 0, est_lines, allocator)
+			wrap_para(ui, text_layout, &lines, text, 0, shaped, max_w)
+			for &line, line_idx in lines {
+				line.y = f32(line_idx) * line_h
+				text_layout.width = max(text_layout.width, line.width)
+			}
+			text_layout.lines = lines[:]
+			text_layout.height = f32(len(lines)) * line_h
+			return text_layout
+		}
+	}
+
 	text_layout := new(Text_Layout, allocator)
 	text_layout.text = text
-	text_layout.font = resolve_font(ui, style)
+	text_layout.font = font
 	text_layout.size = style.size
-	text_layout.line_h = line_height_of(style)
+	text_layout.line_h = line_h
 
 	lines := make([dynamic]Line, 0, 4, allocator)
 	para_start := 0
 	any_bidi := false
+	first_para := true
 	for {
-		newline := -1
-		for offset in para_start ..< len(text) {
-			if text[offset] == '\n' {
-				newline = offset
-				break
-			}
+		nl: int
+		if first_para {
+			nl = newline
+			first_para = false
+		} else {
+			rel := strings.index_byte(text[para_start:], '\n')
+			nl = para_start + rel if rel >= 0 else -1
 		}
 
-		para_end := newline
-		if newline < 0 do para_end = len(text)
+		para_end := nl
+		if nl < 0 do para_end = len(text)
 
 		para := text[para_start:para_end]
 		shaped := shape(ui, text_layout.font, text_layout.size, para)
@@ -278,17 +460,17 @@ layout_text :: proc(
 			bidi := shape_bidi(ui, text_layout.font, text_layout.size, para, style.dir)
 			any_bidi = true
 			first := len(lines)
-			wrap_para(text_layout, &lines, para, para_start, bidi, max_w)
+			wrap_para(ui, text_layout, &lines, para, para_start, bidi, max_w)
 			for &line in lines[first:] {
 				bidi_line(ui, text_layout, &line, para, bidi, allocator)
 			}
 		} else {
-			wrap_para(text_layout, &lines, para, para_start, shaped, max_w)
+			wrap_para(ui, text_layout, &lines, para, para_start, shaped, max_w)
 		}
 
-		if newline < 0 do break
+		if nl < 0 do break
 
-		para_start = newline + 1
+		para_start = nl + 1
 	}
 
 	if text_layout.ascent == 0 {
@@ -311,7 +493,11 @@ layout_text :: proc(
 	return text_layout
 }
 
-align_text :: proc(text_layout: ^Text_Layout, w: f32, align: Align) {
+align_text :: #force_inline proc(text_layout: ^Text_Layout, w: f32, align: Align) {
+	if (align == .Start || align == .Stretch) && len(text_layout.lines) == 1 && !text_layout.lines[0].rtl {
+		text_layout.lines[0].x = 0
+		return
+	}
 	for &line in text_layout.lines {
 		switch align {
 		case .Start, .Stretch:
@@ -332,7 +518,71 @@ is_bidi :: #force_inline proc(line: Line) -> bool {
 }
 
 @(private)
+build_wrap_segs :: proc(shaped: ^Shaped, para: string, allocator: mem.Allocator) {
+	clusters := shaped.clusters[:]
+	if len(clusters) == 0 do return
+	if shaped.segs.allocator.procedure == nil {
+		shaped.segs = make([dynamic]Wrap_Seg, 0, max(8, len(clusters) / 6), allocator)
+	} else {
+		clear(&shaped.segs)
+	}
+
+	seg_start := 0
+	vis_right: f32 = -1e30
+	c0 := clusters[0]
+	if !is_break_space(para[c0.offset]) {
+		vis_right = c0.x + c0.w
+	}
+
+	for i in 1 ..< len(clusters) {
+		prev := clusters[i - 1]
+		cur := clusters[i]
+		b0 := para[prev.offset]
+		b1 := para[cur.offset]
+		can_break := false
+		if b0 < 0x80 && b1 < 0x80 {
+			if b0 == ' ' || b0 == '\t' || b0 == '-' || b0 == '/' {
+				can_break = can_break_between(rune(b0), rune(b1))
+			}
+		} else {
+			before, _ := utf8.decode_rune_in_string(para[prev.offset:])
+			after, _ := utf8.decode_rune_in_string(para[cur.offset:])
+			can_break = can_break_between(before, after)
+		}
+
+		if can_break {
+			append(
+				&shaped.segs,
+				Wrap_Seg {
+					first     = i32(seg_start),
+					next      = i32(i),
+					start_x   = clusters[seg_start].x,
+					vis_right = vis_right,
+				},
+			)
+			seg_start = i
+			vis_right = -1e30
+		}
+
+		if !is_break_space(b1) {
+			vis_right = max(vis_right, cur.x + cur.w)
+		}
+	}
+
+	append(
+		&shaped.segs,
+		Wrap_Seg {
+			first     = i32(seg_start),
+			next      = i32(len(clusters)),
+			start_x   = clusters[seg_start].x,
+			vis_right = vis_right,
+		},
+	)
+}
+
+@(private)
 wrap_para :: proc(
+	ui: ^UI,
 	text_layout: ^Text_Layout,
 	lines: ^[dynamic]Line,
 	para: string,
@@ -361,37 +611,41 @@ wrap_para :: proc(
 		return
 	}
 
+	if len(shaped.segs) == 0 {
+		build_wrap_segs(shaped, para, ui.allocator)
+	}
+
+	segs := shaped.segs[:]
+	limit := max_w + 0.01
 	line_start := 0
-	break_at := -1
-	cluster_idx := 0
-	for cluster_idx < len(clusters) {
-		cluster := clusters[cluster_idx]
-		cluster_byte := para[cluster.offset]
-		is_space := is_break_space(cluster_byte)
-
-		if cluster_idx > line_start {
-			previous := clusters[cluster_idx - 1]
-			before, _ := utf8.decode_rune_in_string(para[previous.offset:])
-			after, _ := utf8.decode_rune_in_string(para[cluster.offset:])
-			if can_break_between(before, after) {
-				break_at = cluster_idx - 1
-			}
-		}
-
-		right := cluster.x + cluster.w - clusters[line_start].x
-		overflows := max_w > 0 && !is_space && right > max_w + 0.01
-		if overflows && cluster_idx > line_start {
-			wrap_at := cluster_idx
-			if break_at >= line_start do wrap_at = break_at + 1
-
-			emit_line(lines, para, para_start, shaped, line_start, wrap_at, true)
-			line_start = wrap_at
-			break_at = -1
-			cluster_idx = wrap_at
+	origin_x := clusters[0].x
+	s := 0
+	for s < len(segs) {
+		seg := segs[s]
+		if seg.vis_right - origin_x <= limit {
+			s += 1
 			continue
 		}
 
-		cluster_idx += 1
+		seg_first := int(seg.first)
+		if seg_first > line_start {
+			emit_line(lines, para, para_start, shaped, line_start, seg_first, true)
+			line_start = seg_first
+			origin_x = seg.start_x
+			continue
+		}
+
+		// Single segment wider than max_w: break by cluster inside [line_start ..< seg.next].
+		seg_next := int(seg.next)
+		for c := line_start + 1; c < seg_next; c += 1 {
+			cl := clusters[c]
+			if !is_break_space(para[cl.offset]) && cl.x + cl.w - origin_x > limit {
+				emit_line(lines, para, para_start, shaped, line_start, c, true)
+				line_start = c
+				origin_x = cl.x
+			}
+		}
+		s += 1
 	}
 
 	emit_line(lines, para, para_start, shaped, line_start, len(clusters), false)
@@ -402,23 +656,40 @@ wrap_para :: proc(
 @(private)
 measure_para :: proc(shaped: ^Shaped, para: string) {
 	clusters := shaped.clusters[:]
+	if len(clusters) == 0 {
+		shaped.measured = true
+		return
+	}
+	base_x := clusters[0].x
 	max_word, extent: f32
 	word_start := 0
+	last_vis := -1
 	for cluster_idx in 0 ..< len(clusters) {
 		cluster := clusters[cluster_idx]
-		if is_break_space(para[cluster.offset]) {
+		b1 := para[cluster.offset]
+		if is_break_space(b1) {
 			word_width := cluster.x - clusters[word_start].x
 			max_word = max(max_word, word_width)
 			word_start = cluster_idx + 1
 			continue
 		}
 
-		extent = max(extent, cluster.x + cluster.w - clusters[0].x)
+		last_vis = cluster_idx
+		extent = max(extent, cluster.x + cluster.w - base_x)
 		if cluster_idx > word_start {
 			previous := clusters[cluster_idx - 1]
-			before, _ := utf8.decode_rune_in_string(para[previous.offset:])
-			after, _ := utf8.decode_rune_in_string(para[cluster.offset:])
-			if can_break_between(before, after) {
+			b0 := para[previous.offset]
+			can_break := false
+			if b0 < 0x80 && b1 < 0x80 {
+				if b0 == '-' || b0 == '/' {
+					can_break = can_break_between(rune(b0), rune(b1))
+				}
+			} else {
+				before, _ := utf8.decode_rune_in_string(para[previous.offset:])
+				after, _ := utf8.decode_rune_in_string(para[cluster.offset:])
+				can_break = can_break_between(before, after)
+			}
+			if can_break {
 				word_width := cluster.x - clusters[word_start].x
 				max_word = max(max_word, word_width)
 				word_start = cluster_idx
@@ -431,8 +702,14 @@ measure_para :: proc(shaped: ^Shaped, para: string) {
 		}
 	}
 
+	shaped.x0 = base_x
 	shaped.max_word = max_word
 	shaped.extent = extent
+	if last_vis >= 0 {
+		shaped.trim_width = clusters[last_vis].x + clusters[last_vis].w - base_x
+	} else {
+		shaped.trim_width = 0
+	}
 	shaped.measured = true
 }
 

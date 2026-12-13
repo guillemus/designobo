@@ -61,7 +61,7 @@ spinner :: proc(ui: ^UI, options: Spinner = {}, loc := #caller_location) -> Resu
 		key    = options.key,
 	}
 	result := custom(ui, box, draw, paint, loc)
-	info := &ui.nodes[ui.last_node].a11y
+	info := node_a11y_mut(ui, &ui.nodes[ui.last_node])
 	info.max = 1
 	info.indeterminate = true
 	info.states += {.Busy}

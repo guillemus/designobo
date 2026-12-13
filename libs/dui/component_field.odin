@@ -1389,8 +1389,10 @@ edit_target_update :: proc(ui: ^UI) {
 	if node_idx < 0 do return
 
 	node := &ui.nodes[node_idx]
+	a11y := node_a11y(ui, node)
+	role := node_role(ui, node)
 	is_popup :=
-		.Has_Popup in node.a11y.states || node.a11y.role == .Menu_Item || node.a11y.role == .Menu
+		(a11y != nil && .Has_Popup in a11y.states) || role == .Menu_Item || role == .Menu
 	if is_popup || menu_open(ui) {
 		return
 	}
@@ -1750,11 +1752,12 @@ A11Y_LINES_MAX :: 1 << 18
 @(private)
 field_a11y_lines :: proc(ui: ^UI, node: ^Node, value: string) -> []A11y_Line {
 	// Huge values fall back to per-line runs, so a pasted dump does not stall every frame.
-	if node.draw != field_draw || node.draw_data == nil || len(value) > A11Y_LINES_MAX {
+	ex := node_extra(ui, node)
+	if ex == nil || ex.draw != field_draw || ex.draw_data == nil || len(value) > A11Y_LINES_MAX {
 		return nil
 	}
 
-	field_draw := (^Field_Draw)(node.draw_data)
+	field_draw := (^Field_Draw)(ex.draw_data)
 	text_layout := field_draw.text_layout
 	if text_layout == nil || text_layout.text != value || len(text_layout.lines) == 0 {
 		return nil
@@ -1801,8 +1804,9 @@ field_a11y_lines :: proc(ui: ^UI, node: ^Node, value: string) -> []A11y_Line {
 
 @(private)
 field_draw :: proc(ui: ^UI, node: ^Node) {
-	field_draw := (^Field_Draw)(node.draw_data)
+	field_draw := (^Field_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	style := field_draw.style
+	node_text_style := node_style(ui, node)
 	padding := field_draw.padding
 	bleed := field_draw.bleed
 	text_layout := field_draw.text_layout
@@ -1826,7 +1830,8 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 		node.w + bleed.left + bleed.right,
 		node.h + bleed.top + bleed.bottom,
 	}
-	clip := rect_intersect(node.clip_rect, bounds)
+	saved_clip := ui.paint_clip
+	clip := rect_intersect(saved_clip, bounds)
 	set_clip(ui, clip, true)
 
 	origin_x, origin_y, align_w := field_origin(node, field_draw)
@@ -1869,7 +1874,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 		placeholder_layout := layout_text(
 			ui,
 			field_draw.placeholder,
-			node.style,
+			node_text_style,
 			placeholder_w,
 			ui.temp,
 		)
@@ -1892,7 +1897,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 			origin_y,
 			align_w,
 			field_draw.align,
-			node.style.color,
+			node_text_style.color,
 		)
 	}
 
@@ -1903,7 +1908,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 				draw_rect(
 					ui,
 					{origin_x + span[0], underline_y, span[1] - span[0], 1.5},
-					node.style.color,
+					node_text_style.color,
 				)
 			}
 		}
@@ -1953,7 +1958,7 @@ field_draw :: proc(ui: ^UI, node: ^Node) {
 		}
 	}
 
-	set_clip(ui, node.clip_rect, node.clip_rect != ui.full_clip)
+	set_clip(ui, saved_clip, saved_clip != ui.full_clip)
 }
 
 @(private)
@@ -2041,8 +2046,7 @@ search_field :: proc(
 
 	glass_draw := new(Icon_Draw, ui.temp)
 	glass_draw^ = {.Search, {}}
-	ui.nodes[glass_idx].draw = icon_node_draw
-	ui.nodes[glass_idx].draw_data = glass_draw
+	node_set_draw(ui, glass_idx, icon_node_draw, glass_draw)
 
 	field_text(ui)
 	if strings.builder_len(builder^) > 0 && !options.disabled && !options.read_only {
@@ -2091,14 +2095,14 @@ field_begin_as :: proc(
 
 	node_idx := enter_node(ui, open.id, frame, {.Text_Input})
 	field_node(ui, node_idx, open)
-	ui.nodes[node_idx].draw_data = open
+	node_extra_mut(ui, &ui.nodes[node_idx]).draw_data = open
 	return result
 }
 
 field_text :: proc(ui: ^UI) {
 	frame := field_frame(ui)
 	assert(frame != nil, "dui: field_text outside field_begin")
-	open := (^Field_Open)(frame.draw_data)
+	open := (^Field_Open)(ui.node_extras[frame.extra_idx].draw_data)
 	if open.placed do return
 
 	open.placed = true
@@ -2109,16 +2113,15 @@ field_text :: proc(ui: ^UI) {
 		text   = open.style,
 	}
 	node_idx := add_node(ui, sub_id(open.id, FIELD_TEXT_TAG), .Box, text_box, {.Hidden_A11y})
-	ui.nodes[node_idx].draw = field_draw
-	ui.nodes[node_idx].draw_data = open.draw
+	node_set_draw(ui, node_idx, field_draw, open.draw)
 }
 
 field_end :: proc(ui: ^UI) {
 	frame := field_frame(ui)
 	assert(frame != nil, "dui: field_end outside field_begin")
-	open := (^Field_Open)(frame.draw_data)
+	open := (^Field_Open)(ui.node_extras[frame.extra_idx].draw_data)
 	if !open.placed do field_text(ui)
-	frame.draw_data = nil
+	ui.node_extras[frame.extra_idx].draw_data = nil
 	leave(ui)
 
 	if field_menu(ui, open) {
@@ -2130,7 +2133,8 @@ field_end :: proc(ui: ^UI) {
 field_frame :: proc(ui: ^UI) -> ^Node {
 	for stack_idx := len(ui.stack) - 1; stack_idx >= 0; stack_idx -= 1 {
 		node := &ui.nodes[ui.stack[stack_idx]]
-		if node.draw_data != nil && node.draw == nil && .Text_Input in node.flags {
+		ex := node_extra(ui, node)
+		if ex != nil && ex.draw_data != nil && ex.draw == nil && .Text_Input in node.flags {
 			return node
 		}
 	}
@@ -2149,8 +2153,7 @@ field_impl :: proc(
 	result, open := field_core(ui, builder, options, multiline, false, loc)
 	node_idx := add_node(ui, open.id, .Box, open.box, {.Text_Input})
 	field_node(ui, node_idx, open)
-	ui.nodes[node_idx].draw = field_draw
-	ui.nodes[node_idx].draw_data = open.draw
+	node_set_draw(ui, node_idx, field_draw, open.draw)
 
 	ui.last_id = open.id
 	ui.last_node = node_idx
@@ -2163,23 +2166,28 @@ field_impl :: proc(
 field_node :: proc(ui: ^UI, node_idx: i32, open: ^Field_Open) {
 	node := &ui.nodes[node_idx]
 	options := &open.options
-	node.box.shadow = open.ring
-	if options.invalid do node.a11y.states += {.Invalid}
+	if open.ring.color.a > 0 {
+		ex := node_extra_mut(ui, node)
+		ex.shadow = open.ring
+		node.bits += {.Has_Shadow}
+	}
+	a11y := node_a11y_mut(ui, node)
+	if options.invalid do a11y.states += {.Invalid}
 	if !open.edit.password {
-		node.a11y.value = open.value
-		node.a11y.marked = open.marked
+		a11y.value = open.value
+		a11y.marked = open.marked
 	}
 
-	node.a11y.placeholder = tclone(ui, options.placeholder)
-	node.a11y.sel_start = i32(open.lo)
-	node.a11y.sel_end = i32(open.hi)
-	if open.multiline do node.a11y.states += {.Multiline}
-	if options.read_only do node.a11y.states += {.Read_Only}
-	if options.required do node.a11y.states += {.Required}
-	node.a11y.description = tclone(ui, options.description)
-	node.a11y.search = options.search
+	a11y.placeholder = tclone(ui, options.placeholder)
+	a11y.sel_start = i32(open.lo)
+	a11y.sel_end = i32(open.hi)
+	if open.multiline do a11y.states += {.Multiline}
+	if options.read_only do a11y.states += {.Read_Only}
+	if options.required do a11y.states += {.Required}
+	a11y.description = tclone(ui, options.description)
+	a11y.search = options.search
 	if caption := options.labelled_by; caption != 0 {
-		node.a11y.labelled_by = caption
+		a11y.labelled_by = caption
 		for caption_idx := node_idx - 1; caption_idx >= 0; caption_idx -= 1 {
 			if ui.nodes[caption_idx].id == caption {
 				ui.nodes[caption_idx].flags += {.Hit}
@@ -2298,9 +2306,7 @@ field_core :: proc(
 		result.focused = true
 	}
 
-	parent := current_node(ui)
-	style: Text_Style
-	if parent != nil do style = parent.style
+	style := current_text_style(ui)
 	style = merge_style(style, field_style.text)
 	if options.mono do style.mono = true
 	if options.dir != .Auto do style.dir = options.dir
@@ -3260,17 +3266,19 @@ sel_copy :: proc(ui: ^UI, text: string, selection: ^Sel_State, spans: []Span = n
 
 @(private)
 selection_layout :: proc(ui: ^UI, node: ^Node, wrap_w: f32) -> ^Text_Layout {
+	nt := node_text(ui, node)
 	max_w: f32 = 0
-	if node.wrap do max_w = wrap_w
+	if .Wrap in node.bits do max_w = wrap_w
 
-	text_layout := layout_text(ui, node.text, node.style, max_w, ui.temp)
+	text_layout := layout_text(ui, nt.text, nt.style, max_w, ui.temp)
 	align_text(text_layout, wrap_w, node.text_align)
 	return text_layout
 }
 
 @(private)
 sel_keys :: proc(ui: ^UI, node: ^Node, selection: ^Sel_State, wrap_w: f32) {
-	text := node.text
+	nt := node_text(ui, node)
+	text := nt.text
 	primary := primary_mod(ui)
 	word := word_mod(ui)
 	is_mac := ui.host.platform == .Mac
@@ -3281,7 +3289,7 @@ sel_keys :: proc(ui: ^UI, node: ^Node, selection: ^Sel_State, wrap_w: f32) {
 	}
 
 	if selection.anchor != selection.head && key_pressed(ui, .C, {primary}) {
-		sel_copy(ui, text, selection, node.spans)
+		sel_copy(ui, text, selection, nt.spans)
 	}
 
 	head := selection.head
@@ -3344,7 +3352,8 @@ sel_keys :: proc(ui: ^UI, node: ^Node, selection: ^Sel_State, wrap_w: f32) {
 selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 	node := &ui.nodes[node_idx]
 	selection, _ := get_state(ui, sub_id(node.id, SELECTION_STATE_TAG), Sel_State)
-	text := node.text
+	nt := node_text(ui, node)
+	text := nt.text
 	selection.anchor = min(selection.anchor, len(text))
 	selection.head = min(selection.head, len(text))
 	previous, ok := prev_get(ui, node.id)
@@ -3357,13 +3366,13 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 
 	wrap_w: f32
 	if ok {
-		wrap_w = previous.rect.w - node.box.padding.left - node.box.padding.right
+		wrap_w = previous.rect.w - node.pad.left - node.pad.right
 	}
 
 	if ok && result.focused {
 		origin := Vec2 {
-			previous.rect.x + node.box.padding.left,
-			previous.rect.y + node.box.padding.top,
+			previous.rect.x + node.pad.left,
+			previous.rect.y + node.pad.top,
 		}
 
 		if result.right_clicked {
@@ -3469,7 +3478,7 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 
 		#partial switch action {
 		case .Copy:
-			sel_copy(ui, text, selection, node.spans)
+			sel_copy(ui, text, selection, nt.spans)
 		case .Select_All:
 			selection.anchor = 0
 			selection.head = len(text)
@@ -3491,8 +3500,9 @@ selectable_text :: proc(ui: ^UI, node_idx: i32, result: Result, menu: bool) {
 		selection.primary = {lo, hi}
 	}
 
-	node.a11y.sel_start = i32(min(selection.anchor, selection.head))
-	node.a11y.sel_end = i32(max(selection.anchor, selection.head))
+	node_a11y := node_a11y_mut(ui, node)
+	node_a11y.sel_start = i32(min(selection.anchor, selection.head))
+	node_a11y.sel_end = i32(max(selection.anchor, selection.head))
 }
 
 @(private)
@@ -3502,7 +3512,9 @@ paint_text_selection :: proc(ui: ^UI, node: ^Node, x, y: f32) {
 		return
 	}
 
-	draw_selection(ui, node.layout, x, y, selection.anchor, selection.head, ui.styles.selection)
+	nt := node_text(ui, node)
+	if nt == nil || nt.layout == nil do return
+	draw_selection(ui, nt.layout, x, y, selection.anchor, selection.head, ui.styles.selection)
 }
 
 text_selection :: proc(ui: ^UI, id: Id) -> (int, int) {

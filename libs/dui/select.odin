@@ -53,11 +53,21 @@ region_state :: proc(ui: ^UI, id: Id) -> ^Region_Sel {
 }
 
 @(private)
-region_begin :: proc(ui: ^UI, id: Id, box: Box) {
-	region_box := box
-	region_box.clickable = true
-	region_box.focusable = true
-	new_node_idx := enter_node(ui, id, region_box, {.Selectable, .No_Tab})
+region_begin_ptr :: proc(
+	ui: ^UI,
+	id: Id,
+	#by_ptr box: Box,
+	dir_override: Maybe(Dir) = nil,
+	default_grid := false,
+) {
+	new_node_idx := enter_node_ptr(
+		ui,
+		id,
+		box,
+		{.Clickable, .Focusable, .Hit, .Selectable, .No_Tab},
+		dir_override,
+		default_grid,
+	)
 
 	region := region_state(ui, id)
 	if region.anchor.id != 0 {
@@ -69,7 +79,12 @@ region_begin :: proc(ui: ^UI, id: Id, box: Box) {
 }
 
 @(private)
-sel_register :: proc(ui: ^UI, node_idx: i32) {
+region_begin :: proc(ui: ^UI, id: Id, #by_ptr box: Box) {
+	region_begin_ptr(ui, id, box)
+}
+
+@(private)
+sel_register :: #force_inline proc(ui: ^UI, node_idx: i32) {
 	if len(ui.sel_regions) > 0 do append(&ui.sel_items, node_idx)
 }
 
@@ -92,27 +107,30 @@ sel_before :: proc(ui: ^UI, items: []i32, a, b: Sel_Pt) -> bool {
 
 @(private)
 sel_text_w :: proc(node: ^Node, rect: Rect) -> f32 {
-	return rect.w - node.box.padding.left - node.box.padding.right
+	return rect.w - node.pad.left - node.pad.right
 }
 
 @(private)
 sel_offset :: proc(ui: ^UI, node: ^Node, rect: Rect, pos: Vec2) -> int {
+	nt := node_text(ui, node)
+	if nt == nil do return 0
+
 	text_w := sel_text_w(node, rect)
-	text_origin := Vec2{rect.x + node.box.padding.left, rect.y + node.box.padding.top}
+	text_origin := Vec2{rect.x + node.pad.left, rect.y + node.pad.top}
 	local := pos - text_origin
 
-	if node.spans != nil {
+	if nt.spans != nil {
 		wrap_w: f32 = 0
-		if node.wrap do wrap_w = max(text_w, 1)
+		if .Wrap in node.bits do wrap_w = max(text_w, 1)
 
-		rich_layout := layout_rich(ui, node.spans, node.style, wrap_w, ui.temp)
+		rich_layout := layout_rich(ui, nt.spans, nt.style, wrap_w, ui.temp)
 		return rich_offset_at(ui, rich_layout, local, text_w, node.text_align)
 	}
 
 	wrap_w: f32 = 0
-	if node.wrap do wrap_w = text_w
+	if .Wrap in node.bits do wrap_w = text_w
 
-	text_layout := layout_text(ui, node.text, node.style, wrap_w, ui.temp)
+	text_layout := layout_text(ui, nt.text, nt.style, wrap_w, ui.temp)
 	align_text(text_layout, text_w, node.text_align)
 	return offset_at(text_layout, local)
 }
@@ -152,7 +170,9 @@ sel_hit :: proc(ui: ^UI, items: []i32, pos: Vec2) -> (Sel_Pt, bool) {
 	if pos.y < best_rect.y do return {node.id, 0}, true
 
 	if pos.y > best_rect.y + best_rect.h {
-		return {node.id, len(node.text)}, true
+		nt := node_text(ui, node)
+		nlen := len(nt.text) if nt != nil else 0
+		return {node.id, nlen}, true
 	}
 
 	return {node.id, sel_offset(ui, node, best_rect, pos)}, true
@@ -165,18 +185,21 @@ sel_over_text :: proc(ui: ^UI, items: []i32, pos: Vec2) -> bool {
 		previous := prev_get(ui, node.id) or_continue
 		if !rect_contains(previous.rect, pos) do continue
 
+		nt := node_text(ui, node)
+		if nt == nil do continue
+
 		text_w := sel_text_w(node, previous.rect)
 		text_origin := Vec2 {
-			previous.rect.x + node.box.padding.left,
-			previous.rect.y + node.box.padding.top,
+			previous.rect.x + node.pad.left,
+			previous.rect.y + node.pad.top,
 		}
 		local := pos - text_origin
 
-		if node.spans != nil {
+		if nt.spans != nil {
 			wrap_w: f32 = 0
-			if node.wrap do wrap_w = max(text_w, 1)
+			if .Wrap in node.bits do wrap_w = max(text_w, 1)
 
-			rich_layout := layout_rich(ui, node.spans, node.style, wrap_w, ui.temp)
+			rich_layout := layout_rich(ui, nt.spans, nt.style, wrap_w, ui.temp)
 			for line in rich_layout.lines {
 				line_x := rich_line_x(rich_layout, line, text_w, node.text_align)
 				inside_y := local.y >= line.y && local.y < line.y + line.h
@@ -187,9 +210,9 @@ sel_over_text :: proc(ui: ^UI, items: []i32, pos: Vec2) -> bool {
 		}
 
 		wrap_w: f32 = 0
-		if node.wrap do wrap_w = text_w
+		if .Wrap in node.bits do wrap_w = text_w
 
-		text_layout := layout_text(ui, node.text, node.style, wrap_w, ui.temp)
+		text_layout := layout_text(ui, nt.text, nt.style, wrap_w, ui.temp)
 		align_text(text_layout, text_w, node.text_align)
 		for line in text_layout.lines {
 			line_x := line.x
@@ -207,7 +230,8 @@ sel_word :: proc(ui: ^UI, items: []i32, point: Sel_Pt, mode: int) -> (Sel_Pt, Se
 	if item_idx < 0 do return point, point
 
 	node_idx := items[item_idx]
-	text := ui.nodes[node_idx].text
+	nt := node_text(ui, &ui.nodes[node_idx])
+	text := nt.text if nt != nil else ""
 	at := min(point.off, len(text))
 	if mode == SEL_MODE_LINE {
 		return {point.id, para_start(text, at)}, {point.id, para_end(text, at)}
@@ -344,10 +368,10 @@ region_end :: proc(ui: ^UI) {
 	if !ui.pointer.down[.Left] do region.mode = 0
 
 	region_node_ptr := &ui.nodes[region_node]
-	if region_node_ptr.box.cursor == .Default {
+	if region_node_ptr.cursor == .Default {
 		selecting := ui.active == id && region.mode != 0
 		if (selecting || result.hovered) && sel_over_text(ui, items, pointer_pos(ui)) {
-			region_node_ptr.box.cursor = .Text
+			region_node_ptr.cursor = .Text
 		}
 	}
 
@@ -382,7 +406,8 @@ region_end :: proc(ui: ^UI) {
 				first := Sel_Pt{first_node.id, 0}
 				last_node_idx := items[len(items) - 1]
 				last_node := &ui.nodes[last_node_idx]
-				last := Sel_Pt{last_node.id, len(last_node.text)}
+				last_nt := node_text(ui, last_node)
+				last := Sel_Pt{last_node.id, len(last_nt.text) if last_nt != nil else 0}
 				#partial switch region.pending {
 				case .All:
 					region.anchor = first
@@ -465,10 +490,11 @@ sel_mark :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) {
 	for item_idx in start_idx ..= end_idx {
 		node_idx := items[item_idx]
 		node := &ui.nodes[node_idx]
-		text_len := len(node.text)
+		nt := node_text_mut(ui, node)
+		text_len := len(nt.text)
 		lo, hi := item_bounds(item_idx, start_idx, end_idx, start, end, text_len)
-		node.sel_lo = i32(clamp(lo, 0, text_len))
-		node.sel_hi = i32(clamp(hi, 0, text_len))
+		nt.sel_lo = i32(clamp(lo, 0, text_len))
+		nt.sel_hi = i32(clamp(hi, 0, text_len))
 	}
 }
 
@@ -492,7 +518,9 @@ sel_region_text :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) -> (string, 
 	for item_idx in start_idx ..= end_idx {
 		node_idx := items[item_idx]
 		node := &ui.nodes[node_idx]
-		text := node.text
+		nt := node_text(ui, node)
+		text := nt.text if nt != nil else ""
+		spans := nt.spans if nt != nil else nil
 		part_start, part_end := item_bounds(item_idx, start_idx, end_idx, start, end, len(text))
 		part_start = clamp(part_start, 0, len(text))
 		part_end = clamp(part_end, part_start, len(text))
@@ -507,7 +535,7 @@ sel_region_text :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) -> (string, 
 
 		part_text := text[part_start:part_end]
 		strings.write_string(&copied, part_text)
-		if part := spans_html(ui, node.spans, part_start, part_end); part != "" {
+		if part := spans_html(ui, spans, part_start, part_end); part != "" {
 			strings.write_string(&html, part)
 			styled = true
 		} else {
@@ -525,13 +553,14 @@ sel_region_text :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) -> (string, 
 sel_separator :: proc(ui: ^UI, before_idx, after_idx: i32) -> string {
 	before_node := &ui.nodes[before_idx]
 	after_node := &ui.nodes[after_idx]
-	size := before_node.style.size
+	bnt := node_text(ui, before_node)
+	size := bnt.style.size if bnt != nil else 0
 	if size <= 0 do size = ui.styles.text.size
 
 	if before_node.parent >= 0 && before_node.parent == after_node.parent {
 		parent := &ui.nodes[before_node.parent]
-		if parent.box.dir == .Row do return "\t"
-		if parent.box.gap >= size * 0.75 do return "\n\n"
+		if parent.dir == .Row do return "\t"
+		if parent.gap >= size * 0.75 do return "\n\n"
 
 		return "\n"
 	}
@@ -564,15 +593,18 @@ sel_caret :: proc(ui: ^UI, items: []i32, point: Sel_Pt) -> (Vec2, f32, bool) {
 	previous, has_previous := prev_get(ui, node.id)
 	if !has_previous do return {}, 0, false
 
+	nt := node_text(ui, node)
+	if nt == nil do return {}, 0, false
+
 	rect := previous.rect
 	text_w := sel_text_w(node, rect)
-	origin := Vec2{rect.x + node.box.padding.left, rect.y + node.box.padding.top}
+	origin := Vec2{rect.x + node.pad.left, rect.y + node.pad.top}
 
-	if node.spans != nil {
+	if nt.spans != nil {
 		wrap_w: f32 = 0
-		if node.wrap do wrap_w = max(text_w, 1)
+		if .Wrap in node.bits do wrap_w = max(text_w, 1)
 
-		rich_layout := layout_rich(ui, node.spans, node.style, wrap_w, ui.temp)
+		rich_layout := layout_rich(ui, nt.spans, nt.style, wrap_w, ui.temp)
 		for pass in 0 ..< 2 {
 			for line in rich_layout.lines {
 				for frag in rich_layout.frags[line.first:line.first + line.count] {
@@ -597,13 +629,13 @@ sel_caret :: proc(ui: ^UI, items: []i32, point: Sel_Pt) -> (Vec2, f32, bool) {
 			return origin + {0, line.y}, line.h, true
 		}
 
-		return origin, line_height_of(node.style), true
+		return origin, line_height_of(nt.style), true
 	}
 
 	wrap_w: f32 = 0
-	if node.wrap do wrap_w = text_w
+	if .Wrap in node.bits do wrap_w = text_w
 
-	text_layout := layout_text(ui, node.text, node.style, wrap_w, ui.temp)
+	text_layout := layout_text(ui, nt.text, nt.style, wrap_w, ui.temp)
 	align_text(text_layout, text_w, node.text_align)
 	caret := caret_pos(text_layout, point.off)
 	return origin + caret, text_layout.line_h, true
@@ -615,7 +647,8 @@ sel_step :: proc(ui: ^UI, items: []i32, point: Sel_Pt, forward: bool, word: bool
 	if item_idx < 0 do return point
 
 	node_idx := items[item_idx]
-	text := ui.nodes[node_idx].text
+	nt := node_text(ui, &ui.nodes[node_idx])
+	text := nt.text if nt != nil else ""
 	at := min(point.off, len(text))
 
 	if forward && at >= len(text) && item_idx + 1 < len(items) {
@@ -623,16 +656,20 @@ sel_step :: proc(ui: ^UI, items: []i32, point: Sel_Pt, forward: bool, word: bool
 		next := &ui.nodes[next_idx]
 		if !word do return {next.id, 0}
 
-		return {next.id, word_right(next.text, 0)}
+		nnt := node_text(ui, next)
+		ntext := nnt.text if nnt != nil else ""
+		return {next.id, word_right(ntext, 0)}
 	}
 
 	if !forward && at <= 0 && item_idx > 0 {
 		previous_idx := items[item_idx - 1]
 		previous := &ui.nodes[previous_idx]
-		previous_end := len(previous.text)
+		pnt := node_text(ui, previous)
+		ptext := pnt.text if pnt != nil else ""
+		previous_end := len(ptext)
 		if !word do return {previous.id, previous_end}
 
-		return {previous.id, word_left(previous.text, previous_end)}
+		return {previous.id, word_left(ptext, previous_end)}
 	}
 
 	switch {
@@ -662,8 +699,9 @@ sel_line_edge :: proc(ui: ^UI, items: []i32, point: Sel_Pt, to_end: bool) -> Sel
 
 	off := min(left, right)
 	if to_end do off = max(left, right)
-	if to_end && !node.wrap {
-		off = para_end(node.text, point.off)
+	if to_end && .Wrap not_in node.bits {
+		nt := node_text(ui, node)
+		if nt != nil do off = para_end(nt.text, point.off)
 	}
 
 	return {point.id, off}

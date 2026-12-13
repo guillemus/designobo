@@ -26,8 +26,7 @@ ramps_init :: proc(
 	allocator: mem.Allocator,
 ) {
 	ramps.full = full
-	ramps.texture = gpu_create_texture(renderer, RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
-	ramps.rows = make(map[u64]u16, 64, allocator)
+	ramps.rows = make(map[u64]u16, 0, allocator)
 }
 
 ramps_destroy :: proc(ramps: ^Ramps) {
@@ -85,6 +84,9 @@ ramp_row :: proc(renderer: ^Renderer, ramps: ^Ramps, gradient: ^Gradient) -> u16
 		}
 	}
 
+	if ramps.texture == 0 {
+		ramps.texture = gpu_create_texture(renderer, RAMP_WIDTH, RAMP_ROWS, TEX_RGBA8)
+	}
 	gpu_texture_upload(
 		renderer,
 		ramps.texture,

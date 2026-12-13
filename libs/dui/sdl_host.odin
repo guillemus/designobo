@@ -8,38 +8,39 @@ import "core:strings"
 import sdl "libs/sdl3"
 
 Sdl_Host :: struct {
-	stats:         Stats,
-	window:        ^sdl.Window,
-	win:           Window,
-	ui:            UI,
-	out:           ^Output,
-	use_fake:      bool,
-	quit:          bool,
-	start:         u64,
-	more_frames:   bool,
-	check_skip:    bool,
+	stats:            Stats,
+	window:           ^sdl.Window,
+	win:              Window,
+	ui:               UI,
+	out:              ^Output,
+	use_fake:         bool,
+	quit:             bool,
+	start:            u64,
+	more_frames:      bool,
+	check_skip:       bool,
 	// A button release held for the next frame (splits_click).
-	held_up:       sdl.Event,
-	holding_up:    bool,
-	rendered_at:   u64,
-	script:        Script,
-	frames:        int,
-	paints:        int,
-	paint_at:      f64,
+	held_up:          sdl.Event,
+	holding_up:       bool,
+	rendered_at:      u64,
+	script:           Script,
+	frames:           int,
+	paints:           int,
+	paint_at:         f64,
 	// The longest frame since the script's frames:mark, in wall time, for expect-frame-ms.
-	slowest_ns:    u64,
-	app:           App_Proc,
-	data:          rawptr,
-	trace:         Trace,
-	saved_path:    string,
-	normal_frame:  [4]i32,
-	fullscreen_at: f64,
-	config:        Config,
+	slowest_ns:       u64,
+	app:              App_Proc,
+	data:             rawptr,
+	trace:            Trace,
+	saved_path:       string,
+	normal_frame:     [4]i32,
+	fullscreen_at:    f64,
+	fullscreen_until: f64,
+	config:           Config,
 	// Windows opened with open_window; each runs the app with its own UI. main points
 	// back from them to the first window's host.
-	windows:       [dynamic]^Sdl_Host,
-	main:          ^Sdl_Host,
-	want_windows:  int,
+	windows:          [dynamic]^Sdl_Host,
+	main:             ^Sdl_Host,
+	want_windows:     int,
 }
 
 DEFAULT_WINDOW_SIZE :: [2]i32{1100, 760}
@@ -65,6 +66,14 @@ shape_tramp :: proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool
 @(private)
 image_tramp :: proc(user: rawptr, src: string) -> Image_Info {
 	host := (^Sdl_Host)(user)
+	when DUI_TEST {
+		if script_args.no_gpu {
+			out_println("FAIL image needs a rendered run:", src)
+			host.script.fails += 1
+			host.quit = true
+			return {}
+		}
+	}
 	return gpu_image_info(&host.win.gpu, src)
 }
 
@@ -88,6 +97,12 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	when ODIN_OS == .Linux || ODIN_OS == .Windows {
 		_ = sdl.SetHint(sdl.HINT_IME_IMPLEMENTED_UI, "composition")
 	}
+	when DUI_TEST {
+		script_parse_args()
+		if script_args.no_gpu {
+			_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
+		}
+	}
 	if !sdl.Init({.VIDEO}) {
 		fmt.eprintln("SDL_Init:", sdl.GetError())
 		return false
@@ -101,6 +116,11 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	}
 	when DUI_TEST {
 		script_load(&host.script)
+		if script_args.no_gpu && !script_no_gpu_ok(&host.script, config) {
+			script_free(&host.script)
+			sdl.Quit()
+			return false
+		}
 		host.use_fake = host.script.active
 		clip_scripted = host.use_fake
 		os_drag.scripted = host.script.active
@@ -175,7 +195,19 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 	host.win.hz = config.hz
 	when DUI_TEST do if script_args.hz > 0 do host.win.hz = script_args.hz
 	window_attach(&host.win, host.window, &host.ui)
-	if !window_gpu_open(&host.win, host_gpu_setup, host) do return false
+	if DUI_TEST && script_args.no_gpu {
+		// The same shaper and fonts drive layout and hit testing. With no device the
+		// window frame helpers skip rasterization, uploads and presentation.
+		r := &host.win.gpu
+		r.window = host.window
+		r.density = host.ui.density
+		r.hz = host.win.hz
+		refresh_rate(r)
+		if !text_init(r) do return false
+		host.ui.fonts = load_fonts(r, config)
+	} else if !window_gpu_open(&host.win, host_gpu_setup, host) {
+		return false
+	}
 	if shown do _ = sdl.ShowWindow(host.window)
 
 	when DUI_TRACE do trace_open(host)
@@ -345,6 +377,7 @@ host_close :: proc(host: ^Sdl_Host) {
 	delete(host.windows)
 	when DUI_TRACE do trace_close(host)
 	saved_close(host)
+	when DUI_TEST do if script_args.no_gpu do text_destroy(&host.win.gpu)
 	window_close_gpu(host)
 	when DUI_TEST do script_free(&host.script)
 	sdl.Quit()
@@ -511,6 +544,14 @@ splits_click :: proc(host: ^Sdl_Host, event: ^sdl.Event) -> bool {
 @(private)
 extra_frames :: proc(host: ^Sdl_Host) {
 	for host.want_windows > 0 {
+		when DUI_TEST {
+			if script_args.no_gpu {
+				out_println("FAIL extra windows need a rendered run")
+				host.script.fails += 1
+				host.quit = true
+				return
+			}
+		}
 		host.want_windows -= 1
 		if extra := extra_open(host); extra != nil {
 			frame(extra)
@@ -557,6 +598,19 @@ extra_timeout :: proc(host: ^Sdl_Host, timeout: i32) -> i32 {
 	if host.want_windows > 0 do return 0
 
 	return timeout
+}
+
+@(private)
+extra_all_quiet :: proc(host: ^Sdl_Host) -> bool {
+	for extra in host.windows {
+		if extra.out == nil || extra.out.rerun || extra.more_frames || extra.out.next_frame {
+			return false
+		}
+		if extra.out.wake_at > 0 && now(extra) >= extra.out.wake_at {
+			return false
+		}
+	}
+	return true
 }
 
 handle :: proc(host: ^Sdl_Host, event: ^sdl.Event) {
@@ -682,6 +736,13 @@ frame :: proc(host: ^Sdl_Host) {
 	commands := out.commands
 	when DUI_TEST do commands = script_overlay(host, commands)
 	host.win.on_rendered = host_rendered
+	direct_ok := host.config.on_rendered == nil
+	when DUI_TEST {
+		if host.script.pending_shot != "" || host.script.record.on {
+			direct_ok = false
+		}
+	}
+	host.win.direct_ok = direct_ok
 	render_start := sdl.GetTicksNS()
 	if window_paint(&host.win, out, commands) {
 		host.stats.render_ms = f64(host.rendered_at - render_start) / NS_PER_MS
@@ -689,6 +750,14 @@ frame :: proc(host: ^Sdl_Host) {
 		host.stats.paints += 1
 		host.paints += 1
 		host.paint_at = now(host)
+	} else if !host.more_frames && !out.next_frame {
+		allow_trim := true
+		when DUI_TEST {
+			if host.script.record.on || host.script.pending_shot != "" {
+				allow_trim = false
+			}
+		}
+		if allow_trim do _ = window_trim_if_idle(&host.win)
 	}
 
 	more, gpu_ok := window_frame_end(&host.win)

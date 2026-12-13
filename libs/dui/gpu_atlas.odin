@@ -4,10 +4,14 @@ package dui
 
 import "core:c"
 import "core:math"
+import "core:slice"
 import freetype "libs/freetype"
 import harfbuzz "libs/harfbuzz"
 
 ATLAS_SIZE :: 2048
+ATLAS_FAST_SIZE :: 1024
+ATLAS_FAST_MASK :: ATLAS_FAST_SIZE - 1
+ASCII_GLYPH_BUCKETS :: 8
 MAX_PAGES :: 8
 MAX_ENTRIES :: 100_000
 BUCKET_LINEAR_MAX :: 48
@@ -36,20 +40,95 @@ Shelf_Page :: struct {
 }
 
 Glyph_Entry :: struct {
-	page:               u16,
 	gen:                u32,
+	size:               f32,
+	page:               u16,
 	x, y:               u16,
 	w, h:               u16,
 	offset_x, offset_y: i16,
-	size:               f32,
+}
+
+Atlas_Fast_Slot :: struct {
+	key:   u64,
+	entry: Glyph_Entry,
+}
+
+Ascii_Glyph :: struct {
+	uv:    [4]f32,
+	off_x: f32,
+	off_y: f32,
+	w:     f32,
+	h:     f32,
+	page:  i16, // -1 = uncached, >= 0 = page index
+	_:     i16,
+}
+
+Ascii_Bucket :: struct {
+	face_idx:    int,
+	bucket:      u32,
+	gen:         u32,
+	pages_mask:  u16,
+	single_page: i16, // -1 = none yet, -2 = multiple pages, >= 0 = sole page index
+	glyphs:      [ASCII_COUNT][SUBPIXEL_BINS]Ascii_Glyph,
 }
 
 Atlas :: struct {
-	pages:     [dynamic]Shelf_Page,
-	entries:   map[u64]Glyph_Entry,
-	latest:    map[u64]u64,
-	format:    i32,
-	max_pages: int,
+	pages:         [dynamic]Shelf_Page,
+	entries:       map[u64]Glyph_Entry,
+	latest:        map[u64]u64,
+	fast:          []Atlas_Fast_Slot,
+	ascii_buckets: [ASCII_GLYPH_BUCKETS]^Ascii_Bucket,
+	ascii_used:    int,
+	gen:           u32,
+	format:        i32,
+	max_pages:     int,
+}
+
+ascii_bucket_reset :: proc(ab: ^Ascii_Bucket, gen: u32) {
+	ab.gen = gen
+	ab.pages_mask = 0
+	ab.single_page = -1
+	for &row in ab.glyphs {
+		for &g in row {
+			g.page = -1
+		}
+	}
+}
+
+atlas_ascii_bucket :: proc(atlas: ^Atlas, face_idx: int, bucket: u32) -> ^Ascii_Bucket {
+	for i in 0 ..< atlas.ascii_used {
+		ab := atlas.ascii_buckets[i]
+		if ab.face_idx == face_idx && ab.bucket == bucket {
+			if i > 0 {
+				atlas.ascii_buckets[i] = atlas.ascii_buckets[0]
+				atlas.ascii_buckets[0] = ab
+			}
+			if ab.gen != atlas.gen {
+				ascii_bucket_reset(ab, atlas.gen)
+			}
+			return ab
+		}
+	}
+	ab: ^Ascii_Bucket
+	if atlas.ascii_used < ASCII_GLYPH_BUCKETS {
+		ab = new(Ascii_Bucket)
+		idx := atlas.ascii_used
+		atlas.ascii_used += 1
+		atlas.ascii_buckets[idx] = atlas.ascii_buckets[0]
+		atlas.ascii_buckets[0] = ab
+	} else {
+		ab = atlas.ascii_buckets[ASCII_GLYPH_BUCKETS - 1]
+		atlas.ascii_buckets[ASCII_GLYPH_BUCKETS - 1] = atlas.ascii_buckets[0]
+		atlas.ascii_buckets[0] = ab
+	}
+	ab.face_idx = face_idx
+	ab.bucket = bucket
+	ascii_bucket_reset(ab, atlas.gen)
+	return ab
+}
+
+atlas_fast_index :: #force_inline proc(face_idx: int, glyph, bucket, bin: u32) -> u32 {
+	return (((glyph << 2) | bin) ~ (bucket * 7919) ~ (u32(face_idx) * 389)) & ATLAS_FAST_MASK
 }
 
 Outline :: struct {
@@ -64,8 +143,11 @@ atlas_init :: proc(atlas: ^Atlas, format: i32 = TEX_R8, max_pages := MAX_PAGES) 
 	atlas.format = format
 	atlas.max_pages = max_pages
 	atlas.pages = make([dynamic]Shelf_Page, 0, max_pages)
-	atlas.entries = make(map[u64]Glyph_Entry, 4096)
-	atlas.latest = make(map[u64]u64, 1024)
+	if format == TEX_R8 {
+		atlas.entries = make(map[u64]Glyph_Entry, 256)
+		atlas.latest = make(map[u64]u64, 64)
+		atlas.fast = make([]Atlas_Fast_Slot, ATLAS_FAST_SIZE)
+	}
 }
 
 atlas_pixel_bytes :: #force_inline proc(atlas: ^Atlas) -> i32 {
@@ -82,11 +164,19 @@ atlas_destroy :: proc(atlas: ^Atlas) {
 	delete(atlas.pages)
 	delete(atlas.entries)
 	delete(atlas.latest)
+	delete(atlas.fast)
+	for i in 0 ..< atlas.ascii_used {
+		free(atlas.ascii_buckets[i])
+		atlas.ascii_buckets[i] = nil
+	}
+	atlas.ascii_used = 0
 }
 
 atlas_reset :: proc(renderer: ^Renderer, atlas: ^Atlas) {
+	atlas.gen += 1
 	clear(&atlas.entries)
 	clear(&atlas.latest)
+	if len(atlas.fast) > 0 do slice.zero(atlas.fast)
 	for &page in atlas.pages {
 		page_reset(renderer, &page)
 	}
@@ -144,14 +234,25 @@ shelf_alloc :: proc(
 	}
 
 	if len(atlas.pages) < atlas.max_pages {
-		texture := gpu_create_texture(renderer, ATLAS_SIZE, ATLAS_SIZE, atlas.format)
+		page_size: i32 = 512
+		if len(atlas.pages) == 1 do page_size = 1024
+		else if len(atlas.pages) >= 2 do page_size = ATLAS_SIZE
+		need := max(w + 1, ((h + 7) &~ 7) + 1)
+		for page_size < need && page_size < ATLAS_SIZE {
+			page_size *= 2
+		}
+		texture := gpu_create_texture(renderer, page_size, page_size, atlas.format)
 		if texture == 0 do return 0, 0, 0, false
 
+		shadow: []u8
+		if !gpu_texture_is_shared(renderer, texture) {
+			shadow = make([]u8, int(page_size) * int(page_size) * int(atlas_pixel_bytes(atlas)))
+		}
 		new_page := Shelf_Page {
 			texture  = texture,
-			size     = ATLAS_SIZE,
-			shelves  = make([dynamic]Shelf, 0, 64),
-			data     = make([]u8, ATLAS_SIZE * ATLAS_SIZE * int(atlas_pixel_bytes(atlas))),
+			size     = page_size,
+			shelves  = make([dynamic]Shelf, 0, 32),
+			data     = shadow,
 			dirty_y0 = max(i32),
 		}
 		append(&atlas.pages, new_page)
@@ -170,6 +271,7 @@ shelf_alloc :: proc(
 	}
 	if oldest < 0 do return 0, 0, 0, false
 
+	atlas.gen += 1
 	page_reset(renderer, &atlas.pages[oldest])
 	x, y, ok = page_alloc(&atlas.pages[oldest], w, h)
 	return oldest, x, y, ok
@@ -197,16 +299,65 @@ atlas_glyph :: proc(
 	entry: Glyph_Entry,
 	ok: bool,
 ) {
-	atlas := &renderer.atlas
 	size, bucket := glyph_bucket(em)
+	return atlas_glyph_bucketed(renderer, face_idx, glyph, size, bucket, bin)
+}
+
+atlas_glyph_bucketed :: proc(
+	renderer: ^Renderer,
+	face_idx: int,
+	glyph: u32,
+	size: f32,
+	bucket: u32,
+	bin: u32,
+) -> (
+	entry: Glyph_Entry,
+	ok: bool,
+) {
+	atlas := &renderer.atlas
 	key := u64(face_idx) << 48 | u64(glyph) << 32 | u64(bucket) << 2 | u64(bin)
+	fast_idx := atlas_fast_index(face_idx, glyph, bucket, bin)
+	if len(atlas.fast) > 0 {
+		slot := &atlas.fast[fast_idx]
+		if slot.key == key && (slot.entry.page == NO_CELL || slot.entry.size != 0) {
+			if slot.entry.page == NO_CELL do return {}, false
+			cached_page := &atlas.pages[slot.entry.page]
+			if cached_page.gen == slot.entry.gen {
+				if cached_page.last_frame != renderer.frame {
+					cached_page.last_frame = renderer.frame
+				}
+				return slot.entry, true
+			}
+		}
+	}
+
+	return atlas_glyph_slow(renderer, face_idx, glyph, size, key, fast_idx)
+}
+
+atlas_glyph_slow :: proc(
+	renderer: ^Renderer,
+	face_idx: int,
+	glyph: u32,
+	size: f32,
+	key: u64,
+	fast_idx: u32,
+) -> (
+	entry: Glyph_Entry,
+	ok: bool,
+) {
+	atlas := &renderer.atlas
+	bin := u32(key & 3)
 
 	if cached, found := atlas.entries[key]; found {
-		if cached.page == NO_CELL do return {}, false
+		if cached.page == NO_CELL {
+			if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, cached}
+			return {}, false
+		}
 
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
 			cached_page.last_frame = renderer.frame
+			if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, cached}
 			return cached, true
 		}
 	}
@@ -242,9 +393,9 @@ atlas_glyph :: proc(
 	face := &renderer.fonts.faces[face_idx]
 	outline, has_outline := glyph_outline(face, glyph)
 	if !has_outline {
-		atlas.entries[key] = Glyph_Entry {
-			page = NO_CELL,
-		}
+		empty := Glyph_Entry{page = NO_CELL}
+		atlas.entries[key] = empty
+		if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, empty}
 		return {}, false
 	}
 
@@ -254,9 +405,9 @@ atlas_glyph :: proc(
 	w := min(box.x1 - box.x0, ATLAS_SIZE)
 	h := min(box.y1 - box.y0, ATLAS_SIZE)
 	if w <= 0 || h <= 0 {
-		atlas.entries[key] = Glyph_Entry {
-			page = NO_CELL,
-		}
+		empty := Glyph_Entry{page = NO_CELL}
+		atlas.entries[key] = empty
+		if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, empty}
 		return {}, false
 	}
 
@@ -267,18 +418,19 @@ atlas_glyph :: proc(
 	page.last_frame = renderer.frame
 
 	entry = Glyph_Entry {
-		page     = u16(page_idx),
 		gen      = page.gen,
+		size     = size,
+		page     = u16(page_idx),
 		x        = u16(x),
 		y        = u16(y),
 		w        = u16(w),
 		h        = u16(h),
 		offset_x = i16(box.x0),
 		offset_y = i16(box.y0),
-		size     = size,
 	}
 	atlas.entries[key] = entry
 	atlas.latest[glyph_key] = key
+	if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, entry}
 	return entry, true
 }
 
@@ -291,7 +443,7 @@ raster_budget_spent :: proc(renderer: ^Renderer) -> bool {
 
 atlas_upload :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 	for &page in atlas.pages {
-		if page.dirty_y0 >= page.dirty_y1 do continue
+		if len(page.data) == 0 || page.dirty_y0 >= page.dirty_y1 do continue
 
 		rows := page.dirty_y1 - page.dirty_y0
 		first_dirty_byte := int(page.dirty_y0 * page.size * atlas_pixel_bytes(atlas))
@@ -399,6 +551,32 @@ raster_outline :: proc(
 		contours   = raw_data(scratch.contours),
 	}
 
+	if len(page.data) == 0 {
+		cell_bytes := int(w * h)
+		if cap(scratch.pixels) < cell_bytes {
+			reserve(&scratch.pixels, max(cell_bytes, 4096))
+		}
+		non_zero_resize(&scratch.pixels, cell_bytes)
+		slice.zero(scratch.pixels[:cell_bytes])
+
+		target := freetype.FT_Bitmap {
+			rows       = c.uint(h),
+			width      = c.uint(w),
+			pitch      = c.int(w),
+			buffer     = raw_data(scratch.pixels),
+			num_grays  = 256,
+			pixel_mode = freetype.FT_PIXEL_MODE_GRAY,
+		}
+		params := freetype.FT_Raster_Params {
+			target = &target,
+			source = &outline,
+			flags  = freetype.FT_RASTER_FLAG_AA,
+		}
+		_ = freetype.FT_Outline_Render(renderer.fonts.library, &outline, &params)
+		gpu_texture_upload(renderer, page.texture, x, y, w, h, TEX_R8, raw_data(scratch.pixels))
+		return
+	}
+
 	for row in y ..< y + h {
 		row_start := int(row * page.size + x)
 		for &pixel in page.data[row_start:][:w] {
@@ -431,10 +609,12 @@ Raster_Scratch :: struct {
 	points:   [dynamic]freetype.FT_Vector,
 	tags:     [dynamic]u8,
 	contours: [dynamic]u16,
+	pixels:   [dynamic]u8,
 }
 
 raster_scratch_destroy :: proc(scratch: ^Raster_Scratch) {
 	delete(scratch.points)
 	delete(scratch.tags)
 	delete(scratch.contours)
+	delete(scratch.pixels)
 }

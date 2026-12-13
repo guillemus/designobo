@@ -84,10 +84,8 @@ breadcrumb :: proc(
 		if item_idx > 0 do slash(ui, id, item_idx)
 
 		if item_idx == last_idx {
-			current_idx := add_node(ui, sub_id(id, u64(item_idx) + 0x6000), .Text, {})
-			set_text(ui, current_idx, item)
-			ui.nodes[current_idx].wrap = false
-			ui.nodes[current_idx].a11y.current = .Page
+			current_idx := add_label_text(ui, sub_id(id, u64(item_idx) + 0x6000), item)
+			node_a11y_mut(ui, &ui.nodes[current_idx]).current = .Page
 		} else if link(ui, item, u64(id) ~ u64(item_idx)).clicked {
 			used = item_idx
 		}

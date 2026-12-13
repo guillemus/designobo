@@ -58,16 +58,7 @@ scratch: struct {
 }
 
 glyph_store_init :: proc(store: ^Glyph_Store) {
-	store.curves = make([dynamic][4]f32, 0, 1 << 14)
-	store.bands = make([dynamic]u32, 0, 1 << 15)
-	store.glyphs = make(map[u64]Vector_Glyph, 1024)
-	store.colors = make(map[u64]Vector_Glyph, 64)
-	if scratch.curves == nil {
-		scratch.curves = make([dynamic]Curve, 0, 256)
-	}
-	if scratch.band == nil {
-		scratch.band = make([dynamic]Band_Entry, 0, 256)
-	}
+	// Grow lazily on the first large vector or COLR glyph.
 }
 
 glyph_store_destroy :: proc(store: ^Glyph_Store) {

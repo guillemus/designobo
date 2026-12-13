@@ -506,9 +506,9 @@ setup_agent :: proc(agent_index: int) {
 		label = agent.name,
 		hover = {fill = theme.FILL},
 	}
-	row_idx := dui.enter_node(ui, id, row)
+	dui.enter_node(ui, id, row)
 	if onboarding.picked[agent_index] {
-		ui.nodes[row_idx].a11y.states += {.Checked}
+		dui.a11y_info(ui).states += {.Checked}
 	}
 
 	_ = dui.checkbox(

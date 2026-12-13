@@ -104,14 +104,22 @@ Draw_Target :: struct {
 draw_target :: proc(renderer: ^Renderer) -> Draw_Target {
 	target := current_target(renderer)
 	gpu_texture := renderer.textures[target.texture]
+	native_tex := gpu_texture.texture
+	w, h := gpu_texture.w, gpu_texture.h
+	when ODIN_OS == .Darwin {
+		if target == &renderer.main && renderer.direct_frame {
+			native_tex = renderer.frame_tex
+			w, h = renderer.frame_w, renderer.frame_h
+		}
+	}
 	return {
 		texture = target.texture,
-		size = {gpu_texture.w, gpu_texture.h},
+		size = {w, h},
 		clip = renderer.clip,
 		density = renderer.density,
 		device = renderer.device,
 		command_buffer = ensure_cmd(renderer),
-		gpu_texture = gpu_texture.texture,
+		gpu_texture = native_tex,
 		format = renderer.format,
 		generation = renderer.generation,
 	}
@@ -688,7 +696,7 @@ offscreen_render :: proc(
 ) -> Texture {
 	if renderer.device == nil do return 0
 
-	render(renderer, commands, clear, {i32(w), i32(h)})
+	render(renderer, commands, clear, {i32(w), i32(h)}, direct = false, force_present = true)
 	if !renderer.main.cleared do gpu_clear_target(renderer, &renderer.main)
 	return renderer.main.texture
 }

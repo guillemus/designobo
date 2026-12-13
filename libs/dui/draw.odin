@@ -21,29 +21,46 @@ Command_Kind :: enum u8 {
 }
 
 Command :: struct {
-	kind:         Command_Kind,
 	rect:         Rect,
-	uv:           Rect,
-	image:        string,
 	color:        Color,
-	border:       Color,
-	border_width: f32,
-	border_sides: Pad,
-	border_style: Border_Style,
-	gradient:     ^Gradient,
 	radius:       f32,
-	a, b:         Vec2,
-	width:        f32,
-	text:         string,
-	font:         Font,
-	size:         f32,
 	opacity:      f32,
-	user:         rawptr,
-	callback:     rawptr,
-	id:           Id,
+	width:        f32,
+	kind:         Command_Kind,
+	border_style: Border_Style,
 	rtl:          bool,
-	mat:          Mat3,
+	_:            u8,
+	using _: struct #raw_union {
+		using _rect: struct {
+			gradient:     ^Gradient,
+			border_sides: Pad,
+			border:       Color,
+			border_width: f32,
+		},
+		using _text: struct {
+			text: string,
+			font: Font,
+			size: f32,
+		},
+		using _image: struct {
+			image: string,
+			uv:    Rect,
+		},
+		using _line: struct {
+			a, b: Vec2,
+		},
+		using _gpu: struct {
+			user:     rawptr,
+			callback: rawptr,
+			id:       Id,
+		},
+		using _mat: struct {
+			mat: Mat3,
+		},
+	},
 }
+
+#assert(size_of(Command) == 80)
 
 @(private)
 Paint_State :: struct {
@@ -52,7 +69,7 @@ Paint_State :: struct {
 }
 
 @(private)
-fade :: proc(ui: ^UI, color: Color) -> Color {
+fade :: #force_inline proc(ui: ^UI, color: Color) -> Color {
 	alpha := ui_alpha(ui)
 	if alpha >= 1 do return color
 
@@ -60,10 +77,20 @@ fade :: proc(ui: ^UI, color: Color) -> Color {
 }
 
 @(private)
-ui_alpha :: proc(ui: ^UI) -> f32 {
+ui_alpha :: #force_inline proc(ui: ^UI) -> f32 {
 	if ui.paint_alpha <= 0 do return 1
 
 	return ui.paint_alpha
+}
+
+@(private)
+cmd_alloc :: #force_inline proc(ui: ^UI) -> ^Command {
+	n := len(ui.commands)
+	if n == cap(ui.commands) {
+		reserve(&ui.commands, max(cap(ui.commands) * 2, 256))
+	}
+	non_zero_resize(&ui.commands, n + 1)
+	return &ui.commands[n]
 }
 
 draw_rect :: proc(
@@ -83,35 +110,37 @@ draw_rect :: proc(
 		return
 	}
 
-	command := Command {
-		kind         = .Rect,
-		rect         = rect,
-		color        = fade(ui, fill),
-		border       = fade(ui, border),
-		border_width = border_width,
-		border_sides = border_sides,
-		border_style = border_style,
-		radius       = radius,
-	}
+	dst := cmd_alloc(ui)
+	dst.rect = rect
+	dst.color = fade(ui, fill)
+	dst.radius = radius
+	dst.opacity = 0
+	dst.width = 0
+	dst.kind = .Rect
+	dst.border_style = border_style
+	dst.rtl = false
+	dst.border = fade(ui, border)
+	dst.border_width = border_width
+	dst.border_sides = border_sides
+	dst.gradient = nil
 	if has_gradient {
 		faded := gradient^
 		for &stop in faded.stops[:faded.count] {
 			stop.color = fade(ui, stop.color)
 		}
-		command.gradient = new_clone(faded, ui.temp)
+		dst.gradient = new_clone(faded, ui.temp)
 	}
-	append(&ui.commands, command)
 }
 
 draw_line :: proc(ui: ^UI, a, b: Vec2, width: f32, color: Color) {
-	command := Command {
+	dst := cmd_alloc(ui)
+	dst^ = Command {
 		kind  = .Line,
 		a     = a,
 		b     = b,
 		width = width,
 		color = fade(ui, color),
 	}
-	append(&ui.commands, command)
 }
 
 draw_text :: proc(
@@ -122,19 +151,22 @@ draw_text :: proc(
 	size: f32,
 	color: Color,
 	rtl := false,
+	bounds := Vec2{},
 ) {
 	if len(text) == 0 do return
 
-	command := Command {
-		kind  = .Text,
-		rect  = {pos.x, pos.y, 0, 0},
-		text  = text,
-		font  = font,
-		size  = size,
-		color = fade(ui, color),
-		rtl   = rtl,
-	}
-	append(&ui.commands, command)
+	dst := cmd_alloc(ui)
+	dst.rect = {pos.x, pos.y, bounds.x, bounds.y}
+	dst.color = fade(ui, color)
+	dst.radius = 0
+	dst.opacity = 0
+	dst.width = 0
+	dst.kind = .Text
+	dst.border_style = .Solid
+	dst.rtl = rtl
+	dst.text = text
+	dst.font = font
+	dst.size = size
 }
 
 draw_shadow :: proc(ui: ^UI, rect: Rect, radius: f32, shadow: Shadow) {
@@ -181,7 +213,7 @@ set_clip :: proc(ui: ^UI, rect: Rect, on: bool) {
 	append(&ui.commands, command)
 }
 
-text_origin :: proc(text_layout: ^Text_Layout, line: Line, x, y: f32) -> Vec2 {
+text_origin :: #force_inline proc(text_layout: ^Text_Layout, line: Line, x, y: f32) -> Vec2 {
 	glyph_height := text_layout.ascent + text_layout.descent
 	return {x, y + line.y + (text_layout.line_h - glyph_height) / 2}
 }
@@ -248,8 +280,39 @@ visible_span :: proc(
 }
 
 draw_layout :: proc(ui: ^UI, text_layout: ^Text_Layout, x, y, w: f32, align: Align, color: Color) {
+	lines := text_layout.lines
+	if len(lines) == 1 {
+		line := &lines[0]
+		if line.end <= line.start do return
+		if !is_bidi(line^) {
+			lx: f32
+			switch align {
+			case .Start, .Stretch:
+				lx = 0
+			case .Center:
+				lx = (w - line.width) / 2
+			case .End:
+				lx = w - line.width
+			}
+			line.x = lx
+			origin := text_origin(text_layout, line^, x + lx, y)
+			start, end := line.start, line.end
+			if end - start > LONG_LINE do start, end, origin.x = visible_span(ui, text_layout, line^, origin.x)
+			draw_text(
+				ui,
+				origin,
+				text_layout.text[start:end],
+				text_layout.font,
+				text_layout.size,
+				color,
+				bounds = {line.width, text_layout.line_h},
+			)
+			return
+		}
+	}
+
 	align_text(text_layout, w, align)
-	for line in text_layout.lines {
+	for line in lines {
 		if line.end <= line.start do continue
 
 		origin := text_origin(text_layout, line, x + line.x, y)
@@ -263,6 +326,7 @@ draw_layout :: proc(ui: ^UI, text_layout: ^Text_Layout, x, y, w: f32, align: Ali
 				text_layout.font,
 				text_layout.size,
 				color,
+				bounds = {line.width, text_layout.line_h},
 			)
 			continue
 		}
@@ -277,6 +341,7 @@ draw_layout :: proc(ui: ^UI, text_layout: ^Text_Layout, x, y, w: f32, align: Ali
 				text_layout.size,
 				color,
 				run.level & 1 == 1,
+				bounds = {run.w, text_layout.line_h},
 			)
 		}
 	}
@@ -354,16 +419,34 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	node := &ui.nodes[node_idx]
 	rect := node_rect(node)
 	clip := clip
+	bits := node.bits
+	flags := node.flags
+	if .Memo_Hit in bits {
+		_ = memo_replay_paint(ui, node_idx, rect, clip, parent)
+		return
+	}
+	is_memo_rec := .Memo_Record in bits
+	memo_cmd_start := len(ui.commands) if is_memo_rec else 0
+	memo_hit_start := len(ui.hits) if is_memo_rec else 0
+	special := bits & SPECIAL_PAINT_BITS != {}
 
-	saved_world, saved_frame := ui.paint_world, ui.paint_frame
 	transformed := false
+	saved_world: Mat3
+	saved_frame: i32
 	// The web host draws no transforms yet, so input there mustn't follow them either.
-	if ODIN_OS != .JS && transform_set(node.box.transform) {
-		local, back := transform_matrix(node.box.transform, rect)
+	if ODIN_OS != .JS && .Has_Transform in bits {
+		ex := &ui.node_extras[node.extra_idx]
+		local, back := transform_matrix(ex.transform, rect)
 		world := mat3_mul(ui.paint_world, local)
 		inverse, ok := mat3_inverse(world)
-		if back || !ok do return
+		if back || !ok {
+			for skip in node_idx ..= node.end {
+				ui.current[skip] = {}
+			}
+			return
+		}
 
+		saved_world, saved_frame = ui.paint_world, ui.paint_frame
 		append(
 			&ui.frames,
 			Hit_Frame{inverse = inverse, clip = screen_clip(ui, clip), world = world},
@@ -377,31 +460,48 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		clip = UNCLIPPED
 		transformed = true
 	}
-	node.clip_rect = clip
 
-	saved_alpha := ui.paint_alpha
-	if .Disabled in node.flags && node.box.disabled_look == {} {
+	alpha_changed := .Disabled in flags && .Has_Disabled_Look not_in bits
+	saved_alpha: f32
+	if alpha_changed {
+		saved_alpha = ui.paint_alpha
 		ui.paint_alpha = ui_alpha(ui) * 0.5
 	}
-	is_drag_source := node.id == ui.drag.source && ui.drag.active
+	is_drag_source := ui.drag.active && node.id == ui.drag.source
 	if is_drag_source {
 		ui.drag_command_start = len(ui.commands)
 		ui.drag.painted = rect
 	}
-	grouped := node.box.opacity > 0 && node.box.opacity < 1
+	grouped := .Has_Opacity in bits
 	if grouped {
-		append(&ui.commands, Command{kind = .Group_Begin, opacity = node.box.opacity})
+		gbounds := paint_bounds(ui, node_idx)
+		gbounds = {gbounds.x - 4, gbounds.y - 4, gbounds.w + 8, gbounds.h + 8}
+		if clip != UNCLIPPED {
+			gbounds = rect_intersect(gbounds, clip)
+		}
+		if gbounds.w <= 0 || gbounds.h <= 0 {
+			gbounds = {-1, -1, -1, -1}
+		}
+		append(
+			&ui.commands,
+			Command {
+				kind    = .Group_Begin,
+				rect    = gbounds,
+				opacity = ui.node_extras[node.extra_idx].opacity,
+			},
+		)
 	}
 
-	if .Hit in node.flags {
-		hit_rect := rect_intersect(rect, clip)
+	visible_rect := rect_intersect(rect, clip)
+	visible := visible_rect.w > 0 && visible_rect.h > 0
+	if .Hit in flags && visible {
 		append(
 			&ui.hits,
 			Hit {
 				id = node.id,
-				rect = hit_rect,
-				flags = node.flags,
-				radius = node.box.radius,
+				rect = visible_rect,
+				flags = flags,
+				radius = node.radius,
 				frame = ui.paint_frame,
 			},
 		)
@@ -411,179 +511,209 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	if node.parent >= 0 {
 		parent_width = ui.nodes[node.parent].w
 	}
-	if int(node_idx) >= len(ui.current) do resize(&ui.current, len(ui.nodes))
 	ui.current[node_idx] = Prev {
 		id            = node.id,
+		parent        = parent,
+		scroller      = ui.paint_scroller,
 		rect          = rect,
 		clip          = clip,
-		parent        = parent,
-		flags         = node.flags,
-		cursor        = node.box.cursor,
 		scroll_offset = ui.paint_scroll,
-		scroller      = ui.paint_scroller,
 		parent_width  = parent_width,
+		flags         = flags,
 		frame         = ui.paint_frame,
+		cursor        = node.cursor,
 	}
-	if .Culled in node.flags {
+	if .Culled in flags {
 		remember_culled_run(ui, node, rect, clip, parent_width)
 	}
 
-	visible_rect := rect_intersect(rect, clip)
-	visible := visible_rect.w > 0 && visible_rect.h > 0
-	if visible || .Layer in node.flags {
-		if node.box.shadow.color.a > 0 {
-			draw_shadow(ui, rect, node.box.radius, node.box.shadow)
-		}
-
-		gradient := &node.look.gradient
-		fill := node.look.fill
-		if ui.see_through && node.box.material != .None {
-			fill = {}
-		}
-		if node.box.image != "" {
-			draw_rect(ui, rect, fill, node.box.radius, gradient = gradient)
-			draw_image(ui, rect, node.box.image, node.box.fit, node.box.radius)
-			if !node.box.border_above {
-				paint_border(ui, node, rect)
+	if visible || .Layer in flags {
+		if !special {
+			if node.fill.a != 0 || (node.border.a != 0 && node.border_width > 0) {
+				draw_rect(ui, rect, node.fill, node.radius, node.border, node.border_width)
 			}
-		} else if node.box.border_above {
-			draw_rect(ui, rect, fill, node.box.radius, gradient = gradient)
 		} else {
-			draw_rect(
-				ui,
-				rect,
-				fill,
-				node.box.radius,
-				node.look.border,
-				node.box.border_width,
-				node.box.border_sides,
-				node.box.border_style,
-				gradient,
-			)
-		}
-		if node.box.svg != "" {
-			padding := node.box.padding
-			content := Rect {
-				rect.x + padding.left,
-				rect.y + padding.top,
-				rect.w - padding.left - padding.right,
-				rect.h - padding.top - padding.bottom,
+			ex := &ui.node_extras[node.extra_idx]
+			if .Has_Shadow in bits {
+				draw_shadow(ui, rect, node.radius, ex.shadow)
 			}
-			draw_svg(ui, content, node.box.svg, node.style.color)
-		}
-		if node.look.tint.a > 0 {
-			draw_rect(ui, rect, node.look.tint, node.box.radius)
-		}
 
-		content_x := node.x + node.box.padding.left
-		content_y := node.y + node.box.padding.top
-		content_w := node.w - node.box.padding.left - node.box.padding.right
-
-		if node.kind == .Text && node.layout != nil {
-			align_text(node.layout, content_w, node.text_align)
-			if node.selectable {
-				paint_text_selection(ui, node, content_x, content_y)
+			gradient: ^Gradient
+			if .Has_Gradient in bits do gradient = &ex.gradient
+			fill := node.fill
+			if ui.see_through && .Has_Material in bits {
+				fill = {}
 			}
-			if node.sel_hi > node.sel_lo {
-				draw_selection(
+
+			if .Has_Image in bits {
+				draw_rect(ui, rect, fill, node.radius, gradient = gradient)
+				draw_image(ui, rect, ex.image, ex.fit, node.radius)
+				if .Border_Above not_in bits {
+					paint_border(ui, node, rect)
+				}
+			} else if .Border_Above in bits {
+				draw_rect(ui, rect, fill, node.radius, gradient = gradient)
+			} else {
+				border_sides: Pad
+				border_style := Border_Style.Solid
+				if .Has_Border_Sides in bits {
+					border_sides = ex.border_sides
+					border_style = ex.border_style
+				}
+				draw_rect(
 					ui,
-					node.layout,
-					content_x,
-					content_y,
-					int(node.sel_lo),
-					int(node.sel_hi),
-					ui.styles.selection,
+					rect,
+					fill,
+					node.radius,
+					node.border,
+					node.border_width,
+					border_sides,
+					border_style,
+					gradient,
 				)
 			}
-			draw_layout(
-				ui,
-				node.layout,
-				content_x,
-				content_y,
-				content_w,
-				node.text_align,
-				node.style.color,
-			)
+			if .Has_Svg in bits {
+				padding := node.pad
+				content := Rect {
+					rect.x + padding.left,
+					rect.y + padding.top,
+					rect.w - padding.left - padding.right,
+					rect.h - padding.top - padding.bottom,
+				}
+				draw_svg(ui, content, ex.svg, ex.style.color)
+			}
+			if .Has_Tint in bits {
+				draw_rect(ui, rect, ex.tint, node.radius)
+			}
 		}
 
-		if node.kind == .Text && node.rich != nil {
-			if node.sel_hi > node.sel_lo {
-				draw_rich_selection(
+		if node.kind == .Text && node.text_idx >= 0 {
+			nt := &ui.node_texts[node.text_idx]
+			content_x := node.x + node.pad.left
+			content_y := node.y + node.pad.top
+			content_w := node.w - node.pad.left - node.pad.right
+
+			if nt.layout != nil {
+				if .Selectable in bits || nt.sel_hi > nt.sel_lo {
+					align_text(nt.layout, content_w, node.text_align)
+					if .Selectable in bits {
+						paint_text_selection(ui, node, content_x, content_y)
+					}
+					if nt.sel_hi > nt.sel_lo {
+						draw_selection(
+							ui,
+							nt.layout,
+							content_x,
+							content_y,
+							int(nt.sel_lo),
+							int(nt.sel_hi),
+							ui.styles.selection,
+						)
+					}
+				}
+				draw_layout(
 					ui,
-					node.rich,
+					nt.layout,
 					content_x,
 					content_y,
 					content_w,
 					node.text_align,
-					node.sel_lo,
-					node.sel_hi,
-					ui.styles.selection,
+					nt.style.color,
 				)
 			}
-			draw_rich(ui, node.rich, content_x, content_y, content_w, node.text_align, clip)
+
+			if nt.rich != nil {
+				if nt.sel_hi > nt.sel_lo {
+					draw_rich_selection(
+						ui,
+						nt.rich,
+						content_x,
+						content_y,
+						content_w,
+						node.text_align,
+						nt.sel_lo,
+						nt.sel_hi,
+						ui.styles.selection,
+					)
+				}
+				draw_rich(ui, nt.rich, content_x, content_y, content_w, node.text_align, clip)
+			}
 		}
 
-		if node.draw != nil {
-			node.draw(ui, node)
+		if .Has_Draw in bits {
+			ui.paint_clip = clip
+			ui.node_extras[node.extra_idx].draw(ui, node)
 		}
 	}
 
-	child_clip := clip
-	clipped := .Clip in node.flags
-	if clipped {
-		child_clip = rect_intersect(clip, rect)
-		set_clip(ui, child_clip, true)
-	}
-
-	saved_scroller := ui.paint_scroller
-	saved_scroll := ui.paint_scroll
-	if .Scroll_Y in node.flags {
-		ui.paint_scroller = node.id
-		ui.paint_scroll = node.scroll
-	}
-
-	// Sticky children paint over the siblings that scroll under them.
-	stuck := false
-	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
-		child := &ui.nodes[child_idx]
-		if .Layer in child.flags do continue
-
-		if child.box.position == .Sticky {
-			stuck = true
-			continue
+	clipped := .Clip in flags
+	if node.first >= 0 {
+		child_clip := clip
+		if clipped {
+			child_clip = visible_rect
+			set_clip(ui, child_clip, true)
 		}
 
-		paint_node(ui, child_idx, child_clip, node.id)
-	}
-	for child_idx := node.first; stuck && child_idx >= 0; child_idx = ui.nodes[child_idx].next {
-		child := &ui.nodes[child_idx]
-		if .Layer not_in child.flags && child.box.position == .Sticky {
+		scroll_changed := .Scroll_Y in flags
+		saved_scroller: Id
+		saved_scroll: Vec2
+		if scroll_changed {
+			saved_scroller = ui.paint_scroller
+			saved_scroll = ui.paint_scroll
+			ui.paint_scroller = node.id
+			if node.extra_idx >= 0 {
+				ui.paint_scroll = ui.node_extras[node.extra_idx].scroll
+			} else {
+				ui.paint_scroll = {}
+			}
+		}
+
+		// Sticky children paint over the siblings that scroll under them.
+		stuck := false
+		for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
+			child := &ui.nodes[child_idx]
+			if .Layer in child.flags do continue
+
+			if child.position == .Sticky {
+				stuck = true
+				continue
+			}
+
 			paint_node(ui, child_idx, child_clip, node.id)
 		}
-	}
-	ui.paint_scroller = saved_scroller
-	ui.paint_scroll = saved_scroll
-
-	node = &ui.nodes[node_idx]
-	if clipped {
-		set_clip(ui, clip, clip != ui.full_clip)
-	}
-	if node.box.border_above && (visible || .Layer in node.flags) {
-		paint_border(ui, node, rect)
-	}
-
-	shows_ring :=
-		ui.focus_visible && ui.window_focused && .Focusable in node.flags && node.box.focus == {}
-	draws_own_focus := .Text_Input in node.flags || .Selectable in node.flags
-	if node.id == ui.focus && shows_ring && !draws_own_focus {
-		ring := ui.styles.focus_ring
-		ring_rect := Rect {
-			rect.x - ring.offset,
-			rect.y - ring.offset,
-			rect.w + ring.offset * 2,
-			rect.h + ring.offset * 2,
+		if stuck {
+			for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
+				child := &ui.nodes[child_idx]
+				if .Layer not_in child.flags && child.position == .Sticky {
+					paint_node(ui, child_idx, child_clip, node.id)
+				}
+			}
 		}
-		draw_rect(ui, ring_rect, {}, node.box.radius + ring.offset, ring.color, ring.width)
+		if scroll_changed {
+			ui.paint_scroller = saved_scroller
+			ui.paint_scroll = saved_scroll
+		}
+		if clipped {
+			set_clip(ui, clip, clip != ui.full_clip)
+		}
+	}
+
+	if .Border_Above in bits && (visible || .Layer in flags) {
+		paint_border(ui, &ui.nodes[node_idx], rect)
+	}
+
+	if node.id == ui.focus && ui.focus_visible && ui.window_focused && .Focusable in flags && .Has_Focus_Look not_in bits {
+		draws_own_focus := .Text_Input in flags || .Selectable in flags
+		if !draws_own_focus {
+			ring := ui.styles.focus_ring
+			ring_rect := Rect {
+				rect.x - ring.offset,
+				rect.y - ring.offset,
+				rect.w + ring.offset * 2,
+				rect.h + ring.offset * 2,
+			}
+			draw_rect(ui, ring_rect, {}, node.radius + ring.offset, ring.color, ring.width)
+		}
 	}
 
 	if grouped {
@@ -607,7 +737,12 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 			set_clip(ui, clip, clip != ui.full_clip)
 		}
 	}
-	ui.paint_alpha = saved_alpha
+	if alpha_changed {
+		ui.paint_alpha = saved_alpha
+	}
+	if is_memo_rec {
+		memo_record_paint(ui, node_idx, rect, clip, memo_cmd_start, memo_hit_start)
+	}
 }
 
 // clip, in the current transform's frame, as upright bounds on screen within the frames around it.
@@ -630,8 +765,9 @@ screen_clip :: proc(ui: ^UI, clip: Rect) -> Rect {
 paint_bounds :: proc(ui: ^UI, node_idx: i32) -> Rect {
 	node := &ui.nodes[node_idx]
 	bounds := node_rect(node)
-	if shadow := node.box.shadow; shadow.color.a > 0 {
-		reach := shadow.blur + max(shadow.spread, 0)
+	if .Has_Shadow in node.bits {
+		shadow := ui.node_extras[node.extra_idx].shadow
+		reach := 1.5 * shadow.blur + max(shadow.spread, 0) + 1
 		cast_by := Rect {
 			bounds.x + shadow.offset.x - reach,
 			bounds.y + shadow.offset.y - reach,
@@ -649,8 +785,8 @@ paint_bounds :: proc(ui: ^UI, node_idx: i32) -> Rect {
 		if .Layer in child.flags do continue
 
 		inside := paint_bounds(ui, child_idx)
-		if transform_set(child.box.transform) {
-			local, _ := transform_matrix(child.box.transform, node_rect(child))
+		if .Has_Transform in child.bits {
+			local, _ := transform_matrix(ui.node_extras[child.extra_idx].transform, node_rect(child))
 			if moved, ok := mat3_bounds(local, inside); ok do inside = moved
 		}
 		bounds = rect_union(bounds, inside)
@@ -660,15 +796,22 @@ paint_bounds :: proc(ui: ^UI, node_idx: i32) -> Rect {
 
 @(private)
 paint_border :: proc(ui: ^UI, node: ^Node, rect: Rect) {
+	border_sides: Pad
+	border_style := Border_Style.Solid
+	if .Has_Border_Sides in node.bits {
+		ex := &ui.node_extras[node.extra_idx]
+		border_sides = ex.border_sides
+		border_style = ex.border_style
+	}
 	draw_rect(
 		ui,
 		rect,
 		{},
-		node.box.radius,
-		node.look.border,
-		node.box.border_width,
-		node.box.border_sides,
-		node.box.border_style,
+		node.radius,
+		node.border,
+		node.border_width,
+		border_sides,
+		border_style,
 	)
 }
 
@@ -682,11 +825,12 @@ layer_parent :: proc(ui: ^UI, node_idx: i32) -> Id {
 
 @(private)
 remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent_width: f32) {
-	run := ui.cull_items[node.cull_first:][:node.cull_count]
-	parent_resized := abs(parent_width - node.cull_width) > 0.5
+	ex := &ui.node_extras[node.extra_idx]
+	run := ui.cull_items[ex.cull_first:][:ex.cull_count]
+	parent_resized := abs(parent_width - ex.cull_width) > 0.5
 	if parent_resized {
 		for item in run {
-			delete_key(&ui.remembered, item.id)
+			rem_delete_idx(ui, item.rem_idx, item.id)
 		}
 		return
 	}
@@ -696,19 +840,27 @@ remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent
 
 	gap: f32 = 0
 	if node.parent >= 0 {
-		gap = ui.nodes[node.parent].box.gap
+		gap = ui.nodes[node.parent].gap
 	}
+
+	grp := Remembered_Group {
+		clip          = clip,
+		scroll_offset = ui.paint_scroll,
+		scroller      = ui.paint_scroller,
+		parent_width  = parent_width,
+	}
+	gidx := rem_group_add(ui, grp)
 
 	item_y := rect.y
 	for item in run {
-		item_rect := run_item_rect(node, rect, run[0], item, &item_y, gap)
-
-		ui.remembered[item.id] = Remembered {
-			rect          = item_rect,
-			clip          = clip,
-			scroll_offset = ui.paint_scroll,
-			scroller      = ui.paint_scroller,
-			parent_width  = parent_width,
+		item_rect := run_item_rect(ex.grid_run > 0, rect, run[0], item, &item_y, gap)
+		if item.rem_idx >= 0 &&
+		   int(item.rem_idx) < len(ui.rem_items) &&
+		   ui.rem_items[item.rem_idx].id == item.id {
+			ui.rem_items[item.rem_idx].rect = item_rect
+			ui.rem_items[item.rem_idx].group = gidx
+		} else {
+			_ = rem_put(ui, item.id, item_rect, grp)
 		}
 	}
 }
@@ -720,8 +872,7 @@ paint_all :: proc(ui: ^UI) {
 
 	clear(&ui.commands)
 	clear(&ui.hits)
-	resize(&ui.current, len(ui.nodes))
-	slice.zero(ui.current[:])
+	non_zero_resize(&ui.current, len(ui.nodes))
 
 	ui.paint_alpha = 1
 	clear(&ui.frames)
@@ -730,9 +881,7 @@ paint_all :: proc(ui: ^UI) {
 	ui.paint_world = MAT3_IDENTITY
 	ui.paint_scroller = 0
 	ui.paint_scroll = {}
-	if len(ui.remembered) > REMEMBERED_LIMIT {
-		clear(&ui.remembered)
-	}
+	rem_compact(ui)
 	ui.full_clip = {0, 0, ui.size.x, ui.size.y}
 	ui.drag_command_start = -1
 	ui.drag_command_end = -1
@@ -772,7 +921,7 @@ paint_backdrop :: proc(ui: ^UI) {
 	open := make([dynamic]Rect, 0, 8, ui.temp)
 	append(&open, ui.full_clip)
 	for &node in ui.nodes {
-		if node.box.material == .None || .Culled in node.flags || .Layer in node.flags {
+		if .Has_Material not_in node.bits || .Culled in node.flags || .Layer in node.flags {
 			continue
 		}
 
@@ -813,55 +962,92 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 	zone(.Hash)
 
 	hash: u64 = 1469598103934665603
-	for command in ui.commands {
-		hash = mix(hash, u64(command.kind))
-		hash = mix(
-			hash,
-			u64(transmute(u32)command.rect.x) | u64(transmute(u32)command.rect.y) << 32,
-		)
-		hash = mix(
-			hash,
-			u64(transmute(u32)command.rect.w) | u64(transmute(u32)command.rect.h) << 32,
-		)
-		hash = mix(
-			hash,
-			u64(transmute(u32)command.color) | u64(transmute(u32)command.border) << 32,
-		)
-		hash = mix(
-			hash,
-			u64(transmute(u32)command.radius) | u64(transmute(u32)command.width) << 32,
-		)
-		hash = mix(hash, u64(transmute(u32)command.border_width) | u64(command.border_style) << 32)
-		hash = mix(
-			hash,
-			u64(transmute(u32)command.border_sides.left) |
-			u64(transmute(u32)command.border_sides.top) << 32,
-		)
-		hash = mix(
-			hash,
-			u64(transmute(u32)command.border_sides.right) |
-			u64(transmute(u32)command.border_sides.bottom) << 32,
-		)
-		if command.gradient != nil {
-			hash = mix(
-				hash,
-				u64(transmute(u32)command.gradient.angle) | u64(command.gradient.count) << 32,
-			)
-			for stop in command.gradient.stops {
-				hash = mix(hash, u64(transmute(u32)stop.pos) | u64(transmute(u32)stop.color) << 32)
+	for &command in ui.commands {
+		kind := command.kind
+		#partial switch kind {
+		case .Rect:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			cb := u64(transmute(u32)command.color) | (u64(transmute(u32)command.border) << 32)
+			rb := u64(transmute(u32)command.radius) | (u64(transmute(u32)command.border_width) << 32)
+			hash = mix(hash ~ 0x101, xy)
+			hash = mix(hash ~ wh, cb)
+			hash = mix(hash, rb)
+			if command.border_style != .Solid || command.border_sides != {} {
+				s1 := u64(transmute(u32)command.border_sides.left) | (u64(transmute(u32)command.border_sides.top) << 32)
+				s2 := u64(transmute(u32)command.border_sides.right) | (u64(transmute(u32)command.border_sides.bottom) << 32)
+				hash = mix(hash ~ u64(command.border_style), s1)
+				hash = mix(hash, s2)
 			}
-		}
-		hash = mix(hash, u64(transmute(u32)command.a.x) | u64(transmute(u32)command.b.y) << 32)
-		hash = mix(hash, u64(transmute(u32)command.a.y) | u64(transmute(u32)command.b.x) << 32)
-		hash = mix(hash, u64(command.font) | u64(transmute(u32)command.size) << 32)
-		hash = mix(hash, u64(transmute(u32)command.opacity))
-		hash = mix(hash, hash_string(command.text))
-		hash = mix(hash, u64(transmute(u32)command.uv.x) | u64(transmute(u32)command.uv.y) << 32)
-		hash = mix(hash, u64(transmute(u32)command.uv.w) | u64(transmute(u32)command.uv.h) << 32)
-		hash = mix(hash, hash_string(command.image))
-		hash = mix(hash, u64(uintptr(command.user)))
-		hash = mix(hash, u64(uintptr(command.callback)) ~ u64(command.id))
-		if command.kind == .Transform_Begin {
+			if command.gradient != nil {
+				g := command.gradient
+				hash = mix(hash, u64(transmute(u32)g.angle) | (u64(g.count) << 32))
+				for stop in g.stops[:g.count] {
+					hash = mix(hash, u64(transmute(u32)stop.pos) | (u64(transmute(u32)stop.color) << 32))
+				}
+			}
+		case .Text:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			cs := u64(transmute(u32)command.color) | (u64(transmute(u32)command.size) << 32)
+			fr := u64(command.font) | (u64(command.rtl) << 32)
+			hash = mix(hash ~ 0x202, xy)
+			hash = mix(hash ~ cs, fr ~ hash_string(command.text))
+		case .Clip:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			hash = mix(hash ~ 0x303, xy)
+			hash = mix(hash, wh)
+		case .Line:
+			aa := u64(transmute(u32)command.a.x) | (u64(transmute(u32)command.a.y) << 32)
+			bb := u64(transmute(u32)command.b.x) | (u64(transmute(u32)command.b.y) << 32)
+			wc := u64(transmute(u32)command.width) | (u64(transmute(u32)command.color) << 32)
+			hash = mix(hash ~ 0x404, aa)
+			hash = mix(hash ~ bb, wc)
+		case .Shadow:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			uv1 := u64(transmute(u32)command.uv.x) | (u64(transmute(u32)command.uv.y) << 32)
+			uv2 := u64(transmute(u32)command.uv.w) | (u64(transmute(u32)command.uv.h) << 32)
+			rw := u64(transmute(u32)command.radius) | (u64(transmute(u32)command.width) << 32)
+			hash = mix(hash ~ 0x505, xy)
+			hash = mix(hash ~ wh, uv1)
+			hash = mix(hash ~ uv2, rw ~ u64(transmute(u32)command.color))
+		case .Group_Begin:
+			hash = mix(hash ~ 0x606, u64(transmute(u32)command.opacity))
+		case .Group_End, .Transform_End:
+			hash = mix(hash, u64(kind) + 0x707)
+		case .Image:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			uv1 := u64(transmute(u32)command.uv.x) | (u64(transmute(u32)command.uv.y) << 32)
+			uv2 := u64(transmute(u32)command.uv.w) | (u64(transmute(u32)command.uv.h) << 32)
+			ro := u64(transmute(u32)command.radius) | (u64(transmute(u32)command.opacity) << 32)
+			hash = mix(hash ~ 0x808, xy)
+			hash = mix(hash ~ wh, uv1)
+			hash = mix(hash ~ uv2, ro ~ u64(transmute(u32)command.color))
+			hash = mix(hash, hash_string(command.image))
+		case .Svg:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			co := u64(transmute(u32)command.color) | (u64(transmute(u32)command.opacity) << 32)
+			hash = mix(hash ~ 0x909, xy)
+			hash = mix(hash ~ wh, co ~ hash_string(command.text))
+		case .Host:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			hash = mix(hash ~ 0xa0a, xy)
+			hash = mix(hash ~ wh, u64(uintptr(command.user)))
+		case .Gpu:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			hash = mix(hash ~ 0xb0b, xy)
+			hash = mix(hash ~ wh, u64(uintptr(command.user)))
+			hash = mix(hash, u64(uintptr(command.callback)) ~ u64(command.id))
+		case .Transform_Begin:
+			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+			hash = mix(hash ~ 0xc0c, xy)
+			hash = mix(hash, wh)
 			for value in command.mat {
 				hash = mix(hash, u64(transmute(u32)value))
 			}

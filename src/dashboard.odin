@@ -428,7 +428,7 @@ favorites_grid :: proc() {
 	if dui.reorder(ui, &order, grid, {threshold = 6, free = true, cancel_outside = true}) {
 		grid_node := dui.current_node(ui)
 		dashboard_state.fav_grid = grid_node.id
-		grid_node.draw = favorite_slot_draw
+		dk_set_draw(grid_node, favorite_slot_draw)
 		for index in 0 ..< favorite_count() {
 			dashboard_card(favorite_at(index), index)
 		}

@@ -50,6 +50,23 @@ Instance :: struct {
 
 #assert(size_of(Instance) == 192)
 
+Fast_Kind :: enum u8 {
+	Glyph = 0,
+	Rect  = 1,
+}
+
+Fast_Quad :: struct {
+	rect:   [4]f32,
+	clip:   [4]f32,
+	uv:     [4]f32,
+	color0: Color,
+	color1: Color,
+	extra:  f32,
+	meta:   [4]u8, // [0]=Fast_Kind, [1]=tex_slot, [2]=flags (1: fill, 2: linear glyph), [3]=0
+}
+
+#assert(size_of(Fast_Quad) == 64)
+
 Mat2 :: [4]f32
 
 MAT2_IDENTITY :: Mat2{1, 0, 0, 1}
@@ -83,36 +100,75 @@ Draw_Command :: struct {
 	copy:         u32,
 	copy_clip:    [4]f32,
 	copy_opacity: f32,
+	fast:         bool,
 }
 
 Batch :: struct {
-	instances: [dynamic]Instance,
-	commands:  [dynamic]Draw_Command,
-	current:   Draw_Command,
-	space:     Space,
+	instances:    [dynamic]Instance,
+	fast_quads:   [dynamic]Fast_Quad,
+	commands:     [dynamic]Draw_Command,
+	current:      Draw_Command,
+	space:        Space,
+	fast_enabled: bool,
 }
 
 NO_CLIP :: [4]f32{-1e9, -1e9, 2e9, 2e9}
 
 batch_init :: proc(batch: ^Batch, allocator: mem.Allocator) {
-	batch.instances = make([dynamic]Instance, 0, 1 << 12, allocator)
-	batch.commands = make([dynamic]Draw_Command, 0, 64, allocator)
+	batch.instances = make([dynamic]Instance, 0, 256, allocator)
+	batch.fast_quads = make([dynamic]Fast_Quad, 0, 256, allocator)
+	batch.commands = make([dynamic]Draw_Command, 0, 16, allocator)
 	batch.space = DEVICE_SPACE
 }
 
 batch_destroy :: proc(batch: ^Batch) {
 	delete(batch.instances)
+	delete(batch.fast_quads)
 	delete(batch.commands)
 }
 
 batch_begin :: proc(batch: ^Batch) {
 	clear(&batch.instances)
+	clear(&batch.fast_quads)
 	clear(&batch.commands)
 	batch.current = {}
 	batch.space = DEVICE_SPACE
 }
 
+batch_can_fast :: #force_inline proc(batch: ^Batch) -> bool {
+	return batch.fast_enabled &&
+		batch.space.xform == MAT2_IDENTITY &&
+		batch.space.clip_xform == MAT2_IDENTITY &&
+		batch.space.outer.z >= 1e8
+}
+
+batch_ensure_fast :: #force_inline proc(batch: ^Batch) {
+	if !batch.current.fast {
+		if len(batch.instances) > batch.current.first {
+			batch_close(batch)
+		}
+		batch.current = {
+			first = len(batch.fast_quads),
+			fast  = true,
+		}
+	}
+}
+
+batch_ensure_slow :: #force_inline proc(batch: ^Batch) {
+	if batch.current.fast {
+		if len(batch.fast_quads) > batch.current.first {
+			batch_close(batch)
+		} else {
+			batch.current = {
+				first = len(batch.instances),
+				fast  = false,
+			}
+		}
+	}
+}
+
 batch_slot :: proc(batch: ^Batch, texture: u32) -> u8 {
+	batch_ensure_slow(batch)
 	for slot_idx in 0 ..< batch.current.used {
 		if batch.current.textures[slot_idx] == texture {
 			return u8(slot_idx)
@@ -129,31 +185,68 @@ batch_slot :: proc(batch: ^Batch, texture: u32) -> u8 {
 	return u8(batch.current.used - 1)
 }
 
-batch_push :: #force_inline proc(batch: ^Batch, instance: Instance) {
-	instance := instance
-	if shift := batch.space.shift; shift != {} {
-		instance.rect.xy += shift
-		if instance.clip.z < 1e8 do instance.clip.xy += shift
-		// A shadow's uv is the box its inside leaves bare.
-		if instance.meta[0] == u8(Instance_Kind.Shadow) && instance.uv.x > -1e5 {
-			instance.uv.xy += shift
+batch_slot_fast :: proc(batch: ^Batch, texture: u32) -> u8 {
+	batch_ensure_fast(batch)
+	for slot_idx in 0 ..< batch.current.used {
+		if batch.current.textures[slot_idx] == texture {
+			return u8(slot_idx)
 		}
 	}
-	instance.xform = batch.space.xform
-	instance.clip_xform = batch.space.clip_xform
-	instance.outer = batch.space.outer
-	append(&batch.instances, instance)
+
+	if batch.current.used == TEX_SLOTS {
+		batch_close(batch)
+		batch.current = {
+			first = len(batch.fast_quads),
+			fast  = true,
+		}
+	}
+
+	batch.current.textures[batch.current.used] = texture
+	batch.current.used += 1
+
+	return u8(batch.current.used - 1)
+}
+
+batch_alloc :: #force_inline proc(batch: ^Batch) -> ^Instance {
+	batch_ensure_slow(batch)
+	n := len(batch.instances)
+	non_zero_resize(&batch.instances, n + 1)
+	return &batch.instances[n]
+}
+
+batch_alloc_fast :: #force_inline proc(batch: ^Batch) -> ^Fast_Quad {
+	batch_ensure_fast(batch)
+	n := len(batch.fast_quads)
+	non_zero_resize(&batch.fast_quads, n + 1)
+	return &batch.fast_quads[n]
+}
+
+batch_push :: #force_inline proc(batch: ^Batch, instance: Instance) {
+	dst := batch_alloc(batch)
+	dst^ = instance
+	if shift := batch.space.shift; shift != {} {
+		dst.rect.xy += shift
+		if dst.clip.z < 1e8 do dst.clip.xy += shift
+		// A shadow's uv is the box its inside leaves bare.
+		if dst.meta[0] == u8(Instance_Kind.Shadow) && dst.uv.x > -1e5 {
+			dst.uv.xy += shift
+		}
+	}
+	dst.xform = batch.space.xform
+	dst.clip_xform = batch.space.clip_xform
+	dst.outer = batch.space.outer
 }
 
 batch_close :: proc(batch: ^Batch) {
-	instance_count := len(batch.instances)
-	batch.current.count = instance_count - batch.current.first
+	total := len(batch.fast_quads) if batch.current.fast else len(batch.instances)
+	batch.current.count = total - batch.current.first
 	if batch.current.count > 0 {
 		append(&batch.commands, batch.current)
 	}
 
 	batch.current = {
-		first = instance_count,
+		first = len(batch.instances),
+		fast  = false,
 	}
 }
 
@@ -197,7 +290,7 @@ batch_copy :: proc(batch: ^Batch, texture: u32, rect, clip: [4]f32, opacity: f32
 batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 	batch := &renderer.batch
 	batch_close(batch)
-	if len(batch.instances) == 0 {
+	if len(batch.instances) == 0 && len(batch.fast_quads) == 0 && len(batch.commands) == 0 {
 		if !target.cleared {
 			gpu_clear_target(renderer, target)
 		}
@@ -205,9 +298,18 @@ batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 	}
 
 	instance_bytes := len(batch.instances) * size_of(Instance)
+	fast_bytes := len(batch.fast_quads) * size_of(Fast_Quad)
 	camera := CAMERA_IDENTITY
 	if target.camera.scale != 0 do camera = camera_words(target.camera)
-	if gpu_pass_begin(renderer, target, raw_data(batch.instances), instance_bytes, camera) {
+	if gpu_pass_begin(
+		renderer,
+		target,
+		raw_data(batch.instances),
+		instance_bytes,
+		camera,
+		fast_quads = raw_data(batch.fast_quads),
+		fast_size = fast_bytes,
+	) {
 		gpu_commands(renderer, batch.commands[:])
 		gpu_pass_end(renderer)
 	}

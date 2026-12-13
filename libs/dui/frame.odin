@@ -8,18 +8,102 @@ MAX_RERUNS :: 4
 MAX_UNCULL_RERUNS :: 16
 MAX_EVENT_CARRIES :: 2
 
+@(private)
+shrink_discard :: proc(arr: ^[dynamic]$T, used, min_cap: int) {
+	c := cap(arr^)
+	if c > min_cap && c > 4 * max(used, min_cap) {
+		new_cap := max(min_cap, used * 2)
+		alloc := arr.allocator
+		delete(arr^)
+		arr^ = make([dynamic]T, 0, new_cap, alloc)
+	}
+}
+
+@(private)
+shrink_keep :: proc(arr: ^[dynamic]$T, min_cap: int) {
+	c := cap(arr^)
+	n := len(arr^)
+	if c > min_cap && c > 4 * max(n, min_cap) {
+		new_cap := max(min_cap, n * 2)
+		fresh := make([dynamic]T, n, new_cap, arr.allocator)
+		copy(fresh[:], arr[:])
+		delete(arr^)
+		arr^ = fresh
+	}
+}
+
+@(private)
+shrink_frame_buffers :: proc(ui: ^UI) {
+	nodes_used := len(ui.nodes)
+	oversized :=
+		(cap(ui.nodes) > 4096 && cap(ui.nodes) > 4 * max(nodes_used, 1024)) ||
+		(len(ui.seen) > 4096 && len(ui.seen) > 4 * max(ui.seen_used, 1024))
+	if !oversized {
+		ui.shrink_streak = 0
+		return
+	}
+
+	ui.shrink_streak += 1
+	if ui.shrink_streak < 3 do return
+	ui.shrink_streak = 0
+
+	shrink_discard(&ui.nodes, nodes_used, 1024)
+	shrink_discard(&ui.node_extras, len(ui.node_extras), 128)
+	shrink_discard(&ui.node_texts, len(ui.node_texts), 256)
+	shrink_discard(&ui.node_a11ys, len(ui.node_a11ys), 128)
+	shrink_discard(&ui.current, len(ui.previous), 1024)
+	shrink_discard(&ui.a11y, len(ui.a11y), 256)
+	shrink_discard(&ui.a11y_hashes, len(ui.a11y_hashes), 256)
+	shrink_discard(&ui.commands, len(ui.commands), 1024)
+	shrink_discard(&ui.hits, len(ui.prev_hits), 256)
+	shrink_discard(&ui.focus_order, len(ui.focus_order), 128)
+	shrink_keep(&ui.previous, 1024)
+	shrink_keep(&ui.prev_hits, 256)
+
+	if cap(ui.prev_index) > 4096 && cap(ui.prev_index) > 4 * max(len(ui.previous), 1024) {
+		alloc := ui.prev_index.allocator
+		delete(ui.prev_index)
+		ui.prev_index = make(map[Id]i32, max(1024, len(ui.previous) * 2), alloc)
+		for entry, at in ui.previous {
+			if entry.id != 0 do ui.prev_index[entry.id] = i32(at)
+		}
+	}
+
+	if len(ui.seen) > 4096 && len(ui.seen) > 4 * max(ui.seen_used, 1024) {
+		target := 1024
+		need := max(1024, (ui.seen_used * 10) / 6 + 64)
+		for target < need do target *= 2
+		if target < len(ui.seen) {
+			delete(ui.seen, ui.allocator)
+			ui.seen = make([]Seen_Slot, target, ui.allocator)
+		}
+	}
+}
+
 frame_begin :: proc(ui: ^UI, size: Vec2, time: f64) {
 	assert(!ui.in_frame, "dui: begin called twice")
+	shrink_frame_buffers(ui)
 	ui.frame += 1
 	ui.previous_time = ui.time
 	ui.time = time
 	ui.size = size
 	ui.in_frame = true
 	arena_free_all(&ui.arena)
+	ui.str_cur = nil
+	ui.str_rem = 0
+	ui.tl_cur = nil
+	ui.tl_rem = 0
 	app_menu_begin(ui)
 	clear(&ui.nodes)
+	clear(&ui.node_extras)
+	clear(&ui.node_texts)
+	clear(&ui.node_a11ys)
 	clear(&ui.stack)
+	clear(&ui.style_stack)
 	clear(&ui.scopes)
+	clear(&ui.cull_stack)
+	clear(&ui.memo_stack)
+	ui.focus_ancestors_for = 0
 	seen_reset(ui)
 	clear(&ui.traps)
 	clear(&ui.groups)
@@ -30,12 +114,14 @@ frame_begin :: proc(ui: ^UI, size: Vec2, time: f64) {
 	ui.selection_note = {}
 	clear(&ui.dismissed)
 	ui.dirty = false
+	ui.has_gpu_region = false
 	ui.wake_at = 0
 	// Hover comes back when the scroll settles, with or without a pointer move.
 	if time < ui.scroll_busy_until do ui.wake_at = ui.scroll_busy_until
 	ui.next_frame = false
-	clear(&ui.culled)
+	clear(&ui.hidden_states)
 	clear(&ui.cull_items)
+	ui.rem_cursor = 0
 	clear(&ui.grid_runs)
 	clear(&ui.sel_regions)
 	clear(&ui.sel_items)
@@ -196,11 +282,13 @@ frame_end :: proc(ui: ^UI) -> ^Output {
 			"dui: %d node(s) left open at end of frame (innermost id %x, label %q)",
 			open_count,
 			u64(innermost.id),
-			innermost.box.label,
+			node_box_label(ui, innermost),
 		)
 	}
 	pop(&ui.stack)
+	pop(&ui.style_stack)
 	pop(&ui.scopes)
+	pop(&ui.cull_stack)
 	system_look_check(ui)
 	ui.nodes[0].end = i32(len(ui.nodes) - 1)
 
@@ -226,6 +314,7 @@ frame_end :: proc(ui: ^UI) -> ^Output {
 	}
 	drag_frame_end(ui)
 	gc_states(ui)
+	gc_memos(ui)
 	fix_focus(ui)
 	carry_events(ui)
 
@@ -276,6 +365,7 @@ frame_end :: proc(ui: ^UI) -> ^Output {
 	out.cursor = pick_cursor(ui)
 	out.ime = ui.ime
 	out.hide_pointer = ui.pointer.typing
+	out.has_gpu = ui.has_gpu_region
 	out.a11y = ui.a11y[:]
 	out.a11y_changed = a11y_changed || ui.carry_a11y
 	out.a11y_focus = ui.focus
@@ -518,7 +608,7 @@ layer_panel_focus :: proc(ui: ^UI, layer: Layer) -> Id {
 	for entry in ui.focus_order {
 		layer_end := ui.nodes[layer.node].end
 		in_layer := entry.node > layer.node && entry.node <= layer_end
-		is_dialog := ui.nodes[entry.node].a11y.role == .Dialog
+		is_dialog := node_role(ui, &ui.nodes[entry.node]) == .Dialog
 		if in_layer && is_dialog do return entry.id
 	}
 	return 0

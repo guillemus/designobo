@@ -17,6 +17,22 @@ SYNTHETIC_MIN_STEP :: 50
 DEFAULT_ASCENT :: 0.9
 DEFAULT_DESCENT :: 0.25
 
+ASCII_MIN :: 0x20
+ASCII_MAX :: 0x7e
+ASCII_COUNT :: ASCII_MAX - ASCII_MIN + 1
+
+Face_Ascii :: struct {
+	ok:          bool,
+	has_kern:    bool,
+	has_complex: bool,
+	space_blank: bool,
+	covered:     [ASCII_COUNT]bool,
+	glyph:       [ASCII_COUNT]u32,
+	advance:     [ASCII_COUNT]f32,
+	kern:        [ASCII_COUNT][ASCII_COUNT]f32,
+	complex:     [ASCII_COUNT][2]u64,
+}
+
 Font_File :: struct {
 	path:     string,
 	data:     []u8,
@@ -38,6 +54,7 @@ Face :: struct {
 	embolden:      f32,
 	colr:          bool,
 	png:           bool,
+	ascii:         ^Face_Ascii,
 }
 
 Fonts :: struct {
@@ -57,6 +74,7 @@ fonts_init :: proc(fonts: ^Fonts) -> bool {
 
 fonts_destroy :: proc(fonts: ^Fonts) {
 	for &face in fonts.faces {
+		free(face.ascii)
 		if face.harfbuzz_font != nil {
 			harfbuzz.hb_font_destroy(face.harfbuzz_font)
 		}
@@ -295,4 +313,324 @@ font_metrics :: proc(fonts: ^Fonts, font: Font) -> (ascent, descent, line_gap: f
 	if face == NO_FACE do return DEFAULT_ASCENT, DEFAULT_DESCENT, 0
 
 	return fonts.faces[face].ascent, fonts.faces[face].descent, fonts.faces[face].line_gap
+}
+
+@(private)
+face_ascii :: proc(face: ^Face, buffer: harfbuzz.Hb_Buffer) -> ^Face_Ascii {
+	if face.ascii != nil do return face.ascii
+	return face_build_ascii(face, buffer)
+}
+
+@(private = "file")
+face_build_ascii :: proc(face: ^Face, buffer: harfbuzz.Hb_Buffer) -> ^Face_Ascii {
+	tbl := new(Face_Ascii)
+	face.ascii = tbl
+	if face.colr || face.png || face.harfbuzz_font == nil || buffer == nil {
+		return tbl
+	}
+
+	hb := face.harfbuzz_font
+	latn := harfbuzz.hb_script_from_iso15924_tag(harfbuzz.hb_tag("Latn"))
+	zyyy := harfbuzz.hb_script_from_iso15924_tag(harfbuzz.hb_tag("Zyyy"))
+	adv_units: [ASCII_COUNT]i32
+
+	// Step 1: verify each single printable ASCII char under both Latn and Zyyy scripts.
+	for i in 0 ..< ASCII_COUNT {
+		ch := u8(ASCII_MIN + i)
+		nom: u32
+		if !harfbuzz.hb_font_get_nominal_glyph(hb, rune(ch), &nom) || nom == 0 do continue
+
+		one := [1]u8{ch}
+		harfbuzz.hb_buffer_clear_contents(buffer)
+		harfbuzz.hb_buffer_add_utf8(buffer, &one[0], 1, 0, 1)
+		harfbuzz.hb_buffer_set_direction(buffer, harfbuzz.HB_DIRECTION_LTR)
+		harfbuzz.hb_buffer_set_script(buffer, latn)
+		harfbuzz.hb_buffer_set_flags(buffer, harfbuzz.HB_BUFFER_FLAG_BOT | harfbuzz.HB_BUFFER_FLAG_EOT)
+		harfbuzz.hb_shape(hb, buffer, nil, 0)
+
+		count: c.uint
+		infos := harfbuzz.hb_buffer_get_glyph_infos(buffer, &count)
+		pos := harfbuzz.hb_buffer_get_glyph_positions(buffer, &count)
+		if count != 1 || pos[0].x_offset != 0 || pos[0].y_offset != 0 do continue
+
+		gid := infos[0].codepoint
+		adv := pos[0].x_advance
+
+		harfbuzz.hb_buffer_clear_contents(buffer)
+		harfbuzz.hb_buffer_add_utf8(buffer, &one[0], 1, 0, 1)
+		harfbuzz.hb_buffer_set_direction(buffer, harfbuzz.HB_DIRECTION_LTR)
+		harfbuzz.hb_buffer_set_script(buffer, zyyy)
+		harfbuzz.hb_buffer_set_flags(buffer, harfbuzz.HB_BUFFER_FLAG_BOT | harfbuzz.HB_BUFFER_FLAG_EOT)
+		harfbuzz.hb_shape(hb, buffer, nil, 0)
+
+		count2: c.uint
+		infos2 := harfbuzz.hb_buffer_get_glyph_infos(buffer, &count2)
+		pos2 := harfbuzz.hb_buffer_get_glyph_positions(buffer, &count2)
+		if count2 != 1 ||
+		   infos2[0].codepoint != gid ||
+		   pos2[0].x_advance != adv ||
+		   pos2[0].x_offset != 0 ||
+		   pos2[0].y_offset != 0 {
+			continue
+		}
+
+		tbl.covered[i] = true
+		tbl.glyph[i] = gid
+		adv_units[i] = adv
+		units := f32(adv)
+		if units > 0 do units += face.embolden
+		tbl.advance[i] = units * face.em_per_unit
+	}
+
+	if tbl.covered[0] {
+		_, has_space_outline := glyph_outline(face, tbl.glyph[0])
+		tbl.space_blank = !has_space_outline
+	}
+
+	// Step 2: check all 95x95 pairs in 95 batched hb_shape calls (separated by U+FFFC).
+	pair_buf: [ASCII_COUNT * 5]u8
+	b_map: [ASCII_COUNT]u8
+	for a in 0 ..< ASCII_COUNT {
+		if !tbl.covered[a] do continue
+		slot_count := 0
+		for b in 0 ..< ASCII_COUNT {
+			if !tbl.covered[b] do continue
+			off := slot_count * 5
+			pair_buf[off] = u8(ASCII_MIN + a)
+			pair_buf[off + 1] = u8(ASCII_MIN + b)
+			pair_buf[off + 2] = 0xEF
+			pair_buf[off + 3] = 0xBF
+			pair_buf[off + 4] = 0xBC
+			b_map[slot_count] = u8(b)
+			slot_count += 1
+		}
+		if slot_count == 0 do continue
+
+		harfbuzz.hb_buffer_clear_contents(buffer)
+		harfbuzz.hb_buffer_add_utf8(buffer, &pair_buf[0], c.int(slot_count * 5), 0, c.int(slot_count * 5))
+		harfbuzz.hb_buffer_set_direction(buffer, harfbuzz.HB_DIRECTION_LTR)
+		harfbuzz.hb_buffer_set_script(buffer, latn)
+		harfbuzz.hb_buffer_set_flags(buffer, 0)
+		harfbuzz.hb_shape(hb, buffer, nil, 0)
+
+		g_total: c.uint
+		infos := harfbuzz.hb_buffer_get_glyph_infos(buffer, &g_total)
+		pos := harfbuzz.hb_buffer_get_glyph_positions(buffer, &g_total)
+		gi := 0
+		n_glyphs := int(g_total)
+		for s in 0 ..< slot_count {
+			slot_start := u32(s * 5)
+			delim_cluster := slot_start + 2
+			slot_end := slot_start + 5
+			g_start := gi
+			for gi < n_glyphs && infos[gi].cluster < delim_cluster {
+				gi += 1
+			}
+			g_count := gi - g_start
+			for gi < n_glyphs && infos[gi].cluster < slot_end {
+				gi += 1
+			}
+
+			b := int(b_map[s])
+			simple :=
+				g_count == 2 &&
+				infos[g_start].codepoint == tbl.glyph[a] &&
+				infos[g_start + 1].codepoint == tbl.glyph[b] &&
+				pos[g_start].x_offset == 0 &&
+				pos[g_start].y_offset == 0 &&
+				pos[g_start + 1].x_offset == 0 &&
+				pos[g_start + 1].y_offset == 0 &&
+				pos[g_start + 1].x_advance == adv_units[b] &&
+				((pos[g_start].x_advance > 0) == (adv_units[a] > 0))
+			if !simple {
+				tbl.complex[a][b >> 6] |= u64(1) << u64(b & 63)
+				tbl.has_complex = true
+			} else if pos[g_start].x_advance != adv_units[a] {
+				tbl.kern[a][b] = f32(pos[g_start].x_advance - adv_units[a]) * face.em_per_unit
+				tbl.has_kern = true
+			}
+		}
+	}
+
+	// Step 2b: verify common non-letter pairs match under Zyyy (for pure numeric/punct strings).
+	COMMON_CHARS :: "0123456789.,-+ /:$%()"
+	common_len :: len(COMMON_CHARS)
+	common_bytes := COMMON_CHARS
+	for ai in 0 ..< common_len {
+		a := int(common_bytes[ai]) - ASCII_MIN
+		if !tbl.covered[a] do continue
+		slot_count := 0
+		for bi in 0 ..< common_len {
+			b := int(common_bytes[bi]) - ASCII_MIN
+			if !tbl.covered[b] do continue
+			if tbl.complex[a][b >> 6] & (u64(1) << u64(b & 63)) != 0 do continue
+			off := slot_count * 5
+			pair_buf[off] = common_bytes[ai]
+			pair_buf[off + 1] = common_bytes[bi]
+			pair_buf[off + 2] = 0xEF
+			pair_buf[off + 3] = 0xBF
+			pair_buf[off + 4] = 0xBC
+			b_map[slot_count] = u8(b)
+			slot_count += 1
+		}
+		if slot_count == 0 do continue
+
+		harfbuzz.hb_buffer_clear_contents(buffer)
+		harfbuzz.hb_buffer_add_utf8(buffer, &pair_buf[0], c.int(slot_count * 5), 0, c.int(slot_count * 5))
+		harfbuzz.hb_buffer_set_direction(buffer, harfbuzz.HB_DIRECTION_LTR)
+		harfbuzz.hb_buffer_set_script(buffer, zyyy)
+		harfbuzz.hb_buffer_set_flags(buffer, 0)
+		harfbuzz.hb_shape(hb, buffer, nil, 0)
+
+		g_total: c.uint
+		infos := harfbuzz.hb_buffer_get_glyph_infos(buffer, &g_total)
+		pos := harfbuzz.hb_buffer_get_glyph_positions(buffer, &g_total)
+		gi := 0
+		n_glyphs := int(g_total)
+		for s in 0 ..< slot_count {
+			slot_start := u32(s * 5)
+			delim_cluster := slot_start + 2
+			slot_end := slot_start + 5
+			g_start := gi
+			for gi < n_glyphs && infos[gi].cluster < delim_cluster {
+				gi += 1
+			}
+			g_count := gi - g_start
+			for gi < n_glyphs && infos[gi].cluster < slot_end {
+				gi += 1
+			}
+
+			b := int(b_map[s])
+			expected_adv := f32(adv_units[a]) + tbl.kern[a][b] / face.em_per_unit
+			adv_diff := f32(pos[g_start].x_advance) - expected_adv
+			if adv_diff < 0 do adv_diff = -adv_diff
+			simple :=
+				g_count == 2 &&
+				infos[g_start].codepoint == tbl.glyph[a] &&
+				infos[g_start + 1].codepoint == tbl.glyph[b] &&
+				pos[g_start].x_offset == 0 &&
+				pos[g_start].y_offset == 0 &&
+				pos[g_start + 1].x_offset == 0 &&
+				pos[g_start + 1].y_offset == 0 &&
+				pos[g_start + 1].x_advance == adv_units[b] &&
+				adv_diff < 0.5
+			if !simple {
+				tbl.complex[a][b >> 6] |= u64(1) << u64(b & 63)
+				tbl.has_complex = true
+			}
+		}
+	}
+
+	// Step 3: check 3-character contextual alternates / ligatures (e.g. SFNS "0:0", Fira "-->").
+	// If any triple deviates from the pair table, mark its middle char uncovered so HarfBuzz handles it.
+	triples := [?]string {
+		"0:0", "1:2", "9:0", "0-0", "0+0", "0*0", "0x0", "0/0", "0=0", "0.0", "0,0",
+		"A-A", "A:A", "A+A", "A/A", "a-a", "(A)", "[A]", "{A}", "(0)", "[0]", "{0}",
+		"---", "...", "===", "!==", "-->", "<--", "==>", "<==", "<=>", ":::", "///", "***",
+		"ffi", "ffl",
+	}
+	triple_buf: [len(triples) * 6]u8
+	for script in ([2]u32{latn, zyyy}) {
+		slot_count := 0
+		slot_triples: [len(triples)]int
+		for t, ti in triples {
+			c0 := int(t[0]) - ASCII_MIN
+			c1 := int(t[1]) - ASCII_MIN
+			c2 := int(t[2]) - ASCII_MIN
+			if !tbl.covered[c0] || !tbl.covered[c1] || !tbl.covered[c2] do continue
+			if tbl.complex[c0][c1 >> 6] & (u64(1) << u64(c1 & 63)) != 0 do continue
+			if tbl.complex[c1][c2 >> 6] & (u64(1) << u64(c2 & 63)) != 0 do continue
+			off := slot_count * 6
+			triple_buf[off] = t[0]
+			triple_buf[off + 1] = t[1]
+			triple_buf[off + 2] = t[2]
+			triple_buf[off + 3] = 0xEF
+			triple_buf[off + 4] = 0xBF
+			triple_buf[off + 5] = 0xBC
+			slot_triples[slot_count] = ti
+			slot_count += 1
+		}
+		if slot_count == 0 do continue
+
+		harfbuzz.hb_buffer_clear_contents(buffer)
+		harfbuzz.hb_buffer_add_utf8(buffer, &triple_buf[0], c.int(slot_count * 6), 0, c.int(slot_count * 6))
+		harfbuzz.hb_buffer_set_direction(buffer, harfbuzz.HB_DIRECTION_LTR)
+		harfbuzz.hb_buffer_set_script(buffer, script)
+		harfbuzz.hb_buffer_set_flags(buffer, 0)
+		harfbuzz.hb_shape(hb, buffer, nil, 0)
+
+		g_total: c.uint
+		infos := harfbuzz.hb_buffer_get_glyph_infos(buffer, &g_total)
+		pos := harfbuzz.hb_buffer_get_glyph_positions(buffer, &g_total)
+		gi := 0
+		n_glyphs := int(g_total)
+		for s in 0 ..< slot_count {
+			slot_start := u32(s * 6)
+			delim_cluster := slot_start + 3
+			slot_end := slot_start + 6
+			g_start := gi
+			for gi < n_glyphs && infos[gi].cluster < delim_cluster {
+				gi += 1
+			}
+			g_count := gi - g_start
+			for gi < n_glyphs && infos[gi].cluster < slot_end {
+				gi += 1
+			}
+
+			t := triples[slot_triples[s]]
+			c0 := int(t[0]) - ASCII_MIN
+			c1 := int(t[1]) - ASCII_MIN
+			c2 := int(t[2]) - ASCII_MIN
+			exp0 := f32(adv_units[c0]) + tbl.kern[c0][c1] / face.em_per_unit
+			exp1 := f32(adv_units[c1]) + tbl.kern[c1][c2] / face.em_per_unit
+			d0 := f32(pos[g_start].x_advance) - exp0 if g_count == 3 else 10
+			d1 := f32(pos[g_start + 1].x_advance) - exp1 if g_count == 3 else 10
+			if d0 < 0 do d0 = -d0
+			if d1 < 0 do d1 = -d1
+			ok :=
+				g_count == 3 &&
+				infos[g_start].codepoint == tbl.glyph[c0] &&
+				infos[g_start + 1].codepoint == tbl.glyph[c1] &&
+				infos[g_start + 2].codepoint == tbl.glyph[c2] &&
+				pos[g_start].x_offset == 0 &&
+				pos[g_start].y_offset == 0 &&
+				pos[g_start + 1].x_offset == 0 &&
+				pos[g_start + 1].y_offset == 0 &&
+				pos[g_start + 2].x_offset == 0 &&
+				pos[g_start + 2].y_offset == 0 &&
+				d0 < 0.5 &&
+				d1 < 0.5 &&
+				pos[g_start + 2].x_advance == adv_units[c2]
+			if !ok {
+				tbl.covered[c1] = false
+			}
+		}
+	}
+
+	tbl.ok = true
+	return tbl
+}
+
+@(private)
+face_ascii_can_fast :: #force_inline proc(tbl: ^Face_Ascii, text: string) -> bool {
+	if !tbl.ok do return false
+	bytes := transmute([]u8)text
+	n := len(bytes)
+	if n == 0 do return true
+	if !tbl.has_complex {
+		for i in 0 ..< n {
+			u := bytes[i] - ASCII_MIN
+			if u >= ASCII_COUNT || !tbl.covered[u] do return false
+		}
+		return true
+	}
+	prev := bytes[0] - ASCII_MIN
+	if prev >= ASCII_COUNT || !tbl.covered[prev] do return false
+	for i in 1 ..< n {
+		cur := bytes[i] - ASCII_MIN
+		if cur >= ASCII_COUNT || !tbl.covered[cur] do return false
+		if tbl.complex[prev][cur >> 6] & (u64(1) << u64(cur & 63)) != 0 do return false
+		prev = cur
+	}
+	return true
 }

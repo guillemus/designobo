@@ -235,7 +235,7 @@ list_nav :: proc(ui: ^UI, list: ^List_Ctx, cursor: int) -> Id {
 
 	list_focus_row(ui, list, target, true)
 	list.state.reveal_key = list.keys[target]
-	if list.ids[target] in ui.culled {
+	if is_culled(ui, list.ids[target]) {
 		// the row joins the focus order next frame; hold focus on the list until then
 		set_focus(ui, list.id, true)
 		list.state.cursor = list.ids[target]

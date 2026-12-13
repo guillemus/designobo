@@ -72,11 +72,12 @@ Script_Args :: struct {
 	show:       bool,
 	hz:         f64,
 	virtual:    bool,
+	no_gpu:     bool,
 }
 
 script_args: Script_Args
 
-script_load :: proc(script: ^Script) {
+script_parse_args :: proc() {
 	for arg in os.args[1:] {
 		name, _, value := strings.partition(arg, "=")
 		switch name {
@@ -88,6 +89,8 @@ script_load :: proc(script: ^Script) {
 			script_args.pasteboard = value
 		case "--dui-state":
 			script_args.state = value
+		case "--dui-no-gpu":
+			script_args.no_gpu = true
 		case "--dui-show":
 			script_args.show = true
 		case "--dui-hz":
@@ -96,6 +99,35 @@ script_load :: proc(script: ^Script) {
 			script_args.virtual = value == "virtual"
 		}
 	}
+}
+
+// Keep this list shared with tests/behaviours.nu. A new step runs rendered until it
+// has been checked against the native run.
+script_no_gpu_ok :: proc(script: ^Script, config: Config) -> bool {
+	if !script.active ||
+	   script_args.show ||
+	   !script_args.virtual ||
+	   config.own_fonts ||
+	   config.gpu_setup != nil ||
+	   config.on_rendered != nil ||
+	   config.image_source != nil ||
+	   config.draw_host != nil {
+		out_println("FAIL --dui-no-gpu needs a hidden virtual-clock script without GPU callbacks")
+		return false
+	}
+	step_loop: for step in script.steps {
+		command, _, _ := strings.partition(step, ":")
+		allowed := #load("sdl_script_no_gpu.txt", string)
+		for name in strings.fields_iterator(&allowed) {
+			if command == name do continue step_loop
+		}
+		out_println("FAIL step needs a rendered run:", step)
+		return false
+	}
+	return true
+}
+
+script_load :: proc(script: ^Script) {
 	source := script_args.steps
 	if strings.has_prefix(source, "@") {
 		file_bytes, err := os.read_entire_file(source[1:], context.temp_allocator)
@@ -426,14 +458,17 @@ find_behind_modal :: proc(host: ^Sdl_Host, spec: string) -> (A11y_Node, bool) {
 	}
 	modal := ui.nodes[ui.a11y_modal]
 	for &node, node_idx in ui.nodes {
-		if node.a11y.label != label || node.id == 0 do continue
+		a11y_lbl := node_a11y_label(ui, &node)
+		if a11y_lbl != label || node.id == 0 do continue
 		if i32(node_idx) >= ui.a11y_modal && i32(node_idx) <= modal.end do continue
 
-		clipped_rect := rect_intersect(node_rect(&node), node.clip_rect)
+		clip := ui.full_clip
+		if prev, ok := prev_get(ui, node.id); ok do clip = prev.clip
+		clipped_rect := rect_intersect(node_rect(&node), clip)
 		behind := A11y_Node {
 			id    = node.id,
-			role  = node.a11y.role,
-			label = node.a11y.label,
+			role  = node_role(ui, &node),
+			label = a11y_lbl,
 			rect  = clipped_rect,
 		}
 		return behind, true
@@ -1192,9 +1227,11 @@ check_sel :: proc(host: ^Sdl_Host, arg: string) {
 	lo := int(node.sel_start)
 	hi := int(node.sel_end)
 	for &ui_node in host.ui.nodes {
-		if ui_node.id == node.id && ui_node.kind == .Text && !ui_node.selectable {
-			lo = int(ui_node.sel_lo)
-			hi = int(ui_node.sel_hi)
+		if ui_node.id == node.id && ui_node.kind == .Text && .Selectable not_in ui_node.bits {
+			if nt := node_text(&host.ui, &ui_node); nt != nil {
+				lo = int(nt.sel_lo)
+				hi = int(nt.sel_hi)
+			}
 		}
 	}
 	got := fmt.tprintf("%d,%d", lo, hi)
@@ -1268,18 +1305,18 @@ hidden_target :: proc(host: ^Sdl_Host, spec: string) -> (Id, bool) {
 	for &node, node_idx in host.ui.nodes {
 		if node.id == 0 do continue
 
-		name := node.a11y.label
+		name := node_a11y_label(&host.ui, &node)
 		if name == "" {
-			name = node.box.label
+			name = node_box_label(&host.ui, &node)
 		}
-		if name == "" && interactive_node(&node) {
+		if name == "" && interactive_node(&host.ui, &node) {
 			builder := strings.builder_make(context.temp_allocator)
 			collect_text(&host.ui, i32(node_idx), &builder)
 			name = strings.to_string(builder)
 		}
 		if name != label do continue
 
-		role := node.a11y.role
+		role := node_role(&host.ui, &node)
 		is_button_like :=
 			node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable}
 		if role == .None && is_button_like {

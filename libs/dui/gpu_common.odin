@@ -87,6 +87,14 @@ gpu_commands :: proc(renderer: ^Renderer, commands: []Draw_Command) {
 				command.copy_clip,
 				command.copy_opacity,
 			)
+		case command.fast:
+			gpu_draw_fast(
+				renderer,
+				i32(command.first),
+				i32(command.count),
+				&command.textures[0],
+				i32(command.used),
+			)
 		case:
 			gpu_draw(
 				renderer,

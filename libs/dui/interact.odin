@@ -23,8 +23,7 @@ is_hovered :: proc(ui: ^UI, id: Id) -> bool {
 hover_shown :: proc(ui: ^UI, id: Id) -> bool {
 	if !ui.window_focused do return false
 
-	previous, ok := prev_get(ui, id)
-	if ok && .Disabled in previous.flags do return false
+	if at := prev_find(ui, id); at >= 0 && .Disabled in ui.previous[at].flags do return false
 
 	if ui.active != 0 && ui.pointer.down[ui.active_button] {
 		return is_inside(ui, ui.active, id)
@@ -43,7 +42,8 @@ pointer_over :: proc(ui: ^UI, id: Id) -> bool {
 }
 
 @(private)
-pointer_over_raw :: proc(ui: ^UI, id: Id) -> bool {
+pointer_over_raw :: #force_inline proc(ui: ^UI, id: Id) -> bool {
+	if len(ui.chain) == 0 do return false
 	for chain_id in ui.chain {
 		if chain_id == id do return true
 	}
@@ -98,10 +98,26 @@ interact :: proc(ui: ^UI, id: Id) -> Result {
 interact_keys :: proc(ui: ^UI, id: Id, keys: Press_Keys) -> Result {
 	result: Result
 	result.id = id
-	previous, has_previous := prev_get(ui, id, build = true)
-	if has_previous do result.rect = previous.rect
-	disabled := has_previous && .Disabled in previous.flags
-	result.hovered = is_hovered(ui, id) && !disabled
+	at := prev_find(ui, id, true)
+	has_previous := at >= 0
+	prev_flags: Node_Flags
+	if has_previous {
+		prev := &ui.previous[at]
+		result.rect = prev.rect
+		prev_flags = prev.flags
+	}
+	disabled := .Disabled in prev_flags
+
+	if id != 0 {
+		watch_hover(ui, id)
+		if !disabled && ui.window_focused {
+			if ui.active != 0 && ui.pointer.down[ui.active_button] {
+				result.hovered = is_inside(ui, ui.active, id)
+			} else if ui.time >= ui.scroll_busy_until {
+				result.hovered = pointer_over_raw(ui, id)
+			}
+		}
+	}
 
 	if ui.active == id && ui.active_button == .Left {
 		over := pointer_over(ui, id)
@@ -127,11 +143,11 @@ interact_keys :: proc(ui: ^UI, id: Id, keys: Press_Keys) -> Result {
 		result.clicked = true
 		ui.a11y_press = 0
 
-		no_focus := previous.flags & {.No_Tab, .No_Click_Focus} == {.No_Tab, .No_Click_Focus}
+		no_focus := prev_flags & {.No_Tab, .No_Click_Focus} == {.No_Tab, .No_Click_Focus}
 		can_focus :=
 			has_previous &&
-			.Focusable in previous.flags &&
-			.Disabled not_in previous.flags &&
+			.Focusable in prev_flags &&
+			.Disabled not_in prev_flags &&
 			!no_focus
 		if can_focus && ui.focus != id && !ui.a11y_press_quiet {
 			set_focus(ui, id, true)
@@ -141,8 +157,8 @@ interact_keys :: proc(ui: ^UI, id: Id, keys: Press_Keys) -> Result {
 	}
 
 	if result.focused && id != 0 {
-		is_button := .Clickable in previous.flags && .Focusable in previous.flags
-		takes_keys := previous.flags & {.Text_Input, .Selectable, .Disabled, .Region} != {}
+		is_button := .Clickable in prev_flags && .Focusable in prev_flags
+		takes_keys := prev_flags & {.Text_Input, .Selectable, .Disabled, .Region} != {}
 		if is_button && !takes_keys {
 			button_keys(ui, id, keys, &result)
 		}
@@ -285,13 +301,13 @@ pointer_local :: proc(ui: ^UI, id: Id) -> Vec2 {
 // A rect in the coordinates of node node_idx, just painted, as upright bounds in the window.
 @(private)
 screen_rect :: proc(ui: ^UI, node_idx: i32, rect: Rect) -> Rect {
-	if int(node_idx) >= len(ui.previous) do return rect
+	if len(ui.prev_frames) <= 1 || int(node_idx) >= len(ui.previous) do return rect
 
-	painted := ui.previous[node_idx]
+	painted := &ui.previous[node_idx]
 	if painted.id != ui.nodes[node_idx].id do return rect
 	if painted.frame <= 0 || int(painted.frame) >= len(ui.prev_frames) do return rect
 
-	frame := ui.prev_frames[painted.frame]
+	frame := &ui.prev_frames[painted.frame]
 	bounds, ok := mat3_bounds(frame.world, rect)
 	if !ok do return {}
 

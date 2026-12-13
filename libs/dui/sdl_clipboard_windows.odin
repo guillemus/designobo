@@ -140,6 +140,7 @@ clip_read_image :: proc(allocator: mem.Allocator) -> (bytes: []u8, mime: string)
 }
 
 clip_write_image_data :: proc(bytes: []u8, mime: string) {
+	clip_setup() // registers clip_formats, read below
 	switch mime {
 	case "image/png":
 		clip_put(clip_formats.png, bytes)
@@ -174,6 +175,7 @@ clip_write_string :: proc(text: string) {
 }
 
 clip_write_data :: proc(bytes: []u8, type: string) {
+	clip_setup() // registers clip_formats, read below
 	switch type {
 	case UTF8_TYPE:
 		clip_write_string(string(bytes))
@@ -285,7 +287,7 @@ clip_setup :: proc() {
 @(private = "file")
 clip_open :: proc() -> bool {
 	clip_setup()
-	for _ in 0 ..< 10 {
+	for _ in 0 ..< 50 {
 		if win.OpenClipboard(clip_window) do return true
 		time.sleep(10 * time.Millisecond)
 	}

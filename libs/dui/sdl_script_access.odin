@@ -371,12 +371,15 @@ state_word :: proc(host: ^Sdl_Host, node: A11y_Node, word: string) -> (on: bool,
 	case "dimmed":
 		alpha: f32 = 1
 		for at := node_idx; at >= 0; at = ui.nodes[at].parent {
-			box := &ui.nodes[at].box
-			if .Disabled in ui.nodes[at].flags && box.disabled_look == {} {
+			n := &ui.nodes[at]
+			if .Disabled in n.flags && .Has_Disabled_Look not_in n.bits {
 				alpha *= 0.5
 			}
-			if box.opacity > 0 && box.opacity < 1 {
-				alpha *= box.opacity
+			if .Has_Opacity in n.bits {
+				opacity := ui.node_extras[n.extra_idx].opacity
+				if opacity > 0 && opacity < 1 {
+					alpha *= opacity
+				}
 			}
 		}
 		return node_idx >= 0 && alpha < 0.99, true
@@ -385,10 +388,12 @@ state_word :: proc(host: ^Sdl_Host, node: A11y_Node, word: string) -> (on: bool,
 
 		for at in node_idx ..= ui.nodes[node_idx].end {
 			sub := &ui.nodes[at]
-			if sub.draw == underline_draw do return true, true
+			if ex := node_extra(ui, sub); ex != nil && ex.draw == underline_draw do return true, true
 
-			for span in sub.spans {
-				if span.underline.a > 0 do return true, true
+			if nt := node_text(ui, sub); nt != nil {
+				for span in nt.spans {
+					if span.underline.a > 0 do return true, true
+				}
 			}
 		}
 		return false, true
@@ -1312,6 +1317,13 @@ check_ax_rule :: proc(host: ^Sdl_Host, step, rule: string) {
 
 			if !visible(node) || (node.rect.w >= 24 && node.rect.h >= 24) do continue
 
+			// A scroll bar's arrows are the system's size; the wheel, keys and track do the same.
+			node_idx := ui_index(ui, node.id)
+			if node_idx >= 0 {
+				parent_idx := ui.nodes[node_idx].parent
+				if parent_idx >= 0 && scrollbar_part(ui.nodes[parent_idx].id, node.id) do continue
+			}
+
 			center := Vec2{node.rect.x + node.rect.w / 2, node.rect.y + node.rect.h / 2}
 			area := Rect{center.x - 12, center.y - 12, 24, 24}
 			for other in nodes {
@@ -1587,6 +1599,17 @@ gray_at :: proc(pixels: []u8, width: int, x, y: int) -> f32 {
 // an edge, the bits above the gray level halved.
 @(private = "file")
 capture_edges :: proc(host: ^Sdl_Host, rect: Rect) -> (edges: []u8, w, h: int, ok: bool) {
+	if host.win.gpu.main.texture == 0 && host.out != nil {
+		render(
+			&host.win.gpu,
+			host.out.commands,
+			host.out.clear_color,
+			has_gpu = host.out.has_gpu,
+			direct = false,
+			force_present = true,
+		)
+		defer gpu_end_frame(&host.win.gpu, false)
+	}
 	pixels, frame_w, frame_h, captured := gpu_capture(&host.win.gpu)
 	if !captured do return edges, w, h, ok
 

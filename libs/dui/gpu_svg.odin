@@ -465,14 +465,27 @@ svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_R
 	if raster.page >= 0 {
 		atlas := svg_atlas(renderer, mask)
 		page := &atlas.pages[raster.page]
-		row_bytes := int(raster.w) * bytes_per_pixel
-		for row in 0 ..< int(row_count) {
-			page_row := int(raster.y + raster.rows) + row
-			row_start := (page_row * int(page.size) + int(raster.x)) * bytes_per_pixel
-			copy(page.data[row_start:][:row_bytes], source[row * row_bytes:][:row_bytes])
+		if len(page.data) == 0 {
+			gpu_texture_upload(
+				renderer,
+				page.texture,
+				raster.x,
+				raster.y + raster.rows,
+				raster.w,
+				row_count,
+				format,
+				raw_data(source),
+			)
+		} else {
+			row_bytes := int(raster.w) * bytes_per_pixel
+			for row in 0 ..< int(row_count) {
+				page_row := int(raster.y + raster.rows) + row
+				row_start := (page_row * int(page.size) + int(raster.x)) * bytes_per_pixel
+				copy(page.data[row_start:][:row_bytes], source[row * row_bytes:][:row_bytes])
+			}
+			page.dirty_y0 = min(page.dirty_y0, raster.y + raster.rows)
+			page.dirty_y1 = max(page.dirty_y1, raster.y + raster.rows + row_count)
 		}
-		page.dirty_y0 = min(page.dirty_y0, raster.y + raster.rows)
-		page.dirty_y1 = max(page.dirty_y1, raster.y + raster.rows + row_count)
 	} else {
 		gpu_texture_upload(
 			renderer,
@@ -621,11 +634,12 @@ gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
 		draw_rect = {math.round(rect.x), math.round(rect.y), f32(raster_w), f32(raster_h)}
 	}
 
-	texture_w := f32(ATLAS_SIZE)
-	texture_h := f32(ATLAS_SIZE)
-	if raster.page < 0 {
-		texture_w = f32(raster.w)
-		texture_h = f32(raster.h)
+	texture_w := f32(raster.w)
+	texture_h := f32(raster.h)
+	if raster.page >= 0 {
+		page_size := f32(svg_atlas(renderer, mask).pages[raster.page].size)
+		texture_w = page_size
+		texture_h = page_size
 	}
 
 	slot := batch_slot(&renderer.batch, raster.texture)

@@ -330,16 +330,26 @@ has_named :: proc(harness: ^Harness, role: string, label: string) -> bool {
 
 // A drawn node of the role whose text is the label, whether or not AT can see it.
 drawn :: proc(harness: ^Harness, role: dui.Role, label: string) -> (dui.Rect, bool) {
-	nodes := harness.ui.nodes[:]
+	ui := &harness.ui
+	nodes := ui.nodes[:]
 	for node in nodes {
-		if node.a11y.role != role do continue
+		node_role := ui.node_a11ys[node.a11y_idx].role if node.a11y_idx >= 0 else node.role
+		if node_role != role do continue
 
-		if node.a11y.label == label {
+		node_label: string
+		if node.a11y_idx >= 0 {
+			node_label = ui.node_a11ys[node.a11y_idx].label
+		} else if node.kind == .Text && node.text_idx >= 0 {
+			node_label = ui.node_texts[node.text_idx].text
+		} else if .Has_Label in node.bits {
+			node_label = ui.node_extras[node.extra_idx].label
+		}
+		if node_label == label {
 			return {node.x, node.y, node.w, node.h}, true
 		}
 		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 			child := nodes[child_idx]
-			if child.kind == .Text && child.text == label {
+			if child.kind == .Text && child.text_idx >= 0 && ui.node_texts[child.text_idx].text == label {
 				return {node.x, node.y, node.w, node.h}, true
 			}
 		}

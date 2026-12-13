@@ -1,10 +1,26 @@
 package dui
 
-import "base:runtime"
-
 @(private)
 focus_within :: proc(ui: ^UI, id: Id) -> bool {
-	return within(ui, ui.focus, id)
+	if ui.focus == 0 || id == 0 do return false
+	if ui.focus == id do return true
+
+	if ui.focus_ancestors_for != ui.focus {
+		clear(&ui.focus_ancestors)
+		ui.focus_ancestors_for = ui.focus
+		ancestor_id := ui.focus
+		for _ in 0 ..< 256 {
+			if ancestor_id == 0 do break
+			append(&ui.focus_ancestors, ancestor_id)
+			at := prev_find(ui, ancestor_id)
+			if at < 0 do break
+			ancestor_id = ui.previous[at].parent
+		}
+	}
+	for anc in ui.focus_ancestors {
+		if anc == id do return true
+	}
+	return false
 }
 
 @(private)
@@ -14,113 +30,245 @@ within :: proc(ui: ^UI, node_id, id: Id) -> bool {
 		if ancestor_id == 0 do return false
 		if ancestor_id == id do return true
 
-		previous, ok := prev_get(ui, ancestor_id)
-		if !ok do return false
+		at := prev_find(ui, ancestor_id)
+		if at < 0 do return false
 
-		ancestor_id = previous.parent
+		ancestor_id = ui.previous[at].parent
 	}
 	return false
 }
 
 @(private)
-try_cull :: proc(ui: ^UI, id: Id, box: Box) -> bool {
-	if ui.cull_disabled || ui.no_cull || box.position == .Absolute || box.position == .Sticky {
+cull_push :: #force_inline proc(ui: ^UI, node_idx: i32) {
+	node := &ui.nodes[node_idx]
+	ctx := Cull_Ctx {
+		parent_idx      = node_idx,
+		parent_gap      = node.gap,
+		is_grid         = .Grid in node.flags,
+		is_plain_column = .Grid not_in node.flags &&
+		                  node.dir == .Column &&
+		                  .Wrap not_in node.bits &&
+		                  node.justify != .Between,
+	}
+	if len(ui.cull_stack) > 0 {
+		outer := &ui.cull_stack[len(ui.cull_stack) - 1]
+		ctx.scroller = outer.scroller
+		ctx.scroll_offset = outer.scroll_offset
+		ctx.in_rows = outer.in_rows
+	}
+	if .Scroll_Y in node.flags {
+		ctx.scroller = node.id
+		ctx.scroll_offset = ui.node_extras[node.extra_idx].scroll if node.extra_idx >= 0 else {}
+		ctx.in_rows = .Rows in node.flags
+	}
+	append(&ui.cull_stack, ctx)
+}
+
+@(private)
+try_cull :: #force_inline proc(ui: ^UI, id: Id, box: Box) -> bool {
+	return try_cull_fast(ui, id, box.position, box.width, box.span)
+}
+
+@(private)
+try_cull_fast :: proc(ui: ^UI, id: Id, position: Position, box_width: Size, span: int) -> bool {
+	if ui.cull_disabled || ui.no_cull || position == .Absolute || position == .Sticky {
 		return false
 	}
 
-	painted := prev_build(ui, id)
-	if painted >= 0 && .Layer in ui.previous[painted].flags {
-		return false
+	ctx := &ui.cull_stack[len(ui.cull_stack) - 1]
+	if ctx.in_rows do return false
+	if ctx.parent_checked && !ctx.parent_ok do return false
+	if len(ui.uncull) > 0 && id in ui.uncull do return false
+
+	rect: Rect
+	orig_rect: Rect
+	grp: Remembered_Group
+	rem_idx: i32 = -1
+	from_painted := false
+
+	// Fast streaming cursor hit for consecutive culled rows (zero hash lookups!).
+	found := false
+	cursor := ui.rem_cursor
+	if int(cursor) < len(ui.rem_items) {
+		item := &ui.rem_items[cursor]
+		if item.id == id && item.group >= 0 {
+			orig_rect = item.rect
+			grp = ui.rem_groups[item.group]
+			rem_idx = cursor
+			ui.rem_cursor = cursor + 1
+			found = true
+		}
 	}
-	if id in ui.uncull do return false
 
-	remembered, remembered_ok := remembered_get(ui, id, painted)
-	if !remembered_ok do return false
-
-	parent_idx := ui.stack[len(ui.stack) - 1]
-	parent_id := ui.nodes[parent_idx].id
-	parent_remembered, parent_ok := remembered_get(ui, parent_id, prev_find(ui, parent_id))
-	if !parent_ok do return false
-
-	parent_resized := abs(parent_remembered.rect.w - remembered.parent_width) > 0.5
-	if parent_resized do return false
-
-	scroller, scroll_offset, rows := current_scroller(ui)
-	// A rows list builds only rows near its view, and their place moves as it measures them.
-	if rows do return false
-	rect := remembered.rect
-	if remembered.scroller == scroller {
-		rect.x -= scroll_offset.x - remembered.scroll_offset.x
-		rect.y -= scroll_offset.y - remembered.scroll_offset.y
+	if !found {
+		painted := prev_build(ui, id)
+		if painted >= 0 {
+			entry := &ui.previous[painted]
+			if .Layer in entry.flags do return false
+			if .Culled not_in entry.flags {
+				orig_rect = entry.rect
+				grp = {entry.clip, entry.scroll_offset, entry.scroller, entry.parent_width}
+				from_painted = true
+				found = true
+			}
+		}
+		if !found {
+			if len(ui.rem_index) == 0 do return false
+			idx, ok := ui.rem_index[id]
+			if !ok do return false
+			item := &ui.rem_items[idx]
+			if item.group < 0 do return false
+			orig_rect = item.rect
+			grp = ui.rem_groups[item.group]
+			rem_idx = idx
+			ui.rem_cursor = idx + 1
+		}
 	}
 
-	clip := remembered.clip
+	if !ctx.parent_checked {
+		ctx.parent_checked = true
+		parent_id := ui.nodes[ctx.parent_idx].id
+		if parent_rem, ok := remembered_get(ui, parent_id, prev_find(ui, parent_id)); ok {
+			ctx.parent_width = parent_rem.rect.w
+			ctx.parent_ok = true
+		} else {
+			return false
+		}
+	}
+
+	if abs(ctx.parent_width - grp.parent_width) > 0.5 do return false
+
+	rect = orig_rect
+	if grp.scroller == ctx.scroller {
+		rect.x -= ctx.scroll_offset.x - grp.scroll_offset.x
+		rect.y -= ctx.scroll_offset.y - grp.scroll_offset.y
+	}
+
+	clip := grp.clip
 	margin := max(clip.h, 200)
 	near_y := rect.y + rect.h >= clip.y - margin && rect.y <= clip.y + clip.h + margin
 	near_x := rect.x + rect.w >= clip.x - margin && rect.x <= clip.x + clip.w + margin
 	if near_y && near_x do return false
 
-	if ui.focus != 0 && focus_within(ui, id) {
-		return false
+	if ui.focus != 0 && focus_within(ui, id) do return false
+	if len(ui.sel_pins) > 0 {
+		for pin in ui.sel_pins {
+			if within(ui, pin, id) do return false
+		}
 	}
 
-	for pin in ui.sel_pins {
-		if within(ui, pin, id) do return false
-	}
-
-	width := box.width
-	if width.kind == .Fit {
-		width = fixed(rect.w)
-	}
+	width := box_width
+	if width.kind == .Fit do width = fixed(rect.w)
 
 	// Painted last frame, so only the frame's record had it: culled, it must outlive that.
-	if painted_whole(ui, painted) do ui.remembered[id] = remembered
-	ui.culled[id] = true
+	if from_painted {
+		rem_idx = rem_put(ui, id, orig_rect, grp)
+	}
 	ui.last_id = id
 
-	spacer_idx, merged := merge_culled(ui, parent_idx, width, rect)
-	if merged {
-		append(&ui.cull_items, Cull_Item{id = id, rect = rect, width = width})
-		ui.last_node = spacer_idx
-		return true
+	parent_idx := ctx.parent_idx
+	if ctx.is_plain_column {
+		parent_node := &ui.nodes[parent_idx]
+		spacer_idx := parent_node.last
+		if spacer_idx >= 0 {
+			spacer := &ui.nodes[spacer_idx]
+			if .Culled in spacer.flags {
+				if spacer.width_kind != width.kind ||
+				   spacer.width_val != width.value ||
+				   width.min != 0 ||
+				   width.max != 0 ||
+				   .Has_Bounds in spacer.bits {
+					sp_w := node_width(ui, spacer)
+					if sp_w != width {
+						spacer_width, _ := apply_size(sp_w, 0, 0)
+						item_width, _ := apply_size(width, 0, 0)
+						node_set_width(ui, spacer, fixed(max(spacer_width, item_width)))
+					}
+				}
+				spacer.height_val += ctx.parent_gap + rect.h
+				ui.node_extras[spacer.extra_idx].cull_count += 1
+				append(&ui.cull_items, Cull_Item{id = id, rect = rect, width = width, rem_idx = rem_idx})
+				ui.last_node = spacer_idx
+				return true
+			}
+		}
+	} else if ctx.is_grid {
+		grid_spacer_idx, merged_into_grid := merge_grid_cell(
+			ui,
+			parent_idx,
+			id,
+			span,
+			width,
+			rect,
+			grp.parent_width,
+			rem_idx,
+		)
+		if merged_into_grid {
+			ui.last_node = grid_spacer_idx
+			return true
+		}
 	}
 
-	grid_spacer_idx, merged_into_grid := merge_grid_cell(
+	new_node_idx := add_culled_node(
 		ui,
 		parent_idx,
 		id,
-		box.span,
 		width,
-		rect,
-		remembered.parent_width,
+		rect.h,
+		i32(span),
+		grp.parent_width,
+		i32(len(ui.cull_items)),
+		1,
 	)
-	if merged_into_grid {
-		ui.last_node = grid_spacer_idx
-		return true
-	}
-
-	culled_box := Box {
-		width  = width,
-		height = fixed(rect.h),
-		span   = box.span,
-	}
-	new_node_idx := add_node(ui, id, .Box, culled_box, {.Culled, .Hidden_A11y})
-
-	new_node := &ui.nodes[new_node_idx]
-	new_node.cull_width = remembered.parent_width
-	new_node.cull_first = i32(len(ui.cull_items))
-	new_node.cull_count = 1
-	append(&ui.cull_items, Cull_Item{id = id, rect = rect, width = width})
+	append(&ui.cull_items, Cull_Item{id = id, rect = rect, width = width, rem_idx = rem_idx})
 
 	ui.last_node = new_node_idx
 	return true
 }
 
 @(private)
-grid_column_count :: proc(node: ^Node) -> i32 {
-	if .Grid not_in node.flags do return 0
+add_culled_node :: proc(
+	ui: ^UI,
+	parent_idx: i32,
+	id: Id,
+	width: Size,
+	height: f32,
+	span: i32,
+	cull_width: f32,
+	cull_first: i32,
+	cull_count: i32,
+	link_grid := true,
+) -> i32 {
+	new_node_idx := alloc_linked_child(ui, parent_idx) if link_grid else alloc_child(ui, parent_idx)
+	node := &ui.nodes[new_node_idx]
+	node.id = id
+	node.kind = .Box
+	node.flags = {.Culled, .Hidden_A11y}
+	node.width_kind = width.kind
+	node.width_val = width.value
+	node.height_kind = .Fixed
+	node.height_val = height
 
-	return i32(len(node.box.columns))
+	ex := node_extra_mut(ui, node)
+	if width.min != 0 || width.max != 0 {
+		ex.min_w = width.min
+		ex.max_w = width.max
+		node.bits += {.Has_Bounds}
+	}
+	ex.span = span
+	ex.cull_width = cull_width
+	ex.cull_first = cull_first
+	ex.cull_count = cull_count
+
+	if link_grid do finish_linked_child(ui, parent_idx, new_node_idx)
+	return new_node_idx
+}
+
+@(private)
+grid_column_count :: proc(ui: ^UI, node: ^Node) -> i32 {
+	if .Grid not_in node.flags || node.extra_idx < 0 do return 0
+
+	return i32(len(ui.node_extras[node.extra_idx].columns))
 }
 
 @(private)
@@ -144,52 +292,62 @@ merge_grid_cell :: proc(
 	width: Size,
 	rect: Rect,
 	parent_width: f32,
+	rem_idx: i32,
 ) -> (
 	i32,
 	bool,
 ) {
-	column_count := grid_column_count(&ui.nodes[parent_idx])
+	column_count := grid_column_count(ui, &ui.nodes[parent_idx])
 	if column_count == 0 || clamp(i32(span), 1, column_count) != 1 {
 		return -1, false
 	}
 
 	spacer_idx := ui.nodes[parent_idx].last
-	extends_run := spacer_idx >= 0 && ui.nodes[spacer_idx].grid_run > 0
+	extends_run := false
+	if spacer_idx >= 0 {
+		if sp_ex := node_extra(ui, &ui.nodes[spacer_idx]); sp_ex != nil && sp_ex.grid_run > 0 {
+			extends_run = true
+		}
+	}
 	if !extends_run {
-		starts_row := ui.nodes[parent_idx].grid_column == 0
+		parent_ex := node_extra(ui, &ui.nodes[parent_idx])
+		starts_row := parent_ex == nil || parent_ex.grid_column == 0
 		if !starts_row do return -1, false
 
-		spacer_box := Box {
-			width  = grow(),
-			height = fixed(0),
-			span   = int(column_count),
-		}
-		spacer_idx = add_node(ui, id, .Box, spacer_box, {.Culled, .Hidden_A11y})
+		spacer_idx = add_culled_node(
+			ui,
+			parent_idx,
+			id,
+			grow(),
+			0,
+			column_count,
+			parent_width,
+			i32(len(ui.cull_items)),
+			0,
+		)
 		append(&ui.grid_runs, Grid_Run{columns = make([]f32, column_count, ui.temp)})
-
-		new_spacer := &ui.nodes[spacer_idx]
-		new_spacer.grid_run = i32(len(ui.grid_runs))
-		new_spacer.cull_width = parent_width
-		new_spacer.cull_first = i32(len(ui.cull_items))
+		node_extra(ui, &ui.nodes[spacer_idx]).grid_run = i32(len(ui.grid_runs))
 	}
 
 	parent_node := &ui.nodes[parent_idx]
+	parent_ex := node_extra_mut(ui, parent_node)
 	spacer := &ui.nodes[spacer_idx]
-	run := &ui.grid_runs[spacer.grid_run - 1]
+	spacer_ex := node_extra(ui, spacer)
+	run := &ui.grid_runs[spacer_ex.grid_run - 1]
 
 	item_width, _ := apply_size(width, 0, 0)
-	column := parent_node.grid_column
+	column := parent_ex.grid_column
 	run.columns[column] = max(run.columns[column], item_width)
 	run.pending += 1
 	run.pending_height = max(run.pending_height, rect.h)
-	spacer.cull_count += 1
-	append(&ui.cull_items, Cull_Item{id = id, rect = rect, width = width})
+	spacer_ex.cull_count += 1
+	append(&ui.cull_items, Cull_Item{id = id, rect = rect, width = width, rem_idx = rem_idx})
 
-	row_gap := row_gap_of(parent_node)
-	parent_node.grid_column += 1
-	row_done := parent_node.grid_column >= column_count
+	row_gap := row_gap_of(ui, parent_node)
+	parent_ex.grid_column += 1
+	row_done := parent_ex.grid_column >= column_count
 	if row_done {
-		parent_node.grid_column = 0
+		parent_ex.grid_column = 0
 		if run.rows > 0 {
 			run.rows_height += row_gap
 		}
@@ -199,125 +357,73 @@ merge_grid_cell :: proc(
 		run.pending_height = 0
 	}
 
-	spacer.box.height = fixed(grid_run_height(run, row_gap))
+	spacer.height_kind = .Fixed
+	spacer.height_val = grid_run_height(run, row_gap)
 	return spacer_idx, true
 }
 
 @(private)
 split_grid_run :: proc(ui: ^UI, parent_idx: i32) {
 	spacer_idx := ui.nodes[parent_idx].last
-	if spacer_idx < 0 || ui.nodes[spacer_idx].grid_run == 0 {
+	if spacer_idx < 0 do return
+
+	spacer := &ui.nodes[spacer_idx]
+	spacer_ex := node_extra(ui, spacer)
+	if spacer_ex == nil || spacer_ex.grid_run == 0 {
 		return
 	}
 
-	spacer := &ui.nodes[spacer_idx]
-	run := &ui.grid_runs[spacer.grid_run - 1]
+	run := &ui.grid_runs[spacer_ex.grid_run - 1]
 	pending_count := run.pending
 	if pending_count == 0 do return
 
-	first_pending_idx := spacer.cull_first + spacer.cull_count - pending_count
-	cull_width := spacer.cull_width
-	spacer.cull_count -= pending_count
+	first_pending_idx := spacer_ex.cull_first + spacer_ex.cull_count - pending_count
+	cull_width := spacer_ex.cull_width
+	spacer_ex.cull_count -= pending_count
 	run.pending = 0
 	run.pending_height = 0
-	spacer.box.height = fixed(run.rows_height)
+	spacer.height_kind = .Fixed
+	spacer.height_val = run.rows_height
 
 	first_to_add: i32 = 0
-	if spacer.cull_count == 0 {
+	if spacer_ex.cull_count == 0 {
 		item := ui.cull_items[first_pending_idx]
-		spacer.box = Box {
-			width  = item.width,
-			height = fixed(item.rect.h),
-			span   = 1,
-		}
-		spacer.grid_run = 0
-		spacer.cull_count = 1
+		node_set_width(ui, spacer, item.width)
+		spacer.height_kind = .Fixed
+		spacer.height_val = item.rect.h
+		spacer_ex = node_extra(ui, spacer)
+		spacer_ex.span = 1
+		spacer_ex.grid_run = 0
+		spacer_ex.cull_count = 1
 		first_to_add = 1
 	}
 
 	for pending_idx in first_to_add ..< pending_count {
 		item_idx := first_pending_idx + pending_idx
 		item := ui.cull_items[item_idx]
-
-		placeholder: Node
-		placeholder.id = item.id
-		placeholder.kind = .Box
-		placeholder.flags = {.Culled, .Hidden_A11y}
-		placeholder.box = Box {
-			width  = item.width,
-			height = fixed(item.rect.h),
-			span   = 1,
-		}
-		placeholder.cull_width = cull_width
-		placeholder.cull_first = item_idx
-		placeholder.cull_count = 1
-		append_child(ui, placeholder, parent_idx)
+		add_culled_node(ui, parent_idx, item.id, item.width, item.rect.h, 1, cull_width, item_idx, 1, false)
 	}
 }
 
 @(private)
 advance_grid_column :: proc(ui: ^UI, parent_idx: i32, child_idx: i32) {
 	parent_node := &ui.nodes[parent_idx]
-	column_count := grid_column_count(parent_node)
-	if column_count == 0 || !in_flow(&ui.nodes[child_idx]) {
+	column_count := grid_column_count(ui, parent_node)
+	child := &ui.nodes[child_idx]
+	if column_count == 0 || !in_flow(child) {
 		return
 	}
 
-	span := clamp(i32(ui.nodes[child_idx].box.span), 1, column_count)
-	if parent_node.grid_column + span > column_count {
-		parent_node.grid_column = 0
+	child_span: i32 = 1
+	if child_ex := node_extra(ui, child); child_ex != nil && child_ex.span > 0 {
+		child_span = child_ex.span
 	}
-	parent_node.grid_column = (parent_node.grid_column + span) % column_count
-}
-
-@(private)
-merge_culled :: proc(ui: ^UI, parent_idx: i32, width: Size, rect: Rect) -> (i32, bool) {
-	parent_node := &ui.nodes[parent_idx]
-	is_grid := .Grid in parent_node.flags
-	is_plain_column :=
-		parent_node.box.dir == .Column &&
-		!parent_node.box.wrap &&
-		parent_node.box.justify != .Between
-	if is_grid || !is_plain_column || parent_node.last < 0 {
-		return -1, false
+	span := clamp(child_span, 1, column_count)
+	parent_ex := node_extra_mut(ui, parent_node)
+	if parent_ex.grid_column + span > column_count {
+		parent_ex.grid_column = 0
 	}
-
-	spacer_idx := parent_node.last
-	spacer := &ui.nodes[spacer_idx]
-	if .Culled not_in spacer.flags do return -1, false
-
-	if spacer.box.width != width {
-		spacer_width, _ := apply_size(spacer.box.width, 0, 0)
-		item_width, _ := apply_size(width, 0, 0)
-		spacer.box.width = fixed(max(spacer_width, item_width))
-	}
-	spacer.box.height.value += parent_node.box.gap + rect.h
-	spacer.cull_count += 1
-	return spacer_idx, true
-}
-
-@(private)
-current_scroller :: proc(ui: ^UI) -> (id: Id, offset: Vec2, rows: bool) {
-	for stack_pos := len(ui.stack) - 1; stack_pos >= 0; stack_pos -= 1 {
-		node_idx := ui.stack[stack_pos]
-		node := &ui.nodes[node_idx]
-		if .Scroll_Y in node.flags do return node.id, node.scroll, .Rows in node.flags
-	}
-	return 0, {}, false
-}
-
-@(private)
-enter_or_cull :: proc(ui: ^UI, box: Box, loc: runtime.Source_Code_Location) -> bool {
-	id := make_id(ui, loc, box.key)
-	if try_cull(ui, id, box) do return false
-
-	if box.select_text {
-		region_begin(ui, id, box)
-		return true
-	}
-
-	enter_node(ui, id, box)
-	return true
+	parent_ex.grid_column = (parent_ex.grid_column + span) % column_count
 }
 
 @(private)
@@ -331,22 +437,23 @@ check_culled :: proc(ui: ^UI) {
 		ui.recull = false
 		ui.dirty = true
 	}
-	if len(ui.culled) == 0 do return
+	if len(ui.cull_items) == 0 do return
 
-	for &node in ui.nodes {
+	for &node, node_idx in ui.nodes {
 		if .Culled not_in node.flags do continue
 
+		ex := node_extra(ui, &node)
 		rect := node_rect(&node)
-		run := ui.cull_items[node.cull_first:][:node.cull_count]
+		run := ui.cull_items[ex.cull_first:][:ex.cull_count]
 
 		parent_width := node.w
 		gap: f32 = 0
 		if node.parent >= 0 {
 			parent_width = ui.nodes[node.parent].w
-			gap = ui.nodes[node.parent].box.gap
+			gap = ui.nodes[node.parent].gap
 		}
 
-		parent_resized := abs(parent_width - node.cull_width) > 0.5
+		parent_resized := abs(parent_width - ex.cull_width) > 0.5
 		if parent_resized {
 			for item in run {
 				ui.uncull[item.id] = true
@@ -356,13 +463,13 @@ check_culled :: proc(ui: ^UI) {
 			continue
 		}
 
-		clip := node.clip_rect
+		clip := ui.current[node_idx].clip
 		overlaps_view := rect.y + rect.h > clip.y && rect.y < clip.y + clip.h
 		if !overlaps_view do continue
 
 		item_y := rect.y
 		for item in run {
-			item_rect := run_item_rect(&node, rect, run[0], item, &item_y, gap)
+			item_rect := run_item_rect(ex.grid_run > 0, rect, run[0], item, &item_y, gap)
 			item_visible := rect_intersect(item_rect, clip)
 			if item_visible.w > 0 && item_visible.h > 0 {
 				ui.uncull[item.id] = true
@@ -375,7 +482,7 @@ check_culled :: proc(ui: ^UI) {
 
 @(private)
 run_item_rect :: proc(
-	spacer: ^Node,
+	is_grid_run: bool,
 	spacer_rect: Rect,
 	first: Cull_Item,
 	item: Cull_Item,
@@ -384,7 +491,7 @@ run_item_rect :: proc(
 ) -> Rect {
 	// An outer scroll can move the run sideways as well as down.
 	dx := spacer_rect.x - first.rect.x
-	if spacer.grid_run > 0 {
+	if is_grid_run {
 		item_rect := item.rect
 		item_rect.x += dx
 		item_rect.y += spacer_rect.y - first.rect.y
@@ -396,6 +503,17 @@ run_item_rect :: proc(
 	return item_rect
 }
 
+@(private)
+is_culled :: proc(ui: ^UI, id: Id) -> bool {
+	for hid in ui.hidden_states {
+		if hid == id do return true
+	}
+	for item in ui.cull_items {
+		if item.id == id do return true
+	}
+	return false
+}
+
 culled_count :: proc(ui: ^UI) -> int {
-	return len(ui.culled)
+	return len(ui.cull_items) + len(ui.hidden_states)
 }

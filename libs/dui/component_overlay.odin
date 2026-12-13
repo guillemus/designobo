@@ -121,7 +121,7 @@ layer_begin :: proc(ui: ^UI, id: Id, options: Layer_Options) -> i32 {
 	append(&ui.layers, layer)
 
 	if options.modal {
-		ui.nodes[layer_idx].a11y.states += {.Modal}
+		node_a11y_mut(ui, &ui.nodes[layer_idx]).states += {.Modal}
 	}
 
 	return layer_idx
@@ -472,7 +472,7 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 		ui.nodes[panel_idx].flags += {.Focusable, .No_Tab}
 		register_focus(ui, panel_idx)
 	}
-	ui.nodes[panel_idx].a11y.states += {.Modal}
+	node_a11y_mut(ui, &ui.nodes[panel_idx]).states += {.Modal}
 
 	has_title := len(options.title) > 0
 	has_description := len(options.description) > 0
@@ -493,7 +493,7 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 					{text = style.title, role = .Heading},
 				)
 				set_text(ui, title_idx, options.title)
-				ui.nodes[title_idx].a11y.place.level = 2
+				node_a11y_mut(ui, &ui.nodes[title_idx]).place.level = 2
 			}
 			if has_description {
 				description_idx := add_node(
@@ -510,7 +510,7 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 		if !options.no_close {
 			close_id := sub_id(id, 0xc105e)
 			result := interact(ui, close_id)
-			add_node(
+			close_idx := add_node(
 				ui,
 				close_id,
 				.Box,
@@ -528,11 +528,11 @@ dialog :: proc(ui: ^UI, open: ^bool, options: Dialog = {}, loc := #caller_locati
 				{.No_Tab},
 			)
 
-			close_node := &ui.nodes[len(ui.nodes) - 1]
-			close_node.draw = close_draw
-			close_node.draw_data = new_clone(
-				Close_Draw{style.close_inset, style.close_icon},
-				ui.temp,
+			node_set_draw(
+				ui,
+				close_idx,
+				close_draw,
+				new_clone(Close_Draw{style.close_inset, style.close_icon}, ui.temp),
 			)
 
 			if result.clicked {
@@ -555,7 +555,7 @@ Close_Draw :: struct {
 
 @(private)
 close_draw :: proc(ui: ^UI, node: ^Node) {
-	close := (^Close_Draw)(node.draw_data)
+	close := (^Close_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	icon_rect := rect_inset(node_rect(node), close.inset)
 	draw_icon(ui, .Close, icon_rect, close.color)
 }
@@ -563,9 +563,10 @@ close_draw :: proc(ui: ^UI, node: ^Node) {
 @(private)
 set_text :: proc(ui: ^UI, node_idx: i32, content: string) {
 	node := &ui.nodes[node_idx]
-	node.text = tclone(ui, content)
-	node.wrap = true
-	node.a11y.label = node.text
+	nt := node_text_mut(ui, node)
+	nt.text = tclone(ui, content)
+	node.bits += {.Wrap}
+	if node.a11y_idx >= 0 do ui.node_a11ys[node.a11y_idx].label = nt.text
 }
 
 Tooltip_State :: struct {
@@ -688,7 +689,7 @@ tooltip_begin :: proc(
 	   int(ui.last_node) < len(ui.nodes) &&
 	   ui.nodes[ui.last_node].id == target {
 		target_flags = ui.nodes[ui.last_node].flags
-		info := &ui.nodes[ui.last_node].a11y
+		info := node_a11y_mut(ui, &ui.nodes[ui.last_node])
 		if len(info.description) == 0 {
 			info.description = tclone(ui, content)
 		}

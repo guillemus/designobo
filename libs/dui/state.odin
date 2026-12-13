@@ -18,18 +18,6 @@ state_path :: proc(ui: ^UI, entry: ^State_Entry) {
 	}
 }
 
-@(private)
-state_hidden :: proc(ui: ^UI, entry: ^State_Entry) -> bool {
-	if len(ui.culled) == 0 do return false
-
-	for depth_idx in 0 ..< entry.depth {
-		if entry.path[depth_idx] in ui.culled {
-			return true
-		}
-	}
-	return false
-}
-
 get_state :: proc(
 	ui: ^UI,
 	id: Id,
@@ -87,6 +75,9 @@ state :: proc(ui: ^UI, $T: typeid, loc := #caller_location) -> ^T {
 }
 
 state_free :: proc(ui: ^UI, entry: ^State_Entry) {
+	if entry.type == Box_Motion {
+		ui.box_motion_count -= 1
+	}
 	if entry.destroy != nil {
 		entry.destroy(ui, entry.data)
 	}
@@ -96,10 +87,35 @@ state_free :: proc(ui: ^UI, entry: ^State_Entry) {
 }
 
 gc_states :: proc(ui: ^UI) {
-	dead_ids := make([dynamic]Id, 0, 8, ui.temp)
+	dead_ids: [dynamic]Id
+	culled_set: map[Id]bool
+	culled_built := false
+	has_culled := len(ui.cull_items) > 0 || len(ui.hidden_states) > 0
+
 	for id, &entry in ui.states {
-		is_dead := entry.frame < ui.frame && !state_hidden(ui, &entry)
-		if is_dead do append(&dead_ids, id)
+		if entry.frame >= ui.frame do continue
+		if has_culled && entry.depth > 0 {
+			if !culled_built {
+				culled_built = true
+				culled_set = make(
+					map[Id]bool,
+					len(ui.cull_items) + len(ui.hidden_states),
+					ui.temp,
+				)
+				for hid in ui.hidden_states do culled_set[hid] = true
+				for item in ui.cull_items do culled_set[item.id] = true
+			}
+			hidden := false
+			for depth_idx in 0 ..< entry.depth {
+				if entry.path[depth_idx] in culled_set {
+					hidden = true
+					break
+				}
+			}
+			if hidden do continue
+		}
+		if dead_ids == nil do dead_ids = make([dynamic]Id, 0, 8, ui.temp)
+		append(&dead_ids, id)
 	}
 
 	for id in dead_ids {

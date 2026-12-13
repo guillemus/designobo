@@ -220,7 +220,7 @@ Stepper_Draw :: struct {
 
 @(private)
 stepper_draw :: proc(ui: ^UI, node: ^Node) {
-	stepper := (^Stepper_Draw)(node.draw_data)
+	stepper := (^Stepper_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	icon_rect := rect_inset(node_rect(node), 6)
 	draw_icon(ui, stepper.icon, icon_rect, stepper.color)
 }
@@ -461,7 +461,7 @@ spin_button :: proc(
 			{clickable = !options.disabled, cursor = label_cursor, text = ui.styles.label},
 		)
 		set_text(ui, label_idx, options.label)
-		ui.nodes[label_idx].wrap = false
+		ui.nodes[label_idx].bits -= {.Wrap}
 	}
 
 	field_width: Size = options.width
@@ -522,26 +522,26 @@ spin_button :: proc(
 		stepper_icon: Icon = .Minus
 		if is_inc do stepper_icon = .Plus
 
-		ui.nodes[node_idx].draw = stepper_draw
-		ui.nodes[node_idx].draw_data = new_clone(Stepper_Draw{stepper_icon, icon_color}, ui.temp)
+		node_set_draw(ui, node_idx, stepper_draw, new_clone(Stepper_Draw{stepper_icon, icon_color}, ui.temp))
 	}
 	leave(ui)
 	field_end(ui)
 
 	frame := &ui.nodes[frame_idx]
-	frame.a11y.role = .Spin_Button
+	frame_a11y := node_a11y_mut(ui, frame)
+	frame_a11y.role = .Spin_Button
 	if ui.focus == id && editable {
 		frame.flags += {.Region}
 	}
 
-	frame.a11y.num = value^
+	frame_a11y.num = value^
 	if now_ok {
-		frame.a11y.num = now
+		frame_a11y.num = now
 	}
 
 	if spin_ctx.bounded {
-		frame.a11y.min = spin_ctx.lo
-		frame.a11y.max = spin_ctx.hi
+		frame_a11y.min = spin_ctx.lo
+		frame_a11y.max = spin_ctx.hi
 	}
 
 	if labelled do leave(ui)

@@ -166,9 +166,10 @@ scroll_begin :: proc(
 		scroll_state.pending.x = 0
 	}
 
-	ui.nodes[new_node_idx].scroll = scroll_state.offset
+	node_extra_mut(ui, &ui.nodes[new_node_idx]).scroll = scroll_state.offset
+	ui.cull_stack[len(ui.cull_stack) - 1].scroll_offset = scroll_state.offset
 	if max_y := max_offset(scroll_state).y; max_y > 0 {
-		ui.nodes[new_node_idx].a11y.num = f64(clamp(scroll_state.offset.y / max_y, 0, 1) * 100)
+		node_a11y_mut(ui, &ui.nodes[new_node_idx]).num = f64(clamp(scroll_state.offset.y / max_y, 0, 1) * 100)
 	}
 	return new_node_idx
 }
@@ -570,7 +571,7 @@ scroll_finish :: proc(ui: ^UI) {
 
 		// AT reads bars on scroll areas, as AppKit's scroll views have them; a list, tree or menu
 		// that scrolls itself lists only its rows.
-		bar_role := node.a11y.role
+		bar_role := node_role(ui, node)
 		bars_a11y := bar_role == .None || bar_role == .Scroll_Area || bar_role == .Group
 		bar_style := &ui.styles.scrollbar
 		overlay := scroll_state.gutter == .Overlay
@@ -698,9 +699,9 @@ scroll_finish :: proc(ui: ^UI) {
 				role      = .Scroll_Bar,
 			}
 			bar_idx := add_node(ui, bar_id, .Box, bar_box, bar_flags)
-			bar_node := &ui.nodes[bar_idx]
-			bar_node.a11y.num = f64(scroll_state.offset[axis])
-			bar_node.a11y.max = f64(max_scroll[axis])
+			bar_a11y := node_a11y_mut(ui, &ui.nodes[bar_idx])
+			bar_a11y.num = f64(scroll_state.offset[axis])
+			bar_a11y.max = f64(max_scroll[axis])
 
 			shown: f32 = 0
 			if visible do shown = 1
@@ -839,8 +840,7 @@ scroll_arrow_buttons :: proc(
 			},
 			arrow_flags,
 		)
-		ui.nodes[arrow_node].draw = arrow_draw
-		ui.nodes[arrow_node].draw_data = new_clone(Arrow_Draw{arrow.icon, color}, ui.temp)
+		node_set_draw(ui, arrow_node, arrow_draw, new_clone(Arrow_Draw{arrow.icon, color}, ui.temp))
 
 		held := ui.active == arrow_id && ui.pointer.down[.Left]
 		step := result.pressed && ui.pointer.pressed[.Left]
@@ -875,7 +875,7 @@ Arrow_Draw :: struct {
 
 @(private)
 arrow_draw :: proc(ui: ^UI, node: ^Node) {
-	arrow := (^Arrow_Draw)(node.draw_data)
+	arrow := (^Arrow_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	draw_icon(ui, arrow.icon, rect_inset(node_rect(node), 3), arrow.color)
 }
 
@@ -1033,9 +1033,10 @@ scroll_end :: proc(
 	scroll_finish(ui)
 }
 
-// contain keeps wheel gestures that reach the end from chaining to the containers around it.
-// follow keeps the view at the end as content grows, while it is at the end.
-// bars picks the policy for this area's scroll bars; gutter overrides Scrollbar_Style.gutter.
+// - contain: wheel scrolling that hits an end doesn't carry on to the outer scroll areas.
+// - follow: if the view is at the end, it stays there as content grows.
+// - bars: when this area shows its scroll bars.
+// - gutter: overrides Scrollbar_Style.gutter.
 @(require_results, deferred_in = scroll_end)
 scroll :: proc(
 	ui: ^UI,
@@ -1237,7 +1238,7 @@ stuck_height :: proc(ui: ^UI, scroller: i32, target: i32) -> f32 {
 	covered: f32
 	for node_idx := scroller + 1; node_idx <= ui.nodes[scroller].end; node_idx += 1 {
 		node := &ui.nodes[node_idx]
-		if node.box.position != .Sticky do continue
+		if node.position != .Sticky do continue
 		if target >= node_idx && target <= node.end do continue
 
 		if abs(node.y - top) <= 1 {
@@ -1265,7 +1266,8 @@ scroll_anchor :: proc(ui: ^UI, node: ^Node, scroll_state: ^Scroll_State) {
 			child := &ui.nodes[child_idx]
 			if child.id != scroll_state.anchor do continue
 
-			delta := child.y - node.y + node.scroll.y - scroll_state.anchor_y
+			scroll_y := ui.node_extras[node.extra_idx].scroll.y if node.extra_idx >= 0 else 0
+			delta := child.y - node.y + scroll_y - scroll_state.anchor_y
 			if abs(delta) >= 0.5 {
 				scroll_state.offset.y = clamp(
 					scroll_state.offset.y + delta,
@@ -1283,11 +1285,12 @@ scroll_anchor :: proc(ui: ^UI, node: ^Node, scroll_state: ^Scroll_State) {
 
 	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
 		child := &ui.nodes[child_idx]
-		if !in_flow(child) || child.id == 0 || child.box.position == .Sticky {
+		if !in_flow(child) || child.id == 0 || child.position == .Sticky {
 			continue
 		}
 
-		content_y := child.y - node.y + node.scroll.y
+		scroll_y := ui.node_extras[node.extra_idx].scroll.y if node.extra_idx >= 0 else 0
+		content_y := child.y - node.y + scroll_y
 		if content_y + child.h > scroll_state.offset.y {
 			scroll_state.anchor = child.id
 			scroll_state.anchor_y = content_y
@@ -1313,7 +1316,7 @@ unobscured :: proc(ui: ^UI, scroller_idx: i32) -> (top, bottom: f32) {
 			node_idx = node.end
 			continue
 		}
-		if node.box.position != .Absolute do continue
+		if node.position != .Absolute do continue
 
 		over := rect_intersect(node_rect(node), view)
 		if over.w <= 0 || over.h <= 0 || over.h >= view.h / 2 {
@@ -1349,7 +1352,12 @@ after_layout :: proc(ui: ^UI) {
 		at_end :=
 			scroll_state.content.y > 0 &&
 			scroll_state.offset.y + scroll_state.pending.y >= old_max - 1
-		scroll_state.content = {node.content_w, node.content_h}
+		ex := node_extra(ui, &node)
+		if ex != nil {
+			scroll_state.content = {ex.content_w, ex.content_h}
+		} else {
+			scroll_state.content = {}
+		}
 		scroll_state.view = {node.w, node.h}
 		scroll_anchor(ui, &node, scroll_state)
 

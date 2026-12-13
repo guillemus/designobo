@@ -297,8 +297,9 @@ calendar_id :: proc(
 	title_idx := add_node(ui, sub_id(id, 2), .Text, {width = grow(), text = {weight = .Bold}})
 	set_text(ui, title_idx, month_title)
 	ui.nodes[title_idx].text_align = .Center
-	ui.nodes[title_idx].a11y.role = .Heading
-	ui.nodes[title_idx].a11y.place.level = 2
+	title_a11y := node_a11y_mut(ui, &ui.nodes[title_idx])
+	title_a11y.role = .Heading
+	title_a11y.place.level = 2
 
 	if button(ui, "", {variant = .Ghost, size = .Icon, icon = .Chevron_Right, label = "Next month", key = u64(id) ~ 2}).clicked {
 		cal_state.focus = date_add_months(cal_state.focus, 1)
@@ -428,10 +429,10 @@ calendar_id :: proc(
 
 		cell_idx := enter_node(ui, cell_id, cell_box, extra)
 		if selected {
-			ui.nodes[cell_idx].a11y.states += {.Selected}
+			node_a11y_mut(ui, &ui.nodes[cell_idx]).states += {.Selected}
 		}
 		if unavailable {
-			ui.nodes[cell_idx].a11y.states += {.Disabled}
+			node_a11y_mut(ui, &ui.nodes[cell_idx]).states += {.Disabled}
 		}
 
 		text_idx := add_node(ui, sub_id(cell_id, 1), .Text, {})
@@ -777,7 +778,7 @@ date_field :: proc(
 		}
 	}
 	frame_idx := enter_node(ui, id, frame)
-	ui.nodes[frame_idx].a11y.value = date_iso(value^, ui.temp)
+	node_a11y_mut(ui, &ui.nodes[frame_idx]).value = date_iso(value^, ui.temp)
 
 	clicked := result.clicked
 	separator := ui.locale.date_sep
@@ -792,7 +793,7 @@ date_field :: proc(
 				{text = {color = style.placeholder}},
 				{.Hidden_A11y},
 			)
-			ui.nodes[separator_idx].text = tclone(ui, separator)
+			node_text_mut(ui, &ui.nodes[separator_idx]).text = tclone(ui, separator)
 		}
 
 		segment_id := segment_ids[slot]
@@ -830,16 +831,15 @@ date_field :: proc(
 		if focused do segment_box.fill = style.selection
 
 		segment_idx := enter_node(ui, segment_id, segment_box)
-		segment_node := &ui.nodes[segment_idx]
-		segment_node.a11y.num = f64(part)
-		segment_node.a11y.min = f64(segment_min)
-		segment_node.a11y.max = f64(segment_max)
+		segment_a11y := node_a11y_mut(ui, &ui.nodes[segment_idx])
+		segment_a11y.num = f64(part)
+		segment_a11y.min = f64(segment_min)
+		segment_a11y.max = f64(segment_max)
 		if part > 0 {
-			segment_node.a11y.value = fmt.aprint(part, allocator = ui.temp)
+			segment_a11y.value = fmt.aprint(part, allocator = ui.temp)
 		}
 
-		text_idx := add_node(ui, sub_id(segment_id, 1), .Text, {})
-		ui.nodes[text_idx].text = tclone(ui, shown)
+		add_label_text(ui, sub_id(segment_id, 1), shown)
 		leave(ui)
 
 		if ui.a11y_step_id == segment_id && !options.disabled {
@@ -878,10 +878,10 @@ date_field :: proc(
 				key = u64(id) ~ 0xca1,
 			},
 		)
-		picker_node := &ui.nodes[ui.last_node]
-		picker_node.a11y.states += {.Has_Popup}
+		picker_a11y := node_a11y_mut(ui, &ui.nodes[ui.last_node])
+		picker_a11y.states += {.Has_Popup}
 		if field_state.picker_open {
-			picker_node.a11y.states += {.Expanded}
+			picker_a11y.states += {.Expanded}
 		}
 
 		if picker.clicked {
@@ -974,16 +974,15 @@ date_picker :: proc(
 	box.justify = .Start
 
 	trigger_idx := enter_node(ui, id, box)
-	trigger := &ui.nodes[trigger_idx]
-	trigger.a11y.value = tclone(ui, shown)
-	trigger.a11y.states += {.Has_Popup}
+	trigger_a11y := node_a11y_mut(ui, &ui.nodes[trigger_idx])
+	trigger_a11y.value = tclone(ui, shown)
+	trigger_a11y.states += {.Has_Popup}
 	if picker_state.open {
-		trigger.a11y.states += {.Expanded}
+		trigger_a11y.states += {.Expanded}
 	}
 
 	icon_source(ui, id, 1, .None, CALENDAR_SVG, "", ui.styles.button.icon_size)
-	label_idx := add_node(ui, sub_id(id, 2), .Text, {})
-	ui.nodes[label_idx].text = tclone(ui, text)
+	add_label_text(ui, sub_id(id, 2), text)
 	leave(ui)
 
 	if result.clicked && !options.disabled {
@@ -1048,16 +1047,15 @@ date_range_picker :: proc(
 	box.justify = .Start
 
 	trigger_idx := enter_node(ui, id, box)
-	trigger := &ui.nodes[trigger_idx]
-	trigger.a11y.value = tclone(ui, shown)
-	trigger.a11y.states += {.Has_Popup}
+	trigger_a11y := node_a11y_mut(ui, &ui.nodes[trigger_idx])
+	trigger_a11y.value = tclone(ui, shown)
+	trigger_a11y.states += {.Has_Popup}
 	if picker_state.open {
-		trigger.a11y.states += {.Expanded}
+		trigger_a11y.states += {.Expanded}
 	}
 
 	icon_source(ui, id, 1, .None, CALENDAR_SVG, "", ui.styles.button.icon_size)
-	label_idx := add_node(ui, sub_id(id, 2), .Text, {})
-	ui.nodes[label_idx].text = tclone(ui, text)
+	add_label_text(ui, sub_id(id, 2), text)
 	leave(ui)
 
 	if result.clicked && !options.disabled {

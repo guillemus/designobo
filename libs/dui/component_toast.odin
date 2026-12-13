@@ -159,7 +159,7 @@ toasts :: proc(ui: ^UI) -> (key: u64, acted: bool) {
 		enter_node(ui, card_id, card)
 		if entry.alert {
 			card_node := &ui.nodes[len(ui.nodes) - 1]
-			card_node.a11y.role_name = "alert"
+			node_a11y_mut(ui, card_node).role_name = "alert"
 		}
 
 		text_idx := add_node(ui, sub_id(entry.id, 4), .Text, {width = grow()})
@@ -176,9 +176,7 @@ toasts :: proc(ui: ^UI) -> (key: u64, acted: bool) {
 				size    = .Small,
 			}
 			enter_node(ui, action_id, button_box(ui, button_options), {.No_Tab})
-			label_idx := add_node(ui, sub_id(action_id, 1), .Text, {})
-			set_text(ui, label_idx, entry.action)
-			ui.nodes[label_idx].wrap = false
+			add_label_text(ui, sub_id(action_id, 1), entry.action)
 			leave(ui)
 
 			if result.clicked && remove_idx < 0 {

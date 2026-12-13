@@ -1,5 +1,6 @@
 package dui
 
+import "base:intrinsics"
 import "core:slice"
 import "core:unicode/utf8"
 
@@ -37,7 +38,13 @@ Bidi_Run :: struct {
 
 has_rtl :: proc(text: string) -> bool {
 	text_len := len(text)
-	for i := 0; i < text_len; i += 1 {
+	ptr := raw_data(text)
+	i := 0
+	for ; i + 8 <= text_len; i += 8 {
+		w := intrinsics.unaligned_load((^u64)(uintptr(ptr) + uintptr(i)))
+		if w & 0x8080808080808080 != 0 do break
+	}
+	for ; i < text_len; i += 1 {
 		lead := text[i]
 		if lead < 0xD6 do continue
 

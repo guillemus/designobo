@@ -7,10 +7,11 @@ TYPEAHEAD_RESET :: 0.7
 
 register_focus :: proc(ui: ^UI, node_idx: i32) {
 	node := &ui.nodes[node_idx]
+	trap := ui.traps[len(ui.traps) - 1] if len(ui.traps) > 0 else 0
 	entry := Focus_Entry {
 		id   = node.id,
 		node = node_idx,
-		trap = node.trap,
+		trap = trap,
 		tab  = .No_Tab not_in node.flags,
 	}
 
@@ -22,7 +23,6 @@ register_focus :: proc(ui: ^UI, node_idx: i32) {
 		}
 		if joins {
 			entry.group = group
-			node.group = group
 		}
 	}
 	append(&ui.focus_order, entry)
@@ -115,7 +115,7 @@ tab_candidates :: proc(ui: ^UI) -> [dynamic]Focus_Entry {
 		typed := make([dynamic]Focus_Entry, 0, len(candidates), ui.temp)
 		for entry in candidates {
 			node := &ui.nodes[entry.node]
-			#partial switch node.a11y.role {
+			#partial switch node_role(ui, node) {
 			case .Text_Field, .Text_Area, .Password_Field, .Combobox, .Listbox:
 				append(&typed, entry)
 			case:
@@ -303,8 +303,9 @@ pane_of :: proc(ui: ^UI, node: i32) -> i32 {
 		parent := &ui.nodes[node_idx]
 		if .Layer in parent.flags do break
 
-		is_pane_role := parent.a11y.role == .Group || parent.a11y.role == .Toolbar
-		if is_pane_role && parent.a11y.label != "" {
+		role := node_role(ui, parent)
+		is_pane_role := role == .Group || role == .Toolbar
+		if is_pane_role && node_a11y_label(ui, parent) != "" {
 			return node_idx
 		}
 		node_idx = parent.parent
@@ -477,7 +478,7 @@ roving_end :: proc(ui: ^UI, group: Id, options: Roving) -> Id {
 typeahead_match :: proc(ui: ^UI, members: []Focus_Entry, current: int, typed: string) -> int {
 	labels := make([]string, len(members), ui.temp)
 	for member, member_idx in members {
-		labels[member_idx] = ui.nodes[member.node].a11y.label
+		labels[member_idx] = node_a11y_label(ui, &ui.nodes[member.node])
 	}
 	return typeahead_index(ui, labels, current, typed)
 }

@@ -33,7 +33,7 @@ Splitter_Draw :: struct {
 
 @(private)
 splitter_draw :: proc(ui: ^UI, node: ^Node) {
-	data := (^Splitter_Draw)(node.draw_data)
+	data := (^Splitter_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	rect := node_rect(node)
 
 	thickness: f32 = 1
@@ -243,17 +243,17 @@ splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location
 	}
 
 	node_idx := add_node(ui, id, .Box, box)
-	node := &ui.nodes[node_idx]
-	node.a11y.orientation = .Vertical
+	node_a11y := node_a11y_mut(ui, &ui.nodes[node_idx])
+	node_a11y.orientation = .Vertical
 	if options.horizontal {
-		node.a11y.orientation = .Horizontal
+		node_a11y.orientation = .Horizontal
 	}
 
-	node.a11y.num = f64(size^)
-	node.a11y.min = f64(min_size)
-	node.a11y.max = f64(max_size)
+	node_a11y.num = f64(size^)
+	node_a11y.min = f64(min_size)
+	node_a11y.max = f64(max_size)
 	if collapsible && options.collapsed^ {
-		node.a11y.num = f64(min_size)
+		node_a11y.num = f64(min_size)
 	}
 
 	data := new(Splitter_Draw, ui.temp)
@@ -263,8 +263,7 @@ splitter :: proc(ui: ^UI, size: ^f32, options: Splitter, loc := #caller_location
 		strong = result.hovered || ui.active == id || result.focus_visible,
 		across = options.horizontal,
 	}
-	node.draw = splitter_draw
-	node.draw_data = data
+	node_set_draw(ui, node_idx, splitter_draw, data)
 
 	ui.last_id = id
 	ui.last_node = node_idx

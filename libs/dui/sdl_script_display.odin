@@ -494,6 +494,8 @@ gpu_step :: proc(host: ^Sdl_Host, arg, step: string) {
 	case "oom":
 		renderer := &host.win.gpu
 		renderer.oom = true
+		renderer.prev_valid = false
+		renderer.screen_valid = false
 		gpu_delete_texture(renderer, renderer.main.texture)
 		renderer.main.texture = 0
 		host.win.painted = false
@@ -524,12 +526,24 @@ expect_layer :: proc(host: ^Sdl_Host, arg, step: string) {
 	if int(renderer.main.texture) < len(renderer.textures) {
 		target = renderer.textures[renderer.main.texture]
 	}
-	ok := target.texture != nil && target.w == u32(width) && target.h == u32(height)
+	tw, th := target.w, target.h
+	has_target := target.texture != nil
+	if !has_target && host.win.idle_trimmed && renderer.frame_w > 0 && renderer.frame_h > 0 {
+		has_target = true
+		tw, th = renderer.frame_w, renderer.frame_h
+	}
+	when ODIN_OS == .Darwin {
+		if !has_target && renderer.layer_has_drawables && renderer.frame_w > 0 && renderer.frame_h > 0 {
+			has_target = true
+			tw, th = renderer.frame_w, renderer.frame_h
+		}
+	}
+	ok := has_target && tw == u32(width) && th == u32(height)
 	report(
 		host,
 		ok,
 		step,
-		fmt.tprintf("drawable %dx%d, window %dx%d px", target.w, target.h, width, height),
+		fmt.tprintf("drawable %dx%d, window %dx%d px", tw, th, width, height),
 	)
 }
 
@@ -555,7 +569,14 @@ capture_frame :: proc(host: ^Sdl_Host) -> (Capture, bool) {
 	if host.out == nil do return {}, false
 
 	for _ in 0 ..< CAPTURE_TRIES {
-		render(renderer, host.out.commands, host.out.clear_color)
+		render(
+			renderer,
+			host.out.commands,
+			host.out.clear_color,
+			has_gpu = host.out.has_gpu,
+			direct = false,
+			force_present = true,
+		)
 		if !renderer.partial do break
 
 		gpu_end_frame(renderer, false)
@@ -1033,8 +1054,11 @@ node_faded :: proc(host: ^Sdl_Host, id: Id) -> bool {
 	for node_idx := ui_node_index(host, id);
 	    node_idx >= 0;
 	    node_idx = host.ui.nodes[node_idx].parent {
-		opacity := host.ui.nodes[node_idx].box.opacity
-		if opacity > 0 && opacity < 1 do alpha *= opacity
+		n := &host.ui.nodes[node_idx]
+		if .Has_Opacity in n.bits {
+			opacity := host.ui.node_extras[n.extra_idx].opacity
+			if opacity > 0 && opacity < 1 do alpha *= opacity
+		}
 	}
 
 	return alpha < 0.1

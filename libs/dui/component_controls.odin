@@ -151,11 +151,6 @@ button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_loca
 		result.long_pressed = true
 	}
 
-	box := button_box(ui, options)
-	if len(box.label) == 0 && len(label) == 0 && options.icon != .None {
-		box.label = fmt.tprint(options.icon)
-	}
-
 	is_default_button := options.default || (options.variant == .Primary && in_modal(ui))
 	if is_default_button && !options.disabled && !options.busy {
 		ui.default_button = true
@@ -168,22 +163,154 @@ button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_loca
 	flags := button_flags(ui, options)
 	focusable, focusable_set := options.focusable.?
 	if focusable_set && !focusable {
-		box.focusable = true
 		flags += {.No_Tab, .No_Click_Focus}
 	}
 	if options.variant == .Danger do flags += {.Destructive}
 	if options.default do flags += {.Default}
 
-	button_idx := enter_node(ui, id, box, flags)
+	has_icons :=
+		options.icon != .None ||
+		options.icon_svg != "" ||
+		options.icon_image != "" ||
+		options.icon_right != .None
+
+	// Zero-Box fast path when resting (not hovered, pressed, focused, disabled, or animating).
+	if !options.disabled &&
+	   !result.hovered &&
+	   !press_shown(ui, id) &&
+	   ui.focus != id &&
+	   (ui.box_motion_count == 0 || motion_speed(ui) <= 0 || peek_state(ui, sub_id(id, 0x7a45), Box_Motion) == nil) {
+		assert(ui.in_frame, "dui: add nodes between begin and end")
+		parent := parent_index(ui)
+		style := button_style(ui, options)
+		variant := options.variant
+		if options.default && variant == .Default do variant = .Primary
+
+		look := style.variants[variant]
+		fill := look.fill
+		text_color := look.text
+		if options.selected || options.pressed == true {
+			fill = style.selected
+			if look.selected.a > 0 do fill = look.selected
+			if look.selected_text.a > 0 do text_color = look.selected_text
+		}
+
+		metrics := style.sizes[options.size]
+		btn_h := metrics.height * ui.system.text_scale
+		btn_w := options.width
+		if options.size == .Icon && btn_w == {} {
+			btn_w = fixed(btn_h)
+		}
+
+		box_text := style.text
+		if box_text.color.a == 0 do box_text.color = text_color
+		text_style := resolve_text_style(ui, parent, box_text)
+
+		btn_flags := flags + {.Clickable, .Focusable, .Hit}
+		if ui.inert > 0 {
+			btn_flags -= {.Hit, .Clickable, .Focusable}
+			btn_flags += {.Hidden_A11y}
+		}
+
+		cursor := Cursor.Pointer
+		if ui.host.platform == .Mac && !ui.styles.pointer_on_buttons do cursor = .Default
+
+		button_idx := alloc_linked_child(ui, parent)
+		node := &ui.nodes[button_idx]
+		node.id = id
+		node.kind = .Box
+		node.flags = btn_flags
+		node.dir = .Row
+		node.align = .Center
+		node.justify = .Center
+		node.gap = style.gap
+		node.width_kind = btn_w.kind
+		node.width_val = btn_w.value
+		node.height_kind = .Fixed
+		node.height_val = btn_h
+		node.pad = {metrics.padding, 0, metrics.padding, 0}
+		node.fill = fill
+		node.border = look.border
+		node.border_width = look.border_width
+		node.radius = style.radius
+		node.cursor = cursor
+		node.role = .Button
+
+		if btn_w.min != 0 || btn_w.max != 0 {
+			ex := node_extra_mut(ui, node)
+			ex.min_w = btn_w.min
+			ex.max_w = btn_w.max
+			node.bits += {.Has_Bounds}
+		}
+
+		box_label := options.label
+		if len(box_label) == 0 && len(label) == 0 && options.icon != .None {
+			box_label = fmt.tprint(options.icon)
+		}
+		if len(box_label) > 0 {
+			ex := node_extra_mut(ui, node)
+			ex.label = tclone(ui, box_label)
+			node.bits += {.Has_Label}
+		}
+		if len(options.role_name) > 0 {
+			node_a11y_mut(ui, node).role_name = tclone(ui, options.role_name)
+		}
+
+		finish_linked_child(ui, parent, button_idx)
+		button_a11y(ui, button_idx, options)
+
+		if !has_icons {
+			if len(label) > 0 {
+				label_flags: Node_Flags
+				if ui.inert > 0 do label_flags = {.Hidden_A11y}
+				label_idx := alloc_child(ui, button_idx)
+				ln := &ui.nodes[label_idx]
+				ln.id = sub_id(id, 2)
+				ln.kind = .Text
+				ln.flags = label_flags
+				nt_idx := i32(len(ui.node_texts))
+				append(&ui.node_texts, Node_Text{text = tclone(ui, label), style = text_style})
+				ln.text_idx = nt_idx
+				ui.nodes[button_idx].end = label_idx
+			}
+			ui.last_id = id
+			ui.last_node = button_idx
+			return result
+		}
+
+		append(&ui.stack, button_idx)
+		append(&ui.style_stack, text_style)
+		append(&ui.scopes, id)
+		cull_push(ui, button_idx)
+		icon_size := style.icon_size
+		icon_source(ui, id, 1, options.icon, options.icon_svg, options.icon_image, icon_size)
+		if len(label) > 0 {
+			add_label_text(ui, sub_id(id, 2), label)
+		}
+		if options.icon_right != .None {
+			icon_child(ui, id, 3, options.icon_right, icon_size)
+		}
+		leave(ui)
+		return result
+	}
+
+	box := button_box(ui, options)
+	if len(box.label) == 0 && len(label) == 0 && options.icon != .None {
+		box.label = fmt.tprint(options.icon)
+	}
+	if focusable_set && !focusable {
+		box.focusable = true
+	}
+
+	button_idx := enter_node_ptr(ui, id, box, flags)
 	button_a11y(ui, button_idx, options)
 	icon_size := button_style(ui, options).icon_size
-	icon_source(ui, id, 1, options.icon, options.icon_svg, options.icon_image, icon_size)
+	if has_icons {
+		icon_source(ui, id, 1, options.icon, options.icon_svg, options.icon_image, icon_size)
+	}
 
 	if len(label) > 0 {
-		label_idx := add_node(ui, sub_id(id, 2), .Text, {})
-		label_node := &ui.nodes[label_idx]
-		label_node.text = tclone(ui, label)
-		label_node.a11y.label = label_node.text
+		add_label_text(ui, sub_id(id, 2), label)
 	}
 
 	if options.icon_right != .None {
@@ -273,7 +400,9 @@ button_box_begin :: proc(ui: ^UI, options: Button, loc := #caller_location) -> b
 
 @(private)
 button_a11y :: proc(ui: ^UI, node_idx: i32, options: Button) {
-	info := &ui.nodes[node_idx].a11y
+	if options.pressed != true && !options.busy && len(options.description) == 0 do return
+
+	info := node_a11y_mut(ui, &ui.nodes[node_idx])
 	if options.pressed == true do info.states += {.Pressed}
 	if options.busy do info.states += {.Busy}
 	info.description = tclone(ui, options.description)
@@ -315,7 +444,7 @@ Check_Draw :: struct {
 
 @(private)
 check_draw :: proc(ui: ^UI, node: ^Node) {
-	check := (^Check_Draw)(node.draw_data)
+	check := (^Check_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	rect := node_rect(node)
 	if check.mixed {
 		draw_icon(ui, .Minus, rect_inset(rect, 1), check.mark)
@@ -393,13 +522,13 @@ checkbox :: proc(
 
 	row_idx := enter_node(ui, id, row, click_focus_flags(ui))
 	if on && !options.mixed {
-		ui.nodes[row_idx].a11y.states += {.Checked}
+		node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Checked}
 	}
 	if options.mixed {
-		ui.nodes[row_idx].a11y.states += {.Mixed}
+		node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Mixed}
 	}
 	if options.indicator || options.read_only {
-		ui.nodes[row_idx].a11y.states += {.Read_Only}
+		node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Read_Only}
 	}
 
 	box_idx := add_node(
@@ -421,8 +550,7 @@ checkbox :: proc(
 
 	check := new(Check_Draw, ui.temp)
 	check^ = {on, options.mixed, mark, tick, style.tick_svg, style.tick_inset}
-	ui.nodes[box_idx].draw = check_draw
-	ui.nodes[box_idx].draw_data = check
+	node_set_draw(ui, box_idx, check_draw, check)
 
 	if result.focus_visible do ring_on(ui, box_idx, style.ring)
 	if len(label) > 0 do label_text(ui, id, label)
@@ -434,14 +562,16 @@ checkbox :: proc(
 
 @(private)
 ring_on :: proc(ui: ^UI, node_idx: i32, ring: Shadow) {
-	ui.nodes[node_idx].box.shadow = ring
+	if ring.color.a == 0 do return
+	node := &ui.nodes[node_idx]
+	ex := node_extra_mut(ui, node)
+	ex.shadow = ring
+	node.bits += {.Has_Shadow}
 }
 
 @(private)
 label_text :: proc(ui: ^UI, id: Id, label: string) {
-	label_idx := add_node(ui, sub_id(id, 2), .Text, {})
-	set_text(ui, label_idx, label)
-	ui.nodes[label_idx].wrap = false
+	add_label_text(ui, sub_id(id, 2), label)
 }
 
 @(private)
@@ -452,7 +582,7 @@ Switch_Draw :: struct {
 
 @(private)
 switch_draw :: proc(ui: ^UI, node: ^Node) {
-	switch_data := (^Switch_Draw)(node.draw_data)
+	switch_data := (^Switch_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	style := &switch_data.style
 	rect := node_rect(node)
 	inset := style.inset
@@ -543,10 +673,10 @@ toggle_switch :: proc(
 		click_focus_flags(ui),
 	)
 	if value^ {
-		ui.nodes[row_idx].a11y.states += {.Checked}
+		node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Checked}
 	}
 	if options.read_only {
-		ui.nodes[row_idx].a11y.states += {.Read_Only}
+		node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Read_Only}
 	}
 
 	track := blend(style.off, style.on, thumb)
@@ -564,8 +694,7 @@ toggle_switch :: proc(
 
 	switch_data := new(Switch_Draw, ui.temp)
 	switch_data^ = {thumb, style^}
-	ui.nodes[track_idx].draw = switch_draw
-	ui.nodes[track_idx].draw_data = switch_data
+	node_set_draw(ui, track_idx, switch_draw, switch_data)
 
 	if result.focus_visible do ring_on(ui, track_idx, style.ring)
 	if len(label) > 0 do label_text(ui, id, label)
@@ -598,7 +727,7 @@ Radio_Group :: struct {
 
 @(private)
 radio_dot_draw :: proc(ui: ^UI, node: ^Node) {
-	style := (^Radio_Style)(node.draw_data)
+	style := (^Radio_Style)(ui.node_extras[node.extra_idx].draw_data)
 	rect := node_rect(node)
 	dot := rect.w * style.dot_scale
 	dot_rect := Rect{rect.x + (rect.w - dot) / 2, rect.y + (rect.h - dot) / 2, dot, dot}
@@ -640,7 +769,7 @@ radio_group :: proc(
 		},
 	)
 	if group.read_only {
-		ui.nodes[group_idx].a11y.states += {.Read_Only}
+		node_a11y_mut(ui, &ui.nodes[group_idx]).states += {.Read_Only}
 	}
 
 	roving_begin(ui, id)
@@ -678,7 +807,7 @@ radio_group :: proc(
 		)
 
 		if selected {
-			ui.nodes[row_idx].a11y.states += {.Checked}
+			node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Checked}
 			mark_stop(ui, option_id)
 		}
 
@@ -703,8 +832,7 @@ radio_group :: proc(
 			},
 		)
 		if selected {
-			ui.nodes[circle_idx].draw = radio_dot_draw
-			ui.nodes[circle_idx].draw_data = new_clone(style^, ui.temp)
+			node_set_draw(ui, circle_idx, radio_dot_draw, new_clone(style^, ui.temp))
 		}
 		if result.focus_visible do ring_on(ui, circle_idx, style.ring)
 
@@ -775,7 +903,7 @@ slider_thumb :: proc(rect: Rect, t: f32, thumb: f32, vertical: bool) -> Rect {
 
 @(private)
 slider_draw :: proc(ui: ^UI, node: ^Node) {
-	slider_data := (^Slider_Draw)(node.draw_data)
+	slider_data := (^Slider_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	style := &slider_data.style
 	rect := node_rect(node)
 	thumb := style.thumb_size
@@ -1016,25 +1144,25 @@ slider :: proc(
 	)
 
 	slider_node := &ui.nodes[slider_idx]
-	slider_node.a11y.num = f64(new_value)
-	slider_node.a11y.min = f64(lo)
-	slider_node.a11y.max = f64(hi)
-	slider_node.a11y.value = fmt.aprint(new_value, allocator = ui.temp)
-	if vertical do slider_node.a11y.orientation = .Vertical
-	slider_node.a11y.step = f64(step)
-	slider_node.a11y.value_text = tclone(ui, options.value_text)
+	slider_a11y := node_a11y_mut(ui, slider_node)
+	slider_a11y.num = f64(new_value)
+	slider_a11y.min = f64(lo)
+	slider_a11y.max = f64(hi)
+	slider_a11y.value = fmt.aprint(new_value, allocator = ui.temp)
+	if vertical do slider_a11y.orientation = .Vertical
+	slider_a11y.step = f64(step)
+	slider_a11y.value_text = tclone(ui, options.value_text)
 
 	slider_data := new(Slider_Draw, ui.temp)
 	slider_data^ = {(new_value - lo) / (hi - lo), vertical, style^}
-	slider_node.draw = slider_draw
-	slider_node.draw_data = slider_data
+	node_set_draw(ui, slider_idx, slider_draw, slider_data)
 
 	if options.value_tip && drag.tip && rect.w > 0 {
 		slider_tip(
 			ui,
 			id,
 			slider_thumb(rect, slider_data.t, thumb, vertical),
-			slider_node.a11y.value,
+			slider_a11y.value,
 		)
 	}
 
@@ -1057,8 +1185,7 @@ slider_tip :: proc(ui: ^UI, id: Id, thumb: Rect, content: string) {
 	tip_id := sub_id(id, 0x71b)
 
 	layer_begin(ui, tip_id, layer_options)
-	label_idx := add_node(ui, sub_id(tip_id, 1), .Text, {})
-	set_text(ui, label_idx, content)
+	add_label_text(ui, sub_id(tip_id, 1), content)
 	layer_end(ui)
 }
 
@@ -1073,7 +1200,7 @@ progress :: proc(
 	id := make_id(ui, loc)
 	if fraction < 0 {
 		bar_idx := progress_track(ui, id, .Progress_Bar, label, style)
-		info := &ui.nodes[bar_idx].a11y
+		info := node_a11y_mut(ui, &ui.nodes[bar_idx])
 		info.max = 1
 		info.indeterminate = true
 		info.states += {.Busy}
@@ -1095,9 +1222,9 @@ progress :: proc(
 	}
 
 	bar_idx := progress_track(ui, id, .Progress_Bar, label, style)
-	bar_node := &ui.nodes[bar_idx]
-	bar_node.a11y.num = f64(fraction)
-	bar_node.a11y.max = 1
+	bar_a11y := node_a11y_mut(ui, &ui.nodes[bar_idx])
+	bar_a11y.num = f64(fraction)
+	bar_a11y.max = 1
 
 	progress_fill(ui, id, clamp(fraction, 0, 1), progress_style(ui, style).fill, style)
 	leave(ui)
@@ -1114,11 +1241,11 @@ meter :: proc(
 ) {
 	id := make_id(ui, loc)
 	bar_idx := progress_track(ui, id, .Meter, label, style)
-	bar_node := &ui.nodes[bar_idx]
-	bar_node.a11y.num = f64(value)
-	bar_node.a11y.min = f64(min)
-	bar_node.a11y.max = f64(max)
-	bar_node.a11y.value = fmt.aprint(value, allocator = ui.temp)
+	bar_a11y := node_a11y_mut(ui, &ui.nodes[bar_idx])
+	bar_a11y.num = f64(value)
+	bar_a11y.min = f64(min)
+	bar_a11y.max = f64(max)
+	bar_a11y.value = fmt.aprint(value, allocator = ui.temp)
 
 	span: f32 = 1
 	if max > min do span = max - min
@@ -1187,9 +1314,7 @@ badge :: proc(
 
 	id := make_id(ui, loc)
 	enter_node(ui, id, box)
-	text_idx := add_node(ui, sub_id(id, 1), .Text, {})
-	set_text(ui, text_idx, content)
-	ui.nodes[text_idx].wrap = false
+	add_label_text(ui, sub_id(id, 1), content)
 	leave(ui)
 }
 
@@ -1205,9 +1330,7 @@ kbd :: proc(ui: ^UI, content: string, style: ^Kbd_Style = nil, loc := #caller_lo
 	surface_box(&key_box, style.surface)
 
 	enter_node(ui, id, key_box)
-	text_idx := add_node(ui, sub_id(id, 1), .Text, {})
-	set_text(ui, text_idx, content)
-	ui.nodes[text_idx].wrap = false
+	add_label_text(ui, sub_id(id, 1), content)
 	leave(ui)
 }
 
@@ -1292,10 +1415,9 @@ link :: proc(
 
 	link_idx := add_node(ui, id, .Text, link_box)
 	set_text(ui, link_idx, content)
-	ui.nodes[link_idx].wrap = false
+	ui.nodes[link_idx].bits -= {.Wrap}
 	if result.hovered && style.underline > 0 {
-		ui.nodes[link_idx].draw = underline_draw
-		ui.nodes[link_idx].draw_data = new_clone(style^, ui.temp)
+		node_set_draw(ui, link_idx, underline_draw, new_clone(style^, ui.temp))
 	}
 
 	ui.last_id = id
@@ -1316,13 +1438,14 @@ link :: proc(
 
 @(private)
 underline_draw :: proc(ui: ^UI, node: ^Node) {
-	if node.layout == nil do return
+	nt := node_text(ui, node)
+	if nt == nil || nt.layout == nil do return
 
-	style := (^Link_Style)(node.draw_data)
+	style := (^Link_Style)(ui.node_extras[node.extra_idx].draw_data)
 	draw_rect(
 		ui,
-		{node.x, node.y + node.h - 2, node.layout.width, style.underline},
-		node.style.color,
+		{node.x, node.y + node.h - 2, nt.layout.width, style.underline},
+		nt.style.color,
 	)
 }
 
@@ -1387,12 +1510,13 @@ disclosure :: proc(
 	)
 
 	chevron := Icon.Chevron_Right
+	header_a11y := node_a11y_mut(ui, &ui.nodes[header_idx])
 	if open^ {
-		ui.nodes[header_idx].a11y.states += {.Expanded}
-		ui.nodes[header_idx].a11y.controls = sub_id(id, 2)
+		header_a11y.states += {.Expanded}
+		header_a11y.controls = sub_id(id, 2)
 		chevron = .Chevron_Down
 	} else {
-		ui.nodes[header_idx].a11y.states += {.Collapsed}
+		header_a11y.states += {.Collapsed}
 	}
 	icon_child(ui, header_id, 2, chevron, style.chevron_size, style.chevron)
 
@@ -1403,7 +1527,7 @@ disclosure :: proc(
 	amount := presence_value(ui, sub_id(id, 0xd16), open^)
 	if !open^ && amount <= 0 {
 		// The hidden body keeps its children's state, like carets in its fields.
-		ui.culled[sub_id(id, 2)] = true
+		append(&ui.hidden_states, sub_id(id, 2))
 		return false
 	}
 

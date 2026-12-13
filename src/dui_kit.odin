@@ -290,16 +290,32 @@ dk_host_draw :: proc(ui: ^dui.UI, rect: dui.Rect, data: rawptr) {
 	dui.draw_host(ui, rect, data)
 }
 
+// Attach a painter to an existing container without adding a child to its layout.
+dk_set_draw :: proc(
+	node: ^dui.Node,
+	draw: proc(ui: ^dui.UI, node: ^dui.Node),
+	data: rawptr = nil,
+) {
+	ui := dui_host.ui
+	if node.extra_idx < 0 {
+		node.extra_idx = i32(len(ui.node_extras))
+		append(&ui.node_extras, dui.Node_Extra{})
+	}
+	extra := &ui.node_extras[node.extra_idx]
+	extra.draw = draw
+	extra.draw_data = data
+	node.bits += {.Has_Draw}
+}
+
 dk_background :: proc(node: ^dui.Node, draw: proc(rect: Rect, data: rawptr), data: rawptr = nil) {
 	host := new(Dui_Host_Draw, tick_alloc())
 	host^ = {draw, data}
-	node.draw = dk_background_draw
-	node.draw_data = host
+	dk_set_draw(node, dk_background_draw, host)
 }
 
 @(private = "file")
 dk_background_draw :: proc(ui: ^dui.UI, node: ^dui.Node) {
-	dui.draw_host(ui, {node.x, node.y, node.w, node.h}, node.draw_data)
+	dui.draw_host(ui, {node.x, node.y, node.w, node.h}, ui.node_extras[node.extra_idx].draw_data)
 }
 
 dk_scroll_at :: proc() -> (id: dui.Id, y: f32, view: Rect) {

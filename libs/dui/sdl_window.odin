@@ -52,6 +52,9 @@ Window :: struct {
 	gpu_setup:       Gpu_Setup,
 	gpu_user:        rawptr,
 	painted:         bool,
+	direct_ok:       bool,
+	last_paint_ns:   u64,
+	idle_trimmed:    bool,
 	// No display is attached (a closed lid, a headless Mac): nothing is painted.
 	headless:        bool,
 	// Scripts simulate the last display going away.
@@ -322,7 +325,8 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		window_titlebar_restyle(win)
 		return {.Repaint}
 
-	case .WINDOW_EXPOSED:
+	// Windows doesn't always expose a restored window.
+	case .WINDOW_EXPOSED, .WINDOW_RESTORED:
 		return {.Repaint}
 
 	case .WINDOW_DISPLAY_CHANGED, .DISPLAY_ADDED, .DISPLAY_REMOVED:

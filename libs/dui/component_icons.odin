@@ -234,11 +234,11 @@ draw_icon :: proc(ui: ^UI, icon: Icon, rect: Rect, color: Color) {
 
 @(private)
 icon_node_draw :: proc(ui: ^UI, node: ^Node) {
-	icon_draw := (^Icon_Draw)(node.draw_data)
+	icon_draw := (^Icon_Draw)(ui.node_extras[node.extra_idx].draw_data)
 
 	color := icon_draw.color
 	if color.a == 0 {
-		color = node.style.color
+		color = node_style(ui, node).color
 	}
 
 	draw_icon(ui, icon_draw.icon, node_rect(node), color)
@@ -261,8 +261,7 @@ icon :: proc(ui: ^UI, icon: Icon, size: f32 = 0, color: Color = {}, loc := #call
 	icon_draw := new(Icon_Draw, ui.temp)
 	icon_draw^ = {icon, color}
 
-	ui.nodes[new_node_idx].draw = icon_node_draw
-	ui.nodes[new_node_idx].draw_data = icon_draw
+	node_set_draw(ui, new_node_idx, icon_node_draw, icon_draw)
 }
 
 @(private)
@@ -276,8 +275,7 @@ icon_child :: proc(ui: ^UI, parent: Id, tag: u64, icon: Icon, size: f32, color: 
 	icon_draw := new(Icon_Draw, ui.temp)
 	icon_draw^ = {icon, color}
 
-	ui.nodes[new_node_idx].draw = icon_node_draw
-	ui.nodes[new_node_idx].draw_data = icon_draw
+	node_set_draw(ui, new_node_idx, icon_node_draw, icon_draw)
 }
 
 @(private)

@@ -251,7 +251,8 @@ check_offset :: proc(host: ^Sdl_Host, step: string, parts: []string) {
 	}
 
 	scroll_node := &host.ui.nodes[scroller_idx]
-	offset := scroll_node.scroll
+	offset: Vec2
+	if ex := node_extra(&host.ui, scroll_node); ex != nil do offset = ex.scroll
 	if scroll_state := scroll_state(&host.ui, scroll_node.id); scroll_state != nil {
 		offset = scroll_state.offset
 	}
@@ -263,8 +264,9 @@ field_draw_of :: proc(host: ^Sdl_Host, id: Id) -> (^Field_Draw, Rect, bool) {
 	text_id := sub_id(id, FIELD_TEXT_TAG)
 	for &node in host.ui.nodes {
 		is_field_node := node.id == id || node.id == text_id
-		if is_field_node && node.draw == field_draw && node.draw_data != nil {
-			return (^Field_Draw)(node.draw_data), node_rect(&node), true
+		ex := node_extra(&host.ui, &node)
+		if is_field_node && ex != nil && ex.draw == field_draw && ex.draw_data != nil {
+			return (^Field_Draw)(ex.draw_data), node_rect(&node), true
 		}
 	}
 
@@ -735,19 +737,20 @@ check_align :: proc(host: ^Sdl_Host, step: string, parts: []string) {
 
 	nodes := host.ui.nodes[:]
 	text_node := &nodes[node_idx]
-	if text_node.layout == nil {
+	nt := node_text(&host.ui, text_node)
+	if nt == nil || nt.layout == nil {
 		report(host, false, step, "no plain text layout")
 		return
 	}
 
-	padding := text_node.box.padding
+	padding := text_node.pad
 	box_left := text_node.x + padding.left
 	box_right := text_node.x + text_node.w - padding.right
 
 	lines_left := true
 	lines_right := true
 	line_count := 0
-	for line in text_node.layout.lines {
+	for line in nt.layout.lines {
 		if line.end <= line.start do continue
 
 		line_count += 1
@@ -765,8 +768,8 @@ check_align :: proc(host: ^Sdl_Host, step: string, parts: []string) {
 	// A box shrunk to its text touches both edges, so the parent's content edge decides.
 	if lines_left && lines_right && text_node.parent >= 0 {
 		parent := &nodes[text_node.parent]
-		parent_left := parent.x + parent.box.padding.left
-		parent_right := parent.x + parent.w - parent.box.padding.right
+		parent_left := parent.x + parent.pad.left
+		parent_right := parent.x + parent.w - parent.pad.right
 		lines_left = abs(box_left - parent_left) <= 0.5
 		lines_right = abs(box_right - parent_right) <= 0.5
 	}

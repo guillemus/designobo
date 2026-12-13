@@ -669,6 +669,10 @@ gpu_create_texture :: proc(renderer: ^Renderer, w, h: i32, format: i32) -> u32 {
 	return new_handle(renderer, {texture, u32(w), u32(h), format})
 }
 
+gpu_texture_is_shared :: proc(renderer: ^Renderer, handle: u32) -> bool {
+	return false
+}
+
 gpu_create_target :: proc(renderer: ^Renderer, w, h: u32) -> u32 {
 	target_info := sdl.GPUTextureCreateInfo {
 		type                 = .D2,
@@ -731,7 +735,13 @@ texture_of :: proc(renderer: ^Renderer, handle: u32) -> ^sdl.GPUTexture {
 	return renderer.textures[handle].texture
 }
 
-gpu_begin_frame :: proc(renderer: ^Renderer, w, h: i32, clear_color: sdl.FColor) {
+gpu_begin_frame :: proc(
+	renderer: ^Renderer,
+	w, h: i32,
+	clear_color: sdl.FColor,
+	direct := false,
+) {
+	_ = direct
 	ensure_cmd(renderer)
 	renderer.frame_w = u32(max(w, 1))
 	renderer.frame_h = u32(max(h, 1))
@@ -743,6 +753,8 @@ gpu_begin_frame :: proc(renderer: ^Renderer, w, h: i32, clear_color: sdl.FColor)
 	main := renderer.textures[renderer.main.texture]
 	size_changed := main.w != renderer.frame_w || main.h != renderer.frame_h
 	if renderer.main.texture == 0 || size_changed {
+		renderer.prev_valid = false
+		renderer.screen_valid = false
 		gpu_delete_texture(renderer, renderer.main.texture)
 		renderer.main.texture = gpu_create_target(renderer, renderer.frame_w, renderer.frame_h)
 	}
@@ -840,7 +852,11 @@ gpu_pass_begin :: proc(
 	camera := CAMERA_IDENTITY,
 	own := Pass_Own{},
 	replace := false,
+	fast_quads: rawptr = nil,
+	fast_size := 0,
 ) -> bool {
+	_ = fast_quads
+	_ = fast_size
 	if renderer.pipeline == nil || target.texture == 0 do return false
 
 	// The batch's instances go after those the frame's earlier passes put in the buffer, which
@@ -1036,6 +1052,14 @@ gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 	pass_open(renderer, info, .LOAD)
 }
 
+gpu_draw_fast :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
+	_ = renderer
+	_ = first
+	_ = count
+	_ = textures
+	_ = texture_count
+}
+
 gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
 	if renderer.pass == nil do return
 
@@ -1101,6 +1125,13 @@ gpu_trim :: proc(renderer: ^Renderer) {
 		renderer.instances_used = 0
 	}
 	shrink(&renderer.staging)
+}
+
+gpu_trim_idle :: proc(renderer: ^Renderer) {
+	if len(renderer.uploads) > 0 || renderer.direct_map != nil || renderer.pass != nil do return
+
+	gpu_trim(renderer)
+	release_doomed(renderer)
 }
 
 gpu_capture :: proc(renderer: ^Renderer) -> (pixels: []u8, w, h: u32, ok: bool) {
@@ -1209,6 +1240,10 @@ download_pixels :: proc(
 }
 
 gpu_end_frame :: proc(renderer: ^Renderer, show := true) {
+	if renderer.frame_skipped {
+		renderer.frame_skipped = false
+		return
+	}
 	command_buffer := ensure_cmd(renderer)
 	flush_uploads(renderer)
 	if !renderer.main.cleared {

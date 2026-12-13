@@ -428,11 +428,11 @@ rich_text :: proc(
 		at += len(span.text)
 	}
 
-	node.text = string(text_buffer)
-	node.spans = span_copies
-	node.wrap = !options.nowrap
+	nt := node_text_mut(ui, node)
+	nt.text = string(text_buffer)
+	nt.spans = span_copies
+	if !options.nowrap do node.bits += {.Wrap}
 	node.text_align = options.align
-	node.a11y.label = node.text
 
 	ui.last_id = id
 	ui.last_node = new_node_idx

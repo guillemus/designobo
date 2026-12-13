@@ -32,7 +32,7 @@ Range_Draw :: struct {
 
 @(private)
 range_draw :: proc(ui: ^UI, node: ^Node) {
-	data := (^Range_Draw)(node.draw_data)
+	data := (^Range_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	style := &data.style
 	rect := node_rect(node)
 	thumb_size := style.thumb_size
@@ -246,8 +246,8 @@ range_slider :: proc(
 		}
 		thumb_idx := add_node(ui, thumb_id, .Box, thumb_box)
 
-		node := &ui.nodes[thumb_idx]
-		node.a11y.num = f64(values[idx])
+		thumb_a11y := node_a11y_mut(ui, &ui.nodes[thumb_idx])
+		thumb_a11y.num = f64(values[idx])
 
 		min_value := values[0]
 		max_value := range_max
@@ -256,9 +256,9 @@ range_slider :: proc(
 			max_value = values[1]
 		}
 
-		node.a11y.min = f64(min_value)
-		node.a11y.max = f64(max_value)
-		node.a11y.value = fmt.aprint(values[idx], allocator = ui.temp)
+		thumb_a11y.min = f64(min_value)
+		thumb_a11y.max = f64(max_value)
+		thumb_a11y.value = fmt.aprint(values[idx], allocator = ui.temp)
 	}
 	leave(ui)
 
@@ -272,8 +272,7 @@ range_slider :: proc(
 		low_last = values[0] >= range_max,
 		style    = style^,
 	}
-	ui.nodes[track_idx].draw = range_draw
-	ui.nodes[track_idx].draw_data = data
+	node_set_draw(ui, track_idx, range_draw, data)
 
 	ui.last_id = id
 	ui.last_node = track_idx

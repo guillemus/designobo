@@ -1,0 +1,11 @@
+idle wait platform
+click dbl sclick rclick mclick aclick bclick hover leave press move release hold drag dragesc
+wheel hwheel pan-start pan-by pan-end pinch finger zoom pointer-cancel
+type paste compose key keydown keyup repeat keyrepeat keytext
+a11y audit id-mark tree-mark remember rtl
+expect expect-not expect-state expect-not-state expect-attr expect-attr-cmp expect-num
+expect-visible expect-hidden expect-sel expect-focus-log expect-order expect-pos expect-size
+expect-offset expect-view expect-caret-row expect-bar expect-scroll expect-marked
+expect-caret expect-caret-in-view expect-caret-centred expect-below expect-at expect-near
+expect-id expect-tree expect-set expect-count expect-described expect-desc expect-placeholder
+expect-pointer expect-last-key expect-weight expect-align expect-anchor expect-drop-caret

@@ -86,11 +86,17 @@ saved_enter_fullscreen :: proc(host: ^Sdl_Host) {
 
 	flags := sdl.GetWindowFlags(host.window)
 	current_time := f64(sdl.GetTicksNS() - host.start) / NS_PER_SECOND
-	if .FULLSCREEN in flags || current_time > FULLSCREEN_RETRY_FOR {
+	gave_up := host.fullscreen_until > 0 && current_time > host.fullscreen_until
+	if .FULLSCREEN in flags || gave_up {
 		saved.fullscreen = false
 		return
 	}
 	if .HIDDEN in flags do return
+
+	// Timed from the first request: a slow machine can take longer than that just to start.
+	if host.fullscreen_until == 0 {
+		host.fullscreen_until = current_time + FULLSCREEN_RETRY_FOR
+	}
 
 	if current_time >= host.fullscreen_at {
 		_ = sdl.SetWindowFullscreen(host.window, true)

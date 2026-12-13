@@ -105,19 +105,18 @@ segments :: proc(
 		box.text = text
 
 		node_idx := enter_node(ui, segment_id, box, {.Roving_Item})
+		seg_a11y := node_a11y_mut(ui, &ui.nodes[node_idx])
 		if checked {
-			ui.nodes[node_idx].a11y.states += {.Checked}
+			seg_a11y.states += {.Checked}
 			if !multi do mark_stop(ui, segment_id)
 		}
-		ui.nodes[node_idx].a11y.label = tclone(ui, label)
+		seg_a11y.label = tclone(ui, label)
 
-		label_idx := add_node(ui, sub_id(segment_id, 1), .Text, {})
-		set_text(ui, label_idx, label)
-		ui.nodes[label_idx].wrap = false
+		label_idx := add_label_text(ui, sub_id(segment_id, 1), label)
 
 		truncated := false
 		if options.segment_width > 0 {
-			ui.nodes[label_idx].box.clip = true
+			ui.nodes[label_idx].bits += {.Clip}
 			ui.nodes[label_idx].flags += {.Clip}
 			inner := options.segment_width - style.tab_padding.left - style.tab_padding.right
 			truncated = measure_text(ui, label, text) > inner

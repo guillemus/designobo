@@ -165,14 +165,15 @@ find_field :: proc(host: ^Sdl_Host, spec: string) -> (Field_View, bool) {
 
 	text_id := sub_id(a11y_node.id, FIELD_TEXT_TAG)
 	for &node in host.ui.nodes {
-		if node.draw != field_draw || node.draw_data == nil {
+		ex := node_extra(&host.ui, &node)
+		if ex == nil || ex.draw != field_draw || ex.draw_data == nil {
 			continue
 		}
 		if node.id != a11y_node.id && node.id != text_id {
 			continue
 		}
 
-		field_draw := (^Field_Draw)(node.draw_data)
+		field_draw := (^Field_Draw)(ex.draw_data)
 		padding := field_draw.padding
 		inner := Rect {
 			node.x + padding.left,

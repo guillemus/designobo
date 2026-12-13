@@ -583,13 +583,14 @@ menu_item_open :: proc(
 
 	item_idx := enter_node(ui, id, item_box, item_flags)
 	if sub {
-		ui.nodes[item_idx].a11y.states += {.Has_Popup}
-		if open do ui.nodes[item_idx].a11y.states += {.Expanded}
+		a11y := node_a11y_mut(ui, &ui.nodes[item_idx])
+		a11y.states += {.Has_Popup}
+		if open do a11y.states += {.Expanded}
 	}
 
 	checked, has_check := options.checked.?
 	if has_check && checked {
-		ui.nodes[item_idx].a11y.states += {.Checked}
+		node_a11y_mut(ui, &ui.nodes[item_idx]).states += {.Checked}
 	}
 
 	if has_check && !style.check_trailing {
@@ -630,10 +631,10 @@ Menu_Tick_Draw :: struct {
 
 @(private)
 menu_tick_draw :: proc(ui: ^UI, node: ^Node) {
-	tick := (^Menu_Tick_Draw)(node.draw_data)
+	tick := (^Menu_Tick_Draw)(ui.node_extras[node.extra_idx].draw_data)
 	color := tick.color
 	if color.a == 0 {
-		color = node.style.color
+		color = node_style(ui, node).color
 	}
 
 	draw_svg(ui, rect_inset(node_rect(node), tick.inset), tick.svg, color)
@@ -656,8 +657,7 @@ menu_tick :: proc(ui: ^UI, parent: Id, tag: u64, style: ^Menu_Style, color: Colo
 	tick := new(Menu_Tick_Draw, ui.temp)
 	tick^ = {style.tick_svg, style.tick_inset, color}
 
-	ui.nodes[tick_idx].draw = menu_tick_draw
-	ui.nodes[tick_idx].draw_data = tick
+	node_set_draw(ui, tick_idx, menu_tick_draw, tick)
 }
 
 @(private)
@@ -667,7 +667,7 @@ menu_item_label :: proc(ui: ^UI, item: ^Menu_Item_Open) {
 	item.placed = true
 	label_idx := add_node(ui, sub_id(item.id, 2), .Text, {width = grow()})
 	set_text(ui, label_idx, item.label)
-	ui.nodes[label_idx].wrap = false
+	ui.nodes[label_idx].bits -= {.Wrap}
 }
 
 @(private)
@@ -682,8 +682,8 @@ menu_item_close :: proc(ui: ^UI, item: ^Menu_Item_Open) {
 		}
 		shortcut_idx := add_node(ui, sub_id(item.id, 3), .Text, shortcut_box)
 		set_text(ui, shortcut_idx, shortcut_glyphs(ui, options.shortcut))
-		ui.nodes[shortcut_idx].wrap = false
-		ui.nodes[item.node].a11y.shortcut = ui.nodes[shortcut_idx].text
+		ui.nodes[shortcut_idx].bits -= {.Wrap}
+		node_a11y_mut(ui, &ui.nodes[item.node]).shortcut = node_text(ui, &ui.nodes[shortcut_idx]).text
 	}
 
 	checked, has_check := options.checked.?
@@ -929,7 +929,7 @@ menu_flush_separator :: proc(ui: ^UI, menu_state: ^Menu_State) {
 	add_node(ui, id, .Box, separator_box)
 
 	separator := &ui.nodes[len(ui.nodes) - 1]
-	separator.box.padding = {}
+	separator.pad = {}
 
 	enter_node(ui, sub_id(id, 1), {height = fixed(style.separator_after)})
 	leave(ui)
@@ -1075,8 +1075,10 @@ submenu :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_
 	if enter do ui.layers[len(ui.layers) - 1].autofocus = true
 
 	menu_node := &ui.nodes[sub_menu.node]
-	menu_node.box.label = tclone(ui, shown)
-	menu_node.a11y.label = menu_node.box.label
+	cloned := tclone(ui, shown)
+	node_extra_mut(ui, menu_node).label = cloned
+	menu_node.bits += {.Has_Label}
+	node_a11y_mut(ui, menu_node).label = cloned
 
 	return true
 }
@@ -1262,9 +1264,10 @@ menu :: proc(ui: ^UI, trigger: Result, options: Menu = {}, loc := #caller_locati
 	if anchor.to != 0 {
 		trigger_idx := find_node_back(ui, anchor.to)
 		if trigger_idx >= 0 {
-			ui.nodes[trigger_idx].a11y.states += {.Has_Popup}
+			a11y := node_a11y_mut(ui, &ui.nodes[trigger_idx])
+			a11y.states += {.Has_Popup}
 			if menu_state.open {
-				ui.nodes[trigger_idx].a11y.states += {.Expanded}
+				a11y.states += {.Expanded}
 			}
 		}
 	}
@@ -1392,7 +1395,7 @@ context_menu :: proc(ui: ^UI, options: Menu = {}, loc := #caller_location) -> bo
 	if last_node_valid && ui.nodes[ui.last_node].id == target {
 		ui.nodes[ui.last_node].flags += {.Context_Target, .Hit}
 		if !options.disabled {
-			ui.nodes[ui.last_node].a11y.states += {.Has_Menu}
+			node_a11y_mut(ui, &ui.nodes[ui.last_node]).states += {.Has_Menu}
 		}
 	}
 
@@ -1752,12 +1755,11 @@ menubar_menu :: proc(ui: ^UI, label: string, options: Menu = {}, loc := #caller_
 		{.Roving_Item},
 	)
 
-	ui.nodes[trigger_idx].a11y.states += {.Has_Popup}
-	if open do ui.nodes[trigger_idx].a11y.states += {.Expanded}
+	trigger_a11y := node_a11y_mut(ui, &ui.nodes[trigger_idx])
+	trigger_a11y.states += {.Has_Popup}
+	if open do trigger_a11y.states += {.Expanded}
 
-	label_idx := add_node(ui, sub_id(id, 1), .Text, {})
-	set_text(ui, label_idx, shown)
-	ui.nodes[label_idx].wrap = false
+	add_label_text(ui, sub_id(id, 1), shown)
 	leave(ui)
 
 	if !open {

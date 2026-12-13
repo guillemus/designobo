@@ -300,10 +300,10 @@ bar :: proc(ui: ^UI, id: Id, options: Bar) -> Result {
 			border_above = true,
 		},
 	)
-	bar_node := &ui.nodes[bar_idx]
-	bar_node.a11y.value = tclone(ui, options.text)
-	bar_node.a11y.num = f64(options.fraction)
-	bar_node.a11y.max = 1
+	bar_a11y := node_a11y_mut(ui, &ui.nodes[bar_idx])
+	bar_a11y.value = tclone(ui, options.text)
+	bar_a11y.num = f64(options.fraction)
+	bar_a11y.max = 1
 
 	// Clips are square, so round caps in the end colours sit under the segments' ends.
 	if len(options.segments) > 0 {
@@ -525,10 +525,10 @@ color_editor_parts :: proc(
 			},
 			extra,
 		)
-		channel_node := &ui.nodes[channel_idx]
-		channel_node.a11y.value = percent_text(amount)
-		channel_node.a11y.num = f64(amount)
-		channel_node.a11y.max = 1
+		channel_a11y := node_a11y_mut(ui, &ui.nodes[channel_idx])
+		channel_a11y.value = percent_text(amount)
+		channel_a11y.num = f64(amount)
+		channel_a11y.max = 1
 	}
 
 	thumb_at := Vec2{state.saturation, 1 - state.brightness}
@@ -681,7 +681,7 @@ swatch_row :: proc(
 
 		swatch_node_idx := enter_node(ui, swatch_id, swatch_box, {.Roving_Item})
 		if selected {
-			ui.nodes[swatch_node_idx].a11y.states += {.Selected}
+			node_a11y_mut(ui, &ui.nodes[swatch_node_idx]).states += {.Selected}
 			mark_stop(ui, swatch_id)
 			icon_child(ui, swatch_id, 1, .Check, 14, {255, 255, 255, 255})
 		}
@@ -716,11 +716,11 @@ color_well :: proc(
 	)
 	box.padding = all(4)
 	well_idx := enter_node(ui, id, box)
-	well := &ui.nodes[well_idx]
-	well.a11y.value = color_hex(value^, ui.temp)
-	well.a11y.states += {.Has_Popup}
+	well_a11y := node_a11y_mut(ui, &ui.nodes[well_idx])
+	well_a11y.value = color_hex(value^, ui.temp)
+	well_a11y.states += {.Has_Popup}
 	if well_state.open {
-		well.a11y.states += {.Expanded}
+		well_a11y.states += {.Expanded}
 	}
 
 	add_node(

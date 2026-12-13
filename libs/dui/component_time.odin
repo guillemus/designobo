@@ -197,7 +197,7 @@ time_field :: proc(
 				{text = {color = style.placeholder}},
 				{.Hidden_A11y},
 			)
-			ui.nodes[sep_idx].text = ":"
+			node_text_mut(ui, &ui.nodes[sep_idx]).text = ":"
 		}
 
 		segment_id := segment_ids[segment]
@@ -239,14 +239,13 @@ time_field :: proc(
 		}
 
 		segment_idx := enter_node(ui, segment_id, segment_box)
-		node := &ui.nodes[segment_idx]
-		node.a11y.num = f64(part)
-		node.a11y.min = f64(part_min)
-		node.a11y.max = f64(part_max)
-		node.a11y.value = tclone(ui, shown)
+		seg_a11y := node_a11y_mut(ui, &ui.nodes[segment_idx])
+		seg_a11y.num = f64(part)
+		seg_a11y.min = f64(part_min)
+		seg_a11y.max = f64(part_max)
+		seg_a11y.value = tclone(ui, shown)
 
-		text_idx := add_node(ui, sub_id(segment_id, 1), .Text, {})
-		ui.nodes[text_idx].text = tclone(ui, shown)
+		add_label_text(ui, sub_id(segment_id, 1), shown)
 		leave(ui)
 
 		if ui.a11y_step_id == segment_id && !options.disabled {
@@ -255,7 +254,7 @@ time_field :: proc(
 		}
 	}
 
-	ui.nodes[frame_idx].a11y.value = format_time(value^, ui.system.hour_cycle, ui.temp)
+	node_a11y_mut(ui, &ui.nodes[frame_idx]).value = format_time(value^, ui.system.hour_cycle, ui.temp)
 	leave(ui)
 
 	if value^ != old_value {

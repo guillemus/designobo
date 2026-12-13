@@ -479,7 +479,7 @@ table :: proc(
 	if table_box.width == {} do table_box.width = grow()
 
 	table_idx := enter_node(ui, id, table_box)
-	place := &ui.nodes[table_idx].a11y.place
+	place := &node_a11y_mut(ui, &ui.nodes[table_idx]).place
 	place.rows = i32(len(keys)) + table_ctx.header_n
 	place.cols = i32(len(columns)) + table_ctx.lead_n
 
@@ -495,8 +495,9 @@ table :: proc(
 	if !options.no_header do table_header(ui, stored_ctx)
 
 	body_idx := scroll_begin(ui, body_id, {width = grow(), height = grow()}, true)
-	stored_ctx.scroll_x = ui.nodes[body_idx].scroll.x
-	offset := ui.nodes[body_idx].scroll.y
+	body_scroll := ui.node_extras[ui.nodes[body_idx].extra_idx].scroll if ui.nodes[body_idx].extra_idx >= 0 else {}
+	stored_ctx.scroll_x = body_scroll.x
+	offset := body_scroll.y
 	stored_ctx.first = int(offset / style.row_height) - 2
 	stored_ctx.last = int((offset + stored_ctx.view_h) / style.row_height) + 2
 
@@ -711,7 +712,7 @@ table_header :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 table_patch_control :: proc(ui: ^UI, id: Id, label: string) {
 	node_idx := find_node_back(ui, id)
 	if node_idx >= 0 {
-		ui.nodes[node_idx].a11y.label = tclone(ui, label)
+		node_a11y_mut(ui, &ui.nodes[node_idx]).label = tclone(ui, label)
 	}
 
 	for &entry in ui.focus_order {
@@ -789,21 +790,21 @@ table_header_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, cell_x: f
 	}
 
 	cell_idx := enter_node(ui, cell_id, cell_box)
-	node := &ui.nodes[cell_idx]
-	node.a11y.place.row = 1
-	node.a11y.place.col = i32(table_ctx.pos[column]) + 1 + table_ctx.lead_n
-	node.a11y.place.sort = dir
-	node.a11y.place.sortable = spec.sortable
+	cell_a11y := node_a11y_mut(ui, &ui.nodes[cell_idx])
+	cell_a11y.place.row = 1
+	cell_a11y.place.col = i32(table_ctx.pos[column]) + 1 + table_ctx.lead_n
+	cell_a11y.place.sort = dir
+	cell_a11y.place.sortable = spec.sortable
 	if len(state.sort) > 1 && priority > 0 {
-		node.a11y.value = fmt.tprint(priority)
+		cell_a11y.value = fmt.tprint(priority)
 	}
 
 	label_idx := add_node(ui, sub_id(cell_id, 1), .Text, {width = grow()})
 	set_text(ui, label_idx, spec.label)
-	ui.nodes[label_idx].wrap = false
+	ui.nodes[label_idx].bits -= {.Wrap}
 	ui.nodes[label_idx].flags += {.Hidden_A11y}
 	if memory.fit == column {
-		measured := layout_text(ui, spec.label, ui.nodes[label_idx].style, 0, ui.temp)
+		measured := layout_text(ui, spec.label, node_style(ui, &ui.nodes[label_idx]), 0, ui.temp)
 
 		extra: f32 = 0
 		if spec.sortable do extra = style.sort_size + 4 + 10
@@ -852,7 +853,7 @@ table_header_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, cell_x: f
 	if context_menu(ui, {id = menu_id}) {
 		menu := menu_state(ui, menu_id)
 		if menu != nil && menu.node >= 0 && int(menu.node) < len(ui.nodes) {
-			ui.nodes[menu.node].a11y.label = tclone(ui, spec.label)
+			node_a11y_mut(ui, &ui.nodes[menu.node]).label = tclone(ui, spec.label)
 		}
 
 		if spec.sortable {
@@ -1014,19 +1015,19 @@ table_row :: proc(ui: ^UI, row: int, options: Table_Row = {}) -> bool {
 			border_sides = {bottom = 1},
 		},
 	)
-	node := &ui.nodes[row_idx]
-	node.a11y.place.row = i32(row) + 1 + table_ctx.header_n
+	row_a11y := node_a11y_mut(ui, &ui.nodes[row_idx])
+	row_a11y.place.row = i32(row) + 1 + table_ctx.header_n
 	if options.level > 0 {
-		node.a11y.place.level = options.level
+		row_a11y.place.level = options.level
 	}
 	if selected {
-		node.a11y.states += {.Selected}
+		row_a11y.states += {.Selected}
 	}
 	if options.branch {
 		if table_ctx.expanded {
-			node.a11y.states += {.Expanded}
+			row_a11y.states += {.Expanded}
 		} else {
-			node.a11y.states += {.Collapsed}
+			row_a11y.states += {.Collapsed}
 		}
 	}
 
@@ -1109,11 +1110,11 @@ table_row :: proc(ui: ^UI, row: int, options: Table_Row = {}) -> bool {
 				border_sides = {right = 1},
 			},
 		)
-		number_node := &ui.nodes[number_idx]
-		number_node.a11y.place.row = i32(row) + 1 + table_ctx.header_n
-		number_node.a11y.place.col = 1
+		number_a11y := node_a11y_mut(ui, &ui.nodes[number_idx])
+		number_a11y.place.row = i32(row) + 1 + table_ctx.header_n
+		number_a11y.place.col = 1
 		if whole {
-			number_node.a11y.states += {.Selected}
+			number_a11y.states += {.Selected}
 		}
 
 		label_idx := add_node(ui, sub_id(number_id, 1), .Text, {})
@@ -1261,14 +1262,14 @@ table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {})
 	if cells_mode do flags = {.Roving_Item}
 
 	cell_idx := enter_node(ui, cell_id, cell_box, flags)
-	node := &ui.nodes[cell_idx]
-	node.a11y.place.row = i32(row) + 1 + table_ctx.header_n
-	node.a11y.place.col = i32(table_ctx.pos[column]) + 1 + table_ctx.lead_n
-	node.a11y.place.row_span = i32(row_span)
-	node.a11y.place.col_span = i32(col_span)
-	node.a11y.place.header = table_ctx.headers[column]
+	cell_a11y := node_a11y_mut(ui, &ui.nodes[cell_idx])
+	cell_a11y.place.row = i32(row) + 1 + table_ctx.header_n
+	cell_a11y.place.col = i32(table_ctx.pos[column]) + 1 + table_ctx.lead_n
+	cell_a11y.place.row_span = i32(row_span)
+	cell_a11y.place.col_span = i32(col_span)
+	cell_a11y.place.header = table_ctx.headers[column]
 	if in_block {
-		node.a11y.states += {.Selected}
+		cell_a11y.states += {.Selected}
 	}
 
 	if cells_mode && on_cursor {
@@ -1319,10 +1320,11 @@ table_cell :: proc(ui: ^UI, column: int, text: string, options: Table_Cell = {})
 	} else if text != "" {
 		text_idx := add_node(ui, sub_id(cell_id, 1), .Text, {width = grow()})
 		set_text(ui, text_idx, text)
-		ui.nodes[text_idx].wrap = false
-		ui.nodes[text_idx].box.clip = true
+		ui.nodes[text_idx].bits -= {.Wrap}
+		ui.nodes[text_idx].bits += {.Clip}
+		ui.nodes[text_idx].flags += {.Clip}
 		if memory.fit == column {
-			measured := layout_text(ui, text, ui.nodes[text_idx].style, 0, ui.temp)
+			measured := layout_text(ui, text, node_style(ui, &ui.nodes[text_idx]), 0, ui.temp)
 
 			indent: f32
 			if table_ctx.options.tree && first {

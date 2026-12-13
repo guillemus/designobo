@@ -94,7 +94,9 @@ image :: proc(
 	}
 
 	new_node_idx := add_node(ui, id, .Box, box, {.Intrinsic})
-	ui.nodes[new_node_idx].a11y.description = tclone(ui, options.description)
+	if options.description != "" {
+		node_a11y_mut(ui, &ui.nodes[new_node_idx]).description = tclone(ui, options.description)
+	}
 
 	ui.last_id = id
 	ui.last_node = new_node_idx
@@ -105,14 +107,17 @@ image :: proc(
 intrinsic_size :: proc(ui: ^UI, node: ^Node) -> (Vec2, bool) {
 	if .Intrinsic not_in node.flags do return {}, false
 
-	if node.box.svg != "" {
-		size, ok := svg_size(node.box.svg)
+	ex := node_extra(ui, node)
+	if ex == nil do return {}, false
+
+	if ex.svg != "" {
+		size, ok := svg_size(ex.svg)
 		if !ok do return {}, true
 
 		return size, true
 	}
 
-	info := image_info(ui, node.box.image)
+	info := image_info(ui, ex.image)
 	if info.state != .Ready || info.size.x <= 0 || info.size.y <= 0 {
 		return {}, true
 	}

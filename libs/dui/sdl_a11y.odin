@@ -16,19 +16,55 @@ ROOT :: ak.Node_Id(0xd0e1_0000_0000_0001)
 LIVE :: ak.Node_Id(0xd0e1_0000_0000_0002)
 
 @(private = "file")
+Prev_A11y :: struct {
+	key:  ak.Node_Id,
+	hash: u64,
+}
+
+@(private = "file")
 Adapter :: struct {
-	win:       ^Window,
-	ctx:       runtime.Context,
-	mac:       ^ak.Macos_Subclassing_Adapter,
-	unix:      ^ak.Unix_Adapter,
-	windows:   ^ak.Windows_Subclassing_Adapter,
+	win:            ^Window,
+	ctx:            runtime.Context,
+	mac:            ^ak.Macos_Subclassing_Adapter,
+	unix:           ^ak.Unix_Adapter,
+	windows:        ^ak.Windows_Subclassing_Adapter,
 	// Actions the Linux and Windows adapters asked for from another thread, applied on the main one.
-	pending:   [dynamic]^ak.Action_Request,
-	lock:      sync.Mutex,
-	ids:       map[ak.Node_Id]Id,
-	live:      string,
-	live_off:  bool,
-	assertive: bool,
+	pending:        [dynamic]^ak.Action_Request,
+	lock:           sync.Mutex,
+	ids:            map[ak.Node_Id]Id,
+	pushed:         bool,
+	prev_nodes:     [dynamic]Prev_A11y,
+	prev_hashes:    map[ak.Node_Id]u64,
+	prev_live_hash: u64,
+	prev_root_hash: u64,
+	live:           string,
+	live_off:       bool,
+	assertive:      bool,
+}
+
+@(private = "file")
+format_author_id :: #force_inline proc(buf: ^[24]u8, id: Id) -> string {
+	buf[0] = 'd'
+	buf[1] = 'u'
+	buf[2] = 'i'
+	buf[3] = '-'
+	v := u64(id)
+	if v == 0 {
+		buf[4] = '0'
+		return string(buf[:5])
+	}
+	tmp: [16]u8
+	n := 0
+	for v > 0 {
+		d := u8(v & 0xf)
+		tmp[n] = d < 10 ? ('0' + d) : ('a' + d - 10)
+		v >>= 4
+		n += 1
+	}
+	for i in 0 ..< n {
+		buf[4 + i] = tmp[n - 1 - i]
+	}
+	return string(buf[:4 + n])
 }
 
 @(private = "file")
@@ -343,7 +379,7 @@ build_node :: proc(
 	update: ^ak.Tree_Update,
 	nodes: []A11y_Node,
 	keys: []ak.Node_Id,
-	children: [][dynamic]ak.Node_Id,
+	node_children: []ak.Node_Id,
 	node_idx: int,
 ) {
 	source := &nodes[node_idx]
@@ -361,15 +397,16 @@ build_node :: proc(
 	}
 	node := ak.node_new(ak_kind)
 	if role == .Static_Text {
-		ak.set_value(node, source.label)
+		if len(source.label) > 0 do ak.set_value(node, source.label)
 	} else {
-		ak.set_label(node, source.label)
+		if len(source.label) > 0 do ak.set_label(node, source.label)
 	}
-	ak.set_role_description(node, source.role_name)
-	ak.set_placeholder(node, source.placeholder)
-	ak.set_keyboard_shortcut(node, source.shortcut)
-	ak.set_description(node, source.description)
-	ak.set_author_id(node, fmt.tprintf("dui-%x", u64(source.id)))
+	if len(source.role_name) > 0 do ak.set_role_description(node, source.role_name)
+	if len(source.placeholder) > 0 do ak.set_placeholder(node, source.placeholder)
+	if len(source.shortcut) > 0 do ak.set_keyboard_shortcut(node, source.shortcut)
+	if len(source.description) > 0 do ak.set_description(node, source.description)
+	author_buf: [24]u8
+	ak.set_author_id(node, format_author_id(&author_buf, source.id))
 
 	if source.rect.w > 0 && source.rect.h > 0 {
 		ak.node_set_bounds(node, ak_rect(source.rect))
@@ -382,7 +419,6 @@ build_node :: proc(
 	if .Invalid in states do ak.node_set_invalid(node, .True)
 	if .Focusable in states do ak.node_add_action(node, .Focus)
 
-	ak.set_description(node, source.description)
 	if source.size > 0 {
 		ak.node_set_position_in_set(node, uint(source.pos))
 		ak.node_set_size_of_set(node, uint(source.size))
@@ -539,6 +575,7 @@ build_node :: proc(
 		}
 	}
 
+	extra_children: [dynamic]ak.Node_Id
 	if is_text(role) {
 		ak.set_value(node, source.value)
 		if !disabled {
@@ -546,12 +583,14 @@ build_node :: proc(
 		}
 
 		runs := text_runs(key, source^)
-		for run in runs {
-			append(&children[node_idx], run.id)
-			ak.tree_update_push_node(update, run.id, build_run(run))
-		}
-
 		if len(runs) > 0 {
+			extra_children = make([dynamic]ak.Node_Id, 0, len(node_children) + len(runs), context.temp_allocator)
+			append(&extra_children, ..node_children)
+			for run in runs {
+				append(&extra_children, run.id)
+				ak.tree_update_push_node(update, run.id, build_run(run))
+			}
+
 			selection_anchor := text_pos(runs, int(source.sel_start))
 			selection_focus := text_pos(runs, int(source.sel_end))
 			ak.node_set_text_selection(node, {selection_anchor, selection_focus})
@@ -565,9 +604,9 @@ build_node :: proc(
 		)
 	}
 
-	node_children := children[node_idx]
-	if len(node_children) > 0 {
-		ak.node_set_children(node, len(node_children), raw_data(node_children))
+	final_children := extra_children[:] if len(extra_children) > 0 else node_children
+	if len(final_children) > 0 {
+		ak.node_set_children(node, len(final_children), raw_data(final_children))
 	}
 	ak.tree_update_push_node(update, key, node)
 }
@@ -591,96 +630,267 @@ set_place :: proc(node: ^ak.Node, place: A11y_Place) {
 }
 
 @(private = "file")
-build_tree :: proc(adapter: ^Adapter) -> ^ak.Tree_Update {
+build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 	nodes: []A11y_Node
+	hashes: []u64
 	if adapter.win.out != nil {
 		nodes = adapter.win.out.a11y
+		if adapter.win.ui != nil && len(adapter.win.ui.a11y_hashes) == len(nodes) {
+			hashes = adapter.win.ui.a11y_hashes[:]
+		}
 	}
 
-	keys := make([]ak.Node_Id, len(nodes), context.temp_allocator)
-	children := make([][dynamic]ak.Node_Id, len(nodes), context.temp_allocator)
+	n := len(nodes)
+	keys := make([]ak.Node_Id, n, context.temp_allocator)
+	skip := make([]bool, n, context.temp_allocator)
+	child_count := make([]i32, n, context.temp_allocator)
+	child_hash := make([]u64, n, context.temp_allocator)
 	roots := make([dynamic]ak.Node_Id, 0, 8, context.temp_allocator)
-	seen := make(map[ak.Node_Id]bool, len(nodes), context.temp_allocator)
-	clear(&adapter.ids)
 
-	skip := make([]bool, len(nodes), context.temp_allocator)
+	scale := sdl.GetWindowDisplayScale(adapter.win.window)
+	scale_hash := u64(transmute(u32)scale)
+
+	// Fast path: when node count & keys match previous frame in order, avoid all hash map work!
+	same_order := !full && adapter.pushed && n == len(adapter.prev_nodes)
 	focus := ROOT
-	for &node, node_idx in nodes {
-		if a11y_left_out(nodes, node_idx) {
-			skip[node_idx] = true
-			continue
-		}
-		key := ak.Node_Id(node.id)
-		key_taken := key == 0 || key == ROOT || key == LIVE || key in seen
-		if node_idx == 0 && node.role == .Window {
-			key = ROOT
-		} else if key_taken {
-			parent_key: u64 = 1
-			if node.parent >= 0 {
-				parent_key = u64(keys[node.parent])
+	if same_order {
+		prev := adapter.prev_nodes[:]
+		for &node, node_idx in nodes {
+			s := node.role == .Tooltip || (node.parent >= 0 && skip[node.parent])
+			skip[node_idx] = s
+			if s {
+				if prev[node_idx].key != 0 {
+					same_order = false
+					break
+				}
+				continue
 			}
-			role_key := a11y_mix(parent_key, u64(node.role))
-			key = ak.Node_Id(a11y_mix(role_key, u64(node_idx)))
-		}
 
-		keys[node_idx] = key
-		seen[key] = true
-		adapter.ids[key] = node.id
-		children[node_idx] = make([dynamic]ak.Node_Id, 0, 0, context.temp_allocator)
-
-		if node.parent >= 0 {
-			append(&children[node.parent], key)
-		} else {
-			append(&roots, key)
-		}
-
-		if .Focused in node.states {
-			focus = key
+			key := ak.Node_Id(node.id)
+			if node_idx == 0 && node.role == .Window {
+				key = ROOT
+			}
+			if prev[node_idx].key != key {
+				same_order = false
+				break
+			}
+			keys[node_idx] = key
+			if node.parent >= 0 {
+				p := node.parent
+				child_count[p] += 1
+				child_hash[p] = mix(child_hash[p], u64(key))
+			} else {
+				append(&roots, key)
+			}
+			if .Focused in node.states {
+				focus = key
+			}
 		}
 	}
-	window_root := len(nodes) > 0 && nodes[0].role == .Window
+
+	if !same_order {
+		clear(&roots)
+		for i in 0 ..< n {
+			child_count[i] = 0
+			child_hash[i] = 0
+		}
+		seen := make(map[ak.Node_Id]bool, n, context.temp_allocator)
+		clear(&adapter.ids)
+		focus = ROOT
+		for &node, node_idx in nodes {
+			s := node.role == .Tooltip || (node.parent >= 0 && skip[node.parent])
+			skip[node_idx] = s
+			if s do continue
+
+			key := ak.Node_Id(node.id)
+			key_taken := key == 0 || key == ROOT || key == LIVE || key in seen
+			if node_idx == 0 && node.role == .Window {
+				key = ROOT
+			} else if key_taken {
+				parent_key: u64 = 1
+				if node.parent >= 0 {
+					parent_key = u64(keys[node.parent])
+				}
+				role_key := a11y_mix(parent_key, u64(node.role))
+				key = ak.Node_Id(a11y_mix(role_key, u64(node_idx)))
+			}
+
+			keys[node_idx] = key
+			seen[key] = true
+			adapter.ids[key] = node.id
+			if node.parent >= 0 {
+				p := node.parent
+				child_count[p] += 1
+				child_hash[p] = mix(child_hash[p], u64(key))
+			} else {
+				append(&roots, key)
+			}
+			if .Focused in node.states {
+				focus = key
+			}
+		}
+	}
+
+	window_root := n > 0 && nodes[0].role == .Window
 	if window_root {
-		append(&children[0], LIVE)
+		child_count[0] += 1
+		child_hash[0] = mix(child_hash[0], u64(LIVE))
 	} else {
 		append(&roots, LIVE)
 	}
 
-	update := ak.tree_update_with_capacity_and_focus(uint(len(nodes) + 2), focus)
+	// Determine which nodes actually changed since the last pushed AccessKit tree.
+	dirty := make([dynamic]int, 0, n if full else 16, context.temp_allocator)
+	need_children := false
+	combined := make([]u64, n, context.temp_allocator)
+	for &node, node_idx in nodes {
+		if skip[node_idx] do continue
+		key := keys[node_idx]
+		nh := hashes[node_idx] if len(hashes) == n else a11y_node_hash(&node)
+		ch := mix(nh, child_hash[node_idx] ~ u64(child_count[node_idx]))
+		if key == ROOT {
+			ch = mix(ch, scale_hash)
+		}
+		if !same_order && (node.labelled_by != 0 || len(node.described_by) > 0 || node.controls != 0 || node.error != 0 || node.active != 0) {
+			ch = mix(ch, 0x7e1a710a ~ u64(n))
+		}
+		combined[node_idx] = ch
 
-	info := ak.tree_info_new(ROOT)
-	toolkit_name := "dui"
-	ak.tree_info_set_toolkit_name_with_length(info, raw_data(toolkit_name), len(toolkit_name))
-	ak.tree_update_set_tree_info(update, info)
+		if full {
+			append(&dirty, node_idx)
+			if child_count[node_idx] > 0 do need_children = true
+		} else if same_order {
+			if adapter.prev_nodes[node_idx].hash != ch {
+				append(&dirty, node_idx)
+				if child_count[node_idx] > 0 do need_children = true
+				adapter.prev_nodes[node_idx].hash = ch
+				adapter.prev_hashes[key] = ch
+			}
+		} else {
+			prev_h, existed := adapter.prev_hashes[key]
+			if !existed || prev_h != ch {
+				append(&dirty, node_idx)
+				if child_count[node_idx] > 0 do need_children = true
+			}
+		}
+	}
 
-	if !window_root {
-		root := ak.node_new(.Window)
-		ak.node_set_transform(
-			root,
-			ak.affine_scale(f64(sdl.GetWindowDisplayScale(adapter.win.window))),
-		)
-		ak.node_set_children(root, len(roots), raw_data(roots))
-		ak.tree_update_push_node(update, ROOT, root)
+	if full || !same_order {
+		non_zero_resize(&adapter.prev_nodes, n)
+		clear(&adapter.prev_hashes)
+		for i in 0 ..< n {
+			if skip[i] {
+				adapter.prev_nodes[i] = {}
+			} else {
+				adapter.prev_nodes[i] = {keys[i], combined[i]}
+				adapter.prev_hashes[keys[i]] = combined[i]
+			}
+		}
 	}
 
 	live_text := adapter.live
 	if adapter.live_off {
 		live_text = ""
 	}
-	live := ak.node_new(.Label)
 	politeness: ak.Live = .Polite
 	if adapter.assertive {
 		politeness = .Assertive
 	}
-	ak.node_set_live(live, politeness)
-	ak.set_value(live, live_text)
-	ak.tree_update_push_node(update, LIVE, live)
+	live_hash := mix(hash_string(live_text), u64(politeness) + 1)
+	live_dirty := full || !adapter.pushed || live_hash != adapter.prev_live_hash
+	adapter.prev_live_hash = live_hash
 
-	for _, node_idx in nodes {
-		if !skip[node_idx] {
-			build_node(adapter, update, nodes, keys, children, node_idx)
+	root_dirty := false
+	if !window_root {
+		rh := scale_hash
+		for r in roots do rh = mix(rh, u64(r))
+		root_dirty = full || !adapter.pushed || rh != adapter.prev_root_hash
+		adapter.prev_root_hash = rh
+	}
+
+	cap_hint := len(dirty) + (1 if live_dirty else 0) + (1 if root_dirty else 0)
+	update := ak.tree_update_with_capacity_and_focus(uint(cap_hint), focus)
+	if full || !adapter.pushed {
+		info := ak.tree_info_new(ROOT)
+		toolkit_name := "dui"
+		ak.tree_info_set_toolkit_name_with_length(info, raw_data(toolkit_name), len(toolkit_name))
+		ak.tree_update_set_tree_info(update, info)
+	}
+	adapter.pushed = true
+
+	if root_dirty {
+		root := ak.node_new(.Window)
+		ak.node_set_transform(root, ak.affine_scale(f64(scale)))
+		ak.node_set_children(root, len(roots), raw_data(roots))
+		ak.tree_update_push_node(update, ROOT, root)
+	}
+
+	if live_dirty {
+		live := ak.node_new(.Label)
+		ak.node_set_live(live, politeness)
+		ak.set_value(live, live_text)
+		ak.tree_update_push_node(update, LIVE, live)
+	}
+
+	if len(dirty) == 0 {
+		return update
+	}
+
+	// Build flat CSR children list ONLY when at least one dirty node actually has children.
+	child_off: []i32
+	child_pool: []ak.Node_Id
+	if need_children {
+		child_off = make([]i32, n, context.temp_allocator)
+		cursor: i32
+		for idx in dirty {
+			c := child_count[idx]
+			if c > 0 {
+				child_off[idx] = cursor + 1 // +1 so 0 means "not collected"
+				cursor += c
+			}
+		}
+		if cursor > 0 {
+			child_pool = make([]ak.Node_Id, cursor, context.temp_allocator)
+			write_pos := make([]i32, n, context.temp_allocator)
+			for i in 0 ..< n {
+				if skip[i] do continue
+				p := nodes[i].parent
+				if p >= 0 && child_off[p] > 0 {
+					base := child_off[p] - 1
+					child_pool[base + write_pos[p]] = keys[i]
+					write_pos[p] += 1
+				}
+			}
+			if window_root && child_off[0] > 0 {
+				base := child_off[0] - 1
+				child_pool[base + write_pos[0]] = LIVE
+			}
 		}
 	}
+
+	for node_idx in dirty {
+		nc: []ak.Node_Id
+		if need_children && child_off[node_idx] > 0 {
+			base := child_off[node_idx] - 1
+			nc = child_pool[base:base + child_count[node_idx]]
+		}
+		build_node(adapter, update, nodes, keys, nc, node_idx)
+	}
 	return update
+}
+
+@(private = "file")
+initial_tree_factory :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
+	adapter := (^Adapter)(data)
+	context = adapter.ctx
+	when DUI_TEST do a11y_described += 1
+	when ODIN_OS == .Darwin {
+		if !a11y_extend() {
+			adapter.win.a11y_dirty = true
+			window_wake(adapter.win)
+		}
+	}
+	return build_tree(adapter, true)
 }
 
 @(private = "file")
@@ -694,7 +904,7 @@ tree_factory :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 			window_wake(adapter.win)
 		}
 	}
-	return build_tree(adapter)
+	return build_tree(adapter, !adapter.pushed)
 }
 
 @(private = "file")
@@ -718,6 +928,7 @@ on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 on_activate :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 	adapter := (^Adapter)(data)
 	context = adapter.ctx
+	adapter.pushed = false
 	adapter.win.a11y_dirty = true
 	window_wake(adapter.win)
 	return nil
@@ -838,7 +1049,7 @@ a11y_attach :: proc(win: ^Window) {
 		forwarding = true
 		adapter.mac = ak.macos_subclassing_adapter_for_window(
 			window,
-			tree_factory,
+			initial_tree_factory,
 			adapter,
 			on_action,
 			adapter,
@@ -889,6 +1100,8 @@ a11y_detach :: proc(win: ^Window) {
 		delete(adapter.pending)
 	}
 	delete(adapter.ids)
+	delete(adapter.prev_nodes)
+	delete(adapter.prev_hashes)
 	delete(adapter.live)
 	free(adapter)
 	win.a11y = nil

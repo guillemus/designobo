@@ -93,7 +93,7 @@ list_open :: proc(
 
 	list_idx := scroll_begin(ui, id, list_box, false)
 	if multi != nil {
-		ui.nodes[list_idx].a11y.states += {.Multiselectable}
+		node_a11y_mut(ui, &ui.nodes[list_idx]).states += {.Multiselectable}
 	}
 
 	if state.count > 0 {
@@ -259,7 +259,7 @@ list_close :: proc(ui: ^UI) {
 	state.drags = list.drags
 
 	for row_idx in list.rows {
-		ui.nodes[row_idx].a11y.place.set_size = i32(len(list.ids))
+		node_a11y_mut(ui, &ui.nodes[row_idx]).place.set_size = i32(len(list.ids))
 	}
 
 	pop(&ui.lists)
@@ -508,15 +508,17 @@ option_enter :: proc(
 	)
 
 	if selected {
-		ui.nodes[row_idx].a11y.states += {.Selected}
+		node_a11y_mut(ui, &ui.nodes[row_idx]).states += {.Selected}
 	}
 	if list.virtual {
-		ui.nodes[row_idx].a11y.place.pos = i32(option_idx + 1)
+		node_a11y_mut(ui, &ui.nodes[row_idx]).place.pos = i32(option_idx + 1)
 		append(&list.rows, row_idx)
 	}
 	if stop do mark_stop(ui, id)
 
-	ui.nodes[row_idx].a11y.current = options.current
+	if options.current != .None {
+		node_a11y_mut(ui, &ui.nodes[row_idx]).current = options.current
+	}
 
 	if state != nil {
 		reveal, ok := state.reveal_key.?
@@ -600,13 +602,13 @@ option :: proc(ui: ^UI, label: string, options: Option = {}, loc := #caller_loca
 	} else {
 		label_idx := add_node(ui, sub_id(result.id, 2), .Text, {width = grow()})
 		set_text(ui, label_idx, label)
-		ui.nodes[label_idx].wrap = false
+		ui.nodes[label_idx].bits -= {.Wrap}
 	}
 
 	if len(options.hint) > 0 {
 		hint_idx := add_node(ui, sub_id(result.id, 3), .Text, {text = style.hint})
 		set_text(ui, hint_idx, options.hint)
-		ui.nodes[hint_idx].wrap = false
+		ui.nodes[hint_idx].bits -= {.Wrap}
 	}
 
 	option_leave(ui, result)
@@ -788,13 +790,13 @@ select :: proc(
 	}
 
 	trigger_idx := enter_node(ui, id, trigger_box)
-	trigger := &ui.nodes[trigger_idx]
-	trigger.a11y.states += {.Has_Popup}
+	trigger_a11y := node_a11y_mut(ui, &ui.nodes[trigger_idx])
+	trigger_a11y.states += {.Has_Popup}
 	if select_state.open {
-		trigger.a11y.states += {.Expanded}
+		trigger_a11y.states += {.Expanded}
 	}
 	if select_options.read_only {
-		trigger.a11y.states += {.Read_Only}
+		trigger_a11y.states += {.Read_Only}
 	}
 
 	current_label := select_options.placeholder
@@ -802,7 +804,7 @@ select :: proc(
 	if has_value {
 		current_label = options[value^]
 	}
-	trigger.a11y.value = tclone(ui, current_label)
+	trigger_a11y.value = tclone(ui, current_label)
 
 	label_color := style.placeholder
 	if has_value {
@@ -810,7 +812,7 @@ select :: proc(
 	}
 	label_idx := add_node(ui, sub_id(id, 1), .Text, {width = grow(), text = {color = label_color}})
 	set_text(ui, label_idx, current_label)
-	ui.nodes[label_idx].wrap = false
+	ui.nodes[label_idx].bits -= {.Wrap}
 	ui.nodes[label_idx].flags += {.Hidden_A11y}
 
 	icon_child(ui, id, 2, .Chevron_Down, style.chevron_size, style.chevron)
@@ -1173,11 +1175,12 @@ combobox :: proc(
 	combobox_state.field_id = field_result.id
 
 	field_idx := find_node_back(ui, field_result.id)
-	ui.nodes[field_idx].a11y.role = .Combobox
-	ui.nodes[field_idx].a11y.states += {.Has_Popup}
-	ui.nodes[field_idx].a11y.autocomplete = .List
+	field_a11y := node_a11y_mut(ui, &ui.nodes[field_idx])
+	field_a11y.role = .Combobox
+	field_a11y.states += {.Has_Popup}
+	field_a11y.autocomplete = .List
 	if combobox_state.open {
-		ui.nodes[field_idx].a11y.controls = layer_id
+		field_a11y.controls = layer_id
 	}
 
 	if toggled {
@@ -1237,7 +1240,7 @@ combobox :: proc(
 	combobox_state.focused = field_result.focused
 
 	if combobox_state.open {
-		ui.nodes[field_idx].a11y.states += {.Expanded}
+		node_a11y_mut(ui, &ui.nodes[field_idx]).states += {.Expanded}
 
 		popover := surface_layer_box(style.popup, fit(), .Listbox, options.label)
 
@@ -1316,8 +1319,8 @@ combobox :: proc(
 			)
 
 			if active {
-				ui.nodes[option_idx].a11y.states += {.Selected}
-				ui.nodes[field_idx].a11y.active = option_id
+				node_a11y_mut(ui, &ui.nodes[option_idx]).states += {.Selected}
+				node_a11y_mut(ui, &ui.nodes[field_idx]).active = option_id
 				if focused && ui.keyboard_mode {
 					ui.reveal = option_id
 				}
@@ -1325,7 +1328,7 @@ combobox :: proc(
 
 			label_idx := add_node(ui, sub_id(option_id, 2), .Text, {width = grow()})
 			set_text(ui, label_idx, items[item_idx])
-			ui.nodes[label_idx].wrap = false
+			ui.nodes[label_idx].bits -= {.Wrap}
 
 			if selected {
 				icon_child(ui, option_id, 3, .Check, style.option.check_size)
@@ -1384,7 +1387,7 @@ TAB_CLOSE_SIZE :: 24
 
 @(private)
 tab_close_draw :: proc(ui: ^UI, node: ^Node) {
-	draw_icon(ui, .Close, rect_inset(node_rect(node), 7), (^Color)(node.draw_data)^)
+	draw_icon(ui, .Close, rect_inset(node_rect(node), 7), (^Color)(ui.node_extras[node.extra_idx].draw_data)^)
 }
 
 @(private)
@@ -1667,17 +1670,16 @@ tabs :: proc(
 
 		tab_node_idx := enter_node(ui, tab_id, tab_box, {.Roving_Item})
 		if is_selected {
-			ui.nodes[tab_node_idx].a11y.states += {.Selected}
-			ui.nodes[tab_node_idx].a11y.controls = sub_id(id, 2)
+			tab_a11y := node_a11y_mut(ui, &ui.nodes[tab_node_idx])
+			tab_a11y.states += {.Selected}
+			tab_a11y.controls = sub_id(id, 2)
 			mark_stop(ui, tab_id)
 		}
 
-		label_idx := add_node(ui, sub_id(tab_id, 1), .Text, {})
-		set_text(ui, label_idx, tab_label)
-		ui.nodes[label_idx].wrap = false
+		label_idx := add_label_text(ui, sub_id(tab_id, 1), tab_label)
 
 		if options.closed != nil && enabled {
-			ui.nodes[tab_node_idx].a11y.label = ui.nodes[label_idx].text
+			node_a11y_mut(ui, &ui.nodes[tab_node_idx]).label = node_text(ui, &ui.nodes[label_idx]).text
 			close_id := sub_id(tab_id, 2)
 			if interact(ui, close_id).clicked {
 				close = tab_idx
@@ -1711,8 +1713,7 @@ tabs :: proc(
 				opacity = close_opacity,
 			}
 			close_idx := add_node(ui, close_id, .Box, close_box)
-			ui.nodes[close_idx].draw = tab_close_draw
-			ui.nodes[close_idx].draw_data = new_clone(tab_text.color, ui.temp)
+			node_set_draw(ui, close_idx, tab_close_draw, new_clone(tab_text.color, ui.temp))
 		}
 
 		leave(ui)

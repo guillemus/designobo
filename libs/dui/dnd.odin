@@ -103,11 +103,14 @@ paint_drag_preview :: proc(ui: ^UI) {
 
 		command.rect.x += offset.x
 		command.rect.y += offset.y
-		command.a += offset
-		command.b += offset
 		command.color.a = u8(f32(command.color.a) * fade)
-		command.border.a = u8(f32(command.border.a) * fade)
-		if command.kind == .Image {
+		#partial switch command.kind {
+		case .Rect:
+			command.border.a = u8(f32(command.border.a) * fade)
+		case .Line:
+			command.a += offset
+			command.b += offset
+		case .Image:
 			command.opacity *= fade
 		}
 		append(&ui.commands, command)
@@ -218,8 +221,8 @@ drag_source :: proc(ui: ^UI, payload: $T, threshold: f32 = 4) -> bool {
 			node.flags += {.Drag_Only}
 		}
 		node.flags += {.Clickable, .Hit}
-		if node.box.cursor == .Default {
-			node.box.cursor = .Grab
+		if node.cursor == .Default {
+			node.cursor = .Grab
 		}
 	}
 
@@ -294,7 +297,7 @@ drag_handle_inside :: proc(ui: ^UI, id: Id) -> bool {
 		node := &ui.nodes[node_idx]
 		if node.id != ui.active do continue
 
-		#partial switch node.a11y.role {
+		#partial switch node_role(ui, node) {
 		case .Button, .Checkbox, .Switch, .Radio, .Link, .None:
 			return true
 		}
@@ -517,7 +520,7 @@ reorder_end :: proc(
 	}
 	preview := drag_preview_rect(ui)
 
-	laid_out_2d := list.box.wrap || .Grid in list.flags
+	laid_out_2d := .Wrap in list.bits || .Grid in list.flags
 
 	insert := 0
 	if state.options.cancel_outside && !rect_contains(list_rect.rect, pointer_pos(ui)) {
@@ -526,7 +529,7 @@ reorder_end :: proc(
 		insert = reorder_insert_2d(ui, state, dragged, payload.index, list_rect.rect)
 	} else {
 		axis := 1
-		if list.box.dir == .Row do axis = 0
+		if list.dir == .Row do axis = 0
 
 		drag.lock[1 - axis] = !state.options.free
 		pointer := pointer_pos(ui)[axis]
@@ -773,7 +776,7 @@ reorder_keys :: proc(ui: ^UI, state: ^Reorder_State, result: ^Reorder) {
 	list := &ui.nodes[state.node]
 	back := Key.Up
 	forward := Key.Down
-	if list.box.dir == .Row && !list.box.wrap {
+	if list.dir == .Row && .Wrap not_in list.bits {
 		back = key_mirrored(ui, .Left)
 		forward = key_mirrored(ui, .Right)
 	}
@@ -1006,7 +1009,7 @@ reorder_item :: proc(ui: ^UI, index: int, box: Box = {}, loc := #caller_location
 	}
 	node_idx := enter_node(ui, id, item_box)
 	if selected {
-		ui.nodes[node_idx].a11y.states += {.Selected}
+		node_a11y_mut(ui, &ui.nodes[node_idx]).states += {.Selected}
 	}
 	append(&ui.reorder.items, Reorder_Item{node = node_idx, id = id, index = index, key = key})
 	return true

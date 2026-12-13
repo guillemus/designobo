@@ -178,10 +178,10 @@ accordion_item :: proc(
 
 	chevron := Icon.Chevron_Right
 	if is_open {
-		ui.nodes[header_idx].a11y.states += {.Expanded}
+		node_a11y_mut(ui, &ui.nodes[header_idx]).states += {.Expanded}
 		chevron = .Chevron_Down
 	} else {
-		ui.nodes[header_idx].a11y.states += {.Collapsed}
+		node_a11y_mut(ui, &ui.nodes[header_idx]).states += {.Collapsed}
 	}
 	icon_child(ui, header_id, 2, chevron, style.chevron_size, style.chevron)
 

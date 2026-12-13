@@ -305,24 +305,47 @@ interactive_role :: proc(role: Role) -> bool {
 }
 
 @(private)
-interactive_node :: proc(node: ^Node) -> bool {
-	return interactive_role(node.a11y.role) || node.flags & {.Focusable, .Clickable} != {}
+interactive_node :: #force_inline proc(ui: ^UI, node: ^Node) -> bool {
+	return interactive_role(node_role(ui, node)) || node.flags & {.Focusable, .Clickable} != {}
 }
 
 @(private)
 collect_text :: proc(ui: ^UI, node_idx: i32, builder: ^strings.Builder) {
 	node := &ui.nodes[node_idx]
-	if node.kind == .Text {
+	if node.kind == .Text && node.text_idx >= 0 {
 		if strings.builder_len(builder^) > 0 do strings.write_byte(builder, ' ')
-		strings.write_string(builder, node.text)
+		strings.write_string(builder, ui.node_texts[node.text_idx].text)
 	}
 
 	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
 		child := &ui.nodes[child_idx]
-		if child.flags & {.Layer, .Hidden_A11y} != {} || interactive_node(child) do continue
+		if child.flags & {.Layer, .Hidden_A11y} != {} || interactive_node(ui, child) do continue
 
 		collect_text(ui, child_idx, builder)
 	}
+}
+
+// Fast path: if a container (like a button) has a single direct non-interactive text child and no
+// other visible children, return its text slice directly without allocating a strings.Builder.
+@(private)
+collect_label_fast :: proc(ui: ^UI, node_idx: i32) -> string {
+	node := &ui.nodes[node_idx]
+	if node.kind == .Text && node.first < 0 && node.text_idx >= 0 {
+		return ui.node_texts[node.text_idx].text
+	}
+	if node.kind != .Text && node.first >= 0 && node.first == node.last {
+		child := &ui.nodes[node.first]
+		if child.kind == .Text &&
+		   child.first < 0 &&
+		   child.text_idx >= 0 &&
+		   child.flags & {.Layer, .Hidden_A11y} == {} &&
+		   !interactive_node(ui, child) {
+			return ui.node_texts[child.text_idx].text
+		}
+	}
+	builder := strings.builder_make(ui.temp)
+	collect_text(ui, node_idx, &builder)
+	return strings.to_string(builder)
 }
 
 // The text of the nodes that describe another, hidden ones included; missing ones are skipped.
@@ -330,7 +353,7 @@ collect_text :: proc(ui: ^UI, node_idx: i32, builder: ^strings.Builder) {
 described_text :: proc(ui: ^UI, ids: []Id) -> string {
 	builder := strings.builder_make(ui.temp)
 	for id in ids {
-		for node, node_idx in ui.nodes {
+		for &node, node_idx in ui.nodes {
 			if node.id != id do continue
 
 			collect_text(ui, i32(node_idx), &builder)
@@ -346,8 +369,21 @@ SET_ROLES :: bit_set[Role]{.Option, .Tab, .Radio, .Menu_Item, .Menu_Item_Radio}
 
 @(private)
 set_places :: proc(ui: ^UI) {
+	has_set := false
+	for &node in ui.a11y {
+		if node.place.pos > 0 {
+			node.pos = node.place.pos
+			node.size = node.place.set_size
+			continue
+		}
+		if node.role in SET_ROLES {
+			has_set = true
+		}
+	}
+	if !has_set do return
+
 	counts := make(map[u64]i32, 64, ui.temp)
-	for node in ui.a11y {
+	for &node in ui.a11y {
 		if node.role not_in SET_ROLES do continue
 
 		set_key := u64(u32(node.parent)) | u64(node.role) << 32
@@ -356,12 +392,7 @@ set_places :: proc(ui: ^UI) {
 
 	seen := make(map[u64]i32, 64, ui.temp)
 	for &node in ui.a11y {
-		if node.place.pos > 0 {
-			node.pos = node.place.pos
-			node.size = node.place.set_size
-			continue
-		}
-		if node.role not_in SET_ROLES do continue
+		if node.place.pos > 0 || node.role not_in SET_ROLES do continue
 
 		key := u64(u32(node.parent)) | u64(node.role) << 32
 		seen[key] += 1
@@ -371,8 +402,17 @@ set_places :: proc(ui: ^UI) {
 }
 
 @(private)
+A11y_Walk_Flags :: struct {
+	has_live:       bool,
+	has_set:        bool,
+	has_transforms: bool,
+	has_menus:      bool,
+}
+
+@(private)
 a11y_walk :: proc(
 	ui: ^UI,
+	wf: ^A11y_Walk_Flags,
 	node_idx: i32,
 	parent: i32,
 	folded: bool,
@@ -381,62 +421,106 @@ a11y_walk :: proc(
 ) {
 	node := &ui.nodes[node_idx]
 	if .Hidden_A11y in node.flags do return
-	if !hosted && node_idx in ui.a11y_menus do return
+	if wf.has_menus && !hosted && node_idx in ui.a11y_menus do return
+	if !folded && .Memo_Hit in node.bits {
+		memo_replay_a11y(ui, node_idx, parent)
+		return
+	}
+	is_memo_rec := !folded && .Memo_Record in node.bits
+	memo_a11y_start := len(ui.a11y) if is_memo_rec else 0
+	defer if is_memo_rec do memo_record_a11y(ui, node_idx, memo_a11y_start)
 
 	child_parent := parent
 	fold_children := folded
-	if folded && (interactive_node(node) || .Layer in node.flags) {
+	if folded && (interactive_node(ui, node) || .Layer in node.flags) {
 		fold_children = false
 	}
 
 	disabled := inherit_disabled || .Disabled in node.flags
+	info_ptr := node_a11y(ui, node)
+	role := info_ptr.role if info_ptr != nil else node.role
+	box_label := node_box_label(ui, node)
+	nt := node_text(ui, node)
 
-	role := node.a11y.role
 	if !fold_children && role == .None {
-		if node.kind == .Text && len(node.text) > 0 {
+		if node.kind == .Text && nt != nil && len(nt.text) > 0 {
 			role = .Static_Text
 		} else if node.kind == .Box && .Text_Input not_in node.flags {
 			if .Region not_in node.flags &&
 			   node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable} {
 				role = .Button
-			} else if len(node.box.label) > 0 ||
-			   .Busy in node.a11y.states ||
-			   node.a11y.current != .None {
+			} else if len(box_label) > 0 ||
+			   (info_ptr != nil && (.Busy in info_ptr.states || info_ptr.current != .None)) {
 				role = .Group
 			}
 		}
 	}
 
 	// A region or form is a landmark only when it has a name.
-	is_landmark := role == .Region || role == .Form
-	unnamed := len(node.a11y.label) == 0 && len(node.box.label) == 0 && node.a11y.labelled_by == 0
-	if is_landmark && unnamed do role = .Group
+	if role == .Region || role == .Form {
+		info_label := info_ptr.label if info_ptr != nil else ""
+		info_lby := info_ptr.labelled_by if info_ptr != nil else 0
+		if len(info_label) == 0 && len(box_label) == 0 && info_lby == 0 do role = .Group
+	}
 
 	include := role != .None && !fold_children
 	if include {
-		a11y_node := A11y_Node {
-			info   = node.a11y,
-			id     = node.id,
-			parent = parent,
-			rect   = screen_rect(ui, node_idx, rect_intersect(node_rect(node), node.clip_rect)),
+		clip := ui.full_clip
+		if int(node_idx) < len(ui.previous) && ui.previous[node_idx].id == node.id {
+			clip = ui.previous[node_idx].clip
 		}
+		a11y_idx := i32(len(ui.a11y))
+		if int(a11y_idx) == cap(ui.a11y) {
+			reserve(&ui.a11y, max(cap(ui.a11y) * 2, 256))
+		}
+		resize(&ui.a11y, int(a11y_idx) + 1)
+		a11y_node := &ui.a11y[a11y_idx]
+		if info_ptr != nil {
+			a11y_node.info = info_ptr^
+			if info_ptr.live != .Default && info_ptr.live != .Off {
+				wf.has_live = true
+			}
+			if info_ptr.place.pos > 0 {
+				wf.has_set = true
+			}
+		} else {
+			a11y_node.label = box_label
+			if .Disabled in node.flags do a11y_node.states += {.Disabled}
+		}
+		if role == .Status || role == .Log || role == .Alert {
+			wf.has_live = true
+		}
+		if role in SET_ROLES {
+			wf.has_set = true
+		}
+		a11y_node.id = node.id
+		a11y_node.parent = parent
+		r := rect_intersect(node_rect(node), clip)
+		if wf.has_transforms {
+			r = screen_rect(ui, node_idx, r)
+		}
+		if r.w <= 0 || r.h <= 0 {
+			r.w = 0
+			r.h = 0
+		}
+		a11y_node.rect = r
 		a11y_node.role = role
 		a11y_node.clickable = node.flags & {.Clickable, .Selectable, .Drag_Only} == {.Clickable}
-		if a11y_node.rect.w <= 0 || a11y_node.rect.h <= 0 {
-			a11y_node.rect.w = 0
-			a11y_node.rect.h = 0
-		}
 
-		if node.kind == .Text && role == .Static_Text do a11y_node.label = node.text
+		if node.kind == .Text && nt != nil {
+			if role == .Static_Text || len(a11y_node.label) == 0 {
+				a11y_node.label = nt.text
+			}
+		}
 		if .Text_Input in node.flags {
 			a11y_node.lines = field_a11y_lines(ui, node, a11y_node.value)
 		}
-		if len(node.spans) > 0 && a11y_node.label == node.text {
-			runs := make([]A11y_Run, len(node.spans), ui.temp)
+		if nt != nil && len(nt.spans) > 0 && a11y_node.label == nt.text {
+			runs := make([]A11y_Run, len(nt.spans), ui.temp)
 			run_start: i32
-			for span, span_idx in node.spans {
+			for span, span_idx in nt.spans {
 				run_end := run_start + i32(len(span.text))
-				runs[span_idx] = {run_start, run_end, merge_style(node.style, span.style)}
+				runs[span_idx] = {run_start, run_end, merge_style(nt.style, span.style)}
 				run_start = run_end
 			}
 			a11y_node.runs = runs
@@ -459,9 +543,7 @@ a11y_walk :: proc(
 		if labels_from_children(role) {
 			named := len(a11y_node.label) > 0
 			if !named {
-				builder := strings.builder_make(ui.temp)
-				collect_text(ui, node_idx, &builder)
-				a11y_node.label = strings.to_string(builder)
+				a11y_node.label = collect_label_fast(ui, node_idx)
 			}
 			// A table cell named by its position keeps its content readable.
 			fold_children = role != .Grid_Cell || !named
@@ -470,14 +552,13 @@ a11y_walk :: proc(
 			a11y_node.description = ""
 		}
 
-		child_parent = i32(len(ui.a11y))
-		append(&ui.a11y, a11y_node)
+		child_parent = a11y_idx
 	}
 
 	// Under a modal layer the rest of the window is hidden from AT; the layer hangs off the window.
 	// Layers opened after the modal, like a toast, stay readable.
 	if node_idx == 0 && ui.a11y_modal > 0 {
-		a11y_walk(ui, ui.a11y_modal, child_parent, false, false)
+		a11y_walk(ui, wf, ui.a11y_modal, child_parent, false, false)
 		modal_opened: u64
 		for layer in ui.layers {
 			if layer.node == ui.a11y_modal do modal_opened = layer.opened
@@ -486,7 +567,7 @@ a11y_walk :: proc(
 		walked := make([dynamic]i32, ui.temp)
 		append(&walked, ui.a11y_modal)
 		for layer in ui.layers {
-			if layer.opened <= modal_opened || layer.node in ui.a11y_menus do continue
+			if layer.opened <= modal_opened || (wf.has_menus && layer.node in ui.a11y_menus) do continue
 
 			inside := false
 			for root in walked {
@@ -495,99 +576,171 @@ a11y_walk :: proc(
 			if inside do continue
 
 			append(&walked, layer.node)
-			a11y_walk(ui, layer.node, child_parent, false, false)
+			a11y_walk(ui, wf, layer.node, child_parent, false, false)
 		}
 		return
 	}
 
-	for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
-		a11y_walk(ui, child_idx, child_parent, fold_children, disabled)
-	}
-
-	for menu_idx, anchor_idx in ui.a11y_menus {
-		if anchor_idx == node_idx {
-			a11y_walk(ui, menu_idx, child_parent, false, false, true)
+	if fold_children {
+		for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
+			child := &ui.nodes[child_idx]
+			if child.first < 0 && .Layer not_in child.flags && !interactive_node(ui, child) {
+				continue
+			}
+			a11y_walk(ui, wf, child_idx, child_parent, true, disabled)
+		}
+	} else {
+		for child_idx := node.first; child_idx >= 0; child_idx = ui.nodes[child_idx].next {
+			a11y_walk(ui, wf, child_idx, child_parent, false, disabled)
 		}
 	}
+
+	if wf.has_menus {
+		for menu_idx, anchor_idx in ui.a11y_menus {
+			if anchor_idx == node_idx {
+				a11y_walk(ui, wf, menu_idx, child_parent, false, false, true)
+			}
+		}
+	}
+}
+
+@(private)
+a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
+	// Hot fields present on every node (id, parent, role, states, clickable, rect, label).
+	pr := u64(u32(n.parent)) | (u64(n.role) << 32) | (u64(n.clickable) << 40) | (u64(n.search) << 41)
+	h := mix(u64(n.id), pr ~ (u64(transmute(u32)n.states) << 32))
+	r1 := u64(transmute(u32)n.rect.x) | (u64(transmute(u32)n.rect.y) << 32)
+	r2 := u64(transmute(u32)n.rect.w) | (u64(transmute(u32)n.rect.h) << 32)
+	h = mix(h ~ r1, r2)
+	if len(n.label) > 0 {
+		h = mix(h, hash_string(n.label))
+	}
+
+	// Cold string fields — skip hashing when empty!
+	if len(n.role_name) > 0 do h = mix(h ~ 0x11, hash_string(n.role_name))
+	if len(n.value) > 0 do h = mix(h ~ 0x22, hash_string(n.value))
+	if len(n.description) > 0 do h = mix(h ~ 0x33, hash_string(n.description))
+	if len(n.value_text) > 0 do h = mix(h ~ 0x44, hash_string(n.value_text))
+	if len(n.placeholder) > 0 do h = mix(h ~ 0x55, hash_string(n.placeholder))
+	if len(n.shortcut) > 0 do h = mix(h ~ 0x66, hash_string(n.shortcut))
+
+	// Cold relations & enum flags.
+	if len(n.described_by) > 0 || n.labelled_by != 0 || n.controls != 0 || n.error != 0 || n.active != 0 {
+		rel := u64(len(n.described_by)) ~ (u64(n.labelled_by) << 1) ~ (u64(n.controls) << 2) ~ (u64(n.error) << 3)
+		h = mix(h ~ 0x77, rel)
+		if n.active != 0 do h = mix(h ~ 0x78, u64(n.active))
+		for target in n.described_by do h = mix(h, u64(target))
+	}
+
+	flags_pack :=
+		u64(n.live) |
+		(u64(n.current) << 8) |
+		(u64(n.orientation) << 16) |
+		(u64(n.autocomplete) << 24) |
+		(u64(n.indeterminate) << 32)
+	if flags_pack != 0 {
+		h = mix(h ~ 0x88, flags_pack)
+	}
+
+	// Cold numeric / selection / actions / lines.
+	if len(n.actions) > 0 ||
+	   len(n.lines) > 0 ||
+	   n.num != 0 ||
+	   n.min != 0 ||
+	   n.max != 0 ||
+	   n.step != 0 ||
+	   n.sel_start != 0 ||
+	   n.sel_end != 0 {
+		h = mix(h ~ 0x99, transmute(u64)n.num)
+		h = mix(h, transmute(u64)n.min ~ transmute(u64)n.max)
+		if n.step != 0 do h = mix(h, transmute(u64)n.step)
+		h = mix(h, u64(u32(n.sel_start)) | (u64(u32(n.sel_end)) << 32))
+		if len(n.actions) > 0 {
+			h = mix(h, u64(len(n.actions)))
+			for act in n.actions do h = mix(h, hash_string(act))
+		}
+		if len(n.lines) > 0 {
+			h = mix(h ~ 0xaa, u64(len(n.lines)))
+			for ln in n.lines {
+				h = mix(h, u64(u32(ln.start)) | (u64(u32(ln.end)) << 32))
+				h = mix(h, u64(transmute(u32)ln.rect.x) | (u64(transmute(u32)ln.rect.y) << 32))
+				h = mix(h, u64(transmute(u32)ln.rect.w) | (u64(transmute(u32)ln.rect.h) << 32))
+			}
+		}
+	}
+
+	// Cold place / set position.
+	place := &n.place
+	if n.pos != 0 ||
+	   n.size != 0 ||
+	   place.level != 0 ||
+	   place.pos != 0 ||
+	   place.set_size != 0 ||
+	   place.row != 0 ||
+	   place.col != 0 ||
+	   place.rows != 0 ||
+	   place.cols != 0 ||
+	   place.row_span != 0 ||
+	   place.col_span != 0 ||
+	   place.sort != .None {
+		p1 := u64(u16(place.level)) | (u64(u16(place.pos)) << 16) | (u64(u16(place.set_size)) << 32) | (u64(place.sort) << 48)
+		p2 := u64(u32(place.row)) | (u64(u32(place.col)) << 32)
+		p3 := u64(u32(place.rows)) | (u64(u32(place.cols)) << 32)
+		p4 := u64(u16(n.pos)) | (u64(u16(n.size)) << 16) | (u64(u16(place.row_span)) << 32) | (u64(u16(place.col_span)) << 48)
+		h = mix(h ~ p1, p2)
+		h = mix(h ~ p3, p4)
+	}
+
+	return h
 }
 
 build_a11y :: proc(ui: ^UI) -> bool {
 	zone(.A11y)
 
 	clear(&ui.a11y)
+	clear(&ui.a11y_hashes)
 	ui.a11y_modal = -1
-	if trap := active_trap(ui); trap != 0 {
-		for layer in ui.layers {
-			if layer.id == trap && .Hidden_A11y not_in ui.nodes[layer.node].flags {
-				ui.a11y_modal = layer.node
+	if len(ui.layers) > 0 {
+		if trap := active_trap(ui); trap != 0 {
+			for layer in ui.layers {
+				if layer.id == trap && .Hidden_A11y not_in ui.nodes[layer.node].flags {
+					ui.a11y_modal = layer.node
+				}
 			}
 		}
 	}
 	// A popup menu hangs off the control that opened it, as AppKit's menus do.
-	ui.a11y_menus = make(map[i32]i32, 4, ui.temp)
-	for layer in ui.layers {
-		if !layer.menu || layer.anchor.to == 0 || i32(layer.node) == ui.a11y_modal do continue
+	ui.a11y_menus = nil
+	if len(ui.layers) > 0 {
+		for layer in ui.layers {
+			if !layer.menu || layer.anchor.to == 0 || i32(layer.node) == ui.a11y_modal do continue
 
-		for node, anchor_idx in ui.nodes {
-			if node.id == layer.anchor.to && .Hidden_A11y not_in node.flags {
-				ui.a11y_menus[layer.node] = i32(anchor_idx)
-				break
+			for &node, anchor_idx in ui.nodes {
+				if node.id == layer.anchor.to && .Hidden_A11y not_in node.flags {
+					if ui.a11y_menus == nil do ui.a11y_menus = make(map[i32]i32, 4, ui.temp)
+					ui.a11y_menus[layer.node] = i32(anchor_idx)
+					break
+				}
 			}
 		}
 	}
 
-	if len(ui.nodes) > 0 do a11y_walk(ui, 0, -1, false, false)
-	set_places(ui)
-	live_regions(ui)
+	wf := A11y_Walk_Flags {
+		has_transforms = len(ui.prev_frames) > 1,
+		has_menus      = len(ui.a11y_menus) > 0,
+	}
+	if len(ui.nodes) > 0 do a11y_walk(ui, &wf, 0, -1, false, false)
+	if wf.has_set do set_places(ui)
+	if wf.has_live || len(ui.live_seen) > 0 || len(ui.live_rows) > 0 {
+		live_regions(ui)
+	}
 
+	non_zero_resize(&ui.a11y_hashes, len(ui.a11y))
 	hash: u64 = 7
-	for a11y_node in ui.a11y {
-		parent_role := u64(u32(a11y_node.parent)) | u64(a11y_node.role) << 32
-		hash = mix(hash, u64(a11y_node.id))
-		hash = mix(hash, parent_role)
-		hash = mix(hash, u64(transmute(u32)a11y_node.states))
-		hash = mix(hash, hash_string(a11y_node.label))
-		hash = mix(hash, hash_string(a11y_node.role_name))
-		hash = mix(hash, hash_string(a11y_node.value))
-		hash = mix(hash, hash_string(a11y_node.description))
-		hash = mix(hash, hash_string(a11y_node.value_text))
-		hash = mix(
-			hash,
-			u64(len(a11y_node.described_by)) ~
-			u64(a11y_node.labelled_by) << 1 ~
-			u64(a11y_node.controls) << 2 ~
-			u64(a11y_node.error) << 3,
-		)
-		hash = mix(
-			hash,
-			u64(a11y_node.live) |
-			u64(a11y_node.current) << 8 |
-			u64(a11y_node.orientation) << 16 |
-			u64(a11y_node.autocomplete) << 24 |
-			u64(a11y_node.indeterminate) << 32,
-		)
-		hash = mix(hash, u64(len(a11y_node.actions)))
-		hash = mix(hash, transmute(u64)a11y_node.num)
-		hash = mix(hash, u64(a11y_node.sel_start) | u64(a11y_node.sel_end) << 32)
-		hash = mix(
-			hash,
-			u64(transmute(u32)a11y_node.rect.x) | u64(transmute(u32)a11y_node.rect.y) << 32,
-		)
-		hash = mix(
-			hash,
-			u64(transmute(u32)a11y_node.rect.w) | u64(transmute(u32)a11y_node.rect.h) << 32,
-		)
-		hash = mix(hash, u64(a11y_node.active))
-		place := a11y_node.place
-		hash = mix(
-			hash,
-			u64(place.level) |
-			u64(place.pos) << 16 |
-			u64(place.set_size) << 32 |
-			u64(place.sort) << 48,
-		)
-		hash = mix(hash, u64(place.row) | u64(place.col) << 32)
-		hash = mix(hash, u64(place.rows) | u64(place.cols) << 32)
+	for &a11y_node, idx in ui.a11y {
+		nh := a11y_node_hash(&a11y_node)
+		ui.a11y_hashes[idx] = nh
+		hash = mix(hash, nh)
 	}
 
 	changed := hash != ui.a11y_hash
@@ -1017,8 +1170,10 @@ set_title :: proc(ui: ^UI, title: string) {
 	}
 
 	if len(ui.nodes) > 0 {
-		ui.nodes[0].a11y.label = ui.title
-		ui.nodes[0].box.label = ui.title
+		root := &ui.nodes[0]
+		node_a11y_mut(ui, root).label = ui.title
+		node_extra_mut(ui, root).label = ui.title
+		root.bits += {.Has_Label}
 	}
 }
 
@@ -1037,11 +1192,11 @@ a11y_value_set :: proc(ui: ^UI, id: Id) -> (string, bool) {
 a11y_info :: proc(ui: ^UI, id: Id = 0) -> ^A11y_Info {
 	if id == 0 && len(ui.stack) > 0 {
 		open_idx := ui.stack[len(ui.stack) - 1]
-		return &ui.nodes[open_idx].a11y
+		return node_a11y_mut(ui, &ui.nodes[open_idx])
 	}
 
 	for node_idx := len(ui.nodes) - 1; node_idx >= 0; node_idx -= 1 {
-		if ui.nodes[node_idx].id == id do return &ui.nodes[node_idx].a11y
+		if ui.nodes[node_idx].id == id do return node_a11y_mut(ui, &ui.nodes[node_idx])
 	}
 
 	@(static) scratch: A11y_Info
@@ -1112,7 +1267,7 @@ action :: proc(ui: ^UI, name: string, id: Id = 0) -> bool {
 	}
 	if node_idx < 0 do return false
 
-	info := &ui.nodes[node_idx].a11y
+	info := node_a11y_mut(ui, &ui.nodes[node_idx])
 	actions := make([]string, len(info.actions) + 1, ui.temp)
 	copy(actions, info.actions)
 	actions[len(info.actions)] = tclone(ui, name)
