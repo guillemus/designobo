@@ -506,11 +506,11 @@ license_active_pane :: proc() -> (done: bool) {
 	}
 
 	dui.gap(dui_host.ui, 16, 0)
-	if dui.row(ui, {width = dui.grow(), gap = 12}) {
+	if dui.row(ui, {width = dui.grow(), gap = 12, justify = .End}) {
 		if dk_button("Manage subscription") {
 			open_url(MANAGE_URL)
 		}
-		if dk_button("Done", .Inverse, width = dui.grow()) {
+		if dk_button("Done", .Inverse) {
 			done = true
 		}
 	}
