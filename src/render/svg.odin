@@ -196,7 +196,8 @@ svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
 		return latest^, true
 	}
 
-	if raster_budget_spent(dui.UNIT_SVG) {
+	// The app's own icons are few and cheap, and a stale size of one that's growing is a blur.
+	if !svg.pinned && raster_budget_spent(dui.UNIT_SVG) {
 		if has_latest {
 			svg_touch(latest)
 			return latest^, true
@@ -224,6 +225,11 @@ svg_raster :: proc(id: int, raster_w, raster_h: i32) -> (Svg_Raster, bool) {
 		latest, has_latest = &cache.entries[svg.latest]
 		latest_valid := has_latest && svg.latest != 0 && svg_raster_valid(latest)
 		new_raster := &cache.entries[key]
+		if svg.pinned {
+			svg_draw_rows(svg, new_raster, raster_h)
+			svg.latest = key
+			return new_raster^, true
+		}
 		if latest_valid {
 			return svg_draw_bands(svg, key, new_raster, latest)
 		}

@@ -482,7 +482,7 @@ welcome :: proc(t: f32, style: Absorb, tapped := false, clock: f32 = 0, hover: f
 
 	reveal := ease(t, lock_at + 0.18, 0.75, EASE_OUT)
 	if reveal > 0 {
-		word_x := mark_x + LOCK_MARK / 2 + LOCK_GAP
+		word_x := mark_x + mark_size / 2 + LOCK_GAP
 		push_clip({word_x - 4, 0, (word_width + 12) * reveal, page.size.y})
 		text(
 			word_x - 12 * (1 - reveal),
