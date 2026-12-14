@@ -136,9 +136,9 @@ depends = ["build:fast"]
 env = { DESIGNOBO_DB = "{{env.HOME}}/Library/Application Support/Designobo/main.db" }
 run = "./build/designobo-fast app"
 
-[tasks."open:onboarding"]
-description = "Build and open the app as a brand-new user, on an empty home folder and database"
-depends = ["build"]
+[tasks."app:onboarding"]
+description = "Build and open the dev app as a brand-new user, on an empty home folder and database"
+depends = ["build:fast"]
 run = "tools/onboarding.nu"
 
 [tasks."dev:fast"]

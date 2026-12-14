@@ -12,7 +12,9 @@ rm-db $db
 mkdir $home tmp
 
 $nu.pid | save --force $pidfile
-let code = with-env {HOME: $home, DESIGNOBO_DB: $db} { exit-code ./build/designobo app }
+# Setup writes shell config; these would send it to the real one.
+hide-env -i ZDOTDIR XDG_CONFIG_HOME XDG_DATA_HOME
+let code = with-env {HOME: $home, DESIGNOBO_DB: $db} { exit-code ./build/designobo-fast app }
 
 let saved_pid = open --raw $pidfile | str trim
 if $saved_pid == ($nu.pid | into string) { rm -f $pidfile }
