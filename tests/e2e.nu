@@ -307,19 +307,19 @@ def --env license [] {
     let pref = {|db, key|
         ^sqlite3 $db $"SELECT value FROM prefs WHERE key = '($key)'" | into int
     }
-    let open = "click:@Get a work license;idle"
+    let open = "click:@Commercial trial;idle"
     let activate = "click:@License key;type:DESIGNOBO-FAKE;click:@Activate;wait:300;idle"
 
     let log = do $attempt personal ok "" $"see:!@banner:Using Designobo at work?;($open);see:@Free for personal use;see:@30 days left"
     expect $log 'license Personal' "a new install is personal use"
-    expect $log 'Work trial: 30 days left' "with a 30-day work trial"
+    expect $log 'Commercial trial: 30 days left' "with a 30-day commercial trial"
     expect $log $"shot ($out)/license-personal.png" "the pill opens License, with no banner during the trial"
 
-    let log = do $attempt trial-over ok $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')" "see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"
+    let log = do $attempt trial-over ok $"INSERT INTO prefs VALUES \('first_seen', '(do $days_ago 31)')" "see:@Trial expired;see:@banner:Using Designobo at work?;click:@Not now;idle;see:!@banner:Using Designobo at work?"
     expect $log $"shot ($out)/license-trial-over.png" "after the trial the work banner shows, and Not now hides it"
     is ((do $pref tmp/e2e-license-trial-over.db license_snoozed) >= $now) "Not now is remembered"
 
-    let log = do $attempt activate ok "" $"($open);($activate);see:@status:Active · licensed to Jane Doe;click:@Done;idle;see:!@Get a work license"
+    let log = do $attempt activate ok "" $"($open);($activate);see:@status:Active · licensed to Jane Doe;click:@Done;idle;see:!@Commercial trial"
     expect $log 'license Active' "a key activates"
     expect $log 'Licensed to Jane Doe' "and is saved with who it's for"
     expect $log $"shot ($out)/license-activate.png" "the pill goes away once licensed"
@@ -337,23 +337,23 @@ def --env license [] {
     let log = do $attempt no-network offline "" $"($open);($activate);see:@Couldn't reach Polar"
     expect $log $"shot ($out)/license-no-network.png" "activating offline says so"
 
-    let log = do $attempt still-active ok (do $saved (do $days_ago 2)) "see:!@Get a work license;key:cmd+,;idle;see:@status:Active · licensed to Jane Doe"
+    let log = do $attempt still-active ok (do $saved (do $days_ago 2)) "see:!@Commercial trial;key:cmd+,;idle;see:@status:Active · licensed to Jane Doe"
     expect $log 'license Active' "a license checked 2 days ago is checked again at launch"
     is ((do $pref tmp/e2e-license-still-active.db license_checked) >= $now) "and the check is saved"
 
-    let log = do $attempt ended ended (do $saved (do $days_ago 2)) "see:@Get a work license;key:cmd+,;idle;see:@Renew to keep using it for work"
+    let log = do $attempt ended ended (do $saved (do $days_ago 2)) "see:@License expired;key:cmd+,;idle;see:@Renew to keep using it for work"
     expect $log 'license Ended' "a subscription that ended is noticed at launch"
     expect $log 'Ended: the subscription' "and saved"
 
-    let log = do $attempt offline-15 offline (do $saved (do $days_ago 15)) "see:@Get a work license;key:cmd+,;idle;see:@status:Not checked for 14 days"
+    let log = do $attempt offline-15 offline (do $saved (do $days_ago 15)) "see:@License not checked;key:cmd+,;idle;see:@status:Not checked for 14 days"
     expect $log 'license Offline' "a license not checked for 15 days counts as personal use"
 
-    let log = do $attempt offline-3 offline (do $saved (do $days_ago 3)) "see:!@Get a work license"
+    let log = do $attempt offline-3 offline (do $saved (do $days_ago 3)) "see:!@Commercial trial"
     expect $log 'license Active' "offline for 3 days stays licensed"
 
-    let log = do $attempt remove ok (do $saved $now) "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;see:@Free for personal use;key:esc;idle;see:@Get a work license"
+    let log = do $attempt remove ok (do $saved $now) "key:cmd+,;idle;click:@Remove from this Mac;wait:300;idle;see:@Free for personal use;key:esc;idle;see:@Commercial trial"
     expect $log 'license Personal' "Remove from this Mac takes the license off"
-    expect $log 'Personal use. Work trial' "and forgets it"
+    expect $log 'Personal use. Commercial trial' "and forgets it"
 }
 
 def --env "main part" [name: string] {

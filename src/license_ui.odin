@@ -384,14 +384,13 @@ license_personal_pane :: proc() {
 	dui.gap(dui_host.ui, 6, 0)
 	dk_text(body, {tone = .Muted, width = dui.grow()})
 	if status == .Personal {
+		trial := "Your commercial trial has ended."
 		days := trial_days_left()
 		if days > 0 {
-			dui.gap(dui_host.ui, 4, 0)
-			dk_text(
-				tprintf("%d days left in your free work trial.", days),
-				{tone = .Muted, width = dui.grow()},
-			)
+			trial = tprintf("%d days left to evaluate Designobo for commercial use.", days)
 		}
+		dui.gap(dui_host.ui, 4, 0)
+		dk_text(trial, {tone = .Muted, width = dui.grow()})
 	}
 
 	dui.gap(dui_host.ui, status == .Ended ? 24 : 4, 0)

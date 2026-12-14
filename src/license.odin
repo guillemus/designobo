@@ -376,12 +376,15 @@ cli_license_print :: proc(license: License) {
 		days := trial_days_left()
 		if days > 0 {
 			fmt.printfln(
-				"Personal use. Work trial: %d days left. Buy a license at %s",
+				"Personal use. Commercial trial: %d days left. Buy a license at %s",
 				days,
 				BUY_URL,
 			)
 		} else {
-			fmt.printfln("Personal use. Using it for work? Buy a license at %s", BUY_URL)
+			fmt.printfln(
+				"Personal use. Commercial trial ended. Using it for work? Buy a license at %s",
+				BUY_URL,
+			)
 		}
 		return
 	case .Active:

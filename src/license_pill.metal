@@ -1,13 +1,15 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// The license pill's brushed aluminium plate. The light hangs above the pointer.
+// The license pill's metal plate, which ages with the license: brushed aluminium during the
+// trial, tarnished once it's over, rusted when a license expired, blued steel when it can't be
+// checked. The light hangs above the pointer.
 
 struct V {
 	float4 pos [[position]];
 };
 
-// Matches Pill_Uniforms in license_ui.odin. Lengths are in device pixels; unit is pixels per point.
+// Matches Pill_Uniforms in license_pill.odin. Lengths are in device pixels; unit is pixels per point.
 struct U {
 	float2 size;
 	float2 mouse;
@@ -15,6 +17,8 @@ struct U {
 	float radius;
 	float hover;
 	float press;
+	float finish;
+	float pad;
 };
 
 vertex V vs(uint id [[vertex_id]]) {
@@ -39,6 +43,17 @@ float noise(float2 p) {
 	float c = hash21(i + float2(0, 1));
 	float d = hash21(i + float2(1, 1));
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(float2 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 4; i++) {
+		sum += noise(p) * amp;
+		p = p * 2.03 + 17.1;
+		amp *= 0.5;
+	}
+	return sum;
 }
 
 float box_sdf(float2 p, float2 half_size, float r) {
@@ -80,13 +95,47 @@ fragment float4 fs(V v [[stage_in]], constant U &u [[buffer(0)]]) {
 	float lines = noise(float2(p.x * 0.035, p.y * 3.2));
 	float fine = hash21(float2(floor(p.y * 5.0), floor(p.x * 0.015)));
 	float b = lines * 0.65 + fine * 0.35;
-	float3 col = float3(0.75, 0.77, 0.80) * mix(1.10, 0.85, uv.y) * (0.92 + 0.16 * b);
+	float3 metal = float3(0.75, 0.77, 0.80);
+	// How much of the light the surface still throws back.
+	float gloss = 1.0;
+	// Where corrosion has replaced the brushed metal, and with what.
+	float crust = 0.0;
+	float3 crust_col = float3(0.0);
+
+	int finish = int(u.finish + 0.5);
+	if (finish == 1) {
+		// Tarnished: the aluminium has yellowed and gone dull, with darker streaks along the
+		// brushing.
+		float streak = fbm(float2(p.x * 0.035, p.y * 0.30) + 3.0);
+		float stain = smoothstep(0.38, 0.72, streak);
+		metal = mix(float3(0.65, 0.62, 0.54), float3(0.50, 0.45, 0.35), stain);
+		gloss = mix(0.5, 0.25, stain);
+	} else if (finish == 2) {
+		// Rusted: rust creeps in from the edge and pits the face; a little steel still shows.
+		float inside = clamp(-d / 10.0, 0.0, 1.0);
+		float ragged = (fbm(p * 0.60 + 5.0) - 0.5) * 0.14;
+		float blotch = fbm(p * 0.10 + 9.0) + (1.0 - inside) * 0.30 + ragged;
+		crust = smoothstep(0.31, 0.43, blotch);
+		float flake = fbm(p * 0.42 + 2.0);
+		float grain = hash21(floor(p * 2.5));
+		crust_col = mix(float3(0.33, 0.14, 0.06), float3(0.74, 0.37, 0.13), flake);
+		crust_col *= 0.84 + 0.30 * grain;
+		metal = float3(0.42, 0.40, 0.385);
+		gloss = mix(0.45, 0.04, crust);
+	} else if (finish == 3) {
+		// Blued steel: dark and cold, as if the light went out.
+		metal = float3(0.21, 0.24, 0.30);
+		gloss = 0.55;
+	}
+
+	float3 col = metal * mix(1.10, 0.85, uv.y) * (0.92 + 0.16 * b);
+	col = mix(col, crust_col * mix(1.05, 0.88, uv.y), crust);
 	col *= mix(1.0, lambert, 0.8);
 	float band = exp(-pow((p.x - m.x) / 24.0, 2.0));
-	col += float3(0.32) * band * (0.45 + 0.9 * b) * energy;
+	col += float3(0.32) * band * (0.45 + 0.9 * b) * energy * gloss;
 
 	// Light catching the bevel, then a dark hairline round the edge.
-	col += pow(max(dot(n, h), 0.0), 40.0) * (1.0 - t) * 0.45 * energy;
+	col += pow(max(dot(n, h), 0.0), 40.0) * (1.0 - t) * 0.45 * energy * gloss;
 	col *= mix(0.5, 1.0, smoothstep(0.0, 1.2, -d * u.unit));
 	col *= 1.0 - 0.07 * u.press;
 

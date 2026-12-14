@@ -7,7 +7,7 @@ const scenes = {
     rename: "idle;rclick:@Fidelity loop;wait:100;click:@Rename project;wait:300;shot:OUT/rename.png"
     delete: "idle;rclick:@Fidelity loop;wait:100;click:@Delete project;wait:300;shot:OUT/delete.png"
     palette: "idle;key:cmd+k;wait:300;shot:OUT/palette.png;type:fid;wait:200;shot:OUT/palette-typed.png"
-    license: "idle;click:@Get a work license;wait:300;idle;shot:OUT/license.png"
+    license: "idle;click:@Commercial trial;wait:300;idle;shot:OUT/license.png"
     settings: "idle;key:cmd+,;wait:300;idle;shot:OUT/settings.png"
     editor: "open:Fidelity loop;idle;shot:OUT/editor.png"
     tooltip: "open:Fidelity loop;idle;hover:@Hide sidebar;wait:800;shot:OUT/tooltip.png"

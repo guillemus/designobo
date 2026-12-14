@@ -4,21 +4,62 @@ import NS "core:sys/darwin/Foundation"
 import "libs:dui"
 import MTL "vendor:darwin/Metal"
 
-// The top bar's "Get a work license" button: a brushed aluminium plate drawn by a Metal shader,
-// lit from above the pointer, with an engraved label. It only redraws when the pointer, hover
+// The top bar's license button: a metal plate drawn by a Metal shader, lit from above the
+// pointer, with an engraved label. The label and the metal's finish follow the license's state. It only redraws when the pointer, hover
 // or press changes, so it costs nothing while idle.
 
 @(private = "file")
 PILL_SHADER :: #load("license_pill.metal", string)
 
+// Matches finish in license_pill.metal.
 @(private = "file")
-PILL_LABEL :: "Get a work license"
+Pill_Finish :: enum {
+	Aluminium,
+	Tarnished,
+	Rusted,
+	Blued,
+}
+
+// What the pill shows for a license state. The shine is the engraving's lit lower edge.
+@(private = "file")
+Pill_Look :: struct {
+	label:  string,
+	finish: Pill_Finish,
+	ink:    Color,
+	shine:  Color,
+}
 
 @(private = "file")
-PILL_INK :: Color{30, 33, 38, 255}
+PILL_TRIAL :: Pill_Look {
+	label  = "Commercial trial",
+	finish = .Aluminium,
+	ink    = {30, 33, 38, 255},
+	shine  = {255, 255, 255, 120},
+}
 
 @(private = "file")
-PILL_SHINE :: Color{255, 255, 255, 120}
+PILL_TRIAL_OVER :: Pill_Look {
+	label  = "Trial expired",
+	finish = .Tarnished,
+	ink    = {34, 28, 18, 255},
+	shine  = {255, 244, 214, 90},
+}
+
+@(private = "file")
+PILL_ENDED :: Pill_Look {
+	label  = "License expired",
+	finish = .Rusted,
+	ink    = {26, 14, 8, 255},
+	shine  = {255, 206, 160, 70},
+}
+
+@(private = "file")
+PILL_OFFLINE :: Pill_Look {
+	label  = "License not checked",
+	finish = .Blued,
+	ink    = {226, 231, 240, 255},
+	shine  = {0, 0, 0, 150},
+}
 
 // Matches U in license_pill.metal.
 @(private = "file")
@@ -29,6 +70,8 @@ Pill_Uniforms :: struct {
 	radius: f32,
 	hover:  f32,
 	press:  f32,
+	finish: f32,
+	pad:    f32,
 }
 
 @(private = "file")
@@ -40,6 +83,7 @@ Pill_Plate :: struct {
 	pointer:    [2]f32,
 	hovered:    bool,
 	pressed:    bool,
+	finish:     Pill_Finish,
 	// Eased toward hovered and pressed as the plate draws.
 	hover:      f32,
 	press:      f32,
@@ -50,8 +94,25 @@ Pill_Plate :: struct {
 @(private = "file")
 pill_plate: Pill_Plate
 
+@(private = "file")
+pill_look :: proc() -> Pill_Look {
+	switch license_status(license_ui.license) {
+	case .Ended:
+		return PILL_ENDED
+	case .Offline:
+		return PILL_OFFLINE
+	case .Personal, .Active:
+	}
+
+	if trial_days_left() > 0 do return PILL_TRIAL
+
+	return PILL_TRIAL_OVER
+}
+
 license_pill :: proc() {
 	if license_licensed() do return
+
+	look := pill_look()
 
 	ui := dui_host.ui
 	id := dui.make_id(ui, #location())
@@ -62,6 +123,7 @@ license_pill :: proc() {
 	pill_plate.pointer = dui.pointer_pos(ui)
 	pill_plate.hovered = result.hovered
 	pill_plate.pressed = result.pressed
+	pill_plate.finish = look.finish
 
 	pill := dui.Box {
 		dir = .Row,
@@ -72,7 +134,7 @@ license_pill :: proc() {
 		clickable = true,
 		cursor = .Pointer,
 		role = .Button,
-		label = PILL_LABEL,
+		label = look.label,
 	}
 	dui.enter_node(ui, id, pill)
 	plate := dui.Box {
@@ -91,10 +153,10 @@ license_pill :: proc() {
 		offset   = {0, 1 + sink},
 	}
 	if dui.box(ui, shine) {
-		_ = dk_label(PILL_LABEL, {weight = .Semibold, color = PILL_SHINE})
+		_ = dk_label(look.label, {weight = .Semibold, color = look.shine})
 	}
 	if dui.row(ui, {padding = dui.pad(14, 0), translate = {0, sink}}) {
-		_ = dk_label(PILL_LABEL, {weight = .Semibold, color = PILL_INK})
+		_ = dk_label(look.label, {weight = .Semibold, color = look.ink})
 	}
 	dui.leave(ui)
 }
@@ -152,6 +214,7 @@ pill_prepare :: proc(gpu: ^dui.Gpu_Region, plate: ^Pill_Plate) -> (again: bool) 
 		radius = 8,
 		hover  = plate.hover,
 		press  = plate.press,
+		finish = f32(plate.finish),
 	}
 	easing := plate.hover != (plate.hovered ? 1 : 0) || plate.press != (plate.pressed ? 1 : 0)
 	if !gpu.fresh && uniforms == plate.drawn do return easing
