@@ -182,7 +182,8 @@ CLI_CMDS := [?]Cli_Cmd {
 		"setup",
 		"[-agents A,B]",
 		"install the designobo command and the agent skill",
-		`Links designobo into ~/.local/bin and installs the agent skill in ~/.agents/skills.
+		`Links designobo into ~/.local/bin, puts that folder on your PATH and installs the agent skill in
+~/.agents/skills.
 
   -agents A,B   also install the skill for claude-code, windsurf, antigravity, amp, goose or kiro`,
 	},

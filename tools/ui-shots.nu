@@ -32,7 +32,10 @@ def shoot [bin: string, out: string, db_dir: string, name: string] {
     cp $"($db_dir)/base.db" $db
 
     let steps = $scenes | get $name | str replace --all OUT $out
-    let vars = $run_env | merge {DESIGNOBO_DB: $db, DESIGNOBO_DO: $steps}
+    # A home of its own: setup writes into it.
+    let home = $"($db_dir)/($name)-home"
+    mkdir $home
+    let vars = $run_env | merge {HOME: $home, DESIGNOBO_DB: $db, DESIGNOBO_DO: $steps}
     let log = $"($out)/($name).log"
     with-env $vars { ^$bin app o+e> $log } | ignore
 
