@@ -28,8 +28,8 @@ create_welcome_project :: proc() -> (id: i64, err: db.Error) {
 		"A hands-on tour of Designobo through five record sleeve designs.",
 	) or_return
 
-	section := db.frame_insert(page, "Stereo · Record sleeves", -160, -616, "section") or_return
-	section.next_id = 3
+	section := db.frame_insert(page, "Stereo · Record sleeves", -160, -936, "section") or_return
+	section.next_id = 36
 	section_html :: #load("../assets/welcome/section.html", string)
 	db.frame_write(section, design.move_ids(section_html, section.id)) or_return
 
