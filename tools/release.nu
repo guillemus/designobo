@@ -41,12 +41,8 @@ def main [version: string, --notes: string = "Alpha release."] {
   }
 
   let dmg = $"($repo)/build/Designobo.dmg"
-  let staging = $"($tree)/build/dmg"
-  rm -rf $staging $dmg
-  mkdir $staging
-  ^ditto $"($tree)/build/Designobo.app" $"($staging)/Designobo.app"
-  ^ln -s /Applications $"($staging)/Applications"
-  ^hdiutil create -volname Designobo -srcfolder $staging -ov -format UDZO $dmg
+  rm -f $dmg
+  ^nu tools/dmg.nu $"($tree)/build/Designobo.app" $dmg
   ^git worktree remove --force $tree
   ^codesign --sign $identity --timestamp $dmg
 

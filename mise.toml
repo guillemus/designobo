@@ -2,6 +2,7 @@
 odin = "dev-2026-12"
 "cargo:naga-cli" = "30.0.1"
 "npm:prettier" = "3.10.1"
+"pipx:dmgbuild" = { version = "2.0.0", os = ["macos"] }
 
 # Every variable the app reads. Only DESIGNOBO_DB has a value for the whole checkout; the rest are
 # set per run by the tasks below and the scripts in tools/ and tests/:
