@@ -220,8 +220,8 @@ card_draw_face :: proc(renderer: ^dui.Renderer, card: ^License_Card, scale: f32)
 	right_aligned(renderer, {"per person", .Semibold, 13, {452, 44}, CARD_SOFT}, scale)
 	price := line(renderer, {"$89", .Heading, 96, {26, 168}, CARD_INK}, scale)
 	line(renderer, {"a year", .Semibold, 18, {price + 10, 168}, CARD_SOFT}, scale)
-	for perk, i in ([]string{"Commercial use, for you", "Up to 3 Macs", "Email support"}) {
-		line(renderer, {perk, .Semibold, 13, {28, 221 + f32(i) * 20}, CARD_SOFT}, scale)
+	for perk, i in ([]string{"Commercial use, for you", "Up to 3 Macs"}) {
+		line(renderer, {perk, .Semibold, 13, {28, 241 + f32(i) * 20}, CARD_SOFT}, scale)
 	}
 	button := CARD_BUTTON
 	label := "Buy license"
