@@ -232,7 +232,12 @@ Placement :: struct {
 	align:   string,
 	x, y:    Maybe(f64),
 	section: i64,
-	set:     bool,
+}
+
+placement_given :: proc(placement: Placement) -> bool {
+	_, has_x := placement.x.?
+	_, has_y := placement.y.?
+	return placement.side != "" || placement.section != 0 || has_x || has_y
 }
 
 PLACE_FLAGS := [4]string{"right-of", "left-of", "below", "above"}
@@ -256,7 +261,6 @@ cli_placement :: proc(args: Cli_Args) -> (Placement, string) {
 
 		placement.anchor = id
 		placement.side = side
-		placement.set = true
 	}
 
 	err: string
@@ -278,10 +282,6 @@ cli_placement :: proc(args: Cli_Args) -> (Placement, string) {
 
 		placement.section = id
 	}
-
-	_, has_x := placement.x.?
-	_, has_y := placement.y.?
-	placement.set ||= has_x || has_y
 
 	return placement, ""
 }
@@ -954,7 +954,7 @@ cli_note :: proc(args: Cli_Args) -> string {
 	if err = board_measure(&board); err != "" {
 		return err
 	}
-	if placement.set {
+	if placement_given(placement) {
 		if err = place(&board, note, placement); err != "" {
 			return err
 		}
@@ -2455,7 +2455,7 @@ cli_new_view :: proc(args: Cli_Args) -> string {
 		if frame_err != "" do return frame_err
 
 		if i == 0 {
-			if placement.set {
+			if placement_given(placement) {
 				if err = place(&board, frame, placement); err != "" {
 					return err
 				}
@@ -2464,7 +2464,6 @@ cli_new_view :: proc(args: Cli_Args) -> string {
 			next := Placement {
 				anchor = made[i - 1].id,
 				side   = "right-of",
-				set    = true,
 			}
 			if err = place(&board, frame, next); err != "" {
 				return err
@@ -3037,7 +3036,7 @@ cli_new_findings :: proc(args: Cli_Args) -> string {
 		}
 	}
 
-	if placement.set {
+	if placement_given(placement) {
 		if err = place(&board, note, placement); err != "" {
 			return err
 		}

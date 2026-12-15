@@ -64,11 +64,13 @@ Layer_Row :: struct {
 }
 
 Row_Ref :: struct {
-	frame: int,
-	slot:  int,
-	node:  int,
-	depth: int,
-	y:     f32,
+	frame:  int,
+	slot:   int,
+	node:   int,
+	depth:  int,
+	y:      f32,
+	// placed is a frame row's frame placed by another frame.
+	placed: bool,
 }
 
 Rows_Key :: struct {
@@ -87,7 +89,6 @@ Panels :: struct {
 	rows:                [dynamic]Row_Ref,
 	rows_height:         f32,
 	rows_key:            Rows_Key,
-	placed:              map[i64]bool,
 	expanded_version:    u64,
 	expanded:            map[string]bool,
 	expanded_arena:      virtual.Arena,
@@ -544,7 +545,7 @@ export_card :: proc() {
 	components := len(items) > 0
 	for item in items {
 		layers &&= item.layer
-		components &&= !item.layer && panels.placed[item.frame.id]
+		components &&= !item.layer && design_placed(app.designs, item.frame.id, tick_alloc())
 	}
 	noun := "frame"
 	if components do noun = "component"
@@ -1137,11 +1138,11 @@ layers_list :: proc() {
 
 build_layer_rows :: proc() {
 	clear(&panels.rows)
-	clear(&panels.placed)
+	placed := make(map[i64]bool, allocator = tick_alloc())
 	if app.designs != nil {
 		for frame in app.designs.frames {
-			for used in frame.uses {
-				panels.placed[used] = true
+			for used in design_uses(frame, tick_alloc()) {
+				placed[used] = true
 			}
 		}
 	}
@@ -1175,11 +1176,12 @@ build_layer_rows :: proc() {
 
 	#reverse for frame, frame_idx in app.frames {
 		frame_ref := Row_Ref {
-			frame = frame_idx,
-			slot  = -1,
-			node  = -1,
-			depth = 0,
-			y     = y,
+			frame  = frame_idx,
+			slot   = -1,
+			node   = -1,
+			depth  = 0,
+			y      = y,
+			placed = placed[frame.id],
 		}
 		append(&panels.rows, frame_ref)
 		y += FRAME_ROW_STEP
@@ -1208,9 +1210,7 @@ layer_row_of :: proc(ref: Row_Ref) -> (Layer_Row, bool) {
 		key_buffer: [32]u8
 		frame_id := strings.clone(frame_key_buf(key_buffer[:], frame.id), tick_alloc())
 		frame_icon := "frame"
-		if panels.placed[frame.id] {
-			frame_icon = "component"
-		}
+		if ref.placed do frame_icon = "component"
 		frame_row := Layer_Row {
 			id           = frame_id,
 			name         = frame.name,

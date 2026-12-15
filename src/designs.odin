@@ -91,6 +91,26 @@ record_use :: proc(designs: ^Designs, file: i64) {
 	}
 }
 
+// design_uses are the frames frame places: from its document, which edits keep current, or for
+// a frame only peeked at, what reading it recorded.
+design_uses :: proc(frame: ^Design, allocator: runtime.Allocator) -> []i64 {
+	if frame.read != .Read do return frame.uses[:]
+
+	context.allocator = allocator
+	return design.uses(frame.doc)[:]
+}
+
+// design_placed reports whether a frame of designs places file.
+design_placed :: proc(designs: ^Designs, file: i64, allocator: runtime.Allocator) -> bool {
+	if designs == nil do return false
+
+	for frame in designs.frames {
+		if slice.contains(design_uses(frame, allocator), file) do return true
+	}
+
+	return false
+}
+
 record_named :: proc(designs: ^Designs, key: string) {
 	if designs.deps_recorder != nil do designs.deps_recorder.named = true
 
@@ -282,6 +302,7 @@ read_design :: proc(designs: ^Designs, frame: ^Design) -> bool {
 	context.allocator = designs.allocator
 	load_stored(frame)
 
+	clear(&frame.uses)
 	frame.read = .Reading
 	append(&designs.reading, frame)
 	doc, err := design.load_stored(frame.stored, &designs.library)
@@ -320,6 +341,7 @@ peek_design :: proc(
 	if frame.uses == nil {
 		frame.uses = make([dynamic]i64)
 	}
+	clear(&frame.uses)
 
 	was_loaded := frame.loaded
 	original_stored := frame.stored
@@ -606,7 +628,7 @@ view_deps :: proc(
 		if dependency == nil do continue
 
 		named ||= dependency.named
-		for id in dependency.uses {
+		for id in design_uses(dependency, context.temp_allocator) {
 			deps_add(&files, id)
 		}
 	}

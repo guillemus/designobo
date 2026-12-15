@@ -1568,6 +1568,7 @@ outside_changes :: proc() -> bool {
 	app.db_version = data_version
 	defer outside_clear()
 
+	license_reload()
 	switch app.screen {
 	case .Dashboard:
 		open_dashboard()
@@ -1853,7 +1854,7 @@ outside_refresh :: proc() {
 		for frame in designs.frames {
 			if stale[frame.id] do continue
 
-			for id in frame.uses {
+			for id in design_uses(frame, tick_alloc()) {
 				if !stale[id] do continue
 
 				stale[frame.id] = true

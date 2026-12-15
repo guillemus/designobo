@@ -540,10 +540,15 @@ propagate_text :: proc(nodes: []Node, old_inherited, new_inherited: Inherited) {
 			if marker := node.marker; marker != nil {
 				marker.typography = marker_typography(marker.kind, node.typography)
 			}
+			propagate_text(node.children[:], old_inherited, new_inherited)
 
 		case ^Box:
 			old_box_inherited := inherited_with(old_inherited, node.text_style)
 			new_box_inherited := inherited_with(new_inherited, node.text_style)
+			if control := node.control; control != nil {
+				control.typography = inherited_typography(new_box_inherited)
+				control.transform = new_box_inherited.transform
+			}
 			if marker := node.marker; marker != nil {
 				item := inherited_typography(new_box_inherited)
 				marker.typography = marker_typography(marker.kind, item)

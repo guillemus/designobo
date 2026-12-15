@@ -163,7 +163,7 @@ inspector :: proc() {
 	kind := "Frame"
 	name := frame.name
 	icon_name := "frame"
-	if root && panels.placed[frame.id] {
+	if root && design_placed(app.designs, frame.id, tick_alloc()) {
 		icon_name = "component"
 		kind = "Component"
 	}

@@ -2235,14 +2235,17 @@ box_prop :: proc(
 	case .Row_Gap, .Column_Gap:
 		if value == "normal" do return true, known
 
+		axis := 1
+		if decl.prop == "row-gap" do axis = 0
 		if strings.contains(value, "%") {
-			style.gap_percent[0 if decl.prop == "row-gap" else 1] = value
+			style.gap_percent[axis] = value
 			return true, known
 		}
 
 		gap, ok := computer_length(computer, decl, nil)
 		if !ok do return false, known
 
+		style.gap_percent[axis] = ""
 		if decl.prop == "row-gap" {
 			style.row_gap = gap
 		} else {
