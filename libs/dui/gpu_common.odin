@@ -9,6 +9,8 @@ import sdl "libs/sdl3"
 
 LAYER_DEPTH :: 16
 LAYER_MAX :: 8192
+// Texels past a layer pass's rect that it clears, for blurs and filtering to read.
+LAYER_PAD :: 32
 
 CAMERA_IDENTITY :: [4]f32{1, 0, 0, 0}
 
@@ -71,14 +73,26 @@ backdrop_region :: proc(view: [8]f32, rect: [4]f32, layer: Gpu_Texture) -> Backd
 
 // Runs a batch's draw commands in the open pass, layer markers included.
 gpu_commands :: proc(renderer: ^Renderer, commands: []Draw_Command) {
-	for &command in commands {
+	for &command, index in commands {
+		// A pass under a layer that ends stays shut when the next command opens a pass anyway.
+		next_opens := false
+		if index + 1 < len(commands) {
+			next := commands[index + 1]
+			next_opens = next.layer > 0 || next.backdrop > 0
+		}
 		switch {
 		case command.layer > 0:
-			gpu_layer_begin(renderer, int(command.layer) - 1, command.layer_rect)
+			scale := command.layer_scale if command.layer_scale > 0 else 1
+			gpu_layer_begin(renderer, int(command.layer) - 1, command.layer_rect, scale)
 		case command.layer < 0:
-			gpu_layer_end(renderer)
+			gpu_layer_end(renderer, reopen = !next_opens)
 		case command.backdrop > 0:
-			gpu_backdrop_copy(renderer, int(command.backdrop) - 1, command.layer_rect)
+			gpu_backdrop_copy(
+				renderer,
+				int(command.backdrop) - 1,
+				command.layer_rect,
+				reopen = !next_opens,
+			)
 		case command.copy != 0:
 			gpu_copy_texture(
 				renderer,

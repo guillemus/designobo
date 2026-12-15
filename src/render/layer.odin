@@ -68,6 +68,7 @@ layer_draw :: proc() -> bool {
 	in_place := layer_in_place()
 	// Two builds of the same scene at final quality draw the same pixels where both reach.
 	same_build := cache.builds == layer.builds
+	// A strip's backdrop would read the moved pixels; pixels kept in place need no strips.
 	moves :=
 		layer.valid &&
 		layer.in_place &&
@@ -80,7 +81,7 @@ layer_draw :: proc() -> bool {
 		abs(shift.y) < h &&
 		layer_sources_kept() &&
 		layer_lives_follow(shift, same_build) &&
-		!layer_backdrops()
+		(shift == {} || !layer_backdrops())
 	layer.stale = false
 
 	if !moves || shift != {} {

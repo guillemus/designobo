@@ -735,12 +735,7 @@ texture_of :: proc(renderer: ^Renderer, handle: u32) -> ^sdl.GPUTexture {
 	return renderer.textures[handle].texture
 }
 
-gpu_begin_frame :: proc(
-	renderer: ^Renderer,
-	w, h: i32,
-	clear_color: sdl.FColor,
-	direct := false,
-) {
+gpu_begin_frame :: proc(renderer: ^Renderer, w, h: i32, clear_color: sdl.FColor, direct := false) {
 	_ = direct
 	ensure_cmd(renderer)
 	renderer.frame_w = u32(max(w, 1))
@@ -991,7 +986,7 @@ gpu_layer_texture :: proc(renderer: ^Renderer, depth: int, w, h: i32) -> u32 {
 	return handle
 }
 
-gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
+gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, layer_scale: f32 = 1) {
 	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
 		return
 	}
@@ -1003,11 +998,20 @@ gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 	info := renderer.pass_info
 	info.texture = layer.texture
 	info.pipeline = renderer.pipeline
-	info.view = {f32(layer.w), f32(layer.h), 0, 0, 1, -rect[0], -rect[1], 0}
+	info.view = {
+		f32(layer.w),
+		f32(layer.h),
+		0,
+		0,
+		layer_scale,
+		-rect[0] * layer_scale,
+		-rect[1] * layer_scale,
+		0,
+	}
 	pass_open(renderer, info, .CLEAR)
 }
 
-gpu_layer_end :: proc(renderer: ^Renderer) {
+gpu_layer_end :: proc(renderer: ^Renderer, reopen := true) {
 	if renderer.pass == nil || len(renderer.pass_stack) == 0 do return
 
 	sdl.EndGPURenderPass(renderer.pass)
@@ -1019,7 +1023,7 @@ gpu_copy_texture :: proc(renderer: ^Renderer, texture: u32, rect, clip: [4]f32, 
 
 // Copies the open pass's pixels under rect (in its instances' space) into the layer texture of
 // depth from its origin; what falls outside the target is left clear.
-gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
+gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, reopen := true) {
 	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
 		return
 	}
@@ -1052,7 +1056,12 @@ gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 	pass_open(renderer, info, .LOAD)
 }
 
-gpu_draw_fast :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
+gpu_draw_fast :: proc(
+	renderer: ^Renderer,
+	first, count: i32,
+	textures: [^]u32,
+	texture_count: i32,
+) {
 	_ = renderer
 	_ = first
 	_ = count

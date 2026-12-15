@@ -308,17 +308,19 @@ local_mapping :: proc(instance: ^Instance, space: Node_Space) {
 	instance.radii_y = {-space.box.x / sx, -space.box.y / sy, 1 / sx, 0}
 }
 
+// scale: the texture holds rect at that scale of a px (blur_passes).
 layer_instance :: proc(
 	texture: u32,
 	rect: [4]f32,
 	offset: [2]f32,
 	sigma: f32,
 	axis: u8,
+	scale: f32 = 1,
 ) -> Instance {
 	return {
 		rect = {rect[0] + offset.x, rect[1] + offset.y, rect[2], rect[3]},
 		clip = NO_CLIP,
-		uv = {0, 0, rect[2], rect[3]},
+		uv = {0, 0, rect[2] * scale, rect[3] * scale},
 		color0 = {255, 255, 255, 255},
 		params = {0, sigma, f32(axis), 1},
 		meta = {u8(Instance_Kind.Layer), 0, batch_slot(&state.batch, texture), 0},
@@ -337,19 +339,82 @@ pass_close :: proc() {
 	batch_layer(&state.batch, -1)
 }
 
-// Blurs texture into the layer of index to, through the one of tmp: returns to's texture.
-@(private = "file")
-blur_passes :: proc(texture: u32, tmp, to: int, rect: [4]f32, sigma: f32) -> u32 {
-	horizontal := pass_open(tmp, rect)
-	if horizontal == 0 do return texture
-	batch_push(&state.batch, layer_instance(texture, rect, {}, sigma, 1))
-	pass_close()
+// A blur samples up to 65 texels a pixel per pass, so a wide one at full size costs a frame. Past
+// twice this sigma (device px) it runs on texture halved until its sigma is under twice this.
+BLUR_LOW_SIGMA :: 4
+BLUR_MAX_HALVINGS :: 7
 
-	out := pass_open(to, rect)
-	if out == 0 do return texture
-	batch_push(&state.batch, layer_instance(horizontal, rect, {}, sigma, 2))
+// Draws source, whose texels hold rect at source_scale, into the layer of index at scale.
+@(private = "file")
+scaled_pass :: proc(
+	index: int,
+	rect: [4]f32,
+	scale: f32,
+	source: u32,
+	source_scale: f32,
+	sigma: f32,
+	axis: u8,
+) -> u32 {
+	w := i32(math.ceil(rect[2] * scale)) + 1
+	h := i32(math.ceil(rect[3] * scale)) + 1
+	texture := gpu_layer_texture(index, w, h)
+	if texture == 0 do return 0
+
+	batch_layer(&state.batch, i32(index + 1), rect, scale)
+	batch_push(&state.batch, layer_instance(source, rect, {}, sigma, axis, source_scale))
 	pass_close()
-	return out
+	return texture
+}
+
+// Blurs texture into the layer of index to, through the one of tmp: returns to's texture and the
+// scale it holds rect at, below 1 when the blur ran smaller and upscale is false.
+@(private = "file")
+blur_passes :: proc(
+	texture: u32,
+	tmp, to: int,
+	rect: [4]f32,
+	sigma: f32,
+	upscale := true,
+) -> (
+	u32,
+	f32,
+) {
+	halvings := 0
+	for halvings < BLUR_MAX_HALVINGS && sigma >= BLUR_LOW_SIGMA * f32(u32(2) << uint(halvings)) {
+		halvings += 1
+	}
+
+	low := f32(1) / f32(u32(1) << uint(halvings))
+	// The 2x2 averages and the bilinear upscale blur by about half a low texel more.
+	low_sigma := sigma * low
+	if halvings > 0 do low_sigma = math.sqrt(max(low_sigma * low_sigma - 0.25, 0.25))
+
+	// The passes alternate between tmp and to, ending in to.
+	passes := halvings + 2 + (1 if halvings > 0 && upscale else 0)
+	targets := [2]int{to, tmp}
+	source := texture
+	scale := f32(1)
+	for pass in 0 ..< passes {
+		index := targets[(passes - 1 - pass) % 2]
+		next_scale := scale
+		pass_sigma: f32
+		axis: u8
+		switch {
+		case pass < halvings:
+			next_scale = scale / 2
+		case pass < halvings + 2:
+			pass_sigma = low_sigma
+			axis = 1 if pass == halvings else 2
+		case:
+			next_scale = 1
+		}
+
+		out := scaled_pass(index, rect, next_scale, source, scale, pass_sigma, axis)
+		if out == 0 do return texture, 1
+		source = out
+		scale = next_scale
+	}
+	return source, scale
 }
 
 // Draws a closed layer back through its node's effects. The layer's texture is the one of depth
@@ -404,15 +469,22 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 		has_matrix^ = false
 	}
 
-	for filter in effect.filters[:effect.filter_count] {
+	// Below 1 when the last blur left its texture small (blur_passes): only the composite reads it.
+	texture_scale := f32(1)
+	filters := effect.filters[:effect.filter_count]
+	for filter, index in filters {
 		#partial switch filter.kind {
 		case .Blur:
 			flush_matrix(&texture, &current, depths, rect, &colors, &has_matrix)
 			sigma := filter.amount * scale
 			if sigma < 0.05 do continue
 
+			upscale := effect.blend != 0
+			for later in filters[index + 1:] {
+				if later.kind == .Blur || later.kind == .Drop_Shadow do upscale = true
+			}
 			next := 1 - current
-			texture = blur_passes(texture, tmp, depths[next], rect, sigma)
+			texture, texture_scale = blur_passes(texture, tmp, depths[next], rect, sigma, upscale)
 			current = next
 
 		case .Drop_Shadow:
@@ -421,8 +493,20 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 			offset := [2]f32{filter.x, filter.y} * scale
 
 			source := texture
+			source_scale := f32(1)
 			axis: u8
-			if sigma >= 0.05 {
+			if sigma >= 2 * BLUR_LOW_SIGMA {
+				source, source_scale = blur_passes(
+					texture,
+					int(done.depth) + 2,
+					tmp,
+					rect,
+					sigma,
+					upscale = false,
+				)
+				if source != texture do sigma = 0
+			}
+			if source == texture && sigma >= 0.05 {
 				horizontal := pass_open(tmp, rect)
 				if horizontal == 0 do continue
 				batch_push(&state.batch, layer_instance(texture, rect, {}, sigma, 1))
@@ -434,7 +518,7 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 			next := 1 - current
 			out := pass_open(depths[next], rect)
 			if out == 0 do continue
-			shadow := layer_instance(source, rect, offset, sigma, axis)
+			shadow := layer_instance(source, rect, offset, sigma, axis, source_scale)
 			shadow.color1 = filter.color
 			shadow.meta[3] = 1
 			batch_push(&state.batch, shadow)
@@ -449,7 +533,7 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 		}
 	}
 
-	instance := layer_instance(texture, rect, {}, 0, 0)
+	instance := layer_instance(texture, rect, {}, 0, 0, texture_scale)
 	instance.params.w = done.layer_fade
 
 	flags: u32
@@ -579,10 +663,10 @@ draw_backdrop :: proc(
 	space := state.batch.space
 	defer state.batch.space = space
 
-	backdrop := backdrop_capture(effect, box, geometry.scale.x, int(clip_frame.depth))
+	backdrop := backdrop_capture(effect, box, geometry.scale.x, int(clip_frame.depth), false)
 	if backdrop.texture == 0 do return
 
-	instance := layer_instance(backdrop.texture, backdrop.rect, {}, 0, 0)
+	instance := layer_instance(backdrop.texture, backdrop.rect, {}, 0, 0, backdrop.scale)
 	instance.params.w = opacity
 	if backdrop.has_matrix {
 		instance_record(&instance, effect_record(EFFECT_MATRIX, 0, 0, 0, backdrop.colors))
@@ -594,17 +678,21 @@ draw_backdrop :: proc(
 Backdrop :: struct {
 	texture:    u32,
 	rect:       [4]f32, // device px
+	// The scale texture holds rect at (blur_passes).
+	scale:      f32,
 	colors:     Color_Matrix,
 	has_matrix: bool,
 }
 
 // What is drawn under box so far (device px), blurred into the layers above depth; the other
-// backdrop filters are left in colors, for the shader.
+// backdrop filters are left in colors, for the shader. Without upscale a wide blur's texture stays
+// small.
 backdrop_capture :: proc(
 	effect: ^Effect,
 	box: Rect,
 	scale: f32,
 	depth: int,
+	upscale := true,
 ) -> (
 	backdrop: Backdrop,
 ) {
@@ -629,14 +717,28 @@ backdrop_capture :: proc(
 	dui.batch_backdrop(&state.batch, depths[0], rect)
 	current := 0
 
+	last_blur := -1
+	filters := effect.backdrop[:effect.backdrop_count]
+	for filter, index in filters {
+		if filter.kind == .Blur do last_blur = index
+	}
+
 	backdrop.colors = MATRIX_IDENTITY
-	for filter in effect.backdrop[:effect.backdrop_count] {
+	backdrop.scale = 1
+	for filter, index in filters {
 		#partial switch filter.kind {
 		case .Blur:
 			sigma := filter.amount * scale
 			if sigma < 0.05 do continue
 			next := 1 - current
-			texture = blur_passes(texture, tmp, depths[next], rect, sigma)
+			texture, backdrop.scale = blur_passes(
+				texture,
+				tmp,
+				depths[next],
+				rect,
+				sigma,
+				upscale || index != last_blur,
+			)
 			current = next
 		case .Drop_Shadow:
 		case:
@@ -783,9 +885,9 @@ draw_text_shadows :: proc(
 		pass_close()
 
 		state.batch.space = DEVICE_SPACE
-		blurred := blur_passes(glyphs, depth + 1, depth + 2, rect, sigma)
+		blurred, blurred_scale := blur_passes(glyphs, depth + 1, depth + 2, rect, sigma, false)
 		state.batch.space = {MAT2_IDENTITY, space.clip_xform, space.outer, {}}
-		instance := layer_instance(blurred, rect, {}, 0, 0)
+		instance := layer_instance(blurred, rect, {}, 0, 0, blurred_scale)
 		instance.params.w = opacity
 		instance.clip = clip_frame.clip
 		instance.clip_radii = clip_frame.radii

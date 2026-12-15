@@ -92,6 +92,8 @@ Draw_Command :: struct {
 	used:         int,
 	layer:        i32,
 	layer_rect:   [4]f32,
+	// A layer drawn at this scale of its instances' space; 0 is 1.
+	layer_scale:  f32,
 	// With backdrop (a layer depth + 1), copies the target's pixels under layer_rect into that
 	// layer's texture from its origin, for blend modes and backdrop filters to read.
 	backdrop:     i32,
@@ -136,10 +138,12 @@ batch_begin :: proc(batch: ^Batch) {
 }
 
 batch_can_fast :: #force_inline proc(batch: ^Batch) -> bool {
-	return batch.fast_enabled &&
+	return(
+		batch.fast_enabled &&
 		batch.space.xform == MAT2_IDENTITY &&
 		batch.space.clip_xform == MAT2_IDENTITY &&
-		batch.space.outer.z >= 1e8
+		batch.space.outer.z >= 1e8 \
+	)
 }
 
 batch_ensure_fast :: #force_inline proc(batch: ^Batch) {
@@ -256,11 +260,12 @@ batch_rotated :: #force_inline proc(batch: ^Batch) -> bool {
 }
 
 // Marks where a layer opens (depth + 1, its device rect) or closes (-1) between draws.
-batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}) {
+// scale draws the layer smaller than rect: its texels start at rect's origin, at scale of a px.
+batch_layer :: proc(batch: ^Batch, layer: i32, rect: [4]f32 = {}, scale: f32 = 1) {
 	batch_close(batch)
 	append(
 		&batch.commands,
-		Draw_Command{first = len(batch.instances), layer = layer, layer_rect = rect},
+		{first = len(batch.instances), layer = layer, layer_rect = rect, layer_scale = scale},
 	)
 }
 

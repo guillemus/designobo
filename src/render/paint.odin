@@ -115,6 +115,36 @@ paint_record :: proc(layer: ^Fill_Layer, size: [2]f32, border: [4]f32) -> u32 {
 	return at
 }
 
+// Where a radial gradient layer paints, in its node's px: the box round the ellipse past which
+// every stop is transparent. False when it may paint anywhere in the box.
+paint_reach :: proc(layer: ^Fill_Layer, size: [2]f32) -> (reach: [4]f32, ok: bool) {
+	gradient := &layer.gradient
+	// A tile smaller than the box, or moved, repeats into it.
+	if gradient.kind != .Radial ||
+	   gradient.repeating ||
+	   layer.bg_sized ||
+	   gradient.tile_pos != {} {
+		return
+	}
+
+	stops, _ := resolved_stops(gradient, size)
+	last_painted := -1
+	for stop, index in stops {
+		if stop.color.a > 0 do last_painted = index
+	}
+	if last_painted == len(stops) - 1 do return
+	if last_painted < 0 do return {}, true
+
+	center := [2]f32{gradient.at[0], gradient.at[1]}
+	for axis in 0 ..< 2 {
+		if axis in gradient.at_pct do center[axis] *= size[axis]
+	}
+	radius := radial_radius(gradient, center, size)
+	end := stops[last_painted + 1].pos
+	extent := [2]f32{max(radius.x, 1e-3), max(radius.y, 1e-3)} * max(end, 0)
+	return {center.x - extent.x, center.y - extent.y, 2 * extent.x, 2 * extent.y}, true
+}
+
 // The radii of a radial gradient centred at center in a w*h tile, as CSS sizes its ending shape.
 radial_radius :: proc(gradient: ^Gradient, center, tile: [2]f32) -> [2]f32 {
 	sides := [2]f32{min(center.x, tile.x - center.x), min(center.y, tile.y - center.y)}

@@ -1418,6 +1418,31 @@ push_box :: proc(
 		return
 	}
 
+	// A radial glow is often a small part of a big box: the quad stops where it turns transparent.
+	plain :=
+		state.batch.space.xform == MAT2_IDENTITY && state.batch.space.clip_xform == MAT2_IDENTITY
+	if instance.meta[1] == u8(Instance_Fill.Paint) &&
+	   stroke_w <= 0 &&
+	   node.stroke_width <= 0 &&
+	   node.bleed == {} &&
+	   plain &&
+	   instance.clip_radii == {} &&
+	   instance.clip_radii_y == {} {
+		reach, ok := paint_reach(&frame.fills[node.gradient], {node.box.w, node.box.h})
+		if ok {
+			painted := Rect {
+				box.x + reach[0] * scale - 1,
+				box.y + reach[1] * scale - 1,
+				reach[2] * scale + 2,
+				reach[3] * scale + 2,
+			}
+			clip := instance.clip
+			kept := rect_intersect({clip[0], clip[1], clip[2], clip[3]}, painted)
+			if kept.w <= 0 || kept.h <= 0 do return
+			instance.clip = {kept.x, kept.y, kept.w, kept.h}
+		}
+	}
+
 	batch_push(&state.batch, instance)
 }
 

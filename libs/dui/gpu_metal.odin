@@ -72,6 +72,8 @@ Pass_Info :: struct {
 	storage:     [2]^Mtl_Buffer,
 	// Where draws land, in the target's pixels; empty: the whole target.
 	scissor:     [4]f32,
+	// The pass's corner of its texture that it clears, draws and stores; zero: all of it.
+	area:        [2]u32,
 }
 
 // Shared memory a command buffer writes into as it is recorded: instances or upload data. It
@@ -122,11 +124,11 @@ Damage_Record :: struct {
 }
 
 Gpu_Backend :: struct {
-	device:            ^Mtl_Device,
-	queue:             Obj,
-	metal_view:        sdl.MetalView,
-	layer:             Obj,
-	format:            Mtl_Pixel_Format,
+	device:                ^Mtl_Device,
+	queue:                 Obj,
+	metal_view:            sdl.MetalView,
+	layer:                 Obj,
+	format:                Mtl_Pixel_Format,
 	pipeline:              Obj,
 	// The same shader without blending: what it draws replaces what it covers.
 	pipeline_replace:      Obj,
@@ -135,50 +137,52 @@ Gpu_Backend :: struct {
 	attribs:               [dynamic]Attrib,
 	// Draw texture uploads (R8, RGBA8, the target format), copy a frame to the window, read
 	// textures back.
-	utility:           Obj,
-	upload_pipelines:  [3]Obj,
-	present_pipeline:  Obj,
+	utility:               Obj,
+	upload_pipelines:      [3]Obj,
+	present_pipeline:      Obj,
 	// Draws a texture 1:1 over what is there (gpu_copy_texture).
-	copy_pipeline:     Obj,
-	download_pipeline: Obj,
+	copy_pipeline:         Obj,
+	download_pipeline:     Obj,
 	// Kept from one texture_read into the caller's buffer to the next.
-	read_buffer:       ^Mtl_Buffer,
-	sampler:           Obj,
-	buffers:           [dynamic]Kept_Buffer,
-	free_buffers:      [dynamic]u32,
-	doomed:            [dynamic]Doomed,
+	read_buffer:           ^Mtl_Buffer,
+	sampler:               Obj,
+	buffers:               [dynamic]Kept_Buffer,
+	free_buffers:          [dynamic]u32,
+	doomed:                [dynamic]Doomed,
 	// The last command buffer each storage or kept buffer was bound in.
-	bound:             map[^Mtl_Buffer]u64,
-	empty:             ^Mtl_Texture,
-	empty_storage:     ^Mtl_Buffer,
-	uploads:           [dynamic]Upload,
-	leases:            [dynamic]Lease,
-	instance_lease:    Lease,
-	fast_lease:        Lease,
-	upload_lease:      Lease,
-	command_buffer:    ^Mtl_Command_Buffer,
-	pass:              Obj,
-	pass_info:         Pass_Info,
-	pass_stack:        [dynamic]Pass_Info,
+	bound:                 map[^Mtl_Buffer]u64,
+	empty:                 ^Mtl_Texture,
+	empty_storage:         ^Mtl_Buffer,
+	uploads:               [dynamic]Upload,
+	leases:                [dynamic]Lease,
+	instance_lease:        Lease,
+	fast_lease:            Lease,
+	upload_lease:          Lease,
+	command_buffer:        ^Mtl_Command_Buffer,
+	pass:                  Obj,
+	pass_info:             Pass_Info,
+	pass_stack:            [dynamic]Pass_Info,
+	// pass_info's pass was closed under a layer and not reopened, as another pass follows.
+	parked:                bool,
 	// The command buffer being recorded; those before it went to the GPU, and every one up to
 	// `completed` is done.
-	serial:            u64,
-	completed:         u64,
-	in_flight:         [dynamic]In_Flight,
-	fence:             Gpu_Fence,
-	readback_fence:      Gpu_Fence,
-	unified_memory:      bool,
-	pass_desc:           Obj,
+	serial:                u64,
+	completed:             u64,
+	in_flight:             [dynamic]In_Flight,
+	fence:                 Gpu_Fence,
+	readback_fence:        Gpu_Fence,
+	unified_memory:        bool,
+	pass_desc:             Obj,
 	// Direct-to-CAMetalLayer rendering: skips offscreen main.texture + present_texture pass.
-	direct_frame:        bool,
-	frame_drawable:      Obj,
-	frame_tex:           ^Mtl_Texture,
-	layer_has_drawables: bool,
-	layer_trimmed:       bool,
-	drawable_slots:      [MAX_DRAWABLE_SLOTS]Drawable_Slot,
-	drawable_slot_count: int,
-	damage_history:      [MAX_DAMAGE_HISTORY]Damage_Record,
-	damage_epoch:        u64,
+	direct_frame:          bool,
+	frame_drawable:        Obj,
+	frame_tex:             ^Mtl_Texture,
+	layer_has_drawables:   bool,
+	layer_trimmed:         bool,
+	drawable_slots:        [MAX_DRAWABLE_SLOTS]Drawable_Slot,
+	drawable_slot_count:   int,
+	damage_history:        [MAX_DAMAGE_HISTORY]Damage_Record,
+	damage_epoch:          u64,
 }
 
 Mtl_Region :: struct {
@@ -869,8 +873,11 @@ begin_pass :: proc(
 	load: UInt,
 	clear_color: sdl.FColor,
 	level: u32 = 0,
+	area: [2]u32 = {},
 ) -> Obj {
 	descriptor := renderer.pass_desc
+	msg(nil, descriptor, "setRenderTargetWidth:", UInt(area.x))
+	msg(nil, descriptor, "setRenderTargetHeight:", UInt(area.y))
 	attachments := msg(Obj, descriptor, "colorAttachments")
 	attachment := msg(Obj, attachments, "objectAtIndexedSubscript:", UInt(0))
 	msg(nil, attachment, "setTexture:", texture)
@@ -1057,7 +1064,13 @@ utility_init :: proc(renderer: ^Renderer) {
 	renderer.copy_pipeline = render_pipeline(renderer, quad, copy_fn, renderer.format, true)
 	if fast_v != nil && fast_f != nil {
 		renderer.fast_pipeline = render_pipeline(renderer, fast_v, fast_f, renderer.format, true)
-		renderer.fast_pipeline_replace = render_pipeline(renderer, fast_v, fast_f, renderer.format, false)
+		renderer.fast_pipeline_replace = render_pipeline(
+			renderer,
+			fast_v,
+			fast_f,
+			renderer.format,
+			false,
+		)
 	}
 
 	error: Obj
@@ -1148,7 +1161,10 @@ gpu_create_texture :: proc(renderer: ^Renderer, w, h: i32, format: i32) -> u32 {
 		return 0
 	}
 
-	return new_handle(renderer, {texture = texture, w = u32(w), h = u32(h), format = format, shared = shared})
+	return new_handle(
+		renderer,
+		{texture = texture, w = u32(w), h = u32(h), format = format, shared = shared},
+	)
 }
 
 gpu_texture_is_shared :: proc(renderer: ^Renderer, handle: u32) -> bool {
@@ -1193,16 +1209,7 @@ gpu_texture_upload :: proc(
 	case TEX_TARGET:
 		texture_format = renderer.format
 	}
-	stage_texture(
-		renderer,
-		tex.texture,
-		texture_format,
-		u32(x),
-		u32(y),
-		u32(w),
-		u32(h),
-		bytes,
-	)
+	stage_texture(renderer, tex.texture, texture_format, u32(x), u32(y), u32(w), u32(h), bytes)
 }
 
 gpu_delete_texture :: proc(renderer: ^Renderer, texture: u32) {
@@ -1356,12 +1363,7 @@ metal_record_drawable :: proc(renderer: ^Renderer, frame_damage_box: [4]f32) {
 	}
 }
 
-gpu_begin_frame :: proc(
-	renderer: ^Renderer,
-	w, h: i32,
-	clear_color: sdl.FColor,
-	direct := false,
-) {
+gpu_begin_frame :: proc(renderer: ^Renderer, w, h: i32, clear_color: sdl.FColor, direct := false) {
 	ensure_cmd(renderer)
 	new_w := u32(max(w, 1))
 	new_h := u32(max(h, 1))
@@ -1488,7 +1490,14 @@ pass_open :: proc(renderer: ^Renderer, info: Pass_Info, load: UInt, clear_color 
 	info := info
 	info.bound_fast = false
 	renderer.pass_info = info
-	renderer.pass = begin_pass(renderer, renderer.command_buffer, info.texture, load, clear_color)
+	renderer.pass = begin_pass(
+		renderer,
+		renderer.command_buffer,
+		info.texture,
+		load,
+		clear_color,
+		area = info.area,
+	)
 	if renderer.pass == nil do return
 
 	pass := renderer.pass
@@ -1552,7 +1561,13 @@ gpu_pass_begin :: proc(
 	fast_vertex: ^Mtl_Buffer
 	fast_offset := 0
 	if fast_quads != nil && fast_size > 0 {
-		fast_vertex, fast_offset = lease_write(renderer, &renderer.fast_lease, fast_quads, fast_size, 16)
+		fast_vertex, fast_offset = lease_write(
+			renderer,
+			&renderer.fast_lease,
+			fast_quads,
+			fast_size,
+			16,
+		)
 	}
 	flush_uploads(renderer)
 
@@ -1567,7 +1582,7 @@ gpu_pass_begin :: proc(
 		offset      = u32(offset),
 		fast_vertex = fast_vertex,
 		fast_offset = u32(fast_offset),
-		view    = {
+		view        = {
 			f32(target_w),
 			f32(target_h),
 			0,
@@ -1577,8 +1592,8 @@ gpu_pass_begin :: proc(
 			camera[2],
 			camera[3],
 		},
-		ramp    = own.ramp if own.ramp != 0 else renderer.ramps.texture,
-		storage = {renderer.storage[0].buffer, renderer.storage[1].buffer},
+		ramp        = own.ramp if own.ramp != 0 else renderer.ramps.texture,
+		storage     = {renderer.storage[0].buffer, renderer.storage[1].buffer},
 	}
 	if own.curves.buffer != nil || own.bands.buffer != nil {
 		info.storage = {own.curves.buffer, own.bands.buffer}
@@ -1667,19 +1682,36 @@ gpu_layer_texture :: proc(renderer: ^Renderer, depth: int, w, h: i32) -> u32 {
 		renderer.layers[depth] = handle
 	} else {
 		doom(renderer, renderer.textures[handle].texture)
-		renderer.textures[handle] = {texture = texture, w = w, h = h, format = TEX_TARGET}
+		renderer.textures[handle] = {
+			texture = texture,
+			w       = w,
+			h       = h,
+			format  = TEX_TARGET,
+		}
 		renderer.texture_gens[handle] += 1
 	}
 	return handle
 }
 
-gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
-	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+// Reopens a parked pass.
+@(private)
+pass_unpark :: proc(renderer: ^Renderer) {
+	if !renderer.parked do return
+
+	renderer.parked = false
+	pass_open(renderer, renderer.pass_info, 1)
+}
+
+gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, layer_scale: f32 = 1) {
+	if renderer.pass == nil && !renderer.parked do return
+	if depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+		pass_unpark(renderer)
 		return
 	}
 
 	layer := renderer.textures[renderer.layers[depth]]
-	end_pass(renderer.pass)
+	if !renderer.parked do end_pass(renderer.pass)
+	renderer.parked = false
 	append(&renderer.pass_stack, renderer.pass_info)
 
 	info := renderer.pass_info
@@ -1691,21 +1723,40 @@ gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 	if scissor := renderer.pass_info.scissor; scissor[2] > 0 {
 		view := renderer.pass_info.view
 		scale := view[4] if view[4] > 0 else 1
-		x0 := math.floor((scissor[0] - view[5]) / scale - rect[0]) - 1
-		y0 := math.floor((scissor[1] - view[6]) / scale - rect[1]) - 1
-		x1 := math.ceil((scissor[0] + scissor[2] - view[5]) / scale - rect[0]) + 1
-		y1 := math.ceil((scissor[1] + scissor[3] - view[6]) / scale - rect[1]) + 1
+		x0 := math.floor(((scissor[0] - view[5]) / scale - rect[0]) * layer_scale) - 1
+		y0 := math.floor(((scissor[1] - view[6]) / scale - rect[1]) * layer_scale) - 1
+		x1 := math.ceil(((scissor[0] + scissor[2] - view[5]) / scale - rect[0]) * layer_scale) + 1
+		y1 := math.ceil(((scissor[1] + scissor[3] - view[6]) / scale - rect[1]) * layer_scale) + 1
 		info.scissor = {x0, y0, max(x1 - x0, 1), max(y1 - y0, 1)}
 	}
-	info.view = {f32(layer.w), f32(layer.h), 0, 0, 1, -rect[0], -rect[1], 0}
+	// Blurs read a little past the layer's rect: those texels are cleared too.
+	info.area = {
+		min(layer.w, u32(math.ceil(rect[2] * layer_scale)) + LAYER_PAD),
+		min(layer.h, u32(math.ceil(rect[3] * layer_scale)) + LAYER_PAD),
+	}
+	info.view = {
+		f32(info.area.x),
+		f32(info.area.y),
+		0,
+		0,
+		layer_scale,
+		-rect[0] * layer_scale,
+		-rect[1] * layer_scale,
+		0,
+	}
 	pass_open(renderer, info, 2)
 }
 
-gpu_layer_end :: proc(renderer: ^Renderer) {
+// reopen false leaves the pass under the layer parked, for a pass that follows straight away: it
+// saves loading and storing its whole target.
+gpu_layer_end :: proc(renderer: ^Renderer, reopen := true) {
 	if renderer.pass == nil || len(renderer.pass_stack) == 0 do return
 
 	end_pass(renderer.pass)
-	pass_open(renderer, pop(&renderer.pass_stack), 1)
+	renderer.pass = nil
+	renderer.pass_info = pop(&renderer.pass_stack)
+	renderer.parked = true
+	if reopen do pass_unpark(renderer)
 }
 
 Mtl_Origin :: struct {
@@ -1714,16 +1765,24 @@ Mtl_Origin :: struct {
 
 // Copies the open pass's pixels under rect (in its instances' space) into the layer texture of
 // depth from its origin; what falls outside the target is left clear.
-gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
-	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, reopen := true) {
+	if renderer.pass == nil && !renderer.parked do return
+	if depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+		pass_unpark(renderer)
 		return
 	}
 
 	info := renderer.pass_info
 	copy := backdrop_region(info.view, rect, renderer.textures[renderer.layers[depth]])
 	layer := renderer.textures[renderer.layers[depth]]
-	end_pass(renderer.pass)
-	end_pass(begin_pass(renderer, renderer.command_buffer, layer.texture, 2, {}))
+	if !renderer.parked do end_pass(renderer.pass)
+	renderer.pass = nil
+	renderer.parked = true
+	area := [2]u32 {
+		min(layer.w, u32(max(rect[2], 0)) + LAYER_PAD),
+		min(layer.h, u32(max(rect[3], 0)) + LAYER_PAD),
+	}
+	end_pass(begin_pass(renderer, renderer.command_buffer, layer.texture, 2, {}, area = area))
 
 	if copy.w > 0 && copy.h > 0 {
 		pool := objc_autoreleasePoolPush()
@@ -1745,7 +1804,7 @@ gpu_backdrop_copy :: proc(renderer: ^Renderer, depth: int, rect: [4]f32) {
 		msg(nil, blit, "endEncoding")
 		objc_autoreleasePoolPop(pool)
 	}
-	pass_open(renderer, info, 1)
+	if reopen do pass_unpark(renderer)
 }
 
 gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
@@ -1777,7 +1836,9 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 
 	ramp_h := renderer.pass_info.ramp
 	ramp_tex := renderer.empty
-	if ramp_h != 0 && int(ramp_h) < len(renderer.textures) && renderer.textures[ramp_h].texture != nil {
+	if ramp_h != 0 &&
+	   int(ramp_h) < len(renderer.textures) &&
+	   renderer.textures[ramp_h].texture != nil {
 		renderer.textures[ramp_h].bound_serial = serial
 		ramp_tex = renderer.textures[ramp_h].texture
 	}
@@ -1796,7 +1857,12 @@ gpu_draw :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, textu
 	)
 }
 
-gpu_draw_fast :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, texture_count: i32) {
+gpu_draw_fast :: proc(
+	renderer: ^Renderer,
+	first, count: i32,
+	textures: [^]u32,
+	texture_count: i32,
+) {
 	if renderer.pass == nil || renderer.pass_info.fast_vertex == nil do return
 
 	pass := renderer.pass
@@ -1821,7 +1887,13 @@ gpu_draw_fast :: proc(renderer: ^Renderer, first, count: i32, textures: [^]u32, 
 				slots[slot_idx] = renderer.textures[h].texture
 			}
 		}
-		msg(nil, pass, "setFragmentTextures:withRange:", &slots[0], Ns_Range{1, UInt(texture_count)})
+		msg(
+			nil,
+			pass,
+			"setFragmentTextures:withRange:",
+			&slots[0],
+			Ns_Range{1, UInt(texture_count)},
+		)
 	}
 	msg(
 		nil,
@@ -1926,6 +1998,7 @@ gpu_pass_replace :: proc(renderer: ^Renderer, replace: bool) {
 }
 
 gpu_pass_end :: proc(renderer: ^Renderer) {
+	renderer.parked = false
 	for renderer.pass != nil && len(renderer.pass_stack) > 0 {
 		gpu_layer_end(renderer)
 	}
@@ -2258,7 +2331,16 @@ gpu_create_image :: proc(renderer: ^Renderer, decoded: ^Decoded) -> u32 {
 		level_start += level_bytes
 	}
 
-	return new_handle(renderer, {texture = texture, w = u32(decoded.w), h = u32(decoded.h), format = TEX_RGBA8, shared = shared})
+	return new_handle(
+		renderer,
+		{
+			texture = texture,
+			w = u32(decoded.w),
+			h = u32(decoded.h),
+			format = TEX_RGBA8,
+			shared = shared,
+		},
+	)
 }
 
 gpu_offscreen_open :: proc(renderer: ^Renderer, density: f32) -> bool {
