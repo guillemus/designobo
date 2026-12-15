@@ -17,6 +17,18 @@ Free for personal use. Development is funded by [licenses](https://designobo.com
 - **Local-first.** Your projects live on your Mac and work offline. No account.
 - **Fast.** Native code, no Electron.
 
+## Build from source
+
+You need a Mac with Apple silicon, Xcode's command line tools, [mise](https://mise.jdx.dev) and [Nushell](https://www.nushell.sh).
+
+```sh
+git clone https://github.com/guillemus/designobo
+cd designobo
+mise trust
+mise run build:app
+open build/Designobo.app
+```
+
 ## Feedback
 
 Report bugs and share ideas in [issues](https://github.com/guillemus/designobo/issues).

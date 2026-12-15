@@ -2,6 +2,7 @@
 # Copies the local checkouts into libs/: dui (DUI_DIR, or ~/projects/dui), built first, and dsql
 # (DSQL_DIR, or ~/projects/dsql).
 use lib.nu repo
+use dui-lib.nu tag
 
 def version [] {
     let rev = ^git rev-parse --short HEAD | str trim
@@ -22,6 +23,10 @@ def main [] {
     let dui = $env.DUI_DIR? | default ($env.HOME | path join projects/dui)
     do { cd $dui; ^mise run dist }
     sync dui $dui build/dist/dui
+    let changed = ^git -C $dui diff --quiet $tag -- deps | complete
+    if $changed.exit_code != 0 {
+        print $"dui's deps/ changed since ($tag): tag a dui release and update tools/dui-lib.nu, or fresh clones link the old library"
+    }
 
     let dsql = $env.DSQL_DIR? | default ($env.HOME | path join projects/dsql)
     sync dsql $dsql dsql
