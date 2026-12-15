@@ -76,7 +76,10 @@ open_onboarding :: proc(step := Onboard_Step.Animation) {
 	context.allocator = arena.reset(&onboarding.arena)
 	onboarding.report = setup_check()
 	for agent_state, i in onboarding.report.agents {
-		onboarding.picked[i] = agent_state.linked
+		// Until the skill is installed, start with the agents this Mac has. After that, an
+		// unlinked one was unticked on purpose.
+		first_install := !onboarding.report.skill.ok
+		onboarding.picked[i] = agent_state.linked || (first_install && agent_state.found)
 	}
 
 	app.screen = .Welcome

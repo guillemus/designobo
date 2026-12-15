@@ -340,9 +340,12 @@ tick :: proc() {
 	perf_overlay()
 	rec_overlay()
 	export_step()
+	if dui.help_item(dui_host.ui, "Report a Bug") do open_url(REPORT_BUG_URL)
 	// ⌘W goes back to the dashboard rather than closing the window.
 	dui_host.ui.closes_tab = true
 }
+
+REPORT_BUG_URL :: "https://github.com/guillemus/designobo/issues/new"
 
 DESIGNOBO_DEV :: #config(DESIGNOBO_DEV, false)
 

@@ -44,7 +44,7 @@ def section [log: string, name: string] {
 # the skill and command only in the test home.
 def --env onboarding [] {
     let home = $"($out)/welcome-home" | path expand
-    mkdir $home
+    mkdir $home $"($home)/.claude"
     $env.HOME = $home
     $env.PATH = $env.PATH | prepend $"($home)/.local/bin"
     let setup = "idle;key:cmd+k;type:Welcome and setup;wait:150;key:enter;wait:200;key:esc;wait:800"
@@ -60,6 +60,8 @@ def --env onboarding [] {
     drive $log $"($setup);click:@Install;idle;status;snapshot;shot:($out)/welcome.png"
     expect $log $welcome "install opens Welcome directly"
     is ($"($home)/.agents/skills/designobo/SKILL.md" | path exists) "setup installed the skill"
+    is ($"($home)/.claude/skills/designobo/SKILL.md" | path exists) "setup links the skill to an agent it detects"
+    is (not ($"($home)/.kiro" | path exists)) "and not to one it doesn't"
     for n in 1..5 {
         expect $log $'frame "Stereo 0($n) ·' $"tour frame ($n) is visible"
     }

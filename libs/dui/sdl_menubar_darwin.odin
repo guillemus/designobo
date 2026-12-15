@@ -285,11 +285,21 @@ menubar_install :: proc(win: ^Window) {
 	bar.windows = window
 
 	bar.help = add_top(main_menu, "Help")
-	title := strings.clone_from_cstring(sdl.GetWindowTitle(win.window), context.temp_allocator)
-	help_title := strings.concatenate({title, " Help"}, context.temp_allocator)
-	add_item(bar.help, help_title, "?", MASK_COMMAND, -1, "showHelp:")
-	bar.help_base = 1
+	// Without a help book, showHelp: only says that help isn't available.
+	if has_help_book() {
+		title := strings.clone_from_cstring(sdl.GetWindowTitle(win.window), context.temp_allocator)
+		help_title := strings.concatenate({title, " Help"}, context.temp_allocator)
+		add_item(bar.help, help_title, "?", MASK_COMMAND, -1, "showHelp:")
+		bar.help_base = 1
+	}
 	send(nil, app, "setHelpMenu:", bar.help)
+}
+
+@(private = "file")
+has_help_book :: proc() -> bool {
+	bundle := send(^NS.Object, ns_cls("NSBundle"), "mainBundle")
+	key := ns_text("CFBundleHelpBookName")
+	return send(^NS.Object, bundle, "objectForInfoDictionaryKey:", key) != nil
 }
 
 // Puts the app's own Help items after the standard one when they changed, and checks the key
@@ -312,7 +322,7 @@ menubar_sync :: proc(win: ^Window) {
 	for NS.Integer(bar.help_base) < send(NS.Integer, bar.help, "numberOfItems") {
 		send(nil, bar.help, "removeItemAtIndex:", NS.Integer(bar.help_base))
 	}
-	if len(ui.app_menu.help) > 0 {
+	if bar.help_base > 0 && len(ui.app_menu.help) > 0 {
 		add_separator(bar.help)
 	}
 	for label, label_idx in ui.app_menu.help {
