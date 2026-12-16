@@ -70,6 +70,8 @@ Scheduler :: struct {
 	margin:         f64,
 	start:          f64,
 	waited:         f64,
+	// GPU time of every command buffer finished so far, where the backend tells (Metal).
+	gpu_ms:         f64,
 	spent:          f64,
 	history:        [SCHED_HISTORY]f64,
 	at:             int,

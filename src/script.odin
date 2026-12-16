@@ -24,6 +24,7 @@ import "libs:dui"
 //   record-real-stop
 //   home  open:name  page:name  visit:name  select:id,id  deselect  tool:move|hand  frame:name  fit
 //   pan:dx,dy[,ms]           glide the canvas by wheeling at the pointer
+//   coast:dx,dy,frames       move the canvas by dx,dy points on every frame, to measure one
 //   cam:u,v,zoom             centre the canvas on a point of the page's bounds (0..1), at a zoom
 //   camfit:u,v,k             the same at k times the zoom that fits the page
 //   camon:n,zoom             centre the canvas on the page's nth screen, at a zoom
@@ -89,6 +90,7 @@ script_init :: proc() {
 		{"camfit", step_camfit},
 		{"camon", step_camon},
 		{"pan", step_pan},
+		{"coast", step_coast},
 		{"record-real", step_record_real},
 		{"record-real-stop", step_record_real_stop},
 		{"quit", step_quit},
@@ -428,6 +430,23 @@ step_pan :: proc(ui: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
 			dui.script_later(ui, tprintf("wheel:%v,%v|%v", at.x, at.y, numbers[1] / f32(steps)))
 		}
 	}
+	return .Next
+}
+
+@(private = "file")
+step_coast :: proc(_: ^dui.UI, arg: string, _: rawptr) -> dui.Script_Result {
+	@(static) frames_done: int
+	numbers := parse_numbers(arg)
+	if len(numbers) < 3 {
+		fail("coast:%s wants dx,dy,frames", arg)
+		return .Next
+	}
+
+	render.camera_pan_by(f64(numbers[0]), f64(numbers[1]))
+	frames_done += 1
+	if frames_done < int(numbers[2]) do return .Again
+
+	frames_done = 0
 	return .Next
 }
 

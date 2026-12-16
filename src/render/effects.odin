@@ -344,7 +344,8 @@ pass_close :: proc() {
 BLUR_LOW_SIGMA :: 4
 BLUR_MAX_HALVINGS :: 7
 
-// Draws source, whose texels hold rect at source_scale, into the layer of index at scale.
+// Draws source, whose texels hold rect at source_scale, into the layer of index at scale, or into
+// the texture of keep.
 @(private = "file")
 scaled_pass :: proc(
 	index: int,
@@ -354,13 +355,20 @@ scaled_pass :: proc(
 	source_scale: f32,
 	sigma: f32,
 	axis: u8,
+	keep: Maybe(Blur_Keep) = nil,
 ) -> u32 {
 	w := i32(math.ceil(rect[2] * scale)) + 1
 	h := i32(math.ceil(rect[3] * scale)) + 1
-	texture := gpu_layer_texture(index, w, h)
+	texture, target: u32
+	if kept, ok := keep.?; ok {
+		target = bake_keep(kept.node, kept.kind, kept.transform, rect, scale, w, h)
+		texture = target
+	} else {
+		texture = gpu_layer_texture(index, w, h)
+	}
 	if texture == 0 do return 0
 
-	batch_layer(&state.batch, i32(index + 1), rect, scale)
+	batch_layer(&state.batch, i32(index + 1), rect, scale, target)
 	batch_push(&state.batch, layer_instance(source, rect, {}, sigma, axis, source_scale))
 	pass_close()
 	return texture
@@ -375,6 +383,7 @@ blur_passes :: proc(
 	rect: [4]f32,
 	sigma: f32,
 	upscale := true,
+	keep: Maybe(Blur_Keep) = nil,
 ) -> (
 	u32,
 	f32,
@@ -409,17 +418,46 @@ blur_passes :: proc(
 			next_scale = 1
 		}
 
-		out := scaled_pass(index, rect, next_scale, source, scale, pass_sigma, axis)
+		kept: Maybe(Blur_Keep)
+		if pass == passes - 1 do kept = keep
+		out := scaled_pass(index, rect, next_scale, source, scale, pass_sigma, axis, kept)
 		if out == 0 do return texture, 1
 		source = out
 		scale = next_scale
 	}
+	if _, ok := keep.?; ok do state.baking.commands_end = len(state.batch.commands)
 	return source, scale
 }
 
+// The blur to keep for the screen's bake (bake_keep), nil when its sigma has too few texels.
+@(private = "file")
+blur_keep :: proc(
+	frame: ^Frame,
+	node: int,
+	kind: Blur_Kind,
+	transform: Xform,
+	sigma: f32,
+) -> Maybe(Blur_Keep) {
+	if state.baking == nil || sigma < BAKE_MIN_SIGMA do return nil
+	if paint_index(frame, node) < state.baking.base_end do return nil
+
+	return Blur_Keep{node, kind, transform}
+}
+
+Blur_Keep :: struct {
+	node:      int,
+	kind:      Blur_Kind,
+	transform: Xform,
+}
+
 // Draws a closed layer back through its node's effects. The layer's texture is the one of depth
-// done.depth - 1; the depths above are free for the passes.
-effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
+// done.depth - 1; the depths above are free for the passes. clip_frame is the one around it.
+effect_composite :: proc(
+	frame: ^Frame,
+	transform: Xform,
+	done: Clip_Frame,
+	clip_frame: Clip_Frame,
+) {
 	space := state.batch.space
 	defer state.batch.space = space
 	state.batch.space = DEVICE_SPACE
@@ -437,6 +475,9 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 
 	geometry := node_space_of(transform, node)
 	scale := geometry.scale.x
+	reach := effect_reach(effect) * scale
+	state.batch.reach = max(reach[0], reach[1], reach[2], reach[3])
+	defer state.batch.reach = 0
 	depths := [2]int{int(done.depth) - 1, int(done.depth) + 1}
 	tmp := int(done.depth)
 	current := 0
@@ -484,7 +525,17 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 				if later.kind == .Blur || later.kind == .Drop_Shadow do upscale = true
 			}
 			next := 1 - current
-			texture, texture_scale = blur_passes(texture, tmp, depths[next], rect, sigma, upscale)
+			keep: Maybe(Blur_Keep)
+			if !upscale do keep = blur_keep(frame, int(done.owner), .Filter, transform, sigma)
+			texture, texture_scale = blur_passes(
+				texture,
+				tmp,
+				depths[next],
+				rect,
+				sigma,
+				upscale,
+				keep,
+			)
 			current = next
 
 		case .Drop_Shadow:
@@ -533,11 +584,99 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 		}
 	}
 
-	instance := layer_instance(texture, rect, {}, 0, 0, texture_scale)
-	instance.params.w = done.layer_fade
+	filtered := Filtered{texture, rect, texture_scale, colors, has_matrix}
+	blend_depth := int(done.depth) + 2
+	if done.flat do blend_depth = -1
+	around: Maybe(Clip_Frame)
+	if reach != {} do around = clip_frame
+	filtered_push(frame, node, geometry, filtered, done.layer_fade, blend_depth, around)
+}
+
+// A filtered layer or backdrop, its color functions still to apply.
+Filtered :: struct {
+	texture:    u32,
+	rect:       [4]f32, // device px
+	// The scale texture holds rect at (blur_passes).
+	scale:      f32,
+	colors:     Color_Matrix,
+	has_matrix: bool,
+}
+
+// Draws the baked blur of a node in place of its subtree.
+baked_push :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	transform: Xform,
+	blur: ^Baked_Blur,
+	opacity: f32,
+	clip_frame: Clip_Frame,
+) {
+	space := state.batch.space
+	defer state.batch.space = space
+	state.batch.space = DEVICE_SPACE
+
+	effect := effect_of(frame, node)
+	filtered := baked_filtered(blur, transform, effect.filters[:effect.filter_count])
+	filtered_push(frame, node, node_space_of(transform, node), filtered, opacity, -1, clip_frame)
+}
+
+// The color functions after the last blur, or all of them for a backdrop, are left to apply.
+@(private = "file")
+baked_filtered :: proc(blur: ^Baked_Blur, transform: Xform, filters: []Filter) -> Filtered {
+	filtered: Filtered
+	filtered.texture = blur.texture
+	filtered.rect, filtered.scale = baked_rect(blur, transform)
+	filtered.colors = MATRIX_IDENTITY
+	for filter in filters {
+		#partial switch filter.kind {
+		case .Blur:
+			if blur.kind == .Backdrop do continue
+
+			filtered.colors = MATRIX_IDENTITY
+			filtered.has_matrix = false
+		case .Drop_Shadow:
+		case:
+			filtered.colors = matrix_then(filtered.colors, filter_matrix(filter))
+			filtered.has_matrix = true
+		}
+	}
+	return filtered
+}
+
+// Draws a node's filtered layer through its mask, clip-path and, from blend_depth on, blend mode,
+// inside the clips around it.
+@(private = "file")
+filtered_push :: proc(
+	frame: ^Frame,
+	node: ^Node,
+	geometry: Node_Space,
+	filtered: Filtered,
+	opacity: f32,
+	blend_depth: int,
+	around: Maybe(Clip_Frame),
+) {
+	effect := effect_of(frame, node)
+	texture := filtered.texture
+	rect := filtered.rect
+	instance := layer_instance(texture, rect, {}, 0, 0, filtered.scale)
+	instance.params.w = opacity
+
+	// The instance has one rounded clip: with a mask or a clip-path of its own, the box of the clips
+	// around it cuts it.
+	if clip_frame, ok := around.?; ok {
+		if effect.mask < 0 && !effect.has_clip {
+			instance.clip = clip_frame.clip
+			instance.clip_radii = clip_frame.radii
+			instance.clip_radii_y = clip_frame.radii_y
+			state.batch.space.clip_xform = clip_frame.clip_xform
+			state.batch.space.outer = clip_frame.outer
+		} else {
+			state.batch.space.outer = rect_to_clip(clip_device_rect(clip_frame))
+		}
+	}
 
 	flags: u32
-	if has_matrix do flags |= EFFECT_MATRIX
+	if filtered.has_matrix do flags |= EFFECT_MATRIX
 
 	size := [2]f32{node.box.w, node.box.h}
 	mask_at, polygon_at: u32
@@ -559,16 +698,16 @@ effect_composite :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) {
 	}
 
 	if flags != 0 {
-		instance_record(&instance, effect_record(flags, mask_at, 0, polygon_at, colors))
+		at := effect_record(flags, mask_at, 0, polygon_at, filtered.colors)
+		instance_record(&instance, at)
 		local_mapping(&instance, geometry)
 	}
 
 	// A warped node blends where it lands, after its warp (draw_warped).
-	if effect.blend != 0 && !done.flat {
-		backdrop_depth := int(done.depth) + 2
-		backdrop := gpu_layer_texture(backdrop_depth, i32(rect[2]), i32(rect[3]))
+	if effect.blend != 0 && blend_depth >= 0 {
+		backdrop := gpu_layer_texture(blend_depth, i32(rect[2]), i32(rect[3]))
 		if backdrop != 0 {
-			dui.batch_backdrop(&state.batch, backdrop_depth, rect)
+			dui.batch_backdrop(&state.batch, blend_depth, rect)
 			if state.batch.current.used >= LAYER_SLOTS - 1 do batch_close(&state.batch)
 			instance.meta[2] = batch_slot(&state.batch, texture)
 			instance.extra[0] = u16(batch_slot(&state.batch, backdrop))
@@ -651,11 +790,12 @@ clip_shape :: proc(effect: ^Effect, geometry: Node_Space, instance: ^Instance) {
 // backdrop-filter: what is under the node so far, filtered and drawn in its border box.
 draw_backdrop :: proc(
 	frame: ^Frame,
-	node: ^Node,
+	node_idx: int,
 	transform: Xform,
 	clip_frame: Clip_Frame,
 	opacity: f32,
 ) {
+	node := &frame.nodes[node_idx]
 	effect := effect_of(frame, node)
 	geometry := node_space_of(transform, node)
 	box := xform_rect(xform_mul(transform, node.xform), node.box)
@@ -663,10 +803,24 @@ draw_backdrop :: proc(
 	space := state.batch.space
 	defer state.batch.space = space
 
-	backdrop := backdrop_capture(effect, box, geometry.scale.x, int(clip_frame.depth), false)
+	backdrop: Filtered
+	if blur := baked_blur(node_idx, .Backdrop); blur != nil {
+		backdrop = baked_filtered(blur, transform, effect.backdrop[:effect.backdrop_count])
+		state.batch.space = DEVICE_SPACE
+	} else {
+		sigma: f32
+		for filter in effect.backdrop[:effect.backdrop_count] {
+			if filter.kind == .Blur do sigma = filter.amount * geometry.scale.x
+		}
+		keep := blur_keep(frame, node_idx, .Backdrop, transform, sigma)
+		depth := int(clip_frame.depth)
+		screen := xform_rect(transform, frame.nodes[0].bounds)
+		backdrop = backdrop_capture(effect, box, geometry.scale.x, depth, screen, false, keep)
+	}
 	if backdrop.texture == 0 do return
 
 	instance := layer_instance(backdrop.texture, backdrop.rect, {}, 0, 0, backdrop.scale)
+	instance_crop(&instance, box, backdrop.scale)
 	instance.params.w = opacity
 	if backdrop.has_matrix {
 		instance_record(&instance, effect_record(EFFECT_MATRIX, 0, 0, 0, backdrop.colors))
@@ -675,38 +829,49 @@ draw_backdrop :: proc(
 	batch_push(&state.batch, instance)
 }
 
-Backdrop :: struct {
-	texture:    u32,
-	rect:       [4]f32, // device px
-	// The scale texture holds rect at (blur_passes).
-	scale:      f32,
-	colors:     Color_Matrix,
-	has_matrix: bool,
+// Shrinks a layer's quad to box and the px around it, which holds all its clip lets through.
+@(private = "file")
+instance_crop :: proc(instance: ^Instance, box: Rect, scale: f32) {
+	whole := clip_rect(instance.rect)
+	kept := rect_intersect(whole, rect_expand(box, 2))
+	if kept.w <= 0 || kept.h <= 0 do return
+
+	instance.rect = rect_to_clip(kept)
+	instance.uv = {
+		(kept.x - whole.x) * scale,
+		(kept.y - whole.y) * scale,
+		(kept.x + kept.w - whole.x) * scale,
+		(kept.y + kept.h - whole.y) * scale,
+	}
 }
 
 // What is drawn under box so far (device px), blurred into the layers above depth; the other
-// backdrop filters are left in colors, for the shader. Without upscale a wide blur's texture stays
-// small.
+// backdrop filters are left in colors, for the shader. Nothing outside within, the screen, gets into
+// a blur. Without upscale a wide blur's texture stays small.
 backdrop_capture :: proc(
 	effect: ^Effect,
 	box: Rect,
 	scale: f32,
 	depth: int,
+	within: Rect,
 	upscale := true,
+	keep: Maybe(Blur_Keep) = nil,
 ) -> (
-	backdrop: Backdrop,
+	backdrop: Filtered,
 ) {
 	reach: f32
 	for filter in effect.backdrop[:effect.backdrop_count] {
 		if filter.kind == .Blur do reach += 3 * filter.amount * scale
 	}
 
-	x0 := math.floor(box.x - reach)
-	y0 := math.floor(box.y - reach)
-	x1 := math.ceil(box.x + box.w + reach)
-	y1 := math.ceil(box.y + box.h + reach)
+	read := rect_intersect(rect_expand(box, reach), within)
+	x0 := math.floor(read.x)
+	y0 := math.floor(read.y)
+	x1 := math.ceil(read.x + read.w)
+	y1 := math.ceil(read.y + read.h)
 	rect := [4]f32{x0, y0, x1 - x0, y1 - y0}
 	if rect[2] <= 0 || rect[3] <= 0 do return
+	if reach > 0 do state.reads_around = true
 
 	depths := [2]int{depth + 1, depth + 2}
 	tmp := depth + 3
@@ -731,6 +896,8 @@ backdrop_capture :: proc(
 			sigma := filter.amount * scale
 			if sigma < 0.05 do continue
 			next := 1 - current
+			kept: Maybe(Blur_Keep)
+			if index == last_blur do kept = keep
 			texture, backdrop.scale = blur_passes(
 				texture,
 				tmp,
@@ -738,6 +905,7 @@ backdrop_capture :: proc(
 				rect,
 				sigma,
 				upscale || index != last_blur,
+				kept,
 			)
 			current = next
 		case .Drop_Shadow:
@@ -862,6 +1030,8 @@ draw_text_shadows :: proc(
 			lines = line_rect if i == 0 else rect_union(lines, line_rect)
 		}
 		reach := 3 * sigma
+		state.batch.reach = reach
+		defer state.batch.reach = 0
 		area := rect_intersect(
 			rect_expand(xform_rect(mat2_xform(space.xform), lines), reach),
 			cull,

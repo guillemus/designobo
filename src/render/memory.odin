@@ -62,7 +62,21 @@ memory_report :: proc(out: ^[dynamic]Mem_Line) {
 	append(out, Mem_Line{"gpu", "upload buffers", upload_bytes, 1})
 
 	live_bytes, live_entries := live_memory()
-	append(out, Mem_Line{"gpu", "live screen instances", live_bytes, live_entries})
+	bake_bytes := 0
+	bake_count := 0
+	for &entry in state.lives.entries {
+		bake_bytes += entry.bake.bytes
+		bake_count += len(entry.bake.blurs)
+		for blur in entry.bake.blurs do seen[blur.texture] = true
+		if entry.bake.base.texture != 0 {
+			bake_count += 1
+			seen[entry.bake.base.texture] = true
+		}
+	}
+	append(out, Mem_Line{"gpu", "live screen instances", live_bytes - bake_bytes, live_entries})
+	append(out, Mem_Line{"gpu", "baked blurs", bake_bytes, bake_count})
+	append(out, Mem_Line{"gpu", "bake target", texture_bytes(state.bakes.target), 1})
+	seen[state.bakes.target] = true
 
 	report_shelf(out, &seen, "glyph atlas", &state.atlas.shelf)
 	report_shelf(out, &seen, "color glyph atlas", &state.color_atlas.shelf)

@@ -48,6 +48,7 @@ trace: struct {
 	visit:          u32,
 	spent:          f64,
 	wait_us:        u64,
+	gpu_ms:         f64,
 	builds:         u64,
 	ticks:          u64,
 	pictured:       int,
@@ -447,6 +448,10 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 			render.state.stats.layer_moves,
 		),
 	)
+
+	gpu_ms := render.sched.gpu_ms
+	trace_write(fmt.tprintf("gpu\t%.3f\t%.3f\n", wall_ms(), gpu_ms - trace.gpu_ms))
+	trace.gpu_ms = gpu_ms
 
 	if app.screen == .Editor {
 		max_scale, max_magnification, drawn, over := render.live_mag_stats()

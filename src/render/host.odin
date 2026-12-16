@@ -30,6 +30,7 @@ Host :: struct {
 	storage:       [2]dui.Storage,
 	scene:         dui.Gpu_Buffer,
 	previews:      dui.Gpu_Buffer,
+	bakes:         dui.Gpu_Buffer,
 	// What draw_begin draws into, its top left at origin (device px) in the frame, and the color
 	// it starts from until the first pass.
 	target:        dui.Texture,
@@ -255,6 +256,8 @@ gpu_present :: proc(window: ^sdl.Window) {
 // as needed.
 gpu_trim :: proc() {
 	dui.buffer_destroy(host.gpu, &host.previews)
+	dui.buffer_destroy(host.gpu, &host.bakes)
+	bakes_trim(now = true)
 	dui.renderer_trim(host.gpu)
 }
 

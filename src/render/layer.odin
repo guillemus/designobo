@@ -48,6 +48,11 @@ layer_draw :: proc() -> bool {
 		layer_free()
 		return false
 	}
+	// Every frame of a zoom is drawn again: going through the layer would only copy it.
+	if state.zooming {
+		layer.valid = false
+		return false
+	}
 
 	size := dui.texture_size(gpu, host.target)
 	if size.x <= 0 || size.y <= 0 do return false
@@ -258,16 +263,21 @@ layer_sources_kept :: proc() -> bool {
 }
 
 // Whether every live screen drew the same as in the layer, moved by shift at the same scale. A
-// screen drawn live now and not then was a picture there; of the same build, none may come or go.
+// screen drawn live now and not then was a picture there, unless it was out of the window; of the
+// same build, none may come or go.
 @(private = "file")
 layer_lives_follow :: proc(shift: [2]f32, same_build: bool) -> bool {
 	count := 0
 	for ref in state.cache.refs {
 		if ref.entry < 0 do continue
 
-		count += 1
 		was := layer_live_of(ref.uid)
-		if was == nil do return false
+		if was == nil {
+			if same_build || layer_showed(ref, shift) do return false
+
+			continue
+		}
+		count += 1
 
 		if was.words != layer_live_words(&state.lives.entries[ref.entry]) do return false
 		if ref.transform[0] != was.transform[0] || ref.transform[3] != was.transform[3] {
@@ -279,6 +289,21 @@ layer_lives_follow :: proc(shift: [2]f32, same_build: bool) -> bool {
 	return !same_build || count == len(state.layer.lives)
 }
 
+// Whether any of a live screen was inside the window before it moved by shift.
+@(private = "file")
+layer_showed :: proc(ref: Live_Ref, shift: [2]f32) -> bool {
+	if int(ref.slot) >= len(state.frames) do return true
+
+	frame := &state.frames[ref.slot]
+	if frame.uid != ref.uid || len(frame.nodes) == 0 do return true
+
+	rect := rect_expand(xform_rect(frame_xform(frame), frame.nodes[0].bounds), 2)
+	rect.x -= shift.x
+	rect.y -= shift.y
+	window := Rect{0, 0, state.css_w * state.pixel_ratio, state.css_h * state.pixel_ratio}
+	return rect_overlaps(rect, window)
+}
+
 @(private = "file")
 layer_live_of :: proc(uid: u64) -> ^Layer_Live {
 	for &live in state.layer.lives {
@@ -287,19 +312,14 @@ layer_live_of :: proc(uid: u64) -> ^Layer_Live {
 	return nil
 }
 
-// A backdrop (backdrop-filter) reads pixels around it: drawn in strips it would read the moved
+// A backdrop blur that is not baked reads pixels around it: drawn in strips it would read the moved
 // ones instead of what is below it.
 @(private = "file")
 layer_backdrops :: proc() -> bool {
-	for command in state.cache.batch.commands {
-		if command.backdrop > 0 do return true
-	}
-	for ref in state.cache.refs {
-		if ref.entry < 0 do continue
+	if state.cache.reads_around do return true
 
-		for command in state.lives.entries[ref.entry].commands {
-			if command.backdrop > 0 do return true
-		}
+	for ref in state.cache.refs {
+		if ref.entry >= 0 && state.lives.entries[ref.entry].reads_around do return true
 	}
 	return false
 }

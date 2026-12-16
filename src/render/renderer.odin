@@ -94,6 +94,11 @@ State :: struct {
 	cell_gap:                  bool,
 	recording:                 bool,
 	picturing:                 bool,
+	bakes:                     Bakes,
+	// The bake being recorded, and the one whose blurs the live recording draws.
+	baking, baked:             ^Bake,
+	// Set where a blur reads the pixels around it (Live_Entry.reads_around).
+	reads_around:              bool,
 }
 
 Scene_Cache :: struct {
@@ -114,6 +119,7 @@ Scene_Cache :: struct {
 	pending:                   bool,
 	refs:                      [dynamic]Live_Ref,
 	builds:                    u64,
+	reads_around:              bool,
 }
 
 SCENE_MARGIN :: 0.25
@@ -178,6 +184,7 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	svg_cache_init(&state.svg_cache)
 	previews_init(&state.preview)
 	lives_init()
+	bakes_init()
 	state.sweep_index = -1
 	ramps_init(&state.ramps, ramps_full, allocator)
 	units_init()
@@ -323,7 +330,10 @@ draw_skip :: proc() {
 // something is still coming (rasters to upload, pictures to render, a better frame wanted).
 draw_mark :: proc() -> (mark: u64, settled: bool) {
 	settled =
-		len(host.gpu.uploads) == 0 && len(state.preview.batch.instances) == 0 && !state.more_frames
+		len(host.gpu.uploads) == 0 &&
+		len(state.preview.batch.instances) == 0 &&
+		len(state.bakes.draws) == 0 &&
+		!state.more_frames
 	batch := &state.batch
 	mark = hash.fnv64a(slice.to_bytes(batch.instances[:]))
 	mark = hash.fnv64a(slice.to_bytes(batch.commands[:]), mark)
@@ -400,9 +410,11 @@ scene_build :: proc() {
 		probe.builds += 1
 	}
 
+	state.reads_around = false
 	previews_build_begin()
 	draw_scene(view)
 	previews_build_end()
+	cache.reads_around = state.reads_around
 	batch_close(&state.batch)
 	state.batch, cache.batch = cache.batch, state.batch
 
@@ -660,6 +672,7 @@ frame_flush :: proc() {
 	} else {
 		previews_flush()
 	}
+	bakes_flush()
 
 	state.stats.flush_us += u32((host_now() - flush_start) * 1000)
 	state.flushes += 1

@@ -323,16 +323,21 @@ draw_warped :: proc(
 	layer_transform := mat3_xform(to_layer * camera)
 
 	effect := effect_of(frame, node)
-	backdrop: Backdrop
+	backdrop: Filtered
 	if effect != nil && effect.backdrop_count > 0 {
 		if box, ok := warp_rect(landed, xform_rect(transform, node.box)); ok {
 			box = rect_intersect(box, cull)
-			backdrop = backdrop_capture(effect, box, transform.scale, int(clip_frame.depth))
+			screen := xform_rect(transform, frame.nodes[0].bounds)
+			depth := int(clip_frame.depth)
+			backdrop = backdrop_capture(effect, box, transform.scale, depth, screen)
 		}
 	}
 
 	state.batch.space = DEVICE_SPACE
+	// The warp reads the layer anywhere.
+	state.batch.reach = WARP_MAX_SIDE
 	batch_layer(&state.batch, clip_frame.depth + 1, layer_rect)
+	state.batch.reach = 0
 
 	// The backdrop is in device px: each layer px finds its own through the warp.
 	if backdrop.texture != 0 {

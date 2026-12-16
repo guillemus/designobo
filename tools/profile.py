@@ -566,7 +566,7 @@ def smooth_read(path):
     for line in open(path, errors='replace'):
         f = line.rstrip('\n').split('\t')
         k = f[0]
-        if k == 'tick' and len(f) == 26:
+        if k == 'tick' and len(f) >= 26:
             ticks.append(Tick(*map(float, f[1:9]), *map(int, f[9:24]), float(f[24]), int(f[25])))
         elif k == 'step':
             steps.append((float(f[1]), f[4]))

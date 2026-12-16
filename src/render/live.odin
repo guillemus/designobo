@@ -36,6 +36,9 @@ Live_Entry :: struct {
 	used:          u64,
 	magnification: f32,
 	gap:           bool,
+	// A blur in it reads the pixels around it.
+	reads_around:  bool,
+	bake:          Bake,
 }
 
 Live_Ref :: struct {
@@ -98,8 +101,9 @@ live_free :: proc(id: i32) {
 
 	lives := &state.lives
 	entry := &lives.entries[id - 1]
-	lives.bytes -= entry.buffer.capacity
+	lives.bytes -= entry.buffer.capacity + entry.bake.bytes
 	dui.buffer_destroy(host.gpu, &entry.buffer)
+	bake_free(&entry.bake)
 	delete(entry.commands)
 	delete(entry.textures)
 
@@ -155,7 +159,7 @@ live_valid :: proc(entry: ^Live_Entry) -> bool {
 		}
 	}
 
-	return true
+	return bake_valid(&entry.bake)
 }
 
 live_state :: proc(frame: ^Frame, frame_rect: Rect) -> (Live_State, [4]f32) {
@@ -339,6 +343,11 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	}
 	cover := rect_intersect(padded_frame_rect, view)
 
+	bake := &previous.bake
+	lives.bytes -= bake.bytes
+	bake_update(frame, bake)
+	lives.bytes += bake.bytes
+
 	saved_batch := state.batch
 	state.batch = lives.scratch
 	batch_begin(&state.batch)
@@ -350,14 +359,18 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	state.partial = false
 	state.cell_magnification = 0
 	state.cell_gap = false
+	state.reads_around = false
 
 	state.recording = true
+	state.baked = bake
 	draw_frame(frame, frame_transform, cover)
+	state.baked = nil
 	state.recording = false
 	batch_close(&state.batch)
 
-	retry := state.more_frames || state.partial
-	incomplete := retry || state.unready != unready || frame.text_pending
+	retry := state.more_frames || state.partial || bake.retry
+	waits := state.unready != unready || frame.text_pending || bake.incomplete
+	incomplete := retry || waits
 	state.more_frames = more_frames || state.more_frames
 	state.partial = partial
 	lives.scratch = state.batch
@@ -404,6 +417,7 @@ live_emit :: proc(frame: ^Frame, keep: bool) -> i32 {
 	entry.count = len(recorded.instances)
 	entry.magnification = max(state.cell_magnification, 1)
 	entry.gap = state.cell_gap
+	entry.reads_around = state.reads_around
 	screen.seen = true
 	entry.used = state.frame_index
 
@@ -541,6 +555,7 @@ lives_update :: proc() {
 	lives.waiting = out_of_time || waiting
 	lives_touch()
 	lives_trim()
+	bakes_trim()
 }
 
 @(private = "file")
@@ -578,7 +593,7 @@ lives_trim :: proc() {
 				continue
 			}
 
-			left_bytes += entry.buffer.capacity
+			left_bytes += entry.buffer.capacity + entry.bake.bytes
 			if oldest_left < 0 || entry.used < lives.entries[oldest_left].used {
 				oldest_left = i
 			}

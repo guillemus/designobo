@@ -109,6 +109,10 @@ tools/profile.nu smooth --hz 60                            # as on a 60 Hz displ
   the iteration without vsync, GPU fence waits and the trace's own time. `quiet` says the loop would
   have slept without a script. `layer_moves` counts scene draws that moved the last frame's pixels
   and drew only the strips that came into view (`src/render/layer.odin`).
+- `gpu`: one per tick: `t gpu_ms`, the GPU time of the frames that finished since the last tick, so a
+  tick's own cost shows a tick or two later (Metal only). The GPU clocks down between spaced-out
+  frames and the same work then takes 2 to 3 times as long: compare runs of the same steps, and use
+  `coast:` to pan on every frame.
 - `first`: a screen's first picture this page visit: `t visit id dist rank closer waiting kind`.
   `rank` counts unpictured visible screens nearer the centre, `closer` those nearer than 80% of
   `dist`, and `waiting` all of them.

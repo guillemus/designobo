@@ -8,6 +8,12 @@
 	"effects/filter": {
 		"pixels": 821
 	},
+	"effects/filter-rounded": {
+		"pixels": 0
+	},
+	"effects/glass": {
+		"pixels": 520
+	},
 	"effects/mask-clip": {
 		"pixels": 425
 	},

@@ -83,7 +83,10 @@ gpu_commands :: proc(renderer: ^Renderer, commands: []Draw_Command) {
 		switch {
 		case command.layer > 0:
 			scale := command.layer_scale if command.layer_scale > 0 else 1
-			gpu_layer_begin(renderer, int(command.layer) - 1, command.layer_rect, scale)
+			texture := command.target
+			depth := int(command.layer) - 1
+			if texture == 0 && depth < LAYER_DEPTH do texture = renderer.layers[depth]
+			gpu_layer_begin(renderer, texture, command.layer_rect, scale, command.reach)
 		case command.layer < 0:
 			gpu_layer_end(renderer, reopen = !next_opens)
 		case command.backdrop > 0:

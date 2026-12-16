@@ -28,6 +28,11 @@ Clip_Frame :: struct {
 	layer_rect: [4]f32,
 	layer_fade: f32,
 	flat:       bool, // owner is a warped node drawn flat: it blends after its warp
+	view:       Rect, // device px worth drawing, before the clips
+	// In the layer of a filter that reaches past its pixels: the clips around the owner, left out of
+	// clip, cut the filtered layer instead. Not with a mask or a clip-path, which take the one
+	// rounded clip the filtered layer has.
+	filtered:   bool,
 }
 
 // Which instances push_box emits. A box whose children reach into its stroke paints the stroke
@@ -163,6 +168,7 @@ draw_frame :: proc(
 		stroke     = -1,
 		owner      = -1,
 		depth      = depth,
+		view       = view,
 	}
 
 	defer state.batch.space = DEVICE_SPACE
@@ -177,6 +183,11 @@ draw_frame :: proc(
 		}
 	}
 
+	// What the baked base holds is not drawn again, only walked for its clips.
+	base_end := 0
+	if first == 0 && state.baked != nil do base_end = base_push(frame, transform, state.baked)
+	if state.baking != nil && state.baking.base_only do stop = min(stop, state.baking.base_end)
+
 	for paint_pos < stop {
 		for {
 			if len(state.clip_stack) == 0 || u32(paint_pos) < clip_frame.end {
@@ -184,7 +195,7 @@ draw_frame :: proc(
 			}
 
 			clip_frame = end_subtree(frame, transform, clip_frame)
-			cull = rect_intersect(view, clip_device_rect(clip_frame))
+			cull = rect_intersect(clip_frame.view, clip_device_rect(clip_frame))
 		}
 
 		node_idx := paint_node(frame, paint_pos)
@@ -194,7 +205,7 @@ draw_frame :: proc(
 		if node_idx != first && clip_frame.owner >= 0 && i32(node.parent) != clip_frame.owner {
 			append(&state.clip_stack, clip_frame)
 			clip_frame = escape_clip(frame, transform, node_idx, clip_frame, paint_pos + span)
-			cull = rect_intersect(view, clip_device_rect(clip_frame))
+			cull = rect_intersect(clip_frame.view, clip_device_rect(clip_frame))
 		}
 
 		// A fixed node escapes the clips between it and its containing block.
@@ -209,7 +220,7 @@ draw_frame :: proc(
 			clip_frame.outer = framed.outer
 			clip_frame.stroke = -1
 			clip_frame.layer = 0
-			cull = rect_intersect(view, clip_device_rect(clip_frame))
+			cull = rect_intersect(clip_frame.view, clip_device_rect(clip_frame))
 		}
 
 		state.stats.nodes_visited += 1
@@ -223,6 +234,12 @@ draw_frame :: proc(
 		too_small := bounds.w < 0.25 && bounds.h < 0.25
 		invisible := node_opacity <= 0.002 || node.cut
 		if !rect_overlaps(bounds, cull) || too_small || invisible {
+			paint_pos += span
+			continue
+		}
+
+		in_base := paint_pos < base_end
+		if in_base && node.effect_index != 0 {
 			paint_pos += span
 			continue
 		}
@@ -249,8 +266,15 @@ draw_frame :: proc(
 
 		effect := effect_of(frame, node)
 		if effect != nil && effect.backdrop_count > 0 && !flat_root {
-			draw_backdrop(frame, node, transform, clip_frame, node_opacity)
+			draw_backdrop(frame, node_idx, transform, clip_frame, node_opacity)
 			node_transform, rotation = node_space(transform, node, clip_frame)
+		}
+		if effect != nil && effect.filter_count > 0 {
+			if blur := baked_blur(node_idx, .Filter); blur != nil {
+				baked_push(frame, node, transform, blur, node_opacity, clip_frame)
+				paint_pos += span
+				continue
+			}
 		}
 
 		layer: u32
@@ -258,9 +282,14 @@ draw_frame :: proc(
 		layer_fade := node_opacity
 		own_opacity := node.opacity < 0.999 && !flat_root
 		wants_layer := has_children && own_opacity && !group_flat(frame, node_idx)
+		own_clip := clip_frame
 		if wants_layer || effect_layered(effect, blend = !flat_root) {
 			reach := effect_reach(effect) * node_transform.scale
-			area := rect_intersect(bounds, rect_grow(cull, reach))
+			// What paints into cull comes from as far on the other side.
+			area := rect_intersect(
+				bounds,
+				rect_grow(cull, {reach[2], reach[3], reach[0], reach[1]}),
+			)
 			x0 := math.floor(area.x)
 			y0 := math.floor(area.y)
 			x1 := math.ceil(area.x + area.w)
@@ -275,13 +304,35 @@ draw_frame :: proc(
 			}
 
 			if layer != 0 {
+				state.batch.reach = max(reach[0], reach[1], reach[2], reach[3])
 				batch_layer(&state.batch, clip_frame.depth + 1, layer_rect)
+				state.batch.reach = 0
 				node_opacity = 1
+			}
+
+			if layer != 0 && reach != {} && effect.mask < 0 && !effect.has_clip {
+				own_clip.filtered = true
+				own_clip.view = clip_rect(layer_rect)
+				own_clip.clip = NO_CLIP
+				own_clip.outer = NO_CLIP
+				own_clip.radii = {}
+				own_clip.radii_y = {}
+				own_clip.clip_xform = MAT2_IDENTITY
+				node_space(transform, node, own_clip)
+
+				node_cull = own_clip.view
+				if rotation != MAT2_IDENTITY {
+					inverse, _ := xform_inverse(mat2_xform(rotation))
+					node_cull = xform_rect(inverse, node_cull)
+				}
+			} else {
+				own_clip.filtered = false
 			}
 		}
 
 		state.free_depth = clip_frame.depth + (1 if layer != 0 else 0)
-		covered := has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0
+		covered := in_base
+		covered ||= has_children && node_opacity >= 1 && covering_child(frame, node_idx) >= 0
 		if !covered && has_children && node_opacity >= 1 && layer == 0 && effect == nil {
 			covered = hidden_in_view(frame, node_idx, transform, rect_intersect(bounds, cull))
 		}
@@ -295,31 +346,33 @@ draw_frame :: proc(
 				node,
 				node_transform,
 				box,
-				&clip_frame,
+				&own_clip,
 				node_opacity,
 				node_cull,
 				part,
 				rotation,
 			)
 		} else if !covered && node.table != .Row {
-			draw_node(frame, node, node_transform, box, &clip_frame, node_opacity, node_cull, part)
+			draw_node(frame, node, node_transform, box, &own_clip, node_opacity, node_cull, part)
 		}
 		if node.outline_width > 0 {
-			draw_outline(frame, node, box, &clip_frame, node_opacity, node_transform.scale)
+			draw_outline(frame, node, box, &own_clip, node_opacity, node_transform.scale)
 		}
 		if effect != nil && effect.text_clip {
+			shown := cull
+			if own_clip.filtered do shown = own_clip.view
 			draw_text_clip(
 				frame,
 				node_idx,
 				transform,
-				clip_frame,
+				own_clip,
 				node_opacity,
-				rect_intersect(bounds, cull),
+				rect_intersect(bounds, shown),
 			)
 		}
 
 		if layer != 0 && !has_children {
-			done := clip_frame
+			done := own_clip
 			done.owner = i32(node_idx)
 			done.layer = layer
 			done.depth += 1
@@ -327,13 +380,13 @@ draw_frame :: proc(
 			done.layer_fade = layer_fade
 			done.flat = flat_root
 			batch_layer(&state.batch, -1)
-			effect_composite(frame, transform, done)
+			effect_composite(frame, transform, done, clip_frame)
 		}
 
 		if has_children {
 			append(&state.clip_stack, clip_frame)
 
-			child_clip := clip_frame
+			child_clip := own_clip
 			child_clip.end = u32(paint_pos + span)
 			child_clip.opacity = node_opacity
 			child_clip.stroke = -1
@@ -353,14 +406,14 @@ draw_frame :: proc(
 				clip_radii_y := inset_radii_y(node.radius_y * node_transform.scale, inset)
 				clip_to(
 					&child_clip,
-					clip_frame,
+					own_clip,
 					inset_rect(box, inset),
 					clip_radii,
 					clip_radii_y,
 					rotation,
 				)
-				cull = rect_intersect(view, clip_device_rect(child_clip))
 			}
+			cull = rect_intersect(child_clip.view, clip_device_rect(child_clip))
 
 			if node.table == .Table do paint_rows(frame, node_idx, node_transform, &child_clip, cull)
 			clip_frame = child_clip
@@ -665,7 +718,7 @@ end_subtree :: proc(frame: ^Frame, transform: Xform, done: Clip_Frame) -> Clip_F
 
 	if done.layer != 0 {
 		batch_layer(&state.batch, -1)
-		effect_composite(frame, transform, done)
+		effect_composite(frame, transform, done, parent)
 	}
 
 	return parent

@@ -477,6 +477,10 @@ poll_completed :: proc(renderer: ^Renderer) {
 		oldest := renderer.in_flight[0]
 		if msg(UInt, oldest.command_buffer, "status") < 4 do break
 
+		started := msg(f64, oldest.command_buffer, "GPUStartTime")
+		ended := msg(f64, oldest.command_buffer, "GPUEndTime")
+		renderer.sched.gpu_ms += max(ended - started, 0) * 1000
+
 		renderer.completed = oldest.serial
 		release(oldest.command_buffer)
 		ordered_remove(&renderer.in_flight, 0)
@@ -1702,14 +1706,20 @@ pass_unpark :: proc(renderer: ^Renderer) {
 	pass_open(renderer, renderer.pass_info, 1)
 }
 
-gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, layer_scale: f32 = 1) {
+gpu_layer_begin :: proc(
+	renderer: ^Renderer,
+	texture: u32,
+	rect: [4]f32,
+	layer_scale: f32 = 1,
+	reach: f32 = 0,
+) {
 	if renderer.pass == nil && !renderer.parked do return
-	if depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
+	if texture == 0 || int(texture) >= len(renderer.textures) {
 		pass_unpark(renderer)
 		return
 	}
 
-	layer := renderer.textures[renderer.layers[depth]]
+	layer := renderer.textures[texture]
 	if !renderer.parked do end_pass(renderer.pass)
 	renderer.parked = false
 	append(&renderer.pass_stack, renderer.pass_info)
@@ -1718,15 +1728,18 @@ gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, layer_sca
 	info.texture = layer.texture
 	info.replace = false
 	info.scissor = {}
-	// Only what lands inside the pass's scissor is needed: the same area in the layer, a pixel
-	// wider for the filtering of the composite.
+	// Only what lands inside the pass's scissor is needed: the same area in the layer, wider by the
+	// reach of what reads it and a pixel for the filtering of the composite.
 	if scissor := renderer.pass_info.scissor; scissor[2] > 0 {
 		view := renderer.pass_info.view
 		scale := view[4] if view[4] > 0 else 1
-		x0 := math.floor(((scissor[0] - view[5]) / scale - rect[0]) * layer_scale) - 1
-		y0 := math.floor(((scissor[1] - view[6]) / scale - rect[1]) * layer_scale) - 1
-		x1 := math.ceil(((scissor[0] + scissor[2] - view[5]) / scale - rect[0]) * layer_scale) + 1
-		y1 := math.ceil(((scissor[1] + scissor[3] - view[6]) / scale - rect[1]) * layer_scale) + 1
+		grow := math.ceil(reach * layer_scale) + 1
+		x0 := math.floor(((scissor[0] - view[5]) / scale - rect[0]) * layer_scale) - grow
+		y0 := math.floor(((scissor[1] - view[6]) / scale - rect[1]) * layer_scale) - grow
+		x1 := math.ceil(((scissor[0] + scissor[2] - view[5]) / scale - rect[0]) * layer_scale)
+		y1 := math.ceil(((scissor[1] + scissor[3] - view[6]) / scale - rect[1]) * layer_scale)
+		x1 += grow
+		y1 += grow
 		info.scissor = {x0, y0, max(x1 - x0, 1), max(y1 - y0, 1)}
 	}
 	// Blurs read a little past the layer's rect: those texels are cleared too.

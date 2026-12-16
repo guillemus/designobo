@@ -986,12 +986,16 @@ gpu_layer_texture :: proc(renderer: ^Renderer, depth: int, w, h: i32) -> u32 {
 	return handle
 }
 
-gpu_layer_begin :: proc(renderer: ^Renderer, depth: int, rect: [4]f32, layer_scale: f32 = 1) {
-	if renderer.pass == nil || depth < 0 || depth >= LAYER_DEPTH || renderer.layers[depth] == 0 {
-		return
-	}
+gpu_layer_begin :: proc(
+	renderer: ^Renderer,
+	texture: u32,
+	rect: [4]f32,
+	layer_scale: f32 = 1,
+	reach: f32 = 0,
+) {
+	if renderer.pass == nil || texture == 0 || int(texture) >= len(renderer.textures) do return
 
-	layer := renderer.textures[renderer.layers[depth]]
+	layer := renderer.textures[texture]
 	sdl.EndGPURenderPass(renderer.pass)
 	append(&renderer.pass_stack, renderer.pass_info)
 
