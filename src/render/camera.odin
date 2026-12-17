@@ -43,13 +43,13 @@ camera_unsnap :: proc() {
 camera_set_view :: proc(x, y, zoom: f64) {
 	clamped_zoom := math.clamp(zoom, MIN_ZOOM, MAX_ZOOM)
 	state.camera = {x, y, clamped_zoom}
-	state.dirty = true
+	camera_changed()
 }
 
 camera_pan_by :: proc(dx, dy: f64) {
 	state.camera.x -= dx / state.camera.zoom
 	state.camera.y -= dy / state.camera.zoom
-	state.dirty = true
+	camera_changed()
 }
 
 camera_zoom :: proc(factor, screen_x, screen_y: f64) {
@@ -58,6 +58,14 @@ camera_zoom :: proc(factor, screen_x, screen_y: f64) {
 
 	zoom := math.clamp(state.camera.zoom * factor, MIN_ZOOM, MAX_ZOOM)
 	state.camera = {world_x - screen_x / zoom, world_y - screen_y / zoom, zoom}
+	camera_changed()
+}
+
+// A move made after camera_snap stays as set: camera_unsnap would otherwise put back the old camera
+// when the move lands on the snapped one, as a glide's first step does.
+@(private = "file")
+camera_changed :: proc() {
+	state.snap.on = false
 	state.dirty = true
 }
 
