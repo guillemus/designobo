@@ -41,6 +41,7 @@ App :: struct {
 	designs:             ^Designs,
 	designs_arena:       virtual.Arena,
 	frames:              [dynamic]^Design,
+	page_designs:        int, // how many of frames are designs
 	arrows:              [dynamic]db.Arrow,
 	selection:           [dynamic]string, // renderer node ids
 	selection_mem:       Swap,
@@ -168,6 +169,7 @@ design_alloc :: proc() -> runtime.Allocator {
 // load_project_designs reads the open project's frames afresh, dropping what was read before.
 load_project_designs :: proc(project: i64) {
 	app.frames = {}
+	app.page_designs = 0
 	loader_reset()
 	context.allocator = arena.reset(&app.designs_arena)
 
@@ -181,12 +183,14 @@ load_project_designs :: proc(project: i64) {
 
 page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
+	app.page_designs = 0
 	app.arrows, _ = db.arrow_list(app.page, design_alloc())
 	if app.designs == nil do return
 
 	for frame in app.designs.frames {
 		if frame.page == app.page {
 			append(&app.frames, frame)
+			if is_design(frame) do app.page_designs += 1
 		}
 	}
 
@@ -401,8 +405,6 @@ FULL_DRAW_WEIGHT :: 64
 load_frames :: proc() {
 	if app.designs == nil do return
 
-	hold_names(app.designs, true)
-	defer hold_names(app.designs, false)
 	designs := app.designs
 
 	parse_ids := make([dynamic]i64, tick_alloc())
@@ -810,7 +812,6 @@ open_page :: proc(page: i64) {
 		}
 	}
 
-	hold_names(app.designs, true)
 	wait_ms := CARDS_WAIT_MS
 	if seen do wait_ms = CARDS_REVISIT_MS
 
@@ -826,7 +827,6 @@ open_page :: proc(page: i64) {
 			place_frame(frame)
 		}
 	}
-	hold_names(app.designs, false)
 
 	camera: [3]f64
 	for existing_page in app.pages {
@@ -1659,19 +1659,15 @@ reload_page :: proc() {
 
 	if diff.order {
 		clear_scene()
-		hold_names(app.designs, true)
 		for frame in app.frames {
 			place_frame(frame)
 		}
-		hold_names(app.designs, false)
 	} else if diff.names {
-		hold_names(app.designs, true)
 		for frame in app.frames {
 			old_deps, had_before := drawn_deps_before[frame.id]
 			render.flash_armed = had_before && (diff.files[frame.id] || content_of(diff, old_deps))
 			draw_frame(frame)
 		}
-		hold_names(app.designs, false)
 		render.flash_armed = false
 	} else {
 		for frame in app.frames {
@@ -1820,6 +1816,7 @@ outside_refresh :: proc() {
 		if !content_changed do continue
 
 		frame.name = strings.clone(design.cap_name(row.name))
+		names_gen += 1
 		frame.rev = row.rev
 		frame.stored = {
 			next_id = row.next_id,
@@ -1827,6 +1824,7 @@ outside_refresh :: proc() {
 		frame.loaded = false
 		frame.read = .Unread
 		frame.doc = {}
+		uses_gen += 1
 		frame.err = ""
 		frame.edited = false
 	}
@@ -1862,6 +1860,7 @@ outside_refresh :: proc() {
 				if frame.read == .Read {
 					frame.read = .Unread
 					frame.doc = {}
+					uses_gen += 1
 				}
 				break
 			}

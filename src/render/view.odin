@@ -3,6 +3,7 @@ package renderer
 import "app:prof"
 import "base:runtime"
 import "core:mem"
+import "core:mem/virtual"
 import "core:slice"
 
 VIEW_MAGIC :: u32(0x31574956)
@@ -33,7 +34,6 @@ VIEW_VERSION :: i64(
 	VIEW_SIZES[5],
 )
 
-@(private)
 View_Header :: struct {
 	magic:                            u32,
 	nodes, strings, fills, shadows:   u32,
@@ -350,7 +350,7 @@ take_into :: proc(reader: ^Reader, dst: ^[dynamic]$T, count: u32) {
 	bytes := take(reader, int(count) * size_of(T))
 	if reader.bad do return
 
-	resize(dst, int(count))
+	non_zero_resize(dst, int(count))
 	if count > 0 {
 		mem.copy(raw_data(dst^), raw_data(bytes), len(bytes))
 	}
@@ -372,7 +372,89 @@ take_str :: proc(reader: ^Reader) -> string {
 	return string(take(reader, text_len))
 }
 
-frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
+@(private = "file")
+VIEW_STRING_SPARE :: 1024
+
+View_Decode :: struct {
+	frame:  Frame,
+	header: View_Header,
+	at:     int,
+	ok:     bool,
+}
+
+@(private = "file")
+view_arrays_bytes :: proc(header: View_Header) -> u64 {
+	return(
+		u64(header.nodes) * size_of(Node) +
+		u64(header.strings) +
+		u64(header.fills) * size_of(Fill_Layer) +
+		u64(header.shadows) * size_of(Shadow) +
+		u64(header.transforms) * size_of(Transform_Fn) +
+		u64(header.spans) * size_of(Span) +
+		u64(header.tracks) * size_of(Track) +
+		u64(header.texts) * size_of(Text_Info) +
+		u64(header.grids) * size_of(Grid_Info) +
+		u64(header.effects) * size_of(Effect) +
+		u64(header.glyphs) * size_of(Glyph) +
+		u64(header.lines) * size_of(Text_Line) +
+		u64(header.decorations) * size_of(Decoration_Rect) +
+		u64(header.grid) * size_of(f32) +
+		u64(header.paint) * size_of(u32) +
+		u64(header.paint_pos) * size_of(u32) +
+		u64(header.warps) * size_of(Warp) \
+	)
+}
+
+@(private = "file")
+view_arrays_fit :: proc(header: View_Header, available: int) -> bool {
+	if available < 0 do return false
+
+	return view_arrays_bytes(header) <= u64(available)
+}
+
+@(private = "file")
+view_frame_make :: proc(header: View_Header) -> Frame {
+	needed := view_arrays_bytes(header) + VIEW_STRING_SPARE + size_of(virtual.Arena) + 4096
+	block: uint = FRAME_BLOCK
+	if needed > u64(block) do block = uint(needed)
+
+	arena := frame_arena(block)
+	allocator := virtual.arena_allocator(arena)
+
+	return Frame {
+		arena = arena,
+		nodes = non_zero_make([dynamic]Node, 0, int(header.nodes), allocator),
+		strings = non_zero_make(
+			[dynamic]u8,
+			0,
+			int(header.strings) + VIEW_STRING_SPARE,
+			allocator,
+		),
+		fills = non_zero_make([dynamic]Fill_Layer, 0, int(header.fills), allocator),
+		shadows = non_zero_make([dynamic]Shadow, 0, int(header.shadows), allocator),
+		transforms = non_zero_make([dynamic]Transform_Fn, 0, int(header.transforms), allocator),
+		spans = non_zero_make([dynamic]Span, 0, int(header.spans), allocator),
+		texts = non_zero_make([dynamic]Text_Info, 0, int(header.texts), allocator),
+		grids = non_zero_make([dynamic]Grid_Info, 0, int(header.grids), allocator),
+		effects = non_zero_make([dynamic]Effect, 0, int(header.effects), allocator),
+		glyphs = non_zero_make([dynamic]Glyph, 0, int(header.glyphs), allocator),
+		lines = non_zero_make([dynamic]Text_Line, 0, int(header.lines), allocator),
+		decorations = non_zero_make(
+			[dynamic]Decoration_Rect,
+			0,
+			int(header.decorations),
+			allocator,
+		),
+		warps = non_zero_make([dynamic]Warp, 0, int(header.warps), allocator),
+		paint = non_zero_make([dynamic]u32, 0, int(header.paint), allocator),
+		paint_pos = non_zero_make([dynamic]u32, 0, int(header.paint_pos), allocator),
+		tracks = non_zero_make([dynamic]Track, 0, int(header.tracks), allocator),
+		grid = non_zero_make([dynamic]f32, 0, int(header.grid), allocator),
+		dirty = true,
+	}
+}
+
+view_decode_prepare :: proc(bytes: []u8) -> View_Decode {
 	reader := Reader {
 		bytes = bytes,
 	}
@@ -383,14 +465,13 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	}
 
 	if reader.bad || header.magic != VIEW_MAGIC || header.nodes == 0 {
-		return false
+		return {}
+	}
+	if !view_arrays_fit(header, len(bytes) - reader.at) {
+		return {}
 	}
 
-	start_time := host_now()
-	defer mem.dynamic_arena_reset(&state.parse_arena)
-	context.allocator = runtime.default_allocator()
-
-	frame := frame_make()
+	frame := view_frame_make(header)
 	{
 		prof.zone("view copy")
 		take_into(&reader, &frame.nodes, header.nodes)
@@ -411,6 +492,44 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		take_into(&reader, &frame.paint_pos, header.paint_pos)
 		take_into(&reader, &frame.warps, header.warps)
 	}
+
+	if spare := cap(frame.strings) - len(frame.strings); spare > 0 {
+		mem.zero_slice(raw_data(frame.strings)[len(frame.strings):][:spare])
+	}
+
+	return View_Decode{frame = frame, header = header, at = reader.at, ok = !reader.bad}
+}
+
+view_decode_free :: proc(decoded: ^View_Decode) {
+	if decoded.frame.arena == nil do return
+
+	frame_destroy(&decoded.frame)
+	decoded.frame = {}
+	decoded.ok = false
+}
+
+view_decode_finish :: proc(
+	decoded: ^View_Decode,
+	bytes: []u8,
+	root: Frame_Root,
+	started_at: f64,
+) -> bool {
+	if !decoded.ok || decoded.frame.arena == nil {
+		view_decode_free(decoded)
+		return false
+	}
+
+	frame := decoded.frame
+	header := decoded.header
+	reader := Reader {
+		bytes = bytes,
+		at    = decoded.at,
+	}
+	decoded.frame = {}
+	decoded.ok = false
+
+	defer mem.dynamic_arena_reset(&state.parse_arena)
+	context.allocator = runtime.default_allocator()
 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	temp_allocator := context.temp_allocator
@@ -539,7 +658,6 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 	if ok && header.laid_out != 0 && faces_found && layout_in_range(&frame) {
 		frame.dirty = false
 		frame.gen = 1
-		state.scene_gen += 1
 	} else {
 		clear(&frame.glyphs)
 		clear(&frame.lines)
@@ -586,9 +704,16 @@ frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
 		prof.zone("view install frame")
 		install_frame(frame)
 	}
-	state.stats.parse_ms = f32(host_now() - start_time)
+	state.stats.parse_ms = f32(host_now() - started_at)
 
 	return true
+}
+
+frame_decode :: proc(bytes: []u8, root: Frame_Root) -> bool {
+	started_at := host_now()
+	decoded := view_decode_prepare(bytes)
+	defer view_decode_free(&decoded)
+	return view_decode_finish(&decoded, bytes, root, started_at)
 }
 
 @(private = "file")

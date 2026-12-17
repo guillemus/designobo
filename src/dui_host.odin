@@ -73,6 +73,7 @@ dui_gpu_setup :: proc(ui: ^dui.UI, renderer: ^dui.Renderer, _: rawptr) {
 	dui_host.ui = ui
 	dui_host.renderer = renderer
 	render.sched = &renderer.sched
+	trace_units()
 	bundled := FONTS
 	for weight in look.Weight {
 		dui_host.fonts[weight] = dui.font_load_bytes(

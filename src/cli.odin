@@ -1648,6 +1648,7 @@ cli_frame_cmd :: proc(
 		}
 
 		frame.name = design.cap_name(strings.trim_space(edit.name))
+		names_gen += 1
 		if err := cli_edit(&edit); err != "" {
 			return err
 		}

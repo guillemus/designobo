@@ -538,19 +538,13 @@ export_card :: proc() {
 	ui := dui_host.ui
 	if panels.export_scale == 0 do panels.export_scale = 2
 
-	items, selected := export_items()
+	summary := export_summary()
 	what := "Page"
-	if selected do what = "Selection"
-	layers := len(items) > 0
-	components := len(items) > 0
-	for item in items {
-		layers &&= item.layer
-		components &&= !item.layer && design_placed(app.designs, item.frame.id, tick_alloc())
-	}
+	if summary.selected do what = "Selection"
 	noun := "frame"
-	if components do noun = "component"
-	if layers do noun = "layer"
-	if len(items) != 1 do noun = tprintf("%ss", noun)
+	if summary.components do noun = "component"
+	if summary.layers do noun = "layer"
+	if summary.count != 1 do noun = tprintf("%ss", noun)
 
 	sidebar := sidebar_rect()
 	card := floating_box({INSET, sidebar.y + sidebar.h + INSET, PANEL_W, EXPORT_H})
@@ -565,7 +559,7 @@ export_card :: proc() {
 			{variant = .Label, weight = .Semibold, tone = .Secondary, width = dui.grow()},
 		)
 		_ = dk_label(
-			tprintf("%s · %d %s", what, len(items), noun),
+			tprintf("%s · %d %s", what, summary.count, noun),
 			{variant = .Label, tone = .Muted},
 		)
 	}
@@ -601,7 +595,7 @@ export_card :: proc() {
 	}
 
 	busy := export_running()
-	enabled := len(items) > 0 && !busy
+	enabled := summary.count > 0 && !busy
 	button_text := "Export"
 	if busy do button_text = "Exporting…"
 
@@ -629,6 +623,7 @@ export_card :: proc() {
 			button.fill = theme.WHITE
 		}
 		if result.clicked {
+			items, _ := export_items()
 			export_start(items[:], panels.export_scale)
 		}
 	}
@@ -1138,14 +1133,7 @@ layers_list :: proc() {
 
 build_layer_rows :: proc() {
 	clear(&panels.rows)
-	placed := make(map[i64]bool, allocator = tick_alloc())
-	if app.designs != nil {
-		for frame in app.designs.frames {
-			for used in design_uses(frame, tick_alloc()) {
-				placed[used] = true
-			}
-		}
-	}
+	placed := designs_placed(app.designs)
 
 	y: f32 = 0
 	key_buffer: [32]u8
@@ -1175,13 +1163,17 @@ build_layer_rows :: proc() {
 	}
 
 	#reverse for frame, frame_idx in app.frames {
+		frame_placed := false
+		if placed != nil {
+			frame_placed = placed[frame.id]
+		}
 		frame_ref := Row_Ref {
 			frame  = frame_idx,
 			slot   = -1,
 			node   = -1,
 			depth  = 0,
 			y      = y,
-			placed = placed[frame.id],
+			placed = frame_placed,
 		}
 		append(&panels.rows, frame_ref)
 		y += FRAME_ROW_STEP

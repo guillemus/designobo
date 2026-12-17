@@ -180,6 +180,8 @@ frame_timing: struct {
 	start, tick_start, tick_end: f64,
 	// The user was doing something or the camera moved, so a late frame shows.
 	active:                      bool,
+	// The loop would have slept after the last frame, but for a script.
+	settled:                     bool,
 }
 
 frame :: proc(ui: ^dui.UI, _: ^App) {
@@ -209,7 +211,10 @@ frame :: proc(ui: ^dui.UI, _: ^App) {
 	ui.repaint = true
 	camera_moving := render.state.moving || render.state.zooming || camera_glide.active
 	active := platform.state.got_input || camera_moving
-	frame_timing = {frame_start, tick_start, tick_end, active}
+	frame_timing.start = frame_start
+	frame_timing.tick_start = tick_start
+	frame_timing.tick_end = tick_end
+	frame_timing.active = active
 	platform.frame_end()
 }
 
@@ -232,7 +237,9 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 	load_start := render.real_ms()
 	{
 		prof.zone("load frames")
+		render.sched_reopen()
 		load_frames()
+		render.sched_close()
 	}
 	{
 		prof.zone("views flush")
@@ -266,7 +273,14 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 	if busy || clock.busy || pending {
 		dui.next_frame(ui)
 	}
-	trace_tick(start, tick_start - start, tick_end - tick_start, load_end - load_start, false)
+	trace_tick(
+		start,
+		tick_start - start,
+		tick_end - tick_start,
+		load_end - load_start,
+		frame_timing.settled,
+	)
+	frame_timing.settled = !ui.next_frame
 }
 
 // Quits once the frame is done, after the perf recorder and a recording stop: they need the GPU.

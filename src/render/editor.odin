@@ -1,6 +1,7 @@
 package renderer
 
 import "core:math"
+import "core:slice"
 import "core:strings"
 
 // Editing geometry and overlays: picking at Figma's selection depth, keyboard navigation of the
@@ -141,10 +142,29 @@ device_rect :: proc(span: Span4) -> Rect {
 // Topmost painted node of the frame under (x, y) in frame units, -1 when outside it: the
 // last one in paint order.
 leaf_at :: proc(frame: ^Frame, x, y: f32) -> int {
-	if len(frame.nodes) == 0 || !bounds_contain(frame, &frame.nodes[0], x, y) {
-		return -1
+	if !frame_root_contains(frame, x, y) do return -1
+
+	return leaf_at_inside(frame, x, y)
+}
+
+@(private = "file")
+frame_root_contains :: proc(frame: ^Frame, x, y: f32) -> bool {
+	if len(frame.nodes) == 0 do return false
+
+	root := &frame.nodes[0]
+	if root.warp_index == 0 && root.projection_index == 0 {
+		return rect_contains(root.bounds, {x, y})
+	}
+	if warp := warp_of(frame, root); warp != nil {
+		if warp.hidden do return false
+		if warp.above == 0 do return rect_contains(root.bounds, {x, y})
 	}
 
+	return bounds_contain(frame, root, x, y)
+}
+
+@(private = "file")
+leaf_at_inside :: proc(frame: ^Frame, x, y: f32) -> int {
 	// Paint ranges of a clip the point is outside of, where only fixed nodes it does not hold can
 	// be hit, and of the fixed subtrees in them, where the rest can again.
 	Range :: struct {
@@ -330,19 +350,46 @@ pick :: proc(
 	world_y := state.camera.y + screen_y / state.camera.zoom
 	from_ref, has_from := node_ref(from)
 
-	#reverse for &frame, frame_idx in state.frames {
+	spans := frame_spans()
+	zone_h := LABEL_ZONE_PX / state.camera.zoom
+	#reverse for bounds, frame_idx in state.frame_bounds {
+		span := spans[frame_idx]
+		in_bounds_x := world_x >= bounds.x0 && world_x <= bounds.x1
+		in_bounds_y := world_y >= bounds.y0 && world_y <= bounds.y1
+		near_label_x := world_x >= span.x0 && world_x <= span.x1 + zone_h
+		near_label_y := world_y >= span.y0 - zone_h && world_y < span.y0
+		in_bounds := in_bounds_x && in_bounds_y
+		near_label := near_label_x && near_label_y
+		if !in_bounds && !near_label do continue
+
+		frame := &state.frames[frame_idx]
 		if len(frame.nodes) == 0 do continue
 
-		if .Descend not_in flags {
-			band, has_band := label_box(frame_idx)
-			in_band_x := world_x >= band.x0 && world_x <= band.x1
-			in_band_y := world_y >= band.y0 && world_y < band.y1
-			if has_band && in_band_x && in_band_y && label_clear(frame_idx, band) {
-				return .Label, -1, frame_id(&frame)
+		if .Descend not_in flags && .Hide_Labels not_in state.options {
+			if label_span_valid(span) {
+				zoom := state.camera.zoom
+				screen_w := (span.x1 - span.x0) * zoom
+				if screen_w >= LABEL_MIN_PX {
+					band_limit_x := span.x0 + screen_w / zoom
+					in_band_y := world_y >= span.y0 - LABEL_ZONE_PX / zoom && world_y < span.y0
+					in_band_x := world_x >= span.x0 && world_x <= band_limit_x
+					if in_band_x && in_band_y {
+						band, has_band := label_box(frame_idx)
+						exact_x := world_x >= band.x0 && world_x <= band.x1
+						exact_y := world_y >= band.y0 && world_y < band.y1
+						if has_band && exact_x && exact_y && label_clear(frame_idx, band) {
+							return .Label, -1, frame_id(frame)
+						}
+					}
+				}
 			}
 		}
 
-		leaf := leaf_at(&frame, f32(world_x - frame.x), f32(world_y - frame.y))
+		leaf_x := f32(world_x - frame.x)
+		leaf_y := f32(world_y - frame.y)
+		if !frame_root_contains(frame, leaf_x, leaf_y) do continue
+
+		leaf := leaf_at_inside(frame, leaf_x, leaf_y)
 		if leaf < 0 do continue
 
 		inside :: proc(frame: ^Frame, outer, node_idx: int) -> bool {
@@ -362,23 +409,23 @@ pick :: proc(
 		from_node := int(from_ref.node)
 
 		if .Descend in flags {
-			if !from_in_frame || !inside(&frame, from_node, leaf) {
+			if !from_in_frame || !inside(frame, from_node, leaf) {
 				return .None, -1, ""
 			}
 
-			child_idx := toward(&frame, from_node, leaf)
+			child_idx := toward(frame, from_node, leaf)
 			frame_set_lazy(frame_idx, false)
-			return .Node, -1, str_get(&frame, frame.nodes[child_idx].id)
+			return .Node, -1, str_get(frame, frame.nodes[child_idx].id)
 		}
 
 		if .Deep in flags {
 			frame_set_lazy(frame_idx, false)
-			return .Node, -1, str_get(&frame, frame.nodes[leaf].id)
+			return .Node, -1, str_get(frame, frame.nodes[leaf].id)
 		}
 
 		// The first click takes the whole frame, so it can be moved or copied; a double click goes in.
 		if !from_in_frame || from_ref.node == 0 {
-			return .Node, -1, frame_id(&frame)
+			return .Node, -1, frame_id(frame)
 		}
 
 		if leaf == 0 {
@@ -387,7 +434,7 @@ pick :: proc(
 				root_zone = .Body
 			}
 
-			return root_zone, -1, frame_id(&frame)
+			return root_zone, -1, frame_id(frame)
 		}
 
 		top := 0
@@ -396,16 +443,16 @@ pick :: proc(
 			for container_idx := first_container;
 			    container_idx > 0;
 			    container_idx = int(frame.nodes[container_idx].parent) {
-				if inside(&frame, container_idx, leaf) {
+				if inside(frame, container_idx, leaf) {
 					top = container_idx
 					break
 				}
 			}
 		}
 
-		child_idx := toward(&frame, top, leaf)
+		child_idx := toward(frame, top, leaf)
 
-		return .Node, -1, str_get(&frame, frame.nodes[child_idx].id)
+		return .Node, -1, str_get(frame, frame.nodes[child_idx].id)
 	}
 
 	return .None, -1, ""
@@ -422,20 +469,55 @@ label_band :: proc(frame_idx: int) -> (band: Span4, shown: bool) {
 	return band, shown
 }
 
+@(private = "file")
+Label_Cell :: struct {
+	x, y: i64,
+}
+
+@(private = "file")
+Label_Cell_Entry :: struct {
+	cell:      Label_Cell,
+	frame_idx: int,
+}
+
+@(private = "file")
+MAX_LABEL_CELLS :: 64
+
+@(private = "file")
+label_spans_gen: u64
+
+@(private = "file")
+label_grid_stale: bool
+
+@(private = "file")
+label_grid_cell: f64
+
+@(private = "file")
+label_grid_entries: [dynamic]Label_Cell_Entry
+
+@(private = "file")
+label_grid_huge: [dynamic]int
+
+@(private = "file")
+label_widths: [dynamic]f32
+
+@(private = "file")
+label_widths_gen: [dynamic]u64
+
 label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 	frame := &state.frames[frame_idx]
 	if len(frame.nodes) == 0 || .Hide_Labels in state.options || frame_plain(frame) {
 		return {}, false
 	}
 
-	root_span := node_span(frame, 0)
+	root_span, has_span := frame_span(frame_idx)
+	if !has_span do return {}, false
 
 	zoom := state.camera.zoom
 	screen_w := (root_span.x1 - root_span.x0) * zoom
 	if screen_w < LABEL_MIN_PX do return {}, false
 
-	label_text := frame_label(frame)
-	text_w := f64(ui_text_width(label_text, LABEL_PX))
+	text_w := label_text_width(frame_idx, frame)
 	label_w := min(text_w, screen_w)
 	label := Span4 {
 		root_span.x0,
@@ -447,36 +529,248 @@ label_box :: proc(frame_idx: int) -> (band: Span4, ok: bool) {
 	return label, true
 }
 
-label_clear :: proc(frame_idx: int, band: Span4) -> bool {
-	for other, i in frame_spans() {
-		if i == frame_idx do continue
+frame_span :: proc(frame_idx: int) -> (span: Span4, ok: bool) {
+	spans := frame_spans()
+	span = spans[frame_idx]
+	if !label_span_valid(span) do return {}, false
 
-		overlaps_x := other.x0 < band.x1 && band.x0 < other.x1
-		overlaps_y := other.y0 < band.y1 && band.y0 < other.y1
-		if overlaps_x && overlaps_y do return false
+	return span, true
+}
+
+label_text_width :: proc(frame_idx: int, frame: ^Frame) -> f64 {
+	if len(label_widths) != len(state.frames) {
+		resize(&label_widths, len(state.frames))
+		resize(&label_widths_gen, len(state.frames))
+	}
+	if state.scene_gen == 0 || label_widths_gen[frame_idx] != state.scene_gen {
+		label_widths[frame_idx] = ui_text_width(frame_label(frame), LABEL_PX)
+		label_widths_gen[frame_idx] = state.scene_gen
+	}
+
+	return f64(label_widths[frame_idx])
+}
+
+label_span_valid :: proc(span: Span4) -> bool {
+	return(
+		span.x0 <= span.x1 &&
+		span.y0 <= span.y1 &&
+		span.x0 > -1e300 &&
+		span.x1 < 1e300 &&
+		span.y0 > -1e300 &&
+		span.y1 < 1e300 \
+	)
+}
+
+label_span_overlaps :: proc(other, band: Span4) -> bool {
+	overlaps_x := other.x0 < band.x1 && band.x0 < other.x1
+	overlaps_y := other.y0 < band.y1 && band.y0 < other.y1
+	return overlaps_x && overlaps_y
+}
+
+label_cell_before :: proc(a, b: Label_Cell_Entry) -> bool {
+	if a.cell.x != b.cell.x do return a.cell.x < b.cell.x
+	return a.cell.y < b.cell.y
+}
+
+label_clear :: proc(frame_idx: int, band: Span4) -> bool {
+	spans := frame_spans()
+	if label_grid_stale do label_grid_rebuild()
+	for i in label_grid_huge {
+		if i == frame_idx do continue
+		if label_span_overlaps(spans[i], band) do return false
+	}
+
+	cell := label_grid_cell
+	fx0 := math.floor(band.x0 / cell)
+	fx1 := math.floor(band.x1 / cell)
+	fy0 := math.floor(band.y0 / cell)
+	fy1 := math.floor(band.y1 / cell)
+	cell_count := (fx1 - fx0 + 1) * (fy1 - fy0 + 1)
+	out_of_range :=
+		math.is_nan(fx0) ||
+		math.is_nan(fx1) ||
+		math.is_nan(fy0) ||
+		math.is_nan(fy1) ||
+		math.abs(fx0) > 1e15 ||
+		math.abs(fx1) > 1e15 ||
+		math.abs(fy0) > 1e15 ||
+		math.abs(fy1) > 1e15
+	if out_of_range || cell_count > f64(len(spans)) {
+		for other, i in spans {
+			if i == frame_idx do continue
+			if label_span_overlaps(other, band) do return false
+		}
+
+		return true
+	}
+
+	qx0 := i64(fx0)
+	qx1 := i64(fx1)
+	qy0 := i64(fy0)
+	qy1 := i64(fy1)
+	entries := label_grid_entries[:]
+	for cx := qx0; cx <= qx1; cx += 1 {
+		for cy := qy0; cy <= qy1; cy += 1 {
+			lo := 0
+			hi := len(entries)
+			for lo < hi {
+				mid := lo + (hi - lo) / 2
+				entry_cell := entries[mid].cell
+				before := entry_cell.x < cx || (entry_cell.x == cx && entry_cell.y < cy)
+				if before {
+					lo = mid + 1
+				} else {
+					hi = mid
+				}
+			}
+
+			for j := lo; j < len(entries); j += 1 {
+				if entries[j].cell.x != cx || entries[j].cell.y != cy do break
+
+				other_idx := entries[j].frame_idx
+				if other_idx == frame_idx do continue
+				if label_span_overlaps(spans[other_idx], band) do return false
+			}
+		}
 	}
 
 	return true
 }
 
 frame_spans :: proc() -> []Span4 {
-	stale :=
-		state.label_spans_at != state.frame_index || len(state.label_spans) != len(state.frames)
-	if stale {
-		resize(&state.label_spans, len(state.frames))
-		for &frame, i in state.frames {
-			span := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
-			if len(frame.nodes) > 0 && !frame_plain(&frame) {
-				span = node_span(&frame, 0)
-			}
-
-			state.label_spans[i] = span
-		}
-
-		state.label_spans_at = state.frame_index
+	if label_spans_gen == state.scene_gen && len(state.label_spans) == len(state.frames) {
+		return state.label_spans[:]
 	}
 
+	if len(state.label_spans) != len(state.frames) do label_grid_stale = true
+	resize(&state.label_spans, len(state.frames))
+	resize(&state.frame_bounds, len(state.frames))
+	for slot in 0 ..< len(state.frames) {
+		span_refresh(slot)
+	}
+	label_spans_gen = state.scene_gen
+
 	return state.label_spans[:]
+}
+
+// scene_moved for a change to one frame: the spans of the others stay good. Screens load on most
+// frames of a pan.
+scene_moved_slot :: proc(slot: int) {
+	others_fresh :=
+		label_spans_gen == state.scene_gen && len(state.label_spans) == len(state.frames)
+	scene_moved()
+	if !others_fresh do return
+
+	span_refresh(slot)
+	label_spans_gen = state.scene_gen
+}
+
+@(private = "file")
+span_refresh :: proc(slot: int) {
+	frame := &state.frames[slot]
+	span := Span4{math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
+	if len(frame.nodes) > 0 && !frame_plain(frame) {
+		span = node_span(frame, 0)
+	}
+
+	state.frame_bounds[slot] = frame_world_bounds(frame)
+	if state.label_spans[slot] != span {
+		state.label_spans[slot] = span
+		label_grid_stale = true
+	}
+}
+
+// A rect of the canvas in device px, with room px around it, in world units.
+world_span :: proc(rect: Rect, room: f32) -> Span4 {
+	scale := state.camera.zoom * f64(state.pixel_ratio)
+	return {
+		state.camera.x + f64(rect.x - room) / scale,
+		state.camera.y + f64(rect.y - room) / scale,
+		state.camera.x + f64(rect.x + rect.w + room) / scale,
+		state.camera.y + f64(rect.y + rect.h + room) / scale,
+	}
+}
+
+// What a frame covers in world units, a little larger than exact: outside it, nothing of the frame
+// is there. Everywhere when its root is projected.
+@(private = "file")
+frame_world_bounds :: proc(frame: ^Frame) -> Span4 {
+	if len(frame.nodes) == 0 do return {math.INF_F64, math.INF_F64, -math.INF_F64, -math.INF_F64}
+
+	root := &frame.nodes[0]
+	if root.warp_index != 0 || root.projection_index != 0 {
+		return {-math.INF_F64, -math.INF_F64, math.INF_F64, math.INF_F64}
+	}
+
+	bounds := rect_union(root.bounds, root.box)
+	x := frame.x + f64(bounds.x)
+	y := frame.y + f64(bounds.y)
+	w := f64(bounds.w)
+	h := f64(bounds.h)
+	slack := 1 + (abs(f64(bounds.x)) + abs(f64(bounds.y)) + w + h) * 1e-6
+	return {x - slack, y - slack, x + w + slack, y + h + slack}
+}
+
+label_grid_rebuild :: proc() {
+	if label_grid_entries == nil {
+		label_grid_entries = make(
+			[dynamic]Label_Cell_Entry,
+			0,
+			4 * len(state.label_spans),
+			state.allocator,
+		)
+	}
+	if label_grid_huge == nil {
+		label_grid_huge = make([dynamic]int, 0, 16, state.allocator)
+	}
+	clear(&label_grid_entries)
+	clear(&label_grid_huge)
+	label_grid_stale = false
+
+	// Cells about the size of a frame.
+	area: f64
+	area_count := 0
+	for span in state.label_spans {
+		if !label_span_valid(span) || span.x1 <= span.x0 || span.y1 <= span.y0 do continue
+
+		area += (span.x1 - span.x0) * (span.y1 - span.y0)
+		area_count += 1
+	}
+	label_grid_cell = 1
+	if area_count > 0 do label_grid_cell = math.sqrt(area / f64(area_count))
+	if !finite(label_grid_cell) || label_grid_cell <= 0 do label_grid_cell = 1
+
+	cell := label_grid_cell
+	for span, i in state.label_spans {
+		if !label_span_valid(span) do continue
+
+		fx0 := math.floor(span.x0 / cell)
+		fx1 := math.floor(span.x1 / cell)
+		fy0 := math.floor(span.y0 / cell)
+		fy1 := math.floor(span.y1 / cell)
+		cells := (fx1 - fx0 + 1) * (fy1 - fy0 + 1)
+		out_of_range :=
+			math.abs(fx0) > 1e15 ||
+			math.abs(fx1) > 1e15 ||
+			math.abs(fy0) > 1e15 ||
+			math.abs(fy1) > 1e15
+		if out_of_range || cells > f64(MAX_LABEL_CELLS) {
+			append(&label_grid_huge, i)
+			continue
+		}
+
+		cx0 := i64(fx0)
+		cx1 := i64(fx1)
+		cy0 := i64(fy0)
+		cy1 := i64(fy1)
+		for cx := cx0; cx <= cx1; cx += 1 {
+			for cy := cy0; cy <= cy1; cy += 1 {
+				append(&label_grid_entries, Label_Cell_Entry{cell = {cx, cy}, frame_idx = i})
+			}
+		}
+	}
+
+	slice.sort_by(label_grid_entries[:], label_cell_before)
 }
 
 frame_label :: proc(frame: ^Frame) -> string {

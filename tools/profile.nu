@@ -20,6 +20,8 @@ const llvm = "/opt/homebrew/opt/llvm@21/bin"
 
 def root [] { $env.PROFILE_ROOT? | default $"($env.HOME)/Library/Caches/designobo/profile" }
 
+def hidden [] { ($env.PROFILE_HIDDEN? | default "") != "" }
+
 def optimization [] { $env.PROFILE_OPT? | default speed }
 
 def linker-flags [] {
@@ -53,6 +55,7 @@ def build-key [] {
         (view source build)
         (view source link-command)
         (view source emit-llvm)
+        (view source lower-constant-muls)
         ...$source_hashes
     ]
     $inputs | str join "\n" | hash sha256 | str substring 0..15
@@ -84,6 +87,15 @@ def emit-llvm [tmp: string] {
     )
 }
 
+# Odin's LLVM 20 writes multiplications of constants as constants, which llvm@21 refuses to read.
+def lower-constant-muls [ir: string] {
+    const as_instructions = r#'
+        $_ = "" if /#dbg_value\(.* mul \(/;
+        s/^  %(\d+) = xor i64 (%\d+), xor \(i64 mul \((i64 sub \(.*?\)\)), i64 (-?\d+)\), i64 (-?\d+)\)(.*)/  %mul$1 = mul $3, $4$6\n  %xor$1 = xor i64 %mul$1, $5$6\n  %$1 = xor i64 $2, %xor$1$6/;
+    '#
+    ^perl -pi -e $as_instructions $ir
+}
+
 def build [] {
     let dest = $"(root)/bin/(optimization)-(build-key)"
     let bin = $"($dest)/designobo-prof"
@@ -105,6 +117,7 @@ def build [] {
     ]
     let printed_link = $build_jobs | par-each --keep-order {|job| do $job } | first
 
+    lower-constant-muls $"($tmp)/designobo.ll"
     ^$"($llvm)/llvm-split" -j $jobs -o $"($tmp)/part" $"($tmp)/designobo.ll"
     let level = if (optimization) == none {
         0
@@ -280,7 +293,7 @@ def --env prepare [kind: string, steps: list<string>] {
     ^sqlite3 $"($dir)/profile.db" "DELETE FROM prefs WHERE key = 'project'"
     $"($planned)\n" | save --force $"($dir)/steps"
 
-    $env.DESIGNOBO_SHOW = 1
+    if not (hidden) { $env.DESIGNOBO_SHOW = 1 }
     $env.DESIGNOBO_DB = $"($dir)/profile.db"
     $env.DESIGNOBO_SIZE = $env.DESIGNOBO_SIZE? | default 1728x1080
     $env.DESIGNOBO_FONTS = "offline"
@@ -289,6 +302,7 @@ def --env prepare [kind: string, steps: list<string>] {
 }
 
 def --wrapped record [run: record, steps: string, ...extra: string] {
+    let show = if (hidden) { [] } else { [--env DESIGNOBO_SHOW=1] }
     (
         ^xcrun xctrace record
             --no-prompt
@@ -298,7 +312,7 @@ def --wrapped record [run: record, steps: string, ...extra: string] {
             --target-stdout $"($run.dir)/app.log"
             --env $"DESIGNOBO_DO=($steps);quit"
             ...$extra
-            --env DESIGNOBO_SHOW=1
+            ...$show
             --env $"DESIGNOBO_DB=($env.DESIGNOBO_DB)"
             --env $"DESIGNOBO_SIZE=($env.DESIGNOBO_SIZE)"
             --env DESIGNOBO_FONTS=offline

@@ -842,6 +842,7 @@ fill_note :: proc(board: ^Board, frame: ^Design, text: string, width: f64) -> st
 	}
 
 	frame.name = name
+	names_gen += 1
 	return ""
 }
 
@@ -1147,6 +1148,7 @@ fill_section :: proc(
 	section_frame.doc = written
 	section_frame.edited = true
 	section_frame.name = name
+	names_gen += 1
 	touch(board, section_frame)
 
 	return ""
@@ -1677,6 +1679,7 @@ drop_frame :: proc(board: ^Board, frame: ^Design) -> string {
 	for other, i in board.designs.frames {
 		if other == frame {
 			ordered_remove(&board.designs.frames, i)
+			names_gen += 1
 			break
 		}
 	}

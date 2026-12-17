@@ -43,7 +43,7 @@ def samples(path, t0=0.0, t1=1e18, main_only=True):
                 thread = c.get('fmt', '')
             elif c.tag == 'weight':
                 w = int(c.text) / 1e6
-            elif c.tag == 'backtrace':
+            elif c.tag in ('backtrace', 'tagged-backtrace'):
                 for f in c.iter('frame'):
                     if f.get('ref'):
                         f = ids[f.get('ref')]
@@ -548,6 +548,8 @@ def smooth_app(cfg, d, steps, views, timeout):
     env = dict(os.environ, DESIGNOBO_SHOW='1', DESIGNOBO_DB=db, DESIGNOBO_SIZE=SMOOTH_SIZE, DESIGNOBO_FONTS='offline',
                DESIGNOBO_TRACE=f'{d}/trace.tsv', DESIGNOBO_DO=f'@{d}/steps', SDL_MAC_BACKGROUND_APP='1',
                SDL_WINDOW_ACTIVATE_WHEN_RAISED='0', SDL_WINDOW_ACTIVATE_WHEN_SHOWN='0')
+    if os.environ.get('PROFILE_HIDDEN'):
+        del env['DESIGNOBO_SHOW']
     if hz:
         env['DESIGNOBO_HZ'] = str(hz)
     with open(f'{d}/app.log', 'w') as log:

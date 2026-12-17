@@ -803,7 +803,7 @@ install_frame :: proc(new_frame: Frame) -> int {
 	sweep_mark(&state.frames[slot])
 	if !frame.stub do retry_failed_resources()
 
-	scene_moved()
+	scene_moved_slot(slot)
 	return slot
 }
 
@@ -1134,9 +1134,11 @@ unindex_frame :: proc(slot: int) {
 }
 
 layout_dirty_frames :: proc() {
+	if state.layout_gen == state.scene_gen do return
+	state.layout_gen = state.scene_gen
+
 	any_dirty := false
 	started_at := host_now()
-	bytes := 0
 
 	for &frame in state.frames {
 		if frame.dirty && frame.stub {
@@ -1149,12 +1151,15 @@ layout_dirty_frames :: proc() {
 			frame.gen += 1
 			any_dirty = true
 		}
-
-		bytes += frame_bytes(&frame)
 	}
 
 	if any_dirty {
+		bytes := 0
+		for &frame in state.frames {
+			bytes += frame_bytes(&frame)
+		}
 		state.scene_gen += 1
+		state.layout_gen = state.scene_gen
 		state.stats.layout_ms = f32(host_now() - started_at)
 		state.stats.scene_bytes = u32(bytes)
 	}
@@ -1176,7 +1181,7 @@ layout_one :: proc(slot: int) {
 	if frame.gen > 0 do frame.version = fresh_version()
 
 	frame.gen += 1
-	state.scene_gen += 1
+	scene_moved_slot(slot)
 }
 
 mark_all_dirty :: proc() {

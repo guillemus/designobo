@@ -156,6 +156,67 @@ export_finish :: proc() {
 	free(job)
 }
 
+Export_Summary :: struct {
+	count:      int,
+	selected:   bool,
+	layers:     bool,
+	components: bool,
+}
+
+// export_summary is what the card shows without building the items export_start needs.
+export_summary :: proc() -> Export_Summary {
+	summary: Export_Summary
+	whole := make(map[i64]bool, allocator = tick_alloc())
+	whole_count := 0
+	for id in app.selection {
+		frame := find_design(app.designs, frame_of_node(id))
+		if frame == nil || !is_design(frame) || !is_root(id) || whole[frame.id] do continue
+
+		whole[frame.id] = true
+		whole_count += 1
+	}
+
+	layer_count := 0
+	for id in app.selection {
+		frame := find_design(app.designs, frame_of_node(id))
+		if frame == nil || !is_design(frame) || is_root(id) || whole[frame.id] do continue
+		if !read_design(app.designs, frame) do continue
+
+		_, drawn := render.node_world_rect(id)
+		if !drawn do continue
+
+		layer_count += 1
+	}
+
+	summary.count = whole_count + layer_count
+	if summary.count > 0 {
+		summary.selected = true
+		summary.layers = whole_count == 0
+		if layer_count == 0 {
+			summary.components = true
+			for frame_id in whole {
+				if !design_placed(app.designs, frame_id) {
+					summary.components = false
+					break
+				}
+			}
+		}
+		return summary
+	}
+
+	summary.count = app.page_designs
+	if summary.count == 0 do return summary
+
+	summary.components = true
+	for frame in app.frames {
+		if is_design(frame) && !design_placed(app.designs, frame.id) {
+			summary.components = false
+			break
+		}
+	}
+	return summary
+}
+
 // export_items are the selected frames whole and the selected layers as their boxes, a frame
 // selected whole needing no layers of its own. With nothing selected, every frame of the page.
 export_items :: proc() -> (items: [dynamic]Export_Item, selected: bool) {
@@ -203,6 +264,7 @@ export_start :: proc(items: []Export_Item, scale: int) {
 	for listed_page in app.pages {
 		if listed_page.id == app.page {
 			page_name = listed_page.name
+			break
 		}
 	}
 

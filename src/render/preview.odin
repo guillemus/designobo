@@ -4,6 +4,7 @@ import "app:prof"
 import "base:runtime"
 import "core:math"
 import "core:slice"
+import "core:slice/heap"
 import "core:strings"
 import "libs:dui"
 
@@ -121,6 +122,7 @@ Previews :: struct {
 	wanted:     [dynamic]Want,
 	base_px:    f32,
 	plan_dirty: bool,
+	any_strip:  bool,
 	build:      u64,
 	prev_build: u64,
 	versions:   u64,
@@ -155,6 +157,7 @@ previews_init :: proc(previews: ^Previews) {
 	previews.draws = make([dynamic]Preview_Draw, 0, 64, allocator)
 	previews.wanted = make([dynamic]Want, 0, 64, allocator)
 	previews.base_px = PREVIEW_BASE_SIZES[0]
+	previews.any_strip = false
 }
 
 fresh_version :: proc() -> u64 {
@@ -559,6 +562,7 @@ preview_draw :: proc(frame: ^Frame, rect: Rect) -> bool {
 	sharp := pic_sharp(pic, frame, need)
 	if sharp && frame.lazy && base_ok(screen, frame, need) && !grows(frame, need) {
 		frame.strip = true
+		previews.any_strip = true
 	}
 
 	probe.kind = .Soft
@@ -845,11 +849,17 @@ put_card :: proc(w, h: f32, fill: Color, root: Frame_Root) -> bool {
 
 @(private = "file")
 previews_strip :: proc() {
+	previews := &state.preview
+	if !previews.any_strip do return
+
+	previews.any_strip = false
+
 	for slot in 0 ..< len(state.frames) {
 		frame := &state.frames[slot]
 		if !frame.strip do continue
 
 		if !dui.sched_room(sched, unit_strip) {
+			previews.any_strip = true
 			state.more_frames = true
 			return
 		}
@@ -1016,7 +1026,14 @@ tier_alloc :: proc(tier: Tier, w, h: i32, owner: i32) -> (page, x, y: i32, ok: b
 	if pic_tier.exhausted do return 0, 0, 0, false
 
 	tier_candidates(tier, slot_w, slot_h)
-	for candidate in pic_tier.candidates {
+	// The first one or two make room: a heap finds them without sorting the rest.
+	by_rank_down :: proc(a, b: Pic_Candidate) -> bool {
+		return a.rank > b.rank
+	}
+	heap.make(pic_tier.candidates[:], by_rank_down)
+	for len(pic_tier.candidates) > 0 {
+		heap.pop(pic_tier.candidates[:], by_rank_down)
+		candidate := pop(&pic_tier.candidates)
 		if candidate.screen >= 0 {
 			pic := state.preview.screens[candidate.screen].pics[tier]
 			if pic.page != candidate.page || pic.y - 1 != candidate.y {
@@ -1134,10 +1151,6 @@ tier_candidates :: proc(tier: Tier, slot_w, slot_h: i32) {
 		}
 	}
 
-	lower_rank :: proc(a, b: Pic_Candidate) -> bool {
-		return a.rank < b.rank
-	}
-	slice.sort_by(pic_tier.candidates[:], lower_rank)
 }
 
 @(private = "file")

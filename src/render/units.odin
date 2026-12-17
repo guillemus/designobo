@@ -30,6 +30,21 @@ units_init :: proc() {
 	sched.queued_ms = sched_queued_ms
 }
 
+// dui closes the frame's schedule before after_frame. Reopened, work there still has to fit what is
+// left of the frame; closed, everything has room.
+sched_reopen :: proc() {
+	// Without a GPU no frame ever starts.
+	if sched.start == 0 do return
+
+	sched.on = true
+	sched.refused = false
+}
+
+sched_close :: proc() {
+	sched.on = false
+	if sched.refused && !sched.ran do sched.stalled = true
+}
+
 // What the renderer has queued for the GPU: pictures to draw and bytes to upload.
 sched_queued_ms :: proc() -> f64 {
 	return sched_pics_ms(len(state.preview.batch.instances))

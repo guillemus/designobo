@@ -1041,6 +1041,7 @@ place_copies :: proc(made: []^Design, copies: map[i64]i64, elsewhere: bool) -> s
 		if err != "" do return err
 
 		frame.doc = doc
+		uses_gen += 1
 		frame.edited = true
 	}
 
@@ -1059,6 +1060,7 @@ place_copies :: proc(made: []^Design, copies: map[i64]i64, elsewhere: bool) -> s
 				return fmt.aprintf("frame %q: detaching %s: %s", frame.name, instance_id, err)
 			}
 			frame.doc = detached.doc
+			uses_gen += 1
 			frame.edited = true
 		}
 	}

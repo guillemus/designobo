@@ -49,6 +49,7 @@ trace: struct {
 	spent:          f64,
 	wait_us:        u64,
 	gpu_ms:         f64,
+	cpu_ns:         u64,
 	builds:         u64,
 	ticks:          u64,
 	pictured:       int,
@@ -86,6 +87,12 @@ trace_init :: proc() {
 	render.probe_start()
 	prof.start()
 	trace.units = make([dynamic]Trace_Unit, 0, 4096, runtime.heap_allocator())
+}
+
+// On the scheduler of dui's renderer, which is there after trace_init.
+trace_units :: proc() {
+	if trace_file == nil do return
+
 	render.sched.trace = proc(kind: dui.Unit_Kind, ms: f64, weight: int) {
 		append(&trace.units, Trace_Unit{kind, f32(ms), i32(weight)})
 	}
@@ -380,6 +387,9 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 	}
 	if trace_file == nil do return
 
+	cpu_ms := f64(prof.thread_cpu_ns() - trace.cpu_ns) / 1e6
+	defer trace.cpu_ns = prof.thread_cpu_ns()
+
 	end := render.real_ms()
 	wait := f64(render.probe.wait_us - trace.wait_us) / 1000
 	trace.wait_us = render.probe.wait_us
@@ -443,11 +453,13 @@ trace_tick :: proc(polled, step_ms, frame_ms, load_ms: f64, quiet: bool) {
 			builds,
 			render.state.stats.instances,
 			prof.footprint(),
-			render.sched.last_spent,
+			render.sched.spent,
 			bit(render.sched.last_busy),
 			render.state.stats.layer_moves,
 		),
 	)
+
+	trace_write(fmt.tprintf("cpu\t%.3f\n", cpu_ms))
 
 	gpu_ms := render.sched.gpu_ms
 	trace_write(fmt.tprintf("gpu\t%.3f\t%.3f\n", wall_ms(), gpu_ms - trace.gpu_ms))

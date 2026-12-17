@@ -33,6 +33,7 @@ foreign import corefoundation "system:CoreFoundation.framework"
 @(private = "file")
 foreign system {
 	pthread_setname_np :: proc(name: cstring) -> i32 ---
+	clock_gettime_nsec_np :: proc(clock: i32) -> u64 ---
 	mach_task_self_: u32
 	task_threads :: proc(task: u32, list: ^[^]u32, count: ^u32) -> i32 ---
 	thread_info :: proc(th: u32, flavor: u32, info: rawptr, count: ^u32) -> i32 ---
@@ -67,6 +68,12 @@ foreign corefoundation {
 	CFDictionaryGetValue :: proc(d: rawptr, key: rawptr) -> rawptr ---
 	CFRelease :: proc(o: rawptr) ---
 	CFNumberGetValue :: proc(num: rawptr, type: c.long, value: rawptr) -> b8 ---
+}
+
+// The CPU time the calling thread has had: unlike wall time, other processes don't add to it.
+thread_cpu_ns :: proc() -> u64 {
+	CLOCK_THREAD_CPUTIME_ID :: 16
+	return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
 }
 
 set_thread_name :: proc(name: string) {

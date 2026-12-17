@@ -38,18 +38,19 @@ Frame_Index :: struct {
 }
 
 Parsed :: struct {
-	arena:      virtual.Arena,
-	generation: u64,
-	id:         i64,
-	fonts:      i64,
-	names:      i64,
-	doc:        design.Document,
-	deps:       [dynamic][2]i64,
-	named:      bool,
-	ok:         bool,
-	view:       []u8,
-	view_deps:  [][2]i64,
-	view_names: i64,
+	arena:       virtual.Arena,
+	generation:  u64,
+	id:          i64,
+	fonts:       i64,
+	names:       i64,
+	doc:         design.Document,
+	deps:        [dynamic][2]i64,
+	named:       bool,
+	ok:          bool,
+	view:        []u8,
+	view_deps:   [][2]i64,
+	view_names:  i64,
+	view_decode: render.View_Decode,
 }
 
 Parse_Job :: struct {
@@ -145,6 +146,13 @@ loader_stop :: proc() {
 	}
 	thread.join(loader.writer)
 	loader.running = false
+
+	sync.lock(&loader.mutex)
+	for parsed in loader.done {
+		parsed_free(parsed)
+	}
+	clear(&loader.done)
+	sync.unlock(&loader.mutex)
 }
 
 loader_can_parse :: proc(frame: ^Design) -> bool {
@@ -268,30 +276,35 @@ parsed_unit_kind :: proc(parsed: ^Parsed) -> dui.Unit_Kind {
 loader_install :: proc(designs: ^Designs) {
 	if !loader.running do return
 
+	removed := false
 	for {
 		sync.lock(&loader.mutex)
 		if len(loader.done) == 0 || loader.backlog > VIEWS_BACKLOG_MAX {
+			if removed do sync.cond_broadcast(&loader.work)
 			sync.unlock(&loader.mutex)
 			return
 		}
 
 		best := 0
-		for candidate, i in loader.done {
-			best_rank := loader_rank(loader.done[best].id)
-			if loader_rank(candidate.id) < best_rank {
+		best_rank := loader_rank(loader.done[0].id)
+		for i in 1 ..< len(loader.done) {
+			rank := loader_rank(loader.done[i].id)
+			if rank < best_rank {
 				best = i
+				best_rank = rank
 			}
 		}
 
 		parsed := loader.done[best]
 		if !dui.sched_room(render.sched, parsed_unit_kind(parsed), parsed_weight(parsed)) {
+			if removed do sync.cond_broadcast(&loader.work)
 			sync.unlock(&loader.mutex)
 			return
 		}
 
 		ordered_remove(&loader.done, best)
 		delete_key(&loader.busy, parsed.id)
-		sync.cond_broadcast(&loader.work)
+		removed = true
 		sync.unlock(&loader.mutex)
 
 		dui.sched_unit_begin(render.sched, parsed_unit_kind(parsed))
@@ -366,7 +379,8 @@ install_view :: proc(designs: ^Designs, frame: ^Design, key: string, parsed: ^Pa
 	root := frame_root(frame, key)
 	root.version = view_version(parsed.view_deps, parsed.fonts, parsed.view_names)
 	root.lazy = true
-	if !render.frame_decode(parsed.view, root) {
+	started_at := render.host_now()
+	if !render.view_decode_finish(&parsed.view_decode, parsed.view, root, started_at) {
 		return false
 	}
 
@@ -474,6 +488,7 @@ index_release :: proc(index: ^Frame_Index) {
 parsed_free :: proc(parsed: ^Parsed) {
 	render.bury_call(proc(data: rawptr) {
 			parsed := (^Parsed)(data)
+			render.view_decode_free(&parsed.view_decode)
 			arena.destroy(&parsed.arena)
 			free(parsed, runtime.heap_allocator())
 		}, parsed)
@@ -617,6 +632,9 @@ read_view :: proc(parsed: ^Parsed, job: Parse_Job) -> bool {
 	parsed.view_deps = view.deps
 	parsed.view_names = view.names
 	parsed.ok = true
+	if render.view_has_root(parsed.view) {
+		parsed.view_decode = render.view_decode_prepare(parsed.view)
+	}
 
 	return true
 }

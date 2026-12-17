@@ -197,16 +197,37 @@ Glyph_Entry :: struct {
 	size:               f32, // em size the cell was rasterised at
 }
 
+// Direct-mapped front for Atlas.entries: the key's low bits (bucket and bin) and glyph bits
+// spread through a multiply; empty slots have key 0 (real keys are never 0, bucket >= 16).
+GLYPH_CACHE_BITS :: 12
+GLYPH_CACHE_SIZE :: 1 << GLYPH_CACHE_BITS
+
+Glyph_Cache_Entry :: struct {
+	key:   u64,
+	entry: Glyph_Entry,
+}
+
 Atlas :: struct {
 	using shelf: Shelf_Pages,
 	entries:     map[u64]Glyph_Entry,
 	latest:      map[u64]u64, // (font, glyph) -> key of the newest raster, used while over budget
+	cache:       []Glyph_Cache_Entry,
 }
 
 atlas_init :: proc(atlas: ^Atlas, allocator: mem.Allocator) {
 	shelf_pages_init(&atlas.shelf, MAX_PAGES, ATLAS_SIZE, TEX_R8, true, allocator)
 	atlas.entries = make(map[u64]Glyph_Entry, 4096, allocator)
 	atlas.latest = make(map[u64]u64, 1024, allocator)
+	atlas.cache = make([]Glyph_Cache_Entry, GLYPH_CACHE_SIZE, allocator)
+}
+
+@(private = "file")
+glyph_cache_slot :: #force_inline proc(
+	cache: []Glyph_Cache_Entry,
+	key: u64,
+) -> ^Glyph_Cache_Entry {
+	index := int((key * 0x9E3779B97F4A7C15) >> (64 - GLYPH_CACHE_BITS))
+	return &cache[index]
 }
 
 glyph_bucket :: proc(em: f32) -> (size: f32, bucket: u32) {
@@ -242,6 +263,7 @@ atlas_begin_frame :: proc(atlas: ^Atlas) {
 	if len(atlas.entries) > MAX_ENTRIES {
 		clear(&atlas.entries)
 		clear(&atlas.latest)
+		for &slot in atlas.cache do slot = {}
 		shelf_pages_reset(&atlas.shelf)
 	}
 }
@@ -263,13 +285,29 @@ atlas_glyph :: proc(
 ) {
 	size, bucket := glyph_bucket(em)
 	key := u64(font) << 48 | u64(glyph) << 32 | u64(bucket) << 2 | u64(bin)
+	slot := glyph_cache_slot(atlas.cache, key)
 
-	if cached, found := atlas.entries[key]; found {
+	if slot.key == key {
+		cached := slot.entry
 		if cached.page == NO_CELL do return {}, false
 
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
 			cached_page.last_frame = state.frame_index
+			return cached, true
+		}
+	}
+
+	if cached, found := atlas.entries[key]; found {
+		if cached.page == NO_CELL {
+			slot^ = {key, cached}
+			return {}, false
+		}
+
+		cached_page := &atlas.pages[cached.page]
+		if cached_page.gen == cached.gen {
+			cached_page.last_frame = state.frame_index
+			slot^ = {key, cached}
 			return cached, true
 		}
 	}
@@ -313,9 +351,11 @@ atlas_glyph :: proc(
 
 	outline, has_outline := glyph_outline(font_face, glyph)
 	if !has_outline {
-		atlas.entries[key] = Glyph_Entry {
+		blank := Glyph_Entry {
 			page = NO_CELL,
 		}
+		atlas.entries[key] = blank
+		slot^ = {key, blank}
 		return {}, false
 	}
 
@@ -325,9 +365,11 @@ atlas_glyph :: proc(
 	w := min(box.x1 - box.x0, ATLAS_SIZE)
 	h := min(box.y1 - box.y0, ATLAS_SIZE)
 	if w <= 0 || h <= 0 {
-		atlas.entries[key] = Glyph_Entry {
+		blank := Glyph_Entry {
 			page = NO_CELL,
 		}
+		atlas.entries[key] = blank
+		slot^ = {key, blank}
 		return {}, false
 	}
 
@@ -354,6 +396,7 @@ atlas_glyph :: proc(
 
 	atlas.entries[key] = entry
 	atlas.latest[font_glyph_key] = key
+	slot^ = {key, entry}
 
 	return entry, true
 }
@@ -397,7 +440,8 @@ raster_budget_spent :: proc(kind: dui.Unit_Kind) -> bool {
 cache_bytes :: proc() -> int {
 	total :=
 		len(state.atlas.entries) * (size_of(u64) + size_of(Glyph_Entry)) +
-		len(state.atlas.latest) * 16
+		len(state.atlas.latest) * 16 +
+		len(state.atlas.cache) * size_of(Glyph_Cache_Entry)
 	for &file in state.files {
 		total += len(file.data)
 	}

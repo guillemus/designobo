@@ -73,6 +73,7 @@ edited :: proc(frame: ^Design, doc: design.Document, err: string) -> bool {
 	}
 
 	frame.doc = doc
+	uses_gen += 1
 	frame.edited = true
 	return true
 }
@@ -257,6 +258,7 @@ remove_design :: proc(frame_id: i64) {
 
 	for frame, i in app.frames {
 		if frame.id == frame_id {
+			if is_design(frame) do app.page_designs -= 1
 			ordered_remove(&app.frames, i)
 			break
 		}
@@ -360,6 +362,7 @@ rename_node :: proc(node, name: string) {
 		context.allocator = design_alloc()
 		if is_root(node) {
 			frame.name = strings.clone(design.cap_name(name))
+			names_gen += 1
 			frame.edited = true
 			for placer in placing(app.designs, frame.id, tick_alloc()) {
 				doc, changed, err := design.retag_instances(placer.doc, frame.id, frame.name)

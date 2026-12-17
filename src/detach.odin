@@ -60,6 +60,7 @@ detach_in :: proc(
 detached_frames :: proc(detaching: Detaching) -> []^Design {
 	for frame in detaching.frames {
 		frame.doc = detaching.docs[frame.id]
+		uses_gen += 1
 		frame.edited = true
 	}
 

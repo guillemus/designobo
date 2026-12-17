@@ -59,14 +59,22 @@ Designs :: struct {
 	allocator:           runtime.Allocator,
 	reading:             [dynamic]^Design,
 	deps_recorder:       ^Deps,
-	held_names_hash:     i64,
-	names_held:          bool,
+	hashed_names:        i64,
+	hashed_names_gen:    u64,
 	far_cards_requested: bool,
 	theme:               design.Theme,
 	theme_rev:           i64,
+	placed:              map[i64]bool,
+	placed_gen:          u64,
 }
 
 THEME_DEP :: 0
+
+// Goes up with every change of which frames a frame places (design_uses).
+uses_gen: u64 = 1
+
+// Goes up when a frame is renamed, added or dropped (names_hash).
+names_gen: u64 = 1
 
 Deps :: struct {
 	files: [dynamic]i64,
@@ -86,6 +94,7 @@ record_use :: proc(designs: ^Designs, file: i64) {
 
 	reading_count := len(designs.reading)
 	if reading_count > 0 {
+		uses_gen += 1
 		reading_design := designs.reading[reading_count - 1]
 		deps_add(&reading_design.uses, file)
 	}
@@ -100,15 +109,34 @@ design_uses :: proc(frame: ^Design, allocator: runtime.Allocator) -> []i64 {
 	return design.uses(frame.doc)[:]
 }
 
-// design_placed reports whether a frame of designs places file.
-design_placed :: proc(designs: ^Designs, file: i64, allocator: runtime.Allocator) -> bool {
-	if designs == nil do return false
+// designs_placed is every file any frame of designs places.
+designs_placed :: proc(designs: ^Designs) -> map[i64]bool {
+	if designs == nil do return nil
 
-	for frame in designs.frames {
-		if slice.contains(design_uses(frame, allocator), file) do return true
+	if designs.placed_gen == uses_gen do return designs.placed
+
+	if designs.placed == nil {
+		designs.placed = make(map[i64]bool, allocator = designs.allocator)
+	} else {
+		clear(&designs.placed)
 	}
 
-	return false
+	for frame in designs.frames {
+		for used in design_uses(frame, tick_alloc()) {
+			designs.placed[used] = true
+		}
+	}
+
+	designs.placed_gen = uses_gen
+	return designs.placed
+}
+
+// design_placed reports whether a frame of designs places file.
+design_placed :: proc(designs: ^Designs, file: i64) -> bool {
+	if designs == nil do return false
+
+	placed := designs_placed(designs)
+	return placed[file]
 }
 
 record_named :: proc(designs: ^Designs, key: string) {
@@ -299,6 +327,7 @@ read_design :: proc(designs: ^Designs, frame: ^Design) -> bool {
 	case .Unread:
 	}
 
+	uses_gen += 1
 	context.allocator = designs.allocator
 	load_stored(frame)
 
@@ -337,6 +366,7 @@ peek_design :: proc(
 		return frame.doc, ok
 	}
 
+	uses_gen += 1
 	context.allocator = designs.allocator
 	if frame.uses == nil {
 		frame.uses = make([dynamic]i64)
@@ -389,11 +419,15 @@ find_design :: proc(designs: ^Designs, id: i64) -> ^Design {
 }
 
 add_design :: proc(designs: ^Designs, frame: ^Design) {
+	uses_gen += 1
+	names_gen += 1
 	append(&designs.frames, frame)
 	designs.by_id[frame.id] = frame
 }
 
 drop_design :: proc(designs: ^Designs, id: i64) {
+	uses_gen += 1
+	names_gen += 1
 	for frame, i in designs.frames {
 		if frame.id == id {
 			ordered_remove(&designs.frames, i)
@@ -506,6 +540,7 @@ new_design :: proc(
 
 	frame.read = .Read
 	frame.edited = true
+	uses_gen += 1
 	add_design(designs, frame)
 
 	return frame, ""
@@ -526,6 +561,7 @@ save_designs :: proc(
 
 	for frame in changed {
 		frame.name = design.cap_name(frame.name)
+		names_gen += 1
 		if !frame.edited do continue
 
 		frame.doc.root.name = frame.name
@@ -573,17 +609,8 @@ write_design :: proc(frame: ^Design) -> string {
 	return ""
 }
 
-hold_names :: proc(designs: ^Designs, held: bool) {
-	if designs == nil do return
-
-	designs.names_held = held
-	designs.held_names_hash = 0
-}
-
 names_hash :: proc(designs: ^Designs) -> i64 {
-	if designs.names_held && designs.held_names_hash != 0 {
-		return designs.held_names_hash
-	}
+	if designs.hashed_names_gen == names_gen do return designs.hashed_names
 
 	names_sum: u64
 	for frame in designs.frames {
@@ -601,7 +628,8 @@ names_hash :: proc(designs: ^Designs) -> i64 {
 	}
 
 	hash_value := i64(names_sum | 1)
-	if designs.names_held do designs.held_names_hash = hash_value
+	designs.hashed_names = hash_value
+	designs.hashed_names_gen = names_gen
 
 	return hash_value
 }

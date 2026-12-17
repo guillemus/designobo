@@ -3,6 +3,7 @@ package renderer
 import "app:prof"
 import "base:runtime"
 import "core:hash"
+import "core:hash/xxhash"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -63,7 +64,7 @@ State :: struct {
 	sweep:                     bool, // the scene changed: release images and svgs nothing references
 	frame_index:               u64,
 	label_spans:               [dynamic]Span4,
-	label_spans_at:            u64,
+	frame_bounds:              [dynamic]Span4, // with label_spans, what each frame covers
 	swept_at:                  f64,
 	sweep_index:               int,
 	frame_start:               f64,
@@ -77,8 +78,10 @@ State :: struct {
 	error_len:                 int,
 	stats:                     Stats,
 	scene_gen:                 u64,
+	layout_gen:                u64,
 	resource_gen:              u64,
 	content_gen:               u64,
+	texture_stamps:            [dynamic]u64,
 	base_gen:                  u64,
 	lives:                     Lives,
 	partial:                   bool,
@@ -169,6 +172,8 @@ renderer_init :: proc(css_w, css_h, pixel_ratio: f32) -> bool {
 	state.saving = make([dynamic]u8, 0, 256, allocator)
 	state.solo = make([dynamic]u8, 0, 64, allocator)
 	state.clip_stack = make([dynamic]Clip_Frame, 0, 256, allocator)
+	state.texture_stamps = make([dynamic]u64, 0, 256, allocator)
+	state.layout_gen = max(u64)
 
 	editor_init()
 	mem.dynamic_arena_init(&state.parse_arena, allocator, allocator, block_size = 1 << 20)
@@ -335,8 +340,8 @@ draw_mark :: proc() -> (mark: u64, settled: bool) {
 		len(state.bakes.draws) == 0 &&
 		!state.more_frames
 	batch := &state.batch
-	mark = hash.fnv64a(slice.to_bytes(batch.instances[:]))
-	mark = hash.fnv64a(slice.to_bytes(batch.commands[:]), mark)
+	mark = xxhash.XXH3_64(slice.to_bytes(batch.instances[:]))
+	mark = xxhash.XXH3_64(slice.to_bytes(batch.commands[:]), mark)
 	mark = hash.fnv64a(mem.ptr_to_bytes(&batch.current), mark)
 
 	cache := &state.cache
@@ -526,26 +531,46 @@ scene_touch :: proc() {
 }
 
 touch_textures :: proc(textures: []u32) {
-	touch_pages :: proc(shelf: ^Shelf_Pages, textures: []u32) {
+	if len(textures) == 0 || state.frame_index == 0 do return
+
+	stamps := &state.texture_stamps
+	highest := 0
+	for texture in textures {
+		if int(texture) > highest do highest = int(texture)
+	}
+	if highest >= len(stamps^) do resize(stamps, highest + 1)
+
+	any_new := false
+	for texture in textures {
+		if stamps[texture] == state.frame_index do continue
+		stamps[texture] = state.frame_index
+		any_new = true
+	}
+	if !any_new do return
+
+	touched :: proc(texture: u32) -> bool {
+		if int(texture) >= len(state.texture_stamps) do return false
+		return state.texture_stamps[texture] == state.frame_index
+	}
+
+	touch_pages :: proc(shelf: ^Shelf_Pages) {
 		for &page in shelf.pages {
-			if slice.contains(textures, page.texture) {
-				page.last_frame = state.frame_index
-			}
+			if touched(page.texture) do page.last_frame = state.frame_index
 		}
 	}
 
-	touch_pages(&state.atlas.shelf, textures)
-	touch_pages(&state.color_atlas.shelf, textures)
-	touch_pages(&state.svg_cache.shelf, textures)
+	touch_pages(&state.atlas.shelf)
+	touch_pages(&state.color_atlas.shelf)
+	touch_pages(&state.svg_cache.shelf)
 
 	for &image in state.images.list {
-		if image.texture != 0 && slice.contains(textures, image.texture) {
+		if image.texture != 0 && touched(image.texture) {
 			image.last_frame = state.frame_index
 		}
 	}
 
 	for _, &entry in state.svg_cache.entries {
-		if entry.page < 0 && slice.contains(textures, entry.texture) {
+		if entry.page < 0 && touched(entry.texture) {
 			entry.last_frame = state.frame_index
 		}
 	}
@@ -719,6 +744,7 @@ pending_loads :: proc() -> int {
 // their textures and registry slots, so replacing scenes over and over stays bounded.
 SWEEP_FRAME_MS :: 1.0
 SWEEP_INTERVAL_MS :: 500
+SWEEP_NODES :: 256
 
 sweep_start :: proc() {
 	state.sweep = false
@@ -755,17 +781,26 @@ sweep_mark :: proc(frame: ^Frame) {
 @(private = "file")
 sweep_step :: proc() {
 	for state.sweep_index < len(state.frames) {
-		frame := &state.frames[state.sweep_index]
+		// Most screens are stubs of one node: asking for each would cost more than marking it.
+		end := state.sweep_index
+		node_count := 0
+		for end < len(state.frames) && node_count < SWEEP_NODES {
+			node_count += len(state.frames[end].nodes)
+			end += 1
+		}
+
 		sweep_spent := sched.spent_by[unit_sweep] > SWEEP_FRAME_MS
-		if sweep_spent || !dui.sched_room(sched, unit_sweep, len(frame.nodes)) {
+		if sweep_spent || !dui.sched_room(sched, unit_sweep, node_count) {
 			state.more_frames = true
 			return
 		}
 
 		dui.sched_unit_begin(sched, unit_sweep)
-		sweep_mark(frame)
-		dui.sched_unit_end(sched, len(frame.nodes))
-		state.sweep_index += 1
+		for &frame in state.frames[state.sweep_index:end] {
+			sweep_mark(&frame)
+		}
+		dui.sched_unit_end(sched, node_count)
+		state.sweep_index = end
 	}
 
 	sweep_mark(&state.alone)

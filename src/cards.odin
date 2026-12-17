@@ -196,8 +196,6 @@ cards_request :: proc(designs: ^Designs) {
 	centre_x, centre_y := view_centre()
 	near := make([dynamic]^Design, tick_alloc())
 	far := make([dynamic]^Design, tick_alloc())
-	hold_names(designs, true)
-	defer hold_names(designs, false)
 
 	for frame in designs.frames {
 		if frame.card_wait || frame.edited || frame.load_in_place {
@@ -469,8 +467,6 @@ tints_apply :: proc() {
 	}
 
 	designs := app.designs
-	hold_names(designs, true)
-	defer hold_names(designs, false)
 
 	for tint in tints {
 		frame := find_design(designs, key_frame(tint.key))

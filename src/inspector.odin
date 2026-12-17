@@ -70,6 +70,7 @@ page_section :: proc() {
 	for listed_page in app.pages {
 		if listed_page.id == app.page {
 			page_name = listed_page.name
+			break
 		}
 	}
 	title_row(.Folder, theme.INK_SECONDARY, page_name, "Page")
@@ -163,7 +164,7 @@ inspector :: proc() {
 	kind := "Frame"
 	name := frame.name
 	icon_name := "frame"
-	if root && design_placed(app.designs, frame.id, tick_alloc()) {
+	if root && design_placed(app.designs, frame.id) {
 		icon_name = "component"
 		kind = "Component"
 	}

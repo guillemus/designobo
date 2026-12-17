@@ -7,6 +7,8 @@ tools/profile.nu run idle "open:Port: Logs workspace" "page:medium frames stress
   wheel:900,500|2|3 x60 idle x2 cmdwheel:860,560|3 x25 idle x2
 ```
 
+`PROFILE_HIDDEN=1` keeps the window hidden; the app draws offscreen, and `DESIGNOBO_HZ` sets the rate.
+
 Then read `report.md`. Pass each step as its own argument: `STEP xN` repeats a step N times in
 all, and a single argument holding several steps (`$steps` in zsh does not split) is refused.
 
@@ -113,6 +115,8 @@ tools/profile.nu smooth --hz 60                            # as on a 60 Hz displ
   tick's own cost shows a tick or two later (Metal only). The GPU clocks down between spaced-out
   frames and the same work then takes 2 to 3 times as long: compare runs of the same steps, and use
   `coast:` to pan on every frame.
+- `cpu`: one per tick: `ms`, the main thread's CPU time since the tick before, without the trace's
+  own. Unlike `work_ms`, other processes don't add to it: compare this on a busy machine.
 - `first`: a screen's first picture this page visit: `t visit id dist rank closer waiting kind`.
   `rank` counts unpictured visible screens nearer the centre, `closer` those nearer than 80% of
   `dist`, and `waiting` all of them.

@@ -1,5 +1,6 @@
 package renderer
 
+import "base:intrinsics"
 import "core:c"
 import "core:strconv"
 import "core:strings"
@@ -157,15 +158,28 @@ shaped_glyphs :: #force_inline proc(shaped: Shaped) -> []Shaped_Glyph {
 	return state.shaper.pool[shaped.first:][:shaped.count]
 }
 
+// XXH64 constants and round; the final avalanche makes the key's distribution as strong as any
+// 64-bit hash, so collisions stay improbable.
 @(private = "file")
-FNV64_OFFSET_BASIS :: 0xcbf29ce484222325
+XXH_P1 :: 11400714785074694791
 
 @(private = "file")
-FNV64_PRIME :: 0x100000001b3
+XXH_P2 :: 14029467366897019727
 
 @(private = "file")
-fnv_mix :: #force_inline proc(hash: u64, value: u64) -> u64 {
-	return (hash ~ value) * FNV64_PRIME
+XXH_P3 :: 1609587929392839161
+
+@(private = "file")
+XXH_P4 :: 9650029242287828579
+
+@(private = "file")
+XXH_P5 :: 2870177450012600261
+
+@(private = "file")
+xxh_round :: #force_inline proc(acc, input: u64) -> u64 {
+	h := acc + input * XXH_P2
+	h = (h << 31) | (h >> 33)
+	return h * XXH_P1
 }
 
 shape_key :: proc(
@@ -174,19 +188,39 @@ shape_key :: proc(
 	no_ligatures: bool,
 	direction: Text_Dir,
 ) -> u64 {
-	hash: u64 = FNV64_OFFSET_BASIS
+	hash := XXH_P5 ~ (u64(len(text)) + XXH_P5)
 
 	text_bytes := transmute([]u8)text
-	for text_byte in text_bytes {
-		hash = fnv_mix(hash, u64(text_byte))
+	i := 0
+	for ; i + 8 <= len(text_bytes); i += 8 {
+		word := intrinsics.unaligned_load((^u64)(&text_bytes[i]))
+		hash = xxh_round(hash, word)
 	}
 
+	if i < len(text_bytes) {
+		tail: u64
+		shift: u64
+		for ; i < len(text_bytes); i += 1 {
+			tail |= u64(text_bytes[i]) << shift
+			shift += 8
+		}
+
+		hash = xxh_round(hash, tail)
+	}
+
+	hash = xxh_round(hash, u64(len(runs)) * XXH_P4)
 	for run in runs {
-		hash = fnv_mix(hash, u64(run.from) << 32 | u64(run.font))
-		hash = fnv_mix(hash, u64(run.features))
+		hash = xxh_round(hash, u64(run.from) << 32 | u64(run.font))
+		hash = xxh_round(hash, u64(run.features))
 	}
 
-	return fnv_mix(hash, u64(direction) << 1 | u64(no_ligatures))
+	hash = xxh_round(hash, u64(direction) << 1 | u64(no_ligatures))
+	hash ~= hash >> 33
+	hash *= XXH_P2
+	hash ~= hash >> 29
+	hash *= XXH_P3
+	hash ~= hash >> 32
+	return hash
 }
 
 // Shapes one paragraph. `runs` cover `text` from byte 0 to its end without gaps.

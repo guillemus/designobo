@@ -71,15 +71,25 @@ draw_scene :: proc(view: Rect) {
 
 	if solo_frame < 0 do previews_centre_first(view)
 
+	// draw_scene_frame has the exact test.
+	frame_spans()
+	seen := world_span(view, 2)
+	any_raised := false
 	for pass in 0 ..< 2 {
 		raised_pass := pass == 1
-		for &frame, frame_idx in state.frames {
+		if raised_pass && !any_raised do break
+
+		for bounds, frame_idx in state.frame_bounds {
+			if !label_span_overlaps(bounds, seen) do continue
+
+			frame := &state.frames[frame_idx]
 			hidden_by_solo := solo_frame >= 0 && frame_idx != solo_frame
+			any_raised ||= frame.raised
 			if frame.raised != raised_pass || hidden_by_solo {
 				continue
 			}
 
-			draw_scene_frame(&frame, frame_idx, view)
+			draw_scene_frame(frame, frame_idx, view)
 		}
 	}
 }
@@ -539,6 +549,8 @@ escape_clip :: proc(
 
 covering_child :: proc(frame: ^Frame, node_idx: int) -> int {
 	node := &frame.nodes[node_idx]
+	if node.kind != .Box || node.stroke_width > 0 || node.shadow_count > 0 do return -1
+
 	for child_idx := node_idx + 1;
 	    child_idx < int(node.end);
 	    child_idx = int(frame.nodes[child_idx].end) {
@@ -551,10 +563,6 @@ covering_child :: proc(frame: ^Frame, node_idx: int) -> int {
 }
 
 covers :: proc(node, child: ^Node) -> bool {
-	if node.kind != .Box || node.stroke_width > 0 || node.shadow_count > 0 {
-		return false
-	}
-
 	opaque :=
 		child.kind == .Box &&
 		child.fill_kind == .Solid &&
@@ -586,6 +594,8 @@ hidden_in_view :: proc(frame: ^Frame, node_idx: int, transform: Xform, area: Rec
 	if area.w <= 0 || area.h <= 0 do return false
 
 	node := &frame.nodes[node_idx]
+	// A child whose bounds leave some of area out can't fill it.
+	inner_area := rect_expand(area, -1)
 	for child_idx := node_idx + 1;
 	    child_idx < int(node.end);
 	    child_idx = int(frame.nodes[child_idx].end) {
@@ -593,6 +603,10 @@ hidden_in_view :: proc(frame: ^Frame, node_idx: int, transform: Xform, area: Rec
 		if child.opacity < 0.999 || child.fixed || child.sticky || (child.z_set && child.z < 0) {
 			continue
 		}
+		reach := xform_rect(transform, child.bounds)
+		too_narrow := reach.x > inner_area.x || reach.x + reach.w < inner_area.x + inner_area.w
+		too_short := reach.y > inner_area.y || reach.y + reach.h < inner_area.y + inner_area.h
+		if too_narrow && area.w > 2 || too_short && area.h > 2 do continue
 		if effect_of(frame, child) != nil || warp_of(frame, child) != nil do continue
 
 		full := xform_mul(transform, child.xform)
@@ -1567,6 +1581,12 @@ draw_text :: proc(
 	spans := frame.spans[text_info.span_first:][:text_info.span_count]
 	node_ready := font_drawable(int(text_info.font))
 	scale_y := transform.scale_y
+	has_spans := len(spans) > 0
+	cull_right := cull.x + cull.w
+	cull_reach := em * 1.5
+	ink_color, has_ink := state.ink.?
+	base_color := node.fill
+	if has_ink do base_color = ink_color
 
 	for line in lines {
 		baseline := box.y + line.baseline * scale_y
@@ -1577,18 +1597,18 @@ draw_text :: proc(
 		line_glyphs := frame.glyphs[line.glyph_first:][:line.glyph_count]
 		for glyph in line_glyphs {
 			pen_x := box.x + glyph.x * scale
-			if pen_x > cull.x + cull.w || pen_x + em * 1.5 < cull.x {
+			if pen_x > cull_right || pen_x + cull_reach < cull.x {
 				continue
 			}
 
-			color := node.fill
-			if len(spans) > 0 {
-				color = spans[glyph.span].color
-			}
-			if ink, ok := state.ink.?; ok do color = ink
-
+			color := base_color
 			glyph_em := em
-			if len(spans) > 0 do glyph_em = spans[glyph.span].size * scale
+			if has_spans {
+				span := spans[glyph.span]
+				color = span.color
+				if has_ink do color = ink_color
+				glyph_em = span.size * scale
+			}
 
 			glyph_y := box.y + glyph.y * scale_y
 			push_glyph(
@@ -1857,6 +1877,7 @@ push_glyph :: proc(
 
 draw_labels :: proc(view: Rect) {
 	if .Hide_Labels in state.options do return
+	if !font_drawable(state.ui_font) do return
 
 	solo_frame := -1
 	if len(state.solo) > 0 {
@@ -1865,13 +1886,17 @@ draw_labels :: proc(view: Rect) {
 		}
 	}
 
-	for &frame, frame_idx in state.frames {
+	// With room for a label above or below the view. draw_label has the exact test.
+	frame_spans()
+	seen := world_span(view, 64 * state.pixel_ratio)
+	for bounds, frame_idx in state.frame_bounds {
 		hidden_by_solo := solo_frame >= 0 && frame_idx != solo_frame
-		if len(frame.nodes) == 0 || hidden_by_solo {
-			continue
-		}
+		if hidden_by_solo || !label_span_overlaps(bounds, seen) do continue
 
-		draw_label(frame_idx, frame_xform(&frame), view)
+		frame := &state.frames[frame_idx]
+		if len(frame.nodes) == 0 do continue
+
+		draw_label(frame_idx, frame_xform(frame), view)
 	}
 }
 
@@ -1880,27 +1905,39 @@ draw_labels :: proc(view: Rect) {
 draw_label :: proc(frame_idx: int, transform: Xform, view: Rect) {
 	frame := &state.frames[frame_idx]
 
+	box := xform_rect(transform, frame.nodes[0].box)
+	label_px := LABEL_PX * state.pixel_ratio
+	pixel_ratio := state.pixel_ratio
+
+	right_of_view := box.x > view.x + view.w
+	left_of_view := box.x + box.w < view.x
+	cull_above := box.y - 8 * pixel_ratio < view.y
+	cull_below := box.y - 16 * pixel_ratio - label_px > view.y + view.h
+	if cull_above || cull_below || right_of_view || left_of_view {
+		return
+	}
+
+	root_span, has_span := frame_span(frame_idx)
+	if !has_span do return
+
+	screen_w := (root_span.x1 - root_span.x0) * state.camera.zoom
+	if screen_w < LABEL_MIN_PX do return
+
 	color := LABEL_COLOR
-	if frame_id(frame) in state.selected {
+	id := frame_id(frame)
+	if id in state.selected {
 		color = SELECT_COLOR
 	}
 
 	gap: f32 = 8
-	if ring_color, ok := presence_color(frame_id(frame)); ok {
+	if ring_color, ok := presence_color(id); ok {
 		color = ring_color
 		gap = 16 // clear of the presence ring and halo
 	}
 
-	if !font_drawable(state.ui_font) do return
-
-	box := xform_rect(transform, frame.nodes[0].box)
-	label_px := LABEL_PX * state.pixel_ratio
 	baseline := box.y - gap * state.pixel_ratio
-
 	above_view := baseline < view.y
 	below_view := baseline - label_px > view.y + view.h
-	right_of_view := box.x > view.x + view.w
-	left_of_view := box.x + box.w < view.x
 	if above_view || below_view || right_of_view || left_of_view {
 		return
 	}
