@@ -1,6 +1,6 @@
 # Contributing
 
-designobo is not accepting code contributions yet. Pull requests will be closed without review.
+designobo is not accepting code contributions yet, so pull requests are turned off.
 
 Bug reports, ideas and feedback are welcome as issues.
 
