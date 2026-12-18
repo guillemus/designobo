@@ -25,7 +25,7 @@ register_focus :: proc(ui: ^UI, node_idx: i32) {
 			entry.group = group
 		}
 	}
-	append(&ui.focus_order, entry)
+	array_push(&ui.focus_order, entry)
 	if ui.label_focus {
 		ui.label_focus = false
 		if entry.tab && .Disabled not_in node.flags {
@@ -43,7 +43,9 @@ set_focus :: proc(ui: ^UI, id: Id, keyboard: bool) {
 		ui.dirty = true
 	}
 	ui.focus_visible = keyboard && id != 0
-	ui.focus_by_key = keyboard
+	ui.focus_by_key = keyboard && id != 0
+	invariant(!ui.focus_visible || ui.focus != 0, "dui: focus is visible with nothing focused")
+	invariant(!ui.focus_by_key || ui.focus != 0, "dui: keyboard focus with nothing focused")
 }
 
 // Applied at frame end, and only if id is a live, enabled, focusable element.
@@ -96,6 +98,25 @@ tab_candidates :: proc(ui: ^UI) -> [dynamic]Focus_Entry {
 	trap := active_trap(ui)
 	candidates := make([dynamic]Focus_Entry, 0, len(ui.focus_order), ui.temp)
 
+	// Each group's stop, worked out in one pass as group_stop does.
+	stops: map[Id]Group_Stop
+	for entry in ui.focus_order {
+		if entry.group == 0 do continue
+
+		if stops == nil do stops = make(map[Id]Group_Stop, 16, ui.temp)
+		group := stops[entry.group]
+		if group.focused do continue
+
+		if entry.id == ui.focus {
+			group.focused = true
+			group.stop = entry.id
+		} else {
+			if group.first == 0 do group.first = entry.id
+			if entry.stop && group.stop == 0 do group.stop = entry.id
+		}
+		stops[entry.group] = group
+	}
+
 	for entry in ui.focus_order {
 		if !entry.tab do continue
 		if trap != 0 && !node_inside_layer(ui, entry.node, trap) {
@@ -104,7 +125,12 @@ tab_candidates :: proc(ui: ^UI) -> [dynamic]Focus_Entry {
 		if focus_hidden(ui, entry.id) do continue
 
 		if entry.group != 0 {
-			stop := group_stop(ui, entry.group)
+			group := stops[entry.group]
+			stop := group.stop
+			if stop == 0 do stop = group.first
+			when DUI_ASSERTS {
+				invariant(stop == group_stop(ui, entry.group), "dui: a group's stop differs from group_stop")
+			}
 			if stop != entry.id do continue
 		}
 		append(&candidates, entry)
@@ -158,6 +184,11 @@ nearest_stop :: proc(ui: ^UI, gone: Id) -> Id {
 	if gone_order < 0 do return 0
 
 	candidates := tab_candidates(ui)
+	// Where each one was in the last order, the first time it was there.
+	orders := make(map[Id]int, len(ui.prev_order), ui.temp)
+	for id, order_idx in ui.prev_order {
+		if id not_in orders do orders[id] = order_idx
+	}
 	ancestor := prev_get(ui, gone).parent
 	for depth := 0; ancestor != 0 && depth < MAX_CHAIN_DEPTH; depth += 1 {
 		ancestor_idx := find_node(ui, ancestor)
@@ -170,18 +201,14 @@ nearest_stop :: proc(ui: ^UI, gone: Id) -> Id {
 					continue
 				}
 
-				for id, order_idx in ui.prev_order {
-					if id != entry.id do continue
-
-					if order_idx < gone_order && order_idx > before_at {
-						before = id
-						before_at = order_idx
-					}
-					if order_idx > gone_order && order_idx < after_at {
-						after = id
-						after_at = order_idx
-					}
-					break
+				order_idx := orders[entry.id] or_continue
+				if order_idx < gone_order && order_idx > before_at {
+					before = entry.id
+					before_at = order_idx
+				}
+				if order_idx > gone_order && order_idx < after_at {
+					after = entry.id
+					after_at = order_idx
 				}
 			}
 			if before != 0 do return before
@@ -214,6 +241,13 @@ node_inside :: proc(ui: ^UI, node: i32, ancestor: i32) -> bool {
 		node_idx = ui.nodes[node_idx].parent
 	}
 	return false
+}
+
+@(private)
+Group_Stop :: struct {
+	first:   Id,
+	stop:    Id,
+	focused: bool,
 }
 
 @(private)
@@ -338,6 +372,7 @@ focus_pane :: proc(ui: ^UI, backwards: bool) {
 			current = pane_idx
 		}
 	}
+	invariant(len(firsts) == len(panes), "dui: focus panes and their first stops differ in count")
 	if len(panes) == 0 do return
 
 	next := 0
@@ -364,20 +399,41 @@ Roving :: struct {
 // With every set, each focusable inside joins the group, as in a toolbar.
 roving_begin :: proc(ui: ^UI, group: Id, every := false) {
 	append(&ui.groups, group)
+	if ui.group_starts == nil do ui.group_starts = make(map[Id]i32, 16, ui.temp)
+	if group not_in ui.group_starts do ui.group_starts[group] = i32(len(ui.focus_order))
 	if every {
 		ui.roving_every = group
 	}
 }
 
 roving_end :: proc(ui: ^UI, group: Id, options: Roving) -> Id {
+	invariant(len(ui.groups) > 0, "dui: roving_end called with no roving group open")
+	invariant(
+		len(ui.groups) > 0 && ui.groups[len(ui.groups) - 1] == group,
+		"dui: roving_end closed the wrong roving group",
+	)
 	pop(&ui.groups)
 	if ui.roving_every == group {
 		ui.roving_every = 0
 	}
+	when DUI_ASSERTS {
+		every_open := ui.roving_every == 0
+		for open_group in ui.groups {
+			if open_group == ui.roving_every do every_open = true
+		}
+		invariant(every_open, "dui: the roving group that takes every focusable is not open")
+	}
 
+	// Its members joined after it first began.
+	start := ui.group_starts[group]
+	when DUI_ASSERTS {
+		for entry in ui.focus_order[:start] {
+			invariant(entry.group != group, "dui: a roving group has a member from before it began")
+		}
+	}
 	members := make([dynamic]Focus_Entry, 0, 16, ui.temp)
 	focus_idx := -1
-	for entry in ui.focus_order {
+	for entry in ui.focus_order[start:] {
 		if entry.group != group do continue
 
 		if entry.id == ui.focus {
@@ -471,6 +527,7 @@ roving_end :: proc(ui: ^UI, group: Id, options: Roving) -> Id {
 		return 0
 	}
 
+	invariant(target >= 0 && target < len(members), "dui: roving focus target is outside the group")
 	set_focus(ui, members[target].id, true)
 	return members[target].id
 }
@@ -480,14 +537,22 @@ typeahead_match :: proc(ui: ^UI, members: []Focus_Entry, current: int, typed: st
 	for member, member_idx in members {
 		labels[member_idx] = node_a11y_label(ui, &ui.nodes[member.node])
 	}
-	return typeahead_index(ui, labels, current, typed)
+	return typeahead_index(ui, members[0].group, labels, current, typed)
 }
 
+// Each list, menu or tree types its own search: a pause, or typing into another, starts afresh.
+// An empty label never matches, for a disabled row.
 @(private)
-typeahead_index :: proc(ui: ^UI, labels: []string, current: int, typed: string) -> int {
-	if ui.time - ui.typeahead_time > TYPEAHEAD_RESET {
+typeahead_index :: proc(ui: ^UI, owner: Id, labels: []string, current: int, typed: string) -> int {
+	invariant(len(labels) > 0, "dui: typeahead ran over no labels")
+	if ui.time - ui.typeahead_time > TYPEAHEAD_RESET || ui.typeahead_owner != owner {
 		clear(&ui.typeahead)
 	}
+	// A space starts no search: it is Space selecting or opening the row.
+	if len(ui.typeahead) == 0 && strings.trim_space(typed) == "" {
+		return -1
+	}
+	ui.typeahead_owner = owner
 	ui.typeahead_time = ui.time
 	append(&ui.typeahead, typed)
 
@@ -503,14 +568,11 @@ typeahead_index :: proc(ui: ^UI, labels: []string, current: int, typed: string) 
 
 	member_count := len(labels)
 
+	// One letter, or the same one again, goes on past the current row; more refine from it.
 	start := current
-	if same_rune && len(query) > 1 {
-		start = current + 1
-	}
-	if len(query) == 1 {
-		start = current + 1
-	}
+	if same_rune do start = current + 1
 
+	invariant(len(query) > 0, "dui: typeahead query is empty")
 	key := query
 	if same_rune {
 		key = query[:utf8.rune_size(first_rune)]

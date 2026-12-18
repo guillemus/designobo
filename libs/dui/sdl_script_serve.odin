@@ -64,6 +64,7 @@ serve_run :: proc(batch: string) -> int {
 		)
 		free_all(context.temp_allocator)
 	}
+	when DUI_TEST do serve_text_shutdown()
 	return 0
 }
 
@@ -79,6 +80,9 @@ serve_reset :: proc() {
 	layout_shifted_hook = nil
 	file_panel_denied = false
 	script_clip_close()
+	delete(no_gpu_clip)
+	no_gpu_clip = ""
+	no_gpu_clip_count = 0
 	clip_scripted = false
 	clip_promise = {}
 	os_drag = {}

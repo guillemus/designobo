@@ -1,6 +1,7 @@
 package dui
 
 import "base:runtime"
+import "core:math"
 
 Scroll_State :: struct {
 	offset:       Vec2,
@@ -10,6 +11,9 @@ Scroll_State :: struct {
 	drag:         bool,
 	drag_axis:    int,
 	grab:         f32,
+	// Where the pointer last took the thumb. While it holds still the offset is left alone: rows
+	// measured on the way change what a place on the track stands for.
+	dragged_to:   Maybe(f32),
 	pending:      Vec2,
 	vel:          Vec2,
 	step_t:       f64,
@@ -19,16 +23,26 @@ Scroll_State :: struct {
 	follow:       bool,
 	anchor:       Id,
 	anchor_y:     f32,
+	// What the last build's layout did to the offset and the anchor, to take back when that layout
+	// went by widths gone stale: clamped to a height or anchored to a place about to change.
+	laid:         Scroll_Laid,
 	auto_t:       f64,
 	programmatic: bool,
 	bars:         Scroll_Bars,
 	gutter:       Scrollbar_Gutter,
+	takes_space:  bool,
 	bar_since:    [2]f64,
+	// When builds began to leave each bar out, while they do.
+	bar_hidden:   [2]f64,
 	page_dir:     f32,
 	page_axis:    int,
 	page_at:      f64,
 	self_focus:   bool,
+	// The first of ui.cull_items culled inside it this build.
+	culled_from:  i32,
 	arrows:       bool,
+	// Where the area was laid out, in the window.
+	laid_at:      Vec2,
 	arrow_at:     f64,
 	wheel_frame:  u64,
 	// For rows lists, which keep their place in f64: how far relative moves (the wheel, glides,
@@ -120,6 +134,7 @@ scroll_begin :: proc(
 	scroll_state.bars = bars
 	scroll_state.gutter = gutter.? or_else ui.styles.scrollbar.gutter
 	scroll_state.arrows = scroll_arrows(ui, scroll_state)
+	scroll_state.culled_from = i32(len(ui.cull_items))
 
 	clipped_box := box
 	clipped_box.clip = true
@@ -127,10 +142,14 @@ scroll_begin :: proc(
 	switch scroll_state.gutter {
 	case .Auto:
 		takes_space = scroll_state.content.y > scroll_state.view.y + 1
+		// Content laid out by a width it no longer has says nothing: deciding by it, the bar could
+		// come and go forever.
+		if ui.widths_stale do takes_space = scroll_state.takes_space
 	case .Overlay:
 	case .Stable:
 		takes_space = true
 	}
+	scroll_state.takes_space = takes_space
 	if takes_space && bars != .Hide && scrollbars_always(ui) {
 		clipped_box.padding.right += ui.styles.scrollbar.track_width
 	}
@@ -142,6 +161,7 @@ scroll_begin :: proc(
 		flags += {.No_Tab, .No_Click_Focus}
 	}
 	new_node_idx := enter_node(ui, id, clipped_box, flags)
+	append(&ui.scroll_nodes, new_node_idx)
 	if previous, ok := prev_get(ui, id); ok {
 		area := previous.rect.w * previous.rect.h
 		if keys == .Page && area > ui.main_scroll_area && !inside_layer(ui) {
@@ -169,7 +189,9 @@ scroll_begin :: proc(
 	node_extra_mut(ui, &ui.nodes[new_node_idx]).scroll = scroll_state.offset
 	ui.cull_stack[len(ui.cull_stack) - 1].scroll_offset = scroll_state.offset
 	if max_y := max_offset(scroll_state).y; max_y > 0 {
-		node_a11y_mut(ui, &ui.nodes[new_node_idx]).num = f64(clamp(scroll_state.offset.y / max_y, 0, 1) * 100)
+		node_a11y_mut(ui, &ui.nodes[new_node_idx]).num = f64(
+			clamp(scroll_state.offset.y / max_y, 0, 1) * 100,
+		)
 	}
 	return new_node_idx
 }
@@ -202,6 +224,7 @@ AUTO_SCROLL_ZONE :: 30
 // Pixels a second for each pixel the pointer is into the edge zone; past the edge it keeps rising.
 AUTO_SCROLL_RATE :: 36
 AUTO_SCROLL_MAX :: 4000
+AUTO_SCROLL_STEP :: 1.0 / 60
 
 // The scroll area held near its edge scrolls, and how fast. A drag scrolls the innermost area
 // under the pointer that can scroll toward that edge, else the one around its source while the
@@ -299,8 +322,10 @@ auto_scroll :: proc(ui: ^UI, id: Id, scroll_state: ^Scroll_State) {
 		return
 	}
 
+	invariant(ui.auto_scroll_speed != {}, "dui: auto scroll names this area with no speed")
 	elapsed := ui.time - scroll_state.auto_t
-	if scroll_state.auto_t > 0 && elapsed > 0 && elapsed < 0.1 {
+	// At its own pace, as woken: a frame in between, as for a pointer move, scrolls nothing.
+	if scroll_state.auto_t > 0 && elapsed >= AUTO_SCROLL_STEP && elapsed < 0.1 {
 		max_scroll := max_offset(scroll_state)
 		step := ui.auto_scroll_speed * f32(elapsed)
 		next := scroll_state.offset + step
@@ -309,11 +334,11 @@ auto_scroll :: proc(ui: ^UI, id: Id, scroll_state: ^Scroll_State) {
 		scroll_state.pending = {}
 		scroll_state.last_active = ui.time
 	}
-	if scroll_state.auto_t != ui.time {
+	if scroll_state.auto_t == 0 || elapsed >= AUTO_SCROLL_STEP {
 		scroll_state.auto_t = ui.time
+		ui.dirty = true
 	}
-	ui.dirty = true
-	wake(ui, ui.time + 1.0 / 60)
+	wake(ui, scroll_state.auto_t + AUTO_SCROLL_STEP)
 }
 
 @(private)
@@ -401,7 +426,11 @@ scroll_step :: proc(ui: ^UI, scroll_state: ^Scroll_State) {
 	}
 
 	step_seconds := f32(min(ui.time - scroll_state.step_t, SMOOTH_SCROLL_MAX_STEP))
-	if step_seconds <= 0 do return
+	// Built again at the same moment: the glide still wants its next frame.
+	if step_seconds <= 0 {
+		wake(ui, ui.time + 0.001)
+		return
+	}
 
 	omega := 2 / smooth_time
 	x := omega * step_seconds
@@ -460,16 +489,19 @@ scrollbar_geometry :: proc(
 	ends := style.end_inset
 	if scroll_state.arrows do ends = track_w
 	track := Rect{view_rect.w - track_w, ends, track_w, view_rect.h - 2 * ends}
-	length := track.h
 	view := view_rect.h
 	if axis == 0 {
 		track = {ends, view_rect.h - track_w, view_rect.w - 2 * ends, track_w}
 		if scroll_state.content.y > view_rect.h + 1 {
 			track.w -= track_w
 		}
-		length = track.w
 		view = view_rect.w
 	}
+	// An area too short for its arrows has no room for a track, like a browser's.
+	track.w = max(0, track.w)
+	track.h = max(0, track.h)
+	length := track.h
+	if axis == 0 do length = track.w
 
 	thumb_h := min(length, max(style.min_thumb, length * view / scroll_state.content[axis]))
 	span := max(1, length - thumb_h)
@@ -484,6 +516,7 @@ drag_thumb :: proc(ui: ^UI, id: Id, scroll_state: ^Scroll_State) {
 	if !ok do return
 
 	axis := scroll_state.drag_axis
+	invariant(axis == 0 || axis == 1, "dui: thumb drag axis is neither 0 nor 1")
 	geometry := scrollbar_geometry(&ui.styles.scrollbar, previous.rect, scroll_state, axis)
 	max_scroll := max_offset(scroll_state)
 
@@ -497,6 +530,11 @@ drag_thumb :: proc(ui: ^UI, id: Id, scroll_state: ^Scroll_State) {
 			pointer_pos(ui).x -
 			scroll_state.grab
 	}
+	if dragged_to, dragged := scroll_state.dragged_to.?; dragged {
+		if dragged_to == pointer_pos(ui)[axis] do return
+	}
+	scroll_state.dragged_to = pointer_pos(ui)[axis]
+
 	offset := clamp(pointer / geometry.span * max_scroll[axis], 0, max_scroll[axis])
 	if offset != scroll_state.offset[axis] {
 		scroll_state.offset[axis] = offset
@@ -549,18 +587,26 @@ scroll_finish :: proc(ui: ^UI) {
 		node := &ui.nodes[node_idx]
 		overflows :=
 			scroll_state.content.y > scroll_state.view.y + 1 ||
-			scroll_state.content.x > scroll_state.view.x + 1
+			(.Scroll_X in node.flags && scroll_state.content.x > scroll_state.view.x + 1)
+		had_self_focus := scroll_state.self_focus
 		scroll_state.self_focus = false
 		if overflows &&
 		   scroll_state.keys != .None &&
 		   node.flags & {.Focusable, .Disabled} == {} &&
 		   ui.inert == 0 {
 			inner_focus := false
-			for entry_idx := len(ui.focus_order) - 1; entry_idx >= 0; entry_idx -= 1 {
-				if ui.focus_order[entry_idx].node <= node_idx do break
+			focus_count := len(ui.focus_order)
+			if focus_count > 0 && ui.focus_order[focus_count - 1].node > node_idx do inner_focus = true
+			if !inner_focus && !had_self_focus {
+				// What is out of view and not built may have something focusable, as it had when built.
+				for item in ui.cull_items[scroll_state.culled_from:] {
+					known := item.rem_idx >= 0 && int(item.rem_idx) < len(ui.rem_items)
+					known &&= ui.rem_items[item.rem_idx].id == item.id
+					if known && !ui.rem_items[item.rem_idx].focusable do continue
 
-				inner_focus = true
-				break
+					inner_focus = true
+					break
+				}
 			}
 			if !inner_focus {
 				scroll_state.self_focus = true
@@ -576,15 +622,20 @@ scroll_finish :: proc(ui: ^UI) {
 		bar_style := &ui.styles.scrollbar
 		overlay := scroll_state.gutter == .Overlay
 		visible_until := scroll_state.last_active + f64(bar_style.visible_for)
-		recent := ui.time < visible_until
-		if recent do wake(ui, visible_until + 0.05)
+		// An area never scrolled was not active at the clock's start.
+		recent := scroll_state.last_active > 0 && ui.time < visible_until
+		if recent do wake(ui, visible_until + 0.001)
 
 		first_axis := 1
 		if .Scroll_X in ui.nodes[node_idx].flags do first_axis = 0
 		for axis in first_axis ..= 1 {
 			view := previous.rect.h
 			if axis == 0 do view = previous.rect.w
-			if scroll_state.content[axis] <= view + 1 do continue
+			if scroll_state.content[axis] <= view + 1 {
+				// No bar is a hidden one: one that comes back is new, and takes no press at once.
+				if scroll_state.bar_hidden[axis] == 0 do scroll_state.bar_hidden[axis] = ui.time
+				continue
+			}
 
 			tag: u64 = 0
 			if axis == 0 do tag = 0x100
@@ -619,6 +670,7 @@ scroll_finish :: proc(ui: ^UI) {
 						scroll_state.grab = pointer - thumb_y
 					}
 					scroll_state.drag = true
+					scroll_state.dragged_to = nil
 					scroll_state.drag_axis = axis
 					scroll_state.pending = {}
 				} else {
@@ -633,6 +685,7 @@ scroll_finish :: proc(ui: ^UI) {
 				ui.dirty = true
 			}
 
+			invariant(scroll_state.page_dir >= -1 && scroll_state.page_dir <= 1, "dui: scrollbar page direction is out of range")
 			paging := scroll_state.page_dir != 0 && scroll_state.page_axis == axis
 			if paging && !ui.pointer.down[.Left] {
 				scroll_state.page_dir = 0
@@ -671,11 +724,15 @@ scroll_finish :: proc(ui: ^UI) {
 			if scroll_state.bars == .Hide do visible = false
 
 			// A bar that just appeared takes no press yet, so a press meant for the content under it lands there.
+			// Only a frame shown without it hides it: a build run again at the same time, as when
+			// the layout moves under the pointer, leaves it where it was.
+			hidden_at := scroll_state.bar_hidden[axis]
 			if !visible {
-				scroll_state.bar_since[axis] = 0
-			} else if scroll_state.bar_since[axis] == 0 {
+				if hidden_at == 0 do scroll_state.bar_hidden[axis] = ui.time
+			} else if scroll_state.bar_since[axis] == 0 || (hidden_at > 0 && hidden_at < ui.time) {
 				scroll_state.bar_since[axis] = ui.time
 			}
+			if visible do scroll_state.bar_hidden[axis] = 0
 			armed_at := scroll_state.bar_since[axis] + SCROLLBAR_ARM_TIME
 			armed := dragging || paging || kept || (visible && ui.time >= armed_at)
 			if visible && !armed do wake(ui, armed_at)
@@ -765,6 +822,10 @@ scroll_finish :: proc(ui: ^UI) {
 			)
 		}
 	}
+	invariant(
+		len(ui.stack) > 0 && ui.stack[len(ui.stack) - 1] == node_idx,
+		"dui: scroll finish left a different node on top of the stack",
+	)
 	leave(ui)
 }
 
@@ -840,14 +901,23 @@ scroll_arrow_buttons :: proc(
 			},
 			arrow_flags,
 		)
-		node_set_draw(ui, arrow_node, arrow_draw, new_clone(Arrow_Draw{arrow.icon, color}, ui.temp))
+		node_set_draw(
+			ui,
+			arrow_node,
+			arrow_draw,
+			new_clone(Arrow_Draw{arrow.icon, color}, ui.temp),
+		)
 
 		held := ui.active == arrow_id && ui.pointer.down[.Left]
 		step := result.pressed && ui.pointer.pressed[.Left]
 		if step {
 			scroll_state.arrow_at = ui.time + SCROLL_ARROW_DELAY
-		} else if held && pointer_over(ui, arrow_id) && ui.time >= scroll_state.arrow_at {
+		}
+		repeats := held && pointer_over(ui, arrow_id)
+		if repeats && !step && ui.time >= scroll_state.arrow_at {
 			step = true
+			// The time spent off the button owes no steps.
+			scroll_state.arrow_at = max(scroll_state.arrow_at, ui.time - SCROLL_ARROW_REPEAT)
 			scroll_state.arrow_at += SCROLL_ARROW_REPEAT
 		}
 		if step {
@@ -863,7 +933,7 @@ scroll_arrow_buttons :: proc(
 			scroll_state.last_active = ui.time
 			ui.dirty = true
 		}
-		if held do wake(ui, scroll_state.arrow_at)
+		if repeats do wake(ui, scroll_state.arrow_at)
 	}
 }
 
@@ -1122,6 +1192,10 @@ pick_wheel_target :: proc(ui: ^UI) {
 			ui.wheel_axis = 1
 		}
 	}
+	invariant(
+		ui.wheel_axis >= -1 && ui.wheel_axis <= 1,
+		"dui: wheel axis is outside its range",
+	)
 	if ui.wheel_axis >= 0 {
 		ui.pointer.wheel[1 - ui.wheel_axis] = 0
 		wheel = ui.pointer.wheel
@@ -1257,6 +1331,14 @@ reveal_jump :: proc(ui: ^UI, scroll_state: ^Scroll_State, axis: int, target: f32
 	ui.dirty = true
 }
 
+@(private)
+Scroll_Laid :: struct {
+	frame:    u64,
+	moved:    f32,
+	anchor:   Id,
+	anchor_y: f32,
+}
+
 // Scroll anchoring: when content above the view changes size, the first row in view keeps its
 // place on screen. Nothing is anchored at offset 0.
 @(private)
@@ -1304,8 +1386,9 @@ scroll_anchor :: proc(ui: ^UI, node: ^Node, scroll_state: ^Scroll_State) {
 @(private)
 unobscured :: proc(ui: ^UI, scroller_idx: i32) -> (top, bottom: f32) {
 	scroller := &ui.nodes[scroller_idx]
-	top = scroller.y
-	bottom = scroller.y + scroller.h
+	border := node_border(ui, scroller)
+	top = scroller.y + border.top
+	bottom = scroller.y + scroller.h - border.bottom
 	if scroller.parent < 0 do return top, bottom
 
 	view := node_rect(scroller)
@@ -1333,33 +1416,107 @@ unobscured :: proc(ui: ^UI, scroller_idx: i32) -> (top, bottom: f32) {
 	return top, bottom
 }
 
+// Whether the bars, built from the sizes and place before this layout, would now come out
+// otherwise by what can be seen.
+@(private)
+bars_stale :: proc(ui: ^UI, node: ^Node, old, new: ^Scroll_State) -> bool {
+	overflows := new.content.y > new.view.y + 1
+	if new.gutter == .Auto && new.takes_space != overflows do return true
+
+	first_axis := 1
+	if .Scroll_X in node.flags do first_axis = 0
+	for axis in first_axis ..= 1 {
+		had := old.content[axis] > old.view[axis] + 1
+		has := new.content[axis] > new.view[axis] + 1
+		if had != has do return true
+		if !has do continue
+
+		view_moved := old.view - new.view
+		if abs(view_moved.x) > 0.5 || abs(view_moved.y) > 0.5 do return true
+
+		// The bars were built where the area was laid out last, as when one around it scrolls.
+		area_moved := old.laid_at - new.laid_at
+		if abs(area_moved.x) > 0.5 || abs(area_moved.y) > 0.5 do return true
+
+		// By the pixels it covers.
+		origin := ([2]f32{node.x, node.y})[axis]
+		old_start, old_end := bar_thumb(ui, old, axis)
+		new_start, new_end := bar_thumb(ui, new, axis)
+		if math.round(origin + old_start) != math.round(origin + new_start) do return true
+		if math.round(origin + old_end) != math.round(origin + new_end) do return true
+	}
+	return false
+}
+
+@(private)
+bar_thumb :: proc(ui: ^UI, scroll_state: ^Scroll_State, axis: int) -> (start, end: f32) {
+	view := Rect{0, 0, scroll_state.view.x, scroll_state.view.y}
+	geometry := scrollbar_geometry(&ui.styles.scrollbar, view, scroll_state, axis)
+	max_scroll := max_offset(scroll_state)[axis]
+	start = ([2]f32{geometry.track.x, geometry.track.y})[axis]
+	if max_scroll > 0 do start += geometry.span * scroll_state.offset[axis] / max_scroll
+	return start, start + geometry.thumb_h
+}
+
 @(private)
 after_layout :: proc(ui: ^UI) {
 	zone(.After_Layout)
 
-	for &node in ui.nodes {
-		if .Scroll_Y not_in node.flags do continue
+	stale_scrollers := cull_stale_scrollers(ui)
+	when DUI_ASSERTS {
+		listed := 0
+		for &node, node_idx in ui.nodes {
+			if .Scroll_Y not_in node.flags do continue
 
+			same := listed < len(ui.scroll_nodes) && ui.scroll_nodes[listed] == i32(node_idx)
+			invariant(same, "dui: a scroll area is missing from the frame's list")
+			listed += 1
+		}
+		invariant(listed == len(ui.scroll_nodes), "dui: the frame's scroll areas are not all built")
+	}
+	for node_idx in ui.scroll_nodes {
+		node := &ui.nodes[node_idx]
 		scroll_state := scroll_state(ui, node.id)
 		if scroll_state == nil do continue
 
+		// Its size and place wait for the build that sizes the culled items again: clamped to a
+		// guessed height, the offset would stay where the guess put it.
+		if node_idx in stale_scrollers do continue
+
 		if .Rows in node.flags {
-			rows_after_layout(ui, &node, scroll_state)
+			rows_after_layout(ui, node, scroll_state)
 			continue
 		}
 
+		laid := &scroll_state.laid
+		if ui.widths_stale && laid.frame + 1 == ui.frame {
+			scroll_state.offset.y = max(scroll_state.offset.y - laid.moved, 0)
+			scroll_state.anchor = laid.anchor
+			scroll_state.anchor_y = laid.anchor_y
+		}
+		laid^ = {
+			frame    = ui.frame,
+			anchor   = scroll_state.anchor,
+			anchor_y = scroll_state.anchor_y,
+		}
+		offset_before := scroll_state.offset.y
+
 		old_max := max_offset(scroll_state).y
+		old := scroll_state^
 		at_end :=
 			scroll_state.content.y > 0 &&
 			scroll_state.offset.y + scroll_state.pending.y >= old_max - 1
-		ex := node_extra(ui, &node)
+		ex := node_extra(ui, node)
 		if ex != nil {
 			scroll_state.content = {ex.content_w, ex.content_h}
 		} else {
 			scroll_state.content = {}
 		}
 		scroll_state.view = {node.w, node.h}
-		scroll_anchor(ui, &node, scroll_state)
+		scroll_state.laid_at = {node.x, node.y}
+		scroll_anchor(ui, node, scroll_state)
+
+		if bars_stale(ui, node, &old, scroll_state) do ui.dirty = true
 
 		max_scroll := max_offset(scroll_state)
 		if ui.saved.on {
@@ -1371,6 +1528,8 @@ after_layout :: proc(ui: ^UI) {
 			scroll_state.last_active = ui.time
 			ui.dirty = true
 		}
+		// A vertical-only area never shifts sideways, even when scroll_to or a saved place asks.
+		if .Scroll_X not_in node.flags do max_scroll.x = 0
 		clamped := Vec2 {
 			clamp(scroll_state.offset.x, 0, max_scroll.x),
 			clamp(scroll_state.offset.y, 0, max_scroll.y),
@@ -1380,13 +1539,27 @@ after_layout :: proc(ui: ^UI) {
 			ui.dirty = true
 		}
 		clamp_pending(scroll_state)
+		if .Scroll_X not_in node.flags do scroll_state.pending.x = 0
+		invariant(!math.is_nan(f64(scroll_state.offset.y)), "dui: scroll offset is not a number")
+		invariant(!math.is_nan(f64(scroll_state.offset.x)), "dui: scroll offset is not a number")
+		invariant(
+			scroll_state.content.x >= 0 && scroll_state.content.y >= 0,
+			"dui: scroll content size is negative",
+		)
+		if .Scroll_X not_in node.flags {
+			invariant(scroll_state.offset.x == 0, "dui: vertical-only scroll area has a horizontal offset")
+		}
+		laid.moved = scroll_state.offset.y - offset_before
 	}
 
 	target := ui.reveal
 	if target == 0 && ui.focus_by_key {
 		target = ui.focus
 	}
-	if target == 0 do return
+	if target == 0 {
+		invariant(!ui.focus_by_key, "dui: keyboard focus flag outlived the focus it reveals")
+		return
+	}
 
 	centre := ui.reveal_centre && ui.reveal == target
 	ui.reveal = 0
@@ -1394,12 +1567,28 @@ after_layout :: proc(ui: ^UI) {
 	ui.focus_by_key = false
 
 	target_idx := find_node(ui, target)
+	// A culled row that heads a run stands for the whole run: its rect is not the row's.
+	if target_idx >= 0 && .Culled in ui.nodes[target_idx].flags && !ui.no_cull {
+		ui.reveal = target
+		ui.reveal_centre = centre
+		ui.dirty = true
+		return
+	}
 	if target_idx < 0 {
 		// A culled target: build everything next frame and try again.
 		if centre && !ui.no_cull {
 			ui.reveal = target
 			ui.reveal_centre = true
 			ui.dirty = true
+			return
+		}
+		// Inside a memoized part, which has nodes only when built: the next build builds it.
+		for entry in ui.focus_order {
+			if entry.id != target do continue
+
+			ui.reveal = target
+			ui.dirty = true
+			break
 		}
 		return
 	}
@@ -1426,8 +1615,9 @@ after_layout :: proc(ui: ^UI) {
 		if .Scroll_X in parent.flags {
 			scroll_state := scroll_state(ui, parent.id)
 			if scroll_state != nil {
-				left := parent.x
-				right := parent.x + parent.w
+				border := node_border(ui, parent)
+				left := parent.x + border.left
+				right := parent.x + parent.w - border.right
 				x := rect.x
 				if ui.rtl do x = left + right - rect.x - rect.w
 
@@ -1437,7 +1627,7 @@ after_layout :: proc(ui: ^UI) {
 				} else if x + rect.w > right {
 					delta = x + rect.w - right
 				}
-				if rect.w > parent.w {
+				if rect.w > right - left {
 					delta = x - left
 				}
 

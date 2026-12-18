@@ -1,5 +1,6 @@
 package dui
 
+import "base:runtime"
 import "core:mem"
 
 Host :: struct {
@@ -36,6 +37,8 @@ Host :: struct {
 	// Opens the Mac Substitutions panel from a field's context menu.
 	substitutions_panel: proc(user: rawptr),
 	native_menus:        bool,
+	// The platform takes over a text drag that leaves the window, and tells dui how it ended.
+	os_drag:             bool,
 	number:              Number_Format,
 }
 
@@ -197,40 +200,41 @@ SPECIAL_PAINT_BITS :: Node_Bits {
 
 Node :: struct {
 	// Cache line 0 (64 bytes): Tree topology + hot layout inputs
-	first:        i32,
-	next:         i32,
-	parent:       i32,
-	last:         i32,
-	end:          i32,
-	flags:        Node_Flags,
-	bits:         Node_Bits,
-	kind:         Node_Kind,
-	dir:          Dir,
-	align:        Align,
-	justify:      Justify,
-	position:     Position,
-	width_kind:   Size_Kind,
-	height_kind:  Size_Kind,
-	text_align:   Align,
-	width_val:    f32,
-	height_val:   f32,
-	gap:          f32,
-	pad:          Pad,
+	first:         i32,
+	next:          i32,
+	parent:        i32,
+	last:          i32,
+	end:           i32,
+	flags:         Node_Flags,
+	bits:          Node_Bits,
+	kind:          Node_Kind,
+	dir:           Dir,
+	align:         Align,
+	justify:       Justify,
+	position:      Position,
+	width_kind:    Size_Kind,
+	height_kind:   Size_Kind,
+	text_align:    Align,
+	width_val:     f32,
+	height_val:    f32,
+	gap:           f32,
+	pad:           Pad,
 
 	// Cache line 1 (64 bytes): Layout results + identity + hot paint + sidecar indices
-	x, y, w, h:   f32,
+	x, y, w, h:    f32,
 	min_s, pref_s: f32,
-	id:           Id,
-	fill:         Color,
-	border:       Color,
-	radius:       f32,
-	border_width: f32,
-	extra_idx:    i32,
-	text_idx:     i32,
-	a11y_idx:     i32,
-	cursor:       Cursor,
-	role:         Role,
-	_pad0:        u16,
+	id:            Id,
+	fill:          Color,
+	border:        Color,
+	radius:        f32,
+	border_width:  f32,
+	extra_idx:     i32,
+	text_idx:      i32,
+	a11y_idx:      i32,
+	cursor:        Cursor,
+	role:          Role,
+	// What rounding to whole pixels took from its height, in 1/SNAP_UNIT.
+	snapped:       i16,
 }
 
 #assert(size_of(Node) == 128)
@@ -261,6 +265,9 @@ Node_Extra :: struct {
 	style:        Text_Style,
 	label:        string,
 	translate:    Vec2,
+	// How far a hover, press or focus look moved it from where it rests, and rounded its corners.
+	look_shift:   Vec2,
+	look_round:   f32,
 	offset:       Vec2,
 	anchor:       Vec2,
 	pivot:        Vec2,
@@ -299,6 +306,7 @@ Prev :: struct {
 	flags:         Node_Flags,
 	frame:         i32,
 	cursor:        Cursor,
+	snapped:       i16,
 }
 
 Remembered :: struct {
@@ -317,10 +325,11 @@ Remembered_Group :: struct {
 }
 
 Remembered_Item :: struct {
-	id:    Id,
-	rect:  Rect,
-	group: i32,
-	_pad:  i32,
+	id:        Id,
+	rect:      Rect,
+	group:     i32,
+	// Whether anything in it took focus when it was last built.
+	focusable: b32,
 }
 
 Cull_Ctx :: struct {
@@ -334,6 +343,20 @@ Cull_Ctx :: struct {
 	in_rows:         bool,
 	is_plain_column: bool,
 	is_grid:         bool,
+}
+
+// The spacer the last culled item joined, and what let it in: the next item, remembered right
+// after it in the same group and as wide, joins it too without the lookups (try_cull_streak).
+Cull_Streak :: struct {
+	build:   u32,
+	spacer:  i32,
+	depth:   i32,
+	group:   i32,
+	width:   Size,
+	shift:   Vec2,
+	near_lo: Vec2,
+	near_hi: Vec2,
+	gap:     f32,
 }
 
 Cull_Item :: struct {
@@ -501,10 +524,23 @@ Drag :: struct {
 	custom:    bool,
 	lock:      [2]bool,
 	bounds:    Rect,
+	bounds_of: Id,
 	painted:   Rect,
 	pending:   Drag_Pending,
 	spring:    Id,
 	spring_at: f64,
+}
+
+@(private)
+Width_Read :: struct {
+	id:    Id,
+	width: f32,
+}
+
+@(private)
+Rect_Read :: struct {
+	id:   Id,
+	rect: Rect,
 }
 
 Drag_Miss :: struct {
@@ -558,8 +594,15 @@ UI :: struct {
 	seen:                   []Seen_Slot,
 	seen_used:              int,
 	seen_frame:             u32,
+	// The ids made this build and the last, in order, with how many times each was made before
+	// in its build; seen_follows while this build's so far are the last's.
+	seen_order:             [dynamic]Seen_Mark,
+	seen_last:              [dynamic]Seen_Mark,
+	seen_follows:           bool,
 	traps:                  [dynamic]Id,
 	groups:                 [dynamic]Id,
+	// Where each roving group opened this build first began in focus_order.
+	group_starts:           map[Id]i32,
 	layers:                 [dynamic]Layer,
 	previous:               [dynamic]Prev,
 	current:                [dynamic]Prev,
@@ -574,11 +617,17 @@ UI :: struct {
 	paint_frame:            i32,
 	paint_world:            Mat3,
 	paint_clip:             Rect,
+	// The corners of the clip paint_node is in.
+	paint_clip_radii:       [4]f32,
+	// The clips draw_clip_begin replaced, to put back.
+	draw_clips:             [dynamic]Saved_Clip,
 	states:                 map[Id]State_Entry,
 	box_motion_count:       i32,
 	shapes:                 map[u64]^Shape_Entry,
 	shape_free:             [dynamic]^Shape_Entry,
 	shape_fast:             []Shape_Fast_Slot,
+	layout_memos:           Layout_Memos,
+	rich_memos:             Rich_Memos,
 	memos:                  map[Id]^Memo_Cache,
 	memo_stack:             [dynamic]Memo_Frame,
 	pointer:                Pointer,
@@ -592,6 +641,8 @@ UI :: struct {
 	watch:                  Pointer_Watch,
 	active:                 Id,
 	active_button:          Mouse_Button,
+	// Whether the last build had the pressed element: hover follows it and its ancestors.
+	active_built:           bool,
 	right_target:           Id,
 	right_click:            Id,
 	wheel_target:           Id,
@@ -600,10 +651,15 @@ UI :: struct {
 	keyboard_mode:          bool,
 	focus_by_key:           bool,
 	window_focused:         bool,
+	// Read-only. False while hidden, minimized or occluded. Offscreen runs count as visible.
+	window_visible:         bool,
 	focus_order:            [dynamic]Focus_Entry,
 	focus_before:           Id,
-	focus_ancestors_for:    Id,
-	focus_ancestors:        [dynamic]Id,
+	focus_ancestors:        Ancestors,
+	active_ancestors:       Ancestors,
+	// Boxes on their way to a new look, with what holds them, worked out once a build.
+	glide_ids:              map[Id]bool,
+	glide_frame:            u64,
 	dismissed:              [dynamic]Id,
 	open_layers:            [dynamic]Layer_Prev,
 	commands:               [dynamic]Command,
@@ -620,11 +676,33 @@ UI :: struct {
 	a11y:                   [dynamic]A11y_Node,
 	a11y_hashes:            [dynamic]u64,
 	a11y_hash:              u64,
+	// Set by the native host while no assistive technology reads the tree: builds leave it out of
+	// out.a11y, and a11y_now builds it on demand.
+	a11y_off:               bool,
+	// The frame whose tree ui.a11y holds.
+	a11y_frame:             u64,
 	live_seen:              map[Id]u64,
 	live_rows:              map[u64]Id,
+	// Each live region's ancestors as last built, by mix(ancestor, region).
+	live_holders:           map[u64]Id,
 	a11y_modal:             i32,
 	a11y_menus:             map[i32]i32,
 	a11y_press:             Id,
+	// Clicked in this build by assistive technology or a key, so that every interact call on it says
+	// so, as they do for a pointer click.
+	a11y_clicked:           Id,
+	key_clicked:            Id,
+	// Widths the app laid out by, which a later build takes back if they changed.
+	width_reads:            [dynamic]Width_Read,
+	// Rects placed by, as for width_reads.
+	rect_reads:             [dynamic]Rect_Read,
+	// Text that was cut off in the last frame or is in this one, and so has a tip or needs one.
+	cut_texts:              [dynamic]Id,
+	widths_stale:           bool,
+	// The selectable text under the pointer, and the nodes that hold it.
+	cursor_region:          Id,
+	cursor_items:           []i32,
+	cursor_held:            bool,
 	a11y_press_quiet:       bool,
 	a11y_step:              int,
 	a11y_step_id:           Id,
@@ -656,6 +734,7 @@ UI :: struct {
 	tooltip:                Tooltip_State,
 	typeahead:              [dynamic]u8,
 	typeahead_time:         f64,
+	typeahead_owner:        Id,
 	clipboard_buffer:       [dynamic]u8,
 	kill_ring:              [dynamic]u8,
 	edit_target:            Id,
@@ -665,11 +744,15 @@ UI :: struct {
 	edit_caps:              Edit_Commands,
 	edit_queued:            Maybe(Edit_Command),
 	focus_restore:          Id,
+	focus_restore_opened:   u64,
+	focus_restore_live:     bool,
 	focus_dropped:          Id,
 	focus_dropped_frame:    u64,
 	focus_fallback:         Id,
 	out:                    Output,
 	reruns:                 int,
+	// A press waits for the focused field to commit what an input method holds.
+	commit_compose:         bool,
 	layer_order:            u64,
 	pending_focus:          Id,
 	reveal:                 Id,
@@ -715,6 +798,8 @@ UI :: struct {
 	native_request:         Native_Menu,
 	native_pick:            [2]Id,
 	hidden_states:          [dynamic]Id,
+	// The state asked for inside the memoized parts being recorded.
+	memo_states:            [dynamic]Id,
 	cull_stack:             [dynamic]Cull_Ctx,
 	uncull:                 map[Id]bool,
 	recull:                 bool,
@@ -727,6 +812,14 @@ UI :: struct {
 	shrink_streak:          int,
 	paint_scroller:         Id,
 	paint_scroll:           Vec2,
+	// The scroll areas built this frame, in node order; in the frame's temp memory.
+	scroll_nodes:           [dynamic]i32,
+	// Spans of ui.current that hold the ids ui.previous holds; in the frame's temp memory.
+	prev_same:              [dynamic][2]int,
+	// Changes when records in ui.current or ui.previous may differ from what painted them.
+	prev_gen:               u64,
+	// The nodes after the first that paint_unseen recorded before one stopped it.
+	paint_unseen:           [2]i32,
 	no_cull:                bool,
 	cull_disabled:          bool,
 	full_next:              bool,
@@ -781,6 +874,7 @@ UI :: struct {
 	auto_scroll_speed:      Vec2,
 	auto_scroll_hold:       Id,
 	touch:                  Touch_State,
+	cull_streak:            Cull_Streak,
 }
 
 ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
@@ -789,12 +883,15 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.styles = default_styles()
 	ui.system = default_system_settings()
 	ui.window_focused = true
+	ui.window_visible = true
 	ui.density = 1
 	ui.locale, _ = locale("en-US")
 	arena_init(&ui.arena)
 	arena_init(&ui.native_arena)
 	ui.temp = arena_allocator(&ui.arena)
 	ui.seen_frame = 1
+	ui.seen_order = make([dynamic]Seen_Mark, 0, 256, allocator)
+	ui.seen_last = make([dynamic]Seen_Mark, 0, 256, allocator)
 	ui.nodes = make([dynamic]Node, 0, 256, allocator)
 	ui.node_extras = make([dynamic]Node_Extra, 0, 32, allocator)
 	ui.node_texts = make([dynamic]Node_Text, 0, 128, allocator)
@@ -811,6 +908,7 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.hits = make([dynamic]Hit, 0, 256, allocator)
 	ui.prev_hits = make([dynamic]Hit, 0, 256, allocator)
 	ui.frames = make([dynamic]Hit_Frame, 0, 8, allocator)
+	ui.draw_clips = make([dynamic]Saved_Clip, 0, 4, allocator)
 	ui.prev_frames = make([dynamic]Hit_Frame, 0, 8, allocator)
 	ui.states = make(map[Id]State_Entry, 64, allocator)
 	ui.shapes = make(map[u64]^Shape_Entry, 256, allocator)
@@ -825,9 +923,12 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.watch.rects = make([dynamic]Watched_Rect, 0, 16, allocator)
 	ui.watch.old_chain = make([dynamic]Id, 0, 32, allocator)
 	ui.focus_order = make([dynamic]Focus_Entry, 0, 64, allocator)
-	ui.focus_ancestors = make([dynamic]Id, 0, 16, allocator)
+	ui.focus_ancestors.ids = make([dynamic]Id, 0, 16, allocator)
+	ui.active_ancestors.ids = make([dynamic]Id, 0, 16, allocator)
+	ui.glide_ids = make(map[Id]bool, 8, allocator)
 	ui.live_seen = make(map[Id]u64, 8, allocator)
 	ui.live_rows = make(map[u64]Id, 8, allocator)
+	ui.live_holders = make(map[u64]Id, 8, allocator)
 	ui.dismissed = make([dynamic]Id, 0, 8, allocator)
 	ui.open_layers = make([dynamic]Layer_Prev, 0, 8, allocator)
 	ui.commands = make([dynamic]Command, 0, 256, allocator)
@@ -842,6 +943,10 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.trees = make([dynamic]Tree_Ctx, 0, 4, allocator)
 	ui.tables = make([dynamic]Table_Ctx, 0, 4, allocator)
 	ui.hidden_states = make([dynamic]Id, 0, 8, allocator)
+	ui.memo_states = make([dynamic]Id, 0, 0, allocator)
+	ui.width_reads = make([dynamic]Width_Read, 0, 0, allocator)
+	ui.rect_reads = make([dynamic]Rect_Read, 0, 0, allocator)
+	ui.cut_texts = make([dynamic]Id, 0, 0, allocator)
 	ui.cull_stack = make([dynamic]Cull_Ctx, 0, 64, allocator)
 	ui.uncull = make(map[Id]bool, 64, allocator)
 	ui.cull_items = make([dynamic]Cull_Item, 0, 1024, allocator)
@@ -863,6 +968,7 @@ ui_destroy :: proc(ui: ^UI) {
 	for _, &entry in ui.states {
 		state_free(ui, &entry)
 	}
+	invariant(ui.box_motion_count == 0, "dui: box motion count is off after freeing every state")
 
 	shapes_clear(ui)
 
@@ -874,6 +980,8 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.style_stack)
 	delete(ui.scopes)
 	delete(ui.seen, ui.allocator)
+	delete(ui.seen_order)
+	delete(ui.seen_last)
 	delete(ui.traps)
 	delete(ui.groups)
 	delete(ui.layers)
@@ -883,12 +991,15 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.hits)
 	delete(ui.prev_hits)
 	delete(ui.frames)
+	delete(ui.draw_clips)
 	delete(ui.prev_frames)
 	delete(ui.states)
 	delete(ui.shapes)
 	delete(ui.shape_fast, ui.allocator)
 	delete(ui.shape_free)
 	memos_destroy(ui)
+	layout_memos_destroy(ui)
+	rich_memos_destroy(ui)
 	delete(ui.pending)
 	delete(ui.events)
 	delete(ui.pending_text)
@@ -899,9 +1010,12 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.watch.rects)
 	delete(ui.watch.old_chain)
 	delete(ui.focus_order)
-	delete(ui.focus_ancestors)
+	delete(ui.focus_ancestors.ids)
+	delete(ui.active_ancestors.ids)
+	delete(ui.glide_ids)
 	delete(ui.live_seen)
 	delete(ui.live_rows)
+	delete(ui.live_holders)
 	delete(ui.dismissed)
 	delete(ui.open_layers)
 	delete(ui.commands)
@@ -914,6 +1028,10 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.kill_ring)
 	delete(ui.menus)
 	delete(ui.hidden_states)
+	delete(ui.memo_states)
+	delete(ui.width_reads)
+	delete(ui.rect_reads)
+	delete(ui.cut_texts)
 	delete(ui.cull_stack)
 	delete(ui.uncull)
 	delete(ui.cull_items)
@@ -933,11 +1051,29 @@ ui_destroy :: proc(ui: ^UI) {
 	arena_destroy(&ui.arena)
 }
 
+// append for the stacks and arrays every node goes through: inlined, with growing out of line so
+// that the value is written in place.
+@(private)
+array_push :: #force_inline proc(array: ^[dynamic]$T, value: T) {
+	raw := (^runtime.Raw_Dynamic_Array)(array)
+	if raw.len >= raw.cap && !array_grow(array) do return
+
+	([^]T)(raw.data)[raw.len] = value
+	raw.len += 1
+}
+
+@(private)
+array_grow :: #force_no_inline proc(array: ^[dynamic]$T) -> bool {
+	_ = reserve(array, max(2 * cap(array), 8))
+	return len(array) < cap(array)
+}
+
 tclone :: #force_inline proc(ui: ^UI, text: string) -> string {
 	n := len(text)
 	if n == 0 do return ""
 
 	if n <= ui.str_rem {
+		invariant(ui.str_cur != nil, "dui: string slab has room but no memory")
 		dst := ui.str_cur[:n]
 		ui.str_cur = ui.str_cur[n:]
 		ui.str_rem -= n
@@ -968,10 +1104,18 @@ next_frame :: proc(ui: ^UI) {
 	ui.next_frame = true
 }
 
-wake :: proc(ui: ^UI, at: f64) {
-	if at <= ui.time do return
+// A frame asked for comes this much late, so an app that checks time - start against its delay
+// finds it over, whichever way that rounds.
+@(private)
+WAKE_LATE :: 1e-6
 
-	if ui.wake_at == 0 || at < ui.wake_at {
-		ui.wake_at = at
+// Requests a frame at the given UI time. Paused native windows wait until visible again.
+wake :: proc(ui: ^UI, at: f64) {
+	wake_at := at + WAKE_LATE
+	if wake_at <= ui.time do return
+
+	invariant(ui.wake_at == 0 || ui.wake_at > ui.time, "dui: pending wake is already due")
+	if ui.wake_at == 0 || wake_at < ui.wake_at {
+		ui.wake_at = wake_at
 	}
 }

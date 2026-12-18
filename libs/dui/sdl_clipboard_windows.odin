@@ -159,9 +159,11 @@ script_clip_read :: proc(app: bool, allocator := context.allocator) -> string {
 	return clip_read_text(allocator)
 }
 
-// Empties the system clipboard a script used; an app run without one keeps its last copy.
+// Empties what a script's app left on the system clipboard, and only that: scripts run beside each
+// other. An app run without one keeps its last copy.
 script_clip_close :: proc() {
-	if clip_scripted && clip_open() {
+	ours := clip_window != nil && win.GetClipboardOwner() == clip_window
+	if clip_scripted && ours && clip_open() {
 		win.EmptyClipboard()
 		win.CloseClipboard()
 	}
@@ -223,7 +225,9 @@ clip_types :: proc() -> []string {
 	defer win.CloseClipboard()
 
 	names := make([dynamic]string, context.temp_allocator)
-	for format := win.EnumClipboardFormats(0); format != 0; format = win.EnumClipboardFormats(format) {
+	for format := win.EnumClipboardFormats(0);
+	    format != 0;
+	    format = win.EnumClipboardFormats(format) {
 		append(&names, format_name(format))
 	}
 	return names[:]
@@ -287,7 +291,7 @@ clip_setup :: proc() {
 @(private = "file")
 clip_open :: proc() -> bool {
 	clip_setup()
-	for _ in 0 ..< 50 {
+	for _ in 0 ..< 10 {
 		if win.OpenClipboard(clip_window) do return true
 		time.sleep(10 * time.Millisecond)
 	}

@@ -25,6 +25,7 @@ Drag_Out :: struct {
 @(private)
 drag_out_start :: proc(ui: ^UI) {
 	drag := &ui.shell.drag_out
+	invariant(!drag.active, "dui: drag_out started while one is active")
 	drag.started += 1
 	drag.active = true
 	drag.ended = false
@@ -36,6 +37,8 @@ drag_out_start :: proc(ui: ^UI) {
 @(private)
 drag_out_leave :: proc(ui: ^UI, text: string, rect: Rect) {
 	drag := &ui.shell.drag_out
+	invariant(drag.active, "dui: drag_out left without an active drag")
+	invariant(!drag.os, "dui: drag_out left the window twice")
 	delete(drag.text, ui.allocator)
 	drag.text = strings.clone(text, ui.allocator)
 	drag.rect = rect
@@ -45,6 +48,7 @@ drag_out_leave :: proc(ui: ^UI, text: string, rect: Rect) {
 @(private)
 drag_out_end :: proc(ui: ^UI, operation: Drag_Operation) {
 	drag := &ui.shell.drag_out
+	invariant(drag.active, "dui: drag_out ended without an active drag")
 	drag.active = false
 	drag.ended = true
 	drag.operation = operation

@@ -6,16 +6,20 @@ import sdl "libs/sdl3"
 
 Draw_Host :: proc(renderer: ^Renderer, rect_px: Rect, density: f32, user: rawptr)
 
+// A command as a frame drew it. Its text and gradient point into that frame's memory, gone the
+// next frame: the copies at copy_at in the renderer's text or gradients stay.
 @(private)
 Prev_Cmd :: struct {
-	hash: u64,
-	rect: [4]f32, // device px: x0, y0, x1, y1
+	command: Command,
+	copy_at: int,
 }
 
 Renderer :: struct {
 	// The GPU API's side: SDL_GPU (gpu_sdl.odin) or Metal on macOS (gpu_metal.odin).
 	using backend:  Gpu_Backend,
 	window:         ^sdl.Window,
+	// The window is being resized: Metal shows each frame together with the window's new size.
+	live_resize:    bool,
 	textures:       [dynamic]Gpu_Texture,
 	texture_gens:   [dynamic]u32,
 	free_handles:   [dynamic]u32,
@@ -27,6 +31,18 @@ Renderer :: struct {
 	main_scissor:   [4]f32,
 	prev_cmds:      [dynamic]Prev_Cmd,
 	cur_cmds:       [dynamic]Prev_Cmd,
+	// Where each command may draw, device px x0, y0, x1, y1.
+	prev_bounds:    [dynamic][4]f32,
+	cur_bounds:     [dynamic][4]f32,
+	prev_text:      [dynamic]u8,
+	cur_text:       [dynamic]u8,
+	prev_gradients: [dynamic]Gradient,
+	cur_gradients:  [dynamic]Gradient,
+	// This frame built cur_cmds anew; otherwise it updated prev_cmds in place.
+	cmds_rebuilt:   bool,
+	// How much text and how many gradients prev_cmds held when it was last rebuilt.
+	text_kept:      int,
+	gradients_kept: int,
 	prev_valid:     bool,
 	prev_w:         u32,
 	prev_h:         u32,
@@ -36,12 +52,15 @@ Renderer :: struct {
 	prev_emoji_gen: u32,
 	screen_valid:   bool,
 	frame_skipped:  bool,
+	// Frames drawn only where they changed: tests check that damage tracking is used.
+	partial_frames: int,
 	frame_w:        u32,
 	frame_h:        u32,
 	ramps:          Ramps,
 	batch:          Batch,
 	density:        f32,
 	clip:           [4]f32,
+	clip_radii:     [4]f32,
 	groups:         [dynamic]Group,
 	group_textures: [dynamic]u32,
 	// Box.transform: the open transforms, and from the commands' px to device px.
@@ -111,11 +130,12 @@ push_rect :: proc(
 		batch := &renderer.batch
 		r := [4]f32{rect.x, rect.y, rect.w, rect.h}
 		c := renderer.clip
+		clip_radii := clip_radii_near(renderer, r)
 		if shift := batch.space.shift; shift != {} {
 			r.xy += shift
 			if c.z < 1e8 do c.xy += shift
 		}
-		if style == 0 && batch_can_fast(batch) {
+		if style == 0 && clip_radii == {} && batch_can_fast(batch) {
 			dst := batch_alloc_fast(batch)
 			dst^ = Fast_Quad {
 				rect   = r,
@@ -132,6 +152,7 @@ push_rect :: proc(
 			rect       = r,
 			radii      = radius,
 			clip       = c,
+			clip_radii = clip_radii,
 			color0     = fill,
 			color1     = border,
 			params     = {QUAD_PAD, stroke_width, 0, 1},
@@ -145,14 +166,15 @@ push_rect :: proc(
 	}
 
 	instance := Instance {
-		rect   = {rect.x, rect.y, rect.w, rect.h},
-		radii  = radius,
-		clip   = renderer.clip,
-		color0 = fill,
-		color1 = border,
-		params = {QUAD_PAD, stroke_width, 0, 1},
-		meta   = {u8(Instance_Kind.Rect), u8(fill_kind), 0, u8(Stroke_Align.Inside)},
-		extra  = {0, style},
+		rect       = {rect.x, rect.y, rect.w, rect.h},
+		radii      = radius,
+		clip       = renderer.clip,
+		clip_radii = renderer.clip_radii,
+		color0     = fill,
+		color1     = border,
+		params     = {QUAD_PAD, stroke_width, 0, 1},
+		meta       = {u8(Instance_Kind.Rect), u8(fill_kind), 0, u8(Stroke_Align.Inside)},
+		extra      = {0, style},
 	}
 
 	if has_gradient {
@@ -174,6 +196,24 @@ push_rect :: proc(
 	batch_push(&renderer.batch, instance)
 }
 
+// The clip's corner radii, or none when rect, in the clip's px, stays clear of every corner.
+clip_radii_near :: proc(renderer: ^Renderer, rect: [4]f32) -> [4]f32 {
+	radii := renderer.clip_radii
+	if radii == {} do return {}
+
+	clip := renderer.clip
+	lo := rect.xy - clip.xy - QUAD_PAD
+	hi := clip.xy + clip.zw - rect.xy - rect.zw - QUAD_PAD
+	near :=
+		(lo.x < radii[0] && lo.y < radii[0]) ||
+		(hi.x < radii[1] && lo.y < radii[1]) ||
+		(hi.x < radii[2] && hi.y < radii[2]) ||
+		(lo.x < radii[3] && hi.y < radii[3])
+	if !near do return {}
+
+	return radii
+}
+
 push_shadow :: proc(renderer: ^Renderer, rect: Rect, radius, blur: f32, color: Color) {
 	if color.a == 0 || rect.w <= 0 || rect.h <= 0 {
 		return
@@ -181,13 +221,14 @@ push_shadow :: proc(renderer: ^Renderer, rect: Rect, radius, blur: f32, color: C
 
 	sigma := blur * 0.5
 	instance := Instance {
-		rect   = {rect.x, rect.y, rect.w, rect.h},
-		radii  = radius,
-		clip   = renderer.clip,
-		uv     = {-1e6, -1e6, 0, 0},
-		color0 = color,
-		params = {3 * sigma + QUAD_PAD, 0, sigma, 1},
-		meta   = {u8(Instance_Kind.Shadow), 0, 0, 0},
+		rect       = {rect.x, rect.y, rect.w, rect.h},
+		radii      = radius,
+		clip       = renderer.clip,
+		clip_radii = renderer.clip_radii,
+		uv         = {-1e6, -1e6, 0, 0},
+		color0     = color,
+		params     = {3 * sigma + QUAD_PAD, 0, sigma, 1},
+		meta       = {u8(Instance_Kind.Shadow), 0, 0, 0},
 	}
 	batch_push(&renderer.batch, instance)
 }
@@ -206,11 +247,12 @@ push_line :: proc(renderer: ^Renderer, from, to: [2]f32, width: f32, color: Colo
 	local_y := from.x * normal.x + from.y * normal.y
 
 	instance := Instance {
-		rect   = {local_x - extension, local_y - width / 2, length + 2 * extension, width},
-		clip   = renderer.clip,
-		color0 = color,
-		params = {QUAD_PAD, 0, 0, 1},
-		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
+		rect       = {local_x - extension, local_y - width / 2, length + 2 * extension, width},
+		clip       = renderer.clip,
+		clip_radii = renderer.clip_radii,
+		color0     = color,
+		params     = {QUAD_PAD, 0, 0, 1},
+		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Solid), 0, 0},
 	}
 
 	// In a transformed space the line turns within it: device = xform * turn * local.
@@ -248,13 +290,18 @@ push_texture :: proc(
 	}
 
 	slot := batch_slot(&renderer.batch, texture)
+	invariant(
+		int(slot) < renderer.batch.current.used && renderer.batch.current.textures[slot] == texture,
+		"dui: texture slot does not hold its texture",
+	)
 	instance := Instance {
-		rect   = {rect.x, rect.y, rect.w, rect.h},
-		radii  = radius,
-		clip   = clip,
-		uv     = uv,
-		params = {QUAD_PAD, 0, 0, opacity},
-		meta   = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
+		rect       = {rect.x, rect.y, rect.w, rect.h},
+		radii      = radius,
+		clip       = clip,
+		clip_radii = renderer.clip_radii,
+		uv         = uv,
+		params     = {QUAD_PAD, 0, 0, opacity},
+		meta       = {u8(Instance_Kind.Rect), u8(Instance_Fill.Image), slot, 0},
 	}
 	batch_push(&renderer.batch, instance)
 }

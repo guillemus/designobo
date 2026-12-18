@@ -5,62 +5,69 @@ import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:strings"
+import "core:sync"
 import sdl "libs/sdl3"
 
 // dui's side of an SDL window: input, focus, cursor, IME, VoiceOver and native menus, without
 // drawing or a loop. dui.run uses it; apps with their own loop and renderer can too.
 Window :: struct {
-	window:          ^sdl.Window,
-	ui:              ^UI,
-	out:             ^Output,
-	fixed_prefs:     bool,
-	scale:           f32,
-	vibrancy_set:    bool,
-	vibrancy_dark:   bool,
-	cursors:         [Cursor]^sdl.Cursor,
-	cursor:          Cursor,
-	ime_rect:        Rect,
-	hid_pointer:     bool,
-	wake_event:      u32,
-	settings_event:  u32,
-	quit_on_close:   bool,
-	secure_input:    bool,
-	a11y:            rawptr,
-	a11y_dirty:      bool,
-	announce:        [dynamic]Announcement,
-	alt_alone:       bool,
-	selection:       Selection_Note,
-	title:           string,
+	window:           ^sdl.Window,
+	ui:               ^UI,
+	out:              ^Output,
+	fixed_prefs:      bool,
+	scale:            f32,
+	vibrancy_set:     bool,
+	vibrancy_dark:    bool,
+	cursors:          [Cursor]^sdl.Cursor,
+	cursor:           Cursor,
+	ime_rect:         Rect,
+	hid_pointer:      bool,
+	wake_event:       u32,
+	settings_event:   u32,
+	quit_on_close:    bool,
+	secure_input:     bool,
+	a11y:             rawptr,
+	a11y_dirty:       bool,
+	// Build the accessibility tree with no assistive technology on: the app or a script reads it.
+	keep_a11y:        bool,
+	announce:         [dynamic]Announcement,
+	alt_alone:        bool,
+	selection:        Selection_Note,
+	title:            string,
 	// A window opened after the first (open_window): app-wide menus, Dock, hot keys and
 	// listeners stay with the first one.
-	extra:           bool,
-	closed:          bool,
+	extra:            bool,
+	closed:           bool,
 	// Set before window_attach. custom_titlebar: the content runs up under a transparent title
 	// bar, which the app draws itself (see titlebar_inset and window_drag_area). maximize: the
 	// window fills the screen's usable area, without the menu bar and the Dock.
-	custom_titlebar: bool,
-	maximize:        bool,
+	custom_titlebar:  bool,
+	maximize:         bool,
 	// Set before window_gpu_open: frames per second instead of the display's refresh rate, for
 	// the scheduler's budget and window_frame_wait. 0 follows the display.
-	hz:              f64,
-	native_cursors:  [Cursor]rawptr,
-	hit_test:        bool,
-	toolbar_hidden:  bool, // hidden for full screen, see window_titlebar_restyle
+	hz:               f64,
+	native_cursors:   [Cursor]rawptr,
+	hit_test:         bool,
+	toolbar_hidden:   bool, // hidden for full screen, see window_titlebar_restyle
 	// The device and renderer of window_gpu_open (sdl_window_gpu.odin).
-	gpu_device:      Native_Device,
-	gpu:             Renderer,
-	gpu_setup:       Gpu_Setup,
-	gpu_user:        rawptr,
-	painted:         bool,
-	direct_ok:       bool,
-	last_paint_ns:   u64,
-	idle_trimmed:    bool,
+	gpu_device:       Native_Device,
+	gpu:              Renderer,
+	gpu_setup:        Gpu_Setup,
+	gpu_user:         rawptr,
+	painted:          bool,
+	direct_ok:        bool,
+	last_paint_ns:    u64,
+	idle_trimmed:     bool,
 	// No display is attached (a closed lid, a headless Mac): nothing is painted.
-	headless:        bool,
+	headless:         bool,
+	// Opened hidden (Config.hidden or a hidden test script): keeps painting offscreen.
+	offscreen:        bool,
+	// Non-activated test script windows open behind desktop windows and ignore .OCCLUDED.
+	ignore_occlusion: bool,
 	// Scripts simulate the last display going away.
-	detached:        bool,
+	detached:         bool,
 	// Runs between rendering and presenting, e.g. to take a screenshot.
-	on_rendered:     proc(win: ^Window),
+	on_rendered:      proc(win: ^Window),
 }
 
 Window_Change :: enum u8 {
@@ -110,7 +117,27 @@ window_attach :: proc(win: ^Window, window: ^sdl.Window, ui: ^UI) {
 	ui.app_menu.native_toolbar = NATIVE_TOOLBAR
 	window_platform_attach(win)
 	ui.density = window_density(win)
+	win.offscreen = .HIDDEN in sdl.GetWindowFlags(window)
+	window_sync_visible(win)
 	a11y_attach(win)
+}
+
+// SDL updates its flags before queuing events. Use the complete set on restore:
+// an exposed window can still be minimized, and showing one clears minimization.
+@(private)
+window_sync_visible :: proc(win: ^Window) {
+	flags: sdl.WindowFlags
+	if win.window != nil do flags = sdl.GetWindowFlags(win.window)
+	if .HIDDEN not_in flags do win.offscreen = false
+	visible :=
+		flags & {.HIDDEN, .MINIMIZED} == {} && (win.ignore_occlusion || .OCCLUDED not_in flags)
+	input_window_visible(win.ui, win.offscreen || visible)
+}
+
+// Always allow the first paint and frames needed for readback.
+@(private)
+window_paused :: proc(win: ^Window) -> bool {
+	return win.last_paint_ns != 0 && !win.ui.window_visible && !window_readback(win)
 }
 
 // scale stands in for the real display scale when script mode simulates one.
@@ -184,7 +211,7 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 	if u32(event.type) == win.wake_event {
 		if event.user.code == PANEL_CLOSED_CODE {
 			closed := (^Panel_Closed)(event.user.data1)
-			shell_panel_closed(ui, closed.paths, closed.error)
+			input_file_panel(ui, closed.paths, closed.error)
 			panel_closed_free(closed)
 		}
 		if event.user.code == QUIT_CODE do return {.Wake, .Quit}
@@ -325,8 +352,25 @@ window_input :: proc(win: ^Window, event: ^sdl.Event) -> Window_Changes {
 		window_titlebar_restyle(win)
 		return {.Repaint}
 
+	case .WINDOW_OCCLUDED:
+		if !win.ignore_occlusion && !win.offscreen do input_window_visible(ui, false)
+
+	case .WINDOW_MINIMIZED, .WINDOW_HIDDEN:
+		if !win.offscreen do input_window_visible(ui, false)
+		when ODIN_OS == .Linux {
+			// Unmapping a Wayland surface can leave Vulkan waiting for the
+			// old surface's frame callback on the next presentation.
+			if event.type == .WINDOW_HIDDEN &&
+			   win.gpu_device != nil &&
+			   string(sdl.GetCurrentVideoDriver()) == "wayland" {
+				win.gpu.reset_swapchain = true
+			}
+		}
+
 	// Windows doesn't always expose a restored window.
-	case .WINDOW_EXPOSED, .WINDOW_RESTORED:
+	case .WINDOW_SHOWN, .WINDOW_MAXIMIZED, .WINDOW_EXPOSED, .WINDOW_RESTORED:
+		if event.type == .WINDOW_SHOWN do win.offscreen = false
+		window_sync_visible(win)
 		return {.Repaint}
 
 	case .WINDOW_DISPLAY_CHANGED, .DISPLAY_ADDED, .DISPLAY_REMOVED:
@@ -470,6 +514,7 @@ window_close :: proc(win: ^Window) -> Window_Changes {
 	if win.quit_on_close do return {.Quit}
 
 	_ = sdl.HideWindow(win.window)
+	window_sync_visible(win)
 	input_window_focus(win.ui, false)
 	return {}
 }
@@ -530,7 +575,8 @@ window_apply :: proc(win: ^Window, out: ^Output) -> (again: bool) {
 @(private)
 window_collect :: proc(win: ^Window, out: ^Output) {
 	win.out = out
-	win.a11y_dirty ||= out.a11y_changed
+	a11y_tree_sync(win)
+	if out.a11y_changed do sync.atomic_store(&win.a11y_dirty, true)
 	menubar_sync(win)
 	vibrancy_sync(win)
 	if !win.extra {
@@ -626,11 +672,11 @@ window_flush :: proc(win: ^Window) -> (again: bool) {
 		)
 	}
 
-	if win.a11y_dirty || len(win.announce) > 0 {
+	// A request arriving during the update must survive for the next wake.
+	if sync.atomic_exchange(&win.a11y_dirty, false) || len(win.announce) > 0 {
 		zone(.A11y_Update)
 		a11y_update(win)
 	}
-	win.a11y_dirty = false
 	clear(&win.announce)
 	win.selection = {}
 
@@ -689,13 +735,8 @@ window_hit_test :: proc "c" (
 @(private)
 window_sync_secure :: proc(win: ^Window, out: ^Output) {
 	secure := win.ui.window_focused && out.ime.secure
-	if win.ui.window_focused && !secure && out.a11y_focus != 0 {
-		for node in out.a11y {
-			if node.id == out.a11y_focus {
-				secure = node.role == .Password_Field
-				break
-			}
-		}
+	if win.ui.window_focused && !secure {
+		secure = a11y_focus_password(win.ui)
 	}
 
 	if secure == win.secure_input do return
@@ -738,6 +779,7 @@ window_clipboard :: proc(host: ^Host) {
 // Plain text, else the text of the HTML apps that offer only rich text put there.
 window_clipboard_get :: proc(user: rawptr, allocator: mem.Allocator) -> string {
 	when DUI_TEST {
+		if script_args.no_gpu do return strings.clone(no_gpu_clip, allocator)
 		if clip_scripted do return script_clip_read(true, allocator)
 	}
 
@@ -751,6 +793,12 @@ window_clipboard_set :: proc(user: rawptr, text: string) {
 
 window_clipboard_set_html :: proc(user: rawptr, text, html: string) {
 	when DUI_TEST {
+		if script_args.no_gpu {
+			delete(no_gpu_clip)
+			no_gpu_clip = strings.clone(text)
+			no_gpu_clip_count += 1
+			return
+		}
 		if clip_scripted && script_clip.fail do return
 	}
 
@@ -762,6 +810,9 @@ window_clipboard_files :: proc(user: rawptr, allocator: mem.Allocator) -> []stri
 }
 
 window_clipboard_count :: proc(user: rawptr) -> int {
+	when DUI_TEST {
+		if script_args.no_gpu do return no_gpu_clip_count
+	}
 	return clip_count()
 }
 

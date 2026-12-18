@@ -20,6 +20,10 @@ Icon :: enum u8 {
 	Moon,
 }
 
+// Lucide's moon, with the line the other icons have.
+@(private = "file")
+MOON_SVG :: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.67" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`
+
 @(private)
 Icon_Draw :: struct {
 	icon:  Icon,
@@ -220,15 +224,7 @@ draw_icon :: proc(ui: ^UI, icon: Icon, rect: Rect, color: Color) {
 			)
 		}
 	case .Moon:
-		disc := size * 0.6
-		draw_rect(
-			ui,
-			{origin_x + size * 0.2, origin_y + size * 0.2, disc, disc},
-			{},
-			disc / 2,
-			color,
-			line_width,
-		)
+		draw_svg(ui, {origin_x, origin_y, size, size}, MOON_SVG, color)
 	}
 }
 

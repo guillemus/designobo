@@ -5,17 +5,24 @@ package dui
 @(private)
 Pointer_Watch :: struct {
 	// Something read the pointer's position or whether it moved.
-	position:  bool,
+	position:   bool,
 	// Something read the whole hit chain or the hot node, not one node's hover.
-	chain:     bool,
+	chain:      bool,
 	// Something asked whether the pointer is over anything at all.
-	over_any:  bool,
+	over_any:   bool,
 	// The nodes whose hover was asked for.
-	hovers:    [dynamic]Id,
+	hovers:     [dynamic]Id,
 	// The rects asked about in pointer_in, with the answer given.
-	rects:     [dynamic]Watched_Rect,
-	inside:    bool,
-	old_chain: [dynamic]Id,
+	rects:      [dynamic]Watched_Rect,
+	inside:     bool,
+	old_chain:  [dynamic]Id,
+	// One bit for each id on the hit chain, so most nodes are known off it without a look.
+	chain_bits: u64,
+}
+
+@(private)
+chain_bit :: #force_inline proc(id: Id) -> u64 {
+	return 1 << (u64(id) & 63)
 }
 
 @(private)
@@ -142,6 +149,8 @@ pointer_move_unseen :: proc(ui: ^UI) -> bool {
 	if !unseen {
 		clear(&ui.chain)
 		append(&ui.chain, ..watch.old_chain[:])
+		watch.chain_bits = 0
+		for id in ui.chain do watch.chain_bits |= chain_bit(id)
 		ui.hot = old_hot
 	}
 	return unseen

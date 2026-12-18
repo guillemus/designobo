@@ -141,7 +141,10 @@ shape_paragraph :: proc(
 ) -> Shaped_Text {
 	shaper := &renderer.shaper
 	key := shape_key(text, runs, options)
-	if cached, ok := shaper.cache[key]; ok do return cached
+	if cached, ok := shaper.cache[key]; ok {
+		invariant(int(cached.first) + int(cached.count) <= len(shaper.pool), "dui: shaped text range is outside the pool")
+		return cached
+	}
 
 	count(.Text_Misses)
 	result := Shaped_Text {
@@ -528,6 +531,7 @@ shape_run :: proc(renderer: ^Renderer, text: string, from, to: int) {
 }
 
 pool_glyphs :: #force_inline proc(shaper: ^Shaper, shaped: Shaped_Text) -> []Shaped_Glyph {
+	invariant(int(shaped.first) + int(shaped.count) <= len(shaper.pool), "dui: shaped text range is outside the pool")
 	return shaper.pool[shaped.first:][:shaped.count]
 }
 
@@ -603,7 +607,11 @@ gpu_shape :: proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool, 
 				for i in 0 ..< n {
 					pen_em += tbl.advance[bytes[i] - ASCII_MIN]
 					next_x := pen_em * size
-					out.clusters[i] = {offset = i32(i), x = x, w = max(next_x - x, 0)}
+					out.clusters[i] = {
+						offset = i32(i),
+						x      = x,
+						w      = max(next_x - x, 0),
+					}
 					x = next_x
 				}
 			} else {
@@ -617,7 +625,11 @@ gpu_shape :: proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool, 
 					}
 					pen_em += adv_em
 					next_x := pen_em * size
-					out.clusters[i] = {offset = i32(i), x = x, w = max(next_x - x, 0)}
+					out.clusters[i] = {
+						offset = i32(i),
+						x      = x,
+						w      = max(next_x - x, 0),
+					}
 					x = next_x
 				}
 			}

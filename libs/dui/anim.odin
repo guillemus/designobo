@@ -157,7 +157,7 @@ transition_properties :: proc(transition: Transition) -> Transition_Properties {
 }
 
 motion_speed :: proc(ui: ^UI) -> f32 {
-	if ui.prefers_reduced_motion || ui.look_snap do return 0
+	if ui.prefers_reduced_motion do return 0
 
 	return max(ui.styles.motion, 0)
 }
@@ -209,7 +209,8 @@ motion_retarget :: proc(ui: ^UI, motion: ^Motion, from, to, shown, target: []f32
 	lead := clamp(ui.time - ui.previous_time, 0, RETARGET_LEAD)
 	motion.started = ui.time + f64(timing.delay * motion_speed(ui)) - lead
 	motion.updated = motion.started
-	motion.moving = true
+	// Back where it shows, as when a build run again takes back a hover: nothing to glide.
+	motion.moving = length_squared > 0
 }
 
 @(private)
@@ -280,6 +281,10 @@ motion_step :: proc(ui: ^UI, motion: ^Motion, timing: Timing) -> f32 {
 
 @(private)
 tween_values :: proc(ui: ^UI, motion: ^Motion, from, to, shown, target: []f32, timing: Timing) {
+	invariant(len(from) == len(target), "dui: tween from and target differ in length")
+	invariant(len(to) == len(target), "dui: tween to and target differ in length")
+	invariant(len(shown) == len(target), "dui: tween shown and target differ in length")
+
 	changed := false
 	for value_idx in 0 ..< len(target) {
 		if target[value_idx] != to[value_idx] {
@@ -310,6 +315,10 @@ tween_values :: proc(ui: ^UI, motion: ^Motion, from, to, shown, target: []f32, t
 
 @(private)
 snap_values :: proc(motion: ^Motion, from, to, shown, target: []f32) {
+	invariant(len(from) == len(target), "dui: tween from and target differ in length")
+	invariant(len(to) == len(target), "dui: tween to and target differ in length")
+	invariant(len(shown) == len(target), "dui: tween shown and target differ in length")
+
 	copy(from, target)
 	copy(to, target)
 	copy(shown, target)
@@ -388,6 +397,17 @@ tween_color :: proc(
 		match_hidden_rgb(values[:], previous.to[:])
 	}
 
+	if ui.look_snap {
+		tween_state, _ := get_state(ui, id, Tween_State)
+		snap_values(
+			&tween_state.motion,
+			tween_state.from[:],
+			tween_state.to[:],
+			tween_state.shown[:],
+			values[:],
+		)
+		return target
+	}
 	shown := tween_slice(ui, id, values[:], timing)
 
 	return values_color(shown)
@@ -446,7 +466,10 @@ presence_end :: proc(
 ) {
 	if !ok do return
 
-	if !open do ui.inert -= 1
+	if !open {
+		ui.inert -= 1
+		invariant(ui.inert >= 0, "dui: inert count went negative")
+	}
 	leave(ui)
 }
 
@@ -709,6 +732,41 @@ Box_Motion :: struct {
 	to:      Visual,
 	shown:   Visual,
 	motions: [Transition_Property]Motion,
+	box:     Id,
+	// Built last with its hover, pressed or focus look, which it may be about to leave.
+	looked:  bool,
+}
+
+BOX_MOTION_TAG :: 0x7a45
+
+// Whether the box, or one inside it, is on its way to a new look or may start for one.
+@(private)
+box_gliding :: proc(ui: ^UI, id: Id) -> bool {
+	if ui.box_motion_count == 0 do return false
+
+	if ui.glide_frame != ui.frame {
+		ui.glide_frame = ui.frame
+		clear(&ui.glide_ids)
+		for _, entry in ui.states {
+			if entry.type != Box_Motion do continue
+
+			box_motion := (^Box_Motion)(entry.data)
+			gliding := box_motion.looked
+			for motion in box_motion.motions {
+				gliding ||= motion.moving
+			}
+			if !gliding do continue
+
+			holder := box_motion.box
+			for _ in 0 ..< MAX_CHAIN_DEPTH {
+				if holder == 0 || holder in ui.glide_ids do break
+				ui.glide_ids[holder] = true
+				previous := prev_get(ui, holder) or_break
+				holder = previous.parent
+			}
+		}
+	}
+	return id in ui.glide_ids
 }
 
 @(private)
@@ -792,6 +850,17 @@ write_extra_visual :: proc(
 	}
 }
 
+// What the hit test needs to take the pointer where the box rests too.
+@(private)
+look_moved :: proc(ui: ^UI, node: ^Node, rest_translate, translate: Vec2, rest_radius: f32) {
+	if translate != rest_translate {
+		node_extra_mut(ui, node).look_shift = translate - rest_translate
+	}
+	if node.radius > rest_radius {
+		node_extra_mut(ui, node).look_round = node.radius - rest_radius
+	}
+}
+
 @(private)
 resolve_look_ptr :: proc(
 	ui: ^UI,
@@ -811,6 +880,7 @@ resolve_look_ptr :: proc(
 ) -> (
 	look_text: Color,
 ) {
+	rest_radius := node.radius
 	hovered := false
 	pressed := false
 	focused := false
@@ -842,17 +912,38 @@ resolve_look_ptr :: proc(
 		if hovered do apply_look_direct(ui, node, box.hover, &tint, &gradient, &look_text, &opacity, &shadow, &translate, &transform, &has_t)
 		if focused do apply_look_direct(ui, node, box.focus, &tint, &gradient, &look_text, &opacity, &shadow, &translate, &transform, &has_t)
 		if pressed do apply_look_direct(ui, node, box.pressed, &tint, &gradient, &look_text, &opacity, &shadow, &translate, &transform, &has_t)
-		write_extra_visual(ui, node, tint, &gradient, opacity, shadow, translate, &transform, has_t)
+		write_extra_visual(
+			ui,
+			node,
+			tint,
+			&gradient,
+			opacity,
+			shadow,
+			translate,
+			&transform,
+			has_t,
+		)
+		look_moved(ui, node, box.translate, translate, rest_radius)
 		return look_text
 	}
 
-	motion_id := sub_id(id, 0x7a45)
+	motion_id := sub_id(id, BOX_MOTION_TAG)
 	existing := peek_state(ui, motion_id, Box_Motion) if ui.box_motion_count > 0 else nil
 
 	// Resting interactive box with no explicit transition and no active motion: zero state allocation!
 	if !has_transition && existing == nil && !hovered && !pressed && !focused {
 		transform := box.transform
-		write_extra_visual(ui, node, {}, eff_gradient, eff_opacity, box.shadow, box.translate, &transform, transform != {})
+		write_extra_visual(
+			ui,
+			node,
+			{},
+			eff_gradient,
+			eff_opacity,
+			box.shadow,
+			box.translate,
+			&transform,
+			transform != {},
+		)
 		return {}
 	}
 
@@ -882,6 +973,8 @@ resolve_look_ptr :: proc(
 
 	box_motion, fresh := get_state(ui, motion_id, Box_Motion)
 	if fresh do ui.box_motion_count += 1
+	box_motion.box = id
+	box_motion.looked = hovered || pressed || focused
 	// If this box existed last frame in resting state without a Box_Motion state, seed from resting
 	// so the transition from resting -> hovered/pressed/focused eases smoothly.
 	if fresh && !has_transition && prev_find(ui, id) >= 0 {
@@ -914,7 +1007,9 @@ resolve_look_ptr :: proc(
 		shown := visual_group(&box_motion.shown, property)
 		motion := &box_motion.motions[property]
 
-		if fresh || property not_in properties {
+		// The window's other palette comes at once, whatever else is moving goes on.
+		new_palette := ui.look_snap && (property == .Colors || property == .Shadow)
+		if fresh || new_palette || property not_in properties {
 			snap_values(motion, from, to, shown, target_values)
 			continue
 		}
@@ -971,6 +1066,7 @@ resolve_look_ptr :: proc(
 	shown.backface = target.backface
 	transform := visual_transform(shown)
 	write_extra_visual(ui, node, tint, &gradient, opacity, shadow, translate, &transform, true)
+	look_moved(ui, node, box.translate, translate, rest_radius)
 	return look_text
 }
 

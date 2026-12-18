@@ -1,6 +1,7 @@
 package dui
 
 import "core:math"
+import "core:slice"
 
 @(private)
 in_flow :: #force_inline proc(node: ^Node) -> bool {
@@ -80,6 +81,7 @@ grid_count :: proc(ui: ^UI, node: ^Node, inner: f32) -> int {
 
 @(private)
 node_span :: #force_inline proc(ui: ^UI, node: ^Node, column_count: int) -> int {
+	invariant(column_count > 0, "dui: grid span measured with no columns")
 	span := 1
 	if node.extra_idx >= 0 {
 		span = int(ui.node_extras[node.extra_idx].span)
@@ -93,7 +95,7 @@ measure_text_w :: #force_inline proc(ui: ^UI, node: ^Node) {
 	nt := &ui.node_texts[node.text_idx]
 	pref, min_size: f32
 	if nt.spans != nil {
-		rich_layout := layout_rich(ui, nt.spans, nt.style, 0, ui.temp)
+		rich_layout := layout_rich_node(ui, node, 0)
 		nt.rich = rich_layout
 		pref = rich_layout.width + padding
 		min_width := rich_layout.width
@@ -127,10 +129,11 @@ measure_text_w :: #force_inline proc(ui: ^UI, node: ^Node) {
 	} else {
 		node.pref_s, node.min_s = apply_size(node_width(ui, node), pref, min_size)
 	}
+	invariant(node.pref_s >= node.min_s - 0.01, "dui: preferred width is below minimum width")
 }
 
 @(private)
-measure_w :: proc(ui: ^UI, node_idx: i32) {
+measure_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	nodes := ui.nodes[:]
 	node := &nodes[node_idx]
 	if node.kind == .Text {
@@ -138,7 +141,10 @@ measure_w :: proc(ui: ^UI, node_idx: i32) {
 		return
 	}
 	if .Memo_Hit in node.bits {
-		if cache, ok := ui.memos[node.id]; ok {
+		cache, ok := ui.memos[node.id]
+		invariant(ok, "dui: memo hit node has no memo cache")
+		if ok {
+			invariant(cache.pref_w >= cache.min_w - 0.01, "dui: memo preferred width is below minimum width")
 			node.pref_s = cache.pref_w
 			node.min_s = cache.min_w
 			return
@@ -146,14 +152,18 @@ measure_w :: proc(ui: ^UI, node_idx: i32) {
 	}
 	is_memo_rec := .Memo_Record in node.bits
 	defer if is_memo_rec {
-		if cache, ok := ui.memos[node.id]; ok {
+		cache, ok := ui.memos[node.id]
+		invariant(ok, "dui: memo record node has no memo cache")
+		if ok {
 			cache.pref_w = node.pref_s
 			cache.min_w = node.min_s
 		}
 	}
 
 	// Fixed-width box without bounds or size transition: measure children in one loop, skip aggregation.
-	if node.width_kind == .Fixed && node.bits & {.Has_Bounds, .Has_Size_Trans} == {} && .Grid not_in node.flags {
+	if node.width_kind == .Fixed &&
+	   node.bits & {.Has_Bounds, .Has_Size_Trans} == {} &&
+	   .Grid not_in node.flags {
 		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 			child := &nodes[child_idx]
 			if .Layer in child.flags do continue
@@ -200,7 +210,8 @@ measure_w :: proc(ui: ^UI, node_idx: i32) {
 					column_prefs[column] = max(column_prefs[column], child.pref_s)
 					column_mins[column] = max(column_mins[column], child.min_s)
 				}
-				column = (column + span) % column_count
+				column += span
+				invariant(column <= column_count, "dui: grid column cursor passed the last column")
 			}
 
 			for column_size, column_idx in ex.columns {
@@ -316,6 +327,7 @@ measure_w :: proc(ui: ^UI, node_idx: i32) {
 			node.width_val = shown[0]
 		}
 	}
+	invariant(node.pref_s >= node.min_s - 0.01, "dui: preferred width is below minimum width")
 }
 
 @(private)
@@ -335,6 +347,8 @@ main_size :: #force_inline proc(size: Size, pref, min_size, inner: f32) -> f32 {
 
 @(private)
 flex_distribute_tracks :: proc(sizes: []f32, kinds: []Size, mins: []f32, inner: f32) {
+	invariant(len(sizes) == len(kinds), "dui: flex track sizes and kinds differ in length")
+	invariant(len(sizes) == len(mins), "dui: flex track sizes and mins differ in length")
 	used: f32
 	for size in sizes {
 		used += size
@@ -390,6 +404,18 @@ flex_distribute_tracks :: proc(sizes: []f32, kinds: []Size, mins: []f32, inner: 
 			}
 		}
 	}
+
+	when DUI_ASSERTS {
+		for kind, item_idx in kinds {
+			if kind.kind == .Fit {
+				invariant(sizes[item_idx] >= mins[item_idx] - 0.01, "dui: fit track shrank below its minimum")
+			}
+			if kind.kind == .Grow && kind.max > 0 {
+				grow_limit := max(kind.max, mins[item_idx])
+				invariant(sizes[item_idx] <= grow_limit + 0.01, "dui: grow track grew past its maximum")
+			}
+		}
+	}
 }
 
 @(private)
@@ -398,7 +424,13 @@ add_culled_columns :: proc(ui: ^UI, child: ^Node, column_prefs: []f32, column_mi
 	grid_run := ui.node_extras[child.extra_idx].grid_run
 	if grid_run == 0 do return
 
+	invariant(
+		grid_run > 0 && int(grid_run) <= len(ui.grid_runs),
+		"dui: grid run index is out of range",
+	)
 	run_columns := ui.grid_runs[grid_run - 1].columns
+	invariant(len(run_columns) <= len(column_prefs), "dui: grid run has more columns than the grid")
+	invariant(len(column_prefs) == len(column_mins), "dui: grid column prefs and mins differ in length")
 	for run_width, run_column in run_columns {
 		column_prefs[run_column] = max(column_prefs[run_column], run_width)
 		column_mins[run_column] = max(column_mins[run_column], run_width)
@@ -438,7 +470,8 @@ grid_tracks :: proc(ui: ^UI, node: ^Node, inner: f32) -> []f32 {
 			column_prefs[column] = max(column_prefs[column], child.pref_s)
 			column_mins[column] = max(column_mins[column], child.min_s)
 		}
-		column = (column + span) % column_count
+		column += span
+		invariant(column <= column_count, "dui: grid column cursor passed the last column")
 	}
 
 	for column_size, column_idx in ex.columns {
@@ -482,7 +515,7 @@ relayout_text :: proc(ui: ^UI, node: ^Node) {
 
 	if nt.rich != nil {
 		if .Wrap in node.bits && available < nt.rich.width - 0.01 {
-			nt.rich = layout_rich(ui, nt.spans, nt.style, max(available, 1), ui.temp)
+			nt.rich = layout_rich_node(ui, node, max(available, 1))
 		}
 		return
 	}
@@ -497,6 +530,7 @@ relayout_text :: proc(ui: ^UI, node: ^Node) {
 	} else if .Clip in node.bits && too_wide {
 		nt.layout = ellipsize(ui, nt, available)
 		node.flags += {.Truncated}
+		if .Hit not_in node.flags do append(&ui.cut_texts, node.id)
 	}
 }
 
@@ -533,7 +567,7 @@ concat2 :: proc(ui: ^UI, a, b: string) -> string {
 }
 
 @(private)
-distribute_w :: proc(ui: ^UI, node_idx: i32) {
+distribute_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	nodes := ui.nodes[:]
 	node := &nodes[node_idx]
 	if node.kind == .Text {
@@ -625,7 +659,8 @@ distribute_w :: proc(ui: ^UI, node_idx: i32) {
 			}
 
 			child.w = width
-			column = (column + span) % column_count
+			column += span
+			invariant(column <= column_count, "dui: grid column cursor passed the last column")
 		}
 	} else if node.dir == .Row && .Wrap not_in node.bits {
 		// Zero-allocation in-place flex distribution along row width.
@@ -666,7 +701,9 @@ distribute_w :: proc(ui: ^UI, node_idx: i32) {
 			} else {
 				for _ in 0 ..< 4 {
 					tw: f32
-					for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
+					for child_idx := node.first;
+					    child_idx >= 0;
+					    child_idx = nodes[child_idx].next {
 						child := &nodes[child_idx]
 						if !in_flow(child) || child.width_kind != .Grow do continue
 						w_size := node_width(ui, child)
@@ -676,7 +713,9 @@ distribute_w :: proc(ui: ^UI, node_idx: i32) {
 					if tw <= 0 || remaining <= 0.01 do break
 
 					given: f32
-					for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
+					for child_idx := node.first;
+					    child_idx >= 0;
+					    child_idx = nodes[child_idx].next {
 						child := &nodes[child_idx]
 						if !in_flow(child) || child.width_kind != .Grow do continue
 						w_size := node_width(ui, child)
@@ -705,7 +744,13 @@ distribute_w :: proc(ui: ^UI, node_idx: i32) {
 			child := &nodes[child_idx]
 			if .Layer in child.flags do continue
 			if child.position == .Absolute {
-				child.w = cross_size(node_width(ui, child), child.pref_s, child.min_s, inner, false)
+				child.w = cross_size(
+					node_width(ui, child),
+					child.pref_s,
+					child.min_s,
+					inner,
+					false,
+				)
 			} else if child.width_kind == .Fixed {
 				child.w = min(child.width_val, inner)
 			} else {
@@ -744,7 +789,13 @@ distribute_w :: proc(ui: ^UI, node_idx: i32) {
 			child := &nodes[child_idx]
 			if .Layer in child.flags do continue
 			if child.position == .Absolute {
-				child.w = cross_size(node_width(ui, child), child.pref_s, child.min_s, inner, false)
+				child.w = cross_size(
+					node_width(ui, child),
+					child.pref_s,
+					child.min_s,
+					inner,
+					false,
+				)
 			} else if child.width_kind == .Fixed {
 				child.w = child.width_val
 			} else if child.width_kind == .Grow && .Has_Bounds not_in child.bits {
@@ -823,6 +874,7 @@ wrap_grow :: proc(ui: ^UI, node: ^Node, inner: f32) {
 			child_idx = child.next
 		}
 
+		invariant(line_count > 0, "dui: wrap line has no children")
 		remaining := inner - used
 		if remaining > 0 && total_weight > 0 {
 			for line_idx := first; line_idx >= 0; line_idx = nodes[line_idx].next {
@@ -864,7 +916,7 @@ measure_text_h :: #force_inline proc(ui: ^UI, node: ^Node) {
 }
 
 @(private)
-measure_h :: proc(ui: ^UI, node_idx: i32) {
+measure_h_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	nodes := ui.nodes[:]
 	node := &nodes[node_idx]
 	if node.kind == .Text {
@@ -872,7 +924,10 @@ measure_h :: proc(ui: ^UI, node_idx: i32) {
 		return
 	}
 	if .Memo_Hit in node.bits {
-		if cache, ok := ui.memos[node.id]; ok {
+		cache, ok := ui.memos[node.id]
+		invariant(ok, "dui: memo hit node has no memo cache")
+		if ok {
+			invariant(cache.pref_h >= cache.min_h - 0.01, "dui: memo preferred height is below minimum height")
 			node.pref_s = cache.pref_h
 			node.min_s = cache.min_h
 			return
@@ -880,14 +935,18 @@ measure_h :: proc(ui: ^UI, node_idx: i32) {
 	}
 	is_memo_rec := .Memo_Record in node.bits
 	defer if is_memo_rec {
-		if cache, ok := ui.memos[node.id]; ok {
+		cache, ok := ui.memos[node.id]
+		invariant(ok, "dui: memo record node has no memo cache")
+		if ok {
 			cache.pref_h = node.pref_s
 			cache.min_h = node.min_s
 		}
 	}
 
 	// Fixed-height box without bounds/transition/grid: measure children and skip aggregation.
-	if node.height_kind == .Fixed && node.bits & {.Has_Bounds, .Has_Size_Trans} == {} && .Grid not_in node.flags {
+	if node.height_kind == .Fixed &&
+	   node.bits & {.Has_Bounds, .Has_Size_Trans} == {} &&
+	   .Grid not_in node.flags {
 		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 			child := &nodes[child_idx]
 			if .Layer in child.flags do continue
@@ -1020,36 +1079,40 @@ measure_h :: proc(ui: ^UI, node_idx: i32) {
 			node.height_val = shown[0]
 		}
 	}
+	invariant(node.pref_s >= node.min_s - 0.01, "dui: preferred height is below minimum height")
 }
 
 @(private)
 grid_rows :: proc(ui: ^UI, node: ^Node) -> []f32 {
 	ex := node_extra(ui, node)
+	invariant(ex != nil, "dui: grid node has no extra")
+	invariant(
+		ex == nil || len(ex.tracks) > 0 || node.first < 0,
+		"dui: grid with children has no tracks",
+	)
 	column_count := max(1, len(ex.tracks) if ex != nil else 0)
 	rows := make([dynamic]f32, 0, 8, ui.temp)
 	nodes := ui.nodes[:]
 
 	column := 0
 	row_h: f32
-	started := false
 	for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 		child := &nodes[child_idx]
 		if !in_flow(child) do continue
 
 		span := node_span(ui, child, column_count)
-		if column + span > column_count || (started && column == 0) {
+		if column + span > column_count {
 			append(&rows, row_h)
 			row_h = 0
 			column = 0
 		}
 
-		started = true
 		row_h = max(row_h, child.pref_s)
 		column += span
-		if column >= column_count do column = 0
+		invariant(column <= column_count, "dui: grid column cursor passed the last column")
 	}
 
-	if started do append(&rows, row_h)
+	if column > 0 do append(&rows, row_h)
 	return rows[:]
 }
 
@@ -1137,6 +1200,7 @@ wrap_height :: proc(ui: ^UI, node: ^Node, inner: f32, place_children: bool) -> f
 			child_idx = child.next
 		}
 
+		invariant(line_count > 0, "dui: wrap line has no children")
 		if place_children {
 			free := inner - used
 			x := node.x + node.pad.left
@@ -1204,7 +1268,7 @@ align_off :: #force_inline proc(align: Align, space, size: f32) -> f32 {
 }
 
 @(private)
-distribute_h :: proc(ui: ^UI, node_idx: i32) {
+distribute_h_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	nodes := ui.nodes[:]
 	node := &nodes[node_idx]
 	if node.kind == .Text || node.first < 0 do return
@@ -1248,9 +1312,21 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 				child.h = sz
 			}
 		} else if .Wrap in node.bits {
-			child.h = cross_size(node_height(ui, child), child.pref_s, child.min_s, child.pref_s, false)
+			child.h = cross_size(
+				node_height(ui, child),
+				child.pref_s,
+				child.min_s,
+				child.pref_s,
+				false,
+			)
 		} else {
-			child.h = cross_size(node_height(ui, child), child.pref_s, child.min_s, inner, node.align == .Stretch)
+			child.h = cross_size(
+				node_height(ui, child),
+				child.pref_s,
+				child.min_s,
+				inner,
+				node.align == .Stretch,
+			)
 		}
 		if child.first >= 0 {
 			distribute_h(ui, child_idx)
@@ -1265,34 +1341,26 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 		column_count := max(1, len(tracks))
 		column := 0
 		row := 0
-		started := false
 		stretch := node.align == .Stretch
 		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 			child := &nodes[child_idx]
 			if !in_flow(child) do continue
 
 			span := node_span(ui, child, column_count)
-			if column + span > column_count || (started && column == 0) {
-				if started do row += 1
+			if column + span > column_count {
+				row += 1
 				column = 0
 			}
-			started = true
 
+			invariant(row < len(row_heights), "dui: grid child row is past the measured rows")
 			row_h := child.pref_s
 			if row < len(row_heights) {
 				row_h = row_heights[row]
 			}
 
-			child.h = cross_size(
-				node_height(ui, child),
-				child.pref_s,
-				child.min_s,
-				row_h,
-				stretch,
-			)
+			child.h = cross_size(node_height(ui, child), child.pref_s, child.min_s, row_h, stretch)
 
 			column += span
-			if column >= column_count do column = 0
 		}
 	} else if node.dir == .Column {
 		scroll_y := .Scroll_Y in node.flags
@@ -1338,7 +1406,9 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 			if remaining > 0.01 && grow_count > 0 {
 				if !any_grow_max {
 					inv_weight := remaining / total_weight
-					for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
+					for child_idx := node.first;
+					    child_idx >= 0;
+					    child_idx = nodes[child_idx].next {
 						child := &nodes[child_idx]
 						if !in_flow(child) || child.height_kind != .Grow do continue
 						child.h += grow_weight_val(child.height_val) * inv_weight
@@ -1346,7 +1416,9 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 				} else {
 					for _ in 0 ..< 4 {
 						tw: f32
-						for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
+						for child_idx := node.first;
+						    child_idx >= 0;
+						    child_idx = nodes[child_idx].next {
 							child := &nodes[child_idx]
 							if !in_flow(child) || child.height_kind != .Grow do continue
 							h_size := node_height(ui, child)
@@ -1356,7 +1428,9 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 						if tw <= 0 || remaining <= 0.01 do break
 
 						given: f32
-						for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
+						for child_idx := node.first;
+						    child_idx >= 0;
+						    child_idx = nodes[child_idx].next {
 							child := &nodes[child_idx]
 							if !in_flow(child) || child.height_kind != .Grow do continue
 							h_size := node_height(ui, child)
@@ -1385,7 +1459,13 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 			child := &nodes[child_idx]
 			if .Layer in child.flags do continue
 			if child.position == .Absolute {
-				child.h = cross_size(node_height(ui, child), child.pref_s, child.min_s, inner, false)
+				child.h = cross_size(
+					node_height(ui, child),
+					child.pref_s,
+					child.min_s,
+					inner,
+					false,
+				)
 			} else if child.height_kind == .Fixed {
 				child.h = child.height_val
 			} else {
@@ -1406,7 +1486,13 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 			child := &nodes[child_idx]
 			if .Layer in child.flags do continue
 			if child.position == .Absolute {
-				child.h = cross_size(node_height(ui, child), child.pref_s, child.min_s, inner, false)
+				child.h = cross_size(
+					node_height(ui, child),
+					child.pref_s,
+					child.min_s,
+					inner,
+					false,
+				)
 			} else if child.height_kind == .Fixed {
 				child.h = child.height_val
 			} else {
@@ -1437,11 +1523,12 @@ distribute_h :: proc(ui: ^UI, node_idx: i32) {
 }
 
 @(private)
-place :: proc(ui: ^UI, node_idx: i32) {
+place_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 	nodes := ui.nodes[:]
 	node := &nodes[node_idx]
-	if node.kind == .Text || node.first < 0 do return
+	// A list with no rows left still has its size to update.
 	if .Rows in node.flags && rows_place(ui, node_idx) do return
+	if node.kind == .Text || node.first < 0 do return
 
 	padding_left := node.pad.left
 	padding_top := node.pad.top
@@ -1459,31 +1546,25 @@ place :: proc(ui: ^UI, node_idx: i32) {
 		row_gap := row_gap_of(ui, node)
 		column := 0
 		row := 0
+		x := content_x
 		y := content_y
-		started := false
 		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 			child := &nodes[child_idx]
 			if !in_flow(child) do continue
 
 			span := node_span(ui, child, column_count)
-			if column + span > column_count || (started && column == 0) {
-				if started {
-					finished_row_h: f32 = 0
-					if row < len(row_heights) {
-						finished_row_h = row_heights[row]
-					}
-					y += finished_row_h + row_gap
-					row += 1
+			if column + span > column_count {
+				x = content_x
+				if row < len(row_heights) {
+					y += row_heights[row] + row_gap
+				} else {
+					y += row_gap
 				}
+				row += 1
 				column = 0
 			}
-			started = true
 
-			x := content_x
-			for track_idx in 0 ..< column {
-				x += tracks[track_idx] + node.gap
-			}
-
+			invariant(row < len(row_heights), "dui: grid child row is past the measured rows")
 			row_h := child.h
 			if row < len(row_heights) {
 				row_h = row_heights[row]
@@ -1492,8 +1573,16 @@ place :: proc(ui: ^UI, node_idx: i32) {
 			child.x = x
 			child.y = y + align_off(node.align, row_h, child.h)
 
+			invariant(
+				column + span <= column_count,
+				"dui: grid cell spans past the last column",
+			)
+			if column + span < column_count {
+				for track_idx in column ..< column + span {
+					x += tracks[track_idx] + node.gap
+				}
+			}
 			column += span
-			if column >= column_count do column = 0
 		}
 	} else if node.dir == .Row && .Wrap in node.bits {
 		wrap_height(ui, node, inner_w, true)
@@ -1566,7 +1655,7 @@ place :: proc(ui: ^UI, node_idx: i32) {
 					if child.bits & {.Has_Pos_Trans, .Has_Translate} != {} {
 						move_child(ui, node, child)
 					}
-					if child.first >= 0 {
+					if child.first >= 0 || .Rows in child.flags {
 						place(ui, child_idx)
 					}
 				}
@@ -1596,7 +1685,7 @@ place :: proc(ui: ^UI, node_idx: i32) {
 					if child.bits & {.Has_Pos_Trans, .Has_Translate} != {} {
 						move_child(ui, node, child)
 					}
-					if child.first >= 0 {
+					if child.first >= 0 || .Rows in child.flags {
 						place(ui, child_idx)
 					}
 				}
@@ -1609,7 +1698,7 @@ place :: proc(ui: ^UI, node_idx: i32) {
 						move_child(ui, node, child)
 					}
 					stick(ui, node_idx, child)
-					if child.first >= 0 {
+					if child.first >= 0 || .Rows in child.flags {
 						place(ui, child_idx)
 					}
 				}
@@ -1681,7 +1770,7 @@ place :: proc(ui: ^UI, node_idx: i32) {
 		if child.position == .Sticky {
 			stick(ui, node_idx, child)
 		}
-		if child.first >= 0 {
+		if child.first >= 0 || .Rows in child.flags {
 			place(ui, child_idx)
 		}
 	}
@@ -1696,6 +1785,7 @@ move_child :: proc(ui: ^UI, node, child: ^Node) {
 		child.y = node.y + shown[1]
 	}
 	if .Has_Translate in child.bits {
+		invariant(child.extra_idx >= 0, "dui: node with a translate has no extra")
 		tr := ui.node_extras[child.extra_idx].translate
 		child.x += tr.x
 		child.y += tr.y
@@ -1740,6 +1830,14 @@ layout :: proc(ui: ^UI) {
 
 	if len(ui.nodes) == 0 do return
 
+	layout_memos_evict(ui)
+	rich_memos_evict(ui)
+	slots := &ui.layout_memos.slots
+	if len(slots) < len(ui.nodes) {
+		if slots^ == nil do slots^ = make([dynamic]Layout_Slot, ui.allocator)
+		resize(slots, len(ui.nodes))
+	}
+
 	measure_w(ui, 0)
 	root := &ui.nodes[0]
 	root.w = ui.size.x
@@ -1760,6 +1858,34 @@ layout :: proc(ui: ^UI) {
 		layout_layer(ui, layer)
 		if ui.rtl do mirror_tree(ui, layer.node)
 	}
+	when DUI_ASSERTS {
+		for &node, node_idx in ui.nodes {
+			invariant(node.w >= 0, "dui: node has negative width")
+			invariant(node.h >= 0, "dui: node has negative height")
+			invariant(!math.is_nan(node.x), "dui: node x is NaN")
+			invariant(!math.is_nan(node.y), "dui: node y is NaN")
+			if node_idx > 0 {
+				invariant(
+					node.parent >= 0 && int(node.parent) < node_idx,
+					"dui: node parent is not an earlier node",
+				)
+				invariant(
+					i32(node_idx) <= ui.nodes[node.parent].end,
+					"dui: node lies past its parent's end",
+				)
+				invariant(node.end <= ui.nodes[node.parent].end, "dui: node ends past its parent's end")
+			}
+			invariant(
+				node.end >= i32(node_idx) && int(node.end) < len(ui.nodes),
+				"dui: node end is out of range",
+			)
+			if node.next >= 0 {
+				invariant(int(node.next) < len(ui.nodes), "dui: node next sibling is out of range")
+				invariant(node.next != i32(node_idx), "dui: node is its own next sibling")
+				invariant(ui.nodes[node.next].parent == node.parent, "dui: node next sibling has another parent")
+			}
+		}
+	}
 }
 
 // Flips a placed subtree around its root's vertical centre line, leaving text inside each box as is.
@@ -1769,6 +1895,7 @@ mirror_tree :: proc(ui: ^UI, root_idx: i32) {
 	mirror_sides :: proc(ui: ^UI, node: ^Node) {
 		node.pad.left, node.pad.right = node.pad.right, node.pad.left
 		if .Has_Border_Sides in node.bits {
+			invariant(node.extra_idx >= 0, "dui: node with border sides has no extra")
 			sides := &ui.node_extras[node.extra_idx].border_sides
 			sides.left, sides.right = sides.right, sides.left
 		}
@@ -1781,12 +1908,29 @@ mirror_tree :: proc(ui: ^UI, root_idx: i32) {
 	for node_idx := root_idx + 1; node_idx <= end; node_idx += 1 {
 		node := &ui.nodes[node_idx]
 		if .Layer in node.flags {
+			invariant(node.end <= end, "dui: layer ends past the mirrored subtree")
 			node_idx = node.end
 			continue
 		}
 		node.x = axis - node.x - node.w
 		mirror_sides(ui, node)
 	}
+}
+
+@(private)
+SNAP_UNIT :: 16384
+
+// Below density 0.5 the leftover can pass 2 px, past what i16 holds at SNAP_UNIT.
+@(private)
+snap_leftover :: #force_inline proc(leftover: f32) -> i16 {
+	return i16(clamp(leftover * SNAP_UNIT, -32767, 32767))
+}
+
+// Rounds half away from zero, as math.round does, in one instruction where the CPU has one.
+@(private, default_calling_convention = "none")
+foreign _ {
+	@(link_name = "llvm.round.f32")
+	round_f32 :: proc(x: f32) -> f32 ---
 }
 
 // Moves every edge onto a device pixel, so 1 px borders and lines stay crisp and text starts on
@@ -1797,11 +1941,13 @@ snap_to_pixels :: proc(ui: ^UI) {
 	if ui.density > 0 do density = ui.density
 	if density == 1 {
 		for &node in ui.nodes {
-			left := math.round(node.x)
-			top := math.round(node.y)
+			left := round_f32(node.x)
+			top := round_f32(node.y)
 			if node.kind != .Text {
-				if node.w > 0 do node.w = math.round(node.x + node.w) - left
-				if node.h > 0 do node.h = math.round(node.y + node.h) - top
+				if node.w > 0 do node.w = round_f32(node.x + node.w) - left
+				height := node.h
+				if node.h > 0 do node.h = round_f32(node.y + node.h) - top
+				node.snapped = snap_leftover(height - node.h)
 			}
 			node.x = left
 			node.y = top
@@ -1810,18 +1956,20 @@ snap_to_pixels :: proc(ui: ^UI) {
 	}
 	inv_density := 1 / density
 	for &node in ui.nodes {
-		left := math.round(node.x * density) * inv_density
-		top := math.round(node.y * density) * inv_density
+		left := round_f32(node.x * density) * inv_density
+		top := round_f32(node.y * density) * inv_density
 		// Text keeps its measured size so a rounded-down width never rewraps it.
 		if node.kind != .Text {
 			if node.w > 0 {
-				right := math.round((node.x + node.w) * density) * inv_density
+				right := round_f32((node.x + node.w) * density) * inv_density
 				node.w = right - left
 			}
+			height := node.h
 			if node.h > 0 {
-				bottom := math.round((node.y + node.h) * density) * inv_density
+				bottom := round_f32((node.y + node.h) * density) * inv_density
 				node.h = bottom - top
 			}
+			node.snapped = snap_leftover(height - node.h)
 		}
 		node.x = left
 		node.y = top
@@ -1846,6 +1994,8 @@ LAYER_MIN_HEIGHT :: 40
 @(private)
 layout_layer :: proc(ui: ^UI, layer: Layer) {
 	node_idx := layer.node
+	invariant(node_idx >= 0 && int(node_idx) < len(ui.nodes), "dui: layer node is out of range")
+	invariant(.Layer in ui.nodes[node_idx].flags, "dui: layer node is not flagged as a layer")
 	margin: f32 = LAYER_MARGIN
 	view_w := ui.size.x
 	view_h := ui.size.y
@@ -2003,4 +2153,670 @@ layout_layer :: proc(ui: ^UI, layer: Layer) {
 	node.x = x + tx
 	node.y = y + ty
 	place(ui, node_idx)
+}
+
+// A subtree of at most this many nodes keeps its layout for the next frame, which replays it when
+// nothing it reads changed. Rebuilt rows of a long list then cost little more than a compare.
+LAYOUT_MEMO_MAX_NODES :: 32
+LAYOUT_MEMO_MAX :: 1 << 16
+// Nodes kept across all memos, about 32 MB.
+LAYOUT_MEMO_MAX_KEPT :: 1 << 18
+
+// What layout reads outside the node's first cache line and text, or can't replay.
+@(private)
+LAYOUT_MEMO_FLAGS :: Node_Flags {
+	.Layer,
+	.Scroll_X,
+	.Scroll_Y,
+	.Grid,
+	.Fill_Grid,
+	.Intrinsic,
+	.Rows,
+	.Truncated,
+}
+
+@(private)
+LAYOUT_MEMO_BITS :: Node_Bits{.Has_Size_Trans, .Has_Pos_Trans, .Has_Translate, .Memo_Hit, .Memo_Record}
+
+// The first cache line holds the links, then flags, then the rest of what layout reads of a node.
+#assert(offset_of(Node, first) == 0 && offset_of(Node, next) == 4 && offset_of(Node, parent) == 8)
+#assert(offset_of(Node, last) == 12 && offset_of(Node, end) == 16 && offset_of(Node, flags) == 20)
+#assert(offset_of(Node, x) == 64)
+#assert(offset_of(Shape_Entry, shaped) == 0)
+
+// What a node's layout read: its first cache line, its links made relative to the subtree's root,
+// whose sibling and parent lie outside, and from its extra its min and max sizes and row gap.
+Layout_Memo_Input :: struct {
+	line:      [8]u64,
+	bounds:    [5]u32,
+	has_extra: bool,
+}
+
+Layout_Memo_Output :: struct {
+	x, y, w, h:    f32,
+	pref_s, min_s: f32,
+}
+
+// A single line that layout_line laid out from its shape.
+Layout_Memo_Text :: struct {
+	node:       i32,
+	text_start: i32,
+	text_end:   i32,
+	font:       Font,
+	style:      Text_Style,
+	shaped:     ^Shaped,
+}
+
+// A recorded subtree. Its nodes, texts and bytes are ranges of the pools in Layout_Memos, which
+// keep them in the order layout visits them, so replaying a list reads them in a stream.
+Layout_Memo :: struct {
+	id:         Id,
+	used:       bool,
+	// The frame that last recorded or replayed it, and the root that did.
+	frame:      u64,
+	node:       i32,
+	pref_w:     f32,
+	min_w:      f32,
+	first_node: i32,
+	node_count: i32,
+	first_text: i32,
+	text_count: i32,
+	first_byte: i32,
+	byte_count: i32,
+	byte_cap:   i32,
+}
+
+// A subtree root's this frame: the memo found for it, whether it replays it, and its measured
+// width, which heights overwrite.
+Layout_Slot :: struct {
+	frame:  u64,
+	memo:   i32,
+	hit:    bool,
+	pref_w: f32,
+	min_w:  f32,
+}
+
+Layout_Memos :: struct {
+	memos:      [dynamic]Layout_Memo,
+	// The memos in use, and those free for new ones.
+	live:       [dynamic]i32,
+	unused:     [dynamic]i32,
+	by_id:      map[Id]i32,
+	// A slot per id in front of by_id, which saves most map lookups: a memo's index plus one.
+	fast:       []i32,
+	inputs:     [dynamic]Layout_Memo_Input,
+	outputs:    [dynamic]Layout_Memo_Output,
+	texts:      [dynamic]Layout_Memo_Text,
+	bytes:      [dynamic]u8,
+	// Pool entries no memo holds any more.
+	dead_nodes: int,
+	dead_texts: int,
+	dead_bytes: int,
+	// Per node, this frame.
+	slots:      [dynamic]Layout_Slot,
+	// What picks a text's font besides its style, when the memos were recorded.
+	fonts:      Font_Set,
+	bold_text:  bool,
+}
+
+@(private)
+layout_memo_candidate :: #force_inline proc(ui: ^UI, node: ^Node, node_idx: i32) -> bool {
+	descendants := node.end - node_idx
+	return descendants > 0 && descendants < LAYOUT_MEMO_MAX_NODES && !ui.locale.pseudo && !ui.check_skips
+}
+
+// The memo recorded for id, or -1.
+@(private)
+layout_memo_find :: #force_inline proc(ui: ^UI, id: Id) -> i32 {
+	memos := &ui.layout_memos
+	if len(memos.fast) == 0 do return -1
+
+	slot := &memos.fast[u64(id) & u64(len(memos.fast) - 1)]
+	if slot^ > 0 && memos.memos[slot^ - 1].id == id do return slot^ - 1
+
+	memo_idx, found := memos.by_id[id]
+	if !found do return -1
+
+	slot^ = memo_idx + 1
+	return memo_idx
+}
+
+@(private)
+layout_memo_link :: #force_inline proc(link, root_idx: i32) -> u64 {
+	if link < 0 do return u64(max(u32))
+	return u64(u32(link - root_idx))
+}
+
+// The first three words of a node's line, with its links relative to root_idx.
+@(private)
+layout_memo_links :: #force_inline proc(node: ^Node, root_idx: i32, is_root: bool) -> [3]u64 {
+	next := layout_memo_link(node.next, root_idx)
+	parent := layout_memo_link(node.parent, root_idx)
+	if is_root {
+		next = u64(max(u32))
+		parent = u64(max(u32))
+	}
+	return {
+		layout_memo_link(node.first, root_idx) | next << 32,
+		parent | layout_memo_link(node.last, root_idx) << 32,
+		u64(u32(node.end - root_idx)) | u64(transmute(u32)node.flags) << 32,
+	}
+}
+
+@(private)
+layout_memo_input :: proc(ui: ^UI, node: ^Node, root_idx: i32, is_root: bool) -> Layout_Memo_Input {
+	input := Layout_Memo_Input {
+		line      = (^[8]u64)(node)^,
+		has_extra = node.extra_idx >= 0,
+	}
+	links := layout_memo_links(node, root_idx, is_root)
+	input.line[0] = links[0]
+	input.line[1] = links[1]
+	input.line[2] = links[2]
+	if input.has_extra do input.bounds = layout_memo_bounds(ui, node)
+	return input
+}
+
+@(private)
+layout_memo_bounds :: #force_inline proc(ui: ^UI, node: ^Node) -> [5]u32 {
+	ex := &ui.node_extras[node.extra_idx]
+	return {
+		transmute(u32)ex.min_w,
+		transmute(u32)ex.max_w,
+		transmute(u32)ex.min_h,
+		transmute(u32)ex.max_h,
+		transmute(u32)ex.row_gap,
+	}
+}
+
+// All of a style that layout reads: everything but its colour.
+@(private)
+same_text_style :: #force_inline proc(a, b: Text_Style) -> bool {
+	return(
+		a.font == b.font &&
+		transmute(u32)a.size == transmute(u32)b.size &&
+		a.weight == b.weight &&
+		transmute(u32)a.line_height == transmute(u32)b.line_height &&
+		a.mono == b.mono &&
+		a.italic == b.italic &&
+		a.dir == b.dir \
+	)
+}
+
+// Whether the subtree at root_idx reads exactly what it read when the memo was recorded, the frame
+// before: a shape it holds is then still alive.
+@(private)
+layout_memo_matches :: proc(ui: ^UI, memo: ^Layout_Memo, root_idx: i32) -> bool {
+	if memo.frame + 1 != ui.frame do return false
+
+	nodes := ui.nodes[root_idx:ui.nodes[root_idx].end + 1]
+	if len(nodes) != int(memo.node_count) do return false
+
+	memos := &ui.layout_memos
+	inputs := memos.inputs[memo.first_node:][:memo.node_count]
+	texts := memos.texts[memo.first_text:][:memo.text_count]
+	text_count := 0
+	for &node, i in nodes {
+		saved := &inputs[i]
+		line := (^[8]u64)(&node)
+		links := layout_memo_links(&node, root_idx, i == 0)
+		diff := links[0] ~ saved.line[0]
+		diff |= links[1] ~ saved.line[1]
+		diff |= links[2] ~ saved.line[2]
+		diff |= line[3] ~ saved.line[3]
+		diff |= line[4] ~ saved.line[4]
+		diff |= line[5] ~ saved.line[5]
+		diff |= line[6] ~ saved.line[6]
+		diff |= line[7] ~ saved.line[7]
+		if diff != 0 || (node.extra_idx >= 0) != saved.has_extra do return false
+		if saved.has_extra && layout_memo_bounds(ui, &node) != saved.bounds do return false
+		if node.kind != .Text do continue
+
+		saved_text := &texts[text_count]
+		text_count += 1
+		nt := &ui.node_texts[node.text_idx]
+		if nt.spans != nil || nt.rich != nil || !same_text_style(nt.style, saved_text.style) do return false
+		if nt.text != string(memos.bytes[saved_text.text_start:saved_text.text_end]) do return false
+	}
+	invariant(text_count == len(texts), "dui: layout memo has texts its nodes lack")
+	return true
+}
+
+// Its texts must be single lines that replay can copy.
+@(private)
+layout_memo_cacheable :: proc(ui: ^UI, nodes: []Node) -> bool {
+	for &node in nodes {
+		if node.flags & LAYOUT_MEMO_FLAGS != {} || node.bits & LAYOUT_MEMO_BITS != {} do return false
+		if node.position != .Flow do return false
+		if node.kind != .Text do continue
+
+		nt := &ui.node_texts[node.text_idx]
+		if nt.spans != nil || nt.rich != nil || nt.layout == nil do return false
+		text_layout := nt.layout
+		one_line := len(text_layout.lines) == 1 && raw_data(text_layout.lines) == &text_layout.single[0]
+		if !one_line do return false
+		line := &text_layout.single[0]
+		if line.rtl || line.runs != nil || line.shape == nil || line.shape.pending do return false
+		when DUI_ASSERTS {
+			size := nt.style.size
+			line_h := line_height_of(nt.style)
+			rebuilt := layout_line(ui, nt.text, text_layout.font, size, line_h, line.shape, ui.temp)
+			same :=
+				rebuilt.width == text_layout.width &&
+				rebuilt.height == text_layout.height &&
+				rebuilt.max_word == text_layout.max_word &&
+				rebuilt.ascent == text_layout.ascent &&
+				rebuilt.single[0].end == line.end &&
+				rebuilt.single[0].width == line.width &&
+				rebuilt.single[0].x0 == line.x0
+			invariant(same, "dui: layout_line doesn't rebuild a text a layout memo keeps")
+		}
+	}
+	return true
+}
+
+@(private)
+layout_memo_record :: proc(ui: ^UI, root_idx: i32, slot: ^Layout_Slot) {
+	memos := &ui.layout_memos
+	nodes := ui.nodes[root_idx:ui.nodes[root_idx].end + 1]
+	memo_idx := slot.memo
+	if memo_idx < 0 do memo_idx = layout_memo_find(ui, nodes[0].id)
+	// Another subtree with this id replays or recorded it this frame.
+	if memo_idx >= 0 {
+		memo := &memos.memos[memo_idx]
+		if memo.frame == ui.frame && memo.node != root_idx do return
+	}
+
+	if memo_idx < 0 {
+		if len(memos.by_id) >= LAYOUT_MEMO_MAX do return
+
+		memo_idx = layout_memo_new(ui, nodes[0].id)
+	}
+	// Kept empty, it never matches but saves the next frame looking it up in the map.
+	if !layout_memo_cacheable(ui, nodes) {
+		memo := &memos.memos[memo_idx]
+		layout_memo_drop_ranges(memos, memo)
+		memo.frame = ui.frame
+		memo.node = root_idx
+		slot.memo = memo_idx
+		return
+	}
+	if len(memos.inputs) - memos.dead_nodes + len(nodes) > LAYOUT_MEMO_MAX_KEPT do return
+
+	text_count := 0
+	byte_count := 0
+	for &node in nodes {
+		if node.kind != .Text do continue
+
+		text_count += 1
+		byte_count += len(ui.node_texts[node.text_idx].text)
+	}
+
+	// Rewritten in place when it fits, which keeps the pools in visiting order.
+	memo := &memos.memos[memo_idx]
+	if int(memo.node_count) != len(nodes) {
+		memos.dead_nodes += int(memo.node_count)
+		memo.first_node = i32(len(memos.inputs))
+		memo.node_count = i32(len(nodes))
+		resize(&memos.inputs, len(memos.inputs) + len(nodes))
+		resize(&memos.outputs, len(memos.outputs) + len(nodes))
+	}
+	if int(memo.text_count) != text_count {
+		memos.dead_texts += int(memo.text_count)
+		memo.first_text = i32(len(memos.texts))
+		memo.text_count = i32(text_count)
+		resize(&memos.texts, len(memos.texts) + text_count)
+	}
+	if int(memo.byte_cap) < byte_count {
+		memos.dead_bytes += int(memo.byte_cap)
+		memo.first_byte = i32(len(memos.bytes))
+		memo.byte_cap = i32(byte_count)
+		resize(&memos.bytes, len(memos.bytes) + byte_count)
+	}
+	memo.byte_count = i32(byte_count)
+
+	inputs := memos.inputs[memo.first_node:][:memo.node_count]
+	outputs := memos.outputs[memo.first_node:][:memo.node_count]
+	texts := memos.texts[memo.first_text:][:memo.text_count]
+	text_idx := 0
+	byte_at := int(memo.first_byte)
+	for &node, i in nodes {
+		inputs[i] = layout_memo_input(ui, &node, root_idx, i == 0)
+		outputs[i] = {
+			x      = node.x,
+			y      = node.y,
+			w      = node.w,
+			h      = node.h,
+			pref_s = node.pref_s,
+			min_s  = node.min_s,
+		}
+		if node.kind != .Text do continue
+
+		nt := &ui.node_texts[node.text_idx]
+		copy(memos.bytes[byte_at:], nt.text)
+		texts[text_idx] = {
+			node       = i32(i),
+			text_start = i32(byte_at),
+			text_end   = i32(byte_at + len(nt.text)),
+			font       = nt.layout.font,
+			style      = nt.style,
+			shaped     = nt.layout.single[0].shape,
+		}
+		text_idx += 1
+		byte_at += len(nt.text)
+	}
+	memo.frame = ui.frame
+	memo.node = root_idx
+	memo.pref_w = slot.pref_w
+	memo.min_w = slot.min_w
+	slot.memo = memo_idx
+}
+
+@(private)
+layout_memo_new :: proc(ui: ^UI, id: Id) -> i32 {
+	memos := &ui.layout_memos
+	memo_idx: i32
+	if len(memos.unused) > 0 {
+		memo_idx = pop(&memos.unused)
+	} else {
+		if memos.memos == nil {
+			memos.memos = make([dynamic]Layout_Memo, 0, 256, ui.allocator)
+			memos.inputs = make([dynamic]Layout_Memo_Input, 0, 1024, ui.allocator)
+			memos.outputs = make([dynamic]Layout_Memo_Output, 0, 1024, ui.allocator)
+			memos.texts = make([dynamic]Layout_Memo_Text, 0, 256, ui.allocator)
+			memos.bytes = make([dynamic]u8, 0, 4096, ui.allocator)
+			memos.live = make([dynamic]i32, 0, 256, ui.allocator)
+			memos.unused = make([dynamic]i32, 0, 64, ui.allocator)
+			memos.by_id = make(map[Id]i32, 256, ui.allocator)
+		}
+		memo_idx = i32(len(memos.memos))
+		append(&memos.memos, Layout_Memo{})
+	}
+	memos.memos[memo_idx] = {
+		id   = id,
+		used = true,
+	}
+	append(&memos.live, memo_idx)
+	memos.by_id[id] = memo_idx
+
+	fast_size := max(len(memos.fast), 1024)
+	for fast_size < len(memos.by_id) * 4 {
+		fast_size *= 2
+	}
+	if fast_size != len(memos.fast) {
+		delete(memos.fast, ui.allocator)
+		memos.fast = make([]i32, fast_size, ui.allocator)
+	}
+	memos.fast[u64(id) & u64(fast_size - 1)] = memo_idx + 1
+	return memo_idx
+}
+
+@(private)
+layout_memo_drop_ranges :: proc(memos: ^Layout_Memos, memo: ^Layout_Memo) {
+	memos.dead_nodes += int(memo.node_count)
+	memos.dead_texts += int(memo.text_count)
+	memos.dead_bytes += int(memo.byte_cap)
+	memo^ = {
+		id     = memo.id,
+		used   = memo.used,
+		frame  = memo.frame,
+		node   = memo.node,
+		pref_w = memo.pref_w,
+		min_w  = memo.min_w,
+	}
+}
+
+// Drops the memos last frame didn't use: only those can match. A new font set drops them all.
+@(private)
+layout_memos_evict :: proc(ui: ^UI) {
+	memos := &ui.layout_memos
+	if memos.fonts != ui.fonts || memos.bold_text != ui.system.bold_text {
+		layout_memos_clear(ui)
+		memos.fonts = ui.fonts
+		memos.bold_text = ui.system.bold_text
+	}
+
+	for live_at := 0; live_at < len(memos.live); {
+		memo_idx := memos.live[live_at]
+		memo := &memos.memos[memo_idx]
+		if memo.frame + 1 >= ui.frame {
+			live_at += 1
+			continue
+		}
+
+		delete_key(&memos.by_id, memo.id)
+		slot := &memos.fast[u64(memo.id) & u64(len(memos.fast) - 1)]
+		if slot^ == memo_idx + 1 do slot^ = 0
+		layout_memo_drop_ranges(memos, memo)
+		memo.used = false
+		append(&memos.unused, memo_idx)
+		unordered_remove(&memos.live, live_at)
+	}
+	many_dead :=
+		memos.dead_nodes > len(memos.inputs) / 2 ||
+		memos.dead_texts > len(memos.texts) / 2 ||
+		memos.dead_bytes > len(memos.bytes) / 2
+	if many_dead && memos.dead_nodes + memos.dead_texts + memos.dead_bytes > 4096 {
+		layout_memos_compact(ui)
+	}
+}
+
+// Copies the live ranges into new pools, in the order they were in.
+@(private)
+layout_memos_compact :: proc(ui: ^UI) {
+	memos := &ui.layout_memos
+	order := make([dynamic]i32, 0, len(memos.live), ui.temp)
+	for memo_idx in memos.live {
+		if memos.memos[memo_idx].node_count > 0 do append(&order, memo_idx)
+	}
+	all_memos := memos.memos[:]
+	context.user_ptr = &all_memos
+	slice.sort_by(order[:], proc(a, b: i32) -> bool {
+		memos := (^[]Layout_Memo)(context.user_ptr)^
+		return memos[a].first_node < memos[b].first_node
+	})
+
+	live_nodes := len(memos.inputs) - memos.dead_nodes
+	live_texts := len(memos.texts) - memos.dead_texts
+	live_bytes := len(memos.bytes) - memos.dead_bytes
+	inputs := make([dynamic]Layout_Memo_Input, 0, max(live_nodes, 1024), ui.allocator)
+	outputs := make([dynamic]Layout_Memo_Output, 0, max(live_nodes, 1024), ui.allocator)
+	texts := make([dynamic]Layout_Memo_Text, 0, max(live_texts, 256), ui.allocator)
+	bytes := make([dynamic]u8, 0, max(live_bytes, 4096), ui.allocator)
+	for memo_idx in order {
+		memo := &memos.memos[memo_idx]
+		first_node := i32(len(inputs))
+		append(&inputs, ..memos.inputs[memo.first_node:][:memo.node_count])
+		append(&outputs, ..memos.outputs[memo.first_node:][:memo.node_count])
+		first_text := i32(len(texts))
+		append(&texts, ..memos.texts[memo.first_text:][:memo.text_count])
+		first_byte := i32(len(bytes))
+		append(&bytes, ..memos.bytes[memo.first_byte:][:memo.byte_count])
+		for &saved_text in texts[first_text:] {
+			saved_text.text_start += first_byte - memo.first_byte
+			saved_text.text_end += first_byte - memo.first_byte
+		}
+		memo.first_node = first_node
+		memo.first_text = first_text
+		memo.first_byte = first_byte
+		memo.byte_cap = memo.byte_count
+	}
+	delete(memos.inputs)
+	delete(memos.outputs)
+	delete(memos.texts)
+	delete(memos.bytes)
+	memos.inputs = inputs
+	memos.outputs = outputs
+	memos.texts = texts
+	memos.bytes = bytes
+	memos.dead_nodes = 0
+	memos.dead_texts = 0
+	memos.dead_bytes = 0
+}
+
+// Their texts point into shapes, which are going.
+@(private)
+layout_memos_clear :: proc(ui: ^UI) {
+	memos := &ui.layout_memos
+	clear(&memos.memos)
+	clear(&memos.live)
+	clear(&memos.unused)
+	clear(&memos.by_id)
+	slice.zero(memos.fast)
+	clear(&memos.inputs)
+	clear(&memos.outputs)
+	clear(&memos.texts)
+	clear(&memos.bytes)
+	memos.dead_nodes = 0
+	memos.dead_texts = 0
+	memos.dead_bytes = 0
+}
+
+layout_memos_destroy :: proc(ui: ^UI) {
+	memos := &ui.layout_memos
+	delete(memos.memos)
+	delete(memos.live)
+	delete(memos.unused)
+	delete(memos.by_id)
+	delete(memos.fast, ui.allocator)
+	delete(memos.inputs)
+	delete(memos.outputs)
+	delete(memos.texts)
+	delete(memos.bytes)
+	delete(memos.slots)
+}
+
+@(private)
+layout_hit :: #force_inline proc(ui: ^UI, node_idx: i32) -> ^Layout_Memo {
+	slot := &ui.layout_memos.slots[node_idx]
+	if slot.frame != ui.frame || !slot.hit do return nil
+	return &ui.layout_memos.memos[slot.memo]
+}
+
+// Replays the whole subtree once its width matches: its heights and places too, which the later
+// passes keep when what they give its root matches, and overwrite otherwise.
+@(private)
+layout_memo_replay :: proc(ui: ^UI, memo: ^Layout_Memo, root_idx: i32) {
+	memos := &ui.layout_memos
+	nodes := ui.nodes[root_idx:][:memo.node_count]
+	outputs := memos.outputs[memo.first_node:][:memo.node_count]
+	for i in 1 ..< len(nodes) {
+		node := &nodes[i]
+		saved := &outputs[i]
+		node.x = saved.x
+		node.y = saved.y
+		node.w = saved.w
+		node.h = saved.h
+		node.pref_s = saved.pref_s
+		node.min_s = saved.min_s
+	}
+	for &saved_text in memos.texts[memo.first_text:][:memo.text_count] {
+		nt := &ui.node_texts[nodes[saved_text.node].text_idx]
+		shaped := saved_text.shaped
+		invariant(!shaped.pending, "dui: a layout memo holds a pending shape")
+		// What shape does on a hit: the shape stays alive while it's shown.
+		(^Shape_Entry)(shaped).frame = ui.frame
+		line_h := line_height_of(nt.style)
+		nt.layout = layout_line(ui, nt.text, saved_text.font, nt.style.size, line_h, shaped, ui.temp)
+	}
+}
+
+@(private)
+same_bits :: #force_inline proc(a, b: f32) -> bool {
+	return transmute(u32)a == transmute(u32)b
+}
+
+// The passes below replay a matching subtree's memo while what its parent gives it is unchanged,
+// and lay it out afresh, then record it, otherwise.
+@(private)
+measure_w :: proc(ui: ^UI, node_idx: i32) {
+	node := &ui.nodes[node_idx]
+	if !layout_memo_candidate(ui, node, node_idx) {
+		measure_w_fresh(ui, node_idx)
+		return
+	}
+
+	// Unless the tree above changed, the memo this node had last frame.
+	memos := &ui.layout_memos
+	memo_idx := memos.slots[node_idx].memo
+	last_frame := memos.slots[node_idx].frame + 1 == ui.frame
+	same_memo := last_frame && memo_idx >= 0 && int(memo_idx) < len(memos.memos)
+	if !same_memo || memos.memos[memo_idx].id != node.id || !memos.memos[memo_idx].used {
+		memo_idx = layout_memo_find(ui, node.id)
+	}
+	hit := memo_idx >= 0 && layout_memo_matches(ui, &ui.layout_memos.memos[memo_idx], node_idx)
+	if hit {
+		memo := &ui.layout_memos.memos[memo_idx]
+		memo.frame = ui.frame
+		memo.node = node_idx
+		node.pref_s = memo.pref_w
+		node.min_s = memo.min_w
+	} else {
+		measure_w_fresh(ui, node_idx)
+		node = &ui.nodes[node_idx]
+	}
+	ui.layout_memos.slots[node_idx] = {
+		frame  = ui.frame,
+		memo   = memo_idx,
+		hit    = hit,
+		pref_w = node.pref_s,
+		min_w  = node.min_s,
+	}
+}
+
+@(private)
+distribute_w :: proc(ui: ^UI, node_idx: i32) {
+	if memo := layout_hit(ui, node_idx); memo != nil {
+		outputs := ui.layout_memos.outputs[memo.first_node:]
+		if same_bits(ui.nodes[node_idx].w, outputs[0].w) {
+			layout_memo_replay(ui, memo, node_idx)
+			return
+		}
+		ui.layout_memos.slots[node_idx].hit = false
+		// The widths and texts its own layout needs, which the hit skipped.
+		measure_w_fresh(ui, node_idx)
+	}
+	distribute_w_fresh(ui, node_idx)
+}
+
+@(private)
+measure_h :: proc(ui: ^UI, node_idx: i32) {
+	if memo := layout_hit(ui, node_idx); memo != nil {
+		node := &ui.nodes[node_idx]
+		saved := &ui.layout_memos.outputs[memo.first_node]
+		node.pref_s = saved.pref_s
+		node.min_s = saved.min_s
+		return
+	}
+	measure_h_fresh(ui, node_idx)
+}
+
+@(private)
+distribute_h :: proc(ui: ^UI, node_idx: i32) {
+	if memo := layout_hit(ui, node_idx); memo != nil {
+		if same_bits(ui.nodes[node_idx].h, ui.layout_memos.outputs[memo.first_node].h) do return
+
+		ui.layout_memos.slots[node_idx].hit = false
+	}
+	distribute_h_fresh(ui, node_idx)
+}
+
+@(private)
+place :: proc(ui: ^UI, node_idx: i32) {
+	slot := &ui.layout_memos.slots[node_idx]
+	if slot.frame != ui.frame {
+		place_fresh(ui, node_idx)
+		return
+	}
+
+	if slot.hit {
+		node := &ui.nodes[node_idx]
+		memo := &ui.layout_memos.memos[slot.memo]
+		saved := &ui.layout_memos.outputs[memo.first_node]
+		if same_bits(node.x, saved.x) && same_bits(node.y, saved.y) do return
+
+		slot.hit = false
+	}
+	place_fresh(ui, node_idx)
+	layout_memo_record(ui, node_idx, &ui.layout_memos.slots[node_idx])
 }

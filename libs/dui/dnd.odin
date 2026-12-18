@@ -12,6 +12,7 @@ drag_frame_begin :: proc(ui: ^UI) {
 	drag.dropped = false
 	drag.hide = false
 	drag.custom = false
+	drag.bounds_of = 0
 
 	pending := &drag.pending
 	if pending.source != 0 && !drag.active {
@@ -27,16 +28,28 @@ drag_frame_begin :: proc(ui: ^UI) {
 		ui.dirty = true
 	}
 
-	if drag.active && key_pressed(ui, .Escape) {
+	if drag.active && key_pressed(ui, .Escape) do drag_cancel(ui)
+
+	invariant(!drag.active || !drag.cancelled, "dui: drag is active and cancelled at once")
+	invariant(pending.source == 0 || (ui.pointer.down[.Left] && !drag.cancelled), "dui: drag is armed without a held press")
+}
+
+// Calls off a drag without a drop, and a press that could still become one.
+@(private)
+drag_cancel :: proc(ui: ^UI) {
+	drag := &ui.drag
+	if drag.active {
 		drag.active = false
 		drag.cancelled = true
 		ui.dirty = true
 	}
+	drag.pending = {}
 }
 
 @(private)
 drag_start :: proc(ui: ^UI) {
 	drag := &ui.drag
+	invariant(!drag.active, "dui: drag started while one is active")
 	pending := drag.pending
 	drag^ = {}
 	drag.source = pending.source
@@ -90,6 +103,11 @@ paint_drag_preview :: proc(ui: ^UI) {
 	set_clip(ui, {}, false)
 
 	command_count := ui.drag_command_end - ui.drag_command_start
+	if drag.hide {
+		invariant(command_count <= len(ui.drag_saved), "dui: drag preview has fewer saved commands than it paints")
+	} else {
+		invariant(ui.drag_command_end <= len(ui.commands), "dui: drag preview commands run past the commands")
+	}
 	for k in 0 ..< command_count {
 		command: Command
 		if drag.hide {
@@ -112,6 +130,11 @@ paint_drag_preview :: proc(ui: ^UI) {
 			command.b += offset
 		case .Image:
 			command.opacity *= fade
+		case .Transform_Begin:
+			// About the moved box: the matrix is in the coordinates of the box where it was.
+			to := mat3_translate(offset.x, offset.y)
+			from := mat3_translate(-offset.x, -offset.y)
+			command.mat = mat3_mul(mat3_mul(to, command.mat), from)
 		}
 		append(&ui.commands, command)
 	}
@@ -168,6 +191,7 @@ drag_preview_end :: proc(
 drag_preview :: proc(ui: ^UI, options: Drag_Preview = {}, loc := #caller_location) -> bool {
 	drag := &ui.drag
 	if !drag.active do return false
+	invariant(!drag.custom, "dui: drag preview called twice in a frame")
 
 	drag.custom = true
 
@@ -311,6 +335,7 @@ dragging :: proc(ui: ^UI, $T: typeid) -> (T, bool) {
 	if !drag.active || drag.type != T {
 		return {}, false
 	}
+	invariant(drag.size == size_of(T), "dui: drag payload size does not match its type")
 	return (^T)(&drag.payload[0])^, true
 }
 
@@ -377,6 +402,7 @@ drop_target :: proc(ui: ^UI, $T: typeid) -> (T, bool) {
 		return {}, false
 	}
 
+	invariant(drag.size == size_of(T), "dui: drop target payload size does not match its type")
 	drag.over = id
 	if drag.dropped {
 		return (^T)(&drag.payload[0])^, true
@@ -473,6 +499,7 @@ reorder_end :: proc(
 ) {
 	if !ok do return
 
+	invariant(ui.reorder != nil, "dui: reorder ended with none active")
 	state := ui.reorder
 	ui.reorder = state.outer
 	leave(ui)
@@ -517,6 +544,7 @@ reorder_end :: proc(
 	drag.hide = true
 	if !state.options.free {
 		drag.bounds = list_rect.rect
+		drag.bounds_of = state.id
 	}
 	preview := drag_preview_rect(ui)
 
@@ -677,6 +705,10 @@ reorder_drop_group :: proc(
 // Applies a reorder result to the list the items came from.
 reorder_apply :: proc(list: ^[dynamic]$T, result: Reorder) {
 	if !result.moved do return
+	when DUI_ASSERTS {
+		count := len(list)
+		defer invariant(len(list) == count, "dui: reorder_apply changed the item count")
+	}
 
 	if len(result.group) == 0 {
 		item := list[result.from]

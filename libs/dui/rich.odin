@@ -105,7 +105,13 @@ rich_emit :: proc(builder: ^Rich_Builder, width: f32, fallback: int) {
 rich_break :: proc(builder: ^Rich_Builder, break_point: Rich_Break) {
 	clear(&builder.tail)
 
+	invariant(break_point.frag >= 0 && break_point.frag < len(builder.frags), "dui: rich break point names a frag out of range")
 	frag := builder.frags[break_point.frag]
+	invariant(break_point.at >= frag.start && break_point.at <= frag.end, "dui: rich break point is outside its frag")
+	invariant(
+		break_point.x >= frag.x - 0.01 && break_point.x <= frag.x + frag.w + 0.01,
+		"dui: rich break x is outside its frag",
+	)
 	if break_point.at < frag.end {
 		tail_frag := Rich_Frag {
 			span  = frag.span,
@@ -280,19 +286,28 @@ layout_rich :: proc(
 						builder.word += cluster.w
 						rich_layout.max_word = max(rich_layout.max_word, builder.word)
 
-						here, _ := utf8.decode_rune_in_string(text[offset:])
-						if can_break_between(
-							here,
-							rich_next_rune(spans, span_idx, int(next), segment_end),
-						) {
-							builder.break_at = {
-								frag  = len(builder.frags) - 1,
-								at    = next,
-								x     = builder.x,
-								width = builder.x,
+						// Between two ASCII characters only a dash or a slash can break, as
+						// measure_para knows: most text skips decoding both.
+						next_ascii := int(next) < segment_end && text[next] < 0x80
+						no_break := char < 0x80 && char != '-' && char != '/' && next_ascii
+						if no_break {
+							when DUI_ASSERTS {
+								ascii_break := can_break_between(rune(char), rune(text[next]))
+								invariant(!ascii_break, "dui: two ASCII characters break")
 							}
-							builder.has_break = true
-							builder.word = 0
+						} else {
+							here, _ := utf8.decode_rune_in_string(text[offset:])
+							after := rich_next_rune(spans, span_idx, int(next), segment_end)
+							if can_break_between(here, after) {
+								builder.break_at = {
+									frag  = len(builder.frags) - 1,
+									at    = next,
+									x     = builder.x,
+									width = builder.x,
+								}
+								builder.has_break = true
+								builder.word = 0
+							}
 						}
 					}
 					cluster_idx += 1
@@ -333,6 +348,25 @@ layout_rich :: proc(
 		line.y = y
 		y += line.h
 		rich_layout.width = max(rich_layout.width, line.width)
+	}
+
+	when DUI_ASSERTS {
+		for line in builder.lines {
+			invariant(line.first >= 0 && line.count >= 0 && int(line.first + line.count) <= len(builder.frags), "dui: rich line frag range is out of bounds")
+		}
+		next_frag: i32 = 0
+		for line in builder.lines {
+			invariant(line.first == next_frag, "dui: rich lines do not tile the frags")
+			next_frag = line.first + line.count
+		}
+		invariant(int(next_frag) == len(builder.frags), "dui: rich lines do not cover every frag")
+		for frag in builder.frags {
+			invariant(frag.span >= 0 && int(frag.span) < len(spans), "dui: a rich frag names a span out of range")
+			invariant(
+				frag.start >= 0 && frag.start <= frag.end && int(frag.end) <= len(spans[frag.span].text),
+				"dui: a rich frag range is outside its span's text",
+			)
+		}
 	}
 
 	rich_layout.frags = builder.frags[:]
@@ -456,6 +490,7 @@ rich_bidi :: proc(
 
 	buffer := make([]u8, total, ui.temp)
 	for span, span_idx in spans {
+		invariant(rich_layout.base[span_idx] >= 0 && int(rich_layout.base[span_idx]) + len(span.text) <= total, "dui: rich span base overflows the text buffer")
 		copy(buffer[rich_layout.base[span_idx]:], span.text)
 	}
 	text := string(buffer)
@@ -492,6 +527,7 @@ rich_bidi :: proc(
 		tail := line_frags[len(line_frags) - 1]
 		line_start := int(rich_layout.base[head.span] + head.start)
 		line_end := int(rich_layout.base[tail.span] + tail.end)
+		invariant(line_start <= line_end && line_end <= total, "dui: a rich line range is outside the bidi text")
 
 		para_level: u8 = 0
 		for para in paras {
@@ -573,4 +609,190 @@ rich_bidi :: proc(
 	}
 	delete(builder.frags)
 	builder.frags = frags
+}
+
+// A rich text's layout for one width, kept for the next frames, which use it while its spans,
+// style and width are unchanged. The layout reads nothing else but the fonts and how text
+// shapes: a new font set or shape cache drops them all, and one that shaped a pending text is
+// never kept.
+Rich_Memo :: struct {
+	frame:    u64,
+	base:     Text_Style,
+	spans:    [dynamic]Span,
+	bytes:    [dynamic]u8,
+	offsets:  [dynamic]i32,
+	runs:     [dynamic]Rich_Run,
+	frags:    [dynamic]Rich_Frag,
+	lines:    [dynamic]Rich_Line,
+	width:    f32,
+	height:   f32,
+	max_word: f32,
+}
+
+Rich_Memo_Key :: struct {
+	id:    Id,
+	max_w: u32,
+}
+
+Rich_Memos :: struct {
+	by_key:    map[Rich_Memo_Key]^Rich_Memo,
+	fonts:     Font_Set,
+	bold_text: bool,
+}
+
+// layout_rich for a node's text, through its memo.
+@(private)
+layout_rich_node :: proc(ui: ^UI, node: ^Node, max_w: f32) -> ^Rich_Layout {
+	nt := &ui.node_texts[node.text_idx]
+	key := Rich_Memo_Key{node.id, transmute(u32)max_w}
+	memo := ui.rich_memos.by_key[key]
+	if memo != nil && !ui.check_skips && rich_memo_matches(memo, nt.spans, nt.style) {
+		memo.frame = ui.frame
+		rich_layout := new(Rich_Layout, ui.temp)
+		rich_layout^ = {
+			spans    = nt.spans,
+			base     = memo.offsets[:],
+			runs     = memo.runs[:],
+			frags    = memo.frags[:],
+			lines    = memo.lines[:],
+			width    = memo.width,
+			height   = memo.height,
+			max_word = memo.max_word,
+		}
+		return rich_layout
+	}
+
+	rich_layout := layout_rich(ui, nt.spans, nt.style, max_w, ui.temp)
+	if rich_memo_keepable(ui, nt.spans, nt.style, rich_layout) {
+		if memo == nil {
+			if ui.rich_memos.by_key == nil {
+				ui.rich_memos.by_key = make(map[Rich_Memo_Key]^Rich_Memo, 64, ui.allocator)
+			}
+			memo = new(Rich_Memo, ui.allocator)
+			ui.rich_memos.by_key[key] = memo
+		}
+		rich_memo_record(ui, memo, nt.spans, nt.style, rich_layout)
+	} else if memo != nil {
+		delete_key(&ui.rich_memos.by_key, key)
+		rich_memo_free(ui, memo)
+	}
+	return rich_layout
+}
+
+@(private)
+rich_memo_matches :: proc(memo: ^Rich_Memo, spans: []Span, base: Text_Style) -> bool {
+	if memo.base != base || len(memo.spans) != len(spans) do return false
+
+	for &saved, span_idx in memo.spans {
+		span := &spans[span_idx]
+		same := saved.style == span.style && saved.fill == span.fill && saved.underline == span.underline
+		if !same || saved.text != span.text do return false
+	}
+	return true
+}
+
+// Whether every text it shaped is final, as a pending one shapes again later, and left to right,
+// as rich_bidi shapes more.
+@(private)
+rich_memo_keepable :: proc(ui: ^UI, spans: []Span, base: Text_Style, rich_layout: ^Rich_Layout) -> bool {
+	if base.dir == .RTL do return false
+
+	final :: proc(ui: ^UI, font: Font, size: f32, text: string) -> bool {
+		entry := ui.shapes[shape_key(font, size, text, false)]
+		return entry != nil && !entry.shaped.pending && !entry.shaped.bidi
+	}
+	if !final(ui, resolve_font(ui, base), base.size, "") do return false
+
+	for span, span_idx in spans {
+		run := &rich_layout.runs[span_idx]
+		if !final(ui, run.font, run.size, "") do return false
+
+		text := span.text
+		for len(text) > 0 {
+			segment_end := strings.index_byte(text, '\n')
+			if segment_end < 0 do segment_end = len(text)
+			if segment_end > 0 && !final(ui, run.font, run.size, text[:segment_end]) do return false
+			if segment_end == len(text) do break
+
+			text = text[segment_end + 1:]
+		}
+	}
+	return true
+}
+
+@(private)
+rich_memo_record :: proc(ui: ^UI, memo: ^Rich_Memo, spans: []Span, base: Text_Style, rich_layout: ^Rich_Layout) {
+	clear(&memo.bytes)
+	for span in spans {
+		append(&memo.bytes, span.text)
+	}
+	clear(&memo.spans)
+	at := 0
+	for span in spans {
+		saved := span
+		saved.text = string(memo.bytes[at:at + len(span.text)])
+		append(&memo.spans, saved)
+		at += len(span.text)
+	}
+	clear(&memo.offsets)
+	append(&memo.offsets, ..rich_layout.base)
+	clear(&memo.runs)
+	append(&memo.runs, ..rich_layout.runs)
+	clear(&memo.frags)
+	append(&memo.frags, ..rich_layout.frags)
+	clear(&memo.lines)
+	append(&memo.lines, ..rich_layout.lines)
+	memo.base = base
+	memo.width = rich_layout.width
+	memo.height = rich_layout.height
+	memo.max_word = rich_layout.max_word
+	memo.frame = ui.frame
+}
+
+@(private)
+rich_memo_free :: proc(ui: ^UI, memo: ^Rich_Memo) {
+	delete(memo.spans)
+	delete(memo.bytes)
+	delete(memo.offsets)
+	delete(memo.runs)
+	delete(memo.frags)
+	delete(memo.lines)
+	free(memo, ui.allocator)
+}
+
+// Drops the memos two frames went without, and all of them for a new font set.
+@(private)
+rich_memos_evict :: proc(ui: ^UI) {
+	memos := &ui.rich_memos
+	if memos.fonts != ui.fonts || memos.bold_text != ui.system.bold_text {
+		rich_memos_clear(ui)
+		memos.fonts = ui.fonts
+		memos.bold_text = ui.system.bold_text
+	}
+	if len(memos.by_key) == 0 do return
+
+	dead_keys: [dynamic]Rich_Memo_Key
+	for key, memo in memos.by_key {
+		if memo.frame + 2 >= ui.frame do continue
+
+		if dead_keys == nil do dead_keys = make([dynamic]Rich_Memo_Key, 0, 16, ui.temp)
+		append(&dead_keys, key)
+	}
+	for key in dead_keys {
+		rich_memo_free(ui, memos.by_key[key])
+		delete_key(&memos.by_key, key)
+	}
+}
+
+@(private)
+rich_memos_clear :: proc(ui: ^UI) {
+	for _, memo in ui.rich_memos.by_key {
+		rich_memo_free(ui, memo)
+	}
+	clear(&ui.rich_memos.by_key)
+}
+
+rich_memos_destroy :: proc(ui: ^UI) {
+	rich_memos_clear(ui)
+	delete(ui.rich_memos.by_key)
 }

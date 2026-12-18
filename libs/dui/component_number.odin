@@ -145,6 +145,9 @@ spin_parsed :: proc(spin_ctx: ^Spin_Ctx) -> (f64, bool) {
 
 @(private)
 spin_set :: proc(spin_ctx: ^Spin_Ctx, next: f64, undo: bool) {
+	if spin_ctx.bounded {
+		invariant(!(next < spin_ctx.lo) && !(next > spin_ctx.hi), "dui: number field set a value outside its bounds")
+	}
 	state := spin_ctx.edit.state
 	text := format_number(spin_ctx.ui, next, spin_ctx.options.unit)
 
@@ -328,6 +331,10 @@ spin_scrub :: proc(spin_ctx: ^Spin_Ctx, id: Id) {
 		spin.scrubbed = false
 		if ui.focus != id {
 			set_focus(ui, id, false)
+		}
+		// The press took the focus away a moment ago: a field that had it keeps what it held
+		// before the edit, or the edit would never commit.
+		if !state.was_focused {
 			state.was_focused = true
 			field_snapshot(state, spin_text(spin_ctx))
 		}
@@ -522,12 +529,18 @@ spin_button :: proc(
 		stepper_icon: Icon = .Minus
 		if is_inc do stepper_icon = .Plus
 
-		node_set_draw(ui, node_idx, stepper_draw, new_clone(Stepper_Draw{stepper_icon, icon_color}, ui.temp))
+		node_set_draw(
+			ui,
+			node_idx,
+			stepper_draw,
+			new_clone(Stepper_Draw{stepper_icon, icon_color}, ui.temp),
+		)
 	}
 	leave(ui)
 	field_end(ui)
 
 	frame := &ui.nodes[frame_idx]
+	invariant(frame.id == id, "dui: number field frame is not the field's node")
 	frame_a11y := node_a11y_mut(ui, frame)
 	frame_a11y.role = .Spin_Button
 	if ui.focus == id && editable {
@@ -582,6 +595,7 @@ spin_button :: proc(
 		result.changed = true
 	}
 
+	invariant(spin.shown == value^ || math.is_nan(value^), "dui: number field shows a value other than the app's")
 	ui.last_id = id
 	ui.last_node = frame_idx
 	return result

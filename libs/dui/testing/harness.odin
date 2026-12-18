@@ -9,16 +9,22 @@ import "core:unicode/utf8"
 App :: proc(ui: ^dui.UI, data: rawptr)
 
 Harness :: struct {
-	ui:     dui.UI,
-	clip:   [dynamic]u8,
-	time:   f64,
-	size:   dui.Vec2,
-	app:    App,
-	data:   rawptr,
-	out:    ^dui.Output,
-	frames: int,
-	runs:   int,
-	images: map[string]dui.Vec2,
+	ui:            dui.UI,
+	clip:          [dynamic]u8,
+	time:          f64,
+	size:          dui.Vec2,
+	app:           App,
+	data:          rawptr,
+	out:           ^dui.Output,
+	frames:        int,
+	runs:          int,
+	// The images that are loaded, by size, and those that won't load. Any other is still loading.
+	images:        map[string]dui.Vec2,
+	images_failed: map[string]bool,
+	// The file panel on screen, until file_panel_close. Its strings last only as long as the app's.
+	panel:         dui.File_Panel,
+	panel_open:    bool,
+	panels_shown:  int,
 }
 
 MAX_RERUNS :: 6
@@ -78,10 +84,26 @@ fake_clip_set :: proc(user: rawptr, text: string) {
 @(private)
 fake_image :: proc(user: rawptr, src: string) -> dui.Image_Info {
 	harness := (^Harness)(user)
+	if harness.images_failed[src] do return {state = .Failed}
+
 	size, ok := harness.images[src]
 	if !ok do return {state = .Loading}
 
 	return {state = .Ready, size = size}
+}
+
+@(private)
+fake_file_panel :: proc(user: rawptr, panel: dui.File_Panel) {
+	harness := (^Harness)(user)
+	harness.panel = panel
+	harness.panel_open = true
+	harness.panels_shown += 1
+}
+
+// Answers the open panel, as the user picking paths, cancelling (no paths) or the OS refusing.
+file_panel_close :: proc(harness: ^Harness, paths: []string, error := "") {
+	harness.panel_open = false
+	dui.input_file_panel(&harness.ui, paths, error)
 }
 
 start :: proc(
@@ -103,6 +125,7 @@ start :: proc(
 		clipboard_get = fake_clip_get,
 		clipboard_set = fake_clip_set,
 		image         = fake_image,
+		file_panel    = fake_file_panel,
 	}
 	dui.ui_init(&harness.ui, host)
 	harness.ui.styles.motion = 0
@@ -114,6 +137,7 @@ stop :: proc(harness: ^Harness) {
 	dui.ui_destroy(&harness.ui)
 	delete(harness.clip)
 	delete(harness.images)
+	delete(harness.images_failed)
 }
 
 frame :: proc(harness: ^Harness) {
@@ -349,7 +373,9 @@ drawn :: proc(harness: ^Harness, role: dui.Role, label: string) -> (dui.Rect, bo
 		}
 		for child_idx := node.first; child_idx >= 0; child_idx = nodes[child_idx].next {
 			child := nodes[child_idx]
-			if child.kind == .Text && child.text_idx >= 0 && ui.node_texts[child.text_idx].text == label {
+			if child.kind == .Text &&
+			   child.text_idx >= 0 &&
+			   ui.node_texts[child.text_idx].text == label {
 				return {node.x, node.y, node.w, node.h}, true
 			}
 		}

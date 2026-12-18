@@ -216,6 +216,7 @@ record_end :: proc(renderer: ^Renderer, batch: ^Batch) {
 device_clip_set :: proc(renderer: ^Renderer, clip_px: [4]f32) -> (previous: [4]f32) {
 	previous = renderer.clip
 	renderer.clip = clip_px
+	renderer.clip_radii = {}
 	return previous
 }
 
@@ -251,12 +252,13 @@ opacity_layer_end :: proc(renderer: ^Renderer, opacity: f32) {
 	renderer.batch.space = DEVICE_SPACE
 	rect := layer.rect
 	composite := Instance {
-		rect   = rect,
-		clip   = renderer.clip,
-		uv     = {0, 0, rect[2], rect[3]},
-		color0 = {255, 255, 255, 255},
-		params = {0, 0, 0, opacity},
-		meta   = {u8(Instance_Kind.Layer), 0, batch_slot(&renderer.batch, layer.texture), 0},
+		rect       = rect,
+		clip       = renderer.clip,
+		clip_radii = renderer.clip_radii,
+		uv         = {0, 0, rect[2], rect[3]},
+		color0     = {255, 255, 255, 255},
+		params     = {0, 0, 0, opacity},
+		meta       = {u8(Instance_Kind.Layer), 0, batch_slot(&renderer.batch, layer.texture), 0},
 	}
 	batch_push(&renderer.batch, composite)
 	renderer.batch.space = layer.space
@@ -438,7 +440,13 @@ pass_scissor :: proc(renderer: ^Renderer, rect: [4]f32) -> bool {
 
 // In an open pass: draws texture (premultiplied) 1:1 with its top left at `at` (device pixels,
 // whole numbers), over what is there, inside clip, times opacity. Metal only.
-pass_copy :: proc(renderer: ^Renderer, texture: Texture, at: [2]f32, clip: [4]f32, opacity: f32 = 1) {
+pass_copy :: proc(
+	renderer: ^Renderer,
+	texture: Texture,
+	at: [2]f32,
+	clip: [4]f32,
+	opacity: f32 = 1,
+) {
 	size := texture_size(renderer, texture)
 	gpu_copy_texture(renderer, texture, {at.x, at.y, f32(size.x), f32(size.y)}, clip, opacity)
 }

@@ -21,6 +21,10 @@ Toast_Entry :: struct {
 	key:     u64,
 	left:    f64,
 	paused:  bool,
+	// The card's height when it was last laid out, 0 before that.
+	height:  f32,
+	// Not built for want of room: it waits, its time standing still, until the ones before go.
+	waiting: bool,
 }
 
 @(private)
@@ -90,9 +94,37 @@ toasts :: proc(ui: ^UI) -> (key: u64, acted: bool) {
 		return key, acted
 	}
 
+	when DUI_ASSERTS {
+		for entry, i in toaster.entries {
+			for other in toaster.entries[i + 1:] {
+				invariant(entry.id != other.id, "dui: two toasts share an id")
+			}
+		}
+	}
+
+	TOAST_GAP :: 8
+	TOAST_INSET :: 16
+	room := ui.size.y - 2 * TOAST_INSET
+	used: f32 = 0
+	measuring := false
+	for &entry, entry_idx in toaster.entries {
+		card_rect := rect_of(ui, sub_id(entry.id, 1))
+		if !entry.waiting && card_rect.h > 0 do entry.height = card_rect.h
+
+		needed := entry.height
+		if entry_idx > 0 do needed += TOAST_GAP
+		entry.waiting = entry_idx > 0 && (toaster.entries[entry_idx - 1].waiting || used + needed > room)
+		if entry.waiting do continue
+
+		used += needed
+		// Built for the first time behind others: a rebuild sees whether it fits before it shows.
+		if entry_idx > 0 && entry.height == 0 do measuring = true
+	}
+	if measuring do ui.dirty = true
+
 	action_ids := make([dynamic]Id, 0, len(toaster.entries), ui.temp)
 	for entry in toaster.entries {
-		if entry.action != "" {
+		if entry.action != "" && !entry.waiting {
 			append(&action_ids, sub_id(entry.id, 2))
 		}
 	}
@@ -116,12 +148,14 @@ toasts :: proc(ui: ^UI) -> (key: u64, acted: bool) {
 		anchor = {mode = .Fill},
 		passthrough = true,
 		keep_focus = true,
-		box = {dir = .Column, align = .End, justify = .End, gap = 8, padding = all(16)},
+		box = {dir = .Column, align = .End, justify = .End, gap = TOAST_GAP, padding = all(TOAST_INSET)},
 	}
 	layer_begin(ui, TOAST_TAG, layer)
 
 	remove_idx := -1
 	for &entry, entry_idx in toaster.entries {
+		if entry.waiting do continue
+
 		card_id := sub_id(entry.id, 1)
 		action_id := sub_id(entry.id, 2)
 		focused := ui.focus == action_id

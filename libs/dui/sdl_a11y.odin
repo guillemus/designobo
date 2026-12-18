@@ -33,6 +33,8 @@ Adapter :: struct {
 	lock:           sync.Mutex,
 	ids:            map[ak.Node_Id]Id,
 	pushed:         bool,
+	// Whether assistive technology has asked for the tree; Linux's adapter sets it from its thread.
+	active:         bool,
 	prev_nodes:     [dynamic]Prev_A11y,
 	prev_hashes:    map[ak.Node_Id]u64,
 	prev_live_hash: u64,
@@ -420,6 +422,8 @@ build_node :: proc(
 	if .Focusable in states do ak.node_add_action(node, .Focus)
 
 	if source.size > 0 {
+		invariant(source.pos >= 1, "dui: set position is below one")
+		invariant(source.pos <= source.size, "dui: set position is past the set size")
 		ak.node_set_position_in_set(node, uint(source.pos))
 		ak.node_set_size_of_set(node, uint(source.size))
 	}
@@ -584,13 +588,22 @@ build_node :: proc(
 
 		runs := text_runs(key, source^)
 		if len(runs) > 0 {
-			extra_children = make([dynamic]ak.Node_Id, 0, len(node_children) + len(runs), context.temp_allocator)
+			extra_children = make(
+				[dynamic]ak.Node_Id,
+				0,
+				len(node_children) + len(runs),
+				context.temp_allocator,
+			)
 			append(&extra_children, ..node_children)
 			for run in runs {
 				append(&extra_children, run.id)
 				ak.tree_update_push_node(update, run.id, build_run(run))
 			}
 
+			invariant(source.sel_start >= 0, "dui: text selection starts before the value")
+			invariant(int(source.sel_start) <= len(source.value), "dui: text selection starts past the value")
+			invariant(source.sel_end >= 0, "dui: text selection ends before the value")
+			invariant(int(source.sel_end) <= len(source.value), "dui: text selection ends past the value")
 			selection_anchor := text_pos(runs, int(source.sel_start))
 			selection_focus := text_pos(runs, int(source.sel_end))
 			ak.node_set_text_selection(node, {selection_anchor, selection_focus})
@@ -715,6 +728,7 @@ build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 				key = ak.Node_Id(a11y_mix(role_key, u64(node_idx)))
 			}
 
+			invariant(key not_in seen, "dui: two a11y nodes share a native key")
 			keys[node_idx] = key
 			seen[key] = true
 			adapter.ids[key] = node.id
@@ -732,6 +746,14 @@ build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 	}
 
 	window_root := n > 0 && nodes[0].role == .Window
+	when DUI_ASSERTS {
+		if window_root {
+			for node_idx in 1 ..< n {
+				if skip[node_idx] do continue
+				invariant(nodes[node_idx].parent >= 0, "dui: a11y node beside the window root")
+			}
+		}
+	}
 	if window_root {
 		child_count[0] += 1
 		child_hash[0] = mix(child_hash[0], u64(LIVE))
@@ -751,7 +773,12 @@ build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 		if key == ROOT {
 			ch = mix(ch, scale_hash)
 		}
-		if !same_order && (node.labelled_by != 0 || len(node.described_by) > 0 || node.controls != 0 || node.error != 0 || node.active != 0) {
+		if !same_order &&
+		   (node.labelled_by != 0 ||
+				   len(node.described_by) > 0 ||
+				   node.controls != 0 ||
+				   node.error != 0 ||
+				   node.active != 0) {
 			ch = mix(ch, 0x7e1a710a ~ u64(n))
 		}
 		combined[node_idx] = ch
@@ -785,6 +812,14 @@ build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 				adapter.prev_nodes[i] = {keys[i], combined[i]}
 				adapter.prev_hashes[keys[i]] = combined[i]
 			}
+		}
+	}
+	when DUI_ASSERTS {
+		invariant(len(adapter.prev_nodes) == n, "dui: a11y prev nodes differ in count from the tree")
+		for prev_node, i in adapter.prev_nodes {
+			if skip[i] do continue
+			invariant(prev_node.key == keys[i], "dui: a11y prev node key differs from the tree")
+			invariant(adapter.prev_hashes[prev_node.key] == prev_node.hash, "dui: a11y prev hashes disagree")
 		}
 	}
 
@@ -865,6 +900,15 @@ build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 				base := child_off[0] - 1
 				child_pool[base + write_pos[0]] = LIVE
 			}
+			when DUI_ASSERTS {
+				for idx in dirty {
+					if child_off[idx] == 0 do continue
+
+					written := write_pos[idx]
+					if window_root && idx == 0 do written += 1
+					invariant(written == child_count[idx], "dui: a11y child pool count differs from child count")
+				}
+			}
 		}
 	}
 
@@ -879,17 +923,25 @@ build_tree :: proc(adapter: ^Adapter, full: bool) -> ^ak.Tree_Update {
 	return update
 }
 
+// macOS asks for the first tree from inside AT's first request, and must get all of it then: a
+// tree left out is built at once from the last frame, which stays in place until the next one.
 @(private = "file")
 initial_tree_factory :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 	adapter := (^Adapter)(data)
 	context = adapter.ctx
 	when DUI_TEST do a11y_described += 1
-	when ODIN_OS == .Darwin {
-		if !a11y_extend() {
-			adapter.win.a11y_dirty = true
-			window_wake(adapter.win)
-		}
+	when ODIN_OS == .Darwin do a11y_extend()
+	sync.atomic_store(&adapter.active, true)
+	ui := adapter.win.ui
+	if ui.in_frame {
+		// Never seen: AppKit asks only between frames. The frame's end builds it, then it goes whole.
+		ui.a11y_off = false
+		sync.atomic_store(&adapter.win.a11y_dirty, true)
+		update := build_tree(adapter, true)
+		adapter.pushed = false
+		return update
 	}
+	a11y_tree_set(ui, true)
 	return build_tree(adapter, true)
 }
 
@@ -898,12 +950,7 @@ tree_factory :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 	adapter := (^Adapter)(data)
 	context = adapter.ctx
 	when DUI_TEST do a11y_described += 1
-	when ODIN_OS == .Darwin {
-		if !a11y_extend() {
-			adapter.win.a11y_dirty = true
-			window_wake(adapter.win)
-		}
-	}
+	when ODIN_OS == .Darwin do a11y_extend()
 	return build_tree(adapter, !adapter.pushed)
 }
 
@@ -917,7 +964,7 @@ on_action :: proc "c" (request: ^ak.Action_Request, data: rawptr) {
 		sync.mutex_lock(&adapter.lock)
 		append(&adapter.pending, request)
 		sync.mutex_unlock(&adapter.lock)
-		adapter.win.a11y_dirty = true
+		sync.atomic_store(&adapter.win.a11y_dirty, true)
 		window_wake(adapter.win)
 	}
 }
@@ -929,13 +976,30 @@ on_activate :: proc "c" (data: rawptr) -> ^ak.Tree_Update {
 	adapter := (^Adapter)(data)
 	context = adapter.ctx
 	adapter.pushed = false
-	adapter.win.a11y_dirty = true
+	sync.atomic_store(&adapter.active, true)
+	sync.atomic_store(&adapter.win.a11y_dirty, true)
 	window_wake(adapter.win)
 	return nil
 }
 
+// Linux: the last screen reader quit, or AT-SPI was turned off.
 @(private = "file")
-on_deactivate :: proc "c" (data: rawptr) {}
+on_deactivate :: proc "c" (data: rawptr) {
+	adapter := (^Adapter)(data)
+	sync.atomic_store(&adapter.active, false)
+}
+
+// Leaves the tree out while no assistive technology has asked for it. AccessKit says when one
+// does: macOS on its first request, Windows on its first WM_GETOBJECT for the window's UIA root,
+// Linux when AT-SPI is on; only Linux's turns off again. Between frames, as the frame ends.
+a11y_tree_sync :: proc(win: ^Window) {
+	adapter := (^Adapter)(win.a11y)
+	heard := win.keep_a11y || adapter == nil || sync.atomic_load(&adapter.active)
+	if heard != win.ui.a11y_off do return
+
+	a11y_tree_set(win.ui, heard)
+	if heard do sync.atomic_store(&win.a11y_dirty, true)
+}
 
 @(private = "file")
 apply_pending :: proc(adapter: ^Adapter) {

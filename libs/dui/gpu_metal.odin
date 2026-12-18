@@ -6,6 +6,7 @@ import "base:intrinsics"
 import "core:fmt"
 import "core:math"
 import "core:mem"
+import "core:sync"
 import NS "core:sys/darwin/Foundation"
 import objc "core:sys/darwin/ObjectiveC"
 import sdl "libs/sdl3"
@@ -179,6 +180,7 @@ Gpu_Backend :: struct {
 	frame_tex:             ^Mtl_Texture,
 	layer_has_drawables:   bool,
 	layer_trimmed:         bool,
+	layer_transaction:     bool,
 	drawable_slots:        [MAX_DRAWABLE_SLOTS]Drawable_Slot,
 	drawable_slot_count:   int,
 	damage_history:        [MAX_DAMAGE_HISTORY]Damage_Record,
@@ -570,6 +572,14 @@ layer_setup :: proc(renderer: ^Renderer) {
 	CGColorSpaceRelease(srgb)
 }
 
+@(private = "file")
+layer_transaction_set :: proc(renderer: ^Renderer, on: bool) {
+	if renderer.layer == nil || renderer.layer_transaction == on do return
+
+	msg(nil, renderer.layer, "setPresentsWithTransaction:", NS.BOOL(on))
+	renderer.layer_transaction = on
+}
+
 gpu_device_destroy :: proc(renderer: ^Renderer) {
 	if renderer.device == nil do return
 
@@ -674,11 +684,20 @@ commit :: proc(renderer: ^Renderer, drawable: Obj = nil) -> ^Mtl_Command_Buffer 
 	if command_buffer == nil do return nil
 
 	renderer.command_buffer = nil
+	// During a live resize the drawable is shown in the Core Animation transaction that resizes
+	// the window, so the content moves with the window's edge instead of lagging and shaking.
+	in_transaction := drawable != nil && renderer.live_resize
+	layer_transaction_set(renderer, in_transaction)
 	pool := objc_autoreleasePoolPush()
-	if drawable != nil do msg(nil, command_buffer, "presentDrawable:", drawable)
+	if drawable != nil && !in_transaction do msg(nil, command_buffer, "presentDrawable:", drawable)
 	msg(nil, command_buffer, "commit")
+	if in_transaction {
+		msg(nil, command_buffer, "waitUntilScheduled")
+		msg(nil, drawable, "present")
+	}
 	objc_autoreleasePoolPop(pool)
 
+	invariant(len(renderer.in_flight) < MAX_IN_FLIGHT, "dui: more command buffers in flight than MAX_IN_FLIGHT")
 	append(&renderer.in_flight, In_Flight{command_buffer, renderer.serial})
 	renderer.serial += 1
 	return command_buffer
@@ -744,6 +763,7 @@ lease_write :: proc(
 	lease.serial = renderer.serial
 	mem.copy(contents(lease.buffer)[at:], data, size)
 	lease.used = at + size
+	invariant(lease.used <= lease.size, "dui: lease writes past its buffer")
 	return lease.buffer, at
 }
 
@@ -979,8 +999,70 @@ render_pipeline :: proc(
 	return pipeline
 }
 
+@(private = "file")
+Pipeline_Cache_Key :: struct {
+	device: Obj,
+	format: Mtl_Pixel_Format,
+	stride: i32,
+}
+
+@(private = "file")
+Pipeline_Cache_Entry :: struct {
+	key:              Pipeline_Cache_Key,
+	pipeline:         Obj,
+	pipeline_replace: Obj,
+}
+
+@(private = "file")
+Utility_Cache_Key :: struct {
+	device: Obj,
+	format: Mtl_Pixel_Format,
+}
+
+@(private = "file")
+Utility_Cache_Entry :: struct {
+	key:                   Utility_Cache_Key,
+	utility:               Obj,
+	upload_pipelines:      [3]Obj,
+	present_pipeline:      Obj,
+	copy_pipeline:         Obj,
+	fast_pipeline:         Obj,
+	fast_pipeline_replace: Obj,
+	download_pipeline:     Obj,
+}
+
+@(private = "file")
+metal_cache_lock: sync.Mutex
+@(private = "file")
+metal_pipeline_cache: [16]Pipeline_Cache_Entry
+@(private = "file")
+metal_pipeline_count: int
+@(private = "file")
+metal_utility_cache: [16]Utility_Cache_Entry
+@(private = "file")
+metal_utility_count: int
+
+@(private = "file")
+retain_obj :: proc(object: Obj) -> Obj {
+	if object != nil do msg(nil, object, "retain")
+	return object
+}
+
 gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> bool {
 	defer clear(&renderer.attribs)
+
+	key := Pipeline_Cache_Key{Obj(renderer.device), renderer.format, stride}
+	sync.mutex_lock(&metal_cache_lock)
+	for i in 0 ..< metal_pipeline_count {
+		if metal_pipeline_cache[i].key == key {
+			cached := metal_pipeline_cache[i]
+			sync.mutex_unlock(&metal_cache_lock)
+			renderer.pipeline = retain_obj(cached.pipeline)
+			renderer.pipeline_replace = retain_obj(cached.pipeline_replace)
+			return renderer.pipeline != nil && renderer.pipeline_replace != nil
+		}
+	}
+	sync.mutex_unlock(&metal_cache_lock)
 
 	library := library_of(renderer, SHADER_SOURCE)
 	if library == nil do return false
@@ -1037,11 +1119,51 @@ gpu_create_pipeline :: proc(renderer: ^Renderer, stride: i32, slots: i32) -> boo
 		false,
 		vertex_descriptor,
 	)
-	return renderer.pipeline != nil && renderer.pipeline_replace != nil
+	if renderer.pipeline != nil && renderer.pipeline_replace != nil {
+		sync.mutex_lock(&metal_cache_lock)
+		found := false
+		for i in 0 ..< metal_pipeline_count {
+			if metal_pipeline_cache[i].key == key {
+				found = true
+				break
+			}
+		}
+		if !found && metal_pipeline_count < len(metal_pipeline_cache) {
+			metal_pipeline_cache[metal_pipeline_count] = {
+				key              = key,
+				pipeline         = retain_obj(renderer.pipeline),
+				pipeline_replace = retain_obj(renderer.pipeline_replace),
+			}
+			metal_pipeline_count += 1
+		}
+		sync.mutex_unlock(&metal_cache_lock)
+		return true
+	}
+	return false
 }
 
 @(private = "file")
 utility_init :: proc(renderer: ^Renderer) {
+	key := Utility_Cache_Key{Obj(renderer.device), renderer.format}
+	sync.mutex_lock(&metal_cache_lock)
+	for i in 0 ..< metal_utility_count {
+		if metal_utility_cache[i].key == key {
+			cached := metal_utility_cache[i]
+			sync.mutex_unlock(&metal_cache_lock)
+			renderer.utility = retain_obj(cached.utility)
+			for pipeline, slot in cached.upload_pipelines {
+				renderer.upload_pipelines[slot] = retain_obj(pipeline)
+			}
+			renderer.present_pipeline = retain_obj(cached.present_pipeline)
+			renderer.copy_pipeline = retain_obj(cached.copy_pipeline)
+			renderer.fast_pipeline = retain_obj(cached.fast_pipeline)
+			renderer.fast_pipeline_replace = retain_obj(cached.fast_pipeline_replace)
+			renderer.download_pipeline = retain_obj(cached.download_pipeline)
+			return
+		}
+	}
+	sync.mutex_unlock(&metal_cache_lock)
+
 	renderer.utility = library_of(renderer, UTILITY_MSL)
 	if renderer.utility == nil do return
 
@@ -1086,6 +1208,32 @@ utility_init :: proc(renderer: ^Renderer) {
 		&error,
 	)
 	if renderer.download_pipeline == nil do fmt.eprintln("dui: Metal download pipeline:", ns_error(error))
+
+	sync.mutex_lock(&metal_cache_lock)
+	found := false
+	for i in 0 ..< metal_utility_count {
+		if metal_utility_cache[i].key == key {
+			found = true
+			break
+		}
+	}
+	if !found && metal_utility_count < len(metal_utility_cache) {
+		entry := Utility_Cache_Entry {
+			key                   = key,
+			utility               = retain_obj(renderer.utility),
+			present_pipeline      = retain_obj(renderer.present_pipeline),
+			copy_pipeline         = retain_obj(renderer.copy_pipeline),
+			fast_pipeline         = retain_obj(renderer.fast_pipeline),
+			fast_pipeline_replace = retain_obj(renderer.fast_pipeline_replace),
+			download_pipeline     = retain_obj(renderer.download_pipeline),
+		}
+		for pipeline, slot in renderer.upload_pipelines {
+			entry.upload_pipelines[slot] = retain_obj(pipeline)
+		}
+		metal_utility_cache[metal_utility_count] = entry
+		metal_utility_count += 1
+	}
+	sync.mutex_unlock(&metal_cache_lock)
 }
 
 // Uploads instances into a buffer the app keeps across frames; handle 0 makes one.
@@ -1720,6 +1868,7 @@ gpu_layer_begin :: proc(
 	}
 
 	layer := renderer.textures[texture]
+	invariant(len(renderer.pass_stack) < LAYER_DEPTH, "dui: more layers open than LAYER_DEPTH")
 	if !renderer.parked do end_pass(renderer.pass)
 	renderer.parked = false
 	append(&renderer.pass_stack, renderer.pass_info)
@@ -1889,6 +2038,7 @@ gpu_draw_fast :: proc(
 		renderer.pass_info.bound_fast = true
 	}
 
+	invariant(texture_count <= TEX_SLOTS, "dui: fast draw binds more textures than TEX_SLOTS")
 	if texture_count > 0 {
 		slots: [TEX_SLOTS]^Mtl_Texture
 		serial := renderer.serial
@@ -2215,7 +2365,8 @@ gpu_end_frame :: proc(renderer: ^Renderer, show := true) {
 	drawable: Obj
 	if show && !hidden do drawable = present_texture(renderer, target, renderer.main.clear)
 
-	if hidden || readbacks_count(renderer, .Recorded) > 0 {
+	// A hidden window doesn't wait for its last frame: MAX_IN_FLIGHT bounds how far it runs ahead.
+	if renderer.window == nil || readbacks_count(renderer, .Recorded) > 0 {
 		fence := commit(renderer, drawable)
 		msg(nil, fence, "retain")
 		if !readbacks_submitted(renderer, fence) do renderer.fence = fence

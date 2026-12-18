@@ -13,6 +13,7 @@ Draw_Frame :: struct {
 	// What the frame changed, to put back.
 	space:   Space,
 	clip:    [4]f32,
+	radii:   [4]f32,
 	world:   Mat3,
 	density: f32,
 	// A warp's matrix and what it covers before it, in the commands' px.
@@ -37,12 +38,14 @@ transform_begin :: proc(renderer: ^Renderer, command: Command) {
 	frame := Draw_Frame {
 		space   = renderer.batch.space,
 		clip    = renderer.clip,
+		radii   = renderer.clip_radii,
 		world   = renderer.world,
 		density = renderer.density,
 		local   = command.mat,
 		bounds  = command.rect,
 		outer   = device_clip(renderer),
 	}
+	renderer.clip_radii = {}
 	world := mat3_mul(renderer.world, command.mat)
 	if mat3_affine(world) {
 		d := renderer.density
@@ -102,13 +105,16 @@ transform_begin :: proc(renderer: ^Renderer, command: Command) {
 }
 
 transform_end :: proc(renderer: ^Renderer) {
+	invariant(len(renderer.frames) > 0, "dui: transform ended without one open")
 	frame := pop(&renderer.frames)
 	if frame.warp {
+		invariant(len(renderer.groups) > 0, "dui: warped transform ended without its group")
 		flush(renderer)
 		pop(&renderer.groups)
 	}
 	renderer.batch.space = frame.space
 	renderer.clip = frame.clip
+	renderer.clip_radii = frame.radii
 	renderer.world = frame.world
 	renderer.density = frame.density
 	if !frame.warp do return
@@ -118,11 +124,7 @@ transform_end :: proc(renderer: ^Renderer) {
 	inverse, ok := mat3_inverse(forward)
 	if !ok do return
 
-	to_texel := Mat3 {
-		frame.scale, 0, -frame.origin.x,
-		0, frame.scale, -frame.origin.y,
-		0, 0, 1,
-	}
+	to_texel := Mat3{frame.scale, 0, -frame.origin.x, 0, frame.scale, -frame.origin.y, 0, 0, 1}
 	h := mat3_mul(to_texel, inverse)
 	// The shader takes w <= 0 for behind the viewer, so in front must come out positive.
 	b := frame.bounds

@@ -46,9 +46,8 @@ file_panel_error :: proc(ui: ^UI) -> string {
 	return error_text
 }
 
-// The host calls this when the panel closes.
-@(private)
-shell_panel_closed :: proc(ui: ^UI, paths: []string, error := "") {
+// The host calls this when the panel closes: no paths when the user cancelled.
+input_file_panel :: proc(ui: ^UI, paths: []string, error := "") {
 	shell := &ui.shell
 	delete(shell.panel_error, ui.allocator)
 	shell.panel_error = strings.clone(error, ui.allocator)

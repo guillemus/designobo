@@ -1,8 +1,6 @@
 package dui
 
 import "base:runtime"
-import "core:strings"
-import "core:unicode/utf8"
 
 TREE_CONTENT_TAG :: 0x7ee1
 TREE_MEMORY_TAG :: 0x7ee2
@@ -365,6 +363,7 @@ tree_item_end :: proc(ui: ^UI, label: string, options: Tree_Item, open: bool) {
 	if !open do return
 
 	tree_ctx := &ui.trees[len(ui.trees) - 1]
+	invariant(len(tree_ctx.open) > 0, "dui: tree item closed with no open item")
 	pop(&tree_ctx.open)
 }
 
@@ -539,36 +538,12 @@ tree_click :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx) {
 
 @(private)
 tree_typeahead :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx, current: int, typed: string) -> int {
-	if ui.time - ui.typeahead_time > TYPEAHEAD_RESET {
-		clear(&ui.typeahead)
+	labels := make([]string, len(tree_ctx.rows), ui.temp)
+	for row, row_idx in tree_ctx.rows {
+		if !row.disabled do labels[row_idx] = row.label
 	}
 
-	ui.typeahead_time = ui.time
-	append(&ui.typeahead, typed)
-	query := strings.to_lower(string(ui.typeahead[:]), ui.temp)
-
-	first_rune, _ := utf8.decode_rune_in_string(query)
-	same_rune := true
-	for query_rune in query {
-		same_rune &&= query_rune == first_rune
-	}
-
-	start_idx := current
-	prefix := query
-	if same_rune {
-		prefix = query[:utf8.rune_size(first_rune)]
-		start_idx = current + 1
-	}
-
-	for step in 0 ..< len(tree_ctx.rows) {
-		row_idx := (start_idx + step) %% len(tree_ctx.rows)
-		row := tree_ctx.rows[row_idx]
-		if !row.disabled && strings.has_prefix(strings.to_lower(row.label, ui.temp), prefix) {
-			return row_idx
-		}
-	}
-
-	return -1
+	return typeahead_index(ui, tree_ctx.id, labels, current, typed)
 }
 
 @(private)
@@ -775,6 +750,7 @@ tree_drag :: proc(ui: ^UI, tree_ctx: ^Tree_Ctx) {
 @(private)
 tree_end :: proc(ui: ^UI, state: ^Tree_State, options: Tree, loc: runtime.Source_Code_Location) {
 	tree_ctx := &ui.trees[len(ui.trees) - 1]
+	invariant(len(tree_ctx.open) == 0, "dui: tree ended with an item still open")
 	pop(&ui.groups)
 
 	if tree_ctx.memory.deep != 0 && ui.frame > tree_ctx.memory.deep_frame {
@@ -800,6 +776,7 @@ tree_end :: proc(ui: ^UI, state: ^Tree_State, options: Tree, loc: runtime.Source
 
 	if tree_ctx.click >= 0 do tree_click(ui, tree_ctx)
 	if options.drag do tree_drag(ui, tree_ctx)
+	invariant(!tree_ctx.memory.dragging || tree_ctx.memory.drag != 0, "dui: tree is dragging no row")
 
 	focus_idx := -1
 	for row, row_idx in tree_ctx.rows {

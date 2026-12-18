@@ -372,7 +372,8 @@ state_word :: proc(host: ^Sdl_Host, node: A11y_Node, word: string) -> (on: bool,
 		alpha: f32 = 1
 		for at := node_idx; at >= 0; at = ui.nodes[at].parent {
 			n := &ui.nodes[at]
-			if .Disabled in n.flags && .Has_Disabled_Look not_in n.bits {
+			parent_disabled := n.parent >= 0 && .Disabled in ui.nodes[n.parent].flags
+			if .Disabled in n.flags && .Has_Disabled_Look not_in n.bits && !parent_disabled {
 				alpha *= 0.5
 			}
 			if .Has_Opacity in n.bits {
@@ -1320,6 +1321,10 @@ check_ax_rule :: proc(host: ^Sdl_Host, step, rule: string) {
 			// A scroll bar's arrows are the system's size; the wheel, keys and track do the same.
 			node_idx := ui_index(ui, node.id)
 			if node_idx >= 0 {
+				// Scrolled partly out of view, not small.
+				whole := ui.nodes[node_idx]
+				if whole.w >= 24 && whole.h >= 24 do continue
+
 				parent_idx := ui.nodes[node_idx].parent
 				if parent_idx >= 0 && scrollbar_part(ui.nodes[parent_idx].id, node.id) do continue
 			}

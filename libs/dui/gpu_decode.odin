@@ -258,6 +258,8 @@ decode_worker :: proc(decoder: ^Decoder) {
 		sync.mutex_lock(&decoder.mutex)
 		append(&decoder.done, decoded)
 		decoder.working -= 1
+		invariant(decoder.working >= 0, "dui: image decoder working count went negative")
+		invariant(len(decoder.done) + decoder.working <= DECODE_MAX_DONE, "dui: image decoder holds too many results")
 		sync.mutex_unlock(&decoder.mutex)
 
 		if decoder.wake != nil {

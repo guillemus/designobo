@@ -2,6 +2,7 @@ package dui
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:strings"
 
 LIST_LAYER_TAG :: 0x1a
@@ -337,6 +338,10 @@ option_enter :: proc(
 		id = sub_id(list.id, u64(option_idx) * 7919 + options.key + 1)
 	}
 
+	invariant(len(list.ids) == option_idx, "dui: list ids is out of step with the option count")
+	invariant(len(list.keys) == option_idx, "dui: list keys is out of step with the option count")
+	invariant(len(list.labels) == option_idx, "dui: list labels is out of step with the option count")
+	invariant(len(list.disabled) == option_idx, "dui: list disabled is out of step with the option count")
 	append(&list.ids, id)
 	append(&list.keys, item_key)
 	append(&list.labels, tclone(ui, label))
@@ -863,7 +868,7 @@ select :: proc(
 		append(&ui.lists, list)
 		roving_begin(ui, layer_id)
 
-		released := select_state.by_pointer && ui.pointer.released[.Left]
+		released := select_state.by_pointer && let_go(ui, .Left)
 		release_pick := -1
 		autofocus := value^
 		if !has_value && select_state.from_end {
@@ -942,6 +947,7 @@ select :: proc(
 		}
 
 		if commit >= 0 {
+			invariant(commit < len(options), "dui: select committed an option outside its options")
 			if value^ != commit {
 				value^ = commit
 				result.changed = true
@@ -1052,6 +1058,10 @@ combobox :: proc(
 	if combobox_state.active < 0 {
 		combobox_state.active = 0
 	}
+	invariant(
+		len(filtered) == 0 || (combobox_state.active >= 0 && combobox_state.active < len(filtered)),
+		"dui: combobox active item is outside the filtered options",
+	)
 
 	first_enabled := 0
 	if len(filtered) > 0 && item_disabled(options.disabled_items, filtered[0]) {
@@ -1286,8 +1296,10 @@ combobox :: proc(
 			option_id := sub_id(layer_id, u64(item_idx) + 1)
 			disabled := item_disabled(options.disabled_items, item_idx)
 			result := interact(ui, option_id)
-			if result.hovered && pointer_moved(ui) && !disabled {
+			// Options above this one are built already: build again so one shows highlighted.
+			if result.hovered && pointer_moved(ui) && !disabled && combobox_state.active != filtered_idx {
 				combobox_state.active = filtered_idx
+				ui.dirty = true
 			}
 			if result.clicked && !disabled {
 				committed = item_idx
@@ -1387,16 +1399,24 @@ TAB_CLOSE_SIZE :: 24
 
 @(private)
 tab_close_draw :: proc(ui: ^UI, node: ^Node) {
-	draw_icon(ui, .Close, rect_inset(node_rect(node), 7), (^Color)(ui.node_extras[node.extra_idx].draw_data)^)
+	draw_icon(
+		ui,
+		.Close,
+		rect_inset(node_rect(node), 7),
+		(^Color)(ui.node_extras[node.extra_idx].draw_data)^,
+	)
 }
 
 @(private)
 Tabs_State :: struct {
 	dragging:  int,
 	grab:      f32,
+	// How far the dragged tab was moved from its place in the last build, which its rect holds.
+	shift:     f32,
 	started:   bool,
 	cancelled: bool,
 	saved:     [64]int,
+	saved_len: int,
 }
 
 @(private)
@@ -1503,6 +1523,11 @@ tabs_end :: proc(
 tabs_drag :: proc(ui: ^UI, tabs_state: ^Tabs_State, options: Tabs, tab_ids: []Id) {
 	order := options.order
 	dragged := tabs_state.dragging
+	if dragged >= len(tab_ids) {
+		tabs_state.dragging = -1
+		tabs_state.started = false
+		return
+	}
 	if dragged < 0 || len(order) != len(tab_ids) {
 		return
 	}
@@ -1517,7 +1542,8 @@ tabs_drag :: proc(ui: ^UI, tabs_state: ^Tabs_State, options: Tabs, tab_ids: []Id
 	if tabs_state.cancelled do return
 
 	if tabs_state.started && key_pressed(ui, .Escape) {
-		copy(order, tabs_state.saved[:len(order)])
+		// Tabs the app added or took out since make the old order wrong: keep the new one.
+		if tabs_state.saved_len == len(order) do copy(order, tabs_state.saved[:len(order)])
 		tabs_state.cancelled = true
 		tabs_state.started = false
 		ui.dirty = true
@@ -1530,6 +1556,8 @@ tabs_drag :: proc(ui: ^UI, tabs_state: ^Tabs_State, options: Tabs, tab_ids: []Id
 	}
 
 	rect := prev_get(ui, tab_ids[dragged]).rect
+	// The dragged tab is placed from where it was laid out, which a swap moves: build again then.
+	append(&ui.rect_reads, Rect_Read{tab_ids[dragged], rect})
 	centre := pointer_pos(ui).x - tabs_state.grab
 	if !tabs_state.started {
 		if abs(centre - rect_center(rect).x) < 4 || len(order) > len(tabs_state.saved) {
@@ -1538,9 +1566,19 @@ tabs_drag :: proc(ui: ^UI, tabs_state: ^Tabs_State, options: Tabs, tab_ids: []Id
 
 		tabs_state.started = true
 		copy(tabs_state.saved[:], order)
+		tabs_state.saved_len = len(order)
 	}
 
-	if pointer_moved(ui) do ui.dirty = true
+	// The neighbours are passed by where they were laid out, which the app may change by
+	// moving tabs itself: build again then.
+	for neighbour in ([2]int{pos - 1, pos + 1}) {
+		if pos < 0 || neighbour < 0 || neighbour >= len(order) do continue
+
+		neighbour_id := tab_ids[order[neighbour]]
+		if built, built_ok := prev_get(ui, neighbour_id); built_ok {
+			append(&ui.rect_reads, Rect_Read{neighbour_id, built.rect})
+		}
+	}
 
 	if pos > 0 && centre <= rect_center(prev_get(ui, tab_ids[order[pos - 1]]).rect).x {
 		order[pos - 1], order[pos] = order[pos], order[pos - 1]
@@ -1592,6 +1630,7 @@ tabs :: proc(
 	list_box := surface_layer_box(style.list, {}, .Tab_List, options.label)
 	list_box.dir = .Row
 	list_box.gap = style.list_gap
+	list_box.align = .Center
 	enter_node(ui, list_id, list_box)
 	roving_begin(ui, list_id)
 
@@ -1659,7 +1698,12 @@ tabs :: proc(
 			tab_box.shadow = style.selected_shadow
 		}
 		if tabs_state.started && tabs_state.dragging == tab_idx {
-			tab_box.translate.x = pointer_pos(ui).x - tabs_state.grab - rect_center(result.rect).x
+			// Whole pixels, as the rect is snapped to: a fraction would move it back and forth.
+			laid_out := rect_center(result.rect).x - tabs_state.shift
+			tabs_state.shift = math.round(pointer_pos(ui).x - tabs_state.grab - laid_out)
+			tab_box.translate.x = tabs_state.shift
+		} else if tabs_state.dragging == tab_idx || tabs_state.dragging < 0 {
+			tabs_state.shift = 0
 		}
 
 		if options.closed != nil {
@@ -1679,12 +1723,13 @@ tabs :: proc(
 		label_idx := add_label_text(ui, sub_id(tab_id, 1), tab_label)
 
 		if options.closed != nil && enabled {
-			node_a11y_mut(ui, &ui.nodes[tab_node_idx]).label = node_text(ui, &ui.nodes[label_idx]).text
+			node_a11y_mut(ui, &ui.nodes[tab_node_idx]).label =
+				node_text(ui, &ui.nodes[label_idx]).text
 			close_id := sub_id(tab_id, 2)
 			if interact(ui, close_id).clicked {
 				close = tab_idx
 			}
-			if ui.pointer.released[.Middle] && result.hovered {
+			if let_go(ui, .Middle) && result.hovered {
 				close = tab_idx
 			}
 			if result.focused do ui.closes_tab = true
@@ -1732,10 +1777,20 @@ tabs :: proc(
 
 	if close >= 0 {
 		options.closed^ = close
-		if close == selected^ {
+		// The tabs after the closed one take the ids of the ones before, so a press on a tab or
+		// its close button would pass to its neighbour.
+		if ui.active != 0 && is_inside(ui, ui.active, list_id) do ui.active = 0
+		tabs_state.dragging = -1
+		tabs_state.started = false
+		tabs_state.shift = 0
+		closed_selected := close == selected^
+		if closed_selected {
 			selected^ = tabs_neighbour(options, shown, close)
 		}
 		if selected^ > close do selected^ -= 1
+		if closed_selected {
+			invariant(selected^ >= -1 && selected^ < len(labels) - 1, "dui: tab picked after a close is outside the tabs left")
+		}
 
 		if refocus && selected^ >= 0 {
 			set_focus(ui, sub_id(id, u64(selected^) + 100), true)

@@ -97,6 +97,7 @@ Gpu_Backend :: struct {
 	pass_stack:       [dynamic]Pass_Info,
 	fence:            ^sdl.GPUFence,
 	readback_fence:   ^sdl.GPUFence,
+	reset_swapchain:  bool,
 	// An offscreen renderer's window (offscreen_show).
 	shown:            ^sdl.Window,
 }
@@ -130,6 +131,8 @@ Pass_Info :: struct {
 	// What the pass's instances read: dui's gradient ramp and glyph curves, or the app's (Pass_Own).
 	ramp:     u32,
 	storage:  [2]^sdl.GPUBuffer,
+	// Device px the pass draws in, x, y, w, h; w 0: all of it.
+	scissor:  [4]f32,
 }
 
 gpu_device_init :: proc(
@@ -336,6 +339,12 @@ flush_uploads :: proc(renderer: ^Renderer) {
 	command_buffer := ensure_cmd(renderer)
 	need := len(renderer.staging)
 	direct_end(renderer)
+	if command_buffer == nil {
+		renderer.direct_pending = false
+		clear(&renderer.uploads)
+		clear(&renderer.staging)
+		return
+	}
 
 	if need > 0 && need > renderer.transfer_cap {
 		if renderer.transfer != nil {
@@ -365,6 +374,7 @@ flush_uploads :: proc(renderer: ^Renderer) {
 
 		sched_unit_end(&renderer.sched, need >> 16)
 		renderer.transfer_used = base + need
+		invariant(renderer.transfer_used <= renderer.transfer_cap, "dui: staged uploads overflow the transfer buffer")
 		renderer.transfer_frame = renderer.frame
 	}
 
@@ -630,6 +640,7 @@ direct_stage :: proc(
 
 	mem.copy(renderer.direct_map[at:], data, size)
 	renderer.direct_used = at + size
+	invariant(renderer.direct_used <= renderer.direct_cap, "dui: direct uploads overflow their buffer")
 	upload := Upload {
 		buffer = buffer,
 		at     = u32(at),
@@ -809,6 +820,7 @@ pass_open :: proc(
 
 	renderer.pass_info = info
 	renderer.pass = sdl.BeginGPURenderPass(renderer.command_buffer, &color_target, 1, nil)
+	if info.scissor[2] > 0 do pass_set_scissor(renderer, info)
 	sdl.BindGPUGraphicsPipeline(renderer.pass, info.pipeline)
 	bind_common(
 		renderer,
@@ -821,18 +833,32 @@ pass_open :: proc(
 	pass_bind(renderer, info)
 }
 
+// Whole pixels, kept inside the target.
+@(private)
+pass_set_scissor :: proc(renderer: ^Renderer, info: Pass_Info) {
+	x0 := clamp(info.scissor[0], 0, info.view[0])
+	y0 := clamp(info.scissor[1], 0, info.view[1])
+	x1 := clamp(info.scissor[0] + info.scissor[2], x0, info.view[0])
+	y1 := clamp(info.scissor[1] + info.scissor[3], y0, info.view[1])
+	scissor := sdl.Rect{i32(x0), i32(y0), i32(x1 - x0), i32(y1 - y0)}
+	sdl.SetGPUScissor(renderer.pass, scissor)
+}
+
 gpu_clear_target :: proc(renderer: ^Renderer, target: ^Target) {
 	texture := texture_of(renderer, target.texture)
 	if target.texture == 0 do return
 
 	flush_uploads(renderer)
+	command_buffer := ensure_cmd(renderer)
+	if command_buffer == nil do return
+
 	color_target := sdl.GPUColorTargetInfo {
 		texture     = texture,
 		load_op     = .CLEAR,
 		store_op    = .STORE,
 		clear_color = target.clear,
 	}
-	pass := sdl.BeginGPURenderPass(ensure_cmd(renderer), &color_target, 1, nil)
+	pass := sdl.BeginGPURenderPass(command_buffer, &color_target, 1, nil)
 	sdl.EndGPURenderPass(pass)
 	target.cleared = true
 }
@@ -869,6 +895,7 @@ gpu_pass_begin :: proc(
 		instance_bytes := ([^]u8)(instances)[:size]
 		stage_buffer(renderer, renderer.instances, u32(offset), instance_bytes, offset == 0)
 		renderer.instances_used = offset + size
+		invariant(renderer.instances_used <= renderer.instances_cap, "dui: pass instances overflow their buffer")
 		renderer.instances_frame = renderer.frame
 		vertex = renderer.instances
 	}
@@ -900,6 +927,9 @@ gpu_pass_begin :: proc(
 	}
 	if own.curves.buffer != nil || own.bands.buffer != nil {
 		info.storage = {own.curves.buffer, own.bands.buffer}
+	}
+	if target == &renderer.main && renderer.main_scissor[2] > 0 {
+		info.scissor = renderer.main_scissor
 	}
 	resize(&renderer.pass_stack, 0)
 	pass_open(renderer, info, load_op, target.clear)
@@ -996,12 +1026,14 @@ gpu_layer_begin :: proc(
 	if renderer.pass == nil || texture == 0 || int(texture) >= len(renderer.textures) do return
 
 	layer := renderer.textures[texture]
+	invariant(len(renderer.pass_stack) < LAYER_DEPTH, "dui: more layers open than LAYER_DEPTH")
 	sdl.EndGPURenderPass(renderer.pass)
 	append(&renderer.pass_stack, renderer.pass_info)
 
 	info := renderer.pass_info
 	info.texture = layer.texture
 	info.pipeline = renderer.pipeline
+	info.scissor = {}
 	info.view = {
 		f32(layer.w),
 		f32(layer.h),
@@ -1259,6 +1291,8 @@ gpu_end_frame :: proc(renderer: ^Renderer, show := true) {
 	}
 	command_buffer := ensure_cmd(renderer)
 	flush_uploads(renderer)
+	if command_buffer == nil do return
+
 	if !renderer.main.cleared {
 		gpu_clear_target(renderer, &renderer.main)
 	}
@@ -1372,7 +1406,7 @@ gpu_create_image :: proc(renderer: ^Renderer, decoded: ^Decoded) -> u32 {
 }
 
 gpu_pass_use_buffer :: proc(renderer: ^Renderer, handle: u32) {
-	if handle == 0 || int(handle) >= len(renderer.buffers) do return
+	if renderer.pass == nil || handle == 0 || int(handle) >= len(renderer.buffers) do return
 
 	renderer.pass_info.vertex = renderer.buffers[handle]
 	renderer.pass_info.offset = 0

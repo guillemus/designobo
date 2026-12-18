@@ -533,18 +533,16 @@ expect_layer :: proc(host: ^Sdl_Host, arg, step: string) {
 		tw, th = renderer.frame_w, renderer.frame_h
 	}
 	when ODIN_OS == .Darwin {
-		if !has_target && renderer.layer_has_drawables && renderer.frame_w > 0 && renderer.frame_h > 0 {
+		if !has_target &&
+		   renderer.layer_has_drawables &&
+		   renderer.frame_w > 0 &&
+		   renderer.frame_h > 0 {
 			has_target = true
 			tw, th = renderer.frame_w, renderer.frame_h
 		}
 	}
 	ok := has_target && tw == u32(width) && th == u32(height)
-	report(
-		host,
-		ok,
-		step,
-		fmt.tprintf("drawable %dx%d, window %dx%d px", tw, th, width, height),
-	)
+	report(host, ok, step, fmt.tprintf("drawable %dx%d, window %dx%d px", tw, th, width, height))
 }
 
 @(private = "file")
@@ -587,15 +585,7 @@ capture_frame :: proc(host: ^Sdl_Host) -> (Capture, bool) {
 
 	// What shows through a see-through window is the material behind it, kept out of alpha.
 	if backdrop, see_through := window_backdrop(host.window); ok && see_through {
-		for pixel_idx := 0; pixel_idx + 3 < len(pixels); pixel_idx += 4 {
-			rest := 255 - u32(pixels[pixel_idx + 3])
-			for channel in 0 ..< 3 {
-				behind := (u32(backdrop[channel]) * rest + 127) / 255
-				pixels[pixel_idx + channel] = u8(
-					min(255, u32(pixels[pixel_idx + channel]) + behind),
-				)
-			}
-		}
+		pixels_backdrop(pixels, backdrop)
 	}
 
 	return {pixels, int(w), int(h), renderer.density}, ok
@@ -1096,8 +1086,19 @@ Contrast_Miss :: struct {
 	ratio: f64,
 }
 
-// The node's contrast: text nodes by their text, controls by their boundary, and buttons by
-// their boundary or their label, whichever stands out more.
+// A segment shows its label and nothing else, unlike a checkbox or a radio with its mark.
+@(private = "file")
+holds_only_text :: proc(host: ^Sdl_Host, id: Id) -> bool {
+	node_idx := ui_node_index(host, id)
+	if node_idx < 0 do return false
+
+	first := host.ui.nodes[node_idx].first
+	return first >= 0 && host.ui.nodes[first].kind == .Text && host.ui.nodes[first].next < 0
+}
+
+// The node's contrast: text nodes by their text, controls by their boundary, and buttons and
+// segments by their boundary or their label, whichever stands out more (WCAG 1.4.11 asks for a
+// boundary only where nothing else shows the control).
 @(private = "file")
 node_contrast :: proc(
 	capture: Capture,
@@ -1159,7 +1160,8 @@ node_contrast :: proc(
 	}
 
 	edge, in_color, out_color := boundary_contrast(capture, rect, texts[:])
-	if node.role == .Button && text_ratio > edge {
+	named_by_text := node.role == .Button || holds_only_text(host, node.id)
+	if named_by_text && text_ratio > edge {
 		return text_ratio, detail, true
 	}
 

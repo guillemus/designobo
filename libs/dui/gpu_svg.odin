@@ -210,6 +210,8 @@ svg_intern :: proc(renderer: ^Renderer, markup: string, color: Color) -> int {
 
 	key := u64(source_idx) << 32 | u64(svg_color_u32(variant))
 	if id, found := svgs.ids[key]; found {
+		invariant(svgs.list[id].live, "dui: svg id map points at a dead svg")
+		invariant(svgs.list[id].source == source_idx, "dui: svg id map points at another source")
 		svgs.list[id].last_frame = renderer.frame
 		return id
 	}
@@ -245,6 +247,7 @@ svg_release :: proc(renderer: ^Renderer, id: int) {
 	delete_key(&svgs.ids, svg_key)
 	source := &svgs.sources[svg.source]
 	source.uses -= 1
+	invariant(source.uses >= 0, "dui: svg source released more often than used")
 	if source.uses <= 0 {
 		delete_key(&svgs.source_ids, source.markup)
 		delete(source.markup)
@@ -331,30 +334,7 @@ svg_raster :: proc(
 	}
 
 	if raster_w > SVG_ATLAS_MAX || raster_h > SVG_ATLAS_MAX {
-		format := i32(TEX_RGBA8)
-		bytes_per_pixel := 4
-		if mask {
-			format = TEX_R8
-			bytes_per_pixel = 1
-		}
-		raster_bytes := int(raster_w) * int(raster_h) * bytes_per_pixel
-		svg_evict_big(renderer, raster_bytes)
-
-		texture := gpu_create_texture(renderer, raster_w, raster_h, format)
-		if texture == 0 {
-			return svg_fallback(renderer, svg, mask)
-		}
-
-		big_raster := Svg_Raster {
-			texture    = texture,
-			page       = -1,
-			w          = raster_w,
-			h          = raster_h,
-			last_frame = renderer.frame,
-		}
-		svgs.rasters[key] = big_raster
-		svgs.big_bytes += raster_bytes
-		return svg_draw_bands(renderer, svg, mask, key, &svgs.rasters[key])
+		return svg_raster_big(renderer, svg, mask, key, raster_w, raster_h)
 	}
 
 	weight := int(raster_w * raster_h) / SVG_PIXELS_PER_WEIGHT
@@ -365,7 +345,7 @@ svg_raster :: proc(
 	atlas := svg_atlas(renderer, mask)
 	page_idx, x, y, allocated := shelf_alloc(renderer, atlas, raster_w, raster_h)
 	if !allocated {
-		return svg_fallback(renderer, svg, mask)
+		return svg_raster_big(renderer, svg, mask, key, raster_w, raster_h)
 	}
 
 	page := &atlas.pages[page_idx]
@@ -384,6 +364,45 @@ svg_raster :: proc(
 	svgs.rasters[key] = raster
 	svg.latest = key
 	return raster, true
+}
+
+// The icon in a texture of its own.
+@(private)
+svg_raster_big :: proc(
+	renderer: ^Renderer,
+	svg: ^Svg,
+	mask: bool,
+	key: u64,
+	raster_w, raster_h: i32,
+) -> (
+	Svg_Raster,
+	bool,
+) {
+	svgs := &renderer.svgs
+	format := i32(TEX_RGBA8)
+	bytes_per_pixel := 4
+	if mask {
+		format = TEX_R8
+		bytes_per_pixel = 1
+	}
+	raster_bytes := int(raster_w) * int(raster_h) * bytes_per_pixel
+	svg_evict_big(renderer, raster_bytes)
+
+	texture := gpu_create_texture(renderer, raster_w, raster_h, format)
+	if texture == 0 {
+		return svg_fallback(renderer, svg, mask)
+	}
+
+	big_raster := Svg_Raster {
+		texture    = texture,
+		page       = -1,
+		w          = raster_w,
+		h          = raster_h,
+		last_frame = renderer.frame,
+	}
+	svgs.rasters[key] = big_raster
+	svgs.big_bytes += raster_bytes
+	return svg_draw_bands(renderer, svg, mask, key, &svgs.rasters[key])
 }
 
 @(private)
@@ -433,6 +452,7 @@ svg_draw_bands :: proc(
 svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_Raster, rows: i32) {
 	svgs := &renderer.svgs
 	row_count := min(rows, raster.h - raster.rows)
+	invariant(raster.rows >= 0 && raster.rows < raster.h, "dui: svg row band starts outside the raster")
 	start_ms := real_ms()
 	sched_unit_begin(&renderer.sched, UNIT_SVG)
 	defer sched_unit_end(&renderer.sched, int(row_count * raster.w) / SVG_PIXELS_PER_WEIGHT)
@@ -465,6 +485,8 @@ svg_draw_rows :: proc(renderer: ^Renderer, svg: ^Svg, mask: bool, raster: ^Svg_R
 	if raster.page >= 0 {
 		atlas := svg_atlas(renderer, mask)
 		page := &atlas.pages[raster.page]
+		invariant(raster.x >= 0 && raster.y >= 0, "dui: svg cell starts outside its page")
+		invariant(raster.x + raster.w <= page.size && raster.y + raster.h <= page.size, "dui: svg cell does not fit in its page")
 		if len(page.data) == 0 {
 			gpu_texture_upload(
 				renderer,
@@ -529,6 +551,7 @@ svg_drop_raster :: proc(renderer: ^Renderer, key: u64, mask: bool) {
 	if raster.page < 0 {
 		gpu_delete_texture(renderer, raster.texture)
 		svgs.big_bytes -= svg_big_bytes(raster, mask)
+		invariant(svgs.big_bytes >= 0, "dui: svg big raster bytes went negative")
 	}
 	delete_key(&svgs.rasters, key)
 }
@@ -644,17 +667,18 @@ gpu_draw_svg :: proc(renderer: ^Renderer, command: Command) {
 
 	slot := batch_slot(&renderer.batch, raster.texture)
 	instance := Instance {
-		rect   = {draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h},
-		clip   = clip,
-		uv     = {
+		rect       = {draw_rect.x, draw_rect.y, draw_rect.w, draw_rect.h},
+		clip       = clip,
+		clip_radii = renderer.clip_radii,
+		uv         = {
 			f32(raster.x) / texture_w,
 			f32(raster.y) / texture_h,
 			f32(raster.x + raster.w) / texture_w,
 			f32(raster.y + raster.h) / texture_h,
 		},
-		color0 = {255, 255, 255, 255},
-		params = {0, 0, 0, command.opacity},
-		meta   = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
+		color0     = {255, 255, 255, 255},
+		params     = {0, 0, 0, command.opacity},
+		meta       = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
 	}
 	if mask {
 		instance.color0 = command.color

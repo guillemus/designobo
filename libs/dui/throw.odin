@@ -94,6 +94,7 @@ throwable :: proc(ui: ^UI, id: Id, value: ^f32, options: Throw) -> bool {
 		ui.dirty = true
 	}
 
+	invariant(!throw.held || !throw.gliding, "dui: throwable is held and gliding at once")
 	return throw.held || throw.gliding
 }
 

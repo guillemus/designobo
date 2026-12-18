@@ -200,13 +200,8 @@ input_pointer_cancel :: proc(ui: ^UI) {
 		}
 	}
 	pointer.ctrl_click = false
-	if ui.drag.active {
-		// the system took the gesture: cancel, as Escape does, rather than drop
-		ui.drag.active = false
-		ui.drag.cancelled = true
-		ui.dirty = true
-	}
-	ui.drag.pending = {}
+	// the system took the gesture: cancel, as Escape does, rather than drop
+	drag_cancel(ui)
 }
 
 // precise: delta is in pixels from a trackpad or Magic Mouse, which scroll areas follow as is;
@@ -273,6 +268,10 @@ input_window_focus :: proc(ui: ^UI, focused: bool) {
 	}
 }
 
+input_window_visible :: proc(ui: ^UI, visible: bool) {
+	ui.window_visible = visible
+}
+
 input_menu_result :: proc(ui: ^UI, item: Id) {
 	if item != 0 {
 		ui.native_pick = {ui.native_request.menu, item}
@@ -281,6 +280,8 @@ input_menu_result :: proc(ui: ^UI, item: Id) {
 }
 
 input_a11y :: proc(ui: ^UI, target: Id, action: A11y_Action, text: string = "", value: f64 = 0) {
+	// AT acts on what it reads, so the tree is on from here.
+	a11y_tree_set(ui, true)
 	text_start := len(ui.pending_text)
 	append(&ui.pending_text, text)
 
@@ -318,6 +319,13 @@ take_events :: proc(ui: ^UI) {
 	// sees them in order.
 	split := len(ui.pending)
 	seen_key, seen_text := false, false
+	// A press from assistive technology waits a build, in which the focused field commits what
+	// an input method holds, as a click away from it would.
+	commit_asked := ui.commit_compose
+	ui.commit_compose = false
+	edit_state := peek_state(ui, sub_id(ui.focus, EDIT_STATE_TAG), Edit_State)
+	compose_held := edit_state != nil && len(edit_state.compose) > 0 && !commit_asked
+	presses := A11y_Actions{.Press, .Confirm, .Show_Menu, .Expand, .Collapse}
 	for pending_event, pending_idx in ui.pending {
 		#partial switch pending_event.kind {
 		case .Key:
@@ -328,10 +336,40 @@ take_events :: proc(ui: ^UI) {
 			seen_key = true
 		case .Text, .Compose:
 			seen_text = true
+			compose_held ||= pending_event.kind == .Compose && pending_event.value > 0 && !commit_asked
+		case .A11y:
+			if compose_held && pending_event.action in presses && pending_event.target != ui.focus {
+				split = pending_idx
+				ui.commit_compose = true
+			}
 		}
 		if split != len(ui.pending) do break
 	}
 
+	invariant(
+		split >= 0 && split <= len(ui.pending),
+		"dui: event split is outside the pending events",
+	)
+	when DUI_ASSERTS {
+		for pending_event in ui.pending {
+			#partial switch pending_event.kind {
+			case .Text, .Drop_Text, .A11y:
+				invariant(
+					pending_event.cursor >= 0 &&
+					int(pending_event.value) >= 0 &&
+					pending_event.cursor + int(pending_event.value) <= len(text),
+					"dui: pending event text range is outside the text buffer",
+				)
+			case .Compose:
+				invariant(
+					int(pending_event.target) >= 0 &&
+					int(pending_event.value) >= 0 &&
+					int(pending_event.target) + int(pending_event.value) <= len(text),
+					"dui: pending compose text range is outside the text buffer",
+				)
+			}
+		}
+	}
 	rest := make([dynamic]Event, 0, len(ui.pending) - split, ui.temp)
 	for pending_event in ui.pending[split:] {
 		event := pending_event
@@ -375,6 +413,30 @@ take_events :: proc(ui: ^UI) {
 		}
 		kept.text = ""
 		append(&ui.pending, kept)
+	}
+
+	when DUI_ASSERTS {
+		pending_text_len := 0
+		for pending_event in ui.pending {
+			#partial switch pending_event.kind {
+			case .Text, .Drop_Text, .A11y, .Compose:
+				pending_text_len += int(pending_event.value)
+			}
+		}
+		invariant(pending_text_len == len(ui.pending_text), "dui: pending events do not account for the pending text")
+
+		key_count := 0
+		text_seen := false
+		for event in ui.events {
+			#partial switch event.kind {
+			case .Key:
+				key_count += 1
+				invariant(!text_seen, "dui: a key event was taken after text in the same frame")
+			case .Text, .Compose:
+				text_seen = true
+			}
+		}
+		invariant(key_count <= 1, "dui: more than one key event was taken in a frame")
 	}
 }
 
@@ -427,6 +489,10 @@ Key_Info :: struct {
 
 // The last key pressed: its key on the current layout, its place, and the text it typed.
 last_key_info :: proc(ui: ^UI) -> Key_Info {
+	invariant(
+		ui.last_key_text_len >= 0 && ui.last_key_text_len <= len(ui.last_key_text),
+		"dui: the last key's text length is outside its buffer",
+	)
 	return {
 		ui.last_key,
 		ui.last_code,

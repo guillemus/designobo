@@ -13,22 +13,33 @@ svg_size :: proc(markup: string) -> (Vec2, bool) {
 	height, has_height := svg_length(svg_attribute(tag, "height"))
 	view_box, has_view_box := svg_view_box(svg_attribute(tag, "viewBox"))
 
+	size := Vec2{SVG_DEFAULT_SIZE, SVG_DEFAULT_SIZE}
 	switch {
 	case has_width && has_height:
-		return {width, height}, true
+		size = {width, height}
 	case has_view_box && has_width:
-		return {width, width * view_box.y / view_box.x}, true
+		size = {width, width * view_box.y / view_box.x}
 	case has_view_box && has_height:
-		return {height * view_box.x / view_box.y, height}, true
+		size = {height * view_box.x / view_box.y, height}
 	case has_view_box:
-		return view_box, true
+		size = view_box
 	case has_width:
-		return {width, SVG_DEFAULT_SIZE}, true
+		size = {width, SVG_DEFAULT_SIZE}
 	case has_height:
-		return {SVG_DEFAULT_SIZE, height}, true
+		size = {SVG_DEFAULT_SIZE, height}
 	}
 
-	return {SVG_DEFAULT_SIZE, SVG_DEFAULT_SIZE}, true
+	// The aspect of extreme sizes can still overflow or come to nothing.
+	if !svg_positive(size.x) || !svg_positive(size.y) {
+		return {SVG_DEFAULT_SIZE, SVG_DEFAULT_SIZE}, true
+	}
+	return size, true
+}
+
+// NaN, infinite or not above zero: a size no picture can have.
+@(private)
+svg_positive :: proc(number: f32) -> bool {
+	return number > 0 && number <= max(f32)
 }
 
 @(private)
@@ -112,7 +123,7 @@ svg_length :: proc(value: string) -> (f32, bool) {
 	text := strings.trim_space(value)
 	text = strings.trim_suffix(text, "px")
 	number, ok := strconv.parse_f32(strings.trim_space(text))
-	if !ok || number <= 0 do return 0, false
+	if !ok || !svg_positive(number) do return 0, false
 
 	return number, true
 }
@@ -139,7 +150,7 @@ svg_view_box :: proc(value: string) -> (Vec2, bool) {
 		rest = rest[end:]
 	}
 
-	if count < 4 || numbers[2] <= 0 || numbers[3] <= 0 {
+	if count < 4 || !svg_positive(numbers[2]) || !svg_positive(numbers[3]) {
 		return {}, false
 	}
 

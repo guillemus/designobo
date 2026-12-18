@@ -36,7 +36,7 @@ a11y_table_place :: proc(id: Id, role: Role, place: A11y_Place) {
 }
 
 // AccessKit declares its node class on the first AT query, so the view's entry points install the
-// methods right after they return.
+// methods, these and a11y_extend's, right after they return.
 a11y_table_attrs_hook :: proc(window: rawptr) {
 	if table_attrs.children != nil do return
 
@@ -81,6 +81,7 @@ view_children :: proc "c" (self: ^NS.Object, cmd: objc.SEL) -> ^NS.Object {
 	result := table_attrs.children(self, cmd)
 	context = table_attrs.ctx
 	a11y_table_attrs_install()
+	a11y_extend()
 	return result
 }
 
@@ -89,6 +90,7 @@ view_focused :: proc "c" (self: ^NS.Object, cmd: objc.SEL) -> ^NS.Object {
 	result := table_attrs.focused(self, cmd)
 	context = table_attrs.ctx
 	a11y_table_attrs_install()
+	a11y_extend()
 	return result
 }
 
@@ -97,6 +99,7 @@ view_hit :: proc "c" (self: ^NS.Object, cmd: objc.SEL, point: NS.Point) -> ^NS.O
 	result := table_attrs.hit(self, cmd, point)
 	context = table_attrs.ctx
 	a11y_table_attrs_install()
+	a11y_extend()
 	return result
 }
 

@@ -650,7 +650,8 @@ a11y_extend_forget :: proc(win: ^Window) {
 	}
 }
 
-// The class exists only once AccessKit has made its first element, so this is retried until it does.
+// The class exists only once AccessKit has made its first element, so the view's entry points
+// (a11y_table_attrs_hook) and each tree update retry this until it does.
 a11y_extend :: proc() -> bool {
 	if ext.class != nil do return true
 

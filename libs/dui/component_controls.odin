@@ -141,7 +141,11 @@ button_flags :: proc(ui: ^UI, options: Button) -> Node_Flags {
 }
 
 button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_location) -> Result {
-	id := make_id(ui, loc, options.key)
+	return button_id(ui, make_id(ui, loc, options.key), label, options)
+}
+
+@(private)
+button_id :: proc(ui: ^UI, id: Id, label: string, options: Button) -> Result {
 	result := interact(ui, id)
 	if options.disabled || options.busy {
 		result.clicked = false
@@ -179,7 +183,9 @@ button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_loca
 	   !result.hovered &&
 	   !press_shown(ui, id) &&
 	   ui.focus != id &&
-	   (ui.box_motion_count == 0 || motion_speed(ui) <= 0 || peek_state(ui, sub_id(id, 0x7a45), Box_Motion) == nil) {
+	   (ui.box_motion_count == 0 ||
+			   motion_speed(ui) <= 0 ||
+			   peek_state(ui, sub_id(id, BOX_MOTION_TAG), Box_Motion) == nil) {
 		assert(ui.in_frame, "dui: add nodes between begin and end")
 		parent := parent_index(ui)
 		style := button_style(ui, options)
@@ -269,7 +275,7 @@ button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_loca
 				ln.kind = .Text
 				ln.flags = label_flags
 				nt_idx := i32(len(ui.node_texts))
-				append(&ui.node_texts, Node_Text{text = tclone(ui, label), style = text_style})
+				array_push(&ui.node_texts, Node_Text{text = tclone(ui, label), style = text_style})
 				ln.text_idx = nt_idx
 				ui.nodes[button_idx].end = label_idx
 			}
@@ -278,9 +284,9 @@ button :: proc(ui: ^UI, label: string, options: Button = {}, loc := #caller_loca
 			return result
 		}
 
-		append(&ui.stack, button_idx)
-		append(&ui.style_stack, text_style)
-		append(&ui.scopes, id)
+		array_push(&ui.stack, button_idx)
+		array_push(&ui.style_stack, text_style)
+		array_push(&ui.scopes, id)
 		cull_push(ui, button_idx)
 		icon_size := style.icon_size
 		icon_source(ui, id, 1, options.icon, options.icon_svg, options.icon_image, icon_size)
@@ -624,10 +630,13 @@ toggle_switch :: proc(
 			start: f32 = 0
 			if value^ do start = 1
 
-			drag.t = clamp(start + dx / travel, 0, 1)
-			ui.dirty = true
+			dragged_t := clamp(start + dx / travel, 0, 1)
+			if dragged_t != drag.t {
+				drag.t = dragged_t
+				ui.dirty = true
+			}
 		}
-		if drag.moved && ui.pointer.released[.Left] {
+		if drag.moved && let_go(ui, .Left) {
 			result.clicked = false
 			if (drag.t >= 0.5) != value^ {
 				value^ = !value^
@@ -652,6 +661,7 @@ toggle_switch :: proc(
 	thumb :=
 		tween_slice(ui, sub_id(id, 0x5717), values[:], {duration = SWITCH_DURATION, ease = EASE_IN_OUT})[0]
 	if drag.moved do thumb = drag.t
+	invariant(thumb >= 0 && thumb <= 1, "dui: switch thumb is off its track")
 
 	row_cursor: Cursor = .Default
 	if !locked do row_cursor = .Pointer
@@ -1158,12 +1168,9 @@ slider :: proc(
 	node_set_draw(ui, slider_idx, slider_draw, slider_data)
 
 	if options.value_tip && drag.tip && rect.w > 0 {
-		slider_tip(
-			ui,
-			id,
-			slider_thumb(rect, slider_data.t, thumb, vertical),
-			slider_a11y.value,
-		)
+		// The tip sits by the thumb as last laid out: a slider that moved builds again.
+		append(&ui.rect_reads, Rect_Read{id, rect})
+		slider_tip(ui, id, slider_thumb(rect, slider_data.t, thumb, vertical), slider_a11y.value)
 	}
 
 	ui.last_id = id
@@ -1180,6 +1187,7 @@ slider_tip :: proc(ui: ^UI, id: Id, thumb: Rect, content: string) {
 	layer_options := Layer_Options {
 		anchor = {mode = .Rect, rect = thumb, side = .Top, align = .Center, offset = style.offset},
 		passthrough = true,
+		keep_focus = true,
 		box = tip_box,
 	}
 	tip_id := sub_id(id, 0x71b)
@@ -1442,11 +1450,7 @@ underline_draw :: proc(ui: ^UI, node: ^Node) {
 	if nt == nil || nt.layout == nil do return
 
 	style := (^Link_Style)(ui.node_extras[node.extra_idx].draw_data)
-	draw_rect(
-		ui,
-		{node.x, node.y + node.h - 2, nt.layout.width, style.underline},
-		nt.style.color,
-	)
+	draw_rect(ui, {node.x, node.y + node.h - 2, nt.layout.width, style.underline}, nt.style.color)
 }
 
 Disclosure :: struct {
@@ -1464,7 +1468,12 @@ disclosure_end :: proc(
 	ok: bool,
 ) {
 	if ok {
-		if !open^ do ui.inert -= 1
+		// The body may fold itself: what it began with says whether it made the rest inert.
+		body_idx := ui.stack[len(ui.stack) - 1]
+		if .Inert in ui.nodes[body_idx].flags {
+			invariant(ui.inert > 0, "dui: disclosure ends with nothing inert")
+			ui.inert -= 1
+		}
 		leave(ui)
 	}
 	leave(ui)
@@ -1544,9 +1553,13 @@ disclosure :: proc(
 		body.opacity = max(amount, MIN_OPACITY)
 	}
 	if !open^ || amount <= 0 do body.height = fixed(0)
-	if !open^ do ui.inert += 1
 
-	enter_node(ui, sub_id(id, 2), body)
+	body_flags: Node_Flags
+	if !open^ {
+		ui.inert += 1
+		body_flags = {.Inert}
+	}
+	enter_node(ui, sub_id(id, 2), body, body_flags)
 
 	return true
 }

@@ -53,15 +53,19 @@ current_scope :: #force_inline proc(ui: ^UI) -> Id {
 	return ui.scopes[len(ui.scopes) - 1]
 }
 
-make_id :: #force_inline proc(ui: ^UI, loc: runtime.Source_Code_Location, key: u64 = 0) -> Id {
+make_id :: #force_inline proc(ui: ^UI, loc: runtime.Source_Code_Location, key: u64 = 0) -> Id #no_bounds_check {
 	scope := u64(ui.scopes[len(ui.scopes) - 1]) if len(ui.scopes) > 0 else 0
 	file_hash := u64(uintptr(raw_data(loc.file_path)) - uintptr(&id_base))
 	lc := (u64(loc.line) << 20) | u64(loc.column)
-	hash := mix(scope ~ (file_hash * 0x9e3779b97f4a7c15), (lc ~ 0x517cc1b727220a95) + key * 0x94d049bb133111eb)
+	hash := mix(
+		scope ~ (file_hash * 0x9e3779b97f4a7c15),
+		(lc ~ 0x517cc1b727220a95) + key * 0x94d049bb133111eb,
+	)
 
 	seen_count := seen_bump(ui, Id(hash))
 	if seen_count > 0 {
-		hash = mix(hash, u64(seen_count))
+		// Salted, or the third repeat would take the first one's sub_id(id, 2), its label's.
+		hash = mix(hash ~ 0x5ee4_7e9e_a7ed_1d5a, u64(seen_count))
 	}
 
 	if hash == 0 do hash = 1
@@ -75,11 +79,50 @@ Seen_Slot :: struct {
 	count: u32,
 }
 
-// The ids made this frame, to tell repeats apart: open addressing on the id itself, which is a
-// hash already. Slots of other frames count as empty, so a new frame clears nothing.
+Seen_Mark :: struct {
+	id:    Id,
+	count: u32,
+}
+
+// How many times id was made before in this build, to tell repeats apart. While the ids come in
+// the order they did last build, the count is last build's at the same place, as everything
+// before it was the same too; only after that is the table asked.
 @(private)
-seen_bump :: #force_inline proc(ui: ^UI, id: Id) -> (before: u32) {
+seen_bump :: #force_inline proc(ui: ^UI, id: Id) -> (before: u32) #no_bounds_check {
+	at := len(ui.seen_order)
+	if ui.seen_follows && at < len(ui.seen_last) && ui.seen_last[at].id == id {
+		before = ui.seen_last[at].count
+		when DUI_ASSERTS {
+			invariant(seen_table_bump(ui, id) == before, "dui: an id's count differs from its count last build")
+		}
+	} else {
+		before = seen_bump_slow(ui, id)
+	}
+	array_push(&ui.seen_order, Seen_Mark{id, before})
+	return before
+}
+
+@(private)
+seen_bump_slow :: #force_no_inline proc(ui: ^UI, id: Id) -> u32 {
+	if ui.seen_follows {
+		ui.seen_follows = false
+		// With asserts on, the table has had every id.
+		when !DUI_ASSERTS {
+			for mark in ui.seen_order {
+				_ = seen_table_bump(ui, mark.id)
+			}
+		}
+	}
+	return seen_table_bump(ui, id)
+}
+
+// The ids made this build: open addressing on the id itself, which is a hash already. Slots of
+// other builds count as empty, so a new build clears nothing.
+@(private)
+seen_table_bump :: #force_inline proc(ui: ^UI, id: Id) -> (before: u32) #no_bounds_check {
 	if (ui.seen_used + 1) * 10 > len(ui.seen) * 7 do seen_grow(ui)
+	invariant(len(ui.seen) > 0 && len(ui.seen) & (len(ui.seen) - 1) == 0, "dui: seen table length is not a power of two")
+	invariant(ui.seen_used < len(ui.seen), "dui: seen table is full")
 
 	mask := len(ui.seen) - 1
 	at := int(u64(id)) & mask
@@ -122,6 +165,14 @@ seen_grow :: proc(ui: ^UI) {
 seen_reset :: proc(ui: ^UI) {
 	ui.seen_frame += 1
 	ui.seen_used = 0
+	ui.seen_order, ui.seen_last = ui.seen_last, ui.seen_order
+	clear(&ui.seen_order)
+	ui.seen_follows = true
+	if cap(ui.seen_order) > 4096 && cap(ui.seen_order) > 4 * max(len(ui.seen_last), 1024) {
+		shrunk := make([dynamic]Seen_Mark, 0, max(len(ui.seen_last), 1024), ui.allocator)
+		delete(ui.seen_order)
+		ui.seen_order = shrunk
+	}
 	if ui.seen_frame == 0 {
 		for &slot in ui.seen do slot = {}
 		ui.seen_frame = 1
@@ -141,7 +192,7 @@ id :: proc(ui: ^UI, name: string) -> Id {
 @(private)
 scope_push :: proc(ui: ^UI, key: u64) {
 	new_scope_id := Id(mix(u64(current_scope(ui)), key))
-	append(&ui.scopes, new_scope_id)
+	array_push(&ui.scopes, new_scope_id)
 }
 
 @(private)

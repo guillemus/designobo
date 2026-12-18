@@ -2,9 +2,11 @@
 #+private
 package dui
 
+import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import sdl "libs/sdl3"
 
 Sdl_Host :: struct {
@@ -41,6 +43,13 @@ Sdl_Host :: struct {
 	windows:          [dynamic]^Sdl_Host,
 	main:             ^Sdl_Host,
 	want_windows:     int,
+	// Set while the loop waits for events, the only time live_resize_watch may run a frame, with
+	// the context the loop runs in.
+	waiting:          bool,
+	wait_context:     runtime.Context,
+	// A live resize is under way: set by its first step, cleared when the wait returns.
+	live_resize:      bool,
+	live_size:        [2]i32,
 }
 
 DEFAULT_WINDOW_SIZE :: [2]i32{1100, 760}
@@ -57,8 +66,60 @@ now :: proc(host: ^Sdl_Host) -> f64 {
 	}
 }
 
+when DUI_TEST {
+	@(private)
+	serve_text_cache: struct {
+		ready:     bool,
+		sdl_ready: bool,
+		key:       string,
+		renderer:  Renderer,
+		fonts:     Font_Set,
+	}
+
+	@(private)
+	serve_font_key :: proc(config: Config, density: f32) -> string {
+		b := strings.builder_make(context.temp_allocator)
+		fmt.sbprintf(
+			&b,
+			"%v|%s|%s|%s|%s|%s|%s",
+			density,
+			config.font,
+			config.font_bold,
+			config.font_mono,
+			config.font_medium,
+			config.font_italic,
+			config.font_bold_italic,
+		)
+		for fb in config.fallbacks {
+			fmt.sbprintf(&b, "|%s", fb)
+		}
+		return strings.to_string(b)
+	}
+
+	@(private)
+	serve_text_shutdown :: proc() {
+		if serve_text_cache.ready {
+			text_destroy(&serve_text_cache.renderer)
+			delete(serve_text_cache.key)
+			serve_text_cache.renderer = {}
+			serve_text_cache.key = ""
+			serve_text_cache.ready = false
+		}
+		if serve_text_cache.sdl_ready {
+			sdl.Quit()
+			serve_text_cache.sdl_ready = false
+		}
+	}
+}
+
 @(private)
 shape_tramp :: proc(user: rawptr, font: Font, size: f32, text: string, rtl: bool, out: ^Shaped) {
+	when DUI_TEST {
+		if serve.on && script_args.no_gpu && serve_text_cache.ready {
+			gpu_shape(&serve_text_cache.renderer, font, size, text, rtl, out)
+			return
+		}
+	}
 	host := (^Sdl_Host)(user)
 	gpu_shape(&host.win.gpu, font, size, text, rtl, out)
 }
@@ -82,10 +143,17 @@ substitutions_panel_tramp :: proc(user: rawptr) {
 	system_substitutions_panel()
 }
 
+// Only a wake from the app can be answered by Config.poll. Library wakes
+// (decoded images, accessibility, menus) share the SDL event across windows.
+APP_WAKE_CODE :: 3
+
 @(private)
 wake_tramp :: proc(user: rawptr) {
 	host := (^Sdl_Host)(user)
-	wake_frame(host)
+	event: sdl.Event
+	event.type = sdl.EventType(host.win.wake_event)
+	event.user.code = APP_WAKE_CODE
+	_ = sdl.PushEvent(&event)
 }
 
 host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
@@ -103,9 +171,20 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 			_ = sdl.SetHintWithPriority(sdl.HINT_VIDEO_DRIVER, "dummy", .OVERRIDE)
 		}
 	}
-	if !sdl.Init({.VIDEO}) {
-		fmt.eprintln("SDL_Init:", sdl.GetError())
-		return false
+	reuse_sdl := false
+	when DUI_TEST {
+		reuse_sdl = serve.on && script_args.no_gpu && serve_text_cache.sdl_ready
+	}
+	if reuse_sdl {
+		sdl.FlushEvents(.FIRST, .LAST)
+	} else {
+		if !sdl.Init({.VIDEO}) {
+			fmt.eprintln("SDL_Init:", sdl.GetError())
+			return false
+		}
+		when DUI_TEST {
+			if serve.on && script_args.no_gpu do serve_text_cache.sdl_ready = true
+		}
 	}
 
 	host.start = sdl.GetTicksNS()
@@ -118,7 +197,7 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		script_load(&host.script)
 		if script_args.no_gpu && !script_no_gpu_ok(&host.script, config) {
 			script_free(&host.script)
-			sdl.Quit()
+			if !serve_text_cache.sdl_ready do sdl.Quit()
 			return false
 		}
 		host.use_fake = host.script.active
@@ -178,6 +257,7 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		wake                = wake_tramp,
 		substitutions_panel = substitutions_panel_tramp,
 		native_menus        = ODIN_OS == .Darwin && !config.drawn_menus && !host.script.active,
+		os_drag             = ODIN_OS == .Darwin,
 	}
 	window_clipboard(&dui_host)
 	ui_init(&host.ui, dui_host)
@@ -203,13 +283,37 @@ host_open :: proc(host: ^Sdl_Host, config: Config) -> bool {
 		r.density = host.ui.density
 		r.hz = host.win.hz
 		refresh_rate(r)
-		if !text_init(r) do return false
-		host.ui.fonts = load_fonts(r, config)
+		when DUI_TEST {
+			if serve.on {
+				key := serve_font_key(config, host.ui.density)
+				if !serve_text_cache.ready || serve_text_cache.key != key {
+					if serve_text_cache.ready {
+						text_destroy(&serve_text_cache.renderer)
+						delete(serve_text_cache.key)
+					}
+					serve_text_cache.renderer = {}
+					serve_text_cache.renderer.density = host.ui.density
+					if !text_init(&serve_text_cache.renderer) do return false
+					serve_text_cache.fonts = load_fonts(&serve_text_cache.renderer, config)
+					serve_text_cache.key = strings.clone(key)
+					serve_text_cache.ready = true
+				}
+				host.ui.fonts = serve_text_cache.fonts
+			} else {
+				if !text_init(r) do return false
+				host.ui.fonts = load_fonts(r, config)
+			}
+		}
 	} else if !window_gpu_open(&host.win, host_gpu_setup, host) {
 		return false
 	}
-	if shown do _ = sdl.ShowWindow(host.window)
+	when DUI_TEST do host.win.ignore_occlusion = host.script.active && !host.script.activates
+	if shown {
+		_ = sdl.ShowWindow(host.window)
+		window_sync_visible(&host.win)
+	}
 
+	_ = sdl.AddEventWatch(live_resize_watch, host)
 	when DUI_TRACE do trace_open(host)
 	return true
 }
@@ -371,18 +475,27 @@ first_font :: proc(paths: []cstring) -> cstring {
 }
 
 host_close :: proc(host: ^Sdl_Host) {
+	sdl.RemoveEventWatch(live_resize_watch, host)
 	for extra in host.windows {
 		extra_close(extra)
 	}
 	delete(host.windows)
 	when DUI_TRACE do trace_close(host)
 	saved_close(host)
-	when DUI_TEST do if script_args.no_gpu do text_destroy(&host.win.gpu)
+	when DUI_TEST do if script_args.no_gpu && !serve.on do text_destroy(&host.win.gpu)
 	window_close_gpu(host)
 	when DUI_TEST do script_free(&host.script)
-	sdl.Quit()
-	// SDL_Quit drops the event watch that counts clipboard changes.
-	when ODIN_OS != .Darwin && ODIN_OS != .Windows do clip_watching = false
+	keep_sdl := false
+	when DUI_TEST {
+		keep_sdl = serve.on && script_args.no_gpu && serve_text_cache.sdl_ready
+	}
+	if keep_sdl {
+		sdl.FlushEvents(.FIRST, .LAST)
+	} else {
+		sdl.Quit()
+		// SDL_Quit drops the event watch that counts clipboard changes.
+		when ODIN_OS != .Darwin && ODIN_OS != .Windows do clip_watching = false
+	}
 }
 
 @(private)
@@ -448,7 +561,11 @@ extra_open :: proc(host: ^Sdl_Host) -> ^Sdl_Host {
 		free(extra)
 		return nil
 	}
-	if shown do _ = sdl.ShowWindow(extra.window)
+	when DUI_TEST do extra.win.ignore_occlusion = host.win.ignore_occlusion
+	if shown {
+		_ = sdl.ShowWindow(extra.window)
+		window_sync_visible(&extra.win)
+	}
 	append(&host.windows, extra)
 	return extra
 }
@@ -555,7 +672,7 @@ extra_frames :: proc(host: ^Sdl_Host) {
 		host.want_windows -= 1
 		if extra := extra_open(host); extra != nil {
 			frame(extra)
-			if !host.script.active {
+			if !host.script.active && !host.config.hidden {
 				_ = sdl.ShowWindow(extra.window)
 				_ = sdl.RaiseWindow(extra.window)
 			}
@@ -563,13 +680,44 @@ extra_frames :: proc(host: ^Sdl_Host) {
 	}
 	for extra_idx := len(host.windows) - 1; extra_idx >= 0; extra_idx -= 1 {
 		extra := host.windows[extra_idx]
+		invariant(extra.main == host, "dui: extra window points at another main host")
 		if extra.win.closed {
 			ordered_remove(&host.windows, extra_idx)
 			extra_close(extra)
 			continue
 		}
+		if window_paused(&extra.win) && !host_pending_input(extra) {
+			_ = window_trim_if_idle(&extra.win)
+			continue
+		}
 		frame(extra)
 	}
+}
+
+// Even while occluded/minimized, run a CPU frame (without GPU paint) when real input
+// arrived (e.g. an a11y press, close/quit prompt, file drop, or closed file panel).
+@(private)
+host_pending_input :: proc(h: ^Sdl_Host) -> bool {
+	return(
+		h.ui.dirty ||
+		sync.atomic_load(&h.win.a11y_dirty) ||
+		has_input(&h.ui) ||
+		h.ui.shell.close_now ||
+		h.ui.shell.quit_now ||
+		h.ui.shell.close_requested ||
+		h.ui.shell.quit_requested ||
+		h.ui.shell.panel_done ||
+		len(h.ui.shell.incoming) > 0 \
+	)
+}
+
+@(private)
+any_window_active :: proc(host: ^Sdl_Host) -> bool {
+	if !window_paused(&host.win) do return true
+	for extra in host.windows {
+		if !window_paused(&extra.win) do return true
+	}
+	return false
 }
 
 // How long the loop may sleep before some window needs a frame; -1 waits for an event.
@@ -577,6 +725,10 @@ extra_frames :: proc(host: ^Sdl_Host) {
 extra_timeout :: proc(host: ^Sdl_Host, timeout: i32) -> i32 {
 	timeout := timeout
 	for extra in host.windows {
+		if window_paused(&extra.win) {
+			if len(extra.ui.pending) > 0 do return 0
+			continue
+		}
 		if extra.out == nil || extra.out.rerun || extra.want_windows > 0 {
 			return 0
 		}
@@ -603,6 +755,9 @@ extra_timeout :: proc(host: ^Sdl_Host, timeout: i32) -> i32 {
 @(private)
 extra_all_quiet :: proc(host: ^Sdl_Host) -> bool {
 	for extra in host.windows {
+		if extra.win.closed || host_pending_input(extra) do return false
+		if window_paused(&extra.win) do continue
+		if extra.ui.repaint do return false
 		if extra.out == nil || extra.out.rerun || extra.more_frames || extra.out.next_frame {
 			return false
 		}
@@ -686,6 +841,11 @@ frame :: proc(host: ^Sdl_Host) {
 	frame_start := sdl.GetTicksNS()
 	defer host.slowest_ns = max(host.slowest_ns, sdl.GetTicksNS() - frame_start)
 	busy := host.config.busy != nil && host.config.busy(&host.ui, host.data)
+	host.win.keep_a11y = host.config.keep_a11y_tree
+	when DUI_TEST {
+		script_host := host.main if host.main != nil else host
+		host.win.keep_a11y ||= script_host.script.active
+	}
 	window_frame_begin(&host.win, busy)
 
 	window_width, window_height: i32
@@ -702,7 +862,10 @@ frame :: proc(host: ^Sdl_Host) {
 		wake_before = host.out.wake_at
 		// An animation's next frame was due soon anyway, so this frame shows it further along:
 		// what changed is time, not the move, and skipping the move was right.
-		if wake_before > 0 && wake_before - host.ui.time <= FRAME_WAKE + 1e-6 do check_skip = false
+		until_wake := wake_before - host.ui.time
+		if wake_before > 0 && until_wake <= FRAME_WAKE + WAKE_LATE + 1e-6 {
+			check_skip = false
+		}
 	}
 
 	build_ns, end_ns: u64
@@ -743,14 +906,45 @@ frame :: proc(host: ^Sdl_Host) {
 		}
 	}
 	host.win.direct_ok = direct_ok
+	skip_paint := false
+	when DUI_TEST {
+		in_fast_phase :=
+			(host.script.idle && out.next_frame && now(host) + 0.05 < host.script.idle_until) ||
+			now(host) < host.script.wait_until ||
+			len(host.script.queue) > 0
+		skip_paint =
+			host.script.active &&
+			host.win.offscreen &&
+			!script_args.no_gpu &&
+			!host.script.record.on &&
+			host.config.on_rendered == nil &&
+			host.script.pending_shot == "" &&
+			!host.script.needs_each_paint &&
+			in_fast_phase &&
+			sdl.GetTicksNS() >= host.script.hold_until &&
+			host.paints > 0 &&
+			!host.more_frames &&
+			!host.win.gpu.held
+		if skip_paint {
+			for &cmd in commands {
+				if cmd.kind == .Image || cmd.kind == .Svg {
+					skip_paint = false
+					break
+				}
+			}
+		}
+	}
 	render_start := sdl.GetTicksNS()
-	if window_paint(&host.win, out, commands) {
+	if skip_paint {
+		host.win.painted = false
+		host.paint_at = now(host)
+	} else if window_paint(&host.win, out, commands) {
 		host.stats.render_ms = f64(host.rendered_at - render_start) / NS_PER_MS
 		host.stats.present_ms = f64(sdl.GetTicksNS() - host.rendered_at) / NS_PER_MS
 		host.stats.paints += 1
 		host.paints += 1
 		host.paint_at = now(host)
-	} else if !host.more_frames && !out.next_frame {
+	} else if window_paused(&host.win) || (!host.more_frames && !out.next_frame) {
 		allow_trim := true
 		when DUI_TEST {
 			if host.script.record.on || host.script.pending_shot != "" {
@@ -782,4 +976,55 @@ frame :: proc(host: ^Sdl_Host) {
 
 wake_frame :: proc(host: ^Sdl_Host) {
 	window_wake(&host.win)
+}
+
+// While a window is resized, macOS and Windows run their own event loop and SDL_WaitEvent doesn't
+// return until the drag ends. SDL sends WINDOW_EXPOSED with data1 = 1 to event watches at 60 Hz
+// meanwhile, so frames are drawn from here: on each resize as it happens, which keeps the content
+// in step with the window's edge, and on the timer for animations. Linux and the web never send it.
+@(private)
+live_resize_watch :: proc "c" (user: rawptr, event: ^sdl.Event) -> bool {
+	host := (^Sdl_Host)(user)
+	if !host.waiting || host.quit do return true
+
+	live_step := false
+	#partial switch event.type {
+	case .WINDOW_EXPOSED:
+		live_step = event.window.data1 == 1
+		if live_step do host.live_resize = true
+	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED:
+		live_step = host.live_resize
+	}
+	if !live_step do return true
+
+	context = host.wait_context
+	host.waiting = false
+	defer host.waiting = true
+	target := host
+	for extra in host.windows {
+		if sdl.GetWindowID(extra.window) == event.window.windowID do target = extra
+	}
+	live_resize_frame(target)
+	return true
+}
+
+// Runs at 60 Hz during the drag: draws when the size changed or something animates.
+@(private)
+live_resize_frame :: proc(host: ^Sdl_Host) {
+	pixel_size: [2]i32
+	_ = sdl.GetWindowSizeInPixels(host.window, &pixel_size.x, &pixel_size.y)
+	resized := pixel_size != host.live_size
+	animating := host.more_frames || (host.out != nil && host.out.next_frame)
+	if !resized && !animating do return
+
+	host.live_size = pixel_size
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
+	if resized {
+		window_titlebar_measure(&host.win)
+		window_repaint(&host.win)
+	}
+	host.win.gpu.live_resize = true
+	frame(host)
+	host.win.gpu.live_resize = false
 }

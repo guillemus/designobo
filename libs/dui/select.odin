@@ -1,5 +1,6 @@
 package dui
 
+import "core:slice"
 import "core:strings"
 
 Sel_Frame :: struct {
@@ -35,6 +36,10 @@ Region_Sel :: struct {
 	has_goal:    bool,
 	primary_a:   Sel_Pt,
 	primary_b:   Sel_Pt,
+	// Where in the text the pointer holding it was last found.
+	held_at:     Sel_Pt,
+	// When dragging past an edge last scrolled.
+	auto_time:   f64,
 }
 
 REGION_TAG :: 0x5e1ec
@@ -123,7 +128,7 @@ sel_offset :: proc(ui: ^UI, node: ^Node, rect: Rect, pos: Vec2) -> int {
 		wrap_w: f32 = 0
 		if .Wrap in node.bits do wrap_w = max(text_w, 1)
 
-		rich_layout := layout_rich(ui, nt.spans, nt.style, wrap_w, ui.temp)
+		rich_layout := layout_rich_node(ui, node, wrap_w)
 		return rich_offset_at(ui, rich_layout, local, text_w, node.text_align)
 	}
 
@@ -175,7 +180,11 @@ sel_hit :: proc(ui: ^UI, items: []i32, pos: Vec2) -> (Sel_Pt, bool) {
 		return {node.id, nlen}, true
 	}
 
-	return {node.id, sel_offset(ui, node, best_rect, pos)}, true
+	nt := node_text(ui, node)
+	text_len := len(nt.text) if nt != nil else 0
+	off := sel_offset(ui, node, best_rect, pos)
+	invariant(off >= 0 && off <= text_len, "dui: hit-tested text offset is out of range")
+	return {node.id, off}, true
 }
 
 @(private)
@@ -189,17 +198,14 @@ sel_over_text :: proc(ui: ^UI, items: []i32, pos: Vec2) -> bool {
 		if nt == nil do continue
 
 		text_w := sel_text_w(node, previous.rect)
-		text_origin := Vec2 {
-			previous.rect.x + node.pad.left,
-			previous.rect.y + node.pad.top,
-		}
+		text_origin := Vec2{previous.rect.x + node.pad.left, previous.rect.y + node.pad.top}
 		local := pos - text_origin
 
 		if nt.spans != nil {
 			wrap_w: f32 = 0
 			if .Wrap in node.bits do wrap_w = max(text_w, 1)
 
-			rich_layout := layout_rich(ui, nt.spans, nt.style, wrap_w, ui.temp)
+			rich_layout := layout_rich_node(ui, node, wrap_w)
 			for line in rich_layout.lines {
 				line_x := rich_line_x(rich_layout, line, text_w, node.text_align)
 				inside_y := local.y >= line.y && local.y < line.y + line.h
@@ -242,7 +248,7 @@ sel_word :: proc(ui: ^UI, items: []i32, point: Sel_Pt, mode: int) -> (Sel_Pt, Se
 }
 
 @(private)
-sel_autoscroll :: proc(ui: ^UI) -> bool {
+sel_autoscroll :: proc(ui: ^UI, region: ^Region_Sel) {
 	for stack_idx := len(ui.stack) - 1; stack_idx >= 0; stack_idx -= 1 {
 		node_idx := ui.stack[stack_idx]
 		node := &ui.nodes[node_idx]
@@ -250,9 +256,7 @@ sel_autoscroll :: proc(ui: ^UI) -> bool {
 
 		previous, ok := prev_get(ui, node.id)
 		scroll := scroll_state(ui, node.id)
-		if !ok || scroll == nil {
-			return false
-		}
+		if !ok || scroll == nil do return
 
 		pointer_y := pointer_pos(ui).y
 		overshoot: f32
@@ -262,25 +266,32 @@ sel_autoscroll :: proc(ui: ^UI) -> bool {
 		if pointer_y > previous.rect.y + previous.rect.h {
 			overshoot = pointer_y - previous.rect.y - previous.rect.h
 		}
-		if overshoot == 0 do return false
+		if overshoot == 0 do return
 
 		max_scroll := max_offset(scroll)
 		step := clamp(overshoot, -AUTOSCROLL_MAX_STEP, AUTOSCROLL_MAX_STEP) * AUTOSCROLL_SPEED
 		new_offset := clamp(scroll.offset.y + step, 0, max_scroll.y)
-		if new_offset == scroll.offset.y do return false
+		if new_offset == scroll.offset.y do return
 
+		// At its own pace, not once a build: each would scroll on and select more.
+		if ui.time < region.auto_time + AUTOSCROLL_WAKE {
+			wake(ui, region.auto_time + AUTOSCROLL_WAKE)
+			return
+		}
+		region.auto_time = ui.time
 		scroll.offset.y = new_offset
 		scroll.last_active = ui.time
+		ui.dirty = true
 		wake(ui, ui.time + AUTOSCROLL_WAKE)
-		return true
+		return
 	}
-
-	return false
 }
 
 @(private)
 region_end :: proc(ui: ^UI) {
+	invariant(len(ui.sel_regions) > 0, "dui: region_end called with no selection region open")
 	frame := pop(&ui.sel_regions)
+	invariant(frame.items >= 0 && frame.items <= len(ui.sel_items), "dui: selection frame items index is out of range")
 	region_node := frame.node
 	items := ui.sel_items[frame.items:]
 	id := ui.nodes[region_node].id
@@ -294,11 +305,13 @@ region_end :: proc(ui: ^UI) {
 		result.focused = true
 	}
 
+	// A selection cleared while the button is held ends the drag too, until the next press.
 	anchor_gone := sel_index(ui, items, region.anchor.id) < 0
 	head_gone := sel_index(ui, items, region.head.id) < 0
 	if region.anchor.id != 0 && (anchor_gone || head_gone) {
 		region.anchor = {}
 		region.head = {}
+		region.mode = 0
 	}
 
 	pressed_outside := (ui.pointer.pressed[.Left] || ui.pointer.pressed[.Right]) && !result.hovered
@@ -306,6 +319,7 @@ region_end :: proc(ui: ^UI) {
 	if region.anchor.id != 0 && !region.menu_open && (pressed_outside || focus_outside) {
 		region.anchor = {}
 		region.head = {}
+		region.mode = 0
 		ui.dirty = true
 	}
 
@@ -345,23 +359,24 @@ region_end :: proc(ui: ^UI) {
 			}
 		}
 	} else if ui.active == id && ui.pointer.down[.Left] && region.mode != 0 {
-		scrolled := sel_autoscroll(ui)
-		if pointer_moved(ui) || scrolled {
-			if point, ok := sel_hit(ui, items, pointer_pos(ui)); ok {
-				if region.mode == SEL_MODE_CHAR {
-					region.head = point
+		sel_autoscroll(ui, region)
+		// In every build, as the wheel may move the text under a pointer that is still.
+		if point, ok := sel_hit(ui, items, pointer_pos(ui)); ok {
+			region.held_at = point
+			before := [2]Sel_Pt{region.anchor, region.head}
+			if region.mode == SEL_MODE_CHAR {
+				region.head = point
+			} else {
+				word_start, word_end := sel_word(ui, items, point, region.mode)
+				if sel_before(ui, items, word_start, region.drag_a) {
+					region.anchor = region.drag_b
+					region.head = word_start
 				} else {
-					word_start, word_end := sel_word(ui, items, point, region.mode)
-					if sel_before(ui, items, word_start, region.drag_a) {
-						region.anchor = region.drag_b
-						region.head = word_start
-					} else {
-						region.anchor = region.drag_a
-						region.head = word_end
-					}
+					region.anchor = region.drag_a
+					region.head = word_end
 				}
-				ui.dirty = true
 			}
+			if before != {region.anchor, region.head} do ui.dirty = true
 		}
 	}
 
@@ -370,8 +385,11 @@ region_end :: proc(ui: ^UI) {
 	region_node_ptr := &ui.nodes[region_node]
 	if region_node_ptr.cursor == .Default {
 		selecting := ui.active == id && region.mode != 0
-		if (selecting || result.hovered) && sel_over_text(ui, items, pointer_pos(ui)) {
-			region_node_ptr.cursor = .Text
+		// Whether the pointer is over text waits for where this build puts it.
+		if (selecting || result.hovered) && ui.cursor_region == 0 {
+			ui.cursor_region = id
+			ui.cursor_items = slice.clone(items, ui.temp)
+			ui.cursor_held = selecting && !ui.pointer.pressed[.Left]
 		}
 	}
 
@@ -442,6 +460,7 @@ region_end :: proc(ui: ^UI) {
 		}
 	}
 
+	invariant((region.anchor.id == 0) == (region.head.id == 0), "dui: selection anchor and head are not cleared together")
 	sel_mark(ui, items, region)
 }
 
@@ -459,6 +478,9 @@ region_range :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) -> (int, int, S
 
 	start_idx := sel_index(ui, items, start.id)
 	end_idx := sel_index(ui, items, end.id)
+	invariant(start_idx >= 0 && end_idx >= 0, "dui: a selection endpoint is not in the region's items")
+	invariant(start_idx <= end_idx, "dui: selection range is reversed")
+	invariant(start_idx < len(items) && end_idx < len(items), "dui: selection range item is out of bounds")
 	return start_idx, end_idx, start, end
 }
 
@@ -495,6 +517,7 @@ sel_mark :: proc(ui: ^UI, items: []i32, region: ^Region_Sel) {
 		lo, hi := item_bounds(item_idx, start_idx, end_idx, start, end, text_len)
 		nt.sel_lo = i32(clamp(lo, 0, text_len))
 		nt.sel_hi = i32(clamp(hi, 0, text_len))
+		invariant(nt.sel_lo >= 0 && nt.sel_lo <= nt.sel_hi && int(nt.sel_hi) <= text_len, "dui: marked selection range is out of the text")
 	}
 }
 
@@ -604,7 +627,7 @@ sel_caret :: proc(ui: ^UI, items: []i32, point: Sel_Pt) -> (Vec2, f32, bool) {
 		wrap_w: f32 = 0
 		if .Wrap in node.bits do wrap_w = max(text_w, 1)
 
-		rich_layout := layout_rich(ui, nt.spans, nt.style, wrap_w, ui.temp)
+		rich_layout := layout_rich_node(ui, node, wrap_w)
 		for pass in 0 ..< 2 {
 			for line in rich_layout.lines {
 				for frag in rich_layout.frags[line.first:line.first + line.count] {

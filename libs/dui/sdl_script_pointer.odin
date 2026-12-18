@@ -29,6 +29,8 @@ Momentum :: struct {
 	pos:      [2]f32,
 	window:   sdl.WindowID,
 	running:  bool,
+	virtual:  bool,
+	next_at:  f64,
 }
 
 pointer_momentum: Momentum
@@ -759,10 +761,58 @@ momentum_start :: proc(host: ^Sdl_Host, velocity: [2]f32) {
 	momentum.pos = host.ui.pointer.raw_pos * window_units(host.window)
 	momentum.window = sdl.GetWindowID(host.window)
 	momentum.running = true
+	momentum.virtual = script_args.virtual
+	momentum.next_at = now(host) + f64(MOMENTUM_MS) / 1000
 	gen := momentum.gen
+	use_virtual := momentum.virtual
 	sdl.UnlockMutex(momentum.lock)
 
-	_ = sdl.AddTimer(MOMENTUM_MS, momentum_tick, rawptr(uintptr(gen)))
+	if !use_virtual {
+		_ = sdl.AddTimer(MOMENTUM_MS, momentum_tick, rawptr(uintptr(gen)))
+	}
+}
+
+@(private)
+momentum_virtual_tick :: proc(host: ^Sdl_Host) {
+	momentum := &pointer_momentum
+	if !momentum.running || !momentum.virtual do return
+	current := now(host)
+	if current < momentum.next_at do return
+
+	momentum.velocity *= math.pow(f32(MOMENTUM_DECAY_PER_MS), MOMENTUM_MS)
+	if abs(momentum.velocity.x) < MOMENTUM_STOP && abs(momentum.velocity.y) < MOMENTUM_STOP {
+		momentum.running = false
+		return
+	}
+
+	delta := momentum.velocity * MOMENTUM_MS / 1000
+	event: sdl.Event
+	event.type = .MOUSE_WHEEL
+	event.wheel.windowID = momentum.window
+	event.wheel.x = -delta.x / WHEEL_STEP
+	event.wheel.y = delta.y / WHEEL_STEP
+	event.wheel.mouse_x = momentum.pos.x
+	event.wheel.mouse_y = momentum.pos.y
+	_ = sdl.PushEvent(&event)
+	momentum.next_at = max(momentum.next_at + f64(MOMENTUM_MS) / 1000, current + f64(MOMENTUM_MS) / 1000)
+}
+
+@(private)
+momentum_virtual_timeout :: proc(current: f64) -> i32 {
+	momentum := &pointer_momentum
+	if !momentum.running || !momentum.virtual do return -1
+	if current >= momentum.next_at do return 0
+	return i32((momentum.next_at - current) * 1000) + 1
+}
+
+@(private)
+momentum_real_running :: proc() -> bool {
+	momentum := &pointer_momentum
+	if momentum.lock == nil do return false
+
+	sdl.LockMutex(momentum.lock)
+	defer sdl.UnlockMutex(momentum.lock)
+	return momentum.running && !momentum.virtual
 }
 
 @(private)

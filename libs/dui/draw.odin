@@ -1,5 +1,7 @@
 package dui
 
+import "core:fmt"
+import "core:mem"
 import "core:slice"
 
 Command_Kind :: enum u8 {
@@ -30,14 +32,14 @@ Command :: struct {
 	border_style: Border_Style,
 	rtl:          bool,
 	_:            u8,
-	using _: struct #raw_union {
-		using _rect: struct {
+	using _:      struct #raw_union {
+		using _rect:  struct {
 			gradient:     ^Gradient,
 			border_sides: Pad,
 			border:       Color,
 			border_width: f32,
 		},
-		using _text: struct {
+		using _text:  struct {
 			text: string,
 			font: Font,
 			size: f32,
@@ -46,16 +48,20 @@ Command :: struct {
 			image: string,
 			uv:    Rect,
 		},
-		using _line: struct {
+		using _line:  struct {
 			a, b: Vec2,
 		},
-		using _gpu: struct {
+		using _gpu:   struct {
 			user:     rawptr,
 			callback: rawptr,
 			id:       Id,
 		},
-		using _mat: struct {
+		using _mat:   struct {
 			mat: Mat3,
+		},
+		// Top left, top right, bottom right, bottom left.
+		using _clip:  struct {
+			clip_radii: [4]f32,
 		},
 	},
 }
@@ -195,14 +201,51 @@ draw_host :: proc(ui: ^UI, rect: Rect, user: rawptr) {
 	append(&ui.commands, Command{kind = .Host, rect = rect, user = user})
 }
 
+// Clips what is drawn after it to rect with rounded corners, within the clip already there, until
+// the matching draw_clip_end: a canvas's save, clip(roundRect) and restore.
+draw_clip_begin :: proc(ui: ^UI, rect: Rect, radius: f32 = 0) {
+	append(&ui.draw_clips, Saved_Clip{ui.paint_clip, ui.paint_clip_radii})
+
+	corner_radius := min(radius, rect.w / 2, rect.h / 2)
+	ui.paint_clip, ui.paint_clip_radii = clip_within(ui, rect, corner_radius, ui.paint_clip)
+	set_clip(ui, ui.paint_clip, true, ui.paint_clip_radii)
+}
+
+// Puts back the clip from before the matching draw_clip_begin.
+draw_clip_end :: proc(ui: ^UI) {
+	assert(len(ui.draw_clips) > 0, "dui: draw_clip_end without draw_clip_begin")
+
+	saved := pop(&ui.draw_clips)
+	ui.paint_clip = saved.rect
+	ui.paint_clip_radii = saved.radii
+	restore_clip(ui, saved.rect)
+}
+
 @(private)
-set_clip :: proc(ui: ^UI, rect: Rect, on: bool) {
+Saved_Clip :: struct {
+	rect:  Rect,
+	radii: [4]f32,
+}
+
+// After an app's draw: closes the clips it left open, so they don't cut what paints after it.
+@(private)
+draw_clips_close :: proc(ui: ^UI) {
+	open_count := len(ui.draw_clips)
+	for len(ui.draw_clips) > 0 {
+		draw_clip_end(ui)
+	}
+	fmt.assertf(open_count == 0, "dui: %d draw_clip_begin(s) without draw_clip_end", open_count)
+}
+
+@(private)
+set_clip :: proc(ui: ^UI, rect: Rect, on: bool, radii: [4]f32 = {}) {
 	command := Command {
 		kind = .Clip,
-		rect = rect,
+		rect = {0, 0, -1, -1},
 	}
-	if !on {
-		command.rect = {0, 0, -1, -1}
+	if on {
+		command.rect = rect
+		command.clip_radii = radii
 	}
 
 	command_count := len(ui.commands)
@@ -211,6 +254,73 @@ set_clip :: proc(ui: ^UI, rect: Rect, on: bool) {
 		return
 	}
 	append(&ui.commands, command)
+}
+
+// Back to clip, the one around the box that set its own.
+@(private)
+restore_clip :: proc(ui: ^UI, clip: Rect) {
+	on := clip != ui.full_clip || ui.paint_clip_radii != {}
+	set_clip(ui, clip, on, ui.paint_clip_radii)
+}
+
+// What clip's rounded corners leave of inner's, a rect within it.
+@(private)
+clip_radii_inside :: proc(clip: Rect, radii: [4]f32, inner: Rect) -> [4]f32 {
+	if radii == {} do return {}
+
+	left := inner.x - clip.x
+	top := inner.y - clip.y
+	right := clip.x + clip.w - inner.x - inner.w
+	bottom := clip.y + clip.h - inner.y - inner.h
+	return {
+		max(radii[0] - max(left, top), 0),
+		max(radii[1] - max(right, top), 0),
+		max(radii[2] - max(right, bottom), 0),
+		max(radii[3] - max(left, bottom), 0),
+	}
+}
+
+// How far the border covers the boxes in it on each side.
+@(private)
+node_border :: proc(ui: ^UI, node: ^Node) -> Pad {
+	if node.border.a == 0 || .Border_Above in node.bits do return {}
+
+	if .Has_Border_Sides in node.bits {
+		sides := ui.node_extras[node.extra_idx].border_sides
+		if sides != {} do return sides
+	}
+	return all(node.border_width)
+}
+
+// What a clipping box shows of the boxes in it, within clip: the inside of its border, corners
+// included, as CSS overflow does.
+@(private)
+node_clip :: proc(ui: ^UI, node: ^Node, clip: Rect) -> (Rect, [4]f32) {
+	rect := node_rect(node)
+	border := node_border(ui, node)
+	inside := Rect {
+		rect.x + border.left,
+		rect.y + border.top,
+		max(rect.w - border.left - border.right, 0),
+		max(rect.h - border.top - border.bottom, 0),
+	}
+	radius := min(node.radius, rect.w / 2, rect.h / 2)
+	inside_radii := clip_radii_inside(rect, radius, inside)
+	return clip_within(ui, inside, inside_radii, clip)
+}
+
+// What a rounded rect shows within clip, the clip paint is in: their overlap, with the corners of
+// both.
+@(private)
+clip_within :: proc(ui: ^UI, rect: Rect, radii: [4]f32, clip: Rect) -> (Rect, [4]f32) {
+	shown := rect_intersect(rect, clip)
+	own := clip_radii_inside(rect, radii, shown)
+	around := clip_radii_inside(clip, ui.paint_clip_radii, shown)
+	shown_radii: [4]f32
+	for corner in 0 ..< 4 {
+		shown_radii[corner] = max(own[corner], around[corner])
+	}
+	return shown, shown_radii
 }
 
 text_origin :: #force_inline proc(text_layout: ^Text_Layout, line: Line, x, y: f32) -> Vec2 {
@@ -246,6 +356,11 @@ visible_span :: proc(
 	if clip.w < 0 do return
 
 	clusters := line.shape.clusters[:]
+	when DUI_ASSERTS {
+		for i in 1 ..< len(clusters) {
+			invariant(clusters[i - 1].x <= clusters[i].x, "dui: left-to-right clusters are not sorted by x")
+		}
+	}
 	rel_start := line.start - line.para_start
 	rel_end := line.end - line.para_start
 	margin := 8 * text_layout.size
@@ -360,6 +475,10 @@ draw_selection :: proc(
 	high := max(a, b)
 	if low == high do return
 
+	// High contrast shows every text selection in the system highlight, whatever the app's colours.
+	color := color
+	if ui.system.forced_colors do color = FORCED_HIGHLIGHT
+
 	for line, line_idx in text_layout.lines {
 		start := max(low, line.start)
 		end := min(high, line.end)
@@ -425,11 +544,29 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		_ = memo_replay_paint(ui, node_idx, rect, clip, parent)
 		return
 	}
+	// Recorded already by paint_unseen, from the node that holds it, or stopped where that did.
+	in_unseen := node_idx > ui.paint_unseen[0] && node_idx < ui.paint_unseen[1]
+	if in_unseen && node.end < ui.paint_unseen[1] {
+		invariant(ui.current[node_idx].id == node.id, "dui: an unseen node was not recorded")
+		return
+	}
+	if !in_unseen {
+		seen := rect_intersect(rect, clip)
+		if (seen.w <= 0 || seen.h <= 0) && paint_unseen(ui, node_idx, clip, parent) do return
+	}
 	is_memo_rec := .Memo_Record in bits
 	memo_cmd_start := len(ui.commands) if is_memo_rec else 0
 	memo_hit_start := len(ui.hits) if is_memo_rec else 0
 	special := bits & SPECIAL_PAINT_BITS != {}
 
+	around_radii := ui.paint_clip_radii
+	around_clip := clip
+	// From before the transform, so a hidden source takes its Transform_Begin with its Transform_End.
+	is_drag_source := ui.drag.active && node.id == ui.drag.source
+	if is_drag_source {
+		ui.drag_command_start = len(ui.commands)
+		ui.drag.painted = rect
+	}
 	transformed := false
 	saved_world: Mat3
 	saved_frame: i32
@@ -440,6 +577,8 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		world := mat3_mul(ui.paint_world, local)
 		inverse, ok := mat3_inverse(world)
 		if back || !ok {
+			invariant(node.end >= node_idx, "dui: node ends before it starts")
+			invariant(int(node.end) < len(ui.nodes), "dui: node end is past the tree")
 			for skip in node_idx ..= node.end {
 				ui.current[skip] = {}
 			}
@@ -458,19 +597,17 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 			Command{kind = .Transform_Begin, mat = local, rect = paint_bounds(ui, node_idx)},
 		)
 		clip = UNCLIPPED
+		ui.paint_clip_radii = {}
 		transformed = true
 	}
 
-	alpha_changed := .Disabled in flags && .Has_Disabled_Look not_in bits
+	// Faded once, by the outermost box disabled.
+	parent_disabled := node.parent >= 0 && .Disabled in ui.nodes[node.parent].flags
+	alpha_changed := .Disabled in flags && .Has_Disabled_Look not_in bits && !parent_disabled
 	saved_alpha: f32
 	if alpha_changed {
 		saved_alpha = ui.paint_alpha
 		ui.paint_alpha = ui_alpha(ui) * 0.5
-	}
-	is_drag_source := ui.drag.active && node.id == ui.drag.source
-	if is_drag_source {
-		ui.drag_command_start = len(ui.commands)
-		ui.drag.painted = rect
 	}
 	grouped := .Has_Opacity in bits
 	if grouped {
@@ -485,8 +622,8 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		append(
 			&ui.commands,
 			Command {
-				kind    = .Group_Begin,
-				rect    = gbounds,
+				kind = .Group_Begin,
+				rect = gbounds,
 				opacity = ui.node_extras[node.extra_idx].opacity,
 			},
 		)
@@ -494,14 +631,26 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 
 	visible_rect := rect_intersect(rect, clip)
 	visible := visible_rect.w > 0 && visible_rect.h > 0
-	if .Hit in flags && visible {
+	// A look that moves the box still takes the pointer where the box rests, or the box would
+	// leave a pointer at its edge, lose the look, come back, and so on.
+	hit_rect := visible_rect
+	hit_radius := node.radius
+	if .Hit in flags && node.extra_idx >= 0 {
+		extra := &ui.node_extras[node.extra_idx]
+		if extra.look_shift != {} {
+			rest := Rect{rect.x - extra.look_shift.x, rect.y - extra.look_shift.y, rect.w, rect.h}
+			hit_rect = rect_intersect(rect_union(rect, rest), clip)
+		}
+		hit_radius -= extra.look_round
+	}
+	if .Hit in flags && hit_rect.w > 0 && hit_rect.h > 0 {
 		append(
 			&ui.hits,
 			Hit {
 				id = node.id,
-				rect = visible_rect,
+				rect = hit_rect,
 				flags = flags,
-				radius = node.radius,
+				radius = hit_radius,
 				frame = ui.paint_frame,
 			},
 		)
@@ -509,6 +658,7 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 
 	parent_width := node.w
 	if node.parent >= 0 {
+		invariant(node.parent < node_idx, "dui: node parent is not earlier in the tree")
 		parent_width = ui.nodes[node.parent].w
 	}
 	ui.current[node_idx] = Prev {
@@ -522,6 +672,7 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		flags         = flags,
 		frame         = ui.paint_frame,
 		cursor        = node.cursor,
+		snapped       = node.snapped,
 	}
 	if .Culled in flags {
 		remember_culled_run(ui, node, rect, clip, parent_width)
@@ -649,9 +800,10 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	clipped := .Clip in flags
 	if node.first >= 0 {
 		child_clip := clip
+		clip_radii := ui.paint_clip_radii
 		if clipped {
-			child_clip = visible_rect
-			set_clip(ui, child_clip, true)
+			child_clip, ui.paint_clip_radii = node_clip(ui, node, clip)
+			set_clip(ui, child_clip, true, ui.paint_clip_radii)
 		}
 
 		scroll_changed := .Scroll_Y in flags
@@ -694,7 +846,8 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 			ui.paint_scroll = saved_scroll
 		}
 		if clipped {
-			set_clip(ui, clip, clip != ui.full_clip)
+			ui.paint_clip_radii = clip_radii
+			restore_clip(ui, clip)
 		}
 	}
 
@@ -702,7 +855,11 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 		paint_border(ui, &ui.nodes[node_idx], rect)
 	}
 
-	if node.id == ui.focus && ui.focus_visible && ui.window_focused && .Focusable in flags && .Has_Focus_Look not_in bits {
+	if node.id == ui.focus &&
+	   ui.focus_visible &&
+	   ui.window_focused &&
+	   .Focusable in flags &&
+	   .Has_Focus_Look not_in bits {
 		draws_own_focus := .Text_Input in flags || .Selectable in flags
 		if !draws_own_focus {
 			ring := ui.styles.focus_ring
@@ -725,6 +882,12 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 	}
 	if is_drag_source {
 		ui.drag_command_end = len(ui.commands)
+		invariant(ui.drag_command_start >= 0, "dui: drag command start was not set")
+		invariant(ui.drag_command_end >= ui.drag_command_start, "dui: drag command span is not ordered")
+		when DUI_ASSERTS {
+			drag_span := ui.commands[ui.drag_command_start:ui.drag_command_end]
+			invariant(commands_nest(drag_span, ui.temp), "dui: drag preview splits a group or transform")
+		}
 		if ui.drag.hide {
 			ui.drag_saved = make(
 				[dynamic]Command,
@@ -734,21 +897,85 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 			)
 			append(&ui.drag_saved, ..ui.commands[ui.drag_command_start:ui.drag_command_end])
 			resize(&ui.commands, ui.drag_command_start)
-			set_clip(ui, clip, clip != ui.full_clip)
+			ui.paint_clip_radii = around_radii
+			restore_clip(ui, around_clip)
 		}
 	}
 	if alpha_changed {
 		ui.paint_alpha = saved_alpha
 	}
 	if is_memo_rec {
+		invariant(memo_cmd_start <= len(ui.commands), "dui: memo command span is out of range")
+		invariant(memo_hit_start <= len(ui.hits), "dui: memo hit span is out of range")
 		memo_record_paint(ui, node_idx, rect, clip, memo_cmd_start, memo_hit_start)
 	}
+	ui.paint_clip_radii = around_radii
+}
+
+@(private)
+UNSEEN_STOP_BITS :: Node_Bits{.Memo_Hit, .Memo_Record, .Has_Transform, .Has_Opacity}
+@(private)
+UNSEEN_STOP_FLAGS :: Node_Flags{.Layer, .Clip, .Scroll_Y, .Culled}
+
+// A part out of the clip that paints nothing anywhere only records where each node is, in one
+// pass over the nodes. false: something in it is seen or paints, so it is painted node by node.
+@(private)
+paint_unseen :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) -> bool {
+	if ui.drag.active || ui.check_skips do return false
+
+	end := ui.nodes[node_idx].end
+	invariant(end >= node_idx && int(end) < len(ui.nodes), "dui: node end is outside the tree")
+	old := ui.previous[:]
+	same_ids := int(end) < len(old)
+	for at in node_idx ..= end {
+		node := &ui.nodes[at]
+		stops := node.bits & UNSEEN_STOP_BITS != {} || node.flags & UNSEEN_STOP_FLAGS != {}
+		// Where it rests, it may be seen.
+		looked := node.extra_idx >= 0 && ui.node_extras[node.extra_idx].look_shift != {}
+		if stops || looked || node.position == .Sticky || node.id == ui.focus {
+			ui.paint_unseen = {node_idx, at}
+			return false
+		}
+		rect := node_rect(node)
+		seen := rect_intersect(rect, clip)
+		if seen.w > 0 && seen.h > 0 {
+			ui.paint_unseen = {node_idx, at}
+			return false
+		}
+
+		parent_id := parent
+		parent_width := node.w
+		if node.parent >= 0 {
+			parent_node := &ui.nodes[node.parent]
+			parent_width = parent_node.w
+			if at != node_idx do parent_id = parent_node.id
+		}
+		ui.current[at] = Prev {
+			id            = node.id,
+			parent        = parent_id,
+			scroller      = ui.paint_scroller,
+			rect          = rect,
+			clip          = clip,
+			scroll_offset = ui.paint_scroll,
+			parent_width  = parent_width,
+			flags         = node.flags,
+			frame         = ui.paint_frame,
+			cursor        = node.cursor,
+			snapped       = node.snapped,
+		}
+		if same_ids {
+			same_ids = old[at].id == node.id && .Culled not_in old[at].flags
+		}
+	}
+	if same_ids do append(&ui.prev_same, [2]int{int(node_idx), int(end) + 1})
+	return true
 }
 
 // clip, in the current transform's frame, as upright bounds on screen within the frames around it.
 @(private)
 screen_clip :: proc(ui: ^UI, clip: Rect) -> Rect {
 	if ui.paint_frame == 0 do return clip
+	invariant(ui.frames[ui.paint_frame].world == ui.paint_world, "dui: paint world differs from its frame")
 
 	outer := ui.frames[ui.paint_frame].clip
 	if clip == UNCLIPPED do return outer
@@ -786,7 +1013,10 @@ paint_bounds :: proc(ui: ^UI, node_idx: i32) -> Rect {
 
 		inside := paint_bounds(ui, child_idx)
 		if .Has_Transform in child.bits {
-			local, _ := transform_matrix(ui.node_extras[child.extra_idx].transform, node_rect(child))
+			local, _ := transform_matrix(
+				ui.node_extras[child.extra_idx].transform,
+				node_rect(child),
+			)
 			if moved, ok := mat3_bounds(local, inside); ok do inside = moved
 		}
 		bounds = rect_union(bounds, inside)
@@ -825,9 +1055,12 @@ layer_parent :: proc(ui: ^UI, node_idx: i32) -> Id {
 
 @(private)
 remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent_width: f32) {
+	invariant(node.extra_idx >= 0, "dui: culled node has no extras")
 	ex := &ui.node_extras[node.extra_idx]
+	invariant(ex.cull_count > 0, "dui: culled node has an empty run")
+	invariant(int(ex.cull_first + ex.cull_count) <= len(ui.cull_items), "dui: culled run is past the cull items")
 	run := ui.cull_items[ex.cull_first:][:ex.cull_count]
-	parent_resized := abs(parent_width - ex.cull_width) > 0.5
+	parent_resized := cull_resized(ui, parent_width, ex.cull_width)
 	if parent_resized {
 		for item in run {
 			rem_delete_idx(ui, item.rem_idx, item.id)
@@ -839,8 +1072,10 @@ remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent
 	if !run_moved do return
 
 	gap: f32 = 0
+	align := Align.Start
 	if node.parent >= 0 {
 		gap = ui.nodes[node.parent].gap
+		align = ui.nodes[node.parent].align
 	}
 
 	grp := Remembered_Group {
@@ -853,7 +1088,16 @@ remember_culled_run :: proc(ui: ^UI, node: ^Node, rect: Rect, clip: Rect, parent
 
 	item_y := rect.y
 	for item in run {
-		item_rect := run_item_rect(ex.grid_run > 0, rect, run[0], item, &item_y, gap)
+		item_rect := run_item_rect(
+			ex.grid_run > 0,
+			rect,
+			run[0],
+			item,
+			&item_y,
+			gap,
+			align,
+			ui.rtl,
+		)
 		if item.rem_idx >= 0 &&
 		   int(item.rem_idx) < len(ui.rem_items) &&
 		   ui.rem_items[item.rem_idx].id == item.id {
@@ -881,6 +1125,9 @@ paint_all :: proc(ui: ^UI) {
 	ui.paint_world = MAT3_IDENTITY
 	ui.paint_scroller = 0
 	ui.paint_scroll = {}
+	ui.paint_clip_radii = {}
+	ui.paint_unseen = {}
+	clear(&ui.draw_clips)
 	rem_compact(ui)
 	ui.full_clip = {0, 0, ui.size.x, ui.size.y}
 	ui.drag_command_start = -1
@@ -907,6 +1154,36 @@ paint_all :: proc(ui: ^UI) {
 	}
 
 	paint_drag_preview(ui)
+	invariant(ui.paint_frame == 0, "dui: paint frame was not restored")
+	invariant(ui.paint_world == MAT3_IDENTITY, "dui: paint world was not restored")
+	invariant(ui.paint_alpha == 1, "dui: paint alpha was not restored")
+	invariant(ui.paint_scroller == 0, "dui: paint scroller was not restored")
+	invariant(ui.paint_scroll == {}, "dui: paint scroll was not restored")
+	invariant(ui.paint_clip_radii == {}, "dui: paint clip radii were not restored")
+	invariant(len(ui.draw_clips) == 0, "dui: draw clips left open")
+
+	when DUI_ASSERTS {
+		nested := commands_nest(ui.commands[:], ui.temp)
+		invariant(nested, "dui: a group or transform ends one it didn't begin")
+	}
+}
+
+// Whether each Group_End and Transform_End closes the begin of its own kind opened last, and
+// nothing is left open.
+@(private)
+commands_nest :: proc(commands: []Command, allocator: mem.Allocator) -> bool {
+	open := make([dynamic]Command_Kind, 0, 8, allocator)
+	for command in commands {
+		#partial switch command.kind {
+		case .Group_Begin, .Transform_Begin:
+			append(&open, command.kind)
+		case .Group_End:
+			if len(open) == 0 || pop(&open) != .Group_Begin do return false
+		case .Transform_End:
+			if len(open) == 0 || pop(&open) != .Transform_Begin do return false
+		}
+	}
+	return len(open) == 0
 }
 
 // Over a see-through window, paints the window background everywhere but the material boxes,
@@ -958,6 +1235,15 @@ paint_backdrop :: proc(ui: ^UI) {
 }
 
 @(private)
+hash_svg :: #force_inline proc(hash: u64, command: ^Command) -> u64 {
+	xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
+	wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
+	co := u64(transmute(u32)command.color) | (u64(transmute(u32)command.opacity) << 32)
+	h := mix(hash ~ 0x909, xy)
+	return mix(h ~ wh, co ~ hash_string(command.text))
+}
+
+@(private)
 hash_commands :: proc(ui: ^UI) -> u64 {
 	zone(.Hash)
 
@@ -969,13 +1255,18 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
 			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
 			cb := u64(transmute(u32)command.color) | (u64(transmute(u32)command.border) << 32)
-			rb := u64(transmute(u32)command.radius) | (u64(transmute(u32)command.border_width) << 32)
+			rb :=
+				u64(transmute(u32)command.radius) | (u64(transmute(u32)command.border_width) << 32)
 			hash = mix(hash ~ 0x101, xy)
 			hash = mix(hash ~ wh, cb)
 			hash = mix(hash, rb)
 			if command.border_style != .Solid || command.border_sides != {} {
-				s1 := u64(transmute(u32)command.border_sides.left) | (u64(transmute(u32)command.border_sides.top) << 32)
-				s2 := u64(transmute(u32)command.border_sides.right) | (u64(transmute(u32)command.border_sides.bottom) << 32)
+				s1 :=
+					u64(transmute(u32)command.border_sides.left) |
+					(u64(transmute(u32)command.border_sides.top) << 32)
+				s2 :=
+					u64(transmute(u32)command.border_sides.right) |
+					(u64(transmute(u32)command.border_sides.bottom) << 32)
 				hash = mix(hash ~ u64(command.border_style), s1)
 				hash = mix(hash, s2)
 			}
@@ -983,7 +1274,10 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 				g := command.gradient
 				hash = mix(hash, u64(transmute(u32)g.angle) | (u64(g.count) << 32))
 				for stop in g.stops[:g.count] {
-					hash = mix(hash, u64(transmute(u32)stop.pos) | (u64(transmute(u32)stop.color) << 32))
+					hash = mix(
+						hash,
+						u64(transmute(u32)stop.pos) | (u64(transmute(u32)stop.color) << 32),
+					)
 				}
 			}
 		case .Text:
@@ -997,6 +1291,12 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
 			hash = mix(hash ~ 0x303, xy)
 			hash = mix(hash, wh)
+			if command.clip_radii != {} {
+				radii := command.clip_radii
+				top := u64(transmute(u32)radii[0]) | (u64(transmute(u32)radii[1]) << 32)
+				bottom := u64(transmute(u32)radii[2]) | (u64(transmute(u32)radii[3]) << 32)
+				hash = mix(hash ~ top, bottom)
+			}
 		case .Line:
 			aa := u64(transmute(u32)command.a.x) | (u64(transmute(u32)command.a.y) << 32)
 			bb := u64(transmute(u32)command.b.x) | (u64(transmute(u32)command.b.y) << 32)
@@ -1027,11 +1327,7 @@ hash_commands :: proc(ui: ^UI) -> u64 {
 			hash = mix(hash ~ uv2, ro ~ u64(transmute(u32)command.color))
 			hash = mix(hash, hash_string(command.image))
 		case .Svg:
-			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
-			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)
-			co := u64(transmute(u32)command.color) | (u64(transmute(u32)command.opacity) << 32)
-			hash = mix(hash ~ 0x909, xy)
-			hash = mix(hash ~ wh, co ~ hash_string(command.text))
+			hash = hash_svg(hash, &command)
 		case .Host:
 			xy := u64(transmute(u32)command.rect.x) | (u64(transmute(u32)command.rect.y) << 32)
 			wh := u64(transmute(u32)command.rect.w) | (u64(transmute(u32)command.rect.h) << 32)

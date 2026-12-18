@@ -192,6 +192,7 @@ batch_slot :: proc(batch: ^Batch, texture: u32) -> u8 {
 
 	batch.current.textures[batch.current.used] = texture
 	batch.current.used += 1
+	invariant(batch.current.used <= TEX_SLOTS, "dui: batch texture slots overflowed")
 
 	return u8(batch.current.used - 1)
 }
@@ -214,6 +215,7 @@ batch_slot_fast :: proc(batch: ^Batch, texture: u32) -> u8 {
 
 	batch.current.textures[batch.current.used] = texture
 	batch.current.used += 1
+	invariant(batch.current.used <= TEX_SLOTS, "dui: batch texture slots overflowed")
 
 	return u8(batch.current.used - 1)
 }
@@ -227,6 +229,12 @@ batch_alloc :: #force_inline proc(batch: ^Batch) -> ^Instance {
 
 batch_alloc_fast :: #force_inline proc(batch: ^Batch) -> ^Fast_Quad {
 	batch_ensure_fast(batch)
+	invariant(
+		batch.space.xform == MAT2_IDENTITY &&
+		batch.space.clip_xform == MAT2_IDENTITY &&
+		batch.space.outer.z >= 1e8,
+		"dui: fast quad allocated outside identity device space",
+	)
 	n := len(batch.fast_quads)
 	non_zero_resize(&batch.fast_quads, n + 1)
 	return &batch.fast_quads[n]
@@ -251,6 +259,7 @@ batch_push :: #force_inline proc(batch: ^Batch, instance: Instance) {
 batch_close :: proc(batch: ^Batch) {
 	total := len(batch.fast_quads) if batch.current.fast else len(batch.instances)
 	batch.current.count = total - batch.current.first
+	invariant(batch.current.count >= 0, "dui: batch command count is negative")
 	if batch.current.count > 0 {
 		append(&batch.commands, batch.current)
 	}
@@ -336,6 +345,15 @@ batch_flush :: proc(renderer: ^Renderer, target: ^Target) {
 		fast_quads = raw_data(batch.fast_quads),
 		fast_size = fast_bytes,
 	) {
+		when DUI_ASSERTS {
+			for command in batch.commands {
+				bound := len(batch.fast_quads) if command.fast else len(batch.instances)
+				invariant(
+					command.first >= 0 && command.count >= 0 && command.first + command.count <= bound,
+					"dui: draw command range is outside its buffer",
+				)
+			}
+		}
 		gpu_commands(renderer, batch.commands[:])
 		gpu_pass_end(renderer)
 	}

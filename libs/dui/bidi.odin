@@ -279,6 +279,7 @@ bidi_levels :: proc(
 	levels: []u8,
 	allocator := context.temp_allocator,
 ) -> u8 {
+	invariant(len(levels) >= len(text), "dui: bidi levels buffer is shorter than the text")
 	count := utf8.rune_count_in_string(text)
 	classes := make([]Bidi_Class, count, allocator)
 	defer delete(classes, allocator)
@@ -437,6 +438,7 @@ bidi_levels :: proc(
 		rune_idx += 1
 	}
 
+	invariant(rune_idx == count, "dui: bidi rune count differs between passes")
 	return base
 }
 
@@ -530,6 +532,8 @@ bidi_line :: proc(
 	line.rtl = base & 1 == 1
 	start := line.start - line.para_start
 	end := line.end - line.para_start
+	invariant(start >= 0 && start <= end && end <= len(para), "dui: bidi line is outside its paragraph")
+	invariant(len(bidi.levels) == len(para), "dui: bidi levels do not cover the paragraph")
 
 	trail := end
 	for trail > start && is_break_space(para[trail - 1]) {
@@ -580,6 +584,16 @@ bidi_line :: proc(
 			},
 		)
 		run_start = run_end
+	}
+
+	invariant((len(runs) > 0) == (end > start), "dui: bidi runs do not match the line being empty")
+	invariant(len(runs) == 0 || runs[0].start == line.start, "dui: bidi line runs do not start at the line start")
+	invariant(len(runs) == 0 || runs[len(runs) - 1].end == line.end, "dui: bidi line runs do not end at the line end")
+	when DUI_ASSERTS {
+		for run, run_idx in runs {
+			if run_idx == 0 do continue
+			invariant(run.start == runs[run_idx - 1].end, "dui: bidi line runs do not tile the line")
+		}
 	}
 
 	bidi_reorder(runs[:])

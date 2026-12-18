@@ -208,6 +208,12 @@ menu_layer_begin :: proc(
 	}
 	menu_state.node = layer_begin(ui, layer_id, layer_options)
 
+	if _, was_shown := prev_get(ui, layer_id); !was_shown {
+		// Where the pointer was when it last showed.
+		menu_state.hover_id = 0
+		menu_state.pending = 0
+		if root do invariant(menu_state.sub == 0, "dui: newly shown menu has a submenu open")
+	}
 	menu_state.layer = layer_id
 	menu_state.separator = 0
 	menu_state.has_items = false
@@ -227,7 +233,8 @@ menu_layer_begin :: proc(
 		false,
 	)
 
-	if len(ui.typeahead) > 0 && ui.time - ui.typeahead_time <= TYPEAHEAD_RESET {
+	typing := len(ui.typeahead) > 0 && ui.typeahead_owner == layer_id
+	if typing && ui.time - ui.typeahead_time <= TYPEAHEAD_RESET {
 		for &event in ui.events {
 			if event.kind == .Key && !event.handled && event.key == .Space && event.mods == {} {
 				event.handled = true
@@ -250,6 +257,7 @@ Menu_Exit :: enum u8 {
 
 @(private)
 menu_layer_end :: proc(ui: ^UI, menu_state: ^Menu_State) -> Menu_Exit {
+	invariant(top_menu(ui) == menu_state, "dui: menu layer ended is not the top menu")
 	layer_id := menu_state.layer
 
 	if ui.focus == layer_id {
@@ -290,7 +298,7 @@ menu_layer_end :: proc(ui: ^UI, menu_state: ^Menu_State) -> Menu_Exit {
 
 	if menu_state.sub != 0 && menu_state.hover_id != 0 && menu_state.hover_id != menu_state.sub {
 		over_sub := pointer_over(ui, sub_id(menu_state.sub, SUBMENU_LAYER_TAG))
-		if !over_sub && ui.time - menu_state.hover_time >= SUBMENU_DELAY {
+		if !over_sub && ui.time >= menu_state.hover_time + SUBMENU_DELAY {
 			menu_state.sub = 0
 			ui.dirty = true
 		} else if !over_sub {
@@ -494,7 +502,7 @@ menu_hover :: proc(ui: ^UI, menu_state: ^Menu_State, id: Id, result: Result) -> 
 		menu_state.hover_id = id
 		menu_state.hover_time = ui.time
 		if menu_state.pending == id {
-			menu_state.hover_time -= SUBMENU_DELAY
+			menu_state.hover_time = -SUBMENU_DELAY
 		}
 	}
 
@@ -683,7 +691,8 @@ menu_item_close :: proc(ui: ^UI, item: ^Menu_Item_Open) {
 		shortcut_idx := add_node(ui, sub_id(item.id, 3), .Text, shortcut_box)
 		set_text(ui, shortcut_idx, shortcut_glyphs(ui, options.shortcut))
 		ui.nodes[shortcut_idx].bits -= {.Wrap}
-		node_a11y_mut(ui, &ui.nodes[item.node]).shortcut = node_text(ui, &ui.nodes[shortcut_idx]).text
+		node_a11y_mut(ui, &ui.nodes[item.node]).shortcut =
+			node_text(ui, &ui.nodes[shortcut_idx]).text
 	}
 
 	checked, has_check := options.checked.?
@@ -695,6 +704,7 @@ menu_item_close :: proc(ui: ^UI, item: ^Menu_Item_Open) {
 		icon_child(ui, item.id, 4, .Chevron_Right, style.chevron_size, style.chevron)
 	}
 
+	invariant(ui.stack[len(ui.stack) - 1] == item.node, "dui: menu item ends a node it didn't open")
 	leave(ui)
 }
 
@@ -766,7 +776,7 @@ menu_item_pick :: proc(
 	}
 
 	root := ui.menus[0]
-	if root.press && ui.pointer.released[.Left] && pointer_over(ui, id) && ui.active != id {
+	if root.press && let_go(ui, .Left) && pointer_over(ui, id) && ui.active != id {
 		quick :=
 			ui.time - root.opened_at < MENU_RELEASE_GRACE &&
 			vlen(pointer_pos(ui) - root.press_pos) < 4
@@ -865,6 +875,7 @@ menu_item_end :: proc(ui: ^UI) {
 	ui.menu_item = item.outer
 
 	if item.native {
+		invariant(ui.inert > 0, "dui: native menu item ends with nothing inert")
 		ui.inert -= 1
 		leave(ui)
 		return
@@ -971,9 +982,12 @@ submenu_end :: proc(
 		return
 	}
 
+	invariant(len(ui.menus) >= 2, "dui: submenu ended without a parent menu")
 	sub_menu := top_menu(ui)
 	parent_menu := ui.menus[len(ui.menus) - 2]
+	invariant(sub_menu.layer == sub_id(parent_menu.sub, SUBMENU_LAYER_TAG), "dui: ended submenu is not the one its parent has open")
 	exit := menu_layer_end(ui, sub_menu)
+	invariant(top_menu(ui) != nil && top_menu(ui).layer == parent_menu.layer, "dui: submenu end left the wrong menu on top")
 	trigger_id := parent_menu.sub
 
 	switch exit {
@@ -983,6 +997,8 @@ submenu_end :: proc(
 		ui.dirty = true
 	case .Close, .Left:
 		parent_menu.sub = 0
+		// A pointer resting on its item opens it again only once it moves.
+		parent_menu.hover_id = 0
 		layer_forget_restore(ui, sub_menu.layer)
 		set_focus(ui, trigger_id, true)
 		ui.dirty = true
@@ -1016,7 +1032,7 @@ submenu :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_
 
 		menu_hover(ui, parent_menu, id, result)
 		if result.hovered && parent_menu.hover_id == id && parent_menu.sub != id {
-			if ui.time - parent_menu.hover_time >= SUBMENU_DELAY {
+			if ui.time >= parent_menu.hover_time + SUBMENU_DELAY {
 				parent_menu.sub = id
 				sub_menu.by_key = false
 				ui.dirty = true
@@ -1047,6 +1063,7 @@ submenu :: proc(ui: ^UI, label: string, options: Menu_Item = {}, loc := #caller_
 	open := parent_menu.sub == id
 	if open && layer_dismissed(ui, layer_id) {
 		parent_menu.sub = 0
+		parent_menu.hover_id = 0
 		open = false
 	}
 
@@ -1091,7 +1108,7 @@ dismiss_menus :: proc(ui: ^UI) {
 	ui.dismiss_size = ui.size
 	ui.dismiss_focused = ui.window_focused
 
-	scrolled := ui.pointer.wheel != {} && !inside_any_open_layer(ui)
+	scrolled := ui.pointer.wheel != {} && !inside_open_menu(ui)
 	if !resized && !blurred && !scrolled do return
 
 	for layer in ui.open_layers {
@@ -1525,7 +1542,10 @@ menubar_end_proc :: proc(
 		ui.dirty = true
 	}
 
-	if bar.hidden_now do ui.inert -= 1
+	if bar.hidden_now {
+		invariant(ui.inert > 0, "dui: hidden menubar ends with nothing inert")
+		ui.inert -= 1
+	}
 
 	bar.focus_first = false
 	bar.move = 0

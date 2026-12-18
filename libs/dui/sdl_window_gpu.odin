@@ -55,16 +55,37 @@ window_frame_begin :: proc(win: ^Window, busy := false, start := -1.0) {
 	}
 }
 
+// The host also installs a timing callback, which permits direct presentation.
+@(private)
+window_readback :: proc(win: ^Window) -> bool {
+	return win.on_rendered != nil && !win.direct_ok
+}
+
 // Paints the frame's commands (out.commands unless given) and presents them, when they changed,
 // the window needs it, or the last paint was left incomplete. Returns whether it painted.
 window_paint :: proc(win: ^Window, out: ^Output, commands: []Command = nil) -> bool {
 	if win.gpu_device == nil || win.headless do return false
+	if window_paused(win) {
+		if out.changed do win.painted = false
+		return false
+	}
 	if !out.changed && win.painted do return false
+
+	when ODIN_OS == .Linux {
+		// Readback can draw after ShowWindow but before WINDOW_SHOWN is dispatched.
+		if win.gpu.reset_swapchain && .HIDDEN not_in sdl.GetWindowFlags(win.window) {
+			if !sdl.SetGPUSwapchainParameters(win.gpu_device, win.window, .SDR, .VSYNC) {
+				win.gpu.lost = true
+				return false
+			}
+			win.gpu.reset_swapchain = false
+		}
+	}
 
 	commands := commands
 	if commands == nil do commands = out.commands
 	force_present := !win.painted
-	direct := win.on_rendered == nil || win.direct_ok
+	direct := !window_readback(win)
 	render(
 		&win.gpu,
 		commands,
@@ -121,7 +142,7 @@ window_repaint :: proc(win: ^Window) {
 @(private)
 IDLE_TRIM_NS :: 2_000 * NS_PER_MS
 @(private)
-OCCLUDED_TRIM_NS :: 1_500 * NS_PER_MS
+OCCLUDED_TRIM_NS :: 500 * NS_PER_MS
 
 // Milliseconds until this window's GPU resources should be trimmed for idleness, or -1 if none.
 @(private)
@@ -129,7 +150,8 @@ window_trim_wait :: proc(win: ^Window) -> i32 {
 	if win.gpu_device == nil || win.idle_trimmed || win.last_paint_ns == 0 do return -1
 
 	flags := sdl.GetWindowFlags(win.window)
-	delay := u64(OCCLUDED_TRIM_NS) if flags & {.OCCLUDED, .MINIMIZED, .HIDDEN} != {} else u64(IDLE_TRIM_NS)
+	delay :=
+		u64(OCCLUDED_TRIM_NS) if flags & {.OCCLUDED, .MINIMIZED, .HIDDEN} != {} else u64(IDLE_TRIM_NS)
 	now_ns := sdl.GetTicksNS()
 	if now_ns <= win.last_paint_ns do return i32(delay / NS_PER_MS)
 	elapsed := now_ns - win.last_paint_ns
@@ -179,6 +201,7 @@ window_gpu_recover :: proc(win: ^Window) -> bool {
 	window_gpu_close(win)
 	win.gpu.generation = generation + 1
 	if !window_gpu_create(win) do return false
+	invariant(win.gpu.generation == generation + 1, "dui: recovered renderer lost its device generation")
 
 	win.gpu.image_source = image_source
 	win.gpu.draw_host = draw_host

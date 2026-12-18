@@ -97,6 +97,7 @@ glyph_store_upload :: proc(renderer: ^Renderer, store: ^Glyph_Store) {
 		elem_size, count: int,
 		sent, buffer_cap: ^int,
 	) {
+		invariant(sent^ <= count, "dui: more glyph data sent than stored")
 		if count == sent^ do return
 
 		if count > buffer_cap^ {

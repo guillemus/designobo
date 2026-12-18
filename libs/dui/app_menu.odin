@@ -145,6 +145,10 @@ app_menu_end :: proc(ui: ^UI) {
 	menu := &ui.app_menu
 	menu.handled = menu.next
 	menu.edit = menu.edit_next
+	// A pick lives for one frame: an item the app no longer shows drops it.
+	delete(menu.help_now, ui.allocator)
+	menu.help_now = ""
+	menu.toolbar_picked = 0
 	app_menu_end_toolbar(ui)
 
 	same := len(menu.help) == len(menu.help_next)

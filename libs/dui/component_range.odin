@@ -2,6 +2,7 @@ package dui
 
 import "core:fmt"
 import "core:math"
+import "core:strconv"
 
 Range_Slider :: struct {
 	min:        f32,
@@ -190,6 +191,12 @@ range_slider :: proc(
 				if key_pressed(ui, .End) do value = ceil
 			}
 
+			if ui.a11y_value_id == thumb_ids[idx] {
+				if wanted, ok := strconv.parse_f32(ui.a11y_value); ok {
+					value = snap_value(clamp(wanted, floor, ceil), range_min, step)
+				}
+				ui.a11y_value_id = 0
+			}
 			if ui.a11y_step_id == thumb_ids[idx] {
 				value += f32(ui.a11y_step) * step
 				ui.a11y_step_id = 0
@@ -198,6 +205,10 @@ range_slider :: proc(
 			values[idx] = clamp(value, floor, ceil)
 		}
 	}
+
+	// Written to hold for a NaN the app passed in.
+	invariant(!(values[0] > values[1]), "dui: range slider thumbs crossed")
+	invariant(!(values[0] < range_min) && !(values[1] > range_max), "dui: range slider value is outside its range")
 
 	if values != old_values {
 		low^ = values[0]

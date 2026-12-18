@@ -9,10 +9,18 @@ import freetype "libs/freetype"
 import harfbuzz "libs/harfbuzz"
 
 ATLAS_SIZE :: 2048
+// Cells keep a blank px on every side: one drawn turned or scaled samples it at its edges.
+CELL_MAX :: ATLAS_SIZE - 8
+FIRST_PAGE_SIZE :: 512
 ATLAS_FAST_SIZE :: 1024
 ATLAS_FAST_MASK :: ATLAS_FAST_SIZE - 1
 ASCII_GLYPH_BUCKETS :: 8
-MAX_PAGES :: 8
+// Past ATLAS_PAGES, glyphs on the screen still get a page, up to MAX_PAGES (Ascii_Bucket.pages_mask
+// has a bit for each). atlas_trim gives the extra pages back.
+ATLAS_PAGES :: 8
+MAX_PAGES :: 16
+PAGE_IDLE_FRAMES :: 600
+PAGE_SWEEP_EVERY :: 30
 MAX_ENTRIES :: 100_000
 BUCKET_LINEAR_MAX :: 48
 RASTER_CAP :: 1024
@@ -81,7 +89,15 @@ Atlas :: struct {
 	ascii_used:    int,
 	gen:           u32,
 	format:        i32,
+	// Px of the first page; the next ones are up to 4 times that.
+	first_size:    i32,
+	keep_pages:    int,
 	max_pages:     int,
+	// The last frame that found no room for a glyph, and whether to start again with empty pages:
+	// what is left of older screens may be what fills them.
+	full_frame:    u64,
+	repack:        bool,
+	repacked:      bool,
 }
 
 ascii_bucket_reset :: proc(ab: ^Ascii_Bucket, gen: u32) {
@@ -139,10 +155,12 @@ Cell_Box :: struct {
 	x0, y0, x1, y1: i32,
 }
 
-atlas_init :: proc(atlas: ^Atlas, format: i32 = TEX_R8, max_pages := MAX_PAGES) {
+atlas_init :: proc(atlas: ^Atlas, format: i32 = TEX_R8, keep_pages := ATLAS_PAGES) {
 	atlas.format = format
-	atlas.max_pages = max_pages
-	atlas.pages = make([dynamic]Shelf_Page, 0, max_pages)
+	atlas.first_size = FIRST_PAGE_SIZE
+	atlas.keep_pages = keep_pages
+	atlas.max_pages = MAX_PAGES
+	atlas.pages = make([dynamic]Shelf_Page, 0, MAX_PAGES)
 	if format == TEX_R8 {
 		atlas.entries = make(map[u64]Glyph_Entry, 256)
 		atlas.latest = make(map[u64]u64, 64)
@@ -186,21 +204,71 @@ atlas_begin_frame :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 	if len(atlas.entries) > MAX_ENTRIES {
 		atlas_reset(renderer, atlas)
 	}
+	if atlas.repack {
+		atlas.repack = false
+		atlas.repacked = true
+		atlas_reset(renderer, atlas)
+	}
+	if renderer.frame % PAGE_SWEEP_EVERY == 0 {
+		atlas_trim(renderer, atlas, PAGE_IDLE_FRAMES)
+	}
+}
+
+// Asks for one more frame, with empty pages, when this one found no room.
+atlas_end_frame :: proc(renderer: ^Renderer, atlas: ^Atlas) {
+	if atlas_full(renderer, atlas) {
+		if !atlas.repacked {
+			atlas.repack = true
+			renderer.partial = true
+		}
+	} else if !renderer.partial {
+		atlas.repacked = false
+	}
+}
+
+// Whether this frame already found no room for a glyph.
+atlas_full :: #force_inline proc(renderer: ^Renderer, atlas: ^Atlas) -> bool {
+	return atlas.full_frame == renderer.frame
+}
+
+// Frees the pages past keep_pages that no frame drew from for that long. They keep their place in
+// the list, empty.
+atlas_trim :: proc(renderer: ^Renderer, atlas: ^Atlas, idle_frames: u64) {
+	for page_idx in atlas.keep_pages ..< len(atlas.pages) {
+		page := &atlas.pages[page_idx]
+		if page.texture == 0 || page.last_frame + idle_frames >= renderer.frame do continue
+
+		atlas.gen += 1
+		page_reset(renderer, page)
+		gpu_delete_texture(renderer, page.texture)
+		delete(page.data)
+		page.texture = 0
+		page.size = 0
+		page.data = nil
+	}
 }
 
 @(private)
 page_reset :: proc(renderer: ^Renderer, page: ^Shelf_Page) {
 	clear(&page.shelves)
-	page.shelf_y = 0
+	page.shelf_y = 1
 	page.gen += 1
 	gpu_texture_bump(renderer, page.texture)
 }
 
 @(private)
-page_alloc :: proc(page: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
+page_alloc :: proc(
+	renderer: ^Renderer,
+	atlas: ^Atlas,
+	page: ^Shelf_Page,
+	w, h: i32,
+) -> (
+	x, y: i32,
+	ok: bool,
+) {
 	for &shelf in page.shelves {
 		fits_height := h <= shelf.h && h + h / 4 + 8 >= shelf.h
-		fits_width := shelf.x + w <= page.size
+		fits_width := shelf.x + w < page.size
 		if fits_height && fits_width {
 			cell_x := shelf.x
 			shelf.x += w + 1
@@ -209,12 +277,96 @@ page_alloc :: proc(page: ^Shelf_Page, w, h: i32) -> (x, y: i32, ok: bool) {
 	}
 
 	shelf_h := (h + 7) &~ 7
-	if page.shelf_y + shelf_h > page.size do return 0, 0, false
+	if w + 2 > page.size || page.shelf_y + shelf_h >= page.size do return 0, 0, false
 
-	append(&page.shelves, Shelf{y = page.shelf_y, h = shelf_h, x = w + 1})
+	page_rows_clear(renderer, atlas, page, page.shelf_y - 1, shelf_h + 2)
+	append(&page.shelves, Shelf{y = page.shelf_y, h = shelf_h, x = w + 2})
 	cell_y := page.shelf_y
 	page.shelf_y += shelf_h + 1
-	return 0, cell_y, true
+	return 1, cell_y, true
+}
+
+// What the page held before would show in the blank px around the cells.
+@(private)
+page_rows_clear :: proc(renderer: ^Renderer, atlas: ^Atlas, page: ^Shelf_Page, y, rows: i32) {
+	invariant(y >= 0 && rows >= 0 && y + rows <= page.size, "dui: cleared rows are outside the glyph page")
+	row_bytes := int(page.size * atlas_pixel_bytes(atlas))
+	if len(page.data) > 0 {
+		slice.zero(page.data[int(y) * row_bytes:][:int(rows) * row_bytes])
+		page.dirty_y0 = min(page.dirty_y0, y)
+		page.dirty_y1 = max(page.dirty_y1, y + rows)
+		return
+	}
+
+	blank := make([]u8, int(rows) * row_bytes, context.temp_allocator)
+	gpu_texture_upload(
+		renderer,
+		page.texture,
+		0,
+		y,
+		page.size,
+		rows,
+		atlas.format,
+		raw_data(blank),
+	)
+}
+
+// Makes a page a w by h cell fits in, when there are fewer than limit.
+@(private)
+page_new :: proc(renderer: ^Renderer, atlas: ^Atlas, w, h: i32, limit: int) -> (int, bool) {
+	page_idx := len(atlas.pages)
+	for page, i in atlas.pages {
+		if page.texture == 0 {
+			page_idx = i
+			break
+		}
+	}
+	if page_idx >= limit do return 0, false
+
+	page_size := atlas.first_size << u32(min(page_idx, 2))
+	need := max(w, (h + 7) &~ 7) + 2
+	for page_size < need && page_size < ATLAS_SIZE {
+		page_size *= 2
+	}
+	invariant(page_size >= need, "dui: new glyph page is smaller than its cell")
+	invariant(page_size <= ATLAS_SIZE, "dui: new glyph page is larger than the atlas size")
+	texture := gpu_create_texture(renderer, page_size, page_size, atlas.format)
+	if texture == 0 do return 0, false
+
+	if page_idx == len(atlas.pages) {
+		new_page := Shelf_Page {
+			gen     = atlas.gen,
+			shelves = make([dynamic]Shelf, 0, 32),
+			shelf_y = 1,
+		}
+		append(&atlas.pages, new_page)
+	}
+	page := &atlas.pages[page_idx]
+	page.texture = texture
+	page.size = page_size
+	page.last_frame = renderer.frame
+	page.dirty_y0 = max(i32)
+	page.dirty_y1 = 0
+	if !gpu_texture_is_shared(renderer, texture) {
+		page.data = make([]u8, int(page_size) * int(page_size) * int(atlas_pixel_bytes(atlas)))
+	}
+	return page_idx, true
+}
+
+// The page to empty for a w by h cell. A page this frame or the last one drew from is likely still
+// on the screen.
+@(private)
+page_oldest :: proc(renderer: ^Renderer, atlas: ^Atlas, w, h: i32) -> (int, bool) {
+	oldest := -1
+	for candidate, page_idx in atlas.pages {
+		if candidate.last_frame + 1 >= renderer.frame do continue
+		if max(w, (h + 7) &~ 7) + 2 > candidate.size do continue
+
+		if oldest < 0 || candidate.last_frame < atlas.pages[oldest].last_frame {
+			oldest = page_idx
+		}
+	}
+	return oldest, oldest >= 0
 }
 
 @(private)
@@ -228,53 +380,29 @@ shelf_alloc :: proc(
 	ok: bool,
 ) {
 	for page_idx in 0 ..< len(atlas.pages) {
-		if x, y, ok = page_alloc(&atlas.pages[page_idx], w, h); ok {
+		if x, y, ok = page_alloc(renderer, atlas, &atlas.pages[page_idx], w, h); ok {
 			return page_idx, x, y, true
 		}
 	}
 
-	if len(atlas.pages) < atlas.max_pages {
-		page_size: i32 = 512
-		if len(atlas.pages) == 1 do page_size = 1024
-		else if len(atlas.pages) >= 2 do page_size = ATLAS_SIZE
-		need := max(w + 1, ((h + 7) &~ 7) + 1)
-		for page_size < need && page_size < ATLAS_SIZE {
-			page_size *= 2
-		}
-		texture := gpu_create_texture(renderer, page_size, page_size, atlas.format)
-		if texture == 0 do return 0, 0, 0, false
-
-		shadow: []u8
-		if !gpu_texture_is_shared(renderer, texture) {
-			shadow = make([]u8, int(page_size) * int(page_size) * int(atlas_pixel_bytes(atlas)))
-		}
-		new_page := Shelf_Page {
-			texture  = texture,
-			size     = page_size,
-			shelves  = make([dynamic]Shelf, 0, 32),
-			data     = shadow,
-			dirty_y0 = max(i32),
-		}
-		append(&atlas.pages, new_page)
-		page = len(atlas.pages) - 1
-		x, y, ok = page_alloc(&atlas.pages[page], w, h)
-		return page, x, y, ok
-	}
-
-	oldest := -1
-	for &candidate, page_idx in atlas.pages {
-		if candidate.last_frame >= renderer.frame do continue
-
-		if oldest < 0 || candidate.last_frame < atlas.pages[oldest].last_frame {
-			oldest = page_idx
+	page, ok = page_new(renderer, atlas, w, h, atlas.keep_pages)
+	if !ok {
+		page, ok = page_oldest(renderer, atlas, w, h)
+		if ok {
+			atlas.gen += 1
+			page_reset(renderer, &atlas.pages[page])
 		}
 	}
-	if oldest < 0 do return 0, 0, 0, false
+	if !ok {
+		page, ok = page_new(renderer, atlas, w, h, atlas.max_pages)
+	}
+	if !ok {
+		atlas.full_frame = renderer.frame
+		return 0, 0, 0, false
+	}
 
-	atlas.gen += 1
-	page_reset(renderer, &atlas.pages[oldest])
-	x, y, ok = page_alloc(&atlas.pages[oldest], w, h)
-	return oldest, x, y, ok
+	x, y, ok = page_alloc(renderer, atlas, &atlas.pages[page], w, h)
+	return page, x, y, ok
 }
 
 glyph_bucket :: proc(em: f32) -> (size: f32, bucket: u32) {
@@ -321,6 +449,7 @@ atlas_glyph_bucketed :: proc(
 		slot := &atlas.fast[fast_idx]
 		if slot.key == key && (slot.entry.page == NO_CELL || slot.entry.size != 0) {
 			if slot.entry.page == NO_CELL do return {}, false
+			invariant(int(slot.entry.page) < len(atlas.pages), "dui: fast glyph slot points past the glyph pages")
 			cached_page := &atlas.pages[slot.entry.page]
 			if cached_page.gen == slot.entry.gen {
 				if cached_page.last_frame != renderer.frame {
@@ -354,6 +483,7 @@ atlas_glyph_slow :: proc(
 			return {}, false
 		}
 
+		invariant(int(cached.page) < len(atlas.pages), "dui: cached glyph entry points past the glyph pages")
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
 			cached_page.last_frame = renderer.frame
@@ -368,6 +498,9 @@ atlas_glyph_slow :: proc(
 	has_latest := false
 	if latest_key, found := atlas.latest[glyph_key]; found {
 		cached, has_cached := atlas.entries[latest_key]
+		if has_cached && cached.page != NO_CELL {
+			invariant(int(cached.page) < len(atlas.pages), "dui: latest glyph entry points past the glyph pages")
+		}
 		if has_cached && cached.page != NO_CELL && atlas.pages[cached.page].gen == cached.gen {
 			latest = cached
 			has_latest = true
@@ -382,6 +515,8 @@ atlas_glyph_slow :: proc(
 		return latest, true
 	}
 
+	if atlas_full(renderer, atlas) do return {}, false
+
 	if raster_budget_spent(renderer) {
 		if has_latest do atlas.pages[latest.page].last_frame = renderer.frame
 		return latest, has_latest
@@ -393,7 +528,9 @@ atlas_glyph_slow :: proc(
 	face := &renderer.fonts.faces[face_idx]
 	outline, has_outline := glyph_outline(face, glyph)
 	if !has_outline {
-		empty := Glyph_Entry{page = NO_CELL}
+		empty := Glyph_Entry {
+			page = NO_CELL,
+		}
 		atlas.entries[key] = empty
 		if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, empty}
 		return {}, false
@@ -402,10 +539,12 @@ atlas_glyph_slow :: proc(
 	scale := size * face.em_per_unit
 	shift_x := f32(bin) / SUBPIXEL_BINS
 	box := outline_box(outline, scale, shift_x)
-	w := min(box.x1 - box.x0, ATLAS_SIZE)
-	h := min(box.y1 - box.y0, ATLAS_SIZE)
+	w := min(box.x1 - box.x0, CELL_MAX)
+	h := min(box.y1 - box.y0, CELL_MAX)
 	if w <= 0 || h <= 0 {
-		empty := Glyph_Entry{page = NO_CELL}
+		empty := Glyph_Entry {
+			page = NO_CELL,
+		}
 		atlas.entries[key] = empty
 		if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, empty}
 		return {}, false
@@ -413,7 +552,9 @@ atlas_glyph_slow :: proc(
 
 	page_idx, x, y := shelf_alloc(renderer, atlas, w, h) or_return
 
+	invariant(page_idx >= 0 && page_idx < len(atlas.pages), "dui: glyph page index is out of range")
 	page := &atlas.pages[page_idx]
+	invariant(x >= 0 && y >= 0 && x + w <= page.size && y + h <= page.size, "dui: glyph cell does not fit in its page")
 	raster_outline(renderer, page, outline, scale, shift_x, box.x0, box.y0, x, y, w, h)
 	page.last_frame = renderer.frame
 
@@ -428,6 +569,7 @@ atlas_glyph_slow :: proc(
 		offset_x = i16(box.x0),
 		offset_y = i16(box.y0),
 	}
+	invariant(int(entry.page) == page_idx && entry.gen == page.gen, "dui: glyph entry does not match its page")
 	atlas.entries[key] = entry
 	atlas.latest[glyph_key] = key
 	if len(atlas.fast) > 0 do atlas.fast[fast_idx] = {key, entry}
@@ -445,6 +587,8 @@ atlas_upload :: proc(renderer: ^Renderer, atlas: ^Atlas) {
 	for &page in atlas.pages {
 		if len(page.data) == 0 || page.dirty_y0 >= page.dirty_y1 do continue
 
+		invariant(page.texture != 0, "dui: dirty glyph page has no texture")
+		invariant(page.dirty_y0 >= 0 && page.dirty_y0 < page.dirty_y1 && page.dirty_y1 <= page.size, "dui: dirty rows are outside the glyph page")
 		rows := page.dirty_y1 - page.dirty_y0
 		first_dirty_byte := int(page.dirty_y0 * page.size * atlas_pixel_bytes(atlas))
 		first_dirty_pixel := &page.data[first_dirty_byte]

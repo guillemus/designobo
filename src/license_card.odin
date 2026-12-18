@@ -60,6 +60,8 @@ License_Card :: struct {
 	generation: u32,
 	failed:     bool,
 	face:       dui.Texture,
+	// The frame's time ran out before all of the lettering's glyphs were ready: draw it again.
+	unfinished: bool,
 	batch:      dui.Batch,
 	// From the UI frame, in window points.
 	pointer:    [2]f32,
@@ -245,7 +247,14 @@ card_prepare :: proc(gpu: ^dui.Gpu_Region, card: ^License_Card) -> (again: bool)
 	}
 	if card.pipeline == nil do return false
 
-	if gpu.fresh do card_draw_face(gpu.renderer, card, gpu.density * 1.5)
+	redraw := gpu.fresh || card.unfinished
+	if redraw {
+		partial := gpu.renderer.partial
+		gpu.renderer.partial = false
+		card_draw_face(gpu.renderer, card, gpu.density * 1.5)
+		card.unfinished = gpu.renderer.partial
+		gpu.renderer.partial ||= partial
+	}
 	if card.face == 0 do return false
 
 	density := gpu.density
@@ -278,7 +287,8 @@ card_prepare :: proc(gpu: ^dui.Gpu_Region, card: ^License_Card) -> (again: bool)
 		hover  = card.hovered ? 1 : 0,
 		press  = card.pressed ? 1 : 0,
 	}
-	if !gpu.fresh && uniforms == card.drawn do return !settled
+	again = !settled || card.unfinished
+	if !redraw && uniforms == card.drawn do return again
 	card.drawn = uniforms
 
 	pass := MTL.RenderPassDescriptor.alloc()->init()
@@ -294,5 +304,5 @@ card_prepare :: proc(gpu: ^dui.Gpu_Region, card: ^License_Card) -> (again: bool)
 	encoder->setFragmentTexture((^MTL.Texture)(gpu.renderer.textures[card.face].texture), 0)
 	encoder->drawPrimitives(.Triangle, 0, 3)
 	encoder->endEncoding()
-	return !settled
+	return again
 }

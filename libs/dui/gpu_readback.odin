@@ -93,6 +93,11 @@ texture_read_later :: proc(
 // Calls done for the reads the GPU finished. A window's renderer does this as each frame
 // begins; an offscreen one sends its recorded reads to the GPU here. wait: until all are done.
 texture_read_poll :: proc(renderer: ^Renderer, wait := false) {
+	when DUI_ASSERTS {
+		for readback in renderer.readbacks {
+			invariant(readback.state != .Submitted || renderer.readback_fence != nil, "dui: submitted read has no fence")
+		}
+	}
 	if renderer.window == nil && renderer.pass == nil && readbacks_count(renderer, .Recorded) > 0 {
 		_ = readbacks_submitted(renderer, gpu_submit_fenced(renderer))
 	}
@@ -179,6 +184,7 @@ readbacks_finish :: proc(renderer: ^Renderer) {
 		for &readback in renderer.readbacks do readback.state = .Failed
 	}
 	texture_read_poll(renderer)
+	invariant(len(renderer.readbacks) == 0, "dui: reads remain after finishing them")
 	delete(renderer.readbacks)
 	renderer.readbacks = nil
 }

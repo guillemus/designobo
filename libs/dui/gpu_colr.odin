@@ -243,6 +243,7 @@ build_color :: proc(
 	if builder.failed || box_empty(box) || too_long {
 		return {base = NO_VECTOR}
 	}
+	invariant(builder.stack == 0, "dui: colr group pushes and pops are unbalanced")
 
 	base := u32(len(store.bands))
 	scratch_words[0] = u32(len(scratch_words)) + base
@@ -314,6 +315,8 @@ build_grid :: proc(box: [4]f32, base: u32) {
 	depth := 0
 	all_tiles := [4]i32{0, 0, COLR_GRID - 1, COLR_GRID - 1}
 	for at := 2; at < ops_end; at += op_size(words[at]) {
+		invariant(depth >= 0, "dui: colr group depth went negative")
+		invariant(at + op_size(words[at]) <= ops_end, "dui: colr op runs past the program")
 		parent_tiles := all_tiles
 		if depth > 0 {
 			parent_tiles = groups[depth - 1]
@@ -342,6 +345,7 @@ build_grid :: proc(box: [4]f32, base: u32) {
 
 		append(&scratch_tiles, op_tiles)
 	}
+	invariant(depth == 0, "dui: colr program ends with open groups")
 
 	words[1] = base + u32(len(words))
 	for value in box {
@@ -726,6 +730,7 @@ begin_group :: proc(builder: ^Builder) -> int {
 @(private = "file")
 end_group :: proc(builder: ^Builder, group_at: int, box: [4]f32, pops: int) {
 	builder.stack -= pops
+	invariant(builder.stack >= 0, "dui: colr group popped below the root")
 	if box_empty(box) do return
 
 	builder.words[group_at + 1] = u32(len(builder.words))

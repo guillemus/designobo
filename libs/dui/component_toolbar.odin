@@ -3,7 +3,6 @@ package dui
 import "base:runtime"
 
 TOOLBAR_TAG :: 0x7001
-TOOLBAR_ITEMS :: 64
 
 Toolbar :: struct {
 	label:    string,
@@ -24,7 +23,7 @@ Toolbar_Item :: struct {
 @(private)
 Toolbar_State :: struct {
 	last:   Id,
-	widths: [TOOLBAR_ITEMS]f32,
+	widths: [dynamic]f32,
 	count:  int,
 	fixed:  f32,
 	picked: int,
@@ -51,8 +50,15 @@ Toolbar_Open :: struct {
 	limit:    f32,
 	gap:      f32,
 	spilled:  bool,
+	picked:   int,
 	items:    [dynamic]Id,
 	overflow: [dynamic]Overflow_Item,
+}
+
+@(private)
+toolbar_destroy :: proc(ui: ^UI, data: rawptr) {
+	toolbar_state := (^Toolbar_State)(data)
+	delete(toolbar_state.widths)
 }
 
 @(private)
@@ -140,8 +146,12 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 		}
 	}
 
-	if len(open.overflow) == 0 do state.fixed = fixed
-	state.count = open.index
+	// A nested toolbar's items are measured into its root's state.
+	if open.parent == nil {
+		if len(open.overflow) == 0 do state.fixed = fixed
+		state.count = open.index
+		invariant(state.count <= len(state.widths), "dui: toolbar has items it never measured")
+	}
 
 	leave(ui)
 	ui.toolbar = open.parent
@@ -150,7 +160,8 @@ toolbar_end :: proc(ui: ^UI, options: Toolbar, loc: runtime.Source_Code_Location
 @(require_results, deferred_in = toolbar_end)
 toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool {
 	id := make_id(ui, loc, options.key)
-	state, _ := get_state(ui, sub_id(id, TOOLBAR_TAG), Toolbar_State)
+	state, fresh := get_state(ui, sub_id(id, TOOLBAR_TAG), Toolbar_State, toolbar_destroy)
+	if fresh do state.widths = make([dynamic]f32, ui.allocator)
 	style := &ui.styles.button
 
 	open := new(Toolbar_Open, ui.temp)
@@ -183,7 +194,7 @@ toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool
 		box.hidden = true
 		open.limit = -1
 		if ui.app_menu.toolbar_picked > 0 {
-			state.picked = ui.app_menu.toolbar_picked
+			open.picked = ui.app_menu.toolbar_picked
 			ui.app_menu.toolbar_picked = 0
 		}
 	} else if ui.toolbar == nil {
@@ -209,9 +220,16 @@ toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool
 		}
 
 		if total > available {
-			more_width := style.sizes[.Small].height + open.gap
+			// The last item's gap is in total already.
+			more_width := measure_text(ui, "»", style.text) + style.sizes[.Small].padding * 2
 			open.limit = available - more_width
 		}
+	}
+
+	// The overflow menu's pick of the last frame: an item gone or no longer spilled drops it.
+	if state.picked > 0 {
+		open.picked = state.picked
+		state.picked = 0
 	}
 
 	open.node = enter_node(ui, id, box)
@@ -219,6 +237,8 @@ toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool
 		open.group = id
 		roving_begin(ui, id)
 	} else {
+		// Its items count as the root's, so its box counts as none of the root's fixed width.
+		append(&ui.toolbar.items, id)
 		open.group = ui.toolbar.group
 		open.index = ui.toolbar.index
 		open.running = ui.toolbar.running
@@ -247,7 +267,8 @@ toolbar_fits :: proc(ui: ^UI, id: Id, label: string) -> (int, bool) {
 		state = toolbar_root(open).state
 	}
 
-	width := state.widths[min(index, TOOLBAR_ITEMS - 1)]
+	width: f32
+	if index < len(state.widths) do width = state.widths[index]
 	previous, ok := prev_get(ui, id)
 	if ok && previous.rect.w > 0 {
 		width = previous.rect.w
@@ -256,9 +277,8 @@ toolbar_fits :: proc(ui: ^UI, id: Id, label: string) -> (int, bool) {
 		width = measure_text(ui, label, ui.styles.button.text) + metrics.padding * 2
 	}
 
-	if index < TOOLBAR_ITEMS {
-		state.widths[index] = width
-	}
+	if index >= len(state.widths) do resize(&state.widths, index + 1)
+	state.widths[index] = width
 
 	open.running += width + open.gap
 	if open.running > open.limit {
@@ -301,8 +321,8 @@ toolbar_spill :: proc(ui: ^UI, item: Overflow_Item) {
 @(private)
 toolbar_picked :: proc(ui: ^UI, index: int) -> bool {
 	root := toolbar_root(ui.toolbar)
-	if root.state.picked == index + 1 {
-		root.state.picked = 0
+	if root.picked == index + 1 {
+		root.picked = 0
 		return true
 	}
 
@@ -329,7 +349,7 @@ toolbar_button :: proc(
 		disabled = options.disabled,
 		key      = options.key,
 	}
-	return button(ui, label, button_options, loc).clicked
+	return button_id(ui, id, label, button_options).clicked
 }
 
 toolbar_toggle :: proc(
@@ -362,7 +382,7 @@ toolbar_toggle :: proc(
 		selected = value^,
 		key      = options.key,
 	}
-	if button(ui, label, button_options, loc).clicked && !options.disabled {
+	if button_id(ui, id, label, button_options).clicked && !options.disabled {
 		value^ = !value^
 		ui.dirty = true
 		return true

@@ -151,6 +151,7 @@ sched_begin :: proc(sched: ^Scheduler, busy: bool, start := -1.0) {
 sched_end :: proc(sched: ^Scheduler) -> (refused: bool) {
 	if !sched.on do return false
 
+	invariant(sched.depth == 0, "dui: scheduler ended with open units")
 	sched.on = false
 	work := real_ms() - sched.start - sched.waited
 	sched.history[sched.at] = clamp(work - sched.spent, 0, sched.period)
@@ -288,6 +289,7 @@ sched_unit_end :: proc(sched: ^Scheduler, weight := 1) {
 	if sched.depth >= len(sched.stack) do return
 
 	unit := sched.stack[sched.depth]
+	invariant(sched.nested >= unit.nested, "dui: scheduler nested time is below its unit start")
 	ms := real_ms() - unit.started_at
 	own_ms := max(ms - (sched.nested - unit.nested), 0)
 	flags := unit_kinds[unit.kind].flags

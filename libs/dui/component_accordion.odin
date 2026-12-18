@@ -2,6 +2,7 @@ package dui
 
 import "base:runtime"
 
+// Which of the first 64 items are open; dui keeps the rest.
 Accordion_Set :: bit_set[0 ..< 64;u64]
 
 Accordion :: struct {
@@ -17,10 +18,17 @@ Accordion_Item :: struct {
 	key:      u64,
 }
 
+// The open items past the set's reach.
+@(private)
+Accordion_State :: struct {
+	open: [dynamic]int,
+}
+
 @(private)
 Accordion_Open :: struct {
 	id:      Id,
 	open:    ^Accordion_Set,
+	state:   ^Accordion_State,
 	options: Accordion,
 	style:   ^Disclosure_Style,
 	parent:  ^Accordion_Open,
@@ -80,10 +88,14 @@ accordion :: proc(
 
 	enter_node(ui, id, {width = width, role = .Group, label = options.label})
 
+	state, fresh := get_state(ui, sub_id(id, 0xacc), Accordion_State, accordion_destroy)
+	if fresh do state.open = make([dynamic]int, ui.allocator)
+
 	open_accordion := new(Accordion_Open, ui.temp)
 	open_accordion^ = {
 		id      = id,
 		open    = open,
+		state   = state,
 		options = options,
 		style   = style,
 		parent  = ui.accordion,
@@ -92,6 +104,47 @@ accordion :: proc(
 	ui.accordion = open_accordion
 
 	return true
+}
+
+@(private)
+accordion_destroy :: proc(ui: ^UI, data: rawptr) {
+	accordion_state := (^Accordion_State)(data)
+	delete(accordion_state.open)
+}
+
+@(private)
+accordion_is_open :: proc(open_accordion: ^Accordion_Open, index: int) -> bool {
+	if index < 64 do return index in open_accordion.open^
+
+	for open_index in open_accordion.state.open {
+		if open_index == index do return true
+	}
+	return false
+}
+
+@(private)
+accordion_set_open :: proc(open_accordion: ^Accordion_Open, index: int, is_open: bool) {
+	if is_open && !open_accordion.options.multiple {
+		open_accordion.open^ = {}
+		clear(&open_accordion.state.open)
+	}
+
+	if index < 64 {
+		if is_open {
+			open_accordion.open^ += {index}
+		} else {
+			open_accordion.open^ -= {index}
+		}
+		return
+	}
+
+	for open_index, i in open_accordion.state.open {
+		if open_index != index do continue
+
+		unordered_remove(&open_accordion.state.open, i)
+		break
+	}
+	if is_open do append(&open_accordion.state.open, index)
 }
 
 @(private)
@@ -104,7 +157,10 @@ accordion_item_end :: proc(
 ) {
 	open_accordion := ui.accordion
 	if ok {
-		if open_accordion.inert do ui.inert -= 1
+		if open_accordion.inert {
+			invariant(ui.inert > 0, "dui: accordion item ends with nothing inert")
+			ui.inert -= 1
+		}
 		leave(ui)
 	}
 	leave(ui)
@@ -140,17 +196,14 @@ accordion_item :: proc(
 
 	header_id := sub_id(id, 1)
 	result := interact(ui, header_id)
-	is_open := index < 64 && index in open_accordion.open^
-	if result.clicked && !options.disabled && index < 64 {
-		if is_open {
-			open_accordion.open^ -= {index}
-		} else {
-			if !open_accordion.options.multiple {
-				open_accordion.open^ = {}
-			}
-			open_accordion.open^ += {index}
-		}
+	is_open := accordion_is_open(open_accordion, index)
+	if result.clicked && !options.disabled {
 		is_open = !is_open
+		accordion_set_open(open_accordion, index, is_open)
+		invariant(
+			accordion_is_open(open_accordion, index) == is_open,
+			"dui: accordion item didn't take the open state it was toggled to",
+		)
 		ui.dirty = true
 	}
 

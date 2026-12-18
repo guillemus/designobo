@@ -146,6 +146,9 @@ color_to_hsv :: proc(color: Color) -> (hue, saturation, brightness: f32) {
 	}
 	if hue < 0 do hue += 360
 
+	invariant(hue >= 0 && hue < 360, "dui: hue is outside 0..360")
+	invariant(saturation >= 0 && saturation <= 1, "dui: saturation is outside 0..1")
+	invariant(brightness >= 0 && brightness <= 1, "dui: brightness is outside 0..1")
 	return hue, saturation, brightness
 }
 
@@ -205,8 +208,8 @@ round_step :: proc(value: f32) -> f32 {
 }
 
 @(private = "file")
-percent_text :: proc(value: f32) -> string {
-	return fmt.tprintf("%d%%", int(math.round(value * 100)))
+percent_text :: proc(ui: ^UI, value: f32) -> string {
+	return fmt.aprintf("%d%%", int(math.round(value * 100)), allocator = ui.temp)
 }
 
 // Normal slider keys: arrows step, Shift+arrows and Page keys jump, Home and End go to the ends.
@@ -259,6 +262,7 @@ value_tip :: proc(ui: ^UI, id, target: Id, content: string) {
 		{
 			anchor = {to = target, side = .Top, align = .Center, offset = style.offset},
 			passthrough = true,
+			keep_focus = true,
 			box = tip_box,
 		},
 	)
@@ -410,6 +414,7 @@ color_editor_parts :: proc(
 	result: Result,
 ) {
 	if !state.synced || value^ != state.last do editor_sync(state, value^)
+	channels_before := [4]f32{state.hue, state.saturation, state.brightness, state.alpha}
 
 	width := options.width > 0 ? options.width : AREA_W
 	height := options.height > 0 ? options.height : AREA_H
@@ -436,6 +441,8 @@ color_editor_parts :: proc(
 				state.grab = pointer_pos(ui) - thumb
 			}
 		}
+		// Where the pointer is in the area as last laid out: an area that moved builds again.
+		append(&ui.rect_reads, Rect_Read{area_id, area_rect})
 		pointer_at := pointer_fraction(ui, area_rect, state.grab)
 		state.saturation = round_step(pointer_at.x)
 		state.brightness = round_step(1 - pointer_at.y)
@@ -526,7 +533,7 @@ color_editor_parts :: proc(
 			extra,
 		)
 		channel_a11y := node_a11y_mut(ui, &ui.nodes[channel_idx])
-		channel_a11y.value = percent_text(amount)
+		channel_a11y.value = percent_text(ui, amount)
 		channel_a11y.num = f64(amount)
 		channel_a11y.max = 1
 	}
@@ -543,7 +550,9 @@ color_editor_parts :: proc(
 	}
 
 	if ui.active == hue_id && ui.pointer.down[.Left] {
-		hue_pointer := pointer_fraction(ui, rect_of(ui, hue_id))
+		hue_rect := rect_of(ui, hue_id)
+		append(&ui.rect_reads, Rect_Read{hue_id, hue_rect})
+		hue_pointer := pointer_fraction(ui, hue_rect)
 		state.hue = math.round(hue_pointer.x * 360)
 		state.tip = hue_id
 		edited = true
@@ -582,14 +591,16 @@ color_editor_parts :: proc(
 		}
 
 		if ui.active == alpha_id && ui.pointer.down[.Left] {
-			alpha_pointer := pointer_fraction(ui, rect_of(ui, alpha_id))
+			alpha_rect := rect_of(ui, alpha_id)
+			append(&ui.rect_reads, Rect_Read{alpha_id, alpha_rect})
+			alpha_pointer := pointer_fraction(ui, alpha_rect)
 			state.alpha = round_step(alpha_pointer.x)
 			state.tip = alpha_id
 			edited = true
 		}
 
 		opaque := hsv_to_color(state.hue, state.saturation, state.brightness)
-		alpha_text := percent_text(state.alpha)
+		alpha_text := percent_text(ui, state.alpha)
 		alpha_label := options.alpha_label != "" ? options.alpha_label : "Alpha"
 		bar(
 			ui,
@@ -611,6 +622,15 @@ color_editor_parts :: proc(
 	if ui.focus != hue_id && ui.focus != alpha_id && ui.active != hue_id && ui.active != alpha_id {
 		state.tip = 0
 	}
+
+	invariant(state.hue >= 0 && state.hue <= 360, "dui: colour editor hue is outside 0..360")
+	invariant(state.saturation >= 0 && state.saturation <= 1, "dui: colour editor saturation is outside 0..1")
+	invariant(state.brightness >= 0 && state.brightness <= 1, "dui: colour editor brightness is outside 0..1")
+	invariant(state.alpha >= 0 && state.alpha <= 1, "dui: colour editor alpha is outside 0..1")
+
+	// The area and thumbs are built already, in the hue from before the bars took theirs.
+	channels := [4]f32{state.hue, state.saturation, state.brightness, state.alpha}
+	if channels != channels_before do ui.dirty = true
 
 	if edited {
 		alpha := options.no_alpha ? f32(value^.a) / 255 : state.alpha
@@ -770,6 +790,10 @@ color_well :: proc(
 			{label = "Hex", width = fixed(AREA_W), mono = true, id = hex_field_id},
 		)
 		well_state.hex_focused = hex.focused
+		// Focus left the field in this build, after it showed what was typed: show the colour's.
+		if !hex.focused && strings.to_string(well_state.hex) != color_hex(value^) {
+			ui.dirty = true
+		}
 		if hex.committed {
 			if parsed, ok := parse_color_hex(strings.to_string(well_state.hex)); ok {
 				value^ = parsed

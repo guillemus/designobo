@@ -168,9 +168,16 @@ gpu_region_draw :: proc(renderer: ^Renderer, command: Command) {
 	if slot == nil || slot.texture == 0 do return
 
 	rect := gpu_region_rect(renderer, command)
+	when DUI_ASSERTS {
+		if slot.frame == renderer.frame && len(renderer.frames) == 0 {
+			size_matches := texture_size(renderer, slot.texture) == {int(rect.w), int(rect.h)}
+			invariant(size_matches, "dui: region texture size does not match its draw rect")
+		}
+	}
 	// A region is often the size of the window: the instance shader would cost a lot more. A copy
-	// knows no transforms, so only Metal outside them.
-	if ODIN_OS == .Darwin && len(renderer.frames) == 0 {
+	// knows no transforms or rounded clips, so only Metal outside them.
+	rounded := clip_radii_near(renderer, {rect.x, rect.y, rect.w, rect.h}) != {}
+	if ODIN_OS == .Darwin && len(renderer.frames) == 0 && !rounded {
 		if command.opacity > 0 {
 			at := [4]f32{rect.x, rect.y, rect.w, rect.h}
 			batch_copy(&renderer.batch, slot.texture, at, renderer.clip, command.opacity)

@@ -353,12 +353,11 @@ collect_label_fast :: proc(ui: ^UI, node_idx: i32) -> string {
 described_text :: proc(ui: ^UI, ids: []Id) -> string {
 	builder := strings.builder_make(ui.temp)
 	for id in ids {
-		for &node, node_idx in ui.nodes {
-			if node.id != id do continue
-
-			collect_text(ui, i32(node_idx), &builder)
-			break
+		at := prev_find(ui, id)
+		if at < 0 || int(at) >= len(ui.nodes) || ui.nodes[at].id != id {
+			at = find_node(ui, id)
 		}
+		if at >= 0 do collect_text(ui, at, &builder)
 	}
 
 	return strings.to_string(builder)
@@ -398,6 +397,18 @@ set_places :: proc(ui: ^UI) {
 		seen[key] += 1
 		node.pos = seen[key]
 		node.size = counts[key]
+		invariant(node.pos >= 1 && node.pos <= node.size, "dui: set position is outside its set")
+	}
+
+	when DUI_ASSERTS {
+		taken := make(map[[3]u64]bool, 64, ui.temp)
+		for node in ui.a11y {
+			if node.pos <= 0 || node.role not_in SET_ROLES do continue
+
+			place_key := [3]u64{u64(u32(node.parent)), u64(node.role), u64(node.pos)}
+			invariant(place_key not_in taken, "dui: two set members share a position")
+			taken[place_key] = true
+		}
 	}
 }
 
@@ -407,6 +418,58 @@ A11y_Walk_Flags :: struct {
 	has_set:        bool,
 	has_transforms: bool,
 	has_menus:      bool,
+	// What the a11y nodes held as the build began, which memo replays may find still in place.
+	kept_data:      rawptr,
+	kept_len:       int,
+	// The spans memo replays found in place, whose hashes stay as they were.
+	kept:           [dynamic][2]int,
+}
+
+// A node's role as AT sees it: its own, else what its kind and flags make it.
+@(private)
+a11y_role :: #force_inline proc(
+	ui: ^UI,
+	node: ^Node,
+	info: ^A11y_Info,
+	box_label: string,
+	nt: ^Node_Text,
+	fold_children: bool,
+) -> Role {
+	role := info.role if info != nil else node.role
+	if fold_children || role != .None do return role
+
+	if node.kind == .Text && nt != nil && len(nt.text) > 0 {
+		role = .Static_Text
+	} else if node.kind == .Box && .Text_Input not_in node.flags {
+		if .Region not_in node.flags &&
+		   node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable} {
+			role = .Button
+		} else if .Scroll_Y in node.flags && .Focusable in node.flags {
+			role = .Scroll_Area
+		} else if len(box_label) > 0 ||
+		   (info != nil && (.Busy in info.states || info.current != .None)) {
+			role = .Group
+		}
+	}
+	return role
+}
+
+// Whether a11y_walk folds a node's children into its name, or leaves them out, as it decides.
+@(private)
+a11y_folds_children :: proc(ui: ^UI, node_idx: i32, folded: bool) -> bool {
+	node := &ui.nodes[node_idx]
+	if folded && !interactive_node(ui, node) && .Layer not_in node.flags do return true
+
+	info := node_a11y(ui, node)
+	box_label := node_box_label(ui, node)
+	nt := node_text(ui, node)
+	role := a11y_role(ui, node, info, box_label, nt, false)
+	if !labels_from_children(role) do return false
+	if role != .Grid_Cell do return true
+
+	label := info.label if info != nil else box_label
+	named := len(label) > 0 || (node.kind == .Text && nt != nil && len(nt.text) > 0)
+	return !named
 }
 
 @(private)
@@ -423,7 +486,7 @@ a11y_walk :: proc(
 	if .Hidden_A11y in node.flags do return
 	if wf.has_menus && !hosted && node_idx in ui.a11y_menus do return
 	if !folded && .Memo_Hit in node.bits {
-		memo_replay_a11y(ui, node_idx, parent)
+		memo_replay_a11y(ui, node_idx, parent, wf)
 		return
 	}
 	is_memo_rec := !folded && .Memo_Record in node.bits
@@ -438,23 +501,9 @@ a11y_walk :: proc(
 
 	disabled := inherit_disabled || .Disabled in node.flags
 	info_ptr := node_a11y(ui, node)
-	role := info_ptr.role if info_ptr != nil else node.role
 	box_label := node_box_label(ui, node)
 	nt := node_text(ui, node)
-
-	if !fold_children && role == .None {
-		if node.kind == .Text && nt != nil && len(nt.text) > 0 {
-			role = .Static_Text
-		} else if node.kind == .Box && .Text_Input not_in node.flags {
-			if .Region not_in node.flags &&
-			   node.flags & {.Clickable, .Focusable, .Selectable} == {.Clickable, .Focusable} {
-				role = .Button
-			} else if len(box_label) > 0 ||
-			   (info_ptr != nil && (.Busy in info_ptr.states || info_ptr.current != .None)) {
-				role = .Group
-			}
-		}
-	}
+	role := a11y_role(ui, node, info_ptr, box_label, nt, fold_children)
 
 	// A region or form is a landmark only when it has a name.
 	if role == .Region || role == .Form {
@@ -470,10 +519,7 @@ a11y_walk :: proc(
 			clip = ui.previous[node_idx].clip
 		}
 		a11y_idx := i32(len(ui.a11y))
-		if int(a11y_idx) == cap(ui.a11y) {
-			reserve(&ui.a11y, max(cap(ui.a11y) * 2, 256))
-		}
-		resize(&ui.a11y, int(a11y_idx) + 1)
+		append(&ui.a11y, A11y_Node{})
 		a11y_node := &ui.a11y[a11y_idx]
 		if info_ptr != nil {
 			a11y_node.info = info_ptr^
@@ -495,6 +541,7 @@ a11y_walk :: proc(
 		}
 		a11y_node.id = node.id
 		a11y_node.parent = parent
+		invariant(a11y_node.parent < a11y_idx, "dui: a11y node parent is not earlier")
 		r := rect_intersect(node_rect(node), clip)
 		if wf.has_transforms {
 			r = screen_rect(ui, node_idx, r)
@@ -520,6 +567,7 @@ a11y_walk :: proc(
 			run_start: i32
 			for span, span_idx in nt.spans {
 				run_end := run_start + i32(len(span.text))
+				invariant(run_end <= i32(len(nt.text)), "dui: rich text run is past its text")
 				runs[span_idx] = {run_start, run_end, merge_style(nt.style, span.style)}
 				run_start = run_end
 			}
@@ -553,6 +601,11 @@ a11y_walk :: proc(
 		}
 
 		child_parent = a11y_idx
+	}
+
+	when DUI_ASSERTS {
+		same_fold := a11y_folds_children(ui, node_idx, folded) == fold_children
+		invariant(same_fold, "dui: a11y_folds_children differs from the walk")
 	}
 
 	// Under a modal layer the rest of the window is hidden from AT; the layer hangs off the window.
@@ -608,7 +661,8 @@ a11y_walk :: proc(
 a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
 	// Hot fields present on every node (id, parent, role, states, clickable, rect, label).
 	pr := u64(u32(n.parent)) | (u64(n.role) << 32) | (u64(n.clickable) << 40) | (u64(n.search) << 41)
-	h := mix(u64(n.id), pr ~ (u64(transmute(u32)n.states) << 32))
+	h := mix(u64(n.id), pr)
+	h = mix(h, u64(transmute(u32)n.states))
 	r1 := u64(transmute(u32)n.rect.x) | (u64(transmute(u32)n.rect.y) << 32)
 	r2 := u64(transmute(u32)n.rect.w) | (u64(transmute(u32)n.rect.h) << 32)
 	h = mix(h ~ r1, r2)
@@ -623,12 +677,21 @@ a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
 	if len(n.value_text) > 0 do h = mix(h ~ 0x44, hash_string(n.value_text))
 	if len(n.placeholder) > 0 do h = mix(h ~ 0x55, hash_string(n.placeholder))
 	if len(n.shortcut) > 0 do h = mix(h ~ 0x66, hash_string(n.shortcut))
+	if len(n.marked) > 0 do h = mix(h ~ 0x67, hash_string(n.marked))
 
 	// Cold relations & enum flags.
-	if len(n.described_by) > 0 || n.labelled_by != 0 || n.controls != 0 || n.error != 0 || n.active != 0 {
-		rel := u64(len(n.described_by)) ~ (u64(n.labelled_by) << 1) ~ (u64(n.controls) << 2) ~ (u64(n.error) << 3)
-		h = mix(h ~ 0x77, rel)
-		if n.active != 0 do h = mix(h ~ 0x78, u64(n.active))
+	if len(n.described_by) > 0 ||
+	   n.labelled_by != 0 ||
+	   n.controls != 0 ||
+	   n.error != 0 ||
+	   n.active != 0 ||
+	   n.owner != 0 {
+		h = mix(h ~ 0x77, u64(len(n.described_by)))
+		h = mix(h, u64(n.labelled_by))
+		h = mix(h, u64(n.controls))
+		h = mix(h, u64(n.error))
+		h = mix(h, u64(n.active))
+		h = mix(h, u64(n.owner))
 		for target in n.described_by do h = mix(h, u64(target))
 	}
 
@@ -645,6 +708,7 @@ a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
 	// Cold numeric / selection / actions / lines.
 	if len(n.actions) > 0 ||
 	   len(n.lines) > 0 ||
+	   len(n.runs) > 0 ||
 	   n.num != 0 ||
 	   n.min != 0 ||
 	   n.max != 0 ||
@@ -652,7 +716,8 @@ a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
 	   n.sel_start != 0 ||
 	   n.sel_end != 0 {
 		h = mix(h ~ 0x99, transmute(u64)n.num)
-		h = mix(h, transmute(u64)n.min ~ transmute(u64)n.max)
+		h = mix(h, transmute(u64)n.min)
+		h = mix(h, transmute(u64)n.max)
 		if n.step != 0 do h = mix(h, transmute(u64)n.step)
 		h = mix(h, u64(u32(n.sel_start)) | (u64(u32(n.sel_end)) << 32))
 		if len(n.actions) > 0 {
@@ -665,6 +730,22 @@ a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
 				h = mix(h, u64(u32(ln.start)) | (u64(u32(ln.end)) << 32))
 				h = mix(h, u64(transmute(u32)ln.rect.x) | (u64(transmute(u32)ln.rect.y) << 32))
 				h = mix(h, u64(transmute(u32)ln.rect.w) | (u64(transmute(u32)ln.rect.h) << 32))
+				h = mix(h, u64(len(ln.chars)))
+				for char in ln.chars {
+					h = mix(h, u64(char.len) | (u64(transmute(u32)char.x) << 8))
+					h = mix(h, u64(transmute(u32)char.w))
+				}
+			}
+		}
+		if len(n.runs) > 0 {
+			h = mix(h ~ 0xbb, u64(len(n.runs)))
+			for run in n.runs {
+				h = mix(h, u64(u32(run.start)) | (u64(u32(run.end)) << 32))
+				style := run.style
+				color := transmute(u32)style.color
+				h = mix(h, u64(style.font) | (u64(color) << 32))
+				h = mix(h, u64(transmute(u32)style.size) | (u64(transmute(u32)style.line_height) << 32))
+				h = mix(h, u64(style.weight) | (u64(style.mono) << 8) | (u64(style.italic) << 9) | (u64(style.dir) << 16))
 			}
 		}
 	}
@@ -682,23 +763,37 @@ a11y_node_hash :: #force_inline proc(n: ^A11y_Node) -> u64 {
 	   place.cols != 0 ||
 	   place.row_span != 0 ||
 	   place.col_span != 0 ||
-	   place.sort != .None {
-		p1 := u64(u16(place.level)) | (u64(u16(place.pos)) << 16) | (u64(u16(place.set_size)) << 32) | (u64(place.sort) << 48)
-		p2 := u64(u32(place.row)) | (u64(u32(place.col)) << 32)
-		p3 := u64(u32(place.rows)) | (u64(u32(place.cols)) << 32)
-		p4 := u64(u16(n.pos)) | (u64(u16(n.size)) << 16) | (u64(u16(place.row_span)) << 32) | (u64(u16(place.col_span)) << 48)
-		h = mix(h ~ p1, p2)
-		h = mix(h ~ p3, p4)
+	   place.sort != .None ||
+	   place.sortable ||
+	   place.header != 0 ||
+	   place.no_header {
+		h = mix(h ~ 0xcc, u64(u32(place.level)) | (u64(u32(place.pos)) << 32))
+		h = mix(h, u64(u32(place.set_size)) | (u64(place.sort) << 32))
+		h = mix(h, u64(place.sortable) | (u64(place.no_header) << 1))
+		h = mix(h, u64(place.header))
+		h = mix(h, u64(u32(place.row)) | (u64(u32(place.col)) << 32))
+		h = mix(h, u64(u32(place.rows)) | (u64(u32(place.cols)) << 32))
+		h = mix(h, u64(u32(place.row_span)) | (u64(u32(place.col_span)) << 32))
+		h = mix(h, u64(u32(n.pos)) | (u64(u32(n.size)) << 32))
 	}
 
 	return h
 }
 
-build_a11y :: proc(ui: ^UI) -> bool {
-	zone(.A11y)
+@(private)
+a11y_hash_span :: proc(ui: ^UI, hash: u64, start, end: int) -> u64 {
+	hash := hash
+	for idx in start ..< end {
+		nh := a11y_node_hash(&ui.a11y[idx])
+		ui.a11y_hashes[idx] = nh
+		hash = mix(hash, nh)
+	}
+	return hash
+}
 
-	clear(&ui.a11y)
-	clear(&ui.a11y_hashes)
+// Which layer is modal and which menus hang off their controls, for the walk.
+@(private)
+a11y_layers_find :: proc(ui: ^UI) {
 	ui.a11y_modal = -1
 	if len(ui.layers) > 0 {
 		if trap := active_trap(ui); trap != 0 {
@@ -709,6 +804,7 @@ build_a11y :: proc(ui: ^UI) -> bool {
 			}
 		}
 	}
+	invariant(ui.a11y_modal < i32(len(ui.nodes)), "dui: a11y modal is past the tree")
 	// A popup menu hangs off the control that opened it, as AppKit's menus do.
 	ui.a11y_menus = nil
 	if len(ui.layers) > 0 {
@@ -724,27 +820,72 @@ build_a11y :: proc(ui: ^UI) -> bool {
 			}
 		}
 	}
+}
+
+build_a11y :: proc(ui: ^UI) -> bool {
+	zone(.A11y)
+
+	// A live region reads out its changes whether or not AT is on, so the tree is built for it.
+	if ui.a11y_off && !a11y_live_anywhere(ui) && a11y_memos_record(ui) do return false
+
+	kept_data := raw_data(ui.a11y)
+	kept_len := len(ui.a11y)
+	kept_hashes := raw_data(ui.a11y_hashes)
+	kept_hashes_len := len(ui.a11y_hashes)
+	clear(&ui.a11y)
+	clear(&ui.a11y_hashes)
+	a11y_layers_find(ui)
 
 	wf := A11y_Walk_Flags {
 		has_transforms = len(ui.prev_frames) > 1,
 		has_menus      = len(ui.a11y_menus) > 0,
+		kept_data      = kept_data,
+		kept_len       = kept_len,
+		kept           = make([dynamic][2]int, ui.temp),
 	}
 	if len(ui.nodes) > 0 do a11y_walk(ui, &wf, 0, -1, false, false)
 	if wf.has_set do set_places(ui)
 	if wf.has_live || len(ui.live_seen) > 0 || len(ui.live_rows) > 0 {
+		invariant(!ui.a11y_off || a11y_live_anywhere(ui), "dui: a live region was missed with the tree off")
 		live_regions(ui)
+	}
+	when DUI_ASSERTS {
+		seen_ids := make(map[Id]bool, len(ui.a11y) * 2, ui.temp)
+		for a11y_node, a11y_idx in ui.a11y {
+			invariant(a11y_node.parent < i32(a11y_idx), "dui: a11y node parent is not earlier")
+			invariant(a11y_node.parent >= -1, "dui: a11y node parent is negative")
+			invariant(a11y_node.id not_in seen_ids, "dui: a11y tree has two nodes with one id")
+			seen_ids[a11y_node.id] = true
+		}
 	}
 
 	non_zero_resize(&ui.a11y_hashes, len(ui.a11y))
+	hashes_kept := raw_data(ui.a11y_hashes) == kept_hashes
 	hash: u64 = 7
-	for &a11y_node, idx in ui.a11y {
-		nh := a11y_node_hash(&a11y_node)
-		ui.a11y_hashes[idx] = nh
-		hash = mix(hash, nh)
+	at := 0
+	for span in wf.kept {
+		invariant(span[0] >= at, "dui: kept a11y spans are out of order")
+		hash = a11y_hash_span(ui, hash, at, span[0])
+		if hashes_kept && span[1] <= kept_hashes_len {
+			for nh in ui.a11y_hashes[span[0]:span[1]] {
+				hash = mix(hash, nh)
+			}
+			when DUI_ASSERTS {
+				for idx in span[0] ..< span[1] {
+					same := a11y_node_hash(&ui.a11y[idx]) == ui.a11y_hashes[idx]
+					invariant(same, "dui: a kept a11y node's hash is stale")
+				}
+			}
+		} else {
+			hash = a11y_hash_span(ui, hash, span[0], span[1])
+		}
+		at = span[1]
 	}
+	hash = a11y_hash_span(ui, hash, at, len(ui.a11y))
 
 	changed := hash != ui.a11y_hash
 	ui.a11y_hash = hash
+	ui.a11y_frame = ui.frame
 
 	return changed
 }
@@ -798,6 +939,7 @@ live_regions :: proc(ui: ^UI) {
 		end := root_idx + 1
 		for end < len(ui.a11y) {
 			parent := ui.a11y[end].parent
+			invariant(int(parent) < end, "dui: a11y node parent is not earlier")
 			if int(parent) != root_idx && (parent < 0 || !inside[parent]) do break
 
 			inside[end] = true
@@ -851,17 +993,57 @@ live_regions :: proc(ui: ^UI) {
 		root_idx = end - 1
 	}
 
+	// Scrolled out of view and left unbuilt is not gone: it reads nothing as it comes back.
+	kept := make(map[Id]bool, len(ui.live_seen), ui.temp)
+	for id in ui.live_seen {
+		if id in present || live_culled(ui, id) do kept[id] = true
+	}
+
 	gone := make([dynamic]u64, ui.temp)
 	for id in ui.live_seen {
-		if id not_in present do append(&gone, u64(id))
+		if id not_in kept do append(&gone, u64(id))
 	}
 	for id in gone do delete_key(&ui.live_seen, Id(id))
 
 	clear(&gone)
 	for key, id in ui.live_rows {
-		if id not_in present do append(&gone, key)
+		if id not_in kept do append(&gone, key)
 	}
 	for key in gone do delete_key(&ui.live_rows, key)
+
+	clear(&gone)
+	for key, id in ui.live_holders {
+		if id in present || id not_in kept do append(&gone, key)
+	}
+	for key in gone do delete_key(&ui.live_holders, key)
+
+	for id in present {
+		ancestor_id := id
+		for _ in 0 ..< 256 {
+			if ancestor_id == 0 do break
+			ui.live_holders[mix(u64(ancestor_id), u64(id))] = id
+			at := prev_find(ui, ancestor_id)
+			if at < 0 do break
+			ancestor_id = ui.previous[at].parent
+		}
+	}
+	when DUI_ASSERTS {
+		for _, id in ui.live_holders {
+			invariant(id in ui.live_seen, "dui: a live region's ancestors outlive it")
+		}
+	}
+}
+
+// Whether a live region is inside a part left unbuilt as out of view, as it was last built.
+@(private)
+live_culled :: proc(ui: ^UI, id: Id) -> bool {
+	for item in ui.cull_items {
+		if mix(u64(item.id), u64(id)) in ui.live_holders do return true
+	}
+	for hidden_id in ui.hidden_states {
+		if mix(u64(hidden_id), u64(id)) in ui.live_holders do return true
+	}
+	return false
 }
 
 // Something for AT to read out; assertive ones interrupt what it is reading.
@@ -877,6 +1059,7 @@ announce :: proc(ui: ^UI, message: string, assertive := false) {
 // Whether the native AT tree leaves the node out: AT reads a tooltip as its trigger's description.
 a11y_left_out :: proc(nodes: []A11y_Node, node_idx: int) -> bool {
 	for at := i32(node_idx); at >= 0; at = nodes[at].parent {
+		invariant(nodes[at].parent < at, "dui: a11y node parent is not earlier")
 		if nodes[at].role == .Tooltip do return true
 	}
 

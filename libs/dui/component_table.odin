@@ -257,10 +257,19 @@ table_state_destroy :: proc(state: ^Table_State) {
 }
 
 @(private)
-table_sync_columns :: proc(ui: ^UI, state: ^Table_State, columns: []Column) {
-	if len(state.order) == len(columns) && len(state.widths) == len(columns) {
+table_sync_columns :: proc(ui: ^UI, state: ^Table_State, memory: ^Table_Memory, columns: []Column) {
+	if len(state.widths) == len(columns) && table_order_valid(ui, state.order[:], len(columns)) {
 		return
 	}
+
+	// The columns changed under a resize, move or fit, or under the cursor: those indices no longer fit.
+	memory.resize = -1
+	memory.move = -1
+	memory.moving = false
+	memory.fit = -1
+	last_column := max(len(columns) - 1, 0)
+	state.cursor.column = clamp(state.cursor.column, 0, last_column)
+	state.anchor.column = clamp(state.anchor.column, 0, last_column)
 
 	clear(&state.order)
 	clear(&state.widths)
@@ -273,6 +282,21 @@ table_sync_columns :: proc(ui: ^UI, state: ^Table_State, columns: []Column) {
 
 		append(&state.widths, width)
 	}
+}
+
+// The app may restore a saved order, so it's checked before use.
+@(private)
+table_order_valid :: proc(ui: ^UI, order: []int, column_count: int) -> bool {
+	if len(order) != column_count do return false
+
+	seen := make([]bool, column_count, ui.temp)
+	for column in order {
+		if column < 0 || column >= column_count || seen[column] do return false
+
+		seen[column] = true
+	}
+
+	return true
 }
 
 @(private)
@@ -346,6 +370,10 @@ table_in_block :: proc(table_ctx: ^Table_Ctx, row, column: int) -> bool {
 	if anchor_column < 0 || anchor_column >= len(table_ctx.pos) {
 		return false
 	}
+	invariant(
+		table_ctx.state.cursor.column >= 0 && table_ctx.state.cursor.column < len(table_ctx.pos),
+		"dui: table cursor column is outside the columns",
+	)
 
 	low_row := min(anchor_row, table_ctx.cursor_row)
 	high_row := max(anchor_row, table_ctx.cursor_row)
@@ -410,7 +438,7 @@ table :: proc(
 		memory.fit = -1
 	}
 
-	table_sync_columns(ui, state, columns)
+	table_sync_columns(ui, state, memory, columns)
 	state.edit = {}
 	state.layout_changed = false
 
@@ -448,6 +476,10 @@ table :: proc(
 	}
 
 	table_ctx.view_h = ui.size.y
+	// Rows are as wide as the view and built for its height, as last laid out.
+	if body, body_ok := prev_get(ui, body_id); body_ok {
+		append(&ui.rect_reads, Rect_Read{body_id, body.rect})
+	}
 	if scroll := scroll_state(ui, body_id); scroll != nil {
 		if scroll.view.x > 0 do table_ctx.view_w = scroll.view.x
 		if scroll.view.y > 0 do table_ctx.view_h = scroll.view.y
@@ -495,7 +527,10 @@ table :: proc(
 	if !options.no_header do table_header(ui, stored_ctx)
 
 	body_idx := scroll_begin(ui, body_id, {width = grow(), height = grow()}, true)
-	body_scroll := ui.node_extras[ui.nodes[body_idx].extra_idx].scroll if ui.nodes[body_idx].extra_idx >= 0 else {}
+	body_scroll :=
+		ui.node_extras[ui.nodes[body_idx].extra_idx].scroll if ui.nodes[body_idx].extra_idx >= 0 else {}
+	// The header is built already, at the offset from before the body took its scroll.
+	if body_scroll.x != stored_ctx.scroll_x do ui.dirty = true
 	stored_ctx.scroll_x = body_scroll.x
 	offset := body_scroll.y
 	stored_ctx.first = int(offset / style.row_height) - 2
@@ -673,6 +708,8 @@ table_header :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	if clip_open do leave(ui)
 	leave(ui)
 
+	invariant(memory.resize < len(state.widths), "dui: resized table column is outside the columns")
+	invariant(memory.move < len(state.order), "dui: moved table column is outside the columns")
 	if memory.resize >= 0 {
 		if ui.pointer.down[.Left] {
 			width := max(
@@ -693,6 +730,8 @@ table_header :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	if memory.move >= 0 {
 		if ui.pointer.down[.Left] {
 			if abs(pointer_pos(ui).x - memory.move_x) >= TABLE_DRAG_THRESHOLD {
+				// The header cells are built already: build again so the moved one follows.
+				if !memory.moving do ui.dirty = true
 				memory.moving = true
 				ui.cursor = .Grabbing
 			}
@@ -758,7 +797,9 @@ table_header_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, cell_x: f
 			set_focus(ui, ui.focus_before, false)
 		}
 	}
-	if result.clicked && spec.sortable && !memory.moving {
+	// A key or assistive technology sorts even while the pointer moves a column.
+	not_pointer := result.by_key || ui.a11y_clicked == cell_id
+	if result.clicked && spec.sortable && (!memory.moving || not_pointer) {
 		table_sort_click(ui, table_ctx, column, primary_mod(ui) in ui.mods && !result.by_key)
 	}
 
@@ -796,7 +837,7 @@ table_header_cell :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, cell_x: f
 	cell_a11y.place.sort = dir
 	cell_a11y.place.sortable = spec.sortable
 	if len(state.sort) > 1 && priority > 0 {
-		cell_a11y.value = fmt.tprint(priority)
+		cell_a11y.value = fmt.aprint(priority, allocator = ui.temp)
 	}
 
 	label_idx := add_node(ui, sub_id(cell_id, 1), .Text, {width = grow()})
@@ -944,6 +985,9 @@ table_drop_column :: proc(ui: ^UI, table_ctx: ^Table_Ctx, column: int, pointer_x
 
 	ordered_remove(&state.order, from_pos)
 	inject_at(&state.order, to_pos, column)
+	when DUI_ASSERTS {
+		invariant(table_order_valid(ui, state.order[:], len(table_ctx.columns)), "dui: moved table column order is not a permutation")
+	}
 	state.layout_changed = true
 }
 
@@ -1573,6 +1617,10 @@ table_cell_keys :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 
 		anchor_col := column_pos
 		if state.anchor.row != 0 {
+			invariant(
+				state.anchor.column >= 0 && state.anchor.column < len(table_ctx.pos),
+				"dui: table anchor column is outside the columns",
+			)
 			anchor_col = table_ctx.pos[state.anchor.column]
 		}
 
@@ -1706,6 +1754,10 @@ table_drag_edge :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	press := table_ctx.memory.press_scroll
 	row := table_ctx.cursor_row
 	column := table_ctx.state.cursor.column
+	invariant(
+		column >= 0 && column < len(table_ctx.columns),
+		"dui: table cursor column is outside the columns",
+	)
 	row_height := table_ctx.style.row_height
 	moved := false
 

@@ -158,6 +158,9 @@ time_field :: proc(
 		}
 	}
 
+	invariant(value.hour >= 0 && value.hour <= 23, "dui: time field hour is out of range")
+	invariant(value.minute >= 0 && value.minute <= 59, "dui: time field minute is out of range")
+
 	frame := Box {
 		dir = .Row,
 		align = .Center,
@@ -203,6 +206,7 @@ time_field :: proc(
 		segment_id := segment_ids[segment]
 		interact(ui, segment_id)
 		part, part_min, part_max := time_part(value^, segment, twelve)
+		invariant(part >= part_min && part <= part_max, "dui: time field part is outside its range")
 
 		shown: string
 		switch segment {
@@ -254,7 +258,11 @@ time_field :: proc(
 		}
 	}
 
-	node_a11y_mut(ui, &ui.nodes[frame_idx]).value = format_time(value^, ui.system.hour_cycle, ui.temp)
+	node_a11y_mut(ui, &ui.nodes[frame_idx]).value = format_time(
+		value^,
+		ui.system.hour_cycle,
+		ui.temp,
+	)
 	leave(ui)
 
 	if value^ != old_value {

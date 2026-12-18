@@ -13,6 +13,8 @@ import "core:strings"
 
 // Set by scripts: the clipboard is the script's own.
 clip_scripted: bool
+no_gpu_clip: string
+no_gpu_clip_count: int
 
 clip_has_type :: proc(type: string) -> bool {
 	for name in clip_types() {

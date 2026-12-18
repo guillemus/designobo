@@ -131,6 +131,9 @@ touch_velocity :: proc(touch: ^Touch_State) -> Vec2 {
 @(private)
 touch_frame :: proc(ui: ^UI) {
 	touch := &ui.touch
+	invariant(!touch.pressed || touch.down, "dui: touch pressed without touching")
+	invariant(!touch.panning || touch.down, "dui: touch panning without touching")
+	invariant(!touch.down || touch.count > 0, "dui: touch is down with no samples")
 	if touch.leave {
 		touch.leave = false
 		ui.pointer.inside = false
@@ -162,7 +165,7 @@ touch_frame :: proc(ui: ^UI) {
 		if touch.fling_t == 0 do touch.fling_t = ui.time
 
 		elapsed := ui.time - touch.fling_t
-		if elapsed >= TOUCH_FLING_TICK {
+		if ui.time >= touch.fling_t + TOUCH_FLING_TICK {
 			step := min(elapsed, 0.05)
 			input_wheel(ui, touch.fling * f32(step), touch.start)
 			touch.fling *= f32(math.exp(-step / TOUCH_FLING_TAU))

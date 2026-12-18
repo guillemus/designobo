@@ -37,13 +37,17 @@ Script :: struct {
 	activates:     bool,
 	insert_at:     int,
 	real_until:    u64,
+	// The virtual clock's time, and when it last skipped, in SDL ticks.
+	clock:         f64,
+	skipped_at:    u64,
 	// Before this (SDL ticks) the virtual clock doesn't skip: a step waits on the OS.
 	hold_until:    u64,
 	record:        Record,
 	// The steps ran out and Script_Hooks.done was called; script_run adds more.
 	ended:         bool,
-	fails_seen:    int,
-	aimed:         bool,
+	fails_seen:       int,
+	aimed:            bool,
+	needs_each_paint: bool,
 }
 
 STEP_GAP :: 0.03
@@ -54,6 +58,7 @@ IDLE_SECONDS :: 3
 IDLE_DRAWING_SECONDS :: 20
 RESIZE_SETTLE_SECONDS :: 0.1
 SWEEP_HZ :: 120
+VIRTUAL_FRAME_MS :: i32(16)
 SCROLLBAR_INSET :: 6
 
 // Builds with -define:DUI_TEST=true compile in the harness; it runs when the app is started
@@ -170,6 +175,25 @@ script_add :: proc(script: ^Script, source: string) {
 		step := strings.trim_space(part)
 		if len(step) == 0 do continue
 
+		name := step
+		if colon := strings.index_byte(step, ':'); colon >= 0 do name = step[:colon]
+		switch name {
+		case "expect-hue",
+		     "expect-contrast",
+		     "expect-frames",
+		     "expect-paints",
+		     "expect-frame-ms",
+		     "expect-paint",
+		     "frames",
+		     "paints",
+		     "textures-mark",
+		     "expect-textures",
+		     "record",
+		     "window",
+		     "resizelive",
+		     "gpu":
+			script.needs_each_paint = true
+		}
 		append(&script.steps, strings.clone(step))
 	}
 	script.ended = false
@@ -248,23 +272,31 @@ script_free :: proc(script: ^Script) {
 script_timeout :: proc(host: ^Sdl_Host) -> i32 {
 	script := &host.script
 	current := now(host)
+	mom_wait := momentum_virtual_timeout(current)
+	clamp_mom :: proc(wait, mom: i32) -> i32 {
+		if mom < 0 do return wait
+		if wait < 0 do return mom
+		return min(wait, mom)
+	}
 
 	if len(script.queue) > 0 {
-		until_next := i32((script.queue[0].at - current) * 1000)
-		return clamp(until_next, 0, 50)
+		if script.queue[0].at <= current do return 0
+
+		until_next := i32((script.queue[0].at - current) * 1000) + 1
+		return clamp_mom(min(until_next, 50), mom_wait)
 	}
 	if script.ended && script.at >= len(script.steps) do return -1
 	if script.real_until > 0 do return 10
 	if script.record.on do return 0
 	if current < script.wait_until {
 		until_wait := i32((script.wait_until - current) * 1000) + 1
-		return clamp(until_wait, 0, 1000)
+		return clamp_mom(clamp(until_wait, 0, 1000), mom_wait)
 	}
 	if script.idle {
 		// Waiting out the app's timers can skip to them; a poll for a step about to run can't.
-		if !script_args.virtual || !script_busy(host) || script_hooks_busy(host) do return 20
+		if !script_args.virtual || !script_busy(host) || script_hooks_busy(host) do return clamp_mom(20, mom_wait)
 
-		return clamp(i32((script.idle_until - current) * 1000) + 1, 1, 1000)
+		return clamp_mom(clamp(i32((script.idle_until - current) * 1000) + 1, 1, 1000), mom_wait)
 	}
 
 	return 0
@@ -278,35 +310,56 @@ script_skip_ms :: proc(host: ^Sdl_Host, timeout: i32) -> i32 {
 	script := &host.script
 	if !script_args.virtual || !script.active do return 0
 	if script.ended && script.at >= len(script.steps) do return 0
-	if script.record.on || script.real_until > 0 || sdl.GetTicksNS() < script.hold_until do return 0
-	if host.out.rerun || host.more_frames || host.win.gpu.held || len(host.windows) > 0 do return 0
-	if momentum_running() || script_hooks_busy(host) do return 0
-	if timeout != 0 do return max(timeout, 0)
+	if sdl.GetTicksNS() < script.hold_until || script_waits_outside(host) do return 0
+	if host.out.rerun || host.more_frames || host.win.gpu.held do return 0
+	if !host.out.next_frame do return max(timeout, 0)
 
-	// An animation's next frame comes a display frame later on the app's clock.
-	if !host.out.next_frame do return 0
-	skip := i32(host.win.gpu.sched.period)
-	if skip <= 0 do skip = 16
+	// An animation's next frame comes a 60 Hz frame later on the app's clock, on any display.
+	skip := VIRTUAL_FRAME_MS
 	if script_wait := script_timeout(host); script_wait >= 0 do skip = min(skip, script_wait)
 	if host.out.wake_at > 0 do skip = min(skip, i32((host.out.wake_at - now(host)) * 1000) + 1)
 	return max(skip, 0)
 }
 
-// A busy machine stretches the app's frames and wakes it late. On the virtual clock a loop's work
-// past STALL_ALLOWANCE doesn't count, so time limits such as the scroll latch don't lapse under load.
+// Waiting on another process, a thread or a recording, which take real time.
+@(private = "file")
+script_waits_outside :: proc(host: ^Sdl_Host) -> bool {
+	script := &host.script
+	if script.record.on || script.real_until > 0 do return true
+	if len(host.windows) > 0 do return true
+
+	return momentum_real_running() || script_hooks_busy(host)
+}
+
+// The most of one loop's work that counts on the virtual clock while waiting on something outside
+// the app: a busy machine stretches frames, and time limits such as the scroll latch mustn't lapse.
 STALL_ALLOWANCE :: 0.05
 
-script_discount :: proc(host: ^Sdl_Host, start, waited: u64) {
+// Seconds without a skip after which real time counts too, as for a GPU region that always draws.
+STUCK_SECONDS :: 0.5
+
+// The virtual clock stands still during a loop, and what a loop really took counts only while the
+// script waits on something outside the app, so every run of a script sees the same times.
+script_loop_end :: proc(host: ^Sdl_Host, start, waited: u64) {
 	when !DUI_TEST do return
 	script := &host.script
 	if !script_args.virtual || !script.active || script.record.on do return
 
-	busy := f64(sdl.GetTicksNS() - start - waited) / NS_PER_SECOND
-	if busy > STALL_ALLOWANCE do script.record.shift -= busy - STALL_ALLOWANCE
+	ticks := sdl.GetTicksNS()
+	// The clock skips what a step holds for the OS once the hold is over. The renderer's backlog
+	// (rasters, uploads) ends by itself, in more frames on a busy machine: it isn't stuck.
+	backlog := host.more_frames
+	if script.skipped_at == 0 || ticks < script.hold_until || backlog do script.skipped_at = ticks
+	stuck := f64(ticks - script.skipped_at) / NS_PER_SECOND > STUCK_SECONDS
+	if !stuck && !script_waits_outside(host) do return
+
+	busy := f64(ticks - start - waited) / NS_PER_SECOND
+	script.clock += f64(waited) / NS_PER_SECOND + min(busy, STALL_ALLOWANCE)
 }
 
 script_skip :: proc(host: ^Sdl_Host, ms: i32) {
-	host.script.record.shift += f64(ms) / 1000
+	host.script.clock += f64(ms) / 1000
+	host.script.skipped_at = sdl.GetTicksNS()
 }
 
 // Waits before the next step for the OS or another process to catch up, in real time.
@@ -690,6 +743,7 @@ script_step :: proc(host: ^Sdl_Host) {
 	if script.ended && script.at >= len(script.steps) do return
 
 	current := now(host)
+	momentum_virtual_tick(host)
 	// Each frame of a recording is drawn, for the video and to move its clock on.
 	if script.record.on do host.win.painted = false
 
@@ -721,8 +775,9 @@ script_step :: proc(host: ^Sdl_Host) {
 
 	if script.idle {
 		if script_busy(host) && current < script.idle_until do return
-		// A slow machine draws text over many frames; a shot then would miss some.
-		if host.win.gpu.partial {
+		// A slow machine draws text over many frames, and pictures once decoded on another
+		// thread; a shot then would miss some.
+		if host.win.gpu.partial || image_cache_loading(&host.win.gpu.images) {
 			ticks := sdl.GetTicksNS()
 			if script.drawing_until == 0 {
 				script.drawing_until = ticks + u64(IDLE_DRAWING_SECONDS * NS_PER_SECOND)

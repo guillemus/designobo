@@ -117,6 +117,7 @@ image_cache_intern :: proc(cache: ^Image_Cache, src: string) -> int {
 	id: int
 	if len(cache.free) > 0 {
 		id = pop(&cache.free)
+		invariant(cache.list[id].src == "", "dui: free image slot still holds an image")
 		cache.list[id] = {
 			src = owned_src,
 		}
@@ -277,6 +278,18 @@ image_cache_arrive :: proc(cache: ^Image_Cache, decoded: ^Decoded) {
 	cache.bytes += cached_bytes(image)
 }
 
+// True while an image drawn before is on its way, or at the size it is drawn at: its frames show
+// no picture there yet, or one about to change. A decode alone doesn't say: one at the drawn size
+// starts only once a frame has drawn the first.
+@(private)
+image_cache_loading :: proc(cache: ^Image_Cache) -> bool {
+	for &image in cache.list {
+		on_its_way := image.state == .Loading || image.upgrading
+		if on_its_way && image.last_frame > 0 do return true
+	}
+	return false
+}
+
 // True while decodes wait to be uploaded.
 image_cache_waiting :: proc(cache: ^Image_Cache) -> bool {
 	return cache.decoder != nil && cache.decoder.started && decode_done_count(cache.decoder) > 0
@@ -302,10 +315,23 @@ image_cache_end_frame :: proc(cache: ^Image_Cache) {
 				oldest_idx = i
 			}
 		}
-		if oldest_idx < 0 do return
+		if oldest_idx < 0 do break
 
 		image_cache_unload(cache, oldest_idx)
 		cache.evicted += 1
+	}
+
+	when DUI_ASSERTS {
+		ready_bytes := 0
+		for &image in cache.list {
+			if image.state == .Ready do ready_bytes += cached_bytes(&image)
+		}
+		invariant(ready_bytes == cache.bytes, "dui: image cache bytes disagree with its textures")
+
+		for src, id in cache.ids {
+			invariant(id >= 0 && id < len(cache.list), "dui: image cache id is outside its list")
+			invariant(cache.list[id].src == src, "dui: image cache id names another image")
+		}
 	}
 }
 
@@ -332,6 +358,7 @@ image_cache_unload :: proc(cache: ^Image_Cache, id: int) {
 	if image.state == .Ready {
 		cache.release(cache.user, image.texture)
 		cache.bytes -= cached_bytes(image)
+		invariant(cache.bytes >= 0, "dui: image cache bytes went negative")
 	}
 
 	image.texture = 0

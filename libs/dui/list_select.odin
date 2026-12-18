@@ -1,5 +1,6 @@
 package dui
 
+import "core:slice"
 import "core:strings"
 
 LIST_STATE_TAG :: 0x1157
@@ -143,6 +144,8 @@ list_anchor :: proc(list: ^List_Ctx, fallback: int) -> int {
 
 @(private)
 list_add_range :: proc(list: ^List_Ctx, from_idx, to_idx: int) {
+	invariant(len(list.ids) == len(list.keys), "dui: list ids and keys lengths differ")
+	invariant(len(list.disabled) == len(list.keys), "dui: list disabled and keys lengths differ")
 	low_idx := min(from_idx, to_idx)
 	high_idx := max(from_idx, to_idx)
 	for idx in max(low_idx, 0) ..= min(high_idx, len(list.keys) - 1) {
@@ -154,6 +157,8 @@ list_add_range :: proc(list: ^List_Ctx, from_idx, to_idx: int) {
 
 @(private)
 list_remove_range :: proc(list: ^List_Ctx, from_idx, to_idx: int) {
+	invariant(len(list.ids) == len(list.keys), "dui: list ids and keys lengths differ")
+	invariant(len(list.disabled) == len(list.keys), "dui: list disabled and keys lengths differ")
 	low_idx := min(from_idx, to_idx)
 	high_idx := max(from_idx, to_idx)
 	for idx in max(low_idx, 0) ..= min(high_idx, len(list.keys) - 1) {
@@ -201,6 +206,12 @@ list_nav :: proc(ui: ^UI, list: ^List_Ctx, cursor: int) -> Id {
 		return -1
 	}
 
+	// Disabled rows get no label, so the search goes past them as roving focus does.
+	enabled_labels := make([]string, len(list.labels), ui.temp)
+	for label, idx in list.labels {
+		if !list.disabled[idx] do enabled_labels[idx] = label
+	}
+
 	target := cursor
 	for &event in ui.events {
 		if event.handled do continue
@@ -220,10 +231,7 @@ list_nav :: proc(ui: ^UI, list: ^List_Ctx, cursor: int) -> Id {
 				continue
 			}
 		} else if event.kind == .Text {
-			next = typeahead_index(ui, list.labels[:], target, event.text)
-			if next >= 0 && list.disabled[next] {
-				next = -1
-			}
+			next = typeahead_index(ui, list.id, enabled_labels, target, event.text)
 		} else {
 			continue
 		}
@@ -233,6 +241,7 @@ list_nav :: proc(ui: ^UI, list: ^List_Ctx, cursor: int) -> Id {
 
 	if target == cursor do return 0
 
+	invariant(target >= 0 && target < len(list.ids), "dui: list nav target is outside the list")
 	list_focus_row(ui, list, target, true)
 	list.state.reveal_key = list.keys[target]
 	if is_culled(ui, list.ids[target]) {
@@ -290,16 +299,25 @@ list_row_at :: proc(ui: ^UI, list: ^List_Ctx) -> int {
 		return -1
 	}
 
+	// Where the list and its rows were laid out, which a scroll moves: build again then.
+	append(&ui.rect_reads, Rect_Read{list.id, view.rect})
 	y := clamp(pointer_pos(ui).y, view.rect.y + 1, view.rect.y + view.rect.h - 1)
 	best := -1
 	for id, idx in list.ids {
 		row, ok := prev_get(ui, id)
-		if !ok do continue
+		if !ok {
+			// A row new to the list: build again once it is laid out.
+			append(&ui.rect_reads, Rect_Read{id, {}})
+			continue
+		}
 
 		if row.rect.y <= y {
 			best = idx
 		}
-		if y < row.rect.y + row.rect.h do break
+		if y < row.rect.y + row.rect.h {
+			append(&ui.rect_reads, Rect_Read{id, row.rect})
+			break
+		}
 	}
 	if best < 0 do best = 0
 	return best
@@ -406,6 +424,7 @@ list_keys :: proc(ui: ^UI, list: ^List_Ctx, cursor_at: int) {
 		}
 		if target < 0 do continue
 
+		invariant(target < len(list.keys), "dui: list key target is outside the list")
 		event.handled = true
 		switch mode {
 		case 0:
@@ -417,6 +436,7 @@ list_keys :: proc(ui: ^UI, list: ^List_Ctx, cursor_at: int) {
 			}
 		case 1:
 			anchor := list_anchor(list, cursor)
+			invariant(anchor >= 0 && anchor < len(list.keys), "dui: list anchor is outside the list")
 			multi.anchor = list.keys[anchor]
 			selection_clear(multi)
 			list_add_range(list, anchor, target)
@@ -436,6 +456,7 @@ list_pointer :: proc(ui: ^UI, list: ^List_Ctx, cursor_before: int) {
 
 	if list.pressed >= 0 {
 		idx := list.pressed
+		invariant(idx < len(list.keys), "dui: pressed list row is outside the list")
 		key := list.keys[idx]
 		press^ = {
 			mode     = .Marquee,
@@ -448,6 +469,7 @@ list_pointer :: proc(ui: ^UI, list: ^List_Ctx, cursor_before: int) {
 		switch {
 		case .Shift in mods:
 			anchor := list_anchor(list, cursor_before)
+			invariant(anchor >= 0 && anchor < len(list.keys), "dui: list anchor is outside the list")
 			multi.anchor = list.keys[anchor]
 			press.from = list.keys[anchor]
 			if toggle_mod in mods {
@@ -484,6 +506,7 @@ list_pointer :: proc(ui: ^UI, list: ^List_Ctx, cursor_before: int) {
 		row := list_row_at(ui, list)
 		from := list_index_of(list, press.from)
 		if row >= 0 && from >= 0 {
+			before := slice.clone(multi.keys[:], ui.temp)
 			if press.add {
 				selection_set(multi, ..state.base[:])
 			} else {
@@ -494,6 +517,8 @@ list_pointer :: proc(ui: ^UI, list: ^List_Ctx, cursor_before: int) {
 			} else {
 				list_add_range(list, from, row)
 			}
+			// The rows are built already: build again to show what the drag covers now.
+			if !slice.equal(before, multi.keys[:]) do ui.dirty = true
 		}
 		ui.auto_scroll_hold = list.id
 	}
@@ -513,6 +538,7 @@ list_pointer :: proc(ui: ^UI, list: ^List_Ctx, cursor_before: int) {
 	}
 	if ui.pointer.pressed[.Right] {
 		if list.right >= 0 {
+			invariant(list.right < len(list.keys), "dui: right-clicked list row is outside the list")
 			if !selection_has(multi, list.keys[list.right]) {
 				list_select_only(list, list.right)
 			}
@@ -572,6 +598,11 @@ list_prune :: proc(list: ^List_Ctx) {
 	for key_idx := len(multi.keys) - 1; key_idx >= 0; key_idx -= 1 {
 		if list_index_of(list, multi.keys[key_idx]) < 0 {
 			ordered_remove(&multi.keys, key_idx)
+		}
+	}
+	when DUI_ASSERTS {
+		for key in multi.keys {
+			invariant(list_index_of(list, key) >= 0, "dui: selected key is not in the list")
 		}
 	}
 }

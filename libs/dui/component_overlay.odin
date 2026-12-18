@@ -30,17 +30,23 @@ layer_state_destroy :: proc(ui: ^UI, data: rawptr) {
 	layer_state := (^Layer_State)(data)
 	if layer_state.restore == 0 do return
 
+	// States go in no set order, so of the layers closing at once the first opened decides.
+	live := false
 	for entry in ui.focus_order {
-		if entry.id == layer_state.restore {
-			ui.focus_restore = layer_state.restore
-			return
-		}
+		if entry.id == layer_state.restore do live = true
 	}
+	takes := ui.focus_restore == 0
+	if live {
+		earlier := ui.focus_restore_opened == 0 || layer_state.opened < ui.focus_restore_opened
+		takes ||= !ui.focus_restore_live || earlier
+	} else if !ui.focus_restore_live {
+		takes ||= layer_state.opened < ui.focus_restore_opened
+	}
+	if !takes do return
 
-	// A restore target that is gone only counts if no closing layer has a live one.
-	if ui.focus_restore == 0 {
-		ui.focus_restore = layer_state.restore
-	}
+	ui.focus_restore = layer_state.restore
+	ui.focus_restore_opened = layer_state.opened
+	ui.focus_restore_live = live
 }
 
 layer_dismissed :: proc(ui: ^UI, id: Id) -> bool {
@@ -76,11 +82,12 @@ layer_begin :: proc(ui: ^UI, id: Id, options: Layer_Options) -> i32 {
 			layer_state.opened = ui.layer_serial
 			if options.modal {
 				ui.active = 0
-				ui.drag.cancelled = ui.drag.cancelled || ui.drag.active
+				drag_cancel(ui)
 			}
 		}
 
 		opened = layer_state.opened
+		invariant(opened != 0, "dui: open layer has no open order")
 
 		if options.enter {
 			amount := presence_value(ui, sub_id(id, 0xe7e2), true)
@@ -130,10 +137,21 @@ layer_begin :: proc(ui: ^UI, id: Id, options: Layer_Options) -> i32 {
 layer_end :: proc(ui: ^UI) {
 	layer_idx := ui.stack[len(ui.stack) - 1]
 	layer_flags := ui.nodes[layer_idx].flags
-	if .Modal in layer_flags && len(ui.traps) > 0 {
-		pop(&ui.traps)
+	invariant(.Layer in layer_flags, "dui: layer_end ends a node that isn't a layer")
+	if .Modal in layer_flags {
+		invariant(len(ui.traps) > 0, "dui: modal layer ended with no focus trap")
+		if len(ui.traps) > 0 {
+			invariant(
+				ui.traps[len(ui.traps) - 1] == ui.nodes[layer_idx].id,
+				"dui: modal layer ended is not the top focus trap",
+			)
+			pop(&ui.traps)
+		}
 	}
-	if .Inert in layer_flags do ui.inert -= 1
+	if .Inert in layer_flags {
+		invariant(ui.inert > 0, "dui: inert count went below zero")
+		ui.inert -= 1
+	}
 
 	leave(ui)
 }
@@ -239,7 +257,7 @@ dismiss_outside :: proc(ui: ^UI) {
 }
 
 // Closes popovers and menus when the window deactivates, and keeps them exclusive: any open
-// one that isn't an ancestor of the newest closes.
+// one that isn't an ancestor of the newest closes. A dialog closes the menus it opens over.
 @(private)
 light_dismiss :: proc(ui: ^UI) {
 	if ui.deactivated {
@@ -255,9 +273,24 @@ light_dismiss :: proc(ui: ^UI) {
 		return
 	}
 
+	// Assistive technology pressing something else closes a menu, as a pointer does.
+	if ui.a11y_press != 0 {
+		in_menu := false
+		for layer in ui.open_layers {
+			if layer.menu && is_inside(ui, ui.a11y_press, layer.id) do in_menu = true
+		}
+		for layer in ui.open_layers {
+			if in_menu || !layer.menu || !layer.dismissable || layer.modal do continue
+			if is_inside(ui, ui.a11y_press, layer.anchor) do continue
+
+			append(&ui.dismissed, layer.id)
+			ui.dirty = true
+		}
+	}
+
 	newest: Layer_Prev
 	for layer in ui.open_layers {
-		if layer.dismissable && !layer.modal && layer.opened > newest.opened {
+		if (layer.modal || layer.dismissable) && layer.opened > newest.opened {
 			newest = layer
 		}
 	}
@@ -266,6 +299,8 @@ light_dismiss :: proc(ui: ^UI) {
 	for layer in ui.open_layers {
 		if !layer.dismissable || layer.modal || layer.id == newest.id do continue
 		if is_inside(ui, newest.id, layer.id) do continue
+		// A popover may hold the state of the dialog it opened, so it stays.
+		if newest.modal && !layer.menu do continue
 
 		append(&ui.dismissed, layer.id)
 		ui.dirty = true
@@ -573,6 +608,7 @@ Tooltip_State :: struct {
 	target:      Id,
 	since:       f64,
 	claimed:     bool,
+	first_shown: f64,
 	last_shown:  f64,
 	// Targets whose tip stays hidden until pointer and focus leave; a press in one can also
 	// open a menu whose item tips hide, so it holds a few.
@@ -589,6 +625,7 @@ tip_suppress :: proc(ui: ^UI, target: Id) {
 	tooltip_state := &ui.tooltip
 	if tip_suppressed(ui, target) || target == 0 do return
 
+	invariant(tooltip_state.suppress_at >= 0 && tooltip_state.suppress_at < len(tooltip_state.suppressed), "dui: tooltip suppress index is out of range")
 	tooltip_state.suppressed[tooltip_state.suppress_at] = target
 	tooltip_state.suppress_at = (tooltip_state.suppress_at + 1) % len(tooltip_state.suppressed)
 }
@@ -619,6 +656,9 @@ over_tooltip :: proc(ui: ^UI, target: Id) -> bool {
 	   !ui.pointer.inside {
 		return false
 	}
+
+	// One from an earlier build of this frame, whose target has moved away since, was never seen.
+	if tooltip_state.first_shown == ui.time do return false
 
 	tip_rect := prev_get(ui, tooltip_state.layer).rect
 	target_rect := prev_get(ui, target).rect
@@ -728,13 +768,24 @@ tooltip_begin :: proc(
 			}
 		}
 	}
-	if ui.wheel_target != 0 && is_inside(ui, target, ui.wheel_target) {
+	target_rect := prev_get(ui, target).rect
+	inside := pointer_in(ui, target_rect)
+	// Only the one in use: only a few can be held back at once, and a list may have many.
+	in_use := inside || hovered || keyboard || tooltip_state.target == target
+	// Whether the pointer is on the target or its tip goes by where they were laid out last.
+	if in_use {
+		if previous, ok := prev_get(ui, target); ok {
+			append(&ui.rect_reads, Rect_Read{target, previous.rect})
+		}
+		if tip, ok := prev_get(ui, id); ok && tooltip_state.layer == id {
+			append(&ui.rect_reads, Rect_Read{id, tip.rect})
+		}
+	}
+	if in_use && ui.wheel_target != 0 && is_inside(ui, target, ui.wheel_target) {
 		tip_suppress(ui, target)
 	}
 
 	// A menu, popover or dialog the target opens hides its tip until pointer and focus leave.
-	target_rect := prev_get(ui, target).rect
-	inside := pointer_in(ui, target_rect)
 	if tooltip_covered(ui, target) &&
 	   (inside || ui.focus == target || tooltip_state.target == target) {
 		tip_suppress(ui, target)
@@ -774,14 +825,16 @@ tooltip_begin :: proc(
 	if tooltip_state.target != target {
 		tooltip_state.target = target
 		tooltip_state.since = ui.time
-		in_grace :=
-			options.delay <= 0 && (showing || ui.time - tooltip_state.last_shown < style.grace)
+		// No tip shown yet leaves last_shown at 0, which near the clock's start is no grace.
+		since_shown := ui.time - tooltip_state.last_shown
+		recently_shown := tooltip_state.last_shown > 0 && since_shown < style.grace
+		in_grace := options.delay <= 0 && (showing || recently_shown)
 		if keyboard || in_grace {
-			tooltip_state.since = ui.time - delay
+			tooltip_state.since = -delay
 		}
 	}
 
-	if ui.time - tooltip_state.since < delay {
+	if ui.time < tooltip_state.since + delay {
 		wake(ui, tooltip_state.since + delay)
 		return false
 	}
@@ -792,6 +845,7 @@ tooltip_begin :: proc(
 		return false
 	}
 
+	if tooltip_state.layer != id do tooltip_state.first_shown = ui.time
 	tooltip_state.last_shown = ui.time
 	tooltip_state.layer = id
 	tooltip_state.by_pointer = hovered
@@ -823,6 +877,7 @@ tooltip_begin :: proc(
 	layer_options := Layer_Options {
 		anchor = {to = target, side = side, align = .Center, offset = style.offset},
 		passthrough = !interactive,
+		keep_focus = !interactive,
 		enter = true,
 		box = tooltip_box,
 	}
@@ -925,14 +980,14 @@ hover_card :: proc(ui: ^UI, options: Hover_Card = {}, loc := #caller_location) -
 		card.left = 0
 	} else if card.engaged {
 		if card.left == 0 do card.left = ui.time
-		if !card.open || ui.time - card.left >= close_delay {
+		if !card.open || ui.time >= card.left + close_delay {
 			card^ = {}
 			ui.dirty = true
 		}
 	}
 
 	if card.engaged && !card.open && !card.escaped {
-		if ui.time - card.since >= open_delay {
+		if ui.time >= card.since + open_delay {
 			card.open = true
 			ui.dirty = true
 		} else {
@@ -944,6 +999,7 @@ hover_card :: proc(ui: ^UI, options: Hover_Card = {}, loc := #caller_location) -
 		card.escaped = true
 		ui.dirty = true
 	}
+	invariant(!card.open || card.engaged, "dui: hover card is open while not engaged")
 	if !card.open do return false
 
 	if !over do wake(ui, card.left + close_delay)
@@ -989,5 +1045,6 @@ tooltip_frame_end :: proc(ui: ^UI) {
 		tooltip_state.kept_until = 0
 	}
 
+	invariant(tooltip_state.layer == 0 || tooltip_state.target != 0, "dui: shown tooltip has no target")
 	tooltip_state.claimed = false
 }

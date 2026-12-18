@@ -25,12 +25,15 @@ emoji_glyph :: proc(
 	if cached, found := atlas.entries[key]; found {
 		if cached.page == NO_CELL do return {}, false, false
 
+		invariant(int(cached.page) < len(atlas.pages), "dui: cached emoji entry points past the emoji pages")
 		cached_page := &atlas.pages[cached.page]
 		if cached_page.gen == cached.gen {
 			cached_page.last_frame = renderer.frame
 			return cached, true, false
 		}
 	}
+
+	if atlas_full(renderer, atlas) do return {}, false, false
 
 	face := &renderer.fonts.faces[face_idx]
 	font := face.harfbuzz_font
@@ -52,8 +55,8 @@ emoji_glyph :: proc(
 	top := i32(math.round(f32(extents.y_bearing) * scale))
 	full_w := i32(math.round(f32(extents.width) * scale))
 	full_h := i32(math.round(f32(-extents.height) * scale))
-	w := min(full_w, ATLAS_SIZE)
-	h := min(full_h, ATLAS_SIZE)
+	w := min(full_w, CELL_MAX)
+	h := min(full_h, CELL_MAX)
 	if w <= 0 || h <= 0 {
 		atlas.entries[key] = Glyph_Entry {
 			page = NO_CELL,
@@ -91,7 +94,10 @@ emoji_glyph :: proc(
 	defer delete(pixels, heap)
 
 	page_idx, x, y, allocated := shelf_alloc(renderer, atlas, w, h)
-	if !allocated do return {}, false, false
+	if !allocated {
+		invariant(atlas_full(renderer, atlas), "dui: emoji allocation failed without marking the atlas full")
+		return {}, false, false
+	}
 
 	cell_pixels := pixels
 	if png_w != int(w) || png_h != int(h) {
@@ -102,10 +108,14 @@ emoji_glyph :: proc(
 		delete(cell_pixels, heap)
 	}
 
+	invariant(page_idx >= 0 && page_idx < len(atlas.pages), "dui: emoji page index is out of range")
 	page := &atlas.pages[page_idx]
 	if len(page.data) == 0 {
 		gpu_texture_upload(renderer, page.texture, x, y, w, h, TEX_RGBA8, raw_data(cell_pixels))
 	} else {
+		invariant(len(cell_pixels) >= int(w * h * 4), "dui: emoji cell buffer is smaller than its cell")
+		invariant(x >= 0 && y >= 0 && x + w <= page.size && y + h <= page.size, "dui: emoji cell does not fit in its page")
+		invariant(len(page.data) >= int(page.size) * int(page.size) * 4, "dui: emoji page data is smaller than the page")
 		row_bytes := int(w) * 4
 		for row in 0 ..< int(h) {
 			row_start := ((int(y) + row) * int(page.size) + int(x)) * 4
@@ -145,22 +155,23 @@ push_emoji :: proc(
 	texel: f32 = 1.0 / f32(page.size)
 
 	emoji_instance := Instance {
-		rect   = {
+		rect       = {
 			x + f32(entry.offset_x) * ratio,
 			y + f32(entry.offset_y) * ratio,
 			f32(entry.w) * ratio,
 			f32(entry.h) * ratio,
 		},
-		clip   = renderer.clip,
-		uv     = {
+		clip       = renderer.clip,
+		clip_radii = renderer.clip_radii,
+		uv         = {
 			f32(entry.x) * texel,
 			f32(entry.y) * texel,
 			f32(entry.x + entry.w) * texel,
 			f32(entry.y + entry.h) * texel,
 		},
-		color0 = color,
-		params = {0, 0, 0, 1},
-		meta   = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
+		color0     = color,
+		params     = {0, 0, 0, 1},
+		meta       = {u8(Instance_Kind.Color_Cell), 0, slot, 0},
 	}
 	batch_push(&renderer.batch, emoji_instance)
 }

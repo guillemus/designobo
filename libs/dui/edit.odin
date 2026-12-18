@@ -8,6 +8,17 @@ next_grapheme :: proc(text: string, offset: int) -> int {
 	if offset >= len(text) do return len(text)
 	if text[offset] == '\n' do return offset + 1
 
+	// An ASCII character before another is a grapheme of its own, but for CR LF.
+	ascii_pair := text[offset] < 0x80 && (offset + 1 == len(text) || text[offset + 1] < 0x80)
+	if ascii_pair && text[offset] != '\r' {
+		when DUI_ASSERTS {
+			iterator := utf8.decode_grapheme_iterator_make(text[offset:])
+			grapheme, _, _ := utf8.decode_grapheme_iterate(&iterator)
+			invariant(len(grapheme) == 1, "dui: an ASCII character joins the next in a grapheme")
+		}
+		return offset + 1
+	}
+
 	iterator := utf8.decode_grapheme_iterator_make(text[offset:])
 	grapheme, _, ok := utf8.decode_grapheme_iterate(&iterator)
 	if !ok || len(grapheme) == 0 {
@@ -226,6 +237,7 @@ para_end :: proc(text: string, offset: int) -> int {
 visual_line_bounds :: proc(text_layout: ^Text_Layout, head: int, upstream := false) -> (int, int) {
 	line_idx := line_of_affine(text_layout, head, upstream)
 	line := text_layout.lines[line_idx]
+	invariant(line.start <= head && head <= line.end, "dui: the caret is outside its visual line")
 
 	end := line.end
 	if line.soft && end > line.start && is_break_space(text_layout.text[end - 1]) {
@@ -264,6 +276,7 @@ unmask_offset :: proc(text: string, masked_offset: int) -> int {
 
 buf_replace :: proc(buf: ^[dynamic]u8, lo, hi: int, insert: string) {
 	old_len := len(buf)
+	invariant(lo >= 0 && lo <= hi && hi <= old_len, "dui: text replacement range is out of bounds")
 	delta := len(insert) - (hi - lo)
 	if delta > 0 {
 		resize(buf, old_len + delta)

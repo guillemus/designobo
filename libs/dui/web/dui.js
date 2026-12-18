@@ -125,7 +125,7 @@
 		function applyClip(c) {
 			if (clip) {
 				c.beginPath();
-				c.rect(clip[0], clip[1], clip[2], clip[3]);
+				c.roundRect(clip[0], clip[1], clip[2], clip[3], clip[4]);
 				c.clip();
 			}
 		}
@@ -328,13 +328,13 @@
 				ctx.direction = "ltr";
 				ctx.textAlign = "start";
 			},
-			web_clip(x, y, w, h) {
+			web_clip(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft) {
 				if (w < 0) {
 					clip = null;
 				} else {
 					const x0 = Math.floor(x * dpr) / dpr, y0 = Math.floor(y * dpr) / dpr;
 					const x1 = Math.ceil((x + w) * dpr) / dpr, y1 = Math.ceil((y + h) * dpr) / dpr;
-					clip = [x0, y0, Math.max(x1 - x0, 0), Math.max(y1 - y0, 0)];
+					clip = [x0, y0, Math.max(x1 - x0, 0), Math.max(y1 - y0, 0), [topLeft, topRight, bottomRight, bottomLeft]];
 				}
 				ctx.restore();
 				ctx.save();

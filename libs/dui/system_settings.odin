@@ -181,9 +181,10 @@ ensure_contrast :: proc(color, background: Color, ratio: f32) -> Color {
 		return color
 	}
 
+	black := Color{0, 0, 0, 255}
 	toward := Color{255, 255, 255, 255}
-	if color_luminance(background) > 0.18 {
-		toward = Color{0, 0, 0, 255}
+	if contrast_ratio(black, background) > contrast_ratio(toward, background) {
+		toward = black
 	}
 
 	for step in 1 ..= 20 {
@@ -415,7 +416,10 @@ forced_colors_commands :: proc(ui: ^UI) {
 		#partial switch command.kind {
 		case .Rect:
 			fill := command.color
-			selection := fill == ui.styles.field.selection || fill == ui.styles.selection
+			selection :=
+				fill == FORCED_HIGHLIGHT ||
+				fill == ui.styles.field.selection ||
+				fill == ui.styles.selection
 			seen_fill := share_color(fill, background, f32(fill.a) / 255)
 			stands_out := fill.a > 0 && contrast_ratio(seen_fill, background) >= FORCED_DISTINCT
 
