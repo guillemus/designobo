@@ -684,7 +684,7 @@ paint_node :: proc(ui: ^UI, node_idx: i32, clip: Rect, parent: Id) {
 				draw_rect(ui, rect, node.fill, node.radius, node.border, node.border_width)
 			}
 		} else {
-			ex := &ui.node_extras[node.extra_idx]
+			ex := node_extra(ui, node)
 			if .Has_Shadow in bits {
 				draw_shadow(ui, rect, node.radius, ex.shadow)
 			}
