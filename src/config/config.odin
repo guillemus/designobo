@@ -23,8 +23,11 @@ Config :: struct {
 	trace:         string,
 	// DESIGNOBO_FONTS=offline: no font downloads.
 	fonts_offline: bool,
-	// DESIGNOBO_FAKE_POLAR: a fake license server answer, in sandbox builds.
+	// DESIGNOBO_FAKE_POLAR: a fake license server answer, in sandbox and test builds.
 	fake_polar:    string,
+	// DESIGNOBO_FAKE_UPDATE, DESIGNOBO_FAKE_FONTS: how those downloads go, in test builds (src/fake.odin).
+	fake_update:   string,
+	fake_fonts:    string,
 	// DESIGNOBO_DEV_RUNNER: set by tools/dev.nu, which reopens the app on ⌘R.
 	dev_runner:    bool,
 	home:          string,
@@ -59,6 +62,8 @@ load :: proc "contextless" () {
 	env.trace = os.get_env("DESIGNOBO_TRACE", context.allocator)
 	env.fonts_offline = os.get_env("DESIGNOBO_FONTS", context.temp_allocator) == "offline"
 	env.fake_polar = os.get_env("DESIGNOBO_FAKE_POLAR", context.allocator)
+	env.fake_update = os.get_env("DESIGNOBO_FAKE_UPDATE", context.allocator)
+	env.fake_fonts = os.get_env("DESIGNOBO_FAKE_FONTS", context.allocator)
 	env.dev_runner = os.get_env("DESIGNOBO_DEV_RUNNER", context.temp_allocator) != ""
 	env.home = os.get_env("HOME", context.allocator)
 	env.path = os.get_env("PATH", context.allocator)

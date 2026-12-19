@@ -11,6 +11,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "libs:dui"
+import sdl "libs:dui/libs/sdl3"
 
 // Designobo Desktop: design projects on an infinite canvas, drawn by the same renderer as the
 // web app, kept in one SQLite file.
@@ -76,6 +77,8 @@ main :: proc() {
 		dui.script_start(steps, show = config.env.show)
 		script_init()
 	}
+	// Hidden runs stay out of the Dock.
+	if scripted && !config.env.show do sdl.SetHint(sdl.HINT_MAC_BACKGROUND_APP, "1")
 
 	if db.open(busy_ms = 2000) != nil do os.exit(1)
 	log.info("started, pid", os.get_pid(), "on", db.path())

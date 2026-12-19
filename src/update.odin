@@ -96,6 +96,7 @@ update: struct {
 
 // Installed releases update themselves; builds from source don't.
 update_enabled :: proc() -> bool {
+	if update_is_fake() do return true
 	return APP_RELEASED && APP_BUILD > 0 && setup_bundled(setup_exe())
 }
 
@@ -329,10 +330,12 @@ update_relaunch :: proc(bundle: string) {
 @(private = "file")
 update_work :: proc(job: ^Update_Job) {
 	context.allocator = runtime.heap_allocator()
-	switch job.kind {
-	case .Check:
+	switch {
+	case update_is_fake():
+		update_work_fake(job)
+	case job.kind == .Check:
 		update_work_check(job)
-	case .Download:
+	case:
 		if err := update_work_download(job); err != "" {
 			job.error = strings.clone(err)
 		}
@@ -720,7 +723,7 @@ update_card_body :: proc() {
 			title = "You're ahead of stable"
 			detail = "You'll move over with the next stable release."
 		}
-		if !APP_RELEASED {
+		if !APP_RELEASED && !update_is_fake() {
 			title = "Dev build"
 			detail = "Built from source, so it doesn't update itself."
 		} else if !update_enabled() {

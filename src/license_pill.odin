@@ -202,6 +202,8 @@ pill_prepare :: proc(gpu: ^dui.Gpu_Region, plate: ^Pill_Plate) -> (again: bool) 
 
 	now := dui_host.ui.time
 	dt := plate.last_time == 0 ? 0 : f32(min(now - plate.last_time, 0.1))
+	// A script's virtual clock stands still until this settles.
+	if now == plate.last_time do dt = 1.0 / 60
 	plate.last_time = now
 	plate.hover = pill_ease(plate.hover, plate.hovered ? 1 : 0, dt * 6)
 	plate.press = pill_ease(plate.press, plate.pressed ? 1 : 0, dt * 14)

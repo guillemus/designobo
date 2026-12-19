@@ -413,7 +413,7 @@ license_masked :: proc(key: string) -> string {
 
 @(private = "file")
 polar_post :: proc(action, body: string) -> (status: int, response: []u8, ok: bool) {
-	when LICENSE_SANDBOX {
+	when LICENSE_SANDBOX || DUI_TEST {
 		if scenario := config.env.fake_polar; scenario != "" {
 			return polar_fake(scenario, action)
 		}
@@ -426,7 +426,7 @@ polar_post :: proc(action, body: string) -> (status: int, response: []u8, ok: bo
 	)
 }
 
-when LICENSE_SANDBOX {
+when LICENSE_SANDBOX || DUI_TEST {
 	@(private = "file")
 	FAKE_CUSTOMER :: `{"id":"c2e5ff8d-63a3-4af5-9fec-db674ff2b110","email":"jane@example.com","name":"Jane Doe"}`
 

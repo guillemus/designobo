@@ -457,6 +457,7 @@ font_fetch :: proc(key, family, url: string) {
 	if fonts.offline || key in fonts.queued {
 		return
 	}
+	if fonts_are_fake() && config.env.fake_fonts == "stuck" do return
 
 	failed_at, failed := fonts.failed[key]
 	if failed && now() - failed_at < FONT_RETRY_S {
@@ -517,7 +518,13 @@ font_worker :: proc(jobs: chan.Chan(Font_Job)) {
 	defer curl.easy_cleanup(handle)
 
 	for job in chan.recv(jobs) {
-		bytes, ok := fetch_google_face(handle, job.url)
+		bytes: []u8
+		ok: bool
+		if fonts_are_fake() {
+			bytes, ok = font_fake()
+		} else {
+			bytes, ok = fetch_google_face(handle, job.url)
+		}
 		delete(job.url)
 
 		result := Font_Done {

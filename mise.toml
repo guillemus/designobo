@@ -12,6 +12,9 @@ odin = "dev-2026-12"
 #   DESIGNOBO_SHOW     show the window of a scripted or controlled run, hidden otherwise
 #   DESIGNOBO_SIZE     fixed window size, WxH
 #   DESIGNOBO_FONTS    "offline": no Google Fonts downloads
+#   DESIGNOBO_FAKE_POLAR, DESIGNOBO_FAKE_UPDATE, DESIGNOBO_FAKE_FONTS
+#                      a made-up answer from the license server, the update feed or Google Fonts, in
+#                      test builds (src/license.odin, src/fake.odin)
 #   DESIGNOBO_TRACE    file for the per-step and per-frame trace, in a build:trace build (tools/PROFILING.md)
 #
 # Build flags (-define): DESIGNOBO_DEV (⌘R rebuilds and reopens, ⌃⌘R records a perf trace) is on in
@@ -143,6 +146,12 @@ description = "Build optimized and open the app on the dev database"
 depends = ["build:fast"]
 env = { DEV_BIN = "./build/designobo-fast", DEV_BUILD = "build:fast" }
 run = "tools/dev.nu"
+
+# mise run screens -- --project NAME --page NAME puts them elsewhere (see tools/screens.nu).
+[tasks.screens]
+description = "Shoot every screen of the app onto the App screens page of the Designobo project"
+depends = ["build:fast"]
+run = "tools/screens.nu"
 
 [tasks.check]
 description = "Type-check the app, the CSS test, tools/motion and the Nu scripts"

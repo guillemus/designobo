@@ -267,6 +267,8 @@ card_prepare :: proc(gpu: ^dui.Gpu_Region, card: ^License_Card) -> (again: bool)
 
 	now := dui_host.ui.time
 	dt := card.last_time == 0 ? 0 : f32(min(now - card.last_time, 1.0 / 30))
+	// A script's virtual clock stands still until this settles.
+	if now == card.last_time do dt = 1.0 / 60
 	card.last_time = now
 	target := card_target(card)
 	card.tilt += (target - card.tilt) * (1 - math.exp(-dt * 10))
