@@ -155,6 +155,7 @@ Node_Flags :: bit_set[Node_Flag;u32]
 Node_Bit :: enum u8 {
 	Wrap,
 	Clip,
+	Truncation_Tip,
 	Border_Above,
 	Selectable,
 	Select_Text,

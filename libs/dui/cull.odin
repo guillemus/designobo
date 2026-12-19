@@ -712,6 +712,7 @@ check_culled :: proc(ui: ^UI) {
 		overlaps_view := rect.y + rect.h > clip.y && rect.y < clip.y + clip.h
 		if !overlaps_view do continue
 
+		uncull_before := len(ui.uncull)
 		item_y := rect.y
 		for item in run {
 			item_rect := run_item_rect(
@@ -728,6 +729,15 @@ check_culled :: proc(ui: ^UI) {
 			if item_visible.w > 0 && item_visible.h > 0 {
 				ui.uncull[item.id] = true
 				ui.dirty = true
+			}
+		}
+		if len(ui.uncull) == uncull_before do continue
+
+		for ancestor_idx := node.parent; ancestor_idx >= 0; ancestor_idx = ui.nodes[ancestor_idx].parent {
+			ancestor := &ui.nodes[ancestor_idx]
+			if .Scroll_Y not_in ancestor.flags do continue
+			if state := scroll_state(ui, ancestor.id); state != nil {
+				state.laid.remeasuring = true
 			}
 		}
 	}

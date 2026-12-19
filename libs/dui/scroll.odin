@@ -24,7 +24,7 @@ Scroll_State :: struct {
 	anchor:       Id,
 	anchor_y:     f32,
 	// What the last build's layout did to the offset and the anchor, to take back when that layout
-	// went by widths gone stale: clamped to a height or anchored to a place about to change.
+	// used stale widths or culled sizes: clamped to a height or anchored to a place about to change.
 	laid:         Scroll_Laid,
 	auto_t:       f64,
 	programmatic: bool,
@@ -1333,10 +1333,11 @@ reveal_jump :: proc(ui: ^UI, scroll_state: ^Scroll_State, axis: int, target: f32
 
 @(private)
 Scroll_Laid :: struct {
-	frame:    u64,
-	moved:    f32,
-	anchor:   Id,
-	anchor_y: f32,
+	frame:       u64,
+	moved:       f32,
+	anchor:      Id,
+	anchor_y:    f32,
+	remeasuring: bool,
 }
 
 // Scroll anchoring: when content above the view changes size, the first row in view keeps its
@@ -1489,7 +1490,8 @@ after_layout :: proc(ui: ^UI) {
 		}
 
 		laid := &scroll_state.laid
-		if ui.widths_stale && laid.frame + 1 == ui.frame {
+		retry_clamp := laid.remeasuring && laid.moved < 0 && scroll_state.offset.y == max_offset(scroll_state).y
+		if (ui.widths_stale || retry_clamp) && laid.frame + 1 == ui.frame {
 			scroll_state.offset.y = max(scroll_state.offset.y - laid.moved, 0)
 			scroll_state.anchor = laid.anchor
 			scroll_state.anchor_y = laid.anchor_y

@@ -530,7 +530,9 @@ relayout_text :: proc(ui: ^UI, node: ^Node) {
 	} else if .Clip in node.bits && too_wide {
 		nt.layout = ellipsize(ui, nt, available)
 		node.flags += {.Truncated}
-		if .Hit not_in node.flags do append(&ui.cut_texts, node.id)
+		if .Truncation_Tip in node.bits && .Hit not_in node.flags {
+			append(&ui.cut_texts, node.id)
+		}
 	}
 }
 

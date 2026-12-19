@@ -905,7 +905,7 @@ add_text_node :: proc(
 
 	bits: Node_Bits
 	if !options.nowrap && !options.ellipsis do bits += {.Wrap}
-	if options.ellipsis do bits += {.Clip}
+	if options.ellipsis do bits += {.Clip, .Truncation_Tip}
 	if options.selectable do bits += {.Selectable}
 	node.bits = bits
 

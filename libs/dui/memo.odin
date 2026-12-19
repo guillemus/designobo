@@ -532,7 +532,8 @@ memo_record_paint :: proc(ui: ^UI, node_idx: i32, rect, clip: Rect, cmd_start, h
 
 	// Text that only now got cut off, or no longer is, gains or loses its tip in the next build.
 	for &inner in ui.nodes[node_idx + 1:node.end + 1] {
-		if inner.kind != .Text || (.Truncated in inner.flags) == (.Hit in inner.flags) do continue
+		if .Truncation_Tip not_in inner.bits do continue
+		if (.Truncated in inner.flags) == (.Hit in inner.flags) do continue
 
 		cache.has_live = true
 		cache.valid = false
