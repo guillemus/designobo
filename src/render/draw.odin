@@ -1408,7 +1408,10 @@ push_box :: proc(
 		}
 	}
 
-	if node.stroke_sides && stroke_w > 0 {
+	// CSS's inner edge of an elliptical border is an ellipse with smaller radii, which the shader
+	// draws only for per-side widths: else it offsets the outer ellipse, too thick along its curve.
+	elliptical_inside := node.radius_y != {} && node.stroke_align == .Inside
+	if (node.stroke_sides || elliptical_inside) && stroke_w > 0 {
 		// Per-side widths travel in the uv slot; when the fill needs it too, the border is a
 		// second quad.
 		fill_kind := instance.meta[1]

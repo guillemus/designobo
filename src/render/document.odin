@@ -773,6 +773,7 @@ text_from_design :: proc(frame: ^Frame, node: ^Node, text: ^design.Text) {
 	node.max_lines = u16(clamp(text.max_lines, 0, 65535))
 	node.nowrap = text.no_wrap
 	node.size_probe = text.size_probe
+	node.round_up = text.round_up
 
 	if len(text.spans) == 0 {
 		shown := shown_text(text.text, text.transform)

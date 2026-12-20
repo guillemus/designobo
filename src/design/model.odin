@@ -346,6 +346,8 @@ Text :: struct {
 	no_wrap:          bool,
 	// size_probe is a control's size text, which sizes it as its size or cols attribute does.
 	size_probe:       bool,
+	// round_up makes the text's width whole px, as a select's size text is.
+	round_up:         bool,
 	// children are the atomic inlines on the text's lines (inline-blocks, images, svgs), each
 	// where the text has an OBJECT_CHAR.
 	children:         [dynamic]Node,

@@ -279,6 +279,7 @@ Node :: struct {
 	frozen:               bool, // layout scratch: fill size pinned by a min/max constraint
 	nowrap:               bool, // text stays on one line and overflows, without an ellipsis
 	size_probe:           bool, // a control's size text: its width is what its size attribute gives
+	round_up:             bool, // a select's size text: its width is whole px
 	part:                 bool, // drawn from a control's state, not a document node: no layer, no hit
 	min_content_w:        bool, // a hugging width takes the min-content width, as CSS width: min-content
 	min_w_set:            bool, // minW was given, which replaces CSS's automatic minimum of flex items

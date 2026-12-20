@@ -30,11 +30,7 @@
 		"pixels": 704
 	},
 	"elements/forms-disabled": {
-		"pixels": 3542,
-		"boxes": {
-			"sel-dis": 0.6,
-			"ta-dis": 0.6
-		}
+		"pixels": 2332
 	},
 	"elements/forms-input": {
 		"pixels": 1909
@@ -43,10 +39,7 @@
 		"pixels": 612
 	},
 	"elements/forms-select": {
-		"pixels": 3128,
-		"boxes": {
-			"plain": 0.7
-		}
+		"pixels": 1287
 	},
 	"elements/forms-submit": {
 		"pixels": 2163
@@ -358,7 +351,7 @@
 		"pixels": 0
 	},
 	"paint/border-radius-ellipse": {
-		"pixels": 613
+		"pixels": 16
 	},
 	"paint/border-sides": {
 		"pixels": 97

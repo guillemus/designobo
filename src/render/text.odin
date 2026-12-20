@@ -276,6 +276,8 @@ text_max_content :: proc(frame: ^Frame, node: ^Node) -> f32 {
 		widest = max(widest, ink)
 	}
 
+	if node.round_up do return math.ceil(widest)
+
 	return widest
 }
 

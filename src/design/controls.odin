@@ -27,8 +27,8 @@ PLACEHOLDER_GRAY :: Color{117, 117, 117, 255}
 DISABLED_ACCENT :: Color{209, 209, 209, 255}
 
 CHECK_MARK :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 11 11" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.7 4.6 7.8 8.5 3.4"/></svg>`
-ARROW_MARK :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 6" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1 5 5 9 1"/></svg>`
-ARROW_MARK_DISABLED :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 6" fill="none" stroke="#a6a6a6" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1 5 5 9 1"/></svg>`
+ARROW_MARK :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 7" fill="#000"><path d="M1.75 .25 5 3.5 8.25 .25 9.75 1.75 5 6.5 .25 1.75Z"/></svg>`
+ARROW_MARK_DISABLED :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 7" fill="#a6a6a6"><path d="M1.75 .25 5 3.5 8.25 .25 9.75 1.75 5 6.5 .25 1.75Z"/></svg>`
 
 // accent_of is the accent-color a declaration list sets, if any.
 accent_of :: proc(decls: []Decl) -> Maybe(Color) {
@@ -147,7 +147,7 @@ control_defaults :: proc(
 		fill, text, edge := "#fff", "#000", "1px solid #767676"
 		if disabled do fill, text, edge = "#f8f8f8", "#545454", "1px solid #d1d1d1"
 		padding := "2px 3px"
-		if kind == .Textarea do padding = "2px 11px 2px 2px" // Chrome reserves 9px past the columns
+		if kind == .Textarea do padding = "2px 12px 2px 2px" // Chrome reserves 10px past the columns
 		append(
 			&decls,
 			Decl{"position", "relative"},
@@ -164,6 +164,7 @@ control_defaults :: proc(
 			)
 		} else {
 			append(&decls, Decl{"padding", padding}, Decl{"border", edge})
+			if !styled do append(&decls, Decl{"border-radius", "3px"})
 		}
 	case kind == .Select:
 		fill, text, edge := "#fff", "#000", "1px solid #767676"
@@ -174,9 +175,10 @@ control_defaults :: proc(
 			Decl{"color", text},
 			Decl{"font-size", "13.3333px"},
 			Decl{"background", fill},
-			Decl{"padding", "1px 16px 1px 4px"}, // a select's arrow takes 16px
+			Decl{"padding", "1px 12px 1px 4px"}, // a select's arrow takes 12px
 			Decl{"border", edge},
 		)
+		if !styled do append(&decls, Decl{"border-radius", "3px"})
 	}
 
 	return decls
@@ -298,8 +300,12 @@ control_children :: proc(box: ^Box) -> []Node {
 		for option in control.options {
 			if len(option) > len(widest) do widest = option
 		}
-		append(&parts, part_text(box, control, "size", widest, TRANSPARENT))
+		size := part_text(box, control, "size", widest, TRANSPARENT)
+		size.no_wrap = true
+		size.round_up = true
+		append(&parts, size)
 		append(&parts, select_overlay(box, control))
+		append(&parts, arrow_overlay(box, control))
 	}
 
 	return parts[:]
@@ -373,7 +379,7 @@ shown_overlay :: proc(box: ^Box, control: ^Control, value, placeholder: string) 
 		overlay.justify = .Start
 	}
 
-	shown, color := value, Color(BLACK)
+	shown, color := value, control.typography.color
 	if control.type == "password" {
 		shown = strings.repeat("•", utf8.rune_count_in_string(shown), context.temp_allocator)
 	}
@@ -387,24 +393,32 @@ shown_overlay :: proc(box: ^Box, control: ^Control, value, placeholder: string) 
 	return overlay
 }
 
-// select_overlay shows a select's selected option, and its arrow at the end.
+// select_overlay shows a select's selected option.
 select_overlay :: proc(box: ^Box, control: ^Control) -> ^Box {
 	overlay := part_overlay(box, "shown")
-	overlay.justify = .Space_Between
 	if control.selected < len(control.options) {
-		shown := control.options[control.selected]
-		append(
-			&overlay.children,
-			part_text(box, control, "shown-text", shown, control.typography.color),
-		)
+		option := control.options[control.selected]
+		shown := part_text(box, control, "shown-text", option, control.typography.color)
+		shown.no_wrap = true
+		append(&overlay.children, shown)
 	}
+
+	return overlay
+}
+
+// arrow_overlay shows a select's arrow, which stays at the right edge whatever the padding.
+arrow_overlay :: proc(box: ^Box, control: ^Control) -> ^Box {
+	overlay := part_overlay(box, "arrow-box")
+	overlay.justify = .End
+	overlay.x = 0
+	overlay.right = 0
 
 	arrow := new(SVG, context.temp_allocator)
 	arrow.id = part_id(box, "arrow")
 	arrow.name = "arrow"
 	arrow.part = true
-	arrow.w = fixed(10)
-	arrow.h = fixed(6)
+	arrow.w = fixed(12)
+	arrow.h = fixed(7)
 	arrow.markup = ARROW_MARK_DISABLED if control.disabled else ARROW_MARK
 	append(&overlay.children, arrow)
 
