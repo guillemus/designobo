@@ -2572,7 +2572,7 @@ board_link :: proc(page: i64) -> string {
 
 	joined_ids := strings.join(frame_ids[:], ",")
 	return fmt.aprintf(
-		"share: [Open in Designobo](designobo://projects/%d?frames=%s)",
+		"share: [Open in Designobo](https://designobo.com/open/projects/%d?frames=%s)",
 		project_id,
 		joined_ids,
 	)
