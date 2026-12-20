@@ -4,7 +4,6 @@
 - To find what's slow or what uses memory, see `tools/PROFILING.md`.
 - run `mise format` to format code.
 - Before changing anything in `src/db`, read `src/db/AGENTS.md`.
-- When you add or change a screen, menu or state, update its row in `tools/screens.nu` and run `mise run screens`. It shoots the app and updates the App screens page in Main.
 
 There are two designobos:
 
