@@ -231,7 +231,7 @@ button_id :: proc(ui: ^UI, id: Id, label: string, options: Button) -> Result {
 		node.justify = .Center
 		node.gap = style.gap
 		node.width_kind = btn_w.kind
-		node.width_val = btn_w.value
+		node.width_val = size_value(btn_w.value)
 		node.height_kind = .Fixed
 		node.height_val = btn_h
 		node.pad = {metrics.padding, 0, metrics.padding, 0}

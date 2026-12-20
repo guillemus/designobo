@@ -175,6 +175,14 @@ node_set_draw :: proc(
 	node.bits += {.Has_Draw}
 }
 
+// No box is smaller than nothing, nor NaN, as from an app taking a padding off a small window.
+@(private)
+size_value :: #force_inline proc(value: f32) -> f32 {
+	if !(value > 0) do return 0
+
+	return value
+}
+
 @(private)
 node_set_width :: #force_inline proc(ui: ^UI, node: ^Node, size: Size) {
 	node.width_kind = size.kind
@@ -365,9 +373,9 @@ add_node_ptr :: proc(
 	node.justify = box.justify
 	node.position = box.position
 	node.width_kind = box.width.kind
-	node.width_val = box.width.value
+	node.width_val = size_value(box.width.value)
 	node.height_kind = box.height.kind
-	node.height_val = box.height.value
+	node.height_val = size_value(box.height.value)
 	node.gap = box.gap
 	node.pad = box.padding
 	node.cursor = box.cursor
@@ -774,8 +782,8 @@ box_hot_of :: #force_inline proc(#by_ptr box: Box, dir_override: Maybe(Dir)) -> 
 		height_kind = box.height.kind,
 		cursor = box.cursor,
 		role = box.role,
-		width_val = box.width.value,
-		height_val = box.height.value,
+		width_val = size_value(box.width.value),
+		height_val = size_value(box.height.value),
 		gap = box.gap,
 		pad = box.padding,
 		fill = box.fill,
@@ -898,7 +906,7 @@ add_text_node :: proc(
 	node.kind = .Text
 	node.flags = flags
 	node.width_kind = options.width.kind
-	node.width_val = options.width.value
+	node.width_val = size_value(options.width.value)
 	node.text_align = options.align
 	node.role = options.role
 	if options.selectable do node.cursor = .Text
@@ -1008,7 +1016,7 @@ text_plain :: proc(
 	node.kind = .Text
 	node.flags = flags
 	node.width_kind = width.kind
-	node.width_val = width.value
+	node.width_val = size_value(width.value)
 	node.text_align = align
 	node.role = role
 	if !nowrap do node.bits = {.Wrap}
@@ -1086,9 +1094,8 @@ heading :: proc(
 	options.role = .Heading
 	result := text(ui, content, options, loc)
 
-	if ui.last_id == result.id && ui.last_node >= 0 {
-		invariant(int(ui.last_node) < len(ui.nodes), "dui: last node out of range")
-		invariant(ui.nodes[ui.last_node].id == result.id, "dui: last node is not the last id's node")
+	// Out of view, it may be one of many that a single node stands in for.
+	if ui.last_node >= 0 && ui.nodes[ui.last_node].id == result.id {
 		node_a11y_mut(ui, &ui.nodes[ui.last_node]).place.level = i32(clamp(level, 1, 6))
 	}
 
@@ -1121,9 +1128,9 @@ add_plain_leaf :: proc(ui: ^UI, id: Id, w, h: Size, fill: Color = {}, role := Ro
 	node.kind = .Box
 	node.flags = flags
 	node.width_kind = w.kind
-	node.width_val = w.value
+	node.width_val = size_value(w.value)
 	node.height_kind = h.kind
-	node.height_val = h.value
+	node.height_val = size_value(h.value)
 	node.fill = fill
 	node.role = role
 

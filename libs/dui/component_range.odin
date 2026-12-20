@@ -109,7 +109,7 @@ range_slider :: proc(
 
 	range_min := options.min
 	range_max := options.max
-	if range_max <= range_min do range_max = range_min + 1
+	if range_max <= range_min do range_max = range_min + max(1, abs(range_min) * math.F32_EPSILON * 2)
 
 	step := (range_max - range_min) / 100
 	if options.step > 0 do step = options.step
@@ -241,11 +241,12 @@ range_slider :: proc(
 	if labels[1] == "" do labels[1] = "Maximum"
 
 	for thumb_id, idx in thumb_ids {
-		thumb_x :=
-			value_offset(values[idx], range_min, range_max, track_width) - (hit_size - size) / 2
+		// By the track's own width, which this build may change.
+		along := value_offset(values[idx], range_min, range_max, 1)
 		thumb_box := Box {
 			position  = .Absolute,
-			offset    = {thumb_x, (style.height - hit_size) / 2},
+			anchor    = {along, 0},
+			offset    = {-along * size - (hit_size - size) / 2, (style.height - hit_size) / 2},
 			width     = fixed(hit_size),
 			height    = fixed(hit_size),
 			clickable = true,

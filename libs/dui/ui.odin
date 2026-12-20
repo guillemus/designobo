@@ -148,6 +148,8 @@ Node_Flag :: enum u8 {
 	Truncated,
 	Default,
 	Rows,
+	// A layer in it shows wherever the layer is put, whether the box itself is in view or not.
+	Holds_Layer,
 }
 
 Node_Flags :: bit_set[Node_Flag;u32]
@@ -344,6 +346,15 @@ Cull_Ctx :: struct {
 	in_rows:         bool,
 	is_plain_column: bool,
 	is_grid:         bool,
+}
+
+Cull_Flip :: struct {
+	// The widths it had with all its children built.
+	lo, hi: f32,
+	time:   f64,
+	frame:  u64,
+	// It went back and forth, so its children stay built while it is about this wide.
+	kept:   bool,
 }
 
 // The spacer the last culled item joined, and what let it in: the next item, remembered right
@@ -803,6 +814,8 @@ UI :: struct {
 	memo_states:            [dynamic]Id,
 	cull_stack:             [dynamic]Cull_Ctx,
 	uncull:                 map[Id]bool,
+	// By parent, the last time leaving its children out gave it another width (cull_flip).
+	cull_flips:             map[Id]Cull_Flip,
 	recull:                 bool,
 	cull_items:             [dynamic]Cull_Item,
 	grid_runs:              [dynamic]Grid_Run,
@@ -950,6 +963,7 @@ ui_init :: proc(ui: ^UI, host: Host, allocator := context.allocator) {
 	ui.cut_texts = make([dynamic]Id, 0, 0, allocator)
 	ui.cull_stack = make([dynamic]Cull_Ctx, 0, 64, allocator)
 	ui.uncull = make(map[Id]bool, 64, allocator)
+	ui.cull_flips = make(map[Id]Cull_Flip, 0, allocator)
 	ui.cull_items = make([dynamic]Cull_Item, 0, 1024, allocator)
 	ui.grid_runs = make([dynamic]Grid_Run, 0, 16, allocator)
 	ui.rem_items = make([dynamic]Remembered_Item, 0, 256, allocator)
@@ -1035,6 +1049,7 @@ ui_destroy :: proc(ui: ^UI) {
 	delete(ui.cut_texts)
 	delete(ui.cull_stack)
 	delete(ui.uncull)
+	delete(ui.cull_flips)
 	delete(ui.cull_items)
 	delete(ui.grid_runs)
 	delete(ui.rem_items)

@@ -1,6 +1,8 @@
 package dui
 
 import "base:runtime"
+import "core:mem"
+import "core:slice"
 
 MEMO_MAX_AGE :: 4
 
@@ -151,41 +153,21 @@ memo_clear :: proc(ui: ^UI) {
 	}
 }
 
+// Every byte of the box, so a field added to Box counts without being named here. What a string or
+// a slice holds stands in for where it is.
 @(private)
 hash_box_memo :: proc(box: ^Box) -> u64 {
-	h: u64 = 0x9e3779b97f4a7c15
-	h = mix(
-		h,
-		u64(box.dir) |
-		(u64(box.align) << 8) |
-		(u64(box.justify) << 16) |
-		(u64(box.position) << 24) |
-		(u64(box.wrap) << 32) |
-		(u64(box.clip) << 33) |
-		(u64(box.disabled) << 34) |
-		(u64(box.hidden) << 35),
-	)
-	h = mix(h, u64(box.width.kind) | (u64(transmute(u32)box.width.value) << 32))
-	h = mix(h, u64(transmute(u32)box.width.min) | (u64(transmute(u32)box.width.max) << 32))
-	h = mix(h, u64(box.height.kind) | (u64(transmute(u32)box.height.value) << 32))
-	h = mix(h, u64(transmute(u32)box.height.min) | (u64(transmute(u32)box.height.max) << 32))
-	h = mix(h, u64(transmute(u32)box.padding.left) | (u64(transmute(u32)box.padding.top) << 32))
-	h = mix(
-		h,
-		u64(transmute(u32)box.padding.right) | (u64(transmute(u32)box.padding.bottom) << 32),
-	)
-	h = mix(h, u64(transmute(u32)box.gap) | (u64(transmute(u32)box.radius) << 32))
-	h = mix(h, u64(transmute(u32)box.fill) | (u64(transmute(u32)box.border) << 32))
-	h = mix(h, u64(transmute(u32)box.border_width) | (u64(transmute(u32)box.opacity) << 32))
-	h = mix(
-		h,
-		u64(box.role) |
-		(u64(box.cursor) << 8) |
-		(u64(box.material) << 16) |
-		(u64(box.border_style) << 24),
-	)
-	if len(box.label) > 0 do h = mix(h, hash_string(box.label))
-	return h
+	plain := box^
+	hash := hash_string(plain.image)
+	for text in ([4]string{plain.svg, plain.role_name, plain.label, string(slice.to_bytes(plain.columns))}) {
+		hash = mix(hash, hash_string(text))
+	}
+	plain.image = {}
+	plain.svg = {}
+	plain.role_name = {}
+	plain.label = {}
+	plain.columns = {}
+	return mix(hash, hash_string(string(mem.ptr_to_bytes(&plain))))
 }
 
 @(private)

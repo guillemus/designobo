@@ -210,6 +210,9 @@ toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool
 	}
 
 	previous, ok := prev_get(ui, id)
+	if ui.toolbar == nil && !options.vertical && open.limit >= 0 {
+		append(&ui.rect_reads, Rect_Read{id, previous.rect})
+	}
 	if ok && ui.toolbar == nil && !options.vertical && open.limit >= 0 {
 		right := min(previous.rect.x + previous.rect.w, previous.clip.x + previous.clip.w)
 		available := right - previous.rect.x - box.padding.left - box.padding.right - state.fixed
@@ -219,7 +222,7 @@ toolbar :: proc(ui: ^UI, options: Toolbar = {}, loc := #caller_location) -> bool
 			total += state.widths[item_idx] + open.gap
 		}
 
-		if total > available {
+		if total - open.gap > available {
 			// The last item's gap is in total already.
 			more_width := measure_text(ui, "»", style.text) + style.sizes[.Small].padding * 2
 			open.limit = available - more_width
@@ -278,6 +281,8 @@ toolbar_fits :: proc(ui: ^UI, id: Id, label: string) -> (int, bool) {
 	}
 
 	if index >= len(state.widths) do resize(&state.widths, index + 1)
+	// What fits was worked out from the width it had.
+	if abs(state.widths[index] - width) > 0.01 do ui.dirty = true
 	state.widths[index] = width
 
 	open.running += width + open.gap

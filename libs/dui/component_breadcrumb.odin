@@ -28,6 +28,7 @@ breadcrumb :: proc(
 
 	collapse := false
 	previous, ok := prev_get(ui, id)
+	if len(items) > 2 do append(&ui.rect_reads, Rect_Read{id, previous.rect})
 	if ok && len(items) > 2 {
 		rect := previous.rect
 		visible := min(rect.x + rect.w, previous.clip.x + previous.clip.w) - rect.x

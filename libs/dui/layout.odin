@@ -47,7 +47,8 @@ apply_size :: #force_inline proc(size: Size, pref, min_size: f32) -> (f32, f32) 
 	case .Fixed:
 		return size.value, size.value
 	case .Percent:
-		return size.min, size.min
+		smallest := max(size.min, 0)
+		return smallest, smallest
 	case .Fit, .Grow:
 		pref_out = max(pref_out, size.min)
 		min_out = max(min_out, size.min)
@@ -69,14 +70,20 @@ clamp_size :: #force_inline proc(size: Size, value: f32) -> f32 {
 }
 
 @(private)
+GRID_COLUMNS_MAX :: 4096
+
+@(private)
 grid_count :: proc(ui: ^UI, node: ^Node, inner: f32) -> int {
 	ex := node_extra(ui, node)
 	if ex != nil && len(ex.columns) > 0 do return len(ex.columns)
 
 	gap := node.gap
 	fill_min := ex.fill_min if ex != nil else 0
-	fitting := int(math.floor((inner + gap) / (fill_min + gap)))
-	return max(1, fitting)
+	step := fill_min + gap
+	if step <= 0 do return 1
+
+	// No column is thinner than a pixel, and a width can be past what an int holds.
+	return int(clamp(math.floor((inner + gap) / step), 1, clamp(inner, 1, GRID_COLUMNS_MAX)))
 }
 
 @(private)
@@ -297,8 +304,9 @@ measure_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 		}
 	}
 
-	pref += padding
-	min_size += padding
+	// A gap or padding below zero pulls in what is there, at most to nothing.
+	pref = max(pref + padding, 0)
+	min_size = clamp(min_size + padding, 0, pref)
 	// A scroller clips what it holds, as CSS's overflow does: squeezed, it stays inside its
 	// parent with its bar in view rather than pushing both past the window's edge.
 	if .Scroll_X in node.flags || .Scroll_Y in node.flags do min_size = padding
@@ -660,7 +668,7 @@ distribute_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 				width = min(width, child.width_val)
 			}
 
-			child.w = width
+			child.w = max(width, 0)
 			column += span
 			invariant(column <= column_count, "dui: grid column cursor passed the last column")
 		}
@@ -764,7 +772,7 @@ distribute_w_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 				}
 				child.w = min(width, inner)
 			}
-			if child.width_kind != .Grow {
+			if child.width_kind != .Grow || child.position == .Absolute {
 				if child.kind == .Text {
 					if child.bits & {.Wrap, .Clip} != {} do relayout_text(ui, child)
 				} else if child.first >= 0 {
@@ -1055,8 +1063,8 @@ measure_h_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 
 	if .Scroll_Y in node.flags do min_size = 0
 
-	pref += padding
-	min_size += padding
+	pref = max(pref + padding, 0)
+	min_size = clamp(min_size + padding, 0, pref)
 	if .Has_Bounds not_in node.bits {
 		switch node.height_kind {
 		case .Fixed:
@@ -1741,8 +1749,8 @@ place_fresh :: #force_no_inline proc(ui: ^UI, node_idx: i32) {
 			bottom = max(bottom, child.y + child.h - content_y)
 		}
 		ex := node_extra_mut(ui, node)
-		ex.content_w = right + padding_left + node.pad.right
-		ex.content_h = bottom + padding_top + node.pad.bottom
+		ex.content_w = max(right + padding_left + node.pad.right, 0)
+		ex.content_h = max(bottom + padding_top + node.pad.bottom, 0)
 		scroll_off = ex.scroll
 	}
 

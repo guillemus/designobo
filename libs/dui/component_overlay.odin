@@ -109,7 +109,11 @@ layer_begin :: proc(ui: ^UI, id: Id, options: Layer_Options) -> i32 {
 	if options.keep_focus do flags += {.No_Blur}
 
 	layer_idx := enter_node(ui, id, options.box, flags)
-	if options.closing do ui.inert += 1
+	if options.closing {
+		ui.inert += 1
+		// Held down as it closed, as by a slider, it is let go of.
+		if is_inside(ui, ui.active, id) do ui.active = 0
+	}
 
 	ui.layer_order += 1
 	layer := Layer {

@@ -616,7 +616,7 @@ fix_focus :: proc(ui: ^UI) {
 		ui.dirty = true
 		refocus: for neighbor in ui.focus_neighbors {
 			for entry in ui.focus_order {
-				if neighbor != 0 && entry.id == neighbor {
+				if neighbor != 0 && entry.id == neighbor && !focus_hidden(ui, neighbor) {
 					set_focus(ui, neighbor, ui.orphan_visible)
 					break refocus
 				}
@@ -636,6 +636,7 @@ fix_focus :: proc(ui: ^UI) {
 			if entry.node < layer.node || entry.node > layer_node.end {
 				continue
 			}
+			if focus_hidden(ui, entry.id) do continue
 
 			flags := ui.nodes[entry.node].flags
 			wants_autofocus := .Autofocus in flags
@@ -674,7 +675,7 @@ fix_focus :: proc(ui: ^UI) {
 	if ui.autofocus_req != 0 {
 		if ui.focus == 0 || lost {
 			for entry in ui.focus_order {
-				if entry.id == ui.autofocus_req {
+				if entry.id == ui.autofocus_req && !focus_hidden(ui, entry.id) {
 					set_focus(ui, entry.id, ui.keyboard_mode)
 					break
 				}
@@ -731,7 +732,7 @@ layer_panel_focus :: proc(ui: ^UI, layer: Layer) -> Id {
 		layer_end := ui.nodes[layer.node].end
 		in_layer := entry.node > layer.node && entry.node <= layer_end
 		is_dialog := node_role(ui, &ui.nodes[entry.node]) == .Dialog
-		if in_layer && is_dialog do return entry.id
+		if in_layer && is_dialog && !focus_hidden(ui, entry.id) do return entry.id
 	}
 	return 0
 }

@@ -767,7 +767,7 @@ select :: proc(
 		}
 	}
 
-	if select_state.open && layer_dismissed(ui, layer_id) {
+	if select_state.open && (locked || layer_dismissed(ui, layer_id)) {
 		select_state.open = false
 	}
 
@@ -1528,7 +1528,7 @@ tabs_drag :: proc(ui: ^UI, tabs_state: ^Tabs_State, options: Tabs, tab_ids: []Id
 		tabs_state.started = false
 		return
 	}
-	if dragged < 0 || len(order) != len(tab_ids) {
+	if dragged < 0 || !table_order_valid(ui, order, len(tab_ids)) {
 		return
 	}
 
@@ -1614,7 +1614,7 @@ tabs :: proc(
 	enter_node(ui, id, {width = width, gap = style.panel_gap})
 
 	shown := options.order
-	if len(shown) != len(labels) {
+	if !table_order_valid(ui, shown, len(labels)) {
 		shown = make([]int, len(labels), ui.temp)
 		for &tab_idx, shown_idx in shown {
 			tab_idx = shown_idx

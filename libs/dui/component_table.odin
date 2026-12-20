@@ -536,12 +536,11 @@ table :: proc(
 	stored_ctx.first = int(offset / style.row_height) - 2
 	stored_ctx.last = int((offset + stored_ctx.view_h) / style.row_height) + 2
 
-	content_width := max(stored_ctx.total, stored_ctx.view_w)
 	content_height := f32(len(keys)) * style.row_height
 	enter_node(
 		ui,
 		sub_id(id, TABLE_CONTENT_TAG),
-		{width = fixed(content_width), height = fixed(content_height)},
+		{width = grow(min = stored_ctx.total), height = fixed(content_height)},
 	)
 
 	if options.mode == .Cells do roving_begin(ui, id)
@@ -1047,7 +1046,7 @@ table_row :: proc(ui: ^UI, row: int, options: Table_Row = {}) -> bool {
 		{
 			position = .Absolute,
 			offset = {0, f32(row) * style.row_height},
-			width = fixed(max(table_ctx.total, table_ctx.view_w)),
+			width = grow(min = table_ctx.total),
 			height = fixed(style.row_height),
 			clickable = rows_mode,
 			disabled = options.disabled,
@@ -1761,7 +1760,11 @@ table_drag_edge :: proc(ui: ^UI, table_ctx: ^Table_Ctx) {
 	row_height := table_ctx.style.row_height
 	moved := false
 
-	if pointer.x > view.x + table_ctx.view_w || pointer.x < view.x + table_ctx.pinned {
+	// A cell that stays in view is under the pointer, not past the edge of those that scroll.
+	under := table_ctx.columns[column]
+	on_pinned := (under.pinned || under.fixed) && pointer.x >= view.x
+	past_left := pointer.x < view.x + table_ctx.pinned && !on_pinned
+	if pointer.x > view.x + table_ctx.view_w || past_left {
 		content_x := pointer.x - view.x + press.x
 		for each in table_ctx.state.order {
 			spec := table_ctx.columns[each]

@@ -571,7 +571,7 @@ spin_button :: proc(
 		}
 	}
 
-	if result.submitted || result.committed {
+	if editable && (result.submitted || result.committed) {
 		if typed, ok := spin_parsed(&spin_ctx); ok {
 			next := typed
 			if spin_ctx.bounded {

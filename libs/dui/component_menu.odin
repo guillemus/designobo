@@ -1418,6 +1418,7 @@ context_menu :: proc(ui: ^UI, options: Menu = {}, loc := #caller_location) -> bo
 
 	if options.disabled {
 		menu_state.open = false
+		menu_state.sub = 0
 		return false
 	}
 
@@ -1490,6 +1491,8 @@ Menubar_State :: struct {
 	auto_hide:   bool,
 	shown:       bool,
 	hidden_now:  bool,
+	// The bar this one is in, as in a menu item.
+	around:      ^Menubar_State,
 }
 
 @(private)
@@ -1553,7 +1556,7 @@ menubar_end_proc :: proc(
 	append(&bar.triggers, ..bar.current[:])
 
 	leave(ui)
-	ui.menubar = nil
+	ui.menubar = bar.around
 }
 
 @(require_results, deferred_in = menubar_end_proc)
@@ -1577,6 +1580,7 @@ menubar :: proc(
 	clear(&bar.current)
 	bar.group = id
 	bar.style = style
+	bar.around = ui.menubar
 	ui.menubar = bar
 
 	surface := style.bar

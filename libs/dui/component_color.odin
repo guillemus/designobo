@@ -762,6 +762,7 @@ color_well :: proc(
 		well_state.open = !well_state.open
 		ui.dirty = true
 	}
+	if options.disabled do well_state.open = false
 
 	changed := false
 	push_scope(ui, u64(id))

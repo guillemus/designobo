@@ -182,7 +182,8 @@ cull_streak_start :: proc(ui: ^UI, ctx: ^Cull_Ctx, spacer_idx: i32, rem_idx: i32
 try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 	invariant(len(ui.cull_stack) > 0, "dui: culling ran outside a container")
 	ctx := &ui.cull_stack[len(ui.cull_stack) - 1]
-	if ctx.in_rows do return false
+	// Pulled over one another, what they take together says nothing of where each one is.
+	if ctx.in_rows || ctx.parent_gap < 0 do return false
 	if ctx.parent_checked && !ctx.parent_ok do return false
 	if len(ui.uncull) > 0 && id in ui.uncull do return false
 
@@ -211,7 +212,7 @@ try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 		painted = prev_build(ui, id)
 		if painted >= 0 {
 			entry := &ui.previous[painted]
-			if .Layer in entry.flags do return false
+			if entry.flags & {.Layer, .Holds_Layer} != {} do return false
 			if .Culled not_in entry.flags {
 				orig_rect = entry.rect
 				// Its real height, so that a run of them adds up to what they take when built.
@@ -243,6 +244,7 @@ try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 		parent_id := ui.nodes[ctx.parent_idx].id
 		if parent_rem, ok := remembered_get(ui, parent_id, prev_find(ui, parent_id)); ok {
 			ctx.parent_width = parent_rem.rect.w
+			if cull_flip_kept(ui, parent_id, ctx.parent_width) do return false
 			ctx.parent_ok = true
 		} else {
 			return false
@@ -275,7 +277,10 @@ try_cull_slow :: proc(ui: ^UI, id: Id, box_width: Size, span: int) -> bool {
 	}
 
 	width := box_width
+	width.value = size_value(width.value)
 	if width.kind == .Fit do width = fixed(rect.w)
+	// Beside others in a row, it would be squeezed to nothing without what is in it.
+	if width.kind == .Grow && !ctx.is_plain_column && !ctx.is_grid do width.min = max(width.min, rect.w)
 
 	// Painted last frame, so only the frame's record had it: culled, it must outlive that.
 	if from_painted {
@@ -663,6 +668,34 @@ cull_stale_scrollers :: proc(ui: ^UI) -> map[i32]bool {
 CULL_REACH :: 48
 
 @(private)
+CULL_FLIPS_MAX :: 256
+
+// The parent came out at another width than the one it had with its children built, width. When
+// it was resized, that happens once in a frame. When it fits its children, and one left out takes
+// another room than one built, it happens again two builds later, and would forever.
+@(private)
+cull_flip :: proc(ui: ^UI, parent: Id, width: f32) {
+	flip, seen := ui.cull_flips[parent]
+	if seen && flip.frame == ui.frame do return
+
+	if len(ui.cull_flips) >= CULL_FLIPS_MAX do clear(&ui.cull_flips)
+	if seen && flip.time == ui.time {
+		flip = {min(flip.lo, width), max(flip.hi, width), ui.time, ui.frame, true}
+	} else {
+		flip = {width, width, ui.time, ui.frame, false}
+	}
+	ui.cull_flips[parent] = flip
+}
+
+@(private)
+cull_flip_kept :: proc(ui: ^UI, parent: Id, width: f32) -> bool {
+	if len(ui.cull_flips) == 0 do return false
+
+	flip := ui.cull_flips[parent] or_return
+	return flip.kept && width >= flip.lo - 1.01 && width <= flip.hi + 1.01
+}
+
+@(private)
 check_culled :: proc(ui: ^UI) {
 	zone(.Cull_Check)
 
@@ -701,6 +734,7 @@ check_culled :: proc(ui: ^UI) {
 			for item in run {
 				ui.uncull[item.id] = true
 			}
+			if node.parent >= 0 do cull_flip(ui, ui.nodes[node.parent].id, ex.cull_width)
 			ui.dirty = true
 			ui.recull = true
 			continue

@@ -711,6 +711,11 @@ date_field :: proc(
 		field_state.typed_segment = focused_at
 	}
 
+	if options.disabled {
+		field_state.open = false
+		field_state.picker_open = false
+	}
+
 	old_value := value^
 	if focused_at >= 0 && !options.disabled {
 		segment := order[focused_at]
@@ -1059,6 +1064,7 @@ date_picker :: proc(
 		picker_state.open = !picker_state.open
 		ui.dirty = true
 	}
+	if options.disabled do picker_state.open = false
 
 	picked := calendar_popup(
 		ui,
@@ -1132,6 +1138,7 @@ date_range_picker :: proc(
 		picker_state.open = !picker_state.open
 		ui.dirty = true
 	}
+	if options.disabled do picker_state.open = false
 
 	picked := calendar_popup(
 		ui,

@@ -867,7 +867,7 @@ line_height_of :: proc(style: Text_Style) -> f32 {
 merge_style :: proc(parent, child: Text_Style) -> Text_Style {
 	merged := parent
 	if child.font != 0 do merged.font = child.font
-	if child.size != 0 do merged.size = child.size
+	if child.size > 0 do merged.size = child.size
 	if child.color.a != 0 do merged.color = child.color
 	if child.weight != .Inherit do merged.weight = child.weight
 	if child.line_height != 0 do merged.line_height = child.line_height

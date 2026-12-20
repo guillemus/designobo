@@ -1151,6 +1151,10 @@ paint_all :: proc(ui: ^UI) {
 
 	for layer in sorted_layers {
 		paint_node(ui, layer.node, ui.full_clip, layer_parent(ui, layer.node))
+		// Culling goes by where a box is, so the boxes a layer is in stay built wherever they are.
+		for at := ui.nodes[layer.node].parent; at > 0; at = ui.nodes[at].parent {
+			ui.current[at].flags += {.Holds_Layer}
+		}
 	}
 
 	paint_drag_preview(ui)
