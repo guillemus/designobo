@@ -25,6 +25,8 @@ an error. Anything SQLite does goes through dsql: when it lacks a call, add it t
 from it. `schema.odin` has a `*_Row` struct per table, column for column, a `Maybe` for each
 nullable column; `schema_test.odin` fails when they drift apart, so change both together.
 
+- When the schema changes, update the Database schema page of the Designobo project in Main in the
+  same piece of work. It must always match `schema.sql`.
 - No triggers or `ON DELETE CASCADE`. Delete children explicitly, before the parent; a new child
   table means updating its parent's `*_delete` proc.
 - Keep foreign keys, `UNIQUE`, `NOT NULL`, primary keys.

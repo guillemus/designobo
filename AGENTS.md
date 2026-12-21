@@ -1,9 +1,6 @@
 # designobo
 
-- Assume no backward compatibility, this project is very very new.
-- To find what's slow or what uses memory, see `tools/PROFILING.md`.
-- run `mise format` to format code.
-- Before changing anything in `src/db`, read `src/db/AGENTS.md`.
+- Run `mise run format` to format code.
 
 There are two designobos:
 
