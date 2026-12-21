@@ -63,6 +63,17 @@ odin build src $COLLECTIONS -out:build/designobo \
   "$LINK"
 '''
 
+[tasks."build:install"]
+description = "Build what ships, with separate modules so it's quicker, into build/designobo-install"
+depends = ["build:sqlite", "libs:dui"]
+run = '''
+odin build src $COLLECTIONS -out:build/designobo-install \
+  -o:speed -use-separate-modules \
+  -minimum-os-version:15.0 \
+  $(tools/stamp.nu) \
+  "$LINK"
+'''
+
 [tasks."build:dev"]
 description = "Build unoptimized into build/designobo-dev"
 depends = ["build:sqlite", "libs:dui"]
@@ -232,8 +243,8 @@ run = "tools/bundle.nu"
 
 [tasks."app:install"]
 description = "Install Designobo.app into /Applications and designobo into ~/.local/bin"
-depends = ["build:app"]
-run = "tools/install.nu"
+depends = ["build:install"]
+run = ["tools/bundle.nu build/designobo-install", "tools/install.nu"]
 
 [tasks."dev:install"]
 description = "Like app:install, with the dev keys build (build:fast), so ⌃⌘R records a perf trace"
