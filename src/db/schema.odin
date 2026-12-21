@@ -54,9 +54,9 @@ Image_Row :: struct {
 	bytes: []u8,
 }
 
-Image_Url_Row :: struct {
-	url: string,
-	sha: string,
+Frame_Image_Row :: struct {
+	frame: i64,
+	image: string,
 }
 
 Font_Row :: struct {
@@ -124,7 +124,7 @@ schema_rows := [?]struct {
 	{"pages", Page_Row},
 	{"frames", Frame_Row},
 	{"images", Image_Row},
-	{"image_urls", Image_Url_Row},
+	{"frame_images", Frame_Image_Row},
 	{"fonts", Font_Row},
 	{"prefs", Pref_Row},
 	{"arrows", Arrow_Row},

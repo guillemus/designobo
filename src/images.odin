@@ -11,6 +11,7 @@ import "core:crypto/hash"
 import "core:encoding/base64"
 import "core:encoding/hex"
 import "core:fmt"
+import "core:log"
 import "core:math"
 import "core:mem/virtual"
 import "core:net"
@@ -32,7 +33,7 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
 
 	digest := hash.hash_bytes(.SHA256, bytes, context.temp_allocator)
 	sha := string(hex.encode(digest, context.temp_allocator))
-	if put_err := db.image_put(sha, bytes); put_err != nil {
+	if put_err := db.image_hold(sha, bytes); put_err != nil {
 		return "", 0, 0, fmt.tprintf("couldn't be saved: %s", cli_db_error(put_err))
 	}
 
@@ -48,32 +49,40 @@ store_image :: proc(bytes: []u8) -> (url: string, w, h: f64, err: string) {
 	return url, scaled_w, scaled_h, ""
 }
 
-// import_local_images copies each image that HTML or CSS points at by a file path or file:// URL
-// into the database and points it at the copy, so the design doesn't depend on the file. Images
-// at http(s) URLs are downloaded once and keep their URL.
-import_local_images :: proc(source: string) -> (string, string) {
+// import_images copies each image that HTML or CSS points at by a file path, file:// URL or http(s)
+// URL into the database and points it at the copy, so the design depends on neither the file nor
+// the network. An image:<sha> must name an image still there.
+import_images :: proc(source: string) -> (string, string) {
 	spans := image_ref_spans(source)
 	if len(spans) == 0 do return source, ""
 
 	builder := strings.builder_make(context.temp_allocator)
+	downloaded := make(map[string]string, context.temp_allocator)
 	last := 0
 	for span in spans {
 		value := source[span[0]:span[1]]
 		if span[0] < last do continue
 
+		if err := image_gone(value); err != "" do return "", err
+
+		url: string
 		if remote_image_url(value) {
-			if err := fetch_remote_image(value); err != "" do return "", err
-			continue
+			known := value in downloaded
+			if !known {
+				fetched, fetch_err := fetch_remote_image(value)
+				if fetch_err != "" do return "", fetch_err
+				downloaded[value] = fetched
+			}
+			url = downloaded[value]
+		} else {
+			path := local_image_path(value) or_continue
+			bytes, read_err := os.read_entire_file(path, context.temp_allocator)
+			if read_err != nil do return "", fmt.aprintf("can't read %s: %v", path, read_err)
+
+			stored, _, _, store_err := store_image(bytes)
+			if store_err != "" do return "", fmt.aprintf("%s %s", path, store_err)
+			url = stored
 		}
-
-		path, local := local_image_path(value)
-		if !local do continue
-
-		bytes, read_err := os.read_entire_file(path, context.temp_allocator)
-		if read_err != nil do return "", fmt.aprintf("can't read %s: %v", path, read_err)
-
-		url, _, _, store_err := store_image(bytes)
-		if store_err != "" do return "", fmt.aprintf("%s %s", path, store_err)
 
 		strings.write_string(&builder, source[last:span[0]])
 		strings.write_string(&builder, url)
@@ -84,27 +93,34 @@ import_local_images :: proc(source: string) -> (string, string) {
 	return strings.to_string(builder), ""
 }
 
+// image_gone is why value can't be drawn, when it's an image:<sha> the database doesn't have.
+image_gone :: proc(value: string) -> string {
+	if !strings.has_prefix(value, db.IMAGE_PREFIX) do return ""
+
+	held, err := db.image_held(value[len(db.IMAGE_PREFIX):])
+	if err != nil do return cli_db_error(err)
+	if held do return ""
+
+	return fmt.aprintf(
+		"no image %s: an image is deleted with the last frame that uses it. Write the new frame before deleting the old one, or give the image's path or URL",
+		value,
+	)
+}
+
 remote_image_url :: proc(value: string) -> bool {
 	lower := strings.to_lower(value, context.temp_allocator)
 	return strings.has_prefix(lower, "https://") || strings.has_prefix(lower, "http://")
 }
 
-// fetch_remote_image downloads an http(s) image once and stores it under its URL, which the
-// design keeps; the canvas draws the stored copy and never goes to the network.
-fetch_remote_image :: proc(value: string) -> string {
+fetch_remote_image :: proc(value: string) -> (string, string) {
 	url, _ := strings.replace_all(value, "&amp;", "&", context.temp_allocator)
-	if db.image_url_known(url) do return ""
-
 	bytes, ok := http_get(url, context.temp_allocator)
-	if !ok do return fmt.aprintf("can't download %s", url)
+	if !ok do return "", fmt.aprintf("can't download %s", url)
 
 	stored, _, _, store_err := store_image(bytes)
-	if store_err != "" do return fmt.aprintf("%s %s", url, store_err)
+	if store_err != "" do return "", fmt.aprintf("%s %s", url, store_err)
 
-	if err := db.image_url_put(url, stored[len("image:"):]); err != nil {
-		return fmt.aprintf("%s couldn't be saved: %s", url, cli_db_error(err))
-	}
-	return ""
+	return stored, ""
 }
 
 local_image_path :: proc(value: string) -> (string, bool) {
@@ -579,6 +595,11 @@ clip_fill :: proc(project: i64, frames: []^Design, reference: string) {
 			stored = stored,
 		}
 		append(&clipboard.frames, clip_frame)
+
+		// An agent may delete the frame, and its images with it, before the paste.
+		if err := db.images_hold(stored.html); err != nil {
+			log.warn("copied images not kept:", err)
+		}
 	}
 
 	clipboard.text = strings.clone(reference, clip_alloc)

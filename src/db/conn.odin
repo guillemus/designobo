@@ -90,11 +90,12 @@ connection_setup :: proc(file_path: string, busy_ms: int) -> Open_Error {
 	dsql.exec(conn, `PRAGMA journal_mode = WAL`) or_return
 	dsql.exec(conn, `PRAGMA synchronous = NORMAL`) or_return
 	dsql.exec(conn, `PRAGMA checkpoint_fullfsync = ON`) or_return
-	dsql.exec(conn, `PRAGMA temp_store = MEMORY`) or_return
+	dsql.exec(conn, `PRAGMA temp_store = FILE`) or_return
 	dsql.exec(conn, `PRAGMA journal_size_limit = 134217728`) or_return
 	dsql.exec(conn, `PRAGMA foreign_keys = ON`) or_return
 
-	return migrate(file_path, busy_ms)
+	migrate(file_path, busy_ms) or_return
+	return images_track()
 }
 
 @(private = "file")
@@ -145,14 +146,19 @@ read_end :: proc() -> Error {
 	return dsql.exec(conn, `COMMIT`)
 }
 
-reclaim :: proc() -> Error {
-	free_pages, total_pages: i64
-	dsql.get(conn, &free_pages, `PRAGMA freelist_count`) or_return
-	dsql.get(conn, &total_pages, `PRAGMA page_count`) or_return
-	under_a_quarter_free := free_pages * 4 < total_pages
-	if free_pages == 0 || under_a_quarter_free do return nil
+free_pages :: proc() -> (int, Error) {
+	pages: int
+	err := dsql.get(conn, &pages, `PRAGMA freelist_count`)
+	return pages, err
+}
 
-	return dsql.exec(conn, `PRAGMA incremental_vacuum(1000)`)
+// reclaim gives a little of the file's free space back to the disk, or fails at once while another
+// connection writes.
+reclaim :: proc() -> Error {
+	dsql.busy_timeout_set(conn, 0)
+	defer dsql.busy_timeout_set(conn, BUSY_TIMEOUT_MS)
+
+	return dsql.exec(conn, `PRAGMA incremental_vacuum(64)`)
 }
 
 // Closes this thread's connections, returning the first error.
@@ -160,6 +166,7 @@ close :: proc() -> Error {
 	views_err := views_close()
 	conn_err := dsql.close(conn)
 	conn = nil
+	images_untrack()
 
 	if views_err != nil do return views_err
 
@@ -178,11 +185,22 @@ begin :: proc(loc := #caller_location) -> Error {
 }
 
 commit :: proc(loc := #caller_location) -> Error {
+	images_collect() or_return
 	return dsql.exec(conn, `COMMIT`, loc = loc)
 }
 
 rollback :: proc(loc := #caller_location) -> Error {
 	return dsql.exec(conn, `ROLLBACK`, loc = loc)
+}
+
+// begin_unless_open begins a transaction for a proc that needs one and may be called in one. The
+// proc ends it only if it opened it.
+@(private)
+begin_unless_open :: proc() -> (opened: bool, err: Error) {
+	if dsql.transaction_active(conn) do return false, nil
+
+	begin() or_return
+	return true, nil
 }
 
 exec_script :: proc(script: string, loc := #caller_location) -> Error {

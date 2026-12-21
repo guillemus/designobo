@@ -136,6 +136,11 @@ project_delete :: proc(id: i64) -> (err: Error) {
 	begin() or_return
 	defer if err != nil do rollback()
 
+	pages := page_list(id, context.temp_allocator) or_return
+	for page in pages {
+		page_drop_images(page.id) or_return
+	}
+
 	dsql.exec(conn, delete_frames, id) or_return
 	dsql.exec(conn, delete_arrows, id) or_return
 	dsql.exec(conn, delete_pages, id) or_return

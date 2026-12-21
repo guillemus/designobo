@@ -61,10 +61,16 @@ CREATE TABLE images (
     bytes BLOB NOT NULL
 );
 
-CREATE TABLE image_urls (
-    url TEXT PRIMARY KEY,
-    sha TEXT NOT NULL REFERENCES images(sha)
-);
+-- Which frame uses which image, as image:<sha> in its html. frame_write keeps it, and an image is
+-- deleted with its last row here.
+CREATE TABLE frame_images (
+    frame INTEGER NOT NULL REFERENCES frames(id),
+    image TEXT NOT NULL REFERENCES images(sha),
+    PRIMARY KEY (frame, image)
+) WITHOUT ROWID;
+
+CREATE INDEX frame_images_image
+    ON frame_images (image);
 
 CREATE TABLE fonts (
     key TEXT PRIMARY KEY,

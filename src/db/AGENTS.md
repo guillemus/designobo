@@ -30,6 +30,15 @@ nullable column; `schema_test.odin` fails when they drift apart, so change both 
 - Keep foreign keys, `UNIQUE`, `NOT NULL`, primary keys.
 - Transactions only when atomicity is needed.
 
+## Images
+
+A frame names an image as `image:<sha>` in its HTML; `frame_images` lists those uses, and only
+`frame_write` adds them. Deleting a frame lets its images go, and `commit` deletes the ones no
+frame uses, so nothing deleted stays in the file. New images wait in `loose_images`, a temp
+table, until a frame names them; in the app it also keeps what undo and paste may put back.
+`images_test.odin` fills every table and deletes everything: a new table fails it until its
+deletes are covered.
+
 ## Migrations
 
 To change the schema, edit `schema.sql` and append a step to `migrations` in `migrate.odin`.

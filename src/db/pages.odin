@@ -61,7 +61,7 @@ page_rename :: proc(page: i64, name: string) -> Error {
 	return dsql.exec(conn, query, name, page)
 }
 
-page_delete :: proc(page: i64) -> Error {
+page_delete :: proc(page: i64) -> (err: Error) {
 	delete_frames :: `
 		DELETE FROM frames
 		WHERE page = ?`
@@ -72,9 +72,16 @@ page_delete :: proc(page: i64) -> Error {
 		DELETE FROM pages
 		WHERE id = ?`
 
+	opened := begin_unless_open() or_return
+	defer if err != nil && opened do rollback()
+
 	dsql.exec(conn, delete_arrows, page) or_return
+	page_drop_images(page) or_return
 	dsql.exec(conn, delete_frames, page) or_return
-	return dsql.exec(conn, page_delete, page)
+	dsql.exec(conn, page_delete, page) or_return
+
+	if opened do commit() or_return
+	return nil
 }
 
 page_move :: proc(project, page: i64, to_index: int) -> Error {

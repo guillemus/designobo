@@ -4,6 +4,7 @@ import "app:db"
 import "app:design"
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 
 cli_doctor :: proc(raw: []string) -> int {
@@ -77,6 +78,20 @@ cli_doctor :: proc(raw: []string) -> int {
 				)
 			}
 
+			used, _ := db.frame_image_list(frame.id)
+			html, _ := db.frame_html(frame.id)
+			for sha in db.image_names(html) {
+				if slice.contains(used[:], sha) do continue
+
+				problem(
+					&problems,
+					"frame %d %q: names image:%s, which isn't in the database",
+					frame.id,
+					short_name(frame.name),
+					sha,
+				)
+			}
+
 			size := design.frame_size(frame.doc)
 			if !finite(size.w) || !finite(size.h) || size.w < 0 || size.h < 0 {
 				problem(
@@ -145,6 +160,9 @@ cli_doctor :: proc(raw: []string) -> int {
 			}
 		}
 	}
+
+	unused, _ := db.image_unused_count()
+	if unused > 0 do problem(&problems, "%d images no frame uses", unused)
 
 	if problems > 0 do return 1
 

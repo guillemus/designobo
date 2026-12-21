@@ -213,3 +213,51 @@ test_deletes_take_what_they_own :: proc(t: ^testing.T) {
 	remaining := count(`SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM favorites)`)
 	testing.expect_value(t, remaining, 0)
 }
+
+@(test)
+test_images_owned_step :: proc(t: ^testing.T) {
+	IMAGES_OWNED_STEP :: 15
+
+	open_err: Error
+	conn, open_err = dsql.open(":memory:")
+	testing.expect_value(t, open_err, Error.None)
+	defer close()
+
+	shipped := with_steps(steps[:IMAGES_OWNED_STEP])
+	defer steps = shipped
+	run(#load("testdata/schema_v0.sql", string))
+	testing.expect(t, migrate(":memory:", 0) == nil)
+
+	a := strings.repeat("a", SHA_LENGTH, context.temp_allocator)
+	b := strings.repeat("b", SHA_LENGTH, context.temp_allocator)
+	c := strings.repeat("c", SHA_LENGTH, context.temp_allocator)
+	for sha in ([]string{a, b, c}) {
+		dsql.exec(conn, `INSERT INTO images (sha, bytes) VALUES (?, x'00')`, sha)
+	}
+	dsql.exec(conn, `INSERT INTO image_urls (url, sha) VALUES ('https://x/i?w=1&h=2', ?)`, a)
+	dsql.exec(conn, `INSERT INTO image_urls (url, sha) VALUES ('https://x/i', ?)`, b)
+	dsql.exec(conn, `INSERT INTO image_urls (url, sha) VALUES ('https://x/unused', ?)`, c)
+	run(`INSERT INTO projects (id, name, created_at, updated_at, page) VALUES (1, 'p', 0, 0, 2)`)
+	run(`INSERT INTO pages (id, project, name, position) VALUES (2, 1, 'Page 1', 0)`)
+	insert_frame :: `
+		INSERT INTO frames (id, page, name, x, y, position, html, next_id, updated_at, rev)
+		VALUES (?, 2, 'A', 0, 0, 0, ?, 1, 0, 1)`
+	web := `<img src="https://x/i?w=1&amp;h=2"><p style="background: url(&quot;https://x/i&quot;)">https://x/i</p>`
+	dsql.exec(conn, insert_frame, 3, web)
+	dsql.exec(conn, insert_frame, 4, `<p>https://x/i</p>`)
+
+	steps = shipped
+	testing.expect(t, migrate(":memory:", 0) == nil)
+
+	html, _ := frame_html(3, context.temp_allocator)
+	want := fmt.tprintf(
+		`<img src="image:%s"><p style="background: url(&quot;image:%s&quot;)">https://x/i</p>`,
+		a,
+		b,
+	)
+	testing.expect_value(t, html, want)
+	testing.expect_value(t, count(`SELECT count(*) FROM frame_images WHERE frame = 3`), 2)
+	testing.expect_value(t, count(`SELECT count(*) FROM images`), 2)
+	testing.expect(t, count(`SELECT rev FROM frames WHERE id = 3`) > 1)
+	testing.expect_value(t, count(`SELECT rev FROM frames WHERE id = 4`), 1)
+}

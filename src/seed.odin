@@ -36,10 +36,11 @@ seed :: proc() -> bool {
 	images, _ := os.read_all_directory_by_path(images_dir, context.allocator)
 	for image_file in images {
 		bytes := os.read_entire_file(image_file.fullpath, context.allocator) or_continue
-		if db_err := db.image_put(image_file.name, bytes); db_err != nil do return seed_abort(db_err)
+		if db_err := db.image_hold(image_file.name, bytes); db_err != nil do return seed_abort(db_err)
 	}
 
 	if db_err := db.exec_script(string(sql)); db_err != nil do return seed_abort(db_err)
+	if db_err := db.images_index(); db_err != nil do return seed_abort(db_err)
 	if db_err := db.pref_set("onboarded", "1"); db_err != nil do return seed_abort(db_err)
 	if db_err := db.commit(); db_err != nil do return seed_abort(db_err)
 

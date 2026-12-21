@@ -190,6 +190,9 @@ frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
 	kind := "design"
 	if frame.kind != "" do kind = frame.kind
 
+	opened := begin_unless_open() or_return
+	defer if err != nil && opened do rollback()
+
 	same_err := dsql.get(
 		conn,
 		&rev,
@@ -223,7 +226,9 @@ frame_write :: proc(frame: Frame, html: string) -> (rev: i64, err: Error) {
 		kind,
 		frame.parent,
 	) or_return
+	frame_set_images(frame.id, html) or_return
 
+	if opened do commit() or_return
 	return rev, nil
 }
 
@@ -238,12 +243,19 @@ frame_rev :: proc(id: i64) -> (i64, Error) {
 	return rev, err
 }
 
-frame_delete :: proc(id: i64) -> Error {
+frame_delete :: proc(id: i64) -> (err: Error) {
 	query :: `
 		DELETE FROM frames
 		WHERE id = ?`
 
-	return dsql.exec(conn, query, id)
+	opened := begin_unless_open() or_return
+	defer if err != nil && opened do rollback()
+
+	frame_drop_images(id) or_return
+	dsql.exec(conn, query, id) or_return
+
+	if opened do commit() or_return
+	return nil
 }
 
 Frame_Find :: struct {

@@ -24,6 +24,7 @@ migrations := [?]string {
 	DESCRIPTIONS,
 	FRAME_IDS_KEPT,
 	ARROW_IDS_KEPT,
+	IMAGES_OWNED,
 }
 
 @(private)
@@ -284,6 +285,77 @@ ARROW_IDS_KEPT :: `
 	ALTER TABLE arrows_new RENAME TO arrows;
 	CREATE INDEX arrows_page
 		ON arrows (page);
+`
+
+// Images belong to the frames that use them. Web images are named by sha like the rest, which
+// leaves image_urls nothing to do, and the images no frame uses go.
+@(private)
+IMAGES_OWNED :: `
+	CREATE TABLE url_forms (
+		n INTEGER PRIMARY KEY,
+		old TEXT NOT NULL,
+		new TEXT NOT NULL
+	);
+	INSERT INTO url_forms (old, new)
+	SELECT DISTINCT opening || spelled || closing, opening || 'image:' || sha || closing
+	FROM (
+		SELECT url AS spelled, sha FROM image_urls
+		UNION
+		SELECT replace(url, '&', '&amp;'), sha FROM image_urls
+	)
+	JOIN (
+		SELECT '="' AS opening, '"' AS closing
+		UNION ALL SELECT 'url(&quot;', '&quot;'
+		UNION ALL SELECT 'url(''', ''''
+		UNION ALL SELECT 'url(', ')'
+	);
+
+	UPDATE counters
+	SET value = value + 1
+	WHERE name = 'rev';
+	UPDATE frames
+	SET rev = (SELECT value FROM counters WHERE name = 'rev'),
+		html = (
+			WITH RECURSIVE swapped (n, html) AS (
+				SELECT 0, frames.html
+				UNION ALL
+				SELECT f.n, replace(s.html, f.old, f.new)
+				FROM swapped s
+				JOIN url_forms f ON f.n = s.n + 1
+			)
+			SELECT html
+			FROM swapped
+			ORDER BY n DESC
+			LIMIT 1
+		)
+	WHERE instr(html, 'http') > 0
+		AND EXISTS (SELECT 1 FROM url_forms WHERE instr(frames.html, old) > 0);
+	DROP TABLE url_forms;
+	DROP TABLE image_urls;
+
+	CREATE TABLE frame_images (
+		frame INTEGER NOT NULL REFERENCES frames(id),
+		image TEXT NOT NULL REFERENCES images(sha),
+		PRIMARY KEY (frame, image)
+	) WITHOUT ROWID;
+	CREATE INDEX frame_images_image
+		ON frame_images (image);
+	WITH RECURSIVE named (frame, rest) AS (
+		SELECT id, substr(html, instr(html, 'image:') + 6)
+		FROM frames
+		WHERE instr(html, 'image:') > 0
+		UNION ALL
+		SELECT frame, substr(rest, instr(rest, 'image:') + 6)
+		FROM named
+		WHERE instr(rest, 'image:') > 0
+	)
+	INSERT OR IGNORE INTO frame_images (frame, image)
+	SELECT n.frame, i.sha
+	FROM named n
+	JOIN images i ON i.sha = substr(n.rest, 1, 64);
+
+	DELETE FROM images
+	WHERE sha NOT IN (SELECT image FROM frame_images);
 `
 
 @(private)

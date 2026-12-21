@@ -90,7 +90,7 @@ main :: proc() {
 	license_start()
 	update_start()
 
-	if err := db.reclaim(); err != nil do log.warn("database not reclaimed:", err)
+	db.images_keep_for_undo()
 	notify_listen()
 	if !scripted do setup_refresh()
 
@@ -165,6 +165,45 @@ outside_poll :: proc(ui: ^dui.UI, _: rawptr) -> bool {
 	return changed
 }
 
+RECLAIM_MIN_PAGES :: 256
+RECLAIM_EVERY_MS :: 200.0
+RECLAIM_SLICE_MS :: 40.0
+RECLAIM_AFTER_INPUT_MS :: 1000.0
+
+@(private = "file")
+reclaiming: struct {
+	active:        bool,
+	at_ms:         f64,
+	last_input_ms: f64,
+}
+
+// reclaim_space gives the space of deleted things back to the disk, a slice at a time while
+// nothing else goes on. Not on a thread of its own: a write from another connection would look
+// like an agent's to outside_changes.
+@(private = "file")
+reclaim_space :: proc() {
+	start := render.real_ms()
+	if start - reclaiming.at_ms < RECLAIM_EVERY_MS || app.change_depth > 0 do return
+	if start - reclaiming.last_input_ms < RECLAIM_AFTER_INPUT_MS do return
+
+	reclaiming.at_ms = start
+	free_pages, err := db.free_pages()
+	if err != nil do return
+
+	if free_pages >= RECLAIM_MIN_PAGES do reclaiming.active = true
+	if free_pages == 0 do reclaiming.active = false
+	if !reclaiming.active do return
+
+	prof.zone("reclaim space")
+	wake_in(RECLAIM_EVERY_MS / 1000)
+	for render.real_ms() - start < RECLAIM_SLICE_MS {
+		if db.reclaim() != nil do return
+
+		free_pages, err = db.free_pages()
+		if err != nil || free_pages == 0 do return
+	}
+}
+
 // The scheduler gives background work less of a frame while the camera or the pointer moves.
 @(private = "file")
 frame_busy :: proc(ui: ^dui.UI, _: rawptr) -> bool {
@@ -204,7 +243,10 @@ frame :: proc(ui: ^dui.UI, _: ^App) {
 
 	frame_start := render.real_ms()
 	if render.host_poll() do render.scene_moved()
-	if platform.state.got_input do settle_frames = 2
+	if platform.state.got_input {
+		settle_frames = 2
+		reclaiming.last_input_ms = frame_start
+	}
 
 	rec_inputs(frame_start)
 	tick_start := render.real_ms()
@@ -249,6 +291,7 @@ after_frame :: proc(ui: ^dui.UI, _: rawptr) {
 		tints_apply()
 		views_flush()
 	}
+	if !frame_timing.active && !frame_busy(ui, nil) do reclaim_space()
 	load_end := render.real_ms()
 	if wait := rec_timeout(); wait >= 0 {
 		wake_in(wait)

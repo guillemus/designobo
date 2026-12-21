@@ -374,7 +374,8 @@ name, such as <TaskRow label="Pay rent" done/>; help design explains making them
 what to fix, and nothing is written until it is.
 
 Icons: <i data-lucide="search"></i> draws a Lucide icon in the text colour (size and
-stroke-width attributes, or a width and height). Images take https URLs. Also drawn:
+stroke-width attributes, or a width and height). Images take a file path or https URL, copied in
+as image:<sha>; the copy goes with the last frame that uses it. Also drawn:
 gradients (linear, radial, conic, layered), color-mix() and oklch(), filter, backdrop-filter,
 mix-blend-mode, clip-path, mask-image with a gradient, background-clip: text, text-shadow,
 text-wrap: balance, word-break, font-size and vertical-align on spans (sup, sub), and <text>

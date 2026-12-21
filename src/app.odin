@@ -1292,6 +1292,15 @@ clear_history :: proc() {
 
 	clear(&app.undo)
 	clear(&app.redo)
+
+	// Nothing can be undone now, so only a paste may still need a picture no frame uses.
+	kept := make([dynamic]string, tick_alloc())
+	for clip_frame in clipboard.frames {
+		append(&kept, ..db.image_names(clip_frame.stored.html))
+	}
+	if err := db.images_loose_clear(kept[:]); err != nil {
+		log.warn("old images not let go:", err)
+	}
 }
 
 // change_arrows deletes the arrows of the frames gone and points the ones into detached layers

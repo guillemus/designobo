@@ -915,7 +915,7 @@ cli_new_frame :: proc(args: Cli_Args) -> string {
 	if err != "" do return err
 
 	name := strings.trim_space(cli_join(args.positional[1:]))
-	css, import_err := import_local_images(args.flags["styles"])
+	css, import_err := import_images(args.flags["styles"])
 	if import_err != "" do return import_err
 	styles := parse_styles(css)
 
@@ -1581,7 +1581,7 @@ cli_frame_cmd :: proc(
 			return "no HTML to write"
 		}
 
-		imported, import_err := import_local_images(edit.source)
+		imported, import_err := import_images(edit.source)
 		if import_err != "" do return import_err
 		edit.source = imported
 
@@ -1602,7 +1602,7 @@ cli_frame_cmd :: proc(
 			return err
 		}
 
-		css, import_err := import_local_images(cli_join(args.positional[2:]))
+		css, import_err := import_images(cli_join(args.positional[2:]))
 		if import_err != "" do return import_err
 
 		styles := parse_styles(css)
