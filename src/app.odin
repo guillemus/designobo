@@ -185,6 +185,7 @@ page_frames :: proc() {
 	app.frames = make([dynamic]^Design, design_alloc())
 	app.page_designs = 0
 	app.arrows, _ = db.arrow_list(app.page, design_alloc())
+	arrow_routes_forget()
 	if app.designs == nil do return
 
 	for frame in app.designs.frames {

@@ -1,10 +1,14 @@
 package designobo
 
+import "app:arena"
 import "app:db"
 import "app:design"
+import "app:prof"
 import "app:render"
+import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:mem/virtual"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -199,9 +203,9 @@ rail_nest :: proc(arrow: db.Arrow, from_box, to_box: [4]f64, side: string) -> (n
 	return nest, count
 }
 
-route_arrow :: proc(arrow: db.Arrow) -> Route {
+route_arrow :: proc(arrow: db.Arrow, allocator: runtime.Allocator) -> Route {
 	route: Route
-	route.points = make([dynamic][2]f64, tick_alloc())
+	route.points = make([dynamic][2]f64, allocator)
 
 	from_box, from_ok := frame_rect(arrow.from_frame)
 	to_box, to_ok := frame_rect(arrow.to_frame)
@@ -450,53 +454,76 @@ route_arrow :: proc(arrow: db.Arrow) -> Route {
 
 ARROW_NEST_PX :: 24.0
 
-route_arrows :: proc() -> map[i64]Route {
-	routes := make(map[i64]Route, allocator = tick_alloc())
-	for arrow in app.arrows {
+// The routes of app.arrows, in its order. They're in page units, so a pan keeps them.
+@(private = "file")
+arrow_routes: struct {
+	arena:     virtual.Arena,
+	routes:    []Route,
+	ok:        bool,
+	scene_gen: u64,
+	zoom:      f64,
+}
+
+// For a change the scene's generation doesn't show: other arrows, or a frame's kind or parent.
+arrow_routes_forget :: proc() {
+	arrow_routes.ok = false
+}
+
+route_arrows :: proc() -> []Route {
+	render.layout_dirty_frames()
+
+	scene_gen := render.state.scene_gen
+	zoom := render.state.camera.zoom
+	if arrow_routes.ok && arrow_routes.scene_gen == scene_gen && arrow_routes.zoom == zoom {
+		return arrow_routes.routes
+	}
+
+	prof.zone("route arrows")
+	allocator := arena.reset(&arrow_routes.arena)
+	routes := make([]Route, len(app.arrows), allocator)
+	for arrow, arrow_idx in app.arrows {
 		if find_design(app.designs, arrow.from_frame) == nil ||
 		   find_design(app.designs, arrow.to_frame) == nil {
 			continue
 		}
 
-		route := route_arrow(arrow)
-		if route.ok {
-			routes[arrow.id] = route
+		routes[arrow_idx] = route_arrow(arrow, allocator)
+	}
+
+	blockers := make([dynamic]Label_Blocker, tick_alloc())
+	append_frame_blockers(&blockers)
+	for route, arrow_idx in routes {
+		if !route.ok do continue
+
+		for i in 0 ..< len(route.points) - 1 {
+			a := route.points[i]
+			b := route.points[i + 1]
+			segment_box := [4]f64{min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}
+			append(&blockers, Label_Blocker{segment_box, arrow_idx})
 		}
 	}
 
-	blockers := make([dynamic][4]f64, tick_alloc())
-	for arrow in app.arrows {
-		route := routes[arrow.id] or_continue
-		if arrow.label == "" do continue
-
-		clear(&blockers)
-		for other in app.arrows {
-			if other.id == arrow.id {
-				continue
-			}
-
-			other_route := routes[other.id] or_continue
-			for i in 0 ..< len(other_route.points) - 1 {
-				a := other_route.points[i]
-				b := other_route.points[i + 1]
-				append(
-					&blockers,
-					[4]f64{min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)},
-				)
-			}
-			if other_route.label_ok {
-				append(&blockers, arrow_label_box(other.label, other_route.label_at))
-			}
-		}
+	for arrow, arrow_idx in app.arrows {
+		route := &routes[arrow_idx]
+		if !route.ok || arrow.label == "" do continue
 
 		route.label_at, route.label_ok = label_spot(
 			arrow.label,
 			route.points[:],
 			blockers[:],
+			arrow_idx,
 			route.beside,
 		)
-		routes[arrow.id] = route
+		if route.label_ok {
+			label_box := arrow_label_box(arrow.label, route.label_at)
+			append(&blockers, Label_Blocker{label_box, arrow_idx})
+		}
 	}
+
+	arrow_routes.routes = routes
+	arrow_routes.scene_gen = scene_gen
+	arrow_routes.zoom = zoom
+	arrow_routes.ok = true
 
 	return routes
 }
@@ -505,24 +532,32 @@ ARROW_LABEL_LINE_PX :: 10.0
 ARROW_LABEL_CLEAR_PX :: 6.0
 ARROW_LABEL_TIE :: 0.5
 
-label_blockers :: proc() -> [][4]f64 {
-	blockers := make([dynamic][4]f64, tick_alloc())
+// A box labels keep clear of. An arrow's own line, arrow_idx, doesn't block its label.
+@(private = "file")
+Label_Blocker :: struct {
+	box:       [4]f64,
+	arrow_idx: int,
+}
+
+@(private = "file")
+append_frame_blockers :: proc(blockers: ^[dynamic]Label_Blocker) {
 	for frame in app.frames {
 		if is_section(frame) do continue
 
 		box := frame_rect(frame.id) or_continue
-		append(&blockers, box)
+		append(blockers, Label_Blocker{box, -1})
 
 		band := render.frame_label_span(frame_key(frame.id)) or_continue
-		append(&blockers, [4]f64{band.x0, band.y0, band.x1 - band.x0, band.y1 - band.y0})
+		band_box := [4]f64{band.x0, band.y0, band.x1 - band.x0, band.y1 - band.y0}
+		append(blockers, Label_Blocker{band_box, -1})
 	}
-	return blockers[:]
 }
 
 label_spot :: proc(
 	text: string,
 	points: [][2]f64,
-	placed: [][4]f64,
+	blockers: []Label_Blocker,
+	arrow_idx: int,
 	beside := 0,
 ) -> (
 	[2]f64,
@@ -533,9 +568,6 @@ label_spot :: proc(
 	label_h := render.arrow_label_h(text) / zoom
 	clearance := ARROW_LABEL_CLEAR_PX / zoom
 	line_room := ARROW_LABEL_LINE_PX / zoom
-	blockers := make([dynamic][4]f64, tick_alloc())
-	append(&blockers, ..label_blockers())
-	append(&blockers, ..placed)
 
 	found := false
 	best_score := 0.0
@@ -570,7 +602,10 @@ label_spot :: proc(
 		if beside != 0 {
 			line_at += f64(beside) * (across_size / 2 + clearance)
 		}
-		for box in blockers {
+		for blocker in blockers {
+			if blocker.arrow_idx == arrow_idx do continue
+
+			box := blocker.box
 			box_lo := box[cross] - clearance
 			box_hi := box[cross] + box[cross + 2] + clearance
 			if box_hi <= line_at - across_size / 2 || box_lo >= line_at + across_size / 2 {
@@ -633,8 +668,10 @@ draw_board_arrows :: proc() {
 
 	drawn := make([dynamic]Drawn, context.temp_allocator)
 	routes := route_arrows()
-	for arrow in app.arrows {
-		route := routes[arrow.id] or_continue
+	for arrow, arrow_idx in app.arrows {
+		route := routes[arrow_idx]
+		if !route.ok do continue
+
 		append(&drawn, Drawn{arrow, route})
 		if route.label_ok {
 			label_x := render.device_x(route.label_at.x)
@@ -1145,7 +1182,7 @@ board_issues :: proc(only: string) -> string {
 
 	routed := make([dynamic]Routed, tick_alloc())
 	routes := route_arrows()
-	for arrow in app.arrows {
+	for arrow, arrow_idx in app.arrows {
 		if only != "" && (!pictured[arrow.from_frame] || !pictured[arrow.to_frame]) {
 			continue
 		}
@@ -1165,7 +1202,8 @@ board_issues :: proc(only: string) -> string {
 			continue
 		}
 
-		route := routes[arrow.id] or_continue
+		route := routes[arrow_idx]
+		if !route.ok do continue
 
 		name: string
 		if arrow.label != "" {
